@@ -114,6 +114,15 @@ public:
         return Result<void>::Success();
     }
 
+    // 점을 반올림하지도 합치지도 않고 앞 점과 잇는다.
+    Result<void> AddExact(double x, float y) noexcept {
+        auto added = hasLast_ ? Segment(currentX_, lastY_, x, y) : Result<void>::Success();
+        currentX_ = x;
+        minY_ = maxY_ = lastY_ = y;
+        hasLast_ = true;
+        return added;
+    }
+
     // 열의 세로 줄(최대 → 최소)을 내보낸다(UE FlushConnectedLine).
     Result<void> Flush() noexcept {
         if (currentX_ >= 0 && minY_ != maxY_) {
@@ -191,8 +200,12 @@ float ChartPixelY(const ChartAxis& y, double value) noexcept {
     return static_cast<float>(math::Round(static_cast<double>(y.Size()) - y.ToPixel(value)));
 }
 
-Result<void> ReduceLine(Span<const ChartPoint> points, const ChartAxis& x, const ChartAxis& y,
-                        ChartPolyline& out) noexcept {
+namespace {
+
+// 보이는 표본마다 add를 부른다. y NaN은 묶음을 끊는다.
+template <class Add>
+Result<void> BuildLine(Span<const ChartPoint> points, const ChartAxis& x, ChartPolyline& out,
+                       const Add& add) noexcept {
     out.Clear();
     LineReducer reducer(x, out);
     auto reduced = reducer.Begin();
@@ -201,8 +214,7 @@ Result<void> ReduceLine(Span<const ChartPoint> points, const ChartAxis& x, const
     VisibleRange(points, x, begin, end);
     for (usize i = begin; reduced && i < end; ++i) {
         const ChartPoint& point = points[i];
-        reduced = math::IsNaN(point.y) ? reducer.Break()
-                                       : reducer.Add(x.ToPixel(point.x), ChartPixelY(y, point.y));
+        reduced = math::IsNaN(point.y) ? reducer.Break() : add(reducer, point);
     }
 
     if (reduced) {
@@ -216,6 +228,23 @@ Result<void> ReduceLine(Span<const ChartPoint> points, const ChartAxis& x, const
     }
 
     return reduced;
+}
+
+} // namespace
+
+Result<void> ReduceLine(Span<const ChartPoint> points, const ChartAxis& x, const ChartAxis& y,
+                        ChartPolyline& out) noexcept {
+    return BuildLine(points, x, out, [&](LineReducer& line, const ChartPoint& point) noexcept {
+        return line.Add(x.ToPixel(point.x), ChartPixelY(y, point.y));
+    });
+}
+
+Result<void> PlaceLine(Span<const ChartPoint> points, const ChartAxis& x, const ChartAxis& y,
+                       ChartPolyline& out) noexcept {
+    return BuildLine(points, x, out, [&](LineReducer& line, const ChartPoint& point) noexcept {
+        return line.AddExact(x.ToPixel(point.x), static_cast<float>(static_cast<double>(y.Size()) -
+                                                                    y.ToPixel(point.y)));
+    });
 }
 
 Result<void> ReduceSteps(Span<const ChartPoint> points, const ChartAxis& x, const ChartAxis& y,

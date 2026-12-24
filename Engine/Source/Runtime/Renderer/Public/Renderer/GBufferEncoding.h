@@ -60,6 +60,8 @@ struct GBufferSurface {
     // 해독은 그 모델이 쓰는 필드만 채우고 나머지는 0이다.
     Vec3 subsurfaceColor;
     float opacity = 0.0f;
+    // Toon은 customData0·1 = 패턴 UV, subsurfaceProfile = profile 번호 / 255다(D 네 byte에 UV 12
+    // bit씩과 번호 8 bit — Docs/Design/ToonShading 6.4절).
     float customData0 = 0.0f;
     float customData1 = 0.0f;
     // ClearCoat 아래 법선(world, 32.4절 RS9a2 — SurfaceAttributes 같은 이름 필드)이다. 인코딩은
@@ -121,10 +123,11 @@ inline constexpr float SubsurfaceProfileOpacityThreshold = 0.1f;
 
 // 표면을 GBuffer가 담는 범위로 맞춘다(셰이더 SurfaceShading.rsh ApplyShadingModelSurfaceRules와
 // 같은 규칙 — UE SetGBufferForShadingModel): ClearCoat customData0·1을 [0, 1]로·roughness를 254/255
-// 아래로, Cloth customData0을 [0, 1]로, D 모델의 subsurfaceColor·opacity를 [0, 1]로,
-// SubsurfaceProfile의 profile 값을 [0, 1]로 자르고 opacity가 문턱 이하이면 DefaultLit으로 바꾼다.
-// EncodeGBuffer는 이 규칙을 거친 값을 받는다(셰이더도 인코딩 전에 부른다). 예: opacity 0.1인
-// SubsurfaceProfile 표면 → shadingModel DefaultLit, D는 0으로 인코딩된다.
+// 아래로, Cloth customData0을 [0, 1]로, Toon 패턴 UV·profile 값을 [0, 1]로, D 모델의
+// subsurfaceColor·opacity를 [0, 1]로, SubsurfaceProfile의 profile 값을 [0, 1]로 자르고 opacity가
+// 문턱 이하이면 DefaultLit으로 바꾼다. EncodeGBuffer는 이 규칙을 거친 값을 받는다(셰이더도 인코딩
+// 전에 부른다). 예: opacity 0.1인 SubsurfaceProfile 표면 → shadingModel DefaultLit, D는 0으로
+// 인코딩된다.
 ROCKS_RENDERER_API GBufferSurface ApplyShadingModelSurfaceRules(GBufferSurface surface) noexcept;
 
 // ClearCoat 아래 법선을 위 법선 기준 팔면체 좌표 차이로 인코딩한다(셰이더 ClearCoatBottomNormal.rsh

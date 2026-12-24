@@ -413,6 +413,23 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
         }
     }
 
+    // 이 편집이 고치는 멤버 모두다. 쓰기와 지우기가 함께면 두 검사 모두 둘을 자기 변경으로 본다.
+    Array<StringView> own(allocator_);
+    if (!own.TryReserve(changed.Size() + restored.Size())) {
+        Log::Error(LogSettingsEditor, "Settings {Branch}.{Section} could not be written ({Error})",
+                   proxy.branch, proxy.section, ErrorCodeName(ErrorCode::OutOfMemory));
+        AbandonWrite(proxy, ErrorCode::OutOfMemory);
+        return;
+    }
+
+    for (const Changed& item : changed) {
+        (void)own.TryPushBack(item.field);
+    }
+
+    for (const StringView name : restored) {
+        (void)own.TryPushBack(name);
+    }
+
     // 바뀐 필드를 쓰고, 아래 층 값으로 돌아온 필드를 지운다(둘 다면 쓰기 다음 지우기 — 알림도 둘).
     if (!changed.IsEmpty()) {
         Array<SettingsFieldText> fields(allocator_);
@@ -447,7 +464,7 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
         }
 
         SetBaseline(proxy.type, after);
-        CheckOutsideChanges(proxy, configBefore, names.View());
+        CheckOutsideChanges(proxy, configBefore, own.View());
         FinishWrite(proxy, ErrorCode::None, written.Value(), names.View(), restartsBefore, false);
     }
 
@@ -468,7 +485,7 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
     }
 
     SetBaseline(proxy.type, after);
-    CheckOutsideChanges(proxy, configBefore, restored.View());
+    CheckOutsideChanges(proxy, configBefore, own.View());
     FinishWrite(proxy, ErrorCode::None, {}, restored.View(), restartsBefore, true);
 }
 

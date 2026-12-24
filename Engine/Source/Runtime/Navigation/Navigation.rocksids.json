@@ -598,6 +598,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavigationSettings::maxStreamedTilesPerTick",
+      "id": "49f7892b13f74da0b2e646d1699b57cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavigationSettings::runtimeGeneration",
       "id": "b497bbd26ad74a86b2fa9c94b4d0c3c7",
       "aliases": [],

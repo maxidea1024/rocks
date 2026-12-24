@@ -395,17 +395,33 @@ void ExecuteEnvelopeFollower(void* state, const SoundNodeContext& context) noexc
 
 } // namespace
 
-const SoundNodeType NoiseNode{"Sound.Noise",    1,          &DescribeNoise,
-                              &NoiseStateBytes, &InitNoise, &ExecuteNoise};
+const SoundNodeType NoiseNode{"Sound.Noise",
+                              1,
+                              &DescribeNoise,
+                              &NoiseStateBytes,
+                              &InitNoise,
+                              &ExecuteNoise,
+                              &CopySeededSoundNodeState<NoiseState>};
 
-const SoundNodeType LfNoiseNode{
-    "Sound.LfNoise", 1, &DescribeLfNoise, &LfNoiseStateBytes, &InitLfNoise, &ExecuteLfNoise};
+const SoundNodeType LfNoiseNode{"Sound.LfNoise",
+                                1,
+                                &DescribeLfNoise,
+                                &LfNoiseStateBytes,
+                                &InitLfNoise,
+                                &ExecuteLfNoise,
+                                &CopySeededSoundNodeState<LfNoiseState>};
 
-const SoundNodeType PerlinNoiseNode{"Sound.PerlinNoise", 1,           &DescribePerlin,
-                                    &PerlinStateBytes,   &InitPerlin, &ExecutePerlin};
+const SoundNodeType PerlinNoiseNode{"Sound.PerlinNoise",
+                                    1,
+                                    &DescribePerlin,
+                                    &PerlinStateBytes,
+                                    &InitPerlin,
+                                    &ExecutePerlin,
+                                    &CopySeededSoundNodeState<PerlinState>};
 
 const SoundNodeType EnvelopeFollowerNode{
     "Sound.EnvelopeFollower", 1,           &DescribeEnvelopeFollower,
-    &FollowStateBytes,        &InitFollow, &ExecuteEnvelopeFollower};
+    &FollowStateBytes,        &InitFollow, &ExecuteEnvelopeFollower,
+    &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

@@ -37,6 +37,8 @@
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
 #define MATERIAL_SUPPLY_SCENE 1
+// 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
+#define MESH_PASS_SKY_VALUES 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Distortion/DistortionCommon.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"

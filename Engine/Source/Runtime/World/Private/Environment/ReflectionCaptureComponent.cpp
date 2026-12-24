@@ -18,7 +18,7 @@ Result<void> ReflectionCaptureComponent::SetSourceType(ReflectionSourceType type
     }
 
     sourceType_ = type;
-    MarkRenderStateDirtyIfPresent();
+    MarkCaptureValuesDirty();
     return Result<void>::Success();
 }
 
@@ -35,7 +35,7 @@ Result<void> ReflectionCaptureComponent::SetCubemap(const SoftObjectRef<Object>&
         return assigned;
     }
 
-    MarkRenderStateDirtyIfPresent();
+    MarkCaptureValuesDirty();
     return Result<void>::Success();
 }
 
@@ -45,7 +45,7 @@ Result<void> ReflectionCaptureComponent::SetSourceCubemapAngle(float degrees) no
     }
 
     sourceCubemapAngle_ = degrees;
-    MarkRenderStateDirtyIfPresent();
+    MarkCaptureValuesDirty();
     return Result<void>::Success();
 }
 
@@ -55,7 +55,7 @@ Result<void> ReflectionCaptureComponent::SetBrightness(float brightness) noexcep
     }
 
     brightness_ = brightness;
-    MarkRenderStateDirtyIfPresent();
+    MarkCaptureValuesDirty();
     return Result<void>::Success();
 }
 
@@ -65,7 +65,7 @@ Result<void> ReflectionCaptureComponent::SetCaptureOffset(const Vec3d& offset) n
     }
 
     captureOffset_ = offset;
-    MarkRenderStateDirtyIfPresent();
+    MarkCaptureValuesDirty();
     return Result<void>::Success();
 }
 
@@ -76,18 +76,18 @@ ReflectionCaptureComponent::SetRuntimeSkylightScale(const LinearColor& scale) no
     }
 
     runtimeSkylightScale_ = scale;
-    MarkRenderStateDirtyIfPresent();
+    MarkCaptureValuesDirty();
     return Result<void>::Success();
 }
 
 void ReflectionCaptureComponent::SetFiniteFarPlane(bool finite) noexcept {
     finiteFarPlane_ = finite;
-    MarkRenderStateDirtyIfPresent();
+    MarkCaptureValuesDirty();
 }
 
 void ReflectionCaptureComponent::SetRuntimeCapture(bool runtime) noexcept {
     runtimeCapture_ = runtime;
-    MarkRenderStateDirtyIfPresent();
+    MarkCaptureValuesDirty();
 }
 
 bool ReflectionCaptureComponent::WantsSystemState(SystemStateKind kind) const noexcept {
@@ -133,10 +133,24 @@ void ReflectionCaptureComponent::DestroySystemState(SystemStateKind kind) noexce
 
 void ReflectionCaptureComponent::OnTransformUpdated() noexcept {
     SceneComponent::OnTransformUpdated();
-    // 위치·상자 변환이 셰이딩 값과 capture 시점이라 값 교체로 보낸다(렌더러가 다시 찍는다).
+    // 위치·상자 변환이 셰이딩 값과 capture 시점이라 값 교체로 보낸다(위치가 바뀌면 렌더러가 다시
+    // 찍는다).
+    MarkCaptureValuesDirty();
+}
+
+void ReflectionCaptureComponent::MarkCaptureValuesDirty() noexcept {
     if (renderCaptureGeneration_ != 0 && HasWorld()) {
         if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
             scene->MarkLightValuesDirty(SlotHandle{renderCaptureIndex_, renderCaptureGeneration_});
+        }
+    }
+}
+
+void ReflectionCaptureComponent::RefreshCapture(bool immediate, bool smoothBlend) noexcept {
+    if (renderCaptureGeneration_ != 0 && HasWorld()) {
+        if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
+            scene->RefreshReflectionCapture(
+                SlotHandle{renderCaptureIndex_, renderCaptureGeneration_}, immediate, smoothBlend);
         }
     }
 }
@@ -147,7 +161,7 @@ Result<void> ReflectionCaptureComponent::SetMaxViewDistance(float distance) noex
     }
 
     maxViewDistance_ = distance;
-    MarkRenderStateDirtyIfPresent();
+    MarkCaptureValuesDirty();
     return Result<void>::Success();
 }
 

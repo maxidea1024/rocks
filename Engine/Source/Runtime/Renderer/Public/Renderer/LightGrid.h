@@ -8,6 +8,7 @@
 #include <Core/Containers/Span.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
+#include <Renderer/ReflectionCaptureSlot.h>
 #include <Renderer/RenderView.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
@@ -27,9 +28,10 @@ struct ViewLights;
 // GPU 광원 데이터의 광원당 float4 수다(24.4절 표, 26.7절 — 6: 그림자 칸 (첫 그림자 view 데이터의
 // float4 위치 — 광원들 뒤에 붙는다, 그림자 view 수(0이면 그림자 없음), 해상도 fade alpha, sharpen
 // 배율), 32.14절 RS9e — 7: (rect barn door cos, 길이, IES slice(없으면 −1), 광원 함수 번호(없으면
-// 0)), 8: rect source texture atlas (UV offset, UV scale)), 34.2절 RS10e1 — 9: contact shadow (길이
-// — WS면 음수, 시전 세기, 비시전 세기, 평가 대상 1·0)), 40.5a절 VF1 — 10: 볼륨 안개 (산란 배율, HV
-// 그림자 기록의 float4 위치(47.5e절 HV6a — 없으면 −1), 0, 0).
+// 0)), 8: rect source texture atlas (UV offset, UV scale) — directional은 (물체별 그림자
+// 수(53.3절), 화소별 대기 투과율 기록의 float4 위치(53.6절 — 없으면 0), 0, 0)), 34.2절 RS10e1 — 9:
+// contact shadow (길이 — WS면 음수, 시전 세기, 비시전 세기, 평가 대상 1·0)), 40.5a절 VF1 — 10: 볼륨
+// 안개 (산란 배율, HV 그림자 기록의 float4 위치(47.5e절 HV6a — 없으면 −1), 0, 0).
 inline constexpr uint32 ForwardLightFloat4Count = 11;
 // 광원 데이터 칸 10.y의 HV 그림자 없음 표지다(47.5e절 HV6a).
 inline constexpr float ForwardLightNoHeterogeneousVolumeShadow = -1.0f;
@@ -65,8 +67,8 @@ inline constexpr uint32 LightGridDefaultMaxLightsPerCell = 32;
 inline constexpr uint32 LightGridDefaultMaxReflectionCapturesPerCell = 8;
 // 반사 capture 셰이딩 데이터 float4 수(30.3절 RS7b3 — UE FReflectionCaptureShaderData)다.
 inline constexpr uint32 ReflectionCaptureDataFloat4Count = 7;
-// UE UE_OLD_HALF_WORLD_MAX / 5(cm)다.
-inline constexpr double LightCullingDefaultMaxDistance = 1048576.0 / 5.0;
+// UE UE_OLD_HALF_WORLD_MAX / 5(cm)다. CVar가 float이라 float로 정확한 값을 둔다.
+inline constexpr double LightCullingDefaultMaxDistance = 1048576.0f / 5.0f;
 // near 앞 여유(cm — UE NearOffset .095·100)와 분포 배율(UE DepthDistributionScale)이다.
 inline constexpr double LightGridNearOffset = 9.5;
 inline constexpr double LightGridDepthDistributionScale = 4.05;
@@ -215,21 +217,24 @@ ROCKS_RENDERER_API Result<void> BuildViewLightGrid(const RenderView& view, const
                                                    uint32 texelBufferElements,
                                                    ViewLightGrid& out) noexcept;
 
-// 반사 capture를 함께 담는다(30.3절 RS7b3): captures·slots는 셰이딩 순서(정렬 — 먼저가 위, 같은
-// 길이)다. capture 데이터(7 float4 — PackReflectionCaptureData)를 local 광원 데이터 뒤에 붙이고,
-// 판정 구를 local 판정 뒤에 붙이며, capture가 있으면 머리를 두 벌로 하고 grid 먼 평면에 capture
-// 거리(UE FurthestReflectionCaptureDistance)를 넣는다. 장치 typed buffer 한도를 넘는 capture는
-// 뒤에서 뺀다.
+// 반사 capture를 함께 담는다(30.3절 RS7b3): captures·captureSlots(slot과 fade — 53.9절)는 셰이딩
+// 순서(정렬 — 먼저가 위, 같은 길이)다. capture 데이터(7 float4 — PackReflectionCaptureData)를 local
+// 광원 데이터 뒤에 붙이고, 판정 구를 local 판정 뒤에 붙이며, capture가 있으면 머리를 두 벌로 하고
+// grid 먼 평면에 capture 거리(UE FurthestReflectionCaptureDistance)를 넣는다. 장치 typed buffer
+// 한도를 넘는 capture는 뒤에서 뺀다.
 ROCKS_RENDERER_API Result<void>
 BuildViewLightGrid(const RenderView& view, const ViewLights& lights, const RenderLightTable& table,
                    Span<const RenderReflectionCaptureDesc> captures,
-                   Span<const uint32> captureSlots, const LightGridSettings& settings,
-                   uint32 texelBufferElements, ViewLightGrid& out) noexcept;
+                   Span<const ReflectionCaptureSlotUse> captureSlots,
+                   const LightGridSettings& settings, uint32 texelBufferElements,
+                   ViewLightGrid& out) noexcept;
 
-// capture 셰이딩 데이터 7 float4다(30.3절): (카메라 상대 위치, 반경), (밝기, slot, shape, fade 1),
-// worldToBox 세 행(xyz, 0), (boxScales, 전환 거리), (captureOffset, 0).
+// capture 셰이딩 데이터 7 float4다(30.3절): (카메라 상대 위치, 반경), (밝기, slot, shape, fade),
+// worldToBox 세 행(xyz, 0), (boxScales, 전환 거리), (captureOffset, 섞기). 섞기는 0 = 없음, 아니면
+// (옛 slot + 1) + 새 내용 비율이다(53.9절).
 ROCKS_RENDERER_API void PackReflectionCaptureData(const RenderReflectionCaptureDesc& desc,
-                                                  uint32 slot, const Vec3d& cameraLocation,
+                                                  const ReflectionCaptureSlotUse& use,
+                                                  const Vec3d& cameraLocation,
                                                   shader::ShaderFloat4* out) noexcept;
 
 // GPU 셀 bounds 투영 계수다(24.4절 — 축마다 view = ndc·(z·a + b) + (z·c + d), 행 벡터 viewToClip

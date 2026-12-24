@@ -26,6 +26,7 @@
 | `OnEngineStart`(Initializing) | ① GameInstance 생성 → ② `OnInit` → ③ GameInstance Subsystem 초기화 → ④ `OnPostInit` → ⑤ 첫 LocalPlayer 생성(서버 실행이 아니면 — 18.4절) |
 | `OnEngineReady`(Running) | ⑥ `StartGameInstance`: 기본 맵으로 `OpenWorld`(18.5절) → ⑦ 성공하면 `OnStart` |
 | `OnEngineTick` | 미룬 `OpenWorld` 요청 처리(프레임 사이에서만 World를 바꾼다) |
+| `OnAppLifecycleEvent` | GameInstance Subsystem의 `OnAppLifecycleEvent`(초기화 순) → GameInstance의 `OnAppLifecycleEvent`. 게임은 `EnteredBackground`에서 저장한다([앱 수명 큐](../AudioSystem/03-Design/03.62-Au9eAppLifecycle.ko.md) 3.62.4절) |
 | `OnEngineShutdown` | ① 게임 World가 있으면 PlayerController 정리(21.3절 — Logout 포함)와 `EndPlay(Quit)` → ② `OnShutdown` → ③ LocalPlayer 역순 제거(LocalPlayer Subsystem 정리) → ④ GameInstance Subsystem 정리 → ⑤ GameInstance 루트 반환. World 저장소 파괴는 그 뒤 Engine이 한다(6절 순서와 같다) |
 
 - `OnEngineStart`의 한 단계가 실패하면 앞 단계를 역순 정리하고 실패를 돌려준다(Engine 초기화 실패 경로, 6절).

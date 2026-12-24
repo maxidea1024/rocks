@@ -176,7 +176,19 @@ struct ShaderSettings {
     // Renderer 34.2절 RS10d). 켜면 Forward+ 불투명·masked base pass가 이전 프레임 장면 색에 거울
     // 근처 ray 하나를 HZB로 추적해 반사 IBL 위에 합성한다(fully rough·Unlit 제외).
     ROCKS_PROPERTY() bool forwardScreenSpaceReflections = false;
+    // 다층 표면 화소 데이터의 화소당 byte 예산이다(UE r.Substrate.BytesPerPixel, LayeredSurface
+    // 8.4절). LayeredMinBytesPerPixel–LayeredMaxBytesPerPixel이고 4의 배수로 올린다. 예산을 넘는
+    // 머티리얼은 깊은 층부터 접힌다. CookSettings renderPaths에 DeferredLayered가 있을 때만 쓴다.
+    ROCKS_PROPERTY() uint32 layeredBytesPerPixel = 80;
+    // 화소당 closure 수 예산이다(UE r.Substrate.ProjectClosuresPerPixel).
+    // 1–LayeredMaxClosuresPerPixel이다. 값이 플랫폼 프로필마다 있으므로 플랫폼 상한도 이 칸이다.
+    ROCKS_PROPERTY() uint32 layeredClosuresPerPixel = 4;
 };
+
+// 다층 표면 예산의 범위다(번역기 한도와 같다 — UE SUBSTRATE_MAX_CLOSURE_COUNT).
+inline constexpr uint32 LayeredMinBytesPerPixel = 20;
+inline constexpr uint32 LayeredMaxBytesPerPixel = 256;
+inline constexpr uint32 LayeredMaxClosuresPerPixel = 8;
 
 // 대상 프로파일이다(10.2절 결정 2). 텍스처 칸은 12.14절(A5j), 셰이더 칸은 10.3절 1항(A4f1), 오디오
 // 칸은 Docs/Design/AudioSystem 3.39절(AU5d), 셰이더 설정 칸은
@@ -320,7 +332,10 @@ enum class TargetProfileField : uint8 {
     AudioCook,
     // previewGraphicsBackends(index = 번호 — 어휘 밖·중복·graphicsBackends와 겹침, 두 목록 합 상한
     // 초과는 상한에 걸린 번호, 셰이더 없는 프로파일의 빈 목록 아님은 0).
-    PreviewGraphicsBackends
+    PreviewGraphicsBackends,
+    // shaderSettings의 다층 표면 예산(index 0 layeredBytesPerPixel, 1 layeredClosuresPerPixel —
+    // 범위 밖, LayeredSurface 8.4절).
+    LayeredBudget
 };
 
 struct TargetProfileFailure {
@@ -339,7 +354,8 @@ struct TargetProfileFailure {
 // 기본값에서 시작한다(id는 미리 채운다). 오류(InvalidArgument — failure의 code InvalidSetting): id
 // 형식(`[A-Za-z0-9_]`, 1–64 byte), 엔진 파일 없음(error NotFound도 InvalidSetting), JSON 문법, 대입
 // 진단(diagnostics), 파일의 id가 다름, bulkAlignment, 텍스처 LOD 그룹(12.14절), 셰이더 칸(10.3절
-// 1항 구조 검증), 오디오 쿠킹 칸(rate 범위·배수 — AudioSystem 3.39.1절). 파일 크기 상한 초과
+// 1항 구조 검증), 오디오 쿠킹 칸(rate 범위·배수 — AudioSystem 3.39.1절), 다층 표면 예산(범위 —
+// LayeredSurface 8.4절). 파일 크기 상한 초과
 // CapacityExceeded, 읽기 오류는 그 오류, 할당 실패. 실패하면 out은 정해지지 않는다.
 ROCKS_TARGETPROFILES_API Result<void>
 ReadTargetProfile(const TargetProfileContext& context, StringView id, TargetProfile& out,

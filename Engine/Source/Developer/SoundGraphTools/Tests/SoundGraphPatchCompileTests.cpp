@@ -568,6 +568,13 @@ TEST(SoundGraphPatch_TwoCallsKeepScopes) {
     }
 
     CHECK(same);
+
+    // 노드 키(3.60b절)는 사본마다 다르다. 겹치면 빌더가 거부한다.
+    SoundGraphCompileInput keyedInput = InputOf(again, &patches, {});
+    keyedInput.keepNodeKeys = true;
+    auto keyed = CompileSoundGraph(keyedInput, env.allocator, againDiagnostics);
+    REQUIRE(keyed);
+    CHECK(keyed.Value()->NodeKeys().Size() == keyed.Value()->Nodes().Size());
 }
 
 // 중첩 Patch: Outer(A → Pass X, Pass Y × 2 → Z)를 부르면 바깥 1.5 → 3.0이다.

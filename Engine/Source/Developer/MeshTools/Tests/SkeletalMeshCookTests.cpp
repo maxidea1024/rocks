@@ -992,7 +992,8 @@ TEST(SkeletalMeshCook_HitRejections) {
 }
 
 // 너겟 키: 메시 본(pose)·LOD 머티리얼 맵·스킨 설정은 키를 바꾸고, 화면 크기·LOD 전환 여유·minLod·
-// bounds 확장은 바꾸지 않는다(너겟 밖 값). 스켈레톤 참조는 키가 읽지 않는다(6.7.2절 3).
+// bounds 확장·내용 원본의 파일 기록은 바꾸지 않는다(너겟 밖 값). 스켈레톤 참조는 키가 읽지
+// 않는다(6.7.2절 3).
 TEST(SkeletalMeshCook_NuggetKeys) {
     CookScene scene;
     REQUIRE(scene.ready);
@@ -1012,7 +1013,8 @@ TEST(SkeletalMeshCook_NuggetKeys) {
               value.sourceLods[0].lodHysteresis = 0.1f;
               value.minLod.defaultValue = 1;
               value.positiveBoundsExtension = Vec3d(1.0, 2.0, 3.0);
-              return true;
+              value.contentSources.last = SkeletalMeshContent::Geometry;
+              return value.contentSources.geometry.path.TryAssign("Art/Body.glb").IsOk();
           }) == base);
     const ContentHash poseKey = keyAfter([](SkeletalMesh& value) noexcept {
         value.bones.referencePose[1].translation.x += 1.0;

@@ -152,7 +152,9 @@ SoundGraphInstance::SoundGraphInstance(Allocator& allocator,
       clipPlayers_(allocator), bankArrays_(allocator), bankArrayIndex_(allocator),
       pinAddresses_(allocator), nodeStates_(allocator), nodeResources_(allocator),
       values_(allocator), triggers_(allocator), triggersSeen_(allocator), channels_(allocator),
-      beatClockRefs_(allocator) {
+      beatClockRefs_(allocator), carryPairs_(allocator), carrySlots_(allocator),
+      carryInputs_(allocator), previousOwners_(allocator), ownerViews_(allocator),
+      takenStreams_(allocator) {
 }
 
 SoundGraphInstance::~SoundGraphInstance() noexcept {
@@ -524,12 +526,16 @@ void SoundGraphInstance::InitializeNodes() noexcept {
     const Span<const SoundGraphNodeRecord> nodes = program_->Nodes();
     for (usize index = 0; index < nodes.Size(); ++index) {
         // 노드마다 자기 번호를 받는다(seed −1 난수 노드가 노드마다 다른 stream을 쓴다 — 3.57.5절).
-        SoundNodeEnvironment nodeEnvironment = environment_;
-        nodeEnvironment.node = nodes[index].sourceNode;
-        nodeEnvironment.shared = shared_ ? shared_->Block(static_cast<uint32>(index)) : nullptr;
-        nodeEnvironment.resource = nodeResources_[index];
-        nodes[index].type->init(nodeStates_[index], nodes[index].settings, nodeEnvironment);
+        nodes[index].type->init(nodeStates_[index], nodes[index].settings, NodeEnvironment(index));
     }
+}
+
+SoundNodeEnvironment SoundGraphInstance::NodeEnvironment(usize index) const noexcept {
+    SoundNodeEnvironment environment = environment_;
+    environment.node = program_->Nodes()[index].sourceNode;
+    environment.shared = shared_ ? shared_->Block(static_cast<uint32>(index)) : nullptr;
+    environment.resource = nodeResources_[index];
+    return environment;
 }
 
 void SoundGraphInstance::ApplyParameters() noexcept {
@@ -570,8 +576,49 @@ void SoundGraphInstance::ApplyParameters() noexcept {
     playPending_ = false;
 }
 
+Result<void> SoundGraphInstance::SetProbes(SharedPtr<SoundGraphProbeSet> probes) noexcept {
+    if (probes && probes->Program() != program_.Get()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    waitingProbes_ = Move(probes);
+    probesWaiting_ = true;
+    CollectProbes();
+    return Result<void>::Success();
+}
+
+void SoundGraphInstance::CollectProbes() noexcept {
+    // AudioRT가 받은 주소는 그 묶음이 살아 있는 동안만 견준다(앞 묶음은 받은 뒤에 놓는다).
+    if (platform::AtomicLoad<platform::MemoryOrder::Acquire>(&probeSeen_) != offeredProbes_.Get()) {
+        return;
+    }
+
+    retiredProbes_.Reset();
+    if (!probesWaiting_) {
+        return;
+    }
+
+    retiredProbes_ = Move(offeredProbes_);
+    offeredProbes_ = Move(waitingProbes_);
+    probesWaiting_ = false;
+    platform::AtomicStore<platform::MemoryOrder::Release>(&probeOffer_, offeredProbes_.Get());
+}
+
+SoundGraphProbeSet* SoundGraphInstance::AcceptProbes() noexcept {
+    SoundGraphProbeSet* probes = platform::AtomicLoad<platform::MemoryOrder::Acquire>(&probeOffer_);
+    platform::AtomicStore<platform::MemoryOrder::Release>(&probeSeen_, probes);
+    return blockFade_.IsRetiring() ? nullptr : probes;
+}
+
 void SoundGraphInstance::RenderBlock() noexcept {
+    SoundGraphProbeSet* probes = AcceptProbes();
+    const SoundGeneratorWaveTableBanks* banks = waveTableBanks_.Get();
     ApplyParameters();
+    usize probe = 0;
+    for (; probes != nullptr && probe < probes->InputCount(); ++probe) {
+        probes->Write(probe, SlotAddress(program_->Inputs()[probes->OutputAt(probe)].slot), banks);
+    }
+
     const Span<const SoundGraphNodeRecord> nodes = program_->Nodes();
     for (usize index = 0; index < nodes.Size(); ++index) {
         const SoundGraphNodeRecord& node = nodes[index];
@@ -582,7 +629,12 @@ void SoundGraphInstance::RenderBlock() noexcept {
         context.environment = &environment_;
         context.frames = SoundGraphBlockFrames;
         context.mixFrame = blockMixFrame_;
+        context.fade = blockFade_;
         node.type->execute(nodeStates_[index], context);
+        // 칸은 뒤의 노드가 다시 쓸 수 있어 바로 읽는다(3.60b.4절).
+        for (; probes != nullptr && probes->IsNodeAt(probe, static_cast<uint32>(index)); ++probe) {
+            probes->Write(probe, context.outputs[probes->OutputAt(probe)], banks);
+        }
     }
 
     if (environment_.services != nullptr) {
@@ -644,6 +696,11 @@ void SoundGraphInstance::Reset() noexcept {
         clipStreams_->ReleaseChunks();
     }
 
+    // 교체로 넘겨받은 디코더는 앞 소유자의 테이블에 있다(3.60b절).
+    for (SoundGraphClipStreams* streams : takenStreams_) {
+        streams->ReleaseChunks();
+    }
+
     platform::MemoryZero(arena_, arenaBytes_);
     ApplyConstants();
     InitializeNodes();
@@ -685,11 +742,17 @@ void SoundGraphGenerator::Generate(const audio::PlanarView& out) noexcept {
                 return;
             }
 
+            // 상태를 잇는 시간도 이 블록의 시간이다(3.60b절).
+            const uint64 begin = platform::MonotonicNanoseconds();
             // 교체(3.57.10절): 제어 쪽이 내놓은 새 인스턴스를 블록 경계에서 받는다.
             if (platform::AtomicLoad<platform::MemoryOrder::Acquire>(&replaceState_) ==
                 ReplaceOffered) {
                 previous_ = Move(instance_);
                 instance_ = Move(incoming_);
+                if (carryState_) {
+                    instance_->CarryFrom(*previous_);
+                }
+
                 fadeDone_ = 0;
                 platform::AtomicStore<platform::MemoryOrder::Release>(
                     &replaceState_, fadeFrames_ == 0 ? ReplaceRetired : ReplaceFading);
@@ -701,10 +764,16 @@ void SoundGraphGenerator::Generate(const audio::PlanarView& out) noexcept {
             const uint64 mixFrame = started_ && generated_ >= startSource_
                                         ? startMix_ + (generated_ - startSource_)
                                         : NoSoundMixFrame;
-            const uint64 begin = platform::MonotonicNanoseconds();
+            // 새 인스턴스를 먼저 돌린다(밖과 이어진 노드가 이 순서를 쓴다 — 3.60b절).
+            SoundBlockFade fade;
+            fade.frames = fading ? fadeFrames_ : 0;
+            fade.done = fadeDone_;
             instance_->SetBlockMixFrame(mixFrame);
+            instance_->SetBlockFade(fade);
             instance_->RenderBlock();
             if (fading) {
+                fade.retiring = true;
+                previous_->SetBlockFade(fade);
                 // 옛 인스턴스의 끝(OnFinished)은 보지 않는다 — 새 인스턴스가 끝을 정한다.
                 previous_->SetBlockMixFrame(mixFrame);
                 previous_->RenderBlock();
@@ -779,7 +848,8 @@ void SoundGraphGenerator::Generate(const audio::PlanarView& out) noexcept {
 }
 
 Result<void> SoundGraphGenerator::OfferReplacement(UniquePtr<SoundGraphInstance> next,
-                                                   uint32 fadeFrames) noexcept {
+                                                   uint32 fadeFrames,
+                                                   SoundGraphReplaceMode mode) noexcept {
     if (!next || next->Program().OutputChannels() != channels_ ||
         next->Environment().mixRate != sampleRate_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -790,6 +860,13 @@ Result<void> SoundGraphGenerator::OfferReplacement(UniquePtr<SoundGraphInstance>
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
+    carryState_ = mode == SoundGraphReplaceMode::KeepState;
+    if (carryState_) {
+        if (auto prepared = next->PrepareCarry(*instance_); !prepared) {
+            return prepared;
+        }
+    }
+
     incoming_ = Move(next);
     fadeFrames_ = fadeFrames;
     platform::AtomicStore<platform::MemoryOrder::Release>(&replaceState_, ReplaceOffered);
@@ -798,6 +875,7 @@ Result<void> SoundGraphGenerator::OfferReplacement(UniquePtr<SoundGraphInstance>
 
 void SoundGraphGenerator::CollectRetired() noexcept {
     if (platform::AtomicLoad<platform::MemoryOrder::Acquire>(&replaceState_) == ReplaceRetired) {
+        instance_->AdoptPrevious(*previous_);
         previous_.Reset();
         platform::AtomicStore<platform::MemoryOrder::Release>(&replaceState_, ReplaceIdle);
     }
@@ -835,6 +913,11 @@ uint64 SoundGraphGenerator::EndFrame() const noexcept {
 }
 
 void SoundGraphGenerator::Reset() noexcept {
+    // 페이드 중이면 끝낸다. 옛 인스턴스가 이은 노드의 짝(3.60b절)이 처음 상태로 돌아간다.
+    if (platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&replaceState_) == ReplaceFading) {
+        platform::AtomicStore<platform::MemoryOrder::Release>(&replaceState_, ReplaceRetired);
+    }
+
     instance_->Reset();
     blockRead_ = SoundGraphBlockFrames;
     blockValid_ = SoundGraphBlockFrames;

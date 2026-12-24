@@ -16,7 +16,7 @@
 | NV6 | off-mesh link(UE `ANavLinkProxy`·`FNavigationLink` 데이터), 비동기 질의, 경로 무효화 통지, `RandomPointInNavigableRadius`(6장 — NV6a1·a2·b·c·d) | NV4 |
 | NV7 | crowd(DetourCrowd — UE `UCrowdManager`), sliced 경로 질의(crowd 경로 대기열 — ND32)(7장 — NV7a1·a2·a3·a4·b1·b2) | NV6 |
 | NV8 | 디버그 표시(UE `UNavMeshRenderingComponent` 몫) | NV2, CR23(렌더 RS13) |
-| NV9 | 월드 스트리밍 셀의 navigation 데이터(8장 — NV9a·b·c·d) | NV5, 월드 스트리밍 WS7 |
+| NV9 | 월드 스트리밍 셀의 navigation 데이터(8장 — NV9a·b·c·d·e) | NV5, 월드 스트리밍 WS7 |
 
 CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM16 순이다. 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push.
 
@@ -488,3 +488,8 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 89(2026-12-15): CM16a2a 구현 리뷰 반영 — 전체 빌드 뒤 구독 맞추기, component 안 주인 Primitive·원소 실패 격리와 Warning(문맥 `warnings`), 수집 거부는 OutOfMemory 아닌 모든 오류, 차이 28(agent 높이 넓힘 순서).
 - 개정 95(2026-12-23): NV9 상세(8장 08-StreamingCells.ko.md) — 월드 스트리밍 셀의 navigation 데이터. tile 묶음을 쿠킹이 셀에 나눠 실음(ND61–ND63), 주 데이터는 좌표 목록만(ND64), 셀 오르내림 통지(ND68), 층에 든 Actor(ND69), Tryout(ND70), 차이 60–63.
 - 개정 96(2026-12-23): NV9 설계 리뷰 반영 — 8.7절을 "바뀐 좌표" 집합으로 다시 씀(셀 재로드 뒤에도 실행 중 바뀜 유지, 옆 셀 형상이 나중에 오면 다시 짓기), 저장 셀 표지 `baseNavigation`을 쿠킹이 계산, 주 맵 교체와 좌표별 job 버리기(8.6절), 나눠 싣는 쿠킹과 셀 읽기를 NV9b에 함께 둠, 층 판정은 묶음이 확정한 층 가운데 하나라도.
+- 개정 97(2026-12-23): NV9b 구현 반영 — 주 Level을 뗄 때 유령 tile은 있는 tile을 훑어 지우고 미상주로 두지 않음, job 버림 표지, 처음 tile 자리 상한 16,384(8.6절), 할당 실패는 스트리밍하지 않는 레벨의 쿠킹도 멈춤, 클라이언트 전용 격자 알림은 로그만(8.4절). 리뷰 반영 — 셀 알림에 셀 번호, 미상주로 막는 좌표의 범위(8.6절), 붙이는 시간은 NV9c와 함께 처음 빌드할 때 잼.
+- 개정 98(2026-12-23): NV9c 구현 반영(8.7절) — 해제 통지는 파괴 이유로 가름, 앞 맵의 레벨에서 온 통지와 새 주 데이터가 붙기 전에 쌓인 통지는 새 맵의 바뀜이 아님, 전체 다시 짓기는 처리하지 않은 실행 중 바뀜을 먼저 적음(링크와 nav 관여 Component의 대기 포함), 시작 전 편입 규칙이 영구 Level과 nav 관여 Component를 덮음.
+- 개정 99(2026-12-23): NV9d 상세(8.8절) — 뺄 Actor는 셀 나누기 함수로 정함, `ExportLevelData`가 뺄 Actor 목록을 받아 그 Actor가 닿는 좌표만 `BuildSubset`으로 다시 지음, 경계 volume은 층과 무관, 층 종류 읽기 실패와 옛 데이터의 규칙. 8.10절의 `Editor` 층 문장을 바로잡음(그 층에만 든 벽은 막는다).
+- 개정 100(2026-12-24): NV9 붙이기·떼기·자리 키우기 시간을 재서 적음(8.6절 비용), 기본 묶음이 한 프레임을 넘어 NV9e 추가(여러 프레임에 나눠 붙이기 ND71, 다시 잇지 않는 자리 키우기 ND72)
+- 개정 101(2026-12-24): NV9e 상세와 구현(8.6.1·8.6.2절) — 셀 tile의 붙이기·떼기를 줄 하나에 쌓아 Tick마다 `maxStreamedTilesPerTick`개씩, 편입 데이터는 byte를 옮겨 받을 수 있는 `LevelNavigationData`, `HasPendingLevelTiles`·`OnStreamingBlocked`, 자리 키우기는 Detour navmesh를 바꾸지 않아 crowd 다시 묶기를 거둠(5.5·6.4·6.5·6.11·7.6절), 비용을 다시 재서 표를 새로 씀(8.6절)

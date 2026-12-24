@@ -71,6 +71,19 @@ TEST(LightFunctionAtlas_SlotsFollowDistanceAndShare) {
     CHECK(slotOfRow[4] == render::LightFunctionNoSlot);
     CHECK(slotOfRow[5] == render::LightFunctionNoSlot);
 
+    // 광원 상한 2: 가까운 둘(행 1·2)만 slot을 받고 나머지는 넘침으로 세지 않는다(53.1절 FU1).
+    for (uint32& slot : slotOfRow) {
+        slot = render::LightFunctionNoSlot;
+    }
+
+    auto limited = render::AssignLightFunctionSlots(
+        Span<render::LightFunctionCandidate>(candidates), 3, slots, Span<uint32>(slotOfRow), 2);
+    REQUIRE(limited);
+    CHECK(limited.Value() == 0 && slots.Size() == 2);
+    CHECK(slotOfRow[1] == 0 && slotOfRow[2] == 1);
+    CHECK(slotOfRow[0] == render::LightFunctionNoSlot);
+    CHECK(slotOfRow[3] == render::LightFunctionNoSlot);
+
     render::LightFunctionCandidate outside[] = {{6, Material(5), 0.0}};
     CHECK(render::AssignLightFunctionSlots(Span<render::LightFunctionCandidate>(outside), 3, slots,
                                            Span<uint32>(slotOfRow))

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Core/Containers/Span.h>
+#include <Core/Containers/Array.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Engine/Engine.h>
@@ -36,7 +36,7 @@ inline constexpr usize TryoutProgramFileBytes = 1024;
 // 사용(ShellTryout::StartSession):
 //   ShellTryoutSparks sparks(allocator, scripts, known, &NotifyFunction, this);
 //   if (!sparks.Boot(tryoutSettings)) { /* 시작 실패 */ }
-//   sparks.AddEngineSubsystems(storage, count);
+//   if (!sparks.AddEngineSubsystems(subsystems)) { /* 시작 실패 */ }
 //
 // 수명: 시작 한 번 동안 쓴다(ProgramFile view는 이 객체가 살아 있는 동안). UI 스레드 전용이다.
 class ShellTryoutSparks final {
@@ -70,9 +70,8 @@ public:
         return scripts_ ? programFile_.View() : StringView();
     }
 
-    // Scripts()면 storage[count]에 ScriptGameSubsystem::Type()을 더한다. 칸이 모자라면 Fatal이다
-    // (칸 수는 호출자의 상수 — 넘치면 호출자 계약 위반).
-    void AddEngineSubsystems(Span<EngineSubsystemType> storage, usize& count) const noexcept;
+    // Scripts()면 subsystems 뒤에 ScriptGameSubsystem::Type()을 더한다. 오류는 할당 실패다.
+    Result<void> AddEngineSubsystems(Array<EngineSubsystemType>& subsystems) const noexcept;
 
 private:
     // 판정을 기록·알림으로 바꾼다. 목록으로 시작하면 참이다.

@@ -44,12 +44,9 @@ constexpr uint32 IntegerRange = 1u << 20;
 constexpr double CatmullRomAbsolute = 1.0e-2;
 constexpr double LutAbsolute = 2.0e-3;
 
-// --- 공용 장치 보조 ---
+} // namespace
 
-struct StorageBuffer {
-    BufferHandle buffer;
-    BufferViewHandle view;
-};
+// --- 공용 장치 보조 ---
 
 void Release(Device& device, StorageBuffer& storage) noexcept {
     if (!storage.view.IsNull()) {
@@ -63,7 +60,6 @@ void Release(Device& device, StorageBuffer& storage) noexcept {
     storage = {};
 }
 
-// 0으로 시작하는 쓰기 버퍼와 그 쓰기 view(구조화 또는 raw)를 만든다.
 bool CreateStorage(Device& device, Allocator& allocator, uint32 bytes, uint32 stride, bool indirect,
                    StorageBuffer& out) noexcept {
     Array<uint8> zeros(allocator);
@@ -97,7 +93,6 @@ bool CreateStorage(Device& device, Allocator& allocator, uint32 bytes, uint32 st
     return true;
 }
 
-// 활성 집합의 (타입, 퍼뮤테이션) compute 파이프라인이다(쓰기 버퍼 slot 0 = writable).
 Result<PipelineHandle> ComputePipeline(Device& device, const shaders::ShaderTypeDesc& type,
                                        uint32 permutation, StringView writable) noexcept {
     render::ShaderSet* set = shaders::ActiveSet();
@@ -140,6 +135,8 @@ void PrintDeviceError(Device& device) noexcept {
     printf("    device error: %.*s\n", static_cast<int>(device.LastError().ByteCount()),
            device.LastError().Data());
 }
+
+namespace {
 
 // --- ComputeDispatch 함수(CPU 기준) ---
 

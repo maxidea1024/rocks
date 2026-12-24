@@ -64,8 +64,14 @@ public:
     void SetMaterialTime(const UiMaterialTime& time) noexcept;
     const UiMaterialTime& MaterialTime() const noexcept;
 
-    // 대상으로 닫지 않은 pass를 버린다(기록 실패 뒤).
-    void DiscardPending() noexcept;
+    // 대상으로 닫지 않은 pass를 버린다(기록 실패 뒤). keep을 주면 먼저 쌓은 keep개는 남긴다 — 다른
+    // 화면의 pass가 같은 버퍼에 먼저 쌓여 있을 때 자기 pass만 버린다.
+    //
+    // 사용 예:
+    //   const usize before = buffer.PendingPassCount();
+    //   if (!recorder.Record(root, frame, width, height, buffer)) { buffer.DiscardPending(before);
+    //   }
+    void DiscardPending(usize keep = 0) noexcept;
 
     usize PendingPassCount() const noexcept;
     Span<const UiDrawTarget> Targets() const noexcept;

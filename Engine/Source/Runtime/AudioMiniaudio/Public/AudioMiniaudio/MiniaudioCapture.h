@@ -34,8 +34,10 @@ struct MiniaudioCaptureOptions {
 //   점유 Busy, 할당 실패 OutOfMemory, 그 밖 Unsupported이고 ma_result를 LastNativeError로 남긴다.
 //   voiceProcessing이면 Android 입력 preset이 음성 통화(에코 제거), 아니면 음성 인식(가공
 //   최소)이다.
-// - iOS: 모바일 오디오 세션(AU9e) 전까지 장치 backend의 Open·EnumerateDevices는 context를 만들지
-//   않고 UnsupportedCapability와 Warning이다(출력의 Ambient 세션 범주를 바꾸지 않게).
+// - iOS: 연 동안 앱의 오디오 세션이 PlayAndRecord로 바뀐다(3.62.7절). 이 범주는 무음 스위치를
+//   따르지 않는다. 소리가 나가는 길이 달라지면 출력 장치도 교체된다. 전화 같은 인터럽션이 오면
+//   장치를 잃으므로, 끝난 뒤(AudioFocusGained) 다시 연다. 인터럽션 중의 Open은 Busy다. 입력 장치는
+//   연 capture가 있을 때만 EnumerateDevices에 나오므로 처음에는 기본 장치로 연다.
 // - Stop은 돌아오면 콜백이 없다(gate 장벽). Close는 Stop을 포함한다.
 // - Name은 Open 뒤 실제 OS backend 이름(예: "WASAPI")이고, 그 전에는 "miniaudio"다.
 ROCKS_AUDIOMINIAUDIO_API Result<UniquePtr<AudioCaptureBackend>>

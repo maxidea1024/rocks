@@ -50,8 +50,9 @@ ROCKS_LAUNCH_API void SetActivityListener(ActivityListener* listener) noexcept;
 // 지금 액티비티다(APK가 아니면 nullptr). 수명은 프로세스와 같다(onDestroy 뒤 프로세스가 끝난다).
 ROCKS_LAUNCH_API ANativeActivity* CurrentActivity() noexcept;
 
-// 액티비티 수명 표지다(Docs/Design/AudioSystem 3.57.45.7절 — 마이크 권한 판정). 앱 수명 큐(오디오
-// AU9e)와 별개인 최소 표지다. 어느 스레드에서든 읽는다. APK가 아니면 0·false다.
+// 액티비티 수명 표지다(Docs/Design/AudioSystem 3.57.45.7절 — 마이크 권한 판정). 앱 수명 큐
+// (<Platform/AppLifecycle.h>)와 별개인 최소 표지다. 어느 스레드에서든 읽는다. APK가 아니면
+// 0·false다.
 // - PauseCount·ResumeCount: onPause·onResume마다 하나씩 오른다.
 // - IsResumed: 마지막 수명 콜백이 onResume이다(onPause 뒤 거짓).
 ROCKS_LAUNCH_API uint64 PauseCount() noexcept;

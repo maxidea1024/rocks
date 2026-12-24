@@ -32,6 +32,8 @@
 //   }
 namespace rocks::soundgraph {
 
+struct SoundGraphProbeTable;
+
 // 컴파일 입력이다. 모두 컴파일 동안 살아 있어야 한다.
 struct SoundGraphCompileInput {
     const nodegraph::GraphDocument& document;
@@ -65,15 +67,21 @@ struct SoundGraphCompileInput {
     // 3.57.47절 f10d2). 프로그램은 이 순서의 칸(AddWaveTableBankSlot)을 갖고 문서 WaveTableBank
     // 값은 이 안 번호가 된다(없으면 UnresolvedWaveTableBank, 한도를 넘으면 TooManyWaveTableBanks).
     Span<const Guid> waveTableBanks = {};
+    // 런타임 노드마다 키를 남긴다(3.60b절 — 편집기 미리듣기가 재생 중 그래프를 바꿀 때 상태를 잇는
+    // 짝). 쿠킹 컴파일은 끈다.
+    bool keepNodeKeys = false;
 };
 
 // 문서를 프로그램으로 컴파일한다. 진단(Warning 포함)을 diagnostics 끝에 더한다. 오류: 문서
 // 오류(Error 진단이 하나 이상 — 위치·코드는 diagnostics) InvalidArgument, catalog가 등록되지 않음
-// NotFound, 이름 조회 오류, 할당 실패. 같은 문서·같은 clip이면 같은 프로그램이다(결정적). 스레드:
+// NotFound, 이름 조회 오류, 할당 실패. probes가 있으면 성공했을 때 문서 출력 핀의 출처를 채운다
+// (3.60b.4절 — 편집기의 값 표시, 프로그램은 probes가 없을 때와 같다). 실패하면 probes 내용은
+// 정해지지 않는다. 같은 문서·같은 clip이면 같은 프로그램이다(결정적). 스레드:
 // 어느 스레드든 된다(문서·registry·catalog를 읽기만 한다 — 등록 변경과 같이 돌리지 않는다).
 ROCKS_SOUNDGRAPHTOOLS_API Result<SharedPtr<const SoundGraphProgram>>
 CompileSoundGraph(const SoundGraphCompileInput& input, Allocator& allocator,
-                  nodegraph::GraphDiagnosticList& diagnostics) noexcept;
+                  nodegraph::GraphDiagnosticList& diagnostics,
+                  SoundGraphProbeTable* probes = nullptr) noexcept;
 
 // input.document를 Patch로 검사한다(3.57.46절 — 편집기가 Patch를 저장·컴파일할 때). 같은 컴파일
 // 경로를 Patch 모드로 돈다: 출력 노드는 선택(MissingOutput 없음), 입력은 각자 기본값, 출력 노드·값

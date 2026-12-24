@@ -186,6 +186,9 @@ bool ConstantOpOf(IrOp op, MaterialConstantOp& out) noexcept {
     case IrOp::SubsurfaceProfile:
         out = MaterialConstantOp::SubsurfaceProfile;
         return true;
+    case IrOp::ToonProfile:
+        out = MaterialConstantOp::ToonProfile;
+        return true;
     default:
         return false;
     }
@@ -228,14 +231,16 @@ bool AllPresent(Span<const uint32> list) noexcept {
 bool ValidConstantLinks(const MaterialArtifactConstantSource& source,
                         const MaterialArtifactLinks& links) noexcept {
     usize profileSteps = 0;
+    usize toonSteps = 0;
     for (const material::IrValue& step : source.steps) {
         profileSteps += step.op == IrOp::SubsurfaceProfile ? 1 : 0;
+        toonSteps += step.op == IrOp::ToonProfile ? 1 : 0;
     }
 
     if (links.textures.Size() != source.textures.Size() ||
         links.textureParameters.Size() != source.textures.Size() ||
-        links.subsurfaceProfiles.Size() != profileSteps || !AllPresent(links.parameters) ||
-        !AllPresent(links.textures)) {
+        links.subsurfaceProfiles.Size() != profileSteps || links.toonProfiles.Size() != toonSteps ||
+        !AllPresent(links.parameters) || !AllPresent(links.textures)) {
         return false;
     }
 
@@ -277,6 +282,7 @@ Result<void> MakeMaterialArtifactConstants(const MaterialArtifactConstantSource&
     }
 
     usize profileStep = 0;
+    usize toonStep = 0;
     for (const material::IrValue& step : source.steps) {
         material::MaterialConstantInstruction instruction;
         if (!ConstantOpOf(step.op, instruction.op) ||
@@ -294,15 +300,18 @@ Result<void> MakeMaterialArtifactConstants(const MaterialArtifactConstantSource&
             instruction.immediates[index] = step.immediate[index];
         }
 
-        // SubsurfaceProfile의 asset id는 artifact 주인 profile 번호가 된다(Renderer 32.6.5절).
-        if (step.op == IrOp::SubsurfaceProfile) {
+        // SubsurfaceProfile·ToonProfile의 asset id는 artifact 주인 profile 번호가 된다(Renderer
+        // 32.6.5절, ToonShading 4.2절).
+        if (step.op == IrOp::SubsurfaceProfile || step.op == IrOp::ToonProfile) {
+            const bool toon = step.op == IrOp::ToonProfile;
             for (usize index = 0; index < material::MaterialConstantImmediates; ++index) {
                 instruction.immediates[index] = 0;
             }
 
             instruction.immediates[material::MaterialConstantTableImmediate] =
-                links.subsurfaceProfiles[profileStep];
-            ++profileStep;
+                toon ? links.toonProfiles[toonStep] : links.subsurfaceProfiles[profileStep];
+            toonStep += toon ? 1 : 0;
+            profileStep += toon ? 0 : 1;
         }
 
         // Parameter·Texture의 즉시값 [3]은 artifact 파라미터·텍스처 slot 번호 그대로다(값의 표와

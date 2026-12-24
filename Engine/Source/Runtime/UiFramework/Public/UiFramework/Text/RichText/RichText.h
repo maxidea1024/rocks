@@ -27,7 +27,7 @@ class RichTextLinkTarget;
 // 바뀌는 곳에서만 run을 나눠 TextShaper::ShapeRuns로 셰이핑하고, 색·밑줄·취소선·바탕은 클러스터
 // 장식으로 입힌다. 인라인 객체(Element·아이콘·이미지)는 U+FFFC 클러스터 자리에 놓는다 —
 // 아이콘·이미지는 글자 위에 그리고, Element는 자식으로 입력을 받는다. 말줄임으로 숨은 객체는 크기
-// 0·HitTestInvisible로 놓는다(Tab에서도 빠진다). 툴팁 칸은 링크 href, 링크 밖이고 잘렸으면 전체
+// 0·Hidden으로 놓는다(Tab에서도 빠진다). 툴팁 칸은 링크 href, 링크 밖이고 잘렸으면 전체
 // 글자다(27.7·27.9절).
 //
 // 링크(27.7절 — <a href="…" id="…">): 보통 점선, hover·초점 실선 밑줄, 커서 Hand, href 툴팁. 왼쪽
@@ -63,7 +63,17 @@ public:
     const Text& GetText() const noexcept;
     // 태그를 벗긴 원문이다(인라인 객체 자리는 U+FFFC).
     StringView GetPlainText() const noexcept;
+    // 기본 글꼴과 색을 바꾸고 다시 만든다. 실패하면 앞 스타일과 화면을 유지한다.
     Result<void> SetTextStyle(const TextStyle& style) noexcept;
+    // 태그 없는 글자의 run 스타일이다(Docs/Design/UiToolkit 53.9.2절 5항). 값 있는 항목이
+    // TextStyle을 덮고, 태그 스타일은 이 스타일 안에 중첩된 것처럼 이것을 덮는다. 빈 글자의 줄
+    // 높이는 TextStyle 글꼴이 정하므로 크기는 TextStyle에도 같은 값을 준다. 바꾼 뒤 Refresh를
+    // 부른다.
+    //
+    // 사용 예(태그 없는 글자를 굵은 기울임·밑줄로):
+    //   rich.SetBaseRun({.typeface = Typeface::Bold, .italic = true, .underline = true});
+    //   (void)rich.Refresh();
+    void SetBaseRun(const RichTextRunStyle& style) noexcept;
     // 스타일 집합이다. 바꾼 뒤 Refresh를 부른다.
     RichTextStyleSet& Styles() noexcept;
     // 앱 데코레이터를 더한다(기본 데코레이터보다 먼저 본다 — 등록 순서). 다음 Refresh부터 쓴다.
@@ -78,8 +88,24 @@ public:
     // 아닌데 셰이퍼가 없으면 NotReady다.
     Result<void> SetOverflow(TextOverflow overflow) noexcept;
     TextLabel* Label() const noexcept;
+    // 앞에서부터 count개 클러스터만 보인다(TextLabel::SetRevealedClusters 규칙 — 비면 모두, 크기와
+    // 줄은 그대로, SetText는 수를 바꾸지 않는다). 인라인 객체도 클러스터 하나다. 아직 드러나지 않은
+    // 인라인 Element는 Hidden이고(그리지도 누르지도 않고 Tab에서 빠진다), 링크는 드러난 글자만
+    // 누를 수 있다(한 글자도 없으면 Tab에서 빠진다). 접근성 글자는 처음부터 전체다. Initialize
+    // 전이면 NotReady다.
+    //
+    // 사용 예(새 대사를 처음부터):
+    //   (void)rich.SetRevealedClusters(0);
+    //   (void)rich.SetText(line);
+    //   ...                       // 시간이 흐를 때마다 수를 늘린다
+    //   (void)rich.SetRevealedClusters(shown);
+    Result<void> SetRevealedClusters(Optional<usize> count) noexcept;
+    Optional<usize> RevealedClusters() const noexcept;
+    // 지금 글자의 클러스터 수다(다 드러났는지 볼 때). 글자·언어·데코레이터가 바뀌면 달라진다.
+    usize ClusterCount() const noexcept;
 
-    // 시험·배치 확인: 인라인 객체 수·종류·지금 상자(이 요소 로컬, 말줄임으로 숨었으면 비어 있다).
+    // 시험·배치 확인: 인라인 객체 수·종류·지금 상자(이 요소 로컬, 말줄임으로 숨었거나 아직 드러나지
+    // 않았으면 비어 있다).
     usize ObjectCount() const noexcept;
     RichTextObjectKind ObjectKind(usize index) const noexcept;
     Optional<Box2<float>> ObjectBounds(usize index) const noexcept;
@@ -94,7 +120,8 @@ public:
     usize LinkCount() const noexcept;
     // index번 링크 값이다(다음 SetText·Refresh까지 유효). 범위 밖이면 빈 링크다.
     RichTextLink Link(usize index) const noexcept;
-    // 링크의 첫 보이는 조각 상자다(이 요소 로컬, 줄 높이). 말줄임으로 숨었으면 비어 있다.
+    // 링크의 첫 보이는 조각 상자다(이 요소 로컬, 줄 높이). 말줄임으로 숨었거나 아직 드러나지
+    // 않았으면 비어 있다.
     Optional<Box2<float>> LinkBounds(usize index) const noexcept;
     // 마우스가 올라간 링크 번호다. 없으면 MaxSize다.
     usize HoveredLink() const noexcept;
@@ -200,16 +227,26 @@ private:
         Optional<ColorRef> textColor{};
         // 그리기 실패(등록되지 않은 아이콘 키 등)를 이미 경고했는지다.
         mutable bool paintWarned = false;
-        // 말줄임으로 숨겨 HitTestInvisible로 바꾸기 전의 보이기 값이다(숨긴 동안만 있다).
+        // 숨겨(말줄임·드러내기) Hidden으로 바꾸기 전의 보이기 값이다(숨긴 동안만 있다).
         Optional<Visibility> hiddenVisibility{};
     };
 
     Result<void> Rebuild() noexcept;
     // 푼 마크업 source로 다시 분석한다. 실패하면 앞 화면 그대로다 — 레이블을 이미 바꾼 뒤의
-    // 실패(셰이핑 뒤 할당 실패 등)는 마지막으로 보인 글자(shownSource_)로 다시 만들어 되돌린다.
+    // 실패(셰이핑 실패 등)는 레이블만 앞 값으로 되돌린다(RestoreLabel). 인라인 Element는 앞 것이
+    // 남는다.
     Result<void> RebuildFrom(StringView source) noexcept;
     // RebuildFrom의 본체다. labelTouched는 레이블을 바꾸기 시작했으면 참이 된다.
     Result<void> BuildFrom(StringView source, bool& labelTouched) noexcept;
+    // 구간의 셰이핑 run을 runs 끝에 더한다.
+    static Result<void> BuildRuns(Span<const Segment> segments, Span<const ResolvedStyle> resolved,
+                                  Span<const ObjectRecord> objects,
+                                  Array<TextShapeRun>& runs) noexcept;
+    // 레이블을 셰이핑하고 objects의 클러스터를 찾아 크기를 넣는다.
+    Result<void> ShapeLabel(StringView plain, Span<const TextShapeRun> runs,
+                            const FontStyle& defaultFont, Span<ObjectRecord> objects) noexcept;
+    // 레이블을 마지막으로 성공한 값(plain_·segments_·objects_ 등)으로 다시 만든다.
+    Result<void> RestoreLabel() noexcept;
     // 문구를 이 요소의 창 언어로 푼다(트리 밖이면 원문, 빈 문구는 빈 글자). 해석 실패는
     // ResolveDisplayText가 Error 로그를 남기고 원문 패턴을 담으므로 성공으로 본다 — 메모리 부족만
     // 오류다.
@@ -231,7 +268,7 @@ private:
     Result<void> InstallToolTip() noexcept;
     Result<SharedPtr<Element>> MakeLinkToolTip() noexcept;
     // 잘렸을 때의 전체 글자 툴팁이다(같은 마크업·스타일·데코레이터의 새 RichText — 27.9절).
-    // 잘리지 않았으면 NotFound다.
+    // 잘리지 않았거나 아직 드러내는 중이면 NotFound다.
     Result<SharedPtr<Element>> MakeFullTextToolTip() noexcept;
     // 보이는 클러스터를 시각 순서로 돈다: visit(클러스터 번호, 줄 높이 상자) — 거짓이면 멈춘다.
     template <typename Visit>
@@ -271,6 +308,8 @@ private:
     Text text_;
     TextStyle style_{};
     RichTextStyleSet styles_;
+    // 태그 밖 run 스타일이다(SetBaseRun).
+    RichTextRunStyle baseRun_{};
     Array<SharedPtr<RichTextDecorator>> decorators_;
     SharedPtr<RichTextIconDecorator> iconDecorator_;
     SharedPtr<RichTextLinkDecorator> linkDecorator_;
@@ -291,6 +330,8 @@ private:
     Array<usize> clusterLinks_;
     // hover·초점을 입히기 전 클러스터 장식이다(링크는 점선).
     Array<LabelDecoration> baseDecorations_;
+    // 마지막으로 성공한 다시 만들기의 기본 글꼴이다(RestoreLabel이 쓴다).
+    FontStyle shownFont_{};
     LinkClickedHandler onLinkClicked_;
     usize hoveredLink_ = MaxSize;
     // 누른 링크와 그 포인터다(놓을 때 같은 링크 위이고 끌지 않았으면 연다).

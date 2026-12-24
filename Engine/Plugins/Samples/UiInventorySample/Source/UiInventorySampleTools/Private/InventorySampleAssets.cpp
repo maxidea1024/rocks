@@ -1,33 +1,30 @@
 #include <UiInventorySampleTools/InventorySampleAssets.h>
 
-#include <InputActions/InputAction.generated.h>
-#include <InputActions/InputContext.generated.h>
-#include <Localization/CodeTextId.h>
 #include <Object/ObjectRegistry.h>
 #include <UiInventorySample/InventoryEntryWidget.generated.h>
 #include <UiInventorySample/InventoryItemViewModel.generated.h>
 #include <UiInventorySample/InventorySampleNames.h>
 #include <UiInventorySample/InventoryScreen.generated.h>
 #include <UiInventorySample/InventoryViewModel.generated.h>
+#include <UiSampleContent/WidgetAssetBuilder.h>
 #include <UiWidget/Controls/ImageWidget.generated.h>
-#include <UiWidget/Core/PanelWidget.generated.h>
-#include <UiWidget/Core/Widget.generated.h>
-#include <UiWidget/Core/WidgetAsset.generated.h>
-#include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Layout/BorderWidget.generated.h>
 #include <UiWidget/Layout/HorizontalBoxWidget.generated.h>
-#include <UiWidget/Layout/StackWidgetSlot.generated.h>
 #include <UiWidget/Layout/VerticalBoxWidget.generated.h>
 #include <UiWidget/Layout/WidgetSwitcherWidget.generated.h>
 #include <UiWidget/Lists/ListViewWidget.generated.h>
 #include <UiWidget/Lists/TileViewWidget.generated.h>
 #include <UiWidget/Text/TextLabelWidget.generated.h>
-#include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
 #include <UiWidget/ViewModel/ViewModelConversions.generated.h>
 
 namespace rocks::inventory_sample {
 
 namespace {
+
+using commandlet_host::FieldIdOf;
+using commandlet_host::FunctionIdOf;
+using commandlet_host::MakeAssetText;
+using commandlet_host::WidgetAssetBuilder;
 
 // 에셋 문구의 Text id 앞 절반이다(뒤 절반이 번호).
 constexpr uint64 InventoryTextIdHigh = 0x494e565454455854ull;
@@ -59,207 +56,6 @@ constexpr float InventoryTileWidth = 220;
 constexpr Vec4 InventoryEntryPadding{10, 6, 10, 6};
 constexpr float InventoryIconSize = 20;
 constexpr float InventoryEntryGap = 10;
-
-// T의 도구 이름 name 필드 id다(없으면 빈 값 — 결합이 Compile에서 실패한다).
-template <class T>
-Guid FieldIdOf(StringView name) noexcept {
-    for (const FieldSchema& field : GeneratedType<T>::Schema().fields) {
-        const Span<const char> tool = EffectiveToolName(field);
-        if (StringView(tool.Data(), tool.Size()) == name) {
-            return field.id;
-        }
-    }
-
-    return {};
-}
-
-// T의 함수 name의 id다(없으면 빈 값).
-template <class T>
-Guid FunctionIdOf(StringView name) noexcept {
-    for (const FunctionSchema& function : GeneratedType<T>::Schema().functions) {
-        if (StringView(function.name.Data(), function.name.Size()) == name) {
-            return function.id;
-        }
-    }
-
-    return {};
-}
-
-// 고정 id 에셋 문구다.
-Result<Text> MakeAssetText(Guid id, StringView source) noexcept {
-    return Text::Localized(id, CodeTextSourceRevision(source), source);
-}
-
-Result<void> BuildAction(ObjectRegistry& objects, ObjectHandle asset, Guid textId,
-                         StringView displayName) noexcept {
-    const ObjectAccessContext access = objects.OwnerAccess();
-    ObjectAccessScope scope(access);
-    auto borrow = objects.ResolveForWrite<input::InputAction>(access, asset);
-    if (!borrow) {
-        return Result<void>::Failure(borrow.Error());
-    }
-
-    auto name = MakeAssetText(textId, displayName);
-    if (!name) {
-        return Result<void>::Failure(name.Error());
-    }
-
-    input::InputAction& action = *borrow.Value().Get().Value();
-    action.settings.description = Move(name.Value());
-    action.settings.valueType = input::InputValueType::Boolean;
-    return Result<void>::Success();
-}
-
-// 위젯 에셋 하나를 짓는 동안 쓰는 트리·ViewModel 자료다.
-class WidgetAssetBuilder {
-public:
-    explicit WidgetAssetBuilder(ObjectRegistry& objects) noexcept
-        : objects_(objects), access_(objects.OwnerAccess()) {
-    }
-
-    // asset의 트리와 ViewModel 자료를 만들고 controller를 정한다.
-    Result<void> Open(ObjectHandle asset, ClassRef<ui::UserWidget> controller) noexcept {
-        auto widgetAsset = objects_.ResolveForWrite<ui::WidgetAsset>(access_, asset);
-        if (!widgetAsset) {
-            return Result<void>::Failure(widgetAsset.Error());
-        }
-
-        ui::WidgetAsset& design = *widgetAsset.Value().Get().Value();
-        design.SetController(controller);
-        if (auto initialized = design.Initialize(objects_); !initialized) {
-            return initialized;
-        }
-
-        auto data = design.CreateExtension(objects_, GeneratedType<ui::ViewModelAssetData>::Id());
-        if (!data) {
-            return Result<void>::Failure(data.Error());
-        }
-
-        tree_ = design.Tree();
-        models_ = data.Value().Handle();
-        return Result<void>::Success();
-    }
-
-    // T Widget name을 만들어 parent의 마지막 자식으로 붙인다(빈 parent면 트리 root). layout이
-    // 있으면 상자 칸의 배치다.
-    template <class T>
-    Result<ObjectHandle> Add(ObjectHandle parent, StringView name,
-                             const ui::StackSlot* layout = nullptr) noexcept {
-        auto tree = objects_.ResolveForWrite<ui::WidgetTree>(access_, tree_);
-        if (!tree) {
-            return Result<ObjectHandle>::Failure(tree.Error());
-        }
-
-        ui::WidgetTree& hierarchy = *tree.Value().Get().Value();
-        auto made = hierarchy.ConstructWidget(objects_, GeneratedType<T>::Id(), name);
-        if (!made) {
-            return Result<ObjectHandle>::Failure(made.Error());
-        }
-
-        const ObjectHandle widget = made.Value().Handle();
-        if (parent.IsNull()) {
-            auto rooted = hierarchy.SetRoot(objects_, widget);
-            return rooted ? Result<ObjectHandle>::Success(widget)
-                          : Result<ObjectHandle>::Failure(rooted.Error());
-        }
-
-        auto panel = objects_.ResolveForWrite<ui::PanelWidget>(access_, parent);
-        if (!panel) {
-            return Result<ObjectHandle>::Failure(panel.Error());
-        }
-
-        auto slot = panel.Value().Get().Value()->AddChild(objects_, widget);
-        if (!slot) {
-            return slot;
-        }
-
-        if (layout != nullptr) {
-            const ui::StackSlot& placement = *layout;
-            auto placed =
-                Edit<ui::StackWidgetSlot>(slot.Value(), [&](ui::StackWidgetSlot& value) noexcept {
-                    return value.SetLayout(objects_, placement);
-                });
-            if (!placed) {
-                return Result<ObjectHandle>::Failure(placed.Error());
-            }
-        }
-
-        return Result<ObjectHandle>::Success(widget);
-    }
-
-    // handle의 T에 apply(T&)를 부른다(apply는 Result<void>를 돌려준다).
-    template <class T, class Apply>
-    Result<void> Edit(ObjectHandle handle, Apply&& apply) noexcept {
-        auto borrow = objects_.ResolveForWrite<T>(access_, handle);
-        return borrow ? apply(*borrow.Value().Get().Value())
-                      : Result<void>::Failure(borrow.Error());
-    }
-
-    // Manual ViewModel 정의 하나를 더한다.
-    Result<void> Define(Guid id, StringView name, TypeId type) noexcept {
-        ui::ViewModelDefinition definition(objects_.ObjectAllocator());
-        definition.id = id;
-        definition.type = type;
-        definition.creation = ui::ViewModelCreation::Manual;
-        if (auto named = definition.name.TryAssign(name); !named) {
-            return named;
-        }
-
-        return Edit<ui::ViewModelAssetData>(models_, [&](ui::ViewModelAssetData& data) noexcept {
-            return data.AddDefinition(definition);
-        });
-    }
-
-    // 정의 source의 sourceField를 widget의 targetField에 잇는다(OneWay). conversion이 있으면
-    // sourceField를 인자 하나로 받는 ViewModelConversions 함수다.
-    Result<void> Bind(Guid id, Guid source, Guid sourceField, ObjectHandle widget, Guid targetField,
-                      Guid conversion = {}) noexcept {
-        Guid target{};
-        {
-            auto borrow = objects_.Resolve<ui::Widget>(access_, widget);
-            if (!borrow) {
-                return Result<void>::Failure(borrow.Error());
-            }
-
-            target = borrow.Value().Get().Value()->StableId();
-        }
-
-        const bool converts = conversion != Guid{};
-        ui::ViewModelBinding binding{.id = id, .source = source};
-        binding.sourceField = converts ? Guid{} : sourceField;
-        binding.widget = target;
-        binding.targetField = targetField;
-        auto bound =
-            Edit<ui::ViewModelAssetData>(models_, [&](ui::ViewModelAssetData& data) noexcept {
-                return data.AddBinding(binding);
-            });
-        if (!bound || !converts) {
-            return bound;
-        }
-
-        Allocator& allocator = objects_.ObjectAllocator();
-        ui::ViewModelConversion convert(allocator);
-        convert.binding = id;
-        convert.owner = GeneratedType<ui::ViewModelConversions>::Id();
-        convert.function = conversion;
-        ui::ViewModelConversionArgument argument(allocator);
-        argument.source = source;
-        argument.sourceField = sourceField;
-        if (auto pushed = convert.arguments.TryPushBack(Move(argument)); !pushed) {
-            return pushed;
-        }
-
-        return Edit<ui::ViewModelAssetData>(models_, [&](ui::ViewModelAssetData& data) noexcept {
-            return data.AddConversion(convert);
-        });
-    }
-
-private:
-    ObjectRegistry& objects_;
-    ObjectAccessContext access_;
-    ObjectHandle tree_{};
-    ObjectHandle models_{};
-};
 
 // 엔트리의 Widget 넷을 만들고 결합한다.
 Result<void> BuildEntryTree(WidgetAssetBuilder& builder) noexcept {
@@ -465,49 +261,22 @@ Result<void> BuildScreenTree(WidgetAssetBuilder& builder) noexcept {
 } // namespace
 
 Result<void> BuildInventoryUseAction(ObjectRegistry& objects, ObjectHandle asset) noexcept {
-    return BuildAction(objects, asset, InventoryUseTextId, InventoryUseDisplayName);
+    return commandlet_host::BuildButtonAction(objects, asset, InventoryUseTextId,
+                                              InventoryUseDisplayName);
 }
 
 Result<void> BuildInventoryViewAction(ObjectRegistry& objects, ObjectHandle asset) noexcept {
-    return BuildAction(objects, asset, InventoryViewTextId, InventoryViewDisplayName);
+    return commandlet_host::BuildButtonAction(objects, asset, InventoryViewTextId,
+                                              InventoryViewDisplayName);
 }
 
 Result<void> BuildInventoryInputContext(ObjectRegistry& objects, ObjectHandle context,
                                         ObjectHandle use, ObjectHandle view) noexcept {
-    const ObjectAccessContext access = objects.OwnerAccess();
-    ObjectAccessScope scope(access);
-    auto borrow = objects.ResolveForWrite<input::InputContext>(access, context);
-    if (!borrow) {
-        return Result<void>::Failure(borrow.Error());
-    }
-
-    input::InputContext& owner = *borrow.Value().Get().Value();
-    const struct {
-        ObjectHandle asset;
-        Guid id;
-        Span<const StringView> keys;
-    } actions[] = {{use, InventoryUseActionId, InventoryUseKeys},
-                   {view, InventoryViewActionId, InventoryViewKeys}};
-    for (const auto& action : actions) {
-        if (auto linked = objects.AddReference(access, context, owner.actions, action.asset);
-            !linked) {
-            return linked;
-        }
-
-        for (const StringView key : action.keys) {
-            input::InputBinding binding(objects.ObjectAllocator());
-            binding.action = action.id;
-            if (auto assigned = binding.key.TryAssign(key); !assigned) {
-                return assigned;
-            }
-
-            if (auto added = owner.data.bindings.TryPushBack(Move(binding)); !added) {
-                return added;
-            }
-        }
-    }
-
-    return Result<void>::Success();
+    auto bound = commandlet_host::BindActionKeys(objects, context, use, InventoryUseActionId,
+                                                 InventoryUseKeys);
+    return bound ? commandlet_host::BindActionKeys(objects, context, view, InventoryViewActionId,
+                                                   InventoryViewKeys)
+                 : Move(bound);
 }
 
 Result<void> BuildInventoryEntry(ObjectRegistry& objects, ObjectHandle asset) noexcept {

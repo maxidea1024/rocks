@@ -740,6 +740,23 @@ Text CommandList::Describe(Guid id) const noexcept {
     return action && action->describe ? action->describe.Execute() : Text();
 }
 
+Text CommandList::LabelOf(Guid id) const noexcept {
+    auto action = Action(id);
+    if (action && action->label) {
+        if (Text live = action->label.Execute(); !live.IsEmpty()) {
+            return live;
+        }
+    }
+
+    const CommandInfo* info = commands_.Find(id);
+    return info != nullptr ? info->label.Clone() : Text();
+}
+
+bool CommandList::HasLiveLabel(Guid id) const noexcept {
+    auto action = Action(id);
+    return action && action->label.IsBound();
+}
+
 const CommandSet& CommandList::Definitions() const noexcept {
     return commands_;
 }

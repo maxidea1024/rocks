@@ -104,6 +104,7 @@ public sealed class PathSpelling
                 RedistributableFiles = FixAll(module.RedistributableFiles),
                 AdditionalInputs = FixAll(module.AdditionalInputs),
                 UnityExclude = FixAll(module.UnityExclude),
+                AndroidJavaDirectory = module.AndroidJavaDirectory is null ? null : Fix(module.AndroidJavaDirectory),
                 PrivatePchHeader = module.PrivatePchHeader is null ? null : Fix(module.PrivatePchHeader)
             }).ToArray()
         };

@@ -5,6 +5,7 @@
 #include <Core/Optional.h>
 #include <GraphView/GraphHit.h>
 #include <GraphView/GraphPreviewWire.h>
+#include <GraphView/GraphWireActivity.h>
 #include <GraphView/GraphWireLook.h>
 #include <GraphView/WirePainter.h>
 #include <UiCore/Element.h>
@@ -37,6 +38,8 @@ struct GraphWireEntry {
     // 그렸는지다(그리기 전 painted는 의미가 없다).
     GraphWireLook painted;
     bool paintedOnce = false;
+    // 마지막 그리기의 띠에서 가장 센 크기다(띠가 없으면 0 — 시험).
+    float paintedSignal = 0.0f;
     GraphWireSegments segments;
 };
 
@@ -114,6 +117,9 @@ public:
         return form_;
     }
 
+    // 연결선의 세기를 주는 쪽이다(빈 처리기면 평소 모양).
+    void SetActivitySource(GraphWireActivitySource&& source) noexcept;
+
     // 선분을 다시 나눈 횟수다(WirePainter::BuildCount).
     uint64 SegmentBuildCount() const noexcept {
         return painter_.BuildCount();
@@ -134,6 +140,8 @@ private:
     };
 
     bool Emphasized(const GraphWireEntry& wire) const noexcept;
+    Result<void> PaintSignal(ui::PaintList& list, GraphWireEntry& wire, Span<const float> history,
+                             int32 layer) const noexcept;
     void StartFade() noexcept;
     void StepFade() noexcept;
 
@@ -141,6 +149,8 @@ private:
     mutable Array<GraphWireEntry> wires_;
     mutable Array<PreviewEntry> previews_;
     mutable WirePainter painter_;
+    mutable GraphWireRibbon ribbon_;
+    GraphWireActivitySource activity_;
     Allocator& allocator_;
     GraphWireEmphasis emphasis_;
     GraphWireForm form_;

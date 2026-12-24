@@ -10,6 +10,9 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
 #include <SparksVm/VmSession.h>
+#include <World/World.h>
+#include <WorldSave/WorldSaveEngineSubsystem.h>
+#include <WorldSave/WorldSaveSubsystem.h>
 #include "ScriptSaveAllocator.h"
 #include "ScriptSaveLog.h"
 
@@ -33,6 +36,8 @@ enum class SaveFunction : uint32 {
     Exists,
     Delete,
     List,
+    CaptureWorld,
+    RestoreWorld,
     Count
 };
 
@@ -51,7 +56,9 @@ constexpr SaveFunctionInfo SaveFunctions[] = {{"Saves.New", ">x", true},
                                               {"Saves.SaveAndForget", "x,s>void", false},
                                               {"Saves.Exists", "s>x", false},
                                               {"Saves.Delete", "s>x", false},
-                                              {"Saves.List", ">x", false}};
+                                              {"Saves.List", ">x", false},
+                                              {"Saves.CaptureWorld", "x>R<void>", false},
+                                              {"Saves.RestoreWorld", "x>x", false}};
 static_assert(sizeof(SaveFunctions) / sizeof(SaveFunctions[0]) ==
               static_cast<usize>(SaveFunction::Count));
 
@@ -79,13 +86,18 @@ uint64 ScriptSaveBridge::ValueHash::operator()(uint64 value) const noexcept {
 ScriptSaveBridge::RequestSlot::RequestSlot() noexcept : slot(detail::ScriptSaveAllocator()) {
 }
 
-ScriptSaveBridge::ScriptSaveBridge(SaveGameSubsystem* saves) noexcept
-    : saves_(saves), requests_(detail::ScriptSaveAllocator()),
+ScriptSaveBridge::ScriptSaveBridge(SaveGameSubsystem* saves,
+                                   WorldSaveEngineSubsystem* worldSaves) noexcept
+    : saves_(saves), worldSaves_(worldSaves), requests_(detail::ScriptSaveAllocator()),
       freeRequests_(detail::ScriptSaveAllocator()), objects_(detail::ScriptSaveAllocator()),
       objectIndex_(detail::ScriptSaveAllocator()), types_(detail::ScriptSaveAllocator()) {
 }
 
 ScriptSaveBridge::~ScriptSaveBridge() {
+    if (restoreLink_) {
+        restoreLink_->bridge = nullptr;
+    }
+
     ReleaseAll();
 }
 
@@ -218,10 +230,12 @@ sparks::VmFaultKind ScriptSaveBridge::Call(void* context, uint64 value,
         type = bridge.types_[typeIndex];
     }
 
-    const bool named = function != SaveFunction::New && function != SaveFunction::List;
+    const bool world =
+        function == SaveFunction::CaptureWorld || function == SaveFunction::RestoreWorld;
+    const bool named = function != SaveFunction::New && function != SaveFunction::List && !world;
     const bool returns = function != SaveFunction::SaveAndForget;
     const bool takesData =
-        function == SaveFunction::Save || function == SaveFunction::SaveAndForget;
+        function == SaveFunction::Save || function == SaveFunction::SaveAndForget || world;
     if ((named && call.Buffers().Size() < 1) ||
         ((returns || takesData) && call.Refs().Size() < 1)) {
         return sparks::VmFaultKind::ContractViolation; // 묶을 때 맞췄다
@@ -247,6 +261,10 @@ sparks::VmFaultKind ScriptSaveBridge::Call(void* context, uint64 value,
         return bridge.CallRequest(Operation::Delete, type, data, slot, call);
     case SaveFunction::List:
         return bridge.CallRequest(Operation::List, type, data, slot, call);
+    case SaveFunction::CaptureWorld:
+        return bridge.CallCaptureWorld(data, call);
+    case SaveFunction::RestoreWorld:
+        return bridge.CallRequest(Operation::RestoreWorld, type, data, slot, call);
     default:
         return sparks::VmFaultKind::ContractViolation;
     }
@@ -292,6 +310,63 @@ sparks::VmFaultKind ScriptSaveBridge::CallSaveAndForget(ObjectHandle data,
     return sparks::VmFaultKind::None;
 }
 
+sparks::VmFaultKind ScriptSaveBridge::CallCaptureWorld(ObjectHandle data,
+                                                       sparks::VmHostCall& call) noexcept {
+    if (call.Scalars().Size() < 1) {
+        return sparks::VmFaultKind::ContractViolation; // 묶을 때 맞췄다
+    }
+
+    World* const world = session_->BoundWorld();
+    WorldSaveSubsystem* const worldSave =
+        world != nullptr ? world->GetSubsystem<WorldSaveSubsystem>() : nullptr;
+    if (worldSave == nullptr) {
+        ReportMissingWorldSave();
+        call.Scalars()[0] = sparks::VmErrorResultCode(sparks::VmScriptError::Failed);
+        return sparks::VmFaultKind::None;
+    }
+
+    ScriptHost& host = runtime_->Host();
+    Result<void> captured = Result<void>::Success();
+    {
+        auto borrowed = host.Registry().ResolveForWrite<SaveData>(host.Access(), data);
+        auto object =
+            borrowed ? borrowed.Value().Get() : Result<SaveData*>::Failure(borrowed.Error());
+        captured = object ? worldSave->Capture(*world, *object.Value())
+                          : Result<void>::Failure(object.Error());
+    }
+
+    if (captured) {
+        call.Scalars()[0] = 0;
+        return sparks::VmFaultKind::None;
+    }
+
+    if (captured.Error() == ErrorCode::OutOfMemory) {
+        call.Fail(captured.Error());
+        return sparks::VmFaultKind::None;
+    }
+
+    // 끝나는 World는 스크립트가 고칠 수 있는 실수라 까닭을 풀어 적는다.
+    if (captured.Error() == ErrorCode::ShuttingDown) {
+        Log::Warning(LogScriptSave,
+                     "The state of World {World} was not captured because the World is ending. "
+                     "Capture it before the map changes or the game closes",
+                     world->Name());
+    } else if (captured.Error() == ErrorCode::Unsupported) {
+        Log::Warning(LogScriptSave,
+                     "The state of World {World} was not captured because its map is not a level "
+                     "asset",
+                     world->Name());
+    } else {
+        Log::Warning(LogScriptSave, "The state of World {World} was not captured: {Error}",
+                     world->Name(), ErrorCodeName(captured.Error()));
+    }
+
+    call.Scalars()[0] = sparks::VmErrorResultCode(captured.Error() == ErrorCode::Unsupported
+                                                      ? sparks::VmScriptError::Unsupported
+                                                      : sparks::VmScriptError::Failed);
+    return sparks::VmFaultKind::None;
+}
+
 sparks::VmFaultKind ScriptSaveBridge::CallRequest(Operation operation, TypeId type,
                                                   ObjectHandle data, StringView slot,
                                                   sparks::VmHostCall& call) noexcept {
@@ -312,8 +387,12 @@ sparks::VmFaultKind ScriptSaveBridge::CallRequest(Operation operation, TypeId ty
     }
 
     // 시작하지 못한 요청도 요청이다: 결과가 바로 오류인 handle을 준다.
-    const bool named = operation != Operation::List;
-    if (saves_ != nullptr && named && !SaveSlotKey::TryMake(SaveSlot{slot})) {
+    const bool named = operation != Operation::List && operation != Operation::RestoreWorld;
+    if (operation == Operation::RestoreWorld) {
+        if (auto submitted = SubmitRestore(index, data); !submitted) {
+            Fail(index, submitted.Error());
+        }
+    } else if (saves_ != nullptr && named && !SaveSlotKey::TryMake(SaveSlot{slot})) {
         FailName(index);
     } else if (auto ticket = Submit(index, data)) {
         requests_[index].ticket = Move(ticket.Value());
@@ -410,9 +489,59 @@ Result<SaveTicket> ScriptSaveBridge::Submit(uint32 index, ObjectHandle data) noe
 
         return saves_->List(0, Move(callback.Value()));
     }
+    case Operation::RestoreWorld:
+        break; // SubmitRestore가 낸다
     }
 
     return Out::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<void> ScriptSaveBridge::SubmitRestore(uint32 index, ObjectHandle data) noexcept {
+    if (worldSaves_ == nullptr) {
+        ReportMissingWorldSave();
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    Allocator& allocator = detail::ScriptSaveAllocator();
+    if (!restoreLink_) {
+        auto made = SharedPtr<RestoreLink>::TryMake(allocator);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        restoreLink_ = Move(made.Value());
+        restoreLink_->bridge = this;
+    }
+
+    // 맡기고 나면 World를 옮기므로 handle이 먼저 놓일 수 있다. 세대까지 맞을 때만 끝낸다.
+    const uint64 request = EncodeRequest(requests_[index].generation, index);
+    auto callback = WorldRestoreCallback::TryCreate(
+        allocator, [link = restoreLink_, request](Result<void> restored) noexcept {
+            ScriptSaveBridge* const bridge = link->bridge;
+            if (bridge == nullptr || bridge->FindRequest(request) == nullptr) {
+                return;
+            }
+
+            const uint32 at = static_cast<uint32>(request & (ScriptSaveSlotLimit - 1));
+            if (restored) {
+                bridge->SucceedEmpty(at);
+            } else {
+                bridge->Fail(at, restored.Error());
+            }
+        });
+    if (!callback) {
+        return Result<void>::Failure(callback.Error());
+    }
+
+    ScriptHost& host = runtime_->Host();
+    auto borrowed = host.Registry().Resolve<SaveData>(host.Access(), data);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    const auto object = borrowed.Value().Get();
+    return object ? worldSaves_->Restore(*object.Value(), Move(callback.Value()))
+                  : Result<void>::Failure(object.Error());
 }
 
 Result<uint64> ScriptSaveBridge::CreateObject(TypeId type) noexcept {
@@ -609,26 +738,35 @@ void ScriptSaveBridge::Succeed(uint32 index, const sparks::VmLoadOutcome& outcom
 
 void ScriptSaveBridge::Fail(uint32 index, ErrorCode error) noexcept {
     RequestSlot& request = requests_[index];
-    const bool reads =
-        request.operation == Operation::Load || request.operation == Operation::LoadOrNew;
+    const bool restores = request.operation == Operation::RestoreWorld;
+    // World 상태의 실패는 저장이 깨졌을 때만 읽기 실패다. 나머지는 맡기지 못한 것이다.
+    const bool reads = request.operation == Operation::Load ||
+                       request.operation == Operation::LoadOrNew ||
+                       (restores && error == ErrorCode::CorruptData) ||
+                       (restores && error == ErrorCode::Unsupported);
+    const bool available = restores ? worldSaves_ != nullptr : saves_ != nullptr;
     sparks::VmScriptError code =
         reads ? sparks::VmScriptError::LoadFailed : sparks::VmScriptError::Failed;
     if (error == ErrorCode::NotFound && reads) {
         code = sparks::VmScriptError::NotFound;
     } else if (error == ErrorCode::Unsupported && reads) {
         code = sparks::VmScriptError::Unsupported;
-    } else if (saves_ == nullptr) {
+    } else if (!available) {
         code = sparks::VmScriptError::Failed;
     }
 
     // 저장이 없는 것은 첫 실행의 정상 결과이고, 취소는 World나 엔진이 끝나는 중이라는 뜻이라
     // 경고하지 않는다.
     const bool ending = error == ErrorCode::Cancelled || error == ErrorCode::ShuttingDown;
-    if (code != sparks::VmScriptError::NotFound && !ending && saves_ != nullptr &&
-        request.operation == Operation::List) {
+    const bool reported = code != sparks::VmScriptError::NotFound && !ending && available;
+    if (reported && restores) {
+        Log::Warning(LogScriptSave,
+                     "The world state of a save could not be prepared for the next World: {Error}",
+                     ErrorCodeName(error));
+    } else if (reported && request.operation == Operation::List) {
         Log::Warning(LogScriptSave, "Save slots could not be listed: {Error}",
                      ErrorCodeName(error));
-    } else if (code != sparks::VmScriptError::NotFound && !ending && saves_ != nullptr) {
+    } else if (reported) {
         const char* const what = request.operation == Operation::Save     ? "Save to"
                                  : request.operation == Operation::Exists ? "Lookup of"
                                  : request.operation == Operation::Delete ? "Delete of"
@@ -677,6 +815,18 @@ void ScriptSaveBridge::ReportMissing() noexcept {
     missingReported_ = true;
     Log::Error(LogScriptSave, "Sparks save functions fail because this process has no save game "
                               "subsystem; add SaveGameSubsystem::Type() to the engine subsystems");
+}
+
+void ScriptSaveBridge::ReportMissingWorldSave() noexcept {
+    if (missingWorldSaveReported_) {
+        return;
+    }
+
+    missingWorldSaveReported_ = true;
+    Log::Error(LogScriptSave,
+               "Sparks 'Saves.CaptureWorld' and 'Saves.RestoreWorld' fail because this process has "
+               "no world save subsystem; add the WorldSave module and "
+               "WorldSaveEngineSubsystem::Type() to the engine subsystems");
 }
 
 bool ScriptSaveBridge::IsLiveRequest(void* context, uint64 index) noexcept {

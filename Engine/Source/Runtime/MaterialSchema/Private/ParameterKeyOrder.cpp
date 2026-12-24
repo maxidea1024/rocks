@@ -66,13 +66,14 @@ Result<void> ValidateCookedMaterial(Span<const MaterialParameterInfo> parameters
                                     Span<const MaterialArtifact> artifacts,
                                     Span<const MaterialFormatArtifact> formatArtifacts,
                                     usize textures, usize collections, usize subsurfaceProfiles,
-                                    usize sparseVolumeTextures) noexcept {
+                                    usize sparseVolumeTextures, usize toonProfiles) noexcept {
     if (auto table = ValidateMaterialParameterTable(parameters); !table) {
         return table;
     }
 
-    const MaterialArtifactTables tables{parameters.Size(), textures, collections,
-                                        subsurfaceProfiles, sparseVolumeTextures};
+    const MaterialArtifactTables tables{parameters.Size(),    textures,
+                                        collections,          subsurfaceProfiles,
+                                        sparseVolumeTextures, toonProfiles};
     for (const MaterialArtifact& artifact : artifacts) {
         if (auto valid = ValidateMaterialArtifact(artifact, tables); !valid) {
             return valid;

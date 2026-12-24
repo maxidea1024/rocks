@@ -118,10 +118,21 @@ void ExecuteBeatClock(void* state, const SoundNodeContext& context) noexcept {
         static_cast<float>(transport.beat - 1) + transport.beatFraction;
 }
 
+// 시계 테이블과 ref는 새 인스턴스 것을 둔다(같은 이름이라 같은 시계다 — 3.60b절).
+void CarryBeatClock(SoundNodeCarry& carry) noexcept {
+    BeatClockState& to = carry.To<BeatClockState>();
+    const SoundGraphBeatClocks* clocks = to.clocks;
+    const SoundGraphBeatClockRef ref = to.ref;
+    carry.CopyState();
+    to.clocks = clocks;
+    to.ref = ref;
+}
+
 } // namespace
 
 const SoundNodeType BeatClockNode{"Sound.BeatClock",  1,
                                   &DescribeBeatClock, &BeatClockStateBytes,
-                                  &InitBeatClock,     &ExecuteBeatClock};
+                                  &InitBeatClock,     &ExecuteBeatClock,
+                                  &CarryBeatClock};
 
 } // namespace rocks::soundgraph::nodes

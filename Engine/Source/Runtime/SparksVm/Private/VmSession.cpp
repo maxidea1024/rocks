@@ -1563,11 +1563,27 @@ Result<void> VmSession::ReleaseWorldState() noexcept {
     destroys_.Clear();
     deliveries_.Clear(); // 모듈 포인터를 남기지 않는다(닫은 뒤 모듈을 먼저 놓아도 된다)
     stateChanges_ = VmStateChanges{};
+    randomSeeded_ = false; // 다음 World의 seed로 다시 시작한다
     execution_.logs_.Clear();
     execution_.logText_.Clear();
     execution_.Unwind();
     execution_.ReleaseReturned();
     return Result<void>::Success();
+}
+
+RandomStream& VmSession::CurrentRandom() noexcept {
+    const bool owned =
+        currentInstance_ < instances_.Size() && instances_[currentInstance_].attached;
+    RandomStream& stream = owned ? instances_[currentInstance_].random : random_;
+    bool& seeded = owned ? instances_[currentInstance_].randomSeeded : randomSeeded_;
+    if (!seeded) {
+        stream.Seed(host_ != nullptr
+                        ? host_->RandomSeed(owned ? instances_[currentInstance_].handle : 0)
+                        : 0);
+        seeded = true;
+    }
+
+    return stream;
 }
 
 VmSession::InstanceState VmSession::StateOf(uint32 instance) const noexcept {

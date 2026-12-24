@@ -91,25 +91,26 @@ TEST(ShaderParameterStructs_GeneratedTablesMatchCpp) {
     CHECK(FindMember(SceneLayout, "light")->structLayout == &LightLayout);
 
     // 명시 padding: 3성분 다음(같은 기본 타입).
-    const ShaderParameterMember* tintPadding = FindMember(SceneLayout, "rocksPadding0");
+    const ShaderParameterMember* tintPadding =
+        FindMember(SceneLayout, "rocksPadding0_FixtureScene");
     REQUIRE(tintPadding != nullptr);
     CHECK(tintPadding->offset == 76);
     CHECK(tintPadding->type == ShaderParameterType::Float);
     // D3D 배치가 당길 수 있는 2성분 앞(84)과 정수 슬롯 끝(116–124)도 채운다.
-    const ShaderParameterMember* twoPadding = FindMember(SceneLayout, "rocksPadding1");
+    const ShaderParameterMember* twoPadding = FindMember(SceneLayout, "rocksPadding1_FixtureScene");
     REQUIRE(twoPadding != nullptr);
     CHECK(twoPadding->offset == 84);
     CHECK(twoPadding->type == ShaderParameterType::Float);
-    const ShaderParameterMember* intPadding = FindMember(SceneLayout, "rocksPadding2");
+    const ShaderParameterMember* intPadding = FindMember(SceneLayout, "rocksPadding2_FixtureScene");
     REQUIRE(intPadding != nullptr);
     CHECK(intPadding->offset == 108);
     CHECK(intPadding->type == ShaderParameterType::Int);
-    CHECK(FindMember(SceneLayout, "rocksPadding5")->offset == 124);
-    CHECK(FindMember(SceneLayout, "rocksPadding5")->type == ShaderParameterType::Int);
-    CHECK(FindMember(LightLayout, "rocksPadding0")->offset == 12);
-    CHECK(FindMember(LightLayout, "rocksPadding3")->offset == 28);
-    CHECK(FindMember(DrawLayout, "rocksPadding0")->offset == 76);
-    CHECK(FindMember(DrawLayout, "rocksPadding3")->offset == 92);
+    CHECK(FindMember(SceneLayout, "rocksPadding5_FixtureScene")->offset == 124);
+    CHECK(FindMember(SceneLayout, "rocksPadding5_FixtureScene")->type == ShaderParameterType::Int);
+    CHECK(FindMember(LightLayout, "rocksPadding0_FixtureLight")->offset == 12);
+    CHECK(FindMember(LightLayout, "rocksPadding3_FixtureLight")->offset == 28);
+    CHECK(FindMember(DrawLayout, "rocksPadding0_FixtureDraw")->offset == 76);
+    CHECK(FindMember(DrawLayout, "rocksPadding3_FixtureDraw")->offset == 92);
     CHECK(SceneLayout.members.Size() == 16);
     CHECK(LightLayout.members.Size() == 7);
 
@@ -158,11 +159,11 @@ TEST(ShaderParameterStructs_GeneratedHlslGolden) {
                                        "#define ROCKS_SHADER_STRUCT_FixtureLight\n"
                                        "struct FixtureLight {\n"
                                        "    float3 direction;\n"
-                                       "    float rocksPadding0;\n"
+                                       "    float rocksPadding0_FixtureLight;\n"
                                        "    float intensity;\n"
-                                       "    float rocksPadding1;\n"
-                                       "    float rocksPadding2;\n"
-                                       "    float rocksPadding3;\n"
+                                       "    float rocksPadding1_FixtureLight;\n"
+                                       "    float rocksPadding2_FixtureLight;\n"
+                                       "    float rocksPadding3_FixtureLight;\n"
                                        "    float4 color;\n"
                                        "};\n"
                                        "#endif\n"
@@ -170,16 +171,16 @@ TEST(ShaderParameterStructs_GeneratedHlslGolden) {
                                        "cbuffer FixtureScene {\n"
                                        "    float4x4 worldToClip;\n"
                                        "    float3 tint;\n"
-                                       "    float rocksPadding0;\n"
+                                       "    float rocksPadding0_FixtureScene;\n"
                                        "    float exposure;\n"
-                                       "    float rocksPadding1;\n"
+                                       "    float rocksPadding1_FixtureScene;\n"
                                        "    float2 uvScale;\n"
                                        "    int3 offsets;\n"
-                                       "    int rocksPadding2;\n"
+                                       "    int rocksPadding2_FixtureScene;\n"
                                        "    int layer;\n"
-                                       "    int rocksPadding3;\n"
-                                       "    int rocksPadding4;\n"
-                                       "    int rocksPadding5;\n"
+                                       "    int rocksPadding3_FixtureScene;\n"
+                                       "    int rocksPadding4_FixtureScene;\n"
+                                       "    int rocksPadding5_FixtureScene;\n"
                                        "    uint4 counts;\n"
                                        "    float4 weights[3];\n"
                                        "    FixtureLight light;\n"
@@ -195,11 +196,11 @@ TEST(ShaderParameterStructs_GeneratedHlslGolden) {
                                       "struct FixtureDraw {\n"
                                       "    float4x4 transform;\n"
                                       "    float3 color;\n"
-                                      "    float rocksPadding0;\n"
+                                      "    float rocksPadding0_FixtureDraw;\n"
                                       "    float alpha;\n"
-                                      "    float rocksPadding1;\n"
-                                      "    float rocksPadding2;\n"
-                                      "    float rocksPadding3;\n"
+                                      "    float rocksPadding1_FixtureDraw;\n"
+                                      "    float rocksPadding2_FixtureDraw;\n"
+                                      "    float rocksPadding3_FixtureDraw;\n"
                                       "    uint4 ids;\n"
                                       "};\n"
                                       "#endif\n"
@@ -212,11 +213,11 @@ TEST(ShaderParameterStructs_GeneratedHlslGolden) {
                                        "\n"
                                        "cbuffer FixtureLight {\n"
                                        "    float3 direction;\n"
-                                       "    float rocksPadding0;\n"
+                                       "    float rocksPadding0_FixtureLight;\n"
                                        "    float intensity;\n"
-                                       "    float rocksPadding1;\n"
-                                       "    float rocksPadding2;\n"
-                                       "    float rocksPadding3;\n"
+                                       "    float rocksPadding1_FixtureLight;\n"
+                                       "    float rocksPadding2_FixtureLight;\n"
+                                       "    float rocksPadding3_FixtureLight;\n"
                                        "    float4 color;\n"
                                        "};\n";
     if (SceneLayout.source != SceneGolden) {

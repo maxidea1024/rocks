@@ -189,6 +189,15 @@ void ExecutePlateReverb(void* state, const SoundNodeContext& context) noexcept {
     }
 }
 
+void CarryPlateReverb(SoundNodeCarry& carry) noexcept {
+    audio::PlateReverb* reverb = carry.To<PlateReverbState>().reverb;
+    carry.CopyState();
+    carry.To<PlateReverbState>().reverb = reverb;
+    if (reverb != nullptr && carry.From<PlateReverbState>().reverb != nullptr) {
+        reverb->CopyStateFrom(*carry.From<PlateReverbState>().reverb);
+    }
+}
+
 } // namespace
 
 const SoundNodeType PlateReverbNode{"Sound.PlateReverb",
@@ -197,6 +206,7 @@ const SoundNodeType PlateReverbNode{"Sound.PlateReverb",
                                     &PlateReverbStateBytes,
                                     &InitPlateReverb,
                                     &ExecutePlateReverb,
+                                    &CarryPlateReverb,
                                     nullptr,
                                     nullptr,
                                     &PlateReverbResourceBytes,

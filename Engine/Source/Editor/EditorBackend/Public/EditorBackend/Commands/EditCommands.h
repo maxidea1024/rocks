@@ -158,7 +158,9 @@ public:
     // 기록 없이 Success. 참이면 명령이 fields 통지를 낸다 — 경로 쓰기와 같다).
     //
     // apply 계약: fields 밖을 바꾸지 않는다(undo 기록은 fields 값만 잡는다). 실패는 그 대상만의
-    // 실패이고(Failed — outcome.partial), 일부를 쓴 뒤의 실패도 기록에 남아 undo가 돌린다. apply
+    // 실패다(Failed — outcome.partial). 쓴 대상이 하나도 없으면 일부 쓴 값을 되돌리고 기록을 남기지
+    // 않는다. 다른 대상은 썼거나 바깥 범위가 열려 있으면 실패한 대상의 값도 기록에 남아 undo가
+    // 돌린다. 앞선 값을 기록하지 못하면 apply를 부르지 않는다(Failed — outcome.failed). apply
     // 안의 명령은 Busy다(편집 관찰자 Before·After 사이). apply는 호출 동안만 빌린다(약한 바인딩의
     // 대상이 사라지면 그 뒤 대상은 Destroyed). 모든 대상이 편집에 들어가므로 바뀌지 않은 대상의
     // 패키지도 중첩 묶음에서는 dirty로 남을 수 있다(UE Modify와 같다).

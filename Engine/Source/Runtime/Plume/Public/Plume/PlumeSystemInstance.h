@@ -117,6 +117,9 @@ public:
     // 활성화 첫 Tick의 Engine.Owner.Velocity다(나머지 Tick은 이전 위치 차 — 8.19.1절).
     // 오류: NaN·무한 InvalidArgument(지난 값을 둔다).
     Result<void> SetOwnerVelocity(const Vec3d& velocity) noexcept;
+    // 이전 위치가 있는가다(첫 Tick — warmup 포함 — 뒤 true, 인스턴스 수명 동안 그대로). false인
+    // 동안은 다음 Tick이 SetOwnerVelocity 값을 쓴다(쓰는 쪽은 그 전에 소유자 속도를 다시 넣는다).
+    bool HasPreviousLocation() const noexcept;
 
     // 지금 LWC tile이다(Engine.Owner.LWCTile xyz — 활성화 뒤 첫 Tick 모으기에서 정하고 tile
     // 다시 정하기가 바꾼다. 시스템이 LWC를 쓰지 않으면 늘 0).

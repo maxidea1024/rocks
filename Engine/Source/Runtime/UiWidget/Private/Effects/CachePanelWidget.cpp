@@ -12,4 +12,19 @@ Result<SharedPtr<Element>> CachePanelWidget::CreatePanel(Allocator& allocator) n
     return MakeWidgetElement<CachePanel>(allocator);
 }
 
+void CachePanelWidget::SetCanCache(bool canCache) noexcept {
+    canCache_ = canCache;
+    if (auto live = CachedElement()) {
+        ReapplyProperties(*live);
+    }
+}
+
+bool CachePanelWidget::CanCache() const noexcept {
+    return canCache_;
+}
+
+void CachePanelWidget::ApplyProperties(Element& element, PropertyApplyReport&) noexcept {
+    StaticElementCast<CachePanel>(element).SetCanCache(canCache_);
+}
+
 } // namespace rocks::ui

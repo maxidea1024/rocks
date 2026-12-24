@@ -424,6 +424,9 @@ struct SpawnPrefabParams {
     // (World::SetComponentAnchor — root relative는 원형 값 그대로, shear 실패 없음, 14.6절).
     // 추적하지 않으면 최상위 root relative에 굽는다(shear면 PrefabTransformShear).
     bool tracked = false;
+    // 레벨의 배치를 펼치는 spawn이다(SpawnPrefabPlacement가 켠다). 저장 상태(Docs/Design/
+    // SaveGame.ko.md 7절)가 레벨 본문의 Actor처럼 다룬다. 게임 중 생성이면 거짓으로 둔다.
+    bool fromLevel = false;
     // override 집합이다(13.6절 — null이면 원형 그대로). 인스턴스마다 다를 수 있고 같은 집합
     // 포인터를 쓰는 인스턴스는 검증·대응을 한 번만 한다. spawn이 끝날 때까지 살아 있어야 한다.
     // PF4d2까지 원형 노드의 값·key 항목과 노드 삭제를 적용한다(added가 있으면 Unsupported).

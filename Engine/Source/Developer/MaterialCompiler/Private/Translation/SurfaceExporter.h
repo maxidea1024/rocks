@@ -6,6 +6,8 @@
 
 #include <RenderData/MaterialEnums.h>
 
+#include "SurfaceClosurePlan.h"
+#include "SurfaceClosureTree.h"
 #include "SurfaceMath.h"
 #include "SurfaceRecord.h"
 
@@ -33,6 +35,13 @@ public:
     // 오류를 진단했으면 false다.
     Result<bool> Export(IrValueId surface, SurfaceRecord& out) noexcept;
 
+    // slab만 흐르는 불투명 표면을 plan의 closure 여럿과 연산으로 내보낸다(LayeredSurface 8.9절).
+    // plan은 같은 뿌리의 예산 결과다. 오류: 트리와 plan이 다르면 CorruptData.
+    Result<void> ExportClosures(IrValueId surface, const SurfaceClosurePlan& plan,
+                                SurfaceClosureTree& out) noexcept;
+    // closure를 화소 하나로 풀 때 나올 수 있는 셰이딩 모델 집합이다(1 << ShadingModel).
+    Result<uint32> ClosureShadingModels(const SurfaceClosureTree& tree) noexcept;
+
 private:
     // 접은 slab 하나다(같은 기록·두께·층 위치면 다시 접지 않는다 — DAG가 지수로 늘지 않게).
     struct FoldedSlab {
@@ -42,6 +51,28 @@ private:
         SurfaceSlab slab;
     };
 
+    // slab이 되는 셰이딩 모델을 정하는 조건이다(Bool 값 — 위가 우선).
+    struct SlabModelConditions {
+        IrValueId profile = NoIrValue;
+        IrValueId strongProfile = NoIrValue;
+        IrValueId weakProfile = NoIrValue;
+        IrValueId wrap = NoIrValue;
+        IrValueId foliage = NoIrValue;
+        IrValueId cloth = NoIrValue;
+        IrValueId clearCoat = NoIrValue;
+        IrValueId thin = NoIrValue;
+    };
+
+    // ExportClosures의 마디 하나다. next는 plan의 다음 자리, closures는 이 마디 아래 closure
+    // 비트다. 돌려주는 값은 자식 번호(closure 또는 IrLayeredFirstOperator + 연산)다.
+    Result<uint8> ExportClosureNode(IrValueId surface, IrValueId thickness,
+                                    const SurfaceClosurePlan& plan, uint32& next,
+                                    SurfaceClosureTree& out, uint8& closures) noexcept;
+    // 예산이 끈 기능의 값을 지운다. 셰이더가 쓰는 단어 수가 센 수를 넘지 않는다.
+    void LimitSlabFeatures(uint16 features, bool bottom, SurfaceSlab& slab) noexcept;
+    SlabModelConditions SlabConditions(const SurfaceSlab& slab) noexcept;
+    // 조건 사슬이 고르는 셰이딩 모델 번호 값이다.
+    IrValueId SlabModel(const SlabModelConditions& conditions) noexcept;
     // underOperator면 고전 preset을 slab으로 바꿔 내보낸다(연산 아래 — 6.11절 MS2d2).
     Result<bool> ExportSurface(IrValueId surface, bool underOperator, SurfaceRecord& out) noexcept;
     // 뿌리 Select: 두 쪽을 내보내고 칸마다 고른다.

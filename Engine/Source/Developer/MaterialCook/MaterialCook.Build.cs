@@ -19,10 +19,10 @@ public sealed class MaterialCook : EngineModuleRules
     // library bundle id of a shader set (MaterialShaderBundleId).
     // ShaderCompiler for the material shader bundle source interface (MS3d4).
     // EditorAssetSource for the editor package source listener (EditorSourceMaterialBundles, MaterialSystem 11.6 MDS-2).
-    protected override string[] PublicDependencies => ["Core", "Material", "MaterialSchema", "MaterialCompiler", "AssetCooker", "AssetRuntime", "AssetNugget", "ShaderCore", "ShaderCompiler", "AssetDatabase", "EditorAssetSource"];
+    protected override string[] PublicDependencies => ["Core", "Material", "MaterialSchema", "MaterialCompiler", "AssetCooker", "AssetRuntime", "AssetNugget", "ShaderCore", "ShaderCompiler", "AssetDatabase", "EditorAssetSource", "TargetProfiles"];
 
     // Texture, CurveAssets and CurveAtlas for reading the referenced assets, ObjectRuntime for Registry access.
     // ShaderCompilerCommon and HostConfig for reading the shader format definitions, ModuleLoader for the module lifetime object
     // that registers the bundle source, TargetProfiles for the profile shader formats.
-    protected override string[] PrivateDependencies => ["ContentHashing", "Texture", "CurveAssets", "CurveAtlas", "Curves", "ObjectRuntime", "ObjectSerialization", "NodeGraph", "NodeGraphTools", "ReflectionText", "ShaderCompilerCommon", "HostConfig", "ModuleLoader", "TargetProfiles", "PlatformBase"];
+    protected override string[] PrivateDependencies => ["ContentHashing", "Texture", "CurveAssets", "CurveAtlas", "Curves", "ObjectRuntime", "ObjectSerialization", "NodeGraph", "NodeGraphTools", "ReflectionText", "ShaderCompilerCommon", "HostConfig", "ModuleLoader", "PlatformBase"];
 }

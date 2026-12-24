@@ -6,6 +6,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
+#include <Renderer/ReflectionCaptureSlot.h>
 
 // 반사 capture CPU 참조다(Docs/Design/Renderer 30.3절 RS7b — UE ReflectionEnvironmentComposite.ush·
 // ReflectionEnvironmentShared.ush·ReflectionEnvironmentCapture.cpp·BRDF.ush). 셰이더와 같은 식을
@@ -20,6 +21,19 @@ inline constexpr uint32 DefaultReflectionCaptureResolution = 128;
 inline constexpr uint32 DefaultMaxReflectionCapturesPerCell = 8;
 // 첫 적재가 끝난 뒤 프레임마다 찍는 capture 수 기본(30.3절 — face view 6개)이다.
 inline constexpr uint32 DefaultReflectionCapturesPerFrame = 1;
+// 첫 적재 뒤에 찍힌 capture의 fade-in과 부드러운 다시 찍기의 시간 기본(초 — UE
+// r.ReflectionCapture.Runtime.FadeInTime·SmoothBlendTime)이다.
+inline constexpr float DefaultReflectionCaptureFadeInTime = 0.5f;
+inline constexpr float DefaultReflectionCaptureSmoothBlendTime = 0.5f;
+// 첫 적재 뒤 capture를 갱신하는 설정이다(53.9절 — render.reflection_capture.*).
+struct ReflectionCaptureUpdateSettings {
+    // runtimeCapture를 켠 capture를 계속 다시 찍는가다(runtime_mode 0 — UE Runtime.Mode).
+    bool continuous = false;
+    // 나중에 찍힌 capture가 올라오는 시간과 부드러운 다시 찍기가 섞는 시간(초, 0이면 바로)이다.
+    float fadeInTime = DefaultReflectionCaptureFadeInTime;
+    float smoothBlendTime = DefaultReflectionCaptureSmoothBlendTime;
+};
+
 // capture view near(cm — UE GReflectionCaptureNearPlane)다.
 inline constexpr double ReflectionCaptureNearPlane = 5.0;
 // cube face 수다.
@@ -61,6 +75,10 @@ struct ReflectionCaptureShading {
     double brightness = 1.0;
     // cube array의 capture slot(배열 층 = slot × 6 + face)이다.
     uint32 arraySlot = 0;
+    // fade와 섞는 옛 slot·새 내용 비율(ReflectionCaptureSlotUse)이다.
+    double fade = 1.0;
+    uint32 blendSlot = ReflectionCaptureNoSlot;
+    double blend = 1.0;
     Mat4d worldToBox = Mat4d::Identity();
     Vec3d boxScales{1.0, 1.0, 1.0};
     double boxTransitionDistance = 0.0;
@@ -68,8 +86,9 @@ struct ReflectionCaptureShading {
 };
 
 // desc를 셰이딩 값으로 옮긴다(위치 = desc.position − origin — 셰이더 translated world와 같다).
-ROCKS_RENDERER_API ReflectionCaptureShading MakeReflectionCaptureShading(
-    const RenderReflectionCaptureDesc& desc, uint32 arraySlot, const Vec3d& origin) noexcept;
+ROCKS_RENDERER_API ReflectionCaptureShading
+MakeReflectionCaptureShading(const RenderReflectionCaptureDesc& desc,
+                             const ReflectionCaptureSlotUse& use, const Vec3d& origin) noexcept;
 
 // UE ComputeDistanceFromBoxToPoint(맨해튼 거리 — UE 주석대로 "정확한 거리가 아니다", 그대로
 // 따른다)다.
@@ -122,8 +141,16 @@ Vec3d CompositeReflectionCaptures(Span<const ReflectionCaptureShading> captures,
             capture.shape == RenderReflectionCaptureShape::Box
                 ? ReflectionCaptureBoxLookup(ray, position, capture, distanceAlpha)
                 : ReflectionCaptureSphereLookup(ray, position, capture, normalized, distanceAlpha);
-        const Vector4<double> value =
+        distanceAlpha *= capture.fade;
+        Vector4<double> value =
             sample(ReflectionCaptureSampleRequest{direction, capture.arraySlot});
+        if (capture.blendSlot != ReflectionCaptureNoSlot) {
+            // 부드러운 다시 찍기(53.9절): 옛 내용에서 새 내용으로 선형이다.
+            const Vector4<double> old =
+                sample(ReflectionCaptureSampleRequest{direction, capture.blendSlot});
+            value = old * (1.0 - capture.blend) + value * capture.blend;
+        }
+
         const double scale = distanceAlpha * capture.brightness * alpha;
         result += Vec3d(value.x, value.y, value.z) * scale;
         alpha *= 1.0 - value.w * distanceAlpha;

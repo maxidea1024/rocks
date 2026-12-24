@@ -154,7 +154,8 @@ TEST(BakeMaterialConstants_MemberValues) {
                                  Vector(f, 3, positionValues, IrParameterKind::DoubleVector),
                                  f.Take(f.builder.CollectionValue(Guid{4, 1}, 2, 5)),
                                  f.Take(f.builder.SubsurfaceProfile(Guid{5, 1})),
-                                 f.Take(f.builder.SubsurfaceProfile(Guid{}))};
+                                 f.Take(f.builder.SubsurfaceProfile(Guid{})),
+                                 f.Take(f.builder.ToonProfile(Guid{5, 2}))};
     f.constantOptions.profileRow = ProfileRow;
     REQUIRE(f.Build(outputs));
     REQUIRE(f.Run(BakeMaterialLanes).IsOk());
@@ -174,6 +175,8 @@ TEST(BakeMaterialConstants_MemberValues) {
 
     CHECK(Same(f.Value(4, 0), static_cast<float>(ProfileRow) / 255.0f));
     CHECK(Same(f.Value(5, 0), static_cast<float>(ProfileRow) / 255.0f));
+    // toon profile은 늘 기본 행 0이다.
+    CHECK(Same(f.Value(6, 0), 0.0f));
     CHECK(!f.Out(0).wide && !f.Out(2).wide && !f.Out(3).wide && !f.Out(4).wide);
     CHECK(f.inputs.collectionCalls == 1u);
 }

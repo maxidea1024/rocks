@@ -18,6 +18,8 @@ struct ControlMixStageValue {
 struct ControlMixData {
     // 믹스 객체의 AudioObjectKey다(0이 아니다).
     uint64 key = 0;
+    // 믹스 에셋이다(진단이 에셋을 연다. 실행 중에 만든 것이면 null).
+    AssetId asset;
     uint64 serial = 0;
     uint32 nameBytes = 0;
     char name[MaxControlNameBytes] = {};

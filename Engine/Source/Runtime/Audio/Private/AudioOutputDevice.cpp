@@ -94,6 +94,7 @@ AudioOutputDevice::TryOpen(const AudioMixerConfig& mixerConfig,
         effective.callbackFrames = mixerConfig.blockFrames;
     }
 
+    device.info_.device = request.device;
     device.backend_ = Move(backend);
     if (device.backend_) {
         // 스레드 렌더는 backend Open·Close를 장치 작업 스레드에서 한다(3.50.8절 — COM 스레드
@@ -305,7 +306,7 @@ void AudioOutputDevice::CloseActive() noexcept {
     active_->Close();
     render_.Shutdown();
     ring_.Shutdown();
-    mixer_ = NullOpt;
+    // 믹서는 남긴다. 제어 쪽이 닫은 뒤에 버스·생성기를 놓는다(3.60.4a절 종료).
     active_ = nullptr;
     started_ = false;
 }

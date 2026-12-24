@@ -25,17 +25,21 @@ public sealed class AudioMiniaudio : EngineModuleRules
     // macOS builds miniaudio with MA_NO_RUNTIME_LINKING (run-time dlopen of the frameworks fails notarization), so the frameworks are linked here.
     // Platform folders (Docs/Design/AudioSystem sections 3.50.8 and 3.57.45.7): Private/Win64 holds the Windows device watcher
     // (IMMNotificationClient, ole32) and the Windows microphone permission, Private/Generic the device watcher of every other platform,
-    // Private/Android the RECORD_AUDIO permission (JNI over the Launch activity layer) and Private/Apple the AVCaptureDevice permission
-    // (Objective-C++, AVFoundation).
+    // Private/Android the RECORD_AUDIO permission and the audio focus (JNI over the Launch activity layer, section 3.62.6),
+    // Private/IOS the audio session that also serves as the audio focus (section 3.62.7), Private/NoAudioFocus and Private/NoAudioSession
+    // their empty versions for every other platform and Private/Apple the AVCaptureDevice permission (Objective-C++, AVFoundation).
     public override NativeModuleInput Configure(BuildContext context)
     {
         bool windows = context.Platform == NativePlatform.Windows;
         bool android = context.Platform == NativePlatform.Android;
-        bool apple = context.Platform is NativePlatform.MacOS or NativePlatform.IOS;
+        bool ios = context.Platform == NativePlatform.IOS;
+        bool apple = ios || context.Platform == NativePlatform.MacOS;
         string[] excluded =
         [
             .. windows ? new[] { "Generic" } : ["Win64"],
             .. android ? Array.Empty<string>() : ["Android"],
+            .. android || ios ? new[] { "NoAudioFocus" } : [],
+            ios ? "NoAudioSession" : "IOS",
             .. apple ? Array.Empty<string>() : ["Apple"]
         ];
         NativeModuleInput input = base.Configure(context);
@@ -46,13 +50,15 @@ public sealed class AudioMiniaudio : EngineModuleRules
                     source.Replace('\\', '/').Contains($"/Private/{folder}/", StringComparison.Ordinal)))
                 .ToArray(),
             // The Android permission reads the activity lifecycle marks and posts to the UI thread (launch::android).
+            // AudioFocus.java: the audio focus listener is a Java interface.
+            AndroidJavaDirectory = android ? context.PathInRoot($"{ModuleDirectory}/Private/Android/Java") : null,
             PrivateDependencies = android ? [.. input.PrivateDependencies, "Launch"] : input.PrivateDependencies,
-            // iOS: miniaudio's AVAudioSession backend (MiniaudioGlue.m) also needs AVFoundation and Foundation; both Apple platforms use
-            // AVFoundation for the microphone permission.
+            // iOS: miniaudio's AVAudioSession backend (MiniaudioGlue.m) also needs AVFoundation and Foundation, and the audio session watches
+            // UIApplicationDidBecomeActive (UIKit); both Apple platforms use AVFoundation for the microphone permission.
             Frameworks = context.Platform switch
             {
                 NativePlatform.MacOS => ["CoreFoundation", "CoreAudio", "AudioToolbox", "Foundation", "AVFoundation"],
-                NativePlatform.IOS => ["CoreFoundation", "Foundation", "AudioToolbox", "AVFoundation"],
+                NativePlatform.IOS => ["CoreFoundation", "Foundation", "AudioToolbox", "AVFoundation", "UIKit"],
                 _ => []
             },
             SystemLibraries = windows ? ["ole32"] : []

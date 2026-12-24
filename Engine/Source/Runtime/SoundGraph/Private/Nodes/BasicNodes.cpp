@@ -398,34 +398,49 @@ void ExecuteConvert(void*, const SoundNodeContext& context) noexcept {
 
 } // namespace
 
-const SoundNodeType AddAudioNode{"Sound.Add.Audio", 1,       &DescribeAudioBinary,
-                                 &NoState,          &NoInit, &ExecuteAddAudio};
+const SoundNodeType AddAudioNode{"Sound.Add.Audio",  1,       &DescribeAudioBinary,
+                                 &NoState,           &NoInit, &ExecuteAddAudio,
+                                 &CopySoundNodeState};
 const SoundNodeType MultiplyAudioNode{
-    "Sound.Multiply.Audio", 1, &DescribeAudioBinary, &NoState, &NoInit, &ExecuteMultiplyAudio};
-const SoundNodeType GainNode{"Sound.Gain",    1,         &DescribeGain,
-                             &GainStateBytes, &InitGain, &ExecuteGain};
-const SoundNodeType AddFloatNode{"Sound.Add.Float", 1,       &DescribeFloatBinary,
-                                 &NoState,          &NoInit, &ExecuteAddFloat};
+    "Sound.Multiply.Audio", 1, &DescribeAudioBinary, &NoState, &NoInit, &ExecuteMultiplyAudio,
+    &CopySoundNodeState};
+const SoundNodeType GainNode{
+    "Sound.Gain", 1, &DescribeGain, &GainStateBytes, &InitGain, &ExecuteGain, &CopySoundNodeState};
+const SoundNodeType AddFloatNode{"Sound.Add.Float",  1,       &DescribeFloatBinary,
+                                 &NoState,           &NoInit, &ExecuteAddFloat,
+                                 &CopySoundNodeState};
 const SoundNodeType MultiplyFloatNode{
-    "Sound.Multiply.Float", 1, &DescribeFloatBinary, &NoState, &NoInit, &ExecuteMultiplyFloat};
-const SoundNodeType MixerNode{"Sound.Mixer",    1,          &DescribeMixer,
-                              &MixerStateBytes, &InitMixer, &ExecuteMixer};
+    "Sound.Multiply.Float", 1, &DescribeFloatBinary, &NoState, &NoInit, &ExecuteMultiplyFloat,
+    &CopySoundNodeState};
+const SoundNodeType MixerNode{"Sound.Mixer",      1,          &DescribeMixer,
+                              &MixerStateBytes,   &InitMixer, &ExecuteMixer,
+                              &CopySoundNodeState};
 const SoundNodeType DecibelsToLinearNode{
-    "Sound.DecibelsToLinear", 1, &DescribeFloatUnary, &NoState, &NoInit, &ExecuteDecibelsToLinear};
+    "Sound.DecibelsToLinear", 1, &DescribeFloatUnary, &NoState, &NoInit, &ExecuteDecibelsToLinear,
+    &CopySoundNodeState};
 const SoundNodeType LinearToDecibelsNode{
-    "Sound.LinearToDecibels", 1, &DescribeFloatUnary, &NoState, &NoInit, &ExecuteLinearToDecibels};
+    "Sound.LinearToDecibels", 1, &DescribeFloatUnary, &NoState, &NoInit, &ExecuteLinearToDecibels,
+    &CopySoundNodeState};
 const SoundNodeType SemitoneToRatioNode{
-    "Sound.SemitoneToRatio", 1, &DescribeFloatUnary, &NoState, &NoInit, &ExecuteSemitoneToRatio};
+    "Sound.SemitoneToRatio", 1, &DescribeFloatUnary, &NoState, &NoInit, &ExecuteSemitoneToRatio,
+    &CopySoundNodeState};
 const SoundNodeType RatioToSemitoneNode{
-    "Sound.RatioToSemitone", 1, &DescribeFloatUnary, &NoState, &NoInit, &ExecuteRatioToSemitone};
-const SoundNodeType MidiToFrequencyNode{
-    "Sound.MidiToFrequency", 1, &DescribeMidiToFrequency, &NoState, &NoInit,
-    &ExecuteMidiToFrequency};
+    "Sound.RatioToSemitone", 1, &DescribeFloatUnary, &NoState, &NoInit, &ExecuteRatioToSemitone,
+    &CopySoundNodeState};
+const SoundNodeType MidiToFrequencyNode{"Sound.MidiToFrequency",
+                                        1,
+                                        &DescribeMidiToFrequency,
+                                        &NoState,
+                                        &NoInit,
+                                        &ExecuteMidiToFrequency,
+                                        &CopySoundNodeState};
 const SoundNodeType FrequencyToMidiNode{
-    "Sound.FrequencyToMidi", 1, &DescribeFloatUnary, &NoState, &NoInit, &ExecuteFrequencyToMidi};
+    "Sound.FrequencyToMidi", 1, &DescribeFloatUnary, &NoState, &NoInit, &ExecuteFrequencyToMidi,
+    &CopySoundNodeState};
 const SoundNodeType BpmToSecondsNode{
-    "Sound.BpmToSeconds", 1, &DescribeBpmToSeconds, &NoState, &NoInit, &ExecuteBpmToSeconds};
-const SoundNodeType ConvertNode{"Sound.Convert", 1,       &DescribeConvert,
-                                &NoState,        &NoInit, &ExecuteConvert};
+    "Sound.BpmToSeconds", 1, &DescribeBpmToSeconds, &NoState, &NoInit, &ExecuteBpmToSeconds,
+    &CopySoundNodeState};
+const SoundNodeType ConvertNode{
+    "Sound.Convert", 1, &DescribeConvert, &NoState, &NoInit, &ExecuteConvert, &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

@@ -532,6 +532,41 @@ struct SoundNodeEnvironment {
     }
 };
 
+struct SoundNodeCarry;
+
+// 재생 중 교체 방식이다(3.60b절).
+enum class SoundGraphReplaceMode : uint8 {
+    // 새 그래프를 처음 상태로 시작한다(On Play를 낸다).
+    Restart,
+    // 바뀌지 않은 노드의 상태를 잇는다(On Play를 다시 내지 않는다). 두 프로그램에 노드 키가 있어야
+    // 한다(편집용 컴파일 — SoundGraphCompileInput::keepNodeKeys).
+    KeepState
+};
+
+// 재생 중 교체의 교차 페이드에서 이 블록이 놓인 자리다(3.60b절). 바깥(신호 버스·파일·다른 그래프)에
+// 닿는 노드가 두 인스턴스가 함께 도는 동안 한 번만 내보내는 데 쓴다.
+struct SoundBlockFade {
+    // 페이드 길이(frame — 0이면 페이드 중이 아니다)와 블록 앞까지 지난 frame 수다.
+    uint32 frames = 0;
+    uint64 done = 0;
+    // 이 인스턴스가 빠지는 쪽(옛 인스턴스)인가.
+    bool retiring = false;
+
+    bool IsActive() const noexcept {
+        return frames != 0;
+    }
+
+    bool IsRetiring() const noexcept {
+        return frames != 0 && retiring;
+    }
+
+    // 블록 frame에서 새 인스턴스의 이득이다(옛 인스턴스는 1 − 이 값 — 생성기의 교차 페이드와 같다).
+    float IncomingGain(uint32 frame) const noexcept {
+        const double step = static_cast<double>(done + frame + 1) / static_cast<double>(frames);
+        return frames == 0 || step >= 1.0 ? 1.0f : static_cast<float>(step);
+    }
+};
+
 // 노드 실행 문맥이다(AudioRT). 입력·출력은 칸 포인터 배열이고 타입은 노드 설명과 같다.
 struct SoundNodeContext {
     void* const* inputs = nullptr;
@@ -541,6 +576,8 @@ struct SoundNodeContext {
     uint32 frames = SoundGraphBlockFrames;
     // 이 블록 시작의 믹스 frame이다(3.57.44절 f7e — 모르면 NoSoundMixFrame).
     uint64 mixFrame = NoSoundMixFrame;
+    // 재생 중 교체의 페이드 자리다(3.60b절).
+    SoundBlockFade fade;
 
     const float* AudioIn(uint32 pin) const noexcept {
         return static_cast<const float*>(inputs[pin]);
@@ -635,6 +672,8 @@ struct SoundNodeContext {
 // - stateBytes: 상태 byte 수(16 byte 정렬로 배치된다 — 0 가능).
 // - init: 상태 초기화(생성·재시작 — AudioRT에서도 부른다, 무할당).
 // - execute: 블록 하나(AudioRT — 출력 칸을 모두 쓴다).
+// - carry: 재생 중 교체 때 옛 상태를 잇는다(AudioRT, 무할당 — SoundGraphCarry.h). 모든 종류에
+//   있어야 한다. 상태에 포인터가 없으면 &CopySoundNodeState다.
 struct SoundNodeType {
     StringView id;
     uint32 version = 1;
@@ -645,6 +684,7 @@ struct SoundNodeType {
     void (*init)(void* state, const SoundNodeSettings& settings,
                  const SoundNodeEnvironment& environment) noexcept = nullptr;
     void (*execute)(void* state, const SoundNodeContext& context) noexcept = nullptr;
+    void (*carry)(SoundNodeCarry& carry) noexcept = nullptr;
     // 같은 프로그램 인스턴스가 나누는 공유 칸(3.57.32절 — 없으면 null): 크기와 초기화(제어 쪽).
     usize (*sharedBytes)(const SoundNodeSettings& settings) noexcept = nullptr;
     void (*sharedInit)(void* shared, const SoundNodeSettings& settings) noexcept = nullptr;

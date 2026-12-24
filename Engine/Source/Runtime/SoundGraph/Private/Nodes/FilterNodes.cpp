@@ -300,26 +300,32 @@ const SoundNodeType OnePoleLowPassNode{"Sound.OnePoleLowPass",
                                        &DescribeOnePoleLowPass,
                                        &OnePoleStateBytes<audio::OnePoleLowPass>,
                                        &InitOnePole<audio::OnePoleLowPass>,
-                                       &ExecuteOnePole<audio::OnePoleLowPass>};
+                                       &ExecuteOnePole<audio::OnePoleLowPass>,
+                                       &CopySoundNodeState};
 
 const SoundNodeType OnePoleHighPassNode{"Sound.OnePoleHighPass",
                                         1,
                                         &DescribeOnePoleHighPass,
                                         &OnePoleStateBytes<audio::OnePoleHighPass>,
                                         &InitOnePole<audio::OnePoleHighPass>,
-                                        &ExecuteOnePole<audio::OnePoleHighPass>};
+                                        &ExecuteOnePole<audio::OnePoleHighPass>,
+                                        &CopySoundNodeState};
 
 const SoundNodeType BiquadFilterNode{"Sound.BiquadFilter", 1,           &DescribeBiquad,
-                                     &BiquadStateBytes,    &InitBiquad, &ExecuteBiquad};
+                                     &BiquadStateBytes,    &InitBiquad, &ExecuteBiquad,
+                                     &CopySoundNodeState};
 
 const SoundNodeType StateVariableFilterNode{
-    "Sound.StateVariableFilter", 1, &DescribeSvf, &SvfStateBytes, &InitSvf, &ExecuteSvf};
+    "Sound.StateVariableFilter", 1, &DescribeSvf, &SvfStateBytes, &InitSvf, &ExecuteSvf,
+    &CopySoundNodeState};
 
 const SoundNodeType LadderFilterNode{"Sound.LadderFilter", 1,           &DescribeLadder,
-                                     &LadderStateBytes,    &InitLadder, &ExecuteLadder};
+                                     &LadderStateBytes,    &InitLadder, &ExecuteLadder,
+                                     &CopySoundNodeState};
 
 const SoundNodeType QToBandwidthNode{"Sound.QToBandwidth",  1,
                                      &DescribeQToBandwidth, &NoFilterState,
-                                     &NoFilterInit,         &ExecuteQToBandwidth};
+                                     &NoFilterInit,         &ExecuteQToBandwidth,
+                                     &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

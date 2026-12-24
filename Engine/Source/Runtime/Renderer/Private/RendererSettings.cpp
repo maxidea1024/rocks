@@ -4,9 +4,11 @@
 #include "PostBloomCVars.h"
 #include "DisplayOutputCVars.h"
 #include "PostColorCVars.h"
+#include "PostAntiAliasingCVars.h"
 #include "PostLensCVars.h"
 #include "PostMotionBlurCVars.h"
 #include "CustomDepthCVars.h"
+#include "RendererSystemCVars.h"
 #include "PostMaterialCVars.h"
 
 #include <Base/NumericLimits.h>
@@ -41,6 +43,32 @@ constinit cvar::BootCVar<int32> DBufferDecalsVar =
         .Help("Allow DBuffer decals (1): Forward+ views always draw a depth prepass so decals that "
               "write base color, normal or roughness can be applied in the base pass. 0 leaves "
               "those decals out of Forward+ views (UE r.DBuffer).")
+        .Range(0, 1);
+
+constinit cvar::BootCVar<int32> ToonProfileResolutionVar =
+    cvar::Boot("render.toon.profile_resolution", 64)
+        .Help("Width of the toon profile atlas: samples per ramp and size of the ramp offset and "
+              "hatching pattern tiles. Rounded up to 64, 128 or 256.")
+        .Range(64, 256);
+
+constinit cvar::BootCVar<int32> ToonUnifiedDiffuseVar =
+    cvar::Boot("render.toon.unified_diffuse", 0)
+        .Help("Deferred views gather every light on a toon surface first and read the diffuse ramp "
+              "once (1), so the steps of several lights do not overlap. 0 reads the ramp for each "
+              "light.")
+        .Range(0, 1);
+
+constinit cvar::BootCVar<int32> ToonReflectionQuantizationVar =
+    cvar::Boot("render.toon.reflection_quantization", 0)
+        .Help("Deferred views split the sky and capture reflections of toon surfaces into the "
+              "steps set by the toon profile (1). 0 keeps them smooth.")
+        .Range(0, 1);
+
+constinit cvar::BootCVar<int32> LayeredSurfaceStorageVar =
+    cvar::Boot("render.layered.storage", 1)
+        .Help("How Deferred views store surfaces when the cooked shaders have both forms: 1 keeps "
+              "layered surface data of varying size per pixel, 0 keeps the GBuffer. When only one "
+              "form was cooked that form is used (UE r.Substrate.GBufferFormat).")
         .Range(0, 1);
 
 constinit cvar::BootCVar<int32> SupportPrimitiveAlphaHoldoutVar =
@@ -1894,6 +1922,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         return registered;
     }
 
+    if (auto registered = RegisterAntiAliasingCVars(context); !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterBloomCVars(context); !registered) {
         return registered;
     }
@@ -1906,8 +1938,16 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         return registered;
     }
 
+    if (auto registered = RegisterRendererSystemCVars(context); !registered) {
+        return registered;
+    }
+
     return context.Register(
         renderer_settings_detail::DepthPrepassVar, renderer_settings_detail::DBufferDecalsVar,
+        renderer_settings_detail::LayeredSurfaceStorageVar,
+        renderer_settings_detail::ToonProfileResolutionVar,
+        renderer_settings_detail::ToonUnifiedDiffuseVar,
+        renderer_settings_detail::ToonReflectionQuantizationVar,
         renderer_settings_detail::SupportPrimitiveAlphaHoldoutVar,
         renderer_settings_detail::MsaaCountVar, renderer_settings_detail::RenderPathVar,
         renderer_settings_detail::ScreenPercentageVar,
@@ -2509,6 +2549,22 @@ bool DepthPrepassSetting() noexcept {
 
 bool DBufferDecalsSetting() noexcept {
     return renderer_settings_detail::DBufferDecalsVar.Get() != 0;
+}
+
+uint32 ToonProfileResolutionSetting() noexcept {
+    return static_cast<uint32>(renderer_settings_detail::ToonProfileResolutionVar.Get());
+}
+
+bool ToonUnifiedDiffuseSetting() noexcept {
+    return renderer_settings_detail::ToonUnifiedDiffuseVar.Get() != 0;
+}
+
+bool ToonReflectionQuantizationSetting() noexcept {
+    return renderer_settings_detail::ToonReflectionQuantizationVar.Get() != 0;
+}
+
+bool LayeredSurfaceStorageSetting() noexcept {
+    return renderer_settings_detail::LayeredSurfaceStorageVar.Get() != 0;
 }
 
 bool SupportPrimitiveAlphaHoldoutSetting() noexcept {

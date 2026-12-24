@@ -93,6 +93,63 @@ AudioDeviceContext::MakeGraphPatcher(const SoundPlayable& playable) noexcept {
     return Made::Success(SharedPtr<soundgraph::SoundGraphSignalPatcher>(Move(made.Value())));
 }
 
+Result<void> AudioDeviceContext::OpenSignalPatch(const SignalBusTarget& target,
+                                                 audio::AudioSignalPatchDirection direction,
+                                                 audio::AudioSignalPatchRing* ring,
+                                                 SignalPatchRef& patch) noexcept {
+    // 버스 칸이 없으면 AcquireSignalBusEntry가 이미 Dropped·Warning을 남겼다.
+    const uint32 bus = AcquireSignalBusEntry(target);
+    if (bus == NoSignalBus) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    audio::AudioSignalPatchDesc desc;
+    desc.bus = signalBuses_[bus].handle;
+    desc.direction = direction;
+    desc.ring = ring;
+    auto acquired = mixer_.AcquireSignalPatch(desc);
+    if (!acquired) {
+        ReleaseSignalBusEntry(bus);
+        ++signalPatchRejected_;
+        return Result<void>::Failure(acquired.Error());
+    }
+
+    patch.patch = acquired.Value();
+    patch.bus = bus;
+    return Result<void>::Success();
+}
+
+Result<void> AudioDeviceContext::OpenOutputPatch(audio::AudioSignalPatchRing* ring,
+                                                 SignalPatchRef& patch) noexcept {
+    audio::AudioSignalPatchDesc desc;
+    desc.direction = audio::AudioSignalPatchDirection::Output;
+    desc.ring = ring;
+    auto acquired = mixer_.AcquireSignalPatch(desc);
+    if (!acquired) {
+        ++signalPatchRejected_;
+        return Result<void>::Failure(acquired.Error());
+    }
+
+    patch.patch = acquired.Value();
+    return Result<void>::Success();
+}
+
+uint64 AudioDeviceContext::CloseSignalPatch(SignalPatchRef& patch) noexcept {
+    // 믹서가 놓은 뒤 두 블록 동안 RT가 링을 볼 수 있다. 그 frame을 준다.
+    auto released = mixer_.ReleaseSignalPatch(patch.patch);
+    if (!released) {
+        Log::Error(LogAudioGraphSignalBuses, "Signal bus patch release failed ({Error})",
+                   ErrorCodeName(released.Error()));
+    }
+
+    const uint32 bus = patch.bus;
+    patch = SignalPatchRef{};
+    ReleaseSignalBusEntry(bus);
+    return released ? released.Value()
+                    : mixer_.CompletedMixFrame() +
+                          GraphPatchFallbackBlocks * mixer_.Config().blockFrames;
+}
+
 Result<audio::AudioSignalPatchRing*>
 AudioDeviceContext::AcquireGraphPatch(const SignalBusTarget& target,
                                       audio::AudioSignalPatchDirection direction,
@@ -103,17 +160,10 @@ AudioDeviceContext::AcquireGraphPatch(const SignalBusTarget& target,
         return Acquired::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 버스 칸이 없으면 AcquireSignalBusEntry가 이미 Dropped·Warning을 남겼다.
-    const uint32 bus = AcquireSignalBusEntry(target);
-    if (bus == NoSignalBus) {
-        return Acquired::Failure(ErrorCode::CapacityExceeded);
-    }
-
     const uint32 capacity =
         GraphPatchRingMixBlocks * mixer_.Config().blockFrames + soundgraph::SoundGraphBlockFrames;
     auto ring = audio::AudioSignalPatchRing::TryCreate(allocator_, channels, capacity);
     if (!ring) {
-        ReleaseSignalBusEntry(bus);
         return Acquired::Failure(ring.Error());
     }
 
@@ -133,29 +183,21 @@ AudioDeviceContext::AcquireGraphPatch(const SignalBusTarget& target,
     }
 
     if (slot == graphPatches_.Size() && !graphPatches_.TryPushBack(GraphPatchEntry{})) {
-        ReleaseSignalBusEntry(bus);
         return Acquired::Failure(ErrorCode::OutOfMemory);
     }
 
-    audio::AudioSignalPatchDesc desc;
-    desc.bus = signalBuses_[bus].handle;
-    desc.direction = direction;
-    desc.ring = ring.Value().Get();
-    auto patch = mixer_.AcquireSignalPatch(desc);
-    if (!patch) {
-        ReleaseSignalBusEntry(bus);
-        ++graphPatchRejected_;
+    GraphPatchEntry& entry = graphPatches_[slot];
+    if (auto opened = OpenSignalPatch(target, direction, ring.Value().Get(), entry.patch);
+        !opened) {
         Log::Warning(LogAudioGraphSignalBuses,
                      "Sound graph signal bus patch for {Key} could not be acquired ({Error})",
-                     target.key, ErrorCodeName(patch.Error()));
-        return Acquired::Failure(patch.Error());
+                     target.key, ErrorCodeName(opened.Error()));
+        return Acquired::Failure(opened.Error());
     }
 
-    GraphPatchEntry& entry = graphPatches_[slot];
     entry.ring = Move(ring.Value());
-    entry.patch = patch.Value();
-    entry.bus = bus;
     entry.live = true;
+    entry.reads = direction == audio::AudioSignalPatchDirection::Read;
     entry.freeAfter = 0;
     return Acquired::Success(entry.ring.Get());
 }
@@ -166,22 +208,9 @@ void AudioDeviceContext::ReleaseGraphPatch(audio::AudioSignalPatchRing* ring) no
             continue;
         }
 
-        // 믹서가 놓은 뒤 두 블록 동안 RT가 링을 볼 수 있다 — 돌려준 frame 뒤에 링을 놓는다.
-        auto released = mixer_.ReleaseSignalPatch(entry.patch);
-        if (released) {
-            entry.freeAfter = released.Value();
-        } else {
-            Log::Error(LogAudioGraphSignalBuses,
-                       "Sound graph signal bus patch release failed ({Error})",
-                       ErrorCodeName(released.Error()));
-            entry.freeAfter =
-                mixer_.CompletedMixFrame() + GraphPatchFallbackBlocks * mixer_.Config().blockFrames;
-        }
-
+        // 돌려준 frame 뒤에 링을 놓는다.
+        entry.freeAfter = CloseSignalPatch(entry.patch);
         entry.live = false;
-        const uint32 bus = entry.bus;
-        entry.bus = NoSignalBus;
-        ReleaseSignalBusEntry(bus);
         return;
     }
 
@@ -206,7 +235,11 @@ void AudioDeviceContext::CollectGraphPatches() noexcept {
 void AudioDeviceContext::FillGraphPatchStats(AudioControlStats& stats) const noexcept {
     stats.graphBusUnderruns = graphBusUnderrunsRetired_;
     stats.graphBusDropped = graphBusDroppedRetired_;
-    stats.graphBusRejected = graphPatchRejected_;
+    stats.graphBusRejected = signalPatchRejected_;
+    for (const SignalListenerEntry& entry : signalListeners_) {
+        stats.signalBusListeners += entry.listening ? 1u : 0u;
+    }
+
     for (const GraphPatchEntry& entry : graphPatches_) {
         if (!entry.ring) {
             continue;

@@ -113,6 +113,7 @@ void AudioDeviceContext::ResumeRecord(Record& record, uint64 now) noexcept {
     record.focusMixFrame += shift;
     record.occlusionCheckFrame += shift;
     record.playbackMixFrame += shift;
+    record.virtualStartFrame += shift;
     if (!(record.state == RecordState::Submitted && record.started)) {
         record.cursorMixFrame += shift;
     }

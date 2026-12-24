@@ -680,18 +680,34 @@ void ExecuteWaveTablePlayer(void* state, const SoundNodeContext& context) noexce
     }
 }
 
+// 캐시는 bank 주소가 키라 버린다(다음 블록에 같은 값을 다시 계산한다 — 3.60b절).
+void CarryBankEvaluate(SoundNodeCarry& carry) noexcept {
+    carry.To<BankEvaluateState>() = BankEvaluateState{};
+}
+
+void CarryWaveTableGet(SoundNodeCarry& carry) noexcept {
+    WaveTableGetState& to = carry.To<WaveTableGetState>();
+    float* buffer = to.buffer;
+    const uint32 capacity = to.capacity;
+    to = WaveTableGetState{};
+    to.buffer = buffer;
+    to.capacity = capacity;
+}
+
 } // namespace
 
 const SoundNodeType WaveTableEvaluateNode{"Sound.WaveTableEvaluate",  1,
                                           &DescribeWaveTableEvaluate, &NoWaveTableState,
-                                          &InitNoWaveTableState,      &ExecuteWaveTableEvaluate};
+                                          &InitNoWaveTableState,      &ExecuteWaveTableEvaluate,
+                                          &CopySoundNodeState};
 
 const SoundNodeType WaveTableBankEvaluateNode{"Sound.WaveTableBankEvaluate",
                                               1,
                                               &DescribeWaveTableBankEvaluate,
                                               &BankEvaluateStateBytes,
                                               &InitBankEvaluate,
-                                              &ExecuteWaveTableBankEvaluate};
+                                              &ExecuteWaveTableBankEvaluate,
+                                              &CarryBankEvaluate};
 
 const SoundNodeType WaveTableGetNode{"Sound.WaveTableGet",
                                      1,
@@ -699,23 +715,30 @@ const SoundNodeType WaveTableGetNode{"Sound.WaveTableGet",
                                      &WaveTableGetStateBytes,
                                      &InitWaveTableGet,
                                      &ExecuteWaveTableGet,
+                                     &CarryWaveTableGet,
                                      nullptr,
                                      nullptr,
                                      &WaveTableGetResourceBytes,
                                      &CreateWaveTableGetResource,
                                      &DestroyWaveTableGetResource};
 
-const SoundNodeType WaveTableEnvelopeNode{
-    "Sound.WaveTableEnvelope", 1, &DescribeWaveTableEnvelope, &EnvelopeStateBytes, &InitEnvelope,
-    &ExecuteWaveTableEnvelope};
+const SoundNodeType WaveTableEnvelopeNode{"Sound.WaveTableEnvelope",
+                                          1,
+                                          &DescribeWaveTableEnvelope,
+                                          &EnvelopeStateBytes,
+                                          &InitEnvelope,
+                                          &ExecuteWaveTableEnvelope,
+                                          &CopySoundNodeState};
 
 const SoundNodeType WaveTableOscillatorNode{
     "Sound.WaveTableOscillator",  1,
     &DescribeWaveTableOscillator, &WaveTableOscillatorStateBytes,
-    &InitWaveTableOscillator,     &ExecuteWaveTableOscillator};
+    &InitWaveTableOscillator,     &ExecuteWaveTableOscillator,
+    &CopySoundNodeState};
 
 const SoundNodeType WaveTablePlayerNode{"Sound.WaveTablePlayer",  1,
                                         &DescribeWaveTablePlayer, &WaveTablePlayerStateBytes,
-                                        &InitWaveTablePlayer,     &ExecuteWaveTablePlayer};
+                                        &InitWaveTablePlayer,     &ExecuteWaveTablePlayer,
+                                        &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

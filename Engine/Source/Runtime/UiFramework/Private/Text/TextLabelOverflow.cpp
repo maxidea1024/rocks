@@ -117,8 +117,9 @@ Result<void> TextLabel::SetFullTextToolTip(bool enabled) noexcept {
 }
 
 Result<SharedPtr<Element>> TextLabel::MakeFullTextToolTip() noexcept {
-    // 잘리지 않았으면 툴팁이 없다(Application은 실패한 factory를 띄우지 않는다).
-    if (!IsTruncated()) {
+    // 잘리지 않았으면 툴팁이 없다(Application은 실패한 factory를 띄우지 않는다). 드러내는 중에도
+    // 없다 — 아직 나오지 않은 글자가 툴팁으로 먼저 보이지 않게 한다(53.9.4절).
+    if (!IsTruncated() || IsPartlyRevealed()) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
     }
 
@@ -219,6 +220,7 @@ Result<void> TextLabel::PlanElision() noexcept {
         const usize count = line.visualCount - line.hangingCount;
         const Span<const text::VisualCluster> clusters{visual.Data() + line.firstVisual + skip,
                                                        count};
+        const usize firstRun = visibleRuns_.Size();
         const LineCut cut =
             CutLine(clusters, width - markerWidth, hiddenAfter ? lastSide : wideSide);
         const float total = cut.leftWidth + markerWidth + cut.rightWidth;
@@ -248,13 +250,34 @@ Result<void> TextLabel::PlanElision() noexcept {
             }
         }
 
-        auto marked = markers_.TryPushBack({row, markerX});
+        auto marked = markers_.TryPushBack({row, markerX, FirstElidedCluster(line, firstRun)});
         if (!marked) {
             return marked;
         }
     }
 
     return Result<void>::Success();
+}
+
+usize TextLabel::FirstElidedCluster(const text::TextLine& line, usize firstRun) const noexcept {
+    const auto visual = layout_.VisualClusters();
+    usize first = MaxSize;
+    usize next = 0;
+    for (usize v = 0; v < line.visualCount; ++v) {
+        const usize logical = visual[line.firstVisual + v].logicalIndex;
+        next = math::Max(next, logical + 1);
+        bool shown = false;
+        for (usize r = firstRun; r < visibleRuns_.Size() && !shown; ++r) {
+            const LabelVisibleRun& run = visibleRuns_[r];
+            shown = v >= run.first && v < run.first + run.count;
+        }
+
+        if (!shown) {
+            first = math::Min(first, logical);
+        }
+    }
+
+    return first != MaxSize ? first : next;
 }
 
 Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexcept {
@@ -290,14 +313,7 @@ Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexce
                 continue;
             }
 
-            if (visualGlyphStarts_.IsEmpty()) {
-                continue;
-            }
-
-            const usize begin = visualGlyphStarts_[line.firstVisual + run.first];
-            const usize end = visualGlyphStarts_[line.firstVisual + run.first + run.count];
-            auto drawn = PaintShadowGlyphs(list, content, {positioned_.Data() + begin, end - begin},
-                                           tint, layer);
+            auto drawn = PaintShadowSpan(list, content, line, run.first, run.count, tint, layer);
             if (!drawn) {
                 return drawn;
             }
@@ -311,6 +327,10 @@ Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexce
 
         const auto markerGlyphs = ellipsisMarker_->positioned_.View();
         for (const MarkerPlace& place : markers_) {
+            if (!IsClusterRevealed(place.cluster)) {
+                continue;
+            }
+
             const auto& line = lines[place.line];
             auto marker = area.MakeChild(area.size,
                                          {1, 0, 0, 1, place.x + offset.x,

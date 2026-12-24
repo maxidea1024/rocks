@@ -753,8 +753,10 @@ VmFaultKind FakeHost::CallSaves(VmHostCall& call, StringView name) noexcept {
     const StringView function = FakeBaseName(name);
     const bool creates = function == "Saves.New";
     const bool forgets = function == "Saves.SaveAndForget";
-    const bool writes = forgets || function == "Saves.Save";
-    const bool named = !creates && function != "Saves.List";
+    const bool captures = function == "Saves.CaptureWorld";
+    const bool world = captures || function == "Saves.RestoreWorld";
+    const bool writes = forgets || function == "Saves.Save" || world;
+    const bool named = !creates && function != "Saves.List" && !world;
     if ((!forgets || writes) && call.Refs().Size() < 1) {
         return VmFaultKind::ContractViolation;
     }
@@ -769,7 +771,7 @@ VmFaultKind FakeHost::CallSaves(VmHostCall& call, StringView name) noexcept {
         }
 
         FormatHandle(text, call.Refs()[0]);
-        text.Append(", ");
+        text.Append(named ? ", " : "");
     }
 
     if (named) {
@@ -783,6 +785,14 @@ VmFaultKind FakeHost::CallSaves(VmHostCall& call, StringView name) noexcept {
     text.Append(") -> ");
     if (forgets) {
         text.Append("void");
+    } else if (captures) {
+        // `Result<void>`는 Scalar 1칸(코드)이다. 가짜는 늘 성공한다.
+        if (call.Scalars().Size() < 1) {
+            return VmFaultKind::ContractViolation;
+        }
+
+        call.Scalars()[0] = 0;
+        text.Append("ok");
     } else {
         // `New<HeroSave>`의 결과 타입은 타입 인자다.
         const usize open = function.ByteCount() + 1;

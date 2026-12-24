@@ -2,6 +2,13 @@
 
 namespace rocks::ui {
 
+namespace {
+
+// 기록 번호의 마지막 값이다. UI 트리는 한 스레드에서 그린다(흐름 방향 세대와 같다).
+uint64 LastRecordGeneration = 0;
+
+} // namespace
+
 CacheRoot::CacheRoot(Allocator& allocator) noexcept
     : list_(allocator), scratch_(allocator), entries_(allocator), next_(allocator),
       entryZones_(allocator), nextZones_(allocator), volatileEntries_(allocator),
@@ -11,6 +18,7 @@ CacheRoot::CacheRoot(Allocator& allocator) noexcept
 void CacheRoot::Reset() noexcept {
     root_ = nullptr;
     verticesOnly_ = false;
+    generation_ = 0;
     entries_.Clear();
     next_.Clear();
     entryZones_.Clear();
@@ -88,6 +96,10 @@ uint64 CacheRoot::Revision() const noexcept {
 
 const PaintCacheStats& CacheRoot::LastUpdate() const noexcept {
     return stats_;
+}
+
+bool CacheRoot::HasEveryFrameContent() const noexcept {
+    return !volatileEntries_.IsEmpty();
 }
 
 int32 CacheRoot::HighestLayer() const noexcept {
@@ -202,34 +214,24 @@ Result<void> CacheRoot::Record(const Element& element, int32 layer, bool overlay
         entry.clip = scratch_.clips_[scratch_.clips_.Size() - 1];
         // zone 목록은 값을 복사해 둔다(45.7절 SH-F4 1항 — 목록 풀은 Publish·재조립마다 바뀐다).
         if (entry.clip.zoneCount != 0) {
-            const usize first = nextZones_.Size();
-            if (first > NumericLimits<uint32>::Max() - entry.clip.zoneCount) {
-                return Result<void>::Failure(ErrorCode::Overflow);
-            }
-
-            auto copied = nextZones_.TryAppend(
-                scratch_.zones_.View().Slice(entry.clip.zoneFirst, entry.clip.zoneCount));
+            auto copied =
+                CopyZones(scratch_.zones_.View().Slice(entry.clip.zoneFirst, entry.clip.zoneCount));
             if (!copied) {
-                return copied;
+                return Result<void>::Failure(copied.Error());
             }
 
-            entry.clip.zoneFirst = static_cast<uint32>(first);
+            entry.clip.zoneFirst = copied.Value();
         }
 
         // 장벽 zone 목록도 값으로 둔다(48.2.2절 — 다시 기록할 때 PushRecordedClip이 옮긴다).
         if (entry.clip.hasBarrier && entry.clip.barrier.zoneCount != 0) {
-            const usize first = nextZones_.Size();
-            if (first > NumericLimits<uint32>::Max() - entry.clip.barrier.zoneCount) {
-                return Result<void>::Failure(ErrorCode::Overflow);
-            }
-
-            auto copied = nextZones_.TryAppend(scratch_.zones_.View().Slice(
-                entry.clip.barrier.zoneFirst, entry.clip.barrier.zoneCount));
+            auto copied = CopyZones(scratch_.zones_.View().Slice(entry.clip.barrier.zoneFirst,
+                                                                 entry.clip.barrier.zoneCount));
             if (!copied) {
-                return copied;
+                return Result<void>::Failure(copied.Error());
             }
 
-            entry.clip.barrier.zoneFirst = static_cast<uint32>(first);
+            entry.clip.barrier.zoneFirst = copied.Value();
         }
     }
 
@@ -256,7 +258,157 @@ Result<void> CacheRoot::Record(const Element& element, int32 layer, bool overlay
     return next_.TryPushBack(entry);
 }
 
+Result<uint32> CacheRoot::CopyZones(Span<const ClipZone> zones) noexcept {
+    const usize first = nextZones_.Size();
+    if (zones.Size() > NumericLimits<uint32>::Max() ||
+        first > NumericLimits<uint32>::Max() - zones.Size()) {
+        return Result<uint32>::Failure(ErrorCode::Overflow);
+    }
+
+    auto copied = nextZones_.TryAppend(zones);
+    if (!copied) {
+        return Result<uint32>::Failure(copied.Error());
+    }
+
+    return Result<uint32>::Success(static_cast<uint32>(first));
+}
+
+bool CacheRoot::HasCurrentClip(const Entry& entry) const noexcept {
+    if (entry.clipped == scratch_.clips_.IsEmpty()) {
+        return false;
+    }
+
+    if (!entry.clipped) {
+        return true;
+    }
+
+    const auto sameZones = [&](uint32 recordedFirst, uint32 recordedCount, uint32 currentFirst,
+                               uint32 currentCount) noexcept {
+        if (recordedCount != currentCount) {
+            return false;
+        }
+
+        for (uint32 i = 0; i < recordedCount; ++i) {
+            if (!(entryZones_[recordedFirst + i] == scratch_.zones_[currentFirst + i])) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const PaintList::ClipState& recorded = entry.clip;
+    const PaintList::ClipState& current = scratch_.clips_[scratch_.clips_.Size() - 1];
+    if (!(recorded.bounds == current.bounds) || recorded.empty != current.empty ||
+        recorded.always != current.always || recorded.hasBarrier != current.hasBarrier ||
+        recorded.outerBarrierOnly != current.outerBarrierOnly ||
+        recorded.barrierOuterBarrierOnly != current.barrierOuterBarrierOnly ||
+        !sameZones(recorded.zoneFirst, recorded.zoneCount, current.zoneFirst, current.zoneCount)) {
+        return false;
+    }
+
+    return !recorded.hasBarrier ||
+           (recorded.barrier.bounds == current.barrier.bounds &&
+            recorded.barrier.empty == current.barrier.empty &&
+            sameZones(recorded.barrier.zoneFirst, recorded.barrier.zoneCount,
+                      current.barrier.zoneFirst, current.barrier.zoneCount));
+}
+
+Result<bool> CacheRoot::ReuseBranch(const Element& panel, const CacheRoot& local, int32 layer,
+                                    bool inheritedVolatile, int32& highest) noexcept {
+    const BranchPlace& place = local.place_;
+    if (generation_ == 0 || place.generation != generation_ || inheritedVolatile ||
+        panel.IsVolatile() || panel.subtreeDeferred_ != 0 || place.plan != panel.planRevision_ ||
+        place.volatility != panel.volatilityRevision_ || place.style != panel.styleRevision_ ||
+        place.text != panel.textRevision_) {
+        return Result<bool>::Success(false);
+    }
+
+    const usize begin = place.entry;
+    const Entry& body = entries_[begin];
+    if (body.subtreeRevision != panel.subtreePaintRevision_ || body.everyFrame ||
+        body.subtreeVolatile || body.layer != layer || body.opacity != scratch_.opacity_ ||
+        body.foreground != scratch_.foreground_ || body.disabled != scratch_.disabled_ ||
+        body.pixelSnap != scratch_.pixelSnap_ || !HasCurrentClip(body)) {
+        return Result<bool>::Success(false);
+    }
+
+    // 가지의 항목과 상자는 앞 기록에서 이어져 있다. 마지막 항목은 판 자신의 전경이고, 그 최고
+    // layer가 가지 전체의 최고 layer다(전경은 자식을 모두 그린 layer에서 시작한다).
+    const usize end = body.subtreeEnd;
+    const Entry& last = entries_[end - 1];
+    const usize firstBox = body.first;
+    const usize boxCount = last.first + last.count - firstBox;
+    const usize targetEntry = next_.Size();
+    const usize targetBox = scratch_.Boxes().Size();
+    if (auto reserved = next_.TryEnsureCapacity(targetEntry + (end - begin)); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    auto appended =
+        scratch_.AppendBoxesWithPools(list_.Boxes().Slice(firstBox, boxCount), list_.Pools(), 1.0f);
+    if (!appended) {
+        return Result<bool>::Failure(appended.Error());
+    }
+
+    for (usize i = begin; i < end; ++i) {
+        Entry moved = entries_[i];
+        moved.first = targetBox + (moved.first - firstBox);
+        if (moved.clip.zoneCount != 0 && moved.clipped) {
+            auto copied =
+                CopyZones(entryZones_.View().Slice(moved.clip.zoneFirst, moved.clip.zoneCount));
+            if (!copied) {
+                return Result<bool>::Failure(copied.Error());
+            }
+
+            moved.clip.zoneFirst = copied.Value();
+        }
+
+        if (moved.clipped && moved.clip.hasBarrier && moved.clip.barrier.zoneCount != 0) {
+            auto copied = CopyZones(entryZones_.View().Slice(moved.clip.barrier.zoneFirst,
+                                                             moved.clip.barrier.zoneCount));
+            if (!copied) {
+                return Result<bool>::Failure(copied.Error());
+            }
+
+            moved.clip.barrier.zoneFirst = copied.Value();
+        }
+
+        // 판 자신의 본문과 전경은 부르는 쪽이 새 부모를 적는다. 그 사이 항목의 부모는 모두 가지
+        // 안에 있다. 지연 뿌리 표시도 지금 기록이 다시 정한다(가지 안에는 지연 요소가 없다).
+        const bool own = i == begin || i == end - 1;
+        moved.parentBody = own ? MaxSize : targetEntry + (moved.parentBody - begin);
+        moved.deferredRoot = false;
+        if (!moved.overlay) {
+            moved.subtreeEnd = targetEntry + (moved.subtreeEnd - begin);
+        }
+
+        // 안쪽 판의 자리도 새 번호로 옮긴다. 다른 cache에 기록되어 자리가 바뀐 판은 그대로 둔다.
+        if (moved.branch && i != begin) {
+            CacheRoot* inner = moved.element->LocalPaintCache();
+            if (inner && inner->place_.generation == generation_ && inner->place_.entry == i) {
+                inner->place_.generation = nextGeneration_;
+                inner->place_.entry = targetEntry + (i - begin);
+            }
+        }
+
+        (void)next_.TryPushBack(moved);
+    }
+
+    highest = last.highest;
+    ++stats_.reusedBranches;
+    stats_.reusedEntries += end - begin;
+    return Result<bool>::Success(true);
+}
+
+void CacheRoot::PlaceBranch(const Element& panel, CacheRoot& local, usize body) noexcept {
+    next_[body].branch = true;
+    local.place_ = {nextGeneration_,      body,
+                    panel.planRevision_,  panel.volatilityRevision_,
+                    panel.styleRevision_, panel.textRevision_};
+}
+
 Result<void> CacheRoot::Rebuild(const Element& root, int32 layer) noexcept {
+    nextGeneration_ = ++LastRecordGeneration;
     scratch_.Clear();
     scratch_.foreground_ = rootForeground_;
     scratch_.disabled_ = rootDisabled_;
@@ -300,6 +452,7 @@ Result<void> CacheRoot::Rebuild(const Element& root, int32 layer) noexcept {
     }
 
     stats_.rebuilt = true;
+    generation_ = nextGeneration_;
     volatility_ = volatility;
     verticesOnly_ = false;
     root_ = &root;
@@ -470,6 +623,10 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
             // 선·삼각형 점·유리 값은 조립 목록 풀로 옮긴다(상자 용량은 위에서 잡았다).
             auto appended = assembled_.AppendBoxesWithPools(commands, pools, 1.0f);
             if (!appended) {
+                // 앞쪽 항목은 이미 새 번호라 옛 목록과 맞지 않는다. 다음 Update가 이 항목들을 쓰지
+                // 않고(재사용 포함) 처음부터 기록하게 한다. 공개한 목록은 그대로 둔다.
+                root_ = nullptr;
+                generation_ = 0;
                 return appended;
             }
         }

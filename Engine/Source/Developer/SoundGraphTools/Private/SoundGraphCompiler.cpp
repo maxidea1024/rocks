@@ -1,6 +1,8 @@
 #include "SoundGraphCompilation.h"
 #include "SoundGraphSharedInputs.h"
 
+#include <SoundGraphTools/SoundGraphProbeTable.h>
+
 // SoundGraph 문서 컴파일러다(Docs/Design/AudioSystem 3.57.17절) — 준비·분류·가지치기·실행.
 namespace rocks::soundgraph::compile {
 
@@ -399,7 +401,10 @@ const nodegraph::GraphEdge* SoundGraphCompilation::FindIncoming(uint32 node,
 }
 
 PinSource SoundGraphCompilation::Trace(const nodegraph::GraphEdge& edge) const noexcept {
-    PinSource source{IndexOf(edge.fromNode), edge.fromPin};
+    return TraceSource(PinSource{IndexOf(edge.fromNode), edge.fromPin});
+}
+
+PinSource SoundGraphCompilation::TraceSource(PinSource source) const noexcept {
     // Reroute 사슬은 순환이 없다(GI10). 노드 수만큼이면 끝난다.
     for (usize step = 0;
          step < nodes_.Size() && source.node != NoCompileNode && nodes_[source.node].reroute;
@@ -566,7 +571,8 @@ Result<void> SoundGraphCompilation::ReportBuilderError(uint32 fallbackNode) noex
                   BuildDiagnosticMessage(error.code));
 }
 
-Result<SharedPtr<const SoundGraphProgram>> SoundGraphCompilation::Run() noexcept {
+Result<SharedPtr<const SoundGraphProgram>>
+SoundGraphCompilation::Run(SoundGraphProbeTable* probes) noexcept {
     if (!input_.catalog.IsRegistered()) {
         return Compiled::Failure(ErrorCode::NotFound);
     }
@@ -778,6 +784,13 @@ Result<SharedPtr<const SoundGraphProgram>> SoundGraphCompilation::Run() noexcept
         return Compiled::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (probes != nullptr) {
+        probes->origins.Clear();
+        if (auto collected = CollectPinOrigins(*built.Value(), *probes); !collected) {
+            return Compiled::Failure(collected.Error());
+        }
+    }
+
     return built;
 }
 
@@ -787,9 +800,10 @@ namespace rocks::soundgraph {
 
 Result<SharedPtr<const SoundGraphProgram>>
 CompileSoundGraph(const SoundGraphCompileInput& input, Allocator& allocator,
-                  nodegraph::GraphDiagnosticList& diagnostics) noexcept {
+                  nodegraph::GraphDiagnosticList& diagnostics,
+                  SoundGraphProbeTable* probes) noexcept {
     compile::SoundGraphCompilation compilation(input, allocator, diagnostics);
-    return compilation.Run();
+    return compilation.Run(probes);
 }
 
 } // namespace rocks::soundgraph

@@ -16,6 +16,8 @@ inline constexpr StringView SoundGraphPatchEditorName = "SoundGraphPatchEditor";
 inline constexpr StringView SoundGraphEditorMembersTab = "SoundGraphEditor.Members";
 inline constexpr StringView SoundGraphEditorDetailsTab = "SoundGraphEditor.Details";
 inline constexpr StringView SoundGraphEditorGraphTab = "SoundGraphEditor.Graph";
+// SoundGraph 창에만 있다(Patch는 재생하지 않는다).
+inline constexpr StringView SoundGraphEditorAnalyzersTab = "SoundGraphEditor.Analyzers";
 
 // 명령 셋이다(부모는 GraphEditor 셋). Patch 창의 명령 목록에는 재생 명령 셋이 없다.
 inline constexpr StringView SoundGraphEditorCommandSetName = "Strata.SoundGraphEditor";
@@ -32,6 +34,17 @@ inline constexpr Guid SoundGraphEditorCurveWiresCommand{SoundGraphEditorCommandD
 inline constexpr Guid SoundGraphEditorLineWiresCommand{SoundGraphEditorCommandDomain, 6};
 // Patch 노드의 핀을 부르는 Patch에 맞춘다.
 inline constexpr Guid SoundGraphEditorRefreshPatchNodesCommand{SoundGraphEditorCommandDomain, 7};
+// 재생하는 동안 연결선에 소리와 값을 보일지 켜고 끈다. 편집기 사용자 설정이라 열린 창 모두에
+// 닿는다.
+inline constexpr Guid SoundGraphEditorAnimateWiresCommand{SoundGraphEditorCommandDomain, 8};
+// Analyzers 탭에 분석기를 보일지 켜고 끈다. 사용자 설정이라 열린 창 모두에 닿는다. Patch 창의 명령
+// 목록에는 없다.
+inline constexpr Guid SoundGraphEditorShowMeterCommand{SoundGraphEditorCommandDomain, 9};
+inline constexpr Guid SoundGraphEditorShowOscilloscopeCommand{SoundGraphEditorCommandDomain, 10};
+inline constexpr Guid SoundGraphEditorShowSpectrumCommand{SoundGraphEditorCommandDomain, 11};
+inline constexpr Guid SoundGraphEditorShowLoudnessCommand{SoundGraphEditorCommandDomain, 12};
+inline constexpr Guid SoundGraphEditorShowVectorscopeCommand{SoundGraphEditorCommandDomain, 13};
+inline constexpr Guid SoundGraphEditorShowSpectrogramCommand{SoundGraphEditorCommandDomain, 14};
 
 inline constexpr StringView SoundGraphEditorToolBarName = "AssetEditor.SoundGraphEditor.ToolBar";
 inline constexpr StringView SoundGraphPatchEditorToolBarName =
@@ -44,5 +57,10 @@ inline constexpr StringView SoundGraphEditorGraphSection = "Graph";
 inline constexpr StringView SoundGraphEditorWiresMenuName =
     "AssetEditor.SoundGraphEditor.ToolBar.Wires";
 inline constexpr StringView SoundGraphEditorWireShapeSection = "WireShape";
+inline constexpr StringView SoundGraphEditorWireActivitySection = "WireActivity";
+// SoundGraph 툴바의 분석기 묶음과 하위 메뉴다.
+inline constexpr StringView SoundGraphEditorAnalyzersSection = "Analyzers";
+inline constexpr StringView SoundGraphEditorAnalyzersMenuName =
+    "AssetEditor.SoundGraphEditor.ToolBar.Analyzers";
 
 } // namespace rocks::editor

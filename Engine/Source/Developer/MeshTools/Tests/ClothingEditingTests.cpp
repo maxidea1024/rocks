@@ -812,6 +812,39 @@ TEST(ClothingEditing_Masks) {
     CHECK(lod().weightMaps[1].values[3] == 0.0f && MasksInSync(lod(), scene.allocator) &&
           lod().simMesh.fixedVertexCount == 9);
 
+    // 값을 통째로 바꾸면 시뮬레이션 map과 고정 정점 수가 따라온다(정점 둘만 0).
+    float painted[GridVertices];
+    for (float& item : painted) {
+        item = 3.0f;
+    }
+
+    painted[2] = 0.0f;
+    painted[5] = 0.0f;
+    REQUIRE(edit([&](SkeletalMesh& value, const ClothEditContext& context) noexcept {
+        return SetClothMaskValues(value, context, 0, 0, 1, Span<const float>(painted));
+    }));
+    CHECK(lod().weightMaps[1].values[3] == 3.0f && MasksInSync(lod(), scene.allocator) &&
+          lod().simMesh.fixedVertexCount == 2);
+    // 길이가 다르거나 유한하지 않거나 번호가 밖이면 그대로다.
+    MeshDiagnostic length;
+    CHECK(!edit([&](SkeletalMesh& value, const ClothEditContext& context) noexcept {
+        return SetClothMaskValues(value, context, 0, 0, 1,
+                                  Span<const float>(painted, GridVertices - 1), &length);
+    }));
+    CHECK(Rejected(length, MeshIssue::ClothEditVertexCount, GridVertices - 1));
+    MeshDiagnostic outside;
+    CHECK(!edit([&](SkeletalMesh& value, const ClothEditContext& context) noexcept {
+        return SetClothMaskValues(value, context, 0, 0, 2, Span<const float>(painted), &outside);
+    }));
+    CHECK(Rejected(outside, MeshIssue::ClothEditTarget, 2));
+    painted[4] = platform::BitCast<float>(0x7f800000u);
+    MeshDiagnostic infinite;
+    CHECK(!edit([&](SkeletalMesh& value, const ClothEditContext& context) noexcept {
+        return SetClothMaskValues(value, context, 0, 0, 1, Span<const float>(painted), &infinite);
+    }));
+    CHECK(Rejected(infinite, MeshIssue::ClothNonFinite, 4));
+    CHECK(lod().weightMaps[1].values[4] == 3.0f && lod().simMesh.fixedVertexCount == 2);
+
     // 대상을 None으로 바꾸면 꺼진다(켜진 map이 없어 고정 0).
     REQUIRE(edit([](SkeletalMesh& value, const ClothEditContext& context) noexcept {
         return SetClothMaskTarget(value, context, 0, 0, 1, ClothWeightTarget::None);
@@ -824,6 +857,11 @@ TEST(ClothingEditing_Masks) {
         return RenameClothMask(value, context, 0, 0, 1, "", &empty);
     }));
     CHECK(Rejected(empty, MeshIssue::ClothEditName, 1));
+    MeshDiagnostic noneName;
+    CHECK(!edit([&](SkeletalMesh& value, const ClothEditContext& context) noexcept {
+        return RenameClothMask(value, context, 0, 0, 1, "none", &noneName);
+    }));
+    CHECK(Rejected(noneName, MeshIssue::ClothEditName, 1));
     REQUIRE(edit([](SkeletalMesh& value, const ClothEditContext& context) noexcept {
         return RenameClothMask(value, context, 0, 0, 1, " Edge ");
     }));

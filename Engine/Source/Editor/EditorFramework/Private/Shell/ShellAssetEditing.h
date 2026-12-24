@@ -84,9 +84,14 @@ public:
     // 알림을 띄우지 못해도(목록 없음·할당 실패) 로그는 남는다.
     void ReportAlsoSaved(AssetId id, Span<const AssetId> also, bool saved) noexcept;
 
-    // 함께 저장 알림을 띄울 곳이다(null이면 로그만). 이 객체보다 오래 살거나 null로 뗀다.
+    // 함께 저장·재임포트 알림을 띄울 곳이다(null이면 로그만). 이 객체보다 오래 살거나 null로 뗀다.
     void SetNotifications(EditorNotifications* notifications) noexcept {
         notifications_ = notifications;
+    }
+
+    // 알림을 띄울 곳이다(없으면 null).
+    EditorNotifications* Notifications() const noexcept {
+        return notifications_;
     }
 
     // 열린 패키지 id의 지금 논리 경로다(색인 경로가 먼저 — 이동·이름 바꾸기를 따른다, 저장하지 않은

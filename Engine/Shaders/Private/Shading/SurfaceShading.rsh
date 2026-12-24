@@ -12,6 +12,38 @@
 #include "/Engine/Private/Shading/MicrofacetTerms.rsh"
 #include "/Engine/Private/Shading/SurfaceAttributes.rsh"
 
+// 다층 표면 closure를 평가하는가다(Docs/Design/LayeredSurface 8.7절 — Layered/LayeredClosureLighting.rsf만 1).
+#ifndef LAYERED_SLAB_SHADING
+#define LAYERED_SLAB_SHADING 0
+#endif
+
+#if LAYERED_SLAB_SHADING
+#include "/Engine/Private/Layered/LayeredSurfaceTypes.rsh"
+#endif
+
+// Toon 표면을 평가하는가다(Docs/Design/ToonShading 6.5절). 머티리얼 pass는 머티리얼이 Toon을 쓸 때만 1이고, Deferred는 Toon
+// 전용 pass(Deferred/DeferredToonLighting.rsf)만 1로 정의한다.
+#ifndef TOON_SHADING
+#if defined(MATERIAL_SHADING_MODELS)
+#if ((MATERIAL_SHADING_MODELS >> SHADINGMODEL_TOON) & 1) != 0
+#define TOON_SHADING 1
+#endif
+#endif
+#endif
+
+#ifndef TOON_SHADING
+#define TOON_SHADING 0
+#endif
+
+#if TOON_SHADING
+#include "/Engine/Private/Shading/ToonSurface.rsh"
+#endif
+
+// 모든 광원을 모은 뒤 확산 ramp를 한 번만 읽는가다(ToonShading 6.2절 — Deferred Toon 직접광 pass의 퍼뮤테이션).
+#ifndef TOON_UNIFIED_DIFFUSE
+#define TOON_UNIFIED_DIFFUSE 0
+#endif
+
 // 비금속 F0 배율(specular 1 → 8%)이다.
 static const float DielectricSpecularScale = 0.08;
 // ClearCoat 바닥층 roughness 상한(UE — 여러 층의 SphereSinAlpha 역함수를 위해 254/255로 자른다,
@@ -24,18 +56,31 @@ static const float ClearCoatMaxBottomRoughness = 254.0 / 255.0;
 struct LightingSplit {
     float3 diffuse;
     float3 specular;
+#if TOON_UNIFIED_DIFFUSE
+    // 광원 무게와 무게 × ramp 자리의 합이다.
+    float2 toonRamp;
+#endif
 };
 
 LightingSplit MakeLightingSplit(float3 diffuse, float3 specular) {
     LightingSplit split;
     split.diffuse = diffuse;
     split.specular = specular;
+#if TOON_UNIFIED_DIFFUSE
+    split.toonRamp = float2(0.0, 0.0);
+#endif
     return split;
 }
 
 float3 LightingSplitSum(LightingSplit split) {
     return split.diffuse + split.specular;
 }
+
+// directional 물체별 그림자(Docs/Design/Renderer 53.3절)를 받는 방식이다: 받지 않음(반투명·볼륨), inset만, 자기 전용도
+// (자기 전용 물체의 화소).
+static const uint ObjectShadowReceiverNone = 0u;
+static const uint ObjectShadowReceiverInset = 1u;
+static const uint ObjectShadowReceiverSelf = 2u;
 
 struct ShadingParameters {
     float3 diffuseColor;
@@ -68,6 +113,17 @@ struct ShadingParameters {
     // 해독한다.
     float2 irisPlaneNormalCode;
     float2 irisCausticCode;
+    // 물체별 그림자 받기(ObjectShadowReceiver*)다. MakeShadingParameters는 받지 않음이고 불투명 조명 pass가 채운다.
+    uint objectShadowReceiver;
+#if LAYERED_SLAB_SHADING
+    // 다층 표면 closure와 그 접선(Docs/Design/LayeredSurface 8.7절)이다. closure 조명 pass만 채우고 읽는다.
+    LayeredSlab slab;
+    float3 tangent;
+#endif
+#if TOON_SHADING
+    // Toon 표면 값이다. MakeShadingParameters는 기본값만 두고 조명 pass가 ApplyToonSurface로 채운다.
+    ToonSurface toon;
+#endif
 };
 
 bool IsShadingModelSupported(uint shadingModel) {
@@ -75,7 +131,8 @@ bool IsShadingModelSupported(uint shadingModel) {
            shadingModel == ShadingModelSubsurface || shadingModel == ShadingModelClearCoat ||
            shadingModel == ShadingModelSubsurfaceProfile || shadingModel == ShadingModelTwoSidedFoliage ||
            shadingModel == ShadingModelCloth || shadingModel == ShadingModelEye || shadingModel == ShadingModelHair ||
-           shadingModel == ShadingModelThinTranslucent || shadingModel == ShadingModelSingleLayerWater;
+           shadingModel == ShadingModelThinTranslucent || shadingModel == ShadingModelSingleLayerWater ||
+           (TOON_SHADING != 0 && shadingModel == ShadingModelToon);
 }
 
 // GBuffer에 담기는 값의 범위로 표면을 맞춘다(UE SetGBufferForShadingModel의 saturate·자름 — 두 경로가 같은 값을
@@ -99,6 +156,11 @@ SurfaceAttributes ApplyShadingModelSurfaceRules(SurfaceAttributes surface) {
         // SubsurfaceProfile의 opacity 문턱 규칙이 없다.
         surface.customData0 = saturate(surface.customData0);
         surface.customData1 = saturate(surface.customData1);
+    } else if (surface.shadingModel == ShadingModelToon) {
+        // 패턴 UV와 profile 번호의 저장 범위다(ToonShading 6.4절).
+        surface.customData0 = saturate(surface.customData0);
+        surface.customData1 = saturate(surface.customData1);
+        surface.subsurfaceProfile = saturate(surface.subsurfaceProfile);
     }
 
     if (ShadingModelUsesCustomData(surface.shadingModel)) {
@@ -138,6 +200,14 @@ ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
     shading.clearCoatBottomNormal = surface.clearCoatBottomNormal;
     shading.irisPlaneNormalCode = surface.irisPlaneNormalCode;
     shading.irisCausticCode = surface.irisCausticCode;
+    shading.objectShadowReceiver = ObjectShadowReceiverNone;
+#if LAYERED_SLAB_SHADING
+    shading.slab = DefaultLayeredSlab();
+    shading.tangent = float3(1.0, 0.0, 0.0);
+#endif
+#if TOON_SHADING
+    shading.toon = DefaultToonSurface();
+#endif
     if (surface.shadingModel == ShadingModelHair) {
         // Hair BSDF는 roughness를 [1/255, 1]로 자른다(UE HairShading ClampedRoughness — GGX 하한이 아니다, 32.11절 RS9c).
         shading.roughness = max(saturate(surface.roughness), 1.0 / 255.0);

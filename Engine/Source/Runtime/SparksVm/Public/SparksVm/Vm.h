@@ -119,6 +119,8 @@ struct VmLimits {
     uint32 callDepth = MaxCallDepth;
     uint64 memoryBytes = DefaultMemoryBudget;
     // `Random`의 결정적 생성기 씨앗이다(SparksVm 6a절 — instance·session 씨앗은 LC6).
+    // session 없이 도는 실행(상수 평가·단독 시험)의 Random seed다. session 안 실행은 instance마다
+    // host가 준 seed를 쓴다(VmHost::RandomSeed).
     uint64 randomSeed = 0;
 };
 
@@ -473,7 +475,7 @@ private:
     void* hostValueContext_ = nullptr;
     uint64 liveTexts_ = 0;
     // 언어 함수 묶음(참조 번호별 — VmLibrary가 배치를 정한다)과 그 모듈, Random·로그 상태.
-    RandomStream random_{0};
+    RandomStream random_{0}; // session 밖 실행만 쓴다(VmSession::CurrentRandom)
     // 재개한 하위 실행의 바깥 frame 수(누적 호출 깊이 — SparksRuntime 2.5절, LC6c2 리뷰 B1).
     uint32 depthBase_ = 0;
     // 중첩 진입(CallNested)의 깊이별 예비 stack 묶음과 지금 깊이다. 지금 돌고 있는 Run의 명령

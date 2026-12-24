@@ -132,7 +132,7 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
   - 할당 실패로 사건을 잃지 않는다(개정 57): 사건·대기 줄 자리를 확인 전에 미리 잡고, 못 잡으면 이번 Tick 확인을 건너뛴다(Warning — 다음 Tick에 다시). 다시 찾기 결과·통로 사본 할당이 실패하면 그 관찰은 대기 줄에 남아 다음 Tick에 다시 찾는다(Warning).
   - 사건을 먼저 모두 모으고(다시 찾기도 끝낸 뒤) delegate를 부른다. 부르는 동안 `UnwatchPath`·`WatchPath`·`SetWatchedPathStart`·`SetWatchedPathEnd`·동기 질의·`FindPathAsync`·`AbortFindPathAsync`를 불러도 된다. 끝낸 관찰의 남은 사건은 부르지 않는다. 새 관찰은 다음 Tick부터 본다. 그 Tick에 이미 다시 찾은 관찰의 `Invalidated` 안에서 부른 `SetWatchedPathStart`는 다음 다시 찾기부터다.
 - 레벨 붙이기·떼기는 Tick 밖에서 navmesh를 바꾼다. 관찰 확인은 다음 Tick이다.
-- 자리 키우기(`ResizeTilePool`)는 tile 있는 자리를 옛 tile ref(`lastRef`)로 같은 자리·salt에 붙이고, 빈 자리의 salt도 옛 값으로 옮긴다(개정 56 — 새 Detour navmesh의 빈 자리 salt는 1이라, 그 자리에 새 tile이 붙으면 그 전에 죽은 ref가 되살아날 수 있다). 자리는 키우기만 한다(지금 자리 수보다 작으면 InvalidArgument — 줄이면 옛 자리가 새 navmesh 밖이다, 개정 57).
+- 자리 키우기(`ResizeTilePool`)는 자리 번호와 salt를 그대로 둔다(8.6.2절). 빈 자리의 salt도 남으므로, 그 자리에 새 tile이 붙어도 그 전에 죽은 ref가 되살아나지 않는다(개정 56). 자리는 키우기만 한다(지금 자리 수보다 작으면 InvalidArgument — 개정 57).
 - EndPlay·Deinitialize가 delegate 안에서 오면 관찰을 표지로만 끝내고 목록은 부르기가 끝난 뒤 지운다.
 - 통로 생존은 `NavMesh::IsValidPolyRef`(Detour `isValidPolyRef`)로 본다.
 - EndPlay·Deinitialize는 관찰을 사건 없이 지운다(Debug 로그로 수).
@@ -147,7 +147,7 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
 - 질의 문맥:
   - Detour 질의 상태(`dtNavMeshQuery`·통로·점 버퍼·질의 filter 자리)를 navmesh 상태에서 떼어 `NavQueryContext`로 묶는다. filter Warning 표지는 navmesh에 하나로 두고 원자 값이다(두 문맥이 같은 Warning을 두 번 내지 않는다).
   - navmesh는 게임 스레드 문맥 하나와 비동기 문맥 하나를 가진다. 비동기 문맥은 첫 비동기 질의 때 만든다.
-  - Detour navmesh를 바꿔 끼우는 모든 길(`ResizeTilePool` 등)은 그 navmesh의 모든 문맥을 새 navmesh로 다시 init한다(`dtNavMeshQuery`는 navmesh 포인터를 쥔다).
+  - 문맥은 자기 navmesh의 Detour 객체를 쥔다. 자리 키우기는 그 객체를 바꾸지 않으므로 다시 init하지 않는다(8.6.2절). navmesh를 새로 만들면 문맥도 새로 만든다.
   - worker 작업이 도는 동안 게임 스레드 동기 질의는 게임 스레드 문맥으로 돈다. Detour navmesh 읽기는 동시에 해도 된다.
 - 멈추고 기다리는 자리(ND31 — 변경 함수 단위):
   - `NavMeshBuilder::CommitTiles`·`RemoveTile`·`TakeTile`·`ResizeTilePool`·`SetLevelBounds`·`UpdateBounds`
@@ -297,11 +297,11 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
   - 시험 장면 주의: 새 component는 먼저 원점에 등록되므로 같은 Tick에 원점 tile도 dirty다. 경로 밖 바뀜 시험은 미리 놓은 상자를 같은 tile 안에서 옮긴다.
 - NV6b 리뷰 반영(개정 57):
   - 확인은 두 단계다: 죽은 관찰을 모두 `Invalidated`로 모으고 다시 찾기 관찰은 대기 줄(`NavPathWatchList::repathQueue`, `NavPathWatch::repathPending`)에 넣은 뒤, 줄 앞에서부터 상한까지 다시 찾는다. 사건 배열과 대기 줄은 확인 앞에 자리를 잡는다.
-  - `ResizeTilePool`은 지금 자리 수보다 작으면 InvalidArgument다(빈 자리 salt 복사가 새 navmesh 밖을 쓰지 않는다). Detour non-const `getTile`은 private라 const 판을 쓴다.
-  - 미룸: 비동기 tile job 거두기 뒤 같은 Tick 확인 시험(NV6c gate 시험과 같이), 바뀐 tile만 보는 확인(지금은 판이 바뀌면 관찰마다 통로 전체 — 관찰 수천·매 Tick 장애물이면 잰다), 자리 키우기의 `addTile(lastRef)` free list 훑기(O(빈 자리 × tile) — `NavMaxTiles`에서 잰다). 모든 `FindPath` 결과가 통로를 담는다(UE `PathCorridor`와 같다).
+  - `ResizeTilePool`은 지금 자리 수보다 작으면 InvalidArgument다. Detour non-const `getTile`은 private라 const 판을 쓴다.
+  - 미룸: 비동기 tile job 거두기 뒤 같은 Tick 확인 시험(NV6c gate 시험과 같이), 바뀐 tile만 보는 확인(지금은 판이 바뀌면 관찰마다 통로 전체 — 관찰 수천·매 Tick 장애물이면 잰다). 모든 `FindPath` 결과가 통로를 담는다(UE `PathCorridor`와 같다).
 - NV6c(개정 58):
   - 공개 형식: `NavPathRequestId`(`World/Navigation/NavPathRequestId.h`), `NavPathRequestDelegate`(`NavigationSystem.h`), `NavigationWorldSubsystem::PendingPathRequestCount`, 시험 접점 `NavTileJobTestHooks::beforeQuery`·`onQueryStop`.
-  - 질의 문맥 `navigation::NavQueryContext`(`Private/NavQueryContext.h`)가 Detour 질의·버퍼·질의 filter 자리를 묶는다. `NavMesh::State`는 게임 스레드 `context`와 비동기 `asyncContext`(첫 넘기기 때 만든다)를 쥐고, filter Warning 표지는 원자 값이다. `ResizeTilePool`은 새 Detour navmesh만 짓고 두 문맥을 같은 node 수로 다시 묶는다(할당 없음 — 실패하면 옛 navmesh로 되돌려 묶는다).
+  - 질의 문맥 `navigation::NavQueryContext`(`Private/NavQueryContext.h`)가 Detour 질의·버퍼·질의 filter 자리를 묶는다. `NavMesh::State`는 게임 스레드 `context`와 비동기 `asyncContext`(첫 넘기기 때 만든다)를 쥐고, filter Warning 표지는 원자 값이다. `ResizeTilePool`은 두 문맥을 건드리지 않는다(8.6.2절).
   - 비동기 접점 `EnsureAsyncQueryContext`·`FindPathAsyncContext`(`Private/NavMeshAsyncQuery.h` — Detour 헤더 없음, 시험이 쓴다).
   - 요청 목록(`Private/NavAsyncPathList.h`)은 id 오름차순이고 요청마다 단계(Queued·Running·Done)와 끝남 표지를 둔다. 작업은 요청 포인터와 navmesh 포인터 목록을 쥐고, 중단 뒤 끝낸 수(`completed`)로 단계를 정한다. 지우기는 작업이 없을 때만 한다.
   - 멈춤 자리: `OnTick` 처음, `Rebuild`, `OnLevelAdopting`·`OnLevelRemoving`, EndPlay·Deinitialize. 그 밖의 navmesh 변경은 모두 `OnTick` 안이다.
@@ -311,7 +311,7 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
   - 넘기기 실패 대체는 `failSubmit`으로 시험하고, 두 번째부터는 Debug로 수를 남긴다.
   - EndPlay는 Tick·hook 안에서 Busy이므로 전달 delegate 안의 EndPlay 경로는 없다(전달 중 표지만 남기는 정리는 Deinitialize용으로 남긴다).
   - 주의(미룸): `AgentNavMesh`는 바꿀 수 있는 참조를 돌려준다 — 바깥에서 navmesh를 직접 바꾸는 시험 접점은 멈춤 자리를 거치지 않으므로 진행 중 작업이 없을 때만 쓴다. 작업이 쥔 시험 hook 포인터는 작업이 끝날 때까지 살아 있어야 한다(시험 scope 차례). subsystem은 소멸 전에 Deinitialize가 작업을 멈추므로 작업이 남은 채 소멸하지 않는다(World 계약).
-  - 미룸: 자리 키우기 직후 World 수준 넘기기 시험(NavMesh 수준 시험이 문맥 다시 묶기를 본다).
+  - 미룸: 자리 키우기 직후 World 수준 넘기기 시험(NavMesh 수준 시험이 키운 뒤의 두 문맥을 본다).
 - NV6d(개정 60):
   - `NavMesh`·`NavigationSystem`·`NavigationWorldSubsystem`에 `RandomPointInNavigableRadius`. 수집기는 `NavMeshQueries.cpp`의 `NavPolyRefCollector`(Navigation 할당기 배열).
   - NV1 바로잡음: `ProjectPoint`가 결과 점이 범위 상자 밖이면 `NotFound`다(3.3절). 틈 위 점이 범위 밖 섬 가장자리로 투영되던 것을 시험에서 찾았다(Detour BV 질의 부정확 — 상자 밖 다각형을 낼 수 있다. 원인은 tile header 경계로 자른 질의 상자로 보이나 재지 않았다). 구멍 가운데 투영 시험은 `NotFound`로, 겹친 층 raycast 시험의 투영은 넓은 범위로 바꿨다.
@@ -331,7 +331,7 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
 |---|---|---|---|
 | ND46 | custom link 표 | subsystem이 id 오름차순 표(id·객체 handle)를 쥔다(UE `CustomNavLinksMap`).<br>- `RegisterCustomLink(ObjectHandle)`: `INavLinkCustom`이 아니거나 이미 등록한 객체면 InvalidArgument. id가 0이면 InvalidArgument.<br>- 등록·찾기 전에 표의 죽은 handle 칸을 지운다(죽은 handle은 없는 것과 같다 — 같은 id의 새 객체가 충돌로 새 id를 받지 않는다, 개정 80).<br>- 살아 있는 다른 객체가 쓰는 id면 Warning `Navigation link id {Id} is already used by #{Slot}; generated {NewId}` 뒤 쓰지 않는 0 아닌 id를 `NavLinkId::Generate`로 정해 `UpdateLinkId`로 되돌려 쓴다. 객체는 그 안에서 DataChanged를 내 둘레 tile을 다시 짓게 한다. `Static` navmesh·구운 tile은 다시 짓지 않으므로 Warning에 "navigation that is not rebuilt keeps the old id"를 더한다.<br>- 등록·해제의 칠하기는 다음 `OnTick` 처음(비동기 질의를 멈춘 뒤)에 모아 모든 agent navmesh를 한 번 훑는다(개정 82 — 레벨 편입이 link마다 질의를 멈추고 tile을 훑지 않게). 그 사이 `CustomLink`는 이미 바뀐 표를 답하고, 붙는 tile은 ND48이 칠한다. 모르는 area Warning은 등록 때 낸다.<br>- `UnregisterCustomLink(ObjectHandle)`: 표에서 빼고 올라온 tile의 그 id link 다각형을 Null(flags 0)로 칠한다. 등록하지 않은 객체는 InvalidArgument. 등록에 성공한 쪽만 해제한다(component는 성공 표지를 쥔다 — AI 런타임 10.4절). subsystem이 먼저 정리되면(Deinitialize가 표를 비움) 해제는 navigation 없음으로 건너뛴다.<br>- `CustomLink(id)`: 이분 탐색, 없거나 죽은 handle이면 null | UE 구조. 두 번 등록은 UE가 덮어쓰나 Rocks는 계약 위반으로 크게 알린다 |
 | ND47 | area 바꾸기 | `UpdateCustomLink(id)`는 다시 짓지 않고 모든 agent navmesh의 올라온 tile에서 `userId`가 그 id인 off-mesh 칸 다각형의 area와 flags(area 표의 flags — 6.3.1절)를 바꾼다. area는 `INavLinkCustom::LinkAreaName()`이다. 등록되지 않은 id는 Null(flags 0)로 칠한다. area 이름이 표에 없으면 Warning `Navigation link {Id} area {Area} is not in the area table; the link was closed` 뒤 Null(flags 0)로 칠한다(개정 80 — 닫는 쪽이 안전하고 붙는 길과 관계없이 결과가 같다. UE는 그대로 둔다). 바꿀 다각형이 없으면 비동기 질의를 멈추지 않고 돌아간다(개정 82). 바꾼 tile이 있으면 navmesh 판을 올린다. 판이 바뀐 경로 관찰은 통로의 off-mesh 다각형 flags도 보아 0이면 죽은 경로로 본다(개정 80 — 6.4절 `PathWatchAlive`, ref는 그대로라 salt만으로는 모른다) | UE `updateOffMeshConnectionByUserId`를 upstream Detour 공개 함수(`getTileAt`·`getPolyRefBase`·`setPolyArea`·`setPolyFlags`)로 같은 결과를 낸다 |
-| ND48 | tile 붙이기 칠하기 | tile을 붙이는 모든 길이 붙인 뒤 그 tile의 `userId != 0` off-mesh 칸을 표와 대조한다: 등록돼 있으면 지금 area, 없으면 Null(flags 0). 길(개정 80 — 호출 자리 전부):<br>- 전체 빌드(`NavMeshBuilder::Build` 결과를 들일 때)<br>- tile 다시 짓기 commit(`CommitTiles`)<br>- 자리 키우기(`ResizeTilePool` — subsystem과 레벨 데이터 쪽 둘)<br>- 레벨 데이터 붙이기<br>- 실패한 붙이기 뒤 되돌리기<br>- 레벨 떼기 뒤 아래 층 tile 다시 붙이기<br>편입을 마치면(`OnLevelAdopted`) 그 레벨 tile에 표에 없는 smart link id가 있으면 id마다 Warning `Navigation data of level #{Level} has smart link {Id} with no registered link; it stays closed (a level instance needs its navigation rebuilt)`다(개정 82 — 조용히 닫지 않는다). tile 다시 짓기 commit이 일부 붙인 뒤 실패해도 그 agent를 모두 칠한 뒤 돌아간다. builder 함수는 link 표를 모르므로 subsystem이 builder 호출 바로 뒤에 `PaintCustomLinks(agent navmesh, 붙인 tile 목록 — 전체 빌드·자리 키우기는 모든 tile)`를 부른다. 쌓기 층에 보관한 byte는 실행 중 byte라 옛 칠하기를 담으므로 다시 붙일 때도 칠한다 | 주인 없이 올라온 smart link를 막고(UE 질의 filter `FRecastSpeciaLinkFilter`와 같은 결과), 끈 뒤 올라온 tile이 끈 상태다(AI 런타임 AID61) |
+| ND48 | tile 붙이기 칠하기 | tile을 붙이는 모든 길이 붙인 뒤 그 tile의 `userId != 0` off-mesh 칸을 표와 대조한다: 등록돼 있으면 지금 area, 없으면 Null(flags 0). 길(개정 80 — 호출 자리 전부):<br>- 전체 빌드(`NavMeshBuilder::Build` 결과를 들일 때)<br>- tile 다시 짓기 commit(`CommitTiles`)<br>- 레벨 데이터 붙이기<br>- 실패한 붙이기 뒤 되돌리기<br>- 레벨 떼기 뒤 아래 층 tile 다시 붙이기<br>편입을 마치면(`OnLevelAdopted`) 그 레벨 tile에 표에 없는 smart link id가 있으면 id마다 Warning `Navigation data of level #{Level} has smart link {Id} with no registered link; it stays closed (a level instance needs its navigation rebuilt)`다(개정 82 — 조용히 닫지 않는다). tile 다시 짓기 commit이 일부 붙인 뒤 실패해도 그 agent를 모두 칠한 뒤 돌아간다. builder 함수는 link 표를 모르므로 subsystem이 builder 호출 바로 뒤에 `PaintCustomLinks(agent navmesh, 붙인 tile 목록 — 전체 빌드는 모든 tile)`를 부른다. 쌓기 층에 보관한 byte는 실행 중 byte라 옛 칠하기를 담으므로 다시 붙일 때도 칠한다 | 주인 없이 올라온 smart link를 막고(UE 질의 filter `FRecastSpeciaLinkFilter`와 같은 결과), 끈 뒤 올라온 tile이 끈 상태다(AI 런타임 AID61) |
 | ND49 | smart link 정규형 | tile byte를 내보내는 모든 길(ND28 — `AppendTileBytes`와 레벨 데이터 쓰기 둘)은 `userId != 0` off-mesh 다각형을 area Null·flags 0으로 쓴다 | 칠한 상태는 실행 중 값이다. 붙일 때 ND48이 다시 칠하므로 저장 값은 쓰이지 않고, byte가 실행 상태와 관계없이 결정적이다(증분 = 전체 byte 시험) |
 | ND50 | 경로 점 link id·crowd link 시작(ND42를 푼다) | `FindPath`가 string pulling 뒤 off-mesh 점(`NavPathPointOffMeshLink`)에 그 연결의 `userId`를 `customLinkId`로 둔다. navmesh는 `CustomLinkIdOf(NavPolyRef)`(off-mesh 다각형이 아니면 0 — UE `GetNavLinkUserId`)를 둔다.<br>crowd `UpdateAgentPaths`: agent마다 UE 차례로 link 시작을 먼저 본다 — link 애니메이션이 막 시작한(`t == 0`) agent의 link 다각형 id로 `CustomLink`를 찾고, 있으면 `setAgentWaiting`·`resetAgentVelocity` 뒤 `INavCrowdAgent::OnCrowdCustomLinkStarted(link, link 끝 점) → bool`을 부른다. 거짓(맡지 않음 — 기본)이면 `setAgentBackOnLink`로 바로 link 이동을 잇는다(개정 82, 차이 58). 그 뒤 다각형 바뀜(`OnCrowdPolyChanged`)이다. 첫 알림 안에서 agent가 해제될 수 있어 두 번째 전에 기록의 접점을 다시 본다. `NavCrowd::OnAgentFinishedCustomLink(id)`는 `setAgentBackOnLink`로 link 이동을 되살린다(모르는 id는 거짓) | UE `CrowdManager` 그대로. Detour 함수는 `Rocks.patch`에 있다 |
 
@@ -365,7 +365,7 @@ AI 런타임 10.12절이 목록이다. Navigation 몫:
 
 - **link 내는 컴포넌트 공통 부모** `NavLinkSourceComponent`(Abstract, `Navigation/NavLinkSourceComponent.h`): 충돌 없음·관여 기본값, virtual `AppendNavigationLinks(Array<NavLink>&)`·`NavigationLinkUserId()`(기본 0)·`NavigationLinkObstacle(Box&, Name&)`(기본 없음), 경계 도우미 `LinkLocalBounds`. `NavLinkComponent`와 `NavLinkCustomComponent`가 잇는다. subsystem 분류·link 표 투영은 이 부모로 본다(link 표 원소가 상자 obstacle을 쥐고 `AppendTableLinks`가 `AddBoxModifier`로 더한다 — 모르는 obstacle area는 Warning 뒤 내지 않는다).
 - 경로 점 id는 `NavMeshQueries.cpp`의 string pulling 뒤 `getOffMeshConnectionByRef`로 채운다. `NavMesh::CustomLinkIdOf`·`IsClosedLinkPoly`를 둔다(관찰 `PathWatchAlive`가 쓴다).
-- 표·칠하기: `Private/NavCustomLinkTable.h`(정렬 배열·`PaintTileCustomLinks` 틀 — 값이 같으면 건드리지 않는다), `Private/NavigationCustomLinks.cpp`(등록·해제·`UpdateCustomLink`·`ResolveLinkPaint`·`PaintCustomLinks`). 붙이는 길 여섯 곳은 builder 호출 바로 뒤에 `PaintCustomLinks`를 부른다(전체 빌드·자리 키우기는 모든 tile, commit·붙이기·되돌리기·떼기 다시 붙이기는 그 좌표).
+- 표·칠하기: `Private/NavCustomLinkTable.h`(정렬 배열·`PaintTileCustomLinks` 틀 — 값이 같으면 건드리지 않는다), `Private/NavigationCustomLinks.cpp`(등록·해제·`UpdateCustomLink`·`ResolveLinkPaint`·`PaintCustomLinks`). 붙이는 길마다 builder 호출 바로 뒤에 `PaintCustomLinks`를 부른다(전체 빌드는 모든 tile, 자리 키우기는 칠한 값이 남아 부르지 않음 — 8.6.2절, commit·붙이기·되돌리기·떼기 다시 붙이기는 그 좌표).
 - 정규형: `NavTileCanonical.h` `CanonicalTilePoly` 하나를 `AppendTileBytes`와 레벨 데이터 쓰기가 같이 쓴다.
 - crowd: `UpdateAgentPaths`가 agent마다 link 시작(`t == 0`) → 다각형 바뀜 차례로 부르고 사이에서 접점을 다시 본다. `OnAgentFinishedCustomLink`는 `RequestTarget`(시뮬레이션 agent) 뒤 `setAgentBackOnLink`다.
 - `NavLinkProxy::InitSubobjectDefaults`가 smart link 관여를 등록 전에 끈다(관여 바뀜이 등록 직후 투영 대기에 들어가 일반 link 대기 수를 바꾸지 않게 — NV6a2 시험 그대로).

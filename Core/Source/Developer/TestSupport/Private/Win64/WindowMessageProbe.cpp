@@ -36,4 +36,11 @@ bool HasThreadWakeMessage() noexcept {
     return PeekMessageW(&message, nullptr, WM_NULL, WM_NULL, PM_NOREMOVE) != FALSE;
 }
 
+bool OwnsForegroundWindow() noexcept {
+    DWORD process = 0;
+    const HWND window = GetForegroundWindow();
+    return window != nullptr && GetWindowThreadProcessId(window, &process) != 0 &&
+           process == GetCurrentProcessId();
+}
+
 } // namespace rocks::test

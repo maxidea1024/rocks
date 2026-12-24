@@ -41,7 +41,6 @@ constexpr StringView SparksShellStaleKey = "Shell.Tryout.SparksStale";
 // 알림 부제를 담는 byte 수다.
 constexpr usize SparksShellDetailBytes = 512;
 // Engine Subsystem 칸 수다(시험 — 하나는 이미 찬 칸).
-constexpr usize SparksShellSubsystemSlots = 2;
 
 // 받은 알림이다(수와 마지막 키·부제).
 struct SparksShellNotices {
@@ -131,11 +130,10 @@ TEST(ShellTryoutSparks_ProgramReachesBootValueAndSubsystems) {
         CHECK(notices.count == 0);
         CHECK(probe.assignments == 1);
         CHECK(SparksShellBootValue(settings) == expected.View());
-        EngineSubsystemType storage[SparksShellSubsystemSlots]{};
-        usize count = 1;
-        sparks.AddEngineSubsystems(Span<EngineSubsystemType>(storage), count);
-        REQUIRE(count == 2);
-        CHECK(storage[1].key == ScriptGameSubsystem::Type().key);
+        Array<EngineSubsystemType> subsystems(scene.allocator);
+        REQUIRE(subsystems.TryPushBack({}) && sparks.AddEngineSubsystems(subsystems));
+        REQUIRE(subsystems.Size() == 2);
+        CHECK(subsystems[1].key == ScriptGameSubsystem::Type().key);
         settings.Release();
     }
 
@@ -169,10 +167,8 @@ TEST(ShellTryoutSparks_RunsWithoutScripts) {
         CHECK(sparks.ProgramFile().IsEmpty());
         CHECK(probe.assignments == 0);
         CHECK(SparksShellBootValue(settings).IsEmpty());
-        EngineSubsystemType storage[SparksShellSubsystemSlots]{};
-        usize count = 0;
-        sparks.AddEngineSubsystems(Span<EngineSubsystemType>(storage), count);
-        CHECK(count == 0);
+        Array<EngineSubsystemType> subsystems(scene.allocator);
+        CHECK(sparks.AddEngineSubsystems(subsystems) && subsystems.IsEmpty());
         settings.Release();
     };
 

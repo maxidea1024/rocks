@@ -234,7 +234,7 @@ TEST(SoundGraphWaveTable_InstanceBanks) {
     CHECK(instance.Value()->SetValue(tableInput, wrong).Error() == ErrorCode::InvalidArgument);
 }
 
-// 형식 9: bank 칸 수·bank 값·bank 배열 원소·WaveTable 리터럴이 왕복한다. 칸 수 밖 번호·상한 넘는 칸
+// bank 칸 수·bank 값·bank 배열 원소·WaveTable 리터럴이 왕복한다. 칸 수 밖 번호·상한 넘는 칸
 // 수는 CorruptData다.
 TEST(SoundGraphWaveTable_Format) {
     SystemAllocator allocator;
@@ -242,7 +242,7 @@ TEST(SoundGraphWaveTable_Format) {
     REQUIRE(program);
     Array<uint8> bytes(allocator);
     REQUIRE(WriteSoundGraphProgram(*program, bytes));
-    CHECK(bytes[4] == SoundGraphProgramFormatVersion && SoundGraphProgramFormatVersion == 9);
+    CHECK(bytes[4] == SoundGraphProgramFormatVersion);
     auto read = ReadSoundGraphProgram(bytes.View(), Span<const SoundGraphClip>(), allocator);
     REQUIRE(read);
     CHECK(read.Value()->WaveTableBankSlots() == 2);
@@ -252,7 +252,7 @@ TEST(SoundGraphWaveTable_Format) {
           table.defaultValue.arrayValue->count == 2);
     CheckBankOutputs(read.Value(), allocator);
 
-    // 머리의 bank 칸 수(15번째 개수 뒤 — offset 73)를 바꾼다.
+    // 헤더의 bank 칸 수(15번째 개수 뒤 — offset 73)를 바꾼다.
     constexpr usize BankSlotsOffset = 73;
     REQUIRE(bytes[BankSlotsOffset] == 2);
     Array<uint8> fewer(allocator);

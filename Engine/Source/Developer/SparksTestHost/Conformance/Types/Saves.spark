@@ -69,3 +69,26 @@ class Named : ScriptableComponent {
         _ = await Saves.Load<HeroSave?>("Main");
     }
 }
+
+class Snapshots : ScriptableComponent {
+    async fn Valid(source: SaveData, hero: HeroSave) {
+        let captured: Result<void> = Saves.CaptureWorld(source);
+        try Saves.CaptureWorld(hero);
+        let request: LoadRequest<void> = Saves.RestoreWorld(hero);
+        let restored: Result<void> = await request;
+        try await Saves.RestoreWorld(source);
+        _ = captured; _ = restored;
+    }
+
+    async fn Errors(marker: Marker, maybe: HeroSave?) {
+        _ = Saves.CaptureWorld(marker);
+        _ = Saves.CaptureWorld(maybe);
+        _ = Saves.CaptureWorld();
+        _ = await Saves.CaptureWorld(Saves.New<HeroSave>());
+        _ = await Saves.RestoreWorld("Main");
+        _ = await Saves.RestoreWorld(maybe);
+        let wrong: Result<bool> = await Saves.RestoreWorld(Saves.New<HeroSave>());
+        _ = Saves.CaptureWorld<HeroSave>(Saves.New<HeroSave>());
+        _ = wrong;
+    }
+}

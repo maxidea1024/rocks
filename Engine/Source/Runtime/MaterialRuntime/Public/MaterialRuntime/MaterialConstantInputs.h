@@ -27,6 +27,10 @@ struct MaterialConstantInputs {
     // 비지 않으면 parameters의 숫자 값(defaults) 대신 쓴다(Renderer 51.9.7절 — view만의 값으로
     // 그리는 후처리 머티리얼). 수가 parameters와 같아야 한다(다르면 평가 실패).
     Span<const Vec4d> parameterValues = {};
+    // artifact 주인 toon profile 번호(MaterialReferenceTables::toonProfiles 순)마다 렌더러 toon
+    // profile 표 행이다(ToonShading 4.2절 — override가 있으면 모든 칸이 override 행). 규칙은
+    // subsurfaceProfileRows와 같다.
+    Span<const uint32> toonProfileRows = {};
 };
 
 } // namespace rocks::material

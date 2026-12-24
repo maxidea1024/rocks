@@ -204,8 +204,9 @@ inline bool HasMemberNodes(const InspectorNode& node) noexcept {
     return node.kind == InspectorNodeKind::Optional && node.value.kind == ValueKind::Struct && same;
 }
 
-// FlattenStruct InstancedStruct 필드 하나의 지을 때 모양이다(RocksStrata 31장 ST5g2 — 자기 마디가
-// 없어 다시 읽기가 이 기록으로 형 바뀜을 본다). 경로는 표의 단계·키 저장소 안 범위다.
+// 자기 마디가 없는 InstancedStruct 자리 하나의 지을 때 모양이다(FlattenStruct 필드 — RocksStrata
+// 31장 ST5g2, 필드 경로 행이 지나는 필드 — 29장 ST6d9). 다시 읽기가 이 기록으로 형 바뀜을 본다.
+// 경로는 표의 단계·키 저장소 안 범위다.
 struct InspectorFlatShape {
     uint32 group = 0;
     uint32 pathStart = 0;

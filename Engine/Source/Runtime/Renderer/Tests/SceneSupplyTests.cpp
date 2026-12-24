@@ -1,5 +1,6 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
+#include <Renderer/RenderView.h>
 #include <Renderer/SceneSupply.h>
 #include <TestSupport/Test.h>
 
@@ -34,7 +35,101 @@ bool Near2(const Vec2d& actual, double x, double y) noexcept {
     return Near(actual.x, x) && Near(actual.y, y);
 }
 
+// 원점에서 +X를 보는 view다. 사각형은 버퍼 (64, 32)에 있다.
+render::RenderView NormalTestView() noexcept {
+    render::ViewDesc desc;
+    desc.id = render::ViewId{1, 1};
+    desc.nearPlane = 10.0;
+    desc.viewRectMin = IntVec2(64, 32);
+    desc.renderSize = IntVec2(1280, 720);
+    desc.bufferSize = IntVec2(1600, 900);
+    desc.outputSize = IntVec2(1280, 720);
+    auto view = render::MakeRenderView(desc);
+    CHECK(view.IsOk());
+    return view ? view.Value() : render::RenderView{};
+}
+
+// 픽셀 중심의 시선이 평면 dot(normal, p) = distance와 만나는 점의 device Z다.
+double PlaneDeviceZ(const render::RenderView& view, const Vec2d& pixel, const Vec3d& normal,
+                    double distance) noexcept {
+    const double x = (pixel.x - 64.0) / 1280.0 * 2.0 - 1.0;
+    const double y = 1.0 - (pixel.y - 32.0) / 720.0 * 2.0;
+    const Vec4d world = view.clipToTranslatedWorld.TransformVector4(Vec4d(x, y, 0.5, 1.0));
+    const Vec3d ray(world.x / world.w, world.y / world.w, world.z / world.w);
+    const Vec3d hit = ray * (distance / Dot(normal, ray));
+    const Vec4d clip = view.translatedWorldToClip.TransformVector4(Vec4d(hit.x, hit.y, hit.z, 1.0));
+    return clip.z / clip.w;
+}
+
+render::SceneDepthNeighborhood PlaneDepths(const render::RenderView& view, const Vec2d& pixel,
+                                           const Vec3d& normal, double distance) noexcept {
+    render::SceneDepthNeighborhood depths;
+    depths.center = PlaneDeviceZ(view, pixel, normal, distance);
+    depths.left = PlaneDeviceZ(view, pixel - Vec2d(1.0, 0.0), normal, distance);
+    depths.right = PlaneDeviceZ(view, pixel + Vec2d(1.0, 0.0), normal, distance);
+    depths.up = PlaneDeviceZ(view, pixel - Vec2d(0.0, 1.0), normal, distance);
+    depths.down = PlaneDeviceZ(view, pixel + Vec2d(0.0, 1.0), normal, distance);
+    return depths;
+}
+
 } // namespace
+
+// 깊이로 되살린 면 법선이다(53.7절). 기운 평면은 어느 픽셀에서나 정확하고, 다른 면에 걸친 이웃과
+// view 밖 이웃은 결과를 바꾸지 않는다.
+TEST(SceneSupply_GeometricNormalFromDepth) {
+    const render::RenderView view = NormalTestView();
+    const render::SceneSupplyView supply = OffsetView();
+    const auto near3 = [](const Vec3d& a, const Vec3d& b) noexcept {
+        return (a - b).Length() <= 1.0e-5;
+    };
+    // 카메라(원점, +X)를 향한 평면이라 법선의 x가 음수다.
+    const Vec3d normals[] = {Vec3d(-1.0, 0.0, 0.0), Vec3d(-0.8, 0.6, 0.0), Vec3d(-0.6, 0.0, 0.8),
+                             Vec3d(-0.48, -0.64, 0.6)};
+    for (const Vec3d& normal : normals) {
+        for (const Vec2d& pixel : {Vec2d(704.5, 392.5), Vec2d(900.5, 500.5)}) {
+            const render::SceneDepthNeighborhood depths = PlaneDepths(view, pixel, normal, -500.0);
+            CHECK(near3(
+                render::SceneGeometricNormal(pixel, depths, view.clipToTranslatedWorld, supply),
+                normal));
+        }
+    }
+
+    // 깊이 경계: 오른쪽·아래 이웃이 멀리 있는 면이면 왼쪽·위를 쓴다.
+    const Vec2d pixel(500.5, 300.5);
+    render::SceneDepthNeighborhood edge = PlaneDepths(view, pixel, normals[1], -500.0);
+    edge.right = 0.0;
+    edge.down = 0.0;
+    CHECK(near3(render::SceneGeometricNormal(pixel, edge, view.clipToTranslatedWorld, supply),
+                normals[1]));
+    // view 왼쪽 위 모서리: 밖의 값은 읽지 않는다(가운데와 같아도 고르지 않는다).
+    const Vec2d corner(64.5, 32.5);
+    render::SceneDepthNeighborhood border = PlaneDepths(view, corner, normals[1], -500.0);
+    border.left = border.center;
+    border.up = border.center;
+    border.hasLeft = false;
+    border.hasUp = false;
+    CHECK(near3(render::SceneGeometricNormal(corner, border, view.clipToTranslatedWorld, supply),
+                normals[1]));
+    // 오른쪽 아래 모서리도 같다.
+    const Vec2d last(1343.5, 751.5);
+    render::SceneDepthNeighborhood end = PlaneDepths(view, last, normals[3], -500.0);
+    end.right = end.center;
+    end.down = end.center;
+    end.hasRight = false;
+    end.hasDown = false;
+    CHECK(near3(render::SceneGeometricNormal(last, end, view.clipToTranslatedWorld, supply),
+                normals[3]));
+}
+
+// 깊이 사본은 OpenGL 계열에서 attachment와 읽는 텍스처가 같을 때만 필요하다(53.7절).
+TEST(SceneSupply_DepthReadNeedsCopy) {
+    CHECK(render::SceneDepthReadNeedsCopy(graphics::Backend::OpenGL, true));
+    CHECK(!render::SceneDepthReadNeedsCopy(graphics::Backend::OpenGL, false));
+    for (graphics::Backend backend : {graphics::Backend::D3D11, graphics::Backend::D3D12,
+                                      graphics::Backend::Vulkan, graphics::Backend::Metal}) {
+        CHECK(!render::SceneDepthReadNeedsCopy(backend, true));
+    }
+}
 
 TEST(SceneSupply_EncodeDecodeRoundTrip) {
     // 0 → 0, 10 → 1(범위 끝), 1 → 0.1^0.25, 범위 밖은 UNORM 저장이 1로 자른다(셰이더는 clamp 없이

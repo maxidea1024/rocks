@@ -46,18 +46,23 @@ bool AppendPlane(const Vector4<double>& clip, Plane<double>* planes, uint32& cou
 
 // 행 벡터 규약 view-projection에서 frustum 평면을 뽑는다(UE 주 view의 GetViewFrustumBounds(…,
 // false) — SceneView.cpp:807: near 평면 없음, reversed-Z far는 z ≥ 0). 무한 원평면 원근은 far가
-// 없다. 평면이 퇴화하면(극단 입력) 실패다.
-Result<ConvexVolume<double>> TryMakeFrustum(const Mat4d& translatedWorldToClip,
-                                            bool withFar) noexcept {
+// 없고, maxViewDistance가 0보다 크면 forward 축의 그 거리에 먼 평면을 둔다(UE
+// OverrideFarClippingPlaneDistance — SceneView.cpp:798). 평면이 퇴화하면(극단 입력) 실패다.
+Result<ConvexVolume<double>> TryMakeFrustum(const Mat4d& translatedWorldToClip, bool withFar,
+                                            const Vec3d& forward, double maxViewDistance) noexcept {
     const Vector4<double> x = ClipColumn(translatedWorldToClip, 0);
     const Vector4<double> y = ClipColumn(translatedWorldToClip, 1);
     const Vector4<double> z = ClipColumn(translatedWorldToClip, 2);
     const Vector4<double> w = ClipColumn(translatedWorldToClip, 3);
     Plane<double> planes[OrthographicFrustumPlanes];
     uint32 count = 0;
-    const bool built = AppendPlane(w + x, planes, count) && AppendPlane(w - x, planes, count) &&
-                       AppendPlane(w + y, planes, count) && AppendPlane(w - y, planes, count) &&
-                       (!withFar || AppendPlane(z, planes, count));
+    const bool built =
+        AppendPlane(w + x, planes, count) && AppendPlane(w - x, planes, count) &&
+        AppendPlane(w + y, planes, count) && AppendPlane(w - y, planes, count) &&
+        (!withFar || AppendPlane(z, planes, count)) &&
+        (withFar || !(maxViewDistance > 0.0) ||
+         AppendPlane(Vector4<double>(-forward.x, -forward.y, -forward.z, maxViewDistance), planes,
+                     count));
     if (!built) {
         return Result<ConvexVolume<double>>::Failure(ErrorCode::InvalidArgument);
     }
@@ -206,6 +211,13 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return reason;
     }
 
+    // NaN도 거부한다(53.8절 FU8).
+    if (!(desc.post.upscaleSoftness >= 0.0f && desc.post.upscaleSoftness <= 1.0f) ||
+        !(desc.post.upscaleSharpening >= 0.0f && desc.post.upscaleSharpening <= 1.0f) ||
+        desc.post.smaa.quality > LastSmaaQuality) {
+        return "upscale softness, sharpening or SMAA quality is out of range";
+    }
+
     if (const char* reason = ValidateLensSettings(desc.lensSettings, desc.post.lens)) {
         return reason;
     }
@@ -299,10 +311,18 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "path tracing samples per pixel is zero";
     }
 
+    if (!math::IsFinite(desc.lodDistanceFactor) || desc.lodDistanceFactor < 0.0) {
+        return "LOD distance factor is not finite or is negative";
+    }
+
     if (desc.projection == ViewProjection::Perspective) {
         if (!(desc.horizontalFov > 0.0) || !(desc.horizontalFov < math::Pi<double>) ||
             !(desc.nearPlane > 0.0) || !math::IsFinite(desc.nearPlane)) {
             return "perspective field of view or near plane is out of range";
+        }
+
+        if (!(desc.maxViewDistance >= 0.0) || !math::IsFinite(desc.maxViewDistance)) {
+            return "max view distance is negative or not finite";
         }
     } else if (desc.projection == ViewProjection::Orthographic) {
         if (!(desc.orthoWidth > 0.0) || !math::IsFinite(desc.orthoWidth) ||
@@ -462,13 +482,18 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.translucencyAutoBeforeDepthOfField = desc.translucencyAutoBeforeDepthOfField;
     view.alphaInvert = desc.alphaInvert;
     view.allowPrimitiveAlphaHoldout = desc.allowPrimitiveAlphaHoldout;
+    view.lodDistanceFactor = desc.lodDistanceFactor;
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = translatedWorldToView;
     const double width = static_cast<double>(desc.renderSize.x);
     const double height = static_cast<double>(desc.renderSize.y);
     if (desc.projection == ViewProjection::Perspective) {
+        // near보다 먼 거리만 유한한 먼 평면이 된다(UE SceneCaptureRendering.cpp:1772).
+        const bool finiteFar = desc.finiteFarPlane && desc.maxViewDistance > desc.nearPlane;
         auto projection =
-            TryMakePerspective(desc.horizontalFov * 0.5, width, height, desc.nearPlane);
+            finiteFar ? TryMakePerspective(desc.horizontalFov * 0.5, width, height, desc.nearPlane,
+                                           desc.maxViewDistance)
+                      : TryMakePerspective(desc.horizontalFov * 0.5, width, height, desc.nearPlane);
         if (!projection) {
             return Result<RenderView>::Failure(projection.Error());
         }
@@ -504,7 +529,8 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     auto projectionInverse = view.viewToClip.TryInverse();
     auto clipInverse = view.translatedWorldToClip.TryInverse();
     auto frustum =
-        TryMakeFrustum(view.translatedWorldToClip, desc.projection == ViewProjection::Orthographic);
+        TryMakeFrustum(view.translatedWorldToClip, desc.projection == ViewProjection::Orthographic,
+                       ViewForwardOf(view), desc.maxViewDistance);
     if (!viewInverse || !projectionInverse || !clipInverse || !frustum) {
         return Result<RenderView>::Failure(ErrorCode::InvalidArgument);
     }
@@ -697,8 +723,8 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     const CircleDepthOfField circle = MakeCircleDepthOfField(current);
     out.depthOfFieldFocalDistance = lens.focalDistance;
     out.depthOfFieldFocalRegionBits = platform::BitCast<uint32>(lens.focalRegion);
-    out.depthOfFieldNearTransitionBits = platform::BitCast<uint32>(
-        math::Max(lens.nearTransitionRegion, MinDepthOfFieldTransition));
+    out.depthOfFieldNearTransitionBits =
+        platform::BitCast<uint32>(math::Max(lens.nearTransitionRegion, MinDepthOfFieldTransition));
     out.lightGridZParams.w = circle.blurRadius;
     out.indirectLightingColorScale = {
         scales.indirect.x, scales.indirect.y, scales.indirect.z,

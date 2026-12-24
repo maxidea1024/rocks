@@ -1,0 +1,152 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::conversation_sample::ChatLineViewModel::body_",
+      "id": "cefe982631254dd9944214154fe6fd6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::conversation_sample::ChatLineViewModel::speaker_",
+      "id": "da2f0af2fe284fabb329388ef7738933",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::conversation_sample::ChatScreen::maxLines_",
+      "id": "ede20f2ed40f42f481e14ba0ea929d59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::conversation_sample::ConversationChoice::next",
+      "id": "27c3786c8dce4084b6b5f8320a1009d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::conversation_sample::ConversationChoice::text",
+      "id": "91e630fec967425985fb43cf12b17992",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::conversation_sample::ConversationChoiceViewModel::text_",
+      "id": "9f40c0dbb61b43bdb337af3967bda770",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::conversation_sample::ConversationLine::body",
+      "id": "70293b78c02a4e69b53825300a9d4881",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::conversation_sample::ConversationLine::choices",
+      "id": "9cfa29c9ed1f4335abfb443b69a8a7ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::conversation_sample::ConversationLine::next",
+      "id": "e93f6d08fb924dbc9515ba2a3452104b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::conversation_sample::ConversationLine::speaker",
+      "id": "1bb16b14cfb34595a449aefadd8f0408",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::conversation_sample::ConversationScript::lines",
+      "id": "b19801b828ab4bccba2521fb87971067",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::conversation_sample::DialogueScreen::revealMilliseconds_",
+      "id": "e1caa5fe2ea547549763e881e99eef00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::conversation_sample::ChatLineViewModel",
+      "id": "dda928483db04cadbaad49b1b0ed070f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::conversation_sample::ChatScreen",
+      "id": "88b293f7a5c24aaa815e0bd36bb01b39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::conversation_sample::ConversationChoice",
+      "id": "f4b67c8ae5e1433b9b99f95819016355",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::conversation_sample::ConversationChoiceEntry",
+      "id": "60e078e77a74447da875c04075502509",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::conversation_sample::ConversationChoiceViewModel",
+      "id": "182c5eee94e24714831da075dd37ca5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::conversation_sample::ConversationKeyDecorator",
+      "id": "f1dbe1eb73c64bf7a7d2ce27274b5994",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::conversation_sample::ConversationLine",
+      "id": "9b7fa24f743842e48d4d720caf037546",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::conversation_sample::ConversationScript",
+      "id": "9f10be8758db4af7abe886a79895d142",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::conversation_sample::DialogueScreen",
+      "id": "45b6e2a8d64447dc8ae7f0e7ce5ba003",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

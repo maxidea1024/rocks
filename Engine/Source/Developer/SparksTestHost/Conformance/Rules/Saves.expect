@@ -16,3 +16,9 @@ error S0602 86:13
 error S0602 91:13
 error S0602 96:13
 error S0602 103:13
+error S0602 130:17
+error S0713 136:13
+error S0901 137:13
+error S0901 138:17
+error S0602 144:13
+error S0602 150:17

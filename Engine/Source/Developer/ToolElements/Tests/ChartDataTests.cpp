@@ -163,6 +163,32 @@ TEST(ToolElements_ChartReduceLineColumns) {
     CHECK(line.starts.Size() == 2 && line.starts[1] == 2);
 }
 
+// 줄이지 않는 선은 표본을 반올림 없이 그대로 둔다. 끊김과 화면 밖 자름은 줄인 선과 같다.
+TEST(ToolElements_ChartPlaceLineKeepsFractions) {
+    SystemAllocator allocator;
+    const ChartAxis x = MakeAxis(ChartAxisKind::Value, 10, 0, 1);
+    const ChartAxis y = MakeAxis(ChartAxisKind::Value, 100, 0, 1);
+    const ChartPoint points[] = {{0.25, 10.5}, {0.5, 50.25}, {1.75, 20}};
+    ChartPolyline line(allocator);
+    REQUIRE(PlaceLine(points, x, y, line));
+    const Vec2 expected[] = {{0.25f, 89.5f}, {0.5f, 49.75f}, {1.75f, 80}};
+    REQUIRE(line.points.Size() == 3 && line.starts.Size() == 1);
+    for (usize i = 0; i < 3; ++i) {
+        CHECK(line.points[i] == expected[i]);
+    }
+
+    const ChartPoint broken[] = {
+        {0, 10}, {1, 20}, {2, platform::PlatformMath::QuietNaN<double>()}, {3, 30}, {4, 40}};
+    REQUIRE(PlaceLine(broken, x, y, line));
+    CHECK(line.starts.Size() == 2 && line.starts[1] == 2 && line.points.Size() == 4);
+
+    const ChartPoint far[] = {{-1000, 0}, {5, 50}, {5000, 0}, {6000, 0}};
+    REQUIRE(PlaceLine(far, x, y, line));
+    REQUIRE(line.points.Size() == 3);
+    CHECK(line.points[0].x == -ChartOffscreenMargin);
+    CHECK(line.points[2].x == 10 + ChartOffscreenMargin);
+}
+
 // 상한 4W + 2, 왼쪽 밖 끝점 자름(여유 경계 교점), 오른쪽 밖은 한 점 뒤 멈춤.
 TEST(ToolElements_ChartReduceLineBoundsAndClipping) {
     SystemAllocator allocator;

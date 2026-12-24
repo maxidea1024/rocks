@@ -3,6 +3,7 @@
 #include <Audio/AudioMixer.h>
 #include <Audio/AudioSignalPatchRing.h>
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
 #include <Platform/Atomics.h>
 #include <Platform/PlatformMath.h>
 
@@ -184,19 +185,44 @@ Result<AudioClipId> AudioMixer::RegisterSignalClip(const AudioSignalClipDesc& de
     return Registered::Failure(ErrorCode::CapacityExceeded);
 }
 
-Result<AudioSignalFollowerHandle>
-AudioMixer::AcquireSignalFollower(const AudioSignalFollowerSettings& settings) noexcept {
-    using Acquired = Result<AudioSignalFollowerHandle>;
+Result<void>
+AudioMixer::ValidateSignalFollower(const AudioSignalFollowerSettings& settings) const noexcept {
     if (settings.bus.index >= controlSignalBuses_.Size() ||
         !controlSignalBuses_[settings.bus.index].acquired ||
         controlSignalBuses_[settings.bus.index].generation != settings.bus.generation) {
-        return Acquired::Failure(ErrorCode::StaleHandle);
+        return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
     if (!math::IsFinite(settings.attackSeconds) || !math::IsFinite(settings.releaseSeconds) ||
         !math::IsFinite(settings.gain) || !(settings.attackSeconds > 0.0f) ||
         !(settings.releaseSeconds > 0.0f) || settings.gain < 0.0f) {
-        return Acquired::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+void AudioMixer::PublishSignalFollower(uint32 index,
+                                       const AudioSignalFollowerSettings& settings) noexcept {
+    SharedFollower& shared = sharedFollowers_[index];
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(&shared.busIndex, settings.bus.index);
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(&shared.busGeneration,
+                                                          settings.bus.generation);
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(
+        &shared.attackBits, mixer_internal::FloatBits(SignalFollowerCoefficient(
+                                settings.attackSeconds, config_.sampleRate)));
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(
+        &shared.releaseBits, mixer_internal::FloatBits(SignalFollowerCoefficient(
+                                 settings.releaseSeconds, config_.sampleRate)));
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(&shared.gainBits,
+                                                          mixer_internal::FloatBits(settings.gain));
+}
+
+Result<AudioSignalFollowerHandle>
+AudioMixer::AcquireSignalFollower(const AudioSignalFollowerSettings& settings) noexcept {
+    using Acquired = Result<AudioSignalFollowerHandle>;
+    if (auto valid = ValidateSignalFollower(settings); !valid) {
+        return Acquired::Failure(valid.Error());
     }
 
     for (uint32 index = 0; index < controlFollowers_.Size(); ++index) {
@@ -207,18 +233,8 @@ AudioMixer::AcquireSignalFollower(const AudioSignalFollowerSettings& settings) n
 
         follower.acquired = true;
         follower.bus = settings.bus.index;
+        PublishSignalFollower(index, settings);
         SharedFollower& shared = sharedFollowers_[index];
-        platform::AtomicStore<platform::MemoryOrder::Relaxed>(&shared.busIndex, settings.bus.index);
-        platform::AtomicStore<platform::MemoryOrder::Relaxed>(&shared.busGeneration,
-                                                              settings.bus.generation);
-        platform::AtomicStore<platform::MemoryOrder::Relaxed>(
-            &shared.attackBits, mixer_internal::FloatBits(SignalFollowerCoefficient(
-                                    settings.attackSeconds, config_.sampleRate)));
-        platform::AtomicStore<platform::MemoryOrder::Relaxed>(
-            &shared.releaseBits, mixer_internal::FloatBits(SignalFollowerCoefficient(
-                                     settings.releaseSeconds, config_.sampleRate)));
-        platform::AtomicStore<platform::MemoryOrder::Relaxed>(
-            &shared.gainBits, mixer_internal::FloatBits(settings.gain));
         platform::AtomicStore<platform::MemoryOrder::Relaxed>(&shared.valueBits, 0u);
         platform::AtomicStore<platform::MemoryOrder::Release>(&shared.generation,
                                                               follower.generation);
@@ -226,6 +242,23 @@ AudioMixer::AcquireSignalFollower(const AudioSignalFollowerSettings& settings) n
     }
 
     return Acquired::Failure(ErrorCode::CapacityExceeded);
+}
+
+Result<void>
+AudioMixer::UpdateSignalFollower(AudioSignalFollowerHandle follower,
+                                 const AudioSignalFollowerSettings& settings) noexcept {
+    if (follower.index >= controlFollowers_.Size() || !controlFollowers_[follower.index].acquired ||
+        controlFollowers_[follower.index].generation != follower.generation) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (auto valid = ValidateSignalFollower(settings); !valid) {
+        return valid;
+    }
+
+    controlFollowers_[follower.index].bus = settings.bus.index;
+    PublishSignalFollower(follower.index, settings);
+    return Result<void>::Success();
 }
 
 Result<void> AudioMixer::ReleaseSignalFollower(AudioSignalFollowerHandle follower) noexcept {
@@ -245,14 +278,18 @@ Result<void> AudioMixer::ReleaseSignalFollower(AudioSignalFollowerHandle followe
 Result<AudioSignalPatchHandle>
 AudioMixer::AcquireSignalPatch(const AudioSignalPatchDesc& desc) noexcept {
     using Acquired = Result<AudioSignalPatchHandle>;
-    if (desc.ring == nullptr || (desc.direction != AudioSignalPatchDirection::Read &&
-                                 desc.direction != AudioSignalPatchDirection::Write)) {
+    if (desc.ring == nullptr || static_cast<uint32>(desc.direction) >
+                                    static_cast<uint32>(AudioSignalPatchDirection::Output)) {
         return Acquired::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (desc.bus.index >= controlSignalBuses_.Size() ||
-        !controlSignalBuses_[desc.bus.index].acquired ||
-        controlSignalBuses_[desc.bus.index].generation != desc.bus.generation) {
+    if (desc.direction == AudioSignalPatchDirection::Output) {
+        if (desc.ring->Channels() != OutputChannelCount()) {
+            return Acquired::Failure(ErrorCode::InvalidArgument);
+        }
+    } else if (desc.bus.index >= controlSignalBuses_.Size() ||
+               !controlSignalBuses_[desc.bus.index].acquired ||
+               controlSignalBuses_[desc.bus.index].generation != desc.bus.generation) {
         return Acquired::Failure(ErrorCode::StaleHandle);
     }
 
@@ -622,32 +659,39 @@ void AudioMixer::ProcessSignalFollowers() noexcept {
         if (generation != rt.generation) {
             rt = RtFollower{};
             rt.generation = generation;
-            rt.bus = AudioSignalBusHandle{
-                platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.busIndex),
-                platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.busGeneration)};
-            rt.attack = mixer_internal::BitsFloat(
-                platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.attackBits));
-            rt.release = mixer_internal::BitsFloat(
-                platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.releaseBits));
-            rt.gain = mixer_internal::BitsFloat(
-                platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.gainBits));
         }
 
-        if (!ResolveSignalBus(rt.bus)) {
+        // 설정은 도는 중에도 바뀐다(UpdateSignalFollower). envelope은 잇는다.
+        const AudioSignalBusHandle target{
+            platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.busIndex),
+            platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.busGeneration)};
+        const float attack = mixer_internal::BitsFloat(
+            platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.attackBits));
+        const float release = mixer_internal::BitsFloat(
+            platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.releaseBits));
+        const float gain = mixer_internal::BitsFloat(
+            platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.gainBits));
+        if (!ResolveSignalBus(target)) {
             continue;
         }
 
         // 표본마다 peak 1극(UE FEnvelopeFollower — 오를 때 attack, 내릴 때 release), 값은 블록 끝의
         // 채널 최댓값이다.
-        const RtSignalBus& bus = rtSignalBuses_[rt.bus.index];
-        const PlanarView view = signalBuffers_[rt.bus.index * 2 + bus.current].View();
+        const RtSignalBus& bus = rtSignalBuses_[target.index];
+        if (rt.channels != bus.channels) {
+            rt = RtFollower{};
+            rt.generation = generation;
+            rt.channels = bus.channels;
+        }
+
+        const PlanarView view = signalBuffers_[target.index * 2 + bus.current].View();
         float value = 0.0f;
         for (uint32 channel = 0; channel < bus.channels; ++channel) {
             float envelope = rt.envelope[channel];
             const float* samples = view.channels[channel];
             for (uint32 frame = 0; frame < frames; ++frame) {
-                const float x = math::Abs(samples[frame]) * rt.gain;
-                const float coefficient = x > envelope ? rt.attack : rt.release;
+                const float x = math::Abs(samples[frame]) * gain;
+                const float coefficient = x > envelope ? attack : release;
                 envelope = coefficient * (envelope - x) + x;
             }
 
@@ -667,13 +711,19 @@ void AudioMixer::ProcessSignalPatches() noexcept {
             continue;
         }
 
+        const uint32 direction =
+            platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.direction);
+        if (direction == static_cast<uint32>(AudioSignalPatchDirection::Output)) {
+            // 출력이 끝난 뒤 WriteOutputPatches가 쓴다.
+            continue;
+        }
+
         AudioSignalPatchRing* ring =
             platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.ring);
         const AudioSignalBusHandle bus{
             platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.busIndex),
             platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.busGeneration)};
-        const bool read = platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.direction) ==
-                          static_cast<uint32>(AudioSignalPatchDirection::Read);
+        const bool read = direction == static_cast<uint32>(AudioSignalPatchDirection::Read);
         if (!ResolveSignalBus(bus)) {
             if (read) {
                 (void)ring->WriteSilence(frames);
@@ -707,6 +757,83 @@ void AudioMixer::ProcessSignalPatches() noexcept {
             }
         }
     }
+}
+
+void AudioMixer::WriteOutputPatches(Span<const float> interleaved) noexcept {
+    const uint32 channels = OutputChannelCount();
+    const auto frames = static_cast<uint32>(interleaved.Size() / channels);
+    for (SharedPatch& shared : sharedPatches_) {
+        if (platform::AtomicLoad<platform::MemoryOrder::Acquire>(&shared.generation) == 0 ||
+            platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.direction) !=
+                static_cast<uint32>(AudioSignalPatchDirection::Output)) {
+            continue;
+        }
+
+        // 링이 가득하면 링이 버린 블록을 센다.
+        (void)platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.ring)
+            ->WriteInterleaved(interleaved.Data(), channels, frames);
+    }
+}
+
+void AudioMixer::MeterSignalBuses() noexcept {
+    if (platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&busMetering_) == 0) {
+        return;
+    }
+
+    const uint64 epoch = platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&busMeterEpoch_);
+    const bool restart = epoch != rtSignalMeterEpoch_;
+    rtSignalMeterEpoch_ = epoch;
+    for (uint32 index = 0; index < rtSignalBuses_.Size(); ++index) {
+        RtSignalBus& rt = rtSignalBuses_[index];
+        if (rt.generation == 0) {
+            continue;
+        }
+
+        if (restart || rt.meterGeneration != rt.generation) {
+            rt.meterGeneration = rt.generation;
+            rt.peak = 0.0f;
+            rt.squares = 0.0;
+            rt.meteredSamples = 0;
+        }
+
+        const PlanarView view = signalBuffers_[index * 2 + rt.current].View();
+        for (uint32 channel = 0; channel < rt.channels; ++channel) {
+            const float* samples = view.channels[channel];
+            for (uint32 frame = 0; frame < config_.blockFrames; ++frame) {
+                const float value = samples[frame];
+                rt.peak = math::Max(rt.peak, math::Abs(value));
+                rt.squares += static_cast<double>(value) * static_cast<double>(value);
+            }
+        }
+
+        rt.meteredSamples += static_cast<uint64>(rt.channels) * config_.blockFrames;
+        const auto rms =
+            static_cast<float>(math::Sqrt(rt.squares / static_cast<double>(rt.meteredSamples)));
+        SharedSignalBus& shared = sharedSignalBuses_[index];
+        platform::AtomicStore<platform::MemoryOrder::Relaxed>(&shared.peakBits,
+                                                              mixer_internal::FloatBits(rt.peak));
+        platform::AtomicStore<platform::MemoryOrder::Relaxed>(&shared.rmsBits,
+                                                              mixer_internal::FloatBits(rms));
+        platform::AtomicStore<platform::MemoryOrder::Relaxed>(&shared.meterGeneration,
+                                                              rt.generation);
+    }
+}
+
+AudioBusMeter AudioMixer::SignalBusMeter(AudioSignalBusHandle bus) const noexcept {
+    if (bus.generation == 0 || bus.index >= sharedSignalBuses_.Size()) {
+        return {};
+    }
+
+    const SharedSignalBus& shared = sharedSignalBuses_[bus.index];
+    if (platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.meterGeneration) !=
+        bus.generation) {
+        return {};
+    }
+
+    return {.peak = mixer_internal::BitsFloat(
+                platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.peakBits)),
+            .rms = mixer_internal::BitsFloat(
+                platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&shared.rmsBits))};
 }
 
 } // namespace rocks::audio

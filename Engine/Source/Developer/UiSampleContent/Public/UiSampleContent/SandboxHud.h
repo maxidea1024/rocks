@@ -26,9 +26,12 @@ inline constexpr AssetId SandboxHudAssetId{Guid{0x5244424855443031ull, 0x53414e4
 // 51.07-Ug3Design.ko.md "UG3c 구현 세부" 8항 — Sandbox가 이름으로 찾아 화면을 올린다).
 inline constexpr StringView SandboxHudScreensName = "Screens";
 inline constexpr StringView SandboxHudActionBarName = "ActionBar";
+// 막대·조준선을 담은 캐시 판 이름이다(Docs/Design/UiToolkit 53.10.5절).
+inline constexpr StringView SandboxHudFixedName = "HudFixed";
 
-// asset(WidgetAsset handle)의 템플릿 트리를 HUD로 짓는다: root `AnchorCanvasWidget` "Hud", 맨
-// 앞(맨 뒤에 그려짐)에 캔버스 전체 `ScreenStackWidget` "Screens", 왼쪽 아래에 어두운 반투명
+// asset(WidgetAsset handle)의 템플릿 트리를 HUD로 짓는다: root `AnchorCanvasWidget` "Hud" 아래에
+// 차례로 캔버스 전체 `CachePanelWidget` "HudFixed", 캔버스 전체 `ScreenStackWidget` "Screens", 동작
+// 표시줄을 둔다. "HudFixed" 안 `AnchorCanvasWidget` "HudFixedCanvas"에는 왼쪽 아래에 어두운 반투명
 // `BorderWidget` 틀 둘("HealthFrame"·"EnergyFrame")과 그 안 `ProgressBarWidget` 둘("HealthBar" —
 // 빨강, "EnergyBar" — 파랑, 고정 값), 가운데에 가로·세로 `BorderWidget`
 // 조준선("CrosshairHorizontal"·"CrosshairVertical"), 오른쪽 아래에 가로 `BoundActionBarWidget`

@@ -92,4 +92,5 @@
 - **SD89. 뺀 자리에 도달하면 fault:** SD86의 "보고하고 지나간다"를 바꾼다. GN NWD57로 `HasAuthority`가 묶음 단위가 되어 뺀 자리는 정상 동작에서 도달할 수 없다. 도달은 엔진 오류이므로 `FAULT 5`(`StrippedCode`)로 드러낸다. 새 명령과 두 가지 처리(지나가기·끝내기)가 필요 없다(§14.7).
 - **SD87. RPC 추가도 schema 교체:** RPC 번호가 schema 해시에 들어가므로 R4의 즉시 반영 예외를 없앤다(§12.4).
 - **SD88. 서버 RPC의 문맥:** `Caller`는 `SessionPlayer?`(C++ `Player`의 Sparks 이름 — 게임의 `class Player`와 부딪치지 않게)이고, 네트워크로 온 호출인지는 `FromNetwork: bool`로 드러낸다. 연결 자체는 드러내지 않는다(§14.4).
+- **SD103. 난수 stream의 주인은 실행을 시작한 instance:** 다른 객체의 함수를 불러도 stream을 바꾸지 않는다. 부른 쪽의 결과가 불린 객체의 이력에 따라 달라지지 않게 한다. 정지 실행이 stream을 복사해 두던 것을 없앤다(정지한 사이 같은 instance의 다른 실행이 뽑은 값을 다시 뽑았다). seed는 World seed와 안정 key를 섞고, 실행마다 다른 Entity ID를 받는 Actor(게임 중 Spawn, 저장에서 되살림)는 순번을 key로 쓴다. 놓인 Actor는 세지 않는다(§6.3).
 - **SD78. native 발행의 전달:** 엔진 C++ 이벤트의 `Broadcast`는 스크립트 단계 안에서도 C++ 구독자를 발행 때 바로 부르고(UE와 같다 — 이벤트는 Sparks 실행 상태를 모른다), Sparks 몫만 발행 1회에 (session, 발행자, 이벤트) 항목 하나로 기록한다(§5.4 — Sparks handler의 재진입 없음·연쇄 상한은 그대로, 순회 밖의 발행은 다음 단계로 이월, 넘치면 엔진발 항목 규칙). 같은 이벤트의 C++ 구독자와 Sparks handler 사이의 순서는 정하지 않는다(C++ 먼저). 이벤트 노출 지정자는 `ScriptAssignable`이고 이벤트 이름은 필드 이름 규칙을 따른다(SparksBinding 9절 — 2026-11-27).

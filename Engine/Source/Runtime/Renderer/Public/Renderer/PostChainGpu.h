@@ -20,6 +20,7 @@
 #include <Renderer/PostLensGpu.h>
 #include <Renderer/PostMaterialSource.h>
 #include <Renderer/PostMotionBlurGpu.h>
+#include <Renderer/PostSmaaGpu.h>
 #include <Renderer/PostVisualizeColorGradingGpu.h>
 #include <Renderer/PostVisualizeDepthOfFieldGpu.h>
 #include <Renderer/PostVisualizeMotionGpu.h>
@@ -133,6 +134,8 @@ struct PostChainShaders {
     // 아래 요청들의 색 대상 형식은 그릴 때 대상의 형식으로 바꾼다.
     GraphicsPipelineRequest tonemapRequest;
     GraphicsPipelineRequest fxaaRequest;
+    // settings.antiAliasing이 Smaa일 때 FXAA 자리에 넣는다(53.8절 FU8).
+    SmaaShaders smaa;
     GraphicsPipelineRequest upscaleRequest;
     // canvas 글자 PS(51.4.5절 PP1e1)와 읽기 slot(입력 LDR·mini font·줄 표·문자 표)이다.
     GraphicsPipelineRequest canvasRequest;
@@ -203,6 +206,8 @@ struct PostTemporalInputs {
     GraphTexture depth{};
     // null이면 전부 정적(historyReset 프레임 — velocity pass가 없다)이다.
     GraphTexture velocity{};
+    // 장면 스텐실 읽기 view다(UpscaleInputs::stencil — 없으면 null).
+    GraphTextureView stencil{};
     // 그 view의 마지막 노출 텍스처(cut에도 남는다 — null이면 lookup 1)다.
     GraphTexture exposure{};
     // 직전 TAA 출력(원점 사각형)과 그 크기·preExposure다. null이면 reset과 같다.
@@ -369,6 +374,9 @@ struct PostChainInputs {
     const PostLensInputs* lens = nullptr;
     // convolution bloom(51.8.11절 PP5c)이다. settings가 Convolution인데 null이면 Standard로 그린다.
     const PostConvolutionBloomInputs* convolutionBloom = nullptr;
+    // SMAA 넓이 테이블(AddSmaaAreaTexture가 만든 것 — 53.8절 FU8)이다. SMAA인데 null이면 사슬이
+    // 새로 만든다.
+    GraphTexture smaaArea{};
     // 톤 매핑 LUT 입력(51.8절 PP5a)이다. null이면 기본 view 설정이고 LUT 텍스처가 없다.
     const PostColorInputs* color = nullptr;
     // 후처리 머티리얼(51.9.6절 PP6c)이다. null이면 없다. 사슬이 부르는 자리는 SSR 입력(TAA 뒤),
@@ -385,6 +393,7 @@ struct PostChainInputs {
 enum class PostChainStage : uint8 {
     Tonemap,
     Fxaa,
+    Smaa,
     VisualizeMotionBlur,
     VisualizeDepthOfField,
     VisualizeColorGrading,
@@ -397,6 +406,7 @@ enum class PostChainStage : uint8 {
 // tone map 뒤에 도는 단이다(tone map은 늘 돈다).
 struct PostChainStages {
     bool fxaa = false;
+    bool smaa = false;
     bool visualizeMotionBlur = false;
     bool visualizeDepthOfField = false;
     bool visualizeColorGrading = false;
@@ -418,6 +428,7 @@ constexpr PostChainStage PostChainLastStage(const PostChainStages& stages) noexc
            : stages.visualizeColorGrading  ? PostChainStage::VisualizeColorGrading
            : stages.visualizeDepthOfField  ? PostChainStage::VisualizeDepthOfField
            : stages.visualizeMotionBlur    ? PostChainStage::VisualizeMotionBlur
+           : stages.smaa                   ? PostChainStage::Smaa
            : stages.fxaa                   ? PostChainStage::Fxaa
                                            : PostChainStage::Tonemap;
 }
@@ -489,6 +500,10 @@ struct PostChainOutputs {
     // 직접 쓰면) 또는 그 단이 없으면 null이다.
     GraphTexture tonemapLdr;
     GraphTexture fxaaLdr;
+    // SMAA(53.8절 FU8)의 중간 둘(render 크기)과, 뒤에 다른 단이 있을 때 섞은 결과다. SMAA가 아니면
+    // null이다.
+    SmaaResult smaa;
+    GraphTexture smaaLdr;
     GraphTexture visualizeLdr;
     // 지역 노출 가시화 Overview(방식 0 — 51.4.5절 PP1e2): 칸 텍스처(PostLdrFormat
     // LocalExposureOverviewTileTextureSize, 원점 사각형 — LocalExposureOverviewTiles 순서)와 칸을

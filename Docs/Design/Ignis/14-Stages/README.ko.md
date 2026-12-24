@@ -22,6 +22,7 @@
 - [14.14 IG6d4 세부 — 하늘의 sky 재질](14.14-IG6d4Details.ko.md)
 - [14.15 IG7 세부 1 — 후처리·denoise·atlas](14.15-IG7Details.ko.md)
 - [14.16 IG7 세부 2 — 게시·실행·Strata](14.16-IG7PublishDetails.ko.md)
+- [14.17 IG13 세부 — 스트리밍 셀의 조명 자료](14.17-IG13Details.ko.md)
 
 ### 14.1 선행 WT: WorldSettings 정식 구현
 
@@ -63,7 +64,8 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | [WorldSettings](../../WorldSettings/README.ko.md)(개정 1) | 14.1절 | — | WT |
 | 진행 보고 10장(소식 끊김 감시) | `ChildProgressReaderDesc::silenceLimitMilliseconds`(기본 0 = 끔 — 14.10.12절) | — | IG5e |
 | 압축 3.3절·빌드 타깃·컴파일러 진단 | 서드파티 manifest `exceptions`(14.10.2절, IGD69) | — | IG5a |
-| 진행 보고 10장(프로세스 경계) | `ParentControlListener` 확장 명령 처리기 등록(지금은 `cancel`만, 모르는 줄은 Warning 뒤 버림), `ChildProgressReader` 확장 사건 처리기 등록 — Ignis 명령 `ignis.priority`·`ignis.viewportRealtime`·`ignis.restart`, 사건 `ignis.previewTile`(3.6·12.7절) | RQ-IG6 | IG-V |
+| 진행 보고 10장(프로세스 경계) | `ParentControlListener` 확장 명령 처리기 등록(지금은 `cancel`만, 모르는 줄은 Warning 뒤 버림), `ChildProgressReader` 확장 사건 처리기 등록 — Ignis 명령 `ignis.priority`·`ignis.viewportRealtime`·`ignis.restart`, 사건 `ignis.previewTile`(3.6·12.7절) | RQ-IG6 | IG13 | 스트리밍 셀의 조명 자료(월드 스트리밍 WS8의 조명 몫): atlas 묶음, 쿠킹 때 나누기, 셀과 함께 읽기. 세부 IG13a–e는 14.17절 | IG7e, NV9. 화면 확인은 RS7e1, 볼륨은 IG8·RS7e4 | 14.17.8절 |
+| IG-V |
 | 에셋 시스템 쿠커(TargetProfile) | `highQualityLightmaps`·`lowQualityLightmaps`(UE 대상 플랫폼 기능 `HighQualityLightmaps`·`LowQualityLightmaps` — 14.6.9절, LQ 칸은 Rocks 확장) | — | IG1c1 |
 | 에셋 시스템 10.2절(쿠킹 폐포) | 쿠킹 처리기의 의존 판정 `ClassifyCookDependency`(Skip·Follow) — 대상 색인 태그로 프로파일별 의존 제외, Soft 조명 자료 함께 쿠킹(14.6.9절, 에셋 시스템 개정 32) | — | IG1c1 |
 | 렌더 설정(CVar) | 라이트맵 밀도 기준 `idealLightmapDensity` 0.2·`maxLightmapDensity` 0.8(5.5절) | RQ-IG4에 포함 | IG7 |

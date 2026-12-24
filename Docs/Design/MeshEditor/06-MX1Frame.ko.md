@@ -51,7 +51,7 @@ Slate는 형제 계수를 합으로 나눈다. 정적 메시 오른쪽 기둥의
 
 ### 6.5 편집기 등록(MXD2)
 
-1. `ShellExtensions::RegisterAssetEditor`로 둘을 올린다. 이름·표시 이름은 6.1절, 첫 창 크기 1000×600, `layoutVersion` 1이다.
+1. `ShellExtensions::RegisterAssetEditor`로 둘을 올린다. 이름·표시 이름은 6.1절, 첫 창 크기 1000×600, `layoutVersion` 1이다(MX5d에서 Preview Scene Settings 탭을 더해 지금은 2다).
 2. `selfCheck`는 창 내용 검사(6.8절)다.
 3. 등록 순서는 명령 셋 둘 → 종류 둘 → 편집기 둘이다. 하나라도 실패하면 올린 것을 모두 놓고 그 오류를 돌려준다(Error 로그). 두 번 Register는 AlreadyExists다. Release는 편집기 → 종류 → 명령 셋 순서로 놓는다(host가 열린 창 내용을 먼저 놓는다).
 
@@ -67,7 +67,7 @@ Slate는 형제 계수를 합으로 나눈다. 정적 메시 오른쪽 기둥의
 정적·스킨 둘이 같은 클래스를 쓰고, 만들 때 종류(`MeshEditorKind::Static`·`Skeletal`)를 받는다.
 
 1. **Details.** 셸 세부 공장 `ShellExtensions::MakeAssetDetails(editor.details)`(Inspector)가 문서 대표 객체를 보인다. 메시 필드가 기본 필드 행으로 보인다. UE 섹션 행·LOD 범주 배치는 MX2(MXD8)다.
-2. **Viewport 자리 글.** 정적 메시 창은 Strata 48장 AP4가 이 글을 실제 미리보기로 바꿨다(개정 12). 스킨 메시 창은 MX5까지 이 글이다. "The preview viewport will appear here."(Loc `MeshEditor.Viewport.Hint`)이다. 머티리얼 편집기 자리 글과 같은 모양이다: 흐린 글(`White25`), 가운데 정렬·칸 폭 줄바꿈, 칸 가장자리와 테마 `spacing.xLarge`만큼 띄움, 투명 brush Frame.
+2. **Viewport.** 미리보기 `MeshPreview`다(정적 메시는 Strata 48장 AP4, 스킨 메시는 13.4절). MX1에는 두 창 모두 자리 글이었다.
 3. **탭 등록.** 독 영역(`DockManager`) 하나에 탭 둘을 `Panel` 역할·Window 메뉴에 보임·닫기 가능으로 등록한다.
 
    | 종류 | 탭 id | 글(Loc 키) |
@@ -90,7 +90,7 @@ Slate는 형제 계수를 합으로 나눈다. 정적 메시 오른쪽 기둥의
 - 탭 둘이 열려 있다.
 - Viewport 탭 줄이 숨겨져 있다.
 - Details 탭 내용이 세부 요소다.
-- Viewport 내용이 자리 글이다.
+- Viewport 내용이 미리보기 viewport다(셸 렌더가 없는 시험에서는 그 안내 글).
 
 실패는 항목마다 Error 로그와 거짓이다.
 
@@ -114,5 +114,5 @@ Slate는 형제 계수를 합으로 나눈다. 정적 메시 오른쪽 기둥의
 
 ### 6.11 UE와 다른 점
 
-1. **MX1 창은 Details 하나와 자리 글이다.** 미리보기·섹션 행·툴바 묶음은 그 단계(MX2·MX5)에서 더한다. 기능 단계를 나눈 것이고 축소가 아니다.
+1. **MX1 창은 Details 하나와 Viewport 자리 글이었다.** 미리보기·섹션 행·툴바 묶음은 그 단계(MX2·MX5)에서 더한다. 기능 단계를 나눈 것이고 축소가 아니다.
 2. **정적 메시 명령 셋의 부모는 MX5까지 없다.** Rocks에 `EditorViewport` 명령 셋이 아직 없다(ST9b2).

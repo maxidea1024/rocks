@@ -24,6 +24,8 @@ static const uint ShadingModelSingleLayerWater = SHADINGMODEL_SINGLE_LAYER_WATER
 // RenderData ShadingModel::ThinTranslucent(UE MSM_ThinTranslucent — 투명 전용, BxDF는 DefaultLit,
 // 32.12절 RS9d2).
 static const uint ShadingModelThinTranslucent = SHADINGMODEL_THIN_TRANSLUCENT;
+// RenderData ShadingModel::Toon(Docs/Design/ToonShading)이다.
+static const uint ShadingModelToon = SHADINGMODEL_TOON;
 
 // 이 모델이 GBuffer D(custom data)를 쓰는가(UE HasCustomGBufferData — 렌더러가 평가하는 모델만)다.
 bool ShadingModelUsesCustomData(uint shadingModel) {
@@ -75,6 +77,7 @@ struct SurfaceAttributes {
     float3 clearCoatBottomNormal;
     // subsurface profile 행 / 255다(Docs/Design/Renderer 32.6.5절 — UE GetSubsurfaceProfileId 값). SubsurfaceProfile·
     // Eye 모델만 읽는다. 0은 행 0(기본 profile 자리가 아닐 수 있다 — 머티리얼 기본은 쿠킹이 정한 행)이다.
+    // Toon은 이 칸에 toon profile 번호 / 255를, customData0·1에 패턴 UV를 둔다(ToonShading 4.2절).
     float subsurfaceProfile;
     // Eye IrisPlaneNormal의 팔면체 코드(GBuffer D yz 값 — 32.10절 RS9b5a, UE ShadingModelsMaterial.ush:191–194)다.
     // TangentOutput 출력이 있으면 octahedron(normalize(출력)) × 0.5 + 0.5, 없으면 0(UE CustomData 기본값 —

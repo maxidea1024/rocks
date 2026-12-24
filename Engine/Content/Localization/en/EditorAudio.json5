@@ -8,11 +8,59 @@
     "AssetKind.AttenuationSettings": {
       "source": "Sound Attenuation"
     },
+    "AssetKind.ControlAdEnvelope": {
+      "source": "Control AD Envelope"
+    },
+    "AssetKind.ControlAdditiveParameter": {
+      "source": "Control Additive Parameter"
+    },
+    "AssetKind.ControlBipolarParameter": {
+      "source": "Control Bipolar Parameter"
+    },
+    "AssetKind.ControlBus": {
+      "source": "Control Bus"
+    },
+    "AssetKind.ControlEnvelopeFollower": {
+      "source": "Control Envelope Follower"
+    },
+    "AssetKind.ControlFilterFrequencyParameter": {
+      "source": "Control Filter Frequency Parameter"
+    },
+    "AssetKind.ControlFrequencyParameter": {
+      "source": "Control Frequency Parameter"
+    },
+    "AssetKind.ControlHighPassParameter": {
+      "source": "Control High Pass Parameter"
+    },
+    "AssetKind.ControlLfo": {
+      "source": "Control LFO"
+    },
+    "AssetKind.ControlLowPassParameter": {
+      "source": "Control Low Pass Parameter"
+    },
+    "AssetKind.ControlMix": {
+      "source": "Control Mix"
+    },
+    "AssetKind.ControlParameter": {
+      "source": "Control Parameter"
+    },
+    "AssetKind.ControlPatch": {
+      "source": "Control Patch"
+    },
+    "AssetKind.ControlScaledParameter": {
+      "source": "Control Scaled Parameter"
+    },
+    "AssetKind.ControlVolumeParameter": {
+      "source": "Control Volume Parameter"
+    },
     "AssetKind.DialogueLine": {
       "source": "Dialogue Line"
     },
     "AssetKind.DialogueVoice": {
       "source": "Dialogue Voice"
+    },
+    "AssetKind.ModulationMenu": {
+      "source": "Modulation"
     },
     "AssetKind.SoundClip": {
       "source": "Sound Clip"
@@ -22,6 +70,651 @@
     },
     "AssetKind.SoundGraphPatch": {
       "source": "Sound Graph Patch"
+    },
+    "AudioEditor.CreateFailed": {
+      "source": "{Name} could not be created"
+    },
+    "AudioInspector.Buses.Channels": {
+      "source": "Channels"
+    },
+    "AudioInspector.Buses.ChannelsToolTip": {
+      "source": "How many channels the signal bus carries."
+    },
+    "AudioInspector.Buses.Effects": {
+      "source": "Effects"
+    },
+    "AudioInspector.Buses.EffectsToolTip": {
+      "source": "How many effects run on the mix bus."
+    },
+    "AudioInspector.Buses.Master": {
+      "source": "Master"
+    },
+    "AudioInspector.Buses.MixBus": {
+      "source": "Mix Bus"
+    },
+    "AudioInspector.Buses.Name": {
+      "source": "Name"
+    },
+    "AudioInspector.Buses.NameToolTip": {
+      "source": "The name of the bus."
+    },
+    "AudioInspector.Buses.None": {
+      "source": "No buses are running."
+    },
+    "AudioInspector.Buses.Peak": {
+      "source": "Peak"
+    },
+    "AudioInspector.Buses.PeakToolTip": {
+      "source": "The largest sample since the last update."
+    },
+    "AudioInspector.Buses.Readers": {
+      "source": "Readers"
+    },
+    "AudioInspector.Buses.ReadersToolTip": {
+      "source": "How many sounds, envelope followers, graph nodes and analyzers read the signal bus."
+    },
+    "AudioInspector.Buses.ReverbReturn": {
+      "source": "Reverb Return"
+    },
+    "AudioInspector.Buses.Rms": {
+      "source": "RMS"
+    },
+    "AudioInspector.Buses.RmsToolTip": {
+      "source": "The average level since the last update."
+    },
+    "AudioInspector.Buses.Runtime": {
+      "source": "Runtime Bus"
+    },
+    "AudioInspector.Buses.SearchHint": {
+      "source": "Search Buses"
+    },
+    "AudioInspector.Buses.SignalBus": {
+      "source": "Signal Bus"
+    },
+    "AudioInspector.Buses.Type": {
+      "source": "Type"
+    },
+    "AudioInspector.Buses.TypeToolTip": {
+      "source": "A mix bus plays through its parent. A signal bus only carries sound to the sounds and nodes that read it."
+    },
+    "AudioInspector.ClearEvents": {
+      "source": "Clear Events"
+    },
+    "AudioInspector.ClearMutesAndSolos": {
+      "source": "Clear Mutes and Solos"
+    },
+    "AudioInspector.ClearMutesAndSolosToolTip": {
+      "source": "Turns every muted sound on again."
+    },
+    "AudioInspector.Column.Actor": {
+      "source": "Actor"
+    },
+    "AudioInspector.Column.ActorToolTip": {
+      "source": "The actor that owns the audio component."
+    },
+    "AudioInspector.Column.Amplitude": {
+      "source": "Amplitude (Peak)"
+    },
+    "AudioInspector.Column.AmplitudeToolTip": {
+      "source": "The highest sample since the last update, before panning."
+    },
+    "AudioInspector.Column.Category": {
+      "source": "Category"
+    },
+    "AudioInspector.Column.CategoryToolTip": {
+      "source": "The sound category."
+    },
+    "AudioInspector.Column.Component": {
+      "source": "Component"
+    },
+    "AudioInspector.Column.ComponentToolTip": {
+      "source": "The audio component that plays the sound."
+    },
+    "AudioInspector.Column.Distance": {
+      "source": "Distance"
+    },
+    "AudioInspector.Column.DistanceAttenuation": {
+      "source": "Distance Attenuation"
+    },
+    "AudioInspector.Column.DistanceAttenuationToolTip": {
+      "source": "The volume that remains after the distance."
+    },
+    "AudioInspector.Column.DistanceToolTip": {
+      "source": "The distance to the listener in centimeters."
+    },
+    "AudioInspector.Column.HighPass": {
+      "source": "HPF"
+    },
+    "AudioInspector.Column.HighPassToolTip": {
+      "source": "The high pass filter frequency in Hz."
+    },
+    "AudioInspector.Column.LowPass": {
+      "source": "LPF"
+    },
+    "AudioInspector.Column.LowPassToolTip": {
+      "source": "The low pass filter frequency in Hz."
+    },
+    "AudioInspector.Column.Mute": {
+      "source": "Mute"
+    },
+    "AudioInspector.Column.MuteToolTip": {
+      "source": "Mutes this sound until you turn it off."
+    },
+    "AudioInspector.Column.Name": {
+      "source": "Name"
+    },
+    "AudioInspector.Column.NameToolTip": {
+      "source": "The sound asset."
+    },
+    "AudioInspector.Column.Pitch": {
+      "source": "Pitch"
+    },
+    "AudioInspector.Column.PitchToolTip": {
+      "source": "The pitch multiplier."
+    },
+    "AudioInspector.Column.PlayOrder": {
+      "source": "Play Order"
+    },
+    "AudioInspector.Column.PlayOrderToolTip": {
+      "source": "The number of playbacks that the engine started before this one, plus one."
+    },
+    "AudioInspector.Column.Priority": {
+      "source": "Priority"
+    },
+    "AudioInspector.Column.PriorityToolTip": {
+      "source": "The priority of the playback when voices run out."
+    },
+    "AudioInspector.Column.Solo": {
+      "source": "Solo"
+    },
+    "AudioInspector.Column.SoloToolTip": {
+      "source": "Mutes every other sound."
+    },
+    "AudioInspector.Column.State": {
+      "source": "State"
+    },
+    "AudioInspector.Column.StateToolTip": {
+      "source": "What the playback does now, or why it ended."
+    },
+    "AudioInspector.Column.Volume": {
+      "source": "Volume"
+    },
+    "AudioInspector.Column.VolumeToolTip": {
+      "source": "The volume after the category, attenuation, occlusion and focus."
+    },
+    "AudioInspector.Decibels": {
+      "source": "Decibels"
+    },
+    "AudioInspector.DecibelsToolTip": {
+      "source": "Shows volume and amplitude in decibels instead of linear values."
+    },
+    "AudioInspector.Device.AverageRenderTime": {
+      "source": "Average Render Time"
+    },
+    "AudioInspector.Device.Backend": {
+      "source": "Backend"
+    },
+    "AudioInspector.Device.BlockFrames": {
+      "source": "Block Frames"
+    },
+    "AudioInspector.Device.Buffers": {
+      "source": "Buffers"
+    },
+    "AudioInspector.Device.Channels": {
+      "source": "Channels"
+    },
+    "AudioInspector.Device.Device": {
+      "source": "Output Device"
+    },
+    "AudioInspector.Device.DeviceChanges": {
+      "source": "Device Changes"
+    },
+    "AudioInspector.Device.LoadOverflow": {
+      "source": "Over {Value}%"
+    },
+    "AudioInspector.Device.LongestRenderTime": {
+      "source": "Longest Render Time"
+    },
+    "AudioInspector.Device.Name": {
+      "source": "Name"
+    },
+    "AudioInspector.Device.NameToolTip": {
+      "source": "What the value describes."
+    },
+    "AudioInspector.Device.None": {
+      "source": "The sound engine has no output device."
+    },
+    "AudioInspector.Device.RenderLoad": {
+      "source": "Render Load (99.9% of Blocks)"
+    },
+    "AudioInspector.Device.SampleRate": {
+      "source": "Sample Rate"
+    },
+    "AudioInspector.Device.Silent": {
+      "source": "None (no sound is heard)"
+    },
+    "AudioInspector.Device.Streams": {
+      "source": "Streams"
+    },
+    "AudioInspector.Device.Underruns": {
+      "source": "Underruns"
+    },
+    "AudioInspector.Device.Value": {
+      "source": "Value"
+    },
+    "AudioInspector.Device.ValueToolTip": {
+      "source": "The value now."
+    },
+    "AudioInspector.Device.VoiceLimit": {
+      "source": "Voice Limit"
+    },
+    "AudioInspector.Device.Voices": {
+      "source": "Voices"
+    },
+    "AudioInspector.EditAsset": {
+      "source": "Edit Asset"
+    },
+    "AudioInspector.EndReason.Concurrency": {
+      "source": "Rejected by concurrency"
+    },
+    "AudioInspector.EndReason.EmitterRemoved": {
+      "source": "Component removed"
+    },
+    "AudioInspector.EndReason.Failed": {
+      "source": "Failed"
+    },
+    "AudioInspector.EndReason.Ignored": {
+      "source": "No audio device"
+    },
+    "AudioInspector.EndReason.Inaudible": {
+      "source": "Inaudible"
+    },
+    "AudioInspector.EndReason.NaturalEnd": {
+      "source": "Finished"
+    },
+    "AudioInspector.EndReason.None": {
+      "source": "Removed"
+    },
+    "AudioInspector.EndReason.NotReady": {
+      "source": "Data not ready"
+    },
+    "AudioInspector.EndReason.SceneRemoved": {
+      "source": "World removed"
+    },
+    "AudioInspector.EndReason.ShuttingDown": {
+      "source": "Engine shut down"
+    },
+    "AudioInspector.EndReason.Stolen": {
+      "source": "Stolen by concurrency"
+    },
+    "AudioInspector.EndReason.Stopped": {
+      "source": "Stopped"
+    },
+    "AudioInspector.EndReason.VoiceLimit": {
+      "source": "Voice limit"
+    },
+    "AudioInspector.Event.Ended": {
+      "source": "Ended"
+    },
+    "AudioInspector.Event.EndedWithReason": {
+      "source": "Ended ({Reason})"
+    },
+    "AudioInspector.Event.Paused": {
+      "source": "Paused"
+    },
+    "AudioInspector.Event.Requested": {
+      "source": "Play requested"
+    },
+    "AudioInspector.Event.Resumed": {
+      "source": "Audible again"
+    },
+    "AudioInspector.Event.Started": {
+      "source": "Started"
+    },
+    "AudioInspector.Event.Stopping": {
+      "source": "Stopping"
+    },
+    "AudioInspector.Event.Unpaused": {
+      "source": "Resumed"
+    },
+    "AudioInspector.Event.Virtualized": {
+      "source": "Virtualized"
+    },
+    "AudioInspector.Event.VoiceLost": {
+      "source": "Lost its voice"
+    },
+    "AudioInspector.EventColumn.Actor": {
+      "source": "Actor"
+    },
+    "AudioInspector.EventColumn.Category": {
+      "source": "Category"
+    },
+    "AudioInspector.EventColumn.Event": {
+      "source": "Event"
+    },
+    "AudioInspector.EventColumn.Name": {
+      "source": "Name"
+    },
+    "AudioInspector.EventColumn.PlayOrder": {
+      "source": "Play Order"
+    },
+    "AudioInspector.EventColumn.Time": {
+      "source": "Time"
+    },
+    "AudioInspector.Mixes": {
+      "source": "Active Control Mixes"
+    },
+    "AudioInspector.Mixes.Active": {
+      "source": "Active"
+    },
+    "AudioInspector.Mixes.Bus": {
+      "source": "Control Bus"
+    },
+    "AudioInspector.Mixes.BusToolTip": {
+      "source": "The control bus that the mix moves."
+    },
+    "AudioInspector.Mixes.Global": {
+      "source": "Global Value"
+    },
+    "AudioInspector.Mixes.Mix": {
+      "source": "Mix"
+    },
+    "AudioInspector.Mixes.MixToolTip": {
+      "source": "The control mix, or Global Value for a value that a game set directly."
+    },
+    "AudioInspector.Mixes.None": {
+      "source": "No control mixes are active."
+    },
+    "AudioInspector.Mixes.SearchHint": {
+      "source": "Search Control Mixes"
+    },
+    "AudioInspector.Mixes.State": {
+      "source": "State"
+    },
+    "AudioInspector.Mixes.StateToolTip": {
+      "source": "Whether the mix is active or returns the bus to its value."
+    },
+    "AudioInspector.Mixes.Stopping": {
+      "source": "Stopping"
+    },
+    "AudioInspector.Mixes.Target": {
+      "source": "Target"
+    },
+    "AudioInspector.Mixes.TargetToolTip": {
+      "source": "The value that the mix moves toward."
+    },
+    "AudioInspector.Mixes.TimeLeft": {
+      "source": "Time Left"
+    },
+    "AudioInspector.Mixes.TimeLeftToolTip": {
+      "source": "The time until the mix stops by itself. Empty if it stays active."
+    },
+    "AudioInspector.Mixes.Value": {
+      "source": "Value"
+    },
+    "AudioInspector.Mixes.ValueToolTip": {
+      "source": "The value that the mix gives now."
+    },
+    "AudioInspector.Modulators": {
+      "source": "Modulators"
+    },
+    "AudioInspector.Modulators.Address": {
+      "source": "Address"
+    },
+    "AudioInspector.Modulators.AddressToolTip": {
+      "source": "The address that mix profiles and filters use to find the control bus."
+    },
+    "AudioInspector.Modulators.Kind.AdEnvelope": {
+      "source": "AD Envelope"
+    },
+    "AudioInspector.Modulators.Kind.Bus": {
+      "source": "Control Bus"
+    },
+    "AudioInspector.Modulators.Kind.EnvelopeFollower": {
+      "source": "Envelope Follower"
+    },
+    "AudioInspector.Modulators.Kind.Lfo": {
+      "source": "LFO"
+    },
+    "AudioInspector.Modulators.Kind.Patch": {
+      "source": "Patch"
+    },
+    "AudioInspector.Modulators.Name": {
+      "source": "Name"
+    },
+    "AudioInspector.Modulators.NameToolTip": {
+      "source": "The name of the control bus, generator or patch."
+    },
+    "AudioInspector.Modulators.None": {
+      "source": "No modulators are running."
+    },
+    "AudioInspector.Modulators.SearchHint": {
+      "source": "Search Modulators"
+    },
+    "AudioInspector.Modulators.Type": {
+      "source": "Type"
+    },
+    "AudioInspector.Modulators.TypeToolTip": {
+      "source": "What makes the value."
+    },
+    "AudioInspector.Modulators.UnitValue": {
+      "source": "Unit Value"
+    },
+    "AudioInspector.Modulators.UnitValueToolTip": {
+      "source": "The value in the unit of its parameter, such as decibels or hertz."
+    },
+    "AudioInspector.Modulators.Value": {
+      "source": "Value"
+    },
+    "AudioInspector.Modulators.ValueToolTip": {
+      "source": "The value between 0 and 1."
+    },
+    "AudioInspector.Mute": {
+      "source": "Mute"
+    },
+    "AudioInspector.MuteSelected": {
+      "source": "Mute Selected"
+    },
+    "AudioInspector.MuteSelectedToolTip": {
+      "source": "Mutes the selected sounds, or turns them on again."
+    },
+    "AudioInspector.Name": {
+      "source": "Audio Inspector"
+    },
+    "AudioInspector.NoMatches": {
+      "source": "No sound matches the search and the chosen states."
+    },
+    "AudioInspector.NoMatchingRows": {
+      "source": "Nothing matches the search."
+    },
+    "AudioInspector.NoPlaybacks": {
+      "source": "No sounds are playing."
+    },
+    "AudioInspector.RowsFailed": {
+      "source": "The rows could not be shown. See the Output Log."
+    },
+    "AudioInspector.SearchHint": {
+      "source": "Search Sounds"
+    },
+    "AudioInspector.ShowAllStates": {
+      "source": "Show All"
+    },
+    "AudioInspector.ShowInAssetBrowser": {
+      "source": "Show in Asset Browser"
+    },
+    "AudioInspector.ShowInWorld": {
+      "source": "Show in World"
+    },
+    "AudioInspector.ShowInWorldToolTip": {
+      "source": "Draws the sounds in the world. The selected sound also shows its attenuation shape."
+    },
+    "AudioInspector.Solo": {
+      "source": "Solo"
+    },
+    "AudioInspector.SoloSelected": {
+      "source": "Solo Selected"
+    },
+    "AudioInspector.SoloSelectedToolTip": {
+      "source": "Mutes every sound except the selected ones, or stops doing so."
+    },
+    "AudioInspector.Source": {
+      "source": "Engine"
+    },
+    "AudioInspector.Source.Automatic": {
+      "source": "Automatic"
+    },
+    "AudioInspector.Source.Preview": {
+      "source": "Sound Preview"
+    },
+    "AudioInspector.Source.Tryout": {
+      "source": "Tryout"
+    },
+    "AudioInspector.SourceToolTip": {
+      "source": "Choose which engine the panel watches."
+    },
+    "AudioInspector.State.Ended": {
+      "source": "Ended"
+    },
+    "AudioInspector.State.Paused": {
+      "source": "Paused"
+    },
+    "AudioInspector.State.Playing": {
+      "source": "Playing"
+    },
+    "AudioInspector.State.Stopping": {
+      "source": "Stopping"
+    },
+    "AudioInspector.State.Virtual": {
+      "source": "Virtual"
+    },
+    "AudioInspector.State.Voiceless": {
+      "source": "No Voice"
+    },
+    "AudioInspector.State.Waiting": {
+      "source": "Waiting"
+    },
+    "AudioInspector.States": {
+      "source": "States"
+    },
+    "AudioInspector.StatesToolTip": {
+      "source": "Choose which states the table shows."
+    },
+    "AudioInspector.Status.NoEngine": {
+      "source": "No sound engine is running."
+    },
+    "AudioInspector.Status.Preview": {
+      "source": "Watching the sound preview"
+    },
+    "AudioInspector.Status.PreviewEnded": {
+      "source": "The sound preview has ended. This is its last state."
+    },
+    "AudioInspector.Status.Tryout": {
+      "source": "Watching Tryout"
+    },
+    "AudioInspector.Status.TryoutEnded": {
+      "source": "Tryout has ended. This is its last state."
+    },
+    "AudioInspector.Stop": {
+      "source": "Stop"
+    },
+    "AudioInspector.Tab.Buses": {
+      "source": "Buses"
+    },
+    "AudioInspector.Tab.Device": {
+      "source": "Device"
+    },
+    "AudioInspector.Tab.Events": {
+      "source": "Events"
+    },
+    "AudioInspector.Tab.Modulation": {
+      "source": "Modulation"
+    },
+    "AudioInspector.Tab.Output": {
+      "source": "Output"
+    },
+    "AudioInspector.Tab.Playbacks": {
+      "source": "Playbacks"
+    },
+    "AudioInspector.ToolTip": {
+      "source": "Shows every sound that is playing and why it can be heard."
+    },
+    "AudioInspector.Value.Decibels": {
+      "source": "{Value} dB"
+    },
+    "AudioInspector.Value.Hertz": {
+      "source": "{Value} Hz"
+    },
+    "AudioInspector.Value.Milliseconds": {
+      "source": "{Value} ms"
+    },
+    "AudioInspector.Value.Percent": {
+      "source": "{Value}%"
+    },
+    "AudioInspector.Value.Seconds": {
+      "source": "{Value} s"
+    },
+    "AudioInspector.Value.Silent": {
+      "source": "-inf dB"
+    },
+    "ControlGeneratorEditor.AdEnvelopeName": {
+      "source": "Control AD Envelope Editor"
+    },
+    "ControlGeneratorEditor.LfoName": {
+      "source": "Control LFO Editor"
+    },
+    "ControlGeneratorEditor.NoLength": {
+      "source": "No output: a looping envelope needs an attack or decay time above 0"
+    },
+    "ControlGeneratorEditor.OutOfRange": {
+      "source": "No output: a setting is out of range"
+    },
+    "ControlGeneratorEditor.Output": {
+      "source": "Output"
+    },
+    "ControlGeneratorEditor.Value": {
+      "source": "Value"
+    },
+    "ControlMixEditor.ActivateFailed": {
+      "source": "{Name} could not be activated"
+    },
+    "ControlMixEditor.Commands.Activate": {
+      "source": "Activate Mix"
+    },
+    "ControlMixEditor.Commands.ActivateToolTip": {
+      "source": "Activates the control mix for sound previews and for the running Tryout."
+    },
+    "ControlMixEditor.Commands.Category": {
+      "source": "Control Mix Editor"
+    },
+    "ControlMixEditor.Commands.Deactivate": {
+      "source": "Deactivate Mix"
+    },
+    "ControlMixEditor.Commands.DeactivateAll": {
+      "source": "Deactivate All Mixes"
+    },
+    "ControlMixEditor.Commands.DeactivateAllToolTip": {
+      "source": "Deactivates every control mix, including the ones the game activated."
+    },
+    "ControlMixEditor.Commands.DeactivateToolTip": {
+      "source": "Deactivates the control mix."
+    },
+    "ControlMixEditor.Commands.Solo": {
+      "source": "Solo Mix"
+    },
+    "ControlMixEditor.Commands.SoloToolTip": {
+      "source": "Activates the control mix and deactivates every other mix."
+    },
+    "ControlMixEditor.DeactivateAllFailed": {
+      "source": "The control mixes could not be deactivated"
+    },
+    "ControlMixEditor.DeactivateFailed": {
+      "source": "{Name} could not be deactivated"
+    },
+    "ControlMixEditor.Name": {
+      "source": "Control Mix Editor"
+    },
+    "ControlMixEditor.NoDevice": {
+      "source": "There is no audio output device"
     },
     "EditorAudio.Menu.Play": {
       "source": "Play"
@@ -49,6 +742,105 @@
     },
     "EditorAudio.Menu.StopToolTip": {
       "source": "Stops the selected sound."
+    },
+    "SoundAnalyzers.Hertz100": {
+      "source": "100 Hz"
+    },
+    "SoundAnalyzers.Hertz1000": {
+      "source": "1 kHz"
+    },
+    "SoundAnalyzers.Hertz10000": {
+      "source": "10 kHz"
+    },
+    "SoundAnalyzers.HistoryLength": {
+      "source": "{Seconds} s"
+    },
+    "SoundAnalyzers.Integrated": {
+      "source": "Integrated"
+    },
+    "SoundAnalyzers.LeftChannel": {
+      "source": "L"
+    },
+    "SoundAnalyzers.Loudness": {
+      "source": "Loudness"
+    },
+    "SoundAnalyzers.LoudnessBarsToolTip": {
+      "source": "M: momentary loudness of the last 400 ms. S: short term loudness of the last 3 seconds."
+    },
+    "SoundAnalyzers.LoudnessName": {
+      "source": "Momentary and short term loudness"
+    },
+    "SoundAnalyzers.LoudnessRange": {
+      "source": "Range"
+    },
+    "SoundAnalyzers.LoudnessRangeValue": {
+      "source": "{Value} LU"
+    },
+    "SoundAnalyzers.LoudnessValue": {
+      "source": "{Value} LUFS"
+    },
+    "SoundAnalyzers.MeasuredTime": {
+      "source": "Time"
+    },
+    "SoundAnalyzers.MeasuredTimeValue": {
+      "source": "{Value} s"
+    },
+    "SoundAnalyzers.Meter": {
+      "source": "Meter"
+    },
+    "SoundAnalyzers.MeterName": {
+      "source": "Sound level of each channel"
+    },
+    "SoundAnalyzers.MomentaryShort": {
+      "source": "M"
+    },
+    "SoundAnalyzers.NoneShown": {
+      "source": "No analyzers are shown"
+    },
+    "SoundAnalyzers.Oscilloscope": {
+      "source": "Oscilloscope"
+    },
+    "SoundAnalyzers.OscilloscopeName": {
+      "source": "Waveform of each channel"
+    },
+    "SoundAnalyzers.ResetLoudness": {
+      "source": "Reset"
+    },
+    "SoundAnalyzers.ResetLoudnessToolTip": {
+      "source": "Measure the loudness again from now"
+    },
+    "SoundAnalyzers.RightChannel": {
+      "source": "R"
+    },
+    "SoundAnalyzers.ShortTermShort": {
+      "source": "S"
+    },
+    "SoundAnalyzers.Spectrogram": {
+      "source": "Spectrogram"
+    },
+    "SoundAnalyzers.SpectrogramName": {
+      "source": "Sound level of each frequency over time"
+    },
+    "SoundAnalyzers.Spectrum": {
+      "source": "Spectrum"
+    },
+    "SoundAnalyzers.SpectrumName": {
+      "source": "Sound level of each frequency"
+    },
+    "SoundAnalyzers.TruePeak": {
+      "source": "True Peak"
+    },
+    "SoundAnalyzers.TruePeakValue": {
+      "source": "{Value} dBTP"
+    },
+    "SoundAnalyzers.Vectorscope": {
+      "source": "Vectorscope"
+    },
+    "SoundAnalyzers.VectorscopeName": {
+      "source": "Left channel against the right channel"
+    },
+    "SoundAnalyzers.WindowLength": {
+      "source": "{Milliseconds} ms"
     },
     "SoundGraphEditor.AssetDrop.Connect": {
       "source": "Add a node with {Name} as a connected input (Shift: set on the node, Alt: only the input)"
@@ -113,6 +905,12 @@
     "SoundGraphEditor.AssetDrop.WrongType": {
       "source": "This pin does not take this type of asset"
     },
+    "SoundGraphEditor.Commands.AnimateWires": {
+      "source": "Animate Wires"
+    },
+    "SoundGraphEditor.Commands.AnimateWiresToolTip": {
+      "source": "Shows sound levels and values on the wires while the graph plays."
+    },
     "SoundGraphEditor.Commands.Category": {
       "source": "Sound Graph Editor"
     },
@@ -146,6 +944,42 @@
     "SoundGraphEditor.Commands.RefreshPatchNodesToolTip": {
       "source": "Updates the pins of patch nodes to match their patches."
     },
+    "SoundGraphEditor.Commands.ShowLoudness": {
+      "source": "Loudness"
+    },
+    "SoundGraphEditor.Commands.ShowLoudnessToolTip": {
+      "source": "Shows the perceived loudness in the Analyzers tab."
+    },
+    "SoundGraphEditor.Commands.ShowMeter": {
+      "source": "Meter"
+    },
+    "SoundGraphEditor.Commands.ShowMeterToolTip": {
+      "source": "Shows the level of each channel in the Analyzers tab."
+    },
+    "SoundGraphEditor.Commands.ShowOscilloscope": {
+      "source": "Oscilloscope"
+    },
+    "SoundGraphEditor.Commands.ShowOscilloscopeToolTip": {
+      "source": "Shows the waveform in the Analyzers tab."
+    },
+    "SoundGraphEditor.Commands.ShowSpectrogram": {
+      "source": "Spectrogram"
+    },
+    "SoundGraphEditor.Commands.ShowSpectrogramToolTip": {
+      "source": "Shows the level of each frequency over time in the Analyzers tab."
+    },
+    "SoundGraphEditor.Commands.ShowSpectrum": {
+      "source": "Spectrum"
+    },
+    "SoundGraphEditor.Commands.ShowSpectrumToolTip": {
+      "source": "Shows the level of each frequency in the Analyzers tab."
+    },
+    "SoundGraphEditor.Commands.ShowVectorscope": {
+      "source": "Vectorscope"
+    },
+    "SoundGraphEditor.Commands.ShowVectorscopeToolTip": {
+      "source": "Shows the left channel against the right channel in the Analyzers tab."
+    },
     "SoundGraphEditor.Commands.Stop": {
       "source": "Stop"
     },
@@ -157,9 +991,6 @@
     },
     "SoundGraphEditor.Commands.TogglePlaybackToolTip": {
       "source": "Plays or stops the sound graph."
-    },
-    "SoundGraphEditor.CreateFailed": {
-      "source": "{Name} could not be created"
     },
     "SoundGraphEditor.ExtraSetter": {
       "source": "A variable can have only one Set node. The extra Set nodes were not pasted."
@@ -272,6 +1103,75 @@
     "SoundGraphEditor.PatchName": {
       "source": "Sound Graph Patch Editor"
     },
+    "SoundGraphEditor.PinToolTip.Pin": {
+      "source": "{Pin} ({Type})"
+    },
+    "SoundGraphEditor.PinToolTip.PinValue": {
+      "source": "{Pin} ({Type})\n{Value}"
+    },
+    "SoundGraphEditor.PinType.Array": {
+      "source": "{Element} Array"
+    },
+    "SoundGraphEditor.PinType.Audio": {
+      "source": "Audio"
+    },
+    "SoundGraphEditor.PinType.Bool": {
+      "source": "Bool"
+    },
+    "SoundGraphEditor.PinType.Clip": {
+      "source": "Clip"
+    },
+    "SoundGraphEditor.PinType.Float": {
+      "source": "Float"
+    },
+    "SoundGraphEditor.PinType.Int": {
+      "source": "Int"
+    },
+    "SoundGraphEditor.PinType.String": {
+      "source": "String"
+    },
+    "SoundGraphEditor.PinType.Time": {
+      "source": "Time"
+    },
+    "SoundGraphEditor.PinType.Trigger": {
+      "source": "Trigger"
+    },
+    "SoundGraphEditor.PinType.WaveTable": {
+      "source": "WaveTable"
+    },
+    "SoundGraphEditor.PinType.WaveTableBank": {
+      "source": "WaveTable Bank"
+    },
+    "SoundGraphEditor.PinValue.Decibels": {
+      "source": "{Decibels} dB"
+    },
+    "SoundGraphEditor.PinValue.False": {
+      "source": "False"
+    },
+    "SoundGraphEditor.PinValue.Items": {
+      "source": "{Count, plural, one {# item} other {# items}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "SoundGraphEditor.PinValue.None": {
+      "source": "None"
+    },
+    "SoundGraphEditor.PinValue.Seconds": {
+      "source": "{Seconds} s"
+    },
+    "SoundGraphEditor.PinValue.Silent": {
+      "source": "Silent"
+    },
+    "SoundGraphEditor.PinValue.Triggers": {
+      "source": "{Count, plural, one {Triggered # time} other {Triggered # times}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "SoundGraphEditor.PinValue.True": {
+      "source": "True"
+    },
     "SoundGraphEditor.PlayErrors": {
       "source": "The sound graph has errors and cannot be played.\n{Error}"
     },
@@ -329,6 +1229,9 @@
     "SoundGraphEditor.StaleGraphsMore": {
       "source": "{Names} and {Count} more"
     },
+    "SoundGraphEditor.Tab.Analyzers": {
+      "source": "Analyzers"
+    },
     "SoundGraphEditor.Tab.Details": {
       "source": "Details"
     },
@@ -337,6 +1240,12 @@
     },
     "SoundGraphEditor.Tab.Members": {
       "source": "Members"
+    },
+    "SoundGraphEditor.ToolBar.Analyzers": {
+      "source": "Analyzers"
+    },
+    "SoundGraphEditor.ToolBar.AnalyzersToolTip": {
+      "source": "Choose what the Analyzers tab shows"
     },
     "SoundGraphEditor.ToolBar.Wires": {
       "source": "Wires"
@@ -370,6 +1279,12 @@
     },
     "SoundPreview.PlaybackFailed": {
       "source": "The sound could not start ({Detail})"
+    },
+    "SoundPreview.ReplaceRejected": {
+      "source": "The audio engine kept the previous version of the graph"
+    },
+    "SoundPreview.UpdateFailed": {
+      "source": "The edits of {Name} could not be applied while it plays"
     }
   }
 }

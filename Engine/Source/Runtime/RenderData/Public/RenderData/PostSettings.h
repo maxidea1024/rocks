@@ -56,17 +56,55 @@ enum class AntiAliasingMethod : uint8 {
     Fxaa = 1,
     // tone map 앞 HDR TAA(UE AAM_TemporalAA — Gen 4, r.TemporalAA.Quality 2, 기본
     // MainUpsampling)다. view projection에 jitter가 들어간다.
-    TemporalAA = 2
+    TemporalAA = 2,
+    // tone map 뒤 SMAA 1x(UE AAM_SMAA — 53.8절 FU8)다. 이력이 없다. 품질은 PostSettings::smaa다.
+    Smaa = 5
 };
 
-// render 크기 ≠ 출력 크기일 때 내장 spatial upscale 필터다(UE EUpscaleMethod·r.Upscale.Quality).
+// render 크기 ≠ 출력 크기일 때 내장 spatial upscale 필터다(값은 UE r.Upscale.Quality와 같다 —
+// 53.8절 FU8). 렌즈 왜곡의 재표본도 이 필터를 쓴다.
 enum class UpscaleMethod : uint8 {
-    // 가장 가까운 texel(UE r.Upscale.Quality 0)이다.
     Nearest = 0,
-    // bilinear(UE 1)다.
     Bilinear = 1,
-    // Catmull-Rom 5표본(UE 3 — 기본)이다.
-    CatmullRom = 2
+    // 가장자리 방향으로만 흐리고 선명하게 한다(표본 여섯).
+    Directional = 2,
+    // Catmull-Rom 5표본이다. 기본이다.
+    CatmullRom = 3,
+    // Lanczos 3(표본 열셋)이다. 가장 또렷하지만 밝은 가장자리 옆에 띠가 생길 수 있다.
+    Lanczos = 4,
+    // 반지름 3 Gaussian에서 Laplacian을 뺀다(표본 서른둘). 빼는 양은 upscaleSoftness다.
+    Gaussian = 5
+};
+
+inline constexpr UpscaleMethod LastUpscaleMethod = UpscaleMethod::Gaussian;
+
+// SMAA가 가장자리를 찾는 방법이다(UE r.SMAA.EdgeMode).
+enum class SmaaEdgeMode : uint8 {
+    // 채널 차의 최댓값이다. 밝기가 같고 색만 다른 가장자리도 찾는다.
+    Color = 0,
+    Luma = 1
+};
+
+// SMAA 중간 결과를 화면에 보인다(UE r.SMAA.DebugVisualization).
+enum class SmaaVisualization : uint8 {
+    None = 0,
+    // 왼쪽(빨강)·위(초록) 가장자리다.
+    Edges = 1,
+    // 이웃과 섞는 비율이다.
+    Weights = 2,
+    // 섞는 화소를 빨강으로 칠한 화면이다.
+    Blended = 3
+};
+
+inline constexpr uint32 LastSmaaQuality = 3;
+
+struct PostSmaaSettings {
+    // 0(빠름)–3(가장 세밀함)이다(UE r.SMAA.Quality).
+    uint32 quality = 2;
+    SmaaEdgeMode edgeMode = SmaaEdgeMode::Color;
+    SmaaVisualization visualization = SmaaVisualization::None;
+
+    bool operator==(const PostSmaaSettings&) const noexcept = default;
 };
 
 // TemporalAA 자리의 temporal 업스케일러다(Docs/Design/Renderer 50.2절 D1 — UE plugin
@@ -246,6 +284,12 @@ struct PostSettings {
     bool propagateAlpha = false;
     // render 크기 ≠ 출력 크기일 때 upscale 필터(UE r.Upscale.Quality 기본 3)다.
     UpscaleMethod upscaleMethod = UpscaleMethod::CatmullRom;
+    // Gaussian upscale이 Laplacian을 빼는 정도([0, 1] — 1이면 다 뺀다, UE r.Upscale.Softness)와
+    // upscale 출력의 선명화 세기([0, 1], UE r.Upscale.Sharpening)다. 크기가 같으면 쓰지 않는다.
+    float upscaleSoftness = 1.0f;
+    float upscaleSharpening = 0.0f;
+    // antiAliasing이 Smaa일 때만 쓴다.
+    PostSmaaSettings smaa;
     // tone map sharpen 세기(UE Sharpen — 0 끔, 1 보통, [0, 10]으로 자른다)다.
     float sharpen = DefaultSharpen;
     // 표시 색 8 bit 양자화 dither(UE BackbufferQuantizationDithering — UE는 끌 수 없고 끄는 값은

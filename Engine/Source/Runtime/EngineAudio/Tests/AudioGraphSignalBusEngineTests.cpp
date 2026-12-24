@@ -134,6 +134,12 @@ TEST(EngineAudio_SoundGraphSignalBusRead) {
     REQUIRE(fixture.Frames(SettleFrames));
     CHECK(fixture.audio->ControlStats().graphBusPatches == 1);
     CHECK(math::Abs(Peak(fixture) - 2.0f * direct) < LevelTolerance);
+    // 그래프의 읽기 노드도 버스를 읽는 쪽으로 센다.
+    fixture.audio->RequestBusMetering(true);
+    REQUIRE(fixture.Frames(2));
+    REQUIRE(fixture.audio->SignalBusMeters().Size() == 1);
+    CHECK(fixture.audio->SignalBusMeters()[0].readers == 1);
+    fixture.audio->RequestBusMetering(false);
     const uint64 underruns = fixture.audio->ControlStats().graphBusUnderruns;
     REQUIRE(fixture.Frames(SteadyFrames));
     CHECK(fixture.audio->ControlStats().graphBusUnderruns == underruns);
@@ -171,6 +177,11 @@ TEST(EngineAudio_SoundGraphSignalBusWrite) {
     REQUIRE(risen);
     CHECK(risen.Value() > FollowerFloor);
     CHECK(fixture.audio->ControlStats().graphBusDropped == 0);
+    // 쓰는 노드는 세지 않는다(follower 하나뿐이다).
+    fixture.audio->RequestBusMetering(true);
+    REQUIRE(fixture.Frames(2));
+    REQUIRE(fixture.audio->SignalBusMeters().Size() == 1);
+    CHECK(fixture.audio->SignalBusMeters()[0].readers == 1);
 
     REQUIRE(fixture.audio->Stop(graph.Value(), 0));
     REQUIRE(fixture.RunUntilIdle());

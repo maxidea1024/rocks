@@ -538,9 +538,6 @@ namespace {
 
 // World 장부 밖에서 준비만 한 Level이다. release면 재생성 준비 알림에서 놓는다.
 struct UnadoptedLevel {
-    explicit UnadoptedLevel(Allocator& allocator) noexcept : prepared(allocator) {
-    }
-
     static bool Release(void* owner, World&) noexcept {
         UnadoptedLevel& self = *static_cast<UnadoptedLevel*>(owner);
         ++self.calls;
@@ -738,7 +735,7 @@ TEST(ScriptWorld_RegenerationReleasesPreparedObjects) {
         World& world = *fixture.world;
         auto walker = world.SpawnActor(WalkerType);
         REQUIRE(walker);
-        UnadoptedLevel level(fixture.allocator);
+        UnadoptedLevel level;
         level.release = release;
         REQUIRE(level.Load(fixture, body));
         REQUIRE(world.AddRegenerationPrepareListener(&UnadoptedLevel::Release, &level));
@@ -768,7 +765,7 @@ TEST(ScriptWorld_RegenerationReloadsStreamedCell) {
         World& world = *fixture.world;
         auto walker = world.SpawnActor(WalkerType);
         REQUIRE(walker);
-        UnadoptedLevel blocker(fixture.allocator);
+        UnadoptedLevel blocker;
         REQUIRE(!rejected || blocker.Load(fixture, cell));
         ScriptCellMap map(fixture, cell);
         REQUIRE(map.Open());

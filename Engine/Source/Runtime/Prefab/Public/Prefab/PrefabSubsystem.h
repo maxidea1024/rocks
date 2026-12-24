@@ -2,6 +2,7 @@
 
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/TypeKey.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabLevelPlacements.h>
 #include <Prefab/PrefabSpawn.h>
@@ -83,3 +84,7 @@ private:
 };
 
 } // namespace rocks
+
+// ScriptPrefab과 WorldSave가 GetSubsystem<PrefabSubsystem>()으로 찾으므로 모듈 사이에 같은 키를
+// export한다(World/Subsystem.h SubsystemKeyOf).
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::PrefabSubsystem, ROCKS_PREFAB_API)

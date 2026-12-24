@@ -50,11 +50,11 @@ mobile은 Android를 먼저 한다(PlatformLayer "모바일 플랫폼"). 지금 
 
 개정 3(2026-11-24, 구현 착수): Java 코드와 `android_native_app_glue` 없이 시작한다(AD1·AD10).
 
-- **액티비티:** manifest가 플랫폼 기본 `android.app.NativeActivity`를 쓰고 `android.app.lib_name`으로 `lib<Program>.so`를 고른다(`android:hasCode="false"`).
+- **액티비티:** manifest가 플랫폼 기본 `android.app.NativeActivity`를 쓰고 `android.app.lib_name`으로 `lib<Program>.so`를 고른다. 링크하는 모듈에 Java 소스가 있을 때만 `android:hasCode="true"`다(7절).
   - Java가 맡던 일은 JNI로 한다. `ANativeActivity_onCreate`(UI 스레드, `activity->env`)에서 다음을 읽는다.
     - 앱 저장소 경로: `internalDataPath`와 `getCacheDir()`. 이 둘로 `RegisterApplicationDirectories`를 부른다.
     - 명령줄: debuggable 앱이면 Intent extra `rocks.args`(문자열 배열)(AD7).
-  - Java 클래스는 그것이 꼭 필요한 기능이 올 때 더한다: 오디오 포커스 콜백(AU9), IME(PW3).
+  - Java 클래스는 그것이 꼭 필요한 기능에만 둔다: 오디오 포커스 콜백([오디오 3.62.6절](AudioSystem/03-Design/03.62-Au9eAppLifecycle.ko.md)), 앞으로 IME(PW3).
 - **native 진입:** Launch가 `ANativeActivity_onCreate`를 정의한다(Launch `Private/Android`).
   - 빌드 규칙의 `AndroidPackage`가 그 실행 파일 모듈에 define `ROCKS_ANDROID_APK=1`을 준다. 그러면 `EntryPoint.h`는 `main` 대신 앱 기술(`Describe`)을 Launch에 넘기는 export 함수 `RocksAndroidApplicationDescription`을 만든다.
   - 콘솔 시험 실행 파일(adb로 올리는 것)은 지금처럼 `main`이다(AD5).
@@ -80,9 +80,9 @@ mobile은 Android를 먼저 한다(PlatformLayer "모바일 플랫폼"). 지금 
 | `onNativeWindowCreated` | `ANativeWindow`를 잡고(`ANativeWindow_acquire`) 크기를 갱신한다. `NativeHandle().window`가 그 포인터가 되고 "창 있음" 세대가 올라간다 |
 | `onNativeWindowDestroyed` | 창 파괴 gate(아래) 뒤 `ANativeWindow_release`, "창 없음". 콜백이 돌아오면 OS가 surface를 없앤다 |
 | `onNativeWindowResized`·`onConfigurationChanged`(회전) | 크기 갱신, `ConsumeResize`가 알린다. 회전·크기 변경에 액티비티가 다시 만들어지지 않게 manifest 틀에 `android:configChanges`(orientation·screenSize·screenLayout·keyboardHidden 등, UE `UEDeployAndroid.cs:2833`)를 둔다 |
-| `onWindowFocusChanged` | `HasFocus`. 잃으면 `FocusLost`(모든 손가락 취소 — TouchInput 3.3절) |
-| `onPause`·`onResume` | 앱 수명 `EnteredBackground`·`EnteredForeground`(앱 수명 큐는 AU9에서 연결 — 지금은 로그만) |
-| `onLowMemory` | 앱 수명 `LowMemory`(PlatformLayer 이벤트 목록, 연결은 위와 같다) |
+| `onWindowFocusChanged` | `HasFocus`, 앱 수명 `Activated`·`Deactivated`. 잃으면 `FocusLost`(모든 손가락 취소 — TouchInput 3.3절) |
+| `onPause`·`onResume` | 앱 수명 `EnteredBackground`·`EnteredForeground`. 뒤로 간 동안 게임 루프와 소리가 멈춘다([오디오 3.62절](AudioSystem/03-Design/03.62-Au9eAppLifecycle.ko.md)) |
+| `onLowMemory` | 앱 수명 `LowMemory`(PlatformLayer 이벤트 목록) |
 | `onInputQueueCreated`·`onInputQueueDestroyed` | 입력 스레드 looper에 붙이고(`AInputQueue_attachLooper`) 뗀다(5절) |
 | `onDestroy` | `WillTerminate`, 종료 요청 → 게임 스레드 join → 프로세스 종료(3절) |
 
@@ -136,21 +136,23 @@ mobile은 Android를 먼저 한다(PlatformLayer "모바일 플랫폼"). 지금 
 
 ## 7. APK 패키징 (Rocks.Build)
 
-개정 3(2026-11-24): Gradle 없이 SDK 도구로 만든다(AD11). Java 코드가 없으니 dex 단계도 없다.
+개정 3(2026-11-24): Gradle 없이 SDK 도구로 만든다(AD11). dex 단계는 Java 소스가 있을 때만 돈다(2026-12-23).
 
 - **빌드 규칙:** 실행 파일 모듈 규칙에 `AndroidPackage = new("com.rocks.sandbox")`(패키지 이름)를 둔다. Android 대상에서만 받으며, 다른 대상·정적 라이브러리·Modular이면 입력 검증 오류다.
+- **Java 소스:** 모듈 규칙의 `AndroidJavaDirectory`가 그 모듈의 `.java` 폴더(절대 경로)다. Android 대상에서만 받는다. APK 프로그램이 링크하는 모듈의 것을 모두 모은다. 관례는 `Private/Android/Java/<패키지 경로>`다.
 - **링크:** `bin/lib<Program>.so`를 만든다(3절 인자).
 - **패키징(빌드 뒤 Rocks.Build.Cli):**
-  1. `AndroidManifest.xml`을 만든다. manifest 값은 다음과 같다.
+  1. Java 소스가 있으면 `javac`(언어 수준 11, 경고는 오류)와 build-tools의 `d8`로 `classes.dex`를 만든다. 앞 실행의 산출물은 지운다.
+  2. `AndroidManifest.xml`을 만든다. manifest 값은 다음과 같다.
      - `minSdkVersion`은 Toolchain의 Android API, `targetSdkVersion`은 설치된 가장 높은 platform이다.
      - `NativeActivity`, `android:configChanges`(회전·크기·키보드 등, UE `UEDeployAndroid.cs:2833`), `android:extractNativeLibs="false"`.
      - LAUNCHER intent filter를 단다. Debug·Development는 debuggable이다.
-  2. `aapt2 link -I <platform>/android.jar --manifest …`로 기본 APK를 만든다.
-  3. `lib/<abi>/lib<Program>.so`를 비압축(stored)으로 넣는다.
-  4. 쿠킹 데이터가 있으면 `assets/`에 낱개·비압축으로 넣는다(AD4. 지금 Sandbox는 없다).
-  5. `zipalign -P 16 -f 4`로 정렬한다(16 KB 페이지의 `.so` 직접 mmap).
-  6. `apksigner`로 서명한다. Debug는 `~/.android/debug.keystore`(없으면 JDK `keytool`로 만든다), Release는 설정 keystore다(배포 단계).
-- **도구:** Android SDK(`build-tools`·`platforms`, `ANDROID_HOME`·`ANDROID_SDK_ROOT`·기본 위치)와 JDK(`JAVA_HOME` 또는 PATH — apksigner·keytool). 없으면 설치 원칙대로 설치한다.
+  3. `aapt2 link -I <platform>/android.jar --manifest …`로 기본 APK를 만든다.
+  4. `lib/<abi>/lib<Program>.so`와 `classes.dex`를 비압축(stored)으로 넣는다.
+  5. 쿠킹 데이터가 있으면 `assets/`에 낱개·비압축으로 넣는다(AD4. 지금 Sandbox는 없다).
+  6. `zipalign -P 16 -f 4`로 정렬한다(16 KB 페이지의 `.so` 직접 mmap).
+  7. `apksigner`로 서명한다. Debug는 `~/.android/debug.keystore`(없으면 JDK `keytool`로 만든다), Release는 설정 keystore다(배포 단계).
+- **도구:** Android SDK(`build-tools`·`platforms`, `ANDROID_HOME`·`ANDROID_SDK_ROOT`·기본 위치)와 JDK(`JAVA_HOME` 또는 PATH — javac·apksigner·keytool). 없으면 설치 원칙대로 설치한다.
 - **ABI:** 지금은 빌드 하나가 ABI 하나다(`--android-abi`). 여러 ABI를 한 APK에 넣는 것은 배포 단계다.
 - **설치·실행(개발):** `adb install -r <apk>`, `adb shell am start -n <package>/android.app.NativeActivity --esa rocks.args --engine,--window`, `adb logcat -s Rocks`다. 에뮬레이터는 x86_64 AVD다.
 - **APK 안 파일(VFS):** `platform::FileSystem`의 Android APK backend가 `AAssetManager`로 읽기 전용 열기·크기·읽기를 한다. 비압축 항목은 `AAsset_openFileDescriptor64` fd·오프셋으로 비동기 읽기를 한다(UE와 같다). 구현은 AssetSystem "VFS(APK)" 후속 항목이 맡고, 이 문서는 계약만 정한다.
@@ -197,6 +199,6 @@ ShaderSystem P13이 막는 SH6(Android 셰이더·그래픽 실행)은 AP4까지
 | AD7 | 명령줄 extra는 debuggable 빌드에서만 받는다 | Release에서 받으면 외부 앱이 명령줄을 주입할 수 있다 |
 | AD8 | `onDestroy`에서 게임 스레드 join 뒤 프로세스를 끝낸다 | 같은 프로세스에서 `onCreate`가 다시 불릴 수 있는데 Rocks 정적 상태는 재진입을 전제로 하지 않는다 |
 | AD10 | `android_native_app_glue` 대신 `ANativeActivity` 콜백을 Launch가 직접 받는다 | glue는 ThirdParty 반입(출처·해시)이 필요하고, glue 스레드가 콜백을 다른 스레드로 넘기는 구조는 Rocks 배치(게임 스레드 분리·제한 시간 있는 창 gate)와 겹친다. looper가 필요한 입력만 입력 스레드에 둔다 |
-| AD11 | APK는 Gradle 없이 SDK 도구(aapt2·zipalign·apksigner)로 만든다 | Java 코드가 없어 Gradle·Android Gradle Plugin(네트워크 내려받기·느린 시작)이 필요 없다. UE는 Gradle을 쓴다. Java가 들어오면 javac·d8 단계를 더한다 |
+| AD11 | APK는 Gradle 없이 SDK 도구(aapt2·zipalign·apksigner)로 만든다 | Java 코드가 없어 Gradle·Android Gradle Plugin(네트워크 내려받기·느린 시작)이 필요 없다. UE는 Gradle을 쓴다. Java 소스가 있으면 javac·d8 단계가 돈다(7절) |
 | AD12 | 패드 연결 해제는 1초마다 JNI `getDeviceIds`로 확인하고, 다시 연결은 descriptor로 같은 슬롯에 앉힌다(5절) | APK에 Java 코드가 없다(AD11 — 리스너 `InputManager.InputDeviceListener`는 Java 클래스가 필요하다). 확인 주기는 XInput 빈 슬롯 확인과 같다. 버린 대안: Java 리스너(javac·d8 단계와 Java glue — 늦은 알림 1초가 그 비용보다 작다), 입력 스레드 시간 제한 poll(입력 스레드에 시계를 둔다 — 게임 스레드 Poll 주기에 묶는 편이 단순하다) |
 | AD9 | `Window`의 Android 계약 변경(크기 무시 `Create`·세대가 바뀌는 `NativeHandle`·`AcknowledgeSurfaceLost`·surface 알림)은 AP2에서 `Window.h`에 적는다 | 데스크톱 계약(`Window.h:46–47` — 창보다 오래 보관하지 않는 고정 핸들)과 달라지는 부분을 공개 헤더에 명시해야 한다 |

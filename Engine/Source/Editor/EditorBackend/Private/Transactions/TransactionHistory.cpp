@@ -2726,6 +2726,8 @@ void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
             if (!captured) {
                 // 빈 상자를 넣으면 적용이 그 객체 전체를 실패시킨다 — 대상에 넣지 않는다.
                 transaction->incomplete_ = true;
+                ++recordFailures_;
+                lastRecordError_ = captured.Error();
                 Log::Warning(LogEditorBackend,
                              "Object #{Slot} has a field that could not be recorded for undo "
                              "({Error}); transaction '{Title}' will not restore it",

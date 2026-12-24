@@ -11,6 +11,7 @@
 #include <AudioAssets/SoundCategoryChain.h>
 #include <AudioAssets/SoundConcurrencyEntry.h>
 #include <AudioAssets/SoundPlaybackSettings.h>
+#include <Object/ObjectHandle.h>
 
 // 재생 handle·상태·결과·옵션이다(Docs/Design/AudioSystem 3.4·3.35.4절).
 namespace rocks {
@@ -183,6 +184,9 @@ struct PlayOptions {
     // 동시 발음 소유자다(UE owner actor — limitToOwner 그룹이 소유자마다 따로 센다, 0이면 없음).
     // AudioComponent는 소유 Actor의 키(AudioObjectKey)를 넣는다.
     uint64 owner = 0;
+    // 재생을 낸 컴포넌트다(들여다보기가 이름을 찾는다 — 3.61.5절). 소리에는 영향이 없다.
+    // AudioComponent가 자기 handle을 넣는다.
+    ObjectHandle component;
     // 켜면 사운드의 동시 발음 그룹 대신 concurrency 앞 concurrencyCount개를 쓴다(UE PlaySound의
     // ConcurrencySettings·UAudioComponent::ConcurrencySet — 3.41.2절). 항목은
     // ConcurrencyGroup::MakeEntry로 만든다. 키 0·범위 밖 설정은 InvalidArgument, 수 초과는

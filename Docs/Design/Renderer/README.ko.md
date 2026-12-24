@@ -82,3 +82,4 @@
 - [50. 외부 업스케일러 어댑터 설계(UP1–UP4 — 공통 기반·FSR 3.1·DLSS·XeSS)](50-UpscalerAdapterDesign.ko.md)
 - [51. 후처리 catalog 설계(PP1–PP6 — 지역 노출·DOF·motion blur·렌즈/필름·색 보정·HDR 출력·PostProcess Volume·후처리 머티리얼)](51-PostProcessCatalogDesign/README.ko.md)
 - [52. 반투명 조명 볼륨 설계(TLV1–TLV7 — cascade 볼륨·광원 주입·그림자·ambient cubemap·temporal·반투명 머티리얼 소비·시각화)](52-TranslucencyLightingVolumeDesign.ko.md)
+- [53. 후속 묶음 설계(FU1–FU12 — 앞 장들이 RS-T로 남긴 일)](53-FollowupStages/README.ko.md)

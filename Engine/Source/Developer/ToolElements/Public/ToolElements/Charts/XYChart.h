@@ -30,6 +30,8 @@ inline constexpr double XYChartKeyPanFraction = 0.05;
 inline constexpr double XYChartKeyZoom = 1.25;
 // y 축 눈금 최소 간격 배율이다(세로 글자 줄은 가로 글자보다 짧아 x 축 간격의 3/4).
 inline constexpr float XYChartYTickSpacingScale = 0.75f;
+// 좋은 수 시간 눈금의 최소 간격(px)이다. "500 ms" 같은 글자가 겹치지 않는다.
+inline constexpr float XYChartTimeTickSpacing = 60;
 // 자료가 없을 때 그림 영역 가운데 글자다. 창 언어를 따른다.
 inline constexpr TextLiteral XYChartNoDataText = Loc("ToolElements.XYChart.NoData", "No Data");
 
@@ -57,6 +59,13 @@ public:
         // 고정 y 범위다(없으면 보이는 범위의 최소·최대 + 5% — 자동).
         Optional<double> yMin{};
         Optional<double> yMax{};
+        // 범례를 보일지다. 시리즈가 하나뿐인 작은 차트는 끈다. 이름은 판독 줄과 요약에 그대로
+        // 나온다.
+        bool showLegend = true;
+        // 시간 축의 큰 눈금을 좋은 수(1·2·5 × 10ⁿ초)에 둔다. 처음부터 끝까지 한 번에 보는 짧은
+        // 곡선에 쓴다. 끄면 UE 눈금자처럼 100 px마다다(값은 "358 ms"처럼 고르지 않다). 값 축은 늘
+        // 좋은 수다.
+        bool roundTimeTicks = false;
     };
 
     XYChart(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
@@ -84,12 +93,26 @@ public:
     bool IsSeriesVisible(usize index) const noexcept;
     // 축·모양이 바뀐 뒤 다시 줄이고 그린다.
     void Refresh() noexcept;
-    // 전체 맞춤(Home)이다 — 자동 y 범위로 돌아간다.
+    // 전체 맞춤(Home)이다. y 축도 고정 범위나 자동 범위로 돌아간다.
     void Fit() noexcept;
+    // 고정 y 범위를 바꾼다. 둘 다 비우면 자동이다. 사용자가 세로로 옮기거나 확대한 보기는 새 범위로
+    // 돌아간다. 오류: 한쪽만 있음, 유한하지 않음, min이 max보다 작지 않음 InvalidArgument.
+    //
+    // 사용 예:
+    //   (void)chart->SetYRange(0.0, 1.0);
+    Result<void> SetYRange(Optional<double> min, Optional<double> max) noexcept;
+    // 자료가 없을 때 보이는 글이다(기본 "No Data"). 곡선을 그릴 수 없는 까닭을 알릴 때 쓴다. 붙은
+    // 창의 언어를 따른다. 오류: Initialize 전 NotReady, 빈 text InvalidArgument, 셰이핑 오류.
+    //
+    // 사용 예:
+    //   (void)chart->SetNoDataText(Loc("Profiler.NotRecording", "Recording is off"));
+    Result<void> SetNoDataText(const Text& text) noexcept;
 
     const ChartAxis& XAxis() const noexcept;
     const ChartAxis& YAxis() const noexcept;
     ChartAxis& XAxis() noexcept;
+    // 자료가 없을 때 보이는 글이다. 마지막 배치에서 보일 점이 있었으면 null이다.
+    const TextLabel* NoDataLabel() const noexcept;
     // 판독 커서의 x 값이다(없으면 비어 있다).
     Optional<double> ReadoutX() const noexcept;
     // 판독 커서를 값 x에 둔다(키보드·시험). 비우면 숨긴다.
@@ -134,7 +157,7 @@ private:
     Result<void> RebuildTickLabels() noexcept;
     Result<void> ReduceSeries(SeriesState& state) noexcept;
     void UpdateDataRange() noexcept;
-    void UpdateAutoY() noexcept;
+    void UpdateYRange() noexcept;
     void UpdateReadout() noexcept;
     void UpdateSummary() noexcept;
     // 보이는 범위가 바뀌었다 — 다음 배치에서 다시 줄인다. 한도 밖이면 당김 타이머를 켠다.
@@ -152,7 +175,10 @@ private:
     ChartAxis y_{ChartAxisKind::Value};
     Optional<double> fixedYMin_{};
     Optional<double> fixedYMax_{};
-    bool autoY_ = true;
+    bool showLegend_ = true;
+    bool roundTimeTicks_ = false;
+    // y 축이 고정 범위나 자동 범위를 따라가는지다. 사용자가 세로로 옮기거나 확대하면 멈춘다.
+    bool followY_ = true;
     bool fitted_ = false;
     bool fitPending_ = false;
     bool viewDirty_ = true;

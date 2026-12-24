@@ -53,15 +53,8 @@ bool AudioDeviceContext::IsAudible(const Record& record, bool shortSound) const 
         return true;
     }
 
-    // emitter 재생은 emitter의 지금 위치로 본다.
-    Vec3d position = record.position;
-    if (record.placement == PlayPlacement::Emitter && record.emitter.slot < emitters_.Size() &&
-        emitters_[record.emitter.slot].generation == record.emitter.generation) {
-        position = emitters_[record.emitter.slot].position;
-    }
-
     const ControlScene& scene = scenes_[record.scene];
-    return IsWithinAudibleRange(attenuation, scene.listenerPosition, position,
+    return IsWithinAudibleRange(attenuation, scene.listenerPosition, SourcePositionOf(record),
                                 virtual_.maxWorldDistance,
                                 shortSound ? 1.0f : record.focus.distance);
 }

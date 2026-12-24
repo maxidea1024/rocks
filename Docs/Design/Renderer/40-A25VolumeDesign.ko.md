@@ -412,7 +412,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - 잰 값(데모 투어 72초부터, 1280×720, 2프레임 간격 표본 11개 창의 이차 추세를 뺀 빛무리 가장자리 표준 편차 — 밝기 180 오른쪽·왼쪽, 140 오른쪽·왼쪽): 고치기 전 0.71·1.21·1.88·2.46 픽셀(159 표본) → 고친 뒤 0.25·0.32·0.38·0.72 픽셀(290 표본). bloom fast blur 제거와 TAA 하늘 가중만으로는 0.62·0.83·1.59·3.01로 거의 줄지 않았다. `--fixed-frame-delta`로 재면 컴퓨터가 바빠도 값이 같다. 표본 창보다 긴 추세를 한꺼번에 빼면 카메라가 돌며 빛무리가 커지는 변화와 가림이 섞여 틀린 값이 나온다.
   - 단위 시험 `Renderer_LightShaftHaloIsSteady`가 미리 흐림이 없을 때 20% 넘게, 있을 때 5% 미만으로 흔들리는지 본다.
   - 찾는 법: 중간 pass를 의심할 때는 최종 화면을 모형으로 맞추지 말고, 셰이더에서 화면 띠마다 pass 하나씩을 0에 가깝게 곱해(1e-12 — 0이면 자원 slot이 사라져 pass가 깨진다) 띠에서 무엇이 사라지는지 본다. 셰이더만 바꾸므로 쿠킹 한 번이면 된다.
-- **설정 전달(개정 642).** `LightShaftSettingsFromCVars()`는 시험 밖에서 부르는 곳이 없어 `render.light_shaft.*`를 바꿔도 화면이 그대로였다(그래서 "광선 축을 껐는데도 격자가 남는다"는 틀린 판정이 나왔다). 단위 시험 `Renderer_LightShaftSettingsReachViews`가 설정이 view 결과까지 가는지 본다. 구름 설정처럼 게임 lane이 장면 프레임 설정(`SceneFrameSettings::lightShaft`, Sandbox `ScreenPacket::lightShaft`)에 싣고 `Renderer::SetLightShaftSettings`가 받는다.
+- **설정 전달(개정 642).** `LightShaftSettingsFromCVars()`는 시험 밖에서 부르는 곳이 없어 `render.light_shaft.*`를 바꿔도 화면이 그대로였다(그래서 "광선 축을 껐는데도 격자가 남는다"는 틀린 판정이 나왔다). 단위 시험 `Renderer_LightShaftSettingsReachViews`가 설정이 view 결과까지 가는지 본다. 설정은 그 밖의 실행 중 설정과 함께 온다(`RendererSystemSettings::lightShaft` — 53.1절 FU1).
 - **프레임 위치(두 경로 같음).**
   - 가림은 조명 뒤, 안개 pass 앞이다(UE `RenderLightShaftOcclusion`). 장면의 directional 중 가림 켬인 광원마다 view에 그린다. 여럿이면 광원 순서상 마지막이 남는다(UE와 같다 — 출력 하나를 덮어쓴다).
   - 안개 pass가 가림 텍스처를 view UV(UV 최소·최대로 자름)로 bilinear 표본해 안개 내산란 rgb에 곱한다. 볼륨 안개 결합(주입한 지역 안개 포함) 뒤, 주입하지 않는 지역 안개 앞, 노출 전이다(UE HeightFogPixelShader 순서 — 독립 LFV pass는 가림을 쓰지 않는다, 40.5e절 개정 449).

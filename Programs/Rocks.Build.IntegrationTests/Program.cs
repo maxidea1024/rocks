@@ -29,6 +29,13 @@ if (args.Length == 1 && args[0] == "--package-microphone")
     return 0;
 }
 
+// Android Java 묶기만 본다(빠른 확인 — 전체 실행에도 들어 있다).
+if (args.Length == 1 && args[0] == "--android-java")
+{
+    await AndroidJavaPackageTests.RunAsync(Path.GetFullPath("."));
+    return 0;
+}
+
 // Sparks compile action 시험만 본다(빠른 확인 — 전체 실행에도 들어 있다): --sparks-compile [<SparksCli 경로>]. 경로를 주면 실제 도구로도 본다
 // (Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.86절).
 if (args.Length is 1 or 2 && args[0] == "--sparks-compile")
@@ -187,6 +194,7 @@ try
     MetadataOutputTransactionTests.Run();
     MetadataLayoutTests.Run();
     PackageMicrophoneTests.Run();
+    await AndroidJavaPackageTests.RunAsync(root);
     SdkInventoryTests.Run();
     await SparksCompileRunnerTests.RunAsync(null);
     TargetDefinitionsTests.Run();

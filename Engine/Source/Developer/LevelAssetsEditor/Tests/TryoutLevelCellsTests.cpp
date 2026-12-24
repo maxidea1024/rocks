@@ -199,6 +199,35 @@ TEST(TryoutLevelCells_ReadsLayers) {
     CHECK(tryout.CellAt(0) == 2);
 }
 
+// 층에 든 셀은 저장한 navmesh에 들지 않은 셀로 편입한다(Docs/Design/Navigation 8.7.1절).
+TEST(TryoutLevelCells_LayeredCellIsNotBaseNavigation) {
+    TryoutCellsScene tryout("tryout-cells-base-navigation");
+    REQUIRE(tryout.ready);
+    DescriptorScene& scene = tryout.scene;
+    REQUIRE(EnableStreaming(scene));
+    REQUIRE(AddMapLayer(scene, NightId, NightPriority));
+    const ObjectHandle night = PointActor<Actor>(scene, Vec3d(100.0, 0.0, 0.0));
+    const ObjectHandle plain = PointActor<Actor>(scene, Vec3d(5100.0, 0.0, 0.0));
+    REQUIRE(!night.IsNull() && !plain.IsNull());
+    const uint64 nightLayers[] = {NightId};
+    REQUIRE(SetLayers(scene, night, nightLayers));
+    REQUIRE(tryout.Encode());
+    REQUIRE(tryout.OpenMap());
+    REQUIRE(tryout.cells.records.Size() == 2);
+    for (uint32 cell = 0; cell < tryout.cells.records.Size(); ++cell) {
+        const StreamingCellRecord& record = tryout.cells.records[cell];
+        CHECK(record.baseNavigation == record.layers.IsEmpty());
+        const ObjectHandle level = tryout.OpenCell(cell);
+        REQUIRE(!level.IsNull());
+        auto base = tryout.host.world->IsLevelBaseNavigation(level);
+        REQUIRE(base);
+        CHECK(base.Value() == record.layers.IsEmpty());
+    }
+
+    CHECK(tryout.CellAt(5) < 2);
+    CHECK(tryout.CellAt(0) == 2);
+}
+
 // 나누지 않는 레벨은 성공하고 아무것도 더하지 않는다. 앞 Encode의 값도 남지 않는다.
 TEST(TryoutLevelCells_SkipsUndividedLevels) {
     TryoutCellsScene tryout("tryout-cells-skip");

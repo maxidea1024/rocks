@@ -550,6 +550,9 @@ public:
     // (ApplyTextContext)은 다시 부르지 않는다. 배치도 무효화한다.
     void InvalidateStyles() noexcept;
     void InvalidatePaint() noexcept;
+    // 이 요소와 자손 가상 목록(ListView)에 붙은 행 수다. 접히거나 숨은 가지의 것도 든다(행이 살아
+    // 있다 — UI 통계, Docs/Design/UiToolkit 53.10.4절).
+    usize SubtreeListRows() const noexcept;
     // 이 요소와 표시 중인 자손은 캐시 안에서도 매 프레임 그린다.
     void SetVolatile(bool enabled) noexcept;
     Result<void> SetRenderOpacity(float opacity) noexcept;
@@ -767,6 +770,17 @@ protected:
     };
     Element* HitTestWithin(Vec2 position, const HitClip& clip) noexcept;
     void InvalidatePaintPlan() noexcept;
+    // 가상 목록이 행 하나를 자식으로 붙였거나 뗐다고 센다(SubtreeListRows).
+    void NoteListRow(bool attached) noexcept;
+    // 무효화 표시만 하고 세지 않는다(다른 무효화의 일부이거나 배치 결과인 것 — UI 통계는 원인
+    // 하나를 한 번 센다, Docs/Design/UiToolkit 53.10.4절 2항). 조상으로 올라가 만난 루트를
+    // 돌려준다.
+    Element& MarkLayoutDirty() noexcept;
+    Element& MarkArrangementDirty() noexcept;
+    Element& MarkPaintDirty() noexcept;
+    Element& MarkPaintPlanDirty() noexcept;
+    // 루트에서 부른다. 묶음 없는(떨어진) 트리의 무효화는 세지 않는다.
+    void CountInvalidation(InvalidationReason reason) const noexcept;
     // volatile 여부 변경을 자신과 조상의 cache root에 알린다(Docs/Design/UiToolkit 20.12절 UV2).
     void InvalidateVolatility() noexcept;
 
@@ -869,6 +883,8 @@ private:
     // 지연 요소 하나를 풀 때 그린다(PaintDeferredQueue의 한 항목).
     Result<void> PaintDeferredEntry(PaintList& list, const Element& element, int32& highest,
                                     CacheRoot* cache, const InheritedPaint& base) const noexcept;
+    // 이 요소와 자손 가상 목록의 붙은 행 수다(같은 방식으로 조상 사슬에 더하고 뺀다 — 53.10.4절).
+    usize subtreeListRows_ = 0;
     // 자기 몫의 지연 수를 조상 사슬(자신 포함)에 더하거나 뺀다.
     void AdjustDeferredCount(bool added) noexcept;
     // 실제 지연 단계가 before에서 바뀌었으면 지연 수·그리기 계획·입력 경로를 맞춘다.

@@ -19,6 +19,9 @@ SamplerState materialTestPerlinNoise3DSampler;
 #define MaterialPassPerlinNoise3DTextureSampler materialTestPerlinNoise3DSampler
 #endif
 
+// closure 여럿 함수도 컴파일한다(LayeredSurface 8.9절).
+#define MATERIAL_PASS_LAYERED_SURFACE 1
+
 // MATERIAL_TEST_PARTICLE_SUPPLY는 입자 공급 함수의 실제 원문을 컴파일하는 판이다(6.9절 "입자 공급 함수").
 // 렌더러 공급 헤더(MaterialPassSupply.rsh·MaterialPassSceneSupply.rsh)의 자원 없이, 그 헤더에서 읽는 이름만
 // 같은 꼴로 둔다.
@@ -80,6 +83,48 @@ void MaterialTestFillParticleState(float seed) {
 
 #include "/Engine/Private/Material/MaterialCommon.rsh"
 
+// 생성 원문이 이미 넣었다. 워커에 보낼 파일 목록에 들게 여기에도 쓴다.
+#include "/Engine/Private/Layered/LayeredMaterialClosures.rsh"
+
+#if defined(MATERIAL_LAYERED_CLOSURES)
+// closure 값과 연산 결과를 하나로 모은다.
+float3 MaterialTestLayeredClosures(MaterialInputs inputs) {
+    LayeredMaterialClosures closures = (LayeredMaterialClosures)0;
+    EvaluateMaterialLayeredClosures(inputs, closures);
+    LayeredNode leaves[MATERIAL_LAYERED_CLOSURES];
+    LayeredPlacement placements[MATERIAL_LAYERED_CLOSURES];
+    float3 total = closures.normals[0] + closures.tangents[0] + closures.ambientOcclusion;
+    [unroll]
+    for (uint leaf = 0u; leaf < MATERIAL_LAYERED_CLOSURES; ++leaf) {
+        const LayeredMaterialClosure closure = closures.items[leaf];
+        total += closure.diffuseAlbedo + closure.f0 + closure.f90 + closure.emissive + closure.fuzzColor +
+                 closure.meanFreePath + closure.volumeMeanFreePath + closure.bottomNormal;
+        total.x += closure.anisotropy + closure.phaseAnisotropy + closure.scatterRadius + closure.scatterProfile +
+                   closure.hazeRoughness + closure.hazeWeight + closure.fuzzRoughness + closure.fuzzAmount +
+                   closure.thickness;
+        total.y += float(closure.scatter) + (closure.hasF90 ? 1.0 : 0.0) + (closure.hasHaze ? 2.0 : 0.0) +
+                   (closure.simpleClearCoat ? 3.0 : 0.0) + (closure.hasFuzz ? 4.0 : 0.0) +
+                   (closure.hasAnisotropy ? 5.0 : 0.0);
+        placements[leaf] = BeginLayeredPlacement(closure.coverage, closure.roughness);
+        leaves[leaf].coverage = closure.coverage;
+        leaves[leaf].throughput = closure.diffuseAlbedo;
+        leaves[leaf].transmittance = closure.f0;
+        leaves[leaf].variance = closure.roughness;
+    }
+
+#if MATERIAL_LAYERED_COMPLEX
+    CombineMaterialLayeredClosures(closures, leaves, placements);
+#endif
+    [unroll]
+    for (uint placed = 0u; placed < MATERIAL_LAYERED_CLOSURES; ++placed) {
+        total += placements[placed].weight + placements[placed].transmittanceAbove + placements[placed].roughness +
+                 placements[placed].topWeight;
+    }
+
+    return total;
+}
+#endif
+
 float4 MaterialTestVertex(uint vertexId : SV_VertexID) : SV_Position {
     // 입력은 실행 값이다(상수면 FXC가 접어 상수 경고를 낸다 — 실제 pass처럼).
     MaterialVertexInputs inputs = (MaterialVertexInputs)float(vertexId);
@@ -130,6 +175,9 @@ float4 MaterialTestPixel(float4 position : SV_Position) : SV_Target0 {
     result.z += EvaluateMaterialOpacity(inputs) + EvaluateMaterialOpacityMask(inputs) +
                 EvaluateMaterialPixelDepthOffset(inputs);
     result += EvaluateMaterialPreview(inputs);
+#if defined(MATERIAL_LAYERED_CLOSURES)
+    result.xyz += MaterialTestLayeredClosures(inputs);
+#endif
 #if MATERIAL_TEST_PARTICLE_SUPPLY
     result.xyz += MATERIAL_TEST_PARTICLE_DIRECT_CALLS(inputs, position.xyz);
 #endif

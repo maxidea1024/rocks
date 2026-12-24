@@ -24,6 +24,9 @@
 //   ...
 //   stream.Value()->Shutdown();   // backend 모듈이 내려가기 전에
 //
+// 앱이 뒤로 갈 때 엔진은 OpenCapture로 연 stream만 멈춘다. 직접 연 stream은 연 쪽이
+// SetSuspended를 부른다(EngineSubsystem::OnAppLifecycleEvent).
+//
 // 스레드: TryOpen·Start·Stop·Shutdown·Update·CreateGenerator·AcquireReader는 제어 쪽 한 스레드,
 // 생성기는 AudioRT, reader는 그것을 가진 스레드 하나, 계수·State·Stats는 어느 스레드든 읽는다.
 namespace rocks::audio {
@@ -137,6 +140,10 @@ public:
     Result<void> Start() noexcept;
     // 멈춘다(Running에서만 — 아니면 InvalidArgument). 돌아오면 콜백이 없다.
     Result<void> Stop() noexcept;
+    // 앱이 뒤로 간 동안 장치만 멈춘다(3.62.5절 — 엔진이 부른다). State는 게임이 정한 대로다: 멈춘
+    // 동안의 Start와 Stop은 상태만 바꾸고, 풀 때 Running이면 장치를 다시 시작한다. 다시 시작하지
+    // 못하면 Stopped와 Warning이다.
+    void SetSuspended(bool suspended) noexcept;
     // backend를 닫고 놓는다(Closed). 여러 번 불러도 된다. 그 뒤 소비자는 0을 낸다. backend 모듈이
     // 내려가기 전에 불러야 한다(소멸도 같은 일을 한다).
     void Shutdown() noexcept;
@@ -168,6 +175,8 @@ private:
     bool TryAcquireConsumer(Consumer kind) noexcept;
     void ReleaseConsumer() noexcept;
     void SetState(AudioCaptureState state) noexcept;
+    Result<void> StartBackend() noexcept;
+    Result<void> StopBackend() noexcept;
 
     UniquePtr<AudioCaptureBackend> backend_;
     UniquePtr<AudioSignalPatchRing> ring_;
@@ -177,6 +186,7 @@ private:
     uint32 jitter_ = 0;
     uint32 capacity_ = 0;
     bool lostWarned_ = false;
+    bool suspended_ = false;
     platform::Atomic<uint32> state_{static_cast<uint32>(AudioCaptureState::Closed)};
     platform::Atomic<uint32> consumer_{static_cast<uint32>(Consumer::None)};
     platform::Atomic<uint32> maxCallbackFrames_;

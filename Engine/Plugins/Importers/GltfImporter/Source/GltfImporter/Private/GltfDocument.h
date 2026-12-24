@@ -10,7 +10,7 @@ namespace rocks::mesh_import {
 
 // glTF 문서의 파서 소유 상태다. 입력 byte는 문서보다 오래 살아야 한다(GLB BIN은 입력을 빌린다).
 // 파일 접근과 외부 버퍼 연결은 하지 않는다. 같은 인스턴스는 동시에 호출할 수 없다.
-class ROCKS_GLTFIMPORTER_API GltfDocument final {
+class GltfDocument final {
 public:
     explicit GltfDocument(Allocator& allocator) noexcept;
     ~GltfDocument();

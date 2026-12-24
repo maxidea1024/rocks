@@ -31,6 +31,7 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
 |---|---|---|---|---|---|
 | `DepthPassVertex` | VS | `Depth` | `BasePass/DepthPasses.rsf` `DepthPassVertex` | 지원 머티리얼·(위치를 바꾸거나 모든 픽셀을 쓰지 않음) | `TDepthOnlyVS<false>` |
 | `DepthPassPixel` | PS | `Depth` | 같은 파일 `DepthPassPixel` | 지원 머티리얼·(마스크 또는 PDO) | `FDepthOnlyPS` |
+| `VelocityMaterialVertex`·`VelocityMaterialPixel`(53.5절 FU5) | VS·PS | `MaterialVelocity` | `BasePass/VelocityMaterialPass.rsf` | `DepthPassVertex`와 같다 | `FVelocityVS`·`FVelocityPS`의 머티리얼 경로 |
 | `ForwardOpaqueVertex` | VS | `ForwardOpaque` | `BasePass/ForwardOpaquePass.rsf` `ForwardOpaqueVertex` | 지원 머티리얼 | `TBasePassVS` |
 | `ForwardOpaquePixel` | PS | `ForwardOpaque` | 같은 파일 `ForwardOpaquePixel` | 지원 머티리얼 | `TBasePassPS` |
 
@@ -93,7 +94,7 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
 - **법선·tangent 변환(개정 20 리뷰 — UE와 같게).** local에서 쌍법선 B = cross(N, T)·부호를 만들고 T = cross(B, N)·부호로 다시 구해 직교화한 뒤(UE `CalcTangentToLocal` — `LocalVertexFactory.ush:836–845`, 양자화 오차 보정), local → world 3×3에서 축마다 scale을 뺀 행렬(행 정규화 — UE `CalcTangentToWorldNoScale`의 `InvNonUniformScale`, `:600–608`)로 법선과 tangent를 바꾼다. UE처럼 비균일 scale의 법선을 역전치로 바꾸지 않는다(처음 설계의 여인수 변환은 수학적으로 더 정확하지만 UE와 결과가 달라 버렸다). `InvNonUniformScale`은 항목에 두지 않고 행 길이로 구한다.
 - **tangent 기저(개정 20, UE와 같은 배치).** world tangent 기저 행은 [T′, B′, N′]이다: T′·N′ = 위 변환, B′ = cross(N′, T′) × (쌍법선 부호 × 행렬식 부호)(UE `AssembleTangentToWorld` — `LocalVertexFactoryCommon.ush`, `TangentToWorldSign = TangentSign × DeterminantSign` — `LocalVertexFactory.ush:974`). `UnMirrored`는 같은 부호(UE `Result.UnMirrored = TangentToWorld2.w` — `:517`)다. `VertexNormal` = N′, `VertexTangent` = T′.
 - **보간값.** 머티리얼 보간값은 생성 원문의 `MATERIAL_NUM_INTERPOLANT_VECTORS`만큼 정점 출력에 이어 붙인다.
-- **정점 → 픽셀 출력(개정 20).** 머티리얼 pass(Depth 픽셀·ForwardOpaque)는 같은 출력 구조체를 쓴다(셰이더 시스템 7.2절 7항 — `SV_Position`이 맨 앞, 그 뒤 `TEXCOORDn` 오름차순). 고정: `SV_Position`(`precise`), 카메라 상대 위치(WPO 포함), WPO 전 위치(머티리얼이 WPO를 쓸 때만 — 아니면 같은 값이라 보간하지 않는다), T′, N′와 부호(w), 정점 색, 인스턴스 번호(`nointerpolation uint` — 픽셀의 PRIMITIVE 값). 가변: CustomizedUv ⌈`MATERIAL_NUM_CUSTOMIZED_UVS`/2⌉개 float4, 사용자 보간 `MATERIAL_NUM_INTERPOLANT_VECTORS`개. 고정 6 + UV 최대 4 + 사용자 보간이 TEXCOORD 16(셰이더 시스템 7.2절 7항)을 넘지 않아야 한다. UE는 UV와 사용자 보간을 합쳐 16 scalar(float4 4개)로 막는다(`HLSLMaterialTranslator.cpp:1851–1858`) — Rocks 머티리얼 V9 상한(사용자 보간만 float4 16개)은 UE보다 넓어 pass 고정 출력과 합치면 넘을 수 있다. 머티리얼에 UE 규칙(UV + 사용자 보간 ≤ 16 scalar)을 요구한다(MSR22, 21.9절). 그 전에 넘는 머티리얼은 셰이더 컴파일 오류로 드러난다(조용히 자르지 않는다).
+- **정점 → 픽셀 출력(개정 20).** 머티리얼 pass(Depth 픽셀·ForwardOpaque)는 같은 출력 구조체를 쓴다(셰이더 시스템 7.2절 7항 — `SV_Position`이 맨 앞, 그 뒤 `TEXCOORDn` 오름차순). 고정: `SV_Position`(`precise`), 카메라 상대 위치(WPO 포함), WPO 전 위치(머티리얼이 WPO를 쓸 때만 — 아니면 같은 값이라 보간하지 않는다), T′, N′와 부호(w), 정점 색, 인스턴스 번호(`nointerpolation uint` — 픽셀의 PRIMITIVE 값). 가변: CustomizedUv ⌈`MATERIAL_NUM_CUSTOMIZED_UVS`/2⌉개 float4, 사용자 보간 `MATERIAL_NUM_INTERPOLANT_VECTORS`개. 머티리얼 velocity pass는 이전 프레임 위치(이전 WPO 포함)를 하나 더 보낸다(53.5절 FU5): 머티리얼이 WPO를 쓰지 않으면 비어 있는 TEXCOORD5, 쓰면 TEXCOORD15다. 고정 6 + UV 최대 4 + 사용자 보간이 TEXCOORD 16(셰이더 시스템 7.2절 7항)을 넘지 않아야 한다. UE는 UV와 사용자 보간을 합쳐 16 scalar(float4 4개)로 막는다(`HLSLMaterialTranslator.cpp:1851–1858`) — Rocks 머티리얼 V9 상한(사용자 보간만 float4 16개)은 UE보다 넓어 pass 고정 출력과 합치면 넘을 수 있다. 머티리얼에 UE 규칙(UV + 사용자 보간 ≤ 16 scalar)을 요구한다(MSR22, 21.9절). 그 전에 넘는 머티리얼은 셰이더 컴파일 오류로 드러난다(조용히 자르지 않는다).
 
 ### 21.6 머티리얼 문맥 공급(RS0)
 
@@ -174,17 +175,18 @@ UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `Sc
 
 ### 21.7 GPU Scene 인스턴스 항목(MRD7 확정)
 
-`RGBA32Float` typed buffer에서 인스턴스마다 `float4` 11개다(RenderBase 10.5절 추정 10–12 안, 개정 20에서 10 → 11). 용량은 `texelBufferElements ÷ 11`이다(최소 보장 65536이면 5,957 인스턴스).
+`RGBA32Float` typed buffer에서 인스턴스마다 `float4` 12개다(RenderBase 10.5절 추정 10–12 안, 개정 20에서 10 → 11, 개정 652에서 11 → 12). 용량은 `texelBufferElements ÷ 12`다(최소 보장 65536이면 5,461 인스턴스).
 
 | float4 | 내용 |
 |---|---|
-| 0 | 현재 위치 상위(DF high) xyz, w = 표시 비트를 정수값 float로(`uint(w)` — 비트 0 행렬식 음수, 나머지 예약, 2^24 미만). 비트 패턴(`asuint`)으로 담지 않는다: 작은 정수 비트는 float denormal이라 typed·texel buffer fetch(GLES·모바일)가 0으로 내릴 수 있다(개정 20 리뷰) |
+| 0 | 현재 위치 상위(DF high) xyz, w = 표시 비트를 정수값 float로(`uint(w)` — 비트 0 행렬식 음수, 1 해제된 행, 2·3 편집 선택·하위 선택, 4 WPO 끔(53.5절), 나머지 예약, 2^24 미만). 비트 패턴(`asuint`)으로 담지 않는다: 작은 정수 비트는 float denormal이라 typed·texel buffer fetch(GLES·모바일)가 0으로 내릴 수 있다(개정 20 리뷰) |
 | 1–3 | 현재 local → 상대 world 행렬의 열 셋(행 벡터 `p·M`의 열 — `dot(float4(p, 1), 열 j)` = world j − 상위 j) |
 | 4 | 이전 위치 상위 xyz, w = local 경계 구 반지름(메시 에셋 bounds — `ObjectRadius`, 21.6.1절) |
 | 5–7 | 이전 local → 상대 world 행렬의 열 셋 |
 | 8 | local bounds 중심 xyz, w = per-instance random(RS0 CPU는 0) |
 | 9 | local bounds 반 크기(half extent) xyz, w = 0(예약 — custom data 배치는 그 칸이 생기는 단계에서 정한다) |
-| 10 | actor world 위치 − 현재 위치 상위 xyz(UE `ActorWorldPosition`), w = 0(예약) |
+| 10 | actor world 위치 − 현재 위치 상위 xyz(UE `ActorWorldPosition`), w = 편집 Wireframe 색(42.5c절) |
+| 11 | WPO 한도(53.5절 FU5): x = 최대 변위(cm, 0이면 제한 없음), y = 끄기 거리의 제곱(cm², 0이면 없음), zw = 0(예약) |
 
 - **큰 월드: UE와 같은 double-float(MRD6 확정, 개정 18).** UE 5.8 GPU Scene은 격자가 아니라 double-float다: CPU에서 원점을 double로 만들고 `PositionHigh = float(원점)`, 행렬은 그 상위 기준의 상대 값이다(`Engine/Public/PrimitiveUniformShaderParametersBuilder.h:313–323`, `Core/Public/Math/DoubleFloat.h:22–25`, `Shaders/Private/SceneData.ush:153–155`). Rocks도 같다. 격자(tile) 방식은 버린다: 2^21 cm 격자면 격자 가장자리에서 하위 값이 2^20 cm까지 커져 정점이 약 0.125 cm 간격으로 양자화된다. DF는 위치와 무관하게 국소 정밀도가 유지된다.
 - 카메라 상대 위치 = `(인스턴스 상위 − View.cameraPositionHigh) + (p·M − View.cameraPositionLow)`이고(5.1절), 이전 프레임도 같은 식이다. 계산은 21.5절 공용 함수 하나로만 한다(21.3절 위치 불변).

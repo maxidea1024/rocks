@@ -19,7 +19,7 @@ Result<void> BoxReflectionCaptureComponent::SetBoxTransitionDistance(float dista
     }
 
     boxTransitionDistance_ = distance;
-    MarkRenderStateDirtyIfPresent();
+    MarkCaptureValuesDirty();
     return Result<void>::Success();
 }
 

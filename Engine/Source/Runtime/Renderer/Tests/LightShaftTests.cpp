@@ -13,6 +13,7 @@
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererSettings.h>
+#include <Renderer/RendererSystemSettings.h>
 #include <Renderer/TemporalAA.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -456,11 +457,12 @@ TEST(Renderer_LightShaftSettingsReachViews) {
     CHECK(renderer.Views()[0].lightShaftBlurPasses == render::LightShaftDefaultBlurPasses);
 
     packet.changes = {};
-    render::LightShaftSettings settings;
+    render::RendererSystemSettings system;
+    render::LightShaftSettings& settings = system.lightShaft;
     settings.downsampleFactor = 4;
     settings.blurPasses = 1;
     settings.firstPassDistance = 0.25f;
-    renderer.SetLightShaftSettings(settings);
+    renderer.SetSystemSettings(system);
     REQUIRE(renderer.ApplyFrame(packet, 2));
     REQUIRE(renderer.Views()[0].lightShaftBlooms.Size() == 1);
     CHECK(renderer.Views()[0].lightShaftBlooms[0].extent == IntVec2(128, 64));
@@ -468,7 +470,7 @@ TEST(Renderer_LightShaftSettingsReachViews) {
     CHECK(renderer.Views()[0].lightShaftFirstPassDistance == 0.25f);
 
     settings.enabled = false;
-    renderer.SetLightShaftSettings(settings);
+    renderer.SetSystemSettings(system);
     REQUIRE(renderer.ApplyFrame(packet, 3));
     CHECK(renderer.Views()[0].lightShaftBlooms.IsEmpty());
 }

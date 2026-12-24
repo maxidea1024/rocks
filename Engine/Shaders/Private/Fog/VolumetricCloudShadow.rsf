@@ -23,6 +23,7 @@
 #define ddy_coarse(value) ((value) * 0.0)
 #define fwidth(value) ((value) * 0.0)
 
+#define MATERIAL_PASS_SHADOW_DEPTH 1
 #include "/Engine/Private/Material/MaterialContext.rsh"
 #include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricCloudShadowConstants.rsh"

@@ -726,40 +726,97 @@ void ExecuteArrayShuffle(void* state, const SoundNodeContext& context) noexcept 
     node.value.Store(context.outputs[3], bytes);
 }
 
+// --- 재생 중 교체(3.60b절) ---
+
+// 배열 타입 설정의 원소 값 count개가 가리키는 앞 소유물을 쥔다.
+void HoldArrayElements(const SoundNodeCarry& carry, const void* elements, uint32 count) noexcept {
+    carry.HoldElements(SoundArrayElementType(ArrayTypeSetting(*carry.settings)), elements, count);
+}
+
+void CarryArrayGet(SoundNodeCarry& carry) noexcept {
+    carry.CopyState();
+    HoldArrayElements(carry, &carry.To<ArrayGetState>().value.bits, 1);
+}
+
+void CarryArraySet(SoundNodeCarry& carry) noexcept {
+    carry.CopyState();
+    const ArrayBuffer& buffer = carry.To<ArraySetState>().buffer;
+    HoldArrayElements(carry, buffer.storage, buffer.count);
+}
+
+void CarryArrayBuffer(SoundNodeCarry& carry) noexcept {
+    carry.CopyState();
+    const ArrayBuffer& buffer = carry.To<ArrayBuffer>();
+    HoldArrayElements(carry, buffer.storage, buffer.count);
+}
+
+// 상태의 공유 칸 주소와 노드 번호는 새 프로그램 것으로 두고 내용을 옮긴다.
+template <class State>
+void CarrySharedArrayNode(SoundNodeCarry& carry) noexcept {
+    auto* shared = carry.To<State>().shared;
+    CopySeededSoundNodeState<State>(carry);
+    carry.To<State>().shared = shared;
+    carry.CopyShared();
+    HoldArrayElements(carry, &carry.To<State>().value.bits, 1);
+}
+
+void CarryArrayRandomGet(SoundNodeCarry& carry) noexcept {
+    CarrySharedArrayNode<ArrayRandomState>(carry);
+}
+
+void CarryArrayShuffle(SoundNodeCarry& carry) noexcept {
+    CarrySharedArrayNode<ArrayShuffleState>(carry);
+}
+
 } // namespace
 
 const SoundNodeType ArrayNumNode{
-    "Sound.ArrayNum", 1, &DescribeArrayNum, &NoArrayState, &NoArrayInit, &ExecuteArrayNum};
-const SoundNodeType ArrayLastIndexNode{
-    "Sound.ArrayLastIndex", 1, &DescribeArrayLastIndex, &NoArrayState, &NoArrayInit,
-    &ExecuteArrayLastIndex};
+    "Sound.ArrayNum",   1, &DescribeArrayNum, &NoArrayState, &NoArrayInit, &ExecuteArrayNum,
+    &CopySoundNodeState};
+const SoundNodeType ArrayLastIndexNode{"Sound.ArrayLastIndex",
+                                       1,
+                                       &DescribeArrayLastIndex,
+                                       &NoArrayState,
+                                       &NoArrayInit,
+                                       &ExecuteArrayLastIndex,
+                                       &CopySoundNodeState};
 const SoundNodeType ArrayGetNode{"Sound.ArrayGet",
                                  1,
                                  &DescribeArrayGet,
                                  &ArrayStateBytes<ArrayGetState>,
                                  &ArrayStateInit<ArrayGetState>,
-                                 &ExecuteArrayGet};
+                                 &ExecuteArrayGet,
+                                 &CarryArrayGet};
 const SoundNodeType ArraySetNode{"Sound.ArraySet",
                                  1,
                                  &DescribeArraySet,
                                  &ArrayStateBytes<ArraySetState>,
                                  &ArrayStateInit<ArraySetState>,
-                                 &ExecuteArraySet};
-const SoundNodeType ArrayConcatenateNode{
-    "Sound.ArrayConcatenate",     1,
-    &DescribeArrayConcatenate,    &ArrayStateBytes<ArrayBuffer>,
-    &ArrayStateInit<ArrayBuffer>, &ExecuteArrayConcatenate};
-const SoundNodeType ArraySubsetNode{"Sound.ArraySubset",          1,
-                                    &DescribeArraySubset,         &ArrayStateBytes<ArrayBuffer>,
-                                    &ArrayStateInit<ArrayBuffer>, &ExecuteArraySubset};
-const SoundNodeType ArrayRandomGetNode{
-    "Sound.ArrayRandomGet",     1,
-    &DescribeArrayRandomGet,    &ArrayStateBytes<ArrayRandomState>,
-    &InitArrayRandomGet,        &ExecuteArrayRandomGet,
-    &ArrayRandomGetSharedBytes, &InitArrayRandomGetShared};
-const SoundNodeType ArrayShuffleNode{"Sound.ArrayShuffle",     1,
-                                     &DescribeArrayShuffle,    &ArrayStateBytes<ArrayShuffleState>,
-                                     &InitArrayShuffle,        &ExecuteArrayShuffle,
-                                     &ArrayShuffleSharedBytes, &InitArrayShuffleShared};
+                                 &ExecuteArraySet,
+                                 &CarryArraySet};
+const SoundNodeType ArrayConcatenateNode{"Sound.ArrayConcatenate",
+                                         1,
+                                         &DescribeArrayConcatenate,
+                                         &ArrayStateBytes<ArrayBuffer>,
+                                         &ArrayStateInit<ArrayBuffer>,
+                                         &ExecuteArrayConcatenate,
+                                         &CarryArrayBuffer};
+const SoundNodeType ArraySubsetNode{"Sound.ArraySubset",
+                                    1,
+                                    &DescribeArraySubset,
+                                    &ArrayStateBytes<ArrayBuffer>,
+                                    &ArrayStateInit<ArrayBuffer>,
+                                    &ExecuteArraySubset,
+                                    &CarryArrayBuffer};
+const SoundNodeType ArrayRandomGetNode{"Sound.ArrayRandomGet",   1,
+                                       &DescribeArrayRandomGet,  &ArrayStateBytes<ArrayRandomState>,
+                                       &InitArrayRandomGet,      &ExecuteArrayRandomGet,
+                                       &CarryArrayRandomGet,     &ArrayRandomGetSharedBytes,
+                                       &InitArrayRandomGetShared};
+const SoundNodeType ArrayShuffleNode{"Sound.ArrayShuffle",   1,
+                                     &DescribeArrayShuffle,  &ArrayStateBytes<ArrayShuffleState>,
+                                     &InitArrayShuffle,      &ExecuteArrayShuffle,
+                                     &CarryArrayShuffle,     &ArrayShuffleSharedBytes,
+                                     &InitArrayShuffleShared};
 
 } // namespace rocks::soundgraph::nodes

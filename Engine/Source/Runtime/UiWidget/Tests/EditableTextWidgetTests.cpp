@@ -237,8 +237,10 @@ TEST(UiWidget_EditableTextUsesClusterBoundariesAndPersistsInput) {
         const uint32 beforeComposition = changes;
         const char16_t ga[] = {0xAC00};
         const char16_t gak[] = {0xAC01};
+        CHECK(!widget->IsComposing());
         context->BeginComposition();
         CHECK(context->IsComposing());
+        CHECK(widget->IsComposing());
         context->SetText(2, 0, ga);
         context->UpdateCompositionRange(2, 1);
         context->SetSelection(3, 0);
@@ -266,6 +268,7 @@ TEST(UiWidget_EditableTextUsesClusterBoundariesAndPersistsInput) {
         context->SetSelection(2, 0);
         context->EndComposition();
         CHECK(!context->IsComposing());
+        CHECK(!widget->IsComposing());
         CHECK(label.GetText() == "🙂");
         CHECK(changes == beforeComposition);
 

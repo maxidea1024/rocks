@@ -108,10 +108,11 @@ TEST(TryoutSession_StartsStepsAndStops) {
     CHECK(CountActors(*scene.edit) == SessionActors + 1);
 
     // 끝내기는 표시만 하고 다음 Step이 Engine을 끝낸다.
+    CHECK(!session.WillStop());
     session.RequestStop();
-    CHECK(session.State() == TryoutState::Running);
+    CHECK(session.State() == TryoutState::Running && session.WillStop());
     REQUIRE(session.Step());
-    CHECK(session.State() == TryoutState::Stopped);
+    CHECK(session.State() == TryoutState::Stopped && !session.WillStop());
     CHECK(session.GetEngine() == nullptr);
     CHECK(session.Step());
     CHECK(session.SetPaused(true).Error() == ErrorCode::InvalidArgument);
@@ -590,7 +591,7 @@ TEST(TryoutSession_GameExitStops) {
     REQUIRE(session.Step());
     session.GetEngine()->RequestExit();
     REQUIRE(session.Step());
-    CHECK(session.State() == TryoutState::Running);
+    CHECK(session.State() == TryoutState::Running && session.WillStop());
     REQUIRE(session.Step());
     CHECK(session.State() == TryoutState::Stopped && session.GetEngine() == nullptr);
 }

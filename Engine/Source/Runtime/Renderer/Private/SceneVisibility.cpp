@@ -6,15 +6,15 @@
 namespace rocks::render {
 
 bool IsInstanceVisible(const BoxSphereBounds<double>& worldBounds, uint32 flags,
-                       double maxDrawDistance, const RenderView& view) noexcept {
+                       const DrawDistanceRange& drawDistance, const RenderView& view) noexcept {
     if ((flags & RenderInstanceVisible) == 0) {
         return false;
     }
 
     // 카메라 상대 double이다(큰 월드에서 경계 물체를 float 오차로 버리지 않게).
     const Vec3d origin = worldBounds.origin - view.cameraLocation;
-    // 최대 그리기 거리: bounds 원점과 카메라 거리(UE SceneVisibility.cpp:1011–1029, fade 없음).
-    if (maxDrawDistance > 0.0 && origin.LengthSquared() > maxDrawDistance * maxDrawDistance) {
+    // 그리기 거리: bounds 원점과 카메라 거리(UE SceneVisibility.cpp:1011–1029, fade 없음).
+    if (!IsWithinDrawDistance(origin, drawDistance, view.viewDistanceScale)) {
         return false;
     }
 
@@ -24,7 +24,7 @@ bool IsInstanceVisible(const BoxSphereBounds<double>& worldBounds, uint32 flags,
 
 Result<void> ComputeVisibleRows(const RenderScene& scene, const RenderView& view,
                                 WorkerScheduler& scheduler, Allocator& scratch,
-                                Array<uint32>& visibleRows) noexcept {
+                                Array<uint32>& visibleRows, uint32 hiddenFlags) noexcept {
     visibleRows.Clear();
     const uint32 rows = scene.RowCount();
     Array<uint8> visible(scratch);
@@ -36,13 +36,13 @@ Result<void> ComputeVisibleRows(const RenderScene& scene, const RenderView& view
     options.minBatchSize = VisibilityMinBatchRows;
     auto done = ParallelFor(
         scheduler, scratch, rows,
-        [&scene, &view, &visible](usize begin, usize end) noexcept {
+        [&scene, &view, &visible, hiddenFlags](usize begin, usize end) noexcept {
             for (usize row = begin; row < end; ++row) {
                 const uint32 index = static_cast<uint32>(row);
                 visible[row] =
-                    scene.IsRowAlive(index) &&
+                    scene.IsRowAlive(index) && (scene.Flags(index) & hiddenFlags) == 0 &&
                             IsInstanceVisible(scene.WorldBounds(index), scene.Flags(index),
-                                              scene.MaxDrawDistance(index), view)
+                                              scene.DrawDistance(index), view)
                         ? 1
                         : 0;
             }
@@ -95,8 +95,10 @@ Result<void> ComputeVisibleTerrain(const RenderTerrainTable& table, const Render
 
                 const TerrainRenderDesc& desc = table.Desc(index);
                 const uint32 flags = desc.visibleInMainPass ? RenderInstanceVisible : 0u;
-                visible[row] =
-                    IsInstanceVisible(desc.bounds, flags, desc.maxDrawDistance, view) ? 1 : 0;
+                visible[row] = IsInstanceVisible(desc.bounds, flags,
+                                                 DrawDistanceRange{0.0, desc.maxDrawDistance}, view)
+                                   ? 1
+                                   : 0;
             }
         },
         options);

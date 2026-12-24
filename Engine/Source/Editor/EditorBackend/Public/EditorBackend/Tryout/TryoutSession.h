@@ -134,6 +134,12 @@ public:
         return state_;
     }
 
+    // 다음 Step이 Engine을 끝내는지다(끝내기 요청이 있거나 Stopping). 셸이 끝나기 직전을 알릴 때
+    // 본다.
+    bool WillStop() const noexcept {
+        return state_ == TryoutState::Stopping || stopRequested_;
+    }
+
     uint32 Id() const noexcept {
         return sessionId_;
     }

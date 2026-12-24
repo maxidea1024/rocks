@@ -125,7 +125,9 @@ void ExecuteDelayNode(void* state, const SoundNodeContext& context) noexcept {
 
 } // namespace
 
-const SoundNodeType DelayNode{
-    "Sound.Delay", 1, &DescribeDelayNode, &DelayNodeStateBytes, &InitDelayNode, &ExecuteDelayNode};
+const SoundNodeType DelayNode{"Sound.Delay",      1,
+                              &DescribeDelayNode, &DelayNodeStateBytes,
+                              &InitDelayNode,     &ExecuteDelayNode,
+                              &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

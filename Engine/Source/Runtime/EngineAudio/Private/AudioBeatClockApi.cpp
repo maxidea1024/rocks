@@ -528,11 +528,12 @@ Result<float> AudioEngineSubsystem::BeatPhase(BeatClockId clock,
     if (value.state == BeatClockRunState::Running) {
         const BeatState::Clock& entry = beat_->clocks[clock.slot];
         // 외삽 기준은 제어 쪽이 frame을 읽은 시각이다(Thread 제어의 반환 지연을 빼지 않게).
-        const uint64 now = platform::MonotonicNanoseconds();
-        const uint64 base = entry.snapshot.controlNanoseconds;
-        const double seconds = entry.haveSnapshot && now > base
-                                   ? static_cast<double>(now - base) / BeatApiNanosecondsPerSecond
-                                   : 0.0;
+        // 앱이 뒤로 가 멈췄던 시간은 뺀다.
+        const double seconds =
+            entry.haveSnapshot
+                ? static_cast<double>(SoundNanosecondsSince(entry.snapshot.controlNanoseconds)) /
+                      BeatApiNanosecondsPerSecond
+                : 0.0;
         ticks += (seconds + msOffset / BeatApiMillisecondsPerSecond) * static_cast<double>(rate) /
                  value.framesPerTick;
     }

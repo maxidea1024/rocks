@@ -178,6 +178,38 @@ TEST(RenderView_PerspectiveFollowsUeConventions) {
     CHECK(identity.Equals(Mat4d::Identity(), 1e-9));
 }
 
+// 먼 거리(Renderer 53.9절 FU9): maxViewDistance는 frustum에 먼 평면을 더하고 투영은 그대로다.
+// finiteFarPlane이면 투영의 먼 평면도 그 거리라 NDC z가 0이 되고 깊이 복원이 따라간다.
+TEST(RenderView_MaxViewDistanceAndFiniteFarPlane) {
+    constexpr double Far = 2000.0;
+    ViewDesc desc = PerspectiveView();
+    desc.maxViewDistance = Far;
+    const RenderView culled = render::MakeRenderView(desc).Value();
+    CHECK(culled.frustum.planeCount == render::PerspectiveFrustumPlanes + 1);
+    CHECK(Near(ToNdc(culled, Vec3d(Far, 0.0, 0.0)).z, desc.nearPlane / Far));
+
+    desc.finiteFarPlane = true;
+    const RenderView finite = render::MakeRenderView(desc).Value();
+    CHECK(finite.frustum.planeCount == render::PerspectiveFrustumPlanes + 1);
+    CHECK(Near(ToNdc(finite, Vec3d(desc.nearPlane, 0.0, 0.0)).z, 1.0));
+    CHECK(Near(ToNdc(finite, Vec3d(Far, 0.0, 0.0)).z, 0.0));
+    CHECK(ToNdc(finite, Vec3d(Far * 1.01, 0.0, 0.0)).z < 0.0);
+    const double middleDepth = ToNdc(finite, Vec3d(500.0, 0.0, 0.0)).z;
+    const Vec4 restore = render::ComputeInvDeviceZToWorldZTransform(finite.viewToClip);
+    const double middle =
+        middleDepth * restore.x + restore.y + 1.0 / (middleDepth * restore.z - restore.w);
+    CHECK(math::Abs(middle - 500.0) < 0.05);
+
+    // near보다 멀지 않은 거리는 유한한 투영이 되지 않는다.
+    desc.maxViewDistance = desc.nearPlane;
+    const RenderView tooNear = render::MakeRenderView(desc).Value();
+    CHECK(Near(ToNdc(tooNear, Vec3d(500.0, 0.0, 0.0)).z, desc.nearPlane / 500.0));
+    desc.maxViewDistance = -1.0;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc.maxViewDistance = NumericLimits<double>::Max() * 2.0;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+}
+
 // 시험 2: 직교 view — 폭 1000, 정사각 100×100이면 view x 500이 NDC 1, far 평면이 있다(평면 여섯),
 // FOV는 0· tan 1이다.
 TEST(RenderView_OrthographicFollowsUeConventions) {
@@ -635,6 +667,42 @@ TEST(SceneVisibility_HandCases) {
     scene.Clear(meshes, materials);
 }
 
+// 그리기 거리(53.5절 FU5): 최대와 최소는 경계에서 보이고, 배율이 둘 다에 곱해진다. 그림자 후보는
+// 원근 view 하나라도 거리 안이면 남고, 직교 view는 거리로 거르지 않는다.
+TEST(SceneVisibility_DrawDistanceScalesBothEnds) {
+    SystemAllocator allocator;
+    const BoxSphereBounds<double> bounds{Vec3d(1000.0, 0.0, 0.0), Vec3d(50.0, 50.0, 50.0), 86.6};
+    RenderView view = render::MakeRenderView(PerspectiveView()).Value();
+    view.cameraLocation = Vec3d();
+    const auto visible = [&](double minimum, double maximum, double scale) noexcept {
+        view.viewDistanceScale = scale;
+        return render::IsInstanceVisible(bounds, render::RenderInstanceVisible,
+                                         render::DrawDistanceRange{minimum, maximum}, view);
+    };
+    CHECK(visible(0.0, 0.0, 1.0) && visible(1000.0, 1000.0, 1.0));
+    CHECK(!visible(0.0, 999.0, 1.0) && !visible(1001.0, 0.0, 1.0));
+    CHECK(visible(0.0, 500.0, 2.0) && !visible(0.0, 500.0, 1.0));
+    CHECK(!visible(600.0, 0.0, 2.0) && visible(600.0, 0.0, 1.0));
+    // 배율 0은 최대 거리가 있는 것을 모두 뺀다. 거리가 없는 것은 남는다.
+    CHECK(!visible(0.0, 5000.0, 0.0) && visible(0.0, 0.0, 0.0));
+
+    Array<render::RenderViewResult> views(allocator);
+    REQUIRE(views.TryEmplaceBack(allocator) && views.TryEmplaceBack(allocator));
+    views[0].view = render::MakeRenderView(PerspectiveView()).Value();
+    views[0].view.cameraLocation = Vec3d();
+    views[1].view = views[0].view;
+    views[1].view.cameraLocation = Vec3d(900.0, 0.0, 0.0);
+    const render::DrawDistanceRange range{0.0, 500.0};
+    const auto casts = [&](usize first, usize count) noexcept {
+        return render::ShadowCasterInDrawDistance(
+            bounds.origin, range,
+            Span<const render::RenderViewResult>(views.Data() + first, count));
+    };
+    CHECK(!casts(0, 1) && casts(1, 1) && casts(0, 2));
+    views[0].view.projection = ViewProjection::Orthographic;
+    CHECK(casts(0, 1));
+}
+
 // 시험 7(22.11절 (b)): 무작위 장면(위치·회전·비균일·음수 scale·거리 상한·플래그)에서 ParallelFor
 // 결과 = 직렬 참조(같은 식), 원근·직교 view 여러 개. worker 셋으로 batch를 나눠도 같다.
 TEST(SceneVisibility_ParallelMatchesSerialReference) {
@@ -699,7 +767,7 @@ TEST(SceneVisibility_ParallelMatchesSerialReference) {
         bool same = true;
         for (uint32 row = 0; row < scene.RowCount(); ++row) {
             if (!render::IsInstanceVisible(scene.WorldBounds(row), scene.Flags(row),
-                                           scene.MaxDrawDistance(row), view)) {
+                                           scene.DrawDistance(row), view)) {
                 continue;
             }
 
@@ -716,7 +784,7 @@ TEST(SceneVisibility_ParallelMatchesSerialReference) {
         uint32 checkedOutside = 0;
         for (uint32 row = 0; row < scene.RowCount(); ++row) {
             const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
-            const double maxDraw = scene.MaxDrawDistance(row);
+            const double maxDraw = scene.DrawDistance(row).maximum;
             const Vec3d origin = bounds.origin - view.cameraLocation;
             if ((scene.Flags(row) & render::RenderInstanceVisible) == 0 ||
                 (maxDraw > 0.0 && origin.Length() > maxDraw)) {
@@ -877,7 +945,8 @@ TEST(Renderer_VelocityBatchesPrecedeTranslucentBatches) {
     REQUIRE(!result.velocityBatches.IsEmpty());
     REQUIRE(!result.translucentBatches.IsEmpty());
     const Array<render::InstanceBatch>* culled[] = {&result.batches, &result.materialDepthBatches,
-                                                    &result.baseBatches, &result.velocityBatches};
+                                                    &result.baseBatches, &result.velocityBatches,
+                                                    &result.materialVelocityBatches};
     uint32 begin = ~0u;
     uint32 end = 0;
     uint32 covered = 0;

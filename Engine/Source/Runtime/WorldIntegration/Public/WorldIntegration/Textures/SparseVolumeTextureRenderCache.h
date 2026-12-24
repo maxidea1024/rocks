@@ -99,12 +99,13 @@ private:
     // desc와 그 배열 사본이다(프레임 span이 가리킨다).
     struct Storage {
         explicit Storage(Allocator& allocator) noexcept
-            : frames(allocator), mips(allocator), words(allocator), counts(allocator),
-              bytes(allocator) {
+            : frames(allocator), placements(allocator), mips(allocator), words(allocator),
+              counts(allocator), bytes(allocator) {
         }
 
         render::RenderSparseVolumeTextureDesc desc;
         Array<render::RenderSparseVolumeTextureFrameDesc> frames;
+        Array<SparseVolumeTextureFramePlacement> placements;
         Array<render::RenderSparseVolumeMipPages> mips;
         Array<uint32> words;
         Array<uint16> counts;

@@ -339,6 +339,43 @@ TEST(UiFramework_ListRefreshItemsKeepsRowsOfSurvivingKeys) {
     app.SetRoot({});
 }
 
+// 남은 거리는 마지막 배치의 값이다: 배치 전 0, 맨 위에서 최대, 끝에서 0이고, 항목을 더하면 다음
+// 배치부터 늘어난다(UE STableViewBase::GetScrollDistanceRemaining).
+TEST(UiFramework_ListScrollDistanceRemaining) {
+    constexpr float WindowRowHeight = 20;
+    SystemAllocator allocator;
+    WindowedSource source;
+    Application app(allocator);
+    auto made = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(made);
+    ListView& view = *made.Value();
+    REQUIRE(view.SetRowHeight(WindowRowHeight));
+    CHECK(view.ScrollDistanceRemaining() == 0);
+    app.SetRoot(made.Value());
+    const auto viewport = Geometry::Root({100, WindowRowHeight * 3}, {});
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(view.ScrollDistanceRemaining() == WindowRowHeight * 7);
+    REQUIRE(view.SetScrollOffset(WindowRowHeight));
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(view.ScrollDistanceRemaining() == WindowRowHeight * 6);
+    REQUIRE(view.ScrollToEnd());
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(view.ScrollDistanceRemaining() == 0);
+
+    source.roots = 11;
+    view.RefreshItems();
+    CHECK(view.ScrollDistanceRemaining() == 0);
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(view.ScrollDistanceRemaining() == WindowRowHeight);
+
+    // 목록이 화면보다 짧으면 넘길 것이 없다.
+    source.roots = 2;
+    view.RefreshItems();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(view.ScrollDistanceRemaining() == 0);
+    app.SetRoot({});
+}
+
 namespace {
 
 // 키 배열을 그대로 내놓는 원본이다(순서를 바꿔 RefreshItems의 행 이동을 본다).

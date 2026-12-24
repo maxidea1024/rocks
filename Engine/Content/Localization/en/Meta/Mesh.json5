@@ -744,6 +744,10 @@
       "source": "Lowest",
       "context": "rocks::MeshFeatureImportance::Lowest DisplayName"
     },
+    "58c1b17d-f344-31bf-9b4c-302c9c5b005f": {
+      "source": "Skeletal Mesh Content",
+      "context": "rocks::SkeletalMeshContent DisplayName"
+    },
     "5908929c-4304-f5fb-2cb8-0fc580179591": {
       "source": "Num Streamed LODs",
       "context": "rocks::StaticMesh::numStreamedLods DisplayName"
@@ -1080,6 +1084,10 @@
       "source": "Gravity",
       "context": "rocks::ClothConfig::gravity DisplayName"
     },
+    "89e54cbe-dbed-0bb7-32c2-11de9460e4f5": {
+      "source": "Last",
+      "context": "rocks::SkeletalMeshContentSources::last DisplayName"
+    },
     "8b5201bd-2d7d-09d9-7b05-8c8c5b5c7651": {
       "source": "Tex Coords",
       "context": "rocks::SkinnedRenderLod::texCoords DisplayName"
@@ -1095,6 +1103,10 @@
     "8c0e250d-f223-edb1-743c-0e895fa578aa": {
       "source": "Local Damping Coefficient",
       "context": "rocks::ClothConfig::localDampingCoefficient DisplayName"
+    },
+    "8c47ece8-9147-f499-d412-0a9af74139b6": {
+      "source": "Content Sources",
+      "context": "rocks::SkeletalMesh::contentSources DisplayName"
     },
     "8ca15caa-2e6c-89d8-ee68-d55f15ce297b": {
       "source": "Influences Per Vertex",
@@ -1211,6 +1223,14 @@
     "96af6e99-a214-5172-cc36-3c252c896dba": {
       "source": "Weight Maps",
       "context": "rocks::ClothingLod::weightMaps DisplayName"
+    },
+    "96f626a4-e37b-ec2b-45e9-fce258f34f8c": {
+      "source": "Skin Weights",
+      "context": "rocks::SkeletalMeshContentSources::skinWeights DisplayName"
+    },
+    "97175cc0-1dee-b83b-c912-a62cac613e28": {
+      "source": "All",
+      "context": "rocks::SkeletalMeshContent::All DisplayName"
     },
     "976a3fe3-00ed-d8e4-ee1a-9c33301468dc": {
       "source": "Indices",
@@ -1335,6 +1355,10 @@
     "a90f5fc1-4db8-474a-1df8-12f0723e6e7c": {
       "source": "Mesh Build Settings",
       "context": "rocks::MeshBuildSettings DisplayName"
+    },
+    "a9aaf695-9b0f-3e9c-7aeb-343d32a5185f": {
+      "source": "Geometry",
+      "context": "rocks::SkeletalMeshContent::Geometry DisplayName"
     },
     "ab369098-4fd0-20ee-c84f-c69fc3c36a46": {
       "source": "Enabled",
@@ -1680,6 +1704,10 @@
       "source": "Negative Bounds Extension",
       "context": "rocks::SkeletalMesh::negativeBoundsExtension DisplayName"
     },
+    "d85eb7e3-d461-ae79-e303-c4aaee5bbf28": {
+      "source": "Skeletal Mesh Content Sources",
+      "context": "rocks::SkeletalMeshContentSources DisplayName"
+    },
     "da4aa213-1cb1-8199-68a1-2a8849eeb448": {
       "source": "Hard Angle Threshold",
       "context": "rocks::MeshReductionSettings::hardAngleThreshold DisplayName"
@@ -1820,6 +1848,10 @@
       "source": "Position Bary Coords and Dist",
       "context": "rocks::ClothRenderMapping::positionBaryCoordsAndDist DisplayName"
     },
+    "ec25909c-51dc-4dac-e816-a1944acc9d13": {
+      "source": "Skin Weights",
+      "context": "rocks::SkeletalMeshContent::SkinWeights DisplayName"
+    },
     "ecf5974d-6463-22d0-52c3-9c19e157fdc5": {
       "source": "Off",
       "context": "rocks::MeshFeatureImportance::Off DisplayName"
@@ -1935,6 +1967,10 @@
     "f67c1b8a-8516-b769-ef0a-e6a5ad606cd4": {
       "source": "Anim Drive Stiffness",
       "context": "rocks::ClothConfig::animDriveStiffness DisplayName"
+    },
+    "f7488a29-39b9-b4e4-abe9-8dd07b7a83d8": {
+      "source": "Geometry",
+      "context": "rocks::SkeletalMeshContentSources::geometry DisplayName"
     },
     "f809d6e8-f95d-73dc-c862-8ba96c47b41e": {
       "source": "Mesh Reduction Settings",

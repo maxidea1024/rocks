@@ -22,8 +22,8 @@
 //   render::FillViewConstants(view, previous, frame, constants);
 namespace rocks::render {
 
-// 원근 frustum 평면 수(옆 넷 — UE 주 view처럼 near 없음, 무한 원평면이라 far 없음)와 직교 평면
-// 수(옆 넷 + far)다.
+// 원근 frustum 평면 수(옆 넷 — UE 주 view처럼 near 없음, 무한 원평면이라 far 없음)와 직교 view·먼
+// 거리를 준 원근 view(ViewDesc::maxViewDistance — 53.9절)의 평면 수(옆 넷 + far)다.
 inline constexpr uint32 PerspectiveFrustumPlanes = 4;
 inline constexpr uint32 OrthographicFrustumPlanes = 5;
 
@@ -47,6 +47,10 @@ struct RenderView {
     bool editorAllowSelectTranslucent = true;
     ViewProjection projection = ViewProjection::Perspective;
     Vec3d cameraLocation;
+    // 거리로 고르는 것의 배율(ViewDesc::lodDistanceFactor — 53.4절)이다.
+    double lodDistanceFactor = 1.0;
+    // 그리기 거리 배율이다(render.view_distance_scale — 53.5절). 렌더러가 채운다.
+    double viewDistanceScale = 1.0;
     Mat4d translatedWorldToView;
     Mat4d viewToTranslatedWorld;
     Mat4d viewToClip;
@@ -65,7 +69,7 @@ struct RenderView {
     double fieldOfViewY = 0.0;
     double tanHalfFov[2] = {1.0, 1.0};
     double invTanHalfFov[2] = {1.0, 1.0};
-    // translated world의 frustum이다(안쪽 normal — 원근 평면 넷, 직교 다섯).
+    // translated world의 frustum이다(안쪽 normal — 원근 평면 넷, 직교와 먼 거리를 준 원근 다섯).
     ConvexVolume<double> frustum;
     // 가까운 평면(cm — 원근 nearPlane, 직교 orthoNearPlane)이다.
     double nearPlane = 0.0;

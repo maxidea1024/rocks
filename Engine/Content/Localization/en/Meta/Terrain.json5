@@ -340,10 +340,6 @@
       "source": "Num Subsections",
       "context": "rocks::TerrainProxy::numSubsections DisplayName"
     },
-    "6c7af65b-cebe-940f-753c-85702f0db365": {
-      "source": "Rendering",
-      "context": "Category Rendering"
-    },
     "6fb68534-ca39-5960-3514-79f70a30e997": {
       "source": "Visible",
       "context": "rocks::TerrainEditLayer::visible DisplayName"

@@ -18,6 +18,7 @@
 #include "LevelEmbedCook.h"
 #include "LevelEmbeddedLevels.h"
 #include "LevelInstanceBounds.h"
+#include "LevelNavigationCook.h"
 #include "LevelEntityOrder.h"
 #include "LevelPlacementCook.h"
 #include "LevelRecode.h"
@@ -167,50 +168,6 @@ Result<void> ExchangeLevelReferences(ObjectRegistry& registry, const ObjectAcces
     return Result<void>::Success();
 }
 
-// 옮길 navigation byte(풀린 것)를 열어 런타임에 버려질 agent를 알린다(Navigation 5.6절 NV5b2):
-// 열 수 없음(그 오류), 프로젝트에 없는 agent(NotFound), 지문 다름(Unsupported). 실행 진단의 오류
-// 코드가 각 갈래다. 오류: 진단 넣기의 OutOfMemory.
-Result<void> WarnUnusableNavigation(Allocator& allocator, CookContext& context,
-                                    Span<const uint8> bytes,
-                                    Span<const NavAgentFingerprint> expected) noexcept {
-    const AssetId level = context.entry != nullptr ? context.entry->id : AssetId{};
-    Array<NavUnusableLevelAgent> dropped(allocator);
-    if (Result<void> checked = FindUnusableLevelAgents(bytes, expected, dropped); !checked) {
-        if (checked.Error() == ErrorCode::OutOfMemory) {
-            return checked;
-        }
-
-        Log::Warning(LogLevelCook,
-                     "Level {Level} navigation data is unusable ({Error}); it is dropped at "
-                     "runtime (rebuild and save the level's navigation data)",
-                     level.value, ErrorCodeName(checked.Error()));
-        return PushLevelCookWarning(context, AssetDiagnosticCode::None, AssetId{}, checked.Error());
-    }
-
-    for (const NavUnusableLevelAgent& agent : dropped) {
-        if (agent.reason == ErrorCode::NotFound) {
-            Log::Warning(LogLevelCook,
-                         "Level {Level} navigation data has agent '{Agent}' that is not a "
-                         "supported agent of the project; it is dropped at runtime",
-                         level.value, agent.name.View());
-        } else {
-            Log::Warning(LogLevelCook,
-                         "Level {Level} navigation data (agent '{Agent}') was built with different "
-                         "navigation settings; it is dropped at runtime (rebuild and save the "
-                         "level's navigation data)",
-                         level.value, agent.name.View());
-        }
-
-        if (auto pushed =
-                PushLevelCookWarning(context, AssetDiagnosticCode::None, AssetId{}, agent.reason);
-            !pushed) {
-            return pushed;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 } // namespace
 
 Result<void> LevelCookProcessor::AddPlacementCooker(TypeId elementType,
@@ -300,9 +257,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     BulkDataRef editorBody{};
     WorldBodyCodec editorCodec = WorldBodyCodec::None;
     uint64 editorRawBytes = 0;
-    BulkDataRef editorNavigation{};
-    WorldBodyCodec editorNavigationCodec = WorldBodyCodec::None;
-    uint64 editorNavigationRawBytes = 0;
+    level_detail::LevelCookBody editorNavigation;
     usize editorReferences = 0;
     Array<LevelComponentData> editorComponents(allocator);
     level_detail::LevelStreamingCookState streaming(allocator, context);
@@ -327,9 +282,9 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         editorBody = level.body;
         editorCodec = level.bodyCodec;
         editorRawBytes = level.bodyRawBytes;
-        editorNavigation = level.navigationData;
-        editorNavigationCodec = level.navigationCodec;
-        editorNavigationRawBytes = level.navigationRawBytes;
+        editorNavigation.data = level.navigationData;
+        editorNavigation.codec = level.navigationCodec;
+        editorNavigation.rawBytes = level.navigationRawBytes;
         editorReferences = level.assetReferences.Size();
         // 에디터 componentData 행(native 편집 데이터)은 쿠커가 쿠킹 byte로
         // 바꾼다(07-ComponentData.ko.md 7.4절 — 표 사본을 두고 아래에서 읽는다).
@@ -415,6 +370,14 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     embedding.embedded = Move(editorEmbedded);
     embedding.standalone = Move(editorStandalone);
     embedding.bounds = &instanceBounds;
+    // 셀 나누기가 navigation tile도 나누므로 본문보다 먼저 읽는다(Docs/Design/Navigation 8.4절).
+    level_detail::LevelNavigationCook navigation(context);
+    if (auto read = navigation.Read(editorNavigation, navigationChecked_ ? &navigation_ : nullptr);
+        !read) {
+        return read;
+    }
+
+    streaming.navigation.SetSource(navigation.Bytes());
     auto editorStored = context.bulkSource->ReadBulk(editorBody);
     if (!editorStored) {
         return LevelCookFail(context, AssetDiagnosticCode::CorruptPackage, editorStored.Error());
@@ -548,81 +511,16 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
 
     values.layerTypes = Move(streaming.layerTypes);
 
-    // navigation 데이터는 다시 짓지 않고 byte를 옮긴다(Navigation 5.6절 — 배치·codec은 본문 규칙).
-    // 읽거나 옮기지 못하면 Warning을 내고 데이터 없이 쿠킹한다(navmesh 때문에 레벨을 막지 않는다).
-    Array<uint8> navigationScratch(allocator);
-    Array<uint8> navigationPacked(allocator);
-    if (!editorNavigation.IsEmpty()) {
-        ErrorCode navigationError = ErrorCode::None;
-        auto navigationStored = context.bulkSource->ReadBulk(editorNavigation);
-        Result<Span<const uint8>> navigationBytes =
-            navigationStored ? DecodeWorldBodyBytes(editorNavigationCodec, editorNavigationRawBytes,
-                                                    MaxLevelBodyBytes, navigationStored.Value(),
-                                                    navigationScratch)
-                             : Result<Span<const uint8>>::Failure(navigationStored.Error());
-        if (!navigationBytes) {
-            navigationError = navigationBytes.Error();
-        } else {
-            // 런타임에 버려질 데이터를 알린다(byte는 그대로 옮긴다 — 쿠킹은 다시 짓지 않는다).
-            if (navigationChecked_) {
-                if (auto warned = WarnUnusableNavigation(
-                        allocator, context, navigationBytes.Value(), navigation_.View());
-                    !warned) {
-                    return LevelCookFail(context, AssetDiagnosticCode::None, warned.Error());
-                }
-            } else {
-                Log::Debug(LogLevelCook,
-                           "Level {Level} navigation data is not checked against the project "
-                           "navigation settings (ConfigureLevelCookNavigation was not called)",
-                           context.entry->id.value);
-            }
-
-            // 풀지 않은 에디터 byte는 원본 저장소의 span이다(다음 읽기까지만 유효 —
-            // PackageBulkSource 계약). bulk.Add가 쓰기 끝까지 빌리므로 사본으로 둔다.
-            Span<const uint8> navigationOut = navigationBytes.Value();
-            if (!packBulk && navigationOut.Data() != navigationScratch.Data()) {
-                navigationScratch.Clear();
-                if (!navigationScratch.TryAppend(navigationOut)) {
-                    return LevelCookFail(context, AssetDiagnosticCode::None,
-                                         ErrorCode::OutOfMemory);
-                }
-
-                navigationOut = navigationScratch.View();
-            }
-
-            WorldBodyCodec navigationCodec = WorldBodyCodec::None;
-            uint64 navigationRaw = 0;
-            if (packBulk) {
-                if (auto compressed =
-                        CompressWorldBodyBytes(navigationOut, MaxLevelBodyBytes, navigationPacked);
-                    !compressed) {
-                    navigationError = compressed.Error();
-                } else {
-                    navigationRaw = navigationOut.Size();
-                    navigationOut = navigationPacked.View();
-                    navigationCodec = WorldBodyCodec::Zstd;
-                }
-            }
-
-            if (navigationError == ErrorCode::None) {
-                auto added = bulk.Add(navigationOut, PackageBulkPlacement::Sidecar);
-                if (added) {
-                    values.navigation = added.Value();
-                    values.navigationCodec = navigationCodec;
-                    values.navigationRawBytes = navigationRaw;
-                } else {
-                    navigationError = added.Error();
-                }
-            }
-        }
-
-        if (navigationError != ErrorCode::None) {
-            Log::Warning(LogLevelCook,
-                         "Level {Level} navigation data could not be cooked ({Error}); the level "
-                         "is cooked without navigation data",
-                         context.entry->id.value, ErrorCodeName(navigationError));
-        }
+    // navigation 데이터는 다시 짓지 않고 저장한 tile을 옮긴다(Navigation 5.6·8.4절).
+    level_detail::LevelCookBody placedNavigation;
+    if (auto placed = navigation.Place(streaming, packBulk, bulk, placedNavigation, values.cells);
+        !placed) {
+        return placed;
     }
+
+    values.navigation = placedNavigation.data;
+    values.navigationCodec = placedNavigation.codec;
+    values.navigationRawBytes = placedNavigation.rawBytes;
 
     // 쿠킹 componentData 행은 본문과 같은 배치·codec 규칙이다(07-ComponentData.ko.md 7.4절 순서 5).
     if (auto placed =

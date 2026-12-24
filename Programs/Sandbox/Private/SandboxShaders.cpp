@@ -34,6 +34,8 @@ const ShaderTypeDesc* const Types[] = {
     &ShadingFloatProbe,    &GeneratedParametersVS, &GeneratedParametersPS,
     &GeneratedResourcesVS, &GeneratedResourcesPS,  &ReloadColorPS,
     &ComputeDispatchProbe, &WrappedDispatchProbe,  &WriteDispatchArgumentsProbe,
+    &LayeredSurfaceProbe,  &LayeredOperatorProbe,  &LayeredConversionProbe,
+    &LayeredClosureProbe,  &LayeredExportProbe,    &LayeredDecalProbe,
     &GroupOperationsProbe, &UtilityProbe,          &MipPatternProbe};
 #undef SANDBOX_VERTEX
 #undef SANDBOX_PIXEL

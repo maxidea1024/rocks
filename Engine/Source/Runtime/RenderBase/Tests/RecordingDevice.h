@@ -718,7 +718,7 @@ private:
     // 기록한 tick을 pool 칸에서 읽는다(GPU 완료 뒤에만 Harvest가 부른다).
     class TickSource final : public graphics::TimestampSource {
     public:
-        graphics::TimestampReadState ReadTimestamps(uint32 first, uint32 count,
+        graphics::TimestampReadState ReadTimestamps(graphics::TimestampRange range,
                                                     uint64* ticks) noexcept override;
 
         Array<uint64>* pool = nullptr;

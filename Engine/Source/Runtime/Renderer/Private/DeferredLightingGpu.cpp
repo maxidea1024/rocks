@@ -27,6 +27,10 @@ namespace {
 
 TraceScopeName DeferredLightingPassName("Renderer.DeferredLighting");
 TraceScopeName ReflectionEnvironmentPassName("Renderer.ReflectionEnvironment");
+TraceScopeName LayeredClosureLightingPassName("Renderer.LayeredClosureLighting");
+TraceScopeName LayeredClosureReflectionPassName("Renderer.LayeredClosureReflection");
+TraceScopeName DeferredToonLightingPassName("Renderer.DeferredToonLighting");
+TraceScopeName ReflectionEnvironmentToonPassName("Renderer.ReflectionEnvironmentToon");
 // 광원 자원의 버퍼 view 이름 자리다(Forward+ base pass와 같은 HLSL 이름 — 24.5절).
 constexpr uint32 DeferredLightDataSlot = 0;
 constexpr uint32 DeferredLightGridSlot = 1;
@@ -65,7 +69,8 @@ bool DeferredLightingUsesDefaultLitPixel(uint32 shadingModelMask, bool hasGBuffe
 Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
                                   const SharedConstantSlotTable& slots, bool clearCoatBottomNormal,
                                   bool irisNormal, DeferredLightingShaders& out,
-                                  const shader::ShaderTypeName& type) noexcept {
+                                  const shader::ShaderTypeName& type,
+                                  uint32 typePermutation) noexcept {
     // Deferred를 쿠킹하지 않은 집합은 기본 퍼뮤테이션도 없다(NotFound — 로그 없음).
     if (auto present = shaders.FindEntry(type.hash, shader::NoVertexInputType); !present) {
         return Result<void>::Failure(present.Error());
@@ -73,7 +78,7 @@ Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
 
     const uint32 permutation =
         (clearCoatBottomNormal ? DeferredLightingClearCoatBottomNormal : 0u) |
-        (irisNormal ? DeferredLightingIrisNormal : 0u);
+        (irisNormal ? DeferredLightingIrisNormal : 0u) | typePermutation;
     auto pixel = shaders.FindEntry(type.hash, shader::NoVertexInputType, permutation);
     if (!pixel) {
         Log::Error(
@@ -131,6 +136,14 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
                                      const DeferredLightingInputs& inputs,
                                      bool reflection) noexcept {
     if (opened.resourceMap == nullptr || inputs.bindings == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool layered = !inputs.layeredSurface.IsNull();
+    const bool toon = !inputs.toonProfileAtlas.IsNull();
+    if (layered && toon) {
+        Log::Error(LogRenderer, "Renderer deferred lighting pass takes either the layered surface "
+                                "words or the toon profile atlas, not both");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -232,6 +245,14 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
             SamplerOverride::Of(TranslucentShadowAtlasSampler());
     }
 
+    if (layered) {
+        parameters->layeredSurface.texture = inputs.layeredSurface;
+    }
+
+    if (toon) {
+        parameters->forwardLight.toonProfileAtlas.texture = inputs.toonProfileAtlas;
+    }
+
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
     color.load = GraphLoadAction::Load;
@@ -269,6 +290,20 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
             .Texture(inputs.translucentShadowAtlas, graphics::ResourceAccess::SrvGraphics);
     }
 
+    if (layered) {
+        accesses.Texture(inputs.layeredSurface, graphics::ResourceAccess::SrvGraphics);
+    }
+
+    if (toon) {
+        accesses.Texture(inputs.toonProfileAtlas, graphics::ResourceAccess::SrvGraphics);
+    }
+
+    TraceScopeName& directName = layered ? LayeredClosureLightingPassName
+                                 : toon  ? DeferredToonLightingPassName
+                                         : DeferredLightingPassName;
+    TraceScopeName& reflectionName = layered ? LayeredClosureReflectionPassName
+                                     : toon  ? ReflectionEnvironmentToonPassName
+                                             : ReflectionEnvironmentPassName;
     DeferredLightingRecord record{
         *inputs.bindings,
         opened.slotMap,
@@ -284,9 +319,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         handle.Value(),
         failures.Value()};
     auto added = graph.AddPass(
-        reflection ? ReflectionEnvironmentPassName : DeferredLightingPassName,
-        GraphPassKind::Raster, GraphPassFlags::None, accesses,
-        [record](GraphPassContext& pass) noexcept {
+        reflection ? reflectionName : directName, GraphPassKind::Raster, GraphPassFlags::None,
+        accesses, [record](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetPipeline(record.pipeline);
             commands.SetViewport(record.viewport);

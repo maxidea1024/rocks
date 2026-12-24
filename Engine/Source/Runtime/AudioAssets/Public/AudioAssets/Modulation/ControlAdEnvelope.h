@@ -27,6 +27,9 @@ public:
     // 거짓이면 끝난 뒤 0을 유지한다.
     ROCKS_PROPERTY(Edit, Category = "Modulation", EnableIf = "!bypass") bool looping = true;
 
+    // 엔진이 쓰는 설정 값이다(bypass 제외). 검사하지 않는다(audio::ValidateControlAd).
+    audio::ControlAdSettings Values() const noexcept;
+
 protected:
     Result<void> FillModulator(ControlModulatorData& out, Allocator& allocator,
                                ObjectRegistry& registry,

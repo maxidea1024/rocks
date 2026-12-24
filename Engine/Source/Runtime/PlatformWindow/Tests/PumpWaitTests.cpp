@@ -75,6 +75,20 @@ TEST(PlatformWindow_WakeMessageWaitPostsToPumpThread) {
     CHECK(!HasPendingWindowEvents());
 }
 
+// 앞 앱 판정은 OS의 앞 창과 같다. 재는 사이에 사용자가 창을 바꾸면 어느 쪽인지 알 수 없으므로
+// 앞뒤로 물은 답이 같을 때만 본다.
+TEST(PlatformWindow_ApplicationForeground) {
+    if (!test::SupportsWindowMessages()) {
+        return;
+    }
+
+    const bool before = test::OwnsForegroundWindow();
+    const bool foreground = IsApplicationForeground();
+    if (before == test::OwnsForegroundWindow()) {
+        CHECK(foreground == before);
+    }
+}
+
 TEST(PlatformWindow_DpiChangeUpdatesScaleBeforeMoving) {
     if (!test::SupportsWindowMessages()) {
         return;

@@ -330,14 +330,16 @@ void ReflectionCaptureFaceCompute(uint3 id : SV_DispatchThreadID) {
 
     float alpha = 1.0;
     if (SkyLightPass.reflection.z > 0.5) {
-        // 픽셀까지 거리다: 90° face(tan 반각 1), reversed-Z 무한 원평면(view z = near ÷ device z, 0이면 하늘).
+        // 픽셀까지 거리다: 90° face(tan 반각 1), reversed-Z view z = 계수 ÷ (device z + 이동 — 먼 평면이 없으면 0),
+        // device z 0이면 하늘이다.
         const float device = captureSceneDepth.Load(int3(id.xy, 0));
         const float2 ndc = (float2(id.xy) + 0.5) / float(size) * float2(2.0, -2.0) + float2(-1.0, 1.0);
         const float threshold = SkyLightPass.reflection.w;
         if (device <= 0.0) {
             alpha = 0.0;
         } else {
-            const float pixelDistance = SkyLightPass.reflection.y / device * length(float3(ndc, 1.0));
+            const float pixelDistance =
+                SkyLightPass.reflection.y / (device + SkyLightPass.capture.z) * length(float3(ndc, 1.0));
             const float low = ReflectionCaptureSkyFadeStart * threshold;
             alpha = threshold > low ? 1.0 - smoothstep(low, threshold, pixelDistance)
                                     : (pixelDistance > threshold ? 0.0 : 1.0);

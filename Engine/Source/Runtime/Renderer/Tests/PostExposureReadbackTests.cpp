@@ -4,6 +4,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Curves/TangentCurve.h>
 #include <Platform/Memory.h>
+#include <RenderBase/RenderLane.h>
 #include <RenderData/PostCurve.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/PostExposure.h>
@@ -20,10 +21,10 @@ using namespace rocks;
 
 namespace post_exposure_readback_tests_file {
 
-using render::ExposureReadbackRing;
 using render::ExposureReadbackValues;
 using render::PreExposureInputs;
 using render::PreExposureMode;
+using render::ReadbackRing;
 using render::RenderSceneId;
 using render::ViewDesc;
 using render::ViewId;
@@ -170,8 +171,8 @@ TEST(PostExposureReadback_RejectsBadValuesAndMapsFeedback) {
 // ring은 4칸이고 오래된 칸부터 준비된 칸을 회수해 가장 새 값을 낸다(준비 안 된 칸에서 멈춘다 —
 // UE GetLatestReadbackBuffer). 오류 칸은 놓고 센다.
 TEST(PostExposureReadback_RingCollectsOldestFirst) {
-    ExposureReadbackRing ring;
-    for (uint32 index = 1; index <= render::ExposureReadbackRingSize; ++index) {
+    ReadbackRing ring;
+    for (uint32 index = 1; index <= render::ReadbackRingSize; ++index) {
         CHECK(!ring.Full());
         ring.Push(Handle(index));
     }

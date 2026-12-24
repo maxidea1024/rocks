@@ -329,6 +329,20 @@ void ScriptWorldSubsystem::ForgetScriptObject(ObjectHandle object) noexcept {
     }
 }
 
+void ScriptWorldSubsystem::OnSavedValuesRestored(ObjectHandle object) noexcept {
+    ScriptRuntime* const runtime = session_ != nullptr ? session_->Runtime() : nullptr;
+    if (runtime == nullptr) {
+        return;
+    }
+
+    if (auto clamped = runtime->ClampEditRanges(object); !clamped) {
+        Log::Error(LogScriptWorld,
+                   "The saved values of object #{Slot} could not be moved into their '@edit' "
+                   "ranges ({Error})",
+                   object.slot, ErrorCodeName(clamped.Error()));
+    }
+}
+
 void ScriptWorldSubsystem::DropScriptObject(World& world, ObjectHandle object) noexcept {
     auto requested = world.Objects().RequestDestroy(world.Access(), object);
     if (!requested && !IsGone(requested.Error())) {

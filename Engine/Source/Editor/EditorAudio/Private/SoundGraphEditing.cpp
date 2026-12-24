@@ -70,9 +70,13 @@ bool EditSoundGraph(const SoundGraphEditTarget& target, Allocator& allocator, St
 
     const GraphEditResult done = model->Execute(commands, title);
     if (!done.IsSuccess()) {
-        Log::Warning(LogEditorAudio,
-                     "The sound graph editor could not {Action} ({Error}, issue {Issue})", action,
-                     ErrorCodeName(done.error), static_cast<uint32>(done.issue));
+        Log::Warning(
+            LogEditorAudio,
+            "The sound graph editor could not {Action} ({Error}, issue {Issue}, {Reason} in "
+            "command {Command})",
+            action, ErrorCodeName(done.error), static_cast<uint32>(done.issue),
+            StringView(nodegraph::GraphCommandReasonName(done.failure.reason)),
+            done.failure.command);
         return false;
     }
 

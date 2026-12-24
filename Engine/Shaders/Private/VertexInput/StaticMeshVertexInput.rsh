@@ -7,6 +7,8 @@
 //   VERTEX_INPUT_MATERIAL_PASS  1이면 머티리얼 문맥 채우기와 정점 → 픽셀 출력을 더한다. 이때
 //                               MaterialCommon.rsh(생성 머티리얼 원문 포함)와 MaterialPassSupply.rsh 뒤에
 //                               include해야 한다.
+//   VERTEX_INPUT_PREVIOUS_POSITION  1이면 이전 프레임 위치(이전 WPO 포함)를 픽셀로 보낸다(머티리얼
+//                               velocity — Renderer 53.5절 FU5). 정의하지 않으면 0이다.
 //
 // 머티리얼 pass 계약(정점 입력 타입마다 같은 이름 — 다른 정점 입력 타입도 같은 함수를 준다):
 //   VertexInputIntermediates VertexInputGetIntermediates(VertexInputAttributes, uint instanceId)
@@ -14,6 +16,8 @@
 //   float3 VertexInputGetWorldNormal(VertexInputIntermediates)  (정점 조명 — Renderer 52.12절 TLV6b2)
 //   VertexInputVaryings VertexInputGetVaryings(VertexInputAttributes, VertexInputIntermediates,
 //                                              MaterialVertexResult, float3 translated, float4 clip)
+//   void VertexInputSetPreviousPosition(inout VertexInputVaryings, float3)와
+//   float3 VertexInputGetPreviousPosition(VertexInputVaryings)  (VERTEX_INPUT_PREVIOUS_POSITION 1만)
 //   MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings, bool isFrontFace)
 //   void VertexInputFinishMaterialInputs(inout MaterialInputs)  (EvaluateMaterialNormal → 반사 벡터)
 #pragma once
@@ -56,6 +60,22 @@
 #error "PerVertex translucency lighting needs the top vertex interpolator slots (see Renderer 52.12 TLV6b)"
 #endif
 
+// 이전 프레임 위치의 TEXCOORD 번호다(0 = 보내지 않음). WPO가 없으면 5, 있으면 15다. 머티리얼 보간은
+// MATERIAL_MAX_INTERPOLANT_VECTORS(4)까지라 15는 늘 비어 있다(정점 반투명 조명 자리 — velocity pass에는 없다).
+#ifndef VERTEX_INPUT_PREVIOUS_POSITION
+#define VERTEX_INPUT_PREVIOUS_POSITION 0
+#endif
+#if !VERTEX_INPUT_PREVIOUS_POSITION
+#define STATIC_MESH_PREVIOUS_POSITION_SLOT 0
+#elif !MATERIAL_USES_WPO
+#define STATIC_MESH_PREVIOUS_POSITION_SLOT 5
+#else
+#define STATIC_MESH_PREVIOUS_POSITION_SLOT 15
+#endif
+#if STATIC_MESH_PREVIOUS_POSITION_SLOT == 15 && MATERIAL_MAX_INTERPOLANT_VECTORS >= STATIC_MESH_MAX_INTERPOLANT_VECTORS
+#error "the previous position uses the top vertex interpolator slot (see Renderer 53.5)"
+#endif
+
 // tangentToWorld0.w(pass 전용 값)의 기본값이다.
 static const float VertexInputPassScalarDefault = 1.0;
 
@@ -75,6 +95,10 @@ struct VertexInputVaryings {
 #if MATERIAL_USES_WPO
     // WPO 전 위치다(NoShaderOffsets 값 — WPO가 없으면 위 위치와 같아 보내지 않는다).
     float3 translatedWorldPositionNoOffsets : TEXCOORD5;
+#endif
+#if STATIC_MESH_PREVIOUS_POSITION_SLOT == 5
+    // 이전 프레임의 카메라 상대 위치(이전 WPO 포함)다.
+    float3 previousTranslatedWorldPosition : TEXCOORD5;
 #endif
 #if STATIC_MESH_CUSTOMIZED_UV_PAIRS > 0
     float4 texCoords0 : TEXCOORD6;
@@ -105,6 +129,9 @@ struct VertexInputVaryings {
 #endif
 #if MATERIAL_NUM_INTERPOLANT_VECTORS > 5
     float4 interpolant5 : TEXCOORD15;
+#endif
+#if STATIC_MESH_PREVIOUS_POSITION_SLOT == 15
+    float3 previousTranslatedWorldPosition : TEXCOORD15;
 #endif
 #if VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 2
     // 정점 반투명 조명 볼륨 벡터다(Renderer 52.12절 TLV6b1 — 볼륨 조명 투명 pass의 PerVertex 방식만, UE
@@ -242,6 +269,17 @@ VertexInputVaryings VertexInputGetVaryings(VertexInputAttributes input, VertexIn
 #endif
     return varyings;
 }
+
+#if STATIC_MESH_PREVIOUS_POSITION_SLOT
+// 이전 프레임의 카메라 상대 위치(이전 WPO 포함)를 싣고 읽는다.
+void VertexInputSetPreviousPosition(inout VertexInputVaryings varyings, float3 previousTranslatedWorldPosition) {
+    varyings.previousTranslatedWorldPosition = previousTranslatedWorldPosition;
+}
+
+float3 VertexInputGetPreviousPosition(VertexInputVaryings varyings) {
+    return varyings.previousTranslatedWorldPosition;
+}
+#endif
 
 // 픽셀 문맥 구조체를 채우고 공급 상태(인스턴스·CustomizedUv)를 둔다(21.6.1절). pixelNormal·
 // reflectionVector는 pass가 EvaluateMaterialNormal 뒤에 채운다(21.9절 호출 계약).

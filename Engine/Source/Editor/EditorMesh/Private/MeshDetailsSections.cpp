@@ -119,6 +119,7 @@ constexpr TextLiteral CastShadowsText =
     Loc("MeshEditor.Details.Sections.CastShadows", "Cast Shadows");
 constexpr TextLiteral SkeletalRayTracingText =
     Loc("MeshEditor.Details.Sections.SkeletalRayTracing", "Visible In RayTracing");
+constexpr TextLiteral ClothLabelText = Loc("MeshEditor.Details.Sections.Clothing", "Clothing");
 constexpr TextLiteral RecomputeLabelText =
     Loc("MeshEditor.Details.Sections.RecomputeTangents", "Recompute Tangents");
 constexpr TextLiteral RecomputeToolTipText =
@@ -366,7 +367,7 @@ MeshDetailsLayout::FindSection(uint32 lod, uint32 section) const noexcept {
 
 bool MeshDetailsLayout::CanChangeSectionSlot(uint32 lod, uint32 section) const noexcept {
     const SectionState* state = FindSection(lod, section);
-    return state != nullptr && !state->cloth && shape_.lods[lod].readable;
+    return state != nullptr && state->cloth == NoCloth && shape_.lods[lod].readable;
 }
 
 MeshDetailsLayout::SectionWidgets* MeshDetailsLayout::FindSectionWidgets(uint32 lod,
@@ -411,7 +412,7 @@ Text MeshDetailsLayout::SectionSlotText(const SectionState& state) const noexcep
 }
 
 Text MeshDetailsLayout::SectionSlotToolTip(uint32 lod, const SectionState& state) const noexcept {
-    if (state.cloth) {
+    if (state.cloth != NoCloth) {
         return Text(SectionSlotClothToolTipText);
     }
 
@@ -917,6 +918,22 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSectionValue(Allocator& al
 
         made = content.Value()->TryAddSlot(flags.Value(), {.before = SectionLineGap});
     } else if (made) {
+        auto cloth = MakeSectionClothCombo(allocator, lod, section);
+        if (!cloth) {
+            return ElementResult::Failure(cloth.Error());
+        }
+
+        auto clothLine =
+            MakeLabelledLine(allocator, rowUi_, Text(ClothLabelText), Text(), cloth.Value());
+        if (!clothLine) {
+            return ElementResult::Failure(clothLine.Error());
+        }
+
+        made = content.Value()->TryAddSlot(clothLine.Value(), {.before = SectionLineGap});
+        if (!made) {
+            return ElementResult::Failure(made.Error());
+        }
+
         auto recomputeLabel = ui::MakePlainLabel(
             allocator, rowUi_.shaper, Text(RecomputeChoices[RecomputeChoiceOf(state->info)].label),
             rowUi_.fontSize);
@@ -1099,6 +1116,15 @@ void MeshDetailsLayout::SyncSection(uint32 lod, uint32 section) noexcept {
     if (const SharedPtr<ui::TextLabel> label = widgets->slotLabel.Lock()) {
         keep(
             ui::SetTextToolTip(*label, allocator_, rowUi_.shaper, SectionSlotToolTip(lod, *state)));
+    }
+
+    if (const SharedPtr<ui::TextLabel> label = widgets->clothText.Lock()) {
+        keep(ui::BindPlainLabel(*label, rowUi_.shaper, ClothText(state->cloth, state->clothLod),
+                                rowUi_.fontSize));
+    }
+
+    if (const SharedPtr<ui::ComboButton> combo = widgets->cloth.Lock()) {
+        combo->SetEnabled(CanChangeSectionCloth(lod, section));
     }
 
     if (const SharedPtr<ui::TextLabel> label = widgets->recomputeText.Lock()) {

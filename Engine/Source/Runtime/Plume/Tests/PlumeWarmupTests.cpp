@@ -22,6 +22,8 @@ using namespace rocks;
 using namespace rocks::plume_host_time_test;
 
 constexpr int32 OverrideTicks = 2;
+constexpr int32 SingleTick = 1;
+constexpr Vec3d WarmupOwnerVelocity = Vec3d(80.0, -20.0, 10.0);
 constexpr double TileSize = static_cast<double>(PlumeLwcTileSize);
 constexpr double StartTiles = 5.0;
 constexpr double MovedTiles = 6.5;
@@ -99,6 +101,15 @@ TEST(Plume_WarmupOverrideAndReset) {
     CHECK(overridden->State() == PlumeSystemInstanceState::Running);
     CHECK(overridden->Emitter(0).TickCount() == static_cast<uint32>(OverrideTicks));
 
+    // 처음 소유자 속도는 이전 위치가 없는 첫 warmup tick의 Engine.Owner.Velocity다.
+    PlumeInstanceSimSettings moving;
+    moving.warmupTickCount = SingleTick;
+    moving.warmupTickDelta = Step;
+    moving.ownerVelocity = WarmupOwnerVelocity;
+    PlumeSystemInstance* moved = AddSpawning(*coldHome, moving);
+    CHECK(moved->HasPreviousLocation());
+    CHECK(moved->Frame().ownerVelocity == Vec3(WarmupOwnerVelocity));
+
     PlumeSystemInstance* system = AddSpawning(*warmHome);
     REQUIRE(static_cast<bool>(host.Tick(Step)));
     REQUIRE(static_cast<bool>(host.Tick(Step)));
@@ -111,8 +122,9 @@ TEST(Plume_WarmupOverrideAndReset) {
     CHECK(system->Emitter(0).NumParticles() > 0);
 }
 
-// 인스턴스 설정 검사(PUD153): 선언에 없는 User 이름·형식 다름·warmup 수 −2·NaN 간격·NaN 변환은
-// InvalidArgument다. 호스트 없는 묶음은 쓸 warmup이 있으면 WrongContext이고 override 0이면 된다.
+// 인스턴스 설정 검사(PUD153): 선언에 없는 User 이름·형식 다름·warmup 수 −2·NaN 간격·NaN 변환·
+// NaN 소유자 속도는 InvalidArgument다. 호스트 없는 묶음은 쓸 warmup이 있으면 WrongContext이고
+// override 0이면 된다.
 TEST(Plume_WarmupRejects) {
     PlumeCompiledSystemData data;
     MakeSystem(data, HostOptions());
@@ -141,6 +153,9 @@ TEST(Plume_WarmupRejects) {
     CHECK(home->AddInstance(settings).Error() == ErrorCode::InvalidArgument);
     settings = {};
     settings.transform.translation = Vec3d(platform::BitCast<float>(QuietNaNBits), 0.0, 0.0);
+    CHECK(home->AddInstance(settings).Error() == ErrorCode::InvalidArgument);
+    settings = {};
+    settings.ownerVelocity = Vec3d(platform::BitCast<float>(QuietNaNBits), 0.0, 0.0);
     CHECK(home->AddInstance(settings).Error() == ErrorCode::InvalidArgument);
     CHECK(home->PendingCount() == 0);
     CHECK(home->RunningCount() == 0);

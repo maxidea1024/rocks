@@ -239,16 +239,28 @@ void ExecuteScaleToNoteArray(void*, const SoundNodeContext& context) noexcept {
 
 } // namespace
 
-const SoundNodeType LinearToLogFrequencyNode{
-    "Sound.LinearToLogFrequency", 1, &DescribeLinearToLogFrequency, &MusicNoState, &MusicNoInit,
-    &ExecuteLinearToLogFrequency};
+const SoundNodeType LinearToLogFrequencyNode{"Sound.LinearToLogFrequency",
+                                             1,
+                                             &DescribeLinearToLogFrequency,
+                                             &MusicNoState,
+                                             &MusicNoInit,
+                                             &ExecuteLinearToLogFrequency,
+                                             &CopySoundNodeState};
 
-const SoundNodeType MidiNoteQuantizerNode{
-    "Sound.MidiNoteQuantizer", 1, &DescribeMidiNoteQuantizer, &MusicNoState, &MusicNoInit,
-    &ExecuteMidiNoteQuantizer};
+const SoundNodeType MidiNoteQuantizerNode{"Sound.MidiNoteQuantizer",
+                                          1,
+                                          &DescribeMidiNoteQuantizer,
+                                          &MusicNoState,
+                                          &MusicNoInit,
+                                          &ExecuteMidiNoteQuantizer,
+                                          &CopySoundNodeState};
 
-const SoundNodeType ScaleToNoteArrayNode{
-    "Sound.ScaleToNoteArray", 1, &DescribeScaleToNoteArray, &MusicNoState, &MusicNoInit,
-    &ExecuteScaleToNoteArray};
+const SoundNodeType ScaleToNoteArrayNode{"Sound.ScaleToNoteArray",
+                                         1,
+                                         &DescribeScaleToNoteArray,
+                                         &MusicNoState,
+                                         &MusicNoInit,
+                                         &ExecuteScaleToNoteArray,
+                                         &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

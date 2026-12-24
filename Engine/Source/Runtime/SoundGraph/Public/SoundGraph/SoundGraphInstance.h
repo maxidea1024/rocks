@@ -4,6 +4,8 @@
 #include <AudioAssets/SoundSourceRef.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include <SoundGraph/SoundGraphCarry.h>
+#include <SoundGraph/SoundGraphProbes.h>
 #include <SoundGraph/SoundGraphProgram.h>
 #include <SoundGraph/SoundGraphClipStreams.h>
 #include <SoundGraph/SoundGraphServices.h>
@@ -20,6 +22,10 @@
 //
 // 스레드: TryCreate·Set*·Trigger·놓기는 제어 쪽, RenderBlock·Reset·생성기 함수는 AudioRT 하나.
 namespace rocks::soundgraph {
+
+// 교체 한 번에 옮기는 노드 상태 byte 상한이다(3.60b절). AudioRT가 블록 하나에서 복사한다. 넘는
+// 노드는 처음 상태로 시작한다(Warning). 5초 48 kHz 딜레이 하나는 약 1 MB다.
+inline constexpr usize MaxSoundGraphCarryBytes = usize{4} * 1024 * 1024;
 
 class ROCKS_SOUNDGRAPH_API SoundGraphInstance {
 public:
@@ -67,7 +73,40 @@ public:
                                    const audio::AudioDecoderTable& decoders,
                                    SoundGraphClipStreamingHost* host = nullptr) noexcept;
 
+    // from(지금 재생 중인 인스턴스)에서 이을 짝과 앞 소유자 목록을 만든다(3.60b절 — 새 인스턴스를
+    // 내놓기 전). 오류: 어느 쪽이든 노드 키가 없음·mix rate가 다름 InvalidArgument, 할당 실패.
+    Result<void> PrepareCarry(const SoundGraphInstance& from) noexcept;
+
+    // 교체가 끝난 from을 놓기 직전에 부른다: 이은 상태가 가리키는 소유물만 남기고 나머지를 놓는다.
+    void AdoptPrevious(SoundGraphInstance& from) noexcept;
+
+    // PrepareCarry가 찾은 짝 수와 지금 쥔 앞 소유자 수다(진단·시험).
+    usize CarriedNodes() const noexcept {
+        return carryPairs_.Size();
+    }
+
+    usize PreviousOwners() const noexcept {
+        return previousOwners_.Size();
+    }
+
+    // 중간 출력 감시 묶음을 건다(3.60b.4절 — null이면 끈다). AudioRT가 다음 블록부터 쓴다. 앞
+    // 묶음은 AudioRT가 새 것을 받은 뒤에 놓고, 받기 전에 또 걸면 마지막 것만 건다. 오류: 묶음의
+    // 프로그램이 이 인스턴스의 것이 아님 InvalidArgument.
+    Result<void> SetProbes(SharedPtr<SoundGraphProbeSet> probes) noexcept;
+
+    // AudioRT가 받은 것을 확인해 앞 묶음을 놓고 기다리던 묶음을 건다(제어 쪽, 묶음마다).
+    void CollectProbes() noexcept;
+
     // --- AudioRT ---
+
+    // PrepareCarry가 찾은 짝의 상태를 from에서 옮긴다(블록 경계 — from은 그 뒤에도 페이드 동안
+    // 돈다). 무할당.
+    void CarryFrom(SoundGraphInstance& from) noexcept;
+
+    // 다음 블록의 교체 페이드 자리다(생성기가 RenderBlock 앞에 정한다 — 3.60b절).
+    void SetBlockFade(const SoundBlockFade& fade) noexcept {
+        blockFade_ = fade;
+    }
 
     // 그래프 블록 하나를 실행한다.
     void RenderBlock() noexcept;
@@ -112,6 +151,27 @@ private:
     void ApplyParameters() noexcept;
     void InitializeNodes() noexcept;
     void PublishWatches() noexcept;
+    // 이 블록에 쓸 감시 묶음이다(제어 쪽이 내놓은 것 — 물러나는 인스턴스면 null).
+    SoundGraphProbeSet* AcceptProbes() noexcept;
+    // 노드 번호의 init 환경이다(node·shared·resource).
+    SoundNodeEnvironment NodeEnvironment(usize index) const noexcept;
+    // 짝인 노드의 지연 칸을 옮긴다.
+    void CarrySlots(SoundGraphInstance& from) noexcept;
+
+    // 이을 노드 짝(새·옛 실행 번호)과 블록을 넘어 사는 칸 짝이다.
+    struct CarryPair {
+        uint32 to = 0;
+        uint32 from = 0;
+        usize stateBytes = 0;
+        usize sharedBytes = 0;
+    };
+
+    struct CarrySlot {
+        uint32 to = 0;
+        uint32 from = 0;
+        // 칸을 쓰는 노드 짝(carryPairs_ 번호)이다.
+        uint32 pair = 0;
+    };
 
     Allocator& allocator_;
     SharedPtr<const SoundGraphProgram> program_;
@@ -156,6 +216,26 @@ private:
     SharedPtr<SoundGraphBeatClocks> beatClocks_;
     Array<SoundGraphBeatClockRef> beatClockRefs_;
     uint64 blockMixFrame_ = NoSoundMixFrame;
+    SoundBlockFade blockFade_;
+    // 상태 잇기(3.60b절): PrepareCarry가 채우고 CarryFrom이 읽는다. carryInputs_는 입력마다 옛 입력
+    // 번호(이름·타입이 같은 것 — 없으면 NoSoundSlot)다.
+    Array<CarryPair> carryPairs_;
+    Array<CarrySlot> carrySlots_;
+    Array<uint32> carryInputs_;
+    // 이은 상태가 가리키는 앞 소유물이다. 페이드 동안 옛 인스턴스와 나누어 쥔다.
+    Array<SharedPtr<SoundGraphPreviousOwner>> previousOwners_;
+    Array<SoundGraphPreviousOwner*> ownerViews_;
+    // 넘겨받은 디코더가 든 앞 테이블이다(AudioRT만 읽는다 — CarryFrom이 채우고 Reset이 청크를
+    // 놓는다. 제어 쪽은 자리만 잡는다).
+    Array<SoundGraphClipStreams*> takenStreams_;
+    // 감시 묶음(3.60b.4절)이다. 제어 쪽이 offeredProbes_를 probeOffer_에 내놓고, AudioRT가 받은
+    // 주소를 probeSeen_에 적는다. 둘이 같아지면 retiredProbes_를 놓고 waitingProbes_를 내놓는다.
+    SharedPtr<SoundGraphProbeSet> offeredProbes_;
+    SharedPtr<SoundGraphProbeSet> retiredProbes_;
+    SharedPtr<SoundGraphProbeSet> waitingProbes_;
+    bool probesWaiting_ = false;
+    SoundGraphProbeSet* probeOffer_ = nullptr;
+    SoundGraphProbeSet* probeSeen_ = nullptr;
 };
 
 // 그래프 인스턴스 생성기다(3.57.8절).
@@ -189,8 +269,11 @@ public:
     // 재생 교체(3.57.10절 — 제어 쪽): 새 인스턴스를 내놓는다. AudioRT가 다음 블록 경계에서 받아
     // fadeFrames 동안 옛 인스턴스와 선형 교차 페이드하고(0이면 바로 바꾼다), 그 뒤 옛 인스턴스를
     // 놓을 수 있게 표시한다(CollectRetired가 제어 쪽에서 놓는다 — AudioRT는 해제하지 않는다). 오류:
-    // null·출력 채널이 다름 InvalidArgument, 앞 교체가 끝나지 않음 Busy.
-    Result<void> OfferReplacement(UniquePtr<SoundGraphInstance> next, uint32 fadeFrames) noexcept;
+    // null·출력 채널이 다름 InvalidArgument, 앞 교체가 끝나지 않음 Busy. mode가 KeepState면
+    // PrepareCarry의 오류도 낸다(3.60b절).
+    Result<void>
+    OfferReplacement(UniquePtr<SoundGraphInstance> next, uint32 fadeFrames,
+                     SoundGraphReplaceMode mode = SoundGraphReplaceMode::Restart) noexcept;
 
     // 교체가 끝난 옛 인스턴스를 놓는다(제어 쪽, 묶음마다). 없으면 아무것도 하지 않는다.
     void CollectRetired() noexcept;
@@ -210,6 +293,8 @@ private:
     UniquePtr<SoundGraphInstance> previous_;
     uint32 replaceState_ = ReplaceIdle;
     uint32 fadeFrames_ = 0;
+    // 받을 때 상태를 잇는가(KeepState).
+    bool carryState_ = false;
     uint64 fadeDone_ = 0;
     // 생성 때 정한 출력 채널·rate다(교체로 바뀌지 않는다 — 제어 쪽이 읽어도 경합이 없다).
     uint32 channels_ = 0;

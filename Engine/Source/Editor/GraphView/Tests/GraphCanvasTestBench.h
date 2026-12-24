@@ -32,13 +32,14 @@ struct CanvasBench {
 
         auto made = GraphMutatorModel::TryMake(env.allocator, sample.document, sample.layout,
                                                env.registry, ids);
-        auto shaper = SharedPtr<GraphViewTestShaper>::TryMake(env.allocator, env.allocator);
-        if (!shaper) {
+        auto madeShaper = SharedPtr<GraphViewTestShaper>::TryMake(env.allocator, env.allocator);
+        if (!madeShaper) {
             return false;
         }
 
+        shaper = madeShaper.Value();
         auto element = SharedPtr<GraphCanvas>::TryMake(env.allocator, env.allocator,
-                                                       SharedPtr<ui::TextShaper>(shaper.Value()));
+                                                       SharedPtr<ui::TextShaper>(shaper));
         auto overlay = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
         if (!made || !element || !overlay || !overlay.Value()->TryAddChild(element.Value())) {
             return false;
@@ -130,6 +131,7 @@ struct CanvasBench {
     // app보다 먼저 만들어 늦게 부서진다(app이 시계 delegate를 쥔다).
     ui::ManualClock clock;
     SharedPtr<GraphMutatorModel> model;
+    SharedPtr<GraphViewTestShaper> shaper;
     SharedPtr<GraphCanvas> canvas;
     SharedPtr<ui::Overlay> root;
     ui::Application app;

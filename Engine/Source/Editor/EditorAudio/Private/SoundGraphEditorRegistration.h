@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SoundGraphEditorPreferences.h"
 #include "SoundGraphEditorWindow.h"
 
 #include <Core/Containers/Array.h>
@@ -85,6 +86,10 @@ public:
     // CreateAsset의 오류.
     Result<AssetId> Create(const AssetCreateArgs& args) noexcept;
 
+    SoundGraphEditorPreferences& Preferences() noexcept {
+        return preferences_;
+    }
+
     // SoundGraph의 저장 전 hook이다: 참조 배열을 문서에 맞춘다. 연 패키지는 열어 둔다. 실패하면
     // 저장도 실패한다.
     static Result<void> SyncReferences(const AssetPreSaveArgs& args) noexcept;
@@ -113,6 +118,7 @@ private:
     EditorCommands* commands_ = nullptr;
     EditorNotifications* notifications_ = nullptr;
     SoundPreviewPlayer* player_ = nullptr;
+    SoundGraphEditorPreferences preferences_;
     // 첫 Register가 만들고 다시 올릴 때도 같은 것을 쓴다. 열린 창의 명령 목록이 함께 쥔다.
     SharedPtr<ui::CommandSet> commandSet_;
     UniquePtr<soundgraph::SoundGraphNodeRegistry, SoundGraphNodesDeleter> nodes_;

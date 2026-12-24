@@ -1,8 +1,12 @@
 #pragma once
 
+#include "Analyzers/SoundAnalyzerFeed.h"
+#include "Analyzers/SoundAnalyzersPanel.h"
 #include "SoundGraphAssetDropTarget.h"
 #include "SoundGraphEditing.h"
 #include "SoundGraphEditorChecker.h"
+#include "SoundGraphLiveUpdater.h"
+#include "SoundGraphPinValues.h"
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
@@ -54,6 +58,8 @@ class GraphCanvas;
 class GraphSessionModel;
 class GraphVisualRegistry;
 class ShellExtensions;
+class SoundAnalyzers;
+class SoundGraphEditorPreferences;
 class SoundGraphMembersView;
 class SoundPreviewPlayer;
 struct GraphContextMenuContext;
@@ -75,6 +81,7 @@ struct SoundGraphEditorWindowArgs {
     soundgraph::SoundGraphNodeRegistry* nodes = nullptr;
     SharedPtr<const GraphVisualRegistry> visuals;
     SoundPreviewPlayer* player = nullptr;
+    SoundGraphEditorPreferences* preferences = nullptr;
     // Patch 노드의 에셋을 여는 셸 재료다.
     AssetKindRegistry* kinds = nullptr;
     EditorNotifications* notifications = nullptr;
@@ -111,13 +118,32 @@ public:
     // 이 에셋의 재생을 멈추고 그래프와 세부 패널을 놓는다. 두 번째부터는 할 일이 없다.
     void Release() noexcept;
 
-    // 밀린 자동 검사와 멤버 목록 갱신을 한다(셸 프레임마다 — 3.60a.5절).
+    // 밀린 자동 검사, 재생 중인 그래프의 교체와 값 표시, 멤버 목록 갱신을 한다(셸 프레임마다
+    // — 3.60a.5, 3.60b.3절).
     void Update() noexcept;
     bool NeedsFrames() const noexcept;
+
+    // Analyzers 탭이다(Patch 창이면 Root가 null).
+    const SoundAnalyzersPanel& AnalyzersPanel() const noexcept {
+        return analyzersPanel_;
+    }
+
+    // Analyzers 탭의 값이다(Patch 창이면 null).
+    const SoundAnalyzers* Analyzers() const noexcept {
+        return analyzers_.Get();
+    }
 
     // Members 탭이다.
     SoundGraphMembersView* Members() const noexcept {
         return members_.Get();
+    }
+
+    SoundGraphPinValues& PinValues() noexcept {
+        return values_;
+    }
+
+    const SoundGraphLiveUpdater& LiveUpdater() const noexcept {
+        return live_;
     }
 
     const SoundGraphEditorChecker& Checker() const noexcept {
@@ -151,6 +177,8 @@ public:
 private:
     Result<void> BuildGraph(const SoundGraphEditorWindowArgs& args) noexcept;
     Result<void> BuildMembers(const SoundGraphEditorWindowArgs& args) noexcept;
+    // Analyzers 탭의 내용과 소리 받기를 잇는다. Patch 창은 할 일이 없다.
+    Result<void> BuildAnalyzers(const SoundGraphEditorWindowArgs& args) noexcept;
     // 캔버스에 끌어 놓은 것을 Members 탭과 에셋 놓기로 나눈다.
     Result<void> BuildDrop() noexcept;
     SoundGraphEditTarget EditTarget() const noexcept;
@@ -179,7 +207,19 @@ private:
     // clip을 만들어 그래프에 끌어 놓고 노드 메뉴와 놓인 노드의 화면을 남긴다. self-test
     // 프로젝트에서만 한다.
     bool SelfCheckDrop(const PanelSelfCheckContext& context) noexcept;
-    bool SelfCheckPlayback() noexcept;
+    bool SelfCheckPlayback(const PanelSelfCheckContext& context) noexcept;
+    // 만든 소리를 분석기에 바로 넣고 화면을 남긴다.
+    bool SelfCheckAnalyzers(const PanelSelfCheckContext& context) noexcept;
+    // 들리지 않는 낮은 사인파를 출력에 이어 재생하고 연결선에 세기가 보이는 화면을 남긴다. 출력
+    // 장치가 없으면 로그만 남기고 참이다.
+    bool SelfCheckPlayingWires(const PanelSelfCheckContext& context) noexcept;
+    // 노드 메뉴로 displayName 노드를 더하고 그 id를 준다.
+    bool AddSelfCheckNode(StringView displayName, Guid& node) noexcept;
+    // 보이는 그래프의 노드가 count개가 될 때까지 되돌린다.
+    bool UndoToNodeCount(usize count) noexcept;
+    // 노드 메뉴로 사인파와 이득을 더해 출력의 두 채널에 잇는다. wire는 사인파의 간선이다. 실패하면
+    // 앞의 편집이 남을 수 있다.
+    bool AddSelfCheckTone(nodegraph::GraphEdge& wire) noexcept;
     bool SelfCheckDiagnostics(const PanelSelfCheckContext& context) noexcept;
     // 보이는 그래프의 노드 수다. 읽지 못하면 거짓이다.
     bool CountNodes(usize& count) const noexcept;
@@ -212,6 +252,15 @@ private:
     SharedPtr<nodegraph::GraphTextContext> clipboardText_;
     Array<Name> outputTypes_;
     SoundGraphEditorChecker checker_;
+    // 재생 중인 그래프에 편집을 반영한다(Patch 창은 쓰지 않는다).
+    SoundGraphLiveUpdater live_;
+    // 핀 툴팁과 연결선의 값이다.
+    SoundGraphPinValues values_;
+    SoundGraphEditorPreferences* preferences_ = nullptr;
+    // 독 영역의 탭이 쥔 그림이 이 객체보다 오래 살 수 있어 함께 쥔다.
+    SharedPtr<SoundAnalyzers> analyzers_;
+    SoundAnalyzerFeed analyzerFeed_;
+    SoundAnalyzersPanel analyzersPanel_;
     SoundGraphAssetDropTarget assetDrop_;
     // 문맥 메뉴를 연 핀, 고른 노드들, 사용자다. 메뉴 항목이 쓴다.
     soundgraph::SoundGraphPinRef promotePin_;

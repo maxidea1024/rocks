@@ -12,8 +12,7 @@ ROCKS_STRUCT()
 struct SurfaceToonProperties {
     ROCKS_GENERATED_BODY()
 
-    // TODO(MPQ-ToonShading): 대상 에셋 클래스가 생기면 그 클래스로 검사한다(19.4.3절).
-    // 기대 클래스는 ToonProfile다(19.4.3절).
+    // toon profile 에셋(ToonProfile — 역할 ToonProfile, 비면 기본 profile, ToonShading 4절).
     ROCKS_PROPERTY(Edit, Category = "Material") MaterialAssetReference toonProfile;
 };
 

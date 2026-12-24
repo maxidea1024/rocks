@@ -1,3 +1,4 @@
+#include "NodeTakeover.h"
 #include "SoundNodeList.h"
 
 #include <Audio/AudioSignalPatchRing.h>
@@ -36,6 +37,8 @@ struct WaveWriterState {
     SoundGraphWaveWriterLink* link = nullptr;
     // 마지막으로 반영한 Enabled다(가장자리 검출 — Reset이면 거짓에서 다시 시작).
     bool enabled = false;
+    // 쓰기 칸을 이은 짝이다(3.60b절). scratch는 채널 × 블록이다.
+    NodeTakeover takeover;
 };
 
 Result<void> DescribeWaveWriter(const SoundNodeSettings& settings,
@@ -94,8 +97,10 @@ void DestroyWaveWriter(void* resource) noexcept {
     writer.~WaveWriterResource();
 }
 
-usize WaveWriterStateBytes(const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    return sizeof(WaveWriterState);
+usize WaveWriterStateBytes(const SoundNodeSettings& settings,
+                           const SoundNodeEnvironment&) noexcept {
+    return sizeof(WaveWriterState) +
+           static_cast<usize>(settings.ints[0]) * SoundGraphBlockFrames * sizeof(float);
 }
 
 void InitWaveWriter(void* state, const SoundNodeSettings&,
@@ -104,6 +109,66 @@ void InitWaveWriter(void* state, const SoundNodeSettings&,
     writer.link = environment.resource != nullptr
                       ? static_cast<WaveWriterResource*>(environment.resource)->link
                       : nullptr;
+}
+
+// 쓰기 칸을 맞바꾸어 같은 파일에 이어 쓴다(3.60b절). 옛 인스턴스는 놓일 때 새 칸을 놓는다. 공급자가
+// 다르면(다른 장치) 잇지 않고 새 파일로 시작한다.
+void CarryWaveWriter(SoundNodeCarry& carry) noexcept {
+    if (carry.toResource == nullptr || carry.fromResource == nullptr) {
+        return;
+    }
+
+    WaveWriterResource& toResource = *static_cast<WaveWriterResource*>(carry.toResource);
+    WaveWriterResource& fromResource = *static_cast<WaveWriterResource*>(carry.fromResource);
+    if (toResource.link == nullptr || fromResource.link == nullptr ||
+        toResource.host != fromResource.host) {
+        return;
+    }
+
+    const WaveWriterResource previous = fromResource;
+    fromResource = toResource;
+    toResource = previous;
+    WaveWriterState& to = carry.To<WaveWriterState>();
+    WaveWriterState& from = carry.From<WaveWriterState>();
+    to.link = from.link;
+    to.enabled = from.enabled;
+    LinkNodeTakeover(to.takeover, from.takeover, reinterpret_cast<uint8*>(&to + 1));
+}
+
+// 표본을 쓰기 칸에 넣는다. 통째로 못 넣으면 링이 버리고 dropped를 센다(마커에는 넣은 frame만
+// 센다).
+void PushWaveBlock(SoundGraphWaveWriterLink& link, const float* const* inputs, uint32 channels,
+                   uint32 frames) noexcept {
+    if (link.ring->Write(inputs, channels, frames)) {
+        link.framesWritten += frames;
+    }
+}
+
+// 칸을 넘긴 옛 노드다: 새 노드가 이 블록을 썼으면 두 입력을 페이드 이득으로 섞어 한 번 넣는다.
+// 파일을 여닫는 일은 새 노드만 한다.
+void MixRetiringWave(void* state, const SoundNodeContext& context) noexcept {
+    WaveWriterState& writer = *static_cast<WaveWriterState*>(state);
+    if (!writer.takeover.next->filled) {
+        return;
+    }
+
+    const auto channels = static_cast<uint32>(context.settings->ints[0]);
+    const auto* incoming = reinterpret_cast<const float*>(writer.takeover.next->scratch);
+    auto* mixed = reinterpret_cast<float*>(static_cast<uint8*>(state) + sizeof(WaveWriterState));
+    const float* inputs[MaxWaveWriterChannels] = {};
+    for (uint32 channel = 0; channel < channels; ++channel) {
+        const float* own = context.AudioIn(FirstAudioInput + channel);
+        const float* fresh = incoming + channel * SoundGraphBlockFrames;
+        float* target = mixed + channel * SoundGraphBlockFrames;
+        for (uint32 frame = 0; frame < context.frames; ++frame) {
+            const float gain = context.fade.IncomingGain(frame);
+            target[frame] = fresh[frame] * gain + own[frame] * (1.0f - gain);
+        }
+
+        inputs[channel] = target;
+    }
+
+    PushWaveBlock(*writer.link, inputs, channels, context.frames);
 }
 
 // prefix를 사건에 복사한다(SoundGraphWavePrefixBytes를 넘으면 글자 경계에서 자른다).
@@ -130,6 +195,13 @@ void ExecuteWaveWriter(void* state, const SoundNodeContext& context) noexcept {
     if (link == nullptr) {
         return;
     }
+
+    if (writer.takeover.Follows(context)) {
+        MixRetiringWave(state, context);
+        return;
+    }
+
+    writer.takeover.filled = false;
 
     // 사건을 못 넣으면(사건 링 가득) 이 블록은 표본도 넣지 않고 다음 블록에 다시 시도한다(순서
     // 유지).
@@ -170,10 +242,19 @@ void ExecuteWaveWriter(void* state, const SoundNodeContext& context) noexcept {
         inputs[channel] = context.AudioIn(FirstAudioInput + channel);
     }
 
-    // 통째로 못 넣으면 링이 버리고 dropped를 센다(표지에는 넣은 frame만 센다).
-    if (link->ring->Write(inputs, channels, context.frames)) {
-        link->framesWritten += context.frames;
+    if (!writer.takeover.Leads(context)) {
+        PushWaveBlock(*link, inputs, channels, context.frames);
+        return;
     }
+
+    // 페이드 동안에는 뒤에 도는 옛 노드가 섞어 넣는다.
+    auto* scratch = reinterpret_cast<float*>(writer.takeover.scratch);
+    for (uint32 channel = 0; channel < channels; ++channel) {
+        platform::MemoryCopy(scratch + channel * SoundGraphBlockFrames, inputs[channel],
+                             context.frames * sizeof(float));
+    }
+
+    writer.takeover.filled = true;
 }
 
 } // namespace
@@ -184,6 +265,7 @@ const SoundNodeType WaveWriterNode{"Sound.WaveWriter",
                                    &WaveWriterStateBytes,
                                    &InitWaveWriter,
                                    &ExecuteWaveWriter,
+                                   &CarryWaveWriter,
                                    nullptr,
                                    nullptr,
                                    &WaveWriterResourceBytes,

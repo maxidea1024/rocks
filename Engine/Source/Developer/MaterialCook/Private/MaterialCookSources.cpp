@@ -23,6 +23,8 @@
 #include <Material/ParameterCollectionFlatten.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
+#include <Material/ToonProfile.generated.h>
+#include <Material/ToonProfile.h>
 #include <MaterialCompiler/MaterialColorCurveSnapshot.h>
 #include <MaterialCompiler/MaterialCurveAtlasSnapshot.h>
 #include <MaterialCompiler/MaterialGraphSnapshot.h>
@@ -354,6 +356,17 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
             // 원인(클래스 불일치)을 먼저 남긴다.
             Log::Warning(LogMaterialCook,
                          "Subsurface profile reference {Asset} is not a SubsurfaceProfile asset",
+                         reference.asset);
+            return Result<void>::Success();
+        }
+
+        reference.object = object.Value();
+        return Result<void>::Success();
+    case MaterialAssetReferenceRole::ToonProfile:
+        // 규칙은 SubsurfaceProfile과 같다(ToonShading 4.2절).
+        if (!type.Value().IsA(TypeIdOf<ToonProfile>())) {
+            Log::Warning(LogMaterialCook,
+                         "Toon profile reference {Asset} is not a ToonProfile asset",
                          reference.asset);
             return Result<void>::Success();
         }

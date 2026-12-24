@@ -42,6 +42,7 @@ namespace rocks {
 class AssetIndex;
 class CookDependencyOpener;
 class ObjectRegistry;
+class SoundGraph;
 struct AssetDiagnostic;
 
 } // namespace rocks
@@ -51,7 +52,7 @@ namespace rocks::soundgraph {
 class SoundGraphPatchProvider;
 
 // 문서가 쓰는 에셋 id다(목록마다 id 순, 중복 없음, 0 제외).
-struct SoundGraphReferenceIds {
+struct ROCKS_SOUNDGRAPHTOOLS_API SoundGraphReferenceIds {
     explicit SoundGraphReferenceIds(Allocator& allocator) noexcept
         : clips(allocator), waveTableBanks(allocator), modulators(allocator),
           modulationParameters(allocator), signalBuses(allocator) {
@@ -62,6 +63,9 @@ struct SoundGraphReferenceIds {
     Array<Guid> modulators;
     Array<Guid> modulationParameters;
     Array<Guid> signalBuses;
+
+    // other의 id가 모두 여기에 있는지다(목록마다 따로 본다).
+    bool Contains(const SoundGraphReferenceIds& other) const noexcept;
 };
 
 // 문서와 patches가 주는 Patch 문서(중첩 포함)의 id를 out에 채운다(먼저 비운다 —
@@ -70,6 +74,13 @@ ROCKS_SOUNDGRAPHTOOLS_API Result<void>
 CollectSoundGraphReferenceIds(const nodegraph::GraphDocument& document, Allocator& allocator,
                               SoundGraphReferenceIds& out,
                               const SoundGraphPatchProvider* patches = nullptr) noexcept;
+
+// graph의 배열 다섯이 가리키는 에셋 id를 배열 순서대로 out에 채운다(먼저 비운다). 컴파일이 쓰는
+// 테이블과 같다. 오류: 객체를 찾지 못함·대표 에셋이 아님(id 0) InvalidArgument, 할당 실패.
+ROCKS_SOUNDGRAPHTOOLS_API Result<void> SoundGraphTableIds(const SoundGraph& graph,
+                                                          ObjectRegistry& registry,
+                                                          const ObjectAccessContext& access,
+                                                          SoundGraphReferenceIds& out) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
 

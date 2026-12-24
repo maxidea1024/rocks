@@ -77,6 +77,7 @@ Result<void> FillMixBusLink(const MixBus& bus, MixBusLinkValue& link, Allocator&
     }
 
     link.key = AudioObjectKey(bus.Handle());
+    link.asset = bus.Id();
     link.outputVolume = audio::DecibelsToLinear(bus.outputVolumeDb);
     link.wetLevel = audio::DecibelsToLinear(bus.wetLevelDb);
     link.dryLevel = audio::DecibelsToLinear(bus.dryLevelDb);

@@ -175,12 +175,17 @@ public:
 
 private:
     void ReleaseScene() noexcept;
+    // 월드 표시다(AudioVisualization.cpp — 3.61.4절). audio.visualize가 켜진 동안 들여다보기를 쥐고
+    // 프레임마다 이 scene의 것만 그린다.
+    void Visualize(World& world) noexcept;
+    void StopVisualizing() noexcept;
 
     AudioEngineSubsystem* engine_ = nullptr;
     // Initialize가 받은 World다(SpawnSoundAttached — Deinitialize가 비운다).
     World* world_ = nullptr;
     // 이 World가 base 믹스를 바꿨다(끝날 때 엔진 기본으로 되돌린다).
     bool changedBaseMix_ = false;
+    bool visualizing_ = false;
     AudioSceneId scene_;
 };
 

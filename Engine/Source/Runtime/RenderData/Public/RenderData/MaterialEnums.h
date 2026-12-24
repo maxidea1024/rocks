@@ -57,7 +57,10 @@ enum class ShadingModel : uint8 {
     Cloth = 8,
     Eye = 9,
     SingleLayerWater = 10,
-    ThinTranslucent = 11
+    ThinTranslucent = 11,
+    // Toon BSDF다(ToonShading 문서 — UE는 Substrate BSDF라 이 번호가 없다). 12는 UE MSM_Strata라
+    // 비운다.
+    Toon = 13
 };
 
 // shading model 번호의 상한(4 bit)이다.

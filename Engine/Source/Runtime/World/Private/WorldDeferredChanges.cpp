@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/World.h>
@@ -56,6 +57,28 @@ Result<void> World::DeferChange(ObjectHandle object, DeferredChangeKind kind, bo
     }
 
     *queued |= bit;
+    return Result<void>::Success();
+}
+
+Result<void> World::CollectRequestedDestroys(Array<ObjectHandle>& out) const noexcept {
+    for (const Array<DeferredChange>* queue : {&applyingChanges_, &deferredChanges_}) {
+        for (const DeferredChange& change : *queue) {
+            if (!change.actor || change.kind != DeferredChangeKind::Destroy) {
+                continue;
+            }
+
+            // 이미 적용했거나 다른 길로 끝난 것은 뺀다.
+            const ActorRecord* record = FindActorRecord(change.object);
+            if (record == nullptr || record->state == ActorState::PendingDestroy) {
+                continue;
+            }
+
+            if (auto pushed = out.TryPushBack(change.object); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -129,8 +152,8 @@ void World::ApplyDeferredChange(const DeferredChange& change) noexcept {
         applied =
             change.actor ? ApplyActorEnabled(change.object) : ApplyComponentEnabled(change.object);
     } else {
-        applied = change.actor ? DestroyActorFor(change.object, EndPlayReason::Destroyed)
-                               : MarkComponentDestroy(change.object);
+        applied =
+            change.actor ? DestroyActorByGame(change.object) : MarkComponentDestroy(change.object);
     }
 
     // 먼저 적용된 파괴로 대상이 이미 사라졌으면 할 일이 없다(정상 경합 — 파괴 대기 대상은 두 경로가

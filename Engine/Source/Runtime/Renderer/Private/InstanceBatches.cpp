@@ -34,6 +34,7 @@ struct BatchEntry {
 constexpr uint32 BatchFlagNoDecals = 1u << 0;
 constexpr uint32 BatchFlagCastContactShadow = 1u << 1;
 constexpr uint32 BatchFlagAlphaHoldout = 1u << 2;
+constexpr uint32 BatchFlagSelfShadowOnly = 1u << 3;
 // custom depth 묶음의 passKey 배치(51.9.5절 PP6b)다: 아래 8 bit가 스텐실 값, 그 위가 쓰기 방식이다.
 constexpr uint32 BatchStencilValueMask = 0xFFu;
 constexpr uint32 BatchStencilMaskShift = 8;
@@ -92,12 +93,16 @@ bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept {
     return false;
 }
 
+bool HasInstanceVelocity(const RenderScene& scene, uint32 row) noexcept {
+    return scene.WorldOffsetWritesVelocity(row) || IsInstanceMoving(scene, row);
+}
+
 Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene,
                                         Span<const uint32> visibleRows, MeshPass pass,
                                         const Vec3d& cameraLocation, usize maxIndices,
                                         Allocator& scratch, Array<uint32>& indices,
-                                        Array<InstanceBatch>& batches,
-                                        Array<uint32>* candidates) noexcept {
+                                        Array<InstanceBatch>& batches, Array<uint32>* candidates,
+                                        uint32 hiddenFlags) noexcept {
     // 정렬 항목(거리 제곱 — 내림차순)이다.
     struct TranslucentEntry {
         double distanceSquared = 0.0;
@@ -109,7 +114,7 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
     Array<TranslucentEntry> entries(scratch);
     for (const uint32 row : visibleRows) {
         const uint32 gpuRow = gpuScene.GpuRowOf(row);
-        if (gpuRow == NoGpuSceneRow) {
+        if (gpuRow == NoGpuSceneRow || (scene.Flags(row) & hiddenFlags) != 0) {
             continue;
         }
 
@@ -181,12 +186,14 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                                      usize maxIndices, Allocator& scratch, Array<uint32>& indices,
                                      Array<InstanceBatch>& batches, bool movingOnly,
                                      Array<uint32>* candidates, uint32 candidateGroup,
-                                     const InstanceScreenSizeLimit* sizeLimit) noexcept {
+                                     const InstanceScreenSizeLimit* sizeLimit,
+                                     uint32 hiddenFlags) noexcept {
     Array<BatchEntry> entries(scratch);
     for (usize candidate = 0; candidate < visibleRows.Size(); ++candidate) {
         const uint32 row = visibleRows[candidate];
         const uint32 gpuRow = gpuScene.GpuRowOf(row);
-        if (gpuRow == NoGpuSceneRow || (movingOnly && !IsInstanceMoving(scene, row))) {
+        if (gpuRow == NoGpuSceneRow || (movingOnly && !HasInstanceVelocity(scene, row)) ||
+            (scene.Flags(row) & hiddenFlags) != 0) {
             continue;
         }
 
@@ -211,7 +218,8 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             // item을 다시 만들지 않는다).
             // contact shadow 시전(34.2절 RS10e1 — UE proxy CastShadow ∧ bCastContactShadow)도 base
             // pass만 나눈다(그리기마다 GBuffer per-object 값 하나). holdout(46.5절 HO2)은 base
-            // pass와 물 pass(46.8절 HO5 — UE 물도 불투명 base pass다)만 나눈다(그리기 flag 하나).
+            // pass·하늘(53.2절)과 물 pass(46.8절 HO5 — UE 물도 불투명 base pass다)만 나눈다(그리기
+            // flag 하나).
             const uint32 instanceFlags = scene.Flags(row);
             uint32 passKey = 0;
             if (pass == MeshPass::BasePass) {
@@ -220,9 +228,23 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                                    (instanceFlags & RenderInstanceNoContactShadow) == 0
                                ? BatchFlagCastContactShadow
                                : 0u;
+                // 자기 전용 그림자를 받는 표지(53.3절)도 그리기마다 하나다.
+                passKey |= (instanceFlags & RenderInstanceCastShadow) != 0 &&
+                                   (instanceFlags & RenderInstanceSelfShadowOnly) != 0
+                               ? BatchFlagSelfShadowOnly
+                               : 0u;
             }
 
-            if (pass == MeshPass::BasePass || pass == MeshPass::SingleLayerWater) {
+            // 양면 시전(53.3절)은 그림자 묶음의 cull만 끈다.
+            const bool shadowPass =
+                pass == MeshPass::ShadowDepth || pass == MeshPass::ShadowMaterial;
+            const graphics::CullMode cull =
+                shadowPass && (instanceFlags & RenderInstanceCastShadowTwoSided) != 0
+                    ? graphics::CullMode::None
+                    : key.cull;
+
+            if (pass == MeshPass::BasePass || pass == MeshPass::Sky ||
+                pass == MeshPass::SingleLayerWater) {
                 passKey |=
                     (instanceFlags & RenderInstanceAlphaHoldout) != 0 ? BatchFlagAlphaHoldout : 0u;
             }
@@ -238,7 +260,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                 scene.Kind(row) == RenderInstanceKind::SkinnedMesh ? row : NoSkinRow;
             if (auto pushed = entries.TryPushBack(
                     BatchEntry{key.mesh.slot.index, key.mesh.slot.generation,
-                               static_cast<uint32>(key.cull), key.material.slot.index,
+                               static_cast<uint32>(cull), key.material.slot.index,
                                key.material.slot.generation, key.section, passKey, skinRow, row,
                                gpuRow, static_cast<uint32>(item), static_cast<uint32>(candidate)});
                 !pushed) {
@@ -281,7 +303,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
         const uint32 passKey = entries[begin].passKey;
         InstanceBatch batch{pass,
                             key.mesh,
-                            key.cull,
+                            static_cast<graphics::CullMode>(entries[begin].cull),
                             key.material,
                             key.section,
                             static_cast<uint32>(indices.Size()),
@@ -295,6 +317,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             batch.receivesDecals = (passKey & BatchFlagNoDecals) == 0;
             batch.castContactShadow = (passKey & BatchFlagCastContactShadow) != 0;
             batch.alphaHoldout = (passKey & BatchFlagAlphaHoldout) != 0;
+            batch.selfShadowOnly = (passKey & BatchFlagSelfShadowOnly) != 0;
         }
 
         if (auto pushed = batches.TryPushBack(batch); !pushed) {

@@ -6,8 +6,13 @@
 #include "EditorAudioLog.h"
 #include "AudioEditorRegistration.h"
 
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorAudio/AudioInspectorUserSettings.generated.h>
+#include <EditorAudio/AudioInspectorUserSettings.h>
+#include <EditorAudio/SoundGraphEditorUserSettings.generated.h>
+#include <EditorAudio/SoundGraphEditorUserSettings.h>
 #include <EditorShellApi/EditorShell.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
@@ -22,6 +27,17 @@ namespace {
 class EditorAudioModule final : public ModuleImplementation {
 public:
     EditorAudioModule() noexcept : registration_(allocator_) {
+    }
+
+    // SoundGraph 편집기와 Audio Inspector의 사용자 설정을 등록한다(3.60b.5·3.61.5절).
+    // HostSettings가 Startup보다 먼저 부른다.
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        if (auto registered = context.RegisterSettings<SoundGraphEditorUserSettings>();
+            !registered) {
+            return registered;
+        }
+
+        return context.RegisterSettings<AudioInspectorUserSettings>();
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {

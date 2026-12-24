@@ -6,6 +6,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Curves/TangentCurve.h>
+#include <Object/AssetId.h>
 
 // 믹서 버스 스냅숏이다(Docs/Design/AudioSystem 3.45.7절). 게임 스레드의 MixBus::MakeRef가 만들고
 // 재생 스냅숏·엔진 API가 공유 참조로 싣는다. 제어 쪽이 Registry 없이 읽는다.
@@ -15,6 +16,8 @@ namespace rocks {
 struct MixBusLinkValue {
     // 버스 객체의 AudioObjectKey다(0이 아니다).
     uint64 key = 0;
+    // 버스 에셋이다(진단이 이름을 찾는다 — 저장하지 않은 버스면 null).
+    AssetId asset;
     float outputVolume = 1.0f;
     float wetLevel = 1.0f;
     float dryLevel = 0.0f;

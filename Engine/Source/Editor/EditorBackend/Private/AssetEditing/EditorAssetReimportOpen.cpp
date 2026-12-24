@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <ReflectionText/TextDiagnostics.h>
 
@@ -32,28 +33,10 @@ private:
 // 실패한 재임포트를 처음으로 돌린다: 값을 되돌리고 이번에 연·만든 패키지를 닫는다. 되돌리지
 // 못했으면 닫지 않는다(고친 내용을 조용히 버리지 않는다).
 void RestoreFailedReimport(TransactionHistory& history, uint64 transaction, EditorPackageSet& set,
-                           Span<const AssetId> before, StringView path) noexcept {
-    auto canceled = history.Cancel(transaction);
-    if (!canceled) {
+                           Span<const AssetId> before, StringView title, StringView path) noexcept {
+    if (!CancelFailedEdit(history, transaction, title)) {
         Log::Error(LogEditorBackend,
-                   "The failed reimport of '{Path}' could not be reverted ({Error}); the packages "
-                   "it opened stay open",
-                   path, ErrorCodeName(canceled.Error()));
-        // 취소하지 못한 Transaction을 열어 두지 않는다(사용자가 실행 취소로 되돌릴 수 있다).
-        if (auto ended = history.End(transaction); !ended) {
-            Log::Error(LogEditorBackend, "The reimport transaction could not be closed ({Error})",
-                       ErrorCodeName(ended.Error()));
-        }
-
-        return;
-    }
-
-    const TransactionOutcome& outcome = canceled.Value();
-    if (outcome.objects.failed != 0 || outcome.structuralFailed != 0 || outcome.incomplete) {
-        Log::Error(LogEditorBackend,
-                   "The failed reimport of '{Path}' left {Count} object(s) changed ({Error}); the "
-                   "packages it opened stay open",
-                   path, outcome.objects.failed, ErrorCodeName(outcome.objects.firstError));
+                   "The packages opened by the failed reimport of '{Path}' stay open", path);
         return;
     }
 
@@ -125,7 +108,8 @@ Result<void> EditorAssetSession::ReimportOpen(StringView path, StringView newSou
     // 성공한 뒤 기록이 실패하지 않게 단계 자리를 먼저 잡는다.
     const uint64 transaction = begun.Value();
     if (auto reserved = history.ReserveStructural(); !reserved) {
-        RestoreFailedReimport(history, transaction, set, before.View(), target.Value().Text());
+        RestoreFailedReimport(history, transaction, set, before.View(), title.View(),
+                              target.Value().Text());
         return reserved;
     }
 
@@ -152,7 +136,8 @@ Result<void> EditorAssetSession::ReimportOpen(StringView path, StringView newSou
 
     if (!done) {
         history.CancelReservation(1);
-        RestoreFailedReimport(history, transaction, set, before.View(), target.Value().Text());
+        RestoreFailedReimport(history, transaction, set, before.View(), title.View(),
+                              target.Value().Text());
         return done;
     }
 

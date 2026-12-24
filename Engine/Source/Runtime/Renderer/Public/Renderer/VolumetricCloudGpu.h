@@ -275,12 +275,15 @@ struct VolumetricCloudHighQualityInputs {
 };
 
 // AP pass의 대기 자원이다: 장면 투과율·다중 산란 LUT와 대기 광원 0·1의 구름 그림자 맵·구름 sky AO
-// 맵(맵이 없으면 검정 1×1 — null은 거부)이다.
+// 맵(맵이 없으면 검정 1×1 — null은 거부), 대기 광원의 불투명 그림자(53.6절)가 읽는 view 광원
+// 데이터와 그림자 atlas(null은 거부)다.
 struct VolumetricCloudAerialPerspectiveResources {
     GraphTexture transmittanceLut;
     GraphTexture multiScatteringLut;
     GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
     GraphTexture cloudSkyAoMap;
+    GraphBufferView opaqueLightData;
+    GraphTexture opaqueShadowAtlas;
 };
 
 // 구름 위 안개 pass의 자원이다: 먼 하늘빛 LUT(height fog — 대기가 없으면 1×1 검정)와 볼륨 안개

@@ -108,6 +108,10 @@
       "source": "Type Versions",
       "context": "rocks::PrefabOverrideSet::typeVersions DisplayName"
     },
+    "55ac20af-38f4-de07-12f0-8bf7f5548660": {
+      "source": "Level Instance Guid",
+      "context": "rocks::PrefabPlacement::levelInstanceGuid DisplayName"
+    },
     "55c583b4-31e7-4332-b75a-bcef393af566": {
       "source": "Cooked Node Paths",
       "context": "rocks::PrefabAsset::cookedNodePaths DisplayName"

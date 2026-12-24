@@ -73,7 +73,7 @@ Result<NativeCommands> D3D11Device::BeginNativeCommands() noexcept {
 
     const TimestampRange stamps = timestamps_.OpenRange();
     if (stamps.count != 0 && openDisjoint_ == nullptr) {
-        openDisjoint_ = disjointQueries_[stamps.first / MaxTimestampsPerFrame].Get();
+        openDisjoint_ = disjointQueries_[stamps.slot].Get();
         immediate_->Begin(openDisjoint_);
     }
 

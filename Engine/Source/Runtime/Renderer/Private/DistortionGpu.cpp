@@ -12,6 +12,9 @@
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <RendererShaders/RoughRefractionShaderParameters.h>
+#include <RendererShaders/RoughRefractionShaderParameters.shaderparams.h>
+#include <RendererShaders/RoughRefractionShaderTypes.h>
 
 // 굴절 적용 pass다(Docs/Design/Renderer 28.4절 RS5c).
 namespace rocks::render {
@@ -26,8 +29,7 @@ struct DistortionApplyRecord {
     SharedConstantBindings bindings;
     SharedConstantSlotMap slotMap;
     const ShaderResourceMap* resourceMap = nullptr;
-    // 표본 수·분리에 맞는 파라미터 구조체(DistortionApplyParameters·DistortionApplyMsaaParameters·
-    // DistortionApplyCompositeParameters)다.
+    // 고른 셰이더의 파라미터 구조체다.
     const void* parameters = nullptr;
     graphics::Viewport viewport;
     graphics::ScissorRect scissor;
@@ -35,7 +37,65 @@ struct DistortionApplyRecord {
     uint32* failures = nullptr;
     // 분리 반투명 합성판인지다(실패 문구).
     bool separated = false;
+    // 거친 굴절 판인지와 그 root 상수다(53.10절 FU10).
+    bool rough = false;
+    RoughRefractionApplyConstants roughConstants{};
 };
+
+Result<void> OpenDistortionComposite(Allocator& allocator, ShaderSet& shaders,
+                                     const SharedConstantSlotTable& slots, uint32 vertexEntry,
+                                     const FullscreenPixelType& type, const char* what,
+                                     FullscreenPixelShader& out) noexcept {
+    auto entry = shaders.FindEntry(type.type.hash, shader::NoVertexInputType);
+    if (!entry) {
+        Log::Error(LogRenderer,
+                   "Renderer distortion needs {Type} in the engine shader set (recook the engine "
+                   "shaders): {Error}",
+                   type.type.name, ErrorCodeName(entry.Error()));
+        return Result<void>::Failure(entry.Error());
+    }
+
+    return OpenFullscreenPixelShader(allocator, shaders, slots, vertexEntry, entry.Value(),
+                                     type.layout, type.bindings, what, out);
+}
+
+graphics::SamplerDesc RoughRefractionBackgroundSampler() noexcept {
+    graphics::SamplerDesc sampler;
+    sampler.filter = graphics::Filter::Trilinear;
+    sampler.addressU = graphics::AddressMode::Clamp;
+    sampler.addressV = graphics::AddressMode::Clamp;
+    sampler.addressW = graphics::AddressMode::Clamp;
+    return sampler;
+}
+
+// 적용 pass의 파라미터를 만든다. 판마다 구조체가 다르고 같은 이름의 칸을 가진다. 자리가 없으면
+// null이다.
+template <typename Parameters>
+const void* MakeDistortionApplyParameters(RenderGraph& graph, const DistortionApplyInputs& inputs,
+                                          GraphTexture copy) noexcept {
+    Parameters* parameters = graph.AllocateParameters<Parameters>();
+    if (parameters == nullptr) {
+        return nullptr;
+    }
+
+    parameters->distortion.texture = inputs.distortion;
+    parameters->sceneColorCopy.texture = copy;
+    if constexpr (requires { parameters->refractionBackground; }) {
+        parameters->refractionVarianceCoverage.texture = inputs.rough.varianceCoverage;
+        parameters->refractionDistance.texture = inputs.rough.distance;
+        parameters->refractionBackground.texture = inputs.rough.background;
+        parameters->refractionBackground.sampler =
+            SamplerOverride::Of(RoughRefractionBackgroundSampler());
+        parameters->refractionBlueNoise.texture = inputs.rough.blueNoise;
+    }
+
+    if constexpr (requires { parameters->translucentColor; }) {
+        parameters->translucentColor.texture = inputs.translucentColor;
+        parameters->translucentTransmittance.texture = inputs.translucentTransmittance;
+    }
+
+    return parameters;
+}
 
 } // namespace
 
@@ -64,20 +124,36 @@ Result<void> OpenDistortion(Allocator& allocator, ShaderSet& shaders,
         return pixels;
     }
 
-    auto composite =
-        shaders.FindEntry(DistortionApplyCompositePixelType.hash, shader::NoVertexInputType);
-    if (!composite) {
-        Log::Error(LogRenderer,
-                   "Renderer distortion needs DistortionApplyCompositePixel in the engine shader "
-                   "set (recook the engine shaders): {Error}",
-                   ErrorCodeName(composite.Error()));
-        return Result<void>::Failure(composite.Error());
+    const FullscreenPixelType composite{
+        DistortionApplyCompositePixelType,
+        shader::ShaderParameterLayoutOf<DistortionApplyCompositeParameters>()};
+    if (auto compositeOpened =
+            OpenDistortionComposite(allocator, shaders, slots, opened.vertexEntry, composite,
+                                    "distortion composite", opened.composite);
+        !compositeOpened) {
+        return compositeOpened;
     }
 
-    if (auto compositeOpened = OpenFullscreenPixelShader(
-            allocator, shaders, slots, opened.vertexEntry, composite.Value(),
-            shader::ShaderParameterLayoutOf<DistortionApplyCompositeParameters>(),
-            graphics::PipelineBindingNames{}, "distortion composite", opened.composite);
+    // 거친 굴절 판(53.10절 FU10)이다.
+    const FullscreenPixelType roughSingle{
+        RoughRefractionApplyPixelType,
+        shader::ShaderParameterLayoutOf<RoughRefractionApplyParameters>()};
+    const FullscreenPixelType roughMsaa{
+        RoughRefractionApplyMsaaPixelType,
+        shader::ShaderParameterLayoutOf<RoughRefractionApplyMsaaParameters>()};
+    if (auto pixels = OpenSampledFullscreenPixelShaders(allocator, shaders, slots,
+                                                        opened.vertexEntry, roughSingle, roughMsaa,
+                                                        "rough refraction", opened.roughPixel);
+        !pixels) {
+        return pixels;
+    }
+
+    const FullscreenPixelType roughComposite{
+        RoughRefractionApplyCompositePixelType,
+        shader::ShaderParameterLayoutOf<RoughRefractionApplyCompositeParameters>()};
+    if (auto compositeOpened =
+            OpenDistortionComposite(allocator, shaders, slots, opened.vertexEntry, roughComposite,
+                                    "rough refraction composite", opened.roughComposite);
         !compositeOpened) {
         return compositeOpened;
     }
@@ -106,9 +182,20 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const RoughRefractionApplyInputs& roughInputs = inputs.rough;
+    const bool rough = !roughInputs.background.IsNull();
+    if (rough && (roughInputs.varianceCoverage.IsNull() || roughInputs.distance.IsNull() ||
+                  roughInputs.blueNoise.IsNull())) {
+        Log::Error(LogRenderer,
+                   "Renderer rough refraction has a background but no variance, distance or blue "
+                   "noise texture; the scene color is not refracted");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const FullscreenPixelShader& composite = rough ? opened.roughComposite : opened.composite;
+    const SampledFullscreenPixelShaders& sampled = rough ? opened.roughPixel : opened.pixel;
     const FullscreenPixelShader* pixel =
-        separated ? (opened.composite.IsOpen() ? &opened.composite : nullptr)
-                  : opened.pixel.For(inputs.sampleCount);
+        separated ? (composite.IsOpen() ? &composite : nullptr) : sampled.For(inputs.sampleCount);
     // 렌더러는 표본 수 판정에서 sampleRateShading과 열린 표본별 판을 요구하므로(31.9절 RS8b2) 이
     // Error는 호출 계약 위반에서만 난다(프레임마다 반복되지 않는다).
     if (pixel == nullptr) {
@@ -129,6 +216,7 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
     pipeline.vertexEntry = opened.vertexEntry;
     pipeline.state.sampleCount = inputs.sampleCount;
     pipeline.state.blend[0].writeMask = DistortionApplyWriteMask(inputs.preserveAlpha);
+    pipeline.state.drawConstantBytes = rough ? sizeof(RoughRefractionApplyConstants) : 0;
     // 파이프라인은 이 자리(소유 스레드)에서 얻는다(기록 함수는 worker에서 돌 수 있다 — RG3).
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {
@@ -171,27 +259,21 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
         return Result<void>::Failure(added.Error());
     }
 
-    // 표본 수에 맞는 파라미터 구조체다(두 구조체는 텍스처 종류만 다르다).
-    const auto fill = [&inputs, destination](auto* parameters) noexcept {
-        if (parameters != nullptr) {
-            parameters->distortion.texture = inputs.distortion;
-            parameters->sceneColorCopy.texture = destination;
-        }
+    using MakeParameters =
+        const void* (*)(RenderGraph&, const DistortionApplyInputs&, GraphTexture) noexcept;
+    const bool multisampled = inputs.sampleCount > 1;
+    MakeParameters make = nullptr;
+    if (rough) {
+        make = separated ? &MakeDistortionApplyParameters<RoughRefractionApplyCompositeParameters>
+               : multisampled ? &MakeDistortionApplyParameters<RoughRefractionApplyMsaaParameters>
+                              : &MakeDistortionApplyParameters<RoughRefractionApplyParameters>;
+    } else {
+        make = separated      ? &MakeDistortionApplyParameters<DistortionApplyCompositeParameters>
+               : multisampled ? &MakeDistortionApplyParameters<DistortionApplyMsaaParameters>
+                              : &MakeDistortionApplyParameters<DistortionApplyParameters>;
+    }
 
-        return static_cast<const void*>(parameters);
-    };
-    const auto fillComposite = [&inputs, &fill](DistortionApplyCompositeParameters* parameters) {
-        if (parameters != nullptr) {
-            parameters->translucentColor.texture = inputs.translucentColor;
-            parameters->translucentTransmittance.texture = inputs.translucentTransmittance;
-        }
-
-        return fill(parameters);
-    };
-    const void* parameters =
-        separated ? fillComposite(graph.AllocateParameters<DistortionApplyCompositeParameters>())
-        : inputs.sampleCount == 1 ? fill(graph.AllocateParameters<DistortionApplyParameters>())
-                                  : fill(graph.AllocateParameters<DistortionApplyMsaaParameters>());
+    const void* parameters = make(graph, inputs, destination);
     auto failures = graph.Arena().TryNew<uint32>(0u);
     if (parameters == nullptr || !failures) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -209,6 +291,15 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
             .Texture(inputs.translucentTransmittance, graphics::ResourceAccess::SrvGraphics);
     }
 
+    if (rough) {
+        accesses.Texture(roughInputs.varianceCoverage, graphics::ResourceAccess::SrvGraphics)
+            .Texture(roughInputs.distance, graphics::ResourceAccess::SrvGraphics)
+            .Texture(roughInputs.background, graphics::ResourceAccess::SrvGraphics)
+            .Texture(roughInputs.blueNoise, graphics::ResourceAccess::SrvGraphics);
+    }
+
+    RoughRefractionApplyConstants roughConstants{};
+    roughConstants.refractionBlur = {roughInputs.maxMip, roughInputs.dithering, 0.0f, 0.0f};
     DistortionApplyRecord record{
         *inputs.bindings,
         pixel->slotMap,
@@ -223,7 +314,9 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
             static_cast<uint32>(inputs.renderSize.x), static_cast<uint32>(inputs.renderSize.y)},
         handle.Value(),
         failures.Value(),
-        separated};
+        separated,
+        rough,
+        roughConstants};
     auto added = graph.AddPass(
         DistortionApplyPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
         [record](GraphPassContext& pass) noexcept {
@@ -233,7 +326,11 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
             commands.SetScissor(record.scissor);
             // 묶기가 실패하면 그리지 않는다(SceneColor는 굴절 전 그대로, 분리 반투명이면 반투명도
             // 빠진다 — 그래프마다 Error 한 번).
-            if (!record.bindings.Apply(commands, record.slotMap) ||
+            const bool constants =
+                !record.rough ||
+                commands.SetDrawConstants(graphics::DrawConstantBytes(record.roughConstants))
+                    .IsOk();
+            if (!constants || !record.bindings.Apply(commands, record.slotMap) ||
                 !pass.SetParameters(*record.resourceMap, record.parameters)) {
                 if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
                     if (record.separated) {

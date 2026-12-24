@@ -39,8 +39,8 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // 시간 run에 disocclusion을 끄는 거리 0이다(44.5g절 VC8c 10 — 가까운 구름의 history를 자르지
     // 않아 재구성 텍셀이 추적 값 그대로다).
     CloudTemporalNoDisable,
-    // 시간 run의 마지막 프레임에 구름을 없앤다(44.5g절 VC8c 12 — 가까운 구름이 지나간 하늘에 history가
-    // 남지 않는다).
+    // 시간 run의 마지막 프레임에 구름을 없앤다(44.5g절 VC8c 12 — 가까운 구름이 지나간 하늘에
+    // history가 남지 않는다).
     CloudTemporalGone,
     // 장면 CS(구름 그림자 맵 — 44.5d절 VC4a): 위를 보는 카메라에 해가 그림자 맵을 만든다. 기운 해
     // (전체 해상도 추적), 바로 위 해(1/2 추적 — 시간 필터 가중 0.5, 프레임 넷), 기운 해와 반공간

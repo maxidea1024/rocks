@@ -14,17 +14,19 @@ constexpr LogCategory LogUiScreens{"UiScreens"};
 
 } // namespace
 
-ScreenStack::ScreenStack(ObjectRegistry& objects, uint32 userId) noexcept
-    : ScreenContainer(objects, userId, Order::Stack) {
+ScreenStack::ScreenStack(ObjectRegistry& objects, uint32 userId, ObjectHandle owningWidget) noexcept
+    : ScreenContainer(objects, userId, Order::Stack, owningWidget) {
 }
 
-ScreenQueue::ScreenQueue(ObjectRegistry& objects, uint32 userId) noexcept
-    : ScreenContainer(objects, userId, Order::Queue) {
+ScreenQueue::ScreenQueue(ObjectRegistry& objects, uint32 userId, ObjectHandle owningWidget) noexcept
+    : ScreenContainer(objects, userId, Order::Queue, owningWidget) {
 }
 
-ScreenContainer::ScreenContainer(ObjectRegistry& objects, uint32 userId, Order order) noexcept
+ScreenContainer::ScreenContainer(ObjectRegistry& objects, uint32 userId, Order order,
+                                 ObjectHandle owningWidget) noexcept
     : Switcher(objects.ObjectAllocator()), objects_(objects), userId_(userId), order_(order),
-      pools_(objects.ObjectAllocator()), pages_(objects.ObjectAllocator()) {
+      owningWidget_(owningWidget), pools_(objects.ObjectAllocator()),
+      pages_(objects.ObjectAllocator()) {
 }
 
 void ScreenContainer::OnUiHostServicesChanged() noexcept {
@@ -38,7 +40,7 @@ void ScreenContainer::OnUiHostServicesChanged() noexcept {
 
 // 활성 화면의 OnDeactivated(사용자 hook)는 소멸자에서 부르지 않고 앱의 해체 대기열로 미룬다
 // (Docs/Design/UiToolkit 21.4절 — 명시 해제는 ScreenContainerWidget::ReleaseElements의
-// ClearScreens).
+// ReleaseScreens).
 ScreenContainer::~ScreenContainer() noexcept {
     changing_ = true;
     const auto access = objects_.OwnerAccess();
@@ -107,6 +109,30 @@ Result<void> ScreenContainer::ClearScreens() noexcept {
         auto removed = RemoveScreen(pages_[index].screen);
         if (!removed) {
             return removed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ScreenContainer::ReleaseScreens() noexcept {
+    if (auto cleared = ClearScreens(); !cleared) {
+        return cleared;
+    }
+
+    // 닫을 화면이 없으면 ClearScreens는 전환 중에도 성공한다.
+    if (changing_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // OnDestruct 안에서 화면을 열면 pools_가 바뀐다 — 도는 동안 막는다.
+    changing_ = true;
+    ROCKS_ON_SCOPE_EXIT {
+        changing_ = false;
+    };
+    for (const auto& pool : pools_) {
+        if (auto reset = pool.widgets->Reset(); !reset) {
+            return reset;
         }
     }
 
@@ -258,7 +284,8 @@ Result<ObjectHandle> ScreenContainer::AddScreen(ClassRef<Screen> type) noexcept 
     }
 
     if (!pool) {
-        auto made = UniquePtr<WidgetPool>::TryMake(objects_.ObjectAllocator(), objects_, type.Id());
+        auto made = UniquePtr<WidgetPool>::TryMake(objects_.ObjectAllocator(), objects_, type.Id(),
+                                                   owningWidget_);
         if (!made) {
             return Result<ObjectHandle>::Failure(made.Error());
         }
