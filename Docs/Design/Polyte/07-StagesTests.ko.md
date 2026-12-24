@@ -68,7 +68,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 
 | 번호 | 요구 | 자리 |
 |---|---|---|
-| PYR1 | 셰이더 파라미터의 64비트 저장 이미지(`RWTexture2D<uint64_t>`), `R64Uint` 형식의 storage·atomic 능력 확인, 리플렉션 | ShaderSystem, RenderBase |
+| PYR1 | 셰이더 파라미터의 64비트 저장 이미지(`RWTexture2D<uint64_t>`), `R64Uint` 형식의 storage·atomic 능력 확인, 리플렉션. 구현함(ShaderSystem 개정 93, PixelFormat 개정 9) | ShaderSystem, PixelFormat |
 | PYR2 | 없앴다: 카운터와 page 요청은 텍스처로 옮겨 기존 readback으로 읽는다(PYD18) | — |
 | PYR3 | 머티리얼 IR에서 텍스처 좌표의 기울기를 연쇄 법칙으로 만드는 변환(6.2절 3). `Polyte` usage의 셰이딩 pass에서만 켠다 | MaterialSystem 번역기 |
 | PYR4 | compute 머티리얼 pass의 UAV 8개 출력 | 이미 있음(이종 볼륨 셰이딩 compute). 색 타깃 배치 대응만 추가 |

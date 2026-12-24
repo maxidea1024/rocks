@@ -65,6 +65,13 @@ constexpr bool D3D12Only(rocks::shader::VertexInputTypeId, uint32,
     return format.backend == rocks::shader::ShaderBackend::D3D12;
 }
 
+// 64 bit storage image를 쓰는 타입이다(D3D12·Vulkan 형식 — ShaderSystem 7.2절 개정 93).
+constexpr bool Image64Formats(rocks::shader::VertexInputTypeId, uint32,
+                              const rocks::shader::ShaderFormatFacts& format) noexcept {
+    return format.backend == rocks::shader::ShaderBackend::D3D12 ||
+           format.backend == rocks::shader::ShaderBackend::Vulkan;
+}
+
 constexpr ShaderTypeDesc Filtered(ShaderTypeDesc desc,
                                   rocks::shader::ShaderShouldCompileFunction filter) noexcept {
     desc.shouldCompile = filter;
@@ -108,6 +115,17 @@ constexpr ShaderTypeDesc DevelopmentOnly(ShaderTypeDesc desc) noexcept {
         Requiring(SandboxType("Sandbox" #Variable, "/Plugin/Sandbox/" File, Entry,                 \
                               ::rocks::shader::ShaderStagePixel),                                  \
                   Features);
+#define SANDBOX_PIXEL_REQUIRES_IF(Variable, File, Entry, Features, Filter)                         \
+    inline constexpr ::rocks::shader::ShaderTypeDesc Variable =                                    \
+        Filtered(Requiring(SandboxType("Sandbox" #Variable, "/Plugin/Sandbox/" File, Entry,        \
+                                       ::rocks::shader::ShaderStagePixel),                         \
+                           Features),                                                              \
+                 Filter);
+#define SANDBOX_COMPUTE_IF(Variable, File, Entry, Filter)                                          \
+    inline constexpr ::rocks::shader::ShaderTypeDesc Variable =                                    \
+        Filtered(SandboxType("Sandbox" #Variable, "/Plugin/Sandbox/" File, Entry,                  \
+                             ::rocks::shader::ShaderStageCompute),                                 \
+                 Filter);
 #define SANDBOX_PIXEL_DEV_IF(Variable, File, Entry, Filter)                                        \
     inline constexpr ::rocks::shader::ShaderTypeDesc Variable =                                    \
         DevelopmentOnly(Filtered(SandboxType("Sandbox" #Variable, "/Plugin/Sandbox/" File, Entry,  \
@@ -123,6 +141,8 @@ constexpr ShaderTypeDesc DevelopmentOnly(ShaderTypeDesc desc) noexcept {
 #undef SANDBOX_PIXEL_IF
 #undef SANDBOX_PIXEL_DEV_IF
 #undef SANDBOX_PIXEL_REQUIRES
+#undef SANDBOX_PIXEL_REQUIRES_IF
+#undef SANDBOX_COMPUTE_IF
 
 // 생성 셰이더 파라미터 구조체 self-test 타입이다(Docs/Design/ShaderSystem 16.2절 SSD58 3). 두
 // 단계가 같은 원문을 include하므로 둘 다 표를 가진다(VS에는 쓰는 버퍼가 없어 대조하지 않는다).

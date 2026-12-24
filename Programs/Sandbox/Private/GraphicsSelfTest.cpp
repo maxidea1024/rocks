@@ -57,6 +57,7 @@
 #include "MsaaSelfTest.h"
 #include "SliceAttachmentSelfTest.h"
 #include "StorageTargetSelfTest.h"
+#include "ImageAtomic64SelfTest.h"
 #include "PixelStorageSelfTest.h"
 #include "PolyteCullSelfTest.h"
 #include "SwapChainColorSpaceSelfTest.h"
@@ -640,6 +641,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunPolyteCullChecks(name, device, result.triangle.GetAllocator());
         // TLV5b 표지 pass가 기대는 PS storage image 쓰기(52.11절 TLV5b1)다.
         failures += RunPixelStorageChecks(name, device, result.triangle.GetAllocator());
+        failures += RunImageAtomic64Checks(name, device, result.triangle.GetAllocator());
         failures +=
             RunTranslucencyLightingVolumeChecks(name, device, result.triangle.GetAllocator());
         failures += RunAmbientCubemapChecks(name, device, result.triangle.GetAllocator());
@@ -944,6 +946,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunStorageTargetChecks(name, device, result.triangle.GetAllocator());
     // PS storage image 쓰기(Renderer 52.11절 TLV5b1, RenderBase 개정 93).
     failures += RunPixelStorageChecks(name, device, result.triangle.GetAllocator());
+    // 64 bit storage image의 원자 최댓값(Polyte PYR1, ShaderSystem 개정 93).
+    failures += RunImageAtomic64Checks(name, device, result.triangle.GetAllocator());
     // view 차원 바꾸기·OpenGL ES 범위 view(텍스처 GX2 나머지 B부).
     failures += RunViewDimensionChecks(name, device, result.triangle.GetAllocator());
     // 장치 능력(GX1): 한도·기능 로그, MSAA 표본 수와 Multisample 능력 일관성.
