@@ -10,6 +10,7 @@
 
 namespace rocks {
 
+class World;
 struct AbilityCueParameters;
 
 // 연출 신호에 딸린 값의 Sparks 모양이다(UE FGameplayCueParameters — Docs/Design/Abilities 9.4절).
@@ -40,8 +41,9 @@ struct ROCKS_ABILITIES_API AbilityScriptCue {
     // 맞은 표면의 종류(PhysicalMaterial::surfaceType)다. 0은 기본 표면이다.
     ROCKS_PROPERTY(Transient, ScriptWritable) uint8 surfaceType = 0;
 
-    // C++ 값과 바꾼다. 물리 재질은 싣지 않으므로 되돌린 값에서는 비었다.
-    static AbilityScriptCue From(const AbilityCueParameters& parameters) noexcept;
+    // C++ 값과 바꾼다. 물리 재질은 싣지 않으므로 되돌린 값에서는 비었다. sourceObject가 에셋처럼
+    // world 밖의 객체면 null이다. 스크립트가 받을 수 없는 값이기 때문이다.
+    static AbilityScriptCue From(World& world, const AbilityCueParameters& parameters) noexcept;
     AbilityCueParameters ToParameters() const noexcept;
 };
 

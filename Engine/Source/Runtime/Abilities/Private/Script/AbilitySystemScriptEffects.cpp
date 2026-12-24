@@ -121,7 +121,8 @@ AbilitySystemComponent::ScriptEffectCauser(const AbilityEffectHandle& effect) co
 WeakObjectRef<Object>
 AbilitySystemComponent::ScriptEffectSourceObject(const AbilityEffectHandle& effect) const noexcept {
     const AbilityEffectContext* const context = EffectContext(effect);
-    return WeakObjectRef<Object>(context != nullptr ? context->sourceObject : ObjectHandle{});
+    return context != nullptr ? EffectValues::ToObject(GetWorld(), context->sourceObject)
+                              : WeakObjectRef<Object>();
 }
 
 // --- 고치기 ---
@@ -165,7 +166,7 @@ bool AbilitySystemComponent::ScriptSetEffectCallerValueByName(const AbilityEffec
 // --- 연출 ---
 
 AbilityScriptCue AbilitySystemComponent::ScriptMakeCue() const noexcept {
-    return AbilityScriptCue::From(MakeCueParameters());
+    return AbilityScriptCue::From(GetWorld(), MakeCueParameters());
 }
 
 bool AbilitySystemComponent::ScriptExecuteCue(const tags::Tag& tag) noexcept {

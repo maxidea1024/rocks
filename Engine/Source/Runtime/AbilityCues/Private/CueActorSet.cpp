@@ -229,7 +229,7 @@ Result<void> CueActorSet::Obtain(World& world, usize index, const QueuedAbilityC
     });
 }
 
-// 쓸 수 있는 것이 없으면 거짓이다. 모아 둔 동안 사라진 것은 버린다.
+// 쓸 수 있는 것이 없으면 거짓이다. 모아 둔 동안 사라진 것은 버리고, 격리된 것은 없앤다.
 bool CueActorSet::TakeSpare(World& world, TypeId type, SpareActor& out) noexcept {
     for (usize index = spares_.Size(); index > 0; --index) {
         const SpareActor spare = spares_[index - 1];
@@ -238,10 +238,16 @@ bool CueActorSet::TakeSpare(World& world, TypeId type, SpareActor& out) noexcept
         }
 
         (void)spares_.TryRemoveAt(index - 1);
-        if (IsLiveCueObject(world, spare.actor)) {
+        if (!IsLiveCueObject(world, spare.actor)) {
+            continue;
+        }
+
+        if (!world.IsScriptObjectIsolated(spare.actor)) {
             out = spare;
             return true;
         }
+
+        (void)world.DestroyActor(spare.actor);
     }
 
     return false;
@@ -254,9 +260,7 @@ void CueActorSet::Call(World& world, usize index, const CueActorSettings& settin
     const bool isStarted = cue.event == AbilityCueEvent::Started;
     if (cue.event == AbilityCueEvent::Executed) {
         if (!used.held) {
-            used.ending = true;
-            used.finishAt =
-                world.Clock().GameTimeSeconds() + CueSeconds(settings, settings.executedLifeMs);
+            BeginEnding(world, used, CueSeconds(settings, settings.executedLifeMs));
         }
     } else {
         bool& took = isStarted ? used.tookStarted : used.tookActive;
@@ -288,8 +292,7 @@ void CueActorSet::Remove(World& world, const QueuedAbilityCue& cue) noexcept {
         }
 
         used.held = false;
-        used.ending = true;
-        used.finishAt = world.Clock().GameTimeSeconds() + used.finishDelay;
+        BeginEnding(world, used, used.finishDelay);
         // 켜진 뒤 컴포넌트의 몸 Actor가 바뀌었을 수 있다. 연출이 붙은 것은 켤 때의 몸이다.
         const bool hasTarget = !cue.stopsOnly && IsLiveCueObject(world, used.target);
         const ObjectHandle target = hasTarget ? used.target : ObjectHandle{};
@@ -314,6 +317,30 @@ void CueActorSet::RequestFinish(ObjectHandle actor) noexcept {
     }
 }
 
+void CueActorSet::BeginEnding(World& world, UsedActor& used, double seconds) noexcept {
+    used.ending = true;
+    used.finishAt = world.Clock().GameTimeSeconds() + seconds;
+    used.endingRevision = world.ScriptRevision();
+}
+
+bool CueActorSet::IsStuck(World& world, const UsedActor& used) noexcept {
+    if (!used.ending || math::IsFinite(used.finishAt)) {
+        return false;
+    }
+
+    if (world.IsScriptObjectIsolated(used.actor)) {
+        return true;
+    }
+
+    // 다시 읽으면 FinishCue를 부르려고 기다리던 것이 취소된다. C++ 클래스는 그대로다.
+    if (used.endingRevision == world.ScriptRevision()) {
+        return false;
+    }
+
+    const auto type = world.Objects().Types().Acquire(used.type);
+    return type && type.Value().Ops().externalInstance.lifecycle != nullptr;
+}
+
 void CueActorSet::Sweep(World& world) noexcept {
     const double now = world.Clock().GameTimeSeconds();
     usize index = 0;
@@ -322,10 +349,7 @@ void CueActorSet::Sweep(World& world) noexcept {
         const bool isLive = IsLiveCueObject(world, used.actor);
         const bool isLost =
             !IsLiveCueObject(world, used.component) || !IsLiveCueObject(world, used.target);
-        // 스스로 끝내야 하는데 스크립트가 격리되어 FinishCue를 부를 수 없는지다.
-        const bool isStuck = used.ending && !math::IsFinite(used.finishAt) &&
-                             world.IsScriptObjectIsolated(used.actor);
-        if (isLive && !isLost && !used.finished && !isStuck && now < used.finishAt) {
+        if (isLive && !isLost && !used.finished && now < used.finishAt && !IsStuck(world, used)) {
             ++index;
             continue;
         }
@@ -352,14 +376,14 @@ void CueActorSet::Recycle(World& world, const UsedActor& used) noexcept {
         return actor.OnRecycle() && actor.InitialLifeSpan() <= 0.0;
     });
     if (!keeps || !keeps.Value() || !Rest(world, used.actor) ||
-        world.IsScriptObjectIsolated(used.actor) ||
-        !Store({used.actor, used.type, used.state})) {
+        world.IsScriptObjectIsolated(used.actor) || !Store({used.actor, used.type, used.state})) {
         (void)world.DestroyActor(used.actor);
     }
 }
 
 // 쓰던 Actor를 끄고 뗀다. OnDisable은 아직 붙은 채 본다. 충돌을 먼저 꺼서 떼며 부딪치지 않는다.
-// 끄는 동안 사라졌으면 실패다.
+// 끄는 동안 사라졌으면 실패다. 이미 꺼져 있던 것은 끄면서 취소되지 않으므로 기다리는 스크립트를
+// 따로 취소한다.
 bool CueActorSet::Rest(World& world, ObjectHandle actor) noexcept {
     const auto rested = world.With<Actor>(actor, [&](Actor& value) noexcept -> Result<void> {
         if (auto set = SetCueActorState(value, Resting); !set) {
@@ -370,6 +394,7 @@ bool CueActorSet::Rest(World& world, ObjectHandle actor) noexcept {
         return detached ? SetCueActorOwners(value, {}, {})
                         : Result<void>::Failure(detached.Error());
     });
+    world.CancelPendingScriptCalls(actor);
     return rested && IsLiveCueObject(world, actor);
 }
 
@@ -428,6 +453,7 @@ Result<void> CueActorSet::SpawnSpare(World& world, TypeId type) noexcept {
     if (made) {
         made = world.With<Actor>(
             spare.actor, [](Actor& actor) noexcept { return SetCueActorState(actor, Resting); });
+        world.CancelPendingScriptCalls(spare.actor);
     }
 
     if (made && !Store(spare)) {

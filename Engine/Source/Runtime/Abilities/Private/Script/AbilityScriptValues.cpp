@@ -169,8 +169,8 @@ Result<void> AbilityScriptValues::FromEvent(World& world, const AbilityEventData
     out.magnitude = event.magnitude;
     out.instigator = WeakObjectRef<Actor>(event.instigator);
     out.target = WeakObjectRef<Actor>(event.target);
-    out.optionalObject = WeakObjectRef<Object>(event.object);
-    out.optionalObject2 = WeakObjectRef<Object>(event.object2);
+    out.optionalObject = ToObject(world, event.object);
+    out.optionalObject2 = ToObject(world, event.object2);
     const auto copyTags = [](const Optional<tags::TagIdSet>& from, tags::TagSet& to) noexcept {
         return from.HasValue() ? tags::TryFromTagIdSet(from.Value(), to) : Result<void>::Success();
     };
@@ -269,6 +269,11 @@ HitResult AbilityScriptValues::ToHit(const TraceHit& hit) noexcept {
     made.actor = hit.actor.Handle();
     made.component = hit.component.Handle();
     return made;
+}
+
+WeakObjectRef<Object> AbilityScriptValues::ToObject(World& world, ObjectHandle object) noexcept {
+    return world.Objects().OwnsHandle(object) ? WeakObjectRef<Object>(object)
+                                              : WeakObjectRef<Object>();
 }
 
 bool AbilityScriptValues::IsHere(World& world, ObjectHandle object) noexcept {

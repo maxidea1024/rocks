@@ -207,7 +207,9 @@ WeakObjectRef<Actor> Ability::ScriptAvatarActor() const noexcept {
 }
 
 WeakObjectRef<Object> Ability::ScriptSourceObject() const noexcept {
-    return WeakObjectRef<Object>(SourceObject());
+    const AbilitySystemComponent* const abilities = AbilitySystem();
+    return abilities != nullptr ? Values::ToObject(abilities->GetWorld(), SourceObject())
+                                : WeakObjectRef<Object>();
 }
 
 } // namespace rocks

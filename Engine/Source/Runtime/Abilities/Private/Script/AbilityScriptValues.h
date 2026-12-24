@@ -77,6 +77,10 @@ struct AbilityScriptValues {
     static TraceHit FromHit(const HitResult& hit) noexcept;
     static HitResult ToHit(const TraceHit& hit) noexcept;
 
+    // 스크립트에 줄 객체다. 스크립트는 World의 객체만 받을 수 있으므로 에셋처럼 다른 Registry의
+    // 것이면 null이다. 그대로 주면 그 값이 든 부름 전체가 거절된다.
+    static WeakObjectRef<Object> ToObject(World& world, ObjectHandle object) noexcept;
+
     // handle이 World에 남아 있을 객체인지다.
     static bool IsHere(World& world, ObjectHandle object) noexcept;
 

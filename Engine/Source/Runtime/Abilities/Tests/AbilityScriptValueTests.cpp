@@ -184,6 +184,8 @@ class Hears : Checker {
         Expect(eventData.EventTag == Tag("Event.Hit.Critical") && Near(eventData.Magnitude, 4.5));
         Expect(eventData.Instigator == Victim && eventData.Target == OwnerActor());
         Expect(eventData.OptionalObject == Victim && eventData.OptionalObject2 == null);
+        // 에셋이 준 능력이다. 스크립트는 World의 객체만 받는다.
+        Expect(SourceObject() == null);
         Expect(eventData.InstigatorTags.Has(Tag("State.Rooted")) && !eventData.InstigatorTags.Has(Tag("Team")));
         Expect(!eventData.TargetTags.Has(Tag("State.Rooted")));
         let targets = eventData.Targets ?? return;
@@ -282,7 +284,7 @@ struct AbilityValueScene : ScriptAbilityScene {
         assets.AddTag(assets.AddRule<EffectGrantedTags>(burn).tags, "State.Rooted");
     }
 
-    // Hurt와 Burn을 쓰는 레벨 3의 능력이다.
+    // Hurt와 Burn을 쓰는 레벨 3의 능력이다. World 밖의 객체인 에셋이 주었다.
     AbilityHandle GiveUser(StringView className) noexcept {
         const ObjectHandle made = ScriptDefinition(className);
         AbilityTrigger trigger;
@@ -294,7 +296,7 @@ struct AbilityValueScene : ScriptAbilityScene {
             platform::Fatal("Test trigger could not be added");
         }
 
-        return Give(made, 3.0f);
+        return Give(made, 3.0f, {.sourceObject = hurt});
     }
 
     ObjectHandle ObjectOf(const AbilityHandle& ability) noexcept {
@@ -409,6 +411,7 @@ TEST(AbilityScriptValue_ReadsTheEvent) {
     event.instigator = scene.victim;
     event.target = scene.Abilities().GetOwner();
     event.object = scene.victim;
+    event.object2 = scene.hurt;
     event.instigatorTags.Emplace(scene.Tags({"State.Rooted"}));
     AbilityTargetData targets(*scene.world.world);
     HitResult hit;
@@ -421,7 +424,7 @@ TEST(AbilityScriptValue_ReadsTheEvent) {
     REQUIRE(targets.AddHit(hit) && targets.AddActors(Span<const ObjectHandle>(&self, 1)));
     event.targetData.Emplace(Move(targets));
     CHECK(scene.Abilities().SendEvent(event).Value() == 1);
-    CHECK(scene.Checked(ability, 12) && logs.Took(0));
+    CHECK(scene.Checked(ability, 13) && logs.Took(0));
 }
 
 TEST(AbilityScriptValue_SendsAnEvent) {

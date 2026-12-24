@@ -153,8 +153,9 @@ bool AbilityEffectSpecObject::SetCauser(WeakObjectRef<Actor> causer) noexcept {
 }
 
 WeakObjectRef<Object> AbilityEffectSpecObject::SourceObject() const noexcept {
-    return CheckValue("SourceObject") ? WeakObjectRef<Object>(Spec()->Context().sourceObject)
-                                      : WeakObjectRef<Object>();
+    return CheckValue("SourceObject")
+               ? Values::ToObject(BoundWorld(), Spec()->Context().sourceObject)
+               : WeakObjectRef<Object>();
 }
 
 bool AbilityEffectSpecObject::SetSourceObject(WeakObjectRef<Object> source) noexcept {

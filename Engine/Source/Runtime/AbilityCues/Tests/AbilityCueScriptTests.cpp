@@ -39,7 +39,9 @@ constexpr StringView ShieldText =
     // Executed에서 멈추거나 스스로 끝낸다.
     var Breaks: bool = false;
     var Quits: bool = false;
-    // Started가 시작한 기다리기가 끝난 수다.
+    // Executed에서도 기다리기를 시작한다.
+    var Naps: bool = false;
+    // Started와 Executed가 시작한 기다리기가 끝난 수다.
     var Woke: int32 = 0;
 
     fn Note(mark: int32) {
@@ -104,6 +106,10 @@ constexpr StringView ShieldText =
             FinishCue();
         }
 
+        if (Naps) {
+            Launch(Sleep());
+        }
+
         Assert(!Breaks, "the shield is broken");
     }
 
@@ -128,9 +134,9 @@ class Plain : AbilityCueActor {
 }
 )spark";
 
-constexpr StringView ShieldNames[] = {"Shield",       "Shield.Heard",  "Shield.Right",
-                                      "Shield.Empty", "Shield.Answer", "Shield.Breaks",
-                                      "Shield.Quits", "Shield.Woke",   "Plain"};
+constexpr StringView ShieldNames[] = {
+    "Shield",        "Shield.Heard", "Shield.Right", "Shield.Empty", "Shield.Answer",
+    "Shield.Breaks", "Shield.Quits", "Shield.Naps",  "Shield.Woke",  "Plain"};
 
 constexpr StringView Heavy = "Ability.Attack.Heavy";
 
@@ -275,6 +281,21 @@ TEST(AbilityCueScript_HearsEverySignal) {
     CHECK(logs.Took(0));
 }
 
+// 스크립트는 World의 객체만 받는다. 에셋을 원본으로 준 신호도 나머지 값과 함께 받는다.
+TEST(AbilityCueScript_HearsACueSentByAnAsset) {
+    ScriptCueScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    scene.Begin();
+    AbilityCueParameters sent = Sent(scene.world, scene.body, scene.component);
+    sent.sourceObject = scene.cue;
+    scene.Execute(scene.component, Heavy, sent);
+    REQUIRE(scene.world.Frame() && scene.Has(1, 0));
+    // 원본이 비었으므로 준 값이 모두 맞지는 않는다.
+    CHECK(scene.Heard(scene.last, 863) && scene.IntIs(scene.last, "Shield.Right", 0));
+    CHECK(logs.Took(0));
+}
+
 // 다시 쓰면 필드가 그대로고, 끄면서 기다리던 것은 취소된다.
 TEST(AbilityCueScript_IsUsedAgain) {
     ScriptCueScene scene;
@@ -292,6 +313,24 @@ TEST(AbilityCueScript_IsUsedAgain) {
     CHECK(scene.world.Frame() && scene.Has(1, 0) && scene.last == shield);
     CHECK(scene.IntIs(shield, "Shield.Right", 4));
     CHECK(scene.world.Frame(1.0) && scene.world.Frame() && scene.IntIs(shield, "Shield.Woke", 1));
+}
+
+// 이미 꺼진 Actor는 끄면서 취소되지 않는다. 모을 때 따로 취소한다.
+TEST(AbilityCueScript_StopsWaitingWhenAlreadyDisabled) {
+    ScriptCueScene scene;
+    REQUIRE(scene.ready);
+    scene.Begin();
+    const AbilityCueHandle cue = scene.StartIt();
+    REQUIRE(scene.world.Frame() && scene.Has(1, 0));
+    const ObjectHandle shield = scene.last;
+    REQUIRE(scene.world.world->With<Actor>(
+        shield, [](Actor& actor) noexcept { return actor.SetEnabled(false); }));
+    scene.SetBool(shield, "Shield.Naps", true);
+    scene.ExecuteIt();
+    REQUIRE(scene.world.Frame());
+    scene.Remove(scene.component, cue);
+    CHECK(scene.world.Frame() && scene.world.Frame(1.0) && scene.world.Frame());
+    CHECK(scene.Has(0, 1) && scene.IntIs(shield, "Shield.Woke", 0));
 }
 
 TEST(AbilityCueScript_CanFinishItself) {
@@ -374,6 +413,46 @@ TEST(AbilityCueScript_DropsAnIsolatedActor) {
         (void)scene.StartIt();
         CHECK(scene.world.Frame() && scene.Has(1, 0) && scene.Heard(scene.last, 8612));
     }
+}
+
+// 모아 둔 동안 격리된 것은 꺼내지 않고 없앤다.
+TEST(AbilityCueScript_DropsAnIsolatedSpare) {
+    constexpr uint32 FaultsToIsolate = 3;
+    ScriptCueScene scene;
+    REQUIRE(scene.ready);
+    scene.Settings().preallocated = 1;
+    scene.Begin();
+    REQUIRE(scene.world.Frame() && scene.Has(0, 1));
+    const ObjectHandle broken = scene.last;
+    scene.SetBool(broken, "Shield.Breaks", true);
+    for (uint32 fault = 0; fault < FaultsToIsolate; ++fault) {
+        REQUIRE(scene.world.world->With<AbilityCueActor>(
+            broken, [](AbilityCueActor& actor) noexcept { actor.ReceiveCueExecuted({}, {}); }));
+    }
+
+    REQUIRE(scene.world.world->IsScriptObjectIsolated(broken));
+    (void)scene.StartIt();
+    CHECK(scene.world.Frame() && scene.Has(1, 0) && scene.last != broken);
+    CHECK(scene.Heard(scene.last, 8612));
+}
+
+// 다시 읽으면 끝내려고 기다리던 것이 취소된다. 스스로 끝내기를 더 기다리지 않는다.
+TEST(AbilityCueScript_FinishesAfterAReload) {
+    ScriptCueScene scene;
+    REQUIRE(scene.ready);
+    scene.Settings().finishesItself = true;
+    scene.Begin();
+    const AbilityCueHandle cue = scene.StartIt();
+    REQUIRE(scene.world.Frame() && scene.Has(1, 0));
+    scene.ExecuteIt();
+    REQUIRE(scene.world.Frame() && scene.Has(1, 0));
+    // 켜져 있는 동안에는 다시 읽어도 둔다.
+    REQUIRE(scene.Reload(NamedProgram{ShieldText, ShieldNames}));
+    CHECK(scene.world.Frame() && scene.world.Frame() && scene.Has(1, 0));
+    scene.Remove(scene.component, cue);
+    CHECK(scene.world.Frame() && scene.world.Frame() && scene.Has(1, 0));
+    REQUIRE(scene.Reload(NamedProgram{ShieldText, ShieldNames}));
+    CHECK(scene.world.Frame() && scene.world.Frame() && scene.Has(0, 1));
 }
 
 TEST(AbilityCueScript_CanBeMadeAhead) {

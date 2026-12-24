@@ -109,7 +109,8 @@ WeakObjectRef<Actor> EffectScript::Causer() const noexcept {
 
 WeakObjectRef<Object> EffectScript::SourceObject() const noexcept {
     const detail::EffectScriptScope* const scope = Scope("SourceObject");
-    return scope != nullptr ? WeakObjectRef<Object>(scope->effect.Context().sourceObject)
+    return scope != nullptr ? detail::AbilityScriptValues::ToObject(
+                                  scope->world, scope->effect.Context().sourceObject)
                             : WeakObjectRef<Object>();
 }
 

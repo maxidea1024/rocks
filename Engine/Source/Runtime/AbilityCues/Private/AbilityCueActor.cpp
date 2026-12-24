@@ -31,22 +31,23 @@ void AbilityCueActor::FinishCue() noexcept {
 
 void AbilityCueActor::OnCueStarted(ObjectHandle target,
                                    const AbilityCueParameters& parameters) noexcept {
-    ReceiveCueStarted(WeakObjectRef<Actor>(target), AbilityScriptCue::From(parameters));
+    ReceiveCueStarted(WeakObjectRef<Actor>(target), AbilityScriptCue::From(GetWorld(), parameters));
 }
 
 void AbilityCueActor::OnCueActive(ObjectHandle target,
                                   const AbilityCueParameters& parameters) noexcept {
-    ReceiveCueActive(WeakObjectRef<Actor>(target), AbilityScriptCue::From(parameters));
+    ReceiveCueActive(WeakObjectRef<Actor>(target), AbilityScriptCue::From(GetWorld(), parameters));
 }
 
 void AbilityCueActor::OnCueExecuted(ObjectHandle target,
                                     const AbilityCueParameters& parameters) noexcept {
-    ReceiveCueExecuted(WeakObjectRef<Actor>(target), AbilityScriptCue::From(parameters));
+    ReceiveCueExecuted(WeakObjectRef<Actor>(target),
+                       AbilityScriptCue::From(GetWorld(), parameters));
 }
 
 void AbilityCueActor::OnCueRemoved(ObjectHandle target,
                                    const AbilityCueParameters& parameters) noexcept {
-    ReceiveCueRemoved(WeakObjectRef<Actor>(target), AbilityScriptCue::From(parameters));
+    ReceiveCueRemoved(WeakObjectRef<Actor>(target), AbilityScriptCue::From(GetWorld(), parameters));
 }
 
 bool AbilityCueActor::OnRecycle() noexcept {

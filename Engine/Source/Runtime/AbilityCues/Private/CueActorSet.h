@@ -88,6 +88,8 @@ private:
         // 무한대다.
         double finishDelay = 0.0;
         double finishAt = 0.0;
+        // 끝나 가기 시작했을 때의 World::ScriptRevision()이다.
+        uint32 endingRevision = 0;
     };
 
     struct SpareActor {
@@ -106,6 +108,10 @@ private:
     bool TakeSpare(World& world, TypeId type, SpareActor& out) noexcept;
     void Call(World& world, usize index, const CueActorSettings& settings,
               const QueuedAbilityCue& cue) noexcept;
+    // Removed를 받았거나 Executed만 받았다. seconds 뒤에 끝낸다.
+    static void BeginEnding(World& world, UsedActor& used, double seconds) noexcept;
+    // 스스로 끝내야 하는데 스크립트가 더는 FinishCue를 부르지 못하는지다.
+    static bool IsStuck(World& world, const UsedActor& used) noexcept;
     void Recycle(World& world, const UsedActor& used) noexcept;
     bool Rest(World& world, ObjectHandle actor) noexcept;
     bool Store(const SpareActor& spare) noexcept;

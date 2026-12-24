@@ -1,16 +1,19 @@
+#include "AbilityScriptValues.h"
+
 #include <Abilities/AbilityCueParameters.h>
 #include <Abilities/Script/AbilityScriptCue.h>
 
 namespace rocks {
 
-AbilityScriptCue AbilityScriptCue::From(const AbilityCueParameters& parameters) noexcept {
+AbilityScriptCue AbilityScriptCue::From(World& world,
+                                        const AbilityCueParameters& parameters) noexcept {
     AbilityScriptCue made;
     made.normalizedMagnitude = parameters.normalizedMagnitude;
     made.rawMagnitude = parameters.rawMagnitude;
     made.level = parameters.level;
     made.instigator = WeakObjectRef<Actor>(parameters.instigator);
     made.causer = WeakObjectRef<Actor>(parameters.causer);
-    made.sourceObject = WeakObjectRef<Object>(parameters.sourceObject);
+    made.sourceObject = detail::AbilityScriptValues::ToObject(world, parameters.sourceObject);
     made.attachComponent = WeakObjectRef<SceneComponent>(parameters.attachComponent);
     made.location = parameters.location;
     made.normal = parameters.normal;

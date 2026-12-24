@@ -3,6 +3,7 @@
 #include "../AttributeSetRecord.h"
 #include "../AttributeTable.h"
 #include "AbilityScriptCall.h"
+#include "AbilityScriptValues.h"
 #include "AttributeScript.h"
 
 #include <Abilities/AbilitiesLog.h>
@@ -42,7 +43,7 @@ AttributeScriptExecution ExecutionOf(const AttributeSetRecord& record,
     made.effectAsset.asset = execution.data.asset;
     made.instigator = WeakObjectRef<Actor>(execution.context.instigator);
     made.causer = WeakObjectRef<Actor>(execution.context.causer);
-    made.sourceObject = WeakObjectRef<Object>(execution.context.sourceObject);
+    made.sourceObject = AbilityScriptValues::ToObject(world, execution.context.sourceObject);
     made.level = execution.level;
     made.stacks = execution.stacks;
     return made;

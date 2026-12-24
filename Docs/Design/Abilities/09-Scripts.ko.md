@@ -91,6 +91,7 @@ class Fireball : Ability {
 - `MakeEffectSpec("Burn")`은 `AbilityEffectSpecObject?`, `MakeTargets()`와 `FilterTargets(targets, filter)`는 `AbilityTargets?`다(9.2절).
 - `SpawnActor<T>(at)`은 만든 Actor다. Sparks에서 클래스 이름은 값이 아니라 타입 인자다. 필드나 `parameters`에 담은 `Class<Actor>?`는 `SpawnActorOf(at, type)`으로 준다. `EndState(name)`과 `EndAllStates()`는 끝낸 수다.
 - `AbilitySystem()`, `OwnerActor()`, `AvatarActor()`, `SourceObject()`는 없으면 null이다.
+- 스크립트는 World의 객체만 받는다. C++이 에셋처럼 World 밖의 객체를 원본 객체(`SourceObject`)나 이벤트의 `OptionalObject`로 주면 스크립트에는 null로 보인다. 나머지 값은 그대로 받는다. 능력, 효과 문맥, 수치 hook, 연출 신호가 모두 같다.
 
 **handle.** `AbilityHandle`과 `AbilityEffectHandle`은 스크립트에 보이는 struct가 된다. 멤버는 보이지 않는다. 같은지는 `AbilityWorldSystem`의 `IsSameAbility(a, b)`와 `IsSameEffect(a, b)`로 본다(Sparks에 엔진 struct의 `==`가 없다). 컴포넌트를 가리키는 멤버는 `ObjectHandle`이 아니라 `WeakObjectRef<Object>`다. 리플렉션이 옮길 수 있는 형식이어야 스크립트를 지나도 값이 남는다.
 
@@ -518,9 +519,11 @@ class ShieldCue : AbilityCueActor {
 - `target`은 `Actor?`, `cue`는 신호를 보낼 때 쓰는 것과 같은 `AbilityScriptCue`다(9.4절). 물리 재질은 없고 표면 종류만 있다. `ReceiveCueRemoved`의 `target`이 null이면 `cue`도 비었다.
 - `FinishCue()`를 부를 수 있다. 신호를 받는 함수는 기다릴 수 없으므로 시간이 걸리는 일은 `Launch`로 시작한다.
 - C++ 가상 함수의 기본 본문이 부른다. `OnCueStarted`를 재정의한 C++ 클래스를 Sparks가 다시 파생하면 그 클래스가 부모의 본문을 불러야 한다.
-- 다시 쓰는 것은 C++과 같다. `on Awake`와 `on Start`는 한 번, `on Enable`과 `on Disable`은 쓸 때마다다. 필드는 저절로 처음 값으로 돌아가지 않으므로 `ReceiveRecycle`이나 `on Disable`에서 되돌린다. 모을 때 Actor를 끄므로 기다리던 것은 모두 취소된다.
+- 다시 쓰는 것은 C++과 같다. `on Awake`와 `on Start`는 한 번, `on Enable`과 `on Disable`은 쓸 때마다다. 필드는 저절로 처음 값으로 돌아가지 않으므로 `ReceiveRecycle`에서 되돌린다. `on Disable`이 중간에 멈추면 기록만 남고 Actor는 그대로 모인다. 모을 때 기다리던 것은 모두 취소된다. 이미 꺼져 있던 Actor도 같다. 미리 만들어 둔 Actor가 `on Awake`에서 시작한 것도 취소된다.
+- `on Start`가 기다리는 동안 모이면 그것도 취소되고, 다음에 쓸 때 처음부터 다시 돈다. 이때는 `ReceiveCueStarted`보다 먼저 온다. 그래서 `on Start`에서는 기다리지 않는 것이 좋다.
 - `ReceiveRecycle`이 오류로 끝나거나 멈추면 되돌리지 못한 것이다. Warning을 남기고 모으지 않고 없앤다. 재정의하지 않으면 모은다.
-- 거듭 멈춰 격리된 Actor도 모으지 않는다. 다시 써도 아무 함수도 받지 않기 때문이다. 스스로 끝내는 Actor가 끝나 가는 동안 격리되면 바로 끝낸다. 켜져 있는 동안에는 신호가 꺼질 때까지 둔다.
+- 격리된 Actor도 모으지 않는다. 다시 써도 아무 함수도 받지 않기 때문이다. 짧은 동안 세 번 멈추면 격리되고, `on Start`나 `on Enable`은 한 번만 멈춰도 격리된다. 모아 둔 동안 격리된 것은 꺼낼 때 없앤다. 켜져 있는 동안에는 신호가 꺼질 때까지 둔다.
+- 스스로 끝내는 Actor(`finishesItself`)가 끝나 가는 동안 격리되거나 스크립트를 다시 읽으면 바로 끝낸다. 앞의 것은 아무 함수도 받지 못하고, 뒤의 것은 기다리던 것이 취소되어 `FinishCue()`를 부를 것이 없다. 격리되지 않고 한두 번 멈춰 `FinishCue()`를 놓친 것은 알아채지 못한다. 대상이 사라질 때까지 남는다. UE에서 `EndGameplayCue`를 부르지 않은 것과 같다. 시간이 정해진 연출은 `finishDelayMs`와 `executedLifeMs`로 끝내는 편이 안전하다.
 - 스크립트를 다시 읽으면 쓰는 중인 것과 모아 둔 것 모두 World의 다른 Actor처럼 바뀐다. 기반 클래스가 바뀌어 새로 만든 Actor도 연출 체계가 이어서 쓴다(8.7절).
 - 연출 에셋의 `type`은 에셋을 읽을 때 검사한다. 스크립트를 등록한 뒤에 읽으므로 Sparks 클래스도 찾는다. 스크립트를 돌리지 않는 World(편집 World)에서는 만들 수 없다.
 
@@ -528,7 +531,8 @@ class ShieldCue : AbilityCueActor {
 
 - 신호 넷이 받은 대상과 값, `FinishCue`, 켠 채 대상이 사라졌을 때의 빈 값.
 - 다시 쓸 때 필드가 남는 것과 되돌리는 것, 취소된 기다리기, 수명 함수의 횟수.
-- `ReceiveRecycle`의 거짓·오류·멈춤, 격리된 Actor, 스스로 끝내는 Actor의 격리.
+- `ReceiveRecycle`의 거짓·오류·멈춤, 격리된 Actor, 스스로 끝내는 Actor의 격리와 다시 읽기, 모아 둔 동안의 격리.
+- 에셋을 원본으로 준 신호, 이미 꺼진 Actor의 기다리기.
 - 미리 만든 Actor, 다시 읽기(본문만, 기반 바꿈).
 
 ## 9.8 안 되는 것
