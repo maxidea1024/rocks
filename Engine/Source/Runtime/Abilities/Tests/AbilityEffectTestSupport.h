@@ -34,13 +34,15 @@
 namespace rocks::ability_test {
 
 // 효과 에셋과 커브 테이블을 만드는 에셋 Registry 하나다. 태그는 AbilityScene과 같다. shared를 주면
-// 그 사전을 빌려 쓴다. World의 컴포넌트에 적용할 사본은 World와 같은 사전으로 만들어야 한다.
+// 그 사전을 빌려 쓴다. World의 컴포넌트에 적용할 사본은 World와 같은 사전으로 만들어야 한다. 쿠킹할
+// 에셋이면 kind를 Cooked로 한다.
 struct EffectScene {
     // 만든 순서대로 1부터 붙는 패키지 번호의 바탕이다.
     static constexpr uint64 FirstPackage = 0x41420000;
     static constexpr usize ObjectNameBytes = 24;
 
-    explicit EffectScene(const tags::TagDictionary* shared = nullptr) noexcept;
+    explicit EffectScene(const tags::TagDictionary* shared = nullptr,
+                         PackageKind kind = PackageKind::Editor) noexcept;
 
     // 새 패키지의 대표 에셋인 빈 효과(Instant)다.
     ObjectHandle Effect() noexcept {
@@ -148,6 +150,7 @@ struct EffectScene {
     const tags::TagDictionary& dictionary;
     ObjectRegistry& assets;
     ObjectAccessContext access;
+    PackageKind packageKind;
     // 만든 패키지들이다.
     Array<RootRef<Object>> packages;
     uint32 objects = 0;

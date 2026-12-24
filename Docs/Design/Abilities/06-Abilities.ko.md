@@ -39,7 +39,7 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 ## 6.3 부여
 
 - `GiveAbility(definition, level, options) → Result<AbilityHandle>`. `options`는 `inputTag`, `sourceObject`, `dynamicTags`, `removeAfterActivation`이다. 권한이 있어야 한다.
-- 처음 목록 `abilities`(Edit): `{SoftObjectRef<AbilityDefinition> ability, float level, Name inputTag}`. 등록될 때 읽기 시작하고 컴포넌트의 `OnStart`에서 준다. 처음 효과 `effects`(Edit)도 같다. 권한이 없는 쪽은 주지 않는다. 서버의 것이 복제된다.
+- 처음 목록 `abilities`(Edit): `{SoftObjectRef<AbilityDefinition> ability, float level, Name inputTag}`. 등록될 때 읽기 시작하고 컴포넌트의 `OnStart`에서 준다. 처음 효과 `startingEffects`(Edit, `{SoftObjectRef<AbilityEffect> effect, float level}` — AB2d)도 같다. 권한이 없는 쪽은 주지 않는다. 서버의 것이 복제된다.
 - 아직 읽지 않은 정의도 줄 수 있다. handle을 바로 주고 읽기를 시작한다. 그동안 시작하려 하면 `NotReady`로 실패한다. 준비되면 `AbilityGranted`를 알린다. 읽지 못하면 Error를 남기고 능력을 빼며 `AbilityRemoved`로 알린다. 무기를 바로 집은 순간을 게임이 따로 다루지 않게 한다.
 - `RemoveAbility(handle, how)`: `Cancel`은 바로, `WhenEnded`는 돌고 있으면 끝난 뒤다.
 - 능력을 시작·끝내는 가운데의 부여와 회수는 바깥 처리가 끝난 뒤에 한다. handle은 바로 준다. 그 사이 `FindAbility(handle)`은 비었다.

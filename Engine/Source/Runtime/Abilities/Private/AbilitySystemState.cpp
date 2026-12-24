@@ -12,7 +12,8 @@ AbilitySystemState::AbilitySystemState(AbilitySystemComponent& component,
                                        const SharedPtr<AbilityWorldState>& world,
                                        Allocator& allocator) noexcept
     : component_(component), attributes_(*this, component, allocator), attributeWatches_(allocator),
-      tagWatches_(allocator), effectWatches_(allocator), effects_(*this, world, allocator) {
+      tagWatches_(allocator), effectWatches_(allocator), effects_(*this, world, allocator),
+      startingEffects_(allocator) {
     if (dictionary != nullptr) {
         tags_.Emplace(*dictionary, allocator);
     }

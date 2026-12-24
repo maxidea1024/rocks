@@ -64,10 +64,12 @@ AB2의 앞 절반이다. UE 원본은 `GA/Public/GameplayEffect.h`와 `GA/Privat
 World 객체는 에셋을 강하게 가리킬 수 없다(ERD60). 컴포넌트의 필드는 `SoftObjectRef`이고, 에셋을 읽고 사본을 만드는 일은 World Subsystem `AbilityWorldSubsystem`이 한다.
 
 - 뿌리 에셋 id마다 항목 하나가 사본을 갖는다. 같은 에셋을 쓰는 컴포넌트가 나눠 쓴다. 엔진 런타임 33장의 loader는 (컴포넌트, slot) 하나에 에셋 하나인 표라, 게임 중에 몇 개든 받는 능력에는 맞지 않는다. 같은 `AssetManager`를 쓰고 완료 통지와 늦은 답을 버리는 규칙은 33.3절을 따른다.
-- `Preload(asset) → Result<AbilityTemplateLease>`. 읽기를 시작한다. `IsReady()`, `Error()`, 준비되면 한 번 오는 통지가 있다. Sparks는 `await abilities.Preload(effect).Finished`다. lease가 살아 있는 동안 사본이 메모리에 있다.
+- `Preload(asset) → Result<AbilityTemplateLease>`. 읽기를 시작한다. lease에 `IsFinished()`·`IsReady()`·`Error()`와, 끝나면 한 번 부를 함수를 거는 `OnFinished`가 있다. 통지는 `AssetManager::Pump` 안에서 온다. 이미 끝난 것에 걸면 바로 부르고, lease를 놓거나 World가 먼저 끝나면 부르지 않는다. World가 끝나면 읽던 lease는 `ShuttingDown`으로 끝나고, 준비된 사본은 lease가 계속 쥔다. 실패한 에셋을 다시 `Preload`하면 다시 읽는다. Sparks는 `await abilities.Preload(effect).Finished`다. lease가 살아 있는 동안 사본이 메모리에 있다.
 - 사본을 쥐는 것: lease, 부여한 능력, 만든 적용 값(spec), 붙어 있는 효과. 원본 컴포넌트가 사라져도 남의 몸에 붙은 화상은 끝까지 간다. 사본에는 에셋 참조가 없으므로, 사본을 만든 뒤에는 에셋 자체를 놓는다. 신호가 쓰는 연출 에셋은 8.4절이 따로 읽는다.
+- 읽을 곳은 엔진의 `AssetManager`(`EngineAssetsSubsystem`)이고, 엔진 밖의 World는 바깥이 주는 것이나 `BindManager`로 정한 것이다. 읽을 곳이나 태그 사전이 없으면 `Unsupported`다. `AbilityWorldSubsystem`이 없는 World(편집 World)는 `NotReady`다.
 - 아직 사본이 없는 에셋으로 `MakeEffectSpec`·`ApplyEffect`를 부르면 `NotReady`다. Warning이 에셋 이름과 `Preload`를 말한다. 기다렸다 몰래 적용하지 않는다.
-- 처음 부여 목록과 처음 효과는 컴포넌트가 등록될 때 읽기 시작하고, 모두 끝날 때까지 `IsReadyToStart`가 거짓이다. 그래서 Actor가 시작할 때는 쓸 수 있다. 읽지 못한 것은 Error이고 그 항목 없이 시작한다. 33.4절과 같다.
+- 개발 중에 에셋을 다시 저장하면 새 사본을 만드는 일은, 바뀐 에셋을 알리는 길(에디터 쪽 `AssetVersionWatch`)이 엔진에 들어온 뒤에 잇는다. 그때까지는 사본을 쥔 것이 모두 사라진 다음의 `Preload`부터 새 값이다.
+- 처음 부여 목록(AB4)과 처음 효과 `startingEffects`(`StartingEffect{effect, level}`)는 컴포넌트가 등록될 때 읽기 시작하고, 모두 끝날 때까지 `IsReadyToStart`가 거짓이다. 시작할 때 적힌 순서로 걸고 사본을 놓는다. 권한이 없는 쪽은 읽지도 걸지도 않는다. 그래서 Actor가 시작할 때는 쓸 수 있다. 읽지 못한 것은 Error이고 그 항목 없이 시작한다. 33.4절과 같다.
 
 ## 3.5 적용 값
 

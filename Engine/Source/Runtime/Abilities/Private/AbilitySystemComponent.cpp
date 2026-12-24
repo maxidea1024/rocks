@@ -11,6 +11,7 @@
 #include <Abilities/AttributeSet.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -29,8 +30,8 @@ detail::AbilitySystemAccess::StateOf(World& world, ObjectHandle component) noexc
 }
 
 AbilitySystemComponent::AbilitySystemComponent(Allocator& allocator) noexcept
-    : GameplayTasksComponent(allocator), attributeSets_(allocator), attributeSetObjects_(allocator),
-      allocator_(&allocator) {
+    : GameplayTasksComponent(allocator), attributeSets_(allocator), startingEffects_(allocator),
+      attributeSetObjects_(allocator), allocator_(&allocator) {
 }
 
 AbilitySystemComponent::~AbilitySystemComponent() noexcept = default;
@@ -43,7 +44,7 @@ Result<void> AbilitySystemComponent::OnRegister() noexcept {
     }
 
     // 편집 World처럼 Subsystem이 없으면 수치와 태그만 쓴다.
-    const auto* const subsystem = GetWorld().GetSubsystem<AbilityWorldSubsystem>();
+    auto* const subsystem = GetWorld().GetSubsystem<AbilityWorldSubsystem>();
     auto state = SharedPtr<detail::AbilitySystemState>::TryMake(
         *allocator_, *this, GetWorld().Tags(),
         subsystem != nullptr ? subsystem->State() : SharedPtr<detail::AbilityWorldState>{},
@@ -53,7 +54,26 @@ Result<void> AbilitySystemComponent::OnRegister() noexcept {
     }
 
     state_ = Move(state.Value());
+    // 다른 쪽이 정한 효과는 복제로 온다.
+    const auto* const gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>();
+    if (subsystem != nullptr && (gameplay == nullptr || gameplay->HasAuthority())) {
+        state_->StartingEffects().Load(*this, *subsystem, startingEffects_);
+    }
+
     return Result<void>::Success();
+}
+
+bool AbilitySystemComponent::IsReadyToStart() const noexcept {
+    return GameplayTasksComponent::IsReadyToStart() &&
+           (!state_ || state_->StartingEffects().IsFinished());
+}
+
+void AbilitySystemComponent::OnStart() noexcept {
+    GameplayTasksComponent::OnStart();
+    if (state_) {
+        const SharedPtr<detail::AbilitySystemState> state = state_;
+        state->StartingEffects().Apply(*this);
+    }
 }
 
 Result<void> AbilitySystemComponent::OnAwake() noexcept {
@@ -239,6 +259,48 @@ Result<AbilityWatchHandle> AbilitySystemComponent::WatchTag(tags::TagId tag, Tag
     }
 
     return state_->TagWatches().Add(detail::TagWatchKey{tag, kind}, Move(function));
+}
+
+// --- 효과 에셋 ---
+
+Result<AbilityTemplateLease>
+AbilitySystemComponent::Preload(const SoftObjectRef<AbilityEffect>& effect) noexcept {
+    auto* const subsystem = state_ ? GetWorld().GetSubsystem<AbilityWorldSubsystem>() : nullptr;
+    return subsystem != nullptr ? subsystem->Preload(effect.asset)
+                                : Result<AbilityTemplateLease>::Failure(ErrorCode::NotReady);
+}
+
+Result<AbilityEffectSpec>
+AbilitySystemComponent::MakeEffectSpec(const SoftObjectRef<AbilityEffect>& effect, float level,
+                                       AbilityEffectContext&& context) noexcept {
+    using Made = Result<AbilityEffectSpec>;
+    if (effect.asset.IsNull()) {
+        return Made::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto* const subsystem =
+        state_ ? GetWorld().GetSubsystem<AbilityWorldSubsystem>() : nullptr;
+    if (subsystem == nullptr) {
+        return Made::Failure(ErrorCode::NotReady);
+    }
+
+    const SharedPtr<const AbilityTemplateSet> templates = subsystem->FindTemplates(effect.asset);
+    if (!templates) {
+        Log::Warning(LogAbilities,
+                     "Ability Effect {Asset} is not loaded. Call Preload and keep the lease before "
+                     "the ability system of actor {Owner} uses it",
+                     effect.asset, GetWorld().GetEntityId(GetOwner()));
+        return Made::Failure(ErrorCode::NotReady);
+    }
+
+    return MakeEffectSpec(templates, AbilityTemplateSet::Root, level, Move(context));
+}
+
+Result<AbilityEffectApplied>
+AbilitySystemComponent::ApplyEffect(const SoftObjectRef<AbilityEffect>& effect,
+                                    float level) noexcept {
+    const auto spec = MakeEffectSpec(effect, level);
+    return spec ? ApplyEffect(spec.Value()) : Result<AbilityEffectApplied>::Failure(spec.Error());
 }
 
 // --- 효과 ---

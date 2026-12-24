@@ -1,10 +1,14 @@
 #include "AbilitySystemState.h"
+#include "AbilityTemplateStore.h"
 #include "AbilityWorldState.h"
 #include "ActiveEffectList.h"
 
 #include <Abilities/AbilityWorldSubsystem.h>
+#include <AssetRuntime/AssetManager.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Engine/Engine.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::AbilityWorldSubsystem)
 
@@ -16,6 +20,16 @@ namespace {
 bool AbilityWorldSubsystemWanted(const void* owner) noexcept {
     const WorldKind kind = static_cast<const World*>(owner)->Kind();
     return kind == WorldKind::Game || kind == WorldKind::Tryout || kind == WorldKind::Preview;
+}
+
+// 이 World가 에셋을 읽는 곳이다. 엔진 밖의 World면 null일 수 있다.
+AssetManager* FindAbilityAssets(World& world) noexcept {
+    if (auto* const assets = GetEngineSubsystem<EngineAssetsSubsystem>(world)) {
+        return &assets->Manager();
+    }
+
+    // 에디터처럼 바깥이 AssetManager를 준다(Docs/Design/EngineRuntime 33장).
+    return static_cast<AssetManager*>(world.FindOuterSubsystem(SubsystemKeyOf<AssetManager>()));
 }
 
 } // namespace
@@ -41,14 +55,44 @@ AbilityWorldSubsystem::AbilityWorldSubsystem(Allocator& allocator) noexcept
 AbilityWorldSubsystem::~AbilityWorldSubsystem() = default;
 
 Result<void> AbilityWorldSubsystem::Initialize(World& world) noexcept {
-    (void)world;
     auto state = SharedPtr<detail::AbilityWorldState>::TryMake(*allocator_, *allocator_);
     if (!state) {
         return Result<void>::Failure(state.Error());
     }
 
+    auto templates = UniquePtr<detail::AbilityTemplateStore>::TryMake(*allocator_, *allocator_);
+    if (!templates) {
+        return Result<void>::Failure(templates.Error());
+    }
+
+    if (auto opened = templates.Value()->Open(world.Tags()); !opened) {
+        return opened;
+    }
+
     state_ = Move(state.Value());
-    return Result<void>::Success();
+    templates_ = Move(templates.Value());
+    AssetManager* const manager = FindAbilityAssets(world);
+    return manager != nullptr ? templates_->BindManager(*manager) : Result<void>::Success();
+}
+
+void AbilityWorldSubsystem::Deinitialize(World& world) noexcept {
+    (void)world;
+    if (templates_) {
+        templates_->Close();
+    }
+}
+
+Result<AbilityTemplateLease> AbilityWorldSubsystem::Preload(AssetId effect) noexcept {
+    return templates_->Load(effect);
+}
+
+SharedPtr<const AbilityTemplateSet>
+AbilityWorldSubsystem::FindTemplates(AssetId effect) const noexcept {
+    return templates_->Find(effect);
+}
+
+Result<void> AbilityWorldSubsystem::BindManager(AssetManager& manager) noexcept {
+    return templates_->BindManager(manager);
 }
 
 void AbilityWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {

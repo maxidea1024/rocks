@@ -16,6 +16,7 @@ public sealed class Abilities : EngineModuleRules
     // GameplayTasks: the component runs ability tasks (UE UAbilitySystemComponent derives from UGameplayTasksComponent).
     protected override string[] PublicDependencies => ["ObjectRuntime", "AssetRuntime", "Curves", "CurveAssets", "Tags", "World", "GameplayTasks"];
 
+    // Engine, EngineAssets: the asset manager the effects are read with (section 3.4).
     // Gameplay: the player state that owns the ability system of a pawn (section 2.7).
-    protected override string[] PrivateDependencies => ["Gameplay"];
+    protected override string[] PrivateDependencies => ["Engine", "EngineAssets", "Gameplay"];
 }

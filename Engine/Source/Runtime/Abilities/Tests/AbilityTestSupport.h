@@ -14,6 +14,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
@@ -69,6 +70,16 @@ struct SetSpec {
     Span<const InitialValue> initial{};
 };
 
+// 시작할 때 거는 효과 하나다.
+struct StartingSpec {
+    AssetId effect{};
+    float level = 1.0f;
+};
+
+// world의 actor에 sets와 effects를 적은 능력 컴포넌트를 붙인다. 실패하면 Fatal이다.
+ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> sets,
+                          Span<const StartingSpec> effects = {}) noexcept;
+
 // 시작한 World 하나다. 태그는 State, State.Stunned, State.Stunned.Long, State.Rooted, Team이다.
 struct AbilityScene {
     static constexpr double FrameSeconds = 1.0 / 60.0;
@@ -91,8 +102,11 @@ struct AbilityScene {
 
     ObjectHandle Spawn() noexcept;
 
-    // actor에 sets를 적은 능력 컴포넌트를 붙인다. 실패하면 Fatal이다.
-    ObjectHandle Give(ObjectHandle actor, Span<const SetSpec> sets = {}) noexcept;
+    // actor에 sets와 effects를 적은 능력 컴포넌트를 붙인다. 실패하면 Fatal이다.
+    ObjectHandle Give(ObjectHandle actor, Span<const SetSpec> sets = {},
+                      Span<const StartingSpec> effects = {}) noexcept {
+        return AddAbilities(*world, actor, sets, effects);
+    }
 
     // sets를 적은 능력 컴포넌트가 있는 새 Actor를 만들고 그 컴포넌트를 돌려준다.
     ObjectHandle Make(Span<const SetSpec> sets = {}) noexcept {

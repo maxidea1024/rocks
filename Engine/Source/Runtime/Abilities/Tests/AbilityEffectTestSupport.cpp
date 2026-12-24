@@ -21,10 +21,10 @@ constexpr StringView EffectTagText =
 
 } // namespace
 
-EffectScene::EffectScene(const tags::TagDictionary* shared) noexcept
+EffectScene::EffectScene(const tags::TagDictionary* shared, PackageKind kind) noexcept
     : memory(env.allocator), ownDictionary(env.allocator),
       dictionary(shared != nullptr ? *shared : ownDictionary), assets(*env.source),
-      access(assets.OwnerAccess()), packages(env.allocator) {
+      access(assets.OwnerAccess()), packageKind(kind), packages(env.allocator) {
     StringBuilder<EffectReportBytes> report(env.allocator);
     if (!env.Ready() || !generated::AbilitiesTestFixtures::RegisterModuleTypes(env.modules) ||
         (shared == nullptr &&
@@ -36,7 +36,7 @@ EffectScene::EffectScene(const tags::TagDictionary* shared) noexcept
 ObjectHandle EffectScene::Representative(TypeId type) noexcept {
     ConstructionContext transaction(assets, access);
     auto package = NewPackage(transaction, asset_test::FixedId(FirstPackage + packages.Size() + 1),
-                              PackageKind::Editor);
+                              packageKind);
     if (!package) {
         platform::Fatal("Test package could not be made");
     }

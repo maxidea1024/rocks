@@ -150,6 +150,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilitySystemComponent::startingEffects_",
+      "id": "c079b595720f4369841ef5b9bc38b0cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AttributeInitial::attribute",
       "id": "a999f832066a49bea7f806422ea87810",
       "aliases": [],
@@ -422,6 +429,20 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::StartingEffect::effect",
+      "id": "09cb291ce63e4d71b88c72b78897047d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StartingEffect::level",
+      "id": "25ab0cd31cc243b3b713ded508083850",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::AbilityEffect",
       "id": "110c17704f7f45fb964c13534c87b143",
@@ -593,6 +614,13 @@
       "kind": "type",
       "name": "rocks::LeveledValue",
       "id": "dfc0837484a8429995828370046bd211",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StartingEffect",
+      "id": "b878a9c4679649bc80c0ee988f1a9643",
       "aliases": [],
       "retired": false
     }

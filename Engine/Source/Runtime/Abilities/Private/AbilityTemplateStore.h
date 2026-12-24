@@ -1,0 +1,81 @@
+#pragma once
+
+#include "AbilityTemplateLoad.h"
+
+#include <Abilities/AbilityTemplateLease.h>
+#include <Abilities/AbilityTemplateSet.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Error.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Object/AssetId.h>
+
+namespace rocks {
+
+class AssetLease;
+class AssetManager;
+
+namespace tags {
+class TagDictionary;
+} // namespace tags
+
+namespace detail {
+
+// World 하나가 읽은 효과 사본의 목록이다(Docs/Design/Abilities 3.4절). 약하게만 갖는다. 사본은
+// lease, 적용 값, 붙은 효과가 쥔다. 사본을 만들면 에셋은 놓는다.
+//
+// 사용 예:
+//   auto lease = store.Load(burn);
+//   ... AssetManager::Pump ...
+//   if (const SharedPtr<const AbilityTemplateSet> burnTemplates = store.Find(burn)) { ... }
+class ROCKS_ABILITIES_API AbilityTemplateStore {
+public:
+    explicit AbilityTemplateStore(Allocator& allocator) noexcept;
+    ~AbilityTemplateStore();
+
+    AbilityTemplateStore(const AbilityTemplateStore&) = delete;
+    AbilityTemplateStore& operator=(const AbilityTemplateStore&) = delete;
+
+    // dictionary가 null이면 태그를 쓰지 않는 World다. 오류: 할당 실패.
+    Result<void> Open(const tags::TagDictionary* dictionary) noexcept;
+
+    // 에셋을 읽어 올 곳을 정한다. 오류: 이미 다른 것이면 AlreadyExists.
+    Result<void> BindManager(AssetManager& manager) noexcept;
+
+    // asset을 읽기 시작한다. 이미 읽는 중이거나 사본이 살아 있으면 그것을 함께 쓴다. 오류: null이면
+    // InvalidArgument, Open 전이거나 닫혔으면 ShuttingDown, 읽어 올 곳이나 태그 사전이 없으면
+    // Unsupported, AssetManager::RequestAsset의 오류(목록에 없는 에셋이면 NotFound), 할당 실패.
+    Result<AbilityTemplateLease> Load(AssetId asset) noexcept;
+
+    // 살아 있는 사본이다. 없으면 null이다.
+    SharedPtr<const AbilityTemplateSet> Find(AssetId asset) const noexcept;
+
+    // World가 끝난다. 읽던 것은 ShuttingDown으로 끝난다. 건 함수는 부르지 않는다.
+    void Close() noexcept;
+
+private:
+    // AssetManager의 늦은 답이 사라진 store를 부르지 않게 한다.
+    struct Inbox {
+        AbilityTemplateStore* store = nullptr;
+    };
+
+    struct Entry {
+        WeakPtr<AbilityTemplateLoad> load{};
+        WeakPtr<const AbilityTemplateSet> templates{};
+    };
+
+    Result<void> Request(const SharedPtr<AbilityTemplateLoad>& load) noexcept;
+    void OnLoaded(AbilityTemplateLoad& load, Result<AssetLease> lease) noexcept;
+    Result<SharedPtr<const AbilityTemplateSet>> Build(const AssetLease& lease) noexcept;
+    static void Finish(AbilityTemplateLoad& load) noexcept;
+
+    Allocator* allocator_;
+    const tags::TagDictionary* dictionary_ = nullptr;
+    AssetManager* manager_ = nullptr;
+    SharedPtr<Inbox> inbox_;
+    HashMap<AssetId, Entry, SeededHash<AssetId>> entries_;
+};
+
+} // namespace detail
+} // namespace rocks

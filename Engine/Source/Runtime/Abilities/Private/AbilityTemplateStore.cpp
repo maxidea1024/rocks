@@ -1,0 +1,199 @@
+#include "AbilityTemplateStore.h"
+
+#include <Abilities/AbilitiesLog.h>
+#include <Abilities/AbilityEffect.generated.h>
+#include <Abilities/AbilityEffect.h>
+#include <AssetRuntime/AssetManager.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Object/ObjectRegistry.h>
+#include <Task/TaskLane.h>
+
+namespace rocks::detail {
+
+AbilityTemplateStore::AbilityTemplateStore(Allocator& allocator) noexcept
+    : allocator_(&allocator), entries_(allocator) {
+}
+
+AbilityTemplateStore::~AbilityTemplateStore() {
+    Close();
+}
+
+Result<void> AbilityTemplateStore::Open(const tags::TagDictionary* dictionary) noexcept {
+    auto inbox = SharedPtr<Inbox>::TryMake(*allocator_);
+    if (!inbox) {
+        return Result<void>::Failure(inbox.Error());
+    }
+
+    inbox_ = Move(inbox.Value());
+    inbox_->store = this;
+    dictionary_ = dictionary;
+    return Result<void>::Success();
+}
+
+Result<void> AbilityTemplateStore::BindManager(AssetManager& manager) noexcept {
+    if (manager_ != nullptr && manager_ != &manager) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    manager_ = &manager;
+    return Result<void>::Success();
+}
+
+void AbilityTemplateStore::Close() noexcept {
+    if (!inbox_) {
+        return;
+    }
+
+    inbox_->store = nullptr;
+    inbox_.Reset();
+    entries_.ForEach([](const AssetId&, Entry& entry) noexcept {
+        const SharedPtr<AbilityTemplateLoad> load = entry.load.Lock();
+        if (load && !load->finished) {
+            load->finished = true;
+            load->error = ErrorCode::ShuttingDown;
+            load->ticket = LoadTicket{};
+            load->waiters.Empty();
+        }
+    });
+    entries_.Clear();
+}
+
+SharedPtr<const AbilityTemplateSet> AbilityTemplateStore::Find(AssetId asset) const noexcept {
+    const Entry* const entry = entries_.Find(asset);
+    return entry != nullptr ? entry->templates.Lock() : SharedPtr<const AbilityTemplateSet>{};
+}
+
+Result<AbilityTemplateLease> AbilityTemplateStore::Load(AssetId asset) noexcept {
+    using Loaded = Result<AbilityTemplateLease>;
+    if (asset.IsNull()) {
+        return Loaded::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!inbox_) {
+        return Loaded::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (manager_ == nullptr || dictionary_ == nullptr) {
+        return Loaded::Failure(ErrorCode::Unsupported);
+    }
+
+    if (Entry* const known = entries_.Find(asset)) {
+        // 실패한 읽기는 다시 읽는다.
+        SharedPtr<AbilityTemplateLoad> load = known->load.Lock();
+        if (load && load->error == ErrorCode::None) {
+            return Loaded::Success(AbilityTemplateLease(Move(load), *allocator_));
+        }
+    }
+
+    auto made = SharedPtr<AbilityTemplateLoad>::TryMake(*allocator_, asset, *allocator_);
+    if (!made) {
+        return Loaded::Failure(made.Error());
+    }
+
+    // 아무도 쥐지 않은 줄을 치운다. 목록은 쓰이는 에셋의 수만큼만 남는다.
+    (void)entries_.EraseIf([](const AssetId&, const Entry& entry) noexcept {
+        return entry.load.IsExpired() && entry.templates.IsExpired();
+    });
+    auto entry = entries_.FindOrAdd(asset);
+    if (!entry) {
+        return Loaded::Failure(entry.Error());
+    }
+
+    SharedPtr<AbilityTemplateLoad> load = Move(made.Value());
+    if (SharedPtr<const AbilityTemplateSet> live = entry.Value().value->templates.Lock()) {
+        load->templates = Move(live);
+        load->finished = true;
+    } else if (auto requested = Request(load); !requested) {
+        return Loaded::Failure(requested.Error());
+    }
+
+    entry.Value().value->load = WeakPtr<AbilityTemplateLoad>(load);
+    return Loaded::Success(AbilityTemplateLease(Move(load), *allocator_));
+}
+
+Result<void> AbilityTemplateStore::Request(const SharedPtr<AbilityTemplateLoad>& load) noexcept {
+    AssetRequest request;
+    request.id = load->asset;
+    request.expectedType = TypeIdOf<AbilityEffect>();
+    auto ticket = manager_->RequestAsset(request);
+    if (!ticket) {
+        return Result<void>::Failure(ticket.Error());
+    }
+
+    // lease를 모두 놓으면 load가 사라지고, 그때 온 답은 버린다.
+    auto callback = AssetReadyCallback::TryCreate(
+        *allocator_, [inbox = inbox_, weak = WeakPtr<AbilityTemplateLoad>(load)](
+                         Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
+            const SharedPtr<AbilityTemplateLoad> live = weak.Lock();
+            if (inbox->store != nullptr && live && !live->finished) {
+                inbox->store->OnLoaded(*live, Move(lease));
+            }
+        });
+    if (!callback) {
+        return Result<void>::Failure(callback.Error());
+    }
+
+    if (auto waiting = manager_->OnReady(ticket.Value(), TaskLane::Game, Move(callback.Value()));
+        !waiting) {
+        return waiting;
+    }
+
+    load->ticket = Move(ticket.Value());
+    return Result<void>::Success();
+}
+
+Result<SharedPtr<const AbilityTemplateSet>>
+AbilityTemplateStore::Build(const AssetLease& lease) noexcept {
+    using Built = Result<SharedPtr<const AbilityTemplateSet>>;
+    SharedPtr<const AbilityTemplateSet> templates;
+    ErrorCode error = ErrorCode::None;
+    auto opened = manager_->With(lease, [&](ObjectHandle effect) noexcept {
+        ObjectRegistry& assets = manager_->Registry();
+        auto built = BuildAbilityTemplateSet(assets, assets.OwnerAccess(), effect, *dictionary_,
+                                             *allocator_);
+        if (built) {
+            templates = Move(built.Value());
+        } else {
+            error = built.Error();
+        }
+    });
+    if (!opened) {
+        return Built::Failure(opened.Error());
+    }
+
+    return error == ErrorCode::None ? Built::Success(Move(templates)) : Built::Failure(error);
+}
+
+void AbilityTemplateStore::OnLoaded(AbilityTemplateLoad& load, Result<AssetLease> lease) noexcept {
+    auto built = lease ? Build(lease.Value())
+                       : Result<SharedPtr<const AbilityTemplateSet>>::Failure(lease.Error());
+    if (built) {
+        load.templates = Move(built.Value());
+        if (Entry* const entry = entries_.Find(load.asset)) {
+            entry->templates = WeakPtr<const AbilityTemplateSet>(load.templates);
+        }
+    } else {
+        load.error = built.Error();
+        Log::Error(LogAbilities, "Ability Effect {Asset} could not be loaded: {Error}", load.asset,
+                   ErrorCodeName(load.error));
+    }
+
+    Finish(load);
+}
+
+void AbilityTemplateStore::Finish(AbilityTemplateLoad& load) noexcept {
+    load.finished = true;
+    load.ticket = LoadTicket{};
+    const ErrorCode error = load.error;
+    // 부른 함수가 마지막 lease를 놓을 수 있으므로 load를 더 보지 않는다.
+    const Array<WeakPtr<AbilityTemplateWaiter>> waiters = Move(load.waiters);
+    for (const WeakPtr<AbilityTemplateWaiter>& weak : waiters) {
+        if (const SharedPtr<AbilityTemplateWaiter> waiter = weak.Lock()) {
+            AbilityTemplateLease::Finished function = Move(waiter->function);
+            function(error);
+        }
+    }
+}
+
+} // namespace rocks::detail

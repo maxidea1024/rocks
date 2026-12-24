@@ -5,6 +5,7 @@
 #include <Abilities/AbilityEffectEvent.h>
 #include <Abilities/AbilityEffectHandle.h>
 #include <Abilities/AbilityEffectSpec.h>
+#include <Abilities/AbilityTemplateLease.h>
 #include <Abilities/AbilityTemplateSet.h>
 #include <Abilities/AbilityWatchHandle.h>
 #include <Abilities/AttributeChange.h>
@@ -14,6 +15,7 @@
 #include <Abilities/AttributeSetEntry.h>
 #include <Abilities/AttributeValue.h>
 #include <Abilities/IAbilitySystemOwner.h>
+#include <Abilities/StartingEffect.h>
 #include <Abilities/TagCountChange.h>
 #include <Abilities/TagWatchKind.h>
 #include <Base/NumericLimits.h>
@@ -25,6 +27,7 @@
 #include <GameplayTasks/GameplayTasksComponent.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectRefArray.h>
+#include <Object/SoftObjectRef.h>
 #include <Tags/ITagOwner.h>
 
 namespace rocks {
@@ -165,6 +168,44 @@ public:
     Result<AbilityWatchHandle> WatchTag(tags::TagId tag, TagWatchKind kind,
                                         TagWatcher&& function) noexcept;
 
+    // --- 효과 에셋 ---
+
+    // 효과 에셋을 미리 읽는다(Docs/Design/Abilities 3.4절). 준 lease를 쥐고 있는 동안 에셋으로 바로
+    // 적용할 수 있다. 오류: World에 등록되기 전이거나 AbilityWorldSubsystem이 없는 World면
+    // NotReady, 빈 에셋이면 InvalidArgument, 에셋을 읽을 곳이나 태그 사전이 없는 World면
+    // Unsupported, 목록에 없는 에셋이면 NotFound, 할당 실패. 읽다가 실패하면 lease가 알린다.
+    //
+    // 사용 예(무기를 들 때):
+    //   auto lease = abilities.Preload(weapon.burn);
+    //   if (lease) { burnLease_ = Move(lease.Value()); }
+    Result<AbilityTemplateLease> Preload(const SoftObjectRef<AbilityEffect>& effect) noexcept;
+
+    // 미리 읽어 둔 effect를 쓸 값을 만든다. 오류: 아직 읽지 않았으면 Warning 뒤 NotReady, 나머지는
+    // 사본으로 만드는 MakeEffectSpec과 같다.
+    Result<AbilityEffectSpec> MakeEffectSpec(const SoftObjectRef<AbilityEffect>& effect,
+                                             float level = 1.0f) noexcept {
+        return MakeEffectSpec(effect, level, MakeEffectContext());
+    }
+
+    Result<AbilityEffectSpec> MakeEffectSpec(const SoftObjectRef<AbilityEffect>& effect,
+                                             float level, AbilityEffectContext&& context) noexcept;
+
+    // 미리 읽어 둔 effect를 이 컴포넌트에 적용한다. 원본도 이 컴포넌트다. 오류는 MakeEffectSpec과
+    // ApplyEffect의 것이다.
+    //
+    // 사용 예:
+    //   (void)abilities.ApplyEffect(potion.heal);
+    Result<AbilityEffectApplied> ApplyEffect(const SoftObjectRef<AbilityEffect>& effect,
+                                             float level = 1.0f) noexcept;
+
+    // 시작할 때 거는 효과다. 게임 규칙을 정하는 쪽(서버나 혼자 하는 게임)만 건다.
+    const Array<StartingEffect>& StartingEffects() const noexcept {
+        return startingEffects_;
+    }
+
+    // 처음 효과를 모두 읽을 때까지 거짓이다.
+    bool IsReadyToStart() const noexcept override;
+
     // --- 효과 ---
 
     // 이 컴포넌트가 효과를 쓸 때의 문맥이다(UE MakeEffectContext). instigator는 능력을 가진
@@ -278,6 +319,7 @@ public:
 protected:
     Result<void> OnRegister() noexcept override;
     Result<void> OnAwake() noexcept override;
+    void OnStart() noexcept override;
     void OnUnregister() noexcept override;
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
 
@@ -297,6 +339,11 @@ private:
                    Help = "Attribute sets this component creates when it wakes up.")
     Array<AttributeSetEntry> attributeSets_;
     ROCKS_SETTER(AssignAttributeSets, attributeSets_)
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "startingEffects", Edit, Category = "Abilities",
+                   Help = "Effects this component applies to itself when it starts.")
+    Array<StartingEffect> startingEffects_;
+    ROCKS_SETTER(AssignStartingEffects, startingEffects_)
 
     // 붙은 묶음 객체다. 저장하지 않는다.
     ROCKS_PROPERTY(Transient, ReadOnly, Name = "attributeSetObjects")

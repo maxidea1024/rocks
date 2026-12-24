@@ -1,22 +1,29 @@
 #pragma once
 
+#include <Abilities/AbilityTemplateLease.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/TypeKey.h>
+#include <Object/AssetId.h>
 #include <World/Subsystem.h>
 #include <World/World.h>
 
 namespace rocks {
 
+class AbilityTemplateSet;
+class AssetManager;
+
 namespace detail {
+class AbilityTemplateStore;
 struct AbilityWorldState;
 } // namespace detail
 
-// World 하나의 능력 체계다(Docs/Design/Abilities 4.4절). 효과의 주기와 끝을 시각 순서로 처리한다.
-// 자리는 LateUpdate의 TickableSubsystems다. Abilities 모듈이 엔진의 World Subsystem 목록에 스스로
-// 올리므로 게임이 할 일은 없다. 엔진 없이 만든 World에는 목록에 넣는다. 없으면 효과를 적용하지
-// 못한다(NotReady).
+// World 하나의 능력 체계다. 효과의 주기와 끝을 시각 순서로 처리하고(Docs/Design/Abilities 4.4절),
+// 효과 에셋을 읽어 사본을 나눠 준다(3.4절). 자리는 LateUpdate의 TickableSubsystems다. Abilities
+// 모듈이 엔진의 World Subsystem 목록에 스스로 올리므로 게임이 할 일은 없다. 엔진 없이 만든
+// World에는 목록에 넣는다. 없으면 효과를 적용하지 못한다(NotReady).
 //
 // 사용 예(엔진 밖의 World):
 //   const WorldSubsystemType types[] = {AbilityWorldSubsystem::Type()};
@@ -32,12 +39,32 @@ public:
     ~AbilityWorldSubsystem() override;
 
     Result<void> Initialize(World& world) noexcept override;
+    void Deinitialize(World& world) noexcept override;
 
     bool IsTickable() const noexcept override {
         return true;
     }
 
     void OnTick(World& world, const TickContext& context) noexcept override;
+
+    // --- 효과 사본 ---
+
+    // 효과 에셋을 읽어 사본을 만들기 시작한다. 같은 에셋을 쓰는 쪽은 사본을 나눠 쓴다. 보통은
+    // AbilitySystemComponent::Preload로 부른다. 오류: null이면 InvalidArgument, 에셋을 읽을 곳이나
+    // 태그 사전이 없는 World면 Unsupported, World가 끝나는 중이면 ShuttingDown, 목록에 없는
+    // 에셋이면 NotFound, 할당 실패.
+    //
+    // 사용 예:
+    //   auto lease = world.GetSubsystem<AbilityWorldSubsystem>()->Preload(burn);
+    Result<AbilityTemplateLease> Preload(AssetId effect) noexcept;
+
+    // 살아 있는 사본이다. lease, 적용 값, 붙은 효과 가운데 하나라도 쥐고 있어야 있다. 없으면
+    // null이다.
+    SharedPtr<const AbilityTemplateSet> FindTemplates(AssetId effect) const noexcept;
+
+    // 에셋을 읽을 곳을 정한다. 엔진의 World에서는 부르지 않아도 엔진의 것을 쓴다. manager는
+    // World보다 오래 살아야 한다. 오류: 이미 다른 것이면 AlreadyExists.
+    Result<void> BindManager(AssetManager& manager) noexcept;
 
     // 이 모듈의 안쪽이다. 컴포넌트가 함께 쥔다.
     const SharedPtr<detail::AbilityWorldState>& State() const noexcept {
@@ -47,6 +74,7 @@ public:
 private:
     Allocator* allocator_;
     SharedPtr<detail::AbilityWorldState> state_;
+    UniquePtr<detail::AbilityTemplateStore> templates_;
 };
 
 } // namespace rocks

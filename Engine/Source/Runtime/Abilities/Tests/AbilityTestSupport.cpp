@@ -5,6 +5,7 @@
 #include <Abilities/AbilitiesModule.h>
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/AttributeSetEntry.h>
+#include <Abilities/StartingEffect.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/ObjectFieldEdit.h>
 #include <Tags/Tests/TagsTestSupport.h>
@@ -29,18 +30,34 @@ LogSystemConfig AbilityLogConfig() noexcept {
     return config;
 }
 
-// 컴포넌트에 적는 묶음 목록 필드다.
-Guid SetsField(TypeRegistry& types) noexcept {
+// 컴포넌트의 필드 name이다.
+Guid FieldOf(TypeRegistry& types, StringView name) noexcept {
     auto lease = types.Acquire(TypeIdOf<AbilitySystemComponent>());
     if (lease) {
         for (const FieldSchema& field : lease.Value().Schema().fields) {
-            if (StringView(field.toolName.Data(), field.toolName.Size()) == "attributeSets") {
+            if (StringView(field.toolName.Data(), field.toolName.Size()) == name) {
                 return field.id;
             }
         }
     }
 
-    platform::Fatal("The attribute set list field was not found");
+    platform::Fatal("The ability system field was not found");
+}
+
+// component의 목록 필드 name에 fill(목록)로 적는다.
+template <class Item, class Fill>
+void EditList(World& world, ObjectHandle component, StringView name, Fill fill) noexcept {
+    ObjectRegistry& registry = world.Objects();
+    ObjectFieldEdit edit(registry.ObjectAllocator());
+    if (!edit.Open(registry, world.Access(), component, TypeIdOf<AbilitySystemComponent>(),
+                   FieldOf(registry.Types(), name))) {
+        platform::Fatal("Test ability system could not be edited");
+    }
+
+    fill(*static_cast<Array<Item>*>(edit.Value()), registry.ObjectAllocator());
+    if (!edit.Commit()) {
+        platform::Fatal("Test ability system could not be changed");
+    }
 }
 
 } // namespace
@@ -137,36 +154,44 @@ ObjectHandle AbilityScene::Spawn() noexcept {
     return actor.Value();
 }
 
-ObjectHandle AbilityScene::Give(ObjectHandle actor, Span<const SetSpec> sets) noexcept {
-    auto component = world->AddComponentDeferred<AbilitySystemComponent>(actor);
+ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> sets,
+                          Span<const StartingSpec> effects) noexcept {
+    auto component = world.AddComponentDeferred<AbilitySystemComponent>(actor);
     if (!component) {
         platform::Fatal("Test ability system could not be added");
     }
 
-    ObjectRegistry& registry = world->Objects();
-    ObjectFieldEdit edit(registry.ObjectAllocator());
-    if (!edit.Open(registry, world->Access(), component.Value(), TypeIdOf<AbilitySystemComponent>(),
-                   SetsField(types))) {
-        platform::Fatal("Test attribute sets could not be edited");
-    }
+    EditList<AttributeSetEntry>(
+        world, component.Value(), "attributeSets",
+        [&](Array<AttributeSetEntry>& entries, Allocator& allocator) noexcept {
+            for (const SetSpec& spec : sets) {
+                AttributeSetEntry entry(allocator);
+                entry.set = ClassRef<AttributeSet>(spec.set);
+                for (const InitialValue& value : spec.initial) {
+                    auto name = world.Objects().Names()->TryIntern(value.attribute);
+                    if (!name ||
+                        !entry.initial.TryPushBack(AttributeInitial{name.Value(), value.value})) {
+                        platform::Fatal("Test attribute value could not be added");
+                    }
+                }
 
-    auto& entries = *static_cast<Array<AttributeSetEntry>*>(edit.Value());
-    for (const SetSpec& spec : sets) {
-        AttributeSetEntry entry(registry.ObjectAllocator());
-        entry.set = ClassRef<AttributeSet>(spec.set);
-        for (const InitialValue& value : spec.initial) {
-            auto name = names.TryIntern(value.attribute);
-            if (!name || !entry.initial.TryPushBack(AttributeInitial{name.Value(), value.value})) {
-                platform::Fatal("Test attribute value could not be added");
+                if (!entries.TryPushBack(Move(entry))) {
+                    platform::Fatal("Test attribute set could not be added");
+                }
             }
-        }
-
-        if (!entries.TryPushBack(Move(entry))) {
-            platform::Fatal("Test attribute set could not be added");
-        }
-    }
-
-    if (!edit.Commit() || !world->FinishAddingComponent(component.Value())) {
+        });
+    EditList<StartingEffect>(world, component.Value(), "startingEffects",
+                             [&](Array<StartingEffect>& entries, Allocator& allocator) noexcept {
+                                 for (const StartingSpec& spec : effects) {
+                                     StartingEffect entry(allocator);
+                                     entry.level = spec.level;
+                                     if (!entry.effect.TryAssign(spec.effect, StringView()) ||
+                                         !entries.TryPushBack(Move(entry))) {
+                                         platform::Fatal("Test effect could not be added");
+                                     }
+                                 }
+                             });
+    if (!world.FinishAddingComponent(component.Value())) {
         platform::Fatal("Test ability system could not start");
     }
 

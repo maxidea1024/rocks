@@ -3,6 +3,7 @@
 #include "AbilityWatchList.h"
 #include "ActiveEffectList.h"
 #include "AttributeTable.h"
+#include "StartingEffectList.h"
 #include "TagCountMap.h"
 #include "TagWatchKey.h"
 
@@ -61,6 +62,15 @@ public:
         return effects_;
     }
 
+    // 컴포넌트가 시작할 때 걸 효과다.
+    StartingEffectList& StartingEffects() noexcept {
+        return startingEffects_;
+    }
+
+    const StartingEffectList& StartingEffects() const noexcept {
+        return startingEffects_;
+    }
+
     AbilityWatchList<AttributeKey, AttributeChange>& AttributeWatches() noexcept {
         return attributeWatches_;
     }
@@ -112,6 +122,7 @@ private:
     AbilityWatchList<TagWatchKey, TagCountChange> tagWatches_;
     AbilityWatchList<uint64, AbilityEffectEvent> effectWatches_;
     ActiveEffectList effects_;
+    StartingEffectList startingEffects_;
     // 태그 조건을 마지막으로 본 때의 TagCountMap::Revision이다.
     uint64 conditionRevision_ = 0;
     bool flushing_ = false;
