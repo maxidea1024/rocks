@@ -40,6 +40,7 @@
 #include <Renderer/PostMaterials.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RendererDistanceFields.h>
+#include <Renderer/RendererPolyte.h>
 #include <Renderer/RadiaLightingUpdate.h>
 #include <Renderer/RendererRadia.h>
 #include <Renderer/RendererSystemSettings.h>
@@ -756,6 +757,19 @@ public:
         return distanceFields_;
     }
 
+    // Polyte(Docs/Design/Polyte 4장)다. 장치 능력은 RendererLaneScenes가 준다.
+    void SetPolyteCaps(const PolyteCaps& caps) noexcept {
+        polyte_.SetCaps(caps);
+    }
+
+    RendererPolyte& Polyte() noexcept {
+        return polyte_;
+    }
+
+    const RendererPolyte& Polyte() const noexcept {
+        return polyte_;
+    }
+
     // Radia 장면(37.5f절)이다.
     RendererRadia& Radia() noexcept {
         return radia_;
@@ -1162,6 +1176,7 @@ private:
     SparseVolumeTextureStreaming sparseVolumeTextureStreaming_;
     // 거리장 스트리밍과 장면마다의 객체 표다(37.5b절).
     RendererDistanceFields distanceFields_;
+    RendererPolyte polyte_;
     // 장면마다의 카드와 surface cache다(37.5f절).
     RendererRadia radia_;
     RadiaLightingFrame radiaLighting_;

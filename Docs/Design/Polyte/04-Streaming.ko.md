@@ -4,15 +4,26 @@
 
 | 버퍼 | 내용 | 크기 |
 |---|---|---|
-| `PolytePages` | 스트리밍 page 자리 + 루트 page 자리. raw 버퍼 | `render.polyte.streaming.pool_mb`(기본 512) + 루트. 합은 장치의 `storageBufferBytes`를 넘지 못한다. 넘으면 스트리밍 자리를 줄이고 Info를 낸다 |
-| `PolyteHierarchy` | 모든 메시의 계층 노드 | 필요에 따라 자란다 |
-| `PolyteMeshes` | 메시마다 계층 시작, 루트 page 시작, 위치 정밀도, 머티리얼 수 | 필요에 따라 자란다 |
+| `PolytePages` | page 내용. raw 버퍼 | 스트리밍 page는 `render.polyte.streaming.pool_mb`(기본 512)까지, 루트 page는 따로 더한다. 합은 장치의 `storageBufferBytes`를 넘지 못한다 |
+| `PolyteHierarchy` | 모든 메시의 계층 노드(노드마다 uint4 열넷) | 필요에 따라 자란다 |
+| `PolyteMeshes` | 메시마다 uint4 하나: 계층의 첫 노드, 계층 깊이, 섹션 수, 형식 | 필요에 따라 자란다 |
+| `PolyteLeaves` | cluster마다 "지금은 잎" bit 하나(4.4절) | `PolytePages`와 함께 자란다 |
 
 한 묶음의 조각은 이어진 page에 있으므로 잎 칸 하나가 page 범위를 바로 적는다. 범위 표는 두지 않는다.
 
-등록은 렌더 lane의 `RenderPolyteTable`이 한다. 메시 하나를 등록하면 계층 칸·루트 page 자리를 `ElementRangeAllocator`로 받고 루트 page를 올린다. 해제한 자리는 그 자리를 읽던 프레임이 GPU에서 끝난 뒤 다시 쓴다.
+**page 자리.** 자리는 32 KiB 단위다. 128 KiB인 칸 하나를 스트리밍 page 하나나 루트 page 넷이 쓴다. 빈 칸 가운데 가장 앞의 것을 준다(`PolytePageAllocator`). 루트 page는 `pool_mb`에 세지 않으므로 큰 장면에서도 스트리밍이 루트를 밀어내지 않는다. GPU가 읽는 cluster 자리는 `자리 << 12 | page 안 번호`이고, 계층의 잎 칸과 화면에 적는 cluster 번호가 같은 값을 쓴다. 안쪽 칸의 자식 번호는 메시 안 번호 그대로 두고 셰이더가 메시의 첫 노드를 더한다.
 
-버퍼가 자랄 때는 새 버퍼를 만들고 옛 내용을 복사한다. 같은 프레임의 pass는 모두 같은 버퍼를 본다.
+`PolytePages`는 8 MiB로 시작해 두 배씩 자란다. 새 버퍼를 만들고 그래프의 복사 pass가 옛 내용을 옮긴다. 같은 프레임의 pass는 모두 같은 버퍼를 본다. 쓰는 메시가 없으면 놓는다. 나머지 셋은 CPU 사본이 있는 표(`SceneTableBuffer`)라 바뀐 구간만 올린다.
+
+**등록.** 렌더 lane의 `RendererPolyte`가 메시의 추가·제거를 따라가고 CPU 상태는 `PolytePageStreaming`이 갖는다. 추가하면 메시 행 하나, 계층 노드 구간, 루트 page 자리를 준다. 루트 page는 모두 함께 올라온다. 자리가 모자라면 하나도 올리지 않고, 그 메시는 대체 메시로 그린다(Warning 한 번). 올라오기 전의 행은 계층 깊이가 0이다.
+
+`RendererPolyte`의 갱신은 GPU Scene 갱신과 그리기 목록보다 앞이다. 그래서 그 프레임에 Polyte로 그릴지 CPU가 알고 정한다. GPU 자원을 잃으면(장치 손실, 첫 그래프 실패) 상태를 비우고 같은 프레임에 다시 올린다.
+
+해제한 자리는 기다리지 않고 바로 다시 쓴다. 올리기와 읽기가 한 큐에서 차례로 실행되므로, 앞 프레임이 옛 내용을 읽은 뒤에 새 내용이 들어간다. page를 다른 큐로 올리게 되면 이 규칙을 다시 정한다.
+
+**메시 자료의 길.** `Mesh`의 쿠킹 데이터를 `WorldIntegration`이 `RenderMeshPolyteDesc`로 바꿔 렌더 메시와 함께 넘긴다. 표와 루트 page는 byte로 넘기고, 나머지 page는 `RenderStreamSource`(조각 번호 = page 번호)로 읽는다. 렌더러는 읽은 page의 배치 버전과 cluster 수만 대조한다. 내용은 쿠킹이 검사했고 전송 손상은 bulk의 해시가 잡는다. page 소스를 열 수 없으면(범위 읽기를 지원하지 않는 저장소) Polyte를 빼고 대체 메시로 그리며 Warning을 남긴다.
+
+**GPU Scene.** 인스턴스가 Polyte로 그릴 수 있으면 `GpuSceneWorldOffsetFloat4`의 z에 메시 행 + 1을 적는다. w는 머티리얼 표의 시작 자리다(6.3절, PY7에서 채운다). 조건은 1.3절이고 머티리얼이 바뀌면 그 행을 다시 적는다. Masked 섹션이 있는 인스턴스는 플래그 32를 세운다. `render.polyte.allow_masked`가 꺼지면 이 인스턴스는 대체 메시로 그린다. 컴포넌트가 `forceNaniteForMasked`를 켰으면 이 플래그를 세우지 않는다.
 
 ## 4.2 요청
 
@@ -34,13 +45,15 @@ page 자리는 마지막 요청 프레임 순서(LRU)로 관리한다. 새 page�
 
 ## 4.4 올리기와 내리기
 
-page 하나가 올라오면 세 가지를 같은 업로드 pass에서 바꾼다.
+page 하나가 올라오면 세 가지를 같은 프레임에 바꾼다.
 
 - `PolytePages`: page 내용
 - `PolyteHierarchy`: 이 page로 모든 조각이 갖춰진 묶음의 잎 칸에 cluster 시작을 적는다
-- 부모 cluster의 플래그: 자식 묶음이 모두 갖춰졌으면 "지금은 잎" 표시를 지운다. 내릴 때는 반대로 세운다
+- `PolyteLeaves`: 새 cluster의 bit를 쿠킹한 플래그로 채우고, 자식 묶음이 모두 갖춰진 부모 cluster의 bit를 지운다. 내릴 때는 반대로 세운다
 
-"지금은 잎" 표시가 있는 cluster는 오차가 커도 그린다. 그래서 없는 page 때문에 구멍이 생기지 않는다. 세 변경이 한 프레임에 함께 보이므로 부모와 자식이 함께 그려지는 프레임도 없다.
+bit가 선 cluster는 오차가 커도 그린다. 메시에 더 자세한 cluster가 없는 것과 아직 올라오지 않은 것이 모두 여기에 든다. 그래서 없는 page 때문에 구멍이 생기지 않는다. 세 변경이 한 프레임에 함께 보이므로 부모와 자식이 함께 그려지는 프레임도 없다.
+
+UE는 page 안의 플래그를 compute로 고친다(`FStreamingManager`의 fixup). Rocks는 bit를 따로 둔다. 그러면 page 내용이 올라온 뒤 바뀌지 않고, 고치기 pass도 없고, 상태 전체를 CPU에서 시험할 수 있다. 비용은 32 KiB마다 44 byte다(PYD13).
 
 ## 4.5 자리가 모자랄 때
 

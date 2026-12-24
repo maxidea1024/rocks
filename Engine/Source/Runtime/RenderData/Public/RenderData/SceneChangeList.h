@@ -97,7 +97,13 @@ enum RenderInstanceFlagBits : uint32 {
     RenderInstanceIndirectWhileHidden = 1u << 17,
     // 발광 표면이 광원 구실을 한다(UE bEmissiveLightSource). Radia가 작거나 먼 카드도
     // 남긴다(Renderer 37.5f절).
-    RenderInstanceEmissiveLightSource = 1u << 18
+    RenderInstanceEmissiveLightSource = 1u << 18,
+    // Polyte가 있는 메시도 대체 메시로 그린다(UE bDisallowNanite·bForceDisableNanite —
+    // Docs/Design/Polyte 1.3절).
+    RenderInstanceNoPolyte = 1u << 19,
+    // render.polyte.allow_masked가 꺼져도 Masked 머티리얼을 Polyte로 그린다(UE
+    // bForceNaniteForMasked).
+    RenderInstancePolyteForceMasked = 1u << 20
 };
 
 struct RenderInstanceDesc {

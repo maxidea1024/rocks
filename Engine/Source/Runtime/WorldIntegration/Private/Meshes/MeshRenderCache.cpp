@@ -116,7 +116,7 @@ Result<void> MeshRenderCache::Release(const RenderMeshKey& key) noexcept {
 
     // handle Retire → lease·티켓 놓기 순서다(RenderBase 6.5절).
     RetireHandle(key, *entry);
-    ReleaseDistanceFieldSource(*entry);
+    ReleaseSources(*entry);
     (void)entries_.Erase(key);
     return Result<void>::Success();
 }
@@ -164,6 +164,7 @@ uint32 MeshRenderCache::Update() noexcept {
 void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
     ErrorCode error = ErrorCode::None;
     Array<StreamedBulkRenderStreamSource::Part> distanceFieldParts(allocator_);
+    Array<StreamedBulkRenderStreamSource::Part> polyteParts(allocator_);
     // 덩어리를 읽어 기술을 만들고 올린다. extra는 덩어리 뒤에 붙일 구간(skinned morph CSR)이다.
     const auto upload = [&](Span<const uint8> bytes, uint64 totalBytes,
                             const auto& fillExtra) noexcept {
@@ -316,6 +317,45 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
                 entry.staticStreams->desc.cards = &entry.cards->desc;
             }
 
+            // Polyte의 섹션 번호는 LOD 0의 것이다. 고정 LOD로 그리는 다른 LOD는 보통 메시다.
+            if (key.lod == 0 && asset.polyte.IsPresent()) {
+                auto storage = UniquePtr<MeshPolyteRenderStorage>::TryMake(allocator_, allocator_);
+                auto tables = packageValue.Value()->BulkBytes(asset.polyte.tables);
+                if (!storage || !tables) {
+                    error = !storage ? storage.Error() : tables.Error();
+                    return;
+                }
+
+                if (asset.polyte.rootPageCount > asset.polyte.pages.Size()) {
+                    error = ErrorCode::CorruptData;
+                    return;
+                }
+
+                Array<Span<const uint8>> roots(allocator_);
+                for (uint32 page = 0; page < asset.polyte.rootPageCount; ++page) {
+                    auto root = packageValue.Value()->BulkBytes(asset.polyte.pages[page]);
+                    if (!root) {
+                        error = root.Error();
+                        return;
+                    }
+
+                    if (auto pushed = roots.TryPushBack(root.Value()); !pushed) {
+                        error = pushed.Error();
+                        return;
+                    }
+                }
+
+                if (auto made = MakeMeshPolyteRenderDesc(asset.polyte, tables.Value(), roots.View(),
+                                                         *storage.Value(), polyteParts);
+                    !made) {
+                    error = made.Error();
+                    return;
+                }
+
+                entry.polyte = Move(storage.Value());
+                entry.staticStreams->desc.polyte = &entry.polyte->desc;
+            }
+
             upload(bytes.Value(), lod.data.rawBytes, [](uint8*) noexcept {});
             if (error == ErrorCode::None) {
                 entry.info.desc = &entry.staticStreams->desc;
@@ -428,6 +468,10 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
     if (!distanceFieldParts.IsEmpty()) {
         OpenDistanceFieldSource(key, entry, distanceFieldParts.View());
     }
+
+    if (!polyteParts.IsEmpty()) {
+        OpenPolyteSource(key, entry, polyteParts.View());
+    }
 }
 
 void MeshRenderCache::OpenDistanceFieldSource(
@@ -447,25 +491,63 @@ void MeshRenderCache::OpenDistanceFieldSource(
     entry.distanceField->desc.source = source.Value();
 }
 
-void MeshRenderCache::ReleaseDistanceFieldSource(Entry& entry) noexcept {
-    if (entry.distanceFieldSource != nullptr) {
-        entry.distanceFieldSource->Detach();
-        entry.distanceFieldSource->Drop();
-        entry.distanceFieldSource = nullptr;
+void MeshRenderCache::OpenPolyteSource(
+    const RenderMeshKey& key, Entry& entry,
+    Span<const StreamedBulkRenderStreamSource::Part> parts) noexcept {
+    auto source = StreamedBulkRenderStreamSource::Create(allocator_, manager_, entry.lease, parts);
+    if (!source) {
+        entry.staticStreams->desc.polyte = nullptr;
+        entry.polyte.Reset();
+        Log::Warning(LogMeshRenderCache,
+                     "The Polyte pages of static mesh {Asset} cannot be streamed ({Error}); it is "
+                     "drawn with its fallback mesh",
+                     key.asset, ErrorCodeName(source.Error()));
+        return;
+    }
+
+    entry.polyteSource = source.Value();
+    entry.polyte->desc.source = source.Value();
+}
+
+void MeshRenderCache::ReleaseSources(Entry& entry) noexcept {
+    StreamedBulkRenderStreamSource** const sources[] = {&entry.distanceFieldSource,
+                                                        &entry.polyteSource};
+    for (StreamedBulkRenderStreamSource** source : sources) {
+        if (*source != nullptr) {
+            (*source)->Detach();
+            (*source)->Drop();
+            *source = nullptr;
+        }
     }
 }
 
 void MeshRenderCache::NoteAddSent(const RenderMeshKey& key) noexcept {
     const Entry* entry = entries_.Find(key);
-    if (entry != nullptr && entry->distanceFieldSource != nullptr) {
+    if (entry == nullptr) {
+        return;
+    }
+
+    if (entry->distanceFieldSource != nullptr) {
         entry->distanceFieldSource->Retain();
+    }
+
+    if (entry->polyteSource != nullptr) {
+        entry->polyteSource->Retain();
     }
 }
 
 void MeshRenderCache::NoteAddUnsent(const RenderMeshKey& key) noexcept {
     const Entry* entry = entries_.Find(key);
-    if (entry != nullptr && entry->distanceFieldSource != nullptr) {
+    if (entry == nullptr) {
+        return;
+    }
+
+    if (entry->distanceFieldSource != nullptr) {
         entry->distanceFieldSource->Drop();
+    }
+
+    if (entry->polyteSource != nullptr) {
+        entry->polyteSource->Drop();
     }
 }
 
@@ -473,6 +555,12 @@ const StreamedBulkRenderStreamSource*
 MeshRenderCache::DistanceFieldSourceOf(const RenderMeshKey& key) const noexcept {
     const Entry* entry = entries_.Find(key);
     return entry != nullptr ? entry->distanceFieldSource : nullptr;
+}
+
+const StreamedBulkRenderStreamSource*
+MeshRenderCache::PolyteSourceOf(const RenderMeshKey& key) const noexcept {
+    const Entry* entry = entries_.Find(key);
+    return entry != nullptr ? entry->polyteSource : nullptr;
 }
 
 void MeshRenderCache::Fail(const RenderMeshKey& key, Entry& entry, ErrorCode error) noexcept {
@@ -551,7 +639,7 @@ void MeshRenderCache::Shutdown() noexcept {
     shutDown_ = true;
     entries_.ForEach([this](const RenderMeshKey& key, Entry& entry) noexcept {
         RetireHandle(key, entry);
-        ReleaseDistanceFieldSource(entry);
+        ReleaseSources(entry);
     });
     entries_.Clear();
     handles_.Clear();

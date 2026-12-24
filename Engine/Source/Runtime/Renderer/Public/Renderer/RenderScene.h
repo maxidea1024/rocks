@@ -61,6 +61,15 @@ struct SkySceneCaptureState {
     bool nearClampReported = false;
 };
 
+// 인스턴스의 머티리얼 구성이 Polyte로 그릴 수 있는가다(Docs/Design/Polyte 1.3절 5).
+enum class PolyteMaterials : uint8 {
+    // 반투명·물·하늘 머티리얼이 있거나 아직 정하지 못한 section이 있다. 대체 메시로 그린다.
+    Unsupported,
+    Opaque,
+    // Masked 머티리얼이 있다. render.polyte.allow_masked가 꺼지면 대체 메시로 그린다.
+    Masked
+};
+
 class ROCKS_RENDERER_API RenderScene {
 public:
     RenderScene(Allocator& allocator, RenderSceneId id) noexcept;
@@ -277,6 +286,11 @@ public:
     // 행이 된다.
     bool HasDistanceFieldMaterials(uint32 row) const noexcept {
         return rows_[row].distanceField;
+    }
+
+    // 머티리얼 구성이 Polyte로 그릴 수 있는가다(Docs/Design/Polyte 1.3절 5). 바뀌면 변경 행이 된다.
+    PolyteMaterials PolyteMaterialsOf(uint32 row) const noexcept {
+        return rows_[row].polyte;
     }
 
     // 머티리얼을 기다리는(Wait) section이 있는가다.
@@ -525,6 +539,7 @@ private:
         bool pixelAnimation = false;
         // 거리장에 넣을 수 있는 머티리얼 구성인가다(37.5b절 1).
         bool distanceField = false;
+        PolyteMaterials polyte = PolyteMaterials::Unsupported;
         // 판정을 다시 만든 횟수다(행을 다시 써도 이어 센다).
         uint64 materialStamp = 0;
     };

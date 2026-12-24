@@ -24,6 +24,11 @@ public:
         : elements_(allocator), ranges_(allocator) {
     }
 
+    // 다음 count번의 Mark가 실패하지 않게 한다. 오류: 할당 실패.
+    Result<void> Reserve(usize count) noexcept {
+        return elements_.TryEnsureCapacity(elements_.Size() + count);
+    }
+
     // 오류: 할당 실패(그대로).
     Result<void> Mark(uint32 element) noexcept {
         return elements_.TryPushBack(element);

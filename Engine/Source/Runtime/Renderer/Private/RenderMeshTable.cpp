@@ -5,6 +5,7 @@
 #include <GraphicsTypes/VertexFormat.h>
 #include <Platform/Fatal.h>
 #include <Renderer/MeshDistanceFieldData.h>
+#include <Renderer/RenderMeshPolyteData.h>
 
 namespace rocks::render {
 
@@ -81,10 +82,17 @@ Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    bool hasTriangles = false;
     for (const RenderMeshSection& section : desc.sections) {
-        if (section.indexCount == 0 || section.indexCount % TriangleIndexCount != 0) {
+        if (section.indexCount % TriangleIndexCount != 0) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+
+        hasTriangles = hasTriangles || section.indexCount != 0;
+    }
+
+    if (!hasTriangles) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // skin 메시(38.5a절 RS12a): 본 1개 이상·영향 4·8, 영향 번호는 uint 형식·가중치는 Unorm 형식이고
@@ -157,6 +165,16 @@ Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
         }
 
         if (auto valid = ValidateRenderMeshCards(*desc.cards); !valid) {
+            return valid;
+        }
+    }
+
+    if (desc.polyte != nullptr) {
+        if (desc.boneCount != 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto valid = ValidateRenderMeshPolyte(*desc.polyte, desc.sections.Size()); !valid) {
             return valid;
         }
     }
@@ -274,6 +292,7 @@ Result<void> RenderMeshTable::Add(RenderMeshId id, const RenderMeshDesc& desc) n
     mesh.morphTargetCount = desc.morphTargetCount;
     mesh.morphOffsets = desc.morphOffsets;
     mesh.morphEntries = desc.morphEntries;
+    mesh.polyteRow = NoPolyteMesh;
     generations_[index] = id.slot.generation;
     alive_[index] = true;
     users_[index] = 0;
@@ -301,6 +320,14 @@ Result<void> RenderMeshTable::Remove(RenderMeshId id) noexcept {
 
 const RenderMesh* RenderMeshTable::Find(RenderMeshId id) const noexcept {
     return IsLive(id) ? &meshes_[id.slot.index] : nullptr;
+}
+
+void RenderMeshTable::SetPolyteRow(RenderMeshId id, uint32 row) noexcept {
+    if (!IsLive(id)) {
+        platform::Fatal("RenderMeshTable::SetPolyteRow called with a mesh id that is not live");
+    }
+
+    meshes_[id.slot.index].polyteRow = row;
 }
 
 void RenderMeshTable::AddUser(RenderMeshId id) noexcept {

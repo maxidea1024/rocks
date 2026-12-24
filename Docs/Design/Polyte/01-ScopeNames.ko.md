@@ -41,7 +41,7 @@
 2. view: 렌더 경로가 Deferred이고 표본 수가 1이다. Wireframe view mode는 대체 메시를 쓴다.
 3. 메시: 쿠킹 데이터에 Polyte가 있고 루트 page가 상주한다.
 4. 컴포넌트: `disallowNanite`·`forceDisableNanite`가 거짓이다.
-5. 머티리얼(모든 섹션): 도메인 Surface, 블렌드 Opaque 또는 Masked, 셰이딩 모델에 Single Layer Water가 없다. Masked는 `render.polyte.allow_masked`(기본 켬)이거나 컴포넌트의 `forceNaniteForMasked`가 참이다.
+5. 머티리얼(모든 섹션): 도메인 Surface, 블렌드 Opaque 또는 Masked, 셰이딩 모델에 Single Layer Water가 없고, 하늘(Is Sky) 머티리얼이 아니다. 하늘은 Rocks에서 자기 pass로 그리기 때문이다(UE 조건에는 없는 이름 붙인 차이). 머티리얼이 아직 준비되지 않은 섹션이 있으면 준비될 때까지 거짓이다. Masked는 `render.polyte.allow_masked`(기본 켬)이거나 컴포넌트의 `forceNaniteForMasked`가 참이다.
 
 `virtualizedGeometryOverride` 머티리얼이 있으면 Polyte로 그릴 때 그 머티리얼을 쓴다(UE `NaniteOverrideMaterial`). 5번 판정도 그 머티리얼로 한다.
 

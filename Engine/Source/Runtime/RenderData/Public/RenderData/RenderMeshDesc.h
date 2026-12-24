@@ -9,6 +9,7 @@
 #include <RenderData/RenderMeshClothSection.h>
 #include <RenderData/RenderMeshCards.h>
 #include <RenderData/RenderMeshDistanceField.h>
+#include <RenderData/RenderMeshPolyte.h>
 
 // 렌더 메시 기술이다(Docs/Design/Renderer 22.5절). 게임 lane이 버퍼를 렌더 lane에 올린
 // 뒤(PostResource) 메시 추가 명령으로 넘긴다. 정점 stream의 location은 21.5절 표다(0 위치 필수, 1
@@ -60,7 +61,8 @@ struct RenderIndexBufferDesc {
     graphics::IndexFormat format = graphics::IndexFormat::UInt16;
 };
 
-// section 하나다(같은 인스턴스 목록으로 그린다 — 22.7절).
+// section 하나다(같은 인스턴스 목록으로 그린다 — 22.7절). indexCount가 0일 수 있다(Polyte의 대체
+// 메시는 줄이면서 삼각형이 없어진 section도 번호를 지킨다).
 struct RenderMeshSection {
     uint32 firstIndex = 0;
     uint32 indexCount = 0;
@@ -110,6 +112,9 @@ struct RenderMeshDesc {
     // Radia 카드다(Renderer 37.5f절 RD3b — 거리장이 있는 메시만, 없으면 null). 가리키는 값은 추가를
     // 적용할 때 복사한다.
     const RenderMeshCardsDesc* cards = nullptr;
+    // Polyte다(Docs/Design/Polyte 4.1절 — 정적 메시만, 없으면 null). 있으면 위의 stream과 section은
+    // Polyte를 쓰지 않는 경로가 그리는 대체 메시다. 가리키는 값은 추가를 적용할 때 복사한다.
+    const RenderMeshPolyteDesc* polyte = nullptr;
 };
 
 } // namespace rocks::render

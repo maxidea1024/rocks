@@ -648,9 +648,10 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
-      distanceFields_(allocator), globalDistanceFields_(allocator), radiaScenes_(allocator),
-      radiaSurfaces_(allocator), radiaLighting_(allocator), radiaWorldProbes_(allocator),
-      radiaTranslucencyProbes_(allocator), radiaPlacementCards_(allocator) {
+      distanceFields_(allocator), globalDistanceFields_(allocator), polyte_(allocator),
+      radiaScenes_(allocator), radiaSurfaces_(allocator), radiaLighting_(allocator),
+      radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
+      radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
     // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
@@ -3085,6 +3086,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     sparseVolumeTextureGpu_.Clear();
     distanceFields_.Release(retired);
     globalDistanceFields_.Release(retired);
+    polyte_.Release(retired);
     radiaScenes_.Release(retired);
     radiaSurfaces_.Release(retired);
     radiaLighting_.Release(retired);
@@ -6122,6 +6124,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     if (auto prepared = globalDistanceFields_.Prepare(sceneFrame, renderer_->DistanceFields(),
                                                       distanceFields_, scene);
         stopsScene(prepared)) {
+        return prepared;
+    }
+
+    // Polyte page와 표다(Docs/Design/Polyte 4.1절 — UE FStreamingManager::BeginAsyncUpdate 자리).
+    if (auto prepared = polyte_.Prepare(sceneFrame, renderer_->Polyte()); stopsScene(prepared)) {
         return prepared;
     }
 

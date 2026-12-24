@@ -12,6 +12,7 @@
 #include <Renderer/LightShaft.h>
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/ParticleDrawSettings.h>
+#include <Renderer/PolyteSettings.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/ReflectionCapture.h>
 #include <Renderer/RenderLightTable.h>
@@ -96,6 +97,8 @@ struct RendererSystemSettings {
     ParticleDrawSettings particles;
     // render.distance_fields.*다(37.5b절).
     DistanceFieldSettings distanceFields;
+    // render.polyte.*다(Docs/Design/Polyte).
+    PolyteSettings polyte;
     // render.radia.*다(37.5f절).
     RadiaSettings radia;
     // render.graph.transient_aliasing(UE r.RDG.TransientAllocator)이다. 그래프를 만드는 쪽이

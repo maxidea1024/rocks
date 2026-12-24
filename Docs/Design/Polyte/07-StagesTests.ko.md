@@ -7,9 +7,9 @@
 | PY1 | `MeshOptimizer`·`MeshReduction`. 축소 LOD(`MeshReductionSettings`)와 정점 cache·fetch 순서도 이 어댑터로 채운다 | — |
 | PY2 | cluster와 계층(2.3–2.5절), CPU 절단면 고르기 | PY1 |
 | PY3 | 인코딩·page·계층 노드·대체 메시·너겟·쿠킹 연결, 프로필 켬·끔(엔진 기본은 끔) | PY2 |
-| PY4 | `RenderPolyteTable`, 버퍼, 루트 page, 메시 등록·해제. 대체 경로 판정(1.3절) | PY3, PYR1 |
+| PY4 | `RendererPolyte`·`PolytePageStreaming`·`PolyteGpu`: 버퍼, 루트 page, 메시 등록·해제, 모든 page 읽기. GPU Scene의 인스턴스 판정(1.3절의 메시·머티리얼 조건) | PY3 |
 | PY5 | 인스턴스·계층·cluster culling, 두 단계 HZB, 통계 readback | PY4 |
-| PY6 | 소프트웨어·하드웨어 래스터(고정 기능), visibility buffer, 깊이·velocity 내보내기, 시각화 Triangles·Clusters·Raster Mode | PY5 |
+| PY6 | (PYR1 먼저) 1.3절의 view 조건과 CPU 그리기 목록에서 빼기, 소프트웨어·하드웨어 래스터(고정 기능), visibility buffer, 깊이·velocity 내보내기, 시각화 Triangles·Clusters·Raster Mode | PY5 |
 | PY7 | bin 나누기, `PolyteVertexInput`, 셰이딩 compute, 섹션 상태, 정적 조명, Layered. 끝나면 Windows 프로필의 `polyte`를 켠다 | PY6 |
 | PY8 | 머티리얼 래스터 bin: Masked, pixel depth offset, WPO와 거리 끔 | PY7 |
 | PY9 | 그림자, custom depth, 선택·집기, 카드 캡처, ISM | PY7 |
@@ -36,6 +36,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 - 자가 검사 장면 PY: 같은 장면을 대체 메시(오차 0)와 Polyte로 그려 GBuffer와 최종 색을 비교한다. 장면에는 머티리얼 셋, 섹션 숨김, 음수 배율, 양면, Masked, WPO, 움직이는 인스턴스, 카메라 끊김, 가까운 평면에 걸친 메시가 있다.
 - 두 단계 culling: 벽이 갑자기 사라지는 프레임에 뒤 물체가 바로 보인다.
 - 스트리밍: 자리를 page 4개로 줄여도 구멍이 없고, 요청 결과가 충분해지면 상주 전체와 같은 영상이 된다. 읽기 실패·메시 해제·재등록을 섞는다.
+- page 상태(CPU, PY4): 표와 가짜 소스로 올리기 차례(종속 page 먼저), 묶음이 갖춰지기 전에는 잎 칸이 비어 있고 부모 bit가 서 있음, 자리 부족, 읽기 실패와 다시 읽기, 읽는 중 메시 해제, GPU 자원 손실 뒤 다시 올리기를 본다. 모든 상태에서 CPU 절단면이 틈 없이 하나로 정해진다.
 - 넘침: 용량을 작게 해 Warning과 다음 프레임 확장을 본다.
 - D3D12와 Vulkan 모두.
 
@@ -55,6 +56,8 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 | PYD10 | 목록 용량은 작게 시작해 자란다 | 3 GiB 장치에서도 켤 수 있어야 한다 |
 | PYD11 | 섹션 상태는 머티리얼 표가 가진다 | 상태를 바꿔도 메시를 다시 올리지 않는다. 물리·편집기 세션 요구(섹션 숨김)를 만족한다 |
 | PYD12 | Ignis는 대체 메시가 아니라 원래 LOD 0으로 굽는다 | 화면의 Polyte 표면이 원본과 1픽셀 안에서 같다. 줄인 메시로 구우면 틈과 그림자 어긋남이 생긴다. 굽기는 이미 원본에서 LOD를 만들므로 더 할 일도 없다(RQ-IG7이 이것으로 끝난다). UE와 다른 이름 있는 차이다 |
+| PYD13 | "지금은 잎" 표시는 page 밖의 bit 표다 | 4.4절. page를 고치는 pass가 없고 CPU만으로 시험한다. UE는 page 안 플래그를 고친다 |
+| PYD14 | 고정 LOD가 1 이상인 컴포넌트는 그 LOD를 보통 메시로 그린다 | UE Nanite는 고정 LOD를 무시한다. Rocks에서 고정 LOD는 사용자가 고른 모양이다(LOD 편집 미리보기 등). 이름 있는 차이다 |
 
 ## 7.4 선행 요구
 

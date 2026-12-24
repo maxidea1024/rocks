@@ -1166,6 +1166,10 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     // 거리장 구성이다(37.5b절 1).
     bool opaqueSection = false;
     bool excludedSection = false;
+    // 모든 section을 불투명이나 마스크로 그릴 수 있어야 Polyte로 그린다(UE
+    // Nanite::IsSupportedMaterial — 한 section이라도 아니면 인스턴스 전체가 대체 메시다).
+    bool polyteSupported = sections.materials.Size() != 0;
+    bool maskedSection = false;
     float worldOffsetExtent = 0.0f;
     sections.items.Clear();
     const RenderMaterial* engineDefault = materials.FindEngineDefault();
@@ -1236,6 +1240,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         }
 
         if (volume) {
+            polyteSupported = false;
             if (state.choice == SectionMaterialChoice::Own) {
                 (void)sections.items.TryPushBack(DrawItemKey{MeshPass::VolumetricFogVoxelize,
                                                              mesh_[row], graphics::CullMode::None,
@@ -1246,6 +1251,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         }
 
         if (state.choice != SectionMaterialChoice::Own && !substituted) {
+            polyteSupported = false;
             continue;
         }
 
@@ -1255,8 +1261,11 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         worldOffsetExtent = math::Max(worldOffsetExtent, material->maxWorldPositionOffset);
 
         opaqueSection = opaqueSection || !TranslucentPassNeeded(material->traits);
-        excludedSection = excludedSection || SingleLayerWaterPassNeeded(material->traits) ||
-                          SkyPassNeeded(material->traits);
+        const bool ownPass =
+            SingleLayerWaterPassNeeded(material->traits) || SkyPassNeeded(material->traits);
+        excludedSection = excludedSection || ownPass;
+        polyteSupported = polyteSupported && !ownPass && !TranslucentPassNeeded(material->traits);
+        maskedSection = maskedSection || material->traits.blendMode == BlendMode::Masked;
 
         // 양면 머티리얼은 컬하지 않는다(21.3절 — UE DepthRendering.cpp:1016–1017).
         const graphics::CullMode cull =
@@ -1361,9 +1370,13 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     ++drawItemRebuilds_;
     const float extent = worldOffsetActive ? worldOffsetExtent : 0.0f;
     const bool distanceField = opaqueSection && !excludedSection;
+    const PolyteMaterials polyte = !polyteSupported ? PolyteMaterials::Unsupported
+                                   : maskedSection  ? PolyteMaterials::Masked
+                                                    : PolyteMaterials::Opaque;
     const bool changed = extent != sections.worldOffsetExtent ||
                          worldOffsetActive != sections.worldOffsetActive ||
-                         distanceField != sections.distanceField;
+                         distanceField != sections.distanceField || polyte != sections.polyte;
+    sections.polyte = polyte;
     sections.distanceField = distanceField;
     sections.worldOffsetActive = worldOffsetActive;
     sections.worldOffsetExtent = extent;

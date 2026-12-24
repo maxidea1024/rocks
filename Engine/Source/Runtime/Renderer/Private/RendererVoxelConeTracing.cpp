@@ -537,7 +537,8 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
             uint32 lastSection = 0xFFFF'FFFFu;
             for (const DrawItemKey& item : scene.DrawItems(row)) {
                 if (!IsVoxelizedItem(item) || item.section == lastSection ||
-                    item.section >= mesh->sections.Size()) {
+                    item.section >= mesh->sections.Size() ||
+                    mesh->sections[item.section].indexCount == 0) {
                     continue;
                 }
 

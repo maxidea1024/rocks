@@ -68,6 +68,8 @@ struct MeshNode {
     FieldKind field = FieldKind::None;
     // NoCard가 아니면 카드 하나를 이 방향으로 둔다(StaticMeshCardDirections 이상이면 손상).
     uint32 cardDirection = NoCard;
+    // Polyte의 스트리밍 page 둘의 자리다. WrongSize는 표의 기록 크기가 틀리다.
+    FieldKind polyte = FieldKind::None;
     // LOD 수다. LOD l의 section 머티리얼 slot은 FirstLodMaterial + l이다.
     uint32 lods = 1;
 };
@@ -152,6 +154,27 @@ struct MeshRig {
         return field.mips.TryPushBack(mips[0]).IsOk() && field.mips.TryPushBack(mips[1]).IsOk();
     }
 
+    // 루트 page 하나와 스트리밍 page 둘이다. byte의 내용은 보지 않는다.
+    static bool FillPolyte(StaticMeshPolyte& polyte, FieldKind kind, const BulkDataRef& tables,
+                           const BulkDataRef& root, const BulkDataRef& page) noexcept {
+        polyte.positionPrecision = -2;
+        polyte.normalBits = 9;
+        polyte.texCoordChannels = 1;
+        polyte.sectionCount = 1;
+        polyte.rootPageCount = 1;
+        polyte.partCount = 3;
+        polyte.groupCount = 3;
+        polyte.nodeCount = 1;
+        polyte.hierarchyDepth = 1;
+        polyte.tables = tables;
+        if (kind == FieldKind::WrongSize) {
+            polyte.rootPageCount = 4;
+        }
+
+        return polyte.pages.TryPushBack(root).IsOk() && polyte.pages.TryPushBack(page).IsOk() &&
+               polyte.pages.TryPushBack(page).IsOk();
+    }
+
     ~MeshRig() noexcept {
         Close();
         source.Reset();
@@ -178,6 +201,18 @@ struct MeshRig {
                                node.field == FieldKind::InPackage ? PackageBulkPlacement::Package
                                                                   : PackageBulkPlacement::Sidecar);
             coarseRef = bulk.Add(3, coarseField.View());
+        }
+
+        BulkDataRef polyteTables{};
+        BulkDataRef polyteRoot{};
+        BulkDataRef polytePage{};
+        if (node.polyte != FieldKind::None) {
+            polyteTables = bulk.Add(4, lodBytes.View());
+            polyteRoot = bulk.Add(5, coarseField.View());
+            polytePage =
+                bulk.Add(6, fineField.View(),
+                         node.polyte == FieldKind::InPackage ? PackageBulkPlacement::Package
+                                                             : PackageBulkPlacement::Sidecar);
         }
 
         const bool filled = WithBorrow<StaticMesh>(registry, mesh, [&](StaticMesh& value) {
@@ -226,6 +261,11 @@ struct MeshRig {
 
             if (node.field != FieldKind::None &&
                 !FillDistanceField(value.distanceField, node.field, fineRef, coarseRef)) {
+                return false;
+            }
+
+            if (node.polyte != FieldKind::None &&
+                !FillPolyte(value.polyte, node.polyte, polyteTables, polyteRoot, polytePage)) {
                 return false;
             }
 
@@ -713,6 +753,87 @@ TEST(WorldIntegration_MeshRenderCacheDistanceFieldFallback) {
     cache.NoteAddSent(StaticKey(FixedId(MeshA)));
     cache.NoteAddUnsent(StaticKey(FixedId(MeshA)));
 
+    const MeshRenderInfo broken = rig.InfoOf(MeshB);
+    CHECK(broken.state == MeshRenderState::Failed && broken.error == ErrorCode::CorruptData);
+}
+
+// Polyte(Docs/Design/Polyte 4.1절): 표와 루트 page는 기술에 실리고 나머지 page는 page 번호로
+// 소스에서 읽는다. 소스의 참조는 거리장과 같이 센다. LOD 0만 갖는다.
+TEST(WorldIntegration_MeshRenderCachePolyte) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    MeshNode node{MeshA, false, false, FieldKind::Streamed};
+    node.polyte = FieldKind::Streamed;
+    node.lods = 2;
+    REQUIRE(rig.AddMesh(node));
+    REQUIRE(rig.Start());
+    MeshRenderCache& cache = *rig.cache;
+    const RenderMeshKey key = StaticKey(FixedId(MeshA));
+    const RenderMeshKey second = StaticKey(FixedId(MeshA), 1);
+    REQUIRE(cache.Acquire(key) && cache.Acquire(second));
+    REQUIRE(rig.Settle());
+    REQUIRE(cache.Update() == 2);
+    MeshRenderInfo info;
+    REQUIRE(cache.Find(second, info) && info.desc != nullptr);
+    CHECK(info.desc->polyte == nullptr && cache.PolyteSourceOf(second) == nullptr);
+
+    REQUIRE(rig.InfoOf(MeshA).desc != nullptr);
+    const render::RenderMeshPolyteDesc* polyte = rig.InfoOf(MeshA).desc->polyte;
+    REQUIRE(polyte != nullptr);
+    CHECK(polyte->counts.pages == 3 && polyte->counts.rootPages == 1 && polyte->counts.parts == 3);
+    CHECK(polyte->positionPrecision == -2 && polyte->normalBits == 9 &&
+          polyte->texCoordChannels == 1 && polyte->sectionCount == 1 && !polyte->colors);
+    REQUIRE(polyte->pageBytes.Size() == 3);
+    CHECK(polyte->pageBytes[0] == CoarseFieldBytes && polyte->pageBytes[2] == FineFieldBytes);
+    REQUIRE(polyte->tables.Size() == LodBytes && polyte->rootPages.Size() == CoarseFieldBytes);
+    CHECK(platform::MemoryEquals(polyte->tables.Data(), rig.lodBytes.Data(), LodBytes));
+    CHECK(
+        platform::MemoryEquals(polyte->rootPages.Data(), rig.coarseField.Data(), CoarseFieldBytes));
+
+    const StreamedBulkRenderStreamSource* source = cache.PolyteSourceOf(key);
+    REQUIRE(source != nullptr && polyte->source == source &&
+            source != cache.DistanceFieldSourceOf(key));
+    cache.NoteAddSent(key);
+    CHECK(source->References() == 2 && cache.DistanceFieldSourceOf(key)->References() == 2);
+    cache.NoteAddUnsent(key);
+    CHECK(source->References() == 1 && cache.DistanceFieldSourceOf(key)->References() == 1);
+
+    Array<uint8> buffer(rig.allocator);
+    REQUIRE(buffer.TryResize(FineFieldBytes));
+    FieldReadRecord record;
+    render::RenderStreamRead read;
+    read.part = 0;
+    read.destination = Span<uint8>(buffer.Data(), buffer.Size());
+    read.complete = &RecordFieldRead;
+    read.owner = &record;
+    // 루트 page는 소스에 없다.
+    CHECK(polyte->source->Read(read, false).Error() == ErrorCode::InvalidArgument);
+    read.part = 2;
+    REQUIRE(polyte->source->Read(read, false));
+    rig.DrainStreams();
+    CHECK(record.calls == 1 && record.error == ErrorCode::None);
+    CHECK(platform::MemoryEquals(buffer.Data(), rig.fineField.Data(), FineFieldBytes));
+}
+
+// page를 스트리밍할 수 없으면 대체 메시로 그리고, 기록이 틀리면 메시가 실패한다.
+TEST(WorldIntegration_MeshRenderCachePolyteFallback) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    MeshNode inPackage{MeshA};
+    inPackage.polyte = FieldKind::InPackage;
+    MeshNode wrong{MeshB};
+    wrong.polyte = FieldKind::WrongSize;
+    REQUIRE(rig.AddMesh(inPackage) && rig.AddMesh(wrong));
+    REQUIRE(rig.Start());
+    MeshRenderCache& cache = *rig.cache;
+    REQUIRE(cache.Acquire(StaticKey(FixedId(MeshA))));
+    REQUIRE(cache.Acquire(StaticKey(FixedId(MeshB))));
+    REQUIRE(rig.Settle());
+    CHECK(cache.Update() == 2);
+    const MeshRenderInfo fallback = rig.InfoOf(MeshA);
+    REQUIRE(fallback.desc != nullptr);
+    CHECK(fallback.state != MeshRenderState::Failed && fallback.desc->polyte == nullptr);
+    CHECK(cache.PolyteSourceOf(StaticKey(FixedId(MeshA))) == nullptr);
     const MeshRenderInfo broken = rig.InfoOf(MeshB);
     CHECK(broken.state == MeshRenderState::Failed && broken.error == ErrorCode::CorruptData);
 }

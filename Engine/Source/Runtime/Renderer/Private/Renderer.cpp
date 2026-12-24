@@ -44,8 +44,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
       meshes_(allocator), subsurfaceProfiles_(allocator), toonProfiles_(allocator),
       materials_(allocator), sparseVolumeTextures_(allocator),
-      sparseVolumeTextureStreaming_(allocator), distanceFields_(allocator), radia_(allocator),
-      radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
+      sparseVolumeTextureStreaming_(allocator), distanceFields_(allocator), polyte_(allocator),
+      radia_(allocator), radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
       instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
       editorPickInstanceIds_(allocator), editorSelectedRows_(allocator),
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
@@ -133,6 +133,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     viewDistanceScale_ = settings.viewDistanceScale;
     particleSettings_ = settings.particles;
     distanceFields_.SetSettings(settings.distanceFields);
+    polyte_.SetSettings(settings.polyte);
     radia_.SetSettings(settings.radia);
 
     // CVar에서 온 값은 이미 범위 안이다. 코드가 만든 값만 여기서 잘린다.
@@ -169,6 +170,11 @@ void ReleaseStreamSources(const SceneChangeList& changes, usize consumedVolumes,
         const RenderMeshDistanceFieldDesc* field = meshes[add].desc.distanceField;
         if (field != nullptr && field->source != nullptr) {
             field->source->OnRendererReleased();
+        }
+
+        const RenderMeshPolyteDesc* polyte = meshes[add].desc.polyte;
+        if (polyte != nullptr && polyte->source != nullptr) {
+            polyte->source->OnRendererReleased();
         }
     }
 }
@@ -324,6 +330,11 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
 
     frame_ = frame;
     lastScene_ = packet.scene;
+    // Polyte page(Docs/Design/Polyte 4.1절)다. 그릴 수 있는 메시를 그리기 목록보다 먼저 정한다.
+    if (auto updated = polyte_.Update(frame); !updated) {
+        return updated;
+    }
+
     // GPU Scene 행·업로드 목록(22.7절)과 Scene 상수다. 메시 제거 뒤라도 살아 있는 행의 메시는
     // 남는다.
     if (auto updated = gpuScene.Update(scene, meshes_, frame); !updated) {
@@ -549,29 +560,43 @@ Result<void> Renderer::AddMeshes(const SceneChangeList& changes, usize& consumed
     for (const RenderMeshAdd& add : changes.meshAdds) {
         ++consumed;
         const RenderMeshDistanceFieldDesc* field = add.desc.distanceField;
+        const RenderMeshPolyteDesc* polyte = add.desc.polyte;
         auto added = meshes_.Add(add.id, add.desc);
+        const bool inserted = static_cast<bool>(added);
         if (added && add.desc.cards != nullptr) {
             added = radia_.TrackMesh(add.id.slot.index, *add.desc.cards);
-            if (!added) {
-                (void)meshes_.Remove(add.id);
+        }
+
+        // 스트리밍이 받은 소스는 그쪽이 놓는다. 어느 하나라도 받지 못하면 메시도 뺀다.
+        bool polyteTracked = false;
+        if (added && polyte != nullptr) {
+            added = polyte_.TrackMesh(add.id.slot.index, *polyte);
+            polyteTracked = static_cast<bool>(added);
+            if (added) {
+                meshes_.SetPolyteRow(add.id, polyte_.RowOf(add.id.slot.index));
             }
         }
 
         if (added && field != nullptr) {
-            // 스트리밍이 거리장 소스를 받는다. 받지 못하면 메시도 뺀다.
             added = distanceFields_.TrackMesh(add.id.slot.index, *field);
-            if (!added) {
-                radia_.UntrackMesh(add.id.slot.index);
-                (void)meshes_.Remove(add.id);
-            }
         }
 
         if (added) {
             continue;
         }
 
+        if (inserted) {
+            radia_.UntrackMesh(add.id.slot.index);
+            polyte_.UntrackMesh(add.id.slot.index);
+            (void)meshes_.Remove(add.id);
+        }
+
         if (field != nullptr && field->source != nullptr) {
             field->source->OnRendererReleased();
+        }
+
+        if (polyte != nullptr && polyte->source != nullptr && !polyteTracked) {
+            polyte->source->OnRendererReleased();
         }
 
         if (added.Error() == ErrorCode::OutOfMemory) {
@@ -596,6 +621,7 @@ void Renderer::RemoveMeshes(const SceneChangeList& changes) noexcept {
                        id.slot.index, id.slot.generation, ErrorCodeName(removed.Error()));
         } else {
             distanceFields_.UntrackMesh(id.slot.index);
+            polyte_.UntrackMesh(id.slot.index);
             radia_.UntrackMesh(id.slot.index);
         }
     }

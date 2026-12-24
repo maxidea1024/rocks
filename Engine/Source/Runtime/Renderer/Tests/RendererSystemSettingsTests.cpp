@@ -97,6 +97,8 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.lightDistance.minScreenRadius == render::LightDistanceSettings{}.minScreenRadius);
     CHECK(system.lightDistance.maxDrawDistanceScale == 1.0f);
     CHECK(system.viewDistanceScale == 1.0);
+    CHECK(system.polyte.enabled && system.polyte.allowMasked);
+    CHECK(system.polyte.streamingPoolMb == render::PolyteSettings{}.streamingPoolMb);
     const render::DistanceFieldSettings distanceFields;
     CHECK(system.distanceFields.enabled && !system.distanceFields.keepScene);
     CHECK(system.distanceFields.atlasMaxDepth == distanceFields.atlasMaxDepth);
@@ -174,6 +176,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.light_function_atlas.max_light_count", "2"));
     REQUIRE(Assign(context, "render.contact_shadows", "0"));
     REQUIRE(Assign(context, "render.depth_prepass", "0"));
+    REQUIRE(Assign(context, "render.polyte.enabled", "0"));
+    REQUIRE(Assign(context, "render.polyte.allow_masked", "0"));
+    REQUIRE(Assign(context, "render.polyte.streaming.pool_mb", "64"));
     REQUIRE(Assign(context, "render.distance_fields.enabled", "0"));
     REQUIRE(Assign(context, "render.distance_fields.keep_scene", "1"));
     REQUIRE(Assign(context, "render.distance_fields.atlas_max_depth", "16"));
@@ -381,6 +386,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.lightDistance.minScreenRadius == 0.5f);
     CHECK(system.lightDistance.maxDrawDistanceScale == 0.25f);
     CHECK(system.viewDistanceScale == 0.5);
+    CHECK(!system.polyte.enabled && !system.polyte.allowMasked &&
+          system.polyte.streamingPoolMb == 64);
     CHECK(!system.distanceFields.enabled && system.distanceFields.keepScene);
     CHECK(system.distanceFields.atlasMaxDepth == 16 && system.distanceFields.forceMips == 2);
     CHECK(system.distanceFields.uploadLimitBytes == 65536);

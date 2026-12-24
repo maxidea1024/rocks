@@ -103,7 +103,8 @@ bool PolyteTablesView::CheckPages() const noexcept {
     return nextPart == counts_.parts && nextDependency == counts_.dependencies;
 }
 
-// 묶음의 조각이 이어진 page에 하나씩 있고 부모가 있는 cluster인지 본다.
+// 묶음의 조각이 이어진 page에 하나씩 있고, 부모가 있는 cluster이며 늘 자식보다 먼저 올라오는지
+// 본다.
 bool PolyteTablesView::CheckGroups() const noexcept {
     uint32 nextParent = 0;
     uint32 partTotal = 0;
@@ -126,6 +127,19 @@ bool PolyteTablesView::CheckGroups() const noexcept {
         for (const uint32 place : Parents(group)) {
             const uint32 page = place >> PolytePlacePageShift;
             if (page > firstPage || (place & PolytePlaceClusterMask) >= Page(page).clusterCount) {
+                return false;
+            }
+
+            if (page < counts_.rootPages || page == firstPage) {
+                continue;
+            }
+
+            bool found = false;
+            for (const uint32 other : Dependencies(Page(firstPage))) {
+                found = found || other == page;
+            }
+
+            if (!found) {
                 return false;
             }
         }

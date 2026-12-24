@@ -40,6 +40,7 @@
 #include <Renderer/DistanceFieldGpu.h>
 #include <Renderer/DistanceFieldVisualizeGpu.h>
 #include <Renderer/GlobalDistanceFieldGpu.h>
+#include <Renderer/PolyteGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
 #include <Renderer/ExposureIlluminanceGpu.h>
@@ -1130,6 +1131,11 @@ public:
         DistanceFieldCaps caps = DistanceFieldCapsOf(device);
         caps.radia = caps.global && RadiaLightingSupported(device);
         return caps;
+    }
+
+    // Polyte의 GPU 자원이다(binding 조회).
+    const PolyteGpu& Polyte() const noexcept {
+        return polyte_;
     }
 
     // 장면 거리장의 GPU 자원이다(37.5b절 3.4 — binding 조회, 시험·진단의 표본 대조).
@@ -3385,6 +3391,8 @@ private:
     // 장면 거리장의 GPU 자원이다(37.5b절 3.4).
     DistanceFieldGpu distanceFields_;
     GlobalDistanceFieldGpu globalDistanceFields_;
+    // Polyte page 버퍼와 표다(Docs/Design/Polyte 4.1절).
+    PolyteGpu polyte_;
     // 장면마다의 Radia 표다(37.5f절 4.1).
     RadiaSceneGpu radiaScenes_;
     // 장면마다의 surface cache atlas(37.5g절)와, 카드 캡처 묶음이 목록 상한을 넘었음을 알렸는가다.

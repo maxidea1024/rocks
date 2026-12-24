@@ -55,12 +55,11 @@ ROCKS_POLYTE_CONSTANT PolyteLevelMask = 31u;
 ROCKS_POLYTE_CONSTANT PolyteClusterAttributeWord = 2u;
 ROCKS_POLYTE_CONSTANT PolyteAttributeBitsShift = 15u;
 ROCKS_POLYTE_CONSTANT PolyteAttributeBitsMask = 511u;
-// 3: 플래그다. 실행 중에 바뀌는 word는 이것 하나다.
+// 3: 플래그다. 실행할 때는 PolyteLeaves 표의 bit가 대신한다(아래 "GPU 표").
 ROCKS_POLYTE_CONSTANT PolyteClusterFlagsWord = 3u;
 // 더 자세한 cluster가 메시에 없다.
 ROCKS_POLYTE_CONSTANT PolyteClusterFinest = 1u;
-// 더 자세한 cluster가 지금 올라와 있지 않다. 이 bit가 서면 오차가 커도 그린다. 쿠킹 값은 늘 선
-// 상태이고 page를 올리고 내릴 때 바꾼다.
+// 더 자세한 cluster가 지금 올라와 있지 않다. 쿠킹 값은 늘 선 상태다.
 ROCKS_POLYTE_CONSTANT PolyteClusterStreamedLeaf = 2u;
 // 4–6: 위치 격자의 cluster 최솟값(int)이다.
 ROCKS_POLYTE_CONSTANT PolyteClusterPositionMin = 4u;
@@ -149,6 +148,25 @@ ROCKS_POLYTE_CONSTANT PolyteNodeInterior = 1u << 31u;
 ROCKS_POLYTE_CONSTANT PolyteNodeLeaf = 1u << 30u;
 ROCKS_POLYTE_CONSTANT PolyteNodeClusterCountMask = 65535u;
 ROCKS_POLYTE_CONSTANT PolyteNodeNotLoaded = ~0u;
+// ---- GPU 표(4.1절): 렌더러가 page를 올리고 내릴 때 채운다 ----
+// PolytePages의 자리 단위는 루트 page 하나이고 스트리밍 page는 이어진 넷을 쓴다. cluster 자리는
+// 자리 번호 << 12 | page 안 번호다.
+ROCKS_POLYTE_CONSTANT PolyteStreamingPageUnits = 4u;
+ROCKS_POLYTE_CONSTANT PolytePlaceUnitShift = 12u;
+ROCKS_POLYTE_CONSTANT PolytePlaceClusterBits = (1u << 12u) - 1u;
+// PolyteLeaves: 자리 하나에 이만큼의 word를 둔다. cluster의 bit는 (자리 × 이 수) word부터 page 안
+// 번호만큼 뒤다. bit가 서면 더 자세한 cluster가 올라와 있지 않으므로 오차가 커도 그린다.
+ROCKS_POLYTE_CONSTANT PolyteLeafWordsPerUnit = 11u;
+// PolyteMeshes: 메시마다 uint4 하나 — 계층의 첫 노드, 계층 깊이(0이면 올라오지 않았다), 섹션 수,
+// 형식이다. 형식은 위치 정밀도 + 20(0) | 법선 bit 수(6) | tangent 각 bit 수(10) | UV 채널 수(14) |
+// 색 있음(18)이다.
+ROCKS_POLYTE_CONSTANT PolyteMeshNormalBitsShift = 6u;
+ROCKS_POLYTE_CONSTANT PolyteMeshTangentBitsShift = 10u;
+ROCKS_POLYTE_CONSTANT PolyteMeshUvChannelsShift = 14u;
+ROCKS_POLYTE_CONSTANT PolyteMeshColorsShift = 18u;
+// PolyteHierarchy는 노드마다 uint4 열넷이다.
+ROCKS_POLYTE_CONSTANT PolyteNodeUint4Count = 14u;
+
 // half로 적은 무한대다. 뿌리 묶음의 부모 오차다.
 ROCKS_POLYTE_CONSTANT PolyteInfiniteError = 31744u;
 
@@ -156,6 +174,13 @@ ROCKS_SHADER_STATIC_ASSERT(PolyteClusterWords == PolyteClusterGroupWord + 1u,
                            "the group is the last cluster header word");
 ROCKS_SHADER_STATIC_ASSERT(PolyteNodeWords == PolyteNodeChildInfo + PolyteNodeChildren * 2u,
                            "the child info is the last part of a node");
+ROCKS_SHADER_STATIC_ASSERT(PolyteNodeWords == PolyteNodeUint4Count * 4u,
+                           "a node is a whole number of uint4 values");
+ROCKS_SHADER_STATIC_ASSERT(PolyteStreamingPageWords ==
+                               PolyteRootPageWords * PolyteStreamingPageUnits,
+                           "a streaming page is a whole number of units");
+ROCKS_SHADER_STATIC_ASSERT(PolyteRootPageWords <= PolyteLeafWordsPerUnit * 32u * PolyteClusterWords,
+                           "every cluster of a page needs a leaf bit");
 ROCKS_SHADER_STATIC_ASSERT(PolyteStreamingPageWords <= PolyteOffsetMask + 1u,
                            "a page offset must reach the whole page");
 ROCKS_SHADER_STATIC_ASSERT(PolyteTriangleBits ==

@@ -83,6 +83,18 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
 
 } // namespace
 
+uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
+                   const RenderMeshTable& meshes) noexcept {
+    if (scene.Kind(sceneRow) != RenderInstanceKind::StaticMesh ||
+        (scene.Flags(sceneRow) & RenderInstanceNoPolyte) != 0 ||
+        scene.PolyteMaterialsOf(sceneRow) == PolyteMaterials::Unsupported) {
+        return NoPolyteMesh;
+    }
+
+    const RenderMesh* mesh = meshes.Find(scene.Mesh(sceneRow));
+    return mesh != nullptr ? mesh->polyteRow : NoPolyteMesh;
+}
+
 void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMeshTable& meshes,
                        shader::ShaderFloat4* out) noexcept {
     const Mat4d& current = scene.LocalToWorld(sceneRow);
@@ -103,7 +115,11 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
         ((sceneFlags & RenderInstanceEditorSelected) != 0 ? GpuSceneInstanceFlagEditorSelected
                                                           : 0u) |
         ((sceneFlags & RenderInstanceEditorSubdued) != 0 ? GpuSceneInstanceFlagEditorSubdued : 0u) |
-        (scene.EvaluatesWorldOffset(sceneRow) ? 0u : GpuSceneInstanceFlagWorldOffsetOff);
+        (scene.EvaluatesWorldOffset(sceneRow) ? 0u : GpuSceneInstanceFlagWorldOffsetOff) |
+        (scene.PolyteMaterialsOf(sceneRow) == PolyteMaterials::Masked &&
+                 (sceneFlags & RenderInstancePolyteForceMasked) == 0
+             ? GpuSceneInstanceFlagPolyteMasked
+             : 0u);
     out[GpuSceneCurrentPositionFloat4] = PositionFloat4(currentHigh, static_cast<float>(flags));
     MatrixColumns(current, currentHigh, out + GpuSceneCurrentMatrixFloat4);
     out[GpuScenePreviousPositionFloat4] =
@@ -125,7 +141,9 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
                                 static_cast<float>(actor.z), static_cast<float>(packedWire)};
     out[GpuSceneWorldOffsetFloat4] = {
         scene.WorldOffsetExtent(sceneRow),
-        static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)), 0.0f, 0.0f};
+        static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)),
+        // 없으면(NoPolyteMesh) 더해서 0이 된다.
+        static_cast<float>(PolyteRowOf(scene, sceneRow, meshes) + 1u), 0.0f};
 }
 
 GpuScene::GpuScene(Allocator& allocator, const GpuSceneDesc& desc) noexcept

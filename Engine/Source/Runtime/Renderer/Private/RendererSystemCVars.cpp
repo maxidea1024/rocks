@@ -128,6 +128,26 @@ constinit CVar<int32> DistanceFieldsVisualizeMonochromeVar =
               "r.DistanceFields.Visualize.Monochrome).")
         .Range(0, 1);
 
+constinit CVar<int32> PolyteEnabledVar =
+    cvar::Var("render.polyte.enabled", 1)
+        .Help("Draw meshes that have cooked Polyte data with Polyte. When it is off, or the device "
+              "cannot run it, they are drawn with their fallback mesh (UE r.Nanite).")
+        .Range(0, 1);
+
+constinit CVar<int32> PolyteAllowMaskedVar =
+    cvar::Var("render.polyte.allow_masked", 1)
+        .Help("Allow masked materials on Polyte meshes. When it is off, instances that use a "
+              "masked material are drawn with their fallback mesh unless the component forces "
+              "Polyte (UE r.Nanite.AllowMaskedMaterials).")
+        .Range(0, 1);
+
+constinit CVar<int32> PolyteStreamingPoolVar =
+    cvar::Var("render.polyte.streaming.pool_mb",
+              static_cast<int32>(PolyteSettings{}.streamingPoolMb))
+        .Help("GPU memory in MiB for streamed Polyte pages. The root pages of every mesh are kept "
+              "in addition to it (UE r.Nanite.Streaming.StreamingPoolSize).")
+        .Range(1, 4095);
+
 constinit CVar<int32> TransientAliasingVar =
     cvar::Var("render.graph.transient_aliasing", 1)
         .Help("Let render graph resources whose lifetimes do not overlap share memory on devices "
@@ -575,6 +595,9 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
         cvars::ParticlesRibbonMinAngleVar.Get() * (math::Pi<float> / 180.0f);
     settings.particles.ribbonMaxScreenError = cvars::ParticlesRibbonMaxScreenErrorVar.Get();
     settings.particles.ribbonMinError = cvars::ParticlesRibbonMinErrorVar.Get();
+    settings.polyte.enabled = cvars::PolyteEnabledVar.Get() != 0;
+    settings.polyte.allowMasked = cvars::PolyteAllowMaskedVar.Get() != 0;
+    settings.polyte.streamingPoolMb = static_cast<uint32>(cvars::PolyteStreamingPoolVar.Get());
     settings.distanceFields.enabled = cvars::DistanceFieldsEnabledVar.Get() != 0;
     settings.distanceFields.keepScene = cvars::DistanceFieldsKeepSceneVar.Get() != 0;
     settings.distanceFields.atlasMaxDepth =

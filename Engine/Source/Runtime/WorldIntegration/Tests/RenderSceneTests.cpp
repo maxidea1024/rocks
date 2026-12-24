@@ -462,6 +462,25 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
         [](StaticMeshComponent& value) noexcept { value.SetAffectDynamicIndirectLighting(true); }));
     REQUIRE(addedFlags(flags));
 
+    // Polyte 플래그 둘(Docs/Design/Polyte 1.3절)이다. 끄는 두 설정은 같은 플래그다.
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetDisallowNanite(true);
+        value.SetForceNaniteForMasked(true);
+    }));
+    REQUIRE(addedFlags(flags));
+    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+                    render::RenderInstanceNoPolyte | render::RenderInstancePolyteForceMasked));
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetDisallowNanite(false);
+        value.SetForceNaniteForMasked(false);
+        value.SetForceDisableNanite(true);
+    }));
+    REQUIRE(addedFlags(flags));
+    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+                    render::RenderInstanceNoPolyte));
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetForceDisableNanite(false); }));
+    REQUIRE(addedFlags(flags));
+
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetVisibility(false); }));
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));

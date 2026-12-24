@@ -1,0 +1,117 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <Platform/Memory.h>
+#include <PolyteBuild/PolyteEncode.h>
+#include <RenderData/RenderMeshPolyte.h>
+#include <Renderer/PolytePageStreaming.h>
+#include <TestSupport/Test.h>
+
+#include "../../../Developer/PolyteBuild/Tests/PolyteTestMeshes.h"
+
+// Polyte 스트리밍 시험이 쓰는 메시, 소스, GPU 표의 사본이다(Docs/Design/Polyte 7.2절).
+namespace rocks::polyte_streaming_test {
+
+// 인코딩한 메시 하나와 그 렌더 기술이다.
+struct StreamedMesh {
+    explicit StreamedMesh(Allocator& allocator) noexcept
+        : encoded(allocator), tables(allocator), pageBytes(allocator), rootPages(allocator) {
+    }
+
+    // sectionCount는 만든 메시의 섹션 수다.
+    void Build(const polyte_test::TestMesh& mesh, uint32 sectionCount, uint32 rootPageCount = 1);
+
+    render::RenderMeshPolyteDesc Desc(render::RenderStreamSource* source) const noexcept;
+
+    Span<const uint8> PageBytes(uint32 page) const noexcept {
+        const Span<const uint32> words = encoded.PageWords(encoded.pages[page]);
+        return Span<const uint8>(reinterpret_cast<const uint8*>(words.Data()),
+                                 words.Size() * sizeof(uint32));
+    }
+
+    uint32 PageCount() const noexcept {
+        return static_cast<uint32>(encoded.pages.Size());
+    }
+
+    PolyteEncodedMesh encoded;
+    Array<uint32> tables;
+    Array<uint32> pageBytes;
+    Array<uint8> rootPages;
+    uint32 sections = 1;
+    // 가장 자세한 cluster의 삼각형 수다(원본에서 퇴화한 삼각형을 뺀 수).
+    uint32 finestTriangles = 0;
+};
+
+// 읽기를 쌓아 두고 시험이 complete를 내는 소스다(part = page 번호).
+class PageSource final : public render::RenderStreamSource {
+public:
+    PageSource(Allocator& allocator, const StreamedMesh& mesh) noexcept
+        : pending(allocator), mesh_(&mesh) {
+    }
+
+    Result<void> Read(render::RenderStreamRead& read, bool critical) noexcept override;
+
+    void Cancel(render::RenderStreamRead&) noexcept override {
+        ++cancels;
+    }
+
+    void OnRendererReleased() noexcept override {
+        ++releases;
+    }
+
+    // 쌓인 읽기 하나를 끝낸다. corrupt면 page의 머리를 망가뜨린다.
+    void Complete(usize index, ErrorCode error = ErrorCode::None, bool corrupt = false) noexcept;
+
+    void CompleteAll() noexcept {
+        while (!pending.IsEmpty()) {
+            Complete(0);
+        }
+    }
+
+    Array<render::RenderStreamRead*> pending;
+    ErrorCode failStart = ErrorCode::None;
+    uint32 reads = 0;
+    uint32 cancels = 0;
+    uint32 releases = 0;
+
+private:
+    const StreamedMesh* mesh_;
+};
+
+// 렌더러가 올리는 대로 따라가는 GPU 자원의 사본이다. 바뀐 구간만 옮기므로 구간이 빠지면 틀린다.
+struct GpuMirror {
+    explicit GpuMirror(Allocator& allocator) noexcept
+        : pages(allocator), hierarchy(allocator), leaves(allocator), rows(allocator) {
+    }
+
+    // 갱신 결과를 옮기고 MarkUploaded를 부른다. all이면 표를 통째로 옮긴다(새 버퍼).
+    void Upload(render::PolytePageStreaming& streaming, bool all = false);
+
+    Array<uint32> pages;
+    Array<uint32> hierarchy;
+    Array<uint32> leaves;
+    Array<shader::ShaderUint4> rows;
+};
+
+// GPU 표만 보고 고른 절단면이다.
+struct MirrorCut {
+    explicit MirrorCut(Allocator& allocator) noexcept : corners(allocator) {
+    }
+
+    // 삼각형마다 셋이다.
+    Array<Vec3> corners;
+    uint32 clusters = 0;
+    float worstError = 0.0f;
+};
+
+// 오차가 allowedError cm 이하인 가장 거친 cluster들을 고른다. 셰이더의 culling(5.2절)과 같은
+// 규칙이다.
+void SelectMirrorCut(const GpuMirror& gpu, uint32 row, float allowedError, uint32 sectionCount,
+                     MirrorCut& out);
+
+// 이웃이 없는 모서리 수다. 위치가 bit까지 같아야 같은 점이다.
+uint32 CountOpenEdges(const Array<Vec3>& corners);
+
+} // namespace rocks::polyte_streaming_test
