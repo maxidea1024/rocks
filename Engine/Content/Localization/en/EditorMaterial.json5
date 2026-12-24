@@ -29,6 +29,12 @@
     "MaterialEditor.Commands.LineWiresToolTip": {
       "source": "Draws wires as straight lines with rounded corners."
     },
+    "MaterialEditor.Commands.Search": {
+      "source": "Search"
+    },
+    "MaterialEditor.Commands.SearchToolTip": {
+      "source": "Finds expressions and comments in the current Material"
+    },
     "MaterialEditor.CreateFailed": {
       "source": "Failed to create asset"
     },
@@ -37,6 +43,24 @@
     },
     "MaterialEditor.Name": {
       "source": "Material Editor"
+    },
+    "MaterialEditor.NodeKeys.Category": {
+      "source": "Material Editor - Spawn Nodes"
+    },
+    "MaterialEditor.NodeKeys.ToolTip": {
+      "source": "Hold down the bound keys and left click in the graph panel to spawn a {Node} node."
+    },
+    "MaterialEditor.Palette.All": {
+      "source": "All"
+    },
+    "MaterialEditor.Palette.Category": {
+      "source": "Category:"
+    },
+    "MaterialEditor.Palette.Expressions": {
+      "source": "Expressions"
+    },
+    "MaterialEditor.Palette.Functions": {
+      "source": "Functions"
     },
     "MaterialEditor.Preview.ChooseStaticMesh": {
       "source": "Static Mesh..."
@@ -80,8 +104,14 @@
     "MaterialEditor.Tab.Details": {
       "source": "Details"
     },
+    "MaterialEditor.Tab.FindResults": {
+      "source": "Find Results"
+    },
     "MaterialEditor.Tab.Graph": {
       "source": "Graph"
+    },
+    "MaterialEditor.Tab.Palette": {
+      "source": "Palette"
     },
     "MaterialEditor.Tab.Viewport": {
       "source": "Viewport"
