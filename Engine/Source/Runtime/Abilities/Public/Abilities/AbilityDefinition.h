@@ -37,7 +37,8 @@ public:
     explicit AbilityDefinition(Allocator& allocator) noexcept
         : effects(allocator), abilityTags(allocator), cancelAbilities(allocator),
           blockAbilities(allocator), ownedTags(allocator), cooldownTags(allocator),
-          activation(allocator), source(allocator), target(allocator), triggers(allocator) {
+          activation(allocator), source(allocator), target(allocator), triggers(allocator),
+          extraCues(allocator) {
     }
 
     // --- 행동 ---
@@ -93,6 +94,12 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Activation") bool retrigger = false;
     // 받자마자 스스로 시작한다. 끝나도 저절로 다시 시작하지 않는다. TagPresent와 함께 쓰지 못한다.
     ROCKS_PROPERTY(Edit, Category = "Activation") bool passive = false;
+
+    // --- 연출 ---
+
+    // 능력의 코드가 보내는 연출 신호의 태그다. 능력을 읽을 때 그 연출의 이펙트와 소리를 미리 읽는다
+    // (8.5절). 적지 않아도 나지만 처음 한 번이 늦을 수 있다. 효과의 cues에 있는 태그는 적지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Cues") tags::TagSet extraCues;
 };
 
 } // namespace rocks

@@ -1,5 +1,7 @@
 #include "AbilityTemplateStore.h"
 
+#include "AbilityWorldState.h"
+
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityDefinition.generated.h>
 #include <Abilities/AbilityDefinition.h>
@@ -7,6 +9,7 @@
 #include <Abilities/AbilityEffect.h>
 #include <Abilities/AbilityInputMap.generated.h>
 #include <Abilities/AbilityInputMap.h>
+#include <Abilities/IAbilityCueSink.h>
 #include <Abilities/TagEffectTable.generated.h>
 #include <Abilities/TagEffectTable.h>
 #include <AssetRuntime/AssetManager.h>
@@ -42,10 +45,17 @@ TemplateAssetKind TemplateAssetKindOf(TypeId type) noexcept {
     return {&BuildAbilityTemplateSet, "Ability Effect"};
 }
 
+void PreloadCuesOf(const AbilityTemplateSet& templates, IAbilityCueSink& sink) noexcept {
+    if (!templates.CueTags().IsEmpty()) {
+        sink.PreloadCues(templates.CueTags());
+    }
+}
+
 } // namespace
 
-AbilityTemplateStore::AbilityTemplateStore(Allocator& allocator) noexcept
-    : allocator_(&allocator), entries_(allocator) {
+AbilityTemplateStore::AbilityTemplateStore(const AbilityWorldState& world,
+                                           Allocator& allocator) noexcept
+    : world_(&world), allocator_(&allocator), entries_(allocator) {
 }
 
 AbilityTemplateStore::~AbilityTemplateStore() {
@@ -104,6 +114,14 @@ SharedPtr<const AbilityTemplateSet> AbilityTemplateStore::Find(AssetId asset,
     const Entry* const entry = entries_.Find(asset);
     return entry != nullptr && entry->type == type ? entry->templates.Lock()
                                                    : SharedPtr<const AbilityTemplateSet>{};
+}
+
+void AbilityTemplateStore::PreloadCues(IAbilityCueSink& sink) const noexcept {
+    entries_.ForEach([&](const AssetId&, const Entry& entry) noexcept {
+        if (const SharedPtr<const AbilityTemplateSet> live = entry.templates.Lock()) {
+            PreloadCuesOf(*live, sink);
+        }
+    });
 }
 
 Result<AbilityTemplateLease> AbilityTemplateStore::Load(AssetId asset, TypeId type) noexcept {
@@ -219,6 +237,11 @@ void AbilityTemplateStore::OnLoaded(AbilityTemplateLoad& load, Result<AssetLease
         load.templates = Move(built.Value());
         if (Entry* const entry = entries_.Find(load.asset)) {
             entry->templates = WeakPtr<const AbilityTemplateSet>(load.templates);
+        }
+
+        // 기다리던 함수가 바로 신호를 보낼 수 있으므로 먼저 알린다.
+        if (world_->cueSink != nullptr) {
+            PreloadCuesOf(*load.templates, *world_->cueSink);
         }
     } else {
         load.error = built.Error();

@@ -82,6 +82,7 @@ struct AbilityDefinitionIssue {
         Cost,
         Cooldown,
         CooldownTags,
+        ExtraCues,
     };
 
     friend constexpr bool operator==(const AbilityDefinitionIssue&,

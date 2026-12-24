@@ -60,9 +60,20 @@ public:
     // 오류, 할당 실패.
     Result<void> BindManager(AssetManager& manager) noexcept;
 
-    // 연출 에셋을 읽는 중인지다. 그동안 온 신호는 기다렸다가 낸다. 불러오는 화면을 이것이 거짓이 될
-    // 때 걷으면 첫 연출이 늦지 않는다.
+    // 연출 에셋이나 그것이 쓰는 이펙트와 소리를 읽는 중인지다. 그동안 온 신호는 기다렸다가 낸다.
+    // 불러오는 화면을 이것이 거짓이 될 때 걷으면 첫 연출이 늦지 않는다. 처음 쓰는 연출을 그때 읽는
+    // 동안에도 참이다.
     bool IsLoadingCues() const noexcept;
+
+    // tags의 신호로 낼 이펙트와 소리를 읽기 시작하고 World가 끝날 때까지 쥔다(8.5절). 능력과 효과가
+    // 보내는 신호는 그것을 읽을 때 저절로 부른다. 능력 밖의 코드가 보내는 신호에만 부른다. tags는
+    // World의 태그 사전을 쓴다. 다시 불러도 된다.
+    //
+    // 사용 예:
+    //   tags::TagIdSet cues(*world.Tags(), allocator);
+    //   ... cues.TryAdd(world.Tags()->Find("AbilityCue.Door.Open")) ...
+    //   world.GetSubsystem<AbilityCueSubsystem>()->PreloadCues(cues);
+    void PreloadCues(const tags::TagIdSet& tags) noexcept override;
 
 private:
     friend class AbilityCueActor;

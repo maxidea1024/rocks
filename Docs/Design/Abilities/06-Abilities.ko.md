@@ -17,7 +17,7 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 | 시작 | `triggers`(6.6절), `inputStart`(6.7절), `retrigger`(돌고 있을 때 다시 시작하면 끝내고 새로) |
 | 방식 | `instancing`(`PerActor` 기본, `PerExecution`), `network`(10장), `passive`(받자마자 시작하고 끝나지 않는 능력), `extraCues`(코드로 보내는 연출 태그 — 8.5절) |
 
-칸은 듣는 단계에서 넣는다. AB4a는 `ability`, `parameters`, 태그 넷, `activation`, `instancing`, `retrigger`, `passive`다. AB4b는 `effects`, `cost`, `cooldown`, `cooldownTags`, AB4c1은 `source`, `target`, `triggers`, AB4d는 `inputStart`다. `network`는 AB9, `extraCues`는 AB6이다.
+칸은 듣는 단계에서 넣는다. AB4a는 `ability`, `parameters`, 태그 넷, `activation`, `instancing`, `retrigger`, `passive`다. AB4b는 `effects`, `cost`, `cooldown`, `cooldownTags`, AB4c1은 `source`, `target`, `triggers`, AB4d는 `inputStart`다. `extraCues`는 AB6f다. `network`는 AB9에 넣는다.
 
 **실행 사본.** 효과와 같은 저장소(3.4절)가 `AbilityTemplateSet` 하나로 만들고 나눈다. 능력의 값은 `Ability()`에, 가리키는 효과는 `Effects()`에 있다. 도는 능력은 자기가 시작한 사본을 끝까지 쓴다.
 

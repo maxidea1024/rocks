@@ -15,6 +15,7 @@
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <Tags/TagIdSet.h>
 
 namespace rocks {
 
@@ -38,7 +39,7 @@ public:
 
     AbilityTemplateSet(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
         : dictionary_(&dictionary), effects_(allocator), abilities_(allocator),
-          tagEffects_(allocator), inputs_(allocator) {
+          tagEffects_(allocator), inputs_(allocator), cueTags_(dictionary, allocator) {
     }
 
     AbilityTemplateSet(const AbilityTemplateSet&) = delete;
@@ -78,6 +79,12 @@ public:
         return abilities_[index];
     }
 
+    // 이 안의 효과와 능력이 보낼 수 있는 연출 신호의 태그다(8.5절). 효과의 cues와 능력 정의의
+    // extraCues를 모은 것이다.
+    const tags::TagIdSet& CueTags() const noexcept {
+        return cueTags_;
+    }
+
     // 태그 번호의 사전이다. 다른 사전을 쓰는 컴포넌트에는 적용할 수 없다.
     const tags::TagDictionary& Dictionary() const noexcept {
         return *dictionary_;
@@ -91,6 +98,7 @@ private:
     Array<AbilityDefinitionTemplate> abilities_;
     Array<TagEffectTemplate> tagEffects_;
     Array<AbilityInputTemplate> inputs_;
+    tags::TagIdSet cueTags_;
     bool rootsAbility_ = false;
 };
 

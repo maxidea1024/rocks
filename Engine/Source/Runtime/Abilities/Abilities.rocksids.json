@@ -66,6 +66,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityDefinition::extraCues",
+      "id": "d8f06f74d13b494482058d0c3ccde13b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilityDefinition::inputStart",
       "id": "0ced47e2db634c268ae9293de8c6ea5b",
       "aliases": [],

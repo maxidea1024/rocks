@@ -98,6 +98,8 @@ const char* AbilityDefinitionPartName(AbilityDefinitionIssue::Part part) noexcep
         return "cooldown";
     case Part::CooldownTags:
         return "cooldownTags";
+    case Part::ExtraCues:
+        return "extraCues";
     }
 
     return "unknown";

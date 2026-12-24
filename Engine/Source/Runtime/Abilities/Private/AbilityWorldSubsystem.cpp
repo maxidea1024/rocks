@@ -81,7 +81,8 @@ Result<void> AbilityWorldSubsystem::Initialize(World& world) noexcept {
         return Result<void>::Failure(state.Error());
     }
 
-    auto templates = UniquePtr<detail::AbilityTemplateStore>::TryMake(*allocator_, *allocator_);
+    auto templates =
+        UniquePtr<detail::AbilityTemplateStore>::TryMake(*allocator_, *state.Value(), *allocator_);
     if (!templates) {
         return Result<void>::Failure(templates.Error());
     }
@@ -141,11 +142,16 @@ Result<void> AbilityWorldSubsystem::BindManager(AssetManager& manager) noexcept 
 }
 
 Result<void> AbilityWorldSubsystem::SetCueSink(IAbilityCueSink& sink) noexcept {
-    if (state_->cueSink != nullptr && state_->cueSink != &sink) {
+    if (state_->cueSink == &sink) {
+        return Result<void>::Success();
+    }
+
+    if (state_->cueSink != nullptr) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
     state_->cueSink = &sink;
+    templates_->PreloadCues(sink);
     return Result<void>::Success();
 }
 

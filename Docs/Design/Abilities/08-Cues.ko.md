@@ -35,7 +35,7 @@ AB6의 범위다. 신호의 타입, 효과의 `cues` 칸, 보내는 길(8.2·8.3
 
 ## 8.3 보내는 길
 
-`Abilities`는 `IAbilityCueSink`만 안다. 함수는 `HandleCue(world, notice)` 하나다. `AbilityCueNotice`는 종류, 태그, 컴포넌트와 그 몸 Actor, `AbilityCueParameters`이고, 효과가 보낸 것이면 그 문맥과 원본·대상의 태그가 더 있다. 부르는 동안만 유효하다. `AbilityCues` 모듈의 World Subsystem `AbilityCueSubsystem`이 `AbilityWorldSubsystem::SetCueSink`로 자신을 등록한다. World마다 하나이고, 둘째는 `AlreadyExists`다. 없으면 신호는 사라진다. 전용 서버에서는 정상이므로 Debug 로그 한 번뿐이다.
+`Abilities`는 `IAbilityCueSink`만 안다. 함수는 신호를 받는 `HandleCue(world, notice)`와, 곧 올 수 있는 신호를 알리는 `PreloadCues(tags)`(8.5절) 둘이다. `AbilityCueNotice`는 종류, 태그, 컴포넌트와 그 몸 Actor, `AbilityCueParameters`이고, 효과가 보낸 것이면 그 문맥과 원본·대상의 태그가 더 있다. 부르는 동안만 유효하다. `AbilityCues` 모듈의 World Subsystem `AbilityCueSubsystem`이 `AbilityWorldSubsystem::SetCueSink`로 자신을 등록한다. World마다 하나이고, 둘째는 `AlreadyExists`다. 없으면 신호는 사라진다. 전용 서버에서는 정상이므로 Debug 로그 한 번뿐이다.
 
 - 신호는 효과를 적용하고 지우는 가운데, 게임 코드의 알림보다 먼저 보낸다. 그래서 알림이 그 효과를 지우거나 또 쌓아도 켜고 끄는 차례가 뒤집히지 않는다. 받는 쪽은 게임 상태를 바꿀 수 없고, 수치는 아직 다시 세지 않았을 수 있다. 재생은 그 프레임의 LateUpdate에 모아서 한다. 그래서 되돌리는 예측이 연출을 두 번 내지 않게 10장이 이 자리에서 거른다.
 
@@ -177,13 +177,17 @@ World마다 `AbilityCueSubsystem`이 시작할 때 목록의 에셋을 비동기
 - 태그에 맞는 에셋이 없으면 조상 태그의 에셋을 쓴다. `AbilityCue.Burn.Heavy`가 없으면 `AbilityCue.Burn`이다. 조상에도 없으면 태그마다 한 번 Debug 로그를 남긴다. 연출이 없는 신호는 흔해서 Warning이 아니다.
 - 에셋 하나를 읽지 못하거나 잘못이 있으면 Error를 남기고 그것 없이 이어 간다.
 - 엔진의 World는 엔진의 AssetManager를 쓰고, 에디터처럼 바깥이 준 World는 그것을 쓴다(`FindAssetManager`). 둘 다 없으면 `BindManager`로 정한다. 정하지 않은 World는 첫 신호에 Warning을 한 번 남긴다.
-- `IsLoadingCues()`가 거짓이 될 때까지 불러오는 화면을 두면 첫 연출이 늦지 않는다.
+- `IsLoadingCues()`가 거짓이 될 때까지 불러오는 화면을 두면 첫 연출이 늦지 않는다. 연출 에셋과, 그때까지 부탁받은 이펙트와 소리를 모두 읽었다는 뜻이다. 능력을 미리 읽는 것은 따로 기다린다(`AbilityTemplateLease`).
 
 ### 늦게 읽힌 것
 
 Plume 시스템과 소리는 `Cue` bundle로 처음 쓸 때 읽고, World가 끝날 때까지 쥔다. 처음 쓸 때 읽으면 늦으므로 미리 읽는 길이 있다.
 
-- 능력과 효과의 실행 사본은 자기가 보낼 신호 태그의 목록을 갖는다. 코드로 보내는 태그는 능력 정의의 `extraCues`에 적는다. 컴포넌트가 능력을 받거나 사본을 미리 읽을 때 `IAbilityCueSink::PreloadCues(world, tags)`를 부른다(AB6f).
+- 능력과 효과의 실행 사본은 거기서 닿는 모든 효과와 능력이 보낼 신호 태그의 목록을 갖는다(`AbilityTemplateSet::CueTags`). 효과의 `cues`와 능력 정의의 `extraCues`를 모은 것이다. `extraCues`에는 능력의 코드가 보내는 태그를 적는다.
+- World가 사본을 만들 때마다 `IAbilityCueSink::PreloadCues(tags)`를 부르고, `AbilityCueSubsystem`이 그 신호로 낼 이펙트와 소리를 읽기 시작한다. 태그에 맞는 에셋과, `callParent`로 함께 낼 에셋의 것이다. 사본은 컴포넌트가 능력이나 효과를 받을 때와 `Preload`를 부를 때 만든다. 그래서 능력을 미리 읽으면 연출도 함께 읽는다.
+- 태그 테이블을 아직 만드는 중이면 태그를 적어 두었다가 만든 뒤에 읽는다. 받는 곳을 늦게 정하면 이미 살아 있는 사본의 태그를 그때 알린다.
+- 능력 밖의 코드가 보내는 신호는 `AbilityCueSubsystem::PreloadCues(tags)`로 미리 읽는다.
+- 적지 않은 신호도 난다. 처음 한 번 늦을 뿐이다. UE의 패키징한 게임은 늘 읽어 두는 라이브러리의 연출 클래스를 시작할 때 모두 읽는다. Rocks는 쓸 능력이 정해질 때 그 몫만 읽는다.
 - 그래도 아직 읽지 못했으면 읽은 뒤에 낸다. 신호를 받은 때부터 `game.abilities.cue_max_delay_ms`(기본 500)가 넘었으면 `Started`, `Executed`, `Removed`의 한 번짜리는 버린다. `Active`의 `loop`는 늦어도 켠다. 그 사이에 `Removed`가 왔으면 켜지 않는다. `callParent`로 함께 낼 에셋이 있으면 모두 읽은 뒤에 한꺼번에 낸다.
 - 태그 테이블을 아직 만드는 중에 온 신호도 같은 규칙으로 기다린다.
 - 기다린 적이 없는 신호는 프레임이 길었어도 버리지 않는다. 버리면 태그마다 한 번 Warning을 남긴다.

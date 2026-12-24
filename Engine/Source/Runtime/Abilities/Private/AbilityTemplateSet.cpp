@@ -153,7 +153,40 @@ private:
             return Built::Failure(ErrorCode::InvalidArgument);
         }
 
+        if (auto collected = CollectCues(*made); !collected) {
+            return Built::Failure(collected.Error());
+        }
+
         return Built::Success(SharedPtr<const AbilityTemplateSet>(Move(made)));
+    }
+
+    // 읽은 것이 보낼 수 있는 연출 신호를 모은다.
+    static Result<void> CollectCues(AbilityTemplateSet& made) noexcept {
+        for (const AbilityEffectTemplate& effect : made.effects_) {
+            for (const EffectCueTemplate& cue : effect.cues) {
+                if (auto added = AddCues(cue.tags, made.cueTags_); !added) {
+                    return added;
+                }
+            }
+        }
+
+        for (const AbilityDefinitionTemplate& ability : made.abilities_) {
+            if (auto added = AddCues(ability.extraCues, made.cueTags_); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    static Result<void> AddCues(const tags::TagIdSet& cues, tags::TagIdSet& out) noexcept {
+        for (const tags::TagId tag : cues.Tags()) {
+            if (auto added = out.TryAdd(tag); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     Result<void> ReadNextEffect(Array<AbilityEffectTemplate>& out) noexcept {

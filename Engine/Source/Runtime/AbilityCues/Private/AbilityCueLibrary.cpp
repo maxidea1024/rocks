@@ -31,7 +31,7 @@ void LogCueIssues(AssetId asset, const Array<AbilityCueIssue>& issues) noexcept 
 } // namespace
 
 AbilityCueLibrary::AbilityCueLibrary(Allocator& allocator) noexcept
-    : allocator_(&allocator), entries_(allocator), byTag_(allocator) {
+    : allocator_(&allocator), entries_(allocator), byTag_(allocator), wanted_(allocator) {
 }
 
 AbilityCueLibrary::~AbilityCueLibrary() {
@@ -100,6 +100,7 @@ void AbilityCueLibrary::Close() noexcept {
     byTag_.Clear();
     entries_.Clear();
     left_ = 0;
+    loadingAssets_ = 0;
     manager_ = nullptr;
 }
 
@@ -191,6 +192,10 @@ void AbilityCueLibrary::BuildTable() noexcept {
                        entries_[owner].asset, entry.asset, dictionary_->Name(entry.cue->tag));
         }
     }
+
+    const HashSet<uint32> wanted = Move(wanted_);
+    wanted_.Clear();
+    wanted.ForEach([&](uint32 tag) noexcept { PreloadTag(tags::TagId{tag}); });
 }
 
 // --- 찾기 ---
@@ -227,10 +232,33 @@ bool AbilityCueLibrary::PrepareAssets(usize cue) noexcept {
                        entry.asset, ErrorCodeName(asked.Error()));
         }
 
-        entry.assets = asked && asked.Value() ? AssetsState::Loading : AssetsState::Settled;
+        const bool isLoading = asked && asked.Value();
+        entry.assets = isLoading ? AssetsState::Loading : AssetsState::Settled;
+        loadingAssets_ += isLoading ? 1 : 0;
     }
 
     return entry.assets == AssetsState::Settled;
+}
+
+void AbilityCueLibrary::Preload(Span<const tags::TagId> tags) noexcept {
+    for (const tags::TagId tag : tags) {
+        if (IsReady()) {
+            PreloadTag(tag);
+            continue;
+        }
+
+        if (auto kept = wanted_.Add(tag.value); !kept) {
+            Log::Error(LogAbilities, "The assets of ability cues could not be read ahead: {Error}",
+                       ErrorCodeName(kept.Error()));
+            return;
+        }
+    }
+}
+
+void AbilityCueLibrary::PreloadTag(tags::TagId tag) noexcept {
+    for (usize cue = FindNearest(tag); cue != IndexNone; cue = ParentOf(cue)) {
+        (void)PrepareAssets(cue);
+    }
 }
 
 Result<AssetLease> AbilityCueLibrary::LoadedAsset(usize cue, AssetId asset) const noexcept {
@@ -286,6 +314,7 @@ void AbilityCueLibrary::OnAssetsLoaded(usize index, Result<PrimaryAssetLease> le
     Entry& entry = entries_[index];
     entry.assetsTicket = PrimaryAssetTicket{};
     entry.assets = AssetsState::Settled;
+    --loadingAssets_;
     if (lease) {
         entry.lease = Move(lease.Value());
     } else {

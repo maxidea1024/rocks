@@ -36,7 +36,8 @@ struct AbilityDefinitionTemplate {
           cancelAbilities(dictionary, allocator), blockAbilities(dictionary, allocator),
           ownedTags(dictionary, allocator), activation(dictionary, allocator),
           source(dictionary, allocator), target(dictionary, allocator), triggers(allocator),
-          cooldownTags(dictionary, allocator), cooldownBlocks(dictionary, allocator) {
+          cooldownTags(dictionary, allocator), cooldownBlocks(dictionary, allocator),
+          extraCues(dictionary, allocator) {
     }
 
     AssetId asset{};
@@ -75,6 +76,9 @@ struct AbilityDefinitionTemplate {
     // 이 가운데 하나라도 가진 소유자는 대기 중이다. cooldown이 주는 태그와 cooldownTags를 합친
     // 것이다.
     tags::TagIdSet cooldownBlocks;
+
+    // 능력의 코드가 보내는 연출 신호다.
+    tags::TagIdSet extraCues;
 };
 
 } // namespace rocks

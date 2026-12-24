@@ -92,6 +92,7 @@ TEST(AbilityDefinition_ReadsEveryField) {
     scene.AddTag(data.activation.ignored, "State.Stunned");
     scene.AddTag(data.source.required, "Ability");
     scene.AddTag(data.target.ignored, "Team");
+    scene.AddTag(data.extraCues, "State.Rooted");
     AddTrigger(data, AbilityTriggerKind::TagAdded, scene.Tag("Ability.Dash"));
     AddTrigger(data, AbilityTriggerKind::Event, scene.Tag("Team"));
     REQUIRE(scene.AddParameter(definition, "power", PropertyBagPropertyType::Int32)
@@ -115,6 +116,7 @@ TEST(AbilityDefinition_ReadsEveryField) {
     CHECK(only(made.activation.Required(), "Team"));
     CHECK(only(made.activation.Ignored(), "State.Stunned"));
     CHECK(only(made.source.Required(), "Ability") && only(made.target.Ignored(), "Team"));
+    CHECK(only(made.extraCues, "State.Rooted"));
     REQUIRE(made.triggers.Size() == 2);
     CHECK(made.triggers[0].kind == AbilityTriggerKind::TagAdded);
     CHECK(made.triggers[0].tag == scene.dictionary.Find("Ability.Dash"));
@@ -126,6 +128,27 @@ TEST(AbilityDefinition_ReadsEveryField) {
 
     // 효과로 만든 사본에는 능력이 없다.
     CHECK(scene.Built(scene.Effect())->Ability() == nullptr);
+}
+
+// 사본은 그 안의 모든 효과와 능력이 보낼 연출 신호를 겹치지 않게 모은다.
+TEST(AbilityDefinition_CollectsTheCues) {
+    EffectScene scene;
+    const ObjectHandle definition = scene.Definition();
+    CHECK(scene.BuildDefinition(definition).Value()->CueTags().IsEmpty());
+    scene.AddTag(scene.EditDefinition(definition).extraCues, "Team");
+    const ObjectHandle cost = scene.Effect();
+    scene.SetCost(definition, cost);
+    for (const StringView tag : {"Team", "State.Rooted"}) {
+        const ObjectHandle signal = scene.Sub<EffectCue>(cost);
+        scene.AddTag(scene.Get<EffectCue>(signal).tags, tag);
+        scene.Append<AbilityEffect>(cost, scene.Edit(cost).cues, signal);
+    }
+
+    const auto built = scene.BuildDefinition(definition);
+    REQUIRE(built);
+    const tags::TagIdSet& cues = built.Value()->CueTags();
+    CHECK(cues.Count() == 2 && cues.HasExact(scene.dictionary.Find("Team")) &&
+          cues.HasExact(scene.dictionary.Find("State.Rooted")));
 }
 
 TEST(AbilityDefinition_ChecksTheClass) {
@@ -164,9 +187,9 @@ TEST(AbilityDefinition_ChecksTheTags) {
     EffectScene scene;
     const ObjectHandle definition = scene.Definition();
     AbilityDefinition& data = scene.EditDefinition(definition);
-    for (tags::TagSet* const set :
-         {&data.abilityTags, &data.cancelAbilities, &data.blockAbilities, &data.ownedTags,
-          &data.activation.required, &data.source.ignored, &data.target.required}) {
+    for (tags::TagSet* const set : {&data.abilityTags, &data.cancelAbilities, &data.blockAbilities,
+                                    &data.ownedTags, &data.extraCues, &data.activation.required,
+                                    &data.source.ignored, &data.target.required}) {
         REQUIRE(set->tags.TryPushBack(MissingTag));
     }
 
@@ -175,6 +198,7 @@ TEST(AbilityDefinition_ChecksTheTags) {
                      {Kind::UnknownTag, Part::CancelAbilities},
                      {Kind::UnknownTag, Part::BlockAbilities},
                      {Kind::UnknownTag, Part::OwnedTags},
+                     {Kind::UnknownTag, Part::ExtraCues},
                      {Kind::UnknownTag, Part::Activation},
                      {Kind::UnknownTag, Part::Source},
                      {Kind::UnknownTag, Part::Target}}));

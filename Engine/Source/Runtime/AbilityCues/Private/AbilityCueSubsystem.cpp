@@ -6,6 +6,7 @@
 #include <Core/Move.h>
 #include <EngineAssets/FindAssetManager.h>
 #include <Object/ObjectAccessContext.h>
+#include <Tags/TagIdSet.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::AbilityCueSubsystem)
 
@@ -112,11 +113,17 @@ Result<void> AbilityCueSubsystem::BindManager(AssetManager& manager) noexcept {
 }
 
 bool AbilityCueSubsystem::IsLoadingCues() const noexcept {
-    return library_ && library_->IsOpen() && !library_->IsReady();
+    return library_ && library_->IsLoading();
 }
 
 void AbilityCueSubsystem::HandleCue(World& world, const AbilityCueNotice& notice) noexcept {
     player_->Add(world, notice);
+}
+
+void AbilityCueSubsystem::PreloadCues(const tags::TagIdSet& tags) noexcept {
+    if (!closed_ && library_) {
+        library_->Preload(tags.Tags());
+    }
 }
 
 void AbilityCueSubsystem::FinishActor(ObjectHandle actor) noexcept {

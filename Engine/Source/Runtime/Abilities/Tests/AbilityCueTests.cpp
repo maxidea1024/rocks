@@ -1,5 +1,6 @@
 #include "AbilityActiveTestSupport.h"
 #include "AbilityCalculationTestSupport.h"
+#include "AbilityPreloadTestSupport.h"
 
 #include <Abilities/AbilityCueNotice.h>
 #include <Abilities/AbilityWorldSubsystem.h>
@@ -18,6 +19,7 @@ namespace {
 using ability_test::AbilityLogs;
 using ability_test::AbilityScene;
 using ability_test::ActiveScene;
+using ability_test::PreloadScene;
 using ability_test::TestExecutionProbe;
 using ability_test::TestVitalsSet;
 using Cue = AbilityCueEvent;
@@ -48,6 +50,14 @@ public:
         }
     }
 
+    void PreloadCues(const tags::TagIdSet& tags) noexcept override {
+        ++preloads;
+        preloaded = tags.Count();
+        for (const tags::TagId tag : tags.Tags()) {
+            lastPreloaded = tag;
+        }
+    }
+
     // 지난 확인 뒤 받은 것이 정확히 events인지다. 본 것은 비운다. seen은 남는다.
     bool Took(std::initializer_list<Cue> events) noexcept {
         bool matched = count == events.size();
@@ -63,6 +73,10 @@ public:
 
     Seen seen[Capacity]{};
     usize count = 0;
+    // 미리 읽으라고 한 수와, 마지막에 받은 태그의 수와 그 가운데 끝의 것이다.
+    uint32 preloads = 0;
+    usize preloaded = 0;
+    tags::TagId lastPreloaded{};
 };
 
 // 신호를 기록하는 장면이다.
@@ -519,6 +533,43 @@ TEST(AbilityCue_OneSinkForAWorld) {
     REQUIRE(scene.Target().RemoveCue(added.Value()));
     CHECK(other.Took({Cue::Removed}));
     subsystem.ClearCueSink(other);
+}
+
+// 효과를 읽으면 그것이 보낼 신호를 받는 곳에 알린다.
+TEST(AbilityCue_TellsWhatToReadAhead) {
+    PreloadScene scene;
+    const ObjectHandle burn = scene.assets.Effect();
+    const ObjectHandle signal = scene.assets.Sub<EffectCue>(burn);
+    scene.assets.AddTag(scene.assets.Get<EffectCue>(signal).tags, BurnTag);
+    scene.assets.Append<AbilityEffect>(burn, scene.assets.Edit(burn).cues, signal);
+    (void)scene.assets.Effect();
+    scene.Publish();
+    CueRecorder cues;
+    AbilityWorldSubsystem& subsystem = scene.Subsystem();
+    REQUIRE(subsystem.SetCueSink(cues));
+    CHECK(cues.preloads == 0);
+    const auto quiet = subsystem.Preload(scene.Ref(PreloadScene::Id(2)));
+    auto lease = subsystem.Preload(scene.Ref(PreloadScene::Id(1)));
+    REQUIRE(quiet && lease && cues.preloads == 0);
+    // 기다리던 함수보다 먼저 알린다.
+    uint32 toldBefore = 0;
+    auto finished = AbilityTemplateLease::Finished::TryCreate(
+        scene.world.system, [&](ErrorCode) noexcept { toldBefore = cues.preloads; });
+    REQUIRE(finished && lease.Value().OnFinished(Move(finished.Value())));
+    scene.Settle();
+    CHECK(cues.preloads == 1 && cues.preloaded == 1 && toldBefore == 1);
+    CHECK(cues.lastPreloaded == scene.world.Tag(BurnTag));
+    // 살아 있는 사본은 다시 만들지 않는다.
+    const auto shared = subsystem.Preload(scene.Ref(PreloadScene::Id(1)));
+    REQUIRE(shared && subsystem.SetCueSink(cues));
+    CHECK(shared.Value().IsReady() && cues.preloads == 1);
+
+    // 늦게 온 곳에는 이미 읽은 것을 알린다.
+    subsystem.ClearCueSink(cues);
+    CueRecorder late;
+    REQUIRE(subsystem.SetCueSink(late));
+    CHECK(late.preloads == 1 && late.lastPreloaded == scene.world.Tag(BurnTag));
+    subsystem.ClearCueSink(late);
 }
 
 TEST(AbilityCue_AllocationFailureShowsNothing) {

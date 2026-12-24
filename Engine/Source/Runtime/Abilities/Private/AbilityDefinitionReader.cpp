@@ -65,6 +65,10 @@ Result<void> AbilityDefinitionReader::Read(ObjectHandle definition,
         return read;
     }
 
+    if (auto read = ReadTags(source.extraCues, Part::ExtraCues, out.extraCues); !read) {
+        return read;
+    }
+
     if (auto read = ReadRequirements(source.activation, Part::Activation, out.activation); !read) {
         return read;
     }

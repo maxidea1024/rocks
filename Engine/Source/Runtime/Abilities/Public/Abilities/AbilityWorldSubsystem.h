@@ -98,7 +98,8 @@ public:
 
     // 연출 신호를 받을 곳을 정한다(Docs/Design/Abilities 8.3절). 이미 켜진 신호는 다시 보내지
     // 않으므로 컴포넌트가 효과를 받기 전에, 보통 World를 준비할 때 정한다. sink는 ClearCueSink를
-    // 부를 때까지 산다. 오류: 이미 다른 것이 받으면 AlreadyExists.
+    // 부를 때까지 산다. 이미 읽은 능력과 효과가 보낼 신호는 이때 IAbilityCueSink::PreloadCues로
+    // 알린다. 오류: 이미 다른 것이 받으면 AlreadyExists.
     Result<void> SetCueSink(IAbilityCueSink& sink) noexcept;
 
     // sink가 더는 받지 않는다. 받던 것이 아니면 아무 일도 하지 않는다.

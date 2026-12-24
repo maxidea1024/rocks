@@ -16,12 +16,15 @@ namespace rocks {
 
 class AssetLease;
 class AssetManager;
+class IAbilityCueSink;
 
 namespace tags {
 class TagDictionary;
 } // namespace tags
 
 namespace detail {
+
+struct AbilityWorldState;
 
 // World 하나가 읽은 에셋의 실행 사본 목록이다(Docs/Design/Abilities 3.4절). 약하게만 갖는다. 사본은
 // lease, 적용 값, 붙은 효과가 쥔다. 사본을 만들면 에셋은 놓는다.
@@ -33,7 +36,9 @@ namespace detail {
 //   TypeIdOf<AbilityEffect>())) { ... }
 class AbilityTemplateStore {
 public:
-    explicit AbilityTemplateStore(Allocator& allocator) noexcept;
+    // world는 이 객체보다 오래 산다. 사본을 만들 때마다 그것이 보낼 연출 신호를 world의 cueSink에
+    // 알린다.
+    AbilityTemplateStore(const AbilityWorldState& world, Allocator& allocator) noexcept;
     ~AbilityTemplateStore();
 
     AbilityTemplateStore(const AbilityTemplateStore&) = delete;
@@ -54,6 +59,9 @@ public:
 
     // 살아 있는 사본이다. 없거나 다른 타입의 에셋이면 null이다.
     SharedPtr<const AbilityTemplateSet> Find(AssetId asset, TypeId type) const noexcept;
+
+    // 살아 있는 사본이 보낼 연출 신호를 sink에 알린다.
+    void PreloadCues(IAbilityCueSink& sink) const noexcept;
 
     // World가 끝난다. 읽던 것은 ShuttingDown으로 끝난다. 건 함수는 부르지 않고 놓는다.
     void Close() noexcept;
@@ -82,6 +90,7 @@ private:
     // 그래서 store가 사라져도 inbox는 쥔다.
     static void Finish(AbilityTemplateLoad& load, const SharedPtr<Inbox>& inbox) noexcept;
 
+    const AbilityWorldState* world_;
     Allocator* allocator_;
     const tags::TagDictionary* dictionary_ = nullptr;
     AssetManager* manager_ = nullptr;

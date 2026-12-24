@@ -8,6 +8,8 @@
 #include <Base/InitializerList.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Object/SoftObjectRef.h>
+#include <Tags/TagIdSet.h>
 #include <World/Subsystem.h>
 
 // 받은 신호로 연출 에셋을 찾고 내고 끄는 시험이다(Docs/Design/Abilities 8.5·8.6절).
@@ -44,8 +46,9 @@ ObjectHandle FullCue(CuePlayScene& scene, StringView tag,
 
 // Cue bundle로 읽는 에셋이 있는 연출과, 그 에셋을 가진 장면이다.
 struct HeavyAssetScene : CuePlayScene {
-    HeavyAssetScene() noexcept {
-        (void)assets.Effect();
+    // opens가 거짓이면 에셋을 더 만든 뒤 스스로 연다.
+    explicit HeavyAssetScene(bool opens = true) noexcept {
+        effect = assets.Effect();
         needed[0] = LastPackage();
         cue = FullCue(*this, Heavy, Span<const uint64>(needed));
         for (const List list : {List::Started, List::Loop, List::Executed, List::Removed}) {
@@ -56,9 +59,21 @@ struct HeavyAssetScene : CuePlayScene {
             }
         }
 
-        Open();
+        if (opens) {
+            Open();
+        }
+
         actor = SpawnAt({});
         component = world.Give(actor);
+    }
+
+    void PreloadCue(StringView tag) noexcept {
+        tags::TagIdSet cues(world.dictionary, system);
+        if (!cues.TryAdd(world.Tag(tag))) {
+            platform::Fatal("Test tags could not be kept");
+        }
+
+        Cues().PreloadCues(cues);
     }
 
     // 읽던 것이 끝난 다음 프레임이다.
@@ -68,6 +83,8 @@ struct HeavyAssetScene : CuePlayScene {
     }
 
     uint64 needed[1] = {};
+    // needed의 에셋이다.
+    ObjectHandle effect;
     ObjectHandle cue;
     ObjectHandle actor;
     ObjectHandle component;
@@ -101,6 +118,9 @@ public:
 
 private:
     void HandleCue(World&, const AbilityCueNotice&) noexcept override {
+    }
+
+    void PreloadCues(const tags::TagIdSet&) noexcept override {
     }
 };
 
@@ -244,6 +264,72 @@ TEST(AbilityCuePlay_WaitsForTheAssetsOfACue) {
     // 한 번 읽으면 World가 끝날 때까지 쥔다.
     scene.Execute(scene.component, Heavy);
     CHECK(scene.FrameTook({3}));
+}
+
+TEST(AbilityCuePlay_ReadsAheadWhatItIsTold) {
+    HeavyAssetScene scene;
+    // 연출이 없는 태그는 읽을 것이 없다.
+    scene.PreloadCue(Team);
+    CHECK(!scene.Cues().IsLoadingCues());
+    scene.PreloadCue(Heavy);
+    scene.PreloadCue(Heavy);
+    CHECK(scene.Cues().IsLoadingCues());
+    scene.Settle();
+    CHECK(!scene.Cues().IsLoadingCues());
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameTook({3}));
+}
+
+// 테이블을 만들기 전에 받은 태그도 잊지 않는다. 조상 태그의 에셋이 쓰는 것도 읽는다.
+TEST(AbilityCuePlay_ReadsAheadBeforeTheCuesAreKnown) {
+    HeavyAssetScene scene(false);
+    const ObjectHandle light = scene.Cue(Light);
+    scene.assets.EditCue(light).callParent = true;
+    const ObjectHandle attack = scene.Cue(Attack, Span<const uint64>(scene.needed));
+    abilities_fixture::TestCueElement& element = scene.Add(attack, List::Executed, 5);
+    REQUIRE(element.asset.TryAssign(asset_test::FixedId(scene.needed[0]), StringView()));
+    scene.PreloadCue(Light);
+    CHECK(!scene.Cues().IsLoadingCues());
+    scene.Open();
+    CHECK(!scene.Cues().IsLoadingCues());
+    scene.Execute(scene.component, Light);
+    CHECK(scene.FrameTook({5}));
+    // 부탁하지 않은 것은 읽지 않았다.
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameTook({}) && scene.Cues().IsLoadingCues());
+    CHECK(scene.LoadedFrameTook({3}));
+}
+
+// 효과를 읽으면 그 효과의 연출도 읽는다.
+TEST(AbilityCuePlay_ReadsAheadForAnEffect) {
+    HeavyAssetScene scene(false);
+    const ObjectHandle signal = scene.assets.Sub<EffectCue>(scene.effect);
+    scene.assets.AddTag(scene.assets.Get<EffectCue>(signal).tags, Heavy);
+    scene.assets.Append<AbilityEffect>(scene.effect, scene.assets.Edit(scene.effect).cues, signal);
+    scene.Open();
+    AbilityWorldSubsystem& abilities = *scene.world.world->GetSubsystem<AbilityWorldSubsystem>();
+    REQUIRE(abilities.BindManager(*scene.cooked.manager));
+    SoftObjectRef<AbilityEffect> ref(scene.system);
+    REQUIRE(ref.TryAssign(asset_test::FixedId(scene.needed[0]), StringView()));
+    const auto lease = abilities.Preload(ref);
+    REQUIRE(lease);
+    scene.Settle();
+    CHECK(lease.Value().IsReady() && !scene.Cues().IsLoadingCues());
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameTook({3}));
+}
+
+TEST(AbilityCuePlay_TellsWhenItCannotReadAhead) {
+    HeavyAssetScene scene(false);
+    AbilityLogs logs;
+    scene.world.memory.FailOnAttempt(1);
+    scene.PreloadCue(Heavy);
+    scene.world.memory.DisableFailure();
+    CHECK(logs.Took(1, 0, "could not be read ahead: OutOfMemory"));
+    // 처음 쓸 때 읽는다.
+    scene.Open();
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameTook({}) && scene.LoadedFrameTook({3}));
 }
 
 // 너무 늦은 한 번짜리는 버리고, 켜 두는 것은 늦어도 켠다.
