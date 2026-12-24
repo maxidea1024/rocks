@@ -16,7 +16,7 @@
 #include <StaticLighting/Lights/LightBakeLightEntry.h>
 #include <StaticLighting/Volume/VolumeLightmapEntry.h>
 #include <StaticLightingWorld/Found/LightBakeLightFound.h>
-#include <StaticLightingWorld/Found/LightingAtlasTextures.h>
+#include <StaticLighting/Lightmap/LightingAtlasTextures.h>
 #include <StaticLightingWorld/Found/LightmapInstanceFound.h>
 #include <StaticLightingWorld/Found/VolumeLightmapFound.h>
 #include <StaticLightingWorld/LevelLightingChange.h>

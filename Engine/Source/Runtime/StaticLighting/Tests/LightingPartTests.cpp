@@ -1,0 +1,330 @@
+// 스트리밍 셀 조명 몫의 byte 형식 시험(Docs/Design/Ignis 14.17.5절): 모든 칸의 왕복, 같은 입력 같은
+// byte, bulk 번호 풀기, 규칙 위반 쓰기 거부, 잘림(모든 길이)·남은 byte·다른 판·범위 밖 bulk·규칙
+// 위반 읽기 거부.
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <GraphicsTypes/PixelFormat.h>
+#include <StaticLighting/LevelLightingSearch.h>
+#include <StaticLighting/LightingPart.h>
+#include <TestSupport/Test.h>
+
+namespace rocks::test::lighting_part_tests_file {
+
+namespace {
+
+constexpr LightBakeKey FirstKey{1, 1};
+constexpr LightBakeKey SecondKey{1, 2};
+constexpr LightBakeKey LightKey{2, 1};
+constexpr LightBakeKey SunKey{2, 2};
+constexpr Guid InstanceGuid{0x77, 0x88};
+
+// 머리에서 판이 있는 자리다(마법수 u32 뒤).
+constexpr usize VersionOffset = 4;
+
+constexpr uint32 DepthSizeX = 3;
+constexpr uint32 DepthSizeY = 2;
+constexpr uint64 DepthBytes = DepthSizeX * DepthSizeY * 2;
+constexpr uint64 IndirectionTexels = 8;
+constexpr uint64 BrickTexels = 64;
+
+AssetId Texture(uint64 low) noexcept {
+    return AssetId{Guid{0x7e, low}};
+}
+
+BulkDataRef Bulk(uint32 id, uint64 bytes) noexcept {
+    BulkDataRef ref;
+    ref.bulkId = id;
+    ref.rawBytes = bytes;
+    ref.hash.bytes[0] = static_cast<uint8>(id);
+    return ref;
+}
+
+// 시험 몫과 그 몫이 쓰는 레벨 패키지의 bulk 표다.
+struct PartFixture {
+    explicit PartFixture(Allocator& allocator) noexcept : part(allocator), bulk(allocator) {
+    }
+
+    LightingPart part;
+    Array<BulkDataRef> bulk;
+};
+
+LightmapInstanceEntry Instance(Allocator& allocator, const LightBakeKey& key, uint32 lod,
+                               int32 atlas) {
+    LightmapInstanceEntry entry(allocator);
+    entry.key = key;
+    entry.lod = lod;
+    entry.atlas = atlas;
+    entry.lightmapCoordinateScaleBias = Vec4(0.25f, 0.5f, 0.125f, 0.0625f);
+    entry.shadowmapCoordinateScaleBias = Vec4(0.5f, 0.25f, 0.0f, 0.75f);
+    for (uint32 index = 0; index < LightmapCoefficientCount; ++index) {
+        const float base = static_cast<float>(index);
+        entry.scaleVectors[index] = Vec4(base, base + 0.25f, base + 0.5f, base + 0.75f);
+        entry.addVectors[index] = Vec4(-base, -base - 0.25f, -base - 0.5f, -base - 0.75f);
+    }
+
+    entry.shadowChannelMask = atlas == NoLightmapAtlas ? uint8{0} : uint8{5};
+    entry.invUniformPenumbraSize = Vec4(1.0f, 2.0f, 3.0f, 4.0f);
+    return entry;
+}
+
+VolumeLightmapLayer Layer(graphics::PixelFormat format, const BulkDataRef& data) noexcept {
+    VolumeLightmapLayer layer;
+    layer.pixelFormat = static_cast<uint8>(format);
+    layer.data = data;
+    return layer;
+}
+
+// 모든 칸이 기본값과 다른 몫이다.
+void Fill(PartFixture& fixture) {
+    Allocator& allocator = fixture.bulk.GetAllocator();
+    LightingPart& part = fixture.part;
+    LightingAtlasTextures first;
+    first.hqCoefficients = Texture(1);
+    first.lqCoefficients = Texture(2);
+    LightingAtlasTextures second;
+    second.skyOcclusion = Texture(3);
+    second.staticShadow = Texture(4);
+    REQUIRE(part.atlases.TryPushBack(first).IsOk());
+    REQUIRE(part.atlases.TryPushBack(second).IsOk());
+
+    LightmapInstanceEntry entry = Instance(allocator, FirstKey, 0, 1);
+    REQUIRE(entry.irrelevantLights.TryPushBack(SunKey).IsOk());
+    REQUIRE(entry.irrelevantLights.TryPushBack(LightKey).IsOk());
+    REQUIRE(part.instances.TryPushBack(Move(entry)).IsOk());
+    REQUIRE(part.instances.TryPushBack(Instance(allocator, FirstKey, 2, 0)).IsOk());
+    REQUIRE(part.instances.TryPushBack(Instance(allocator, SecondKey, 0, NoLightmapAtlas)).IsOk());
+
+    LightBakeLightEntry light;
+    light.key = LightKey;
+    light.shadowMapChannel = 3;
+    light.depthMap.worldToLight.m[12] = -1234567.875;
+    light.depthMap.sizeX = DepthSizeX;
+    light.depthMap.sizeY = DepthSizeY;
+    light.depthMap.depthSamples = Bulk(70, DepthBytes);
+    REQUIRE(part.lights.TryPushBack(light).IsOk());
+    LightBakeLightEntry sun;
+    sun.key = SunKey;
+    sun.hasStaticLighting = true;
+    REQUIRE(part.lights.TryPushBack(sun).IsOk());
+
+    VolumeLightmapEntry volume(allocator);
+    volume.levelInstance = InstanceGuid;
+    VolumeLightmapData& data = volume.data;
+    data.bounds = Box<double>(Vec3d(-1.0, -2.0, -3.0), Vec3d(4.0, 5.0, 6.0));
+    data.indirectionDimensions = IntVec3(2, 2, 2);
+    data.indirection = Layer(graphics::PixelFormat::RGBA8Uint, Bulk(50, IndirectionTexels * 4));
+    data.brickSize = 3;
+    data.brickDataDimensions = IntVec3(4, 4, 4);
+    data.ambientVector = Layer(graphics::PixelFormat::RG11B10Ufloat, Bulk(51, BrickTexels * 4));
+    for (uint32 index = 0; index < VolumeLightmapShLayerCount; ++index) {
+        data.shCoefficients[index] =
+            Layer(graphics::PixelFormat::BGRA8Unorm, Bulk(60 + index, BrickTexels * 4));
+    }
+
+    data.directionalLightShadowing = Layer(graphics::PixelFormat::R8Unorm, Bulk(52, BrickTexels));
+    REQUIRE(data.subLevelBrickPositions.TryPushBack(IntVec3(1, -2, 3)).IsOk());
+    REQUIRE(data.indirectionOriginalValues.TryPushBack(0xdeadbeefu).IsOk());
+    REQUIRE(part.volumes.TryPushBack(Move(volume)).IsOk());
+
+    // 몫이 쓰지 않는 ref도 표에 있을 수 있다(다른 항목의 것). 번호는 자리로 정해진다.
+    REQUIRE(fixture.bulk.TryPushBack(Bulk(99, 1)).IsOk());
+    REQUIRE(fixture.bulk.TryPushBack(Bulk(70, DepthBytes)).IsOk());
+    REQUIRE(fixture.bulk.TryPushBack(Bulk(50, IndirectionTexels * 4)).IsOk());
+    REQUIRE(fixture.bulk.TryPushBack(Bulk(51, BrickTexels * 4)).IsOk());
+    REQUIRE(fixture.bulk.TryPushBack(Bulk(52, BrickTexels)).IsOk());
+    for (uint32 index = 0; index < VolumeLightmapShLayerCount; ++index) {
+        REQUIRE(fixture.bulk.TryPushBack(Bulk(60 + index, BrickTexels * 4)).IsOk());
+    }
+}
+
+// 패키지 쓰기가 bulkId를 다시 매긴 표다(내용은 같다).
+void Renumber(Array<BulkDataRef>& bulk) noexcept {
+    for (usize index = 0; index < bulk.Size(); ++index) {
+        bulk[index].bulkId = static_cast<uint32>(index + 1);
+    }
+}
+
+ErrorCode ReadError(Allocator& allocator, Span<const uint8> bytes, Span<const BulkDataRef> bulk) {
+    LightingPart out(allocator);
+    CHECK(out.atlases.TryPushBack(LightingAtlasTextures()).IsOk());
+    auto read = ReadLightingPart(bytes, bulk, out);
+    if (read) {
+        return ErrorCode::None;
+    }
+
+    // 실패하면 앞의 내용도 남지 않는다.
+    CHECK(out.IsEmpty());
+    return read.Error();
+}
+
+} // namespace
+
+TEST(LightingPart_RoundTripKeepsEveryField) {
+    SystemAllocator allocator;
+    PartFixture fixture(allocator);
+    Fill(fixture);
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteLightingPart(fixture.part, fixture.bulk.View(), bytes).IsOk());
+
+    Array<uint8> again(allocator);
+    REQUIRE(WriteLightingPart(fixture.part, fixture.bulk.View(), again).IsOk());
+    CHECK(bytes == again);
+
+    Renumber(fixture.bulk);
+    LightingPart out(allocator);
+    REQUIRE(ReadLightingPart(bytes.View(), fixture.bulk.View(), out).IsOk());
+
+    REQUIRE(out.atlases.Size() == 2);
+    CHECK(out.atlases[0].hqCoefficients == Texture(1));
+    CHECK(out.atlases[0].lqCoefficients == Texture(2));
+    CHECK(out.atlases[0].skyOcclusion.IsNull());
+    CHECK(out.atlases[0].staticShadow.IsNull());
+    CHECK(out.atlases[1].hqCoefficients.IsNull());
+    CHECK(out.atlases[1].skyOcclusion == Texture(3));
+    CHECK(out.atlases[1].staticShadow == Texture(4));
+
+    REQUIRE(out.instances.Size() == 3);
+    for (usize index = 0; index < out.instances.Size(); ++index) {
+        const LightmapInstanceEntry& expected = fixture.part.instances[index];
+        const LightmapInstanceEntry& actual = out.instances[index];
+        CHECK(actual.key == expected.key);
+        CHECK(actual.lod == expected.lod);
+        CHECK(actual.atlas == expected.atlas);
+        CHECK(actual.lightmapCoordinateScaleBias == expected.lightmapCoordinateScaleBias);
+        CHECK(actual.shadowmapCoordinateScaleBias == expected.shadowmapCoordinateScaleBias);
+        for (uint32 at = 0; at < LightmapCoefficientCount; ++at) {
+            CHECK(actual.scaleVectors[at] == expected.scaleVectors[at]);
+            CHECK(actual.addVectors[at] == expected.addVectors[at]);
+        }
+
+        CHECK(actual.shadowChannelMask == expected.shadowChannelMask);
+        CHECK(actual.invUniformPenumbraSize == expected.invUniformPenumbraSize);
+        CHECK(actual.irrelevantLights == expected.irrelevantLights);
+    }
+
+    const LightmapInstanceEntry* found = FindLightmapInstance(out.instances.View(), FirstKey, 2);
+    REQUIRE(found != nullptr);
+    CHECK(found->atlas == 0);
+
+    REQUIRE(out.lights.Size() == 2);
+    const LightBakeLightEntry& light = out.lights[0];
+    CHECK(light.key == LightKey);
+    CHECK(light.shadowMapChannel == 3);
+    CHECK(!light.hasStaticLighting);
+    CHECK(light.depthMap.worldToLight.m[12] == -1234567.875);
+    CHECK(light.depthMap.sizeX == DepthSizeX);
+    CHECK(light.depthMap.sizeY == DepthSizeY);
+    CHECK(light.depthMap.depthSamples == fixture.bulk[1]);
+    CHECK(out.lights[1].hasStaticLighting);
+    CHECK(out.lights[1].shadowMapChannel == NoShadowMapChannel);
+    CHECK(out.lights[1].depthMap.IsEmpty());
+
+    REQUIRE(out.volumes.Size() == 1);
+    CHECK(out.volumes[0].levelInstance == InstanceGuid);
+    const VolumeLightmapData& data = out.volumes[0].data;
+    CHECK(data.bounds.min == Vec3d(-1.0, -2.0, -3.0));
+    CHECK(data.bounds.max == Vec3d(4.0, 5.0, 6.0));
+    CHECK(data.indirectionDimensions == IntVec3(2, 2, 2));
+    CHECK(data.indirection.Format() == graphics::PixelFormat::RGBA8Uint);
+    CHECK(data.indirection.data == fixture.bulk[2]);
+    CHECK(data.brickSize == 3);
+    CHECK(data.brickDataDimensions == IntVec3(4, 4, 4));
+    CHECK(data.ambientVector.data == fixture.bulk[3]);
+    for (uint32 index = 0; index < VolumeLightmapShLayerCount; ++index) {
+        CHECK(data.shCoefficients[index].Format() == graphics::PixelFormat::BGRA8Unorm);
+        CHECK(data.shCoefficients[index].data == fixture.bulk[5 + index]);
+    }
+
+    CHECK(data.skyBentNormal.IsEmpty());
+    CHECK(data.directionalLightShadowing.data == fixture.bulk[4]);
+    REQUIRE(data.subLevelBrickPositions.Size() == 1);
+    CHECK(data.subLevelBrickPositions[0] == IntVec3(1, -2, 3));
+    REQUIRE(data.indirectionOriginalValues.Size() == 1);
+    CHECK(data.indirectionOriginalValues[0] == 0xdeadbeefu);
+}
+
+TEST(LightingPart_CellPartNeedsNoBulk) {
+    SystemAllocator allocator;
+    LightingPart part(allocator);
+    REQUIRE(part.atlases.TryPushBack(LightingAtlasTextures()).IsOk());
+    REQUIRE(part.instances.TryPushBack(Instance(allocator, FirstKey, 0, 0)).IsOk());
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteLightingPart(part, {}, bytes).IsOk());
+    LightingPart out(allocator);
+    REQUIRE(ReadLightingPart(bytes.View(), {}, out).IsOk());
+    CHECK(out.instances.Size() == 1);
+    CHECK(!out.IsEmpty());
+}
+
+TEST(LightingPart_WriteRefusesBrokenTables) {
+    SystemAllocator allocator;
+    Array<uint8> bytes(allocator);
+    REQUIRE(bytes.TryPushBack(uint8{1}).IsOk());
+
+    // 순서가 어긋난 표다.
+    LightingPart unsorted(allocator);
+    REQUIRE(
+        unsorted.instances.TryPushBack(Instance(allocator, SecondKey, 0, NoLightmapAtlas)).IsOk());
+    REQUIRE(
+        unsorted.instances.TryPushBack(Instance(allocator, FirstKey, 0, NoLightmapAtlas)).IsOk());
+    CHECK(WriteLightingPart(unsorted, {}, bytes).Error() == ErrorCode::InvalidArgument);
+    CHECK(bytes.IsEmpty());
+
+    // 없는 atlas 번호다.
+    LightingPart outside(allocator);
+    REQUIRE(outside.instances.TryPushBack(Instance(allocator, FirstKey, 0, 0)).IsOk());
+    CHECK(WriteLightingPart(outside, {}, bytes).Error() == ErrorCode::InvalidArgument);
+
+    // 레벨 패키지의 표에 없는 bulk다.
+    PartFixture fixture(allocator);
+    Fill(fixture);
+    REQUIRE(fixture.bulk.TryRemoveAt(1, 1).IsOk());
+    CHECK(WriteLightingPart(fixture.part, fixture.bulk.View(), bytes).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(bytes.IsEmpty());
+}
+
+TEST(LightingPart_ReadRefusesDamage) {
+    SystemAllocator allocator;
+    PartFixture fixture(allocator);
+    Fill(fixture);
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteLightingPart(fixture.part, fixture.bulk.View(), bytes).IsOk());
+    const Span<const BulkDataRef> bulk = fixture.bulk.View();
+    REQUIRE(ReadError(allocator, bytes.View(), bulk) == ErrorCode::None);
+
+    // 어디서 잘려도 손상이다.
+    for (usize size = 0; size < bytes.Size(); ++size) {
+        CHECK(ReadError(allocator, bytes.View().Left(size), bulk) == ErrorCode::CorruptData);
+    }
+
+    // bulk 표가 모자라거나 크기가 다르다.
+    CHECK(ReadError(allocator, bytes.View(), bulk.Left(bulk.Size() - 1)) == ErrorCode::CorruptData);
+    fixture.bulk[1].rawBytes += 2;
+    CHECK(ReadError(allocator, bytes.View(), fixture.bulk.View()) == ErrorCode::CorruptData);
+    fixture.bulk[1].rawBytes -= 2;
+
+    // 남은 byte와 다른 마법수·판이다.
+    REQUIRE(bytes.TryPushBack(uint8{0}).IsOk());
+    CHECK(ReadError(allocator, bytes.View(), fixture.bulk.View()) == ErrorCode::CorruptData);
+    (void)bytes.TryPopBack();
+    bytes[VersionOffset] = static_cast<uint8>(LightingPartFormatVersion + 1);
+    CHECK(ReadError(allocator, bytes.View(), fixture.bulk.View()) == ErrorCode::Unsupported);
+    bytes[VersionOffset] = static_cast<uint8>(LightingPartFormatVersion);
+    bytes[0] ^= uint8{1};
+    CHECK(ReadError(allocator, bytes.View(), fixture.bulk.View()) == ErrorCode::CorruptData);
+    bytes[0] ^= uint8{1};
+
+    // 표 규칙은 읽을 때도 본다: 첫 인스턴스의 키를 0으로 만든다.
+    constexpr usize HeaderBytes = 8;
+    constexpr usize CountBytes = 4;
+    constexpr usize AtlasTableBytes = 2 * 64;
+    constexpr usize FirstInstance = HeaderBytes + CountBytes + AtlasTableBytes + CountBytes;
+    for (usize index = 0; index < sizeof(LightBakeKey); ++index) {
+        bytes[FirstInstance + index] = 0;
+    }
+
+    CHECK(ReadError(allocator, bytes.View(), fixture.bulk.View()) == ErrorCode::CorruptData);
+}
+
+} // namespace rocks::test::lighting_part_tests_file
