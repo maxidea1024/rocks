@@ -272,3 +272,57 @@ while (player.NextNotice(notice)) { /* 처리기 */ }             // 6
 - `PreloadSlotClip(clip)`은 재생하지 않고 항목만 만든다.
 
 UE의 `StopSlotAnimation`과 `IsPlayingSlotAnimation`은 핸들로 `StopAnimationComposition`과 `FindAnimationComposition`을 부르면 된다.
+
+## 6.11 Sparks 노출
+
+Sparks에서 컴포지션을 재생하고, 조작하고, 이벤트와 통지를 받는다. UE Blueprint의 `Montage_*` 노드와 `UAnimInstance`의 델리게이트에 대응한다.
+
+Sparks에는 `Name` 타입이 없고 엔진 구조체를 만들 수도 없다([SparksBinding](../SparksBinding.ko.md) B4, 5절). 그래서 C++ 함수 가운데 이름이나 옵션 구조체를 받는 것은 스크립트용 함수를 따로 둔다. C++ 이름은 `Script`로 시작하고 private이다. Sparks 이름은 C++ 함수와 같다.
+
+| Sparks 함수(`SkeletalMeshComponent`) | 돌려주는 값 |
+|---|---|
+| `PlayAnimationComposition(composition, playRate, startSection: string)` | `Result<AnimationCompositionHandle>` |
+| `PlayAnimationCompositionFrom(composition, playRate, startPosition, stopOthersInGroup, blendInTime: float32?)` | 위와 같음 |
+| `PlayClipInSlot(clip, slot: string, blendInTime, blendOutTime, playRate, loopCount, blendOutTriggerTime, startPosition)` | 위와 같음 |
+| `PreloadAnimationComposition(composition)`, `PreloadSlotClip(clip)` | `Result<void>` |
+| `StopAnimationComposition(handle, blendOutTime: float32?)` | `Result<void>` |
+| `StopAnimationCompositionsInGroup(slotGroup: string, blendOutTime: float32?)` | `Result<void>` |
+| `StopAllAnimationCompositions(blendOutTime: float32?)` | `Result<void>` |
+| `JumpToAnimationCompositionSection(handle, section: string)` | `Result<void>` |
+| `SetNextAnimationCompositionSection(handle, section: string, next: string)` | `Result<void>` |
+| `SetAnimationCompositionPosition(handle, seconds, fireEvents)`, `SetAnimationCompositionPlayRate(handle, rate)`, `SetAnimationCompositionPaused(handle, paused)` | `Result<void>` |
+| `FindAnimationComposition(handle)` | `AnimationCompositionStatus?` |
+| `ActiveAnimationComposition(slotGroup: string)` | `AnimationCompositionHandle?` |
+
+- 오류와 규칙은 C++ 함수와 같다. 빈 문자열은 빈 이름이다. `startSection`이 비면 첫 섹션이고, `next`가 비면 연결을 끊는다.
+- 문자열은 World의 이름 pool에 넣어 이름으로 바꾼다. `ActiveAnimationComposition`은 찾기만 하고 넣지 않는다. World에 없는 컴포넌트면 `Unsupported`다.
+- 핸들은 `Id`를 읽을 수 있는 값이다. 스크립트가 필드에 담아 두고 이벤트의 핸들과 `Id`로 비교한다. 리플렉션 타입이어야 하므로 `Animation` 모듈로 옮긴다(`<Animation/Composition/AnimationCompositionHandle.h>`).
+- `AnimationCompositionStatus`는 C++ `AnimationCompositionScriptStatus`다. `Loading`, `Section`(문자열), `Position`, `PlayRate`, `Paused`, `ReachedEnd`, `Weight`, `BlendingOut`이 있다. 문자열을 할당하지 못하면 Warning을 내고 값이 없다.
+- 에셋은 `Soft<AnimationComposition>?`와 `Soft<AnimationClip>?`로 받는다. 두 에셋 타입을 스크립트에 노출한다.
+- 블렌드 곡선과 커브, `resume`은 받지 않는다. 시간만 준 블렌드의 곡선은 `Hermite`다. 엔진 구조체를 스크립트에서 만들 수 있게 되면 옵션 구조체를 그대로 받는다.
+
+| Sparks 이벤트 | 인자 |
+|---|---|
+| `AnimationCompositionChanged` | `change: AnimationCompositionChange, section: string` |
+| `ClipEvent` | `name: string, type: string, event: SkeletalMeshClipEvent` |
+| `AllAnimationCompositionsEnded` | `mesh: SkeletalMeshComponent?` |
+
+- 앞의 둘은 이름을 문자열로 넘기는 스크립트용 이벤트다. C++ 이벤트를 낸 바로 뒤에 낸다. 연결된 처리기가 없으면 문자열을 만들지 않는다. C++ 처리기가 컴포넌트를 파괴했으면 6.9절의 규칙을 다시 본다.
+- 문자열을 할당하지 못하면 Warning을 내고 그 이벤트를 스크립트에 내지 않는다. 빈 이름으로 내면 다른 이벤트로 잘못 처리할 수 있다.
+- `ClipEvent`는 단일 클립의 이벤트도 받는다. 이때 `event.Composition.Id`는 0이다. 즉시 이벤트의 처리기에서 섹션을 옮기면 C++과 같이 그 프레임의 남은 시간이 새 섹션에서 흐른다.
+
+```
+class Fighter : Actor {
+    @edit var Body: SkeletalMeshComponent?;
+    @edit var Attack: Soft<AnimationComposition>?;
+    var ComboQueued: bool = false;
+
+    on Body.ClipEvent(name: string, type: string, event: SkeletalMeshClipEvent) {
+        if (name == "ComboWindow" && ComboQueued) {
+            if (let body = Body) {
+                _ = body.JumpToAnimationCompositionSection(event.Composition, "Swing2");
+            }
+        }
+    }
+}
+```
