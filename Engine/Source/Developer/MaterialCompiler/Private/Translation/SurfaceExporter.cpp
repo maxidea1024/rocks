@@ -180,6 +180,7 @@ Result<bool> SurfaceExporter::ExportSurface(IrValueId surface, bool underOperato
     case SurfaceKind::Hair:
     case SurfaceKind::Eye:
     case SurfaceKind::SingleLayerWater:
+    case SurfaceKind::Toon:
         out = record;
         return Result<bool>::Success(true);
     case SurfaceKind::Decal: {
@@ -215,8 +216,9 @@ Result<bool> SurfaceExporter::ExportSurface(IrValueId surface, bool underOperato
         }
 
         if (record.op == SurfaceOperator::Weight &&
-            record.flow == SurfaceFlowBit(SurfaceFlow::Unlit)) {
-            // Unlit 위의 Weight: emissive × w, coverage × w(UE 내보내기 EmissiveLuminance).
+            (record.flow == SurfaceFlowBit(SurfaceFlow::Unlit) ||
+             record.flow == SurfaceFlowBit(SurfaceFlow::Toon))) {
+            // Unlit·Toon 위의 Weight: emissive × w, coverage × w(UE 내보내기 EmissiveLuminance).
             SurfaceRecord inner;
             auto exported = ExportSurface(record.children[0], true, inner);
             if (!exported || !exported.Value()) {
@@ -994,6 +996,215 @@ void SurfaceExporter::BakeF90(SurfaceSlab& slab, IrValueId noV) noexcept {
     slab[SlabValue::HasF90] = m.Bool(false);
 }
 
+SurfaceExporter::SlabModelConditions
+SurfaceExporter::SlabConditions(const SurfaceSlab& slab) noexcept {
+    // shading model 사슬(SE:1137–1300, S:4080–4110 — 위가 우선). Profile은 RadiusScale이 문턱
+    // 이하면 사슬을 내려가지 않고 DefaultLit이다(SE:1218–1231).
+    SurfaceMath& m = math_;
+    const IrValueId subsurface = slab[SlabValue::Subsurface];
+    SlabModelConditions out;
+    out.profile = m.Equal(subsurface, m.UInt(ExportSubsurface(SlabSubsurface::Profile)));
+    out.strongProfile = m.And(
+        out.profile, m.Greater(slab[SlabValue::RadiusScale], m.Scalar(ExportProfileThreshold)));
+    out.weakProfile = m.And(out.profile, m.Not(out.strongProfile));
+    out.wrap = m.Equal(subsurface, m.UInt(ExportSubsurface(SlabSubsurface::Wrap)));
+    out.foliage = m.Equal(subsurface, m.UInt(ExportSubsurface(SlabSubsurface::TwoSidedWrap)));
+    out.cloth = slab[SlabValue::HasFuzz];
+    out.clearCoat = m.And(slab[SlabValue::HasHaze], slab[SlabValue::SimpleClearCoat]);
+    // 고전 ThinTranslucent는 반투명 전용이다(불투명이면 UE Blendable처럼 DefaultLit).
+    out.thin =
+        ExportTranslucent(context_.Traits().blendMode) ? slab[SlabValue::IsThin] : m.Bool(false);
+    return out;
+}
+
+IrValueId SurfaceExporter::SlabModel(const SlabModelConditions& conditions) noexcept {
+    SurfaceMath& m = math_;
+    const IrValueId chain[] = {conditions.wrap, conditions.foliage, conditions.cloth,
+                               conditions.clearCoat, conditions.thin};
+    const uint32 models[] = {ExportModel(ShadingModel::Subsurface),
+                             ExportModel(ShadingModel::TwoSidedFoliage),
+                             ExportModel(ShadingModel::Cloth), ExportModel(ShadingModel::ClearCoat),
+                             ExportModel(ShadingModel::ThinTranslucent)};
+    constexpr usize ChainLength = sizeof(models) / sizeof(models[0]);
+    IrValueId model = m.UInt(ExportModel(ShadingModel::DefaultLit));
+    for (usize index = ChainLength; index > 0; --index) {
+        model = m.Select(chain[index - 1], m.UInt(models[index - 1]), model);
+    }
+
+    return m.Select(conditions.profile,
+                    m.Select(conditions.strongProfile,
+                             m.UInt(ExportModel(ShadingModel::SubsurfaceProfile)),
+                             m.UInt(ExportModel(ShadingModel::DefaultLit))),
+                    model);
+}
+
+void SurfaceExporter::LimitSlabFeatures(uint16 features, bool bottom, SurfaceSlab& slab) noexcept {
+    SurfaceMath& m = math_;
+    const auto has = [features](SurfaceFeature feature) noexcept {
+        return (features & SurfaceFeatureBit(feature)) != 0;
+    };
+    if (!has(SurfaceFeature::EdgeColor)) {
+        slab[SlabValue::HasF90] = m.Bool(false);
+    }
+
+    if (!has(SurfaceFeature::Fuzz)) {
+        slab[SlabValue::HasFuzz] = m.Bool(false);
+    }
+
+    if (!has(SurfaceFeature::SecondRoughnessOrSimpleClearCoat)) {
+        slab[SlabValue::HasHaze] = m.Bool(false);
+        slab[SlabValue::SimpleClearCoat] = m.Bool(false);
+    }
+
+    if (!has(SurfaceFeature::Anisotropy)) {
+        slab[SlabValue::HasAnisotropy] = m.Bool(false);
+        slab[SlabValue::Anisotropy] = m.Scalar(0.0f);
+    }
+
+    // 산란 단어는 바닥 closure의 산란이나 위층의 MFP일 때 센다(SurfaceBudget Count와 같은 조건).
+    const bool scatter = has(SurfaceFeature::Sss) || (!bottom && has(SurfaceFeature::MfpPluggedIn));
+    if (!scatter) {
+        slab[SlabValue::Subsurface] = m.UInt(ExportSubsurface(SlabSubsurface::None));
+        slab[SlabValue::MeanFreePath] = m.Vector3(0.0f);
+        slab[SlabValue::VolumeMeanFreePath] = m.Vector3(0.0f);
+        slab[SlabValue::RadiusScale] = m.Scalar(0.0f);
+        slab[SlabValue::SubsurfaceProfileId] = m.Scalar(0.0f);
+        slab[SlabValue::IsThin] = m.Bool(false);
+    }
+}
+
+Result<uint8> SurfaceExporter::ExportClosureNode(IrValueId surface, IrValueId thickness,
+                                                 const SurfaceClosurePlan& plan, uint32& next,
+                                                 SurfaceClosureTree& out,
+                                                 uint8& closures) noexcept {
+    const SurfaceRecord* found = translator_.FindSurface(surface);
+    if (found == nullptr || next >= plan.count) {
+        return Result<uint8>::Failure(ErrorCode::CorruptData);
+    }
+
+    const SurfaceRecord record = *found;
+    const SurfacePlanNode node = plan.nodes[next++];
+    if (node.closure) {
+        if (out.closureCount >= IrMaxLayeredClosures) {
+            return Result<uint8>::Failure(ErrorCode::CorruptData);
+        }
+
+        next += node.descendants;
+        const uint8 number = static_cast<uint8>(out.closureCount++);
+        SurfaceClosure& closure = out.closures[number];
+        closure = SurfaceClosure();
+        closure.features = node.features;
+        closure.top = node.top;
+        closure.bottom = node.bottom;
+        if (auto folded = Fold(surface, thickness, node.bottom, closure.slab); !folded) {
+            return Result<uint8>::Failure(folded.Error());
+        }
+
+        LimitSlabFeatures(node.features, node.bottom, closure.slab);
+        if (record.kind != SurfaceKind::Operator && record.secondNormal != NoIrValue) {
+            closure.bottomNormal = math_.Track(context_.SurfaceBasisFromInput(record.secondNormal));
+        }
+
+        if (auto status = math_.Status(); !status) {
+            return Result<uint8>::Failure(status.Error());
+        }
+
+        closures = static_cast<uint8>(1u << number);
+        return Result<uint8>::Success(number);
+    }
+
+    if (record.kind != SurfaceKind::Operator) {
+        return Result<uint8>::Failure(ErrorCode::CorruptData);
+    }
+
+    IrLayeredOperator item;
+    IrValueId operand = NoIrValue;
+    // 두께는 Top 쪽에만 쌓이고 Base는 부모 두께다(Fold와 같다 — UE MES:2971–2988).
+    IrValueId firstThickness = thickness;
+    switch (record.op) {
+    case SurfaceOperator::HorizontalMix:
+        item.op = IrLayeredOp::HorizontalMix;
+        operand = record.operand;
+        break;
+    case SurfaceOperator::VerticalLayer:
+        item.op = IrLayeredOp::VerticalLayer;
+        firstThickness = record.operand;
+        break;
+    case SurfaceOperator::Add:
+        item.op = IrLayeredOp::Add;
+        break;
+    case SurfaceOperator::Weight:
+        item.op = IrLayeredOp::Weight;
+        operand = record.operand;
+        break;
+    case SurfaceOperator::Select:
+        // Select는 늘 parameter blending이라 closure다.
+        return Result<uint8>::Failure(ErrorCode::CorruptData);
+    }
+
+    auto left =
+        ExportClosureNode(record.children[0], firstThickness, plan, next, out, item.leftClosures);
+    if (!left) {
+        return left;
+    }
+
+    item.left = left.Value();
+    if (item.op != IrLayeredOp::Weight) {
+        auto right =
+            ExportClosureNode(record.children[1], thickness, plan, next, out, item.rightClosures);
+        if (!right) {
+            return right;
+        }
+
+        item.right = right.Value();
+    }
+
+    if (out.operatorCount >= IrMaxLayeredOperators) {
+        return Result<uint8>::Failure(ErrorCode::CorruptData);
+    }
+
+    const uint32 number = out.operatorCount++;
+    out.operators[number] = item;
+    out.operands[number] = operand;
+    closures = static_cast<uint8>(item.leftClosures | item.rightClosures);
+    return Result<uint8>::Success(static_cast<uint8>(IrLayeredFirstOperator + number));
+}
+
+Result<void> SurfaceExporter::ExportClosures(IrValueId surface, const SurfaceClosurePlan& plan,
+                                             SurfaceClosureTree& out) noexcept {
+    out = SurfaceClosureTree();
+    uint32 next = 0;
+    uint8 closures = 0;
+    auto root = ExportClosureNode(surface, math_.Scalar(ExportDefaultThicknessCm), plan, next, out,
+                                  closures);
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    return next == plan.count ? Result<void>::Success()
+                              : Result<void>::Failure(ErrorCode::CorruptData);
+}
+
+Result<uint32> SurfaceExporter::ClosureShadingModels(const SurfaceClosureTree& tree) noexcept {
+    // 여러 겹이 남으면 해독 pass의 근사가 DefaultLit이다.
+    uint32 models = 1u << ExportModel(ShadingModel::DefaultLit);
+    for (uint32 index = 0; index < tree.closureCount; ++index) {
+        const IrValueId model = SlabModel(SlabConditions(tree.closures[index].slab));
+        if (auto status = math_.Status(); !status) {
+            return Result<uint32>::Failure(status.Error());
+        }
+
+        auto reached = ReachableShadingModels(context_.Builder(), model);
+        if (!reached) {
+            return reached;
+        }
+
+        models |= reached.Value();
+    }
+
+    return Result<uint32>::Success(models);
+}
+
 Result<void> SurfaceExporter::ExportSlab(const SurfaceSlab& input, const Guid& origin,
                                          SurfaceRecord& out) noexcept {
     SurfaceMath& m = math_;
@@ -1022,40 +1233,12 @@ Result<void> SurfaceExporter::ExportSlab(const SurfaceSlab& input, const Guid& o
     const IrValueId f0Max = m.Max3(f0);
     const IrValueId metal =
         m.Saturate(m.Div(m.Sub(f0Max, m.Scalar(ExportDielectricF0)), m.Scalar(ExportMetalF0Range)));
-    const IrValueId subsurface = slab[SlabValue::Subsurface];
-    // shading model 사슬(SE:1137–1300, S:4080–4110 — 위가 우선). Profile은 RadiusScale이 문턱
-    // 이하면 사슬을 내려가지 않고 DefaultLit이다(SE:1218–1231).
-    const IrValueId isProfile =
-        m.Equal(subsurface, m.UInt(ExportSubsurface(SlabSubsurface::Profile)));
-    const IrValueId strongProfile =
-        m.And(isProfile, m.Greater(slab[SlabValue::RadiusScale], m.Scalar(ExportProfileThreshold)));
-    const IrValueId weakProfile = m.And(isProfile, m.Not(strongProfile));
-    const IrValueId isWrap = m.Equal(subsurface, m.UInt(ExportSubsurface(SlabSubsurface::Wrap)));
-    const IrValueId isFoliage =
-        m.Equal(subsurface, m.UInt(ExportSubsurface(SlabSubsurface::TwoSidedWrap)));
-    const IrValueId isCloth = slab[SlabValue::HasFuzz];
-    const IrValueId isClearCoat = m.And(slab[SlabValue::HasHaze], slab[SlabValue::SimpleClearCoat]);
-    // 고전 ThinTranslucent는 반투명 전용이다(불투명이면 UE Blendable처럼 DefaultLit).
-    const IrValueId isThin =
-        ExportTranslucent(context_.Traits().blendMode) ? slab[SlabValue::IsThin] : m.Bool(false);
-    const IrValueId chain[] = {isWrap, isFoliage, isCloth, isClearCoat, isThin};
-    const uint32 models[] = {ExportModel(ShadingModel::Subsurface),
-                             ExportModel(ShadingModel::TwoSidedFoliage),
-                             ExportModel(ShadingModel::Cloth), ExportModel(ShadingModel::ClearCoat),
-                             ExportModel(ShadingModel::ThinTranslucent)};
-    constexpr usize ChainLength = sizeof(models) / sizeof(models[0]);
-    IrValueId model = m.UInt(ExportModel(ShadingModel::DefaultLit));
-    for (usize index = ChainLength; index > 0; --index) {
-        model = m.Select(chain[index - 1], m.UInt(models[index - 1]), model);
-    }
-
-    model = m.Select(isProfile,
-                     m.Select(strongProfile, m.UInt(ExportModel(ShadingModel::SubsurfaceProfile)),
-                              m.UInt(ExportModel(ShadingModel::DefaultLit))),
-                     model);
+    const SlabModelConditions is = SlabConditions(slab);
+    const IrValueId model = SlabModel(is);
     // 표로 나타낼 수 없는 조합은 우선순위로 하나를 고르고 경고한다(10.3절).
     usize constantTrue = 0;
-    const IrValueId conditions[] = {isProfile, isWrap, isFoliage, isCloth, isClearCoat, isThin};
+    const IrValueId conditions[] = {is.profile, is.wrap,      is.foliage,
+                                    is.cloth,   is.clearCoat, is.thin};
     for (IrValueId condition : conditions) {
         bool value = false;
         if (m.ConstantBool(condition, value) && value) {
@@ -1074,14 +1257,14 @@ Result<void> SurfaceExporter::ExportSlab(const SurfaceSlab& input, const Guid& o
         }
     }
 
-    const IrValueId sssModel = m.Or(isProfile, m.Or(isWrap, isFoliage));
-    const IrValueId wrapModel = m.Or(isWrap, isFoliage);
-    const IrValueId clothModel = m.And(m.Not(sssModel), isCloth);
-    const IrValueId clearCoatModel = m.And(m.And(m.Not(sssModel), m.Not(isCloth)), isClearCoat);
+    const IrValueId sssModel = m.Or(is.profile, m.Or(is.wrap, is.foliage));
+    const IrValueId wrapModel = m.Or(is.wrap, is.foliage);
+    const IrValueId clothModel = m.And(m.Not(sssModel), is.cloth);
+    const IrValueId clearCoatModel = m.And(m.And(m.Not(sssModel), m.Not(is.cloth)), is.clearCoat);
     // anisotropy는 DefaultLit·ClearCoat만 남는다(SE:1305–1309 — 문턱 미만 Profile은 DefaultLit).
     const IrValueId keepsAnisotropy =
-        m.Or(weakProfile,
-             m.And(m.And(m.Not(sssModel), m.Not(isCloth)), m.Or(isClearCoat, m.Not(isThin))));
+        m.Or(is.weakProfile,
+             m.And(m.And(m.Not(sssModel), m.Not(is.cloth)), m.Or(is.clearCoat, m.Not(is.thin))));
     const IrValueId anisotropy = m.Select(m.And(slab[SlabValue::HasAnisotropy], keepsAnisotropy),
                                           slab[SlabValue::Anisotropy], m.Scalar(0.0f));
     // SSS 투과 색(1 m slab — SE SubsurfaceColor 접근자).
@@ -1092,7 +1275,7 @@ Result<void> SurfaceExporter::ExportSlab(const SurfaceSlab& input, const Guid& o
         wrapModel, transmitted, m.Select(clothModel, slab[SlabValue::FuzzColor], m.Vector3(1.0f)));
     // Wrap의 opacity는 1 − abs(위상 비등방)이다(SE:1251 → SubstrateSubsurface.ush:73).
     const IrValueId opacity = m.Select(
-        strongProfile, slab[SlabValue::RadiusScale],
+        is.strongProfile, slab[SlabValue::RadiusScale],
         m.Select(wrapModel, m.OneMinus(m.Abs(slab[SlabValue::PhaseAnisotropy])), m.Scalar(1.0f)));
     const IrValueId customData0 = m.Select(
         clothModel, slab[SlabValue::FuzzAmount],

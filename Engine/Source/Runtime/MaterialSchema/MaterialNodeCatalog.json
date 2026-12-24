@@ -3120,12 +3120,12 @@
     {
       "unrealClass": "UMaterialExpressionSubstrateToonBSDF",
       "node": "Material.SurfaceToon",
-      "status": "PrerequisiteMissing",
+      "status": "Implemented",
       "stage": "MS2d",
       "category": "Surface",
       "supply": "",
       "source": "",
-      "prerequisite": "MPQ-ToonShading",
+      "prerequisite": "",
       "propertyPrerequisites": []
     },
     {

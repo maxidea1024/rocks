@@ -143,6 +143,7 @@ struct Scenario {
     Span<const render::ViewDesc> views;
     // 셀당 용량(넘침 시나리오는 작다).
     uint32 maxLightsPerCell = render::LightGridDefaultMaxLightsPerCell;
+    uint32 maxCapturesPerCell = render::LightGridDefaultMaxReflectionCapturesPerCell;
     bool expectOverflow = false;
     // light grid pixel size와 grid 버퍼 상한(0이면 장치 값)이다.
     uint32 pixelSize = render::LightGridDefaultPixelSize;
@@ -162,6 +163,7 @@ void RunScenario(graphics::Device& device, Allocator& allocator, render::ShaderS
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 16;
     desc.lightGrid.maxLightsPerCell = scenario.maxLightsPerCell;
+    desc.lightGrid.maxReflectionCapturesPerCell = scenario.maxCapturesPerCell;
     // 반사 capture는 한 프레임에 모두 찍는다(셰이딩 목록에 모두 들어간다 — 30.3절).
     desc.reflectionCapturesPerFrame = 0;
     desc.lightGrid.pixelSize = scenario.pixelSize;
@@ -373,9 +375,14 @@ uint32 RunLightGridChecks(const char* name, graphics::Device& device,
     normal.views = views;
     RunScenario(device, allocator, *set, normal);
 
-    // 셀당 용량 1(대부분 셀이 광원 둘 이상을 받는다 — 앞 셀부터 차고 뒤가 넘친다).
+    // 셀당 용량 1과 모든 셀에 닿는 광원 셋이다(앞 셀부터 차고 뒤가 넘친다).
+    const render::RenderLightAdd wideLights[] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, PointLight(Vec3d(0.0, 0.0, 0.0), 100000.0)},
+        {render::RenderLightId{SlotHandle{1, 1}}, PointLight(Vec3d(50.0, 0.0, 0.0), 100000.0)},
+        {render::RenderLightId{SlotHandle{2, 1}}, PointLight(Vec3d(0.0, 50.0, 0.0), 100000.0)}};
     Scenario overflow = normal;
     overflow.label = "overflow";
+    overflow.lights = wideLights;
     overflow.views = Span<const render::ViewDesc>(views, 1);
     overflow.maxLightsPerCell = 1;
     overflow.expectOverflow = true;
@@ -430,6 +437,14 @@ uint32 RunLightGridChecks(const char* name, graphics::Device& device,
     withCaptures.label = "reflection captures";
     withCaptures.captures = captures;
     RunScenario(device, allocator, *set, withCaptures);
+
+    // 목록은 광원과 capture가 함께 쓴다. 두 한도를 줄여 넘치면 capture 셀도 넘친 표지와 빈 목록을
+    // 맞게 쓴다(53.12절).
+    Scenario overflowCaptures = overflow;
+    overflowCaptures.label = "reflection captures with overflow";
+    overflowCaptures.captures = captures;
+    overflowCaptures.maxCapturesPerCell = 1;
+    RunScenario(device, allocator, *set, overflowCaptures);
 
     Scenario capturesOnly = directional;
     capturesOnly.label = "reflection captures without local lights";

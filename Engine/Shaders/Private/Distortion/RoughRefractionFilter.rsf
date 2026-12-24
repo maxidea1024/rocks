@@ -1,0 +1,30 @@
+// 거친 굴절의 배경 밉을 만드는 CS다(엔진 셰이더 타입 RoughRefractionFilterCompute — Docs/Design/Renderer 53.10절
+// FU10, UE DistortFiltering.usf DownsampleColorCS·FilterColorCS). 표본 위치와 가중은 호출자가 준다: 줄이기는 가운데
+// 하나, 흐리기는 이웃 두 texel을 묶은 여섯이다(Renderer/RoughRefraction.h RoughRefractionBlurTaps).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/RoughRefractionFilterConstants.rsh"
+#include "/Engine/Generated/RendererShaders/RoughRefractionFilterParameters.rsh"
+
+[numthreads(8, 8, 1)]
+void RoughRefractionFilterCompute(uint3 id : SV_DispatchThreadID) {
+    const int4 size = RoughRefractionFilterRoot.filterSize;
+    const int2 pixel = int2(id.xy);
+    if (pixel.x < size.x && pixel.y < size.y) {
+        const float4 taps0 = RoughRefractionFilterRoot.filterTaps0;
+        const float4 taps1 = RoughRefractionFilterRoot.filterTaps1;
+        const float4 taps2 = RoughRefractionFilterRoot.filterTaps2;
+        const float2 taps[6] = {taps0.xy, taps0.zw, taps1.xy, taps1.zw, taps2.xy, taps2.zw};
+        const float2 uv = (float2(pixel) + 0.5) * RoughRefractionFilterRoot.filterScale.xy;
+        const float2 texelStep = RoughRefractionFilterRoot.filterScale.zw;
+        const float mip = RoughRefractionFilterRoot.filterInput.x;
+        float4 result = float4(0.0, 0.0, 0.0, 0.0);
+        for (int index = 0; index < size.z; ++index) {
+            const float2 tap = taps[index];
+            result += roughRefractionFilterInput.SampleLevel(roughRefractionFilterInputSampler,
+                                                             uv + tap.x * texelStep, mip) *
+                      tap.y;
+        }
+
+        roughRefractionFilterTarget[id.xy] = result;
+    }
+}

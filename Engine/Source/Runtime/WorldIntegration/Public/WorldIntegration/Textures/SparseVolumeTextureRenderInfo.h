@@ -1,6 +1,9 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Error.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Transform.h>
 #include <RenderData/RenderSparseVolumeTextureDesc.h>
 
 // SVT 렌더 캐시(SparseVolumeTextureRenderCache)가 쓰는 쪽에 주는 값이다(Docs/Design/Renderer
@@ -21,6 +24,13 @@ enum class SparseVolumeTextureRenderState : uint8 {
 ROCKS_WORLDINTEGRATION_API const char*
 SparseVolumeTextureRenderStateName(SparseVolumeTextureRenderState state) noexcept;
 
+// 프레임 하나의 해상도와 voxel 격자 → 볼륨 local 변환이다(UE USparseVolumeTextureFrame의
+// GetVolumeResolution·GetFrameTransform). 이종 볼륨이 프레임마다 받는다(47.5g절 6).
+struct SparseVolumeTextureFramePlacement {
+    IntVec3 volumeResolution{1, 1, 1};
+    Transform transform;
+};
+
 // 캐시 항목의 값이다. desc(Ready일 때만)는 캐시가 가진 사본을 가리키고 그 항목의 마지막 Release까지
 // 유효하다(배열 span도 캐시 사본이다 — 추가 packet에 값으로 복사해 싣는다).
 struct SparseVolumeTextureRenderInfo {
@@ -28,6 +38,8 @@ struct SparseVolumeTextureRenderInfo {
     // Failed면 그 오류다.
     ErrorCode error = ErrorCode::None;
     const render::RenderSparseVolumeTextureDesc* desc = nullptr;
+    // desc->frames와 같은 순서의 프레임 배치다(수명은 desc와 같다).
+    Span<const SparseVolumeTextureFramePlacement> placements;
 };
 
 } // namespace rocks

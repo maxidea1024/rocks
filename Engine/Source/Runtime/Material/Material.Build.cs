@@ -14,5 +14,6 @@ public sealed class Material : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // PhysicsAssets: the material physical material (hard reference, UE PhysMaterial — Docs/Design/PhysicsModule section 7.1.32).
-    protected override string[] PublicDependencies => ["AssetRuntime", "MaterialSchema", "Texture", "PhysicsAssets"];
+    // CurveAssets: the toon profile ramps (inline curves or curve assets — Docs/Design/ToonShading section 3).
+    protected override string[] PublicDependencies => ["AssetRuntime", "CurveAssets", "MaterialSchema", "Texture", "PhysicsAssets"];
 }

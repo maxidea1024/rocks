@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 48. sparse volume texture 설계(2026-12-19, 개정 497 — 장 신설·SVT1 세부, 개정 498 — SVT2 세부·형식 함수를 GraphicsTypes로, 개정 499 — SVT3 세부, 개정 500 — SVT4 세부)
+## 48. sparse volume texture 설계(2026-12-19, 개정 497 — 장 신설·SVT1 세부, 개정 498 — SVT2 세부·형식 함수를 GraphicsTypes로, 개정 499 — SVT3 세부, 개정 500 — SVT4 세부, 개정 643 — SVT4b Sandbox GPU 대조 시험)
 
 UE sparse volume texture(SVT)를 들인다. 47.2절(HV 결정)이 "SVT는 별도 설계 장으로 둔다(쿠킹·가져오기는 에셋 빌드 세션 몫을 그 장이 나눈다)"고 정했다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40·44·47장과 같다). HV의 SVT 소비(HV8)는 47장에 남고, 이 장의 SVT1–SVT6 뒤에 온다.
 
@@ -292,4 +292,9 @@ UE 대응: S/SparseVolumeTexture/SparseVolumeTextureCommon.ush 전체, HLSLMater
    - MaterialSchema: 이름 함수(접미 넷·번호 자리수), 종류 7 검증 통과·8 거부.
    - Renderer 단위: 머티리얼 추가의 SVT 수 불일치·없는 id → 실패, null id 허용, 갱신 수 규칙. `MaterialPassShaders` 자리 찾기는 셰이더가 있어야 하므로 Sandbox.
    - 셰이더 타입 수 +1(SVT4b CS — RendererShaderTypesTests).
-   - Sandbox GPU(묶음 끝, 48.5 (c)): RootOnly·AllMips SVT를 voxel 중심 uvw·정수 mip 표본(주소 모드 셋, 범위 밖 uvw 포함)으로 읽어 `LoadSparseVolumeTextureVoxel`과 비교(형식 R16Float·RGBA8Unorm·RGB10A2 — voxel 중심이라 필터 가중이 0·1이므로 1e-4 안), 소수 mip은 두 CPU 값의 lerp와 1e-5 안, 없음 binding은 0.
+   - Sandbox GPU(48.5 (c)·48.8절 10, `Programs/Sandbox/Private/SparseVolumeTextureSelfTest.cpp` — 개정 643): 무늬 볼륨 셋(R16Float + RGBA8Unorm, RGB10A2Unorm·page table offset (4, 0, 0), BGRA8Unorm + R16Float — 주소 모드 조합은 서로 다르다)을 AllMips·RootOnly로 추가해 아래를 본다.
+     - page table: 있는 page는 상주 tile의 mip과 slot, 없는 page는 0. 그 slot의 tile 텍스처 18³ voxel은 원본과 바이트가 같다(BGRA8은 RGBA8 순서).
+     - 표본 6,144개(범위 밖 uvw 포함): voxel 중심·정수 mip은 그 voxel과 1e-4 안. 소수 mip은 아래 mip voxel 중심이 위 mip에서 가중 1/4·3/4인 자리라서 두 CPU 표본의 lerp와 2e-3 안(형식 변환 오차). RootOnly의 아래 mip은 root tile 보간과 1/64 안(하드웨어 보간 가중이 축마다 8 bit다).
+     - 없음 binding·모르는 id·프레임 범위 밖: binding이 없고 표본은 0.
+     - 참조 볼륨은 시험이 직접 만든다. 쿠킹 빌더(`TextureTools`)는 editor data가 필요해 Game 타깃 Sandbox에 링크되지 않는다. 빌더와 CPU `Load`가 같은지는 TextureTools 단위 시험이 본다. mip마다 무늬가 달라 mip을 잘못 고른 표본도 드러난다.
+     - 장치가 tile 형식을 쓰지 못하면(GLES 3.1의 RGB10A2) 그 볼륨만 NOT RUN이다.

@@ -82,6 +82,12 @@ struct DeferredLightingInputs {
     // 물체별 반투명 그림자 atlas(52.12절 TLV6c4 — 직접광 pass만 읽는다, 그림자가 없는 프레임은 빈
     // atlas). 직접광 pass는 null을 거부한다.
     GraphTexture translucentShadowAtlas;
+    // 다층 표면 화소 데이터의 단어 배열(LayeredSurface 8.7절)이다. closure 조명 PS를 연 pass만
+    // 읽는다. GBuffer 조명 pass에서는 비운다.
+    GraphTexture layeredSurface;
+    // toon profile atlas(ToonShading 5절)다. Toon 조명 PS를 연 pass만 읽는다. 다른 pass에서는
+    // 비운다.
+    GraphTexture toonProfileAtlas;
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;
@@ -95,13 +101,16 @@ struct DeferredLightingInputs {
 // — 로그 없음(호출자가 Deferred view를 만날 때 알린다), 타입은 있는데 그 퍼뮤테이션이 없음은 Log
 // Error와 NotFound가 아닌 Unsupported(대체 없음), FullscreenTriangleVertex가 없거나 공유 상수·자원
 // 지도를 만들 수 없음은 Log Error와 그 오류다.
-// type은 DeferredLightingPixelType, ReflectionEnvironmentPixelType(34.2절 RS10a) 또는
-// DeferredDefaultLitPixelType(43.5b절 BW2)이다(같은 파라미터·퍼뮤테이션).
-ROCKS_RENDERER_API Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
-                                                     const SharedConstantSlotTable& slots,
-                                                     bool clearCoatBottomNormal, bool irisNormal,
-                                                     DeferredLightingShaders& out,
-                                                     const shader::ShaderTypeName& type) noexcept;
+// type은 DeferredLightingPixelType, ReflectionEnvironmentPixelType(34.2절 RS10a),
+// DeferredDefaultLitPixelType(43.5b절 BW2) 또는 여러 겹 화소의 LayeredClosureLightingPixelType·
+// LayeredClosureReflectionPixelType(LayeredSurface 8.7절), Toon 픽셀의
+// DeferredToonLightingPixelType· ReflectionEnvironmentToonPixelType(ToonShading 6.5절)이다(같은
+// 파라미터·퍼뮤테이션). typePermutation은 그 타입에만 있는 퍼뮤테이션 비트다
+// (DeferredToonUnifiedDiffuse, ReflectionEnvironmentToonQuantization — 다른 타입은 0).
+ROCKS_RENDERER_API Result<void>
+OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders, const SharedConstantSlotTable& slots,
+                     bool clearCoatBottomNormal, bool irisNormal, DeferredLightingShaders& out,
+                     const shader::ShaderTypeName& type, uint32 typePermutation = 0) noexcept;
 
 // view의 Deferred 직접광에 DefaultLit 전용 PS(DeferredDefaultLitPixelType — 43.5b절 BW2)를
 // 쓰는가다. shadingModelMask는 view base pass 묶음의 shading model 비트
@@ -114,6 +123,9 @@ ROCKS_RENDERER_API bool DeferredLightingUsesDefaultLitPixel(uint32 shadingModelM
 // view 하나의 조명 pass를 넣는다(SceneColor Load·가산, view 사각형 viewport·scissor). 실패: 그래프
 // arena·파이프라인 오류(그래프 오류로도 남는다).
 // reflection이 참이면 반사 합성 pass 이름으로 기록한다(34.2절 RS10a — 같은 가산 전체 화면 PS).
+// inputs.layeredSurface가 있으면 여러 겹 화소의 조명 pass다(opened가 closure 조명 PS여야 한다).
+// inputs.toonProfileAtlas가 있으면 Toon 픽셀의 조명 pass다(opened가 Toon 조명 PS여야 한다). 둘을
+// 함께 주면 InvalidArgument다.
 ROCKS_RENDERER_API Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache,
                                                         ShaderSet& shaders,
                                                         const DeferredLightingShaders& opened,

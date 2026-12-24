@@ -45,7 +45,7 @@ public:
     // (RendererGpuDesc::temporalUpscalers — 50.7절 UP3c)이 만든 어댑터를 device의 능력으로 등록한
     // 뒤 머티리얼 판정 문맥을 건다(Project 집합이 있을 때). 플러그인 공장·등록 실패는 Error 로그와
     // 그 방식 미등록이고 계속한다(외부 SDK가 렌더러를 막지 않는다 — 고르기가 NotRegistered를
-    // 알린다). hooks는 텍스처 크기 공급이다(없으면 머티리얼 텍스처 크기 상수가 0 — RS-T2 후속).
+    // 알린다). hooks는 머티리얼 묶음 공급자다.
     // 오류: RendererGpu::Open·FSR 할당·등록·InstallMaterialContext의 오류.
     Result<void> Open(graphics::Device& device, RenderHandleTable& handles, ShaderSet& shaders,
                       ShaderSet* projectShaders, const SharedConstantSlotTable& slots,
@@ -129,6 +129,14 @@ public:
     // 부른다). 다음 Record의 장면 적용이 쓴다.
     void SetTerrainSettings(const TerrainRenderSettings& settings) noexcept {
         renderer_.SetTerrainSettings(settings);
+    }
+
+    // 실행 중에 바뀌는 렌더러 설정을 준다(53.1절 FU1 — 렌더 lane은 설정을 읽지 않는다: 호스트가
+    // 게임 lane에서 RendererSystemSettingsFromCVars()로 만들어 lane packet에 싣고 Record 전에
+    // 이것을 부른다).
+    void SetSystemSettings(const RendererSystemSettings& settings) noexcept {
+        renderer_.SetSystemSettings(settings);
+        gpu_.SetSystemSettings(settings);
     }
 
     // 후처리 사슬 설정을 준다(41.6c절 개정 606 — 렌더 lane은 설정을 읽지 않는다: 호스트가 게임

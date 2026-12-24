@@ -24,6 +24,7 @@ namespace rocks::render {
 // base pass 수신 flag(HLSL Shared/DecalDefinitions.h)와 같은 값이다.
 static_assert(MeshDrawFlagReceivesDecals == MESH_DRAW_FLAG_RECEIVES_DECALS);
 static_assert(MeshDrawFlagCastContactShadow == MESH_DRAW_FLAG_CAST_CONTACT_SHADOW);
+static_assert(MeshDrawFlagSelfShadowOnly == MESH_DRAW_FLAG_SELF_SHADOW_ONLY);
 
 namespace {
 
@@ -235,12 +236,12 @@ const char* RendererGpu::PrepareDecalPasses(const RenderMaterial& material, uint
     } passes[] = {
         {DecalRenderStage::BeforeLighting, &DeferredDecalPixelType,
          shader::ShaderRenderPathDeferred, DeferredDecalPassNeeded(material.traits)},
-        {DecalRenderStage::BeforeBasePass, &DBufferDecalPixelType,
-         shader::ShaderRenderPathForwardPlus, DBufferDecalPassNeeded(material.traits)},
+        {DecalRenderStage::BeforeBasePass, &DBufferDecalPixelType, shader::DBufferShaderRenderPaths,
+         DBufferDecalPassNeeded(material.traits)},
         {DecalRenderStage::Emissive, &DeferredDecalEmissivePixelType,
-         shader::ShaderRenderPathForwardPlus, DecalEmissivePassNeeded(material.traits)},
+         shader::DBufferShaderRenderPaths, DecalEmissivePassNeeded(material.traits)},
         {DecalRenderStage::AmbientOcclusion, &DeferredDecalAmbientOcclusionPixelType,
-         shader::ShaderRenderPathDeferred, DecalAmbientOcclusionPassNeeded(material.traits)},
+         shader::DeferredShaderRenderPaths, DecalAmbientOcclusionPassNeeded(material.traits)},
     };
     for (const auto& pass : passes) {
         if (!pass.needed || (renderPaths & pass.path) == 0) {
@@ -387,6 +388,23 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
 
         *parameters = *inputs.sceneParameters;
         parameters->sceneDepth.texture = inputs.depthRead;
+        if (inputs.readsScene) {
+            // GBuffer A를 attachment로 묶은 구간은 그 법선을 읽지 못한다. 셰이더가 검정을 보고
+            // 깊이로 면 법선을 되살린다(53.7절 FU7). DBuffer decal은 GBuffer 앞이다.
+            if (inputs.readsWorldNormal && !inputs.gbufferA.IsNull() &&
+                inputs.stage != DecalRenderStage::BeforeBasePass &&
+                mode != DecalRenderTargetMode::SceneColorAndGBuffer) {
+                parameters->sceneGBufferA.texture = inputs.gbufferA;
+            }
+
+            accesses
+                .Texture(parameters->sceneGBufferA.texture, graphics::ResourceAccess::SrvGraphics)
+                .Texture(parameters->sceneCustomDepth.texture,
+                         graphics::ResourceAccess::SrvGraphics)
+                .TextureView(parameters->sceneCustomStencil.view,
+                             graphics::ResourceAccess::SrvGraphics);
+        }
+
         // 머티리얼 noise 시스템 텍스처(Renderer 21.13절)도 이 pass가 읽는다고 선언한다.
         if (!parameters->systemTextures.perlinNoiseGradient.texture.IsNull()) {
             accesses

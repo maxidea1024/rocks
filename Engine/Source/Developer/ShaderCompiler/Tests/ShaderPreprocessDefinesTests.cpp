@@ -136,6 +136,7 @@ TEST(ShaderPreprocessDefines_AssemblesFormatDefines) {
         {"ROCKS_CAPABILITY_TIER_SM5", "0"},
         {"ROCKS_CAPABILITY_TIER_SM6", "1"},
         {"ROCKS_COMPILER_DXC", "1"},
+        {"ROCKS_FEATURE_ADAPTIVE_SURFACE", "1"},
         {"ROCKS_FEATURE_COMPUTE", "1"},
         {"ROCKS_FEATURE_DEBUG_PIXEL_UAV", "1"},
         {"ROCKS_FEATURE_PIXEL_STORAGE", "1"},
@@ -162,6 +163,7 @@ TEST(ShaderPreprocessDefines_AssemblesFormatDefines) {
         {"ROCKS_CAPABILITY_TIER_SM5", "1"},
         {"ROCKS_CAPABILITY_TIER_SM6", "0"},
         {"ROCKS_COMPILER_FXC", "1"},
+        {"ROCKS_FEATURE_ADAPTIVE_SURFACE", "1"},
         {"ROCKS_FEATURE_COMPUTE", "1"},
         {"ROCKS_FEATURE_DEBUG_PIXEL_UAV", "0"},
         {"ROCKS_FEATURE_PIXEL_STORAGE", "1"},
@@ -192,6 +194,7 @@ TEST(ShaderPreprocessDefines_AssemblesFormatDefines) {
         {"ROCKS_CAPABILITY_TIER_SM6", "0"},
         {"ROCKS_COMPILER_DXC", "1"},
         {"ROCKS_COMPUTE_SHADER", "1"},
+        {"ROCKS_FEATURE_ADAPTIVE_SURFACE", "1"},
         {"ROCKS_FEATURE_COMPUTE", "1"},
         {"ROCKS_FEATURE_DEBUG_PIXEL_UAV", "1"},
         {"ROCKS_FEATURE_PIXEL_STORAGE", "1"},
@@ -220,6 +223,7 @@ TEST(ShaderPreprocessDefines_AssemblesFormatDefines) {
           found);
     CHECK(set.Find("ROCKS_FEATURE_WAVE_OPERATIONS", found) == StringView("0") && found);
     CHECK(set.Find("ROCKS_FEATURE_PIXEL_STORAGE", found) == StringView("0") && found);
+    CHECK(set.Find("ROCKS_FEATURE_ADAPTIVE_SURFACE", found) == StringView("0") && found);
     REQUIRE(BuildShaderPreprocessDefines(gles, ShaderStagePixel, true, {}, set));
     CHECK(set.Find("ROCKS_BACKEND_GLES", found) == StringView("1") && found);
     // GLES31_PC는 Pc와 Mobile 둘 다다(플랫폼 분류는 서로 독립 — SC10 개정 73).

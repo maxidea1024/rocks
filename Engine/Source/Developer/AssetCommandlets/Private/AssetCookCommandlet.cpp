@@ -228,6 +228,12 @@ Result<void> AppendConfigField(StringBuilderBase& out, const CookConfigFailure& 
                    ? out.TryAppendFormat("invalid audioCook.{}", AudioCookFieldNames[failure.index])
                    : out.TryAppend("invalid audioCook");
     }
+    case CookConfigField::LayeredBudget:
+        return failure.index == 0
+                   ? out.TryAppendFormat("invalid shaderSettings.layeredBytesPerPixel ({} to {})",
+                                         LayeredMinBytesPerPixel, LayeredMaxBytesPerPixel)
+                   : out.TryAppendFormat("invalid shaderSettings.layeredClosuresPerPixel (1 to {})",
+                                         LayeredMaxClosuresPerPixel);
     case CookConfigField::RequiredAsset: {
         // item은 EngineRequiredAssetField다(10.4절 결정 1).
         constexpr const char* RequiredAssetFieldNames[] = {"path", "id", "type"};
@@ -238,8 +244,9 @@ Result<void> AppendConfigField(StringBuilderBase& out, const CookConfigFailure& 
             failure.item < RequiredAssetFieldCount ? RequiredAssetFieldNames[failure.item] : "?");
     }
     case CookConfigField::RenderPaths:
-        return out.TryAppendFormat("invalid renderPaths[{}] (ForwardPlus or Deferred, once each)",
-                                   failure.index);
+        return out.TryAppendFormat(
+            "invalid renderPaths[{}] (ForwardPlus, Deferred or DeferredLayered, once each)",
+            failure.index);
     case CookConfigField::Cultures:
         // item은 LocalizedCultureFolder다(Valid면 앞 원소와 같은 이름).
         return failure.item == static_cast<uint32>(LocalizedCultureFolder::Valid)
@@ -577,6 +584,7 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
 
     DefaultCookProcessor processor;
     CookProcessorTable processors(allocator, session.types.Types(), processor);
+    processors.SetSettings(&settings);
     if (command.cookProcessors.registerProcessors != nullptr) {
         if (auto registered =
                 command.cookProcessors.registerProcessors(command.cookProcessors.state, processors);

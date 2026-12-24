@@ -267,6 +267,11 @@ TEST(CookConfig_SettingsFields) {
                         "{\"renderPaths\": [\"Deferred\", \"ForwardPlus\"]}"));
     REQUIRE(scene.Settings(settings, nullptr));
     CHECK(CookRenderPathBits(settings, renderPaths, renderPathFailure) &&
+          renderPaths == (shader::ShaderRenderPathForwardPlus | shader::ShaderRenderPathDeferred));
+    REQUIRE(scene.Write("Project/CookSettings.json5",
+                        "{\"renderPaths\": [\"ForwardPlus\", \"Deferred\", \"DeferredLayered\"]}"));
+    REQUIRE(scene.Settings(settings, nullptr));
+    CHECK(CookRenderPathBits(settings, renderPaths, renderPathFailure) &&
           renderPaths == shader::AllShaderRenderPaths);
     REQUIRE(scene.Write("Project/CookSettings.json5", "{\"renderPaths\": [\"Deferred\"]}"));
     REQUIRE(scene.Settings(settings, nullptr));
@@ -360,6 +365,8 @@ TEST(CookConfig_SettingsRejects) {
         {"{\"renderPaths\": [\"ForwardPlus\", \"Mobile\"]}", CookConfigField::RenderPaths, 1},
         {"{\"renderPaths\": [\"Deferred\", \"Deferred\"]}", CookConfigField::RenderPaths, 1},
         {"{\"renderPaths\": [\"forwardplus\"]}", CookConfigField::RenderPaths, 0},
+        {"{\"renderPaths\": [\"DeferredLayered\", \"DeferredLayered\"]}",
+         CookConfigField::RenderPaths, 1},
         // 쿠킹할 언어(LZ5d2b — item = LocalizedCultureFolder, 중복은 Valid 0).
         {"{\"cultures\": [\"ko\", \"ko_kr\"]}", CookConfigField::Cultures, 1,
          static_cast<uint32>(LocalizedCultureFolder::NotNormalized)},
@@ -498,6 +505,7 @@ TEST(CookConfig_ProfileFieldMapping) {
         {TargetProfileField::ShaderFormats, CookConfigField::ShaderFormats},
         {TargetProfileField::AudioCook, CookConfigField::AudioCook},
         {TargetProfileField::PreviewGraphicsBackends, CookConfigField::PreviewGraphicsBackends},
+        {TargetProfileField::LayeredBudget, CookConfigField::LayeredBudget},
     };
     for (const Pair& pair : pairs) {
         CHECK(ToCookConfigField(pair.profile) == pair.config);

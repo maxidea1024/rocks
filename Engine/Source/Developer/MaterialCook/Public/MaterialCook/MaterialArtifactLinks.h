@@ -21,6 +21,10 @@ struct MaterialArtifactLinks {
     // ++ 사슬 layerSubsurfaceProfiles)다. 머티리얼에 profile이 없으면
     // DefaultSubsurfaceProfileReference다(Renderer 32.6.5절).
     Span<const uint32> subsurfaceProfiles{};
+    // 값 ToonProfile 단계(단계 순)마다 artifact 주인의 toon profile 번호(루트 toonProfiles ++ 사슬
+    // layerToonProfiles)다. 노드에 profile이 없으면
+    // DefaultToonProfileReference다(ToonShading 4.2절).
+    Span<const uint32> toonProfiles{};
 };
 
 } // namespace rocks

@@ -77,6 +77,8 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
         255u + 255u * GpuSceneWireframeGreenScale + 255u * GpuSceneWireframeBlueScale;
     out[GpuSceneActorFloat4] = {static_cast<float>(actor.x), static_cast<float>(actor.y),
                                 static_cast<float>(actor.z), static_cast<float>(white)};
+    // 바깥 행은 WPO를 늘 평가하고 자르지 않는다(53.5절).
+    out[GpuSceneWorldOffsetFloat4] = {};
 }
 
 } // namespace
@@ -98,7 +100,8 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
         (scene.NegativeDeterminant(sceneRow) ? GpuSceneInstanceFlagNegativeDeterminant : 0u) |
         ((sceneFlags & RenderInstanceEditorSelected) != 0 ? GpuSceneInstanceFlagEditorSelected
                                                           : 0u) |
-        ((sceneFlags & RenderInstanceEditorSubdued) != 0 ? GpuSceneInstanceFlagEditorSubdued : 0u);
+        ((sceneFlags & RenderInstanceEditorSubdued) != 0 ? GpuSceneInstanceFlagEditorSubdued : 0u) |
+        (scene.EvaluatesWorldOffset(sceneRow) ? 0u : GpuSceneInstanceFlagWorldOffsetOff);
     out[GpuSceneCurrentPositionFloat4] = PositionFloat4(currentHigh, static_cast<float>(flags));
     MatrixColumns(current, currentHigh, out + GpuSceneCurrentMatrixFloat4);
     out[GpuScenePreviousPositionFloat4] =
@@ -118,6 +121,9 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
         wire.r + wire.g * GpuSceneWireframeGreenScale + wire.b * GpuSceneWireframeBlueScale;
     out[GpuSceneActorFloat4] = {static_cast<float>(actor.x), static_cast<float>(actor.y),
                                 static_cast<float>(actor.z), static_cast<float>(packedWire)};
+    out[GpuSceneWorldOffsetFloat4] = {
+        scene.WorldOffsetExtent(sceneRow),
+        static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)), 0.0f, 0.0f};
 }
 
 GpuScene::GpuScene(Allocator& allocator, const GpuSceneDesc& desc) noexcept

@@ -1,0 +1,12 @@
+// 거친 굴절 적용 합성판 PS다(엔진 셰이더 타입 RoughRefractionApplyCompositePixel — Docs/Design/Renderer 53.10절
+// FU10, 1표본만). 흐린 굴절 위에 분리 반투명을 합성한다(28.4.1절).
+
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/RoughRefractionApplyCompositeParameters.rsh"
+#define DISTORTION_APPLY_LOAD(texture, texel, sampleIndex) texture.Load(int3(texel, 0))
+#include "/Engine/Private/Distortion/DistortionComposite.rsh"
+#include "/Engine/Private/Distortion/RoughRefractionApplyCommon.rsh"
+
+float4 RoughRefractionApplyCompositePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    return DistortionCompositeTranslucency(RoughRefractionShade(svPosition.xy, 0), int2(svPosition.xy));
+}

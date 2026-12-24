@@ -62,14 +62,15 @@ Result<void> Renderer::AddShadowTerrain(const RenderScene& scene, const ShadowVi
     range.terrainOffset = static_cast<uint32>(shadows_.terrainDraws.Size());
     range.terrainCount = 0;
     // VoxelSun은 VoxelConeTracing 몫이다(TNR1d).
+    // 물체별 그림자에는 그 물체만 있다(53.3절).
     if (!terrainSettings_.allowShadows || setup.kind == ShadowViewKind::VoxelSun ||
-        viewCount_ == 0) {
+        setup.kind == ShadowViewKind::Object || viewCount_ == 0) {
         return Result<void>::Success();
     }
 
-    // LOD 블록은 그 그림자 view의 주 view 것이다(cascade는 그 view, local은 view 0 — UE
+    // LOD 블록은 그 그림자 view의 주 view 것이다(cascade는 그 view, local은 묶음의 첫 view — UE
     // FindViewForShadow가 처음 관련 view를 고른다).
-    const uint32 lodView = setup.kind == ShadowViewKind::Cascade ? setup.viewIndex : 0u;
+    const uint32 lodView = setup.contextView;
     if (lodView >= viewCount_) {
         return Result<void>::Success();
     }

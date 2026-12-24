@@ -25,11 +25,12 @@ enum class LinkTable : uint8 {
     Textures,
     Collections,
     SubsurfaceProfiles,
-    SparseVolumeTextures
+    SparseVolumeTextures,
+    ToonProfiles
 };
 
 // role이 table의 참조인가(텍스처는 Texture·CurveAtlas, 컬렉션은 Collection, profile은
-// SubsurfaceProfile, SVT는 SparseVolumeTexture 역할).
+// SubsurfaceProfile, SVT는 SparseVolumeTexture, toon profile은 ToonProfile 역할).
 bool InLinkTable(material::MaterialAssetReferenceRole role, LinkTable table) noexcept {
     switch (table) {
     case LinkTable::Textures:
@@ -41,6 +42,8 @@ bool InLinkTable(material::MaterialAssetReferenceRole role, LinkTable table) noe
         return role == material::MaterialAssetReferenceRole::SubsurfaceProfile;
     case LinkTable::SparseVolumeTextures:
         return role == material::MaterialAssetReferenceRole::SparseVolumeTexture;
+    case LinkTable::ToonProfiles:
+        return role == material::MaterialAssetReferenceRole::ToonProfile;
     }
 
     return false;
@@ -108,7 +111,8 @@ detail::ParameterTableInputs TableInputs(const MaterialTranslationLinkInputs& in
 MaterialTranslationLinker::MaterialTranslationLinker(
     Allocator& allocator, const MaterialTranslationLinkInputs& inputs) noexcept
     : allocator_(&allocator), inputs_(inputs), parameterLinks_(allocator), textureLinks_(allocator),
-      textureParameterLinks_(allocator), collectionLinks_(allocator), profileLinks_(allocator) {
+      textureParameterLinks_(allocator), collectionLinks_(allocator), profileLinks_(allocator),
+      toonProfileLinks_(allocator) {
 }
 
 MaterialTranslationLinker::~MaterialTranslationLinker() = default;
@@ -328,6 +332,39 @@ MaterialTranslationLinker::LinkProfiles(const MaterialTranslationLinkSource& sou
     return Result<void>::Success();
 }
 
+Result<void>
+MaterialTranslationLinker::LinkToonProfiles(const MaterialTranslationLinkSource& source) noexcept {
+    using namespace material_translation_linker_file;
+    toonProfileLinks_.Clear();
+    // null은 profile이 없는 노드다. subsurface profile과 달리 첫 profile로 바꾸지 않는다(UE 상수 0
+    // — ToonShading 4.2절).
+    for (const material::IrValue& step : source.steps) {
+        if (step.op != material::IrOp::ToonProfile) {
+            continue;
+        }
+
+        const Guid profile{step.immediate[0], step.immediate[1]};
+        uint32 index = static_cast<uint32>(material::DefaultToonProfileReference);
+        if (!(profile == Guid{})) {
+            index = ReferenceIndex(inputs_, inputs_.references->toonProfiles.View(), profile,
+                                   LinkTable::ToonProfiles);
+            if (index == material::NoMaterialReference) {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset}: toon profile {Profile} is not in the material's "
+                           "toon profiles",
+                           inputs_.asset, AssetId{profile});
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        if (auto pushed = toonProfileLinks_.TryPushBack(index); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<MaterialArtifactLinks>
 MaterialTranslationLinker::Link(const MaterialTranslationLinkSource& source) noexcept {
     using LinkResult = Result<MaterialArtifactLinks>;
@@ -351,12 +388,17 @@ MaterialTranslationLinker::Link(const MaterialTranslationLinkSource& source) noe
         return LinkResult::Failure(linked.Error());
     }
 
+    if (auto linked = LinkToonProfiles(source); !linked) {
+        return LinkResult::Failure(linked.Error());
+    }
+
     MaterialArtifactLinks links;
     links.parameters = parameterLinks_.View();
     links.textures = textureLinks_.View();
     links.textureParameters = textureParameterLinks_.View();
     links.collections = collectionLinks_.View();
     links.subsurfaceProfiles = profileLinks_.View();
+    links.toonProfiles = toonProfileLinks_.View();
     return LinkResult::Success(links);
 }
 

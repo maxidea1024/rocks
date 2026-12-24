@@ -41,8 +41,6 @@ constexpr NamedSource NamedSources[] = {
     {"PreExposure", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
     {"OneOverPreExposure", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
     {"TemporalSampleCount", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
-    {"PerInstanceFadeAmount", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
-    {"DistanceCullFade", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
     {"TwoSidedSign", BakeContextSource::Constant, BakeContextField::None, {1.0f}},
 
     // 통과 함수형(UE 내보내기 TransformVector·TransformPosition·EyeAdaptationInverse).

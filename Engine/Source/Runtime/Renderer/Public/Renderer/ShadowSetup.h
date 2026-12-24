@@ -65,6 +65,9 @@ struct ShadowCacheSettings {
 };
 
 struct ShadowSettings {
+    // 필터 품질(UE r.ShadowQuality — Renderer 53.3절)이다: 0 동적 그림자 없음, 1 가까운 texel, 2
+    // bilinear, 3 3×3, 4·5 5×5.
+    uint32 quality = 5;
     uint32 csmMaxCascades = MaxShadowCascades;
     // UE
     // r.Shadow.MaxCSMResolution·r.Shadow.MaxResolution·r.Shadow.MinResolution·r.Shadow.FadeResolution.
@@ -102,6 +105,18 @@ struct ShadowSettings {
     // 전이 배율(UE r.Shadow.TransitionScale·SpotLightTransitionScale — local 그림자 전이 크기
     // 1/배율 × 2 × userBias, 26.7절)이다.
     float transitionScale = 60.0f;
+    // directional 물체별 그림자(inset·자기 전용 — 53.3절)다: 만드는가(UE r.Shadow.PerObject), bias
+    // (UE r.Shadow.PerObjectDirectionalDepthBias·PerObjectDirectionalSlopeDepthBias), 전이 배율(UE
+    // r.Shadow.TransitionScale), 받는 거리(cm — max(반지름 × 배율, 하한), UE
+    // r.Shadow.PerObjectCastDistanceRadiusScale·PerObjectCastDistanceMin), 묶음마다 물체 수
+    // 상한이다.
+    bool perObject = true;
+    float objectDepthBias = 10.0f;
+    float objectSlopeScaleDepthBias = 3.0f;
+    float objectTransitionScale = 60.0f;
+    float objectCastDistanceScale = 8.0f;
+    float objectCastDistanceMin = 32768.0f;
+    uint32 maxObjects = 64;
     // 그림자 local 광원 상한과 atlas 한 변 상한(26.2·26.4절).
     uint32 maxLocalLights = 64;
     uint32 atlasMaxSize = 8192;
@@ -111,8 +126,9 @@ struct ShadowSettings {
     // whole-scene 그림자 캐시(43.5c절 BW3a)다.
     ShadowCacheSettings cache;
     // 대기 광원 그림자 표본(UE r.SkyAtmosphere.SampleLightShadowmap 기본 1 — Renderer 44.5d절
-    // VC4b2)이다. 켜져 있고 광원이 castShadowsOnClouds이면 마지막 CSM 단의 경계 구를 첫 단 near부터
-    // 잡는다. 호스트는 SkyAtmosphereSampleLightShadowmapSetting으로 채운다.
+    // VC4b2)이다. 켜져 있고 광원이 castShadowsOnClouds나 castShadowsOnAtmosphere(53.6절)이면 마지막
+    // CSM 단의 경계 구를 첫 단 near부터 잡고, castShadowsOnAtmosphere면 대기가 그 단을 읽는다.
+    // 호스트는 SkyAtmosphereSampleLightShadowmapSetting으로 채운다.
     bool atmosphereSampleLightShadowmap = true;
 };
 
@@ -134,13 +150,20 @@ enum class ShadowViewKind : uint8 {
     PointFace,
     // voxel 전용 태양 그림자(Renderer 36.6e절 BW5e — clipmap 단계 창마다 직교 투영, 화면 조명은
     // 읽지 않는다)다.
-    VoxelSun
+    VoxelSun,
+    // directional 광원의 물체 하나 그림자(Renderer 53.3절 — inset·자기 전용, UE per-object
+    // projected shadow)다.
+    Object
 };
 
-// 직교 투영(directional — cascade·VoxelSun)인가다. 투영·caster 판정·깊이 pass의 광원 쪽 clamp가
-// 같은 식을 쓴다.
+// 문맥 물체가 없는 그림자 view의 casterRow 값이다.
+inline constexpr uint32 NoShadowCasterRow = 0xFFFF'FFFFu;
+
+// 직교 투영(directional — cascade·VoxelSun·Object)인가다. 투영·caster 판정·깊이 pass의 광원 쪽
+// clamp가 같은 식을 쓴다.
 inline bool IsOrthographicShadow(ShadowViewKind kind) noexcept {
-    return kind == ShadowViewKind::Cascade || kind == ShadowViewKind::VoxelSun;
+    return kind == ShadowViewKind::Cascade || kind == ShadowViewKind::VoxelSun ||
+           kind == ShadowViewKind::Object;
 }
 
 // 그림자 view 하나의 투영·해상도·bias다(atlas 자리는 PackShadowAtlas가 채운다).
@@ -148,9 +171,17 @@ struct ShadowViewSetup {
     ShadowViewKind kind = ShadowViewKind::Spot;
     // 장면 광원 표 행이다.
     uint32 lightRow = 0;
-    // cascade면 그 view 번호와 단 번호, point면 면 번호, VoxelSun이면 view 번호와 clipmap 단계다.
+    // cascade면 그 view 번호와 단 번호, point면 면 번호, VoxelSun이면 view 번호와 clipmap 단계,
+    // Object면 묶음 안 물체 번호다.
     uint32 viewIndex = 0;
     uint32 index = 0;
+    // 그림자 묶음 번호(ShadowFrame::groups — 53.3절, 0 = 화면 view들)와 머티리얼 문맥·지형 LOD를
+    // 주는 view 번호(cascade·VoxelSun은 그 view, 나머지는 묶음의 첫 view)다.
+    uint32 group = 0;
+    uint32 contextView = 0;
+    // Object의 시전 인스턴스 행과 자기 전용(그 물체만 받는다) 여부다.
+    uint32 casterRow = NoShadowCasterRow;
+    bool selfShadowOnly = false;
     // world 공간 투영 원점과 광원 기저(axisZ = 빛이 나아가는 방향)다.
     Vec3d origin;
     Vec3d axisX{1.0, 0.0, 0.0};
@@ -246,7 +277,7 @@ ROCKS_RENDERER_API double CsmSplitDistance(double nearPlane, double distance, do
 // min(light.dynamicShadowCascades, settings.csmMaxCascades, MaxShadowCascades), 거리 =
 // dynamicShadowDistance × clamp(distanceScale, 0, 2), 마지막 단이 아니면 far를 전환 폭만큼 늘리고
 // 마지막 단은 fadePlane을 당긴다(UE GetShadowSplitBounds). 구는 UE
-// GetShadowSplitBoundsDepthRange다. 광원이 castShadowsOnClouds이고
+// GetShadowSplitBoundsDepthRange다. 광원이 castShadowsOnClouds나 castShadowsOnAtmosphere이고
 // settings.atmosphereSampleLightShadowmap이면 마지막 단의 구는 첫 단 near(view near)부터 잡는다
 // (UE DirectionalLightComponent.cpp:996–1008 — 44.5d절 VC4b2, split·fade 값은 그대로).
 ROCKS_RENDERER_API uint32 ComputeCsmCascades(const RenderView& view, const RenderLightDesc& light,
@@ -313,6 +344,38 @@ struct LocalShadowResolution {
 ROCKS_RENDERER_API LocalShadowResolution ComputeLocalShadowResolution(
     double unclampedResolution, float resolutionScale, const ShadowSettings& settings) noexcept;
 
+// directional 물체별 그림자의 해상도와 fade alpha다(53.3절 — UE CreatePerObjectProjectedShadow).
+// screenRadius는 view들 가운데 가장 큰 화면 반지름(픽셀)이다. 원하는 해상도 d(배율·상한·하한)에서
+// 안쪽 = min(2^(⌈log2 d⌉ − 1), 상한)이다. fade alpha가 ShadowMinFadeAlpha보다 작으면 안쪽 0이다.
+ROCKS_RENDERER_API LocalShadowResolution ComputeObjectShadowResolution(
+    double screenRadius, float resolutionScale, const ShadowSettings& settings) noexcept;
+
+// directional 물체별 그림자 view다(53.3절). 물체의 world bounds 구(center, radius)를 덮는 정사각
+// 직교 투영이고 깊이는 [−radius, radius]다(radius는 1 cm 이상으로 올린다). index는 묶음 안 물체
+// 번호, casterRow는 장면 인스턴스 행이다.
+ROCKS_RENDERER_API ShadowViewSetup MakeObjectShadow(const RenderLightDesc& light, uint32 lightRow,
+                                                    uint32 index, uint32 casterRow,
+                                                    const Vec3d& center, double radius,
+                                                    const LocalShadowResolution& resolution,
+                                                    bool selfShadowOnly,
+                                                    const ShadowSettings& settings) noexcept;
+
+// 물체별 그림자의 받는 쪽 거리 fade다(UE PerObjectShadowFadeStart·InvPerObjectShadowFadeLength):
+// 가시도 = lerp(그림자, 1, saturate((d − start) × inverseLength)), d는 정규화 깊이(1 = 물체 뒤끝,
+// 넘을 수 있다)다.
+struct ObjectShadowFade {
+    double start = 0.0;
+    double inverseLength = 0.0;
+};
+
+ROCKS_RENDERER_API ObjectShadowFade
+ComputeObjectShadowFade(double radius, const ShadowSettings& settings) noexcept;
+
+// PCF 필터 번호(0 가까운 texel, 1 bilinear, 2 3×3, 3 5×5)다(53.3절 — UE ManualPCF 품질). Object는
+// 안쪽 해상도가 512보다 작을 때마다 한 등급 내린다(하한 3×3, 품질 2 이하는 그대로).
+ROCKS_RENDERER_API uint32 ShadowFilterOf(const ShadowViewSetup& setup,
+                                         const ShadowSettings& settings) noexcept;
+
 // spot 광원의 그림자 view다(원뿔 경계 구로 near·far — UE SpotLightSceneProxy).
 ROCKS_RENDERER_API ShadowViewSetup MakeSpotShadow(const RenderLightDesc& light, uint32 lightRow,
                                                   uint32 innerResolution, float fadeAlpha,
@@ -344,11 +407,13 @@ ROCKS_RENDERER_API bool ShadowCasterOverlaps(const ShadowViewSetup& setup, const
 
 // 그림자 view 데이터의 view당 float4 수다(26.7절): 0–3 translated world → 타일 clip 행렬 행, 4
 // atlas uv 사상 (u 배율, u offset, v 배율, v offset — uv = clip.xy/w·배율 + offset), 5 표본 uv
-// clamp 사각형 (안쪽 영역 — u min, v min, u max, v max), 6 (directional 1·local 0, near, 1/(far −
+// clamp 사각형 (안쪽 영역 — u min, v min, u max, v max), 6 (directional 1 + d·local −d — d = 3 −
+// 필터 번호(ShadowFilterOf), near, 1/(far −
 // near), 전이 배율 1/TransitionSize — 배치되지 않으면 0), 7 단 분할 (splitNear, splitFar,
 // fadePlane, fadeLength — cascade만, 배치되지 않아도 채운다 — 배치된 local view는 (1/안쪽 해상도 —
 // point 투과 표본 반경, Renderer 32.7절, point 면이면 수신 쪽 depth bias·slope bias(장치 깊이
-// 단위)· point 표지 1, spot은 0 셋 — 32.7.6절)), 8 (atlas 한 변, 역수, Deferred 수신자 bias lerp
+// 단위)· point 표지 1, spot은 0 셋 — 32.7.6절), 배치된 Object는 (fade 시작, 1/fade 길이, 자기 전용
+// 1·아니면 0, fade alpha — 53.3절)), 8 (atlas 한 변, 역수, Deferred 수신자 bias lerp
 // 하한 z, 저장 깊이 bias w — point 면은 저장 깊이에 bias가 없어 SSS 수신 깊이에만 쓴다).
 inline constexpr uint32 ShadowViewFloat4Count = 9;
 

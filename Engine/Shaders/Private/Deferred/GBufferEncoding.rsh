@@ -22,6 +22,7 @@
 #include "/Engine/Private/Shading/SurfaceAttributes.rsh"
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
 #include "/Engine/Private/Shading/IrisNormal.rsh"
+#include "/Engine/Private/Shading/ToonSurface.rsh"
 #include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
 
 // GBuffer가 담는 표면 값이다(UE FGBufferData의 기본 profile 몫).
@@ -97,7 +98,23 @@ float4 EncodeGBufferCustomData(SurfaceAttributes surface, float3 topNormal) {
         return float4(surface.subsurfaceProfile, surface.irisPlaneNormalCode, 1.0 - surface.customData0);
     }
 
+    if (surface.shadingModel == ShadingModelToon) {
+        // 네 바이트에 패턴 UV 12 bit씩과 profile 8 bit를 묶는다(ToonShading 6.4절).
+        return UnpackRGBA8Unorm(
+            PackToonPattern(float2(surface.customData0, surface.customData1), surface.subsurfaceProfile));
+    }
+
     return float4(0.0, 0.0, 0.0, 0.0);
+}
+
+// A.a의 per-object 값(2 bit unorm)이다: bit 0 contact shadow 시전(Docs/Design/Renderer 34.2절 RS10e1), bit 1 자기 전용
+// 물체별 그림자를 받음(53.3절).
+float EncodeGBufferPerObjectData(bool castsContactShadow, bool selfShadowOnly) {
+    return ((castsContactShadow ? 1.0 : 0.0) + (selfShadowOnly ? 2.0 : 0.0)) / 3.0;
+}
+
+bool GBufferSelfShadowOnly(float perObjectData) {
+    return perObjectData > 0.5;
 }
 
 // GBuffer B r·g에 쓰는 metallic·specular다: Eye는 IrisDistance·specular(UE GBuffer.Metallic = IrisDistance — 32.10절
@@ -203,6 +220,12 @@ SurfaceAttributes GBufferSurfaceAttributes(GBufferData data) {
 #else
         surface.customData1 = data.metallic;
 #endif
+    } else if (data.shadingModel == ShadingModelToon) {
+        const uint packed = PackRGBA8Unorm(data.customData);
+        const float2 patternUv = UnpackToonPatternUv(packed);
+        surface.customData0 = patternUv.x;
+        surface.customData1 = patternUv.y;
+        surface.subsurfaceProfile = UnpackToonProfile(packed);
     }
 
     return surface;

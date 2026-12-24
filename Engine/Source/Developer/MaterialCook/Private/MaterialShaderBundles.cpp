@@ -97,8 +97,13 @@ Result<bool> DefaultMaterialComplete(Allocator& allocator,
         const bool axis = (type->flags & shader::ShaderTypeVertexInputAxis) != 0;
         const usize inputs = axis ? shaderTypes.VertexInputTypes().Size() : 1;
         for (usize index = 0; index < inputs; ++index) {
-            if (axis && !shaderTypes.VertexInputTypes()[index].usedWithMaterials) {
-                continue;
+            // 머티리얼에 쓰지 않는 정점 입력과, 그 입력이 스스로 거르는 타입은 세지 않는다.
+            if (axis) {
+                const shader::ShaderVertexInputType& input = shaderTypes.VertexInputTypes()[index];
+                if (!input.usedWithMaterials ||
+                    (input.shouldCompile != nullptr && !input.shouldCompile(*type, 0, facts))) {
+                    continue;
+                }
             }
 
             const shader::VertexInputTypeId input =
@@ -391,6 +396,7 @@ Result<void> CollectMaterialShaderBundles(MaterialShaderBundleBinding& binding,
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
+
     JobCounter counter(allocator);
     // 머티리얼 하나의 넘길 묶음이다(셈과 상한 대조 뒤에 넘긴다 — 값은 Record·allInputs가 쥔다).
     Array<shader::MaterialShaderBundle> pending(allocator);
@@ -405,7 +411,8 @@ Result<void> CollectMaterialShaderBundles(MaterialShaderBundleBinding& binding,
 
         // 실행 안 표 → 너겟 Record → 다시 만들기 순이다.
         const MaterialShaderBundleRecord* record =
-            binding.table != nullptr ? binding.table->Find(package->asset, package->cookKey) : nullptr;
+            binding.table != nullptr ? binding.table->Find(package->asset, package->cookKey)
+                                     : nullptr;
         MaterialShaderBundleRecord loaded(allocator);
         if (record == nullptr && request.nuggets != nullptr) {
             auto key = MaterialShaderBundleKey(request.nuggets->ProjectGeneration(), package->asset,
@@ -553,11 +560,13 @@ Result<void> CollectMaterialShaderBundles(MaterialShaderBundleBinding& binding,
 
             for (const String& format : list->formats) {
                 counter.BeginFormat();
-                const shader::ShaderFormatFacts* listed = FormatFacts(binding.formats, format.View());
+                const shader::ShaderFormatFacts* listed =
+                    FormatFacts(binding.formats, format.View());
                 shader::ShaderFormatFacts cookFacts;
                 if (listed != nullptr) {
                     cookFacts = *listed;
-                    cookFacts.renderPaths = renderPaths;
+                    cookFacts.renderPaths =
+                        shader::ShaderRenderPathsForFormat(renderPaths, cookFacts.features);
                 }
 
                 const shader::ShaderFormatFacts* facts = listed != nullptr ? &cookFacts : nullptr;

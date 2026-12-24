@@ -25,11 +25,13 @@ enum class MaterialAssetReferenceRole : uint8 {
     SubsurfaceProfile = 7,
     // sparse volume texture(SparseVolumeTexture 파생 — Hard, referencedSparseVolumeTextures,
     // 6.14절 MS12).
-    SparseVolumeTexture = 8
+    SparseVolumeTexture = 8,
+    // toon profile(ToonProfile — Hard, 렌더러 profile 표 행 — ToonShading 4.2절).
+    ToonProfile = 9
 };
 
 // 마지막 역할이다(등록 검사의 범위).
 inline constexpr MaterialAssetReferenceRole LastMaterialAssetReferenceRole =
-    MaterialAssetReferenceRole::SparseVolumeTexture;
+    MaterialAssetReferenceRole::ToonProfile;
 
 } // namespace rocks::material

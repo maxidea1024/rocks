@@ -483,7 +483,7 @@ rocks::Result<void> SceneSupplyWarningSink::Write(const rocks::LogEvent& event) 
     }
 
     if (event.level == rocks::LogLevel::Warning &&
-        event.message.StartsWith("DBuffer lookups are unavailable in Deferred views")) {
+        event.message.StartsWith("DBuffer lookups are unavailable in Deferred GBuffer views")) {
         ++deferredDBufferWarnings_;
     }
 

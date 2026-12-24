@@ -54,6 +54,9 @@ constexpr float TaaRelativeTolerance = 3.0f / 1024.0f;
 // 셰이더 상수(PostTemporalAA.rsf)다 — 식을 바꾸면 둘 다 바꾼다.
 constexpr float TaaCurrentFrameWeight = 0.04f;
 constexpr float TaaVelocityBlend = 0.2f;
+// 반응 AA 스텐실 bit와 그 화소의 이번 프레임 비율(53.8절 FU8)이다.
+constexpr uint8 TaaResponsiveStencil = 8;
+constexpr float TaaResponsiveBlend = 0.25f;
 constexpr float TaaVelocityBlendRange = 40.0f;
 constexpr float TaaMinContribution = 0.01f;
 constexpr float TaaVelocityFilterScale = 0.1f;
@@ -257,6 +260,8 @@ struct TaaFrameInputs {
     const TaaImage* depth = nullptr;
     // null이면 velocity 없음(GPU는 표지 bit — 전부 정적)이다.
     const TaaImage* velocity = nullptr;
+    // 0이 아닌 r이 반응 AA 화소다. null이면 스텐실을 묶지 않는다.
+    const TaaImage* responsive = nullptr;
     // null이면 history 없음이다. reset이면 GPU에 묶지만 결과에 들어가지 않는다.
     const TaaImage* history = nullptr;
     render::RenderHandle historyHandle;
@@ -530,6 +535,12 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
         TaaLerp(blendFinal, TaaVelocityBlend, TaaSaturate(velocity / TaaVelocityBlendRange));
     blendFinal = TaaMaxF(blendFinal, TaaSaturate(TaaMinContribution * lumaHistory /
                                                  TaaAbsF(filtered[0] - lumaHistory)));
+    if (in.responsive != nullptr &&
+        in.responsive->At(TaaClampInt(nearestX, 0, in.responsive->width - 1),
+                          TaaClampInt(nearestY, 0, in.responsive->height - 1), 0) != 0.0f) {
+        blendFinal = TaaResponsiveBlend;
+    }
+
     if (cut) {
         blendFinal = 1.0f;
     }
@@ -662,6 +673,30 @@ render::RenderHandle UploadDepth(TaaRig& rig, const TaaImage& image) noexcept {
                                               texels.Size() * sizeof(float)));
 }
 
+// 반응 AA 스텐실이다. 값은 두 번째 성분에 있다: 반응 화소는 그 bit만, 나머지는 그 bit만 뺀 값이고
+// 첫 성분은 그 반대라 성분이나 bit를 잘못 읽으면 드러난다.
+render::RenderHandle UploadStencil(TaaRig& rig, const TaaImage& image) noexcept {
+    Array<uint8> texels(rig.allocator);
+    const usize count = static_cast<usize>(image.width) * static_cast<usize>(image.height);
+    if (!texels.TryResize(count * 2)) {
+        return render::RenderHandle{};
+    }
+
+    constexpr uint8 Others = static_cast<uint8>(0xFF - TaaResponsiveStencil);
+    for (usize index = 0; index < count; ++index) {
+        const bool responsive = image.values[index * 4] != 0.0f;
+        texels[index * 2] = responsive ? Others : TaaResponsiveStencil;
+        texels[index * 2 + 1] = responsive ? TaaResponsiveStencil : Others;
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(image.width);
+    desc.height = static_cast<uint32>(image.height);
+    desc.format = graphics::PixelFormat::RG8Uint;
+    desc.usage = graphics::TextureUsage::Sampled;
+    return rig.Create(desc, texels.View());
+}
+
 render::RenderHandle UploadExposure(TaaRig& rig, float exposure) noexcept {
     const float texel[4] = {exposure, exposure, 0.0f, 1.0f};
     graphics::TextureDesc desc;
@@ -697,7 +732,7 @@ bool ReadHistory(TaaRig& rig, render::RenderHandle handle, IntVec2 size, TaaImag
 bool RunTaaGraph(TaaRig& rig, Span<const TaaFrameInputs> views, render::RenderHandle* outputs,
                  TaaImage* const* images) noexcept {
     constexpr usize MaxViews = 2;
-    render::RenderHandle created[MaxViews][4];
+    render::RenderHandle created[MaxViews][5];
     render::RenderHandle displayHandles[MaxViews]{};
     bool ok = views.Size() >= 1 && views.Size() <= MaxViews;
     for (usize index = 0; ok && index < views.Size(); ++index) {
@@ -710,7 +745,10 @@ bool RunTaaGraph(TaaRig& rig, Span<const TaaFrameInputs> views, render::RenderHa
                 : render::RenderHandle{};
         created[index][3] =
             view.hasExposure ? UploadExposure(rig, view.exposure) : render::RenderHandle{};
+        created[index][4] = view.responsive != nullptr ? UploadStencil(rig, *view.responsive)
+                                                       : render::RenderHandle{};
         ok = !created[index][0].IsNull() && !created[index][1].IsNull() &&
+             (view.responsive == nullptr || !created[index][4].IsNull()) &&
              (view.velocity == nullptr || !created[index][2].IsNull()) &&
              (!view.hasExposure || !created[index][3].IsNull());
         outputs[index] = render::RenderHandle{};
@@ -753,6 +791,15 @@ bool RunTaaGraph(TaaRig& rig, Span<const TaaFrameInputs> views, render::RenderHa
                 inputs.exposure = exposure ? exposure.Value() : render::GraphTexture{};
             }
 
+            if (ok && !created[index][4].IsNull()) {
+                auto stencil = graph.ImportTexture(created[index][4], "TaaTestStencil");
+                auto stencilView =
+                    stencil ? graph.CreateTextureView(stencil.Value(), graphics::TextureViewDesc{})
+                            : Result<render::GraphTextureView>::Failure(stencil.Error());
+                ok = stencilView.IsOk();
+                inputs.stencil = stencilView ? stencilView.Value() : render::GraphTextureView{};
+            }
+
             if (ok && !view.historyHandle.IsNull()) {
                 auto history = graph.ImportTexture(view.historyHandle, "TaaTestHistory");
                 ok = history.IsOk();
@@ -792,6 +839,7 @@ bool RunTaaGraph(TaaRig& rig, Span<const TaaFrameInputs> views, render::RenderHa
                 chainInputs.frameIndex = view.frameIndex;
                 chainInputs.temporal.depth = inputs.depth;
                 chainInputs.temporal.velocity = inputs.motion;
+                chainInputs.temporal.stencil = inputs.stencil;
                 chainInputs.temporal.exposure = inputs.exposure;
                 chainInputs.temporal.history = inputs.history;
                 chainInputs.temporal.historySize = inputs.historySize;
@@ -866,6 +914,7 @@ bool RunTaaGraph(TaaRig& rig, Span<const TaaFrameInputs> views, render::RenderHa
                  "(j) the post chain upscales the Main TAA output over the whole display");
         rig.Retire(displayHandles[index]);
     }
+
     for (usize index = 0; ok && index < views.Size(); ++index) {
         ok = ReadHistory(rig, outputs[index], views[index].outputSize, *images[index]);
     }
@@ -1153,6 +1202,50 @@ uint32 RunTemporalAAChecks(const char* name, graphics::Device& device,
         frame.jitter = TaaJitter(7, Size, Size);
         frame.frameIndex = 7;
         StepTaa(rig, chain, frame, "(d) antighost drops the history of previously dynamic pixels");
+
+        // (d2) 반응 AA(53.8절 FU8): 5×3 바둑판의 반만 bit를 켠다. 장면을 옮겨 그 화소에서 이번
+        // 프레임이 더 섞이는 차이가 드러난다.
+        TaaImage responsive(allocator);
+        (void)responsive.Reset(Size.x, Size.y);
+        for (int32 y = 0; y < Size.y; ++y) {
+            for (int32 x = 0; x < Size.x; ++x) {
+                responsive.Set(x, y, 0, ((x / 5 + y / 3) & 1) != 0 ? 1.0f : 0.0f);
+            }
+        }
+
+        frame.responsive = &responsive;
+        frame.jitter = TaaJitter(3, Size, Size);
+        frame.frameIndex = 3;
+        StepTaa(rig, chain, frame,
+                "(d2) responsive pixels take a quarter of the current frame like the CPU");
+        {
+            // CPU 식에서 표시를 빼면 다른 결과가 나와야 시험이 표시를 본 것이다.
+            TaaFrameInputs plain = frame;
+            plain.responsive = nullptr;
+            plain.history = &chain.image;
+            uint32 changed = 0;
+            for (int32 y = 0; y < Size.y; ++y) {
+                for (int32 x = 0; x < Size.x; ++x) {
+                    TaaFrameInputs marked = plain;
+                    marked.responsive = &responsive;
+                    bool tie = false;
+                    float with[4];
+                    float without[4];
+                    CpuTemporalPixel(marked, x, y, false, tie, with);
+                    CpuTemporalPixel(plain, x, y, false, tie, without);
+                    changed += TaaAbsF(with[1] - without[1]) > TaaAbsoluteTolerance ? 1u : 0u;
+                }
+            }
+
+            TaaCheck(changed > 0, "(d2) the responsive stencil changes the blend");
+        }
+
+        frame.upsampling = false;
+        frame.jitter = TaaMainJitter(4);
+        frame.frameIndex = 4;
+        StepTaa(rig, chain, frame, "(d2) the Main pass reads the responsive stencil too");
+        frame.reset = true;
+        StepTaa(rig, chain, frame, "(d2) a cut frame ignores the responsive stencil");
 
         // (e) preExposure 2(장면 값도 2배) — history preExposure 1 보정.
         TaaImage brighter(allocator);

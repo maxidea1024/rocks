@@ -30,7 +30,7 @@
 - **Rocks 편차 하나.** 사각형이 픽셀 중심을 덮지 않는 상자(`bOverlapsPixelCenter` 거짓 — 1차에서는 직전 화면 밖이던 상자, 2차에서는 픽셀 중심 사이의 작은 상자)는 보임이다. UE는 가장자리로 clamp한 사각형을 판정해 strafe로 막 들어온 물체를 가릴 수 있다 — Rocks는 2차가 되살리지만 1차에서 그리는 편이 재검사 일을 줄인다.
 - **1차(V2).** 직전 HZB, 이전 변환을 **직전 카메라 기준** translated로(velocity와 같은 공용 함수), `prevTranslatedWorldToClip`(jitter 포함 — HZB가 jitter된 깊이에서 나오므로 UE와 같다, RS6 전에는 jitter 없음)이다.
 - **2차(V4).** 1차 깊이로 만든 현재 HZB(V3), 현재 변환, `translatedWorldToClip`이다. 1차에서 보인 것은 다시 보지 않는다.
-- **판정하지 않고 늘 보임.** (가) WPO section이 있는 인스턴스(bounds 밖으로 움직일 수 있다 — UE는 `MaxWorldPositionOffsetDisplacement`로 bounds를 늘린다: 그 머티리얼 값이 생기면 RS-T11), (나) occlusion이 허용되지 않은 view(27.5절)의 모든 인스턴스.
+- **판정하지 않고 늘 보임.** (가) 최대 변위를 정하지 않은 WPO section이 있거나 custom depth를 그리는 인스턴스(53.5절 FU5 — 최대 변위가 있으면 늘린 bounds로 판정한다), (나) occlusion이 허용되지 않은 view(27.5절)의 모든 인스턴스.
 - **누락 0 근거.** 2차가 실제로 그린 1차 깊이의 HZB와 현재 변환으로 1차에서 가린 것 전부를 다시 보므로 1차 오차(직전 버림·새 인스턴스·순간 이동·삭제된 occluder)는 2차가 덮는다. 2차의 보수성: WPO 제외, PDO는 깊이를 멀게만 밀고 마스크는 깊이를 덜 쓰므로 HZB가 실제보다 앞서지 않고, furthest는 `RoundDownF16`·상자 깊이는 `RoundUpF16`, 근평면 걸침은 보임, po2 여백 texel은 view 가장자리 clamp 복제다.
 - CPU 참조 함수(`Renderer/OcclusionCull.h` — `OcclusionBoxCull`·`OcclusionScreenRect`·`OcclusionMipLevelForRect`·`IsVisibleHzbReference`)가 같은 식을 갖는다. self-test는 읽어 온 HZB로 GPU 판정과 비교한다(27.8절).
 
@@ -100,4 +100,4 @@
 
 ### 27.9 남는 것
 
-- RS-T11: WPO bounds 확장(머티리얼 최대 WPO 변위가 생기면), 프리미티브별 occlusion 제외 플래그(하늘·배경 — UE `bAllowOcclusionCulling`), 그림자 view GPU culling, 여러 view 한 dispatch·multi-draw indirect(backend 최적화 — 15.2절), 인스턴스 occlusion query(UE `InstanceOcclusionQueryMask`).
+- RS-T11(WPO bounds는 53.5절 FU5에서 끝남): 그림자 view GPU culling, 여러 view 한 dispatch·multi-draw indirect(backend 최적화 — 15.2절), 인스턴스 occlusion query(UE `InstanceOcclusionQueryMask`).

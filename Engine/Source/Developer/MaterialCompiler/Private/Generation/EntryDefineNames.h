@@ -20,6 +20,7 @@ inline constexpr StringView EntryDefineNames[IrEntryCount] = {
     "NORMAL",
     "CUSTOM_OUTPUT_VERTEX",
     "CUSTOM_OUTPUT_VERTEX_PREVIOUS",
+    "LAYERED_SURFACE",
 };
 
 } // namespace rocks::material::detail

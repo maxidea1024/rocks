@@ -1,0 +1,125 @@
+// Renderer RS9b1b4b self-test material (Docs/Design/Renderer 32.6.12): SubsurfaceProfile with SP_SkinDefault (UE default values), opacity 0.6; base color (0.7, 0.6, 0.5), roughness 0.5.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-09b4-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-09b4-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-09b4-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-09b4-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "SubsurfaceProfile",
+                "subsurfaceProfile": {
+                  "assetId": "13278c43-2001-4393-a826-0fbb311c7d4b",
+                  "expectedClass": "SubsurfaceProfile"
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09b4-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.7,
+                  "g": 0.6,
+                  "b": 0.5,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09b4-0001-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09b4-0001-000000000005",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.6
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-09b4-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09b4-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09b4-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09b4-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09b4-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09b4-0001-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09b4-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09b4-0001-000000000002",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -5,12 +5,11 @@
 
 namespace rocks::graphics::d3d11 {
 
-TimestampReadState QueryTimestampSource::ReadTimestamps(uint32 first, uint32 count,
+TimestampReadState QueryTimestampSource::ReadTimestamps(TimestampRange range,
                                                         uint64* ticks) noexcept {
-    // slot 하나가 제출 하나이므로 구간의 slot은 첫 칸으로 정해진다.
     D3D11_QUERY_DATA_TIMESTAMP_DISJOINT interval = {};
-    HRESULT result = context->GetData(disjoint[first / MaxTimestampsPerFrame].Get(), &interval,
-                                      sizeof(interval), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+    HRESULT result = context->GetData(disjoint[range.slot].Get(), &interval, sizeof(interval),
+                                      D3D11_ASYNC_GETDATA_DONOTFLUSH);
     if (result == S_FALSE) {
         return TimestampReadState::NotReady;
     }
@@ -20,8 +19,8 @@ TimestampReadState QueryTimestampSource::ReadTimestamps(uint32 first, uint32 cou
         return TimestampReadState::Disjoint;
     }
 
-    for (uint32 index = 0; index < count; ++index) {
-        result = context->GetData(stamps[first + index].Get(), &ticks[index], sizeof(uint64),
+    for (uint32 index = 0; index < range.count; ++index) {
+        result = context->GetData(stamps[range.first + index].Get(), &ticks[index], sizeof(uint64),
                                   D3D11_ASYNC_GETDATA_DONOTFLUSH);
         if (result == S_FALSE) {
             return TimestampReadState::NotReady;
@@ -69,7 +68,8 @@ void D3D11Device::InitializeTimestamps() noexcept {
 
     D3D11_QUERY_DATA_TIMESTAMP_DISJOINT interval = {};
     if (PollQuery(calibrationDisjoint_.Get(), &interval, sizeof(interval)) != S_OK ||
-        interval.Frequency == 0 || !timestamps_.Reset(TimestampFrameSlots, MaxTimestampsPerFrame)) {
+        interval.Frequency == 0 ||
+        !timestamps_.Reset(TimestampSubmissions, TimestampQueryCount, MaxTimestampsPerSubmission)) {
         return;
     }
 

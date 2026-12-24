@@ -1,6 +1,7 @@
 #include "VulkanDeviceImpl.h"
 #include "VulkanFormats.h"
 
+#include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
 
 // 프레임 기록(CommandContext)과 EndFrame이다(Docs/Design/VulkanGraphics.ko.md 8·9·11절).
@@ -69,23 +70,36 @@ void VulkanDevice::Barrier(VkCommandBuffer buffer, VkImage image, VkImageLayout 
                                     0, nullptr, 0, nullptr, 1, &barrier);
 }
 
-void VulkanDevice::ResetTimestampSlots() noexcept {
-    resetThisFrame_ = 0;
-    usedThisFrame_ = 0;
+void VulkanDevice::ResetTimestampQueries() noexcept {
+    recordingQueries_ = TimestampRange{};
     if (queryPool_ == VK_NULL_HANDLE) {
         return;
     }
 
-    // 회수는 기록 밖에서만 한다. 그래서 이 기록이 여는 slot은 모두 지금 비어 있고, 다시 쓸 slot은
+    // 회수는 기록 밖에서만 한다. 그래서 이 기록은 지금 정한 구간 안에서만 query를 쓰고, 그 구간은
     // render pass 앞에서 초기화된다(render pass 안에서는 reset할 수 없다).
     HarvestTimestamps();
-    const uint32 perSlot = timestamps_.QueriesPerSlot();
-    for (uint32 slot = 0; slot < TimestampFrameSlots; ++slot) {
-        const uint32 bit = 1u << slot;
-        if ((dirtySlots_ & bit) != 0 && timestamps_.IsSlotFree(slot)) {
-            functions_.vkCmdResetQueryPool(frame_, queryPool_, slot * perSlot, perSlot);
-            resetThisFrame_ |= bit;
-        }
+    recordingQueries_ = timestamps_.NextRange();
+    // 앞 제출이 초기화하고 쓰지 않은 칸은 다시 초기화하지 않는다.
+    const uint32 start = recordingQueries_.first;
+    const uint32 end = start + recordingQueries_.count;
+    const uint32 cleanEnd = cleanQueries_.first + cleanQueries_.count;
+    const uint32 first = start >= cleanQueries_.first && start < cleanEnd ? cleanEnd : start;
+    if (first < end) {
+        functions_.vkCmdResetQueryPool(frame_, queryPool_, first, end - first);
+    }
+
+    recordingQueries_.count = math::Max(first, end) - start;
+}
+
+void VulkanDevice::SettleTimestampQueries(uint64 fence, bool submitted) noexcept {
+    // 제출하지 못했으면 초기화도 실행되지 않았다. 다음 기록이 처음부터 다시 초기화한다.
+    const uint32 used = timestamps_.OpenRange().count;
+    timestamps_.Close(fence, submitted);
+    cleanQueries_ = TimestampRange{};
+    if (submitted) {
+        cleanQueries_.first = recordingQueries_.first + used;
+        cleanQueries_.count = recordingQueries_.count - used;
     }
 }
 
@@ -146,7 +160,7 @@ Result<void> VulkanDevice::BeginRecording() noexcept {
     }
 
     descriptorsDirty_ = true;
-    ResetTimestampSlots();
+    ResetTimestampQueries();
     return Result<void>::Success();
 }
 
@@ -314,8 +328,7 @@ Result<GpuFencePoint> VulkanDevice::EndFrame() noexcept {
         commands_[frameRecord_].fenceValue = fenceValue_;
         constantRing_.CloseBatch(fenceValue_);
         AssignPendingRetires(fenceValue_);
-        timestamps_.Close(fenceValue_, false);
-        dirtySlots_ |= usedThisFrame_;
+        SettleTimestampQueries(fenceValue_, false);
         SettleTracking(false);
         return FailWith<GpuFencePoint>("vkEndCommandBuffer", result);
     }
@@ -346,8 +359,7 @@ Result<GpuFencePoint> VulkanDevice::EndFrame() noexcept {
         commands_[frameRecord_].fenceValue = RetainUntilDestructionFence;
         constantRing_.CloseBatch(RetainUntilDestructionFence);
         AssignPendingRetires(RetainUntilDestructionFence);
-        timestamps_.Close(RetainUntilDestructionFence, false);
-        dirtySlots_ |= usedThisFrame_;
+        SettleTimestampQueries(RetainUntilDestructionFence, false);
         SettleTracking(false);
         return Result<GpuFencePoint>::Failure(uploads ? signaled.Error() : uploads.Error());
     }
@@ -356,8 +368,7 @@ Result<GpuFencePoint> VulkanDevice::EndFrame() noexcept {
     commands_[frameRecord_].fenceValue = value;
     constantRing_.CloseBatch(value);
     AssignPendingRetires(value);
-    timestamps_.Close(value, true);
-    dirtySlots_ = (dirtySlots_ & ~resetThisFrame_) | usedThisFrame_;
+    SettleTimestampQueries(value, true);
     SettleTracking(true);
     if (acquired != VK_NULL_HANDLE) {
         ReturnAcquireSemaphore(acquired, value);

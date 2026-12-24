@@ -1,0 +1,299 @@
+#include "RendererTestMaterials.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <RenderBase/RenderLane.h>
+#include <RenderData/RendererFramePacket.h>
+#include <Renderer/RenderScene.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererSystemSettings.h>
+#include <Renderer/SkyLightTimeSlice.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <Task/WorkerScheduler.h>
+#include <TestSupport/Test.h>
+
+// 하늘 메시 시험이다(Docs/Design/Renderer 53.2절 FU2): 하늘 section의 항목, 주 pass·capture 표시
+// 플래그, 대기 pass의 하늘 화소 건너뛰기, capture view의 대기, 실시간 sky light capture 주기.
+using namespace rocks;
+
+namespace sky_mesh_tests_file {
+
+using render::MeshPass;
+using render::RenderInstanceAdd;
+using render::RenderInstanceId;
+using render::RenderMaterialId;
+using render::RenderMeshId;
+using render::RenderSceneId;
+
+constexpr RenderSceneId Scene{17, 1, 0};
+constexpr RenderMeshId Mesh{SlotHandle{0, 1}};
+constexpr uint32 SkyResolution = 32;
+
+RenderInstanceId Instance(uint32 index) noexcept {
+    return RenderInstanceId{SlotHandle{index, 1}};
+}
+
+RenderMaterialId Material(uint32 index) noexcept {
+    return RenderMaterialId{SlotHandle{index, 1}};
+}
+
+// 행의 pass 항목 수다.
+uint32 ItemCount(const render::RenderScene& scene, uint32 row, MeshPass pass) noexcept {
+    uint32 count = 0;
+    for (const render::DrawItemKey& item : scene.DrawItems(row)) {
+        count += item.pass == pass ? 1u : 0u;
+    }
+
+    return count;
+}
+
+uint32 InstanceTotal(const Array<render::InstanceBatch>& batches) noexcept {
+    uint32 count = 0;
+    for (const render::InstanceBatch& batch : batches) {
+        count += batch.count;
+    }
+
+    return count;
+}
+
+// 렌더러와 머티리얼 둘(0 보통 불투명, 1 하늘)·메시·view 하나다. 인스턴스 0은 불투명 판, 1은 하늘
+// 메시다(둘 다 카메라를 감싼다 — 어느 방향 view에도 보인다).
+struct SkyBench {
+    SkyBench() noexcept
+        : scheduler(allocator), renderer(allocator, {&scheduler, render::DefaultFrameSlots}),
+          surface(allocator, {}), sky(allocator, SkyOptions()) {
+        renderer.SetMaterialContext(&context.context);
+        stream.buffer = render::RenderBufferRef{SlotHandle{0, 1}};
+        stream.stride = 12;
+        section = render::RenderMeshSection{0, 36};
+        mesh.streams = Span<const render::RenderVertexStreamDesc>(&stream, 1);
+        mesh.indices.buffer = render::RenderBufferRef{SlotHandle{1, 1}};
+        mesh.sections = Span<const render::RenderMeshSection>(&section, 1);
+        mesh.bounds.extent = Vec3d(500.0, 500.0, 500.0);
+        mesh.bounds.sphereRadius = 866.1;
+        view.id = render::ViewId{SlotHandle{0, 1}};
+        view.renderSize = IntVec2(64, 64);
+        view.bufferSize = IntVec2(64, 64);
+        ready = surface.ready && sky.ready;
+    }
+
+    static renderer_test::TestMaterialOptions SkyOptions() noexcept {
+        renderer_test::TestMaterialOptions options;
+        options.isSky = true;
+        return options;
+    }
+
+    static render::RenderInstanceDesc InstanceWith(const RenderMaterialId& material,
+                                                   uint32 extraFlags) noexcept {
+        render::RenderInstanceDesc desc;
+        desc.mesh = Mesh;
+        desc.localToWorld = Mat4d::Identity();
+        desc.sectionMaterials = Span<const RenderMaterialId>(&material, 1);
+        desc.flags |= extraFlags;
+        return desc;
+    }
+
+    // 첫 프레임이다: 머티리얼·메시·인스턴스를 넣고 changes의 나머지(광원 등)를 함께 적용한다.
+    bool Start(render::SceneChangeList changes, uint32 surfaceFlags, uint32 skyFlags) noexcept {
+        const render::RenderMaterialAdd materialAdds[] = {{surfaceId, surface.Desc()},
+                                                          {skyId, sky.Desc()}};
+        const render::RenderMeshAdd meshAdds[] = {{Mesh, mesh}};
+        const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(surfaceId, surfaceFlags)},
+                                          {Instance(1), InstanceWith(skyId, skyFlags)}};
+        changes.materialAdds = materialAdds;
+        changes.meshAdds = meshAdds;
+        changes.adds = adds;
+        return Frame(changes);
+    }
+
+    bool Frame(const render::SceneChangeList& changes) noexcept {
+        render::RendererFramePacket packet;
+        packet.scene = Scene;
+        packet.changes = changes;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        return renderer.ApplyFrame(packet, renderer.FrameNumber() + 1).IsOk();
+    }
+
+    SystemAllocator allocator;
+    WorkerScheduler scheduler;
+    render::Renderer renderer;
+    renderer_test::TestMaterialContext context;
+    renderer_test::TestMaterial surface;
+    renderer_test::TestMaterial sky;
+    const RenderMaterialId surfaceId = Material(0);
+    const RenderMaterialId skyId = Material(1);
+    render::RenderVertexStreamDesc stream;
+    render::RenderMeshSection section;
+    render::RenderMeshDesc mesh;
+    render::ViewDesc view;
+    bool ready = false;
+};
+
+render::SceneChangeList WithAtmosphere(bool renderInMainPass) noexcept {
+    render::SceneChangeList changes;
+    changes.skyAtmosphereChanged = true;
+    changes.skyAtmosphere.present = true;
+    changes.skyAtmosphere.renderInMainPass = renderInMainPass;
+    return changes;
+}
+
+render::RenderSkyLightDesc RealTimeSky() noexcept {
+    render::RenderSkyLightDesc sky;
+    sky.present = true;
+    sky.source = render::RenderSkyLightSource::CapturedScene;
+    sky.realTimeCapture = true;
+    sky.cubemapResolution = SkyResolution;
+    return sky;
+}
+
+// 시험 1: 하늘 section은 Sky·Wireframe·hit proxy 항목만 갖는다. view의 하늘 묶음은 base 묶음과
+// 떨어져 있고 대기 상수에 하늘 화소를 건너뛰는 표지가 켜진다.
+TEST(SkyMesh_ItemsAndViewBatches) {
+    SkyBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Start(WithAtmosphere(true), 0, 0));
+    const render::RenderScene* scene = bench.renderer.FindScene(Scene);
+    REQUIRE(scene != nullptr);
+    CHECK(scene->HasSkySections());
+    CHECK(scene->DrawItems(1).Size() == 3);
+    CHECK(ItemCount(*scene, 1, MeshPass::Sky) == 1);
+    CHECK(ItemCount(*scene, 1, MeshPass::Wireframe) == 1);
+    CHECK(ItemCount(*scene, 1, MeshPass::HitProxy) == 1);
+    CHECK(ItemCount(*scene, 0, MeshPass::Sky) == 0 &&
+          ItemCount(*scene, 0, MeshPass::BasePass) == 1);
+
+    REQUIRE(bench.renderer.Views().Size() == 1);
+    const render::RenderViewResult& view = bench.renderer.Views()[0];
+    CHECK(InstanceTotal(view.baseBatches) == 1 && InstanceTotal(view.skyBatches) == 1);
+    CHECK(view.skyBatches[0].material == bench.skyId);
+    CHECK(view.hasSkyMaterial && view.skyAtmosphereMainPass);
+    CHECK((view.skyAtmosphereConstants.atmosphereFlags.x &
+           render::SkyAtmosphereFlagSkipSkyPixels) != 0);
+
+    // 하늘 메시를 지우면 대기가 다시 하늘을 그린다.
+    const RenderInstanceId removes[] = {Instance(1)};
+    render::SceneChangeList removal;
+    removal.removes = removes;
+    REQUIRE(bench.Frame(removal));
+    const render::RenderViewResult& bare = bench.renderer.Views()[0];
+    CHECK(!scene->HasSkySections() && !bare.hasSkyMaterial && bare.skyBatches.IsEmpty());
+    CHECK((bare.skyAtmosphereConstants.atmosphereFlags.x &
+           render::SkyAtmosphereFlagSkipSkyPixels) == 0);
+}
+
+// 시험 2: 주 pass에 그리지 않는 인스턴스는 깊이·base·하늘 묶음에서 빠지고 custom depth에는 남는다.
+TEST(SkyMesh_NoMainPassKeepsCustomDepth) {
+    SkyBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Start(WithAtmosphere(true), render::RenderInstanceNoMainPass,
+                        render::RenderInstanceNoMainPass));
+    const render::RenderViewResult& hidden = bench.renderer.Views()[0];
+    CHECK(hidden.visibleRows.Size() == 2);
+    CHECK(hidden.batches.IsEmpty() && hidden.baseBatches.IsEmpty() && hidden.skyBatches.IsEmpty());
+    CHECK(!hidden.hasSkyMaterial);
+
+    // 플래그만 바꿔도 다음 프레임에 돌아온다(항목은 다시 만들지 않는다).
+    const render::RenderScene* scene = bench.renderer.FindScene(Scene);
+    REQUIRE(scene != nullptr);
+    const uint64 rebuilds = scene->DrawItemRebuilds();
+    const render::RenderInstanceFlagsUpdate shown[] = {
+        {Instance(0), scene->Flags(0) & ~static_cast<uint32>(render::RenderInstanceNoMainPass)},
+        {Instance(1), scene->Flags(1) & ~static_cast<uint32>(render::RenderInstanceNoMainPass)}};
+    render::SceneChangeList changes;
+    changes.flagUpdates = shown;
+    REQUIRE(bench.Frame(changes));
+    const render::RenderViewResult& visible = bench.renderer.Views()[0];
+    CHECK(InstanceTotal(visible.baseBatches) == 1 && InstanceTotal(visible.skyBatches) == 1);
+    CHECK(scene->DrawItemRebuilds() == rebuilds);
+}
+
+// 시험 3: 실시간 sky light는 하늘 메시가 있으면 face view 여섯으로 그 메시만 찍는다. 노출은
+// 2⁻⁴이고, 시간 분할이면 12프레임마다 다시 찍는다. 대기의 주 pass 표시는 capture view에 뜻이 없다.
+TEST(SkyMesh_RealTimeSkyLightCapture) {
+    SkyBench bench;
+    REQUIRE(bench.ready);
+    render::SceneChangeList first = WithAtmosphere(false);
+    first.skyLightChanged = true;
+    first.skyLight = RealTimeSky();
+    REQUIRE(bench.Start(first, 0, 0));
+    const render::SkyLightFrame& frame = bench.renderer.SkyLight();
+    CHECK(frame.present && frame.sceneCapture && frame.skyMeshes && frame.captureViews);
+    CHECK(!frame.atmosphere && !frame.cloud);
+    REQUIRE(bench.renderer.Views().Size() == 1 + render::ReflectionCaptureFaceCount);
+    CHECK(!bench.renderer.Views()[0].skyAtmosphereMainPass);
+    uint32 skyFaces = 0;
+    for (uint32 face = 0; face < render::ReflectionCaptureFaceCount; ++face) {
+        const render::RenderViewResult& view = bench.renderer.Views()[1 + face];
+        CHECK(view.skyLightCapture && view.reflectionCapture && view.captureFace == face);
+        CHECK(view.view.preExposure == frame.exposure && frame.exposure == 1.0f / 16.0f);
+        CHECK(view.constants.reflectionCaptureParameters.x == 1u);
+        CHECK(view.batches.IsEmpty() && view.baseBatches.IsEmpty() &&
+              view.translucentBatches.IsEmpty());
+        CHECK(view.skyAtmosphereMainPass);
+        skyFaces += InstanceTotal(view.skyBatches);
+    }
+
+    CHECK(skyFaces == render::ReflectionCaptureFaceCount);
+
+    // 열한 프레임은 쉬고 열두 번째에 다시 찍는다.
+    for (uint32 index = 1; index < render::SkyLightTimeSliceStateCount; ++index) {
+        REQUIRE(bench.Frame(render::SceneChangeList{}));
+        CHECK(bench.renderer.SkyLight().sceneCapture && !bench.renderer.SkyLight().captureViews);
+    }
+
+    REQUIRE(bench.Frame(render::SceneChangeList{}));
+    CHECK(bench.renderer.SkyLight().captureViews);
+
+    // 시간 분할을 끄면 매 프레임이다.
+    render::RendererSystemSettings settings;
+    settings.skyLightTimeSlice.enabled = false;
+    bench.renderer.SetSystemSettings(settings);
+    for (uint32 index = 0; index < 2; ++index) {
+        REQUIRE(bench.Frame(render::SceneChangeList{}));
+        CHECK(bench.renderer.SkyLight().captureViews);
+    }
+
+    // 하늘 메시가 없으면 대기 capture 계산으로 돌아간다.
+    const RenderInstanceId removes[] = {Instance(1)};
+    render::SceneChangeList removal;
+    removal.removes = removes;
+    REQUIRE(bench.Frame(removal));
+    CHECK(!bench.renderer.SkyLight().sceneCapture && bench.renderer.SkyLight().atmosphere);
+}
+
+// 시험 4: 실시간 capture 표시를 끈 하늘 메시는 face view에 없고, 대기가 그 하늘을 그린다. 장면
+// capture(실시간 아님)는 반사 capture 표시를 본다.
+TEST(SkyMesh_CaptureVisibilityFlags) {
+    SkyBench bench;
+    REQUIRE(bench.ready);
+    render::SceneChangeList first = WithAtmosphere(true);
+    first.skyLightChanged = true;
+    first.skyLight = RealTimeSky();
+    REQUIRE(bench.Start(first, render::RenderInstanceNoReflectionCapture,
+                        render::RenderInstanceNoRealTimeSkyCapture));
+    REQUIRE(bench.renderer.Views().Size() == 1 + render::ReflectionCaptureFaceCount);
+    const render::RenderViewResult& main = bench.renderer.Views()[0];
+    CHECK(InstanceTotal(main.baseBatches) == 1 && main.hasSkyMaterial);
+    for (uint32 face = 0; face < render::ReflectionCaptureFaceCount; ++face) {
+        const render::RenderViewResult& view = bench.renderer.Views()[1 + face];
+        CHECK(view.skyBatches.IsEmpty() && !view.hasSkyMaterial);
+        CHECK((view.skyAtmosphereConstants.atmosphereFlags.x &
+               render::SkyAtmosphereFlagSkipSkyPixels) == 0);
+    }
+
+    render::SceneChangeList captured;
+    captured.skyLightChanged = true;
+    captured.skyLight = RealTimeSky();
+    captured.skyLight.realTimeCapture = false;
+    REQUIRE(bench.Frame(captured));
+    CHECK(bench.renderer.SkyLight().captureViews && !bench.renderer.SkyLight().skyMeshes);
+    REQUIRE(bench.renderer.Views().Size() == 1 + render::ReflectionCaptureFaceCount);
+    for (uint32 face = 0; face < render::ReflectionCaptureFaceCount; ++face) {
+        const render::RenderViewResult& view = bench.renderer.Views()[1 + face];
+        CHECK(view.baseBatches.IsEmpty() && InstanceTotal(view.skyBatches) == 1);
+        CHECK(view.view.preExposure == 1.0f);
+    }
+}
+
+} // namespace sky_mesh_tests_file

@@ -10,6 +10,7 @@ void FillEditorViewSettings(render::ViewDesc& view) noexcept {
     view.renderPath = render::RenderPathSetting();
     // TAA 방식은 설정 render.temporal_aa.upsampling이다(29.9절 RS6d2).
     view.post.temporalUpsampling = render::TemporalUpsamplingSetting();
+    render::FillPostAntiAliasingSettings(view.post);
     // Subsurface 투과 기준 거리·산란·해상도·표본·Burley AFIS다(32.3절·32.6.13절·32.8절·32.9.2절).
     view.subsurfaceTransmittanceDistance = render::SubsurfaceTransmittanceDistanceSetting();
     view.subsurfaceEnable = render::SubsurfaceEnableSetting();
@@ -58,6 +59,7 @@ render::SceneFrameSettings EditorSceneFrameSettings() noexcept {
     settings.sparseVolumeTextureStreaming = render::SparseVolumeTextureStreamingSetting();
     settings.terrain = render::TerrainRenderSettingsFromCVars();
     settings.postChain = render::PostChainSettingsFromCVars();
+    settings.system = render::RendererSystemSettingsFromCVars();
     return settings;
 }
 

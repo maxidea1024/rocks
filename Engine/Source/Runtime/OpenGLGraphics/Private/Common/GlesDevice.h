@@ -310,7 +310,7 @@ public:
 // 묶음을 무효로 한다.
 class GlesTimestampSource final : public TimestampSource {
 public:
-    TimestampReadState ReadTimestamps(uint32 first, uint32 count, uint64* ticks) noexcept override;
+    TimestampReadState ReadTimestamps(TimestampRange range, uint64* ticks) noexcept override;
 
     const GlesFunctions* gl = nullptr;
     const GlesTimerQueryFunctions* timer = nullptr;
@@ -670,9 +670,9 @@ private:
     GLuint readVertexArray_ = 0;
     GLuint readSampler_ = 0;
     GlesTimerQueryFunctions timer_;
-    // GPU 계측(GX9): timestamp query 묶음(slot × 프레임당 한도)과 프레임 slot 장부다. GL_TIMESTAMP
+    // GPU 계측(GX9): timestamp query 묶음과 제출별 구간 장부다. GL_TIMESTAMP
     // 값의 단위는 ns다.
-    static constexpr uint32 TimestampQueryCount = TimestampFrameSlots * MaxTimestampsPerFrame;
+    static constexpr uint32 TimestampQueryCount = TimestampPoolQueries;
     static constexpr uint64 TimestampNanosecondFrequency = 1000000000;
     GLuint timestampQueries_[TimestampQueryCount] = {};
     GlesTimestampSource timestampSource_;

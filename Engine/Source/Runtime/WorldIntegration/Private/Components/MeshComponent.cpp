@@ -285,6 +285,15 @@ void MeshComponent::MarkRenderPrimitiveTransformDirty() noexcept {
     }
 }
 
+void MeshComponent::ResetSceneVelocity() noexcept {
+    if (renderPrimitiveGeneration_ != 0 && HasWorld()) {
+        if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>()) {
+            scene->ResetSceneVelocity(
+                RenderPrimitiveId{SlotHandle{renderPrimitiveIndex_, renderPrimitiveGeneration_}});
+        }
+    }
+}
+
 void MeshComponent::MarkRenderPrimitiveLodDirty() noexcept {
     if (renderPrimitiveGeneration_ != 0 && HasWorld()) {
         if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>()) {

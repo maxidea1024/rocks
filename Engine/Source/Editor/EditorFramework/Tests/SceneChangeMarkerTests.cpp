@@ -60,6 +60,7 @@ TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::reflectionCaptureRemoves));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::reflectionCaptureAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::reflectionCaptureUpdates));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::reflectionCaptureRefreshes));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::decalRemoves));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::decalAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::decalUpdates));

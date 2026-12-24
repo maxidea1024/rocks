@@ -110,6 +110,9 @@ struct MaterialShaderTraitsFixed {
         TranslucencyLightingMode::SurfacePerPixelLighting;
     bool translucentCustomDepthWrites = false;
     bool postPreExposedOutput = false;
+    bool isSky = false;
+    bool alwaysEvaluatesWpo = false;
+    bool responsiveAntialiasing = false;
 };
 
 } // namespace rocks::material

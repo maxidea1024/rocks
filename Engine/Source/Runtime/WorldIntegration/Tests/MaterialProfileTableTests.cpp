@@ -1,4 +1,5 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -9,14 +10,17 @@
 #include <Material/MaterialReferenceTables.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
+#include <Material/ToonProfile.generated.h>
+#include <Material/ToonProfile.h>
+#include <MaterialSchema/ToonProfileDefaults.h>
 #include <Object/ConstructionContext.h>
 #include <TestSupport/Test.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <WorldIntegration/Materials/MaterialProfileTable.h>
 
-// 렌더 머티리얼 subsurface profile 표 시험이다(Docs/Design/Renderer 32.6.12절 RS9b1b4a —
-// MaterialRenderCache가 쓰는 칸·override 풀기).
+// 렌더 머티리얼 subsurface·toon profile 표 시험이다(Docs/Design/Renderer 32.6.12절 RS9b1b4a,
+// ToonShading 5절 — MaterialRenderCache가 쓰는 칸·override 풀기).
 using namespace rocks;
 
 namespace material_profile_table_tests_file {
@@ -29,9 +33,14 @@ constexpr uint64 ClearInstanceId = 0x9a3;
 constexpr uint64 ProfileAId = 0x9a4;
 constexpr uint64 ProfileBId = 0x9a5;
 constexpr uint64 TextureId = 0x9a6;
+constexpr uint64 ToonAId = 0x9a7;
+constexpr uint64 ToonBId = 0x9a8;
 // profile마다 다른 평균 자유 경로 거리다(값 복사 확인).
 constexpr float ProfileADistance = 0.25f;
 constexpr float ProfileBDistance = 0.75f;
+// toon profile마다 다른 그림자 소멸 계수다.
+constexpr float ToonAExtinction = 3.0f;
+constexpr float ToonBExtinction = 7.0f;
 
 // 패키지와 대표 에셋 T(Id() = 패키지 id)를 한 트랜잭션으로 만든다.
 template <class T>
@@ -129,13 +138,53 @@ struct ProfileScene {
             return tables;
         }
 
-        return BuildMaterialProfileTable(source, access, owner.subsurfaceProfiles.View(), material,
-                                         out);
+        return BuildMaterialProfileTable(source, access, owner.subsurfaceProfiles.View(),
+                                         owner.toonProfiles.View(), material, out);
+    }
+
+    // 루트에 toon profile 칸 A·B를, override 인스턴스에 B override를 더한다. A는 ramp가 비어 있고
+    // 확산 offset texture가 있다. B는 확산 ramp의 r과 간접 반사 ramp에 키가 있다.
+    bool MakeToon() noexcept {
+        ObjectRegistry& source = *env.source;
+        const ObjectAccessContext access = source.OwnerAccess();
+        toonA = MakeProfileAsset<ToonProfile>(env, ToonAId, packages[7]);
+        toonB = MakeProfileAsset<ToonProfile>(env, ToonBId, packages[8]);
+        return !toonA.IsNull() && !toonB.IsNull() &&
+               asset_test::WithBorrow<ToonProfile>(
+                   source, toonA,
+                   [&](ToonProfile& value) noexcept {
+                       value.shadowExtinction = ToonAExtinction;
+                       return source
+                           .SetReference(access, toonA, value.diffuseRampOffsetTexture, texture)
+                           .IsOk();
+                   }) &&
+               asset_test::WithBorrow<ToonProfile>(
+                   source, toonB,
+                   [](ToonProfile& value) noexcept {
+                       value.shadowExtinction = ToonBExtinction;
+                       value.diffuseRampIncludesShadow = true;
+                       return value.diffuseRamp.r.TryAddKey(0.0f, 0.5f).IsOk() &&
+                              value.specularIndirectRamp.curve.TryAddKey(0.0f, 1.0f).IsOk() &&
+                              value.specularIndirectRamp.curve.TryAddKey(1.0f, 0.0f).IsOk();
+                   }) &&
+               asset_test::WithBorrow<Material>(
+                   source, root,
+                   [&](Material& value) noexcept {
+                       return source.AddReference(access, root, value.toonProfiles, toonA).IsOk() &&
+                              source.AddReference(access, root, value.toonProfiles, toonB).IsOk();
+                   }) &&
+               asset_test::WithBorrow<MaterialInstance>(
+                   source, overrideInstance, [&](MaterialInstance& value) noexcept {
+                       value.overrideToonProfile = true;
+                       return source
+                           .SetReference(access, overrideInstance, value.toonProfileOverride, toonB)
+                           .IsOk();
+                   });
     }
 
     asset_test::AssetEnv& env;
     SystemAllocator allocator;
-    RootRef<Object> packages[7];
+    RootRef<Object> packages[9];
     ObjectHandle root;
     ObjectHandle overrideInstance;
     ObjectHandle inheritInstance;
@@ -143,6 +192,8 @@ struct ProfileScene {
     ObjectHandle profileA;
     ObjectHandle profileB;
     ObjectHandle texture;
+    ObjectHandle toonA;
+    ObjectHandle toonB;
 };
 
 // 루트는 칸 A·B(값 복사)이고 override가 없다. override 인스턴스는 칸이 그대로이고 override가 B다.
@@ -192,24 +243,100 @@ TEST(WorldIntegration_MaterialProfileTableRejectsBrokenSlots) {
     REQUIRE(table.assets.Size() == 2 && !table.overrideProfile.IsNull());
 
     const ObjectHandle nullSlot[2] = {scene.profileA, ObjectHandle{}};
-    auto missing = BuildMaterialProfileTable(source, access, Span<const ObjectHandle>(nullSlot, 2),
-                                             scene.overrideInstance, table);
+    auto missing =
+        BuildMaterialProfileTable(source, access, Span<const ObjectHandle>(nullSlot, 2),
+                                  Span<const ObjectHandle>(), scene.overrideInstance, table);
     REQUIRE(!missing);
     CHECK(missing.Error() == ErrorCode::NotFound);
     CHECK(table.assets.IsEmpty() && table.settings.IsEmpty() && table.overrideProfile.IsNull());
 
     const ObjectHandle wrongType[1] = {scene.texture};
     auto wrong = BuildMaterialProfileTable(source, access, Span<const ObjectHandle>(wrongType, 1),
-                                           scene.root, table);
+                                           Span<const ObjectHandle>(), scene.root, table);
     CHECK(!wrong);
     CHECK(table.assets.IsEmpty());
 
     // 칸이 없는 머티리얼도 override는 푼다(override 인스턴스).
-    auto empty = BuildMaterialProfileTable(source, access, Span<const ObjectHandle>(),
-                                           scene.overrideInstance, table);
+    auto empty =
+        BuildMaterialProfileTable(source, access, Span<const ObjectHandle>(),
+                                  Span<const ObjectHandle>(), scene.overrideInstance, table);
     REQUIRE(empty);
     CHECK(table.assets.IsEmpty());
     CHECK(table.overrideProfile == asset_test::FixedId(ProfileBId));
+}
+
+// toon profile도 칸 순서·override 상속이 같다. 키가 없는 ramp는 기본 ramp이고, 색 ramp에 키가
+// 하나라도 있으면 커브 값(키가 없는 채널은 0)을 쓴다. 텍스처는 에셋 id로만 남는다(렌더 텍스처는
+// 캐시가 채운다).
+TEST(WorldIntegration_MaterialProfileTableToonProfiles) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ProfileScene scene(env);
+    REQUIRE(scene.Make() && scene.MakeToon());
+    MaterialProfileTable table(scene.allocator);
+
+    REQUIRE(scene.Build(scene.root, table));
+    REQUIRE(table.toonAssets.Size() == 2 && table.toonProfiles.Size() == 2);
+    CHECK(table.toonAssets[0] == asset_test::FixedId(ToonAId));
+    CHECK(table.toonAssets[1] == asset_test::FixedId(ToonBId));
+    CHECK(table.toonOverride.IsNull() && !table.toonOverrideProfile);
+    REQUIRE(table.toonProfiles[0] && table.toonProfiles[1]);
+    const ToonProfileRenderData& a = *table.toonProfiles[0];
+    const ToonProfileRenderData& b = *table.toonProfiles[1];
+    CHECK(a.settings.shadowExtinction == ToonAExtinction);
+    CHECK(!a.settings.diffuseRampIncludesShadow);
+    CHECK(b.settings.shadowExtinction == ToonBExtinction);
+    CHECK(b.settings.diffuseRampIncludesShadow);
+    CHECK(a.patternAssets[0] == asset_test::FixedId(TextureId));
+    CHECK(a.patternAssets[1].IsNull() && a.patternAssets[2].IsNull());
+    CHECK(a.patterns[0].texture.IsNull());
+    CHECK(b.patternAssets[0].IsNull());
+
+    constexpr uint32 Samples = render::RenderToonRampSamples;
+    constexpr float Tolerance = 1.0e-5f;
+    bool defaults = true;
+    bool keyed = true;
+    for (uint32 index = 0; index < Samples; ++index) {
+        const float position = static_cast<float>(index) / static_cast<float>(Samples - 1);
+        const float diffuse =
+            material::EvaluateToonRampKeys(material::ToonDefaultDiffuseRamp(), position);
+        const float specular =
+            material::EvaluateToonRampKeys(material::ToonDefaultSpecularRamp(), position);
+        const render::RenderToonRampSample& first = a.ramp[index];
+        defaults = defaults && first.diffuse[0] == diffuse && first.diffuse[2] == diffuse &&
+                   first.specular[0] == specular && first.specular[2] == specular &&
+                   math::Abs(first.hatching - position) <= Tolerance &&
+                   math::Abs(first.specularIndirect - position) <= Tolerance;
+        const render::RenderToonRampSample& second = b.ramp[index];
+        keyed = keyed && second.diffuse[0] == 0.5f && second.diffuse[1] == 0.0f &&
+                second.diffuse[2] == 0.0f && second.specular[1] == specular &&
+                math::Abs(second.specularIndirect - (1.0f - position)) <= Tolerance;
+    }
+
+    CHECK(defaults);
+    CHECK(keyed);
+
+    REQUIRE(scene.Build(scene.overrideInstance, table));
+    CHECK(table.toonAssets.Size() == 2);
+    CHECK(table.toonOverride == asset_test::FixedId(ToonBId));
+    REQUIRE(table.toonOverrideProfile);
+    CHECK(table.toonOverrideProfile->settings.shadowExtinction == ToonBExtinction);
+    // subsurface override를 끊은 손자도 toon override는 물려받는다(둘은 따로 푼다).
+    REQUIRE(scene.Build(scene.clearInstance, table));
+    CHECK(table.overrideProfile.IsNull());
+    CHECK(table.toonOverride == asset_test::FixedId(ToonBId));
+
+    // null 칸은 NotFound이고 앞서 채운 표를 지운다.
+    ObjectRegistry& source = *env.source;
+    const ObjectHandle nullSlot[2] = {scene.toonA, ObjectHandle{}};
+    auto missing = BuildMaterialProfileTable(
+        source, source.OwnerAccess(), Span<const ObjectHandle>(),
+        Span<const ObjectHandle>(nullSlot, 2), scene.overrideInstance, table);
+    REQUIRE(!missing);
+    CHECK(missing.Error() == ErrorCode::NotFound);
+    CHECK(table.toonAssets.IsEmpty() && table.toonProfiles.IsEmpty());
+    CHECK(table.toonOverride.IsNull() && !table.toonOverrideProfile);
 }
 
 } // namespace material_profile_table_tests_file

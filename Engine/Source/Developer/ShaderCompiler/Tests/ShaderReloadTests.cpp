@@ -365,13 +365,14 @@ TEST(ShaderLibraryReloader_RebuildsDependentsAndKeepsTheOldLibraryOnFailure) {
     // 0·모르는 비트는 Build가 거부한다.
     REQUIRE(red.Size() > 10);
     CHECK(red[10] == ShaderRenderPathForwardPlus);
-    for (const uint32 invalid : {0u, 1u << 2}) {
+    for (const uint32 invalid : {0u, 1u << 3}) {
         ShaderLibraryReloaderDesc bad = desc;
         bad.renderPaths = invalid;
         ShaderLibraryReloader rejected(bad);
         ShaderLibraryCookReport ignored(TestAllocator());
         CHECK(rejected.Build("D3D12_SM6", ignored).Error() == ErrorCode::InvalidArgument);
     }
+
     CHECK(libraries.CopyLibrary("VULKAN_SM5", red).Error() == ErrorCode::NotFound);
 
     // 의존 지도: include는 그것을 읽은 타입만, Platform.rsh는 둘 다.

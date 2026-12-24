@@ -501,8 +501,8 @@ Result<IrValueId> IrBuilder::Intern(IrValue value) noexcept {
     IrFrequency frequency = value.op == IrOp::Extern || value.op == IrOp::Parameter ||
                                     value.op == IrOp::CollectionValue ||
                                     value.op == IrOp::SubsurfaceProfile ||
-                                    value.op == IrOp::Texture || value.op == IrOp::Pending ||
-                                    value.op == IrOp::CustomCall
+                                    value.op == IrOp::ToonProfile || value.op == IrOp::Texture ||
+                                    value.op == IrOp::Pending || value.op == IrOp::CustomCall
                                 ? value.frequency
                                 : IrFrequency::Constant;
     for (uint8 index = 0; index < value.operandCount; ++index) {
@@ -1384,6 +1384,16 @@ Result<IrValueId> IrBuilder::SubsurfaceProfile(Guid profile) noexcept {
     IrValue value;
     value.type = IrFloat(1);
     value.op = IrOp::SubsurfaceProfile;
+    value.frequency = IrFrequency::Uniform;
+    value.immediate[0] = profile.high;
+    value.immediate[1] = profile.low;
+    return Intern(value);
+}
+
+Result<IrValueId> IrBuilder::ToonProfile(Guid profile) noexcept {
+    IrValue value;
+    value.type = IrFloat(1);
+    value.op = IrOp::ToonProfile;
     value.frequency = IrFrequency::Uniform;
     value.immediate[0] = profile.high;
     value.immediate[1] = profile.low;

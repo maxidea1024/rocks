@@ -89,6 +89,9 @@ struct UpscaleInputs {
     GraphTexture depth{};
     GraphTexture motion{};
     GraphTexture exposure{};
+    // 장면 스텐실 읽기 view다(내장 temporal — RendererStencilResponsiveAA bit가 켜진 화소는 이력을
+    // 덜 쓴다, 53.8절). null이면 그런 화소가 없다.
+    GraphTextureView stencil{};
     GraphTexture reactiveMask{};
     GraphTexture transparencyMask{};
     // 출력: 스왑체인이 null이 아니면 그 스왑체인, 아니면 outputTexture(RendererDisplayFormat 렌더
@@ -156,13 +159,14 @@ public:
     virtual void RetireView(ViewId view) noexcept = 0;
 };
 
-// 내장 spatial 업스케일러다(UE ISpatialUpscaler::AddDefaultUpscalePass — Nearest·Bilinear·
-// Catmull-Rom). 입력은 sRGB 부호화 LDR이고 출력은 sRGB view 대상에 선형으로 되돌려 쓴다.
-// request·slot은 OpenPostChain의 upscaleRequest·upscaleInputSlot이다.
+// 내장 spatial 업스케일러다(UE ISpatialUpscaler::AddDefaultUpscalePass — 필터는 UpscaleMethod).
+// 입력은 sRGB 부호화 LDR이고 출력은 sRGB view 대상에 선형으로 되돌려 쓴다. request·slot은
+// OpenPostChain의 upscaleRequest·upscaleInputSlot이다. softness와 sharpening은 [0, 1]이다
+// (PostSettings::upscaleSoftness·upscaleSharpening).
 class ROCKS_RENDERER_API SpatialUpscaler final : public Upscaler {
 public:
-    SpatialUpscaler(const GraphicsPipelineRequest& request, uint32 inputSlot,
-                    UpscaleMethod method) noexcept;
+    SpatialUpscaler(const GraphicsPipelineRequest& request, uint32 inputSlot, UpscaleMethod method,
+                    float softness = 1.0f, float sharpening = 0.0f) noexcept;
 
     UpscalerCaps QueryCaps(const graphics::DeviceCaps& caps) const noexcept override;
     Result<UpscalePlan> Configure(const UpscaleConfig& config) const noexcept override;
@@ -174,6 +178,8 @@ private:
     GraphicsPipelineRequest request;
     uint32 inputSlot = 0;
     UpscaleMethod method = UpscaleMethod::CatmullRom;
+    float softness = 1.0f;
+    float sharpening = 0.0f;
 };
 
 // 내장 temporal 업스케일러의 열린 compute 파이프라인과 읽기 slot이다(OpenPostChain).
@@ -184,6 +190,7 @@ struct TemporalUpscalerShaders {
     uint32 velocitySlot = 0;
     uint32 historySlot = 0;
     uint32 exposureSlot = 0;
+    uint32 stencilSlot = 0;
 };
 
 // 내장 temporal 업스케일러다(Docs/Design/Renderer 29.9절 RS6d1 — UE TAA MainUpsampling, 품질 High).

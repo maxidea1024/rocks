@@ -326,7 +326,16 @@ private:
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
-            created.Value()->definition.renderPaths = renderPaths;
+            const uint32 formatPaths =
+                ShaderRenderPathsForFormat(renderPaths, created.Value()->definition.features);
+            if (formatPaths != renderPaths) {
+                Log::Info(LogShaderLibraryCook,
+                          "The shader format {Format} has no adaptiveSurface feature; "
+                          "DeferredLayered is cooked as Deferred",
+                          slot.formatId);
+            }
+
+            created.Value()->definition.renderPaths = formatPaths;
             if (!snapshots_.TryPushBack(Move(created.Value()))) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }

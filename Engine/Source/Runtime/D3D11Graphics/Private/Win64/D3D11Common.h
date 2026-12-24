@@ -41,7 +41,7 @@ inline constexpr uint64 RetainUntilDestructionFence = NumericLimits<uint64>::Max
 // 장치 제거 뒤 fence가 돌려주는 완료 값이다(ID3D11Fence::GetCompletedValue).
 inline constexpr uint64 RemovedFenceValue = NumericLimits<uint64>::Max();
 // timestamp query 객체 수(프레임 slot × slot당 한도)다.
-inline constexpr uint32 TimestampQueryCount = TimestampFrameSlots * MaxTimestampsPerFrame;
+inline constexpr uint32 TimestampQueryCount = TimestampPoolQueries;
 // CalibrateClocks가 disjoint 구간을 만나면 다시 재는 최대 횟수다(UE CalibrateTimers와 같다).
 inline constexpr uint32 MaxCalibrationAttempts = 10;
 // 회수 항목 하나가 쥐는 COM 객체 수의 상한이다(텍스처: 자원·SRV·RTV·DSV·읽기 전용 DSV,
