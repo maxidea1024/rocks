@@ -60,8 +60,8 @@ Result<int32> ReportUnbuiltGrass(const TerrainCommandReport& report, World& worl
                                  Span<const TerrainGrassOutdated> outdated) noexcept {
     if (!builder.CanRender()) {
         return report.Failed(
-            "this process has no renderer that can draw grass maps; {} grass maps of {} are out "
-            "of date",
+            "this process has no renderer that can draw grass maps; {} grass maps of {} were not "
+            "built",
             outdated.Size(), level);
     }
 
@@ -116,13 +116,14 @@ Result<int32> RunTerrainGrassCommand(TerrainEditorWorldService& service,
         return report.Failed("the terrains of {} could not be checked, see the log", options.level);
     }
 
-    // 저장하면 남은 것을 다시 시도하므로 목록을 먼저 만든다.
     Array<TerrainGrassOutdated> outdated(TerrainAllocator());
     if (auto collected = builder->CollectOutdated(outdated); !collected) {
         return Result<int32>::Failure(collected.Error());
     }
 
+    usize updated = summary.unsaved;
     if (summary.unsaved != 0) {
+        const usize left = outdated.Size();
         auto saved = editor::SaveCommandletLevel(context, report.Command(), options.level);
         if (!saved) {
             return Result<int32>::Failure(saved.Error());
@@ -131,15 +132,29 @@ Result<int32> RunTerrainGrassCommand(TerrainEditorWorldService& service,
         if (!saved.Value()) {
             return Result<int32>::Success(TerrainCommandReport::Failure);
         }
+
+        // 저장은 남은 것을 다시 시도한다. 그때 만든 것도 만든 수에 넣는다.
+        if (auto collected = builder->CollectOutdated(outdated); !collected) {
+            return Result<int32>::Failure(collected.Error());
+        }
+
+        updated += left > outdated.Size() ? left - outdated.Size() : 0;
     }
 
+    constexpr StringView Updated = "updated {} grass maps of {} and saved it";
     if (!outdated.IsEmpty()) {
+        if (updated != 0) {
+            auto printed = report.Line(CommandletStream::Output, Updated, updated, options.level);
+            if (!printed) {
+                return Result<int32>::Failure(printed.Error());
+            }
+        }
+
         return ReportUnbuiltGrass(report, world, *builder, options.level, outdated.View());
     }
 
-    return summary.unsaved != 0
-               ? report.Done("updated {} grass maps of {} and saved it", summary.unsaved,
-                             options.level)
+    return updated != 0
+               ? report.Done(Updated, updated, options.level)
                : report.Done("the grass maps of {} are up to date; the level was not saved",
                              options.level);
 }

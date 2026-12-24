@@ -31,8 +31,7 @@ TerrainEditorWorldService::TerrainEditorWorldService(editor::EditorWorldServices
     : services_(services), paintLayers_(services), collision_(services), holeMaterials_(services),
       layerColors_(services), layerHardness_(services), brushImages_(services),
       splineModulation_(services), holeMasks_(services), grassMaterials_(services),
-      grassTypes_(services), grassRebuilds_(terrain::ConsoleGrassMapRebuildSerial()),
-      entries_(TerrainAllocator()) {
+      grassTypes_(services), entries_(TerrainAllocator()) {
 }
 
 TerrainEditorWorldService::~TerrainEditorWorldService() {
@@ -56,6 +55,7 @@ TerrainEditorWorldService::Register(ModuleLease lease) noexcept {
                           .saving = &TerrainEditorWorldService::Saving,
                           .packagesChanged = &TerrainEditorWorldService::PackagesChanged,
                           .tick = &TerrainEditorWorldService::Ticked,
+                          .suspended = &TerrainEditorWorldService::Suspended,
                           .context = this,
                           .lease = Move(lease)});
 }
@@ -203,6 +203,7 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
     entry.display = Move(display.Value());
     entry.grass = Move(grass.Value());
     entry.grassProgress = Move(progress.Value());
+    entry.grassRebuilds = terrain::ConsoleGrassMapRebuildSerial();
     if (auto pushed = self.entries_.TryPushBack(Move(entry)); !pushed) {
         platform::Fatal("A reserved terrain merge processor entry could not be added");
     }
@@ -332,7 +333,7 @@ void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
         RequestSplineUpdates(world);
     }
 
-    const Entry& entry = self.entries_[index];
+    Entry& entry = self.entries_[index];
     entry.merge->Tick();
     if (entry.holes->Tick(entry.merge->RenderProcessCount())) {
         (void)self.onInvisibleHoles_.ExecuteIfBound();
@@ -351,14 +352,23 @@ void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
     }
 }
 
-void TerrainEditorWorldService::TickGrass(World& world, const Entry& entry) noexcept {
+void TerrainEditorWorldService::Suspended(void* context, World& world) noexcept {
+    auto& self = *static_cast<TerrainEditorWorldService*>(context);
+    const usize index = self.IndexOf(world);
+    if (index != self.entries_.Size()) {
+        self.entries_[index].grass->Suspend();
+        self.entries_[index].grassProgress->Update(0);
+    }
+}
+
+void TerrainEditorWorldService::TickGrass(World& world, Entry& entry) noexcept {
     if (FollowsViewMode(world)) {
         entry.grass->SetMaxRendering(static_cast<uint32>(terrain::ConsoleGrassMapMaxRendering()));
     }
 
     if (const uint32 rebuilds = terrain::ConsoleGrassMapRebuildSerial();
-        rebuilds != grassRebuilds_) {
-        grassRebuilds_ = rebuilds;
+        rebuilds != entry.grassRebuilds) {
+        entry.grassRebuilds = rebuilds;
         entry.grass->RebuildAll();
     }
 

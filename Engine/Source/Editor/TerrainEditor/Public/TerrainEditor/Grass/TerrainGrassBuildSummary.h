@@ -15,6 +15,8 @@ struct TerrainGrassBuildSummary {
     uint32 waiting = 0;
     // 그리지 못해 Error를 남긴 수다.
     uint32 failed = 0;
+    // 다시 만들게 했지만 만들지 못한 수다. 저장된 map은 지금 입력의 것이라 낡지 않았다.
+    uint32 notRebuilt = 0;
     // 레벨에 아직 저장하지 않은 새 map의 수다. BuildGrassMaps만 채운다.
     uint32 unsaved = 0;
     // 사용자가 취소했다.
@@ -22,9 +24,9 @@ struct TerrainGrassBuildSummary {
     // component를 훑지 못해(할당 실패) 위의 수를 믿을 수 없다.
     bool isUnknown = false;
 
-    // 지금 입력으로 만든 map이 모두 있는지다.
+    // 만들어야 할 map을 모두 만들었는지다.
     bool IsComplete() const noexcept {
-        return outdated == 0 && waiting == 0 && failed == 0 && !isUnknown;
+        return outdated == 0 && waiting == 0 && failed == 0 && notRebuilt == 0 && !isUnknown;
     }
 };
 

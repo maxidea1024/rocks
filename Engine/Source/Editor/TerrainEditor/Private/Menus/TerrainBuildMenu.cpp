@@ -49,6 +49,9 @@ constexpr TextLiteral BuildGrassReadOnlyTip =
 constexpr TextLiteral BuildGrassNoRendererTip =
     Loc("TerrainEditor.BuildMenu.GrassMapsNoRenderer",
         "Show the level in a viewport to build grass maps");
+constexpr TextLiteral BuildGrassMaterialsTip =
+    Loc("TerrainEditor.BuildMenu.GrassMapsMaterials",
+        "Save or repair the terrain materials to build their grass maps");
 constexpr TextLiteral BuildGrassUpToDateTip =
     Loc("TerrainEditor.BuildMenu.GrassMapsUpToDate", "The grass maps are up to date");
 constexpr TextLiteral GrassIncompleteText =
@@ -117,7 +120,12 @@ TerrainBuildMenu::OffReason TerrainBuildMenu::GrassOffReason() const noexcept {
         return OffReason::NoRenderer;
     }
 
-    return builder->OutdatedCount() == 0 ? OffReason::UpToDate : OffReason::None;
+    // 견주지 않은 것은 낡았을 수 있다. 누르면 견준 뒤 낡은 것만 만든다.
+    if (builder->OutdatedCount() != 0 || builder->UncheckedCount() != 0) {
+        return OffReason::None;
+    }
+
+    return builder->WaitingCount() == 0 ? OffReason::UpToDate : OffReason::Materials;
 }
 
 Text TerrainBuildMenu::GrassToolTip() const noexcept {
@@ -132,11 +140,17 @@ Text TerrainBuildMenu::GrassToolTip() const noexcept {
         return Text(BuildGrassReadOnlyTip);
     case OffReason::NoRenderer:
         return Text(BuildGrassNoRendererTip);
+    case OffReason::Materials:
+        return Text(BuildGrassMaterialsTip);
     case OffReason::UpToDate:
         return Text(BuildGrassUpToDateTip);
     }
 
     const usize count = desc_.service->FindGrassBuilder(*OpenWorld())->OutdatedCount();
+    if (count == 0) {
+        return Text(BuildGrassTip);
+    }
+
     return BuildGrassCountTip.Format({{"Count", static_cast<uint64>(count)}});
 }
 
@@ -168,7 +182,7 @@ void TerrainBuildMenu::ReportGrass(const TerrainGrassBuilder& builder,
     }
 
     Log::Warning(LogTerrainEditor, "{Count} terrain grass maps were not built",
-                 summary.outdated + summary.waiting + summary.failed);
+                 summary.outdated + summary.waiting + summary.failed + summary.notRebuilt);
     ui::NotificationInfo info(TerrainAllocator());
     info.text = Text(GrassIncompleteText);
     info.defaultState = ui::NotificationCompletionState::Fail;

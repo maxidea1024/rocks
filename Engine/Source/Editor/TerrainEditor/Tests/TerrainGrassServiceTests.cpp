@@ -1,7 +1,7 @@
 // 저장한 에셋에서 읽는 grass 머티리얼과, 편집 World 서비스에 붙은 grass map 만들기의 시험이다
 // (Docs/Design/Terrain 6.8.7절 4 — 에디터 데이터 빌드): 저장하지 않은 편집, 함수를 고친 뒤의 해시,
 // 머티리얼이 아닌 에셋, 자동 저장과 레벨 저장, 다시 연 레벨, 머티리얼만 바뀐 레벨의 dirty, 콘솔
-// 명령, 열린 grass 종류, 배경 작업.
+// 명령, 지운 map의 저장, Tryout 동안의 배경 작업, 열린 grass 종류.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -167,6 +167,69 @@ TEST(TerrainEditor_GrassServiceMarksUnsavedMaps) {
     CHECK(renderer.begins == begins + 1);
     setup.service.SetGrassRenderer(nullptr);
     CHECK(setup.EditorErrors() == 0 && setup.EditorWarnings() == 0);
+}
+
+// grass를 내지 않는 머티리얼로 바꾸면 저장된 map을 지운다. 지운 것도 저장할 것이다.
+TEST(TerrainEditor_GrassServiceMarksClearedMaps) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    FakeGrassRenderer renderer;
+    GrassServiceScene scene(env);
+    REQUIRE(scene.ready);
+    ServiceTerrainScene& setup = scene.setup;
+    REQUIRE(setup.SpawnTerrain(false));
+    REQUIRE(scene.assets->UseMaterial(setup.GetWorld(), setup.spawned.owner, GrassMaterialId));
+    setup.service.SetGrassRenderer(&renderer);
+    REQUIRE(setup.level.SaveSettled());
+    REQUIRE(ReadGrass(setup.GetWorld(), setup.spawned.component).map);
+    REQUIRE(scene.assets->UseMaterial(setup.GetWorld(), setup.spawned.owner, 0));
+    REQUIRE(
+        setup.GetWorld().With<TerrainProxy>(setup.spawned.owner, [](TerrainProxy& value) noexcept {
+            return value.ResendRenderValues();
+        }));
+    REQUIRE(grass_build_support::DropRequests(setup.GetWorld()));
+    const uint32 begins = renderer.begins;
+    CHECK(!setup.LevelDirty());
+    const TerrainGrassBuildSummary built = setup.service.BuildGrassMaps(setup.GetWorld());
+    CHECK(built.unsaved == 1 && built.IsComplete() && setup.LevelDirty());
+    CHECK(!ReadGrass(setup.GetWorld(), setup.spawned.component).map && renderer.begins == begins);
+    setup.service.SetGrassRenderer(nullptr);
+}
+
+// 남은 map은 배경 작업으로 보인다. Tryout이 Tick을 멈추면 거두고, 다시 오면 잇는다.
+TEST(TerrainEditor_GrassServiceSuspendsProgress) {
+    SystemAllocator allocator;
+    REQUIRE(ProgressHub::Get().Initialize(allocator, {}));
+    ROCKS_ON_SCOPE_EXIT {
+        ProgressHub::Get().Shutdown();
+    };
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    FakeGrassRenderer renderer;
+    GrassServiceScene scene(env);
+    REQUIRE(scene.ready);
+    ServiceTerrainScene& setup = scene.setup;
+    REQUIRE(setup.SpawnTerrain(false));
+    REQUIRE(scene.assets->UseMaterial(setup.GetWorld(), setup.spawned.owner, GrassMaterialId));
+    REQUIRE(setup.level.SaveSettled());
+    setup.service.SetGrassRenderer(&renderer);
+    uint64 cursor = 0;
+    const auto tasks = [&]() noexcept -> usize {
+        ProgressSnapshot snapshot(allocator);
+        CHECK(ProgressHub::Get().Snapshot(snapshot, cursor));
+        return snapshot.tasks.Size();
+    };
+    CHECK(tasks() == 0);
+    setup.services.Tick();
+    CHECK(tasks() == 1);
+    setup.services.Suspend();
+    CHECK(tasks() == 0 && renderer.waiting.Size() == 1);
+    setup.services.Tick();
+    CHECK(tasks() == 1);
+    renderer.CompleteAll();
+    setup.services.Tick();
+    CHECK(tasks() == 0 && ReadGrass(setup.GetWorld(), setup.spawned.component).map);
+    setup.service.SetGrassRenderer(nullptr);
 }
 
 // 열린 grass 종류는 저장하지 않은 값을 준다. 열려 있지 않으면 저장된 에셋을 읽게 한다.

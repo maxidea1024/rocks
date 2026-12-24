@@ -4,6 +4,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Core/Text/String.h>
+#include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuOutlineItem.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
@@ -28,6 +30,11 @@ using namespace grass_service_support;
 using namespace panel_support;
 using editor::EditorModeBlock;
 using editor::MenuOutlineItem;
+
+constexpr uint64 ReadOnlyLevelId = 5712;
+constexpr StringView ReadOnlyLevelPath = "/Engine/Maps/GrassReadOnly";
+constexpr StringView UpToDateTip = "The grass maps are up to date";
+constexpr StringView CountedTip = "Builds the terrain grass maps that are out of date (1)";
 
 namespace {
 
@@ -93,6 +100,19 @@ struct BuildMenuBench {
         return row != nullptr && row->IsEnabled();
     }
 
+    // 메뉴를 새로 열어 항목의 툴팁을 본 글이 text인지다.
+    bool TipIs(StringView text) noexcept {
+        const SharedPtr<ui::MenuPanel> panel = Fill();
+        ui::MenuRow* row = Part<ui::MenuRow>(panel, 0);
+        if (row == nullptr) {
+            return false;
+        }
+
+        auto tip = row->MakeToolTip();
+        const ui::TextLabel* label = tip ? Part<ui::TextLabel>(tip.Value(), 0) : nullptr;
+        return label != nullptr && label->GetText() == text;
+    }
+
     Allocator& allocator;
     GrassServiceScene scene;
     FakeGrassRenderer renderer;
@@ -135,15 +155,15 @@ TEST(TerrainBuildMenu_BuildsGrassMaps) {
     REQUIRE(setup.level.SaveSettled());
     // 그리는 쪽이 없으면 켜지지 않는다.
     setup.services.Tick();
-    CHECK(!bench.IsOn());
+    CHECK(!bench.IsOn() && bench.TipIs("Show the level in a viewport to build grass maps"));
     setup.service.SetGrassRenderer(&bench.renderer);
     setup.services.Tick();
-    CHECK(bench.IsOn());
+    CHECK(bench.IsOn() && bench.TipIs(CountedTip));
     bench.block = EditorModeBlock::Tryout;
-    CHECK(!bench.IsOn());
+    CHECK(!bench.IsOn() && bench.TipIs("Stop the tryout to build grass maps"));
     bench.block = EditorModeBlock::None;
     bench.isRunning = false;
-    CHECK(!bench.IsOn());
+    CHECK(!bench.IsOn() && bench.TipIs("Open a level to build its grass maps"));
     // 메뉴를 연 뒤 사정이 바뀌었으면 하지 않는다.
     row->Invoke();
     CHECK(bench.renderer.waits == 0);
@@ -153,7 +173,7 @@ TEST(TerrainBuildMenu_BuildsGrassMaps) {
     CHECK(bench.renderer.waits == 1 && setup.LevelDirty());
     CHECK(ReadGrass(setup.GetWorld(), setup.spawned.component).map);
     // 다 만들면 꺼진다.
-    CHECK(!bench.IsOn());
+    CHECK(!bench.IsOn() && bench.TipIs(UpToDateTip));
     CHECK(setup.EditorErrors() == 0 && setup.EditorWarnings() == 0);
 
     // 만들지 못한 것은 까닭을 로그에 남긴다: component마다 하나와 합계 하나다.
@@ -170,6 +190,61 @@ TEST(TerrainBuildMenu_BuildsGrassMaps) {
     items.Clear();
     REQUIRE(bench.menus.Outline(editor::ShellBuildMenuName, items));
     CHECK(items.IsEmpty());
+}
+
+// 아직 견주지 않은 component가 있으면 수 없이 켜 둔다. 저장하지 않은 머티리얼만 남으면 그 까닭을
+// 보이고 끈다.
+TEST(TerrainBuildMenu_UncheckedAndWaitingMaps) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    BuildMenuBench bench(env);
+    REQUIRE(bench.ready);
+    ServiceTerrainScene& setup = bench.scene.setup;
+    REQUIRE(setup.SpawnTerrain(false));
+    REQUIRE(
+        bench.scene.assets->UseMaterial(setup.GetWorld(), setup.spawned.owner, GrassMaterialId));
+    setup.service.SetGrassRenderer(&bench.renderer);
+    REQUIRE(setup.level.SaveSettled());
+    CHECK(!bench.IsOn() && bench.TipIs(UpToDateTip));
+    TerrainGrassBuilder* builder = setup.service.FindGrassBuilder(setup.GetWorld());
+    REQUIRE(builder != nullptr);
+    builder->RebuildAll();
+    CHECK(builder->UncheckedCount() == 1 && builder->OutdatedCount() == 0);
+    CHECK(bench.IsOn() && bench.TipIs("Builds the terrain grass maps that are out of date"));
+    REQUIRE(setup.service.BuildGrassMaps(setup.GetWorld()).IsComplete());
+
+    EditorPackageSet& set = setup.Packages();
+    REQUIRE(asset_test::WithBorrow<Material>(
+        set.Registry(), editor_set_test::RepresentativeOf(set, GrassMaterialId),
+        [&](Material& material) noexcept {
+            return bench.scene.assets->AddNode(material.graph, TerrainLayerWeightNodeType,
+                                               TerrainLayerWeightProperties{});
+        }));
+    REQUIRE(set.MarkDirty(FixedId(GrassMaterialId)));
+    setup.services.Tick();
+    CHECK(builder->WaitingCount() == 1 && !bench.IsOn());
+    CHECK(bench.TipIs("Save or repair the terrain materials to build their grass maps"));
+}
+
+// 읽기 전용 레벨에서는 만들어도 저장할 수 없으므로 끈다.
+TEST(TerrainBuildMenu_ReadOnlyLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    BuildMenuBench bench(env);
+    REQUIRE(bench.ready);
+    // 레벨을 만들 쓰기 구간을 새로 연다.
+    bench.scene.assets.Reset();
+    bench.scene.scope.Reset();
+    LevelScene& level = bench.scene.setup.level;
+    EditorPackageSet& set = bench.scene.setup.Packages();
+    REQUIRE(level.levels->Close(true));
+    REQUIRE(level.MakeLevel(env, ReadOnlyLevelPath, ReadOnlyLevelId));
+    REQUIRE(set.Open(FixedId(ReadOnlyLevelId)));
+    auto marked = editor::MarkReadOnlyContent(set, FixedId(ReadOnlyLevelId));
+    REQUIRE(marked && marked.Value());
+    REQUIRE(level.levels->Open(FixedId(ReadOnlyLevelId)));
+    CHECK(!bench.IsOn());
+    CHECK(bench.TipIs("The level is read-only, so its grass maps cannot be saved"));
 }
 
 } // namespace rocks::test::terrain_editor::build_menu_tests_file

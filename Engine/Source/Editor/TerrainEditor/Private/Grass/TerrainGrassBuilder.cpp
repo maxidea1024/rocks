@@ -96,6 +96,19 @@ bool TerrainGrassBuilder::IsGone(ErrorCode error) noexcept {
     return error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed;
 }
 
+bool TerrainGrassBuilder::IsRebuildLeft(const Entry& entry) noexcept {
+    return entry.state != State::Current && entry.isForced && entry.hasCurrentMap;
+}
+
+usize TerrainGrassBuilder::CountState(State state) const noexcept {
+    usize count = 0;
+    for (const Entry& entry : entries_) {
+        count += entry.state == state ? 1 : 0;
+    }
+
+    return count;
+}
+
 bool TerrainGrassBuilder::CanRender() const noexcept {
     return renderer_ != nullptr && renderer_->IsAvailable(world_);
 }
@@ -106,6 +119,7 @@ bool TerrainGrassBuilder::IsEditing() const noexcept {
 
 void TerrainGrassBuilder::Tick() noexcept {
     ++tick_;
+    isSuspended_ = false;
     isSaveCancelled_ = false;
     warnedCount_ = 0;
     if (IsEditing()) {
@@ -125,6 +139,11 @@ void TerrainGrassBuilder::Tick() noexcept {
         StartRequests();
     }
 
+    UpdatePending();
+}
+
+void TerrainGrassBuilder::Suspend() noexcept {
+    isSuspended_ = true;
     UpdatePending();
 }
 
@@ -171,6 +190,14 @@ usize TerrainGrassBuilder::OutdatedCount() const noexcept {
     return count;
 }
 
+usize TerrainGrassBuilder::UncheckedCount() const noexcept {
+    return CountState(State::Unchecked);
+}
+
+usize TerrainGrassBuilder::WaitingCount() const noexcept {
+    return CountState(State::Waiting);
+}
+
 Result<void> TerrainGrassBuilder::CollectOutdated(Array<TerrainGrassOutdated>& out) const noexcept {
     using Reason = TerrainGrassOutdated::Reason;
     out.Clear();
@@ -182,6 +209,7 @@ Result<void> TerrainGrassBuilder::CollectOutdated(Array<TerrainGrassOutdated>& o
         TerrainGrassOutdated outdated;
         outdated.terrain = terrains_[entry.terrain].guid;
         outdated.cell = entry.cell;
+        outdated.hasCurrentMap = IsRebuildLeft(entry);
         if (entry.state == State::Hidden) {
             outdated.reason = Reason::Hidden;
         } else if (entry.state == State::Waiting) {
@@ -233,15 +261,21 @@ usize TerrainGrassBuilder::MarkUnsaved() noexcept {
 
 void TerrainGrassBuilder::UpdatePending() noexcept {
     if (auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>()) {
-        subsystem->SetGrassMapsPending(!IsEditing() && PendingCount() != 0);
+        subsystem->SetGrassMapsPending(!isSuspended_ && !IsEditing() && PendingCount() != 0);
     }
 }
 
 void TerrainGrassBuilder::RebuildAll() noexcept {
-    if (!ScanIfChanged()) {
-        return;
+    isRebuildPending_ = true;
+    if (!IsEditing()) {
+        (void)ScanIfChanged();
     }
 
+    UpdatePending();
+}
+
+void TerrainGrassBuilder::ForceEntries() noexcept {
+    isRebuildPending_ = false;
     for (Entry& entry : entries_) {
         if (entry.state == State::Current && entry.materialHash == ContentHash{}) {
             continue;
@@ -254,8 +288,6 @@ void TerrainGrassBuilder::RebuildAll() noexcept {
             entry.state = State::Unchecked;
         }
     }
-
-    UpdatePending();
 }
 
 void TerrainGrassBuilder::StartRequests() noexcept {
@@ -542,12 +574,7 @@ void TerrainGrassBuilder::CancelAll() noexcept {
 }
 
 usize TerrainGrassBuilder::RenderingCount() const noexcept {
-    usize count = 0;
-    for (const Entry& entry : entries_) {
-        count += entry.state == State::Rendering ? 1 : 0;
-    }
-
-    return count;
+    return CountState(State::Rendering);
 }
 
 TerrainGrassBuildSummary TerrainGrassBuilder::Finish() noexcept {
@@ -596,6 +623,11 @@ TerrainGrassBuildSummary TerrainGrassBuilder::Finish() noexcept {
         }
     } else {
         // 그릴 수 없어도 낡은 수는 알 수 있다.
+        CheckEntries(NumericLimits<usize>::Max());
+    }
+
+    if (summary.isCancelled) {
+        // 견주지 못한 것을 낡았다고 세지 않게 마저 견준다. 그리지는 않는다.
         CheckEntries(NumericLimits<usize>::Max());
     }
 
@@ -650,7 +682,9 @@ uint32 TerrainGrassBuilder::FinishRequests(ProgressScope& progress, bool& isCanc
 
 void TerrainGrassBuilder::CountRemaining(TerrainGrassBuildSummary& summary) const noexcept {
     for (const Entry& entry : entries_) {
-        if (entry.state == State::Failed) {
+        if (IsRebuildLeft(entry)) {
+            ++summary.notRebuilt;
+        } else if (entry.state == State::Failed) {
             ++summary.failed;
         } else if (entry.state == State::Waiting) {
             ++summary.waiting;
@@ -684,7 +718,8 @@ void TerrainGrassBuilder::WarnOutdated(const TerrainGrassBuildSummary& summary) 
     FixedStringBuilder cells{Span<char>(storage)};
     usize listed = 0;
     for (const Entry& entry : entries_) {
-        if (entry.state == State::Current || entry.state == State::Waiting) {
+        if (entry.state == State::Current || entry.state == State::Waiting ||
+            IsRebuildLeft(entry)) {
             continue;
         }
 

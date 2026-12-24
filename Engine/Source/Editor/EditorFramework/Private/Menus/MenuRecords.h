@@ -40,6 +40,11 @@ struct MenuEntryRecord {
         return action.isChecked.IsBound() && action.isChecked.Execute();
     }
 
+    // 툴팁을 열 때의 문구다. 비면 action.toolTip이다.
+    Text Describe() noexcept {
+        return action.describe.IsBound() ? action.describe.Execute() : Text();
+    }
+
     uint64 owner = 0;
     String name;
     MenuEntryKind kind = MenuEntryKind::Action;

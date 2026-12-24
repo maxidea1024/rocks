@@ -77,6 +77,10 @@ public:
     // 끝난 결과를 저장하고 다음 일을 한다. 매 프레임 부른다.
     void Tick() noexcept;
 
+    // 한동안 Tick이 오지 않는다(에디터의 Tryout). 남은 일이 있어도 World가 프레임을 더 요구하지
+    // 않게 한다. 다음 Tick이 이어 간다.
+    void Suspend() noexcept;
+
     // 아직 견주거나 그릴 component 수다. 병합이나 머티리얼의 저장을 기다리는 것과 그릴 수 없는 것은
     // 세지 않는다.
     usize PendingCount() const noexcept;
@@ -88,7 +92,13 @@ public:
     // map이다. 아직 견주지 않은 것과 머티리얼을 기다리는 것은 세지 않는다.
     usize OutdatedCount() const noexcept;
 
-    // 지금 입력으로 만든 map이 없는 component를 지형 순서로 out에 담는다(먼저 비운다). 오류: 할당
+    // 아직 견주지 않아 낡았는지 모르는 component 수다.
+    usize UncheckedCount() const noexcept;
+
+    // 머티리얼에 저장하지 않은 편집이 있거나 머티리얼을 읽지 못해 견줄 수 없는 component 수다.
+    usize WaitingCount() const noexcept;
+
+    // 만들어야 할 map이 남은 component를 지형 순서로 out에 담는다(먼저 비운다). 오류: 할당
     // 실패(out은 앞의 것만 담는다).
     Result<void> CollectOutdated(Array<TerrainGrassOutdated>& out) const noexcept;
 
@@ -97,7 +107,8 @@ public:
     usize MarkUnsaved() noexcept;
 
     // 낡지 않은 map까지 모두 다시 만들게 한다. 텍스처처럼 생성 키가 따르지 않는 것을 고쳤을 때
-    // 쓴다. 앞서 실패한 것도 다시 한다.
+    // 쓴다. 앞서 실패한 것도 다시 한다. 편집 중이거나 component를 훑지 못했으면 다음에 훑을 때
+    // 시작한다.
     void RebuildAll() noexcept;
 
     // 남은 일을 이 호출 안에서 끝낸다. 진행 창을 띄우고 취소할 수 있다. Transaction이 열려 있으면
@@ -157,6 +168,8 @@ private:
         bool isKeyed = false;
         // 키가 같아도 다시 만든다(RebuildAll).
         bool isForced = false;
+        // 저장된 map이 지금 입력의 것이다. isForced인 동안만 뜻이 있다.
+        bool hasCurrentMap = false;
         State state = State::Unchecked;
         Vec3d center{};
         // 마지막으로 NotReady나 NotFound를 받은 Tick이다. 숨긴 것은 같은 지형 Actor의 다른
@@ -191,6 +204,9 @@ private:
 
     // 색인에서 읽은 뒤 사라진 객체인지다. 다음에 다시 훑을 때 빠진다.
     static bool IsGone(ErrorCode error) noexcept;
+    // 낡지 않은 map의 다시 만들기만 남았는지다.
+    static bool IsRebuildLeft(const Entry& entry) noexcept;
+    usize CountState(State state) const noexcept;
 
     // --- TerrainGrassBuilderScan.cpp ---
 
@@ -217,6 +233,8 @@ private:
     bool ComputeKey(Entry& entry) noexcept;
     // 만들 것이 없는 component로 둔다.
     void SetNothingToBuild(Entry& entry) noexcept;
+    // RebuildAll이 시킨 것을 모든 component에 옮긴다.
+    void ForceEntries() noexcept;
     void CompareStored(Entry& entry) noexcept;
     // 예약이 남은 지형을 다시 본다.
     void RefreshBusy() noexcept;
@@ -269,6 +287,10 @@ private:
     // 마지막 저장 경고가 알린 수다. Tick이 0으로 되돌린다.
     uint32 warnedCount_ = 0;
     bool isScanned_ = false;
+    // RebuildAll을 받았고 아직 component에 옮기지 않았다.
+    bool isRebuildPending_ = false;
+    // Tick이 멈췄다(Suspend).
+    bool isSuspended_ = false;
     // Finish 안이다.
     bool isFinishing_ = false;
     // 저장 전에 만들기를 사용자가 취소했다. Tick이 거짓으로 되돌린다.

@@ -552,7 +552,7 @@ TEST(PackageDirty_UnrecordedEditMarksDirty) {
     history.RemoveListener(log);
 }
 
-// 열린 Transaction 안의 기록 밖 변경(MarkPackages)은 표지를 남긴다: 확정 기록 없이 버려도 dirty를
+// 열린 Transaction 안의 기록 밖 변경(MarkPackages)은 마커를 남긴다: 확정 기록 없이 버려도 dirty를
 // 되돌리지 않고, 확정 기록이 있으면 undo 뒤에도 dirty다(되돌리지 못한 변경이 남는다).
 TEST(PackageDirty_OutsideChangeKeepsDirty) {
     SystemAllocator allocator;

@@ -1,7 +1,7 @@
 // 에디터의 grass map 만들기 시험이다(Docs/Design/Terrain 6.8.7절 4 — 에디터 데이터 빌드): 저장된
 // 값과 다시 열었을 때의 요청 0개, 편집과 되돌린 높이, 편집 중 멈춤, 요청과 결과 사이의 편집, 한
 // 번에 그리는 수와 가까운 순서, 다시 시도와 실패, 숨긴 component, 머티리얼의 변화, 모르는 이름의
-// Warning, 저장 직전의 완성과 취소.
+// Warning, 저장 직전의 완성과 취소, 모두 다시 만들기, Tick이 멈춘 동안.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -391,6 +391,98 @@ TEST(TerrainEditor_GrassBuildCancelsBeforeSave) {
     CHECK(scene.editor.EditorWarnings() == 1 && scene.editor.EditorErrors() == 0);
 }
 
+// 취소하면 견주지 않은 것을 마저 견준다. 한 번에 견주는 수보다 큰 지형에서도 바뀌지 않은
+// component를 낡았다고 세지 않는다.
+TEST(TerrainEditor_GrassBuildCountsOnlyOutdatedAfterCancel) {
+    SystemAllocator allocator;
+    REQUIRE(ProgressHub::Get().Initialize(allocator, {}));
+    ROCKS_ON_SCOPE_EXIT {
+        ProgressHub::Get().Shutdown();
+    };
+    GrassScene scene;
+    REQUIRE(scene.ready);
+    constexpr int32 AddedRows = 20;
+    Array<ObjectHandle> added(allocator);
+    {
+        auto unrecorded = scene.editor.History().BeginUnrecorded();
+        TerrainDiscardChangeSink sink;
+        Array<IntVec2> keys(allocator);
+        for (int32 row = 1; row <= AddedRows; ++row) {
+            REQUIRE(keys.TryPushBack(IntVec2(0, row)) && keys.TryPushBack(IntVec2(1, row)));
+        }
+
+        REQUIRE(unrecorded);
+        REQUIRE(AddTerrainComponents(scene.GetWorld(), OpsTerrainGuid(), keys.View(), sink, added));
+    }
+
+    REQUIRE(DropRequests(scene.GetWorld()));
+    REQUIRE(scene.builder.Finish().built == 2 * AddedRows + 2);
+    // 모두 다시 견줘야 하지만 높이는 하나만 다르다.
+    for (const ObjectHandle component : added) {
+        REQUIRE(SetMergedHeight(scene.GetWorld(), component, TerrainHeightCodec::DefaultHeight));
+    }
+
+    REQUIRE(SetMergedHeight(scene.GetWorld(), scene.Owner(), GrassSecondHeight));
+    scene.renderer.isCancelling = true;
+    const TerrainGrassBuildSummary summary = scene.builder.Finish();
+    CHECK(summary.isCancelled && summary.outdated == 1 && summary.notRebuilt == 0);
+    CHECK(scene.builder.UncheckedCount() == 0 && scene.builder.OutdatedCount() == 1);
+}
+
+// 모두 다시 만들기는 편집 중에 와도 잃지 않는다. 다시 만들지 못한 것의 map은 낡은 것이 아니라서
+// 저장 경고에 들지 않는다. 그 뒤 입력이 바뀌면 낡은 것이다.
+TEST(TerrainEditor_GrassBuildRebuildsAll) {
+    GrassScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.BuildAll());
+    const uint32 begins = scene.renderer.begins;
+    {
+        TransactionScope scope(scene.editor.History(), "Sculpt");
+        scene.builder.RebuildAll();
+        scene.builder.Tick();
+        CHECK(scene.renderer.begins == begins);
+    }
+
+    REQUIRE(scene.BuildAll());
+    CHECK(scene.renderer.begins == begins + 2 && scene.builder.OutdatedCount() == 0);
+
+    scene.renderer.isRefusingAll = true;
+    scene.builder.RebuildAll();
+    CHECK(scene.builder.UncheckedCount() == 2);
+    const TerrainGrassBuildSummary left = scene.builder.Finish();
+    CHECK(left.notRebuilt == 2 && left.outdated == 0 && !left.IsComplete());
+    Array<TerrainGrassOutdated> outdated(scene.editor.allocator);
+    REQUIRE(scene.builder.CollectOutdated(outdated));
+    REQUIRE(outdated.Size() == 2);
+    CHECK(outdated[0].hasCurrentMap && outdated[1].hasCurrentMap);
+    scene.builder.ProcessBeforeSave();
+    CHECK(scene.editor.EditorWarnings() == 0);
+
+    scene.table.SetHash(2);
+    scene.builder.ProcessBeforeSave();
+    CHECK(scene.editor.EditorWarnings() == 1);
+    REQUIRE(scene.builder.CollectOutdated(outdated));
+    CHECK(outdated.Size() == 2 && !outdated[0].hasCurrentMap);
+}
+
+// Tick이 멈춘 동안에는 남은 일이 있어도 World가 프레임을 더 요구하지 않는다.
+TEST(TerrainEditor_GrassBuildSuspends) {
+    GrassScene scene;
+    REQUIRE(scene.ready);
+    TerrainWorldSubsystem& subsystem = scene.editor.scene.Subsystem();
+    scene.builder.Tick();
+    CHECK(scene.builder.PendingCount() == 2 && subsystem.NeedsEditorFrame());
+    scene.builder.Suspend();
+    CHECK(!subsystem.NeedsEditorFrame());
+    // 그동안 온 명령도 프레임을 다시 돌리지 않는다.
+    scene.builder.RebuildAll();
+    CHECK(!subsystem.NeedsEditorFrame());
+    scene.builder.Tick();
+    CHECK(subsystem.NeedsEditorFrame());
+    REQUIRE(scene.BuildAll());
+    CHECK(!subsystem.NeedsEditorFrame());
+}
+
 // 그리는 사이에 region이 내려가면 그 요청만 버리고, 남은 낡은 것으로 세지 않는다.
 TEST(TerrainEditor_GrassBuildDropsRemovedRegions) {
     GrassScene scene;
@@ -463,7 +555,7 @@ TEST(TerrainEditor_GrassBuildReportsWaitingMaterials) {
     REQUIRE(scene.SetMaterial(GrassUnsaved));
     const TerrainGrassBuildSummary waiting = scene.builder.Finish();
     CHECK(waiting.waiting == 2 && waiting.outdated == 0 && !waiting.IsComplete());
-    CHECK(scene.builder.OutdatedCount() == 0);
+    CHECK(scene.builder.OutdatedCount() == 0 && scene.builder.WaitingCount() == 2);
     scene.builder.ProcessBeforeSave();
     CHECK(scene.editor.EditorWarnings() == 0);
     Array<TerrainGrassOutdated> outdated(scene.editor.allocator);

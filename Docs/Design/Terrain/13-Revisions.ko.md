@@ -476,3 +476,13 @@
   - `TransactionHistory::FindPackageState`를 더했다(RocksStrata 19.3절).
   - 시험: `TerrainBuildMenuTests.cpp`, `TerrainGrassCommandTests.cpp`, `TerrainEditor_GrassService*`, `TerrainEditor_GrassBuild*` 셋, `PackageDirty_FindPackageState`, `Terrain_GrassWaitsForTheTypeAsset`.
   - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 237(2026-12-25): TN11e2 리뷰 반영(6.8.2절, 6.8.4절, 6.8.5절, 6.8.7절).
+  - Build 메뉴의 툴팁이 끄는 까닭과 낡은 수를 보인다. 앞에서는 메뉴 등록부가 `MenuAction::describe`를 넘기지 않아 늘 같은 문구였다. "Build Lighting"도 같이 고쳐졌다.
+  - 아직 견주지 않은 component가 있으면 "Build Grass Maps"를 켜 둔다. 저장하지 않은 머티리얼만 남았으면 그 까닭을 보이고 끈다.
+  - Tryout 동안 남은 grass map이 프레임을 계속 요구하지 않고, 배경 작업 표시도 사라진다(`EditorWorldServices::Suspend`, RocksStrata 40장 개정 48).
+  - 닫힌 grass 종류를 다시 가져오거나 지우면 레벨의 grass가 따른다. 앞에서는 열려 있던 종류만 다시 읽었다.
+  - 저장 전 만들기를 취소했을 때 이미 맞는 map을 낡았다고 알리지 않는다. `--rebuild`나 콘솔 명령이 다시 만들지 못한 map도 낡은 것과 따로 센다(`TerrainGrassBuildSummary::notRebuilt`).
+  - 편집 중에 온 `terrain.grass.map.rebuild`를 잃지 않는다. 명령의 횟수는 편집 World마다 따로 본다.
+  - `terrain-grass`는 레벨을 저장하는 동안 만든 map도 만든 수에 넣고, 일부만 만들었으면 만든 수를 함께 쓴다.
+  - 시험: `TerrainEditor_GrassBuildCountsOnlyOutdatedAfterCancel`, `_GrassBuildRebuildsAll`, `_GrassBuildSuspends`, `_GrassServiceMarksClearedMaps`, `_GrassServiceSuspendsProgress`, `TerrainBuildMenu_*` 둘과 툴팁 문구, `TerrainGrassCommand_*` 셋, `EditorWorldServices_SuspendsOnce`, `Terrain_GrassWaitsForTheTypeAsset`에 닫힌 종류와 지운 종류.
+  - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.

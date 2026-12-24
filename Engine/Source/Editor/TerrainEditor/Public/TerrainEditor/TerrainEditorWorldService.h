@@ -225,6 +225,8 @@ private:
         UniquePtr<TerrainWorldDisplay> display;
         UniquePtr<TerrainGrassBuilder> grass;
         UniquePtr<TerrainGrassProgress> grassProgress;
+        // 마지막으로 본 콘솔 명령 terrain.grass.map.rebuild의 횟수다.
+        uint32 grassRebuilds = 0;
     };
 
     // 서비스 콜백이다(context는 이 객체).
@@ -234,9 +236,11 @@ private:
     static void Saving(void* context, World& world, AssetId level, bool copy) noexcept;
     static void PackagesChanged(void* context, World& world, Span<const AssetId> packages) noexcept;
     static void Ticked(void* context, World& world) noexcept;
+    // Tryout 동안 grass map 만들기의 프레임 요구와 배경 작업 표시를 거둔다.
+    static void Suspended(void* context, World& world) noexcept;
 
     // 낡은 grass map을 조금 만들고 상태 표시줄의 작업을 맞춘다.
-    void TickGrass(World& world, const Entry& entry) noexcept;
+    void TickGrass(World& world, Entry& entry) noexcept;
     // world의 모든 지형에 spline layer 갱신을 요청한다. 다음 Tick이 처리한다.
     static void RequestSplineUpdates(World& world) noexcept;
 
@@ -255,8 +259,6 @@ private:
     TerrainEditorGrassMaterials grassMaterials_;
     TerrainEditorGrassTypes grassTypes_;
     TerrainGrassMapRenderer* grassRenderer_ = nullptr;
-    // 마지막으로 본 콘솔 명령 terrain.grass.map.rebuild의 횟수다.
-    uint32 grassRebuilds_;
     TerrainFileFormatRegistry fileFormats_;
     Array<Entry> entries_;
     uint64 packagesRevision_ = 0;

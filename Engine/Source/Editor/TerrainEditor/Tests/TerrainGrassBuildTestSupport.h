@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -113,10 +114,12 @@ public:
     Result<uint64> Begin(World& world, const TerrainGrassMapRequest& request) noexcept override {
         (void)world;
         ++begins;
-        if (isRefusingAll || request.component == refused) {
+        const bool isBusy = waits < singleUntilWaits && !waiting.IsEmpty();
+        if (isRefusingAll || isBusy || request.component == refused || acceptsLeft == 0) {
             return Result<uint64>::Failure(refusal);
         }
 
+        --acceptsLeft;
         const uint64 ticket = ++lastTicket;
         CHECK(waiting.TryPushBack(
             Request{ticket, request.component, request.material, request.weightCount}));
@@ -208,6 +211,10 @@ public:
     ObjectHandle refused{};
     // 모든 Begin을 거부한다.
     bool isRefusingAll = false;
+    // 이만큼만 받고 그 뒤의 Begin은 거부한다.
+    uint32 acceptsLeft = NumericLimits<uint32>::Max();
+    // Wait가 이 횟수가 될 때까지는 요청을 하나만 받고 나머지를 거부한다.
+    uint32 singleUntilWaits = 0;
     ErrorCode refusal = ErrorCode::NotFound;
     // Wait가 내는 결과의 오류다. waitErrorsLeft번 뒤에는 성공한다(0이면 계속 이 값).
     ErrorCode waitError = ErrorCode::None;

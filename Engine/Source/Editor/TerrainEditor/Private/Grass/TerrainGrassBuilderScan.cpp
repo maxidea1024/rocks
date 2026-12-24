@@ -80,6 +80,10 @@ bool TerrainGrassBuilder::ScanIfChanged() noexcept {
     const uint64 materials = materials_.Refresh();
     const uint64 inputs = subsystem->GrassInputSerial();
     if (isScanned_ && inputs == scannedInputs_ && materials == scannedMaterials_) {
+        if (isRebuildPending_) {
+            ForceEntries();
+        }
+
         return true;
     }
 
@@ -94,6 +98,10 @@ bool TerrainGrassBuilder::ScanIfChanged() noexcept {
     scannedInputs_ = inputs;
     scannedMaterials_ = materials;
     isScanned_ = true;
+    if (isRebuildPending_) {
+        ForceEntries();
+    }
+
     return true;
 }
 
@@ -208,6 +216,7 @@ void TerrainGrassBuilder::SetNothingToBuild(Entry& entry) noexcept {
     CancelRequest(entry);
     entry.state = State::Current;
     entry.isForced = false;
+    entry.hasCurrentMap = false;
     entry.isKeyed = false;
     // 다시 만들 것이 생기면 바뀐 것으로 보이게 한다.
     entry.materialHash = ContentHash{};
@@ -253,11 +262,13 @@ void TerrainGrassBuilder::ScanComponent(const TerrainInfo& info, const GrassRoot
     const bool wasWaiting = entry.state == State::Waiting;
     const ContentHash materialHash = entry.materialHash;
     if (!ApplyMaterial(entry)) {
+        entry.hasCurrentMap = false;
         return;
     }
 
     // 그리는 중이면 그 결과를 받은 뒤에 다시 견준다.
     isChanged = isChanged || wasWaiting || !(entry.materialHash == materialHash);
+    entry.hasCurrentMap = entry.hasCurrentMap && !isChanged;
     if (entry.state != State::Rendering && isChanged) {
         entry.state = State::Unchecked;
         entry.triedTick = 0;
@@ -470,6 +481,7 @@ void TerrainGrassBuilder::CompareStored(Entry& entry) noexcept {
         return;
     }
 
+    entry.hasCurrentMap = isSame;
     entry.state = isSame && !entry.isForced ? State::Current : State::Outdated;
 }
 

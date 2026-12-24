@@ -6,7 +6,7 @@
 
 namespace rocks {
 
-// 지금 입력으로 만든 grass map이 없는 component 하나다(TerrainGrassBuilder::CollectOutdated —
+// 만들어야 할 grass map이 남은 component 하나다(TerrainGrassBuilder::CollectOutdated —
 // Docs/Design/Terrain 6.8.2절).
 struct TerrainGrassOutdated {
     enum class Reason : uint8 {
@@ -24,6 +24,8 @@ struct TerrainGrassOutdated {
     // 지형 안의 component 칸이다.
     IntVec2 cell{};
     Reason reason = Reason::NotBuilt;
+    // 저장된 map은 지금 입력의 것이다. RebuildAll이 시킨 다시 만들기만 남았다.
+    bool hasCurrentMap = false;
 };
 
 } // namespace rocks

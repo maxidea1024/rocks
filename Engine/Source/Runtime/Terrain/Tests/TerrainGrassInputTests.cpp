@@ -397,6 +397,36 @@ TEST(Terrain_GrassWaitsForTheTypeAsset) {
     }
 
     CHECK(grass.Shown().IsEmpty() && grass.rig.logs.Warnings() == 1);
+
+    // 닫힌 종류의 통지는 저장된 것을 다시 읽는다. 내용이 같으면 놓은 grass를 그대로 둔다.
+    REQUIRE(grass.SetTypes(grass.components[0], storedId));
+    REQUIRE(grass.Tick(4));
+    const Array<GrassShown> before = grass.Shown();
+    REQUIRE(before.Size() == 1 && before[0].count == GrassInstances / 4);
+    grass.Grass().TypesChanged(Span<const AssetId>(&storedId, 1));
+    REQUIRE(grass.Tick());
+    REQUIRE(manager.Settle());
+    CHECK(grass.Stats().jobs == 0);
+    REQUIRE(grass.Tick(4));
+    const Array<GrassShown> after = grass.Shown();
+    REQUIRE(after.Size() == 1);
+    CHECK(after[0].component == before[0].component && after[0].count == before[0].count);
+    CHECK(grass.rig.logs.Warnings() == 1);
+
+    // 열려 있던 종류를 지우면 닫히고 저장된 것도 없다. grass가 없어진다.
+    const AssetId missingId = asset_test::FixedId(MissingType);
+    REQUIRE(grass.SetType(missingId, GrassDensity, GrassCull));
+    REQUIRE(grass.SetTypes(grass.components[0], missingId));
+    REQUIRE(grass.Tick(4));
+    REQUIRE(grass.VisibleInstances() == GrassInstances);
+    grass.types.Close(missingId);
+    grass.Grass().TypesChanged(Span<const AssetId>(&missingId, 1));
+    for (int32 frame = 0; frame < 4; ++frame) {
+        REQUIRE(grass.Tick());
+        REQUIRE(manager.Settle());
+    }
+
+    CHECK(grass.Shown().IsEmpty() && grass.rig.logs.Warnings() == 2);
 }
 
 } // namespace rocks::test::terrain_grass_input_tests_file

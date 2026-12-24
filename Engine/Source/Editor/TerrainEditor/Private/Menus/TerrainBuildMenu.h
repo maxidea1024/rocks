@@ -68,6 +68,8 @@ private:
         Tryout,
         ReadOnly,
         NoRenderer,
+        // 저장하지 않았거나 읽을 수 없는 머티리얼을 쓰는 component만 남았다.
+        Materials,
         UpToDate
     };
 

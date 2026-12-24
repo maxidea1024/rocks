@@ -39,7 +39,8 @@ public:
     // 소스를 바꾸고 모든 항목을 다시 묻게 한다.
     void SetSource(TerrainGrassTypeSource* source) noexcept;
 
-    // ids의 항목(비었으면 모두)을 다음 Refresh가 다시 묻게 한다.
+    // ids의 항목(비었으면 모두)을 다음 Refresh가 다시 묻게 한다. 닫힌 에셋도 저장된
+    // 것을 다시 읽는다(저장, 다시 읽기, 삭제로 바뀌었을 수 있다).
     void MarkStale(Span<const AssetId> ids) noexcept;
 
     // 다시 물을 항목이 있는지다.
