@@ -43,6 +43,23 @@ public:
     ROCKS_PROPERTY(EditorOnly)
     ObjectRefArray<TerrainEditLayer> editLayers;
 
+    // region 하나의 한 변이 갖는 component 수다(Docs/Design/Terrain 9.8.2절 — UE GridSize). 0이면
+    // region을 만들지 않고 component를 이 Actor가 갖는다. 바꾸는 길은 TerrainTools의
+    // ChangeTerrainGridSize뿐이다(component를 새 격자의 region으로 함께 옮긴다).
+    ROCKS_PROPERTY(EditorOnly, DisplayOnly, Category = "Terrain", DisplayName = "Region Grid Size",
+                   Help =
+                       "Number of components along one side of a region. 0 means the terrain has "
+                       "no regions.")
+    int32 gridSizeInComponents = 0;
+
+    // 앞으로 만드는 region이 가까울 때만 로드되는지다(UE bAreNewLandscapeActorsSpatiallyLoaded).
+    // 이미 있는 region은 바꾸지 않는다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Terrain",
+                   DisplayName = "New Regions Spatially Loaded",
+                   Help = "Whether regions created from now on are loaded only when a streaming "
+                          "source is near. Existing regions do not change.")
+    bool newRegionsSpatiallyLoaded = true;
+
     // 편집기가 칠 layer 목록을 보이는 차례다(8.10.5절 — UE TargetLayerDisplayOrder와
     // TargetLayerDisplayOrderList). 조작은 TerrainTools SetTerrainTargetLayerOrdering이 한다.
     ROCKS_PROPERTY(EditorOnly)

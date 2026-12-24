@@ -267,7 +267,7 @@ TEST(TerrainResizeMode_PanelRows) {
 // 까닭마다 글이 있고, 바꾼 것이 없을 뿐이면 글이 없다.
 TEST(TerrainResizeMode_RefusalTexts) {
     for (const TerrainResizeRefusal refusal :
-         {TerrainResizeRefusal::Empty, TerrainResizeRefusal::HasRegions,
+         {TerrainResizeRefusal::Empty, TerrainResizeRefusal::InvalidGrid,
           TerrainResizeRefusal::InvalidSize, TerrainResizeRefusal::TooLarge,
           TerrainResizeRefusal::NothingLeft}) {
         CHECK(!TerrainResizeRefusalText(refusal).IsEmpty());

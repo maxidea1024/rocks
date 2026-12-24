@@ -46,8 +46,8 @@ Rocks의 월드 스트리밍은 셀로 나누는 일을 쿠킹과 Tryout이 한�
 - `terrain`: 주인의 `SoftEntityId`.
 - `spatiallyLoaded`: 주인의 `newRegionsSpatiallyLoaded`.
 - `runtimeGrid`와 `worldLayers`: 주인의 값. 주인은 공간 로드되지 않으므로 주인의 `runtimeGrid`는 region의 기본값 노릇만 한다. 이름이 맵의 격자에 없으면 쿠킹이 기본 격자를 쓰고 `StreamingUnknownGrid` Warning을 낸다. 맵에 격자를 더하는 도구는 두지 않는다. 사용자가 World Settings에 적는다.
-- 레벨과 폴더: 주인과 같다.
-- 표시 이름: `<지형 이름>_Region_X<칸 x>_Y<칸 y>`. 같은 이름이 있으면 다른 Actor처럼 번호를 붙인다.
+- 레벨: 주인과 같다.
+- 표시 이름: `<지형 이름>_Region_X<칸 x>_Y<칸 y>`. 지형에 이름이 없거나 합친 이름이 상한(`Actor::MaxLabelBytes`)을 넘으면 `Region_X<칸 x>_Y<칸 y>`다.
 
 만든 뒤에 region의 `runtimeGrid`, `spatiallyLoaded`, `worldLayers`를 사용자가 따로 바꾸는 것은 막지 않는다(UE와 같다). 격자가 있는 지형에 속한 region의 `terrain` 필드는 잠근다(UE `LandscapeActorRef`).
 
@@ -61,15 +61,17 @@ Rocks의 월드 스트리밍은 셀로 나누는 일을 쿠킹과 Tryout이 한�
 
 1. 주인이 없거나, 값이 0보다 작거나 256보다 크면 거부한다.
 2. 모든 component가 이미 새 값에 맞는 자리(0이면 `Terrain`, 아니면 그 칸의 region)에 있고 값도 같으면 아무것도 바꾸지 않는다.
-3. 값을 적는다. 자리가 맞지 않는 component를 칸별로 모아, 칸마다 region을 찾거나 만든다. 0이면 `Terrain`이 받는다.
+3. 값을 적는다. 0이면 `Terrain`이 component를 모두 받는다. 0이 아니면 칸마다 region을 새로 만든다. 옛 region은 옛 칸의 이름을 가지므로, `sectionBase`가 새 칸과 우연히 같아도 다시 쓰지 않는다(UE도 이름에 격자 크기를 넣어 막는다). 값이 같고 자리만 틀린 component가 있으면 그 component만 옮기고, 맞는 region은 다시 쓴다.
 4. component와 충돌 component를 새 주인 아래에 **새로 만든다**(TND23). 컴포넌트를 다른 Actor로 옮기는 기능은 World에 없고, 새로 만들기는 기존 undo 단계로 되돌아간다. 옮기는 것은 다음과 같다.
    - 편집 소스는 `TerrainEditLayerData`의 복사본이다. 병합 결과와 이웃 줄도 함께 간다.
-   - component의 편집 필드 전부(8.9.8절 `TerrainCopyObjectFields`).
-   - 앞 주인의 머티리얼과 구멍 머티리얼, LOD별 머티리얼이 새 주인과 다르고 component의 덮어쓰기가 비어 있으면, 앞 주인의 값을 component의 덮어쓰기로 적는다. UE는 proxy의 값을 먼저 바꾸지만 보이는 결과는 같다.
-5. 옛 component를 지우고, component가 하나도 남지 않은 region을 지운다. 격자에 맞지 않는 region도 비면 지운다.
+   - component와 충돌 짝의 필드 가운데 Inspector에서 고칠 수 있는 것 전부. 병합이 계산하는 값은 옮기지 않는다.
+   - 앞 주인의 머티리얼과 구멍 머티리얼, LOD별 머티리얼이 새 주인과 다르고 component의 덮어쓰기가 비어 있으면, 앞 주인의 값을 component의 덮어쓰기로 적는다. UE는 proxy의 값을 먼저 바꾸지만 보이는 결과는 같다. 앞 주인의 머티리얼이 비어 있었으면 엔진 기본 머티리얼을 적는다. 앞 주인에는 구멍 머티리얼이 없고 새 주인에만 있으면 "없음"을 적을 덮어쓰기가 없으므로, 구멍은 새 주인의 머티리얼로 그린다. 구멍을 칠한 component가 그렇게 되면 그 수를 Warning 하나로 알린다.
+5. 옛 component를 지우고, component가 하나도 남지 않은 region을 지운다. 격자에 맞지 않는 region도 비면 지운다. region에 사용자가 붙인 다른 component도 함께 없어진다(UE와 같다).
 6. 전체 병합을 예약한다.
 
-선택한 component와 선택 영역은 칸으로 적혀 있어 그대로 남는다(7.6절). 색인이 지형을 지우지 않게, 새 component를 모두 만든 뒤에 옛 것을 지운다. 같은 칸을 두 component가 잠시 갖지 않도록, 지우고 만드는 차례는 칸 단위가 아니라 "편집 소스를 모두 복사 → 옛 component를 지움 → 새 component를 만듦"이다. 주인은 끝까지 남아 있으므로 색인도 남는다.
+선택 영역은 칸으로 적혀 있어 그대로 남는다(7.6절). 선택한 component는 handle로 적혀 있어, 칸을 기억했다가 새 component를 다시 고른다. sink는 선택을 기록하지 않는다. undo에서 선택까지 되살리도록, 부르는 도구가 Delete처럼 `TerrainSelectionStep`에 앞뒤의 선택을 남긴다(TN12b3). 색인이 지형을 지우지 않게, 새 component를 모두 만든 뒤에 옛 것을 지운다. 같은 칸을 두 component가 잠시 갖지 않도록, 지우고 만드는 차례는 칸 단위가 아니라 "편집 소스를 모두 복사 → 옛 component를 지움 → 새 component를 만듦"이다. 주인은 끝까지 남아 있으므로 색인도 남는다.
+
+**단계의 수.** 에디터의 구조 단계 하나는 undo할 때 전체 GC를 한 번 하고, 기록할 때마다 앞 단계를 모두 훑는다. component나 region마다 단계를 두면 130 × 130 component의 격자를 바꾸는 데 수만 번이 된다. 그래서 `TerrainChangeSink`의 `SpawnActors`, `DestroyActors`, `AddComponents`는 목록을 받고, 에디터 sink는 호출 하나를 단계 하나로 남긴다([다른 세션 요청](../RocksStrata/40-PeerRequests.ko.md) 40.15절 8). 한 조작은 대상의 수와 상관없이 각 함수를 한 번씩만 부른다. 목록 가운데 하나라도 실패하면 그 호출이 만든 것은 남지 않는다.
 
 **새 지형**: `TerrainCreateParams::gridSizeInComponents`(기본 0). 0이 아니면 주인은 component 없이 만들고, component는 처음부터 region에 만든다. UE처럼 만든 뒤 옮기지 않는다.
 
@@ -77,7 +79,7 @@ Rocks의 월드 스트리밍은 셀로 나누는 일을 쿠킹과 Tryout이 한�
 
 **Delete**: component를 지운 region이 비면 region Actor도 지운다. undo하면 region과 component가 함께 돌아온다. region이 비지 않았으면 Actor는 남는다.
 
-**Resize**: region이 있는 지형도 받는다(8.9.8절의 거부를 없앤다). 새 지형은 `TerrainResize::gridSizeInComponents`로 만들고, 옛 주인과 옛 region을 모두 지운다. region마다 다르게 둔 `runtimeGrid`, `spatiallyLoaded`, 공유 속성 덮어쓰기는 옮기지 않는다. 칸이 짝을 이루지 않기 때문이다. UE는 World Partition에서 Resize를 끈다.
+**Resize**: region이 있는 지형도 받는다(8.9.8절의 거부를 없앤다). 새 지형은 `TerrainResize::gridSizeInComponents`로 만들고, 옛 주인과 옛 region을 모두 지운다. 주인의 `newRegionsSpatiallyLoaded`, `runtimeGrid`, `worldLayers`는 새 주인에게 옮긴다. region마다 다르게 둔 `runtimeGrid`, `spatiallyLoaded`, 공유 속성 덮어쓰기는 옮기지 않는다. 칸이 짝을 이루지 않기 때문이다. UE는 World Partition에서 Resize를 끈다.
 
 component의 자리는 `TerrainComponent::ExpectedRelativeLocation(sectionBase, 주인의 sectionBase)`다. 지금 만들기 코드는 주인의 `sectionBase`를 (0, 0)으로 두므로 인자로 바꾼다. 층 추가·Fill·가져오기처럼 component를 찾아 쓰는 코드는 색인(`TerrainInfo`)으로 찾으므로 그대로다.
 
@@ -128,9 +130,9 @@ Tryout도 셀로 나눈다. 조합 머티리얼은 편집기의 에셋 집합에
 
 | 단계 | 내용 | 시험 |
 | --- | --- | --- |
-| TN12b1 | 필드 둘, region 찾기·만들기, 격자 바꾸기, 새 지형·Add·Delete·Resize의 region | 음수 칸의 내림, 0 → 2 → 3 → 0에서 병합한 높이·weight·구멍·component 필드·보이는 머티리얼이 같음, 같은 값은 기록 없음, 빈 region만 지움, 마지막 component를 지운 region의 undo·redo, 격자에 맞지 않는 region에서 가져옴, Resize 뒤 옛 Actor가 남지 않음, 도중 실패의 되돌림, 저장하고 다시 열기 |
+| TN12b1 | 필드 둘, region 찾기·만들기, 격자 바꾸기, 새 지형·Add·Delete·Resize의 region | 음수 칸의 내림, 0 → 2 → 3 → 0에서 병합한 높이·weight·구멍·component 필드·보이는 머티리얼이 같음, 같은 값은 기록 없음, 크기를 바꾸면 region을 새로 만들고 구조 함수를 한 번씩만 부름, 돌리고 늘인 지형에서 월드 자리가 같음, 빈 region만 지움, 마지막 component를 지운 region의 undo·redo, 격자에 맞지 않는 region에서 가져옴, Resize 뒤 옛 Actor가 남지 않음, 도중 실패의 되돌림, 저장하고 다시 열기 |
 | TN12b2 | 셀마다의 파생 에셋, 지형 레벨의 셀 쿠킹과 로드 | 셀에만 있는 조합이 주 레벨 참조에 없고 셀 `assets`에 있음, 둘이 함께 쓰는 조합은 둘 다, 선언하지 않은 저장 태그는 주 레벨. 스트리밍 레벨을 쿠킹해 셀을 하나씩 넣고 빼며 높이 질의·충돌 trace·이웃 LOD·조합 머티리얼·색인 확인, 넣는 차례를 바꿔도 같은 결과. Tryout의 셀에서 region의 텍스처 묶음 |
-| TN12b3 | 9.8.5절의 화면 | 줄의 보임과 값, 격자만 바꾸기와 크기까지 바꾸기, `terrain` 필드 잠금, Outliner의 부모, 상자의 줄 수. 화면 확인 |
+| TN12b3 | 9.8.5절의 화면 | 줄의 보임과 값, 격자만 바꾸기와 크기까지 바꾸기, 격자를 바꾸고 undo하면 component 선택도 돌아옴, `terrain` 필드 잠금, Outliner의 부모, 상자의 줄 수. 화면 확인 |
 | TN12b4 | region마다의 파일, 줄마다 다른 타일 크기 | 내보내고 다시 가져와 같은 값(마지막 줄 포함), `flipYAxis` 짝, 시작이 격자에 맞지 않는 지형, 빈 칸, 같은 세로줄에서 너비가 다른 타일의 거부, 명령줄 |
 
-`TODO(TN12b)`로 남긴 세 곳(`TerrainGroupNeighbors.cpp`, `TerrainEditorComponentWatch.cpp`, `TerrainEditorGroupWatch.cpp`)은 로드되지 않은 region을 다루는 자리다. TN12b1에서 주석을 "에디터가 레벨의 일부만 열 때"로 고친다.
+로드되지 않은 region을 다루는 자리는 코드에 세 곳이 있다(`TerrainGroupNeighbors.cpp`, `TerrainEditorComponentWatch.cpp`, `TerrainEditorGroupWatch.cpp`의 주석 "에디터가 레벨의 일부만 열 때").

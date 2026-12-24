@@ -401,18 +401,6 @@ TEST(Terrain_ResizeNothingLeft) {
     CHECK(PartsInfo(ring.GetWorld(), ring.guid)->ComponentCount() == 2);
 }
 
-TEST(Terrain_ResizeRefusesRegions) {
-    OpsScene scene(1, false);
-    REQUIRE(scene.ready);
-    ObjectHandle region{};
-    ObjectHandle component{};
-    REQUIRE(OpsSpawnRegion(scene.GetWorld(), 1, false, region, component));
-    auto refusal = CheckTerrainResize(scene.GetWorld(), OpsTerrainGuid(),
-                                      ResizeTo(31, 1, TerrainResizeMode::Expand));
-    REQUIRE(refusal);
-    CHECK(refusal.Value() == TerrainResizeRefusal::HasRegions);
-}
-
 // 옛 지형을 지우지 못하면 새 지형을 남기지 않는다.
 TEST(Terrain_ResizeFailsWhole) {
     class KeepingSink final : public TerrainChangeSink {
@@ -428,9 +416,15 @@ TEST(Terrain_ResizeFailsWhole) {
             return Result<void>::Success();
         }
 
-        Result<void> DestroyActor(World& world, ObjectHandle actor) noexcept override {
-            return actor == kept_ ? Result<void>::Failure(ErrorCode::Busy)
-                                  : TerrainChangeSink::DestroyActor(world, actor);
+        Result<void> DestroyActors(World& world,
+                                   Span<const ObjectHandle> actors) noexcept override {
+            for (const ObjectHandle actor : actors) {
+                if (actor == kept_) {
+                    return Result<void>::Failure(ErrorCode::Busy);
+                }
+            }
+
+            return TerrainChangeSink::DestroyActors(world, actors);
         }
 
     private:

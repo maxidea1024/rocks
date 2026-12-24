@@ -42,8 +42,8 @@ struct AddScene {
     }
 };
 
-// 구조 함수를 세고, failAt번째 만들기(0부터)를 실패시키거나, steal이면 준비가 끝난 component를 이미
-// 찬 칸 (0, 0)으로 옮겨 색인이 거부하게 하는 sink다.
+// 더하기 호출을 세고, 목록의 failAt번째(0부터)를 실패시키거나, steal이면 준비가 끝난 component를
+// 이미 찬 칸 (0, 0)으로 옮겨 색인이 거부하게 하는 sink다.
 class AddProbeSink final : public TerrainChangeSink {
 public:
     // 안쪽 준비를 한 뒤 sectionBase를 바꾼다.
@@ -75,18 +75,33 @@ public:
         return Result<void>::Success();
     }
 
-    Result<ObjectHandle> AddComponent(World& world, ObjectHandle actor, TypeId type,
-                                      TerrainComponentPrepare& prepare) noexcept override {
-        if (calls++ == failAt) {
-            return Result<ObjectHandle>::Failure(ErrorCode::Cancelled);
+    // 정해진 번호의 준비에서 실패한다.
+    class FailPrepare final : public TerrainComponentPrepare {
+    public:
+        Result<void> Prepare(World&, ObjectHandle) noexcept override {
+            return Result<void>::Failure(ErrorCode::Cancelled);
+        }
+    };
+
+    Result<void> AddComponents(World& world, Span<const TerrainComponentAdd> adds,
+                               Span<ObjectHandle> added) noexcept override {
+        ++calls;
+        Array<TerrainComponentAdd> wrapped(TerrainAllocator());
+        Array<StealPrepare> moved(TerrainAllocator());
+        CHECK(wrapped.TryAppend(adds) && moved.TryReserve(adds.Size()));
+        for (TerrainComponentAdd& add : wrapped) {
+            if (steal && add.type == ObjectTypeIdOf<TerrainComponent>()) {
+                (void)moved.TryPushBack(StealPrepare(*add.prepare));
+                add.prepare = &moved.Last();
+            }
         }
 
-        if (steal && type == ObjectTypeIdOf<TerrainComponent>()) {
-            StealPrepare moved(prepare);
-            return TerrainChangeSink::AddComponent(world, actor, type, moved);
+        FailPrepare failing;
+        if (failAt < wrapped.Size()) {
+            wrapped[failAt].prepare = &failing;
         }
 
-        return TerrainChangeSink::AddComponent(world, actor, type, prepare);
+        return TerrainChangeSink::AddComponents(world, wrapped.View(), added);
     }
 
     usize calls = 0;
@@ -410,32 +425,30 @@ TEST(TerrainComponentOps_AddBesideMissingData) {
     CHECK(scene.logs.LastToolError().Contains(StringView("read the heights of a neighbor")));
 }
 
-// sink가 실패하면 그 오류와 Error 하나이고, 앞에 만든 것은 added에 남는다.
+// sink가 실패하면 그 오류와 Error 하나이고, 함께 더하던 것은 하나도 남지 않는다.
 TEST(TerrainComponentOps_AddSinkFailure) {
-    struct Case {
-        usize failAt;
-        usize added;
-    };
-
     // 첫 component, 첫 충돌 짝, 둘째 component 만들기에서 실패한다.
-    constexpr Case Cases[] = {{0, 0}, {1, 1}, {2, 1}};
-    for (const Case& step : Cases) {
+    for (const usize failAt : {usize{0}, usize{1}, usize{2}}) {
         AddScene scene;
         REQUIRE(scene.ready);
         World& world = scene.GetWorld();
         const Guid guid = PartsCreatePattern(world, AddCountX, AddCountY);
         REQUIRE(guid != Guid{});
         AddProbeSink sink;
-        sink.failAt = step.failAt;
+        sink.failAt = failAt;
         const IntVec2 keys[] = {{AddCountX, 0}, {AddCountX, 1}};
         Array<ObjectHandle> added(TerrainAllocator());
         const auto result = AddTerrainComponents(world, guid, keys, sink, added);
         REQUIRE(!result);
         CHECK(result.Error() == ErrorCode::Cancelled);
-        CHECK(added.Size() == step.added);
-        CHECK(PartsInfo(world, guid)->ComponentCount() == AddCount + step.added);
+        CHECK(added.IsEmpty() && sink.calls == 1);
+        REQUIRE(world.Settle());
+        CHECK(PartsInfo(world, guid)->ComponentCount() == AddCount);
         CHECK(!scene.Subsystem().HasMergeRequests(guid));
         CHECK(scene.logs.ToolErrors() == 1);
+        // 실패한 칸과 하던 일을 알린다.
+        CHECK(scene.logs.LastToolError().Contains(
+            StringView(failAt == 1 ? "create a collision component" : "create a component")));
     }
 }
 

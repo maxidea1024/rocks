@@ -10,8 +10,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Terrain::gridSizeInComponents",
+      "id": "958d0e4e608e4cc5bbdeef647491adbd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Terrain::isTargetLayerOrderDescending",
       "id": "60f507d210f54a2981a6ddadb0861524",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Terrain::newRegionsSpatiallyLoaded",
+      "id": "23a238011bb5415e8c4f1b2d969ebf05",
       "aliases": [],
       "retired": false
     },

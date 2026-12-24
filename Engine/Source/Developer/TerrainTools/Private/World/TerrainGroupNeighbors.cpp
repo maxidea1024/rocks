@@ -249,7 +249,8 @@ bool TerrainGroupNeighbors::KeepsRow(const Guid& source) const noexcept {
         return false;
     }
 
-    // TODO(TN12b): 주인은 로드돼 있고 region만 내려간 이웃의 줄은 둔다.
+    // 에디터가 레벨의 일부만 열 때 정한다(9.8.1절): 주인은 로드돼 있고 region만 내려간 이웃의 줄은
+    // 둔다.
     const auto* subsystem = world_->GetSubsystem<TerrainWorldSubsystem>();
     return subsystem != nullptr && subsystem->FindInfo(source) == nullptr;
 }

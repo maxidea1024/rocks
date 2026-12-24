@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
@@ -24,6 +25,9 @@ namespace rocks {
 struct TerrainCreateParams {
     // 크기다(subsection quad·subsection 수·한 변 component 수 — 기본은 UE 새 지형 기본값).
     TerrainSizing sizing;
+    // region 하나의 한 변 component 수다(Docs/Design/Terrain 9.8.2절). 0이면 region 없이 주인이
+    // component를 갖는다. 화면은 스트리밍을 켠 레벨에서 TerrainRegionGrid::DefaultSize를 권한다.
+    int32 gridSizeInComponents = 0;
     // 지형 가운데의 월드 위치(cm)다(Actor 위치는 가운데 맞춤 뒤 값 — UE Offset).
     Vec3d location = Vec3d::Zero();
     // Actor 회전이다(단위 quaternion).

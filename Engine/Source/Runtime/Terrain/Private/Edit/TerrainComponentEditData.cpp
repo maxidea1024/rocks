@@ -1,4 +1,4 @@
-// component 편집 원천(Docs/Design/Terrain 2.3절).
+// component 편집 소스(Docs/Design/Terrain 2.3절).
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -56,6 +56,38 @@ Result<bool> HasDuplicateComponentIds(const Array<Entry>& entries, GetId getId) 
     }
 
     return Result<bool>::Success(false);
+}
+
+Result<void> CloneComponentMerged(const TerrainMergedData& source,
+                                  TerrainMergedData& target) noexcept {
+    target.pending = source.pending;
+    if (auto copied = target.heights.TryAppend(source.heights.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = target.normalX.TryAppend(source.normalX.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = target.normalY.TryAppend(source.normalY.View()); !copied) {
+        return copied;
+    }
+
+    if (auto reserved = target.weights.TryReserve(source.weights.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const TerrainMergedWeights& weights : source.weights) {
+        TerrainMergedWeights cloned;
+        cloned.layerInfo = weights.layerInfo;
+        if (auto copied = cloned.weights.TryAppend(weights.weights.View()); !copied) {
+            return copied;
+        }
+
+        (void)target.weights.TryPushBack(Move(cloned));
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> ValidateLayerWeights(const TerrainEditLayerData& layer, usize vertexCount) noexcept {
@@ -142,6 +174,39 @@ TerrainComponentEditData::TryCreate(int32 componentSizeQuads) noexcept {
     }
 
     return Result<TerrainComponentEditData>::Success(Move(data));
+}
+
+Result<TerrainComponentEditData> TerrainComponentEditData::TryClone() const noexcept {
+    using CloneResult = Result<TerrainComponentEditData>;
+    TerrainComponentEditData copy;
+    copy.componentSizeQuads = componentSizeQuads;
+    if (auto reserved = copy.layers.TryReserve(layers.Size()); !reserved) {
+        return CloneResult::Failure(reserved.Error());
+    }
+
+    for (const TerrainEditLayerData& layer : layers) {
+        auto cloned = layer.TryClone();
+        if (!cloned) {
+            return CloneResult::Failure(cloned.Error());
+        }
+
+        (void)copy.layers.TryPushBack(Move(cloned.Value()));
+    }
+
+    if (auto cloned = CloneComponentMerged(merged, copy.merged); !cloned) {
+        return CloneResult::Failure(cloned.Error());
+    }
+
+    for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount; ++direction) {
+        const TerrainNeighborEdge& edge = neighborEdges.directions[direction];
+        TerrainNeighborEdge& target = copy.neighborEdges.directions[direction];
+        target.terrainGuid = edge.terrainGuid;
+        if (auto copied = target.heights.TryAppend(edge.heights.View()); !copied) {
+            return CloneResult::Failure(copied.Error());
+        }
+    }
+
+    return CloneResult::Success(Move(copy));
 }
 
 Result<TerrainEditLayerData*>

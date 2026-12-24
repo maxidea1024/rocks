@@ -33,7 +33,8 @@ CheckTerrainResize(World& world, const Guid& terrainGuid, const TerrainResize& r
 // component의 크기를 바꾼 새 지형을 만들어 자료를 옮기고 옛 지형을 지운다. 결과는 새 주인 Terrain의
 // handle이다. 새 지형은 새 GUID를 갖고, 공유 속성, 표시 이름, edit layer의 종류와 속성은 옛 것과
 // 같으며, 옛 component가 있던 곳에만 component가 있다. spline은 World의 같은 자리에 새 객체로
-// 옮긴다. component마다의 덮어쓰기 값, 선택 영역은 옮기지 않는다. 전체 병합을 예약한다.
+// 옮긴다. region이 있는 지형은 옛 region을 모두 지우고 새 격자로 다시 나눈다(9.8.3절). component와
+// region마다의 덮어쓰기 값, 선택 영역은 옮기지 않는다. 전체 병합을 예약한다.
 //
 // sink의 구조 함수로 만들고 지운다. 에디터 sink면 둘 다 열린 Transaction에 남아 undo 하나가
 // 되돌린다. 오류면 부른 쪽이 그 Transaction을 취소한다.

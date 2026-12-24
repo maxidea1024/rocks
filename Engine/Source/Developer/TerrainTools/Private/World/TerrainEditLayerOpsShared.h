@@ -132,6 +132,9 @@ Result<bool> TerrainLayerOpsFinish(World& world, const TerrainLayerOpsStack& sta
 // 항목이 쥔 평면 byte다(기록 예산 셈).
 usize TerrainLayerOpsEntryBytes(const TerrainEditLayerData& entry) noexcept;
 
+// component 편집 소스 전체가 쥔 평면 byte다(병합 결과와 모든 layer 항목).
+usize TerrainLayerOpsDataBytes(const TerrainComponentEditData& data) noexcept;
+
 // layer 항목 기록 하나를 sink에 넘긴다. 실패는 원인을 적은 Error와 그 오류다.
 Result<void> TerrainLayerOpsRecordEntry(TerrainChangeSink& sink, const TerrainLayerOpsStack& stack,
                                         StringView operation,

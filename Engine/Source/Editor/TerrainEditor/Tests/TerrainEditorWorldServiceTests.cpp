@@ -61,8 +61,10 @@
 #include <TerrainTools/Display/TerrainDisplayMaterials.h>
 #include <TerrainTools/Display/TerrainWorldDisplay.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
+#include <TerrainTools/World/TerrainComponentOps.h>
 #include <TerrainTools/World/TerrainEditLayerClearTargets.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
+#include <TerrainTools/World/TerrainRegionOps.h>
 #include <TestSupport/Test.h>
 #include <World/EntityRef.h>
 #include <World/World.h>
@@ -1104,6 +1106,52 @@ TEST(TerrainEditor_LevelReopenKeepsEditData) {
     CHECK(setup.logs.ToolErrors() == toolErrors);
     CHECK(setup.EditorWarnings() == 0);
     CHECK(setup.EditorErrors() == 0);
+}
+
+// region으로 나눈 지형을 저장하고 다시 열면 region과 격자, component의 자리와 편집 소스가 같다.
+TEST(TerrainEditor_LevelReopenKeepsRegions) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, true));
+    REQUIRE(setup.MakeLayerInfo(ServiceGrassPath, OpsGrass, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.MakeLayerInfo(ServiceRockPath, OpsRock, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.Register());
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(true));
+    {
+        auto scope = setup.History().BeginUnrecorded();
+        REQUIRE(scope);
+        TerrainDiscardChangeSink discard;
+        const IntVec2 next[] = {IntVec2(1, 0)};
+        Array<ObjectHandle> added(TerrainAllocator());
+        REQUIRE(AddTerrainComponents(setup.GetWorld(), OpsTerrainGuid(), next, discard, added));
+        auto changed = ChangeTerrainGridSize(setup.GetWorld(), OpsTerrainGuid(), 1, discard);
+        REQUIRE(changed && changed.Value());
+    }
+
+    REQUIRE(ServiceMergeAll(setup));
+    const auto check = [&setup]() noexcept {
+        const TerrainInfo* info = setup.Subsystem().FindInfo(OpsTerrainGuid());
+        REQUIRE(info != nullptr);
+        CHECK(info->RegionCount() == 2 && info->ComponentCount() == 2);
+        CHECK(info->CollisionComponentCount() == 2);
+        CHECK(info->ComponentProxy(IntVec2()) == info->RegionAt(0));
+        CHECK(info->ComponentProxy(IntVec2(1, 0)) == info->RegionAt(1));
+        CHECK(setup.GetWorld().With<Terrain>(info->Owner(), [](Terrain& owner) noexcept {
+            CHECK(owner.gridSizeInComponents == 1);
+        }));
+    };
+    check();
+    Array<uint8> before(env.allocator);
+    REQUIRE(ServiceEditBytes(setup, before));
+    REQUIRE(ServiceReopen(setup));
+    check();
+    Array<uint8> after(env.allocator);
+    REQUIRE(ServiceEditBytes(setup, after));
+    CHECK(!before.IsEmpty() && ServiceSameBytes(before, after));
+    CHECK(!setup.HasMerge() && !setup.LevelDirty() && setup.ModifiedProxies() == 0u);
+    CHECK(setup.EditorWarnings() == 0 && setup.EditorErrors() == 0);
 }
 
 // 병합하지 못하고 저장한 지형은 다시 열 때 병합한다(5.4절 "남은 병합의 저장"). 첫 저장 때는 layer

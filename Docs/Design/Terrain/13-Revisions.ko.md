@@ -362,3 +362,10 @@
   - region에 넣을지는 지형의 `gridSizeInComponents`가 정한다(TND22). 격자를 바꾸면 component를 새로 만들어 편집 소스를 옮긴다(TND23).
   - 셀이 쓰는 조합 머티리얼은 셀의 에셋 목록에 둔다(TND25). 월드 스트리밍 3.6절도 고쳤다.
   - TN12b1–b4로 나누었다.
+- 개정 221(2026-12-24): TN12b1을 구현하고 리뷰를 반영했다(9.8.2절, 9.8.3절).
+  - `ChangeTerrainGridSize`, 새 지형·Add·Delete·Resize의 region, `TerrainComponentPlacer`.
+  - 구조 함수가 목록을 받는다(`SpawnActors`, `DestroyActors`, `AddComponents`). 앞에는 component와 region마다 단계를 남겨, 큰 지형에서 격자를 바꾸면 전체 GC가 region 수만큼 돌았다. Strata의 `SpawnActorsRecorded`와 `AddComponentsRecorded`를 새로 만들었다(RocksStrata 40장 개정 47).
+  - 격자의 크기를 바꾸면 region을 늘 새로 만든다. 앞에는 자리가 우연히 같은 region을 다시 써서 이름이 틀린 칸을 가리켰다.
+  - 옛 지형을 지우는 일은 지울 수 있는지 모두 먼저 본다. 앞에는 주인을 지운 뒤 region에서 실패하면 새 지형과 옛 지형을 모두 잃을 수 있었다.
+  - 구멍 머티리얼 Warning은 구멍을 칠한 component만 세어 한 번 남긴다.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

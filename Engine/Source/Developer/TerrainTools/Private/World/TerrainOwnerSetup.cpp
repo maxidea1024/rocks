@@ -7,20 +7,18 @@
 #include "../TerrainToolsLog.h"
 #include "TerrainComponentSetup.h"
 #include "TerrainEditLayerOpsShared.h"
+#include "TerrainNewComponent.h"
 #include "TerrainOwnerSetup.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
-#include <Core/Move.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <Terrain/Actors/Terrain.generated.h>
-#include <Terrain/Components/TerrainCollisionComponent.generated.h>
-#include <Terrain/Components/TerrainComponent.generated.h>
-#include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainSizing.h>
@@ -31,27 +29,18 @@
 
 namespace rocks {
 
-Result<void> TerrainAddOwnerComponent(World& world, ObjectHandle actor, const TerrainSizing& sizing,
-                                      IntVec2 key, TerrainComponentEditData&& editData) noexcept {
-    auto added = world.AddComponent<TerrainComponent>(actor);
-    if (!added) {
-        return Result<void>::Failure(added.Error());
+Result<void> TerrainAddOwnerComponents(World& world, ObjectHandle actor,
+                                       const TerrainSizing& sizing,
+                                       Span<TerrainNewComponent> components) noexcept {
+    for (TerrainNewComponent& component : components) {
+        const TerrainComponentPlacement placement =
+            TerrainComponentPlacement::Of(sizing, component.key, IntVec2());
+        if (auto added = TerrainAddProxyComponent(world, actor, placement, component); !added) {
+            return added;
+        }
     }
 
-    const int32 quads = sizing.ComponentSizeQuads();
-    const IntVec2 base(key.x * quads, key.y * quads);
-    const TerrainComponentPlacement placement{base, quads, sizing.subsectionSizeQuads,
-                                              sizing.numSubsections};
-    if (auto set = TerrainSetupComponent(world, added.Value(), placement, Move(editData)); !set) {
-        return set;
-    }
-
-    auto collision = world.AddComponent<TerrainCollisionComponent>(actor);
-    if (!collision) {
-        return Result<void>::Failure(collision.Error());
-    }
-
-    return TerrainSetupCollision(world, collision.Value(), base);
+    return Result<void>::Success();
 }
 
 Result<ObjectHandle> TerrainAddOwnerLayer(World& world, ObjectHandle actor, TypeId type) noexcept {

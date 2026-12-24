@@ -59,12 +59,12 @@
 
 1. 입력 검사: 지형과 주인이 색인에 있고, 칸이 겹치지 않고, 새 칸이 기존 component나 함께 더하는 칸에 이어진다. 더한 뒤 한 변이 새 지형의 상한(8.5절 TN2d3, `TerrainSizing::MaxComponentCount`)을 넘지 않는다. 이미 상한을 넘은 지형은 그 범위 안에만 더할 수 있다. 어기면 `InvalidArgument`와 Warning이고 아무것도 바꾸지 않는다. UE 함수는 이어짐을 보지 않지만 가리킬 수 있는 칸만 도구가 넘긴다. 붓이 1보다 크면 떨어진 칸이 섞일 수 있어 여기서 본다.
 2. 편집 소스를 모두 먼저 만든다. 주인의 edit layer마다 항목 하나를 넣는다. `supportsEditingTools`인 layer의 높이는 `TerrainMissingHeights`이고 나머지는 32768이다. weight와 alpha 평면은 없다(UE와 같다).
-3. sink의 새 구조 함수 `AddComponent(world, actor, type, prepare)`로 칸마다 component와 충돌 짝을 더한다. prepare는 등록 전에 `sectionBase`, 크기, 상대 위치, 편집 소스를 넣는다. `TerrainCreate`의 같은 코드를 함께 쓴다.
+3. sink의 구조 함수 `AddComponents`에 모든 칸의 component와 충돌 짝을 한 목록으로 넘긴다(9.8.3절 "단계의 수"). prepare는 등록 전에 `sectionBase`, 크기, 상대 위치, 편집 소스를 넣는다. `TerrainCreate`의 같은 코드를 함께 쓴다.
 4. 칸마다 색인의 두 칸 테이블(component, 충돌)에 들어왔는지 본다. 등록 실패는 로그로만 남고 더하기는 성공하기 때문이다(`TerrainCreateCheckRegistered`와 같은 까닭). 빠졌으면 `InvalidArgument`와 Error다.
 5. 새 component의 높이와 weight 병합을 예약한다.
 
-- 소속 Actor는 주인이다. UE는 지금 레벨의 proxy에 더하는데 region은 TN12에서 생긴다.
-- 실패하면 그 오류를 돌려준다. 앞에 만든 것은 남는다. 부르는 쪽이 Transaction을 취소한다(`CreateTerrain`의 병합 예약 실패와 같다).
+- 소속 Actor는 격자가 0이면 주인이고, 아니면 칸의 region이다(9.8.3절).
+- 실패하면 그 오류를 돌려준다. 실패한 호출이 만든 것은 남지 않지만 앞 호출의 것은 남는다. 부르는 쪽이 Transaction을 취소한다(`CreateTerrain`의 병합 예약 실패와 같다).
 
 **빈 칸 높이.** UE `GetHeightDataInternal`의 보간식 그대로다.
 

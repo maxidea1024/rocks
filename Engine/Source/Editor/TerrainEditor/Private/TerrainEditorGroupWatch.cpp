@@ -285,7 +285,8 @@ void TerrainEditorGroupWatch::NoteRemoved(const TerrainWorldSubsystem& subsystem
             continue;
         }
 
-        // TODO(TN12b): 레벨은 남고 region만 내려간 지형은 지운 것이 아니다.
+        // 에디터가 레벨의 일부만 열 때 정한다(9.8.1절): 레벨은 남고 region만 내려간 지형은 지운
+        // 것이 아니다.
         auto unloading = world_.IsLevelPendingDestroy(before.level);
         if (unloading && !unloading.Value()) {
             // 자리를 미리 잡았으므로 실패하지 않는다.

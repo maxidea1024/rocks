@@ -5,7 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Base/Types.h>
-#include <Core/Math/IntVector.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
@@ -16,18 +16,20 @@ struct Guid;
 class TerrainChangeSink;
 class TerrainWorldSubsystem;
 class World;
-struct TerrainComponentEditData;
+struct TerrainNewComponent;
 struct TerrainSizing;
 
 // 아직 등록하지 않은 새 지형 주인을 채우는 일이다. 새 지형(CreateTerrain)과 크기를 바꾼
 // 지형(ResizeTerrain)이 TerrainSpawnPrepare 안에서 함께 쓴다(Docs/Design/Terrain 8.5절, 8.9.8절).
 
-// 칸 key의 component와 충돌 짝을 더하고 편집 소스를 넣는다. 크기는 sizing의 것이고 component 수는
-// 보지 않는다. 충돌 데이터는 첫 병합이 채운다. 오류는 World::AddComponent와 TerrainSetupComponent의
-// 오류다. 예:
-//   auto added = TerrainAddOwnerComponent(world, actor, sizing, IntVec2(1, 0), Move(data));
-Result<void> TerrainAddOwnerComponent(World& world, ObjectHandle actor, const TerrainSizing& sizing,
-                                      IntVec2 key, TerrainComponentEditData&& editData) noexcept;
+// component들과 충돌 짝을 더하고 채운다(편집 소스를 가져간다). 주인의 sectionBase는 (0, 0)이고,
+// 크기는 sizing의 것이며 component 수는 보지 않는다. 충돌 데이터는 첫 병합이 채운다. 격자가 있는
+// 지형이면 쓰지 않는다. component는 등록한 뒤 TerrainComponentPlacer가 region에 놓는다. 오류는
+// TerrainAddProxyComponent의 오류다. 예:
+//   auto added = TerrainAddOwnerComponents(world, actor, sizing, components.View());
+Result<void> TerrainAddOwnerComponents(World& world, ObjectHandle actor,
+                                       const TerrainSizing& sizing,
+                                       Span<TerrainNewComponent> components) noexcept;
 
 // type의 edit layer 객체를 만들어 주인 목록의 끝에 잇는다. 값은 부르는 쪽이 채운다. 오류는 형
 // 찾기, 객체 생성, AddReference의 오류다.

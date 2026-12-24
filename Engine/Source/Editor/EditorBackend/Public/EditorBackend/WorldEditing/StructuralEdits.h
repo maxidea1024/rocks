@@ -82,6 +82,30 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
     return SpawnActorRecorded(history, world, ObjectTypeIdOf<T>(), params, prepare);
 }
 
+// SpawnActorsRecorded의 Actor 하나다. params는 호출 동안 산다.
+struct ActorSpawn {
+    TypeId type{};
+    const SpawnParams* params = nullptr;
+    SpawnPrepare prepare{};
+};
+
+// 준비 단계가 있는 기록 Spawn 여럿을 구조 단계 하나로 한다(Docs/Design/RocksStrata/
+// 40-PeerRequests.ko.md 40.15절 8). 단계마다 undo가 전체 GC를 한 번 하므로, 한 조작이 Actor를 많이
+// 만들면 이 함수를 쓴다. spawns의 차례로 하나씩 만들고(Spawn → prepare → FinishSpawning), 모두
+// 끝나면 기록한다. spawned는 spawns와 크기가 같고 같은 자리에 handle을 받는다.
+//
+// 오류: 빈 목록·크기 다름·params나 prepare.function이 null이면 InvalidArgument(아무것도 바꾸지
+// 않는다), 그 밖은 준비 단계가 있는 SpawnActorRecorded와 같다. 하나라도 실패하면 앞에 만든 Actor도
+// 모두 파괴 요청하고, spawned는 모두 null이다.
+//
+// 사용 예:
+//   Array<ActorSpawn> spawns(allocator);      // region마다 하나
+//   Array<ObjectHandle> regions(allocator);   // spawns와 같은 크기
+//   auto done = SpawnActorsRecorded(editing.History(), world, spawns.View(), regions.View());
+ROCKS_EDITORBACKEND_API Result<void> SpawnActorsRecorded(TransactionHistory& history, World& world,
+                                                         Span<const ActorSpawn> spawns,
+                                                         Span<ObjectHandle> spawned) noexcept;
+
 // Actor들을 지우고 기록한다(17.3절 생명 주기 — undo는 같은 handle·이름·Level 순서로 되살린다).
 // 순서: 바깥에서 부분 트리를 가리키는 강한 참조와 서로 다른 삭제 루트 사이의 강한 참조를 null로
 // 끊어 기록하고(TransactionHistory::CutStrongReferences — World 장부 간선과 같은 루트 안 참조는
@@ -160,6 +184,32 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
                                           const ComponentPrepare& prepare) noexcept {
     return AddComponentRecorded(history, world, actor, ObjectTypeIdOf<T>(), prepare);
 }
+
+// AddComponentsRecorded의 Component 하나다.
+struct ComponentAdd {
+    ObjectHandle actor{};
+    TypeId type{};
+    ComponentPrepare prepare{};
+};
+
+// 준비 단계가 있는 기록 Component 추가 여럿을 구조 단계 하나로 한다(40.15절 8 — 까닭은
+// SpawnActorsRecorded와 같다). adds의 차례로 하나씩 더하고 등록한다. Actor는 서로 달라도 된다.
+// added는 adds와 크기가 같고 같은 자리에 handle을 받는다.
+//
+// 오류: 빈 목록·크기 다름·prepare.function null·루트가 없는 Actor는 InvalidArgument(아무것도 바꾸지
+// 않는다 — 루트가 없으면 AddComponentRecorded로 루트부터 더한다), 그 밖은 준비 단계가 있는
+// AddComponentRecorded와 같다. 하나라도 실패하면 앞에 더한 것도 모두 파괴 요청하고, added는 모두
+// null이다.
+//
+// 사용 예:
+//   const ComponentAdd adds[] = {{terrain, tileType, {&FillTile, &tile}},
+//                                {terrain, collisionType, {&FillCollision, &tile}}};
+//   ObjectHandle added[2];
+//   auto done = AddComponentsRecorded(editing.History(), world, adds, added);
+ROCKS_EDITORBACKEND_API Result<void> AddComponentsRecorded(TransactionHistory& history,
+                                                           World& world,
+                                                           Span<const ComponentAdd> adds,
+                                                           Span<ObjectHandle> added) noexcept;
 
 // Component들을 지우고 기록한다(17.11절 c3 — UE 서브오브젝트 편집기의 삭제). 목록 순서대로
 // SceneComponent면 UE USceneComponent::DestroyComponent(true)의 비루트 경로를 기록하며 한다: 자신을

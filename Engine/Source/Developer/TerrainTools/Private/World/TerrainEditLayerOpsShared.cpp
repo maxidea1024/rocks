@@ -446,6 +446,21 @@ usize TerrainLayerOpsEntryBytes(const TerrainEditLayerData& entry) noexcept {
     return bytes;
 }
 
+usize TerrainLayerOpsDataBytes(const TerrainComponentEditData& data) noexcept {
+    const TerrainMergedData& merged = data.merged;
+    usize bytes =
+        merged.heights.Size() * sizeof(uint16) + merged.normalX.Size() + merged.normalY.Size();
+    for (const TerrainMergedWeights& weights : merged.weights) {
+        bytes += weights.weights.Size();
+    }
+
+    for (const TerrainEditLayerData& layer : data.layers) {
+        bytes += TerrainLayerOpsEntryBytes(layer);
+    }
+
+    return bytes;
+}
+
 Result<void> TerrainLayerOpsRecordEntry(TerrainChangeSink& sink, const TerrainLayerOpsStack& stack,
                                         StringView operation,
                                         const TerrainLayerEntryRecord& record) noexcept {

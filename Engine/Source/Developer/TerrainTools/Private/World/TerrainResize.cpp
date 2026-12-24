@@ -6,7 +6,9 @@
 #include "../Edit/TerrainObjectFields.h"
 #include "../Spline/TerrainSplineCopy.h"
 #include "../TerrainToolsLog.h"
+#include "TerrainComponentPlacer.h"
 #include "TerrainEditLayerOpsShared.h"
+#include "TerrainNewComponent.h"
 #include "TerrainOwnerSetup.h"
 #include "TerrainResizeMap.h"
 #include "TerrainResizeSampler.h"
@@ -33,6 +35,7 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Edit/TerrainSpawnPrepare.h>
+#include <TerrainTools/World/TerrainRegionGrid.h>
 #include <TerrainTools/World/TerrainResize.h>
 #include <TerrainTools/World/TerrainResizeOps.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
@@ -48,9 +51,10 @@ struct ResizedTerrain {
     Guid terrainGuid{};
     // 옛 layer 순서의 새 GUID다.
     Array<Guid> layerGuids{TerrainAllocator()};
-    // component를 두는 새 칸(행 우선)과 그 편집 소스다.
-    Array<IntVec2> cells{TerrainAllocator()};
-    Array<TerrainComponentEditData> editData{TerrainAllocator()};
+    // 새 지형의 격자 크기다(0이면 region 없음).
+    int32 gridSize = 0;
+    // 새 component다(행 우선).
+    Array<TerrainNewComponent> components{TerrainAllocator()};
 };
 
 // 새 주인을 등록 전에 채운다. 실패하면 step에 실패한 일이 있다.
@@ -67,11 +71,10 @@ public:
             return set;
         }
 
-        step_ = StringView("add the terrain components");
-        for (usize index = 0; index < resized_->cells.Size(); ++index) {
-            if (auto added = TerrainAddOwnerComponent(world, actor, resized_->map.next,
-                                                      resized_->cells[index],
-                                                      Move(resized_->editData[index]));
+        if (resized_->gridSize == 0) {
+            step_ = StringView("add the terrain components");
+            if (auto added = TerrainAddOwnerComponents(world, actor, resized_->map.next,
+                                                       resized_->components.View());
                 !added) {
                 return added;
             }
@@ -108,6 +111,16 @@ private:
                 target.componentSizeQuads = next.ComponentSizeQuads();
                 target.subsectionSizeQuads = next.subsectionSizeQuads;
                 target.numSubsections = next.numSubsections;
+                target.gridSizeInComponents = resized_->gridSize;
+                target.newRegionsSpatiallyLoaded = source.newRegionsSpatiallyLoaded;
+                if (auto set = target.SetRuntimeGrid(source.RuntimeGrid()); !set) {
+                    return set;
+                }
+
+                if (auto set = target.SetWorldLayers(source.WorldLayers()); !set) {
+                    return set;
+                }
+
                 return target.SetLabel(source.Label());
             });
         });
@@ -145,8 +158,8 @@ StringView ResizeReason(TerrainResizeRefusal refusal) noexcept {
         break;
     case TerrainResizeRefusal::Empty:
         return "it has no components";
-    case TerrainResizeRefusal::HasRegions:
-        return "it is divided into regions";
+    case TerrainResizeRefusal::InvalidGrid:
+        return "the region grid size must be 0 to 256 components";
     case TerrainResizeRefusal::InvalidSize:
         return "the section size must be 7, 15, 31, 63, 127 or 255 quads with 1 or 2 sections";
     case TerrainResizeRefusal::SameSize:
@@ -196,16 +209,17 @@ Result<void> ResizeCollect(const TerrainWorldEdit& edit, const TerrainVertexSour
     const auto fail = [&](StringView what, ErrorCode error) noexcept {
         return Result<void>::Failure(ResizeFailed(stack.terrainGuid, what, error));
     };
-    if (auto listed = out.map.Cells(source, out.cells); !listed) {
+    Array<IntVec2> cells(TerrainAllocator());
+    if (auto listed = out.map.Cells(source, cells); !listed) {
         return fail("list the new components", listed.Error());
     }
 
-    if (auto reserved = out.editData.TryReserve(out.cells.Size()); !reserved) {
+    if (auto reserved = out.components.TryReserve(cells.Size()); !reserved) {
         return fail("reserve the component data", reserved.Error());
     }
 
     TerrainResizeSampler sampler;
-    for (const IntVec2& cell : out.cells) {
+    for (const IntVec2& cell : cells) {
         auto made = TerrainComponentEditData::TryCreate(out.map.next.ComponentSizeQuads());
         if (!made) {
             return fail("make the component data", made.Error());
@@ -223,7 +237,8 @@ Result<void> ResizeCollect(const TerrainWorldEdit& edit, const TerrainVertexSour
             }
         }
 
-        (void)out.editData.TryPushBack(Move(made.Value()));
+        (void)out.components.TryPushBack(
+            TerrainNewComponent{.key = cell, .editData = Move(made.Value())});
     }
 
     return Result<void>::Success();
@@ -257,13 +272,14 @@ Result<TerrainResizeRefusal> CheckTerrainResize(World& world, const Guid& terrai
         return CheckResult::Success(TerrainResizeRefusal::Empty);
     }
 
-    if (info->RegionCount() != 0) {
-        return CheckResult::Success(TerrainResizeRefusal::HasRegions);
-    }
-
     if (!TerrainSizing::IsValidSubsectionSizeQuads(resize.subsectionSizeQuads) ||
         !TerrainSizing::IsValidNumSubsections(resize.numSubsections)) {
         return CheckResult::Success(TerrainResizeRefusal::InvalidSize);
+    }
+
+    if (resize.gridSizeInComponents != TerrainResize::KeepGridSize &&
+        !TerrainRegionGrid::IsValidSize(resize.gridSizeInComponents)) {
+        return CheckResult::Success(TerrainResizeRefusal::InvalidGrid);
     }
 
     if (resize.subsectionSizeQuads == current.subsectionSizeQuads &&
@@ -350,6 +366,17 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
     }
 
     resized.terrainGuid = guid.Value();
+    resized.gridSize = resize.gridSizeInComponents;
+    if (resized.gridSize == TerrainResize::KeepGridSize) {
+        auto grid = TerrainReadGridSize(world, info);
+        if (!grid) {
+            return ResizeResult::Failure(
+                ResizeFailed(terrainGuid, "read its region grid", grid.Error()));
+        }
+
+        resized.gridSize = grid.Value();
+    }
+
     for (usize index = 0; index < stack.guids.Size(); ++index) {
         auto layerGuid = TryNewGuid();
         auto added = layerGuid ? resized.layerGuids.TryPushBack(layerGuid.Value())
@@ -381,7 +408,7 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
         }
     }
 
-    const usize componentCount = resized.cells.Size();
+    const usize ownedCount = resized.gridSize == 0 ? resized.components.Size() : 0;
     const IntVec2 origin = resized.map.OldVertex(IntVec2());
     Vec3d scale = frame->scale;
     if (resized.map.resamples) {
@@ -402,25 +429,35 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
     }
 
     if (auto registered = TerrainCheckOwnerRegistered(world, *subsystem, resized.terrainGuid,
-                                                      spawned.Value(), componentCount, sink);
+                                                      spawned.Value(), ownedCount, sink);
         !registered) {
         return ResizeResult::Failure(registered.Error());
     }
 
     const auto undo = [&](StringView what, ErrorCode cause) noexcept {
         const ErrorCode error = ResizeFailed(terrainGuid, what, cause);
-        if (auto undone = sink.DestroyActor(world, spawned.Value()); !undone) {
+        const TerrainInfo* made = subsystem->FindInfo(resized.terrainGuid);
+        auto undone =
+            made != nullptr ? TerrainDestroyActors(world, *made, sink) : Result<void>::Success();
+        if (!undone) {
             (void)ResizeFailed(terrainGuid, "delete the new terrain", undone.Error());
         }
 
         return ResizeResult::Failure(error);
     };
+    if (resized.gridSize > 0) {
+        TerrainComponentPlacer placer(world, *subsystem, resized.terrainGuid, sink);
+        if (auto placed = placer.Place(resized.gridSize, resized.components.View()); !placed) {
+            return undo(placer.Step(), placed.Error());
+        }
+    }
+
     // 옛 spline은 옛 지형이 있는 동안에만 읽을 수 있다.
     if (auto copied = CopyTerrainSplines(world, oldOwner, spawned.Value(), sink); !copied) {
         return undo("copy its splines", copied.Error());
     }
 
-    if (auto destroyed = sink.DestroyActor(world, oldOwner); !destroyed) {
+    if (auto destroyed = TerrainDestroyActors(world, info, sink); !destroyed) {
         return undo("delete the old terrain", destroyed.Error());
     }
 

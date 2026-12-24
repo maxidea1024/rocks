@@ -48,6 +48,13 @@ struct ROCKS_TERRAIN_API TerrainComponentEditData {
     // IsValidComponentSizeQuads)는 InvalidArgument, 할당 실패는 OutOfMemory.
     static Result<TerrainComponentEditData> TryCreate(int32 componentSizeQuads) noexcept;
 
+    // 모든 값의 사본이다(병합 결과와 이웃 줄도 함께). component를 다른 region으로 옮길 때 쓴다
+    // (Docs/Design/Terrain 9.8.3절). 할당 실패는 OutOfMemory다.
+    //
+    // 사용 예:
+    //   auto copy = component.EditData()->TryClone();
+    Result<TerrainComponentEditData> TryClone() const noexcept;
+
     // edit layer 데이터를 더한다: 높이는 모두 32768(변화 없음), height alpha·칠 layer 없음. 칠
     // layer는 돌려받은 layer의 TryAddWeights(layerInfo, VertexCount())로 더한다. 실패: null GUID나
     // 허용 밖 componentSizeQuads(기본 생성 객체 포함)는 InvalidArgument, 이미 있으면 AlreadyExists,

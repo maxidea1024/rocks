@@ -72,11 +72,10 @@ constexpr TextLiteral NewNoticeFileSize =
         "it and import again.");
 constexpr TextLiteral ResizeNoticeEmpty =
     Loc("TerrainEditor.Resize.Empty", "This terrain has no components.");
-constexpr TextLiteral ResizeNoticeRegions =
-    Loc("TerrainEditor.Resize.HasRegions",
-        "This terrain is divided into regions, so its component size cannot be changed.");
 constexpr TextLiteral ResizeNoticeInvalid =
     Loc("TerrainEditor.Resize.InvalidSize", "Choose a section size and a number of sections.");
+constexpr TextLiteral ResizeNoticeGrid =
+    Loc("TerrainEditor.Resize.InvalidGrid", "Choose a region grid size of 0 to 256 components.");
 constexpr TextLiteral ResizeNoticeTooLarge =
     Loc("TerrainEditor.Resize.TooLarge",
         "The terrain would be larger than the maximum supported terrain resolution. Choose a "
@@ -405,10 +404,10 @@ Text TerrainResizeRefusalText(TerrainResizeRefusal refusal) noexcept {
     switch (refusal) {
     case TerrainResizeRefusal::Empty:
         return Text(ResizeNoticeEmpty);
-    case TerrainResizeRefusal::HasRegions:
-        return Text(ResizeNoticeRegions);
     case TerrainResizeRefusal::InvalidSize:
         return Text(ResizeNoticeInvalid);
+    case TerrainResizeRefusal::InvalidGrid:
+        return Text(ResizeNoticeGrid);
     case TerrainResizeRefusal::TooLarge:
         return Text(ResizeNoticeTooLarge);
     case TerrainResizeRefusal::NothingLeft:

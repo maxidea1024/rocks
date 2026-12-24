@@ -4,6 +4,8 @@
 
 #include "TerrainEditorLog.h"
 
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
@@ -17,6 +19,8 @@
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainEditor/TerrainEditorChangeSink.h>
 #include <TerrainEditor/TerrainRectChangeStep.h>
+#include <TerrainTools/Edit/TerrainActorSpawn.h>
+#include <TerrainTools/Edit/TerrainComponentAdd.h>
 #include <TerrainTools/Edit/TerrainComponentPrepare.h>
 #include <TerrainTools/Edit/TerrainSpawnPrepare.h>
 #include <World/World.h>
@@ -247,35 +251,53 @@ Result<void> TerrainEditorChangeSink::DestroySubobjects(World& world,
     return editor::DestroySubobjectsRecorded(history_, world, objects);
 }
 
-Result<ObjectHandle> TerrainEditorChangeSink::SpawnActor(World& world, TypeId type,
-                                                         const SpawnParams& params,
-                                                         TerrainSpawnPrepare& prepare) noexcept {
+Result<void> TerrainEditorChangeSink::SpawnActors(World& world,
+                                                  Span<const TerrainActorSpawn> spawns,
+                                                  Span<ObjectHandle> spawned) noexcept {
     if (auto checked = CheckStructural(world, "terrain spawning"); !checked) {
-        return Result<ObjectHandle>::Failure(checked.Error());
+        return checked;
     }
 
-    const editor::SpawnPrepare wrapped{&EditorSinkSpawnPrepare, &prepare};
-    return editor::SpawnActorRecorded(history_, world, type, params, wrapped);
+    Array<editor::ActorSpawn> wrapped(TerrainAllocator());
+    if (auto reserved = wrapped.TryReserve(spawns.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const TerrainActorSpawn& spawn : spawns) {
+        (void)wrapped.TryPushBack(
+            editor::ActorSpawn{spawn.type, spawn.params, {&EditorSinkSpawnPrepare, spawn.prepare}});
+    }
+
+    return editor::SpawnActorsRecorded(history_, world, wrapped.View(), spawned);
 }
 
-Result<void> TerrainEditorChangeSink::DestroyActor(World& world, ObjectHandle actor) noexcept {
+Result<void> TerrainEditorChangeSink::DestroyActors(World& world,
+                                                    Span<const ObjectHandle> actors) noexcept {
     if (auto checked = CheckStructural(world, "terrain actor destruction"); !checked) {
         return checked;
     }
 
-    const ObjectHandle doomed[] = {actor};
-    return editor::DestroyActorsRecorded(history_, world, Span<const ObjectHandle>(doomed));
+    return editor::DestroyActorsRecorded(history_, world, actors);
 }
 
-Result<ObjectHandle>
-TerrainEditorChangeSink::AddComponent(World& world, ObjectHandle actor, TypeId type,
-                                      TerrainComponentPrepare& prepare) noexcept {
+Result<void> TerrainEditorChangeSink::AddComponents(World& world,
+                                                    Span<const TerrainComponentAdd> adds,
+                                                    Span<ObjectHandle> added) noexcept {
     if (auto checked = CheckStructural(world, "component creation"); !checked) {
-        return Result<ObjectHandle>::Failure(checked.Error());
+        return checked;
     }
 
-    const editor::ComponentPrepare wrapped{&EditorSinkComponentPrepare, &prepare};
-    return editor::AddComponentRecorded(history_, world, actor, type, wrapped);
+    Array<editor::ComponentAdd> wrapped(TerrainAllocator());
+    if (auto reserved = wrapped.TryReserve(adds.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const TerrainComponentAdd& add : adds) {
+        (void)wrapped.TryPushBack(
+            editor::ComponentAdd{add.actor, add.type, {&EditorSinkComponentPrepare, add.prepare}});
+    }
+
+    return editor::AddComponentsRecorded(history_, world, wrapped.View(), added);
 }
 
 Result<void>
