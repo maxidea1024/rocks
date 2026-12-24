@@ -428,6 +428,19 @@ Result<void> TerrainMountainShowcase::SpawnCameras(World& world) noexcept {
             return set;
         }
 
+        // 저장한 레벨을 여는 게임이 태그로 시점을 고른다(`--view-tag` — Terrain 9.7.7절).
+        auto tag = world.Objects().Names()->TryIntern(
+            mountain::MountainJudge::NameOf(static_cast<MountainViewKind>(view)));
+        if (!tag) {
+            return Result<void>::Failure(tag.Error());
+        }
+
+        auto tagged = world.With<Actor>(
+            actor.Value(), [&tag](Actor& value) noexcept { return value.AddTag(tag.Value()); });
+        if (!tagged) {
+            return tagged;
+        }
+
         cameras_[view] = actor.Value();
         Log::Info(LogTerrainMountain,
                   "The {View} camera is at ({X}, {Y}, {Z}) cm, pitch {Pitch}, yaw {Yaw}",

@@ -15,31 +15,19 @@ class SourceShowcase;
 // Sandbox 게임 설정이다(Docs/Design/EngineRuntime 21.5절). 기본 맵 "Main"은 PlayerStart 하나이고,
 // 기본 GameDirector가 첫 LocalPlayer를 Login시켜 SandboxPawn을 준다. SandboxPawn은 Controller의
 // 입력 스냅숏에서 새로 눌린 키·마우스 버튼을 로그로 남긴다(엔진 1차 목표 입력 확인 — 창 입력은
-// 호스트가 SetLocalPlayerInput으로 넘긴다). 게임 World에는 물리 장면이 있다(PhysicsWorldSubsystem —
-// Docs/Design/PhysicsModule 1.2절: Gameplay는 Physics에 의존하지 않으므로 호스트가 넣는다)과 오디오
-// scene(AudioWorldSubsystem — 키 1–3 오디오 확인, Docs/Design/AudioSystem 3.35.11절)이 있다.
+// 호스트가 SetLocalPlayerInput으로 넘긴다). World Subsystem은 링크한 모듈의 catalog에서
+// 모은다(GameInstanceConfig::moduleSubsystems — EngineRuntime 40장 ERD135). 그래서 `--level`로 여는
+// 레벨도 다른 게임과 같은 World에서 돈다.
 struct SandboxGame {
-    // 게임 World Subsystem 수(PhysicsWorldSubsystem·AudioWorldSubsystem·ComponentAssetLoader·
-    // BodyMaterialResolverSubsystem — 물리 재질 override 해석·RenderSceneSubsystem·
-    // NavigationWorldSubsystem·LineBatchSubsystem)다. SandboxSource는 지형 색인
-    // (TerrainWorldSubsystem)을 더한다.
-#if SANDBOX_EDITOR_SOURCE
-    static constexpr rocks::usize WorldSubsystemCount = 8;
-#else
-    static constexpr rocks::usize WorldSubsystemCount = 7;
-#endif
-
     explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {},
                          SandboxShowcase selected = SandboxShowcase::None, bool startTour = false,
                          SandboxSky selectedSky = SandboxSky::Atmosphere,
                          const char* focusExhibit = nullptr) noexcept;
 
-    // config.worldSubsystems가 자기 멤버를 가리키므로 복사하지 않는다.
+    // config.defaultMap이 이 객체를 가리키므로 복사하지 않는다.
     SandboxGame(const SandboxGame&) = delete;
     SandboxGame& operator=(const SandboxGame&) = delete;
 
-    // config.worldSubsystems가 가리키는 목록이다(config와 같은 수명).
-    rocks::WorldSubsystemType worldSubsystems[WorldSubsystemCount];
     rocks::GameInstanceConfig config;
     rocks::AssetId previewMesh;
     rocks::Transform previewPlacement;

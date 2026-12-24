@@ -315,3 +315,9 @@
   - 충돌 쿠킹은 색인에 없는 물리 재질만 "없는 에셋"으로 본다. 있는 물리 재질이 의존을 찾지 못하거나 물리에 넣을 수 없는 값을 가지면 실패한다.
   - 시험이 쓰던 profile에 셰이더 형식 목록이 없던 것과, 공유 속성 시험의 필드 수를 고쳤다.
   - 새 시험 `ProductCookProcessors_RegistersTerrainLevelCookers`, `TerrainEditor_MergeRestoredAfterOpen`, 넓힌 `TerrainTools_CookedCollisionRefusals`, `TerrainTools_WorldMergeRequests`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 212(2026-12-24): TN12a4 둘째 부분(9.7.7절) — 쿠킹한 지형 레벨을 게임 실행 파일에서 띄우기.
+  - 레벨 패키지를 경로로 여는 공용 맵 `LevelPackageMap`을 Gameplay에 더했다(EngineRuntime 40장 ERD197). 설정의 기본 맵과 서버 맵도 이것으로 열린다.
+  - Sandbox `--level=<경로>[?옵션]`, `--view-tag=<태그>`, SandboxSource `--save-level=<경로>`. Sandbox의 게임 World는 손으로 적은 Subsystem 목록 대신 모듈 catalog를 쓴다.
+  - 산맥 장면의 카메라 Actor 셋에 화면 이름을 태그로 달았다.
+  - 저장, 쿠킹, 세 화면 비교를 `check_cooked_level.sh`가 한다. 기준값은 처음 잴 때 12.5절에 적는다.
+  - 시험 `LevelPackageMap_OpensCookedLevel`, `LevelPackageMap_Failures`, 넓힌 `GameStart_BuildFromSettings`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

@@ -12,7 +12,6 @@
 #include <Engine/Engine.h>
 #include <EngineAudio/AudioComponent.generated.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
-#include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
@@ -21,16 +20,8 @@
 #include <Gameplay/Pawn.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
-#include <Navigation/NavigationWorldSubsystem.h>
-#include <Physics/PhysicsWorldSubsystem.h>
-#if SANDBOX_EDITOR_SOURCE
-#include <Terrain/World/TerrainWorldSubsystem.h>
-#endif
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
-#include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
-#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
-#include <World/Debug/LineBatchSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/Lights/DirectionalLight.generated.h>
 #include <World/Lights/DirectionalLight.h>
@@ -499,22 +490,7 @@ SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowca
                          bool startTour, SandboxSky selectedSky, const char* focusExhibit) noexcept
     : previewMesh(mesh), previewPlacement(placement), showcase(selected), showcaseTour(startTour),
       sky(selectedSky), showcaseFocus(focusExhibit) {
-    worldSubsystems[0] = rocks::PhysicsWorldSubsystem::Type();
-    worldSubsystems[1] = rocks::AudioWorldSubsystem::Type();
-    worldSubsystems[2] = rocks::ComponentAssetLoader::Type();
-    worldSubsystems[3] = rocks::BodyMaterialResolverSubsystem::Type();
-    // 게임 월드 렌더 장면(Docs/Design/Renderer 23.7절 RS0b4d — 호스트가 연결을 붙이면 정적 메시를
-    // 그린다).
-    worldSubsystems[4] = rocks::RenderSceneSubsystem::Type();
-    // 내비게이션(Docs/Design/Navigation 4.6절 NV2e — BeginPlay에 NavMeshBoundsVolume 안을 짓는다).
-    worldSubsystems[5] = rocks::NavigationWorldSubsystem::Type();
-    // World 디버그 그리기(Docs/Design/Renderer 39.5d절 RS13d1 — DrawDebug*)다.
-    worldSubsystems[6] = rocks::LineBatchSubsystem::Type();
-#if SANDBOX_EDITOR_SOURCE
-    // 지형 색인(Docs/Design/Terrain 2.7절)이다.
-    worldSubsystems[7] = rocks::TerrainWorldSubsystem::Type();
-#endif
-    config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
+    config.moduleSubsystems = true;
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";
     config.defaultMap.populate = &PopulateMain;

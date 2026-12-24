@@ -18,6 +18,8 @@
 
 #include <Platform/File.h>
 #include <RasterCodec/RasterDecode.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
 #include <World/Camera/CameraComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
@@ -50,6 +52,7 @@
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <Gameplay/LevelPackageMap.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
@@ -1192,6 +1195,61 @@ SandboxSourceBackend ResolveSandboxSourceBackend(screen::ScreenBackend requested
 
 #endif
 
+// 지금 World에서 tag를 가진 Actor를 첫 플레이어의 시점으로 삼는다(`--view-tag`). 여럿이면 먼저 만든
+// 것이다. 못 하면 까닭을 Error로 남기고 거짓이다.
+bool LookThroughTaggedActor(GameInstanceClient& client, StringView tag) noexcept {
+    ErrorCode error = ErrorCode::NotFound;
+    const char* problem = "no actor of the level has the tag";
+    auto looked = client.WithInstance([&](GameInstance& instance) noexcept {
+        World* world = instance.CurrentWorld();
+        if (world == nullptr) {
+            problem = "no world is open";
+            return;
+        }
+
+        ObjectHandle viewpoint;
+        if (auto name = world->Objects().Names()->TryFind(tag); name) {
+            uint64 first = NumericLimits<uint64>::Max();
+            world->ForEachActor([&](ObjectHandle actor) noexcept {
+                auto tagged = world->With<Actor>(
+                    actor, [&](Actor& value) noexcept { return value.HasTag(name.Value()); });
+                auto order = world->GetSpawnOrder(actor);
+                if (tagged && tagged.Value() && order && order.Value() < first) {
+                    first = order.Value();
+                    viewpoint = actor;
+                }
+            });
+        }
+
+        if (viewpoint.IsNull()) {
+            return;
+        }
+
+        ObjectHandle player;
+        (void)instance.WithLocalPlayer(
+            instance.LocalPlayerAt(0),
+            [&player](LocalPlayer& local) noexcept { player = local.PlayerControllerHandle(); });
+        auto switched =
+            world->With<PlayerController>(player, [&viewpoint](PlayerController& value) noexcept {
+                value.SetViewTargetWithBlend(viewpoint);
+            });
+        error = switched ? ErrorCode::None : switched.Error();
+        problem = "the first local player has no controller";
+    });
+    if (!looked) {
+        error = looked.Error();
+        problem = "the game instance is not running";
+    }
+
+    if (error != ErrorCode::None) {
+        Log::Error(LogSandboxHost, "The view could not move to the tag {Tag}: {Reason} ({Error})",
+                   tag, StringView(problem), ErrorCodeName(error));
+        return false;
+    }
+
+    return true;
+}
+
 int RunEngine(Allocator& allocator, const EngineHostOptions& options,
               config::ConfigContext& settings, ModuleLoader& modules, StringView engineDirectory,
               splash::SplashScreen* splash, splash::StartupProgress* startup) noexcept {
@@ -1261,6 +1319,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement, options.showcase,
                      options.showcaseTour, options.sky, options.showcaseFocus);
     game.showcaseRecolor = options.showcaseRecolor;
+    if (!options.levelPath.IsEmpty()) {
+        game.config.defaultMap = LevelPackageMap(options.levelPath, options.levelOptions);
+    }
+
 #if SANDBOX_EDITOR_SOURCE
     // 공급 판정 캡처(MDS-4)면 쇼케이스가 스폰한 머티리얼 목록을 받는다(월드는 엔진 Initialize
     // 안에서 채워진다). 판정 객체는 bridge보다 오래 산다.
@@ -1337,8 +1399,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // World(엔진)보다 먼저 선언해 오래 산다. capture를 스스로 요청한다.
     UniquePtr<SourceShowcase> sourceShowcase;
     if (IsSourceShowcase(options.showcase)) {
-        auto made =
-            CreateSourceShowcase(allocator, options.showcase, editorSource, options.capturePath);
+        auto made = CreateSourceShowcase(allocator, options.showcase, *editorSource.Packages(),
+                                         options.capturePath);
         if (!made) {
             Log::Error(LogSandboxHost, "The showcase could not be created: {Error}",
                        ErrorCodeName(made.Error()));
@@ -1600,6 +1662,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     if (!attached) {
         Log::Error(LogSandboxHost, "Local player input could not be attached: {Error}",
                    ErrorCodeName(attached.Error()));
+        (void)engine.Shutdown();
+        return 1;
+    }
+
+    if (!options.viewTag.IsEmpty() && !LookThroughTaggedActor(client, options.viewTag)) {
         (void)engine.Shutdown();
         return 1;
     }

@@ -5,6 +5,9 @@
 #include "EngineHost.h"
 #include "SandboxGameHud.h"
 #include "GraphicsSelfTest.h"
+#if SANDBOX_EDITOR_SOURCE
+#include "SourceLevelSave.h"
+#endif
 
 #include <Core/Guid.h>
 #include <Core/Math/Rotator.h>
@@ -125,6 +128,14 @@
 //                                  프레임 인자와 같이 줄 수 없다. --frames는 상한이고 그 전에
 //                                  준비되지 않으면 종료 1). --hud는 사용자가 주지 않았으면
 //                                  --set=Game.InputIcons.iconSets=에 견본 아이콘 자료 둘을 넣는다
+//                                  --level=<경로>[?옵션]은 기본 맵 대신 레벨 패키지를 연다
+//                                  (Docs/Design/Terrain 9.7.7절). 콘텐츠는 --set=
+//                                  asset.cooked_root=<쿠킹>이나 --editor-source에서 읽는다.
+//                                  --view-tag=<태그>는 그 레벨에서 태그를 가진 Actor를 시점으로
+//                                  삼는다
+//   SandboxSource --showcase <지형 장면> --editor-source=<프로젝트> --save-level=<경로>
+//                                  엔진과 창 없이 장면을 레벨 패키지로 저장하고 끝낸다(지형
+//                                  9.7.7절 — 종료 코드 0 = 저장함, 1 = 실패)
 //   Sandbox --hud-self-test
 //                                  게임 HUD 화면 시험만 돈다(UiToolkit 51.5·51.6절, 51.7절 UG3c4c
 //                                  동작 표시줄 — --self-test에도 들어 있다, 종료 코드 0 = 통과, 1 =
@@ -185,8 +196,10 @@ int Usage() noexcept {
             "[--showcase-focus-recolor]] | --showcase terrain-holes | "
             "--showcase terrain-mountain | --showcase terrain-display] [--window-size <W>x<H>] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
+            "[--level=<path>[?<options>]] [--view-tag=<tag>] "
             "[--config <file>] [--culture=<tag>] "
-            "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
+            "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>] | "
+            "--showcase <terrain showcase> --editor-source=<project> --save-level=<path>\n");
     return 2;
 }
 
@@ -194,6 +207,10 @@ int Usage() noexcept {
 constexpr StringView CookedRootSetting = "--set=asset.cooked_root=";
 // 에디터 에셋 소스 모드 인자의 앞부분이다(뒤가 프로젝트 디렉터리).
 constexpr StringView EditorSourcePrefix = "--editor-source=";
+// 레벨 열기, 시점 태그, 레벨 저장 인자의 앞부분이다.
+constexpr StringView LevelPrefix = "--level=";
+constexpr StringView ViewTagPrefix = "--view-tag=";
+constexpr StringView SaveLevelPrefix = "--save-level=";
 // 받는 창 크기(변마다 픽셀)의 범위다.
 constexpr rocks::uint64 MinWindowExtent = 16;
 constexpr rocks::uint64 MaxWindowExtent = 16384;
@@ -216,6 +233,27 @@ static_assert(sizeof(PadInjectionButtonNames) / sizeof(PadInjectionButtonNames[0
 
 bool Is(StringView argument, const char* text) noexcept {
     return argument == StringView(text);
+}
+
+// argument가 `prefix`+값이면 값을 value에 준다. 값이 비면 받지 않는다.
+bool ParsePrefixed(StringView argument, StringView prefix, StringView& value) noexcept {
+    if (!argument.StartsWith(prefix, rocks::StringComparison::CaseSensitive) ||
+        argument.ByteCount() == prefix.ByteCount()) {
+        return false;
+    }
+
+    value = argument.SliceBytes(prefix.ByteCount(), argument.ByteCount() - prefix.ByteCount());
+    return true;
+}
+
+// `<경로>[?옵션]`을 나눈다. 옵션은 '?'부터다. 경로가 비면 받지 않는다.
+bool ParseLevel(StringView text, StringView& path, StringView& options) noexcept {
+    const rocks::usize question = text.Find("?", rocks::StringComparison::CaseSensitive);
+    path = question == StringView::NotFound ? text : text.SliceBytes(0, question);
+    options = question == StringView::NotFound
+                  ? StringView()
+                  : text.SliceBytes(question, text.ByteCount() - question);
+    return !path.IsEmpty();
 }
 
 // 1 이상 10진 정수만 받는다.
@@ -347,6 +385,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     bool hudSelfTest = false;
     bool previewGiven = false;
     bool skyGiven = false;
+    StringView levelArgument;
+    StringView saveLevel;
     rocks::uint64 toneSeconds = sandbox::DefaultAudioToneSeconds;
     for (rocks::usize index = 0; index < arguments.Size(); ++index) {
         const StringView argument = arguments[index];
@@ -435,6 +475,20 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             fprintf(
                 stderr,
                 "error: --editor-source needs the SandboxSource target outside Release builds\n");
+            return 2;
+#endif
+        } else if (ParsePrefixed(argument, LevelPrefix, levelArgument)) {
+            if (!ParseLevel(levelArgument, options.levelPath, options.levelOptions)) {
+                return Usage();
+            }
+        } else if (ParsePrefixed(argument, ViewTagPrefix, options.viewTag)) {
+            continue;
+        } else if (ParsePrefixed(argument, SaveLevelPrefix, saveLevel)) {
+#if SANDBOX_EDITOR_SOURCE
+            continue;
+#else
+            fprintf(stderr,
+                    "error: --save-level needs the SandboxSource target outside Release builds\n");
             return 2;
 #endif
         } else if (Is(argument, "--frames") && hasValue &&
@@ -569,6 +623,37 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     }
 
     if (windowSizeGiven && (!engine || !options.window)) {
+        return Usage();
+    }
+
+#if SANDBOX_EDITOR_SOURCE
+    // 레벨 저장은 엔진과 창 없이 소스 쇼케이스를 저장하고 끝낸다(지형 9.7.7절). 다른 실행의 인자를
+    // 조용히 버리지 않도록 세 인자만 받는다.
+    if (!saveLevel.IsEmpty()) {
+        constexpr rocks::usize SaveLevelArguments = 4;
+        if (options.editorSourceProject == nullptr ||
+            !sandbox::IsSourceShowcase(options.showcase) ||
+            arguments.Size() != SaveLevelArguments) {
+            return Usage();
+        }
+
+        return sandbox::SaveSourceShowcaseLevel(context.DefaultAllocator(), context.Modules(),
+                                                options.showcase,
+                                                StringView(options.editorSourceProject), saveLevel)
+                   ? 0
+                   : 1;
+    }
+
+#endif
+    // 레벨은 기본 맵 자리에 열리므로 엔진 실행에서만 쓰고, 그 자리를 채우는 다른 인자와 같이 줄 수
+    // 없다. 레벨이 자기 하늘을 갖는다.
+    if (!options.levelPath.IsEmpty() &&
+        (!engine || options.showcase != sandbox::SandboxShowcase::None || previewGiven ||
+         skyGiven || options.exportSparksDictionaryPath != nullptr)) {
+        return Usage();
+    }
+
+    if (!options.viewTag.IsEmpty() && options.levelPath.IsEmpty()) {
         return Usage();
     }
 

@@ -74,6 +74,7 @@ UE 코드를 실행하지 않는다. 대신 **UE 식을 그대로 옮긴 작은 
 - 서버 대상 쿠킹에 렌더 데이터·grass가 없다.
 - 저장한 레벨을 제품 경로로 쿠킹해 게임 World에 올린다(`TerrainTools_LevelCookLoadsInAGame`): 렌더 데이터가 있고, 물리 질의와 `CollisionHeightAtLocation`이 답한다. 서버 profile은 렌더 데이터 없이 질의에 답한다.
 - `stripPhysicsWhenCookedServer`를 너겟이 있는 상태에서 껐다 켜면 서버의 충돌 행이 따라 바뀐다. 화면 있는 profile은 이 필드를 보지 않는다(`TerrainTools_LevelCookStripsServerCollision`).
+- 쿠킹한 산맥 레벨을 에디터 데이터가 없는 Sandbox로 연 세 화면이 소스 쇼케이스의 화면과 같다(`check_cooked_level.sh`, 9.7.7절). 레벨에 태그가 없거나 경로가 틀리면 실행이 실패한다.
 
 ### 12.5 측정
 

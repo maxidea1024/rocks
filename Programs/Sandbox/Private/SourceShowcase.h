@@ -15,7 +15,7 @@ class ScreenRenderer;
 // 모듈만 컴파일한다.
 //
 // 사용 예(RunEngine):
-//   auto made = CreateSourceShowcase(allocator, options.showcase, source, options.capturePath);
+//   auto made = CreateSourceShowcase(allocator, options.showcase, packages, options.capturePath);
 //   game.sourceShowcase = made.Value().Get();     // 기본 맵 대신 Populate가 World를 채운다
 //   ... 프레임마다 showcase.Update(frame) ...      // 참이면 실행을 끝낸다
 //   showcase.LeaveWorld();
@@ -27,7 +27,9 @@ class SourceShowcase {
 public:
     virtual ~SourceShowcase() = default;
 
-    // World를 채운다(맵을 여는 동안 한 번). 오류면 맵 열기가 그 오류로 실패한다.
+    // World를 채운다(맵을 여는 동안 한 번). 오류면 맵 열기가 그 오류로 실패한다. `--save-level`은
+    // 화면 없는 에디터 World를 채운 뒤 저장한다(SourceLevelSave.h). 그때는 Update와 Finish를
+    // 부르지 않는다.
     virtual rocks::Result<void> Populate(rocks::World& world) noexcept = 0;
 
     // 프레임 끝, 화면에 프레임을 넘기기 바로 앞에 부른다. 할 일을 다 했거나 이어 갈 수 없으면
