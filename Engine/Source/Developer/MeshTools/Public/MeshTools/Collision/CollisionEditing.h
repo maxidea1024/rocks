@@ -35,7 +35,8 @@ ROCKS_MESHTOOLS_API Optional<Transform>
 CollisionShapeTransform(const SimpleCollision& collision, const CollisionShapeRef& shape) noexcept;
 
 // 형상의 자세를 바꾼다. 구는 위치만, convex가 아닌 형상은 위치와 회전만 쓴다. 회전은 단위로
-// 고친다. 없는 형상이거나, 유한하지 않거나, 회전이 0이면 거짓이고 그대로다.
+// 고친다. convex의 크기를 0으로 바꾸면 그 축은 1e-4로 남는다(충돌 자료가 0을 받지 않는다). 없는
+// 형상이거나, 유한하지 않거나, 회전이 0이면 거짓이고 그대로다.
 //
 // 사용 예(옮기기):
 //   Optional<Transform> pose = CollisionShapeTransform(collision, shape);
@@ -51,7 +52,8 @@ ROCKS_MESHTOOLS_API bool SetCollisionShapeTransform(SimpleCollision& collision,
 // - 캡슐: X·Y의 큰 쪽으로 반지름을, Z로 높이를 키운다. 반지름이 커진 만큼 길이가 준다.
 // - 실린더: 캡슐과 같되 길이는 Z만 따른다. 테이퍼드 캡슐: X는 +Z 끝, Y는 −Z 끝 반지름이다.
 // convex 말고는 scaleDelta에 meshRadius(메시 경계 구의 반지름, cm)를 곱한 만큼 자라고 하한은
-// CollisionShapeMinSize다(길이는 0까지). 없는 형상이거나 결과가 유한하지 않으면 거짓이고 그대로다.
+// CollisionShapeMinSize다(캡슐과 테이퍼드 캡슐의 길이는 0까지). 없는 형상이거나 결과가 유한하지
+// 않으면 거짓이고 그대로다.
 ROCKS_MESHTOOLS_API bool ScaleCollisionShape(SimpleCollision& collision,
                                              const CollisionShapeRef& shape,
                                              const Vec3d& scaleDelta, double meshRadius) noexcept;
@@ -61,9 +63,9 @@ ROCKS_MESHTOOLS_API bool ScaleCollisionShape(SimpleCollision& collision,
 ROCKS_MESHTOOLS_API bool OverlapsCollisionShape(const SimpleCollision& collision,
                                                 const CollisionShapeRef& shape) noexcept;
 
-// 겹치지 않을 때까지 형상을 step씩 옮긴다(새로 더한 형상 — UE OverlapNudge). 그 종류의 형상
-// 수만큼만 옮긴다.
-ROCKS_MESHTOOLS_API void SeparateCollisionShape(SimpleCollision& collision,
+// 겹치지 않을 때까지 형상을 step씩 옮긴다(새로 더한 형상 — UE OverlapNudge). 전체 형상 수만큼만
+// 옮긴다. 없는 형상이거나, 아직 겹치거나(step이 0), 유한하지 않은 자리로 가면 거짓이다.
+ROCKS_MESHTOOLS_API bool SeparateCollisionShape(SimpleCollision& collision,
                                                 const CollisionShapeRef& shape,
                                                 const Vec3d& step) noexcept;
 

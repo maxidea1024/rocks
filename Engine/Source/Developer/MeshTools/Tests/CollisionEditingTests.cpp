@@ -209,6 +209,14 @@ TEST(CollisionFit_CapsuleFollowsLongestAxis) {
     REQUIRE(FitCollisionCapsule({.positions = ball}, capsule));
     CHECK(capsule.radius == 10.0f && Near(static_cast<double>(capsule.length), 0.0));
 
+    // 중심에도 배율을 곱한다. X 20–180, Y −15–5, Z −10–10이다.
+    const Vec3 offCenter[] = {Vec3(10.0f, 5.0f, 0.0f),  Vec3(90.0f, 5.0f, 0.0f),
+                              Vec3(50.0f, 15.0f, 0.0f), Vec3(50.0f, -5.0f, 0.0f),
+                              Vec3(50.0f, 5.0f, 10.0f), Vec3(50.0f, 5.0f, -10.0f)};
+    REQUIRE(FitCollisionCapsule({.positions = offCenter, .scale = Vec3d(2.0, -1.0, 1.0)}, capsule));
+    CHECK(capsule.center.Equals(Vec3d(100.0, -5.0, 0.0), FitTolerance));
+    CHECK(capsule.radius == 10.0f && Near(static_cast<double>(capsule.length), 140.0));
+
     // 긴 축 끝의 모서리 점은 반구가 덮을 때까지 길이를 늘린다. 반지름 10에서 (40, 10)은 끝 반구의
     // 중심이 x = 40이어야 닿는다.
     const Vec3 corner[] = {Vec3(-40.0f, -10.0f, 0.0f), Vec3(40.0f, 10.0f, 0.0f),
@@ -271,6 +279,8 @@ TEST(CollisionFit_KDopOfCube) {
         CHECK(volume > 100.0 * 100.0 * 100.0 && volume < 100.2 * 100.2 * 100.2);
         CHECK(HullContains(hull, Vec3d(50.0, 50.0, 50.0), FitTolerance));
         CHECK(!HullContains(hull, Vec3d(50.2, 0.0, 0.0), 0.0));
+        // 깎인 모서리의 점들은 0.1보다 가까워 하나로 합쳐진다.
+        CHECK(hull.vertices.Size() == 8);
     }
 
     // X를 따라가는 마름모 기둥이다. 10DOP-X의 비스듬한 평면이 옆면과 나란하다.
@@ -359,6 +369,26 @@ TEST(CollisionHull_Complete) {
     CHECK(built && !built.Value());
 }
 
+TEST(CollisionHull_AllocationFailure) {
+    SystemAllocator backing;
+    bool finished = false;
+    for (uint64 attempt = 1; attempt < 5000 && !finished; ++attempt) {
+        test::NFailAllocator allocator(backing);
+        ConvexGeometry hull(allocator);
+        for (const Vec3& point : CubePoints) {
+            REQUIRE(hull.vertices.TryPushBack(Vec3d(point)));
+        }
+        allocator.FailOnAttempt(attempt);
+        auto completed = CompleteCollisionHull(hull);
+        finished = completed.IsOk();
+        if (!finished) {
+            CHECK(completed.Error() == ErrorCode::OutOfMemory);
+            CHECK(hull.vertices.Size() == 8 && hull.indices.IsEmpty());
+        }
+    }
+    CHECK(finished);
+}
+
 // 종류마다 자세를 읽고 쓴다. 옮기기만 하면 각도 표현이 그대로다.
 TEST(CollisionEditing_Transform) {
     SystemAllocator allocator;
@@ -390,6 +420,12 @@ TEST(CollisionEditing_Transform) {
     CHECK(collision.boxes[0].rotation.Equals(Rotator<double>(0.0, 90.0, 0.0), 1.0e-6));
     const Quatd& stored = collision.convexes[0].transform.rotation;
     CHECK(Near(stored.z, turn.z, PoseTolerance) && Near(stored.w, turn.w, PoseTolerance));
+
+    // convex의 크기는 0이 되지 않는다. 부호는 바꾸기 전 것이다.
+    Transform flat = CollisionShapeTransform(collision, AllShapes[5]).Value();
+    flat.scale = Vec3d(0.0, 1.0, 0.0);
+    REQUIRE(SetCollisionShapeTransform(collision, AllShapes[5], flat));
+    CHECK(collision.convexes[0].transform.scale == Vec3d(1.0e-4, 1.0, -1.0e-4));
 
     Transform bad;
     bad.rotation = Quatd(0.0, 0.0, 0.0, 0.0);
@@ -440,6 +476,13 @@ TEST(CollisionEditing_Scale) {
     CHECK(math::Abs(collision.convexes[0].transform.scale.x) >= 1.0e-4);
     CHECK(ValidateSimpleCollision(collision));
 
+    // 세 번 더해 0에 닿으면 반올림 오차의 부호를 따르지 않는다.
+    collision.convexes[0].transform.scale = Vec3d(0.3, 1.0, 1.0);
+    for (uint32 step = 0; step < 3; ++step) {
+        REQUIRE(ScaleCollisionShape(collision, AllShapes[5], Vec3d(-0.1, 0.0, 0.0), 10.0));
+    }
+    CHECK(collision.convexes[0].transform.scale.x == 1.0e-4);
+
     const float radius = collision.spheres[0].radius;
     CHECK(!ScaleCollisionShape(collision, AllShapes[0], delta,
                                platform::PlatformMath::Infinity<double>()));
@@ -464,13 +507,14 @@ TEST(CollisionEditing_OverlapAndSeparate) {
     REQUIRE(collision.boxes.TryPushBack(box));
     const CollisionShapeRef added{SimpleCollisionShapeKind::Box, 2};
     CHECK(OverlapsCollisionShape(collision, added));
-    SeparateCollisionShape(collision, added, Vec3d(10.0, 10.0, 10.0));
+    CHECK(SeparateCollisionShape(collision, added, Vec3d(10.0, 10.0, 10.0)));
     CHECK(collision.boxes[2].center == Vec3d(20.0, 20.0, 20.0));
     CHECK(!OverlapsCollisionShape(collision, added));
 
-    // 움직이지 않는 step도 끝난다.
+    // 움직이지 않는 step도 끝나고, 아직 겹친다고 알린다.
     collision.boxes[2].center = Vec3d();
-    SeparateCollisionShape(collision, added, Vec3d());
+    CHECK(!SeparateCollisionShape(collision, added, Vec3d()));
+    CHECK(!SeparateCollisionShape(collision, {SimpleCollisionShapeKind::Box, 9}, Vec3d::One()));
     CHECK(OverlapsCollisionShape(collision, added));
 
     collision.boxes[2].rotation.yaw = 45.0;
@@ -566,7 +610,8 @@ TEST(CollisionEditing_DuplicateFailuresKeepShapes) {
             CHECK(shapes[0].index == 1 && shapes[1].index == 2 && shapes[2].index == 1);
         } else {
             CHECK(duplicated.Error() == ErrorCode::OutOfMemory);
-            CHECK(collision.ElementCount() == 6 && shapes[0] == AllShapes[1]);
+            CHECK(collision.ElementCount() == 6 && shapes[0] == AllShapes[1] &&
+                  shapes[1] == AllShapes[1] && shapes[2] == AllShapes[5]);
         }
     }
     CHECK(finished);
@@ -605,6 +650,20 @@ TEST(CollisionEditing_BoxToConvex) {
         CollisionShapeBounds(collision, AllShapes[5], geometry.vertices.View()).Value();
     CHECK(after.min.Equals(before.min, PoseTolerance) &&
           after.max.Equals(before.max, PoseTolerance));
+
+    bool finished = false;
+    for (uint64 attempt = 1; attempt < 20 && !finished; ++attempt) {
+        test::NFailAllocator failing(allocator);
+        ConvexGeometry hull(failing);
+        failing.FailOnAttempt(attempt);
+        const Result<void> made = MakeBoxConvex(box, hull, convex);
+        finished = made.IsOk();
+        if (!finished) {
+            CHECK(made.Error() == ErrorCode::OutOfMemory);
+            CHECK(hull.vertices.IsEmpty() && hull.indices.IsEmpty());
+        }
+    }
+    CHECK(finished);
 }
 
 } // namespace collision_editing_tests_file

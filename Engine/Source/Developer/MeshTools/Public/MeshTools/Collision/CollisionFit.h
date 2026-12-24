@@ -42,8 +42,9 @@ ROCKS_MESHTOOLS_API bool FitCollisionBox(const CollisionFitPoints& points,
 ROCKS_MESHTOOLS_API bool FitCollisionSphere(const CollisionFitPoints& points,
                                             CollisionSphere& out) noexcept;
 
-// 점들을 덮는 캡슐을 out의 center·rotation·radius·length에 쓴다. 축은 상자의 가장 긴 변과
-// 나란하다(같으면 X, Y, Z 순). length는 0일 수 있다. 거짓인 경우는 구와 같다.
+// 점들에 맞춘 캡슐을 out의 center·rotation·radius·length에 쓴다. 축은 상자의 가장 긴 변과
+// 나란하다(같으면 X, Y, Z 순). length는 0일 수 있다. UE와 같이 중심을 옮기지 않고 반지름을 절반씩만
+// 넓히므로 모서리의 점이 조금 밖에 남을 수 있다. 거짓인 경우는 구와 같다.
 ROCKS_MESHTOOLS_API bool FitCollisionCapsule(const CollisionFitPoints& points,
                                              CollisionCapsule& out) noexcept;
 

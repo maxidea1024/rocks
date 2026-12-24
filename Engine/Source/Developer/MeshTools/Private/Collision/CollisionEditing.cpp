@@ -14,6 +14,8 @@ namespace {
 constexpr double ShapePoseTolerance = 1.0e-4;
 // convex 배율의 절댓값 하한이다. 0은 충돌 자료 규칙이 거부한다.
 constexpr double MinConvexScale = 1.0e-4;
+// 배율을 여러 번 더해 0에 닿았을 때 남는 반올림 오차의 한계다.
+constexpr double ConvexScaleRounding = 1.0e-12;
 constexpr double MinRotationLength = 1.0e-8;
 // 각도와 quaternion을 오간 반올림만 있는 차이다.
 constexpr double KeptRotationTolerance = 1.0e-12;
@@ -102,8 +104,26 @@ void SetPose(CollisionSphere& shape, const Transform& pose) noexcept {
     shape.center = pose.translation;
 }
 
+// 부호를 지켜 0에서 떼어 놓는다. 0에 닿으면(반올림 오차 안) 바꾸기 전 부호를 쓴다. 바꾸지 않은
+// 성분은 그대로다.
+double KeepConvexScale(double before, double after) noexcept {
+    if (after == before || math::Abs(after) >= MinConvexScale) {
+        return after;
+    }
+
+    const double sign = math::Abs(after) > ConvexScaleRounding ? after : before;
+    return sign < 0.0 ? -MinConvexScale : MinConvexScale;
+}
+
+Vec3d KeepConvexScale(const Vec3d& before, const Vec3d& after) noexcept {
+    return Vec3d(KeepConvexScale(before.x, after.x), KeepConvexScale(before.y, after.y),
+                 KeepConvexScale(before.z, after.z));
+}
+
 void SetPose(CollisionConvex& shape, const Transform& pose) noexcept {
+    const Vec3d scale = KeepConvexScale(shape.transform.scale, pose.scale);
     shape.transform = pose;
+    shape.transform.scale = scale;
 }
 
 // 절댓값이 큰 쪽이다(같으면 a).
@@ -149,16 +169,6 @@ void Resize(CollisionTaperedCapsule& shape, const Vec3d& delta) noexcept {
 void Resize(CollisionCylinder& shape, const Vec3d& delta) noexcept {
     shape.radius = Grow(shape.radius, LargerMagnitude(delta.x, delta.y), CollisionShapeMinSize);
     shape.length = Grow(shape.length, delta.z, CollisionShapeMinSize);
-}
-
-// 부호를 지켜 0에서 떼어 놓는다. 정확히 0이면 바꾸기 전 부호를 쓴다.
-double KeepConvexScale(double before, double after) noexcept {
-    if (math::Abs(after) >= MinConvexScale) {
-        return after;
-    }
-
-    const double sign = after != 0.0 ? after : before;
-    return sign < 0.0 ? -MinConvexScale : MinConvexScale;
 }
 
 bool HasFiniteSize(const CollisionSphere& shape) noexcept {
@@ -329,8 +339,7 @@ bool ScaleCollisionShape(SimpleCollision& collision, const CollisionShapeRef& sh
             return false;
         }
 
-        scale = Vec3d(KeepConvexScale(scale.x, scaled.x), KeepConvexScale(scale.y, scaled.y),
-                      KeepConvexScale(scale.z, scaled.z));
+        scale = KeepConvexScale(scale, scaled);
         return true;
     }
 
@@ -360,8 +369,12 @@ bool OverlapsCollisionShape(const SimpleCollision& collision,
     return overlaps;
 }
 
-void SeparateCollisionShape(SimpleCollision& collision, const CollisionShapeRef& shape,
+bool SeparateCollisionShape(SimpleCollision& collision, const CollisionShapeRef& shape,
                             const Vec3d& step) noexcept {
+    if (!HasCollisionShape(collision, shape)) {
+        return false;
+    }
+
     // 다른 형상 하나마다 많아야 한 번 겹치므로 형상 수만큼이면 끝난다. 좌표가 아주 커서 step이
     // 반올림으로 사라져도 멈춘다.
     for (usize moves = collision.ElementCount();
@@ -369,9 +382,11 @@ void SeparateCollisionShape(SimpleCollision& collision, const CollisionShapeRef&
         Transform pose = CollisionShapeTransform(collision, shape).Value();
         pose.translation += step;
         if (!SetCollisionShapeTransform(collision, shape, pose)) {
-            return;
+            return false;
         }
     }
+
+    return !OverlapsCollisionShape(collision, shape);
 }
 
 Optional<Box<double>> CollisionShapeBounds(const SimpleCollision& collision,
