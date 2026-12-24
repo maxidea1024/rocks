@@ -799,17 +799,16 @@ void SkinnedMeshComponent::OnTick(const TickContext& context) noexcept {
         // leader pose는 매 프레임 바뀔 수 있어 follower는 Tick마다 skinning을 다시 쓰고, leader
         // bounds 갈래를 따라가게 bounds를 무효로 한다.
         InvalidateBounds();
-        if (!RefreshesFollowerSkinning()) {
-            return;
+        if (RefreshesFollowerSkinning()) {
+            skinningRefreshes_ = 0;
+            if (auto refreshed = RefreshSkinning(context.frameIndex); !refreshed) {
+                Log::Warning(LogSkinnedMeshLoad,
+                             "Skinned mesh {Asset} skinning was not refreshed: {Error}",
+                             skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
+            }
         }
 
-        skinningRefreshes_ = 0;
-        if (auto refreshed = RefreshSkinning(context.frameIndex); !refreshed) {
-            Log::Warning(LogSkinnedMeshLoad,
-                         "Skinned mesh {Asset} skinning was not refreshed: {Error}",
-                         skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
-        }
-
+        OnFollowerTick();
         return;
     }
 

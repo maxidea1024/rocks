@@ -665,6 +665,11 @@ protected:
         (void)context;
     }
 
+    // leader를 따르는 Tick의 끝에 부른다(OnPoseTick 대신). leader의 pose를 옮긴 뒤다. 파생이 따르기
+    // 전에 남긴 이벤트를 낸다. 기본은 무동작.
+    virtual void OnFollowerTick() noexcept {
+    }
+
     // pose를 쓰는 쪽(OnPoseTick)이 쓴다. 길이는 메시 본 수다(사본이 없으면 빈 칸). 쓴 뒤
     // MarkSkinningDirty·InvalidateBounds를 부른다.
     Span<Transform3f> MutableComponentSpace() noexcept {

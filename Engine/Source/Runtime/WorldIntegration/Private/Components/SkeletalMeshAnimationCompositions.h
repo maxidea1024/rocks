@@ -129,6 +129,11 @@ public:
         return draining_;
     }
 
+    // root motion이 있는 재생이 있는지다. 블렌드 아웃 중인 것도 센다.
+    bool HasRootMotion() const noexcept {
+        return player_.HasRootMotion();
+    }
+
     // root motion이 있는 활성 재생이 있는지다.
     bool HasActiveRootMotion() const noexcept {
         return player_.HasActiveRootMotion();

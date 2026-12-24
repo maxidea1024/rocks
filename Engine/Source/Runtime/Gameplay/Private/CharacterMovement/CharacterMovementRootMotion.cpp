@@ -129,7 +129,7 @@ void CharacterMovementComponent::SetRootMotionProvider(ObjectHandle provider) no
         return;
     }
 
-    // 갱신 대상은 기반(MovementComponent)이 이미 이 이동 뒤로 두었다. 같은 간선을 떼면 안 된다.
+    // 갱신 대상의 간선은 기반(MovementComponent)이 걸고 뗀다. 여기서 떼면 안 된다.
     if (HasWorld() && !rootMotionProvider_.IsNull() && rootMotionProvider_ != UpdatedComponent()) {
         (void)GetWorld().RemoveTickPrerequisite({rootMotionProvider_}, {Handle()},
                                                 TickEdgeSource::Framework);

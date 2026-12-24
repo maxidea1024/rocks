@@ -1,6 +1,6 @@
 # 애니메이션 컴포지션
 
-기준일: 2026-12-24, 개정 25(ACM7 구현). 단계는 ACM1–ACM11([11장](11-StagesTests.ko.md)), 결정은 ACD1–ACD8([12장](12-Decisions.ko.md))이다.
+기준일: 2026-12-24, 개정 26(ACM7 리뷰 반영). 단계는 ACM1–ACM11([11장](11-StagesTests.ko.md)), 결정은 ACD1–ACD8([12장](12-Decisions.ko.md))이다.
 
 애니메이션 컴포지션(`AnimationComposition`)은 클립 여러 개를 이어 붙이고 이름 있는 섹션으로 나눈 에셋이다. 게임 코드가 이것을 재생하고, 섹션을 옮기고, 정지한다. UE 5.8의 Animation Montage에 대응하며 기능 범위도 같다.
 
@@ -63,3 +63,4 @@ UE 근거는 5.8.4 소스다. 경로는 `Engine/Source/Runtime/Engine/` 아래�
 - 개정 23(2026-12-24): ACM7 규칙(8.3절). 단일 클립의 root 고정, `Everything`의 레이어별 가중, Actor를 움직이는 컴포넌트를 정하는 방법(`IRootMotionProvider`), 이동이 시간을 진행시킨 프레임의 Tick, Character가 아닌 Actor, `OnlyTickPoseWhenRendered`의 예외.
 - 개정 24(2026-12-24): ACM6e 리뷰 반영(6.11절). Sparks 처리기는 이벤트를 내는 순간이 아니라 다음 스크립트 단계에 돈다. 즉시 이벤트의 설명과 예를 고치고 9장에 차이를 적음. 이름 pool이 없는 World.
 - 개정 25(2026-12-24): ACM7 구현에서 정한 규칙(8.3.1절, 8.3.2절). `FindRootMotionProvider`의 `before`와 `AdvanceRootMotion` 도우미, 이벤트 처리기 안의 호출, 진행하는 동안 끝난 재생, 붙지 않은 메시의 첫 프레임.
+- 개정 26(2026-12-24): ACM7 리뷰 반영(8.3.1절, 8.3.2절, 8.4절, 9장). 컴포넌트가 이동보다 먼저 Tick한 프레임에도 시간은 한 번만 흐름, 이동 뒤에 leader를 따르게 됐을 때의 이벤트, 보이지 않는 root motion 재생을 끝까지 진행함, 끝에 머문 단일 클립, Tick 간격과 `pauseAnims`의 주의점.

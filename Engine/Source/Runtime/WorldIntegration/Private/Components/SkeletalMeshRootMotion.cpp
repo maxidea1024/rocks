@@ -99,6 +99,14 @@ Optional<Transform3f> SkeletalMeshComponent::AdvanceRootMotion(double deltaSecon
         return {};
     }
 
+    // 컴포넌트가 이 프레임에 먼저 Tick했다. 이동 뒤에 Tick하는 간선은 처음 움직임을 가져갈 때
+    // 걸린다. 시간은 한 프레임에 한 번만 흐른다(UE PoseTickedThisFrame).
+    if (HasWorld() && tickAdvancedFrame_ == GetWorld().LastStep().frameIndex) {
+        const Optional<Transform3f> ticked = keptRootMotion_;
+        keptRootMotion_.Reset();
+        return ticked;
+    }
+
     // 컴포넌트의 Tick 없이 다시 불렸다. 앞 진행의 이벤트를 먼저 낸다.
     if (animationAdvance_.hasEvents) {
         SendAnimationEvents();
@@ -110,8 +118,9 @@ Optional<Transform3f> SkeletalMeshComponent::AdvanceRootMotion(double deltaSecon
     const Optional<Transform3f> kept = keptRootMotion_;
     keptRootMotion_.Reset();
     AdvanceAnimation(deltaSeconds);
-    // 처리기가 컴포넌트를 떼거나 애니메이션을 껐으면 이어서 할 일이 없다.
-    animationAdvance_.isAhead = CanAnimate();
+    // 처리기가 애니메이션을 끄거나 leader를 따르게 했어도 이 프레임의 시간은 흘렀다. 남은 이벤트는
+    // 그 Tick이 낸다. 컴포넌트를 뗐으면 이어서 할 일이 없다.
+    animationAdvance_.isAhead = IsRegistered();
     const Optional<Transform3f> advanced = animationAdvance_.motion;
     animationAdvance_.motion.Reset();
     if (!kept) {
@@ -128,14 +137,18 @@ Optional<Transform3f> SkeletalMeshComponent::AdvanceRootMotion(double deltaSecon
     return motion.Transform();
 }
 
-bool SkeletalMeshComponent::TickAnimation(double deltaSeconds) noexcept {
+bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
     if (animationCompositions_) {
         animationCompositions_->SetEventsHeld(true);
     }
 
     if (!animationAdvance_.isAhead) {
-        AdvanceAnimation(deltaSeconds);
+        tickAdvancedFrame_ = context.frameIndex;
+        AdvanceAnimation(context.deltaSeconds);
+        // 옮기는 동안 겹침 처리기가 시간을 다시 진행하지 못하게 한다.
+        isAnimationBusy_ = true;
         ApplyOwnRootMotion();
+        isAnimationBusy_ = false;
     }
 
     animationAdvance_.isAhead = false;
@@ -153,6 +166,16 @@ bool SkeletalMeshComponent::TickAnimation(double deltaSeconds) noexcept {
     return evaluatesPose;
 }
 
+void SkeletalMeshComponent::OnFollowerTick() noexcept {
+    // leader를 따르기 전에 진행한 시간의 이벤트와 통지다. pose와 움직임은 쓰지 않는다.
+    animationAdvance_.isAhead = false;
+    animationAdvance_.motion.Reset();
+    keptRootMotion_.Reset();
+    if (animationAdvance_.hasEvents) {
+        SendAnimationEvents();
+    }
+}
+
 void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
     ROCKS_ASSERT(!isAnimationBusy_);
     isAnimationBusy_ = true;
@@ -164,10 +187,11 @@ void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
     // 재생 중이므로 보이지 않을 때 시간을 진행할 이유로 삼지 않는다(UE
     // IsPlayingNetworkedRootMotion).
     const bool isPlaying = animationCompositions_ && !animationCompositions_->IsIdle();
-    const bool movesOwner = rootMotionMode_ == rocks::RootMotionMode::AnimationCompositionsOnly &&
-                            IsPlayingRootMotion();
+    const bool hasRootMotion =
+        rootMotionMode_ == rocks::RootMotionMode::AnimationCompositionsOnly &&
+        animationCompositions_ && animationCompositions_->HasRootMotion();
     const SkeletalMeshPoseTickPlan plan = PlanSkeletalMeshPoseTick(
-        IsPoseVisible(), VisibilityBasedPoseTick(), isPlaying, movesOwner, deltaSeconds > 0.0);
+        IsPoseVisible(), VisibilityBasedPoseTick(), isPlaying, hasRootMotion, deltaSeconds > 0.0);
 
     SkeletalMeshAnimationAdvance advance;
     advance.hasEvents = true;
@@ -208,8 +232,14 @@ void SkeletalMeshComponent::SendAnimationEvents() noexcept {
     animationAdvance_.endsClipEvents = false;
     const bool wasBusy = isAnimationBusy_;
     isAnimationBusy_ = true;
-    // suppressNotifyEventDispatch면 이 구간을 버린다(활성 구간은 그대로).
-    if (advance.hasEvents && CanAnimate() && !suppressNotifyEventDispatch_) {
+    // 단일 클립의 처리기가 조작 함수를 불러도 컴포지션의 이벤트는 그 차례에 낸다(6.9절).
+    if (animationCompositions_) {
+        animationCompositions_->SetEventsHeld(true);
+    }
+
+    // suppressNotifyEventDispatch면 이 구간을 버린다(활성 구간은 그대로). 진행한 뒤에 애니메이션을
+    // 껐어도 지나온 구간의 이벤트는 낸다.
+    if (advance.hasEvents && IsRegistered() && !suppressNotifyEventDispatch_) {
         if (advance.movesClip) {
             // 진행한 뒤에 클립이 바뀌었으면 새 클립의 구간이 아니다.
             if (advance.clipSerial == clipChangeSerial_) {
@@ -247,11 +277,10 @@ Optional<Transform3f> SkeletalMeshComponent::CollectRootMotion(bool compositions
     float remaining = 1.0f;
     const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
     if (animationCompositions_ && mesh != nullptr) {
-        if (!compositionsAdvanced) {
-            return {};
-        }
-
-        auto blended = animationCompositions_->BlendRootMotion(*this, *mesh, motion);
+        // 컴포지션의 시간이 흐르지 않았으면 재생의 움직임은 앞 진행의 것이다. 비율만 쓴다.
+        RootMotionAccumulator unused;
+        auto blended = animationCompositions_->BlendRootMotion(
+            *this, *mesh, compositionsAdvanced ? motion : unused);
         if (!blended) {
             Log::Warning(skeletal_mesh_root_motion::LogSkeletalMeshRootMotion,
                          "Root motion on skinned mesh {Mesh} was dropped this frame: {Error}",
@@ -282,6 +311,11 @@ Optional<Transform3f> SkeletalMeshComponent::ClipRootMotion() const noexcept {
         return {};
     }
 
+    // 끝에 머문 클립은 움직임이 없다(8.3.1절).
+    if (!animationAdvance_.clipLooping && clipTime_ == animationAdvance_.clipStart) {
+        return {};
+    }
+
     const AnimationClipShared& clip = *loadedClip_;
     ClipPoseContext context;
     context.seconds = animationAdvance_.clipStart;
@@ -308,16 +342,18 @@ void SkeletalMeshComponent::ApplyOwnRootMotion() noexcept {
         return;
     }
 
+    // Actor 하나는 목록에서 가장 앞의 컴포넌트로만 움직인다.
+    if (!FindRootMotionProvider(world, GetOwner(), Handle()).IsNull()) {
+        return;
+    }
+
     if (consumesRootMotion) {
         // 이동이 이 컴포넌트의 시간을 진행하지 않은 프레임이다. 다음 이동이 가져간다.
         keptRootMotion_ = motion;
         return;
     }
 
-    // Actor 하나는 목록에서 가장 앞의 컴포넌트로만 움직인다.
-    if (FindRootMotionProvider(world, GetOwner(), Handle()).IsNull()) {
-        MoveOwner(*motion);
-    }
+    MoveOwner(*motion);
 }
 
 void SkeletalMeshComponent::MoveOwner(const Transform3f& motion) noexcept {

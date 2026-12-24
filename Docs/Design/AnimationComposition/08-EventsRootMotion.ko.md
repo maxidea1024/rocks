@@ -102,7 +102,7 @@ RootMotionMove ConvertRootMotionToWorld(const Transform& component, const Transf
 ```
 
 - `AnimationCompositionsOnly`에서는 root motion이 있는 활성 재생이 있으면 재생 중이다. 일시정지했거나 끝에 머문 재생도 재생 중이다. `Everything`이면 늘 재생 중이다. `None`과 `Discard`, leader의 pose를 따르는 컴포넌트, 시간을 진행하지 않는 컴포넌트(6.9절)는 아니다.
-- `AdvanceRootMotion`의 결과는 위치가 움직인 재생이 있을 때만 있다. 일시정지했거나 배율이 0이거나 섹션 끝에 머물면 비어 있고, 그동안 캐릭터는 입력으로 움직인다. UE와 같다.
+- `AdvanceRootMotion`의 결과는 위치가 움직인 재생이 있을 때만 있다. 일시정지했거나 배율이 0이거나 섹션이나 단일 클립의 끝에 머물면 비어 있고, 그동안 캐릭터는 입력으로 움직인다. UE와 같다.
 - 애니메이션 이벤트의 처리기 안에서 `AdvanceRootMotion`을 부르면 시간을 진행하지 않고 Warning과 함께 빈 값을 준다. 같은 시간을 겹쳐 진행하지 않기 위해서다.
 - `Everything`에서 진행하는 동안 끝난 재생은 그 진행의 몫이 없다. 끝난 재생은 가중이 0이다. `AnimationCompositionsOnly`에서는 활성인 동안의 움직임까지 쓴다.
 - World 공간으로 바꿀 때는 컴포넌트가 움직인 만큼 Actor가 함께 움직인 것으로 본다. 메시가 캡슐에서 떨어져 있거나 돌아가 있어도 맞는다(UE `ConvertLocalRootMotionToWorld`). 컴포넌트의 World scale이 이동에 곱해진다.
@@ -112,11 +112,16 @@ RootMotionMove ConvertRootMotionToWorld(const Transform& component, const Transf
 `CharacterMovement`가 이동 직전에 `AdvanceRootMotion`을 부르고, 받은 움직임을 속도로 바꿔 그 이동에 쓴다. 이동 쪽 규칙은 EngineRuntime 35.16절에 있다.
 
 - 이동이 시간을 진행시킨 프레임에 컴포넌트의 Tick은 시간을 다시 진행하지 않는다. pose를 계산하고 남은 이벤트와 통지를 낸다. 즉시 이벤트는 시간을 진행하는 동안 나온다.
-- 컴포넌트의 Tick은 이동 뒤에 온다. 캡슐에 붙은 메시는 부착 순서 때문에 이미 그렇다. 붙지 않은 메시를 위해 이동이 Tick 간선을 건다(UE `PostInitializeComponents`).
+- 컴포넌트의 Tick은 이동 뒤에 온다. 이동이 처음 움직임을 가져갈 때 Tick 간선을 건다. UE는 `PostInitializeComponents`에서 미리 건다. 캡슐은 Tick하지 않으므로 메시를 캡슐에 붙여도 순서가 정해지지 않는다.
+- 간선이 걸리기 전이라 컴포넌트가 그 프레임에 먼저 Tick했으면, `AdvanceRootMotion`은 시간을 다시 진행하지 않고 그 Tick의 움직임을 준다. 시간은 한 프레임에 한 번만 흐른다(UE `PoseTickedThisFrame`).
 - 한 프레임에 `AdvanceRootMotion`을 여러 번 불러도 된다. 고정 tick으로 이동하는 네트워크 예측이 그렇다. 다시 부르면 앞 번에 남은 이벤트와 통지를 먼저 낸다.
 - 이동이 진행시키지 않은 프레임에는 컴포넌트가 스스로 진행한다. 이때 나온 움직임은 한 번만 갖고 있다가 다음 `AdvanceRootMotion`의 앞에 이어 붙인다. 이벤트 처리기가 프레임 도중에 재생을 시작해도 첫 움직임이 빠지지 않게 하기 위해서다. 그 사이에 스스로 다시 진행하면 앞의 것은 버린다.
 - 이동할 수 없는 상태(이동 모드 `None`, 물리 시뮬레이션)여도 시간은 진행하고 움직임은 버린다.
-- 붙지 않은 메시는 첫 이동 뒤에야 간선이 걸린다. 메시가 그 프레임에 먼저 Tick했으면 그 프레임만 시간이 두 번 흐른다. 메시를 캡슐에 붙이면 생기지 않는다.
+- 스스로 진행한 움직임을 갖고 있는 동안 재생을 멈추거나 `pauseAnims`를 켜면 그 움직임은 버린다. 앞선 다른 컴포넌트가 Actor를 움직이는 동안에는 갖고 있지 않는다.
+- 이동이 시간을 진행한 뒤 컴포넌트가 Tick하기 전에 leader를 따르거나 애니메이션을 꺼도, 남은 이벤트와 통지는 그 프레임의 Tick이 낸다.
+- 이동과 Tick 사이에 이벤트 처리기 밖에서 조작 함수를 부르면 컴포지션의 남은 이벤트가 그 함수 안에서 나온다(6.9절). 단일 클립의 이벤트는 그대로 Tick에서 나온다.
+- 이동 컴포넌트에만 Tick 간격을 두면 안 된다. 이동은 간격만큼의 시간을 한 번에 진행하고 메시도 사이의 프레임마다 스스로 진행하므로 애니메이션이 빨라진다. 메시에도 같은 간격을 둔다. UE도 같다.
+- `pauseAnims`인 컴포넌트는 재생 중이 아니다. 그래서 Controller도 `runPhysicsWithNoController`도 없는 캐릭터는 그동안 이동을 실행하지 않고 중력도 받지 않는다. UE는 `bPauseAnims`를 보지 않고 이동을 계속한다.
 - 한 프레임에 여러 번 진행하다가 재생이 끝나면 `IsPlayingRootMotion()`이 거짓이 된다. 그 프레임의 남은 호출은 시간을 진행하지 않는다. 블렌드 아웃은 다음 프레임부터 이어진다.
 
 ### 8.3.3 그 밖의 Actor
@@ -145,8 +150,7 @@ RootMotionMove ConvertRootMotionToWorld(const Transform& component, const Transf
 | `OnlyTickAnimationCompositionsWhenNotRendered` | 진행 | 멈춤 | 그대로 둠 |
 | `OnlyTickPoseWhenRendered` | 멈춤 | 멈춤 | 그대로 둠 |
 
-- `AnimationCompositionsOnly`에서 root motion을 재생 중이면 `OnlyTickPoseWhenRendered`에서도 컴포지션과 단일 클립의 시간을 진행한다. 서버의 캐릭터가 제자리에 서 있으면 안 되기 때문이다. pose는 계산하지 않는다. UE와 같다.
-
+- `AnimationCompositionsOnly`에서 root motion이 있는 재생이 있으면 `OnlyTickPoseWhenRendered`에서도 컴포지션과 단일 클립의 시간을 진행한다. 서버의 캐릭터가 제자리에 서 있으면 안 되기 때문이다. pose는 계산하지 않는다. 블렌드 아웃 중에도 진행하므로 `Ended`까지 나온다. UE는 블렌드 아웃을 시작하면 멈춘다(9장).
 - 시간이 진행하면 그 이벤트와 통지도 나온다. 멈추면 나오지 않는다. `OnlyTickPoseWhenRendered`에서는 root motion이 없는 재생은 시작해도 끝나지 않으므로, 서버에서 컴포지션을 쓰는 컴포넌트에는 맞지 않는다.
 - "컴포지션을 재생할 때"는 Tick을 시작할 때 진행 중인 재생이 있는지로 정한다. 그래서 마지막 재생이 끝난 프레임에도 pose를 계산해, 끝난 재생의 pose가 남지 않는다. UE는 진행한 뒤에 다시 보므로 끝나기 직전의 pose가 남는다.
 - 셋째 값에서 단일 클립도 진행하는 것은 UE와 같다. UE의 주석은 그래프를 갱신하지 않는다고 하지만, 코드(`AnimInstance.cpp:709`)는 재생 중이면 그래프까지 갱신한다.
@@ -155,7 +159,6 @@ RootMotionMove ConvertRootMotionToWorld(const Transform& component, const Transf
 - leader를 따르는 컴포넌트는 값과 상관없이 매 Tick leader의 pose를 복사한다. 그래야 본과 소켓을 물었을 때 leader와 같은 값이 나온다(UE는 물을 때 leader를 읽는다). 렌더러에 넘길 skinning은 보이거나 첫째 값일 때만 만든다.
 - `OverrideAnimationData`처럼 pose를 바로 바꾸는 함수는 값과 상관없이 그 자리에서 계산한다. `SetPosition`은 시간만 바꾸므로 pose를 계산하지 않는 컴포넌트에서는 본에 나타나지 않는다. UE도 같다.
 - delta가 0인 Tick은 넷째 값에서도 단일 클립의 구간 이벤트를 끝내지 않는다. 시간이 흐르지 않았기 때문이다.
-- UE는 네트워크로 맞추는 root motion montage를 재생하는 동안에는 `OnlyTickPoseWhenRendered`여도 진행한다. ACM7에서 root motion과 함께 넣는다.
 - `PoseableMeshComponent`는 바뀐 본이 있을 때만 다시 만들므로 이 값을 쓰지 않는다.
 - `SkeletalMeshActor`의 기본값은 `AlwaysTickPose`다(UE와 같다). 그러므로 전용 서버에서는 pose가 갱신되지 않는다. 서버의 판정이 본을 쓰면 첫째 값으로 바꾸거나 아래 함수를 쓴다.
 

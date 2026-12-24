@@ -587,7 +587,7 @@ void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
     // 지난 섞기 결과가 다음 입력이 되지 않게 애니메이션 pose로 되돌린 뒤 평가한다.
     const bool wasBlended = poseBlended_;
     RestoreAnimationPose();
-    if (!TickAnimation(context.deltaSeconds)) {
+    if (!TickAnimation(context)) {
         // 되돌린 pose로 kinematic body를 옮긴다. 옮기지 않으면 래그돌을 끈 자리에 남는다.
         if (wasBlended) {
             UpdateKinematicBonesToAnim(TeleportMode::None, true);

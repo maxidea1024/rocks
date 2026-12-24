@@ -73,9 +73,12 @@ struct MotionRig : SlotRig {
         return made;
     }
 
-    // 1초 동안 root가 Speed로 움직이는 단일 클립을 반복 재생한다.
-    bool PlayMovingClip() noexcept {
-        auto clip = mesh_fixture::MakeAnimatedClip(fixture.allocator, assets.skeleton, N("m0"));
+    // 1초 동안 root가 Speed로 움직이는 단일 클립을 재생한다. 이벤트는 0.3초의 step과
+    // 0.5–0.7초의 swing이다.
+    bool PlayMovingClip(bool loops = true, bool withEvents = false) noexcept {
+        auto clip = mesh_fixture::MakeAnimatedClip(fixture.allocator, assets.skeleton, N("m0"),
+                                                   withEvents ? N("step") : Name{},
+                                                   withEvents ? N("swing") : Name{});
         SoftObjectRef<AnimationAsset> reference(fixture.allocator);
         if (!clip || !reference.TryAssign(ClipAsset, {})) {
             return false;
@@ -87,7 +90,7 @@ struct MotionRig : SlotRig {
         arm.Clear();
         return arm.TryPushBack(Vec3(ReferenceArm, 0.0f, 0.0f)) && MakeMoving(data, 1.0f) &&
                With([&](SkeletalMeshComponent& c) noexcept {
-                   return c.PlayAnimation(reference, true).IsOk() &&
+                   return c.PlayAnimation(reference, loops).IsOk() &&
                           c.ApplyLoadedClip(ClipAsset, clip).IsOk();
                });
     }
@@ -353,22 +356,33 @@ TEST(SkeletalMeshRootMotion_InsideHandler) {
     const Handle handle = rig.Play(Attack);
     REQUIRE(!handle.IsNull());
     uint32 refused = 0;
+    bool stops = false;
     SkeletalMeshComponent* target = nullptr;
     REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
         target = &c;
         return c.clipEvent
             .TryAddLambda([&](WeakObjectRef<SkeletalMeshComponent>,
                               const SkeletalMeshClipEvent& event) noexcept {
+                // 재생 중인데도 거절해야 이 검사가 막은 것이다.
+                CHECK(target->IsPlayingRootMotion());
                 refused += target->AdvanceRootMotion(0.25) ? 0 : 1;
-                if (event.immediate) {
+                if (stops && event.immediate) {
                     CHECK(target->StopAnimationComposition(event.composition).IsOk());
                 }
             })
             .IsOk();
     }));
-    CHECK(Near(rig.Advance(0.5), Speed * 0.25f, Tolerance));
+    CHECK(Near(rig.Advance(0.5), Speed * 0.5f, Tolerance));
     REQUIRE(rig.Tick(0.5));
-    CHECK(refused == 2);
+    CHECK(refused == 2 && rig.IsAt(handle, "A", 0.5f));
+
+    // 다시 즉시 이벤트를 지나며 멈춘다. 0.25초에서 멈추므로 뒤의 움직임은 없다.
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        return c.SetAnimationCompositionPosition(handle, 0.1875f, false).IsOk();
+    }));
+    stops = true;
+    CHECK(Near(rig.Advance(0.25), Speed * 0.0625f, Tolerance));
+    CHECK(refused == 3 && !rig.IsPlayingRootMotion());
 }
 
 // 보이지 않아 pose를 계산하지 않는 설정이어도 Actor는 움직인다.
@@ -383,6 +397,12 @@ TEST(SkeletalMeshRootMotion_Hidden) {
     const Handle handle = rig.Play(Attack);
     REQUIRE(!handle.IsNull() && rig.Tick(0.5));
     CHECK(rig.IsActorAt(Speed * 0.5f) && rig.IsAt(handle, "A", 0.5f) && rig.IsReference());
+    // 블렌드 아웃 중에는 Actor를 움직이지 않지만 끝까지 진행한다.
+    REQUIRE(rig.Tick(1.375));
+    CHECK(!rig.IsPlayingRootMotion() && !rig.recorder.Has(Change(handle, Kind::Ended)));
+    REQUIRE(rig.Tick(0.25));
+    CHECK(rig.recorder.Has(Change(handle, Kind::Ended)) && rig.recorder.Has(AllEnded()));
+    CHECK(rig.IsActorAt(Speed * (CompositionLength - BlendTime)));
 }
 
 // 시간을 진행하지 않는 컴포넌트와 멈춘 재생은 움직이지 않는다.
@@ -404,8 +424,9 @@ TEST(SkeletalMeshRootMotion_Paused) {
     }));
     // 멈춘 재생도 재생 중이지만 움직임이 없다.
     CHECK(rig.IsPlayingRootMotion() && rig.Advance(0.25) < 0.0f);
-    REQUIRE(rig.Tick(0.25));
-    CHECK(rig.IsActorAt(0.0f));
+    // 첫 Tick은 앞의 진행을 이어받고, 둘째 Tick은 스스로 진행한다.
+    REQUIRE(rig.Tick(0.25) && rig.Tick(0.25));
+    CHECK(rig.IsActorAt(0.0f) && rig.IsAt(handle, "A", 0.0f));
 }
 
 // 메시가 돌아가 있으면 그 방향으로 움직이고, 옮길 수 없는 root는 그대로다.
@@ -463,6 +484,132 @@ TEST(SkeletalMeshRootMotion_FirstComponentMoves) {
     }));
     REQUIRE(tickBoth());
     CHECK(rig.IsActorAt(Speed * 0.5f));
+}
+
+// 이동이 시간을 진행한 뒤에 leader를 따르게 되어도 남은 이벤트와 통지는 그 프레임의 Tick이 낸다.
+TEST(SkeletalMeshRootMotion_LeaderAfterAdvance) {
+    for (const bool insideHandler : {false, true}) {
+        MoverRig rig;
+        REQUIRE(rig.ready);
+        const ObjectHandle follower = rig.component;
+        const ObjectHandle leader = rig.fixture.AddMesh();
+        REQUIRE(!leader.IsNull());
+        rig.component = leader;
+        REQUIRE(rig.SetMesh(HeroAsset) && rig.ApplyMesh(HeroAsset));
+        rig.component = follower;
+        const MutableComposition data = rig.Moving();
+        REQUIRE(data && rig.AddEvent(data, "combo", 0.125f, 0.0f, true) &&
+                rig.AddEvent(data, "hit", 0.25f, 0.0f, false) && rig.Apply(Attack, data));
+        const Handle handle = rig.Play(Attack);
+        REQUIRE(!handle.IsNull());
+        SkeletalMeshComponent* target = nullptr;
+        REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+            target = &c;
+            return c.clipEvent
+                .TryAddLambda([&](WeakObjectRef<SkeletalMeshComponent>,
+                                  const SkeletalMeshClipEvent& event) noexcept {
+                    if (insideHandler && event.immediate) {
+                        CHECK(target->SetLeaderPoseComponent(leader).IsOk());
+                    }
+                })
+                .IsOk();
+        }));
+        (void)rig.Advance(0.5);
+        const Seen hit = Fired(handle, Phase::Triggered, rig.N("hit"));
+        CHECK(!rig.recorder.Has(hit));
+        if (!insideHandler) {
+            REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+                return c.SetLeaderPoseComponent(leader).IsOk();
+            }));
+        }
+
+        REQUIRE(rig.Tick(0.5));
+        CHECK(rig.recorder.Has(hit) && !rig.IsPlayingRootMotion());
+        CHECK(rig.IsAt(handle, "A", 0.5f));
+
+        // leader를 떼면 다음 Tick부터 다시 진행한다.
+        REQUIRE(rig.With(
+            [](SkeletalMeshComponent& c) noexcept { return c.SetLeaderPoseComponent({}).IsOk(); }));
+        REQUIRE(rig.Tick(0.25));
+        CHECK(rig.IsAt(handle, "A", 0.75f));
+    }
+}
+
+// Tick 없이 다시 진행할 때도 단일 클립의 처리기가 멈춘 컴포지션의 통지는 그 차례에 나온다.
+TEST(SkeletalMeshRootMotion_OrderWhenAdvancedAgain) {
+    MoverRig rig;
+    REQUIRE(rig.ready && rig.PlayMovingClip(true, true));
+    const MutableComposition data = rig.Moving();
+    REQUIRE(data && rig.AddEvent(data, "hit", 0.125f, 0.0f, false) && rig.Apply(Attack, data));
+    const Handle handle = rig.Play(Attack);
+    REQUIRE(!handle.IsNull());
+    SkeletalMeshComponent* target = nullptr;
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        target = &c;
+        return c.clipEvent
+            .TryAddLambda([&](WeakObjectRef<SkeletalMeshComponent>,
+                              const SkeletalMeshClipEvent& event) noexcept {
+                if (event.phase == Phase::Triggered && event.composition.IsNull()) {
+                    (void)target->StopAnimationComposition(handle);
+                }
+            })
+            .IsOk();
+    }));
+    // 단일 클립은 0.3초의 step과 0.5초에 시작하는 swing을 지난다. step의 처리기가 재생을 멈춘다.
+    CHECK(rig.Advance(0.6) > 0.0f);
+    (void)rig.Advance(0.0625);
+    const Seen swing = Fired({}, Phase::Began, rig.N("swing"));
+    CHECK(rig.recorder.IsBefore(swing, Fired(handle, Phase::Triggered, rig.N("hit"))));
+    CHECK(rig.recorder.IsBefore(swing, Change(handle, Kind::BlendingOut)));
+}
+
+// 컴포넌트가 이동보다 먼저 Tick한 프레임에는 이동이 시간을 다시 진행하지 않고 그 움직임을 쓴다.
+TEST(SkeletalMeshRootMotion_TickedBeforeMover) {
+    MoverRig rig;
+    REQUIRE(rig.ready && rig.Apply(Attack, rig.Moving()));
+    const Handle handle = rig.Play(Attack);
+    REQUIRE(!handle.IsNull());
+    // 다음 Tick이 World의 지금 프레임이 되게 한다.
+    rig.frame = rig.fixture.world->LastStep().frameIndex - 1;
+    REQUIRE(rig.Tick(0.25));
+    CHECK(Near(rig.Advance(0.25), Speed * 0.25f, Tolerance));
+    CHECK(rig.IsAt(handle, "A", 0.25f) && rig.Advance(0.25) < 0.0f);
+    CHECK(rig.IsAt(handle, "A", 0.25f));
+    REQUIRE(rig.Tick(0.25));
+    CHECK(rig.IsAt(handle, "A", 0.5f));
+    CHECK(Near(rig.Advance(0.25), Speed * 0.5f, Tolerance));
+    CHECK(rig.IsAt(handle, "A", 0.75f));
+}
+
+// 끝에 머문 단일 클립은 움직임이 없다. 앞선 메시가 Actor를 움직이는 동안의 움직임은 남기지 않는다.
+TEST(SkeletalMeshRootMotion_NothingLeft) {
+    MoverRig rig;
+    REQUIRE(rig.ready && rig.PlayMovingClip(false));
+    rig.SetMode(Mode::Everything);
+    CHECK(Near(rig.Advance(1.5), Speed, Tolerance));
+    CHECK(rig.IsPlayingRootMotion() && rig.Advance(0.25) < 0.0f);
+
+    MoverRig two;
+    REQUIRE(two.ready && two.Apply(Attack, two.Moving()));
+    const ObjectHandle first = two.component;
+    ObjectHandle owner;
+    REQUIRE(two.With([&](SkeletalMeshComponent& c) noexcept {
+        owner = c.GetOwner();
+        return true;
+    }));
+    auto added = two.fixture.world->AddComponent<SkeletalMeshComponent>(owner);
+    REQUIRE(added && !two.Play(Attack).IsNull());
+    two.component = added.Value();
+    REQUIRE(two.SetMesh(HeroAsset) && two.ApplyMesh(HeroAsset) && two.Apply(Attack, two.Moving()) &&
+            !two.Play(Attack).IsNull());
+    REQUIRE(two.Tick(0.25));
+    two.component = first;
+    REQUIRE(two.With([](SkeletalMeshComponent& c) noexcept {
+        c.SetPauseAnims(true);
+        return true;
+    }));
+    two.component = added.Value();
+    CHECK(Near(two.Advance(0.25), Speed * 0.25f, Tolerance));
 }
 
 // 준비가 끝난 뒤에는 움직임을 섞을 때 할당하지 않는다.

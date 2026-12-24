@@ -208,8 +208,8 @@ CM13c 둘째 묶음(같은 장 — 35.12절에서 넘어온 시험 빈틈, `Char
 
 **API.** `Character::IsPlayingRootMotion()`, `RootMotionTranslationScale()`, `SetRootMotionTranslationScale(scale)`(유한한 값만), `CharacterMovementComponent::HasRootMotion()`(이동하는 동안만 참). 배율은 저장하지 않는다. `Character::ConsumesRootMotion()`은 이동 컴포넌트가 있으면 참이다.
 
-**Tick 순서.** 움직임을 가져온 컴포넌트가 바뀌면 그 컴포넌트가 이 이동 뒤에 Tick하도록 간선을 건다. 앞 컴포넌트의 간선은 뗀다.
+**Tick 순서.** 움직임을 가져온 컴포넌트가 바뀌면 그 컴포넌트가 이 이동 뒤에 Tick하도록 간선을 건다. 앞 컴포넌트의 간선은 뗀다. 간선이 걸리기 전 프레임에 컴포넌트가 먼저 Tick했으면 컴포넌트가 시간을 다시 진행하지 않는다(애니메이션 컴포지션 8.3.2절).
 
 **들이지 않은 것.** `CanStartPathFollowing`(경로 추종이 root motion 중에 시작하지 않게 하는 것)은 그 함수가 아직 없어 경로 추종 쪽 작업으로 남긴다. 이전 base의 속도를 줄여 가며 더하는 `DecayingFormerBaseVelocity`도 없다.
 
-**시험**(`Gameplay/Tests/CharacterMovementRootMotionTests.cpp`, 메시까지 잇는 것은 `WorldIntegration/Tests`): 걷기의 거리와 속도, 입력을 준 채 재생하기, 배율, 떨어지는 중의 중력, 날기, 벽에 막힘, 여러 단계로 나뉜 긴 프레임, 회전과 `orientRotationToMovement`, Controller가 없을 때, 모드 `None`, 처리기가 Character를 파괴할 때, dt가 0에 가까울 때, 움직임이 없는 프레임의 입력 이동, 컴포넌트가 바뀔 때의 Tick 간선.
+**시험**(`Gameplay/Tests/CharacterMovementRootMotionTests.cpp`, 메시까지 잇는 것은 `WorldIntegration/Tests`): 걷기의 거리와 속도, 입력을 준 채 재생하기, 배율, 떨어지는 중의 중력, 떨어지며 벽에 부딪힘, 착지, component의 scale, 날기, 벽에 막힘, 여러 단계로 나뉜 긴 프레임, 회전과 `orientRotationToMovement`, Controller가 없을 때, 모드 `None`, 처리기가 Character를 파괴할 때, dt가 0에 가까울 때, 움직임이 없는 프레임의 입력 이동, 컴포넌트가 바뀔 때의 Tick 간선.

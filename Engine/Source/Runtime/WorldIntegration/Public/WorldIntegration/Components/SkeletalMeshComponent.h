@@ -922,7 +922,8 @@ public:
 
     // 애니메이션 시간을 진행하고 움직임을 준다. Actor를 직접 옮기는 쪽만 부른다(Character의 이동이
     // 부른다). 그 밖의 Actor는 컴포넌트의 Tick이 옮긴다. deltaSeconds에는 globalAnimRateScale이
-    // 곱해진다. 컴포넌트가 앞서 스스로 진행한 움직임이 남아 있으면 그 앞에 이어 붙인다.
+    // 곱해진다. 컴포넌트가 앞서 스스로 진행한 움직임이 남아 있으면 그 앞에 이어 붙인다. 이
+    // 프레임에 컴포넌트가 먼저 Tick했으면 시간을 다시 진행하지 않고 그 Tick의 움직임을 준다.
     Optional<Transform3f> AdvanceRootMotion(double deltaSeconds) noexcept override;
 
     // 지금 시간의 애니메이션 pose에서 bones(BoneIndex의 번호)의 component 공간 변환을 out에
@@ -1435,6 +1436,8 @@ protected:
     void OnPhysicsAssetChanged() noexcept override;
     // 단일 노드면 시간을 진행하고 pose·커브를 평가한다(38.10절 CM7e2).
     void OnPoseTick(const TickContext& context) noexcept override;
+    // 이동이 시간을 진행한 뒤에 leader를 따르게 됐으면 그때 남은 이벤트와 통지를 낸다.
+    void OnFollowerTick() noexcept override;
     // 메시 참조가 바뀌면 morph override를 비우고, enableAnimation이면 단일 노드를 저장 값으로 다시
     // 시작한다.
     void OnSkinnedAssetReferenceChanged() noexcept override;
@@ -1692,7 +1695,7 @@ private:
     bool CanAnimate() const noexcept;
     // 이번 프레임의 시간 진행(이동이 이미 했으면 건너뛴다), Actor 이동, pose 평가, 이벤트를 차례로
     // 한다. pose를 계산하는 Tick이었는지 돌려준다.
-    bool TickAnimation(double deltaSeconds) noexcept;
+    bool TickAnimation(const TickContext& context) noexcept;
     // 시간을 deltaSeconds(배율 적용 전)만큼 진행하고 즉시 이벤트를 부른다. 결과는
     // animationAdvance_에 남는다. pose와 그 밖의 이벤트는 그대로다(SkeletalMeshRootMotion.cpp).
     void AdvanceAnimation(double deltaSeconds) noexcept;
@@ -1994,6 +1997,9 @@ private:
     // AdvanceRootMotion이 가져가거나 다음에 스스로 진행할 때 버린다.
     ROCKS_NATIVE() SkeletalMeshAnimationAdvance animationAdvance_;
     ROCKS_NATIVE() Optional<Transform3f> keptRootMotion_;
+    // 마지막으로 스스로 시간을 진행한 Tick의 World 프레임이다.
+    static constexpr uint64 NoTickFrame = ~uint64{0};
+    ROCKS_NATIVE() uint64 tickAdvancedFrame_ = NoTickFrame;
     // 시간을 진행하거나 그 이벤트를 내는 중이다. 처리기가 시간을 다시 진행하지 못하게 한다.
     ROCKS_NATIVE() bool isAnimationBusy_ = false;
     // root motion으로 옮길 수 없는 Actor라는 Warning을 이미 남겼는지다(컴포넌트마다 한 번).

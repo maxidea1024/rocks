@@ -229,6 +229,16 @@ bool AnimationCompositionPlayer::IsIdle() const noexcept {
     return true;
 }
 
+bool AnimationCompositionPlayer::HasRootMotion() const noexcept {
+    for (const UniquePtr<Instance>& instance : instances_) {
+        if (instance->Data().hasRootMotion) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool AnimationCompositionPlayer::HasActiveRootMotion() const noexcept {
     for (const UniquePtr<Instance>& instance : instances_) {
         if (instance->IsActive() && instance->Data().hasRootMotion) {

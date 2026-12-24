@@ -92,6 +92,8 @@ public:
     AnimationCompositionHandle Active(Name slotGroup) const noexcept;
     // 끝나지 않은 재생이 하나도 없는지다.
     bool IsIdle() const noexcept;
+    // root motion이 있는 재생이 있는지다. 블렌드 아웃 중인 재생도 센다.
+    bool HasRootMotion() const noexcept;
     // root motion이 있는 활성 재생이 있는지다. 일시정지했거나 섹션 끝에 머문 재생도 센다.
     bool HasActiveRootMotion() const noexcept;
 
