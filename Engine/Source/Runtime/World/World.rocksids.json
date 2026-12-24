@@ -5288,6 +5288,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::fillCollisionUnderneathForNavigation_",
+      "id": "ab21558787244a5d9086f07d75942d40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::generateOverlapEvents_",
       "id": "fe66f2756dd7462fa13ae353dc287e74",
       "aliases": [],

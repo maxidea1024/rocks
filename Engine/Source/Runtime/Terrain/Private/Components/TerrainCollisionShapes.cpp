@@ -39,28 +39,39 @@ Result<SharedPtr<HeightfieldData>> MakeCollisionHeightfield(int32 sizeQuads, dou
     return MakeResult::Success(Move(made.Value()));
 }
 
+// 복잡 형상이다.
+Result<SharedPtr<HeightfieldData>>
+MakeComplexHeightfield(const TerrainCollisionData& data) noexcept {
+    return MakeCollisionHeightfield(data.collisionSizeQuads,
+                                    static_cast<double>(data.collisionScale), data.heights.View(),
+                                    data.cellMaterials.View().Slice(0, data.ComplexCellCount()));
+}
+
+// 단순 형상이다(simpleCollisionSizeQuads > 0이어야 한다).
+Result<SharedPtr<HeightfieldData>>
+MakeSimpleHeightfield(const TerrainCollisionData& data) noexcept {
+    const double spacing = static_cast<double>(data.collisionScale) *
+                           static_cast<double>(data.collisionSizeQuads) /
+                           static_cast<double>(data.simpleCollisionSizeQuads);
+    return MakeCollisionHeightfield(
+        data.simpleCollisionSizeQuads, spacing, data.simpleHeights.View(),
+        data.cellMaterials.View().Slice(data.ComplexCellCount(), data.SimpleCellCount()));
+}
+
 } // namespace
 
 Result<TerrainCollisionShapes>
 TerrainCollisionShapes::Make(const TerrainCollisionData& data) noexcept {
     using ShapesResult = Result<TerrainCollisionShapes>;
-    const Span<const uint8> cells = data.cellMaterials.View();
-    const usize complexCells = data.ComplexCellCount();
-    const double scale = static_cast<double>(data.collisionScale);
     TerrainCollisionShapes shapes;
-    auto complex = MakeCollisionHeightfield(data.collisionSizeQuads, scale, data.heights.View(),
-                                            cells.Slice(0, complexCells));
+    auto complex = MakeComplexHeightfield(data);
     if (!complex) {
         return ShapesResult::Failure(complex.Error());
     }
 
     shapes.complex = Move(complex.Value());
     if (data.simpleCollisionSizeQuads > 0) {
-        const double spacing = scale * static_cast<double>(data.collisionSizeQuads) /
-                               static_cast<double>(data.simpleCollisionSizeQuads);
-        auto simple = MakeCollisionHeightfield(data.simpleCollisionSizeQuads, spacing,
-                                               data.simpleHeights.View(),
-                                               cells.Slice(complexCells, data.SimpleCellCount()));
+        auto simple = MakeSimpleHeightfield(data);
         if (!simple) {
             return ShapesResult::Failure(simple.Error());
         }
@@ -69,6 +80,12 @@ TerrainCollisionShapes::Make(const TerrainCollisionData& data) noexcept {
     }
 
     return ShapesResult::Success(Move(shapes));
+}
+
+Result<SharedPtr<HeightfieldData>>
+TerrainCollisionShapes::MakeForSimpleQuery(const TerrainCollisionData& data) noexcept {
+    return data.simpleCollisionSizeQuads > 0 ? MakeSimpleHeightfield(data)
+                                             : MakeComplexHeightfield(data);
 }
 
 } // namespace rocks

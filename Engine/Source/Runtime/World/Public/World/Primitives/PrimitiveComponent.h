@@ -592,6 +592,21 @@ public:
     }
 
     // override 재질 요청이 통지를 기다리는지다(World 밖·등록 전·접점 없음이면 거짓).
+    // 표면 아래에 navmesh가 생기지 않게 채울지다(UE bFillCollisionUnderneathForNavmesh —
+    // Docs/Design/Navigation 10.3절). 지형처럼 속이 찬 것으로 볼 표면에 켠다. 기본 거짓. 뚫린
+    // 자리는 NavModifierVolume의 maskFillCollisionUnderneath로 뺀다.
+    bool FillsCollisionUnderneathForNavigation() const noexcept {
+        return fillCollisionUnderneathForNavigation_;
+    }
+
+    // 바뀌면 navigation system에 DataChanged를 알린다.
+    void SetFillCollisionUnderneathForNavigation(bool fill) noexcept {
+        if (fillCollisionUnderneathForNavigation_ != fill) {
+            fillCollisionUnderneathForNavigation_ = fill;
+            NotifyNavigationDataChanged();
+        }
+    }
+
     bool IsBodyMaterialPending() const noexcept;
 
     // override 재질 요청이 대기 중이면 거짓이다(소유 Actor 시작을 미룬다 — 메시 로드와 같다).
@@ -603,6 +618,12 @@ public:
     // (Box·Sphere·Capsule)이 원소를 더한다. 기본은 형상 없음(원소 0개 — body를 만들지 않는다).
     // 오류: 할당 실패(geometry는 더하던 중일 수 있다).
     virtual Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept;
+
+    // navmesh에 넣을 형상을 geometry 끝에 더한다(UE DoCustomNavigableGeometryExport —
+    // Docs/Design/Navigation 10.2절). 기본은 BuildBodyGeometry다. 물리 body를 쿠킹한 byte로 만드는
+    // 파생이 샘플을 따로 낼 때 재정의한다. heightfield 원소의 샘플은 여러 스레드가 함께 읽으므로
+    // 넘긴 뒤 바꾸지 않는다. 오류: BuildBodyGeometry와 같다.
+    virtual Result<void> BuildNavigationGeometry(BodyGeometry& geometry) const noexcept;
 
     // 형상 크기가 0인지다(UE IsZeroExtent — 기본 거짓, Box·Sphere·Capsule이 재정의). 컴포넌트
     // sweep이 line trace로 바뀐다(UE ComponentSweepMultiByChannel).
@@ -1435,6 +1456,11 @@ protected:
                    Category = "Navigation",
                    Help = "Whether the primitive can ever affect navigation mesh generation.")
     bool canEverAffectNavigation_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "fillCollisionUnderneathForNavigation", Edit,
+                   Category = "Navigation",
+                   Help = "Prevent the navigation mesh from being generated under the surface of "
+                          "the primitive.")
+    bool fillCollisionUnderneathForNavigation_ = false;
 
 protected:
     // SetCollisionProfileName이 성공한 뒤 부른다(파생이 profile에 딸린 자기 상태를 고친다 — UE

@@ -333,6 +333,28 @@ Result<void> TerrainCollisionComponent::BuildBodyGeometry(BodyGeometry& geometry
 }
 
 Result<void>
+TerrainCollisionComponent::BuildNavigationGeometry(BodyGeometry& geometry) const noexcept {
+    if (!data_) {
+        return Result<void>::Success();
+    }
+
+    SharedPtr<HeightfieldData> samples = shapes_.simple ? shapes_.simple : shapes_.complex;
+    if (!samples) {
+        auto made = TerrainCollisionShapes::MakeForSimpleQuery(*data_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        samples = Move(made.Value());
+    }
+
+    BodyShapeElement element = BodyShapeElement::Heightfield(samples);
+    element.simpleQuery = true;
+    element.complexQuery = false;
+    return geometry.Add(element);
+}
+
+Result<void>
 TerrainCollisionComponent::BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept {
     // override 재질과 관계없이 데이터의 테이블이다(UE SetMaterials :425·:447 — 지형 칸 재질은
     // override를 쓰지 않는다).

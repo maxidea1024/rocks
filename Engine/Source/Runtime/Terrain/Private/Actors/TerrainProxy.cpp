@@ -266,6 +266,8 @@ Result<TerrainSharedCollisionSettings> TerrainProxy::SharedCollisionSettings() c
     }
 
     settings.generateOverlapEvents = generateOverlapEvents;
+    settings.usedForNavigation = usedForNavigation;
+    settings.fillCollisionUnderneathForNavigation = fillCollisionUnderTerrainForNavmesh;
     return Result<TerrainSharedCollisionSettings>::Success(Move(settings));
 }
 

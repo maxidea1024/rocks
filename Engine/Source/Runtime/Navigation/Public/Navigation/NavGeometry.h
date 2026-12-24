@@ -8,6 +8,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <Navigation/NavAreaModifier.h>
+#include <Navigation/NavHeightfield.h>
 #include <Navigation/NavOffMeshLink.h>
 
 namespace rocks {
@@ -15,7 +16,8 @@ namespace rocks {
 // navmesh를 지을 월드 삼각형이다(Docs/Design/Navigation 4.2절 NV1b — Rocks 월드 좌표 cm). indices는
 // 세 개씩 삼각형이고 감김은 대수적 cross(v1 − v0, v2 − v0)가 걸을 면의 바깥(바닥이면 +Z)을 향한다
 // (1.3절 — 반대 감김은 아래를 향한 면이라 걸을 수 없다). modifiers는 area modifier(2.6절 NV3a)이고
-// Convex 꼭짓점은 modifierPoints에 있다. 배열은 Navigation 모듈 할당기를 쓴다.
+// Convex 꼭짓점은 modifierPoints에 있다. 배열은 Navigation 모듈 할당기를 쓴다. heightfield는
+// 삼각형으로 펴지 않고 heightfields에 둔다(10장).
 //
 // 사용 예(바닥 사각형 — 위에서 보아 반시계):
 //   NavGeometry floor;
@@ -30,10 +32,40 @@ struct ROCKS_NAVIGATION_API NavGeometry {
     Array<Vec2d> modifierPoints;
     // off-mesh link다(6.3.1절 NV6a1 — 더한 차례가 Detour 연결 차례다).
     Array<NavOffMeshLink> links;
+    // 삼각형마다 표면 아래를 채울지다(0이 아니면 채움, 10.3절). 삼각형 수보다 짧으면 나머지는
+    // 채우지 않는다.
+    Array<uint8> fillUnderneath;
+    Array<NavHeightfield> heightfields;
+    // 채우기를 막는 자리다(모양과 점만 쓴다 — area는 쓰지 않는다). AddFillMask로 더한다.
+    Array<NavAreaModifier> fillMasks;
 
-    // 꼭짓점 셋과 삼각형 하나를 더한다(꼭짓점은 나누지 않는다). 실패(OutOfMemory·Overflow —
-    // 꼭짓점 수가 uint32를 넘음)면 배열은 그대로다.
-    Result<void> AddTriangle(const Vec3d& a, const Vec3d& b, const Vec3d& c) noexcept;
+    // 꼭짓점 셋과 삼각형 하나를 더한다(꼭짓점은 나누지 않는다). fills면 그 표면 아래를 채워
+    // navmesh가 생기지 않게 한다. 실패(OutOfMemory·Overflow — 꼭짓점 수가 uint32를 넘음)면 배열은
+    // 그대로다.
+    Result<void> AddTriangle(const Vec3d& a, const Vec3d& b, const Vec3d& c,
+                             bool fills = false) noexcept;
+
+    // heightfield 하나를 더한다(10.2절 NV10a). 샘플은 공유하므로 넘긴 뒤 바꾸지 않는다.
+    // elementToComponent는 충돌 원소의 center·rotation이다. 오류(배열 그대로):
+    // InvalidArgument(null, 샘플 수·배열 길이·간격이 HeightfieldData 규칙과 다름, 비유한
+    // transform·꼭짓점), OutOfMemory.
+    Result<void> AddHeightfield(const SharedPtr<HeightfieldData>& samples,
+                                const Transform& elementToComponent, const Transform& toWorld,
+                                bool fills = false) noexcept;
+
+    // 로컬 상자의 2D 자리에서 표면 아래 채우기를 막는다(10.3절 — UE
+    // bMaskFillCollisionUnderneathForNavmesh). 모양은 AddBoxModifier와 같다. 오류도 같다.
+    Result<void> AddFillMask(const Box<double>& localBox, const Transform& toWorld) noexcept;
+
+    // 삼각형 triangle이 표면 아래를 채우는지다.
+    bool FillsUnderneath(usize triangle) const noexcept {
+        return triangle < fillUnderneath.Size() && fillUnderneath[triangle] != 0;
+    }
+
+    // 지을 표면(삼각형이나 heightfield)이 있는지다.
+    bool HasSurface() const noexcept {
+        return !indices.IsEmpty() || !heightfields.IsEmpty();
+    }
 
     usize TriangleCount() const noexcept {
         return indices.Size() / 3;

@@ -79,6 +79,8 @@ namespace {
     X(simpleCollisionMipLevel, Overridable)                                                        \
     X(bodyCollision, Overridable)                                                                  \
     X(generateOverlapEvents, Overridable)                                                          \
+    X(usedForNavigation, Overridable)                                                              \
+    X(fillCollisionUnderTerrainForNavmesh, Overridable)                                            \
     X(stripPhysicsWhenCookedServer, Overridable)
 
 // 에디터 데이터 빌드에만 있는 공유 속성이다(UE WITH_EDITORONLY_DATA).

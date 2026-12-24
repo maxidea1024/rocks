@@ -1004,6 +1004,41 @@ struct ModifiersWorld {
 
 } // namespace
 
+TEST(NavLevelAttach_FrozenHeightfieldsCompact) {
+    // 고정한 heightfield는 레벨을 내리면 빠지고, 버린 것이 산 것보다 많아지면 거둔다(10.2절).
+    const Array<uint8> home = BridgeData(WideBridge);
+    REQUIRE(!home.IsEmpty());
+    ModifiersWorld modifiers(home.View());
+    REQUIRE(modifiers.ready);
+    AttachFixture& fixture = modifiers.fixture;
+    NavigationWorldSubsystem& navigation = modifiers.Navigation();
+    REQUIRE(fixture.RegisterFields());
+    // 빌드 높이 범위 아래라 경로에는 영향이 없다.
+    const Vec3d below(0.0, 0.0, -5000.0);
+    REQUIRE(fixture.AddField(nav_heightfield::MakeFlat(), below));
+    REQUIRE(!fixture.AddHole(Vec3d::Zero()).IsNull());
+    REQUIRE(fixture.Tick());
+    REQUIRE(navigation.GeometryFreezeCount() == 1u);
+    REQUIRE(navigation.FrozenHeightfieldCount() == 1u);
+    const usize indices = navigation.FrozenIndexCount();
+
+    // 첫 레벨이 남긴 하나는 산 것보다 많지 않아 두고, 둘째에서 거둔다.
+    const usize stored[] = {2u, 1u};
+    for (const usize expected : stored) {
+        const ObjectHandle level = fixture.AdoptLevel(home.View());
+        REQUIRE(!level.IsNull());
+        REQUIRE(fixture.AddField(nav_heightfield::MakeHills(), below, level));
+        fixture.FinishAdoption(level);
+        CHECK(navigation.FrozenHeightfieldCount() == 2u);
+        REQUIRE(fixture.Tick());
+        REQUIRE(fixture.world->DestroyLevel(level));
+        CHECK(navigation.FrozenHeightfieldCount() == 1u);
+        CHECK(navigation.FrozenStoredHeightfieldCount() == expected);
+        CHECK(navigation.FrozenIndexCount() == indices);
+        REQUIRE(fixture.Tick());
+    }
+}
+
 TEST(NavLevelAttach_ModifiersOnlyRebuildsDataTiles) {
     // 5.5절 NV5d: ModifiersOnly도 데이터가 시작 빌드를 대신하고(형상 수집·고정 없음), modifier
     // 바뀜은 데이터 tile을 다시 짓는다(형상은 처음 다시 지을 때 한 번 고정).

@@ -2,6 +2,7 @@
 #include <Navigation/NavigationWorldSubsystem.h>
 
 #include "NavBoundsTiles.h"
+#include "NavBoxCorners.h"
 #include "NavBuildLimits.h"
 #include "NavCrowdManager.h"
 #include "NavDynamicState.h"
@@ -167,16 +168,6 @@ Transform ComponentToWorld(const PrimitiveComponent& primitive) noexcept {
                      primitive.WorldScale3D());
 }
 
-// 상자 꼭짓점 8개를 visit에 넘긴다.
-template <class Visit>
-void ForEachCorner(const Box<double>& box, Visit&& visit) noexcept {
-    for (int corner = 0; corner < 8; ++corner) {
-        visit(Vec3d((corner & 1) != 0 ? box.max.x : box.min.x,
-                    (corner & 2) != 0 ? box.max.y : box.min.y,
-                    (corner & 4) != 0 ? box.max.z : box.min.z));
-    }
-}
-
 // 한 요소가 수집 geometry에 낸 범위다(색인 상자·고정 삼각형).
 struct NavCollectedRange {
     ObjectHandle handle;
@@ -186,6 +177,19 @@ struct NavCollectedRange {
     usize indexEnd = 0;
     usize firstModifier = 0;
     usize modifierEnd = 0;
+    usize firstHeightfield = 0;
+    usize heightfieldEnd = 0;
+    usize firstFillMask = 0;
+    usize fillMaskEnd = 0;
+
+    // 지을 표면(삼각형이나 heightfield)을 냈는지다.
+    bool HasSurface() const noexcept {
+        return indexEnd != firstIndex || heightfieldEnd != firstHeightfield;
+    }
+
+    navigation::NavFrozenRange FrozenRange() const noexcept {
+        return {firstIndex, indexEnd, firstHeightfield, heightfieldEnd};
+    }
 };
 
 // geometry 끝을 범위의 시작으로 잡는다.
@@ -195,6 +199,8 @@ NavCollectedRange BeginRange(ObjectHandle handle, const NavGeometry& geometry) n
     range.firstVertex = geometry.vertices.Size();
     range.firstIndex = geometry.indices.Size();
     range.firstModifier = geometry.modifiers.Size();
+    range.firstHeightfield = geometry.heightfields.Size();
+    range.firstFillMask = geometry.fillMasks.Size();
     return range;
 }
 
@@ -203,12 +209,14 @@ void EndRange(NavCollectedRange& range, const NavGeometry& geometry) noexcept {
     range.vertexEnd = geometry.vertices.Size();
     range.indexEnd = geometry.indices.Size();
     range.modifierEnd = geometry.modifiers.Size();
+    range.heightfieldEnd = geometry.heightfields.Size();
+    range.fillMaskEnd = geometry.fillMasks.Size();
 }
 
-// 요소 값을 만든다(4.10절 NV4a3a 리뷰 M1). bounds는 navigation 입력(범위의 꼭짓점·modifier 상자)의
-// 월드 AABB다 — 형상은 충돌 body에서 모으므로 render bounds(boundsScale 포함)와 다르다.
-// localBounds는 같은 점들의 컴포넌트 공간 AABB다(Moved가 새 transform으로 옮긴다). 입력이 없으면
-// primitive bounds다(localBounds 없음 — Moved가 다시 모은다).
+// 요소 값을 만든다(4.10절 NV4a3a 리뷰 M1). bounds는 navigation 입력(범위의 꼭짓점과
+// heightfield·modifier·채우기 막기 상자)의 월드 AABB다 — 형상은 충돌 body에서 모으므로 render
+// bounds(boundsScale 포함)와 다르다. localBounds는 같은 점들의 컴포넌트 공간 AABB다(Moved가 새
+// transform으로 옮긴다). 입력이 없으면 primitive bounds다(localBounds 없음 — Moved가 다시 모은다).
 navigation::NavIndexedElement MakeElement(const PrimitiveComponent& primitive, NavKind kind,
                                           const NavGeometry& geometry,
                                           const NavCollectedRange& range) noexcept {
@@ -235,8 +243,19 @@ navigation::NavIndexedElement MakeElement(const PrimitiveComponent& primitive, N
         include(geometry.vertices[i]);
     }
 
+    for (usize i = range.firstHeightfield; i < range.heightfieldEnd; ++i) {
+        const NavHeightfield& field = geometry.heightfields[i];
+        navigation::ForEachCorner(field.localBounds, [&](const Vec3d& corner) noexcept {
+            include(field.ToWorld(corner));
+        });
+    }
+
+    for (usize i = range.firstFillMask; i < range.fillMaskEnd; ++i) {
+        navigation::ForEachCorner(geometry.fillMasks[i].bounds, include);
+    }
+
     for (usize i = range.firstModifier; i < range.modifierEnd; ++i) {
-        ForEachCorner(geometry.modifiers[i].bounds, include);
+        navigation::ForEachCorner(geometry.modifiers[i].bounds, include);
         element.usesAgentHeight =
             element.usesAgentHeight || geometry.modifiers[i].includeAgentHeight;
     }
@@ -255,7 +274,7 @@ navigation::NavIndexedElement MakeElement(const PrimitiveComponent& primitive, N
 // localBounds를 toWorld로 옮긴 월드 AABB다(꼭짓점 8개).
 Box<double> MovedBounds(const Box<double>& localBounds, const Transform& toWorld) noexcept {
     Box<double> moved = Box<double>::Empty();
-    ForEachCorner(localBounds, [&](const Vec3d& corner) noexcept {
+    navigation::ForEachCorner(localBounds, [&](const Vec3d& corner) noexcept {
         moved = moved.ExpandedToInclude(toWorld.TransformPoint(corner));
     });
     return moved;
@@ -274,7 +293,7 @@ navigation::NavIndexedElement MakeModifierElement(const NavGeometry& geometry,
     element.scale = Vec3d::One();
     Box<double> bounds = Box<double>::Empty();
     for (usize i = range.firstModifier; i < range.modifierEnd; ++i) {
-        ForEachCorner(geometry.modifiers[i].bounds, [&](const Vec3d& corner) noexcept {
+        navigation::ForEachCorner(geometry.modifiers[i].bounds, [&](const Vec3d& corner) noexcept {
             bounds = bounds.ExpandedToInclude(corner);
         });
         element.usesAgentHeight =
@@ -306,9 +325,31 @@ bool CoordBefore(const NavTileCoord& a, const NavTileCoord& b) noexcept {
     return a.y != b.y ? a.y < b.y : a.x < b.x;
 }
 
+// 고정 형상의 range를 out 끝에 더한다. heightfield는 샘플을 공유한다. 오류: 할당 실패(out은 더하던
+// 중일 수 있다).
+Result<void> CopyFrozenSurface(const NavGeometry& frozen, const navigation::NavFrozenRange& range,
+                               NavGeometry& out) noexcept {
+    for (usize i = range.firstIndex; i + 2 < range.indexEnd; i += 3) {
+        if (Result<void> added = out.AddTriangle(
+                frozen.vertices[frozen.indices[i]], frozen.vertices[frozen.indices[i + 1]],
+                frozen.vertices[frozen.indices[i + 2]], frozen.FillsUnderneath(i / 3));
+            !added) {
+            return added;
+        }
+    }
+
+    for (usize i = range.firstHeightfield; i < range.heightfieldEnd; ++i) {
+        if (!out.heightfields.TryPushBack(frozen.heightfields[i])) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 대기 tile 하나의 형상을 geometry에 모은다: 입력 범위 → 색인 질의(handle 순) → 수집. 고정 형상이
 // 있으면(DynamicModifiersOnly) 고정 색인도 질의해 handle 순으로 합치고, 따라가는 색인에 없는
-// handle은 고정 삼각형을 쓴다. 게임 스레드에서 부른다(worker job은 모은 형상을 소유한다 — 4.10절
+// handle은 고정 형상을 쓴다. 게임 스레드에서 부른다(worker job은 모은 형상을 소유한다 — 4.10절
 // NV4b). link는 link 표에서 입력 범위와 닿는 원소를 handle 순으로 더한다(6.3.2절).
 Result<void> CollectPendingTile(World& world, const PhysicsSettings& physics,
                                 const NavAreaTable& areas, const navigation::NavDynamicState& state,
@@ -343,8 +384,6 @@ Result<void> CollectPendingTile(World& world, const PhysicsSettings& physics,
     // 무관하다 — 5.5절 NV5d).
     algo::Sort(handles.View(), &ObjectHandleLess);
 
-    const Array<Vec3d>& vertices = state.frozenGeometry.vertices;
-    const Array<uint32>& indices = state.frozenGeometry.indices;
     for (usize i = 0; i < handles.Size(); ++i) {
         const ObjectHandle handle = handles[i];
         if (i > 0 && handles[i - 1] == handle) {
@@ -367,12 +406,9 @@ Result<void> CollectPendingTile(World& world, const PhysicsSettings& physics,
             continue;
         }
 
-        for (usize t = frozen->firstIndex; t + 2 < frozen->indexEnd; t += 3) {
-            if (Result<void> added = geometry.AddTriangle(
-                    vertices[indices[t]], vertices[indices[t + 1]], vertices[indices[t + 2]]);
-                !added) {
-                return Result<void>::Failure(added.Error());
-            }
+        if (Result<void> copied = CopyFrozenSurface(state.frozenGeometry, *frozen, geometry);
+            !copied) {
+            return copied;
         }
     }
 
@@ -600,6 +636,7 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
     state.frozenByLevel.Clear();
     state.frozenGeometry = NavGeometry();
     state.frozenGarbage = 0;
+    state.frozenHeightfieldGarbage = 0;
     state.geometryPending = false;
     state.relevantPending.Clear();
     state.frozenIndex.Deactivate();
@@ -637,15 +674,14 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
                     return;
                 }
 
-                if (range.indexEnd == range.firstIndex) {
+                if (!range.HasSurface()) {
                     return;
                 }
 
                 placed = PlaceElement(state.frozenIndex, range.handle, element);
                 if (placed && state.frozenIndex.Find(range.handle) != nullptr) {
-                    if (auto inserted = state.frozenRanges.Insert(
-                            range.handle,
-                            navigation::NavFrozenRange{range.firstIndex, range.indexEnd});
+                    if (auto inserted =
+                            state.frozenRanges.Insert(range.handle, range.FrozenRange());
                         !inserted) {
                         placed = Result<void>::Failure(inserted.Error());
                     }
@@ -1384,6 +1420,7 @@ void NavigationWorldSubsystem::OnWorldEndPlay(World&) noexcept {
     state.frozenByLevel.Clear();
     state.frozenGeometry = NavGeometry();
     state.frozenGarbage = 0;
+    state.frozenHeightfieldGarbage = 0;
     state.geometryPending = false;
     state.adoptingLevels.Clear();
     state.dirtyAreas.Clear();
@@ -2069,7 +2106,7 @@ bool NavigationWorldSubsystem::SubmitTileJobs(WorkerScheduler& scheduler) noexce
                 continue;
             }
 
-            if (job.geometry.indices.IsEmpty()) {
+            if (!job.geometry.HasSurface()) {
                 ++emptyCount;
                 Result<NavTileData> tile =
                     NavMeshBuilder::BuildTile(navMesh, entry.coord, job.geometry);
@@ -3032,6 +3069,16 @@ usize NavigationWorldSubsystem::FrozenIndexCount() const noexcept {
     return dynamic_ ? dynamic_->frozenGeometry.indices.Size() - dynamic_->frozenGarbage : 0;
 }
 
+usize NavigationWorldSubsystem::FrozenHeightfieldCount() const noexcept {
+    return dynamic_
+               ? dynamic_->frozenGeometry.heightfields.Size() - dynamic_->frozenHeightfieldGarbage
+               : 0;
+}
+
+usize NavigationWorldSubsystem::FrozenStoredHeightfieldCount() const noexcept {
+    return dynamic_ ? dynamic_->frozenGeometry.heightfields.Size() : 0;
+}
+
 usize NavigationWorldSubsystem::FrozenStoredIndexCount() const noexcept {
     return dynamic_ ? dynamic_->frozenGeometry.indices.Size() : 0;
 }
@@ -3167,7 +3214,7 @@ Result<void> NavigationWorldSubsystem::FreezeElement(const PrimitiveComponent& p
     // 편입 창에서 값이 바뀐 요소는 옛 범위를 버리고 다시 고정한다(레벨 목록에는 이미 있다).
     bool listed = false;
     if (const navigation::NavFrozenRange* old = state.frozenRanges.Find(handle); old != nullptr) {
-        state.frozenGarbage += old->indexEnd - old->firstIndex;
+        state.DiscardFrozen(*old);
         (void)state.frozenRanges.Erase(handle);
         (void)state.frozenIndex.Remove(handle);
         listed = true;
@@ -3176,9 +3223,10 @@ Result<void> NavigationWorldSubsystem::FreezeElement(const PrimitiveComponent& p
     NavGeometry& geometry = state.frozenGeometry;
     const PhysicsSettings defaultPhysics;
     NavCollectedRange range = BeginRange(handle, geometry);
-    // 실패·버림에서 더한 삼각형은 버린 index로 센다(다음 다시 채우기가 거둔다).
+    // 실패·버림에서 더한 형상은 버린 것으로 센다(다음 다시 채우기가 거둔다).
     auto discard = [&]() noexcept {
-        state.frozenGarbage += geometry.indices.Size() - range.firstIndex;
+        EndRange(range, geometry);
+        state.DiscardFrozen(range.FrozenRange());
     };
     if (Result<void> collected =
             CollectNavElements(*world_, PhysicsOf(*world_, defaultPhysics), areas_,
@@ -3189,10 +3237,10 @@ Result<void> NavigationWorldSubsystem::FreezeElement(const PrimitiveComponent& p
     }
 
     EndRange(range, geometry);
-    if (range.indexEnd == range.firstIndex) {
-        // 형상으로 나눈 요소에 삼각형이 없다(충돌 body 없음 등 — 조용히 빠지지 않게 남긴다).
+    if (!range.HasSurface()) {
+        // 형상으로 나눈 요소에 표면이 없다(충돌 body 없음 등 — 조용히 빠지지 않게 남긴다).
         Log::Debug(navigation::LogNavigation,
-                   "Navigation geometry #{Slot} has no triangles to freeze", handle.slot);
+                   "Navigation geometry #{Slot} has no surface to freeze", handle.slot);
         CompactFrozenGeometryIfWasteful();
         return Result<void>::Success();
     }
@@ -3216,9 +3264,7 @@ Result<void> NavigationWorldSubsystem::FreezeElement(const PrimitiveComponent& p
         discard();
         return Result<void>::Failure(error);
     };
-    if (auto inserted = state.frozenRanges.Insert(
-            handle, navigation::NavFrozenRange{range.firstIndex, range.indexEnd});
-        !inserted) {
+    if (auto inserted = state.frozenRanges.Insert(handle, range.FrozenRange()); !inserted) {
         return rollback(inserted.Error());
     }
 
@@ -3258,6 +3304,7 @@ Result<void> NavigationWorldSubsystem::FreezeWorldGeometry() noexcept {
         state.frozenByLevel.Clear();
         state.frozenGeometry = NavGeometry();
         state.frozenGarbage = 0;
+        state.frozenHeightfieldGarbage = 0;
         state.frozenIndex.Deactivate();
         return state.frozenIndex.Activate();
     };
@@ -3314,7 +3361,7 @@ void NavigationWorldSubsystem::DropFrozenLevel(ObjectHandle level) noexcept {
             PushFrozenDirty(element->bounds, origin, navigation::NavDirtyFrozen::Removed);
         }
 
-        state.frozenGarbage += range->indexEnd - range->firstIndex;
+        state.DiscardFrozen(*range);
         (void)state.frozenRanges.Erase(handle);
         (void)state.frozenIndex.Remove(handle);
     }
@@ -3325,8 +3372,10 @@ void NavigationWorldSubsystem::DropFrozenLevel(ObjectHandle level) noexcept {
 
 void NavigationWorldSubsystem::CompactFrozenGeometryIfWasteful() noexcept {
     navigation::NavDynamicState& state = *dynamic_;
-    const usize live = state.frozenGeometry.indices.Size() - state.frozenGarbage;
-    if (state.frozenGarbage > live) {
+    const usize liveIndices = state.frozenGeometry.indices.Size() - state.frozenGarbage;
+    const usize liveHeightfields =
+        state.frozenGeometry.heightfields.Size() - state.frozenHeightfieldGarbage;
+    if (state.frozenGarbage > liveIndices || state.frozenHeightfieldGarbage > liveHeightfields) {
         CompactFrozenGeometry();
     }
 }
@@ -3335,27 +3384,18 @@ void NavigationWorldSubsystem::CompactFrozenGeometry() noexcept {
     navigation::NavDynamicState& state = *dynamic_;
     NavGeometry compacted;
     HashMap<ObjectHandle, navigation::NavFrozenRange> ranges(NavigationAllocator());
-    const Array<Vec3d>& vertices = state.frozenGeometry.vertices;
-    const Array<uint32>& indices = state.frozenGeometry.indices;
     bool ok = true;
-    state.frozenRanges.ForEach([&](const ObjectHandle& handle,
-                                   const navigation::NavFrozenRange& range) noexcept {
-        if (!ok) {
-            return;
-        }
+    state.frozenRanges.ForEach(
+        [&](const ObjectHandle& handle, const navigation::NavFrozenRange& range) noexcept {
+            if (!ok) {
+                return;
+            }
 
-        const usize first = compacted.indices.Size();
-        for (usize i = range.firstIndex; i + 2 < range.indexEnd && ok; i += 3) {
-            ok = compacted
-                     .AddTriangle(vertices[indices[i]], vertices[indices[i + 1]],
-                                  vertices[indices[i + 2]])
-                     .IsOk();
-        }
-
-        ok =
-            ok && ranges.Insert(handle, navigation::NavFrozenRange{first, compacted.indices.Size()})
-                      .IsOk();
-    });
+            NavCollectedRange copied = BeginRange(handle, compacted);
+            ok = CopyFrozenSurface(state.frozenGeometry, range, compacted).IsOk();
+            EndRange(copied, compacted);
+            ok = ok && ranges.Insert(handle, copied.FrozenRange()).IsOk();
+        });
     // 할당에 실패하면 지금 형상을 둔다(다음 빼기 때 다시 한다 — 쓰레기는 쓰임에 영향이 없다).
     if (!ok) {
         return;
@@ -3364,6 +3404,7 @@ void NavigationWorldSubsystem::CompactFrozenGeometry() noexcept {
     state.frozenGeometry = Move(compacted);
     state.frozenRanges = Move(ranges);
     state.frozenGarbage = 0;
+    state.frozenHeightfieldGarbage = 0;
 }
 
 void NavigationWorldSubsystem::BumpAttachStamp(usize agent) noexcept {

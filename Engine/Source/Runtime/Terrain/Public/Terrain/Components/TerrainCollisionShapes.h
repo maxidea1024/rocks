@@ -22,6 +22,11 @@ struct ROCKS_TERRAIN_API TerrainCollisionShapes {
 
     // 오류: 할당 실패.
     static Result<TerrainCollisionShapes> Make(const TerrainCollisionData& data) noexcept;
+
+    // 단순 질의가 쓰는 형상 하나만 만든다(단순 형상, 따로 없으면 복잡 형상 — 내비 형상 4.5절).
+    // 오류: 할당 실패.
+    static Result<SharedPtr<HeightfieldData>>
+    MakeForSimpleQuery(const TerrainCollisionData& data) noexcept;
 };
 
 } // namespace rocks

@@ -97,10 +97,10 @@ void WarnCollect(const NavWarnTarget& target, NavCollectWarningKind kind, const 
 class NavElementWriter {
 public:
     NavElementWriter(NavGeometry& out, const Transform& toWorld, const Vec3d& center,
-                     const Quatd& rotation, const NavWarnTarget& target) noexcept
+                     const Quatd& rotation, bool fills, const NavWarnTarget& target) noexcept
         : out_(out), toWorld_(toWorld), target_(target), center_(center), rotation_(rotation),
           vertexCount_(out.vertices.Size()), indexCount_(out.indices.Size()),
-          mirrored_(toWorld.scale.x * toWorld.scale.y * toWorld.scale.z < 0.0) {
+          mirrored_(toWorld.scale.x * toWorld.scale.y * toWorld.scale.z < 0.0), fills_(fills) {
     }
 
     ~NavElementWriter() {
@@ -123,7 +123,8 @@ public:
         }
 
         if (!out_.vertices.TryEnsureCapacity(out_.vertices.Size() + vertices) ||
-            !out_.indices.TryEnsureCapacity(out_.indices.Size() + triangles * 3)) {
+            !out_.indices.TryEnsureCapacity(out_.indices.Size() + triangles * 3) ||
+            (fills_ && !out_.fillUnderneath.TryEnsureCapacity(out_.TriangleCount() + triangles))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -165,6 +166,15 @@ public:
 
     void Keep() noexcept {
         kept_ = true;
+        if (!fills_) {
+            return;
+        }
+
+        // Reserve가 자리를 잡았다.
+        (void)out_.fillUnderneath.TryResize(out_.TriangleCount());
+        for (usize triangle = indexCount_ / 3; triangle < out_.TriangleCount(); ++triangle) {
+            out_.fillUnderneath[triangle] = 1;
+        }
     }
 
     const NavWarnTarget& Target() const noexcept {
@@ -181,6 +191,7 @@ private:
     usize indexCount_;
     uint32 base_ = 0;
     bool mirrored_;
+    bool fills_;
     bool kept_ = false;
 };
 
@@ -386,7 +397,7 @@ Result<void> ModifierAdded(const NavWarnTarget& target, Result<void> added,
 
 // 원소 하나를 월드 삼각형으로 더한다(AppendBodyElementTriangles — Warning 대상 target).
 Result<void> AppendTriangles(const BodyShapeElement& element, const Transform& toWorld,
-                             const PhysicsSettings& physics, NavGeometry& out,
+                             const PhysicsSettings& physics, bool fills, NavGeometry& out,
                              const NavWarnTarget& target) noexcept {
     if (!ExportsElement(element)) {
         return Result<void>::Success();
@@ -398,7 +409,7 @@ Result<void> AppendTriangles(const BodyShapeElement& element, const Transform& t
         return RejectElement(target, "the element center or rotation is not finite");
     }
 
-    NavElementWriter writer(out, toWorld, element.center, rotation.Value(), target);
+    NavElementWriter writer(out, toWorld, element.center, rotation.Value(), fills, target);
     Result<void> written = Result<void>::Success();
     switch (element.kind) {
     case BodyGeometryKind::Box:
@@ -441,6 +452,31 @@ Result<void> AppendTriangles(const BodyShapeElement& element, const Transform& t
     }
 
     return written;
+}
+
+// 원소 하나의 표면을 더한다. 샘플이 있는 heightfield는 삼각형으로 펴지 않는다(10.2절).
+Result<void> AppendSurface(const BodyShapeElement& element, const Transform& toWorld,
+                           const PhysicsSettings& physics, bool fills, NavGeometry& out,
+                           const NavWarnTarget& target) noexcept {
+    if (element.kind != BodyGeometryKind::Heightfield || !element.heightfield ||
+        !ExportsElement(element)) {
+        return AppendTriangles(element, toWorld, physics, fills, out, target);
+    }
+
+    auto rotation = element.rotation.TryNormalize();
+    if (!rotation) {
+        return RejectElement(target, "the element center or rotation is not finite");
+    }
+
+    auto added = out.AddHeightfield(element.heightfield,
+                                    ElementTransform(element, rotation.Value()), toWorld, fills);
+    if (!added && added.Error() != ErrorCode::OutOfMemory) {
+        WarnCollect(target, NavCollectWarningKind::Geometry,
+                    "the heightfield samples or the component transform are not valid",
+                    added.Error());
+    }
+
+    return added;
 }
 
 // 원소 하나를 area modifier로 더한다(AppendBodyElementModifier — Warning 대상 target).
@@ -580,14 +616,15 @@ Result<void> CollectPrimitive(const PrimitiveComponent& primitive, const Physics
     }
 
     geometry.Clear();
-    if (auto built = primitive.BuildBodyGeometry(geometry); !built) {
+    if (auto built = primitive.BuildNavigationGeometry(geometry); !built) {
         return built;
     }
 
     const Transform toWorld(primitive.WorldQuaternion(), primitive.WorldLocation(),
                             primitive.WorldScale3D());
+    const bool fills = primitive.FillsCollisionUnderneathForNavigation();
     for (const BodyShapeElement& element : geometry.View()) {
-        Result<void> appended = AppendTriangles(element, toWorld, physics, out, target);
+        Result<void> appended = AppendSurface(element, toWorld, physics, fills, out, target);
         if (!appended && appended.Error() == ErrorCode::OutOfMemory) {
             return appended;
         }
@@ -600,7 +637,7 @@ Result<void> CollectPrimitive(const PrimitiveComponent& primitive, const Physics
 
 Result<void> AppendBodyElementTriangles(const BodyShapeElement& element, const Transform& toWorld,
                                         const PhysicsSettings& physics, NavGeometry& out) noexcept {
-    return AppendTriangles(element, toWorld, physics, out, NavWarnTarget{});
+    return AppendTriangles(element, toWorld, physics, false, out, NavWarnTarget{});
 }
 
 Result<void> AppendBodyElementModifier(const BodyShapeElement& element, const Transform& toWorld,
@@ -645,10 +682,39 @@ Result<void> CollectObstacle(const ShapeComponent& shape, const PhysicsSettings&
     return Result<void>::Success();
 }
 
+// volume 상자의 자리에서 표면 아래 채우기를 막는다(10.3절). 할당 실패만 돌려준다.
+Result<void> CollectFillMask(World& world, const NavModifierVolume& volume, NavGeometry& out,
+                             const NavWarnTarget& target) noexcept {
+    if (!volume.MasksFillCollisionUnderneath()) {
+        return Result<void>::Success();
+    }
+
+    Result<void> added = Result<void>::Success();
+    (void)world.With<BoxComponent>(volume.VolumeComponentHandle(), [&](BoxComponent& box) noexcept {
+        if (!box.IsRegistered()) {
+            return;
+        }
+
+        const Vec3d& extent = box.UnscaledBoxExtent();
+        const Transform toWorld(box.WorldQuaternion(), box.WorldLocation(), box.WorldScale3D());
+        added = ModifierAdded(target, out.AddFillMask(Box<double>(-extent, extent), toWorld),
+                              "the modifier volume box was rejected");
+    });
+    if (!added && added.Error() == ErrorCode::OutOfMemory) {
+        return added;
+    }
+
+    return Result<void>::Success();
+}
+
 // NavModifierVolume 하나를 더한다(UE ANavModifierVolume::GetNavigationData). 할당 실패만 돌려준다.
 Result<void> CollectModifierVolume(World& world, const NavModifierVolume& volume,
                                    const NavAreaTable& areas, NavGeometry& out,
                                    const NavWarnTarget& target) noexcept {
+    if (auto masked = CollectFillMask(world, volume, out, target); !masked) {
+        return masked;
+    }
+
     Result<NavModifierAreas> resolved =
         ResolveNavModifierAreas(areas, volume.Area(), volume.AreaToReplace());
     if (!resolved) {

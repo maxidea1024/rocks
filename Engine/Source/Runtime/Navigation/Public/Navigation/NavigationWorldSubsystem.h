@@ -318,6 +318,12 @@ public:
     // 고정 형상이 담은 삼각형 index 수다(버린 범위 포함 — 레벨 떼기 뒤 compaction 확인).
     usize FrozenStoredIndexCount() const noexcept;
 
+    // 고정 형상에서 쓰는 heightfield 수다(버린 것 제외 — 10.2절).
+    usize FrozenHeightfieldCount() const noexcept;
+
+    // 고정 형상이 담은 heightfield 수다(버린 것 포함).
+    usize FrozenStoredHeightfieldCount() const noexcept;
+
     // link 표의 투영한 off-mesh link 수다(6.3.2절 — 투영 대기는 세지 않는다).
     usize NavLinkCount() const noexcept;
 

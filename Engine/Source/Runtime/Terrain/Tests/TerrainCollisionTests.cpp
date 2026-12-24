@@ -969,7 +969,7 @@ TEST(Terrain_CollisionNativeEditDataHooks) {
 }
 
 // 주인 충돌 값(4.6절 1 "주인 값")이 등록 때와 편집 뒤 component에 들어간다: bodyCollision(Custom·
-// object type)과 generateOverlapEvents.
+// object type), generateOverlapEvents, 내비 값 둘(4.5절).
 TEST(Terrain_CollisionOwnerSettingsReachComponents) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture;
@@ -985,6 +985,7 @@ TEST(Terrain_CollisionOwnerSettingsReachComponents) {
         CHECK(proxy.bodyCollision.profileName.TryAssign("Custom"));
         proxy.bodyCollision.objectType = CollisionChannel::WorldDynamic;
         proxy.generateOverlapEvents = true;
+        proxy.fillCollisionUnderTerrainForNavmesh = true;
     }));
     auto component = world.AddComponent<TerrainCollisionComponent>(terrain.Value());
     REQUIRE(component);
@@ -994,6 +995,8 @@ TEST(Terrain_CollisionOwnerSettingsReachComponents) {
             CHECK(value.CollisionProfileName() == StringView("Custom"));
             CHECK(value.GetBodySettings().objectType == CollisionChannel::WorldDynamic);
             CHECK(value.GeneratesOverlapEvents());
+            CHECK(value.CanEverAffectNavigation());
+            CHECK(value.FillsCollisionUnderneathForNavigation());
         }));
 
     // 편집 뒤(AfterEdit) 넣는다.
@@ -1030,11 +1033,15 @@ TEST(Terrain_CollisionOwnerSettingsReachComponents) {
     // 넣기를 직접 부른다(object type을 되돌린다).
     REQUIRE(world.With<TerrainProxy>(terrain.Value(), [](TerrainProxy& proxy) noexcept {
         proxy.bodyCollision.objectType = CollisionChannel::WorldStatic;
+        proxy.usedForNavigation = false;
+        proxy.fillCollisionUnderTerrainForNavmesh = false;
         return proxy.PushSharedCollisionSettings();
     }));
     CHECK(world.With<TerrainCollisionComponent>(
         component.Value(), [](TerrainCollisionComponent& value) noexcept {
             CHECK(value.GetBodySettings().objectType == CollisionChannel::WorldStatic);
+            CHECK(!value.CanEverAffectNavigation());
+            CHECK(!value.FillsCollisionUnderneathForNavigation());
         }));
     CHECK(logs.Errors() == 0);
     CHECK(logs.Warnings() == 0);

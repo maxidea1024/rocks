@@ -50,8 +50,9 @@ class TerrainRegion;
 //
 // 공유 속성(2.5절)은 상속(주인 값을 region이 그대로 받는다)과 덮어쓰기 가능(region이 바꿀 수
 // 있다)으로 나뉜다. 그 테이블과 region 복사는 TerrainSharedProperties(TN2b2)가 갖는다. 아직 들이지
-// 않은 2.5절 값(내비게이션·grass·쿠킹 빼기)은 쓰는 단계가 더한다. 충돌 값은
-// TN3(4.6절)이다: bodyCollision·generateOverlapEvents는 충돌 component에 그대로 들어가고(렌더 값과
+// 않은 2.5절 값(grass·쿠킹 빼기)은 쓰는 단계가 더한다. 충돌 값은
+// TN3(4.6절)이다: bodyCollision·generateOverlapEvents와 내비 값 둘(usedForNavigation·
+// fillCollisionUnderTerrainForNavmesh)은 충돌 component에 그대로 들어가고(렌더 값과
 // 같은 때), defaultPhysicalMaterial·collisionMipLevel·simpleCollisionMipLevel은 병합이 충돌
 // 데이터를 만들 때 읽는다.
 //
@@ -300,6 +301,21 @@ public:
                    Help = "Whether the terrain collision components generate overlap events.")
     bool generateOverlapEvents = false;
 
+    // 지형을 navmesh에 넣을지다(UE bUsedForNavigation — 덮어쓰기 가능). 아무도 걷지 않는 먼 배경
+    // 지형이면 끈다.
+    ROCKS_PROPERTY(Edit, Category = "Navigation",
+                   Help = "Whether the terrain is ever navigated on. Turn it off for faraway "
+                          "background terrains.")
+    bool usedForNavigation = true;
+
+    // 지형 표면 아래에 navmesh가 생기지 않게 채운다(UE bFillCollisionUnderLandscapeForNavmesh —
+    // 덮어쓰기 가능, Docs/Design/Navigation 10.3절). 동굴 자리는 NavModifierVolume의
+    // maskFillCollisionUnderneath로 뺀다.
+    ROCKS_PROPERTY(Edit, Category = "Navigation",
+                   Help = "Prevent the navigation mesh from being generated under the terrain "
+                          "surface.")
+    bool fillCollisionUnderTerrainForNavmesh = false;
+
     // 그래픽 backend가 없는 profile(전용 서버)로 쿠킹할 때 충돌 데이터를 뺀다(UE
     // bStripPhysicsWhenCookedServer — 덮어쓰기 가능). 그 서버에서는 지형에 닿는 것이 없고 높이
     // 질의가 답하지 않는다.
@@ -444,8 +460,8 @@ public:
     // 준다). TerrainComponent가 등록될 때 부른다.
     bool TakePendingRenderData(IntVec2 componentBase, TerrainPendingRenderData& out) noexcept;
 
-    // 충돌 component에 넣을 값이다(bodyCollision 깊은 사본·generateOverlapEvents — 4.6절 1). 오류:
-    // 할당 실패 OutOfMemory.
+    // 충돌 component에 넣을 값이다(bodyCollision 깊은 사본·generateOverlapEvents·내비 값 둘 —
+    // 4.5·4.6절). 오류: 할당 실패 OutOfMemory.
     Result<TerrainSharedCollisionSettings> SharedCollisionSettings() const noexcept;
 
     // 소유 component 중 파괴 대기가 아닌 TerrainCollisionComponent를 소유 순서로 out에 담는다

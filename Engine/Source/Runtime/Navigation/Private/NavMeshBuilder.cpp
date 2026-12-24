@@ -4,10 +4,12 @@
 
 #include "NavAreaMarking.h"
 #include "NavBoundsTiles.h"
+#include "NavBoxCorners.h"
 #include "NavBuildLimits.h"
 #include "NavCoordinates.h"
 #include "NavMeshState.h"
 #include "NavTileContextState.h"
+#include "NavTileRaster.h"
 #include "NavValidation.h"
 #include "NavigationLog.h"
 #include "RecastLogContext.h"
@@ -59,21 +61,22 @@ struct NavTileWork {
     }
 };
 
-// Recast 좌표로 바꾼 입력이다. triangleBounds는 삼각형마다 Recast x·z 경계(minX, minZ, maxX,
-// maxZ)다.
+// Recast 좌표로 바꾼 입력이다. triangleBounds·heightfieldBounds는 삼각형·heightfield마다 Recast
+// x·z 경계(minX, minZ, maxX, maxZ)다.
 struct NavRecastInput {
     NavRecastInput() noexcept
         : vertices(NavigationAllocator()), triangles(NavigationAllocator()),
-          triangleBounds(NavigationAllocator()), linkVerts(NavigationAllocator()),
-          linkRadii(NavigationAllocator()), linkFlags(NavigationAllocator()),
-          linkAreas(NavigationAllocator()), linkDirections(NavigationAllocator()),
-          linkUserIds(NavigationAllocator()), linkOwners(NavigationAllocator()),
-          linkSkips(NavigationAllocator()) {
+          triangleBounds(NavigationAllocator()), heightfieldBounds(NavigationAllocator()),
+          linkVerts(NavigationAllocator()), linkRadii(NavigationAllocator()),
+          linkFlags(NavigationAllocator()), linkAreas(NavigationAllocator()),
+          linkDirections(NavigationAllocator()), linkUserIds(NavigationAllocator()),
+          linkOwners(NavigationAllocator()), linkSkips(NavigationAllocator()) {
     }
 
     Array<float> vertices;
     Array<int> triangles;
     Array<float> triangleBounds;
+    Array<float> heightfieldBounds;
     // 이 agent의 off-mesh link다(6.3.1절 NV6a1 — Detour 인자 배열 꼴, 입력 차례). linkVerts는
     // link마다 시작·끝 Recast 점(6 float), linkOwners는 NavOffMeshLink::owner다.
     Array<float> linkVerts;
@@ -103,22 +106,32 @@ constexpr usize NavPointFloats = 3;
 // off-mesh link 하나의 끝점 float 수다(시작·끝 Recast 점).
 constexpr usize NavLinkFloats = 6;
 
-// 지을 tile 하나다. firstTriangle·triangleCount는 NavTileList::triangles의 이 tile 삼각형 번호
+// 입력 경계 하나의 float 수다(minX, minZ, maxX, maxZ).
+constexpr usize NavBoundsFloats = 4;
+
+// NavTileList 번호 배열의 범위다.
+struct NavItemRange {
+    usize first = 0;
+    usize count = 0;
+};
+
+// 지을 tile 하나다. triangles·heightfields는 NavTileList의 같은 이름 배열에서 이 tile 번호
 // 범위다. data는 지은 Detour tile 데이터다(addTile이 넘겨받기 전까지 NavTileList가 푼다).
 struct NavTileTask {
     int tx = 0;
     int ty = 0;
-    usize firstTriangle = 0;
-    usize triangleCount = 0;
+    NavItemRange triangles;
+    NavItemRange heightfields;
     unsigned char* data = nullptr;
     int dataSize = 0;
 };
 
-// 지을 tile 목록((ty, tx) 순서 — NV1 직렬 순서)과 tile별 삼각형 번호다.
+// 지을 tile 목록((ty, tx) 순서 — NV1 직렬 순서)과 tile별 삼각형·heightfield 번호다.
 struct NavTileList {
     NavTileList() noexcept
         : tasks(NavigationAllocator()), triangles(NavigationAllocator()),
-          linkOwners(NavigationAllocator()), linkOwnerEnds(NavigationAllocator()) {
+          heightfields(NavigationAllocator()), linkOwners(NavigationAllocator()),
+          linkOwnerEnds(NavigationAllocator()) {
     }
 
     NavTileList(const NavTileList&) = delete;
@@ -132,6 +145,7 @@ struct NavTileList {
 
     Array<NavTileTask> tasks;
     Array<uint32> triangles;
+    Array<uint32> heightfields;
     // tile마다 담긴 off-mesh 연결의 owner다(연결 차례 — task i는 linkOwnerEnds[i - 1]부터
     // linkOwnerEnds[i] 앞까지). link가 없는 빌드면 둘 다 비어 있다.
     Array<uint32> linkOwners;
@@ -333,6 +347,46 @@ Result<void> ConvertInput(const NavGeometry& geometry, const Vec3d& origin,
     return Result<void>::Success();
 }
 
+// heightfield마다 상자 꼭짓점의 Recast x·z 경계를 구한다. 한 cell 넓힌다(샘플의 float 반올림이
+// 꼭짓점 상자를 조금 넘을 수 있다). 실패: InvalidArgument(비유한 꼭짓점 — Warning), OutOfMemory.
+Result<void> ConvertHeightfields(const NavGeometry& geometry, const Vec3d& origin, float cellSize,
+                                 NavRecastInput& input) noexcept {
+    if (!input.heightfieldBounds.TryResize(geometry.heightfields.Size() * NavBoundsFloats)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize i = 0; i < geometry.heightfields.Size(); ++i) {
+        const NavHeightfield& field = geometry.heightfields[i];
+        bool finite = true;
+        bool first = true;
+        float* bounds = &input.heightfieldBounds[i * NavBoundsFloats];
+        navigation::ForEachCorner(field.localBounds, [&](const Vec3d& corner) noexcept {
+            const Vec3d world = field.ToWorld(corner);
+            float point[NavPointFloats];
+            navigation::ToRecastPoint(world, origin, point);
+            finite = finite && navigation::IsFiniteVector(world) && math::IsFinite(point[0]) &&
+                     math::IsFinite(point[1]) && math::IsFinite(point[2]);
+            bounds[0] = first ? point[0] : math::Min(bounds[0], point[0]);
+            bounds[1] = first ? point[2] : math::Min(bounds[1], point[2]);
+            bounds[2] = first ? point[0] : math::Max(bounds[2], point[0]);
+            bounds[3] = first ? point[2] : math::Max(bounds[3], point[2]);
+            first = false;
+        });
+        if (!finite) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navmesh build rejected: heightfield {Index} is not finite", i);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        bounds[0] -= cellSize;
+        bounds[1] -= cellSize;
+        bounds[2] += cellSize;
+        bounds[3] += cellSize;
+    }
+
+    return Result<void>::Success();
+}
+
 // 설정을 Recast voxel 값으로 바꾼다. voxel 값은 double로 먼저 재고 Recast 한도(span
 // 높이·heightfield 크기)를 넘으면 거부한다(int 변환 넘침·조용한 잘림 대신 — 결정 ND5).
 Result<void> MakeConfig(const NavAgentSettings& agent, const NavMeshGenerationSettings& generation,
@@ -467,10 +521,10 @@ void TileRecastBounds(int tx, int ty, const navigation::NavBuildPlan& plan, floa
     bmax[2] = static_cast<float>(ty + 1) * plan.tileWidth + border;
 }
 
-// 삼각형 x·z 경계(minX, minZ, maxX, maxZ)가 tile 범위와 겹치는지 본다(경계 닿음 포함).
-bool TriangleTouchesTile(const float* triangle, const float* bmin, const float* bmax) noexcept {
-    return triangle[0] <= bmax[0] && triangle[2] >= bmin[0] && triangle[1] <= bmax[2] &&
-           triangle[3] >= bmin[2];
+// 입력 x·z 경계(minX, minZ, maxX, maxZ)가 tile 범위와 겹치는지 본다(경계 닿음 포함).
+bool BoundsTouchTile(const float* bounds, const float* bmin, const float* bmax) noexcept {
+    return bounds[0] <= bmax[0] && bounds[2] >= bmin[0] && bounds[1] <= bmax[2] &&
+           bounds[3] >= bmin[2];
 }
 
 bool TileBefore(const NavTileTask& a, const NavTileTask& b) noexcept {
@@ -503,13 +557,13 @@ int ClampTile(double tile, int minimum, int maximum) noexcept {
         math::Clamp(tile, static_cast<double>(minimum), static_cast<double>(maximum)));
 }
 
-// 삼각형 번호를 tile마다 나눈다(tasks[i].firstTriangle·triangleCount가 triangles 범위, 삼각형
-// 번호 오름차순). 후보 tile은 삼각형 x·z 경계를 borderSize·cs만큼 넓혀 tile 격자로 센다(float
-// 반올림에 한 칸 여유). 겹침 판정은 tile 빌드와 같은 float 범위다. 후보가 지을 tile보다 많으면(넓은
-// 삼각형) 지을 tile을 차례로 본다.
-Result<void> BucketTriangles(const navigation::NavBuildPlan& plan, const NavRecastInput& input,
-                             NavTileList& tiles) noexcept {
-    Array<NavTileTask>& tasks = tiles.tasks;
+// 입력 번호를 tile마다 나눈다(tasks[i].*range가 numbers 범위, 번호 오름차순). itemBounds는 입력
+// (삼각형이나 heightfield)마다 Recast x·z 경계다. 후보 tile은 경계를 borderSize·cs만큼 넓혀 tile
+// 격자로 센다(float 반올림에 한 칸 여유). 겹침 판정은 tile 빌드와 같은 float 범위다. 후보가 지을
+// tile보다 많으면(넓은 입력) 지을 tile을 차례로 본다.
+Result<void> BucketItems(const navigation::NavBuildPlan& plan, Span<const float> itemBounds,
+                         Array<NavTileTask>& tasks, NavItemRange NavTileTask::* range,
+                         Array<uint32>& numbers) noexcept {
     if (tasks.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -527,10 +581,10 @@ Result<void> BucketTriangles(const navigation::NavBuildPlan& plan, const NavReca
     const double border =
         static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs);
     const double width = static_cast<double>(plan.tileWidth);
-    const usize triangleCount = input.triangles.Size() / 3;
+    const usize itemCount = itemBounds.Size() / NavBoundsFloats;
 
-    auto visit = [&](usize triangle, auto&& onTile) noexcept {
-        const float* bounds = &input.triangleBounds[triangle * 4];
+    auto visit = [&](usize item, auto&& onTile) noexcept {
+        const float* bounds = &itemBounds[item * NavBoundsFloats];
         const double firstX = math::Floor((static_cast<double>(bounds[0]) - border) / width) - 1.0;
         const double lastX = math::Floor((static_cast<double>(bounds[2]) + border) / width) + 1.0;
         const double firstY = math::Floor((static_cast<double>(bounds[1]) - border) / width) - 1.0;
@@ -547,7 +601,7 @@ Result<void> BucketTriangles(const navigation::NavBuildPlan& plan, const NavReca
         float bmax[3];
         auto touch = [&](usize index) noexcept {
             TileRecastBounds(tasks[index].tx, tasks[index].ty, plan, bmin, bmax);
-            if (TriangleTouchesTile(bounds, bmin, bmax)) {
+            if (BoundsTouchTile(bounds, bmin, bmax)) {
                 onTile(index);
             }
         };
@@ -582,30 +636,29 @@ Result<void> BucketTriangles(const navigation::NavBuildPlan& plan, const NavReca
     };
 
     usize total = 0;
-    for (usize triangle = 0; triangle < triangleCount; ++triangle) {
-        visit(triangle, [&](usize index) noexcept {
-            ++tasks[index].triangleCount;
+    for (usize item = 0; item < itemCount; ++item) {
+        visit(item, [&](usize index) noexcept {
+            ++(tasks[index].*range).count;
             ++total;
         });
     }
 
-    if (!tiles.triangles.TryResize(total)) {
+    if (!numbers.TryResize(total)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     usize offset = 0;
     for (NavTileTask& task : tasks) {
-        task.firstTriangle = offset;
-        offset += task.triangleCount;
-        task.triangleCount = 0;
+        (task.*range).first = offset;
+        offset += (task.*range).count;
+        (task.*range).count = 0;
     }
 
-    for (usize triangle = 0; triangle < triangleCount; ++triangle) {
-        visit(triangle, [&](usize index) noexcept {
-            NavTileTask& task = tasks[index];
-            tiles.triangles[task.firstTriangle + task.triangleCount] =
-                static_cast<uint32>(triangle);
-            ++task.triangleCount;
+    for (usize item = 0; item < itemCount; ++item) {
+        visit(item, [&](usize index) noexcept {
+            NavItemRange& items = tasks[index].*range;
+            numbers[items.first + items.count] = static_cast<uint32>(item);
+            ++items.count;
         });
     }
 
@@ -615,15 +668,13 @@ Result<void> BucketTriangles(const navigation::NavBuildPlan& plan, const NavReca
 // 한 batch의 tile 작업 buffer다(batch 안 tile마다 다시 쓴다).
 struct NavTileBuffers {
     NavTileBuffers() noexcept
-        : triangles(NavigationAllocator()), areas(NavigationAllocator()),
-          boxes(NavigationAllocator()), linkVerts(NavigationAllocator()),
+        : boxes(NavigationAllocator()), linkVerts(NavigationAllocator()),
           linkRadii(NavigationAllocator()), linkFlags(NavigationAllocator()),
           linkAreas(NavigationAllocator()), linkDirections(NavigationAllocator()),
           linkUserIds(NavigationAllocator()) {
     }
 
-    Array<int> triangles;
-    Array<unsigned char> areas;
+    navigation::NavTileRasterBuffers raster;
     Array<uint32> boxes;
     // 이 tile에 넘길 off-mesh link다(NavRecastInput link 배열에서 고른 것 — Detour 인자).
     Array<float> linkVerts;
@@ -672,11 +723,11 @@ ErrorCode SelectTileLinks(const NavRecastInput& input, const float* bmin, const 
 // tile 하나를 지어 task.data에 Detour tile 데이터를 둔다. 다각형이 없으면 data는 null이다(빈 tile —
 // 오류 아님). 다른 tile과 공유하는 것은 읽기만 하므로 worker에서 동시에 불러도 된다.
 ErrorCode BuildTile(NavTileTask& task, const navigation::NavBuildPlan& plan,
-                    const NavRecastInput& input, Span<const uint32> triangleNumbers,
+                    const NavRecastInput& input, const navigation::NavTileRasterInput& surface,
                     const NavAgentSettings& agent, NavRegionPartitioning partitioning,
                     const navigation::NavMarkPlan& marks, const NavAreaTable& areaTable,
                     rcContext& context, NavTileBuffers& buffers) noexcept {
-    if (triangleNumbers.IsEmpty()) {
+    if (surface.triangleNumbers.IsEmpty() && surface.heightfieldNumbers.IsEmpty()) {
         return ErrorCode::None;
     }
 
@@ -684,18 +735,6 @@ ErrorCode BuildTile(NavTileTask& task, const navigation::NavBuildPlan& plan,
     const int ty = task.ty;
     rcConfig config = plan.config;
     TileRecastBounds(tx, ty, plan, config.bmin, config.bmax);
-
-    Array<int>& tileTriangles = buffers.triangles;
-    tileTriangles.Clear();
-    if (!tileTriangles.TryReserve(triangleNumbers.Size() * 3)) {
-        return ErrorCode::OutOfMemory;
-    }
-
-    for (const uint32 triangle : triangleNumbers) {
-        for (usize k = 0; k < 3; ++k) {
-            (void)tileTriangles.TryPushBack(input.triangles[triangle * 3 + k]);
-        }
-    }
 
     // tile과 겹치는 넓힌 경계만 거르기에 쓴다(UE도 tile과 겹치는 경계 목록을 본다).
     buffers.boxes.Clear();
@@ -709,13 +748,6 @@ ErrorCode BuildTile(NavTileTask& task, const navigation::NavBuildPlan& plan,
         }
     }
 
-    const int tileTriangleCount = static_cast<int>(tileTriangles.Size() / 3);
-    Array<unsigned char>& areas = buffers.areas;
-    if (!areas.TryResize(static_cast<usize>(tileTriangleCount))) {
-        return ErrorCode::OutOfMemory;
-    }
-
-    memset(areas.Data(), 0, areas.Size());
     NavTileWork work;
     work.solid = rcAllocHeightfield();
     if (work.solid == nullptr ||
@@ -724,11 +756,8 @@ ErrorCode BuildTile(NavTileTask& task, const navigation::NavBuildPlan& plan,
         return StepFailed("heightfield", tx, ty);
     }
 
-    const int vertexCount = static_cast<int>(input.vertices.Size() / 3);
-    rcMarkWalkableTriangles(&context, config.walkableSlopeAngle, input.vertices.Data(), vertexCount,
-                            tileTriangles.Data(), tileTriangleCount, areas.Data());
-    if (!rcRasterizeTriangles(&context, input.vertices.Data(), vertexCount, tileTriangles.Data(),
-                              areas.Data(), tileTriangleCount, *work.solid, config.walkableClimb)) {
+    if (navigation::RasterizeTileInput(context, config, surface, buffers.raster, *work.solid) !=
+        ErrorCode::None) {
         return StepFailed("rasterize", tx, ty);
     }
 
@@ -1122,7 +1151,20 @@ Result<void> BuildTileList(const NavGeometry& geometry, const navigation::NavBui
         return linked;
     }
 
-    if (Result<void> bucketed = BucketTriangles(plan, input, tiles); !bucketed) {
+    if (Result<void> converted = ConvertHeightfields(geometry, origin, plan.config.cs, input);
+        !converted) {
+        return converted;
+    }
+
+    if (Result<void> bucketed = BucketItems(plan, input.triangleBounds.View(), tiles.tasks,
+                                            &NavTileTask::triangles, tiles.triangles);
+        !bucketed) {
+        return bucketed;
+    }
+
+    if (Result<void> bucketed = BucketItems(plan, input.heightfieldBounds.View(), tiles.tasks,
+                                            &NavTileTask::heightfields, tiles.heightfields);
+        !bucketed) {
         return bucketed;
     }
 
@@ -1138,10 +1180,15 @@ Result<void> BuildTileList(const NavGeometry& geometry, const navigation::NavBui
         NavTileBuffers buffers;
         for (usize i = begin; i < end; ++i) {
             NavTileTask& task = tiles.tasks[i];
-            const Span<const uint32> numbers(tiles.triangles.Data() + task.firstTriangle,
-                                             task.triangleCount);
+            const navigation::NavTileRasterInput surface{
+                geometry,
+                origin,
+                input.vertices.View(),
+                input.triangles.View(),
+                tiles.triangles.View().Slice(task.triangles.first, task.triangles.count),
+                tiles.heightfields.View().Slice(task.heightfields.first, task.heightfields.count)};
             const ErrorCode error =
-                BuildTile(task, plan, input, numbers, agent, generation.partitioning, marks, areas,
+                BuildTile(task, plan, input, surface, agent, generation.partitioning, marks, areas,
                           context, buffers);
             if (error != ErrorCode::None) {
                 return error;

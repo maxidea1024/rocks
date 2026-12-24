@@ -31,11 +31,11 @@ UE 근거:
 | `localBounds` | 원소 공간 상자다. 높이의 최소·최대는 더할 때 한 번 훑는다 |
 | `fillUnderneath` | 아래를 채울지다(10.3절) |
 
-`NavGeometry::heightfields`에 `AddHeightfield`로 더한다. 정점 수, 높이와 칸 재질의 길이, 표본 간격, transform이 맞지 않거나 꼭짓점이 유한하지 않으면 `InvalidArgument`다. `NavGeometry::HasSurface()`는 삼각형이나 heightfield가 있는지다. 형상 없는 tile을 worker 없이 짓는 판정이 이것을 쓴다.
+`NavGeometry::heightfields`에 `AddHeightfield`로 더한다. 정점 수, 높이와 칸 재질의 길이, 샘플 간격, transform이 맞지 않거나 꼭짓점이 유한하지 않으면 `InvalidArgument`다. `NavGeometry::HasSurface()`는 삼각형이나 heightfield가 있는지다. 형상 없는 tile을 worker 없이 짓는 판정이 이것을 쓴다.
 
-**수집.** `CollectNavElements`는 `PrimitiveComponent::BuildNavigationGeometry(BodyGeometry&)`(가상)로 원소를 얻는다. 기본은 `BuildBodyGeometry`다. 표본이 있는 heightfield 원소는 삼각형으로 펴지 않고 `AddHeightfield`한다. 고르기 규칙(질의 충돌, 단순 역할)은 4.6절 NV2d와 같다. 쿠킹 형상만 있는 heightfield는 앞처럼 삼각형으로 편다.
+**수집.** `CollectNavElements`는 `PrimitiveComponent::BuildNavigationGeometry(BodyGeometry&)`(가상)로 원소를 얻는다. 기본은 `BuildBodyGeometry`다. 샘플이 있는 heightfield 원소는 삼각형으로 펴지 않고 `AddHeightfield`한다. 고르기 규칙(질의 충돌, 단순 역할)은 4.6절 NV2d와 같다. 쿠킹 형상만 있는 heightfield는 앞처럼 삼각형으로 편다.
 
-`TerrainCollisionComponent`는 이 함수를 덮어써 단순 형상(없으면 복잡 형상) 하나만 낸다. 쿠킹한 지형은 물리 형상과 따로 저장한 높이([지형](../Terrain/09-CookStreaming.ko.md) 9.7.4절)로 표본을 만든다. 만든 표본은 쥐지 않는다. component 하나의 표본 만들기는 높이 배열 한 번 복사다.
+`TerrainCollisionComponent`는 이 함수를 덮어써 단순 형상(없으면 복잡 형상) 하나만 낸다. 쿠킹한 지형은 물리 형상과 따로 저장한 높이([지형](../Terrain/09-CookStreaming.ko.md) 9.7.4절)로 샘플을 만든다. 만든 샘플은 쥐지 않는다. component 하나의 샘플 만들기는 높이 배열 한 번 복사다.
 
 **tile 빌드.** 삼각형과 같은 규칙으로 heightfield를 tile에 나눈다. 월드 상자의 x·z 범위가 tile 범위(가장자리 포함)와 닿는 tile마다 번호를 넣는다. tile을 짓는 worker가 다음을 한다.
 
@@ -47,7 +47,7 @@ rasterize 차례는 삼각형 전부, heightfield(더한 차례), 채우는 것(
 
 **색인 상자.** 요소의 월드 상자와 component 공간 상자는 `localBounds`의 꼭짓점 8개로 구한다. 기울어진 지형에서는 모든 정점의 상자보다 클 수 있다.
 
-**고정 형상.** `DynamicModifiersOnly`가 고정한 형상(4.10절)은 요소마다 삼각형 범위와 heightfield 범위를 함께 가진다. 고정한 heightfield는 표본을 공유하므로 사본이 없다. 버린 것을 거두는 판정은 삼각형 번호 수와 heightfield 수를 따로 센다. 어느 한쪽이 산 것보다 많으면 거둔다.
+**고정 형상.** `DynamicModifiersOnly`가 고정한 형상(4.10절)은 요소마다 삼각형 범위와 heightfield 범위를 함께 가진다. 고정한 heightfield는 샘플을 공유하므로 사본이 없다. 버린 것을 거두는 판정은 삼각형 번호 수와 heightfield 수를 따로 센다. 어느 한쪽이 산 것보다 많으면 거둔다.
 
 ## 10.3 아래 채우기(NV10b)
 
@@ -61,7 +61,7 @@ rasterize 차례는 삼각형 전부, heightfield(더한 차례), 채우는 것(
 
 UE는 삼각형마다 바닥까지 내린 span을 더한다. 겹친 span이 합쳐지는 규칙이 같으므로 남는 것은 가장 높은 표면 하나다. 채우는 것이 없는 tile은 임시 heightfield를 만들지 않는다.
 
-**막기.** `NavModifierVolume::maskFillCollisionUnderneath`(기본 거짓, UE `bMaskFillCollisionUnderneathForNavmesh`)를 켜면 volume 상자의 2D 자리에서 채우지 않는다. 지형을 뚫은 동굴에 쓴다. 높이는 보지 않는다(UE와 같다). `NavGeometry::fillMasks`가 상자 모양을 가진다. 모양은 `AddBoxModifier`와 같은 규칙(90° 배수면 월드 상자, 아니면 볼록 다각형)이고 agent 반경만큼 넓히지 않는다. 상자는 양 끝 칸을 포함하고, 볼록 다각형은 칸 중심이 안쪽인 칸이다.
+**막기.** `NavModifierVolume::maskFillCollisionUnderneath`(기본 거짓, UE `bMaskFillCollisionUnderneathForNavmesh`)를 켜면 volume 상자의 2D 자리에서 채우지 않는다. 지형을 뚫은 동굴에 쓴다. 상자 안팎의 높이는 가르지 않는다(UE와 같다). 다만 빌드 높이 범위에 닿지 않는 상자는 쓰지 않는다. tile 다시 짓기가 그 상자를 모으지 않으므로 전체 빌드도 같은 규칙이어야 두 결과가 같다. `NavGeometry::fillMasks`가 상자 모양을 가진다. 모양은 `AddBoxModifier`와 같은 규칙(90° 배수면 월드 상자, 아니면 볼록 다각형)이고 agent 반경만큼 넓히지 않는다. 상자는 양 끝 칸을 포함하고, 볼록 다각형은 칸 중심이 안쪽인 칸이다.
 
 area가 Default이고 바꾸기가 없는 volume도 막기는 낸다. UE는 이때 그 자리를 Default로 칠하는 modifier를 함께 낸다. 막기만 하려던 volume이 다른 area를 지우게 되므로 Rocks는 칠하지 않는다.
 
@@ -69,10 +69,10 @@ area가 Default이고 바꾸기가 없는 volume도 막기는 낸다. UE는 이�
 
 | ID | 항목 | 결정 | 근거 |
 |---|---|---|---|
-| ND81 | heightfield 입력 | 바꾸지 않는 표본을 공유하고 worker가 tile 안 칸만 편다 | 게임 스레드가 삼각형을 만들거나 복사하지 않는다. UE `Lazy`는 component가 높이 사본을 잠금과 함께 쥔다 |
-| ND82 | 수집 원소 | 가상 `BuildNavigationGeometry` 하나를 World에 더한다 | 쿠킹한 형상만 가진 component가 표본을 낼 자리다. 물리 body를 만드는 `BuildBodyGeometry`를 바꾸면 쿠킹 형상을 쓰는 뜻이 없어진다 |
+| ND81 | heightfield 입력 | 바꾸지 않는 샘플을 공유하고 worker가 tile 안 칸만 편다 | 게임 스레드가 삼각형을 만들거나 복사하지 않는다. UE `Lazy`는 component가 높이 사본을 잠금과 함께 쥔다 |
+| ND82 | 수집 원소 | 가상 `BuildNavigationGeometry` 하나를 World에 더한다 | 쿠킹한 형상만 가진 component가 샘플을 낼 자리다. 물리 body를 만드는 `BuildBodyGeometry`를 바꾸면 쿠킹 형상을 쓰는 뜻이 없어진다 |
 | ND83 | 채우기 | 임시 heightfield와 `rcAddSpan`. Recast patch 없음 | 반입본을 고치지 않는다. 비용은 채우는 tile에만 든다 |
-| ND84 | 수집 방식 | UE `ENavDataGatheringMode`(Default·Instant·Lazy)를 두지 않는다 | Rocks는 늘 tile을 지을 때 모은다(UE Lazy). 표본을 공유하므로 Instant가 줄일 일이 없다 |
+| ND84 | 수집 방식 | UE `ENavDataGatheringMode`(Default·Instant·Lazy)를 두지 않는다 | Rocks는 늘 tile을 지을 때 모은다(UE Lazy). 샘플을 공유하므로 Instant가 줄일 일이 없다 |
 
 ## 10.5 UE와 다른 점
 
@@ -85,15 +85,15 @@ area가 Default이고 바꾸기가 없는 volume도 막기는 낸다. UE는 이�
 
 | 단계 | 내용 | 상태 |
 | --- | --- | --- |
-| NV10a | `NavHeightfield`, 수집·분배·조각·색인 상자·고정 형상, `BuildNavigationGeometry`, 지형 공급 | |
-| NV10b | 아래 채우기, `NavModifierVolume` 막기, 지형 `usedForNavigation`·`fillCollisionUnderTerrainForNavmesh` | |
+| NV10a | `NavHeightfield`, 수집·분배·조각·색인 상자·고정 형상, `BuildNavigationGeometry`, 지형 공급 | 구현(미빌드) |
+| NV10b | 아래 채우기, `NavModifierVolume` 막기, 지형 `usedForNavigation`·`fillCollisionUnderTerrainForNavmesh` | 구현(미빌드) |
 
 NV10a 시험:
 
-- 같은 표본을 삼각형으로 편 형상과 heightfield로 넣은 형상의 tile byte가 같다: 여러 tile에 걸침, 회전, 거울, 고르지 않은 scale, 기울임, 구멍, scheduler 있음과 없음.
+- 같은 샘플을 삼각형으로 편 형상과 heightfield로 넣은 형상의 tile byte가 같다: 여러 tile에 걸침, 회전, 거울, 고르지 않은 scale, 기울임, 구멍, scheduler 있음과 없음.
 - tile 하나를 다시 지은 결과가 전체 빌드의 그 tile과 같다.
 - 조각이 tile 밖 칸을 만들지 않는다(만든 삼각형 수).
-- 잘못된 입력(표본 수, 배열 길이, 비유한 값)의 거부.
+- 잘못된 입력(샘플 수, 배열 길이, 비유한 값)의 거부.
 - World: 구멍 있는 지형 위 경로, 높이를 고친 뒤 그 자리만 다시 짓기, `DynamicModifiersOnly`의 고정과 거두기, 쿠킹한 지형과 편집 지형의 navmesh가 같음.
 
 NV10b 시험:

@@ -125,6 +125,10 @@ protected:
     // 데이터의 heightfield 원소를 더한다(데이터가 없으면 원소 없음 — body를 만들지 않는다).
     Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept override;
 
+    // 단순 형상(없으면 복잡 형상)의 샘플 하나를 더한다(4.5절). 쿠킹한 데이터는 저장한 높이로 샘플을
+    // 만든다(쥐지 않는다). 데이터가 없으면 원소 없음이다. 오류: 할당 실패.
+    Result<void> BuildNavigationGeometry(BodyGeometry& geometry) const noexcept override;
+
     // 데이터의 재질 테이블을 out 끝에 더한다(override 재질과 관계없다 — 위).
     Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept override;
 

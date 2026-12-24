@@ -575,6 +575,10 @@ Result<void> PrimitiveComponent::BuildBodyGeometry(BodyGeometry&) const noexcept
     return Result<void>::Success();
 }
 
+Result<void> PrimitiveComponent::BuildNavigationGeometry(BodyGeometry& geometry) const noexcept {
+    return BuildBodyGeometry(geometry);
+}
+
 bool PrimitiveComponent::IsZeroExtent() const noexcept {
     return false;
 }

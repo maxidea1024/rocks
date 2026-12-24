@@ -528,6 +528,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavModifierVolume::maskFillCollisionUnderneath",
+      "id": "4e00a9893fae4ecf9ddc125b9f51678e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavRelevantComponent::navigationRelevant",
       "id": "ce03f51f38214e059d32a2efbbd54481",
       "aliases": [],

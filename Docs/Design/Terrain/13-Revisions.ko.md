@@ -350,3 +350,7 @@
   - 끄는 동안 이웃을 보지 않는 조건과 알려진 한계의 문장을 코드에 맞게 고쳤다.
   - 시험: 그룹 키 0으로 열린 소스 지형과 그 삭제, 그룹 밖 지형. 할당 실패를 넣는 길이 없어 다시 견주기(`Check(true)`)와 실패 알림은 시험하지 못했다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 217(2026-12-24): TN13 설계(4.5절). 규칙은 [내비게이션 10장](../Navigation/10-Heightfields.ko.md)에 두고 이 문서에는 지형의 공급과 속성만 둔다. 수집 방식 속성은 두지 않는다(TND21).
+- 개정 218(2026-12-24): TN13 구현(4.5절, [내비게이션 10장](../Navigation/10-Heightfields.ko.md) NV10a·NV10b).
+  - `TerrainCollisionComponent::BuildNavigationGeometry`가 단순 형상의 샘플 하나를 낸다. 쿠킹한 데이터는 `TerrainCollisionShapes::MakeForSimpleQuery`로 그 형상만 만든다.
+  - `TerrainProxy`에 `usedForNavigation`과 `fillCollisionUnderTerrainForNavmesh`를 더했다. 충돌 값(`TerrainSharedCollisionSettings`)과 함께 component에 들어간다.
+  - 시험: 구멍을 돌아가는 경로와 tile 다시 짓기, 속성 끄고 켜기, 주인 값 넣기, 쿠킹한 component의 샘플이 편집 지형과 같음. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

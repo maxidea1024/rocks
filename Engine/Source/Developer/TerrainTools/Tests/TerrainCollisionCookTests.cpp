@@ -33,11 +33,13 @@
 #include <TerrainTools/Cook/TerrainCollisionDataCooker.h>
 #include <TerrainTools/World/TerrainPackageLayers.h>
 #include <TestSupport/Test.h>
+#include <World/Physics/BodyGeometry.h>
 #include <World/Physics/HeightfieldData.h>
 #include <World/Physics/HitResult.h>
 #include <World/Physics/QueryFilter.h>
 #include <World/Physics/QueryParams.h>
 #include <World/Physics/WorldCollision.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/World.h>
 
 #include "../../../Runtime/Terrain/Tests/TerrainWorldTestSupport.h"
@@ -411,6 +413,41 @@ bool CookEnvironment(AssetEnv& env, Sources& sources) noexcept {
            RegisterTerrainTypes(env.modules).IsOk() && MakeSources(env, sources);
 }
 
+// component가 내비에 내는 heightfield 하나다. 원소가 하나가 아니거나 샘플이 없으면 null이다.
+SharedPtr<HeightfieldData> CookNavigationSamples(CookScene& scene) noexcept {
+    SharedPtr<HeightfieldData> samples;
+    (void)scene.GetWorld().With<PrimitiveComponent>(
+        scene.component, [&](PrimitiveComponent& value) noexcept {
+            BodyGeometry geometry(TerrainAllocator());
+            if (value.BuildNavigationGeometry(geometry) && geometry.View().Size() == 1) {
+                samples = geometry.View()[0].heightfield;
+            }
+        });
+    return samples;
+}
+
+bool CookSameSamples(const HeightfieldData& a, const HeightfieldData& b) noexcept {
+    if (a.sampleCount != b.sampleCount || !(a.sampleScale == b.sampleScale) ||
+        a.heights.Size() != b.heights.Size() || a.cellMaterials.Size() != b.cellMaterials.Size()) {
+        return false;
+    }
+
+    for (usize i = 0; i < a.heights.Size(); ++i) {
+        if (a.heights[i] != b.heights[i]) {
+            return false;
+        }
+    }
+
+    for (usize i = 0; i < a.cellMaterials.Size(); ++i) {
+        if ((a.cellMaterials[i] == HeightfieldHoleMaterial) !=
+            (b.cellMaterials[i] == HeightfieldHoleMaterial)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 // 쿠킹한 형상으로 만든 body의 ray와 질의가 칸마다 에디터와 같다.
@@ -440,6 +477,9 @@ TEST(TerrainTools_CookedCollisionMatchesTheEditor) {
     Array<uint8> first(TerrainAllocator());
     Array<uint8> second(TerrainAllocator());
     const LevelComponentCookInput input = scene.Input();
+    // 내비에는 단순 형상 하나를 낸다.
+    const SharedPtr<HeightfieldData> editorSamples = CookNavigationSamples(scene);
+    REQUIRE(editorSamples && editorSamples->sampleCount == CookSimpleQuads + 1);
     REQUIRE(scene.Cook(input, first) && scene.Cook(input, second));
     CHECK(!first.IsEmpty() && CookSame(first.View(), second.View()));
     CHECK(scene.warnings.IsEmpty());
@@ -451,6 +491,11 @@ TEST(TerrainTools_CookedCollisionMatchesTheEditor) {
             }
         }
     }
+
+    // 쿠킹한 형상으로 돌아도 내비 샘플이 같다.
+    const SharedPtr<HeightfieldData> cookedSamples = CookNavigationSamples(scene);
+    REQUIRE(cookedSamples);
+    CHECK(CookSameSamples(*editorSamples, *cookedSamples));
 
     CHECK(scene.FrictionAt(CookGrassCell) == CookStoneFriction);
     CHECK(scene.FrictionAt(CookHoleCell) == -1.0);

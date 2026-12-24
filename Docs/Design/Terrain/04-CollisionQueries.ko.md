@@ -74,7 +74,7 @@
 
 heightfield를 navmesh에 넣는 규칙은 [내비게이션 10장](../Navigation/10-Heightfields.ko.md)이다(TNR7 — 지형 세션이 구현한다). 이 절은 지형의 몫이다.
 
-- **공급.** `TerrainCollisionComponent::BuildNavigationGeometry`가 단순 형상(없으면 복잡 형상)의 표본 하나를 낸다. 편집 지형은 충돌이 쓰는 표본을 그대로 공유한다. 쿠킹한 지형은 형상과 따로 저장한 높이(9.7.4절)로 만든다. navmesh의 tile을 짓는 worker가 tile 안 칸만 삼각형으로 바꾸고 구멍 칸을 뺀다.
+- **공급.** `TerrainCollisionComponent::BuildNavigationGeometry`가 단순 형상(없으면 복잡 형상)의 샘플 하나를 낸다. 편집 지형은 충돌이 쓰는 샘플을 그대로 공유한다. 쿠킹한 지형은 형상과 따로 저장한 높이(9.7.4절)로 만든다. navmesh의 tile을 짓는 worker가 tile 안 칸만 삼각형으로 바꾸고 구멍 칸을 뺀다.
 - **갱신.** 충돌 데이터가 바뀌면 그 component의 상자 전체가 다시 짓는 영역이다(UE도 component 단위다). 높이가 바뀌지 않은 병합은 알리지 않는다.
 - **속성(`TerrainProxy`, 덮어쓰기 가능 공유 속성).** 충돌 component에 넣는 값(`TerrainSharedCollisionSettings`)으로 간다. component의 저장 값이 되므로 쿠킹한 레벨에서도 듣는다(UE `L/Private/LandscapeEdit.cpp:494–497`).
   - `usedForNavigation`(기본 켬): `SetCanEverAffectNavigation`. 끄면 지형이 navmesh에 들지 않는다.
