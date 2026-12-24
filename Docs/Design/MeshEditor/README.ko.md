@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-23, 개정 28. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-24, 개정 47. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
 UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **구현 중(개정 28)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트)는 구현했다. MX2c4는 메시 축소기를 기다린다.
+상태: **구현 중(개정 47)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트), MX2d3–MX2d5(툴바 재임포트, LOD 임포트, 스킨 메시의 형상만·스킨 가중치만 재임포트)는 구현했다. MX2c4는 메시 축소기를 기다린다. MX4b·MX4c(Details Clothing 콤보와 범주, Clothing 탭)는 구현했고 MX4a(에셋 창의 떠 있는 탭)는 Strata의 독 변경을 기다린다. MX5a(스킨 메시 미리보기, 두 창의 LOD 메뉴, 정적 메시 고정 LOD MXR17)와 MX5d(Preview Scene Settings 탭)는 구현했다. MX6a(칠하기 순수 함수)는 구현했다.
 
 ## 장
 
@@ -22,6 +22,10 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 | [08-MX2bDetails](08-MX2bDetails.ko.md) | MX2b 세부: 단계 MX2b1–MX2b4, Details 상태 객체, Material Slots(UE 행·글·Transaction 제목), 범주 순서, MeshTools 공개 섹션 함수, LOD 섹션 행 방향, 요청 MXR8(공개 에셋 칸)·MXR9(필드 경로 행), 시험 |
 | [09-MX2cApplyChanges](09-MX2cApplyChanges.ko.md) | MX2c 세부: 정적 메시 LOD Settings 범주, 빌드 설정을 모아 Apply Changes로 적용, 닫기 전 물음, Remove LOD, 축소기 뒤에 할 일 |
 | [10-MX2dReimport](10-MX2dReimport.ko.md) | MX2d 세부(MX2d1·MX2d2 구현): 제자리 재임포트(메모리에서 고치고 실행 취소), 툴바 Reimport 명령, LOD Import, 에디터에 메시 임포터 등록, 단계 MX2d1–MX2d5 |
+| [11-MX2d5Content](11-MX2d5Content.ko.md) | MX2d5 세부: 스킨 메시 "Reimport Content"(형상만·스킨만), 원본 셋의 기록과 펼침 메뉴, 가중치 옮기기, UE와 다른 점 |
+| [12-MX4ClothingUi](12-MX4ClothingUi.ko.md) | MX4 세부(MX4b·MX4c 구현): 섹션 Clothing 콤보와 Clothing 범주, Clothing 탭(천·LOD·마스크 목록, 천 Details), 에셋 편집기 창의 떠 있는 탭, 단계 MX4a–MX4c |
+| [13-MX5SkeletalPreview](13-MX5SkeletalPreview.ko.md) | MX5 세부(MX5a·MX5d 구현, 나머지 설계): 스킨 메시 미리보기, LOD 메뉴, 섹션 클릭 고르기·강조·격리, 섹션 메뉴와 천 만들기 패널, Preview Scene Settings 탭, 렌더러에 필요한 것(MXR15·MXR16), 단계 MX5a–MX5d·MX5r |
+| [14-MX6ClothPaint](14-MX6ClothPaint.ko.md) | MX6 세부(MX6a 구현, MX6b 설계): 단계 MX6a–MX6d, 칠하기 순수 함수의 식과 UE와 다른 점, 마스크 값 쓰기, 칠하기 토글과 설정 화면, 시험 |
 
 ## 요약
 
@@ -43,6 +47,25 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 47 | 2026-12-24 | MX6b 세부(14.6절): 칠하기 토글과 바뀌는 단추 글(`CommandAction::label`), 설정 `ClothPaintSettings`, Clothing 탭의 칠하기 칸, "Smooth Mesh", 보는 범위 |
+| 46 | 2026-12-24 | MX6 단계 나누기와 MX6a 구현(14장): 교점, 브러시 안 정점, Brush·Smooth·Fill·Gradient, 이웃 표, `SetClothMaskValues`. 3장 MXC8 고침: 교점 찾기는 앞뒤를 가리지 않는다(UE) |
+| 45 | 2026-12-24 | 묶음 시험 결과 반영: 이름을 고친 뒤 초점은 목록으로 돌아감(12.5절), 편집기 등록의 배치 번호는 2(6.5절) |
+| 44 | 2026-12-23 | MX5d 구현 맞춤(13.7절): 행은 선언 순서, 끄는 동안 따라가는 것은 그 탭에서 끄는 값뿐 |
+| 43 | 2026-12-23 | MX5d 세부(13.7절): 탭 자리, 프로필 단추와 UE 글, 설정 세션 함께 쓰기(MXR18), 기본 프로필 "Default", 열린 미리보기 모두 따라감 |
+| 42 | 2026-12-23 | MX5a 구현 맞춤(13.4절): 미리보기 툴바의 공용 구역을 View·Settings로 나누고 그 사이에 LOD, 창은 툴바 문맥의 viewport로 찾음, viewport 메뉴는 Custom이어도 LOD를 바꿈, self-test는 만든 glTF를 임포트해 캡처. 6장 자리 글을 지움 |
+| 41 | 2026-12-23 | MXR17 구현 맞춤(13.3절): 새 LOD의 메시와 섹션 머티리얼이 모두 준비될 때까지 앞 LOD를 그림(정적·스킨 같은 길) |
+| 40 | 2026-12-23 | 화면 확인 반영(12.4절): 좁은 창의 천 통계 칸은 말줄임과 툴팁. Clothing 영역 바탕의 흰색은 공용 `ExpandableArea`의 결함이라 그쪽을 고침(UiToolkit 31장 개정 5) |
+| 39 | 2026-12-23 | MX5 설계(13장): 정적·스킨 미리보기 공용(MXD31), 창의 미리보기 상태 `MeshPreviewState`(MXD32), 섹션 번호는 picking 결과로(MXD33 — MXR15), 섹션 강조·격리·숨기기는 인스턴스 값(MXD34 — MXR16), 단계 MX5a·MX5d·MX5r·MX5b·MX5c |
+| 38 | 2026-12-23 | MX4b·MX4c 구현 맞춤(12장): Clothing 탭의 파일 나눔과 상태 객체 `ClothingState`, 천을 고르지 않았을 때 감추는 영역, 이름을 고치던 칸을 남기는 조건, 위아래로 나눈 배치, UE와 다른 점 6·7 |
+| 37 | 2026-12-23 | MX4 설계(12장): 에셋 창의 떠 있는 탭을 기반으로 먼저 둠(MXD26 — 독 묶음과 집 창), 천 고치기는 `EditFields` 한 번(MXD27), 고른 천의 상태 객체 `ClothSelection`(MXD28), 천 Details는 세부 공장을 한 번 더 씀(MXD29), Add Clothing 등은 MX7(MXD30), 단계 MX4a–MX4c |
+| 36 | 2026-12-23 | MX2d5b 리뷰 반영(11장): 읽지 못하는 옛 원본이면 형상 임포트는 실패, 창의 임포트 셋은 한 번에 하나(`AssetWindowReimport::IsBusy`), 본 이름 없는 실패 글, 실패 까닭 로그, UE와 다른 점 넷을 더 적음 |
+| 35 | 2026-12-23 | MX2d5b 구현 맞춤(11장): `EditRecorded`는 EditorBackend 자유 함수, 창은 `AssetEditorMenuContext::docks`로 찾음, 네 명령 모두 마지막으로 읽은 내용, `AssetWindowReimport::SourceFile`, `MeshFileReader::inspect`. MX2d5a 리뷰 반영: LOD 0의 섹션 차례가 바뀌어도 다른 LOD의 섹션 값을 지킴, 계획의 LOD 목록 검사, 삼각형 없음과 가상 본 이름, 가까운 정점 찾기의 가지치기 |
+| 34 | 2026-12-23 | MX2d5a 구현 맞춤(11.3절): 함수 이름과 차례(`PlanSkeletalSkin`·`StageSkeletalSkin`·`ApplySkeletalSkin`, `PrepareSkeletalGeometry`), 원본 읽기는 부르는 쪽, 후보는 삼각형이 쓰는 정점만, `MeshSource::RemoveAttribute` |
+| 33 | 2026-12-23 | MX2d5 설계(11장): 스킨 메시 "Reimport Content" — LOD 임포트와 같은 길로 LOD 0의 형상이나 스킨만 바꿈(MXD21–MXD25), 원본 기록 `contentSources`, 가중치 옮기기, `EditRecorded`, 동적 펼침, 단계 MX2d5a·b |
+| 32 | 2026-12-23 | MX2d4c 구현 맞춤(10.14절 7): "Reimport Mesh + LODs" 두 항목, `AssetWindowReimport::Request`의 끝 알림, 여러 LOD의 알림을 하나로 모으는 글 |
+| 31 | 2026-12-23 | 10.13절 7: 재임포트 펼침을 선택지 콤보(`MenuEntryDesc::settingsCombo`)로 — 툴바에 이름 글이 보이던 것을 고침 |
+| 30 | 2026-12-23 | MX2d4b 리뷰 반영(10.14절): 열린 Transaction이 있으면 임포트하지 않음, 성공 알림 5초(UE), 기록 파일 고르기의 실패 창, 화면을 지을 때 원본 파일이 있는지 보지 않음, 켜짐 조건과 self-test 캡처 |
+| 29 | 2026-12-23 | MX2d3 구현 맞춤(10.13절): 임포트 파일 물음·진행 창·결과 글을 EditorFramework 공용으로 옮김, 에셋 창 재임포트(`AssetWindowReimport`), 메시 편집기 툴바. MX2d4 세부(10.14절): 메시 파일 읽기 등록부, LOD 하나를 원본으로 쓰는 규칙(슬롯·섹션 정보·본·천·가중치 프로필), Details 행과 "+ LODs" |
 | 28 | 2026-12-23 | 정적 메시 창의 Viewport가 실제 미리보기가 됨(Strata 48장 AP2·AP4). 2장 MXD7·4장 MX5·6장 자리 글을 맞춤. 스킨 메시 viewport는 MX5 그대로 |
 | 27 | 2026-12-23 | MX2d3 세부(10.13절): 에셋 창 재임포트 통로 `AssetWindowReimport`(host가 창마다 하나), 차례(기록된 원본 → 없으면 파일 물음 → 진행 창 → 알림·실패 창), 파일 고르기 창·진행 작업·실패 글을 Asset Browser에서 `EditorFramework`로 옮김, 정적·스킨 메시 툴바 `Mesh` 묶음과 펼침, 고른 LOD가 없어지면 LOD Auto |
 | 26 | 2026-12-23 | MX2d1 리뷰 반영(10.12절): 고정 역할의 확장자로 임포터 고르기, 재임포트의 새 역할과 `--source=`, 확인할 수 없는 파일은 없는 파일, `RecordedSourceUsed` 경고, 없는 그림의 원본·출력을 기록에 유지, 문서가 가리키지 않는 역할은 서비스가 거부, 에디터 사전 확인은 고정 역할만 |

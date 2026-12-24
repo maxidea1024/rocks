@@ -70,6 +70,14 @@ struct StreamingCellRecord {
     ROCKS_PROPERTY() Array<SoftObjectRef<>> softReferences;
     // 셀 Actor의 리플렉션 밖 데이터 행이다((entity, subPath) 순).
     ROCKS_PROPERTY(MaxElements = 1048576) Array<LevelComponentData> componentData;
+    // 셀에 든 navigation tile이다(NavLevelDataKind::Cell — Docs/Design/Navigation 8.3절). 비면 셀에
+    // tile이 없다. 배치와 codec은 셀 본문과 같다.
+    ROCKS_PROPERTY() BulkDataRef navigationData;
+    ROCKS_PROPERTY() WorldBodyCodec navigationCodec = WorldBodyCodec::None;
+    ROCKS_PROPERTY() uint64 navigationRawBytes = 0;
+    // 저장한 navmesh에 이 셀의 형상과 modifier가 들어 있는지다(Docs/Design/Navigation 8.7절).
+    // 거짓이면 셀이 오르내릴 때마다 DynamicModifiersOnly navmesh가 닿는 tile을 다시 짓는다.
+    ROCKS_PROPERTY() bool baseNavigation = true;
 };
 
 } // namespace rocks

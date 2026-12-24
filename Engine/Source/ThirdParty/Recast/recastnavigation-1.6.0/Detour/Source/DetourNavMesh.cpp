@@ -265,6 +265,74 @@ dtStatus dtNavMesh::init(const dtNavMeshParams* params)
 	return DT_SUCCESS;
 }
 
+// ROCKS: grows the tile pool without copying or linking tiles again (Docs/Design/Navigation 8.6.2).
+dtStatus dtNavMesh::growTiles(const int maxTiles)
+{
+	if (!m_tiles || maxTiles < m_maxTiles)
+		return DT_FAILURE | DT_INVALID_PARAM;
+	if (maxTiles == m_maxTiles)
+		return DT_SUCCESS;
+
+#ifndef DT_POLYREF64
+	// The reference layout depends on the pool size, so the references cannot stay valid.
+	if (dtIlog2(dtNextPow2((unsigned int)maxTiles)) != m_tileBits)
+		return DT_FAILURE | DT_INVALID_PARAM;
+#endif
+
+	int lutSize = dtNextPow2(maxTiles/4);
+	if (!lutSize) lutSize = 1;
+	dtMeshTile* tiles = (dtMeshTile*)dtAlloc(sizeof(dtMeshTile)*maxTiles, DT_ALLOC_PERM);
+	dtMeshTile** posLookup = (dtMeshTile**)dtAlloc(sizeof(dtMeshTile*)*lutSize, DT_ALLOC_PERM);
+	if (!tiles || !posLookup)
+	{
+		dtFree(tiles);
+		dtFree(posLookup);
+		return DT_FAILURE | DT_OUT_OF_MEMORY;
+	}
+
+	memcpy((void*)tiles, (const void*)m_tiles, sizeof(dtMeshTile)*m_maxTiles);
+	memset((void*)(tiles + m_maxTiles), 0, sizeof(dtMeshTile)*(maxTiles - m_maxTiles));
+	memset(posLookup, 0, sizeof(dtMeshTile*)*lutSize);
+
+	// Free list: the old slots in their order, then the new ones.
+	dtMeshTile* nextFree = 0;
+	dtMeshTile** tail = &nextFree;
+	for (const dtMeshTile* tile = m_nextFree; tile; tile = tile->next)
+	{
+		*tail = &tiles[tile - m_tiles];
+		tail = &(*tail)->next;
+	}
+	for (int i = m_maxTiles; i < maxTiles; ++i)
+	{
+		tiles[i].salt = 1;
+		*tail = &tiles[i];
+		tail = &tiles[i].next;
+	}
+	*tail = 0;
+
+	const int lutMask = lutSize-1;
+	for (int i = 0; i < m_maxTiles; ++i)
+	{
+		const dtMeshHeader* header = tiles[i].header;
+		if (!header)
+			continue;
+		const int h = computeTileHash(header->x, header->y, lutMask);
+		tiles[i].next = posLookup[h];
+		posLookup[h] = &tiles[i];
+	}
+
+	dtFree(m_tiles);
+	dtFree(m_posLookup);
+	m_tiles = tiles;
+	m_posLookup = posLookup;
+	m_nextFree = nextFree;
+	m_maxTiles = maxTiles;
+	m_tileLutSize = lutSize;
+	m_tileLutMask = lutMask;
+	m_params.maxTiles = maxTiles;
+	return DT_SUCCESS;
+}
+
 dtStatus dtNavMesh::init(unsigned char* data, const int dataSize, const int flags)
 {
 	// Make sure the data is in right format.

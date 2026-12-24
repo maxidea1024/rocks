@@ -8,13 +8,13 @@
       "source": "Load Level at Startup",
       "context": "rocks::editor::LoadingSavingSettings::loadLevelAtStartup DisplayName"
     },
+    "0294305b-976f-6806-a23a-caa769857895": {
+      "source": "Enable Game Sound",
+      "context": "rocks::editor::TryoutPlaySettings::enableGameSound DisplayName"
+    },
     "02a3482f-38d6-492a-1de3-f2298fe0b501": {
       "source": "None",
       "context": "rocks::editor::LevelLoadAtStartup::None DisplayName"
-    },
-    "04bd358b-48ed-fd9d-7c82-11b61f7b56b7": {
-      "source": "Whether the game plays sound in Tryout. Changes apply to the next Tryout.",
-      "context": "rocks::editor::TryoutPreferences::enableGameSound Help"
     },
     "06e7c061-1cbf-d4c3-c562-9fb01b692c83": {
       "source": "The languages the editor uses for its interface and for game previews.",
@@ -112,9 +112,9 @@
       "source": "Editor Startup",
       "context": "rocks::editor::EditorStartupSettings DisplayName"
     },
-    "6f294c3d-0bf7-fe83-4c2d-7388d9f86014": {
-      "source": "How the editor runs the level in Tryout.",
-      "context": "rocks::editor::TryoutPreferences Help"
+    "6febaae2-61d4-cce6-a55e-ad41519c7253": {
+      "source": "Whether the game plays sound in Tryout. Changes apply to the next Tryout.",
+      "context": "rocks::editor::TryoutPlaySettings::enableGameSound Help"
     },
     "7caf83bc-1c08-1b74-42a3-87207d04353c": {
       "source": "Editor Culture Options",
@@ -212,10 +212,6 @@
       "source": "The number of seconds of warning before an autosave.",
       "context": "rocks::editor::LoadingSavingSettings::warningSeconds Help"
     },
-    "dd3e6cec-5f18-358b-70f6-f509da3c16e6": {
-      "source": "Tryout",
-      "context": "rocks::editor::TryoutPreferences DisplayName"
-    },
     "e9c82193-9115-2907-464b-bf4d6f6c1070": {
       "source": "Last Level",
       "context": "rocks::editor::EditorStartupSettings::lastLevel DisplayName"
@@ -227,10 +223,6 @@
     "ed17721b-2f08-d043-614e-c1b62c979992": {
       "source": "Source Code Editor",
       "context": "rocks::editor::SourceCodeAccessSettings::editor DisplayName"
-    },
-    "f8d12afb-5caa-ceee-ed4c-429dc035f7ad": {
-      "source": "Enable Game Sound",
-      "context": "rocks::editor::TryoutPreferences::enableGameSound DisplayName"
     },
     "fd0ba228-6f1e-d171-b385-c27d5a50c935": {
       "source": "The minimum number of seconds to wait after the last user interaction before an autosave can start.",

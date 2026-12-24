@@ -6,7 +6,7 @@
   "texts": {
     "0771572c-c7e1-c323-8790-9f19a2ff2b6a": {
       "source": "Simulate the effect on its own instead of in a batch.",
-      "context": "rocks::EffectComponent::forceSolo Help"
+      "context": "rocks::EffectComponent::forceSolo_ Help"
     },
     "0d1e9100-69fe-945f-3177-5fbbf7ef3c18": {
       "source": "Occlusion query mode of the effect.",
@@ -26,7 +26,7 @@
     },
     "17ee36cd-a400-8b70-7e01-18c4a3e03642": {
       "source": "Scale applied to the time of the effect.",
-      "context": "rocks::EffectComponent::customTimeDilation Help"
+      "context": "rocks::EffectComponent::customTimeDilation_ Help"
     },
     "1829b11f-b920-4679-958d-1fc8c3e5aeff": {
       "source": "Step used while seeking to the desired age.",
@@ -38,7 +38,7 @@
     },
     "1ca5037b-1ec1-1e17-99bd-42fbcfb4622c": {
       "source": "Custom Time Dilation",
-      "context": "rocks::EffectComponent::customTimeDilation DisplayName"
+      "context": "rocks::EffectComponent::customTimeDilation_ DisplayName"
     },
     "1efceda2-722f-d2f4-3de0-d70de4666f2e": {
       "source": "System",
@@ -134,7 +134,7 @@
     },
     "6818391a-66e9-59c0-b036-9a5688e31c6f": {
       "source": "Fixed Bounds",
-      "context": "rocks::EffectComponent::fixedBounds DisplayName"
+      "context": "rocks::EffectComponent::fixedBounds_ DisplayName"
     },
     "6c7af65b-cebe-940f-753c-85702f0db365": {
       "source": "Rendering",
@@ -174,7 +174,7 @@
     },
     "8ca41ed0-39e9-27ff-9932-02b6f64ba448": {
       "source": "Force Solo",
-      "context": "rocks::EffectComponent::forceSolo DisplayName"
+      "context": "rocks::EffectComponent::forceSolo_ DisplayName"
     },
     "8d8a090a-7869-514a-7dc6-9bbbb66b3071": {
       "source": "User parameter values used instead of the system defaults.",
@@ -190,7 +190,7 @@
     },
     "935b88e4-657e-5314-7111-7342d982d4bb": {
       "source": "Tick Behavior",
-      "context": "rocks::EffectComponent::tickBehavior DisplayName"
+      "context": "rocks::EffectComponent::tickBehavior_ DisplayName"
     },
     "99a01c66-481a-430f-9ba3-16a0caeab0fb": {
       "source": "Allow Scalability",
@@ -226,11 +226,11 @@
     },
     "b9b36b60-f0bf-3894-36fd-5f42244e6ccb": {
       "source": "Bounds used instead of the system bounds.",
-      "context": "rocks::EffectComponent::fixedBounds Help"
+      "context": "rocks::EffectComponent::fixedBounds_ Help"
     },
     "c08b9db1-9356-5a3f-8bdc-f8a791df3afc": {
       "source": "How the simulation phase of the effect is chosen.",
-      "context": "rocks::EffectComponent::tickBehavior Help"
+      "context": "rocks::EffectComponent::tickBehavior_ Help"
     },
     "ca5abc41-1864-a800-1cea-4ebcb9487bbd": {
       "source": "Warmup used instead of the system warmup.",

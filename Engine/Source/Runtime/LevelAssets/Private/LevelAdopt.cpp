@@ -129,7 +129,7 @@ Result<PreparedLevel> PrepareLevelBody(Allocator& allocator, World& world, World
         }
     }
 
-    PreparedLevel prepared(allocator);
+    PreparedLevel prepared;
     prepared.world_ = &world;
     prepared.root_ = Move(root);
     prepared.options_ = Move(options);
@@ -150,7 +150,6 @@ PreparedLevel& PreparedLevel::operator=(PreparedLevel&& other) noexcept {
     options_ = Move(other.options_);
     checks_ = other.checks_;
     repair_ = other.repair_;
-    navigation_ = Move(other.navigation_);
     other.world_ = nullptr;
     return *this;
 }
@@ -235,6 +234,10 @@ Result<LevelAdoption> AdoptPreparedLevel(World& world, PreparedLevel&& prepared)
     if (NavigationSystem* navigation = world.GetNavigationSystem(); navigation != nullptr) {
         navigation->OnLevelAdopted(result.level);
     }
+
+    // 레벨 listener에도 알린다(Docs/Design/WorldStreaming 4.10절). 앞 hook이 그 Level을 지웠으면
+    // 알릴 것이 없다.
+    (void)world.NotifyLevelAdoptionFinished(result.level);
 
     return Result<LevelAdoption>::Success(result);
 }

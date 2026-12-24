@@ -447,6 +447,50 @@ TEST(EditFields_PartialFailure) {
     CHECK(fixture.Snapshot(second) == before);
 }
 
+// 쓴 대상이 하나도 없는 실패는 일부 쓴 값을 되돌리고 기록을 남기지 않는다(다시 실행할 것도 그대로).
+// 바깥 범위가 열려 있으면 바깥 편집을 지키려고 기록에 남긴다.
+TEST(EditFields_FailureLeavesNoRecord) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const int32 start[] = {2, 4};
+    const ObjectHandle probe = fixture.MakeSorted(start);
+    REQUIRE(!probe.IsNull());
+    const Guid fields[] = {fixture.FieldId(probe, "entries")};
+    const ObjectHandle targets[] = {probe};
+    const FieldsSnapshot before = fixture.Snapshot(probe);
+    const ApplyDelegate insert = fixture.InsertSorted(3);
+    const ApplyDelegate insertAndFail = ApplyDelegate::CreateLambda(
+        [&insert](ObjectHandle object, uint32 index) noexcept -> Result<bool> {
+            (void)insert.Execute(object, index);
+            return Result<bool>::Failure(ErrorCode::CorruptData);
+        });
+
+    REQUIRE(fixture.commands.EditFields(fixture.Header(), targets, fields, insert).IsSuccess());
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    const usize records = fixture.History().UndoCount();
+    const CommandResult failed =
+        fixture.commands.EditFields(fixture.Header(), targets, fields, insertAndFail);
+    CHECK(failed.status == CommandStatus::Failed && failed.error == ErrorCode::CorruptData);
+    CHECK(failed.outcome.partial == 1 && failed.outcome.written == 0);
+    CHECK(fixture.Snapshot(probe) == before);
+    CHECK(fixture.History().UndoCount() == records);
+    CHECK(!fixture.History().IsOpen());
+    REQUIRE(fixture.commands.Redo(fixture.Header()).IsSuccess());
+    CHECK(fixture.Snapshot(probe).entryCount == 3);
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+
+    auto outer = fixture.History().Begin("Outer");
+    REQUIRE(outer);
+    CHECK(fixture.commands.EditFields(fixture.Header(), targets, fields, insertAndFail).status ==
+          CommandStatus::Failed);
+    CHECK(fixture.History().IsOpen());
+    CHECK(fixture.Snapshot(probe).entryCount == 3);
+    REQUIRE(fixture.History().End(outer.Value()));
+    CHECK(fixture.History().UndoCount() == records + 1);
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(fixture.Snapshot(probe) == before);
+}
+
 // apply 안의 명령은 Busy다(편집 관찰자 Before·After 사이 — 18.6절 2단계). apply는 계속되고 바깥
 // 명령은 성공한다.
 TEST(EditFields_NestedBusy) {

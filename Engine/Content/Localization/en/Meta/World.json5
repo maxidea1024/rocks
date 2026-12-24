@@ -1236,6 +1236,10 @@
       "source": "Blue Correction",
       "context": "rocks::PostProcessSettings::blueCorrection DisplayName"
     },
+    "2833bba7-e6c7-b56d-a24b-b94862af8456": {
+      "source": "Edge length of the navmesh pieces that stream with the cells.",
+      "context": "rocks::WorldStreamingSettings::navigationChunkSize Help"
+    },
     "2836c50e-e312-a519-6b50-8953518c84c1": {
       "source": "Aerial Perspective Rayleigh Scattering Fade Distance",
       "context": "rocks::VolumetricCloudComponent::aerialPerspectiveRayleighScatteringFadeDistance_ DisplayName"
@@ -2008,6 +2012,10 @@
       "source": "Spawned Actors",
       "context": "rocks::Level::spawnedActors_ DisplayName"
     },
+    "4174e37a-745d-a89a-4489-d32f26cdc2f6": {
+      "source": "Saves the actor with the world state when it was spawned during play. Actors placed in a level are saved by their save fields instead.",
+      "context": "rocks::Actor::savesWithWorld_ Help"
+    },
     "419f9a23-95c9-5954-0e92-597e01896126": {
       "source": "Sensor Height",
       "context": "rocks::CameraFilmbackSettings::sensorHeight DisplayName"
@@ -2744,6 +2752,10 @@
       "source": "Ignore Radial Impulse",
       "context": "rocks::PrimitiveComponent::ignoreRadialImpulse_ DisplayName"
     },
+    "5badbd1f-551d-6be0-ed28-9e417751f8d4": {
+      "source": "Navigation Chunk Size",
+      "context": "rocks::WorldStreamingSettings::navigationChunkSize DisplayName"
+    },
     "5c21cbfc-4749-7ea5-d1a4-9fdad38f7ba3": {
       "source": "Ignore Radial Force",
       "context": "rocks::PrimitiveComponent::ignoreRadialForce_ DisplayName"
@@ -2967,6 +2979,10 @@
     "62db7b9d-1a90-031f-0c9a-c5610b90a8ff": {
       "source": "Cropped Aspect Ratio",
       "context": "rocks::PlateCropSettings::aspectRatio DisplayName"
+    },
+    "62fe7de8-b996-5f98-6ea2-110aa736a335": {
+      "source": "World layers whose actors are part of the saved navmesh. Actors in other layers are left out of it.",
+      "context": "rocks::WorldStreamingSettings::baseNavigationLayers Help"
     },
     "6303dd0e-b7f9-1fca-93f8-23be2f7586a0": {
       "source": "Blurred Luminance Blend",
@@ -3635,6 +3651,10 @@
     "79be7249-69e5-d792-f61e-ad9a6bc759cd": {
       "source": "Extinction Scale",
       "context": "rocks::HeightFogSettings::volumetricFogExtinctionScale DisplayName"
+    },
+    "79e4ee3c-fb34-6926-f707-1f7ece945a32": {
+      "source": "Saves with World",
+      "context": "rocks::Actor::savesWithWorld_ DisplayName"
     },
     "7a5745c9-d627-ab59-d932-0df09ff057c8": {
       "source": "Override Bloom 2Tint",
@@ -6420,6 +6440,10 @@
       "source": "Cloud Shadow on Surface Strength",
       "context": "rocks::DirectionalLightComponent::cloudShadowOnSurfaceStrength_ DisplayName"
     },
+    "d30df0b4-bbaf-fdb7-9c0b-44c4db611217": {
+      "source": "Base Navigation Layers",
+      "context": "rocks::WorldStreamingSettings::baseNavigationLayers DisplayName"
+    },
     "d32a62ef-f325-9c7f-9a96-e3e36da0a977": {
       "source": "Shadow Threshold Strength",
       "context": "rocks::PostProcessSettings::localExposureShadowThresholdStrength DisplayName"
@@ -6759,6 +6783,10 @@
     "dee1f051-a1df-efe8-b740-28a9dc90e105": {
       "source": "Apply Physical Camera Exposure",
       "context": "rocks::PostProcessSettings::autoExposureApplyPhysicalCameraExposure DisplayName"
+    },
+    "df205a56-0613-6e4c-68f0-764b372dcda8": {
+      "source": "Saving",
+      "context": "Category Saving"
     },
     "df92517b-a03b-f781-1200-3e51aedc56a0": {
       "source": "Stiffness of the linear drive.",

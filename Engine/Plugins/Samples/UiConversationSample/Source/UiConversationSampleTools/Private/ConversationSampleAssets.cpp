@@ -92,14 +92,14 @@ struct LineSource {
     Span<const ChoiceSource> choices;
 };
 
-constexpr ChoiceSource GateChoices[] = {{"I am here to trade.", 3}, {"길을 안내해 주세요.", 4}};
+constexpr ChoiceSource GateChoices[] = {{"I am here to trade.", 3}, {"Please show me the way.", 4}};
 constexpr LineSource ScriptLines[] = {
     {"Mira",
      "Welcome to the <em>north gate</>. Hold <key name=\"E\"/> near anyone here to hear what they "
      "have seen on the road.",
      1,
      {}},
-    {"미라", "성문은 <em>새벽</>에 열립니다. 서두르세요!", 2, {}},
+    {"Mira", "The gate opens at <em>dawn</>. Please hurry!", 2, {}},
     {"Guard", "<shout>Halt!</> What brings you here?", ConversationScriptEnd, GateChoices},
     {"Guard", "The market is <em>left</> of the fountain.", ConversationScriptEnd, {}},
     {"Guard", "Stay close and follow me.", ConversationScriptEnd, {}}};

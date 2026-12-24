@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Guid.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks::editor {
@@ -19,13 +20,43 @@ inline constexpr StringView StaticMeshEditorDetailsTab = "StaticMeshEditor.Detai
 inline constexpr StringView SkeletalMeshEditorName = "SkeletalMeshEditor";
 inline constexpr StringView SkeletalMeshEditorViewportTab = "SkeletalMeshEditor.Viewport";
 inline constexpr StringView SkeletalMeshEditorAssetDetailsTab = "SkeletalMeshEditor.AssetDetails";
+// 천을 고르고 고치는 탭이다(12.5절). 기본 배치에는 없고 Window 메뉴로 연다.
+inline constexpr StringView SkeletalMeshEditorClothingTab = "SkeletalMeshEditor.ClothPainting";
+// 미리보기 조명·배경 프로필을 고르고 고치는 탭이다(13.7절). 정적 메시는 기본 배치에 없고 Window
+// 메뉴로 연다.
+inline constexpr StringView StaticMeshEditorPreviewSceneTab = "StaticMeshEditor.PreviewScene";
+inline constexpr StringView SkeletalMeshEditorPreviewSceneTab = "SkeletalMeshEditor.PreviewScene";
 
-// 메시 편집기 명령 셋이다(6.6절 — UE FStaticMeshEditorCommands·FSkeletalMeshEditorCommands). MX1
-// 에는 명령이 없고 Reimport(MX2)부터 더한다. 사용자 단축키 파일이 id로 가리키므로 바꾸지 않는다.
+// 메시 편집기 명령 셋이다(6.6절 — UE FStaticMeshEditorCommands·FSkeletalMeshEditorCommands). 사용자
+// 단축키 파일이 id로 가리키므로 바꾸지 않는다.
 inline constexpr StringView StaticMeshEditorCommandSetName = "Strata.StaticMeshEditor";
 inline constexpr StringView SkeletalMeshEditorCommandSetName = "Strata.SkeletalMeshEditor";
 // 명령 id 영역이다("STRASMED"·"STRASKED").
 inline constexpr uint64 StaticMeshEditorCommandDomain = 0x53545241534D4544ull;
 inline constexpr uint64 SkeletalMeshEditorCommandDomain = 0x53545241534B4544ull;
+
+// 기본 메시 재임포트다(10.13절 — 기록된 원본, 새 파일).
+inline constexpr Guid StaticMeshReimportCommand{StaticMeshEditorCommandDomain, 1};
+inline constexpr Guid StaticMeshReimportNewFileCommand{StaticMeshEditorCommandDomain, 2};
+inline constexpr Guid SkeletalMeshReimportCommand{SkeletalMeshEditorCommandDomain, 1};
+inline constexpr Guid SkeletalMeshReimportNewFileCommand{SkeletalMeshEditorCommandDomain, 2};
+// 기본 메시와 따로 넣은 LOD의 재임포트다(10.14절 7 — 새 파일은 기본 메시에만 쓴다).
+inline constexpr Guid StaticMeshReimportLodsCommand{StaticMeshEditorCommandDomain, 3};
+inline constexpr Guid StaticMeshReimportLodsNewFileCommand{StaticMeshEditorCommandDomain, 4};
+inline constexpr Guid SkeletalMeshReimportLodsCommand{SkeletalMeshEditorCommandDomain, 3};
+inline constexpr Guid SkeletalMeshReimportLodsNewFileCommand{SkeletalMeshEditorCommandDomain, 4};
+// 천 칠하기를 켜고 끈다(14.6절 1).
+inline constexpr Guid SkeletalMeshClothPaintCommand{SkeletalMeshEditorCommandDomain, 5};
+
+// 툴바와 그 Mesh 묶음, 재임포트 펼침 메뉴와 그 묶음이다(UE "Mesh"·"Reimport").
+inline constexpr StringView StaticMeshEditorToolBarName = "AssetEditor.StaticMeshEditor.ToolBar";
+inline constexpr StringView SkeletalMeshEditorToolBarName =
+    "AssetEditor.SkeletalMeshEditor.ToolBar";
+inline constexpr StringView MeshEditorToolBarSection = "Mesh";
+inline constexpr StringView StaticMeshEditorReimportMenuName =
+    "AssetEditor.StaticMeshEditor.ToolBar.Reimport";
+inline constexpr StringView SkeletalMeshEditorReimportMenuName =
+    "AssetEditor.SkeletalMeshEditor.ToolBar.Reimport";
+inline constexpr StringView MeshEditorReimportSection = "Reimport";
 
 } // namespace rocks::editor
