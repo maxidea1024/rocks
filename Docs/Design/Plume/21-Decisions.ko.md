@@ -193,3 +193,10 @@
 | PUD212 | cutout 굽기 함수·패키지 cutout 쿠킹은 `PlumeCook`, 이미터·시스템 처리기가 같은 공용 단계를 부름 | 결정 | 10.13.4절 — 렌더러가 든 패키지마다(이미터·시스템 사본) 실림 | `Plume` 런타임 모듈, 이미터 처리기만 |
 | PUD213 | 8 정점 표본은 `RenderBase` `LcgFractionStream`(UE `FRandomStream` 수열) | 같음 | 10.13.3절 | Core `RandomStream`(다른 수열), Core로 옮김 |
 | PUD214 | `cutoutTexture` 패키지를 이미터·시스템 Build 의존으로 | 결정 | 10.13.5절 — EditorOnly 간선은 cookKey에 들어가지 않음 | 너겟 키만 |
+| PUD215 | PU7을 a(자산·binding·layout·경계)·b(Ribbon CPU 정점)·c(Light 모으기)·d(Mesh 준비)·e(렌더 연결·장면)로 나누고 FU13·PUR16 없이 되는 a–d를 앞에 둠 | 순서 | 10.14.1절 | 기다림 |
+| PUD216 | `Plume` → `Mesh` 모듈 의존(`ObjectRef<StaticMesh>`) | 결정 | 10.14.2절 — PUD199와 같음 | `SoftObjectRef<Asset>` |
+| PUD217 | `PlumeParameterBinding`은 화면 이름만 저장하고 쓸 때 `Emitter.`를 푼다 | 차이(저장) | 10.14.4절 — PUD197과 짝 | UE처럼 풀린 이름·화면 이름 둘 다 |
+| PUD218 | 값 있는 binding의 값은 `binding.type`의 byte 표현(`PlumeStoredParameter`와 같은 인코딩), 읽기는 타입 검사 | 결정 | 10.14.2절 — UE도 byte 배열이고 쓰임이 int·float·vec2·vec3(PU14 분석 이미터)로 갈림 | int32 고정(PU14에서 다시 바꿔야 함) |
+| PUD219 | Ribbon 잇기·리본 번호 binding 열 타입이 다르면 경고 한 번 뒤 다음 후보 | 차이 | 10.14.5절 — UE accessor는 조용히 무효 | 조용히 다음 후보 |
+| PUD220 | 메시 경계는 찾기 인터페이스(`Found`·`NoRenderData`·`NotFound`)로 얻고, 못 얻은 메시는 경계에서 빼고 읽기마다 메시 자산당 경고 한 번, 찾기 없음은 `InvalidArgument`, 편집기 미리보기는 render data 있는 찾기를 넘김 | 차이 | 10.14.6절 — UE 메시는 늘 render data가 있고 Rocks 편집 패키지는 비어 있음 | 0 상자로 넣음, Mesh 모듈에 원본 LOD 경계 함수 |
+| PUD221 | Mesh 경계에서 음수 `scale` 성분은 그 성분 min·max를 바꿔 합친다 | 차이(UE 결함) | 10.14.6절 — UE는 뒤집힌 상자를 합쳐 다른 메시와 섞이면 extent가 작아짐 | UE 그대로 |
