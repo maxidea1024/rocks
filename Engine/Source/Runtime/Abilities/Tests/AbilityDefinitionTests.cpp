@@ -282,6 +282,15 @@ TEST(AbilityDefinition_ChecksTheCooldown) {
     tags::TagSet& added = scene.EditDefinition(definition).cooldownTags;
     scene.AddTag(added, "Team");
     CHECK(HasIssues(scene, definition, {}));
+    // 다른 능력이 쌓으면 정의가 더한 태그가 사라진다. 효과가 주는 태그는 괜찮다.
+    scene.Edit(untagged).stacking = EffectStacking::ByTarget;
+    CHECK(HasIssues(scene, definition, {{Kind::StackingCooldownTags, Part::CooldownTags}}));
+    const ObjectHandle tagged = MakeCooldown(scene, "Team");
+    scene.Edit(tagged).stacking = EffectStacking::ByTarget;
+    scene.SetCooldown(definition, tagged);
+    CHECK(HasIssues(scene, definition, {}));
+    scene.SetCooldown(definition, untagged);
+    scene.Edit(untagged).stacking = EffectStacking::None;
     (void)scene.AddRule<EffectChance>(untagged);
     CHECK(HasIssues(scene, definition, {{Kind::UncertainEffect, Part::Cooldown}}));
     REQUIRE(added.tags.TryPushBack(MissingTag));

@@ -41,6 +41,10 @@ public:
     // PrepareCost와 PrepareCooldown이 부르고 그 답을 돌려준다.
     Function<Result<void>(const TestAbility&, AbilityEffectSpec&)> prepareCost;
     Function<Result<void>(const TestAbility&, AbilityEffectSpec&)> prepareCooldown;
+    // CanPayExtraCost의 답이다. 비었으면 낼 수 있다.
+    Function<bool(const TestAbility&)> affordsExtra;
+    // PayExtraCost가 부른다.
+    Function<void(TestAbility&)> payExtra;
 };
 
 } // namespace rocks::abilities_fixture

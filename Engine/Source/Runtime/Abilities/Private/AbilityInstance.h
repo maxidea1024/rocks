@@ -38,6 +38,8 @@ struct AbilityInstance : EnableSharedFromThis<AbilityInstance> {
     // 이 객체를 시작하거나 끝내거나 부르는 깊이다. 0이 아니면 새로 시작하지 않는다.
     uint32 calls = 0;
     Phase phase = Phase::Idle;
+    // OnActivate를 부르기 직전부터 OnEnd가 돌아올 때까지다. 이때만 비용을 낸다.
+    bool commits = false;
     // 이번 시작을 Activated로 알렸다.
     bool announced = false;
     bool cancelled = false;

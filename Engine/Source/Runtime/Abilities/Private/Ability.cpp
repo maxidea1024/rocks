@@ -49,6 +49,13 @@ Result<void> Ability::PrepareCooldown(AbilityEffectSpec& cooldown) const noexcep
     return Result<void>::Success();
 }
 
+bool Ability::CanPayExtraCost() const noexcept {
+    return true;
+}
+
+void Ability::PayExtraCost() noexcept {
+}
+
 void Ability::OnEnd(bool cancelled) noexcept {
     (void)cancelled;
 }

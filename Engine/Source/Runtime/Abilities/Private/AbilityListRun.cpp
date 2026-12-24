@@ -213,9 +213,10 @@ Result<AbilityFailure> AbilityList::Ask(const AbilityGrant& grant,
 }
 
 Result<AbilityFailure> AbilityList::CheckConditions(const AbilityGrant& grant,
-                                                    AbilityActivationReasons& reasons) noexcept {
+                                                    AbilityActivationReasons& reasons,
+                                                    bool report) noexcept {
     using Checked = Result<AbilityFailure>;
-    auto priced = CheckPrices(grant);
+    auto priced = CheckPrices(grant, report);
     if (!priced || priced.Value() != AbilityFailure::None) {
         return priced;
     }
@@ -247,7 +248,8 @@ Result<AbilityFailure> AbilityList::CanActivate(uint64 serial) noexcept {
     const Lock lock(*this);
     const Using use(grant->primary);
     AbilityActivationReasons reasons(*allocator_);
-    return CheckConditions(*grant, reasons);
+    // 화면은 프레임마다 묻는다. 데이터의 잘못은 시작할 때 알린다.
+    return CheckConditions(*grant, reasons, false);
 }
 
 Result<AbilityActivation> AbilityList::Start(const SharedPtr<AbilityGrant>& grant) noexcept {
@@ -282,7 +284,7 @@ Result<AbilityActivation> AbilityList::Start(const SharedPtr<AbilityGrant>& gran
     // 이 함수가 끝날 때까지 같은 객체를 다시 시작하지 않는다.
     const Using use(grant->primary);
     AbilityActivationReasons reasons(*allocator_);
-    const auto checked = CheckConditions(*grant, reasons);
+    const auto checked = CheckConditions(*grant, reasons, true);
     if (!checked) {
         return Activated::Failure(checked.Error());
     }
@@ -366,6 +368,7 @@ Result<AbilityActivation> AbilityList::Run(const SharedPtr<AbilityGrant>& grant,
     }
 
     instance->phase = Phase::Running;
+    instance->commits = true;
     const AbilityActivationContext context{HandleOf(*grant)};
     if (!Call(*instance, [&](Ability& ability) noexcept { ability.OnActivate(context); })) {
         EndNow(instance, true);
@@ -389,6 +392,8 @@ void AbilityList::EndNow(const SharedPtr<AbilityInstance>& instance, bool cancel
     if (hasRun) {
         (void)Call(*instance, [cancelled](Ability& ability) noexcept { ability.OnEnd(cancelled); });
     }
+
+    instance->commits = false;
 
     FinishEnd(instance);
 }

@@ -45,6 +45,9 @@ const char* DescribeAbilityDefinitionIssue(AbilityDefinitionIssue::Kind kind) no
         return "the cooldown gives no tag, so it would never block the ability";
     case Kind::CooldownTagsWithoutEffect:
         return "cooldownTags are used only with a cooldown effect";
+    case Kind::StackingCooldownTags:
+        return "a stacking cooldown can't get tags from the ability, because the stack of another "
+               "ability would replace them; grant the tags in the effect";
     case Kind::UncertainEffect:
         return "a cost or a cooldown can't have a chance rule";
     }

@@ -12,7 +12,7 @@ spec.Value().SetCallerValue(tags::DamageAmount, 25.0f);
 Result<AbilityEffectApplied> applied = source.ApplyEffectTo(target, spec.Value());
 ```
 
-돌려주는 것은 `Result<AbilityEffectApplied>`이고, `AbilityEffectApplied{outcome, refusal, skippedModifiers, effect}`다. `outcome`은 `Executed`(즉시)·`Attached`(시간 효과)·`Refused`다. UE는 즉시 효과가 성공했는지 handle로 알 수 없다.
+돌려주는 것은 `Result<AbilityEffectApplied>`이고, `AbilityEffectApplied{outcome, refusal, skippedModifiers, failedModifiers, effect}`다. `outcome`은 `Executed`(즉시)·`Attached`(시간 효과)·`Refused`다. UE는 즉시 효과가 성공했는지 handle로 알 수 없다.
 
 효과의 원본은 `ApplyEffectTo`를 부른 컴포넌트가 아니라 적용 값을 만든 컴포넌트다(`context.sourceComponent`). 적용은 적용 값을 베껴 쓰므로 하나로 여러 대상에 적용해도 된다.
 
@@ -27,6 +27,8 @@ Result<AbilityEffectApplied> applied = source.ApplyEffectTo(target, spec.Value()
 7. 양쪽에 알린다: 대상의 `Applied`, 원본의 `AppliedToTarget`. 6의 실행이 부른 게임 코드가 효과를 이미 지웠으면 둘 다 하지 않는다. `Removed`가 앞에 갔기 때문이다.
 
 **대상에 없는 수치.** 변경의 수치가 대상에 없으면 그 변경만 건너뛴다(ABD14). 나머지 변경, 태그, 규칙, 연출은 그대로다. `skippedModifiers`가 몇 개인지 말하고, 이름은 Verbose 로그와 진단(11장)에 있다. 붙어 있는 동안 그 수치의 묶음이 생기면 그때부터 듣는다(2.2절). 변경이 모두 건너뛰어도 효과는 붙는다. 태그만 주는 효과와 같다.
+
+**쓰지 못한 변경.** 즉시 효과의 변경을 바탕값에 쓰지 못했으면(할당 실패, 유한하지 않은 값) Error를 남기고 나머지를 이어 한다. `failedModifiers`가 몇 개인지 말한다. 직접 짠 계산이 낸 변경도 센다. 묶음의 `CanExecute`가 막은 것은 게임이 정한 일이라 세지 않는다.
 
 적용 중 또 적용하는 깊이는 16까지다. 컴포넌트를 건너가며 불러도 이어 센다. 넘으면 Error 뒤 거절한다. 붙은 효과를 고치는 함수(4.4절)도 함께 센다. 알림을 받을 때마다 값을 또 바꾸는 게임 코드가 끝없이 돌지 않게 한다. 이때는 Error 뒤 `CapacityExceeded`다.
 

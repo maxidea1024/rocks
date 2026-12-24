@@ -85,6 +85,17 @@ public:
     virtual Result<void> PrepareCost(AbilityEffectSpec& cost) const noexcept;
     virtual Result<void> PrepareCooldown(AbilityEffectSpec& cooldown) const noexcept;
 
+    // 효과로 적을 수 없는 비용이다. 탄약이나 소모품이 그렇다(UE CheckCost, ApplyCost). 앞의 것은
+    // 시작할 때와 낼 때 cost의 효과를 본 바로 뒤에 묻는다. 거짓이면 시작이나 Commit이 Cost로
+    // 실패한다. 게임의 상태를 바꾸면 안 된다. 뒤의 것은 cost의 효과를 낸 바로 뒤에 부른다. cost가
+    // 비어 있어도 둘 다 부른다.
+    //
+    // 사용 예:
+    //   bool CanPayExtraCost() const noexcept override { return Rounds(OwnerActor()) > 0; }
+    //   void PayExtraCost() noexcept override { SpendRound(OwnerActor()); }
+    virtual bool CanPayExtraCost() const noexcept;
+    virtual void PayExtraCost() noexcept;
+
     // 시작했다(UE ActivateAbility).
     virtual void OnActivate(const AbilityActivationContext& context) noexcept = 0;
 
@@ -122,7 +133,8 @@ public:
     // 적는다. 부를 수 없는 때이거나 할당 실패처럼 게임의 사정이 아니면 Rejected다. 되면
     // Committed를 알린다.
     //
-    // 비용이나 대기를 들은 쪽이 이 능력을 끝냈을 수도 있다. 그때도 냈으면 참이다.
+    // 비용이나 대기를 들은 쪽이 이 능력을 끝냈을 수도 있다. 그때도 냈으면 참이다. PerExecution은 다
+    // 내기 전에 끝나면 대기를 떼고 Cancelled다.
     [[nodiscard]] bool Commit(AbilityFailure* failure = nullptr) noexcept;
 
     // 하나만 보고 낸다. Committed를 알리지 않는다. 쏠 때 비용을 내고 끝날 때 대기를 거는 능력이

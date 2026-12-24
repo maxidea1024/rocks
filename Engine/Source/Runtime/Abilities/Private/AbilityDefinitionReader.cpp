@@ -338,6 +338,12 @@ Result<void> AbilityDefinitionReader::ReadCooldown(const AbilityDefinition& sour
         }
     }
 
+    if (data.stacking != EffectStacking::None && !out.cooldownTags.IsEmpty()) {
+        if (auto added = Add(Kind::StackingCooldownTags, Part::CooldownTags); !added) {
+            return added;
+        }
+    }
+
     return data.chance.HasValue() ? Add(Kind::UncertainEffect, Part::Cooldown)
                                   : Result<void>::Success();
 }

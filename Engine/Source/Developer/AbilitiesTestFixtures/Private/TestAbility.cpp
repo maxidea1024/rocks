@@ -59,6 +59,18 @@ Result<void> TestAbility::PrepareCooldown(AbilityEffectSpec& cooldown) const noe
                                                       : Result<void>::Success();
 }
 
+bool TestAbility::CanPayExtraCost() const noexcept {
+    TestAbilityProbe* const probe = TestAbilityProbe::Current();
+    return probe == nullptr || !probe->affordsExtra || probe->affordsExtra(*this);
+}
+
+void TestAbility::PayExtraCost() noexcept {
+    TestAbilityProbe* const probe = TestAbilityProbe::Current();
+    if (probe != nullptr && probe->payExtra) {
+        probe->payExtra(*this);
+    }
+}
+
 void TestAbility::OnActivate(const AbilityActivationContext& context) noexcept {
     (void)context;
     ++activations;

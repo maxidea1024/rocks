@@ -382,9 +382,12 @@ Applied ActiveEffectList::ApplyInstant(const SharedPtr<EffectSpecState>& spec) n
     applied.outcome = AbilityEffectOutcome::Executed;
     applied.skippedModifiers = CountMissing(*spec);
     const EffectRuleCalls rules{owner_, spec, {}, {}};
-    if (auto executed = Execute(rules); !executed) {
+    const auto executed = Execute(rules);
+    if (!executed) {
         return Applied::Failure(executed.Error());
     }
+
+    applied.failedModifiers = executed.Value();
 
     RemoveOthers(*spec);
     rules.ForEach([this](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {

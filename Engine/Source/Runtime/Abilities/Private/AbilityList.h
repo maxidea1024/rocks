@@ -215,9 +215,10 @@ private:
     bool MustWait(const AbilityGrant& grant) const noexcept;
     AbilityFailure CheckTags(const AbilityGrant& grant) const noexcept;
     // CheckState 뒤의 조건을 차례로 본다: 재사용 대기, 비용, 태그, CanActivate. 능력이 거절했으면
-    // reasons에 까닭의 태그를 모두 적는다. 오류: 능력이 빠졌으면 NotFound, 할당 실패.
+    // reasons에 까닭의 태그를 모두 적는다. report면 비용을 셈하지 못한 까닭을 로그에 남긴다. 오류:
+    // 능력이 빠졌으면 NotFound, 할당 실패.
     Result<AbilityFailure> CheckConditions(const AbilityGrant& grant,
-                                           AbilityActivationReasons& reasons) noexcept;
+                                           AbilityActivationReasons& reasons, bool report) noexcept;
     // CanActivate에 묻는다.
     Result<AbilityFailure> Ask(const AbilityGrant& grant,
                                AbilityActivationReasons& reasons) noexcept;
@@ -254,17 +255,20 @@ private:
 
     // grant의 문맥과 태그를 담은 적용 값이다. effect는 그 사본 안의 번호다.
     Result<AbilityEffectSpec> MakeSpec(const AbilityGrant& grant, uint32 effect) noexcept;
-    // 비용이나 대기의 적용 값을 만들고 instance의 객체가 고치게 한다. 오류: prepare의 오류, 할당
-    // 실패.
-    Result<AbilityEffectSpec> MakePrice(AbilityInstance& instance, uint32 effect,
-                                        PreparePrice prepare) noexcept;
+    // 비용이나 대기의 적용 값을 만들고 instance의 객체가 고치게 한다. 오류: prepare의 오류,
+    // 컴포넌트가 떠났으면 NotReady, 객체를 놓았으면 Destroyed, 할당 실패.
+    Result<AbilityEffectSpec> MakePrice(const AbilityGrant& grant, AbilityInstance& instance,
+                                        uint32 effect, PreparePrice prepare) noexcept;
     bool IsCoolingDown(const AbilityGrant& grant) const noexcept;
     // 크기를 셈한 비용을 지금 값에서 낼 수 있는지다. 비용의 수치가 없으면 거짓이다.
     bool Covers(const EffectSpecState& cost) const noexcept;
-    // 크기를 셈하고 Covers를 본다. 셈하지 못하면 거짓이다. 오류: 할당 실패.
-    Result<bool> CanPay(EffectSpecState& cost) noexcept;
+    // 크기를 셈하고 Covers를 본다. 셈하지 못하면 거짓이고, report면 까닭을 로그에 남긴다. 오류:
+    // 컴포넌트가 떠났으면 NotReady, 할당 실패.
+    Result<bool> CanPay(EffectSpecState& cost, bool report) noexcept;
+    // 효과로 적을 수 없는 비용을 낼 수 있는지 객체에 묻는다. 오류는 MakePrice와 같다.
+    Result<bool> CanPayExtra(AbilityInstance& instance) noexcept;
     // 시작하기 전에 대기와 비용을 본다.
-    Result<AbilityFailure> CheckPrices(const AbilityGrant& grant) noexcept;
+    Result<AbilityFailure> CheckPrices(const AbilityGrant& grant, bool report) noexcept;
     Result<AbilityFailure> Pay(const AbilityGrant& grant, AbilityInstance& instance,
                                Payment payment) noexcept;
     // 지금 적용하면 받을 적용 값을 out에 만든다. 반환: 받을 것인지다. 거짓이면 out은 쓰지 않는다.
@@ -273,8 +277,9 @@ private:
     Result<bool> AskCost(const AbilityGrant& grant, AbilityInstance& instance,
                          Optional<AbilityEffectSpec>& out) noexcept;
     Result<bool> Rehearse(AbilityEffectSpec&& spec, Optional<AbilityEffectSpec>& out) noexcept;
-    // 다시 셈해 낼 수 있으면 낸다. 반환: 냈는지다.
-    Result<bool> PayCost(AbilityEffectSpec& cost) noexcept;
+    // 다시 셈해 낼 수 있으면 낸다. cost는 효과로 적은 비용이다. 반환: 냈는지다. 오류: 객체를
+    // 놓았으면 Destroyed, 바탕값에 쓰지 못했으면 DependencyFailed, 나머지는 CanPay와 같다.
+    Result<bool> PayCost(AbilityInstance& instance, Optional<AbilityEffectSpec>& cost) noexcept;
     void TakeBackCooldown(const AbilityGrant& grant, const AbilityEffectHandle& cooldown,
                           uint32 stacks) noexcept;
 

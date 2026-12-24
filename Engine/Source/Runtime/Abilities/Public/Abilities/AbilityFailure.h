@@ -30,7 +30,7 @@ enum class AbilityFailure : uint8 {
     TagsMissing,
     // 능력의 CanActivate가 거절했거나, 능력들이 서로를 너무 깊이 시작했다.
     Rejected,
-    // 시작하는 사이에 다른 것이 끝냈다.
+    // 시작하는 사이나 비용을 내는 사이에 다른 것이 끝냈다.
     Cancelled,
 };
 

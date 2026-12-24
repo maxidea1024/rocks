@@ -23,7 +23,7 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 
 **데이터 오류.** 클래스가 비었거나 `Ability` 자신이거나 추상이거나 `Ability`의 파생이 아니다. 클래스가 등록되지 않았다(빠진 모듈이나 스크립트). `parameters`의 이름이 그 클래스의 필드에 없거나 종류가 다르다. `parameters`가 객체를 가리킨다(에셋 객체와 World 객체는 Registry가 달라 서로 가리키지 못한다. 에셋은 soft 참조로 준다). 태그가 사전에 없다. `PerExecution`인데 `retrigger`가 켜졌다(시작마다 새 객체라 끝낼 것이 없다).
 
-효과에 대한 데이터 오류도 있다. `effects`·`cost`·`cooldown`이 가리키는 효과를 읽지 못하거나 그것이 패키지의 대표 에셋이 아니다. `effects` 항목의 이름이 비었거나 겹치거나 효과가 비었다. 비용이 즉시 효과가 아니다. 비용의 변경이 더하기(`Add`)가 아니거나 비용에 실행 계산이 있다. 낼 수 있는지를 미리 셈할 수 없기 때문이다. 재사용 대기가 즉시 효과다. 대기 효과도 `cooldownTags`도 태그를 주지 않는다(ABD10). 대기 효과 없이 `cooldownTags`만 있다. 비용이나 대기에 확률 규칙이 있다. 효과 자신의 잘못은 그 효과를 쿠킹할 때 알린다. 사본을 만들 때는 함께 알린다. 효과만 고치면 정의의 쿠킹 키는 그대로라 정의를 다시 검사하지 않는다. 그때는 게임이 사본을 만들 때 Error를 남긴다.
+효과에 대한 데이터 오류도 있다. `effects`·`cost`·`cooldown`이 가리키는 효과를 읽지 못하거나 그것이 패키지의 대표 에셋이 아니다. `effects` 항목의 이름이 비었거나 겹치거나 효과가 비었다. 비용이 즉시 효과가 아니다. 비용의 변경이 더하기(`Add`)가 아니거나 비용에 실행 계산이 있다. 낼 수 있는지를 미리 셈할 수 없기 때문이다. 재사용 대기가 즉시 효과다. 대기 효과도 `cooldownTags`도 태그를 주지 않는다(ABD10). 대기 효과 없이 `cooldownTags`만 있다. 쌓는 대기 효과가 스스로 주지 않는 태그를 `cooldownTags`에 적었다. 같은 대기를 쓰는 다른 능력이 쌓으면 적용 값이 바뀌어(4.3절) 앞 능력의 태그가 사라지기 때문이다. 비용이나 대기에 확률 규칙이 있다. 효과 자신의 잘못은 그 효과를 쿠킹할 때 알린다. 사본을 만들 때는 함께 알린다. 효과만 고치면 정의의 쿠킹 키는 그대로라 정의를 다시 검사하지 않는다. 그때는 게임이 사본을 만들 때 Error를 남긴다.
 
 쿠킹 처리기 `AbilityDefinitionCookProcessor`와 실행 사본 만들기가 같은 함수로 본다. 쿠킹 진단은 `InvalidAbilityDefinition`이다.
 
@@ -36,6 +36,8 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 | 재정의 | 때 |
 |---|---|
 | `PrepareCost(spec)`·`PrepareCooldown(spec)` | 비용과 대기의 적용 값을 만들 때마다. 비용은 검사할 때도 부른다. 레벨이나 `CallerMagnitude`의 값을 넣는다. 상태를 바꾸면 안 된다 |
+| `CanPayExtraCost() → bool` | 비용을 볼 때마다. 효과로 적을 수 없는 비용(탄약, 물건)을 낼 수 있는지 답한다. 상태를 바꾸면 안 된다 |
+| `PayExtraCost()` | 비용을 낼 때. 위에서 답한 것을 낸다 |
 | `CanActivate(context, reasons) → bool` | 다른 조건이 모두 맞은 뒤 마지막으로. 상태를 바꾸면 안 된다. 거절할 때 게임의 태그를 `reasons`에 더한다 |
 | `OnActivate(context)` | 시작 |
 | `OnEnd(cancelled)` | 끝. 어떻게 끝나든 한 번 온다 |
@@ -70,13 +72,13 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 
 1. 사본이 준비됐고 몸 Actor가 있고 이 쪽이 시작할 수 있는가(`Network`·`NotReady`). `SetActivationInhibited(true)`면 `Inhibited`다. 컷신이나 메뉴에서 게임이 모든 시작을 막는 스위치다. 도는 능력은 두고 새 시작만 막는다.
 2. 재사용 대기(`Cooldown`): 대기 효과가 주는 태그를 소유자가 하나라도 갖고 있으면 막힌다.
-3. 비용(`Cost`): 비용 효과의 변경을 지금 값에 더해 0보다 작아지면 막힌다. 같은 수치의 변경이 여럿이면 합쳐서 본다. 합이 줄이는 것이 아니면 막지 않는다. 변경의 태그 조건에 맞지 않는 것은 세지 않는다. 비용의 수치가 없거나 크기를 셈하지 못해도 막힌다. 마나가 없는 캐릭터가 공짜로 쓰지 않는다. 더하기 변경만 비용이 될 수 있다. UE는 다른 셈을 조용히 건너뛴다. Rocks는 데이터 오류다.
+3. 비용(`Cost`): 비용 효과의 변경을 지금 값에 더해 0보다 작아지면 막힌다. 같은 수치의 변경이 여럿이면 합쳐서 본다. 합이 줄이는 것이 아니면 막지 않는다. 변경의 태그 조건에 맞지 않는 것은 세지 않는다. 이어서 능력의 `CanPayExtraCost`에 묻는다. 비용의 수치가 없거나 크기를 셈하지 못해도 막힌다. 마나가 없는 캐릭터가 공짜로 쓰지 않는다. 더하기 변경만 비용이 될 수 있다. UE는 다른 셈을 조용히 건너뛴다. Rocks는 데이터 오류다.
 4. 태그(`TagsBlocked`·`TagsMissing`): 도는 능력이나 효과가 막은 태그, 소유자의 조건, 이벤트의 원본·대상 조건.
 5. `CanActivate`(`Rejected`).
 
-화면의 버튼과 AI는 시작하지 않고 `CanActivate(handle) → Result<AbilityFailure>`로 묻는다(UE `CanActivateAbility`). 같은 조건을 같은 순서로 보고, 맞으면 `None`이다. 아무것도 알리지 않는다.
+화면의 버튼과 AI는 시작하지 않고 `CanActivate(handle) → Result<AbilityFailure>`로 묻는다(UE `CanActivateAbility`). 같은 조건을 같은 순서로 보고, 맞으면 `None`이다. 아무것도 알리지 않는다. 화면은 프레임마다 물으므로 비용의 크기를 셈하지 못한 까닭도 로그에 남기지 않는다. 시작할 때 남는다.
 
-알림은 `WatchAbilities(function)` 하나다. `AbilityEvent{kind, ability, definition, reason, reasons, cancelled}`를 받고, `kind`는 `Granted`, `Removed`, `Activated`, `Committed`, `Failed`, `Ended`다. 효과의 `WatchEffects`(4.7절)와 같은 모양이고 바로 부른다.
+알림은 `WatchAbilities(function)` 하나다. `AbilityEvent{kind, ability, definition, failure, reasons, cancelled}`를 받고, `kind`는 `Granted`, `Removed`, `Activated`, `Committed`, `Failed`, `Ended`다. 효과의 `WatchEffects`(4.7절)와 같은 모양이고 바로 부른다.
 
 실패는 이유 태그를 단 `Failed`로 알린다. 태그는 `Ability.ActivateFail.*`이고 엔진이 정한다(ABD13). C++는 열거형 `AbilityFailure`를 돌려받는다. `NotReady`, `NoAvatar`, `Network`, `Inhibited`, `AlreadyActive`, `Cooldown`, `Cost`, `TagsBlocked`, `TagsMissing`, `Rejected`, `Cancelled`이고 태그의 끝 마디도 같은 이름이다. `Network`는 AB9에서 들어온다. 게임은 `CanActivate`에서 자기 태그를 더할 수 있다. 화면이 "마나가 부족합니다"를 고르는 자리다.
 
@@ -105,14 +107,18 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 
 - 결과가 `Result`가 아니라 `bool`인 까닭: `if (!Commit())`만 쓰면 공짜로 나가지 않는다. 거절을 성공한 `Result`에 담으면 그 모양이 거절을 지나친다. 할당 실패 같은 오류는 Error를 남기고 거짓이다. 그때의 까닭은 `Rejected`다.
 - `Commit()`이 되면 `Committed`를 알린다. `CommitCost()`와 `CommitCooldown()`은 하나만 검사하고 적용하며 알리지 않는다. 쏠 때 비용을 내고 끝날 때 대기를 거는 능력이 쓴다.
-- `OnActivate`를 부른 뒤부터 `OnEnd`가 돌아올 때까지만 듣는다. 그 밖에서는 거짓이다. `CanActivate`와 크기 계산 안에서도 거짓이다.
+- `OnActivate`를 부른 뒤부터 `OnEnd`가 돌아올 때까지만 듣는다. 그 밖에서는 거짓이다. `OnEnd` 뒤에 태그가 풀리는 것을 들은 쪽이 불러도 거짓이다. `CanActivate`와 크기 계산 안에서도 거짓이다. 능력과 효과가 서로를 부르는 깊이의 한도(6.8절)에 이르러도 Error 뒤 거짓이다. `Committed`를 듣고 또 `Commit`하는 게임 코드가 끝없이 돌지 않게 한다.
 - 대기가 있는 능력이 한 번 시작해 두 번 `Commit()`하면 둘째는 `Cooldown`으로 거짓이다. 비용만 있으면 부를 때마다 낸다.
 - 둘 다 되거나 둘 다 안 된다. 먼저 두 적용 값을 만들고 크기와 기간을 셈하고, 면역과 규칙의 `CanApply`까지 둘 다 물어본 뒤에 적용한다. 물을 때마다 답이 바뀌는 확률 규칙은 비용과 대기에 둘 수 없다(3.6절).
-- 그래도 비용이 거절될 수 있다. 대기 효과가 준 태그가 비용의 조건을 깨거나, 대기가 붙은 것을 들은 쪽이 마나를 쓴 경우다. 그래서 비용은 내기 바로 앞에 한 번 더 셈한다. 낼 수 없으면 방금 붙인 대기를 떼고 Error로 두 에셋의 이름을 말한다. UE는 대기만 걸린 채 둔다.
-- 대기가 붙은 것을 들은 쪽이 능력을 끝내도 비용까지 낸다. 컴포넌트가 World를 떠났으면 거짓이다.
+- 그래도 비용이 거절될 수 있다. 대기 효과가 준 태그가 비용의 조건을 깨거나, 대기가 붙은 것을 들은 쪽이 마나를 쓴 경우다. 그래서 비용은 내기 바로 앞에 한 번 더 셈한다. 대기도 걸기 바로 앞에 한 번 더 본다. 낼 수 없으면 방금 붙인 대기를 떼고 Error로 두 에셋의 이름을 말한다. UE는 대기만 걸린 채 둔다.
+- 대기가 붙은 것을 들은 쪽이 능력을 끝내도 비용까지 낸다. 그래서 `Committed`가 `Ended`보다 뒤에 올 수 있다. `PerExecution`의 객체는 끝나면서 놓으므로 나머지 비용을 물을 곳이 없다. 그때는 대기를 떼고 `Cancelled`로 거짓이다. 컴포넌트가 World를 떠났으면 거짓이다.
+- 낼 수 있는지는 지금 값으로 보고, 내는 것은 바탕값에서 뺀다. UE와 같다. 잠깐 얹은 마나도 쓸 수 있다.
+- 묶음의 `CanExecute`가 비용의 변경을 막으면 낸 것이다. "이 상태에서는 마나를 쓰지 않는다"를 게임이 이렇게 정한다. 막지 않았는데 쓰지 못한 것(할당 실패, 유한하지 않은 값)은 내지 못한 것이다. 대기를 떼고 거짓이다. 수치 둘을 쓰는 비용에서 하나만 쓰지 못했으면 다른 하나는 줄어든 채다. 앞의 변경을 되돌리면 hook이 받은 것과 어긋나기 때문이다.
+- **효과로 적을 수 없는 비용.** 탄약이나 소모품처럼 수치가 아닌 비용은 `CanPayExtraCost`와 `PayExtraCost`를 재정의한다. 시작할 때와 낼 때 비용 효과를 본 바로 뒤에 묻고, 거짓이면 `Cost`다. 비용 효과를 낸 바로 뒤에 낸다. 비용 효과가 없어도 묻고 낸다. `CommitCost`도 그렇다. UE는 이 자리에 `CheckCost`와 `ApplyCost`를 재정의한다.
+- 이미 걸린 대기를 줄이거나 늘리려면 그 효과의 기간을 고친다(4.4절). UE의 `ForceCooldown`에 해당하는 스위치는 두지 않는다.
 - `cooldownTags`는 적용 값에 더하는 태그다. 검사도 같은 태그를 본다.
 - 비용이 실패로 거절되는 일(크기 계산 실패)도 `Commit`의 실패다. 공짜로 나가지 않는다(ABD8).
-- 남은 대기 시간은 `CooldownRemaining(handle) → Optional<AbilityCooldownTime{remaining, duration, endless}>`다. 대기가 아니면 비었다. 능력의 대기 태그를 준 효과 가운데 가장 늦게 끝나는 것이다. 끝이 없는 효과나 코드로 건 태그가 막고 있으면 `endless`다.
+- 남은 대기 시간은 `CooldownRemaining(handle) → Optional<AbilityCooldownTime{remaining, duration, endless}>`다. 대기가 아니면 비었다. 능력의 대기 태그를 준 효과 가운데 가장 늦게 끝나는 것이다. 끝이 없는 효과, 코드로 건 태그, 도는 능력의 `ownedTags`가 막고 있으면 `endless`다. 끝나는 효과가 함께 막고 있어도 그렇다.
 - 능력이 만드는 적용 값은 모두 같은 문맥을 갖는다. 원본 객체는 능력을 준 물건이고, 문맥의 `ability`·`abilityDefinition`·`abilityLevel`이 능력을 가리킨다. 능력의 태그는 원본의 태그로 더한다(UE `ApplyAbilityTagsToGameplayEffectSpec`). 그래서 "화염 능력이 준 피해"를 변경의 태그 조건과 질의의 원본 태그가 고른다. 효과 자신의 태그는 아니다.
 - `PrepareCost`·`PrepareCooldown`이 실패를 돌려주면 시작과 `CanActivate(handle)`은 그 오류로 실패하고, `Commit`은 Error를 남기고 거짓이다. `PrepareCooldown`은 낼 때만 부른다. 시작할 때는 태그만 보기 때문이다. UE는 이 자리에 `ApplyCost`·`ApplyCooldown`을 재정의한다. 그러면 검사와 적용이 서로 다른 값을 쓰기 쉽다.
 

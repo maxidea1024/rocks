@@ -48,6 +48,8 @@ struct AbilityDefinitionIssue {
         CooldownWithoutTags,
         // cooldown이 없는데 cooldownTags가 있다.
         CooldownTagsWithoutEffect,
+        // 쌓는 대기 효과에 정의가 태그를 더한다. 같은 대기를 쓰는 다른 능력이 쌓으면 사라진다.
+        StackingCooldownTags,
         // 비용이나 재사용 대기에 확률 규칙이 있다. 물을 때마다 답이 바뀐다.
         UncertainEffect,
     };

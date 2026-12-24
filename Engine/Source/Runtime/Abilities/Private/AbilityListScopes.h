@@ -70,6 +70,11 @@ public:
         return world_.depth > AbilityWorldState::MaxDepth;
     }
 
+    // 이 안에서 효과를 적용할 수 있는지다.
+    bool CanApply() const noexcept {
+        return world_.depth < AbilityWorldState::MaxDepth;
+    }
+
 private:
     // 부르는 쪽이 목록을 잠가 쥐고 있다.
     AbilityWorldState& world_;

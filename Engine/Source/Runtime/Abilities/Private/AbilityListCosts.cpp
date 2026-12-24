@@ -16,6 +16,21 @@
 // 능력의 비용과 재사용 대기, 능력이 쓰는 효과다(Docs/Design/Abilities 6.5절).
 namespace rocks::detail {
 
+namespace {
+
+// tag나 그 상위 태그가 blocks에 있는지다.
+bool IsBlocking(const tags::TagIdSet& blocks, tags::TagId tag) noexcept {
+    for (const tags::TagId block : blocks.Tags()) {
+        if (blocks.Dictionary().Matches(tag, block)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
 // --- 능력의 적용 값 ---
 
 Result<AbilityEffectSpec> AbilityList::MakeSpec(const AbilityGrant& grant, uint32 effect) noexcept {
@@ -46,10 +61,11 @@ Result<AbilityEffectSpec> AbilityList::MakeSpec(const AbilityInstance& instance,
     return Result<AbilityEffectSpec>::Failure(ErrorCode::NotFound);
 }
 
-Result<AbilityEffectSpec> AbilityList::MakePrice(AbilityInstance& instance, uint32 effect,
+Result<AbilityEffectSpec> AbilityList::MakePrice(const AbilityGrant& grant,
+                                                 AbilityInstance& instance, uint32 effect,
                                                  PreparePrice prepare) noexcept {
     using Made = Result<AbilityEffectSpec>;
-    auto spec = MakeSpec(*instance.grant, effect);
+    auto spec = MakeSpec(grant, effect);
     if (!spec) {
         return spec;
     }
@@ -62,6 +78,11 @@ Result<AbilityEffectSpec> AbilityList::MakePrice(AbilityInstance& instance, uint
     }
 
     AttributeSolver::FlushWaiting();
+    // 미룬 알림이 컴포넌트를 World에서 뺄 수 있다.
+    if (closed_) {
+        return Made::Failure(ErrorCode::NotReady);
+    }
+
     return prepared ? Move(spec) : Made::Failure(prepared.Error());
 }
 
@@ -105,64 +126,103 @@ bool AbilityList::Covers(const EffectSpecState& cost) const noexcept {
     return true;
 }
 
-Result<bool> AbilityList::CanPay(EffectSpecState& cost) noexcept {
+Result<bool> AbilityList::CanPay(EffectSpecState& cost, bool report) noexcept {
+    using Asked = Result<bool>;
     if (auto captured = cost.CaptureTarget(owner_); !captured) {
-        return Result<bool>::Failure(captured.Error());
+        return Asked::Failure(captured.Error());
     }
 
-    if (auto calculated = cost.CalculateModifiers(owner_); !calculated) {
-        // 셈하지 못한 까닭은 로그에 있다. 공짜로 하지 않는다.
+    const auto calculated = cost.CalculateModifiers(owner_, report);
+    AttributeSolver::FlushWaiting();
+    if (closed_) {
+        return Asked::Failure(ErrorCode::NotReady);
+    }
+
+    if (!calculated) {
+        // 셈하지 못했다고 공짜로 하지 않는다.
         return calculated.Error() == ErrorCode::InvalidArgument
-                   ? Result<bool>::Success(false)
-                   : Result<bool>::Failure(calculated.Error());
+                   ? Asked::Success(false)
+                   : Asked::Failure(calculated.Error());
     }
 
-    return Result<bool>::Success(Covers(cost));
+    return Asked::Success(Covers(cost));
 }
 
-Result<AbilityFailure> AbilityList::CheckPrices(const AbilityGrant& grant) noexcept {
+Result<bool> AbilityList::CanPayExtra(AbilityInstance& instance) noexcept {
+    bool payable = false;
+    bool called = false;
+    {
+        const AttributeSolver::Calculation calculating;
+        called =
+            Call(instance, [&](Ability& ability) noexcept { payable = ability.CanPayExtraCost(); });
+    }
+
+    AttributeSolver::FlushWaiting();
+    if (closed_) {
+        return Result<bool>::Failure(ErrorCode::NotReady);
+    }
+
+    return called ? Result<bool>::Success(payable) : Result<bool>::Failure(ErrorCode::Destroyed);
+}
+
+Result<AbilityFailure> AbilityList::CheckPrices(const AbilityGrant& grant, bool report) noexcept {
     using Checked = Result<AbilityFailure>;
     if (IsCoolingDown(grant)) {
         return Checked::Success(AbilityFailure::Cooldown);
     }
 
-    const Optional<uint32>& cost = grant.Definition().cost;
-    if (!cost.HasValue()) {
-        return Checked::Success(AbilityFailure::None);
-    }
-
-    auto spec = MakePrice(*grant.primary, cost.Value(), &Ability::PrepareCost);
-    if (!spec) {
-        return Checked::Failure(spec.Error());
-    }
-
     // 묻는 동안 미룬 알림이 능력을 뺄 수 있다.
-    if (grant.gone) {
-        return Checked::Failure(ErrorCode::NotFound);
+    const auto failed = [&](ErrorCode error) noexcept {
+        return Checked::Failure(grant.gone ? ErrorCode::NotFound : error);
+    };
+    if (const Optional<uint32>& cost = grant.Definition().cost; cost.HasValue()) {
+        auto spec = MakePrice(grant, *grant.primary, cost.Value(), &Ability::PrepareCost);
+        if (!spec || grant.gone) {
+            return failed(spec.Error());
+        }
+
+        const auto payable = CanPay(EffectSpecAccess::State(spec.Value()), report);
+        if (!payable || grant.gone) {
+            return failed(payable.Error());
+        }
+
+        if (!payable.Value()) {
+            return Checked::Success(AbilityFailure::Cost);
+        }
     }
 
-    const auto payable = CanPay(EffectSpecAccess::State(spec.Value()));
-    if (!payable) {
-        return Checked::Failure(payable.Error());
+    const auto extra = CanPayExtra(*grant.primary);
+    if (!extra || grant.gone) {
+        return failed(extra.Error());
     }
 
-    return Checked::Success(payable.Value() ? AbilityFailure::None : AbilityFailure::Cost);
+    return Checked::Success(extra.Value() ? AbilityFailure::None : AbilityFailure::Cost);
 }
 
 // --- 내기 ---
 
 AbilityFailure AbilityList::Commit(AbilityInstance& instance, Payment payment) noexcept {
-    const bool runs = instance.phase == Phase::Running || instance.phase == Phase::Ending;
-    if (closed_ || !runs || AttributeSolver::IsSolving()) {
+    if (closed_ || !instance.commits || AttributeSolver::IsSolving()) {
         return AbilityFailure::Rejected;
     }
 
     const Lock lock(*this);
     const SharedPtr<AbilityInstance> held = instance.SharedFromThis();
     const SharedPtr<AbilityGrant> grant = instance.grant->SharedFromThis();
+    const Nesting nesting(*world_);
+    if (!nesting.CanApply()) {
+        ReportGrant(*grant, "abilities and effects start each other too deep");
+        return AbilityFailure::Rejected;
+    }
+
     const auto paid = Pay(*grant, instance, payment);
     if (closed_) {
         return AbilityFailure::Rejected;
+    }
+
+    if (!paid && instance.grant == nullptr) {
+        // 시작마다 만든 객체가 그사이 끝났다. 남은 것을 물을 곳이 없다.
+        return AbilityFailure::Cancelled;
     }
 
     if (!paid) {
@@ -180,7 +240,7 @@ AbilityFailure AbilityList::Commit(AbilityInstance& instance, Payment payment) n
 Result<AbilityFailure> AbilityList::Pay(const AbilityGrant& grant, AbilityInstance& instance,
                                         Payment payment) noexcept {
     using Paid = Result<AbilityFailure>;
-    // 먼저 둘 다 묻는다. 그래야 하나만 내는 일이 없다.
+    // 먼저 모두 묻는다. 그래야 하나만 내는 일이 없다.
     const AbilityDefinitionTemplate& data = grant.Definition();
     Optional<AbilityEffectSpec> cooldown;
     Optional<AbilityEffectSpec> cost;
@@ -191,7 +251,7 @@ Result<AbilityFailure> AbilityList::Pay(const AbilityGrant& grant, AbilityInstan
         }
     }
 
-    if (payment != Payment::Cooldown && data.cost.HasValue()) {
+    if (payment != Payment::Cooldown) {
         const auto asked = AskCost(grant, instance, cost);
         if (!asked || !asked.Value()) {
             return asked ? Paid::Success(AbilityFailure::Cost) : Paid::Failure(asked.Error());
@@ -200,6 +260,11 @@ Result<AbilityFailure> AbilityList::Pay(const AbilityGrant& grant, AbilityInstan
 
     AbilityEffectHandle attached;
     if (cooldown.HasValue()) {
+        // 비용을 묻는 동안 미룬 알림이 대기를 걸었을 수 있다.
+        if (IsCoolingDown(grant)) {
+            return Paid::Success(AbilityFailure::Cooldown);
+        }
+
         const auto applied = owner_.Effects().Apply(EffectSpecAccess::State(cooldown.Value()));
         if (!applied) {
             return Paid::Failure(applied.Error());
@@ -212,17 +277,24 @@ Result<AbilityFailure> AbilityList::Pay(const AbilityGrant& grant, AbilityInstan
         attached = applied.Value().effect;
     }
 
-    if (!cost.HasValue()) {
+    if (payment == Payment::Cooldown) {
         return Paid::Success(AbilityFailure::None);
     }
 
-    const auto paid = PayCost(cost.Value());
+    const auto paid = PayCost(instance, cost);
     // 대기가 붙은 것을 들은 쪽이 컴포넌트를 World에서 빼면 되돌릴 것도 없다.
     if (closed_ || (paid && paid.Value())) {
         return Paid::Success(AbilityFailure::None);
     }
 
     if (!attached.IsNull()) {
+        if (instance.grant != nullptr) {
+            Log::Error(LogAbilities,
+                       "Ability {Asset} takes its cooldown ({Cooldown}) back, because its cost "
+                       "could be paid before the cooldown started and can't be paid after it",
+                       data.name, grant.templates->Effect(data.cooldown.Value()).name);
+        }
+
         TakeBackCooldown(grant, attached, cooldown.Value().StackCount());
     }
 
@@ -237,7 +309,7 @@ Result<bool> AbilityList::AskCooldown(const AbilityGrant& grant, AbilityInstance
     }
 
     const AbilityDefinitionTemplate& data = grant.Definition();
-    auto spec = MakePrice(instance, data.cooldown.Value(), &Ability::PrepareCooldown);
+    auto spec = MakePrice(grant, instance, data.cooldown.Value(), &Ability::PrepareCooldown);
     if (!spec) {
         return Asked::Failure(spec.Error());
     }
@@ -254,22 +326,35 @@ Result<bool> AbilityList::AskCooldown(const AbilityGrant& grant, AbilityInstance
 Result<bool> AbilityList::AskCost(const AbilityGrant& grant, AbilityInstance& instance,
                                   Optional<AbilityEffectSpec>& out) noexcept {
     using Asked = Result<bool>;
-    auto spec = MakePrice(instance, grant.Definition().cost.Value(), &Ability::PrepareCost);
-    if (!spec) {
-        return Asked::Failure(spec.Error());
+    if (const Optional<uint32>& cost = grant.Definition().cost; cost.HasValue()) {
+        auto spec = MakePrice(grant, instance, cost.Value(), &Ability::PrepareCost);
+        if (!spec) {
+            return Asked::Failure(spec.Error());
+        }
+
+        auto accepted = Rehearse(Move(spec.Value()), out);
+        if (!accepted || !accepted.Value()) {
+            return accepted;
+        }
+
+        if (!Covers(EffectSpecAccess::State(out.Value()))) {
+            return Asked::Success(false);
+        }
     }
 
-    auto accepted = Rehearse(Move(spec.Value()), out);
-    return accepted && accepted.Value()
-               ? Asked::Success(Covers(EffectSpecAccess::State(out.Value())))
-               : Move(accepted);
+    return CanPayExtra(instance);
 }
 
 Result<bool> AbilityList::Rehearse(AbilityEffectSpec&& spec,
                                    Optional<AbilityEffectSpec>& out) noexcept {
     using Asked = Result<bool>;
-    // 묻는 동안 미룬 알림이 컴포넌트를 World에서 뺄 수 있다. 그러면 NotReady다.
     const auto refusal = owner_.Effects().Rehearse(EffectSpecAccess::Shared(spec));
+    AttributeSolver::FlushWaiting();
+    // 묻는 동안 미룬 알림이 컴포넌트를 World에서 뺄 수 있다.
+    if (closed_) {
+        return Asked::Failure(ErrorCode::NotReady);
+    }
+
     if (!refusal) {
         return Asked::Failure(refusal.Error());
     }
@@ -282,33 +367,49 @@ Result<bool> AbilityList::Rehearse(AbilityEffectSpec&& spec,
     return Asked::Success(true);
 }
 
-Result<bool> AbilityList::PayCost(AbilityEffectSpec& cost) noexcept {
+Result<bool> AbilityList::PayCost(AbilityInstance& instance,
+                                  Optional<AbilityEffectSpec>& cost) noexcept {
     using Paid = Result<bool>;
     if (closed_) {
         return Paid::Failure(ErrorCode::NotReady);
     }
 
-    // 대기가 붙은 것을 들은 쪽이 수치를 바꿨을 수 있다.
-    EffectSpecState& state = EffectSpecAccess::State(cost);
-    auto payable = CanPay(state);
-    if (!payable || !payable.Value()) {
-        return payable;
+    // 대기가 붙은 것을 들은 쪽이 수치나 물건을 썼을 수 있다.
+    if (cost.HasValue()) {
+        auto payable = CanPay(EffectSpecAccess::State(cost.Value()), true);
+        if (!payable || !payable.Value()) {
+            return payable;
+        }
     }
 
-    const auto applied = owner_.Effects().Apply(state);
-    return applied ? Paid::Success(applied.Value().outcome != AbilityEffectOutcome::Refused)
-                   : Paid::Failure(applied.Error());
+    auto extra = CanPayExtra(instance);
+    if (!extra || !extra.Value()) {
+        return extra;
+    }
+
+    if (cost.HasValue()) {
+        const auto applied = owner_.Effects().Apply(EffectSpecAccess::State(cost.Value()));
+        if (!applied) {
+            return Paid::Failure(applied.Error());
+        }
+
+        if (applied.Value().outcome == AbilityEffectOutcome::Refused) {
+            return Paid::Success(false);
+        }
+
+        if (applied.Value().failedModifiers != 0) {
+            // 까닭은 로그에 있다. 묶음이 막은 것은 게임이 받지 않기로 한 것이라 낸 것이다.
+            return Paid::Failure(ErrorCode::DependencyFailed);
+        }
+    }
+
+    // 비용을 들은 쪽이 객체를 놓게 했으면 부르지 못한다. 답한 뒤이므로 낸 것이다.
+    (void)Call(instance, [](Ability& ability) noexcept { ability.PayExtraCost(); });
+    return Paid::Success(true);
 }
 
 void AbilityList::TakeBackCooldown(const AbilityGrant& grant, const AbilityEffectHandle& cooldown,
                                    uint32 stacks) noexcept {
-    const AbilityDefinitionTemplate& data = grant.Definition();
-    const AbilityTemplateSet& effects = *grant.templates;
-    Log::Error(LogAbilities,
-               "Ability {Asset} takes its cooldown ({Cooldown}) back, because its cost ({Cost}) "
-               "was accepted before the cooldown and refused after it",
-               data.name, effects.Effect(data.cooldown.Value()).name,
-               effects.Effect(data.cost.Value()).name);
     // 게임이 이미 지웠으면 할 일이 없다.
     const auto removed = owner_.Effects().Remove(cooldown.serial, stacks);
     if (!removed && removed.Error() != ErrorCode::NotFound) {
@@ -325,6 +426,16 @@ AbilityList::CooldownRemaining(const AbilityGrant& grant) const noexcept {
     }
 
     const tags::TagIdSet& blocks = grant.Definition().cooldownBlocks;
+    const TagCountMap& counts = *owner_.Tags();
+    for (const tags::TagId tag : counts.Owned().Tags()) {
+        // 효과가 준 것만 끝나는 시각이 있다.
+        const bool given = counts.GrantedCount(tag, TagGrant::Loose) != 0 ||
+                           counts.GrantedCount(tag, TagGrant::Ability) != 0;
+        if (given && IsBlocking(blocks, tag)) {
+            return AbilityCooldownTime{.endless = true};
+        }
+    }
+
     const double now = owner_.Effects().Now();
     AbilityCooldownTime time;
     bool found = false;

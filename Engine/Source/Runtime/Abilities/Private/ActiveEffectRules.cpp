@@ -12,8 +12,8 @@ namespace rocks::detail {
 
 namespace {
 
-// 고리를 이미 알린 효과의 ActiveEffect::flips다.
-constexpr uint32 LoopReported = NumericLimits<uint32>::Max();
+// 이번 보기에서는 더 풀지 않을 효과의 ActiveEffect::flips다. 까닭은 이미 알렸다.
+constexpr uint32 StaysInhibited = NumericLimits<uint32>::Max();
 
 void ReportNotGivenBack(const ActiveEffect& effect, ErrorCode error) noexcept {
     Log::Error(LogAbilities, "Ability Effect ({Asset}) stays inhibited: {Error}",
@@ -235,12 +235,12 @@ void ActiveEffectList::ReviewEffect(ActiveEffect& effect) noexcept {
 
     if (effect.flips >= MaxFlips && !inhibited) {
         // 풀지 않고 두면 억제된 채라, 이번 보기에서는 더 바뀌지 않는다.
-        if (effect.flips != LoopReported) {
+        if (effect.flips != StaysInhibited) {
             Log::Error(LogAbilities,
                        "Ability Effect ({Asset}) stays inhibited: its tag conditions changed more "
                        "than {Limit} times in a row",
                        data.name, MaxFlips);
-            effect.flips = LoopReported;
+            effect.flips = StaysInhibited;
         }
 
         return;
@@ -249,6 +249,8 @@ void ActiveEffectList::ReviewEffect(ActiveEffect& effect) noexcept {
     ++effect.flips;
     if (auto changed = ChangeInhibition(effect, Inhibition::Conditions, inhibited); !changed) {
         ReportNotGivenBack(effect, changed.Error());
+        // 준 것을 되돌리며 태그가 바뀌었으므로 바로 다시 보게 된다. 그때 또 풀지 않는다.
+        effect.flips = StaysInhibited;
     }
 }
 

@@ -1,7 +1,7 @@
 #include "AbilityEffectReader.h"
 
-#include "BrokenAssetReference.h"
 #include "AttributeAggregate.h"
+#include "BrokenAssetReference.h"
 
 #include <Abilities/AbilityEffect.generated.h>
 #include <Abilities/AbilityEffect.h>

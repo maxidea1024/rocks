@@ -71,10 +71,10 @@ public:
     // --- 살아 있는 변경 ---
 
     // 효과의 변경 하나를 바탕값에 한다(4.2절): CanExecute → ClampBase → 쓰기 → OnEffectExecuted.
-    // 수치가 없거나 hook이 막았거나 쓰지 못하면 거짓이다. 막은 것이 아니면 까닭은 로그에 있다. 함께
+    // 수치가 없거나 CanExecute가 막았으면 거짓이다. 오류: 쓰지 못했다. 까닭은 로그에 있다. 함께
     // 다시 센 다른 컴포넌트를 others 뒤에 더한다. 효과의 변경을 모두 한 뒤에 FlushWith를 부른다.
-    bool Execute(AttributeExecution& execution, const AttributeCause& cause,
-                 Array<SharedPtr<AbilitySystemState>>& others) noexcept;
+    Result<bool> Execute(AttributeExecution& execution, const AttributeCause& cause,
+                         Array<SharedPtr<AbilitySystemState>>& others) noexcept;
 
     // 이 컴포넌트와 함께 다시 센 others의 알림을 보낸다.
     void FlushWith(const Array<SharedPtr<AbilitySystemState>>& others) noexcept;

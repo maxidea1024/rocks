@@ -332,10 +332,11 @@ private:
     // 주기 효과를 한 번 실행한다. 크기를 셈하지 못하면 건너뛴다.
     void ExecutePeriodic(ActiveEffect& effect) noexcept;
     // calls의 적용 값이 셈한 변경과 실행 계산을 바탕값에 하고, 연출 신호와 Executed를
-    // 보낸다(4.2절). 오류: 할당 실패. 그때는 한 일이 없다.
-    Result<void> Execute(const EffectRuleCalls& calls) noexcept;
+    // 보낸다(4.2절). 반환: 쓰지 못한 변경의 수. 오류: 할당 실패. 그때는 한 일이 없다.
+    Result<uint32> Execute(const EffectRuleCalls& calls) noexcept;
     struct Execution;
-    // 바탕값에 변경 하나를 한다. 대상에 그 수치가 없거나 묶음이 막으면 하지 않는다.
+    // 바탕값에 변경 하나를 한다. 대상에 그 수치가 없거나 묶음이 막으면 하지 않는다. 쓰지 못하면
+    // execution에 센다.
     void ChangeBase(Execution& execution, const AttributeKey& attribute, AttributeOp op,
                     float magnitude) noexcept;
     // 효과의 index번째 실행 항목을 한다(5.6절). 계산이 실패하면 Error를 남기고 그 항목은 아무 일도
