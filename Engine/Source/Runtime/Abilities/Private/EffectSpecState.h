@@ -57,10 +57,11 @@ public:
     // 원본의 태그와 수치를 잡는다. 만들 때 한 번 부른다. 오류: 할당 실패.
     Result<void> CaptureSource(AbilitySystemState& source) noexcept;
 
-    // 대상의 태그를 잡는다. 앞에 잡은 것은 버린다. 주기 실행마다 다시 부른다.
+    // 대상의 태그를 잡는다. 앞에 잡은 것은 버린다. 주기 실행마다 다시 부른다. 오류: 대상의 태그
+    // 사전이 효과의 것과 다르면 InvalidArgument, 할당 실패.
     Result<void> CaptureTargetTags(const AbilitySystemState& target) noexcept;
 
-    // 대상의 태그와 수치를 잡는다. 오류: 할당 실패.
+    // 대상의 태그와 수치를 잡는다. 앞에 잡은 대상의 것은 버린다. 오류는 위와 같다.
     Result<void> CaptureTarget(AbilitySystemState& target) noexcept;
 
     // --- 셈 ---
@@ -77,8 +78,9 @@ public:
     // 주기(초)다. 주기가 없으면 0이다. 짧으면 CalculateDuration과 같다.
     Result<float> CalculatePeriod() const noexcept;
 
-    // 셈한 크기에 쌓인 수를 곱한 것이다(4.3절).
-    float StackedMagnitude(usize modifier, uint32 stacks) const noexcept;
+    // 셈한 크기에 쌓인 수를 곱한 것이다(4.3절). 오류: 유한하지 않으면 InvalidArgument다. 많이
+    // 쌓은 MultiplyCompound가 그렇다. 로그는 남기지 않는다.
+    Result<float> StackedMagnitude(usize modifier, uint32 stacks) const noexcept;
 
     // 이 효과가 수치를 읽는 조건이다. 태그 필터는 비어 있다.
     AttributeQuery Query() const noexcept {
@@ -111,8 +113,19 @@ public:
     const float* FindCallerValue(tags::TagId tag, Name name) const noexcept;
     Result<void> SetCallerValue(tags::TagId tag, Name name, float value) noexcept;
 
-    // 이번 적용에만 더하는 태그다. 효과의 태그이므로 원본의 태그와 함께 본다. 오류: 할당 실패.
+    // 이번 적용에만 효과의 태그를 더한다. 태그 조건에서는 원본의 태그와 함께 본다. 오류: 할당
+    // 실패. 그때는 그대로다.
     Result<void> AddAssetTag(tags::TagId tag) noexcept;
+
+    // 이번 적용에만 더한 효과의 태그다.
+    const tags::TagIdSet& AddedAssetTags() const noexcept {
+        return addedAssetTags_;
+    }
+
+    // 만들 때 잡은 원본 Actor의 태그다.
+    const tags::TagIdSet& SourceActorTags() const noexcept {
+        return sourceActorTags_;
+    }
 
     float level = 0.0f;
     uint32 stackCount = 1;
@@ -146,7 +159,11 @@ private:
     Allocator* allocator_;
     SharedPtr<const AbilityTemplateSet> effects_;
     uint32 index_ = 0;
-    // 원본 Actor의 태그와 이번 적용의 태그다.
+    float StackMagnitude(usize modifier, float magnitude, float count) const noexcept;
+
+    tags::TagIdSet sourceActorTags_;
+    tags::TagIdSet addedAssetTags_;
+    // 위의 둘을 합친 것이다. 태그 조건은 이것으로 본다.
     tags::TagIdSet sourceTags_;
     tags::TagIdSet targetTags_;
     // Effect().captures와 짝이 맞는다.

@@ -35,7 +35,7 @@ public:
         source = read.Value();
         output = write.Value();
         scale = factor;
-        auto added = output->table.AddContribution(*output, {});
+        auto added = output->table->AddContribution(*output, {});
         if (!added || !source->dependents.TryPushBack(this)) {
             return false;
         }
@@ -52,7 +52,7 @@ public:
             }
         }
 
-        output->table.RemoveContribution(*output, id);
+        output->table->RemoveContribution(*output, id);
     }
 
     Result<void> CollectOutputs(Array<detail::AttributeNode*>& out) const noexcept override {
@@ -61,7 +61,7 @@ public:
 
     void Refresh() noexcept override {
         ++refreshes;
-        output->table.UpdateContribution(*output, id, source->value.currentValue * scale, true);
+        output->table->UpdateContribution(*output, id, source->value.currentValue * scale, true);
     }
 
     Result<void> Describe(StringBuilderBase& out) const noexcept override {

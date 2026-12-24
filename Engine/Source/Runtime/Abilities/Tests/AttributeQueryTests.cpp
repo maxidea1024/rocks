@@ -40,9 +40,10 @@ struct QueryScene {
         }
     }
 
+    // 빈 이름이면 빈 집합이다.
     tags::TagIdSet Set(StringView name) noexcept {
         tags::TagIdSet set(dictionary, allocator);
-        if (!set.TryAdd(dictionary.Find(name))) {
+        if (!name.IsEmpty() && !set.TryAdd(dictionary.Find(name))) {
             platform::Fatal("Test tag set could not be filled");
         }
 
@@ -80,9 +81,14 @@ struct QueryScene {
         return SharedPtr<const EffectContributionSource>(Move(made.Value()));
     }
 
+    // modifier가 있으면 효과가 준 변경이다. source가 없으면 태그 없는 효과로 둔다.
     void Add(float magnitude, const EffectModifierTemplate* modifier,
              SharedPtr<const EffectContributionSource> source = {}, uint8 channel = 0,
              bool active = true) noexcept {
+        if (modifier != nullptr && !source) {
+            source = From("", "");
+        }
+
         AttributeAggregate::Contribution contribution{
             .channel = channel, .active = active, .magnitude = magnitude, .modifier = modifier};
         contribution.source = Move(source);

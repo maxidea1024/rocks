@@ -18,8 +18,9 @@ namespace rocks::detail {
 // 값으로 남는다.
 class ROCKS_ABILITIES_API CapturedAttribute {
 public:
-    // 값이 있는 수치 node를 잡는다. snapshot이면 지금의 변경까지 베껴 굳힌다. 오류: 할당 실패.
-    // 그때는 잡지 못한 채다.
+    // 값이 있는 수치 node를 잡는다. 앞에 잡은 것은 버린다. snapshot이면 지금의 변경까지 베껴
+    // 굳힌다. node가 null이면 주인에게 그 수치가 없는 것이다. 오류: 할당 실패. 그때는 잡지 못한
+    // 채다.
     Result<void> Take(const SharedPtr<AttributeNode>& node, bool snapshot,
                       Allocator& allocator) noexcept;
 

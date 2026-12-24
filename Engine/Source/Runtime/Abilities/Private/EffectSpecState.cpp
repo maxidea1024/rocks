@@ -15,11 +15,10 @@ namespace rocks::detail {
 
 namespace {
 
-// state에 있는 수치 key를 out에 잡는다. 없으면 잡지 못한 채로 둔다.
+// state의 수치 key를 out에 잡는다. 없으면 out은 잡지 못한 값이 된다.
 Result<void> CaptureAttribute(AbilitySystemState& state, const AttributeKey& key, bool snapshot,
                               CapturedAttribute& out, Allocator& allocator) noexcept {
-    const SharedPtr<AttributeNode> node = state.Attributes().Share(key);
-    return node ? out.Take(node, snapshot, allocator) : Result<void>::Success();
+    return out.Take(state.Attributes().Share(key), snapshot, allocator);
 }
 
 const AttributeKey& OutgoingDurationKey() noexcept {
@@ -39,6 +38,8 @@ EffectSpecState::EffectSpecState(SharedPtr<const AbilityTemplateSet> effects, ui
                                  Allocator& allocator) noexcept
     : level(newLevel), context(Move(newContext)), grantedTags(effects->Dictionary(), allocator),
       allocator_(&allocator), effects_(Move(effects)), index_(index),
+      sourceActorTags_(effects_->Dictionary(), allocator),
+      addedAssetTags_(effects_->Dictionary(), allocator),
       sourceTags_(effects_->Dictionary(), allocator),
       targetTags_(effects_->Dictionary(), allocator), captured_(allocator),
       callerValues_(allocator), modifiers_(allocator) {
@@ -64,6 +65,14 @@ Result<UniquePtr<EffectSpecState>> EffectSpecState::TryClone(Allocator& allocato
         return Cloned::Failure(copied.Error());
     }
 
+    if (auto copied = copy.sourceActorTags_.TryCopyFrom(sourceActorTags_); !copied) {
+        return Cloned::Failure(copied.Error());
+    }
+
+    if (auto copied = copy.addedAssetTags_.TryCopyFrom(addedAssetTags_); !copied) {
+        return Cloned::Failure(copied.Error());
+    }
+
     if (auto copied = copy.sourceTags_.TryCopyFrom(sourceTags_); !copied) {
         return Cloned::Failure(copied.Error());
     }
@@ -85,7 +94,6 @@ Result<UniquePtr<EffectSpecState>> EffectSpecState::TryClone(Allocator& allocato
         (void)copy.captured_.TryPushBack(Move(cloned.Value()));
     }
 
-    // 기간 수치는 늘 살아 있는 채로 잡으므로 베낄 변경이 없다.
     auto outgoing = outgoingDuration_.TryClone(allocator);
     auto incoming = incomingDuration_.TryClone(allocator);
     if (!outgoing || !incoming) {
@@ -132,13 +140,18 @@ Result<void> EffectSpecState::CaptureSide(AbilitySystemState& state,
 
 Result<void> EffectSpecState::CaptureSource(AbilitySystemState& source) noexcept {
     if (const TagCountMap* const tags = source.Tags(); tags != nullptr) {
+        if (auto copied = sourceActorTags_.TryCopyFrom(tags->Owned()); !copied) {
+            return copied;
+        }
+
         if (auto copied = sourceTags_.TryCopyFrom(tags->Owned()); !copied) {
             return copied;
         }
     }
 
+    // 쏜 때의 원본이 기간을 정한다. 날아가는 동안 버프가 끝나도 그대로다. UE도 굳힌다.
     if (auto captured =
-            CaptureAttribute(source, OutgoingDurationKey(), false, outgoingDuration_, *allocator_);
+            CaptureAttribute(source, OutgoingDurationKey(), true, outgoingDuration_, *allocator_);
         !captured) {
         return captured;
     }
@@ -151,6 +164,11 @@ Result<void> EffectSpecState::CaptureTargetTags(const AbilitySystemState& target
     if (tags == nullptr) {
         targetTags_.Clear();
         return Result<void>::Success();
+    }
+
+    // 태그의 번호는 사전마다 다르다.
+    if (&tags->Dictionary() != &targetTags_.Dictionary()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     return targetTags_.TryCopyFrom(tags->Owned());
@@ -319,13 +337,18 @@ Result<float> EffectSpecState::CalculatePeriod() const noexcept {
                                 : Result<float>::Success(0.0f);
 }
 
-float EffectSpecState::StackedMagnitude(usize modifier, uint32 stacks) const noexcept {
+Result<float> EffectSpecState::StackedMagnitude(usize modifier, uint32 stacks) const noexcept {
     const float magnitude = modifiers_[modifier].magnitude;
     if (!Effect().scaleByStacks) {
-        return magnitude;
+        return Result<float>::Success(magnitude);
     }
 
-    const float count = static_cast<float>(stacks);
+    const float stacked = StackMagnitude(modifier, magnitude, static_cast<float>(stacks));
+    return math::IsFinite(stacked) ? Result<float>::Success(stacked)
+                                   : Result<float>::Failure(ErrorCode::InvalidArgument);
+}
+
+float EffectSpecState::StackMagnitude(usize modifier, float magnitude, float count) const noexcept {
     switch (Effect().modifiers[modifier].op) {
     case AttributeOp::Add:
     case AttributeOp::AddFinal:
@@ -367,8 +390,20 @@ Result<void> EffectSpecState::SetCallerValue(tags::TagId tag, Name name, float v
 }
 
 Result<void> EffectSpecState::AddAssetTag(tags::TagId tag) noexcept {
-    auto added = sourceTags_.TryAdd(tag);
-    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    auto merged = sourceTags_.TryAdd(tag);
+    if (!merged) {
+        return Result<void>::Failure(merged.Error());
+    }
+
+    if (auto added = addedAssetTags_.TryAdd(tag); !added) {
+        if (merged.Value()) {
+            (void)sourceTags_.Remove(tag);
+        }
+
+        return Result<void>::Failure(added.Error());
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::detail

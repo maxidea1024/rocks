@@ -1,7 +1,4 @@
-#include "../Private/EffectSpecAccess.h"
-#include "../Private/EffectSpecState.h"
-#include "AbilityEffectTestSupport.h"
-#include "AbilityTestSupport.h"
+#include "AbilitySpecTestSupport.h"
 
 #include <Abilities/AbilityEffectSpec.h>
 #include <Abilities/EffectDurationSet.generated.h>
@@ -17,86 +14,14 @@ namespace ability_effect_spec_tests_file {
 namespace {
 
 using ability_test::AbilityLogs;
-using ability_test::AbilityScene;
 using ability_test::EffectScene;
-using ability_test::TestVitalsSet;
-using ability_test::VitalKeys;
+using ability_test::SpecScene;
 using detail::EffectSpecAccess;
 using detail::EffectSpecState;
 
 float NotANumber() noexcept {
     return platform::PlatformMath::QuietNaN<float>();
 }
-
-// 체력 100, 마나 50인 컴포넌트 둘과 효과 에셋이다.
-struct SpecScene {
-    SpecScene() noexcept
-        : assets(&world.dictionary), source(world.MakeWith<TestVitalsSet>()),
-          target(world.MakeWith<TestVitalsSet>()), effect(assets.Effect()) {
-    }
-
-    AbilitySystemComponent& Source() noexcept {
-        return world.Abilities(source);
-    }
-
-    AbilityEffectSpec Spec(float level = 1.0f) noexcept {
-        auto made = Source().MakeEffectSpec(assets.Built(effect), AbilityTemplateSet::Root, level);
-        if (!made) {
-            platform::Fatal("Test effect spec could not be made");
-        }
-
-        return Move(made.Value());
-    }
-
-    // 대상까지 잡고 크기를 셈한다.
-    Result<void> Calculate(AbilityEffectSpec& spec) noexcept {
-        EffectSpecState& state = EffectSpecAccess::State(spec);
-        detail::AbilitySystemState& component = world.State(target);
-        if (auto captured = state.CaptureTarget(component); !captured) {
-            return captured;
-        }
-
-        return state.CalculateModifiers(component);
-    }
-
-    // 하나뿐인 변경의 크기다. 셈하지 못하면 Fatal이다.
-    float Magnitude(AbilityEffectSpec& spec) noexcept {
-        if (!Calculate(spec)) {
-            platform::Fatal("Test effect magnitude could not be calculated");
-        }
-
-        return EffectSpecAccess::State(spec).Modifiers()[0].magnitude;
-    }
-
-    Result<float> Duration(AbilityEffectSpec& spec) noexcept {
-        EffectSpecState& state = EffectSpecAccess::State(spec);
-        if (auto captured = state.CaptureTarget(world.State(target)); !captured) {
-            return Result<float>::Failure(captured.Error());
-        }
-
-        return state.CalculateDuration();
-    }
-
-    // component의 수치 key에 살아 있는 변경을 붙인다.
-    void Contribute(ObjectHandle component, const AttributeKey& key, AttributeOp op,
-                    float magnitude, uint8 channel = 0) noexcept {
-        detail::AttributeTable& table = world.State(component).Attributes();
-        auto node = table.FindOrAdd(key);
-        if (!node ||
-            !table.AddContribution(*node.Value(),
-                                   {.op = op, .channel = channel, .magnitude = magnitude}) ||
-            !table.Settle()) {
-            platform::Fatal("Test contribution could not be added");
-        }
-    }
-
-    AbilityScene world;
-    EffectScene assets;
-    ObjectHandle source;
-    ObjectHandle target;
-    ObjectHandle effect;
-    VitalKeys keys;
-};
 
 } // namespace
 
@@ -357,17 +282,19 @@ TEST(AbilityEffectSpec_StacksScaleByOperation) {
     AbilityEffectSpec spec = scene.Spec();
     REQUIRE(scene.Calculate(spec));
     const EffectSpecState& state = EffectSpecAccess::State(spec);
-    CHECK(state.StackedMagnitude(0, 3) == 6.0f);
-    CHECK(state.StackedMagnitude(1, 3) == 6.0f);
-    CHECK(state.StackedMagnitude(2, 3) == 1.75f);
-    CHECK(state.StackedMagnitude(3, 3) == 1.75f);
-    CHECK(state.StackedMagnitude(4, 3) == 8.0f);
-    CHECK(state.StackedMagnitude(5, 3) == 2.0f);
+    CHECK(state.StackedMagnitude(0, 3).Value() == 6.0f);
+    CHECK(state.StackedMagnitude(1, 3).Value() == 6.0f);
+    CHECK(state.StackedMagnitude(2, 3).Value() == 1.75f);
+    CHECK(state.StackedMagnitude(3, 3).Value() == 1.75f);
+    CHECK(state.StackedMagnitude(4, 3).Value() == 8.0f);
+    CHECK(state.StackedMagnitude(5, 3).Value() == 2.0f);
 
     scene.assets.Edit(scene.effect).scaleByStacks = false;
     AbilityEffectSpec flat = scene.Spec();
     REQUIRE(scene.Calculate(flat));
-    CHECK(EffectSpecAccess::State(flat).StackedMagnitude(0, 3) == 2.0f);
+    CHECK(EffectSpecAccess::State(flat).StackedMagnitude(0, 3).Value() == 2.0f);
+    // ×2를 200번 겹치면 실수에 담지 못한다.
+    CHECK(state.StackedMagnitude(4, 200).Error() == ErrorCode::InvalidArgument);
 }
 
 TEST(AbilityEffectSpec_CapturesTagsOfBothSides) {
@@ -386,63 +313,12 @@ TEST(AbilityEffectSpec_CapturesTagsOfBothSides) {
     CHECK(query.sourceTags.HasExact(rooted));
     CHECK(query.targetTags.HasExact(rooted));
     CHECK(!query.targetTags.HasExact(team));
-}
-
-TEST(AbilityEffectSpec_CloneKeepsWhatWasCaptured) {
-    SpecScene scene;
-    (void)scene.assets.Modifier(
-        scene.effect, "health", AttributeOp::Add,
-        scene.assets.FromAttribute(scene.effect, "mana", AttributeCaptureSide::Source, true));
-    AbilityEffectSpec spec = scene.Spec(2.0f);
-    const tags::TagId team = scene.world.Tag("Team");
-    REQUIRE(spec.SetCallerValue(team, 5.0f));
-    REQUIRE(spec.SetStackCount(3));
-    REQUIRE(spec.AddGrantedTag(team));
-    spec.Context().origin.Emplace(1.0, 2.0, 3.0);
-    REQUIRE(scene.Source().SetAttributeBase(scene.keys.mana, 1.0f));
-
-    auto cloned = spec.TryClone();
-    REQUIRE(cloned);
-    AbilityEffectSpec& copy = cloned.Value();
-    REQUIRE(spec.SetCallerValue(team, 6.0f));
-    CHECK(copy.CallerValue(team).Value() == 5.0f);
-    CHECK(copy.Level() == 2.0f);
-    CHECK(copy.StackCount() == 3);
-    CHECK(copy.Context().origin.Value() == Vec3d(1.0, 2.0, 3.0));
-    CHECK(EffectSpecAccess::State(copy).grantedTags.HasExact(team));
-    CHECK(scene.Magnitude(copy) == 50.0f);
-}
-
-TEST(AbilityEffectSpec_ReportsAllocationFailure) {
-    SpecScene scene;
-    (void)scene.assets.Modifier(
-        scene.effect, "health", AttributeOp::Add,
-        scene.assets.FromAttribute(scene.effect, "mana", AttributeCaptureSide::Source, true));
-    scene.Contribute(scene.source, scene.keys.mana, AttributeOp::Add, 5.0f);
-    REQUIRE(scene.Source().AddLooseTag(scene.world.Tag("Team")));
-    const SharedPtr<const AbilityTemplateSet> set = scene.assets.Built(scene.effect);
-
-    bool finished = false;
-    for (usize attempt = 1; !finished; ++attempt) {
-        scene.world.memory.FailOnAttempt(attempt);
-        auto made = scene.Source().MakeEffectSpec(set, AbilityTemplateSet::Root, 1.0f);
-        Result<void> calculated = Result<void>::Failure(ErrorCode::OutOfMemory);
-        bool cloned = false;
-        if (made) {
-            calculated = scene.Calculate(made.Value());
-            cloned = calculated.IsOk() && made.Value().TryClone().IsOk();
-        }
-
-        scene.world.memory.DisableFailure();
-        finished = cloned;
-        if (!made) {
-            CHECK(made.Error() == ErrorCode::OutOfMemory);
-        } else if (!calculated) {
-            CHECK(calculated.Error() == ErrorCode::OutOfMemory);
-        }
-
-        CHECK(!finished || attempt > 1);
-    }
+    // 원본의 태그와 이번에 더한 태그는 가를 수 있다.
+    const EffectSpecState& state = EffectSpecAccess::State(spec);
+    CHECK(state.SourceActorTags().HasExact(team));
+    CHECK(!state.SourceActorTags().HasExact(rooted));
+    CHECK(state.AddedAssetTags().HasExact(rooted));
+    CHECK(!state.AddedAssetTags().HasExact(team));
 }
 
 } // namespace ability_effect_spec_tests_file

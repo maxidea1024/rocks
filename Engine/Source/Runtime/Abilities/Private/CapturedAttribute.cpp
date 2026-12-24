@@ -9,7 +9,7 @@ Result<void> CapturedAttribute::Take(const SharedPtr<AttributeNode>& node, bool 
                                      Allocator& allocator) noexcept {
     live_.Reset();
     frozen_.Reset();
-    if (!snapshot) {
+    if (!node || !snapshot) {
         live_ = node;
         return Result<void>::Success();
     }
