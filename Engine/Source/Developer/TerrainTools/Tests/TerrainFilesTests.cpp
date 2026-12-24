@@ -1,4 +1,5 @@
 // 지형 높이 파일의 형식과 타일(Docs/Design/Terrain 7.9.5절).
+#include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
 
 #include "TerrainFileTestFolder.h"
@@ -326,6 +327,39 @@ TEST(TerrainFiles_RefusesBrokenTiles) {
     OpenedHeights none(folder.allocator);
     OpenHeights(folder, "E_x<x>_y<y>.r16", false, none);
     CHECK(none.report.error == ErrorCode::NotFound);
+}
+
+// 지금 쓴 격자 밖에 남은 타일이다. 행 우선으로 첫 파일을 준다.
+TEST(TerrainFiles_FindsTilesOutside) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    for (const StringView name : {"A_x0_y0.r16", "A_x1_y0.r16", "A_x10_y0.r16", "A_x2_y0.r16",
+                                  "A_x0_y1.r16", "A_x-1_y0.r16", "A_x9_y9.json", "B_x9_y9.r16"}) {
+        REQUIRE(WriteTile(folder, name, 1));
+    }
+
+    String pattern(folder.allocator);
+    REQUIRE(pattern.TryAssign(folder.Path("A_x<x>_y<y>.r16")));
+    const auto finds = [&](IntVec2 count, StringView name) noexcept {
+        String found(folder.allocator);
+        CHECK(TerrainFileTiles::FindOutside(FileTestFolder::Files(), pattern.View(), count, found));
+        return name.IsEmpty() ? found.IsEmpty() : found.View().EndsWith(name);
+    };
+    CHECK(finds(IntVec2(11, 2), {}));
+    CHECK(finds(IntVec2(2, 2), "A_x2_y0.r16"));
+    CHECK(finds(IntVec2(3, 2), "A_x10_y0.r16"));
+    CHECK(finds(IntVec2(11, 1), "A_x0_y1.r16"));
+
+    // 폴더가 없으면 남은 것도 없다.
+    String found(folder.allocator);
+    CHECK(TerrainFileTiles::FindOutside(FileTestFolder::Files(),
+                                        folder.Path("None/A_x<x>_y<y>.r16"), IntVec2(1, 1), found));
+    CHECK(found.IsEmpty());
+    for (const StringView name : {"A.r16", "A_x<x>.r16"}) {
+        const auto refused = TerrainFileTiles::FindOutside(FileTestFolder::Files(),
+                                                           folder.Path(name), IntVec2(1, 1), found);
+        CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
+    }
 }
 
 // 세로줄마다 너비가, 가로줄마다 높이가 다를 수 있다(region마다의 파일 — 9.8.6절).

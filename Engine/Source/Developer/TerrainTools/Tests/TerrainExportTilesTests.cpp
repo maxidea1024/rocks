@@ -119,6 +119,8 @@ TEST(Terrain_ExportTilesNames) {
     CHECK(path.View() == "D:/My.Maps/Alps_x2_y13.png");
     REQUIRE(TerrainExportTiles::MakePath("D:/My.Maps/Alps", IntVec2(0, 0), path));
     CHECK(path.View() == "D:/My.Maps/Alps_x0_y0");
+    REQUIRE(TerrainExportTiles::MakePattern("D:/My.Maps/Alps.png", path));
+    CHECK(path.View() == "D:/My.Maps/Alps_x<x>_y<y>.png");
 
     struct Case {
         StringView file;
@@ -135,6 +137,8 @@ TEST(Terrain_ExportTilesNames) {
                           {"Alps_x2y2.png", "Alps_x2y2.png"},
                           {"D:/Maps_x0_y0/Alps.png", "D:/Maps_x0_y0/Alps.png"},
                           {"D:/Maps/_x0_y0.png", "D:/Maps/_x0_y0.png"},
+                          // 나눌 수 없는 경로는 그대로다.
+                          {"\\\\?\\D:\\Alps_x0_y0.png", "\\\\?\\D:\\Alps_x0_y0.png"},
                           {"", ""}};
     for (const Case& one : cases) {
         REQUIRE(TerrainExportTiles::RemovePosition(one.file, path));

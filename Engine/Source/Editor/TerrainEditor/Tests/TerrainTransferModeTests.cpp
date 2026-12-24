@@ -496,6 +496,17 @@ TEST(TerrainTransferMode_ExportRegions) {
     REQUIRE(scene.ReadImage("Flip_x<x>_y<y>.png", joined));
     CHECK(!TransferScene::IsSame(joined, layer));
 
+    // 격자를 키우면 앞서 쓴 타일이 남는다. 지우지 않고 알린다.
+    REQUIRE(scene.SetFlag(TransferTestFlipField, false) && scene.Divide(2));
+    mode.ChooseExportFile(scene.folder.Path("Out.png"));
+    REQUIRE(mode.CanExportFiles());
+    mode.ExportFiles();
+    scene.FinishImport();
+    CHECK(scene.ShowsNotice(ui::NoticeKind::Warning, TerrainExportLeftoverText("Out_x2_y0.png")));
+    CHECK(scene.HasFile("Out_x2_y0.png") && mode.CanExportFiles());
+    REQUIRE(scene.ReadImage("Out_x1_y0.png", part));
+    CHECK((part.size == TerrainFileSize{8, 15}));
+
     // 파일 하나로 쓰기와, region이 없는 지형이다.
     REQUIRE(scene.SetFlag(TransferTestSingleField, true));
     mode.ChooseExportFile(scene.folder.Path("One.png"));

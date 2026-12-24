@@ -31,6 +31,12 @@ struct ROCKS_TERRAINTOOLS_API TerrainFileTiles {
     static TerrainFileReport Find(platform::FileSystem& files, StringView path, bool flipY,
                                   Array<TerrainFileTile>& tiles, IntVec2& count) noexcept;
 
+    // path의 타일 가운데 count 격자의 밖에 있는 첫 파일(행 우선)의 경로를 found에 준다. 없으면
+    // found는 비어 있다. 더 큰 격자로 쓴 파일이 폴더에 남았는지 볼 때 쓴다: 함께 가져오면 섞인다.
+    // 두 축의 자리 표시가 없는 path는 InvalidArgument다. 오류: 폴더를 읽지 못함, 할당 실패.
+    static Result<void> FindOutside(platform::FileSystem& files, StringView path, IntVec2 count,
+                                    String& found) noexcept;
+
     // 고른 파일이 타일 가운데 하나면(이름이 x0_y0이나 u1_v1 꼴이고 이웃 타일이 있다) 자리 표시가 든
     // 경로를 pattern에 준다. 아니면 pattern은 비어 있다. 축마다 가장 작은 수가 0이면 0부터 세는
     // 표시, 아니면 1부터 세는 표시다. 빠진 타일이 있는지는 Find가 알린다. 오류: 폴더를 읽지 못함,

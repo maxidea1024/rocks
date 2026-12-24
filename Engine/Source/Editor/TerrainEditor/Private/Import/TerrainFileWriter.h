@@ -75,11 +75,16 @@ public:
     // OutOfMemory.
     Result<void> Add(TerrainSampleExport<uint16>&& file) noexcept;
     Result<void> Add(TerrainSampleExport<uint8>&& file) noexcept;
-    // 모두 더했다. 남은 쓰기는 작업 스레드가 끝낸다.
-    void End() noexcept;
+    // 모두 더했다. 남은 쓰기는 작업 스레드가 끝낸다. note는 path 파일의 주의이고, 쓴 파일에 실패도
+    // 주의도 없을 때 결과가 된다.
+    void End(TerrainFileReport&& note = {}, StringView path = {}) noexcept;
     // 더 더하지 못하게 되었다. 더한 것을 다 쓸 때까지 기다리고 결과를 버린다. 이미 쓴 파일은
     // 남는다.
     void Abandon() noexcept;
+
+    platform::FileSystem& Files() const noexcept {
+        return files_;
+    }
 
     // Begin부터, 끝난 쓰기를 Update나 Finish가 결과로 옮길 때까지다.
     bool IsWriting() const noexcept {
@@ -122,6 +127,8 @@ private:
     Result<void> AddFile(TerrainSampleExport<TSample>&& file) noexcept;
     // 앞에서부터 끝난 것을 뺀다.
     void DropWritten() noexcept;
+    // 다 썼다. End의 주의를 결과에 합친다.
+    void Close() noexcept;
     // 가장 앞의 것이 끝나기를 기다렸다가 뺀다.
     void WaitForFirst() noexcept;
     void DropFirst() noexcept;

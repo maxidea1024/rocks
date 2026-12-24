@@ -45,6 +45,9 @@ struct TerrainFileWriter::Writing {
     TerrainFileReport report;
     // report의 파일의 경로다.
     String reported{TerrainAllocator()};
+    // End가 준 주의와 그 파일이다. 만든 스레드만 쓴다.
+    TerrainFileReport note;
+    String noted{TerrainAllocator()};
 };
 
 TerrainFileWriter::TerrainFileWriter(platform::FileSystem& files, usize maxHeldBytes) noexcept
@@ -204,9 +207,12 @@ Result<void> TerrainFileWriter::AddFile(TerrainSampleExport<TSample>&& file) noe
     return Result<void>::Success();
 }
 
-void TerrainFileWriter::End() noexcept {
+void TerrainFileWriter::End(TerrainFileReport&& note, StringView path) noexcept {
     ROCKS_ASSERT(isOpen_);
     isOpen_ = false;
+    writing_->note = Move(note);
+    // 담지 못하면 첫 파일의 이름으로 알린다. 글에는 맞는 이름이 있다.
+    (void)writing_->noted.TryAssign(path);
 }
 
 void TerrainFileWriter::Abandon() noexcept {
@@ -216,6 +222,16 @@ void TerrainFileWriter::Abandon() noexcept {
 }
 
 // --- 끝
+
+void TerrainFileWriter::Close() noexcept {
+    isActive_ = false;
+    Writing& done = *writing_;
+    if (done.report.outcome == TerrainFileOutcome::Success &&
+        done.note.outcome != TerrainFileOutcome::Success) {
+        done.report = Move(done.note);
+        done.reported = Move(done.noted);
+    }
+}
 
 void TerrainFileWriter::DropFirst() noexcept {
     heldBytes_ -= pending_[0].bytes;
@@ -261,7 +277,7 @@ bool TerrainFileWriter::Update() noexcept {
         return false;
     }
 
-    isActive_ = false;
+    Close();
     return true;
 }
 
@@ -275,7 +291,7 @@ bool TerrainFileWriter::Finish() noexcept {
         WaitForFirst();
     }
 
-    isActive_ = false;
+    Close();
     return true;
 }
 

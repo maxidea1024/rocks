@@ -40,6 +40,23 @@ bool RemoveExportTileNumber(StringView text, StringView mark, usize& end) noexce
     return true;
 }
 
+// file의 확장자 앞에 suffix를 넣는다.
+Result<void> InsertExportTileSuffix(StringView file, StringView suffix, String& path) noexcept {
+    const auto stem = ExportTileStem(file);
+    if (!stem) {
+        return Result<void>::Failure(stem.Error());
+    }
+
+    const usize stemBytes = stem.Value().ByteCount();
+    auto made = path.TryAssign(stem.Value());
+    if (made) {
+        made = path.TryAppend(suffix);
+    }
+
+    return made ? path.TryAppend(StringView(file.Data() + stemBytes, file.ByteCount() - stemBytes))
+                : Move(made);
+}
+
 } // namespace
 
 Result<void> TerrainExportTiles::Split(const IntRect& extent, const TerrainRegionGrid& grid,
@@ -88,30 +105,23 @@ Result<void> TerrainExportTiles::Split(const IntRect& extent, const TerrainRegio
 
 Result<void> TerrainExportTiles::MakePath(StringView file, IntVec2 position,
                                           String& path) noexcept {
-    const auto stem = ExportTileStem(file);
-    if (!stem) {
-        return Result<void>::Failure(stem.Error());
-    }
-
     StringBuilder<ExportTileSuffixBytes> suffix(TerrainAllocator());
     if (auto written = suffix.TryAppendFormat("_x{}_y{}", position.x, position.y); !written) {
         return written;
     }
 
-    const usize stemBytes = stem.Value().ByteCount();
-    auto made = path.TryAssign(stem.Value());
-    if (made) {
-        made = path.TryAppend(suffix.View());
-    }
+    return InsertExportTileSuffix(file, suffix.View(), path);
+}
 
-    return made ? path.TryAppend(StringView(file.Data() + stemBytes, file.ByteCount() - stemBytes))
-                : Move(made);
+Result<void> TerrainExportTiles::MakePattern(StringView file, String& path) noexcept {
+    return InsertExportTileSuffix(file, "_x<x>_y<y>", path);
 }
 
 Result<void> TerrainExportTiles::RemovePosition(StringView file, String& out) noexcept {
+    // 나눌 수 없는 경로는 여는 쪽이 까닭을 알린다.
     const auto stem = ExportTileStem(file);
     if (!stem) {
-        return Result<void>::Failure(stem.Error());
+        return out.TryAssign(file);
     }
 
     const usize stemBytes = stem.Value().ByteCount();

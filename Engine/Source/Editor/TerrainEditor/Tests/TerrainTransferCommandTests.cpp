@@ -25,6 +25,7 @@ namespace {
 constexpr uint16 CommandOtherHeight = 25000;
 // 지형보다 작은 파일의 한 변이다.
 constexpr int32 CommandSmallSide = 8;
+constexpr StringView CommandBaseLayer("--layer=Base");
 // 지형 밖의 자리다.
 constexpr int32 CommandOutside = 100000;
 
@@ -198,19 +199,29 @@ TEST(TerrainTransferCommand_ExportsRegions) {
     }
 
     REQUIRE(scene.SaveAndClose());
-    const TerrainHeightImage before = scene.SavedHeights(OpsBase);
+    // 자리마다 다른 값이어야 타일의 자리와 뒤집기가 틀렸을 때 드러난다.
+    TerrainHeightImage before = scene.SavedHeights(OpsBase);
+    for (usize index = 0; index < before.values.Size(); ++index) {
+        before.values[index] = static_cast<uint16>(CommandHeight + index * 7);
+    }
+
+    const StringView pattern = scene.folder.Path("Pattern.png");
+    REQUIRE(!TerrainHeightFile::Write(ImportTestFolder::Files(), pattern,
+                                      scene.service.FileFormats().FindHeight(pattern), before)
+                 .IsError());
+    REQUIRE(scene.Import(CommandLevel, scene.File("Pattern.png"), CommandBaseLayer) == CommandDone);
     for (const bool flipY : {false, true}) {
         const StringView name = flipY ? StringView("Flip") : StringView("Tile");
-        CHECK((flipY ? scene.Export(CommandLevel, scene.File("Flip.r16"),
+        CHECK((flipY ? scene.Export(CommandLevel, scene.File("Flip.r16"), CommandBaseLayer,
                                     StringView("--per-region"), StringView("--flip-y"))
-                     : scene.Export(CommandLevel, scene.File("Tile.r16"),
+                     : scene.Export(CommandLevel, scene.File("Tile.r16"), CommandBaseLayer,
                                     StringView("--per-region"))) == CommandDone);
         CHECK(scene.capture.out.View().Contains("and 3 more", StringComparison::CaseSensitive));
         CHECK(scene.capture.out.View().Contains(name, StringComparison::CaseSensitive));
-        CHECK((flipY
-                   ? scene.Import(CommandLevel, scene.File("Flip_x<x>_y<y>.r16"),
-                                  StringView("--flip-y"))
-                   : scene.Import(CommandLevel, scene.File("Tile_x<x>_y<y>.r16"))) == CommandDone);
+        CHECK((flipY ? scene.Import(CommandLevel, scene.File("Flip_x<x>_y<y>.r16"),
+                                    CommandBaseLayer, StringView("--flip-y"))
+                     : scene.Import(CommandLevel, scene.File("Tile_x<x>_y<y>.r16"),
+                                    CommandBaseLayer)) == CommandDone);
         CHECK(scene.capture.out.View().Contains("the level was not saved",
                                                 StringComparison::CaseSensitive));
     }
@@ -220,6 +231,17 @@ TEST(TerrainTransferCommand_ExportsRegions) {
     for (usize index = 0; index < before.values.Size(); ++index) {
         REQUIRE(joined.values[index] == before.values[index]);
     }
+
+    // 뒤집은 이름을 그대로 읽으면 줄이 섞인다.
+    const TerrainHeightImage mixed = scene.ReadFile("Flip_x<x>_y<y>.r16");
+    REQUIRE(mixed.size == before.size);
+    CHECK(mixed.values[0] != before.values[0]);
+
+    // 앞서 더 크게 나눈 타일이 남았으면 쓰고 나서 알린다.
+    REQUIRE(scene.folder.WriteHeights("Tile_x5_y0.r16", CommandSmallSide, CommandHeight));
+    CHECK(scene.Export(CommandLevel, scene.File("Tile.r16"), CommandBaseLayer,
+                       StringView("--per-region")) == CommandDone);
+    CHECK(scene.Said("Tile_x5_y0.r16") && scene.Said("earlier export"));
 
     CHECK(scene.EditorErrors() == 0);
 }

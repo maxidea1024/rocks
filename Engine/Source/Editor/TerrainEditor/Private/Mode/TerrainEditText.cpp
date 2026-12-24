@@ -167,6 +167,10 @@ constexpr TextLiteral ExportNoticeClash =
 constexpr TextLiteral ExportNoticeFailed =
     Loc("TerrainEditor.Transfer.ExportFailed",
         "The terrain could not be exported. The log has the reason.");
+constexpr TextLiteral ExportNoticeLeftover =
+    Loc("TerrainEditor.Transfer.ExportLeftover",
+        "The terrain was exported, but the folder still has \"{File}\" from an earlier export that "
+        "had more tiles. Delete the old tiles, or importing the tiles together will mix them.");
 constexpr TextLiteral ExportNoticeFormat =
     Loc("TerrainEditor.Transfer.ExportFormat",
         "The terrain cannot be written to a file with this extension.");
@@ -475,6 +479,10 @@ Text TerrainFileReasonText(StringView file, Text&& reason) noexcept {
 
 Text TerrainExportFailedText() noexcept {
     return Text(ExportNoticeFailed);
+}
+
+Text TerrainExportLeftoverText(StringView file) noexcept {
+    return ExportNoticeLeftover.Format({{"File", Text::FromValue(file)}});
 }
 
 Text TerrainImportedText(StringView file, usize count) noexcept {

@@ -201,6 +201,35 @@ TerrainFileReport TerrainFileTiles::Find(platform::FileSystem& files, StringView
     return {};
 }
 
+Result<void> TerrainFileTiles::FindOutside(platform::FileSystem& files, StringView path,
+                                           IntVec2 count, String& found) noexcept {
+    found.Clear();
+    const TerrainTileName name = TerrainTileName::Parse(TileFileName(path));
+    if (!name.HasBothAxes()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto parts = SplitTilePath(path);
+    if (!parts) {
+        return Result<void>::Failure(parts.Error());
+    }
+
+    Array<TerrainFileTile> tiles(TerrainAllocator());
+    if (auto collected = CollectTiles(files, parts.Value().directory, name, tiles); !collected) {
+        return collected;
+    }
+
+    const TerrainFileTile* first = nullptr;
+    for (const TerrainFileTile& tile : tiles) {
+        const bool isOutside = tile.position.x >= count.x || tile.position.y >= count.y;
+        if (isOutside && (first == nullptr || IsTileBefore(tile, *first))) {
+            first = &tile;
+        }
+    }
+
+    return first != nullptr ? found.TryAssign(first->path.View()) : Result<void>::Success();
+}
+
 namespace {
 
 struct TileNumber {

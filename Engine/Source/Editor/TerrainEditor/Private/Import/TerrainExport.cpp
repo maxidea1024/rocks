@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Mode/TerrainEditText.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainToolTarget.h"
 #include "TerrainExportRequest.h"
@@ -13,10 +14,13 @@
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
+#include <Platform/File.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
+#include <TerrainTools/Files/TerrainFileReport.h>
 #include <TerrainTools/Files/TerrainFileSize.h>
+#include <TerrainTools/Files/TerrainFileTiles.h>
 #include <TerrainTools/World/TerrainExportTiles.h>
 #include <TerrainTools/World/TerrainImageReader.h>
 
@@ -120,6 +124,47 @@ Result<void> ExportWriteFiles(const TerrainExportRequest& request, TerrainImageR
     return Result<void>::Success();
 }
 
+// files 가운데 count 격자보다 큰 타일이 폴더에 남은 첫 파일을 found에 준다. 없으면 비어 있다.
+template <class TSample>
+void ExportFindLeftover(platform::FileSystem& system,
+                        Span<const TerrainSampleExport<TSample>> files, IntVec2 count,
+                        String& found) noexcept {
+    String pattern(TerrainAllocator());
+    for (usize index = 0; found.IsEmpty() && index < files.Size(); ++index) {
+        auto looked = TerrainExportTiles::MakePattern(files[index].path.View(), pattern);
+        if (looked) {
+            looked = TerrainFileTiles::FindOutside(system, pattern.View(), count, found);
+        }
+
+        if (!looked) {
+            Log::Warning(LogTerrainEditor,
+                         "The folder of {File} could not be checked for the tiles of an earlier "
+                         "export: {Error}",
+                         files[index].path.View(), ErrorCodeName(looked.Error()));
+        }
+    }
+}
+
+// 함께 가져오면 섞일 타일이 남았으면 주의와 함께 끝낸다.
+void ExportEnd(const TerrainExportRequest& request, IntVec2 count,
+               TerrainFileWriter& writer) noexcept {
+    String found(TerrainAllocator());
+    if (request.grid.HasRegions()) {
+        platform::FileSystem& system = writer.Files();
+        ExportFindLeftover(system, request.files.heights.View(), count, found);
+        ExportFindLeftover(system, request.files.weights.View(), count, found);
+    }
+
+    if (found.IsEmpty()) {
+        writer.End();
+        return;
+    }
+
+    writer.End(
+        TerrainFileReport::Warning(TerrainExportLeftoverText(TerrainFileDisplayName(found.View()))),
+        found.View());
+}
+
 } // namespace
 
 Result<IntVec2> StartTerrainExport(TerrainToolTarget& target, const TerrainExportRequest& request,
@@ -147,7 +192,10 @@ Result<IntVec2> StartTerrainExport(TerrainToolTarget& target, const TerrainExpor
     Array<TerrainExportTile> tiles(TerrainAllocator());
     auto ready =
         TerrainExportTiles::Split(extent, request.grid, target.ComponentSizeQuads(), tiles);
+    IntVec2 count;
     if (ready) {
+        // 행 우선이라 마지막 타일이 끝이다.
+        count = tiles.Last().position + IntVec2(1, 1);
         ready = ExportNumberTiles(request, tiles);
     }
 
@@ -172,7 +220,7 @@ Result<IntVec2> StartTerrainExport(TerrainToolTarget& target, const TerrainExpor
         return Started::Failure(written.Error());
     }
 
-    writer.End();
+    ExportEnd(request, count, writer);
     return Started::Success(IntVec2(extent.max.x - extent.min.x, extent.max.y - extent.min.y));
 }
 

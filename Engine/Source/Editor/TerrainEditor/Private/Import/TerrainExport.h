@@ -27,8 +27,11 @@ struct TerrainExportRequest;
 // - 쓰는 중이면 Busy, 끝내지 못한 병합이 있으면 NotReady
 // - 파일이 없거나 layers의 수가 다르면 InvalidArgument
 // - 파일 하나의 한 변이 TerrainFileSize의 상한보다 길면 CapacityExceeded(Error 로그)
-// - TerrainImageReader::Open의 오류, 할당 실패 OutOfMemory. 할당 실패면 앞의 파일은 이미 썼을 수
-//   있다.
+// - TerrainImageReader::Open의 오류, 할당 실패 OutOfMemory. 쓰기 시작한 뒤에 할당하지 못하면 앞의
+//   파일은 이미 썼을 수 있다.
+//
+// 나눠 쓰는 폴더에 앞서 더 크게 나눈 타일이 남아 있으면 writer의 결과가 Warning이다. 지우지는
+// 않는다.
 Result<IntVec2> StartTerrainExport(TerrainToolTarget& target, const TerrainExportRequest& request,
                                    TerrainFileWriter& writer) noexcept;
 

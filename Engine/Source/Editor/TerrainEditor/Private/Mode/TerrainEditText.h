@@ -49,6 +49,8 @@ StringView TerrainFileDisplayName(StringView path) noexcept;
 Text TerrainExportingText(StringView file, usize count = 1) noexcept;
 Text TerrainExportedText(StringView file, usize count = 1) noexcept;
 Text TerrainExportFailedText() noexcept;
+// 다 썼지만 앞서 더 크게 나눠 쓴 타일이 폴더에 남아 있다. file은 그 첫 이름이다.
+Text TerrainExportLeftoverText(StringView file) noexcept;
 // 고른 파일들을 쓸 수 없는 까닭이다. None이면 빈 글이다.
 Text TerrainExportProblemText(TerrainExportProblem problem) noexcept;
 // 복사본을 내보낼 파일을 묻는 동안 복사본이 바뀌었다.

@@ -113,7 +113,7 @@ Result<int32> WriteExportFiles(const TerrainCommandReport& report,
     TerrainFileWriter writer(platform::PhysicalFileSystem());
     const auto started = StartTerrainExport(target.Tool(), request, writer);
     if (!started) {
-        return report.Failed("the values of '{}' could not be read ({})", target.TerrainName(),
+        return report.Failed("the terrain '{}' could not be exported ({})", target.TerrainName(),
                              ErrorCodeName(started.Error()));
     }
 

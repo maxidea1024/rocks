@@ -335,8 +335,9 @@ TEST(TerrainLayerTransfer_ExportRegions) {
     REQUIRE(scene.StartLayerTransfer(env));
     TerrainEditMode& mode = *scene.Mode();
     const TerrainWeightImage grass = LayerTransferScene::Weights(TransferTestExtent, 3);
-    REQUIRE(scene.WriteWeights("Grass.png", grass));
-    mode.SetUsesHeightmapFile(false);
+    REQUIRE(scene.WriteWeights("Grass.png", grass) &&
+            scene.WriteImage("Peak.png", TransferScene::Pattern(TransferTestExtent)));
+    REQUIRE(scene.Choose("Peak.png"));
     scene.ChooseLayer("Grass", "Grass.png");
     scene.Import();
     REQUIRE(scene.Divide(1));

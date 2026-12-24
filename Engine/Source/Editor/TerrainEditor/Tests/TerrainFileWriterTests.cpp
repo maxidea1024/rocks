@@ -243,6 +243,27 @@ TEST(TerrainFileWriter_WritesOneByOne) {
         }
     }
 
+    // 끝낼 때 준 주의는 실패가 없을 때 결과가 된다.
+    {
+        TerrainFileWriter noted(ImportTestFolder::Files());
+        REQUIRE(noted.Begin(1, "First") && add(noted, 1));
+        noted.End(TerrainFileReport::Warning(Text::FromValue("Old")), "Old.held");
+        CHECK(noted.Finish() && noted.Path() == "Old.held" &&
+              noted.Report().outcome == TerrainFileOutcome::Warning);
+        TerrainSampleExport<uint16> bad;
+        REQUIRE(noted.Begin(1, "First") && bad.path.TryAssign("Bad.held"));
+        bad.format = TerrainHeightFormatRef(scene.format);
+        bad.image = WriterScene::Image(0);
+        bad.image.size = {};
+        REQUIRE(noted.Add(Move(bad)));
+        noted.End(TerrainFileReport::Warning(Text::FromValue("Old")), "Old.held");
+        CHECK(noted.Finish() && noted.Path() == "Bad.held" && noted.Report().IsError());
+        REQUIRE(noted.Begin(1, "First") && add(noted, 1));
+        noted.End();
+        CHECK(noted.Finish() && noted.Path() == "First" &&
+              noted.Report().outcome == TerrainFileOutcome::Success);
+    }
+
     // 도중에 그만두면 더한 것까지 쓰고 결과는 없다. 다음 묶음을 받는다.
     TerrainFileWriter writer(ImportTestFolder::Files());
     REQUIRE(writer.Begin(3, "None") && add(writer, 7));

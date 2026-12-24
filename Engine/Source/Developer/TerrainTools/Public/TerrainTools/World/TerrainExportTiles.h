@@ -35,9 +35,13 @@ struct ROCKS_TERRAINTOOLS_API TerrainExportTiles {
     // 한다. 오류: 경로가 아니면 그 오류, 할당 실패 OutOfMemory.
     static Result<void> MakePath(StringView file, IntVec2 position, String& path) noexcept;
 
+    // file의 타일을 모두 가리키는 이름을 path에 준다(TerrainFileTiles): `Alps.png` →
+    // `Alps_x<x>_y<y>.png`. 나머지는 MakePath와 같다.
+    static Result<void> MakePattern(StringView file, String& path) noexcept;
+
     // file의 이름이 타일 하나의 것이면 그 끝을 뗀다: `Alps_x2_y0.png` → `Alps.png`(UE
-    // FormatFilename). 쓴 타일을 골라 다시 내보낼 때 쓴다. 아니면 그대로 복사한다. 오류는
-    // MakePath와 같다.
+    // FormatFilename). 쓴 타일을 골라 다시 내보낼 때 쓴다. 아니거나 나눌 수 없는 경로면
+    // 그대로 복사한다. 오류: 할당 실패 OutOfMemory.
     static Result<void> RemovePosition(StringView file, String& out) noexcept;
 };
 
