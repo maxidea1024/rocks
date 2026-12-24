@@ -355,6 +355,12 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
         // 등록되지 않은 component(등록 거부로 파괴 대기)는 넣지 않는다.
         if (placement.Value().registered) {
             AddComponent(info, handle, component, placement.Value().sectionBase);
+#if ROCKS_WITH_EDITOR_DATA
+            (void)world.With<TerrainComponent>(component,
+                                               [this, &info](TerrainComponent& value) noexcept {
+                                                   TakeSavedPendingMerge(info, value);
+                                               });
+#endif
         }
     }
 
@@ -438,6 +444,21 @@ void TerrainWorldSubsystem::UnregisterProxy(TerrainProxy& proxy) noexcept {
 }
 
 void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    // 남은 예약을 component에 되돌린다. 파괴된 component는 빌릴 수 없고 예약도 함께 사라진다.
+    if (info.fullMerge_ != TerrainMergeKind::None || info.mergeRequests_.Count() != 0) {
+        info.components_.ForEach(
+            [&](const uint64, const TerrainInfo::ComponentEntry& value) noexcept {
+                if (value.proxy == proxy) {
+                    (void)world_->With<TerrainComponent>(
+                        value.component, [this, &info](TerrainComponent& component) noexcept {
+                            KeepPendingMerge(info, component);
+                        });
+                }
+            });
+    }
+#endif
+
     // 그 proxy가 가진 칸을 모두 뺀다. 해제 hook 때 World는 component를 이미 파괴 대기로 두어
     // TerrainComponents가 비므로 칸 테이블의 proxy로 찾는다.
     auto erased = info.components_.EraseIf(
@@ -599,6 +620,9 @@ void TerrainWorldSubsystem::RegisterComponent(TerrainComponent& component) noexc
 
     if (TerrainInfo* info = FindMutableInfo(entry->guid)) {
         AddComponent(*info, owner, component.Handle(), component.sectionBase);
+#if ROCKS_WITH_EDITOR_DATA
+        TakeSavedPendingMerge(*info, component);
+#endif
     }
 }
 
@@ -609,6 +633,9 @@ void TerrainWorldSubsystem::UnregisterComponent(TerrainComponent& component) noe
     }
 
     if (TerrainInfo* info = FindMutableInfo(entry->guid)) {
+#if ROCKS_WITH_EDITOR_DATA
+        KeepPendingMerge(*info, component);
+#endif
         RemoveComponent(*info, component.Handle());
     }
 }
@@ -881,6 +908,53 @@ void TerrainWorldSubsystem::RemoveCollisionComponent(TerrainInfo& info,
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+TerrainMergeKind
+TerrainWorldSubsystem::PendingMergeOf(const TerrainComponent& component) const noexcept {
+    const ProxyEntry* entry = proxies_.Find(component.GetOwner());
+    const TerrainInfo* info = entry != nullptr ? FindInfo(entry->guid) : nullptr;
+    if (info == nullptr || info->componentKeys_.Find(component.Handle()) == nullptr) {
+        return TerrainMergeKind::None;
+    }
+
+    const TerrainMergeKind* own = info->mergeRequests_.Find(component.Handle());
+    return own != nullptr ? info->fullMerge_ | *own : info->fullMerge_;
+}
+
+void TerrainWorldSubsystem::TakeSavedPendingMerge(TerrainInfo& info,
+                                                  TerrainComponent& component) noexcept {
+    TerrainComponentEditData* data = component.EditData();
+    if (data == nullptr || data->merged.pending == TerrainMergeKind::None ||
+        info.componentKeys_.Find(component.Handle()) == nullptr) {
+        return;
+    }
+
+    if (auto requested = RequestMerge(info.TerrainGuid(), component.Handle(), data->merged.pending);
+        !requested) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain component at section ({X}, {Y}) was saved with an unfinished merge "
+                   "that could not be requested again: {Error}",
+                   component.sectionBase.x, component.sectionBase.y,
+                   ErrorCodeName(requested.Error()));
+        return;
+    }
+
+    data->merged.pending = TerrainMergeKind::None;
+}
+
+void TerrainWorldSubsystem::KeepPendingMerge(const TerrainInfo& info,
+                                             TerrainComponent& component) noexcept {
+    TerrainComponentEditData* data = component.EditData();
+    if (data == nullptr || info.componentKeys_.Find(component.Handle()) == nullptr) {
+        return;
+    }
+
+    if (const TerrainMergeKind* own = info.mergeRequests_.Find(component.Handle())) {
+        data->merged.pending = data->merged.pending | *own;
+    }
+
+    data->merged.pending = data->merged.pending | info.fullMerge_;
+}
+
 Result<void> TerrainWorldSubsystem::RequestMerge(const Guid& terrainGuid, ObjectHandle component,
                                                  TerrainMergeKind kind) noexcept {
     if (!IsValidTerrainMergeKind(kind)) {

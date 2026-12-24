@@ -1,4 +1,4 @@
-// component 편집 원천의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 1)").
+// component 편집 소스의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 2)").
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -16,9 +16,8 @@ namespace {
 
 constexpr usize EditDataMagicSize = 4;
 constexpr uint8 EditDataMagic[EditDataMagicSize] = {'T', 'N', 'E', 'D'};
-constexpr uint16 EditDataReserved = 0;
 
-// 평면 표지 bit다(edit layer: height alpha 있음, 칠 layer: alpha 있음).
+// 평면 마커 bit다(edit layer: height alpha 있음, 칠 layer: alpha 있음).
 constexpr uint8 EditPlaneHasAlpha = 1u << 0;
 constexpr uint8 EditPlaneKnownFlags = EditPlaneHasAlpha;
 
@@ -78,7 +77,7 @@ Result<void> ReadEditPlane8(ByteReader& reader, usize count, Array<uint8>& plane
     return Result<void>::Success();
 }
 
-// 평면 표지 byte를 읽는다. 알 수 없는 bit가 있으면 CorruptData다.
+// 평면 마커 byte를 읽는다. 알 수 없는 bit가 있으면 CorruptData다.
 Result<bool> ReadEditPlaneFlags(ByteReader& reader) noexcept {
     const uint8 flags = reader.ReadU8();
     if (reader.Failed() || (flags & ~EditPlaneKnownFlags) != 0) {
@@ -201,7 +200,13 @@ Result<void> ReadEditNeighbors(ByteReader& reader, int32 componentSizeQuads,
 } // namespace
 
 Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& data,
-                                             Array<uint8>& output) noexcept {
+                                             Array<uint8>& output,
+                                             TerrainMergeKind pending) noexcept {
+    const uint16 pendingBits = static_cast<uint16>(data.merged.pending | pending);
+    if (!IsKnownTerrainMergeKind(pendingBits)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (auto valid = data.Validate(); !valid) {
         return valid;
     }
@@ -220,7 +225,7 @@ Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& dat
     ByteWriter writer(output);
     writer.WriteBytes(Span<const uint8>(EditDataMagic));
     writer.WriteU16LE(Version);
-    writer.WriteU16LE(EditDataReserved);
+    writer.WriteU16LE(pendingBits);
     writer.WriteU32LE(static_cast<uint32>(data.componentSizeQuads));
     writer.WriteU32LE(static_cast<uint32>(data.layers.Size()));
     for (const TerrainEditLayerData& layer : data.layers) {
@@ -283,7 +288,7 @@ Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8
     }
 
     const uint16 version = reader.ReadU16LE();
-    const uint16 reserved = reader.ReadU16LE();
+    const uint16 pending = reader.ReadU16LE();
     const int32 componentSizeQuads = static_cast<int32>(reader.ReadU32LE());
     if (reader.Failed() || version == 0) {
         return ReadResult::Failure(ErrorCode::CorruptData);
@@ -293,7 +298,7 @@ Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8
         return ReadResult::Failure(ErrorCode::Unsupported);
     }
 
-    if (reserved != EditDataReserved ||
+    if (!IsKnownTerrainMergeKind(pending) ||
         !TerrainSizing::IsValidComponentSizeQuads(componentSizeQuads)) {
         return ReadResult::Failure(ErrorCode::CorruptData);
     }
@@ -317,6 +322,7 @@ Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8
         return ReadResult::Failure(ErrorCode::CorruptData);
     }
 
+    data.merged.pending = static_cast<TerrainMergeKind>(pending);
     // 길이는 위에서 맞췄으므로 남는 위반은 null·겹친 GUID·layerInfo다. 겹침 검사의 할당 실패는
     // 데이터 손상이 아니므로 OutOfMemory 그대로 낸다.
     if (auto valid = data.Validate(); !valid) {

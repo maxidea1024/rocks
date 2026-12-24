@@ -114,6 +114,7 @@ void TerrainWorldSubsystem::ComponentEditDataReplaced(TerrainComponent& componen
     if (info != nullptr && info->componentKeys_.Find(component.Handle()) != nullptr) {
         info->DiscardHeightQuery();
         info->NoteEdited(component.Handle());
+        TakeSavedPendingMerge(*info, component);
         ReserveRenderData(*info, component.GetOwner());
     }
 }

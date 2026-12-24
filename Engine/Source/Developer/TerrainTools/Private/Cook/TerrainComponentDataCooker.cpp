@@ -1,0 +1,245 @@
+// TerrainComponent 행 쿠커(Docs/Design/Terrain 9.7.3절).
+#include <Base/Compiler.h>
+
+#include <TerrainTools/Cook/TerrainComponentDataCooker.h>
+
+#include "../TerrainToolsLog.h"
+#include "TerrainCookWarnings.h"
+
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetNugget/NuggetKey.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
+#include <Object/ObjectRegistry.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Components/TerrainCookedComponentData.h>
+#include <Terrain/Edit/TerrainEditDataFormat.h>
+#include <Terrain/Render/TerrainTextureCodec.h>
+#include <Terrain/TerrainAllocator.h>
+#include <Terrain/TerrainEngineAssetIds.h>
+#include <TerrainTools/Cook/TerrainComponentCook.h>
+#include <TerrainTools/RenderData/TerrainComponentTexels.h>
+#include <TerrainTools/World/TerrainLayerInfoTags.h>
+
+namespace rocks {
+
+namespace {
+
+// 색인에서 layer info의 이름을 찾은 결과다. 값은 쿠킹 키에 들어가므로 바꾸지 않는다.
+enum class CookedLayerNameState : uint32 {
+    // 색인에 없는 에셋이다.
+    Missing = 0,
+    // 색인에 있지만 이름 태그가 없다(이름이 없거나, 태그가 생기기 전에 저장했다).
+    Untagged = 1,
+    Known = 2,
+};
+
+struct CookedLayerName {
+    CookedLayerNameState state = CookedLayerNameState::Missing;
+    StringView name;
+};
+
+CookedLayerName FindCookedLayerName(const AssetIndex& index, const AssetId& layerInfo) noexcept {
+    // 구멍 layer의 이름은 코드가 정한다.
+    if (layerInfo == EngineTerrainHoleLayerId) {
+        return CookedLayerName{CookedLayerNameState::Known, EngineTerrainHoleLayerName};
+    }
+
+    auto entry = index.FindById(layerInfo);
+    if (!entry) {
+        return CookedLayerName{};
+    }
+
+    for (const PackageTag& tag : entry.Value()->tags) {
+        if (tag.key.View() == TerrainLayerInfoNameTag) {
+            return CookedLayerName{CookedLayerNameState::Known, tag.value.View()};
+        }
+    }
+
+    return CookedLayerName{CookedLayerNameState::Untagged, StringView()};
+}
+
+// 배치에 적힌 이름을 text에 읽는다. 이름이 없으면 빈 글이다.
+Result<void> CookedAllocationName(NamePool* names, Name name, String& text) noexcept {
+    if (name.IsNone()) {
+        return text.TryAssign(StringView());
+    }
+
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto lease = names->Acquire(name);
+    return lease ? text.TryAssign(lease.Value().View()) : Result<void>::Failure(lease.Error());
+}
+
+// 배치 하나의 layer 이름이 지금도 맞는지 보고 아니면 알린다. saved는 저장된 이름이다.
+Result<void> CookedCheckLayerName(CookContext& context, const LevelComponentCookInput& input,
+                                  IntVec2 section, const AssetId& layerInfo,
+                                  StringView saved) noexcept {
+    const CookedLayerName now = FindCookedLayerName(*input.index, layerInfo);
+    if (now.state == CookedLayerNameState::Missing) {
+        Log::Warning(LogTerrainTools,
+                     "Terrain component at section ({X}, {Y}) paints layer '{Name}' with layer "
+                     "info {Asset}, which is not in the project; its saved weights are cooked",
+                     section.x, section.y, saved, layerInfo);
+        return terrain_tools::PushCookWarning(context, AssetDiagnosticCode::MissingDependency,
+                                              layerInfo);
+    }
+
+    if (EqualsIgnoringAsciiCase(now.name, saved)) {
+        return Result<void>::Success();
+    }
+
+    if (now.state == CookedLayerNameState::Untagged) {
+        Log::Warning(LogTerrainTools,
+                     "Layer info {Asset}, painted as '{Saved}' by the terrain component at section "
+                     "({X}, {Y}), has no name in the project index, so a renamed layer cannot be "
+                     "detected; save the layer info again",
+                     layerInfo, saved, section.x, section.y);
+    } else {
+        Log::Warning(LogTerrainTools,
+                     "Terrain component at section ({X}, {Y}) was merged when layer info {Asset} "
+                     "was named '{Saved}', but it is now named '{Now}'; open the level and save it "
+                     "again so that the terrain material finds the layer",
+                     section.x, section.y, layerInfo, saved, now.name);
+    }
+
+    return terrain_tools::PushCookWarning(context, AssetDiagnosticCode::InvalidSetting, layerInfo);
+}
+
+// 저장한 뒤 이름이 바뀌거나 없어진 칠 layer를 알린다.
+Result<void> CookedCheckLayerNames(CookContext& context, const LevelComponentCookInput& input,
+                                   const TerrainComponent& component) noexcept {
+    String saved(TerrainAllocator());
+    for (const TerrainWeightmapAllocation& allocation : component.weightmapLayerAllocations) {
+        if (auto read = CookedAllocationName(input.registry->Names(), allocation.layerName, saved);
+            !read) {
+            return read;
+        }
+
+        if (auto checked = CookedCheckLayerName(context, input, component.sectionBase,
+                                                allocation.layerInfo.asset, saved.View());
+            !checked) {
+            return checked;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+
+Result<void> CookedComponentRow(CookContext& context, const LevelComponentCookInput& input,
+                                const TerrainComponent& component, Array<uint8>& out) noexcept {
+    // 저장 hook은 편집 데이터가 없는 component에 0 byte를 쓴다.
+    const bool empty = input.row->bytes.IsEmpty();
+    auto edit = empty ? Result<TerrainComponentEditData>::Failure(ErrorCode::NotFound)
+                      : TerrainEditDataFormat::TryRead(input.row->bytes);
+    if (!edit && !empty) {
+        return Result<void>::Failure(edit.Error());
+    }
+
+    // 병합이 남은 채 저장된 값은 편집 소스보다 낡았다(5.4절).
+    if (!edit || edit.Value().merged.pending != TerrainMergeKind::None) {
+        Log::Error(LogTerrainTools,
+                   "Terrain component at section ({X}, {Y}) was saved before its terrain update "
+                   "finished and cannot be cooked; open the level, wait for the terrain update and "
+                   "save it "
+                   "again",
+                   component.sectionBase.x, component.sectionBase.y);
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto texels =
+        TerrainComponentTexels::Create(component.subsectionSizeQuads, component.numSubsections);
+    if (!texels ||
+        component.componentSizeQuads != component.subsectionSizeQuads * component.numSubsections) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (auto checked = CookedCheckLayerNames(context, input, component); !checked) {
+        return checked;
+    }
+
+    auto cooked = TerrainComponentCook::Build(texels.Value(), edit.Value().merged,
+                                              component.weightmapLayerAllocations.View());
+    return cooked ? cooked.Value().TryWrite(out) : Result<void>::Failure(cooked.Error());
+}
+
+#endif
+
+// 노드를 빌려 use(const TerrainComponent&)를 부른다.
+template <class Use>
+Result<void> CookedWithComponent(const LevelComponentCookInput& input, Use&& use) noexcept {
+    auto borrowed = input.registry->Resolve<TerrainComponent>(input.access, input.node);
+    auto component =
+        borrowed ? borrowed.Value().Get() : Result<TerrainComponent*>::Failure(borrowed.Error());
+    return component ? use(static_cast<const TerrainComponent&>(*component.Value()))
+                     : Result<void>::Failure(component.Error());
+}
+
+} // namespace
+
+Result<void> TerrainComponentDataCooker::WriteLevelKey(NuggetKeyWriter& writer,
+                                                       const AssetIndexEntry&,
+                                                       const AssetIndex&) const noexcept {
+    writer.WriteU32(TerrainCookedComponentData::Version);
+    writer.WriteU32(TerrainTextureCodec::Version);
+    return Result<void>::Success();
+}
+
+Result<void>
+TerrainComponentDataCooker::WriteComponentKey(NuggetKeyWriter& writer,
+                                              const LevelComponentCookInput& input) const noexcept {
+    return CookedWithComponent(input, [&](const TerrainComponent& component) noexcept {
+        writer.WriteI64(component.componentSizeQuads);
+        writer.WriteI64(component.subsectionSizeQuads);
+        writer.WriteI64(component.numSubsections);
+        writer.WriteList(component.weightmapLayerAllocations.Size());
+        String saved(TerrainAllocator());
+        for (const TerrainWeightmapAllocation& allocation : component.weightmapLayerAllocations) {
+            if (auto read =
+                    CookedAllocationName(input.registry->Names(), allocation.layerName, saved);
+                !read) {
+                return read;
+            }
+
+            const CookedLayerName now =
+                FindCookedLayerName(*input.index, allocation.layerInfo.asset);
+            writer.WriteGuid(allocation.layerInfo.asset.value);
+            writer.WriteString(saved.View());
+            writer.WriteI64(allocation.textureIndex);
+            writer.WriteI64(allocation.channel);
+            // 이름은 결과 byte에 들지 않지만, 다시 쿠킹해야 낡은 이름을 알릴 수 있다.
+            writer.WriteU32(static_cast<uint32>(now.state));
+            writer.WriteString(now.name);
+        }
+
+        return Result<void>::Success();
+    });
+}
+
+Result<void> TerrainComponentDataCooker::CookComponent(CookContext& context,
+                                                       const LevelComponentCookInput& input,
+                                                       Array<uint8>& out) const noexcept {
+    if (context.profile != nullptr && context.profile->graphicsBackends.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    return CookedWithComponent(input, [&](const TerrainComponent& component) noexcept {
+        return CookedComponentRow(context, input, component, out);
+    });
+#else
+    // 쿠킹은 편집 데이터를 읽는 도구 빌드에서만 돈다.
+    (void)input;
+    (void)out;
+    return Result<void>::Failure(ErrorCode::Unsupported);
+#endif
+}
+
+} // namespace rocks

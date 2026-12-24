@@ -26,6 +26,7 @@
 
 namespace rocks {
 
+class CookedLevelDataReader;
 class NativeEditDataReader;
 class NativeEditDataWriter;
 class RenderTerrainScene;
@@ -300,6 +301,14 @@ public:
     // InvalidArgument, 할당 OutOfMemory). 로그는 부르는 쪽이 남긴다. byte는 읽는 동안만 쓴다.
     Result<void> ReadNativeEditData(NativeEditDataReader& in) noexcept;
 #endif
+
+    // 쿠킹한 레벨이 이 component의 렌더 데이터를 넣는 hook이다(<Object/CookedLevelData.h> — 레벨
+    // 로드가 World에 넣기 전에 부른다. Docs/Design/Terrain 9.7.3절). TerrainTools의 쿠커가 쓴
+    // TerrainCookedComponentData byte를 읽어 SetRenderData로 넣는다. 직접 부르지 않는다.
+    //
+    // 오류(렌더 데이터는 빈 상태다. 로그는 부르는 쪽이 남긴다): TryRead의 오류, 크기나 텍스처나
+    // 배치가 component의 필드와 맞지 않음 CorruptData, 할당 실패 OutOfMemory.
+    Result<void> ReadCookedLevelData(CookedLevelDataReader& in) noexcept;
 
 protected:
     // 등록 규칙(위)을 지난 뒤 기반 등록을 하고, 주인 proxy가 World 지형 색인에 들어 있으면 칸

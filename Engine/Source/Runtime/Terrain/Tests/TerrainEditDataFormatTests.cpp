@@ -1,4 +1,4 @@
-// 편집 원천과 byte 형식 시험(Docs/Design/Terrain 2.3절, 12.1절 "저장"의 형식 부분, 10.1절 TN1a).
+// 편집 소스와 byte 형식 시험(Docs/Design/Terrain 2.3절, 12.1절 "저장"의 형식 부분, 10.1절 TN1a).
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -20,13 +20,13 @@ namespace {
 // 가장 작은 component(7 quad × subsection 1 — 정점 64개)다. 형식 시험은 이 크기로 모든 잘림을 본다.
 constexpr int32 SmallComponentQuads = 7;
 constexpr usize SmallVertexCount = 64;
-// 머리 12 byte(표지 4·판 2·예약 2·CSQ 4)다.
+// 헤더 12 byte(마커 4·판 2·남은 병합 2·CSQ 4)다.
 constexpr usize HeaderSize = 12;
 constexpr usize VersionOffset = 4;
-constexpr usize ReservedOffset = 6;
+constexpr usize PendingOffset = 6;
 constexpr usize ComponentQuadsOffset = 8;
 constexpr usize FirstLayerOffset = HeaderSize + 4;
-// edit layer 하나(height alpha·칠 layer 없음)의 byte 수다: GUID 16 + 표지 1 + 높이 2V + 칠 layer
+// edit layer 하나(height alpha·칠 layer 없음)의 byte 수다: GUID 16 + 마커 1 + 높이 2V + 칠 layer
 // 수 4.
 constexpr usize PlainLayerSize = 16 + 1 + 2 * SmallVertexCount + 4;
 constexpr usize GuidSize = 16;
@@ -134,7 +134,7 @@ bool FillPlane8(Array<uint8>& plane, usize count, uint32 seed) noexcept {
     return true;
 }
 
-// 모든 선택 평면을 쓰는 편집 원천: layer 둘(하나는 height alpha), 칠 layer 셋(하나는 alpha),
+// 모든 선택 평면을 쓰는 편집 소스: layer 둘(하나는 height alpha), 칠 layer 셋(하나는 alpha),
 // 병합 칠 layer 둘, 이웃은 변 둘·모서리 하나.
 bool BuildFullEditData(int32 componentSizeQuads, TerrainComponentEditData& out) noexcept {
     auto created = TerrainComponentEditData::TryCreate(componentSizeQuads);
@@ -191,7 +191,7 @@ bool BuildFullEditData(int32 componentSizeQuads, TerrainComponentEditData& out) 
            FillPlane16(out.neighborEdges.directions[7].heights, 1, 47);
 }
 
-// BuildFullEditData(7)의 판 1 byte 배치(스펙 2.3절)를 손으로 셈한 구간 시작이다.
+// BuildFullEditData(7)의 판 2 byte 배치(스펙 2.3절)를 손으로 셈한 구간 시작이다.
 constexpr usize Plane16Size = 2 * SmallVertexCount;
 constexpr usize Plane8Size = SmallVertexCount;
 constexpr usize EdgeSize = 2 * (SmallComponentQuads + 1);
@@ -247,13 +247,13 @@ bool Plane8At(const Array<uint8>& bytes, usize offset, usize count, uint32 seed)
     return true;
 }
 
-// 빈 편집 원천(layer·칠 layer·이웃 없음, 병합 평면 기본값)의 판 1 byte를 직접 만든다. CSQ와 정점
+// 빈 편집 소스(layer·칠 layer·이웃 없음, 병합 평면 기본값)의 판 2 byte를 직접 만든다. CSQ와 정점
 // 수를 따로 받아 "길이는 맞지만 CSQ만 허용 밖"인 입력을 만들 수 있다.
 bool CraftEmptyEditData(int32 componentSizeQuads, usize vertexCount, Array<uint8>& out) noexcept {
     constexpr uint8 Magic[] = {'T', 'N', 'E', 'D'};
     ByteWriter writer(out);
     writer.WriteBytes(Span<const uint8>(Magic));
-    writer.WriteU16LE(1);
+    writer.WriteU16LE(2);
     writer.WriteU16LE(0);
     writer.WriteU32LE(static_cast<uint32>(componentSizeQuads));
     writer.WriteU32LE(0);
@@ -436,7 +436,7 @@ TEST(Terrain_EditDataFormatRoundTrip) {
     }
 }
 
-// 판 1의 byte 배치: 머리·빈 layer 목록·병합 평면·칠 layer 수·이웃 표지.
+// 판 2의 byte 배치: 헤더·빈 layer 목록·병합 평면·칠 layer 수·이웃 마커.
 TEST(Terrain_EditDataFormatLayout) {
     SystemAllocator allocator;
     auto created = TerrainComponentEditData::TryCreate(SmallComponentQuads);
@@ -446,15 +446,15 @@ TEST(Terrain_EditDataFormatLayout) {
     constexpr usize MergedSize = 2 * SmallVertexCount + SmallVertexCount + SmallVertexCount;
     REQUIRE(bytes.Size() == HeaderSize + 4 + MergedSize + 4 + 1);
     CHECK(bytes[0] == 'T' && bytes[1] == 'N' && bytes[2] == 'E' && bytes[3] == 'D');
-    CHECK(bytes[VersionOffset] == 1 && bytes[VersionOffset + 1] == 0);
-    CHECK(bytes[ReservedOffset] == 0 && bytes[ReservedOffset + 1] == 0);
+    CHECK(bytes[VersionOffset] == 2 && bytes[VersionOffset + 1] == 0);
+    CHECK(bytes[PendingOffset] == 0 && bytes[PendingOffset + 1] == 0);
     CHECK(bytes[ComponentQuadsOffset] == SmallComponentQuads &&
           bytes[ComponentQuadsOffset + 1] == 0);
     // 병합 높이 32768 = 0x8000 little-endian.
     CHECK(bytes[FirstLayerOffset] == 0x00 && bytes[FirstLayerOffset + 1] == 0x80);
     CHECK(bytes[bytes.Size() - 1] == 0);
 
-    // 이웃 표지는 있는 방향의 bit다.
+    // 이웃 마커는 있는 방향의 bit다.
     TerrainComponentEditData full;
     REQUIRE(BuildFullEditData(SmallComponentQuads, full));
     Array<uint8> fullBytes(allocator);
@@ -465,7 +465,7 @@ TEST(Terrain_EditDataFormatLayout) {
 }
 
 // 모든 구간의 byte 배치를 손으로 셈한 offset에 고정한다. 왕복 시험은 reader·writer가 같이 틀려도
-// 지나므로 GUID high→low, 표지 뒤 평면, heights 뒤 heightAlpha, weights 뒤 alpha, normalX→normalY,
+// 지나므로 GUID high→low, 마커 뒤 평면, heights 뒤 heightAlpha, weights 뒤 alpha, normalX→normalY,
 // 이웃 방향 순서를 여기서 따로 본다.
 TEST(Terrain_EditDataFormatFullLayout) {
     SystemAllocator allocator;
@@ -573,12 +573,35 @@ TEST(Terrain_EditDataFormatRejectsHeader) {
     CHECK(mutated(0, 'X') == ErrorCode::CorruptData);
     CHECK(mutated(3, 'd') == ErrorCode::CorruptData);
     CHECK(mutated(VersionOffset, 0) == ErrorCode::CorruptData);
-    CHECK(mutated(VersionOffset, 2) == ErrorCode::Unsupported);
-    CHECK(mutated(ReservedOffset, 1) == ErrorCode::CorruptData);
+    CHECK(mutated(VersionOffset, 3) == ErrorCode::Unsupported);
+    CHECK(mutated(PendingOffset, 8) == ErrorCode::CorruptData);
+    CHECK(mutated(PendingOffset + 1, 1) == ErrorCode::CorruptData);
     CHECK(mutated(ComponentQuadsOffset + 3, 0x80) == ErrorCode::CorruptData);
-    // 첫 layer의 표지 byte, 칠 layer(grass)의 표지 byte에 알 수 없는 bit.
+    // 첫 layer의 마커 byte, 칠 layer(grass)의 마커 byte에 알 수 없는 bit.
     CHECK(mutated(FirstLayerOffset + GuidSize, 0x02) == ErrorCode::CorruptData);
     CHECK(mutated(GrassOffset + GuidSize, 0x02) == ErrorCode::CorruptData);
+}
+
+// 남은 병합은 값과 인자를 합쳐 적고 그대로 읽는다. 모르는 마커는 쓰기도 거부한다.
+TEST(Terrain_EditDataFormatPending) {
+    SystemAllocator allocator;
+    auto created = TerrainComponentEditData::TryCreate(SmallComponentQuads);
+    REQUIRE(created);
+    TerrainComponentEditData& data = created.Value();
+    CHECK(data.merged.pending == TerrainMergeKind::None);
+    data.merged.pending = TerrainMergeKind::Weightmap;
+    Array<uint8> bytes(allocator);
+    REQUIRE(TerrainEditDataFormat::TryWrite(data, bytes, TerrainMergeKind::Collision));
+    CHECK(bytes[PendingOffset] == 6 && bytes[PendingOffset + 1] == 0);
+    auto read = TerrainEditDataFormat::TryRead(bytes.View());
+    REQUIRE(read);
+    CHECK(read.Value().merged.pending ==
+          (TerrainMergeKind::Weightmap | TerrainMergeKind::Collision));
+
+    data.merged.pending = static_cast<TerrainMergeKind>(8);
+    Array<uint8> refused(allocator);
+    CHECK(TerrainEditDataFormat::TryWrite(data, refused).Error() == ErrorCode::InvalidArgument);
+    CHECK(refused.IsEmpty());
 }
 
 // 길이가 정점 수와 맞아도 허용 밖 CSQ(8 — 정점 81개)면 CorruptData다. 같은 방식으로 만든 CSQ 7은

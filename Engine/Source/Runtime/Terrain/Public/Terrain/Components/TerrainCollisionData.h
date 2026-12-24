@@ -14,10 +14,10 @@ namespace rocks {
 inline constexpr uint8 TerrainCollisionNoDominantLayer = 255;
 
 // 충돌 component 하나가 가질 수 있는 칠 layer 수 상한이다. 칸 재질 255는 구멍으로 예약되어 있어
-// 재질 표(layer 재질 + 기본 재질)가 255칸을 넘지 않게 한다(Docs/Design/Terrain 4.6절 1).
+// 재질 테이블(layer 재질 + 기본 재질)가 255칸을 넘지 않게 한다(Docs/Design/Terrain 4.6절 1).
 inline constexpr usize TerrainCollisionMaxLayerInfos = 254;
 
-// 재질 표 칸 수 상한이다(번호 0–254 — 255는 구멍).
+// 재질 테이블 칸 수 상한이다(번호 0–254 — 255는 구멍).
 inline constexpr usize TerrainCollisionMaxMaterials = 255;
 
 // 지형 충돌 component의 데이터다(Docs/Design/Terrain 4.6절 1 — UE
@@ -25,7 +25,7 @@ inline constexpr usize TerrainCollisionMaxMaterials = 255;
 // SimpleCollisionSizeQuads·CachedLocalBox·ComponentLayerInfos와 에디터 bulk CollisionHeightData·
 // DominantLayerData, 쿠킹 재질 CookedPhysicalMaterials). 모두 리플렉션 밖 값이라 Transaction이
 // 기록하지 않는다(UE 데이터 갱신도 기록하지 않는다). 에디터는 병합 처리가 만들고(TerrainTools
-// TerrainCollisionBuild), 게임은 쿠킹 데이터가 채운다(TN12).
+// TerrainCollisionBuild), 게임은 쿠킹 데이터가 채운다(9.7.4절).
 //
 // 배열은 모두 행 우선이다. 높이는 2.1절 부호(로컬 높이 = (h − 32768) / 128)이고, 칸 (x, y)의 재질과
 // 구멍은 데이터를 만들 때 그 칸 왼쪽 위 정점의 우세 layer로 정해 cellMaterials에 풀어 둔다. body는
@@ -80,8 +80,9 @@ struct ROCKS_TERRAIN_API TerrainCollisionData {
     // ResolveMaterials 순서). 값은 materials 번호이고 HeightfieldHoleMaterial(255)은 구멍이다.
     Array<uint8> cellMaterials;
 
-    // 칸 재질 표다(UE UsedChaosMaterials — 재질이 처음 나온 순서, TerrainCollisionMaxMaterials
-    // 이하). BodyMaterial::source가 물리 재질 에셋 id이고 빈 id는 엔진 기본 재질이다.
+    // 칸 재질 테이블이다(UE UsedChaosMaterials — 재질이 처음 나온 순서,
+    // TerrainCollisionMaxMaterials 이하). BodyMaterial::source가 물리 재질 에셋 id이고 빈 id는 엔진
+    // 기본 재질이다.
     Array<BodyMaterial> materials;
 
     // 복잡 칸 수(collisionSizeQuads²)와 단순 칸 수(simpleCollisionSizeQuads²)다.

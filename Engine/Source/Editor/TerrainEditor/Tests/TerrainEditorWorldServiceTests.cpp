@@ -1106,6 +1106,39 @@ TEST(TerrainEditor_LevelReopenKeepsEditData) {
     CHECK(setup.EditorErrors() == 0);
 }
 
+// 병합하지 못하고 저장한 지형은 다시 열 때 병합한다(5.4절 "남은 병합의 저장"). 첫 저장 때는 layer
+// info가 없어 weight 병합이 실패한다. 에셋을 만든 뒤 다시 열면 남은 병합이 끝나고, 새 결과가
+// 저장되도록 레벨이 dirty다. 저장하고 다시 열면 남은 것이 없다.
+TEST(TerrainEditor_LevelReopenFinishesMerge) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, true));
+    REQUIRE(setup.Register());
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(true));
+    REQUIRE(setup.Subsystem().RequestFullMerge(OpsTerrainGuid(), TerrainMergeKind::Weightmap));
+    REQUIRE(setup.level.SaveSettled());
+    REQUIRE(setup.HasMerge());
+    CHECK(setup.EditorErrors() == 1);
+    REQUIRE(setup.level.levels->Close());
+
+    REQUIRE(setup.MakeLayerInfo(ServiceGrassPath, OpsGrass, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.MakeLayerInfo(ServiceRockPath, OpsRock, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.OpenLevel());
+    CHECK(!setup.HasMerge() && setup.LevelDirty());
+    CHECK(setup.EditorErrors() == 1);
+
+    Array<uint8> merged(env.allocator);
+    REQUIRE(ServiceEditBytes(setup, merged));
+    REQUIRE(ServiceReopen(setup));
+    Array<uint8> reopened(env.allocator);
+    REQUIRE(ServiceEditBytes(setup, reopened));
+    CHECK(!setup.HasMerge() && !setup.LevelDirty());
+    CHECK(!merged.IsEmpty() && ServiceSameBytes(merged, reopened));
+    CHECK(setup.EditorErrors() == 1);
+}
+
 // 저장·다시 열기의 충돌(4.6절 5 TN3c3): 병합한 지형과 region을 저장하고 다시 열면 칸마다 충돌
 // 데이터 byte가 같고 병합 예약·dirty가 없다. 주인 collisionMipLevel을 hook 없이 바꿔 저장하면 다시
 // 열 때 열기 검사가 새 크기로 만들고 레벨이 dirty이며, 다시 저장해 열면 그대로 깨끗하다.

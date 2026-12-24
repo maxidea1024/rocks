@@ -4,6 +4,8 @@
 #include <Terrain/Render/TerrainTextureCodec.h>
 #include <Terrain/TerrainAllocator.h>
 
+#include "../TerrainDeltaCoding.h"
+
 #include <Compression/Compression.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
@@ -35,19 +37,6 @@ constexpr usize TextureCodecNormalYByte = 3;
 
 constexpr uint32 TextureCodecByteBits = 8;
 constexpr uint32 TextureCodecWordBits = 16;
-
-// 부호 있는 차이를 작은 값이 작은 번호가 되게 바꾼다(0, −1, 1, −2, … → 0, 1, 2, 3, …). value는
-// mod 2^bits의 차이다.
-constexpr uint32 TextureCodecZigzag(uint32 value, uint32 bits) noexcept {
-    const uint32 mask = (1u << bits) - 1;
-    const uint32 sign = (value >> (bits - 1)) & 1u;
-    return ((value << 1) ^ (0u - sign)) & mask;
-}
-
-// TextureCodecZigzag의 역이다. 결과의 아래 bit만 뜻이 있다.
-constexpr uint32 TextureCodecUnzigzag(uint32 value) noexcept {
-    return (value >> 1) ^ (0u - (value & 1u));
-}
 
 bool TextureCodecValidInfo(const TerrainPackedTextureInfo& info) noexcept {
     constexpr int32 maxMips = 31;
@@ -87,14 +76,14 @@ void TextureCodecEncodeMip(const uint8* texels, usize width, usize height,
                 static_cast<uint32>(texel[TextureCodecNormalYByte]) -
                 (above != nullptr ? static_cast<uint32>(above[TextureCodecNormalYByte]) : 0);
             const uint32 heightCode =
-                TextureCodecZigzag(heightUp - heightLeft, TextureCodecWordBits);
+                terrain::EncodeDelta(heightUp - heightLeft, TextureCodecWordBits);
             planes[TextureCodecPlaneHigh][index] =
                 static_cast<uint8>(heightCode >> TextureCodecByteBits);
             planes[TextureCodecPlaneLow][index] = static_cast<uint8>(heightCode);
             planes[TextureCodecPlaneNormalX][index] = static_cast<uint8>(
-                TextureCodecZigzag(normalXUp - normalXLeft, TextureCodecByteBits));
+                terrain::EncodeDelta(normalXUp - normalXLeft, TextureCodecByteBits));
             planes[TextureCodecPlaneNormalY][index] = static_cast<uint8>(
-                TextureCodecZigzag(normalYUp - normalYLeft, TextureCodecByteBits));
+                terrain::EncodeDelta(normalYUp - normalYLeft, TextureCodecByteBits));
             heightLeft = heightUp;
             normalXLeft = normalXUp;
             normalYLeft = normalYUp;
@@ -117,9 +106,9 @@ void TextureCodecDecodeMip(const uint8* const (&planes)[TerrainRenderTexture::By
             const uint32 heightCode = (static_cast<uint32>(planes[TextureCodecPlaneHigh][index])
                                        << TextureCodecByteBits) |
                                       static_cast<uint32>(planes[TextureCodecPlaneLow][index]);
-            heightUp += TextureCodecUnzigzag(heightCode);
-            normalXUp += TextureCodecUnzigzag(planes[TextureCodecPlaneNormalX][index]);
-            normalYUp += TextureCodecUnzigzag(planes[TextureCodecPlaneNormalY][index]);
+            heightUp += terrain::DecodeDelta(heightCode);
+            normalXUp += terrain::DecodeDelta(planes[TextureCodecPlaneNormalX][index]);
+            normalYUp += terrain::DecodeDelta(planes[TextureCodecPlaneNormalY][index]);
             const uint32 value = heightUp + (above != nullptr ? TextureCodecHeight(above) : 0);
             texel[TextureCodecNormalXByte] = static_cast<uint8>(
                 normalXUp +

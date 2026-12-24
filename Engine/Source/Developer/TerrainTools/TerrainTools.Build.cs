@@ -18,6 +18,7 @@ using Rocks.Build.Rules;
 // Stage TN7a adds the brushes (TerrainTools/Brush) and the sculpt formulas (TerrainTools/Sculpt) with their World stroke.
 // Stage TN7f2 adds the region box and its copy and paste (TerrainTools/Region).
 // Stage TN10a2 adds the raster of the terrain splines and the update of the spline edit layer (TerrainTools/Spline).
+// Stages TN12a2 and TN12a3 add the cook of the terrain components of a level and their collision (TerrainTools/Cook).
 // Games carry only cooked data, so none of this is in the runtime Terrain module.
 public sealed class TerrainTools : EngineModuleRules
 {
@@ -31,12 +32,14 @@ public sealed class TerrainTools : EngineModuleRules
     // borrows of the World edit bundle. World: the World whose terrain index the World edit bundle and merge processing read.
     // AssetRuntime: the type hook table that takes the level tag hooks (TerrainLevelTags — section 3.10.4).
     // Localization: the messages of the height files (TerrainFileReport) are Text. MetaSchema: the reflected sculpt settings
-    // (TerrainSculptValues — section 8.9.3) that the editor shows and saves.
-    protected override string[] PublicDependencies => ["Core", "Localization", "MetaSchema", "ObjectRuntime", "AssetRuntime", "Terrain", "World"];
+    // (TerrainSculptValues — section 8.9.3) that the editor shows and saves. LevelAssetsEditor: the component data cooker the
+    // product cook registers (TerrainComponentDataCooker — section 9.7.3) and the level node tag hook. Physics: the settings the
+    // cooked collision shapes are built with (TerrainCollisionDataCooker — section 9.7.4).
+    protected override string[] PublicDependencies => ["Core", "Localization", "MetaSchema", "ObjectRuntime", "AssetRuntime", "LevelAssetsEditor", "Physics", "Terrain", "World"];
 
-    // AssetDatabase: TerrainPackageLayers opens the paint layer assets as editor packages (section 14.7.5).
-    // LevelAssetsEditor: the level node tag hook the terrain registers. RenderData: the height block layout of the terrain render values
+    // AssetDatabase: TerrainPackageLayers opens the paint layer assets as editor packages (section 14.7.5). AssetNugget: the
+    // keys of the cooked component rows. RenderData: the height block layout of the terrain render values
     // (Docs/Design/Renderer section 45.2.12). RasterCodec: the PNG height files. Compression: the clipboard
     // text of a copied region (TerrainRegionText).
-    protected override string[] PrivateDependencies => ["AssetDatabase", "Compression", "LevelAssetsEditor", "RasterCodec", "RenderData"];
+    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "Compression", "RasterCodec", "RenderData"];
 }

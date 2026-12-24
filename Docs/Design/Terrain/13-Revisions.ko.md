@@ -292,3 +292,16 @@
   - 텍스처 저장 형식은 산맥 지형으로 재어 골랐다(12.5절). 높이는 예측 차이 + Zstd, weight는 Zstd다(TND17 닫음).
   - 결정 TND18(압축 byte를 쥐고 올릴 때 푼다), TND19(쿠킹한 component는 자기 텍스처를 갖는다), TND20(가장자리 법선은 병합이 맞춘다). 9.3절에서 쿠커가 이웃을 읽는다는 글을 고쳤다.
   - 쿠킹이 읽는 에셋을 레벨에 적는 공용 길 `Level.CookInputs`를 레벨 패키지에 더하기로 했다(9.7.4절).
+- 개정 208(2026-12-24): TN12a 설계 리뷰 반영과 TN12a2 구현(9.7절).
+  - `Level.CookInputs`는 더하지 않는다. 레벨 본문의 layer info 참조가 이미 Hard 의존이고 layer info가 물리 재질을 Hard로 참조하므로 쿠킹 키가 스스로 바뀐다. 레벨 노드 tag도 필요 없다.
+  - 병합하지 않은 component는 Warning이 아니라 쿠킹 실패다. Warning은 너겟이 적중하면 사라져 빈 지형을 알아채지 못한다.
+  - 충돌은 물리 재질의 값뿐 아니라 칸과 재질의 짝도 쿠킹할 때 다시 만든다. layer info의 물리 재질을 바꾸고 레벨을 다시 저장하지 않으면 저장된 짝이 낡는다.
+  - 대상별로 빼는 결과를 행의 키에 넣는다. client용 빼기는 client 전용 profile이 생길 때 더한다.
+  - 읽기 hook은 구조만 보고, 형상 형식은 물리 모듈이 body를 만들 때 본다. 의존 열기가 없을 때, 압축을 풀지 못할 때, 배치와 병합 weight가 어긋날 때의 규칙을 적었다.
+  - 시험 `TerrainTools_CookedComponent*`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 209(2026-12-24): TN12a2 리뷰 반영, 남은 병합의 저장(5.4절), TN12a3 구현(9.7.4절).
+  - 병합하지 않고 저장한 지형이 평평한 땅으로 쿠킹될 수 있었다. 편집 데이터는 만들 때 병합 높이를 32768로 채우고, 저장 전 병합이 실패해도 레벨은 저장하므로 값만 보고는 알 수 없다. 저장할 때 남은 예약을 편집 byte에 적고(판 2), 레벨을 열면 예약으로 되살려 병합하며, 쿠킹은 남은 병합이 있는 행을 거부한다.
+  - 이름 tag가 없는 layer info를 "이름이 바뀌었다"고 잘못 알리지 않는다. 구멍 layer는 코드의 이름을 쓴다.
+  - 읽기 hook은 아무 배치도 쓰지 않는 weightmap과 한 channel을 나눠 쓰는 두 layer를 거부한다. 텍스처 압축의 판이 쿠킹 키에 든다.
+  - 충돌: 쿠킹한 높이, 칸 재질, 물리 형상(`TerrainCookedCollisionData`). 칸 재질은 쿠킹할 때 지금의 layer info와 물리 재질에서 다시 만든다.
+  - 시험 `Terrain_EditDataFormatPending`, `Terrain_NativeEditDataKeepsPendingMerge`, `TerrainEditor_LevelReopenFinishesMerge`, `Terrain_CookedComponentFormat*`, `TerrainTools_CookedComponentLargeLayout`, `TerrainTools_CookedCollision*`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

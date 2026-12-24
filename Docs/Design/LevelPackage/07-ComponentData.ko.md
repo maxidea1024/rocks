@@ -153,7 +153,7 @@ public:
 - **오류**: 쿠커 오류는 레벨 쿠킹 실패다(진단은 `context.failure` — asset = 레벨, detail = 행 색인). 행 키 중복·정렬 위반은 `CorruptPackage`다.
 - **의존**: 쿠커가 읽는 에셋(머티리얼·`TerrainLayerInfo` 등)은 본문의 리플렉션 참조로 레벨의 Hard 의존이어야 한다(2.4절 — 지형은 `weightmapLayerAllocations`·머티리얼 필드).
   - 레벨 cookKey는 Hard 의존 전파로 그 에셋의 변경을 담는다. 그래서 의존 에셋만 바뀌어도 레벨이 다시 쿠킹된다.
-  - native byte 안의 `AssetId`(지형 `layerInfo`)는 의존을 만들지 않는다. 쿠커는 그 id로 에셋을 열지 않고 리플렉션 참조 쪽 값을 쓴다.
+  - native byte 안의 `AssetId`(지형 `layerInfo`)는 의존을 만들지 않는다. 쿠커는 리플렉션 참조로도 닿는 에셋(직접 또는 Hard 의존을 따라)만 연다. 에디터 에셋은 `context.dependencies`로 열고, 그것이 null인 호스트에서는 오류로 멈춘다.
 - 처리기 판(`LevelCookProcessorId` 버전 Guid 3 → 4)을 올린다. 쿠킹 출력 의미가 바뀌기 때문이다.
 - **세부(TNR13b2)**:
   - 헤더는 둘이다. `LevelAssetsEditor/LevelComponentCookInput.h`(행 `LevelComponentCookRow`·입력 `LevelComponentCookInput`)와 `LevelAssetsEditor/LevelComponentDataCooker.h`(쿠커·등록 행 `LevelComponentDataCookerRow`).
@@ -177,15 +177,15 @@ public:
 - **행 너겟 키** = BLAKE3(처리기 id·판, 노드 TypeId, 쿠커가 걸린 TypeId, 프로필 출력 설정 `context.profileSettings`, 쿠커가 쓴 `WriteComponentKey` byte)다. 쿠커는 쿠킹 결과가 기대는 입력을 모두 쓴다.
   - 지형(Terrain 9.3절 `TerrainCookKey`)은 다음을 쓴다.
     - 자기 에디터 byte `hash`
-    - 8방향 이웃(같은 레벨의 LOD 그룹 이웃 포함) 가장자리 해시. 이웃이 없음도 방향마다 표지로 쓴다(없던 이웃이 생기면 키가 바뀐다).
-    - 머티리얼·`TerrainLayerInfo`·설정 지문(의존 에셋의 cookKey 또는 콘텐츠 해시 — `input`이 주는 색인으로 얻는다)
+    - 이웃의 가장자리는 넣지 않는다. 가장자리 값은 에디터 병합이 맞춰 저장하고 쿠커는 이웃 행을 읽지 않는다(Terrain TND20).
+    - 읽는 에셋(`TerrainLayerInfo`, 물리 재질)과 설정의 지문(`input`이 주는 색인으로 얻는다). 머티리얼은 결과 byte에 들지 않아 넣지 않는다(Terrain 9.7절)
   - 의존 에셋이 바뀌면 레벨 cookKey가 바뀌어 레벨 쿠킹이 다시 돌고(7.4절 의존), 그 에셋을 키에 쓴 행만 너겟을 놓친다.
 - 적중이면 쿠커를 부르지 않고 저장된 쿠킹 byte를 쓴다. 놓치면 쿠킹하고 너겟에 넣는다. 넣기 실패는 Warning이고 결과는 같다.
 - `context.verifyNuggets`면 적중이어도 다시 쿠킹해 byte로 대조하고, 다르면 `NuggetMismatch`다(AS 10.2절 결정 12 — 처리기 공통 규칙).
 - 너겟이 없는 호스트(null)는 늘 쿠킹한다. 결과 byte는 같다.
 - **다른 레벨의 이웃**(LP-D24): 쿠커는 같은 레벨 행만 `Find`로 본다.
   - CR22 전에도 같은 LOD 그룹의 지형이 다른 레벨 패키지에 있을 수 있다. 그 이웃의 가장자리는 이번 범위 밖이다. 다른 레벨 쪽 이웃은 "없음"으로 키에 들어가고 쿠킹 가장자리도 이웃 없이 계산한다.
-  - 이것은 Terrain TN12의 한계다. Terrain 9.3절과 다르므로 Terrain 담당에 알린다.
+  - 지형에는 이 한계가 없다. 다른 레벨의 이웃까지 에디터 병합이 맞춘 값을 저장한다(Terrain TND20, TN12a5).
   - 레벨 사이 조회(다른 레벨 패키지의 행을 의존으로 열기)는 CR22 셀 경계와 함께 정한다(Terrain TN12b).
 - **세부(TNR13c)**:
   - 입력에 `index`(`const AssetIndex*` — `CookContext::index`)를 더한다. 쿠커는 의존 에셋 지문을 `index->FindById(id)`의 `fingerprint`(패키지 헤더·섹션 표의 SHA-256 — 내용이 바뀌면 바뀐다)로 키에 쓴다. 너겟이 없어도 같은 값이 들어온다. null이 아니다(색인 없는 `Cook`은 `InvalidArgument`로 시작하지 않는다). 지문은 그 패키지만 담으므로, 쿠커는 간접으로 읽는 에셋(의존의 의존)도 지문을 따로 쓴다.

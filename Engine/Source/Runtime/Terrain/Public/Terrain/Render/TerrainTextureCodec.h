@@ -20,6 +20,9 @@ namespace rocks {
 //   if (auto done = TerrainTextureCodec::TryUnpack(packed.View(), unpacked); !done) { ... }
 //   // unpacked는 chain과 같다.
 struct ROCKS_TERRAIN_API TerrainTextureCodec {
+    // 압축 결과의 판이다. 같은 입력에 다른 byte가 나오게 고치면 올린다(쿠킹 키에 든다).
+    static constexpr uint32 Version = 1;
+
     // 텍스처 한 변 texel 수의 상한이다. 손상된 헤더가 큰 할당을 부르지 않게 한다.
     static constexpr int32 MaxSide = 8192;
 

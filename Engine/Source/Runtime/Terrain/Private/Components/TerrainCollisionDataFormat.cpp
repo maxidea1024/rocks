@@ -3,6 +3,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainBodyMaterialBytes.h"
+
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Move.h>
@@ -17,12 +19,9 @@ constexpr usize CollisionDataMagicSize = 4;
 constexpr uint8 CollisionDataMagic[CollisionDataMagicSize] = {'T', 'N', 'C', 'D'};
 constexpr uint16 CollisionDataReserved = 0;
 
-// 표지 bit다(우세 layer 평면 있음).
+// 마커 bit다(우세 layer 평면 있음).
 constexpr uint8 CollisionDataHasDominantLayers = 1u << 0;
 constexpr uint8 CollisionDataKnownFlags = CollisionDataHasDominantLayers;
-
-// 재질 combine 값의 상한이다(CombineMode::Max).
-constexpr uint8 CollisionDataMaxCombineMode = static_cast<uint8>(CombineMode::Max);
 
 usize CollisionDataVertexCount(int32 sizeQuads) noexcept {
     const usize side = static_cast<usize>(sizeQuads) + 1;
@@ -91,41 +90,7 @@ Result<void> ReadCollisionPlane8(ByteReader& reader, usize count, Array<uint8>& 
     return Result<void>::Success();
 }
 
-void WriteCollisionMaterial(ByteWriter& writer, const BodyMaterial& material) noexcept {
-    writer.WriteF64LE(material.friction);
-    writer.WriteF64LE(material.staticFriction);
-    writer.WriteF64LE(material.restitution);
-    writer.WriteF64LE(material.density);
-    writer.WriteF64LE(material.raiseMassToPower);
-    writer.WriteU8(static_cast<uint8>(material.frictionCombineMode));
-    writer.WriteU8(static_cast<uint8>(material.restitutionCombineMode));
-    writer.WriteU8(material.surfaceType);
-    WriteCollisionGuid(writer, material.source.value);
-}
-
-// 재질 하나를 읽는다. 모르는 combine 값은 CorruptData다(나머지 범위는 Validate가 본다).
-Result<BodyMaterial> ReadCollisionMaterial(ByteReader& reader) noexcept {
-    BodyMaterial material;
-    material.friction = reader.ReadF64LE();
-    material.staticFriction = reader.ReadF64LE();
-    material.restitution = reader.ReadF64LE();
-    material.density = reader.ReadF64LE();
-    material.raiseMassToPower = reader.ReadF64LE();
-    const uint8 frictionCombine = reader.ReadU8();
-    const uint8 restitutionCombine = reader.ReadU8();
-    material.surfaceType = reader.ReadU8();
-    material.source.value = ReadCollisionGuid(reader);
-    if (reader.Failed() || frictionCombine > CollisionDataMaxCombineMode ||
-        restitutionCombine > CollisionDataMaxCombineMode) {
-        return Result<BodyMaterial>::Failure(ErrorCode::CorruptData);
-    }
-
-    material.frictionCombineMode = static_cast<CombineMode>(frictionCombine);
-    material.restitutionCombineMode = static_cast<CombineMode>(restitutionCombine);
-    return Result<BodyMaterial>::Success(material);
-}
-
-// 크기·표·평면을 읽는다(표지·판 다음부터 끝 전까지).
+// 크기·테이블·평면을 읽는다(마커·판 다음부터 끝 전까지).
 Result<void> ReadCollisionBody(ByteReader& reader, TerrainCollisionData& data) noexcept {
     data.collisionSizeQuads = static_cast<int32>(reader.ReadU32LE());
     data.collisionScale = reader.ReadF32LE();
@@ -202,7 +167,7 @@ Result<void> ReadCollisionBody(ByteReader& reader, TerrainCollisionData& data) n
     }
 
     for (uint32 index = 0; index < materialCount; ++index) {
-        auto material = ReadCollisionMaterial(reader);
+        auto material = terrain::ReadBodyMaterial(reader);
         if (!material) {
             return Result<void>::Failure(material.Error());
         }
@@ -251,7 +216,7 @@ Result<void> TerrainCollisionDataFormat::TryWrite(const TerrainCollisionData& da
     writer.WriteBytes(data.cellMaterials.View());
     writer.WriteU32LE(static_cast<uint32>(data.materials.Size()));
     for (const BodyMaterial& material : data.materials) {
-        WriteCollisionMaterial(writer, material);
+        terrain::WriteBodyMaterial(writer, material);
     }
 
     return writer.Status();

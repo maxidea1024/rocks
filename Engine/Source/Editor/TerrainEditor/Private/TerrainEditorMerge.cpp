@@ -1473,7 +1473,14 @@ TerrainEditorMerge::ReconcileOpenedTerrain(TerrainWorldSubsystem& subsystem,
                          "open; the reconciled part is kept: {Error}",
                          terrainGuid, ErrorCodeName(reconciled.Error()));
         } else if (reconciled.Value() == 0) {
-            return OpenedReconcile::Kept;
+            if (!subsystem.HasMergeRequests(terrainGuid)) {
+                return OpenedReconcile::Kept;
+            }
+
+            // 병합을 끝내지 못하고 저장한 지형이다(5.4절). 되살아난 예약만 처리하고, 그 결과가
+            // 저장되게 한다.
+            history_.MarkPackages(components.View());
+            return OpenedReconcile::Reconciled;
         }
     }
 
