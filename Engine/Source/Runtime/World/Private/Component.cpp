@@ -22,6 +22,10 @@ World& Component::GetWorld() const noexcept {
     return *world_;
 }
 
+bool Component::HasAuthority() const noexcept {
+    return world_ == nullptr || world_->HasActorAuthority(owner_);
+}
+
 ComponentState Component::GetState() const noexcept {
     return state_;
 }
@@ -60,10 +64,7 @@ void Component::DeferEditEffect(EditEffect effect) noexcept {
     }
 
     pendingEditEffects_ |= EditEffectBit(effect);
-    // 넣지 못하면 비트를 지워 다음 편집이 다시 넣게 한다(원인은 QueueEditEffect가 남긴다).
-    if (!world_->QueueEditEffect(Handle())) {
-        ReleaseEditEffect(effect);
-    }
+    world_->QueueEditEffect(Handle());
 }
 
 #if ROCKS_WITH_EDITOR_DATA

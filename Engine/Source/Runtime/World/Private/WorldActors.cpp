@@ -274,6 +274,7 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     record.spawnOrder = ++spawnedTotal_;
     // 숨김·충돌·initialLifeSpan 사본(클래스 기본값·템플릿 값)이다.
     SyncActorFlags(handle);
+    NoteActorNetClass(handle);
     // 끼웠으면 뒤로 밀린 Actor들의 위치를 고친다(편집 World 재생성 — c6a-D2).
     if (inserted) {
         auto shifted = With<Level>(level, [&](Level& owner) noexcept {
@@ -298,8 +299,7 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     // 소유자·원인은 위에서 검사했다(새 Actor는 아무도 소유하지 않아 고리가 생길 수 없다).
     if (!params.owner.IsNull() || !params.instigator.IsNull()) {
         auto linked = With<Actor>(handle, [&params](Actor& value) noexcept {
-            value.owner_ = params.owner;
-            value.instigator_ = params.instigator;
+            value.LinkOwnership(params.owner, params.instigator);
         });
         (void)linked;
     }
@@ -397,6 +397,39 @@ constexpr double LifeSpanTolerance = 1.0e-9;
 
 } // namespace
 
+bool World::IsActorOwnedBy(ObjectHandle actor, ObjectHandle owner) noexcept {
+    if (owner.IsNull()) {
+        return false;
+    }
+
+    // 복제로 받은 소유자는 SetActorOwner의 고리 검사를 거치지 않아 사슬이 고리일 수 있다. 지나온
+    // 자리 하나를 간격을 두 배씩 늘려 옮겨 적으므로(Brent) 고리에 들면 곧 그 자리를 다시 만난다.
+    ObjectHandle current = actor;
+    ObjectHandle seen;
+    usize steps = 0;
+    usize limit = 1;
+    while (!current.IsNull()) {
+        if (current == owner) {
+            return true;
+        }
+
+        if (current == seen) {
+            return false;
+        }
+
+        if (++steps == limit) {
+            seen = current;
+            steps = 0;
+            limit *= 2;
+        }
+
+        auto next = With<Actor>(current, [](Actor& value) noexcept { return value.Owner(); });
+        current = next ? next.Value() : ObjectHandle{};
+    }
+
+    return false;
+}
+
 Result<void> World::SetActorOwner(ObjectHandle actor, ObjectHandle owner) noexcept {
     if (FindActorRecord(actor) == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
@@ -412,25 +445,20 @@ Result<void> World::SetActorOwner(ObjectHandle actor, ObjectHandle owner) noexce
             return Result<void>::Failure(ErrorCode::Destroyed);
         }
 
-        // 새 소유자의 소유 사슬에 자신이 있으면 고리다(UE SetOwner — Error 로그 후 거부). 사슬은
-        // 고리가 없도록 유지되므로 Actor 수 안에 끝난다.
-        ObjectHandle current = owner;
-        for (usize depth = 0; !current.IsNull() && depth <= actors_.Size(); ++depth) {
-            if (current == actor) {
-                LogContextScope context("World", Name());
-                Log::Error(LogWorld,
-                           "Rejected actor owner: ownership would form a cycle (slot {Owner} -> "
-                           "slot {Actor})",
-                           owner.slot, actor.slot);
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            auto next = With<Actor>(current, [](Actor& value) noexcept { return value.owner_; });
-            current = next ? next.Value() : ObjectHandle{};
+        // 새 소유자의 소유 사슬에 자신이 있으면 고리다(UE SetOwner — Error 로그 후 거부).
+        if (IsActorOwnedBy(owner, actor)) {
+            LogContextScope context("World", Name());
+            Log::Error(LogWorld,
+                       "Rejected actor owner: ownership would form a cycle (slot {Owner} -> "
+                       "slot {Actor})",
+                       owner.slot, actor.slot);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    return With<Actor>(actor, [owner](Actor& value) noexcept { value.owner_ = owner; });
+    return With<Actor>(actor, [owner](Actor& value) noexcept {
+        return value.AssignOwner(WeakObjectRef<Actor>(owner));
+    });
 }
 
 Result<void> World::SetActorInstigator(ObjectHandle actor, ObjectHandle instigator) noexcept {
@@ -443,8 +471,9 @@ Result<void> World::SetActorInstigator(ObjectHandle actor, ObjectHandle instigat
         return Result<void>::Failure(ErrorCode::Destroyed);
     }
 
-    return With<Actor>(actor,
-                       [instigator](Actor& value) noexcept { value.instigator_ = instigator; });
+    return With<Actor>(actor, [instigator](Actor& value) noexcept {
+        return value.AssignInstigator(WeakObjectRef<Actor>(instigator));
+    });
 }
 
 Result<void> World::SetActorLifeSpan(ObjectHandle actor, double seconds) noexcept {
@@ -626,6 +655,8 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
     ObjectAccessScope scope(Access());
     HookScope hooks(*this);
     record->finishing = true;
+    // SpawnActorDeferred 뒤에 필드로 바로 쓴 값(복제의 첫 값)은 장부 사본에 아직 없다.
+    SyncActorFlags(actor);
 
     auto finish = [this, actor](Result<bool> outcome) noexcept {
         ActorRecord* current = FindActorRecord(actor);
@@ -1257,16 +1288,22 @@ ObjectHandle World::DescendEntityPath(ObjectHandle actor, StringView path) noexc
     return current;
 }
 
-bool World::QueueEditEffect(ObjectHandle object) noexcept {
-    if (auto queued = pendingEditEffects_.TryPushBack(object); !queued) {
-        Log::Error(LogWorld,
-                   "Object #{Slot} could not queue its deferred edit effect ({Error}); the effect "
-                   "is dropped until the next edit or runtime change",
-                   object.slot, ErrorCodeName(queued.Error()));
-        return false;
+void World::QueueEditEffect(ObjectHandle object) noexcept {
+    auto queued = pendingEditEffects_.TryPushBack(object);
+    if (queued) {
+        return;
     }
 
-    return true;
+    // 효과를 버리면 값과 상태가 갈라진 채 남는다(꺼졌다고 답하는데 Tick은 도는 Actor). 객체의
+    // 비트는 켜져 있으므로 다음 flush가 모두 훑어 찾는다.
+    if (!rescanEditEffects_) {
+        Log::Warning(LogWorld,
+                     "World {World} could not queue a deferred edit effect ({Error}); the next "
+                     "flush scans every object",
+                     Name(), ErrorCodeName(queued.Error()));
+    }
+
+    rescanEditEffects_ = true;
 }
 
 void World::FlushDeferredEditEffects() noexcept {
@@ -1276,6 +1313,34 @@ void World::FlushDeferredEditEffects() noexcept {
     }
 
     pendingEditEffects_.Clear();
+    if (rescanEditEffects_) {
+        // 훑는 동안 또 넣지 못한 것은 다음 flush가 찾는다(여기서 되풀이하지 않는다).
+        rescanEditEffects_ = false;
+        FlushAllEditEffects();
+    }
+}
+
+void World::FlushAllEditEffects() noexcept {
+    // 효과의 hook이 Actor와 Component를 더하고 뺄 수 있어 자리 번호로 걷고 매번 다시 찾는다.
+    for (usize slot = 0; slot < actors_.SlotCount(); ++slot) {
+        const ActorRecord* record = actors_.FindAt(slot);
+        if (record == nullptr) {
+            continue;
+        }
+
+        const ObjectHandle actor = record->handle;
+        FlushEditEffects(actor);
+        for (usize index = 0;; ++index) {
+            const ComponentSlot component = ComponentSlotAt(actor, index);
+            if (index >= component.count) {
+                break;
+            }
+
+            if (!component.component.IsNull()) {
+                FlushEditEffects(component.component);
+            }
+        }
+    }
 }
 
 void World::FlushEditEffects(ObjectHandle object) noexcept {
