@@ -11,7 +11,8 @@
 #include <Core/Move.h>
 #include <World/World.h>
 
-// 능력의 시작, 끝, 취소, 막기다(Docs/Design/Abilities 6.4절, 6.8절).
+// 능력의 시작, 끝, 취소, 막기다(Docs/Design/Abilities 6.4절, 6.8절). 비용과 재사용 대기는
+// AbilityListCosts.cpp에 있다.
 namespace rocks::detail {
 
 namespace {
@@ -184,22 +185,21 @@ AbilityFailure AbilityList::CheckTags(const AbilityGrant& grant) const noexcept 
     return activation.Matches(owned) ? AbilityFailure::None : AbilityFailure::TagsMissing;
 }
 
-Result<Optional<AbilityActivation>>
-AbilityList::Ask(const SharedPtr<AbilityGrant>& grant) noexcept {
-    using Asked = Result<Optional<AbilityActivation>>;
-    AbilityActivationReasons reasons(*allocator_);
+Result<AbilityFailure> AbilityList::Ask(const AbilityGrant& grant,
+                                        AbilityActivationReasons& reasons) noexcept {
+    using Asked = Result<AbilityFailure>;
     if (auto added =
             reasons.Add(AbilityFailureTag(blocks_.Value().Dictionary(), AbilityFailure::Rejected));
         !added) {
         return Asked::Failure(added.Error());
     }
 
-    const AbilityActivationContext context{HandleOf(*grant)};
+    const AbilityActivationContext context{HandleOf(grant)};
     bool accepted = false;
     bool called = false;
     {
         const AttributeSolver::Calculation calculating;
-        called = Call(*grant->primary, [&](Ability& ability) noexcept {
+        called = Call(*grant.primary, [&](Ability& ability) noexcept {
             accepted = ability.CanActivate(context, reasons);
         });
     }
@@ -209,12 +209,45 @@ AbilityList::Ask(const SharedPtr<AbilityGrant>& grant) noexcept {
         return Asked::Failure(ErrorCode::Destroyed);
     }
 
-    Optional<AbilityActivation> refused;
-    if (!accepted) {
-        refused = Refuse(*grant, AbilityFailure::Rejected, reasons.Tags());
+    return Asked::Success(accepted ? AbilityFailure::None : AbilityFailure::Rejected);
+}
+
+Result<AbilityFailure> AbilityList::CheckConditions(const AbilityGrant& grant,
+                                                    AbilityActivationReasons& reasons) noexcept {
+    using Checked = Result<AbilityFailure>;
+    auto priced = CheckPrices(grant);
+    if (!priced || priced.Value() != AbilityFailure::None) {
+        return priced;
     }
 
-    return Asked::Success(Move(refused));
+    if (const AbilityFailure failure = CheckTags(grant); failure != AbilityFailure::None) {
+        return Checked::Success(failure);
+    }
+
+    auto asked = Ask(grant, reasons);
+    // 묻는 동안 미룬 알림이 능력을 뺄 수 있다.
+    return asked && grant.gone ? Checked::Failure(ErrorCode::NotFound) : Move(asked);
+}
+
+Result<AbilityFailure> AbilityList::CanActivate(uint64 serial) noexcept {
+    using Checked = Result<AbilityFailure>;
+    if (auto usable = CheckUse(); !usable) {
+        return Checked::Failure(usable.Error());
+    }
+
+    const SharedPtr<AbilityGrant> grant = FindShared(serial, false);
+    if (!grant || grant->removeWhenEnded) {
+        return Checked::Failure(ErrorCode::NotFound);
+    }
+
+    if (const AbilityFailure failure = CheckState(*grant); failure != AbilityFailure::None) {
+        return Checked::Success(failure);
+    }
+
+    const Lock lock(*this);
+    const Using use(grant->primary);
+    AbilityActivationReasons reasons(*allocator_);
+    return CheckConditions(*grant, reasons);
 }
 
 Result<AbilityActivation> AbilityList::Start(const SharedPtr<AbilityGrant>& grant) noexcept {
@@ -246,24 +279,18 @@ Result<AbilityActivation> AbilityList::Start(const SharedPtr<AbilityGrant>& gran
         return Activated::Success({.outcome = AbilityActivationOutcome::Deferred});
     }
 
-    if (const AbilityFailure failure = CheckTags(*grant); failure != AbilityFailure::None) {
-        return Activated::Success(Refuse(*grant, failure));
-    }
-
     // 이 함수가 끝날 때까지 같은 객체를 다시 시작하지 않는다.
     const Using use(grant->primary);
-    auto asked = Ask(grant);
-    if (!asked) {
-        return Activated::Failure(asked.Error());
+    AbilityActivationReasons reasons(*allocator_);
+    const auto checked = CheckConditions(*grant, reasons);
+    if (!checked) {
+        return Activated::Failure(checked.Error());
     }
 
-    if (asked.Value().HasValue()) {
-        return Activated::Success(asked.Value().Value());
-    }
-
-    // 묻는 동안 미룬 알림이 능력을 뺄 수 있다.
-    if (grant->gone) {
-        return Activated::Failure(ErrorCode::NotFound);
+    if (checked.Value() != AbilityFailure::None) {
+        return Activated::Success(checked.Value() == AbilityFailure::Rejected
+                                      ? Refuse(*grant, checked.Value(), reasons.Tags())
+                                      : Refuse(*grant, checked.Value()));
     }
 
     auto instance = InstanceToRun(grant);

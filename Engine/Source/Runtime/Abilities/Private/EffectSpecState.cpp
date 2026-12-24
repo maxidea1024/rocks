@@ -43,7 +43,7 @@ EffectSpecState::EffectSpecState(SharedPtr<const AbilityTemplateSet> effects, ui
       allocator_(&allocator), effects_(Move(effects)), index_(index),
       sourceActorTags_(effects_->Dictionary(), allocator),
       addedAssetTags_(effects_->Dictionary(), allocator),
-      inheritedTags_(effects_->Dictionary(), allocator),
+      extraSourceTags_(effects_->Dictionary(), allocator),
       sourceTags_(effects_->Dictionary(), allocator),
       targetTags_(effects_->Dictionary(), allocator), captured_(allocator),
       callerValues_(allocator), modifiers_(allocator), nextModifiers_(allocator) {
@@ -77,7 +77,7 @@ Result<SharedPtr<EffectSpecState>> EffectSpecState::TryClone(Allocator& allocato
         return Cloned::Failure(copied.Error());
     }
 
-    if (auto copied = copy.inheritedTags_.TryCopyFrom(inheritedTags_); !copied) {
+    if (auto copied = copy.extraSourceTags_.TryCopyFrom(extraSourceTags_); !copied) {
         return Cloned::Failure(copied.Error());
     }
 
@@ -165,18 +165,28 @@ Result<SharedPtr<EffectSpecState>> EffectSpecState::TryMakeLinked(const EffectSp
     return made;
 }
 
+Result<void> EffectSpecState::AddSourceTags(const tags::TagIdSet& tags) noexcept {
+    for (const tags::TagId tag : tags.Tags()) {
+        if (auto added = extraSourceTags_.TryAdd(tag); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    return UpdateSourceTags();
+}
+
 Result<void> EffectSpecState::CopyCallerData(const EffectSpecState& original) noexcept {
     if (auto copied = callerValues_.TryAppend(original.callerValues_.View()); !copied) {
         return copied;
     }
 
     // 능력의 태그처럼 쓰는 쪽이 더한 것은 이어지는 효과에서도 원본의 태그로 친다.
-    if (auto copied = inheritedTags_.TryCopyFrom(original.inheritedTags_); !copied) {
+    if (auto copied = extraSourceTags_.TryCopyFrom(original.extraSourceTags_); !copied) {
         return copied;
     }
 
     for (const tags::TagId tag : original.addedAssetTags_.Tags()) {
-        if (auto added = inheritedTags_.TryAdd(tag); !added) {
+        if (auto added = extraSourceTags_.TryAdd(tag); !added) {
             return Result<void>::Failure(added.Error());
         }
     }
@@ -191,7 +201,7 @@ Result<void> EffectSpecState::UpdateSourceTags() noexcept {
         return copied;
     }
 
-    const tags::TagIdSet* const own[] = {&Effect().assetTags, &addedAssetTags_, &inheritedTags_};
+    const tags::TagIdSet* const own[] = {&Effect().assetTags, &addedAssetTags_, &extraSourceTags_};
     for (const tags::TagIdSet* const set : own) {
         for (const tags::TagId tag : set->Tags()) {
             if (auto added = sourceTags_.TryAdd(tag); !added) {

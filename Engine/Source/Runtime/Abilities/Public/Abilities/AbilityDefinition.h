@@ -1,17 +1,21 @@
 #pragma once
 
+#include <Abilities/AbilityEffectEntry.h>
 #include <Abilities/AbilityInstancing.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Memory/Allocator.h>
 #include <Meta/Annotations.h>
 #include <Object/ClassRef.h>
+#include <Object/ObjectRefs.h>
 #include <Object/PropertyBag.h>
+#include <Object/StructRefArray.h>
 #include <Tags/Tag.h>
 #include <Tags/TagRequirements.h>
 
 namespace rocks {
 
 class Ability;
+class AbilityEffect;
 
 // 능력의 데이터다(UE UGameplayAbility의 클래스 기본값 — Docs/Design/Abilities 6.1절). 행동은
 // Ability의 파생 클래스에 있다. 클래스 하나로 값이 다른 능력 여럿을 만든다. 실행에는
@@ -28,8 +32,9 @@ class ROCKS_ABILITIES_API AbilityDefinition final : public Asset {
 
 public:
     explicit AbilityDefinition(Allocator& allocator) noexcept
-        : abilityTags(allocator), cancelAbilities(allocator), blockAbilities(allocator),
-          ownedTags(allocator), activation(allocator) {
+        : effects(allocator), abilityTags(allocator), cancelAbilities(allocator),
+          blockAbilities(allocator), ownedTags(allocator), cooldownTags(allocator),
+          activation(allocator) {
     }
 
     // --- 행동 ---
@@ -38,6 +43,8 @@ public:
     // 능력 객체를 만들 때 같은 이름의 필드에 넣는 값이다. 이름은 대소문자를 가리고 종류가 같아야
     // 한다.
     ROCKS_PROPERTY(Edit, Category = "Ability") PropertyBag parameters;
+    // 능력이 Ability::ApplyEffect에 이름을 넘겨 적용하는 효과다.
+    ROCKS_PROPERTY(Edit, Category = "Ability") StructRefArray<AbilityEffectEntry> effects;
     ROCKS_PROPERTY(Edit, Category = "Ability")
     AbilityInstancing instancing = AbilityInstancing::PerActor;
 
@@ -51,6 +58,17 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Tags") tags::TagSet blockAbilities;
     // 도는 동안 소유자가 갖는 태그다.
     ROCKS_PROPERTY(Edit, Category = "Tags") tags::TagSet ownedTags;
+
+    // --- 비용과 재사용 대기 ---
+
+    // Ability::Commit이 자신에게 적용하는 즉시 효과다. 변경은 더하기만 쓴다. 지금 값에 더해 0보다
+    // 작아지면 시작하지 않는다. 비면 공짜다.
+    ROCKS_PROPERTY(Edit, Category = "Cost") ObjectRef<AbilityEffect> cost;
+    // Ability::Commit이 자신에게 붙이는 효과다. 이 효과가 주는 태그를 가진 동안 시작하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Cost") ObjectRef<AbilityEffect> cooldown;
+    // 이 능력이 붙이는 cooldown에만 더하는 태그다. 효과 하나를 여러 능력이 나눠 쓸 때 능력마다 다른
+    // 태그를 준다. 예: 효과는 GenericCooldown이고 cooldownTags는 [Cooldown.Dash]다.
+    ROCKS_PROPERTY(Edit, Category = "Cost") tags::TagSet cooldownTags;
 
     // --- 시작 ---
 

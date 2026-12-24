@@ -38,6 +38,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityDefinition::cooldown",
+      "id": "b4c38389d9874bef983ca681edab2a16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::cooldownTags",
+      "id": "5567ed059e8a4d9d992919b4e9777b92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::cost",
+      "id": "7b183b5171a34cc7907e0da3c1e9ff99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::effects",
+      "id": "cad5a366bdb5465e9e72004e9f565cc1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilityDefinition::instancing",
       "id": "5597c1374ffd4ebe9cc5a64dbf04670b",
       "aliases": [],
@@ -215,6 +243,20 @@
       "kind": "field",
       "name": "rocks::AbilityEffect::suppressStackCues",
       "id": "3793a943e9cb40a19bc6105f0a28c7b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffectEntry::effect",
+      "id": "b26e880546514081b2e65c9bbb5ce807",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffectEntry::name",
+      "id": "74572541f5b840f781e33919e4b118f3",
       "aliases": [],
       "retired": false
     },
@@ -894,6 +936,13 @@
       "kind": "type",
       "name": "rocks::AbilityEffect",
       "id": "110c17704f7f45fb964c13534c87b143",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityEffectEntry",
+      "id": "ba3ac2e5e46d4df595a4b91c87655fd3",
       "aliases": [],
       "retired": false
     },

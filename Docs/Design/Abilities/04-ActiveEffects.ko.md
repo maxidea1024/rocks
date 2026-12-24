@@ -125,7 +125,7 @@ World의 일정(`AbilityWorldSubsystem`)이 `(시각, 종류, 넣은 순서, 컴
 
 ## 4.7 조회와 알림
 
-- `ActiveEffects(out)`, `ActiveEffects(query, out)`, `EffectData(handle)`(실행 사본), `EffectContext(handle)`, `EffectLevel(handle)`, `IsEffectInhibited(handle)`, `EffectStackCount(handle)`, `EffectRemaining(handle) → Optional<float>`(무기한이면 비었다), `EffectStart(handle) → Optional<double>`, `CooldownRemaining(tags) → {남은 시간, 전체}`(AB4).
+- `ActiveEffects(out)`, `ActiveEffects(query, out)`, `EffectData(handle)`(실행 사본), `EffectContext(handle)`, `EffectLevel(handle)`, `IsEffectInhibited(handle)`, `EffectStackCount(handle)`, `EffectRemaining(handle) → Optional<float>`(무기한이면 비었다), `EffectStart(handle) → Optional<double>`.
 - 알림은 `AbilityEffectEvent{kind, effect, target, data, context, level, oldStacks, stacks, inhibited, removal}` 하나다. `kind`는 `Applied`·`AppliedToTarget`·`Executed`·`ExecutedOnTarget`·`StacksChanged`·`TimeChanged`·`DurationEnded`·`InhibitionChanged`·`Blocked`·`Removed`다. `Blocked`는 붙어 있는 효과의 면역이 적용 하나를 막았다는 뜻이다(5.2절). `effect`는 막은 효과의 handle이고, 나머지 칸은 막힌 적용의 값이다. 그래서 `WatchEffects`만 듣는다. UE의 면역 알림도 컴포넌트에만 있다. 그 효과가 바꾼 수치와 태그의 알림이 간 뒤에 보낸다. `InhibitionChanged`는 `Applied` 뒤부터, 마지막으로 알린 억제와 다를 때만 간다. 억제된 채 붙은 효과는 `Applied`의 `inhibited`가 참이다. 다른 알림이나 hook 안에서 적용했으면 바깥의 알림이 끝날 때까지 수치와 태그의 알림이 밀리므로 효과의 알림이 먼저다. 참조는 부르는 동안만 유효하다. `stacks`는 부르는 때의 수다. 알림 안에서 또 쌓으면 안쪽의 알림이 먼저 가고, 바깥의 알림도 마지막 수를 말한다.
 - UE와 다른 점: `StacksChanged`는 수가 바뀌었을 때만, `TimeChanged`는 기간을 다시 세었거나 고쳤을 때만 간다. UE는 쌓을 때마다 둘 다 부른다. `stackDuration`이 `Keep`이면 끝나는 때가 그대로다(UE의 `NeverRefresh`는 끝을 옮기지 않으면서 적용 값의 기간은 새 것으로 바꾼다).
 - 효과마다: `WatchEffect(handle, function)`. `Blocked`를 뺀 그 효과의 알림만 받고, `Removed`를 마지막으로 스스로 풀린다. UE는 구조체에 대리자 넷이다.

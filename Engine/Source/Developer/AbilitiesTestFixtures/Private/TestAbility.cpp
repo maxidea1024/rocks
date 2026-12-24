@@ -1,4 +1,5 @@
 #include <Abilities/AbilityActivationReasons.h>
+#include <Abilities/AbilityEffectSpec.h>
 #include <AbilitiesTestFixtures/TestAbility.h>
 #include <AbilitiesTestFixtures/TestAbilityProbe.h>
 
@@ -44,6 +45,18 @@ bool TestAbility::CanActivate(const AbilityActivationContext& context,
     }
 
     return probe->allows;
+}
+
+Result<void> TestAbility::PrepareCost(AbilityEffectSpec& cost) const noexcept {
+    TestAbilityProbe* const probe = TestAbilityProbe::Current();
+    return probe != nullptr && probe->prepareCost ? probe->prepareCost(*this, cost)
+                                                  : Result<void>::Success();
+}
+
+Result<void> TestAbility::PrepareCooldown(AbilityEffectSpec& cooldown) const noexcept {
+    TestAbilityProbe* const probe = TestAbilityProbe::Current();
+    return probe != nullptr && probe->prepareCooldown ? probe->prepareCooldown(*this, cooldown)
+                                                      : Result<void>::Success();
 }
 
 void TestAbility::OnActivate(const AbilityActivationContext& context) noexcept {

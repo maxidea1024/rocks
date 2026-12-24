@@ -10,6 +10,8 @@ ROCKS_DEFINE_TAG(AbilityFailNotReady, "Ability.ActivateFail.NotReady");
 ROCKS_DEFINE_TAG(AbilityFailNoAvatar, "Ability.ActivateFail.NoAvatar");
 ROCKS_DEFINE_TAG(AbilityFailInhibited, "Ability.ActivateFail.Inhibited");
 ROCKS_DEFINE_TAG(AbilityFailAlreadyActive, "Ability.ActivateFail.AlreadyActive");
+ROCKS_DEFINE_TAG(AbilityFailCooldown, "Ability.ActivateFail.Cooldown");
+ROCKS_DEFINE_TAG(AbilityFailCost, "Ability.ActivateFail.Cost");
 ROCKS_DEFINE_TAG(AbilityFailTagsBlocked, "Ability.ActivateFail.TagsBlocked");
 ROCKS_DEFINE_TAG(AbilityFailTagsMissing, "Ability.ActivateFail.TagsMissing");
 ROCKS_DEFINE_TAG(AbilityFailRejected, "Ability.ActivateFail.Rejected");
@@ -29,6 +31,10 @@ const char* AbilityFailureName(AbilityFailure failure) noexcept {
         return "Inhibited";
     case AbilityFailure::AlreadyActive:
         return "AlreadyActive";
+    case AbilityFailure::Cooldown:
+        return "Cooldown";
+    case AbilityFailure::Cost:
+        return "Cost";
     case AbilityFailure::TagsBlocked:
         return "TagsBlocked";
     case AbilityFailure::TagsMissing:
@@ -56,6 +62,10 @@ tags::TagId AbilityFailureTag(const tags::TagDictionary& dictionary,
         return dictionary.Find(AbilityFailInhibited.Name());
     case AbilityFailure::AlreadyActive:
         return dictionary.Find(AbilityFailAlreadyActive.Name());
+    case AbilityFailure::Cooldown:
+        return dictionary.Find(AbilityFailCooldown.Name());
+    case AbilityFailure::Cost:
+        return dictionary.Find(AbilityFailCost.Name());
     case AbilityFailure::TagsBlocked:
         return dictionary.Find(AbilityFailTagsBlocked.Name());
     case AbilityFailure::TagsMissing:

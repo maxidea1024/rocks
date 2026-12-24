@@ -16,6 +16,9 @@ Result<AbilityEffectContext> AbilityEffectContext::TryClone(Allocator& allocator
     copy.sourceObject = sourceObject;
     copy.hit = hit;
     copy.origin = origin;
+    copy.ability = ability;
+    copy.abilityDefinition = abilityDefinition;
+    copy.abilityLevel = abilityLevel;
     copy.custom = Move(value.Value());
     return Result<AbilityEffectContext>::Success(Move(copy));
 }

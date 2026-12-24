@@ -1,6 +1,7 @@
 #include "TagEffectTableReader.h"
 
 #include "AbilityEffectReader.h"
+#include "BrokenAssetReference.h"
 
 #include <Abilities/AbilityEffect.generated.h>
 #include <Abilities/AbilityEffect.h>
@@ -14,17 +15,6 @@
 #include <Tags/TagValues.h>
 
 namespace rocks {
-
-namespace {
-
-// 가리키는 객체가 없거나 다른 타입이라 데이터의 잘못으로 볼 오류인지다. 나머지는 읽기 자체의
-// 실패다.
-bool IsBrokenReference(ErrorCode error) noexcept {
-    return error == ErrorCode::Destroyed || error == ErrorCode::StaleHandle ||
-           error == ErrorCode::TypeMismatch;
-}
-
-} // namespace
 
 Result<void> TagEffectTableReader::Add(Kind kind) noexcept {
     const TagEffectIssue issue{kind, entry_};
@@ -64,7 +54,7 @@ Result<void> TagEffectTableReader::Read(ObjectHandle table,
 
         auto entry = assets_.Resolve<TagEffectEntry>(access_, entries[index]);
         if (!entry) {
-            if (!IsBrokenReference(entry.Error())) {
+            if (!detail::IsBrokenReference(entry.Error())) {
                 return Result<void>::Failure(entry.Error());
             }
 
@@ -165,8 +155,8 @@ Result<void> TagEffectTableReader::ReadEffect(ObjectHandle effect, const TagEffe
     Array<AbilityEffectIssue> discarded(allocator_);
     AbilityEffectReader reader(assets_, access_, dictionary_, allocator_, discarded);
     if (auto read = reader.Read(effect, data); !read) {
-        return IsBrokenReference(read.Error()) ? Add(Kind::UnreadableEffect)
-                                               : Result<void>::Failure(read.Error());
+        return detail::IsBrokenReference(read.Error()) ? Add(Kind::UnreadableEffect)
+                                                       : Result<void>::Failure(read.Error());
     }
 
     if (data.asset == AssetId{}) {

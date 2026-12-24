@@ -5,8 +5,26 @@
 
 #include <Abilities/Ability.h>
 #include <Abilities/AbilitySystemComponent.h>
+#include <Abilities/FindAbilitySystem.h>
+#include <Core/Move.h>
+#include <World/World.h>
 
 namespace rocks {
+
+namespace {
+
+using Payment = detail::AbilityList::Payment;
+
+// 낸 것이면 참이다. failure가 있으면 까닭을 적는다.
+bool Tell(AbilityFailure result, AbilityFailure* failure) noexcept {
+    if (failure != nullptr) {
+        *failure = result;
+    }
+
+    return result == AbilityFailure::None;
+}
+
+} // namespace
 
 Ability::Ability(Allocator&) noexcept {
 }
@@ -19,6 +37,16 @@ bool Ability::CanActivate(const AbilityActivationContext& context,
     (void)context;
     (void)reasons;
     return true;
+}
+
+Result<void> Ability::PrepareCost(AbilityEffectSpec& cost) const noexcept {
+    (void)cost;
+    return Result<void>::Success();
+}
+
+Result<void> Ability::PrepareCooldown(AbilityEffectSpec& cooldown) const noexcept {
+    (void)cooldown;
+    return Result<void>::Success();
 }
 
 void Ability::OnEnd(bool cancelled) noexcept {
@@ -52,6 +80,53 @@ Result<void> Ability::SetCancelable(bool cancelable) noexcept {
 Result<void> Ability::SetBlocking(bool blocking) noexcept {
     return instance_ != nullptr ? instance_->list.SetBlocking(*instance_, blocking)
                                 : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+bool Ability::Commit(AbilityFailure* failure) noexcept {
+    return Tell(instance_ != nullptr ? instance_->list.Commit(*instance_, Payment::CostAndCooldown)
+                                     : AbilityFailure::Rejected,
+                failure);
+}
+
+bool Ability::CommitCost(AbilityFailure* failure) noexcept {
+    return Tell(instance_ != nullptr ? instance_->list.Commit(*instance_, Payment::Cost)
+                                     : AbilityFailure::Rejected,
+                failure);
+}
+
+bool Ability::CommitCooldown(AbilityFailure* failure) noexcept {
+    return Tell(instance_ != nullptr ? instance_->list.Commit(*instance_, Payment::Cooldown)
+                                     : AbilityFailure::Rejected,
+                failure);
+}
+
+Result<AbilityEffectSpec> Ability::MakeEffectSpec(Name effect) noexcept {
+    return instance_ != nullptr ? instance_->list.MakeSpec(*instance_, effect)
+                                : Result<AbilityEffectSpec>::Failure(ErrorCode::NotReady);
+}
+
+Result<AbilityEffectApplied> Ability::ApplyEffect(Name effect) noexcept {
+    const auto spec = MakeEffectSpec(effect);
+    return spec ? AbilitySystem()->ApplyEffect(spec.Value())
+                : Result<AbilityEffectApplied>::Failure(spec.Error());
+}
+
+Result<AbilityEffectApplied> Ability::ApplyEffectTo(ObjectHandle target, Name effect) noexcept {
+    using Applied = Result<AbilityEffectApplied>;
+    const auto spec = MakeEffectSpec(effect);
+    if (!spec) {
+        return Applied::Failure(spec.Error());
+    }
+
+    AbilitySystemComponent& abilities = *AbilitySystem();
+    const ObjectHandle found = FindAbilitySystem(abilities.GetWorld(), target);
+    return found.IsNull() ? Applied::Failure(ErrorCode::NotFound)
+                          : abilities.ApplyEffectTo(found, spec.Value());
+}
+
+Optional<AbilityCooldownTime> Ability::CooldownRemaining() const noexcept {
+    return instance_ != nullptr ? instance_->list.CooldownRemaining(*instance_->grant)
+                                : Optional<AbilityCooldownTime>{};
 }
 
 bool Ability::IsActive() const noexcept {

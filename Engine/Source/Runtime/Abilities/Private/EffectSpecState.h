@@ -183,6 +183,9 @@ public:
     // 실패. 그때는 그대로다.
     Result<void> AddAssetTag(tags::TagId tag) noexcept;
 
+    // 이번 적용에만 원본의 태그를 더한다. 효과의 태그는 아니다. 오류: 할당 실패.
+    Result<void> AddSourceTags(const tags::TagIdSet& tags) noexcept;
+
     // 이번 적용에만 더한 효과의 태그다.
     const tags::TagIdSet& AddedAssetTags() const noexcept {
         return addedAssetTags_;
@@ -194,7 +197,8 @@ public:
     }
 
     // 태그 조건이 보는 원본의 태그다. 원본 Actor, 효과 자신(EffectAssetTags), 이번 적용에만 더한
-    // 효과의 태그, 이 효과를 이어서 부른 적용에서 물려받은 태그를 합친 것이다.
+    // 효과의 태그, 효과를 만든 능력의 태그, 이 효과를 이어서 부른 적용에서 물려받은 태그를 합친
+    // 것이다.
     const tags::TagIdSet& SourceTags() const noexcept {
         return sourceTags_;
     }
@@ -258,8 +262,9 @@ private:
 
     tags::TagIdSet sourceActorTags_;
     tags::TagIdSet addedAssetTags_;
-    // 이 효과를 이어서 부른 적용에만 더해 있던 태그다. 이 효과 자신의 태그는 아니다.
-    tags::TagIdSet inheritedTags_;
+    // 효과 자신의 태그는 아니지만 원본의 태그로 치는 것이다. 효과를 만든 능력의 태그와, 이 효과를
+    // 이어서 부른 적용에만 더해 있던 태그다.
+    tags::TagIdSet extraSourceTags_;
     // 위의 셋과 효과 자신의 태그를 합친 것이다. 태그 조건은 이것으로 본다.
     tags::TagIdSet sourceTags_;
     tags::TagIdSet targetTags_;

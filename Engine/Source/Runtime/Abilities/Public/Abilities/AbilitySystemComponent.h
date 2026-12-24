@@ -2,6 +2,7 @@
 
 #include <Abilities/Ability.h>
 #include <Abilities/AbilityActivation.h>
+#include <Abilities/AbilityCooldownTime.h>
 #include <Abilities/AbilityCueHandle.h>
 #include <Abilities/AbilityCueParameters.h>
 #include <Abilities/AbilityDefinition.h>
@@ -438,7 +439,19 @@ public:
     //   if (activated && activated.Value().IsStarted()) { ... }
     Result<AbilityActivation> TryActivate(const AbilityHandle& ability) noexcept;
 
-    // definition으로 받은 능력 가운데 먼저 받은 것을 시작시킨다. 오류는 위와 같다.
+    // 지금 시작하면 될지를 묻는다(UE CanActivateAbility). 시작하지도 알리지도 않는다. 반환: 막는
+    // 까닭이다. 시작할 수 있으면 None이다. 화면의 버튼과 AI가 쓴다. 오류는 위와 같다.
+    //
+    // 사용 예:
+    //   const auto blocked = abilities.CanActivate(dash_);
+    //   button->SetEnabled(blocked && blocked.Value() == AbilityFailure::None);
+    Result<AbilityFailure> CanActivate(const AbilityHandle& ability) noexcept;
+
+    // 능력의 남은 재사용 대기다(UE GetCooldownTimeRemainingAndDuration — 6.5절). 대기 중이
+    // 아니거나 없거나 아직 읽고 있는 능력이면 비었다.
+    Optional<AbilityCooldownTime> CooldownRemaining(const AbilityHandle& ability) const noexcept;
+
+    // definition으로 받은 능력 가운데 먼저 받은 것을 시작시킨다. 오류는 TryActivate와 같다.
     Result<AbilityActivation>
     TryActivateDefinition(const SoftObjectRef<AbilityDefinition>& definition) noexcept;
 
@@ -480,8 +493,8 @@ public:
     Result<void> SetActivationInhibited(bool inhibited) noexcept;
     bool IsActivationInhibited() const noexcept;
 
-    // 이 컴포넌트의 능력이 받아지고, 빠지고, 시작하고, 실패하고, 끝난 것을 알릴 함수를 건다. 오류:
-    // NotReady, 빈 함수면 InvalidArgument, 할당 실패.
+    // 이 컴포넌트의 능력이 받아지고, 빠지고, 시작하고, 비용을 내고, 실패하고, 끝난 것을 알릴 함수를
+    // 건다. 오류: NotReady, 빈 함수면 InvalidArgument, 할당 실패.
     //
     // 사용 예:
     //   auto function = AbilitySystemComponent::AbilityWatcher::TryCreate(

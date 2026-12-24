@@ -16,6 +16,8 @@ enum class AbilityEventKind : uint8 {
     Removed,
     // 시작한다. 능력의 OnActivate를 부르기 직전이다.
     Activated,
+    // Ability::Commit으로 비용을 내고 재사용 대기를 걸었다.
+    Committed,
     // 시작하지 못했다.
     Failed,
     // 끝났다. Activated마다 한 번 온다.

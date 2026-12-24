@@ -20,6 +20,10 @@ enum class AbilityFailure : uint8 {
     Inhibited,
     // 이미 돌고 있다.
     AlreadyActive,
+    // 재사용 대기가 끝나지 않았다.
+    Cooldown,
+    // 비용을 낼 수 없다. 비용의 수치가 없거나 셈하지 못한 것도 그렇다.
+    Cost,
     // 능력이나 게임이 이 능력의 태그를 막았거나, 소유자가 있으면 안 되는 태그를 가졌다.
     TagsBlocked,
     // 소유자에게 있어야 하는 태그가 없다.

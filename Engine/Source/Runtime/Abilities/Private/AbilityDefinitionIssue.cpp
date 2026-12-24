@@ -25,6 +25,28 @@ const char* DescribeAbilityDefinitionIssue(AbilityDefinitionIssue::Kind kind) no
         return "the tag query is malformed";
     case Kind::RetriggerPerExecution:
         return "retrigger needs an ability with one object per actor";
+    case Kind::UnreadableEffect:
+        return "the effect is empty or can't be read";
+    case Kind::NotMainAsset:
+        return "the effect is not the main asset of its package";
+    case Kind::MissingEffectName:
+        return "the effect has no name";
+    case Kind::RepeatedEffectName:
+        return "another effect has the same name";
+    case Kind::LastingCost:
+        return "a cost must be an instant effect";
+    case Kind::CostOperation:
+        return "a cost can only add to attributes";
+    case Kind::CostExecution:
+        return "a cost can't have an execution, because it can't be checked before it is paid";
+    case Kind::InstantCooldown:
+        return "a cooldown can't be an instant effect";
+    case Kind::CooldownWithoutTags:
+        return "the cooldown gives no tag, so it would never block the ability";
+    case Kind::CooldownTagsWithoutEffect:
+        return "cooldownTags are used only with a cooldown effect";
+    case Kind::UncertainEffect:
+        return "a cost or a cooldown can't have a chance rule";
     }
 
     return "unknown problem";
@@ -47,6 +69,14 @@ const char* AbilityDefinitionPartName(AbilityDefinitionIssue::Part part) noexcep
         return "ownedTags";
     case Part::Activation:
         return "activation";
+    case Part::Effects:
+        return "effects";
+    case Part::Cost:
+        return "cost";
+    case Part::Cooldown:
+        return "cooldown";
+    case Part::CooldownTags:
+        return "cooldownTags";
     }
 
     return "unknown";

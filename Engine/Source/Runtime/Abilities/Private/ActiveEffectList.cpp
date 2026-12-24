@@ -232,7 +232,8 @@ uint32 ActiveEffectList::RemapHandles(ActorRegenerationRemap remap, void* user) 
         changed += RemapRegenerationHandle(context.instigator, remap, user) +
                    RemapRegenerationHandle(context.causer, remap, user) +
                    RemapRegenerationHandle(context.sourceComponent, remap, user) +
-                   RemapRegenerationHandle(context.sourceObject, remap, user);
+                   RemapRegenerationHandle(context.sourceObject, remap, user) +
+                   RemapRegenerationHandle(context.ability.component, remap, user);
     }
 
     return changed;
@@ -274,35 +275,98 @@ Applied ActiveEffectList::ApplyOwned(const SharedPtr<EffectSpecState>& spec) noe
     return applied;
 }
 
-Applied ActiveEffectList::ApplyChecked(const SharedPtr<EffectSpecState>& spec) noexcept {
+Result<AbilityEffectRefusal>
+ActiveEffectList::CheckApplication(const SharedPtr<EffectSpecState>& spec, bool tells) noexcept {
+    using Checked = Result<AbilityEffectRefusal>;
     if (auto captured = spec->CaptureTargetTags(owner_); !captured) {
-        return Applied::Failure(captured.Error());
+        return Checked::Failure(captured.Error());
     }
 
     const auto immune = FindImmunity(*spec);
     if (!immune) {
-        return Applied::Failure(immune.Error());
+        return Checked::Failure(immune.Error());
     }
 
     if (immune.Value() != nullptr) {
-        AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::Blocked, *spec, nullptr);
-        event.effect = HandleOf(*immune.Value());
-        owner_.NotifyEffect(event);
-        return closing_ ? Applied::Failure(ErrorCode::NotReady)
-                        : Refuse(AbilityEffectRefusal::Immune);
+        if (tells) {
+            AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::Blocked, *spec, nullptr);
+            event.effect = HandleOf(*immune.Value());
+            owner_.NotifyEffect(event);
+        }
+
+        return closing_ ? Checked::Failure(ErrorCode::NotReady)
+                        : Checked::Success(AbilityEffectRefusal::Immune);
     }
 
     const bool allowed = AllowsApplication(spec);
     // 규칙이 부른 게임 코드가 컴포넌트를 World에서 뺐을 수 있다.
     if (closing_) {
-        return Applied::Failure(ErrorCode::NotReady);
+        return Checked::Failure(ErrorCode::NotReady);
     }
 
-    if (!allowed) {
-        return Refuse(AbilityEffectRefusal::Rule);
+    return Checked::Success(allowed ? AbilityEffectRefusal::None : AbilityEffectRefusal::Rule);
+}
+
+Applied ActiveEffectList::ApplyChecked(const SharedPtr<EffectSpecState>& spec) noexcept {
+    const auto refusal = CheckApplication(spec, true);
+    if (!refusal) {
+        return Applied::Failure(refusal.Error());
+    }
+
+    if (refusal.Value() != AbilityEffectRefusal::None) {
+        return Refuse(refusal.Value());
     }
 
     return spec->Effect().IsInstant() ? ApplyInstant(spec) : Attach(spec);
+}
+
+Result<AbilityEffectRefusal>
+ActiveEffectList::Rehearse(const SharedPtr<EffectSpecState>& spec) noexcept {
+    using Checked = Result<AbilityEffectRefusal>;
+    if (closing_ || !world_) {
+        return Checked::Failure(ErrorCode::NotReady);
+    }
+
+    if (AttributeSolver::IsSolving()) {
+        return Checked::Failure(ErrorCode::Busy);
+    }
+
+    const Lock lock(*this);
+    auto refusal = CheckApplication(spec, false);
+    if (!refusal || refusal.Value() != AbilityEffectRefusal::None) {
+        return refusal;
+    }
+
+    const auto refuseOrFail = [](ErrorCode error, AbilityEffectRefusal cause) noexcept {
+        return error == ErrorCode::InvalidArgument ? Checked::Success(cause)
+                                                   : Checked::Failure(error);
+    };
+    if (auto captured = spec->CaptureTarget(owner_); !captured) {
+        return Checked::Failure(captured.Error());
+    }
+
+    if (auto calculated = spec->CalculateModifiers(owner_); !calculated) {
+        return refuseOrFail(calculated.Error(), AbilityEffectRefusal::InvalidMagnitude);
+    }
+
+    const AbilityEffectTemplate& data = spec->Effect();
+    if (data.IsInstant()) {
+        return refusal;
+    }
+
+    const ActiveEffect* const found = FindStack(*spec);
+    const uint64 stacks = found != nullptr ? found->Spec().stackCount : 0u;
+    const bool overflows = data.stacking != EffectStacking::None && data.stackLimit != 0 &&
+                           stacks + spec->stackCount > data.stackLimit;
+    if (overflows && data.denyOverflow && (data.clearOnOverflow || stacks >= data.stackLimit)) {
+        return Checked::Success(AbilityEffectRefusal::StackOverflow);
+    }
+
+    if (const auto timing = CalculateTiming(*spec, found); !timing) {
+        return refuseOrFail(timing.Error(), AbilityEffectRefusal::InvalidDuration);
+    }
+
+    return refusal;
 }
 
 Applied ActiveEffectList::ApplyInstant(const SharedPtr<EffectSpecState>& spec) noexcept {

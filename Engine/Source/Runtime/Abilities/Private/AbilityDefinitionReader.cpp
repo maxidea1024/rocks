@@ -1,9 +1,15 @@
 #include "AbilityDefinitionReader.h"
 
+#include "AbilityEffectReader.h"
+#include "BrokenAssetReference.h"
+
 #include <Abilities/Ability.generated.h>
 #include <Abilities/Ability.h>
 #include <Abilities/AbilityDefinition.generated.h>
 #include <Abilities/AbilityDefinition.h>
+#include <Abilities/AbilityEffect.h>
+#include <Abilities/AbilityEffectIssue.h>
+#include <Abilities/AbilityEffectTemplate.h>
 #include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyBagTypes.h>
@@ -62,9 +68,21 @@ Result<void> AbilityDefinitionReader::Read(ObjectHandle definition,
         return read;
     }
 
-    return source.retrigger && source.instancing != AbilityInstancing::PerActor
-               ? Add(Kind::RetriggerPerExecution, Part::Activation)
-               : Result<void>::Success();
+    if (source.retrigger && source.instancing != AbilityInstancing::PerActor) {
+        if (auto added = Add(Kind::RetriggerPerExecution, Part::Activation); !added) {
+            return added;
+        }
+    }
+
+    if (auto read = ReadEffects(source, out); !read) {
+        return read;
+    }
+
+    if (auto read = ReadCost(source, out); !read) {
+        return read;
+    }
+
+    return ReadCooldown(source, out);
 }
 
 Result<void> AbilityDefinitionReader::ReadBehavior(const AbilityDefinition& source,
@@ -151,6 +169,177 @@ Result<void> AbilityDefinitionReader::ReadTags(const tags::TagSet& source, Part 
     }
 
     return unknown.Value() == 0 ? Result<void>::Success() : Add(Kind::UnknownTag, part);
+}
+
+Result<Optional<uint32>> AbilityDefinitionReader::ReadEffect(ObjectHandle effect, Part part,
+                                                             uint32 item,
+                                                             AbilityEffectTemplate& out) noexcept {
+    using Found = Result<Optional<uint32>>;
+    const auto refuse = [&](Kind kind) noexcept {
+        auto added = Add(kind, part, item);
+        return added ? Found::Success({}) : Found::Failure(added.Error());
+    };
+    if (effect.IsNull()) {
+        return refuse(Kind::UnreadableEffect);
+    }
+
+    Array<AbilityEffectIssue> discarded(allocator_);
+    if (auto read = AbilityEffectReader(assets_, access_, dictionary_, allocator_, discarded)
+                        .Read(effect, out);
+        !read) {
+        const ErrorCode error = read.Error();
+        return detail::IsBrokenReference(error) ? refuse(Kind::UnreadableEffect)
+                                                : Found::Failure(error);
+    }
+
+    if (out.asset == AssetId{}) {
+        return refuse(Kind::NotMainAsset);
+    }
+
+    const uint32 place = static_cast<uint32>(linked_.Size());
+    if (auto added = linked_.TryPushBack(effect); !added) {
+        return Found::Failure(added.Error());
+    }
+
+    return Found::Success(Optional<uint32>(place));
+}
+
+Result<void> AbilityDefinitionReader::ReadEffects(const AbilityDefinition& source,
+                                                  AbilityDefinitionTemplate& out) noexcept {
+    for (usize index = 0; index < source.effects.Size(); ++index) {
+        const AbilityEffectEntry& entry = source.effects[index];
+        const uint32 item = static_cast<uint32>(index);
+        if (entry.name.IsNone()) {
+            if (auto added = Add(Kind::MissingEffectName, Part::Effects, item); !added) {
+                return added;
+            }
+        }
+
+        bool repeated = false;
+        for (usize earlier = 0; earlier < index && !entry.name.IsNone(); ++earlier) {
+            repeated = repeated || source.effects[earlier].name == entry.name;
+        }
+
+        if (repeated) {
+            if (auto added = Add(Kind::RepeatedEffectName, Part::Effects, item); !added) {
+                return added;
+            }
+        }
+
+        AbilityEffectTemplate data(dictionary_, allocator_);
+        const auto place = ReadEffect(entry.effect.Handle(), Part::Effects, item, data);
+        if (!place) {
+            return Result<void>::Failure(place.Error());
+        }
+
+        if (place.Value().HasValue()) {
+            if (auto added = out.effects.TryPushBack({entry.name, place.Value().Value()}); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AbilityDefinitionReader::ReadCost(const AbilityDefinition& source,
+                                               AbilityDefinitionTemplate& out) noexcept {
+    if (source.cost.Handle().IsNull()) {
+        return Result<void>::Success();
+    }
+
+    AbilityEffectTemplate data(dictionary_, allocator_);
+    auto place = ReadEffect(source.cost.Handle(), Part::Cost, 0, data);
+    if (!place) {
+        return Result<void>::Failure(place.Error());
+    }
+
+    if (!place.Value().HasValue()) {
+        return Result<void>::Success();
+    }
+
+    out.cost = place.Value();
+    if (!data.IsInstant()) {
+        if (auto added = Add(Kind::LastingCost, Part::Cost); !added) {
+            return added;
+        }
+    }
+
+    for (usize index = 0; index < data.modifiers.Size(); ++index) {
+        if (data.modifiers[index].op != AttributeOp::Add) {
+            if (auto added = Add(Kind::CostOperation, Part::Cost, static_cast<uint32>(index));
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    for (usize index = 0; index < data.executions.Size(); ++index) {
+        // 효과를 잇기만 하는 항목은 수치를 바꾸지 않는다.
+        if (data.executions[index].execution) {
+            if (auto added = Add(Kind::CostExecution, Part::Cost, static_cast<uint32>(index));
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    return data.chance.HasValue() ? Add(Kind::UncertainEffect, Part::Cost)
+                                  : Result<void>::Success();
+}
+
+Result<void> AbilityDefinitionReader::ReadCooldown(const AbilityDefinition& source,
+                                                   AbilityDefinitionTemplate& out) noexcept {
+    if (auto read = ReadTags(source.cooldownTags, Part::CooldownTags, out.cooldownBlocks); !read) {
+        return read;
+    }
+
+    if (source.cooldown.Handle().IsNull()) {
+        return source.cooldownTags.tags.IsEmpty()
+                   ? Result<void>::Success()
+                   : Add(Kind::CooldownTagsWithoutEffect, Part::CooldownTags);
+    }
+
+    AbilityEffectTemplate data(dictionary_, allocator_);
+    auto place = ReadEffect(source.cooldown.Handle(), Part::Cooldown, 0, data);
+    if (!place) {
+        return Result<void>::Failure(place.Error());
+    }
+
+    if (!place.Value().HasValue()) {
+        return Result<void>::Success();
+    }
+
+    out.cooldown = place.Value();
+    // 지금은 cooldownTags만 들어 있다.
+    for (const tags::TagId tag : out.cooldownBlocks.Tags()) {
+        if (!data.grantedTags.HasExact(tag)) {
+            if (auto added = out.cooldownTags.TryAdd(tag); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+    }
+
+    for (const tags::TagId tag : data.grantedTags.Tags()) {
+        if (auto added = out.cooldownBlocks.TryAdd(tag); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    if (data.IsInstant()) {
+        if (auto added = Add(Kind::InstantCooldown, Part::Cooldown); !added) {
+            return added;
+        }
+    }
+
+    if (out.cooldownBlocks.IsEmpty()) {
+        if (auto added = Add(Kind::CooldownWithoutTags, Part::Cooldown); !added) {
+            return added;
+        }
+    }
+
+    return data.chance.HasValue() ? Add(Kind::UncertainEffect, Part::Cooldown)
+                                  : Result<void>::Success();
 }
 
 Result<void> AbilityDefinitionReader::ReadActivation(const tags::TagRequirements& source,

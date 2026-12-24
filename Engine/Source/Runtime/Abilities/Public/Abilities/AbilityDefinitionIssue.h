@@ -28,6 +28,28 @@ struct AbilityDefinitionIssue {
         MalformedTagQuery,
         // 시작마다 새 객체를 만드는 능력에 retrigger를 켰다. 끝낼 것이 없다.
         RetriggerPerExecution,
+        // 효과가 비었거나 읽지 못한다.
+        UnreadableEffect,
+        // 패키지의 대표 에셋이 아닌 효과다. 같은 효과인지 가릴 수 없다.
+        NotMainAsset,
+        // 효과의 이름이 비었다.
+        MissingEffectName,
+        // 앞의 항목과 이름이 같다.
+        RepeatedEffectName,
+        // 비용이 즉시 효과가 아니다.
+        LastingCost,
+        // 비용에 더하기가 아닌 변경이 있다. 낼 수 있는지를 미리 알 수 없다.
+        CostOperation,
+        // 비용에 실행 계산이 있다. 낼 수 있는지를 미리 알 수 없다.
+        CostExecution,
+        // 재사용 대기가 즉시 효과다. 붙어 있지 않으니 막지 못한다.
+        InstantCooldown,
+        // 재사용 대기가 태그를 주지 않는다. 대기가 걸리지 않는다.
+        CooldownWithoutTags,
+        // cooldown이 없는데 cooldownTags가 있다.
+        CooldownTagsWithoutEffect,
+        // 비용이나 재사용 대기에 확률 규칙이 있다. 물을 때마다 답이 바뀐다.
+        UncertainEffect,
     };
 
     enum class Part : uint8 {
@@ -38,6 +60,10 @@ struct AbilityDefinitionIssue {
         BlockAbilities,
         OwnedTags,
         Activation,
+        Effects,
+        Cost,
+        Cooldown,
+        CooldownTags,
     };
 
     friend constexpr bool operator==(const AbilityDefinitionIssue&,
@@ -45,7 +71,8 @@ struct AbilityDefinitionIssue {
 
     Kind kind = Kind::MissingClass;
     Part part = Part::Ability;
-    // Parameters면 멤버의 번호다. 아니면 0이다.
+    // Parameters면 멤버, Effects면 항목의 번호다. Cost면 그 효과의 변경이나 실행 항목의 번호다.
+    // 아니면 0이다.
     uint32 item = 0;
 };
 

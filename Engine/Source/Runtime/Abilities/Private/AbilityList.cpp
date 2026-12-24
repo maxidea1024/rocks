@@ -16,7 +16,8 @@
 #include <Object/TypeRegistry.h>
 #include <World/World.h>
 
-// 능력의 부여, 회수, 객체의 수명이다. 시작과 끝은 AbilityListRun.cpp에 있다.
+// 능력의 부여, 회수, 객체의 수명이다. 시작과 끝은 AbilityListRun.cpp에, 비용과
+// 재사용 대기는 AbilityListCosts.cpp에 있다.
 namespace rocks::detail {
 
 AbilityList::AbilityList(AbilitySystemState& owner, const SharedPtr<AbilityWorldState>& world,

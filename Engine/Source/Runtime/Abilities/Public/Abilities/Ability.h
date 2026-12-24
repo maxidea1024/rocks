@@ -2,9 +2,15 @@
 
 #include <Abilities/AbilityActivationContext.h>
 #include <Abilities/AbilityActivationReasons.h>
+#include <Abilities/AbilityCooldownTime.h>
+#include <Abilities/AbilityEffectApplied.h>
+#include <Abilities/AbilityEffectSpec.h>
+#include <Abilities/AbilityFailure.h>
 #include <Abilities/AbilityHandle.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Object/ObjectHandle.h>
@@ -40,7 +46,8 @@ struct AbilityInstance;
 //       }
 //
 //       void OnActivate(const AbilityActivationContext&) noexcept override {
-//           Refill(OwnerActor(), rounds);
+//           // 비용을 내지 못하면 아무 일도 하지 않고 끝낸다.
+//           if (Commit()) { Refill(OwnerActor(), rounds); }
 //           (void)End();
 //       }
 //   };
@@ -64,6 +71,19 @@ public:
     // 시작할 객체가 아니라 묻는 데만 쓰는 객체가 받는다.
     virtual bool CanActivate(const AbilityActivationContext& context,
                              AbilityActivationReasons& reasons) const noexcept;
+
+    // 비용과 재사용 대기의 적용 값을 만들 때마다 부른다(UE ApplyCost, ApplyCooldown).
+    // CallerMagnitude의 값이나 레벨을 넣는다. PrepareCost는 시작할지 볼 때와 낼 때 모두 부르므로
+    // 두 값이 어긋나지 않는다. PrepareCooldown은 낼 때만 부른다. 시작할 때는 대기의 태그만 보기
+    // 때문이다. 게임의 상태를 바꾸면 안 된다. 부르는 객체는 볼 때는 CanActivate와, 낼 때는
+    // Commit을 부른 것과 같다. 실패를 돌려주면 그 시작이나 Commit이 실패한다.
+    //
+    // 사용 예(효과 하나를 여러 능력이 나눠 쓰고 기간만 다르다):
+    //   Result<void> PrepareCooldown(AbilityEffectSpec& cooldown) const noexcept override {
+    //       return cooldown.SetCallerValue(cooldownSeconds.Id(), seconds);
+    //   }
+    virtual Result<void> PrepareCost(AbilityEffectSpec& cost) const noexcept;
+    virtual Result<void> PrepareCooldown(AbilityEffectSpec& cooldown) const noexcept;
 
     // 시작했다(UE ActivateAbility).
     virtual void OnActivate(const AbilityActivationContext& context) noexcept = 0;
@@ -96,6 +116,36 @@ public:
     // 쓴다. 시작할 때마다 참으로 돌아간다. 오류는 End의 것과 할당 실패다.
     Result<void> SetBlocking(bool blocking) noexcept;
 
+    // 비용을 내고 재사용 대기를 건다(UE CommitAbility — 6.5절). 시작할 때 본 것을 다시 본다. 둘 다
+    // 되거나 둘 다 안 된다. 거짓이면 아무것도 내지 않은 것이므로 능력을 끝낸다. OnActivate부터
+    // OnEnd가 돌아올 때까지만 듣고, 그 밖과 CanActivate 안에서는 거짓이다. failure를 주면 까닭을
+    // 적는다. 부를 수 없는 때이거나 할당 실패처럼 게임의 사정이 아니면 Rejected다. 되면
+    // Committed를 알린다.
+    //
+    // 비용이나 대기를 들은 쪽이 이 능력을 끝냈을 수도 있다. 그때도 냈으면 참이다.
+    [[nodiscard]] bool Commit(AbilityFailure* failure = nullptr) noexcept;
+
+    // 하나만 보고 낸다. Committed를 알리지 않는다. 쏠 때 비용을 내고 끝날 때 대기를 거는 능력이
+    // 쓴다. 나머지는 위와 같다.
+    [[nodiscard]] bool CommitCost(AbilityFailure* failure = nullptr) noexcept;
+    [[nodiscard]] bool CommitCooldown(AbilityFailure* failure = nullptr) noexcept;
+
+    // AbilityDefinition의 effects에서 이름이 effect인 것을 쓸 값을 만든다(UE
+    // MakeOutgoingGameplayEffectSpec). 레벨은 능력의 것이고, 문맥이 이 능력을 가리키고, 능력의
+    // 태그를 원본의 태그로 더한다. 오류: 뺀 능력이면 NotReady, 없는 이름이면 NotFound, 할당 실패.
+    Result<AbilityEffectSpec> MakeEffectSpec(Name effect) noexcept;
+
+    // 이름이 effect인 것을 자신에게 적용한다. 오류는 MakeEffectSpec과
+    // AbilitySystemComponent::ApplyEffect의 것이다.
+    Result<AbilityEffectApplied> ApplyEffect(Name effect) noexcept;
+
+    // target에 적용한다. Actor나 AbilitySystemComponent다. 오류: 능력 체계가 없는 대상이면
+    // NotFound, 나머지는 위와 같다.
+    //
+    // 사용 예:
+    //   (void)ApplyEffectTo(hit.actor, burnName);
+    Result<AbilityEffectApplied> ApplyEffectTo(ObjectHandle target, Name effect) noexcept;
+
     // --- 조회 ---
 
     // 돌고 있는지다. OnEnd 안에서는 거짓이다.
@@ -116,6 +166,9 @@ public:
 
     // 능력을 준 물건이다(AbilityGrantOptions::sourceObject). 사라졌는지는 확인하지 않는다.
     ObjectHandle SourceObject() const noexcept;
+
+    // 남은 재사용 대기다. 대기 중이 아니면 비었다.
+    Optional<AbilityCooldownTime> CooldownRemaining() const noexcept;
 
     // 능력의 데이터다.
     const AbilityDefinitionTemplate* Definition() const noexcept;

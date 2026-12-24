@@ -7,6 +7,10 @@
 
 #include <Abilities/AbilityActivation.h>
 #include <Abilities/AbilityActivationContext.h>
+#include <Abilities/AbilityActivationReasons.h>
+#include <Abilities/AbilityCooldownTime.h>
+#include <Abilities/AbilityEffectHandle.h>
+#include <Abilities/AbilityEffectSpec.h>
 #include <Abilities/AbilityEvent.h>
 #include <Abilities/AbilityGrantOptions.h>
 #include <Abilities/AbilityHandle.h>
@@ -17,13 +21,19 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Object/AssetId.h>
 #include <Tags/TagIdSet.h>
 #include <World/WorldTypes.h>
 
-namespace rocks::detail {
+namespace rocks {
+
+class Ability;
+
+namespace detail {
 
 class AbilitySystemState;
+class EffectSpecState;
 
 // 컴포넌트가 받은 능력들과 도는 능력이다(Docs/Design/Abilities 6장).
 //
@@ -33,6 +43,13 @@ class AbilityList {
 public:
     // 잠금 하나가 풀릴 때 하는 미룬 일의 한도다. 넘으면 능력들이 서로를 끝없이 주는 것이다.
     static constexpr uint32 MaxChanges = 1024;
+
+    // Commit이 낼 것이다.
+    enum class Payment : uint8 {
+        CostAndCooldown,
+        Cost,
+        Cooldown,
+    };
 
     // dictionary나 world가 null이면 능력을 받지 못한다.
     AbilityList(AbilitySystemState& owner, const SharedPtr<AbilityWorldState>& world,
@@ -69,6 +86,10 @@ public:
     // Error로 남긴다.
     Result<uint32> ActivateByTags(const tags::TagIdSet& tags) noexcept;
 
+    // 지금 시작하면 될지를 본다. 시작하지도 알리지도 않는다. 반환: 막는 까닭이다. 오류는
+    // Activate와 같다.
+    Result<AbilityFailure> CanActivate(uint64 serial) noexcept;
+
     // 도는 것을 취소한다. 반환: 취소한 수. 오류: NotReady, NotFound, Busy, 할당 실패.
     Result<uint32> Cancel(uint64 serial) noexcept;
     // with 가운데 하나를 가졌고 without은 하나도 없는 능력을 취소한다. null이면 보지 않는다.
@@ -80,6 +101,19 @@ public:
     Result<void> End(AbilityInstance& instance, bool cancelled) noexcept;
     Result<void> SetCancelable(AbilityInstance& instance, bool cancelable) noexcept;
     Result<void> SetBlocking(AbilityInstance& instance, bool blocking) noexcept;
+
+    // --- 비용과 재사용 대기 ---
+
+    // 비용을 내고 대기를 건다. 둘 다 되거나 둘 다 안 된다. OnActivate부터 OnEnd까지만 듣는다.
+    // 반환: 내지 못한 까닭이다. 다 냈으면 None이고, 오류면 Error를 남기고 Rejected다.
+    AbilityFailure Commit(AbilityInstance& instance, Payment payment) noexcept;
+
+    // 능력이 이름으로 부르는 효과의 적용 값이다. 뺀 능력의 instance에는 부르지 않는다. 오류: 없는
+    // 이름이면 NotFound, 할당 실패.
+    Result<AbilityEffectSpec> MakeSpec(const AbilityInstance& instance, Name effect) noexcept;
+
+    // 대기 중이 아니거나 아직 읽고 있으면 비었다.
+    Optional<AbilityCooldownTime> CooldownRemaining(const AbilityGrant& grant) const noexcept;
 
     // --- 막기 ---
 
@@ -180,8 +214,13 @@ private:
     // 이 시작을 지금 부르는 함수가 끝난 뒤로 미뤄야 하는지다.
     bool MustWait(const AbilityGrant& grant) const noexcept;
     AbilityFailure CheckTags(const AbilityGrant& grant) const noexcept;
-    // CanActivate에 묻는다. 반환: 시작해도 되면 비었고, 아니면 알린 거절이다.
-    Result<Optional<AbilityActivation>> Ask(const SharedPtr<AbilityGrant>& grant) noexcept;
+    // CheckState 뒤의 조건을 차례로 본다: 재사용 대기, 비용, 태그, CanActivate. 능력이 거절했으면
+    // reasons에 까닭의 태그를 모두 적는다. 오류: 능력이 빠졌으면 NotFound, 할당 실패.
+    Result<AbilityFailure> CheckConditions(const AbilityGrant& grant,
+                                           AbilityActivationReasons& reasons) noexcept;
+    // CanActivate에 묻는다.
+    Result<AbilityFailure> Ask(const AbilityGrant& grant,
+                               AbilityActivationReasons& reasons) noexcept;
     Result<SharedPtr<AbilityInstance>> InstanceToRun(const SharedPtr<AbilityGrant>& grant) noexcept;
     Result<AbilityActivation> Run(const SharedPtr<AbilityGrant>& grant,
                                   const SharedPtr<AbilityInstance>& instance) noexcept;
@@ -211,6 +250,34 @@ private:
     void ReleaseBlocks(AbilityInstance& instance, const AbilityDefinitionTemplate& data) noexcept;
     void ReleaseHolds(AbilityInstance& instance) noexcept;
 
+    using PreparePrice = Result<void> (Ability::*)(AbilityEffectSpec&) const noexcept;
+
+    // grant의 문맥과 태그를 담은 적용 값이다. effect는 그 사본 안의 번호다.
+    Result<AbilityEffectSpec> MakeSpec(const AbilityGrant& grant, uint32 effect) noexcept;
+    // 비용이나 대기의 적용 값을 만들고 instance의 객체가 고치게 한다. 오류: prepare의 오류, 할당
+    // 실패.
+    Result<AbilityEffectSpec> MakePrice(AbilityInstance& instance, uint32 effect,
+                                        PreparePrice prepare) noexcept;
+    bool IsCoolingDown(const AbilityGrant& grant) const noexcept;
+    // 크기를 셈한 비용을 지금 값에서 낼 수 있는지다. 비용의 수치가 없으면 거짓이다.
+    bool Covers(const EffectSpecState& cost) const noexcept;
+    // 크기를 셈하고 Covers를 본다. 셈하지 못하면 거짓이다. 오류: 할당 실패.
+    Result<bool> CanPay(EffectSpecState& cost) noexcept;
+    // 시작하기 전에 대기와 비용을 본다.
+    Result<AbilityFailure> CheckPrices(const AbilityGrant& grant) noexcept;
+    Result<AbilityFailure> Pay(const AbilityGrant& grant, AbilityInstance& instance,
+                               Payment payment) noexcept;
+    // 지금 적용하면 받을 적용 값을 out에 만든다. 반환: 받을 것인지다. 거짓이면 out은 쓰지 않는다.
+    Result<bool> AskCooldown(const AbilityGrant& grant, AbilityInstance& instance,
+                             Optional<AbilityEffectSpec>& out) noexcept;
+    Result<bool> AskCost(const AbilityGrant& grant, AbilityInstance& instance,
+                         Optional<AbilityEffectSpec>& out) noexcept;
+    Result<bool> Rehearse(AbilityEffectSpec&& spec, Optional<AbilityEffectSpec>& out) noexcept;
+    // 다시 셈해 낼 수 있으면 낸다. 반환: 냈는지다.
+    Result<bool> PayCost(AbilityEffectSpec& cost) noexcept;
+    void TakeBackCooldown(const AbilityGrant& grant, const AbilityEffectHandle& cooldown,
+                          uint32 stacks) noexcept;
+
     AbilitySystemState& owner_;
     SharedPtr<AbilityWorldState> world_;
     Allocator* allocator_;
@@ -233,4 +300,6 @@ private:
     bool closed_ = false;
 };
 
-} // namespace rocks::detail
+} // namespace detail
+
+} // namespace rocks

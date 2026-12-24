@@ -9,6 +9,7 @@
 #include <Abilities/AbilityEffectEvent.h>
 #include <Abilities/AbilityEffectEventKind.h>
 #include <Abilities/AbilityEffectHandle.h>
+#include <Abilities/AbilityEffectRefusal.h>
 #include <Abilities/AbilityEffectRemoval.h>
 #include <Abilities/AttributeKey.h>
 #include <Abilities/AttributeOp.h>
@@ -67,6 +68,12 @@ public:
     // World에 태그를 주면 Unsupported, 태그의 수가 넘치면 Overflow, 할당 실패. 그때는 이 효과가 한
     // 일이 없다.
     Result<AbilityEffectApplied> Apply(const EffectSpecState& original) noexcept;
+
+    // spec을 지금 적용하면 받을지를 본다. 적용하지도 알리지도 않는다. 면역, 규칙의 CanApply, 크기와
+    // 기간의 셈, 쌓기의 한도를 본다. 확률이 있는 효과는 물을 때마다 답이 다를 수 있다. 받을 것이면
+    // spec에 대상과 셈한 크기가 남는다. 반환: 거절할 이유다. 오류: NotReady, Busy, 태그 사전이
+    // 다르면 InvalidArgument, 할당 실패.
+    Result<AbilityEffectRefusal> Rehearse(const SharedPtr<EffectSpecState>& spec) noexcept;
 
     // 아래의 셋은 알림을 받는 쪽이 서로를 AbilityWorldState::MaxDepth보다 깊이 부르면 Error를
     // 남기고 CapacityExceeded다.
@@ -235,6 +242,10 @@ private:
         uint64 serial_ = 0;
     };
 
+    // 면역과 규칙이 이 적용을 받는지다. tells면 면역이 막은 것을 알린다. 게임 코드를 부른다. 반환:
+    // 거절할 이유다. 오류: 그 사이 컴포넌트가 떠났으면 NotReady, 나머지는 Rehearse와 같다.
+    Result<AbilityEffectRefusal> CheckApplication(const SharedPtr<EffectSpecState>& spec,
+                                                  bool tells) noexcept;
     // spec은 이 적용만 쓴다.
     Result<AbilityEffectApplied> ApplyChecked(const SharedPtr<EffectSpecState>& spec) noexcept;
     // 이 적용을 막는 면역이 있는 효과다. 없으면 null이다. 오류: 할당 실패.

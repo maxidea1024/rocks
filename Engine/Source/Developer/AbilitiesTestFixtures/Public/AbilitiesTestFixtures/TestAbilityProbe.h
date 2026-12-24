@@ -2,7 +2,14 @@
 
 #include <AbilitiesTestFixtures/TestAbilityCall.h>
 #include <Core/Function.h>
+#include <Core/Result.h>
 #include <Tags/TagId.h>
+
+namespace rocks {
+
+class AbilityEffectSpec;
+
+} // namespace rocks
 
 namespace rocks::abilities_fixture {
 
@@ -31,6 +38,9 @@ public:
     tags::TagId reason{};
     // CanActivate 안에서 부른다.
     Function<void(const TestAbility&)> whileAsked;
+    // PrepareCost와 PrepareCooldown이 부르고 그 답을 돌려준다.
+    Function<Result<void>(const TestAbility&, AbilityEffectSpec&)> prepareCost;
+    Function<Result<void>(const TestAbility&, AbilityEffectSpec&)> prepareCooldown;
 };
 
 } // namespace rocks::abilities_fixture

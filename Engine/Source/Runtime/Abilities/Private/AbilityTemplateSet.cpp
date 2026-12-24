@@ -144,6 +144,22 @@ private:
                        AbilityDefinitionPartName(issue.part), issue.item);
         }
 
+        // 읽는 쪽이 적은 자리를 이 묶음의 번호로 바꾼다.
+        Array<uint32> numbers(allocator_);
+        if (auto numbered = NumberAll(reader.Linked(), numbers); !numbered) {
+            return numbered;
+        }
+
+        for (AbilityDefinitionTemplate::NamedEffect& entry : out.effects) {
+            entry.effect = numbers[entry.effect];
+        }
+
+        for (Optional<uint32>* const effect : {&out.cost, &out.cooldown}) {
+            if (effect->HasValue()) {
+                *effect = numbers[effect->Value()];
+            }
+        }
+
         return Result<void>::Success();
     }
 

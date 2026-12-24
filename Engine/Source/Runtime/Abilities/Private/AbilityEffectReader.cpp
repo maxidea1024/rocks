@@ -1,5 +1,6 @@
 #include "AbilityEffectReader.h"
 
+#include "BrokenAssetReference.h"
 #include "AttributeAggregate.h"
 
 #include <Abilities/AbilityEffect.generated.h>
@@ -106,8 +107,7 @@ Result<void> AbilityEffectReader::ReadPart(ObjectHandle handle, Fn&& fn) noexcep
     auto borrowed = assets_.Resolve<T>(access_, handle);
     if (!borrowed) {
         const ErrorCode code = borrowed.Error();
-        const bool broken = code == ErrorCode::Destroyed || code == ErrorCode::StaleHandle ||
-                            code == ErrorCode::TypeMismatch;
+        const bool broken = detail::IsBrokenReference(code);
         return broken ? Add(Kind::Unreadable) : Result<void>::Failure(code);
     }
 

@@ -9,6 +9,8 @@
 #include <Abilities/AbilityDefinitionIssue.h>
 #include <Abilities/AbilityEffect.generated.h>
 #include <Abilities/AbilityEffect.h>
+#include <Abilities/AbilityEffectEntry.generated.h>
+#include <Abilities/AbilityEffectEntry.h>
 #include <Abilities/AbilityTemplateSet.h>
 #include <Abilities/AttributeMagnitude.generated.h>
 #include <Abilities/AttributeMagnitude.h>
@@ -82,6 +84,17 @@ struct EffectScene {
     // 타입이다. 값은 돌려준 묶음에 쓴다.
     PropertyBag& AddParameter(ObjectHandle definition, StringView name,
                               PropertyBagPropertyType type, TypeId valueType = {}) noexcept;
+
+    // definition의 effects에 항목을 더한다. 빈 이름과 빈 효과는 채우지 않는다.
+    void AddEffect(ObjectHandle definition, StringView name, ObjectHandle effect = {}) noexcept;
+
+    void SetCost(ObjectHandle definition, ObjectHandle effect) noexcept {
+        Link<AbilityDefinition>(definition, EditDefinition(definition).cost, effect);
+    }
+
+    void SetCooldown(ObjectHandle definition, ObjectHandle effect) noexcept {
+        Link<AbilityDefinition>(definition, EditDefinition(definition).cooldown, effect);
+    }
 
     // table에 항목을 더한다. 빈 태그와 빈 효과는 채우지 않는다.
     TagEffectEntry& AddTagEntry(ObjectHandle table, StringView tag, ObjectHandle effect = {},

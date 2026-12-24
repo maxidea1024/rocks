@@ -758,6 +758,23 @@ AbilitySystemComponent::TryActivate(const AbilityHandle& ability) noexcept {
                                          : Activated::Failure(ErrorCode::NotFound);
 }
 
+Result<AbilityFailure> AbilitySystemComponent::CanActivate(const AbilityHandle& ability) noexcept {
+    using Checked = Result<AbilityFailure>;
+    if (!state_) {
+        return Checked::Failure(ErrorCode::NotReady);
+    }
+
+    return ability.component == Handle() ? state_->Abilities().CanActivate(ability.serial)
+                                         : Checked::Failure(ErrorCode::NotFound);
+}
+
+Optional<AbilityCooldownTime>
+AbilitySystemComponent::CooldownRemaining(const AbilityHandle& ability) const noexcept {
+    const detail::AbilityGrant* const grant = FindGrant(ability);
+    return grant != nullptr ? state_->Abilities().CooldownRemaining(*grant)
+                            : Optional<AbilityCooldownTime>{};
+}
+
 Result<AbilityActivation> AbilitySystemComponent::TryActivateDefinition(
     const SoftObjectRef<AbilityDefinition>& definition) noexcept {
     return state_ ? state_->Abilities().ActivateDefinition(definition.asset)
