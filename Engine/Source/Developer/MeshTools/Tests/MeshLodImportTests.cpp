@@ -273,6 +273,9 @@ TEST(MeshLodImport_ChecksAndRemapsBones) {
         CHECK(!prepare(partial) && problem.issue == SkeletalLodIssue::SocketBone &&
               problem.bone == scene.Intern("bc") && problem.found == scene.Intern("Grip"));
         CHECK(quad.Influences(weights, 0)[0].boneIndex == 1);
+        // 스켈레톤의 가상 본에 붙은 소켓은 막지 않는다.
+        mesh.sockets[0].boneName = scene.Intern("VB bc");
+        CHECK(prepare(partial));
         mesh.sockets.Clear();
 
         // 이름 비교는 대소문자를 가리지 않는다. 파일 1번 본이 메시 1번이 되게 뿌리만 앞에 둔다.

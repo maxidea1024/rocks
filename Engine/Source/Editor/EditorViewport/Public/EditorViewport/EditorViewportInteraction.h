@@ -61,6 +61,12 @@ public:
     virtual void OnLeftUp(const EditorViewportPointer& pointer) noexcept = 0;
     // 받은 누름이 뗌 없이 끝났다(capture·초점을 잃음 — 지금 값으로 끝낸다).
     virtual void OnLeftLost() noexcept = 0;
+    // 받은 누름 중에 다른 단추가 눌렸다. 그 단추는 카메라도 모른다. 받은 누름은 그대로 이어진다.
+    // 기본은 아무 일도 없다.
+    virtual void OnOtherButtonDown(EditorViewportButton button) noexcept {
+        (void)button;
+    }
+
     // 단추 없이 움직인 자리다. 빈 값이면 포인터가 viewport를 떠났다.
     virtual void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept = 0;
     // 클릭이다(42.9절 2). OnLeftDown이 받은 누름은 클릭이 아니다. 기본은 아무 일도 없다.

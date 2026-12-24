@@ -412,7 +412,7 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
    - 직교: `DrawOldGrid`(`:423`)의 `DrawGridSection`이 화면 범위와 격자 크기에 맞춘 반투명 선(`DrawTranslucentLine`)과 원점 축선(`DrawOriginAxisLine`)을 그린다. 직교 축선은 축 색 그대로다.
    - 축 표시: `FEditorViewportClient::DrawAxes`(`EditorViewportClient.cpp:4135`). 원점 (45, 높이 − 45)(논리 px), 축 길이 25, 글자 중심은 원점에서 37(25 + 12)이다. 화면 벡터는 view 공간 축의 (Y, −Z)다(카메라 회전만 쓴다 — 원근·직교 같다). 선 두께 1이고, 그림자 선(밝기 × 0.2)을 긴 쪽에 수직으로 1 px 어긋나게 먼저 그린다. 글자 X·Y·Z(작은 글꼴, 같은 그림자)이고, 원점에 4×4 어두운 칸(0.05)과 2×2 칸(0.2)이다. 축 색(선형)은 X (0.594, 0.0197, 0), Y (0.1349, 0.3959, 0), Z (0.0251, 0.207, 0.85)다(`AxisDisplayInfo.cpp:106`).
 2. **격자 경로(STD222).** UE `Draw(View, PDI)`처럼 view 공급자가 view마다 편집 단순 요소를 낸다.
-   - `SceneViewProvider::DrawSceneViewElements(const render::ViewDesc&, SceneViewElements&)`(가상, 기본은 아무것도 없음)를 둔다. `SceneViewElements`(EditorFramework)는 World·Foreground 깊이 그룹 선 목록이다(셸 장면 서비스가 프레임마다 비우고 다시 쓴다 — 할당은 처음 몇 프레임만).
+   - `SceneViewProvider::DrawSceneViewElements(const render::ViewDesc&, SceneViewElements&)`(가상, 기본은 아무것도 없음)를 둔다. `SceneViewElements`(EditorFramework)는 World·Foreground 깊이 그룹의 선·점·삼각형 목록과 Foreground를 가리는 삼각형 목록(`AddOccluderTriangle` — Renderer 39.5f절)이다(셸 장면 서비스가 프레임마다 비우고 다시 쓴다 — 할당은 처음 몇 프레임만).
    - `ShellSceneRendering::SubmitPending`이 장면 연결 `BuildFrame` 뒤 packet의 `editorView` view마다 그 view를 채운 공급자(등록부 `DrawViewElements` — view id = 등록 슬롯)에 부른다. 낸 선은 프레임 arena에 옮겨 그 packet의 `simpleElements` 끝에 `Editor` 수집·그 view id 집합으로 더한다(packet 목록은 arena에 새로 쓴다 — 연결 packet은 그대로). 선이 없으면 더하지 않는다.
    - 공급자 오류는 그 view의 선만 빼고 Warning 한 번이다(프레임은 보낸다).
 3. **격자 모양(STD223 — UE 새 격자의 단계·흐려짐을 선으로).** `AppendEditorViewportGrid(camera, pixelSize, out)`(EditorViewport)다.

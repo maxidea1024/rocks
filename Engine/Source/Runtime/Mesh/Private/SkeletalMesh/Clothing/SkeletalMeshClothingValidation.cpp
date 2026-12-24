@@ -211,12 +211,18 @@ Result<void> ValidateClothBones(const ClothingData& data, uint32 dataIndex, usiz
     return Result<void>::Success();
 }
 
-// 시뮬레이션 메시 길이·index 수·두 int 칸이다.
+// 시뮬레이션 메시 길이·index 수·두 int 칸이다. 편집 데이터의 정점 색은 없거나 정점 수만큼이다.
 bool IsValidClothLayout(const ClothSimMesh& mesh) noexcept {
     constexpr usize MinVertices = 3;
     constexpr usize TriangleCorners = 3;
     const usize vertices = mesh.positions.Size();
     const usize indices = mesh.indices.Size();
+#if ROCKS_WITH_EDITOR_DATA
+    if (!mesh.colors.IsEmpty() && mesh.colors.Size() != vertices) {
+        return false;
+    }
+#endif
+
     return vertices >= MinVertices && vertices <= ClothMaxSimVertices &&
            mesh.normals.Size() == vertices && mesh.boneData.Size() == vertices && indices > 0 &&
            indices % TriangleCorners == 0 && mesh.maxBoneWeights >= 0 &&

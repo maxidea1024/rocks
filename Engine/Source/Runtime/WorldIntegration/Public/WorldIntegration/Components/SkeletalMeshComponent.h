@@ -477,9 +477,10 @@ public:
     Mat4d RootBoneWorldMatrix() const noexcept;
 
     // 천 인스턴스를 지우고 다시 만든다(UE RecreateClothingActors — 13.3.5절). 등록된 컴포넌트가
-    // 물리 장면이 있는 Game·Tryout World에 있고 allowClothActors ∧ CVar physics.cloth.enabled이고
-    // 메시에 쓰이는 천이 있을 때만 만든다(아니면 지우기만 하고 성공이다). 만든 직후 결과는 비어
-    // 있고 첫 천 진행 뒤에 생긴다(13.3.5절 8). 등록·메시 교체는 이 함수를 스스로 부른다.
+    // 물리 장면이 있는 World(Editor World 제외 — Preview는 된다)에 있고 allowClothActors ∧ CVar
+    // physics.cloth.enabled이고 메시에 쓰이는 천이 있을 때만 만든다(아니면 지우기만 하고 성공이다).
+    // 만든 직후 결과는 비어 있고 첫 천 진행 뒤에 생긴다(13.3.5절 8). 등록·메시 교체는 이 함수를
+    // 스스로 부른다.
     //
     // 사용 예:
     //   mesh.SetAllowClothActors(true);

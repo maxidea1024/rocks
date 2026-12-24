@@ -88,6 +88,9 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // 형상과 스킨 가중치를 따로 읽은 파일이다(Docs/Design/MeshEditor 11장 — 쿠킹 키에 넣지 않는다).
     ROCKS_PROPERTY(EditorOnly) SkeletalMeshContentSources contentSources;
+    // 메시 편집기가 그리는 본의 크기(cm)다(UE BoneDrawSize — Docs/Design/MeshEditor 17.5절 5). 쿠킹
+    // 키에 넣지 않는다.
+    ROCKS_PROPERTY(EditorOnly) float boneDrawSize = 1.0f;
     // 원본 LOD다(UE SourceModels·LODInfo는 쿠킹에 남지만 Rocks는 런타임 값을 쿠킹 LOD로 굽는다
     // — 6.7.1절 3).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LODs", FixedSize)

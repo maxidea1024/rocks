@@ -1,3 +1,6 @@
+#include "../../../../Shaders/Shared/EditorPickLayout.h"
+#include "../Private/RendererSimpleElements.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -240,11 +243,16 @@ TEST(Renderer_SimpleElementTrianglesClipNearPlane) {
     perspective.At(2, 3) = 1.0;
     perspective.At(3, 3) = 0.0;
     view.translatedWorldToClip = perspective;
-    const render::RenderSimpleTriangle triangles[] = {
-        {Vec3d(0.0, 0.0, 1.0), Vec3d(1.0, 0.0, 1.0), Vec3d(0.0, 1.0, 1.0), Red},
-        {Vec3d(0.0, 0.0, -1.0), Vec3d(1.0, 0.0, 1.0), Vec3d(0.0, 1.0, 1.0), Red},
-        {Vec3d(0.0, 0.0, -1.0), Vec3d(1.0, 0.0, -1.0), Vec3d(0.0, 1.0, 1.0), Red},
-        {Vec3d(0.0, 0.0, -1.0), Vec3d(1.0, 0.0, -1.0), Vec3d(0.0, 1.0, -1.0), Red}};
+    using render::RenderSimpleTriangle;
+    const RenderSimpleTriangle triangles[] = {
+        RenderSimpleTriangle::Solid(Vec3d(0.0, 0.0, 1.0), Vec3d(1.0, 0.0, 1.0),
+                                    Vec3d(0.0, 1.0, 1.0), Red),
+        RenderSimpleTriangle::Solid(Vec3d(0.0, 0.0, -1.0), Vec3d(1.0, 0.0, 1.0),
+                                    Vec3d(0.0, 1.0, 1.0), Red),
+        RenderSimpleTriangle::Solid(Vec3d(0.0, 0.0, -1.0), Vec3d(1.0, 0.0, -1.0),
+                                    Vec3d(0.0, 1.0, 1.0), Red),
+        RenderSimpleTriangle::Solid(Vec3d(0.0, 0.0, -1.0), Vec3d(1.0, 0.0, -1.0),
+                                    Vec3d(0.0, 1.0, -1.0), Red)};
     const usize expected[] = {3, 6, 3, 0};
     for (usize index = 0; index < 4; ++index) {
         RenderSimpleElementSet set;
@@ -261,11 +269,149 @@ TEST(Renderer_SimpleElementTrianglesClipNearPlane) {
 
     float infinite = 0.0f;
     platform::MemoryCopy(&infinite, &FloatInfinityBits, sizeof(infinite));
-    const render::RenderSimpleTriangle bad[] = {{Vec3d(0.0, 0.0, static_cast<double>(infinite)),
-                                                 Vec3d(1.0, 0.0, 1.0), Vec3d(0.0, 1.0, 1.0), Red}};
+    const RenderSimpleTriangle bad[] = {
+        RenderSimpleTriangle::Solid(Vec3d(0.0, 0.0, static_cast<double>(infinite)),
+                                    Vec3d(1.0, 0.0, 1.0), Vec3d(0.0, 1.0, 1.0), Red)};
     RenderSimpleElementSet invalid;
     invalid.triangles = bad;
     CHECK(!render::IsValidSimpleElementSet(invalid));
+}
+
+// 꼭짓점 색(39.5f절): 세 색이 그대로 정점에 가고, 근평면으로 잘린 새 꼭짓점의 색은 두 끝 색을 같은
+// 비율로 섞는다. hit proxy 그림은 세 꼭짓점 모두 id이고, 범위 밖 id는 삼각형마다 한 번만 센다.
+TEST(Renderer_SimpleElementTriangleVertexColors) {
+    SystemAllocator allocator;
+    render::RenderView view = IdentityView();
+    constexpr uint32 Black = render::RenderSimpleColor(0, 0, 0, 0);
+    constexpr uint32 Blue = render::RenderSimpleColor(0, 0, 200, 100);
+    constexpr uint32 Green = render::RenderSimpleColor(0, 100, 0);
+    render::RenderSimpleTriangle triangle{
+        Vec3d(0.0, 0.0, 0.5), Vec3d(1.0, 0.0, 0.5), Vec3d(0.0, 1.0, 0.5), {Red, Green, Blue}, 0};
+    RenderSimpleElementSet set;
+    set.triangles = Span<const render::RenderSimpleTriangle>(&triangle, 1);
+    const Span<const RenderSimpleElementSet> sets(&set, 1);
+    SimpleElementViewVertices out(allocator);
+    CHECK(BuildAll(view, sets, 1u << 10, out) == 0);
+    REQUIRE(WorldNormal(out).triangles.Size() == 3);
+    CHECK(WorldNormal(out).triangles[0].color == Red &&
+          WorldNormal(out).triangles[1].color == Green &&
+          WorldNormal(out).triangles[2].color == Blue);
+
+    // w = z이고 a만 뒤(w −1)다. a → b(w 1)는 정확히 가운데 바로 뒤에서 잘린다: 검정과 파랑의 절반.
+    Mat4d perspective = Mat4d::Identity();
+    perspective.At(2, 3) = 1.0;
+    perspective.At(3, 3) = 0.0;
+    view.translatedWorldToClip = perspective;
+    view.translatedWorldToClipNoJitter = perspective;
+    triangle = render::RenderSimpleTriangle{
+        Vec3d(0.0, 0.0, -1.0), Vec3d(1.0, 0.0, 1.0), Vec3d(0.0, 1.0, 1.0), {Black, Blue, Blue}, 0};
+    CHECK(BuildAll(view, sets, 1u << 10, out) == 0);
+    REQUIRE(WorldNormal(out).triangles.Size() == 6);
+    usize mixed = 0;
+    for (const render::SimpleElementVertex& vertex : WorldNormal(out).triangles) {
+        const bool cut = Near(vertex.clip[3], render::SimpleElementMinClipW);
+        CHECK(vertex.color == (cut ? render::RenderSimpleColor(0, 0, 100, 50) : Blue));
+        mixed += cut ? 1 : 0;
+    }
+
+    CHECK(mixed == 3);
+
+    triangle.hitProxy = 4;
+    out.Clear();
+    CHECK(render::BuildSimpleElementHitProxyVertices(view, sets, view.renderSize, AllCollections,
+                                                     1u << 10, out)
+              .maxElementId == 4);
+    for (const render::SimpleElementVertex& vertex : WorldNormal(out).triangles) {
+        CHECK(vertex.color == (4u | render::EditorPickElementMarker));
+    }
+
+    triangle.hitProxy = render::EditorPickMaxElementProxies + 1;
+    out.Clear();
+    CHECK(render::BuildSimpleElementHitProxyVertices(view, sets, view.renderSize, AllCollections,
+                                                     1u << 10, out)
+              .outOfRange == 1);
+    CHECK(out.IsEmpty());
+}
+
+// 그룹 가림(39.5f절): 켠 집합의 삼각형 정점 구간만 남고(점·선·다른 집합은 아님) hit proxy 그림에는
+// 없다. 일반 수집과 World 그룹은 거부한다.
+TEST(Renderer_SimpleElementGroupOccluders) {
+    SystemAllocator allocator;
+    const render::RenderView view = IdentityView();
+    const render::RenderSimpleTriangle triangles[] = {
+        render::RenderSimpleTriangle::Solid(Vec3d(0.0, 0.0, 0.5), Vec3d(1.0, 0.0, 0.5),
+                                            Vec3d(0.0, 1.0, 0.5), Red, 1),
+        render::RenderSimpleTriangle::Solid(Vec3d(0.0, 0.0, 0.25), Vec3d(1.0, 0.0, 0.25),
+                                            Vec3d(0.0, 1.0, 0.25), Red, 1)};
+    const RenderSimplePoint points[] = {{Vec3d(0.0, 0.0, 0.5), Red, 4.0f}};
+    RenderSimpleElementSet sets[3];
+    for (RenderSimpleElementSet& set : sets) {
+        set.collection = RenderSimpleElementCollection::Editor;
+        set.group = RenderDepthGroup::Foreground;
+    }
+
+    sets[0].triangles = triangles;
+    sets[1].triangles = triangles;
+    sets[1].points = points;
+    sets[1].occludesGroup = true;
+    // 삼각형이 없는 집합은 구간도 없다.
+    sets[2].points = points;
+    sets[2].occludesGroup = true;
+    SimpleElementViewVertices out(allocator);
+    CHECK(BuildAll(view, sets, 1u << 10, out) == 0);
+    const render::SimpleElementBatch& batch =
+        out.At(RenderSimpleElementCollection::Editor, RenderDepthGroup::Foreground);
+    CHECK(batch.triangles.Size() == 24);
+    // 첫 집합 6, 둘째 집합의 점 6 뒤의 삼각형 둘이다.
+    REQUIRE(batch.occluders.Size() == 1);
+    CHECK(batch.occluders[0].firstVertex == 12 && batch.occluders[0].vertexCount == 6);
+
+    // 정점 상한으로 삼각형이 빠지면 구간도 그만큼 짧다.
+    CHECK(BuildAll(view, sets, 15, out) == 2);
+    REQUIRE(batch.occluders.Size() == 1);
+    CHECK(batch.occluders[0].firstVertex == 12 && batch.occluders[0].vertexCount == 3);
+
+    out.Clear();
+    CHECK(batch.occluders.IsEmpty());
+    (void)render::BuildSimpleElementHitProxyVertices(view, sets, view.renderSize, AllCollections,
+                                                     1u << 10, out);
+    CHECK(batch.triangles.Size() == 12 && batch.occluders.IsEmpty());
+
+    RenderSimpleElementSet rejected = sets[1];
+    CHECK(render::IsValidSimpleElementSet(rejected));
+    rejected.collection = RenderSimpleElementCollection::Debug;
+    CHECK(render::IsValidSimpleElementSet(rejected));
+    rejected.group = RenderDepthGroup::World;
+    CHECK(!render::IsValidSimpleElementSet(rejected));
+    rejected.group = RenderDepthGroup::Foreground;
+    rejected.collection = RenderSimpleElementCollection::Normal;
+    CHECK(!render::IsValidSimpleElementSet(rejected));
+    CHECK(BuildAll(view, Span<const RenderSimpleElementSet>(&rejected, 1), 1u << 10, out) == 0);
+    CHECK(out.IsEmpty());
+}
+
+// 얹는 요소의 그룹 깊이 여유는 투영과 무관하게 보이는 폭의 1/500이다(39.5f절).
+TEST(Renderer_SimpleElementGroupMargin) {
+    render::ViewDesc desc;
+    desc.id = render::ViewId{SlotHandle{0, 1}};
+    desc.renderSize = IntVec2(200, 100);
+    desc.bufferSize = desc.renderSize;
+    desc.horizontalFov = math::Pi<double> * 0.5;
+    const auto perspectiveView = render::MakeRenderView(desc);
+    REQUIRE(perspectiveView);
+    const Vec2 perspective = render::SimpleElementGroupMargin(perspectiveView.Value());
+    // 화각 90도는 거리 d에서 2d가 보인다.
+    CHECK(math::Abs(perspective.x - 2.0f / 500.0f) < 1.0e-6f && perspective.y == 0.0f);
+
+    desc.projection = render::ViewProjection::Orthographic;
+    desc.orthoWidth = 1000.0;
+    desc.orthoNearPlane = 0.0;
+    desc.orthoFarPlane = 20000.0;
+    const auto orthoView = render::MakeRenderView(desc);
+    REQUIRE(orthoView);
+    const Vec2 ortho = render::SimpleElementGroupMargin(orthoView.Value());
+    // 2 cm ÷ 깊이 범위 20000 cm다.
+    CHECK(ortho.x == 0.0f && math::Abs(ortho.y - 1.0e-4f) < 1.0e-8f);
 }
 
 // sprite(39.5c2절 RS13c2)는 카메라를 보는 사각형(항등 view 반 크기 0.1 → NDC ±0.1)이고 위(+y)가
@@ -342,9 +488,8 @@ TEST(Renderer_SimpleElementHitProxyVertices) {
                                  {Vec3d(0.0, 0.0, 0.5), Vec3d(0.5, 0.0, 0.5), Red, 4.0f}};
     lines[1].hitProxy = 3;
     lines[2].hitProxy = 7;
-    render::RenderSimpleTriangle triangles[1] = {
-        {Vec3d(0.0, 0.0, 0.5), Vec3d(0.5, 0.0, 0.5), Vec3d(0.0, 0.5, 0.5), Red}};
-    triangles[0].hitProxy = 2;
+    const render::RenderSimpleTriangle triangles[1] = {render::RenderSimpleTriangle::Solid(
+        Vec3d(0.0, 0.0, 0.5), Vec3d(0.5, 0.0, 0.5), Vec3d(0.0, 0.5, 0.5), Red, 2)};
     RenderSimplePoint points[2] = {{Vec3d(0.0, 0.0, 0.5), Red, 2.0f},
                                    {Vec3d(0.0, 0.0, 0.5), Red, 2.0f}};
     points[0].hitProxy = maxId + 1;

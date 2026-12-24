@@ -85,15 +85,17 @@ ROCKS_RENDERER_API Result<void> AddLensDistortionPass(RenderGraph& graph, Pipeli
                                                       const LensDistortionShaders& opened,
                                                       const LensDistortionInputs& inputs) noexcept;
 
-// 왜곡한 hit proxy id(RGBA8Unorm)와 깊이(R32Float)다. 크기는 입력과 같다.
+// 왜곡한 hit proxy id·섹션(RGBA8Unorm)과 깊이(R32Float)다. 크기는 입력과 같다.
 struct DistortedHitProxies {
     GraphTexture ids;
+    GraphTexture sections;
     GraphTexture depth;
 };
 
 ROCKS_RENDERER_API Result<DistortedHitProxies>
 AddHitProxyDistortPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
-                       const LensDistortionShaders& opened, GraphTexture ids, GraphTexture depth,
-                       IntVec2 size, GraphTexture lut, IntVec2 lutSize) noexcept;
+                       const LensDistortionShaders& opened, GraphTexture ids, GraphTexture sections,
+                       GraphTexture depth, IntVec2 size, GraphTexture lut,
+                       IntVec2 lutSize) noexcept;
 
 } // namespace rocks::render

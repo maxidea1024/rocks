@@ -580,7 +580,7 @@ TEST(SkeletalMeshImport_NewImportReplacesAndSections) {
 }
 
 // 재임포트의 본 변화: 보조 스켈레톤은 새 본을 병합해 더하고, 본이 빠진 메시는 그 본의 옛 소켓을
-// 버린다(UE 소켓 복원과 같다 — 남은 본의 소켓은 둔다).
+// 버린다(UE 소켓 복원과 같다 — 남은 본과 스켈레톤의 가상 본에 붙은 소켓은 둔다).
 TEST(SkeletalMeshImport_ReimportBoneChanges) {
     ImportScene scene;
     REQUIRE(scene.ready);
@@ -619,7 +619,19 @@ TEST(SkeletalMeshImport_ReimportBoneChanges) {
     CHECK(skeleton->bones.bones.Size() == 3 && scene.Mesh()->bones.bones.Size() == 3 &&
           scene.Mesh()->sockets.Size() == 2);
 
-    // 본 하나(ba)뿐인 메시(정점은 본 0): Hand(bb) 소켓은 버리고 Root는 둔다.
+    // 본 하나(ba)뿐인 메시(정점은 본 0): Hand(bb) 소켓은 버리고 Root와 가상 본의 소켓은 둔다.
+    Skeleton* shared = scene.Get<Skeleton>(scene.auxiliary);
+    SkeletalMesh* edited = scene.Get<SkeletalMesh>(scene.mesh);
+    REQUIRE(shared != nullptr && edited != nullptr);
+    VirtualBone virtualBone;
+    virtualBone.sourceBone = scene.Intern("ba");
+    virtualBone.targetBone = scene.Intern("bb");
+    virtualBone.name = scene.Intern("VB bb");
+    REQUIRE(shared->virtualBones.TryPushBack(virtualBone));
+    BoneSocket onVirtual;
+    onVirtual.name = scene.Intern("OnVirtual");
+    onVirtual.boneName = virtualBone.name;
+    REQUIRE(edited->sockets.TryPushBack(onVirtual));
     MeshSource rigid(scene.allocator);
     REQUIRE(mesh_source_test::BuildQuad(rigid) && RigidWeights(rigid, 0) != MeshNoAttribute);
     SkeletalMeshImportLod single;
@@ -633,8 +645,9 @@ TEST(SkeletalMeshImport_ReimportBoneChanges) {
     }
 
     const SkeletalMesh* mesh = scene.Mesh();
-    REQUIRE(mesh != nullptr && mesh->sockets.Size() == 1);
-    CHECK(mesh->sockets[0].name == scene.Intern("Root") && mesh->bones.bones.Size() == 1);
+    REQUIRE(mesh != nullptr && mesh->sockets.Size() == 2);
+    CHECK(mesh->sockets[0].name == scene.Intern("Root") &&
+          mesh->sockets[1].name == scene.Intern("OnVirtual") && mesh->bones.bones.Size() == 1);
 }
 
 // 재임포트는 형상·스킨 가중치를 따로 읽은 파일의 기록을 지키고 마지막 내용만 전체로 되돌린다

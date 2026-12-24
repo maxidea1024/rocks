@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Clothing/Paint/ClothPaintServices.h"
+#include "MeshSettingsServices.h"
 #include "Preview/MeshPreviewState.h"
 
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
@@ -17,6 +17,8 @@ class MeshFileReaderRegistry;
 } // namespace rocks
 
 namespace rocks::ui {
+class CommandList;
+class CommandSet;
 class DockManager;
 class Element;
 class TextShaper;
@@ -26,15 +28,25 @@ namespace rocks::editor {
 
 class AssetWindowReimport;
 class ClothingTab;
+class CollisionWorker;
+class ClothPaintViewportTool;
 class EditDocument;
 class EditorCommands;
+class MeshCollisionTools;
+class MeshSocketTools;
 class MeshDetailsLayout;
 class MeshLodImport;
 class EditorViewportModuleApi;
 class MeshPreview;
+class MeshSectionBounds;
+class MeshSectionMenu;
+class MeshSkeletonTools;
 class PreviewSceneTab;
 class SkeletalContentImport;
 class ShellExtensions;
+class SkeletalMeshViewTool;
+class StaticMeshUvRemoval;
+class StaticMeshViewTool;
 struct PanelSelfCheckContext;
 
 // 메시 편집기 창의 종류다(Docs/Design/MeshEditor 6.7절 — 탭 id·글·기본 배치가 갈린다).
@@ -55,8 +67,13 @@ struct MeshEditorWindowArgs {
     const EditorCommands* commands = nullptr;
     // Preview Scene Settings 탭을 만든다. null이면 그 탭이 없다.
     EditorViewportModuleApi* viewports = nullptr;
-    // 천 칠하기 설정을 고치는 모듈이다. 비면 칠하기 설정 자리에 안내 글이 있다.
-    ClothPaintServices clothPaint{};
+    // 사용자 설정을 고치는 모듈이다. 비면 칠하기 설정 자리에 안내 글이 있고 스켈레톤 보기 옵션이
+    // 꺼진다.
+    MeshSettingsServices settingsServices{};
+    // 스킨 메시 편집기의 명령 셋이다(천 칠하기 단축키가 찾는다). 비면 그 단축키가 없다.
+    SharedPtr<ui::CommandSet> commandSet{};
+    // 정적 메시의 볼록 나누기가 도는 worker다. null이면 충돌 도구가 없다.
+    CollisionWorker* collisionWorker = nullptr;
 };
 
 // 메시 편집기 창 내용이다(Docs/Design/MeshEditor 6.7절 MX1 — UE FStaticMeshEditor·
@@ -130,6 +147,11 @@ public:
 
     // 천 칠하기가 켜져 있는지다(Clothing 탭을 닫으면 꺼진 것이다 — 14.6절 1).
     bool IsClothPaintActive() const noexcept;
+    // 천을 칠하는 viewport 도구다(정적 메시이거나 Build 전·Release 뒤에는 null — 시험·self-test).
+    ClothPaintViewportTool* PaintTool() const noexcept {
+        return paintTool_.Get();
+    }
+
     // 천 칠하기를 켜고 끈다. 켜면 Clothing 탭을 열고 앞으로 가져온다. 탭을 열지 못하면 Warning을
     // 남기고 켜지 않는다. 정적 메시이거나 Release 뒤에는 아무것도 하지 않는다.
     void SetClothPaintActive(bool active) noexcept;
@@ -138,6 +160,41 @@ public:
     PreviewSceneTab* PreviewScene() const noexcept {
         return released_ ? nullptr : previewScene_.Get();
     }
+
+    // 충돌 도구다(스킨 메시이거나 worker가 없거나 Build 전·Release 뒤에는 null).
+    MeshCollisionTools* Collision() const noexcept {
+        return released_ ? nullptr : collision_.Get();
+    }
+
+    // 소켓 도구다(스킨 메시이거나 Build 전·Release 뒤에는 null).
+    MeshSocketTools* Sockets() const noexcept {
+        return released_ ? nullptr : sockets_.Get();
+    }
+
+    // 스켈레톤 도구다(정적 메시이거나 Build 전·Release 뒤에는 null).
+    MeshSkeletonTools* Skeleton() const noexcept {
+        return skeleton_.Get();
+    }
+
+    // 정적 메시 viewport의 그리기와 고르기다(스킨 메시이거나 Build 전·Release 뒤에는 null).
+    StaticMeshViewTool* ViewTool() const noexcept {
+        return viewTool_.Get();
+    }
+
+    // 스킨 메시 viewport의 본 그리기와 고르기다(정적 메시이거나 Build 전·Release 뒤에는 null).
+    SkeletalMeshViewTool* SkeletalViewTool() const noexcept {
+        return skeletalViewTool_.Get();
+    }
+
+    // 보고 있는 UV 채널을 지우는 동작이다(스킨 메시이거나 Build 전·Release 뒤에는 null).
+    const SharedPtr<StaticMeshUvRemoval>& UvRemoval() const noexcept {
+        return uvRemoval_;
+    }
+
+    // viewport의 Show 메뉴에 commands의 보기 명령을 넣는다. self는 이 창이다. 목록은 Release까지
+    // 쥔다.
+    void SetViewCommands(const WeakPtr<MeshEditorWindow>& self,
+                         const SharedPtr<ui::CommandList>& commands) noexcept;
 
     // Details 상태다(Build 전·Release 뒤에는 null — 시험·self-test).
     MeshDetailsLayout* DetailsLayout() const noexcept {
@@ -192,9 +249,24 @@ private:
     Result<void> BuildDocks(const MeshEditorWindowArgs& args) noexcept;
     // 스킨 메시의 Clothing 탭을 등록한다(열지는 않는다).
     Result<void> RegisterClothing(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
+    // 스킨 메시의 스켈레톤 도구를 만들고 Skeleton Tree 탭을 등록한다(열지는 않는다).
+    Result<void> RegisterSkeleton(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
+    // 스킨 메시의 섹션 메뉴를 미리보기에 잇는다.
+    Result<void> StartSectionMenu(const MeshEditorWindowArgs& args) noexcept;
+    // 천 칠하기 도구를 만든다(탭 등록 뒤).
+    Result<void> StartClothPaint(const MeshEditorWindowArgs& args) noexcept;
+    // 스킨 메시의 보기 도구를 미리보기 viewport에 얹는다(칠하기 도구 뒤).
+    Result<void> StartSkeletalView(const MeshEditorWindowArgs& args) noexcept;
+    // 정적 메시의 보기 도구를 미리보기 viewport에 얹는다(소켓·충돌 도구 뒤).
+    Result<void> StartStaticView(const MeshEditorWindowArgs& args) noexcept;
     // Preview Scene Settings 탭을 등록한다(열지는 않는다).
     Result<void> RegisterPreviewScene(const MeshEditorWindowArgs& args,
                                       ui::DockManager& area) noexcept;
+    // 정적 메시의 충돌 도구를 만들고 Convex Decomposition 탭을 등록한다(열지는 않는다).
+    Result<void> RegisterCollision(const MeshEditorWindowArgs& args,
+                                   ui::DockManager& area) noexcept;
+    // 정적 메시의 소켓 도구를 만들고 Socket Manager 탭을 등록한다(충돌 도구 뒤, 열지는 않는다).
+    Result<void> RegisterSockets(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
 
     Allocator& allocator_;
     MeshEditorKind kind_ = MeshEditorKind::Static;
@@ -209,14 +281,30 @@ private:
     // 탭 생성기도 쥔다. 내용은 탭을 처음 열 때 만든다.
     SharedPtr<ClothingTab> clothing_;
     SharedPtr<PreviewSceneTab> previewScene_;
+    SharedPtr<MeshCollisionTools> collision_;
+    SharedPtr<MeshSocketTools> sockets_;
+    // 미리보기가 그리는 LOD를 여기에 알린다(Release가 먼저 푼다).
+    UniquePtr<MeshSkeletonTools> skeleton_;
     AssetDetailsContent details_{};
     // Details 상태와 그 인스턴스 배치다(세부 내용이 빌린다 — release까지 산다). 행 요소는 상태를
     // 약하게 잡는다.
     SharedPtr<MeshDetailsLayout> layout_;
     InspectorInstanceLayout instanceLayouts_[1]{};
     SharedPtr<ui::Element> viewport_;
+    // 스킨 메시의 섹션 경계다. 미리보기가 빌린다(Release가 먼저 푼다).
+    UniquePtr<MeshSectionBounds> sectionBounds_;
     UniquePtr<MeshPreview> preview_;
+    // Details 상태와 viewport를 빌린다(Release가 먼저 놓는다).
+    UniquePtr<MeshSectionMenu> sectionMenu_;
     SharedPtr<ui::DockManager> docks_;
+    // Clothing 탭과 viewport를 빌린다(Release가 먼저 놓는다).
+    UniquePtr<ClothPaintViewportTool> paintTool_;
+    // 스켈레톤 도구와 칠하기 도구, viewport, 미리보기를 빌린다(Release가 먼저 놓는다).
+    UniquePtr<SkeletalMeshViewTool> skeletalViewTool_;
+    // 소켓·충돌 도구와 viewport, 미리보기를 빌린다(Release가 먼저 놓는다).
+    UniquePtr<StaticMeshViewTool> viewTool_;
+    // 보기 도구와 Details 상태를 빌린다(Release가 먼저 놓는다).
+    SharedPtr<StaticMeshUvRemoval> uvRemoval_;
     bool released_ = false;
 };
 

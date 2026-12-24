@@ -5,7 +5,8 @@
 // SimpleElementTexture × 색이고, 알파가 masked 기준보다 작으면 버리며 출력 알파는 1이다(UE SE_BLEND_Masked).
 // SIMPLE_ELEMENT_HIT_PROXY이면 편집 hit proxy 그림이다(49.8절 SP-RN2c — UE FBatchedElements bHitTesting): 색 칸이
 // 요소 id byte라 그대로 쓰고(RGBA8Unorm 대상), sprite는 혼합 방식과 상관없이 텍스처 알파 < 1/255만 버린다(UE
-// SimpleElementHitProxyPixelShader — id 알파 byte는 쓰지 않는다). LINEAR_OUTPUT과 함께 쓰지 않는다.
+// SimpleElementHitProxyPixelShader — id 알파 byte는 쓰지 않는다). 둘째 대상(섹션 — 49.10절)에는 0을 쓴다: 섹션 위에
+// 그린 요소가 뒤 섹션 번호를 남기지 않는다. LINEAR_OUTPUT과 함께 쓰지 않는다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Color/TransferFunctions.rsh"
 
@@ -51,16 +52,28 @@ SimpleElementVaryings SimpleElementVertex(SimpleElementAttributes input) {
     return output;
 }
 
-float4 SimpleElementPixel(SimpleElementVaryings input) : SV_Target0 {
 #if SIMPLE_ELEMENT_HIT_PROXY
+// 요소 id와 섹션(늘 0)이다.
+struct SimpleElementHitProxyTargets {
+    float4 id : SV_Target0;
+    float4 section : SV_Target1;
+};
+
+SimpleElementHitProxyTargets SimpleElementPixel(SimpleElementVaryings input) {
 #if SIMPLE_ELEMENT_TEXTURED
     // UE SimpleElementHitProxyPixelShader.usf:19–24 — 혼합 방식과 상관없이 거의 투명한 texel만 버린다.
     if (SimpleElementTexture.Sample(SimpleElementTextureSampler, input.texcoord.xy).a < SimpleElementHitProxyAlphaClip) {
         discard;
     }
 #endif
-    return input.color;
-#elif SIMPLE_ELEMENT_TEXTURED
+    SimpleElementHitProxyTargets targets;
+    targets.id = input.color;
+    targets.section = float4(0.0, 0.0, 0.0, 0.0);
+    return targets;
+}
+#else
+float4 SimpleElementPixel(SimpleElementVaryings input) : SV_Target0 {
+#if SIMPLE_ELEMENT_TEXTURED
     const float4 texel = SimpleElementTexture.Sample(SimpleElementTextureSampler, input.texcoord.xy);
     const float alpha = texel.a * input.color.a;
     if (alpha < input.texcoord.z) {
@@ -81,3 +94,4 @@ float4 SimpleElementPixel(SimpleElementVaryings input) : SV_Target0 {
 #endif
 #endif
 }
+#endif

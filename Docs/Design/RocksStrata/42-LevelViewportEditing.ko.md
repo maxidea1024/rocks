@@ -183,7 +183,7 @@
 | ID | 결정 | 버린 안 | 상태 |
 |---|---|---|---|
 | STD250 | gizmo 계산(투영·그리기·잡기·끌기 수학)은 `EditorViewport` 모듈에, 선택·쓰기는 `LevelEditor`에 둔다(UE FWidget이 UnrealEd에 있는 것과 같은 나눔 — 에셋 viewport도 같은 gizmo를 쓴다) | 모두 LevelEditor에 | 확정(권장안) |
-| STD251 | viewport 입력 hook(`EditorViewportInteraction`)을 둔다 — 카메라 조작보다 먼저 받고, 받은 누름은 카메라가 모른다 | gizmo를 EditorViewportView에 직접 넣기(에셋 viewport·클릭 선택이 같은 자리를 또 뚫는다) | 확정(권장안) |
+| STD251 | viewport 입력 hook(`EditorViewportInteraction`)을 둔다 — 카메라 조작보다 먼저 받고, 받은 누름은 카메라가 모른다. 그동안 눌린 다른 단추는 `OnOtherButtonDown`으로 알린다(기본은 아무 일도 없음 — MeshEditor 14.8절 1) | gizmo를 EditorViewportView에 직접 넣기(에셋 viewport·클릭 선택이 같은 자리를 또 뚫는다) | 확정(권장안) |
 | STD252 | 끄는 중 각도·거리 글(UE DeltaLabel)과 회전 부채꼴, arcball 반투명 채움은 뒤다(글은 HUD 그리기, 채움은 반투명 단순 요소가 필요하다) | 지금 같이 | 개정 11에서 STD286으로 바꿈 |
 | STD253 | 모드·좌표계는 viewport 패널마다 세션 안에서만 기억한다(UE는 모드 도구 하나가 모든 viewport에 같다 — Rocks도 레벨 편집기 하나에 하나를 둔다) | 설정 저장 | 확정(권장안) |
 | STD277 | Select 모드는 gizmo 모드 열거형의 첫 값 `EditorViewportGizmoMode::Select`다(UE `WM_None`이 같은 열거형에 있는 것과 같다). 그 모드의 부위 목록은 비어 있어 그리기·잡기가 아무것도 하지 않는다. 명령 id는 `EditorViewport` 도메인 22, 명령 수 22 | gizmo 숨김 bool을 따로(툴바 라디오 넷이 한 값이 아니게 된다), 모드 버튼만 두고 Q 없음 | 확정(권장안, 개정 9) |

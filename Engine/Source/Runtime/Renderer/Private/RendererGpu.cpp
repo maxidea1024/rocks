@@ -53,6 +53,7 @@
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/EditorPickLayout.h>
 #include <Shared/GpuSceneLayout.h>
 #include <Shared/SubsurfaceSeparableLayout.h>
 #include <Shared/VelocityLayout.h>
@@ -77,6 +78,26 @@ bool IsEditorMeshPass(MeshPass pass) noexcept {
 graphics::PixelFormat EditorMeshPassColorFormat(MeshPass pass) noexcept {
     return pass == MeshPass::EditorSelection ? graphics::PixelFormat::R8Unorm
                                              : graphics::PixelFormat::RGBA8Unorm;
+}
+
+// 편집 pass의 대상 상태다: 색 하나(hit proxy는 섹션 색까지 둘 — 49.10절 SP-RN2d), 따로 지운 깊이에
+// 시험·쓰기(1표본)다.
+void SetEditorMeshPassTargets(MeshPass pass, GraphicsPipelineRequest& request) noexcept {
+    const bool hitProxy = pass != MeshPass::EditorSelection;
+    request.state.colorTargetCount = hitProxy ? 2 : 1;
+    request.state.colorFormats[0] = EditorMeshPassColorFormat(pass);
+    if (hitProxy) {
+        request.state.colorFormats[1] = EditorMeshPassColorFormat(pass);
+    }
+
+    request.state.depthStencil = DepthReadWrite();
+}
+
+// 그리기 상수에 싣는 섹션 + 1이다(hit proxy pass만 — 다른 pass는 0, 49.10절 SP-RN2d). 메시 섹션은
+// 65535개까지(MeshSource MeshMaxPolygonGroups)라 16 bit에 든다. 넘는 번호는 섹션 없음(0)이다.
+uint32 HitProxySectionValue(MeshPass pass, uint32 section) noexcept {
+    const bool hitProxy = pass == MeshPass::HitProxy || pass == MeshPass::HitProxyTranslucent;
+    return hitProxy && section < EditorPickMaxSectionValue ? section + 1u : 0u;
 }
 
 // 위치 전용·편집 pass의 로그 이름이다.
@@ -290,6 +311,8 @@ struct DrawBatch {
     bool alphaHoldout = false;
     // 반투명 holdout 누적 pass의 그리기다(46.7절 HO4 — 그리기 flag).
     bool translucentHoldoutPass = false;
+    // 편집 hit proxy pass의 섹션 + 1이다(HitProxySectionValue — 다른 pass는 0).
+    uint32 hitProxySection = 0;
     // 정점 입력 레코드 위치다(MeshDrawConstants::vertexInputRecord — skinned는 skin 레코드 헤더
     // 원소 번호(38.5a절 RS12a), 지형은 지형 레코드 첫 원소(45.2.8), 정적은 0).
     uint32 vertexInputRecord = 0;
@@ -478,7 +501,8 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             (draw.castContactShadow ? MeshDrawFlagCastContactShadow : 0u) |
             (draw.alphaHoldout ? MeshDrawFlagAlphaHoldout : 0u) |
             (draw.translucentHoldoutPass ? MeshDrawFlagTranslucentHoldoutPass : 0u) |
-            (draw.selfShadowOnly ? MeshDrawFlagSelfShadowOnly : 0u);
+            (draw.selfShadowOnly ? MeshDrawFlagSelfShadowOnly : 0u) |
+            (draw.hitProxySection << EditorPickDrawSectionShift);
         const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags,
                                           draw.vertexInputRecord};
         (void)commands.SetDrawConstants(
@@ -3865,11 +3889,8 @@ RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode
         request.state.colorFormats[0] = RendererSceneColorFormat;
         request.state.depthStencil = DepthReadWrite();
     } else if (IsEditorMeshPass(pass)) {
-        // 편집 hit proxy(RGBA8 id)·선택 깊이(R8 선택 코드)다(49.4·49.5절 SP-RN2): 색 하나, 따로
-        // 지운 깊이에 시험·쓰기(1표본).
-        request.state.colorTargetCount = 1;
-        request.state.colorFormats[0] = EditorMeshPassColorFormat(pass);
-        request.state.depthStencil = DepthReadWrite();
+        // 편집 hit proxy(RGBA8 id·섹션)·선택 깊이(R8 선택 코드)다(49.4·49.5절 SP-RN2).
+        SetEditorMeshPassTargets(pass, request);
     } else {
         request.state.colorTargetCount = 0;
         request.state.depthStencil = DepthOnlyStateFor(pass, customStencil);
@@ -3929,11 +3950,8 @@ Result<graphics::PipelineHandle> RendererGpu::SkinnedPositionPipelineFor(
         request.state.colorFormats[0] = RendererSceneColorFormat;
         request.state.depthStencil = DepthReadWrite();
     } else if (IsEditorMeshPass(pass)) {
-        // 편집 hit proxy(RGBA8 id)·선택 깊이(R8 선택 코드)다(49.4·49.5절 SP-RN2): 색 하나, 따로
-        // 지운 깊이에 시험·쓰기(1표본).
-        request.state.colorTargetCount = 1;
-        request.state.colorFormats[0] = EditorMeshPassColorFormat(pass);
-        request.state.depthStencil = DepthReadWrite();
+        // 편집 hit proxy(RGBA8 id·섹션)·선택 깊이(R8 선택 코드)다(49.4·49.5절 SP-RN2).
+        SetEditorMeshPassTargets(pass, request);
     } else {
         request.state.colorTargetCount = 0;
         request.state.depthStencil = DepthOnlyStateFor(pass, customStencil);
@@ -5720,6 +5738,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     lastFrameEditorComposites_ = 0;
     lastFrameDebugComposites_ = 0;
+    lastFrameElementGroupDepths_ = 0;
     lastFrameSelectionOutlines_ = 0;
     lastFramePostMaterials_ = 0;
     lastFrameVolumetricFogHistoryViews_ = 0;
@@ -6823,6 +6842,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 skinnedDraw.instanceOffset = batch.offset;
                 skinnedDraw.instanceCount = batch.count;
                 skinnedDraw.stencilReference = batch.customStencilValue;
+                skinnedDraw.hitProxySection = HitProxySectionValue(pass, batch.section);
                 skinnedDraw.vertexInputRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
                 skinnedDraw.slotMap = &skinnedShaders.slotMap;
                 skinnedDraw.resourceMap = skinnedShaders.resourceMap.Get();
@@ -6882,6 +6902,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.instanceOffset = batch.offset;
             draw.instanceCount = batch.count;
             draw.stencilReference = batch.customStencilValue;
+            draw.hitProxySection = HitProxySectionValue(pass, batch.section);
         }
 
         return Result<Span<const DrawBatch>>::Success(
@@ -7263,11 +7284,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 request.state.colorFormats[0] = RendererSceneColorFormat;
                 request.state.depthStencil = DepthReadWrite();
             } else if (IsEditorMeshPass(pass)) {
-                // 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2): 색 하나, 따로 지운 깊이에
-                // 시험·쓰기(1표본)다.
-                request.state.colorTargetCount = 1;
-                request.state.colorFormats[0] = EditorMeshPassColorFormat(pass);
-                request.state.depthStencil = DepthReadWrite();
+                // 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2)다.
+                SetEditorMeshPassTargets(pass, request);
             } else if (pass == MeshPass::MaterialVelocity) {
                 // 머티리얼 velocity(53.5절 FU5): 위치 전용 velocity와 같은 대상·깊이 읽기다.
                 request.state.colorTargetCount = 1;
@@ -7489,6 +7507,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 batch.alphaHoldout;
             draw.translucentHoldoutPass =
                 pass == MeshPass::Translucent && translucentBlend == TranslucentBlendPass::Holdout;
+            draw.hitProxySection = HitProxySectionValue(pass, batch.section);
             draw.vertexInputRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
             ++drawCount;
         }
@@ -15036,10 +15055,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         "engine-shaded meshes");
             }
 
-            const auto addEditorMeshPass = [&](MeshPass pass, Span<const InstanceBatch> batches,
-                                               const char* colorName, const char* depthName,
-                                               TraceScopeName& passName, GraphTexture& colorOut,
-                                               GraphTexture& depthOut) noexcept -> Result<void> {
+            const auto addEditorMeshPass =
+                [&](MeshPass pass, Span<const InstanceBatch> batches, const char* colorName,
+                    const char* depthName, TraceScopeName& passName, GraphTexture& colorOut,
+                    GraphTexture& depthOut, GraphTexture* sectionOut) noexcept -> Result<void> {
                 GraphPassAccesses editorAccesses(graph);
                 Array<InstanceBatch> engineBatches(*allocator_);
                 Array<InstanceBatch> materialBatches(*allocator_);
@@ -15110,8 +15129,21 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 GraphDepthTarget depthTarget;
                 depthTarget.texture = editorDepth.Value();
                 depthTarget.clearDepth = 0.0f;
-                editorAccesses.ColorTarget(colorTarget)
-                    .DepthTarget(depthTarget)
+                editorAccesses.ColorTarget(colorTarget);
+                if (sectionOut != nullptr) {
+                    // 섹션 + 1의 byte 둘(0 = 섹션 없음 — 49.10절 SP-RN2d)이다.
+                    auto section = graph.CreateTexture(colorDesc, "EditorHitProxySection");
+                    if (!section) {
+                        return Result<void>::Failure(section.Error());
+                    }
+
+                    GraphColorTarget sectionTarget = colorTarget;
+                    sectionTarget.texture = section.Value();
+                    editorAccesses.ColorTarget(sectionTarget);
+                    *sectionOut = section.Value();
+                }
+
+                editorAccesses.DepthTarget(depthTarget)
                     .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                     .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                     .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
@@ -15149,11 +15181,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             const uint32 sceneConstantSamples = viewConstantSamples;
             viewConstantSamples = 1;
             GraphTexture hitProxyIds{};
+            GraphTexture hitProxySections{};
             GraphTexture hitProxyDepth{};
             if (view.editorHitProxy) {
-                if (auto added = addEditorMeshPass(MeshPass::HitProxy, view.hitProxyBatches.View(),
-                                                   "EditorHitProxy", "EditorHitProxyDepth",
-                                                   HitProxyPassName, hitProxyIds, hitProxyDepth);
+                if (auto added =
+                        addEditorMeshPass(MeshPass::HitProxy, view.hitProxyBatches.View(),
+                                          "EditorHitProxy", "EditorHitProxyDepth", HitProxyPassName,
+                                          hitProxyIds, hitProxyDepth, &hitProxySections);
                     !added) {
                     return added;
                 }
@@ -15174,6 +15208,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         &device, &handles, &importedTextures, &simpleSpriteFailedReports_};
                     elementInputs.collectionMask = (1u << RenderSimpleElementCollectionCount) - 1u;
                     elementInputs.hitProxy = true;
+                    elementInputs.hitProxySections = hitProxySections;
                     if (auto drawn = AddSimpleElementPass(graph, cache, *shaders_, elementInputs);
                         !drawn) {
                         if (drawn.Error() != ErrorCode::NotFound) {
@@ -15194,7 +15229,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (auto added = addEditorMeshPass(
                         MeshPass::EditorSelection, view.selectionBatches.View(),
                         "EditorSelectionCode", "EditorSelectionDepth", EditorSelectionPassName,
-                        editorSelectionCode, editorSelectionDepth);
+                        editorSelectionCode, editorSelectionDepth, nullptr);
                     !added) {
                     return added;
                 }
@@ -15210,14 +15245,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (picked && !hitProxyIds.IsNull() && !distortion.lut.IsNull()) {
-                auto distorted = AddHitProxyDistortPass(graph, cache, *shaders_, lensDistortion_,
-                                                        hitProxyIds, hitProxyDepth, editorSize,
-                                                        distortion.lut, distortion.plan.lutSize);
+                auto distorted = AddHitProxyDistortPass(
+                    graph, cache, *shaders_, lensDistortion_, hitProxyIds, hitProxySections,
+                    hitProxyDepth, editorSize, distortion.lut, distortion.plan.lutSize);
                 if (!distorted) {
                     return Result<void>::Failure(distorted.Error());
                 }
 
                 hitProxyIds = distorted.Value().ids;
+                hitProxySections = distorted.Value().sections;
                 hitProxyDepth = distorted.Value().depth;
             }
 
@@ -15247,6 +15283,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 EditorPickPassInputs pickInputs;
                 pickInputs.plan = &plan;
                 pickInputs.hitProxyIds = hitProxyIds;
+                pickInputs.hitProxySections = hitProxySections;
                 pickInputs.hitProxyDepth = hitProxyDepth;
                 pickInputs.instanceIds = editorPickIds;
                 pickInputs.gpuRows =
@@ -15726,6 +15763,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 compositeInputs.sceneDepthJitter =
                     view.view.temporalAA ? view.view.temporalJitter : Vec2(0.0f, 0.0f);
                 compositeInputs.occludedDither = dither;
+                compositeInputs.groupMargin = SimpleElementGroupMargin(view.view);
                 compositeInputs.textures = SimpleElementTextureSource{
                     &device, &handles, &importedTextures, &simpleSpriteFailedReports_};
                 auto added = AddSimpleElementComposite(graph, cache, *shaders_, compositeInputs);
@@ -15744,7 +15782,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return Result<void>::Success();
                 }
 
-                passes += added.Value() ? 1u : 0u;
+                passes += added.Value().composites;
+                lastFrameElementGroupDepths_ += added.Value().groupDepths;
                 return Result<void>::Success();
             };
             if (view.view.editorView) {

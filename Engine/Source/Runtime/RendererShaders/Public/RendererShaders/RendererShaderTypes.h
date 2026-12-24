@@ -1076,10 +1076,13 @@ inline constexpr uint32 SimpleElementTexturedPermutationBit = 2;
 inline constexpr uint32 SimpleElementHitProxyPermutationBit = 4;
 // 단순 요소 합성 PS다(39.5b절 RS13b, 원문 /Engine/Private/Utility/SimpleElementComposite.rsf —
 // SimpleElementCompositeConstants, 장면 깊이 텍스처 SimpleElementSceneDepth). Bool 차원
-// SIMPLE_ELEMENT_TEXTURED(퍼뮤테이션 1 = sprite)다.
+// SIMPLE_ELEMENT_TEXTURED(bit 0 — sprite)와 SIMPLE_ELEMENT_GROUP_DEPTH(bit 1 — 같은 그룹의 깊이
+// SimpleElementGroupDepth보다 뒤인 조각을 버림, 39.5f절)다.
 ROCKS_SHADER_TYPE_NAME(SimpleElementCompositePixelType, "SimpleElementCompositePixel");
-inline constexpr uint32 SimpleElementCompositeTexturedPermutation = 1;
+inline constexpr uint32 SimpleElementCompositeTexturedPermutationBit = 1;
+inline constexpr uint32 SimpleElementCompositeGroupDepthPermutationBit = 2;
 inline constexpr char SimpleElementSceneDepthName[] = "SimpleElementSceneDepth";
+inline constexpr char SimpleElementGroupDepthName[] = "SimpleElementGroupDepth";
 inline constexpr char SimpleElementTextureName[] = "SimpleElementTexture";
 inline constexpr char SimpleElementTextureSamplerName[] = "SimpleElementTextureSampler";
 inline constexpr char MorphOffsetsName[] = "MorphOffsets";

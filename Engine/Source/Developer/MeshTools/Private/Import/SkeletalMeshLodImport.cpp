@@ -101,7 +101,8 @@ Result<void> MatchBones(const SkeletalMesh& mesh, Span<const SkeletonImportBone>
     }
 
     for (const BoneSocket& socket : mesh.sockets) {
-        bool present = false;
+        // 메시의 본이 아닌 부모(스켈레톤의 가상 본)는 파일에 있을 수 없다.
+        bool present = FindBoneIndex(target, socket.boneName) == NoParentBone;
         for (const Name& name : fileNames) {
             present = present || name == socket.boneName;
         }

@@ -105,6 +105,15 @@ TEST(MeshDetails_StaticCategoryAndRows) {
         CHECK(at == IndexNone || settings < at);
     }
 
+    // 단순 충돌은 Collision 범주의 필드 행이고 되돌리기가 없다(16.4절 13). 소켓은 탭에만 있다.
+    const auto primitives = details.view->FindField("StaticMesh/Collision/simpleCollision");
+    CHECK(primitives.IsValid());
+    ui::PropertyGridItem shapes;
+    REQUIRE(details.Source().Describe(primitives.Key(), shapes));
+    CHECK(shapes.displayName.text.SourcePattern() == "Primitives");
+    CHECK(!details.view->FindField("StaticMesh/Sockets/sockets").IsValid());
+    CHECK(details.RootIndex("Sockets") == IndexNone);
+
     CHECK(details.CategoryRows() == 5u);
     CHECK(details.RowKey("NoMaterials") == 0u);
     CHECK(details.HeaderShows(scene.allocator, "4 Material Slots"));

@@ -787,11 +787,13 @@ constexpr shader::ShaderTypeDesc MakeSimpleElementPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc SimpleElementPixelDesc = MakeSimpleElementPixel();
 
-// 단순 요소 합성 PS다(39.5b절 RS13b — 모든 경로, sprite 텍스처 Bool 차원 — 39.5c절 RS13c).
+// 단순 요소 합성 PS다(39.5b절 RS13b — 모든 경로, sprite 텍스처 Bool 차원 — 39.5c절 RS13c, 그룹
+// 깊이 Bool 차원 — 39.5f절).
 constexpr shader::ShaderParameterLayout SimpleElementCompositeLayouts[] = {
     shader::ShaderParameterLayoutOf<SimpleElementCompositeConstants>()};
 constexpr shader::ShaderPermutationDimension SimpleElementCompositeDimensions[] = {
-    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_TEXTURED")};
+    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_TEXTURED"),
+    shader::ShaderPermutationDimension::Bool("SIMPLE_ELEMENT_GROUP_DEPTH")};
 
 constexpr shader::ShaderTypeDesc MakeSimpleElementCompositePixel() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(

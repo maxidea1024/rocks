@@ -1,7 +1,14 @@
+#include <Core/Diagnostics/Log.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Menus/MenuPanel.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogMenuPanel{"UiFramework.MenuPanel"};
+
+} // namespace
 
 MenuPanel::MenuPanel(Allocator& allocator, const SharedPtr<MenuContext>& context,
                      MenuAnchor* owner) noexcept
@@ -197,6 +204,22 @@ bool MenuPanel::FocusFirstItem(uint32 user) noexcept {
             ScrollIntoView(i);
             SetKeyboardNavigating(true);
             return static_cast<bool>(app.SetFocus(user, ChildRefAt(i), FocusCause::Navigation));
+        }
+    }
+
+    // 항목이 없는 메뉴(찾기 칸과 목록만 있는 고르개)는 위젯 줄의 첫 초점 요소다.
+    for (usize i = 0; i < ChildCount(); ++i) {
+        const auto moved =
+            app.MoveFocusWithin(user, ChildRefAt(i), true, false, FocusCause::Navigation);
+        if (!moved) {
+            Log::Warning(LogMenuPanel, "The focus could not move into a menu row: {Error}",
+                         ErrorCodeName(moved.Error()));
+            continue;
+        }
+
+        if (moved.Value()) {
+            ScrollIntoView(i);
+            return true;
         }
     }
 

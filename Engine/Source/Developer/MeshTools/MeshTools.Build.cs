@@ -23,11 +23,13 @@ public sealed class MeshTools : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // PhysicsAssets: the physics asset cook processor (Docs/Design/PhysicsModule section 9.9.3, PH9e4 — cooked convex hulls).
-    protected override string[] PublicDependencies => ["MeshSource", "Mesh", "Animation", "AnimationTools", "AssetRuntime", "AssetCooker", "AssetNugget", "Physics", "PhysicsAssets"];
+    // Task: background convex decomposition (Docs/Design/MeshEditor section 16.3) and parallel lightmap UV scale candidates.
+    protected override string[] PublicDependencies => ["MeshSource", "Mesh", "Animation", "AnimationTools", "AssetRuntime", "AssetCooker", "AssetNugget", "Physics", "PhysicsAssets", "Task"];
 
     // Cloth: the UE math formulas shared with the cloth solver (Cloth/ClothMath.h — Docs/Design/ClothSimulation section 9).
-    // ContentHashing: lightmap UV layout raster cache keys; Task: parallel lightmap UV scale candidates.
+    // ContentHashing: lightmap UV layout raster cache keys.
     // SpatialIndex: nearest rig vertices of the skin weight transfer (Docs/Design/MeshEditor section 11.3).
     // ModuleLoader: the mesh file reader registry is offered as a host service (Docs/Design/MeshEditor section 10.14).
-    protected override string[] PrivateDependencies => ["ModuleLoader", "DeterministicMath", "MikkTSpace", "MaterialSchema", "Config", "Cloth", "ContentHashing", "Task", "SpatialIndex"];
+    // Vhacd: convex decomposition of the static mesh editor (Docs/Design/MeshEditor section 16.3).
+    protected override string[] PrivateDependencies => ["ModuleLoader", "DeterministicMath", "MikkTSpace", "MaterialSchema", "Config", "Cloth", "ContentHashing", "SpatialIndex", "Vhacd"];
 }

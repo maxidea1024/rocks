@@ -177,12 +177,7 @@ void MeshDetailsLayout::Release() noexcept {
     lodCountBox_ = {};
     stagedBuilds_.Clear();
     closeReply_ = {};
-    // 열린 동안에는 창이 대화상자를 쥐므로 참조만 놓으면 닫히지 않는다.
-    if (const SharedPtr<ui::MessageDialog> dialog = Move(dialog_); dialog && dialog->IsOpen()) {
-        if (auto closed = dialog->Close(); !closed) {
-            Warn("close the open question", closed.Error());
-        }
-    }
+    CloseMeshDialog(dialog_);
 
     rowUi_ = InspectorRowUi{};
 }
@@ -204,7 +199,11 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
     DropStaleBuilds(next);
     shape_ = Move(next);
     ++rowGeneration_;
-    DropMissingLod();
+    if (auto dropped = DropMissing(); !dropped) {
+        return dropped;
+    }
+
+    shownPreviewLod_ = preview_->Lod();
     slotWidgets_.Clear();
     if (!slotWidgets_.TryResize(shape_.slots)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -243,6 +242,9 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
                 return hidden;
             }
         }
+    } else if (auto hidden = layout.HideField("sockets"); !hidden) {
+        // 소켓은 Socket Manager 탭이 보인다(16.5절 6 — UE도 이 필드를 내지 않는다).
+        return hidden;
     }
 
     // 범주 순서(8.4절): 스킨 메시는 UE SortCategories 순서, 정적 메시는 우선순위만.
@@ -370,7 +372,10 @@ void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 r
     const bool sameRows = next.SameRows(shape_);
     DropStaleBuilds(next);
     shape_ = Move(next);
-    DropMissingLod();
+    if (auto dropped = DropMissing(); !dropped) {
+        Warn("clear the marks of missing sections", dropped.Error());
+    }
+
     if (!sameRows) {
         ++rowGeneration_;
         // 다시 짓기는 다음 프레임일 수 있다. 그동안 초점을 잃은 옛 칸이 다른 LOD에 모으지 않게
@@ -783,6 +788,7 @@ void MeshDetailsLayout::Warn(StringView action, ErrorCode error) const noexcept 
 
 void MeshDetailsLayout::SyncWidgets() noexcept {
     SyncSlots();
+    SyncMarks();
     SyncLodSettings();
     for (uint32 lod = 0; lod < shape_.lods.Size(); ++lod) {
         for (uint32 section = 0; section < shape_.lods[lod].sections.Size(); ++section) {

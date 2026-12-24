@@ -15,7 +15,7 @@ public sealed class EditorMesh : EngineModuleRules
     // registers with the shell extensions and fails without the shell.
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    // MetaSchema, ObjectRuntime: the generated reflection of the cloth paint user settings (section 14.6 MX6b).
+    // MetaSchema, ObjectRuntime: the generated reflection of the user settings (sections 14.6 MX6b and 17.2 MXD40).
     protected override string[] PublicDependencies => ["Core", "MetaSchema", "ObjectRuntime"];
 
     // ModuleLoader: the module entry. EditorShellApi: finding the shell. EditorFramework: the shell extensions (asset kind, asset editor)
@@ -31,7 +31,14 @@ public sealed class EditorMesh : EngineModuleRules
     // and the LOD import), AssetDatabase (reading the source files), EditorFramework (the file dialog, progress and notifications).
     // Content import (section 11.4 MX2d5): Animation (the skeleton that gets the new bones).
     // Clothing tab (section 12.5 MX4c): PlatformWindow (the clipboard of the name boxes).
-    // Cloth paint settings (section 14.6 MX6b): SettingsEditor (edits the user settings through the settings screen session).
+    // Cloth paint and skeleton view settings (sections 14.6 MX6b and 17.2 MXD40): SettingsEditor (edits the user settings through the settings screen session).
+    // Cloth paint drawing (section 14.7 MX6c): RenderData (the simple elements and the view of the preview viewport).
+    // Clothing creation panel (section 13.6 MX5c): PhysicsAssets (the type of the physics asset box).
+    // Add Clothing (section 15.4 MX7c): EditorBackend (the asset session that opens the source mesh), EditorFramework (the asset picker).
+    // Collision menu (section 16.4 MX8c): Task (the convex decomposition worker), Collision (the body defaults copied from another mesh),
+    // PlatformBase (showing the source file), PhysicsAssets (the simple collision shapes).
+    // Static mesh viewport drawing (section 16.6 MX8e): EngineAssets (the loaded mesh of the preview component), GraphicsTypes (the
+    // vertex formats of the render streams).
     // The later stages add their own dependencies (section 6.2 item 2).
     protected override string[] PrivateDependencies =>
     [
@@ -39,6 +46,6 @@ public sealed class EditorMesh : EngineModuleRules
         "Localization", "Inspector", "EditorBackend", "MeshTools", "MeshSource", "AssetRuntime", "AssetDatabase",
         "Material", "Config", "ReflectionText", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture",
         "EditorViewport", "World", "WorldIntegration", "PlatformBase", "PlatformWindow", "Animation",
-        "SettingsEditor"
+        "SettingsEditor", "RenderData", "PhysicsAssets", "Collision", "Task", "EngineAssets", "GraphicsTypes"
     ];
 }

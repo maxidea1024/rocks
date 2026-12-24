@@ -493,6 +493,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ClothSimMesh::colors",
+      "id": "5f2cab2d90df4cb2be74ac54717f6a7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ClothSimMesh::euclideanTethers",
       "id": "92b2ca4fbe6b4996bb943af214708de2",
       "aliases": [],
@@ -1349,6 +1356,13 @@
       "kind": "field",
       "name": "rocks::MeshUvDensity::overrideDensities",
       "id": "0956c655add04f639638158f2ae015b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::boneDrawSize",
+      "id": "c0c311725be34895afa29054667f01f8",
       "aliases": [],
       "retired": false
     },

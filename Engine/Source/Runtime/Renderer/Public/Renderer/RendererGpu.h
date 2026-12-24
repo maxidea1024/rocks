@@ -956,6 +956,11 @@ public:
         return lastFrameDebugComposites_;
     }
 
+    // 마지막 AddScenePasses의 단순 요소 그룹 깊이 pass 수다(39.5f절 — 시험·진단).
+    uint32 LastFrameElementGroupDepthPasses() const noexcept {
+        return lastFrameElementGroupDepths_;
+    }
+
     // 마지막 AddScenePasses가 사슬에 그린 후처리 머티리얼 수다(51.9.6절 PP6c — 사용자 장면
     // 텍스처에만 쓴 것은 세지 않는다, 시험·진단).
     uint32 LastFramePostMaterials() const noexcept {
@@ -2724,6 +2729,8 @@ private:
     // 마지막 장면 기록의 PC9a·PC9b 합성 pass 수다(39.5b절 RS13b — 시험용).
     uint32 lastFrameEditorComposites_ = 0;
     uint32 lastFrameDebugComposites_ = 0;
+    // 마지막 장면 기록의 단순 요소 그룹 깊이 pass 수다(39.5f절 — 시험용).
+    uint32 lastFrameElementGroupDepths_ = 0;
     // 마지막 장면 기록의 선택 외곽선 pass 수다(49.5절 SP-RN2b — 시험용).
     uint32 lastFrameSelectionOutlines_ = 0;
     // 마지막 장면 기록에서 사슬에 그린 후처리 머티리얼 수다(51.9.6절 PP6c).

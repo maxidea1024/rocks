@@ -5,6 +5,14 @@
 // 정적 메시 쿠킹 LOD 입력 선택(Docs/Design/MeshAnimationAssets 5.5.2절 5).
 namespace rocks::mesh_cook {
 
+LodSource LodSourceOf(const StaticMeshSourceLod& lod) noexcept {
+    if (lod.hasBakedSource && IsStaticMeshLodGenerated(lod)) {
+        return LodSource::Baked;
+    }
+
+    return lod.hasSource ? LodSource::Source : LodSource::None;
+}
+
 Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<LodInput>& inputs,
                              Array<MeshCookWarning>* selection) noexcept {
     for (uint32 index = 0; index < mesh.sourceLods.Size(); ++index) {
@@ -13,8 +21,8 @@ Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<Lod
         input.sourceLod = index;
         input.build = lod.build;
         input.screenSize = lod.screenSize.Resolve(profileName);
-        const bool generated = IsStaticMeshLodGenerated(lod);
-        if (generated && lod.hasBakedSource) {
+        const LodSource source = LodSourceOf(lod);
+        if (source == LodSource::Baked) {
             // 교환 경로의 baked는 크기·법선·tangent와 UE가 만든 라이트맵 UV 채널이 이미 들어
             // 있다(5.5.2절 5, Docs/Design/Ignis 14.7.2절).
             input.baked = true;
@@ -22,7 +30,7 @@ Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<Lod
             input.build.recomputeNormals = false;
             input.build.recomputeTangents = false;
             input.build.generateLightmapUVs = false;
-        } else if (!lod.hasSource || generated) {
+        } else if (source == LodSource::None || IsStaticMeshLodGenerated(lod)) {
             // 뺀 LOD·축소 없이 빌드한 LOD의 경고다(쿠킹 LOD 번호 — 뺀 LOD는 다음 쿠킹 LOD).
             if (selection != nullptr) {
                 const MeshCookWarning warning{AssetDiagnosticCode::UnsupportedSetting,
@@ -32,7 +40,7 @@ Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<Lod
                 }
             }
 
-            if (!lod.hasSource) {
+            if (source == LodSource::None) {
                 continue;
             }
         }

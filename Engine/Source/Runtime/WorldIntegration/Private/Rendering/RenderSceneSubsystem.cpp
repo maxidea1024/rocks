@@ -73,6 +73,20 @@ bool HoldsEmptyMesh(const RenderSceneConnection* connection, bool meshUsed,
            info.state == MeshRenderState::Empty;
 }
 
+bool SameSections(Span<const uint32> left, Span<const uint32> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index] != right[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
@@ -85,8 +99,9 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
       visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerPickFrames_(allocator), visualizerBuiltComponents_(allocator),
-      editorSelections_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
-      terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator) {
+      editorSelections_(allocator), editorSections_(allocator), terrainTextures_(allocator),
+      terrainTextureRetires_(allocator), terrains_(allocator), freeTerrains_(allocator),
+      terrainRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -339,23 +354,166 @@ EditorSelectionMark RenderSceneSubsystem::EditorSelectionOf(ObjectHandle compone
     return found != nullptr ? *found : EditorSelectionMark::None;
 }
 
-Optional<ObjectHandle>
-RenderSceneSubsystem::FindComponent(render::RenderInstanceId instance) const noexcept {
+EditorSectionView RenderSceneSubsystem::EditorSections::View() const noexcept {
+    EditorSectionView view;
+    view.lod = lod;
+    view.isolatedSection = isolatedSection;
+    view.isolatedMaterial = isolatedMaterial;
+    view.selectedSection = selectedSection;
+    view.selectedMaterial = selectedMaterial;
+    view.hiddenSections = hiddenSections.View();
+    return view;
+}
+
+const RenderSceneSubsystem::EditorSections*
+RenderSceneSubsystem::EditorSectionsOf(ObjectHandle component) const noexcept {
+    return editorSections_.IsEmpty() ? nullptr : editorSections_.Find(component);
+}
+
+EditorSectionView RenderSceneSubsystem::GetEditorSections(ObjectHandle component) const noexcept {
+    const EditorSections* found = EditorSectionsOf(component);
+    return found != nullptr ? found->View() : EditorSectionView{};
+}
+
+void RenderSceneSubsystem::SetEditorSections(ObjectHandle component,
+                                             const EditorSectionView& view) noexcept {
+    if (component.IsNull()) {
+        return;
+    }
+
+    const EditorSections* found = EditorSectionsOf(component);
+    if (view.IsDefault()) {
+        if (found != nullptr) {
+            (void)editorSections_.Erase(component);
+            ++selectionSerial_;
+        }
+
+        return;
+    }
+
+    EditorSections next(allocator_);
+    next.lod = math::Max(view.lod, -1);
+    next.isolatedSection = math::Max(view.isolatedSection, -1);
+    next.isolatedMaterial = math::Max(view.isolatedMaterial, -1);
+    next.selectedSection = math::Max(view.selectedSection, -1);
+    next.selectedMaterial = math::Max(view.selectedMaterial, -1);
+    if (found != nullptr && found->lod == next.lod &&
+        found->isolatedSection == next.isolatedSection &&
+        found->isolatedMaterial == next.isolatedMaterial &&
+        found->selectedSection == next.selectedSection &&
+        found->selectedMaterial == next.selectedMaterial &&
+        SameSections(found->hiddenSections.View(), view.hiddenSections)) {
+        return;
+    }
+
+    next.revision = selectionSerial_ + 1;
+    auto stored = next.hiddenSections.TryAppend(view.hiddenSections);
+    if (stored) {
+        if (auto inserted = editorSections_.InsertOrAssign(component, Move(next)); !inserted) {
+            stored = Result<void>::Failure(inserted.Error());
+        }
+    }
+
+    if (!stored) {
+        if (!selectionAllocationReported_) {
+            selectionAllocationReported_ = true;
+            Log::Error(LogRenderScene,
+                       "Render scene could not store an editor section view: {Error}; the "
+                       "component keeps its previous sections",
+                       ErrorCodeName(stored.Error()));
+        }
+
+        return;
+    }
+
+    ++selectionSerial_;
+}
+
+Result<Span<const uint8>>
+RenderSceneSubsystem::BuildSectionStates(FrameArena& arena, const Primitive& primitive,
+                                         const EditorSections* sections) const noexcept {
+    using States = Result<Span<const uint8>>;
+    MeshRenderInfo info;
+    // Live 프리미티브는 메시를 잡고 있어 늘 찾는다(못 찾으면 상태 없이 보낸다).
+    if (sections == nullptr || connection_ == nullptr ||
+        !connection_->FindMesh(primitive.mesh, info)) {
+        return States::Success(Span<const uint8>());
+    }
+
+    const Span<const uint32> slots = info.sectionMaterialIndices;
+    auto states = arena.TryNewArray<uint8>(slots.Size());
+    if (!states) {
+        return States::Failure(states.Error());
+    }
+
+    // 다른 LOD를 그리는 동안에는 섹션 번호를 쓰지 않는다(새 LOD를 기다리는 동안의 앞 메시).
+    const bool numbered =
+        sections->lod < 0 || static_cast<uint32>(sections->lod) == primitive.mesh.lod;
+    uint8 used = 0;
+    for (usize section = 0; section < slots.Size(); ++section) {
+        // 음수는 쓰지 않는 값이라 무엇과도 다르지 않다.
+        const auto differs = [](int32 wanted, usize actual) noexcept {
+            return wanted >= 0 && static_cast<usize>(wanted) != actual;
+        };
+        uint8 state = 0;
+        if ((numbered && differs(sections->isolatedSection, section)) ||
+            differs(sections->isolatedMaterial, slots[section])) {
+            state |= render::RenderSectionHidden;
+        }
+
+        for (const uint32 hidden : sections->hiddenSections) {
+            if (numbered && hidden == section) {
+                state |= render::RenderSectionHidden;
+            }
+        }
+
+        // 다른 LOD의 섹션을 강조했으면 어느 섹션에도 외곽선이 없다(인스턴스 전체로 번지지 않게).
+        const bool outlined = sections->selectedMaterial >= 0
+                                  ? !differs(sections->selectedMaterial, slots[section])
+                                  : sections->selectedSection < 0 ||
+                                        (numbered && !differs(sections->selectedSection, section));
+        if (!outlined) {
+            state |= render::RenderSectionNotOutlined;
+        }
+
+        states.Value()[section] = state;
+        used |= state;
+    }
+
+    return States::Success(used == 0
+                               ? Span<const uint8>()
+                               : Span<const uint8>(states.Value().Data(), states.Value().Size()));
+}
+
+const RenderSceneSubsystem::Primitive*
+RenderSceneSubsystem::FindInstance(render::RenderInstanceId instance) const noexcept {
     const uint32 index = instance.slot.index;
     if (instance.slot.IsNull() || index >= instanceGenerations_.Size() ||
         instanceGenerations_[index] != instance.slot.generation ||
         instancePrimitives_[index] >= primitives_.Size()) {
-        return NullOpt;
+        return nullptr;
     }
 
     const Primitive& primitive = primitives_[instancePrimitives_[index]];
     if (primitive.state != PrimitiveState::Live || !primitive.addSent ||
         primitive.instance.slot.index != index ||
         primitive.instance.slot.generation != instance.slot.generation) {
-        return NullOpt;
+        return nullptr;
     }
 
-    return Optional<ObjectHandle>(primitive.component);
+    return &primitive;
+}
+
+Optional<ObjectHandle>
+RenderSceneSubsystem::FindComponent(render::RenderInstanceId instance) const noexcept {
+    const Primitive* found = FindInstance(instance);
+    return found != nullptr ? Optional<ObjectHandle>(found->component) : NullOpt;
+}
+
+Optional<uint32>
+RenderSceneSubsystem::FindInstanceLod(render::RenderInstanceId instance) const noexcept {
+    const Primitive* found = FindInstance(instance);
+    return found != nullptr ? Optional<uint32>(found->mesh.lod) : NullOpt;
 }
 
 void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
@@ -464,6 +622,14 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
         World& world = *world_;
         (void)editorSelections_.EraseIf(
             [&world](const ObjectHandle& component, const EditorSelectionMark&) noexcept {
+                return !world.With<Component>(component, [](Component&) noexcept {});
+            });
+    }
+
+    if (!editorSections_.IsEmpty()) {
+        World& world = *world_;
+        (void)editorSections_.EraseIf(
+            [&world](const ObjectHandle& component, const EditorSections&) noexcept {
                 return !world.With<Component>(component, [](Component&) noexcept {});
             });
     }
@@ -704,8 +870,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         return Result<void>::Failure(!adds ? adds.Error() : moves.Error());
     }
 
-    // 선택 표시가 바뀌었으면(49.5절 SP-RN2b) 보낸 인스턴스마다 표시를 다시 보고 다른 것만 플래그
-    // 갱신으로 싣는다(상한은 보낸 인스턴스 수).
+    // 선택 표시나 섹션 값이 바뀌었으면(49.5절 SP-RN2b·49.10절 SP-RN2d) 보낸 인스턴스마다 다시 보고
+    // 다른 것만 플래그·섹션 상태 갱신으로 싣는다(상한은 각각 보낸 인스턴스 수).
     const bool selectionScan = selectionSerial_ != selectionSerialSent_;
     usize flagCapacity = 0;
     if (selectionScan) {
@@ -715,11 +881,13 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     }
 
     auto flagUpdates = arena.TryNewArray<render::RenderInstanceFlagsUpdate>(flagCapacity);
-    if (!flagUpdates) {
-        return Result<void>::Failure(flagUpdates.Error());
+    auto sectionUpdates = arena.TryNewArray<render::RenderInstanceSectionStates>(flagCapacity);
+    if (!flagUpdates || !sectionUpdates) {
+        return Result<void>::Failure(!flagUpdates ? flagUpdates.Error() : sectionUpdates.Error());
     }
 
     usize flagCount = 0;
+    usize sectionCount = 0;
     selectionSerialInFlight_ = selectionSerial_;
 
     usize add = 0;
@@ -753,11 +921,40 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         }
 
         const bool needsAdd = !primitive.addSent && sendable;
+        Span<const uint8> sectionStates;
         const bool needsMove = primitive.addSent && primitive.transformDirty;
-        const EditorSelectionMark mark = needsAdd || (selectionScan && primitive.addSent)
-                                             ? EditorSelectionOf(primitive.component)
-                                             : primitive.markSent;
+        const bool readsEditor = needsAdd || (selectionScan && primitive.addSent);
+        const EditorSections* sections =
+            readsEditor ? EditorSectionsOf(primitive.component) : nullptr;
+        EditorSelectionMark mark =
+            readsEditor ? EditorSelectionOf(primitive.component) : primitive.markSent;
+        // 강조할 섹션이 있으면 선택 표시가 없어도 외곽선을 켠다(49.10절 SP-RN2d).
+        if (sections != nullptr && mark == EditorSelectionMark::None &&
+            (sections->selectedSection >= 0 || sections->selectedMaterial >= 0)) {
+            mark = EditorSelectionMark::Selected;
+        }
+
         const bool needsFlags = primitive.addSent && mark != primitive.markSent;
+        const uint64 sectionRevision = sections != nullptr ? sections->revision : 0;
+        const bool needsSections =
+            primitive.addSent && readsEditor && sectionRevision != primitive.sectionRevisionSent;
+        if (needsAdd || needsSections) {
+            auto states = BuildSectionStates(arena, primitive, sections);
+            if (!states) {
+                return Result<void>::Failure(states.Error());
+            }
+
+            sectionStates = states.Value();
+            primitive.sectionRevisionInFlight = sectionRevision;
+        }
+
+        if (needsSections) {
+            render::RenderInstanceSectionStates& entry = sectionUpdates.Value()[sectionCount++];
+            entry.id = primitive.instance;
+            entry.states = sectionStates;
+            primitive.sectionUpdateInFlight = true;
+        }
+
         // skinned pose(38.5d절 RS12d2): 추가가 갔거나 이번에 실리는 인스턴스에 새 skinning frame만
         // 싣는다(pose 목록은 PathTracing 누적을 지운다 — 38.5b절).
         if (primitive.kind == RenderMeshKind::Skinned && (primitive.addSent || needsAdd)) {
@@ -909,6 +1106,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.worldPositionOffsetWritesVelocity =
                 distances.worldPositionOffsetWritesVelocity;
             entry.desc.sectionMaterials = materials.Value();
+            entry.desc.sectionStates = sectionStates;
             primitive.addInFlight = true;
         } else {
             if (needsMove) {
@@ -940,6 +1138,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.transforms = Span<const render::RenderInstanceTransform>(moves.Value().Data(), moveCount);
     out.flagUpdates =
         Span<const render::RenderInstanceFlagsUpdate>(flagUpdates.Value().Data(), flagCount);
+    out.sectionStateUpdates = Span<const render::RenderInstanceSectionStates>(
+        sectionUpdates.Value().Data(), sectionCount);
     out.removes = removes.Value();
     out.skinPoses = Span<const render::RenderSkinPose>(poses.Value().Data(), pose);
     out.clothUpdates = Span<const render::RenderClothUpdate>(cloths.Value().Data(), cloth);
@@ -1103,7 +1303,12 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
             primitive.markSent = primitive.markInFlight;
         }
 
+        if (accepted && (primitive.addInFlight || primitive.sectionUpdateInFlight)) {
+            primitive.sectionRevisionSent = primitive.sectionRevisionInFlight;
+        }
+
         primitive.markUpdateInFlight = false;
+        primitive.sectionUpdateInFlight = false;
         primitive.addInFlight = false;
         primitive.transformInFlight = false;
         primitive.velocityResetInFlight = false;

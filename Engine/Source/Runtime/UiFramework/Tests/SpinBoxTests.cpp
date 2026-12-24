@@ -436,6 +436,29 @@ TEST(UiFramework_SpinBoxArrowKeyInTextModeReturnsFocusWithoutRecommitting) {
     bench.app.Shutdown();
 }
 
+// 글자 모드에 들어갔다가 손대지 않고 나오면 보이는 자릿수로 줄지 않은 값을 확정한다.
+TEST(UiFramework_SpinBoxKeepsTheExactValueWhenTheTextIsUntouched) {
+    SystemAllocator allocator;
+    SpinBench bench(allocator);
+    REQUIRE(bench.Build(allocator));
+    REQUIRE(bench.spin->SetFractionalDigits(0, 2));
+    REQUIRE(bench.spin->SetValue(1.23456));
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Up, {10, 12}));
+    REQUIRE(bench.spin->IsEditing() && bench.Shown() == "1.23");
+    REQUIRE(bench.Key(input::Key::Enter));
+    CHECK(bench.spin->Value() == 1.23456 && bench.lastReason == SpinCommitReason::Enter);
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    CHECK(bench.spin->Value() == 1.23456 && !bench.spin->IsEditing());
+    // 고친 글은 그대로 읽는다.
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Up, {10, 12}));
+    bench.Type("1.2");
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    CHECK(bench.spin->Value() == 1.2);
+    bench.app.Shutdown();
+}
+
 TEST(UiFramework_SpinBoxRejectsInvertedEffectiveRanges) {
     SystemAllocator allocator;
     SpinBench bench(allocator);

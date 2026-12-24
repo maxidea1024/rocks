@@ -19,6 +19,9 @@ TraceScopeName SimpleElementsPassName("Renderer.SimpleElements");
 TraceScopeName HitProxyElementsPassName("Renderer.EditorHitProxyElements");
 TraceScopeName EditorPrimitivesPassName("Renderer.CompositeEditorPrimitives");
 TraceScopeName DebugPrimitivesPassName("Renderer.CompositeDebugPrimitives");
+TraceScopeName GroupDepthPassName("Renderer.SimpleElementGroupDepth");
+// 그룹 깊이 형식이다(39.5f절 — reversed Z라 float 깊이, 지우는 값 0이 가장 멀다).
+constexpr graphics::PixelFormat SimpleElementGroupDepthFormat = graphics::PixelFormat::D32Float;
 // 정점 속성 location(clip·색·texcoord)과 수다(offset은 SimpleElementVertices.h).
 constexpr uint32 SimpleElementClipLocation = 0;
 constexpr uint32 SimpleElementColorLocation = 1;
@@ -58,9 +61,19 @@ struct SimpleElementRecord {
     graphics::ScissorRect scissor;
 };
 
-// 합성 그리기 하나다(파이프라인, 정점 구간, 상수, sprite면 텍스처).
+// 합성 PS 퍼뮤테이션 하나다(항목 번호와 묶음 slot — 그룹 깊이·sprite slot은 그 차원이 켜졌을 때만).
+struct SimpleElementCompositeShader {
+    uint32 pixelEntry = 0;
+    uint32 sceneDepthSlot = 0;
+    uint32 groupDepthSlot = 0;
+    SimpleSpriteSlots sprite;
+};
+
+// 합성 그리기 하나다(파이프라인, PS, 정점 구간, 상수, sprite면 텍스처).
 struct SimpleElementCompositeDraw {
     graphics::PipelineHandle pipeline;
+    const SimpleElementCompositeShader* shader = nullptr;
+    bool groupDepth = false;
     uint32 firstVertex = 0;
     uint32 vertexCount = 0;
     SimpleElementCompositeConstants constants;
@@ -68,19 +81,33 @@ struct SimpleElementCompositeDraw {
     GraphTexture texture;
 };
 
-// 텍스처 없는 합성 그리기 상한(깊이 그룹 둘 × 선·삼각형)이다. sprite run 그리기는 그 위에 더한다.
+// 텍스처 없는 합성 그리기 상한(깊이 그룹 둘 × 선·삼각형)이다. 그룹을 가리는 구간마다 둘(그 구간과
+// 그 앞의 나머지)과 sprite run 그리기를 그 위에 더한다.
 constexpr uint32 MaxSimpleElementCompositeUntexturedDraws = RenderDepthGroupCount * 2;
+
+// 그룹 깊이 여유(39.5f절)다: 가리는 삼각형 자신은 조각 깊이의 2^-22(float 몇 단계), 얹는 요소는
+// 보이는 폭의 이 비율이다.
+constexpr float SimpleElementOccluderMargin = 1.0f / 4194304.0f;
+constexpr double SimpleElementOverlayWidthRatio = 1.0 / 500.0;
 
 struct SimpleElementCompositeRecord {
     GraphBuffer vertices;
     GraphTexture sceneDepth;
-    uint32 depthSlot = 0;
-    uint32 texturedDepthSlot = 0;
-    SimpleSpriteSlots sprite;
+    GraphTexture groupDepth;
+    // [그룹 깊이][sprite]다. 그룹 깊이 줄은 그룹을 가리는 삼각형이 있을 때만 채운다.
+    SimpleElementCompositeShader shaders[2][2];
     Span<SimpleElementCompositeDraw> draws;
     uint32 drawCount = 0;
     graphics::Viewport viewport;
     graphics::ScissorRect scissor;
+};
+
+// 그룹 깊이 pass다(39.5f절): 가리는 삼각형 구간들을 깊이만 그린다.
+struct SimpleElementGroupDepthRecord {
+    GraphBuffer vertices;
+    graphics::PipelineHandle pipeline;
+    Span<SimpleElementRange> ranges;
+    IntVec2 size;
 };
 
 // sprite 샘플러다(linear clamp — 39.5c절 RS13c, UE TStaticSamplerState<SF_Bilinear>).
@@ -203,6 +230,112 @@ usize SimpleSpriteRunCount(const SimpleElementViewVertices& vertices,
     return count;
 }
 
+// 합성 PS 퍼뮤테이션과 그 묶음 slot을 찾는다. 없으면 NotFound다(옛 쿠킹 — 호출자가 Error 한 번).
+Result<SimpleElementCompositeShader>
+FindSimpleElementCompositeShader(ShaderSet& shaders, bool groupDepth, bool textured) noexcept {
+    using ResultType = Result<SimpleElementCompositeShader>;
+    const uint32 permutation = (textured ? SimpleElementCompositeTexturedPermutationBit : 0u) |
+                               (groupDepth ? SimpleElementCompositeGroupDepthPermutationBit : 0u);
+    auto pixel = shaders.FindEntry(SimpleElementCompositePixelType.hash, shader::NoVertexInputType,
+                                   permutation);
+    const shader::ShaderBindingLayout* layout =
+        pixel ? shaders.BindingLayout(pixel.Value()) : nullptr;
+    if (layout == nullptr) {
+        return ResultType::Failure(ErrorCode::NotFound);
+    }
+
+    SimpleElementCompositeShader found;
+    found.pixelEntry = pixel.Value();
+    auto sceneDepth = graphics::FindTextureSlot(*layout, SimpleElementSceneDepthName);
+    if (!sceneDepth) {
+        return ResultType::Failure(ErrorCode::NotFound);
+    }
+
+    found.sceneDepthSlot = sceneDepth.Value();
+    if (groupDepth) {
+        auto slot = graphics::FindTextureSlot(*layout, SimpleElementGroupDepthName);
+        if (!slot) {
+            return ResultType::Failure(ErrorCode::NotFound);
+        }
+
+        found.groupDepthSlot = slot.Value();
+    }
+
+    if (textured) {
+        auto sprite = FindSimpleSpriteSlots(shaders, pixel.Value());
+        if (!sprite) {
+            return ResultType::Failure(sprite.Error());
+        }
+
+        found.sprite = sprite.Value();
+    }
+
+    return ResultType::Success(found);
+}
+
+// 그룹 깊이 pass를 더한다(39.5f절): 출력 사각형 크기의 임시 깊이를 0으로 지우고 ranges(vertices
+// 안의 구간)를 GreaterEqual·쓰기, 양면으로 그린다. 합성과 같은 정점·같은 크기의 viewport라 깊이가
+// 같다. 결과는 그 깊이 텍스처다. 오류: 파이프라인·그래프 실패.
+Result<GraphTexture> AddSimpleElementGroupDepthPass(RenderGraph& graph, PipelineCache& cache,
+                                                    ShaderSet& shaders, uint32 vertexEntry,
+                                                    GraphBuffer vertices,
+                                                    Span<SimpleElementRange> ranges,
+                                                    IntVec2 size) noexcept {
+    using ResultType = Result<GraphTexture>;
+    graphics::VertexAttribute attributes[SimpleElementAttributeCount];
+    graphics::VertexStream stream;
+    FillSimpleElementLayout(attributes, stream);
+    GraphicsPipelineRequest request;
+    request.set = &shaders;
+    request.vertexEntry = vertexEntry;
+    request.state.layout.attributes =
+        Span<const graphics::VertexAttribute>(attributes, SimpleElementAttributeCount);
+    request.state.layout.streams = Span<const graphics::VertexStream>(&stream, 1);
+    request.state.topology = graphics::PrimitiveTopology::TriangleList;
+    request.state.colorTargetCount = 0;
+    request.state.depthFormat = SimpleElementGroupDepthFormat;
+    request.state.depthStencil = DepthReadWrite();
+    auto pipeline = cache.FindOrCreate(request);
+    if (!pipeline) {
+        return ResultType::Failure(pipeline.Error());
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(size.x);
+    desc.height = static_cast<uint32>(size.y);
+    desc.format = SimpleElementGroupDepthFormat;
+    desc.usage = graphics::TextureUsage::DepthStencil;
+    auto texture = graph.CreateTexture(desc, "SimpleElementGroupDepth");
+    auto record = graph.Arena().TryNew<SimpleElementGroupDepthRecord>();
+    if (!texture || !record) {
+        return ResultType::Failure(!texture ? texture.Error() : record.Error());
+    }
+
+    *record.Value() = SimpleElementGroupDepthRecord{vertices, pipeline.Value(), ranges, size};
+    GraphDepthTarget depth;
+    depth.texture = texture.Value();
+    GraphPassAccesses accesses(graph);
+    accesses.DepthTarget(depth).Buffer(vertices, graphics::ResourceAccess::VertexOrIndex);
+    const SimpleElementGroupDepthRecord* captured = record.Value();
+    auto added = graph.AddPass(
+        GroupDepthPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+        [captured](GraphPassContext& pass) noexcept {
+            graphics::CommandContext& commands = pass.Commands();
+            commands.SetViewport(
+                graphics::Viewport{0.0f, 0.0f, static_cast<float>(captured->size.x),
+                                   static_cast<float>(captured->size.y), 0.0f, 1.0f});
+            commands.SetScissor(graphics::ScissorRect{0, 0, static_cast<uint32>(captured->size.x),
+                                                      static_cast<uint32>(captured->size.y)});
+            commands.SetPipeline(captured->pipeline);
+            const graphics::VertexBufferBinding binding{pass.Buffer(captured->vertices), 0};
+            commands.SetVertexBuffers(0, Span<const graphics::VertexBufferBinding>(&binding, 1));
+            for (const SimpleElementRange& range : captured->ranges) {
+                commands.Draw(range.vertexCount, 1, range.firstVertex);
+            }
+        });
+    return added ? ResultType::Success(texture.Value()) : ResultType::Failure(added.Error());
+}
+
 // sprite run을 그리기 전에 묶는다. 묶기가 실패하면 Error 뒤 거짓(그 그리기를 건너뜀)이다.
 bool BindSimpleSprite(GraphPassContext& pass, const SimpleSpriteSlots& slots,
                       GraphTexture texture) noexcept {
@@ -219,6 +352,18 @@ bool BindSimpleSprite(GraphPassContext& pass, const SimpleSpriteSlots& slots,
 }
 
 } // namespace
+
+Vec2 SimpleElementGroupMargin(const RenderView& view) noexcept {
+    // 직교는 보이는 폭, 원근은 거리 1 cm마다의 보이는 폭이다.
+    const double width = 2.0 / view.viewToClip.At(0, 0);
+    if (view.projection == ViewProjection::Perspective) {
+        // 거리 d의 장치 깊이는 near / d라, 거리의 r배 뒤는 깊이의 약 r배만큼 작다.
+        return Vec2(static_cast<float>(width * SimpleElementOverlayWidthRatio), 0.0f);
+    }
+
+    return Vec2(0.0f, static_cast<float>(width * SimpleElementOverlayWidthRatio /
+                                         (view.orthoFarPlane - view.nearPlane)));
+}
 
 Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                   const SimpleElementPassInputs& inputs) noexcept {
@@ -274,6 +419,11 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
         request.state.colorTargetCount = 1;
         request.state.colorFormats[0] =
             inputs.hitProxy ? graphics::PixelFormat::RGBA8Unorm : RendererSceneColorFormat;
+        if (inputs.hitProxy) {
+            request.state.colorTargetCount = 2;
+            request.state.colorFormats[1] = graphics::PixelFormat::RGBA8Unorm;
+        }
+
         request.state.depthFormat = inputs.depthFormat;
         request.state.depthStencil = DepthReadWrite();
         if (mode == SimpleDepthMode::Always) {
@@ -459,8 +609,14 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
     depth.texture = inputs.depth;
     depth.depthLoad = GraphLoadAction::Load;
     depth.stencilLoad = GraphLoadAction::Load;
-    accesses.ColorTarget(color).DepthTarget(depth).Buffer(buffer.Value(),
-                                                          graphics::ResourceAccess::VertexOrIndex);
+    accesses.ColorTarget(color);
+    if (inputs.hitProxy) {
+        GraphColorTarget section = color;
+        section.texture = inputs.hitProxySections;
+        accesses.ColorTarget(section);
+    }
+
+    accesses.DepthTarget(depth).Buffer(buffer.Value(), graphics::ResourceAccess::VertexOrIndex);
     const SimpleElementRecord* captured = record.Value();
     auto added = graph.AddPass(
         inputs.hitProxy ? HitProxyElementsPassName : SimpleElementsPassName, GraphPassKind::Raster,
@@ -484,10 +640,12 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
-Result<bool> AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
-                                       const SimpleElementCompositeInputs& inputs) noexcept {
+Result<SimpleElementCompositePasses>
+AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                          const SimpleElementCompositeInputs& inputs) noexcept {
+    using ResultType = Result<SimpleElementCompositePasses>;
     if (inputs.vertices == nullptr) {
-        return Result<bool>::Success(false);
+        return ResultType::Success({});
     }
 
     const uint32 collection = static_cast<uint32>(inputs.collection);
@@ -504,32 +662,28 @@ Result<bool> AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache,
     }
 
     if (total == 0) {
-        return Result<bool>::Success(false);
+        return ResultType::Success({});
     }
 
     auto vertex = shaders.FindEntry(SimpleElementVertexType.hash, shader::NoVertexInputType, 0);
-    auto pixel =
-        shaders.FindEntry(SimpleElementCompositePixelType.hash, shader::NoVertexInputType, 0);
-    auto texturedPixel =
-        shaders.FindEntry(SimpleElementCompositePixelType.hash, shader::NoVertexInputType,
-                          SimpleElementCompositeTexturedPermutation);
-    if (!vertex || !pixel || !texturedPixel) {
-        return Result<bool>::Failure(ErrorCode::NotFound);
+    if (!vertex) {
+        return ResultType::Failure(ErrorCode::NotFound);
     }
 
-    const shader::ShaderBindingLayout* layout = shaders.BindingLayout(pixel.Value());
-    const shader::ShaderBindingLayout* texturedLayout =
-        shaders.BindingLayout(texturedPixel.Value());
-    auto depthSlot = layout != nullptr
-                         ? graphics::FindTextureSlot(*layout, SimpleElementSceneDepthName)
-                         : Result<uint32>::Failure(ErrorCode::NotFound);
-    auto texturedDepthSlot =
-        texturedLayout != nullptr
-            ? graphics::FindTextureSlot(*texturedLayout, SimpleElementSceneDepthName)
-            : Result<uint32>::Failure(ErrorCode::NotFound);
-    auto spriteSlots = FindSimpleSpriteSlots(shaders, texturedPixel.Value());
-    if (!depthSlot || !texturedDepthSlot || !spriteSlots) {
-        return Result<bool>::Failure(ErrorCode::NotFound);
+    // 그룹을 가리는 삼각형이 있으면 Foreground는 그룹 깊이 퍼뮤테이션으로 그린다(39.5f절).
+    const uint32 foreground = static_cast<uint32>(RenderDepthGroup::Foreground);
+    const Array<SimpleElementRange>& occluders = batches[foreground].occluders;
+    const bool groupDepth = !occluders.IsEmpty();
+    SimpleElementCompositeShader found[2][2];
+    for (uint32 grouped = 0; grouped < (groupDepth ? 2u : 1u); ++grouped) {
+        for (uint32 textured = 0; textured < 2; ++textured) {
+            auto shader = FindSimpleElementCompositeShader(shaders, grouped != 0, textured != 0);
+            if (!shader) {
+                return ResultType::Failure(shader.Error());
+            }
+
+            found[grouped][textured] = shader.Value();
+        }
     }
 
     graphics::VertexAttribute attributes[SimpleElementAttributeCount];
@@ -538,26 +692,37 @@ Result<bool> AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache,
     auto record = graph.Arena().TryNew<SimpleElementCompositeRecord>();
     auto bytes = graph.Arena().TryNewArray<uint8>(total * SimpleElementVertexStride);
     auto drawStorage = graph.Arena().TryNewArray<SimpleElementCompositeDraw>(
-        MaxSimpleElementCompositeUntexturedDraws + runCount);
+        MaxSimpleElementCompositeUntexturedDraws + occluders.Size() * 2 + runCount);
     if (!record || !bytes || !drawStorage) {
-        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        return ResultType::Failure(ErrorCode::OutOfMemory);
     }
 
     SimpleElementCompositeRecord& data = *record.Value();
     data.draws = drawStorage.Value();
-    data.sprite = spriteSlots.Value();
+    for (uint32 grouped = 0; grouped < 2; ++grouped) {
+        for (uint32 textured = 0; textured < 2; ++textured) {
+            data.shaders[grouped][textured] = found[grouped][textured];
+        }
+    }
+
+    auto occluderRanges = graph.Arena().TryNewArray<SimpleElementRange>(occluders.Size());
+    if (!occluderRanges) {
+        return ResultType::Failure(occluderRanges.Error());
+    }
+
     GraphPassAccesses accesses(graph);
     auto declaredStorage = graph.Arena().TryNewArray<GraphTexture>(runCount);
     if (!declaredStorage) {
-        return Result<bool>::Failure(declaredStorage.Error());
+        return ResultType::Failure(declaredStorage.Error());
     }
 
     SimpleSpriteDeclared declared{declaredStorage.Value(), 0};
-    const auto pipelineFor = [&](graphics::PrimitiveTopology topology, bool textured) noexcept {
+    const auto pipelineFor = [&](graphics::PrimitiveTopology topology,
+                                 const SimpleElementCompositeShader& shader) noexcept {
         GraphicsPipelineRequest request;
         request.set = &shaders;
         request.vertexEntry = vertex.Value();
-        request.pixelEntry = textured ? texturedPixel.Value() : pixel.Value();
+        request.pixelEntry = shader.pixelEntry;
         request.state.layout.attributes =
             Span<const graphics::VertexAttribute>(attributes, SimpleElementAttributeCount);
         request.state.layout.streams = Span<const graphics::VertexStream>(&stream, 1);
@@ -583,65 +748,122 @@ Result<bool> AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache,
         const bool depthTest = world || inputs.occludedDither;
         const bool dither = !world && inputs.occludedDither;
         constants.flags = {depthTest ? 1u : 0u, dither ? 1u : 0u, 0u, 0u};
-        constants.depthJitter = {inputs.sceneDepthJitter.x, inputs.sceneDepthJitter.y, 0.0f, 0.0f};
-        const Array<SimpleElementVertex>* lists[3] = {
-            &batches[group].lines, &batches[group].triangles, &batches[group].sprites};
-        const graphics::PrimitiveTopology topologies[3] = {
-            graphics::PrimitiveTopology::LineList, graphics::PrimitiveTopology::TriangleList,
-            graphics::PrimitiveTopology::TriangleList};
-        for (uint32 kind = 0; kind < 3; ++kind) {
-            const bool textured = kind == 2;
-            const Array<SimpleElementVertex>& list = *lists[kind];
-            if (list.IsEmpty() || (textured && !spritesDrawable)) {
-                continue;
-            }
-
-            auto pipeline = pipelineFor(topologies[kind], textured);
-            if (!pipeline) {
-                return Result<bool>::Failure(pipeline.Error());
-            }
-
+        constants.depthOffsets = {inputs.sceneDepthJitter.x, inputs.sceneDepthJitter.y,
+                                  inputs.groupMargin.x, inputs.groupMargin.y};
+        const SimpleElementBatch& batch = batches[group];
+        const auto append = [&](const Array<SimpleElementVertex>& list) noexcept -> uint32 {
+            const uint32 first = cursor;
             platform::MemoryCopy(bytes.Value().Data() +
                                      static_cast<usize>(cursor) * SimpleElementVertexStride,
                                  list.Data(), list.Size() * sizeof(SimpleElementVertex));
-            if (!textured) {
-                SimpleElementCompositeDraw& draw = data.draws[data.drawCount++];
-                draw.pipeline = pipeline.Value();
-                draw.firstVertex = cursor;
-                draw.vertexCount = static_cast<uint32>(list.Size());
-                draw.constants = constants;
-            } else {
-                // sprite run마다 그리기 하나다(텍스처가 Ready가 아니면 그리지 않는다 — 39.5c절
-                // RS13c).
-                for (const SimpleSpriteRun& run : batches[group].spriteRuns) {
-                    GraphTexture texture{};
-                    auto resolved = ResolveSimpleSpriteTexture(graph, inputs.textures, run.texture,
-                                                               accesses, declared, texture);
-                    if (!resolved) {
-                        return Result<bool>::Failure(resolved.Error());
-                    }
-
-                    if (!resolved.Value()) {
-                        continue;
-                    }
-
-                    SimpleElementCompositeDraw& draw = data.draws[data.drawCount++];
-                    draw.pipeline = pipeline.Value();
-                    draw.firstVertex = cursor + run.firstVertex;
-                    draw.vertexCount = run.vertexCount;
-                    draw.constants = constants;
-                    draw.textured = true;
-                    draw.texture = texture;
-                }
+            cursor += static_cast<uint32>(list.Size());
+            return first;
+        };
+        const uint32 lineFirst = append(batch.lines);
+        const uint32 triangleFirst = append(batch.triangles);
+        const uint32 spriteFirst = spritesDrawable ? append(batch.sprites) : 0;
+        const bool grouped = groupDepth && !world;
+        const SimpleElementCompositeShader& shader = data.shaders[grouped ? 1 : 0][0];
+        // 텍스처 없는 구간 하나를 그리기로 더한다(빈 구간은 없음).
+        const auto addDraw =
+            [&](graphics::PrimitiveTopology topology, uint32 first, uint32 count,
+                const SimpleElementCompositeConstants& values) noexcept -> Result<void> {
+            if (count == 0) {
+                return Result<void>::Success();
             }
 
-            cursor += static_cast<uint32>(list.Size());
+            auto pipeline = pipelineFor(topology, shader);
+            if (!pipeline) {
+                return Result<void>::Failure(pipeline.Error());
+            }
+
+            SimpleElementCompositeDraw& draw = data.draws[data.drawCount++];
+            draw.pipeline = pipeline.Value();
+            draw.shader = &shader;
+            draw.groupDepth = grouped;
+            draw.firstVertex = first;
+            draw.vertexCount = count;
+            draw.constants = values;
+            return Result<void>::Success();
+        };
+        // 가리는 삼각형은 자기 깊이와 견주므로 반올림 몫만 둔다. 더 크면 얇은 메시의 뒷면이 비친다.
+        SimpleElementCompositeConstants occluderConstants = constants;
+        occluderConstants.depthOffsets.z = SimpleElementOccluderMargin;
+        occluderConstants.depthOffsets.w = 0.0f;
+        // 가리는 삼각형이 먼저다: 그 위에 얹은 선·점은 깊이가 같아(여유 안) 나중에 그려야 남는다.
+        for (usize index = 0; grouped && index < occluders.Size(); ++index) {
+            const SimpleElementRange range{triangleFirst + occluders[index].firstVertex,
+                                           occluders[index].vertexCount};
+            occluderRanges.Value()[index] = range;
+            if (auto added = addDraw(graphics::PrimitiveTopology::TriangleList, range.firstVertex,
+                                     range.vertexCount, occluderConstants);
+                !added) {
+                return ResultType::Failure(added.Error());
+            }
+        }
+
+        if (auto added = addDraw(graphics::PrimitiveTopology::LineList, lineFirst,
+                                 static_cast<uint32>(batch.lines.Size()), constants);
+            !added) {
+            return ResultType::Failure(added.Error());
+        }
+
+        // 나머지 삼각형(가리는 구간 사이)이다.
+        uint32 drawn = 0;
+        for (const SimpleElementRange& range : batch.occluders) {
+            if (auto added = addDraw(graphics::PrimitiveTopology::TriangleList,
+                                     triangleFirst + drawn, range.firstVertex - drawn, constants);
+                !added) {
+                return ResultType::Failure(added.Error());
+            }
+
+            drawn = range.firstVertex + range.vertexCount;
+        }
+
+        if (auto added = addDraw(graphics::PrimitiveTopology::TriangleList, triangleFirst + drawn,
+                                 static_cast<uint32>(batch.triangles.Size()) - drawn, constants);
+            !added) {
+            return ResultType::Failure(added.Error());
+        }
+
+        if (!spritesDrawable || batch.spriteRuns.IsEmpty()) {
+            continue;
+        }
+
+        const SimpleElementCompositeShader& spriteShader = data.shaders[grouped ? 1 : 0][1];
+        auto spritePipeline = pipelineFor(graphics::PrimitiveTopology::TriangleList, spriteShader);
+        if (!spritePipeline) {
+            return ResultType::Failure(spritePipeline.Error());
+        }
+
+        // sprite run마다 그리기 하나다(텍스처가 Ready가 아니면 그리지 않는다 — 39.5c절 RS13c).
+        for (const SimpleSpriteRun& run : batch.spriteRuns) {
+            GraphTexture texture{};
+            auto resolved = ResolveSimpleSpriteTexture(graph, inputs.textures, run.texture,
+                                                       accesses, declared, texture);
+            if (!resolved) {
+                return ResultType::Failure(resolved.Error());
+            }
+
+            if (!resolved.Value()) {
+                continue;
+            }
+
+            SimpleElementCompositeDraw& draw = data.draws[data.drawCount++];
+            draw.pipeline = spritePipeline.Value();
+            draw.shader = &spriteShader;
+            draw.groupDepth = grouped;
+            draw.firstVertex = spriteFirst + run.firstVertex;
+            draw.vertexCount = run.vertexCount;
+            draw.constants = constants;
+            draw.textured = true;
+            draw.texture = texture;
         }
     }
 
     if (data.drawCount == 0) {
         // sprite 텍스처가 모두 아직 Ready가 아니다 — 이번 프레임 pass가 없다.
-        return Result<bool>::Success(false);
+        return ResultType::Success({});
     }
 
     graphics::BufferDesc desc;
@@ -649,19 +871,29 @@ Result<bool> AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache,
     desc.usage = graphics::BufferUsage::Vertex;
     auto buffer = graph.CreateBuffer(desc, "SimpleElementCompositeVertices");
     if (!buffer) {
-        return Result<bool>::Failure(buffer.Error());
+        return ResultType::Failure(buffer.Error());
     }
 
     if (auto uploaded = graph.UploadBuffer(
             buffer.Value(), Span<const uint8>(bytes.Value().Data(), bytes.Value().Size()));
         !uploaded) {
-        return Result<bool>::Failure(uploaded.Error());
+        return ResultType::Failure(uploaded.Error());
     }
 
     data.vertices = buffer.Value();
     data.sceneDepth = inputs.sceneDepth;
-    data.depthSlot = depthSlot.Value();
-    data.texturedDepthSlot = texturedDepthSlot.Value();
+    if (groupDepth) {
+        auto depth =
+            AddSimpleElementGroupDepthPass(graph, cache, shaders, vertex.Value(), buffer.Value(),
+                                           occluderRanges.Value(), inputs.outputSize);
+        if (!depth) {
+            return ResultType::Failure(depth.Error());
+        }
+
+        data.groupDepth = depth.Value();
+        accesses.Texture(data.groupDepth, graphics::ResourceAccess::SrvGraphics);
+    }
+
     data.viewport = graphics::Viewport{static_cast<float>(inputs.outputRectMin.x),
                                        static_cast<float>(inputs.outputRectMin.y),
                                        static_cast<float>(inputs.outputSize.x),
@@ -694,11 +926,14 @@ Result<bool> AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache,
             for (uint32 index = 0; index < captured->drawCount; ++index) {
                 const SimpleElementCompositeDraw& draw = captured->draws[index];
                 commands.SetPipeline(draw.pipeline);
-                commands.SetTexture(graphics::ShaderStage::Pixel,
-                                    draw.textured ? captured->texturedDepthSlot
-                                                  : captured->depthSlot,
+                commands.SetTexture(graphics::ShaderStage::Pixel, draw.shader->sceneDepthSlot,
                                     pass.Texture(captured->sceneDepth));
-                if (draw.textured && !BindSimpleSprite(pass, captured->sprite, draw.texture)) {
+                if (draw.groupDepth) {
+                    commands.SetTexture(graphics::ShaderStage::Pixel, draw.shader->groupDepthSlot,
+                                        pass.Texture(captured->groupDepth));
+                }
+
+                if (draw.textured && !BindSimpleSprite(pass, draw.shader->sprite, draw.texture)) {
                     continue;
                 }
 
@@ -714,10 +949,13 @@ Result<bool> AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache,
             }
         });
     if (!added) {
-        return Result<bool>::Failure(added.Error());
+        return ResultType::Failure(added.Error());
     }
 
-    return Result<bool>::Success(true);
+    SimpleElementCompositePasses passes;
+    passes.composites = 1;
+    passes.groupDepths = groupDepth ? 1 : 0;
+    return ResultType::Success(passes);
 }
 
 } // namespace rocks::render

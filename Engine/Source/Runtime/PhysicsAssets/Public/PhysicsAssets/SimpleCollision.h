@@ -45,17 +45,23 @@ enum class CollisionComplexity : uint8 {
     ComplexAsSimple = 3
 };
 
+// 형상 struct의 편집 표시는 UE ShapeElem·AggregateGeom과 같다(Docs/Design/EditorMetadata 5.18절).
+// 크기의 Min 0.0001은 Inspector가 0 이하를 쓰지 못하게 막는 값이다(UE 물리가 쓰는 가장 작은 크기
+// UE_KINDA_SMALL_NUMBER). 임포트한 값은 ValidateSimpleCollision이 본다.
+
 // 구다(UE FKSphereElem). center는 cm, radius > 0.
 ROCKS_STRUCT()
 struct CollisionSphere {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Name name;
-    ROCKS_PROPERTY() bool contributeToMass = true;
-    ROCKS_PROPERTY() CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
-    ROCKS_PROPERTY() float restOffset = 0.0f;
-    ROCKS_PROPERTY() Vec3d center;
-    ROCKS_PROPERTY() float radius = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Shape") Name name;
+    ROCKS_PROPERTY(Edit, Category = "Shape") bool contributeToMass = true;
+    ROCKS_PROPERTY(Edit, Category = "Shape")
+    CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
+    ROCKS_PROPERTY(Edit, Category = "Shape", Units = "Centimeters") float restOffset = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Sphere", Units = "Centimeters") Vec3d center;
+    ROCKS_PROPERTY(Edit, Category = "Sphere", Min = 0.0001, Units = "Centimeters")
+    float radius = 1.0f;
 };
 
 // 상자다(UE FKBoxElem). size는 축별 전체 길이(UE X·Y·Z)이고 세 성분 > 0, rotation은 도다.
@@ -63,13 +69,15 @@ ROCKS_STRUCT()
 struct CollisionBox {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Name name;
-    ROCKS_PROPERTY() bool contributeToMass = true;
-    ROCKS_PROPERTY() CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
-    ROCKS_PROPERTY() float restOffset = 0.0f;
-    ROCKS_PROPERTY() Vec3d center;
-    ROCKS_PROPERTY() Rotator<double> rotation;
-    ROCKS_PROPERTY() Vec3d size = Vec3d(1.0, 1.0, 1.0);
+    ROCKS_PROPERTY(Edit, Category = "Shape") Name name;
+    ROCKS_PROPERTY(Edit, Category = "Shape") bool contributeToMass = true;
+    ROCKS_PROPERTY(Edit, Category = "Shape")
+    CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
+    ROCKS_PROPERTY(Edit, Category = "Shape", Units = "Centimeters") float restOffset = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Box", Units = "Centimeters") Vec3d center;
+    ROCKS_PROPERTY(Edit, Category = "Box", Min = -360, Max = 360) Rotator<double> rotation;
+    ROCKS_PROPERTY(Edit, Category = "Box", Min = 0.0001, Units = "Centimeters")
+    Vec3d size = Vec3d(1.0, 1.0, 1.0);
 };
 
 // 캡슐이다(UE FKSphylElem). 축은 로컬 +Z, length는 원기둥 부분 길이(≥ 0), radius > 0.
@@ -77,14 +85,16 @@ ROCKS_STRUCT()
 struct CollisionCapsule {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Name name;
-    ROCKS_PROPERTY() bool contributeToMass = true;
-    ROCKS_PROPERTY() CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
-    ROCKS_PROPERTY() float restOffset = 0.0f;
-    ROCKS_PROPERTY() Vec3d center;
-    ROCKS_PROPERTY() Rotator<double> rotation;
-    ROCKS_PROPERTY() float radius = 1.0f;
-    ROCKS_PROPERTY() float length = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Shape") Name name;
+    ROCKS_PROPERTY(Edit, Category = "Shape") bool contributeToMass = true;
+    ROCKS_PROPERTY(Edit, Category = "Shape")
+    CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
+    ROCKS_PROPERTY(Edit, Category = "Shape", Units = "Centimeters") float restOffset = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Capsule", Units = "Centimeters") Vec3d center;
+    ROCKS_PROPERTY(Edit, Category = "Capsule", Min = -360, Max = 360) Rotator<double> rotation;
+    ROCKS_PROPERTY(Edit, Category = "Capsule", Min = 0.0001, Units = "Centimeters")
+    float radius = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Capsule", Min = 0, Units = "Centimeters") float length = 1.0f;
 };
 
 // 테이퍼드 캡슐이다(UE FKTaperedCapsuleElem). 두 끝 반경 > 0, length는 선분 길이(≥ 0). UE의
@@ -93,15 +103,18 @@ ROCKS_STRUCT()
 struct CollisionTaperedCapsule {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Name name;
-    ROCKS_PROPERTY() bool contributeToMass = true;
-    ROCKS_PROPERTY() CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
-    ROCKS_PROPERTY() float restOffset = 0.0f;
-    ROCKS_PROPERTY() Vec3d center;
-    ROCKS_PROPERTY() Rotator<double> rotation;
-    ROCKS_PROPERTY() float radius0 = 1.0f;
-    ROCKS_PROPERTY() float radius1 = 1.0f;
-    ROCKS_PROPERTY() float length = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Shape") Name name;
+    ROCKS_PROPERTY(Edit, Category = "Shape") bool contributeToMass = true;
+    ROCKS_PROPERTY(Edit, Category = "Shape")
+    CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
+    ROCKS_PROPERTY(Edit, Category = "Shape", Units = "Centimeters") float restOffset = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Capsule", Units = "Centimeters") Vec3d center;
+    ROCKS_PROPERTY(Edit, Category = "Capsule", Min = -360, Max = 360) Rotator<double> rotation;
+    ROCKS_PROPERTY(Edit, Category = "Capsule", Min = 0.0001, Units = "Centimeters")
+    float radius0 = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Capsule", Min = 0.0001, Units = "Centimeters")
+    float radius1 = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Capsule", Min = 0, Units = "Centimeters") float length = 1.0f;
 };
 
 // 실린더다(Rocks 추가 형상 — CylinderShape.ko.md CY2). 축은 로컬 +Z, radius > 0, length > 0.
@@ -109,14 +122,17 @@ ROCKS_STRUCT()
 struct CollisionCylinder {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Name name;
-    ROCKS_PROPERTY() bool contributeToMass = true;
-    ROCKS_PROPERTY() CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
-    ROCKS_PROPERTY() float restOffset = 0.0f;
-    ROCKS_PROPERTY() Vec3d center;
-    ROCKS_PROPERTY() Rotator<double> rotation;
-    ROCKS_PROPERTY() float radius = 1.0f;
-    ROCKS_PROPERTY() float length = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Shape") Name name;
+    ROCKS_PROPERTY(Edit, Category = "Shape") bool contributeToMass = true;
+    ROCKS_PROPERTY(Edit, Category = "Shape")
+    CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
+    ROCKS_PROPERTY(Edit, Category = "Shape", Units = "Centimeters") float restOffset = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Cylinder", Units = "Centimeters") Vec3d center;
+    ROCKS_PROPERTY(Edit, Category = "Cylinder", Min = -360, Max = 360) Rotator<double> rotation;
+    ROCKS_PROPERTY(Edit, Category = "Cylinder", Min = 0.0001, Units = "Centimeters")
+    float radius = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Cylinder", Min = 0.0001, Units = "Centimeters")
+    float length = 1.0f;
 };
 
 // 볼록 형상이다(UE FKConvexElem). 점(Vec3d)·index(uint32 삼각형) bulk와 자체 transform을 갖는다.
@@ -125,10 +141,11 @@ ROCKS_STRUCT()
 struct CollisionConvex {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Name name;
-    ROCKS_PROPERTY() bool contributeToMass = true;
-    ROCKS_PROPERTY() CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
-    ROCKS_PROPERTY() float restOffset = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Shape") Name name;
+    ROCKS_PROPERTY(Edit, Category = "Shape") bool contributeToMass = true;
+    ROCKS_PROPERTY(Edit, Category = "Shape")
+    CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
+    ROCKS_PROPERTY(Edit, Category = "Shape", Units = "Centimeters") float restOffset = 0.0f;
     ROCKS_PROPERTY() BulkDataRef vertices;
     ROCKS_PROPERTY() BulkDataRef indices;
     ROCKS_PROPERTY() Transform transform;
@@ -151,12 +168,19 @@ struct SimpleCollision {
           cylinders(allocator), convexes(allocator) {
     }
 
-    ROCKS_PROPERTY() Array<CollisionSphere> spheres;
-    ROCKS_PROPERTY() Array<CollisionBox> boxes;
-    ROCKS_PROPERTY() Array<CollisionCapsule> capsules;
-    ROCKS_PROPERTY() Array<CollisionTaperedCapsule> taperedCapsules;
-    ROCKS_PROPERTY() Array<CollisionCylinder> cylinders;
-    ROCKS_PROPERTY() Array<CollisionConvex> convexes;
+    ROCKS_PROPERTY(Edit, Category = "Aggregate Geometry", FixedSize, ElementTitle = "name")
+    Array<CollisionSphere> spheres;
+    ROCKS_PROPERTY(Edit, Category = "Aggregate Geometry", FixedSize, ElementTitle = "name")
+    Array<CollisionBox> boxes;
+    ROCKS_PROPERTY(Edit, Category = "Aggregate Geometry", FixedSize, ElementTitle = "name")
+    Array<CollisionCapsule> capsules;
+    ROCKS_PROPERTY(Edit, Category = "Aggregate Geometry", FixedSize, ElementTitle = "name")
+    Array<CollisionTaperedCapsule> taperedCapsules;
+    ROCKS_PROPERTY(Edit, Category = "Aggregate Geometry", FixedSize, ElementTitle = "name")
+    Array<CollisionCylinder> cylinders;
+    ROCKS_PROPERTY(Edit, Category = "Aggregate Geometry", DisplayName = "Convex Elements",
+                   FixedSize, ElementTitle = "name")
+    Array<CollisionConvex> convexes;
 
     // 형상 수 합이다.
     usize ElementCount() const noexcept {

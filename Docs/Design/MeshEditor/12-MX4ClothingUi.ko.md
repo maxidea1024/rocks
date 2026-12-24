@@ -22,7 +22,7 @@
 - **MXD27 천 고치기는 모두 `EditFields` 한 번이다.** 고칠 필드는 `clothing`이고, 바인딩을 바꾸는 명령은 `sourceLods`(LOD의 `clothBindings`)도 함께 밝힌다. 데이터 함수는 쓰기 함수 안에서 부르고, Transaction 제목은 MXC3 테이블이다. 실패하면 메시는 그대로이고 Warning 로그와 알림을 낸다. 콤보의 묶기 실패만 끊은 상태로 남긴다(MXC4).
 - **MXD28 고른 천·LOD·마스크는 창의 상태 객체가 쥔다.** `ClothingState`는 고른 것, 문서에서 읽은 천의 사본(`ClothSnapshot`), 바뀜 알림, 편집 명령(`ClothEditing`)을 갖는다. Clothing 탭·천 Details가 읽고, 뒤 단계(칠하기 — MX6, 미리보기 — MX7)도 같은 것을 읽는다. 실행 취소 대상이 아니다. 탭을 닫아도 창이 살아 있는 동안 남는다.
 - **MXD29 천 Details는 세부 공장을 한 번 더 쓴다.** 대상은 같은 메시 객체이고, 인스턴스 배치가 메시의 모든 필드를 숨긴 뒤 고른 천의 칸을 필드 경로 행(`clothing[i].config.…`)으로 넣는다. 값 칸·편집 조건·실행 취소·공유 설정 퍼뜨리기(MXC13)를 새로 만들지 않는다.
-- **MXD30 뒤 단계 항목은 넣지 않는다.** Add Clothing, Rebuild Asset Parameter Masks, Copy From Vertex Color는 MX7에서 기능과 함께 더한다. 눌러도 아무 일도 없는 단추를 두지 않는다.
+- **MXD30 뒤 단계 항목은 넣지 않는다.** Add Clothing(15.4절 — 더함), Rebuild Asset Parameter Masks(15.2절 — 더함), Copy From Vertex Color(15.3절 — 더함)는 MX7에서 기능과 함께 더한다. 눌러도 아무 일도 없는 단추를 두지 않는다.
 
 ### 12.3 MX4a — 에셋 창의 떠 있는 탭
 

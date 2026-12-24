@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-24, 개정 48. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-25, 개정 81. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
 UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **구현 중(개정 48)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트), MX2d3–MX2d5(툴바 재임포트, LOD 임포트, 스킨 메시의 형상만·스킨 가중치만 재임포트)는 구현했다. MX2c4는 메시 축소기를 기다린다. MX4b·MX4c(Details Clothing 콤보와 범주, Clothing 탭)는 구현했고 MX4a(에셋 창의 떠 있는 탭)는 Strata의 독 변경을 기다린다. MX5a(스킨 메시 미리보기, 두 창의 LOD 메뉴, 정적 메시 고정 LOD MXR17)와 MX5d(Preview Scene Settings 탭)는 구현했다. MX6a(칠하기 순수 함수)는 구현했다.
+상태: **구현 중(개정 81)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트), MX2d3–MX2d5(툴바 재임포트, LOD 임포트, 스킨 메시의 형상만·스킨 가중치만 재임포트)는 구현했다. MX2c4는 메시 축소기를 기다린다. MX4b·MX4c(Details Clothing 콤보와 범주, Clothing 탭)는 구현했고 MX4a(에셋 창의 떠 있는 탭)는 Strata의 독 변경을 기다린다. MX5a(스킨 메시 미리보기, 두 창의 LOD 메뉴, 정적 메시 고정 LOD MXR17)와 MX5d(Preview Scene Settings 탭)는 구현했다. MX5r(렌더러 섹션)와 MX5b(섹션 고르기·강조·F)는 구현했고 렌더 묶음 575 push 뒤 빌드한다. MX6a(칠하기 순수 함수)는 구현했다.
 
 ## 장
 
@@ -24,8 +24,11 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 | [10-MX2dReimport](10-MX2dReimport.ko.md) | MX2d 세부(MX2d1·MX2d2 구현): 제자리 재임포트(메모리에서 고치고 실행 취소), 툴바 Reimport 명령, LOD Import, 에디터에 메시 임포터 등록, 단계 MX2d1–MX2d5 |
 | [11-MX2d5Content](11-MX2d5Content.ko.md) | MX2d5 세부: 스킨 메시 "Reimport Content"(형상만·스킨만), 원본 셋의 기록과 펼침 메뉴, 가중치 옮기기, UE와 다른 점 |
 | [12-MX4ClothingUi](12-MX4ClothingUi.ko.md) | MX4 세부(MX4b·MX4c 구현): 섹션 Clothing 콤보와 Clothing 범주, Clothing 탭(천·LOD·마스크 목록, 천 Details), 에셋 편집기 창의 떠 있는 탭, 단계 MX4a–MX4c |
-| [13-MX5SkeletalPreview](13-MX5SkeletalPreview.ko.md) | MX5 세부(MX5a·MX5d 구현, 나머지 설계): 스킨 메시 미리보기, LOD 메뉴, 섹션 클릭 고르기·강조·격리, 섹션 메뉴와 천 만들기 패널, Preview Scene Settings 탭, 렌더러에 필요한 것(MXR15·MXR16), 단계 MX5a–MX5d·MX5r |
-| [14-MX6ClothPaint](14-MX6ClothPaint.ko.md) | MX6 세부(MX6a 구현, MX6b 설계): 단계 MX6a–MX6d, 칠하기 순수 함수의 식과 UE와 다른 점, 마스크 값 쓰기, 칠하기 토글과 설정 화면, 시험 |
+| [13-MX5SkeletalPreview](13-MX5SkeletalPreview.ko.md) | MX5 세부(MX5a·MX5d·MX5r 구현, 나머지 설계): 스킨 메시 미리보기, LOD 메뉴, 섹션 클릭 고르기·강조·격리, 섹션 메뉴와 천 만들기 패널, Preview Scene Settings 탭, 렌더러에 필요한 것(MXR15·MXR16), 단계 MX5a–MX5d·MX5r |
+| [14-MX6ClothPaint](14-MX6ClothPaint.ko.md) | MX6 세부(MX6a·MX6b·MX6c·MX6d1·MX6d2 구현, MX6d3 설계): 단계 MX6a–MX6d, 칠하기 순수 함수의 식과 UE와 다른 점, 마스크 값 쓰기, 칠하기 토글과 설정 화면, 시험 |
+| [15-MX7ClothPreview](15-MX7ClothPreview.ko.md) | MX7 세부(MX7a–MX7d 구현): 단계 MX7a–MX7d, 마스크 옮기기(Remap Parameters·Rebuild Asset Parameter Masks), 정점 색과 Copy From Vertex Color, Add Clothing과 정점 예산 |
+| [16-MX8StaticMesh](16-MX8StaticMesh.ko.md) | MX8 세부(MX8a–MX8g 구현, MX8h 대기): 단계 MX8a–MX8h, 충돌 맞추기·고치기 함수, convex로 나누기, Collision 메뉴와 탭, Socket Manager, viewport 그리기, gizmo, UV 채널 지우기 |
+| [17-MX9SkeletalMesh](17-MX9SkeletalMesh.ko.md) | MX9 세부(MX9a·MX9b·MX9c1 구현, 나머지 설계): 단계 MX9a–MX9i, 스켈레톤 모델과 고르기 상태, Skeleton 탭, 본과 소켓 그리기, 소켓 편집과 gizmo |
 
 ## 요약
 
@@ -47,6 +50,39 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 81 | 2026-12-25 | Skeleton Tree와 소켓 목록의 행 바탕·글자색을 목록이 맡음(UiToolkit 53.16절) |
+| 80 | 2026-12-25 | MX9e2 리뷰 반영: 방식의 수가 맞지 않는 에셋에서 자손까지 바꾸기를 끔, 칸 이름 자르기, self-test의 가상 본 타깃 고르기 |
+| 79 | 2026-12-25 | MX9f 설계: Morph Target Previewer(17.10절), 가중치만 바뀐 스킨 메시의 pose 보내기(엔진 런타임 38.9절) |
+| 78 | 2026-12-25 | MX9e2 구현: Skeleton Tree의 머리글 줄과 Translation Retargeting 열, 칸의 메뉴, 자손까지 바꾸는 문맥 메뉴 |
+| 77 | 2026-12-25 | MX9e1 리뷰 반영: 하위 메뉴의 고르개로 초점이 가고 닫으면 트리로 돌아옴(UiFramework `MenuPanel`·`MenuAnchor`), 고르개를 연 뒤 바뀐 것을 알림, 숫자판 Enter |
+| 76 | 2026-12-25 | MX9e1 구현: 가상 본 더하기(타깃 본 고르개)·이름 바꾸기·지우기. `SkeletonSocketEditing`·`SkeletonSocketSheet`·`SkeletonSocketCommands`를 `SkeletonEditing`·`SkeletonSheet`·`SkeletonCommands`로 바꿨다 |
+| 75 | 2026-12-25 | MX9e 설계(17.9절): 가상 본 더하기·이름 바꾸기·지우기(MX9e1)와 Translation Retargeting 열(MX9e2). 가상 본에 붙은 소켓과 이어진 가상 본이 이름 바꾸기와 지우기를 따름, 소켓 편집 클래스를 `SkeletonEditing`·`SkeletonSheet`·`SkeletonCommands`로 바꿈 |
+| 74 | 2026-12-25 | MX9c2 리뷰 반영(17.8절 2–4): 에셋을 다시 읽을 때마다 칸을 맞춤(Force Always Animated의 실행 취소), 잡고 움직이기 전의 바뀜도 끌기를 끝냄, LOD·소켓 거르기만 바뀌면 끌기를 이어 감, 손대지 않은 값 칸은 값을 그대로 둠, 늦게 온 이름 확정이 고른 것을 줄이지 않음, gizmo가 없으면 모드 명령이 꺼짐 |
+| 73 | 2026-12-25 | MX9c2 구현(17.8절): 고른 소켓의 Details 탭과 gizmo. 처음 모드는 돌리기, 본과 함께 고르면 소켓만 보임, 다시 읽으면 끌기를 끝냄, 늦은 확정은 치던 칸의 소켓을 고침, Alt 복제는 놓을 때 더함 |
+| 72 | 2026-12-25 | MX9c1 리뷰 반영(17.7절 2·3·4·8): `_5`처럼 번호뿐인 이름을 막고, 밑이름이 "None"인 소켓을 복제해도 빈 이름이 되지 않는다. 번호가 있는 이름의 복제는 늘 번호를 붙인다. 두 번 누르기의 이름 칸은 단추를 놓은 뒤에 연다. 화면이 같은 LOD를 다시 알려도 고치던 이름이 남는다 |
+| 71 | 2026-12-25 | MX9c1 구현(17.7절): 소켓 편집 명령, Skeleton Tree의 메뉴·"+" 단추·이름 칸·끌어 놓기, 트리와 viewport의 키. 이름을 고치는 중에 모델이 바뀌면 글을 버림, 닫힌 탭을 열어 이름 칸을 엶, 메시의 본이 아닌 부모의 소켓은 재임포트에서 남고 LOD 파일 더하기를 막지 않음 |
+| 70 | 2026-12-25 | MX9b 리뷰 반영(17.2절 MXD39 Ctrl, 17.5절 6·8·10·11): 고른 소켓은 로컬 축이 None이어도 마름모를 그림, 평가하지 않는 본의 소켓은 감춤, 빈 사각형은 고른 것을 그대로 둠, 고른 이름도 상한에 듦. MX9c를 둘로 나누고 세부를 정함(17.7절 소켓 편집, 17.8절 Details와 gizmo) |
+| 69 | 2026-12-25 | MX9b 구현, 세부를 정함(17.5절): 스킨 메시 viewport 도구가 천 칠하기 도구를 품음, 본 크기는 메시 에셋에(`boneDrawSize`), 표시 설정의 자리(MXD40), 소켓 거르기를 화면에도, 선과 이름의 상한 |
+| 68 | 2026-12-25 | MX9a 구현, 세부를 정함(17.3·17.4절): 스켈레톤 편집을 듣는 길, LOD의 본을 이름으로 넘기기, 가중치의 조상, 번호 글 `<n>`, 메뉴 차례, 기준 변환은 MX9b로 |
+| 67 | 2026-12-25 | MX9 설계(17장): 단계 MX9a–MX9i, 결정 MXD36–MXD40, 요청 MXR19(미리보기 자세 덮어쓰기) |
+| 66 | 2026-12-25 | MX8g 구현, UV 채널 지우기의 세부를 정함(16.8절): UV 콤보의 Remove Selected, 켜짐 조건, 라이트맵이 쓰는 채널의 거절, bulk에서 채널만 빼기. 렌더러의 보기가 먼저 있어야 하는 Vert Colors·Physical Material Masks는 MX8h로 나눔. 리뷰 반영: 저장한 뒤에도 화면이 옛 메시를 보이는 동안은 끔, 다른 편집이 열려 있으면 지우지 않음 |
+| 65 | 2026-12-25 | MX8f gizmo의 세부를 정함(16.7절): 대상과 틀, 모드와 툴바의 Transform 묶음, 끌기 하나가 실행 취소 하나, Alt 끌기 복제, 정점 클릭으로 소켓 옮기기. 공용 인터페이스 `EditorViewportGizmoModes`와 `AppendEditorViewportGizmoModes`(레벨 viewport도 씀) |
+| 64 | 2026-12-25 | MX8e 구현(16.6절): 정적 메시 viewport에 소켓·충돌·정점·법선·접선·종법선·Pivot·Bounds 그리기, Show 메뉴의 Mesh Components 묶음과 단축키, 클릭으로 소켓·형상·변 고르기, 화면 글, UV 콤보. `EditorPreviewViewport::SetOverlay`·`SetShowMenu`. 뒤나 옆을 보이는 변은 후보에서 먼저 빼는 것과 Ctrl·Shift 빈 클릭의 규칙을 정함. Vert Colors·Physical Material Masks는 렌더러의 보기를 기다리는 MX8g로 나눔 |
+| 63 | 2026-12-25 | MX8d 구현(16.5절): Socket Manager 탭(검색, 여러 개 고르기, 칸 안 이름 바꾸기, 고른 소켓 하나나 여럿의 Details), 소켓 만들기·복제·지우기·이름 바꾸기, 소켓과 충돌 형상이 함께 쓰는 공용 편집 명령, Edit 메뉴의 Sockets 묶음. 기본 배치 판 3. 복제는 형상을 먼저 한다고 바로잡음 리뷰에서 `StaticMesh::sockets`·`simpleCollision`이 노출되지 않아 편집 명령이 모두 거부된 것을 찾아 노출했다(EditorMetadata 5.18·5.31절). Details에 "Primitives"가 생긴다 |
+| 62 | 2026-12-24 | MX8c 리뷰 반영(16.4절): 나누기를 시작하지 못하면 고른 것을 두고 까닭을 나누어 알림, 다른 메시에서 복사한 뒤 보기를 켬, Convex Decomposition 탭은 Details 아래의 따로 된 묶음, 공용 편집 명령의 키는 소켓 목록과 viewport가 받음. MX8d의 세부를 정함(16.5절) |
+| 61 | 2026-12-24 | MX8c 구현(16.4절): Collision 메뉴와 툴바 콤보, 충돌 더하기·바꾸기·복제·지우기·복사·붙여넣기, 다른 메시에서 복사, Find Source, Convex Decomposition 탭. 메뉴는 열 때 채우는 두 묶음이라 클립보드·고름·소스 파일을 한 번만 본다 |
+| 60 | 2026-12-24 | MX8b 구현(16.3절): V-HACD 4.1.0 서드파티 모듈과 convex로 나누기 함수, worker에서 도는 실행. 나누지 않는 크기는 결과 hull이 아니라 입력 메시의 크기로 정함(UE와 같다) |
+| 59 | 2026-12-24 | 16장 새로 씀(MX8 설계와 단계 MX8a–MX8f). MX8a 구현(16.2절): 충돌 맞추기(상자·구·캡슐·k-DOP), convex 삼각형, 형상 고치기 함수. 1.1절의 충돌 명령 자리를 Collision 메뉴로 바로잡음. 리뷰 반영: convex 자세를 쓸 때도 크기 0을 막고, 겹침 떼기가 결과를 알린다 |
+| 58 | 2026-12-24 | MX7d 리뷰 반영(15.5절): 칠하기를 켜면 마스크가 없어도 천을 멈춤(UE와 같다), F는 카메라만 맞추고 바닥은 기준 자세 경계에 둠, 천 실패가 섹션 표시를 막지 않음, Realtime 조건은 Rocks의 선택임을 적음(MXC12). |
+| 57 | 2026-12-24 | MX7d 구현(15.5절): 스킨 메시 미리보기 World를 Tick해 천을 돌림(`EditorPreviewScene::SetTicking`), 칠할 마스크가 있으면 멈춤, H를 누르는 동안 새로 만들어 돌림. 저장 전 값은 Strata AP3b를 기다림. MX7c 리뷰 반영: 정점 예산은 UE처럼 설정 파일에만 있는 값(설정 화면에서 고칠 수 없는 칸으로 보이던 것을 뺌) |
+| 56 | 2026-12-24 | MX7c 구현(15.4절): 다른 메시의 천 복사 `CopyClothFrom`과 Clothing Data 머리의 Add Clothing, 프로젝트 설정 `ClothEditSettings::lodVertexBudget`과 예산 경고, 진단 `ClothEditBone`. MX7b 리뷰 반영: 정점 색을 옮긴 값이 마스크와 같으면 시뮬레이션 map도 건드리지 않음, 메시 쪽 까닭이 없는 실패는 두 번 로그하지 않음 |
+| 55 | 2026-12-24 | MX7b 구현(15.3절): `ClothSimMesh::colors`, `CopyClothMaskFromVertexColor`, 마스크 메뉴의 Copy From Vertex Color, 교환 천의 정점 색(UnrealExchange 개정 81). MX7a 리뷰 반영: 값 수가 정점 수와 다른 원본 마스크를 거부, Rebuild 실패의 까닭을 로그에 남김, 마스크가 줄었을 때 고르는 규칙의 글을 고침(15.2절) |
+| 54 | 2026-12-24 | MX7을 네 단계로 나눔(15장). MX7a 구현: 마스크 옮기기 함수(`ClothMaskRemap`), 천 LOD 만들기의 Remap Parameters, 천 목록의 Rebuild Asset Parameter Masks, 진단 `ClothEditRemap`. `CreateClothLodFromSection`의 인자를 `ClothLodFromSectionSettings`로 묶음(5장) |
+| 53 | 2026-12-24 | MX5b 리뷰 반영(13.5절): 자동 LOD는 메시의 Minimum LOD를 따르고 그 아래 LOD의 섹션 체크는 꺼짐, 클릭은 슬롯 격리를 남김, 없어진 인스턴스의 답은 버림. UE와 다른 점 7–9 |
+| 52 | 2026-12-24 | MX5c 구현: 섹션 오른쪽 클릭 메뉴(13.6절 — 천 입히기·벗기기·만들기·LOD 만들기, 마지막 LOD 정하기). LOD 항목은 Details가 이미 같은 값을 고치므로 흐리게 두지 않고 UE처럼 늘 켬(3장 MXC5) |
+| 51 | 2026-12-24 | MX5b 구현(13.5절): 스킨 메시 창의 섹션 클릭과 F의 섹션 맞추기, 강조·격리를 렌더 장면에 주기. 미리보기 viewport에 `SetOnPick`·`SetOnFocus`, 도구에 `BlocksPicking`, 렌더 장면에 섹션 번호의 LOD와 `FindInstanceLod`를 더했다(Renderer 49.10절) |
+| 50 | 2026-12-24 | MX6d2 구현(14.8절): 천을 맞힌 왼쪽 누름이 획이 되고 흐름·오른쪽 단추·Alt·초점 잃음을 따른다. 브러시 단축키 여섯과 "Apply gradient"는 스킨 메시 편집기 명령 셋에 든다. H는 원래 모습을 보인다. viewport 입력 hook에 `OnOtherButtonDown`을 더했다. "Cloth Value" 글은 MX6d3으로 나눴다(Strata의 글 상자 대기) |
+| 49 | 2026-12-24 | MXR2·MX5r 구현(단순 요소의 앞 그룹 가림 — Renderer 39.5f절, 섹션 번호·섹션 상태·`disabled` — 49.10절). MX6c1 구현: viewport 도구 연결점 `EditorPreviewViewportTool`, 값 색 메시와 와이어프레임, 브러시, 정점 점. 와이어프레임 색은 UE 머티리얼 값(0.28 − 0.2c)이고 브러시와 점은 천에 가려지지 않는다(14.7절 4–6), 칠하는 동안 계속 다시 그린다(14.7절 8). MX6c2 구현: 칠하는 천에 묶인 섹션 숨기기(14.7절 7) |
 | 48 | 2026-12-24 | MX6c 설계(14.7절 — MX6c1 그리기와 viewport 도구 연결점, MX6c2 섹션 숨기기)와 MX6d 설계(14.8절), MX6d1 구현: `ClothPainter`(한 획은 뗄 때 한 번 기록, Gradient 고르기), `ClothEditing::ReadPaintMesh`·`SetMaskValues` |
 | 47 | 2026-12-24 | MX6b 세부(14.6절): 칠하기 토글과 바뀌는 단추 글(`CommandAction::label`), 설정 `ClothPaintSettings`, Clothing 탭의 칠하기 칸, "Smooth Mesh", 보는 범위 |
 | 46 | 2026-12-24 | MX6 단계 나누기와 MX6a 구현(14장): 교점, 브러시 안 정점, Brush·Smooth·Fill·Gradient, 이웃 표, `SetClothMaskValues`. 3장 MXC8 고침: 교점 찾기는 앞뒤를 가리지 않는다(UE) |

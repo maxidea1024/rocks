@@ -12,12 +12,12 @@ VertexInputVaryings HitProxyMaterialVertex(VertexInputAttributes input, uint ins
     return MeshPassMaterialVertex(input, instanceId);
 }
 
-// 마스크면 버리고 GPU Scene 행 + 1을 쓴다.
-float4 HitProxyMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+// 마스크면 버리고 GPU Scene 행 + 1과 섹션 + 1을 쓴다.
+EditorHitProxyTargets HitProxyMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) {
 #if MATERIAL_USES_OPACITY_MASK
     MeshPassClipMask(MeshPassMaterialPixelInputs(varyings, isFrontFace));
 #endif
-    return EditorHitProxyColor(varyings.instanceIndex);
+    return EditorHitProxyOutput(varyings.instanceIndex);
 }
 
 // 마스크면 버리고 선택 코드를 쓴다.

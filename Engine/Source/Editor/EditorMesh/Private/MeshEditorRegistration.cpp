@@ -6,6 +6,7 @@
 
 #include "EditorMeshLog.h"
 #include "MeshEditorCommands.h"
+#include "Sockets/MeshSocketTools.h"
 
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
@@ -41,11 +42,14 @@ constexpr TextLiteral StaticMeshEditorDisplayText =
     Loc("StaticMeshEditor.Name", "StaticMesh Editor");
 constexpr TextLiteral SkeletalMeshEditorDisplayText =
     Loc("SkeletalMeshEditor.Name", "SkeletalMeshEditor");
-// 첫 창 크기와 배치 판이다(6.5절 — UE FallbackWindowSize 1000×600). 판 2부터 스킨 메시 기본 배치에
-// Preview Scene Settings 탭이 있다.
+// 첫 창 크기다(6.5절 — UE FallbackWindowSize 1000×600).
 constexpr uint32 MeshEditorWindowWidth = 1000;
 constexpr uint32 MeshEditorWindowHeight = 600;
-constexpr uint32 MeshEditorLayoutVersion = 2;
+// 기본 배치의 판이다. 바뀐 종류만 올린다(저장한 배치를 버린다). 스킨 메시는 판 2부터 Preview Scene
+// Settings 탭이, 판 3부터 Skeleton Tree 탭이(17.4절 1), 판 4부터 고른 것의 Details 탭이 있고(17.8절
+// 1), 정적 메시는 판 3부터 Socket Manager 탭이 있다(16.5절 2).
+constexpr uint32 StaticMeshLayoutVersion = 3;
+constexpr uint32 SkeletalMeshLayoutVersion = 4;
 
 // 종류별 등록 값이다.
 struct MeshEditorKindRow {
@@ -73,7 +77,7 @@ MeshEditorKindRow MeshEditorRowOf(MeshEditorKind kind) noexcept {
 } // namespace
 
 MeshEditorRegistration::MeshEditorRegistration(Allocator& allocator) noexcept
-    : allocator_(allocator), windows_(allocator) {
+    : allocator_(allocator), collisionWorker_(allocator), windows_(allocator) {
 }
 
 MeshEditorRegistration::~MeshEditorRegistration() noexcept {
@@ -116,7 +120,7 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
     readers_ = shell.readers;
     commands_ = &shell.commands;
     viewports_ = shell.viewports;
-    clothPaint_ = shell.clothPaint;
+    settingsServices_ = shell.settingsServices;
     return Result<void>::Success();
 }
 
@@ -126,7 +130,7 @@ void MeshEditorRegistration::Release() noexcept {
     readers_ = nullptr;
     commands_ = nullptr;
     viewports_ = nullptr;
-    clothPaint_ = {};
+    settingsServices_ = {};
 }
 
 void MeshEditorRegistration::ReleaseTokens() noexcept {
@@ -138,6 +142,7 @@ void MeshEditorRegistration::ReleaseTokens() noexcept {
     menuOwner_.Reset();
     staticCommandsToken_.Reset();
     skeletalCommandsToken_.Reset();
+    collisionWorker_.Stop();
 }
 
 Result<void> MeshEditorRegistration::RegisterCommands(const Shell& shell,
@@ -218,7 +223,8 @@ Result<void> MeshEditorRegistration::RegisterKind(const Shell& shell, MeshEditor
              [self, kind](const AssetEditorArgs& args) noexcept { return self->Make(kind, args); }),
          .windowWidth = MeshEditorWindowWidth,
          .windowHeight = MeshEditorWindowHeight,
-         .layoutVersion = MeshEditorLayoutVersion,
+         .layoutVersion =
+             kind == MeshEditorKind::Static ? StaticMeshLayoutVersion : SkeletalMeshLayoutVersion,
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
              [self, kind](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
                  return self->SelfCheck(kind, content, context);
@@ -241,13 +247,16 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
         return Result<AssetEditorContent>::Failure(window.Error());
     }
 
-    if (auto built = window.Value()->Build({.kind = kind,
-                                            .editor = &args,
-                                            .extensions = extensions_,
-                                            .readers = readers_,
-                                            .commands = commands_,
-                                            .viewports = viewports_,
-                                            .clothPaint = clothPaint_});
+    if (auto built = window.Value()->Build(
+            {.kind = kind,
+             .editor = &args,
+             .extensions = extensions_,
+             .readers = readers_,
+             .commands = commands_,
+             .viewports = viewports_,
+             .settingsServices = settingsServices_,
+             .commandSet = kind == MeshEditorKind::Skeletal ? skeletalCommands_ : staticCommands_,
+             .collisionWorker = &collisionWorker_});
         !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }
@@ -289,9 +298,11 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
     }
 
     const SharedPtr<ui::DockManager>& docks = window.Value()->Docks();
+    const MeshSocketTools* sockets = window.Value()->Sockets();
     AssetEditorContent content{.element = SharedPtr<ui::Element>(docks),
                                .commands = Move(commands),
-                               .elementCommands = {},
+                               .elementCommands =
+                                   sockets != nullptr ? sockets->Commands() : nullptr,
                                .docks = docks.Get(),
                                .release = Move(release.Value())};
     // 적용하지 않은 빌드 설정은 닫기 전에 묻는다(9.7절). 스킨 메시는 모으는 값이 없다.
