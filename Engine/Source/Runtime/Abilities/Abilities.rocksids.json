@@ -4574,6 +4574,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TargetAnswer",
+      "id": "b0b5c11d9216488f8ca762667d770865",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TargetConfirm",
+      "id": "f4eab85af8de4c2a93a94bd4e6f6ea0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TargetGroundActor",
       "id": "60d098775fb2499ca751089baa1d18b6",
       "aliases": [],
