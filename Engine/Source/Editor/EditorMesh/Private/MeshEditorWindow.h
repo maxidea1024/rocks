@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Clothing/Paint/ClothPaintServices.h"
+#include "MeshSettingsServices.h"
 #include "Preview/MeshPreviewState.h"
 
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
@@ -40,6 +40,7 @@ class EditorViewportModuleApi;
 class MeshPreview;
 class MeshSectionBounds;
 class MeshSectionMenu;
+class MeshSkeletonTools;
 class PreviewSceneTab;
 class SkeletalContentImport;
 class ShellExtensions;
@@ -65,8 +66,9 @@ struct MeshEditorWindowArgs {
     const EditorCommands* commands = nullptr;
     // Preview Scene Settings 탭을 만든다. null이면 그 탭이 없다.
     EditorViewportModuleApi* viewports = nullptr;
-    // 천 칠하기 설정을 고치는 모듈이다. 비면 칠하기 설정 자리에 안내 글이 있다.
-    ClothPaintServices clothPaint{};
+    // 사용자 설정을 고치는 모듈이다. 비면 칠하기 설정 자리에 안내 글이 있고 스켈레톤 보기 옵션이
+    // 꺼진다.
+    MeshSettingsServices settingsServices{};
     // 스킨 메시 편집기의 명령 셋이다(천 칠하기 단축키가 찾는다). 비면 그 단축키가 없다.
     SharedPtr<ui::CommandSet> commandSet{};
     // 정적 메시의 볼록 나누기가 도는 worker다. null이면 충돌 도구가 없다.
@@ -168,6 +170,11 @@ public:
         return released_ ? nullptr : sockets_.Get();
     }
 
+    // 스켈레톤 도구다(정적 메시이거나 Build 전·Release 뒤에는 null).
+    MeshSkeletonTools* Skeleton() const noexcept {
+        return skeleton_.Get();
+    }
+
     // 정적 메시 viewport의 그리기와 고르기다(스킨 메시이거나 Build 전·Release 뒤에는 null).
     StaticMeshViewTool* ViewTool() const noexcept {
         return viewTool_.Get();
@@ -234,6 +241,8 @@ private:
     Result<void> BuildDocks(const MeshEditorWindowArgs& args) noexcept;
     // 스킨 메시의 Clothing 탭을 등록한다(열지는 않는다).
     Result<void> RegisterClothing(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
+    // 스킨 메시의 스켈레톤 도구를 만들고 Skeleton Tree 탭을 등록한다(열지는 않는다).
+    Result<void> RegisterSkeleton(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
     // 스킨 메시의 섹션 메뉴를 미리보기에 잇는다.
     Result<void> StartSectionMenu(const MeshEditorWindowArgs& args) noexcept;
     // 천 칠하기 도구를 미리보기 viewport에 얹는다(탭 등록 뒤).
@@ -264,6 +273,8 @@ private:
     SharedPtr<PreviewSceneTab> previewScene_;
     SharedPtr<MeshCollisionTools> collision_;
     SharedPtr<MeshSocketTools> sockets_;
+    // 미리보기가 그리는 LOD를 여기에 알린다(Release가 먼저 푼다).
+    UniquePtr<MeshSkeletonTools> skeleton_;
     AssetDetailsContent details_{};
     // Details 상태와 그 인스턴스 배치다(세부 내용이 빌린다 — release까지 산다). 행 요소는 상태를
     // 약하게 잡는다.

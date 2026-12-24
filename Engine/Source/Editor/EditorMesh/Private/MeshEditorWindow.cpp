@@ -29,6 +29,8 @@
 #include "Preview/MeshSectionSelfCheck.h"
 #include "Preview/PreviewSceneTab.h"
 #include "Sockets/MeshSocketEditing.h"
+#include "Skeleton/MeshSkeletonTools.h"
+#include "Skeleton/SkeletonSelfCheck.h"
 #include "Sockets/MeshSocketTools.h"
 #include "Sockets/SocketManagerTab.h"
 #include "Sockets/SocketSelfCheck.h"
@@ -75,6 +77,8 @@ namespace {
 // 몫, 스킨 메시는 UE v5의 오른쪽 0.2다(Toolbox·위 묶음 전 — MXD4).
 constexpr float StaticMeshEditorDetailsShare = 0.25f / (0.7f + 0.25f);
 constexpr float SkeletalMeshEditorDetailsShare = 0.2f;
+// 스킨 메시의 오른쪽 기둥에서 위 묶음의 몫이다.
+constexpr float SkeletalMeshEditorTreeShare = 0.5f;
 // 펼친 빌드 묶음의 self-test 캡처다.
 constexpr StringView BuildSettingsCaptureName = "StaticMeshBuildSettings.ppm";
 // 펼친 LOD Import 콤보와 LOD를 임포트한 뒤의 self-test 캡처다.
@@ -107,6 +111,8 @@ constexpr TextLiteral SkeletalMeshEditorAssetDetailsText =
     Loc("SkeletalMeshEditor.Tab.AssetDetails", "Asset Details");
 constexpr TextLiteral SkeletalMeshEditorClothingText =
     Loc("SkeletalMeshEditor.Tab.Clothing", "Clothing");
+constexpr TextLiteral SkeletalMeshEditorSkeletonTreeText =
+    Loc("SkeletalMeshEditor.Tab.SkeletonTree", "Skeleton Tree");
 constexpr TextLiteral StaticMeshEditorConvexDecompositionText =
     Loc("StaticMeshEditor.Tab.ConvexDecomposition", "Convex Decomposition");
 constexpr TextLiteral StaticMeshEditorSocketManagerText =
@@ -435,6 +441,9 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
 
     if (ready && args.kind == MeshEditorKind::Skeletal) {
         ready = RegisterClothing(args, area);
+        if (ready) {
+            ready = RegisterSkeleton(args, area);
+        }
     }
 
     const bool collides = args.kind == MeshEditorKind::Static && args.collisionWorker != nullptr &&
@@ -462,6 +471,12 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
 
     if (ready) {
         ready = area.SetHideTabWell(tabs.viewport, true);
+    }
+
+    // Skeleton Tree는 오른쪽 기둥의 위 묶음이다(17.4절 1).
+    if (ready && skeleton_) {
+        ready = area.Dock(SkeletalMeshEditorSkeletonTreeTab, tabs.details, ui::DockSide::Top,
+                          SkeletalMeshEditorTreeShare);
     }
 
     // 미리보기 설정은 세부와 같은 묶음이다. 스킨 메시는 그 뒤쪽 탭으로 열려 있고, 정적 메시는 닫혀
@@ -524,7 +539,7 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
                                             .extensions = args.extensions,
                                             .window = editor.window,
                                             .commands = args.commands,
-                                            .paint = args.clothPaint,
+                                            .paint = args.settingsServices,
                                             .settings = editor.preview.settings});
         !started) {
         return started;
@@ -552,6 +567,39 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
     clothing_ = Move(made.Value());
     return area.RegisterSpawner(SkeletalMeshEditorClothingTab, Text(SkeletalMeshEditorClothingText),
                                 {}, ui::DockRole::Panel, true, true, Move(spawner.Value()));
+}
+
+Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args,
+                                                ui::DockManager& area) noexcept {
+    auto made = UniquePtr<MeshSkeletonTools>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const AssetEditorArgs& editor = *args.editor;
+    if (auto started = made.Value()->Start({.document = editor.details.document,
+                                            .mesh = editor.details.object,
+                                            .shaper = editor.details.shaper,
+                                            .config = editor.preview.settings,
+                                            .services = args.settingsServices});
+        !started) {
+        return started;
+    }
+
+    skeleton_ = Move(made.Value());
+    preview_->SetSkinnedLodShown(MeshPreview::SkinnedLodShown::CreateLambda(
+        [tools = skeleton_.Get()](const SkinnedMeshShared& mesh, uint32 lod) noexcept {
+            tools->ShowLod(mesh, lod);
+        }));
+    auto spawner = MakeLazyTabSpawner(allocator_, editor.details.shaper,
+                                      SkeletalMeshEditorSkeletonTreeText, skeleton_->Tab());
+    if (!spawner) {
+        return Result<void>::Failure(spawner.Error());
+    }
+
+    return area.RegisterSpawner(SkeletalMeshEditorSkeletonTreeTab,
+                                Text(SkeletalMeshEditorSkeletonTreeText), {}, ui::DockRole::Panel,
+                                true, true, Move(spawner.Value()));
 }
 
 Result<void> MeshEditorWindow::StartSectionMenu(const MeshEditorWindowArgs& args) noexcept {
@@ -848,6 +896,11 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                              "the viewport shows the shapes of the mesh", passed);
     }
 
+    if (kind_ == MeshEditorKind::Skeletal && !context.scratchProject) {
+        MeshEditorSelfExpect(skeleton_ && CheckSkeletonTree(*skeleton_, context),
+                             "the skeleton tree shows the bones", passed);
+    }
+
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
         passed = SelfCheckBuildSettings(context) && passed;
         MeshEditorSelfExpect(collision_ && CheckMeshCollision(*docks_, *collision_, context),
@@ -1065,6 +1118,11 @@ void MeshEditorWindow::Release() noexcept {
     if (const UniquePtr<MeshSectionMenu> sectionMenu = Move(sectionMenu_)) {
         preview_->SetSectionMenu({});
         sectionMenu->Release();
+    }
+
+    if (const UniquePtr<MeshSkeletonTools> skeleton = Move(skeleton_)) {
+        preview_->SetSkinnedLodShown({});
+        skeleton->Release();
     }
 
     // UV 지우기는 보기 도구를 빌린다.

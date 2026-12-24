@@ -142,6 +142,27 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::editor::SkeletonViewSettings::flattenWhenFiltering",
+      "id": "dc983db5e26948169a178b304521cd5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SkeletonViewSettings::hideParentsWhenFiltering",
+      "id": "56e3af5be60543d8bc4982b48b23cfe4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SkeletonViewSettings::showBoneIndex",
+      "id": "3d7fd18dad6344bb890d585ad2ce53a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::editor::ClothEditSettings",
       "id": "8a9571726fed43edbce5617c7eb936e3",
@@ -152,6 +173,13 @@
       "kind": "type",
       "name": "rocks::editor::ClothPaintSettings",
       "id": "04718fcbe9204d07a1e81a93a2b5014a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SkeletonViewSettings",
+      "id": "c3f1a21db8834a45b7809245c7bf516b",
       "aliases": [],
       "retired": false
     }

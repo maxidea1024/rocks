@@ -1,0 +1,153 @@
+#include "SkeletonState.h"
+
+#include "../EditorMeshLog.h"
+
+#include <Animation/Skeleton.generated.h>
+#include <Animation/Skeleton.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/RegistryEditing.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Object/ObjectRegistry.h>
+
+namespace rocks::editor {
+
+SkeletonState::SkeletonState(Allocator& allocator) noexcept
+    : allocator_(allocator), model_(allocator), selection_(allocator), requiredBones_(allocator),
+      weightedBones_(allocator), modelChanged_(allocator) {
+}
+
+SkeletonState::~SkeletonState() noexcept {
+    Release();
+}
+
+Result<void> SkeletonState::Start(const StartArgs& args) noexcept {
+    if (args.document == nullptr || args.mesh.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (document_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (auto watching = watch_.Start(args.document->Editing(),
+                                     Delegate<void()>::CreateRaw(this, &SkeletonState::Refresh));
+        !watching) {
+        return watching;
+    }
+
+    if (auto listening = args.document->AddListener(*this); !listening) {
+        watch_.Stop();
+        return listening;
+    }
+
+    document_ = args.document;
+    mesh_ = args.mesh;
+    ReadInto(model_);
+    return Result<void>::Success();
+}
+
+void SkeletonState::Release() noexcept {
+    if (document_ == nullptr) {
+        return;
+    }
+
+    watch_.Stop();
+    document_->RemoveListener(*this);
+    document_ = nullptr;
+    mesh_ = {};
+}
+
+Result<void> SkeletonState::SetLodBones(Span<const Name> required,
+                                        Span<const Name> weighted) noexcept {
+    Array<Name> nextRequired(allocator_);
+    Array<Name> nextWeighted(allocator_);
+    if (auto copied = nextRequired.TryAppend(required); !copied) {
+        return copied;
+    }
+
+    if (auto copied = nextWeighted.TryAppend(weighted); !copied) {
+        return copied;
+    }
+
+    requiredBones_ = Move(nextRequired);
+    weightedBones_ = Move(nextWeighted);
+    hasLodBones_ = true;
+    model_.SetLodBones(required, weighted);
+    modelChanged_.Broadcast();
+    return Result<void>::Success();
+}
+
+void SkeletonState::OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept {
+    (void)document;
+    (void)revision;
+    Refresh();
+}
+
+void SkeletonState::Refresh() noexcept {
+    SkeletonModel next(allocator_);
+    ReadInto(next);
+    if (next.IsSame(model_)) {
+        return;
+    }
+
+    model_ = Move(next);
+    selection_.KeepIn(model_);
+    modelChanged_.Broadcast();
+}
+
+void SkeletonState::ReadInto(SkeletonModel& out) noexcept {
+    if (auto read = Read(out); !read) {
+        Log::Warning(LogEditorMesh, "The bones and sockets of the mesh could not be read: {Error}",
+                     ErrorCodeName(read.Error()));
+        out = SkeletonModel(allocator_);
+        return;
+    }
+
+    if (hasLodBones_) {
+        const Array<Name>& required = requiredBones_;
+        const Array<Name>& weighted = weightedBones_;
+        out.SetLodBones(required.View(), weighted.View());
+    }
+}
+
+Result<void> SkeletonState::Read(SkeletonModel& out) noexcept {
+    ObjectRegistry& registry = document_->History().Registry();
+    const ObjectAccessContext& access = document_->History().Access();
+    auto mesh = registry.Resolve<SkeletalMesh>(access, mesh_);
+    if (!mesh) {
+        return Result<void>::Failure(mesh.Error());
+    }
+
+    const auto meshValue = mesh.Value().Get();
+    if (!meshValue) {
+        return Result<void>::Failure(meshValue.Error());
+    }
+
+    const ObjectHandle handle = meshValue.Value()->skeleton.Handle();
+    watch_.SetTarget(handle);
+    SkeletonModel::Input input{.meshBones = &meshValue.Value()->bones,
+                               .meshSockets = meshValue.Value()->sockets.View(),
+                               .names = registry.Names()};
+    if (handle.IsNull()) {
+        return out.Build(input);
+    }
+
+    auto skeleton = registry.Resolve<Skeleton>(access, handle);
+    if (!skeleton) {
+        return Result<void>::Failure(skeleton.Error());
+    }
+
+    const auto skeletonValue = skeleton.Value().Get();
+    if (!skeletonValue) {
+        return Result<void>::Failure(skeletonValue.Error());
+    }
+
+    input.skeleton = skeletonValue.Value();
+    return out.Build(input);
+}
+
+} // namespace rocks::editor

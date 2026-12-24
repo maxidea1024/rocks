@@ -47,7 +47,7 @@ public:
         // Preview Scene Settings 탭을 만든다(없으면 그 탭이 없다).
         EditorViewportModuleApi* viewports = nullptr;
         // 천 칠하기 설정을 고치는 모듈이다(없으면 칠하기 설정 자리에 안내 글이 있다).
-        ClothPaintServices clothPaint{};
+        MeshSettingsServices settingsServices{};
     };
 
     explicit MeshEditorRegistration(Allocator& allocator) noexcept;
@@ -105,7 +105,7 @@ private:
     const MeshFileReaderRegistry* readers_ = nullptr;
     const EditorCommands* commands_ = nullptr;
     EditorViewportModuleApi* viewports_ = nullptr;
-    ClothPaintServices clothPaint_{};
+    MeshSettingsServices settingsServices_{};
     // 창들이 함께 쓴다(창을 모두 놓은 뒤 멈춘다).
     CollisionWorker collisionWorker_;
     // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다, 6.6절 3).

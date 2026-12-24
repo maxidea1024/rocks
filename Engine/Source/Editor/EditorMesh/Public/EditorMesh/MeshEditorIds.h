@@ -22,6 +22,8 @@ inline constexpr StringView SkeletalMeshEditorViewportTab = "SkeletalMeshEditor.
 inline constexpr StringView SkeletalMeshEditorAssetDetailsTab = "SkeletalMeshEditor.AssetDetails";
 // 천을 고르고 고치는 탭이다(12.5절). 기본 배치에는 없고 Window 메뉴로 연다.
 inline constexpr StringView SkeletalMeshEditorClothingTab = "SkeletalMeshEditor.ClothPainting";
+// 본과 소켓의 트리 탭이다(17.4절). 오른쪽 기둥의 위 묶음에 열려 있다.
+inline constexpr StringView SkeletalMeshEditorSkeletonTreeTab = "SkeletalMeshEditor.SkeletonTree";
 // 미리보기 조명·배경 프로필을 고르고 고치는 탭이다(13.7절). 정적 메시는 기본 배치에 없고 Window
 // 메뉴로 연다.
 inline constexpr StringView StaticMeshEditorPreviewSceneTab = "StaticMeshEditor.PreviewScene";

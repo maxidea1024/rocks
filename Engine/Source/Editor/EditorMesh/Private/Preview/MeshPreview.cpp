@@ -35,6 +35,7 @@
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Components/SkinnedMeshShared.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
@@ -329,6 +330,25 @@ void MeshPreview::SetSectionMenu(SectionMenu&& menu) noexcept {
     sectionMenu_ = Move(menu);
 }
 
+void MeshPreview::SetSkinnedLodShown(SkinnedLodShown&& shown) noexcept {
+    skinnedLodShown_ = Move(shown);
+    shownGeneration_ = 0;
+    shownLod_ = -1;
+}
+
+void MeshPreview::NotifySkinnedLod(const SkeletalMeshComponent& component) noexcept {
+    const SkinnedMeshShared* const mesh = component.LoadedSkinnedMesh();
+    const int32 lod = component.RenderLod();
+    if (!skinnedLodShown_.IsBound() || mesh == nullptr || lod < 0 ||
+        (mesh->generation == shownGeneration_ && lod == shownLod_)) {
+        return;
+    }
+
+    shownGeneration_ = mesh->generation;
+    shownLod_ = lod;
+    skinnedLodShown_.Execute(*mesh, static_cast<uint32>(lod));
+}
+
 void MeshPreview::FillMarks(uint32 lod, EditorSectionView& view) const noexcept {
     const auto sectionOf = [lod](const Optional<MeshSectionRef>& mark) noexcept {
         return mark.HasValue() && mark.Value().lod == lod ? static_cast<int32>(mark.Value().section)
@@ -480,7 +500,8 @@ Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noe
     const uint64 frame = world.LastStep().frameIndex;
     Optional<uint32> minimumLod;
     Result<void> updated = world.With<SkeletalMeshComponent>(
-        component_, [forcedLodModel, frame, &minimumLod](SkeletalMeshComponent& value) noexcept {
+        component_,
+        [this, forcedLodModel, frame, &minimumLod](SkeletalMeshComponent& value) noexcept {
             if (auto forced = value.SetForcedLodModel(forcedLodModel); !forced) {
                 return forced;
             }
@@ -494,6 +515,7 @@ Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noe
             }
 
             minimumLod = static_cast<uint32>(value.ComputeMinLod());
+            NotifySkinnedLod(value);
             if (value.HasSkinningFrame() && value.SkinningLod() == value.RenderLod()) {
                 return Result<void>::Success();
             }

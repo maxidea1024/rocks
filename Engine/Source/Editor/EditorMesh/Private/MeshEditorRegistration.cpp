@@ -46,9 +46,10 @@ constexpr TextLiteral SkeletalMeshEditorDisplayText =
 constexpr uint32 MeshEditorWindowWidth = 1000;
 constexpr uint32 MeshEditorWindowHeight = 600;
 // 기본 배치의 판이다. 바뀐 종류만 올린다(저장한 배치를 버린다). 스킨 메시는 판 2부터 Preview Scene
-// Settings 탭이, 정적 메시는 판 3부터 Socket Manager 탭이 있다(16.5절 2).
+// Settings 탭이, 판 3부터 Skeleton Tree 탭이 있고(17.4절 1), 정적 메시는 판 3부터 Socket Manager
+// 탭이 있다(16.5절 2).
 constexpr uint32 StaticMeshLayoutVersion = 3;
-constexpr uint32 SkeletalMeshLayoutVersion = 2;
+constexpr uint32 SkeletalMeshLayoutVersion = 3;
 
 // 종류별 등록 값이다.
 struct MeshEditorKindRow {
@@ -119,7 +120,7 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
     readers_ = shell.readers;
     commands_ = &shell.commands;
     viewports_ = shell.viewports;
-    clothPaint_ = shell.clothPaint;
+    settingsServices_ = shell.settingsServices;
     return Result<void>::Success();
 }
 
@@ -129,7 +130,7 @@ void MeshEditorRegistration::Release() noexcept {
     readers_ = nullptr;
     commands_ = nullptr;
     viewports_ = nullptr;
-    clothPaint_ = {};
+    settingsServices_ = {};
 }
 
 void MeshEditorRegistration::ReleaseTokens() noexcept {
@@ -253,7 +254,7 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
              .readers = readers_,
              .commands = commands_,
              .viewports = viewports_,
-             .clothPaint = clothPaint_,
+             .settingsServices = settingsServices_,
              .commandSet = kind == MeshEditorKind::Skeletal ? skeletalCommands_ : staticCommands_,
              .collisionWorker = &collisionWorker_});
         !built) {

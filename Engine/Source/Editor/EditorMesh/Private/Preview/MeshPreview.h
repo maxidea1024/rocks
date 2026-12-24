@@ -20,9 +20,11 @@
 namespace rocks {
 class ObjectRegistry;
 class Package;
+class SkeletalMeshComponent;
 class StaticMesh;
 class World;
 struct EditorSectionView;
+struct SkinnedMeshShared;
 } // namespace rocks
 
 namespace rocks::editor {
@@ -101,6 +103,11 @@ public:
     using SectionMenu = Delegate<void(MeshSectionRef, const EditorViewportClick&)>;
     void SetSectionMenu(SectionMenu&& menu) noexcept;
 
+    // 그리는 메시나 그 LOD가 바뀔 때마다 부르는 함수다(걸고 난 첫 프레임에도 부른다). 스킨 메시만
+    // 부른다. 부르는 동안만 mesh를 읽고, World를 바꾸지 않는다. 부르는 대상이 부서지기 전에 비운다.
+    using SkinnedLodShown = Delegate<void(const SkinnedMeshShared& mesh, uint32 lod)>;
+    void SetSkinnedLodShown(SkinnedLodShown&& shown) noexcept;
+
     // 미리보기 장면이 있는가다(시험).
     bool HasScene() const noexcept {
         return static_cast<bool>(scene_);
@@ -147,6 +154,8 @@ private:
     Result<void> SpawnSkeletal(World& world, AssetId mesh) noexcept;
     Result<void> UpdateStatic(World& world, int32 forcedLodModel) noexcept;
     Result<void> UpdateSkeletal(World& world, int32 forcedLodModel) noexcept;
+    // component가 그리는 메시와 LOD가 앞에 알린 것과 다르면 알린다.
+    void NotifySkinnedLod(const SkeletalMeshComponent& component) noexcept;
     // World를 돌릴지와 천을 멈출지를 지금 viewport와 칠하기에 맞춘다(스킨 메시).
     Result<void> UpdateCloth(World& world) noexcept;
     // 창 상태의 강조·격리와 숨길 섹션을 모아, 바뀌었으면 렌더 장면에 준다.
@@ -179,6 +188,10 @@ private:
     ClothStopped clothStopped_{};
     SectionBounds sectionBounds_{};
     SectionMenu sectionMenu_{};
+    SkinnedLodShown skinnedLodShown_{};
+    // skinnedLodShown_에 마지막으로 알린 메시(SkinnedMeshShared::generation)와 LOD다.
+    uint64 shownGeneration_ = 0;
+    int32 shownLod_ = -1;
     // 숨길 섹션을 물을 때 쓰는 임시 배열이다.
     Array<uint32> nextHidden_;
     bool failureShown_ = false;

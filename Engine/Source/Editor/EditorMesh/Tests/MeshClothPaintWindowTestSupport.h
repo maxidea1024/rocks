@@ -2,7 +2,7 @@
 
 #include "../../SettingsEditor/Tests/SettingsSectionTestSupport.h"
 #include "../Private/Clothing/ClothingTab.h"
-#include "../Private/Clothing/Paint/ClothPaintServices.h"
+#include "../Private/MeshSettingsServices.h"
 #include "../Private/MeshEditorCommands.h"
 #include "../Private/MeshEditorWindow.h"
 #include "MeshClothTestSupport.h"
@@ -22,6 +22,8 @@
 #include <EditorMesh/ClothPaintSettings.h>
 #include <EditorMesh/EditorMesh.module.generated.h>
 #include <EditorMesh/MeshEditorIds.h>
+#include <EditorMesh/SkeletonViewSettings.generated.h>
+#include <EditorMesh/SkeletonViewSettings.h>
 #include <Inspector/InspectorModuleApi.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Object/ObjectRegistry.h>
@@ -100,6 +102,7 @@ struct PaintRig {
         config = Move(made.Value());
         if (!config->Initialize() || !config->RegisterSettings<ClothPaintSettings>() ||
             !config->RegisterSettings<editor::ClothEditSettings>() ||
+            !config->RegisterSettings<editor::SkeletonViewSettings>() ||
             !config::LoadConfigFiles(*config, platform::PhysicalFileSystem()) || !config->Sync()) {
             return false;
         }
@@ -217,9 +220,9 @@ struct PaintWindow {
             .kind = kind, .editor = &args, .extensions = &extensions, .commandSet = set.Value()};
         if (services != nullptr) {
             args.preview.settings = services->config;
-            built.clothPaint = {.settings = &services->settings,
-                                .inspector = &services->inspector,
-                                .modules = services->modules};
+            built.settingsServices = {.settings = &services->settings,
+                                      .inspector = &services->inspector,
+                                      .modules = services->modules};
         }
 
         if (!made.Value()->Build(built)) {

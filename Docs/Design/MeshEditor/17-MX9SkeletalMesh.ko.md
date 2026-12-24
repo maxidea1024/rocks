@@ -42,12 +42,13 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 `EditorMesh/Private/Skeleton/`에 둔다.
 
 1. **`SkeletonModel`.** 트리와 viewport가 함께 읽는 사본이다. 문서의 revision이 바뀌면 다시 읽는다.
-   - 본: 이름, 부모 번호, 기준 local 변환, 메시에 있는지, 지금 그리는 LOD에 필요한지(`SkinnedRenderLod::requiredBones`), 그 LOD에서 가중치가 있는지(`boneMap`). 차례는 메시의 본 차례이고, 스켈레톤에만 있는 본이 그 뒤에 부모가 먼저 오게 붙는다.
+   - 본: 이름, 부모 번호, 보일 번호, 메시에 있는지, 지금 그리는 LOD에 필요한지(`SkinnedMeshLodInfo::requiredBones`), 그 LOD에서 가중치가 있는지(`boneMap`). 자손에 가중치가 있는 본도 가중치가 있는 것으로 본다(UE `ActiveBoneIndices`). 기준 변환은 viewport가 쓰는 MX9b에서 더한다. 차례는 메시의 본 차례이고, 스켈레톤에만 있는 본이 그 뒤에 부모가 먼저 오게 붙는다.
    - 가상 본: 이름, 소스 본, 타깃 본. 부모는 소스 본이다.
-   - 소켓: 이름, 부모 본, 어느 에셋의 것인지, 같은 이름이 다른 에셋에도 있는지(UE `bIsCustomized`), 상대 변환. 부모 본이 없는 소켓은 뿌리에 보인다.
-   - LOD 정보는 로드된 미리보기 메시에서 읽는다. 로드 전이면 모든 본을 필요하고 가중치가 있는 것으로 본다.
-2. **`SkeletonSelection`.** 고른 항목 목록과 바뀜 알림이다. 항목은 `SkeletonItemRef{kind, name}`이고 kind는 Bone·VirtualBone·SkeletonSocket·MeshSocket이다. 트리는 여럿을 고를 수 있고, viewport는 마지막에 고른 하나를 움직인다. `Replace(model)`이 없어진 항목을 뺀다.
-3. **읽기 실패.** 메시나 스켈레톤을 읽지 못하면 앞 사본을 버리고 비우고 Warning을 한 번 남긴다. 같은 revision에서 되풀이하지 않는다.
+   - 소켓: 이름, 부모 본, 어느 에셋의 것인지, 같은 이름이 다른 에셋에도 있는지(UE `bIsCustomized`). 상대 변환은 MX9b에서 더한다. 부모 본이 없는 소켓은 뿌리에 보인다.
+   - LOD 정보는 로드된 미리보기 메시에서 읽는다. 로드 전이면 메시의 모든 본을 필요하고 가중치가 있는 것으로 본다. `MeshPreview`가 그리는 메시나 LOD가 바뀔 때만 알리고, `MeshSkeletonTools`가 본 번호를 이름으로 바꿔 상태에 넣는다. 로드한 메시의 이름은 편집기와 다른 pool의 것일 수 있어 글로 찾는다. 그 이름은 상태가 간직해 에셋을 다시 읽은 뒤에도 쓴다.
+2. **`SkeletonSelection`.** 고른 항목 목록과 바뀜 알림이다. 항목은 `SkeletonItemRef{kind, name}`이고 kind는 Bone·VirtualBone·SkeletonSocket·MeshSocket이다. 트리는 여럿을 고를 수 있고, viewport는 마지막에 고른 하나를 움직인다. `KeepIn(model)`이 없어진 항목을 뺀다.
+3. **읽기 실패.** 메시나 스켈레톤을 읽지 못하면 앞 사본을 버리고 비우고 Warning을 한 번 남긴다. 창은 그대로 열린다. 다음 편집이나 실행 취소에서 다시 읽는다.
+4. **스켈레톤의 편집.** 스켈레톤만 고친 편집은 메시 문서의 revision을 올리지 않는다. 그러므로 `SkeletonWatch`가 편집 observer와 Transaction listener로 그 스켈레톤이 바뀐 것을 듣는다. 메시의 스켈레톤 참조가 바뀌면 새 스켈레톤을 듣는다. 값이 같으면 알리지 않는다.
 
 ## 17.4 MX9a — Skeleton 탭
 
@@ -55,19 +56,20 @@ UE 근거는 `SK/SSkeletonTree.cpp` 230–760행, `SK/SkeletonTreeBuilder.cpp`, 
 
 1. **자리.** 오른쪽 기둥 위 묶음의 첫 탭이다(2장 배치). 스킨 메시 창의 배치 판 번호를 하나 올린다. 이름은 "Skeleton Tree", 도움말은 "Skeleton Tree"다.
 2. **윗줄.** 왼쪽에 "+" 단추(MX9c에서 Add Socket, MX9e에서 Add Virtual Bone이 들어간다 — 그전에는 보이지 않는다), 가운데 찾기 칸(빈 글 "Search Skeleton Tree..."), 오른쪽에 톱니 단추(거르기 메뉴)다. 톱니의 도움말은 `Showing: {본 거르기}, {소켓 거르기}`다.
-3. **차례.** 형제는 이름의 앞부분, 끝 숫자, 길이 차례다(`SkeletonTreeBuilder`와 같다). 가상 본과 소켓은 부모의 자식 가운데 앞에 온다.
+3. **차례.** 본의 형제는 이름의 앞부분(대소문자를 가린다), 끝 숫자, 길이 차례다(`SkeletonTreeBuilder`와 같다). 가상 본과 소켓은 부모의 자식 가운데 앞에 오고, 나중에 만든 것이 먼저다.
 4. **거르기 메뉴.**
    - Options: Filtering Flattens Hierarchy, Hide Parents When Filtering, Show Bone Index
    - Bones(하나): Show All Bones, Show Mesh Bones, Show LOD Bones, Show Weighted Bones, Hide Bones
-   - Sockets(하나): Show Active Sockets, Show All Sockets, Show Mesh Sockets, Show Skeleton Sockets, Hide Sockets
+   - Sockets(하나): Show Active Sockets, Show Mesh Sockets, Show Skeleton Sockets, Show All Sockets, Hide Sockets
    - 처음은 All Bones와 Active Sockets다. Active는 메시 소켓과, 같은 이름의 메시 소켓이 없는 스켈레톤 소켓이다.
-5. **찾기.** 이름에 글이 든 항목이 남는다(대소문자 무시). 자손이 남는 부모는 흐리게 남고, Hide Parents가 켜져 있으면 빠지고 자손이 한 단계 올라온다. Flattens가 켜져 있으면 깊이 없이 늘어놓는다. 찾는 동안에는 모두 펼치고, 글을 비우면 찾기 전의 펼침으로 돌아간다. 글이 맞은 부분은 강조한다.
+   - 옵션은 사용자 설정(MXD40)에 쓴다. 설정 화면 모듈이 없는 창에서는 옵션 항목이 꺼진다. Editor Preferences에서 바꾼 값은 트리가 다음에 맞춰질 때 보인다.
+5. **찾기.** 이름에 글이 든 항목이 남는다(대소문자 무시). 자손이 남는 부모는 흐리게 남고, Hide Parents가 켜져 있으면 빠지고 자손이 한 단계 올라온다. 본·소켓 거르기로 빠졌지만 자손 때문에 남은 부모도 같다. Flattens가 켜져 있으면 깊이 없이 늘어놓는다. 찾는 동안에는 모두 펼치고, 글을 비우면 찾기 전의 펼침으로 돌아간다. 글이 맞은 부분은 강조한다.
 6. **행.** 아이콘, 이름, 꼬리글이다.
-   - 본: 가중치가 있으면 밝은 이름, 없으면 흐린 이름이다. 지금 LOD에 필요하지 않으면 기울인 글과 다른 아이콘이다. Show Bone Index가 켜져 있으면 뒤에 ` ({번호})`가 붙는다. 도움말은 상태를 말한다.
+   - 본: 가중치가 있으면 밝은 이름, 없으면 흐린 이름이다. 지금 LOD에 필요하지 않으면 기울인 글과 다른 아이콘이다. Show Bone Index가 켜져 있으면 뒤에 `<{번호}>`가 붙는다. 번호는 스켈레톤의 본 번호이고, 가상 본은 스켈레톤의 본 다음부터 센다. 스켈레톤이 없으면 메시의 번호이고, 스켈레톤에 없는 본에는 붙지 않는다. 도움말은 상태를 말한다.
    - 소켓: 스켈레톤 소켓과 메시 소켓의 아이콘이 다르다. 메시 소켓은 꼬리글이 ` [Mesh]`(같은 이름이 스켈레톤에도 있음)나 ` [Mesh Only]`다.
    - 아이콘은 SVG다(`Engine/Content/Editor/Icons/MeshEditor/`): Bone, BoneNonWeighted, BoneNotRequired, VirtualBone, SkeletonSocket, MeshSocket.
 7. **고르기.** 클릭·Ctrl·Shift·화살표는 목록의 기본이다. 다른 곳(viewport)에서 고르면 그 행의 부모를 펼치고 행이 보이게 스크롤한다. 거르기로 보이지 않는 항목은 고른 채로 둔다.
-8. **문맥 메뉴.** MX9a는 본에 "Copy Bone Names"만 있다. 고른 본의 이름을 줄마다 하나씩 복사한다. 두 번 누르기는 MX9c에서 소켓 이름 바꾸기가 된다.
+8. **문맥 메뉴.** MX9a는 본에 "Copy Bone Names"만 있다. 고른 본과 가상 본의 이름을 줄마다 하나씩(`\r\n`) 복사한다. 본을 하나도 고르지 않았으면 메뉴가 열리지 않는다. 두 번 누르기는 MX9c에서 소켓 이름 바꾸기가 된다.
 9. **LOD가 바뀌면** 필요 본과 가중치를 다시 읽고 행을 맞춘다(UE `OnLODSwitched`). 펼침과 고른 것은 그대로다.
 
 ### 시험

@@ -4,18 +4,14 @@
 
 #include "ClothBrushStep.h"
 
+#include "../../SettingFieldWrite.h"
+
 #include <Core/Text/StringView.h>
-#include <EditorBackend/Commands/CommandTypes.h>
-#include <EditorBackend/Commands/EditCommands.h>
-#include <EditorBackend/Documents/EditDocument.h>
 #include <EditorMesh/ClothPaintSettings.generated.h>
 #include <EditorMesh/ClothPaintSettings.h>
 #include <Object/EditRanges.h>
-#include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <SettingsEditor/SettingsSectionEditing.h>
-#include <SettingsEditor/SettingsSectionObject.generated.h>
-#include <SettingsEditor/SettingsSectionObject.h>
 
 namespace rocks::editor {
 
@@ -24,9 +20,6 @@ namespace {
 // UE IMeshPainter::ChangeBrushRadius·ChangeBrushStrength·ChangeBrushFalloff의 값이다.
 constexpr float RadiusStepRatio = 0.05f;
 constexpr float AmountStep = 0.02f;
-
-// 대리 객체에서 설정 struct를 담는 필드의 이름이다.
-constexpr StringView SectionValueField = "value";
 
 // 걸음 하나가 고치는 칸이다.
 struct SteppedField {
@@ -49,18 +42,6 @@ SteppedField SteppedFieldOf(ClothBrushStep step) noexcept {
     }
 
     return {"falloff", "Edit Falloff", &ClothPaintSettings::falloff};
-}
-
-// schema에서 도구 이름이 name인 필드다(없으면 null).
-const FieldSchema* FindToolField(const TypeSchema& schema, StringView name) noexcept {
-    for (const FieldSchema& field : schema.fields) {
-        const Span<const char> tool = EffectiveToolName(field);
-        if (StringView(tool.Data(), tool.Size()) == name) {
-            return &field;
-        }
-    }
-
-    return nullptr;
 }
 
 } // namespace
@@ -95,11 +76,9 @@ Result<void> StepClothBrush(Allocator& allocator, SettingsSectionEditing& editin
     }
 
     const SteppedField field = SteppedFieldOf(step);
-    const FieldSchema* const section =
-        FindToolField(GeneratedType<SettingsSectionObject>::Schema(), SectionValueField);
-    const FieldSchema* const member =
-        FindToolField(GeneratedType<ClothPaintSettings>::Schema(), field.name);
-    if (section == nullptr || member == nullptr) {
+    const TypeSchema& schema = GeneratedType<ClothPaintSettings>::Schema();
+    const FieldSchema* const member = FindToolField(schema, field.name);
+    if (member == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
@@ -117,18 +96,7 @@ Result<void> StepClothBrush(Allocator& allocator, SettingsSectionEditing& editin
         return Result<void>::Success();
     }
 
-    const PathStep path[] = {{section->id}, {member->id}};
-    const ObjectHandle targets[] = {editing.Object()};
-    const CommandResult written =
-        editing.Commands().SetProperty({.document = editing.Document().Id()}, targets,
-                                       PropertyPath{path}, value, nullptr, field.title);
-    if (written.IsSuccess()) {
-        return Result<void>::Success();
-    }
-
-    // 거절에는 원인 오류가 없을 수 있다.
-    return Result<void>::Failure(written.error != ErrorCode::None ? written.error
-                                                                  : ErrorCode::PermissionDenied);
+    return WriteSettingField(editing, schema, field.name, value, field.title);
 }
 
 } // namespace rocks::editor
