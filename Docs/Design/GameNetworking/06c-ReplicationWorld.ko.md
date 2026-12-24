@@ -9,8 +9,8 @@ NW6d의 구현 규칙이다. 6.17절에 이어지고, 7.11절(수신 쪽 적용)
 | 단계 | 내용 | 모듈 |
 | --- | --- | --- |
 | NW6d1 | 받는 쪽의 필드 통지: 적용 순서, 바뀐 필드 가리기, 이전 값, 원소별 변경, `NetApplyContext` | ObjectRuntime·메타 컴파일러·`NetReplication` |
-| NW6d2 | World의 자리: Actor 관찰자 여럿과 새 알림, World가 끝나기 전의 hook, 배치 표시, 복제 클래스 표시, 객체 단위 `HasAuthority`, `ActorReplication` | ObjectRuntime·World·Gameplay·AiPerception |
-| NW6d3 | 서버: 실행 중에 생긴 Actor의 등록·해제, subobject, 소유 사슬, 세션 연결. 레벨에 배치된 Actor는 등록하지 않는다(NW6e) | `NetGame` |
+| NW6d2 | World의 자리: Actor 관찰자 여럿과 새 알림, World가 끝나기 전의 hook, 배치 표시, 복제 클래스 표시, 객체 단위 `HasAuthority` | ObjectRuntime·World·Gameplay·AiPerception |
+| NW6d3 | 서버: `ActorReplication`과 Actor의 함수(d3a), 기본 부분의 빈 자리(d3b), 실행 중에 생긴 Actor의 등록·해제, subobject, 소유 사슬, 세션 연결(d3c). 레벨에 배치된 Actor는 등록하지 않는다(NW6e) | World(d3a)·`NetReplication`(d3b)·`NetGame`(d3c) |
 | NW6d4 | 클라이언트: 지연 spawn, 시작, 떼어 낸 객체, 거절된 frame. 서버와 이은 끝에서 끝까지의 시험 | `NetGame` |
 | NW6d5 | `NetTransform`: 위치·회전·붙은 부모. 보간은 NW11. 시작 전에 규칙을 이 장에 따로 적고 리뷰한다 | World·`NetGame` |
 | NW6d6 | `net.object`, `net.top`, `net.schemas`, CVar `net.debug.verify_dirty`·`net.debug.checksum`·`net.debug.record_guards`, 상한 CVar | `NetGame` |
@@ -208,13 +208,31 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 
 ## 6.23 서버(NW6d3)
 
-**등록.** `Starting`에서 `replication.enabled`인 Actor를 등록한다. 이미 등록됐으면 그대로 둔다(NW6e부터 레벨에 배치된 Actor는 편입 때 등록된다). NW6e 전에는 레벨에 배치된 Actor를 등록하지 않고, 복제가 켜져 있으면 개발 빌드가 한 번 알린다. 시작 전에 `replication.enabled`를 바꾸면 그때의 값을 본다. 시작한 뒤에 켜고 끄는 것은 `ActorReplication::SetReplicated`이고, 켜면 등록, 끄면 `Unregister`다.
+**게임이 부르는 자리.** `ActorReplication`(6.1절)은 편집하는 설정 struct라 자기 Actor를 모른다. 함수는 `Actor`에 둔다. World 모듈은 `NetReplication`에 의존하지 않으므로 함수는 관찰자 알림을 보내고, 등록은 `NetGame`이 한다.
+
+| 함수 | UE | 알림 |
+| --- | --- | --- |
+| `Actor::SetReplicated(bool)` | `SetReplicates` | `ReplicationChanged` |
+| `Actor::StopReplication(keepOnClients)` | `TearOff` | `ReplicationStopped` |
+| `Actor::AddReplicatedSubobject(object)` | `AddReplicatedSubObject` | `SubobjectAdded` |
+| `Actor::RemoveReplicatedSubobject(object)` | `RemoveReplicatedSubObject` | `SubobjectRemoved` |
+
+- 알림은 시작을 알린 Actor의 것만 간다(엔진 런타임 44.13절). 시작 전에 부른 것은 `Starting`에서 값으로 읽는다.
+- 더한 객체의 목록은 `ActorRecord`가 포인터 하나로 갖고, 처음 더할 때 만든다(`World::ReplicatedSubobjects`). 레코드와 함께 없어지므로 정리하는 길을 따로 두지 않는다. handle만 들고 수명은 게임 몫이다. 넣을 메모리가 없으면 함수가 `OutOfMemory`를 돌려준다.
+- 더할 수 있는 것은 Outer 사슬에 그 Actor가 있고 복제 필드가 있는 객체다. component는 저절로 복제하므로 `InvalidArgument`다.
+- 게임이 끝낸 것(`netStopped`)과 등록을 포기한 것(`netRefused`)은 `ActorRecord`의 bit다. 적는 데 메모리가 들지 않는다. `SetReplicated(true)`가 둘 다 지운다. 등록할지는 `World::WantsActorReplication` 하나로 묻는다(켜짐, 끝내지 않음, 포기하지 않음). 끝낸 뒤 다시 켜면 새로 등록한 객체다. 클라이언트에 남겨 둔 옛 Actor는 그대로 남는다. 핫 리로드로 Actor를 다시 만들면 두 bit와 목록을 옮긴다. 목록의 handle이 다시 만든 객체면 새 handle로 바꾸고, 옛 Actor와 함께 끝난 객체면 뺀다. 시작을 알린 Actor면 그때마다 `SubobjectRemoved`와 `SubobjectAdded`를 알린다.
+- 받은 Actor(6.22절)에 부르면 `InvalidArgument`이고 개발 빌드가 경고한다.
+- `cullDistance`·`priority`·`minInterval`은 NW8부터 쓴다. 그 전에는 `Spatial`과 `Custom`도 모든 연결에 간다. `Custom`은 개발 빌드가 한 번 알린다. Pawn·PlayerController 같은 프레임워크 클래스의 기본값은 NW6f에서 정한다.
+
+**타입 표.** World를 열 때 등록된 클래스를 TypeId 순으로 훑어 만들 수 있고 복제 필드가 있는 것의 schema를 모은다. 양쪽이 같은 순서로 만들므로 번호가 같다. 목록이 다른 상대는 NW6f의 해시가 거절한다. schema를 만들 수 없는 타입은 까닭을 한 번 남기고 뺀다. 그 타입의 객체는 등록을 포기한다. World를 닫을 때 비운다. 쥐고 있으면 모듈을 내릴 수 없다. 연 뒤에 등록된 타입은 표에 없다. 만드는 데 걸리는 시간은 구현 때 재서 여기에 적는다.
+
+**등록.** `Starting`에서 `replication.enabled`인 Actor를 등록한다. 이미 등록됐으면 그대로 둔다(NW6e부터 레벨에 배치된 Actor는 편입 때 등록된다). NW6e 전에는 레벨에 배치된 Actor를 등록하지 않고, 복제가 켜져 있으면 개발 빌드가 한 번 알린다. 시작 전에 `replication.enabled`를 바꾸면 그때의 값을 본다. 시작한 뒤에 켜고 끄는 것은 `Actor::SetReplicated`이고, 켜면 등록, 끄면 `Unregister`다. 한 tick 안에서 켜고 끄기를 되풀이해도 마지막 값대로 된다.
 
 - **prefab으로 만든 Actor**는 NW6d에서 등록하지 않는다. 클라이언트가 같은 prefab으로 만들려면 생성 레코드에 prefab 에셋이 있어야 하고, 그 에셋을 기다리는 길(6.6절)이 있어야 한다. 클래스만 보내면 부분의 목록이 달라 연결이 닫힌다. 복제가 켜져 있으면 개발 빌드가 prefab마다 한 번 알린다. 배치된 prefab과 함께 NW6e에서 더한다.
 - **기본 부분**은 클래스 기본 객체가 가진 복제 component다. 양쪽이 같은 목록을 갖는다. 순서는 기본 객체의 순서이고, 이 Actor의 component와는 `SubobjectGuid`로 맞춘다. 이름은 실행 중에 바뀔 수 있다.
-- 시작 전에 없어진 기본 부분은 빈 자리로 등록한다. 그러려면 `NetObjectDesc`가 부분마다 객체와 타입을 받아야 한다(`NetBasePart{object, type}` — `object`가 null이면 빈 자리). 받는 쪽은 첫 레코드의 구성으로 그 부분을 없앤다.
+- 시작 전에 없어진 기본 부분은 빈 자리로 등록한다. 그러려면 `NetObjectDesc`가 부분마다 객체와 타입을 받아야 한다(`NetBasePart{object, type}` — `object`가 null이면 빈 자리). 받는 쪽은 첫 레코드의 구성으로 그 부분을 없앤다. 부분의 타입은 살아 있는 객체가 아니라 클래스의 펼친 subobject 표(`Schema().subobjects[i].type` — `SubobjectClass`로 바꾼 타입이 들어 있다)에서 읽는다. 받는 쪽이 표의 타입으로 만들기 때문이다. 게임이 필드를 갈아 끼워 실제 타입이 표와 다르면 그 자리는 빈 자리로 등록하고, 실제 객체는 더한 것으로 보낸다.
 - 기본 목록에 없는 복제 component는 `AddSubobject`로 더한다. 시작 전에 더한 것도 같다.
-- **component가 아닌 소유 객체**(06의 6.7절, 엔진 런타임 44.9절)는 저절로 등록하지 않는다. 언리얼처럼 게임이 이름을 대어 더한다(`ActorReplication::AddSubobject(object)`, `RemoveSubobject`). 언제나 "더한 것"으로 간다. 기본 부분으로 치지 않으므로 양쪽의 순서를 맞출 일이 없다. 받는 쪽 host는 Registry에 객체를 만들고 그것이 부분인 동안 스스로 잡아 둔다(`RootRef`). 빠지면 놓는다. 떼어 낼 때도 놓으므로, 그 뒤에는 Actor의 복제된 강한 참조가 살려 둔다. 복제 필드가 있는 타입의 객체를 복제된 강한 참조가 가리키는데 부분으로 더하지 않았으면 개발 빌드가 타입마다 한 번 경고한다.
+- **component가 아닌 소유 객체**(06의 6.7절, 엔진 런타임 44.9절)는 저절로 등록하지 않는다. 언리얼처럼 게임이 이름을 대어 더한다(`Actor::AddReplicatedSubobject`, `RemoveReplicatedSubobject`). 언제나 "더한 것"으로 간다. 기본 부분으로 치지 않으므로 양쪽의 순서를 맞출 일이 없다. 받는 쪽 host는 Registry에 객체를 만들고 그것이 부분인 동안 스스로 잡아 둔다(`RootRef`). 빠지면 놓는다. 떼어 낼 때도 놓으므로, 그 뒤에는 Actor의 복제된 강한 참조가 살려 둔다. 복제 필드가 있는 타입의 객체를 복제된 강한 참조가 가리키는데 부분으로 더하지 않았으면 개발 빌드가 타입마다 한 번 경고한다.
 - 복제 component는 권한 쪽에서만 더한다. 클라이언트에서 더하면 로컬 것이고 개발 빌드가 경고한다.
 - 타입마다 기본 목록을 한 번 만들어 둔다. 핫 리로드로 타입이 바뀌면 다시 만든다.
 
@@ -224,9 +242,11 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 
 **소유 연결.** Owner 사슬을 따라 PlayerController까지 올라가 찾는다. PlayerController 자신도 자기 연결의 소유다.
 
-- 다시 계산하는 때: 등록할 때, `OwnerChanged`, PlayerController에 연결이 붙거나 떨어질 때, 사슬 가운데의 Actor가 없어질 때. 그 Actor를 사슬에 가진 등록 객체를 모두 다시 본다. World에는 아래로 찾는 색인(Owner → 소유물)이 없다. 등록한 객체의 것만 `NetGame`의 서버가 갖는다. 사슬 가운데에는 등록하지 않은 Actor도 있으므로 색인의 열쇠는 사슬에 든 모든 Actor다.
+- 다시 계산하는 때: 등록할 때, `OwnerChanged`, PlayerController에 연결이 붙거나 떨어질 때, 사슬 가운데의 Actor가 없어질 때. 그 Actor를 사슬에 가진 등록 객체를 모두 다시 본다. World에는 아래로 찾는 색인(Owner → 소유물)이 없다. 등록한 객체의 것만 `NetGame`의 서버가 갖는다. 사슬 가운데에는 등록하지 않은 Actor도 있으므로 색인의 열쇠는 사슬에 든 모든 Actor다. 색인에 넣을 메모리가 없으면 소유 연결이 없는 것으로 두고 다음 `NetSend`에서 다시 한다. `OwnerOnly`가 남에게 새지 않는 쪽이다.
+- 시작하지 않은 Actor는 `OwnerChanged`도 `Ending`도 알리지 않는다. 사슬에 그런 Actor가 있으면 소유자가 바뀌어도 모르고 옛 연결로 계속 보내게 된다. 그래서 사슬에 `IsActorStartAnnounced`가 거짓인 Actor가 든 등록 객체를 따로 모아 `NetSend`마다 다시 걷는다. 보통은 비어 있다.
+- `Ending`에서 다시 걸을 때는 끝나는 Actor를 없는 것으로 친다. 그때는 약한 참조가 아직 풀린다.
 - 사슬은 64단까지 본다. 넘으면 소유 연결이 없는 것으로 치고 오류를 남긴다.
-- 조종 연결(`SetController`)은 PlayerController가 Pawn을 맡거나 놓을 때 정한다. 소유와 따로다.
+- 조종 연결(`SetController`)은 소유와 따로다. `NetSend`에서 `BeginPass` 앞에 접속자마다 PlayerController의 Pawn을 지난 값과 견주어 다르면 정한다. 맡고 놓는 길이 여럿이라 알림에 기대면 빠뜨릴 수 있고, 견주는 비용은 접속자 수에 비례한다. 실패하면 지난 값을 그대로 두어 다음에 다시 한다.
 
 **세션.** 접속자가 `Ready`가 되면 `AddConnection` → `Login` → 시작의 순서다. `Login`이 만드는 PlayerController의 소유 연결 번호가 먼저 있어야 한다. 중간에 실패하면 거꾸로 되돌리고 연결을 닫는다. 나가면 `Logout` → `RemoveConnection`이다. 세션 ID와 복제의 연결 번호는 같지 않으므로 대응표를 `NetGame`이 갖는다. 떠난 연결의 결말은 세션이 넘기지 않는다.
 
