@@ -1236,6 +1236,10 @@
       "source": "Blue Correction",
       "context": "rocks::PostProcessSettings::blueCorrection DisplayName"
     },
+    "2833bba7-e6c7-b56d-a24b-b94862af8456": {
+      "source": "Edge length of the navmesh pieces that stream with the cells.",
+      "context": "rocks::WorldStreamingSettings::navigationChunkSize Help"
+    },
     "2836c50e-e312-a519-6b50-8953518c84c1": {
       "source": "Aerial Perspective Rayleigh Scattering Fade Distance",
       "context": "rocks::VolumetricCloudComponent::aerialPerspectiveRayleighScatteringFadeDistance_ DisplayName"
@@ -2748,6 +2752,10 @@
       "source": "Ignore Radial Impulse",
       "context": "rocks::PrimitiveComponent::ignoreRadialImpulse_ DisplayName"
     },
+    "5badbd1f-551d-6be0-ed28-9e417751f8d4": {
+      "source": "Navigation Chunk Size",
+      "context": "rocks::WorldStreamingSettings::navigationChunkSize DisplayName"
+    },
     "5c21cbfc-4749-7ea5-d1a4-9fdad38f7ba3": {
       "source": "Ignore Radial Force",
       "context": "rocks::PrimitiveComponent::ignoreRadialForce_ DisplayName"
@@ -2971,6 +2979,10 @@
     "62db7b9d-1a90-031f-0c9a-c5610b90a8ff": {
       "source": "Cropped Aspect Ratio",
       "context": "rocks::PlateCropSettings::aspectRatio DisplayName"
+    },
+    "62fe7de8-b996-5f98-6ea2-110aa736a335": {
+      "source": "World layers whose actors are part of the saved navmesh. Actors in other layers are left out of it.",
+      "context": "rocks::WorldStreamingSettings::baseNavigationLayers Help"
     },
     "6303dd0e-b7f9-1fca-93f8-23be2f7586a0": {
       "source": "Blurred Luminance Blend",
@@ -6427,6 +6439,10 @@
     "d2f9d19a-dab6-bc80-b60c-b9c9ab265e1b": {
       "source": "Cloud Shadow on Surface Strength",
       "context": "rocks::DirectionalLightComponent::cloudShadowOnSurfaceStrength_ DisplayName"
+    },
+    "d30df0b4-bbaf-fdb7-9c0b-44c4db611217": {
+      "source": "Base Navigation Layers",
+      "context": "rocks::WorldStreamingSettings::baseNavigationLayers DisplayName"
     },
     "d32a62ef-f325-9c7f-9a96-e3e36da0a977": {
       "source": "Shadow Threshold Strength",
