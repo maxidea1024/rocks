@@ -1,0 +1,125 @@
+#pragma once
+
+#include "AttributeAggregate.h"
+#include "AttributeNode.h"
+#include "AttributeSetRecord.h"
+#include "AttributeSolver.h"
+
+#include <Abilities/AttributeInitial.h>
+#include <Abilities/AttributeKey.h>
+#include <Abilities/AttributeOp.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/Text/StringBuilder.h>
+
+namespace rocks {
+
+class AbilitySystemComponent;
+class AttributeSet;
+
+namespace detail {
+
+class AbilitySystemState;
+
+// 컴포넌트의 수치 전부다. 값의 정본이고, AttributeSet의 필드는 그 사본이다(Docs/Design/Abilities
+// ABD5).
+class ROCKS_ABILITIES_API AttributeTable {
+public:
+    // hook 안에서 바탕값을 바꾸고 그 hook이 또 바꾸는 깊이의 한도다.
+    static constexpr uint32 MaxHookDepth = 16;
+
+    AttributeTable(AbilitySystemState& owner, AbilitySystemComponent& component,
+                   Allocator& allocator) noexcept;
+
+    AbilitySystemState& Owner() const noexcept {
+        return owner_;
+    }
+
+    // --- 묶음 ---
+
+    // type의 묶음을 만들어 붙인다. initial의 값을 모두 적은 뒤에 자른다. 그래서 체력을 최대
+    // 체력보다 먼저 적어도 된다. 없는 이름은 Error 뒤 건너뛴다. 오류는
+    // AbilitySystemComponent::AddAttributeSet과 같다.
+    Result<ObjectHandle> AddSet(TypeId type, Span<const AttributeInitial> initial) noexcept;
+    Result<void> RemoveSet(TypeId type) noexcept;
+    // type이나 그 파생 클래스의 묶음이다. 없으면 null이다.
+    ObjectHandle FindSet(TypeId type) const noexcept;
+    // 컴포넌트가 World를 떠난다. 묶음과 수치를 모두 놓는다.
+    void Close() noexcept;
+
+    // --- 값 ---
+
+    // 값이 있는 수치다. 묶음이 없으면 null이다.
+    const AttributeNode* Find(const AttributeKey& key) const noexcept;
+    // 값이 없어도 변경과 의존을 붙일 수 있는 자리다. 오류: 할당 실패.
+    Result<AttributeNode*> FindOrAdd(const AttributeKey& key) noexcept;
+    Result<void> SetBase(const AttributeKey& key, float value) noexcept;
+    Result<void> Apply(const AttributeKey& key, AttributeOp op, float magnitude) noexcept;
+
+    // --- 살아 있는 변경 ---
+
+    // 아래 셋은 수치를 dirty로 적기만 한다. 여럿을 바꾼 뒤 Settle을 한 번 부른다.
+    Result<uint64> AddContribution(AttributeNode& node,
+                                   const AttributeAggregate::Contribution& contribution) noexcept;
+    void RemoveContribution(AttributeNode& node, uint64 id) noexcept;
+    void UpdateContribution(AttributeNode& node, uint64 id, float magnitude, bool active) noexcept;
+
+    // dirty 수치와 거기서 이어지는 것을 다시 세고 알림을 보낸다. 오류: 할당 실패(다음에 다시
+    // 센다), 다시 세는 가운데면 Busy.
+    Result<void> Settle() noexcept;
+
+    // --- AttributeSolver와 AbilitySystemState가 부른다 ---
+
+    // node의 지금 값을 다시 세어 묶음의 필드에도 적는다. 실패하면 Error를 남기고 앞의 값을
+    // 지킨다.
+    void Evaluate(AttributeNode& node) noexcept;
+    void SetSolving(bool solving) noexcept {
+        solving_ = solving;
+    }
+
+    // 묶음의 hook이나 다시 세기 안인지다.
+    bool IsInHook() const noexcept {
+        return hookDepth_ != 0 || solving_;
+    }
+
+    // `HealthSet.health` 꼴의 이름이다.
+    Result<void> DescribeAttribute(const AttributeNode& node,
+                                   StringBuilderBase& out) const noexcept;
+
+    // 지금 값이 바뀐 다음 수치다. 없으면 null이다. old에 앞에 알린 값을 둔다.
+    AttributeNode* PopChanged(float& old) noexcept;
+    // 묶음의 OnCurrentChanged를 부른다.
+    void NotifyCurrentChanged(AttributeNode& node, float old, float now) noexcept;
+
+private:
+    template <class Function>
+    bool CallSet(const AttributeSetRecord& set, Function&& function) noexcept;
+    Result<void> CheckAttachable(const TypeLease& type) const noexcept;
+    Result<void> AttachFields(AttributeSetRecord& set) noexcept;
+    void ApplyInitial(const AttributeSetRecord& set, Span<const AttributeInitial> initial) noexcept;
+    void SettleInitial(const AttributeSetRecord& set) noexcept;
+    void DetachFields(const AttributeSetRecord& set) noexcept;
+    void ReleaseObject(const AttributeSetRecord& set) noexcept;
+    Result<void> SolveDirty(Array<SharedPtr<AbilitySystemState>>& others) noexcept;
+    Result<void> WriteField(const AttributeNode& node, const AttributeValue& value) noexcept;
+    void MarkPending(AttributeNode& node) noexcept;
+
+    AbilitySystemState& owner_;
+    AbilitySystemComponent& component_;
+    Allocator* allocator_;
+    Array<UniquePtr<AttributeSetRecord>> sets_;
+    Array<UniquePtr<AttributeNode>> nodes_;
+    HashMap<AttributeKey, AttributeNode*> index_;
+    AttributeSolver solver_;
+    // 다시 셀 첫 수치들이다. 자리는 수치를 더할 때 잡아 둔다.
+    Array<AttributeNode*> dirty_;
+    AttributeNode* firstPending_ = nullptr;
+    AttributeNode* lastPending_ = nullptr;
+    uint32 hookDepth_ = 0;
+    bool solving_ = false;
+};
+
+} // namespace detail
+} // namespace rocks

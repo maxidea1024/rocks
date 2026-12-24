@@ -20,6 +20,6 @@ public sealed class SmartObjects : EngineModuleRules
 
     // Ai: the nav agent of a slot user. Config: the default policies of new definitions and the CVars. ContentHashing: the persistent ids of
     // collection objects. EngineAssets: the loader of component definition assets. ObjectSerialization: the
-    // temporary definition copy that parameters are written to. SpatialIndex: the index of smart object bounds.
-    protected override string[] PrivateDependencies => ["Ai", "Config", "ContentHashing", "EngineAssets", "ObjectSerialization", "SpatialIndex"];
+    // temporary definition copy that parameters are written to. Gameplay: the tags of an actor. SpatialIndex: the index of smart object bounds.
+    protected override string[] PrivateDependencies => ["Ai", "Config", "ContentHashing", "EngineAssets", "Gameplay", "ObjectSerialization", "SpatialIndex"];
 }

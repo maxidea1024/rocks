@@ -1,6 +1,7 @@
 #include "../SmartObjectsLog.h"
 
 #include <Core/Move.h>
+#include <Gameplay/FindTagOwner.h>
 #include <Meta/GeneratedType.h>
 #include <Object/Interface.h>
 #include <SmartObjects/Conditions/MatchActorTagsCondition.generated.h>
@@ -205,7 +206,7 @@ public:
 private:
     // actor가 태그를 가질 수 있는 Actor면 참이고, matches에 질의의 답을 둔다.
     bool ReadTags(World& world, ObjectHandle actor, bool& matches) const noexcept {
-        auto borrow = world.Resolve<Object>(actor);
+        auto borrow = world.Resolve<Object>(FindTagOwner(world, actor));
         if (!borrow) {
             return false;
         }
