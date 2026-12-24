@@ -16,9 +16,25 @@
       "source": "Explicit Attributes",
       "context": "rocks::PlumeRecordingCaptureMode::ExplicitAttributes DisplayName"
     },
+    "02f9df82-b108-8999-e2c5-6a8bb29b91f7": {
+      "source": "Disable",
+      "context": "rocks::PlumeRendererMotionVectorSetting::Disable DisplayName"
+    },
     "02fd9ea5-7cc9-9628-1bf9-6b1d8ab773ef": {
       "source": "System Update",
       "context": "rocks::PlumeSystem::systemUpdate DisplayName"
+    },
+    "0311f42c-9dd7-aeb6-0bcc-f5c48f5abca9": {
+      "source": "Normalized Age Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::normalizedAgeBinding DisplayName"
+    },
+    "039f734a-9a6a-acbc-1a53-2c9b0c13f394": {
+      "source": "Max Facing Camera Blend Distance",
+      "context": "rocks::PlumeSpriteRendererProperties::maxFacingCameraBlendDistance DisplayName"
+    },
+    "04825b14-d9e4-662a-4a57-df524e38254f": {
+      "source": "Material Parameter Name",
+      "context": "rocks::PlumeMaterialTextureParameter::materialParameterName DisplayName"
     },
     "054dd65d-7218-d5cd-82d7-14798792a2bd": {
       "source": "Plume Numeric Output Type Selection",
@@ -56,6 +72,14 @@
       "source": "Plume Module Dependency Type",
       "context": "rocks::PlumeModuleDependencyType DisplayName"
     },
+    "0de80620-7c54-c62b-a848-4cd17c49daa4": {
+      "source": "Implicit from Source",
+      "context": "rocks::PlumeBindingSource::ImplicitFromSource DisplayName"
+    },
+    "0e39fd31-5af4-b8dc-9a32-c237f6821532": {
+      "source": "Facing",
+      "context": "rocks::PlumeSpriteRendererProperties::facing DisplayName"
+    },
     "0ea2668c-bf29-2e41-b9b4-8ead6804d260": {
       "source": "Emitters",
       "context": "rocks::PlumeSystem::emitters DisplayName"
@@ -76,6 +100,10 @@
       "source": "Numeric Output Type Selection",
       "context": "rocks::PlumeScriptVersion::numericOutputTypeSelection DisplayName"
     },
+    "1073af1b-46b7-600c-32e1-eb623fc2124b": {
+      "source": "Debug Draw Enabled",
+      "context": "rocks::PlumeRendererProperties::debugDrawEnabled DisplayName"
+    },
     "10c806b1-c726-7283-e33e-3bbd2231d32b": {
       "source": "Single Particle",
       "context": "rocks::PlumeScriptExecutionMode::SingleParticle DisplayName"
@@ -83,6 +111,10 @@
     "123fe3a7-aacd-cb7b-2ed0-a08035a68535": {
       "source": "Plume Sim Target",
       "context": "rocks::PlumeSimTarget DisplayName"
+    },
+    "1284c8ae-a500-659d-4902-9f0423bb8201": {
+      "source": "Latent",
+      "context": "rocks::PlumeGpuTranslucentLatency::Latent DisplayName"
     },
     "132f00f1-6dd6-1189-51f4-9a77a4fa939b": {
       "source": "Major",
@@ -112,6 +144,10 @@
       "source": "Plume Script Execution Mode",
       "context": "rocks::PlumeScriptExecutionMode DisplayName"
     },
+    "14c50b22-0ddf-973a-6cd8-0e5b5f485eca": {
+      "source": "Sub Image Index Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::subImageIndexBinding DisplayName"
+    },
     "14c6fe7f-c1e5-df41-37c4-b2c75f487eb1": {
       "source": "Plume Script Role",
       "context": "rocks::PlumeScriptRole DisplayName"
@@ -136,9 +172,17 @@
       "source": "Plume Lwc Tile Update Mode",
       "context": "rocks::PlumeLwcTileUpdateMode DisplayName"
     },
+    "174e7326-5e1c-daa1-14ef-c6aa06f85126": {
+      "source": "Face Camera",
+      "context": "rocks::PlumeSpriteFacing::FaceCamera DisplayName"
+    },
     "177ef61d-0a74-e3df-edcf-2de4a7627743": {
       "source": "Dynamic Input",
       "context": "rocks::PlumeScriptRole::DynamicInput DisplayName"
+    },
+    "1833474c-e32e-ebd0-6aec-c2c00255d1b5": {
+      "source": "Custom Descending",
+      "context": "rocks::PlumeSortMode::CustomDescending DisplayName"
     },
     "18a58ec2-d3fc-a21a-a743-d25c9eae66e8": {
       "source": "Fail if Previously Not Set",
@@ -152,6 +196,18 @@
       "source": "Trim Attributes on Cook",
       "context": "rocks::PlumeCookOptions::trimAttributesOnCook DisplayName"
     },
+    "1b6c6189-bafb-b19e-2f64-1b761da40725": {
+      "source": "Variable Name",
+      "context": "rocks::PlumeMaterialAttributeBinding::variableName DisplayName"
+    },
+    "1df5fbf7-202f-e096-b0c3-1c23a02eb424": {
+      "source": "Camera Offset Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::cameraOffsetBinding DisplayName"
+    },
+    "1ee3eecd-5a9b-8ccd-65bf-ed3507356e24": {
+      "source": "Plume Sort Mode",
+      "context": "rocks::PlumeSortMode DisplayName"
+    },
     "2010c56c-b753-90bf-f512-b7c88c97ac59": {
       "source": "Run Update Script",
       "context": "rocks::PlumeInterpolatedSpawnMode::RunUpdateScript DisplayName"
@@ -160,9 +216,17 @@
       "source": "Plume Script Version",
       "context": "rocks::PlumeScriptVersion DisplayName"
     },
+    "21efc51a-5b22-2255-1257-a8e2f15e69a1": {
+      "source": "Bounding Mode",
+      "context": "rocks::PlumeSpriteRendererProperties::boundingMode DisplayName"
+    },
     "21fd18c4-52a4-a1d2-4f4c-a8a0994dcb64": {
       "source": "Rebase",
       "context": "rocks::PlumeLwcTileUpdateMode::Rebase DisplayName"
+    },
+    "223b096d-5169-f24e-e7f1-da9f7303233f": {
+      "source": "Emitter",
+      "context": "rocks::PlumeRendererSourceMode::Emitter DisplayName"
     },
     "2280ce65-bf7e-4b44-d9fd-9adbb7a7f9d6": {
       "source": "Plume Stencil Write Mask",
@@ -172,6 +236,14 @@
       "source": "Plume Script Variable",
       "context": "rocks::PlumeScriptVariable DisplayName"
     },
+    "247fe9e4-b676-3b62-592b-375ca090e53a": {
+      "source": "Dynamic Material 1Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::dynamicMaterial1Binding DisplayName"
+    },
+    "268dfef1-1af8-ea2b-07fe-562b19b762b7": {
+      "source": "Dynamic Material 2Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::dynamicMaterial2Binding DisplayName"
+    },
     "279fe5bd-23c9-05ab-dc08-abc55e98b056": {
       "source": "Cook Options",
       "context": "rocks::PlumeSystem::cookOptions DisplayName"
@@ -180,9 +252,25 @@
       "source": "Inline Scripts",
       "context": "rocks::PlumeEmitterVersion::inlineScripts DisplayName"
     },
+    "27c2a624-7859-766c-7ed6-bdbb1846a2a0": {
+      "source": "Explicit User",
+      "context": "rocks::PlumeBindingSource::ExplicitUser DisplayName"
+    },
     "295c682e-ee9b-fe8f-5915-a3a19097599d": {
       "source": "Particle Event",
       "context": "rocks::PlumeScriptRole::ParticleEvent DisplayName"
+    },
+    "29685af2-731b-cdc6-316d-a7761414230a": {
+      "source": "Face Camera Position",
+      "context": "rocks::PlumeSpriteFacing::FaceCameraPosition DisplayName"
+    },
+    "29c34966-3610-9bf7-c931-f8d1edaad614": {
+      "source": "Material Parameter Name",
+      "context": "rocks::PlumeMaterialVectorParameter::materialParameterName DisplayName"
+    },
+    "2b6c7469-8ed6-8df7-38f4-27003ec83254": {
+      "source": "Sprite Rotation Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::spriteRotationBinding DisplayName"
     },
     "2bad45fb-b521-96a5-9113-985ddec44e98": {
       "source": "Hidden",
@@ -200,6 +288,10 @@
       "source": "Distance",
       "context": "rocks::PlumeSignificance::Distance DisplayName"
     },
+    "2e8c471f-1bb6-c1ea-6207-d58515271804": {
+      "source": "Use Material Cutout Texture",
+      "context": "rocks::PlumeSpriteRendererProperties::useMaterialCutoutTexture DisplayName"
+    },
     "2f6d5706-f883-323f-6735-fc1669fc7d05": {
       "source": "Plume Script",
       "context": "rocks::PlumeScript DisplayName"
@@ -208,6 +300,10 @@
       "source": "Suggested",
       "context": "rocks::PlumeScriptVersion::suggested DisplayName"
     },
+    "2fdbdab8-8de5-8374-3cc8-2cafe3e6fea3": {
+      "source": "Texture",
+      "context": "rocks::PlumeMaterialTextureParameter::texture DisplayName"
+    },
     "3039ef03-926f-a42a-2b99-c48fb97da970": {
       "source": "Function",
       "context": "rocks::PlumeScriptRole::Function DisplayName"
@@ -215,6 +311,10 @@
     "31309ded-61e1-5985-2c62-20297a68d529": {
       "source": "Compiled",
       "context": "rocks::PlumeSystem::compiled DisplayName"
+    },
+    "32264a77-cd0b-d782-9688-f566c69a4030": {
+      "source": "Material",
+      "context": "rocks::PlumeSpriteRendererProperties::material DisplayName"
     },
     "324a53d8-c438-642d-86d7-3915b8b373cf": {
       "source": "Cast Shadow",
@@ -227,6 +327,14 @@
     "341e9b72-2288-1216-e074-707de962eaee": {
       "source": "Type",
       "context": "rocks::PlumeLibraryParameter::type DisplayName"
+    },
+    "342fcf9f-f974-e429-59b9-9ac4bfbc3c4e": {
+      "source": "None",
+      "context": "rocks::PlumeSortMode::None DisplayName"
+    },
+    "35131e25-746c-31b1-6294-75afa73f063a": {
+      "source": "Plume Material Static Bool Parameter",
+      "context": "rocks::PlumeMaterialStaticBoolParameter DisplayName"
     },
     "35232363-3cee-a2d6-5bbc-e9eb812ec029": {
       "source": "Particle Simulation Stage",
@@ -244,6 +352,14 @@
       "source": "Bake Live Constants",
       "context": "rocks::PlumeCookOptions::bakeLiveConstants DisplayName"
     },
+    "370a65c6-506e-8e11-9e3e-774a0b5d841f": {
+      "source": "Material Parameters",
+      "context": "rocks::PlumeSpriteRendererProperties::materialParameters DisplayName"
+    },
+    "37862749-b4a5-331b-9211-1265a17bbbeb": {
+      "source": "Plume Gpu Translucent Latency",
+      "context": "rocks::PlumeGpuTranslucentLatency DisplayName"
+    },
     "381512a6-49ab-6f24-6e0a-ee42ba31eb9e": {
       "source": "Source Event Name",
       "context": "rocks::PlumeEventHandler::sourceEventName DisplayName"
@@ -259,6 +375,10 @@
     "39a7aaca-6b88-2ee3-f925-4bc0d0b1d22c": {
       "source": "Plume Scale Update Frequency",
       "context": "rocks::PlumeScaleUpdateFrequency DisplayName"
+    },
+    "3aba35d3-09e1-d6e0-1779-a996fe5d94b9": {
+      "source": "Custom Sorting Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::customSortingBinding DisplayName"
     },
     "3b57ba84-c80e-1697-e82b-2f72ccdfafed": {
       "source": "Emitter",
@@ -287,6 +407,10 @@
     "3e528de8-ac7a-d9a4-29c7-6d14b4d96029": {
       "source": "Layout Hash",
       "context": "rocks::PlumeRecording::layoutHash DisplayName"
+    },
+    "3f23491b-f3a6-5b9d-b1c3-565afa0ad35c": {
+      "source": "Sort Mode",
+      "context": "rocks::PlumeSpriteRendererProperties::sortMode DisplayName"
     },
     "3f26520d-872e-4a35-754a-dbf60476b222": {
       "source": "Cull Reaction",
@@ -340,6 +464,14 @@
       "source": "Fixed Bounds",
       "context": "rocks::PlumeSystem::fixedBounds DisplayName"
     },
+    "470926e3-a3a3-f015-3de5-ff1da4bfb81a": {
+      "source": "Scalar Parameters",
+      "context": "rocks::PlumeRendererMaterialParameters::scalarParameters DisplayName"
+    },
+    "47b6e349-f1e6-2c6d-61bd-67abbcfd354f": {
+      "source": "Dynamic Material Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::dynamicMaterialBinding DisplayName"
+    },
     "48061511-0515-a8cc-2dd5-aaac58a4be17": {
       "source": "Plume Emitter Mode",
       "context": "rocks::PlumeEmitterMode DisplayName"
@@ -347,6 +479,10 @@
     "4808a7b0-0d7b-082f-7a17-87ebe01072d5": {
       "source": "Render Custom Depth",
       "context": "rocks::PlumeRenderOverrides::renderCustomDepth DisplayName"
+    },
+    "49535f69-31d7-63ce-05d0-dc1baad91c7b": {
+      "source": "Sort Precision",
+      "context": "rocks::PlumeSpriteRendererProperties::sortPrecision DisplayName"
     },
     "4975d6bb-ccde-02e2-f956-38afd79ec443": {
       "source": "None",
@@ -359,6 +495,10 @@
     "4a94c8ea-1d16-83af-2621-e7fbb091e8fc": {
       "source": "To",
       "context": "rocks::PlumeInputRename::to DisplayName"
+    },
+    "4b7bbe4d-681e-8145-9110-75a640880bb4": {
+      "source": "Sub Image Size",
+      "context": "rocks::PlumeSpriteRendererProperties::subImageSize DisplayName"
     },
     "4c118eee-dd36-2318-e1b5-4226be8315be": {
       "source": "Bit 2",
@@ -376,13 +516,37 @@
       "source": "Parameters",
       "context": "rocks::PlumeParameterLibrary::parameters DisplayName"
     },
+    "4d3598d4-ccf7-d688-8b41-b9dd92536343": {
+      "source": "Plume Material Attribute Binding",
+      "context": "rocks::PlumeMaterialAttributeBinding DisplayName"
+    },
+    "4f926bfc-6621-ae34-c417-7c0b977c7bd3": {
+      "source": "Child Variable Name",
+      "context": "rocks::PlumeMaterialAttributeBinding::childVariableName DisplayName"
+    },
+    "4fea1e95-541e-fd44-e6cd-254a7dd492b9": {
+      "source": "Pivot in Uv Space",
+      "context": "rocks::PlumeSpriteRendererProperties::pivotInUvSpace DisplayName"
+    },
     "50a4e160-c699-507a-3254-e9ef4b29967b": {
       "source": "Plume Event Handler",
       "context": "rocks::PlumeEventHandler DisplayName"
     },
+    "50b8660b-06b8-977b-afd8-9ec3707be4e6": {
+      "source": "Allow in Cull Proxies",
+      "context": "rocks::PlumeRendererProperties::allowInCullProxies DisplayName"
+    },
+    "50e15eb1-beee-34b5-c339-e73b76d760f6": {
+      "source": "Custom Ascending",
+      "context": "rocks::PlumeSortMode::CustomAscending DisplayName"
+    },
     "5274b1f3-f6f4-1468-bfaf-a1ef9ddb88bc": {
       "source": "Version",
       "context": "rocks::PlumeScriptVersion::version DisplayName"
+    },
+    "52a8cf72-a1bf-68fa-680f-234486049255": {
+      "source": "Plume Sort Precision",
+      "context": "rocks::PlumeSortPrecision DisplayName"
     },
     "52b1374d-6c43-1945-0461-8f4e759b0f00": {
       "source": "Spawned Particles",
@@ -396,9 +560,17 @@
       "source": "Unexposed",
       "context": "rocks::PlumeLibraryVisibility::Unexposed DisplayName"
     },
+    "537f7493-89f4-1031-0043-21e6184f1880": {
+      "source": "Cast Shadows",
+      "context": "rocks::PlumeSpriteRendererProperties::castShadows DisplayName"
+    },
     "54815d09-771e-034e-d4bd-0c955435cafd": {
       "source": "Variables",
       "context": "rocks::PlumeScriptVersion::variables DisplayName"
+    },
+    "54a672b0-53dd-d588-131f-da1655c18116": {
+      "source": "Sub Image Blend",
+      "context": "rocks::PlumeSpriteRendererProperties::subImageBlend DisplayName"
     },
     "55762c53-646a-4120-99ed-39b923ad1b06": {
       "source": "Allow Culling for Local Players",
@@ -420,9 +592,21 @@
       "source": "Graph",
       "context": "rocks::PlumeScriptVersion::graph DisplayName"
     },
+    "59a09621-501b-0c21-0708-9aeb39a17f78": {
+      "source": "Plume Sprite Renderer Properties",
+      "context": "rocks::PlumeSpriteRendererProperties DisplayName"
+    },
+    "5aef893e-6f1d-f2a0-17c8-f21fcca65956": {
+      "source": "Sort Order Hint",
+      "context": "rocks::PlumeRendererProperties::sortOrderHint DisplayName"
+    },
     "5c3a6739-9fbe-f27e-db73-4f03e70b0313": {
       "source": "Enabled",
       "context": "rocks::PlumeRendererProperties::enabled DisplayName"
+    },
+    "5c627d16-6b9b-3efb-92a1-e4177e07906c": {
+      "source": "Unaligned",
+      "context": "rocks::PlumeSpriteAlignment::Unaligned DisplayName"
     },
     "5ccd1915-8133-5ae4-6478-9b75e7e92f8d": {
       "source": "Allowed Modules",
@@ -447,6 +631,18 @@
     "605974fb-d8b2-0718-30f8-03c8fc1ffc36": {
       "source": "System Spawn",
       "context": "rocks::PlumeScriptRole::SystemSpawn DisplayName"
+    },
+    "60bf72be-08d2-634a-5011-df3759fbb04f": {
+      "source": "Enabled Binding",
+      "context": "rocks::PlumeRendererProperties::enabledBinding DisplayName"
+    },
+    "61242c0a-8f0a-05e9-d212-f13ef7a872de": {
+      "source": "Velocity Aligned",
+      "context": "rocks::PlumeSpriteAlignment::VelocityAligned DisplayName"
+    },
+    "6189f8cf-fd00-d57a-a17e-e75489df9204": {
+      "source": "Explicit Particles",
+      "context": "rocks::PlumeBindingSource::ExplicitParticles DisplayName"
     },
     "63569c27-c8a8-5e09-201d-44fb1c556327": {
       "source": "Change Note",
@@ -500,6 +696,10 @@
       "source": "Plume Channel Variable",
       "context": "rocks::PlumeChannelVariable DisplayName"
     },
+    "67d2ff22-a768-dc33-db46-893da31eba1c": {
+      "source": "Macro Uv Radius",
+      "context": "rocks::PlumeSpriteRendererProperties::macroUvRadius DisplayName"
+    },
     "681dd30d-2701-a549-fd51-c74354f1d7c0": {
       "source": "Type",
       "context": "rocks::PlumeScriptVariable::type DisplayName"
@@ -507,6 +707,10 @@
     "688e49d5-d5ba-acfe-aaaf-fd6af522067f": {
       "source": "Versioning Enabled",
       "context": "rocks::PlumeEmitter::versioningEnabled DisplayName"
+    },
+    "69a57814-1e35-44bd-26a3-cb4294c90529": {
+      "source": "Renderer Visibility",
+      "context": "rocks::PlumeSpriteRendererProperties::rendererVisibility DisplayName"
     },
     "6a345af0-2c2a-4444-bd03-168aa95d1bf8": {
       "source": "Graph",
@@ -520,6 +724,10 @@
       "source": "Category",
       "context": "rocks::PlumeEmitter::category DisplayName"
     },
+    "6c454b90-d182-1928-7e7f-679d2b6b8185": {
+      "source": "Material Parameter Name",
+      "context": "rocks::PlumeMaterialStaticBoolParameter::materialParameterName DisplayName"
+    },
     "6c718e03-fcfe-40c7-6a1c-5a5159e4b0cb": {
       "source": "Rendering Only",
       "context": "rocks::PlumeRecordingCaptureMode::RenderingOnly DisplayName"
@@ -527,6 +735,10 @@
     "6d0b88b2-ff1f-17ec-e367-ac88373c31c1": {
       "source": "Warmup",
       "context": "rocks::PlumeSystem::warmup DisplayName"
+    },
+    "6d6074b2-8623-fff3-2ea9-e23dcda7b1f5": {
+      "source": "Alpha",
+      "context": "rocks::PlumeCutoutOpacitySource::Alpha DisplayName"
     },
     "6e0e4498-35ab-0dd4-be73-3e9d666c1d57": {
       "source": "Evaluate Usage Mask",
@@ -540,13 +752,25 @@
       "source": "Fixed Bounds",
       "context": "rocks::PlumeEmitterVersion::fixedBounds DisplayName"
     },
+    "6eb9b047-7fc2-aac8-bee9-d164fbb6b55f": {
+      "source": "Face Camera Distance Blend",
+      "context": "rocks::PlumeSpriteFacing::FaceCameraDistanceBlend DisplayName"
+    },
     "6ebfaaa4-3d2a-eb8d-dde1-a7b9a52a66b0": {
       "source": "Parameters",
       "context": "rocks::PlumeParameterCollection::parameters DisplayName"
     },
+    "6fa23fb1-8511-fd52-7d41-a5708f705279": {
+      "source": "Enabled",
+      "context": "rocks::PlumePixelCoverageMode::Enabled DisplayName"
+    },
     "703bdefb-2de2-68cf-799c-ee18dc2adc79": {
       "source": "Mode",
       "context": "rocks::PlumeEventHandler::mode DisplayName"
+    },
+    "7128b30d-a5d7-09d6-6373-e191f63f0904": {
+      "source": "Precise",
+      "context": "rocks::PlumeRendererMotionVectorSetting::Precise DisplayName"
     },
     "717f79ce-86a3-3e8c-0f4a-2df8c9b31da2": {
       "source": "Provided Dependencies",
@@ -596,6 +820,10 @@
       "source": "Name",
       "context": "rocks::PlumeEmitterSlot::name DisplayName"
     },
+    "782e9b75-8b6b-e00b-ada4-170c07205b21": {
+      "source": "Four",
+      "context": "rocks::PlumeCutoutVertexCount::Four DisplayName"
+    },
     "7b0e52b7-3389-7efe-27b4-1bb2dddffeec": {
       "source": "Default Value",
       "context": "rocks::PlumeLibraryParameter::defaultValue DisplayName"
@@ -604,9 +832,17 @@
       "source": "Event Handlers",
       "context": "rocks::PlumeEmitterVersion::eventHandlers DisplayName"
     },
+    "7cc5631d-70e9-2555-67c6-d79b3ac41c81": {
+      "source": "View Depth",
+      "context": "rocks::PlumeSortMode::ViewDepth DisplayName"
+    },
     "7cf2fdab-f34b-7ebb-60aa-95ae355723d3": {
       "source": "Enforce Tick Group Read Write Order",
       "context": "rocks::PlumeChannel::enforceTickGroupReadWriteOrder DisplayName"
+    },
+    "7d021cf0-dc70-7021-f0ac-9062376af101": {
+      "source": "Pivot Offset Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::pivotOffsetBinding DisplayName"
     },
     "7f2bbdf1-f0f4-c624-1c0e-acd855676a29": {
       "source": "None",
@@ -615,6 +851,10 @@
     "7f7688b4-622b-f7ad-08d6-a2d84f9fd56e": {
       "source": "Deprecation Note",
       "context": "rocks::PlumeEmitterVersion::deprecationNote DisplayName"
+    },
+    "80a02e5b-89e2-08c1-d2e1-c39b372b19d3": {
+      "source": "Plume Sprite Alignment",
+      "context": "rocks::PlumeSpriteAlignment DisplayName"
     },
     "80afed40-513e-9c0f-7391-a6c9ad4498d4": {
       "source": "Keywords",
@@ -628,21 +868,61 @@
       "source": "Collection",
       "context": "rocks::PlumeParameterCollectionInstance::collection DisplayName"
     },
+    "820f0092-1a0f-f82b-1f4d-51296fcf3b8b": {
+      "source": "Disabled",
+      "context": "rocks::PlumePixelCoverageMode::Disabled DisplayName"
+    },
     "82ced299-9a9b-89a1-10f1-7b003faec6a0": {
       "source": "Default",
       "context": "rocks::PlumeStencilWriteMask::Default DisplayName"
+    },
+    "8317b50e-1d86-92bd-e2ee-7fc6b2bfd9ef": {
+      "source": "Low",
+      "context": "rocks::PlumeSortPrecision::Low DisplayName"
+    },
+    "84e9a0f8-7075-dcff-8886-91f63d1189a1": {
+      "source": "Enabled Rgb",
+      "context": "rocks::PlumePixelCoverageMode::EnabledRgb DisplayName"
+    },
+    "8552feee-f8f6-a672-98b5-1f65b83b7c80": {
+      "source": "Name",
+      "context": "rocks::PlumeUserParameterBinding::name DisplayName"
+    },
+    "861c5062-c928-66fa-1925-ae4e9ed5d5fd": {
+      "source": "Automatic",
+      "context": "rocks::PlumePixelCoverageMode::Automatic DisplayName"
+    },
+    "86da13f9-99a7-0a3b-d58d-f9b054dc1d6f": {
+      "source": "Pixel Coverage Mode",
+      "context": "rocks::PlumeSpriteRendererProperties::pixelCoverageMode DisplayName"
+    },
+    "86fae20a-35ba-7673-4510-881a607728c9": {
+      "source": "Explicit System",
+      "context": "rocks::PlumeBindingSource::ExplicitSystem DisplayName"
     },
     "875dfea1-c026-fc6a-930e-0bf0531528d0": {
       "source": "Plume Parameter Collection",
       "context": "rocks::PlumeParameterCollection DisplayName"
     },
+    "8806beae-60f4-3e3c-5131-5303005f7321": {
+      "source": "Root Name",
+      "context": "rocks::PlumeAttributeBinding::rootName DisplayName"
+    },
     "88a9c277-bbbb-f1f0-f3a0-939235bac9af": {
       "source": "Emitter Update",
       "context": "rocks::PlumeScriptRole::EmitterUpdate DisplayName"
     },
+    "88c39a29-13e2-3d0a-8856-d90f26bf4a1c": {
+      "source": "Static Bool Parameters",
+      "context": "rocks::PlumeRendererMaterialParameters::staticBoolParameters DisplayName"
+    },
     "898c32af-5701-fc7b-420b-ab3cbbf402e6": {
       "source": "Fixed Count",
       "context": "rocks::ParticleAllocationMode::FixedCount DisplayName"
+    },
+    "8994eb91-b464-e07f-d134-e35b576666f2": {
+      "source": "Red Channel",
+      "context": "rocks::PlumeCutoutOpacitySource::RedChannel DisplayName"
     },
     "89b8e69c-e8ae-8b9e-d728-ef075130ca85": {
       "source": "Tick Delta",
@@ -660,9 +940,21 @@
       "source": "Plume System",
       "context": "rocks::PlumeSystem DisplayName"
     },
+    "8c06ac6f-9081-69dc-53b2-f6bd7e5eeca2": {
+      "source": "Variable Type",
+      "context": "rocks::PlumeMaterialAttributeBinding::variableType DisplayName"
+    },
     "8c73d68c-6c4f-77a8-86fe-83c0752fae57": {
       "source": "Attribute Capture Mode",
       "context": "rocks::PlumeRecording::attributeCaptureMode DisplayName"
+    },
+    "8e068bb2-f397-cbc2-3511-0c94ffaa1a83": {
+      "source": "Value",
+      "context": "rocks::PlumeMaterialScalarParameter::value DisplayName"
+    },
+    "8e865890-6a5a-5c6b-23ef-13d763d84934": {
+      "source": "Cutout Ignore Sub Uv",
+      "context": "rocks::PlumeSpriteRendererProperties::cutoutIgnoreSubUv DisplayName"
     },
     "8edcbb65-1e57-cd1b-8808-7c6f03710f43": {
       "source": "Initial Owner Velocity from Actor",
@@ -680,9 +972,17 @@
       "source": "Conversion Utility",
       "context": "rocks::PlumeScriptVersion::conversionUtility DisplayName"
     },
+    "91620eae-be71-61b4-24cd-8331519c1fcf": {
+      "source": "High",
+      "context": "rocks::PlumeSortPrecision::High DisplayName"
+    },
     "9172a839-3848-40ae-7caa-7ce6fd714591": {
       "source": "Value",
       "context": "rocks::PlumeStoredParameter::value DisplayName"
+    },
+    "9185ae0b-69eb-c4dd-7170-d7860f9c6a7c": {
+      "source": "Material Random Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::materialRandomBinding DisplayName"
     },
     "91f2e2e8-ff03-79d4-b51d-d21f6ea73a69": {
       "source": "Plume Emitter Version",
@@ -691,6 +991,10 @@
     "9289ff62-9bd6-6508-7e6a-bf7ac8c61e7a": {
       "source": "Collection Namespace",
       "context": "rocks::PlumeParameterCollection::collectionNamespace DisplayName"
+    },
+    "939b9764-a20c-aa03-5451-533d7b4e0b02": {
+      "source": "Uv Scale Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::uvScaleBinding DisplayName"
     },
     "93c02a00-e3c6-2a66-5eed-b22e185cdd38": {
       "source": "Deprecated",
@@ -708,6 +1012,10 @@
       "source": "Reset Simulation",
       "context": "rocks::PlumeLwcTileUpdateMode::ResetSimulation DisplayName"
     },
+    "968a0bd7-8a32-e948-4881-32d8d5a8c770": {
+      "source": "Plume User Parameter Binding",
+      "context": "rocks::PlumeUserParameterBinding DisplayName"
+    },
     "97015c6e-a155-08dc-7ada-8a17b63792fe": {
       "source": "Explicit Attributes",
       "context": "rocks::PlumeRecording::explicitAttributes DisplayName"
@@ -715,6 +1023,10 @@
     "971069b0-c4c4-c89e-e18e-1eb603d58dd8": {
       "source": "Plume Module Dependency",
       "context": "rocks::PlumeModuleDependency DisplayName"
+    },
+    "978d8cc9-2447-a48d-0dec-65b509867c31": {
+      "source": "Face Camera Plane",
+      "context": "rocks::PlumeSpriteFacing::FaceCameraPlane DisplayName"
     },
     "98be6fd0-8c64-1c2f-746d-f85080fc8be3": {
       "source": "Sim Target",
@@ -728,17 +1040,37 @@
       "source": "Keywords",
       "context": "rocks::PlumeEmitter::keywords DisplayName"
     },
+    "9aa1b7f6-f453-31ac-e3b6-15d54e32e458": {
+      "source": "Alignment",
+      "context": "rocks::PlumeSpriteRendererProperties::alignment DisplayName"
+    },
     "9b3b459b-3058-0fae-8b50-44c9f9a9af58": {
       "source": "Plume Validation Rule",
       "context": "rocks::PlumeValidationRule DisplayName"
+    },
+    "9b4a316c-b86f-a0d3-cc95-ec26971ab5c0": {
+      "source": "Vector Parameters",
+      "context": "rocks::PlumeRendererMaterialParameters::vectorParameters DisplayName"
+    },
+    "9bc10b30-b4d8-6906-c3d5-855372f3c163": {
+      "source": "Particles",
+      "context": "rocks::PlumeRendererSourceMode::Particles DisplayName"
     },
     "9cbb1db5-35e1-64dc-525b-0458b8ca937b": {
       "source": "Standard",
       "context": "rocks::PlumeEmitterMode::Standard DisplayName"
     },
+    "9cce3cdd-a669-2708-7184-3fe68ab6b958": {
+      "source": "Source",
+      "context": "rocks::PlumeAttributeBinding::source DisplayName"
+    },
     "9e3a97eb-2718-bcc2-ae1f-efb7da1c509b": {
       "source": "Description",
       "context": "rocks::PlumeLibraryParameter::description DisplayName"
+    },
+    "9e5bcb90-78f2-2980-9594-372b1c35376d": {
+      "source": "Attribute Bindings",
+      "context": "rocks::PlumeRendererMaterialParameters::attributeBindings DisplayName"
     },
     "9ea90a61-4237-adc2-366a-3b9b1aaee683": {
       "source": "Graph Layout",
@@ -760,6 +1092,10 @@
       "source": "Pre Allocation Count",
       "context": "rocks::PlumeEmitterVersion::preAllocationCount DisplayName"
     },
+    "a1b684dc-e05d-b149-7d31-09c72d763006": {
+      "source": "Enabled Rgba",
+      "context": "rocks::PlumePixelCoverageMode::EnabledRgba DisplayName"
+    },
     "a2d1f113-5f12-14e5-5220-83bd3fe719fe": {
       "source": "Plume Age Update Mode",
       "context": "rocks::PlumeAgeUpdateMode DisplayName"
@@ -767,6 +1103,10 @@
     "a38c2f8c-06a6-eeb8-ee61-38f4e0b48d67": {
       "source": "Plume Module Dependency Constraint",
       "context": "rocks::PlumeModuleDependencyConstraint DisplayName"
+    },
+    "a3eccfab-d9b4-db03-1b5b-78e9c791b12c": {
+      "source": "Color Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::colorBinding DisplayName"
     },
     "a4667563-2be5-db41-656f-038add6b8142": {
       "source": "Scalar",
@@ -776,6 +1116,10 @@
       "source": "Fixed Tick",
       "context": "rocks::PlumeSystem::fixedTick DisplayName"
     },
+    "a7339e7b-be0c-8af6-d890-a12c634fcb10": {
+      "source": "Plume Sprite Facing",
+      "context": "rocks::PlumeSpriteFacing DisplayName"
+    },
     "a73ebfcc-b72a-0354-c10d-dc4efff90cee": {
       "source": "Particle Gpu Compute",
       "context": "rocks::PlumeScriptRole::ParticleGpuCompute DisplayName"
@@ -783,6 +1127,10 @@
     "a75d1d0e-710c-3b5f-379c-c363cc07d4a2": {
       "source": "Tick Count",
       "context": "rocks::PlumeWarmup::tickCount DisplayName"
+    },
+    "a7aca233-3f3c-e85b-f76b-7e80679a6686": {
+      "source": "Sprite Facing Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::spriteFacingBinding DisplayName"
     },
     "a84bbebb-aa71-4db4-0761-53536b8a2331": {
       "source": "Inline Format",
@@ -792,9 +1140,25 @@
       "source": "Post Dependency",
       "context": "rocks::PlumeModuleDependencyType::PostDependency DisplayName"
     },
+    "a8bffab9-2dcc-7f31-990e-8dad25017151": {
+      "source": "Automatic",
+      "context": "rocks::PlumeSpriteFacing::Automatic DisplayName"
+    },
+    "a8d42c84-7153-e6ef-d139-f94107099ad8": {
+      "source": "Enabled A",
+      "context": "rocks::PlumePixelCoverageMode::EnabledA DisplayName"
+    },
+    "a8f304d7-6312-628b-e91d-b8988fc1a870": {
+      "source": "Blue Channel",
+      "context": "rocks::PlumeCutoutOpacitySource::BlueChannel DisplayName"
+    },
     "a94a0018-1420-5d93-667d-8d840ee4942e": {
       "source": "Analytic Emitter Template",
       "context": "rocks::AnalyticEmitterTemplate DisplayName"
+    },
+    "a9e62151-d2ad-f94b-bb44-e99aed661f5c": {
+      "source": "Plume Material Texture Parameter",
+      "context": "rocks::PlumeMaterialTextureParameter DisplayName"
     },
     "ab3baf08-6d11-fa6f-c353-04fcdb23c5b6": {
       "source": "Id",
@@ -808,6 +1172,10 @@
       "source": "Emitter Update",
       "context": "rocks::PlumeEmitterVersion::emitterUpdate DisplayName"
     },
+    "abd47119-7c52-e566-6c0f-c983f19c9a9a": {
+      "source": "Static Value",
+      "context": "rocks::PlumeMaterialStaticBoolParameter::staticValue DisplayName"
+    },
     "ace1aa45-ce60-4d69-5e15-ccc5be95b5e7": {
       "source": "Pre Dependency",
       "context": "rocks::PlumeModuleDependencyType::PreDependency DisplayName"
@@ -816,17 +1184,37 @@
       "source": "Description",
       "context": "rocks::PlumeModuleDependency::description DisplayName"
     },
+    "ae7e7517-9671-bfdc-7356-b9e0bb6bc3c6": {
+      "source": "Material User Param Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::materialUserParamBinding DisplayName"
+    },
     "aecc5134-386c-fc9f-0d2f-0b377e72e9af": {
       "source": "Description",
       "context": "rocks::PlumeScriptVersion::description DisplayName"
+    },
+    "af0d1324-4962-5e8d-85cc-601d042cef03": {
+      "source": "Sprite Alignment Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::spriteAlignmentBinding DisplayName"
     },
     "af978abc-052a-be24-8158-723749535d2e": {
       "source": "Menu Sort Order",
       "context": "rocks::PlumeParameterLibrary::menuSortOrder DisplayName"
     },
+    "afd5f04b-9491-0fa3-82cd-6fb5601b9fac": {
+      "source": "Cutout Vertices",
+      "context": "rocks::PlumeSpriteRendererProperties::cutoutVertices DisplayName"
+    },
     "b09122e1-b394-527e-bff6-ffc79c0ac1d2": {
       "source": "Input Renames",
       "context": "rocks::PlumeScriptVersion::inputRenames DisplayName"
+    },
+    "b12345e8-4257-0d7a-130e-4ab6843add45": {
+      "source": "Plume Renderer Motion Vector Setting",
+      "context": "rocks::PlumeRendererMotionVectorSetting DisplayName"
+    },
+    "b1352aa0-f36a-cef9-c5f6-58e816db2dc4": {
+      "source": "Enable Camera Distance Culling",
+      "context": "rocks::PlumeSpriteRendererProperties::enableCameraDistanceCulling DisplayName"
     },
     "b1a352de-d5d3-4aac-ecd4-13c1a0353670": {
       "source": "Description",
@@ -843,6 +1231,10 @@
     "b30f74aa-be65-55fd-4063-33f916b1d342": {
       "source": "Fixed",
       "context": "rocks::PlumeBoundsMode::Fixed DisplayName"
+    },
+    "b357fc17-fd9a-d5f5-b6ca-7ff20364eb99": {
+      "source": "Plume Attribute Binding",
+      "context": "rocks::PlumeAttributeBinding DisplayName"
     },
     "b3a5816c-b7a1-66db-417f-930d47040aa1": {
       "source": "Gpu",
@@ -871,6 +1263,18 @@
     "b6c0db5a-b5cc-eeda-93fd-111fd70e7499": {
       "source": "Parent at Last Merge",
       "context": "rocks::PlumeEmitterVersion::parentAtLastMerge DisplayName"
+    },
+    "b76ad692-903f-ceb0-85c4-ceaa5b058ab7": {
+      "source": "Cutout Texture",
+      "context": "rocks::PlumeSpriteRendererProperties::cutoutTexture DisplayName"
+    },
+    "b8380444-fdbf-fc65-be24-1d3ac829a93a": {
+      "source": "Opacity Source Mode",
+      "context": "rocks::PlumeSpriteRendererProperties::opacitySourceMode DisplayName"
+    },
+    "b83dde7e-a230-6619-44c7-13d51ad89ea3": {
+      "source": "Sprite Size Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::spriteSizeBinding DisplayName"
     },
     "b89aa6ee-4b07-c9cd-66f4-ba377c974fa9": {
       "source": "Desired Age",
@@ -908,13 +1312,25 @@
       "source": "Plume Cook Options",
       "context": "rocks::PlumeCookOptions DisplayName"
     },
+    "bedb5c37-b4b1-d2d3-3723-34859611692e": {
+      "source": "Plume Renderer Material Parameters",
+      "context": "rocks::PlumeRendererMaterialParameters DisplayName"
+    },
     "c04ce751-1f27-3335-b8f7-a62edca222cc": {
       "source": "Plume Warmup",
       "context": "rocks::PlumeWarmup DisplayName"
     },
+    "c109a072-167d-f151-c5bd-227fb7df8ee0": {
+      "source": "Renderer Visibility Tag Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::rendererVisibilityTagBinding DisplayName"
+    },
     "c1a6c45c-1a4d-0144-2137-7d7b44050f28": {
       "source": "Lwc Tile Update Mode",
       "context": "rocks::PlumeSystem::lwcTileUpdateMode DisplayName"
+    },
+    "c251f43d-d1e0-ea38-f261-a87ba471beab": {
+      "source": "Remove Hmd Roll in Vr",
+      "context": "rocks::PlumeSpriteRendererProperties::removeHmdRollInVr DisplayName"
     },
     "c32683a3-a515-b816-b623-e111d18dbc22": {
       "source": "Translucency Sort Distance Offset",
@@ -932,6 +1348,10 @@
       "source": "Interpolated Spawn",
       "context": "rocks::PlumeEmitterVersion::interpolatedSpawn DisplayName"
     },
+    "c4727afd-6ebd-89fa-9759-15ab78422a0d": {
+      "source": "Plume Binding Source",
+      "context": "rocks::PlumeBindingSource DisplayName"
+    },
     "c490c962-556a-4a92-ac4d-f1f179e0830d": {
       "source": "Promote to Top in Add Menus",
       "context": "rocks::PlumeParameterLibrary::promoteToTopInAddMenus DisplayName"
@@ -939,6 +1359,10 @@
     "c4af61ad-51de-c3a8-1bd7-c97fc7aae218": {
       "source": "Bit 8",
       "context": "rocks::PlumeStencilWriteMask::Bit8 DisplayName"
+    },
+    "c4bb6ad5-bd87-4b72-f7ab-2a56d2bcf17c": {
+      "source": "Plume Material Vector Parameter",
+      "context": "rocks::PlumeMaterialVectorParameter DisplayName"
     },
     "c4d255b8-8aea-9901-c6f5-ff2a740735e3": {
       "source": "Exposed Version",
@@ -956,9 +1380,25 @@
       "source": "Parameter Objects",
       "context": "rocks::PlumeParameterCollection::parameterObjects DisplayName"
     },
+    "c6218a30-0ced-f512-02b8-12b027469480": {
+      "source": "Gpu Translucent Latency",
+      "context": "rocks::PlumeSpriteRendererProperties::gpuTranslucentLatency DisplayName"
+    },
     "c628aa40-b738-5bed-3137-4a4fdb546a44": {
       "source": "Max Pool Size",
       "context": "rocks::PlumeSystem::maxPoolSize DisplayName"
+    },
+    "c63aa554-92c4-2303-4a92-92c719178fbe": {
+      "source": "Source Mode",
+      "context": "rocks::PlumeSpriteRendererProperties::sourceMode DisplayName"
+    },
+    "c7036ee6-d595-0565-7ec0-948212a1fe76": {
+      "source": "Project Default",
+      "context": "rocks::PlumeGpuTranslucentLatency::ProjectDefault DisplayName"
+    },
+    "c7cf2c4a-0557-d94f-5835-06539a1b45da": {
+      "source": "Sort Only when Translucent",
+      "context": "rocks::PlumeSpriteRendererProperties::sortOnlyWhenTranslucent DisplayName"
     },
     "c803dce4-eaaa-3479-0e34-cea87ffbb6b0": {
       "source": "Programmable",
@@ -976,9 +1416,25 @@
       "source": "Smallest",
       "context": "rocks::PlumeNumericOutputTypeSelection::Smallest DisplayName"
     },
+    "cb40782f-8d9c-b4cd-e05f-3f2cc8b5c779": {
+      "source": "Green Channel",
+      "context": "rocks::PlumeCutoutOpacitySource::GreenChannel DisplayName"
+    },
     "cb7701a8-5887-7121-27ee-8513eb25a5c6": {
       "source": "Plume Interpolated Spawn Mode",
       "context": "rocks::PlumeInterpolatedSpawnMode DisplayName"
+    },
+    "cb836cce-82b4-b78a-f688-8a0c62d1d289": {
+      "source": "Position Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::positionBinding DisplayName"
+    },
+    "cbc1493e-8518-9030-0255-b164a649903a": {
+      "source": "Plume Renderer Source Mode",
+      "context": "rocks::PlumeRendererSourceMode DisplayName"
+    },
+    "cc9bf6b0-6f5e-139c-8a8d-4c8ef7374f9c": {
+      "source": "Dynamic Material 3Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::dynamicMaterial3Binding DisplayName"
     },
     "cdeab372-3bf6-949d-4ae0-7b3ee0e4a7d7": {
       "source": "Change Note",
@@ -991,6 +1447,22 @@
     "ce2b1052-0e2a-b498-6fe8-dabf945fa5b6": {
       "source": "Custom Depth Stencil Write Mask",
       "context": "rocks::PlumeRenderOverrides::customDepthStencilWriteMask DisplayName"
+    },
+    "ce8d9453-e8c3-3606-b007-584f3d6d2c0a": {
+      "source": "Max Camera Distance",
+      "context": "rocks::PlumeSpriteRendererProperties::maxCameraDistance DisplayName"
+    },
+    "ceb32971-e6a2-6eb6-077e-9eec5a8f7b97": {
+      "source": "Default",
+      "context": "rocks::PlumeSortPrecision::Default DisplayName"
+    },
+    "cef77f0a-f6df-a33c-64b3-316a1e4e5738": {
+      "source": "Automatic",
+      "context": "rocks::PlumeSpriteAlignment::Automatic DisplayName"
+    },
+    "cf5a58ee-ce29-8da5-b599-320b9f788911": {
+      "source": "Material Parameter Name",
+      "context": "rocks::PlumeMaterialAttributeBinding::materialParameterName DisplayName"
     },
     "cf8b4ac5-edd9-7852-a211-c72175f32be4": {
       "source": "From",
@@ -1016,13 +1488,25 @@
       "source": "Default Mode",
       "context": "rocks::PlumeScriptVariable::defaultMode DisplayName"
     },
+    "d43437c3-06f1-ac4f-925b-2263490c16e4": {
+      "source": "Color Brightness",
+      "context": "rocks::PlumeCutoutOpacitySource::ColorBrightness DisplayName"
+    },
     "d6bf5b17-7cd5-f687-be0c-f345d19db22b": {
       "source": "Low",
       "context": "rocks::PlumeScaleUpdateFrequency::Low DisplayName"
     },
+    "d6c110af-283b-e197-f5f3-fd23744ffac8": {
+      "source": "Velocity Binding",
+      "context": "rocks::PlumeSpriteRendererProperties::velocityBinding DisplayName"
+    },
     "d6fadd40-a686-92b2-125f-447628c9c319": {
       "source": "Visibility",
       "context": "rocks::PlumeChannel::visibility DisplayName"
+    },
+    "d7444738-e1e0-ff48-fac3-ff2a28308512": {
+      "source": "Auto Detect",
+      "context": "rocks::PlumeRendererMotionVectorSetting::AutoDetect DisplayName"
     },
     "d7898b2f-7de4-c30f-ce01-44604b3ced06": {
       "source": "Custom",
@@ -1040,9 +1524,17 @@
       "source": "Versions",
       "context": "rocks::PlumeEmitter::versions DisplayName"
     },
+    "d7fe7383-e4ac-1165-22fa-58964df4a99b": {
+      "source": "Immediate",
+      "context": "rocks::PlumeGpuTranslucentLatency::Immediate DisplayName"
+    },
     "d871fd53-86d9-243a-0609-2f01cfb30242": {
       "source": "Spawn Only",
       "context": "rocks::PlumeScaleUpdateFrequency::SpawnOnly DisplayName"
+    },
+    "d8aec8eb-c4be-0fa8-251c-1cfbe43d4d75": {
+      "source": "Static Variable Name",
+      "context": "rocks::PlumeMaterialStaticBoolParameter::staticVariableName DisplayName"
     },
     "da3aa590-2101-2279-4a15-ab25f449116f": {
       "source": "Disable Debug Switches",
@@ -1055,6 +1547,26 @@
     "da568c87-694e-a47c-c856-e2a0031e892f": {
       "source": "Is Static",
       "context": "rocks::PlumeStoredParameter::isStatic DisplayName"
+    },
+    "da9355e3-720e-ae31-26f4-5128d01b6863": {
+      "source": "Explicit Emitter",
+      "context": "rocks::PlumeBindingSource::ExplicitEmitter DisplayName"
+    },
+    "dc25e951-e515-f7e3-16e7-52400e424add": {
+      "source": "Eight",
+      "context": "rocks::PlumeCutoutVertexCount::Eight DisplayName"
+    },
+    "dc8c5cd5-66a1-0835-d00e-09b2b37abb0b": {
+      "source": "Include in Hit Proxy",
+      "context": "rocks::PlumeSpriteRendererProperties::includeInHitProxy DisplayName"
+    },
+    "dd6803e9-76f6-e4b2-fdb8-63826532be56": {
+      "source": "Plume Pixel Coverage Mode",
+      "context": "rocks::PlumePixelCoverageMode DisplayName"
+    },
+    "dddca349-fd98-92ae-67bf-50265371b12d": {
+      "source": "Material Parameter Name",
+      "context": "rocks::PlumeMaterialScalarParameter::materialParameterName DisplayName"
     },
     "dde79cce-7778-9fc9-de56-b403bbe6f877": {
       "source": "Category",
@@ -1080,6 +1592,10 @@
       "source": "Kill",
       "context": "rocks::PlumeCullReaction::Kill DisplayName"
     },
+    "e2e6e6d1-c539-471a-5b33-091fbe870d2f": {
+      "source": "Pixel Coverage Blend",
+      "context": "rocks::PlumeSpriteRendererProperties::pixelCoverageBlend DisplayName"
+    },
     "e325d9e8-9dec-c3eb-cffd-ed18c4bd3d6a": {
       "source": "Versioning Enabled",
       "context": "rocks::PlumeScript::versioningEnabled DisplayName"
@@ -1096,9 +1612,21 @@
       "source": "Random Seed",
       "context": "rocks::PlumeEmitterVersion::randomSeed DisplayName"
     },
+    "e4ba9c40-cd23-ef50-bebb-65d8c7952e85": {
+      "source": "Plume Material Scalar Parameter",
+      "context": "rocks::PlumeMaterialScalarParameter DisplayName"
+    },
     "e58cbd78-8ed2-8f92-ef1f-e153764c36b0": {
       "source": "Name",
       "context": "rocks::PlumeChannelVariable::name DisplayName"
+    },
+    "e5b5d752-9107-2890-7c6b-3e50dc4804a3": {
+      "source": "Plume Cutout Vertex Count",
+      "context": "rocks::PlumeCutoutVertexCount DisplayName"
+    },
+    "e740dae4-5e9a-8d72-402e-2830a92e3a0c": {
+      "source": "Custom Facing Vector",
+      "context": "rocks::PlumeSpriteFacing::CustomFacingVector DisplayName"
     },
     "e8f29604-a9f5-d2ef-31ee-f68afbaba967": {
       "source": "Plume Renderer Properties",
@@ -1123,6 +1651,10 @@
     "e9b5cd78-c485-003b-334b-96c01a803a1a": {
       "source": "Graph",
       "context": "rocks::PlumeEmitterVersion::graph DisplayName"
+    },
+    "ea15ec20-819c-b850-8490-03dd8c3ac4e9": {
+      "source": "Alpha Threshold",
+      "context": "rocks::PlumeSpriteRendererProperties::alphaThreshold DisplayName"
     },
     "ea3c60f3-ed92-8372-c51a-0761a6900120": {
       "source": "Bit 64",
@@ -1152,6 +1684,10 @@
       "source": "Plume Significance",
       "context": "rocks::PlumeSignificance DisplayName"
     },
+    "eeb96669-c6c6-d59d-72c3-c9b90c40e86f": {
+      "source": "Min Facing Camera Blend Distance",
+      "context": "rocks::PlumeSpriteRendererProperties::minFacingCameraBlendDistance DisplayName"
+    },
     "eee847dc-e305-cd8d-19ba-9e9c2933792e": {
       "source": "Rebase or Reset Simulation",
       "context": "rocks::PlumeLwcTileUpdateMode::RebaseOrResetSimulation DisplayName"
@@ -1159,6 +1695,10 @@
     "ef7af372-1f06-2575-e490-2f49af24aaf2": {
       "source": "Enabled",
       "context": "rocks::PlumeEmitterSlot::enabled DisplayName"
+    },
+    "ef8fa8e0-3af3-6b04-be6e-e812b53743df": {
+      "source": "Min Camera Distance",
+      "context": "rocks::PlumeSpriteRendererProperties::minCameraDistance DisplayName"
     },
     "efc90ca4-d8d6-a335-73b2-c4478f70eef8": {
       "source": "All",
@@ -1180,6 +1720,14 @@
       "source": "Spawn",
       "context": "rocks::PlumeModuleDependencyUsage::Spawn DisplayName"
     },
+    "f324aaed-093f-d181-21ae-fe1924920f37": {
+      "source": "Value",
+      "context": "rocks::PlumeMaterialVectorParameter::value DisplayName"
+    },
+    "f3e7a900-60f6-519c-0ba8-a582fc691a38": {
+      "source": "Approximate",
+      "context": "rocks::PlumeRendererMotionVectorSetting::Approximate DisplayName"
+    },
     "f46cf651-0be5-4386-e42a-cf2847628c0a": {
       "source": "Dynamic",
       "context": "rocks::PlumeBoundsMode::Dynamic DisplayName"
@@ -1191,6 +1739,10 @@
     "f5875caa-36fd-4332-7438-3b34a6ef81f5": {
       "source": "Overrides",
       "context": "rocks::PlumeParameterCollectionInstance::overrides DisplayName"
+    },
+    "f590920a-77ea-96ff-1c81-2bff407b2b4d": {
+      "source": "Motion Vector Setting",
+      "context": "rocks::PlumeRendererProperties::motionVectorSetting DisplayName"
     },
     "f6584a73-f49f-9b88-fcb0-190db2f3820d": {
       "source": "Local Space",
@@ -1208,6 +1760,14 @@
       "source": "Analytic",
       "context": "rocks::PlumeEmitterMode::Analytic DisplayName"
     },
+    "faf2bc01-dc13-199e-1df6-9946f6a1d3c5": {
+      "source": "Custom Alignment",
+      "context": "rocks::PlumeSpriteAlignment::CustomAlignment DisplayName"
+    },
+    "fb284cc2-c019-d0f2-182a-2f2e00f98ca2": {
+      "source": "Type",
+      "context": "rocks::PlumeAttributeBinding::type DisplayName"
+    },
     "fc74f74c-4fb7-78d8-32ab-79ee2ce70dd8": {
       "source": "Frame Count",
       "context": "rocks::PlumeRecording::frameCount DisplayName"
@@ -1215,6 +1775,10 @@
     "fd2a8a4b-204c-9306-cf77-9a4007e14856": {
       "source": "Plume Render Overrides",
       "context": "rocks::PlumeRenderOverrides DisplayName"
+    },
+    "fd2ccbf6-75e6-4fbb-02ec-4c07fbb1902e": {
+      "source": "Plume Cutout Opacity Source",
+      "context": "rocks::PlumeCutoutOpacitySource DisplayName"
     },
     "fd41ad0b-791b-5b90-15ac-d6734f543885": {
       "source": "Plume Parameter Library",
@@ -1231,6 +1795,14 @@
     "ff23f05d-33d5-f689-caed-6e11a1a55b14": {
       "source": "Automatic Estimate",
       "context": "rocks::ParticleAllocationMode::AutomaticEstimate DisplayName"
+    },
+    "ff9e2ef5-7ae8-0daa-bfbc-697e910874a7": {
+      "source": "Texture Parameters",
+      "context": "rocks::PlumeRendererMaterialParameters::textureParameters DisplayName"
+    },
+    "ffe34217-4f02-50b0-e944-6deac749feaf": {
+      "source": "View Distance",
+      "context": "rocks::PlumeSortMode::ViewDistance DisplayName"
     }
   }
 }

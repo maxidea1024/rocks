@@ -111,10 +111,10 @@ public:
         return false;
     }
 
-    // 참이면 Tick하지 않는 편집 World에서도 OnTick을 받는다(UE IsTickableInEditor — Docs/Design/
-    // EngineRuntime 16.9절 ERD203): World::UpdateEditorFrame이 프레임마다 시스템 상태를 다시 보내기
-    // 앞에 부른다. IsTickable도 참이어야 한다. 게임플레이를 진행하지 않고 화면에 보일 것을 맞추는
-    // subsystem만 켠다. 초기화 뒤 바뀌지 않아야 한다.
+    // 참이면 Tick하지 않는 편집 World에서도 UpdateEditorFrame마다 OnTick을 받는다(UE
+    // IsTickableInEditor — Docs/Design/EngineRuntime 16.9절 ERD202). IsTickable도 참이어야 한다.
+    // 게임플레이를 진행하지 않고 화면에 보일 것을 맞추는 subsystem만 켠다. 초기화 뒤 바뀌지 않아야
+    // 한다.
     virtual bool TickInEditor() const noexcept {
         return false;
     }
@@ -253,7 +253,7 @@ struct SpawnParams {
     // 담긴다. 편집 World에는 게임 중이 없으므로 보지 않는다.
     bool spawnedDuringPlay = false;
     // 참이면 어느 종류의 World에서든 저장하지 않는 Actor다(UE RF_Transient — Docs/Design/
-    // EngineRuntime 17.3절 ERD204): Runtime 출처와 Level::SpawnedActors라 레벨 저장과 Tryout 복사가
+    // EngineRuntime 17.3절 ERD209): Runtime 출처와 Level::SpawnedActors라 레벨 저장과 Tryout 복사가
     // 부분 트리째 뺀다. 엔진이 다른 데이터에서 만들어 내는 Actor(지형의 grass)에 쓴다. 게임 중
     // Spawn 순번을 쓰지 않으므로 만드는 때가 달라져도 다른 Actor의 난수 seed가 바뀌지 않는다.
     // entityGuid와 함께 줄 수 없다(InvalidArgument).
@@ -1210,10 +1210,9 @@ public:
     // 진행한 뒤(LastStep이 그 계획이 된다 — view delta·시간의 소스) Tick과 같은 순서로 미룬 편집
     // 효과 → 넘긴 지연 변경 → TickInEditor인 subsystem의 OnTick → 시스템 상태 다시 보내기 → 대기
     // 중인 파괴 정리를 한다. Tick 함수·고정 스텝·물리는 하지 않는다(고정 스텝 수는 계획에 남지만
-    // 돌리지 않는다). 호스트가 장면을 그리기 직전
-    // 프레임마다 앞 프레임과의 실제 시간 차를 넘겨 부른다. 오류는 Settle 진입과 같다:
-    // Tick·hook·스크립트 진입 안 Busy, Created InvalidArgument, 종료 이후 ShuttingDown. 음수·비유한
-    // delta는 InvalidArgument이고 시계와 대기열은 그대로다.
+    // 돌리지 않는다). 호스트가 장면을 그리기 직전 프레임마다 앞 프레임과의 실제 시간 차를 넘겨
+    // 부른다. 오류는 Settle 진입과 같다: Tick·hook·스크립트 진입 안 Busy, Created InvalidArgument,
+    // 종료 이후 ShuttingDown. 음수·비유한 delta는 InvalidArgument이고 시계와 대기열은 그대로다.
     //
     // 사용 예:
     //   if (auto updated = world.UpdateEditorFrame(frameSeconds); !updated) {
@@ -2749,7 +2748,7 @@ public:
     }
 
     // 마지막으로 그린 프레임에서 이 World를 본 카메라들의 world 위치(cm)다(UE UWorld::
-    // ViewLocationsRenderedLastFrame — Docs/Design/EngineRuntime 43.12절 ERD202). 카메라 둘레에
+    // ViewLocationsRenderedLastFrame — Docs/Design/EngineRuntime 43.12절 ERD208). 카메라 둘레에
     // 만들고 버리는 시스템(지형의 grass)이 게임 화면과 에디터 viewport를 같은 길로 본다. 아직
     // 그리지 않았으면 비어 있고, 그리기를 멈추면 마지막 값이 남는다. 다음 SetViewLocations까지
     // 유효하다.
@@ -3632,8 +3631,10 @@ private:
     Result<LevelAdoption> AdoptLevelInternal(RootRef<Object>&& loaded,
                                              LevelAdoptOptions&& options) noexcept;
     // tickable WorldSubsystem의 OnTick을 부른다(엔진 단계 TickableSubsystems의 World 부분).
-    // editorFrame이면 TickInEditor인 것만 부른다(UpdateEditorFrame).
-    void RunTickableSubsystems(const TickPhaseFrame& frame, bool editorFrame) noexcept;
+    void RunTickableSubsystems(const TickPhaseFrame& frame) noexcept;
+    // 편집 프레임에 TickInEditor인 Subsystem만 돌린다(UpdateEditorFrame).
+    void RunEditorTickableSubsystems() noexcept;
+    void TickSubsystem(WorldSubsystem& subsystem, const TickPhaseFrame& frame) noexcept;
     // World API 밖에서 파괴(RequestDestroy·Object::Destroy)된 Actor·Component·Level을 찾아 World
     // 파괴로 돌린다(Actor는 DestroyActor, Component는 파괴 큐, Level은 DestroyLevel — 영구 Level은
     // Fatal). 하나라도 있으면 참.

@@ -108,6 +108,16 @@ void LineBatcher::DrawPoint(const Vec3d& position, Color color, float size,
     }
 }
 
+void LineBatcher::DrawTriangle(const Vec3d& a, const Vec3d& b, const Vec3d& c, Color color,
+                               DebugDepthGroup depthGroup, float lifeTime,
+                               uint32 batchId) noexcept {
+    if (triangles_.Size() >= LineBatcherMaxTriangles ||
+        !triangles_.TryPushBack(
+            BatchedTriangle{a, b, c, color, lifeTime, depthGroup, batchId, CurrentFrame()})) {
+        ReportLimit("triangles");
+    }
+}
+
 void LineBatcher::DrawMesh(Span<const Vec3d> vertices, Span<const int32> indices, Color color,
                            DebugDepthGroup depthGroup, float lifeTime, uint32 batchId) noexcept {
     if (indices.Size() % LineBatcherTriangleCorners != 0) {

@@ -1313,7 +1313,7 @@ TEST(LevelEditing_SaveLevelCopy) {
         SpawnParams inMain;
         inMain.level = mainLevel;
         REQUIRE(world->SpawnActor<SaveActor>(inMain));
-        // 저장하지 않는 Actor(엔진 런타임 17.3절 ERD204)와 그 Component는 저장과 사본 어디에도 들지
+        // 저장하지 않는 Actor(엔진 런타임 17.3절 ERD209)와 그 Component는 저장과 사본 어디에도 들지
         // 않는다. 아래의 Actor 수가 그것을 센다.
         SpawnParams generated = inMain;
         generated.transient = true;

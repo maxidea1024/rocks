@@ -225,6 +225,14 @@ const SharedPtr<LinkService>& UiHostServices::Link() const noexcept {
     return link_;
 }
 
+void UiHostServices::SetAnnouncementService(SharedPtr<AnnouncementService> service) noexcept {
+    announcements_ = Move(service);
+}
+
+const SharedPtr<AnnouncementService>& UiHostServices::Announcements() const noexcept {
+    return announcements_;
+}
+
 void UiHostServices::SetWindowAttentionService(SharedPtr<WindowAttentionService> service) noexcept {
     attention_ = Move(service);
 }

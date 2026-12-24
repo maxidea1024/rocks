@@ -810,18 +810,46 @@ public:
     }
 
     void Broadcast(Args... args) const noexcept {
-        ++broadcasting_;
-        // 시작 시점의 항목만 호출한다. 추가는 뒤에 붙고 배열이 커져도 index로 다시 읽는다.
-        const usize count = entries_.Size();
-        for (usize index = 0; index < count; ++index) {
-            Entry* entry = entries_[index];
-            if (entry->id != 0) {
-                entry->delegate.ExecuteIfBound(args...);
+        Round(*this).Broadcast(args...);
+    }
+
+    // 만든 때의 항목만 부르는 발행이다. MulticastDelegate 여럿을 이어서 부를 때 먼저 만들어 두면,
+    // 앞의 대상이 뒤의 것에 추가한 항목이 이번 발행에 들지 않는다. 제거한 항목은 바로 빠진다. 살아
+    // 있는 동안은 owner의 Broadcast 중과 같다: 정리를 미루고, owner의 이동·파괴는 Fatal이다.
+    //
+    // 사용 예:
+    //   const FieldChanged::Round everyone(all_);
+    //   one_.Broadcast(id);        // 여기서 all_에 추가한 대상은
+    //   everyone.Broadcast(id);    // 부르지 않는다
+    class Round {
+    public:
+        explicit Round(const MulticastDelegate& owner) noexcept
+            : owner_(owner), count_(owner.entries_.Size()) {
+            ++owner_.broadcasting_;
+        }
+
+        ~Round() {
+            --owner_.broadcasting_;
+            owner_.CompactIfIdle();
+        }
+
+        Round(const Round&) = delete;
+        Round& operator=(const Round&) = delete;
+
+        // 추가는 뒤에 붙고 배열이 커져도 index로 다시 읽는다.
+        void Broadcast(Args... args) const noexcept {
+            for (usize index = 0; index < count_; ++index) {
+                Entry* entry = owner_.entries_[index];
+                if (entry->id != 0) {
+                    entry->delegate.ExecuteIfBound(args...);
+                }
             }
         }
-        --broadcasting_;
-        CompactIfIdle();
-    }
+
+    private:
+        const MulticastDelegate& owner_;
+        usize count_;
+    };
 
 private:
     struct Entry {

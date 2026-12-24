@@ -98,6 +98,32 @@ constinit NetStat StatReplEntriesSkipped{
     NetStatUnit::Count,
     "Received elements over the container limit, taken when sent again"};
 
+constinit NetStat StatReplInitialOverwritten{
+    "net.repl.initial_overwritten",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "First received values that the new object overwrote, written again"};
+
+constinit NetStat StatReplSuppressedNotifications{
+    "net.repl.suppressed_notifications",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Notifications lost because code changed an object while a received value was written"};
+
+constinit NetStat StatReplFinishFailed{
+    "net.repl.finish_failed", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Received objects and subobjects that failed to start"};
+
+constinit NetStat StatReplPreviousLost{
+    "net.repl.previous_lost", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Received values whose previous value could not be copied"};
+
 constinit NetStat StatReplLargeRecords{
     "net.repl.large_records", NetStatKind::Counter,
     NetStatScope::Host,       NetStatAlways,
@@ -148,21 +174,40 @@ constinit NetStat StatReplUnresolvedRefs{
     NetStatUnit::Count,         "Received references whose object does not exist here"};
 
 Result<void> TryRegisterNetReplicationStats() noexcept {
-    NetStat* const stats[] = {&StatQuantizeClamped,      &StatQuantizeRejected,
-                              &StatReplObjects,          &StatReplDirtyObjects,
-                              &StatReplQuantized,        &StatReplUnchanged,
-                              &StatReplMissedDirty,      &StatReplRecordsSent,
-                              &StatReplOversize,         &StatReplSlotsAwaitingReuse,
-                              &StatReplCreated,          &StatReplDestroyed,
-                              &StatReplCreateReplaced,   &StatReplDestroyUnknown,
-                              &StatReplDestroyIgnored,   &StatReplEpochSkipped,
-                              &StatReplApplyRetry,       &StatReplApplyRejected,
-                              &StatReplLargeRecords,     &StatReplDetached,
-                              &StatReplChecksumMismatch, &StatReplTokens,
-                              &StatReplTokenBytes,       &StatReplTokensFull,
-                              &StatReplUnresolvedRefs,   &StatReplLargeWaiting,
-                              &StatReplDeferred,         &StatReplApplyDropped,
-                              &StatReplEntriesSkipped,   &StatReplDetachedUnfinished};
+    NetStat* const stats[] = {&StatQuantizeClamped,
+                              &StatQuantizeRejected,
+                              &StatReplObjects,
+                              &StatReplDirtyObjects,
+                              &StatReplQuantized,
+                              &StatReplUnchanged,
+                              &StatReplMissedDirty,
+                              &StatReplRecordsSent,
+                              &StatReplOversize,
+                              &StatReplSlotsAwaitingReuse,
+                              &StatReplCreated,
+                              &StatReplDestroyed,
+                              &StatReplCreateReplaced,
+                              &StatReplDestroyUnknown,
+                              &StatReplDestroyIgnored,
+                              &StatReplEpochSkipped,
+                              &StatReplApplyRetry,
+                              &StatReplApplyRejected,
+                              &StatReplLargeRecords,
+                              &StatReplDetached,
+                              &StatReplChecksumMismatch,
+                              &StatReplTokens,
+                              &StatReplTokenBytes,
+                              &StatReplTokensFull,
+                              &StatReplUnresolvedRefs,
+                              &StatReplLargeWaiting,
+                              &StatReplDeferred,
+                              &StatReplApplyDropped,
+                              &StatReplEntriesSkipped,
+                              &StatReplDetachedUnfinished,
+                              &StatReplInitialOverwritten,
+                              &StatReplSuppressedNotifications,
+                              &StatReplFinishFailed,
+                              &StatReplPreviousLost};
     return NetStatRegistry::TryRegister(stats);
 }
 

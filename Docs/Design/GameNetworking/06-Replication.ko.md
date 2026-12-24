@@ -165,18 +165,18 @@ schema 내용:
 - 받는 쪽은 생성을 멱등으로 처리한다: 같은 index·generation의 생성 레코드가 다시 오면 spawn하지 않고 전체 상태 갱신으로 적용한다(손실로 판정된 패킷과 다시 보낸 패킷이 둘 다 도착한 경우). generation이 다르면 옛 객체를 파괴하고 새로 만든다(`net.repl.create_replaced` — 정상 흐름에서는 나지 않는다).
 - **생성 전송 중에 권한 측에서 파괴되면**: 생성 레코드가 한 번이라도 나갔으면 "파괴 전송 중"으로 넘어가 파괴 레코드를 확정될 때까지 보낸다(나간 생성이 도착했을 수 있다). 한 번도 나가지 않았으면 바로 "없음"이다.
 - 순서: 부모가 자식보다 먼저다. 한 패킷 안에서도, 패킷 사이에서도 부모가 "있음"이 아니면 자식의 생성을 싣지 않는다.
-- 클라이언트 처리: 지연 spawn → 초기 상태 적용 → spawn 완료 → 초기 통지 → (World가 BeginPlay를 지났으면) BeginPlay. **초기 통지**는 기본값과 다른 필드의 `OnReplicated`만 부른다(UE와 같은 순서다 — `EN/Private/DataChannel.cpp:3518, 3537`). 반영 hook과 변경 통지는 내지 않는다: 값이 spawn 완료 전에 들어가 있어 컴포넌트가 그 값으로 초기화되고, 새 객체에는 구독자가 없다. Sparks의 `Changed`도 그래서 초기 상태에는 가지 않는다(Sparks 14.3절). 정확한 자리는 7.11절 3단계다.
+- 클라이언트 처리: 지연 spawn → 초기 상태 적용 → spawn 완료 → 초기 통지 → (World가 BeginPlay를 지났으면) BeginPlay. **초기 통지**는 기본값과 다른 필드의 `OnReplicated`만 부른다(UE와 같은 순서다 — `EN/Private/DataChannel.cpp:3518, 3537`). 반영 hook과 변경 통지는 내지 않는다: 값이 spawn 완료 전에 들어가 있어 컴포넌트가 그 값으로 초기화되고, 새 객체에는 구독자가 없다. Sparks의 `Changed`도 그래서 초기 상태에는 가지 않는다(Sparks 14.3절). 정확한 자리는 7.11절 3단계다. 만들기를 끝내지 못한 객체(`OnAwake` 실패)는 버리고 다시 만들지 않는다. 레코드는 읽어서 버린다. `OnAwake`가 받은 값을 덮으면 다시 쓰고 통지까지 낸다(6.19절 "첫 값").
 - **파괴 레코드**: index, 사유(`Destroyed`·`OutOfScope`·`Detached`). 확정될 때까지 다시 싣는다. 받는 쪽은 모르는 index의 파괴 레코드를 무시한다(멱등 — 생성이 끝내 도착하지 않았거나 파괴가 두 번 온 경우. `net.repl.destroy_unknown`). 파괴 레코드는 길이가 고정이라 대상을 몰라도 건너뛸 수 있다.
   - `Destroyed`: 클라이언트도 파괴한다.
   - `OutOfScope`: 동적 객체는 클라이언트에서 지운다. `keepWhenOutOfScope`(레벨 배치 객체 포함)면 이 레코드를 보내지 않는다. 클라이언트 객체는 마지막 상태로 남고, 서버는 그 연결의 객체 레코드를 지우지 않고 **멈춤** 상태로 둔다(`sentRev`·`ackedRev`·객체 흐름 순번 유지). 다시 범위에 들면 생성 레코드 없이 그 사이의 변경만 보낸다. 멈춤 중에 서버에서 파괴되면 범위와 무관하게 `Destroyed` 레코드를 보낸다(클라이언트에 주인 없는 객체가 남지 않게).
   - `Detached`: 클라이언트 객체는 남고 갱신만 끊긴다.
 - `StopReplication(keepOnClients)`: 권한 측이 복제를 끊는다. `keepOnClients`면 클라이언트 객체는 남고 갱신만 끊긴다(UE `TearOff`). 지금 값을 마지막으로 보내고 그것이 확정된 뒤 `Detached`를 보낸다. 그 객체를 멈춰 둔 연결에는 값 없이 `Detached`만 보낸다(범위 밖의 값은 보내지 않는다). 남은 객체의 역할은 `Observing` 그대로이고 `IsNetDetached()`가 참이다. `HasAuthority()`는 거짓이다(6.14절 — UE와 다르다). 클라이언트가 그 객체에서 할 뒷정리는 `OnNetDetached` hook에 쓴다.
-- **에셋 대기**(클라이언트): 생성 레코드가 가리키는 에셋(prefab처럼 spawn에 필요한 것)이 아직 로드되지 않았으면 비동기 로드를 걸고 그 객체를 "에셋 대기"로 둔다. schema는 정적 표에 있으므로 그 객체의 레코드는 계속 읽을 수 있다. 그동안 상태는 저장소에만 쌓고, 붙어 온 RPC는 객체별 대기열(상한 32개 — 넘으면 비신뢰부터 버린다)에 둔다. 로드가 끝나면 다음 `NetReceive`에서 그 frame에 생긴 객체와 같은 틀로 처리한다(7.11절 3단계): 지연 spawn → 저장소의 최신 상태 쓰기 → spawn 완료 → 초기 통지 → BeginPlay → 대기 RPC 실행(쌓인 상태 전체가 초기 적용이다). `net.repl.asset_wait_warn`(기본 5 s)을 넘기면 에셋 이름과 함께 경고하고 계속 기다린다(`net.repl.asset_waiting`). 로드가 실패하면 오류를 남기고, 그 객체를 만들지 않은 채 레코드만 읽어서 버린다.
+- **에셋 대기**(클라이언트): 생성 레코드가 가리키는 에셋(prefab처럼 spawn에 필요한 것)이 아직 로드되지 않았으면 비동기 로드를 걸고 그 객체를 "에셋 대기"로 둔다. schema는 정적 표에 있으므로 그 객체의 레코드는 계속 읽을 수 있다. 그동안 상태는 저장소에만 쌓고, 붙어 온 RPC는 객체별 대기열(상한 32개 — 넘으면 비신뢰부터 버린다)에 둔다. 로드가 끝나면 다음 `NetReceive`에서 그 frame에 생긴 객체와 같은 틀로 처리한다(7.11절 3단계): 지연 spawn → 저장소의 최신 상태 쓰기 → spawn 완료 → 초기 통지 → BeginPlay → 대기 RPC 실행(쌓인 상태 전체가 초기 적용이다. BeginPlay와 RPC는 묶음이 끝난 뒤의 시작 처리에서 돈다 — 6.19절). `net.repl.asset_wait_warn`(기본 5 s)을 넘기면 에셋 이름과 함께 경고하고 계속 기다린다(`net.repl.asset_waiting`). 로드가 실패하면 오류를 남기고, 그 객체를 만들지 않은 채 레코드만 읽어서 버린다.
 - 큰 초기 상태는 3.7절의 길로 간다.
 
 ## 6.7 subobject
 
-- 루트 객체의 컴포넌트와 소유 객체 중 복제 필드나 RPC가 있는 것이 subobject다. 루트의 레코드 안에 하위 레코드로 실린다(subobject 번호 + 필드들).
+- 루트 객체의 컴포넌트와 소유 객체 중 복제 필드나 RPC가 있는 것이 subobject다. component는 저절로 더하고, component가 아닌 소유 객체는 게임이 이름을 대어 더한다(`ActorReplication::AddSubobject` — 6.23절). 루트의 레코드 안에 하위 레코드로 실린다(subobject 번호 + 필드들).
 - 기본 subobject(archetype·prefab에 있던 것)는 양쪽이 같은 순서로 갖고 있으므로 번호로 바로 묶는다. 순서는 archetype의 안정 순서다(schema 해시에 포함).
 - 실행 중에 더하고 빼는 것은 **구성**으로 싣는다: 남은 기본 subobject의 mask와, 더한 것의 목록(16 bit 직렬 번호, schema)이다. 받는 쪽은 자기 목록과 견주어 없는 것을 만들고 남는 것을 없앤다. 더함과 뺌을 따로 보내지 않으므로 레코드를 잃거나 겹쳐 받아도 마지막 구성과 같아진다(NWD66).
 - 뺀 기본 subobject의 자리는 비워 두고 다시 쓰지 않는다. 다시 붙이면 더한 것으로 간다. 한 타입의 부분이 모두 빠지면 그 타입에만 있던 필드 그룹 설정(6.10절)도 지운다. 부분(루트 포함)은 256개까지다.
@@ -235,7 +235,7 @@ schema 내용:
 
 | 타입 | 동작 | 참고 |
 | --- | --- | --- |
-| `NetArray<T>` | 원소마다 안정 ID를 갖는다. 추가·삭제·변경을 원소 단위로 보낸다. 순서는 보장하지 않는다(정렬 키를 원소에 둔다). 빼기는 마지막 원소와 바꾼다. 원소별 `OnAdded`·`OnChanged`·`OnRemoved` | UE Fast Array |
+| `NetArray<T>` | 원소마다 안정 ID를 갖는다. 추가·삭제·변경을 원소 단위로 보낸다. 순서는 보장하지 않는다(정렬 키를 원소에 둔다). 빼기는 마지막 원소와 바꾼다. 원소별 변경은 `NetElementChanges`로 한 번에 받는다(6.20절 — `NetList`·`NetMap`·`NetSet`도 같다) | UE Fast Array |
 | `NetList<T>` | 순서 있는 배열. ID가 순서대로 커지고 받는 쪽은 ID 순으로 놓는다. 뒤에 붙이기·빼기·한 칸 쓰기는 그 원소만 보낸다. 중간 삽입은 뒤 원소들이 새 ID를 받아 다시 나간다 | FishNet SyncList(연산 기록 방식은 쓰지 않는다 — 6.16절) |
 | `NetMap<K, V>`·`NetSet<T>` | 키가 곧 ID다 | FishNet SyncDictionary·SyncHashSet |
 | `NetTimer` | 시작 tick·길이·멈춤 여부만 복제한다. 남은 시간은 양쪽이 tick 시계로 계산한다 | FishNet SyncTimer |
@@ -264,7 +264,7 @@ enum class NetRole : uint8 {
 };
 ```
 
-- `HasAuthority()`(지금의 `GameplayWorldSubsystem::HasAuthority`를 객체 단위로 넓힌다): 권한 World(서버, 단독 실행)에서는 참이다. **클라이언트 World에서는 로컬 묶음만 참이다(NWD57).** 로컬 묶음은 서버에서 복제로 받은 것이 아니고, 루트 Actor와 그 component·소유 객체 어디에도 **복제 클래스**(복제 필드나 RPC가 있는 클래스 사슬)가 없는 묶음이다. 판정의 단위는 루트 Actor다: 묶음에 복제 클래스가 하나라도 있으면 Actor와 모든 component가 함께 거짓이다(복제 클래스 component 안에서 `Owner.HasAuthority()`를 물어도 자기와 같은 답이 나온다). 그래서 클라이언트 World에 있는 복제 클래스의 instance는 언제나 거짓이다: `StopReplication(keepOnClients)`로 남은 객체, 클라이언트가 로컬로 spawn한 복제 클래스 instance, 로컬 Actor에 붙인 복제 클래스 component(붙는 순간 그 Actor도 거짓이 된다)가 모두 그렇다. 뒤의 둘은 `IsNetLocal()`이 참이고 개발 빌드가 한 번 경고한다(`net.repl.local_replicated_class` — 오류로 막지는 않는다. 복제되지 않을 뿐 동작은 한다). 답이 타입 구성으로 정해지므로 권한 구역을 클래스 단위로 빼는 빌드(8.6절)와 빼지 않는 빌드의 동작이 같다. 클라이언트에서 권한 구역이 돌아야 하는 로컬 객체(미리보기, 연출)는 복제 클래스가 섞이지 않은 묶음으로 만든다.
+- `HasAuthority()`(지금의 `GameplayWorldSubsystem::HasAuthority`를 객체 단위로 넓힌다): 권한 World(서버, 단독 실행)에서는 참이다. **클라이언트 World에서는 로컬 묶음만 참이다(NWD57).** 로컬 묶음은 서버에서 복제로 받은 것이 아니고, 루트 Actor와 그 component·소유 객체 어디에도 **복제 클래스**(복제 필드나 RPC가 있는 클래스 사슬. 모든 Actor·component가 갖는 `Actor`·`Component` 자신의 복제 필드는 세지 않는다 — 6.22절)가 없는 묶음이다. 판정의 단위는 루트 Actor다: 묶음에 복제 클래스가 하나라도 있으면 Actor와 모든 component가 함께 거짓이다(복제 클래스 component 안에서 `Owner.HasAuthority()`를 물어도 자기와 같은 답이 나온다). 그래서 클라이언트 World에 있는 복제 클래스의 instance는 언제나 거짓이다: `StopReplication(keepOnClients)`로 남은 객체, 클라이언트가 로컬로 spawn한 복제 클래스 instance, 로컬 Actor에 붙인 복제 클래스 component(붙는 순간 그 Actor도 거짓이 된다)가 모두 그렇다. 뒤의 둘은 `IsNetLocal()`이 참이고 개발 빌드가 한 번 경고한다(`net.repl.local_replicated_class` — 오류로 막지는 않는다. 복제되지 않을 뿐 동작은 한다). 답이 타입 구성으로 정해지므로 권한 구역을 클래스 단위로 빼는 빌드(8.6절)와 빼지 않는 빌드의 동작이 같다. 클라이언트에서 권한 구역이 돌아야 하는 로컬 객체(미리보기, 연출)는 복제 클래스가 섞이지 않은 묶음으로 만든다.
 - `Controlling`은 서버가 정한다: 연결의 PlayerController가 Possess한 Pawn과, 게임이 그 연결에 조종을 맡긴 객체. 생성 레코드로 알리고, 바뀌면 그 연결에 처음부터 다시 보내는 갱신 레코드에 새 역할을 싣는다. 역할은 확정될 때까지 모든 갱신에 실린다.
 - UE의 `RemoteRole`은 두지 않는다. 서버에서 "이 객체를 조종하는 연결"은 `NetObjectRegistry::ControllerOf(객체)`로 얻는다.
 

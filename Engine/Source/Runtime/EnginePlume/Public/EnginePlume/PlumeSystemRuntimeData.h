@@ -8,7 +8,9 @@
 #include <Core/Text/String.h>
 #include <Core/TypeKey.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <EnginePlume/PlumeRuntimeSpriteRenderer.h>
 #include <EnginePlume/PlumeSystemRuntimeInput.h>
+#include <Plume/PlumeBoundsCalculator.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEmitterSimSettings.h>
 #include <Plume/PlumeSimUserParameter.h>
@@ -27,6 +29,7 @@ namespace rocks {
 // - emitters: 이미터 설정(slot 차례).
 // - userParameters: 값 타입 User 매개변수의 선언과 기본값(Object·DataPort는 PU7 — 건너뛴다).
 // - requireCurrentFrameData: 실효 phase 계산에 쓴다(거짓이면 ForceFirst — 8.22.6절).
+// - boundsCalculators·spriteRenderers: 렌더러에서 푼 경계 서술과 Sprite layout(10.12.5절).
 //
 // 사용 예(통지 안 — 보통은 ReadPlumeSystemRuntimeData가 한다):
 //   auto made = MakePlumeSystemRuntimeData(Move(compiled), input, allocator);
@@ -52,11 +55,16 @@ struct ROCKS_ENGINEPLUME_API PlumeSystemRuntimeData final : ComponentAssetShared
     // userParameters의 이름·값 원본이다(userParameters가 가리킨다).
     Array<String> userNames;
     Array<uint8> userBytes;
+    // 이미터마다 켜진 렌더러의 경계 계산 서술이다(Dynamic 경계 이미터만 — emitters[i].
+    // boundsCalculators가 가리킨다, 10.12.5절).
+    Array<Array<PlumeBoundsCalculator>> boundsCalculators;
+    // 켜진 이미터의 켜진 Sprite 렌더러다(이미터 slot → renderers 차례 — 10.12.5절).
+    Array<PlumeRuntimeSpriteRenderer> spriteRenderers;
 };
 
 // 읽은 컴파일 결과와 자산 필드로 공유 실행 데이터를 만든다(8.22.4절 변환 테이블). 자산 관리자 없이
-// 부를 수 있는 순수 변환이다. 경고(객체 User 값, 렌더러 경계 계산 없는 Dynamic 경계 이미터 —
-// 렌더러는 PU6)는 여기서 한 번 낸다.
+// 부를 수 있는 순수 변환이다. 경고(객체 User 값, 켜진 렌더러가 경계 서술을 내지 않는 Dynamic 경계
+// 이미터, Sprite binding 타입 불일치)는 여기서 한 번 낸다.
 //
 // 사용 예:
 //   auto made = MakePlumeSystemRuntimeData(Move(compiled), input, allocator);
@@ -66,7 +74,8 @@ struct ROCKS_ENGINEPLUME_API PlumeSystemRuntimeData final : ComponentAssetShared
 // 수(= slot 수)와 compiled 이미터 수가 다름·찾지 못한 판(nullptr) CorruptData, 시스템
 // 또는 이미터 fixedBounds가 min > max·비유한 InvalidArgument, fixedTick 비유한·warmup 수 음수·
 // warmup 간격 비유한 InvalidArgument, User 매개변수 저장 형식 오류(LoadPlumeParameters와 같은
-// 코드 — 모르는 타입 NotFound, 크기·값 CorruptData, 중복 AlreadyExists 등), 할당 실패
+// 코드 — 모르는 타입 NotFound, 크기·값 CorruptData, 중복 AlreadyExists 등), emitterRenderers가
+// 비었는데 판에 렌더러가 있음·수가 slot 수와 다름·null 렌더러 InvalidArgument, 할당 실패
 // OutOfMemory.
 ROCKS_ENGINEPLUME_API Result<SharedPtr<PlumeSystemRuntimeData>>
 MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled, const PlumeSystemRuntimeInput& input,

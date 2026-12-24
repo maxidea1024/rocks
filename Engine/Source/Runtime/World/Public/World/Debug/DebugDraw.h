@@ -11,6 +11,8 @@
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Text/StringView.h>
+#include <World/Debug/DebugText.h>
 #include <World/Debug/LineBatcher.h>
 
 // World 디버그 그리기 함수다(Docs/Design/Renderer 39.5d절 RS13d1 — UE DrawDebugHelpers.h).
@@ -23,7 +25,8 @@
 //   그려진다.
 // - World에 LineBatchSubsystem이 없거나 ROCKS_DEBUG_DRAWING이 0(Release 게임 빌드)이면 아무것도
 //   그리지 않는다(UE는 빈 inline이고 Rocks는 함수 호출만 남는다).
-// - 문자열·canvas·float history·spline은 아직 없다(글꼴 FT3·canvas 뒤).
+// - 글자는 DrawDebugString이다(Docs/Design/EngineRuntime 45장). canvas·float history·spline은 아직
+//   없다.
 //
 // 사용 예(게임 코드):
 //   DrawDebugLine(world, start, end, Color::Red());                       // 이 프레임만
@@ -37,6 +40,20 @@ namespace rocks {
 class World;
 
 ROCKS_WORLD_API void FlushPersistentDebugLines(World& world) noexcept;
+
+// 월드의 한 자리에 글자를 띄운다(Docs/Design/EngineRuntime 45장 — UE DrawDebugString). 그 자리가
+// 글자의 왼쪽 위다. options 없이 부르면 흰색이고 FlushDebugStrings까지 남는다. text가 비면 같은
+// Actor(없으면 Actor 없이 넣은 글자)의 글자를 모두 지운다. 매 프레임 부르는 코드는 duration을 0으로
+// 준다. 잘못된 값이거나 상한을 넘거나 World에 DebugTextSubsystem이 없으면 넣지 않는다.
+//
+// 사용 예:
+//   DrawDebugString(world, location, "Spawn point");
+//   DrawDebugString(world, offset, "Stunned", {.baseActor = enemy, .duration = 2.0f});
+ROCKS_WORLD_API void DrawDebugString(World& world, const Vec3d& location, StringView text) noexcept;
+ROCKS_WORLD_API void DrawDebugString(World& world, const Vec3d& location, StringView text,
+                                     const DebugTextOptions& options) noexcept;
+// 글자를 모두 지운다(UE FlushDebugStrings).
+ROCKS_WORLD_API void FlushDebugStrings(World& world) noexcept;
 
 ROCKS_WORLD_API void DrawDebugLine(World& world, const Vec3d& start, const Vec3d& end, Color color,
                                    bool persistent = false, float lifeTime = -1.0f,

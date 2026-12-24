@@ -38,6 +38,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeAttributeBinding::rootName",
+      "id": "29cf26ffbcb9451e96f778440eecb09a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeAttributeBinding::source",
+      "id": "3281e4d838674e498e4138fa6b5eb516",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeAttributeBinding::type",
+      "id": "13678643defe4910b97a6bc1cd320dbc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeChannel::enforceTickGroupReadWriteOrder",
       "id": "b54b82b964734739857f7aa50321dc17",
       "aliases": [],
@@ -570,6 +591,97 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeMaterialAttributeBinding::childVariableName",
+      "id": "5c6b6b5361f64e889ca1c87d30a514a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMaterialAttributeBinding::materialParameterName",
+      "id": "4e0212f2a725440fbb2151e6f3b9d38f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMaterialAttributeBinding::variableName",
+      "id": "74c4c49aa162424eb3c506ada1738a1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMaterialAttributeBinding::variableType",
+      "id": "8e1a415563774194915bce5b75b37aed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMaterialScalarParameter::materialParameterName",
+      "id": "5d8033f90ef347669cf1c735492b57f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMaterialScalarParameter::value",
+      "id": "f34b5f0525904199b8574fcbf4a225ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMaterialStaticBoolParameter::materialParameterName",
+      "id": "bb9324061a604816b69e35c860c6234e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMaterialStaticBoolParameter::staticValue",
+      "id": "0d30a0a2a218432c8f71439b11d999d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMaterialStaticBoolParameter::staticVariableName",
+      "id": "998036d032a141f39d92cb1f37da3bcd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMaterialTextureParameter::materialParameterName",
+      "id": "f772b2167d574438b7e285023e34472e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMaterialTextureParameter::texture",
+      "id": "89ae9be703434062b5ac41cc8e1aa43e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMaterialVectorParameter::materialParameterName",
+      "id": "578b7dd6634a4e938589b6fc5fd1b8f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMaterialVectorParameter::value",
+      "id": "1ab2f6333bc0462eb8ae5da1508ff4c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeModuleDependency::description",
       "id": "bc0b309e74ea48eaab2453055803abef",
       "aliases": [],
@@ -787,8 +899,78 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeRendererMaterialParameters::attributeBindings",
+      "id": "7aad15e5bed94ea984dcbad75345fcef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRendererMaterialParameters::scalarParameters",
+      "id": "c68fe3594e264d818bab2ddab3047a5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRendererMaterialParameters::staticBoolParameters",
+      "id": "6fc0a79d302740a6beb91247e688925b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRendererMaterialParameters::textureParameters",
+      "id": "56851b530d75473fa0101bd947b03fc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRendererMaterialParameters::vectorParameters",
+      "id": "c35ab5d516b547e1ae70c7e2d3555ebd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRendererProperties::allowInCullProxies",
+      "id": "0a721888bdea4e6c8e66771b8ccec1ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRendererProperties::debugDrawEnabled",
+      "id": "c5fa0ed874214edc92ee8001a659af65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeRendererProperties::enabled",
       "id": "b52918915c4a4e888b1530e3b106db9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRendererProperties::enabledBinding",
+      "id": "65d7522667904c08abf14b71485edb2a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRendererProperties::motionVectorSetting",
+      "id": "68eb2195a89a4cdf8daf42984e430324",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRendererProperties::sortOrderHint",
+      "id": "4baab54705914130827c75a5c3ee51b5",
       "aliases": [],
       "retired": false
     },
@@ -1018,6 +1200,363 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::alignment",
+      "id": "d24b9b5a9e8649a2ad2925b289a72833",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::alphaThreshold",
+      "id": "ae1d5a8b24d3465183f30e7476bd397f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::boundingMode",
+      "id": "8218faa44f9f423e806b285fc525ec77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::cameraOffsetBinding",
+      "id": "44274d1c26134735a396da7f136173ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::castShadows",
+      "id": "025ec69d9db94fe7a231e3d0c8c721a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::colorBinding",
+      "id": "4adea665b7f74fdd85745b4ebf066322",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::customSortingBinding",
+      "id": "93304a97a6db4f2a86896499300d9025",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::cutoutIgnoreSubUv",
+      "id": "c4f825ff6ea74675b525f5e4cede053d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::cutoutTexture",
+      "id": "246d610227bd42c08091b4c24a5a0044",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::cutoutVertices",
+      "id": "546a0df8af1c42bb9a051eab2a99714e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::dynamicMaterial1Binding",
+      "id": "42e4bf0a3c9b435a9a90c796affed2ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::dynamicMaterial2Binding",
+      "id": "b219641a167343cb8a4dd766e2783500",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::dynamicMaterial3Binding",
+      "id": "c152019e225a4761bec3a321725495a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::dynamicMaterialBinding",
+      "id": "2037369726df4cd9952849898e1f2e40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::enableCameraDistanceCulling",
+      "id": "3e4e9971bc6148ec9a8dd14ed97bbcf3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::facing",
+      "id": "3f8d8e2661f04d8a9595e9fdd94ee3ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::gpuTranslucentLatency",
+      "id": "5c8f96be14094d1ea5ea09de7b9cb5b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::includeInHitProxy",
+      "id": "503c0451a4a147b283996925c861ac80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::macroUvRadius",
+      "id": "49267b8f71ee4ed2a7ad61da0f20a7f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::material",
+      "id": "b7e7701c27ee4a19a2a973980e1d80d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::materialParameters",
+      "id": "d88db2016dd84b44ac5f237c9d40192e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::materialRandomBinding",
+      "id": "8f541f44d8b34d6999ff917795fd5534",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::materialUserParamBinding",
+      "id": "a272f63578b94f57b5537e3ccdffafc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::maxCameraDistance",
+      "id": "feeadf3f50024e74b0619fd99b360a38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::maxFacingCameraBlendDistance",
+      "id": "8ac61bb8fb4941548618bd957ae5689b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::minCameraDistance",
+      "id": "3d96b4a103ad475690434b3b8773ad22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::minFacingCameraBlendDistance",
+      "id": "1794e3f369114a8aadbe315a4f1c7e63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::normalizedAgeBinding",
+      "id": "6e56308bb87c42b4aa0eff2cf771c340",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::opacitySourceMode",
+      "id": "754043201823492983ca78b23d0fa0e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::pivotInUvSpace",
+      "id": "b367659277c04132ac82e2513b286665",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::pivotOffsetBinding",
+      "id": "b226901cdf8c4d02acdc004aa9fd77a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::pixelCoverageBlend",
+      "id": "5eee64f875764b17ac807c3a8b22120d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::pixelCoverageMode",
+      "id": "f7a0bcd5350f421580acd249e0b6f4e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::positionBinding",
+      "id": "417ec278b939486d981bb1a516ea2488",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::removeHmdRollInVr",
+      "id": "a62f8c9e479f42f0b3fde07be72a209d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::rendererVisibility",
+      "id": "8c2ca330c21b47f3afd8c3bd4e695db1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::rendererVisibilityTagBinding",
+      "id": "843ea7e048354376be300a9ba3644575",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::sortMode",
+      "id": "90e7a8bd1698473e89f1e9239890b889",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::sortOnlyWhenTranslucent",
+      "id": "9b233aa3ad6343a98f2201e6dd264800",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::sortPrecision",
+      "id": "8aaa8d50b89d46dfa1b83c0b6b049075",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::sourceMode",
+      "id": "0a4a8f383dd143c6b3bc157de7982593",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::spriteAlignmentBinding",
+      "id": "b913e02f507a4eeead99ff029c212267",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::spriteFacingBinding",
+      "id": "79d3d4d920544e18855407578abd7c6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::spriteRotationBinding",
+      "id": "3042caff785e46a3ac1b72c8f7fcfe65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::spriteSizeBinding",
+      "id": "e0d83de75324474093ab6aa1ba58905c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::subImageBlend",
+      "id": "829737bd5d8d4191b6c8fda5f7326d01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::subImageIndexBinding",
+      "id": "f24cdeaffa3c4e5bb73f46d7bf2768c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::subImageSize",
+      "id": "33672298f0704874b9876c8d369d7b7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::useMaterialCutoutTexture",
+      "id": "e05565268fa1470f9dea9d2bb1164b95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::uvScaleBinding",
+      "id": "2a335b0555be414fae7402ed8c9c9ccc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSpriteRendererProperties::velocityBinding",
+      "id": "449431de5fc646b598f580f481288478",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeStoredParameter::isStatic",
       "id": "89e5c55431794ccab86bf0b5a3b7b794",
       "aliases": [],
@@ -1214,6 +1753,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeUserParameterBinding::name",
+      "id": "81fb1087aced461a87752c342063fccd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeValidationRule::enabled",
       "id": "7027c85e2c574397994533c10bb3327e",
       "aliases": [],
@@ -1277,6 +1823,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeAttributeBinding",
+      "id": "53a27745b8cc4c9ab69a925f33496d39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeBindingSource",
+      "id": "7d56e8d4f95f40b49aaaa4509afdae3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeBoundsMode",
       "id": "85406a09bbc64c5ba8f9ee8239d4a12c",
       "aliases": [],
@@ -1307,6 +1867,20 @@
       "kind": "type",
       "name": "rocks::PlumeCullReaction",
       "id": "688692b2ab7e424d8432c48ffb27c096",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeCutoutOpacitySource",
+      "id": "c66bdf86323e45caaf70b4241f23d767",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeCutoutVertexCount",
+      "id": "f76ad8b2bda24819997f615c8b703ff0",
       "aliases": [],
       "retired": false
     },
@@ -1354,6 +1928,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeGpuTranslucentLatency",
+      "id": "eec115055b67472188be9096fa5e6180",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeInputRename",
       "id": "38e7c8d38e0f48f19060666492903b47",
       "aliases": [],
@@ -1384,6 +1965,41 @@
       "kind": "type",
       "name": "rocks::PlumeLwcTileUpdateMode",
       "id": "79340c48a9ea496c979eeafacb0f4ff4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeMaterialAttributeBinding",
+      "id": "6a9a71fb510c40869add9161b72b3bcc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeMaterialScalarParameter",
+      "id": "2c47ff9e0c6b430e858477f27d66b509",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeMaterialStaticBoolParameter",
+      "id": "2596635783964e20b58ca9cc2c2ac690",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeMaterialTextureParameter",
+      "id": "fa1d1d5bf3eb42748a0bd19664f0d343",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeMaterialVectorParameter",
+      "id": "297112837e07435d8f513a5b166f04c6",
       "aliases": [],
       "retired": false
     },
@@ -1445,6 +2061,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumePixelCoverageMode",
+      "id": "21c1aaea0c1840f59494a488cd49fc65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeRecording",
       "id": "60fdf24fa5d841fe87869bf715e59a0a",
       "aliases": [],
@@ -1466,8 +2089,29 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeRendererMaterialParameters",
+      "id": "099dea17551a4fdd8493900d0fd9308f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRendererMotionVectorSetting",
+      "id": "4df12a6cbe0f4209819958c5f503f287",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeRendererProperties",
       "id": "c82569637afc4c198b83ca3b76886409",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRendererSourceMode",
+      "id": "f2aaf0a9e55d47d79af26afe940ae31b",
       "aliases": [],
       "retired": false
     },
@@ -1536,6 +2180,41 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeSortMode",
+      "id": "c53dd36aa1fd41a4ada5508b5abafa88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSortPrecision",
+      "id": "8d77353b1cad41c89527c6de0f59a79d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSpriteAlignment",
+      "id": "696752ca9a9b43eba6e97b4353453986",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSpriteFacing",
+      "id": "48ffd88ee29647a6b274d347dca9ef3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSpriteRendererProperties",
+      "id": "745a805f09114ce9b8e041c11c6b6088",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeStencilWriteMask",
       "id": "0f14ca886d4c48c5949b7f11ec53de75",
       "aliases": [],
@@ -1552,6 +2231,13 @@
       "kind": "type",
       "name": "rocks::PlumeSystem",
       "id": "12ab3604d6104de7a61660dc8823254e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeUserParameterBinding",
+      "id": "42a337d630be47249210dc56f3d72ab5",
       "aliases": [],
       "retired": false
     },

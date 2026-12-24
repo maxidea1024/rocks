@@ -132,7 +132,7 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 ### 37.7 UE와 다른 점
 
 1. 보기 모드는 렌더러 `RenderViewMode` 여섯(Lit·Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections — SP-RN6, 개정 8)이다. UE의 최적화·버퍼 시각화 보기 모드와 Lit Wireframe은 렌더러에 대응이 생길 때 넣는다. Path Tracing은 렌더러가 그리게 될 때 넣는다. Dynamic Channels는 대응 기능이 생길 때 넣는다. Performance and Scalability에는 Realtime만 있다. Show 하위 메뉴는 첫 항목과 함께 넣는다(ST9c).
-2. 편집 World 시계는 프레임마다 실제 프레임 시간만큼 흐른다(개정 21, 37.18절 STD278 — UE `LEVELTICK_TimeOnly`의 시간 진행). UE가 Realtime viewport에서 하는 `LEVELTICK_ViewportsOnly`의 Actor Tick(`ShouldTickIfViewportsOnly`)은 아직 없다 — viewport 전용 Tick이 생기면 맞춘다. 화면을 맞추는 World subsystem만 `TickInEditor`로 돈다([엔진 런타임 16.9절](../EngineRuntime/16-Subsystems.ko.md) ERD203). 프레임 끝 갱신(미룬 편집 효과·시스템 상태 다시 보내기·파괴 정리)은 Tick 없이 매 프레임 한다(37.14절 4b STD232). `EditorLevelSessionConfig::timeStep` 주석("편집 World는 viewport가 Tick한다, ST9b")을 이 결정에 맞게 고친다(ST9b3).
+2. 편집 World 시계는 프레임마다 실제 프레임 시간만큼 흐른다(개정 21, 37.18절 STD278 — UE `LEVELTICK_TimeOnly`의 시간 진행). UE가 Realtime viewport에서 하는 `LEVELTICK_ViewportsOnly`의 Actor Tick(`ShouldTickIfViewportsOnly`)은 아직 없다 — viewport 전용 Tick이 생기면 맞춘다. 화면을 맞추는 World subsystem만 `TickInEditor`로 돈다([엔진 런타임 16.9절](../EngineRuntime/16-Subsystems.ko.md) ERD202). 프레임 끝 갱신(미룬 편집 효과·시스템 상태 다시 보내기·파괴 정리)은 Tick 없이 매 프레임 한다(37.14절 4b STD232). `EditorLevelSessionConfig::timeStep` 주석("편집 World는 viewport가 Tick한다, ST9b")을 이 결정에 맞게 고친다(ST9b3).
 3. SP-AS5 전에는 장면이 없다(STD193).
 4. Realtime 설정은 ini 대신 편집기 설정(Settings)에 남는다(31장 규칙).
 5. 첫 판에서 뺀 것: Camera 메뉴의 Frame and Clip·near·far 평면, Settings의 Mouse Sensitivity·반전·제스처·Advanced Settings, viewport 카메라 위치의 레벨별 저장(UE는 viewport·레벨마다 저장한다), Realtime 밖의 viewport별 저장(UE `FLevelEditorViewportInstanceSettings`의 보기 종류·원근·직교 보기 모드·화각·카메라 속도 — 개정 8). 배치 분할(ST9c 이후)과 함께 다시 본다.

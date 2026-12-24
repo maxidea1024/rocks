@@ -667,7 +667,7 @@ TEST(WorldIntegration_RenderSceneFillsViewTimeFromWorldClock) {
 
 // World당 view 목록(Docs/Design/Renderer 41.6b절 RS14b): view 둘은 순서대로 실리고 둘 다 월드
 // 시간을 받는다. 0개면 view가 없다. 칸 수를 넘기면 BuildFrame이 InvalidArgument이고, 다음 프레임은
-// 다시 만들어진다. 그린 view의 카메라 위치가 World에 남고(엔진 런타임 43.12절 ERD202), view가 없는
+// 다시 만들어진다. 그린 view의 카메라 위치가 World에 남고(엔진 런타임 43.12절 ERD208), view가 없는
 // 프레임은 마지막 값을 지우지 않는다.
 TEST(WorldIntegration_RenderSceneViewListPerWorld) {
     SceneRig rig;

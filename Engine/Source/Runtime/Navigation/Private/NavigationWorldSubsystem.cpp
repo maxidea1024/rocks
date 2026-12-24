@@ -6,6 +6,7 @@
 #include "NavBuildLimits.h"
 #include "NavCrowdManager.h"
 #include "NavDynamicState.h"
+#include "NavElementCollection.h"
 #include "NavLevelDataState.h"
 #include "NavCustomLinkTable.h"
 #include "NavLevelDataAccess.h"
@@ -44,6 +45,8 @@
 #include <World/Actor.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
+#include <World/Debug/DebugTextSubsystem.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.h>
 #include <World/SceneComponent.generated.h>
@@ -325,32 +328,9 @@ bool CoordBefore(const NavTileCoord& a, const NavTileCoord& b) noexcept {
     return a.y != b.y ? a.y < b.y : a.x < b.x;
 }
 
-// 고정 형상의 range를 out 끝에 더한다. heightfield는 샘플을 공유한다. 오류: 할당 실패(out은 더하던
-// 중일 수 있다).
-Result<void> CopyFrozenSurface(const NavGeometry& frozen, const navigation::NavFrozenRange& range,
-                               NavGeometry& out) noexcept {
-    for (usize i = range.firstIndex; i + 2 < range.indexEnd; i += 3) {
-        if (Result<void> added = out.AddTriangle(
-                frozen.vertices[frozen.indices[i]], frozen.vertices[frozen.indices[i + 1]],
-                frozen.vertices[frozen.indices[i + 2]], frozen.FillsUnderneath(i / 3));
-            !added) {
-            return added;
-        }
-    }
-
-    for (usize i = range.firstHeightfield; i < range.heightfieldEnd; ++i) {
-        if (!out.heightfields.TryPushBack(frozen.heightfields[i])) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-// 대기 tile 하나의 형상을 geometry에 모은다: 입력 범위 → 색인 질의(handle 순) → 수집. 고정 형상이
-// 있으면(DynamicModifiersOnly) 고정 색인도 질의해 handle 순으로 합치고, 따라가는 색인에 없는
-// handle은 고정 형상을 쓴다. 게임 스레드에서 부른다(worker job은 모은 형상을 소유한다 — 4.10절
-// NV4b). link는 link 표에서 입력 범위와 닿는 원소를 handle 순으로 더한다(6.3.2절).
+// 대기 tile 하나의 형상을 geometry에 모은다(CollectElementsInBox). 게임 스레드에서 부른다(worker
+// job은 모은 형상을 소유한다 — 4.10절 NV4b). link는 link 표에서 입력 범위와 닿는 원소를 handle
+// 순으로 더한다(6.3.2절).
 Result<void> CollectPendingTile(World& world, const PhysicsSettings& physics,
                                 const NavAreaTable& areas, const navigation::NavDynamicState& state,
                                 const navigation::NavLinkTable& links, const NavMesh& navMesh,
@@ -361,55 +341,10 @@ Result<void> CollectPendingTile(World& world, const PhysicsSettings& physics,
         return Result<void>::Failure(range.Error());
     }
 
-    handles.Clear();
-    if (Result<void> found = state.index.Query(range.Value(), handles); !found) {
-        return Result<void>::Failure(found.Error());
-    }
-
-    if (!state.frozenIndex.IsActive()) {
-        if (Result<void> collected =
-                CollectNavElements(world, physics, areas, handles.View(), geometry, &warnings);
-            !collected) {
-            return Result<void>::Failure(collected.Error());
-        }
-
-        return navigation::AppendTableLinks(links, &range.Value(), nullptr, geometry);
-    }
-
-    if (Result<void> found = state.frozenIndex.Query(range.Value(), handles); !found) {
-        return Result<void>::Failure(found.Error());
-    }
-
-    // 따라가는 색인과 고정 색인 handle을 늘 handle 순으로 합친다(같은 tile 입력 순서가 짓는 때와
-    // 무관하다 — 5.5절 NV5d).
-    algo::Sort(handles.View(), &ObjectHandleLess);
-
-    for (usize i = 0; i < handles.Size(); ++i) {
-        const ObjectHandle handle = handles[i];
-        if (i > 0 && handles[i - 1] == handle) {
-            continue;
-        }
-
-        if (state.index.Find(handle) != nullptr) {
-            if (Result<void> collected =
-                    CollectNavElements(world, physics, areas, Span<const ObjectHandle>(&handle, 1),
-                                       geometry, &warnings);
-                !collected) {
-                return Result<void>::Failure(collected.Error());
-            }
-
-            continue;
-        }
-
-        const navigation::NavFrozenRange* frozen = state.frozenRanges.Find(handle);
-        if (frozen == nullptr) {
-            continue;
-        }
-
-        if (Result<void> copied = CopyFrozenSurface(state.frozenGeometry, *frozen, geometry);
-            !copied) {
-            return copied;
-        }
+    if (Result<void> collected = navigation::CollectElementsInBox(
+            world, physics, areas, state, range.Value(), handles, warnings, geometry);
+        !collected) {
+        return collected;
     }
 
     return navigation::AppendTableLinks(links, &range.Value(), nullptr, geometry);
@@ -617,6 +552,13 @@ Result<navigation::NavIndexedElement> CollectElement(World& world, const NavArea
         MakeElement(primitive, kind, geometry, range));
 }
 
+// 채우다 만 색인을 끈다. 고정 범위가 아직 옮기지 않은 형상을 가리키지 않게 함께 비운다.
+void DropIndex(navigation::NavDynamicState& state) noexcept {
+    state.index.Deactivate();
+    state.frozenIndex.Deactivate();
+    state.frozenRanges.Clear();
+}
+
 // 색인을 비우고 전체 빌드의 수집 범위(ranges — 수집 순)로 다시 채운다. 표지도 다시 맞춘다
 // (navigation system을 늦게 꽂아 어긋난 표지 — 4.10절 NV4a1). 영역·대기를 비운다.
 // DynamicModifiersOnly의 형상은 고정 색인·범위로 간다(geometry는 부른 쪽이 빌드 뒤 frozenGeometry로
@@ -698,9 +640,7 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
                 placed = PlaceElement(state.index, range.handle, element);
             });
         if (!placed) {
-            state.index.Deactivate();
-            state.frozenIndex.Deactivate();
-            state.frozenRanges.Clear();
+            DropIndex(state);
             return placed;
         }
     }
@@ -1168,6 +1108,10 @@ WorldSubsystemType NavigationWorldSubsystem::Type() noexcept {
         return Result<UniquePtr<WorldSubsystem>>::Success(
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
+    // 디버그 표시 공급자를 등록하므로 있으면 먼저 초기화하고 나중에 정리한다(9.5절).
+    static const SubsystemKey debugDisplays[] = {SubsystemKeyOf<LineBatchSubsystem>(),
+                                                 SubsystemKeyOf<DebugTextSubsystem>()};
+    type.optionalDependencies = Span<const SubsystemKey>(debugDisplays);
     type.shouldCreate = &WantsNavigation;
     return type;
 }
@@ -1336,15 +1280,39 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
         crowd_ = Move(madeCrowd.Value());
     }
 
-    if (auto plugged = world.SetNavigationSystem(this); !plugged) {
+    const auto dropCrowd = [&]() noexcept {
         if (crowd_) {
             world.ClearEngineStage(EngineStage::CrowdUpdate);
             crowd_.Reset();
         }
-
+    };
+    if (auto plugged = world.SetNavigationSystem(this); !plugged) {
+        dropCrowd();
         return plugged;
     }
 
+    // 마지막 단계다. 실패한 Initialize는 Deinitialize를 받지 않으므로 건 것을 여기서 푼다.
+    if (LineBatchSubsystem* lines = world.GetSubsystem<LineBatchSubsystem>()) {
+        if (auto added = lines->AddSource(*this); !added) {
+            (void)world.SetNavigationSystem(nullptr);
+            dropCrowd();
+            return added;
+        }
+    }
+
+    if (DebugTextSubsystem* texts = world.GetSubsystem<DebugTextSubsystem>()) {
+        if (auto added = texts->AddSource(*this); !added) {
+            if (LineBatchSubsystem* lines = world.GetSubsystem<LineBatchSubsystem>()) {
+                (void)lines->RemoveSource(*this);
+            }
+
+            (void)world.SetNavigationSystem(nullptr);
+            dropCrowd();
+            return added;
+        }
+    }
+
+    debugDrawFailureLogged_ = false;
     world_ = &world;
     built_ = false;
     fullRebuildRequested_ = false;
@@ -1451,6 +1419,14 @@ void NavigationWorldSubsystem::RequestFullRebuild(const char* reason, ErrorCode 
 }
 
 void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
+    if (DebugTextSubsystem* texts = world.GetSubsystem<DebugTextSubsystem>()) {
+        (void)texts->RemoveSource(*this);
+    }
+
+    if (LineBatchSubsystem* lines = world.GetSubsystem<LineBatchSubsystem>()) {
+        (void)lines->RemoveSource(*this);
+    }
+
     if (world_ != nullptr) {
         (void)world.SetNavigationSystem(nullptr);
     }
@@ -1523,6 +1499,7 @@ void NavigationWorldSubsystem::TickNavMeshes(const TickContext& context) noexcep
     // invoker 갱신 시각은 World 시간이다(일시정지·시간 배율을 따른다 — UE GetTimeSeconds).
     if (dynamic_) {
         dynamic_->worldTime += context.deltaSeconds;
+        dynamic_->displayTime += context.unscaledDeltaSeconds;
     }
 
     // 지연 전체 다시 짓기는 일시정지·시간 배율과 상관없이 센다(편집기 끌기).
@@ -2217,6 +2194,7 @@ void NavigationWorldSubsystem::DiscardTileJobs() noexcept {
     for (navigation::NavPendingTiles& pending : state.pending) {
         pending.Clear();
         pending.building.Clear();
+        pending.rebuiltUntil.Clear();
     }
 
     // 시작 전 job은 회수하고 실행 중 job은 끝나기를 기다린다(UE EnsureCompletion — job 하나 길이).
@@ -2433,6 +2411,10 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
 
     // link 표의 link를 handle 순으로 더한다(tile 다시 짓기와 같은 차례 — 증분 = 전체 byte).
     if (auto linked = navigation::AppendTableLinks(*links_, nullptr, nullptr, geometry); !linked) {
+        if (dynamic_) {
+            DropIndex(*dynamic_);
+        }
+
         return linked;
     }
 
@@ -3392,7 +3374,7 @@ void NavigationWorldSubsystem::CompactFrozenGeometry() noexcept {
             }
 
             NavCollectedRange copied = BeginRange(handle, compacted);
-            ok = CopyFrozenSurface(state.frozenGeometry, range, compacted).IsOk();
+            ok = navigation::AppendFrozenSurface(state.frozenGeometry, range, compacted).IsOk();
             EndRange(copied, compacted);
             ok = ok && ranges.Insert(handle, copied.FrozenRange()).IsOk();
         });
@@ -3502,6 +3484,7 @@ Result<void> NavigationWorldSubsystem::CommitRebuiltTiles(usize agent,
         }
     }
 
+    NoteRebuiltTiles(agent, Span<const NavTileData>(tiles.Data(), commitCount));
     return Result<void>::Success();
 }
 

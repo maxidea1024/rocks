@@ -172,6 +172,8 @@ private:
     LinearColor interactiveStartHsv_{};
     bool performanceLimited_ = false;
     bool closedByDialog_ = false;
+    // 취소했으면 더는 색을 알리지 않는다.
+    bool cancelled_ = false;
     bool closed_ = false;
     Delegate<void()> requestClose_;
 

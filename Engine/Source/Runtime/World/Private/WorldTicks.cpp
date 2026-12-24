@@ -554,23 +554,13 @@ Result<void> World::UpdateEditorFrame(double realDeltaSeconds) noexcept {
 
     lastStep_ = plan.Value();
     ObjectAccessScope scope(Access());
-    // Tick과 같은 순서다: 편집 효과(Tick 시작) → 넘긴 지연 변경(7.4절 ERD104 고정 지점) → 시스템
-    // 상태 다시 보내기(PreRender 끝 — UE SendAllEndOfFrameUpdates). 처리 중 hook이 남긴 표시는 다음
-    // 프레임 몫이다(Tick과 같다).
+    // Tick과 같은 순서다: 편집 효과(Tick 시작) → 넘긴 지연 변경(7.4절 ERD104 고정 지점) → 편집
+    // World에서 도는 Subsystem(16장 ERD202) → 시스템 상태 다시 보내기(PreRender 끝 — UE
+    // SendAllEndOfFrameUpdates). 처리 중 hook이 남긴 표시는 다음 프레임 몫이다(Tick과 같다).
     FlushDeferredEditEffects();
     ApplyDeferredChangesAtBoundary();
-    {
-        // 화면에 보일 것을 맞추는 subsystem이다(16.9절 ERD203 — UE IsTickableInEditor). 만든
-        // component의 Render 상태가 바로 아래에서 이번 장면에 실린다.
-        HookScope hooks(*this);
-        TickPhaseFrame frame;
-        frame.deltaSeconds = lastStep_.deltaSeconds;
-        frame.unscaledDeltaSeconds = lastStep_.unscaledDeltaSeconds;
-        frame.frameIndex = lastStep_.frameIndex;
-        frame.paused = IsFramePaused();
-        RunTickableSubsystems(frame, true);
-    }
-
+    RunEditorTickableSubsystems();
+    // 방금 돈 subsystem이 미룬 변경도 이번 장면에 싣는다.
     ApplyDeferredChangesAtBoundary();
     FlushSystemStateUpdates();
     // Tick의 끝과 같은 정리다. 남기면 다음 저장이 Settle할 때까지 지운 것이 장면에 남는다.
@@ -759,7 +749,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
                     }
 
                     if (stage == EngineStage::TickableSubsystems) {
-                        RunTickableSubsystems(frame, false);
+                        RunTickableSubsystems(frame);
                     }
 
                     auto ran = RunEngineStage(stage, TickPhase::LateUpdate, frame);

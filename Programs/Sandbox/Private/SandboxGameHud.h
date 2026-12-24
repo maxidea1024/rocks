@@ -12,6 +12,7 @@
 #include <UiFramework/Assets/UiAssetResolver.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiWidget/Core/UserWidget.h>
+#include <UiWindowHost/Services/WindowAccessibility.h>
 #include <UiWorld/GameViewportUi.h>
 
 namespace rocks {
@@ -151,8 +152,9 @@ public:
     // 거짓이다.
     bool OpenConversation() noexcept;
 
-    // 프레임마다 부른다: 자막 견본이 보이는 줄의 바뀜을 로그로 남기고, 앞 프레임이 창 기록을 다시
-    // 만들며 옮겨 쓴 캐시 판 수를 모은다(Hide가 로그 한 줄로 낸다 — 53.10.5절 1항).
+    // 프레임 끝에 부른다: 화면 판독기에 이번 프레임의 화면을 내고 부탁받은 동작을 한다. 자막
+    // 견본이 보이는 줄의 바뀜을 로그로 남기고, 이번 프레임이 창 기록을 다시 만들며 옮겨 쓴 캐시
+    // 판 수를 모은다(Hide가 로그 한 줄로 낸다 — 53.10.5절 1항).
     void Update() noexcept;
 
     // 동작 표시줄의 지금 상태다. 오류: 띄우지 않았음 NotReady, 표시줄을 읽지 못함(Resolve의 오류).
@@ -188,13 +190,18 @@ private:
     bool OpenPauseMenu() noexcept;
 
     void UpdateConversation() noexcept;
+    // 화면 판독기와 UI 자동화 도구를 잇는다(Docs/Design/UiToolkit 53.14.5절).
+    void AttachAccessibility() noexcept;
+    void UpdateAccessibility() noexcept;
 
     // 띄운 동안 창 기록을 다시 만든 프레임 수와 그때 옮겨 쓴 캐시 판 수다.
     uint64 paintRebuilds_ = 0;
     uint64 reusedBranches_ = 0;
     Allocator& allocator_;
+    platform::Window& window_;
     SandboxViewportHost host_;
     GameViewportUi viewport_;
+    SharedPtr<ui::WindowAccessibility> accessibility_;
     screen::ScreenHost* screen_ = nullptr;
     GameViewportUiSubsystem* subsystem_ = nullptr;
     GameInstanceClient* client_ = nullptr;

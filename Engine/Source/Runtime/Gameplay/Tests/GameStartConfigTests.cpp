@@ -364,6 +364,7 @@ constexpr const char* EngineOfferedWorldSubsystems[] = {"Physics",
                                                         "ComponentAssetLoader",
                                                         "Navigation",
                                                         "LineBatch",
+                                                        "DebugText",
                                                         "AiSystem",
                                                         "AiPerceptionSystem",
                                                         "LevelLoader",
@@ -888,7 +889,7 @@ TEST(GameStart_BuildFromSettings) {
         CHECK(game.gameInstanceType == TypeId{});
         CHECK(game.localPlayerType == TypeId{});
         CHECK(game.defaultDirectorType == TypeId{});
-        // 이름이 차 있으면 레벨 패키지를 여는 맵이다(ERD197).
+        // 이름이 차 있으면 레벨 패키지를 여는 맵이다(ERD203).
         const MapDesc level = LevelPackageMap("/Game/Maps/Arena");
         CHECK(game.defaultMap.prepare == level.prepare && level.prepare != nullptr);
         CHECK(game.defaultMap.populate == level.populate && level.populate != nullptr);

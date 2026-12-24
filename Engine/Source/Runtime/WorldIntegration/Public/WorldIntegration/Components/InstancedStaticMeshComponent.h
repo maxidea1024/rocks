@@ -207,7 +207,7 @@ public:
     void SetInstancingRandomSeed(int32 seed) noexcept;
 
     // 그리기가 쓰는 seed다. 필드가 0이 아니면 그 값이고, 0이면 소유 Actor의 영속 id와 컴포넌트
-    // 이름에서 구한다(UE InitializeInstancingRandomSeed — ERD201). 필드는 바꾸지 않는다. 저장한
+    // 이름에서 구한다(UE InitializeInstancingRandomSeed — ERD207). 필드는 바꾸지 않는다. 저장한
     // 레벨은 다시 열어도 같다. 게임 중에 만든 Actor는 영속 id가 실행마다 달라 값도 다르다: 같은
     // 값이 필요하면 seed를 정한다.
     int32 EffectiveRandomSeed() const noexcept;

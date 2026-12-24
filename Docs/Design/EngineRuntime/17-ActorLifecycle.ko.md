@@ -43,7 +43,7 @@ hook 이름과 Component·Actor 사이 호출 순서(World.h의 hook 순서)는 
 | `owner` | 소유 Actor(`ObjectHandle`) | `Owner` |
 | `instigator` | 원인 Pawn(`ObjectHandle`, 20절) | `Instigator` |
 
-- **저장하지 않는 Actor(ERD204, 2026-12-25).** `SpawnParams::transient`가 참이면 World의 종류와 관계없이 `Runtime` 출처이고 `Level::SpawnedActors`에 든다(UE `RF_Transient`). 레벨 저장, 사본, Tryout 복사가 부분 트리째 뺀다. 엔진이 다른 데이터에서 만들어 내는 Actor에 쓴다(처음 쓰는 곳은 지형의 grass다). 게임 중 Spawn 순번(`RandomSeedOf`)을 쓰지 않는다: 카메라가 온 길에 따라 만드는 때가 달라져도 다른 Actor의 난수가 그대로다. `entityGuid`와 함께 주면 `InvalidArgument`다.
+- **저장하지 않는 Actor(ERD209, 2026-12-25).** `SpawnParams::transient`가 참이면 World의 종류와 관계없이 `Runtime` 출처이고 `Level::SpawnedActors`에 든다(UE `RF_Transient`). 레벨 저장, 사본, Tryout 복사가 부분 트리째 뺀다. 엔진이 다른 데이터에서 만들어 내는 Actor에 쓴다(처음 쓰는 곳은 지형의 grass다). 게임 중 Spawn 순번(`RandomSeedOf`)을 쓰지 않는다: 카메라가 온 길에 따라 만드는 때가 달라져도 다른 Actor의 난수가 그대로다. `entityGuid`와 함께 주면 `InvalidArgument`다.
 - `Actor::Owner()`·`SetOwner(handle)`: 소유 고리(자기 자신 포함)는 `InvalidArgument`와 Error 로그로 거부한다(UE `SetOwner` — `E/Private/Actor.cpp:2605–2630`). Owner가 파괴되면 handle은 generation 검사로 무효가 된다(4.2절). UE의 `Children` 배열은 두지 않는다(필요한 조회는 `ForEachActor`).
 - Owner·Instigator는 게임 논리 참조이며 수명 소유가 아니다(소유 사슬은 4.2절 그대로). 없는 대상은 `StaleHandle`, 파괴 대기 대상은 `Destroyed`로 거부한다(`SetOwner`·`SetInstigator`와 Spawn 인자 모두). Spawn 인자 검사는 Actor를 만들기 전에 하므로 실패해도 hook·부작용(다른 대기 파괴의 정리 등)이 없다.
 - Actor 이름(UE `FName` 고유 이름)은 객체 이름 체계(Core)가 정해질 때 다룬다. 진단은 타입 이름과 handle을 쓴다(22절).

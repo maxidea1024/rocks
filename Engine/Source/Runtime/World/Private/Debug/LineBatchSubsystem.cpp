@@ -1,5 +1,6 @@
 #include <World/Debug/LineBatchSubsystem.h>
 
+#include <Base/Compiler.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Time/GameClock.h>
@@ -14,7 +15,8 @@ namespace rocks {
 LineBatchSubsystem::LineBatchSubsystem(Allocator& allocator) noexcept
     : world_(allocator), worldPersistent_(allocator), foreground_(allocator),
       foregroundPersistent_(allocator),
-      batchers_{&world_, &worldPersistent_, &foreground_, &foregroundPersistent_} {
+      batchers_{&world_, &worldPersistent_, &foreground_, &foregroundPersistent_},
+      sourceBatcher_(allocator), sources_(allocator) {
 }
 
 LineBatchSubsystem::~LineBatchSubsystem() noexcept = default;
@@ -40,6 +42,7 @@ Result<void> LineBatchSubsystem::Initialize(World& world) noexcept {
         batcher->SetClock(&world.Clock());
     }
 
+    sourceBatcher_.SetClock(&world.Clock());
     return Result<void>::Success();
 }
 
@@ -76,6 +79,28 @@ bool LineBatchSubsystem::IsEmpty() const noexcept {
     }
 
     return true;
+}
+
+Result<void> LineBatchSubsystem::AddSource(DebugDrawSource& source) noexcept {
+    return sources_.Add(source);
+}
+
+Result<void> LineBatchSubsystem::RemoveSource(DebugDrawSource& source) noexcept {
+    return sources_.Remove(source);
+}
+
+void LineBatchSubsystem::DrawSources(const DebugDrawView* view) noexcept {
+    sourceBatcher_.Flush();
+#if ROCKS_DEBUG_DRAWING
+    if (view == nullptr) {
+        return;
+    }
+
+    sources_.ForEach(
+        [&](DebugDrawSource& source) noexcept { source.DrawDebug(*view, sourceBatcher_); });
+#else
+    (void)view;
+#endif
 }
 
 } // namespace rocks

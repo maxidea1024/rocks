@@ -134,7 +134,6 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     Result<void> OnPaintOverlay(PaintList& list, int32 layer) const noexcept override;
-    AccessibleRole GetAccessibleRole() const noexcept override;
 
     // 행이 쓰는 내부 상태다(PropertyGrid 행 클래스 — 공개 API 아님).
     struct Node {

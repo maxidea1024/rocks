@@ -12,7 +12,7 @@
 
 #include "GameplayAllocator.h"
 
-// 레벨 패키지를 여는 맵이다(Docs/Design/EngineRuntime 40장 ERD197).
+// 레벨 패키지를 여는 맵이다(Docs/Design/EngineRuntime 40장 ERD203).
 namespace rocks {
 
 namespace {

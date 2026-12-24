@@ -400,6 +400,7 @@ Result<void> NetValueOps::SortEntries(const NetValueNode& node, uint8* cell) noe
         }
 
         platform::MemoryCopy(target->Data() + usize{kept} * stride, entry, stride);
+        order[kept] = order[index];
         ++kept;
     }
 
@@ -407,6 +408,11 @@ Result<void> NetValueOps::SortEntries(const NetValueNode& node, uint8* cell) noe
     target->size = kept * stride;
     Store(cell, target);
     FreeBlock(block);
+    if (orderedNode_ == &node) {
+        (void)order.TryResize(kept); // 줄이기는 실패하지 않는다
+        *order_ = Move(order);
+    }
+
     return Result<void>::Success();
 }
 

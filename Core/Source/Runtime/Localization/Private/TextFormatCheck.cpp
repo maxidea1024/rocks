@@ -88,7 +88,8 @@ bool FormatArgumentsMatchPattern(const TextNode& pattern, Span<const TextArgumen
         return cached ? cached[index].use : parsed.Use(static_cast<uint32>(index));
     };
 
-    // 원문의 인자는 모두 넘겨야 하고, 숫자 자리에는 숫자를, select에는 Text를 넘긴다.
+    // 원문의 인자는 모두 넘겨야 하고, 숫자 자리에는 숫자를, date·time에는 시각을, select에는
+    // Text를 넘긴다.
     for (usize index = 0; index < count; ++index) {
         const StringView name = nameAt(index);
         usize found = IndexNone;
@@ -105,10 +106,14 @@ bool FormatArgumentsMatchPattern(const TextNode& pattern, Span<const TextArgumen
 
         const TextArgumentUse use = useAt(index);
         if (use != TextArgumentUse::Any && use != provided[found]) {
-            return Mismatch(pattern,
-                            use == TextArgumentUse::Number ? "a number is needed for"
-                                                           : "a Text is needed for",
-                            name);
+            StringView problem = "a Text is needed for";
+            if (use == TextArgumentUse::Number) {
+                problem = "a number is needed for";
+            } else if (use == TextArgumentUse::DateTime) {
+                problem = "a DateTime is needed for";
+            }
+
+            return Mismatch(pattern, problem, name);
         }
     }
 

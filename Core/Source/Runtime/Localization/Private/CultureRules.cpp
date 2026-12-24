@@ -1,3 +1,4 @@
+#include "CldrDates.generated.h"
 #include "CldrRules.generated.h"
 #include "LocalizationInternal.h"
 
@@ -21,7 +22,9 @@ static_assert(CultureRulesZeros.ByteCount() == MaxTextNumberFractionDigits);
 // 나머지(%)를 계산하는 정수부 끝 자리 수다(생성 표 PluralOperands::iLow와 같다).
 constexpr usize CultureRulesModuloDigits = 18;
 constexpr uint64 CultureRulesDecimalBase = 10;
-// 생성 표의 root 색인이다(숫자 profile·기수·서수 모두 0).
+// 비율을 백분율로 바꾸는 배수다.
+constexpr int64 CultureRulesPercentScale = 100;
+// 생성 표의 root 색인이다(숫자·날짜 profile·기수·서수 모두 0).
 constexpr uint16 CultureRulesRootIndex = 0;
 
 // 숫자를 표시 직전의 조각으로 나눈 것이다(부호 없는 정수부 숫자열, 소수부 숫자열, 부호).
@@ -212,21 +215,27 @@ void CultureRulesAppend(String& out, StringView text) noexcept {
     }
 }
 
+// 묶음 크기다. primary가 0이면 묶지 않는다.
+struct CultureRulesGrouping {
+    uint8 primary = 0;
+    uint8 secondary = 0;
+};
+
 // 정수부 숫자 index 앞에 묶음 기호가 오는지다(오른쪽 끝에서 primary, 그 뒤 secondary마다).
-bool CultureRulesGroupsBefore(usize index, usize count,
-                              const detail::cldr::NumberProfile& profile) noexcept {
+bool CultureRulesGroupsBefore(usize index, usize count, CultureRulesGrouping grouping) noexcept {
     const usize remaining = count - index;
-    return index > 0 && remaining >= profile.primaryGrouping &&
-           (remaining - profile.primaryGrouping) % profile.secondaryGrouping == 0;
+    return index > 0 && remaining >= grouping.primary &&
+           (remaining - grouping.primary) % grouping.secondary == 0;
 }
 
 void CultureRulesAppendDigits(String& out, StringView digits,
-                              const detail::cldr::NumberProfile& profile, bool grouping) noexcept {
+                              const detail::cldr::NumberProfile& profile,
+                              CultureRulesGrouping grouping) noexcept {
     const usize count = digits.ByteCount();
-    const bool grouped = grouping && count >= static_cast<usize>(profile.primaryGrouping) +
-                                                  profile.minimumGroupingDigits;
+    const bool grouped = grouping.primary != 0 && count >= static_cast<usize>(grouping.primary) +
+                                                               profile.minimumGroupingDigits;
     for (usize index = 0; index < count; ++index) {
-        if (grouped && CultureRulesGroupsBefore(index, count, profile)) {
+        if (grouped && CultureRulesGroupsBefore(index, count, grouping)) {
             CultureRulesAppend(out, StringView(profile.group));
         }
 
@@ -234,6 +243,61 @@ void CultureRulesAppendDigits(String& out, StringView digits,
         CultureRulesAppend(
             out, StringView(profile.digits + digit * profile.digitBytes, profile.digitBytes));
     }
+}
+
+// 부호를 뺀 숫자(조각이 유한하지 않으면 그 기호)를 붙인다.
+void CultureRulesAppendMagnitude(String& out, const CultureRulesDigits& parts,
+                                 const detail::cldr::NumberProfile& profile,
+                                 CultureRulesGrouping grouping) noexcept {
+    if (!parts.finite) {
+        CultureRulesAppend(out, StringView(parts.nan ? profile.nan : profile.infinity));
+        return;
+    }
+
+    CultureRulesAppendDigits(out, parts.integer, profile, grouping);
+    if (!parts.fraction.IsEmpty()) {
+        CultureRulesAppend(out, StringView(profile.decimal));
+        CultureRulesAppendDigits(out, parts.fraction, profile, CultureRulesGrouping{});
+    }
+}
+
+// 비율에 100을 곱한 숫자다(소수 0자리). 정수는 넘치지 않으면 정수로 곱해 정확하다.
+TextNumber CultureRulesPercent(const TextNumber& ratio) noexcept {
+    TextNumber percent;
+    if (ratio.kind == TextNumber::Kind::SignedInteger &&
+        ratio.signedValue <= NumericLimits<int64>::Max() / CultureRulesPercentScale &&
+        ratio.signedValue >= NumericLimits<int64>::Min() / CultureRulesPercentScale) {
+        percent = TextNumber::Signed(ratio.signedValue * CultureRulesPercentScale);
+    } else if (ratio.kind == TextNumber::Kind::UnsignedInteger &&
+               ratio.unsignedValue <= NumericLimits<uint64>::Max() / CultureRulesPercentScale) {
+        percent = TextNumber::Unsigned(ratio.unsignedValue * CultureRulesPercentScale);
+    } else {
+        double real = ratio.realValue;
+        if (ratio.kind == TextNumber::Kind::SignedInteger) {
+            real = static_cast<double>(ratio.signedValue);
+        } else if (ratio.kind == TextNumber::Kind::UnsignedInteger) {
+            real = static_cast<double>(ratio.unsignedValue);
+        }
+
+        percent = TextNumber::Real(real * static_cast<double>(CultureRulesPercentScale));
+    }
+
+    percent.maxFractionDigits = 0;
+    return percent;
+}
+
+// 부모 사슬 단계 순서로 찾은 표 색인이다. 없으면 null이다.
+const detail::cldr::LocaleIndex*
+CultureRulesFindInChain(Span<const detail::cldr::LocaleIndex> table,
+                        const CultureChain& chain) noexcept {
+    for (usize step = 0; step < chain.count; ++step) {
+        if (const detail::cldr::LocaleIndex* found =
+                CultureRulesFindKey(table, chain.steps[step].View())) {
+            return found;
+        }
+    }
+
+    return nullptr;
 }
 
 // 복수 규칙 묶음 색인이다: 확장형(L-S-R-변이형)에서 끝 subtag를 하나씩 떼어 L-S까지 보고,
@@ -267,9 +331,10 @@ uint16 CultureRulesPluralIndex(Span<const detail::cldr::LocaleIndex> table,
 
 } // namespace
 
-// numbers 숫자 profile과 culture의 기수·서수 묶음으로 된 규칙이다. 복수 규칙은 subtag 떼기로
+// 숫자·날짜 profile과 culture의 기수·서수 묶음으로 된 규칙이다. 복수 규칙은 subtag 떼기로
 // 찾는다(parentLocales 없음 — ICU PluralRules와 같다).
-Result<CultureRules> CultureRules::WithPlurals(const CultureTag& culture, uint16 numbers) noexcept {
+Result<CultureRules> CultureRules::WithPlurals(const CultureTag& culture, uint16 numbers,
+                                               uint16 dates) noexcept {
     auto expanded = ExpandCultureTag(culture);
     if (!expanded) {
         return Result<CultureRules>::Failure(expanded.Error());
@@ -289,7 +354,7 @@ Result<CultureRules> CultureRules::WithPlurals(const CultureTag& culture, uint16
                                                     languageForm.Value());
     const uint16 ordinal = CultureRulesPluralIndex(detail::cldr::OrdinalLocales, expanded.Value(),
                                                    languageForm.Value());
-    return Result<CultureRules>::Success(CultureRules(numbers, cardinal, ordinal));
+    return Result<CultureRules>::Success(CultureRules(numbers, dates, cardinal, ordinal));
 }
 
 Result<CultureRules> CultureRules::Find(const CultureTag& culture) noexcept {
@@ -297,23 +362,23 @@ Result<CultureRules> CultureRules::Find(const CultureTag& culture) noexcept {
         return Result<CultureRules>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 숫자 profile은 부모 사슬(parentLocales 포함 — main 데이터 상속)로 찾는다.
+    // 숫자·날짜 profile은 부모 사슬(parentLocales 포함 — main 데이터 상속)로 찾는다.
     auto chain = BuildCultureChain(culture);
     if (!chain) {
         return Result<CultureRules>::Failure(chain.Error());
     }
 
-    const detail::cldr::LocaleIndex* numbers = nullptr;
-    for (usize step = 0; step < chain.Value().count && numbers == nullptr; ++step) {
-        numbers =
-            CultureRulesFindKey(detail::cldr::NumberLocales, chain.Value().steps[step].View());
-    }
-
+    const detail::cldr::LocaleIndex* numbers =
+        CultureRulesFindInChain(detail::cldr::NumberLocales, chain.Value());
     if (numbers == nullptr) {
         return Result<CultureRules>::Failure(ErrorCode::NotFound);
     }
 
-    return WithPlurals(culture, numbers->index);
+    // 생성기가 숫자와 날짜를 같은 locale로 만든다. 그래도 없으면 root 표기다.
+    const detail::cldr::LocaleIndex* dates =
+        CultureRulesFindInChain(detail::cldr::DateLocales, chain.Value());
+    return WithPlurals(culture, numbers->index,
+                       dates != nullptr ? dates->index : CultureRulesRootIndex);
 }
 
 Result<CultureRules> CultureRules::FindWithRootNumbers(const CultureTag& culture) noexcept {
@@ -321,7 +386,7 @@ Result<CultureRules> CultureRules::FindWithRootNumbers(const CultureTag& culture
         return Result<CultureRules>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return WithPlurals(culture, CultureRulesRootIndex);
+    return WithPlurals(culture, CultureRulesRootIndex, CultureRulesRootIndex);
 }
 
 Result<CultureRules> CultureRules::FindForText(const CultureTag& culture,
@@ -350,7 +415,8 @@ Result<CultureRules> CultureRules::FindForText(const CultureTag& culture,
 }
 
 CultureRules CultureRules::Root() noexcept {
-    return CultureRules(CultureRulesRootIndex, CultureRulesRootIndex, CultureRulesRootIndex);
+    return CultureRules(CultureRulesRootIndex, CultureRulesRootIndex, CultureRulesRootIndex,
+                        CultureRulesRootIndex);
 }
 
 PluralCategory CultureRules::Cardinal(const TextNumber& value) const noexcept {
@@ -378,25 +444,29 @@ void CultureRules::FormatNumber(const TextNumber& value, bool grouping,
     const detail::cldr::NumberProfile& profile = detail::cldr::NumberProfiles[numbers_];
     CultureRulesDigits parts;
     CultureRulesSplit(value, parts);
-    if (parts.nan) {
-        CultureRulesAppend(out, StringView(profile.nan));
-        return;
-    }
-
     if (parts.negative) {
         CultureRulesAppend(out, StringView(profile.minus));
     }
 
-    if (!parts.finite) {
-        CultureRulesAppend(out, StringView(profile.infinity));
-        return;
+    CultureRulesAppendMagnitude(
+        out, parts, profile,
+        grouping ? CultureRulesGrouping{profile.primaryGrouping, profile.secondaryGrouping}
+                 : CultureRulesGrouping{});
+}
+
+void CultureRules::FormatPercent(const TextNumber& ratio, String& out) const noexcept {
+    const detail::cldr::NumberProfile& profile = detail::cldr::NumberProfiles[numbers_];
+    CultureRulesDigits parts;
+    CultureRulesSplit(CultureRulesPercent(ratio), parts);
+    if (parts.negative) {
+        CultureRulesAppend(out, StringView(profile.minus));
     }
 
-    CultureRulesAppendDigits(out, parts.integer, profile, grouping);
-    if (!parts.fraction.IsEmpty()) {
-        CultureRulesAppend(out, StringView(profile.decimal));
-        CultureRulesAppendDigits(out, parts.fraction, profile, false);
-    }
+    CultureRulesAppend(out, StringView(profile.percentPrefix));
+    CultureRulesAppendMagnitude(
+        out, parts, profile,
+        CultureRulesGrouping{profile.percentPrimaryGrouping, profile.percentSecondaryGrouping});
+    CultureRulesAppend(out, StringView(profile.percentSuffix));
 }
 
 Span<const PluralCategory> CultureRules::CardinalCategories() const noexcept {

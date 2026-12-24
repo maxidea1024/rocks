@@ -120,4 +120,14 @@ const StyleBrush* RichTextLinkTarget::FocusOutlineBrush() const noexcept {
     return nullptr;
 }
 
+AccessibleActions RichTextLinkTarget::GetAccessibleActions() const noexcept {
+    return owner_ && shown_ ? AccessibleActions(AccessibleAction::Invoke) : AccessibleActions();
+}
+
+bool RichTextLinkTarget::PerformAccessibleAction(AccessibleAction action,
+                                                 const AccessibleArgument&) noexcept {
+    return action == AccessibleAction::Invoke && owner_ && shown_ &&
+           static_cast<bool>(owner_->ActivateLink(index_));
+}
+
 } // namespace rocks::ui

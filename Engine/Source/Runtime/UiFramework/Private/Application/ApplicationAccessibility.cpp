@@ -1,79 +1,112 @@
+#include "AccessibleTreeBuilder.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Localization/TextContext.h>
 #include <UiFramework/Application/Application.h>
 
 namespace rocks::ui {
 
-Result<Array<AccessibleNode>> Application::AccessibleTree(uint32 user) const noexcept {
-    Array<AccessibleNode> nodes(allocator_);
-    if (!root_) {
-        return Result<Array<AccessibleNode>>::Success(Move(nodes));
-    }
+namespace {
 
-    struct Pending {
-        SharedPtr<Element> element;
-        usize parent;
-        bool enabled;
-    };
-    Array<Pending> pending(allocator_);
-    auto start = pending.TryPushBack({root_, IndexNone, true});
-    if (!start) {
-        return Result<Array<AccessibleNode>>::Failure(start.Error());
-    }
+constexpr LogCategory LogUiAccessibility{"UiFramework.Accessibility"};
 
-    auto focus = GetFocus(user);
-    while (!pending.IsEmpty()) {
-        auto current = Move(pending[pending.Size() - 1]);
-        (void)pending.TryRemoveAt(pending.Size() - 1);
-        auto& element = *current.element;
-        if (element.GetVisibility() == Visibility::Hidden ||
-            element.GetVisibility() == Visibility::Collapsed) {
-            continue;
-        }
-
-        auto parent = current.parent;
-        bool enabled = current.enabled && element.IsEnabled();
-        if (element.IsAccessible()) {
-            AccessibleNode node(allocator_);
-            node.parent = parent;
-            node.role = element.GetAccessibleRole();
-            node.state = element.GetAccessibleState();
-            node.enabled = enabled;
-            node.focusable = element.SupportsKeyboardFocus();
-            node.focused = focus.Get() == &element;
-            auto bounds = element.GetGeometry().WindowBounds();
-            if (!bounds) {
-                return Result<Array<AccessibleNode>>::Failure(bounds.Error());
-            }
-
-            node.bounds = bounds.Value();
-            node.native = WeakPtr<Element>(current.element);
-            auto name = element.GetAccessibleText(node.name);
-            if (!name) {
-                return Result<Array<AccessibleNode>>::Failure(name.Error());
-            }
-
-            auto summary = element.GetAccessibleText(node.summary, true);
-            if (!summary) {
-                return Result<Array<AccessibleNode>>::Failure(summary.Error());
-            }
-
-            parent = nodes.Size();
-            auto stored = nodes.TryPushBack(Move(node));
-            if (!stored) {
-                return Result<Array<AccessibleNode>>::Failure(stored.Error());
-            }
-        }
-
-        if (element.AllowsAccessibleChildren()) {
-            auto children = element.ActiveChildren();
-            for (usize i = children.Size(); i > 0; --i) {
-                auto added = pending.TryPushBack({children[i - 1], parent, enabled});
-                if (!added) {
-                    return Result<Array<AccessibleNode>>::Failure(added.Error());
-                }
-            }
+// 요소와 조상이 포인터 입력을 받는지다(HitTestInvisible이면 눌러 쓸 수 없는 요소다).
+bool IsPointerReachable(const Element& element) noexcept {
+    for (const Element* current = &element; current; current = current->Parent()) {
+        if (current->GetVisibility() == Visibility::HitTestInvisible) {
+            return false;
         }
     }
 
-    return Result<Array<AccessibleNode>>::Success(Move(nodes));
+    return true;
 }
+
+} // namespace
+
+Result<Array<AccessibleNode>> Application::AccessibleTree(uint32 user) const noexcept {
+    const SharedPtr<Element> focus = GetFocus(user);
+    AccessibleTreeBuilder builder(allocator_, focus.Get());
+    if (auto built = builder.Build(root_); !built) {
+        return Result<Array<AccessibleNode>>::Failure(built.Error());
+    }
+
+    return Result<Array<AccessibleNode>>::Success(Move(builder.Nodes()));
+}
+
+void Application::Announce(const Text& text) const noexcept {
+    const SharedPtr<AnnouncementService> service =
+        host_ ? host_->Announcements() : SharedPtr<AnnouncementService>{};
+    if (!service || !text.IsValid()) {
+        return;
+    }
+
+    auto resolved = ResolveText(text, host_->TextContext());
+    if (!resolved) {
+        Log::Error(LogUiAccessibility, "An announcement could not be resolved: {Error}",
+                   ErrorCodeName(resolved.Error()));
+        return;
+    }
+
+    if (const StringView shown = resolved.Value().value.View(); !shown.IsEmpty()) {
+        service->Announce(shown);
+    }
+}
+
+bool Application::PerformAccessibleAction(const SharedPtr<Element>& element,
+                                          AccessibleAction action,
+                                          const AccessibleArgument& argument) noexcept {
+    // 동작이 요소나 부모를 트리에서 떼거나 해제할 수 있다.
+    const SharedPtr<Element> target = element;
+    const SharedPtr<Element> root = root_;
+    if (!target || !root || !target->IsAccessible()) {
+        return false;
+    }
+
+    if (action == AccessibleAction::ScrollIntoView || action == AccessibleAction::RevealText) {
+        // 꺼진 요소도 읽을 수 있어야 하므로 켜짐은 보지 않는다.
+        if (!target->IsInputPathActive(*root, false, false)) {
+            return false;
+        }
+
+        // 구간은 요소가 자기 안에서 보이게 하고, 요소 자체는 조상이 보이게 한다.
+        bool revealed = action == AccessibleAction::RevealText &&
+                        target->PerformAccessibleAction(action, argument);
+        for (Element* current = target->Parent(); current; current = current->Parent()) {
+            revealed = current->RevealDescendant(target) || revealed;
+        }
+
+        return revealed;
+    }
+
+    if (!target->IsInputPathActive(*root, false)) {
+        return false;
+    }
+
+    if (action == AccessibleAction::Focus) {
+        return target->SupportsKeyboardFocus() &&
+               static_cast<bool>(SetFocus(argument.user, target, FocusCause::Navigation));
+    }
+
+    if (!IsPointerReachable(*target)) {
+        return false;
+    }
+
+    if (target->GetAccessibleActions().Contains(action)) {
+        return target->PerformAccessibleAction(action, argument);
+    }
+
+    Element* parent = target->Parent();
+    if (!parent) {
+        return false;
+    }
+
+    const SharedPtr<Element> owner = parent->Parent() ? parent->Parent()->FindChild(parent) : root;
+    AccessibleItem item;
+    item.role = target->GetAccessibleRole();
+    item.state = target->GetAccessibleState();
+    parent->DescribeAccessibleChild(*target, item);
+    return item.actions.Contains(action) &&
+           parent->PerformAccessibleChildAction(*target, action, argument);
+}
+
 } // namespace rocks::ui

@@ -42,6 +42,26 @@ void WriteKind(NetBitWriter& bits, NetRecordKind kind, uint32 index) noexcept {
     bits.WriteBits(index, Header.indexBits);
 }
 
+// base를 받은 쪽이 record를 거절하고, 그 뒤로는 맞는 것도 읽지 않다가 비우면 처음부터 받는지 본다.
+template <class Base, class Record>
+bool Rejects(ReplicationTypes& types, const NetStateHeader& header, Base&& base,
+             Record&& record) noexcept {
+    ClientSide client(types);
+    CHECK(Send(client, Header, base) == ErrorCode::None);
+    const usize states = client.replication.Store().Count();
+    const bool rejected = Send(client, header, record) == ErrorCode::CorruptData;
+    CHECK((client.host.spawned == 1 && client.host.destroyed == 0));
+    CHECK((client.host.subobjectsMade == 0 && client.host.subobjectsDestroyed == 0));
+    CHECK(Send(client, Header, base) == ErrorCode::CorruptData);
+    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK((client.replication.ObjectCount() == 1 && client.host.rolesStored == 0));
+    client.replication.Clear(client.context);
+    CHECK((client.host.destroyed == 1 && client.replication.ObjectCount() == 0));
+    CHECK(Send(client, Header, base) == ErrorCode::None);
+    CHECK((client.host.spawned == 2 && client.replication.Store().Count() == states));
+    return rejected;
+}
+
 // 필드가 하나도 없는 생성이다.
 void WriteCreate(NetBitWriter& bits, const NetSchemaTable& table, uint32 index, uint8 generation,
                  Span<const uint32> schemas) noexcept {
@@ -232,29 +252,52 @@ TEST(NetStateWire_ForgedRecordsAreRejected) {
     CHECK(client.replication.LastRevision() == 5 && client.replication.LastServerTick() == 9);
 
     // 같은 객체가 다른 모양으로 온다.
-    CHECK(Send(client, Header, create(0, other)) == ErrorCode::CorruptData);
-    CHECK(Send(client, Header, create(0, two)) == ErrorCode::CorruptData);
-    CHECK(client.replication.ObjectCount() == 1 && client.host.spawned == 1);
+    CHECK(Rejects(types, Header, create(0, one), create(0, other)));
+    CHECK(Rejects(types, Header, create(0, one), create(0, two)));
 
     // 순번이 뒤로 간다.
     NetStateHeader older = Header;
     older.revision = 4;
-    CHECK(Send(client, older, create(0, one)) == ErrorCode::CorruptData);
+    CHECK(Rejects(types, older, create(0, one), create(0, one)));
 
     // 없는 파괴의 까닭, 자리 0, 끝 뒤의 내용이다.
-    CHECK(Send(client, Header, [](NetBitWriter& bits) noexcept {
-              WriteKind(bits, NetRecordKind::Destroy, 5);
-              bits.WriteBits(3, NetRecordEndBits);
-          }) == ErrorCode::CorruptData);
+    CHECK(Rejects(types, Header, create(0, one), [](NetBitWriter& bits) noexcept {
+        WriteKind(bits, NetRecordKind::Destroy, 5);
+        bits.WriteBits(3, NetRecordEndBits);
+    }));
+    CHECK(Rejects(types, Header, create(0, one), [](NetBitWriter& bits) noexcept {
+        WriteKind(bits, NetRecordKind::Destroy, 0);
+        bits.WriteBits(0, NetRecordEndBits);
+    }));
+    CHECK(Rejects(types, Header, create(0, one), [](NetBitWriter& bits) noexcept {
+        bits.WriteBits(static_cast<uint8>(NetRecordKind::End), NetRecordKindBits);
+        bits.WriteBits(0xFFFF, 16);
+    }));
 
-    CHECK(Send(client, Header, [](NetBitWriter& bits) noexcept {
-              WriteKind(bits, NetRecordKind::Destroy, 0);
-              bits.WriteBits(0, NetRecordEndBits);
-          }) == ErrorCode::CorruptData);
-    CHECK(Send(client, Header, [](NetBitWriter& bits) noexcept {
-              bits.WriteBits(static_cast<uint8>(NetRecordKind::End), NetRecordKindBits);
-              bits.WriteBits(0xFFFF, 16);
-          }) == ErrorCode::CorruptData);
+    // 생성 뒤에 온 같은 번호의 파괴다. 어느 객체의 것인지 알 수 없다. 앞에 오면 옛 객체의 것이다.
+    for (const NetRecordEnd end :
+         {NetRecordEnd::Destroyed, NetRecordEnd::OutOfScope, NetRecordEnd::Detached}) {
+        const auto destroy = [end](NetBitWriter& bits) noexcept {
+            WriteKind(bits, NetRecordKind::Destroy, 5);
+            bits.WriteBits(static_cast<uint8>(end), NetRecordEndBits);
+        };
+        CHECK(Rejects(types, Header, create(0, one), [&](NetBitWriter& bits) noexcept {
+            create(0, one)(bits);
+            destroy(bits);
+        }));
+        CHECK(Rejects(types, Header, create(0, one), [&](NetBitWriter& bits) noexcept {
+            create(1, one)(bits);
+            destroy(bits);
+        }));
+        ClientSide reused(types);
+        CHECK(Send(reused, Header, create(0, one)) == ErrorCode::None);
+        CHECK(Send(reused, Header, [&](NetBitWriter& bits) noexcept {
+                  destroy(bits);
+                  create(1, other)(bits);
+              }) == ErrorCode::None);
+        CHECK(reused.host.destroyed + reused.host.detached == 1);
+        CHECK(reused.Get<ReplicatedInventory>(NetObjectId(5, 1)) != nullptr);
+    }
 
     // 다른 세대의 생성은 옛 객체를 없애고 만든다.
     CHECK(Send(client, Header, create(1, other)) == ErrorCode::None);
@@ -298,22 +341,30 @@ TEST(NetStateWire_ForgedStructuresAreRejected) {
         };
     };
     ClientSide client(types);
-    CHECK(Send(client, Header, [&](NetBitWriter& bits) noexcept {
-              WriteCreate(bits, types.table, 5, 0, base);
-          }) == ErrorCode::None);
     const NetObjectId id(5, 0);
+    const auto create = [&](NetBitWriter& bits) noexcept {
+        WriteCreate(bits, types.table, 5, 0, base);
+    };
+    // 생성과 갱신이 한 frame에 온다.
+    const auto after = [&](auto&& first, auto&& second) noexcept {
+        return [&create, first, second](NetBitWriter& bits) noexcept {
+            create(bits);
+            first(bits);
+            second(bits);
+        };
+    };
     const Added two[] = {{7, writer}, {9, writer}};
+    CHECK(Send(client, Header, create) == ErrorCode::None);
     CHECK(Send(client, Header, update(0, two)) == ErrorCode::None);
     CHECK((client.replication.PartCount(id) == 5 && client.host.subobjectsMade == 2));
 
-    // 번호 0과 겹친 번호, 같은 번호의 다른 타입이다. 구성은 그대로다.
+    // 번호 0과 겹친 번호, 같은 번호의 다른 타입이다. 앞에 읽은 부분도 객체가 되지 않는다.
     const Added zero[] = {{7, writer}, {0, writer}};
     const Added twice[] = {{7, writer}, {7, writer}};
     const Added other[] = {{7, writer}, {9, inventory}};
-    CHECK(Send(client, Header, update(0, zero)) == ErrorCode::CorruptData);
-    CHECK(Send(client, Header, update(0, twice)) == ErrorCode::CorruptData);
-    CHECK(Send(client, Header, update(0, other)) == ErrorCode::CorruptData);
-    CHECK((client.replication.PartCount(id) == 5 && client.replication.Store().Count() == 5));
+    CHECK(Rejects(types, Header, create, update(0, zero)));
+    CHECK(Rejects(types, Header, create, update(0, twice)));
+    CHECK(Rejects(types, Header, create, after(update(0, two), update(0, other))));
 
     // 순서가 바뀌어도 번호로 맞춘다. 있던 것은 다시 만들지 않는다.
     const NetStateRef seven = client.replication.StateOf(id, 3);
@@ -323,10 +374,10 @@ TEST(NetStateWire_ForgedStructuresAreRejected) {
     CHECK(client.host.subobjectsDestroyed == 2);
     CHECK(!client.replication.StateOf(id, 2).IsValid());
 
-    // 뺀 부분이 돌아오거나 그 값이 온다.
-    CHECK(Send(client, Header, update(0b01, swapped)) == ErrorCode::CorruptData);
-    CHECK(Send(client, Header, update(0b10, swapped, 0b100)) == ErrorCode::CorruptData);
-    CHECK((client.replication.PartCount(id) == 5 && client.host.subobjectsDestroyed == 2));
+    // 뺀 부분이 돌아오거나 그 값이 온다. 거절하기 전에 뺀 부분도 host는 듣지 않는다.
+    CHECK(Rejects(types, Header, create, after(update(0b10, swapped), update(0b01, swapped))));
+    CHECK(
+        Rejects(types, Header, create, after(update(0b10, swapped), update(0b10, swapped, 0b100))));
     CHECK(Send(client, Header, update(0b11, {})) == ErrorCode::None);
     CHECK((client.replication.PartCount(id) == 3 && client.replication.Store().Count() == 1));
 

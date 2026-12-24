@@ -41,7 +41,7 @@ using Rocks.Build.Rules;
 // The source loads the cook modules, which read EditorOnly data, so only the SandboxSource module (the same sources, built by the Program target
 // SandboxSource with editor data — STD217) has it; the Game target Sandbox has no editor data and rejects the option.
 // LevelAssets and Terrain: --level=<path> opens a cooked level package the way a game does (LevelPackageMap, Docs/Design/EngineRuntime section 40
-// ERD197), and the levels saved from the showcases have terrains (Docs/Design/Terrain section 9.7.7). The game World takes its subsystems from the
+// ERD203), and the levels saved from the showcases have terrains (Docs/Design/Terrain section 9.7.7). The game World takes its subsystems from the
 // catalogs that the linked modules fill, so linking these modules is enough.
 // TerrainTools: the renderer self-test scene TW and the terrain showcases create terrains in a World (Docs/Design/Terrain sections 3.10.4 and
 // 14.7); creating and merging a terrain needs editor data, so only SandboxSource has it. AssetDatabase and LevelAssetsEditor save such a scene as a
@@ -104,13 +104,13 @@ public sealed class SandboxProgram : ModuleRules
                 $"SANDBOX_SPARKS_DICTIONARY_EXPORT={(sparksDictionaryExport ? 1 : 0)}",
                 $"SANDBOX_TOOL_FONTS={(toolFonts ? 1 : 0)}",
                 $"SANDBOX_EDITOR_SOURCE={(editorSource ? 1 : 0)}"],
-            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "WorldSave", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiInventorySample", "UiConversationSample", "InputActions", "LevelAssets", "Terrain", "RendererShaders", "Renderer", "D3D12Graphics",
+            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "WorldSave", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "UiInventorySample", "UiConversationSample", "InputActions", "LevelAssets", "Terrain", "RendererShaders", "Renderer", "D3D12Graphics",
                 "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "RasterCodec",
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>()),
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>()),
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
-                .. (toolFonts ? ["ToolFontSet", "TextLayout", "TextLayoutBackend", "UiWindowHost"] : Array.Empty<string>()),
+                .. (toolFonts ? ["ToolFontSet", "TextLayout", "TextLayoutBackend"] : Array.Empty<string>()),
                 .. (editorSource ? ["AssetDatabase", "ContentHashing", "EditorAssetSourceHost", "LevelAssetsEditor", "Material", "TerrainTools", "World"] : Array.Empty<string>())]
         };
     }

@@ -2045,7 +2045,7 @@ TEST(WorldEdit_UpdateEditorFrameAdvancesClockWithoutTicks) {
     REQUIRE(world.Shutdown());
 }
 
-// 17.3절 ERD204: 편집 World에서도 저장하지 않는 Actor는 Level의 실행 중 생성 목록에 든다.
+// 17.3절 ERD209: 편집 World에서도 저장하지 않는 Actor는 Level의 실행 중 생성 목록에 든다.
 TEST(WorldEdit_TransientActorsStayOutOfTheSavedList) {
     Fixture fixture;
     REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
@@ -2081,7 +2081,7 @@ TEST(WorldEdit_TransientActorsStayOutOfTheSavedList) {
     REQUIRE(world.Shutdown());
 }
 
-// 43.12절 ERD202: 렌더 연결이 넣은 카메라 위치가 다음에 넣을 때까지 남는다. 유한하지 않은 위치는
+// 43.12절 ERD208: 렌더 연결이 넣은 카메라 위치가 다음에 넣을 때까지 남는다. 유한하지 않은 위치는
 // 거리 계산을 망치므로 빠진다.
 TEST(World_ViewLocationsKeepTheLastFrame) {
     Fixture fixture;

@@ -45,6 +45,7 @@
 | `Deinitialize` | 역순 | 순서만 다름(ERD8) |
 
 - **Tick하는 WorldSubsystem.** `WorldSubsystem`의 `IsTickable()`·`TickWhenPaused()`·`OnTick(World&, const TickContext&)`(구현 S8). LateUpdate 시작 엔진 단계 `TickableSubsystems`(15.4절)에서 World가 초기화 순서대로 먼저 부르고, 그 자리에 등록된 콜백(`SetEngineStage`)은 그 뒤에 부른다. World가 Initialized·Playing일 때만 실행하고 pause 중에는 `tickWhenPaused`가 참인 것만 unscaled delta로 실행한다(UE `ETickableTickType`·`IsTickableWhenPaused`).
+- **편집 World의 Tick**(2026-12-24, ERD202). `TickInEditor()`가 참인 tickable Subsystem은 Tick하지 않는 World에서도 `World::UpdateEditorFrame`마다 `OnTick`을 받는다(UE `IsTickableInEditor`). 자리는 넘긴 지연 변경을 적용한 뒤, 시스템 상태를 다시 보내기 전이다. 시간은 그 프레임의 시계 값이다. 기본은 거짓이다. 디버그 선과 글자가 쓴다. 이것이 없으면 편집 World에 그린 선과 글자가 사라지지 않고 상한까지 쌓인다.
 - 늦은 추가가 없으므로 보충 호출은 필요 없다(동적 추가를 들일 때 UE처럼 보충한다).
 
 ### 16.6 시험(완료 조건)
@@ -101,6 +102,7 @@
   - 해제·끄기는 실행 중인 단계의 남은 실행에서 바로 빠지고, 등록은 다음 단계 경계부터다.
 
 | ERD195 | WorldSubsystem tick 함수(`RegisterSubsystemTickFunction`·`OnTickFunction`). Actor·Component 대상 항목과 같은 스케줄러·pause 정책을 쓴다(`TickTarget.slot`, 선행 의존 없음) | UE World 관리자 `FTickFunction`(Actor 없음)과 같다. 숨은 Actor 우회를 쓰지 않는다 |
+| ERD202 | 편집 World에서 돌 Subsystem은 `TickInEditor()`로 고른다 | UE `IsTickableInEditor`와 같다. 기본이 거짓이라 이미 있는 Subsystem의 편집 World 동작은 바뀌지 않는다 |
 
 시험(Plume PU5h1이 구현과 함께 둔다):
 - phase·priority 차례.
@@ -118,12 +120,8 @@
 
 편집 World는 Tick하지 않는다. `World::UpdateEditorFrame`이 프레임마다 시계와 시스템 상태만 맞춘다([Rocks Strata 37.18절](../RocksStrata/37-LevelViewport.ko.md)). 그래서 16.5절의 tickable subsystem은 에디터에서 한 번도 돌지 않았다. 카메라 둘레에 grass를 만드는 시스템과, 콘솔 변수가 바뀌면 지형의 렌더 값을 다시 보내는 처리가 에디터에서 빠졌다. UE는 `FTickableGameObject::IsTickableInEditor`가 참인 것을 편집 World의 Tick에서도 부른다.
 
-- `virtual bool WorldSubsystem::TickInEditor()`(기본 거짓). `IsTickable()`과 함께 참이면 `UpdateEditorFrame`이 `OnTick`을 부른다. 초기화 순서이고, 자리는 미룬 편집 효과 → 넘긴 지연 변경 → **여기** → 넘긴 지연 변경 → 시스템 상태 다시 보내기다. 만든 component가 그 프레임의 장면에 실린다.
+- 고르는 것은 16.5절의 `TickInEditor()`다(ERD202). `IsTickable()`과 함께 참이면 `UpdateEditorFrame`이 `OnTick`을 부른다. 초기화 순서이고, 자리는 미룬 편집 효과 → 넘긴 지연 변경 → **여기** → 넘긴 지연 변경 → 시스템 상태 다시 보내기다. 만든 component가 그 프레임의 장면에 실린다.
 - 게임플레이를 진행하는 subsystem은 켜지 않는다. 화면에 보일 것을 편집 결과에 맞추는 것만 켠다.
 - 같은 함수의 끝에서 대기 중인 파괴를 Tick과 같은 예산(`MaxFrameDestroyRounds`)으로 정리한다. 앞에서는 저장이 `Settle`할 때까지 지운 것이 장면에 남았다. `HasPendingFrameUpdates`도 파괴 대기를 센다.
-
-| 번호 | 결정 | 까닭 |
-|---|---|---|
-| ERD203 | 편집 World에서는 고른 subsystem만 Tick한다(`TickInEditor`) | UE `IsTickableInEditor`와 같다. 모두 돌리면 AI, 오디오, 레벨 스트리밍이 편집 중에 움직인다 |
 
 시험: `WorldSubsystem_EditorFrameTicksEditorSubsystems`(켠 것만 돎, 프레임 delta, 안팎에서 요청한 파괴의 정리).

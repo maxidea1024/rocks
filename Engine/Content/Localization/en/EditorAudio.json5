@@ -270,7 +270,10 @@
       "source": "Device Changes"
     },
     "AudioInspector.Device.LoadOverflow": {
-      "source": "Over {Value}%"
+      "source": "Over {Fraction, number, percent}",
+      "args": {
+        "Fraction": "number"
+      }
     },
     "AudioInspector.Device.LongestRenderTime": {
       "source": "Longest Render Time"
@@ -648,7 +651,10 @@
       "source": "{Value} ms"
     },
     "AudioInspector.Value.Percent": {
-      "source": "{Value}%"
+      "source": "{Fraction, number, percent}",
+      "args": {
+        "Fraction": "number"
+      }
     },
     "AudioInspector.Value.Seconds": {
       "source": "{Value} s"

@@ -2,6 +2,7 @@
 #include "NavTileRaster.h"
 
 #include "NavCoordinates.h"
+#include "NavSampleRange.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector2.h>
@@ -15,10 +16,6 @@ namespace rocks::navigation {
 
 namespace {
 
-// 조각 바깥으로 더 내는 샘플 수다(UE ExportChaosHeightFieldSlice).
-constexpr double SliceSampleMargin = 1.0;
-// 상자 꼭짓점 수다.
-constexpr uint32 SliceBoxCorners = 8;
 constexpr usize SlicePointFloats = 3;
 constexpr usize SliceTriangleCorners = 3;
 
@@ -37,57 +34,15 @@ struct ScratchHeightfield {
     rcHeightfield* value;
 };
 
-// heightfield 샘플 범위다(양 끝 포함).
-struct SampleRange {
-    uint32 minX = 0;
-    uint32 minY = 0;
-    uint32 maxX = 0;
-    uint32 maxY = 0;
-};
-
-// 한 축의 샘플 범위다. 칸이 하나도 없으면 거짓이다.
-bool SliceAxis(double low, double high, uint32 sampleCount, uint32& first, uint32& last) noexcept {
-    const double limit = static_cast<double>(sampleCount - 1);
-    const double from = math::Floor(low) - SliceSampleMargin;
-    const double to = math::Ceil(high) + SliceSampleMargin;
-    if (!(from < limit) || !(to > 0.0)) {
-        return false;
-    }
-
-    first = static_cast<uint32>(math::Max(from, 0.0));
-    last = static_cast<uint32>(math::Min(to, limit));
-    return first < last;
-}
-
-// config 범위가 덮는 샘플 범위다. 닿지 않으면 거짓이다. transform을 되돌릴 수 없으면 모든 샘플이다.
-bool FindSampleRange(const NavHeightfield& field, const Vec3d& origin, const rcConfig& config,
-                     SampleRange& range) noexcept {
-    const HeightfieldData& samples = *field.samples;
-    range = SampleRange{0, 0, samples.sampleCount - 1, samples.sampleCount - 1};
-    Box<double> local = Box<double>::Empty();
-    for (uint32 corner = 0; corner < SliceBoxCorners; ++corner) {
-        // 한 voxel 여유는 float 반올림 몫이다.
-        const float point[SlicePointFloats] = {
-            (corner & 1) != 0 ? config.bmax[0] + config.cs : config.bmin[0] - config.cs,
-            (corner & 2) != 0 ? config.bmax[1] + config.ch : config.bmin[1] - config.ch,
-            (corner & 4) != 0 ? config.bmax[2] + config.cs : config.bmin[2] - config.cs};
-        auto component = field.toWorld.TryInverseTransformPoint(FromRecastPoint(point, origin));
-        if (!component) {
-            return true;
-        }
-
-        auto element = field.elementToComponent.TryInverseTransformPoint(component.Value());
-        if (!element) {
-            return true;
-        }
-
-        local = local.ExpandedToInclude(element.Value());
-    }
-
-    return SliceAxis(local.min.x / samples.sampleScale.x, local.max.x / samples.sampleScale.x,
-                     samples.sampleCount, range.minX, range.maxX) &&
-           SliceAxis(local.min.y / samples.sampleScale.y, local.max.y / samples.sampleScale.y,
-                     samples.sampleCount, range.minY, range.maxY);
+// config 범위의 월드 상자다. 한 voxel 여유는 float 반올림 몫이다.
+Box<double> SliceWorldBox(const Vec3d& origin, const rcConfig& config) noexcept {
+    const float low[SlicePointFloats] = {config.bmin[0] - config.cs, config.bmin[1] - config.ch,
+                                         config.bmin[2] - config.cs};
+    const float high[SlicePointFloats] = {config.bmax[0] + config.cs, config.bmax[1] + config.ch,
+                                          config.bmax[2] + config.cs};
+    return Box<double>::Empty()
+        .ExpandedToInclude(FromRecastPoint(low, origin))
+        .ExpandedToInclude(FromRecastPoint(high, origin));
 }
 
 // 삼각형들을 경사로 나눠 target에 넣는다.
@@ -287,8 +242,8 @@ ErrorCode SliceHeightfield(const NavHeightfield& field, const Vec3d& origin, con
                            Array<float>& vertices, Array<int>& triangles) noexcept {
     vertices.Clear();
     triangles.Clear();
-    SampleRange range;
-    if (!FindSampleRange(field, origin, config, range)) {
+    NavSampleRange range;
+    if (!range.Find(field, SliceWorldBox(origin, config))) {
         return ErrorCode::None;
     }
 

@@ -46,6 +46,9 @@ public:
     // 값(비어 있으면 미정)이다. 형식으로 반올림하고 값 범위로 자른다. 비유한이면 InvalidArgument다.
     Result<void> SetValue(Optional<double> value) noexcept;
     Optional<double> Value() const noexcept;
+    // 치던 글자를 버리고 지금 값을 보인다(초점은 그대로다). 고치던 값이 밖에서 바뀌었을 때 부른다 —
+    // 부르지 않으면 초점을 잃을 때 옛 글자가 확정된다. 값·확정 알림은 보내지 않는다.
+    Result<void> RevertText() noexcept;
     // 값이 없을 때 상자에 보이는 문구다(창의 언어로 풀어 채운다). 무효 Text면 InvalidArgument다.
     Result<void> SetUndeterminedText(const Text& text) noexcept;
     // 레이블(빈 포인터면 뗀다)이다. 여백을 주지 않으면 테마 키 "NumericEntry.LabelPadding"(UE
@@ -131,6 +134,7 @@ private:
 
     void SyncFieldVisibility() noexcept;
     Result<void> RefreshText() noexcept;
+    Result<void> WriteShownText() noexcept;
     void HandleTextChanged(StringView text) noexcept;
     void HandleTextCommitted(StringView text, TextCommitReason reason) noexcept;
     Result<SharedPtr<Element>> BuildToolTip() noexcept;

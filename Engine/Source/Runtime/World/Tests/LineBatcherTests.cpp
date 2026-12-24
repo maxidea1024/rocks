@@ -123,12 +123,16 @@ TEST(LineBatcher_LifetimeBatchesAndFrames) {
 namespace {
 
 struct LineWorld {
-    LineWorld() noexcept : types(allocator), modules(types, allocator) {
+    LineWorld() noexcept : LineWorld(WorldKind::Game) {
+    }
+
+    explicit LineWorld(WorldKind kind) noexcept : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk();
         subsystemTypes[0] = LineBatchSubsystem::Type();
         WorldDesc desc;
         desc.name = "LineBatch";
         desc.context = {0x4C494E45ull, 1};
+        desc.kind = kind;
         desc.timeStep = {FrameSeconds, 0.25, 8};
         desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, 1);
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
@@ -223,6 +227,148 @@ TEST(DebugDraw_ChoosesBatchersAndExpires) {
     CHECK(lines->IsEmpty());
 #endif
     REQUIRE(world.Shutdown());
+}
+
+#if ROCKS_DEBUG_DRAWING
+// Tick하지 않는 편집 World에서도 한 프레임 선과 수명이 있는 선이 빠진다.
+TEST(DebugDraw_ExpiresInEditorWorlds) {
+    LineWorld fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world && fixture.world->Initialize());
+    World& world = *fixture.world;
+    LineBatchSubsystem* lines = world.GetSubsystem<LineBatchSubsystem>();
+    REQUIRE(lines != nullptr);
+    const Vec3d a(0.0, 0.0, 0.0);
+    const Vec3d b(100.0, 0.0, 0.0);
+    constexpr float LifeFrames = 10.0f;
+    DrawDebugLine(world, a, b, Color::Red());
+    DrawDebugLine(world, a, b, Color::Red(), false, static_cast<float>(FrameSeconds) * LifeFrames);
+    DrawDebugLine(world, a, b, Color::Red(), true);
+    const LineBatcher& transient = lines->Batcher(LineBatcherType::World);
+    const LineBatcher& persistent = lines->Batcher(LineBatcherType::WorldPersistent);
+    REQUIRE(transient.Lines().Size() == 1 && persistent.Lines().Size() == 2);
+    for (uint32 frame = 0; frame < 5; ++frame) {
+        REQUIRE(world.UpdateEditorFrame(FrameSeconds));
+    }
+
+    CHECK(transient.IsEmpty() && persistent.Lines().Size() == 2);
+    for (uint32 frame = 0; frame < 10; ++frame) {
+        REQUIRE(world.UpdateEditorFrame(FrameSeconds));
+    }
+
+    REQUIRE(persistent.Lines().Size() == 1);
+    CHECK(persistent.Lines()[0].remainingLifeTime == LineBatcherPersistentLifeTime);
+    REQUIRE(world.Shutdown());
+}
+#endif
+
+namespace {
+
+constexpr usize MaxSourceCalls = 8;
+
+// 불린 차례와 받은 view를 적고, 선 하나를 그리는 공급자다.
+class RecordingSource final : public DebugDrawSource {
+public:
+    RecordingSource(uint32 id, uint32 (&calls)[MaxSourceCalls], usize& callCount) noexcept
+        : id_(id), calls_(calls), callCount_(callCount) {
+    }
+
+    void DrawDebug(const DebugDrawView& view, LineBatcher& out) noexcept override {
+        if (callCount_ < MaxSourceCalls) {
+            calls_[callCount_++] = id_;
+        }
+
+        location = view.location;
+        if (duringCall != nullptr) {
+            addError = duringCall->AddSource(*this).Error();
+            removeError = duringCall->RemoveSource(*this).Error();
+        }
+
+        out.DrawLine(view.location, view.location + Vec3d(1.0, 0.0, 0.0), Color::Red(),
+                     DebugDepthGroup::World);
+    }
+
+    Vec3d location;
+    // 있으면 불린 동안 이 목록을 바꾸려 해 본다.
+    LineBatchSubsystem* duringCall = nullptr;
+    ErrorCode addError = ErrorCode::None;
+    ErrorCode removeError = ErrorCode::None;
+
+private:
+    uint32 id_;
+    uint32 (&calls_)[MaxSourceCalls];
+    usize& callCount_;
+};
+
+} // namespace
+
+// 공급자는 더한 차례로 불리고, 항목은 그 부름에만 남는다.
+TEST(DebugDrawSource_CalledInOrderPerView) {
+    LineWorld fixture;
+    REQUIRE(fixture.registered && fixture.world && fixture.world->Initialize());
+    World& world = *fixture.world;
+    LineBatchSubsystem* lines = world.GetSubsystem<LineBatchSubsystem>();
+    REQUIRE(lines != nullptr);
+    uint32 calls[MaxSourceCalls] = {};
+    usize callCount = 0;
+    RecordingSource first(1, calls, callCount);
+    RecordingSource second(2, calls, callCount);
+    RecordingSource third(3, calls, callCount);
+    REQUIRE(lines->AddSource(first) && lines->AddSource(second) && lines->AddSource(third));
+    CHECK(lines->AddSource(second).Error() == ErrorCode::AlreadyExists);
+    REQUIRE(lines->RemoveSource(second));
+    CHECK(lines->RemoveSource(second).Error() == ErrorCode::NotFound);
+    REQUIRE(lines->AddSource(second));
+
+    const DebugDrawView view{Vec3d(10.0, 20.0, 30.0)};
+    lines->DrawSources(&view);
+#if ROCKS_DEBUG_DRAWING
+    REQUIRE(callCount == 3);
+    CHECK(calls[0] == 1 && calls[1] == 3 && calls[2] == 2);
+    CHECK(Near(first.location, view.location));
+    CHECK(lines->SourceBatcher().Lines().Size() == 3);
+    // 네 World batcher와 따로다.
+    CHECK(lines->IsEmpty());
+
+    // 앞 packet의 항목은 남지 않는다. World가 멈춰 있어도 그린다.
+    world.SetPaused(true);
+    lines->DrawSources(&view);
+    CHECK(lines->SourceBatcher().Lines().Size() == 3 && callCount == 6);
+
+    // view가 없으면 비우기만 한다.
+    lines->DrawSources(nullptr);
+    CHECK(lines->SourceBatcher().IsEmpty() && callCount == 6);
+
+    // 부르는 동안에는 목록을 바꾸지 못한다.
+    first.duringCall = lines;
+    lines->DrawSources(&view);
+    CHECK(first.addError == ErrorCode::WrongContext);
+    CHECK(first.removeError == ErrorCode::WrongContext);
+    CHECK(lines->SourceBatcher().Lines().Size() == 3);
+#else
+    CHECK(callCount == 0 && lines->SourceBatcher().IsEmpty());
+#endif
+    CHECK(lines->RemoveSource(first) && lines->RemoveSource(second) && lines->RemoveSource(third));
+    REQUIRE(world.Shutdown());
+}
+
+TEST(LineBatcher_TriangleKeepsItsValuesAndLimit) {
+    SystemAllocator allocator;
+    LineBatcher batcher(allocator);
+    const Vec3d a(0.0, 0.0, 0.0);
+    const Vec3d b(1.0, 0.0, 0.0);
+    const Vec3d c(0.0, 1.0, 0.0);
+    batcher.DrawTriangle(a, b, c, Color::Green(), DebugDepthGroup::Foreground, 2.0f, MyBatch);
+    REQUIRE(batcher.Triangles().Size() == 1);
+    const BatchedTriangle& triangle = batcher.Triangles()[0];
+    CHECK(Near(triangle.a, a) && Near(triangle.b, b) && Near(triangle.c, c));
+    CHECK(triangle.color == Color::Green() && triangle.remainingLifeTime == 2.0f);
+    CHECK(triangle.depthGroup == DebugDepthGroup::Foreground && triangle.batchId == MyBatch);
+    for (uint32 i = 0; i < LineBatcherMaxTriangles; ++i) {
+        batcher.DrawTriangle(a, b, c, Color::Green(), DebugDepthGroup::World, 0.0f,
+                             LineBatcherNoBatchId);
+    }
+
+    CHECK(batcher.Triangles().Size() == LineBatcherMaxTriangles);
 }
 
 } // namespace rocks::test::line_batcher_tests_file

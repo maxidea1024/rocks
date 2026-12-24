@@ -187,6 +187,8 @@ Result<void> AssetAdvancedCopyReport::BuildTree() noexcept {
         return ready;
     }
 
+    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
+    tree.Value()->SetRowPainting(ui::ListRowPainting::TextColor);
     // 행 고르기는 하나다(UE ESelectionMode::Single). 처음엔 접혀 있다.
     tree.Value()->SetSelectionMode(ui::ListSelectionMode::Single);
     tree_ = tree.Value();

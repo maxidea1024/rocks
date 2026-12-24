@@ -101,4 +101,39 @@ private:
     ObjectAccessContext access_{};
 };
 
+// 살아 있는 동안 통지를 막는다(ObjectRegistry::SuppressNotifications). 만든 스레드에서 없앤다.
+class ROCKS_OBJECTRUNTIME_API NotifySuppression {
+public:
+    ~NotifySuppression();
+    NotifySuppression(const NotifySuppression&) = delete;
+    NotifySuppression& operator=(const NotifySuppression&) = delete;
+
+    // 쓰고 있는 필드가 아닌 통지를 막은 수다. 0이 아니면 값을 쓰는 동안 돈 코드가 객체를 고쳤다.
+    uint32 Unexpected() const noexcept {
+        return unexpected_;
+    }
+
+    // 그 가운데 처음 것이다. Unexpected()가 0이면 비어 있다.
+    ObjectHandle UnexpectedObject() const noexcept {
+        return unexpectedObject_;
+    }
+
+    Guid UnexpectedField() const noexcept {
+        return unexpectedField_;
+    }
+
+private:
+    friend class ObjectRegistry;
+
+    NotifySuppression(ObjectRegistry& registry, ObjectHandle object, Guid field) noexcept;
+    void Note(ObjectHandle object, Guid field) noexcept;
+
+    ObjectRegistry& registry_;
+    ObjectHandle object_;
+    Guid field_;
+    ObjectHandle unexpectedObject_{};
+    Guid unexpectedField_{};
+    uint32 unexpected_ = 0;
+};
+
 } // namespace rocks

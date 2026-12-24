@@ -71,7 +71,7 @@ constexpr StringView RetargetModeNames[] = {"Animation", "Skeleton", "AnimationS
 constexpr uint64 ExternalSkeletonFirstId = 0x7000;
 // 시험이 만드는 클립 패키지 id의 시작 값이다(에셋 번호를 더한다).
 constexpr uint64 ExternalClipFirstId = 0x9000;
-// golden 묶음(Tests/Bundles/Golden.rxbundle — 12.3절)의 기대 값이다: 에셋 12개(범위 밖 1, 물리 재질
+// golden 묶음(Tests/Bundles/Golden.rxbundle — 12.3절)의 기대 값이다: 에셋 12개(물리 재질
 // 1 — 19.1절 6번), 정적 메시 기록 4개(정육면체·퇴화 메시의 source·prepared), 스킨 메시 기록 3개와
 // 클립 빌드 2개, 머티리얼 기록 2개, 퇴화 메시 원본의 변 5개(UE 변 6개 중 자기 변 1개를 뺐다).
 constexpr usize GoldenAssets = 12;
@@ -94,6 +94,10 @@ constexpr StringView GoldenPhysicalFrictionCombine = "Max";
 constexpr StringView GoldenPhysicalRestitutionCombine = "Min";
 constexpr float GoldenPhysicalStaticFriction = 0.65f;
 constexpr float GoldenPhysicalDensity = 2.5f;
+// 천 golden 묶음(Tests/Bundles/GoldenCloth.rxbundle — 12.3절·20.1절 5번)의 기대 값이다: 스킨
+// 메시와 스켈레톤·물리 에셋, 스킨 메시 기록 둘(LOD 0 원본·생성 LOD 1 baked).
+constexpr usize GoldenClothAssets = 3;
+constexpr usize GoldenClothSkeletalRecords = 2;
 // Substrate golden 묶음(Tests/Bundles/GoldenSubstrate.rxbundle — 8.8절 6번)의 기대 값이다: 머티리얼
 // 3개 (Substrate 개별 핀·Substrate 속성 집합·FrontMaterial 없는 옛 핀), 의존 없음.
 constexpr usize GoldenSubstrateAssets = 3;
@@ -1344,7 +1348,7 @@ bool HasExporterDiagnostic(const ExchangeAsset& asset, StringView code) noexcept
 // 저장소 golden 묶음(RocksExport로 만든 실제 묶음 — UnrealExchange 12.3절)을 늘 읽어 위
 // 판정을 모두 돌리고, 묶음이 담은 경계 사례를 확인한다: 퇴화 다각형(자기 변을 뺀 변 수와
 // DegenerateEdgesDropped), 옛 경로 soft 참조(redirect 하나, 클립 의존이 새 경로·SkeletalMesh·soft·
-// 묶음 안 대상), 범위 밖 에셋 하나(PhysicsAsset Unsupported), 물리 재질(19.1절 — 설정 덤프 값, 빈
+// 묶음 안 대상), 물리 재질(19.1절 — 설정 덤프 값, 빈
 // data, 머티리얼·인스턴스의 Hard 의존).
 TEST(UnrealExchange_GoldenBundle) {
     SystemAllocator allocator;
@@ -1357,7 +1361,7 @@ TEST(UnrealExchange_GoldenBundle) {
     CHECK(totals.meshRecords == GoldenMeshRecords);
     CHECK(totals.skeletalRecords == GoldenSkeletalRecords);
     CHECK(totals.materialRecords == GoldenMaterialRecords);
-    CHECK(totals.referenceAssets == GoldenAssets - 1);
+    CHECK(totals.referenceAssets == GoldenAssets);
     // 굽지 않은 내보내기에는 environment가 없다(3.4절 — 굽기를 했을 때만).
     CHECK(!bundle.environment.IsValid());
 
@@ -1443,6 +1447,23 @@ StringView LinkedNodeClass(const ExchangeAsset& asset, JsonValue pin) noexcept {
     }
 
     return StringView();
+}
+
+// 천 golden 묶음(20.1절)의 판정이다. 추출이 버리거나 잇지 못한 바인딩이 없다(천 내용은
+// ExchangeClothGoldenTests가 본다).
+TEST(UnrealExchange_GoldenClothBundle) {
+    SystemAllocator allocator;
+    StringBuilder<512> directory(allocator);
+    REQUIRE(FixtureSourcePath("GoldenCloth.rxbundle", directory));
+    ExchangeBundle bundle(allocator);
+    const BundleTotals totals = CheckBundle(directory.View(), allocator, bundle);
+    CHECK(totals.assets == GoldenClothAssets && totals.redirects == 0);
+    CHECK(totals.skeletalRecords == GoldenClothSkeletalRecords);
+    CHECK(totals.referenceAssets == GoldenClothAssets);
+    for (const ExchangeAsset& asset : bundle.Assets()) {
+        CHECK(!HasExporterDiagnostic(asset, "ClothBindingDropped") &&
+              !HasExporterDiagnostic(asset, "ClothSectionUnmapped"));
+    }
 }
 
 // Substrate 프로젝트에서 내보낸 golden 묶음(UX5a — 8.8절 6번)을 늘 읽어 외부 묶음 판정을 돌리고,

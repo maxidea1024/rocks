@@ -9,13 +9,195 @@
       "kind": "soft"
     }
   ],
-  "diagnostics": [
-    {
-      "code": "UnsupportedAsset",
-      "severity": "warning",
-      "message": "class PhysicsAsset is outside the exchange scope; only the common part is written"
-    }
-  ],
-  "settings": {},
-  "data": {}
+  "diagnostics": [],
+  "settings": {
+    "PreviewSkeletalMesh": {
+      "objectPath": "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column.SK_Column"
+    },
+    "PhysicalAnimationProfiles": [],
+    "ConstraintProfiles": [],
+    "EditorBodyFlags": [],
+    "BoundsBodies": [
+      0
+    ],
+    "SkeletalBodySetups": [
+      {
+        "subobject": "SkeletalBodySetup_0",
+        "class": "/Script/Engine.SkeletalBodySetup",
+        "properties": {
+          "CurrentPhysicalAnimationProfile": {
+            "ProfileName": "None",
+            "PhysicalAnimationData": {
+              "BodyName": "None",
+              "bIsLocalSimulation": true,
+              "OrientationStrength": 0,
+              "AngularVelocityStrength": 0,
+              "PositionStrength": 0,
+              "VelocityStrength": 0,
+              "MaxLinearForce": 0,
+              "MaxAngularForce": 0
+            }
+          },
+          "bSkipScaleFromAnimation": false,
+          "PhysicalAnimationData": [],
+          "AggGeom": {
+            "SphereElems": [],
+            "BoxElems": [],
+            "SphylElems": [
+              {
+                "Center": {
+                  "X": 1.8522318008840245e-15,
+                  "Y": -7.1054270664334262e-16,
+                  "Z": 100
+                },
+                "Rotation": {
+                  "Pitch": -1.0597142300808921e-07,
+                  "Yaw": -89.999999999999986,
+                  "Roll": 1.2690932351688515e-07
+                },
+                "Radius": 10.1000004,
+                "Length": 101,
+                "RestOffset": 0,
+                "bIsGenerated": false,
+                "Name": "None",
+                "bContributeToMass": true,
+                "CollisionEnabled": "QueryAndPhysics"
+              }
+            ],
+            "ConvexElems": [],
+            "TaperedCapsuleElems": [],
+            "LevelSetElems": [],
+            "SkinnedLevelSetElems": [],
+            "MLLevelSetElems": [],
+            "SkinnedTriangleMeshElems": []
+          },
+          "bConsiderForBounds": true,
+          "bDoubleSidedGeometry": false,
+          "bGenerateNonMirroredCollision": true,
+          "bSharedCookedData": false,
+          "bGenerateMirroredCollision": true,
+          "bSupportUVsAndFaceRemap": false,
+          "bSupportFaceRemapOnMeshBVH": true,
+          "bSupportVertexRemap": true,
+          "bNeverNeedsCookedCollisionData": false,
+          "PhysMaterial": null,
+          "WalkableSlopeOverride": {
+            "WalkableSlopeBehavior": "WalkableSlope_Default",
+            "WalkableSlopeAngle": 0
+          },
+          "DefaultInstance": {
+            "PositionSolverIterationCount": 8,
+            "VelocitySolverIterationCount": 2,
+            "ProjectionSolverIterationCount": 1,
+            "ObjectType": "ECC_PhysicsBody",
+            "CollisionEnabled": "QueryAndPhysics",
+            "SleepFamily": "Normal",
+            "DOFMode": "Default",
+            "bUseCCD": false,
+            "bUseMACD": false,
+            "bAllowPartialIslandSleep": true,
+            "bIgnoreAnalyticCollisions": false,
+            "bNotifyRigidBodyCollision": false,
+            "bSmoothEdgeCollisions": false,
+            "bLockTranslation": true,
+            "bLockRotation": true,
+            "bLockXTranslation": false,
+            "bLockYTranslation": false,
+            "bLockZTranslation": false,
+            "bLockXRotation": false,
+            "bLockYRotation": false,
+            "bLockZRotation": false,
+            "bOverrideMaxAngularVelocity": false,
+            "bOverrideMaxDepenetrationVelocity": false,
+            "bOverrideWalkableSlopeOnInstance": false,
+            "bOverrideIterationCounts": false,
+            "bInterpolateWhenSubStepping": true,
+            "bInertiaConditioning": true,
+            "bOneWayInteraction": false,
+            "bOverrideSolverAsyncDeltaTime": false,
+            "SolverAsyncDeltaTime": 0.0166666675,
+            "CollisionProfileName": "Custom",
+            "CollisionResponses": {
+              "ResponseArray": []
+            },
+            "MaxDepenetrationVelocity": 0,
+            "MassInKgOverride": 100,
+            "LinearDamping": 0.00999999978,
+            "AngularDamping": 0,
+            "CustomDOFPlaneNormal": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            },
+            "COMNudge": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            },
+            "MassScale": 1,
+            "GravityGroupIndex": 0,
+            "InertiaTensorScale": {
+              "X": 1,
+              "Y": 1,
+              "Z": 1
+            },
+            "WalkableSlopeOverride": {
+              "WalkableSlopeBehavior": "WalkableSlope_Default",
+              "WalkableSlopeAngle": 0
+            },
+            "PhysMaterialOverride": null,
+            "MaxAngularVelocity": 3600,
+            "CustomSleepThresholdMultiplier": 1,
+            "StabilizationThresholdMultiplier": 1,
+            "PhysicsBlendWeight": 0,
+            "bSimulatePhysics": false,
+            "bOverrideMass": false,
+            "bEnableGravity": true,
+            "bUpdateKinematicFromSimulation": false,
+            "bGyroscopicTorqueEnabled": false,
+            "bAutoWeld": false,
+            "bStartAwake": true,
+            "bGenerateWakeEvents": false,
+            "bUpdateMassWhenScaleChanges": true
+          },
+          "BuildScale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "BoneName": "Root",
+          "PhysicsType": "PhysType_Default",
+          "CollisionTraceFlag": "CTF_UseSimpleAsComplex",
+          "CollisionReponse": "BodyCollision_Enabled"
+        }
+      }
+    ],
+    "ConstraintSetup": [],
+    "SolverSettings": {
+      "PositionIterations": 6,
+      "VelocityIterations": 1,
+      "ProjectionIterations": 1,
+      "CullDistance": 3,
+      "MaxDepenetrationVelocity": 0,
+      "FixedTimeStep": 0,
+      "bUseLinearJointSolver": true,
+      "bUseManifolds": true
+    },
+    "SolverIterations": {
+      "SolverIterations": 3,
+      "JointIterations": 2,
+      "CollisionIterations": 2,
+      "SolverPushOutIterations": 1,
+      "JointPushOutIterations": 1,
+      "CollisionPushOutIterations": 0
+    },
+    "SolverType": "World",
+    "bNotForDedicatedServer": false,
+    "ThumbnailInfo": null,
+    "AssetUserData": []
+  },
+  "data": {
+    "collisionDisabledPairs": [],
+    "constraintDefaults": []
+  }
 }

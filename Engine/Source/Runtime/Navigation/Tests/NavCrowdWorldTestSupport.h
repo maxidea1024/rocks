@@ -3,6 +3,8 @@
 // crowd 관리자 World 시험 도우미다(Docs/Design/Navigation 7.6·7.7절 — NavCrowdManagerTests와
 // NavCrowdSceneTests가 함께 쓴다). 시험 agent는 받은 속도를 기록하고, moves면 그 속도로 위치를
 // 옮긴다.
+#include "../Private/NavDebugConfig.h"
+
 #include <Platform/PlatformMath.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Diagnostics/LogSystem.h>
@@ -384,6 +386,7 @@ struct CrowdFixture {
             registered = registered && RegisterWorldTypes(settings.registration).IsOk() &&
                          RegisterNavigationTypes(settings.registration).IsOk() &&
                          context.RegisterSettings<NavigationSettings>().IsOk() &&
+                         navigation::RegisterNavDebugConfig(context).IsOk() &&
                          context
                              .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5",
                                            "Engine", "<engine>", layer)

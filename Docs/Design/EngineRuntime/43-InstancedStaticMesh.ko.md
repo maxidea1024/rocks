@@ -157,7 +157,7 @@ UE `FInstancedStaticMeshDelegates::OnInstanceIndexUpdated`(전역 static delegat
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | CM6a1 | 43.1–43.7절: Core `InverseDiscardShear`, 클래스·인스턴스 데이터·API·bounds·알림·인스턴스 겹침 질의·필드 직접 변경 맞추기·리플렉션·저장. 렌더·물리 상태는 만들지 않는다(`WantsSystemState(Render·Physics)` 거짓 — StaticMeshComponent의 한 body·한 프리미티브로 잘못 그리거나 막지 않게, ERD155). 이 단계의 ISM은 보이지도 막지도 않는다 — push 때 Strata·Sandbox 쪽에 알린다 | 없음 |
-| CM6a2 | 안정 인스턴스 id(43.11절). 이전 변환은 렌더 장면이 자동으로 남긴다(ERD199) | CM6a1 |
+| CM6a2 | 안정 인스턴스 id(43.11절). 이전 변환은 렌더 장면이 자동으로 남긴다(ERD205) | CM6a1 |
 | CM6a3 | 물리 상태(컴포넌트 쪽 구현 결정은 43.10절): 인스턴스마다 body(메시 body 형상 전체 — 단순 + complex, UE BodySetup·`FInstancedMeshComponentBodies`). body 값은 UE `Bodies.cpp` 그대로: 시뮬레이션 끔·auto weld 끔(`:101–108`), scale이 거의 0인 인스턴스는 body 없이 빈 자리(`:95–98`), BodySetup이 없으면 모든 자리가 빈 자리이고 상태는 그래도 만든다(`:63–67` — body 번호 = 빈 자리를 포함한 인스턴스 번호). 세부 규칙은 [PhysicsModule](../PhysicsModule/README.ko.md) 13장 PH14(개정 121 — 13.3절). 더하기·지우기(빈 자리 포함 옮기기)·옮기기(teleport)·컴포넌트 이동(`AllTransformsChanged`)·`disableCollision`·`ShouldCreatePhysicsState`(UE `:4733`). 물리 세션이 PhysicsModule 개정(인스턴스 body API, 4.5·9.4절 `item` 계약을 인스턴스 번호로 — overlap·hit 둘 다)을 정하고, 컴포넌트 쪽 연결(43.5절 내부 hook)을 이 세션이 붙인다 | PhysicsModule 개정 |
 | CM6a4 | 렌더: GPU Scene의 인스턴스 여럿(Renderer 21.6절 "단일 인스턴스 가정" — primitive 값과 인스턴스 표를 나눔), custom data·PerInstanceRandom(`instancingRandomSeed` 0의 해석)·cull 거리·LOD 배율, 변경 기록(UE `PrimitiveInstanceDataManager` — 43.5절 내부 hook을 렌더 상태가 받음). 인스턴스 행렬은 인스턴스 지역 `transform.ToMatrix()` × 컴포넌트 `WorldMatrix()`(행 벡터)의 3 × 3 행을 수정 Gram-Schmidt로 직교화한다(shear 제거 — X는 두고 Y −= (Y·X/X·X)X, Z −= (Z·X/X·X)X, Z −= (Z·Y/Y·Y)Y, X나 Y가 0 벡터면 셋 다 그대로. UE `ISMInstanceDataSceneProxy.cpp:544–547`, `FRenderTransform::Orthogonalize` `RenderTransform.h:223–242`). 라이트맵퍼 Ignis가 같은 규칙으로 ISM 가림 인스턴스를 만들어(IG3e1, RQ-IG10) 굽기 기하와 렌더 기하가 같다. 렌더 세션과 Renderer 개정으로 맞춘다 | Renderer 개정(RS4 끝) |
 
@@ -272,7 +272,7 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 
 통지 `InstanceIndexUpdate`에 `instanceId`를 더한다. `Added`·`Removed`·`Relocated`·`TransformChanged`가 채우고 나머지는 null이다. 테이블은 통지보다 먼저 바뀐다: 콜백 안에서 `FindInstance`는 그 단계까지 적용한 답이고, `Removed`의 id는 이미 무효다.
 
-**이전 프레임 변환.** UE는 인스턴스마다의 이전 변환을 쓰는 쪽이 직접 준다(`SetHasPerInstancePrevTransforms`, `SetPreviousTransformById`, prev 인자 batch). 주지 않으면 인스턴스만 움직였을 때 속도가 0이다. Rocks 렌더 장면은 이미 "그 프레임의 첫 갱신 때 지금 값을 이전 값으로 남기는" 규칙을 갖고 있으므로(렌더러 4.2절) 인스턴스에도 같은 규칙을 쓴다(렌더러 55.3절). 그래서 컴포넌트에는 이전 변환 배열도 API도 두지 않는다(ERD199).
+**이전 프레임 변환.** UE는 인스턴스마다의 이전 변환을 쓰는 쪽이 직접 준다(`SetHasPerInstancePrevTransforms`, `SetPreviousTransformById`, prev 인자 batch). 주지 않으면 인스턴스만 움직였을 때 속도가 0이다. Rocks 렌더 장면은 이미 "그 프레임의 첫 갱신 때 지금 값을 이전 값으로 남기는" 규칙을 갖고 있으므로(렌더러 4.2절) 인스턴스에도 같은 규칙을 쓴다(렌더러 55.3절). 그래서 컴포넌트에는 이전 변환 배열도 API도 두지 않는다(ERD205).
 
 ### 43.12 렌더 상태(CM6a4, 2026-12-25)
 
@@ -311,11 +311,11 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 
 | ID | 항목 | 결정 | 근거 |
 |---|---|---|---|
-| ERD198 | 안정 id | slot + 세대. 지운 id는 `StaleHandle` | UE id는 세대가 없어 지운 id가 조용히 다른 인스턴스를 가리킨다 |
-| ERD199 | 이전 변환 | 렌더 장면이 자동으로 남긴다. 쓰는 쪽이 주는 API는 두지 않는다 | UE는 주지 않으면 속도 0. 렌더 장면의 기존 규칙을 인스턴스로 넓히면 빠뜨릴 일이 없다 |
-| ERD200 | 렌더 자리 | 번호가 아니라 slot | 지우기 하나가 뒤 인스턴스 전부의 다시 올리기로 번지지 않고, 이전 변환이 인스턴스를 따라간다 |
-| ERD201 | seed 0 | 읽을 때 Actor GUID와 컴포넌트 이름에서 계산하고 필드는 그대로 둔다 | UE는 저장할 때 난수를 써 넣는다. 저장 값이 편집 없이 바뀌면 diff와 재쿠킹이 생긴다 |
-| ERD202 | view 위치 | `World::ViewLocations()` — 마지막으로 그린 프레임의 view 위치를 `RenderSceneConnection::BuildFrame`이 채운다(2026-12-25 구현, 지형 6.8.4절). view가 없는 프레임은 마지막 값을 남긴다. 썸네일과 반사 capture는 이 길을 지나지 않는다 | UE `ViewLocationsRenderedLastFrame`. 거리로 만들고 버리는 시스템이 게임과 에디터에서 같은 값을 쓴다 |
+| ERD204 | 안정 id | slot + 세대. 지운 id는 `StaleHandle` | UE id는 세대가 없어 지운 id가 조용히 다른 인스턴스를 가리킨다 |
+| ERD205 | 이전 변환 | 렌더 장면이 자동으로 남긴다. 쓰는 쪽이 주는 API는 두지 않는다 | UE는 주지 않으면 속도 0. 렌더 장면의 기존 규칙을 인스턴스로 넓히면 빠뜨릴 일이 없다 |
+| ERD206 | 렌더 자리 | 번호가 아니라 slot | 지우기 하나가 뒤 인스턴스 전부의 다시 올리기로 번지지 않고, 이전 변환이 인스턴스를 따라간다 |
+| ERD207 | seed 0 | 읽을 때 Actor GUID와 컴포넌트 이름에서 계산하고 필드는 그대로 둔다 | UE는 저장할 때 난수를 써 넣는다. 저장 값이 편집 없이 바뀌면 diff와 재쿠킹이 생긴다 |
+| ERD208 | view 위치 | `World::ViewLocations()` — 마지막으로 그린 프레임의 view 위치를 `RenderSceneConnection::BuildFrame`이 채운다(2026-12-25 구현, 지형 6.8.4절). view가 없는 프레임은 마지막 값을 남긴다. 썸네일과 반사 capture는 이 길을 지나지 않는다 | UE `ViewLocationsRenderedLastFrame`. 거리로 만들고 버리는 시스템이 게임과 에디터에서 같은 값을 쓴다 |
 
 **단계.** CM6a2(43.11절)는 렌더러와 무관해 먼저 한다(2026-12-25 구현 — `InstanceIdTable`, `InstancedStaticMeshIds.cpp`. 시험은 다음 묶음 빌드에서 돈다). CM6a4a는 `RenderData` 형식, 변경 모으기, `SetInstances`, random이다(2026-12-25 구현 — 장치 없이 시험, 다음 묶음 빌드에서 돈다). 이 단계까지 `WantsSystemState(Render)`는 거짓이다. CM6a4b는 렌더러 55장 RSI1–RSI3과 함께 화면에 나온다.
 

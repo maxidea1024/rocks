@@ -22,6 +22,7 @@
 #include <UiScreens/Screen.generated.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiScreens/ScreenStackWidget.generated.h>
+#include <UiWindowHost/Services/UiAccessibilitySettings.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWorld/ActionIconWidget.generated.h>
 #include <UiWorld/BoundActionBarWidget.generated.h>
@@ -54,8 +55,8 @@ struct SandboxHudOwner {
 } // namespace
 
 SandboxGameHud::SandboxGameHud(Allocator& allocator, platform::Window& window) noexcept
-    : allocator_(allocator), host_(window), viewport_(allocator, host_), inventory_(allocator),
-      conversation_(allocator) {
+    : allocator_(allocator), window_(window), host_(window), viewport_(allocator, host_),
+      inventory_(allocator), conversation_(allocator) {
 }
 
 SandboxGameHud::~SandboxGameHud() noexcept {
@@ -248,6 +249,7 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
         return Result<bool>::Failure(attached.Error());
     }
 
+    AttachAccessibility();
     screen_ = &screen;
     screen.AttachGameViewport(&viewport_);
     Log::Info(LogSandboxHud, "Game HUD {Path} is shown", SandboxGameHudPath);
@@ -267,6 +269,11 @@ void SandboxGameHud::Hide() noexcept {
 
     if (screen_ != nullptr) {
         screen_->AttachGameViewport(nullptr);
+    }
+
+    if (accessibility_) {
+        accessibility_->Detach();
+        accessibility_ = {};
     }
 
     viewport_.DetachRenderer();
@@ -609,7 +616,33 @@ bool SandboxGameHud::OpenConversation() noexcept {
     return static_cast<bool>(opened);
 }
 
+void SandboxGameHud::AttachAccessibility() noexcept {
+    auto attached = ui::WindowAccessibility::Attach(allocator_, viewport_.App(), window_);
+    if (!attached) {
+        Log::Warning(LogSandboxHud, "Screen readers cannot read the game HUD: {Error}",
+                     ErrorCodeName(attached.Error()));
+        return;
+    }
+
+    accessibility_ = Move(attached.Value());
+    if (auto user = viewport_.PlayerUser(player_)) {
+        accessibility_->SetUser(user.Value());
+    }
+}
+
+void SandboxGameHud::UpdateAccessibility() noexcept {
+    if (!accessibility_) {
+        return;
+    }
+
+    accessibility_->SetEnabled(ui::ReadUiAccessibilityEnabled());
+    // Update는 배치 앞에 온다. 앞 프레임의 배치를 내고, 요청은 이번 배치에 반영되게 그 뒤에 한다.
+    accessibility_->Publish();
+    accessibility_->RunRequests();
+}
+
 void SandboxGameHud::Update() noexcept {
+    UpdateAccessibility();
     UpdateConversation();
     if (subsystem_ != nullptr) {
         const ui::UiFrameStatistics& frame = viewport_.Statistics();

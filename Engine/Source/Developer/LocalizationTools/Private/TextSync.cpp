@@ -17,6 +17,7 @@
 #include <Localization/TextPattern.h>
 #include <Localization/TextPatternOutline.h>
 #include <TextCatalog/CatalogFiles.h>
+#include <TextCatalog/TranslatedTextCheck.h>
 
 #include "TextFileWriting.h"
 
@@ -42,8 +43,6 @@ constexpr StringView SyncStateField = TextFileStateField;
 constexpr StringView SyncAcceptedField = TextFileAcceptedField;
 constexpr StringView SyncDateField = "date";
 constexpr StringView SyncStateNeedsReview = TextCatalogStateNeedsReview;
-constexpr StringView SyncArgNumber = "number";
-constexpr StringView SyncArgText = "text";
 
 // 언어 파일 머리 필드 수(format·culture·domain·texts)와 Retired 머리 필드 수(format·culture·
 // retired)다.
@@ -1509,10 +1508,14 @@ private:
                     return written;
                 }
 
-                if (auto written = writer.String(declared[argument].use == TextArgumentUse::Number
-                                                     ? SyncArgNumber
-                                                     : SyncArgText);
-                    !written) {
+                TextArgumentKind kind = TextArgumentKind::Text;
+                if (declared[argument].use == TextArgumentUse::Number) {
+                    kind = TextArgumentKind::Number;
+                } else if (declared[argument].use == TextArgumentUse::DateTime) {
+                    kind = TextArgumentKind::Date;
+                }
+
+                if (auto written = writer.String(TextArgumentKindName(kind)); !written) {
                     return written;
                 }
             }

@@ -13,7 +13,7 @@
 #include <World/Actor.generated.h>
 #include <World/World.h>
 
-// 레벨 패키지를 경로로 여는 맵의 시험이다(Docs/Design/EngineRuntime 40장 ERD197): 디스크의 쿠킹
+// 레벨 패키지를 경로로 여는 맵의 시험이다(Docs/Design/EngineRuntime 40장 ERD203): 디스크의 쿠킹
 // 패키지 → EngineAssetsSubsystem → LevelPackageMap으로 연 게임 World.
 namespace rocks::level_package_map_tests_file {
 

@@ -54,9 +54,15 @@ struct ReplicationTypes {
 
 // 시험이 끼어들 수 있는 host의 함수다.
 enum class HostCall : uint8 {
+    Spawn,
     Finish,
     Destroy,
+    SpawnSubobject,
+    FinishSubobject,
+    DestroySubobject,
     Detach,
+    SetRole,
+    RoleChanged,
 };
 
 // Registry만으로 객체를 만든다. subobject는 언제나 ReplicatedWriter다.
@@ -65,15 +71,18 @@ public:
     RegistryHost(ObjectRegistry& registry, Allocator& allocator) noexcept;
 
     Result<void> Spawn(const NetSpawnRequest& request, Span<ObjectHandle> parts) noexcept override;
-    void FinishSpawn(NetObjectId id, ObjectHandle root) noexcept override;
+    Result<NetFinishResult> FinishSpawn(NetObjectId id, ObjectHandle root) noexcept override;
     void Destroy(NetObjectId id, ObjectHandle root, NetDestroyReason reason) noexcept override;
     Result<ObjectHandle> SpawnSubobject(NetObjectId id, ObjectHandle root,
                                         TypeId type) noexcept override;
-    void FinishSubobject(NetObjectId id, ObjectHandle root, ObjectHandle object) noexcept override;
+    Result<void> FinishSubobject(NetObjectId id, ObjectHandle root,
+                                 ObjectHandle object) noexcept override;
     void DestroySubobject(NetObjectId id, ObjectHandle root, ObjectHandle object) noexcept override;
     void Detach(NetObjectId id, ObjectHandle root) noexcept override;
+    void SetRole(NetObjectId id, ObjectHandle root, NetRole role, bool owned) noexcept override;
     void OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
                        bool owned) noexcept override;
+    NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept override;
 
     // 이 루트에 대해 들은 것이 이것과 같은지다. parts는 루트까지 센 객체 수다.
     bool Knows(ObjectHandle root, NetRole role, bool owned, usize parts) const noexcept;
@@ -81,26 +90,36 @@ public:
     // 떼어 낸 뒤 남겨 둔 객체나 그 부분인지다.
     bool IsDetached(ObjectHandle object) const noexcept;
 
-    // 게임이 스스로 없앤 것처럼 한다.
+    // 게임이 스스로 없앤 것처럼 한다. 객체를 빌린 동안이면 다음 회수까지 남는다.
     void Lose(ObjectHandle root) noexcept;
+    void LosePart(ObjectHandle root, ObjectHandle part) noexcept;
 
     ObjectRegistry& registry;
     ObjectAccessContext access;
     // Spawn의 답이다. None이 아니면 이 오류로 실패한다.
     ErrorCode spawnError = ErrorCode::None;
     ErrorCode subobjectError = ErrorCode::None;
+    // FinishSpawn과 FinishSubobject의 답이다. onCall 뒤에 읽으므로 그 안에서 정해도 된다.
+    ErrorCode finishError = ErrorCode::None;
+    ErrorCode finishSubobjectError = ErrorCode::None;
+    NetFieldMask lost{};
+    // 거짓이면 모든 객체가 아직 시작 전이다.
+    bool playing = true;
     uint32 spawned = 0;
     uint32 finished = 0;
     uint32 destroyed = 0;
     NetDestroyReason lastReason = NetDestroyReason::Reset;
     bool lastOwned = false;
     NetRole lastRole = NetRole::None;
+    uint32 rolesStored = 0;
     uint32 roleChanges = 0;
     uint32 subobjectsMade = 0;
     uint32 subobjectsFinished = 0;
     uint32 subobjectsDestroyed = 0;
     uint32 detached = 0;
     ObjectHandle lastDetached{};
+    ObjectHandle lastMade{};     // 마지막에 만든 루트나 subobject다
+    ObjectHandle lastFinished{}; // 마지막에 끝낸 것이다
     // 그 함수의 끝에 부른다. Destroy면 까닭은 lastReason이다.
     void (*onCall)(void* user, HostCall call, NetObjectId id) noexcept = nullptr;
     void* onCallUser = nullptr;
@@ -118,6 +137,7 @@ private:
         bool detached = false;
     };
 
+    const Made* FindMade(ObjectHandle root) const noexcept;
     Made* FindMade(ObjectHandle root) noexcept;
     void Tell(HostCall call, NetObjectId id) noexcept;
     void CollectNow() noexcept;

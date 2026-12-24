@@ -2,7 +2,9 @@
 
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
+#include <EnginePlume/PlumeSlotRenderers.h>
 #include <Plume/PlumeLwcTileUpdateMode.h>
+#include <Plume/PlumeRenderDefaults.h>
 
 namespace rocks {
 
@@ -17,6 +19,9 @@ class PlumeSystem;
 // - emitterVersions: system.emitters 차례로 찾은 이미터 판이다(slot의 emitter 안 emitterVersion
 //   id, 빈 id면 이미터의 exposedVersion — PlumeSlotEmitterVersionId. 못 찾았으면 nullptr). 수가
 //   slot 수이고, 컴파일 결과 이미터 수와 같아야 한다.
+// - emitterRenderers: slot마다 풀린 렌더러다(10.12.5절 — 이미터 판 renderers 차례). 수가 slot
+//   수여야 한다. 모든 판에 렌더러가 없으면 비워도 된다.
+// - renderDefaults: 프로젝트 렌더 기본값이다(설정 로드 전에는 UE 기본값 — PUD202).
 // - names: 자산을 읽은 registry의 name pool이다(User 매개변수 이름·타입 원문). 필수다.
 // - projectSupportLargeWorld·projectLwcTileUpdateMode: 프로젝트 설정 값이다(8.19.2절 — 실효
 //   supportLargeWorld는 자산 ∧ 프로젝트, tile 모드는 자산 override가 없을 때 프로젝트 값). 프로젝트
@@ -35,7 +40,9 @@ struct PlumeSystemRuntimeInput {
     StringView name;
     const PlumeSystem* system = nullptr;
     Span<const PlumeEmitterVersion* const> emitterVersions;
+    Span<const PlumeSlotRenderers> emitterRenderers;
     NamePool* names = nullptr;
+    PlumeRenderDefaults renderDefaults;
     bool projectSupportLargeWorld = true;
     PlumeLwcTileUpdateMode projectLwcTileUpdateMode = PlumeLwcTileUpdateMode::Rebase;
 };

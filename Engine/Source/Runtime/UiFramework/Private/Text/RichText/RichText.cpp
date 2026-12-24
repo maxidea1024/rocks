@@ -1063,6 +1063,10 @@ Optional<Box2<float>> RichText::ObjectBounds(usize index) const noexcept {
     return {};
 }
 
+AccessibleRole RichText::GetAccessibleRole() const noexcept {
+    return AccessibleRole::Text;
+}
+
 Text RichText::DefaultAccessibleText() const noexcept {
     return Text::FromValue(accessible_.View());
 }

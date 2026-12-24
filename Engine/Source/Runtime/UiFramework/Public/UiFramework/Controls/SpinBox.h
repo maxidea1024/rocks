@@ -133,6 +133,11 @@ public:
     EditableText* Editor() const noexcept;
 
     AccessibleRole GetAccessibleRole() const noexcept override;
+    // 수 값이다. SetNumber는 글자로 넣고 확정한 것과 같다(끄는 중이면 하지 않는다).
+    Result<void> GetAccessibleValue(AccessibleValue& value) const noexcept override;
+    AccessibleActions GetAccessibleActions() const noexcept override;
+    bool PerformAccessibleAction(AccessibleAction action,
+                                 const AccessibleArgument& argument) noexcept override;
     bool SupportsKeyboardFocus() const noexcept override;
     void OnFocusReceived(uint32 user) noexcept override;
     // 글자 모드의 위·아래 키를 편집기보다 먼저 받는다(한 줄 편집기는 위·아래를 navigation으로
@@ -181,6 +186,8 @@ private:
     Result<void> RefreshText() noexcept;
     void EnterTextMode(uint32 user, FocusCause cause) noexcept;
     void ExitTextMode() noexcept;
+    // 편집기를 접근성 트리에 넣거나 뺀다. 표시 모드에서는 스핀 상자가 값을 읽히므로 뺀다.
+    void SetEditorAccessible(bool accessible) noexcept;
     void HandleTextChanged(StringView text) noexcept;
     void HandleTextCommitted(StringView text, TextCommitReason reason) noexcept;
     void ResetDrag() noexcept;

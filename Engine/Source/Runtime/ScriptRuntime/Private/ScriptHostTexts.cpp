@@ -56,7 +56,8 @@ bool LocKindFits(TextArgumentUse use, uint8 kind) noexcept {
         return kind == LocString || kind == LocText;
     }
 
-    return true;
+    // 날짜·시각 자리에 넘길 스크립트 값 타입이 없다(현지화 5.7절).
+    return use != TextArgumentUse::DateTime;
 }
 
 } // namespace

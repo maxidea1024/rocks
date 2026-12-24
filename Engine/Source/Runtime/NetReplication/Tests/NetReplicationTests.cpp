@@ -28,7 +28,7 @@ Span<const NetObjectId> One(const NetObjectId& id) noexcept {
 
 TEST(NetSchemaTable_NumbersFollowTheTypeIds) {
     ReplicationTypes types;
-    CHECK(types.table.Count() == 7);
+    CHECK(types.table.Count() == 8);
     for (uint32 number = 0; number < types.table.Count(); ++number) {
         CHECK(types.table.Find(types.table.At(number)->Type().Id()) == number);
     }
@@ -774,12 +774,21 @@ TEST(NetReplication_LargeRecordsAreReadAgain) {
     CHECK(elsewhere.replication.ObjectCount() == 0);
     CHECK(elsewhere.stats.Total(StatReplEpochSkipped) == 1);
     const Span<const uint8> whole = messages.Front();
-    CHECK(!client.replication.ReadMessage(Span<const uint8>(whole.Data(), whole.Size() - 1),
-                                          client.context));
-    CHECK(!client.replication.ReadMessage(Span<const uint8>(whole.Data() + 1, whole.Size() - 1),
-                                          client.context));
-    CHECK(!client.replication.ReadMessage(Span<const uint8>(), client.context));
-    CHECK(client.replication.ObjectCount() == 0);
+    for (const Span<const uint8> wrong :
+         {Span<const uint8>(whole.Data(), whole.Size() - 1),
+          Span<const uint8>(whole.Data() + 1, whole.Size() - 1), Span<const uint8>()}) {
+        ClientSide other(types);
+        CHECK(!other.replication.ReadMessage(wrong, other.context));
+        // 그 뒤로는 맞는 것도 읽지 않는다. 비우면 처음부터다.
+        CHECK(!other.replication.ReadMessage(whole, other.context));
+        CHECK(other.replication.ApplyPending(other.context) == 0);
+        CHECK(other.host.spawned == 0);
+        other.replication.Clear(other.context);
+        CHECK((other.replication.ObjectCount() == 0 && other.host.destroyed == 0));
+        CHECK(other.replication.ReadMessage(whole, other.context));
+        CHECK(other.host.spawned == 1);
+        other.replication.Clear(other.context);
+    }
 
     uint32 failures = 0;
     bool done = false;

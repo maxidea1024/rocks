@@ -55,7 +55,7 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
         return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 저장하지 않는 Actor는 이어받을 영속 ID가 없다(17.3절 ERD204).
+    // 저장하지 않는 Actor는 이어받을 영속 ID가 없다(17.3절 ERD209).
     if (params.transient && params.entityGuid != Guid{}) {
         return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
     }
@@ -264,7 +264,7 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     record.spawnReplacesRoot = params.replacesRootTransform;
     record.entityId = entityGuid;
     if (params.transient) {
-        // 순번 없이 entityId로 seed를 정한다(다른 Actor의 순번을 밀지 않는다 — 17.3절 ERD204).
+        // 순번 없이 entityId로 seed를 정한다(다른 Actor의 순번을 밀지 않는다 — 17.3절 ERD209).
         record.runtimeSpawn = 0;
     } else if (params.entityGuid == Guid{}) {
         record.runtimeSpawn = ++runtimeSpawns_;

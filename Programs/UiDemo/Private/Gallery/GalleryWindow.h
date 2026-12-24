@@ -2,6 +2,8 @@
 
 #include "BehaviorPage.h"
 #include "Charts/ChartsPage.h"
+#include "Code/CodePage.h"
+#include "Curves/CurvesPage.h"
 #include "DragDrop/DragDropPage.h"
 #include "EditorParts/EditorPartsPage.h"
 #include "EffectsPage.h"
@@ -9,6 +11,7 @@
 #include "GameUi/GameUiPage.h"
 #include "Lists/ListsPage.h"
 #include "RichText/GalleryRichTextSamples.h"
+#include "Timeline/TimelinePage.h"
 #include "WebImages/PresenterWebImageLoader.h"
 #include "WebImages/WebImageCatalog.h"
 #include "WidgetsPage.h"
@@ -63,14 +66,18 @@ public:
     static constexpr StringView IconsTab = "Icons";
     static constexpr StringView DragDropTab = "Drag & Drop";
     static constexpr StringView ChartsTab = "Charts";
+    static constexpr StringView CurvesTab = "Curves";
+    static constexpr StringView TimelineTab = "Timeline";
+    static constexpr StringView CodeTab = "Code";
     static constexpr StringView EditorPartsTab = "Editor Parts";
     static constexpr StringView OutputLogTab = "Output Log";
     static constexpr StringView GameUiTab = "Game UI";
     // 프로젝트 설정 창의 제목이자 그 창 안 탭 이름이다(16.11절).
     static constexpr StringView ProjectSettingsTab = "Project Settings";
     static constexpr StringView TopLevelTabs[] = {
-        ColorsTab,  TextTab,  WidgetsTab,  WebImagesTab, ListsTab,       LayoutTab,    BehaviorTab,
-        EffectsTab, IconsTab, DragDropTab, ChartsTab,    EditorPartsTab, OutputLogTab, GameUiTab};
+        ColorsTab,   TextTab,    WidgetsTab,     WebImagesTab, ListsTab,  LayoutTab,
+        BehaviorTab, EffectsTab, IconsTab,       DragDropTab,  ChartsTab, CurvesTab,
+        TimelineTab, CodeTab,    EditorPartsTab, OutputLogTab, GameUiTab};
 
     // icons는 Icons 탭이 보일 SVG 아이콘 목록이다(없으면 빈 탭). colorThemes는 색 선택기의 테마
     // 저장소다(없으면 테마 막대 없음). materials는 Effects 탭 UI Material 묶음의
@@ -127,6 +134,11 @@ public:
     const DragDropPage& DragDrop() const noexcept;
     // 차트 탭 견본이다(Docs/Design/UiToolkit 30.5절 — self-test 접근자).
     const ChartsPage& Charts() const noexcept;
+    // 곡선 탭과 타임라인 탭 견본이다(Docs/Design/UiToolkit 53.12.9절 — self-test 접근자).
+    const CurvesPage& Curves() const noexcept;
+    const TimelinePage& Timeline() const noexcept;
+    // 코드 탭 견본이다(Docs/Design/UiToolkit 53.13.7절 — self-test 접근자).
+    const CodePage& Code() const noexcept;
     // Lists 탭 견본이다(39.2절 — self-test 접근자).
     const ListsPage& Lists() const noexcept;
     // Game UI 탭 견본이다(39.3절 — self-test 접근자).
@@ -171,6 +183,9 @@ private:
     EffectsPage effects_{};
     DragDropPage dragDrop_{};
     ChartsPage charts_{};
+    CurvesPage curves_{};
+    TimelinePage timeline_{};
+    CodePage code_{};
     EditorPartsPage editorParts_{};
     SharedPtr<RingLogSink> logSink_;
     SharedPtr<OutputLogView> outputLog_;
