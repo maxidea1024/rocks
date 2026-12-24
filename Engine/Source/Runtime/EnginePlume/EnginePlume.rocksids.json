@@ -38,9 +38,11 @@
     },
     {
       "kind": "field",
-      "name": "rocks::EffectComponent::customTimeDilation",
+      "name": "rocks::EffectComponent::customTimeDilation_",
       "id": "bccf3d62f51f48778e61aa820356cf69",
-      "aliases": [],
+      "aliases": [
+        "rocks::EffectComponent::customTimeDilation"
+      ],
       "retired": false
     },
     {
@@ -52,9 +54,11 @@
     },
     {
       "kind": "field",
-      "name": "rocks::EffectComponent::fixedBounds",
+      "name": "rocks::EffectComponent::fixedBounds_",
       "id": "32fb61af2ca64648a828a300d5beeac0",
-      "aliases": [],
+      "aliases": [
+        "rocks::EffectComponent::fixedBounds"
+      ],
       "retired": false
     },
     {
@@ -66,9 +70,11 @@
     },
     {
       "kind": "field",
-      "name": "rocks::EffectComponent::forceSolo",
+      "name": "rocks::EffectComponent::forceSolo_",
       "id": "86ea4e5406c541b19cc5adc950dd7067",
-      "aliases": [],
+      "aliases": [
+        "rocks::EffectComponent::forceSolo"
+      ],
       "retired": false
     },
     {
@@ -150,9 +156,11 @@
     },
     {
       "kind": "field",
-      "name": "rocks::EffectComponent::tickBehavior",
+      "name": "rocks::EffectComponent::tickBehavior_",
       "id": "4d4a0112772d4565926a16028ffff8c9",
-      "aliases": [],
+      "aliases": [
+        "rocks::EffectComponent::tickBehavior"
+      ],
       "retired": false
     },
     {
