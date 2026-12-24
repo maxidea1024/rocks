@@ -2,8 +2,10 @@
 
 #include "AssetRegistry/IAssetRegistry.h"
 #include "Animation/AnimData/IAnimationDataModel.h"
+#include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
+#include "Curves/CurveFloat.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture.h"
@@ -24,9 +26,13 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
+#include "RocksAnimMontageExtractor.h"
+#include "RocksAssetBody.h"
 #include "RocksBundleWriter.h"
+#include "RocksCurveFloatExtractor.h"
 #include "RocksExportClosure.h"
 #include "RocksExportCommon.h"
+#include "RocksExportGoldenLibrary.h"
 #include "RocksExportSelfTestTypes.h"
 #include "RocksExporter.h"
 #include "RocksJsonWriter.h"
@@ -990,6 +996,116 @@ void RocksExportSelfTest::RunAnimationExtraction(TArray<FString>& Errors)
 	IFileManager::Get().DeleteDirectory(*Root, false, true);
 }
 
+void RocksExportSelfTest::RunMontageExtraction(TArray<FString>& Errors)
+{
+	using namespace RocksExportSelfTestPrivate;
+
+	static const TCHAR* const ClipPath = TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/Tutorial_Walk_Fwd.Tutorial_Walk_Fwd");
+	bool bInScope = false;
+	Expect(Errors, RocksExchangeClassName(UAnimMontage::StaticClass(), bInScope) == TEXT("AnimMontage") && bInScope, TEXT("UAnimMontage is not in scope"));
+	Expect(Errors, RocksExchangeClassName(UCurveFloat::StaticClass(), bInScope) == TEXT("CurveFloat") && bInScope, TEXT("UCurveFloat is not in scope"));
+	UAnimSequence* Clip = LoadObject<UAnimSequence>(nullptr, ClipPath);
+	Expect(Errors, Clip != nullptr, TEXT("cannot load the tutorial walk clip"));
+	if (Clip == nullptr)
+	{
+		return;
+	}
+
+	UCurveFloat* Curve = NewObject<UCurveFloat>(GetTransientPackage());
+	URocksExportGoldenLibrary::FillCurve(*Curve);
+	UAnimMontage* Montage = NewObject<UAnimMontage>(GetTransientPackage());
+	URocksExportGoldenLibrary::FillMontage(*Montage, *Clip, *Curve);
+	const float Length = Clip->GetPlayLength();
+
+	// 두 번 추출한 bytes가 같다.
+	FRocksAssetBody CurveBody;
+	FRocksAssetBody Body;
+	FRocksAssetBody Again;
+	FRocksCurveFloatExtractor::Extract(*Curve, CurveBody);
+	FRocksAnimMontageExtractor::Extract(*Montage, Body);
+	FRocksAnimMontageExtractor::Extract(*Montage, Again);
+	Expect(Errors, Body.Data == Again.Data && Body.Settings == Again.Settings, TEXT("montage extraction is not deterministic"));
+
+	const TSharedPtr<FJsonObject> CurveData = ParseJson(CurveBody.Data);
+	const TSharedPtr<FJsonObject> CurveSettings = ParseJson(CurveBody.Settings);
+	Expect(Errors, CurveData.IsValid() && CurveSettings.IsValid(), TEXT("curve JSON"));
+	if (CurveData.IsValid() && CurveSettings.IsValid())
+	{
+		const TSharedPtr<FJsonObject> Rich = CurveData->GetObjectField(TEXT("curve"));
+		const TArray<TSharedPtr<FJsonValue>>& Keys = Rich->GetArrayField(TEXT("keys"));
+		Expect(Errors, Keys.Num() == 3 && Keys[0]->AsObject()->GetStringField(TEXT("interpMode")) == TEXT("RCIM_Cubic")
+			&& Keys[0]->AsObject()->GetNumberField(TEXT("leaveTangentWeight")) == 0.125 && Rich->GetNumberField(TEXT("defaultValue")) == 0.5
+			&& Rich->GetStringField(TEXT("preInfinityExtrap")) == TEXT("RCCE_Linear"), TEXT("curve keys, default or extrapolation"));
+		Expect(Errors, CurveSettings->HasField(TEXT("bIsEventCurve")) && !CurveSettings->HasField(TEXT("FloatCurve")), TEXT("curve settings keys"));
+	}
+
+	const TSharedPtr<FJsonObject> Data = ParseJson(Body.Data);
+	const TSharedPtr<FJsonObject> Settings = ParseJson(Body.Settings);
+	Expect(Errors, Data.IsValid() && Settings.IsValid(), TEXT("montage JSON"));
+	if (!Data.IsValid() || !Settings.IsValid())
+	{
+		return;
+	}
+
+	for (const TCHAR* Key : {TEXT("SlotAnimTracks"), TEXT("CompositeSections"), TEXT("Notifies"), TEXT("AnimNotifyTracks"), TEXT("DataModelInterface")})
+	{
+		Expect(Errors, !Settings->HasField(Key), FString::Printf(TEXT("montage settings hold %s"), Key));
+	}
+
+	Expect(Errors, Settings->GetObjectField(TEXT("BlendIn"))->GetStringField(TEXT("BlendOption")) == TEXT("Custom")
+		&& Settings->GetObjectField(TEXT("BlendOut"))->GetStringField(TEXT("BlendOption")) == TEXT("CubicInOut")
+		&& float(Settings->GetNumberField(TEXT("BlendOutTriggerTime"))) == 0.2f, TEXT("montage blend settings"));
+
+	const TArray<TSharedPtr<FJsonValue>>& Tracks = Data->GetArrayField(TEXT("slotTracks"));
+	bool bTracks = Tracks.Num() == 2 && Tracks[0]->AsObject()->GetStringField(TEXT("slot")) == TEXT("DefaultSlot")
+		&& Tracks[1]->AsObject()->GetStringField(TEXT("slot")) == TEXT("RxUpperBody");
+	Expect(Errors, bTracks, TEXT("montage slot tracks"));
+	if (bTracks)
+	{
+		const TArray<TSharedPtr<FJsonValue>>& Body0 = Tracks[0]->AsObject()->GetArrayField(TEXT("segments"));
+		const TArray<TSharedPtr<FJsonValue>>& Body1 = Tracks[1]->AsObject()->GetArrayField(TEXT("segments"));
+		bTracks = Body0.Num() == 2 && Body1.Num() == 1;
+		Expect(Errors, bTracks, TEXT("montage segment counts"));
+		if (bTracks)
+		{
+			const TSharedPtr<FJsonObject> First = Body0[0]->AsObject();
+			const TSharedPtr<FJsonObject> Reverse = Body0[1]->AsObject();
+			Expect(Errors, First->GetStringField(TEXT("class")) == TEXT("AnimSequence") && First->GetObjectField(TEXT("clip"))->GetStringField(TEXT("objectPath")) == ClipPath
+				&& First->GetNumberField(TEXT("loopCount")) == 2.0 && float(First->GetNumberField(TEXT("clipEndTime"))) == Length, TEXT("montage first segment"));
+			Expect(Errors, Reverse->GetNumberField(TEXT("playRate")) == -1.0 && float(Reverse->GetNumberField(TEXT("clipEndTime"))) == 0.5f * Length, TEXT("montage reverse segment"));
+			// 배율 0은 UE가 재생하는 1배로 바꾸고 알린다.
+			Expect(Errors, float(Body1[0]->AsObject()->GetNumberField(TEXT("playRate"))) == 1.0f / Clip->RateScale && Body.Diagnostics.Num() == 1
+				&& Body.Diagnostics[0].Code == TEXT("SegmentPlayRateReplaced"), TEXT("montage zero play rate"));
+		}
+	}
+
+	// 클립 배율이 0이면 같은 속도를 낼 세그먼트 배율이 없다: 값을 그대로 두고 따로 알린다.
+	UAnimSequence* Still = DuplicateObject<UAnimSequence>(Clip, GetTransientPackage());
+	Still->RateScale = 0.0f;
+	UAnimMontage* StillMontage = NewObject<UAnimMontage>(GetTransientPackage());
+	URocksExportGoldenLibrary::FillMontage(*StillMontage, *Still, *Curve);
+	FRocksAssetBody StillBody;
+	FRocksAnimMontageExtractor::Extract(*StillMontage, StillBody);
+	const TSharedPtr<FJsonObject> StillData = ParseJson(StillBody.Data);
+	Expect(Errors, StillBody.Diagnostics.Num() == 1 && StillBody.Diagnostics[0].Code == TEXT("SegmentClipRateZero"), TEXT("montage zero clip rate diagnostic"));
+	Expect(Errors, StillData.IsValid() && StillData->GetArrayField(TEXT("slotTracks"))[1]->AsObject()->GetArrayField(TEXT("segments"))[0]->AsObject()->GetNumberField(TEXT("playRate")) == 0.0,
+		TEXT("montage zero clip rate value"));
+
+	const TArray<TSharedPtr<FJsonValue>>& Sections = Data->GetArrayField(TEXT("sections"));
+	Expect(Errors, Sections.Num() == 3 && Sections[1]->AsObject()->GetStringField(TEXT("name")) == TEXT("Loop")
+		&& float(Sections[1]->AsObject()->GetNumberField(TEXT("startTime"))) == Length
+		&& Sections[1]->AsObject()->GetStringField(TEXT("nextSection")) == TEXT("Loop") && Sections[2]->AsObject()->HasTypedField<EJson::Null>(TEXT("nextSection")),
+		TEXT("montage sections"));
+
+	const TArray<TSharedPtr<FJsonValue>>& Events = Data->GetArrayField(TEXT("events"));
+	Expect(Errors, Events.Num() == 2 && !Events[0]->AsObject()->GetBoolField(TEXT("immediate")) && Events[1]->AsObject()->GetBoolField(TEXT("immediate"))
+		&& Events[1]->AsObject()->GetStringField(TEXT("name")) == TEXT("RxWindow") && float(Events[1]->AsObject()->GetNumberField(TEXT("time"))) == Length,
+		TEXT("montage events"));
+	Expect(Errors, Data->GetArrayField(TEXT("curves")).Num() == 1, TEXT("montage curves"));
+	Expect(Errors, Body.References.ContainsByPredicate([](const FRocksPropertyDumper::FReference& Reference) { return Reference.Path == ClipPath && Reference.bHard; }),
+		TEXT("montage references miss the clip"));
+}
+
 void RocksExportSelfTest::RunPhysicalMaterialExtraction(TArray<FString>& Errors)
 {
 	using namespace RocksExportSelfTestPrivate;
@@ -1763,6 +1879,7 @@ bool RocksExportSelfTest::RunAll(TArray<FString>& Errors)
 	RunStaticMeshExtraction(Errors);
 	RunSkeletalExtraction(Errors);
 	RunAnimationExtraction(Errors);
+	RunMontageExtraction(Errors);
 	RunPhysicalMaterialExtraction(Errors);
 	RunMaterialExtraction(Errors);
 	RunSubstrateExtraction(Errors);

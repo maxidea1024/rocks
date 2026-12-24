@@ -22,6 +22,9 @@
 #   point at it. SurfaceType1 must be named in the project (Config/DefaultEngine.ini
 #   [/Script/Engine.PhysicsSettings] +PhysicalSurfaces=(Type=SurfaceType1,Name="RxGolden")): UE keeps unnamed surface
 #   types hidden, and Python does not expose hidden enum entries.
+# - C_GoldenBlend / AM_Golden: float curve (cubic, constant and linear keys, extrapolation, default value) and a montage
+#   made by URocksExportGoldenLibrary (section 21), because Python cannot write slot tracks, sections or curve keys.
+#   Loading the montage registers its slots in SK_Column's skeleton, so the exported skeleton lists them.
 #
 # Substrate step (/Game/RxGoldenSubstrate):
 # - M_GoldenSubstrate: two Slab BSDFs stacked with Vertical Layering into FrontMaterial; BaseColor is also connected
@@ -209,6 +212,16 @@ def make_soft_targets(clip_path):
     log("clip %s points at %s" % (clip_path, SOFT_OLD))
 
 
+def make_montage(clip_path):
+    if not unreal.RocksExportGoldenLibrary.create_montage_assets(ROOT, unreal.load_asset(clip_path)):
+        raise RuntimeError("cannot create the montage of %s" % clip_path)
+
+    for name in ("C_GoldenBlend", "AM_Golden"):
+        save("%s/%s" % (ROOT, name))
+
+    log("montage %s/AM_Golden" % ROOT)
+
+
 def redirect_soft_target():
     if not library.consolidate_assets(unreal.load_asset(SOFT_NEW), [unreal.load_asset(SOFT_OLD)]):
         raise RuntimeError("cannot consolidate %s into %s" % (SOFT_OLD, SOFT_NEW))
@@ -230,6 +243,7 @@ if step == "content" and len(sys.argv) > 2:
     make_degenerate_mesh()
     make_material(physical=make_physical_material())
     make_soft_targets(clips[0].split(".")[0])
+    make_montage(clips[0].split(".")[0])
 elif step == "redirect":
     redirect_soft_target()
 elif step == "substrate":
