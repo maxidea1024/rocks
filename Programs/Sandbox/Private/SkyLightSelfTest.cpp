@@ -122,7 +122,9 @@ constexpr uint32 SkyGradientSize = 64;
 constexpr double SkyGradientBase = 1.0;
 constexpr double SkyGradientSlope[3][3] = {{0.5, 0.15, 0.0}, {0.0, 0.5, 0.15}, {0.15, 0.0, 0.5}};
 constexpr double SkyGradientCopyTolerance = 0.003;
-constexpr double SkyGradientMipTolerance = 0.02;
+// UE 축소는 탄젠트 평면에서 두 texel까지 흩어 읽어 일차식을 조금 휜다. 같은 식을 CPU로 계산하면
+// 밉 1–3의 최대 차이가 0.0115·0.0250·0.0427이다. 방향이 어긋나면 0.1을 넘는다.
+constexpr double SkyGradientMipTolerance = 0.05;
 constexpr double SkyGradientOrderTolerance = 0.005;
 constexpr uint32 SkyGradientSmallestMip = 4;
 // slot 시험(h)의 배열 cube 수다(slot 0 지우기·slot 1 쓰기).
@@ -1190,7 +1192,7 @@ SkyGradientFit FitSkyGradient(const SkyCube& cube, uint32 mip, float angleDegree
     return fit;
 }
 
-// (i) 대조: 복사(축소 전 밉 0)는 k가 1이다. 축소·필터 밉은 모두 일차식을 지키고, 필터 밉의 k는 밉이
+// (i) 대조: 복사(축소 전 밉 0)는 k가 1이다. 축소·필터 밉은 모두 일차식에 가깝고, 필터 밉의 k는 밉이
 // 오를수록 줄어든다(대칭인 필터는 일차 성분의 크기만 줄인다).
 void CheckSkyGradient(const SkyRunResult& result, float angleDegrees) noexcept {
     const SkyGradientFit copy = FitSkyGradient(result.capture, 0, angleDegrees);

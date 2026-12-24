@@ -4819,8 +4819,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
 
         // 머티리얼 velocity(53.5절 FU5): 마스크·WPO·PDO와 엔진 기본 머티리얼이다(VS·PS 모두 Project
-        // 집합).
-        if (!meshless &&
+        // 집합). 움직이지 않는 지형에는 셰이더가 없다(45.2.6절).
+        if (!meshless && meshInput != TerrainVertexInputName.hash &&
             (found->traits.engineDefaultMaterial || DepthPassVertexNeeded(found->traits))) {
             auto velocityVertex = project_->FindMaterialEntry(
                 found->bundleId, VelocityMaterialVertexType.hash, meshInput);

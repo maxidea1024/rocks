@@ -373,9 +373,14 @@ uint32 RunLightGridChecks(const char* name, graphics::Device& device,
     normal.views = views;
     RunScenario(device, allocator, *set, normal);
 
-    // 셀당 용량 1(대부분 셀이 광원 둘 이상을 받는다 — 앞 셀부터 차고 뒤가 넘친다).
+    // 셀당 용량 1과 모든 셀에 닿는 광원 셋이다(앞 셀부터 차고 뒤가 넘친다).
+    const render::RenderLightAdd wideLights[] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, PointLight(Vec3d(0.0, 0.0, 0.0), 100000.0)},
+        {render::RenderLightId{SlotHandle{1, 1}}, PointLight(Vec3d(50.0, 0.0, 0.0), 100000.0)},
+        {render::RenderLightId{SlotHandle{2, 1}}, PointLight(Vec3d(0.0, 50.0, 0.0), 100000.0)}};
     Scenario overflow = normal;
     overflow.label = "overflow";
+    overflow.lights = wideLights;
     overflow.views = Span<const render::ViewDesc>(views, 1);
     overflow.maxLightsPerCell = 1;
     overflow.expectOverflow = true;
