@@ -138,6 +138,7 @@ void AbilitySystemState::Flush() noexcept {
     flushing_ = true;
     uint32 sent = 0;
     uint32 reviews = MaxReviews;
+    tagEffects_.BeginFlush();
     // 감시자가 받을 때는 효과가 새 태그에 맞게 정리되어 있다(5.3절).
     const auto review = [&]() noexcept {
         do {
@@ -155,7 +156,7 @@ void AbilitySystemState::Flush() noexcept {
     if (reviews == 0) {
         Log::Error(LogAbilities,
                    "The effects of actor {Owner} removed and applied each other more than {Limit} "
-                   "times in a row; tag conditions and tag effects wait for the next tag change",
+                   "times in a row; tag conditions and tag effects wait for the next change",
                    owner, MaxReviews);
     }
 

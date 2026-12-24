@@ -27,7 +27,8 @@ public:
 
     // 적힌 순서로 걸고 목록을 비운다. 걸 때 부른 게임 코드가 component나 그 Actor를 없애라고
     // 했으면 남은 것은 걸지 않는다.
-    void Apply(AbilitySystemComponent& component) noexcept;
+    // 반환: component가 World에 남는지다.
+    bool Apply(AbilitySystemComponent& component) noexcept;
 
 private:
     struct Item {

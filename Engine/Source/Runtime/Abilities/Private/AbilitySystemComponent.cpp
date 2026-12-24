@@ -75,9 +75,11 @@ void AbilitySystemComponent::OnStart() noexcept {
     GameplayTasksComponent::OnStart();
     if (state_) {
         const SharedPtr<detail::AbilitySystemState> state = state_;
-        state->StartingEffects().Apply(*this);
-        // 처음 효과가 부른 게임 코드가 컴포넌트를 World에서 뺐으면 아무 일도 하지 않는다.
-        state->TagEffects().Start(*this);
+        // 처음 효과가 부른 게임 코드가 컴포넌트를 없앴으면 더 걸지 않는다.
+        if (state->StartingEffects().Apply(*this)) {
+            state->TagEffects().Start(*this);
+        }
+
         state->Flush();
     }
 }
