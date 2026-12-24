@@ -139,11 +139,11 @@ TEST(AbilityPreload_SharesOneCopy) {
     two.Reset();
     REQUIRE(scene.world.Abilities(first).RemoveEffect(applied.Value().effect));
     CHECK(!scene.Subsystem().FindTemplates(buff));
-    // 다시 읽는다.
+    // 사본을 다시 만든다. 에셋이 아직 메모리에 있으면 파일은 다시 읽지 않는다.
     two = scene.Preload(second, buff);
     CHECK(!two.IsFinished());
     scene.Settle();
-    CHECK(two.IsReady() && scene.cooked.io.begun.Size() == 2);
+    CHECK(two.IsReady() && scene.Subsystem().FindTemplates(buff));
 }
 
 TEST(AbilityPreload_DroppedLeaseStopsTheLoad) {

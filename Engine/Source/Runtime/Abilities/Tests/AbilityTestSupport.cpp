@@ -9,6 +9,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <Object/ObjectFieldEdit.h>
 #include <Tags/Tests/TagsTestSupport.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -150,8 +152,10 @@ AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup o
         return;
     }
 
-    // 한 번에 흘린 시간을 World 설정의 가장 긴 프레임으로 자르지 않는다.
-    if (!created.Value()->Clock().SetGameFrameTimeRange(0.0, LongestFrame)) {
+    // World는 틱마다 설정의 가장 긴 프레임으로 시간을 자른다. 시험은 긴 시간을 한 번에 흘린다.
+    if (!created.Value()->WithWorldSettings<WorldSettings>([](WorldSettings& settings) noexcept {
+            settings.maxUndilatedFrameTime = LongestFrame;
+        })) {
         return;
     }
 

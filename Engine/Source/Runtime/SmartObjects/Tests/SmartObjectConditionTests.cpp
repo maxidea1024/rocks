@@ -532,21 +532,23 @@ TEST(SmartObjectCondition_ActorTags) {
     owned.Clear();
     CHECK(scene.Find() == 0 && logs.Total() == 0);
 
-    // 태그가 Actor에 붙은 컴포넌트에 있어도 된다.
+    // 태그가 Actor에 붙은 컴포넌트에 있어도 된다. 등록할 때는 그 컴포넌트가 없었으므로 한 번
+    // 알리지만, 나중에 붙이면 찾는다.
     REQUIRE(owned.TryAdd(scene.definitions.tags.dictionary.Find("Guard")));
     const ObjectHandle holder = scene.Seat(Vec3d{}, seat);
     REQUIRE(!holder.IsNull());
+    CHECK(logs.Count(LogLevel::Error, "implement ITagOwner") == 1);
     auto part = scene.world->AddComponent<TestTagOwnerComponent>(holder);
     REQUIRE(part && scene.Find() == 1);
     REQUIRE(scene.world->With<TestTagOwnerComponent>(
         part.Value(), [&](TestTagOwnerComponent& value) noexcept { value.SetOwnedTags(&owned); }));
-    CHECK(scene.Find() == 2 && logs.Total() == 0);
+    CHECK(scene.Find() == 2 && logs.Total() == 1);
     owned.Clear();
 
     // 태그를 가질 수 없는 Actor는 조건마다 한 번 알린다.
     REQUIRE(!scene.Seat(Vec3d{}, seat).IsNull());
     CHECK(scene.Find() == 0 && scene.Find() == 0);
-    CHECK(logs.Count(LogLevel::Error, "implement ITagOwner") == 1 && logs.Total() == 1);
+    CHECK(logs.Count(LogLevel::Error, "implement ITagOwner") == 2 && logs.Total() == 2);
 }
 
 // 빈 질의는 늘 거짓이라 만들기가 거부한다.
