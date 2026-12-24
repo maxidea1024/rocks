@@ -34,8 +34,15 @@ public:
         return live_.Get();
     }
 
-    // 잡은 값을 읽는다. IsMissing이면 부르지 않는다(Fatal). 유한하지 않을 수 있다.
-    float Read(AttributeCaptureValue value, const AttributeQuery& query) const noexcept;
+    // 잡은 값을 읽는다. base가 있으면 바탕값 대신 그것에서 더한다. IsMissing이면 부르지
+    // 않는다(Fatal). 유한하지 않을 수 있다.
+    float Read(AttributeCaptureValue value, const AttributeQuery& query,
+               const Optional<float>& base = {}) const noexcept;
+
+    // 지금의 값으로 굳히고 변경 하나를 더한다. 수치의 주인은 바뀌지 않는다. IsMissing이면 아무 일도
+    // 하지 않는다. 오류: AttributeAggregate::Add와 같다. 그때도 굳은 채일 수 있다.
+    Result<void> Adjust(const AttributeAggregate::Contribution& contribution,
+                        Allocator& allocator) noexcept;
 
     Result<CapturedAttribute> TryClone(Allocator& allocator) const noexcept;
 

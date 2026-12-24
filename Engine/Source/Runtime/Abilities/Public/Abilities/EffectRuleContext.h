@@ -4,6 +4,7 @@
 #include <Abilities/AbilityEffectHandle.h>
 #include <Abilities/AbilityEffectTemplate.h>
 #include <Abilities/EffectRuleState.h>
+#include <Abilities/EffectSpecView.h>
 #include <Base/Types.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
@@ -17,11 +18,11 @@ class AbilitySystemComponent;
 
 namespace detail {
 class AbilitySystemState;
-class EffectSpecState;
 struct EffectRuleCalls;
 } // namespace detail
 
-// 규칙과 조건이 불릴 때 보는 것이다(Docs/Design/Abilities 5.1절). 부르는 동안만 쓴다.
+// 규칙과 조건이 불릴 때 보는 것이다(Docs/Design/Abilities 5.1절). 효과의 값은 EffectSpecView에
+// 있다. 부르는 동안만 쓴다.
 //
 // 사용 예(대상이 맞을 때마다 세는 규칙):
 //   void CountHitsRuntime::OnExecuted(EffectRuleContext& context) const noexcept {
@@ -29,11 +30,8 @@ struct EffectRuleCalls;
 //           ++state->hits;
 //       }
 //   }
-class ROCKS_ABILITIES_API EffectRuleContext {
+class ROCKS_ABILITIES_API EffectRuleContext final : public EffectSpecView {
 public:
-    EffectRuleContext(const EffectRuleContext&) = delete;
-    EffectRuleContext& operator=(const EffectRuleContext&) = delete;
-
     // 효과를 받는 컴포넌트다.
     AbilitySystemComponent& Target() const noexcept;
 
@@ -42,21 +40,8 @@ public:
         return effect_;
     }
 
-    // 이번 적용의 사본이다. 에셋을 고쳐 다시 읽은 효과가 쌓였으면 규칙이 들어 있던 사본과 다르다.
-    const AbilityEffectTemplate& Data() const noexcept;
-    const AbilityEffectContext& Context() const noexcept;
-    float Level() const noexcept;
-    uint32 StackCount() const noexcept;
-
-    // 원본의 태그다. 원본 Actor, 효과 자신, 이번 적용에만 더한 태그를 합친 것이다.
-    const tags::TagIdSet& SourceTags() const noexcept;
-
     // 대상의 지금 태그다. 다음에 대상의 태그가 바뀔 때까지 읽는다.
     const tags::TagIdSet& TargetTags() const noexcept;
-
-    // 쓰는 쪽이 넣은 값이다. 넣지 않았으면 비었다.
-    Optional<float> CallerValue(tags::TagId tag) const noexcept;
-    Optional<float> CallerValue(Name name) const noexcept;
 
     // 이 규칙의 CreateState가 만든 상태다. T는 그때 만든 형식이어야 한다. 상태가 없으면
     // null이다.
@@ -82,11 +67,10 @@ private:
 
     EffectRuleContext(detail::AbilitySystemState& owner, const detail::EffectSpecState& spec,
                       const AbilityEffectHandle& effect, EffectRuleState* state) noexcept
-        : owner_(owner), spec_(spec), effect_(effect), state_(state) {
+        : EffectSpecView(spec), owner_(owner), effect_(effect), state_(state) {
     }
 
     detail::AbilitySystemState& owner_;
-    const detail::EffectSpecState& spec_;
     AbilityEffectHandle effect_;
     EffectRuleState* state_ = nullptr;
 };

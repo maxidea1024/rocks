@@ -10,6 +10,10 @@
 #include <Abilities/AbilityEffectEventKind.h>
 #include <Abilities/AbilityEffectHandle.h>
 #include <Abilities/AbilityEffectRemoval.h>
+#include <Abilities/AttributeKey.h>
+#include <Abilities/AttributeOp.h>
+#include <Abilities/EffectExecutionTemplate.h>
+#include <Abilities/EffectLinkTemplate.h>
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -24,6 +28,7 @@
 
 namespace rocks {
 
+class EffectExecutionOutput;
 struct AbilityEffectQuery;
 
 namespace detail {
@@ -137,6 +142,10 @@ public:
     // 다시 세는 가운데 셈할 수 있게 된 변경이 있다. 끝난 뒤 GiveWaiting이 붙인다.
     void GiveLater() noexcept;
 
+    // 붙은 효과의 크기가 기대는, 효과 밖의 것이 바뀌었다(5.5절). 크기를 다시 센다.
+    // EffectDependency가 부른다.
+    void OnDependencyChanged(uint64 serial) noexcept;
+
     // GiveLater가 미룬 변경을 붙인다. 반환: 붙인 것이 있는지다.
     bool GiveWaiting() noexcept;
 
@@ -232,14 +241,16 @@ private:
     void ApplyOverflow(const EffectSpecState& spec) noexcept;
     // 적용 값 spec의 EffectRemoveOther 규칙을 한다.
     void RemoveOthers(const EffectSpecState& spec) noexcept;
-    // 적용할 때 이어지는 효과를 건다(5.8절). effect는 spec이 붙은 효과다. 즉시 효과면 null이다.
-    void ApplyLinks(const EffectSpecState& spec, ActiveEffect* effect) noexcept;
+    // links를 적은 순서대로 건다(5.6·5.8절). links는 spec의 사본 안에 있다. effect는 spec이 붙은
+    // 효과다. 즉시 효과면 null이다.
+    void ApplyLinks(const EffectSpecState& spec, const Array<EffectLinkTemplate>& links,
+                    EffectSpecState::LinkedData data, ActiveEffect* effect) noexcept;
     // 떨어진 효과에 이어지는 효과를 건다.
     void ApplyCompletion(const ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
     // 함께 떨어질 효과를 뺀다.
     void RemoveLinked(const ActiveEffect& effect) noexcept;
-    // 항목 link가 걸 효과를 owner에 적을 자리를 만든다. 그래서 건 뒤에는 실패하지 않는다. 오류:
-    // 할당 실패. 성공하면 CloseLink를 한 번 부른다.
+    // 번호가 link인 항목이 걸 효과를 owner에 적을 자리를 만든다. 그래서 건 뒤에는 실패하지 않는다.
+    // 오류: 할당 실패. 성공하면 CloseLink를 한 번 부른다.
     Result<void> OpenLink(ActiveEffect& owner, uint32 link, uint32 stacksToRemove) noexcept;
     // 그 자리에 붙은 효과 serial을 적는다. 0이면 붙지 않은 것이다. 그 사이 owner가 떨어졌으면
     // serial도 뺀다.
@@ -300,9 +311,18 @@ private:
 
     // 주기 효과를 한 번 실행한다. 크기를 셈하지 못하면 건너뛴다.
     void ExecutePeriodic(ActiveEffect& effect) noexcept;
-    // calls의 적용 값이 셈한 변경을 바탕값에 하고 연출 신호와 Executed를 보낸다(4.2절). 오류: 할당
-    // 실패. 그때는 한 일이 없다.
+    // calls의 적용 값이 셈한 변경과 실행 계산을 바탕값에 하고, 연출 신호와 Executed를
+    // 보낸다(4.2절). 오류: 할당 실패. 그때는 한 일이 없다.
     Result<void> Execute(const EffectRuleCalls& calls) noexcept;
+    struct Execution;
+    // 바탕값에 변경 하나를 한다. 대상에 그 수치가 없거나 묶음이 막으면 하지 않는다.
+    void ChangeBase(Execution& execution, const AttributeKey& attribute, AttributeOp op,
+                    float magnitude) noexcept;
+    // 효과의 index번째 실행 항목을 한다(5.6절). 계산이 실패하면 Error를 남기고 그 항목은 아무 일도
+    // 하지 않는다.
+    void RunExecution(Execution& execution, uint32 index) noexcept;
+    Result<void> Calculate(const Execution& execution, const EffectExecutionTemplate& entry,
+                           EffectExecutionOutput& output) noexcept;
 
     // 바뀐 태그와 수치를 다시 세고 알린다. 실패하면 Error를 남기고 다음에 다시 센다.
     void Settle() noexcept;

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <Abilities/AbilityEffect.h>
 #include <Base/Types.h>
 #include <Core/Memory/Allocator.h>
 #include <Meta/Annotations.h>
@@ -10,8 +9,11 @@
 
 namespace rocks {
 
-// 효과를 적용할 때 함께 적용하는 효과 하나다(UE FConditionalGameplayEffect —
-// Docs/Design/Abilities 5.8절). EffectAdditional의 하위 객체다.
+// 이 헤더를 AbilityEffect.h가 싣는다.
+class AbilityEffect;
+
+// 효과를 적용하거나 실행할 때 함께 적용하는 효과 하나다(UE FConditionalGameplayEffect —
+// Docs/Design/Abilities 5.8절). EffectAdditional과 EffectExecutionEntry의 하위 객체다.
 ROCKS_CLASS()
 class ROCKS_ABILITIES_API EffectLink final : public Object {
     ROCKS_GENERATED_BODY()

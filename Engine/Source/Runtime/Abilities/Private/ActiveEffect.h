@@ -34,7 +34,7 @@ struct ActiveEffect {
     struct LinkedEffect {
         // 거는 가운데면 0이다.
         uint64 serial = 0;
-        // 건 항목의 번호다(AbilityEffectTemplate::onApplied).
+        // 건 항목의 번호다(EffectLinkTemplate::number).
         uint32 link = 0;
         uint32 stacksToRemove = 0;
     };

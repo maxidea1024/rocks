@@ -57,24 +57,6 @@ float AttachedMagnitude(const EffectSpecState& spec, const EffectCueTemplate& cu
     return sum;
 }
 
-// 실행 한 번이 실제로 한 크기다.
-float AppliedMagnitude(const EffectSpecState& spec, const EffectCueTemplate& cue,
-                       Span<const float> applied) noexcept {
-    float sum = 0.0f;
-    if (!cue.magnitude.IsValid()) {
-        return sum;
-    }
-
-    const Array<EffectModifierTemplate>& modifiers = spec.Effect().modifiers;
-    for (usize index = 0; index < modifiers.Size(); ++index) {
-        if (modifiers[index].attribute == cue.magnitude) {
-            sum += applied[index];
-        }
-    }
-
-    return sum;
-}
-
 } // namespace
 
 AbilityCueList::AbilityCueList(AbilitySystemState& owner, const SharedPtr<AbilityWorldState>& world,
@@ -197,24 +179,15 @@ void AbilityCueList::Finish(const EffectSpecState& spec) noexcept {
     }
 }
 
-void AbilityCueList::Execute(const EffectSpecState& spec, Span<const float> applied) noexcept {
-    for (const EffectCueTemplate& cue : spec.Effect().cues) {
-        AbilityCueParameters parameters = ParametersOf(spec, cue);
-        parameters.rawMagnitude = AppliedMagnitude(spec, cue, applied);
-        for (const tags::TagId tag : cue.tags.Tags()) {
+void AbilityCueList::Execute(const EffectSpecState& spec, Span<const float> magnitudes) noexcept {
+    const Array<EffectCueTemplate>& cues = spec.Effect().cues;
+    for (usize index = 0; index < cues.Size(); ++index) {
+        AbilityCueParameters parameters = ParametersOf(spec, cues[index]);
+        parameters.rawMagnitude = magnitudes[index];
+        for (const tags::TagId tag : cues[index].tags.Tags()) {
             Send(AbilityCueEvent::Executed, tag, parameters, &spec);
         }
     }
-}
-
-bool AbilityCueList::WantsMagnitude(const AbilityEffectTemplate& effect) noexcept {
-    for (const EffectCueTemplate& cue : effect.cues) {
-        if (cue.magnitude.IsValid()) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 // --- 코드가 보내는 신호 ---

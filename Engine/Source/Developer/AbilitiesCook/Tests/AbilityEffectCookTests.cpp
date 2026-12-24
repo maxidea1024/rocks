@@ -1,4 +1,4 @@
-#include "../../../Runtime/Abilities/Tests/AbilityEffectTestSupport.h"
+#include "../../../Runtime/Abilities/Tests/AbilityCalculationTestSupport.h"
 
 #include <Abilities/AbilitiesModule.h>
 #include <Abilities/AbilityEffectIssue.h>
@@ -153,6 +153,29 @@ TEST(AbilityEffectCook_WritesQueriesAndLinks) {
     REQUIRE(wrong.ready);
     CHECK(!wrong.Cook() && !wrong.Wrote());
     CHECK(logs.Took(1, 0, "the query is empty"));
+}
+
+// 직접 짠 크기와 실행 계산도 쓴다. 계산이 읽지 않는 수치를 고치면 쿠킹에서 드러난다.
+TEST(AbilityEffectCook_WritesCalculations) {
+    EffectScene scene;
+    AbilityLogs logs;
+    const ObjectHandle effect = scene.Effect();
+    (void)scene.Modifier(effect, "health", AttributeOp::Add,
+                         ability_test::Calculated(scene, effect, nullptr, "mana"));
+    const ObjectHandle entry = ability_test::AddExecution(scene, effect, nullptr, "mana", "health");
+    (void)ability_test::AddEntryLink(scene, entry, scene.Effect());
+    EffectCaptureModifier& change =
+        ability_test::AddCaptureModifier(scene, entry, "mana", AttributeCaptureSide::Source,
+                                         AttributeOp::Add, scene.Leveled(entry, 1.0f));
+    EffectCookRig rig(scene);
+    REQUIRE(rig.ready);
+    CHECK(rig.Cook() && rig.Wrote() && logs.Took(0));
+
+    change.side = AttributeCaptureSide::Target;
+    EffectCookRig wrong(scene);
+    REQUIRE(wrong.ready);
+    CHECK(!wrong.Cook() && !wrong.Wrote());
+    CHECK(logs.Took(1, 0, EffectAssetPath));
 }
 
 // 사전에서 지워진 태그를 쓰는 효과는 그 사전으로 쿠킹하지 못한다.

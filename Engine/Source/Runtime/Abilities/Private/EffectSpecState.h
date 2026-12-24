@@ -14,6 +14,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/StringBuilder.h>
 #include <Tags/TagId.h>
 #include <Tags/TagIdSet.h>
 
@@ -98,10 +99,17 @@ public:
     // 기간(초)이다. Timed인 효과에만 부른다. 두 기간 수치를 곱하고 carried(앞의 적용에서 남은 초)를
     // 더한 뒤 최대 기간으로 자른다. 셈하지 못하거나 AbilityMinimumSeconds보다 짧으면 Error를 남기고
     // InvalidArgument다.
-    Result<float> CalculateDuration(float carried = 0.0f) const noexcept;
+    Result<float> CalculateDuration(const AbilitySystemState& target,
+                                    float carried = 0.0f) const noexcept;
 
     // 주기(초)다. 주기가 없으면 0이다. 짧으면 CalculateDuration과 같다.
     Result<float> CalculatePeriod() const noexcept;
+
+    // entry의 captureModifiers로 고친 수치들을 out 끝에 더한다. Captured()와 짝이 맞는다. 오류:
+    // 크기를 셈하지 못하면 Error를 남기고 InvalidArgument, 할당 실패.
+    Result<void> AdjustCaptures(const AbilitySystemState& target,
+                                const EffectExecutionTemplate& entry,
+                                Array<CapturedAttribute>& out) const noexcept;
 
     // 이 효과가 수치를 읽는 조건이다. 태그 필터는 비어 있다.
     AttributeQuery Query() const noexcept {
@@ -113,17 +121,23 @@ public:
     // visit(node)의 반환이 실패면 그것을 돌려준다.
     template <class Visit>
     Result<void> ForEachModifierInput(const Visit& visit) const noexcept {
+        const auto visitCapture = [&](uint32 capture) noexcept {
+            AttributeNode* const node =
+                capture < captured_.Size() ? captured_[capture].Live() : nullptr;
+            return node != nullptr ? visit(*node) : Result<void>::Success();
+        };
         for (const EffectModifierTemplate& modifier : Effect().modifiers) {
-            const auto* const read = modifier.magnitude.TryGet<AttributeMagnitudeTemplate>();
-            AttributeNode* const node = read != nullptr && read->capture < captured_.Size()
-                                            ? captured_[read->capture].Live()
-                                            : nullptr;
-            if (node == nullptr) {
-                continue;
-            }
-
-            if (auto visited = visit(*node); !visited) {
-                return visited;
+            const EffectMagnitudeTemplate& magnitude = modifier.magnitude;
+            if (const auto* const read = magnitude.TryGet<AttributeMagnitudeTemplate>()) {
+                if (auto visited = visitCapture(read->capture); !visited) {
+                    return visited;
+                }
+            } else if (const auto* const made = magnitude.TryGet<CalculatedMagnitudeTemplate>()) {
+                for (const uint32 capture : made->captures) {
+                    if (auto visited = visitCapture(capture); !visited) {
+                        return visited;
+                    }
+                }
             }
         }
 
@@ -201,26 +215,39 @@ private:
         None,
         MissingAttribute,
         MissingCallerValue,
+        CalculationFailed,
         NotFinite,
     };
 
-    static const char* DescribeProblem(MagnitudeProblem problem) noexcept;
+    // 크기 하나를 셈한 결과다.
+    struct Evaluation {
+        MagnitudeProblem problem = MagnitudeProblem::None;
+        // CalculationFailed일 때 계산이 돌려준 오류다.
+        ErrorCode error = ErrorCode::None;
+        // problem이 None일 때만 뜻이 있다.
+        float value = 0.0f;
+    };
+
+    // 까닭의 영어 설명을 담는 크기다.
+    static constexpr usize ProblemTextBytes = 128;
+    static void DescribeProblem(const Evaluation& result, StringBuilderBase& out) noexcept;
 
     Result<void> CopyCallerData(const EffectSpecState& original) noexcept;
     // 태그 조건이 보는 원본의 태그를 다시 모은다.
     Result<void> UpdateSourceTags() noexcept;
     Result<void> CaptureSide(AbilitySystemState& state, AttributeCaptureSide side) noexcept;
-    MagnitudeProblem Evaluate(const EffectMagnitudeTemplate& magnitude, float& out) const noexcept;
-    MagnitudeProblem EvaluateAttribute(const AttributeMagnitudeTemplate& magnitude,
-                                       float& out) const noexcept;
-    MagnitudeProblem EvaluateCaller(const CallerMagnitudeTemplate& magnitude,
-                                    float& out) const noexcept;
+    Evaluation Evaluate(const EffectMagnitudeTemplate& magnitude,
+                        const AbilitySystemState& target) const noexcept;
+    Evaluation EvaluateAttribute(const AttributeMagnitudeTemplate& magnitude) const noexcept;
+    Evaluation EvaluateCaller(const CallerMagnitudeTemplate& magnitude) const noexcept;
+    Evaluation EvaluateCalculated(const CalculatedMagnitudeTemplate& magnitude,
+                                  const AbilitySystemState& target) const noexcept;
     // 기간에 곱하는 수치다. 그 수치가 없으면 1이다.
     float DurationScale(const CapturedAttribute& attribute) const noexcept;
     Result<float> CheckSeconds(const char* part, float seconds) const noexcept;
     // 변경 하나를 셈한다. 셈하지 못하면 value.known이 거짓이다.
-    MagnitudeProblem CalculateModifier(usize index, ModifierValue& value) const noexcept;
-    float StackMagnitude(usize modifier, float magnitude, float count) const noexcept;
+    Evaluation CalculateModifier(usize index, const AbilitySystemState& target,
+                                 ModifierValue& value) const noexcept;
 
     Allocator* allocator_;
     SharedPtr<const AbilityTemplateSet> effects_;

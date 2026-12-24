@@ -1,4 +1,4 @@
-#include "AbilityEffectTestSupport.h"
+#include "AbilityCalculationTestSupport.h"
 
 #include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/EffectAdditional.generated.h>
@@ -40,6 +40,8 @@ using abilities_fixture::TestEffectRule;
 using abilities_fixture::TestEmptyEffectRule;
 using abilities_fixture::TestSecondEffectRule;
 using ability_test::EffectScene;
+using ability_test::TestEffectExecution;
+using ability_test::TestMagnitudeCalculation;
 using Kind = AbilityEffectIssue::Kind;
 using Part = AbilityEffectIssue::Part;
 
@@ -728,6 +730,125 @@ TEST(AbilityEffectIssue_LinksAreChecked) {
 
     scene.Append<EffectAdditional>(rule.Handle(), rule.onApplied, ObjectHandle{});
     CHECK(Only(scene, effect, Kind::Unreadable, Part::Rule));
+}
+
+TEST(AbilityEffectIssue_CalculatedMagnitude) {
+    EffectScene scene;
+    const ObjectHandle effect = scene.Effect();
+    const ObjectHandle made = ability_test::Calculated(scene, effect, nullptr, "mana");
+    (void)scene.Modifier(effect, "health", AttributeOp::Add, made);
+    CHECK(scene.Issues(effect).IsEmpty());
+    CalculatedMagnitude& magnitude = scene.Get<CalculatedMagnitude>(made);
+    const ObjectHandle calculation = magnitude.calculation.Handle();
+    TestMagnitudeCalculation& code = scene.Get<TestMagnitudeCalculation>(calculation);
+    code.makesNothing = true;
+    CHECK(Only(scene, effect, Kind::NoRuntimeRule, Part::Modifier));
+    code.makesNothing = false;
+    code.attribute.attribute = scene.Text("noSuchAttribute");
+    CHECK(Only(scene, effect, Kind::UnknownAttribute, Part::Modifier));
+    code.attribute = scene.Vital("mana");
+
+    scene.Link<CalculatedMagnitude>(made, magnitude.calculation, {});
+    CHECK(Only(scene, effect, Kind::MissingCalculation, Part::Modifier));
+    scene.Link<CalculatedMagnitude>(made, magnitude.calculation, calculation);
+    for (LeveledValue CalculatedMagnitude::* const field :
+         {&CalculatedMagnitude::coefficient, &CalculatedMagnitude::preAdd,
+          &CalculatedMagnitude::postAdd}) {
+        (magnitude.*field).value = NotANumber();
+        CHECK(Only(scene, effect, Kind::NotFinite, Part::Modifier));
+        (magnitude.*field).value = 1.0f;
+    }
+
+    magnitude.finalCurve.row = scene.Text("Final");
+    CHECK(Only(scene, effect, Kind::MissingCurveTable, Part::Modifier));
+}
+
+TEST(AbilityEffectIssue_Executions) {
+    EffectScene scene;
+    const ObjectHandle effect = scene.Effect();
+    const ObjectHandle empty = ability_test::AddEntry(scene, effect);
+    CHECK(Only(scene, effect, Kind::EmptyExecution, Part::Execution));
+    (void)ability_test::AddEntryLink(scene, empty, scene.Effect());
+    CHECK(scene.Issues(effect).IsEmpty());
+
+    const ObjectHandle entry = ability_test::AddExecution(scene, effect, nullptr, "mana", "health");
+    CHECK(scene.Issues(effect).IsEmpty());
+    TestEffectExecution& code =
+        scene.Get<TestEffectExecution>(scene.Get<EffectExecutionEntry>(entry).execution.Handle());
+    code.makesNothing = true;
+    CHECK(Only(scene, effect, Kind::NoRuntimeRule, Part::Execution, 1));
+    code.makesNothing = false;
+    code.target.attribute = scene.Text("noSuchAttribute");
+    CHECK(Only(scene, effect, Kind::UnknownAttribute, Part::Execution, 1));
+    code.target = scene.Vital("health");
+
+    // 붙어 있기만 하는 효과는 실행하지 않는다.
+    AbilityEffect& data = scene.Edit(effect);
+    data.durationPolicy = EffectDurationPolicy::Infinite;
+    CHECK(Only(scene, effect, Kind::ExecutionNeverRuns, Part::Execution));
+    data.period.value = 1.0f;
+    CHECK(scene.Issues(effect).IsEmpty());
+    scene.Append<AbilityEffect>(effect, data.executions, ObjectHandle{});
+    CHECK(Only(scene, effect, Kind::Unreadable, Part::Execution, 2));
+}
+
+// 계산이 잡는 수치만, 그 주인 쪽에서만 고칠 수 있다.
+TEST(AbilityEffectIssue_CaptureModifiers) {
+    EffectScene scene;
+    const ObjectHandle effect = scene.Effect();
+    const ObjectHandle entry = ability_test::AddExecution(scene, effect, nullptr, "mana", "health");
+    EffectCaptureModifier& change =
+        ability_test::AddCaptureModifier(scene, entry, "mana", AttributeCaptureSide::Source,
+                                         AttributeOp::Add, scene.Leveled(entry, 1.0f));
+    CHECK(scene.Issues(effect).IsEmpty());
+    change.side = AttributeCaptureSide::Target;
+    CHECK(Only(scene, effect, Kind::UncapturedAttribute, Part::Execution));
+    change.attribute = scene.Vital("health");
+    CHECK(scene.Issues(effect).IsEmpty());
+    change.attribute = AttributeRef{};
+    CHECK(Only(scene, effect, Kind::MissingAttribute, Part::Execution));
+    change.attribute = scene.Vital("health");
+    change.channel = 10;
+    CHECK(Only(scene, effect, Kind::InvalidChannel, Part::Execution));
+    change.channel = 9;
+    CHECK(scene.Issues(effect).IsEmpty());
+
+    // 계산이 없으면 잡는 수치도 없다.
+    const ObjectHandle plain = scene.Effect();
+    const ObjectHandle linkOnly = ability_test::AddEntry(scene, plain);
+    (void)ability_test::AddEntryLink(scene, linkOnly, scene.Effect());
+    (void)ability_test::AddCaptureModifier(scene, linkOnly, "mana", AttributeCaptureSide::Source,
+                                           AttributeOp::Add, scene.Leveled(linkOnly, 1.0f));
+    CHECK(Only(scene, plain, Kind::UncapturedAttribute, Part::Execution));
+
+    (void)ability_test::AddCaptureModifier(scene, entry, "mana", AttributeCaptureSide::Source,
+                                           AttributeOp::Add, {});
+    CHECK(Only(scene, effect, Kind::MissingMagnitude, Part::Execution));
+}
+
+TEST(AbilityEffectIssue_ExecutionLinks) {
+    EffectScene scene;
+    const ObjectHandle effect = scene.Effect();
+    const ObjectHandle entry = ability_test::AddEntry(scene, effect);
+    EffectLink& link = ability_test::AddEntryLink(scene, entry, effect);
+    CHECK(Only(scene, effect, Kind::LinkIntoItself, Part::Execution));
+    // 주기마다 쌓는 것과 계산이 고르는 것은 끝이 있다.
+    AbilityEffect& data = scene.Edit(effect);
+    data.durationPolicy = EffectDurationPolicy::Infinite;
+    data.period.value = 1.0f;
+    CHECK(scene.Issues(effect).IsEmpty());
+
+    const ObjectHandle chosen = scene.Effect();
+    (void)ability_test::AddEntryLink(
+        scene, ability_test::AddExecution(scene, chosen, nullptr, "mana"), chosen);
+    CHECK(scene.Issues(chosen).IsEmpty());
+
+    link.endWithOwner = true;
+    CHECK(scene.Issues(effect).IsEmpty());
+    scene.Link<EffectLink>(link.Handle(), link.effect, scene.Effect());
+    CHECK(Only(scene, effect, Kind::InstantLink, Part::Execution));
+    scene.Link<EffectLink>(link.Handle(), link.effect, {});
+    CHECK(Only(scene, effect, Kind::Unreadable, Part::Execution));
 }
 
 TEST(AbilityEffectIssue_EveryProblemHasText) {

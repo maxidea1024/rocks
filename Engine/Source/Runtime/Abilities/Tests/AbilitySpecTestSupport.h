@@ -75,7 +75,7 @@ struct SpecScene {
             return Result<float>::Failure(captured.Error());
         }
 
-        return state.CalculateDuration();
+        return state.CalculateDuration(world.State(target));
     }
 
     // component의 수치 key에 살아 있는 변경을 붙인다.

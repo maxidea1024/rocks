@@ -92,7 +92,7 @@ AB3의 범위다. AB3a부터 AB3d까지 넷으로 나눈다(1.4절). 능력을 �
 - 쓸 수치는 실행 객체를 만들 때 `reader.Capture(attribute, side, snapshot, out)`으로 말한다. `out`은 `EffectCaptureIndex`이고, 계산할 때 `context.Read(index)`로 읽는다. 말하지 않은 수치는 읽을 길이 없다. UE는 `RelevantAttributesToCapture`를 따로 채우고, 빠뜨리면 실행할 때 0을 쓴다.
 - `Calculate(context) → Result<float>`. 실패하거나 유한하지 않으면 크기를 셈하지 못한 것이다. 다른 크기와 같이 적용은 `InvalidMagnitude`로 거절하고, 붙은 뒤에는 앞의 크기를 지킨다(4.5절).
 - 같은 적용에서 두 번 부를 수 있다. 붙은 뒤에도 크기를 다시 셀 때마다 부른다. 수치를 세는 가운데 부르기도 하므로 아무것도 바꾸면 안 된다. 난수도 주지 않는다.
-- 효과 밖의 것(낮과 밤, 게임 규칙)에 기대는 계산은 `DependsOn(context) → EffectDependency*`를 고쳐 쓴다. 게임은 `EffectDependency`를 자기 객체에 두고, 바뀌면 `Notify()`를 부른다. 그러면 붙은 효과의 크기를 다시 센다. 효과와 `EffectDependency`는 어느 쪽이 먼저 사라져도 된다. 붙을 때와 적용 값이 바뀔 때 한 번 묻는다. UE의 `GetExternalModifierDependencyMulticast`다. 기간과 주기는 다시 세지 않는다.
+- 효과 밖의 것(낮과 밤, 게임 규칙)에 기대는 계산은 `DependsOn(context) → EffectDependency*`를 고쳐 쓴다. 게임은 `EffectDependency`를 자기 객체에 두고, 바뀌면 `Notify()`를 부른다. 그러면 붙은 효과의 크기를 다시 센다. 효과와 `EffectDependency`는 어느 쪽이 먼저 사라져도 된다. 붙을 때, 적용 값이 바뀔 때, 억제가 풀릴 때 한 번 묻는다. 수치를 세는 가운데(`ClampCurrent`) 부른 `Notify`는 Error를 남기고 앞의 크기를 지킨다. UE의 `GetExternalModifierDependencyMulticast`다. 기간과 주기는 다시 세지 않는다.
 
 `EffectCalculationContext`는 두 계산이 함께 쓴다. 대상과 원본의 컴포넌트(읽기 전용. 원본은 사라졌으면 null), 사본, 적용 문맥, 레벨, 쌓인 수, 원본·대상의 태그, 넣은 값을 준다. `Read(index, options) → Optional<float>`는 그 수치가 없으면 비었다. `options`는 읽을 것(지금 값·바탕값·더해진 몫·한 단계까지), 태그 필터 둘, 바탕값 갈음 `base`다. UE의 `AttemptCalculateCapturedAttributeMagnitude`·`…WithBase`·`…BaseValue`·`…BonusMagnitude`를 하나로 묶은 것이다.
 
@@ -112,8 +112,9 @@ AB3의 범위다. AB3a부터 AB3d까지 넷으로 나눈다(1.4절). 능력을 �
 - 실패하면 그 계산이 낸 것을 모두 버리고 Error를 남긴다. 피해만 들어가고 흡혈이 빠지는 반쪽 결과를 두지 않는다. `links`도 걸지 않는다. 앞서 한 변경과 다른 항목은 그대로 간다.
 - 차례는 변경, 항목마다 (계산 → 낸 변경), 신호, 수치 알림, 고른 `links`, 규칙의 `OnExecuted`다. 뒤의 계산은 앞에서 바꾼 바탕값을 본다. UE와 같다.
 - `Execute` 안에서는 대상이 읽기 전용이다. 효과를 걸려면 `links`나 규칙의 `OnExecuted`를 쓴다.
-- `captureModifiers`의 항목은 하위 객체 `EffectCaptureModifier{attribute, side, op, channel, magnitude, sourceTags, targetTags}`다. 계산이 읽는 수치에 이 효과에서만 더하는 변경이다. 예: 같은 피해 계산을 쓰되 이 화살만 방어력을 절반으로 본다. 잡은 수치의 합산 사본에 넣어 세고 대상에는 붙지 않는다. 계산이 그 쪽(`side`)의 그 수치를 말하지 않았으면 데이터 오류다. UE는 `snapshot`까지 같아야 하지만 여기서는 보지 않는다. 크기를 셈하지 못하면 그 계산이 실패한 것이다. UE는 Warning 뒤 그 변경 없이 간다.
-- `links`는 `EffectLink`(5.8절)의 목록이다. 레벨과 문맥만 잇는다(`copyCallerData`가 꺼진 것과 같다). 주기 효과면 `endWithOwner`도 듣는다.
+- `captureModifiers`의 항목은 하위 객체 `EffectCaptureModifier{attribute, side, op, channel, magnitude, sourceTags, targetTags}`다. 계산이 읽는 수치에 이 효과에서만 더하는 변경이다. 예: 같은 피해 계산을 쓰되 이 화살만 방어력을 절반으로 본다. 잡은 수치의 합산 사본에 넣어 세고 대상에는 붙지 않는다. 계산이 그 쪽(`side`)의 그 수치를 말하지 않았으면 데이터 오류다. UE는 `snapshot`까지 같아야 하지만 여기서는 보지 않는다. 크기를 셈하지 못하면 그 계산이 실패한 것이다. UE는 Warning 뒤 그 변경 없이 간다. 쌓인 수는 곱하지 않고, 크기는 고치기 전의 수치로 셈한다. 둘 다 UE와 같다. 더한 변경은 원본의 태그가 없으므로 태그 필터로 읽을 때는 들지 않는다.
+- `links`는 `EffectLink`(5.8절)의 목록이다. 레벨과 문맥만 잇는다(`copyCallerData`가 꺼진 것과 같다). 주기 효과면 `endWithOwner`도 듣는다. 자기 자신에 이을 수 있다. 예: 실행할 때마다 저절로 하나씩 쌓인다. 계산 없이 `links`만 있는 즉시 효과가 자기 자신을 가리키면 끝없이 도므로 데이터 오류다.
+- 신호는 변경이나 실행 계산이 수치를 하나라도 바꿨을 때 보낸다. 둘 다 없는 효과는 늘 보내고, `cueNeedsModifier`를 끄면 바꾸지 못해도 보낸다. 신호가 보내는 크기에는 계산이 바꾼 몫도 든다.
 - `execution`이 비고 `links`만 있으면 실행할 때마다 `links`를 건다. 예: 1초마다 주위에 불을 붙이는 효과를 건다. 둘 다 비었으면 데이터 오류다.
 - 즉시도 주기도 아닌 효과에 `executions`가 있으면 데이터 오류다(`ExecutionNeverRuns`). UE는 말없이 넘긴다.
 - UE의 `InvalidScopedModifierAttributes`(고치지 못하게 할 수치)는 편집기의 목록을 줄일 뿐이라 두지 않는다. 실행 계산에 넘기는 태그와 임시 변수도 없다(1.2절).

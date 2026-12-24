@@ -4,6 +4,7 @@
 #include <Abilities/AttributeCapture.h>
 #include <Abilities/EffectCueTemplate.h>
 #include <Abilities/EffectDurationPolicy.h>
+#include <Abilities/EffectExecutionTemplate.h>
 #include <Abilities/EffectLinkTemplate.h>
 #include <Abilities/EffectMagnitudeTemplate.h>
 #include <Abilities/EffectModifierTemplate.h>
@@ -31,13 +32,13 @@ namespace rocks {
 // 바뀌지 않는다. 칸의 뜻은 AbilityEffect와 같다.
 struct AbilityEffectTemplate {
     AbilityEffectTemplate(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
-        : name(allocator), modifiers(allocator), captures(allocator), overflowEffects(allocator),
-          assetTags(dictionary, allocator), grantedTags(dictionary, allocator),
-          owningTags(dictionary, allocator), applicationTags(dictionary, allocator),
-          ongoingTags(dictionary, allocator), removalTags(dictionary, allocator),
-          conditions(allocator), immunity(allocator), removeOther(allocator), onApplied(allocator),
-          onCompleteAlways(allocator), onExpired(allocator), onRemovedEarly(allocator),
-          rules(allocator), cues(allocator) {
+        : name(allocator), modifiers(allocator), executions(allocator), captures(allocator),
+          overflowEffects(allocator), assetTags(dictionary, allocator),
+          grantedTags(dictionary, allocator), owningTags(dictionary, allocator),
+          applicationTags(dictionary, allocator), ongoingTags(dictionary, allocator),
+          removalTags(dictionary, allocator), conditions(allocator), immunity(allocator),
+          removeOther(allocator), onApplied(allocator), onCompleteAlways(allocator),
+          onExpired(allocator), onRemovedEarly(allocator), rules(allocator), cues(allocator) {
     }
 
     bool IsInstant() const noexcept {
@@ -63,7 +64,9 @@ struct AbilityEffectTemplate {
     EffectPeriodInhibition periodInhibition = EffectPeriodInhibition::Continue;
 
     Array<EffectModifierTemplate> modifiers;
-    // 크기들이 읽는 수치다. 겹치지 않는다.
+    // 즉시 효과이거나 주기가 있을 때만 있다.
+    Array<EffectExecutionTemplate> executions;
+    // 크기들과 실행 계산이 읽는 수치다. 겹치지 않는다.
     Array<AttributeCapture> captures;
 
     EffectStacking stacking = EffectStacking::None;

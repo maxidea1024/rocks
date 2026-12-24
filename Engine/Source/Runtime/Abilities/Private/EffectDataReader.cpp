@@ -1,8 +1,14 @@
 #include "AbilityEffectReader.h"
 
+#include <Abilities/AttributeRef.h>
 #include <Abilities/EffectDataReader.h>
 
 namespace rocks {
+
+EffectDataReader::EffectDataReader(AbilityEffectReader& reader, AbilityEffectTemplate& effect,
+                                   Array<uint32>* captured) noexcept
+    : reader_(reader), effect_(effect), captured_(captured), instant_(effect.IsInstant()) {
+}
 
 Allocator& EffectDataReader::GetAllocator() const noexcept {
     return reader_.allocator_;
@@ -47,6 +53,34 @@ Result<void> EffectDataReader::ReadQuery(const EffectQuery& source,
 
 Result<void> EffectDataReader::CheckFinite(float value) const noexcept {
     return reader_.CheckFinite(value);
+}
+
+Result<void> EffectDataReader::Capture(const AttributeRef& attribute, AttributeCaptureSide side,
+                                       bool snapshot, EffectCaptureIndex& out) const noexcept {
+    AttributeKey key{};
+    if (auto read = ReadAttribute(attribute, key); !read || !key.IsValid()) {
+        return read;
+    }
+
+    return Capture(key, side, snapshot, out);
+}
+
+Result<void> EffectDataReader::Capture(const AttributeKey& attribute, AttributeCaptureSide side,
+                                       bool snapshot, EffectCaptureIndex& out) const noexcept {
+    if (captured_ == nullptr) {
+        return Reject("only a calculation can capture attributes");
+    }
+
+    if (!attribute.IsValid()) {
+        return Reject("it captures an attribute that does not exist");
+    }
+
+    if (auto added = reader_.AddCapture({attribute, side, snapshot}, effect_, out.value); !added) {
+        return added;
+    }
+
+    return captured_->Contains(out.value) ? Result<void>::Success()
+                                          : captured_->TryPushBack(out.value);
 }
 
 Result<void> EffectDataReader::Reject(const char* problem) const noexcept {

@@ -17,6 +17,7 @@ struct AbilityEffectIssue {
         Modifier,
         OverflowEffect,
         Rule,
+        Execution,
         Cue,
     };
 
@@ -73,14 +74,22 @@ struct AbilityEffectIssue {
         PeriodicRemoveOther,
         // 함께 떨어져야 하는 두 효과 가운데 하나가 즉시 효과다.
         InstantLink,
-        // 적용할 때마다 자기 자신을 이어서 적용한다.
+        // 적용하거나 실행할 때마다 자기 자신을 이어서 적용한다.
         LinkIntoItself,
         // 효과가 주는 태그가 자기 태그 조건을 깬다.
         RuleBreaksItself,
         // 규칙이 스스로 찾은 잘못이다. problem에 설명이 있다.
         RuleRejected,
-        // 규칙이나 직접 짠 조건의 클래스가 실행 객체를 만들지 않는다.
+        // 규칙이나 직접 짠 조건, 계산의 클래스가 실행 객체를 만들지 않는다.
         NoRuntimeRule,
+        // CalculatedMagnitude에 계산이 없다.
+        MissingCalculation,
+        // 실행 항목에 계산도 이어지는 효과도 없다.
+        EmptyExecution,
+        // 즉시 효과도 주기 효과도 아닌데 실행 항목이 있다.
+        ExecutionNeverRuns,
+        // 실행 계산이 읽지 않는 수치를 고치려 한다.
+        UncapturedAttribute,
         // 연출 신호에 태그가 없다.
         MissingCueTag,
         // 연출 신호의 maxLevel이 minLevel보다 작다.

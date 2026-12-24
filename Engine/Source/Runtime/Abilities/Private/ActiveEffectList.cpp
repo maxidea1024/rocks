@@ -7,8 +7,6 @@
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/AbilitySystemComponent.h>
-#include <Abilities/AttributeCause.h>
-#include <Abilities/AttributeExecution.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -40,9 +38,10 @@ uint32 CountMissing(const EffectSpecState& spec) noexcept {
     return count;
 }
 
-void ReportSkippedExecution(const EffectSpecState& spec, ErrorCode error) noexcept {
-    Log::Error(LogAbilities, "Ability Effect ({Asset}) skips one execution: {Error}",
-               spec.Effect().name, ErrorCodeName(error));
+// onApplied로 이어지는 효과에 넘길 것이다.
+EffectSpecState::LinkedData LinkedDataOf(const EffectSpecState& spec) noexcept {
+    return spec.Effect().copyCallerData ? EffectSpecState::LinkedData::Copied
+                                        : EffectSpecState::LinkedData::Fresh;
 }
 
 } // namespace
@@ -304,7 +303,7 @@ Applied ActiveEffectList::ApplyInstant(const SharedPtr<EffectSpecState>& spec) n
 
         return !closing_;
     });
-    ApplyLinks(*spec, nullptr);
+    ApplyLinks(*spec, spec->Effect().onApplied, LinkedDataOf(*spec), nullptr);
     RaiseApplied(spec, nullptr);
     return Applied::Success(applied);
 }
@@ -359,7 +358,7 @@ ActiveEffectList::CalculateTiming(const EffectSpecState& spec,
     Timing timing;
     const bool hadDuration = found != nullptr && found->HasDuration();
     if (spec.Effect().durationPolicy == EffectDurationPolicy::Timed) {
-        const auto full = spec.CalculateDuration();
+        const auto full = spec.CalculateDuration(owner_);
         if (!full) {
             return Calculated::Failure(full.Error());
         }
@@ -370,7 +369,7 @@ ActiveEffectList::CalculateTiming(const EffectSpecState& spec,
         timing.restarts = !hadDuration || policy != EffectStackDuration::Keep;
         if (hadDuration && policy == EffectStackDuration::Extend) {
             const double remaining = math::Max(found->EndTime() - Now(), 0.0);
-            const auto extended = spec.CalculateDuration(static_cast<float>(remaining));
+            const auto extended = spec.CalculateDuration(owner_, static_cast<float>(remaining));
             if (!extended) {
                 return Calculated::Failure(extended.Error());
             }
@@ -411,7 +410,8 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
         return RefuseOrFail(timing.Error(), AbilityEffectRefusal::InvalidDuration);
     }
 
-    auto attachment = UniquePtr<EffectAttachment>::TryMake(*allocator_, owner_, spec, *allocator_);
+    auto attachment = UniquePtr<EffectAttachment>::TryMake(
+        *allocator_, owner_, spec, found != nullptr ? found->serial : nextSerial_, *allocator_);
     if (!attachment) {
         return Applied::Failure(attachment.Error());
     }
@@ -510,7 +510,7 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
 
         return !effect.removed;
     });
-    ApplyLinks(*spec, &effect);
+    ApplyLinks(*spec, data.onApplied, LinkedDataOf(*spec), &effect);
     if (!effect.removed) {
         // 붙는 가운데 쌓여 미룬 실행도 여기서 한 번에 한다.
         const bool starts =
@@ -708,6 +708,23 @@ Result<void> ActiveEffectList::ApplyChange(ActiveEffect& effect) noexcept {
     return Result<void>::Success();
 }
 
+void ActiveEffectList::OnDependencyChanged(uint64 serial) noexcept {
+    const Change change(*this, serial);
+    const auto found = change.Effect();
+    if (!found) {
+        if (found.Error() == ErrorCode::Busy) {
+            Log::Error(LogAbilities,
+                       "Ability Effects can't be recalculated while attributes are calculated; "
+                       "EffectDependency::Notify was called too early");
+        }
+
+        return;
+    }
+
+    // 셈하지 못한 까닭은 로그에 있다.
+    (void)ApplyChange(*found.Value());
+}
+
 void ActiveEffectList::ChangeStacks(ActiveEffect& effect, uint32 stacks) noexcept {
     effect.Spec().stackCount = stacks;
     // 셈하지 못한 까닭은 로그에 있다.
@@ -889,107 +906,6 @@ void ActiveEffectList::RefreshConditions(const tags::TagIdSet& owned) noexcept {
             effect->attachment->RefreshConditions(owned);
         }
     }
-}
-
-// --- 실행 ---
-
-void ActiveEffectList::ExecutePeriodic(ActiveEffect& effect) noexcept {
-    // 실행하는 동안 게임 코드가 이 효과에 쌓으면 적용 값이 통째로 바뀐다. 이번 실행은 앞의 것으로
-    // 끝낸다. 레벨이나 넣은 크기만 고치면 남은 변경부터 새 크기다. UE와 같다.
-    const EffectRuleCalls rules = RulesOf(effect);
-    const SharedPtr<EffectSpecState>& spec = rules.spec;
-    auto prepared = spec->CaptureTargetTags(owner_);
-    if (prepared) {
-        prepared = spec->RecaptureMissing(owner_);
-    }
-
-    if (!prepared) {
-        ReportSkippedExecution(*spec, prepared.Error());
-        return;
-    }
-
-    // 셈하지 못하면 이번만 건너뛴다. 까닭은 로그에 있다.
-    if (!effect.attachment->Recalculate()) {
-        return;
-    }
-
-    if (auto executed = Execute(rules); !executed) {
-        ReportSkippedExecution(*spec, executed.Error());
-    }
-}
-
-Result<void> ActiveEffectList::Execute(const EffectRuleCalls& calls) noexcept {
-    const SharedPtr<EffectSpecState>& spec = calls.spec;
-    const AbilityEffectHandle effect = calls.effect;
-    const AbilityEffectTemplate& data = spec->Effect();
-    // 변경마다 실제로 한 크기다. 크기를 보내는 신호가 있을 때만 적는다.
-    Array<float> applied(*allocator_);
-    if (AbilityCueList::WantsMagnitude(data)) {
-        if (auto sized = applied.TryResize(data.modifiers.Size()); !sized) {
-            return sized;
-        }
-    }
-
-    bool executed = false;
-    const AbilityEffectContext& context = spec->context;
-    const AttributeCause cause{data.asset, effect, context.instigator, context.causer,
-                               context.sourceComponent};
-    AttributeTable& attributes = owner_.Attributes();
-    Array<SharedPtr<AbilitySystemState>> others(*allocator_);
-    // 즉시 효과의 원본은 AppliedToTarget을 받는다.
-    const SharedPtr<AbilitySystemState> source =
-        effect.IsNull()
-            ? SharedPtr<AbilitySystemState>{}
-            : AbilitySystemAccess::StateOf(owner_.Component().GetWorld(), context.sourceComponent);
-    for (usize index = 0; index < data.modifiers.Size(); ++index) {
-        const EffectModifierTemplate& modifier = data.modifiers[index];
-        const EffectSpecState::ModifierValue value = spec->Modifiers()[index];
-        if (!value.known || !modifier.sourceTags.Matches(spec->SourceTags()) ||
-            !modifier.targetTags.Matches(spec->TargetTags())) {
-            continue;
-        }
-
-        AttributeExecution execution{.attribute = modifier.attribute,
-                                     .op = modifier.op,
-                                     .magnitude = value.stacked,
-                                     .effect = effect,
-                                     .data = data,
-                                     .context = context,
-                                     .level = spec->level,
-                                     .stacks = spec->stackCount};
-        if (attributes.Execute(execution, cause, others)) {
-            executed = true;
-            if (!applied.IsEmpty()) {
-                applied[index] = execution.magnitude;
-            }
-        }
-    }
-
-    // 게임 코드가 컴포넌트를 World에서 뺐으면 보일 몸이 없다.
-    if (!closing_ && (executed || data.modifiers.IsEmpty() || !data.cueNeedsModifier)) {
-        owner_.Cues().Execute(*spec, applied.View());
-    }
-
-    // 변경을 모두 한 뒤에 한 번 알린다.
-    attributes.FlushWith(others);
-    calls.ForEach([&](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
-        // 떨어진 효과의 규칙은 이미 OnRemoved를 받았다.
-        const bool lives = !closing_ && (effect.IsNull() || Find(effect.serial) != nullptr);
-        if (lives) {
-            rule.OnExecuted(context);
-        }
-
-        return lives;
-    });
-    AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::Executed, *spec, nullptr);
-    event.effect = effect;
-    owner_.NotifyEffect(event);
-    if (source) {
-        event.kind = AbilityEffectEventKind::ExecutedOnTarget;
-        source->NotifyEffect(event);
-    }
-
-    return Result<void>::Success();
 }
 
 // --- 알림 ---

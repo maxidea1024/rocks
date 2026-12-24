@@ -4,19 +4,22 @@
 #include "EffectContributionSource.h"
 
 #include <Abilities/AbilitiesLog.h>
+#include <Abilities/EffectCalculationContext.h>
+#include <Abilities/EffectDependency.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 
 namespace rocks::detail {
 
 EffectAttachment::EffectAttachment(AbilitySystemState& target,
-                                   const SharedPtr<EffectSpecState>& spec,
+                                   const SharedPtr<EffectSpecState>& spec, uint64 serial,
                                    Allocator& allocator) noexcept
-    : target_(target), spec_(spec), allocator_(&allocator), given_(allocator), reads_(allocator) {
+    : target_(target), spec_(spec), serial_(serial), allocator_(&allocator), given_(allocator),
+      reads_(allocator), dependencies_(allocator) {
 }
 
 EffectAttachment::~EffectAttachment() {
-    ROCKS_ASSERT(reads_.IsEmpty());
+    ROCKS_ASSERT(reads_.IsEmpty() && dependencies_.IsEmpty());
 }
 
 bool EffectAttachment::Matches(usize modifier, const tags::TagIdSet* owned) const noexcept {
@@ -104,6 +107,35 @@ Result<void> EffectAttachment::Watch() noexcept {
     });
 }
 
+Result<void> EffectAttachment::WatchDependencies() noexcept {
+    const EffectCalculationContext context(target_, *spec_, spec_->Captured());
+    // 여러 변경이 같은 것에 기대도 알림은 한 번이면 된다.
+    Array<const EffectDependency*> watched(*allocator_);
+    for (const EffectModifierTemplate& modifier : spec_->Effect().modifiers) {
+        const auto* const made = modifier.magnitude.TryGet<CalculatedMagnitudeTemplate>();
+        EffectDependency* const dependency =
+            made != nullptr ? made->calculation->DependsOn(context) : nullptr;
+        if (dependency == nullptr || watched.Contains(dependency)) {
+            continue;
+        }
+
+        if (auto added = watched.TryPushBack(dependency); !added) {
+            return added;
+        }
+
+        auto watch = dependency->Watch(target_.Effects(), serial_);
+        if (!watch) {
+            return Result<void>::Failure(watch.Error());
+        }
+
+        if (auto added = dependencies_.TryPushBack(Move(watch.Value())); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> EffectAttachment::GiveModifiers(const EffectAttachment* before) noexcept {
     const Array<EffectModifierTemplate>& modifiers = spec_->Effect().modifiers;
     AttributeTable& attributes = target_.Attributes();
@@ -160,6 +192,10 @@ Result<void> EffectAttachment::Give(const EffectAttachment* before) noexcept {
         }
 
         if (given) {
+            given = WatchDependencies();
+        }
+
+        if (given) {
             given = GiveModifiers(before);
         }
     }
@@ -199,6 +235,7 @@ void EffectAttachment::Release() noexcept {
     }
 
     reads_.Clear();
+    dependencies_.Clear();
 }
 
 // --- 크기 ---

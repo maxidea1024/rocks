@@ -1,4 +1,4 @@
-#include "AbilityEffectTestSupport.h"
+#include "AbilityCalculationTestSupport.h"
 
 #include <Abilities/EffectAdditional.generated.h>
 #include <Abilities/EffectAdditional.h>
@@ -205,6 +205,7 @@ TEST(AbilityTemplate_CopiesTheRules) {
         CHECK(effect.applicationTags.IsEmpty() && effect.ongoingTags.IsEmpty());
         CHECK(effect.removalTags.IsEmpty() && !effect.chance.HasValue());
         CHECK(effect.conditions.IsEmpty() && effect.rules.IsEmpty());
+        CHECK(effect.executions.IsEmpty());
         CHECK(effect.owningTags.IsEmpty() && !effect.copyCallerData);
         CHECK(effect.immunity.IsEmpty() && effect.removeOther.IsEmpty());
         CHECK(effect.onApplied.IsEmpty() && effect.onCompleteAlways.IsEmpty());
@@ -234,6 +235,81 @@ TEST(AbilityTemplate_CopiesTheRules) {
     CHECK(query.attribute == VitalKeys{}.mana && query.effect == asset_test::FixedId(7));
     CHECK(effect.removeOther[0].assetTags.Required().HasExact(tag("Team")));
     CHECK(effect.removeOther[1].assetTags.Required().HasExact(tag("State")));
+}
+
+// 원본의 마나로 크기를 셈하고, 이어지는 효과가 둘인 실행 계산을 하는 즉시 효과로 만든다.
+void AddCalculations(EffectScene& scene, ObjectHandle asset) noexcept {
+    const ObjectHandle made = ability_test::Calculated(scene, asset, nullptr, "mana");
+    CalculatedMagnitude& magnitude = scene.Get<CalculatedMagnitude>(made);
+    magnitude.coefficient.value = 2.0f;
+    magnitude.preAdd.value = 3.0f;
+    magnitude.postAdd.value = 4.0f;
+    scene.Link<CalculatedMagnitude>(made, magnitude.finalCurve.table,
+                                    scene.Table("Final", 0.0f, 1.0f));
+    magnitude.finalCurve.row = scene.Text("Final");
+    (void)scene.Modifier(asset, "health", AttributeOp::Add, made);
+
+    const ObjectHandle entry = ability_test::AddExecution(scene, asset, nullptr, "mana", "health");
+    EffectCaptureModifier& change =
+        ability_test::AddCaptureModifier(scene, entry, "health", AttributeCaptureSide::Target,
+                                         AttributeOp::Multiply, scene.Leveled(entry, 0.5f));
+    change.channel = 3;
+    scene.AddTag(change.sourceTags.required, "Team");
+    scene.AddTag(change.targetTags.ignored, "State");
+    const ObjectHandle linked = scene.Effect();
+    scene.AddTag(ability_test::AddEntryLink(scene, entry, linked).requiredSourceTags, "Team");
+    (void)ability_test::AddEntryLink(scene, entry, linked);
+    (void)ability_test::AddEntryLink(scene, ability_test::AddEntry(scene, asset), linked);
+}
+
+TEST(AbilityTemplate_CopiesTheCalculations) {
+    EffectScene scene;
+    const ObjectHandle asset = scene.Effect();
+    AddCalculations(scene, asset);
+    EffectAdditional& additional = scene.AddRule<EffectAdditional>(asset);
+    (void)scene.AddLink(additional, scene.Effect());
+    const auto set = scene.Built(asset);
+    CHECK(set->Effects().Size() == 3);
+    const AbilityEffectTemplate& effect = set->Effect(AbilityTemplateSet::Root);
+    const VitalKeys keys;
+    REQUIRE(effect.modifiers.Size() == 1 && effect.captures.Size() == 3);
+    CHECK((effect.captures[0] == AttributeCapture{keys.mana, AttributeCaptureSide::Source, false}));
+    CHECK((effect.captures[1] == AttributeCapture{keys.mana, AttributeCaptureSide::Source, true}));
+    CHECK(
+        (effect.captures[2] == AttributeCapture{keys.health, AttributeCaptureSide::Target, false}));
+    const auto& magnitude = effect.modifiers[0].magnitude.Get<CalculatedMagnitudeTemplate>();
+    CHECK(magnitude.calculation && magnitude.finalCurve);
+    CHECK(magnitude.captures.Size() == 1 && magnitude.captures[0] == 0);
+    CHECK(magnitude.coefficient.value == 2.0f && magnitude.preAdd.value == 3.0f);
+    CHECK(magnitude.postAdd.value == 4.0f && magnitude.finalCurve->Evaluate(2.0f) == 0.5f);
+
+    REQUIRE(effect.executions.Size() == 2);
+    const EffectExecutionTemplate& first = effect.executions[0];
+    CHECK(first.execution);
+    REQUIRE(first.captureModifiers.Size() == 1 && first.links.Size() == 2);
+    const EffectCaptureModifierTemplate& change = first.captureModifiers[0];
+    CHECK(change.side == AttributeCaptureSide::Target && change.modifier.channel == 3);
+    CHECK(change.modifier.attribute == keys.health);
+    CHECK(change.modifier.op == AttributeOp::Multiply);
+    CHECK(change.modifier.magnitude.Get<LeveledMagnitudeTemplate>().magnitude.value == 0.5f);
+    CHECK(change.modifier.sourceTags.Required().HasExact(scene.dictionary.Find("Team")));
+    CHECK(change.modifier.targetTags.Ignored().HasExact(scene.dictionary.Find("State")));
+    CHECK(first.links[0].requiredSourceTags.HasExact(scene.dictionary.Find("Team")));
+    const EffectExecutionTemplate& second = effect.executions[1];
+    CHECK(!second.execution && second.captureModifiers.IsEmpty());
+    REQUIRE(second.links.Size() == 1 && effect.onApplied.Size() == 1);
+
+    // 가리키는 효과는 하나고, 항목의 번호는 모두 다르다.
+    CHECK(first.links[0].effect == first.links[1].effect);
+    CHECK(first.links[0].effect == second.links[0].effect);
+    CHECK(first.links[0].effect != effect.onApplied[0].effect);
+    const uint32 numbers[] = {effect.onApplied[0].number, first.links[0].number,
+                              first.links[1].number, second.links[0].number};
+    for (usize one = 0; one < 4; ++one) {
+        for (usize other = 0; other < one; ++other) {
+            CHECK(numbers[one] != numbers[other]);
+        }
+    }
 }
 
 // 이어지는 효과도 같은 묶음에 들고, 여러 번 가리켜도 하나다.
@@ -513,6 +589,9 @@ TEST(AbilityTemplate_ReportsAllocationFailure) {
     scene.AddTag(scene.Get<EffectCue>(cue).tags, "Team");
     scene.Append<AbilityEffect>(asset, data.cues, cue);
     AddEveryRule(scene, asset);
+    // 붙는 효과는 주기마다 실행한다.
+    data.period.value = 1.0f;
+    AddCalculations(scene, asset);
 
     bool finished = false;
     for (usize attempt = 1; !finished; ++attempt) {

@@ -125,6 +125,12 @@ private:
             link.effect = numbers[link.effect];
         }
 
+        for (EffectExecutionTemplate& execution : out.executions) {
+            for (EffectLinkTemplate& link : execution.links) {
+                link.effect = numbers[link.effect];
+            }
+        }
+
         return Result<void>::Success();
     }
 

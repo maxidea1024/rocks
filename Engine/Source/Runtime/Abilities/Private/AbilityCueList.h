@@ -43,12 +43,9 @@ public:
     // spec의 신호 가운데 이제 켠 것이 없는 것의 Removed를 보낸다. Remove 뒤에 부른다.
     void Finish(const EffectSpecState& spec) noexcept;
 
-    // spec이 한 번 실행되었다. applied는 변경마다 실제로 한 크기다. 하지 않은 변경은 0이다.
-    // WantsMagnitude가 거짓인 효과면 비어도 된다.
-    void Execute(const EffectSpecState& spec, Span<const float> applied) noexcept;
-
-    // effect의 신호 가운데 변경의 크기를 보내는 것이 있는지다.
-    static bool WantsMagnitude(const AbilityEffectTemplate& effect) noexcept;
+    // spec이 한 번 실행되었다. magnitudes는 신호마다, 그 신호가 보내는 수치에 실제로 한 크기의
+    // 합이다.
+    void Execute(const EffectSpecState& spec, Span<const float> magnitudes) noexcept;
 
     // --- 코드가 보내는 신호 ---
 

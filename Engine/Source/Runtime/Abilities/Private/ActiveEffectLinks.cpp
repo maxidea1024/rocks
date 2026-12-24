@@ -200,35 +200,33 @@ AbilityEffectHandle ActiveEffectList::ApplyLinked(const EffectSpecState& spec, u
     return {};
 }
 
-void ActiveEffectList::ApplyLinks(const EffectSpecState& spec, ActiveEffect* effect) noexcept {
-    using LinkedData = EffectSpecState::LinkedData;
-    const AbilityEffectTemplate& data = spec.Effect();
-    const LinkedData copied = data.copyCallerData ? LinkedData::Copied : LinkedData::Fresh;
-    for (uint32 index = 0; index < static_cast<uint32>(data.onApplied.Size()); ++index) {
+void ActiveEffectList::ApplyLinks(const EffectSpecState& spec,
+                                  const Array<EffectLinkTemplate>& links,
+                                  EffectSpecState::LinkedData data, ActiveEffect* effect) noexcept {
+    for (const EffectLinkTemplate& link : links) {
         if (closing_ || (effect != nullptr && effect->removed)) {
             return;
         }
 
-        const EffectLinkTemplate& link = data.onApplied[index];
         if (!spec.SourceActorTags().HasAll(link.requiredSourceTags)) {
             continue;
         }
 
         if (!link.endWithOwner || effect == nullptr) {
-            (void)ApplyLinked(spec, link.effect, copied);
+            (void)ApplyLinked(spec, link.effect, data);
             continue;
         }
 
-        if (auto opened = OpenLink(*effect, index, link.stacksToRemove); !opened) {
+        if (auto opened = OpenLink(*effect, link.number, link.stacksToRemove); !opened) {
             Log::Error(LogAbilities,
                        "Ability Effect ({Owner}) could not apply its linked effect ({Asset}): "
                        "{Error}",
-                       data.name, spec.Effects()->Effect(link.effect).name,
+                       spec.Effect().name, spec.Effects()->Effect(link.effect).name,
                        ErrorCodeName(opened.Error()));
             continue;
         }
 
-        CloseLink(*effect, index, ApplyLinked(spec, link.effect, copied).serial);
+        CloseLink(*effect, link.number, ApplyLinked(spec, link.effect, data).serial);
     }
 }
 

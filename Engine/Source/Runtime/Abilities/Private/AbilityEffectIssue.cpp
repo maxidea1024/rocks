@@ -65,6 +65,14 @@ const char* DescribeAbilityEffectIssue(AbilityEffectIssue::Kind kind) noexcept {
         return "the rule rejects its data";
     case Kind::NoRuntimeRule:
         return "the class makes no runtime object";
+    case Kind::MissingCalculation:
+        return "no calculation is chosen";
+    case Kind::EmptyExecution:
+        return "the execution has neither a calculation nor linked effects";
+    case Kind::ExecutionNeverRuns:
+        return "only an instant or periodic effect runs executions";
+    case Kind::UncapturedAttribute:
+        return "the execution doesn't capture this attribute from this side";
     case Kind::MissingCueTag:
         return "the cue has no tag";
     case Kind::InvalidCueLevels:
@@ -95,6 +103,8 @@ const char* AbilityEffectPartName(AbilityEffectIssue::Part part) noexcept {
         return "overflow effect";
     case Part::Rule:
         return "rule";
+    case Part::Execution:
+        return "execution";
     case Part::Cue:
         return "cue";
     }

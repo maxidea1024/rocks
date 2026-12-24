@@ -23,8 +23,10 @@ namespace rocks {
 
 class AbilityEffect;
 class AttributeMagnitude;
+class CalculatedMagnitude;
 class CallerMagnitude;
 class EffectDataReader;
+class EffectExecutionEntry;
 class EffectAdditional;
 class EffectImmunity;
 class EffectLink;
@@ -99,11 +101,25 @@ private:
     Result<void> ReadDuration(const AbilityEffect& effect, AbilityEffectTemplate& out) noexcept;
     // 기간 하나를 읽고 하한을 본다. 읽다가 잘못을 찾았으면 그 값은 뜻이 없으므로 하한은 보지
     // 않는다.
-    Result<void> ReadTime(ObjectHandle handle, Array<AttributeCapture>& captures,
+    Result<void> ReadTime(ObjectHandle handle, AbilityEffectTemplate& effect,
                           Optional<EffectMagnitudeTemplate>& out) noexcept;
     Result<void> ReadPeriod(const AbilityEffect& effect, AbilityEffectTemplate& out) noexcept;
     Result<void> ReadStacking(const AbilityEffect& effect, AbilityEffectTemplate& out) noexcept;
     Result<void> ReadModifier(ObjectHandle handle, AbilityEffectTemplate& out) noexcept;
+    // Source는 EffectModifier나 EffectCaptureModifier다.
+    template <class Source>
+    Result<void> ReadModifierValues(const Source& source, AbilityEffectTemplate& effect,
+                                    EffectModifierTemplate& out) noexcept;
+    Result<void> ReadExecution(const EffectExecutionEntry& source,
+                               AbilityEffectTemplate& out) noexcept;
+    // 실행 계산의 실행 객체를 만들고, 그것이 읽겠다고 말한 수치의 번호를 captured에 모은다.
+    Result<void> ReadExecutionCalculation(ObjectHandle handle, AbilityEffectTemplate& effect,
+                                          EffectExecutionTemplate& out,
+                                          Array<uint32>& captured) noexcept;
+    // captured가 null이면 계산이 읽는 수치를 모르는 것이다. 그때는 견주지 않는다.
+    Result<void> ReadCaptureModifier(ObjectHandle handle, const Array<uint32>* captured,
+                                     AbilityEffectTemplate& effect,
+                                     EffectExecutionTemplate& out) noexcept;
     Result<void> ReadCue(ObjectHandle handle, AbilityEffectTemplate& out) noexcept;
 
     Result<void> ReadRules(const AbilityEffect& effect, AbilityEffectTemplate& out) noexcept;
@@ -115,15 +131,24 @@ private:
                                  AbilityEffectTemplate& out) noexcept;
     Result<void> ReadAdditional(const EffectAdditional& source,
                                 AbilityEffectTemplate& out) noexcept;
-    Result<void> ReadLink(const EffectLink& source, AbilityEffectTemplate& out) noexcept;
+    // always면 조건 없이 거는 항목이다. 그런 항목이 자기 자신을 가리키면 잘못이다.
+    Result<void> ReadLink(ObjectHandle handle, bool always, const AbilityEffectTemplate& effect,
+                          Array<EffectLinkTemplate>& out) noexcept;
     Result<void> ReadCondition(ObjectHandle handle, AbilityEffectTemplate& out) noexcept;
     Result<void> ReadGameRule(const EffectRule& source, AbilityEffectTemplate& out) noexcept;
 
-    Result<void> ReadMagnitude(ObjectHandle handle, Array<AttributeCapture>& captures,
+    // 읽는 수치는 effect의 captures에 더한다.
+    Result<void> ReadMagnitude(ObjectHandle handle, AbilityEffectTemplate& effect,
                                EffectMagnitudeTemplate& out) noexcept;
     Result<void> ReadAttributeMagnitude(const AttributeMagnitude& source,
-                                        Array<AttributeCapture>& captures,
+                                        AbilityEffectTemplate& effect,
                                         EffectMagnitudeTemplate& out) noexcept;
+    Result<void> ReadCalculatedMagnitude(const CalculatedMagnitude& source,
+                                         AbilityEffectTemplate& effect,
+                                         EffectMagnitudeTemplate& out) noexcept;
+    // 효과가 capture를 읽게 하고 captures 안의 번호를 out에 적는다. 이미 읽으면 그 번호다.
+    Result<void> AddCapture(const AttributeCapture& capture, AbilityEffectTemplate& effect,
+                            uint32& out) noexcept;
     Result<void> ReadCallerMagnitude(const CallerMagnitude& source,
                                      EffectMagnitudeTemplate& out) noexcept;
 
@@ -157,6 +182,8 @@ private:
     // 읽는 효과다.
     ObjectHandle self_{};
     Array<ObjectHandle> linked_;
+    // 다음 항목에 줄 EffectLinkTemplate::number다.
+    uint32 nextLink_ = 0;
 };
 
 } // namespace rocks

@@ -16,6 +16,8 @@ struct EffectLinkTemplate {
         : requiredSourceTags(dictionary, allocator) {
     }
 
+    // 이 효과의 항목들 가운데서의 번호다. 겹치지 않는다. 함께 떨어질 효과를 항목마다 센다.
+    uint32 number = 0;
     // 같은 AbilityTemplateSet 안의 번호다.
     uint32 effect = 0;
     tags::TagIdSet requiredSourceTags;

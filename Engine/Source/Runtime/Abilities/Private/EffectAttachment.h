@@ -3,6 +3,7 @@
 #include "EffectSpecState.h"
 #include "IAttributeDependent.h"
 
+#include <Abilities/AbilityWatchHandle.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -16,8 +17,8 @@ namespace rocks::detail {
 class AbilitySystemState;
 
 // 붙은 효과의 적용 값 하나가 대상에 준 것이다(Docs/Design/Abilities 4.3절): 살아 있는 변경, 태그,
-// 켜 둔 연출 신호, 그리고 크기가 읽는 수치에 건 끈. 효과가 쌓이면 적용 값이 바뀌므로 새로 만들어
-// 넣고 앞의 것을 뺀다.
+// 켜 둔 연출 신호, 그리고 크기가 읽는 수치와 효과 밖의 것에 건 끈. 효과가 쌓이면 적용 값이 바뀌므로
+// 새로 만들어 넣고 앞의 것을 뺀다.
 //
 // 사용 예:
 //   if (auto given = next->Give(previous); !given) { return given; }   // 실패하면 그대로다
@@ -27,9 +28,9 @@ class AbilitySystemState;
 // 신호도 세기만 하므로 부른 쪽이 AbilityCueList의 Start와 Finish로 보낸다.
 class EffectAttachment final : public IAttributeDependent {
 public:
-    // spec은 target에 맞춰 잡고 셈한 것이다.
+    // spec은 target에 맞춰 잡고 셈한 것이다. serial은 이것을 갖는 붙은 효과의 번호다.
     EffectAttachment(AbilitySystemState& target, const SharedPtr<EffectSpecState>& spec,
-                     Allocator& allocator) noexcept;
+                     uint64 serial, Allocator& allocator) noexcept;
     ~EffectAttachment();
 
     EffectAttachment(const EffectAttachment&) = delete;
@@ -95,6 +96,8 @@ private:
     Result<void> GiveModifiers(const EffectAttachment* before) noexcept;
     // 크기가 읽는 수치 가운데 아직 걸지 않은 것에 끈을 건다.
     Result<void> Watch() noexcept;
+    // 직접 짠 크기가 기대는, 효과 밖의 것에 끈을 건다(5.5절).
+    Result<void> WatchDependencies() noexcept;
     bool Matches(usize modifier, const tags::TagIdSet* owned) const noexcept;
     // 붙이지 않은 변경의 수다. known이면 그 가운데 셈한 것만 센다.
     usize CountUngiven(bool known) const noexcept;
@@ -102,6 +105,7 @@ private:
 
     AbilitySystemState& target_;
     SharedPtr<EffectSpecState> spec_;
+    uint64 serial_ = 0;
     Allocator* allocator_;
     Array<Given> given_;
     // 준 태그의 수다. Give가 가운데서 실패하면 준 만큼만 되돌린다.
@@ -110,6 +114,7 @@ private:
     usize givenCues_ = 0;
     // 끈을 건 수치다. spec_이 잡아 두어 이 객체보다 오래 산다.
     Array<AttributeNode*> reads_;
+    Array<AbilityWatchHandle> dependencies_;
     SharedPtr<const EffectContributionSource> source_;
     // 지난 셈에 실패했고 이미 알렸다.
     bool failing_ = false;
