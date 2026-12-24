@@ -152,6 +152,7 @@ DockTabStyle MakeDockTabStyle(const StyleMetrics& metrics) noexcept {
     tab.verticalPaddingScale = DockTabVerticalPaddingScale;
     // UE SetOverlapWidth(-2.0f) — 음수 겹침은 탭 사이 간격이다.
     tab.tabGap = metrics.spacing.xxSmall;
+    tab.topGap = metrics.spacing.xxSmall;
     tab.maxTabSize = PanelTabMaxSize;
     tab.normalForeground = ColorRef::FromTheme(ThemeSlot::Foreground);
     tab.hoveredForeground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);

@@ -1544,6 +1544,13 @@ void CheckProgress(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
            "the status bar progress area shows the summary bar");
     expect(content.progress->ShownText() == "Cooking packages (+2 more)",
            "the status bar progress text counts the other tasks");
+    // 앞 검사가 띄운 알림도 이 캡처에 든다. 다 나타난 모습으로 찍는다(시간을 기다리지 않는다).
+    for (usize i = 0; i < list.Count(); ++i) {
+        if (ui::NotificationItem* item = list.Item(i)) {
+            item->FinishIntro();
+        }
+    }
+
     ShellImage image(allocator);
     if (DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image)) {
         auto bounds = content.progress->Root()->GetGeometry().WindowBounds();

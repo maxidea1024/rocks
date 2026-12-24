@@ -19,7 +19,7 @@
 #include <UiFramework/Text/TextLabel.h>
 
 // 알림 시험이다(Docs/Design/UiToolkit 41.2절 — UE SNotificationList·FSlateNotificationManager):
-// 쌓임 순서·자리(창 크기 바뀜 포함), 나타남·지속·사라짐 시간과 불투명도·크기 배율, 상태 아이콘·
+// 쌓임 순서·자리(창 크기 바뀜 포함), 나타남·지속·사라짐 시간과 불투명도·자리 열기, 상태 아이콘·
 // throbber·glow, 단추 보임·사용 가능·콜백, 하이퍼링크·체크 상자·복사, Fadeout·Pulse, 사라진 뒤
 // 목록에서 빠짐·onFadedOut, 움직일 것이 없으면 타이머 없음, Find, 잘못된 정보, 글자·링크·복사가
 // 창의 언어를 따름(Docs/Design/Localization 9.2b절 LZ2b4a).
@@ -197,14 +197,16 @@ TEST(UiFramework_NotificationFadesInExpiresAndFadesOut) {
     REQUIRE(item);
     NotificationItem& note = *item.Value();
     note.SetOnFadedOut(Delegate<void()>::CreateLambda([&faded]() noexcept { ++faded; }));
-    CHECK(note.IsTicking() && note.Opacity() == 0.0f && note.Scale().y == 0.0f);
-    // 0.1초: 세로 배율 0.5, 가로는 아직 0(0.2초부터), 불투명도 0.2.
+    CHECK(note.IsTicking() && note.Opacity() == 0.0f && note.OpenRatio() == 0.0f);
+    // 0.1초: 자리를 반쯤 열었고 아직 보이지 않는다(0.2초부터).
     REQUIRE(bench.Run(0.1));
-    CHECK(NearlyEqual(note.Scale().y, 0.5f) && note.Scale().x == 0.0f);
-    CHECK(NearlyEqual(note.Opacity(), 0.2f));
+    CHECK(NearlyEqual(note.OpenRatio(), 0.5f) && note.Opacity() == 0.0f);
+    // 0.35초: 자리는 다 열렸고 반쯤 보인다.
+    REQUIRE(bench.Run(0.25));
+    CHECK(note.OpenRatio() == 1.0f && note.Opacity() > 0.3f && note.Opacity() < 0.7f);
     // 0.5초면 나타남이 끝난다.
-    REQUIRE(bench.Run(0.45));
-    CHECK(note.Opacity() == 1.0f && note.Scale() == Vec2(1, 1) && !note.IsFadingOut());
+    REQUIRE(bench.Run(0.2));
+    CHECK(note.Opacity() == 1.0f && note.OpenRatio() == 1.0f && !note.IsFadingOut());
     // fadeIn + expire(1.5초)가 지나면 사라지기 시작한다(2초에 걸쳐 1 → 0).
     REQUIRE(bench.Run(1.0));
     CHECK(note.IsFadingOut());
@@ -279,6 +281,48 @@ TEST(UiFramework_NotificationStatesDriveIconsButtonsAndGlow) {
     note.Fadeout();
     REQUIRE(bench.Run(2.2));
     CHECK(bench.list->Count() == 0 && !note.IsTicking());
+}
+
+// 나타나는 동안 조금이라도 보이면 상자가 온전한 크기다 — 잘린 글자가 보이는 프레임이 없다. 나타나는
+// 중에 Fadeout해도 불투명도가 튀지 않는다.
+TEST(UiFramework_NotificationNeverShowsCutTextWhileAppearing) {
+    NotificationBench bench;
+    REQUIRE(bench.Build());
+    NotificationInfo info = bench.Info("Keyboard shortcuts could not be saved to the user file");
+    info.subText = Text::FromValue("IoError");
+    info.fireAndForget = false;
+    auto item = bench.list->AddNotification(Move(info));
+    REQUIRE(item);
+    NotificationItem& note = *item.Value();
+    REQUIRE(note.TextElement() && note.SubTextLabel());
+    constexpr double Step = 0.025;
+    constexpr uint32 Steps = 24;
+    uint32 partly = 0;
+    for (uint32 i = 0; i < Steps; ++i) {
+        REQUIRE(bench.Frame(Step));
+        if (note.Opacity() <= 0.0f) {
+            continue;
+        }
+
+        partly += note.Opacity() < 1.0f ? 1 : 0;
+        const Box2<float> box = NotificationBench::Bounds(note);
+        const Box2<float> text = NotificationBench::Bounds(*note.TextElement());
+        const Box2<float> sub = NotificationBench::Bounds(*note.SubTextLabel());
+        CHECK(text.max.x > text.min.x && text.min.x >= box.min.x && text.max.x <= box.max.x);
+        CHECK(sub.max.y > sub.min.y && text.min.y >= box.min.y && sub.max.y <= box.max.y);
+    }
+
+    CHECK(partly > 2 && note.Opacity() == 1.0f);
+    NotificationInfo second = bench.Info("Second");
+    second.fireAndForget = false;
+    auto early = bench.list->AddNotification(Move(second));
+    REQUIRE(early);
+    NotificationItem& dismissed = *early.Value();
+    REQUIRE(bench.Run(0.3));
+    const float shown = dismissed.Opacity();
+    CHECK(shown > 0.0f && shown < 1.0f);
+    dismissed.Fadeout();
+    CHECK(dismissed.Opacity() == shown);
 }
 
 // FinishIntro: 시계를 올리지 않아도 나타남이 끝나 제 크기·불투명이 되고 링크를 누를 수 있다(시간을

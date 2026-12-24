@@ -583,6 +583,41 @@ TEST(ToolElements_DockTabHeaderFollowsThemeAfterTransfer) {
     app.SetRoot({});
 }
 
+// 탭 모양은 탭 줄 위쪽에서 topGap만큼 떨어진다 — 위의 도구 막대와 같은 색이어도 붙어 보이지 않는다.
+// 틈을 눌러도 탭이 받고, 틈만큼 탭 줄이 높아져 탭 모양의 높이는 그대로다.
+TEST(ToolElements_DockTabLeavesAGapAboveItsShape) {
+    BasicsBench bench;
+    auto area = SharedPtr<DockManager>::TryMake(bench.allocator, bench.allocator);
+    auto title = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    auto panel = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(area && title && panel);
+    title.Value()->SetDesiredSize({40, 16});
+    REQUIRE(area.Value()->RegisterTab({"Log", title.Value(), panel.Value()}));
+    REQUIRE(area.Value()->OpenTab("Log"));
+    REQUIRE(bench.Make(area.Value()));
+    const Element* header = area.Value()->TabHeader("Log");
+    REQUIRE(header);
+    PaintList list(bench.allocator);
+    REQUIRE(header->OnPaint(list, 0) && !list.Boxes().IsEmpty());
+    const auto whole = header->GetGeometry().WindowBounds();
+    const auto shape = list.Boxes()[0].geometry.WindowBounds();
+    const auto text = title.Value()->GetGeometry().WindowBounds();
+    REQUIRE(whole && shape && text);
+    const float gap = DefaultDockTabStyle().topGap;
+    CHECK(gap >= 1.0f);
+    CHECK(math::IsNearlyEqual(shape.Value().min.y, whole.Value().min.y + gap,
+                              math::KindaSmallNumber<float>));
+    CHECK(shape.Value().max.y == whole.Value().max.y);
+    CHECK(shape.Value().max.y - shape.Value().min.y <= PanelTabMaxSize.y);
+    CHECK(text.Value().min.y >= shape.Value().min.y && text.Value().max.y <= shape.Value().max.y);
+    const Element* hit = bench.app.HitTest(whole.Value().min + Vec2{20.0f, gap * 0.5f});
+    while (hit != nullptr && hit != header) {
+        hit = hit->Parent();
+    }
+
+    CHECK(hit == header);
+}
+
 // FlashTab은 열린 탭 머리에 1초 동안 겹치는 brush 하나를 더 그리고, 끝나면 그치며, 다시 부르면
 // 처음부터다. 닫힌 탭과 모르는 id는 거짓이다(UE SDockTab::FlashTab).
 TEST(ToolElements_DockFlashTabFadesAfterASecond) {

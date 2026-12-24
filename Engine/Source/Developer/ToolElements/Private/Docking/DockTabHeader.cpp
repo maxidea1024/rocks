@@ -195,8 +195,15 @@ void DockTabHeader::OnMouseLeave(uint32) noexcept {
 
 Vec4 DockTabHeader::Padding() const noexcept {
     const Vec4 padding = style_.tabPadding;
-    return {padding.x, padding.y * style_.verticalPaddingScale, padding.z,
+    return {padding.x, style_.topGap + padding.y * style_.verticalPaddingScale, padding.z,
             padding.w * style_.verticalPaddingScale};
+}
+
+Geometry DockTabHeader::ShapeGeometry() const noexcept {
+    const Geometry& geometry = GetGeometry();
+    const float gap = math::Min(style_.topGap, geometry.size.y);
+    return geometry.MakeChild({geometry.size.x, geometry.size.y - gap}, {1, 0, 0, 1, 0, gap}, {},
+                              {});
 }
 
 Vec2 DockTabHeader::ComputeDesiredSize(float) const noexcept {
@@ -299,7 +306,7 @@ Result<void> DockTabHeader::OnPaint(PaintList& list, int32 layer) const noexcept
                                             : style_.normal;
     if (brush.mode != BrushMode::None) {
         auto painted = list.TryAddBrush(
-            GetGeometry(), brush.Resolve(list.Theme(), list.ColorContext()), {1, 1, 1, 1}, layer);
+            ShapeGeometry(), brush.Resolve(list.Theme(), list.ColorContext()), {1, 1, 1, 1}, layer);
         if (!painted) {
             return painted;
         }
@@ -311,7 +318,8 @@ Result<void> DockTabHeader::OnPaint(PaintList& list, int32 layer) const noexcept
         return Result<void>::Success();
     }
 
-    return list.TryAddBrush(GetGeometry(), style_.flash.Resolve(list.Theme(), list.ColorContext()),
+    return list.TryAddBrush(ShapeGeometry(),
+                            style_.flash.Resolve(list.Theme(), list.ColorContext()),
                             {1, 1, 1, flash}, layer);
 }
 

@@ -56,8 +56,10 @@ private:
     // 선택되었거나 포인터가 올라온 탭에만 닫기 버튼을 표시한다.
     void UpdateCloseButtonVisibility() noexcept;
 
-    // 세로 배율을 곱한 탭 여백이다(UE SDockTab::GetTabPadding).
+    // 세로 배율을 곱한 탭 여백이다(UE SDockTab::GetTabPadding). 위에는 탭 위 틈을 더한다.
     Vec4 Padding() const noexcept;
+    // 탭 모양이 그려지는 자리다(위 틈을 뺀 나머지).
+    Geometry ShapeGeometry() const noexcept;
 
     Allocator& allocator_;
     DockTabStyle style_;

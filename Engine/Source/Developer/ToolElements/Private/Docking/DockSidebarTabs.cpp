@@ -566,10 +566,12 @@ Result<void> DockManager::ArrangeSidebars() noexcept {
         const float width = SidebarWidth(side);
         const float gap = TabGap();
         const float number = static_cast<float>(count);
+        // 첫 단추도 가로 탭처럼 위쪽 도구 막대와 틈을 둔다.
+        const float top = tabStyle_.topGap;
         const float length =
-            math::Clamp((size.y + gap) / number - gap, 0.0f, tabStyle_.maxTabSize.x);
+            math::Clamp((size.y - top + gap) / number - gap, 0.0f, tabStyle_.maxTabSize.x);
         const float x = side == DockSidebarSide::Left ? 0.0f : math::Max(0.0f, size.x - width);
-        float y = 0.0f;
+        float y = top;
         // 순서 값이 작은 단추부터 놓는다(값은 겹치지 않는다 — 복원 문서가 겹치게 주면 등록 순).
         usize previous = MaxSize;
         for (usize placedCount = 0; placedCount < count; ++placedCount) {

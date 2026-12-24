@@ -216,7 +216,8 @@ float DockManager::TabHeight() const noexcept {
         }
     }
 
-    return math::Min(height > 0 ? height : EmptyTabHeight, tabStyle_.maxTabSize.y);
+    return math::Min(height > 0 ? height : EmptyTabHeight + tabStyle_.topGap,
+                     tabStyle_.maxTabSize.y + tabStyle_.topGap);
 }
 
 void DockManager::ApplyStyles(const UiHostServices& host) noexcept {
@@ -434,6 +435,7 @@ Result<void> DockManager::OnPaintOverlay(PaintList& list, int32 layer) const noe
                 tabs_[node->tabs[insertion_ < node->tabs.Size() - 1 ? insertion_
                                                                     : node->tabs.Size() - 1]];
             rect = tab.headerBounds;
+            rect.min.y = math::Min(rect.max.y, rect.min.y + tabStyle_.topGap);
             const float x = insertion_ == node->tabs.Size() ? rect.max.x : rect.min.x;
             rect.min.x = math::Max(node->bounds.min.x, x - 1);
             rect.max.x = math::Min(node->bounds.max.x, x + 2);
