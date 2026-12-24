@@ -90,7 +90,7 @@ void ShowcaseTourCamera::OnTick(const rocks::TickContext& context) noexcept {
             // 시작부터 켠 투어는 바로 투어 화면이다.
             Activate(controller, 0.0);
         }
-    } else if (state.Value().togglePressed) {
+    } else if (state.Value().togglePressed && !held_) {
         if (active_) {
             Deactivate(controller);
         } else {
@@ -104,7 +104,7 @@ void ShowcaseTourCamera::OnTick(const rocks::TickContext& context) noexcept {
     }
 
     if (active_) {
-        if (!GetWorld().Clock().IsPaused()) {
+        if (!held_ && !GetWorld().Clock().IsPaused()) {
             const double before = tourSeconds_;
             tourSeconds_ += context.deltaSeconds;
             if (CutsBetween(before, tourSeconds_)) {

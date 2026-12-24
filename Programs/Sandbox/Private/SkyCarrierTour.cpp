@@ -283,9 +283,17 @@ bool SkyCarrierTourCamera::CutsOnStart(double seconds) const noexcept {
 double SkyCarrierTourSecondsIn(rocks::World& world, rocks::ObjectHandle tour) noexcept {
     double seconds = -1.0;
     (void)world.With<SkyCarrierTourCamera>(tour, [&seconds](SkyCarrierTourCamera& camera) noexcept {
-        seconds = camera.IsActive() ? camera.TourSeconds() : -1.0;
+        seconds = camera.IsActive() && !camera.IsHeld() ? camera.TourSeconds() : -1.0;
     });
     return seconds;
+}
+
+void ReleaseSkyCarrierTour(rocks::World& world) noexcept {
+    world.ForEachActor([&world](rocks::ObjectHandle actor) noexcept {
+        // 투어 카메라가 아닌 액터에서는 실패하고, 그대로 지나간다.
+        (void)world.With<SkyCarrierTourCamera>(
+            actor, [](SkyCarrierTourCamera& camera) noexcept { camera.SetHeld(false); });
+    });
 }
 
 } // namespace sandbox

@@ -867,6 +867,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
         host.screenPercentageWarned_ = 0.0f;
     }
 
+    host.sceneRenderSize_ = rect.size;
     out.id = render::ViewId{SlotHandle{0, 1}};
     // 톤 매핑 LUT 설정과 카메라 fade(Docs/Design/Renderer 51.8.2절 PP5a)다.
     render::FillViewColorSettings(out.colorSettings);
@@ -1373,6 +1374,18 @@ void ScreenHost::RecreateSurface(platform::Window& window) noexcept {
     }
 }
 
+void ScreenHost::SetVerticalSync(bool enabled) noexcept {
+    if (verticalSync_ == enabled) {
+        return;
+    }
+
+    verticalSync_ = enabled;
+    if (started_ && !surfaceLost_ && window_ != nullptr) {
+        ReleaseSurface();
+        RecreateSurface(*window_);
+    }
+}
+
 Result<void> ScreenHost::CreateWindowSurface(platform::Window& window) noexcept {
     const platform::NativeWindowHandle native = window.NativeHandle();
     ui::UiWindowSurfaceDesc desc;
@@ -1381,7 +1394,7 @@ Result<void> ScreenHost::CreateWindowSurface(platform::Window& window) noexcept 
     desc.width = window.Width();
     desc.height = window.Height();
     // 게임 창은 장치 스왑체인 기본(수직 동기화)이다(UI 창 표면 기본은 에디터 창 값이라 끔).
-    desc.vsync = graphics::SwapChainDesc{}.vsync;
+    desc.vsync = verticalSync_;
     auto created = ui_.CreateWindowSurface(desc);
     if (!created) {
         Log::Error(LogSandboxScreen,

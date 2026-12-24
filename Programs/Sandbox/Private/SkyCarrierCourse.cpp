@@ -13,9 +13,9 @@ namespace {
 
 // 코스의 조절점(항모 원점 기준 m)이다. 항모 위아래 여유와 9.9 g 이하를 확인한 값이다.
 constexpr SkyCarrierKnot CoursePath[] = {
-    {3117.0, -3177.0, -655.0}, {2767.0, -2820.0, -650.0}, {2395.6, -2484.0, -690.0},
-    {2009.9, -2162.0, -722.0}, {1777.5, -1703.6, -712.0}, {1323.9, -1462.3, -622.0},
-    {1077.3, -1017.9, -475.0}, {687.9, -713.6, -325.0},   {350.4, -372.2, -200.0},
+    {3117.0, -3177.0, -655.0}, {2767.0, -2820.0, -650.0}, {2406.3, -2473.5, -690.0},
+    {2038.5, -2134.0, -722.0}, {1750.7, -1729.8, -712.0}, {1352.5, -1434.3, -622.0},
+    {1057.7, -1037.2, -475.0}, {691.5, -710.1, -325.0},   {354.7, -368.0, -200.0},
     {16.0, -14.0, -105.0},     {-327.0, 335.9, -30.0},    {-677.0, 692.9, 110.0},
     {-956.9, 992.6, 370.0},    {-1043.9, 1131.4, 760.0},  {-879.2, 984.8, 1080.0},
     {-641.6, 699.6, 1090.0},   {-467.0, 478.7, 790.0},    {-278.0, 285.9, 430.0},
@@ -77,7 +77,7 @@ struct BarrelRoll {
     double turns;
 };
 
-constexpr BarrelRoll Rolls[] = {{13.5, 1.5, 1.0}, {33.2, 1.5, -1.0}};
+constexpr BarrelRoll Rolls[] = {{13.0, 4.0, 1.0}};
 
 // 도약이다. 이 시간(초) 동안 이만큼(cm) 처졌다가, 점화하면 경로를 벗어나 이 가속(cm/s²)으로 곧장
 // 나아간다. 가속은 수평에서 이만큼(기울기) 위를 향해 기수가 하늘로 들린다.
@@ -91,9 +91,21 @@ constexpr double LevelSeconds = 1.0;
 constexpr double BurnerSurge = 0.5;
 constexpr double BurnerSettle = 0.22;
 
-// 기울기는 이 시간(초) 앞뒤의 가속을 고루 섞어 정한다: 가속이 뒤집히는 자리에서 튀지 않는다.
-constexpr double BankSpread = 0.7;
-constexpr rocks::int32 BankSamples = 4;
+// 기울기는 이 시간(초) 앞뒤의 가속을 섞어 정한다: 가속이 뒤집히는 자리에서 튀지 않는다.
+constexpr double BankSpread = 1.2;
+// 구름 사이를 누비는 동안은 중력을 이 배로 셈해 덜 기울고, 카메라는 더 덜 기운다. 솟아오르기
+// 전(초)에 1배로 돌아온다.
+constexpr double WeaveWeight = 3.0;
+constexpr double CameraWeaveWeight = 6.0;
+constexpr double WeaveEnd = 13.0;
+constexpr double ClimbStart = 18.0;
+// 급강하에서 빠져나오면 느끼는 무게가 반대로 뒤집힌다. 이 구간(초)에는 옆(수평 단위 방향)으로
+// 기대는 가속(cm/s²)을 더해 반 바퀴를 완만하게 돈다.
+constexpr double LeanStart = 27.0;
+constexpr double LeanEnd = 33.0;
+constexpr double LeanAcceleration = 4000.0;
+constexpr double LeanX = -0.714;
+constexpr double LeanY = -0.700;
 
 // 경쟁기는 이만큼(초) 앞서 날고 링 안에서 이 거리(cm)로 빙글 돈다.
 constexpr double RivalLead = 0.85;
@@ -164,17 +176,27 @@ enum class Flight : rocks::uint8 {
     Cruise,
 };
 
+// 기울기를 정하는 무게다: 가속, weave배로 센 중력, 급강하 끝에서 옆으로 기대는 힘이다.
+rocks::Vec3d LoadAt(double seconds, double weave) noexcept {
+    const double weight =
+        weave + (1.0 - weave) * rocks::math::SmoothStep(WeaveEnd, ClimbStart, seconds);
+    const double turn = rocks::math::Clamp((seconds - LeanStart) / (LeanEnd - LeanStart), 0.0, 1.0);
+    const double push = rocks::math::Sin(0.5 * Tau * turn);
+    return Cruise(seconds).acceleration + rocks::Vec3d(0.0, 0.0, weight * SkyCarrierGravity) +
+           rocks::Vec3d(LeanX, LeanY, 0.0) * (LeanAcceleration * push * push);
+}
+
 // 기울기는 언제나 코스의 가속으로 정한다. 점화에서 뛰는 가속을 섞으면 표본이 그 순간을 지날 때마다
 // 기체가 덜컥거린다.
-Frame FrameAt(double seconds, Flight flight = Flight::Leap) noexcept {
+Frame FrameAt(double seconds, Flight flight = Flight::Leap, double weave = WeaveWeight) noexcept {
     const SkyCarrierSample sample = flight == Flight::Leap ? Fly(seconds) : Cruise(seconds);
     Frame frame;
     frame.location = sample.location;
     frame.forward = SkyCarrierDirection(sample.velocity);
     rocks::Vec3d load;
-    for (rocks::int32 step = -BankSamples; step <= BankSamples; ++step) {
-        const double at = seconds + BankSpread * step / BankSamples;
-        load = load + Cruise(at).acceleration + rocks::Vec3d(0.0, 0.0, SkyCarrierGravity);
+    for (rocks::int32 step = -SkyCarrierBankSamples; step <= SkyCarrierBankSamples; ++step) {
+        const double at = seconds + BankSpread * step / SkyCarrierBankSamples;
+        load = load + LoadAt(at, weave) * SkyCarrierBankWeight(step);
     }
 
     if (flight == Flight::Leap) {
@@ -286,7 +308,7 @@ ShowcaseTourPose SkyCarrierCourseCameraAt(const rocks::Vec3d& origin, double sec
         seconds - past +
         FarewellSettle * (1.0 - rocks::platform::PlatformMath::Exp(-past / FarewellSettle));
     // 카메라는 처지거나 튀어나가지 않는 경로를 따른다: 기체가 다가왔다가 멀어진다.
-    const Frame follow = FrameAt(held - ChaseLag, Flight::Cruise);
+    const Frame follow = FrameAt(held - ChaseLag, Flight::Cruise, CameraWeaveWeight);
     const Frame pilot = FrameAt(seconds);
     const rocks::Vec3d eye =
         FrameAt(held, Flight::Cruise).location - follow.forward * ChaseBack + follow.up * ChaseUp;

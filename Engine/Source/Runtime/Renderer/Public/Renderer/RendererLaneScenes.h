@@ -155,6 +155,16 @@ public:
         return renderer_;
     }
 
+    // 외부 업스케일러마다 이 장치에서 쓸 수 있는가다(Renderer 50.5절). Open이 채운다. 렌더 lane
+    // 전용이다: 게임 lane에 보일 호스트는 Open 뒤에 값을 옮겨 둔다.
+    //
+    // 사용 예:
+    //   const bool dlss = scenes.UpscalerAvailability()
+    //                         .methods[static_cast<usize>(TemporalUpscalerMethod::Dlss)].supported;
+    const TemporalUpscalerAvailability& UpscalerAvailability() const noexcept {
+        return gpu_.TemporalUpscalerAvailabilityInfo();
+    }
+
 private:
     // 플러그인 업스케일러 공장을 칸마다 불러 등록한다(Open — 실패는 로그만).
     void RegisterPluginUpscalers(graphics::Device& device) noexcept;

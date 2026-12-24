@@ -25,8 +25,8 @@ STATIONS_PER_BEAT = 4                                   # one tunnel module per 
 CLOUDS_CORNER, CLOUDS_SIZE, CLOUDS_PIXELS = (-4500.0, -5000.0), 6000.0, 512
 END = (-420.0, -900.0, 170.0)                          # leaves towards the ship with the sun beside it
 # time (s), heading (deg, + turns to starboard), climb (deg). The sun stands at heading 52, 17 deg high.
-COURSE = ((-3, 62, 0), (0, 62, 0), (1.2, 46, 3), (3.1, -8, -12), (5.4, 62, 13), (7.0, 56, 2), (8.6, 52, 5), (10.0, 60, 0),
-          (11.9, 112, 12), (14.4, 40, -13), (15.9, 50, 3), (17.0, 52, 5), (18.0, 46, 0), (19.7, 0, 9), (21.8, 58, -4), (23.2, 62, 0), (26, 62, 0))
+COURSE = ((-3, 62, 0), (0, 62, 0), (3.6, 16, -8), (7.2, 60, 7), (8.8, 56, 3), (10.2, 56, 0), (13.2, 90, 8), (16.6, 50, -6),
+          (17.6, 48, 0), (20.0, 24, 6), (23.0, 60, -2), (26, 62, 0))
 
 
 def bar(n):

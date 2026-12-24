@@ -99,7 +99,11 @@ void SkyCarrierTrack::OnTick(const rocks::TickContext&) noexcept {
 
     const double tour = SkyCarrierTourSecondsIn(GetWorld(), tour_);
     const bool music = kind_ == SkyCarrierTrackKind::Music;
-    if (!music && tour < 0.0) {
+    // 투어의 시작을 기다리는 동안에는 곡도 기다린다.
+    bool held = false;
+    (void)GetWorld().With<SkyCarrierTourCamera>(
+        tour_, [&held](SkyCarrierTourCamera& camera) noexcept { held = camera.IsHeld(); });
+    if (held || (!music && tour < 0.0)) {
         Stop();
         seconds_ = tour;
         return;

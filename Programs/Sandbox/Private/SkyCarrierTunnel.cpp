@@ -27,12 +27,10 @@ constexpr rocks::int32 OpenFrom = 216;
 constexpr double ShadeStart = -2000.0;
 constexpr double ShadeEnd = 2500.0;
 
-// 기울기는 이 시간(초) 앞뒤의 가속을 고루 섞어 정한다.
-constexpr double BankSpread = 0.25;
-constexpr rocks::int32 BankSamples = 4;
-// 둘째 터널에서 옆으로 한 바퀴 구르는 구간(초)이다.
-constexpr double RollStart = 12.3;
-constexpr double RollSeconds = 1.5;
+// 기울기는 이 시간(초) 앞뒤의 가속을 섞어 정한다: 굽이보다 먼저 천천히 눕는다. 중력은 이 배로
+// 셈해 덜 기운다.
+constexpr double BankSpread = 1.3;
+constexpr double BankWeight = 5.0;
 
 // 앞서 나는 기체는 이만큼(초) 앞서고 터널 안에서 이 거리(cm)로 빙글 돈다.
 constexpr double WingLead = 0.55;
@@ -83,16 +81,18 @@ struct Frame {
     rocks::Vec3d up;
 };
 
-// 구르기를 뺀 기체의 축이다. 위쪽은 느끼는 무게의 반대다.
+// 기체의 축이다. 위쪽은 느끼는 무게의 반대쪽으로 기운다.
 Frame FrameAt(double seconds) noexcept {
     const SkyCarrierSample sample = Along(seconds);
     Frame frame;
     frame.location = sample.location;
     frame.forward = SkyCarrierDirection(sample.velocity);
     rocks::Vec3d load;
-    for (rocks::int32 step = -BankSamples; step <= BankSamples; ++step) {
-        load = load + Along(seconds + BankSpread * step / BankSamples).acceleration +
-               rocks::Vec3d(0.0, 0.0, SkyCarrierGravity);
+    for (rocks::int32 step = -SkyCarrierBankSamples; step <= SkyCarrierBankSamples; ++step) {
+        const double at = seconds + BankSpread * step / SkyCarrierBankSamples;
+        load = load +
+               (Along(at).acceleration + rocks::Vec3d(0.0, 0.0, BankWeight * SkyCarrierGravity)) *
+                   SkyCarrierBankWeight(step);
     }
 
     frame.up = SkyCarrierDirection(load - frame.forward * rocks::Dot(load, frame.forward));
@@ -248,9 +248,6 @@ SkyCarrierPose SkyCarrierTunnelPoseAt(const rocks::Vec3d& origin, rocks::uint32 
     pose.location = origin + frame.location;
     pose.rotation = SkyCarrierFacing(frame.forward, frame.up);
     if (index == 0) {
-        const double roll =
-            360.0 * rocks::math::SmoothStep(RollStart, RollStart + RollSeconds, seconds);
-        pose.rotation = pose.rotation * rocks::Rotator<double>(0.0, 0.0, roll).ToQuaternion();
         return pose;
     }
 

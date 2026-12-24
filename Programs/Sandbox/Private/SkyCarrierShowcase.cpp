@@ -145,7 +145,6 @@ constexpr const char* RingNextPath = "/Game/SkyCarrier/Meshes/SM_CourseRing_Next
 constexpr const char* RingPassedPath = "/Game/SkyCarrier/Meshes/SM_CourseRing_Passed";
 constexpr const char* ShockWavePath = "/Game/SkyCarrier/Meshes/SM_ShockWave_Boost";
 constexpr const char* VaporConePath = "/Game/SkyCarrier/Meshes/SM_VaporCone_Boost";
-constexpr const char* HudLettersPath = "/Game/SkyCarrier/Textures/T_CourseHud";
 // 투어에 맞춰 트는 긴 소리다.
 struct TrackPlacement {
     const char* path;
@@ -1202,7 +1201,7 @@ rocks::Result<rocks::Transform> CameraStart(const char* focus) noexcept {
 } // namespace
 
 rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double tourStart,
-                                       const char* focus) noexcept {
+                                       const char* focus, bool waitStart) noexcept {
     const auto* assets = world.GetSubsystem<rocks::ComponentAssetLoader>();
     const rocks::AssetManager* manager = assets ? assets->Manager() : nullptr;
     if (!manager) {
@@ -1247,10 +1246,11 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
 
     if (auto set = world.With<SkyCarrierTourCamera>(
             camera.Value(),
-            [tour, tourStart, &ship](SkyCarrierTourCamera& value) noexcept {
+            [tour, tourStart, waitStart, &ship](SkyCarrierTourCamera& value) noexcept {
                 value.SetOrigin(ShipOrigin);
                 value.SetMotion(ship.Value());
                 value.SetStartActive(tour, tourStart);
+                value.SetHeld(tour && waitStart);
             });
         !set) {
         return Fail(set.Error());
@@ -1310,7 +1310,7 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
         return Fail(hud.Error());
     }
 
-    const rocks::AssetId letters = FindAsset(*manager, HudLettersPath);
+    const rocks::AssetId letters = FindAsset(*manager, SkyCarrierLettersPath);
     if (auto set = world.With<SkyCarrierHud>(hud.Value(),
                                              [&camera, &letters](SkyCarrierHud& value) noexcept {
                                                  value.Setup(camera.Value(), letters);

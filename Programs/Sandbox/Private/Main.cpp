@@ -3,6 +3,8 @@
 #include "MicrophoneLoopback.h"
 #include "SplashSelfTest.h"
 #include "EngineHost.h"
+#include "SkyCarrierContentTrust.h"
+#include "SkyCarrierGraphicsOptions.h"
 #include "SandboxGameHud.h"
 #include "GraphicsSelfTest.h"
 
@@ -99,6 +101,14 @@
 //                                  --showcase-focus <name>은 그 전시물(머티리얼 이름 — 예
 //                                  MI_WaterClear) 앞에서 자유 이동으로 시작한다(20.23절 — 투어와
 //                                  같이 줄 수 없다)
+//                                  --graphics-menu <1-6>은 공중 항모 데모의 그래픽스 옵션창을
+//                                  그 탭으로 연 채 시작한다(capture에도 보인다)
+//                                  --graphics-choice "<option>=<value>"는 옵션창에 보이는 이름의
+//                                  값을 고른 채 시작한다(예 "Global Illumination=SVOTI Diffuse")
+//                                  --showcase-wait-start는 공중 항모 데모의 투어가 시작 단추를
+//                                  기다린다
+//                                  --graphics-options-check는 옵션의 값을 하나씩 적용해 보고
+//                                  끝낸다(적용되지 않은 값이 있으면 종료 코드 1)
 //                                  --export-sparks-dictionary <path>는 창 없이 엔진을 시작해 첫
 //                                  프레임 전에 Sparks 리터럴 사전(태그·액션·CVar 이름)을 path에
 //                                  쓰고 끝낸다(Docs/Design/ScriptRuntime/24-EI5h.ko.md 28.6절
@@ -184,7 +194,9 @@ int Usage() noexcept {
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
             "[--showcase materials|sky-carrier [--showcase-tour "
-            "[--showcase-tour-start <seconds>] | --showcase-focus <name>]] "
+            "[--showcase-tour-start <seconds>] [--showcase-wait-start] | --showcase-focus <name>] "
+            "[--graphics-menu <1-6>] [--graphics-options-check] "
+            "[--graphics-choice <option>=<value>]...] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--config <file>] [--culture=<tag>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
@@ -214,6 +226,9 @@ constexpr DefaultSetting SkyCarrierSettings[] = {
     // 기본값(자동)은 1080p 화면을 73% 크기로 그려 늘린다. 이 데모는 가는 구조물이 많아 그대로
     // 그린다.
     {"--set=render.screen_percentage=", "--set=render.screen_percentage=100"},
+    // DLSS는 프로젝트 id가 있어야 켜진다. NVIDIA가 준 id가 없는 프로젝트는 GUID를 쓴다.
+    {"--set=render.dlss.project_id=",
+     "--set=render.dlss.project_id=5dc6edb9-d597-427b-93af-bfaeec28f3f2"},
 };
 // 에디터 에셋 소스 모드 인자의 앞부분이다(뒤가 프로젝트 디렉터리).
 constexpr StringView EditorSourcePrefix = "--editor-source=";
@@ -361,6 +376,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     bool previewGiven = false;
     bool skyGiven = false;
     rocks::uint64 frameRate = 0;
+    rocks::uint64 graphicsMenu = 0;
     rocks::uint64 toneSeconds = sandbox::DefaultAudioToneSeconds;
     for (rocks::usize index = 0; index < arguments.Size(); ++index) {
         const StringView argument = arguments[index];
@@ -436,6 +452,18 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                    (Is(arguments[index + 1], "0") ||
                     ParseFrames(arguments[index + 1], options.showcaseTourStart))) {
             ++index;
+        } else if (Is(argument, "--graphics-menu") && hasValue &&
+                   ParseFrames(arguments[index + 1], graphicsMenu) && graphicsMenu > 0 &&
+                   graphicsMenu <= sandbox::SkyCarrierGraphicsTabCount) {
+            options.graphicsMenu = static_cast<rocks::uint32>(graphicsMenu);
+            ++index;
+        } else if (Is(argument, "--showcase-wait-start")) {
+            options.showcaseWaitStart = true;
+        } else if (Is(argument, "--graphics-choice") && hasValue &&
+                   options.graphicsChoiceCount < sandbox::EngineHostOptions::MaxGraphicsChoices) {
+            options.graphicsChoices[options.graphicsChoiceCount++] = arguments[++index].Data();
+        } else if (Is(argument, "--graphics-options-check")) {
+            options.graphicsOptionsCheck = true;
         } else if (Is(argument, "--showcase-focus") && hasValue) {
             options.showcaseFocus = arguments[++index].Data();
         } else if (Is(argument, "--no-render")) {
@@ -709,7 +737,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     rocks::String showcaseCookedRoot(showcaseAllocator);
     // 자동 투어는 쇼케이스 맵에만 있다(20.12절).
     if ((options.showcaseTour && options.showcase == sandbox::SandboxShowcase::None) ||
-        (options.showcaseTourStart != 0 && !options.showcaseTour)) {
+        ((options.showcaseTourStart != 0 || options.showcaseWaitStart) && !options.showcaseTour)) {
         return Usage();
     }
 
@@ -721,6 +749,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
 
     // 공중 항모 데모는 자기 하늘(대기·볼륨 구름)을 둔다(Docs/Design/SkyCarrierDemo.ko.md).
     const bool skyCarrier = options.showcase == sandbox::SandboxShowcase::SkyCarrier;
+    if (!skyCarrier && (options.graphicsMenu != 0 || options.graphicsOptionsCheck ||
+                        options.graphicsChoiceCount != 0 || options.showcaseWaitStart)) {
+        return Usage();
+    }
+
     if (skyCarrier && skyGiven) {
         return Usage();
     }
@@ -768,6 +801,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         // 쇼케이스 맵은 미리보기 메시를 두지 않는다(기본 맵 전용 인자).
         if (!engine || (showcaseMap && previewGiven)) {
             return Usage();
+        }
+
+        if (skyCarrier && !sandbox::TrustSkyCarrierContent()) {
+            fprintf(stderr, "error: the content signing trust could not be set up\n");
+            return 1;
         }
 
         bool rootGiven = false;

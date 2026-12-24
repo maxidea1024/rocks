@@ -39,6 +39,16 @@ public:
         tourSeconds_ = seconds;
     }
 
+    // 투어 화면을 시작 시각에 붙잡아 두는가다(`--showcase-wait-start`). 붙잡은 동안 투어 시간이
+    // 흐르지 않고 T 키를 받지 않는다.
+    void SetHeld(bool held) noexcept {
+        held_ = held;
+    }
+
+    bool IsHeld() const noexcept {
+        return held_;
+    }
+
     // 투어가 켜져 view target을 가졌는가다.
     bool IsActive() const noexcept {
         return active_;
@@ -85,6 +95,7 @@ private:
     bool startActive_ = false;
     bool startHandled_ = false;
     bool active_ = false;
+    bool held_ = false;
 };
 
 } // namespace sandbox

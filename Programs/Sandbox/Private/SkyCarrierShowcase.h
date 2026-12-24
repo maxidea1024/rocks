@@ -11,6 +11,7 @@ namespace sandbox {
 // 처음부터 켠다, T 키로 바꾼다).
 //
 // focus가 있으면 카메라 시작점을 그 시점(front·side·belly·fan·deck·lifter·stern·wide·sun)에 둔다.
+// waitStart가 참이면 투어가 시작 시각에서 ReleaseSkyCarrierTour를 기다린다.
 //
 // 에셋은 쿠킹 매니페스트의 로직 경로(`/Game/SkyCarrier/...` — Programs/Sandbox/SkyCarrierContent
 // 쿠킹)로 찾는다. 찾지 못한 에셋은 Error 로그를 남기고 그 자리를 비운다(항모 메시가 없으면
@@ -19,6 +20,7 @@ namespace sandbox {
 // 오류: AssetManager·항모 메시 없음 NotFound, focus가 시점 표에 없음 NotFound(Error 로그), 스폰의
 // 오류.
 rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double tourStart,
-                                       const char* focus = nullptr) noexcept;
+                                       const char* focus = nullptr,
+                                       bool waitStart = false) noexcept;
 
 } // namespace sandbox

@@ -2,6 +2,7 @@
 
 #include "SkyCarrierCourse.h"
 #include "SkyCarrierTour.h"
+#include "SkyCarrierUiParts.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -19,6 +20,8 @@ namespace sandbox {
 namespace {
 
 using namespace rocks;
+using sky_carrier::MakeElement;
+using sky_carrier::WholeSlot;
 
 inline constexpr LogCategory LogSkyCarrierHud{"Sandbox.SkyCarrierHud"};
 
@@ -120,15 +123,6 @@ ui::CanvasSlot Middle(float anchorY, float alignY, float x, float y, float width
     return slot;
 }
 
-// 부모를 다 채우는 자리다.
-ui::CanvasSlot Whole() noexcept {
-    ui::CanvasSlot slot;
-    slot.anchorMax = Vec2(1.0f, 1.0f);
-    slot.offset = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
-    slot.alignment = Vec2(0.0f, 0.0f);
-    return slot;
-}
-
 ui::CanvasSlot Mix(const ui::CanvasSlot& from, const ui::CanvasSlot& to, float amount) noexcept {
     ui::CanvasSlot slot = from;
     slot.anchorMin = from.anchorMin + (to.anchorMin - from.anchorMin) * amount;
@@ -157,17 +151,6 @@ float FadeOut(double since, double length) noexcept {
 LinearColor WithAlpha(LinearColor color, float alpha) noexcept {
     color.a *= alpha;
     return color;
-}
-
-template <class T>
-Result<void> Make(Allocator& allocator, SharedPtr<T>& made) noexcept {
-    auto element = SharedPtr<T>::TryMake(allocator, allocator);
-    if (!element) {
-        return Result<void>::Failure(element.Error());
-    }
-
-    made = Move(element.Value());
-    return Result<void>::Success();
 }
 
 } // namespace
@@ -241,7 +224,7 @@ Result<void> SkyCarrierHud::Build() noexcept {
         return Result<void>::Success();
     }
 
-    auto made = Make(allocator_, canvas_);
+    auto made = MakeElement(allocator_, canvas_);
     if (made) {
         made = BuildPlates();
     }
@@ -250,14 +233,14 @@ Result<void> SkyCarrierHud::Build() noexcept {
         made = BuildLines();
     }
 
-    return made ? viewport->FullScreenLayer()->TryAddSlot(canvas_, Whole()) : Move(made);
+    return made ? viewport->FullScreenLayer()->TryAddSlot(canvas_, WholeSlot()) : Move(made);
 }
 
 Result<void> SkyCarrierHud::BuildPlates() noexcept {
     Plate* const plates[] = {&main_, &comboPlate_, &speedPlate_};
     // 그림자가 맨 아래, 그 위에 유리, 맨 위가 글자다.
     for (Plate* plate : plates) {
-        auto made = Make(allocator_, plate->shadow);
+        auto made = MakeElement(allocator_, plate->shadow);
         if (made) {
             made = plate->shadow->SetShadow(PlateShadow());
         }
@@ -271,9 +254,9 @@ Result<void> SkyCarrierHud::BuildPlates() noexcept {
         }
     }
 
-    auto made = Make(allocator_, group_);
+    auto made = MakeElement(allocator_, group_);
     if (made) {
-        made = Make(allocator_, glasses_);
+        made = MakeElement(allocator_, glasses_);
     }
 
     if (made) {
@@ -281,12 +264,12 @@ Result<void> SkyCarrierHud::BuildPlates() noexcept {
     }
 
     if (made) {
-        made = canvas_->TryAddSlot(group_, Whole());
+        made = canvas_->TryAddSlot(group_, WholeSlot());
     }
 
     for (Plate* plate : plates) {
         if (made) {
-            made = Make(allocator_, plate->glass);
+            made = MakeElement(allocator_, plate->glass);
         }
 
         if (made) {
@@ -294,7 +277,7 @@ Result<void> SkyCarrierHud::BuildPlates() noexcept {
         }
 
         if (made) {
-            made = Make(allocator_, plate->content);
+            made = MakeElement(allocator_, plate->content);
         }
 
         if (made) {
@@ -303,7 +286,7 @@ Result<void> SkyCarrierHud::BuildPlates() noexcept {
     }
 
     if (made) {
-        made = Make(allocator_, card_);
+        made = MakeElement(allocator_, card_);
     }
 
     return made ? canvas_->TryAddSlot(card_, ui::CanvasSlot{}) : Move(made);
@@ -400,7 +383,7 @@ Result<void> SkyCarrierHud::AddLine(ui::AnchorCanvas& canvas, usize count, const
 
 Result<void> SkyCarrierHud::AddRule(ui::AnchorCanvas& canvas, const ui::CanvasSlot& slot,
                                     const LinearColor& color, SharedPtr<ui::Image>& rule) noexcept {
-    auto made = Make(allocator_, rule);
+    auto made = MakeElement(allocator_, rule);
     if (made) {
         const float radius = 0.5f * math::Min(slot.offset.w, ProgressThickness);
         made = rule->SetBrush(ui::Brush::RoundedBox(color, radius, LinearColor{}, 0.0f));

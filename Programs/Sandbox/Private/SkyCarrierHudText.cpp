@@ -13,6 +13,17 @@ constexpr float Dimmed = 0.55f;
 
 } // namespace
 
+rocks::ui::Brush SkyCarrierPieceBrush(const SkyCarrierLetter& piece, float height,
+                                      const rocks::LinearColor& tint) noexcept {
+    rocks::ui::Brush brush;
+    brush.imageSize = rocks::Vec2(piece.width, height);
+    brush.uv = rocks::Box2<float>{{piece.x / SkyCarrierSheetWidth, piece.y / SkyCarrierSheetHeight},
+                                  {(piece.x + piece.width) / SkyCarrierSheetWidth,
+                                   (piece.y + height) / SkyCarrierSheetHeight}};
+    brush.tint = tint;
+    return brush;
+}
+
 rocks::Result<void> SkyCarrierHudLine::Build(rocks::Allocator& allocator,
                                              rocks::ui::AnchorCanvas& canvas,
                                              rocks::AssetId letters, rocks::usize count,
@@ -89,15 +100,9 @@ void SkyCarrierHudLine::Write(rocks::StringView text, const rocks::Vec2& at,
             if (letter.piece != piece || !(letter.color == color)) {
                 letter.piece = piece;
                 letter.color = color;
-                rocks::ui::Brush brush;
-                brush.imageSize = rocks::Vec2(piece->width, look.face->height);
-                brush.uv = rocks::Box2<float>{
-                    {piece->x / SkyCarrierSheetWidth, piece->y / SkyCarrierSheetHeight},
-                    {(piece->x + piece->width) / SkyCarrierSheetWidth,
-                     (piece->y + look.face->height) / SkyCarrierSheetHeight}};
-                brush.tint = color;
                 // 상수 조각이라 실패하지 않는다.
-                (void)letter.image->SetBrush(brush);
+                (void)letter.image->SetBrush(
+                    SkyCarrierPieceBrush(*piece, look.face->height, color));
             }
         }
 

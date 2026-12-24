@@ -65,6 +65,19 @@ struct EngineHostOptions {
     bool showcaseTour = false;
     // 투어를 시작하는 시각(초)이다(`--showcase-tour-start <seconds>` — 뒤쪽 장면 확인용).
     rocks::uint64 showcaseTourStart = 0;
+    // 공중 항모 데모의 투어가 시작 단추를 기다린다(`--showcase-wait-start`).
+    bool showcaseWaitStart = false;
+    // 공중 항모 데모의 그래픽스 옵션창을 이 탭(1–6)으로 연 채 시작한다(`--graphics-menu <1-6>` —
+    // capture에도 보인다). 0이면 닫힌 채다.
+    rocks::uint32 graphicsMenu = 0;
+    // 그래픽스 옵션의 값을 하나씩 적용해 보고 끝낸다(`--graphics-options-check` —
+    // SkyCarrierGraphicsCheck). 하나라도 적용되지 않으면 실행 실패다.
+    bool graphicsOptionsCheck = false;
+    // 시작할 때 고를 그래픽스 옵션이다(`--graphics-choice "<옵션>=<값>"` — 옵션창에 보이는 이름,
+    // 여러 번 줄 수 있다). 없는 이름이면 실행 실패다. 문자열은 명령줄 인자 수명이다.
+    static constexpr rocks::usize MaxGraphicsChoices = 8;
+    const char* graphicsChoices[MaxGraphicsChoices] = {};
+    rocks::usize graphicsChoiceCount = 0;
     // 이 전시물(머티리얼 이름 — 예 MI_WaterClear) 앞에서 시작한다(`--showcase-focus <name>` —
     // Docs/Design/MaterialSystem 20.23절). null이면 전경 시작점이다. 문자열은 명령줄 인자 수명이다.
     const char* showcaseFocus = nullptr;

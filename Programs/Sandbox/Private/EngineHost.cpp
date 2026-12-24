@@ -191,11 +191,9 @@ constexpr usize SelfTestOutputBytes = 64 * 1024;
 // 프레임 입력 큐 용량이다(한 프레임에 이보다 많은 이벤트는 버리고 DroppedCount로 센다).
 constexpr usize InputQueueCapacity = 256;
 
-// 창 모드의 프레임 간격 상한이다(약 60 Hz). 렌더가 없어 present 대기가 없으므로 호스트가 맞춘다.
+// 창 모드의 초당 프레임 상한이다. 공중 항모 데모는 그래픽스 옵션(Frame Rate Limit)이 정한다.
 constexpr uint64 NanosecondsPerSecond = 1000000000ull;
-constexpr uint64 NanosecondsPerMillisecond = 1000000ull;
-constexpr uint64 WindowFramesPerSecond = 60;
-constexpr uint64 WindowFrameNanoseconds = NanosecondsPerSecond / WindowFramesPerSecond;
+constexpr uint32 WindowFramesPerSecond = 60;
 
 // 스플래시에서 주 창으로 넘기는 프레임이다(Docs/Design/SplashScreen 9.4절): 첫 프레임을 낸 뒤 주
 // 창을 보이고(최소 표시 시간 ui.splash.min_seconds도 지나야 한다 — 9.7절), 보인 뒤 한 프레임을 더
@@ -354,6 +352,8 @@ public:
         : queue_(queue), options_(options), toGame_(allocator) {
         if (options_.window != nullptr) {
             platform::SetAppLifecycleWake(&platform::WakeMessageWait);
+            // 실패하면 ms 단위로 잔다.
+            (void)sleeper_.Initialize();
         }
     }
 
@@ -412,6 +412,13 @@ public:
     // 보내고 UI가 받지 않은 것만 게임에 준다(GameInputFilter). hud는 떼기 전까지 산다.
     void AttachGameHud(SandboxGameHud* hud) noexcept {
         hud_ = hud;
+        filter_.Reset();
+    }
+
+    // 공중 항모 데모의 viewport를 붙인다(null이면 뗀다). 붙은 동안 프레임 입력을 옵션창에 먼저
+    // 보내고, 프레임 상한을 그 옵션에서 읽는다. carrier는 떼기 전까지 산다.
+    void AttachCarrier(SkyCarrierViewport* carrier) noexcept {
+        carrier_ = carrier;
         filter_.Reset();
     }
 
@@ -559,11 +566,10 @@ public:
 #endif
     }
 
-    // 창 모드면 프레임 간격을 WindowFrameNanoseconds로 맞춘다. OS sleep 해상도(Windows 기본 약
-    // 15.6 ms)가 거칠어 프레임마다 남은 시간을 자면 간격이 해상도 배수로 늘어나므로, 누적
-    // deadline을 두고 deadline 전이면 남은 만큼 잔다(늦게 깬 만큼 다음 프레임이 덜 자서
-    // 평균이 맞는다). 한 간격 넘게 밀리면 deadline을 지금으로 다시 잡는다(밀린 프레임을 몰아 돌리지
-    // 않는다). 헤드리스는 기다리지 않는다.
+    // 창 모드면 프레임 간격을 상한에 맞춘다(FrameLimit). 누적 deadline을 두고 deadline 전이면 남은
+    // 만큼 잔다(늦게 깬 만큼 다음 프레임이 덜 자서 평균이 맞는다). 한 간격 넘게 밀리면 deadline을
+    // 지금으로 다시 잡는다(밀린 프레임을 몰아 돌리지 않는다). 헤드리스와 상한이 없는 실행은
+    // 기다리지 않는다.
     void EndFrame(Engine& engine) noexcept override {
         if (options_.gamepads != nullptr && options_.client != nullptr) {
             activeMotorPads_ =
@@ -585,6 +591,14 @@ public:
 
             if (hud_ != nullptr) {
                 hud_->Update();
+            }
+
+            if (carrier_ != nullptr) {
+                carrier_->Update();
+                if (const SkyCarrierGraphicsCheck* const check = carrier_->GraphicsCheck();
+                    check != nullptr && check->IsFinished()) {
+                    engine.RequestExit();
+                }
             }
 
             UpdateHudReadyCapture(engine);
@@ -610,15 +624,29 @@ public:
             return;
         }
 
+        const uint32 limit = FrameLimit();
+        if (limit == 0) {
+            deadline_ = 0;
+            return;
+        }
+
+        const uint64 interval = NanosecondsPerSecond / limit;
         const uint64 now = platform::MonotonicNanoseconds();
-        if (deadline_ == 0 || now > deadline_ + WindowFrameNanoseconds) {
+        if (deadline_ == 0 || now > deadline_ + interval) {
             deadline_ = now;
         }
 
-        deadline_ += WindowFrameNanoseconds;
+        deadline_ += interval;
         if (now < deadline_) {
-            platform::SleepFor(static_cast<uint32>((deadline_ - now) / NanosecondsPerMillisecond));
+            sleeper_.SleepNanoseconds(deadline_ - now);
         }
+    }
+
+    // 초당 프레임의 상한이다(0이면 없음).
+    uint32 FrameLimit() const noexcept {
+        const SkyCarrierGraphics* const graphics =
+            carrier_ != nullptr ? carrier_->Graphics() : nullptr;
+        return graphics != nullptr ? graphics->FrameLimit() : WindowFramesPerSecond;
     }
 
     // 스플래시에서 주 창으로 넘긴다(Docs/Design/SplashScreen 9.4절): 첫 프레임을 낸 뒤 숨겨 둔 주
@@ -781,6 +809,11 @@ private:
     Span<const input::InputEvent> FilterGameInput(Span<const input::InputEvent> events,
                                                   bool& lost) noexcept {
         GameViewportUi* viewport = hud_ != nullptr ? hud_->Viewport() : nullptr;
+        if (carrier_ != nullptr) {
+            carrier_->HandleKeys(events);
+            viewport = &carrier_->Viewport();
+        }
+
         if (viewport == nullptr || options_.client == nullptr) {
             return events;
         }
@@ -796,7 +829,8 @@ private:
             }
         }
 
-        if (options_.hudUiOnlyUntilFrame != 0 && pumped_ == options_.hudUiOnlyUntilFrame) {
+        if (hud_ != nullptr && options_.hudUiOnlyUntilFrame != 0 &&
+            pumped_ == options_.hudUiOnlyUntilFrame) {
             if (auto game = hud_->SetUiOnlyInput(false); !game) {
                 Log::Error(LogSandboxHost, "The HUD player could not return to GameOnly: {Error}",
                            ErrorCodeName(game.Error()));
@@ -970,6 +1004,7 @@ private:
     input::InputState input_;
     // 게임 HUD(선택)와 게임 입력 거르기, 그 결과 버퍼다.
     SandboxGameHud* hud_ = nullptr;
+    SkyCarrierViewport* carrier_ = nullptr;
     GameInputFilter filter_;
     Array<input::InputEvent> toGame_;
     // viewport에 마지막으로 알린 창 focus다(GameViewportUi 기본과 같이 참에서 시작한다).
@@ -981,6 +1016,7 @@ private:
     uint32 activeMotorPads_ = 0;
     // 창 모드 다음 프레임 끝 목표 시각(MonotonicNanoseconds)이다. 0이면 아직 없다.
     uint64 deadline_ = 0;
+    platform::PreciseSleeper sleeper_;
 #if SANDBOX_EDITOR_SOURCE
     // 쇼케이스 공급 판정(MDS-4)과 그 장면 연결이다. 붙이지 않았으면 null이다.
     MaterialShowcaseSupply* supply_ = nullptr;
@@ -1425,6 +1461,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement, options.showcase,
                      options.showcaseTour, options.sky, options.showcaseFocus,
                      static_cast<double>(options.showcaseTourStart));
+    game.showcaseWaitStart = options.showcaseWaitStart;
 #if SANDBOX_EDITOR_SOURCE
     // 공급 판정 캡처(MDS-4)면 쇼케이스가 스폰한 머티리얼 목록을 받는다(월드는 엔진 Initialize
     // 안에서 채워진다). 판정 객체는 bridge보다 오래 산다.
@@ -1879,6 +1916,45 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         }
 
         carrierViewport = Move(made.Value());
+        // 사람이 보는 실행에만 톱니 단추가 있다. 시험 인자를 준 실행은 저장한 값을 쓰지 않는다.
+        const bool asked = options.graphicsMenu != 0 || options.graphicsOptionsCheck ||
+                           options.graphicsChoiceCount != 0;
+        if (asked || (!capturing && options.captureAudioPath == nullptr)) {
+            const bool remember = !asked && options.frames == 0 && options.showcaseTourStart == 0;
+            auto added = carrierViewport->AddGraphics(engine, client, remember);
+            for (usize index = 0; added && index < options.graphicsChoiceCount; ++index) {
+                added = carrierViewport->ChooseGraphics(options.graphicsChoices[index]);
+            }
+
+            if (added && options.graphicsMenu != 0) {
+                carrierViewport->OpenGraphics(
+                    static_cast<SkyCarrierGraphicsTab>(options.graphicsMenu - 1));
+            }
+
+            if (added && options.graphicsOptionsCheck) {
+                added = carrierViewport->StartGraphicsCheck();
+            }
+
+            if (!added) {
+                Log::Error(LogSandboxHost, "The graphics options could not be made: {Error}",
+                           ErrorCodeName(added.Error()));
+                releaseHud();
+                (void)engine.Shutdown();
+                return 1;
+            }
+        }
+
+        if (options.showcaseWaitStart) {
+            if (auto added = carrierViewport->AddStart(client); !added) {
+                Log::Error(LogSandboxHost, "The start screen could not be made: {Error}",
+                           ErrorCodeName(added.Error()));
+                releaseHud();
+                (void)engine.Shutdown();
+                return 1;
+            }
+        }
+
+        bridge.AttachCarrier(carrierViewport.Get());
     }
 
     // `--inventory`: 첫 프레임 전에 연다(원인은 OpenInventory가 남긴다).
@@ -1918,6 +1994,16 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     if (hud) {
         bridge.AttachGameHud(nullptr);
+    }
+
+    bridge.AttachCarrier(nullptr);
+    if (carrierViewport) {
+        const SkyCarrierGraphicsCheck* const check = carrierViewport->GraphicsCheck();
+        if (check != nullptr && (!check->IsFinished() || check->Failures() != 0)) {
+            exitCode = 1;
+        } else if (exitCode == 0) {
+            carrierViewport->SaveGraphics();
+        }
     }
 
     releaseHud();

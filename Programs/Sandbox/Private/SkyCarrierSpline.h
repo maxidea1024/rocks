@@ -5,6 +5,8 @@
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
 
+#include <Base/Types.h>
+
 namespace sandbox {
 
 // 비행 경로의 조절점(m)이다. 배열의 i번이 (i - 1) × SkyCarrierKnotSeconds 시각의 자리를
@@ -46,6 +48,16 @@ inline rocks::Quatd SkyCarrierFacing(const rocks::Vec3d& forward, const rocks::V
         rocks::Mat4d::FromRows(rocks::Vec4d(forward, 0.0), rocks::Vec4d(side, 0.0),
                                rocks::Vec4d(top, 0.0), rocks::Vec4d(0.0, 0.0, 0.0, 1.0)));
     return rotation ? rotation.Value() : rocks::Quatd::Identity();
+}
+
+// 기울기를 정할 때 섞는 표본의 수(한쪽)와 step번째 표본의 무게다. 가운데가 무겁고 양 끝에서 0에
+// 가까워, 표본이 가속이 바뀌는 자리를 지나도 기울기가 꺾이지 않는다.
+inline constexpr rocks::int32 SkyCarrierBankSamples = 12;
+
+inline double SkyCarrierBankWeight(rocks::int32 step) noexcept {
+    constexpr double QuarterTurn = 1.5707963267948966;
+    const double fall = rocks::math::Cos(QuarterTurn * step / (SkyCarrierBankSamples + 1));
+    return fall * fall;
 }
 
 // 조절점의 3차 B-spline이다: 위치·속도·가속이 이어진다. 구간 밖의 시각은 끝으로 자른다.

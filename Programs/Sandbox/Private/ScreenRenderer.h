@@ -12,6 +12,7 @@
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderLane.h>
 #include <Meta/LaneTransfer.h>
+#include <Platform/Atomics.h>
 #include <Platform/File.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderData/RendererFramePacket.h>
@@ -236,6 +237,15 @@ struct ScreenRendererStats {
     uint64 inspectorFallbacks = 0;
 };
 
+// 외부 업스케일러를 이 실행에서 쓸 수 있는가다.
+enum class ScreenUpscalerSupport : uint8 {
+    // 이 빌드나 폴더에 없다(SDK·DLL 없음).
+    Missing,
+    // 이 그래픽 카드나 드라이버가 지원하지 않는다.
+    Unsupported,
+    Supported
+};
+
 // 렌더 lane 처리기다. 엔진 렌더 자원·파이프라인 캐시·그래프 풀·UI 렌더러를 lane에서 만들고 lane에서
 // 정리한다. allocator와 host는 이 객체보다 오래 산다. upscalers는 플러그인 업스케일러 공장
 // 등록부(호스트 서비스 — Renderer 50.7절 UP3c, null이면 엔진 FSR만)이고 이 객체보다 오래 산다.
@@ -267,6 +277,10 @@ public:
     const ScreenRendererStats& Stats() const noexcept {
         return stats_;
     }
+
+    // 업스케일러 method(render.temporal_upscaler의 값 1–3)를 쓸 수 있는가다. lane 시작이 정한다:
+    // 그 전에는 Missing이다. 아무 스레드에서나 부른다.
+    ScreenUpscalerSupport UpscalerSupport(uint32 method) const noexcept;
 
     // capture 자리의 마지막 픽셀(RGBA8, 첫 행이 위)이다(비었으면 그 자리에 capture가 없었다).
     const Array<uint8>& CapturedPixels(uint32 slot = 0) const noexcept {
@@ -396,6 +410,8 @@ private:
     bool videoFailed_ = false;
     ScreenRendererStats stats_;
     // Renderer 장면 도우미(RS0b4d)다. 열지 못하면 장면 packet을 무시하고 내장 장면을 그린다.
+    // 업스케일러마다 두 비트(등록됨, 지원함)다. lane 시작이 쓰고 게임 lane이 읽는다.
+    platform::Atomic<uint32> upscalerSupport_{0};
     WorkerScheduler scheduler_;
     render::RendererLaneScenes scenes_;
     Array<render::RenderHandle> sceneRetired_;

@@ -445,7 +445,7 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
 
     if (game.showcase == SandboxShowcase::SkyCarrier) {
         return PopulateSkyCarrier(world, game.showcaseTour, game.showcaseTourStart,
-                                  game.showcaseFocus);
+                                  game.showcaseFocus, game.showcaseWaitStart);
     }
 
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));

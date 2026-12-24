@@ -42,6 +42,9 @@ struct SandboxGame {
     bool showcaseTour = false;
     // 투어를 시작하는 시각(초)이다(`--showcase-tour-start`).
     double showcaseTourStart = 0.0;
+    // 투어가 시작 단추를 기다린다(`--showcase-wait-start` — 공중 항모 데모). 엔진 Initialize 전에
+    // 정한다.
+    bool showcaseWaitStart = false;
     // 하늘 구성이다(`--sky` — Docs/Design/Renderer 28.10.2절).
     SandboxSky sky = SandboxSky::Atmosphere;
     // 이 전시물 앞에서 시작한다(`--showcase-focus` — MaterialSystem 20.23절, null이면 전경).

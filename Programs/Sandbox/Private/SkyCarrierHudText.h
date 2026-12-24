@@ -14,6 +14,13 @@
 
 namespace sandbox {
 
+// 글자와 아이콘이 있는 그림이다.
+inline constexpr const char* SkyCarrierLettersPath = "/Game/SkyCarrier/Textures/T_CourseHud";
+
+// 그림의 조각 하나를 그리는 brush다. height는 조각의 높이(픽셀)다.
+rocks::ui::Brush SkyCarrierPieceBrush(const SkyCarrierLetter& piece, float height,
+                                      const rocks::LinearColor& tint) noexcept;
+
 // 줄의 겉모습이다. spacing은 글자 사이에 더하는 간격(UI 단위)이다.
 struct SkyCarrierHudLook {
     const SkyCarrierFace* face = nullptr;

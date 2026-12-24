@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Draws the letters of the ring course display and the radio captions: Textures/T_CourseHud.png and Programs/Sandbox/Private/SkyCarrierHudLetters.h.
+"""Draws the letters of the ring course display, the radio captions and the graphics options: Textures/T_CourseHud.png and Programs/Sandbox/Private/SkyCarrierHudLetters.h.
 
 The engine has no font asset yet, so the display cuts its letters from one picture. Every letter carries its own soft
 shadow: white letters stay readable on white clouds. The header holds the place and the width of each letter.
 
-Usage:   python make_hud_letters.py     (needs numpy, Pillow; ROCKS_CLANG_FORMAT names the project's clang-format)
+The icons are the SVG files of Engine/Content/Ui/Icons/Common, drawn by a headless browser.
+
+Usage:   python make_hud_letters.py     (needs numpy, Pillow, playwright; ROCKS_CLANG_FORMAT names the project's clang-format)
 """
+import io
 import os
 import pathlib
 import subprocess
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from playwright.sync_api import sync_playwright
 
 HERE = pathlib.Path(__file__).resolve().parent
 FONTS = HERE.parents[3] / "Engine/Source/ThirdParty/TestFontRoboto/roboto-3-classic-v3.016/hinted/static"
@@ -20,7 +24,27 @@ CAPITALS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 # name, font, size, room for the shadow, shadow blur, drop and strength, letters ('*' draws a multiplication sign)
 FACES = (("Large", "Roboto-Regular.ttf", 88, 18, 6.0, 3, .60, " 0123456789:./+,-*" + CAPITALS),
          ("Small", "Roboto-Medium.ttf", 40, 11, 3.5, 2, .60, " 0123456789/+*" + CAPITALS),
-         ("Caption", "Roboto-Regular.ttf", 54, 13, 4.5, 2, .75, " 0123456789.,!?'-" + CAPITALS + CAPITALS.lower()))
+         ("Caption", "Roboto-Regular.ttf", 54, 13, 4.5, 2, .75, " 0123456789.,!?'-%()+:/" + CAPITALS + CAPITALS.lower()))
+
+# name, file, size in the sheet
+ICONS = (("Gear", "Settings.svg", 96), ("Previous", "ChevronLeft.svg", 72), ("Next", "ChevronRight.svg", 72))
+ICON_FOLDER = HERE.parents[3] / "Engine/Content/Ui/Icons/Common"
+ICON_ROOM = 4
+
+
+def draw_icons():
+    """The alpha of each icon at its size."""
+    pictures = []
+    with sync_playwright() as tool:
+        browser = tool.chromium.launch()
+        for _, file, size in ICONS:
+            page = browser.new_page(viewport={"width": size, "height": size})
+            svg = (ICON_FOLDER / file).read_text(encoding="utf-8").replace('width="16" height="16"', f'width="{size}" height="{size}"', 1)
+            page.set_content(f'<body style="margin:0">{svg}</body>')
+            shot = Image.open(io.BytesIO(page.screenshot(omit_background=True)))
+            pictures.append(np.asarray(shot.convert("RGBA"), np.float32)[..., 3] / 255)
+        browser.close()
+    return pictures
 
 
 def main():
@@ -57,6 +81,14 @@ def main():
             x += wide
         faces.append((name, box, capital))
         rows.append(table)
+    x, y, places = 0, y + faces[-1][1] + ICON_ROOM, []
+    for picture in draw_icons():
+        size = len(picture)
+        if x + size > WIDTH or y + size > HEIGHT:
+            raise SystemExit("make_hud_letters.py: the icons do not fit the sheet")
+        sheet[y:y + size, x:x + size] = np.dstack([np.ones_like(picture)] * 3 + [picture])
+        places.append((x, y, size))
+        x += size + ICON_ROOM
     Image.fromarray((sheet * 255 + .5).astype(np.uint8), "RGBA").save(HERE / "Textures/T_CourseHud.png")
 
     first, last = ord(" "), ord("z")
@@ -72,6 +104,10 @@ def main():
         cells = ", ".join("{%s}" % ", ".join(f"{v:.2f}f" for v in table.get(chr(c), (0, 0, 0, 0, 0))) for c in range(first, last + 1))
         lines += [f"inline constexpr SkyCarrierLetter SkyCarrier{name}Letters[] = {{{cells}}};",
                   f"inline constexpr SkyCarrierFace SkyCarrier{name}Face{{{box}.0f, {capital}.0f, SkyCarrier{name}Letters}};", ""]
+    lines.append("// An icon is a square cut. left and advance are not used.")
+    for (name, _, _), (x, y, size) in zip(ICONS, places):
+        lines.append(f"inline constexpr SkyCarrierLetter SkyCarrier{name}Icon{{{x}.0f, {y}.0f, {size}.0f, 0.0f, 0.0f}};")
+    lines.append("")
     out = HERE.parents[1] / "Private/SkyCarrierHudLetters.h"
     out.write_text("\n".join(lines + ["} // namespace sandbox", ""]), encoding="utf-8", newline="\n")
     subprocess.run([os.environ["ROCKS_CLANG_FORMAT"], "-i", str(out)], check=True)

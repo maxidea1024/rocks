@@ -298,6 +298,15 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
         Log::Warning(LogSandboxScreen,
                      "Renderer scenes are not available; the built-in scene is drawn: {Error}",
                      ErrorCodeName(scenes.Error()));
+    } else {
+        const render::TemporalUpscalerAvailability& upscalers = scenes_.UpscalerAvailability();
+        uint32 support = 0;
+        for (uint32 method = 0; method < render::TemporalUpscalerMethodCount; ++method) {
+            support |= (upscalers.methods[method].registered ? 1u : 0u) << (2 * method);
+            support |= (upscalers.methods[method].supported ? 2u : 0u) << (2 * method);
+        }
+
+        upscalerSupport_.Store<platform::MemoryOrder::Release>(support);
     }
 
     // 자기 그래프에 UI pass를 더하므로 집합 판으로 열고 교체는 프레임 처음에 스스로
@@ -310,6 +319,19 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
     }
 
     return Result<void>::Success();
+}
+
+ScreenUpscalerSupport ScreenRenderer::UpscalerSupport(uint32 method) const noexcept {
+    if (method >= render::TemporalUpscalerMethodCount) {
+        return ScreenUpscalerSupport::Missing;
+    }
+
+    const uint32 bits = upscalerSupport_.Load<platform::MemoryOrder::Acquire>() >> (2 * method);
+    if ((bits & 1u) == 0) {
+        return ScreenUpscalerSupport::Missing;
+    }
+
+    return (bits & 2u) != 0 ? ScreenUpscalerSupport::Supported : ScreenUpscalerSupport::Unsupported;
 }
 
 void ScreenRenderer::OnLaneStop(render::RenderLaneContext& context) noexcept {

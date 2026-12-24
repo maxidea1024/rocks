@@ -8,18 +8,61 @@ using Choice = SkyCarrierGraphicsChoice;
 using Option = SkyCarrierGraphicsOption;
 using Tab = SkyCarrierGraphicsTab;
 
-// 화면이다.
+// 여러 옵션을 한 번에 정하는 품질 묶음이다. High는 데모가 시작할 때의 값이다. 묶음을 고른 뒤 바꾼
+// 줄은 묶음보다 우선한다.
+constexpr Choice Presets[] = {
+    {"Low", "render.ssr.quality=1 render.shadow.quality=2 render.shadow.csm.max_resolution=1024 "
+            "render.shadow.max_resolution=1024 render.shadow.csm.max_cascades=2 "
+            "render.shadow.distance_scale=0.75 "
+            "render.volumetric_cloud.view_ray_sample_max_count=192 "
+            "render.volumetric_render_target.mode=0 render.volumetric_cloud.shadow_map=1 "
+            "render.volumetric_cloud.shadow_map.max_resolution=512 render.light_shaft.quality=1 "
+            "render.light_shaft.downsample_factor=4 render.lens_flare.quality=1 "
+            "render.motion_blur.quality=1 render.depth_of_field.quality=1 render.max_anisotropy=2 "
+            "render.contact_shadows=0"},
+    {"Medium", "render.ssr.quality=2 render.shadow.quality=3 render.shadow.csm.max_resolution=1024 "
+               "render.shadow.max_resolution=1024 render.shadow.csm.max_cascades=3 "
+               "render.shadow.distance_scale=1 "
+               "render.volumetric_cloud.view_ray_sample_max_count=384 "
+               "render.volumetric_render_target.mode=0 render.volumetric_cloud.shadow_map=1 "
+               "render.volumetric_cloud.shadow_map.max_resolution=512 render.light_shaft.quality=1 "
+               "render.light_shaft.downsample_factor=2 render.lens_flare.quality=2 "
+               "render.motion_blur.quality=3 render.depth_of_field.quality=2 "
+               "render.max_anisotropy=4 render.contact_shadows=1"},
+    {"High", "render.ssr.quality=3 render.shadow.quality=5 render.shadow.csm.max_resolution=2048 "
+             "render.shadow.max_resolution=2048 render.shadow.csm.max_cascades=4 "
+             "render.shadow.distance_scale=1 "
+             "render.volumetric_cloud.view_ray_sample_max_count=768 "
+             "render.volumetric_render_target.mode=0 render.volumetric_cloud.shadow_map=1 "
+             "render.volumetric_cloud.shadow_map.max_resolution=2048 render.light_shaft.quality=1 "
+             "render.light_shaft.downsample_factor=2 render.lens_flare.quality=2 "
+             "render.motion_blur.quality=4 render.depth_of_field.quality=2 render.max_anisotropy=4 "
+             "render.contact_shadows=1"},
+    {"Ultra", "render.ssr.quality=4 render.shadow.quality=5 render.shadow.csm.max_resolution=4096 "
+              "render.shadow.max_resolution=4096 render.shadow.csm.max_cascades=4 "
+              "render.shadow.distance_scale=1.5 "
+              "render.volumetric_cloud.view_ray_sample_max_count=1536 "
+              "render.volumetric_render_target.mode=1 render.volumetric_cloud.shadow_map=1 "
+              "render.volumetric_cloud.shadow_map.max_resolution=2048 render.light_shaft.quality=1 "
+              "render.light_shaft.downsample_factor=1 render.lens_flare.quality=3 "
+              "render.motion_blur.quality=4 render.depth_of_field.quality=4 "
+              "render.max_anisotropy=16 render.contact_shadows=1"}};
+
+// 화면이다. 크기를 고르면 창 모드가 된다: 테두리 없는 전체 화면은 늘 모니터 크기다.
 constexpr Choice WindowModes[] = {{"Borderless", "window.mode=1"}, {"Windowed", "window.mode=0"}};
-constexpr Choice WindowSizes[] = {
-    {"1280 x 720", "window.size=1280x720"},   {"1600 x 900", "window.size=1600x900"},
-    {"1920 x 1080", "window.size=1920x1080"}, {"2560 x 1080", "window.size=2560x1080"},
-    {"2560 x 1440", "window.size=2560x1440"}, {"3440 x 1440", "window.size=3440x1440"},
-    {"3840 x 2160", "window.size=3840x2160"}};
+constexpr Choice WindowSizes[] = {{"1280 x 720", "window.mode=0 window.size=1280x720"},
+                                  {"1600 x 900", "window.mode=0 window.size=1600x900"},
+                                  {"1920 x 1080", "window.mode=0 window.size=1920x1080"},
+                                  {"2560 x 1080", "window.mode=0 window.size=2560x1080"},
+                                  {"2560 x 1440", "window.mode=0 window.size=2560x1440"},
+                                  {"3440 x 1440", "window.mode=0 window.size=3440x1440"},
+                                  {"3840 x 2160", "window.mode=0 window.size=3840x2160"}};
 constexpr Choice VerticalSync[] = {{"Off", "window.vsync=0"}, {"On", "window.vsync=1"}};
 constexpr Choice FrameLimits[] = {
     {"30", "window.frame_limit=30"},   {"60", "window.frame_limit=60"},
     {"120", "window.frame_limit=120"}, {"144", "window.frame_limit=144"},
     {"240", "window.frame_limit=240"}, {"Unlimited", "window.frame_limit=0"}};
+constexpr Choice FrameRateLabel[] = {{"Off", "window.show_rate=0"}, {"On", "window.show_rate=1"}};
 constexpr Choice HdrOutput[] = {{"Off", "render.hdr.enable=0"}, {"On", "render.hdr.enable=1"}};
 constexpr Choice Brightness[] = {
     {"-3", "render.display.gamma=1.9"}, {"-2", "render.display.gamma=2.0"},
@@ -28,80 +71,99 @@ constexpr Choice Brightness[] = {
     {"+3", "render.display.gamma=2.5"}};
 
 // 배율과 안티에일리어싱이다.
-constexpr Choice Upscalers[] = {{"Built-in", "render.temporal_upscaler=0"},
-                                {"AMD FSR", "render.temporal_upscaler=1"},
-                                {"NVIDIA DLSS", "render.temporal_upscaler=2"},
-                                {"Intel XeSS", "render.temporal_upscaler=3"}};
-constexpr Choice UpscalerQualities[] = {
-    {"Render Scale", "render.upscaler_quality=0"}, {"Native AA", "render.upscaler_quality=1"},
-    {"Quality", "render.upscaler_quality=2"},      {"Balanced", "render.upscaler_quality=3"},
-    {"Performance", "render.upscaler_quality=4"},  {"Ultra Performance", "render.upscaler_quality=5"}};
+constexpr const char* UpscalerCompanions =
+    "render.upscaler_quality=2 render.anti_aliasing.method=2";
+constexpr Choice Upscalers[] = {
+    {"Built-in", "render.temporal_upscaler=0", "render.upscaler_quality=0"},
+    {"AMD FSR", "render.temporal_upscaler=1", UpscalerCompanions},
+    {"NVIDIA DLSS", "render.temporal_upscaler=2", UpscalerCompanions},
+    {"Intel XeSS", "render.temporal_upscaler=3", UpscalerCompanions}};
+constexpr Choice UpscalerQualities[] = {{"Render Scale", "render.upscaler_quality=0"},
+                                        {"Native AA", "render.upscaler_quality=1"},
+                                        {"Quality", "render.upscaler_quality=2"},
+                                        {"Balanced", "render.upscaler_quality=3"},
+                                        {"Performance", "render.upscaler_quality=4"},
+                                        {"Ultra Performance", "render.upscaler_quality=5"}};
 constexpr Choice RenderScales[] = {
     {"Auto", "render.screen_percentage=0"},    {"50 %", "render.screen_percentage=50"},
     {"58 %", "render.screen_percentage=58"},   {"67 %", "render.screen_percentage=67"},
     {"77 %", "render.screen_percentage=77"},   {"85 %", "render.screen_percentage=85"},
     {"100 %", "render.screen_percentage=100"}, {"125 %", "render.screen_percentage=125"},
     {"150 %", "render.screen_percentage=150"}, {"200 %", "render.screen_percentage=200"}};
-constexpr Choice FsrSharpness[] = {
-    {"Off", "render.fsr.sharpness=0"},     {"25 %", "render.fsr.sharpness=0.25"},
-    {"50 %", "render.fsr.sharpness=0.5"},  {"75 %", "render.fsr.sharpness=0.75"},
-    {"100 %", "render.fsr.sharpness=1.0"}};
+constexpr Choice FsrSharpness[] = {{"Off", "render.fsr.sharpness=0"},
+                                   {"25 %", "render.fsr.sharpness=0.25"},
+                                   {"50 %", "render.fsr.sharpness=0.5"},
+                                   {"75 %", "render.fsr.sharpness=0.75"},
+                                   {"100 %", "render.fsr.sharpness=1.0"}};
 constexpr Choice AntiAliasing[] = {{"Off", "render.anti_aliasing.method=0"},
                                    {"FXAA", "render.anti_aliasing.method=1"},
                                    {"SMAA", "render.anti_aliasing.method=5"},
                                    {"Temporal", "render.anti_aliasing.method=2"}};
-constexpr Choice SmaaQualities[] = {
-    {"Low", "render.smaa.quality=0"},  {"Medium", "render.smaa.quality=1"},
-    {"High", "render.smaa.quality=2"}, {"Ultra", "render.smaa.quality=3"}};
+constexpr Choice SmaaQualities[] = {{"Low", "render.smaa.quality=0"},
+                                    {"Medium", "render.smaa.quality=1"},
+                                    {"High", "render.smaa.quality=2"},
+                                    {"Ultra", "render.smaa.quality=3"}};
 constexpr Choice TemporalUpsampling[] = {{"Off", "render.temporal_aa.upsampling=0"},
                                          {"On", "render.temporal_aa.upsampling=1"}};
 
-// 빛이다. SVOTI의 integration mode는 1이 확산, 2가 확산과 반사다(0은 가려짐만 그린다).
+// 빛이다. SVOTI의 integration mode는 1이 확산, 2가 확산과 반사다(0은 가려짐만 그린다). 이 장면의
+// 조명판은 광원을 따로 두었으므로 발광은 1배로 넣는다.
 constexpr Choice GlobalIllumination[] = {
     {"Off", "post.gi=0"},
     {"SVOTI Occlusion", "post.gi=1 render.voxel_gi.integration_mode=0"},
-    {"SVOTI Diffuse", "post.gi=1 render.voxel_gi.integration_mode=1"},
-    {"SVOTI Diffuse + Specular", "post.gi=1 render.voxel_gi.integration_mode=2"}};
+    {"SVOTI Diffuse",
+     "post.gi=1 render.voxel_gi.integration_mode=1 render.voxel_gi.relight_budget=64 "
+     "render.voxel_gi.emissive_multiplier=1"},
+    {"SVOTI Diffuse + Specular",
+     "post.gi=1 render.voxel_gi.integration_mode=2 render.voxel_gi.relight_budget=64 "
+     "render.voxel_gi.emissive_multiplier=1"}};
+// 가장 촘촘한 voxel은 단계를 하나 더해 같은 거리를 덮는다.
 constexpr Choice VoxelSizes[] = {
-    {"Low (100 cm)", "render.voxel_gi.min_voxel_size=100"},
-    {"Medium (50 cm)", "render.voxel_gi.min_voxel_size=50"},
-    {"High (25 cm)", "render.voxel_gi.min_voxel_size=25"}};
+    {"Low (100 cm)", "render.voxel_gi.min_voxel_size=100 render.voxel_gi.levels=4"},
+    {"Medium (50 cm)", "render.voxel_gi.min_voxel_size=50 render.voxel_gi.levels=4"},
+    {"High (25 cm)", "render.voxel_gi.min_voxel_size=25 render.voxel_gi.levels=5"}};
 constexpr Choice VoxelReach[] = {{"12 m", "render.voxel_gi.cone_max_length=1200"},
                                  {"25 m", "render.voxel_gi.cone_max_length=2500"},
                                  {"50 m", "render.voxel_gi.cone_max_length=5000"},
                                  {"100 m", "render.voxel_gi.cone_max_length=10000"}};
-constexpr Choice VoxelBounces[] = {
-    {"0", "render.voxel_gi.bounces=0"}, {"1", "render.voxel_gi.bounces=1"},
-    {"2", "render.voxel_gi.bounces=2"}, {"3", "render.voxel_gi.bounces=3"}};
-constexpr Choice Reflections[] = {
-    {"Off", "render.ssr.quality=0"},  {"Low", "render.ssr.quality=1"},
-    {"Medium", "render.ssr.quality=2"}, {"High", "render.ssr.quality=3"},
-    {"Ultra", "render.ssr.quality=4"}};
+constexpr Choice VoxelBounces[] = {{"0", "render.voxel_gi.bounces=0"},
+                                   {"1", "render.voxel_gi.bounces=1"},
+                                   {"2", "render.voxel_gi.bounces=2"},
+                                   {"3", "render.voxel_gi.bounces=3"}};
+constexpr Choice Reflections[] = {{"Off", "render.ssr.quality=0"},
+                                  {"Low", "render.ssr.quality=1"},
+                                  {"Medium", "render.ssr.quality=2"},
+                                  {"High", "render.ssr.quality=3"},
+                                  {"Ultra", "render.ssr.quality=4"}};
 constexpr Choice AmbientOcclusion[] = {{"Off", "post.ao=0"},
                                        {"50 %", "post.ao=0.35"},
                                        {"100 %", "post.ao=0.7"},
                                        {"140 %", "post.ao=1"}};
-constexpr Choice ShadowFilters[] = {
-    {"Off", "render.shadow.quality=0"},      {"Hard", "render.shadow.quality=1"},
-    {"Bilinear", "render.shadow.quality=2"}, {"Soft 3x3", "render.shadow.quality=3"},
-    {"Soft 5x5", "render.shadow.quality=5"}};
+constexpr Choice ShadowFilters[] = {{"Off", "render.shadow.quality=0"},
+                                    {"Hard", "render.shadow.quality=1"},
+                                    {"Bilinear", "render.shadow.quality=2"},
+                                    {"Soft 3x3", "render.shadow.quality=3"},
+                                    {"Soft 5x5", "render.shadow.quality=5"}};
 constexpr Choice ShadowResolutions[] = {
     {"512", "render.shadow.csm.max_resolution=512 render.shadow.max_resolution=512"},
     {"1024", "render.shadow.csm.max_resolution=1024 render.shadow.max_resolution=1024"},
     {"2048", "render.shadow.csm.max_resolution=2048 render.shadow.max_resolution=2048"},
     {"4096", "render.shadow.csm.max_resolution=4096 render.shadow.max_resolution=4096"}};
-constexpr Choice ShadowCascades[] = {
-    {"1", "render.shadow.csm.max_cascades=1"}, {"2", "render.shadow.csm.max_cascades=2"},
-    {"3", "render.shadow.csm.max_cascades=3"}, {"4", "render.shadow.csm.max_cascades=4"}};
-constexpr Choice ShadowDistances[] = {
-    {"50 %", "render.shadow.distance_scale=0.5"},  {"75 %", "render.shadow.distance_scale=0.75"},
-    {"100 %", "render.shadow.distance_scale=1"},   {"150 %", "render.shadow.distance_scale=1.5"},
-    {"200 %", "render.shadow.distance_scale=2"}};
+constexpr Choice ShadowCascades[] = {{"1", "render.shadow.csm.max_cascades=1"},
+                                     {"2", "render.shadow.csm.max_cascades=2"},
+                                     {"3", "render.shadow.csm.max_cascades=3"},
+                                     {"4", "render.shadow.csm.max_cascades=4"}};
+constexpr Choice ShadowDistances[] = {{"50 %", "render.shadow.distance_scale=0.5"},
+                                      {"75 %", "render.shadow.distance_scale=0.75"},
+                                      {"100 %", "render.shadow.distance_scale=1"},
+                                      {"150 %", "render.shadow.distance_scale=1.5"},
+                                      {"200 %", "render.shadow.distance_scale=2"}};
 constexpr Choice ContactShadows[] = {{"Off", "render.contact_shadows=0"},
                                      {"On", "render.contact_shadows=1"}};
 
 // 하늘이다.
-constexpr Choice Clouds[] = {{"Off", "render.volumetric_cloud=0"}, {"On", "render.volumetric_cloud=1"}};
+constexpr Choice Clouds[] = {{"Off", "render.volumetric_cloud=0"},
+                             {"On", "render.volumetric_cloud=1"}};
 constexpr Choice CloudSamples[] = {
     {"Low", "render.volumetric_cloud.view_ray_sample_max_count=192"},
     {"Medium", "render.volumetric_cloud.view_ray_sample_max_count=384"},
@@ -119,14 +181,17 @@ constexpr Choice CloudShadows[] = {
              "render.volumetric_cloud.shadow_map.max_resolution=2048"}};
 constexpr Choice VolumetricFog[] = {
     {"Off", "render.volumetric_fog=0"},
-    {"Low", "render.volumetric_fog=1 render.volumetric_fog.grid_pixel_size=16 "
-            "render.volumetric_fog.grid_size_z=64"},
+    {"Low", "render.volumetric_fog=1 render.volumetric_fog.grid_pixel_size=32 "
+            "render.volumetric_fog.grid_size_z=32"},
+    {"Medium", "render.volumetric_fog=1 render.volumetric_fog.grid_pixel_size=16 "
+               "render.volumetric_fog.grid_size_z=64"},
     {"High", "render.volumetric_fog=1 render.volumetric_fog.grid_pixel_size=8 "
              "render.volumetric_fog.grid_size_z=128"}};
 constexpr Choice LightShafts[] = {
     {"Off", "render.light_shaft.quality=0"},
     {"Low", "render.light_shaft.quality=1 render.light_shaft.downsample_factor=4"},
-    {"High", "render.light_shaft.quality=1 render.light_shaft.downsample_factor=2"}};
+    {"High", "render.light_shaft.quality=1 render.light_shaft.downsample_factor=2"},
+    {"Ultra", "render.light_shaft.quality=1 render.light_shaft.downsample_factor=1"}};
 constexpr Choice TranslucentLight[] = {{"Off", "render.translucency_lighting_volume=0"},
                                        {"On", "render.translucency_lighting_volume=1"}};
 
@@ -135,17 +200,20 @@ constexpr Choice Bloom[] = {{"Off", "post.bloom=0"},
                             {"50 %", "post.bloom=0.3375"},
                             {"100 %", "post.bloom=0.675"},
                             {"150 %", "post.bloom=1.0125"}};
-constexpr Choice LensFlares[] = {
-    {"Off", "render.lens_flare.quality=0"},    {"Low", "render.lens_flare.quality=1"},
-    {"Medium", "render.lens_flare.quality=2"}, {"High", "render.lens_flare.quality=3"}};
-constexpr Choice MotionBlur[] = {
-    {"Off", "render.motion_blur.quality=0"},    {"Low", "render.motion_blur.quality=1"},
-    {"Medium", "render.motion_blur.quality=2"}, {"High", "render.motion_blur.quality=3"},
-    {"Ultra", "render.motion_blur.quality=4"}};
-constexpr Choice DepthOfField[] = {
-    {"Off", "render.depth_of_field.quality=0"},  {"Low", "render.depth_of_field.quality=1"},
-    {"Medium", "render.depth_of_field.quality=2"}, {"High", "render.depth_of_field.quality=3"},
-    {"Ultra", "render.depth_of_field.quality=4"}};
+constexpr Choice LensFlares[] = {{"Off", "render.lens_flare.quality=0"},
+                                 {"Low", "render.lens_flare.quality=1"},
+                                 {"Medium", "render.lens_flare.quality=2"},
+                                 {"High", "render.lens_flare.quality=3"}};
+constexpr Choice MotionBlur[] = {{"Off", "render.motion_blur.quality=0"},
+                                 {"Low", "render.motion_blur.quality=1"},
+                                 {"Medium", "render.motion_blur.quality=2"},
+                                 {"High", "render.motion_blur.quality=3"},
+                                 {"Ultra", "render.motion_blur.quality=4"}};
+constexpr Choice DepthOfField[] = {{"Off", "render.depth_of_field.quality=0"},
+                                   {"Low", "render.depth_of_field.quality=1"},
+                                   {"Medium", "render.depth_of_field.quality=2"},
+                                   {"High", "render.depth_of_field.quality=3"},
+                                   {"Ultra", "render.depth_of_field.quality=4"}};
 constexpr Choice FilmGrain[] = {
     {"Off", "post.grain=0"}, {"Low", "post.grain=0.2"}, {"High", "post.grain=0.5"}};
 constexpr Choice Fringe[] = {
@@ -156,14 +224,16 @@ constexpr Choice AutoExposure[] = {{"Basic", "render.eye_adaptation_quality=1"},
                                    {"Histogram", "render.eye_adaptation_quality=2"}};
 
 // 세밀함이다.
-constexpr Choice Anisotropy[] = {
-    {"Off", "render.max_anisotropy=1"}, {"2x", "render.max_anisotropy=2"},
-    {"4x", "render.max_anisotropy=4"},  {"8x", "render.max_anisotropy=8"},
-    {"16x", "render.max_anisotropy=16"}};
-constexpr Choice ViewDistances[] = {
-    {"50 %", "render.view_distance_scale=0.5"},  {"75 %", "render.view_distance_scale=0.75"},
-    {"100 %", "render.view_distance_scale=1"},   {"150 %", "render.view_distance_scale=1.5"},
-    {"200 %", "render.view_distance_scale=2"}};
+constexpr Choice Anisotropy[] = {{"Off", "render.max_anisotropy=1"},
+                                 {"2x", "render.max_anisotropy=2"},
+                                 {"4x", "render.max_anisotropy=4"},
+                                 {"8x", "render.max_anisotropy=8"},
+                                 {"16x", "render.max_anisotropy=16"}};
+constexpr Choice ViewDistances[] = {{"50 %", "render.view_distance_scale=0.5"},
+                                    {"75 %", "render.view_distance_scale=0.75"},
+                                    {"100 %", "render.view_distance_scale=1"},
+                                    {"150 %", "render.view_distance_scale=1.5"},
+                                    {"200 %", "render.view_distance_scale=2"}};
 constexpr Choice Occlusion[] = {{"Off", "render.occlusion=0"}, {"On", "render.occlusion=1"}};
 constexpr Choice Subsurface[] = {
     {"Off", "render.subsurface.enable=0"},
@@ -173,19 +243,22 @@ constexpr Choice RoughRefraction[] = {{"Off", "render.refraction.blur=0"},
                                       {"On", "render.refraction.blur=1"}};
 
 constexpr Option Options[] = {
+    {Tab::Display, "Quality Preset", "Sets shadows, clouds, reflections and effects together.",
+     Presets},
     {Tab::Display, "Window Mode", "Borderless covers the whole monitor at its own resolution.",
      WindowModes},
-    {Tab::Display, "Resolution", "Size of the window. Used in windowed mode only.", WindowSizes},
+    {Tab::Display, "Resolution",
+     "Picking a size switches to a window. Borderless uses the monitor size.", WindowSizes},
     {Tab::Display, "Vertical Sync", "Waits for the monitor. Turn it off to measure speed.",
      VerticalSync},
     {Tab::Display, "Frame Rate Limit", "Highest number of frames per second.", FrameLimits},
+    {Tab::Display, "Show Frame Rate", "Keeps the frame rate on the screen.", FrameRateLabel},
     {Tab::Display, "HDR Output", "Needs a monitor with HDR turned on in Windows.", HdrOutput},
     {Tab::Display, "Brightness", "Brightness of the final picture.", Brightness},
 
-    {Tab::Scaling, "Upscaler", "Rebuilds the full picture from fewer pixels. Needs Temporal AA.",
-     Upscalers},
-    {Tab::Scaling, "Upscaler Quality", "Render Scale uses the percentage below.",
-     UpscalerQualities},
+    {Tab::Scaling, "Upscaler", "Rebuilds the full picture from fewer pixels.", Upscalers},
+    {Tab::Scaling, "Upscaler Quality",
+     "For FSR, DLSS and XeSS. Render Scale uses the percentage below.", UpscalerQualities},
     {Tab::Scaling, "Render Scale", "Size of the rendered picture. Auto follows the output size.",
      RenderScales},
     {Tab::Scaling, "FSR Sharpness", "Sharpening after AMD FSR.", FsrSharpness},
@@ -204,8 +277,7 @@ constexpr Option Options[] = {
     {Tab::Lighting, "Ambient Occlusion", "Darkens corners and gaps.", AmbientOcclusion},
     {Tab::Lighting, "Shadow Filter", "Softness of shadow edges.", ShadowFilters},
     {Tab::Lighting, "Shadow Resolution", "Detail of shadows.", ShadowResolutions},
-    {Tab::Lighting, "Shadow Cascades", "Steps of detail in the shadow of the sun.",
-     ShadowCascades},
+    {Tab::Lighting, "Shadow Cascades", "Steps of detail in the shadow of the sun.", ShadowCascades},
     {Tab::Lighting, "Shadow Distance", "How far the sun casts shadows.", ShadowDistances},
     {Tab::Lighting, "Contact Shadows", "Fine shadows where things touch.", ContactShadows},
 
@@ -231,8 +303,9 @@ constexpr Option Options[] = {
     {Tab::Detail, "View Distance", "How far small things are drawn.", ViewDistances},
     {Tab::Detail, "Occlusion Culling", "Skips things that are hidden.", Occlusion},
     {Tab::Detail, "Subsurface Scattering", "Light inside skin and wax.", Subsurface},
-    {Tab::Detail, "Rough Refraction", "Blurs what is seen through rough glass.",
-     RoughRefraction}};
+    {Tab::Detail, "Rough Refraction", "Blurs what is seen through rough glass.", RoughRefraction}};
+
+static_assert(sizeof(Options) / sizeof(Options[0]) == SkyCarrierGraphicsOptionCount);
 
 constexpr const char* TabNames[] = {"DISPLAY", "SCALING", "LIGHTING", "SKY", "EFFECTS", "DETAIL"};
 static_assert(sizeof(TabNames) / sizeof(TabNames[0]) == SkyCarrierGraphicsTabCount);
