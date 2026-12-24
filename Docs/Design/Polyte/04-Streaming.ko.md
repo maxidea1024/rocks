@@ -7,7 +7,8 @@
 | `PolytePages` | 스트리밍 page 자리 + 루트 page 자리. raw 버퍼 | `render.polyte.streaming.pool_mb`(기본 512) + 루트. 합은 장치의 `storageBufferBytes`를 넘지 못한다. 넘으면 스트리밍 자리를 줄이고 Info를 낸다 |
 | `PolyteHierarchy` | 모든 메시의 계층 노드 | 필요에 따라 자란다 |
 | `PolyteMeshes` | 메시마다 계층 시작, 루트 page 시작, 위치 정밀도, 머티리얼 수 | 필요에 따라 자란다 |
-| `PolytePageRanges` | 잎의 page 범위 표(범위가 여럿일 때) | 필요에 따라 자란다 |
+
+한 묶음의 조각은 이어진 page에 있으므로 잎 칸 하나가 page 범위를 바로 적는다. 범위 표는 두지 않는다.
 
 등록은 렌더 lane의 `RenderPolyteTable`이 한다. 메시 하나를 등록하면 계층 칸·루트 page 자리를 `ElementRangeAllocator`로 받고 루트 page를 올린다. 해제한 자리는 그 자리를 읽던 프레임이 GPU에서 끝난 뒤 다시 쓴다.
 

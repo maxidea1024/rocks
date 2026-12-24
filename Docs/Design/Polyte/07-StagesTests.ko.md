@@ -6,11 +6,11 @@
 |---|---|---|
 | PY1 | `MeshOptimizer`·`MeshReduction`. 축소 LOD(`MeshReductionSettings`)와 정점 cache·fetch 순서도 이 어댑터로 채운다 | — |
 | PY2 | cluster와 계층(2.3–2.5절), CPU 절단면 고르기 | PY1 |
-| PY3 | 인코딩·page·계층 노드·대체 메시·너겟·쿠킹 연결, 프로필 켬·끔 | PY2 |
+| PY3 | 인코딩·page·계층 노드·대체 메시·너겟·쿠킹 연결, 프로필 켬·끔(엔진 기본은 끔) | PY2 |
 | PY4 | `RenderPolyteTable`, 버퍼, 루트 page, 메시 등록·해제. 대체 경로 판정(1.3절) | PY3, PYR1 |
 | PY5 | 인스턴스·계층·cluster culling, 두 단계 HZB, 통계 readback | PY4 |
 | PY6 | 소프트웨어·하드웨어 래스터(고정 기능), visibility buffer, 깊이·velocity 내보내기, 시각화 Triangles·Clusters·Raster Mode | PY5 |
-| PY7 | bin 나누기, `PolyteVertexInput`, 셰이딩 compute, 섹션 상태, 정적 조명, Layered | PY6 |
+| PY7 | bin 나누기, `PolyteVertexInput`, 셰이딩 compute, 섹션 상태, 정적 조명, Layered. 끝나면 Windows 프로필의 `polyte`를 켠다 | PY6 |
 | PY8 | 머티리얼 래스터 bin: Masked, pixel depth offset, WPO와 거리 끔 | PY7 |
 | PY9 | 그림자, custom depth, 선택·집기, 카드 캡처, ISM | PY7 |
 | PY10 | page 스트리밍(4.2–4.5절), 화질 배율, 나머지 시각화·통계, 에디터(메시 편집기 Polyte 설정 적용·통계, view 메뉴), 품질 묶음 | PY9, PYR2 |
@@ -54,6 +54,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 | PYD9 | 정밀 충돌·거리장·카드는 원본 LOD 0에서 만든다 | UE의 정밀 충돌은 대체 메시를 쓴다. Rocks 쿠킹은 이미 원본에서 만들고 있고 더 정확하다. 이름 있는 차이다 |
 | PYD10 | 목록 용량은 작게 시작해 자란다 | 3 GiB 장치에서도 켤 수 있어야 한다 |
 | PYD11 | 섹션 상태는 머티리얼 표가 가진다 | 상태를 바꿔도 메시를 다시 올리지 않는다. 물리·편집기 세션 요구(섹션 숨김)를 만족한다 |
+| PYD12 | Ignis는 대체 메시가 아니라 원래 LOD 0으로 굽는다 | 화면의 Polyte 표면이 원본과 1픽셀 안에서 같다. 줄인 메시로 구우면 틈과 그림자 어긋남이 생긴다. 굽기는 이미 원본에서 LOD를 만들므로 더 할 일도 없다(RQ-IG7이 이것으로 끝난다). UE와 다른 이름 있는 차이다 |
 
 ## 7.4 선행 요구
 

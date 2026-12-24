@@ -47,7 +47,7 @@ UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileC
 | custom depth·stencil | 표시된 인스턴스만 view 하나로 다시 그려 옮긴다 |
 | 선택·집기 | visibility buffer의 cluster → 인스턴스 → 프리미티브로 푼다. 외곽선은 custom depth와 같은 방식 |
 | Radia 카드 캡처 | 카드마다 view 하나. 셰이딩은 캡처용 출력(albedo·법선·emissive) 변형. 카드 나눠 쓰기(RDD39)는 이때 넣는다 |
-| 거리장·물리·Ignis·내비게이션 | 3.5절의 원본 또는 대체 메시. Ignis는 대체 메시를 가림으로 넣는다(Ignis 14.8절 요청) |
+| 거리장·물리·Ignis·내비게이션 | 모두 원래 LOD 0에서 만든다(3.5절). Ignis도 원래 LOD 0을 가림으로 넣는다(PYD12) |
 | 정적 조명 | lightmap UV를 정점 속성으로 보간해 보통 경로와 같은 조명 데이터를 읽는다 |
 | 인스턴스 메시(ISM) | 인스턴스마다 GPU Scene 줄이 이미 있으므로 인스턴스 culling이 그대로 받는다 |
 | 반투명·하늘·안개·구름·후처리 | 장면 깊이만 읽으므로 바뀌는 것이 없다 |

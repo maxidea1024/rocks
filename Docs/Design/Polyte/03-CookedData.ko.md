@@ -2,15 +2,18 @@
 
 ## 3.1 담는 자리
 
-`StaticMeshRenderData`에 `polyte`(`StaticMeshPolyte`, 비어 있을 수 있음)를 더한다. 거리장·카드와 같은 방식이다.
+`StaticMesh`에 `polyte`(`StaticMeshPolyte`, 비어 있을 수 있음)를 둔다. 거리장·카드와 같은 자리, 같은 방식이다. 에디터 패키지에서는 늘 비어 있고 쿠킹이 채운다.
 
 | 부분 | 자리 | 내용 |
 |---|---|---|
-| 머리 | 렌더 데이터 안 | 버전, 계층 노드, 루트 page 묶음, page 테이블(파일 위치·크기·종속 page·cluster 수), 머티리얼 슬롯 목록, 위치 정밀도, UV 채널 수, 통계 |
-| 루트 page | 렌더 데이터 안 | 늘 상주하는 page. 루트 묶음부터 넓이 우선으로 채운다 |
-| 스트리밍 page | bulk 청크 | 요청할 때 읽는다. page마다 따로 압축한다(LZ4) |
+| 머리 | 반영 필드 | 위치 정밀도, 법선·tangent 비트 수, UV 채널 수, 색 유무, 섹션 수, 표마다의 개수, 계층 깊이, cluster 수와 삼각형 수(통계) |
+| `tables` | 패키지 안 bulk 하나 | page·조각·묶음 표, 종속 page, 부모 cluster, 계층 노드(3.3–3.4절) |
+| 루트 page | 패키지 안 bulk, page마다 하나 | 늘 상주하는 page. 루트 묶음부터 넓이 우선으로 채운다 |
+| 스트리밍 page | 옆 파일(sidecar) bulk, page마다 하나 | 요청할 때 읽는다 |
 
-Polyte가 없는 프로필(D3D11·GLES·서버)에는 쿠킹하지 않는다. 대상 프로필에 `polyte` 켬·끔을 둔다. Windows 기본은 켬이다.
+읽기는 두 단계로 검사한다. 로드 때 `ValidateStaticMeshPolyte`가 수와 크기를 본다. 내용은 쓰는 쪽이 열 때 본다: 표는 `PolyteTablesView::Open`, page는 `PolytePageView::Open`이다. 둘 다 모든 번호와 구간을 확인하므로 연 뒤의 읽기는 실패하지 않는다. 맞지 않으면 `CorruptData`다.
+
+장치가 없는 프로필(서버)에는 쿠킹하지 않는다. 대상 프로필의 `polyte`가 켬·끔이다. 엔진 기본값은 끔이다. 켜면 LOD 0이 줄인 대체 메시로 바뀌므로, 그리는 경로가 생기기 전(PY6–PY7)에 켜면 화면이 거칠어진다. PY7이 끝날 때 Windows 기본을 켠다. D3D11만 쓰는 프로필도 켤 이유가 없다.
 
 ## 3.2 cluster 인코딩
 
@@ -18,24 +21,28 @@ Polyte가 없는 프로필(D3D11·GLES·서버)에는 쿠킹하지 않는다. �
 
 | 값 | 격자 | 근거 |
 |---|---|---|
-| 위치 | 2^-p cm. p는 `positionPrecision`, 자동이면 cluster 모서리 평균 길이로 정한다. 축마다 21비트 이하, 넘으면 p를 낮춘다 | `ND` 위치 정밀도 -20–43 |
+| 위치 | 2^-p cm. p는 `positionPrecision`이고 자동이면 `max(4, 7 − round(평균 log2(상자 반 대각선)))`(가장 자세한 cluster의 평균)이다. 한 cluster가 축마다 21비트를 넘거나 32비트 정수를 벗어나면 메시 전체의 p를 1씩 낮춘다. −20에서도 안 되면 만들지 않는다(3.6절) | `ND` 위치 정밀도 -20–43 |
 | 법선 | octahedral, 축마다 `normalPrecision` 비트(자동 8) | `ND` 상한 15 |
 | tangent | `explicitTangents`일 때만. 법선 둘레 각 + 부호. 없으면 셰이딩에서 UV 기울기로 만든다 | `ND` 상한 12 |
 | UV | 부호·지수 5·가수 14비트의 작은 실수를 크기 순서가 유지되는 정수로 | `ND` |
 | 색 | 채널마다 8비트. cluster 안에서 모두 같으면 한 번만 | `ND` |
 
-색인은 삼각형마다 18비트다: 기준 정점 8비트와 두 차이 5비트씩. 정점은 처음 쓰는 순서로 번호를 다시 매기고, 삼각형의 세 정점이 32칸 창 안에 들도록 순서를 정한다. 들지 않으면 정점을 복제한다. 복제 때문에 정점이 256개를 넘으면 cluster를 둘로 나눈다. UE의 strip 인코딩(삼각형당 약 5비트 + 표)보다 크다(PYD6).
+색인은 삼각형마다 18비트다: 가장 작은 번호 8비트와 두 차이 5비트씩. 정점은 처음 쓰는 순서로 번호를 다시 매기고, 삼각형은 그때까지 쓴 가장 큰 번호에서 32칸 창 안의 정점만 쓴다. 정점 셰이더가 정점을 32칸 고리에 두고 다시 쓸 수 있는 조건이다. 창을 벗어난 정점은 복제한다. 인코더는 복제가 적은 삼각형 순서를 고른다. 복제 때문에 정점이 256개를 넘으면 cluster를 둘로 나눈다. UE의 strip 인코딩(삼각형당 약 5비트 + 표)보다 크다(PYD6).
 
-cluster 머리는 float4 8개(128 byte)다: 개수·비트 수·offset, 위치 최솟값, LOD 구, 상자, LOD 오차와 모서리 길이(half 2개), 머티리얼 범위, 플래그. 정확한 비트 배치는 `Engine/Shaders/Shared/PolyteLayout.h` 하나가 정하고 C++ 인코더·디코더와 셰이더가 함께 쓴다. 디코더가 C++에도 있으므로 GPU 없이 왕복을 시험한다.
+cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위치 최솟값, LOD 구, 상자, LOD 오차와 모서리 길이(half 2개), 섹션 구간, 플래그, 묶음 번호. half로 적는 오차는 올림이다(작게 적으면 거친 cluster를 너무 일찍 고른다). 정확한 비트 배치는 `Engine/Shaders/Shared/PolyteLayout.h` 하나가 정하고 C++ 인코더·디코더와 셰이더가 함께 쓴다. 디코더가 C++에도 있으므로 GPU 없이 왕복을 시험한다.
 
-머티리얼 범위가 3개 이하이면 머리에 바로 적고, 넘으면 page 안 표를 가리킨다.
+섹션 구간이 3개 이하이고 섹션 번호가 1023 이하이면 머리에 바로 적고, 아니면 page 안 표를 가리킨다. cluster는 머티리얼이 아니라 섹션 번호를 가진다. 섹션 상태와 머티리얼은 실행할 때 표에서 찾는다(6.3절).
+
+시험 메시로 잰 크기는 가장 자세한 단계의 삼각형 하나에 16–19 byte(계층 전체 포함, UV 하나, tangent 없음)이고 page는 98%쯤 찬다. 서로 떨어진 카드 묶음은 38 byte다.
 
 ## 3.3 page
 
-- 루트 page 32 KiB, 스트리밍 page 128 KiB다. 단위는 GPU에 올라간 크기다.
+- 루트 page 32 KiB, 스트리밍 page 128 KiB다. 단위는 GPU에 올라간 크기다. 빈 끝은 저장하지 않는다.
 - 한 묶음의 cluster는 한 page나 이어진 page들에 놓는다. 나뉜 조각은 묶음마다 32개 이하다.
 - 가까운 묶음끼리 같은 page에 놓는다. 순서는 단계, 그다음 Morton 순서다.
-- page 테이블은 page마다 종속 page 목록을 가진다. 어떤 묶음을 그리려면 그 묶음의 부모가 든 page가 먼저 있어야 한다.
+- page 표는 page마다 cluster 수, 든 조각의 구간, 종속 page의 구간이다. 어떤 묶음을 그리려면 그 묶음의 부모가 든 page가 먼저 있어야 하므로 종속은 늘 앞 번호다. 루트 page는 적지 않는다.
+- 조각 표는 조각마다 묶음, page, page 안 cluster 구간, 계층의 잎 칸이다. page 하나가 올라오면 채울 칸을 바로 안다.
+- 묶음 표는 묶음마다 조각의 구간과 부모 cluster의 자리(`page << 12 | page 안 번호`)다. 조각이 모두 올라오면 부모의 "지금은 잎" 표시를 지운다(4.4절).
 - 디스크 형식과 GPU 형식이 같다. UE는 디스크에서 더 줄인 형식을 GPU가 풀어 쓰지만(`NS/NaniteTranscode.usf`), Rocks는 일반 압축만 한다(PYD7).
 
 ## 3.4 계층 노드
@@ -51,20 +58,40 @@ cluster 머리는 float4 8개(128 byte)다: 개수·비트 수·offset, 위치 �
 
 ## 3.5 대체 메시
 
-보통 메시 경로·물리·Ignis·내비게이션·거리장이 쓰는 메시다. `fallbackTarget`에 따라 만든다.
+보통 메시 경로가 그리는 메시다(1.3절). `fallbackTarget`에 따라 만든다.
 
 | 값 | 동작 |
 |---|---|
 | `Auto` | 상대 오차 1(UE 기본) |
-| `PercentTriangles` | `fallbackPercentTriangles` |
+| `PercentTriangles` | `fallbackPercentTriangles`. 1이면 줄이지 않는다 |
 | `RelativeError` | `fallbackRelativeError`. 0이면 줄이지 않는다 |
 
-상대 오차의 기준 길이는 `sqrt(min(2 · 표면적, 상자 겉넓이)) / 100`이다. 하한은 삼각형 64개다. 계층에서 목표보다 4096개쯤 많은 절단면을 꺼낸 뒤 마지막으로 한 번 더 줄인다(`NB/NaniteBuilder.cpp:407–460`).
+상대 오차의 기준 길이는 `sqrt(min(2 · 표면적, 상자 겉넓이)) / 100`이다. 하한은 삼각형 64개다. 계층에서 목표보다 4096개쯤 많은 절단면을 꺼낸 뒤 마지막으로 한 번 더 줄인다(`NB/NaniteBuilder.cpp:407–460`). 줄이지 않는 설정이면 LOD 0은 원본 그대로다.
 
-결과는 LOD 0 자리에 들어간다. 원본 메시에 사람이 만든 LOD가 더 있으면 LOD 1부터 그대로 둔다. 따라서 Polyte를 켠 메시의 LOD 0은 원본과 다르다. 원본 그대로가 필요한 소비자는 이미 쿠킹 때 원본에서 따로 만든다: 거리장(37.5a절)·카드(37.5e절)·정밀 충돌은 대체 메시가 아니라 LOD 0 원본을 입력으로 받는다. 이 순서를 지키도록 `StaticMeshCook`은 그 셋을 대체 메시로 바꾸기 전에 만든다.
+- 섹션의 수와 차례는 원본과 같다. 삼각형이 모두 없어진 섹션은 0개로 남는다. 그래서 섹션 번호를 쓰는 설정과 6.3절의 상태가 두 표현에서 같다.
+- tangent를 저장하지 않는 메시는 줄인 뒤 MikkTSpace로 다시 구한다. 꼭짓점마다 다르면 정점을 나눈다. UE는 나누지 않는다. 그러면 UV가 거울처럼 접히는 경계에서 한쪽 tangent가 틀린다(이름 있는 차이).
+- `shapePreservation`이 `PreserveArea`이면 열린 테두리를 넓혀 넓이를 지킨다(2.4절과 같은 규칙).
+
+결과는 LOD 0 자리에 들어간다. LOD 1부터와 화면 크기, 상자는 그대로다. 원본이 필요한 소비자는 원래 LOD 0에서 만든다: 거리장(37.5a절), 카드(37.5e절), 정밀 충돌, Ignis 굽기(PYD9·PYD12).
 
 `generateFallback`이 `PlatformDefault`이고 대상 프로필이 Polyte 전용이라고 해도 Rocks는 대체 메시를 늘 만든다(PYD8).
 
-## 3.6 너겟
+## 3.6 쿠킹 단계와 너겟
 
-Polyte 결과는 메시 렌더 데이터와 따로 담는다: bucket `NuggetBucketPolyte`. 키는 LOD 0 빌드 결과 해시, 섹션별 머티리얼 번호, `VirtualGeometrySettings` 전체, `PolyteBuildVersion`이다. 머티리얼 교체로는 다시 빌드하지 않는다. 형식을 올리면 `StaticMeshBuildVersion`이 아니라 `PolyteBuildVersion`만 올린다.
+정적 메시 쿠킹의 4b단계다. 거리장·카드 다음, 화면 크기 앞이다. 프로필의 `polyte`와 메시의 `virtualGeometry.enabled`가 모두 참일 때만 한다.
+
+1. LOD 0 빌드 결과(정점 순서를 바꾸기 전)를 입력으로 받는다. LOD 너겟이 적중해 빌드 결과가 없고 Polyte 너겟이 미적중이면 LOD 0만 다시 빌드한다.
+2. 계층을 만들고, `keepPercentTriangles`·`trimRelativeError`가 정하면 자르고, 인코딩하고, 대체 메시를 만든다.
+3. 대체 메시는 LOD 0과 같은 정점 순서·패킹 단계를 지난다.
+
+너겟은 메시 렌더 데이터와 따로 둔다: bucket `polyte`. 값은 머리, 표, 모든 page, 대체 메시(있을 때)다. 적중한 값도 로드 검증과 `Open` 둘을 모두 지나야 쓴다. 키는 LOD 0의 입력(원본 정체성, 빌드 설정, 섹션 정보, 슬롯 이름, 빌드 규칙의 버전들), 색 형식, 결과를 바꾸는 `VirtualGeometrySettings` 값, `PolyteBuildVersion`, page 배치 버전이다. 머티리얼 교체로는 다시 빌드하지 않는다.
+
+만들 수 없는 메시는 오류가 아니다. 경고를 내고 보통 메시로 쿠킹한다.
+
+| 경고 | 경우 |
+|---|---|
+| `PolyteTooManyMaterials` | 한 cluster에 섹션이 64개를 넘는다 |
+| `PolyteTooLarge` | page나 노드가 65536개를 넘거나(0), 위치를 격자에 담을 수 없다(1) |
+| `PolyteUnreducible` | 가장 거친 단계에 cluster가 64개보다 많이 남았다. 만들기는 한다. 떨어진 조각이 많아 멀리서도 비싸다 |
+
+`shapePreservation`이 `Voxelize`이면 아직 `PreserveArea`로 만들고 로그에 남긴다(PY11+).
