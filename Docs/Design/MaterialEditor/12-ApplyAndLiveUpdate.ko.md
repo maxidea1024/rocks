@@ -80,7 +80,7 @@ EditorFramework에 둔다. 편집기는 `AssetEditorArgs::appliedEdits`로 받�
 
 #### 되돌리기
 
-적용한 상태를 `TransactionHistory`의 객체 사본으로 쥔다. `CaptureObject(object)`가 저장되는 필드의 지금 값을 떠 두고, `RestoreObject(capture)`가 열린 Transaction 안에서 그 값으로 바꾼다. 값의 표현과 참조 고정은 되돌리기 기록과 같은 것을 쓴다. 되돌리기 기록부는 모든 에셋이 함께 쓰므로 그 지점까지 undo하지 않는다. 다른 창의 편집까지 되돌리기 때문이다.
+적용한 상태를 `TransactionHistory`의 객체 사본으로 쥔다. `CaptureObject`가 저장되는 필드의 지금 값을 떠 두고, `RestoreObject`가 새 Transaction 하나로 그 값을 되쓴다([RocksStrata 15.14절](../RocksStrata/15-Transactions.ko.md)). 값의 표현과 참조 고정은 되돌리기 기록과 같은 것을 쓴다. 되돌리기 기록부는 모든 에셋이 함께 쓰므로 그 지점까지 undo하지 않는다. 다른 창의 편집까지 되돌리기 때문이다.
 
 - 되돌리기는 실행 취소 단계 하나다("Discard Material Changes").
 - 뜬 때의 저장 상태(저장 수·dirty)를 함께 적는다. 저장된 상태에서 떴고 그 뒤 저장하지 않았으면, 되돌린 뒤 dirty를 지운다. 그래서 끝낼 때 저장을 다시 묻지 않는다.

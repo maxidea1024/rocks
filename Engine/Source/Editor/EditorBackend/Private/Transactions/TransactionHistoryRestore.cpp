@@ -1,0 +1,188 @@
+#include <EditorBackend/EditorBackendLog.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Object/ObjectRegistry.h>
+#include <Platform/Fatal.h>
+
+#include "TransactionCapture.h"
+
+// 객체 하나를 떠 두고 되쓰는 연산이다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.14절).
+namespace rocks::editor {
+
+namespace {
+
+// 참조 기록이 가리키는 객체를 붙잡는다. 기록부의 단계가 덮는 객체도 붙잡는다(사본은 기록부보다 오래
+// 살 수 있다). 이미 회수된 객체는 건너뛴다(되쓰기가 그 필드의 실패로 알린다).
+Result<void> PinCaptured(Allocator& allocator, ObjectRegistry& registry,
+                         const ObjectAccessContext& access, TransactionField& field) noexcept {
+    if (field.reference.Get() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Array<ObjectHandle> handles(allocator);
+    if (auto listed = field.reference->AppendHandles(handles); !listed) {
+        return listed;
+    }
+
+    if (auto reserved = field.pins.TryReserve(handles.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const ObjectHandle handle : handles) {
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        auto pin = registry.TryPin<Object>(access, handle);
+        if (pin) {
+            (void)field.pins.TryPushBack(Move(pin.Value()));
+        } else if (pin.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(pin.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> TransactionHistory::CaptureObject(ObjectHandle object,
+                                               ObjectCapture& capture) noexcept {
+    if (Reentered() || registry_.IsApplyingUndo() || openEditCount_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (auto entered = registry_.CheckEditEntry(access_); !entered) {
+        return entered;
+    }
+
+    auto lease = registry_.AcquireType(access_, object);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    auto made = UniquePtr<TransactionTarget>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    TransactionTarget& target = *made.Value();
+    target.object = object;
+    // 상자는 다시 할 쪽 값이다. 되쓰기는 이 기록을 다시 하기 방향으로 적용한다.
+    target.redoSide = true;
+    for (const FieldSchema& field : lease.Value().Schema().fields) {
+        if (!detail::IsCapturedField(field)) {
+            continue;
+        }
+
+        TransactionField captured(allocator_);
+        captured.confirmed = true;
+        Result<void> kept =
+            detail::CaptureField(allocator_, registry_, access_, object, field.id, captured);
+        if (kept) {
+            kept = PinCaptured(allocator_, registry_, access_, captured);
+        }
+
+        if (!kept) {
+            Log::Error(LogEditorBackend,
+                       "Field '{Field}' of object #{Slot} could not be captured ({Error})",
+                       StringView(field.name.Data(), field.name.Size()), object.slot,
+                       ErrorCodeName(kept.Error()));
+            return kept;
+        }
+
+        if (auto pushed = target.fields.TryPushBack(Move(captured)); !pushed) {
+            return pushed;
+        }
+    }
+
+    TransactionPackage package;
+    PackageDirtyState state;
+    const bool known = tracker_ != nullptr && TrackerPackageOf(object, package.package) &&
+                       TrackerState(package.package, state);
+    package.wasDirty = state.dirty || state.unsaved;
+    package.saves = state.saves;
+    capture.target_ = Move(made.Value());
+    capture.package_ = package;
+    capture.hasPackage_ = known;
+    return Result<void>::Success();
+}
+
+Result<TransactionOutcome> TransactionHistory::RestoreObject(ObjectCapture& capture,
+                                                             StringView title) noexcept {
+    using Outcome = Result<TransactionOutcome>;
+    if (capture.IsEmpty()) {
+        return Outcome::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto idle = CheckIdle(); !idle) {
+        return Outcome::Failure(idle.Error());
+    }
+
+    if (openEditCount_ != 0) {
+        return Outcome::Failure(ErrorCode::Busy);
+    }
+
+    if (auto entered = registry_.CheckEditEntry(access_); !entered) {
+        return Outcome::Failure(entered.Error());
+    }
+
+    auto step = UniquePtr<TransactionStep>::TryMake(allocator_, allocator_);
+    if (!step) {
+        return Outcome::Failure(step.Error());
+    }
+
+    if (auto reserved = step.Value()->targets.TryReserve(1); !reserved) {
+        return Outcome::Failure(reserved.Error());
+    }
+
+    auto begun = Begin(title);
+    if (!begun) {
+        return Outcome::Failure(begun.Error());
+    }
+
+    // 뜬 내용을 다시 할 쪽에 든 단계 하나로 넣고 다시 하기 방향으로 적용한다. 상자와 패키지 기록이
+    // 되쓰기 전 상태로 맞바뀌므로 닫으면 보통의 실행 취소 단계다.
+    Transaction& transaction = *Open();
+    Result<void> room = transaction.steps_.TryReserve(1);
+    if (room && capture.hasPackage_) {
+        room = transaction.packages_.TryPushBack(capture.package_);
+    }
+
+    Outcome applied = Outcome::Failure(ErrorCode::OutOfMemory);
+    if (room) {
+        TransactionStep& opened = *step.Value();
+        (void)opened.targets.TryPushBack(Move(capture.target_));
+        (void)transaction.steps_.TryPushBack(Move(step.Value()));
+        applied = Apply(transaction, true);
+        // 대상 하나는 쓰였거나 쓰이지 않았다. 쓰이지 않았으면 상자도 그대로다.
+        if (opened.targets[0]->redoSide) {
+            if (applied) {
+                const ErrorCode error = applied.Value().objects.firstError;
+                applied = Outcome::Failure(error != ErrorCode::None ? error
+                                                                    : ErrorCode::PermissionDenied);
+                // 적용이 바꾼 패키지 상태를 쓰기 전으로 돌린다.
+                RestorePackagesOnDiscard(transaction);
+            }
+
+            capture.target_ = Move(opened.targets[0]);
+            (void)transaction.steps_.TryPopBack();
+        }
+    }
+
+    if (applied) {
+        capture.hasPackage_ = false;
+    } else {
+        // 빈 Transaction은 End가 버리고 떼어 둔 redo 목록을 되살린다. 패키지 상태는 이미 맞다.
+        transaction.packages_.Clear();
+    }
+
+    if (auto ended = End(begun.Value()); !ended) {
+        platform::Fatal("A restore transaction could not be closed");
+    }
+
+    return applied;
+}
+
+} // namespace rocks::editor
