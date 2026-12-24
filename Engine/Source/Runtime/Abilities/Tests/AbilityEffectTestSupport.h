@@ -4,6 +4,9 @@
 
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 
+#include <Abilities/AbilityDefinition.generated.h>
+#include <Abilities/AbilityDefinition.h>
+#include <Abilities/AbilityDefinitionIssue.h>
 #include <Abilities/AbilityEffect.generated.h>
 #include <Abilities/AbilityEffect.h>
 #include <Abilities/AbilityTemplateSet.h>
@@ -37,6 +40,8 @@
 #include <CurveAssets/CurveTableAsset.generated.h>
 #include <CurveAssets/CurveTableAsset.h>
 #include <Object/ObjectRefArray.h>
+#include <Object/PropertyBag.h>
+#include <Object/PropertyBagTypes.h>
 #include <Tags/Tag.h>
 #include <Tags/TagQueryBuilder.h>
 
@@ -44,9 +49,10 @@
 // Fatal이다.
 namespace rocks::ability_test {
 
-// 효과 에셋과 커브 테이블을 만드는 에셋 Registry 하나다. 태그는 AbilityScene과 같다. shared를 주면
-// 그 사전을 빌려 쓴다. World의 컴포넌트에 적용할 사본은 World와 같은 사전으로 만들어야 한다. 쿠킹할
-// 에셋이면 kind를 Cooked로 한다.
+// 효과와 능력 에셋, 커브 테이블을 만드는 에셋 Registry 하나다. 태그는 State.Stunned.Long,
+// State.Rooted, Team, Ability.Dash와 그 조상이다. shared를 주면 그 사전을 빌려 쓴다. World의
+// 컴포넌트에 적용할 사본은 World와 같은 사전으로 만들어야 한다. 쿠킹할 에셋이면 kind를 Cooked로
+// 한다.
 struct EffectScene {
     // 만든 순서대로 1부터 붙는 패키지 번호의 바탕이다.
     static constexpr uint64 FirstPackage = 0x41420000;
@@ -64,6 +70,18 @@ struct EffectScene {
     ObjectHandle TagTable() noexcept {
         return Representative(TypeIdOf<TagEffectTable>());
     }
+
+    // 새 패키지의 대표 에셋인 능력 정의다. 클래스는 TestAbility다.
+    ObjectHandle Definition() noexcept;
+
+    AbilityDefinition& EditDefinition(ObjectHandle definition) noexcept {
+        return Get<AbilityDefinition>(definition);
+    }
+
+    // definition의 parameters에 종류가 type인 멤버 name을 더한다. valueType은 종류가 요구하는
+    // 타입이다. 값은 돌려준 묶음에 쓴다.
+    PropertyBag& AddParameter(ObjectHandle definition, StringView name,
+                              PropertyBagPropertyType type, TypeId valueType = {}) noexcept;
 
     // table에 항목을 더한다. 빈 태그와 빈 효과는 채우지 않는다.
     TagEffectEntry& AddTagEntry(ObjectHandle table, StringView tag, ObjectHandle effect = {},
@@ -169,6 +187,12 @@ struct EffectScene {
 
     // 효과의 잘못들이다. 검사 자체가 실패하면 Fatal이다.
     Array<AbilityEffectIssue> Issues(ObjectHandle effect) noexcept;
+
+    Array<AbilityDefinitionIssue> DefinitionIssues(ObjectHandle definition) noexcept;
+
+    Result<SharedPtr<const AbilityTemplateSet>> BuildDefinition(ObjectHandle definition) noexcept {
+        return BuildAbilityDefinitionTemplateSet(assets, access, definition, dictionary, memory);
+    }
 
     Array<TagEffectIssue> TableIssues(ObjectHandle table) noexcept;
 

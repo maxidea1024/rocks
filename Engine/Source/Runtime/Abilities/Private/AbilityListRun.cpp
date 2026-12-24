@@ -1,0 +1,588 @@
+#include "AbilityList.h"
+#include "AbilityListScopes.h"
+#include "AbilitySystemState.h"
+#include "AttributeSolver.h"
+
+#include <Abilities/AbilitiesLog.h>
+#include <Abilities/Ability.generated.h>
+#include <Abilities/Ability.h>
+#include <Abilities/AbilitySystemComponent.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <World/World.h>
+
+// 능력의 시작, 끝, 취소, 막기다(Docs/Design/Abilities 6.4절, 6.8절).
+namespace rocks::detail {
+
+namespace {
+
+// tags를 모두 더하거나 하나도 더하지 않는다.
+Result<void> AddAllTags(TagCountMap& counts, const tags::TagIdSet& tags, TagGrant grant) noexcept {
+    const Span<const tags::TagId> list = tags.Tags();
+    for (usize index = 0; index < list.Size(); ++index) {
+        if (auto added = counts.TryAdd(list[index], grant); !added) {
+            while (index != 0) {
+                --index;
+                (void)counts.Remove(list[index], grant);
+            }
+
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 반환: 더한 적이 없어 빼지 못한 태그의 수다.
+uint32 RemoveAllTags(TagCountMap& counts, const tags::TagIdSet& tags, TagGrant grant) noexcept {
+    uint32 missing = 0;
+    for (const tags::TagId tag : tags.Tags()) {
+        missing += counts.Remove(tag, grant) == 0 ? 1u : 0u;
+    }
+
+    return missing;
+}
+
+} // namespace
+
+// --- 시작 ---
+
+Result<AbilityActivation> AbilityList::Activate(uint64 serial) noexcept {
+    using Activated = Result<AbilityActivation>;
+    if (auto usable = CheckUse(); !usable) {
+        return Activated::Failure(usable.Error());
+    }
+
+    const SharedPtr<AbilityGrant> grant = FindShared(serial, false);
+    if (!grant || grant->removeWhenEnded) {
+        return Activated::Failure(ErrorCode::NotFound);
+    }
+
+    const Lock lock(*this);
+    return Start(grant);
+}
+
+Result<AbilityActivation> AbilityList::ActivateDefinition(AssetId asset) noexcept {
+    using Activated = Result<AbilityActivation>;
+    if (auto usable = CheckUse(); !usable) {
+        return Activated::Failure(usable.Error());
+    }
+
+    for (const SharedPtr<AbilityGrant>& grant : grants_) {
+        if (grant->asset == asset && !grant->removeWhenEnded) {
+            return Activate(grant->serial);
+        }
+    }
+
+    return Activated::Failure(ErrorCode::NotFound);
+}
+
+Result<uint32> AbilityList::ActivateByTags(const tags::TagIdSet& tags) noexcept {
+    using Activated = Result<uint32>;
+    if (auto usable = CheckUse(); !usable) {
+        return Activated::Failure(usable.Error());
+    }
+
+    // 하나가 시작하며 바뀐 것과 상관없이 지금 맞는 것만 시작한다.
+    Array<SharedPtr<AbilityGrant>> matching(*allocator_);
+    for (const SharedPtr<AbilityGrant>& grant : grants_) {
+        if (grant->prepared && grant->tags.HasAll(tags)) {
+            if (auto added = matching.TryPushBack(SharedPtr<AbilityGrant>(grant)); !added) {
+                return Activated::Failure(added.Error());
+            }
+        }
+    }
+
+    const Lock lock(*this);
+    uint32 started = 0;
+    for (const SharedPtr<AbilityGrant>& grant : matching) {
+        if (grant->gone || grant->removeWhenEnded) {
+            continue;
+        }
+
+        const auto activated = Start(grant);
+        if (activated) {
+            started += activated.Value().IsStarted() ? 1u : 0u;
+        } else if (!grant->gone) {
+            ReportGrant(*grant, ErrorCodeName(activated.Error()));
+        }
+    }
+
+    return Activated::Success(started);
+}
+
+void AbilityList::StartAndReport(const SharedPtr<AbilityGrant>& grant) noexcept {
+    const auto activated = Start(grant);
+    if (!activated && !grant->gone) {
+        ReportGrant(*grant, ErrorCodeName(activated.Error()));
+    }
+}
+
+void AbilityList::StartPassive(const SharedPtr<AbilityGrant>& grant) noexcept {
+    if (begun_ && !grant->removeWhenEnded && grant->Definition().passive && !grant->IsActive()) {
+        StartAndReport(grant);
+    }
+}
+
+AbilityActivation AbilityList::Refuse(const AbilityGrant& grant, AbilityFailure failure) noexcept {
+    const tags::TagId tag = AbilityFailureTag(blocks_.Value().Dictionary(), failure);
+    return Refuse(grant, failure, Span<const tags::TagId>(&tag, tag.IsValid() ? 1u : 0u));
+}
+
+AbilityActivation AbilityList::Refuse(const AbilityGrant& grant, AbilityFailure failure,
+                                      Span<const tags::TagId> reasons) noexcept {
+    Log::Debug(LogAbilities, "Ability {Asset} did not start: {Failure}", grant.asset,
+               AbilityFailureName(failure));
+    Notify({.kind = AbilityEventKind::Failed, .failure = failure, .reasons = reasons}, grant);
+    return {.outcome = AbilityActivationOutcome::Refused, .failure = failure};
+}
+
+AbilityFailure AbilityList::CheckState(const AbilityGrant& grant) const noexcept {
+    if (!grant.prepared) {
+        return AbilityFailure::NotReady;
+    }
+
+    if (owner_.Component().AvatarActor().IsNull()) {
+        return AbilityFailure::NoAvatar;
+    }
+
+    if (inhibited_) {
+        return AbilityFailure::Inhibited;
+    }
+
+    const bool isRunning = grant.primary->IsActive();
+    return isRunning && !grant.Definition().retrigger ? AbilityFailure::AlreadyActive
+                                                      : AbilityFailure::None;
+}
+
+AbilityFailure AbilityList::CheckTags(const AbilityGrant& grant) const noexcept {
+    if (IsBlocked(grant.tags)) {
+        return AbilityFailure::TagsBlocked;
+    }
+
+    // 사전이 있는 World라 태그의 수도 있다.
+    const tags::TagIdSet& owned = owner_.Tags()->Owned();
+    const tags::ResolvedTagRequirements& activation = grant.Definition().activation;
+    if (owned.HasAny(activation.Ignored())) {
+        return AbilityFailure::TagsBlocked;
+    }
+
+    return activation.Matches(owned) ? AbilityFailure::None : AbilityFailure::TagsMissing;
+}
+
+Result<Optional<AbilityActivation>>
+AbilityList::Ask(const SharedPtr<AbilityGrant>& grant) noexcept {
+    using Asked = Result<Optional<AbilityActivation>>;
+    AbilityActivationReasons reasons(*allocator_);
+    if (auto added =
+            reasons.Add(AbilityFailureTag(blocks_.Value().Dictionary(), AbilityFailure::Rejected));
+        !added) {
+        return Asked::Failure(added.Error());
+    }
+
+    const AbilityActivationContext context{HandleOf(*grant)};
+    bool accepted = false;
+    bool called = false;
+    {
+        const AttributeSolver::Calculation calculating;
+        called = Call(*grant->primary, [&](Ability& ability) noexcept {
+            accepted = ability.CanActivate(context, reasons);
+        });
+    }
+
+    AttributeSolver::FlushWaiting();
+    if (!called) {
+        return Asked::Failure(ErrorCode::Destroyed);
+    }
+
+    Optional<AbilityActivation> refused;
+    if (!accepted) {
+        refused = Refuse(*grant, AbilityFailure::Rejected, reasons.Tags());
+    }
+
+    return Asked::Success(Move(refused));
+}
+
+Result<AbilityActivation> AbilityList::Start(const SharedPtr<AbilityGrant>& grant) noexcept {
+    using Activated = Result<AbilityActivation>;
+    const Nesting nesting(*world_);
+    if (nesting.IsTooDeep()) {
+        ReportGrant(*grant, "abilities and effects start each other too deep");
+        return Activated::Success(Refuse(*grant, AbilityFailure::Rejected));
+    }
+
+    if (const AbilityFailure failure = CheckState(*grant); failure != AbilityFailure::None) {
+        return Activated::Success(Refuse(*grant, failure));
+    }
+
+    const bool isPerActor = grant->Definition().instancing == AbilityInstancing::PerActor;
+    if (isPerActor && grant->primary->calls != 0) {
+        if (!grant->startWaiting) {
+            Change change;
+            change.kind = Change::Kind::Start;
+            change.grant = grant;
+            if (auto queued = Queue(Move(change)); !queued) {
+                return Activated::Failure(queued.Error());
+            }
+
+            grant->startWaiting = true;
+        }
+
+        return Activated::Success({.outcome = AbilityActivationOutcome::Deferred});
+    }
+
+    if (const AbilityFailure failure = CheckTags(*grant); failure != AbilityFailure::None) {
+        return Activated::Success(Refuse(*grant, failure));
+    }
+
+    // 이 함수가 끝날 때까지 같은 객체를 다시 시작하지 않는다.
+    const Using use(grant->primary);
+    auto asked = Ask(grant);
+    if (!asked) {
+        return Activated::Failure(asked.Error());
+    }
+
+    if (asked.Value().HasValue()) {
+        return Activated::Success(asked.Value().Value());
+    }
+
+    // 묻는 동안 미룬 알림이 능력을 뺄 수 있다.
+    if (grant->gone) {
+        return Activated::Failure(ErrorCode::NotFound);
+    }
+
+    auto instance = InstanceToRun(grant);
+    return instance ? Run(grant, instance.Value()) : Activated::Failure(instance.Error());
+}
+
+Result<SharedPtr<AbilityInstance>>
+AbilityList::InstanceToRun(const SharedPtr<AbilityGrant>& grant) noexcept {
+    using Found = Result<SharedPtr<AbilityInstance>>;
+    if (grant->Definition().instancing == AbilityInstancing::PerActor) {
+        // retrigger다. 앞의 시작을 끝낸다.
+        EndNow(grant->primary, false);
+        return grant->gone ? Found::Failure(ErrorCode::NotFound)
+                           : Found::Success(SharedPtr<AbilityInstance>(grant->primary));
+    }
+
+    if (auto reserved = grant->executions.TryReserve(grant->executions.Size() + 1); !reserved) {
+        return Found::Failure(reserved.Error());
+    }
+
+    return MakeInstance(*grant);
+}
+
+Result<AbilityActivation> AbilityList::Run(const SharedPtr<AbilityGrant>& grant,
+                                           const SharedPtr<AbilityInstance>& instance) noexcept {
+    using Activated = Result<AbilityActivation>;
+    const Using use(instance);
+    const AbilityDefinitionTemplate& data = grant->Definition();
+    instance->run = ++lastRun_;
+    instance->phase = Phase::Starting;
+    instance->announced = false;
+    instance->cancelled = false;
+    instance->cancelable = true;
+    if (instance.Get() != grant->primary.Get()) {
+        // 자리는 InstanceToRun이 잡았다.
+        (void)grant->executions.TryPushBack(SharedPtr<AbilityInstance>(instance));
+    }
+
+    Array<Running> cancelled(*allocator_);
+    const auto held = [&]() noexcept -> Result<void> {
+        if (auto collected =
+                CollectRunning(&data.cancelAbilities, nullptr, grant->serial, cancelled);
+            !collected) {
+            return collected;
+        }
+
+        if (auto tagged = HoldTags(*instance, data); !tagged) {
+            return tagged;
+        }
+
+        return HoldBlocks(*instance, data);
+    }();
+    if (!held) {
+        EndNow(instance, true);
+        return Activated::Failure(held.Error());
+    }
+
+    (void)CancelAll(cancelled);
+    owner_.Flush();
+    if (instance->phase != Phase::Starting) {
+        return Activated::Success(Refuse(*grant, AbilityFailure::Cancelled));
+    }
+
+    instance->announced = true;
+    Notify({.kind = AbilityEventKind::Activated}, *grant);
+    if (instance->phase != Phase::Starting) {
+        return Activated::Success(
+            {.outcome = AbilityActivationOutcome::Refused, .failure = AbilityFailure::Cancelled});
+    }
+
+    instance->phase = Phase::Running;
+    const AbilityActivationContext context{HandleOf(*grant)};
+    if (!Call(*instance, [&](Ability& ability) noexcept { ability.OnActivate(context); })) {
+        EndNow(instance, true);
+        return Activated::Failure(ErrorCode::Destroyed);
+    }
+
+    return Activated::Success({.outcome = AbilityActivationOutcome::Started});
+}
+
+// --- 끝 ---
+
+void AbilityList::EndNow(const SharedPtr<AbilityInstance>& instance, bool cancelled) noexcept {
+    if (!instance->IsActive()) {
+        return;
+    }
+
+    const Using use(instance);
+    const bool hasRun = instance->phase == Phase::Running;
+    instance->phase = Phase::Ending;
+    instance->cancelled = cancelled;
+    if (hasRun) {
+        (void)Call(*instance, [cancelled](Ability& ability) noexcept { ability.OnEnd(cancelled); });
+    }
+
+    FinishEnd(instance);
+}
+
+void AbilityList::FinishEnd(const SharedPtr<AbilityInstance>& instance) noexcept {
+    if (instance->phase != Phase::Ending) {
+        return;
+    }
+
+    // 알림을 받는 쪽이 컴포넌트를 World에서 뺄 수 있으므로 정리를 모두 마친 뒤에 알린다.
+    instance->phase = Phase::Idle;
+    ReleaseHolds(*instance);
+    const SharedPtr<AbilityGrant> grant = instance->grant->SharedFromThis();
+    if (instance.Get() != grant->primary.Get()) {
+        for (usize index = 0; index < grant->executions.Size(); ++index) {
+            if (grant->executions[index].Get() == instance.Get()) {
+                (void)grant->executions.TryRemoveAt(index);
+                break;
+            }
+        }
+
+        ReleaseInstance(*instance);
+    }
+
+    const bool announced = instance->announced;
+    instance->announced = false;
+    if (announced && grant->removeAfterActivation) {
+        grant->removeWhenEnded = true;
+    }
+
+    if (grant->removeWhenEnded && !grant->IsActive()) {
+        hasEnded_ = true;
+    }
+
+    if (announced) {
+        Notify({.kind = AbilityEventKind::Ended, .cancelled = instance->cancelled}, *grant);
+    }
+
+    owner_.Flush();
+}
+
+Result<void> AbilityList::End(AbilityInstance& instance, bool cancelled) noexcept {
+    if (AttributeSolver::IsSolving()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (!instance.IsActive()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (cancelled && !instance.cancelable) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    const Lock lock(*this);
+    EndNow(instance.SharedFromThis(), cancelled);
+    return Result<void>::Success();
+}
+
+Result<void> AbilityList::SetCancelable(AbilityInstance& instance, bool cancelable) noexcept {
+    if (AttributeSolver::IsSolving()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (!instance.IsActive()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    instance.cancelable = cancelable;
+    return Result<void>::Success();
+}
+
+Result<void> AbilityList::SetBlocking(AbilityInstance& instance, bool blocking) noexcept {
+    if (AttributeSolver::IsSolving()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (!instance.IsActive()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (blocking) {
+        return HoldBlocks(instance, instance.grant->Definition());
+    }
+
+    ReleaseBlocks(instance, instance.grant->Definition());
+    return Result<void>::Success();
+}
+
+// --- 취소 ---
+
+Result<uint32> AbilityList::Cancel(uint64 serial) noexcept {
+    using Cancelled = Result<uint32>;
+    if (auto usable = CheckUse(); !usable) {
+        return Cancelled::Failure(usable.Error());
+    }
+
+    const SharedPtr<AbilityGrant> grant = FindShared(serial, false);
+    if (!grant) {
+        return Cancelled::Failure(ErrorCode::NotFound);
+    }
+
+    Array<Running> running(*allocator_);
+    if (auto collected = CollectRunning(*grant, running); !collected) {
+        return Cancelled::Failure(collected.Error());
+    }
+
+    const Lock lock(*this);
+    return Cancelled::Success(CancelAll(running));
+}
+
+Result<uint32> AbilityList::CancelMatching(const tags::TagIdSet* with,
+                                           const tags::TagIdSet* without, uint64 ignored) noexcept {
+    using Cancelled = Result<uint32>;
+    if (auto usable = CheckUse(); !usable) {
+        return Cancelled::Failure(usable.Error());
+    }
+
+    Array<Running> running(*allocator_);
+    if (auto collected = CollectRunning(with, without, ignored, running); !collected) {
+        return Cancelled::Failure(collected.Error());
+    }
+
+    const Lock lock(*this);
+    return Cancelled::Success(CancelAll(running));
+}
+
+Result<void> AbilityList::CollectRunning(const AbilityGrant& grant,
+                                         Array<Running>& out) const noexcept {
+    const auto add = [&](const SharedPtr<AbilityInstance>& instance) noexcept {
+        return instance && instance->IsActive()
+                   ? out.TryPushBack(Running{SharedPtr<AbilityInstance>(instance), instance->run})
+                   : Result<void>::Success();
+    };
+    if (auto added = add(grant.primary); !added) {
+        return added;
+    }
+
+    for (const SharedPtr<AbilityInstance>& instance : grant.executions) {
+        if (auto added = add(instance); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AbilityList::CollectRunning(const tags::TagIdSet* with, const tags::TagIdSet* without,
+                                         uint64 ignored, Array<Running>& out) const noexcept {
+    for (const SharedPtr<AbilityGrant>& grant : grants_) {
+        const bool matches = grant->serial != ignored &&
+                             (with == nullptr || grant->tags.HasAny(*with)) &&
+                             (without == nullptr || !grant->tags.HasAny(*without));
+        if (!matches) {
+            continue;
+        }
+
+        if (auto collected = CollectRunning(*grant, out); !collected) {
+            return collected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+uint32 AbilityList::CancelAll(const Array<Running>& running) noexcept {
+    uint32 cancelled = 0;
+    for (const Running& item : running) {
+        const AbilityInstance& instance = *item.instance;
+        if (instance.run == item.run && instance.IsActive() && instance.cancelable) {
+            EndNow(item.instance, true);
+            ++cancelled;
+        }
+    }
+
+    return cancelled;
+}
+
+// --- 막기 ---
+
+bool AbilityList::IsBlocked(const tags::TagIdSet& tags) const noexcept {
+    return blocks_.HasValue() && tags.HasAny(blocks_.Value().Owned());
+}
+
+Result<void> AbilityList::Block(const tags::TagIdSet& tags) noexcept {
+    if (!blocks_.HasValue()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto added = AddAllTags(blocks_.Value(), tags, TagGrant::Loose);
+    (void)blocks_.Value().DropChanges();
+    return added;
+}
+
+Result<uint32> AbilityList::Unblock(const tags::TagIdSet& tags) noexcept {
+    if (!blocks_.HasValue()) {
+        return Result<uint32>::Failure(ErrorCode::Unsupported);
+    }
+
+    const uint32 missing = RemoveAllTags(blocks_.Value(), tags, TagGrant::Loose);
+    (void)blocks_.Value().DropChanges();
+    return Result<uint32>::Success(missing);
+}
+
+Result<void> AbilityList::HoldTags(AbilityInstance& instance,
+                                   const AbilityDefinitionTemplate& data) noexcept {
+    auto added = AddAllTags(*owner_.Tags(), data.ownedTags, TagGrant::Ability);
+    instance.holdsTags = added.IsOk();
+    return added;
+}
+
+Result<void> AbilityList::HoldBlocks(AbilityInstance& instance,
+                                     const AbilityDefinitionTemplate& data) noexcept {
+    if (instance.holdsBlocks) {
+        return Result<void>::Success();
+    }
+
+    auto added = AddAllTags(blocks_.Value(), data.blockAbilities, TagGrant::Ability);
+    (void)blocks_.Value().DropChanges();
+    instance.holdsBlocks = added.IsOk();
+    return added;
+}
+
+void AbilityList::ReleaseBlocks(AbilityInstance& instance,
+                                const AbilityDefinitionTemplate& data) noexcept {
+    if (instance.holdsBlocks) {
+        instance.holdsBlocks = false;
+        (void)RemoveAllTags(blocks_.Value(), data.blockAbilities, TagGrant::Ability);
+        (void)blocks_.Value().DropChanges();
+    }
+}
+
+void AbilityList::ReleaseHolds(AbilityInstance& instance) noexcept {
+    const AbilityDefinitionTemplate& data = instance.grant->Definition();
+    if (instance.holdsTags) {
+        instance.holdsTags = false;
+        (void)RemoveAllTags(*owner_.Tags(), data.ownedTags, TagGrant::Ability);
+    }
+
+    ReleaseBlocks(instance, data);
+}
+
+} // namespace rocks::detail

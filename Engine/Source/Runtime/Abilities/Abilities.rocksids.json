@@ -3,6 +3,76 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::AbilityDefinition::ability",
+      "id": "1088fc6d40454eeeb2fd13bed5dcd477",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::abilityTags",
+      "id": "8f6edc4dca0a453c96d4df0edfaf00de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::activation",
+      "id": "181a1e3b43194cbdbad070ea3e12cf9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::blockAbilities",
+      "id": "92ed28bc6f3f4ecbac62761cd5e32571",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::cancelAbilities",
+      "id": "1041093732fb43459c333eef0bb74bb9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::instancing",
+      "id": "5597c1374ffd4ebe9cc5a64dbf04670b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::ownedTags",
+      "id": "e750e65e52bf4b8a933623c13cdb400d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::parameters",
+      "id": "6080d13d4d604419a82724630bf00099",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::passive",
+      "id": "677f898b48fc411295db1006a10d866a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::retrigger",
+      "id": "94e724e8cafc4c6aa4ad1c3e39f4e520",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilityEffect::clearOnOverflow",
       "id": "62e7a03164ed4f19a96073df82cc02de",
       "aliases": [],
@@ -150,6 +220,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilitySystemComponent::abilityObjects_",
+      "id": "5b9b4b8eb658441aa3553ba6c5b74361",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilitySystemComponent::attributeSetObjects_",
       "id": "4db41307674943a69c6cbc464bd63dff",
       "aliases": [],
@@ -159,6 +236,13 @@
       "kind": "field",
       "name": "rocks::AbilitySystemComponent::attributeSets_",
       "id": "555a7486689e4e7496c1a95bb06b3d1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilitySystemComponent::startingAbilities_",
+      "id": "8b5ec2a86f5341b4839e8a437d28c6ee",
       "aliases": [],
       "retired": false
     },
@@ -717,6 +801,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StartingAbility::ability",
+      "id": "9b7cc56d72e745acb817766353e36480",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StartingAbility::level",
+      "id": "e9cd7f65587c47f197552a3eab254b70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StartingEffect::effect",
       "id": "09cb291ce63e4d71b88c72b78897047d",
       "aliases": [],
@@ -780,8 +878,29 @@
     },
     {
       "kind": "type",
+      "name": "rocks::Ability",
+      "id": "42e30f1d3a2a4efaaec92788bc9b2468",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityDefinition",
+      "id": "cd08062efe11455787179119c7f1bc7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AbilityEffect",
       "id": "110c17704f7f45fb964c13534c87b143",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityInstancing",
+      "id": "54b85cd98cca48498ebcd968b5141e3b",
       "aliases": [],
       "retired": false
     },
@@ -1069,6 +1188,13 @@
       "kind": "type",
       "name": "rocks::MagnitudeCalculation",
       "id": "117aae141ba34359a8e300b488d2652e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StartingAbility",
+      "id": "ababacd2e0754079b76773ae04e42e83",
       "aliases": [],
       "retired": false
     },

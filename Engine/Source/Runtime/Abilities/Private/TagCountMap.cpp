@@ -9,8 +9,17 @@ TagCountMap::TagCountMap(const tags::TagDictionary& dictionary, Allocator& alloc
     : owned_(dictionary, allocator), entries_(allocator) {
 }
 
-uint32& TagCountMap::GrantOf(Entry& entry, TagGrant grant) noexcept {
-    return grant == TagGrant::Loose ? entry.loose : entry.effect;
+uint32 TagCountMap::Entry::* TagCountMap::GrantField(TagGrant grant) noexcept {
+    switch (grant) {
+    case TagGrant::Loose:
+        return &Entry::loose;
+    case TagGrant::Effect:
+        return &Entry::effect;
+    case TagGrant::Ability:
+        break;
+    }
+
+    return &Entry::ability;
 }
 
 void TagCountMap::CheckTag(tags::TagId tag) const noexcept {
@@ -58,7 +67,7 @@ Result<void> TagCountMap::TryAdd(tags::TagId tag, TagGrant grant, uint32 count) 
     }
 
     ++countRevision_;
-    GrantOf(*entries_.Find(tag.value), grant) += count;
+    entries_.Find(tag.value)->*GrantField(grant) += count;
     for (tags::TagId at = tag; at.IsValid(); at = Dictionary().Parent(at)) {
         Entry& entry = *entries_.Find(at.value);
         entry.total += count;
@@ -75,7 +84,7 @@ uint32 TagCountMap::Remove(tags::TagId tag, TagGrant grant, uint32 count) noexce
         return 0;
     }
 
-    uint32& granted = GrantOf(*own, grant);
+    uint32& granted = own->*GrantField(grant);
     const uint32 removed = granted < count ? granted : count;
     if (removed == 0) {
         return 0;
@@ -83,7 +92,7 @@ uint32 TagCountMap::Remove(tags::TagId tag, TagGrant grant, uint32 count) noexce
 
     ++countRevision_;
     granted -= removed;
-    if (own->loose == 0 && own->effect == 0) {
+    if (own->loose == 0 && own->effect == 0 && own->ability == 0) {
         (void)owned_.Remove(tag);
         ++revision_;
     }
@@ -106,11 +115,7 @@ uint32 TagCountMap::Count(tags::TagId tag) const noexcept {
 uint32 TagCountMap::GrantedCount(tags::TagId tag, TagGrant grant) const noexcept {
     CheckTag(tag);
     const Entry* const entry = entries_.Find(tag.value);
-    if (entry == nullptr) {
-        return 0;
-    }
-
-    return grant == TagGrant::Loose ? entry->loose : entry->effect;
+    return entry != nullptr ? entry->*GrantField(grant) : 0;
 }
 
 Optional<TagCountChange> TagCountMap::PopChange() noexcept {

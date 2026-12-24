@@ -1,0 +1,73 @@
+#pragma once
+
+#include "AbilityInstance.h"
+
+#include <Abilities/AbilityDefinitionTemplate.h>
+#include <Abilities/AbilityTemplateLease.h>
+#include <Abilities/AbilityTemplateSet.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
+#include <Object/TypeLease.h>
+#include <PropertyBinding/PropertyBagObjectLink.h>
+#include <Tags/TagIdSet.h>
+
+namespace rocks::detail {
+
+// 컴포넌트가 받은 능력 하나다(Docs/Design/Abilities 6.3절).
+struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
+    AbilityGrant(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
+        : tags(dictionary, allocator), links(allocator), executions(allocator) {
+    }
+
+    // 사본이 준비된 뒤에만 부른다.
+    const AbilityDefinitionTemplate& Definition() const noexcept {
+        return *templates->Ability();
+    }
+
+    bool IsActive() const noexcept {
+        if (primary && primary->IsActive()) {
+            return true;
+        }
+
+        for (const SharedPtr<AbilityInstance>& instance : executions) {
+            if (instance->IsActive()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    uint64 serial = 0;
+    AssetId asset{};
+    float level = 1.0f;
+    ObjectHandle sourceObject{};
+    // 줄 때 더한 태그다. 준비되면 정의의 abilityTags도 든다.
+    tags::TagIdSet tags;
+    bool removeAfterActivation = false;
+
+    AbilityTemplateLease lease{};
+    SharedPtr<const AbilityTemplateSet> templates{};
+    TypeLease type{};
+    // 정의의 parameters를 객체에 쓰는 길이다.
+    Array<PropertyBagObjectLink> links;
+
+    // PerActor의 객체이거나, PerExecution의 조건을 묻는 객체다.
+    SharedPtr<AbilityInstance> primary{};
+    // PerExecution으로 도는 것들이다.
+    Array<SharedPtr<AbilityInstance>> executions;
+
+    // OnGranted를 불렀다. 그 뒤에만 OnRemoved를 부른다.
+    bool prepared = false;
+    // 끝나면 뺀다. 새로 시작하지 않는다.
+    bool removeWhenEnded = false;
+    // 스스로 다시 시작시킨 것이 기다린다.
+    bool startWaiting = false;
+    // 목록에서 빠졌다.
+    bool gone = false;
+};
+
+} // namespace rocks::detail

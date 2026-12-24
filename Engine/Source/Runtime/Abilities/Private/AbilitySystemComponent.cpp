@@ -6,10 +6,13 @@
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityEffectIssue.h>
+#include <Abilities/Ability.generated.h>
+#include <Abilities/AbilityDefinition.generated.h>
 #include <Abilities/AbilitySystemComponent.generated.h>
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/AttributeSet.generated.h>
 #include <Abilities/TagEffectTable.generated.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
@@ -32,7 +35,8 @@ detail::AbilitySystemAccess::StateOf(World& world, ObjectHandle component) noexc
 
 AbilitySystemComponent::AbilitySystemComponent(Allocator& allocator) noexcept
     : GameplayTasksComponent(allocator), attributeSets_(allocator), startingEffects_(allocator),
-      tagEffects_(allocator), attributeSetObjects_(allocator), allocator_(&allocator) {
+      tagEffects_(allocator), startingAbilities_(allocator), attributeSetObjects_(allocator),
+      abilityObjects_(allocator), allocator_(&allocator) {
 }
 
 AbilitySystemComponent::~AbilitySystemComponent() noexcept = default;
@@ -58,7 +62,7 @@ Result<void> AbilitySystemComponent::OnRegister() noexcept {
     // 다른 쪽이 정한 효과는 복제로 온다.
     const auto* const gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>();
     if (subsystem != nullptr && (gameplay == nullptr || gameplay->HasAuthority())) {
-        state_->StartingEffects().Load(*this, *subsystem, startingEffects_);
+        state_->StartingAssets().Load(*this, *subsystem, startingEffects_, startingAbilities_);
         state_->TagEffects().Load(*this, *subsystem, tagEffects_);
     }
 
@@ -68,15 +72,17 @@ Result<void> AbilitySystemComponent::OnRegister() noexcept {
 bool AbilitySystemComponent::IsReadyToStart() const noexcept {
     return GameplayTasksComponent::IsReadyToStart() &&
            (!state_ ||
-            (state_->StartingEffects().IsFinished() && state_->TagEffects().IsFinished()));
+            (state_->StartingAssets().IsFinished() && state_->TagEffects().IsFinished()));
 }
 
 void AbilitySystemComponent::OnStart() noexcept {
     GameplayTasksComponent::OnStart();
     if (state_) {
         const SharedPtr<detail::AbilitySystemState> state = state_;
-        // 처음 효과가 부른 게임 코드가 컴포넌트를 없앴으면 더 걸지 않는다.
-        if (state->StartingEffects().Apply(*this)) {
+        // 처음 효과나 능력이 부른 게임 코드가 컴포넌트를 없앴으면 더 하지 않는다.
+        if (state->StartingAssets().Apply(*this)) {
+            // 받은 능력이 모두 있는 뒤에 스스로 시작하는 능력을 시작한다.
+            state->Abilities().Begin();
             state->TagEffects().Start(*this);
         }
 
@@ -104,7 +110,13 @@ Result<void> AbilitySystemComponent::OnAwake() noexcept {
 }
 
 void AbilitySystemComponent::OnUnregister() noexcept {
-    // 도는 task가 끝나며 수치와 태그를 볼 수 있으므로 task를 먼저 끝낸다.
+    // 끝나는 능력이 수치와 태그, 자기 task를 볼 수 있으므로 능력을 먼저 끝낸다. 그다음이 남은
+    // task다.
+    if (state_) {
+        const SharedPtr<detail::AbilitySystemState> state = state_;
+        state->Abilities().Close();
+    }
+
     GameplayTasksComponent::OnUnregister();
     if (state_) {
         const SharedPtr<detail::AbilitySystemState> state = Move(state_);
@@ -120,7 +132,8 @@ uint32 AbilitySystemComponent::RemapRegenerationHandles(ActorRegenerationRemap r
     const uint32 changed = RemapRegenerationHandle(ownerActor_, remap, user) +
                            RemapRegenerationHandle(avatarActor_, remap, user) +
                            (state_ ? state_->Effects().RemapHandles(remap, user) +
-                                         state_->Cues().RemapHandles(remap, user)
+                                         state_->Cues().RemapHandles(remap, user) +
+                                         state_->Abilities().RemapHandles(remap, user)
                                    : 0);
     return changed + GameplayTasksComponent::RemapRegenerationHandles(remap, user);
 }
@@ -128,8 +141,13 @@ uint32 AbilitySystemComponent::RemapRegenerationHandles(ActorRegenerationRemap r
 // --- Actor ---
 
 void AbilitySystemComponent::SetActors(ObjectHandle owner, ObjectHandle avatar) noexcept {
+    const ObjectHandle before = AvatarActor();
     ownerActor_ = owner;
     avatarActor_ = avatar;
+    if (state_ && !(AvatarActor() == before)) {
+        const SharedPtr<detail::AbilitySystemState> state = state_;
+        state->Abilities().OnAvatarSet();
+    }
 }
 
 ObjectHandle AbilitySystemComponent::LiveActor(ObjectHandle actor) const noexcept {
@@ -582,6 +600,244 @@ Result<AbilityWatchHandle> AbilitySystemComponent::WatchEffects(EffectWatcher&& 
     return state_
                ? state_->EffectWatches().Add(detail::AbilitySystemState::AnyEffect, Move(function))
                : Result<AbilityWatchHandle>::Failure(ErrorCode::NotReady);
+}
+
+// --- 능력 ---
+
+const detail::AbilityGrant*
+AbilitySystemComponent::FindGrant(const AbilityHandle& ability) const noexcept {
+    return state_ && ability.component == Handle() ? state_->Abilities().Find(ability.serial)
+                                                   : nullptr;
+}
+
+Result<void> AbilitySystemComponent::CheckDictionary(const tags::TagIdSet& tags) const noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const detail::TagCountMap* const counts = state_->Tags();
+    if (counts == nullptr) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 태그의 번호는 사전마다 다르다.
+    return &counts->Dictionary() == &tags.Dictionary()
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<void> AbilitySystemComponent::CheckGive(float level) const noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const auto* const gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay != nullptr && !gameplay->HasAuthority()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return math::IsFinite(level) ? Result<void>::Success()
+                                 : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<AbilityHandle>
+AbilitySystemComponent::GiveAbility(const SoftObjectRef<AbilityDefinition>& definition, float level,
+                                    const AbilityGrantOptions& options) noexcept {
+    using Given = Result<AbilityHandle>;
+    if (auto checked = CheckGive(level); !checked) {
+        return Given::Failure(checked.Error());
+    }
+
+    auto* const subsystem = GetWorld().GetSubsystem<AbilityWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return Given::Failure(ErrorCode::NotReady);
+    }
+
+    auto lease = subsystem->Preload(definition);
+    if (!lease) {
+        return Given::Failure(lease.Error());
+    }
+
+    const ObjectHandle component = Handle();
+    const auto serial =
+        state_->Abilities().Give(definition.asset, Move(lease.Value()), {}, level, options);
+    return serial ? Given::Success(AbilityHandle{component, serial.Value()})
+                  : Given::Failure(serial.Error());
+}
+
+Result<AbilityHandle>
+AbilitySystemComponent::GiveAbility(const SharedPtr<const AbilityTemplateSet>& definition,
+                                    float level, const AbilityGrantOptions& options) noexcept {
+    using Given = Result<AbilityHandle>;
+    if (auto checked = CheckGive(level); !checked) {
+        return Given::Failure(checked.Error());
+    }
+
+    if (!definition || definition->Ability() == nullptr) {
+        return Given::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto checked = CheckDictionary(definition->Ability()->abilityTags); !checked) {
+        return Given::Failure(checked.Error());
+    }
+
+    const ObjectHandle component = Handle();
+    const auto serial =
+        state_->Abilities().Give(definition->Ability()->asset, {}, definition, level, options);
+    return serial ? Given::Success(AbilityHandle{component, serial.Value()})
+                  : Given::Failure(serial.Error());
+}
+
+Result<void> AbilitySystemComponent::RemoveAbility(const AbilityHandle& ability,
+                                                   AbilityRemoval how) noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return ability.component == Handle() ? state_->Abilities().Remove(ability.serial, how)
+                                         : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+bool AbilitySystemComponent::HasAbility(const AbilityHandle& ability) const noexcept {
+    return FindGrant(ability) != nullptr;
+}
+
+bool AbilitySystemComponent::IsAbilityActive(const AbilityHandle& ability) const noexcept {
+    const detail::AbilityGrant* const grant = FindGrant(ability);
+    return grant != nullptr && grant->IsActive();
+}
+
+Optional<float> AbilitySystemComponent::AbilityLevel(const AbilityHandle& ability) const noexcept {
+    const detail::AbilityGrant* const grant = FindGrant(ability);
+    return grant != nullptr ? Optional<float>(grant->level) : Optional<float>{};
+}
+
+const AbilityDefinitionTemplate*
+AbilitySystemComponent::AbilityData(const AbilityHandle& ability) const noexcept {
+    const detail::AbilityGrant* const grant = FindGrant(ability);
+    return grant != nullptr && grant->templates ? &grant->Definition() : nullptr;
+}
+
+ObjectHandle AbilitySystemComponent::AbilityObject(const AbilityHandle& ability) const noexcept {
+    const detail::AbilityGrant* const grant = FindGrant(ability);
+    return grant != nullptr && grant->primary ? grant->primary->object : ObjectHandle{};
+}
+
+Result<void> AbilitySystemComponent::GivenAbilities(Array<AbilityHandle>& out) const noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const Span<const SharedPtr<detail::AbilityGrant>> grants = state_->Abilities().Grants();
+    if (auto reserved = out.TryReserve(out.Size() + grants.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const SharedPtr<detail::AbilityGrant>& grant : grants) {
+        (void)out.TryPushBack(AbilityHandle{Handle(), grant->serial});
+    }
+
+    return Result<void>::Success();
+}
+
+Result<AbilityActivation>
+AbilitySystemComponent::TryActivate(const AbilityHandle& ability) noexcept {
+    using Activated = Result<AbilityActivation>;
+    if (!state_) {
+        return Activated::Failure(ErrorCode::NotReady);
+    }
+
+    return ability.component == Handle() ? state_->Abilities().Activate(ability.serial)
+                                         : Activated::Failure(ErrorCode::NotFound);
+}
+
+Result<AbilityActivation> AbilitySystemComponent::TryActivateDefinition(
+    const SoftObjectRef<AbilityDefinition>& definition) noexcept {
+    return state_ ? state_->Abilities().ActivateDefinition(definition.asset)
+                  : Result<AbilityActivation>::Failure(ErrorCode::NotReady);
+}
+
+Result<uint32> AbilitySystemComponent::TryActivateByTags(const tags::TagIdSet& tags) noexcept {
+    auto checked = CheckDictionary(tags);
+    return checked ? state_->Abilities().ActivateByTags(tags)
+                   : Result<uint32>::Failure(checked.Error());
+}
+
+Result<uint32> AbilitySystemComponent::CancelAbility(const AbilityHandle& ability) noexcept {
+    if (!state_) {
+        return Result<uint32>::Failure(ErrorCode::NotReady);
+    }
+
+    return ability.component == Handle() ? state_->Abilities().Cancel(ability.serial)
+                                         : Result<uint32>::Failure(ErrorCode::NotFound);
+}
+
+Result<uint32> AbilitySystemComponent::CancelAbilities(const tags::TagIdSet* with,
+                                                       const tags::TagIdSet* without,
+                                                       const AbilityHandle& ignored) noexcept {
+    if (!state_) {
+        return Result<uint32>::Failure(ErrorCode::NotReady);
+    }
+
+    for (const tags::TagIdSet* const tags : {with, without}) {
+        if (tags != nullptr) {
+            if (auto checked = CheckDictionary(*tags); !checked) {
+                return Result<uint32>::Failure(checked.Error());
+            }
+        }
+    }
+
+    const uint64 kept = ignored.component == Handle() ? ignored.serial : 0;
+    return state_->Abilities().CancelMatching(with, without, kept);
+}
+
+Result<void> AbilitySystemComponent::BlockAbilities(const tags::TagIdSet& tags) noexcept {
+    auto checked = CheckDictionary(tags);
+    return checked ? state_->Abilities().Block(tags) : Move(checked);
+}
+
+Result<void> AbilitySystemComponent::UnblockAbilities(const tags::TagIdSet& tags) noexcept {
+    if (auto checked = CheckDictionary(tags); !checked) {
+        return checked;
+    }
+
+    const auto missing = state_->Abilities().Unblock(tags);
+    if (!missing) {
+        return Result<void>::Failure(missing.Error());
+    }
+
+    if (missing.Value() != 0) {
+        Log::Warning(LogAbilities,
+                     "The ability system of actor {Owner} was asked to unblock {Count} ability "
+                     "tags that it did not block",
+                     GetWorld().GetEntityId(GetOwner()), missing.Value());
+    }
+
+    return Result<void>::Success();
+}
+
+bool AbilitySystemComponent::AreAbilitiesBlocked(const tags::TagIdSet& tags) const noexcept {
+    return CheckDictionary(tags) && state_->Abilities().IsBlocked(tags);
+}
+
+Result<void> AbilitySystemComponent::SetActivationInhibited(bool inhibited) noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    state_->Abilities().SetInhibited(inhibited);
+    return Result<void>::Success();
+}
+
+bool AbilitySystemComponent::IsActivationInhibited() const noexcept {
+    return state_ && state_->Abilities().IsInhibited();
+}
+
+Result<AbilityWatchHandle>
+AbilitySystemComponent::WatchAbilities(AbilityWatcher&& function) noexcept {
+    return state_ ? state_->AbilityWatches().Add(detail::AbilitySystemState::AnyAbility,
+                                                 Move(function))
+                  : Result<AbilityWatchHandle>::Failure(ErrorCode::NotReady);
 }
 
 // --- 연출 신호 ---

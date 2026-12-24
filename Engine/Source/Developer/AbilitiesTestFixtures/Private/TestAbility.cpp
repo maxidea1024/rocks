@@ -1,0 +1,74 @@
+#include <Abilities/AbilityActivationReasons.h>
+#include <AbilitiesTestFixtures/TestAbility.h>
+#include <AbilitiesTestFixtures/TestAbilityProbe.h>
+
+namespace rocks::abilities_fixture {
+
+namespace {
+
+void TellCall(TestAbilityCall call, const TestAbility& ability, bool cancelled = false) noexcept {
+    TestAbilityProbe* const probe = TestAbilityProbe::Current();
+    if (probe != nullptr && probe->onCall) {
+        probe->onCall(call, ability, cancelled);
+    }
+}
+
+void TellAndRun(TestAbilityCall call, TestAbility& ability, bool cancelled = false) noexcept {
+    TellCall(call, ability, cancelled);
+    TestAbilityProbe* const probe = TestAbilityProbe::Current();
+    if (probe != nullptr && probe->hook) {
+        probe->hook(call, ability);
+    }
+}
+
+} // namespace
+
+TestAbility::~TestAbility() noexcept {
+}
+
+bool TestAbility::CanActivate(const AbilityActivationContext& context,
+                              AbilityActivationReasons& reasons) const noexcept {
+    (void)context;
+    TellCall(TestAbilityCall::CanActivate, *this);
+    TestAbilityProbe* const probe = TestAbilityProbe::Current();
+    if (probe == nullptr) {
+        return true;
+    }
+
+    if (probe->whileAsked) {
+        probe->whileAsked(*this);
+    }
+
+    if (!probe->allows) {
+        (void)reasons.Add(probe->reason);
+    }
+
+    return probe->allows;
+}
+
+void TestAbility::OnActivate(const AbilityActivationContext& context) noexcept {
+    (void)context;
+    ++activations;
+    TellAndRun(TestAbilityCall::Activate, *this);
+    if (endsAtOnce) {
+        (void)End();
+    }
+}
+
+void TestAbility::OnEnd(bool cancelled) noexcept {
+    TellAndRun(TestAbilityCall::End, *this, cancelled);
+}
+
+void TestAbility::OnGranted() noexcept {
+    TellAndRun(TestAbilityCall::Granted, *this);
+}
+
+void TestAbility::OnRemoved() noexcept {
+    TellAndRun(TestAbilityCall::Removed, *this);
+}
+
+void TestAbility::OnAvatarSet() noexcept {
+    TellAndRun(TestAbilityCall::AvatarSet, *this);
+}
+
+} // namespace rocks::abilities_fixture

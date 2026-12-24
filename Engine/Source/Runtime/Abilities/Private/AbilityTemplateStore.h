@@ -23,7 +23,7 @@ class TagDictionary;
 
 namespace detail {
 
-// World 하나가 읽은 효과 사본의 목록이다(Docs/Design/Abilities 3.4절). 약하게만 갖는다. 사본은
+// World 하나가 읽은 에셋의 실행 사본 목록이다(Docs/Design/Abilities 3.4절). 약하게만 갖는다. 사본은
 // lease, 적용 값, 붙은 효과가 쥔다. 사본을 만들면 에셋은 놓는다.
 //
 // 사용 예:
@@ -45,11 +45,11 @@ public:
     // 에셋을 읽어 올 곳을 정한다. 오류: 이미 다른 것이면 AlreadyExists.
     Result<void> BindManager(AssetManager& manager) noexcept;
 
-    // type의 에셋 asset을 읽기 시작한다. type은 AbilityEffect나 TagEffectTable이다. 이미 읽는
-    // 중이거나 사본이 살아 있으면 그것을 함께 쓴다. 오류: null이면 InvalidArgument, Open 전이거나
-    // 닫혔으면 ShuttingDown, 읽어 올 곳이나 태그 사전이 없으면 Unsupported, 다른 타입으로 읽고
-    // 있으면 TypeMismatch, AssetManager::RequestAsset의 오류(목록에 없는 에셋이면 NotFound), 할당
-    // 실패.
+    // type의 에셋 asset을 읽기 시작한다. type은 AbilityEffect나 TagEffectTable,
+    // AbilityDefinition이다. 이미 읽는 중이거나 사본이 살아 있으면 그것을 함께 쓴다. 오류: null이면
+    // InvalidArgument, Open 전이거나 닫혔으면 ShuttingDown, 읽어 올 곳이나 태그 사전이 없으면
+    // Unsupported, 다른 타입으로 읽고 있으면 TypeMismatch, AssetManager::RequestAsset의 오류(목록에
+    // 없는 에셋이면 NotFound), 할당 실패.
     Result<AbilityTemplateLease> Load(AssetId asset, TypeId type) noexcept;
 
     // 살아 있는 사본이다. 없거나 다른 타입의 에셋이면 null이다.

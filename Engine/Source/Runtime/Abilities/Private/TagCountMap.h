@@ -10,13 +10,15 @@
 
 namespace rocks::detail {
 
-// 태그를 준 쪽이다. 두 몫을 따로 세어 코드가 효과의 태그를 지우지 못한다(Docs/Design/Abilities
+// 태그를 준 쪽이다. 몫을 따로 세어 코드가 효과나 능력의 태그를 지우지 못한다(Docs/Design/Abilities
 // 2.5절).
 enum class TagGrant : uint8 {
     // 코드가 걸었다.
     Loose,
     // 살아 있는 효과가 준다.
     Effect,
+    // 도는 능력이 준다.
+    Ability,
 };
 
 // 태그마다 몇 번 받았는지 센다(UE FGameplayTagCountContainer). 태그 하나를 더하면 조상의 수도
@@ -73,6 +75,7 @@ private:
     struct Entry {
         uint32 loose = 0;
         uint32 effect = 0;
+        uint32 ability = 0;
         // 하위 태그까지 받은 수다.
         uint32 total = 0;
         // 마지막으로 알린 total이다.
@@ -82,7 +85,7 @@ private:
         bool pending = false;
     };
 
-    static uint32& GrantOf(Entry& entry, TagGrant grant) noexcept;
+    static uint32 Entry::* GrantField(TagGrant grant) noexcept;
     void CheckTag(tags::TagId tag) const noexcept;
     void MarkPending(tags::TagId tag, Entry& entry) noexcept;
 

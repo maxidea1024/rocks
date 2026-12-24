@@ -6,7 +6,7 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 
 ## 6.1 `AbilityDefinition`
 
-능력의 데이터다. `PrimaryDataAsset`이다(ABD2).
+능력의 데이터다. 효과처럼 `Asset`의 파생이다(ABD2).
 
 | 묶음 | 칸 |
 |---|---|
@@ -48,12 +48,12 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 ## 6.3 부여
 
 - `GiveAbility(definition, level, options) → Result<AbilityHandle>`. `options`는 `sourceObject`, `dynamicTags`, `removeAfterActivation`, `inputTag`(AB4d)다. 권한이 있어야 한다. 이미 만든 실행 사본으로도 줄 수 있다.
-- 처음 목록 `abilities`(Edit): `{SoftObjectRef<AbilityDefinition> ability, float level, Name inputTag}`. 등록될 때 읽기 시작하고 컴포넌트의 `OnStart`에서 준다. 처음 효과 `startingEffects`(Edit, `{SoftObjectRef<AbilityEffect> effect, float level}` — AB2d)도 같다. 권한이 없는 쪽은 주지 않는다. 서버의 것이 복제된다.
+- 처음 목록 `startingAbilities`(Edit): `{SoftObjectRef<AbilityDefinition> ability, float level}`(`inputTag`는 AB4d). 등록될 때 읽기 시작하고 컴포넌트의 `OnStart`에서 준다. 처음 효과 `startingEffects`(Edit, `{SoftObjectRef<AbilityEffect> effect, float level}` — AB2d)도 같다. 권한이 없는 쪽은 주지 않는다. 서버의 것이 복제된다.
 - 아직 읽지 않은 정의도 줄 수 있다. handle을 바로 주고 읽기를 시작한다. 그동안 시작하려 하면 `NotReady`로 실패한다. 준비되면 `Granted`를 알린다. 읽거나 만들지 못하면 Error를 남기고 능력을 빼며 `Removed`로 알린다. `Granted` 없이 `Removed`만 온다. 무기를 바로 집은 순간을 게임이 따로 다루지 않게 한다.
 - `RemoveAbility(handle, how)`: `Cancel`은 바로, `WhenEnded`는 돌고 있으면 끝난 뒤다.
 - 능력을 시작·끝내는 가운데의 부여와 회수는 바깥 처리가 끝난 뒤에 한다. handle은 바로 준다. 그 사이 `HasAbility(handle)`은 거짓이지만 `RemoveAbility`는 듣는다. 미룬 일이 서로를 1024번 넘게 부르면 Error를 남기고 새 부여를 `CapacityExceeded`로 거절한다.
 - `AbilityHandle`은 `{컴포넌트, serial}`이다. serial은 다시 쓰지 않는다. 뺀 능력의 handle은 `NotFound`다.
-- `passive`는 받아서 준비되었을 때와 몸 Actor가 정해지거나 바뀌었을 때 시작을 시도한다. 조건이 맞지 않으면 다른 시작처럼 `Failed`만 알린다. 컴포넌트가 시작하기 전에 받은 것은 처음 효과를 건 뒤에 시도한다. 끝나도 저절로 다시 시작하지 않는다.
+- `passive`는 받아서 준비되었을 때와 몸 Actor가 정해지거나 바뀌었을 때 시작을 시도한다. 조건이 맞지 않으면 다른 시작처럼 `Failed`만 알린다. 컴포넌트가 시작하기 전에 받은 것과 처음 목록의 것은 처음 효과를 걸고 처음 능력을 모두 받은 뒤에 시도한다. 끝나도 저절로 다시 시작하지 않는다.
 - 부여는 권한이 있는 쪽만 한다. 없는 쪽에서는 `Unsupported`다. 그래서 회수와 시작도 권한이 있는 쪽에만 있다. 네트워크는 10장이 넓힌다.
 - `WhenEnded`로 빼기로 한 능력은 도는 것이 끝날 때까지 새로 시작하지 않는다.
 - 같은 정의를 두 번 줄 수 있다. 레벨과 원본 객체가 다른 무기 둘이 같은 능력을 줄 때다.
@@ -152,4 +152,4 @@ UE는 `K2_OnEndAbility`를 task보다 먼저 부른다. 순서를 바꾼 까닭:
 ## 6.9 진단
 
 - 능력이 왜 시작하지 않았는지가 가장 흔한 물음이다. `ExplainActivation(handle, out)`이 조건마다 통과와 실패를 태그·수치 이름과 함께 한 줄씩 쓴다. 콘솔 명령(11장)이 이것을 쓴다.
-- 실패는 `LogAbilities` Verbose다. 게임에서 흔한 일이라 Warning이 아니다.
+- 실패는 `LogAbilities` Debug다. 게임에서 흔한 일이라 Warning이 아니다.

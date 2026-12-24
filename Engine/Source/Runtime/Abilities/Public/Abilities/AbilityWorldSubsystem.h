@@ -14,6 +14,7 @@
 
 namespace rocks {
 
+class AbilityDefinition;
 class AbilityTemplateSet;
 class AssetManager;
 class IAbilityCueSink;
@@ -66,6 +67,12 @@ public:
     // 태그 효과 테이블과 그것이 가리키는 효과의 사본을 만들기 시작한다(5.7절). 나머지는 위와 같다.
     // 컴포넌트가 고른 테이블은 컴포넌트가 스스로 읽는다.
     Result<AbilityTemplateLease> Preload(const SoftObjectRef<TagEffectTable>& table) noexcept;
+
+    // 능력 정의의 사본을 만들기 시작한다(6.1절). 나머지는 위와 같다. 능력을 주기 전에 미리 읽어
+    // 두면 받자마자 시작할 수 있다. lease를 쥔 동안 AbilitySystemComponent::GiveAbility가 그 사본을
+    // 쓴다.
+    Result<AbilityTemplateLease>
+    Preload(const SoftObjectRef<AbilityDefinition>& definition) noexcept;
 
     // 효과 에셋 effect의 살아 있는 사본이다. lease, 적용 값, 붙은 효과 가운데 하나라도 쥐고 있어야
     // 있다. 없으면 null이다.

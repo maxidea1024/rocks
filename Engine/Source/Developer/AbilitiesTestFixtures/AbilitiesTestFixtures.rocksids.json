@@ -3,6 +3,27 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::abilities_fixture::TestAbility::endsAtOnce",
+      "id": "fb96c021189d4e5794e342f03be5987f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestAbility::label",
+      "id": "5a73dd2da88640378db8995e474acf07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestAbility::power",
+      "id": "414184f2f1ae4869a2718113341bdcf0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::abilities_fixture::TestEffectExecution::source",
       "id": "68e7701c71a545b9b650316b33b500d5",
       "aliases": [],
@@ -131,6 +152,13 @@
       "kind": "field",
       "name": "rocks::abilities_fixture::TestVitalsSet::regeneration",
       "id": "d8960146c42149b8957fc68018d27ab7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestAbility",
+      "id": "52f460a1765344b999e66d08da2cd28b",
       "aliases": [],
       "retired": false
     },

@@ -1231,6 +1231,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "InvalidAbilityEffect";
     case AssetDiagnosticCode::InvalidTagEffectTable:
         return "InvalidTagEffectTable";
+    case AssetDiagnosticCode::InvalidAbilityDefinition:
+        return "InvalidAbilityDefinition";
     case AssetDiagnosticCode::LevelScriptCollider:
         return "LevelScriptCollider";
     case AssetDiagnosticCode::ClothLodMapTrimmed:

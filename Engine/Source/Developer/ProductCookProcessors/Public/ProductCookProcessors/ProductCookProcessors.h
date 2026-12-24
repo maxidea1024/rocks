@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AbilitiesCook/AbilityDefinitionCook.h>
 #include <AbilitiesCook/AbilityEffectCook.h>
 #include <AbilitiesCook/TagEffectTableCook.h>
 #include <AnimationTools/AnimationClipCook.h>
@@ -91,13 +92,15 @@ struct ProductCookProcessors {
     LevelLightingDataCookProcessor levelLightingData;
     // 게임 기능 데이터(Docs/Design/ModularGameplay 6.3절 — 켤 수 없는 기능이면 쿠킹 오류).
     GameFeatureDataCookProcessor gameFeatureData;
-    // 능력 효과와 태그 효과 테이블이 쓰는 태그의 사전이다. 등록할 때 만들고 그 뒤에는 바꾸지
-    // 않는다.
+    // 능력과 능력 효과, 태그 효과 테이블이 쓰는 태그의 사전이다. 등록할 때 만들고 그 뒤에는
+    // 바꾸지 않는다.
     tags::TagDictionary tags;
     // 능력 효과(Docs/Design/Abilities 3.6절 — 적용할 수 없는 효과면 쿠킹 오류).
     AbilityEffectCookProcessor abilityEffect;
     // 태그 효과 테이블(Docs/Design/Abilities 5.7절 — 쓸 수 없는 테이블이면 쿠킹 오류).
     TagEffectTableCookProcessor tagEffectTable;
+    // 능력 정의(Docs/Design/Abilities 6.1절 — 쓸 수 없는 정의면 쿠킹 오류).
+    AbilityDefinitionCookProcessor abilityDefinition;
     MaterialCookProcessor material;
     // 실행 안 표·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시 만든다(MS3d4b).
     MaterialEditorShaderSetRebuilder rebuilder{material};

@@ -1,6 +1,8 @@
 #include "AbilityEffectTestSupport.h"
 
 #include <AbilitiesTestFixtures/AbilitiesTestFixtures.module.generated.h>
+#include <AbilitiesTestFixtures/TestAbility.generated.h>
+#include <AbilitiesTestFixtures/TestAbility.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/ConstructionContext.h>
@@ -17,7 +19,8 @@ constexpr float LowLevel = 1.0f;
 constexpr float HighLevel = 3.0f;
 
 constexpr StringView EffectTagText =
-    R"({ tags: [ { name: "State.Stunned.Long" }, { name: "State.Rooted" }, { name: "Team" } ] })";
+    R"({ tags: [ { name: "State.Stunned.Long" }, { name: "State.Rooted" }, { name: "Team" },
+        { name: "Ability.Dash" } ] })";
 
 } // namespace
 
@@ -74,6 +77,36 @@ ObjectHandle EffectScene::TangentTable(StringView row, float low, float high) no
     }
 
     return table;
+}
+
+ObjectHandle EffectScene::Definition() noexcept {
+    const ObjectHandle made = Representative(TypeIdOf<AbilityDefinition>());
+    EditDefinition(made).ability = ClassRef<Ability>::Of<abilities_fixture::TestAbility>();
+    return made;
+}
+
+PropertyBag& EffectScene::AddParameter(ObjectHandle definition, StringView name,
+                                       PropertyBagPropertyType type, TypeId valueType) noexcept {
+    PropertyBag& parameters = EditDefinition(definition).parameters;
+    PropertyBagPropertyDesc desc(env.allocator);
+    desc.valueType = type;
+    desc.valueTypeId = valueType;
+    if (!desc.name.TryAssign(name) ||
+        !parameters.AddProperties(assets.Types(), env.allocator,
+                                  Span<const PropertyBagPropertyDesc>(&desc, 1))) {
+        platform::Fatal("Test ability parameter could not be added");
+    }
+
+    return parameters;
+}
+
+Array<AbilityDefinitionIssue> EffectScene::DefinitionIssues(ObjectHandle definition) noexcept {
+    Array<AbilityDefinitionIssue> issues(env.allocator);
+    if (!ValidateAbilityDefinition(assets, access, definition, dictionary, issues)) {
+        platform::Fatal("Test ability definition could not be checked");
+    }
+
+    return issues;
 }
 
 TagEffectEntry& EffectScene::AddTagEntry(ObjectHandle table, StringView tag, ObjectHandle effect,

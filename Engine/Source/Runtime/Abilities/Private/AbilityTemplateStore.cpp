@@ -1,6 +1,8 @@
 #include "AbilityTemplateStore.h"
 
 #include <Abilities/AbilitiesLog.h>
+#include <Abilities/AbilityDefinition.generated.h>
+#include <Abilities/AbilityDefinition.h>
 #include <Abilities/AbilityEffect.generated.h>
 #include <Abilities/AbilityEffect.h>
 #include <Abilities/TagEffectTable.generated.h>
@@ -12,6 +14,29 @@
 #include <Task/TaskLane.h>
 
 namespace rocks::detail {
+
+namespace {
+
+// 사본을 만드는 에셋 한 종류다.
+struct TemplateAssetKind {
+    decltype(&BuildAbilityTemplateSet) build = nullptr;
+    // 로그에 적는 이름이다.
+    const char* name = nullptr;
+};
+
+TemplateAssetKind TemplateAssetKindOf(TypeId type) noexcept {
+    if (type == TypeIdOf<AbilityDefinition>()) {
+        return {&BuildAbilityDefinitionTemplateSet, "Ability Definition"};
+    }
+
+    if (type == TypeIdOf<TagEffectTable>()) {
+        return {&BuildTagEffectTemplateSet, "Tag Effect Table"};
+    }
+
+    return {&BuildAbilityTemplateSet, "Ability Effect"};
+}
+
+} // namespace
 
 AbilityTemplateStore::AbilityTemplateStore(Allocator& allocator) noexcept
     : allocator_(&allocator), entries_(allocator) {
@@ -166,9 +191,8 @@ AbilityTemplateStore::Build(TypeId type, const AssetLease& lease) noexcept {
     ErrorCode error = ErrorCode::None;
     auto opened = manager_->With(lease, [&](ObjectHandle asset) noexcept {
         ObjectRegistry& assets = manager_->Registry();
-        const auto build = type == TypeIdOf<TagEffectTable>() ? &BuildTagEffectTemplateSet
-                                                              : &BuildAbilityTemplateSet;
-        auto built = build(assets, assets.OwnerAccess(), asset, *dictionary_, *allocator_);
+        auto built = TemplateAssetKindOf(type).build(assets, assets.OwnerAccess(), asset,
+                                                     *dictionary_, *allocator_);
         if (built) {
             templates = Move(built.Value());
         } else {
@@ -193,8 +217,7 @@ void AbilityTemplateStore::OnLoaded(AbilityTemplateLoad& load, Result<AssetLease
     } else {
         load.error = built.Error();
         Log::Error(LogAbilities, "{Type} {Asset} could not be loaded: {Error}",
-                   load.type == TypeIdOf<TagEffectTable>() ? "Tag Effect Table" : "Ability Effect",
-                   load.asset, ErrorCodeName(load.error));
+                   TemplateAssetKindOf(load.type).name, load.asset, ErrorCodeName(load.error));
     }
 
     const SharedPtr<Inbox> inbox = inbox_;

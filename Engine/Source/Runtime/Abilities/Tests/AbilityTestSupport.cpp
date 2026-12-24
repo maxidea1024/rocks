@@ -25,7 +25,12 @@ constexpr usize ReportBytes = 256;
 constexpr uint64 AbilityContext = 0x4142494c49545931ull;
 
 constexpr StringView TagText =
-    R"({ tags: [ { name: "State.Stunned.Long" }, { name: "State.Rooted" }, { name: "Team" } ] })";
+    R"({ tags: [ { name: "State.Stunned.Long" }, { name: "State.Rooted" }, { name: "Team" },
+        { name: "Ability.Attack.Heavy" }, { name: "Ability.Attack.Light" }, { name: "Ability.Dash" },
+        { name: "Ability.ActivateFail.NotReady" }, { name: "Ability.ActivateFail.NoAvatar" },
+        { name: "Ability.ActivateFail.Inhibited" }, { name: "Ability.ActivateFail.AlreadyActive" },
+        { name: "Ability.ActivateFail.TagsBlocked" }, { name: "Ability.ActivateFail.TagsMissing" },
+        { name: "Ability.ActivateFail.Rejected" }, { name: "Ability.ActivateFail.Cancelled" } ] })";
 
 LogSystemConfig AbilityLogConfig() noexcept {
     LogSystemConfig config;
@@ -172,7 +177,8 @@ ObjectHandle AbilityScene::Spawn() noexcept {
 }
 
 ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> sets,
-                          Span<const StartingSpec> effects, AssetId tagEffects) noexcept {
+                          Span<const StartingSpec> effects, AssetId tagEffects,
+                          Span<const StartingSpec> abilities) noexcept {
     auto component = world.AddComponentDeferred<AbilitySystemComponent>(actor);
     if (!component) {
         platform::Fatal("Test ability system could not be added");
@@ -203,9 +209,21 @@ ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> 
             for (const StartingSpec& spec : effects) {
                 StartingEffect entry(allocator);
                 entry.level = spec.level;
-                if (!entry.effect.TryAssign(spec.effect, StringView()) ||
+                if (!entry.effect.TryAssign(spec.asset, StringView()) ||
                     !entries.TryPushBack(Move(entry))) {
                     platform::Fatal("Test effect could not be added");
+                }
+            }
+        });
+    EditField<Array<StartingAbility>>(
+        world, component.Value(), "startingAbilities",
+        [&](Array<StartingAbility>& entries, Allocator& allocator) noexcept {
+            for (const StartingSpec& spec : abilities) {
+                StartingAbility entry(allocator);
+                entry.level = spec.level;
+                if (!entry.ability.TryAssign(spec.asset, StringView()) ||
+                    !entries.TryPushBack(Move(entry))) {
+                    platform::Fatal("Test ability could not be added");
                 }
             }
         });

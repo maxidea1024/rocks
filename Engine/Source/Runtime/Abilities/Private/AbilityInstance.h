@@ -1,0 +1,50 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks::detail {
+
+class AbilityList;
+struct AbilityGrant;
+
+// 능력 객체 하나의 상태다. AbilityGrant가 쥐고, 객체는 약하게 가리킨다.
+struct AbilityInstance : EnableSharedFromThis<AbilityInstance> {
+    enum class Phase : uint8 {
+        Idle,
+        // 조건을 지나 시작하는 중이다. OnActivate는 아직 부르지 않았다.
+        Starting,
+        // OnActivate를 불렀다.
+        Running,
+        // OnEnd를 부르고 정리하는 중이다.
+        Ending,
+    };
+
+    AbilityInstance(AbilityList& owner, AbilityGrant& given, ObjectHandle ability) noexcept
+        : list(owner), grant(&given), object(ability) {
+    }
+
+    bool IsActive() const noexcept {
+        return phase == Phase::Starting || phase == Phase::Running;
+    }
+
+    AbilityList& list;
+    // 객체를 놓으면 null이다.
+    AbilityGrant* grant;
+    ObjectHandle object{};
+    // 시작할 때마다 오른다. 끝내려던 시작인지 가른다.
+    uint64 run = 0;
+    // 이 객체를 시작하거나 끝내거나 부르는 깊이다. 0이 아니면 새로 시작하지 않는다.
+    uint32 calls = 0;
+    Phase phase = Phase::Idle;
+    // 이번 시작을 Activated로 알렸다.
+    bool announced = false;
+    bool cancelled = false;
+    bool cancelable = true;
+    // ownedTags와 blockAbilities를 걸어 두었다.
+    bool holdsTags = false;
+    bool holdsBlocks = false;
+};
+
+} // namespace rocks::detail

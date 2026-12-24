@@ -3,6 +3,8 @@
 #include "AbilityWorldState.h"
 #include "ActiveEffectList.h"
 
+#include <Abilities/AbilityDefinition.generated.h>
+#include <Abilities/AbilityDefinition.h>
 #include <Abilities/AbilityEffect.generated.h>
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/TagEffectTable.generated.h>
@@ -96,6 +98,13 @@ Result<AbilityTemplateLease>
 AbilityWorldSubsystem::Preload(const SoftObjectRef<TagEffectTable>& table) noexcept {
     return table.objectPath.IsEmpty()
                ? templates_->Load(table.asset, TypeIdOf<TagEffectTable>())
+               : Result<AbilityTemplateLease>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<AbilityTemplateLease>
+AbilityWorldSubsystem::Preload(const SoftObjectRef<AbilityDefinition>& definition) noexcept {
+    return definition.objectPath.IsEmpty()
+               ? templates_->Load(definition.asset, TypeIdOf<AbilityDefinition>())
                : Result<AbilityTemplateLease>::Failure(ErrorCode::InvalidArgument);
 }
 

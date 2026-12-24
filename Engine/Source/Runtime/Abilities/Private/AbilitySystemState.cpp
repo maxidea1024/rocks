@@ -12,9 +12,9 @@ AbilitySystemState::AbilitySystemState(AbilitySystemComponent& component,
                                        const SharedPtr<AbilityWorldState>& world,
                                        Allocator& allocator) noexcept
     : component_(component), attributes_(*this, component, allocator), attributeWatches_(allocator),
-      tagWatches_(allocator), effectWatches_(allocator), cues_(*this, world, allocator),
-      effects_(*this, world, allocator), startingEffects_(allocator),
-      tagEffects_(*this, allocator) {
+      tagWatches_(allocator), effectWatches_(allocator), abilityWatches_(allocator),
+      cues_(*this, world, allocator), effects_(*this, world, allocator), startingAssets_(allocator),
+      tagEffects_(*this, allocator), abilities_(*this, world, dictionary, allocator) {
     if (dictionary != nullptr) {
         tags_.Emplace(*dictionary, allocator);
     }
@@ -36,6 +36,10 @@ void AbilitySystemState::NotifyEffect(const AbilityEffectEvent& event) noexcept 
     const uint64 serial = isOwn ? event.effect.serial : AnyEffect;
     effectWatches_.Notify(
         [serial](uint64 key) noexcept { return key == AnyEffect || key == serial; }, event);
+}
+
+void AbilitySystemState::NotifyAbility(const AbilityEvent& event) noexcept {
+    abilityWatches_.Notify([](uint64) noexcept { return true; }, event);
 }
 
 void AbilitySystemState::ReleaseEffectWatches(uint64 serial) noexcept {
@@ -178,6 +182,7 @@ void AbilitySystemState::Close() noexcept {
     tagEffects_.Close();
     effects_.Close();
     effectWatches_.Clear();
+    abilityWatches_.Clear();
     attributeWatches_.Clear();
     tagWatches_.Clear();
     attributes_.Close();

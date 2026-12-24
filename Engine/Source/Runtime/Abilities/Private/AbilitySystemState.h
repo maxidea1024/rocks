@@ -1,15 +1,17 @@
 #pragma once
 
 #include "AbilityCueList.h"
+#include "AbilityList.h"
 #include "AbilityWatchList.h"
 #include "ActiveEffectList.h"
 #include "AttributeTable.h"
-#include "StartingEffectList.h"
+#include "StartingAssetList.h"
 #include "TagCountMap.h"
 #include "TagEffectResponder.h"
 #include "TagWatchKey.h"
 
 #include <Abilities/AbilityEffectEvent.h>
+#include <Abilities/AbilityEvent.h>
 #include <Abilities/AttributeChange.h>
 #include <Abilities/TagCountChange.h>
 #include <Core/Math/RandomStream.h>
@@ -35,6 +37,7 @@ public:
 
     // 어떤 효과의 알림이든 받는 등록의 번호다.
     static constexpr uint64 AnyEffect = 0;
+    static constexpr uint64 AnyAbility = 0;
 
     // dictionary가 null이면 태그를 쓰지 않는 World다. world가 null이면 효과를 적용하지 못한다.
     AbilitySystemState(AbilitySystemComponent& component, const tags::TagDictionary* dictionary,
@@ -73,13 +76,22 @@ public:
         return cues_;
     }
 
-    // 컴포넌트가 시작할 때 걸 효과다.
-    StartingEffectList& StartingEffects() noexcept {
-        return startingEffects_;
+    // 받은 능력이다.
+    AbilityList& Abilities() noexcept {
+        return abilities_;
     }
 
-    const StartingEffectList& StartingEffects() const noexcept {
-        return startingEffects_;
+    const AbilityList& Abilities() const noexcept {
+        return abilities_;
+    }
+
+    // 컴포넌트가 시작할 때 걸 효과와 받을 능력이다.
+    StartingAssetList& StartingAssets() noexcept {
+        return startingAssets_;
+    }
+
+    const StartingAssetList& StartingAssets() const noexcept {
+        return startingAssets_;
     }
 
     // 태그가 거는 효과다.
@@ -104,10 +116,16 @@ public:
         return effectWatches_;
     }
 
+    // 능력의 알림은 모두 AnyAbility로 건다.
+    AbilityWatchList<uint64, AbilityEvent>& AbilityWatches() noexcept {
+        return abilityWatches_;
+    }
+
     // 이 컴포넌트의 난수다. World::Seed와 컴포넌트로 정해진다. 처음 쓸 때 시작한다.
     RandomStream& Random() noexcept;
 
     void NotifyEffect(const AbilityEffectEvent& event) noexcept;
+    void NotifyAbility(const AbilityEvent& event) noexcept;
     // 끝난 효과에 건 등록을 푼다.
     void ReleaseEffectWatches(uint64 serial) noexcept;
 
@@ -122,7 +140,7 @@ public:
     // 뒤에 보낸다.
     void Flush() noexcept;
 
-    // 컴포넌트가 World를 떠난다.
+    // 컴포넌트가 World를 떠난다. 능력은 부르는 쪽이 먼저 닫는다(AbilityList::Close).
     void Close() noexcept;
 
     // 다시 세기가 끝나기를 기다리는 동안 AttributeSolver가 쓴다.
@@ -146,10 +164,12 @@ private:
     AbilityWatchList<AttributeKey, AttributeChange> attributeWatches_;
     AbilityWatchList<TagWatchKey, TagCountChange> tagWatches_;
     AbilityWatchList<uint64, AbilityEffectEvent> effectWatches_;
+    AbilityWatchList<uint64, AbilityEvent> abilityWatches_;
     AbilityCueList cues_;
     ActiveEffectList effects_;
-    StartingEffectList startingEffects_;
+    StartingAssetList startingAssets_;
     TagEffectResponder tagEffects_;
+    AbilityList abilities_;
     Optional<RandomStream> random_;
     // 태그 조건을 마지막으로 본 때의 TagCountMap::Revision이다.
     uint64 conditionRevision_ = 0;

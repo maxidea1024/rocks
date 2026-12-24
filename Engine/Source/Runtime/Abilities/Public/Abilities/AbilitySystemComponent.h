@@ -1,13 +1,21 @@
 #pragma once
 
+#include <Abilities/Ability.h>
+#include <Abilities/AbilityActivation.h>
 #include <Abilities/AbilityCueHandle.h>
 #include <Abilities/AbilityCueParameters.h>
+#include <Abilities/AbilityDefinition.h>
+#include <Abilities/AbilityDefinitionTemplate.h>
 #include <Abilities/AbilityEffectApplied.h>
 #include <Abilities/AbilityEffectContext.h>
 #include <Abilities/AbilityEffectEvent.h>
 #include <Abilities/AbilityEffectHandle.h>
 #include <Abilities/AbilityEffectQuery.h>
 #include <Abilities/AbilityEffectSpec.h>
+#include <Abilities/AbilityEvent.h>
+#include <Abilities/AbilityGrantOptions.h>
+#include <Abilities/AbilityHandle.h>
+#include <Abilities/AbilityRemoval.h>
 #include <Abilities/AbilityTemplateLease.h>
 #include <Abilities/AbilityTemplateSet.h>
 #include <Abilities/AbilityWatchHandle.h>
@@ -18,6 +26,7 @@
 #include <Abilities/AttributeSetEntry.h>
 #include <Abilities/AttributeValue.h>
 #include <Abilities/IAbilitySystemOwner.h>
+#include <Abilities/StartingAbility.h>
 #include <Abilities/StartingEffect.h>
 #include <Abilities/TagCountChange.h>
 #include <Abilities/TagEffectTable.h>
@@ -37,7 +46,9 @@
 namespace rocks {
 
 namespace detail {
+class AbilityList;
 class AbilitySystemState;
+struct AbilityGrant;
 struct AbilitySystemAccess;
 struct ActiveEffect;
 } // namespace detail
@@ -69,6 +80,7 @@ public:
     using AttributeWatcher = Function<void(const AttributeChange&)>;
     using TagWatcher = Function<void(const TagCountChange&)>;
     using EffectWatcher = Function<void(const AbilityEffectEvent&)>;
+    using AbilityWatcher = Function<void(const AbilityEvent&)>;
 
     // RemoveEffect가 쌓인 것을 모두 빼는 수다.
     static constexpr uint32 AllStacks = NumericLimits<uint32>::Max();
@@ -79,7 +91,9 @@ public:
     // --- Actor ---
 
     // 능력을 가진 Actor와 능력이 움직이는 몸 Actor를 정한다(UE InitAbilityActorInfo). 부르지
-    // 않으면 둘 다 이 컴포넌트의 Actor다. null이면 그 자리는 이 컴포넌트의 Actor다.
+    // 않으면 둘 다 이 컴포넌트의 Actor다. null이면 그 자리는 이 컴포넌트의 Actor다. 몸 Actor가
+    // 바뀌면 받은 능력의 OnAvatarSet을 부르고, 스스로 시작하는 능력의 시작을 시도한다. 도는 능력은
+    // 그대로 둔다.
     //
     // 사용 예(PlayerState가 가진 능력을 새 Pawn에 잇는다):
     //   abilities.SetActors(playerState, pawn);
@@ -215,7 +229,7 @@ public:
         return tagEffects_;
     }
 
-    // 처음 효과와 태그 효과 테이블을 모두 읽을 때까지 거짓이다.
+    // 처음 효과와 능력, 태그 효과 테이블을 모두 읽을 때까지 거짓이다.
     bool IsReadyToStart() const noexcept override;
 
     // --- 효과 ---
@@ -359,6 +373,123 @@ public:
     // InvalidArgument, 할당 실패.
     Result<AbilityWatchHandle> WatchEffects(EffectWatcher&& function) noexcept;
 
+    // --- 능력 ---
+
+    // 시작할 때 받는 능력이다. 처음 효과를 건 뒤에 받는다. 게임 규칙을 정하는 쪽만 받는다.
+    const Array<StartingAbility>& StartingAbilities() const noexcept {
+        return startingAbilities_;
+    }
+
+    // 능력을 받는다(UE GiveAbility — Docs/Design/Abilities 6.3절). 아직 읽지 않은 에셋이면 읽기
+    // 시작한다. 그동안의 시작은 NotReady로 거절되고, 준비되면 Granted를 알린다. 읽거나 만들지
+    // 못하면 Error 뒤 빼고 Removed를 알린다. 같은 능력을 여러 번 받아도 된다. 능력이나 그 알림의
+    // 함수 안에서 부르면 바깥의 부르기가 모두 끝난 뒤에 받는다. handle은 바로 준다.
+    // 오류: 등록되기 전이거나 World에 AbilityWorldSubsystem이 없으면 NotReady, 게임 규칙을 정하는
+    // 쪽이 아니거나 태그 사전이나 에셋을 읽을 곳이 없는 World면 Unsupported, 비었거나 패키지 안의
+    // 하위 객체를 가리키거나 유한하지 않은 레벨이거나 사전에 없는 dynamicTags면 InvalidArgument,
+    // 목록에 없는 에셋이면 NotFound, CanActivate나 크기 계산 안이면 Busy, 능력들이 서로를 끝없이
+    // 주면 CapacityExceeded, 할당 실패.
+    //
+    // 사용 예(무기를 들 때):
+    //   auto given = abilities.GiveAbility(weapon.fire, weapon.level, {.sourceObject = weapon});
+    //   if (given) { fire_ = given.Value(); }
+    //   ...
+    //   (void)abilities.RemoveAbility(fire_);
+    Result<AbilityHandle> GiveAbility(const SoftObjectRef<AbilityDefinition>& definition,
+                                      float level = 1.0f,
+                                      const AbilityGrantOptions& options = {}) noexcept;
+
+    // 이미 만든 사본으로 받는다. definition은 BuildAbilityDefinitionTemplateSet으로 만든 것이어야
+    // 한다. 아니거나 World와 다른 태그 사전이면 InvalidArgument다. 나머지는 위와 같다.
+    Result<AbilityHandle> GiveAbility(const SharedPtr<const AbilityTemplateSet>& definition,
+                                      float level = 1.0f,
+                                      const AbilityGrantOptions& options = {}) noexcept;
+
+    // 능력을 뺀다. 능력이나 그 알림의 함수 안이면 받을 때처럼 미룬다. 오류: NotReady, 없는 능력이면
+    // NotFound, Busy, CapacityExceeded, 할당 실패.
+    Result<void> RemoveAbility(const AbilityHandle& ability,
+                               AbilityRemoval how = AbilityRemoval::Cancel) noexcept;
+
+    // 받은 능력인지다. 아직 읽고 있는 능력도 참이다.
+    bool HasAbility(const AbilityHandle& ability) const noexcept;
+
+    // 돌고 있는지다.
+    bool IsAbilityActive(const AbilityHandle& ability) const noexcept;
+
+    // 받은 레벨이다. 없는 능력이면 비었다.
+    Optional<float> AbilityLevel(const AbilityHandle& ability) const noexcept;
+
+    // 능력의 실행 사본이다. 없거나 아직 읽고 있는 능력이면 null이다. 능력을 뺄 때까지 읽는다.
+    const AbilityDefinitionTemplate* AbilityData(const AbilityHandle& ability) const noexcept;
+
+    // 능력의 객체다. PerExecution이면 조건을 묻는 데만 쓰는 객체다. 없거나 아직 읽고 있는 능력이면
+    // null이다.
+    ObjectHandle AbilityObject(const AbilityHandle& ability) const noexcept;
+
+    // 받은 능력을 받은 순서로 out 뒤에 더한다. 오류: NotReady, 할당 실패.
+    Result<void> GivenAbilities(Array<AbilityHandle>& out) const noexcept;
+
+    // 능력을 시작시킨다(UE TryActivateAbility — 6.4절). 게임의 사정으로 시작하지 않은 것은 오류가
+    // 아니라 Refused이고 Failed를 알린다. 오류: NotReady, 없거나 빼기로 한 능력이면 NotFound, Busy,
+    // 능력 객체를 만들거나 태그를 걸지 못하면 그 오류, 할당 실패.
+    //
+    // 사용 예:
+    //   const auto activated = abilities.TryActivate(dash_);
+    //   if (activated && activated.Value().IsStarted()) { ... }
+    Result<AbilityActivation> TryActivate(const AbilityHandle& ability) noexcept;
+
+    // definition으로 받은 능력 가운데 먼저 받은 것을 시작시킨다. 오류는 위와 같다.
+    Result<AbilityActivation>
+    TryActivateDefinition(const SoftObjectRef<AbilityDefinition>& definition) noexcept;
+
+    // tags를 모두 가진 능력을 받은 순서로 시작시킨다. 반환: 시작한 수다. 오류: NotReady, Busy,
+    // World와 다른 태그 사전이면 InvalidArgument, 할당 실패. 하나가 오류여도 나머지는 시작시키고
+    // Error를 남긴다.
+    Result<uint32> TryActivateByTags(const tags::TagIdSet& tags) noexcept;
+
+    // 능력을 취소한다(UE CancelAbilityHandle). 능력이 SetCancelable(false)를 불렀으면 그대로다.
+    // 반환: 취소한 수다. PerExecution이면 여럿일 수 있다. 오류: NotReady, NotFound, Busy, 할당
+    // 실패.
+    Result<uint32> CancelAbility(const AbilityHandle& ability) noexcept;
+
+    // 도는 능력 가운데 with의 태그를 하나라도 가졌고 without의 태그는 하나도 없는 것을 취소한다(UE
+    // CancelAbilities). null이면 보지 않는다. ignored는 그대로 둔다. 모두 고른 뒤에 취소한다.
+    // 반환과 오류는 위와 같고, World와 다른 태그 사전이면 InvalidArgument다.
+    //
+    // 사용 예(기절하면 공격을 끊는다):
+    //   (void)abilities.CancelAbilities(&attacks);
+    Result<uint32> CancelAbilities(const tags::TagIdSet* with,
+                                   const tags::TagIdSet* without = nullptr,
+                                   const AbilityHandle& ignored = {}) noexcept;
+
+    // 태그를 가진 능력이 시작하지 못하게 한다(UE BlockAbilitiesWithTags). 하위 태그도 막힌다. 막은
+    // 수를 세므로 막은 만큼 풀어야 한다. 도는 능력은 그대로다. 오류: NotReady, World와 다른 태그
+    // 사전이면 InvalidArgument, 태그 사전이 없으면 Unsupported, Overflow, 할당 실패(그대로).
+    Result<void> BlockAbilities(const tags::TagIdSet& tags) noexcept;
+
+    // BlockAbilities로 막은 것을 푼다. 막은 적이 없는 태그가 있으면 Warning을 남긴다. 능력이 막은
+    // 것은 풀지 않는다. 오류는 할당 실패를 빼고 위와 같다.
+    Result<void> UnblockAbilities(const tags::TagIdSet& tags) noexcept;
+
+    // 능력의 태그가 막혔는지다. World와 다른 태그 사전이면 거짓이다.
+    bool AreAbilitiesBlocked(const tags::TagIdSet& tags) const noexcept;
+
+    // 모든 능력의 새 시작을 막거나 푼다(UE SetUserAbilityActivationInhibited). 컷신이나 메뉴에서
+    // 쓴다. 도는 능력은 그대로다. 등록되기 전이면 NotReady다.
+    Result<void> SetActivationInhibited(bool inhibited) noexcept;
+    bool IsActivationInhibited() const noexcept;
+
+    // 이 컴포넌트의 능력이 받아지고, 빠지고, 시작하고, 실패하고, 끝난 것을 알릴 함수를 건다. 오류:
+    // NotReady, 빈 함수면 InvalidArgument, 할당 실패.
+    //
+    // 사용 예:
+    //   auto function = AbilitySystemComponent::AbilityWatcher::TryCreate(
+    //       allocator, [hud](const AbilityEvent& event) noexcept {
+    //           if (event.kind == AbilityEventKind::Failed) { hud->Explain(event.reasons); }
+    //       });
+    //   auto watch = abilities.WatchAbilities(Move(function.Value()));
+    Result<AbilityWatchHandle> WatchAbilities(AbilityWatcher&& function) noexcept;
+
     // --- 연출 신호 ---
 
     // 이 컴포넌트가 신호를 보낼 때의 값이다. 일으킨 Actor와 옮긴 Actor는 MakeEffectContext와 같다.
@@ -401,6 +532,7 @@ protected:
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
 
 private:
+    friend class detail::AbilityList;
     friend class detail::AttributeTable;
     friend struct detail::AbilitySystemAccess;
 
@@ -410,6 +542,12 @@ private:
     ObjectHandle LiveActor(ObjectHandle actor) const noexcept;
     // 이 컴포넌트에 붙어 있는 효과다. 없으면 null이다.
     const detail::ActiveEffect* FindEffect(const AbilityEffectHandle& effect) const noexcept;
+    // 받은 능력이다. 없으면 null이다.
+    const detail::AbilityGrant* FindGrant(const AbilityHandle& ability) const noexcept;
+    // 이 컴포넌트의 태그와 사전이 같은지다. 오류: NotReady, Unsupported, InvalidArgument.
+    Result<void> CheckDictionary(const tags::TagIdSet& tags) const noexcept;
+    // 능력을 줄 수 있는지다.
+    Result<void> CheckGive(float level) const noexcept;
     // 붙어 있는 효과의 번호다. 오류: NotReady, NotFound.
     Result<uint64> EffectSerial(const AbilityEffectHandle& effect) const noexcept;
 
@@ -429,9 +567,17 @@ private:
     SoftObjectRef<TagEffectTable> tagEffects_;
     ROCKS_SETTER(AssignTagEffects, tagEffects_)
 
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "startingAbilities", Edit, Category = "Abilities",
+                   Help = "Abilities this component gives itself when it starts.")
+    Array<StartingAbility> startingAbilities_;
+    ROCKS_SETTER(AssignStartingAbilities, startingAbilities_)
+
     // 붙은 묶음 객체다. 저장하지 않는다.
     ROCKS_PROPERTY(Transient, ReadOnly, Name = "attributeSetObjects")
     ObjectRefArray<AttributeSet> attributeSetObjects_;
+    // 받은 능력의 객체다. 저장하지 않는다.
+    ROCKS_PROPERTY(Transient, ReadOnly, Name = "abilityObjects")
+    ObjectRefArray<Ability> abilityObjects_;
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
     // 등록되어 있는 동안만 있다.
     ROCKS_NATIVE() SharedPtr<detail::AbilitySystemState> state_;

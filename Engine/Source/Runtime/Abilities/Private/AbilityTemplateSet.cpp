@@ -1,3 +1,4 @@
+#include "AbilityDefinitionReader.h"
 #include "AbilityEffectReader.h"
 #include "TagEffectTableReader.h"
 
@@ -20,7 +21,7 @@ namespace {
 using Built = Result<SharedPtr<const AbilityTemplateSet>>;
 
 // 에셋 id의 글자가 넉넉히 들어가는 크기다.
-constexpr usize EffectIdTextBytes = 64;
+constexpr usize AssetIdTextBytes = 64;
 
 } // namespace
 
@@ -52,6 +53,18 @@ public:
         }
 
         auto read = ReadTable(table, made.Value()->tagEffects_);
+        return read ? ReadEffects(Move(made.Value())) : Built::Failure(read.Error());
+    }
+
+    // 능력 정의 definition의 사본이다.
+    Built RunDefinition(ObjectHandle definition) noexcept {
+        auto made = SharedPtr<AbilityTemplateSet>::TryMake(allocator_, dictionary_, allocator_);
+        if (!made) {
+            return Built::Failure(made.Error());
+        }
+
+        AbilityDefinitionTemplate& out = made.Value()->ability_.Emplace(dictionary_, allocator_);
+        auto read = ReadDefinition(definition, out);
         return read ? ReadEffects(Move(made.Value())) : Built::Failure(read.Error());
     }
 
@@ -108,6 +121,27 @@ private:
                     effect = numbers[effect];
                 }
             }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> ReadDefinition(ObjectHandle definition, AbilityDefinitionTemplate& out) noexcept {
+        Array<AbilityDefinitionIssue> issues(allocator_);
+        AbilityDefinitionReader reader(assets_, access_, dictionary_, allocator_, issues);
+        if (auto read = reader.Read(definition, out); !read) {
+            return read;
+        }
+
+        if (auto named = ReadName(definition, out.asset, out.name); !named) {
+            return named;
+        }
+
+        for (const AbilityDefinitionIssue& issue : issues) {
+            broken_ = true;
+            Log::Error(LogAbilities, "Ability Definition ({Asset}): {Problem} ({Part} {Item})",
+                       out.name, DescribeAbilityDefinitionIssue(issue.kind),
+                       AbilityDefinitionPartName(issue.part), issue.item);
         }
 
         return Result<void>::Success();
@@ -207,7 +241,7 @@ private:
             return Result<void>::Success();
         }
 
-        StringBuilder<EffectIdTextBytes> text(allocator_);
+        StringBuilder<AssetIdTextBytes> text(allocator_);
         if (auto formatted = text.TryAppendFormat("{}", asset); !formatted) {
             return formatted;
         }
@@ -237,6 +271,13 @@ Built BuildTagEffectTemplateSet(ObjectRegistry& assets, const ObjectAccessContex
     return AbilityTemplateBuilder(assets, access, dictionary, allocator).RunTable(table);
 }
 
+Built BuildAbilityDefinitionTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                        ObjectHandle definition,
+                                        const tags::TagDictionary& dictionary,
+                                        Allocator& allocator) noexcept {
+    return AbilityTemplateBuilder(assets, access, dictionary, allocator).RunDefinition(definition);
+}
+
 Result<void> ValidateAbilityEffect(ObjectRegistry& assets, const ObjectAccessContext& access,
                                    ObjectHandle effect, const tags::TagDictionary& dictionary,
                                    Array<AbilityEffectIssue>& out) noexcept {
@@ -251,6 +292,16 @@ Result<void> ValidateTagEffectTable(ObjectRegistry& assets, const ObjectAccessCo
     Allocator& allocator = out.GetAllocator();
     Array<TagEffectTemplate> discarded(allocator);
     return TagEffectTableReader(assets, access, dictionary, allocator, out).Read(table, discarded);
+}
+
+Result<void> ValidateAbilityDefinition(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                       ObjectHandle definition,
+                                       const tags::TagDictionary& dictionary,
+                                       Array<AbilityDefinitionIssue>& out) noexcept {
+    Allocator& allocator = out.GetAllocator();
+    AbilityDefinitionTemplate discarded(dictionary, allocator);
+    return AbilityDefinitionReader(assets, access, dictionary, allocator, out)
+        .Read(definition, discarded);
 }
 
 } // namespace rocks
