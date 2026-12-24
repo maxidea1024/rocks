@@ -90,9 +90,9 @@ void SkeletalMeshAnimationCompositions::BeginTick(SkeletalMeshComponent& owner,
         Fire(owner, event);
     }
 
-    // 전용 서버 구분은 ACM6d다.
     ClipEventFilterContext filter;
     filter.predictedLod = owner.PredictedLod();
+    filter.dedicatedServer = owner.IsOnDedicatedServer();
     if (auto ended = player_.EndFrame(filter, random_); !ended) {
         Log::Warning(
             skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositionEvents,

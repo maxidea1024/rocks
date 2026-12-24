@@ -80,9 +80,10 @@ void SkeletalMeshComponent::RunClipEventRounds(const AnimationClipShared& clip) 
             break;
         }
 
-        // 단일 노드는 동기 그룹 leader이고 weight 1이다. 전용 서버 구분은 네트워크 단계 전이다.
+        // 단일 노드는 동기 그룹 leader이고 weight 1이다.
         ClipEventFilterContext filter;
         filter.predictedLod = PredictedLod();
+        filter.dedicatedServer = IsOnDedicatedServer();
         clipEventQueue_.Clear();
         auto queued = QueueClipEvents(clip.events.View(), &clip, clipEventHits_.View(), filter,
                                       clipEventRandom_, clipEventQueue_);

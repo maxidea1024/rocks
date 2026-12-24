@@ -450,6 +450,14 @@ public:
         return visibilityBasedPoseTick_;
     }
 
+    // 지금 그려질 수 있는지다. 거짓이면 VisibilityBasedPoseTick이 Tick에서 할 일을 정한다
+    // (Docs/Design/AnimationComposition 8.4절). 전용 서버에서만 거짓이다. 최근에 그렸는지를
+    // 렌더러가 알려 주게 되면 여기에 더한다.
+    bool IsPoseVisible() const noexcept {
+        return !IsOnDedicatedServer();
+    }
+
+    // 이 값에 따라 보이지 않을 때 시간을 진행하고 pose를 계산한다.
     void SetVisibilityBasedPoseTick(rocks::VisibilityBasedPoseTick option) noexcept {
         Change(visibilityBasedPoseTick_, option);
     }
@@ -648,6 +656,9 @@ protected:
     virtual void OnSkinnedAssetReferenceChanged() noexcept {
     }
 
+    // 전용 서버의 World에 있는지다.
+    bool IsOnDedicatedServer() const noexcept;
+
     // Tick에서 LOD를 고른 뒤·skinning 전에 부른다(follower가 아닐 때만 — follower는 leader pose).
     // 파생이 pose를 평가해 MutableComponentSpace에 쓴다(단일 클립 — 38.10절). 기본은 무동작.
     virtual void OnPoseTick(const TickContext& context) noexcept {
@@ -784,8 +795,11 @@ private:
     void RebuildLeaderBoneMap(const SkinnedMeshComponent& leader) noexcept;
     // leader의 component 공간·숨김을 본 표로 옮긴다(표 밖 본은 참조 local × 부모 결과).
     void CopyLeaderPose(const SkinnedMeshComponent& leader) noexcept;
-    // leader를 읽어 pose를 옮긴다. leader가 사라졌으면 끊는다(Warning).
-    void RefreshFollowerPose() noexcept;
+    // leader를 읽어 pose를 옮긴다(copiesPose가 거짓이면 옮기지 않는다). leader가 사라졌으면
+    // 끊는다(Warning).
+    void RefreshFollowerPose(bool copiesPose) noexcept;
+    // 지금 leader의 pose를 따라가는지다(UE ShouldUpdateTransform).
+    bool FollowsLeaderPose() const noexcept;
     // leader 연결을 끊고 참조 pose·자기 숨김·자기 LOD로 돌아간다(vanished면 Warning).
     void DetachFromLeader(bool vanished) noexcept;
     // 해제 때 양쪽 연결을 모두 놓는다(follower는 참조 pose로).

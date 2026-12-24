@@ -66,6 +66,8 @@ UE `ComputeRequiredBones` 순서를 따른다(`SkeletalMeshComponent.cpp:2198–
 
 가상 본의 원본·대상(Rocks 추가): UE 쿠킹은 애니메이션되는 가상 본 트랙을 압축 때 구워 넣어(`AnimCompressionTypes.cpp:519·643–661`) LOD와 상관없이 그 트랙을 쓴다. Rocks 쿠킹 클립 트랙은 스켈레톤 본 번호라 가상 본 트랙이 없으므로 AR2는 가상 본을 평가된 원본·대상 component 변환으로 계산한다(UE raw 경로 `AnimDataModel.cpp:672–690`과 같은 식). 그래서 대상·원본 본이 낮은 LOD에서 빠지지 않게 평가 목록에 넣는다. 숨김 제거로 빠지면 그 가상 본은 기준 pose다(UE raw 경로와 같다).
 
+본 몇 개의 변환만 필요하면 `BuildBoneChains(skeleton, bones, out)`을 쓴다(Rocks 추가 — [AnimationComposition 8.4절](../AnimationComposition/08-EventsRootMotion.ko.md)). 고른 본과 조상만 담고 소켓 본은 더하지 않으며, 가상 본이면 대상 본과 그 조상도 넣는다. 두 목록은 같다.
+
 `RequiredBones`는 `Evaluate()`·`Component()`(`Span<const uint16>`)와 `Contains(b)`(평가 목록 이진 탐색)를 낸다.
 
 ## 3.5 pose

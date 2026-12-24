@@ -22,6 +22,7 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshPoseTickPlan.h"
 
 namespace rocks {
 
@@ -236,7 +237,8 @@ void SkeletalMeshComponent::ClampClipTime() noexcept {
     }
 }
 
-void SkeletalMeshComponent::TickSingleNodePose(const TickContext& context) noexcept {
+void SkeletalMeshComponent::TickSingleNodePose(const TickContext& context,
+                                               const SkeletalMeshPoseTickPlan& plan) noexcept {
     // UE ShouldUpdateTransform(:1880): 뼈대 갱신 건너뜀이면 평가하지 않는다. 끈 애니메이션도 내장
     // 애니메이션을 돌리지 않는다(외부 체계가 pose를 쓴다 — 38.9절). 단일 클립이 없어도 컴포지션을
     // 재생했으면 평가한다. 마지막 재생이 끝나면 참조 pose로 돌아간다. 이번 Tick의 즉시 이벤트
@@ -250,16 +252,27 @@ void SkeletalMeshComponent::TickSingleNodePose(const TickContext& context) noexc
     // (RefreshBoneTransforms). 진행은 UE TickAnimation(DeltaTime × GlobalAnimRateScale)이다.
     const float startTime = clipTime_;
     float move = 0.0f;
-    if (singleNodeActive_ && !pauseAnims_) {
+    const bool advances = singleNodeActive_ && !pauseAnims_ && plan.advancesClip;
+    if (advances) {
         move = AdvanceClip(static_cast<float>(context.deltaSeconds) * globalAnimRateScale_);
     }
 
-    EvaluateAnimationPose();
+    if (plan.evaluatesPose) {
+        EvaluateAnimationPose();
+    }
+
     // 이벤트는 진행·평가 뒤다(UE TriggerAnimNotifies — 처리기가 이번 pose를 본다). 일시정지는
     // TickAnimation이 없어 발행도 없고(UE ShouldTickPose :1915), suppressNotifyEventDispatch면 이
     // 프레임 구간을 버린다(활성 구간은 그대로).
-    if (singleNodeActive_ && !pauseAnims_ && !suppressNotifyEventDispatch_) {
+    if (suppressNotifyEventDispatch_) {
+        return;
+    }
+
+    if (advances) {
         DispatchClipEvents(startTime, move, clipLooping_);
+    } else if (plan.endsClipEvents && !pauseAnims_) {
+        // UE UpdateAnimation(:709): 컴포지션만 진행하면 이벤트 목록을 비워 구간 이벤트가 끝난다.
+        EndClipEvents(true);
     }
 }
 
@@ -376,10 +389,17 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
         return;
     }
 
-    EvaluateBasePose(*mesh, component);
+    EvaluateBasePose(*mesh, clipRequired_, clipLocal_.View(), component);
+    EvaluateBaseCurves();
     if (hasCompositions) {
-        animationCompositions_->EvaluateLayers(*this, *mesh, clipRequired_, clipLocal_.View(),
-                                               clipCurves_);
+        if (auto layered = animationCompositions_->EvaluateLayers(*this, *mesh, clipRequired_,
+                                                                  clipLocal_.View(), clipCurves_);
+            !layered) {
+            Log::Warning(LogSkeletalMeshClipPlayback,
+                         "Animation compositions on skinned mesh {Mesh} could not be applied to "
+                         "the pose: {Error}",
+                         GetSkinnedAsset().asset, ErrorCodeName(layered.Error()));
+        }
     }
 
     // 커브(UE allowAnimCurveEvaluation)는 morph 갈래가 읽는다.
@@ -395,12 +415,12 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
 }
 
 void SkeletalMeshComponent::EvaluateBasePose(const SkinnedMeshShared& mesh,
-                                             Span<Transform3f> component) noexcept {
-    clipCurves_.Clear();
+                                             const RequiredBones& required, Span<Transform3f> local,
+                                             Span<Transform3f> component) const noexcept {
     if (!hasClipBinding_ || !loadedClip_) {
         const Span<const Transform3f> reference = mesh.bones.ReferenceLocal();
-        for (const uint16 bone : clipRequired_.Evaluate()) {
-            clipLocal_[bone] = reference[bone];
+        for (const uint16 bone : required.Evaluate()) {
+            local[bone] = reference[bone];
         }
 
         return;
@@ -415,12 +435,16 @@ void SkeletalMeshComponent::EvaluateBasePose(const SkinnedMeshShared& mesh,
     context.interpolation = clip.interpolation;
     context.rootMotion = clip.rootMotion;
     context.extractRootMotion = true;
-    EvaluateClipPose(mesh.bones, clipBinding_, clip.playback, clipRequired_, context,
-                     clipLocal_.View(), component);
-    if (!allowAnimCurveEvaluation_) {
+    EvaluateClipPose(mesh.bones, clipBinding_, clip.playback, required, context, local, component);
+}
+
+void SkeletalMeshComponent::EvaluateBaseCurves() noexcept {
+    clipCurves_.Clear();
+    if (!hasClipBinding_ || !loadedClip_ || !allowAnimCurveEvaluation_) {
         return;
     }
 
+    const AnimationClipShared& clip = *loadedClip_;
     // 이름 순 묶음으로 둔다. 용량은 binding 때 잡았다.
     EvaluateClipCurves(clip.playback, clipTime_, clipCurveValues_.View());
     for (usize curve = 0; curve < clipCurveValues_.Size(); ++curve) {

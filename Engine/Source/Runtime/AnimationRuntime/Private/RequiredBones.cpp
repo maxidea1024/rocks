@@ -121,4 +121,48 @@ Result<void> BuildRequiredBones(const PoseSkeleton& skeleton, const RequiredBone
     return Result<void>::Success();
 }
 
+Result<void> BuildBoneChains(const PoseSkeleton& skeleton, Span<const uint16> bones,
+                             RequiredBones& out) noexcept {
+    if (!InRange(bones, skeleton.BoneCount())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Allocator& allocator = out.evaluate_.GetAllocator();
+    Array<uint8> marks(allocator);
+    if (auto resized = marks.TryResize(skeleton.BoneCount()); !resized) {
+        return resized;
+    }
+
+    Mark(bones, marks, 1);
+    // 부모와 가상 본의 대상은 늘 앞 번호이므로 뒤에서부터 한 번 보면 끝난다. 가상 본의 원본은
+    // 부모다.
+    const Span<const PoseVirtualBone> virtualBones = skeleton.VirtualBones();
+    const usize rawCount = skeleton.RawBoneCount();
+    for (usize bone = marks.Size(); bone-- > 0;) {
+        if (marks[bone] == 0) {
+            continue;
+        }
+
+        if (const int32 parent = skeleton.ParentIndex(static_cast<uint32>(bone)); parent >= 0) {
+            marks[static_cast<usize>(parent)] = 1;
+        }
+
+        if (bone >= rawCount) {
+            marks[virtualBones[bone - rawCount].target] = 1;
+        }
+    }
+
+    RequiredBones built(allocator);
+    if (auto collected = Collect(marks, built.evaluate_); !collected) {
+        return collected;
+    }
+
+    if (auto collected = Collect(marks, built.component_); !collected) {
+        return collected;
+    }
+
+    out = Move(built);
+    return Result<void>::Success();
+}
+
 } // namespace rocks

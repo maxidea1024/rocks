@@ -109,7 +109,7 @@ if (auto done = mesh.EvaluateAnimationBones(bones, transforms); !done) { return 
 - 그 본과 조상만 계산한다. 가상 본이면 그 본이 가리키는 본도 계산한다. 숨긴 본도 계산한다.
 - 컴포넌트의 pose, 시간, 이벤트, 커브를 바꾸지 않는다. 이벤트 처리기 안에서 불러도 된다.
 - 같은 본 목록으로 다시 부르면 할당하지 않는다. 목록이나 메시가 바뀌면 계산할 본을 다시 고른다.
-- 오류: 두 span의 길이가 다르거나 본 번호가 범위 밖이면 `InvalidArgument`, 메시를 로드하지 않았으면 `NotReady`, leader를 따르는 컴포넌트면 `Unsupported`(leader에 부른다), 할당 실패. 실패하면 결과 배열을 바꾸지 않는다. `forceRefPose`면 참조 pose를 준다.
+- 오류: 두 span의 길이가 다르거나 본 번호가 범위 밖이면 `InvalidArgument`, 메시를 로드하지 않았으면 `NotReady`, `enableAnimation`이 꺼졌거나 leader를 따르는 컴포넌트면 `Unsupported`(따르는 pose는 leader에 묻는다), 할당 실패. 실패하면 결과 배열을 바꾸지 않는다. `forceRefPose`면 참조 pose를 준다.
 
 개정 18까지 이 함수의 이름은 `EvaluateAnimationCompositionBones`였다. 단일 클립까지 합친 결과이므로 바꿨다.
 

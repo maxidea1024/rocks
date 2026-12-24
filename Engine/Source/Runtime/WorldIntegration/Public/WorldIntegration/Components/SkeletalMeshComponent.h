@@ -55,6 +55,8 @@ class ClothSimulationInteractor;
 class SkeletalMeshAnimationCompositions;
 class SkeletalMeshClothInstance;
 struct ClothEnvironmentBody;
+struct SkeletalMeshBoneQuery;
+struct SkeletalMeshPoseTickPlan;
 struct ClothSimulationUpdate;
 struct SkeletalMeshClothSources;
 
@@ -891,6 +893,21 @@ public:
     // 오류: 슬롯이나 본 이름이 비어 있으면 InvalidArgument, 할당 실패. 실패하면 그대로다.
     Result<void> SetSlotLayers(Span<const AnimationSlotLayer> layers) noexcept;
 
+    // 지금 시간의 애니메이션 pose에서 bones(BoneIndex의 번호)의 component 공간 변환을 out에
+    // 계산한다(8.4절). 단일 클립 위에 컴포지션을 덮은 값이고 물리로 섞은 결과는 넣지 않는다. 그
+    // 본과 조상만 계산하므로, pose를 계산하지 않는 전용 서버에서 무기 판정 등에 쓴다. 컴포넌트의
+    // pose, 시간, 이벤트는 그대로다. 숨긴 본도 계산한다. 같은 bones로 다시 부르면 할당하지 않는다.
+    //
+    // 사용 예:
+    //   const uint16 hand[] = {static_cast<uint16>(mesh.BoneIndex(handName))};
+    //   Transform3f transform[1];
+    //   if (auto done = mesh.EvaluateAnimationBones(hand, transform); !done) { return done; }
+    //
+    // 오류: 두 길이가 다르거나 본 번호가 범위 밖이면 InvalidArgument, enableAnimation이 꺼졌거나
+    // 다른 pose를 따르는 중이면 Unsupported(따르는 pose는 leader에 묻는다), 메시를 로드하지
+    // 않았으면 NotReady, 할당 실패. 실패하면 out은 그대로다.
+    Result<void> EvaluateAnimationBones(Span<const uint16> bones, Span<Transform3f> out) noexcept;
+
     // 컴포지션 재생의 상태가 바뀌었다(UE OnMontageStarted·OnMontageEnded 등). 이벤트는 clipEvent로
     // 온다.
     //
@@ -1629,7 +1646,8 @@ private:
     // 미룬 마무리를 한다(UE FinalizeAnimationUpdate — skinning·소켓 자식·overlap·bounds·follower).
     void FinalizeDeferredPose() noexcept;
     // 단일 노드 시간 진행·평가·이벤트다(OnPoseTick 본문 — SkeletalMeshClipPlayback.cpp).
-    void TickSingleNodePose(const TickContext& context) noexcept;
+    void TickSingleNodePose(const TickContext& context,
+                            const SkeletalMeshPoseTickPlan& plan) noexcept;
     // 컴포지션 재생 상태를 처음 쓸 때 만든다. 오류: 할당 실패.
     Result<void> EnsureAnimationCompositions() noexcept;
     // 컴포지션 재생의 프레임 앞(시간·즉시 이벤트)과 뒤(이벤트·통지)다.
@@ -1685,9 +1703,12 @@ private:
                              const AnimationClipShared& clip) noexcept;
     // 지금 시간의 pose와 커브를 평가한다. 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮는다.
     void EvaluateAnimationPose() noexcept;
-    // 단일 클립의 local pose와 커브를 clipLocal_과 clipCurves_에 쓴다. 클립이 없으면 참조 pose와 빈
-    // 커브다. component는 작업 버퍼로 쓴다.
-    void EvaluateBasePose(const SkinnedMeshShared& mesh, Span<Transform3f> component) noexcept;
+    // 단일 클립의 local pose를 required의 평가 목록 칸에 쓴다. 클립이 없으면 참조 pose다.
+    // component는 작업 버퍼로 쓴다.
+    void EvaluateBasePose(const SkinnedMeshShared& mesh, const RequiredBones& required,
+                          Span<Transform3f> local, Span<Transform3f> component) const noexcept;
+    // 단일 클립의 커브를 clipCurves_에 쓴다. 클립이 없으면 비운다.
+    void EvaluateBaseCurves() noexcept;
     // 예측 LOD의 필요 본과 local pose 버퍼를 맞춘다. 오류: 할당 실패.
     Result<void> EnsureClipRequiredBones() noexcept;
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
@@ -1862,6 +1883,8 @@ private:
 
     // 컴포지션 재생 상태다(처음 재생할 때 만든다 — Docs/Design/AnimationComposition 6.9절).
     ROCKS_NATIVE() UniquePtr<SkeletalMeshAnimationCompositions> animationCompositions_;
+    // EvaluateAnimationBones의 작업 버퍼다(처음 부를 때 만든다).
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshBoneQuery> boneQuery_;
 
     // morph override(UE transient MorphTargetCurves — 저장하지 않는다)다. 같은 순서의 이름·값이다.
     ROCKS_NATIVE() Array<Name> morphOverrideNames_;

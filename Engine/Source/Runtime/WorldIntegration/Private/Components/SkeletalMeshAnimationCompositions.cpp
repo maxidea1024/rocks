@@ -605,22 +605,16 @@ void SkeletalMeshAnimationCompositions::OnSlotLayersChanged() noexcept {
     missingLayers_.Clear();
 }
 
-void SkeletalMeshAnimationCompositions::EvaluateLayers(SkeletalMeshComponent& owner,
-                                                       const SkinnedMeshShared& mesh,
-                                                       const RequiredBones& required,
-                                                       Span<Transform3f> local,
-                                                       CurveSet& curves) noexcept {
-    auto evaluated = slotLayers_.Prepare(mesh, owner.SlotLayers());
-    if (evaluated) {
-        evaluated = slotLayers_.Evaluate(mesh, required, player_, local, curves);
+Result<void> SkeletalMeshAnimationCompositions::EvaluateLayers(const SkeletalMeshComponent& owner,
+                                                               const SkinnedMeshShared& mesh,
+                                                               const RequiredBones& required,
+                                                               Span<Transform3f> local,
+                                                               CurveSet& curves) noexcept {
+    if (auto prepared = slotLayers_.Prepare(mesh, owner.SlotLayers()); !prepared) {
+        return prepared;
     }
 
-    if (!evaluated) {
-        Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
-                     "Animation compositions on skinned mesh {Mesh} could not be applied to the "
-                     "pose: {Error}",
-                     owner.GetSkinnedAsset().asset, ErrorCodeName(evaluated.Error()));
-    }
+    return slotLayers_.Evaluate(mesh, required, player_, local, curves);
 }
 
 // --- 설정 ---

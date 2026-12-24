@@ -18,7 +18,9 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
+#include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshClothSettings.h"
+#include "SkeletalMeshPoseTickPlan.h"
 
 // SkeletalMeshComponent 래그돌의 시뮬레이션 전환·섞기 무게·애니메이션 → body·end physics(루트 이동·
 // 섞기·마무리)·순간이동 통지다(Docs/Design/PhysicsModule 9.5절 3·4·5·6·10 PH9d2 — UE
@@ -585,9 +587,20 @@ void SkeletalMeshComponent::RecordBodyReferencePose() noexcept {
 void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
     // 지난 섞기 결과가 다음 입력이 되지 않게 애니메이션 pose로 되돌린 뒤 평가한다.
     RestoreAnimationPose();
-    BeginAnimationCompositionTick(context);
-    TickSingleNodePose(context);
+    // 보이지 않으면 설정에 따라 일부만 한다(Docs/Design/AnimationComposition 8.4절).
+    const SkeletalMeshPoseTickPlan plan =
+        PlanSkeletalMeshPoseTick(IsPoseVisible(), VisibilityBasedPoseTick(),
+                                 animationCompositions_ && !animationCompositions_->IsIdle());
+    if (plan.advancesCompositions) {
+        BeginAnimationCompositionTick(context);
+    }
+
+    TickSingleNodePose(context, plan);
     EndAnimationCompositionTick();
+    if (!plan.evaluatesPose) {
+        return;
+    }
+
     UpdateKinematicBonesToAnim(TeleportMode::None, true);
     // UE: body가 있으면 애니메이션 자세를 motor 목표로 넘긴다(9.9.4절 PH9e5).
     if (!bodies_.IsEmpty()) {

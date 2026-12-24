@@ -782,16 +782,25 @@ Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
     return Result<void>::Success();
 }
 
+bool SkinnedMeshComponent::IsOnDedicatedServer() const noexcept {
+    return HasWorld() && GetWorld().IsDedicatedServer();
+}
+
 void SkinnedMeshComponent::OnTick(const TickContext& context) noexcept {
     MeshComponent::OnTick(context);
     // follower는 leader Tick 뒤라(Tick 간선) 이번 프레임 leader pose를 옮긴다(38.8절).
+    const bool followsPose = FollowsLeaderPose();
     if (!leader_.IsNull()) {
-        RefreshFollowerPose();
+        RefreshFollowerPose(followsPose);
     }
 
     // UE TickComponent: LOD를 먼저 갱신한다(pose 평가 전). follower LOD는 leader가 정한다.
     (void)UpdateLodStatus();
     if (!leader_.IsNull()) {
+        if (!followsPose) {
+            return;
+        }
+
         // leader pose는 매 프레임 바뀔 수 있어 follower는 Tick마다 skinning을 다시 쓰고, leader
         // bounds 갈래를 따라가게 bounds를 무효로 한다.
         skinningRefreshes_ = 0;
@@ -836,6 +845,10 @@ void SkinnedMeshComponent::RefreshFollowersFromLeader(uint64 frame) noexcept {
     for (const ObjectHandle follower : followers_) {
         (void)GetWorld().With<SkinnedMeshComponent>(
             follower, [&](SkinnedMeshComponent& component) noexcept {
+                if (!component.FollowsLeaderPose()) {
+                    return;
+                }
+
                 component.CopyLeaderPose(*this);
                 component.skinningRefreshes_ = 0;
                 component.InvalidateBounds();

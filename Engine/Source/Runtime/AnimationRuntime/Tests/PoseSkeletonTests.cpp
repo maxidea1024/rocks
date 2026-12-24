@@ -462,6 +462,41 @@ TEST(RequiredBones_VirtualBoneSources) {
     CHECK(SameList(required.Evaluate(), {0, 1, 2, 4, 5, 6}));
 }
 
+// 고른 본과 조상만 담고 소켓 본은 넣지 않는다. 가상 본이면 대상과 그 조상도 넣는다.
+TEST(RequiredBones_BoneChains) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    ChainAssets chain(fixture);
+    REQUIRE(chain.ready);
+    RequiredBones required(fixture.allocator);
+    const uint16 repeated[] = {2, 1, 2};
+    REQUIRE(BuildBoneChains(chain.bones, repeated, required));
+    CHECK(SameList(required.Evaluate(), {0, 1, 2}) && SameList(required.Component(), {0, 1, 2}));
+    REQUIRE(BuildBoneChains(chain.bones, {}, required));
+    CHECK(required.Evaluate().IsEmpty() && required.Component().IsEmpty());
+
+    // 가상 본 6번은 pelvis와 hand, 7번은 6번과 head를 잇는다.
+    HumanAssets assets(fixture);
+    REQUIRE(assets.ready && assets.AddVirtual(fixture, "pelvis", "hand", "VB hand") &&
+            assets.AddVirtual(fixture, "VB hand", "head", "VB head"));
+    PoseSkeleton bones(fixture.allocator);
+    PoseSkeletonReport report(fixture.allocator);
+    REQUIRE(BuildPoseSkeleton(assets.mesh, assets.skeleton, bones, report) &&
+            bones.BoneCount() == 8);
+    const uint16 first[] = {6};
+    REQUIRE(BuildBoneChains(bones, first, required));
+    CHECK(SameList(required.Evaluate(), {0, 1, 2, 4, 5, 6}));
+    const uint16 second[] = {7};
+    REQUIRE(BuildBoneChains(bones, second, required));
+    CHECK(SameList(required.Evaluate(), {0, 1, 2, 3, 4, 5, 6, 7}));
+
+    const uint16 outside[] = {0, 8};
+    auto built = BuildBoneChains(bones, outside, required);
+    REQUIRE(!built);
+    CHECK(built.Error() == ErrorCode::InvalidArgument);
+    CHECK(required.Evaluate().Size() == 8);
+}
+
 // 범위 밖 번호는 네 입력 어디서든 InvalidArgument이고 out은 그대로다.
 TEST(RequiredBones_OutOfRange) {
     Fixture fixture;

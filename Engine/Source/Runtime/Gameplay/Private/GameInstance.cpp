@@ -992,6 +992,7 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
 
     // Subsystem hook과 맵 준비가 보기 전에 정한다(44.12절 순서 1).
     world->SetStreamingMode(StreamingModeOf(netMode_));
+    world->SetDedicatedServer(IsDedicatedServer());
 
     // Subsystem이 World에 붙는다(네트워크 — 44.4절).
     if (auto attached = AttachSubsystems(*world, map); !attached) {

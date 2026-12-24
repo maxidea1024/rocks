@@ -115,13 +115,13 @@ public:
     // 이번 프레임의 이벤트와 통지를 부른다. BeginTick을 부르지 않았으면 아무것도 하지 않는다.
     void EndTick(SkeletalMeshComponent& owner) noexcept;
 
-    // 진행 중인 재생을 슬롯 레이어 순서로 local과 curves에 덮는다(7.2절). 할당에 실패하면 Warning을
-    // 내고 끝난 레이어까지의 결과를 둔다.
+    // 진행 중인 재생을 슬롯 레이어 순서로 local과 curves에 덮는다(7.2절). 오류: 할당 실패. 그때
+    // local과 curves는 끝난 레이어까지의 결과다.
     //
     // 계약: mesh는 지금 메시 사본이고 local의 길이는 그 본 수다.
-    void EvaluateLayers(SkeletalMeshComponent& owner, const SkinnedMeshShared& mesh,
-                        const RequiredBones& required, Span<Transform3f> local,
-                        CurveSet& curves) noexcept;
+    Result<void> EvaluateLayers(const SkeletalMeshComponent& owner, const SkinnedMeshShared& mesh,
+                                const RequiredBones& required, Span<Transform3f> local,
+                                CurveSet& curves) noexcept;
     // 컴포넌트의 slotLayers가 바뀌었다.
     void OnSlotLayersChanged() noexcept;
 
