@@ -136,14 +136,19 @@ struct NodeScene {
         return scene.nodes.Register(descriptor);
     }
 
-    // level을 담은 Edit 노드의 Record다(에셋 Registry로 쓴다 — 실패하면 빈 바이트).
+    // level을 담은 Edit 노드의 Record다.
     Array<uint8> Record(int32 level, Name tag = Name()) noexcept {
-        ObjectRegistry& objects = scene.set->Registry();
         EditableNodeProperties value(scene.allocator);
         value.level = level;
         value.tag = tag;
-        auto lease = objects.Types().AcquireValueType(GeneratedType<EditableNodeProperties>::Id(),
-                                                      TypeKind::Struct);
+        return RecordOf(value);
+    }
+
+    // 속성 struct 값의 Record다(에셋 Registry로 쓴다 — 실패하면 빈 바이트).
+    template <class T>
+    Array<uint8> RecordOf(const T& value) noexcept {
+        ObjectRegistry& objects = scene.set->Registry();
+        auto lease = objects.Types().AcquireValueType(GeneratedType<T>::Id(), TypeKind::Struct);
         CHECK(lease);
         auto bytes = lease ? SaveStructRecord(scene.allocator, objects, objects.OwnerAccess(),
                                               lease.Value(), &value)
@@ -193,16 +198,17 @@ struct NodeScene {
 
     bool AddNodes() noexcept {
         GraphCommandList list(scene.allocator);
-        // A는 저장된 값, B는 빈 바이트(기본값)다.
+        // A는 저장된 값, B와 Weight 노드는 struct 기본값이다(속성이 있는 종류는 빈 바이트로 만들지
+        // 못한다).
         GraphNode first = MakeNode(scene.nodes, EditNodeA, editType);
         first.properties.bytes = Record(StoredLevel, scene.nodes.pinA);
+        GraphNode second = MakeNode(scene.nodes, EditNodeB, editType);
+        second.properties.bytes = Record(DefaultLevel);
+        GraphNode weight = MakeNode(scene.nodes, WeightNode, weightType);
+        weight.properties.bytes = RecordOf(EditableNodeWeight{});
         return list.AddNode(SampleMain, first, MakeLayout(scene.nodes, EditNodeA, 0, 0)).IsOk() &&
-               list.AddNode(SampleMain, MakeNode(scene.nodes, EditNodeB, editType),
-                            MakeLayout(scene.nodes, EditNodeB, 0, 0))
-                   .IsOk() &&
-               list.AddNode(SampleMain, MakeNode(scene.nodes, WeightNode, weightType),
-                            MakeLayout(scene.nodes, WeightNode, 0, 0))
-                   .IsOk() &&
+               list.AddNode(SampleMain, second, MakeLayout(scene.nodes, EditNodeB, 0, 0)).IsOk() &&
+               list.AddNode(SampleMain, weight, MakeLayout(scene.nodes, WeightNode, 0, 0)).IsOk() &&
                list.AddNode(SampleMain, MakeNode(scene.nodes, PlainNode, scene.nodes.typeAdd),
                             MakeLayout(scene.nodes, PlainNode, 0, 0))
                    .IsOk() &&
@@ -313,7 +319,7 @@ struct NodeScene {
 
 } // namespace
 
-// 노드의 값과 설명이 대리 객체에 보인다. 빈 바이트는 기본값이고, 속성이 없는 노드는 설명만 있다.
+// 노드의 값과 설명이 대리 객체에 보인다. 속성이 없는 노드는 설명만 있다.
 // 문서에 없는 노드는 건너뛴다. 같은 목록을 다시 보이면 객체가 그대로다. 비우면 모두 사라진다.
 TEST(GraphNodeEditing_ShowsNodes) {
     AssetEnv env;
@@ -399,7 +405,7 @@ TEST(GraphNodeEditing_EditIsOneUndo) {
 }
 
 // 되돌리기 기준은 새 노드의 값이다(MED23): 기준과 같은 값은 다르지 않고, 되돌리기는 고른 멤버만
-// 기준으로 바꾸며 다른 노드만 undo 하나로 쓴다. 저장 값이 빈 바이트(struct 기본값)여도 기준과
+// 기준으로 바꾸며 다른 노드만 undo 하나로 쓴다. 저장 값이 struct 기본값이어도 새 노드의 값과
 // 견준다.
 TEST(GraphNodeEditing_ResetToNewNode) {
     AssetEnv env;
@@ -536,7 +542,7 @@ TEST(GraphNodeEditing_ResetWaitsForDrag) {
     CHECK(scene.Stored(EditNodeA).level == NewNodeLevel);
 }
 
-// 여러 노드를 한 번에 고쳐도 undo 하나다. 이미 그 값인 노드는 쓰지 않는다(빈 바이트가 남는다).
+// 여러 노드를 한 번에 고쳐도 undo 하나다. 이미 그 값인 노드는 쓰지 않는다(바이트가 그대로다).
 TEST(GraphNodeEditing_ManyNodesOneUndo) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -547,7 +553,7 @@ TEST(GraphNodeEditing_ManyNodesOneUndo) {
 
     REQUIRE(scene.SetLevel(scene.editing->Targets(), DefaultLevel).IsSuccess());
     CHECK(scene.Stored(EditNodeA).level == DefaultLevel);
-    CHECK(scene.StoredBytes(EditNodeB).IsEmpty());
+    CHECK(SameBytes(scene.StoredBytes(EditNodeB), scene.Record(DefaultLevel)));
     CHECK(scene.scene.History().UndoCount() == 1);
 
     REQUIRE(scene.SetLevel(scene.editing->Targets(), EditedLevel).IsSuccess());
@@ -557,7 +563,7 @@ TEST(GraphNodeEditing_ManyNodesOneUndo) {
 
     REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
     CHECK(scene.Stored(EditNodeA).level == DefaultLevel);
-    CHECK(scene.StoredBytes(EditNodeB).IsEmpty());
+    CHECK(SameBytes(scene.StoredBytes(EditNodeB), scene.Record(DefaultLevel)));
     scene.editing->Flush();
     CHECK(scene.ProxyLevel(0) == DefaultLevel && scene.ProxyLevel(1) == DefaultLevel);
 }
@@ -714,7 +720,7 @@ TEST(GraphNodeEditing_DragFollows) {
 
     REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
     CHECK(scene.Stored(EditNodeA).level == StoredLevel);
-    CHECK(scene.StoredBytes(EditNodeB).IsEmpty());
+    CHECK(SameBytes(scene.StoredBytes(EditNodeB), scene.Record(DefaultLevel)));
     scene.editing->Flush();
     CHECK(scene.ProxyLevel(0) == StoredLevel && scene.ProxyLevel(1) == DefaultLevel);
 }
@@ -734,7 +740,7 @@ TEST(GraphNodeEditing_DragCancelRestores) {
     REQUIRE(scene.CancelDrag(first));
     CHECK(!scene.scene.graphCommands->InteractionOpen());
     CHECK(SameBytes(scene.StoredBytes(EditNodeA), before));
-    CHECK(scene.StoredBytes(EditNodeB).IsEmpty());
+    CHECK(SameBytes(scene.StoredBytes(EditNodeB), scene.Record(DefaultLevel)));
     CHECK(scene.scene.History().UndoCount() == 0);
     scene.editing->Flush();
     CHECK(!scene.editing->HasPending());

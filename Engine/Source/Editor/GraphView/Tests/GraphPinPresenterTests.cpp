@@ -183,6 +183,8 @@ TEST(GraphView_PresenterHidesConnectedPin) {
 // 쓰이지 않는 핀은 흐리고 값 편집기가 없으며, 닿은 선은 두께가 그대로인 흐린 색이다.
 TEST(GraphView_PresenterDimsInactivePin) {
     PresenterBench bench;
+    // 흐려지기 전의 핀에 값 편집기가 있어야 사라진 것을 본다.
+    bench.env.schema.pinValues = true;
     OnePinPresenter look(bench.env.typeAdd, bench.env.pinA);
     REQUIRE(bench.Start(look));
     TestEnv& env = bench.env;

@@ -108,16 +108,16 @@ TEST(TextureEditor_RegistersKindsAndOneEditor) {
         CHECK(!kind->open.IsBound());
         CHECK(!kind->create.IsBound());
 
-        // 편집기는 하나고 창 크기는 UE FallbackWindowSize다.
+        // 편집기는 하나고 창 크기는 정하지 않는다(작업 영역의 65%로 연다).
         CHECK(shell.extensions.AssetEditorName(row.type) == TextureEditorName);
         REQUIRE(shell.extensions.AssetEditorDisplayName(row.type) != nullptr);
         CHECK(shell.extensions.AssetEditorDisplayName(row.type)->SourcePattern() ==
               "Texture Editor");
-        uint32 width = 0;
-        uint32 height = 0;
+        uint32 width = 1;
+        uint32 height = 1;
         CHECK(shell.extensions.AssetEditorWindowSize(row.type, width, height));
-        CHECK(width == 1000);
-        CHECK(height == 600);
+        CHECK(width == 0);
+        CHECK(height == 0);
         CHECK(shell.extensions.AssetEditorLayoutVersion(row.type) == 1);
         CHECK(shell.extensions.FindAssetThumbnail(row.type) != nullptr);
     }
