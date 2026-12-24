@@ -1,3 +1,4 @@
+using Rocks.Build;
 using Rocks.Build.Rules;
 
 // WorldAudioTypes module (Docs/Design/AudioSystem section 3.63.11, stage AU11e): the audio settings types that both the World
