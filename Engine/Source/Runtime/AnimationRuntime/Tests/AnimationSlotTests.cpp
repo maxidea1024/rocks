@@ -1,3 +1,5 @@
+#include "CompositionClipTestSupport.h"
+
 #include <Animation/ClipSource.h>
 #include <AnimationRuntime/Composition/AnimationCompositionBinding.h>
 #include <AnimationRuntime/Composition/AnimationCompositionClipPosition.h>
@@ -20,6 +22,9 @@
 // 블렌드.
 namespace rocks::test {
 namespace animation_slot_tests_file {
+
+using composition_test::EditClip;
+using composition_test::NewCompositionClip;
 
 constexpr float Tolerance = 1.0e-4f;
 
@@ -145,19 +150,19 @@ struct SlotFixture {
         ready = names.Initialize(NamePoolConfig{}).IsOk() && AddBone("root", NoParentBone, 0.0) &&
                 AddBone("child", Root, 10.0) && BuildBones() && Require({Root, Child});
         ready = ready && AddClip(hold, Child, {Vec3(0.0f, 20.0f, 0.0f)}) &&
-                AddCurve(hold.data.clips[0].data.playback.curves, "Glow", {2.0f}) &&
-                AddCurve(hold.data.clips[0].data.playback.curves, "Heat", {4.0f}) &&
+                AddCurve(EditClip(hold.data.clips[0]).playback.curves, "Glow", {2.0f}) &&
+                AddCurve(EditClip(hold.data.clips[0]).playback.curves, "Heat", {4.0f}) &&
                 AddClip(move, Root, {Vec3::Zero(), Vec3(8.0f, 0.0f, 0.0f)}) &&
                 AddClip(raise, Child, {Vec3(0.0f, 13.0f, 0.0f)}) &&
-                AddCurve(raise.data.clips[0].data.playback.curves, "Glow", {1.0f});
+                AddCurve(EditClip(raise.data.clips[0]).playback.curves, "Glow", {1.0f});
         if (!ready) {
             return;
         }
 
-        move.data.clips[0].data.rootMotion.enable = true;
+        EditClip(move.data.clips[0]).rootMotion.enable = true;
         raise.data.tracks[0].additiveType = AdditiveType::LocalSpace;
-        raise.data.clips[0].data.additiveType = AdditiveType::LocalSpace;
-        raise.data.clips[0].data.additiveBasePose = AdditiveBasePose::RefPose;
+        EditClip(raise.data.clips[0]).additiveType = AdditiveType::LocalSpace;
+        EditClip(raise.data.clips[0]).additiveBasePose = AdditiveBasePose::RefPose;
         ready = Bind(hold) && Bind(move) && Bind(raise) && source.TryResize(bones.BoneCount()) &&
                 out.TryResize(bones.BoneCount()) && sourceCurves.TrySet(N("Glow"), 6.0f) &&
                 sourceCurves.TrySet(N("Base"), 1.0f);
@@ -208,10 +213,11 @@ struct SlotFixture {
     // 1초마다 키가 하나인 이동 트랙을 가진 1초 클립과, 그것을 한 번 놓은 트랙을 만든다.
     bool AddClip(SlotComposition& composition, uint16 bone,
                  std::initializer_list<Vec3> translations) noexcept {
-        AnimationCompositionClip clip(allocator);
-        clip.data.playLength = 1.0f;
-        clip.data.playback.sampleRate = FrameRate::TryCreate(1, 1).Value();
-        clip.data.playback.sampleCount = 2;
+        AnimationCompositionClip clip = NewCompositionClip(allocator);
+        AnimationClipData& value = EditClip(clip);
+        value.playLength = 1.0f;
+        value.playback.sampleRate = FrameRate::TryCreate(1, 1).Value();
+        value.playback.sampleCount = 2;
         ClipPlaybackTrack track(allocator);
         for (const Vec3& translation : translations) {
             if (!track.translation.TryPushBack(translation)) {
@@ -223,9 +229,9 @@ struct SlotFixture {
         composition.data.length = 1.0f;
         return track.rotation.TryPushBack(Quat::Identity()) &&
                track.scale.TryPushBack(Vec3::One()) &&
-               clip.data.playback.trackToBone.TryPushBack(bone) &&
-               clip.data.playback.tracks.TryPushBack(Move(track)) &&
-               clip.data.skeletonReference.TryAppend(skeleton.bones.referencePose.View()) &&
+               value.playback.trackToBone.TryPushBack(bone) &&
+               value.playback.tracks.TryPushBack(Move(track)) &&
+               value.skeletonReference.TryAppend(skeleton.bones.referencePose.View()) &&
                composition.data.clips.TryPushBack(Move(clip)) &&
                AddSegment(slotTrack, 0.0f, 1.0f, 1.0, 1) &&
                composition.data.tracks.TryPushBack(Move(slotTrack));
@@ -376,7 +382,7 @@ TEST(AnimationSlot_PositionAndRootLock) {
 
     // 고정하는 방식은 클립의 설정을 따른다.
     const Vec3 first(2.0f, 0.0f, 0.0f);
-    AnimationClipData& clip = fixture.move.data.clips[0].data;
+    AnimationClipData& clip = EditClip(fixture.move.data.clips[0]);
     clip.playback.tracks[0].translation[0] = first;
     clip.rootMotion.rootLock = RootMotionRootLock::FirstFrame;
     REQUIRE(fixture.Bind(fixture.move));
@@ -411,9 +417,9 @@ TEST(AnimationSlot_AdditiveBaseClip) {
     SlotFixture fixture;
     REQUIRE(fixture.ready && fixture.AddClip(fixture.raise, Child, {Vec3(0.0f, 11.0f, 0.0f)}));
     AnimationCompositionData& data = fixture.raise.data;
-    REQUIRE(fixture.AddCurve(data.clips[1].data.playback.curves, "Glow", {0.25f}));
+    REQUIRE(fixture.AddCurve(EditClip(data.clips[1]).playback.curves, "Glow", {0.25f}));
     data.clips[0].baseClip = 1;
-    data.clips[0].data.additiveBasePose = AdditiveBasePose::Scaled;
+    EditClip(data.clips[0]).additiveBasePose = AdditiveBasePose::Scaled;
     REQUIRE(fixture.Bind(fixture.raise));
     CHECK(fixture.ChildIs({fixture.raise.Play(0.5f, 1.0f)}, Vec3(4.0f, 2.0f, 0.0f)));
     CHECK(fixture.CurveIs("Glow", 6.75f));
@@ -432,7 +438,7 @@ TEST(AnimationSlot_EmptyTrackAndInvalidAdditive) {
                           Vec3(0.0f, 10.0f, 0.0f)));
 
     // 기준 클립이 필요한데 비어 있다.
-    fixture.raise.data.clips[0].data.additiveBasePose = AdditiveBasePose::Scaled;
+    EditClip(fixture.raise.data.clips[0]).additiveBasePose = AdditiveBasePose::Scaled;
     CHECK(fixture.ChildIs({fixture.raise.Play(0.5f, 1.0f)}, Vec3(4.0f, 0.0f, 0.0f)));
     CHECK(fixture.CurveIs("Glow", 6.0f));
 }

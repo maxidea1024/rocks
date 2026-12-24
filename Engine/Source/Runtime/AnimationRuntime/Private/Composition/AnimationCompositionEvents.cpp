@@ -153,7 +153,7 @@ Result<void> AnimationCompositionEventCollector::CollectTrack(uint32 track) noex
         const AnimationCompositionPlacedSegment& segment = segments[index];
         const bool touched = low <= static_cast<float>(segment.start + segment.length) &&
                              high >= static_cast<float>(segment.start);
-        if (!touched || composition_.clips[segment.clip].data.events.IsEmpty()) {
+        if (!touched || composition_.clips[segment.clip].data->events.IsEmpty()) {
             continue;
         }
 
@@ -204,7 +204,7 @@ AnimationCompositionEventCollector::CollectLoop(const AnimationCompositionSegmen
 
     const AnimationCompositionPlacedSegment& segment =
         composition_.tracks[hit.track].segments[hit.segment];
-    const AnimationClipData& clip = composition_.clips[hit.clip].data;
+    const AnimationClipData& clip = *composition_.clips[hit.clip].data;
     const bool clipForward = segment.rate > 0.0;
 
     // 클립 시간이 놓인 타임라인 위의 점이다.

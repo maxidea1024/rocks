@@ -8,7 +8,7 @@ namespace rocks {
 // 지나간 시간 범위에 걸린 이벤트 하나다(Docs/Design/AnimationComposition 8.1절).
 //
 // 이벤트 찾기: clip이 AnimationCompositionNoClip이면 composition.events[eventIndex], 아니면
-// composition.clips[clip].data.events[eventIndex]다.
+// composition.clips[clip].data->events[eventIndex]다.
 struct AnimationCompositionEventHit {
     // 이벤트를 가진 클립의 번호(AnimationCompositionData::clips)다. 컴포지션 자체의 이벤트면
     // AnimationCompositionNoClip이고 track·segment·loop는 0이다.

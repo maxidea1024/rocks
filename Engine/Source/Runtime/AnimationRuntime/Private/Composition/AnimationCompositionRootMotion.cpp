@@ -26,7 +26,7 @@ void AccumulateAnimationCompositionSegment(const AnimationCompositionData& compo
         return;
     }
 
-    const AnimationClipData& clip = composition.clips[segment.clip].data;
+    const AnimationClipData& clip = *composition.clips[segment.clip].data;
     if (!clip.rootMotion.enable) {
         return;
     }

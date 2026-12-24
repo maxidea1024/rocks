@@ -1,10 +1,9 @@
 #include "AnimationCompositionComponentRig.h"
+#include "SlotLayerLogTestSupport.h"
 
 #include <Animation/BranchFilter.generated.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlacedSegment.h>
-#include <Core/Diagnostics/LogSystem.h>
-#include <Core/Diagnostics/RuntimeLogSink.h>
-#include <Core/Memory/SystemAllocator.h>
+#include <AnimationRuntime/Tests/CompositionClipTestSupport.h>
 #include <Core/Move.h>
 #include <TestSupport/MathTestSupport.h>
 #include <WorldIntegration/Components/AnimationSlotLayer.generated.h>
@@ -20,6 +19,9 @@ namespace skeletal_mesh_slot_layer_tests_file {
 using namespace composition_component_fixture;
 namespace mesh_fixture = skinned_mesh_component_tests_file;
 
+using composition_test::EditClip;
+using composition_test::NewCompositionClip;
+
 using mesh_fixture::ClipAsset;
 using mesh_fixture::ErrorOf;
 using mesh_fixture::HeroAsset;
@@ -34,59 +36,6 @@ constexpr float ReferenceArm = 10.0f;
 constexpr float ClipMorph = 0.75f;
 constexpr double HalfBlend = 0.125;
 
-// 경고 수다. 슬롯과 본의 경고를 나눠 센다.
-class Warnings final : public RuntimeLogSink {
-public:
-    Result<void> Write(const LogEvent& event) noexcept override {
-        const StringView message(event.message);
-        constexpr StringComparison Exact = StringComparison::CaseSensitive;
-        if (event.level == LogLevel::Warning) {
-            noLayer += message.Contains("has no slot layer for it", Exact) ? 1 : 0;
-            noBone += message.Contains("the branch is ignored", Exact) ? 1 : 0;
-            noBase += message.Contains("its base pose is not available", Exact) ? 1 : 0;
-        }
-
-        return Result<void>::Success();
-    }
-
-    uint32 noLayer = 0;
-    uint32 noBone = 0;
-    uint32 noBase = 0;
-};
-
-// 시험 동안의 기록을 Warnings로 보낸다. 앞 시험이 남긴 기록은 먼저 버린다.
-struct Logs {
-    Logs() noexcept : drained(Drain(allocator)), system(allocator, Config()), installed(system) {
-        ready = system.Start().IsOk() && system.AddSink(warnings).IsOk();
-    }
-
-    static bool Drain(Allocator& allocator) noexcept {
-        LogSystem reset(allocator, LogSystemConfig::ForTool());
-        (void)reset.Start();
-        LogInstallScope scope(reset);
-        return true;
-    }
-
-    static LogSystemConfig Config() noexcept {
-        LogSystemConfig config;
-        config.mode = LogMode::Manual;
-        return config;
-    }
-
-    const Warnings& Pumped() noexcept {
-        (void)system.Pump();
-        return warnings;
-    }
-
-    Warnings warnings;
-    SystemAllocator allocator;
-    bool drained = false;
-    LogSystem system;
-    LogInstallScope installed;
-    bool ready = false;
-};
-
-// 가지 하나다. bone이 비어 있으면 온몸이다.
 struct LayerSpec {
     StringView slot;
     StringView bone;
@@ -99,8 +48,8 @@ struct SlotRig : Rig {
     MutableComposition Pose(StringView group, StringView slot, float rootX, float armX,
                             float morph = -1.0f) noexcept {
         MutableComposition made = Make(group);
-        AnimationCompositionClip clip(fixture.allocator);
-        AnimationClipData& data = clip.data;
+        AnimationCompositionClip clip = NewCompositionClip(fixture.allocator);
+        AnimationClipData& data = EditClip(clip);
         data.skeleton = SkeletonAsset;
         data.playLength = CompositionLength;
         data.playback.sampleCount = 1;
@@ -370,8 +319,8 @@ TEST(SkeletalMeshSlotLayer_Additive) {
     CHECK(rig.IsPose(0.0f, HeldArm));
     const MutableComposition data = rig.Pose("Body", "DefaultSlot", 2.0f, 30.0f);
     REQUIRE(data);
-    data->clips[0].data.additiveType = AdditiveType::LocalSpace;
-    data->clips[0].data.additiveBasePose = AdditiveBasePose::RefPose;
+    EditClip(data->clips[0]).additiveType = AdditiveType::LocalSpace;
+    EditClip(data->clips[0]).additiveBasePose = AdditiveBasePose::RefPose;
     data->tracks[0].additiveType = AdditiveType::LocalSpace;
     REQUIRE(rig.Apply(Attack, data));
     REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(HalfBlend));
@@ -574,8 +523,8 @@ TEST(SkeletalMeshSlotLayer_InvalidAdditive) {
     REQUIRE(logs.ready && rig.ready);
     const MutableComposition data = rig.Pose("Body", "DefaultSlot", 2.0f, 30.0f);
     REQUIRE(data);
-    data->clips[0].data.additiveType = AdditiveType::LocalSpace;
-    data->clips[0].data.additiveBasePose = AdditiveBasePose::Scaled;
+    EditClip(data->clips[0]).additiveType = AdditiveType::LocalSpace;
+    EditClip(data->clips[0]).additiveBasePose = AdditiveBasePose::Scaled;
     data->tracks[0].additiveType = AdditiveType::LocalSpace;
     REQUIRE(rig.Apply(Attack, data));
     REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(0.5));

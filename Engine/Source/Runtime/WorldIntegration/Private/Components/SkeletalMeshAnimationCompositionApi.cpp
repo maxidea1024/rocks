@@ -30,20 +30,20 @@ namespace rocks {
 
 namespace skeletal_mesh_component_compositions {
 
-// composition이 대표 에셋 하나를 가리키는지 본다. 하위 객체 경로는 로드할 수 없다(EngineRuntime
+// reference가 대표 에셋 하나를 가리키는지 본다. 하위 객체 경로는 로드할 수 없다(EngineRuntime
 // 33.6절).
-Result<AssetId> ReadCompositionId(const SoftObjectRef<AnimationComposition>& composition) noexcept {
-    if (auto valid = composition.Validate(); !valid) {
+template <class T>
+Result<AssetId> ReadPlayedAsset(const SoftObjectRef<T>& reference) noexcept {
+    if (auto valid = reference.Validate(); !valid) {
         return Result<AssetId>::Failure(valid.Error());
     }
 
-    if (composition.asset.IsNull()) {
+    if (reference.asset.IsNull()) {
         return Result<AssetId>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return composition.objectPath.ByteCount() == 0
-               ? Result<AssetId>::Success(composition.asset)
-               : Result<AssetId>::Failure(ErrorCode::Unsupported);
+    return reference.objectPath.ByteCount() == 0 ? Result<AssetId>::Success(reference.asset)
+                                                 : Result<AssetId>::Failure(ErrorCode::Unsupported);
 }
 
 } // namespace skeletal_mesh_component_compositions
@@ -67,7 +67,7 @@ Result<AnimationCompositionHandle> SkeletalMeshComponent::PlayAnimationCompositi
     const SoftObjectRef<AnimationComposition>& composition,
     const AnimationCompositionPlayOptions& options) noexcept {
     using PlayResult = Result<AnimationCompositionHandle>;
-    auto asset = skeletal_mesh_component_compositions::ReadCompositionId(composition);
+    auto asset = skeletal_mesh_component_compositions::ReadPlayedAsset(composition);
     if (!asset) {
         return PlayResult::Failure(asset.Error());
     }
@@ -81,7 +81,7 @@ Result<AnimationCompositionHandle> SkeletalMeshComponent::PlayAnimationCompositi
 
 Result<void> SkeletalMeshComponent::PreloadAnimationComposition(
     const SoftObjectRef<AnimationComposition>& composition) noexcept {
-    auto asset = skeletal_mesh_component_compositions::ReadCompositionId(composition);
+    auto asset = skeletal_mesh_component_compositions::ReadPlayedAsset(composition);
     if (!asset) {
         return Result<void>::Failure(asset.Error());
     }
@@ -91,6 +91,53 @@ Result<void> SkeletalMeshComponent::PreloadAnimationComposition(
     }
 
     return animationCompositions_->Preload(*this, asset.Value());
+}
+
+Result<AnimationCompositionHandle>
+SkeletalMeshComponent::PlayClipInSlot(const SoftObjectRef<AnimationClip>& clip, Name slot,
+                                      const ClipInSlotOptions& options) noexcept {
+    using PlayResult = Result<AnimationCompositionHandle>;
+    auto asset = skeletal_mesh_component_compositions::ReadPlayedAsset(clip);
+    if (!asset) {
+        return PlayResult::Failure(asset.Error());
+    }
+
+    if (auto ensured = EnsureAnimationCompositions(); !ensured) {
+        return PlayResult::Failure(ensured.Error());
+    }
+
+    return animationCompositions_->PlayClip(*this, asset.Value(), slot, options);
+}
+
+Result<void>
+SkeletalMeshComponent::PreloadSlotClip(const SoftObjectRef<AnimationClip>& clip) noexcept {
+    auto asset = skeletal_mesh_component_compositions::ReadPlayedAsset(clip);
+    if (!asset) {
+        return Result<void>::Failure(asset.Error());
+    }
+
+    if (auto ensured = EnsureAnimationCompositions(); !ensured) {
+        return ensured;
+    }
+
+    return animationCompositions_->PreloadClip(*this, asset.Value());
+}
+
+Result<void> SkeletalMeshComponent::ApplyLoadedSlotClip(
+    AssetId clip, SharedPtr<const AnimationSlotClipShared> shared) noexcept {
+    if (clip.IsNull() || !shared) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!IsRegistered()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (auto ensured = EnsureAnimationCompositions(); !ensured) {
+        return ensured;
+    }
+
+    return animationCompositions_->ApplyLoadedClip(*this, clip, Move(shared));
 }
 
 Result<void> SkeletalMeshComponent::ApplyLoadedAnimationComposition(

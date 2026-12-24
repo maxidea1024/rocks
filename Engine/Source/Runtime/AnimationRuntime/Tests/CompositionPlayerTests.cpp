@@ -592,9 +592,9 @@ struct MovingFixture : PlayerFixture {
             return false;
         }
 
-        AnimationCompositionClip clip(allocator);
+        AnimationCompositionClip clip = NewCompositionClip(allocator);
         ClipPlaybackTrack keys(allocator);
-        AnimationClipData& value = clip.data;
+        AnimationClipData& value = EditClip(clip);
         value.playLength = ClipLength;
         value.playback.sampleRate = FrameRate::TryCreate(1, 2).Value();
         value.playback.sampleCount = 2;

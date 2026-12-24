@@ -20,7 +20,7 @@ BuildAnimationCompositionBinding(const PoseSkeleton& bones,
 
     ClipBindingReport report(allocator);
     for (uint32 index = 0; index < composition.clips.Size(); ++index) {
-        const AnimationClipData& clip = composition.clips[index].data;
+        const AnimationClipData& clip = *composition.clips[index].data;
         ClipBinding binding(allocator);
         if (auto bound =
                 BuildClipBinding(bones, clip.skeletonReference.View(), clip.retargetSources.View(),
@@ -49,13 +49,13 @@ AdditiveClipInput AnimationCompositionAdditiveInput(const AnimationCompositionDa
     ROCKS_ASSERT(clip < composition.clips.Size());
     ROCKS_ASSERT(binding.clips.Size() == composition.clips.Size());
     const AnimationCompositionClip& value = composition.clips[clip];
-    ROCKS_ASSERT(value.data.additiveType != AdditiveType::None);
+    ROCKS_ASSERT(value.data->additiveType != AdditiveType::None);
     AdditiveClipInput input;
-    input.type = value.data.additiveType;
-    input.basePose = value.data.additiveBasePose;
-    input.basePoseFrame = value.data.additiveBasePoseFrame;
+    input.type = value.data->additiveType;
+    input.basePose = value.data->additiveBasePose;
+    input.basePoseFrame = value.data->additiveBasePoseFrame;
     if (value.baseClip != AnimationCompositionNoClip) {
-        const AnimationClipData& base = composition.clips[value.baseClip].data;
+        const AnimationClipData& base = *composition.clips[value.baseClip].data;
         input.baseBinding = &binding.clips[value.baseClip];
         input.basePlayback = &base.playback;
         input.baseInterpolation = base.interpolation;

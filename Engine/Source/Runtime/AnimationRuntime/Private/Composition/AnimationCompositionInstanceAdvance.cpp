@@ -647,7 +647,7 @@ Result<void> AnimationCompositionInstance::EndFrame(const ClipEventFilterContext
         for (const AnimationCompositionEventHit& hit : hits_) {
             const Array<ClipEvent>& events = hit.clip == AnimationCompositionNoClip
                                                  ? Data().events
-                                                 : Data().clips[hit.clip].data.events;
+                                                 : Data().clips[hit.clip].data->events;
             ClipEventHit clipHit;
             clipHit.eventIndex = hit.eventIndex;
             clipHit.reachedEnd = hit.reachedEnd;
@@ -751,7 +751,7 @@ Transform3f AnimationCompositionInstance::RootMotion() const noexcept {
 const ClipEvent& AnimationCompositionInstance::EventAt(uint32 clip,
                                                        uint32 eventIndex) const noexcept {
     return clip == AnimationCompositionNoClip ? Data().events[eventIndex]
-                                              : Data().clips[clip].data.events[eventIndex];
+                                              : Data().clips[clip].data->events[eventIndex];
 }
 
 } // namespace rocks::animation_composition_detail

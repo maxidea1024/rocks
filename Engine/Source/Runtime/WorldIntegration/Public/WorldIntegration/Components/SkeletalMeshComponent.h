@@ -33,9 +33,11 @@
 #include <WorldIntegration/Components/AnimationCompositionPlayOptions.h>
 #include <WorldIntegration/Components/AnimationCompositionShared.h>
 #include <WorldIntegration/Components/AnimationCompositionStatus.h>
+#include <WorldIntegration/Components/AnimationSlotClipShared.h>
 #include <WorldIntegration/Components/AnimationMode.h>
 #include <WorldIntegration/Components/AnimationSlotLayer.h>
 #include <WorldIntegration/Components/ClipEventPhase.h>
+#include <WorldIntegration/Components/ClipInSlotOptions.h>
 #include <WorldIntegration/Components/SkeletalMeshClipEvent.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.h>
@@ -813,6 +815,28 @@ public:
     Result<void>
     ApplyLoadedAnimationComposition(AssetId composition,
                                     SharedPtr<const AnimationCompositionShared> shared) noexcept;
+
+    // 에셋을 만들지 않고 클립 하나를 slot에 재생한다(6.10절 — UE Play Slot Animation as Dynamic
+    // Montage). Default 섹션 하나짜리 컴포지션과 같으므로 돌려준 핸들로 위의 함수를 모두 쓴다.
+    // 통지와 상태의 에셋은 clip이다. 같은 그룹의 앞 재생을 끊는다.
+    //
+    // 사용 예:
+    //   ClipInSlotOptions options;
+    //   options.loopCount = 3.0f;
+    //   auto wave = mesh.PlayClipInSlot(waveClip, upperBodySlot, options);
+    //
+    // 오류: PlayAnimationComposition과 같다. 스켈레톤에 없는 슬롯이면 NotFound, slot이 비었거나
+    // 설정이 잘못됐으면 InvalidArgument다. 로드한 뒤에야 알게 되면 NotStarted(InvalidOptions)다.
+    Result<AnimationCompositionHandle>
+    PlayClipInSlot(const SoftObjectRef<AnimationClip>& clip, Name slot,
+                   const ClipInSlotOptions& options = {}) noexcept;
+    // PreloadAnimationComposition처럼 PlayClipInSlot에 쓸 클립을 미리 로드한다. 32개 한도를
+    // 컴포지션과 함께 센다.
+    Result<void> PreloadSlotClip(const SoftObjectRef<AnimationClip>& clip) noexcept;
+    // ApplyLoadedAnimationComposition처럼 클립의 자료를 넣는다. 오류도 같고, 같은 id를
+    // 컴포지션으로 쓰고 있으면 TypeMismatch다.
+    Result<void> ApplyLoadedSlotClip(AssetId clip,
+                                     SharedPtr<const AnimationSlotClipShared> shared) noexcept;
 
     // 재생을 블렌드 아웃해 끝낸다. blendOut이 없으면 에셋의 블렌드 아웃이다. 로드를 기다리던
     // 재생이면 시작하지 않는다. 오류는 위 공통 오류와 Custom 커브가 로드돼 있지 않으면 NotReady다.

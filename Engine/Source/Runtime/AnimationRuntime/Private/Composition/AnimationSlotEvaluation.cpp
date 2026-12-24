@@ -225,7 +225,7 @@ Result<void> AnimationSlotEvaluator::EvaluateClip(const AnimationSlotPlayback& p
                                                   CurveSet& curves) noexcept {
     const AnimationCompositionData& composition = *playback.composition;
     const uint32 index = composition.tracks[playback.track].segments[position.segment].clip;
-    const AnimationClipData& clip = composition.clips[index].data;
+    const AnimationClipData& clip = *composition.clips[index].data;
     const ClipBinding& binding = playback.binding->clips[index];
     ClipPoseContext context;
     // 쓰는 범위의 끝은 클립 길이를 허용 오차만큼 넘을 수 있다. 커브는 넘은 시간을 외삽하므로

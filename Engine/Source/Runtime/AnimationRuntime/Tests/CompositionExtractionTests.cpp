@@ -1,3 +1,5 @@
+#include "CompositionClipTestSupport.h"
+
 #include <Animation/ClipSource.h>
 #include <AnimationRuntime/AdditiveEvaluation.h>
 #include <AnimationRuntime/ClipEventExtraction.h>
@@ -24,6 +26,9 @@
 // motion 뽑기.
 namespace rocks::test {
 namespace composition_extraction_tests_file {
+
+using composition_test::EditClip;
+using composition_test::NewCompositionClip;
 
 // 클립 번호다. Swing은 1초, Recover는 0.5초다. 시간은 모두 이진 소수라 결과를 정확히 비교한다.
 constexpr uint32 Swing = 0;
@@ -68,8 +73,8 @@ struct ExtractionFixture {
     }
 
     bool AddClip(float length) noexcept {
-        AnimationCompositionClip clip(allocator);
-        clip.data.playLength = length;
+        AnimationCompositionClip clip = NewCompositionClip(allocator);
+        EditClip(clip).playLength = length;
         return data.clips.TryPushBack(Move(clip)).IsOk();
     }
 
@@ -122,8 +127,8 @@ struct ExtractionFixture {
             return false;
         }
 
-        Array<ClipEvent>& swing = data.clips[Swing].data.events;
-        Array<ClipEvent>& recover = data.clips[Recover].data.events;
+        Array<ClipEvent>& swing = EditClip(data.clips[Swing]).events;
+        Array<ClipEvent>& recover = EditClip(data.clips[Recover]).events;
         return AddEvent(swing, 0.0f) && AddEvent(swing, 0.25f) && AddEvent(swing, 0.5f, 0.25f) &&
                AddEvent(swing, 1.0f) && AddEvent(recover, 0.0f) && AddEvent(recover, 0.5f) &&
                AddTrack() && AddSegment(Swing, 0.0f, 1.0f, 1.0, 1) &&
@@ -173,7 +178,7 @@ struct ExtractionFixture {
 
     bool IsState(const AnimationCompositionEventHit& hit) const noexcept {
         const Array<ClipEvent>& events =
-            hit.clip == Own ? data.events : data.clips[hit.clip].data.events;
+            hit.clip == Own ? data.events : EditClip(data.clips[hit.clip]).events;
         return events[hit.eventIndex].duration > 0.0f;
     }
 
@@ -298,7 +303,7 @@ TEST(CompositionExtraction_RoundedSegmentBoundary) {
     constexpr float ClipLength = 7.0f / 30.0f;
     ExtractionFixture fixture;
     REQUIRE(fixture.ready && fixture.AddClip(ClipLength));
-    Array<ClipEvent>& events = fixture.data.clips[Swing].data.events;
+    Array<ClipEvent>& events = EditClip(fixture.data.clips[Swing]).events;
     REQUIRE(fixture.AddEvent(events, 0.0f) && fixture.AddEvent(events, ClipLength) &&
             fixture.AddTrack() && fixture.AddSegment(Swing, 0.0f, ClipLength, 0.7f, 3) &&
             fixture.AddSegment(Swing, 0.0f, ClipLength, 0.7f, 1));
@@ -318,7 +323,7 @@ TEST(CompositionExtraction_RoundedSegmentBoundary) {
 TEST(CompositionExtraction_PartialSegment) {
     ExtractionFixture fixture;
     REQUIRE(fixture.ready && fixture.AddClip(1.0f));
-    Array<ClipEvent>& events = fixture.data.clips[Swing].data.events;
+    Array<ClipEvent>& events = EditClip(fixture.data.clips[Swing]).events;
     REQUIRE(fixture.AddEvent(events, 0.25f) && fixture.AddEvent(events, 0.75f) &&
             fixture.AddEvent(events, 1.0f) && fixture.AddEvent(events, 0.0f, 1.0f) &&
             fixture.AddTrack() && fixture.AddSegment(Swing, 0.25f, 0.75f, 1.0, 2) &&
@@ -343,7 +348,7 @@ TEST(CompositionExtraction_ClipEndTolerance) {
     for (const float gap : {SmallGap, LargeGap}) {
         ExtractionFixture fixture;
         REQUIRE(fixture.ready && fixture.AddClip(1.0f) &&
-                fixture.AddEvent(fixture.data.clips[Swing].data.events, 1.0f) &&
+                fixture.AddEvent(EditClip(fixture.data.clips[Swing]).events, 1.0f) &&
                 fixture.AddTrack() && fixture.AddSegment(Swing, 0.0f, 1.0f - gap, 1.0, 1) &&
                 fixture.AddSection("One", 0.0f, "") && fixture.BuildTimeline() &&
                 fixture.Extract(StartAt(One, 0.0f, 1.0f), 0.0, WholeTime));
@@ -453,7 +458,7 @@ TEST(CompositionExtraction_OutsideEventRounding) {
     constexpr float SectionEnd = 128.5f;
     ExtractionFixture fixture;
     REQUIRE(fixture.ready && fixture.AddClip(1.0f) && fixture.AddClip(1.0f));
-    Array<ClipEvent>& events = fixture.data.clips[Recover].data.events;
+    Array<ClipEvent>& events = EditClip(fixture.data.clips[Recover]).events;
     REQUIRE(fixture.AddEvent(events, 0.249999f) && fixture.AddEvent(events, 0.750001f) &&
             fixture.AddTrack() && fixture.AddSegment(Swing, 0.0f, 1.0f, 1.0, LongLoops) &&
             fixture.AddSegment(Recover, 0.25f, 0.75f, 1.0, 1) &&
@@ -469,7 +474,7 @@ TEST(CompositionExtraction_StationaryLoopBoundary) {
     constexpr float Meeting = 0.5f;
     ExtractionFixture fixture;
     REQUIRE(fixture.ready && fixture.AddClip(1.0f) &&
-            fixture.AddEvent(fixture.data.clips[Swing].data.events, 0.0f, 1.0f) &&
+            fixture.AddEvent(EditClip(fixture.data.clips[Swing]).events, 0.0f, 1.0f) &&
             fixture.AddTrack() && fixture.AddSegment(Swing, 0.25f, 0.75f, -1.0, 2) &&
             fixture.AddSection("One", 0.0f, "") && fixture.BuildTimeline());
     AnimationCompositionRange still;
@@ -487,7 +492,7 @@ TEST(CompositionExtraction_MatchesClipPlayback) {
     constexpr uint32 Steps = 100;
     ExtractionFixture fixture;
     REQUIRE(fixture.ready && fixture.AddClip(1.0f));
-    Array<ClipEvent>& events = fixture.data.clips[Swing].data.events;
+    Array<ClipEvent>& events = EditClip(fixture.data.clips[Swing]).events;
     REQUIRE(fixture.AddEvent(events, 0.0f) && fixture.AddEvent(events, 0.25f) &&
             fixture.AddEvent(events, 0.5f, 0.25f) && fixture.AddEvent(events, 0.75f, 0.25f) &&
             fixture.AddEvent(events, 1.0f) && fixture.AddTrack() &&
@@ -532,8 +537,8 @@ TEST(CompositionExtraction_SplitsAgree) {
     constexpr double Total = 23.7;
     ExtractionFixture fixture;
     REQUIRE(fixture.ready && fixture.AddClip(SwingLength) && fixture.AddClip(RecoverLength));
-    Array<ClipEvent>& swing = fixture.data.clips[Swing].data.events;
-    Array<ClipEvent>& recover = fixture.data.clips[Recover].data.events;
+    Array<ClipEvent>& swing = EditClip(fixture.data.clips[Swing]).events;
+    Array<ClipEvent>& recover = EditClip(fixture.data.clips[Recover]).events;
     REQUIRE(fixture.AddEvent(swing, 0.0f) && fixture.AddEvent(swing, 11.0f / 30.0f) &&
             fixture.AddEvent(swing, 0.4f, 0.3f) && fixture.AddEvent(swing, SwingLength) &&
             fixture.AddEvent(recover, 0.0f) && fixture.AddEvent(recover, 0.123f) &&
@@ -664,7 +669,7 @@ struct MotionFixture : ExtractionFixture {
     }
 
     bool Store(uint32 clip, ClipPlaybackTrack&& track, uint32 samples) noexcept {
-        AnimationClipData& value = data.clips[clip].data;
+        AnimationClipData& value = EditClip(data.clips[clip]);
         value.playback.sampleRate = FrameRate::TryCreate(2, 1).Value();
         value.playback.sampleCount = samples;
         value.rootMotion.enable = true;
@@ -736,17 +741,17 @@ TEST(CompositionExtraction_RootMotionSources) {
     MotionFixture fixture;
     REQUIRE(fixture.Bind());
     const AnimationCompositionStart start = StartAt(One, 0.0f, 1.0f);
-    fixture.data.clips[Swing].data.rootMotion.enable = false;
+    EditClip(fixture.data.clips[Swing]).rootMotion.enable = false;
     CHECK(NearMotion(fixture.Motion(start, 0.0, WholeTime), Vec3(0.0f, -8.0f, 0.0f),
                      Quat::Identity()));
-    fixture.data.clips[Swing].data.rootMotion.enable = true;
+    EditClip(fixture.data.clips[Swing]).rootMotion.enable = true;
 
     // Swing만 있는 짧은 트랙을 첫 트랙으로 바꾼다.
     AnimationCompositionTrack first = Move(fixture.data.tracks[0]);
     fixture.data.tracks[0] = Move(fixture.data.tracks[1]);
     fixture.data.tracks[1] = Move(first);
     CHECK(NearMotion(fixture.Motion(start, 0.0, WholeTime), Vec3(30.0f, 0.0f, 0.0f), Yaw(90.0f)));
-    fixture.data.clips[Swing].data.rootMotion.enable = false;
+    EditClip(fixture.data.clips[Swing]).rootMotion.enable = false;
     CHECK(NearMotion(fixture.Motion(start, 0.0, WholeTime), Vec3::Zero(), Quat::Identity()));
 }
 
@@ -754,7 +759,7 @@ TEST(CompositionExtraction_RootMotionSources) {
 TEST(CompositionExtraction_RootMotionAdditive) {
     constexpr int32 LastFrame = 2;
     MotionFixture fixture;
-    AnimationClipData& recover = fixture.data.clips[Recover].data;
+    AnimationClipData& recover = EditClip(fixture.data.clips[Recover]);
     recover.additiveType = AdditiveType::LocalSpace;
     recover.additiveBasePose = AdditiveBasePose::Frame;
     recover.additiveBasePoseFrame = LastFrame;

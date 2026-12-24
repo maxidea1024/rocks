@@ -6,6 +6,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionPlayBlend.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlaySettings.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
+#include <AnimationRuntime/Composition/AnimationSlotClipSettings.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SharedPtr.h>
@@ -17,6 +18,8 @@
 #include <WorldIntegration/Components/AnimationCompositionPlayOptions.h>
 #include <WorldIntegration/Components/AnimationCompositionShared.h>
 #include <WorldIntegration/Components/AnimationCompositionStatus.h>
+#include <WorldIntegration/Components/AnimationSlotClipShared.h>
+#include <WorldIntegration/Components/ClipInSlotOptions.h>
 
 #include "SkeletalMeshSlotLayers.h"
 
@@ -50,6 +53,11 @@ public:
     Play(SkeletalMeshComponent& owner, AssetId asset,
          const AnimationCompositionPlayOptions& options) noexcept;
     Result<void> Preload(SkeletalMeshComponent& owner, AssetId asset) noexcept;
+    // 클립 하나를 slot에 재생한다(6.10절).
+    Result<AnimationCompositionHandle> PlayClip(SkeletalMeshComponent& owner, AssetId clip,
+                                                Name slot,
+                                                const ClipInSlotOptions& options) noexcept;
+    Result<void> PreloadClip(SkeletalMeshComponent& owner, AssetId clip) noexcept;
 
     Result<void> Stop(SkeletalMeshComponent& owner, AnimationCompositionHandle handle,
                       const Optional<AnimationCompositionBlendOverride>& blendOut) noexcept;
@@ -78,9 +86,12 @@ public:
         return player_.IsIdle();
     }
 
-    // 재생 자료를 항목에 넣고 기다리던 재생을 시작한다. 항목이 없으면 만든다.
+    // 재생 자료를 항목에 넣고 기다리던 재생을 시작한다. 항목이 없으면 만든다. 같은 에셋을 다른
+    // 종류로 쓰고 있으면 TypeMismatch다.
     Result<void> ApplyLoaded(SkeletalMeshComponent& owner, AssetId asset,
                              SharedPtr<const AnimationCompositionShared> shared) noexcept;
+    Result<void> ApplyLoadedClip(SkeletalMeshComponent& owner, AssetId clip,
+                                 SharedPtr<const AnimationSlotClipShared> shared) noexcept;
     // asset을 로드하거나 읽지 못했다. 항목을 버리고 기다리던 재생을 끝낸다.
     void OnLoadFailed(SkeletalMeshComponent& owner, AssetId asset, ErrorCode error) noexcept;
 
@@ -115,18 +126,37 @@ public:
     void OnSlotLayersChanged() noexcept;
 
 private:
+    // 항목이 가리키는 에셋의 종류다.
+    enum class AssetKind : uint8 {
+        Composition,
+        SlotClip
+    };
+
+    // 에셋에서 읽은 재생 자료다. 종류에 맞는 하나만 있다. 로드를 기다리는 동안 둘 다 비어 있다.
+    struct LoadedAsset {
+        SharedPtr<const AnimationCompositionShared> composition;
+        SharedPtr<const AnimationSlotClipShared> clip;
+
+        explicit operator bool() const noexcept {
+            return composition || clip;
+        }
+    };
+
     // 에셋 하나다. 번호가 로드 slot의 차례다.
     struct Entry {
         // 비어 있으면 빈 자리다.
         AssetId asset;
+        AssetKind kind = AssetKind::Composition;
         // 마지막으로 쓴 차례다(놓을 것을 고른다).
         uint64 lastUse = 0;
-        // 로드를 기다리는 동안 비어 있다.
-        SharedPtr<const AnimationCompositionShared> data;
-        // 지금 메시와의 연결이다. 처음 시작할 때 만들고 메시가 바뀌면 비운다.
+        LoadedAsset loaded;
+        // 지금 메시와의 연결이다. 처음 시작할 때 만들고 메시가 바뀌면 비운다. 클립만 보고
+        // 만들므로 클립 하나를 여러 설정으로 재생해도 같다.
         SharedPtr<const AnimationCompositionBinding> binding;
-        // 레이어가 없는 슬롯을 쓰는지 살펴봤다(Warning은 한 번만 낸다).
+        // 레이어가 없는 슬롯을 쓰는지 살펴봤다(Warning은 한 번만 낸다). 클립은 재생마다 슬롯이
+        // 다를 수 있어 마지막으로 살펴본 슬롯을 적는다.
         bool hasCheckedSlots = false;
+        Name checkedClipSlot;
     };
 
     // 새 항목을 넣을 빈 자리와, 가득 찼을 때 대신 놓을 항목이다.
@@ -148,6 +178,10 @@ private:
 
         AnimationCompositionHandle handle;
         AssetId asset;
+        // 클립 재생이면 자료를 만드는 설정이다.
+        Optional<AnimationSlotClipSettings> clip;
+        // 에셋을 로드하기 전에는 비어 있다.
+        SharedPtr<const AnimationCompositionData> data;
         // resume->linkOverrides는 비워 두고 시작할 때 links로 채운다.
         AnimationCompositionPlaySettings settings;
         Array<AnimationCompositionLink> links;
@@ -160,7 +194,13 @@ private:
     };
 
     // 로드 통지 함수다(EngineRuntime 33.4절).
-    static void OnReady(const ComponentAssetReady& ready) noexcept;
+    static void OnCompositionReady(const ComponentAssetReady& ready) noexcept;
+    static void OnClipReady(const ComponentAssetReady& ready) noexcept;
+    // 로드한 결과를 컴포넌트에 넣거나 실패를 알린다.
+    static void Deliver(const ComponentAssetReady& ready, Result<LoadedAsset> loaded) noexcept;
+    static Result<LoadedAsset> ReadLoaded(const ComponentAssetReady& ready,
+                                          AssetKind kind) noexcept;
+    static const char* KindName(AssetKind kind) noexcept;
 
     Entry* FindEntry(AssetId asset) noexcept;
     const Entry* FindEntry(AssetId asset) const noexcept;
@@ -172,14 +212,26 @@ private:
     Result<EntryPlace> FindPlace() noexcept;
     // 자리에 항목을 넣고 밀려난 항목을 놓는다.
     Entry& PutEntry(SkeletalMeshComponent& owner, const EntryPlace& place, AssetId asset,
-                    SharedPtr<const AnimationCompositionShared> data) noexcept;
+                    AssetKind kind, LoadedAsset loaded) noexcept;
     void ReleaseEntry(SkeletalMeshComponent& owner, Entry& entry) noexcept;
-    // asset의 항목이다. 없으면 상주한 에셋은 바로 읽고, 아니면 로드를 요청한다.
-    Result<Entry*> Acquire(SkeletalMeshComponent& owner, AssetId asset) noexcept;
-    // entry와 지금 메시의 연결이 있게 한다. 스켈레톤이 다르면 TypeMismatch다.
-    Result<void> EnsureBinding(SkeletalMeshComponent& owner, Entry& entry) noexcept;
-    // entry가 레이어 없는 슬롯을 쓰면 Warning을 낸다. 메시가 있을 때 부른다.
-    void CheckSlots(SkeletalMeshComponent& owner, Entry& entry) noexcept;
+    // asset의 항목이다. 없으면 상주한 에셋은 바로 읽고, 아니면 로드를 요청한다. 다른 종류로 쓰고
+    // 있으면 TypeMismatch다.
+    Result<Entry*> Acquire(SkeletalMeshComponent& owner, AssetId asset, AssetKind kind) noexcept;
+    Result<void> PreloadEntry(SkeletalMeshComponent& owner, AssetId asset, AssetKind kind) noexcept;
+    Result<void> Apply(SkeletalMeshComponent& owner, AssetId asset, AssetKind kind,
+                       LoadedAsset loaded) noexcept;
+    // 로드한 항목으로 재생 하나의 자료를 만든다. 컴포지션이면 항목의 것이고, 클립이면 clip
+    // 설정으로 새로 만든다.
+    Result<SharedPtr<const AnimationCompositionData>>
+    MakePlayData(const Entry& entry,
+                 const Optional<AnimationSlotClipSettings>& clip) const noexcept;
+    // entry와 지금 메시의 연결이 있게 한다. data는 entry로 만든 재생 자료다. 스켈레톤이 다르면
+    // TypeMismatch다.
+    Result<void> EnsureBinding(SkeletalMeshComponent& owner, Entry& entry,
+                               const AnimationCompositionData& data) noexcept;
+    // data가 레이어 없는 슬롯을 쓰면 Warning을 낸다. 메시가 있을 때 부른다.
+    void CheckSlots(SkeletalMeshComponent& owner, Entry& entry,
+                    const AnimationCompositionData& data) noexcept;
 
     Result<AnimationCompositionPlayBlend>
     ResolveBlend(SkeletalMeshComponent& owner,
@@ -191,12 +243,24 @@ private:
     ResolveSettings(SkeletalMeshComponent& owner,
                     const AnimationCompositionPlayOptions& options) noexcept;
 
+    // 지금 재생을 받아들일 수 있는 컴포넌트인지다.
+    static Result<void> CheckPlayable(const SkeletalMeshComponent& owner) noexcept;
+    // 바로 시작하거나 로드를 기다리게 한다. clip은 클립 재생일 때만 있다.
+    Result<AnimationCompositionHandle>
+    Begin(SkeletalMeshComponent& owner, AssetId asset,
+          const AnimationCompositionPlaySettings& settings,
+          const Optional<AnimationSlotClipSettings>& clip) noexcept;
     // 재생을 시작하고 Started를 낸다. 실패하면 아무것도 바뀌지 않는다.
     Result<void> Start(SkeletalMeshComponent& owner, Entry& entry,
+                       SharedPtr<const AnimationCompositionData> data,
                        AnimationCompositionHandle handle,
                        const AnimationCompositionPlaySettings& settings, bool paused) noexcept;
     Result<void> Enqueue(AnimationCompositionHandle handle, AssetId asset,
-                         const AnimationCompositionPlaySettings& settings) noexcept;
+                         const AnimationCompositionPlaySettings& settings,
+                         const Optional<AnimationSlotClipSettings>& clip,
+                         SharedPtr<const AnimationCompositionData> data) noexcept;
+    // 로드한 entry를 기다리던 재생에 자료를 준다. 만들지 못한 재생은 취소로 표시한다.
+    void FillWaiting(const Entry& entry) noexcept;
     // 시작할 수 있게 된 재생을 요청한 순서로 모두 시작한다.
     void StartReady(SkeletalMeshComponent& owner) noexcept;
     void StartWaiting(SkeletalMeshComponent& owner, Waiting& waiting) noexcept;
@@ -204,8 +268,7 @@ private:
     static AnimationCompositionNotStartedReason FindGroupCancel(const Waiting& waiting,
                                                                 Name slotGroup) noexcept;
     // waiting이 정지됐거나 나중 재생으로 바뀌었는지다. 아니면 None이다.
-    AnimationCompositionNotStartedReason
-    CancelReason(const Waiting& waiting, const AnimationCompositionShared& data) const noexcept;
+    AnimationCompositionNotStartedReason CancelReason(const Waiting& waiting) const noexcept;
     // cancelled를 표시한 재생을 하나씩 빼며 NotStarted를 낸다.
     void FlushCancelled(SkeletalMeshComponent& owner) noexcept;
     void CancelAll(SkeletalMeshComponent& owner,
