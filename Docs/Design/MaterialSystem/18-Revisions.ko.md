@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 174 | 2026-12-24 | 12.8절(개정 172 리뷰): 쿠킹 설정 키에 번역 너겟 버전을 넣는다. 전에는 번역 키에만 있어, 번역 규칙이 바뀌고 너겟 버전을 올려도 원본이 같은 머티리얼 패키지는 다시 쿠킹되지 않았다 |
 | 173 | 2026-12-24 | 6.9절 "입자 공급 함수"·16절 MRD20: 입자가 아닌 메시의 SphericalParticleOpacity. 문맥 값 표에 대체 함수(`substituteDefine`·`substituteName`)를 두고, 생성 표 `MaterialContext.rsh`는 입자 공급이 꺼지고 `MATERIAL_PASS_HAS_OBJECT_SPHERE`가 켜진 pass에서 `MaterialPassSphericalObjectOpacity`를 부른다. 표시를 정의하는 메시 pass는 렌더러 FU13이 넣는다 |
 | 172 | 2026-12-24 | 5.6.1절(Strata 요청): 굴절 사용 여부는 저장한 `usesDistortion`이 아니라 `refractionMethod != None`으로 정한다(UE `Material.cpp:5392`). 에디터에서 굴절 방식을 고른 반투명 머티리얼의 Refraction 핀과 Unlit·non-directional 반투명의 Normal 핀이 활성이 된다. `UsesDistortion`·`IsMaterialOutputPinActive` 변경, 번역 너겟 버전 올림. `usesDistortion` 필드 삭제는 이 필드를 쓰는 다른 작업이 병합된 뒤 한다. 편집기의 shading model 집합은 늘 문서에서 모은다고 고침. 161–170은 Renderer 몫, 171은 Terrain 몫 |
 | 160 | 2026-12-23 | Plume 요청(PU6 선행): 6.9절 "입자 공급 함수" — `MATERIAL_SUPPLY_PARTICLE`의 `MaterialPass<이름>` 함수를 공용 헤더 `MaterialPassParticleSupply.rsh`가 정의하고 정점 입력은 `MaterialPassParticle`만 채운다. 8.4절 Plume 사용 대상 이름 상수 셋. 16절 MRD20(메시의 구형 불투명도) |
