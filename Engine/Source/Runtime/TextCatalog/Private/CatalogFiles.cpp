@@ -40,8 +40,6 @@ constexpr StringView CatalogArgsField = "args";
 constexpr StringView CatalogMaxCharsField = "maxChars";
 constexpr StringView CatalogAssetField = "asset";
 constexpr StringView CatalogFieldField = "field";
-constexpr StringView CatalogArgNumber = "number";
-constexpr StringView CatalogArgText = "text";
 
 // 메타데이터 원문 항목만 갖는 필드다(LZ5a2b — 원문은 CatalogSourceField).
 constexpr StringView CatalogContextField = "context";
@@ -1244,17 +1242,17 @@ private:
         // args 선언이 원문 서식의 사용과 어긋나면 그 원문 항목을 거부한다(번역 탓이 아니므로).
         for (usize index = 0; usable && args.IsValid() && index < args.Size(); ++index) {
             const TextPatternOutline::Argument* argument = outline_.FindArgument(args.KeyAt(index));
-            const bool number = args.ValueAt(index).GetString() == CatalogArgNumber;
-            if (argument != nullptr && ((number && argument->use == TextArgumentUse::Text) ||
-                                        (!number && argument->use == TextArgumentUse::Number))) {
+            TextArgumentKind kind = TextArgumentKind::Text;
+            (void)FindTextArgumentKind(args.ValueAt(index).GetString(), kind);
+            if (argument != nullptr && argument->use != TextArgumentUse::Any &&
+                argument->use != TextArgumentUseOf(kind)) {
                 usable = false;
                 if (auto reported = Diagnose(
                         TextCatalogSeverity::Error, file, args.Position(),
                         "text '{}' declares argument '{}' as \"{}\" but the source text uses it "
                         "as {}",
                         key, args.KeyAt(index), args.ValueAt(index).GetString(),
-                        number ? StringView("text (select)")
-                               : StringView("a number (number, plural or selectordinal)"));
+                        ArgumentUseRule(argument->use));
                     !reported) {
                     return reported;
                 }
@@ -1279,9 +1277,9 @@ private:
                     return Result<void>::Failure(name.Error());
                 }
 
-                const TextArgumentKind kind = args.ValueAt(index).GetString() == CatalogArgNumber
-                                                  ? TextArgumentKind::Number
-                                                  : TextArgumentKind::Text;
+                // IsValidArgs가 모르는 형식을 이미 거부했다.
+                TextArgumentKind kind = TextArgumentKind::Text;
+                (void)FindTextArgumentKind(args.ValueAt(index).GetString(), kind);
                 if (auto pushed = arguments_.TryPushBack(CatalogArgumentRecord{name.Value(), kind});
                     !pushed) {
                     return pushed;
@@ -1377,9 +1375,24 @@ private:
         return position != rejectedSources_.Size() && View(rejectedSources_[position]) == key;
     }
 
+    // 원문 서식이 인자를 쓰는 꼴이다(진단용).
+    static StringView ArgumentUseRule(TextArgumentUse use) noexcept {
+        switch (use) {
+        case TextArgumentUse::Number:
+            return "a number (number, plural or selectordinal)";
+        case TextArgumentUse::DateTime:
+            return "a date or time (date or time)";
+        case TextArgumentUse::Any:
+        case TextArgumentUse::Text:
+            break;
+        }
+
+        return "text (select)";
+    }
+
     static StringView SourceFieldRule(StringView field) noexcept {
         if (field == CatalogArgsField) {
-            return "an object of argument names to \"number\" or \"text\"";
+            return "an object of argument names to \"number\", \"text\" or \"date\"";
         }
 
         if (field == CatalogMaxCharsField) {
@@ -1396,8 +1409,9 @@ private:
 
         for (usize index = 0; index < args.Size(); ++index) {
             const JsonValue kind = args.ValueAt(index);
+            TextArgumentKind known = TextArgumentKind::Text;
             if (args.KeyAt(index).IsEmpty() || !kind.IsString() ||
-                !CatalogIsOneOf(kind.GetString(), CatalogArgNumber, CatalogArgText)) {
+                !FindTextArgumentKind(kind.GetString(), known)) {
                 return false;
             }
         }

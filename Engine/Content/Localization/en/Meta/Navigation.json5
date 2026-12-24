@@ -12,6 +12,10 @@
       "source": "Left Project Height",
       "context": "rocks::NavLink::leftProjectHeight DisplayName"
     },
+    "045501c6-6f3f-1d1c-0235-ee399b2a31fc": {
+      "source": "Maximum number of saved navmesh tiles of streaming cells attached or removed per tick (0 attaches and removes a whole cell at once).",
+      "context": "rocks::NavigationSettings::maxStreamedTilesPerTick Help"
+    },
     "063ba974-31ca-777b-22eb-3b0b3e9f4307": {
       "source": "Repeat interval of the state broadcast; 0 broadcasts once.",
       "context": "rocks::NavLinkCustomComponent::broadcastInterval Help"
@@ -683,6 +687,10 @@
     "e76ada6b-96e0-7fc8-fa00-c55b62971733": {
       "source": "Nav Runtime Generation",
       "context": "rocks::NavRuntimeGeneration DisplayName"
+    },
+    "e7b2e1a7-1031-1a95-c72b-7f193e613616": {
+      "source": "Max Streamed Tiles Per Tick",
+      "context": "rocks::NavigationSettings::maxStreamedTilesPerTick DisplayName"
     },
     "e864933a-f9e3-2a1b-1591-2363367994a2": {
       "source": "Downward projection length of the start point; 0 keeps it.",
