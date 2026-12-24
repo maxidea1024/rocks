@@ -13,9 +13,9 @@ public sealed class ScriptLevelHooks : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    // WorldBodyEditor: the class cook input interface. ScriptGame: the program host and the temporary registry binder that joins it.
-    // AssetNugget: the cook key writer. ScriptAssets: the edit-mode asset lookup interface.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "WorldBodyEditor", "ScriptGame", "ScriptAssets", "AssetNugget", "SparksVm"];
+    // ScriptGame: the program host and the temporary registry binder that joins it.
+    // AssetNugget: the class cook input interface and the cook key writer. ScriptAssets: the edit-mode asset lookup interface.
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "ScriptGame", "ScriptAssets", "AssetNugget", "SparksVm"];
 
     // SparksDictionaryExport: the tag and action sources the cook setup reads (the same as the editor shell). ScriptRuntime: the script
     // instance types. Config, Tags and InputActions: the cook link context. AssetDatabase: the authoring index the asset lookup reads.

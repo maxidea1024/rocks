@@ -9,6 +9,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Core/TypeKey.h>
+#include <Engine/ClassAssetHolder.h>
 #include <Engine/Engine.h>
 #include <Meta/TypeSchema.h>
 #include <ScriptGame/CookedScriptProgram.h>
@@ -19,6 +20,7 @@
 
 namespace rocks {
 
+class ScriptDirectorAssets;
 class ScriptHeldAssets;
 
 namespace config {
@@ -69,7 +71,8 @@ RegisterScriptGameSettings(config::ConfigContext& context) noexcept;
 // session이 묶인 World의 문맥으로 링크한다.
 //
 // 스레드: Engine과 같은 게임 스레드 전용이다.
-class ROCKS_SCRIPTGAME_API ScriptGameSubsystem final : public EngineSubsystem {
+class ROCKS_SCRIPTGAME_API ScriptGameSubsystem final : public EngineSubsystem,
+                                                       public ClassAssetHolder {
 public:
     // 생성 정보다(이름 "ScriptGame", 선택 의존 EngineAssetsSubsystem·AudioEngineSubsystem —
     // 순서만).
@@ -105,7 +108,7 @@ public:
     // S1).
     void Deinitialize(Engine& engine) noexcept override;
 
-    // 계약 키 `SubsystemKeyOf<ScriptSession>()`이다(e-D2).
+    // 계약 키 `SubsystemKeyOf<ScriptSession>()`(e-D2)과 ScriptProgramHost·ClassAssetHolder다.
     Span<const SubsystemKey> OuterObjectKeys() const noexcept override;
     void* FindOuterObject(SubsystemKey key) noexcept override;
 
@@ -126,6 +129,12 @@ public:
     //
     // 사용 예(레벨을 준비하며): (void)scripts->HoldClassAssets(body.classTypes.View());
     Result<void> HoldClassAssets(Span<const TypeId> classes) noexcept;
+
+    // 고른 GameDirector가 Sparks 클래스면 그 클래스가 쓰는 하드 에셋을 올려 쥔다(ClassAssetHolder —
+    // GameInstance가 만들기 전에 부른다). 네이티브 클래스면 앞의 것을 놓는다. reload 뒤에는 새
+    // 프로그램으로 다시 구한다. 에셋
+    // Subsystem이 없으면 에셋 리터럴 자체를 쓸 수 없으므로 아무것도 하지 않는다.
+    Result<void> HoldDirectorAssets(TypeId director) noexcept override;
 
     // 엔진 수명 session이다.
     ScriptSession& Session() noexcept {
@@ -173,6 +182,8 @@ private:
     UniquePtr<ScriptHeldAssets> held_;
     Array<TypeId> heldClasses_;
     const ScriptProgram* heldOf_ = nullptr;
+    // 고른 Sparks Director가 쓰는 에셋이다(held_와 함께 생긴다).
+    UniquePtr<ScriptDirectorAssets> director_;
 };
 
 } // namespace rocks

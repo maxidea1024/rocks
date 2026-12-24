@@ -184,6 +184,29 @@ TEST(AssetPackage_WriterOptionValidation) {
     options = EditorOptions();
     options.extraDependencies = owner;
     CHECK(!invalid(options));
+
+    // 값에 나타나지 않는 Hard 의존은 쿠킹 패키지만, 에셋 순·중복 없음·타입 있음·자기 아님이다.
+    const PackageDependencyEntry resident[] = {
+        {FixedId(850), PackageDependencyKind::Hard, TestAssetType(), false},
+        {FixedId(851), PackageDependencyKind::Hard, TestAssetType(), false}};
+    options = CookedOptions();
+    options.residentDependencies = resident;
+    CHECK(!invalid(options));
+    options = EditorOptions();
+    options.residentDependencies = resident;
+    CHECK(invalid(options));
+    const PackageDependencyEntry badResidents[][2] = {
+        {resident[1], resident[0]},
+        {resident[0], resident[0]},
+        {resident[0], {FixedId(851), PackageDependencyKind::Hard, TypeId{}, false}},
+        {resident[0], {FixedId(851), PackageDependencyKind::Soft, TestAssetType(), false}},
+        {{AssetId{}, PackageDependencyKind::Hard, TestAssetType(), false}, resident[0]},
+        {{FixedId(800), PackageDependencyKind::Hard, TestAssetType(), false}, resident[0]}};
+    for (const auto& bad : badResidents) {
+        options = CookedOptions();
+        options.residentDependencies = bad;
+        CHECK(invalid(options));
+    }
 }
 
 // 대표 에셋 규칙(AS 4.1절, 5.1절): 패키지가 아닌 handle, 대표 없음, 이름 있는 첫 export, Asset이

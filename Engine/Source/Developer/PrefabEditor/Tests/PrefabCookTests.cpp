@@ -5,7 +5,7 @@
 #include <AssetRuntime/PackageWriter.h>
 #include <Prefab/PrefabCookFlatten.h>
 #include <PrefabEditor/PrefabCook.h>
-#include <WorldBodyEditor/ScriptClassCookSource.h>
+#include <AssetNugget/ScriptClassCookSource.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>

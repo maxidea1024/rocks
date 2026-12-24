@@ -51,7 +51,17 @@ bool HasServices(const ScriptProgram& program) noexcept {
 
 Result<void> ScriptHeldAssets::Hold(AssetManager& assets, const ScriptProgram& program,
                                     Span<const TypeId> classes) noexcept {
-    if (classes.IsEmpty() && !HasServices(program)) {
+    return Replace(assets, program, classes, HasServices(program));
+}
+
+Result<void> ScriptHeldAssets::HoldClasses(AssetManager& assets, const ScriptProgram& program,
+                                           Span<const TypeId> classes) noexcept {
+    return Replace(assets, program, classes, false);
+}
+
+Result<void> ScriptHeldAssets::Replace(AssetManager& assets, const ScriptProgram& program,
+                                       Span<const TypeId> classes, bool services) noexcept {
+    if (classes.IsEmpty() && !services) {
         Release();
         return Result<void>::Success();
     }
@@ -64,8 +74,10 @@ Result<void> ScriptHeldAssets::Hold(AssetManager& assets, const ScriptProgram& p
     }
 
     Array<AssetId> wanted(allocator);
-    if (auto listed = uses.AppendServiceAssets(wanted); !listed) {
-        return listed;
+    if (services) {
+        if (auto listed = uses.AppendServiceAssets(wanted); !listed) {
+            return listed;
+        }
     }
 
     for (const TypeId& type : classes) {
@@ -94,8 +106,9 @@ Result<void> ScriptHeldAssets::Hold(AssetManager& assets, const ScriptProgram& p
         auto lease = assets.LoadBlocking(request, "Sparks.HeldAssets", &failure);
         if (!lease) {
             Log::Error(LogScriptGame,
-                       "Asset {Asset} is used by a Sparks WorldService or a class of the level and "
-                       "could not be loaded ({Error}, {Code})",
+                       "Asset {Asset} is used by a Sparks WorldService, the GameDirector or a "
+                       "class of the level "
+                       "and could not be loaded ({Error}, {Code})",
                        wanted[at].value, ErrorCodeName(lease.Error()),
                        AssetDiagnosticName(failure.code));
             if (result) {

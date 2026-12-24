@@ -12,6 +12,7 @@
 #include <Core/Text/NamePool.h>
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
+#include <AssetDatabase/ScriptClassTags.h>
 #include <WorldBodyEditor/WorldBodyClassUses.h>
 
 #include "LevelComponentCook.h"
@@ -287,7 +288,7 @@ Result<void> LevelCookProcessor::AppendCookDependencies(const AssetIndexEntry& e
 
     // 해석하지 못한 태그 값은 여기서 보지 않는다(cookKey가 그 수를 담고 본문 해석이 판정한다).
     Array<TypeId> bodyTypes(out.GetAllocator());
-    if (auto listed = AppendWorldBodyTagTypes(entry, LevelBodyTypeTagKey, bodyTypes); !listed) {
+    if (auto listed = AppendTypeTags(entry, LevelBodyTypeTagKey, bodyTypes); !listed) {
         return Result<void>::Failure(listed.Error());
     }
 
@@ -787,14 +788,14 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
     }
 
     Array<TypeId> bodyTypes(*allocator_);
-    auto invalid = AppendWorldBodyTagTypes(entry, LevelBodyTypeTagKey, bodyTypes);
+    auto invalid = AppendTypeTags(entry, LevelBodyTypeTagKey, bodyTypes);
     if (!invalid) {
         return Result<bool>::Failure(invalid.Error());
     }
 
     uint32 invalidTypes = invalid.Value();
     for (const AssetIndexEntry* level : embedded) {
-        auto more = AppendWorldBodyTagTypes(*level, LevelBodyTypeTagKey, bodyTypes);
+        auto more = AppendTypeTags(*level, LevelBodyTypeTagKey, bodyTypes);
         if (!more) {
             return Result<bool>::Failure(more.Error());
         }

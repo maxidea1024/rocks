@@ -13,7 +13,8 @@
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabCook.h>
 #include <PrefabEditor/PrefabEditing.h>
-#include <WorldBodyEditor/ScriptClassCookSource.h>
+#include <AssetNugget/ScriptClassCookSource.h>
+#include <AssetDatabase/ScriptClassTags.h>
 #include <WorldBodyEditor/WorldBodyClassUses.h>
 #include <WorldBodyEditor/WorldBodyReferences.h>
 
@@ -313,7 +314,7 @@ Result<void> PrefabCookProcessor::WriteClosureKey(NuggetKeyWriter& writer,
             return Result<void>::Failure(found.Error());
         }
 
-        auto appended = AppendWorldBodyTagTypes(*found.Value(), PrefabBodyTypeTagKey, bodyTypes);
+        auto appended = AppendTypeTags(*found.Value(), PrefabBodyTypeTagKey, bodyTypes);
         if (!appended) {
             return Result<void>::Failure(appended.Error());
         }
@@ -352,7 +353,7 @@ Result<void> PrefabCookProcessor::AppendCookDependencies(const AssetIndexEntry& 
     // 해석하지 못한 태그 값은 여기서 보지 않는다(cookKey가 그 수를 담고 본문 해석이 판정한다).
     // 기준·중첩 prefab은 Hard 의존이라 자기 차례에 같은 물음을 받는다.
     Array<TypeId> bodyTypes(out.GetAllocator());
-    if (auto listed = AppendWorldBodyTagTypes(entry, PrefabBodyTypeTagKey, bodyTypes); !listed) {
+    if (auto listed = AppendTypeTags(entry, PrefabBodyTypeTagKey, bodyTypes); !listed) {
         return Result<void>::Failure(listed.Error());
     }
 

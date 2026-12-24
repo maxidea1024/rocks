@@ -5,6 +5,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetNugget/ScriptClassCookSource.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Object/TypeRegistry.h>
@@ -90,6 +91,10 @@ struct CookContext {
     Allocator* scratch = nullptr;
     // 의존 패키지 열기다(MAS7 — null이면 처리기는 Build 의존을 열 수 없다).
     CookDependencyOpener* dependencies = nullptr;
+    // 저장한 값에 없는 Hard 의존이다(에셋이 고른 Sparks 클래스가 함수에서 쓰는 에셋 —
+    // Docs/Design/ScriptRuntime/54-EI11.ko.md 54.8절. 실행기가 채운다, AssetId 순·중복 없음). 기본
+    // 쓰기(WriteCookedPackage)가 쿠킹 패키지의 Hard 의존에 더한다.
+    Span<const PackageDependencyEntry> residentDependencies{};
     // 쓰기의 Soft 참조 값 검사다(Docs/Design/LevelPackage 4.3절 — 레벨 패키지 안 객체 경로 거부,
     // 실행기가 색인과 hook 표로 채운다). null이면 보지 않는다. 기본 쓰기(WriteCookedPackage)가
     // writer 옵션으로 넘긴다.
@@ -256,6 +261,27 @@ public:
         return *types_;
     }
 
+    // 에셋이 고른 Sparks 클래스(색인 태그 Asset.ScriptClass — Docs/Design/ScriptRuntime/
+    // 54-EI11.ko.md 54.8절)의 쿠킹 공급을 건다. 처리기와 관계없이 모든 타입의 에셋에 쓴다. null이면
+    // Sparks 클래스가 없는 것으로 본다. 공급은 표보다 오래 산다(프로그램을 여닫는 쪽은
+    // ScriptClassCookSourceLink를 건다). 처리기 등록과 같은 때에 부른다.
+    //
+    // 사용 예: table.SetScriptClassCookSource(&processors.scriptClasses);
+    void SetScriptClassCookSource(const ScriptClassCookSource* source) noexcept {
+        scriptClasses_ = source;
+    }
+
+    // entry가 고른 Sparks 클래스들이 함수에서 쓰는 하드 에셋을 out 끝에 더한다(순서·중복은 정하지
+    // 않는다). 해석하지 못한 태그 값은 건너뛴다(WriteScriptClassKey가 그 수를 키에 담는다). 오류:
+    // 할당 실패.
+    Result<void> AppendScriptClassAssets(const AssetIndexEntry& entry,
+                                         Array<AssetId>& out) const noexcept;
+
+    // entry가 고른 Sparks 클래스들의 코드를 writer에 쓰고 true다. 고른 클래스가 없으면 쓰지 않고
+    // false다(그런 에셋의 cookKey는 그대로다). 오류: 공급의 오류, 할당 실패.
+    Result<bool> WriteScriptClassKey(NuggetKeyWriter& writer,
+                                     const AssetIndexEntry& entry) const noexcept;
+
 private:
     struct Entry {
         TypeId type{};
@@ -264,6 +290,7 @@ private:
 
     TypeRegistry* types_;
     const CookProcessor* fallback_;
+    const ScriptClassCookSource* scriptClasses_ = nullptr;
     Array<Entry> entries_;
 };
 

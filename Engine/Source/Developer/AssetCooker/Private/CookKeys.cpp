@@ -492,7 +492,13 @@ private:
                 return Result<void>::Failure(wrote.Error());
             }
 
-            if (!wrote.Value()) {
+            // 고른 Sparks 클래스의 코드다(처리기와 관계없이 — ScriptRuntime 54.8절).
+            auto scripted = request_.processors->WriteScriptClassKey(derived, entry);
+            if (!scripted) {
+                return Result<void>::Failure(scripted.Error());
+            }
+
+            if (!wrote.Value() && !scripted.Value()) {
                 continue;
             }
 

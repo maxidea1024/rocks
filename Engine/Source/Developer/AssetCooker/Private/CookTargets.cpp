@@ -2,6 +2,7 @@
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/LocalizedAssetPath.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetDatabase/ScriptClassTags.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -36,6 +37,18 @@ bool LocalizedCookLinkLess(const LocalizedCookLink& left, const LocalizedCookLin
     }
 
     return AssetIdLess(left.variant->id, right.variant->id);
+}
+
+// 에셋이 Sparks 클래스를 골랐는지다(ScriptClassTagKey — Docs/Design/ScriptRuntime/54-EI11.ko.md
+// 54.8절).
+bool ChoosesScriptClass(const AssetIndexEntry& entry) noexcept {
+    for (const PackageTag& tag : entry.tags) {
+        if (tag.key.View() == ScriptClassTagKey) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool IsCookBundleTag(const PackageTag& tag) noexcept {
@@ -940,7 +953,9 @@ private:
     // 처리기가 entry에 더하는 Hard 의존을 따라가고 기억한다(Finish가 대상에 나눠 준다).
     void FollowAdded(const CookProcessor& processor, const AssetIndexEntry& entry) noexcept {
         Array<AssetId> assets(allocator_);
-        if (auto collected = CollectAddedCookDependencies(processor, entry, assets); !collected) {
+        if (auto collected =
+                CollectAddedCookDependencies(*request_.processors, processor, entry, assets);
+            !collected) {
             Keep(collected);
             return;
         }
@@ -1015,6 +1030,28 @@ private:
                        "program again (--sparks-program)",
                        static_cast<uint64>(out_.removed.Size()), out_.removed[0]);
             Diagnose(AssetDiagnosticCode::IncompatibleCook, false, out_.removed[0]);
+        }
+
+        // Sparks 클래스를 고른 에셋은 프로그램 없이 쿠킹할 수 없다(키에 클래스 코드가 들고, 모르는
+        // 클래스의 값은 읽지 못한다). 처리기의 알기 어려운 실패 대신 여기서 알린다.
+        if (programs && request_.keepsScriptPrograms) {
+            const AssetIndexEntry* first = nullptr;
+            uint64 count = 0;
+            for (const AssetIndexEntry* entry : queue_) {
+                if (ChoosesScriptClass(*entry)) {
+                    first = first == nullptr || AssetIdLess(entry->id, first->id) ? entry : first;
+                    ++count;
+                }
+            }
+
+            if (first != nullptr) {
+                Log::Error(LogCookTargets,
+                           "This partial cook has no Sparks program, but {Count} assets to cook "
+                           "choose Sparks classes (the first is {Path}). Give the Sparks program "
+                           "again (--sparks-program)",
+                           count, first->path.View());
+                Diagnose(AssetDiagnosticCode::IncompatibleCook, false, first->id);
+            }
         }
 
         for (const CookedManifestEntry& entry : existing.entries) {
@@ -1337,11 +1374,16 @@ Result<const CookProcessor*> FindCookDependencyClassifier(const CookProcessorTab
     return Result<const CookProcessor*>::Failure(found.Error());
 }
 
-Result<void> CollectAddedCookDependencies(const CookProcessor& processor,
+Result<void> CollectAddedCookDependencies(const CookProcessorTable& processors,
+                                          const CookProcessor& processor,
                                           const AssetIndexEntry& entry,
                                           Array<AssetId>& out) noexcept {
     out.Clear();
     if (auto appended = processor.AppendCookDependencies(entry, out); !appended) {
+        return appended;
+    }
+
+    if (auto appended = processors.AppendScriptClassAssets(entry, out); !appended) {
         return appended;
     }
 

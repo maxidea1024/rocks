@@ -58,7 +58,7 @@ module = path string | joins u32 | offset u64 | bytes u64 | hash (32)
 - `asset-cook --sparks-program=<목록>`을 세 번까지 받는다. 제거 구분이 서로 달라야 하며 같은 구분이 둘이면 사용법 오류다. 레벨의 Sparks 클래스 등록에는 `ALL`, `NO_SERVER`, `NO_CLIENT` 순으로 먼저 있는 것을 쓴다. 본문 제거는 클래스 schema를 바꾸지 않으므로(언어 14.7절) 어느 것을 써도 레벨 byte가 같다. 시험이 이것을 확인한다.
 - 쿠커에 넣는 길은 문구(`.textcat`)와 같다: 명령의 Sparks 준비(`ScriptCookScripts`)가 목록마다 `ScriptProgram::Load` → `WritePack`으로 byte를 만들어 `CookProjectRequest::scriptPrograms`로 넘기고, 게시기 `PutScriptProgram`이 매니페스트 교체 전에 쓴다. 산출물 단계 표(`CookArtifactStage`)는 쓰지 않는다. 그 표는 모듈 시작 때 등록하는데 프로그램은 명령 인자이기 때문이다.
 - 목록이나 모듈 파일을 읽지 못하면 명령이 실패한다. 지금은 경고를 남기고 Sparks 클래스가 든 레벨만 실패시키는데(ScriptRuntime 38장 R1·R3), 프로그램을 싣는 쿠킹에서는 스크립트 없는 결과가 조용히 게시되기 때문이다. 링크 거부(없는 태그·에셋 리터럴)는 지금 규칙을 그대로 둔다.
-- 부분 쿠킹에 목록을 하나라도 주면 이전 매니페스트의 프로그램 행을 모두 버린다(다른 소스에서 만든 것과 섞이지 않게). 하나도 주지 않으면 이전 행을 이어받는다. 다만 그사이 사라진 에셋이 있으면 이어받지 않고 실패한다(`IncompatibleCook`). 이전 묶음이 그 에셋을 쓰는지 쿠커가 알 수 없고, 쓴다면 게임이 시작하지 못하기 때문이다. 목록을 주어 다시 쿠킹한다. 전체 쿠킹에 목록이 없으면 프로그램 없는 매니페스트다.
+- 부분 쿠킹에 목록을 하나라도 주면 이전 매니페스트의 프로그램 행을 모두 버린다(다른 소스에서 만든 것과 섞이지 않게). 하나도 주지 않으면 이전 행을 이어받는다. 다만 그사이 사라진 에셋이 있거나, 대상에 Sparks 클래스를 고른 에셋이 있으면 이어받지 않고 실패한다(`IncompatibleCook`). 뒤의 것은 ScriptRuntime 54.8절에 있다. 이전 묶음이 그 에셋을 쓰는지 쿠커가 알 수 없고, 쓴다면 게임이 시작하지 못하기 때문이다. 목록을 주어 다시 쿠킹한다. 전체 쿠킹에 목록이 없으면 프로그램 없는 매니페스트다.
 - 여러 목록의 모듈 경로·순서·묶음·원문 hash·interface hash가 서로 다르면 쿠킹 실패다(서로 다른 소스에서 만든 서버와 클라이언트를 한 쿠킹에 섞지 않는다). 보고는 처음 다른 모듈의 경로를 적는다.
 - cookKey는 묶음 byte의 해시다. 파일 이름이 내용 주소라 같은 내용이면 다시 쓰지 않는다.
 - 경로는 `Scripts/Project-<구분>-<hash 앞 16 hex>.sparkpack`이다. `AppendCookedArtifactPath`가 종류로 폴더와 확장자를 고른다. 지금 `Shaders/`만 정리하는 코드는 종류마다의 폴더를 정리한다.
@@ -87,7 +87,7 @@ module = path string | joins u32 | offset u64 | bytes u64 | hash (32)
 - **`WorldService`:** World마다 레벨보다 먼저 만들어지므로 레벨 의존으로는 늦다. `ScriptGameSubsystem`이 초기화하며 모든 service 클래스(기반 포함)의 하드 에셋을 동기로 올려, 엔진이 끝날 때까지 쥔다. 목록은 실행 중에 bytecode에서 구한다(`ScriptAssetUses::AppendServiceAssets` — 쿠킹한 묶음과 개발용 목록이 같은 규칙이고, 묶음 형식에 칸을 더하지 않는다). 하나라도 올리지 못하면 시작 실패이고, 에셋마다 원인을 Error 로그로 남긴다. reload가 프로그램을 바꾸면 그 프레임 끝에 새 목록으로 바꿔 쥔다. 이때 올리지 못한 것은 로그만 남기고 돈다.
 - **Tryout의 레벨 사본:** Tryout은 편집 World를 복사해 열므로 패키지 의존이 없다. `EncodeLevelForTryout`이 본문 타입, 본문·배치의 값이 고른 클래스를 `TryoutLevelBody::classTypes`에 담는다. 세션은 레벨을 준비하기 전에 `ScriptGameSubsystem::HoldClassAssets`로 그 에셋을 쥔다. 올리지 못한 에셋은 로그로 남기고 레벨을 연다.
 
-위 규칙이 생기기 전에 저장한 레벨은 고른 클래스가 태그에 없으므로 한 번 다시 저장한다. 레벨과 prefab이 아닌 에셋이 저장한 Sparks 클래스(행동 트리의 스크립트 task 노드, 게임 모드·director 설정)는 아직 자기 에셋을 상주시키지 않는다. ScriptRuntime 54장의 EI11c가 모든 에셋 타입에 같은 규칙을 넣는다.
+위 규칙이 생기기 전에 저장한 레벨은 고른 클래스가 태그에 없으므로 한 번 다시 저장한다. 레벨과 prefab이 아닌 에셋이 저장한 Sparks 클래스(행동 트리의 스크립트 task 노드 등)도 같은 규칙을 따르며, 역시 한 번 다시 저장해야 태그가 생긴다. 설정이나 맵 열기 인자가 고른 director의 에셋은 director를 만들기 직전에 올린다(ScriptRuntime 54.8절).
 
 prefab 안의 Sparks 클래스도 같은 규칙을 따른다. 임시 Registry에 runtime을 묶는 방법과 prefab의 쿠킹 키·상주 의존·고른 클래스는 ScriptRuntime [54장](ScriptRuntime/54-EI11.ko.md)(EI11)이 정한다. 에디터 에셋 원천은 준비 스레드에서 쿠킹하므로 자기 TypeRegistry와 자기 스크립트 host를 둔다(EI11b). 이것이 있어야 Tryout이 Sparks 클래스가 든 하위 레벨과 prefab을 연다.
 

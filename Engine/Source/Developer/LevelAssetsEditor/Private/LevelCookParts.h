@@ -8,7 +8,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <LevelAssets/LevelBody.h>
-#include <WorldBodyEditor/ScriptClassCookSource.h>
+#include <AssetNugget/ScriptClassCookSource.h>
 #include <Object/SoftObjectRef.h>
 #include <WorldBody/WorldBody.h>
 

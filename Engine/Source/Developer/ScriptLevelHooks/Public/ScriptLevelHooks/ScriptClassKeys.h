@@ -3,7 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
-#include <WorldBodyEditor/ScriptClassCookSource.h>
+#include <AssetNugget/ScriptClassCookSource.h>
 #include <Object/AssetId.h>
 #include <ScriptGame/ScriptAssetUses.h>
 

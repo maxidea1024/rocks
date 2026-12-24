@@ -1,4 +1,5 @@
 #include "../../ScriptAssets/Tests/ScriptAssetTestScene.h"
+#include "../Private/ScriptDirectorAssets.h"
 #include "../Private/ScriptHeldAssets.h"
 
 #include <AssetTestFixtures/ScriptSoftAssets.generated.h>
@@ -53,6 +54,9 @@ class Signal : Actor {
     }
 }
 
+class Plain : Actor {
+}
+
 fn Spare(): ScriptPack {
     return Asset("/Game/P3");
 }
@@ -62,10 +66,13 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Shelf", "id": "00000000000000000000000000002e01", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Store", "id": "00000000000000000000000000002e02", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Signal", "id": "00000000000000000000000000002e03", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Plain", "id": "00000000000000000000000000002e04", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Shelf.Kit", "id": "00000000000000000000000000002e11", "aliases": [], "retired": false }
 ] })json";
 
 constexpr TypeId SignalType{0, 0x2e03};
+// 에셋을 쓰지 않는 클래스다.
+constexpr TypeId PlainType{0, 0x2e04};
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
@@ -207,8 +214,59 @@ TEST(ScriptHeldAssets_FailedLoadKeepsTheRest) {
     CHECK(!fixture.Hold(classes));
     CHECK(fixture.held.Count() == 1);
     CHECK(fixture.scene.Leases(ServicePack) == 1);
-    CHECK(logs.Contains("is used by a Sparks WorldService or a class of the level and could not be "
-                        "loaded"));
+
+    // Director는 따로 쥐므로, 레벨 클래스의 에셋이 빠져도 자기 에셋이 있으면 성공이다. 자기 것이
+    // 빠지면 실패하고, 다음에 다시 올린다.
+    ScriptDirectorAssets director(fixture.env.allocator);
+    const ScriptProgram& program = *fixture.host.CurrentProgram();
+    AssetManager& assets = *fixture.scene.manager;
+    CHECK(director.Choose(assets, program, PlainType).IsOk());
+    CHECK(director.Holds(program, PlainType) && director.Count() == 0);
+    CHECK(!director.Choose(assets, program, SignalType).IsOk());
+    CHECK(!director.Holds(program, SignalType) && !director.NeedsRefresh(program));
+    CHECK(logs.Contains("is used by a Sparks WorldService, the GameDirector or a class of the "
+                        "level and could not be loaded"));
+}
+
+// Director의 에셋은 service의 것과 따로 쥔다: 바꾸면 앞의 것을 놓고, 놓으면 잊는다. 다른
+// 프로그램(reload)이면 다시 구한다.
+TEST(ScriptDirectorAssets_ChoosesAndReleases) {
+    Logs logs;
+    Fixture fixture("director");
+    REQUIRE(fixture.prepared);
+    const ScriptProgram& program = *fixture.host.CurrentProgram();
+    AssetManager& assets = *fixture.scene.manager;
+    ScriptDirectorAssets director(fixture.env.allocator);
+    CHECK(!director.NeedsRefresh(program));
+    REQUIRE(director.Refresh(assets, program));
+    CHECK(director.Count() == 0);
+
+    REQUIRE(director.Choose(assets, program, SignalType));
+    CHECK(director.Holds(program, SignalType) && director.Count() == 1);
+    CHECK(fixture.scene.Leases(ClassPack) == 1 && fixture.scene.Leases(ServicePack) == 0);
+
+    SystemAllocator other;
+    ScriptProgramHost second{other};
+    ScriptProgramBridges bridges;
+    bridges.assets = &assets;
+    bridges.windowActions = false;
+    REQUIRE(second.Open(fixture.folder.listPath.View(), bridges, ScriptProgramMissing::Fail));
+    CHECK(director.NeedsRefresh(*second.CurrentProgram()));
+    REQUIRE(director.Refresh(assets, *second.CurrentProgram()));
+    CHECK(director.Holds(*second.CurrentProgram(), SignalType) &&
+          !director.Holds(program, SignalType) && director.Count() == 1);
+
+    REQUIRE(director.Choose(assets, program, PlainType));
+    REQUIRE(assets.Pump());
+    CHECK(director.Count() == 0 && fixture.scene.Leases(ClassPack) == 0);
+
+    REQUIRE(director.Choose(assets, program, SignalType));
+    director.Release();
+    REQUIRE(assets.Pump());
+    CHECK(!director.Holds(program, SignalType) && !director.NeedsRefresh(program));
+    CHECK(fixture.scene.Leases(ClassPack) == 0);
+    CHECK(second.Close().IsOk());
+    CHECK(logs.Errors() == 0);
 }
 
 } // namespace script_held_assets_tests_file

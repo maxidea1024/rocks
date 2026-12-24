@@ -121,7 +121,9 @@ struct CookTargetRequest {
     Span<const AssetId> programAssets{};
     // 부분 쿠킹이 existing의 Sparks 프로그램을 이어받는지다(새 프로그램을 주지 않았다). 참인데
     // 사라진 에셋이 있으면 IncompatibleCook 오류 진단이다(asset = 처음 사라진 에셋): 그 프로그램이
-    // 그 에셋을 쓰는지 알 수 없고, 쓴다면 게임이 시작하지 못한다.
+    // 그 에셋을 쓰는지 알 수 없고, 쓴다면 게임이 시작하지 못한다. 대상 가운데 Sparks 클래스를 고른
+    // 에셋(색인 태그 Asset.ScriptClass)이 있어도 같은 오류다(asset = id가 가장 작은 것): 키와 값이
+    // 그 클래스를 알아야 한다.
     bool keepsScriptPrograms = false;
     // 부분 쿠킹의 기존 매니페스트다(없으면 null).
     const CookedManifest* existing = nullptr;
@@ -195,16 +197,19 @@ ROCKS_ASSETCOOKER_API Result<const CookProcessor*>
 FindCookDependencyClassifier(const CookProcessorTable* processors,
                              const AssetIndexEntry& entry) noexcept;
 
-// 처리기가 더하는 Hard 의존(CookProcessor::AppendCookDependencies)에서 저장한 Hard와 null·entry
-// 자신·중복을 뺀 것을 AssetId 순으로 out에 담는다(들어올 때 비운다). 예:
+// entry가 저장하지 않은 Hard 의존이다: 처리기가 더하는 것(CookProcessor::AppendCookDependencies)과
+// entry가 고른 Sparks 클래스가 쓰는 에셋(CookProcessorTable::AppendScriptClassAssets)에서 저장한
+// Hard와 null·entry 자신·중복을 뺀 것을 AssetId 순으로 out에 담는다(들어올 때 비운다). processor는
+// processors에서 찾은 entry의 처리기다. 예:
 //   Array<AssetId> added(allocator);
-//   if (auto collected = CollectAddedCookDependencies(processor, entry, added); !collected) {
+//   if (auto collected = CollectAddedCookDependencies(processors, processor, entry, added);
+//       !collected) {
 //       return collected;
 //   }
 // 오류: AppendCookDependencies의 오류, 할당 실패.
-ROCKS_ASSETCOOKER_API Result<void> CollectAddedCookDependencies(const CookProcessor& processor,
-                                                                const AssetIndexEntry& entry,
-                                                                Array<AssetId>& out) noexcept;
+ROCKS_ASSETCOOKER_API Result<void>
+CollectAddedCookDependencies(const CookProcessorTable& processors, const CookProcessor& processor,
+                             const AssetIndexEntry& entry, Array<AssetId>& out) noexcept;
 
 // entry의 dependency 간선을 따라가는지다. Hard는 판정이 Skip이 아니면, Soft는 판정이 Follow이거나
 // followSoft(cookSoftReferences — 원천은 거짓)이고 Skip이 아니면 참이다. 그 밖의 간선(EditorOnly·

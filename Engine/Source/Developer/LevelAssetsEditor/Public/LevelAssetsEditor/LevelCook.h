@@ -4,7 +4,7 @@
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssetsEditor/LevelComponentDataCooker.h>
 #include <LevelAssetsEditor/LevelPlacementCook.h>
-#include <WorldBodyEditor/ScriptClassCookSource.h>
+#include <AssetNugget/ScriptClassCookSource.h>
 #include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <Navigation/NavSettingsFingerprint.h>

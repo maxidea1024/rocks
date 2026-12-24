@@ -33,6 +33,10 @@ public:
     Result<void> Hold(AssetManager& assets, const ScriptProgram& program,
                       Span<const TypeId> classes) noexcept;
 
+    // Hold와 같되 WorldService의 것은 빼고 classes의 것만 쥔다.
+    Result<void> HoldClasses(AssetManager& assets, const ScriptProgram& program,
+                             Span<const TypeId> classes) noexcept;
+
     void Release() noexcept {
         leases_.Clear();
     }
@@ -43,6 +47,9 @@ public:
     }
 
 private:
+    Result<void> Replace(AssetManager& assets, const ScriptProgram& program,
+                         Span<const TypeId> classes, bool services) noexcept;
+
     Array<AssetLease> leases_;
 };
 

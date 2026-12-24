@@ -69,8 +69,8 @@ public:
 
             if (classifier.Value() != nullptr) {
                 Array<AssetId> added(impl_.allocator);
-                if (auto collected =
-                        CollectAddedCookDependencies(*classifier.Value(), entry, added);
+                if (auto collected = CollectAddedCookDependencies(
+                        *impl_.config.processors, *classifier.Value(), entry, added);
                     !collected) {
                     return collected;
                 }

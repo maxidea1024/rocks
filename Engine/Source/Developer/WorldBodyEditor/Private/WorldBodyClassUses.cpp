@@ -2,7 +2,6 @@
 #include <Core/Guid.h>
 #include <Object/ClassRef.h>
 #include <Object/TypeRegistry.h>
-#include <WorldBodyEditor/ScriptClassCookSource.h>
 #include <WorldBodyEditor/WorldBodyClassUses.h>
 
 // 본문을 가진 에셋이 만들 수 있는 클래스다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.4절).
@@ -47,48 +46,6 @@ Result<void> AddRegisteredClasses(TypeRegistry& types, Array<Guid>& values,
     }
 
     world_body_class_uses::SortUnique(out);
-    return Result<void>::Success();
-}
-
-Result<void> WriteScriptClassKeys(NuggetKeyWriter& writer, const ScriptClassCookSource* source,
-                                  Span<const TypeId> types, Allocator& allocator) noexcept {
-    struct Row {
-        TypeId type{};
-        ContentHash digest{};
-    };
-
-    Array<Row> rows(allocator);
-    for (const TypeId& type : types) {
-        if (source == nullptr) {
-            break;
-        }
-
-        NuggetKeyWriter part;
-        auto scripted = source->WriteClassKey(part, type);
-        if (!scripted) {
-            return Result<void>::Failure(scripted.Error());
-        }
-
-        if (!scripted.Value()) {
-            continue;
-        }
-
-        auto digest = part.Finish();
-        if (!digest) {
-            return Result<void>::Failure(digest.Error());
-        }
-
-        if (auto pushed = rows.TryPushBack(Row{type, digest.Value()}); !pushed) {
-            return pushed;
-        }
-    }
-
-    writer.WriteList(rows.Size());
-    for (const Row& row : rows) {
-        writer.WriteGuid(row.type);
-        writer.WriteDigest(row.digest);
-    }
-
     return Result<void>::Success();
 }
 

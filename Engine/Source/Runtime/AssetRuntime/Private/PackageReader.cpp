@@ -667,7 +667,7 @@ Result<void> ReadDependencies(Span<const uint8> bytes, PackageContents& contents
 
         if (kind.Value() < static_cast<uint32>(PackageDependencyKind::Hard) ||
             kind.Value() > static_cast<uint32>(PackageDependencyKind::ImportOwner) ||
-            (flags.Value() & ~DependencyRequiredFlag) != 0) {
+            (flags.Value() & ~(DependencyRequiredFlag | DependencyResidentFlag)) != 0) {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
@@ -676,6 +676,7 @@ Result<void> ReadDependencies(Span<const uint8> bytes, PackageContents& contents
         entry.kind = static_cast<PackageDependencyKind>(kind.Value());
         entry.expectedType = expected.Value();
         entry.required = (flags.Value() & DependencyRequiredFlag) != 0;
+        entry.resident = (flags.Value() & DependencyResidentFlag) != 0;
         (void)contents.dependencies.TryPushBack(entry);
     }
 
@@ -695,6 +696,12 @@ Result<uint64> ValidateDependencies(const PackageContents& contents) noexcept {
         if (contents.header.kind == PackageKind::Cooked &&
             entry.kind != PackageDependencyKind::Hard &&
             entry.kind != PackageDependencyKind::Soft) {
+            return Result<uint64>::Failure(ErrorCode::CorruptData);
+        }
+
+        // 상주 의존은 쿠킹 패키지의 Hard뿐이고, 값이 없으므로 required일 수 없다.
+        if (entry.resident && (contents.header.kind != PackageKind::Cooked ||
+                               entry.kind != PackageDependencyKind::Hard || entry.required)) {
             return Result<uint64>::Failure(ErrorCode::CorruptData);
         }
 

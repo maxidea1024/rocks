@@ -16,6 +16,7 @@
 #include <WorldSave/WorldSaveEngineSubsystem.h>
 #include "ScriptGameLog.h"
 #include "ScriptGameSettings.h"
+#include "ScriptDirectorAssets.h"
 #include "ScriptHeldAssets.h"
 
 // 게임 계층 스크립트 session 소유자다(Docs/Design/ScriptRuntime/34-EI6e.ko.md 32.92절 e-D1·
@@ -191,13 +192,17 @@ Result<void> ScriptGameSubsystem::Initialize(Engine& engine) noexcept {
     engine_ = &engine;
     if (bridges.assets != nullptr) {
         auto held = UniquePtr<ScriptHeldAssets>::TryMake(allocator_, allocator_);
-        Result<void> loaded = held ? Result<void>::Success() : Result<void>::Failure(held.Error());
+        auto director = UniquePtr<ScriptDirectorAssets>::TryMake(allocator_, allocator_);
+        Result<void> loaded = held && director ? Result<void>::Success()
+                                               : Result<void>::Failure(ErrorCode::OutOfMemory);
         if (loaded) {
             held_ = Move(held.Value());
+            director_ = Move(director.Value());
             loaded = HoldAssets({});
         }
 
         if (!loaded) {
+            director_.Reset();
             held_.Reset();
             binder_.Reset();
             static_cast<void>(host_.Close());
@@ -212,6 +217,30 @@ Result<void> ScriptGameSubsystem::HoldAssets(Span<const TypeId> classes) noexcep
     heldOf_ = host_.CurrentProgram();
     EngineBlockingSection blocking(*engine_, "Sparks.HeldAssets");
     return held_->Hold(*host_.Bridges().assets, *heldOf_, classes);
+}
+
+Result<void> ScriptGameSubsystem::HoldDirectorAssets(TypeId director) noexcept {
+    if (!director_) {
+        return Result<void>::Success();
+    }
+
+    auto type = engine_->Types().Acquire(director);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    if (!HasFlag(type.Value().Schema().flags, TypeFlags::Script)) {
+        director_->Release();
+        return Result<void>::Success();
+    }
+
+    const ScriptProgram& program = *host_.CurrentProgram();
+    if (director_->Holds(program, director)) {
+        return Result<void>::Success();
+    }
+
+    EngineBlockingSection blocking(*engine_, "Sparks.DirectorAssets");
+    return director_->Choose(*host_.Bridges().assets, program, director);
 }
 
 Result<void> ScriptGameSubsystem::HoldClassAssets(Span<const TypeId> classes) noexcept {
@@ -235,13 +264,20 @@ Result<void> ScriptGameSubsystem::HoldClassAssets(Span<const TypeId> classes) no
 void ScriptGameSubsystem::OnFrameEnd(Engine&) noexcept {
     // 대기 요청이 풀렸으면 세대를 옮기고 옛 세대를 놓는다(e-D9 S4 — host 규칙).
     host_.Collect();
-    if (!held_ || host_.CurrentProgram() == heldOf_) {
+    if (!held_) {
         return;
     }
 
     // reload는 개발 중에만 있다. 새 코드가 다음 프레임에 쓰기 전에 기다려 올린다. 올리지 못한 것은
     // Hold가 남겼고, 쓰는 자리가 다시 알린다.
-    static_cast<void>(HoldAssets(heldClasses_.View()));
+    if (host_.CurrentProgram() != heldOf_) {
+        static_cast<void>(HoldAssets(heldClasses_.View()));
+    }
+
+    if (director_->NeedsRefresh(*host_.CurrentProgram())) {
+        EngineBlockingSection blocking(*engine_, "Sparks.DirectorAssets");
+        static_cast<void>(director_->Refresh(*host_.Bridges().assets, *host_.CurrentProgram()));
+    }
 }
 
 void ScriptGameSubsystem::OnWorldDestroyed(Engine&, World& world) noexcept {
@@ -263,6 +299,7 @@ void ScriptGameSubsystem::OnWorldDestroyed(Engine&, World& world) noexcept {
 void ScriptGameSubsystem::Deinitialize(Engine&) noexcept {
     // World가 모두 끝나 쓰는 객체가 없다. EngineAssetsSubsystem은 이 Subsystem 뒤에 끝난다(선택
     // 의존).
+    director_.Reset();
     held_.Reset();
     heldOf_ = nullptr;
     binder_.Reset();
@@ -279,13 +316,18 @@ void ScriptGameSubsystem::Deinitialize(Engine&) noexcept {
 
 Span<const SubsystemKey> ScriptGameSubsystem::OuterObjectKeys() const noexcept {
     static const SubsystemKey keys[] = {SubsystemKeyOf<ScriptSession>(),
-                                        SubsystemKeyOf<ScriptProgramHost>()};
+                                        SubsystemKeyOf<ScriptProgramHost>(),
+                                        SubsystemKeyOf<ClassAssetHolder>()};
     return keys;
 }
 
 void* ScriptGameSubsystem::FindOuterObject(SubsystemKey key) noexcept {
     if (key == SubsystemKeyOf<ScriptProgramHost>()) {
         return &host_;
+    }
+
+    if (key == SubsystemKeyOf<ClassAssetHolder>()) {
+        return static_cast<ClassAssetHolder*>(this);
     }
 
     return key == SubsystemKeyOf<ScriptSession>() ? &host_.Session() : nullptr;

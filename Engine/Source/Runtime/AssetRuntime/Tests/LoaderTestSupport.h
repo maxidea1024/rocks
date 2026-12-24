@@ -73,6 +73,8 @@ struct LoaderNode {
     uint64 hard[8] = {};
     uint32 hardCount = 0;
     uint64 soft = 0;
+    // 값에 나타나지 않는 Hard 대상이다(0 = 없음 — PackageWriteOptions::residentDependencies).
+    uint64 resident = 0;
     // 0이 아니면 이 크기의 bulk(Zstd)를 붙인다.
     uint32 bulkBytes = 0;
     // 참이면 그 bulk를 sidecar(스트리밍 bulk — AS 20.1)에 둔다(bulkBytes가 0이 아닐 때).
@@ -131,6 +133,10 @@ public:
 
     void Soft(uint64 from, uint64 to) noexcept {
         Find(from)->soft = to;
+    }
+
+    void Resident(uint64 from, uint64 to) noexcept {
+        Find(from)->resident = to;
     }
 
     // 모든 노드를 source Registry에 만들고 쿠킹 패키지로 쓴 뒤 매니페스트를 만든다.
@@ -213,6 +219,12 @@ public:
             PackageWriteOptions options = CookedOptions();
             MemoryPackageSink sidecar(env_.allocator);
             MemoryPackageSink optional(env_.allocator);
+            const PackageDependencyEntry resident[] = {
+                {FixedId(node.resident), PackageDependencyKind::Hard, TestAssetType()}};
+            if (node.resident != 0) {
+                options.residentDependencies = resident;
+            }
+
             if (node.bulkBytes != 0) {
                 if (node.bulkContent.IsEmpty()) {
                     FillCompressible(data, node.bulkBytes, static_cast<uint32>(node.id));

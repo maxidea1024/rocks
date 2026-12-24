@@ -229,6 +229,33 @@ TEST(AssetPackage_PrepareCrossChecks) {
             deps[0], deps[1], {FixedId(799), PackageDependencyKind::Soft, TypeId{}, false}};
         CHECK(CorruptAt(env, withDeps(loaded.cooked, extra), PackageKind::Cooked,
                         PackageSectionKind::Dependencies));
+        // 값에 없는 Hard는 상주 의존이라고 적은 것만 받는다. 상주 표시는 쿠킹 Hard에만 있고
+        // required와 함께일 수 없으며, 값이 가리키는 행을 대신하지 못한다.
+        extra[2] = {FixedId(799), PackageDependencyKind::Hard, deps[0].expectedType, false};
+        CHECK(CorruptAt(env, withDeps(loaded.cooked, extra), PackageKind::Cooked,
+                        PackageSectionKind::Dependencies));
+        extra[2].resident = true;
+        bool accepted = false;
+        (void)PrepareOf(env, withDeps(loaded.cooked, extra), PackageKind::Cooked, accepted);
+        CHECK(accepted);
+        extra[2].required = true;
+        CHECK(CorruptAt(env, withDeps(loaded.cooked, extra), PackageKind::Cooked,
+                        PackageSectionKind::Dependencies));
+        extra[2] = {FixedId(799), PackageDependencyKind::Soft, TypeId{}, false, true};
+        CHECK(CorruptAt(env, withDeps(loaded.cooked, extra), PackageKind::Cooked,
+                        PackageSectionKind::Dependencies));
+        for (PackageDependencyEntry& entry : deps) {
+            if (entry.kind == PackageDependencyKind::Hard) {
+                const bool required = entry.required;
+                entry.resident = true;
+                entry.required = false;
+                CHECK(CorruptAt(env, withDeps(loaded.cooked, deps.View()), PackageKind::Cooked,
+                                PackageSectionKind::Dependencies));
+                entry.resident = false;
+                entry.required = required;
+            }
+        }
+
         // Soft 쓰임을 Hard로 적었다(같은 에셋, 다른 종류 — 정렬 유지).
         PackageDependencyEntry kind[2] = {
             deps[0], {deps[1].asset, PackageDependencyKind::Hard, deps[0].expectedType, false}};

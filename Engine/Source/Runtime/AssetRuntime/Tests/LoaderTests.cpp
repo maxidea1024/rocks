@@ -135,6 +135,37 @@ TEST(AssetLoader_LoadsChainAndJoins) {
     CHECK(rig.StateOf(reused) == AssetLoadState::Succeeded);
 }
 
+// 값에 나타나지 않는 상주 의존(PackageWriteOptions::residentDependencies)도 매니페스트의 Hard라
+// 먼저 올라오고 함께 쥔다. 값의 Hard와 섞이거나 서로 순환해도 된다.
+TEST(AssetLoader_ResidentDependencies) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LoaderRig rig(env);
+    for (uint64 id = 1; id <= 5; ++id) {
+        rig.scene.Add(id);
+    }
+
+    // 1은 값 없이 2를, 3은 값으로 2를 가리키며 4를 상주로 둔다. 4와 5는 서로 상주로 둔다(순환).
+    rig.scene.Resident(1, 2);
+    rig.scene.Hard(3, 2);
+    rig.scene.Resident(3, 4);
+    rig.scene.Resident(4, 5);
+    rig.scene.Resident(5, 4);
+    REQUIRE(rig.Cook());
+    REQUIRE(rig.Start());
+    const AssetLoadHandle one = rig.Request(1);
+    REQUIRE(one.IsValid());
+    REQUIRE(rig.PumpUntilSettled());
+    CHECK(rig.StateOf(one) == AssetLoadState::Succeeded);
+    CHECK(rig.IsLoaded(1) && rig.IsLoaded(2) && !rig.IsLoaded(4));
+
+    const AssetLoadHandle three = rig.Request(3);
+    REQUIRE(three.IsValid());
+    REQUIRE(rig.PumpUntilSettled());
+    CHECK(rig.StateOf(three) == AssetLoadState::Succeeded);
+    CHECK(rig.IsLoaded(3) && rig.IsLoaded(4) && rig.IsLoaded(5));
+}
+
 // SCC 모양(11.6절 2·10): 단일(10), 둘 순환(20 ↔ 21), 셋 순환(30 → 31 → 32 → 30), 다이아몬드(40 →
 // 41·42 → 43), 진행 중 순환에 기대는 사슬(51 → 50 → 20), 꼬리가 나가는 순환(60 ↔ 61 → 10). 요청
 // 직후 단위 수·구성 수가 SCC와 같고, Pump마다 한 단위만 공개해도 SCC 구성은 함께 공개되며(같은
