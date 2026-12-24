@@ -1,0 +1,151 @@
+diff --git a/include/RocksConvexDecomposition.h b/include/RocksConvexDecomposition.h
+new file mode 100644
+index 0000000..052dcb8
+--- /dev/null
++++ b/include/RocksConvexDecomposition.h
+@@ -0,0 +1,41 @@
++#pragma once
++
++// Rocks interface of V-HACD (added by Rocks.patch, not part of the upstream archive). It has plain types only, so the consumer does not
++// see the C++ standard library or exceptions.
++
++#include <stdint.h>
++
++namespace rocks_vhacd {
++
++struct Input {
++    // Three values per point.
++    const double* points = nullptr;
++    uint32_t pointCount = 0;
++    // Three point indices per triangle. Every index must be below pointCount.
++    const uint32_t* triangles = nullptr;
++    uint32_t triangleCount = 0;
++    uint32_t maxHulls = 0;
++    uint32_t maxPointsPerHull = 0;
++    // Approximate number of voxels.
++    uint32_t voxels = 0;
++};
++
++// Called on the thread that runs Decompose.
++class Listener {
++public:
++    // percent goes from 0 to 100 and never goes back. Returning false cancels the run.
++    virtual bool OnProgress(double percent) noexcept = 0;
++
++    // One hull of the result, three values per point. The pointer is valid during the call.
++    virtual void OnHull(const double* points, uint32_t pointCount) noexcept = 0;
++
++protected:
++    ~Listener() = default;
++};
++
++enum class Outcome { Complete, Canceled, OutOfMemory, Failed };
++
++// Runs on the calling thread until the end. OnHull is called only when the run completes.
++Outcome Decompose(const Input& input, Listener& listener) noexcept;
++
++} // namespace rocks_vhacd
+diff --git a/include/VHACD.h b/include/VHACD.h
+index 6c8b869..3d11116 100644
+--- a/include/VHACD.h
++++ b/include/VHACD.h
+@@ -993,8 +993,8 @@ public:
+     VHACD::IVHACD::IUserLogger* m_logger{ nullptr };
+ };
+ BoundsAABB::BoundsAABB(const std::vector<VHACD::Vertex>& points)
+-        : m_min(points[0])
+-        , m_max(points[0])
++        : m_min(points.empty() ? VHACD::Vect3(0, 0, 0) : VHACD::Vect3(points[0]))
++        , m_max(m_min)
+ {
+     for (uint32_t i = 1; i < points.size(); ++i)
+     {
+@@ -3370,7 +3370,7 @@ void ConvexHull::CalculateConvexHull3D(ConvexHullAABBTreeNode* vertexTree,
+                 if (!face1.m_mark && (face1.Evalue(m_points, p) < double(0.0)))
+                 {
+                     #ifdef _DEBUG
+-                    for (const auto node : deleteList)
++                    for (const auto& node : deleteList)
+                     {
+                         assert(node != node1);
+                     }
+@@ -5968,12 +5968,12 @@ public:
+     std::unordered_map<uint32_t, uint32_t>      m_voxelIndexMap; // Maps from a voxel coordinate space into a vertex index space
+     std::vector<VHACD::Vertex>                  m_vertices;
+     std::vector<VHACD::Triangle>                m_indices;
+-    static uint32_t                             m_voxelHullCount;
++    static std::atomic<uint32_t>                m_voxelHullCount;
+     IVHACD::Parameters                          m_params;
+     VHACDCallbacks*                             m_callbacks{ nullptr };
+ };
+ 
+-uint32_t VoxelHull::m_voxelHullCount = 0;
++std::atomic<uint32_t> VoxelHull::m_voxelHullCount{ 0 };
+ 
+ VoxelHull::VoxelHull(const VoxelHull& parent,
+                      SplitAxis axis,
+@@ -7381,7 +7381,18 @@ void VHACDImpl::PerformConvexDecomposition()
+                     else
+ #endif
+                     {
+-                        i->PerformPlaneSplit();
++                        double elapsed = t.PeekElapsedSeconds();
++                        if ( elapsed >= double(0.1) )
++                        {
++                            t.Reset();
++                            ProgressUpdate(Stages::PERFORMING_DECOMPOSITION,
++                                           (double(count) * double(100.0)) / maxHulls,
++                                           "Performing recursive decomposition of convex hulls");
++                        }
++                        if ( !m_canceled )
++                        {
++                            i->PerformPlaneSplit();
++                        }
+                     }
+                 }
+             }
+@@ -7498,8 +7509,8 @@ void VHACDImpl::PerformConvexDecomposition()
+                     else
+                     {
+                         tasks.push_back(std::move(t));
+-                        CostTask* task = &tasks.back();
+ #if !VHACD_DISABLE_THREADING
++                        CostTask* task = &tasks.back();
+                         if ( m_threadPool )
+                         {
+                             task->m_future = m_threadPool->enqueue([task]
+@@ -7530,10 +7541,24 @@ void VHACDImpl::PerformConvexDecomposition()
+                 else
+ #endif
+                 {
++                    Timer t;
++                    size_t completed = 0;
+                     for (CostTask& task : tasks)
+                     {
++                        if ( t.PeekElapsedSeconds() >= double(0.1) )
++                        {
++                            t.Reset();
++                            ProgressUpdate(Stages::COMPUTING_COST_MATRIX,
++                                           (double(completed) * double(100.0)) / double(tasks.size()),
++                                           "Computing Hull Merge Cost Matrix");
++                        }
++                        if ( m_canceled )
++                        {
++                            break;
++                        }
+                         PerformMergeCostTask(task);
+                         AddCostToPriorityQueue(task);
++                        ++completed;
+                     }
+                 }
+                 ProgressUpdate(Stages::COMPUTING_COST_MATRIX,
+@@ -7664,7 +7689,8 @@ void VHACDImpl::PerformConvexDecomposition()
+                 {
+                     if ( m_canceled )
+                     {
+-                        break;
++                        ReleaseConvexHull(i.second);
++                        continue;
+                     }
+                     ConvexHull* ch = i.second;
+                     // We now must reduce the convex hull
