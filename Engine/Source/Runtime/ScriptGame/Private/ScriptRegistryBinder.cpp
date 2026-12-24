@@ -122,6 +122,11 @@ Result<void> ScriptRegistryBinder::Bind(ObjectRegistry& registry) const noexcept
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 실패한 묶기가 남긴 공유 등록은 다음 묶기가 이어 쓰지 않는다(그사이 host가 바뀔 수 있다).
+    if (bindings_.IsEmpty()) {
+        share_.Reset();
+    }
+
     // 묶은 뒤에는 실패할 수 없게 자리를 먼저 잡는다.
     if (auto reserved = bindings_.TryReserve(bindings_.Size() + 1); !reserved) {
         return reserved;
@@ -143,8 +148,19 @@ Result<void> ScriptRegistryBinder::Bind(ObjectRegistry& registry) const noexcept
         }
     }
 
-    auto made =
-        UniquePtr<ScriptProgramHost>::TryMake(allocator_, allocator_, host_->Session().TypeShare());
+    // 같은 TypeRegistry에 함께 묶인 runtime은 등록 하나를 나눈다(따로 등록하면 AlreadyExists다).
+    ScriptTypeShare* share = share_ ? share_.Get() : host_->Session().TypeShare();
+    if (share == nullptr) {
+        auto shared = UniquePtr<ScriptTypeShare>::TryMake(allocator_, allocator_, types_);
+        if (!shared) {
+            return Result<void>::Failure(shared.Error());
+        }
+
+        share_ = Move(shared.Value());
+        share = share_.Get();
+    }
+
+    auto made = UniquePtr<ScriptProgramHost>::TryMake(allocator_, allocator_, share);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
@@ -222,6 +238,9 @@ void ScriptRegistryBinder::Release(ObjectRegistry& registry) const noexcept {
     }
 
     (void)bindings_.TryRemoveAt(at);
+    if (bindings_.IsEmpty()) {
+        share_.Reset();
+    }
 }
 
 void ScriptRegistryBinder::ReportUnavailable(StringView reason) const noexcept {

@@ -1,0 +1,18 @@
+import Signals;
+
+class Door : Actor {
+    var Total = 0;
+
+    on this.Poked(power: int) {
+        Total += power;
+        Log.Info("door ${power}");
+    }
+
+    on World.Rang(times: int) {
+        Log.Info("rang ${times}");
+    }
+
+    fn Relay(target: Actor, power: int) {
+        emit target.Poked(power);
+    }
+}

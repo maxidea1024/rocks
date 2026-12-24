@@ -99,6 +99,8 @@ private:
     uint32 HostDescriptor(BytecodeRefKind kind, uint32 symbol) noexcept;
     // 다른 모듈의 Sparks 선언이면 name에 `<import 경로>:`를 붙이고 true.
     bool Qualify(StringBuilderBase& name, uint32 symbol) noexcept;
+    // 최상위에 선언한 이벤트(`event Actor.X` — 언어 3.12절)인지다.
+    bool IsExtensionEvent(const Symbol& entry) const noexcept;
     // types는 호출의 타입 인자 목록(IrInstruction::types), 없으면 NoIrRegister.
     uint32 SymbolRef(BytecodeRefKind kind, uint32 symbol, uint32 types = NoIrRegister,
                      uint32 arguments = NoBytecodeIndex) noexcept;

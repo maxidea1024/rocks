@@ -345,6 +345,11 @@ Result<void> ScriptWorldSubsystem::CreateServices(World& world) noexcept {
     }
 
     for (const ScriptServiceClass& entry : classes) {
+        // 앞 World가 내리지 못한 모듈이다. 새 World에 만들지 않아야 이번에는 내려간다.
+        if (IsClosing(entry.type)) {
+            continue;
+        }
+
         if (auto created = CreateService(world, entry); !created) {
             return created;
         }
@@ -450,9 +455,7 @@ void ScriptWorldSubsystem::AddMissingServices(World& world) noexcept {
 
     for (const ScriptServiceClass& entry : classes) {
         // 모듈을 내리는 중이면 만들지 못한다.
-        if (HasService(world, entry.type) ||
-            session_->Runtime()->ModuleStanding(session_->Runtime()->ClassModule(entry.type)) ==
-                ScriptModuleStanding::Closing) {
+        if (HasService(world, entry.type) || IsClosing(entry.type)) {
             continue;
         }
 
@@ -476,6 +479,11 @@ void ScriptWorldSubsystem::AddMissingServices(World& world) noexcept {
             EndServices(world, Span<const ObjectHandle>(&failed, 1));
         }
     }
+}
+
+bool ScriptWorldSubsystem::IsClosing(TypeId type) const noexcept {
+    const ScriptRuntime& runtime = *session_->Runtime();
+    return runtime.ModuleStanding(runtime.ClassModule(type)) == ScriptModuleStanding::Closing;
 }
 
 bool ScriptWorldSubsystem::HasService(World& world, TypeId type) noexcept {

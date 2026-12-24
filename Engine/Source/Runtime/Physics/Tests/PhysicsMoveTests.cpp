@@ -350,6 +350,9 @@ TEST(PhysicsMove_TeleportAppliesToChildrenAndStaticFails) {
     CHECK(fixture.Kinematics(child).linearVelocity == Vec3d::Zero());
 
     // Actor::TeleportTo도 같은 방식으로 옮긴다.
+    REQUIRE(fixture.world->With<Actor>(scene.Owner(parent), [parent](Actor& actor) noexcept {
+        return actor.SetRootComponent(parent);
+    }));
     REQUIRE(fixture.world->With<Actor>(scene.Owner(parent), [](Actor& actor) noexcept {
         return actor.TeleportTo(Vec3d(WallX * 4.0, 0.0, 0.0), Quatd::Identity());
     }));

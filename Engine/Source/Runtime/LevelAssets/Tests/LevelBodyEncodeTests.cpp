@@ -96,9 +96,9 @@ TEST(LevelBody_ClassUses) {
     REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
     World& world = *fixture.world;
     REQUIRE(world.Initialize());
-    auto level = world.CreateLevel("ClassUses");
-    REQUIRE(level);
-    const ObjectHandle settings = world.LevelWorldSettings(level.Value());
+    // 게임 World에서는 persistent Level만 WorldSettings를 받는다.
+    const ObjectHandle level = world.PersistentLevel();
+    const ObjectHandle settings = world.LevelWorldSettings(level);
     REQUIRE(!settings.IsNull());
     LevelBodyEncodeResult encoded(fixture.allocator);
     const auto encode = [&](TypeId type, LevelSaveConfig config) noexcept {
@@ -107,7 +107,7 @@ TEST(LevelBody_ClassUses) {
                                              value.directorOverride = ClassRef<Actor>(type);
                                          }) &&
                EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
-                               level.Value(), config, encoded);
+                               level, config, encoded);
     };
     const TypeId picked = GeneratedType<SaveActor>::Id();
     REQUIRE(encode(TypeId{}, LevelSaveConfig::Editor));

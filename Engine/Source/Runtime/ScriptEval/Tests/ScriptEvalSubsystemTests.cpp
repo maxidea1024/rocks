@@ -47,8 +47,8 @@ constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
-  { "name": "Service", "id": @{ScriptWorldContext:Service}, "typeParameters": [ { "name": "T", "constraint": "WorldService" } ], "returns": "T", "pure": true } ] },
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
+  { "name": "Service", "id": @{World:Service}, "typeParameters": [ { "name": "T", "constraint": "WorldService" } ], "returns": "T", "pure": true } ] },
 { "name": "WorldService", "id": @{WorldService}, "kind": "object", "scriptExtensible": true },
 { "name": "GameplaySettings", "id": @{GameplaySettings}, "kind": "struct", "constructible": false, "fields": [
   { "name": "ScoreLimit", "id": @{GameplaySettings.scoreLimit}, "type": "int64", "access": "read" } ] }

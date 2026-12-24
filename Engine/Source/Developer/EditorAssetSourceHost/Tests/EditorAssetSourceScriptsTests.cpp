@@ -19,7 +19,7 @@ namespace rocks::test::editor_asset_source_scripts_tests_file {
 
 using namespace rocks::editor_source_host_test;
 using namespace rocks::test::script_level_hooks;
-using reflection_fixture::CallTarget;
+using asset_fixture::ScriptSoftTarget;
 using rocks::test::script_world::Logs;
 
 constexpr uint64 ProbeCookContextHigh = 0x4553505243ull;
@@ -27,14 +27,21 @@ constexpr uint64 ProbeCookContextHigh = 0x4553505243ull;
 constexpr int64 NoProbe = -1;
 constexpr uint64 HostPackId = 7301;
 
+// 호스트가 싣는 모듈(AssetTestFixtures)의 클래스를 잇는 Probe다. ReflectionTestFixtures는 기본값을
+// 만들 수 없는 클래스를 일부러 담고 있어 쿠커가 싣지 못한다.
+constexpr StringView SourceProgram = R"(class Probe : ScriptSoftTarget {
+    @save var Score: int = 2;
+}
+)";
+
 // 저장한 뒤의 프로그램이다(ProbeManifest를 같이 쓴다).
-constexpr StringView ChangedProgram = R"(class Probe : CallTarget {
+constexpr StringView ChangedProgram = R"(class Probe : ScriptSoftTarget {
     @save var Score: int = 7;
 }
 )";
 
 // 링크가 저작 색인을 보는 프로그램이다.
-constexpr StringView PackedProgram = R"(class Probe : CallTarget {
+constexpr StringView PackedProgram = R"(class Probe : ScriptSoftTarget {
     @save var Score: int = 5;
     var Pack: Soft<ScriptPack>? = Asset("/Game/P1");
 }
@@ -71,7 +78,7 @@ public:
         }
 
         {
-            auto probe = temporary.NewObject<CallTarget>(temporary.OwnerAccess(), ProbeType);
+            auto probe = temporary.NewObject<ScriptSoftTarget>(temporary.OwnerAccess(), ProbeType);
             FieldValue value(allocator);
             const PathStep step{ScoreId};
             if (probe && PathRead(temporary, temporary.OwnerAccess(), probe.Value().Handle(),
@@ -124,8 +131,7 @@ struct ScriptHostScene {
         : types(hookTypes), saved(hookTypes, tag, program, manifest), scene(hookTypes.env, tag),
           files(hookTypes.env.allocator, scene.source.project.files) {
         ModuleLoader& modules = test::ProcessModules();
-        ready = saved.written && scene.ready && modules.Load("ReflectionTestFixtures").IsOk() &&
-                modules.Load("ScriptWorld").IsOk();
+        ready = saved.written && scene.ready && modules.Load("ScriptWorld").IsOk();
     }
 
     ~ScriptHostScene() {
@@ -224,7 +230,7 @@ struct ScriptHostScene {
 TEST(EditorAssetSourceHost_OwnTypes) {
     HookTypes types;
     REQUIRE(types.prepared);
-    ScriptHostScene scripts(types, "source-own-types", ProbeProgram, ProbeManifest);
+    ScriptHostScene scripts(types, "source-own-types", SourceProgram, ProbeManifest);
     REQUIRE(scripts.ready);
     const uint32 shellTypes = types.env.types.Stats().registeredTypes;
     REQUIRE(scripts.Start());
@@ -257,7 +263,7 @@ TEST(EditorAssetSourceHost_ScriptsFollowProgram) {
     Logs logs;
     HookTypes types;
     REQUIRE(types.prepared);
-    ScriptHostScene scripts(types, "source-scripts", ProbeProgram, ProbeManifest);
+    ScriptHostScene scripts(types, "source-scripts", SourceProgram, ProbeManifest);
     REQUIRE(scripts.ready);
     REQUIRE(scripts.Start());
     // 프로그램은 첫 일을 넘길 때 연다.
@@ -289,7 +295,7 @@ TEST(EditorAssetSourceHost_ScriptsMissingAndBroken) {
     Logs logs;
     HookTypes types;
     REQUIRE(types.prepared);
-    ScriptHostScene scripts(types, "source-broken", ProbeProgram, ProbeManifest);
+    ScriptHostScene scripts(types, "source-broken", SourceProgram, ProbeManifest);
     REQUIRE(scripts.ready);
     REQUIRE(scripts.DeleteList());
     REQUIRE(scripts.Start());
@@ -298,7 +304,7 @@ TEST(EditorAssetSourceHost_ScriptsMissingAndBroken) {
     CHECK(scripts.fixture.classSource == nullptr);
     CHECK(logs.Warnings() == 0);
 
-    REQUIRE(scripts.Save(ProbeProgram, ProbeManifest));
+    REQUIRE(scripts.Save(SourceProgram, ProbeManifest));
     REQUIRE(scripts.Cook());
     CHECK(scripts.fixture.processor.score == 2);
 
@@ -358,7 +364,7 @@ TEST(EditorAssetSourceHost_ScriptsNeedClassSink) {
     Logs logs;
     HookTypes types;
     REQUIRE(types.prepared);
-    ScriptHostScene scripts(types, "source-sink", ProbeProgram, ProbeManifest);
+    ScriptHostScene scripts(types, "source-sink", SourceProgram, ProbeManifest);
     REQUIRE(scripts.ready);
     EditorAssetSourceHostDesc desc = scripts.Desc();
     desc.cookProcessors.scriptClasses = nullptr;

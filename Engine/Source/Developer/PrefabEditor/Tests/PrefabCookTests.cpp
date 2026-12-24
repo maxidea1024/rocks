@@ -1225,6 +1225,11 @@ bool CookAdds(PrefabCookScene& scene, uint64 id, uint64 wanted) noexcept {
 TEST(PrefabCook_ScriptClassesEnterKeysAndDependencies) {
     PrefabCookScene scene("prefab-cook-script-classes");
     REQUIRE(scene.ready);
+    // 클래스가 쓰는 에셋(Hero)과 그 원형을 색인에 둔다.
+    PlacementScene& placement = scene.save.scene;
+    REQUIRE(placement.project.files.AddFile("Derived.rasset", placement.sources.derived.View()));
+    REQUIRE(placement.project.files.AddFile("Hero.rasset", placement.sources.hero.View()));
+    REQUIRE(placement.project.Rebuild());
     REQUIRE(scene.NewPrefab(CookSecondOuterId, CookSecondOuterPath));
     ObjectHandle body{};
     REQUIRE(SaveCookOuter(scene.save, OuterId, FirstInstance, body));

@@ -701,7 +701,9 @@ TEST(EditorPackageSave_ScriptClassTag) {
     TypeSchema schema{PickedScriptType, 1, {}, {"PickedScriptAsset", 17}};
     schema.baseType = GeneratedType<Asset>::Id();
     schema.flags = static_cast<uint32>(TypeFlags::Script);
-    auto registered = env.types.Register(schema, MakeRuntimeTypeOps<PickedScriptAsset>());
+    RuntimeTypeOps ops = MakeRuntimeTypeOps<PickedScriptAsset>();
+    ops.nativeBaseType = NativeTypeKey<Asset>();
+    auto registered = env.types.Register(schema, Move(ops));
     REQUIRE(registered);
     Sources sources(env.allocator);
     REQUIRE(MakeSources(env, sources));

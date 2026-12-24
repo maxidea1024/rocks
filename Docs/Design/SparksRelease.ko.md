@@ -198,7 +198,7 @@ gameModule = path string | interfaceHash (32)
 - 아직 reload를 요청하지 않은 `Loading`과 `Failed`는 `Unload`가 바로 지운다. reload를 요청해 적용을 기다리는 `Loading`의 `Unload`는 `Busy`다.
 - 다른 외부 모듈이 의존하는 모듈은 내리지 않는다(`Busy`, 의존하는 모듈 이름을 적는다).
 - 내리는 순서는 World가 끝날 때와 같다(`ScriptWorldSubsystem::EndModuleInstances` — 꾸러미의 모듈 경로를 한 번에 받는다). 먼저 그 모듈 클래스의 Actor와 다른 Actor에 붙은 컴포넌트의 파괴를 요청한다. 그 정리가 끝난 뒤에 host가 만든 스크립트 객체와 서비스를 끝낸다(`Disable`·`Destroy`). Actor의 정리 hook이 서비스를 쓸 수 있기 때문이다. 프레임마다 남은 instance를 다시 센다.
-- instance가 0이면 그 모듈을 뺀 reload를 요청한다. 적용되면 끝이다. reload가 거부되면 30프레임마다 다시 요청하고 그사이 다른 모듈을 처리한다. 120프레임 안에 끝나지 않으면 `Stuck`이고, 남은 객체의 클래스 이름과 수를 Error로 적는다. `Stuck`인 모듈은 새 instance를 만들 수 없고, World가 바뀔 때 다시 시도한다.
+- instance가 0이면 그 모듈을 뺀 reload를 요청한다. 적용되면 끝이다. reload가 거부되면 30프레임마다 다시 요청하고 그사이 다른 모듈을 처리한다. 120프레임 안에 끝나지 않으면 `Stuck`이고, 남은 객체의 클래스 이름과 수를 Error로 적는다. `Stuck`인 모듈은 새 instance를 만들 수 없고, World가 바뀔 때 다시 시도한다. 새 World는 내리는 중인 모듈의 서비스를 만들지 않는다.
 - `Unloading`·`Stuck`인 모듈의 클래스로 만들기는 `ShuttingDown`으로 실패한다. Sparks에서는 `Error.ModuleUnloading`이다.
 - World가 없으면 instance도 없으므로 바로 reload를 요청한다. 다음 World를 묶은 직후에 적용된다.
 - 외부 모듈 클래스의 Actor는 `savesWithWorld`를 켜도 World 상태에 담지 않는다(`World::SavesActor`). 저장 파일은 모듈이 없는 게임에서도 읽혀야 한다. 실행 중에 붙인 컴포넌트는 원래 담지 않으므로 따로 막지 않는다.

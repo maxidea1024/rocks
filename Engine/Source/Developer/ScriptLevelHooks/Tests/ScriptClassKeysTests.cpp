@@ -159,6 +159,15 @@ void WriteModule(NuggetKeyWriter& writer, const sparks::BytecodeModule& module,
     }
 }
 
+// 모듈 기록 뒤의 상주 에셋 목록이다: 중복 없는 GUID 순이고 빈 GUID로 끝난다.
+void WriteResident(NuggetKeyWriter& writer, Span<const AssetId> assets = {}) noexcept {
+    for (const AssetId& asset : assets) {
+        writer.WriteGuid(asset.value);
+    }
+
+    writer.WriteGuid(Guid{});
+}
+
 // type의 키 기록을 다 쓴 writer의 digest다. written은 공급의 참·거짓이다.
 ContentHash KeyOf(const ScriptClassKeys& keys, TypeId type, bool& written) noexcept {
     NuggetKeyWriter writer;
@@ -215,18 +224,21 @@ TEST(ScriptClassKeys_ClosureInPathOrder) {
     derived.WriteU32(2);
     WriteModule(derived, program.Lib());
     WriteModule(derived, program.Main());
+    WriteResident(derived);
     CHECK(KeyOf(keys, DerivedType, written) == Finished(derived));
     CHECK(written);
 
     NuggetKeyWriter base;
     base.WriteU32(1);
     WriteModule(base, program.Lib());
+    WriteResident(base);
     CHECK(KeyOf(keys, BaseType, written) == Finished(base));
     CHECK(written);
 
     NuggetKeyWriter other;
     other.WriteU32(1);
     WriteModule(other, program.Other());
+    WriteResident(other);
     CHECK(KeyOf(keys, OtherType, written) == Finished(other));
     CHECK(written);
 
@@ -299,12 +311,14 @@ TEST(ScriptClassKeys_FollowsLiteralAssets) {
     expected.WriteU32(2);
     WriteModule(expected, program.Lib(), found);
     WriteModule(expected, program.Main());
+    WriteResident(expected, found);
     CHECK(derived == Finished(expected));
 
     const AssetId missing[] = {AssetId{}};
     NuggetKeyWriter blind;
     blind.WriteU32(1);
     WriteModule(blind, program.Lib(), missing);
+    WriteResident(blind);
     CHECK(KeyOf(blindKeys, BaseType, written) == Finished(blind));
 }
 

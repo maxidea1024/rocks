@@ -37,7 +37,7 @@ constexpr Guid SpawnFunctionId{0, 0xB01};
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
   { "name": "Spawn", "id": "00000000000000000000000000000b01", "returns": "Actor?", "effects": [ "spawn" ] } ] }
 ] })";
 

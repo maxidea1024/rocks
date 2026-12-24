@@ -13,6 +13,7 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <TestSupport/Test.h>
+#include <World/World.h>
 
 // 엔진 객체의 필드 보기와 바꾸기 시험이다(Docs/Design/SparksDebugger.ko.md 4.5절, DB4).
 using namespace rocks;
@@ -29,8 +30,10 @@ struct Fixture {
         : types(allocator), registration(types, allocator), names(allocator), engine(allocator),
           session(allocator), reason(allocator), objects(allocator, engine, session),
           fields(allocator) {
+        // 엔진 이벤트(CollisionEntered 등)의 인자 형은 World 모듈에 있다.
         ready =
             static_cast<bool>(names.Initialize()) &&
+            static_cast<bool>(RegisterWorldTypes(registration)) &&
             static_cast<bool>(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
         if (ready) {
             RegistryOptions options;

@@ -84,6 +84,11 @@ constexpr StringView MainOtherInterface = R"(open class Walker : Actor {
 }
 )";
 
+constexpr StringView MainManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Walker", "id": "00000000000000000000000000000e01", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Walker.Steps", "id": "00000000000000000000000000000e11", "aliases": [], "retired": false }
+] })json";
+
 constexpr StringView RacingProgram = R"(import Main;
 
 class Racer : Walker {
@@ -504,7 +509,7 @@ TEST(ScriptModules_RefusalsLeaveNothing) {
         // 게임의 Main과 같은 경로의 모듈이다.
         Compiled main(workshop.allocator);
         REQUIRE(workshop.Pack(
-            "Clash", main.Build(workshop.schema.View(), MainProgram, "Main.spark", RacingManifest),
+            "Clash", main.Build(workshop.schema.View(), MainProgram, "Main.spark", MainManifest),
             nullptr, clash));
     }
 

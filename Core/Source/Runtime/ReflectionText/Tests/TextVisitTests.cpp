@@ -102,16 +102,27 @@ public:
     // 유효 플래그에 EditorOnly가 있으면 이름 앞에 "E"를 붙여 적는다(전파 확인 — 에셋 A4e2b).
     Result<void> Field(StringView name, const FieldSchema& field, uint32 flags) noexcept override {
         lastField = &field;
+        askedInField = 0;
         return Note(HasFlag(flags, FieldFlags::EditorOnly) ? "FE:" : "F:", name);
     }
 
     const FieldSchema* lastField = nullptr;
 
-    // skipAsked의 번호(0부터)에 물은 값은 필요 없다고 답한다.
+    // 필드의 몇 번째 물음인지로 값을 고른다. 0은 필드 값 전체, 그 뒤는 원소다. 필드 순서는 schema가
+    // 정하므로 이름으로 찾는다.
+    struct Asked {
+        const char* field;
+        usize at;
+    };
+
+    // skipAsked에 든 값은 필요 없다고 답한다.
     bool WantsValue() noexcept override {
-        const usize index = asked++;
-        for (const usize skipped : skipAsked) {
-            if (skipped == index) {
+        const usize at = askedInField++;
+        ++asked;
+        for (const Asked& skipped : skipAsked) {
+            if (skipped.at == at && lastField != nullptr &&
+                StringView(lastField->name.Data(), lastField->name.Size()) ==
+                    StringView(skipped.field)) {
                 return false;
             }
         }
@@ -120,7 +131,8 @@ public:
     }
 
     usize asked = 0;
-    Span<const usize> skipAsked;
+    usize askedInField = 0;
+    Span<const Asked> skipAsked;
 
     Result<void> Value(const FieldValue& value) noexcept override {
         return NoteValue("V:", value);
@@ -247,25 +259,25 @@ TEST(TextVisit_SkipsValuesTheVisitorDoesNotWant) {
     LogVisitor all(fixture.system);
     REQUIRE(VisitValues(live, all, fixture.options));
 
-    // 0 count, 1 label, 2 numbers, 3–5 그 원소.
-    const usize skipped[] = {0, 4};
+    // count의 값과 numbers의 둘째 원소다.
+    const LogVisitor::Asked skipped[] = {{"count", 0}, {"numbers", 2}};
     LogVisitor some(fixture.system);
     some.skipAsked = skipped;
     REQUIRE(VisitValues(live, some, fixture.options));
     const uint32 number = static_cast<uint32>(ValueKind::Int32);
     StringBuilder<128> expected(fixture.system);
     REQUIRE(expected.TryAppendFormat("F:numbers\n[3\nV:{}=10\nV:{}=12\n]\n", number, number));
-    CHECK(Has(some.log, "{\nF:count\nF:label\n"));
+    CHECK(Has(some.log, "F:count\n") && !Has(some.log, "F:count\nV:"));
     CHECK(Has(some.log, expected.View()));
     CHECK(some.asked == all.asked);
     CHECK(some.events == all.events - 2);
 
     // 통째로 건너뛴 배열은 원소를 묻지 않는다. 사전은 key마다 묻는다.
-    const usize array[] = {2};
+    const LogVisitor::Asked array[] = {{"numbers", 0}};
     LogVisitor without(fixture.system);
     without.skipAsked = array;
     REQUIRE(VisitValues(live, without, fixture.options));
-    CHECK(Has(without.log, "F:numbers\nF:points\n"));
+    CHECK(Has(without.log, "F:numbers\n") && !Has(without.log, "F:numbers\n["));
     CHECK(without.asked == all.asked - 3);
 }
 

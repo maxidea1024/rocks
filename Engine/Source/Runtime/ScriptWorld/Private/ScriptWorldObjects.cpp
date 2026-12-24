@@ -378,6 +378,8 @@ Result<usize> ScriptWorldSubsystem::EndModuleInstances(Span<const StringView> mo
     }
 
     World& world = *world_;
+    // 프레임 사이에 부르므로 World가 연 접근 구간이 없다.
+    ObjectAccessScope scope(world.Access());
     Array<ObjectHandle> instances(allocator_);
     if (auto listed = collect(*runtime, instances); !listed) {
         return Out::Failure(listed.Error());

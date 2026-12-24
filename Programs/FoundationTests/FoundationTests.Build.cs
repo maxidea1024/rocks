@@ -478,10 +478,10 @@ public abstract class TestsModule : ModuleRules
             "ConfigTestFixtures", "ReflectionTestFixtures", "Gameplay", "Tags"],
         // The external module tests write program lists with the script program test support and compile the modules they load into a
         // running game (Docs/Design/SparksRelease.ko.md section 7).
-        ["ScriptModules"] = ["ContentHashing", "ScriptGame", "SparksVm", "AssetRuntime", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ConfigTestFixtures"],
+        ["ScriptModules"] = ["ContentHashing", "ScriptGame", "SparksVm", "AssetRuntime", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ConfigTestFixtures", "Gameplay"],
         // The source eval tests write a program with its declarations and send source to a running game
         // (Docs/Design/SparksRelease.ko.md section 8).
-        ["ScriptEval"] = ["ContentHashing", "ScriptGame", "SparksVm", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ConfigTestFixtures"],
+        ["ScriptEval"] = ["ContentHashing", "ScriptGame", "SparksVm", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ConfigTestFixtures", "Gameplay"],
         // The level hook tests compile Sparks sources (test only, SR-D1), reuse the script runtime, script world and script program folder
         // test support, register the asset fixture, reflection fixture and LevelAsset types and read class cook keys
         // (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.129 EI6f3b2b). The Sparks level end-to-end tests save, cook and load levels

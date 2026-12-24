@@ -103,6 +103,9 @@ private:
     bool installed_ = false;
     // Bind와 Release를 부를 수 있는 스레드다(SetBindThread).
     uint64 bindThread_ = 0;
+    // host의 session이 묶이지 않아 나눌 등록이 없을 때(쿠킹) 함께 묶인 Registry들이 나누는
+    // 등록이다. 마지막 묶음이 풀리면 버린다. bindings_보다 오래 산다.
+    mutable UniquePtr<ScriptTypeShare> share_;
     // 상태는 interface가 const라 mutable이다(TypeRegistry에는 const로 걸린다).
     mutable Array<Binding> bindings_;
     // 원인을 남긴 host 세대다(reportedAny_가 거짓이면 아직 없음).

@@ -217,7 +217,7 @@ TEST(ScriptDebugSubsystem_StopsInTheFirstStart) {
         at.Stopped("breakpoint", 6, __LINE__);
         const JsonValue locals = at.Must(R"("command":"locals","stack":0,"frame":0)", __LINE__);
         const JsonValue self = Adapter::Variable(locals, "this");
-        at.Expect(Adapter::Field(self, "value").StartsWith("Walker") &&
+        at.Expect(Adapter::Field(self, "value").StartsWith("Main.Walker") &&
                       Adapter::Whole(self, "ref") == 1,
                   __LINE__);
         const JsonValue members =

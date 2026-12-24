@@ -1,0 +1,13 @@
+# Extension events (language 5.5): the module that declares the event, a module that imports it and
+# a handler in either one use the same event key, so an emit from one side reaches the other.
+new #1 Poker -> ok
+new #2 Door -> ok
+hook #1 Enable -> ok
+hook #2 Enable -> ok
+Poker.PokeSelf(#1, 2) -> void
+Poker.Poke(#1, #2, 3) -> void
+Door.Relay(#2, #1, 4) -> void
+Door.Relay(#2, #2, 5) -> void
+Poker.Ring(#1, 6) -> void
+fields #1
+fields #2

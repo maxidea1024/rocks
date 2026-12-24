@@ -69,13 +69,13 @@ constexpr StringView SchemaText =
   { "name": "Pause", "id": "00000000534155440000005041555301" },
   { "name": "Resume", "id": "00000000534155440000005245535501" },
   { "name": "IsPaused", "id": "00000000534155440000004953504101", "returns": "bool", "pure": true } ] },
-{ "name": "AudioSystem", "id": @{ScriptAudioSystem}, "kind": "object", "functions": [
+{ "name": "AudioSystem", "id": @{AudioSystem}, "kind": "object", "functions": [
   { "name": "Play2D", "id": "0000000053415544000000504c324401", "parameters": [ { "name": "sound", "type": "SoundAsset" } ], "oneShot": true },
   { "name": "PlayAt", "id": "0000000053415544000000504c415401", "parameters": [ { "name": "sound", "type": "SoundAsset" }, { "name": "location", "type": "vec3" } ], "oneShot": true },
   { "name": "StartLoop", "id": "0000000053415544000000534c4f5001", "parameters": [ { "name": "sound", "type": "SoundAsset" } ], "returns": "LoopHandle?", "effects": [ "acquire" ] } ] },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "fields": [
-  { "name": "Audio", "computed": true, "getter": @{ScriptWorldContext:Audio}, "type": "AudioSystem", "access": "read" } ], "events": [
-  { "name": "GameStarted", "id": @{ScriptWorldContext.gameStarted} } ] }
+{ "name": "World", "id": @{World}, "kind": "object", "fields": [
+  { "name": "Audio", "computed": true, "getter": @{World:Audio}, "type": "AudioSystem", "access": "read" } ], "events": [
+  { "name": "GameStarted", "id": @{World.gameStarted} } ] }
 ] })";
 
 // Looper는 Enable에서 반복 사운드 loop를 쥐고(SL 7.1절 — 획득은 Tick 계열에서 할 수 없다), Tick마다
@@ -375,7 +375,7 @@ struct Scene {
 
         audioBridge = Move(sound.Value());
         const NamedTypeId named[] = {{"SoundSource", TypeIdOf<SoundSource>()},
-                                     {"ScriptAudioSystem", TypeIdOf<ScriptAudioSystem>()}};
+                                     {"AudioSystem", TypeIdOf<ScriptAudioSystem>()}};
         if (!ExpandSchema(env.types, Span<const NamedTypeId>(named, 2), SchemaText, schema)) {
             return FailWith("schema", schema.View());
         }

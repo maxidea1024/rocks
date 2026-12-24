@@ -500,6 +500,7 @@ TEST(LevelScriptHooks_PickedClassAssetsBecomeDependencies) {
         auto path = ParseLogicalPath(scene.env.allocator, "/Game/Maps/Used");
         REQUIRE(path && NewLevelAsset(scene.env.allocator, *scene.set, scene.env.types,
                                       path.Value(), FixedId(ScriptCopyId)));
+        REQUIRE(scene.set->Save(FixedId(ScriptCopyId), scene.lock, EditorSaveOptions{}));
         SaltKeySource source;
         source.asset = FixedId(ScriptCopyId);
         source.target = GeneratedType<PlainLevelScript>::Id();
@@ -531,6 +532,7 @@ TEST(LevelScriptHooks_ClassAssetsBecomeDependencies) {
     auto path = ParseLogicalPath(scene.env.allocator, "/Game/Maps/Used");
     REQUIRE(path && NewLevelAsset(scene.env.allocator, *scene.set, scene.env.types, path.Value(),
                                   FixedId(ScriptCopyId)));
+    REQUIRE(scene.set->Save(FixedId(ScriptCopyId), scene.lock, EditorSaveOptions{}));
     auto entry = scene.project.index.FindById(FixedId(ScriptLevelId));
     REQUIRE(entry);
     Array<AssetId> added(scene.env.allocator);

@@ -296,12 +296,22 @@ bool BytecodeEncoder::Qualify(StringBuilderBase& name, uint32 symbol) noexcept {
     return true;
 }
 
+bool BytecodeEncoder::IsExtensionEvent(const Symbol& entry) const noexcept {
+    return entry.kind == SymbolKind::Event && entry.module < c_.trees_.Size() &&
+           entry.node != NoNode &&
+           c_.trees_[entry.module].Node(entry.node).kind == SyntaxKind::ExtensionEvent;
+}
+
 uint32 BytecodeEncoder::SymbolRef(BytecodeRefKind kind, uint32 symbol, uint32 types,
                                   uint32 arguments) noexcept {
     // 표시 이름은 `[모듈:]Owner.Name[<타입 인자>]`이다(LC4d가 안정 ID를 더한다).
     StringBuilder<128> name(checker_.allocator_);
     const Symbol& entry = c_.symbols_[symbol];
-    if (!Qualify(name, symbol) && entry.owner != NoSymbol) {
+    if (kind == BytecodeRefKind::Event && IsExtensionEvent(entry)) {
+        // 확장 이벤트는 대상이 엔진 타입이라 이름만으로는 엔진 이벤트와 구별되지 않는다. 선언한
+        // 모듈 안에서도 경로를 적어, 다른 모듈의 참조와 같은 정규 key가 된다.
+        name.Append(c_.Text(c_.modules_[entry.module].importPath)).Append(":");
+    } else if (!Qualify(name, symbol) && entry.owner != NoSymbol) {
         Qualify(name, entry.owner);
     }
 

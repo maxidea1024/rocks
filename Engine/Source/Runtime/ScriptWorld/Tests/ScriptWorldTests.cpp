@@ -53,8 +53,8 @@ constexpr StringView SchemaText =
   { "name": "SetEnabled", "id": @{Component:SetEnabled}, "parameters": [ { "name": "enabled", "type": "bool" } ], "returns": "Result<void>", "deferred": true },
   { "name": "RequestDestroy", "id": @{Component:RequestDestroy}, "deferred": true } ] },
 { "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "events": [
-  { "name": "GameStarted", "id": @{ScriptWorldContext.gameStarted} } ] }
+{ "name": "World", "id": @{World}, "kind": "object", "events": [
+  { "name": "GameStarted", "id": @{World.gameStarted} } ] }
 ] })";
 
 // Trace는 hook 순서의 십진 기록이다: Awake 1, Enable 2, Start 3(정지 뒤 4), Disable 5, Destroy 6.

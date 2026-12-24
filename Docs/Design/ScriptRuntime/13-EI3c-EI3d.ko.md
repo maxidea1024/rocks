@@ -227,7 +227,7 @@
 ### 17.6 d2d 세부 설계(개정 108)
 
 - **VM 훅:** `VmHost::OnScriptEventEmitted(VmHostCall& call, uint64 publisher, const VmEventKey& key)`(기본 구현은 아무것도 하지 않고 None)를 둔다.
-  - `EMIT`이 큐에 넣기 **전에** 부른다(C++ 먼저 — d2-D6). Sparks가 선언한 이벤트(정규 key 경로가 비지 않은 것)에만 부른다. 엔진 이벤트는 `EMIT`할 수 없고(d1-D2) 확장 이벤트는 빈 경로다.
+  - `EMIT`이 큐에 넣기 **전에** 부른다(C++ 먼저 — d2-D6). Sparks가 선언한 이벤트(정규 key 경로가 비지 않은 것)에만 부른다. 엔진 이벤트는 `EMIT`할 수 없다(d1-D2). 확장 이벤트의 경로는 선언한 모듈이고, 발행자 클래스의 노출 이벤트가 아니므로 C++ 구독자 없이 지나간다.
   - call의 창은 인자만이다: Scalar·Buf는 `EMIT` 창 그대로, Ref는 발행자(창 Ref 0번)를 뺀 나머지다. 발행자는 따로 넘긴다.
   - 결과는 native 호출과 같다: fault면 그 조각의 fault, `call.Fail`이면 실행 실패다. 재진입 규칙도 native 호출과 같다 — VM 실행 중이라 수명 통로·`Call`은 거부되고, 엔진 이벤트·Sparks 이벤트의 엔진 쪽 발행은 `PostNative`의 실행 중 길(지금 조각 깊이 + 1)이다. 그래서 연쇄 깊이는 큐 깊이 상한이 막는다.
 - **host(ScriptRuntime):** `ScriptHost`가 훅을 sink(`SetEventEmitSink` — ScriptRuntime)로 넘긴다.

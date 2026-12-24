@@ -69,11 +69,11 @@ constexpr StringView SchemaText =
   { "name": "Hit", "id": @{TraceHit.hit}, "type": "HitResult", "access": "read" },
   { "name": "HitActor", "id": @{TraceHit.actor}, "type": "Actor?", "access": "read" },
   { "name": "HitComponent", "id": @{TraceHit.component}, "type": "PrimitiveComponent?", "access": "read" } ] },
-{ "name": "PhysicsSystem", "id": @{ScriptPhysicsSystem}, "kind": "object", "functions": [
-  { "name": "Raycast", "id": @{ScriptPhysicsSystem:Raycast}, "parameters": [ { "name": "from", "type": "vec3" }, { "name": "to", "type": "vec3" }, { "name": "channel", "type": "CollisionChannel" } ], "returns": "TraceHit?", "pure": true },
-  { "name": "OverlapSphere", "id": @{ScriptPhysicsSystem:OverlapSphere}, "parameters": [ { "name": "center", "type": "vec3" }, { "name": "radius", "type": "float64" }, { "name": "channel", "type": "CollisionChannel" }, { "name": "max", "type": "int32" } ], "returns": "Array<Actor>", "pure": true } ] },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "fields": [
-  { "name": "Physics", "computed": true, "getter": @{ScriptWorldContext:Physics}, "type": "PhysicsSystem", "access": "read" } ], "functions": [
+{ "name": "PhysicsSystem", "id": @{PhysicsSystem}, "kind": "object", "functions": [
+  { "name": "Raycast", "id": @{PhysicsSystem:Raycast}, "parameters": [ { "name": "from", "type": "vec3" }, { "name": "to", "type": "vec3" }, { "name": "channel", "type": "CollisionChannel" } ], "returns": "TraceHit?", "pure": true },
+  { "name": "OverlapSphere", "id": @{PhysicsSystem:OverlapSphere}, "parameters": [ { "name": "center", "type": "vec3" }, { "name": "radius", "type": "float64" }, { "name": "channel", "type": "CollisionChannel" }, { "name": "max", "type": "int32" } ], "returns": "Array<Actor>", "pure": true } ] },
+{ "name": "World", "id": @{World}, "kind": "object", "fields": [
+  { "name": "Physics", "computed": true, "getter": @{World:Physics}, "type": "PhysicsSystem", "access": "read" } ], "functions": [
   { "name": "SpawnActor", "id": "00000000535753410000005350415701", "parameters": [ { "name": "type", "type": "Class<Actor>" }, { "name": "at", "type": "Transform" } ], "returns": "Result<Actor>", "effects": [ "spawn" ] } ] },
 { "name": "BeaconMood", "id": @{BeaconMood}, "kind": "enum", "cases": ["Calm", "Alert"] },
 { "name": "Pair", "id": @{ScriptExposurePair}, "kind": "struct", "fields": [

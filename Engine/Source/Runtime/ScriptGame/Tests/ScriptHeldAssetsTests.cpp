@@ -62,6 +62,9 @@ fn Spare(): ScriptPack {
 }
 )";
 
+constexpr StringView Package =
+    R"({ name: "Game", sparks: 1, profile: "full", services: ["Main.Store"] })";
+
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Shelf", "id": "00000000000000000000000000002e01", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Store", "id": "00000000000000000000000000002e02", "aliases": [], "retired": false },
@@ -107,7 +110,7 @@ struct Fixture {
         }
 
         const sparks::BytecodeModule* module =
-            compiled.Build(schema.View(), Program, "Main.spark", Manifest);
+            compiled.Build(schema.View(), Program, "Main.spark", Manifest, Package);
         if (module == nullptr) {
             return FailWith("compile", compiled.FirstDiagnostic());
         }

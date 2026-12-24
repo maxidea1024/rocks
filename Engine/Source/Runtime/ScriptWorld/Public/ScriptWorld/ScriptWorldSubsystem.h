@@ -229,6 +229,8 @@ private:
     ServiceState* FindService(ObjectHandle handle) noexcept;
     // 클래스가 type인 service가 있는지다.
     bool HasService(World& world, TypeId type) noexcept;
+    // 클래스가 type인 service의 모듈을 내리는 중인지다.
+    bool IsClosing(TypeId type) const noexcept;
 
     // --- 스크립트 객체 host(ScriptWorldObjects.cpp — 33.12절) ---
 
