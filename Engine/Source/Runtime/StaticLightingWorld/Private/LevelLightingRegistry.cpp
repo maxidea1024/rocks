@@ -87,7 +87,8 @@ bool LevelLightingUsesAnyLight(const LightingValidityTable& table,
 } // namespace
 
 LevelLightingRegistry::LevelLightingRegistry(Allocator& allocator) noexcept
-    : allocator_(allocator), data_(allocator), instanceLevels_(allocator), listeners_(allocator)
+    : allocator_(allocator), data_(allocator), dataByLevel_(allocator), instanceLevels_(allocator),
+      listeners_(allocator)
 #if ROCKS_WITH_EDITOR_DATA
       ,
       lightComponents_(allocator)
@@ -163,6 +164,7 @@ void LevelLightingRegistry::Deinitialize(World& world) noexcept {
     }
 
     // 티켓을 놓으면 AssetManager가 다음 Pump에 Cancelled를 보내지만 inbox가 닫혀 무동작이다.
+    dataByLevel_.Clear();
     data_.Clear();
     instanceLevels_.Clear();
 #if ROCKS_WITH_EDITOR_DATA
@@ -210,31 +212,51 @@ Result<void> LevelLightingRegistry::BindManager(AssetManager& manager) noexcept 
     return Result<void>::Success();
 }
 
+bool LevelLightingRegistry::FindInstanceIn(const LevelData* data, const LightBakeKey& key,
+                                           uint32 lod, LightmapInstanceFound& found) noexcept {
+    if (data == nullptr || data->state != DataState::Registered) {
+        return false;
+    }
+
+    const LightmapInstanceEntry* entry = FindLightmapInstance(data->Instances(), key, lod);
+    if (entry == nullptr) {
+        return false;
+    }
+
+    found.level = data->level;
+    found.entry = entry;
+    found.lease = &data->Lease();
+    const Span<const LightingAtlasTextures> atlases = data->Atlases();
+    if (entry->atlas >= 0 && static_cast<usize>(entry->atlas) < atlases.Size()) {
+        found.atlas = &atlases[static_cast<usize>(entry->atlas)];
+    }
+
+    return true;
+}
+
 LightmapInstanceFound LevelLightingRegistry::FindInstance(const LightBakeKey& key,
                                                           uint32 lod) const noexcept {
     LightmapInstanceFound found;
     for (usize index = 0; index < data_.Size(); ++index) {
-        const LevelData& data = *data_[index];
-        if (data.state != DataState::Registered) {
-            continue;
+        if (FindInstanceIn(data_[index].Get(), key, lod, found)) {
+            break;
         }
-
-        const LightmapInstanceEntry* entry = FindLightmapInstance(data.instances.View(), key, lod);
-        if (entry == nullptr) {
-            continue;
-        }
-
-        found.level = data.level;
-        found.entry = entry;
-        found.lease = &data.lease;
-        if (entry->atlas >= 0 && static_cast<usize>(entry->atlas) < data.atlases.Size()) {
-            found.atlas = &data.atlases[static_cast<usize>(entry->atlas)];
-        }
-
-        return found;
     }
 
     return found;
+}
+
+LightmapInstanceFound LevelLightingRegistry::FindInstanceFor(ObjectHandle component,
+                                                             const LightBakeKey& key,
+                                                             uint32 lod) const noexcept {
+    LightmapInstanceFound found;
+    const auto own = world_->GetActorLevel(world_->GetOwningActor(component));
+    if ((own && FindInstanceIn(FindData(own.Value()), key, lod, found)) ||
+        FindInstanceIn(FindData(world_->MainLevel()), key, lod, found)) {
+        return found;
+    }
+
+    return FindInstance(key, lod);
 }
 
 LightBakeLightFound LevelLightingRegistry::FindLight(const LightBakeKey& key) const noexcept {
@@ -245,11 +267,11 @@ LightBakeLightFound LevelLightingRegistry::FindLight(const LightBakeKey& key) co
             continue;
         }
 
-        if (const LightBakeLightEntry* entry = FindBakedLight(data.lights.View(), key);
+        if (const LightBakeLightEntry* entry = FindBakedLight(data.Lights(), key);
             entry != nullptr) {
             found.level = data.level;
             found.entry = entry;
-            found.lease = &data.lease;
+            found.lease = &data.Lease();
             return found;
         }
     }
@@ -263,31 +285,32 @@ VolumeLightmapFound LevelLightingRegistry::FindVolume(ObjectHandle level) const 
         return found;
     }
 
-    if (const LevelData* data = FindData(level);
-        data != nullptr && data->state == DataState::Registered) {
-        found.entry = FindVolumeLightmap(data->volumes.View(), Guid{});
-        if (found.entry != nullptr) {
-            found.level = level;
-            found.dataLevel = level;
-            found.lease = &data->lease;
-            found.isBase = world_ != nullptr && world_->MainLevel() == level;
-        }
-
-        return found;
-    }
-
+    // 셀의 몫에는 볼륨이 없으므로 자기 자료보다 먼저 본다.
     const usize instance = FindInstanceLevelIndex(level);
-    if (instance == LevelLightingNoIndex) {
-        return found;
-    }
-
-    if (instanceLevels_[instance].isCell) {
+    if (instance != LevelLightingNoIndex && instanceLevels_[instance].isCell) {
         found = world_ != nullptr ? FindVolume(world_->MainLevel()) : found;
         if (found.IsFound()) {
             found.level = level;
             found.isBase = false;
         }
 
+        return found;
+    }
+
+    if (const LevelData* data = FindData(level);
+        data != nullptr && data->state == DataState::Registered) {
+        found.entry = FindVolumeLightmap(data->Volumes(), Guid{});
+        if (found.entry != nullptr) {
+            found.level = level;
+            found.dataLevel = level;
+            found.lease = &data->Lease();
+            found.isBase = world_ != nullptr && world_->MainLevel() == level;
+        }
+
+        return found;
+    }
+
+    if (instance == LevelLightingNoIndex) {
         return found;
     }
 
@@ -298,12 +321,12 @@ VolumeLightmapFound LevelLightingRegistry::FindVolume(ObjectHandle level) const 
             continue;
         }
 
-        if (const VolumeLightmapEntry* entry = FindVolumeLightmap(data.volumes.View(), guid);
+        if (const VolumeLightmapEntry* entry = FindVolumeLightmap(data.Volumes(), guid);
             entry != nullptr) {
             found.level = level;
             found.dataLevel = data.level;
             found.entry = entry;
-            found.lease = &data.lease;
+            found.lease = &data.Lease();
             return found;
         }
     }
@@ -322,7 +345,7 @@ LightmapInstanceFound LevelLightingRegistry::FindValidInstance(ObjectHandle comp
         return LightmapInstanceFound{};
     }
 
-    LightmapInstanceFound found = FindInstance(key.Value(), lod);
+    LightmapInstanceFound found = FindInstanceFor(component, key.Value(), lod);
 #if ROCKS_WITH_EDITOR_DATA
     LightingValidityProvider* provider = GetLightingValidityProvider();
     if (provider == nullptr || !found.IsFound()) {
@@ -367,7 +390,7 @@ LightBakeLightFound LevelLightingRegistry::FindValidLight(ObjectHandle lightComp
     LevelData* data = FindData(found.level);
     if (data != nullptr &&
         !IsLightEntryValid(*provider, *data,
-                           static_cast<usize>(found.entry - data->lights.Data()))) {
+                           static_cast<usize>(found.entry - data->Lights().Data()))) {
         return LightBakeLightFound{};
     }
 #endif
@@ -533,15 +556,31 @@ void LevelLightingRegistry::Track(ObjectHandle level) noexcept {
         return;
     }
 
-    // Level 인스턴스와 스트리밍 셀은 자료를 요청하지 않는다. 결과는 주 Level 자료에 있다(9.6절).
+    auto carried = world_->GetLevelLightingPayload(level);
+    SharedPtr<const LevelLightingPayload> part;
+    if (carried) {
+        part = Move(carried.Value());
+    }
+
+    // Level 인스턴스와 스트리밍 셀은 자료를 요청하지 않는다. 셀은 자기 몫을 가지고 오고 나머지
+    // 결과는 주 Level 자료에 있다(9.6절).
     const auto cell = world_->GetLevelStreamingCell(level);
     const bool isCell = cell && cell.Value() != NoStreamingCell;
     if (isCell || !(instance.Value() == Guid{})) {
-        TrackInstance(InstanceLevel{level, instance.Value(), isCell});
+        TrackInstance(InstanceLevel{level, instance.Value(), isCell}, Move(part));
         return;
     }
 
     if (FindData(level) != nullptr) {
+        return;
+    }
+
+    if (part) {
+        if (AddPart(level, Move(part), false)) {
+            Notify(level, LevelLightingChange::Registered);
+            NotifyInstanceLevels(LevelLightingChange::Registered);
+        }
+
         return;
     }
 
@@ -550,7 +589,8 @@ void LevelLightingRegistry::Track(ObjectHandle level) noexcept {
     }
 }
 
-void LevelLightingRegistry::TrackInstance(const InstanceLevel& instance) noexcept {
+void LevelLightingRegistry::TrackInstance(const InstanceLevel& instance,
+                                          SharedPtr<const LevelLightingPayload> part) noexcept {
     if (!instanceLevels_.TryPushBack(instance)) {
         const auto levelAsset = world_->GetLevelAsset(instance.level);
         Log::Warning(LogLevelLightingRegistry,
@@ -561,9 +601,77 @@ void LevelLightingRegistry::TrackInstance(const InstanceLevel& instance) noexcep
         return;
     }
 
+    if (part) {
+        (void)AddPart(instance.level, Move(part), instance.isCell);
+    }
+
+    // 자기 몫과 다른 Level의 자료를 한 번에 알린다.
     if (HasRegistered()) {
         Notify(instance.level, LevelLightingChange::Registered);
     }
+}
+
+bool LevelLightingRegistry::AddPart(ObjectHandle level,
+                                    SharedPtr<const LevelLightingPayload> payload,
+                                    bool isCell) noexcept {
+    const auto levelAsset = world_->GetLevelAsset(level);
+    const LightingPartPayload* part = LightingPartPayload::From(payload.Get());
+    ErrorCode error = part != nullptr ? ErrorCode::None : ErrorCode::TypeMismatch;
+    LevelData* data = nullptr;
+    if (part != nullptr) {
+        auto pushed = PushData(level);
+        if (pushed) {
+            data = pushed.Value();
+        } else {
+            error = pushed.Error();
+        }
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (data != nullptr && !data->lightAnswers.TryResize(part->Part().lights.Size())) {
+        (void)dataByLevel_.Erase(level);
+        (void)data_.TryPopBack();
+        data = nullptr;
+        error = ErrorCode::OutOfMemory;
+    }
+#endif
+
+    if (data == nullptr) {
+        Log::Warning(LogLevelLightingRegistry,
+                     "Baked lighting carried by level {Level} could not be used: {Error}; it is "
+                     "drawn unbuilt",
+                     levelAsset ? levelAsset.Value().value : Guid{}, ErrorCodeName(error));
+        ++stats_.failed;
+        return false;
+    }
+
+    data->levelAsset = levelAsset ? levelAsset.Value() : AssetId{};
+    data->isCell = isCell;
+    data->payload = Move(payload);
+    data->part = part;
+    MarkRegistered(*data);
+    return true;
+}
+
+Result<LevelLightingRegistry::LevelData*>
+LevelLightingRegistry::PushData(ObjectHandle level) noexcept {
+    auto made = UniquePtr<LevelData>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<LevelData*>::Failure(made.Error());
+    }
+
+    LevelData* data = made.Value().Get();
+    data->level = level;
+    if (auto pushed = data_.TryPushBack(Move(made.Value())); !pushed) {
+        return Result<LevelData*>::Failure(pushed.Error());
+    }
+
+    if (auto indexed = dataByLevel_.InsertOrAssign(level, data); !indexed) {
+        (void)data_.TryPopBack();
+        return Result<LevelData*>::Failure(indexed.Error());
+    }
+
+    return Result<LevelData*>::Success(data);
 }
 
 LevelLightingRegistry::LevelData* LevelLightingRegistry::AddData(ObjectHandle level) noexcept {
@@ -573,32 +681,22 @@ LevelLightingRegistry::LevelData* LevelLightingRegistry::AddData(ObjectHandle le
     }
 
     auto levelAsset = world_->GetLevelAsset(level);
-    auto made = UniquePtr<LevelData>::TryMake(allocator_, allocator_);
-    if (!made) {
+    auto pushed = PushData(level);
+    if (!pushed) {
         Log::Warning(LogLevelLightingRegistry,
                      "Lighting data {Asset} of level {Level} could not be loaded: {Error}; the "
                      "level is drawn unbuilt",
                      lighting.Value().value, levelAsset ? levelAsset.Value().value : Guid{},
-                     ErrorCodeName(made.Error()));
+                     ErrorCodeName(pushed.Error()));
         ++stats_.failed;
         return nullptr;
     }
 
-    LevelData& data = *made.Value();
-    data.level = level;
-    data.asset = lighting.Value();
-    data.levelAsset = levelAsset ? levelAsset.Value() : AssetId{};
-    if (auto pushed = data_.TryPushBack(Move(made.Value())); !pushed) {
-        Log::Warning(LogLevelLightingRegistry,
-                     "Lighting data {Asset} of level {Level} could not be loaded: {Error}; the "
-                     "level is drawn unbuilt",
-                     lighting.Value().value, data.levelAsset.value, ErrorCodeName(pushed.Error()));
-        ++stats_.failed;
-        return nullptr;
-    }
-
+    LevelData* data = pushed.Value();
+    data->asset = lighting.Value();
+    data->levelAsset = levelAsset ? levelAsset.Value() : AssetId{};
     ++stats_.pending;
-    return data_[data_.Size() - 1].Get();
+    return data;
 }
 
 void LevelLightingRegistry::Reload(ObjectHandle level) noexcept {
@@ -622,9 +720,9 @@ void LevelLightingRegistry::Untrack(ObjectHandle level) noexcept {
         }
 
         (void)instanceLevels_.TryRemoveAt(instance);
-        return;
     }
 
+    // 셀은 자기 몫도 놓는다(알림은 위에서 했다).
     if (const usize index = FindDataIndex(level); index != LevelLightingNoIndex) {
         Release(index);
     }
@@ -839,15 +937,9 @@ void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept
         return;
     }
 
-    WarnDuplicateKeys(data);
     data.lease = Move(lease);
-    data.state = DataState::Registered;
-#if ROCKS_WITH_EDITOR_DATA
-    levelsChanged_ = true;
-#endif
     --stats_.pending;
-    ++stats_.registered;
-    ++stats_.registrations;
+    MarkRegistered(data);
     // 올린 순서로 찾도록 배열 끝으로 옮긴다(뒤 자료를 한 칸씩 당겨 할당이 없다 — 주소는
     // UniquePtr라 그대로다).
     if (const usize index = FindDataIndex(data.level); index != LevelLightingNoIndex) {
@@ -861,6 +953,16 @@ void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept
 
     Notify(data.level, LevelLightingChange::Registered);
     NotifyInstanceLevels(LevelLightingChange::Registered);
+}
+
+void LevelLightingRegistry::MarkRegistered(LevelData& data) noexcept {
+    WarnDuplicateKeys(data);
+    data.state = DataState::Registered;
+#if ROCKS_WITH_EDITOR_DATA
+    levelsChanged_ = true;
+#endif
+    ++stats_.registered;
+    ++stats_.registrations;
 }
 
 void LevelLightingRegistry::OnReady(ObjectHandle level, uint64 serial,
@@ -883,10 +985,14 @@ void LevelLightingRegistry::OnReady(ObjectHandle level, uint64 serial,
 
 void LevelLightingRegistry::Release(usize index) noexcept {
     LevelData& data = *data_[index];
-    const bool registered = data.state == DataState::Registered;
-    if (registered) {
+    // 이 자료를 다른 Level도 쓸 수 있다. 셀의 몫은 그 셀만 쓰고 셀에는 이미 알렸다.
+    const bool isShared = data.state == DataState::Registered && !data.isCell;
+    if (isShared) {
         Notify(data.level, LevelLightingChange::Unregistering);
         NotifyInstanceLevels(LevelLightingChange::Unregistering);
+    }
+
+    if (data.state == DataState::Registered) {
         --stats_.registered;
     }
 
@@ -894,9 +1000,10 @@ void LevelLightingRegistry::Release(usize index) noexcept {
 
     // 알림 안에서는 등록부가 바뀌지 않으므로 index가 그대로다. 티켓을 놓으면 다음 Pump의
     // Cancelled는 serial 확인에서 버려진다.
+    (void)dataByLevel_.Erase(data.level);
     (void)data_.TryRemoveAt(index);
     // 남은 자료가 있으면 인스턴스 Level은 그 자료로 다시 찾아진다.
-    if (registered && HasRegistered()) {
+    if (isShared && HasRegistered()) {
         NotifyInstanceLevels(LevelLightingChange::Registered);
     }
 }
@@ -918,21 +1025,22 @@ void LevelLightingRegistry::Drop(LevelData& data, ErrorCode error) noexcept {
 void LevelLightingRegistry::WarnDuplicateKeys(const LevelData& data) noexcept {
     for (usize index = 0; index < data_.Size(); ++index) {
         const LevelData& other = *data_[index];
-        if (&other == &data || other.state != DataState::Registered) {
+        if (&other == &data || other.state != DataState::Registered ||
+            (data.isCell && other.level != world_->MainLevel())) {
             continue;
         }
 
         const LightBakeKey* duplicate = nullptr;
-        for (const LightmapInstanceEntry& entry : data.instances) {
-            if (FindLightmapInstance(other.instances.View(), entry.key, entry.lod) != nullptr) {
+        for (const LightmapInstanceEntry& entry : data.Instances()) {
+            if (FindLightmapInstance(other.Instances(), entry.key, entry.lod) != nullptr) {
                 duplicate = &entry.key;
                 break;
             }
         }
 
-        for (usize light = 0; duplicate == nullptr && light < data.lights.Size(); ++light) {
-            if (FindBakedLight(other.lights.View(), data.lights[light].key) != nullptr) {
-                duplicate = &data.lights[light].key;
+        for (usize light = 0; duplicate == nullptr && light < data.Lights().Size(); ++light) {
+            if (FindBakedLight(other.Lights(), data.Lights()[light].key) != nullptr) {
+                duplicate = &data.Lights()[light].key;
             }
         }
 
@@ -1044,7 +1152,7 @@ bool LevelLightingRegistry::FindLightComponent(const LightBakeKey& key,
 LevelLightingRegistry::LightAnswer
 LevelLightingRegistry::JudgeLight(LightingValidityProvider& provider, const LevelData& data,
                                   usize light) noexcept {
-    const LightBakeKey& key = data.lights[light].key;
+    const LightBakeKey& key = data.Lights()[light].key;
     ObjectHandle component;
     if (!FindLightComponent(key, component)) {
         return LightAnswer::Unknown;
@@ -1097,7 +1205,7 @@ bool LevelLightingRegistry::IsRelevantLightValid(LightingValidityProvider& provi
     if (const LightBakeLightFound found = FindLight(light); found.IsFound()) {
         LevelData& data = *FindData(found.level);
         return IsLightEntryValid(provider, data,
-                                 static_cast<usize>(found.entry - data.lights.Data()));
+                                 static_cast<usize>(found.entry - data.Lights().Data()));
     }
 
     if (stats_.pending != 0) {
@@ -1188,7 +1296,7 @@ void LevelLightingRegistry::UpdateLightAnswers(LightingValidityProvider& provide
             answer = judged;
             // 관련 광원으로 쓰는 곳이 없어도 광원 자신의 그리기가 바뀐다.
             data.validityChanged = true;
-            if (!flipped.TryPushBack(data.lights[light].key)) {
+            if (!flipped.TryPushBack(data.Lights()[light].key)) {
                 all = true;
             }
         }
@@ -1222,10 +1330,12 @@ void LevelLightingRegistry::NotifyValidity() noexcept {
 
         data.validityChanged = false;
         notified = true;
-        Notify(data.level, LevelLightingChange::ValidityChanged);
+        if (!data.isCell) {
+            Notify(data.level, LevelLightingChange::ValidityChanged);
+        }
     }
 
-    // 인스턴스 Level의 결과는 주 Level 자료에 있다(9.6절).
+    // 인스턴스 Level의 결과는 주 Level 자료에 있다(9.6절). 셀은 자기 몫이 있어도 여기서 알린다.
     if (notified) {
         NotifyInstanceLevels(LevelLightingChange::ValidityChanged);
     }
@@ -1234,14 +1344,14 @@ void LevelLightingRegistry::NotifyValidity() noexcept {
 #endif
 
 LevelLightingRegistry::LevelData* LevelLightingRegistry::FindData(ObjectHandle level) noexcept {
-    const usize index = FindDataIndex(level);
-    return index == LevelLightingNoIndex ? nullptr : data_[index].Get();
+    LevelData* const* found = dataByLevel_.Find(level);
+    return found != nullptr ? *found : nullptr;
 }
 
 const LevelLightingRegistry::LevelData*
 LevelLightingRegistry::FindData(ObjectHandle level) const noexcept {
-    const usize index = FindDataIndex(level);
-    return index == LevelLightingNoIndex ? nullptr : data_[index].Get();
+    LevelData* const* found = dataByLevel_.Find(level);
+    return found != nullptr ? *found : nullptr;
 }
 
 usize LevelLightingRegistry::FindDataIndex(ObjectHandle level) const noexcept {

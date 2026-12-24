@@ -89,6 +89,15 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
         return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 함께 읽은 조명 결과는 자료 에셋을 대신하고, Level 인스턴스의 결과는 주 Level에
+    // 있다(Docs/Design/Ignis 14.17.6절).
+    if (options.lightingPayload &&
+        (!options.lightingData.IsNull() || options.levelInstanceGuid != Guid{})) {
+        Log::Error(LogWorld, "Level adoption rejected: a lighting payload cannot be combined with "
+                             "a lighting data asset or a level instance");
+        return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
+    }
+
     LevelAdoption report;
     report.level = level;
 
@@ -187,6 +196,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     levelEntry.Value()->baseNavigation =
         options.streamingCell == NoStreamingCell || options.baseNavigation;
     levelEntry.Value()->lightingData = options.lightingData;
+    levelEntry.Value()->lightingPayload = options.lightingPayload;
     // 허용 오차 안의 값은 정확한 항등으로 둔다(GetLevelTransform을 보는 쪽 판정이 갈리지 않게).
     levelEntry.Value()->levelTransform = moved ? options.levelTransform : Transform{};
     levelEntry.Value()->clustered = options.clustered;

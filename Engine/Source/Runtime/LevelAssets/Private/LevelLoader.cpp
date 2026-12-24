@@ -11,9 +11,7 @@
 #include <LevelAssets/LevelLoader.h>
 #include <LevelAssets/LevelStreamingDriver.h>
 #include <StaticLighting/LevelLightingData.generated.h>
-#include <Platform/Atomics.h>
 #include <Platform/Clock.h>
-#include <Platform/Sync.h>
 #include <World/LevelKeepAlive.h>
 #include <World/LevelTransform.h>
 #include <Task/WorkerScheduler.h>
@@ -24,6 +22,8 @@
 
 #include "LevelBlockingSection.h"
 #include "LevelLoaderComponentData.h"
+#include "LevelLoaderLighting.h"
+#include "LevelLoaderRead.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::LevelLoader)
 
@@ -33,6 +33,10 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogLevelLoader{"LevelAssets"};
+
+using level_detail::CompleteReadMark;
+using level_detail::ReadMark;
+using level_detail::ReadPriorityOf;
 
 // 옵션이 편입 규칙에 맞는지다: 레벨 Transform(Docs/Design/Prefab 16.42절 T3 — 유효하지 않은 값·0
 // scale이나 주 Level에 항등 아닌 값이면 false)과 스트리밍 셀(Docs/Design/WorldStreaming 4.3.1절 —
@@ -52,22 +56,6 @@ bool AreAcceptableLoadOptions(const LevelLoadOptions& options) noexcept {
     return !options.main || !moved;
 }
 
-// 요청 우선순위에 맞는 읽기 우선순위다.
-BulkReadPriority ReadPriorityOf(LoadPriority priority) noexcept {
-    switch (priority) {
-    case LoadPriority::Low:
-        return BulkReadPriority::Low;
-    case LoadPriority::Normal:
-        return BulkReadPriority::Normal;
-    case LoadPriority::High:
-        return BulkReadPriority::High;
-    case LoadPriority::Critical:
-        return BulkReadPriority::Critical;
-    }
-
-    return BulkReadPriority::Normal;
-}
-
 // 레벨 에셋 요청이다.
 AssetRequest LevelAssetRequest(AssetId level, LoadPriority priority) noexcept {
     AssetRequest request;
@@ -84,33 +72,6 @@ struct CellAsset {
     AssetLease lease;
     // 결과를 기다리는지다.
     bool waiting = false;
-};
-
-// 본문 읽기 callback(worker)의 완료 표지다. callback은 결과를 쓰고 event를 알린 뒤 마지막으로
-// done을 Release로 세운다 — done을 Acquire로 본 쪽은 callback이 표지를 더 건드리지 않음을 안다
-// (그 뒤 표지를 지워도 된다). Game 진행은 done만 보고, 종료는 event로 잠들었다가 done까지 기다린다
-// (Signal이 잠금을 푼 뒤 깨우기를 마치는 짧은 창).
-struct ReadMark {
-    uint32 done = 0;
-    ErrorCode error = ErrorCode::None;
-    platform::ManualResetEvent event;
-
-    void Complete(ErrorCode result) noexcept {
-        error = result;
-        event.Signal();
-        platform::AtomicStore<platform::MemoryOrder::Release>(&done, uint32{1});
-    }
-
-    bool IsDone() const noexcept {
-        return platform::AtomicLoad<platform::MemoryOrder::Acquire>(&done) != 0;
-    }
-
-    // 종료 경로의 기다림이다(callback이 반드시 온다 — 취소해도 정확히 한 번).
-    void WaitDone() noexcept {
-        (void)event.Wait();
-        while (!IsDone()) {
-        }
-    }
 };
 
 // 두 시각 사이의 microsecond다(Trace 표지 값).
@@ -162,7 +123,8 @@ public:
 // 레벨 패키지 lease를 World Level 레코드에 맡긴다(6.8절 LP-W13 — 소속 Actor가 모두 정리되고
 // 레코드를 지운 뒤 소멸해 lease를 놓는다).
 struct LevelLeaseKeepAlive final : LevelKeepAlive {
-    explicit LevelLeaseKeepAlive(Allocator& allocator) noexcept : cellLeases(allocator) {
+    explicit LevelLeaseKeepAlive(Allocator& allocator) noexcept
+        : cellLeases(allocator), lightingTextureLeases(allocator) {
     }
 
     AssetLease lease;
@@ -170,11 +132,9 @@ struct LevelLeaseKeepAlive final : LevelKeepAlive {
     Array<AssetLease> cellLeases;
     // 레벨 조명 자료 lease다(Docs/Design/Ignis 14.6.7절 — 등록부가 상주 lease로 바로 얻는다).
     AssetLease lightingLease;
+    // 구운 조명 몫이 쓰는 텍스처의 lease다(Docs/Design/Ignis 14.17.6절).
+    Array<AssetLease> lightingTextureLeases;
 };
-
-void OnBodyRead(void* context, const BulkReadResult& result) noexcept {
-    static_cast<ReadMark*>(context)->Complete(result.error);
-}
 
 // 쿠킹 componentData 행 하나의 읽기 칸이다(07-ComponentData.ko.md 7.6절 — 본문 읽기와 같은 규칙:
 // sidecar면 buffer에 읽고, 패키지 안이면 Package bulk span을 빌린다). bytes는 푼 byte다.
@@ -294,7 +254,8 @@ struct LevelLoader::Request {
     explicit Request(Allocator& allocator) noexcept
         : types(allocator), subobjects(allocator), softCounter(allocator), buffer(allocator),
           decoded(allocator), navigationBuffer(allocator), navigationDecoded(allocator),
-          componentRows(allocator), rowReads(allocator), cellAssets(allocator) {
+          componentRows(allocator), rowReads(allocator), lightingPart(allocator),
+          cellAssets(allocator) {
     }
 
     bool IsCell() const noexcept {
@@ -375,6 +336,9 @@ struct LevelLoader::Request {
     LoadTicket lightingTicket;
     AssetLease lightingLease;
     bool lightingWaiting = false;
+    // 스트리밍 레벨의 쿠킹 패키지에 든 조명 몫이다(Docs/Design/Ignis 14.17.6절). 그때 lighting은
+    // 비어 있다. Validating 동안 worker가 푼다.
+    level_detail::LevelLoaderLighting lightingPart;
     UniquePtr<WorldBodyStage> stage;
     WorkerTaskHandle validation;
     // inline 검증 결과다(worker 검증은 task 끝 상태가 결과다).
@@ -739,6 +703,7 @@ void LevelLoader::BlockStage(Request& request) noexcept {
             OnLightingReady(request.serial, manager_->LoadBlocking(lighting, Site));
         }
 
+        request.lightingPart.BlockTextures(*manager_, request.options.priority, Site);
         break;
     case Request::State::AssetReady:
     case Request::State::Failed:
@@ -784,6 +749,10 @@ Result<void> LevelLoader::SetPriority(const LevelLoadTicket& ticket,
         if (auto changed = manager_->SetPriority(cell.ticket, priority); !changed) {
             return changed;
         }
+    }
+
+    if (auto changed = request->lightingPart.SetPriority(*manager_, priority); !changed) {
+        return changed;
     }
 
     return request->lightingWaiting ? manager_->SetPriority(request->lightingTicket, priority)
@@ -881,6 +850,7 @@ Result<PreparedLevel> LevelLoader::PrepareLevelNow(const SoftObjectRef<LevelAsse
         return Out::Failure(request.failure);
     }
 
+    request.lightingPart.BlockTextures(*manager_, options.priority, "LevelLoader.PrepareLevelNow");
     uint32 skipped = 0;
     uint32 skippedRows = 0;
     auto prepared = PrepareValidated(request, skipped, skippedRows);
@@ -993,6 +963,7 @@ void LevelLoader::Cancel(uint64 serial) noexcept {
     }
 
     request->cellAssetsWaiting = 0;
+    request->lightingPart.Release();
     if (request->state == Request::State::Reading) {
         if (request->read.IsValid()) {
             request->read.Cancel();
@@ -1128,6 +1099,8 @@ void LevelLoader::WaitReads(Request& request) noexcept {
             row->mark.WaitDone();
         }
     }
+
+    request.lightingPart.WaitRead();
 }
 
 void LevelLoader::OnLightingReady(uint64 serial, Result<AssetLease> lease) noexcept {
@@ -1142,6 +1115,42 @@ void LevelLoader::OnLightingReady(uint64 serial, Result<AssetLease> lease) noexc
         request->lightingLease = Move(lease.Value());
     } else {
         DropLighting(*request, lease.Error());
+    }
+}
+
+void LevelLoader::OnLightingTextureReady(uint64 serial, usize index,
+                                         Result<AssetLease> lease) noexcept {
+    // 끝난 요청과 버린 몫은 기다리는 텍스처가 없다. 받은 lease는 놓인다.
+    if (Request* request = Find(serial); request != nullptr) {
+        request->lightingPart.FinishTexture(index, Move(lease));
+    }
+}
+
+void LevelLoader::StartLightingTextures(Request& request) noexcept {
+    level_detail::LevelLoaderLighting& lighting = request.lightingPart;
+    for (usize index = 0; index < lighting.TextureCount(); ++index) {
+        AssetReadyCallback ready;
+        // 동기 요청은 callback 없이 BlockTextures가 기다린다.
+        if (!request.synchronous) {
+            const uint64 serial = request.serial;
+            auto made = AssetReadyCallback::TryCreate(
+                allocator_, [link = link_, serial, index](Result<AssetLease> lease,
+                                                          const AssetDiagnostic&) noexcept {
+                    // loader가 사라진 뒤(World 종료)면 받은 lease를 놓기만 한다.
+                    if (link->owner != nullptr) {
+                        link->owner->OnLightingTextureReady(serial, index, Move(lease));
+                    }
+                });
+            // 만들지 못한 callback은 텍스처를 기다릴 수 없다는 뜻이라 몫을 버린다.
+            if (!made) {
+                lighting.Drop("loaded", made.Error());
+                return;
+            }
+
+            ready = Move(made.Value());
+        }
+
+        lighting.RequestTexture(*manager_, index, request.options.priority, Move(ready));
     }
 }
 
@@ -1231,6 +1240,8 @@ void LevelLoader::SettleRequest(Request& request) noexcept {
         }
     }
 
+    request.lightingPart.CancelRead();
+    request.lightingPart.WaitRead();
     if (request.validation.IsValid()) {
         (void)request.validation.Wait();
     }
@@ -1239,7 +1250,7 @@ void LevelLoader::SettleRequest(Request& request) noexcept {
 bool LevelLoader::Quiet(const Request& request) noexcept {
     const bool reading = (request.read.IsValid() && !request.readMark.IsDone()) ||
                          (request.navigationRead.IsValid() && !request.navigationMark.IsDone()) ||
-                         RowsReading(request.rowReads.View());
+                         RowsReading(request.rowReads.View()) || request.lightingPart.IsReading();
     const bool validating = request.validation.IsValid() && !ValidationEnded(request).ended;
     return !reading && !validating;
 }
@@ -1284,10 +1295,10 @@ bool LevelLoader::Step(Request& request) noexcept {
 
             break;
         case Request::State::Reading:
-            // 본문(sidecar면)·navigation 데이터·componentData 행 읽기를 함께 기다린다.
+            // 본문(sidecar면)·navigation 데이터·componentData 행·조명 몫 읽기를 함께 기다린다.
             if ((request.read.IsValid() && !request.readMark.IsDone()) ||
                 (request.navigationRead.IsValid() && !request.navigationMark.IsDone()) ||
-                RowsReading(request.rowReads.View())) {
+                RowsReading(request.rowReads.View()) || request.lightingPart.IsReading()) {
                 return false;
             }
 
@@ -1301,8 +1312,9 @@ bool LevelLoader::Step(Request& request) noexcept {
 
             if (result.error != ErrorCode::None) {
                 Fail(request, result.error);
-            } else if (request.lightingWaiting) {
-                // 레벨 조명 자료 준비를 기다린다(Docs/Design/Ignis 14.6.7절 — 편입 전).
+            } else if (request.lightingWaiting || request.lightingPart.IsWaitingTextures()) {
+                // 레벨 조명 자료나 조명 몫의 텍스처를 기다린다(Docs/Design/Ignis 14.6.7·14.17.6절
+                // — 편입 전).
                 return false;
             } else if (!world_->CanAdoptLevelNow()) {
                 // World Tick 안이면 편입은 LevelStreaming 자리에서 한다(3.3절 — 엔진 런타임
@@ -1410,9 +1422,13 @@ ErrorCode LevelLoader::CopyMainBody(Request& request, const LevelAsset& level,
     request.navigationCodec = level.navigationCodec;
     request.navigationRawBytes = level.navigationRawBytes;
     // Level 인스턴스 편입은 조명 자료를 요청하지 않는다(그 결과는 주 Level 자료에 있다 —
-    // Docs/Design/Ignis 14.6.7절).
-    if (request.options.levelInstanceGuid == Guid{}) {
+    // Docs/Design/Ignis 14.6.7절). 스트리밍 레벨은 자료 대신 몫을 싣는다(14.17.6절).
+    if (loadLighting_ && request.options.levelInstanceGuid == Guid{}) {
         request.lighting = level.lightingData.asset;
+        if (auto opened = request.lightingPart.Open(request.asset, level, NoStreamingCell);
+            !opened) {
+            return opened.Error();
+        }
     }
 
     if (!request.types.TryAppend(level.bodyTypes.View()) ||
@@ -1447,7 +1463,7 @@ ErrorCode LevelLoader::CopyMainBody(Request& request, const LevelAsset& level,
     return ErrorCode::None;
 }
 
-ErrorCode LevelLoader::CopyCellBody(Request& request, const LevelAsset& level) noexcept {
+ErrorCode LevelLoader::CopyCellBody(Request& request, const LevelAsset& level) const noexcept {
     const usize index = static_cast<usize>(request.options.streamingCell);
     if (index >= level.streamingCells.Size()) {
         Log::Error(LogLevelLoader,
@@ -1456,7 +1472,16 @@ ErrorCode LevelLoader::CopyCellBody(Request& request, const LevelAsset& level) n
         return ErrorCode::InvalidArgument;
     }
 
-    // 조명 자료는 주 Level이 가진다(Docs/Design/WorldStreaming 3.6절 규칙 5).
+    // 셀의 구운 결과는 셀 몫에, 광원과 볼륨은 주 몫에 있다(Docs/Design/WorldStreaming 3.6절 규칙
+    // 5).
+    if (loadLighting_) {
+        if (auto opened =
+                request.lightingPart.Open(request.asset, level, request.options.streamingCell);
+            !opened) {
+            return opened.Error();
+        }
+    }
+
     const StreamingCellRecord& cell = level.streamingCells[index];
     request.body = cell.body;
     request.codec = cell.bodyCodec;
@@ -1555,6 +1580,8 @@ void LevelLoader::OpenBody(Request& request) noexcept {
         return;
     }
 
+    // 텍스처는 편입 전에만 기다리므로 먼저 요청한다.
+    StartLightingTextures(request);
     if (!request.cellAssets.IsEmpty()) {
         StartCellAssets(request);
         return;
@@ -1572,6 +1599,7 @@ void LevelLoader::StartReads(Request& request) noexcept {
     }
 
     StartNavigationRead(request, package);
+    request.lightingPart.StartRead(*manager_, request.lease, package, request.options.priority);
     if (ErrorCode rowError = StartRowReads(request, package); rowError != ErrorCode::None) {
         Fail(request, rowError);
         return;
@@ -1589,7 +1617,7 @@ void LevelLoader::StartReads(Request& request) noexcept {
 
         auto read = request.streamed.Read(
             0, Span<uint8>(request.buffer.Data(), request.buffer.Size()),
-            ReadPriorityOf(request.options.priority), &OnBodyRead, &request.readMark);
+            ReadPriorityOf(request.options.priority), &CompleteReadMark, &request.readMark);
         if (!read) {
             Fail(request, read.Error());
             return;
@@ -1643,7 +1671,8 @@ void LevelLoader::StartReads(Request& request) noexcept {
         return;
     }
 
-    if (request.navigationRead.IsValid() || RowsReading(request.rowReads.View())) {
+    if (request.navigationRead.IsValid() || RowsReading(request.rowReads.View()) ||
+        request.lightingPart.IsReading()) {
         request.state = Request::State::Reading;
         return;
     }
@@ -1679,7 +1708,7 @@ ErrorCode LevelLoader::StartRowReads(Request& request, ObjectHandle package) noe
 
             auto started = read.streamed.Read(
                 0, Span<uint8>(read.buffer.Data(), read.buffer.Size()),
-                ReadPriorityOf(request.options.priority), &OnBodyRead, &read.mark);
+                ReadPriorityOf(request.options.priority), &CompleteReadMark, &read.mark);
             if (!started) {
                 Log::Error(LogLevelLoader,
                            "Level {Level} cooked component data (row {Row}) could not start "
@@ -1791,7 +1820,7 @@ void LevelLoader::StartNavigationRead(Request& request, ObjectHandle package) no
 
         auto read = request.navigationStreamed.Read(
             0, Span<uint8>(request.navigationBuffer.Data(), request.navigationBuffer.Size()),
-            ReadPriorityOf(request.options.priority), &OnBodyRead, &request.navigationMark);
+            ReadPriorityOf(request.options.priority), &CompleteReadMark, &request.navigationMark);
         if (!read) {
             drop(read.Error());
             return;
@@ -1858,6 +1887,7 @@ void LevelLoader::StartBody(Request& request) noexcept {
         }
     }
 
+    request.lightingPart.BeginDecode();
     WorldBodyLoadOptions options;
     options.configuration = ClassDefaultsConfiguration::Cooked;
     // 모르는 타입의 Actor는 경고와 함께 빼고 편입한다(2.5절 LP9 — UE와 같다).
@@ -1881,6 +1911,7 @@ void LevelLoader::StartBody(Request& request) noexcept {
             allocator_, [target](WorkerTaskContext& context) noexcept {
                 // 결과는 task 끝 상태다(실패면 Failed와 그 오류 — Request를 건드리지 않는다).
                 ROCKS_TRACE_CPU_SCOPE("LevelLoad.Validate");
+                target->lightingPart.Decode();
                 if (auto valid = ValidateWorldBody(*target->stage); !valid) {
                     context.Fail(valid.Error());
                 } else if (ErrorCode decoded =
@@ -1906,6 +1937,7 @@ void LevelLoader::StartBody(Request& request) noexcept {
     }
 
     ROCKS_TRACE_CPU_SCOPE("LevelLoad.Validate");
+    request.lightingPart.Decode();
     auto valid = ValidateWorldBody(*request.stage);
     request.validated = true;
     request.validateError = !valid ? valid.Error()
@@ -1963,9 +1995,11 @@ Result<PreparedLevel> LevelLoader::PrepareValidated(Request& request, uint32& sk
         (void)keepAlive.Value()->cellLeases.TryPushBack(Move(cell.lease));
     }
 
+    LevelAdoptOptions adopt;
+    adopt.lightingPayload = request.lightingPart.Take(*manager_, request.lease,
+                                                      keepAlive.Value()->lightingTextureLeases);
     keepAlive.Value()->lease = Move(request.lease);
     keepAlive.Value()->lightingLease = Move(request.lightingLease);
-    LevelAdoptOptions adopt;
     adopt.levelInstanceGuid = request.options.levelInstanceGuid;
     adopt.levelAsset = request.asset;
     adopt.keepAlive = UniquePtr<LevelKeepAlive>(Move(keepAlive.Value()));
@@ -2131,6 +2165,7 @@ void LevelLoader::Fail(Request& request, ErrorCode error) noexcept {
     }
 
     CancelRowReads(request.rowReads.View());
+    request.lightingPart.Release();
     request.failure = error;
     request.stage.Reset();
     request.lease = AssetLease();

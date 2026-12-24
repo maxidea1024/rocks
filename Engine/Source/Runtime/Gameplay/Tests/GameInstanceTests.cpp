@@ -5,6 +5,7 @@
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/LocalPlayer.generated.h>
+#include <LevelAssets/LevelLoader.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <Platform/File.h>
@@ -538,6 +539,9 @@ TEST(GameInstance_DedicatedServerHasNoLocalPlayers) {
         // 셀을 거리로 고르지 않는다.
         CHECK(game.CurrentWorld()->StreamingMode() ==
               WorldStreamingMode::AllCellsWithoutClientOnly);
+        // 그리지 않으므로 구운 조명을 읽지 않는다.
+        const LevelLoader* loader = game.CurrentWorld()->GetSubsystem<LevelLoader>();
+        CHECK((loader != nullptr && !loader->LoadsLighting()));
         CHECK(game.CreateLocalPlayer(0).Error() == ErrorCode::InvalidArgument);
         return game.CurrentWorld()->State() == WorldState::Playing;
     });

@@ -12,6 +12,7 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <StaticLighting/LightBakeKey.h>
+#include <StaticLighting/LightingPartPayload.h>
 #include <StaticLighting/Lightmap/LightmapInstanceEntry.h>
 #include <StaticLighting/Lights/LightBakeLightEntry.h>
 #include <StaticLighting/Volume/VolumeLightmapEntry.h>
@@ -35,12 +36,15 @@
 // - 다시 굽기: LightingDataChanged에서 Unregistering을 알리고 옛 자료를 놓은 뒤, 옛 판이 상주에서
 //   내려가면 새 판을 읽어 Registered를 알린다. 그동안 그 Level은 미구움으로 그린다. AssetManager는
 //   쥔 곳이 있는 에셋을 바꾸지 않으므로 다른 곳이 모두 놓을 때까지 기다린다(14.16.3절).
-// - 스트리밍 셀: 셀 Level은 자료가 없고 주 Level의 본문을 나눈 것이다. 라이트맵과 광원은 키로
-// 찾아지고
-//   볼륨은 주 Level의 것이다. 알림은 Level 인스턴스와 같이 받는다.
+// - 쿠킹한 스트리밍 레벨: 로더가 읽어 둔 조명 몫을 Level이 가지고 온다(LightingPartPayload —
+//   14.17절). 에셋을 요청하지 않고 Adopted에서 바로 올리며, 표는 복사하지 않고 몫을 그대로 쓴다.
+// - 스트리밍 셀: 주 Level의 본문을 나눈 것이다. 자기 라이트맵은 셀의 몫에 있고, 셀에 나뉘지 않은
+//   항목과 광원과 볼륨은 주 Level의 것이다. 알림은 자기 몫이 있어도 Level 인스턴스와 같이 한 번만
+//   받고, 셀이 들고 나도 다른 Level에는 알리지 않는다.
 // - Level 인스턴스: 라이트맵·광원 항목은 주 Level 자료에 있고(키가 인스턴스마다 다르다) 볼륨은
 //   인스턴스 Guid로 찾는다(결정 IGD27). 자료를 올리고 내릴 때 편입된 인스턴스 Level 전부에 알린다.
-// - 찾기는 올린 순서대로다. 결과는 그 결과를 가진 자료의 Unregistering까지 유효하다.
+// - 찾기는 올린 순서대로다. 컴포넌트로 찾으면(FindValidInstance) 그 Level의 자료, 주 Level의
+//   자료, 나머지 순이다. 결과는 그 결과를 가진 자료의 Unregistering까지 유효하다.
 //
 // 호스트가 World Subsystem 목록에 넣는다(모듈은 World subsystem catalog에 올린다):
 //   config.worldSubsystems.TryPushBack(LevelLightingRegistry::Type());
@@ -105,7 +109,7 @@ public:
     template <class Visitor>
     void ForEachVolume(Visitor&& visitor) const noexcept {
         for (usize index = 0; index < data_.Size(); ++index) {
-            if (data_[index]->state != DataState::Registered) {
+            if (data_[index]->state != DataState::Registered || data_[index]->isCell) {
                 continue;
             }
 
@@ -187,7 +191,7 @@ private:
     };
 #endif
 
-    // 단독 Level 하나의 자료다. 주소가 고정되어(UniquePtr) 찾기 결과가 가리킨다.
+    // Level 하나의 자료다. 주소가 고정되어(UniquePtr) 찾기 결과가 가리킨다.
     struct LevelData {
         explicit LevelData(Allocator& allocator) noexcept
             : instances(allocator), lights(allocator), volumes(allocator), atlases(allocator)
@@ -198,8 +202,36 @@ private:
         {
         }
 
+        // 찾기는 이것으로만 표를 본다. 쿠킹한 몫이면 그 표를, 아니면 자료의 사본을 준다.
+        Span<const LightmapInstanceEntry> Instances() const noexcept {
+            return part != nullptr ? part->Part().instances.View() : instances.View();
+        }
+
+        Span<const LightBakeLightEntry> Lights() const noexcept {
+            return part != nullptr ? part->Part().lights.View() : lights.View();
+        }
+
+        Span<const VolumeLightmapEntry> Volumes() const noexcept {
+            return part != nullptr ? part->Part().volumes.View() : volumes.View();
+        }
+
+        Span<const LightingAtlasTextures> Atlases() const noexcept {
+            return part != nullptr ? part->Part().atlases.View() : atlases.View();
+        }
+
+        // 깊이 맵과 볼륨 byte를 읽는 lease다.
+        const AssetLease& Lease() const noexcept {
+            return part != nullptr ? part->Package() : lease;
+        }
+
         ObjectHandle level;
-        // 조명 자료 id와 레벨 패키지 id(진단)다.
+        // 스트리밍 셀의 몫이다. 알림은 instanceLevels_의 항목으로 받고 볼륨은 주 Level의 것이다.
+        bool isCell = false;
+        // 로더가 읽어 둔 쿠킹한 몫이다. 있으면 아래 사본·lease·요청은 비어 있다. part는 payload를
+        // 내려 본 것이다.
+        SharedPtr<const LevelLightingPayload> payload;
+        const LightingPartPayload* part = nullptr;
+        // 조명 자료 id(쿠킹한 몫이면 비어 있다)와 레벨 패키지 id(진단)다.
         AssetId asset;
         AssetId levelAsset;
         DataState state = DataState::Unbound;
@@ -213,14 +245,14 @@ private:
         Array<VolumeLightmapEntry> volumes;
         Array<LightingAtlasTextures> atlases;
 #if ROCKS_WITH_EDITOR_DATA
-        // lights와 같은 순서다.
+        // Lights()와 같은 순서다.
         Array<LightAnswer> lightAnswers;
         // UpdateValidity가 이 자료에 알릴 차례다.
         bool validityChanged = false;
 #endif
     };
 
-    // 자기 자료가 없는 Level이다. 다른 Level의 자료에서 찾는다.
+    // 다른 Level의 자료에서도 찾는 Level이다. 스트리밍 셀은 자기 몫이 data_에 따로 있을 수 있다.
     struct InstanceLevel {
         ObjectHandle level;
         // Level 인스턴스의 Guid다. 볼륨을 이것으로 찾는다. 스트리밍 셀이면 비어 있다.
@@ -240,10 +272,19 @@ private:
     void Untrack(ObjectHandle level) noexcept;
     // 자료를 놓고 다시 읽는다(LightingDataChanged).
     void Reload(ObjectHandle level) noexcept;
-    // 자기 자료가 없는 Level을 맡는다.
-    void TrackInstance(const InstanceLevel& instance) noexcept;
+    // Level 인스턴스나 스트리밍 셀을 맡는다. part는 셀이 가지고 온 몫이다(없으면 null).
+    void TrackInstance(const InstanceLevel& instance,
+                       SharedPtr<const LevelLightingPayload> part) noexcept;
     // level의 자료를 새로 만든다. 자료가 없거나 만들지 못하면 null이다.
     LevelData* AddData(ObjectHandle level) noexcept;
+    // level이 가지고 온 몫을 알리지 않고 올린다. 모르는 타입이나 할당 실패면 Warning 뒤
+    // 거짓이다(그 Level은 미구움으로 그린다).
+    bool AddPart(ObjectHandle level, SharedPtr<const LevelLightingPayload> payload,
+                 bool isCell) noexcept;
+    // 빈 자료를 배열 끝에 더하고 찾기 테이블에 올린다.
+    Result<LevelData*> PushData(ObjectHandle level) noexcept;
+    // data를 찾기 대상으로 만든다.
+    void MarkRegistered(LevelData& data) noexcept;
     // 자료를 얻기 시작한다(상주면 바로 올리고, 아니면 요청). 새 판을 기다리는 곳이 있으면
     // StartFresh와 같다.
     void Start(LevelData& data) noexcept;
@@ -262,7 +303,8 @@ private:
     void Release(usize index) noexcept;
     // 올리지 못한 자료를 Warning으로 알리고 Failed로 둔다.
     void Drop(LevelData& data, ErrorCode error) noexcept;
-    // 이미 올린 자료와 겹치는 키가 있으면 Warning을 한 번 낸다.
+    // 이미 올린 자료와 겹치는 키가 있으면 Warning을 한 번 낸다. 셀의 몫은 주 Level의 것만 본다(셀이
+    // 들어올 때마다 모든 셀과 견주지 않는다. 셀끼리는 쿠킹이 나눴다).
     void WarnDuplicateKeys(const LevelData& data) noexcept;
     // 편입된 인스턴스 Level 전부에 change를 알린다.
     void NotifyInstanceLevels(LevelLightingChange change) noexcept;
@@ -299,6 +341,12 @@ private:
     // 표시한 자료의 Level과 편입된 인스턴스 Level에 알린다.
     void NotifyValidity() noexcept;
 #endif
+    // data에서 (key, lod) 항목을 찾아 found를 채운다. 올리지 않은 자료나 null이면 거짓이다.
+    static bool FindInstanceIn(const LevelData* data, const LightBakeKey& key, uint32 lod,
+                               LightmapInstanceFound& found) noexcept;
+    // component가 든 Level의 자료, 주 Level의 자료, 나머지 순으로 찾는다.
+    LightmapInstanceFound FindInstanceFor(ObjectHandle component, const LightBakeKey& key,
+                                          uint32 lod) const noexcept;
     LevelData* FindData(ObjectHandle level) noexcept;
     const LevelData* FindData(ObjectHandle level) const noexcept;
     usize FindDataIndex(ObjectHandle level) const noexcept;
@@ -308,7 +356,10 @@ private:
     World* world_ = nullptr;
     AssetManager* manager_ = nullptr;
     SharedPtr<Inbox> inbox_;
+    // 올린 순서다(기다리는 자료가 섞여 있다).
     Array<UniquePtr<LevelData>> data_;
+    // data_를 Level로 찾는 테이블이다.
+    HashMap<ObjectHandle, LevelData*> dataByLevel_;
     Array<InstanceLevel> instanceLevels_;
     Array<ChangeListenerEntry> listeners_;
     uint64 nextSerial_ = 1;

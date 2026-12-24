@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <StaticLightingTypes/LevelLightingPayload.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -87,6 +88,24 @@ struct CellFixture {
     bool ready = false;
 };
 
+// World가 타입을 모르는 조명 결과다. 사라지면 released가 참이다.
+class TestLightingPayload final : public LevelLightingPayload {
+public:
+    explicit TestLightingPayload(bool& releasedFlag) noexcept : released_(releasedFlag) {
+    }
+
+    ~TestLightingPayload() override {
+        released_ = true;
+    }
+
+    const void* PayloadType() const noexcept override {
+        return &released_;
+    }
+
+private:
+    bool& released_;
+};
+
 LevelAdoptOptions CellOptions(int32 cell) noexcept {
     LevelAdoptOptions options;
     options.levelAsset = MapAsset;
@@ -160,6 +179,65 @@ TEST(LevelStreamingCell_BaseNavigationRecorded) {
     REQUIRE(created);
     auto plain = world.IsLevelBaseNavigation(created.Value());
     CHECK(plain && plain.Value());
+}
+
+// 함께 읽은 조명 결과는 Level이 있는 동안 World가 쥐고, 그 Level의 자료는 바꿀 수 없다. 자료 id나
+// 레벨 인스턴스와 함께 주면 거절한다(Docs/Design/Ignis 14.17.6절).
+TEST(LevelStreamingCell_HoldsLightingPayload) {
+    constexpr AssetId LightingAsset{Guid{0x43454c4c4c495400ull, 1}};
+    CellFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    for (const int32 cell : {SomeCell, NoStreamingCell}) {
+        bool released = false;
+        auto payload = SharedPtr<TestLightingPayload>::TryMake(fixture.allocator, released);
+        REQUIRE(payload);
+        const LevelLightingPayload* given = payload.Value().Get();
+        LevelAdoptOptions options = CellOptions(cell);
+        options.lightingPayload = Move(payload.Value());
+        auto root = fixture.MakeLevel();
+        REQUIRE(root);
+        const ObjectHandle level = root.Value().Handle();
+        REQUIRE(world.AdoptLevel(Move(root.Value()), Move(options)));
+        {
+            auto stored = world.GetLevelLightingPayload(level);
+            CHECK((stored && stored.Value().Get() == given));
+        }
+
+        CHECK(world.SetLevelLightingData(level, LightingAsset).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(!released);
+        REQUIRE((world.DestroyLevel(level) && world.Settle()));
+        CHECK(released);
+        CHECK(world.GetLevelLightingPayload(level).Error() == ErrorCode::StaleHandle);
+    }
+
+    auto plain = fixture.MakeLevel();
+    REQUIRE(plain);
+    const ObjectHandle bare = plain.Value().Handle();
+    REQUIRE(world.AdoptLevel(Move(plain.Value()), CellOptions(SomeCell)));
+    auto none = world.GetLevelLightingPayload(bare);
+    CHECK((none && !none.Value()));
+
+    for (const bool isInstance : {false, true}) {
+        bool released = false;
+        auto payload = SharedPtr<TestLightingPayload>::TryMake(fixture.allocator, released);
+        REQUIRE(payload);
+        LevelAdoptOptions options = CellOptions(NoStreamingCell);
+        options.lightingPayload = Move(payload.Value());
+        if (isInstance) {
+            options.levelInstanceGuid = SomeInstance;
+        } else {
+            options.lightingData = LightingAsset;
+        }
+
+        auto root = fixture.MakeLevel();
+        REQUIRE(root);
+        const ObjectHandle level = root.Value().Handle();
+        CHECK(world.AdoptLevel(Move(root.Value()), Move(options)).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK((released && !world.HasLevel(level)));
+    }
 }
 
 // 음수 번호·주 Level·레벨 인스턴스·옮긴 레벨·레벨 에셋 없음은 InvalidArgument이고 World가

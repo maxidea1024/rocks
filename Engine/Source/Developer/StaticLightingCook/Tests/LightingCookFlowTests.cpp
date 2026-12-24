@@ -12,6 +12,7 @@
 #include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
 #include <AssetRuntime/Tests/ManagerTestSupport.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
+#include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
@@ -20,8 +21,10 @@
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssets/LevelLoader.h>
+#include <LevelAssets/LevelStreamingDriver.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelCook.h>
+#include <LevelAssetsEditor/LevelEditing.h>
 #include <StaticLighting/LevelLightingData.generated.h>
 #include <StaticLighting/LevelLightingData.h>
 #include <StaticLighting/StaticLightingModule.h>
@@ -39,6 +42,8 @@
 #include <World/Lights/RectLightComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <string.h>
 
 // 조명 자료 쿠킹 흐름 시험이다(Docs/Design/Ignis 14.6.9절 IG1c2b): Cornell box 레벨(13.3.1절 —
@@ -89,6 +94,11 @@ constexpr float CeilingLightHeight = 105.0f;
 // 면마다 atlas 안 자리를 나누는 UV 편이와 면 하나의 UV 배율이다(합성 값).
 constexpr float AtlasStep = 0.125f;
 constexpr float AtlasScale = 0.25f;
+
+// 스트리밍하는 상자의 격자다. 면마다 다른 셀에 들도록 x로 늘어놓는다(cm).
+constexpr int32 StreamingCellSize = 1000;
+constexpr double SurfaceSpacing = 1000.0;
+constexpr double SurfaceStart = 100.0;
 
 // 면 인스턴스가 쓰는 그림자 채널 mask다(천장 광원 하나 — 채널 0).
 constexpr uint8 ShadowChannelMask = 1;
@@ -172,13 +182,15 @@ VolumeLightmapLayer LayerOf(graphics::PixelFormat format, const BulkDataRef& dat
 
 // Cornell box 레벨과 조명 자료를 저장한 에디터 프로젝트다(디스크 임시 루트 — 잠금, 그 루트의 메모리
 // 파일 시스템 — Content·쿠킹 출력). withPanel이면 HQ 텍스처를 Hard로 거는 TestAsset을
-// /Game/Props/에 더한다.
+// /Game/Props/에 더한다. isStreaming이면 면마다 다른 셀에 드는 스트리밍 레벨이다.
 struct CornellCookProject {
-    CornellCookProject(AssetEnv& sceneEnv, const char* tag, bool withPanel) noexcept
+    CornellCookProject(AssetEnv& sceneEnv, const char* tag, bool withPanel,
+                       bool isStreaming = false) noexcept
         : env(sceneEnv), root(tag), layout(env.allocator),
           files(env.allocator, Initialized(layout, root)), index(env.allocator, layout),
           hooks(env.allocator, env.types), tokens(env.allocator), set(env.allocator, SetConfig()),
-          body(env.allocator), depth(env.allocator), layers(env.allocator), panel(withPanel) {
+          body(env.allocator), depth(env.allocator), layers(env.allocator), panel(withPanel),
+          streaming(isStreaming) {
         ready = Build();
     }
 
@@ -243,6 +255,10 @@ struct CornellCookProject {
 
         SpawnParams params;
         params.level = level.Value();
+        if (streaming && !EnableStreaming(world, params)) {
+            return false;
+        }
+
         for (usize index = 0; index < SurfaceCount; ++index) {
             auto actor = world.SpawnActor<Actor>(params);
             auto component = actor ? world.AddComponent<SceneComponent>(actor.Value())
@@ -254,6 +270,10 @@ struct CornellCookProject {
             }
 
             surfaceKeys[index] = key.Value();
+            surfaceOwners[index] = world.GetEntityId(actor.Value());
+            if (streaming && !PlaceSurface(world, actor.Value(), component.Value(), index)) {
+                return false;
+            }
         }
 
         auto lightActor = world.SpawnActor<Actor>(params);
@@ -276,10 +296,41 @@ struct CornellCookProject {
         }
 
         lightKey = key.Value();
+        if (streaming) {
+            // 셀 정보는 저장이 만드므로 MakeLevel까지 World를 둔다.
+            author = Move(made.Value());
+            authorLevel = level.Value();
+            return true;
+        }
+
         return EncodeLevelBody(env.allocator, world.Objects(), env.types, world.Access(),
                                level.Value(), LevelSaveConfig::Editor, body)
                    .IsOk() &&
                world.Shutdown().IsOk();
+    }
+
+    static bool EnableStreaming(World& world, const SpawnParams& params) noexcept {
+        auto settings = world.SpawnActor<WorldSettings>(params);
+        return settings && world
+                               .With<WorldSettings>(settings.Value(),
+                                                    [](WorldSettings& value) noexcept {
+                                                        value.streaming.enabled = true;
+                                                        value.streaming.mainGrid.cellSize =
+                                                            StreamingCellSize;
+                                                    })
+                               .IsOk();
+    }
+
+    static bool PlaceSurface(World& world, ObjectHandle actor, ObjectHandle component,
+                             usize index) noexcept {
+        const Vec3d location(SurfaceStart + SurfaceSpacing * static_cast<double>(index),
+                             SurfaceStart, 0.0);
+        auto placed = world.With<SceneComponent>(component, [&](SceneComponent& value) noexcept {
+            return value.SetRelativeLocation(location).IsOk();
+        });
+        auto rooted = world.With<Actor>(
+            actor, [&](Actor& value) noexcept { return value.SetRootComponent(component).IsOk(); });
+        return placed && placed.Value() && rooted && rooted.Value();
     }
 
     bool MakeTextures() noexcept {
@@ -400,6 +451,7 @@ struct CornellCookProject {
             const float offset = AtlasStep * static_cast<float>(surface);
             LightmapInstanceEntry& entry = *instance.Value();
             entry.key = project.surfaceKeys[surface];
+            entry.owner = project.surfaceOwners[surface];
             entry.atlas = 0;
             entry.shadowChannelMask = ShadowChannelMask;
             entry.lightmapCoordinateScaleBias = Vec4(AtlasScale, AtlasScale, offset, 0.0f);
@@ -449,6 +501,14 @@ struct CornellCookProject {
             return false;
         }
 
+        if (streaming) {
+            return set.WriteSaveFields(FixedId(LevelId), &LinkLighting, this).IsOk() &&
+                   author->Settle().IsOk() &&
+                   SaveLevel(env.allocator, set, lock, *author, authorLevel, FixedId(LevelId))
+                       .IsOk() &&
+                   author->Shutdown().IsOk();
+        }
+
         Array<uint8> bytes(env.allocator);
         if (!bytes.TryAppend(body.bytes.View())) {
             return false;
@@ -489,6 +549,14 @@ struct CornellCookProject {
         level.objectCount = project.body.description.objectCount;
         level.actorCount = project.body.actorCount;
         return level.lightingData.TryAssign(FixedId(LightingId), "");
+    }
+
+    static Result<void> LinkLighting(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                     ObjectHandle asset, void*) noexcept {
+        auto borrowed = registry.ResolveForWrite<LevelAsset>(access, asset);
+        return borrowed
+                   ? borrowed.Value().Get().Value()->lightingData.TryAssign(FixedId(LightingId), "")
+                   : Result<void>::Failure(borrowed.Error());
     }
 
     bool MakePanel() noexcept {
@@ -630,13 +698,18 @@ struct CornellCookProject {
     BulkDataRef bodyRef{};
     ObjectHandle textures[TextureCount];
     LightBakeKey surfaceKeys[SurfaceCount];
+    Guid surfaceOwners[SurfaceCount];
     LightBakeKey lightKey;
+    // 스트리밍 레벨을 지은 World다(저장한 뒤에는 끝나 있다).
+    UniquePtr<World> author;
+    ObjectHandle authorLevel;
     // 에디터 깊이 맵·볼륨 층 byte와 그 bulk 참조다(쿠킹 결과 대조).
     Array<uint8> depth;
     BulkDataRef depthSamples{};
     Array<Array<uint8>> layers;
     BulkDataRef layerRefs[VolumeLayerCount];
     bool panel = false;
+    bool streaming = false;
     bool ready = false;
 };
 
@@ -745,10 +818,28 @@ struct CookedRuntime {
                registry->BindManager(*rig.manager).IsOk();
     }
 
-    Result<LevelLoadTicket> Request(LoadRecord& record) noexcept {
+    Result<LevelLoadTicket> Request(LoadRecord& record,
+                                    const LevelLoadOptions& options = {}) noexcept {
         SoftObjectRef<LevelAsset> level(env.allocator);
         (void)level.TryAssign(FixedId(LevelId), "");
-        return loader->RequestLevel(level, LevelLoadOptions{}, Record(env.allocator, record));
+        return loader->RequestLevel(level, options, Record(env.allocator, record));
+    }
+
+    // 레벨 에셋의 셀 수다(읽지 못하면 0).
+    usize CellCount() noexcept {
+        AssetRequest request;
+        request.id = FixedId(LevelId);
+        auto lease = rig.manager->LoadBlocking(request, "LightingCookFlowTests");
+        usize count = 0;
+        if (lease) {
+            (void)rig.manager->With(lease.Value(), [&](ObjectHandle object) noexcept {
+                const LevelAsset* level =
+                    asset_test::Pointer<LevelAsset>(rig.manager->Registry(), object);
+                count = level != nullptr ? level->streamingCells.Size() : 0;
+            });
+        }
+
+        return count;
     }
 
     // 에셋을 상주시키고(Pump) 로더 단계를 넘긴다.
@@ -1076,6 +1167,92 @@ TEST(StaticLightingCookFlow_SharedHqTextureStaysForOtherAsset) {
     CHECK(!slots.present[SkySlot]);
     CHECK(slots.present[LqSlot]);
     CHECK(slots.present[ShadowSlot]);
+}
+
+// 셀이 있는 맵을 주 Level로 열 수 있게 달기만 하는 정책이다. 셀은 시험이 직접 올린다.
+class IdleFlowDriver final : public LevelStreamingDriver {
+public:
+    void BeforeAdvance(World&, const TickContext&) noexcept override {
+    }
+
+    void AfterAdvance(World&, const TickContext&) noexcept override {
+    }
+};
+
+// 스트리밍 레벨: 조명 자료 패키지는 쿠킹 결과에 없고 텍스처는 있다. 주 Level과 셀을 읽으면 면마다
+// 자기 셀의 몫에서 찾아지고, 광원과 볼륨은 주 Level의 것이다. 셀을 내리면 그 면만 사라진다.
+TEST(StaticLightingCookFlow_StreamingLevelLoadsLightingPerCell) {
+    AssetEnv env;
+    REQUIRE(RegisterFlowTypes(env));
+    CornellCookProject project(env, "lighting-flow-streaming", false, true);
+    REQUIRE(project.ready);
+    for (const ProfileSpec* spec : {&DesktopProfile, &MobileProfile}) {
+        CookProjectResult cooked(env.allocator);
+        REQUIRE(project.Cook(*spec, cooked));
+        CHECK((cooked.published && cooked.diagnostics.IsEmpty()));
+        CHECK(project.EditorSlotsIntact());
+        auto manifest = project.Manifest(spec->id);
+        REQUIRE(manifest);
+        CHECK(EntryOf(manifest.Value(), LightingId) == nullptr);
+        CHECK(manifest.Value().entries.Size() == (spec->highQuality ? 1 + TextureCount : 3));
+        const CookedManifestEntry* cookedLevel = EntryOf(manifest.Value(), LevelId);
+        REQUIRE(cookedLevel != nullptr);
+        CHECK(!DependsOn(*cookedLevel, LightingId, PackageDependencyKind::Soft));
+        CHECK(DependsOn(*cookedLevel, TextureIds[LqSlot], PackageDependencyKind::Soft));
+        CHECK(DependsOn(*cookedLevel, TextureIds[HqSlot], PackageDependencyKind::Soft) ==
+              spec->highQuality);
+
+        IdleFlowDriver driver;
+        CookedRuntime runtime(env);
+        REQUIRE(runtime.Start(project, spec->id));
+        REQUIRE(runtime.loader->SetStreamingDriver(&driver));
+        LoadRecord opened;
+        LevelLoadOptions options;
+        options.main = true;
+        auto mainTicket = runtime.Request(opened, options);
+        REQUIRE(mainTicket);
+        REQUIRE((runtime.RunUntilLoaded(opened) && opened.error == ErrorCode::None));
+        const ObjectHandle mainLevel = opened.level.Level();
+        LevelLightingRegistry& registry = *runtime.registry;
+        CHECK(registry.IsRegistered(mainLevel));
+        CHECK((CountRuntimeKeyHits(runtime).instances == 0u));
+        CHECK(registry.FindLight(project.lightKey).level == mainLevel);
+
+        // 면마다 셀이 하나다.
+        const usize cells = runtime.CellCount();
+        REQUIRE(cells == SurfaceCount);
+        LoadRecord records[SurfaceCount];
+        options.main = false;
+        for (usize cell = 0; cell < cells; ++cell) {
+            options.streamingCell = static_cast<int32>(cell);
+            auto ticket = runtime.Request(records[cell], options);
+            REQUIRE(ticket);
+            REQUIRE(
+                (runtime.RunUntilLoaded(records[cell]) && records[cell].error == ErrorCode::None));
+            CHECK(CountRuntimeKeyHits(runtime).instances == cell + 1);
+        }
+
+        for (const LightBakeKey& key : project.surfaceKeys) {
+            const LightmapInstanceFound found = registry.FindInstance(key, 0);
+            REQUIRE((found.IsFound() && found.atlas != nullptr));
+            CHECK(found.level != mainLevel);
+            CHECK(found.atlas->hqCoefficients ==
+                  (spec->highQuality ? FixedId(TextureIds[HqSlot]) : AssetId{}));
+            CHECK(found.atlas->lqCoefficients == FixedId(TextureIds[LqSlot]));
+            CHECK(found.atlas->staticShadow == FixedId(TextureIds[ShadowSlot]));
+        }
+
+        const VolumeLightmapFound volume = registry.FindVolume(records[0].level.Level());
+        CHECK((volume.IsFound() && volume.dataLevel == mainLevel && !volume.isBase));
+        for (usize cell = 0; cell < cells; ++cell) {
+            REQUIRE(runtime.loader->UnloadLevel(Move(records[cell].level)));
+            REQUIRE(runtime.world->Settle());
+            CHECK(CountRuntimeKeyHits(runtime).instances == cells - cell - 1);
+        }
+
+        CHECK(registry.Stats().registered == 1u);
+        CHECK(runtime.loader->UnloadLevel(Move(opened.level)));
+    }
 }
 
 // 레벨 로더 성공 경로(15.4절 리뷰 3): 쿠킹 레벨과 쿠킹 조명 자료가 모두 준비되어 편입하면

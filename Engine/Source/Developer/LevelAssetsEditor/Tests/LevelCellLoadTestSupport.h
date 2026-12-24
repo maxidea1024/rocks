@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LevelCellCookTestSupport.h"
+#include "LevelLightingTestSupport.h"
 #include "LevelNavigationTestSupport.h"
 #include "LevelStreamingTestSupport.h"
 #include "RecordingNavigation.h"
@@ -24,7 +25,7 @@
 #include <WorldTestFixtures/SaveFixture.generated.h>
 
 // 셀 셋이 있는 맵을 쿠킹해 게임 World에서 읽는 시험 도구다(LevelCellLoadTests·
-// LevelCellStreamingTests).
+// LevelCellStreamingTests·LevelLightingLoadTests).
 namespace rocks::level_cell_load_test {
 
 using namespace level_cell_cook_test;
@@ -131,6 +132,10 @@ struct CellSceneOptions {
     Span<const uint8> navigation;
     // 참이면 World가 기록용 대신 진짜 NavigationWorldSubsystem을 갖는다.
     bool realNavigation = false;
+    // 있으면 셀 셋 대신 구운 레벨(LitLevel)을 짓고 그 텍스처를 모두 에셋으로 둔다.
+    const level_lighting_test::LitLevelOptions* lighting = nullptr;
+    // 0이 아니면 매니페스트에서 뺄 텍스처다.
+    uint64 missingTexture = 0;
 };
 
 inline bool FrameFlag(void* context) noexcept {
@@ -140,8 +145,8 @@ inline bool FrameFlag(void* context) noexcept {
 // 셀 셋이 있는 레벨을 쿠킹해 올린 AssetManager와, LevelLoader가 든 게임 World다.
 struct CellLoadScene {
     CellLoadScene(const char* name, const CellSceneOptions& options) noexcept
-        : source(name), cooked(source.env.allocator), rig(source.env), io(source.env.allocator),
-          scheduler(source.env.allocator) {
+        : source(name), lit(source), cooked(source.env.allocator), rig(source.env),
+          io(source.env.allocator), scheduler(source.env.allocator) {
         ready = source.ready && Cook(options) && Start(options);
     }
 
@@ -155,6 +160,10 @@ struct CellLoadScene {
     }
 
     bool Cook(const CellSceneOptions& options) noexcept {
+        if (options.lighting != nullptr) {
+            return lit.Build(*options.lighting) && CookMain(source, cooked, options.cook).IsOk();
+        }
+
         const auto assign = [&](ObjectHandle actor, uint64 asset) noexcept {
             return Done(source.world->With<SaveActor>(actor, [&](SaveActor& value) noexcept {
                 return value.asset.TryAssign(FixedId(asset), "").IsOk();
@@ -223,6 +232,14 @@ struct CellLoadScene {
 
         if (options.twoAssets && options.withNight) {
             (void)rig.scene.Add(NightId);
+        }
+
+        if (options.lighting != nullptr) {
+            for (const uint64 texture : level_lighting_test::TextureIds) {
+                if (texture != options.missingTexture) {
+                    (void)rig.scene.Add(texture);
+                }
+            }
         }
 
         if (!rig.Cook()) {
@@ -376,6 +393,7 @@ struct CellLoadScene {
     level_navigation_test::RecordingNavigation sourceNavigation;
     level_navigation_test::RecordingNavigation navigation;
     DescriptorScene source;
+    level_lighting_test::LitLevel lit;
     CellCook cooked;
     asset_test::ManagerRig rig;
     asset_test::GateStreamedIo io;
