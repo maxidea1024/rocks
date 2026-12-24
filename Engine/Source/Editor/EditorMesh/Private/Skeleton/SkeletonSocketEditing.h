@@ -135,10 +135,12 @@ private:
     bool CanHold(SkeletonItemKind kind, Name bone) const noexcept;
     // socket의 부모 본이 kind의 에셋에서도 부모가 될 수 있는지다.
     bool ParentFits(const SkeletonItemRef& socket, SkeletonItemKind kind) const noexcept;
-    // 두 에셋 어디에도 없는 이름이다. base가 비어 있지 않으면 base부터 본다.
-    Result<Name> FreeName(const SkeletonSocketSheet& sheet, StringView base) const noexcept;
+    // 두 에셋 어디에도 없는 이름이다. tryBase면 base부터, 아니면 번호를 붙인 이름만 본다. Name을
+    // 주면 그 이름부터 보고, 쓰는 이름이면 밑이름에 번호를 붙인다.
+    Result<Name> FreeName(const SkeletonSocketSheet& sheet, StringView base,
+                          bool tryBase) const noexcept;
     Result<Name> FreeName(const SkeletonSocketSheet& sheet, Name base) const noexcept;
-    // kind의 에셋의 뿌리 본이다. 오류: 본이 없음 NotFound.
+    // kind의 에셋의 뿌리 본(0번 본)이다. 오류: 본이 없음 NotFound.
     Result<Name> RootBone(SkeletonItemKind kind) const noexcept;
     Result<void> PasteText(StringView text, Name bone) noexcept;
     ObjectHandle ObjectOf(SkeletonItemKind kind) const noexcept;

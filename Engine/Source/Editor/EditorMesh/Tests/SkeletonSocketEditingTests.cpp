@@ -275,9 +275,12 @@ TEST(SkeletonSocketEditing_Rename) {
           bench.Names(OnMesh, mesh) && bench.Picked(OnSkeleton, "Handle"));
 
     CHECK(bench.NameError(OnSkeleton, "Handle", "  ", "Sockets must have a name!") &&
-          bench.NameError(OnSkeleton, "Handle", "none", "\"None\" cannot be used as a name.") &&
+          bench.NameError(OnSkeleton, "Handle", "none", "\"none\" cannot be used as a name.") &&
+          bench.NameError(OnSkeleton, "Handle", " _5", "\"_5\" cannot be used as a name.") &&
           bench.NameError(OnSkeleton, "Handle", "bACK", "Socket name in use!"));
     CHECK(bench.editing.Rename(bench.Ref(OnSkeleton, "Handle"), "Back").Error() ==
+              ErrorCode::InvalidArgument &&
+          bench.editing.Rename(bench.Ref(OnSkeleton, "Handle"), "_5").Error() ==
               ErrorCode::InvalidArgument &&
           bench.editing.Rename(bench.Ref(OnSkeleton, "Nothing"), "New").Error() ==
               ErrorCode::InvalidArgument &&
@@ -363,6 +366,45 @@ TEST(SkeletonSocketEditing_Duplicate) {
     CHECK(bench.Picked(OnMesh, "Grip_1") && bench.IsOn(OnMesh, "Grip_1", "root"));
     REQUIRE(bench.Undo());
     CHECK(bench.Names(OnMesh, mesh));
+
+    // 밑이름이 비어 있어도 번호를 붙인다. "None"이 밑이름이어도 빈 이름이 되지 않는다.
+    REQUIRE(bench.editing.Rename(bench.Ref(OnMesh, "Grip"), "None_1") &&
+            bench.editing.DuplicateTo(bench.Ref(OnMesh, "Grip_0"), hand));
+    CHECK(bench.Picked(OnMesh, "Grip_1"));
+    REQUIRE(bench.editing.DuplicateTo(bench.Ref(OnMesh, "None_1"), hand));
+    CHECK(bench.Picked(OnMesh, "None_0"));
+}
+
+// 메시 소켓의 자리는 메시의 기준 자세로 지킨다. 새 부모의 자리를 알 수 없으면 상대 변환은 그대로고
+// 로그에 남긴다.
+TEST(SkeletonSocketEditing_KeepsTheMeshPlace) {
+    EditBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(
+        bench.assets.Change<SkeletalMesh>(bench.assets.scene.body, [](SkeletalMesh& mesh) noexcept {
+            mesh.bones.referencePose[2].translation.x = 5.0f;
+            return true;
+        }));
+    const SkeletonItemRef grip = bench.Ref(OnMesh, "Grip");
+    const auto at = [&](Vec3d place) noexcept {
+        return bench.Socket(OnMesh, "Grip", [&](const BoneSocket& socket) noexcept {
+            return (socket.relativeLocation - place).Length() < 1.0e-4;
+        });
+    };
+    REQUIRE(at(Vec3d()));
+    REQUIRE(bench.editing.Reparent(grip, bench.Ref(SkeletonItemKind::Bone, "root"), true));
+    CHECK(at(Vec3d(5.0, 0.0, 0.0)) && bench.IsOn(OnMesh, "Grip", "root"));
+
+    // 타깃이 스켈레톤에만 있는 가상 본은 메시의 기준 자세에 없다.
+    REQUIRE(bench.assets.Change<Skeleton>(bench.assets.skeleton, [&](Skeleton& value) noexcept {
+        value.virtualBones[0].targetBone = bench.assets.scene.Intern("tail");
+        return true;
+    }));
+    WarningCapture capture;
+    REQUIRE(
+        bench.editing.Reparent(grip, bench.Ref(SkeletonItemKind::VirtualBone, "VB hand"), true));
+    CHECK(capture.Take() == 1u && at(Vec3d(5.0, 0.0, 0.0)) &&
+          bench.IsOn(OnMesh, "Grip", "VB hand"));
 }
 
 // 클립보드를 거친 소켓은 이름만 다르고 값이 같다. 깨진 글은 아무것도 바꾸지 않고 알린다.
@@ -413,6 +455,10 @@ TEST(SkeletonSocketEditing_Clipboard) {
     bench.records = bench.UndoCount();
     const StringView broken[] = {"{\"rocksBoneSockets\":2,\"sockets\":[]}",
                                  "{\"rocksBoneSockets\":1,\"sockets\":[{\"name\":\"A\"}]}",
+                                 "{\"rocksBoneSockets\":1,\"sockets\":[{\"skeleton\":false,"
+                                 "\"name\":\" A\",\"bone\":\"root\",\"location\":[1,2,3],"
+                                 "\"rotation\":[0,0,0],\"scale\":[1,1,1],"
+                                 "\"alwaysAnimated\":true}]}",
                                  "{\"rocksBoneSockets\":1,"};
     for (const StringView text : broken) {
         REQUIRE(TestClipboard().TryAssign(text));

@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-25, 개정 71. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-25, 개정 72. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
 UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **구현 중(개정 71)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트), MX2d3–MX2d5(툴바 재임포트, LOD 임포트, 스킨 메시의 형상만·스킨 가중치만 재임포트)는 구현했다. MX2c4는 메시 축소기를 기다린다. MX4b·MX4c(Details Clothing 콤보와 범주, Clothing 탭)는 구현했고 MX4a(에셋 창의 떠 있는 탭)는 Strata의 독 변경을 기다린다. MX5a(스킨 메시 미리보기, 두 창의 LOD 메뉴, 정적 메시 고정 LOD MXR17)와 MX5d(Preview Scene Settings 탭)는 구현했다. MX5r(렌더러 섹션)와 MX5b(섹션 고르기·강조·F)는 구현했고 렌더 묶음 575 push 뒤 빌드한다. MX6a(칠하기 순수 함수)는 구현했다.
+상태: **구현 중(개정 72)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트), MX2d3–MX2d5(툴바 재임포트, LOD 임포트, 스킨 메시의 형상만·스킨 가중치만 재임포트)는 구현했다. MX2c4는 메시 축소기를 기다린다. MX4b·MX4c(Details Clothing 콤보와 범주, Clothing 탭)는 구현했고 MX4a(에셋 창의 떠 있는 탭)는 Strata의 독 변경을 기다린다. MX5a(스킨 메시 미리보기, 두 창의 LOD 메뉴, 정적 메시 고정 LOD MXR17)와 MX5d(Preview Scene Settings 탭)는 구현했다. MX5r(렌더러 섹션)와 MX5b(섹션 고르기·강조·F)는 구현했고 렌더 묶음 575 push 뒤 빌드한다. MX6a(칠하기 순수 함수)는 구현했다.
 
 ## 장
 
@@ -50,6 +50,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 72 | 2026-12-25 | MX9c1 리뷰 반영(17.7절 2·3·4·8): `_5`처럼 번호뿐인 이름을 막고, 밑이름이 "None"인 소켓을 복제해도 빈 이름이 되지 않는다. 번호가 있는 이름의 복제는 늘 번호를 붙인다. 두 번 누르기의 이름 칸은 단추를 놓은 뒤에 연다. 화면이 같은 LOD를 다시 알려도 고치던 이름이 남는다 |
 | 71 | 2026-12-25 | MX9c1 구현(17.7절): 소켓 편집 명령, Skeleton Tree의 메뉴·"+" 단추·이름 칸·끌어 놓기, 트리와 viewport의 키. 이름을 고치는 중에 모델이 바뀌면 글을 버림, 닫힌 탭을 열어 이름 칸을 엶, 메시의 본이 아닌 부모의 소켓은 재임포트에서 남고 LOD 파일 더하기를 막지 않음 |
 | 70 | 2026-12-25 | MX9b 리뷰 반영(17.2절 MXD39 Ctrl, 17.5절 6·8·10·11): 고른 소켓은 로컬 축이 None이어도 마름모를 그림, 평가하지 않는 본의 소켓은 감춤, 빈 사각형은 고른 것을 그대로 둠, 고른 이름도 상한에 듦. MX9c를 둘로 나누고 세부를 정함(17.7절 소켓 편집, 17.8절 Details와 gizmo) |
 | 69 | 2026-12-25 | MX9b 구현, 세부를 정함(17.5절): 스킨 메시 viewport 도구가 천 칠하기 도구를 품음, 본 크기는 메시 에셋에(`boneDrawSize`), 표시 설정의 자리(MXD40), 소켓 거르기를 화면에도, 선과 이름의 상한 |

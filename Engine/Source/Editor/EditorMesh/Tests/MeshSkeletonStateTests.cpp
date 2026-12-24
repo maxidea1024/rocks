@@ -168,6 +168,12 @@ TEST(MeshSkeletonState_KeepsLodBones) {
         return bench.assets.AddSocket(value.sockets, "Hat", "tail");
     }));
     CHECK(bench.Take() == 1u && matches());
+
+    // 같은 본이면 알리지 않는다.
+    REQUIRE(bench.state.SetLodBones(required, weighted));
+    CHECK(bench.Take() == 0u && matches());
+    REQUIRE(bench.state.SetLodBones(weighted, weighted));
+    CHECK(bench.Take() == 1u && !entry("spine").required);
 }
 
 // 두 번 시작하거나 재료가 모자라면 오류다. 놓은 뒤에는 편집을 듣지 않고 마지막 모델이 남는다.

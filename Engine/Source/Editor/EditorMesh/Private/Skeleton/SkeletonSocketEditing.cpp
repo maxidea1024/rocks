@@ -163,19 +163,23 @@ bool SkeletonSocketEditing::ParentFits(const SkeletonItemRef& socket,
 }
 
 Result<Name> SkeletonSocketEditing::RootBone(SkeletonItemKind kind) const noexcept {
-    for (const uint32 root : args_.state->Model().Roots()) {
-        const SkeletonItemRef& ref = args_.state->Model().Items()[root].ref;
-        if (ref.kind == SkeletonItemKind::Bone && CanHold(kind, ref)) {
-            return Result<Name>::Success(ref.name);
+    // 항목은 메시의 본부터 있으므로 메시의 0번 본은 첫 항목이다. 스켈레톤의 번호는 number에 있다.
+    const Span<const SkeletonItem> items = args_.state->Model().Items();
+    for (usize index = 0; index < items.Size(); ++index) {
+        const SkeletonItem& item = items[index];
+        const bool first =
+            kind == SkeletonItemKind::MeshSocket ? index == 0 && item.inMesh : item.number == 0;
+        if (item.ref.kind == SkeletonItemKind::Bone && first) {
+            return Result<Name>::Success(item.ref.name);
         }
     }
 
     return Result<Name>::Failure(ErrorCode::NotFound);
 }
 
-Result<Name> SkeletonSocketEditing::FreeName(const SkeletonSocketSheet& sheet,
-                                             StringView base) const noexcept {
-    return FindFreeSocketName(allocator_, *Names(), base, NumberSeparator, true, sheet.Count(),
+Result<Name> SkeletonSocketEditing::FreeName(const SkeletonSocketSheet& sheet, StringView base,
+                                             bool tryBase) const noexcept {
+    return FindFreeSocketName(allocator_, *Names(), base, NumberSeparator, tryBase, sheet.Count(),
                               SocketNameUsed::CreateLambda(
                                   [&sheet](Name name) noexcept { return sheet.IsNameUsed(name); }));
 }
@@ -191,8 +195,9 @@ Result<Name> SkeletonSocketEditing::FreeName(const SkeletonSocketSheet& sheet,
         return Result<Name>::Failure(text.Error());
     }
 
-    // 번호가 있는 이름은 번호를 떼고 다시 센다("Grip_0" → "Grip_1").
-    return FreeName(sheet, SplitNameText(text.Value().View()).base);
+    // 번호가 있는 이름은 번호를 떼고 다시 센다("Grip_0" → "Grip_1"). 밑이름은 비어 있어도 쓰지
+    // 않는다: 복제한 것의 이름이 원래 것보다 앞서 보인다.
+    return FreeName(sheet, SplitNameText(text.Value().View()).base, false);
 }
 
 // ---- 고치기 ----
@@ -278,7 +283,7 @@ Result<void> SkeletonSocketEditing::Add() noexcept {
                         return Result<void>::Failure(base.Error());
                     }
 
-                    const auto name = FreeName(sheet, base.Value().View());
+                    const auto name = FreeName(sheet, base.Value().View(), true);
                     if (!name) {
                         return Result<void>::Failure(name.Error());
                     }

@@ -86,6 +86,16 @@ TEST(MeshSocketEditing_Duplicate) {
                                 "Grip_0", "Muzzle_1", "Muzzle_2"};
     CHECK(bench.Names(again));
 
+    // "None_1"은 쓸 수 있는 이름이고, 복제한 것도 빈 이름이 되지 않는다.
+    const uint32 last[] = {6};
+    REQUIRE(bench.editing->Rename(6, "None_1") && bench.Select(last));
+    REQUIRE(bench.editing->DuplicateSelected());
+    const StringView none[] = {"Muzzle", "Grip",     "Sight",  "Muzzle_0",
+                               "Grip_0", "Muzzle_1", "None_1", "None_0"};
+    CHECK(bench.Names(none));
+    REQUIRE(bench.Undo() && bench.Undo());
+    CHECK(bench.Names(again));
+
     bench.records = bench.UndoCount();
     REQUIRE(bench.Undo());
     CHECK(bench.Names(names) && bench.Selected({}));
@@ -120,12 +130,14 @@ TEST(MeshSocketEditing_Rename) {
     CHECK(bench.Names(names) && bench.Selected(grip));
 
     CHECK(NameError(bench, Grip, "   ", "Sockets must have a name!"));
-    CHECK(NameError(bench, Grip, "none", "\"None\" cannot be used as a name."));
+    CHECK(NameError(bench, Grip, "none", "\"none\" cannot be used as a name."));
+    // 번호뿐인 글도 빈 이름이 된다.
+    CHECK(NameError(bench, Grip, " _5 ", "\"_5\" cannot be used as a name."));
     CHECK(NameError(bench, Grip, "mUZZLE", "Socket name in use!"));
     Text error;
     CHECK(bench.editing->ValidateName(Grip, "HANDLE", error) &&
           bench.editing->ValidateName(Grip, "NeverUsedBefore", error));
-    for (const StringView bad : {"", "None", "sight"}) {
+    for (const StringView bad : {"", "None", "_5", "sight"}) {
         CHECK(bench.editing->Rename(Grip, bad).Error() == ErrorCode::InvalidArgument);
     }
 

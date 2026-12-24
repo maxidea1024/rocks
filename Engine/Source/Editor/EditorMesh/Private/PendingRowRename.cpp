@@ -60,7 +60,18 @@ void PendingRowRename::Cancel() noexcept {
 }
 
 void PendingRowRename::Run() noexcept {
-    if (!list_) {
+    ui::Application* const application = list_ ? ui::Application::Find(*list_) : nullptr;
+    if (application == nullptr) {
+        Cancel();
+        return;
+    }
+
+    if (application->IsDragging(user_)) {
+        Cancel();
+        return;
+    }
+
+    if (application->HasAnyPointerCapture()) {
         return;
     }
 
@@ -78,11 +89,9 @@ void PendingRowRename::Run() noexcept {
     const SharedPtr<ui::ListView> list = Move(list_);
     const uint32 user = user_;
     Cancel();
-    if (ui::Application* application = ui::Application::Find(*list); application != nullptr) {
-        if (auto focused = application->SetFocus(user, *list, ui::FocusCause::Direct); !focused) {
-            Log::Warning(LogEditorMesh, "A list could not take the focus: {Error}",
-                         ErrorCodeName(focused.Error()));
-        }
+    if (auto focused = application->SetFocus(user, *list, ui::FocusCause::Direct); !focused) {
+        Log::Warning(LogEditorMesh, "A list could not take the focus: {Error}",
+                     ErrorCodeName(focused.Error()));
     }
 
     editor->EnterEditingMode(user);

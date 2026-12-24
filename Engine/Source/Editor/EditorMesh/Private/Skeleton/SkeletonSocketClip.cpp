@@ -88,11 +88,12 @@ bool ReadNumbers(const JsonValue& object, StringView key, double (&out)[AxisCoun
     return true;
 }
 
-// 빈 이름과 "None"은 소켓이나 본의 이름이 될 수 없다.
+// 빈 이름과 "None", 앞뒤에 빈칸이 있는 이름은 소켓이나 본의 이름이 될 수 없다.
 Result<void> ReadName(const JsonValue& object, StringView key, NamePool& names,
                       Name& out) noexcept {
     const JsonValue value = object.Find(key);
-    if (!value.IsString() || value.GetString().IsEmpty()) {
+    if (!value.IsString() || value.GetString().IsEmpty() ||
+        value.GetString().TrimAscii() != value.GetString()) {
         return Corrupt();
     }
 

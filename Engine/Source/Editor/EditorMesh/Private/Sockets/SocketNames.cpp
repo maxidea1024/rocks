@@ -16,8 +16,6 @@ namespace {
 constexpr TextLiteral NameEmptyText =
     Loc("MeshEditor.Sockets.NameEmpty", "Sockets must have a name!");
 constexpr TextLiteral NameUsedText = Loc("MeshEditor.Sockets.NameUsed", "Socket name in use!");
-constexpr TextLiteral NameNoneText =
-    Loc("MeshEditor.Sockets.NameNone", "\"None\" cannot be used as a name.");
 constexpr TextLiteral EditFailedText =
     Loc("MeshEditor.Sockets.EditFailed", "The sockets could not be changed.");
 constexpr TextLiteral CopyFailedText =
@@ -41,8 +39,9 @@ Result<Name> FindFreeSocketName(Allocator& allocator, NamePool& names, StringVie
                                 StringView separator, bool tryBase, usize usedCount,
                                 const SocketNameUsed& used) noexcept {
     if (tryBase) {
+        // 번호를 뗀 밑이름이 "None"이면 그대로는 빈 이름이다. 번호를 붙이면 쓸 수 있다.
         auto name = names.TryIntern(base);
-        if (!name || !used.Execute(name.Value())) {
+        if (!name || (!name.Value().IsNone() && !used.Execute(name.Value()))) {
             return name;
         }
     }
@@ -72,7 +71,7 @@ bool ValidateSocketName(NamePool* names, StringView text, const SocketNameUsed& 
     }
 
     if (IsNoneName(name)) {
-        error = Text(NameNoneText);
+        error = NoneNameText(name);
         return false;
     }
 

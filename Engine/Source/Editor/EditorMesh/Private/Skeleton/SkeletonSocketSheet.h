@@ -89,7 +89,8 @@ Optional<Transform3d> FindReferencePlace(const BoneHierarchy& bones,
                                          Span<const VirtualBone> virtualBones, Name name) noexcept;
 
 // kind의 에셋의 기준 자세에서, socket을 본 parent에 붙여도 제자리에 있게 상대 변환을 바꾼다. 부모
-// 이름은 바꾸지 않는다. 두 본 가운데 하나가 에셋에 없으면 아무것도 하지 않는다(UE SetSocketParent).
+// 이름은 바꾸지 않는다. 두 본 가운데 하나가 에셋에 없으면 Warning을 남기고 그대로 둔다(UE
+// SetSocketParent도 그대로 둔다).
 // 오류: 에셋 읽기의 오류.
 Result<void> KeepSocketPlace(EditDocument& document, ObjectHandle mesh, SkeletonItemKind kind,
                              Name parent, BoneSocket& socket) noexcept;

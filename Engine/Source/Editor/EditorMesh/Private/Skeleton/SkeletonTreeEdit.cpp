@@ -296,7 +296,10 @@ void SkeletonTree::HandleSocketsPicked() noexcept {
 
     for (const SkeletonItemRef& picked : State().Selection().Items()) {
         const uint32 item = State().Model().Find(picked);
-        if (item != NoSkeletonItem && !filter_.IsVisible(item)) {
+        // 소켓 거르기에 걸러진 것은 찾는 글을 비워도 보이지 않는다.
+        if (item != NoSkeletonItem && !filter_.IsVisible(item) &&
+            (!picked.IsSocket() ||
+             PassesSocketFilter(State().Model().Items()[item], State().SocketFilter()))) {
             ClearSearch();
             RevealPicked();
             ShowPicked();

@@ -22,8 +22,6 @@ constexpr TextLiteral ClothRebuildMasksToolTipText =
         "those parameter masks to the new mesh.");
 constexpr TextLiteral ClothNameEmptyText =
     Loc("MeshEditor.Clothing.Data.NameEmpty", "Clothing data must have a name.");
-constexpr TextLiteral ClothNameNoneText =
-    Loc("MeshEditor.Clothing.Data.NameNone", "\"None\" cannot be used as a name.");
 
 } // namespace
 
@@ -45,7 +43,7 @@ bool ClothDataList::ValidateName(StringView text, Text& error) const noexcept {
     }
 
     if (IsNoneName(name)) {
-        error = Text(ClothNameNoneText);
+        error = NoneNameText(name);
         return false;
     }
 

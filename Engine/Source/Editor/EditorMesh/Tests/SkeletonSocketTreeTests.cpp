@@ -127,21 +127,40 @@ TEST(SkeletonSocketTree_Rename) {
     bench.FinishName("Other", input::Key::Escape);
     CHECK(bench.Socket(OnSkeleton, "Spine") != nullptr && !bench.Tree().IsEditingName());
 
-    // 두 번 누르기다.
+    // 두 번 누르기다. 둘째 누름을 오래 쥐고 있어도 놓은 뒤에 열린다.
     const Vec2 at = TreeBench::CenterOf(*bench.Socket(OnSkeleton, "Spine")->Editor());
-    for (const uint8 count : {uint8(1), uint8(2)}) {
-        for (const auto type : {ui::PointerEventType::Down, ui::PointerEventType::Up}) {
-            CHECK(bench.app.RoutePointer({.type = type,
-                                          .position = at,
-                                          .button = input::MouseButton::Left,
-                                          .clickCount = count}));
-        }
+    const auto route = [&](ui::PointerEventType type, uint8 count) noexcept {
+        CHECK(bench.app.RoutePointer({.type = type,
+                                      .position = at,
+                                      .button = input::MouseButton::Left,
+                                      .clickCount = count}));
+    };
+    route(ui::PointerEventType::Down, 1);
+    route(ui::PointerEventType::Up, 1);
+    route(ui::PointerEventType::Down, 2);
+    WarningCapture capture;
+    for (uint32 frame = 0; frame < 10; ++frame) {
+        bench.Frames();
     }
 
+    CHECK(!bench.Tree().IsEditingName() && capture.Take() == 0u);
+    route(ui::PointerEventType::Up, 2);
     bench.Frames();
     REQUIRE(bench.IsRenaming(OnSkeleton, "Spine"));
     bench.Press(input::Key::Enter);
     CHECK(bench.assets.scene.bodyDoc->History().UndoCount() == records);
+
+    // 화면이 같은 LOD를 다시 알려도 고치던 글은 남는다.
+    const Name lodBones[] = {bench.assets.scene.Intern("root")};
+    REQUIRE(bench.State().SetLodBones(lodBones, lodBones));
+    bench.Frames();
+    bench.Press(input::Key::F2);
+    REQUIRE(bench.IsRenaming(OnSkeleton, "Spine"));
+    bench.Type("Kept");
+    REQUIRE(bench.State().SetLodBones(lodBones, lodBones));
+    bench.Frames();
+    CHECK(bench.IsRenaming(OnSkeleton, "Spine"));
+    bench.Press(input::Key::Escape);
 
     // 고치는 동안 소켓이 없어지면 고치던 글을 버린다.
     bench.Press(input::Key::F2);
@@ -176,6 +195,12 @@ TEST(SkeletonSocketTree_ClearsTheSearch) {
     CHECK(bench.Tree().SearchText().IsEmpty() &&
           bench.Panel().Search()->Box()->Editor().GetText().IsEmpty() &&
           bench.IsPicked(OnSkeleton, "Hat") && bench.Socket(OnSkeleton, "Hat") != nullptr);
+
+    // 소켓 거르기에 걸러진 소켓이면 찾는 글을 비워도 보이지 않으므로 그대로 둔다.
+    bench.Search("root");
+    bench.State().SetSocketFilter(editor::SkeletonSocketFilter::Mesh);
+    REQUIRE(bench.tools.Editing()->Rename(bench.assets.Ref(OnSkeleton, "Back"), "Rear"));
+    CHECK(bench.Tree().SearchText() == StringView("root") && bench.IsPicked(OnSkeleton, "Rear"));
 
     // 고르지 않았으면 더할 수 없다.
     bench.State().Selection().Clear();

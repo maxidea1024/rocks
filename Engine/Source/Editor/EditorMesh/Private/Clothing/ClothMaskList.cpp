@@ -24,8 +24,6 @@ constexpr TextLiteral MaskNameColumnText = Loc("MeshEditor.Clothing.Masks.Name",
 constexpr TextLiteral MaskTargetColumnText = Loc("MeshEditor.Clothing.Masks.Target", "Target");
 constexpr TextLiteral MaskNameEmptyText =
     Loc("MeshEditor.Clothing.Masks.NameEmpty", "A mask must have a name.");
-constexpr TextLiteral MaskNameNoneText =
-    Loc("MeshEditor.Clothing.Masks.NameNone", "\"None\" cannot be used as a name.");
 constexpr TextLiteral MaskSetTargetText = Loc("MeshEditor.Clothing.Masks.SetTarget", "Set Target");
 constexpr TextLiteral MaskSetTargetToolTipText =
     Loc("MeshEditor.Clothing.Masks.SetTargetToolTip", "Choose the target for this mask");
@@ -109,7 +107,7 @@ bool ClothMaskList::ValidateName(StringView text, Text& error) const noexcept {
     }
 
     if (IsNoneName(text)) {
-        error = Text(MaskNameNoneText);
+        error = NoneNameText(text);
         return false;
     }
 

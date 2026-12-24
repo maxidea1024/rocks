@@ -17,7 +17,8 @@ namespace rocks::editor {
 // 목록 행의 이름 칸을 여는 일이다(Docs/Design/MeshEditor 16.5절 10). 막 만든 행은 다음 배치 때
 // 생기므로 프레임마다 행을 찾아 열고, 몇 프레임이 지나도 없으면 Warning을 남기고 그만둔다. 열기
 // 전에 초점을 목록으로 옮긴다: 이름 칸은 끝날 때 초점을 앞 요소로 돌려주므로 F2·Delete가 그 항목에
-// 이어진다. 목록 요소가 값으로 갖는다. UI 스레드 전용이다.
+// 이어진다. 두 번 누르기로 부르면 단추가 아직 눌려 있고, 그동안에는 이름 칸을 열 수 없다. 단추를
+// 놓을 때까지 기다리고 끌기가 되면 그만둔다. 목록 요소가 값으로 갖는다. UI 스레드 전용이다.
 //
 // 사용 예:
 //   rename_(PendingRowRename::FindEditor::CreateLambda([this](uint32 row) noexcept {

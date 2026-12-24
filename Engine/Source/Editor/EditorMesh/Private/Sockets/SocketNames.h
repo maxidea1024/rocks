@@ -27,7 +27,8 @@ Text SocketEditFailedText() noexcept;
 // 소켓을 클립보드에 쓰지 못했을 때의 알림 글이다.
 Text SocketCopyFailedText() noexcept;
 
-// base 뒤에 separator와 0부터의 번호를 붙여 비어 있는 첫 이름을 찾는다. tryBase면 base부터 본다.
+// base 뒤에 separator와 0부터의 번호를 붙여 비어 있는 첫 이름을 찾는다. tryBase면 base부터 본다(빈
+// 이름이 되는 base는 건너뛴다).
 // usedCount는 쓰는 이름 수의 상한이다. 오류: 이름 풀·할당의 오류.
 //
 // 사용 예:

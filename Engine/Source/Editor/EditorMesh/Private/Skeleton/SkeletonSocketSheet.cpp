@@ -4,10 +4,13 @@
 
 #include "SkeletonSocketSheet.h"
 
+#include "../EditorMeshLog.h"
+
 #include <Animation/BoneHierarchy.h>
 #include <Animation/Skeleton.generated.h>
 #include <Base/InitializerList.h>
 #include <Core/Delegate.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/RecordedEdit.h>
@@ -226,6 +229,8 @@ Result<void> KeepSocketPlace(EditDocument& document, ObjectHandle mesh, Skeleton
             const auto from = FindReferencePlace(bones, virtualBones, socket.boneName);
             const auto to = FindReferencePlace(bones, virtualBones, parent);
             if (!from.HasValue() || !to.HasValue()) {
+                Log::Warning(LogEditorMesh, "A socket could not keep its place because its old or "
+                                            "new parent has no reference pose");
                 return Result<void>::Success();
             }
 

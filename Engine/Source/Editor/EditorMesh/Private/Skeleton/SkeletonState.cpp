@@ -15,6 +15,25 @@
 
 namespace rocks::editor {
 
+namespace skeleton_state_file {
+
+namespace {
+
+bool IsSameNames(Span<const Name> left, Span<const Name> right) noexcept {
+    bool same = left.Size() == right.Size();
+    for (usize index = 0; same && index < left.Size(); ++index) {
+        same = left[index] == right[index];
+    }
+
+    return same;
+}
+
+} // namespace
+
+} // namespace skeleton_state_file
+
+using namespace skeleton_state_file;
+
 SkeletonState::SkeletonState(Allocator& allocator) noexcept
     : allocator_(allocator), model_(allocator), selection_(allocator), requiredBones_(allocator),
       weightedBones_(allocator), modelChanged_(allocator) {
@@ -63,6 +82,12 @@ void SkeletonState::Release() noexcept {
 
 Result<void> SkeletonState::SetLodBones(Span<const Name> required,
                                         Span<const Name> weighted) noexcept {
+    // 화면은 LOD의 본이 그대로여도 알린다. 그때 다시 알리면 고치던 이름을 버리게 된다.
+    if (hasLodBones_ && IsSameNames(requiredBones_.View(), required) &&
+        IsSameNames(weightedBones_.View(), weighted)) {
+        return Result<void>::Success();
+    }
+
     Array<Name> nextRequired(allocator_);
     Array<Name> nextWeighted(allocator_);
     if (auto copied = nextRequired.TryAppend(required); !copied) {

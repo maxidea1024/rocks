@@ -515,7 +515,7 @@ TEST(MeshClothingPanel_RenameInPlace) {
     bench.Key(input::Key::Backspace);
     CHECK(maskBox.HasError() && ShowsAs(maskBox.ErrorText(), "A mask must have a name."));
     bench.Type("none");
-    CHECK(maskBox.HasError() && ShowsAs(maskBox.ErrorText(), "\"None\" cannot be used as a name."));
+    CHECK(maskBox.HasError() && ShowsAs(maskBox.ErrorText(), "\"none\" cannot be used as a name."));
     maskBox.Editor().SelectAllText();
     bench.Type("Hem");
     bench.Key(input::Key::Enter);
