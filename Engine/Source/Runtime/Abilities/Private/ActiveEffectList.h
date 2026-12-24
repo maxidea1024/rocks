@@ -1,0 +1,205 @@
+#pragma once
+
+#include "ActiveEffect.h"
+#include "EffectScheduleKind.h"
+#include "EffectSpecState.h"
+
+#include <Abilities/AbilityEffectApplied.h>
+#include <Abilities/AbilityEffectEvent.h>
+#include <Abilities/AbilityEffectEventKind.h>
+#include <Abilities/AbilityEffectHandle.h>
+#include <Abilities/AbilityEffectRemoval.h>
+#include <Base/NumericLimits.h>
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/Text/Name.h>
+#include <Tags/TagId.h>
+#include <Tags/TagIdSet.h>
+#include <World/WorldTypes.h>
+
+namespace rocks::detail {
+
+class AbilitySystemState;
+struct AbilityWorldState;
+
+// 컴포넌트에 붙어 있는 효과의 목록이다(UE FActiveGameplayEffectsContainer — Docs/Design/Abilities
+// 4장). 게임 코드를 부르는 동안에는 지운 효과를 표시만 하고, 바깥의 일이 끝날 때 비운다(ABD7).
+// 표시한 효과는 어떤 조회에도 나오지 않는다.
+//
+// 스레드: World의 게임 스레드 전용이다.
+class ROCKS_ABILITIES_API ActiveEffectList {
+public:
+    // 모두 빼라는 수다.
+    static constexpr uint32 AllStacks = NumericLimits<uint32>::Max();
+
+    // world는 AbilityWorldSubsystem의 상태다. null이면 효과를 적용하지 못한다.
+    ActiveEffectList(AbilitySystemState& owner, const SharedPtr<AbilityWorldState>& world,
+                     Allocator& allocator) noexcept;
+    ~ActiveEffectList();
+
+    ActiveEffectList(const ActiveEffectList&) = delete;
+    ActiveEffectList& operator=(const ActiveEffectList&) = delete;
+
+    // --- 적용 ---
+
+    // original을 베껴 적용한다. 거절은 오류가 아니다. 오류: 떠나는 컴포넌트거나 world가 없으면
+    // NotReady, 수치를 세는 가운데면 Busy, 태그 사전이 다르면 InvalidArgument, 태그 사전이 없는
+    // World에 태그를 주면 Unsupported, 태그의 수가 넘치면 Overflow, 할당 실패. 그때는 이 효과가 한
+    // 일이 없다.
+    Result<AbilityEffectApplied> Apply(const EffectSpecState& original) noexcept;
+
+    // stacks만큼 뺀다. 남은 것이 없으면 지운다. 오류: 없는 효과면 NotFound, 0이면 InvalidArgument,
+    // 수치를 세는 가운데면 Busy.
+    Result<void> Remove(uint64 serial, uint32 stacks) noexcept;
+
+    // --- 붙은 효과 고치기 ---
+
+    // 시작부터의 기간을 정한다. 지난 시각이 되면 다음 처리에서 끝난다. 오류: 없는 효과면 NotFound,
+    // 끝이 없는 효과면 Unsupported.
+    Result<void> SetDuration(uint64 serial, double seconds) noexcept;
+
+    // 크기를 새 레벨로 다시 센다. 기간과 주기는 그대로다. 오류(그대로): NotFound, 크기를 셈하지
+    // 못하면 InvalidArgument, 수치를 세는 가운데면 Busy, 할당 실패.
+    Result<void> SetLevel(uint64 serial, float level) noexcept;
+    Result<void> SetCallerValue(uint64 serial, tags::TagId tag, Name name, float value) noexcept;
+
+    // 준 것을 거두거나 다시 준다. 태그 조건(5장)이 부른다. 오류: NotFound, 수치를 세는 가운데면
+    // Busy, 할당 실패(다시 주지 못하면 억제된 채다).
+    Result<void> SetInhibited(uint64 serial, bool inhibited) noexcept;
+
+    // --- 조회 ---
+
+    // 지웠거나 없는 효과면 null이다. 다음에 게임 코드를 부를 때까지 쓴다.
+    const ActiveEffect* Find(uint64 serial) const noexcept;
+
+    AbilityEffectHandle HandleOf(const ActiveEffect& effect) const noexcept;
+
+    // 붙은 순서로 visit(effect)를 부른다. 반환이 실패면 멈추고 그것을 돌려준다.
+    template <class Visit>
+    Result<void> ForEach(const Visit& visit) const noexcept {
+        for (const UniquePtr<ActiveEffect>& effect : effects_) {
+            if (effect->removed) {
+                continue;
+            }
+
+            if (auto visited = visit(static_cast<const ActiveEffect&>(*effect)); !visited) {
+                return visited;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 능력 체계의 지금(초)이다. 일정의 일을 하는 동안에는 그 일의 시각이다.
+    double Now() const noexcept;
+
+    // --- 안쪽 ---
+
+    // 일정의 일을 한다. AbilityWorldSubsystem이 부른다.
+    void RunDue(uint64 serial, EffectScheduleKind kind) noexcept;
+
+    // 대상에 묶음이 붙었다. 그 수치가 없어 셈하지 못했던 변경을 붙인다. 반환: 붙인 것이 있는지다.
+    bool OnAttributesAppeared() noexcept;
+
+    // 받은 태그가 바뀌었다. 변경의 태그 조건을 다시 본다.
+    void RefreshConditions(const tags::TagIdSet& owned) noexcept;
+
+    uint32 RemapHandles(ActorRegenerationRemap remap, void* user) noexcept;
+
+    // 컴포넌트가 World를 떠난다. 효과마다 ComponentLeft로 알린다. 변경은 합산에 남긴다(4.5절).
+    void Close() noexcept;
+
+private:
+    // 붙이기 전에 셈한 시간이다.
+    struct Timing {
+        double duration = 0.0;
+        double fullDuration = 0.0;
+        double period = 0.0;
+        // 지금부터 다시 센다. 거짓이면 시작과 기간을 그대로 둔다.
+        bool restarts = true;
+    };
+
+    struct Slots {
+        uint32 expiry = EffectSchedule::NoSlot;
+        uint32 period = EffectSchedule::NoSlot;
+    };
+
+    // 있는 동안 목록에서 지우지 않는다. 바깥의 것이 사라질 때 표시한 효과를 비운다.
+    class [[nodiscard]] Lock {
+    public:
+        explicit Lock(ActiveEffectList& list) noexcept;
+        ~Lock();
+
+        Lock(const Lock&) = delete;
+        Lock& operator=(const Lock&) = delete;
+
+    private:
+        ActiveEffectList& list_;
+        SharedPtr<AbilitySystemState> hold_;
+    };
+
+    // spec은 이 적용만 쓴다.
+    Result<AbilityEffectApplied> ApplyOwned(const SharedPtr<EffectSpecState>& spec) noexcept;
+    Result<AbilityEffectApplied> ApplyInstant(const SharedPtr<EffectSpecState>& spec) noexcept;
+    Result<AbilityEffectApplied> Attach(const SharedPtr<EffectSpecState>& spec) noexcept;
+    // 새로 붙이거나 found에 쌓는다. 쌓을 수는 spec에 있다.
+    Result<AbilityEffectApplied> AttachStacks(const SharedPtr<EffectSpecState>& spec,
+                                              ActiveEffect* found) noexcept;
+    void ApplyOverflow(const EffectSpecState& spec) noexcept;
+    // 같은 효과가 붙어 있어 쌓을 자리다. 없으면 null이다.
+    ActiveEffect* FindStack(const EffectSpecState& spec) noexcept;
+    // 기간과 주기를 셈한다. 오류: InvalidArgument(까닭은 로그에 있다).
+    Result<Timing> CalculateTiming(const EffectSpecState& spec,
+                                   const ActiveEffect* found) const noexcept;
+    // spec에 필요한 일정의 자리다. effect에 이미 있는 자리는 그대로 쓴다. 오류: 할당 실패. 그때는
+    // 새로 만든 자리가 없다.
+    Result<Slots> MakeSlots(const ActiveEffect& effect, const EffectSpecState& spec) noexcept;
+    // slots 가운데 effect의 것이 아닌 것을 버린다.
+    void DropNewSlots(const ActiveEffect& effect, const Slots& slots) noexcept;
+    void ReleaseSlots(ActiveEffect& effect) noexcept;
+    void StartTimers(ActiveEffect& effect, const Slots& slots, const Timing& timing,
+                     bool isNew) noexcept;
+
+    ActiveEffect* FindMutable(uint64 serial) noexcept;
+    // 쌓인 수를 바꾸고 알린다.
+    void ChangeStacks(ActiveEffect& effect, uint32 stacks) noexcept;
+    void RestartDuration(ActiveEffect& effect) noexcept;
+    void RestartPeriod(ActiveEffect& effect) noexcept;
+    void RemoveAll(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
+    void RunPeriod(ActiveEffect& effect) noexcept;
+    void Expire(ActiveEffect& effect) noexcept;
+    // 고친 적용 값으로 크기를 다시 셈해 넣는다. 오류면 앞의 크기 그대로다.
+    Result<void> ApplyChange(ActiveEffect& effect) noexcept;
+
+    // 주기 효과를 한 번 실행한다. 크기를 셈하지 못하면 건너뛴다.
+    void ExecutePeriodic(ActiveEffect& effect) noexcept;
+    // 셈한 변경을 바탕값에 하고 Executed를 알린다(4.2절).
+    void Execute(const SharedPtr<EffectSpecState>& spec,
+                 const AbilityEffectHandle& effect) noexcept;
+
+    // 바뀐 태그와 수치를 다시 세고 알린다. 실패하면 Error를 남기고 다음에 다시 센다.
+    void Settle() noexcept;
+    // 붙은 효과의 일을 알린다. 이미 지운 효과면 Removed만 알린다.
+    void Raise(AbilityEffectEventKind kind, const ActiveEffect& effect) noexcept;
+    void RaiseStacks(const ActiveEffect& effect, uint32 oldStacks) noexcept;
+    // 대상과 원본에 적용을 알린다. effect가 null이면 즉시 효과다.
+    void RaiseApplied(const SharedPtr<EffectSpecState>& spec, const ActiveEffect* effect) noexcept;
+    AbilityEffectEvent MakeEvent(AbilityEffectEventKind kind, const EffectSpecState& spec,
+                                 const ActiveEffect* effect) const noexcept;
+    void Sweep() noexcept;
+
+    AbilitySystemState& owner_;
+    SharedPtr<AbilityWorldState> world_;
+    Allocator* allocator_;
+    // 붙은 순서다.
+    Array<UniquePtr<ActiveEffect>> effects_;
+    uint64 nextSerial_ = 1;
+    uint32 locks_ = 0;
+    bool closing_ = false;
+};
+
+} // namespace rocks::detail

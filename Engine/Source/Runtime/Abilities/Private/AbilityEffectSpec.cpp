@@ -9,7 +9,7 @@
 
 namespace rocks {
 
-AbilityEffectSpec::AbilityEffectSpec(UniquePtr<detail::EffectSpecState>&& state,
+AbilityEffectSpec::AbilityEffectSpec(SharedPtr<detail::EffectSpecState>&& state,
                                      Allocator& allocator) noexcept
     : state_(Move(state)), allocator_(&allocator) {
 }

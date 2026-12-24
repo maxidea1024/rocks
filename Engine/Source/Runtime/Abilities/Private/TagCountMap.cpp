@@ -53,6 +53,8 @@ Result<void> TagCountMap::TryAdd(tags::TagId tag, TagGrant grant, uint32 count) 
 
     if (auto added = owned_.TryAdd(tag); !added) {
         return Result<void>::Failure(added.Error());
+    } else if (added.Value()) {
+        ++revision_;
     }
 
     GrantOf(*entries_.Find(tag.value), grant) += count;
@@ -81,6 +83,7 @@ uint32 TagCountMap::Remove(tags::TagId tag, TagGrant grant, uint32 count) noexce
     granted -= removed;
     if (own->loose == 0 && own->effect == 0) {
         (void)owned_.Remove(tag);
+        ++revision_;
     }
 
     for (tags::TagId at = tag; at.IsValid(); at = Dictionary().Parent(at)) {

@@ -53,4 +53,15 @@ void TestVitalsSet::OnCurrentChanged(const AttributeKey& attribute, float old, f
     }
 }
 
+bool TestVitalsSet::CanExecute(AttributeExecution& execution) noexcept {
+    return allowHook == nullptr || allowHook(*this, execution);
+}
+
+void TestVitalsSet::OnEffectExecuted(const AttributeExecution& execution) noexcept {
+    ++executions;
+    if (executedHook != nullptr) {
+        executedHook(*this, execution);
+    }
+}
+
 } // namespace rocks::abilities_fixture

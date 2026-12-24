@@ -5,6 +5,9 @@
 #include "AttributeSetRecord.h"
 #include "AttributeSolver.h"
 
+#include <Abilities/AttributeCause.h>
+#include <Abilities/AttributeChange.h>
+#include <Abilities/AttributeExecution.h>
 #include <Abilities/AttributeInitial.h>
 #include <Abilities/AttributeKey.h>
 #include <Abilities/AttributeOp.h>
@@ -67,11 +70,23 @@ public:
 
     // --- 살아 있는 변경 ---
 
-    // 아래 셋은 수치를 dirty로 적기만 한다. 여럿을 바꾼 뒤 Settle을 한 번 부른다.
+    // 효과의 변경 하나를 바탕값에 한다(4.2절): CanExecute → ClampBase → 쓰기 → OnEffectExecuted.
+    // 수치가 없거나 hook이 막았거나 쓰지 못하면 거짓이다. 막은 것이 아니면 까닭은 로그에 있다. 함께
+    // 다시 센 다른 컴포넌트를 others 뒤에 더한다. 효과의 변경을 모두 한 뒤에 FlushWith를 부른다.
+    bool Execute(AttributeExecution& execution, const AttributeCause& cause,
+                 Array<SharedPtr<AbilitySystemState>>& others) noexcept;
+
+    // 이 컴포넌트와 함께 다시 센 others의 알림을 보낸다.
+    void FlushWith(const Array<SharedPtr<AbilitySystemState>>& others) noexcept;
+
+    // 아래 넷은 수치를 dirty로 적기만 한다. 여럿을 바꾼 뒤 Settle을 한 번 부른다.
+    // before는 AttributeAggregate::Add와 같다.
     Result<uint64> AddContribution(AttributeNode& node,
-                                   const AttributeAggregate::Contribution& contribution) noexcept;
+                                   const AttributeAggregate::Contribution& contribution,
+                                   uint64 before = 0) noexcept;
     void RemoveContribution(AttributeNode& node, uint64 id) noexcept;
     void UpdateContribution(AttributeNode& node, uint64 id, float magnitude, bool active) noexcept;
+    void SetContributionActive(AttributeNode& node, uint64 id, bool active) noexcept;
 
     // dirty 수치와 거기서 이어지는 것을 다시 세고 알림을 보낸다. 오류: 할당 실패(다음에 다시
     // 센다), 다시 세는 가운데면 Busy.
@@ -93,8 +108,8 @@ public:
     Result<void> DescribeAttribute(const AttributeNode& node,
                                    StringBuilderBase& out) const noexcept;
 
-    // 지금 값이 바뀐 다음 수치다. 없으면 null이다. old에 앞에 알린 값을 둔다.
-    AttributeNode* PopChanged(float& old) noexcept;
+    // 지금 값이 바뀐 다음 수치다. 없으면 null이다. change에 알릴 것을 적는다.
+    AttributeNode* PopChanged(AttributeChange& change) noexcept;
     // 묶음의 OnCurrentChanged를 부른다.
     void NotifyCurrentChanged(AttributeNode& node, float old, float now) noexcept;
 
@@ -115,10 +130,11 @@ private:
     bool ClampInitial(const AttributeSetRecord& set) noexcept;
     // ClampBase가 유한하지 않은 값을 돌려줬다고 알린다.
     void ReportClampBase(const AttributeNode& node) const noexcept;
-    Result<void> WriteBase(AttributeNode& node, float value,
+    // cause는 바꾸는 효과다. 코드가 바꾸면 null이다.
+    Result<void> WriteBase(AttributeNode& node, float value, const AttributeCause* cause,
                            Array<SharedPtr<AbilitySystemState>>& others) noexcept;
-    // 이 컴포넌트와 함께 다시 센 others의 알림을 보낸다.
-    void FlushWith(const Array<SharedPtr<AbilitySystemState>>& others) noexcept;
+    // 바탕값을 바꿀 hook이 너무 깊으면 Error를 남기고 거짓이다.
+    bool CheckHookDepth(const AttributeNode& node) const noexcept;
     void DetachFields(const AttributeSetRecord& set) noexcept;
     void ReleaseObject(const AttributeSetRecord& set) noexcept;
     Result<void> SolveDirty(Array<SharedPtr<AbilitySystemState>>& others) noexcept;

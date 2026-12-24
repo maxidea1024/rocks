@@ -279,22 +279,31 @@ TEST(AbilityEffectSpec_StacksScaleByOperation) {
     add(AttributeOp::Divide, 1.25f);
     add(AttributeOp::MultiplyCompound, 2.0f);
     add(AttributeOp::Override, 2.0f);
+    AbilityLogs logs;
     AbilityEffectSpec spec = scene.Spec();
+    REQUIRE(spec.SetStackCount(3));
     REQUIRE(scene.Calculate(spec));
     const EffectSpecState& state = EffectSpecAccess::State(spec);
-    CHECK(state.StackedMagnitude(0, 3).Value() == 6.0f);
-    CHECK(state.StackedMagnitude(1, 3).Value() == 6.0f);
-    CHECK(state.StackedMagnitude(2, 3).Value() == 1.75f);
-    CHECK(state.StackedMagnitude(3, 3).Value() == 1.75f);
-    CHECK(state.StackedMagnitude(4, 3).Value() == 8.0f);
-    CHECK(state.StackedMagnitude(5, 3).Value() == 2.0f);
+    CHECK(state.Modifiers()[0].stacked == 6.0f);
+    CHECK(state.Modifiers()[1].stacked == 6.0f);
+    CHECK(state.Modifiers()[2].stacked == 1.75f);
+    CHECK(state.Modifiers()[3].stacked == 1.75f);
+    CHECK(state.Modifiers()[4].stacked == 8.0f);
+    CHECK(state.Modifiers()[5].stacked == 2.0f);
+    CHECK(state.Modifiers()[0].magnitude == 2.0f);
 
     scene.assets.Edit(scene.effect).scaleByStacks = false;
     AbilityEffectSpec flat = scene.Spec();
+    REQUIRE(flat.SetStackCount(3));
     REQUIRE(scene.Calculate(flat));
-    CHECK(EffectSpecAccess::State(flat).StackedMagnitude(0, 3).Value() == 2.0f);
-    // ×2를 200번 겹치면 실수에 담지 못한다.
-    CHECK(state.StackedMagnitude(4, 200).Error() == ErrorCode::InvalidArgument);
+    CHECK(EffectSpecAccess::State(flat).Modifiers()[0].stacked == 2.0f);
+    CHECK(logs.Took(0));
+
+    // ×2를 200번 겹치면 실수에 담지 못한다. 앞에 셈한 것은 그대로다.
+    REQUIRE(spec.SetStackCount(200));
+    CHECK(scene.Calculate(spec).Error() == ErrorCode::InvalidArgument);
+    CHECK(state.Modifiers()[4].stacked == 8.0f);
+    CHECK(logs.Took(1, 0, "not finite"));
 }
 
 TEST(AbilityEffectSpec_CapturesTagsOfBothSides) {

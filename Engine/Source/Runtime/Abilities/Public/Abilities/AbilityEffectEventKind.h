@@ -1,0 +1,25 @@
+#pragma once
+
+#include <Base/Types.h>
+
+namespace rocks {
+
+// 효과에 일어난 일이다(Docs/Design/Abilities 4.7절).
+enum class AbilityEffectEventKind : uint8 {
+    // 이 컴포넌트에 붙거나 쌓였다. 즉시 효과면 실행이 끝났다.
+    Applied,
+    // 이 컴포넌트가 원본인 효과가 어딘가에 적용되었다. 자기에게 건 것도 온다.
+    AppliedToTarget,
+    // 즉시 효과나 주기 효과가 한 번 실행되었다.
+    Executed,
+    StacksChanged,
+    // 시작이나 기간이 바뀌었다.
+    TimeChanged,
+    // 기간이 끝났지만 stackExpiration 때문에 남았다. 쌓인 수와 시간은 이미 바뀌었다.
+    DurationEnded,
+    // 억제되었거나 풀렸다.
+    InhibitionChanged,
+    Removed,
+};
+
+} // namespace rocks

@@ -26,7 +26,7 @@ public:
 - 한 컴포넌트에 같은 클래스의 묶음은 하나다. 파생 클래스도, 기반이 같아 수치가 겹치는 묶음도 같은 것으로 본다. UE는 먼저 찾은 것을 쓰므로 둘이 붙으면 하나가 조용히 묻힌다. Rocks는 `AlreadyExists`다.
 - 수치의 이름은 (묶음 클래스, 필드)다. 에셋에는 `AttributeRef{ClassRef<AttributeSet> set, Name attribute}`로 적고, 실행 사본을 만들 때 `AttributeKey`로 푼다. `AttributeKey`는 필드의 안정 id 하나다. 상속한 필드의 id는 기반의 것과 같아 파생 묶음에서도 같은 수치다. 코드에서는 `AttributeKey::Of<HealthSet>("health")`로 한 번 찾아 둔다.
 
-**hook**은 UE와 같은 자리에 둔다. `CanExecute`와 `OnEffectExecuted`는 효과가 생기는 AB2에서 더한다.
+**hook**은 UE와 같은 자리에 둔다.
 
 | hook | UE | 부르는 때 |
 |---|---|---|
@@ -60,7 +60,7 @@ NaN이나 무한대를 돌려주면 Error 뒤 앞의 값을 지킨다. 묶음을
 | `ApplyToAttribute(key, op, magnitude) → Result<void>` | 효과 없이 즉시 변경 하나를 한다 |
 | `WatchAttribute(key, function) → Result<AbilityWatchHandle>` | 지금 값이 바뀌면 부른다. 지우는 순간 끊기는 handle이다. 묶음이 없어도 걸 수 있다 |
 
-- 감시자는 `AttributeChange{attribute, old, now}`를 받는다. AB2에서 `cause`(즉시·주기 효과의 `AttributeExecution`)를 더한다.
+- 감시자는 `AttributeChange{attribute, old, now, cause}`를 받는다. `cause`는 앞의 알림 뒤로 바탕값을 마지막에 바꾼 즉시·주기 효과다(`AttributeCause{asset, effect, instigator, causer, sourceComponent}`). 코드가 바꿨거나 살아 있는 변경만 바뀌었으면 비었다. UE는 실행 중의 데이터를 그대로 가리키지만, Rocks의 알림은 실행이 끝난 뒤에 가므로 값만 담는다.
 - 묶음의 `OnBaseChanged`, `OnCurrentChanged`, 감시자 순이다. UE는 `PostAttributeBaseChange`가 지금 값의 알림보다 뒤다. Rocks는 지금 값의 알림을 모두 센 뒤로 미루므로 바탕값의 hook이 먼저다. 묶음이 붙고 떨어지는 것은 알리지 않는다.
 - 묶음의 hook과 감시자 안에서 바탕값을 바꿔도 된다. 알림은 지금 하던 변경이 끝난 뒤에 차례로 간다. hook이 hook을 부르는 깊이는 16까지다. 넘으면 Error 뒤 `CapacityExceeded`다.
 - 묶음의 hook 안에서 묶음을 붙이거나 떼면 `Busy`다. 값을 세는 `ClampCurrent` 안에서는 바탕값도 바꿀 수 없다(`Busy`). 세는 순서가 여러 컴포넌트에 걸치므로 다른 컴포넌트의 것도 마찬가지다. 그 안에서 건 태그의 알림은 다 센 뒤에 간다.
@@ -77,7 +77,7 @@ NaN이나 무한대를 돌려주면 Error 뒤 앞의 값을 지킨다. 묶음을
    - `곱 = 1 + Σ (Multiply − 1)`, `나눔 = 1 + Σ (Divide − 1)`. +10%와 +20%는 1.32가 아니라 1.3배다.
    - 나눔이 0이면 1로 본다. Warning은 0이 될 때 한 번만 남긴다. 0.1과 0.9처럼 실수로 정확히 적지 못하는 몫의 합도 0으로 보게 10⁻⁶보다 작으면 0이다. UE는 10⁻⁸이다. Rocks는 배정도로 더하므로 반올림이 UE와 다른 자리에 남는다.
 
-- 변경마다 원본·대상 태그 조건이 있다(AB2 — AB1의 변경은 켜짐과 꺼짐만 안다). 지금 값을 셀 때는 태그 인자가 없으므로 조건이 있는 변경은 대상 태그를 컴포넌트의 지금 태그로, 원본 태그를 적용할 때 잡아 둔 태그로 본다. UE는 이때 조건이 있는 변경을 모두 맞지 않는 것으로 본다. 그러면 "빙결 중에만 느려짐"이 화면의 이동 속도에 나타나지 않는다. 태그가 바뀌면 그 태그를 조건으로 쓰는 수치만 다시 센다.
+- 변경마다 원본·대상 태그 조건이 있다(AB2 — AB1의 변경은 켜짐과 꺼짐만 안다). 지금 값을 셀 때는 태그 인자가 없으므로 조건이 있는 변경은 대상 태그를 컴포넌트의 지금 태그로, 원본 태그를 적용할 때 잡아 둔 태그로 본다. UE는 이때 조건이 있는 변경을 모두 맞지 않는 것으로 본다. 그러면 "빙결 중에만 느려짐"이 화면의 이동 속도에 나타나지 않는다. 받은 태그의 집합이 바뀌면 붙은 효과의 대상 태그 조건을 다시 보고, 켜짐과 꺼짐이 달라진 수치만 다시 센다. 태그의 알림보다 먼저다. 그래서 태그의 감시자가 읽는 수치는 이미 새 값이다. 묶음의 hook 안에서 건 태그는 그 hook을 부른 변경이 끝날 때 본다.
 - `AttributeStackRule::MostNegativeAndAllPositive`(UE `MostNegativeMod_AllPositiveMods`): 값을 줄이는 변경 가운데 가장 많이 줄이는 하나와, 늘리는 변경 전부만 센다. 느려짐이 여러 개 겹쳐도 가장 센 것만 듣는다. 줄이는지는 변경마다 바탕값에 혼자 셈해 본 차이로 정한다. 그래서 `×0.7` 둘도 하나만 센다. 더하기만 보는 것이 아니다. 값을 줄이는 `Override`도 같은 규칙이다.
 - 결과가 유한하지 않으면 Error 뒤 앞의 값을 지킨다.
 

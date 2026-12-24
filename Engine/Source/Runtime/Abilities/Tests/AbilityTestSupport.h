@@ -72,6 +72,8 @@ struct SetSpec {
 // 시작한 World 하나다. 태그는 State, State.Stunned, State.Stunned.Long, State.Rooted, Team이다.
 struct AbilityScene {
     static constexpr double FrameSeconds = 1.0 / 60.0;
+    // 한 번에 흘릴 수 있는 시간(초)이다.
+    static constexpr double LongestFrame = 30.0;
 
     explicit AbilityScene(WorldKind kind = WorldKind::Game, bool withTags = true) noexcept;
     ~AbilityScene();
@@ -83,8 +85,8 @@ struct AbilityScene {
         return world.Get() != nullptr;
     }
 
-    bool Frame() noexcept {
-        return world->Tick(FrameSeconds).IsOk();
+    bool Frame(double seconds = FrameSeconds) noexcept {
+        return world->Tick(seconds).IsOk();
     }
 
     ObjectHandle Spawn() noexcept;

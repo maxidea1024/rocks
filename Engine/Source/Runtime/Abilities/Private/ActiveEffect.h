@@ -1,0 +1,68 @@
+#pragma once
+
+#include "EffectAttachment.h"
+#include "EffectSchedule.h"
+
+#include <Base/Types.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
+
+namespace rocks::detail {
+
+// 컴포넌트에 붙어 있는 시간 효과 하나다(UE FActiveGameplayEffect — Docs/Design/Abilities 4.3절).
+// ActiveEffectList가 갖고 고친다. 지운 뒤에도 목록을 도는 동안에는 남아 있다.
+struct ActiveEffect {
+    // 다음 주기가 끝남과 이만큼(초) 안이면 같은 시각으로 본다. float인 주기를 여러 번 더한 시각이
+    // 끝남을 아주 조금 넘는 일이 있다.
+    static constexpr double SameTimeSeconds = 1.0e-4;
+
+    const EffectSpecState& Spec() const noexcept {
+        return *attachment->Spec();
+    }
+
+    EffectSpecState& Spec() noexcept {
+        return *attachment->Spec();
+    }
+
+    bool HasDuration() const noexcept {
+        return expirySlot != EffectSchedule::NoSlot;
+    }
+
+    bool HasPeriod() const noexcept {
+        return periodSlot != EffectSchedule::NoSlot;
+    }
+
+    double EndTime() const noexcept {
+        return start + duration;
+    }
+
+    // 다음 주기의 시각이다. 앞의 시각에 더해 가지 않고 처음부터 센다. 그래서 오래 돌아도 밀리지
+    // 않는다.
+    double NextPeriodTime() const noexcept {
+        return periodStart + static_cast<double>(periodCount) * period;
+    }
+
+    uint64 serial = 0;
+    // 늘 있다.
+    UniquePtr<EffectAttachment> attachment;
+
+    // 아래 시각은 World의 게임 시간(초)이다.
+    double start = 0.0;
+    // 이번에 정한 기간이다. 끝이 없으면 0이다.
+    double duration = 0.0;
+    // 다시 셀 때 쓰는 기간이다. 늘리거나 고친 몫은 들지 않는다.
+    double fullDuration = 0.0;
+    double period = 0.0;
+    double periodStart = 0.0;
+    uint64 periodCount = 0;
+    uint32 expirySlot = EffectSchedule::NoSlot;
+    uint32 periodSlot = EffectSchedule::NoSlot;
+
+    // 준 것을 거두어 두었다. 기간은 흐른다.
+    bool inhibited = false;
+    // 억제된 채 붙어 처음 실행을 미뤘다.
+    bool executesWhenReleased = false;
+    bool removed = false;
+};
+
+} // namespace rocks::detail

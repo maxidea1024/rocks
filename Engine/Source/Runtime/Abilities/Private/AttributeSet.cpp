@@ -45,6 +45,15 @@ void AttributeSet::OnCurrentChanged(const AttributeKey& attribute, float old, fl
     (void)now;
 }
 
+bool AttributeSet::CanExecute(AttributeExecution& execution) noexcept {
+    (void)execution;
+    return true;
+}
+
+void AttributeSet::OnEffectExecuted(const AttributeExecution& execution) noexcept {
+    (void)execution;
+}
+
 AttributeStackRule AttributeSet::StackRule(const AttributeKey& attribute) const noexcept {
     (void)attribute;
     return AttributeStackRule::All;

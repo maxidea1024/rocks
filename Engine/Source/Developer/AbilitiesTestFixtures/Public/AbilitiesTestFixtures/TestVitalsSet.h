@@ -15,6 +15,8 @@ class ROCKS_ABILITIESTESTFIXTURES_API TestVitalsSet : public AttributeSet {
 public:
     using Hook = void (*)(TestVitalsSet& set, const AttributeKey& attribute, float old, float now);
     using ClampHook = void (*)(const TestVitalsSet& set, const AttributeKey& attribute);
+    using AllowHook = bool (*)(TestVitalsSet& set, AttributeExecution& execution);
+    using ExecutedHook = void (*)(TestVitalsSet& set, const AttributeExecution& execution);
 
     explicit TestVitalsSet(Allocator& allocator) noexcept : AttributeSet(allocator) {
     }
@@ -25,6 +27,8 @@ public:
     float ClampCurrent(const AttributeKey& attribute, float value) const noexcept override;
     void OnBaseChanged(const AttributeKey& attribute, float old, float now) noexcept override;
     void OnCurrentChanged(const AttributeKey& attribute, float old, float now) noexcept override;
+    bool CanExecute(AttributeExecution& execution) noexcept override;
+    void OnEffectExecuted(const AttributeExecution& execution) noexcept override;
 
     ROCKS_PROPERTY(Edit, Category = "Vitals") AttributeValue health { 100.0f, 100.0f };
     ROCKS_PROPERTY(Edit, Category = "Vitals") AttributeValue maxHealth { 100.0f, 100.0f };
@@ -44,11 +48,15 @@ public:
     // ClampBase와 ClampCurrent가 자르기 전에 부른다.
     ROCKS_NATIVE() ClampHook clampBaseHook = nullptr;
     ROCKS_NATIVE() ClampHook clampHook = nullptr;
+    // CanExecute와 OnEffectExecuted다. 뒤의 것은 횟수를 센 뒤에 부른다.
+    ROCKS_NATIVE() AllowHook allowHook = nullptr;
+    ROCKS_NATIVE() ExecutedHook executedHook = nullptr;
     // hook이 쓰는 시험의 값이다.
     ROCKS_NATIVE() void* hookData = nullptr;
 
     ROCKS_NATIVE() uint32 baseChanges = 0;
     ROCKS_NATIVE() uint32 currentChanges = 0;
+    ROCKS_NATIVE() uint32 executions = 0;
     // 마지막 OnBaseChanged의 값과, 그때 이 묶음에 적힌 지금 값이다.
     ROCKS_NATIVE() float lastOld = 0.0f;
     ROCKS_NATIVE() float lastNow = 0.0f;

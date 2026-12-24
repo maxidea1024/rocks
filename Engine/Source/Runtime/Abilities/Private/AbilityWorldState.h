@@ -1,0 +1,26 @@
+#pragma once
+
+#include "EffectSchedule.h"
+
+#include <Base/Types.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
+
+namespace rocks::detail {
+
+// World의 능력 컴포넌트들이 함께 쓰는 것이다. AbilityWorldSubsystem이 만들고 컴포넌트마다 쥔다.
+struct AbilityWorldState {
+    // 효과가 효과를 부르는 깊이의 한도다(Docs/Design/Abilities 4.1절).
+    static constexpr uint32 MaxApplyDepth = 16;
+
+    explicit AbilityWorldState(Allocator& allocator) noexcept : schedule(allocator) {
+    }
+
+    EffectSchedule schedule;
+    // 일정의 일을 하는 동안 그 일의 시각이다. 그동안 능력 체계의 지금은 이것이다(4.4절).
+    Optional<double> itemTime;
+    // 지금 하고 있는 적용의 깊이다. 컴포넌트를 건너가며 불러도 이어 센다.
+    uint32 applyDepth = 0;
+};
+
+} // namespace rocks::detail

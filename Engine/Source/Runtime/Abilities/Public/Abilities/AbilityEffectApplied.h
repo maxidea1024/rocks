@@ -1,0 +1,20 @@
+#pragma once
+
+#include <Abilities/AbilityEffectHandle.h>
+#include <Abilities/AbilityEffectOutcome.h>
+#include <Abilities/AbilityEffectRefusal.h>
+#include <Base/Types.h>
+
+namespace rocks {
+
+// 효과 적용 한 번의 결과다(Docs/Design/Abilities 4.1절).
+struct AbilityEffectApplied {
+    AbilityEffectOutcome outcome = AbilityEffectOutcome::Refused;
+    AbilityEffectRefusal refusal = AbilityEffectRefusal::None;
+    // 대상에 그 수치가 없어 건너뛴 변경의 수다.
+    uint32 skippedModifiers = 0;
+    // 붙은 효과다. 쌓였으면 이미 있던 효과의 것이다. 붙이는 동안 게임 코드가 지웠을 수도 있다.
+    AbilityEffectHandle effect{};
+};
+
+} // namespace rocks
