@@ -203,7 +203,7 @@ Result<SharedPtr<Element>> TextComboBox::MakeLabel(const Text& text) noexcept {
 
     label.Value()->SetEllipsisMarker(marker.Value());
     label.Value()->SetOverflow(TextOverflow::End);
-    label.Value()->SetClipToBounds(true);
+    label.Value()->SetClipping(ElementClipping::OnDemand);
     label.Value()->SetVisibility(Visibility::HitTestInvisible);
     return Result<SharedPtr<Element>>::Success(label.Value());
 }

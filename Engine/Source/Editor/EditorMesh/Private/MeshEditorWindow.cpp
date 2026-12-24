@@ -442,8 +442,8 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
         allocator_,
         [clothing = made.Value(), shaper = editor.details.shaper](
             Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
-            auto header = ui::MakeStyledLabel(
-                allocator, shaper, Text(SkeletalMeshEditorClothingText), ui::FontStyle{});
+            auto header =
+                ui::MakeDockTabLabel(allocator, shaper, Text(SkeletalMeshEditorClothingText));
             auto content = clothing->Content();
             if (!header || !content) {
                 return Result<ui::DockTabViews>::Failure(!header ? header.Error()
@@ -489,8 +489,7 @@ Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& 
         allocator_,
         [tab = made.Value(), shaper = editor.details.shaper](
             Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
-            auto header = ui::MakeStyledLabel(allocator, shaper, Text(MeshEditorPreviewSceneText),
-                                              ui::FontStyle{});
+            auto header = ui::MakeDockTabLabel(allocator, shaper, Text(MeshEditorPreviewSceneText));
             auto content = tab->Content();
             if (!header || !content) {
                 return Result<ui::DockTabViews>::Failure(!header ? header.Error()

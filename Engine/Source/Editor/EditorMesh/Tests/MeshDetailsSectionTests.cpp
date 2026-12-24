@@ -318,6 +318,47 @@ TEST(MeshDetailsSections_SkeletalCategories) {
     CHECK(FindCombo(value.Get(), "Disabled") != nullptr);
 }
 
+// 좁은 값 칸: 콤보 글은 끝을 줄여 화살표를 덮지 않고, 정적 메시 체크는 다음 줄로 넘어가 모두 칸
+// 안에 있다.
+TEST(MeshDetailsSections_NarrowValueFits) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    constexpr Vec2 NarrowValue{150, 600};
+    // 감싼 체크 줄의 높이는 배치 뒤 다시 잰다.
+    constexpr uint32 SettleFrames = 3;
+    for (const MeshEditorKind kind : {MeshEditorKind::Static, MeshEditorKind::Skeletal}) {
+        Sections details(scene, kind);
+        REQUIRE(details.ready);
+        SharedPtr<ui::Element> value = details.Value(0, 0);
+        REQUIRE(value);
+        ui::Application app(scene.allocator);
+        app.SetRoot(value);
+        for (uint32 frame = 0; frame < SettleFrames; ++frame) {
+            app.BeginFrame();
+            REQUIRE(app.PrepareLayout(ui::Geometry::Root(NarrowValue, {}), SectionTestDpi));
+        }
+
+        const auto inside = [](const ui::Element& element) noexcept {
+            const auto bounds = element.GetGeometry().WindowBounds();
+            return bounds.IsOk() && bounds.Value().max.x <= NarrowValue.x;
+        };
+        if (kind == MeshEditorKind::Static) {
+            for (const StringView check : {"Cast Shadow", "Enable Collision", "Force Opaque"}) {
+                const ui::CheckBox* box = FindCheck(value.Get(), check);
+                REQUIRE(box != nullptr);
+                CHECK(inside(*box));
+            }
+        } else {
+            const ui::TextLabel* tangents = FindText(value.Get(), "Disabled");
+            REQUIRE(tangents != nullptr);
+            CHECK(inside(*tangents) && tangents->IsElided());
+        }
+
+        app.SetRoot({});
+        app.Shutdown();
+    }
+}
+
 // 스킨 메시 슬롯: 그 LOD lodMaterialMap에 쓰고(짧으면 -1로 늘림) 콤보에 Modified·기본 번호 툴팁이
 // 붙는다. 메뉴는 지금 슬롯을 빼고 기본 슬롯을 표시하며, 기본을 고르면 -1로 돌아간다. 다른 LOD는
 // 그대로다.

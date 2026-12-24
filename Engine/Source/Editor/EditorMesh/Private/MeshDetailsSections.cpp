@@ -35,6 +35,7 @@
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Layout/StackPanel.h>
+#include <UiFramework/Layout/WrapStack.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -287,6 +288,18 @@ ui::CheckState CheckOf(bool on) noexcept {
 Result<SharedPtr<ui::StackPanel>> MakePanel(Allocator& allocator,
                                             ui::StackDirection direction) noexcept {
     return SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, direction);
+}
+
+// 콤보의 고른 값이다. 좁은 칸에서 글자가 화살표를 덮지 않게 끝을 줄인다.
+Result<SharedPtr<ui::TextLabel>> MakeComboLabel(Allocator& allocator, const InspectorRowUi& ui,
+                                                const Text& text) noexcept {
+    auto label = ui::MakePlainLabel(allocator, ui.shaper, text, ui.fontSize);
+    if (!label) {
+        return label;
+    }
+
+    auto shortened = ui::EnableEllipsis(*label.Value(), allocator, ui.shaper, ui.fontSize);
+    return shortened ? Move(label) : Result<SharedPtr<ui::TextLabel>>::Failure(shortened.Error());
 }
 
 // "이름 [칸]" 줄이다(이름 최소 폭 65, 칸은 채움 — UE 섹션 칸 줄). named가 있으면 이름표를 준다.
@@ -834,8 +847,7 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSectionValue(Allocator& al
 
     const WeakPtr<MeshDetailsLayout> weak = WeakFromThis();
     auto content = MakePanel(allocator, ui::StackDirection::Vertical);
-    auto slotLabel =
-        ui::MakePlainLabel(allocator, rowUi_.shaper, SectionSlotText(*state), rowUi_.fontSize);
+    auto slotLabel = MakeComboLabel(allocator, rowUi_, SectionSlotText(*state));
     auto slotCombo = SharedPtr<ui::ComboButton>::TryMake(allocator, allocator);
     if (!content || !slotLabel || !slotCombo) {
         return ElementResult::Failure(!content     ? content.Error()
@@ -877,7 +889,7 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSectionValue(Allocator& al
     };
 
     if (made && kind_ == MeshEditorKind::Static) {
-        // 체크는 한 줄에 이어 놓는다(UE S 2331행).
+        // 체크는 이어 놓고(UE S 2331행), 칸이 좁으면 다음 줄로 넘긴다(UE는 넘친 체크가 잘린다).
         constexpr FlagLabel Labels[] = {
             {SectionFlag::CastShadow, CastShadowText},
             {SectionFlag::EnableCollision, EnableCollisionText},
@@ -885,9 +897,15 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSectionValue(Allocator& al
             {SectionFlag::AffectDistanceFieldLighting, DistanceFieldText},
             {SectionFlag::ForceOpaque, ForceOpaqueText},
         };
-        auto flags = MakePanel(allocator, ui::StackDirection::Horizontal);
+        auto flags = SharedPtr<ui::WrapStack>::TryMake(allocator, allocator);
         if (!flags) {
             return ElementResult::Failure(flags.Error());
+        }
+
+        flags.Value()->SetUseAllottedSize(true);
+        made = flags.Value()->SetSpacing({SectionLineGap * 2, SectionLineGap});
+        if (!made) {
+            return ElementResult::Failure(made.Error());
         }
 
         for (const FlagLabel& one : Labels) {
@@ -905,10 +923,7 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSectionValue(Allocator& al
             }
 
             if (made) {
-                made = flags.Value()->TryAddSlot(check.Value(),
-                                                 {.before = SectionLineGap,
-                                                  .after = SectionLineGap,
-                                                  .alignment = ui::StackAlignment::Center});
+                made = flags.Value()->TryAddSlot(check.Value(), {});
             }
 
             if (!made) {
@@ -934,9 +949,8 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSectionValue(Allocator& al
             return ElementResult::Failure(made.Error());
         }
 
-        auto recomputeLabel = ui::MakePlainLabel(
-            allocator, rowUi_.shaper, Text(RecomputeChoices[RecomputeChoiceOf(state->info)].label),
-            rowUi_.fontSize);
+        auto recomputeLabel = MakeComboLabel(
+            allocator, rowUi_, Text(RecomputeChoices[RecomputeChoiceOf(state->info)].label));
         auto recompute = SharedPtr<ui::ComboButton>::TryMake(allocator, allocator);
         if (!recomputeLabel || !recompute) {
             return ElementResult::Failure(!recomputeLabel ? recomputeLabel.Error()
