@@ -15,7 +15,7 @@
 | ACM6c | `PlayClipInSlot`(6.10절) | ACM6b |
 | ACM6d | 전용 서버(8.4절): `World::IsDedicatedServer`, 보이지 않을 때의 진행 방식, `triggerOnDedicatedServer`, `EvaluateAnimationBones` | ACM6b |
 | ACM6e | Sparks 노출(6.11절) | ACM6c |
-| ACM7 | `RootMotionMode`와 `CharacterMovement` | ACM6b |
+| ACM7 | root motion(8.3절): `RootMotionMode`, 레이어를 지나는 가중, `IRootMotionProvider`, `CharacterMovement`(EngineRuntime 35.16절), 그 밖의 Actor | ACM6d |
 | ACM8 | 필요한 본만 평가 | ACM4 |
 | ACM9 | UnrealExchange로 UE montage와 스켈레톤의 슬롯 그룹 가져오기 | ACM1 |
 | ACM10 | Strata 편집기 | ACM6b, 레벨 밖 미리 보기 화면 |
@@ -37,6 +37,9 @@ ACM6b가 끝나면 게임 코드에서 컴포지션을 재생할 수 있다. 네
 - **슬롯 레이어:** 온몸과 가지 마스크, 레이어 순서, 비어 있는 목록, 단일 클립 위와 참조 pose 위, 재생이 끝난 뒤의 pose, 커브, 본에 연결한 커브, 메시와 LOD와 `slotLayers`를 바꾼 뒤의 마스크, 없는 본, 레이어가 없는 슬롯, 저장과 로드, 할당 실패와 프레임마다의 할당.
 - **이벤트 구분:** 같은 클립을 두 재생이 쓸 때와 한 재생의 두 트랙이 쓸 때.
 - **전용 서버:** 다섯 값마다 컴포지션 시간, 단일 클립 시간, pose가 표(8.4절)대로인지 전용 서버와 아닌 World에서 본다. 마지막 재생이 끝난 프레임의 pose, 단일 클립의 구간 이벤트가 끝나는지, leader를 따르는 컴포넌트의 본, 래그돌을 끈 뒤와 일부만 시뮬레이션할 때의 body, `triggerOnDedicatedServer` 거르기. `EvaluateAnimationBones`는 보이는 컴포넌트가 계산한 pose와 본마다 같은지, 가상 본과 숨긴 본, 이벤트 처리기 안에서 부르기, 오류, 다시 부를 때의 할당을 본다.
+- **root motion(컴포넌트):** 네 값마다 pose의 root와 움직임, `Everything`의 가중을 손으로 구한 값과 비교(온몸, 가지, 가산, 덮는 레이어가 없는 슬롯, 단일 클립), 일시정지와 끝에 머문 재생, 한 프레임에 여러 번 진행, 진행한 프레임의 Tick이 시간을 두 번 진행하지 않는지, 이벤트와 통지의 순서와 횟수, 스스로 진행한 프레임의 움직임이 한 번만 이어지는지, `OnlyTickPoseWhenRendered`, leader를 따르는 컴포넌트를 본다.
+- **root motion(Actor):** 떨어져 있거나 돌아간 메시, scale, 부모에 붙은 Actor, 물리 시뮬레이션 중인 root, 옮길 수 없는 root, 메시가 둘인 Actor, 처리기가 파괴한 Actor.
+- **root motion(캐릭터):** EngineRuntime 35.16절의 시험.
 - **통지:** 모든 끝나는 경로에서 마지막 통지가 정확히 한 번 나오고 순서가 맞는지 본다. 처리기 안에서 재생, 정지, 컴포넌트 파괴를 부른다.
 - **로드:** 로드 중 정지, 로드 중 새 재생, 로드 실패.
 - **클립을 슬롯에 재생하기:** 정수·소수·1보다 작은 반복, 음수 `rateScale`, 시작 위치, 블렌드와 자동 블렌드 아웃, 없는 슬롯, 잘못된 설정, 로드를 기다린 재생, 한 클립의 여러 재생이 항목과 클립 데이터를 나눠 쓰는지, 컴포지션과 같은 그룹 규칙, 할당 실패.

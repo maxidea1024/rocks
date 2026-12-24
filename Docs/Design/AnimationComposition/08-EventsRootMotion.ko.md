@@ -52,7 +52,7 @@ Transform3f ExtractAnimationCompositionRootMotion(
     Span<const AnimationCompositionRange> ranges) noexcept;
 ```
 
-첫 슬롯 트랙의 세그먼트에서만 뽑는다. 클립의 `rootMotion.enable`이 꺼진 세그먼트는 움직임이 없다. 범위를 세그먼트와 그 반복의 경계에서 조각으로 나누고, 조각마다 `ExtractRootMotionFromRange`로 구한 움직임을 지나간 순서대로 이어 붙인다. 섹션을 건너뛸 때의 위치 차이는 움직임이 아니다. 가산 클립이면 기준 pose를 함께 넘긴다. 시간을 다르게 나누면 조각의 수만 달라지므로 결과는 반올림 오차 안에서 같다. 컴포넌트의 `RootMotionMode`가 쓰는 방식을 정한다.
+첫 슬롯 트랙의 세그먼트에서만 뽑는다. 클립의 `rootMotion.enable`이 꺼진 세그먼트는 움직임이 없다. 범위를 세그먼트와 그 반복의 경계에서 조각으로 나누고, 조각마다 `ExtractRootMotionFromRange`로 구한 움직임을 지나간 순서대로 이어 붙인다. 섹션을 건너뛸 때의 위치 차이는 움직임이 아니다. 가산 클립이면 기준 pose를 함께 넘긴다. 시간을 다르게 나누면 조각의 수만 달라지므로 결과는 반올림 오차 안에서 같다. 컴포넌트의 `rootMotionMode`가 쓰는 방식을 정한다.
 
 | 값 | 뜻 | UE |
 |---|---|---|
@@ -65,7 +65,58 @@ Transform3f ExtractAnimationCompositionRootMotion(
 
 `Everything`은 가중이 시간에 따라 변해서 프레임 길이에 따라 결과가 조금 달라진다. 같은 결과가 필요하면 고정 tick마다 한 번씩 뽑는다. 네트워크 예측이 이렇게 한다.
 
-캐릭터에서는 `CharacterMovement`가 이동 직전에 애니메이션 시간을 진행시키고 모인 root motion을 가져간다. 지금 "root motion 없음"으로 비워 둔 분기(CR19)를 이때 채운다. 다른 Actor에서는 컴포넌트가 Actor의 transform에 바로 적용한다.
+**root 고정.** 움직임을 뽑은 클립의 root를 pose에서 고정하지 않으면 같은 움직임이 두 번 보인다. `None`이 아니면 `rootMotion.enable`을 켠 클립의 root를 고정한다. 단일 클립은 `AnimationCompositionsOnly`에서 움직임을 쓰지 않아도 root를 고정한다. UE의 단일 노드 재생과 같다. UE의 단일 노드는 `NoRootMotionExtraction`에서도 고정하지만 Rocks의 `None`은 단일 클립의 root도 풀어 준다.
+
+**`Everything`의 가중.** 화면에 보이는 비율대로 섞는다.
+
+- 온몸 레이어를 지나면 앞 결과의 몫은 그 슬롯의 바탕 가중(7.1절)만큼 남고, 재생의 몫은 그 슬롯에서의 가중이다. 가산 재생의 몫도 더한다.
+- 가지 레이어는 root 본의 마스크 가중 `r`만큼만 슬롯의 결과를 쓰고 앞 결과를 `1 - r`만큼 남긴다. 상체 레이어는 root 본이 가지에 없어 움직임에 영향을 주지 않는다. UE의 `bBlendRootMotionBasedOnRootBone`(기본값 참)과 같다.
+- 가중은 시간을 모두 진행한 뒤의 값이다. 컴포지션의 움직임은 첫 슬롯 트랙의 것이므로 그 슬롯을 덮는 레이어가 없으면 움직이지 않는다.
+- 가중의 합이 1보다 작으면 나머지는 움직이지 않은 것으로 채운다(`MakeUpToFullWeight`).
+
+### 8.3.1 누가 움직이는가
+
+Actor 하나는 컴포넌트 하나의 root motion으로만 움직인다. root motion을 재생 중인 컴포넌트 가운데 Actor의 컴포넌트 목록에서 가장 앞에 있는 것이다. `World` 모듈의 interface로 찾으므로 `Gameplay`는 스켈레탈 메시를 몰라도 된다.
+
+```cpp
+// World/Movement/IRootMotionProvider.h
+class IRootMotionProvider {
+public:
+    // 지금 root motion을 재생하는지(UE IsPlayingRootMotion).
+    virtual bool IsPlayingRootMotion() const noexcept = 0;
+    // 애니메이션 시간을 deltaSeconds만큼 진행하고 그동안의 움직임(component 공간)을 준다.
+    // 움직인 재생이 없으면 비어 있다.
+    virtual Optional<Transform3f> AdvanceRootMotion(double deltaSeconds) noexcept = 0;
+};
+
+// World/Movement/RootMotionMove.h
+struct RootMotionMove { Vec3d translation; Quatd rotation; };   // World 공간
+ObjectHandle FindRootMotionProvider(World& world, ObjectHandle actor) noexcept;
+RootMotionMove ConvertRootMotionToWorld(const Transform& component, const Transform& actor,
+                                        const Transform3f& motion) noexcept;
+```
+
+- `AnimationCompositionsOnly`에서는 root motion이 있는 활성 재생이 있으면 재생 중이다. 일시정지했거나 끝에 머문 재생도 재생 중이다. `Everything`이면 늘 재생 중이다. `None`과 `Discard`, leader의 pose를 따르는 컴포넌트, 시간을 진행하지 않는 컴포넌트(6.9절)는 아니다.
+- `AdvanceRootMotion`의 결과는 위치가 움직인 재생이 있을 때만 있다. 일시정지했거나 배율이 0이거나 섹션 끝에 머물면 비어 있고, 그동안 캐릭터는 입력으로 움직인다. UE와 같다.
+- World 공간으로 바꿀 때는 컴포넌트가 움직인 만큼 Actor가 함께 움직인 것으로 본다. 메시가 캡슐에서 떨어져 있거나 돌아가 있어도 맞는다(UE `ConvertLocalRootMotionToWorld`). 컴포넌트의 World scale이 이동에 곱해진다.
+
+### 8.3.2 캐릭터
+
+`CharacterMovement`가 이동 직전에 `AdvanceRootMotion`을 부르고, 받은 움직임을 속도로 바꿔 그 이동에 쓴다. 이동 쪽 규칙은 EngineRuntime 35.16절에 있다.
+
+- 이동이 시간을 진행시킨 프레임에 컴포넌트의 Tick은 시간을 다시 진행하지 않는다. pose를 계산하고 남은 이벤트와 통지를 낸다. 즉시 이벤트는 시간을 진행하는 동안 나온다.
+- 컴포넌트의 Tick은 이동 뒤에 온다. 캡슐에 붙은 메시는 부착 순서 때문에 이미 그렇다. 붙지 않은 메시를 위해 이동이 Tick 간선을 건다(UE `PostInitializeComponents`).
+- 한 프레임에 `AdvanceRootMotion`을 여러 번 불러도 된다. 고정 tick으로 이동하는 네트워크 예측이 그렇다. 다시 부르면 앞 번에 남은 이벤트와 통지를 먼저 낸다.
+- 이동이 진행시키지 않은 프레임에는 컴포넌트가 스스로 진행한다. 이때 나온 움직임은 한 번만 갖고 있다가 다음 `AdvanceRootMotion`의 앞에 이어 붙인다. 이벤트 처리기가 프레임 도중에 재생을 시작해도 첫 움직임이 빠지지 않게 하기 위해서다. 그 사이에 스스로 다시 진행하면 앞의 것은 버린다.
+- 이동할 수 없는 상태(이동 모드 `None`, 물리 시뮬레이션)여도 시간은 진행하고 움직임은 버린다.
+
+### 8.3.3 그 밖의 Actor
+
+컴포넌트가 자기 Tick에서 시간을 진행한 뒤 Actor의 root 컴포넌트를 옮기고 돌린다. pose를 계산하고 일반 이벤트를 내기 전이다. UE는 Character가 아니면 뽑은 움직임을 쓰지 않는다.
+
+- 충돌을 검사하지 않고 옮긴다. 막혀야 하는 Actor는 Character를 쓰거나, `Discard`로 두고 직접 움직인다.
+- root 컴포넌트가 물리 시뮬레이션 중이면 옮기지 않는다. 옮길 수 없는(`Movable`이 아닌) root면 한 번 Warning을 낸다.
+- `Actor::ConsumesRootMotion()`이 참이면 옮기지 않는다. 이동 컴포넌트가 있는 `Character`가 참을 돌려준다. 직접 움직임을 가져가는 Actor도 이 함수를 재정의하고 `AdvanceRootMotion`을 부른다.
 
 ## 8.4 전용 서버
 
@@ -85,7 +136,9 @@ Transform3f ExtractAnimationCompositionRootMotion(
 | `OnlyTickAnimationCompositionsWhenNotRendered` | 진행 | 멈춤 | 그대로 둠 |
 | `OnlyTickPoseWhenRendered` | 멈춤 | 멈춤 | 그대로 둠 |
 
-- 시간이 진행하면 그 이벤트와 통지도 나온다. 멈추면 나오지 않는다. `OnlyTickPoseWhenRendered`에서는 재생을 시작해도 끝나지 않으므로, 서버에서 컴포지션을 쓰는 컴포넌트에는 맞지 않는다.
+- `AnimationCompositionsOnly`에서 root motion을 재생 중이면 `OnlyTickPoseWhenRendered`에서도 컴포지션과 단일 클립의 시간을 진행한다. 서버의 캐릭터가 제자리에 서 있으면 안 되기 때문이다. pose는 계산하지 않는다. UE와 같다.
+
+- 시간이 진행하면 그 이벤트와 통지도 나온다. 멈추면 나오지 않는다. `OnlyTickPoseWhenRendered`에서는 root motion이 없는 재생은 시작해도 끝나지 않으므로, 서버에서 컴포지션을 쓰는 컴포넌트에는 맞지 않는다.
 - "컴포지션을 재생할 때"는 Tick을 시작할 때 진행 중인 재생이 있는지로 정한다. 그래서 마지막 재생이 끝난 프레임에도 pose를 계산해, 끝난 재생의 pose가 남지 않는다. UE는 진행한 뒤에 다시 보므로 끝나기 직전의 pose가 남는다.
 - 셋째 값에서 단일 클립도 진행하는 것은 UE와 같다. UE의 주석은 그래프를 갱신하지 않는다고 하지만, 코드(`AnimInstance.cpp:709`)는 재생 중이면 그래프까지 갱신한다.
 - 넷째 값에서 컴포지션이 진행하는 동안 단일 클립의 진행 중인 구간 이벤트는 끝난다(UE `ClearQueuedAnimEvents`와 같다). 다시 보이면 새로 시작한다.
