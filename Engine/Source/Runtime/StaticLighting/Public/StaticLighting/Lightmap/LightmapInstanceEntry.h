@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector4.h>
 #include <Meta/Annotations.h>
@@ -24,6 +25,9 @@ namespace rocks {
 // - irrelevantLights: 이 컴포넌트에 영향이 없는 Static·Stationary 광원 키(UE IrrelevantLights).
 // - relevantStaticLights·inputFingerprint(에디터 데이터만): 결과에 든 Static 광원 키(유효성
 //   hook — 14.6.8절)와 입력 지문(12.5절).
+// - owner·ownerIsPlacement(에디터 데이터만): 결과가 속한 Actor의 World 안 Entity Guid나, 배치의
+//   인스턴스 Guid다. 쿠킹이 스트리밍 행(StreamingActorDescriptor의 entity·kind)과 맞춰 결과를
+//   셀에 나눈다. 맞는 행이 없으면 주 본문에 남는다(14.17.3절).
 //
 // 사용 예:
 //   LightmapInstanceEntry entry(allocator);
@@ -63,6 +67,12 @@ struct LightmapInstanceEntry {
 
     ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lightmap")
     uint64 inputFingerprint = 0;
+
+    ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lightmap")
+    Guid owner{};
+
+    ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lightmap")
+    bool ownerIsPlacement = false;
 #endif
 };
 

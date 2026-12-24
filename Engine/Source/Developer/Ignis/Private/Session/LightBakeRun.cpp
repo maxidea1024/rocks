@@ -5,6 +5,7 @@
 #include "../Publish/PublishTarget.h"
 #include "../Worker/QueryBakeWorkerVersion.h"
 #include "ApplyLightingData.h"
+#include "AssignAtlasGroups.h"
 #include "CheckPublishLevels.h"
 #include "CollectLevelStatistics.h"
 #include "IsBakeCurrent.h"
@@ -212,6 +213,13 @@ Result<void> LightBakeSession::Run::Start(World& world, const LightBakeRequest& 
     // 추출을 다 한 뒤에 누른 취소도 놓치지 않는다. 아래에서 token이 바뀐다.
     if (cancel.IsCancellationRequested()) {
         return Finish(LightBakeResult::Cancelled);
+    }
+
+    if (extracted.status == BakeExtractStatus::Ok) {
+        if (auto grouped = bake_session::AssignAtlasGroups(world, assets->Packages(), extracted);
+            !grouped) {
+            return grouped;
+        }
     }
 
     cancel = progress.BeginBake(cancelSource.Token());

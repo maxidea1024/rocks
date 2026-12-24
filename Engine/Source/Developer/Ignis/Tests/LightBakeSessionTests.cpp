@@ -7,6 +7,8 @@
 #include "../Private/Session/CheckPublishLevels.h"
 
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
+#include <LevelAssetsEditor/LevelStreamingOwners.h>
+#include <World/LevelCellSplit.h>
 #include <Progress/ProgressHub.h>
 
 namespace rocks::light_bake_session_tests_file {
@@ -20,6 +22,8 @@ using bake_session::BakeRefusal;
 constexpr StringView WaitForCancel[] = {"--test-hooks", "--test-wait-cancel-after=1"};
 // 잠금을 기다리는 동안 Update를 부르는 횟수다.
 constexpr uint32 WaitingFrames = 4;
+// Cornell box의 블록 둘이 다른 셀에 드는 크기(cm)다.
+constexpr int32 StreamingCellSize = 200;
 constexpr StringView ExitEarly[] = {"--test-hooks", "--test-exit-after=1"};
 
 bool HasDiagnostic(const LightBakeOutcome& outcome, IgnisDiagnosticCode code,
@@ -558,6 +562,80 @@ TEST(LightBakeSession_ReportsProgress) {
     }
 
     hub.Shutdown();
+}
+
+// 스트리밍 레벨은 셀마다 atlas를 나누고, 결과마다 주인을 적는다(14.17.3절). 격자를 바꿔도 자료는
+// 최신이다. 셀을 알아내지 못하면 IGN041을 남기고 한 묶음으로 굽는다.
+TEST(LightBakeSession_GroupsAtlasesByStreamingCell) {
+    SessionScene scene("LightBakeSessionCells");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.EditSettings([](WorldSettings& settings) noexcept {
+        settings.streaming.enabled = true;
+        settings.streaming.mainGrid.cellSize = StreamingCellSize;
+    }));
+    World& world = scene.GetWorld();
+    LevelStreamingOwners owners(scene.env.allocator);
+    REQUIRE(ListLevelStreamingOwners(scene.env.allocator, world, scene.mainLevel,
+                                     scene.service.Packages(), owners));
+    REQUIRE(owners.actors.Count() > 1);
+    LightBakeSession session;
+    REQUIRE(session.Start(world, scene.BothRequest()));
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    const LightBakeOutcome& outcome = session.Outcome();
+    for (const BakeDiagnostic& diagnostic : outcome.diagnostics) {
+        CHECK(diagnostic.code != IgnisDiagnosticCode::StreamingCellsUnavailable);
+    }
+
+    const auto* data = OpenValue<LevelLightingData>(scene.service, outcome.levels[MainIndex].data);
+    REQUIRE(data != nullptr);
+    REQUIRE(data->instances.Size() == CornellInstances);
+    // 셀 번호다. 셀에 들지 않으면 LevelMainBodyCell이다.
+    const auto cellOf = [&](const LightmapInstanceEntry& entry) noexcept {
+        const uint32* cell = owners.actors.Find(entry.owner);
+        return cell != nullptr ? *cell : LevelMainBodyCell;
+    };
+    Array<uint32> cells(scene.env.allocator);
+    for (const LightmapInstanceEntry& entry : data->instances) {
+        CHECK((!entry.ownerIsPlacement && !world.FindActorByEntityId(entry.owner).IsNull()));
+        for (const LightmapInstanceEntry& other : data->instances) {
+            CHECK((entry.atlas != other.atlas || cellOf(entry) == cellOf(other)));
+        }
+
+        const uint32 cell = cellOf(entry);
+        if (cell != LevelMainBodyCell && !cells.Contains(cell)) {
+            REQUIRE(cells.TryPushBack(cell));
+        }
+    }
+
+    CHECK(cells.Size() > 1);
+    CHECK(outcome.statistics[MainIndex].streamingCells == cells.Size());
+    CHECK(outcome.statistics[MainIndex].atlases == data->atlases.Size());
+    // 하위 Level은 스트리밍하지 않는다.
+    CHECK(outcome.statistics[SubIndex].streamingCells == 0);
+
+    LightBakeRequest current = scene.BothRequest();
+    current.skipIfCurrent = true;
+    REQUIRE(scene.EditSettings([](WorldSettings& settings) noexcept {
+        settings.streaming.mainGrid.cellSize = StreamingCellSize * 4;
+    }));
+    REQUIRE(session.Start(world, current));
+    CHECK(session.Outcome().result == LightBakeResult::UpToDate);
+
+    // 월드 층이 아닌 에셋을 층으로 쓴다.
+    bool isAdded = false;
+    REQUIRE(scene.EditSettings([&](WorldSettings& settings) noexcept {
+        WorldLayerEntry layer(scene.env.allocator);
+        isAdded = layer.layer.TryAssign(scene.mesh, "").IsOk() &&
+                  settings.streaming.layers.TryPushBack(Move(layer)).IsOk();
+    }));
+    REQUIRE(isAdded);
+    REQUIRE(session.Start(world, scene.Request()));
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    CHECK(HasDiagnostic(session.Outcome(), IgnisDiagnosticCode::StreamingCellsUnavailable,
+                        static_cast<uint64>(ErrorCode::TypeMismatch)));
+    REQUIRE(session.Outcome().statistics.Size() == 1);
+    CHECK((session.Outcome().statistics[0].streamingCells == 0 &&
+           session.Outcome().statistics[0].atlases == 1));
 }
 
 } // namespace rocks::light_bake_session_tests_file

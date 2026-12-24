@@ -4,12 +4,14 @@
 // 원본), LOD, 부분 굽기, 거울 변환, half UV, 연 패키지 닫기, 텍스처 풀기(하늘 cube 면·회전·상자
 // 평균·쿠킹 데이터·IES·IGN030)와 장면 파일 왕복(IG3d3), ISM 가림 인스턴스와 Terrain IGN010(IG3e1).
 // Terrain 가림 메시는 IG3e2 시험이다.
+#include "AdoptLevelCopy.h"
 #include "IgnisExtractFixture.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Base/InitializerList.h>
+#include <ContentHashing/DeriveGuid.h>
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/UniquePtr.h>
@@ -65,6 +67,7 @@
 #include <World/Lights/SpotLightComponent.generated.h>
 #include <World/Lights/SpotLightComponent.h>
 #include <World/Primitives/BoxComponent.generated.h>
+#include <World/Streaming/WorldStreamingSettings.generated.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -929,6 +932,94 @@ TEST(BakeSceneExtract_PartialBuild) {
     CHECK(occluder->allocation == BakeNoAllocation);
     CHECK(result.scene.lights.Size() == 2);
     CHECK(result.lightLevels.Size() == 2);
+}
+
+// 인스턴스마다 주인을 적는다(14.17.3절): 저장 Actor는 World 안 Entity Guid, 배치로 펼친 Actor는
+// 배치의 Guid다. 레벨 인스턴스 안에서는 둘 다 그 인스턴스의 Guid로 감싼 값이다.
+TEST(BakeSceneExtract_InstanceOwners) {
+    constexpr AssetId InnerAsset{Guid{0x494e4e4552ull, 1}};
+    static constexpr Guid PlacedInstance{0x504c4143ull, 7};
+    constexpr Guid LevelInstance{0x4c564c49ull, 3};
+    struct Hook {
+        static LevelPlacementMember Of(World&, ObjectHandle actor, void* user) noexcept {
+            const Hook& hook = *static_cast<const Hook*>(user);
+            LevelPlacementMember member;
+            if (actor == hook.outer || actor == hook.inner) {
+                member.instance = PlacedInstance;
+            }
+
+            return member;
+        }
+
+        static Result<uint32> Spawn(World&, ObjectHandle, Span<const uint32>, void*) noexcept {
+            return Result<uint32>::Success(0);
+        }
+
+        ObjectHandle outer;
+        ObjectHandle inner;
+    };
+
+    Hook hook;
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    World& world = fixture.GetWorld();
+    const CornellBoxScene main = fixture.box;
+    TestWorld author(fixture.env, 2);
+    REQUIRE(author.Ready());
+    CornellBoxOptions options;
+    options.guidSeed = OtherSeed;
+    options.importanceVolume = false;
+    REQUIRE(fixture.BuildIn(author, options));
+    const Guid innerFloor =
+        author.world->GetEntityId(fixture.box.actors[static_cast<usize>(CornellPart::Floor)]);
+    const Guid innerCeiling =
+        author.world->GetEntityId(fixture.box.actors[static_cast<usize>(CornellPart::Ceiling)]);
+    REQUIRE(!AdoptCopy(fixture.env, author, world, InnerAsset, LevelInstance, false).IsNull());
+    const auto wrap = [&](const Guid& local) noexcept {
+        return DeriveGuid(World::LevelInstanceEntityDomain, LevelInstance, local);
+    };
+    hook.outer = main.actors[static_cast<usize>(CornellPart::Floor)];
+    hook.inner = world.FindActorByEntityId(wrap(innerFloor));
+    REQUIRE(!hook.inner.IsNull());
+    LevelPlacementHooks table;
+    table.spawn = &Hook::Spawn;
+    table.memberOf = &Hook::Of;
+    table.user = &hook;
+    // 원소의 형은 이 시험에 뜻이 없다.
+    REQUIRE(world.BindLevelPlacementHooks(GeneratedType<WorldStreamingSettings>::Id(), table));
+
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    REQUIRE(result.instanceOwners.Size() == result.scene.instances.Size());
+    CHECK(result.allocationGroups.IsEmpty());
+    const auto ownerOf = [&](const LightBakeKey& key) noexcept {
+        const BakeInstance* found = FindInstance(result, key);
+        CHECK(found != nullptr);
+        return found == nullptr
+                   ? BakeInstanceOwner{}
+                   : result
+                         .instanceOwners[static_cast<usize>(found - result.scene.instances.Data())];
+    };
+    for (usize part = 0; part < CornellInstances; ++part) {
+        const bool isFloor = part == static_cast<usize>(CornellPart::Floor);
+        const BakeInstanceOwner expected{
+            isFloor ? PlacedInstance : world.GetEntityId(main.actors[part]), isFloor};
+        CHECK(ownerOf(fixture.KeyOf(main.meshes[part])) == expected);
+    }
+
+    uint32 placed = 0;
+    uint32 ceilings = 0;
+    for (usize index = 0; index < result.instanceOwners.Size(); ++index) {
+        const BakeInstanceOwner& owner = result.instanceOwners[index];
+        if (result.instanceLevels[index].levelInstance == LevelInstance) {
+            placed += owner == BakeInstanceOwner{wrap(PlacedInstance), true} ? 1 : 0;
+            ceilings += owner == BakeInstanceOwner{wrap(innerCeiling), false} ? 1 : 0;
+        }
+    }
+
+    CHECK((placed == 1 && ceilings == 1));
+    REQUIRE(world.UnbindLevelPlacementHooks(GeneratedType<WorldStreamingSettings>::Id()));
 }
 
 // 14.8.7절 변환·UV: 거울 변환(축척 −1) 인스턴스는 NegativeDeterminant이고, useFullPrecisionUVs가

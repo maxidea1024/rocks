@@ -6,6 +6,7 @@
 #include "IsComponent.h"
 #include "LightValues.h"
 
+#include <ContentHashing/DeriveGuid.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/SkyLightGpu.h>
 #include <StaticLightingWorld/ComponentLightBakeKey.h>
@@ -129,6 +130,35 @@ bool IsVisibleInSkyCapture(const PrimitiveComponent& value) noexcept {
            !value.IsVisibleInSceneCaptureOnly() && !value.IsOnlyOwnerSee();
 }
 
+// actor의 결과를 스트리밍 셀에 나눌 때의 주인이다(14.17.3절). 배치로 펼친 Actor는 가장 바깥 배치의
+// 열쇠이고, 레벨 인스턴스의 배치는 그 인스턴스의 Guid로 감싼 값이다(PrefabInstanceKey와 같다).
+// 저장하지 않는 생성 Actor의 Guid는 어느 셀에도 없으므로 결과가 주 본문에 남는다.
+Result<BakeInstanceOwner> OwnerOf(World& world, ObjectHandle actor) noexcept {
+    using Out = Result<BakeInstanceOwner>;
+    BakeInstanceOwner owner;
+    const LevelPlacementMember member = world.GetPlacementMember(actor);
+    if (member.instance == Guid{}) {
+        owner.id = world.GetEntityId(actor);
+        return Out::Success(owner);
+    }
+
+    auto level = world.GetActorLevel(actor);
+    if (!level) {
+        return Out::Failure(level.Error());
+    }
+
+    auto levelInstance = world.GetLevelInstanceGuid(level.Value());
+    if (!levelInstance) {
+        return Out::Failure(levelInstance.Error());
+    }
+
+    owner.isPlacement = true;
+    owner.id = levelInstance.Value() == Guid{} ? member.instance
+                                               : DeriveGuid(World::LevelInstanceEntityDomain,
+                                                            levelInstance.Value(), member.instance);
+    return Out::Success(owner);
+}
+
 // 정적 메시 컴포넌트를 snapshot으로 모은다(14.8.4절 메시 인스턴스 1항 — 보임, 메시 있음, Static
 // 또는 ForceSurface). instanced면 ISM이다(인스턴스마다 가림 인스턴스 — IG3e1, 인스턴스가 없으면
 // 넣지 않는다). Movable이면 하늘에만 보일 수 있는 후보다.
@@ -235,6 +265,12 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
         return Result<void>::Failure(location.Error());
     }
 
+    auto owner = OwnerOf(state.world, actor);
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    snapshot.owner = owner.Value();
     snapshot.actorPosition = location.Value();
     snapshot.component = component;
     snapshot.key = key.Value();

@@ -1,0 +1,191 @@
+#include "CookedStreamingLevelTestSupport.h"
+#include "LevelCellCookTestSupport.h"
+#include "LevelEmbedTestSupport.h"
+#include "LevelNavigationTestSupport.h"
+#include "LevelStreamingTestSupport.h"
+#include "RecordingNavigation.h"
+
+#include <LevelAssets/LevelInstanceActor.generated.h>
+#include <LevelAssetsEditor/LevelStreamingOwners.h>
+#include <World/Actor.generated.h>
+#include <World/World.h>
+#include <WorldTestFixtures/SaveFixture.generated.h>
+
+// 굽기가 atlas를 셀마다 나눌 때 쓰는 셀 목록의 시험이다(Docs/Design/Ignis 14.17.8절): 저장하지 않은
+// 편집에서 낸 셀 번호가 저장한 뒤의 쿠킹과 같고, 스트리밍하지 않는 레벨은 비고, 나눌 수 없는 레벨은
+// 쿠킹과 같은 오류다.
+namespace rocks::level_streaming_owners_tests_file {
+
+using namespace cooked_streaming_level_test;
+using namespace level_embed_test;
+using world_fixture::SaveActor;
+using world_fixture::SaveComponent;
+using world_fixture::SavePlacement;
+
+namespace {
+
+constexpr Vec3d NearPoint{100.0, 100.0, 0.0};
+constexpr double InstanceAt = 3000.0;
+constexpr double PlacementAt = 9100.0;
+constexpr int32 NightPriority = 10;
+
+// 배치 하나를 펼친 Actor다.
+struct PlacedActor {
+    static LevelPlacementMember Of(World&, ObjectHandle actor, void* user) noexcept {
+        const PlacedActor& self = *static_cast<const PlacedActor*>(user);
+        LevelPlacementMember member;
+        if (actor == self.actor) {
+            member.instance = self.instance;
+            member.first = true;
+        }
+
+        return member;
+    }
+
+    ObjectHandle actor;
+    Guid instance;
+};
+
+// scene의 레벨에 배치 하나를 두고, placed.actor를 그 배치가 펼친 Actor로 만든다.
+bool Place(DescriptorScene& scene, PlacedActor& placed) noexcept {
+    World& world = *scene.world;
+    LevelPlacementHooks table;
+    table.spawn = &SpawnNone;
+    table.memberOf = &PlacedActor::Of;
+    table.user = &placed;
+    InstancedStruct<> element;
+    if (!world.UnbindLevelPlacementHooks(GeneratedType<SavePlacement>::Id()) ||
+        !world.BindLevelPlacementHooks(GeneratedType<SavePlacement>::Id(), table) ||
+        !element.Emplace<SavePlacement>(scene.env.types, scene.env.allocator)) {
+        return false;
+    }
+
+    element.Get<SavePlacement>()->instance = placed.instance;
+    Array<InstancedStruct<>> placements(scene.env.allocator);
+    return placements.TryPushBack(Move(element)) &&
+           world.SetLevelPlacements(scene.level, Move(placements)) &&
+           world.MoveActorsToList(Span<const ObjectHandle>(&placed.actor, 1),
+                                  ActorAdoptList::Spawned);
+}
+
+// owners가 쿠킹한 셀 본문과 정확히 같은지다.
+void CheckSameAsCook(CookedStreamingLevel& level, const LevelStreamingOwners& owners) noexcept {
+    usize actors = 0;
+    usize placements = 0;
+    const Array<StreamingCellRecord>& cells = level.asset->streamingCells;
+    for (uint32 cell = 0; cell < cells.Size(); ++cell) {
+        CellBody body(level.env.allocator);
+        CHECK(level.Body(cells[cell], body));
+        for (const Guid& actor : body.actors) {
+            const uint32* found = owners.actors.Find(actor);
+            CHECK((found != nullptr && *found == cell));
+        }
+
+        for (const Guid& placement : body.placements) {
+            const uint32* found = owners.placements.Find(placement);
+            CHECK((found != nullptr && *found == cell));
+        }
+
+        actors += body.actors.Size();
+        placements += body.placements.Size();
+    }
+
+    CHECK((owners.actors.Count() == actors && owners.placements.Count() == placements));
+}
+
+} // namespace
+
+TEST(LevelStreamingOwners_MatchTheCook) {
+    const Array<uint8> navigationBytes = level_navigation_test::StripNavigation(0.0);
+    REQUIRE(!navigationBytes.IsEmpty());
+    level_navigation_test::RecordingNavigation navigation;
+    PlacedActor placed;
+    DescriptorScene scene("level-streaming-owners");
+    REQUIRE(scene.ready);
+    REQUIRE(EnableStreaming(scene));
+    REQUIRE(AddMapLayer(scene, NightId, NightPriority));
+    const InnerLevel inner = NewInner(scene, InnerId, "/Game/Maps/Inner");
+    REQUIRE(!inner.level.IsNull());
+    const ObjectHandle innerActor = SpawnIn<Actor>(scene, inner.level);
+    REQUIRE((!innerActor.IsNull() &&
+             !scene.AddScene<SaveComponent>(innerActor, NearPoint, true).IsNull() &&
+             SaveInner(scene, inner)));
+    const ObjectHandle nearby = PointActor<SaveActor>(scene, NearPoint);
+    const ObjectHandle distant = PointActor<Actor>(scene, Vec3d(5100.0, 200.0, 0.0));
+    const ObjectHandle night = PointActor<Actor>(scene, NearPoint);
+    const ObjectHandle always = scene.Spawn<Actor>();
+    placed.actor = PointActor<Actor>(scene, Vec3d(PlacementAt, 0.0, 0.0));
+    REQUIRE((!nearby.IsNull() && !distant.IsNull() && !night.IsNull() && !always.IsNull() &&
+             !placed.actor.IsNull()));
+    const uint64 layers[] = {NightId};
+    REQUIRE(SetLayers(scene, night, layers));
+    Transform at;
+    at.translation = Vec3d(InstanceAt, 0.0, 0.0);
+    const ObjectHandle instance = EmbedAt(scene, scene.level, InnerId, at);
+    REQUIRE(!instance.IsNull());
+    // Actor와 배치의 Guid가 같아도 섞이지 않는다.
+    World& world = *scene.world;
+    placed.instance = world.GetEntityId(nearby);
+    REQUIRE(Place(scene, placed));
+    REQUIRE(level_navigation_test::ExportBytes(navigation, navigationBytes.View()));
+    REQUIRE(world.SetNavigationSystem(&navigation));
+
+    LevelStreamingOwners owners(scene.env.allocator);
+    REQUIRE(ListLevelStreamingOwners(scene.env.allocator, world, scene.level, scene.set, owners));
+    REQUIRE(scene.Save());
+    CellCook cooked(scene.env.allocator);
+    REQUIRE(CookMain(scene, cooked, {}));
+    CookedStreamingLevel level(scene, cooked, 1);
+    REQUIRE(level.asset != nullptr);
+    CheckSameAsCook(level, owners);
+
+    // near·night·embedded·distant의 Actor 넷과 배치 하나다.
+    CHECK((owners.actors.Count() == 4 && owners.placements.Count() == 1));
+    CHECK(owners.actors.Find(world.GetEntityId(always)) == nullptr);
+    CHECK(owners.actors.Find(world.GetEntityId(instance)) == nullptr);
+    CHECK(owners.actors.Find(world.GetEntityId(placed.actor)) == nullptr);
+    const uint32* placement = owners.placements.Find(placed.instance);
+    const uint32* actor = owners.actors.Find(placed.instance);
+    REQUIRE((placement != nullptr && actor != nullptr));
+    CHECK((level.asset->streamingCells[*placement].x == 9 &&
+           level.asset->streamingCells[*actor].x == 0));
+
+    // 다시 부르면 지금 상태다.
+    REQUIRE(SetSpatial(scene, distant, false));
+    REQUIRE(ListLevelStreamingOwners(scene.env.allocator, world, scene.level, scene.set, owners));
+    CHECK(owners.actors.Find(world.GetEntityId(distant)) == nullptr);
+    CHECK(owners.actors.Count() == 3);
+    REQUIRE(world.SetNavigationSystem(nullptr));
+}
+
+TEST(LevelStreamingOwners_RefusalsAndPlainLevels) {
+    DescriptorScene scene("level-streaming-owners-refusals");
+    REQUIRE(scene.ready);
+    World& world = *scene.world;
+    const InnerLevel other = NewInner(scene, InnerId, "/Game/Maps/Inner");
+    REQUIRE(!other.level.IsNull());
+    const ObjectHandle nearby = PointActor<Actor>(scene, NearPoint);
+    REQUIRE(!nearby.IsNull());
+    LevelStreamingOwners owners(scene.env.allocator);
+    const auto list = [&](ObjectHandle level) noexcept {
+        const Guid old{1, 1};
+        CHECK((owners.actors.InsertOrAssign(old, 7) && owners.placements.InsertOrAssign(old, 7)));
+        auto listed =
+            ListLevelStreamingOwners(scene.env.allocator, world, level, scene.set, owners);
+        // 앞 결과는 성공해도 실패해도 남지 않는다.
+        CHECK((owners.actors.Find(old) == nullptr && owners.placements.Count() == 0));
+        return listed ? ErrorCode::None : listed.Error();
+    };
+
+    // 스트리밍을 켜지 않았다.
+    CHECK((list(scene.level) == ErrorCode::None && owners.actors.Count() == 0));
+    REQUIRE(EnableStreaming(scene));
+    CHECK((list(scene.level) == ErrorCode::None && owners.actors.Count() == 1));
+    CHECK((list(other.level) == ErrorCode::InvalidArgument && owners.actors.Count() == 0));
+    CHECK((list({}) == ErrorCode::InvalidArgument && owners.actors.Count() == 0));
+    // 층이 아닌 에셋을 층으로 쓴다.
+    REQUIRE(AddMapLayer(scene, InnerId, NightPriority));
+    CHECK((list(scene.level) == ErrorCode::TypeMismatch && owners.actors.Count() == 0));
+}
+
+} // namespace rocks::level_streaming_owners_tests_file
