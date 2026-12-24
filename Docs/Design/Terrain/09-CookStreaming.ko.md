@@ -87,7 +87,7 @@ HLOD(CR36)에서 지형은 낮은 LOD 메시로 구워 `TerrainMeshProxyComponen
 
 `TerrainTextureCodec`이 mip 사슬 하나(BGRA8)를 압축하고 푼다. 쓰기와 읽기가 한 파일에 있어야 형식이 어긋나지 않으므로 둘 다 `Terrain` 모듈에 둔다. 쿠킹한 게임은 읽기만 부른다. 압축은 공용 `Compression` 모듈의 Zstd(level 3)를 쓴다.
 
-- **Heightmap.** mip마다 높이(16 bit), 법선 X, 법선 Y를 평면으로 나눈다. 각 값은 왼쪽 + 위 − 왼쪽 위로 예측하고 차이만 적는다(첫 행은 왼쪽, 첫 열은 위). 높이의 차이는 mod 2¹⁶을 부호 있는 값으로 보아 zigzag로 바꾸고 상위 byte와 하위 byte를 나눠 적는다. 법선의 차이는 mod 2⁸의 zigzag다. 예측은 subsection 경계에서 끊지 않는다(겹친 정점은 차이가 0이라 잘 줄어든다).
+- **Heightmap.** 높이(16 bit)의 상위 byte와 하위 byte, 법선 X, 법선 Y를 평면 넷으로 나눈다. 평면 하나는 모든 mip을 이은 것이고 예측은 mip마다 따로 한다. 각 값은 왼쪽 + 위 − 왼쪽 위로 예측하고 차이만 적는다(텍스처 밖은 0으로 본다). 높이의 차이는 mod 2¹⁶을 부호 있는 값으로 보아 zigzag로 바꾸고 상위 byte와 하위 byte를 나눠 적는다. 법선의 차이는 mod 2⁸의 zigzag다. 예측은 subsection 경계에서 끊지 않는다(겹친 정점은 차이가 0이라 잘 줄어든다).
 - **Weightmap.** 전처리 없이 BGRA8을 압축한다.
 - 헤더에 적는 값은 종류, 크기, mip 수, 풀었을 때 byte 수다. 읽을 때 이 값을 component의 크기와 맞춰 보고, 다르면 압축을 풀기 전에 `CorruptData`다. 압축 결과가 원본보다 크면 원본을 적는다.
 

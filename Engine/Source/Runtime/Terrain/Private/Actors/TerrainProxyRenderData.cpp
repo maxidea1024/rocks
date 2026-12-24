@@ -105,7 +105,7 @@ struct TerrainRenderCopyTextures {
             return Result<uint32>::Failure(added.Error());
         }
 
-        chainBytes += texture->MipChain().Size();
+        chainBytes += TerrainRenderTexture::MipChainByteSize(texture->Size(), texture->MipCount());
         return Result<uint32>::Success(static_cast<uint32>(textures.Size() - 1));
     }
 };
@@ -382,6 +382,7 @@ Result<void> TerrainProxy::WriteNativeEditData(NativeEditDataWriter& out) const 
         }
     }
 
+    Array<uint8> unpacked(TerrainAllocator());
     for (const SharedPtr<TerrainRenderTexture>& texture : textures.textures) {
         {
             ByteWriter writer(header);
@@ -398,7 +399,14 @@ Result<void> TerrainProxy::WriteNativeEditData(NativeEditDataWriter& out) const 
         }
 
         header.Clear();
-        if (auto written = out.Write(texture->MipChain()); !written) {
+        if (texture->IsPacked()) {
+            if (auto copied = texture->CopyMipChain(unpacked); !copied) {
+                return copied;
+            }
+        }
+
+        if (auto written = out.Write(texture->IsPacked() ? unpacked.View() : texture->MipChain());
+            !written) {
             return written;
         }
     }
