@@ -29,7 +29,8 @@ TEST(RendererSettings_GpuSceneCapacityIsTheSmallerLimit) {
     CHECK(render::GpuSceneMaxInstancesSetting() == render::DefaultGpuSceneMaxInstances);
     // D3D 2^27 원소면 설정이, GLES 최소 보장 65536이면 장치가 작다.
     CHECK(render::GpuSceneCapacityFor(1u << 27) == render::DefaultGpuSceneMaxInstances);
-    CHECK(render::GpuSceneCapacityFor(65536) == 65536 / 11);
+    // 인스턴스 하나가 float4 12개다.
+    CHECK(render::GpuSceneCapacityFor(65536) == 65536 / 12);
     CHECK(render::GpuSceneCapacityFor(10) == 0);
 }
 
@@ -45,7 +46,7 @@ TEST(RendererSettings_AssignedGpuSceneLimitIsRead) {
     CHECK(render::GpuSceneMaxInstancesSetting() == 1000);
     CHECK(render::GpuSceneCapacityFor(1u << 27) == 1000);
     CHECK(render::GpuSceneCapacityFor(65536) == 1000);
-    CHECK(render::GpuSceneCapacityFor(1100) == 100);
+    CHECK(render::GpuSceneCapacityFor(1200) == 100);
 }
 
 // whole-scene 그림자 캐시(43.5c절 BW3a·43.5d절 BW3b)는 local 켬·150 MiB·CSM 끔이 기본(UE 기본)이고
@@ -141,6 +142,78 @@ TEST(RendererSettings_DBufferDecalsDefaultOnAndCanBeTurnedOff) {
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
     CHECK(!render::DBufferDecalsSetting());
+}
+
+// 다층 표면 저장은 기본 켬이고 0을 주면 GBuffer 저장이다(LayeredSurface 8.6절).
+TEST(RendererSettings_LayeredSurfaceStorageDefaultOnAndCanBeTurnedOff) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::LayeredSurfaceStorageSetting());
+        CHECK(render::RendererGpuDesc{}.layeredSurfaceStorage);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(
+        context.AddAssignment(config::ConfigLayer::Session, "test", "render.layered.storage", "0"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(!render::LayeredSurfaceStorageSetting());
+}
+
+// toon profile atlas 폭은 기본 64이고 desc 기본값과 같다(ToonShading 5절).
+TEST(RendererSettings_ToonProfileResolutionDefaultAndOverride) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::ToonProfileResolutionSetting() == render::DefaultToonProfileResolution);
+        CHECK(render::RendererGpuDesc{}.toonProfileResolution ==
+              render::DefaultToonProfileResolution);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.toon.profile_resolution", "256"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::ToonProfileResolutionSetting() == 256);
+}
+
+// Toon의 확산 합치기와 반사 계단은 기본 끔이다(ToonShading 6.2·6.3절).
+TEST(RendererSettings_ToonLightingOptionsDefaultAndOverride) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(!render::ToonUnifiedDiffuseSetting());
+        CHECK(!render::ToonReflectionQuantizationSetting());
+        CHECK(!render::RendererGpuDesc{}.toonUnifiedDiffuse);
+        CHECK(!render::RendererGpuDesc{}.toonReflectionQuantization);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.toon.unified_diffuse", "1"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.toon.reflection_quantization", "1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::ToonUnifiedDiffuseSetting());
+    CHECK(render::ToonReflectionQuantizationSetting());
 }
 
 // Subsurface 투과 기준 거리는 기본 0.15 m이고 [0.05, 1] 밖 값은 받지 않는다(32.3절 RS9a1).

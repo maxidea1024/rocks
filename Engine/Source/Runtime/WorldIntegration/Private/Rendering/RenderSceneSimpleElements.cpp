@@ -791,7 +791,13 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
 
     LineBatchSubsystem* lines =
         world_ != nullptr ? world_->GetSubsystem<LineBatchSubsystem>() : nullptr;
-    const bool hasLines = lines != nullptr && !lines->IsEmpty();
+    if (lines != nullptr) {
+        const DebugDrawView debugView{view != nullptr ? view->cameraLocation : Vec3d()};
+        lines->DrawSources(view != nullptr ? &debugView : nullptr);
+    }
+
+    const bool hasLines =
+        lines != nullptr && (!lines->IsEmpty() || !lines->SourceBatcher().IsEmpty());
     const bool hasVisualizers = !visualizerLines_.IsEmpty() || !visualizerTriangles_.IsEmpty() ||
                                 !visualizerSprites_.IsEmpty();
     if (!hasLines && !hasVisualizers) {
@@ -810,8 +816,14 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
     usize lineCounts[groupCount] = {};
     usize pointCounts[groupCount] = {};
     usize triangleCounts[groupCount] = {};
-    for (uint32 type = 0; hasLines && type < LineBatcherTypeCount; ++type) {
-        const LineBatcher& batcher = lines->Batcher(static_cast<LineBatcherType>(type));
+    // World batcher 넷 다음에 공급자가 이 view로 그린 것이다.
+    const auto batcherAt = [lines](uint32 index) noexcept -> const LineBatcher& {
+        return index < LineBatcherTypeCount ? lines->Batcher(static_cast<LineBatcherType>(index))
+                                            : lines->SourceBatcher();
+    };
+    const uint32 batcherCount = hasLines ? LineBatcherTypeCount + 1 : 0;
+    for (uint32 index = 0; index < batcherCount; ++index) {
+        const LineBatcher& batcher = batcherAt(index);
         for (const BatchedLine& line : batcher.Lines()) {
             ++lineCounts[groupOf(line.depthGroup)];
         }
@@ -851,8 +863,8 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
     usize lineFill[groupCount] = {};
     usize pointFill[groupCount] = {};
     usize triangleFill[groupCount] = {};
-    for (uint32 type = 0; hasLines && type < LineBatcherTypeCount; ++type) {
-        const LineBatcher& batcher = lines->Batcher(static_cast<LineBatcherType>(type));
+    for (uint32 index = 0; index < batcherCount; ++index) {
+        const LineBatcher& batcher = batcherAt(index);
         for (const BatchedLine& line : batcher.Lines()) {
             const uint32 group = groupOf(line.depthGroup);
             lineItems[group][lineFill[group]++] =

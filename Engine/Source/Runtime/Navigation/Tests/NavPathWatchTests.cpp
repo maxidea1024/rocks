@@ -2,6 +2,7 @@
 // 바뀜의 무사건, 다시 찾기(Repathed·RepathFailed)와 시작점 바꾸기, Rebuild 무효화, 이미 죽은 경로,
 // 전체 다시 짓기로 이른 return하는 Tick, delegate 안 UnwatchPath·WatchPath, 다시 찾기 상한,
 // EndPlay 정리, 거부, 자리 키우기의 자리·salt 보존(NavMesh 수준).
+#include "../Private/NavDebugConfig.h"
 #include "NavTestGeometry.h"
 
 #include <Config/Tests/ConfigTestSupport.h>
@@ -108,6 +109,7 @@ struct WatchFixture {
         registered = registered && RegisterWorldTypes(settings.registration).IsOk() &&
                      RegisterNavigationTypes(settings.registration).IsOk() &&
                      context.RegisterSettings<NavigationSettings>().IsOk() &&
+                     navigation::RegisterNavDebugConfig(context).IsOk() &&
                      context
                          .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
                                        "<engine>", StringView(layer))
@@ -606,7 +608,7 @@ TEST(NavPathWatch_TilePoolResizeKeepsRefs) {
     REQUIRE(NavMeshBuilder::RemoveTile(navMesh, startTile));
     CHECK(!navMesh.IsValidPolyRef(startRef));
     CHECK(navMesh.IsValidPolyRef(endRef));
-    // 자리는 키우기만 한다(줄이면 옛 자리가 새 navmesh 밖이다 — 개정 57).
+    // 자리는 키우기만 한다(줄이면 옛 자리가 없어진다 — 개정 57).
     REQUIRE(navMesh.TilePoolSize() - 1u >= navMesh.TileCount());
     CHECK(NavMeshBuilder::ResizeTilePool(navMesh, navMesh.TilePoolSize() - 1u).Error() ==
           ErrorCode::InvalidArgument);
@@ -614,7 +616,7 @@ TEST(NavPathWatch_TilePoolResizeKeepsRefs) {
     CHECK(navMesh.IsValidPolyRef(endRef));
     CHECK(!navMesh.IsValidPolyRef(startRef));
 
-    // 같은 형상으로 그 tile을 다시 붙여도 옛 ref는 죽은 채다(빈 자리 salt를 옮겼다).
+    // 같은 형상으로 그 tile을 다시 붙여도 옛 ref는 죽은 채다(빈 자리 salt가 남았다).
     Result<NavTileData> tile = NavMeshBuilder::BuildTile(navMesh, startTile, geometry);
     REQUIRE(tile);
     REQUIRE(NavMeshBuilder::CommitTiles(navMesh, Span<NavTileData>(&tile.Value(), 1)));

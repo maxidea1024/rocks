@@ -118,19 +118,25 @@ Span<const uint8> Bytes(const void* data, usize size) noexcept {
     return Span<const uint8>(static_cast<const uint8*>(data), size);
 }
 
-// 렌더러 기술이다. light grid·primitive alpha holdout 지원은 기본값이다(UE 기본과 같다 — 설정
-// CVar는 생성 스레드에 스냅샷 바인딩이 없어 읽지 않는다, 호스트 연결은 render.depth_prepass와
-// 함께 RS-T6 — 24.4절).
-render::RendererDesc MakeRendererDesc(WorkerScheduler& scheduler) noexcept {
-    return render::RendererDesc{&scheduler, render::DefaultFrameSlots};
+// 렌더러 기술이다. 시작 설정(light grid·primitive alpha holdout·반사 capture 크기)은 호스트가
+// 준다(Renderer 53.1절 FU1).
+render::RendererDesc MakeRendererDesc(WorkerScheduler& scheduler,
+                                      const render::RendererStartupSettings& startup) noexcept {
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    render::RendererGpuDesc gpuDesc;
+    render::ApplyRendererStartupSettings(startup, desc, gpuDesc);
+    return desc;
 }
 
 // 렌더러 GPU desc다: 머티리얼 noise 시스템 텍스처는 내장 팩에서 온다(Renderer 21.13절 — 팩은
 // resources가 갖고 렌더러보다 먼저 생기고 늦게 사라진다).
 render::RendererGpuDesc
 MakeRendererGpuDesc(render::EngineRenderResources& resources,
+                    const render::RendererStartupSettings& startup,
                     const render::TemporalUpscalerRegistry* upscalers) noexcept {
+    render::RendererDesc rendererDesc;
     render::RendererGpuDesc desc;
+    render::ApplyRendererStartupSettings(startup, rendererDesc, desc);
     desc.builtinResources = &resources.Builtins();
     desc.temporalUpscalers = upscalers;
     return desc;
@@ -139,10 +145,12 @@ MakeRendererGpuDesc(render::EngineRenderResources& resources,
 } // namespace
 
 ScreenRenderer::ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host,
+                               const render::RendererStartupSettings& startup,
                                const render::TemporalUpscalerRegistry* upscalers) noexcept
     : allocator_(allocator), host_(host), resources_(allocator), ui_(allocator),
       captured_(allocator), scheduler_(allocator),
-      scenes_(allocator, MakeRendererDesc(scheduler_), MakeRendererGpuDesc(resources_, upscalers)),
+      scenes_(allocator, MakeRendererDesc(scheduler_, startup),
+              MakeRendererGpuDesc(resources_, startup, upscalers)),
       sceneRetired_(allocator), sceneOutputs_(allocator) {
     // capture 자리는 미리 만든다(lane이 자리를 늘리지 않는다 — 할당 실패면 자리가 적을 뿐이다).
     if (captured_.TryReserve(MaxCaptureSlots)) {
@@ -387,12 +395,15 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     display.texture = target.layer;
     display.format = format;
     display.clear = packet.clear;
+    display.size = IntVec2(static_cast<int32>(width_), static_cast<int32>(height_));
     scenes_.SetSubsurfaceSamplingChannel(packet.subsurfaceSamplingChannel);
     scenes_.SetMaxAnisotropy(packet.maxAnisotropy);
     scenes_.SetSparseVolumeTexturesEnabled(packet.sparseVolumeTextures);
     scenes_.SetSparseVolumeTextureStreamingSettings(packet.sparseVolumeTextureStreaming);
     scenes_.SetTerrainSettings(packet.terrain);
     scenes_.SetPostChainSettings(packet.postChain);
+    scenes_.SetSystemSettings(packet.system);
+    pool_->SetTransientAliasing(packet.system.transientAliasing);
     if (auto recorded = scenes_.Record(context.Device(), context.Handles(), graph, *cache_,
                                        context.FrameNumber(), packet.scenes, packet.removedScenes,
                                        sceneOutputs_, sceneRetired_, &display);
@@ -681,9 +692,10 @@ bool ScreenRenderer::AddScene(render::RenderFrameContext& context, render::Rende
            (openTarget(OutputFormat) && AddScenePasses(context, graph, target, packet));
 }
 
-void ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
-                                 ScreenPacket& packet, ui::UiWindowLayers* layers) noexcept {
+usize ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
+                                  ScreenPacket& packet, ui::UiWindowLayers* layers) noexcept {
     bool added = false;
+    usize failed = 0;
     for (ui::UiFrameTarget& target : packet.ui.Targets()) {
         // 앞 pass(tone map·텍스처 표시)가 그린 백버퍼에 이어 그린다. 다른 창 대상은 이 그래프의
         // 스왑체인이 아니다. 그래프에 기록하기 전의 실패(창 불일치·모르는 창·크기 불일치)는 UI만
@@ -694,6 +706,7 @@ void ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::Re
                 : Result<void>::Failure(ErrorCode::InvalidArgument);
         if (!result) {
             ++stats_.uiFailures;
+            ++failed;
             if (!uiWarned_) {
                 uiWarned_ = true;
                 Log::Warning(LogSandboxScreen,
@@ -710,6 +723,8 @@ void ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::Re
     if (added) {
         ++stats_.uiFrames;
     }
+
+    return failed;
 }
 
 graphics::TextureHandle ScreenRenderer::CaptureTexture(render::RenderFrameContext& context,
@@ -781,6 +796,8 @@ void ScreenRenderer::DropSceneFrame(render::RenderLaneContext& context,
                                     const ScreenPacket& packet) noexcept {
     scenes_.FinishFrame(context.Lane(), false, packet.scenes, sceneRetired_);
     RetireSceneHandles(context);
+    // 이 프레임의 UI도 그리지 못했다. 게임 lane이 보관 표면을 다시 그린다.
+    ui_.NoteDroppedTargets(packet.ui.Targets().Size());
 }
 
 void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noexcept {
@@ -830,13 +847,14 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
     const bool hdrWindow = colorSpace.Value() != graphics::SwapChainColorSpace::Srgb;
     bool added = renderer.AddScene(context, graph, hdrWindow, packet, target);
     graphics::TextureHandle capture;
+    usize uiFailed = 0;
     if (added && target.IsLayer()) {
         ui::UiWindowLayers layers;
         layers.scene = target.layer;
-        renderer.AddUiPasses(context, graph, packet, &layers);
+        uiFailed = renderer.AddUiPasses(context, graph, packet, &layers);
         added = renderer.AddLayerComposite(context, graph, layers, packet, capture);
     } else if (added) {
-        renderer.AddUiPasses(context, graph, packet, nullptr);
+        uiFailed = renderer.AddUiPasses(context, graph, packet, nullptr);
         capture = renderer.AddCapturePass(context, graph, swapChain, packet);
     }
 
@@ -850,6 +868,11 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
         renderer.FinishFrame(context, graph, capture, packet.captureSlot, packet.scenes);
     // 장면 도우미의 handle(직전 HZB 등)은 이 그래프가 실행된 뒤 회수한다.
     renderer.RetireSceneHandles(context);
+    // 그래프가 실패하면 더한 대상도 모두 버려진다.
+    if (const usize dropped = finished ? uiFailed : packet.ui.Targets().Size(); dropped != 0) {
+        renderer.ui_.NoteDroppedTargets(dropped);
+    }
+
     if (finished && packet.inspecting) {
         ++renderer.stats_.inspectorFrames;
     }

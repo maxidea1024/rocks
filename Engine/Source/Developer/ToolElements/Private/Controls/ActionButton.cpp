@@ -215,6 +215,18 @@ bool ActionButton::IsCombo() const noexcept {
     return !onClicked_.IsBound();
 }
 
+void ActionButton::SetOnClicked(Delegate<void()>&& callback) noexcept {
+    onClicked_ = Move(callback);
+    if (!label_) {
+        return;
+    }
+
+    if (auto looked = ApplyLook(); !looked) {
+        Log::Warning(LogActionButton, "The action button style could not be applied: {Error}",
+                     ErrorCodeName(looked.Error()));
+    }
+}
+
 Frame* ActionButton::Icon() const noexcept {
     return icon_.Get();
 }
@@ -229,6 +241,10 @@ TextLabel* ActionButton::Label() const noexcept {
 
 Text ActionButton::DefaultAccessibleText() const noexcept {
     return text_.Clone();
+}
+
+AccessibleActions ActionButton::GetAccessibleActions() const noexcept {
+    return IsCombo() ? MenuAnchor::GetAccessibleActions() : Button::GetAccessibleActions();
 }
 
 void ActionButton::ApplyStyles(const UiHostServices& host) noexcept {

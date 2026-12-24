@@ -160,6 +160,9 @@ struct LevelAdoptOptions {
     bool clustered = false;                   // 본문 생성 때 Level을 클러스터 루트로 했는지(6.9절)
     UniquePtr<LevelKeepAlive> keepAlive{};    // 성공하면 Level 레코드로 옮긴다(6.8절)
     AssetId lightingData{};                   // 레벨 조명 자료 AssetId(비면 없음 — Ignis 14.6.6절)
+    // 레벨 패키지에 실린 구운 조명(비면 없음 — Ignis 14.17.6절). lightingData나 levelInstanceGuid와
+    // 함께 주면 InvalidArgument다.
+    SharedPtr<const LevelLightingPayload> lightingPayload{};
 };
 
 // 실패하면 options.keepAlive는 그대로다(호출자 소유).
@@ -171,6 +174,11 @@ Result<AssetId> World::GetLevelAsset(ObjectHandle level) const noexcept;
 
 // level을 편입할 때 받은 레벨 조명 자료 AssetId다(Ignis 14.6.6절 — 오류는 GetLevelAsset과 같다).
 Result<AssetId> World::GetLevelLightingData(ObjectHandle level) const noexcept;
+
+// level을 편입할 때 받은 조명 payload다(없으면 빈 포인터. 오류는 GetLevelAsset과 같다). World는
+// 내용을 모른다. payload가 있는 Level의 SetLevelLightingData는 InvalidArgument다.
+Result<SharedPtr<const LevelLightingPayload>> World::GetLevelLightingPayload(
+    ObjectHandle level) const noexcept;
 
 // level이 파괴 요청을 받았는지다(DestroyLevel 뒤 실제 파괴 전 — Removing이 이미 지났다. Ignis
 // 14.6.8절 — 편입 뒤 이미 있는 Level을 훑는 쪽이 건너뛴다). 오류는 GetLevelAsset과 같다.
@@ -342,6 +350,7 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 13 | 2026-12-24 | 6.6절 `LevelAdoptOptions::lightingPayload`·`GetLevelLightingPayload`(Ignis 14.17.6절 IG13c — 셀이 자기 조명을 가지고 편입) |
 | 12 | 2026-12-18 | 6.6절 `World::IsLevelPendingDestroy`(Ignis 14.6.8절 IG1b2 — 등록부 훑기), 레벨 listener 정정(IG1b1 리뷰): `Removing`은 `Adopted`를 받은 Level만, 알림 안 `DestroyLevel` Busy, 두 알림 안에서 주 Level이 `MainLevel()`(IG1b2 리뷰) |
 | 11 | 2026-12-18 | 6.6절 `LevelAdoptOptions::lightingData`·`GetLevelLightingData`·레벨 listener(Ignis 14.6.6절 IG1b) |
 | 10 | 2026-12-18 | 6.4절 레벨 스크립트 규칙 구현(LevelScript LS2 — 11.8절): 진단 `LevelScriptCollider`(LD18 행), LD5 CookedLoad 오류는 `CorruptData`(로더 진단 자리 전), 레벨 스크립트 `SoftEntityId` 문단을 구현 상태로 |

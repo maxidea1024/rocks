@@ -1,7 +1,9 @@
 #include "NetStateWire.h"
 
 #include <Core/Assert.h>
+#include <Core/Hash/Crc32.h>
 #include <NetBase/NetBits.h>
+#include <NetBase/NetMemory.h>
 #include <Platform/PlatformMath.h>
 
 namespace rocks::net {
@@ -14,7 +16,7 @@ constexpr uint32 TickBits = 32;
 constexpr uint32 IndexWidthBits = 5;
 
 constexpr uint32 RawMaskFields = 8;
-constexpr uint32 GuardLengthBits = 16;
+constexpr uint32 GuardLengthBits = 24; // 메시지 하나(256 KiB)의 bit 수를 담는다
 constexpr uint32 GuardMarkBits = 8;
 constexpr uint64 GuardMark = 0xA5;
 
@@ -138,6 +140,99 @@ NetFieldMask ReadFieldMask(NetBitReader& reader, uint32 count) noexcept {
     }
 
     return reader.HasFailed() ? NetFieldMask{} : mask;
+}
+
+void WriteObjectReference(NetBitWriter& writer, const NetObjectReference& reference,
+                          uint32 indexBits) noexcept {
+    writer.WriteBool(!reference.IsNull());
+    if (reference.IsNull()) {
+        return;
+    }
+
+    writer.WriteBits(reference.object.Index(), indexBits);
+    writer.WriteBits(reference.object.Generation(), NetObjectId::GenerationBits);
+    writer.WriteBool(reference.part != 0);
+    if (reference.part == 0) {
+        return;
+    }
+
+    const bool added = reference.part >= NetObjectReference::AddedPart;
+    writer.WriteBool(added);
+    if (added) {
+        writer.WriteBits(reference.part - NetObjectReference::AddedPart, NetPartSerialBits);
+    } else {
+        writer.WriteBounded(reference.part, NetMaxObjectParts - 1);
+    }
+}
+
+NetObjectReference ReadObjectReference(NetBitReader& reader, uint32 indexBits,
+                                       uint32 maxObjects) noexcept {
+    if (!reader.ReadBool()) {
+        return NetObjectReference{};
+    }
+
+    const auto index = static_cast<uint32>(reader.ReadBits(indexBits));
+    const auto generation = static_cast<uint8>(reader.ReadBits(NetObjectId::GenerationBits));
+    uint32 part = 0;
+    bool valid = index != 0 && index < maxObjects;
+    if (reader.ReadBool()) {
+        const bool added = reader.ReadBool();
+        part = static_cast<uint32>(added ? reader.ReadBits(NetPartSerialBits)
+                                         : reader.ReadBounded(NetMaxObjectParts - 1));
+        valid = valid && part != 0;
+        part += added ? NetObjectReference::AddedPart : 0;
+    }
+
+    if (!valid || reader.HasFailed()) {
+        reader.MarkFailed();
+        return NetObjectReference{};
+    }
+
+    return NetObjectReference{.object = NetObjectId(index, generation), .part = part};
+}
+
+Result<uint32> SumFields(const NetSchema& schema, Span<const uint8> state,
+                         const NetFieldMask& fields, NetAudience audience,
+                         const NetValueContext& context, Array<uint8>& scratch) noexcept {
+    // 대개는 작은 자리로 된다. writer가 자리를 모두 지우므로 큰 자리는 넘칠 때만 쓴다.
+    constexpr usize SmallBytes = 2048;
+    // 필드 하나의 상한(NetMaxKeyedBits)에 문자열로 실리는 참조까지 넉넉히 담는다. 그래도 넘치면
+    // 넘쳤다는 것만 더한다. 양쪽이 같은 bit를 쓰므로 함께 넘친다.
+    constexpr usize LargeBytes = NetMaxKeyedBits / NetBitsPerByte * 2;
+    constexpr uint8 Overflowed[] = {0xFF, 0x00, 0xFF};
+    if (scratch.Size() < SmallBytes) {
+        if (auto sized = scratch.TryResize(SmallBytes); !sized) {
+            return Result<uint32>::Failure(sized.Error());
+        }
+    }
+
+    NetBitWriter writer(Span<uint8>(scratch.Data(), SmallBytes));
+    const NetBitMark start = writer.Mark();
+    uint32 sum = 0;
+    for (usize field = 0; field < schema.Fields().Size(); ++field) {
+        if (!fields.Test(field)) {
+            continue;
+        }
+
+        schema.Write(field, state, writer, audience, context);
+        if (!writer.HasOverflowed()) {
+            sum = Crc32(writer.View(), sum);
+            writer.RollBack(start);
+            continue;
+        }
+
+        writer.RollBack(start);
+        Array<uint8> space(NetAllocator());
+        if (auto sized = space.TryResize(LargeBytes); !sized) {
+            return Result<uint32>::Failure(sized.Error());
+        }
+
+        NetBitWriter large(Span<uint8>(space.Data(), space.Size()));
+        schema.Write(field, state, large, audience, context);
+        sum = Crc32(large.HasOverflowed() ? Span<const uint8>(Overflowed) : large.View(), sum);
+    }
+
+    return Result<uint32>::Success(sum);
 }
 
 NetRecordGuardWriter::NetRecordGuardWriter(NetBitWriter& writer, bool enabled) noexcept

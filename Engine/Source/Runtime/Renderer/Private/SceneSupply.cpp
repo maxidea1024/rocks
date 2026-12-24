@@ -230,6 +230,37 @@ bool SceneTextureIdReadsGBuffer(uint32 sceneTextureId) noexcept {
     return SceneSupplyInMask(SceneTextureGBufferMask, sceneTextureId);
 }
 
+bool SceneDepthReadNeedsCopy(graphics::Backend backend, bool sameTexture) noexcept {
+    return sameTexture && backend == graphics::Backend::OpenGL;
+}
+
+Vec3d SceneGeometricNormal(const Vec2d& svPosition, const SceneDepthNeighborhood& depths,
+                           const Mat4d& clipToTranslatedWorld,
+                           const SceneSupplyView& view) noexcept {
+    const auto worldAt = [&](double x, double y, double deviceZ) noexcept {
+        const double u = (x - view.viewRectMin.x) / view.renderSize.x;
+        const double v = (y - view.viewRectMin.y) / view.renderSize.y;
+        const Vec4d world = clipToTranslatedWorld.TransformVector4(
+            Vec4d(u * 2.0 - 1.0, 1.0 - v * 2.0, deviceZ, 1.0));
+        return Vec3d(world.x / world.w, world.y / world.w, world.z / world.w);
+    };
+    const auto deltaOf = [&](double before, bool hasBefore, double after, bool hasAfter) noexcept {
+        const double beforeDelta = depths.center - before;
+        const double afterDelta = after - depths.center;
+        const bool usesAfter =
+            hasAfter && (!hasBefore || math::Abs(afterDelta) < math::Abs(beforeDelta));
+        return usesAfter ? afterDelta : beforeDelta;
+    };
+    const Vec3d origin = worldAt(svPosition.x, svPosition.y, depths.center);
+    const double rightZ =
+        depths.center + deltaOf(depths.left, depths.hasLeft, depths.right, depths.hasRight);
+    const double downZ =
+        depths.center + deltaOf(depths.up, depths.hasUp, depths.down, depths.hasDown);
+    const Vec3d right = worldAt(svPosition.x + 1.0, svPosition.y, rightZ) - origin;
+    const Vec3d down = worldAt(svPosition.x, svPosition.y + 1.0, downZ) - origin;
+    return Cross(right, down).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
+}
+
 bool SceneTexturesReadGBuffer(uint32 usedSceneTextures) noexcept {
     return (usedSceneTextures & SceneTextureGBufferMask) != 0u;
 }

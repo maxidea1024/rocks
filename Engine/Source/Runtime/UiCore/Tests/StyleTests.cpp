@@ -238,6 +238,28 @@ TEST(UiCore_TextStylesMatchUe) {
     CHECK((primary->font == FontStyle{Typeface::Bold, 10}));
 }
 
+TEST(UiCore_TableRowStylesMatchUnreal) {
+    // StarshipCoreStyle.cpp 2174–2226행 "TableView.Row"·"SimpleTableView.Row".
+    SystemAllocator allocator;
+    StyleSet styles(allocator);
+    REQUIRE(AddCoreStyles(styles));
+    const TableRowStyle* row = styles.Find<TableRowStyle>("TableView.Row");
+    const TableRowStyle* simple = styles.Find<TableRowStyle>("SimpleTableView.Row");
+    REQUIRE(row && simple);
+    CHECK(*row == DefaultTableRowStyle() && *simple == DefaultSimpleTableRowStyle());
+    CHECK(row->evenRow == StyleBrush::Color(ThemeSlot::Recessed) && row->oddRow == row->evenRow);
+    CHECK(row->evenRowHovered == StyleBrush::Color(ThemeSlot::SelectHover) &&
+          row->oddRowHovered == row->evenRowHovered);
+    CHECK(row->active == StyleBrush::Color(ThemeSlot::Select) && row->activeHovered == row->active);
+    CHECK(row->inactive == StyleBrush::Color(ThemeSlot::SelectInactive) &&
+          row->inactiveHovered == row->inactive);
+    CHECK(row->text == ColorRef::FromTheme(ThemeSlot::Foreground));
+    CHECK(row->selectedText == ColorRef::FromTheme(ThemeSlot::ForegroundHover));
+    CHECK(simple->evenRow == StyleBrush::None() && simple->oddRow == StyleBrush::None());
+    CHECK(simple->evenRowHovered == row->evenRowHovered && simple->active == row->active);
+    CHECK(simple->selectedText == ColorRef::FromTheme(ThemeSlot::ForegroundInverted));
+}
+
 TEST(UiCore_StyleSetFindsReplacesAndFallsBack) {
     SystemAllocator allocator;
     StyleSet styles(allocator);

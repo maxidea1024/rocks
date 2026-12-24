@@ -164,9 +164,15 @@ Result<void> MenuRow::TryAddChild(const SharedPtr<Element>& child) noexcept {
     return Element::TryAddChild(child);
 }
 
+bool MenuRow::HasBothColumns() const noexcept {
+    return check_ != MenuCheckKind::None && icon_ != VectorImageKey{};
+}
+
 float MenuRow::IconColumnWidth() const noexcept {
     const MenuStyle& style = context_->Style();
-    return style.iconPadding.x + style.iconSize + IconColumnExtra + style.iconPadding.z;
+    const float column =
+        style.iconPadding.x + style.iconSize + IconColumnExtra + style.iconPadding.z;
+    return HasBothColumns() ? column * 2 : column;
 }
 
 float MenuRow::TrailingWidth() const noexcept {
@@ -239,7 +245,7 @@ Result<void> MenuRow::OnPaintOverlay(PaintList& list, int32 layer) const noexcep
     const Geometry& geometry = GetGeometry();
     const LinearColor ink = list.ForegroundColor();
     const float middle = geometry.size.y * 0.5f + ContentOffsetY() - style.row.normalPadding.y;
-    // 체크·라디오 표시는 아이콘 칸 가운데다.
+    // 체크·라디오 표시는 첫 칸 가운데다.
     if (check_ != MenuCheckKind::None) {
         const float columnX = style.rowPadding.x + style.iconPadding.x;
         const float columnWidth = style.iconSize + IconColumnExtra;
@@ -264,9 +270,10 @@ Result<void> MenuRow::OnPaintOverlay(PaintList& list, int32 layer) const noexcep
         }
     }
 
-    // 아이콘은 체크 표시가 없는 항목의 아이콘 칸 가운데다.
-    if (check_ == MenuCheckKind::None && icon_ != VectorImageKey{}) {
-        const float columnX = style.rowPadding.x + style.iconPadding.x;
+    // 아이콘은 체크 표시가 있으면 둘째 칸, 없으면 첫 칸 가운데다(UE SMenuEntryBlock).
+    if (icon_ != VectorImageKey{}) {
+        const float columnX = style.rowPadding.x + style.iconPadding.x +
+                              (HasBothColumns() ? IconColumnWidth() * 0.5f : 0.0f);
         const float columnWidth = style.iconSize + IconColumnExtra;
         const Vec2 size{style.iconSize, style.iconSize};
         const auto at = geometry.MakeChild(
@@ -436,12 +443,30 @@ AccessibleRole MenuRow::GetAccessibleRole() const noexcept {
 }
 
 AccessibleState MenuRow::GetAccessibleState() const noexcept {
-    AccessibleState state;
+    AccessibleState state = MenuAnchor::GetAccessibleState();
     if (check_ != MenuCheckKind::None) {
         state.checked = IsChecked() ? AccessibleCheck::Checked : AccessibleCheck::Unchecked;
     }
 
     return state;
+}
+
+AccessibleActions MenuRow::GetAccessibleActions() const noexcept {
+    if (hasSubMenu_) {
+        return MenuAnchor::GetAccessibleActions();
+    }
+
+    return AccessibleActions(check_ == MenuCheckKind::None ? AccessibleAction::Invoke
+                                                           : AccessibleAction::Toggle);
+}
+
+bool MenuRow::PerformAccessibleAction(AccessibleAction action,
+                                      const AccessibleArgument& argument) noexcept {
+    if (hasSubMenu_ && action == AccessibleAction::Expand) {
+        return IsOpen() || static_cast<bool>(OpenSubMenuFocused(argument.user));
+    }
+
+    return MenuAnchor::PerformAccessibleAction(action, argument);
 }
 
 } // namespace rocks::ui

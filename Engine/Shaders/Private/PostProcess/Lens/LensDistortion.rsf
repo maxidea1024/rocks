@@ -9,10 +9,6 @@
 #include "/Engine/Private/PostProcess/PostCommon.rsh"
 #include "/Engine/Private/PostProcess/Lens/LensDistortionCommon.rsh"
 
-// 필터 번호(RenderData UpscaleMethod)다.
-static const int LensDistortionNearest = 0;
-static const int LensDistortionBilinear = 1;
-
 // 화면 사각형 안의 texel 하나(부호화 값)다. 밖은 가장자리로 자른다.
 float4 LensLoadEncoded(int2 texel) {
     const int4 rect = LensDistortionRoot.distortionRect;
@@ -32,26 +28,17 @@ float4 LensSampleEncoded(float2 uv) {
     return lerp(top, bottom, fraction.y);
 }
 
+#define UPSCALE_LOAD(texel) LensLoadEncoded(texel)
+#define UPSCALE_SAMPLE(uv) LensSampleEncoded(uv)
+#include "/Engine/Private/PostProcess/UpscaleFilter.rsh"
+
 float4 LensDistortionPixel(float4 position : SV_Position, float2 screenUv : TEXCOORD0) : SV_Target0 {
     const float2 size = float2(LensDistortionRoot.distortionRect.zw);
     const float2 local = position.xy - float2(LensDistortionRoot.distortionRect.xy);
     const float2 uv =
         LensUndistortUv(lensDistortionLut, float2(LensDistortionRoot.distortionOptions.xy), local / size);
-    const int method = LensDistortionRoot.distortionOptions.z;
-    float4 color;
-    if (method == LensDistortionNearest) {
-        color = LensLoadEncoded(int2(floor(uv * size)));
-    } else if (method == LensDistortionBilinear) {
-        color = LensSampleEncoded(uv);
-    } else {
-        const PostCatmullRomTaps taps = PostMakeCatmullRomTaps(size, uv);
-        color = LensSampleEncoded(taps.left) * taps.leftWeight;
-        color += LensSampleEncoded(taps.right) * taps.rightWeight;
-        color += LensSampleEncoded(taps.center) * taps.centerWeight;
-        color += LensSampleEncoded(taps.top) * taps.topWeight;
-        color += LensSampleEncoded(taps.bottom) * taps.bottomWeight;
-    }
-
+    // 크기가 같으므로 Gaussian에서 빼는 양은 0이다.
+    float4 color = UpscaleFilter(LensDistortionRoot.distortionOptions.z, size, uv, 0.0);
     color.a = saturate(color.a);
     const float inside = LensInsideScreen(uv);
     const float alpha = lerp(LensDistortionRoot.distortionBorder.x, color.a, inside);

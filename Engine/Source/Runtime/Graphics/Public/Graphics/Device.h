@@ -355,8 +355,8 @@ public:
     //   // 완료 뒤: CollectTimestamps에서 query == begin.Value()·end.Value()인 결과의 tick 차이
     //
     // 실패: 장치가 timestamp를 지원하지 않으면 Unsupported(DeviceInfo::timestamps), 앞
-    // TimestampFrameSlots개 프레임의 결과가 아직 회수 전이면 Busy, 프레임당 MaxTimestampsPerFrame을
-    // 넘으면 CapacityExceeded.
+    // 제출들의 결과가 아직 회수 전이라 자리가 없으면 Busy(TimestampSubmissions개 또는
+    // TimestampPoolQueries칸), 제출 하나가 MaxTimestampsPerSubmission을 넘으면 CapacityExceeded.
     virtual Result<uint64> WriteTimestamp() noexcept = 0;
 
     // 이름 구간을 연다(캡처 도구의 debug marker). name(UTF-8)은 호출 동안만 쓰며

@@ -408,13 +408,13 @@ Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32
 }
 
 bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera, render::ViewFade* fade,
-                      Array<PostProcessLayer>* postLayers) noexcept {
+                      Array<PostProcessLayer>* postLayers, double* lodDistanceFactor) noexcept {
     if (postLayers != nullptr) {
         postLayers->Clear();
     }
 
-    auto found = client.WithInstance([&camera, fade,
-                                      postLayers](GameInstance& instance) noexcept -> bool {
+    auto found = client.WithInstance([&camera, fade, postLayers,
+                                      lodDistanceFactor](GameInstance& instance) noexcept -> bool {
         World* world = instance.CurrentWorld();
         if (world == nullptr || instance.LocalPlayerCount() == 0) {
             return false;
@@ -434,7 +434,12 @@ bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera, render::Vi
         }
 
         auto view = world->With<CameraDirector>(
-            director.Value(), [fade, postLayers](CameraDirector& value) noexcept {
+            director.Value(),
+            [fade, postLayers, lodDistanceFactor](CameraDirector& value) noexcept {
+                if (lodDistanceFactor != nullptr) {
+                    *lodDistanceFactor = value.LodDistanceFactor();
+                }
+
                 // UE ULocalPlayer::CalcSceneViewInitOptions와 같다.
                 if (fade != nullptr && value.FadeEnabled()) {
                     const LinearColor& color = value.FadeColor();
@@ -519,8 +524,9 @@ void DescribeInspectorTexture(graphics::PixelFormat format, const graphics::Chan
 
 ScreenHost::ScreenHost(Allocator& allocator, graphics::Device& device,
                        const render::EngineShaderHost& host,
+                       const render::RendererStartupSettings& startup,
                        const render::TemporalUpscalerRegistry* upscalers) noexcept
-    : device_(device), renderer_(allocator, host, upscalers), lane_(allocator, device),
+    : device_(device), renderer_(allocator, host, startup, upscalers), lane_(allocator, device),
       ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator), scenePostLayers_(allocator),
       inspectors_(allocator), notices_(allocator) {
     for (uint32& entry : engineEntries_) {
@@ -616,9 +622,11 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
 
     CameraView camera;
     sceneFade_ = render::ViewFade{};
+    sceneLodDistanceFactor_ = 1.0;
     scenePostLayers_.Clear();
     if (client != nullptr) {
-        (void)FindPlayerCamera(*client, camera, &sceneFade_, &scenePostLayers_);
+        (void)FindPlayerCamera(*client, camera, &sceneFade_, &scenePostLayers_,
+                               &sceneLodDistanceFactor_);
     }
 
     auto view = MakeScreenView(camera, width_, height_);
@@ -715,6 +723,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.terrain = render::TerrainRenderSettingsFromCVars();
         // 후처리 사슬 설정(Renderer 41.6c절 개정 606)도 같이 싣는다.
         packet.postChain = render::PostChainSettingsFromCVars();
+        // 그 밖의 실행 중 렌더러 설정(그림자·안개·SSR 등 — Renderer 53.1절 FU1)도 같이 싣는다.
+        packet.system = render::RendererSystemSettingsFromCVars();
         UpdateHdrOutput();
         contentReadyThisFrame_ = false;
         RenderSceneFrame frame;
@@ -866,6 +876,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.cameraLocation = host.sceneCamera_.location;
     out.cameraRotation = host.sceneCamera_.rotation;
     out.horizontalFov = math::DegreesToRadians(host.sceneCamera_.fov);
+    out.lodDistanceFactor = host.sceneLodDistanceFactor_;
     out.nearPlane = ScreenNearPlane;
     out.viewRectMin = rect.min;
     out.renderSize = rect.size;
@@ -883,6 +894,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
         Log::Info(LogSandboxScreen, "Camera path cut applied at frame {Frame}", host.submitted_);
     }
 
+    render::FillPostAntiAliasingSettings(out.post);
     // TAA 방식은 설정 render.temporal_aa.upsampling이다(Docs/Design/Renderer 29.9절 RS6d2).
     out.post.temporalUpsampling = render::TemporalUpsamplingSetting();
     // TemporalAA 자리 업스케일러·품질 모드는 설정
@@ -1395,8 +1407,16 @@ Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept {
     // 그 앞으로 옮긴다.
     // 글꼴 갱신 실패는 그 프레임의 새 글리프만 빠지고 다음 프레임이 다시 시도하므로 UI는 그대로
     // 그린다.
-    Result<void> fonts =
-        fonts_ != nullptr ? fonts_->BeginFrame(gameViewport_->App()) : Result<void>::Success();
+    Result<void> fonts = Result<void>::Success();
+    if (fonts_ != nullptr) {
+        auto begun = fonts_->BeginFrame(gameViewport_->App());
+        if (!begun) {
+            fonts = Result<void>::Failure(begun.Error());
+        } else if (begun.Value()) {
+            gameViewport_->InvalidateSurfaces();
+        }
+    }
+
     gameViewport_->BeginFrame();
     if (auto recorded = gameViewport_->Record(surface_, buffer); !recorded) {
         return recorded;
@@ -1404,9 +1424,14 @@ Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept {
 
     // 기록하며 새로 래스터한 글리프를 이 프레임 그리기 전에 올린다.
     if (fonts_ != nullptr) {
+        const uint64 beforeUpload = ui_.TextureContentRevision();
         if (auto uploaded = fonts_->Upload(); !uploaded) {
             fonts = Move(uploaded);
+            // 올리지 못한 글리프가 빠진 채 캡처한 표면을 다음 프레임에 다시 그린다.
+            gameViewport_->InvalidateSurfaces();
         }
+
+        gameViewport_->AdvanceTextureContentSeen(beforeUpload);
     }
 
     if (!fonts && !fontsWarned_) {
@@ -1456,6 +1481,11 @@ Result<ui::UiFramePacket> ScreenHost::RecordUi(FrameArena& arena, bool overlay) 
     auto packet = added ? ui_.RecordWindows(arena, *buffer.Value())
                         : Result<ui::UiFramePacket>::Failure(added.Error());
     ui_.ReleaseDrawBuffer(*buffer.Value());
+    // 그리지 못한 프레임의 보관 표면은 비어 있다. 다음 프레임에 다시 그린다.
+    if (!packet && gameViewport_ != nullptr) {
+        gameViewport_->InvalidateSurfaces();
+    }
+
     return packet;
 }
 

@@ -1,0 +1,32 @@
+{
+  "formatVersion": 2,
+  "exporter": {
+    "plugin": "RocksExport",
+    "pluginVersion": "1.0.0",
+    "engineVersion": "5.8.4",
+    "engineCommit": "58902052"
+  },
+  "projectSettings": {
+    "substrate": false,
+    "retainJpegFormat": true
+  },
+  "createdUtc": "2026-12-24T07:46:16Z",
+  "assets": [
+    {
+      "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth.SK_GoldenCloth",
+      "class": "SkeletalMesh",
+      "file": "assets/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth_PhysicsAsset.SK_GoldenCloth_PhysicsAsset",
+      "class": "PhysicsAsset",
+      "file": "assets/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth_PhysicsAsset.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth_Skeleton.SK_GoldenCloth_Skeleton",
+      "class": "Skeleton",
+      "file": "assets/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth_Skeleton.json"
+    }
+  ],
+  "redirects": []
+}

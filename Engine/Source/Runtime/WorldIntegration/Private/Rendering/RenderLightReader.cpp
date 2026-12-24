@@ -126,6 +126,9 @@ void FillPoint(const PointLightComponent& light, render::RenderLightDesc& desc,
                const LightProfileBrightness& profile) noexcept {
     FillCommon(light, desc, profile);
     desc.attenuationRadius = light.AttenuationRadius();
+    // 거리 fade(Renderer 53.4절)는 local 광원만 쓴다.
+    desc.maxDrawDistance = light.MaxDrawDistance();
+    desc.maxDistanceFadeRange = light.MaxDistanceFadeRange();
     desc.falloffExponent = light.UsesInverseSquaredFalloff() ? 0.0f : light.LightFalloffExponent();
     desc.sourceRadius = light.SourceRadius();
     desc.softSourceRadius = light.SoftSourceRadius();
@@ -163,6 +166,14 @@ void FillReflectionCapture(const ReflectionCaptureComponent& capture,
         // 0 scale이다 — 반경 0으로 보내 렌더러가 거부하게 한다(계약 위반 Error 로그).
         desc.influenceRadius = 0.0;
     }
+
+    // 실행 중 capture 값(Renderer 53.9절)이다. 음수 배율·거리는 UE UIMin 0에 맞춰 0으로 본다.
+    const LinearColor& skyScale = capture.RuntimeSkylightScale();
+    desc.runtimeCapture = capture.UsesRuntimeCapture();
+    desc.runtimeSkyLightScale =
+        Vec3(math::Max(skyScale.r, 0.0f), math::Max(skyScale.g, 0.0f), math::Max(skyScale.b, 0.0f));
+    desc.maxViewDistance = static_cast<double>(math::Max(capture.MaxViewDistance(), 0.0f));
+    desc.finiteFarPlane = capture.HasFiniteFarPlane();
 }
 
 } // namespace
@@ -307,6 +318,8 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             const double area = 0.5 * rect.SourceWidth() * rect.SourceHeight();
             read.light.color = read.light.color * (1.0 / area);
             read.light.attenuationRadius = rect.AttenuationRadius();
+            read.light.maxDrawDistance = rect.MaxDrawDistance();
+            read.light.maxDistanceFadeRange = rect.MaxDistanceFadeRange();
             read.light.falloffExponent = 0.0f;
             read.light.sourceRadius = 0.5f * rect.SourceWidth();
             read.light.sourceLength = 0.5f * rect.SourceHeight();
@@ -327,7 +340,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
     }
 
     // 반사 capture(Renderer 30.3절 RS7b — UE FReflectionCaptureProxy,
-    // ReflectionCaptureComponent.cpp: 1403–1470). Plane은 별도 평면 식이 필요해 RS-T18이다.
+    // ReflectionCaptureComponent.cpp: 1403–1470). Plane은 받지 않는다(53.9절 FUD17).
     if (TryRead<PlaneReflectionCaptureComponent>(world, component,
                                                  [&](PlaneReflectionCaptureComponent&) noexcept {
                                                      read.role = RenderLightRole::Unsupported;
@@ -414,6 +427,9 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
                                                      : render::RenderNoAtmosphereSunLight;
             read.light.atmosphereSunDiskColorScale = ToVector(sun.AtmosphereSunDiskColorScale());
             FillRenderCloudLight(sun, read.light);
+            // 대기 그림자·픽셀마다 투과율(Renderer 53.6절) — 값 그대로다.
+            read.light.castShadowsOnAtmosphere = sun.CastsShadowsOnAtmosphere();
+            read.light.perPixelAtmosphereTransmittance = sun.UsesPerPixelAtmosphereTransmittance();
             // 광선 축 가림(Renderer 40.5g절 LS1). 덮어쓰기 방향은 빛이 나가는 쪽이라 뒤집는다(UE
             // GetLightPositionForLightShafts — 원점 − 방향 × WORLD_MAX).
             read.light.lightShaftOcclusion = sun.IsLightShaftOcclusionEnabled();

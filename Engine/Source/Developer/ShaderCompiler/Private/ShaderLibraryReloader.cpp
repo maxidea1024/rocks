@@ -61,19 +61,19 @@ ShaderBundleDropReason ReasonOf(ShaderLibraryBundleProblemKind kind) noexcept {
     return ShaderBundleDropReason::Inconsistent;
 }
 
-// 실패한 컴파일에서 뺄 묶음을 정한다: 정규화 문제(BundleFailed)면 그 묶음들, job 실패(DependencyFailed)
-// 면 모든 실패 job이 머티리얼 job일 때 그 묶음들이다. 엔진 job이 하나라도 실패했거나 다른 오류면
-// 되살릴 수 없다.
+// 실패한 컴파일에서 뺄 묶음을 정한다: 정규화 문제(BundleFailed)면 그 묶음들, job
+// 실패(DependencyFailed) 면 모든 실패 job이 머티리얼 job일 때 그 묶음들이다. 엔진 job이 하나라도
+// 실패했거나 다른 오류면 되살릴 수 없다.
 Result<void> DecideDrops(const Result<void>& compiled, const ShaderLibraryCookReport& report,
                          DropDecision& decision) noexcept {
     decision.recoverable = false;
     decision.drops.Clear();
-    const bool bundleFailed =
-        !report.formats.IsEmpty() &&
-        report.formats[0].outcome == ShaderLibraryCookOutcome::BundleFailed;
+    const bool bundleFailed = !report.formats.IsEmpty() &&
+                              report.formats[0].outcome == ShaderLibraryCookOutcome::BundleFailed;
     if (bundleFailed) {
         for (const ShaderLibraryBundleProblem& problem : report.bundleProblems) {
-            if (problem.bundleId == EngineShaderBundleId || HasDrop(decision.drops, problem.bundleId)) {
+            if (problem.bundleId == EngineShaderBundleId ||
+                HasDrop(decision.drops, problem.bundleId)) {
                 continue;
             }
 
@@ -464,7 +464,8 @@ Result<void> ShaderLibraryReloader::Build(StringView formatId, ShaderLibraryCook
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    format.snapshot.definition.renderPaths = state.desc.renderPaths;
+    format.snapshot.definition.renderPaths =
+        ShaderRenderPathsForFormat(state.desc.renderPaths, format.snapshot.definition.features);
 
     const ShaderFormatSnapshot* snapshot = &format.snapshot;
     const ShaderLibraryCookDesc cook = state.CookDesc(snapshot, control);

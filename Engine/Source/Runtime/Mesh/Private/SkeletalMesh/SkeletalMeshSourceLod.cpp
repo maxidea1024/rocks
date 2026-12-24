@@ -8,7 +8,7 @@ bool IsSkeletalMeshLodGenerated(const SkeletalMeshSourceLod& lod, int32 lodIndex
         return true;
     }
 
-    const bool inlineReduction = lod.reduction.baseLod == lodIndex;
+    const bool inlineReduction = lod.reduction.baseLod == lodIndex && !lod.hasBakedSource;
     const uint32 vertices = inlineReduction ? lod.source.vertexCount : NumericLimits<uint32>::Max();
     const uint32 triangles =
         inlineReduction ? lod.source.triangleCount : NumericLimits<uint32>::Max();

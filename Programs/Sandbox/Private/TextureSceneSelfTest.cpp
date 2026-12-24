@@ -239,7 +239,6 @@ void SceneTexel(void* raw, uint32 level, uint32 slice, uint32 x, uint32 y, uint3
         value[3] = 1.0f;
         return;
     }
-
     case SceneFamily::Hdr: {
         const float scale = 2.0f + static_cast<float>(level) + 0.5f * static_cast<float>(key % 3);
         value[0] = color[0] * scale + 0.125f;
@@ -248,7 +247,6 @@ void SceneTexel(void* raw, uint32 level, uint32 slice, uint32 x, uint32 y, uint3
         value[3] = 1.0f;
         return;
     }
-
     case SceneFamily::Gray:
         value[0] = 0.15f + 0.2f * static_cast<float>(key % 4);
         return;
@@ -483,7 +481,8 @@ bool RunMode(const char* name, render::RenderLaneMode mode, graphics::Device& de
 
     const uint64 validationBefore = device.ValidationErrorCount();
     PumpState pump{window.Value().Get(), &queue};
-    screen::ScreenHost screen(allocator, device, shaders::Host());
+    screen::ScreenHost screen(allocator, device, shaders::Host(),
+                              render::RendererStartupSettings{});
     auto started = screen.Start(*window.Value(), mode, {&PumpWindow, &pump});
     Check(started.IsOk(), name, "render lane starts");
     if (!started) {

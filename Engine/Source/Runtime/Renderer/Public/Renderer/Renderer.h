@@ -14,6 +14,7 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/DebugPrint.h>
+#include <Renderer/DrawDistance.h>
 #include <Renderer/EditorPickPlan.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeightFog.h>
@@ -22,6 +23,7 @@
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShaft.h>
+#include <Renderer/RoughRefraction.h>
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/PostMotionBlur.h>
 #include <Renderer/HeterogeneousVolume.h>
@@ -35,8 +37,10 @@
 #include <Renderer/PostExposureReadback.h>
 #include <Renderer/PostMaterials.h>
 #include <Renderer/RectLightAtlas.h>
+#include <Renderer/RendererSystemSettings.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
+#include <Renderer/RenderToonProfileTable.h>
 #include <Renderer/SparseVolumeTextureStreaming.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
@@ -107,9 +111,12 @@ struct SkyLightFrame {
     uint32 resolution = 0;
     float exposure = 1.0f;
     float colorScale = 1.0f;
-    // 실시간이 아닌 CapturedScene이라 capture view가 장면을 찍는가(30.3절 RS7b5c2 — capture CS를
-    // 돌리지 않는다)와, 이번 프레임에 그 face view 6개가 Views()의 firstCaptureView부터 있는가다.
+    // CapturedScene을 capture view가 찍는가(실시간이 아닌 sky — 30.3절 RS7b5c2, 하늘 메시가 있는
+    // 실시간 sky — 53.2절 FU2. capture CS를 돌리지 않는다)와, 그 view가 하늘 메시만 그리는
+    // 실시간 capture인가와, 이번 프레임에 그 face view 6개가 Views()의 firstCaptureView부터
+    // 있는가다.
     bool sceneCapture = false;
+    bool skyMeshes = false;
     bool captureViews = false;
     uint32 firstCaptureView = 0;
     // 그 view의 near(cm — 문턱 거리, capture 근평면보다 작으면 근평면)다.
@@ -152,6 +159,11 @@ struct ReflectionCaptureFrameJob {
     uint32 slot = 0;
     // capture 시점(world cm — position + captureOffset)이다.
     Vec3d capturePosition;
+    // face view의 sky light 색 배율과 먼 거리(ViewDesc::maxViewDistance·finiteFarPlane)다. 실행 중
+    // capture만 1·0이 아니다(53.9절).
+    Vec3 skyLightScale{1.0f, 1.0f, 1.0f};
+    double maxViewDistance = 0.0;
+    bool finiteFarPlane = false;
     // 첫 face view 번호다(지정 cube capture는 face view가 없다).
     uint32 firstView = 0;
     // 지정 cube capture면 원본 cube·그 GPU mip 수·Z축 회전(도)이다(30.3절 RS7b5c — RendererGpu가
@@ -175,11 +187,11 @@ struct ReflectionCaptureFrame {
         : shadingDescs(allocator), shadingSlots(allocator), jobs(allocator) {
     }
 
-    // 셰이딩 순서(정렬 — 먼저가 위) capture 값과 cube array slot이다(찍힌 것만).
+    // 셰이딩 순서(정렬 — 먼저가 위) capture 값과 cube array slot·fade다(찍힌 것만).
     Array<RenderReflectionCaptureDesc> shadingDescs;
-    Array<uint32> shadingSlots;
+    Array<ReflectionCaptureSlotUse> shadingSlots;
     Array<ReflectionCaptureFrameJob> jobs;
-    // 필요한 cube 수(가장 큰 slot + 1)와 cube 크기(RendererDesc 값을 맞춘 것)다.
+    // 필요한 cube 수(섞는 옛 slot까지 가장 큰 slot + 1)와 cube 크기(RendererDesc 값을 맞춘 것)다.
     uint32 slotCount = 0;
     uint32 resolution = 0;
     // capture α(30.3절 — sky light가 있으면 문턱 거리에서 0으로)다.
@@ -216,6 +228,7 @@ struct RendererDesc {
     uint32 maxReflectionCaptures = DefaultMaxReflectionCaptures;
     uint32 reflectionCaptureResolution = DefaultReflectionCaptureResolution;
     uint32 reflectionCapturesPerFrame = DefaultReflectionCapturesPerFrame;
+    ReflectionCaptureUpdateSettings reflectionCaptureUpdate{};
     // view당 단순 요소 정점 상한(39.5a절 RS13a — 넘으면 뒤 요소를 빼고 Warning 한 번)이다.
     uint32 maxSimpleElementVertices = DefaultMaxSimpleElementVertices;
     // 볼륨 안개 설정(40.5a절 VF1 — VolumetricFogSettingsFromCVars)이다.
@@ -224,6 +237,8 @@ struct RendererDesc {
     LocalFogVolumeSettings localFogVolume{};
     // 광선 축 설정(40.5g절 LS1 — render.light_shaft.*)이다.
     LightShaftSettings lightShaft{};
+    // 거친 굴절 설정(53.10절 FU10 — render.refraction.*)이다.
+    RoughRefractionSettings roughRefraction{};
     // 볼륨 구름 설정(44.5a절 VC1 — VolumetricCloudSettingsFromCVars)이다.
     VolumetricCloudSettings volumetricCloud{};
     // 이종 볼륨 설정(47.5a절 HV1 — HeterogeneousVolumeSettingsFromCVars)이다.
@@ -233,6 +248,9 @@ struct RendererDesc {
     TranslucencyLightingVolumeSettings translucencyLightingVolume{};
     // 셰이더 print 설정(52.12절 TLV7b1 — DebugPrintSettingsFromCVars를 게임 lane에서 부른다)이다.
     DebugPrintSettings debugPrint{};
+    // 광원 텍스처 atlas 설정(53.1절 FU1 — render.rect_light_atlas.*·render.ies_atlas.*·
+    // render.light_function_atlas*)이다.
+    LocalLightAtlasSettings lightAtlases{};
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다. local view(spot·point 면)는 정적 시전
@@ -249,7 +267,7 @@ struct ShadowViewBatches {
     uint32 staticCasterOffset = 0;
     uint32 staticCasterCount = 0;
     // 지형 caster(ShadowFrame::terrainDraws 안의 범위 — 45.2.9절 TNR1b3)와 그 LOD 블록의 view
-    // 번호(cascade는 그 view, local은 view 0)다. 지형은 정적 caster다: 나누는 view는 캐시
+    // 번호(ShadowViewSetup::contextView)다. 지형은 정적 caster다: 나누는 view는 캐시
     // Refresh에만, 나누지 않는 view는 매 프레임 그린다.
     uint32 terrainOffset = 0;
     uint32 terrainCount = 0;
@@ -257,19 +275,41 @@ struct ShadowViewBatches {
 };
 
 // 그림자 캐시에서 자주 움직이는 물체인가다(43.5c절 BW3a — UE often moving: Mobility Movable ∨ 캐시
-// 후보 아님). RenderInstanceMovable, skinned 인스턴스, WPO 머티리얼 section이 있는 행
-// (RenderScene::OcclusionExempt)이면 참이다. row는 살아 있는 행이다.
+// 후보 아님). RenderInstanceMovable, skinned 인스턴스, 켜진 WPO 머티리얼 section이 있는 행
+// (RenderScene::WorldOffsetActive)이면 참이다. row는 살아 있는 행이다.
 ROCKS_RENDERER_API bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept;
 
-// 장면 하나의 그림자 프레임이다(26.2–26.5절 — 마지막 ApplyFrame, CSM은 view마다·local은 공유).
+// atlas 하나를 나눠 쓰는 그림자 묶음이다(53.3절 — RS-T19). 묶음 0은 화면 view들이고 capture view는
+// 하나씩 자기 묶음을 갖는다.
+struct ShadowViewGroup {
+    // 이 묶음을 쓰는 view 결과 범위(Renderer::Views() 안)와 그림자 view 범위(ShadowFrame::views
+    // 안)다.
+    uint32 firstView = 0;
+    uint32 viewCount = 0;
+    uint32 firstShadow = 0;
+    uint32 shadowCount = 0;
+    ShadowAtlasStats atlas;
+};
+
+// 장면 하나의 그림자 프레임이다(26.2–26.5절 — 마지막 ApplyFrame, CSM은 view마다·local은 묶음의
+// view들이 공유).
 struct ShadowFrame {
     explicit ShadowFrame(Allocator& allocator) noexcept
-        : views(allocator), batches(allocator), ranges(allocator), staticCasters(allocator),
-          terrainDraws(allocator) {
+        : views(allocator), groups(allocator), batches(allocator), ranges(allocator),
+          staticCasters(allocator), terrainDraws(allocator) {
     }
 
-    // 우선순위 순(view별 CSM → local)이다. placed가 거짓이면 atlas에 못 들어가 그림자 없이 그린다.
+    // group 묶음의 그림자 view들이다. 묶음이 없으면(아직 만들지 않은 프레임) 비었다.
+    Span<const ShadowViewSetup> GroupViews(uint32 group) const noexcept {
+        return group < groups.Size()
+                   ? views.View().Slice(groups[group].firstShadow, groups[group].shadowCount)
+                   : Span<const ShadowViewSetup>();
+    }
+
+    // 묶음마다 우선순위 순(view별 CSM → 물체별 → local → VoxelSun)이다. placed가 거짓이면 atlas에
+    // 못 들어가 그림자 없이 그린다.
     Array<ShadowViewSetup> views;
+    Array<ShadowViewGroup> groups;
     // 그림자 view마다의 묶음(offset은 Renderer::InstanceIndices() 안)과 범위(views와 같은 번호)다.
     Array<InstanceBatch> batches;
     Array<ShadowViewBatches> ranges;
@@ -278,10 +318,12 @@ struct ShadowFrame {
     Array<ShadowStaticCaster> staticCasters;
     // 그림자 view들의 지형 caster(범위는 ShadowViewBatches::terrain*)다.
     Array<TerrainDrawItem> terrainDraws;
+    // 묶음 0의 atlas다.
     ShadowAtlasStats atlas;
-    // 그림자를 켠 가시 directional 가운데 고르지 않은 수와 local 상한으로 뺀 수다.
+    // 그림자를 켠 directional 가운데 고르지 않은 수, 묶음 0에서 local·물체 상한으로 뺀 수다.
     uint32 droppedDirectional = 0;
     uint32 droppedLocal = 0;
+    uint32 droppedObjects = 0;
 };
 
 // 장면 하나의 물체별 반투명 그림자 프레임이다(52.12절 TLV6c1 — 마지막 ApplyFrame).
@@ -316,7 +358,8 @@ struct RenderViewResult {
         : localFogVolumes(allocator), heterogeneousVolumes(allocator),
           heterogeneousVolumeShadows(allocator), lightShaftBlooms(allocator),
           visibleRows(allocator), batches(allocator), velocityBatches(allocator),
-          materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
+          materialVelocityBatches(allocator), materialDepthBatches(allocator),
+          baseBatches(allocator), skyBatches(allocator), translucentBatches(allocator),
           distortionBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
           customDepthBatches(allocator), volumetricFogVoxelizeBatches(allocator),
           hitProxyBatches(allocator), selectionBatches(allocator), lights(allocator),
@@ -372,6 +415,8 @@ struct RenderViewResult {
     float lightShaftFirstPassDistance = LightShaftDefaultFirstPassDistance;
     // 광선 축 TAA(40.5h절 LS1c — 설정 켬 ∧ view AA가 TAA)다.
     bool lightShaftTemporal = false;
+    // 거친 굴절 설정(53.10절 FU10)이다. 배경 TAA는 capture view에서 꺼진다.
+    RoughRefractionSettings roughRefraction;
     // 장면에 sky atmosphere가 있는가와 그 view 값·상수(28.5절 RS5d2 — 없으면 0)다.
     bool skyAtmosphere = false;
     // 하늘 pass를 그리는가(대기 renderInMainPass — 거짓이면 LUT만 만든다)다.
@@ -397,6 +442,10 @@ struct RenderViewResult {
     // 대기 광원 번호마다 그 광원의 view directional 목록 위치(광원 데이터 번호 — lights.directional
     // 순서, 목록에 없으면 −1)다(44.5d절 VC4b3 — 표면 구름 그림자를 받을 광원).
     int32 volumetricCloudShadowDirectional[VolumetricCloudShadowMaxLights] = {-1, -1};
+    // 대기 광원 번호마다 대기에 드리우는 불투명 그림자다(53.6절 — UE bCastShadowsOnAtmosphere): 이
+    // view의 배치된 가장 먼 cascade 데이터의 광원 데이터 float4 위치, 거리 fade 배율·오프셋,
+    // 켬이다. 끄면 0이다(CloudShadowSamplingConstants skyOpaqueShadow0·1로 간다).
+    shader::ShaderFloat4 skyOpaqueShadow[VolumetricCloudShadowMaxLights] = {};
     // 구름 sky AO 맵(44.5e절 VC5 — UE ShouldRenderCloudSkyAO): 맵을 만드는가(장면 구름 present·설정
     // 켬·조명 view·머티리얼 있음·VolumetricCloudSkyAoWanted — capture view는 GPU가 거른다)와 그
     // sky light 값이다. 맵 공간은 구름 그림자 맵과 같은 주인 view 카메라로 정한다.
@@ -410,10 +459,17 @@ struct RenderViewResult {
     Array<InstanceBatch> batches;
     // velocity 묶음(움직인 행만 — historyReset view는 비었다, 22.9절)이다.
     Array<InstanceBatch> velocityBatches;
+    // 머티리얼 velocity(53.5절 — 마스크·WPO·PDO section) 묶음이다. velocityBatches 바로 뒤에
+    // 붙는다.
+    Array<InstanceBatch> materialVelocityBatches;
     // 머티리얼 depth 묶음(마스크·WPO·PDO section — 23.4절)이다. prepass를 끄면 GPU가 쓰지 않는다.
     Array<InstanceBatch> materialDepthBatches;
     // base pass 묶음(Draw section 전부 — 23.5절)이다.
     Array<InstanceBatch> baseBatches;
+    // 하늘 메시 묶음(53.2절 FU2 — base pass 끝, 깊이 쓰기 없음)과 하나라도 있는가다. 있으면 대기
+    // pass가 하늘 화소를 그리지 않는다(UE bSceneHasSkyMaterial ∧ 보이는 하늘 메시).
+    Array<InstanceBatch> skyBatches;
+    bool hasSkyMaterial = false;
     // 투명 묶음(28.3절 — 뒤 → 앞 거리 정렬, 묶음마다 인스턴스 1, 간추리기 없음)이다.
     Array<InstanceBatch> translucentBatches;
     // 굴절 누적 묶음(28.4절 RS5c — 투명과 같은 규칙)이다.
@@ -447,6 +503,8 @@ struct RenderViewResult {
     // 장면 capture sky light의 face view인가다(30.3절 RS7b5c2 — reflectionCapture도 참이고
     // captureJob은 쓰지 않는다. 장면 색을 sky capture cube로 옮긴다).
     bool skyLightCapture = false;
+    // 이 view가 읽는 그림자 묶음(ShadowFrame::groups — 53.3절)이다.
+    uint32 shadowGroup = 0;
     // 가시 광원(장면 광원 테이블 행 — 24.2절)이다.
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.
@@ -473,6 +531,13 @@ struct RenderViewResult {
     // 값을 바꾼 후처리 머티리얼의 상수다(PostMaterialItem::constantOffset — 51.9.7절 PP6d).
     Array<float> postMaterialConstants;
 };
+
+// 그림자 후보가 그리기 거리 안인가다(53.5절 FU5 — UE ShadowSetup.cpp의 caster 거리 거르기). views
+// 가운데 하나라도 거리 안이면 참이다. 직교 view는 거리로 거르지 않는다. cascade는 자기 view 하나를,
+// local 그림자는 묶음의 모든 view를 넘긴다. origin은 후보 bounds의 월드 중심이다.
+ROCKS_RENDERER_API bool ShadowCasterInDrawDistance(const Vec3d& origin,
+                                                   const DrawDistanceRange& range,
+                                                   Span<const RenderViewResult> views) noexcept;
 
 // 렌더러에 적용하지 못한 packet(lane이 열리지 않음·장면 기록 전 실패 — ApplyFrame을 부르지 않은
 // packet)의 SVT 스트리밍 소스를 놓는다(48.9절 1 수명 — 소스마다 OnRendererReleased 정확히 한 번.
@@ -522,6 +587,7 @@ public:
     // min(RendererDesc::shadows.atlasMaxSize, 이 값)이다. 다음 ApplyFrame부터 쓴다. 0이면 무시한다.
     void SetShadowAtlasDeviceLimit(uint32 limit) noexcept {
         if (limit != 0) {
+            shadowAtlasDeviceLimit_ = limit;
             shadowSettings_.atlasMaxSize =
                 limit < shadowAtlasMaxSize_ ? limit : shadowAtlasMaxSize_;
         }
@@ -574,6 +640,11 @@ public:
     // subsurface profile 테이블이다(32.6.5절 — 렌더러 전역, 머티리얼이 행을 쓴다).
     const RenderSubsurfaceProfileTable& SubsurfaceProfiles() const noexcept {
         return subsurfaceProfiles_;
+    }
+
+    // toon profile 표다(Docs/Design/ToonShading 5절 — 렌더러 전역, 머티리얼이 행을 쓴다).
+    const RenderToonProfileTable& ToonProfiles() const noexcept {
+        return toonProfiles_;
     }
 
     // atlas를 만드는 쪽(RendererGpu — 바뀐 행을 반영한 뒤 비운다)이 쓰는 테이블이다.
@@ -687,6 +758,23 @@ public:
 
     const TerrainRenderSettings& GetTerrainSettings() const noexcept {
         return terrainSettings_;
+    }
+
+    // 실행 중에 바뀌는 렌더러 설정을 바꾼다(53.1절 FU1). 호스트가 프레임마다 준다
+    // (RendererLaneScenes::SetSystemSettings). 다음 ApplyFrame부터 쓴다. 그림자 atlas 상한은 장치
+    // 상한(SetShadowAtlasDeviceLimit)을 넘지 않는다. CVar 범위 밖 값은 자르고 Warning을 렌더러마다
+    // 한 번 낸다. GPU 쪽만 쓰는 칸(SSR·sky light 시간 분할)은 RendererGpu::SetSystemSettings가
+    // 받는다. 주지 않으면 RendererDesc 값이다.
+    void SetSystemSettings(const RendererSystemSettings& settings) noexcept;
+
+    // HZB occlusion culling을 쓰는가다.
+    bool OcclusionEnabled() const noexcept {
+        return occlusion_;
+    }
+
+    // 광원 텍스처 atlas 설정이다.
+    const LocalLightAtlasSettings& LightAtlasConfig() const noexcept {
+        return lightAtlases_;
     }
 
     // 후처리 사슬 설정을 바꾼다(41.6c절 개정 606). 호스트가 프레임마다 준다(RendererLaneScenes::
@@ -897,17 +985,17 @@ private:
     void RemoveMeshes(const SceneChangeList& changes) noexcept;
     Result<void> AddAndUpdateMaterials(const SceneChangeList& changes) noexcept;
     void RemoveMaterials(const SceneChangeList& changes) noexcept;
-    // subsurface profile 추가·갱신(머티리얼 추가 앞)과 제거(머티리얼 제거 뒤)다(32.6.5절). 계약
-    // 위반은 그 change만 무시한다(Error 로그, materialContractViolations_). 오류: 할당 실패.
-    Result<void> AddAndUpdateSubsurfaceProfiles(const SceneChangeList& changes) noexcept;
-    void RemoveSubsurfaceProfiles(const SceneChangeList& changes) noexcept;
+    // subsurface·toon profile 추가·갱신(머티리얼 추가 앞)과 제거(머티리얼 제거 뒤)다(32.6.5절).
+    // 계약 위반은 그 change만 무시한다(Error 로그, materialContractViolations_). 오류: 할당 실패.
+    Result<void> AddAndUpdateProfiles(const SceneChangeList& changes) noexcept;
+    void RemoveProfiles(const SceneChangeList& changes) noexcept;
     // SVT를 표에 넣고 스트리밍 관리자에 Track한다(48.8절 2·48.9절 3). consumed는 처리한 추가 수다
     // (그 소스는 관리자가 갖거나 여기서 놓았다 — 남은 추가의 소스는 ApplyFrame이 놓는다). 오류:
     // 할당 실패.
     Result<void> AddSparseVolumeTextures(const SceneChangeList& changes, usize& consumed) noexcept;
     void RemoveSparseVolumeTextures(const SceneChangeList& changes) noexcept;
     // 바뀐 머티리얼을 쓰는 모든 장면 행을 다시 만들고 바뀐 목록을 비운다.
-    void ApplyMaterialChanges() noexcept;
+    void ApplyMaterialChanges(RenderSceneId applying) noexcept;
     Result<void> BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
                             const GpuScene& gpuScene, uint64 frame) noexcept;
     // 장면 sky light 프레임 값을 만든다(30.2절 RS7a2). view보다 먼저 돌고 장면 capture sky의 찍기를
@@ -923,6 +1011,11 @@ private:
     // view마다 단순 요소 정점을 만든다(39.5a절 RS13a — BuildViews 뒤).
     void BuildSimpleElements(const RendererFramePacket& packet) noexcept;
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
+    // view 결과 [firstView, firstView + viewCount)이 같이 쓰는 그림자 묶음 하나의 그림자 view를
+    // 만들고 atlas에 놓는다(53.3절). directionalRow는 그림자 directional의 행(없으면 null)이다.
+    // 오류: 할당 실패.
+    Result<void> AddShadowGroup(const RenderScene& scene, usize firstView, usize viewCount,
+                                const uint32* directionalRow) noexcept;
     // 물체별 반투명 그림자 목록·atlas 배치를 만든다(52.12절 TLV6c1 —
     // RendererTranslucentShadows.cpp, BuildShadows 뒤).
     Result<void> BuildTranslucentShadows(const RenderScene& scene,
@@ -942,13 +1035,19 @@ private:
     Result<void> BuildTerrain(const RenderScene& scene) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
     // view 하나의 결과(광원·grid·안개·대기·가시성·묶음)를 만든다 — packet view와 capture view가
-    // 같이 쓴다. capture view(reflectionCapture)는 반사 capture를 셰이딩하지 않는다(30.3절).
+    // 같이 쓴다. capture view는 반사 capture를 셰이딩하지 않는다(30.3절). SkyMeshes는 실시간 sky
+    // light capture의 face view다(53.2절 FU2 — 하늘 메시·안개·구름만).
+    enum class ViewCaptureKind : uint8 {
+        None,
+        Reflection,
+        SkyMeshes
+    };
     Result<void> AddViewResult(const RenderScene& scene, const GpuScene& gpuScene, uint64 frame,
                                const RenderView& view, bool historyReset,
-                               const RenderView& previous, bool reflectionCapture,
+                               const RenderView& previous, ViewCaptureKind capture,
                                uint32& skipped) noexcept;
     // 반사 capture 계획과 프레임 값(30.3절 RS7b2)이다.
-    Result<void> PlanReflectionCaptures(RenderScene& scene) noexcept;
+    Result<void> PlanReflectionCaptures(RenderScene& scene, Span<const ViewDesc> views) noexcept;
     // 장면 rect light의 source texture를 모아 atlas 배치와 광원 행 → 슬롯 테이블을 만든다(32.14.5절
     // RS9e2c).
     Result<void> BuildRectLightAtlas(const RenderScene& scene) noexcept;
@@ -977,6 +1076,7 @@ private:
     // 머티리얼 테이블이 행을 읽고 사용자 수를 잡으므로 머티리얼 테이블보다 먼저 만들고 나중에
     // 지운다.
     RenderSubsurfaceProfileTable subsurfaceProfiles_;
+    RenderToonProfileTable toonProfiles_;
     SubsurfaceSamplingChannel subsurfaceSamplingChannel_ =
         SubsurfaceSamplingChannel::MaxMeanFreePath;
     uint32 maxAnisotropy_ = 0;
@@ -1019,10 +1119,9 @@ private:
     // Forward+ view에 이종 볼륨이 있어 그리지 않음을 알렸는가(Warning 한 번 — 47.5b절)다.
     bool heterogeneousVolumeForwardReported_ = false;
     LightShaftSettings lightShaft_;
+    RoughRefractionSettings roughRefraction_;
     VolumetricCloudSettings volumetricCloud_;
     // 지원하지 않는 볼륨 렌더 타깃 방식(2·3)을 0으로 그림을 알렸는가(Warning 한 번 — 44.5c절)다.
-    // 직교 view의 대기가 원근 식임을 알렸는가(Warning 한 번 — 44.5f절 VC6e, RS-T13)다.
-    bool skyAtmosphereOrthoReported_ = false;
     // 빈 노출 커브 LUT 범위를 알렸는가(Warning 한 번 — 51.4.6절 PP1f2)다.
     bool curveLutRangeReported_ = false;
     // 실시간 capture 구름 face view를 만들 수 없음을 알렸는가(Error 한 번)다.
@@ -1064,7 +1163,6 @@ private:
     // 직전 노출 값을 주는 쪽이다(51.4.1절 PP1a).
     const ExposureFeedbackSource* exposureFeedback_ = nullptr;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).
-    bool velocityExclusionLogged_ = false;
     // directional 상한 초과를 알렸는가(렌더러마다 Warning 한 번 — 24.2절).
     bool directionalCapLogged_ = false;
     ShadowSettings shadowSettings_;
@@ -1072,6 +1170,14 @@ private:
     bool supportPrimitiveAlphaHoldout_ = false;
     // 설정의 atlas 한 변 상한(장치 한도와 짝 — SetShadowAtlasDeviceLimit)이다.
     uint32 shadowAtlasMaxSize_ = 0;
+    // 마지막으로 받은 장치 상한이다(0이면 아직 없음).
+    uint32 shadowAtlasDeviceLimit_ = 0;
+    LocalLightAtlasSettings lightAtlases_;
+    // local 광원 거리 fade 설정(53.4절)이다.
+    LightDistanceSettings lightDistance_;
+    double viewDistanceScale_ = 1.0;
+    // SetSystemSettings가 범위 밖 값을 잘랐음을 알렸는가(Warning 한 번)다.
+    bool systemSettingsClampReported_ = false;
     ShadowFrame shadows_;
     TranslucentShadowFrame translucentShadows_;
     // 반투명 그림자 atlas 넘침 수(바뀔 때 Warning 한 번)다.
@@ -1104,9 +1210,13 @@ private:
     Array<RenderMaterialId> postMaterialReported_;
     bool lightFunctionOverflowReported_ = false;
     bool lightFunctionOverLimitReported_ = false;
+    bool atmosphereTransmittanceOverLimitReported_ = false;
     uint32 maxReflectionCaptures_;
     uint32 reflectionCaptureResolution_;
     uint32 reflectionCapturesPerFrame_;
+    ReflectionCaptureUpdateSettings reflectionCaptureUpdate_;
+    // 하늘 메시 실시간 capture의 주기를 정한다(53.2절 FU2 — RendererGpu와 같은 값).
+    SkyLightTimeSliceSettings skyLightTimeSlice_{};
     // capture 한도 넘침을 알린 직전 수(바뀔 때 Warning 한 번)다.
     uint32 lastCapturesDropped_ = 0;
     // 장면 준비 전이라 capture를 미뤘음을 알렸는가(Info — 미루기가 끝나면 다시 알릴 수 있다)다.
@@ -1118,6 +1228,9 @@ private:
     uint32 lastShadowDropped_ = 0;
     uint32 lastShadowDroppedDirectional_ = 0;
     uint32 lastShadowDroppedLocal_ = 0;
+    uint32 lastShadowDroppedObjects_ = 0;
+    // capture 묶음 atlas 넘침을 알렸는가(렌더러마다 Warning 한 번 — 53.3절)다.
+    bool captureShadowOverflowLogged_ = false;
     // 직전 프레임의 그림자 묶음 생략 수다(InstanceIndices 상한 — 바뀔 때 Error 한 번).
     uint32 lastShadowSkipped_ = 0;
     // 직전 프레임의 광원 데이터 상한으로 뺀 그림자 수다(바뀔 때 Warning 한 번).

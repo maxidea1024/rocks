@@ -15,11 +15,13 @@
 #include <MeshTools/PhysicsAssetCook.h>
 #include <MeshTools/SkeletalMeshCook.h>
 #include <MeshTools/StaticMeshCook.h>
+#include <PlumeCook/PlumeEmitterCook.h>
 #include <PlumeCook/PlumeSystemCook.h>
 #include <PrefabEditor/PrefabCook.h>
 #include <SoundGraphTools/SoundGraphCook.h>
 #include <StaticLightingCook/LevelLightingDataCook.h>
 #include <TextureTools/TextureCook.h>
+#include <UiAssetTools/RichTextStyleSheetCook.h>
 #include <UiAssetTools/WidgetAssetCook.h>
 
 // 제품 에셋 쿠킹 처리기 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1, RocksStrata 39장
@@ -66,9 +68,14 @@ struct ProductCookProcessors {
     // PlumeSystem(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md PU5h3b2 —
     // 시스템 컴파일 결과를 쿠킹 패키지에 싣는다).
     PlumeSystemCookProcessor plumeSystem;
+    // PlumeEmitter(Docs/Design/Plume/10-Renderers/10.13-Pu6bCutoutBake.ko.md PU6b — Sprite 렌더러
+    // cutout을 구워 싣는다).
+    PlumeEmitterCookProcessor plumeEmitter;
     // WidgetAsset(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md — 컴파일 검증 뒤
     // 기본 쓰기).
     WidgetAssetCookProcessor widgetAsset;
+    // 서식 텍스트 스타일 시트(UiToolkit 53.9.2절 7항 — 항목 검사 뒤 기본 쓰기).
+    RichTextStyleSheetCookProcessor richTextStyleSheet;
     // 레벨(LevelPackage 4.1절 — 등록이 처리기 표의 TypeRegistry를 건다).
     LevelCookProcessor level;
     // 프리팹(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37절 — 쿠킹 평탄화, 등록이 처리기 표의

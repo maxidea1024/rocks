@@ -38,6 +38,11 @@ Result<void> UiHostServices::DeferTeardown(Delegate<void()>&& teardown) noexcept
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 부서진 호스트의 대기열은 다시 돌지 않는다. 받으면 통지를 조용히 잃는다.
+    if (teardownClosed_) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
     return teardown_.TryPushBack(Move(teardown));
 }
 
@@ -69,6 +74,7 @@ usize UiHostServices::PendingTeardownCount() const noexcept {
 usize UiHostServices::DiscardDeferredTeardown() noexcept {
     const usize count = teardown_.Size();
     teardown_.Clear();
+    teardownClosed_ = true;
     return count;
 }
 
@@ -219,6 +225,14 @@ const SharedPtr<LinkService>& UiHostServices::Link() const noexcept {
     return link_;
 }
 
+void UiHostServices::SetAnnouncementService(SharedPtr<AnnouncementService> service) noexcept {
+    announcements_ = Move(service);
+}
+
+const SharedPtr<AnnouncementService>& UiHostServices::Announcements() const noexcept {
+    return announcements_;
+}
+
 void UiHostServices::SetWindowAttentionService(SharedPtr<WindowAttentionService> service) noexcept {
     attention_ = Move(service);
 }
@@ -321,6 +335,14 @@ void UiHostServices::NoteInputPathChanged() const noexcept {
 
 uint64 UiHostServices::InputPathRevision() const noexcept {
     return inputPathRevision_;
+}
+
+void UiHostServices::NoteInvalidation(InvalidationReason reason) const noexcept {
+    ++invalidations_.values[static_cast<usize>(reason)];
+}
+
+const InvalidationCounts& UiHostServices::Invalidations() const noexcept {
+    return invalidations_;
 }
 
 uint64 UiHostServices::StyleRevision() const noexcept {

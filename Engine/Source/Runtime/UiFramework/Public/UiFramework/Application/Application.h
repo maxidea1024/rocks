@@ -8,6 +8,7 @@
 #include <UiCore/CursorService.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/HitGrid.h>
+#include <UiCore/AnnouncementService.h>
 #include <UiCore/LinkService.h>
 #include <UiCore/ModalWindowService.h>
 #include <UiCore/SystemModalService.h>
@@ -137,6 +138,9 @@ public:
     // 링크 열기 서비스를 단다(Docs/Design/UiToolkit 27.10절 — 빈 포인터면 뗀다). 리치 텍스트 링크가
     // 클릭 콜백이 처리하지 않은 href를 연다.
     Result<void> SetLinkService(SharedPtr<LinkService> service) noexcept;
+    // 화면 판독기 알림 서비스를 단다(Docs/Design/UiToolkit 53.14.5절 — 빈 포인터면 뗀다).
+    // Announce가 쓴다.
+    Result<void> SetAnnouncementService(SharedPtr<AnnouncementService> service) noexcept;
     // 창 주의 서비스를 단다(Docs/Design/UiToolkit 39.1절 — 빈 포인터면 뗀다). FlashWindow·
     // DrawWindowAttention이 쓴다.
     Result<void> SetWindowAttentionService(SharedPtr<WindowAttentionService> service) noexcept;
@@ -169,6 +173,15 @@ public:
     // 만든다. BuildPaintList에 넘긴 목록은 이 Application의 테마를 빌린다.
     void SetTheme(const ThemeColors& theme) noexcept;
     const ThemeColors& Theme() const noexcept;
+    // 루트가 물려받는 전경색이다(UE SWindow::SetForegroundColor — Docs/Design/UiToolkit 53.16.2절).
+    // 색을 정하지 않은 글자와 아이콘이 이 색으로 그려진다. 기본은 흰색이고(게임 화면), 창
+    // (UiWindow)은 ThemeSlot::Foreground를 준다. 물려받을 부모가 없으므로 Specified·Theme 말고는
+    // InvalidArgument다. 바꾸면 그리기 캐시를 모두 다시 만든다.
+    //
+    // 사용 예(창 없이 창 내용을 찍는 캡처):
+    //   (void)app.SetForegroundColor(ColorRef::FromTheme(ThemeSlot::Foreground));
+    Result<void> SetForegroundColor(ColorRef color) noexcept;
+    ColorRef GetForegroundColor() const noexcept;
 
     // 벡터 brush(SVG 아이콘)를 래스터 자리로 바꿀 resolver다(Docs/Design/UiToolkit 17.2절 —
     // 렌더러의 VectorImageAtlas). resolver는 이 Application보다 오래 살아야 한다. resolver가
@@ -187,6 +200,15 @@ public:
     Result<void> SetAssetResolver(UiAssetResolver* resolver) noexcept;
     UiAssetResolver* GetAssetResolver() const noexcept;
 
+    // list를 비우고 이 창의 그리기 값(테마·전경색·벡터 해석기·프레임 시각)을 넣는다. 창 밖에
+    // 요소를 따로 그릴 때(탭 끌기 그림) 부르면 창 안에서 그린 것과 색이 같다. list는 테마와
+    // 해석기를 빌리므로 이 Application보다 오래 쓰지 않는다.
+    //
+    // 사용 예:
+    //   PaintList list(allocator);
+    //   app.PreparePaintList(list);
+    //   auto painted = element.Paint(list, 0);
+    void PreparePaintList(PaintList& list) const noexcept;
     // 변경된 배치를 반영하고 목록을 새로 기록한다. 지역 CachePanel의 기록은 재사용한다.
     Result<void> BuildPaintList(const Geometry& geometry, float layoutScale,
                                 PaintList& list) noexcept;
@@ -197,6 +219,12 @@ public:
     // 오프스크린 표면을 사용하는 호스트는 배치를 끝낸 뒤 표면을 준비하고 그리기 캐시를 갱신한다.
     Result<void> PrepareLayout(const Geometry& geometry, float layoutScale) noexcept;
     Result<const CacheRoot*> UpdateArrangedPaintCache() noexcept;
+
+    // UI 통계의 이 창 몫이다(Docs/Design/UiToolkit 53.10.4절 — UiStatisticsPublisher가 읽는다):
+    // 마지막 캐시 갱신이 한 일, 루트 아래 무효화 누계(이유별), 루트 아래 붙은 가상 목록 행 수다.
+    const PaintCacheStats& LastPaintUpdate() const noexcept;
+    InvalidationCounts Invalidations() const noexcept;
+    usize AttachedListRows() const noexcept;
 
     // focus는 사용자별이다. 콜백 안에서 focus를 다시 변경하면 Busy를 돌려준다.
     // 빈 scope에는 미처리 키를 받을 창 전역 명령 목록을 지정한다.
@@ -264,8 +292,9 @@ public:
     // 한다(버릴 때도 RootRef가 저장소를 만진다).
     void Shutdown() noexcept;
     // 바깥 시간으로 프레임을 시작한다(월드 위젯 — World 시간, UE WidgetComponent). 유한하지 않은
-    // 시각은 무시하고, 간격은 0과 MaxFrameDeltaSeconds 사이로 자른다.
-    void BeginFrame(const FrameTime& time) noexcept;
+    // 시각은 무시하고, 간격은 0과 maximumDelta 사이로 자른다. 일부러 드물게 그리는 창은 더 큰
+    // 상한을 준다.
+    void BeginFrame(const FrameTime& time, double maximumDelta = MaxFrameDeltaSeconds) noexcept;
     const FrameTime& GetFrameTime() const noexcept;
     // 다음 타이머·툴팁 마감까지 남은 초다. 호스트가 펌프 대기 시간을 정한다(Docs/Design/UiToolkit
     // 19.2절 — caret 깜빡임·툴팁 지연·하위 메뉴 지연). 프레임 타이머나 진행 중인 툴팁 페이드가
@@ -288,8 +317,29 @@ public:
     Result<void> SetToolTipTiming(double delay, double fade) noexcept;
     double ToolTipDelay() const noexcept;
     double ToolTipFade() const noexcept;
-    // 활성 화면의 접근성 트리를 부모 우선으로 복사한다. 첫 노드의 parent는 IndexNone이다.
+    // 활성 화면의 접근성 트리를 부모 우선으로 복사한다. 이름도 값도 동작도 없는 배치용 틀과 버튼
+    // 안의 글자는 빠지고 그 자식은 위 노드에 붙는다(Docs/Design/UiToolkit 53.14.3절). 그래서 맨 위
+    // 노드(parent가 IndexNone)는 여럿일 수 있다. focused는 user의 초점이다.
     Result<Array<AccessibleNode>> AccessibleTree(uint32 user = 0) const noexcept;
+    // 화면 판독기가 text를 읽게 한다. 초점이 가지 않아 판독기가 모르는 변화(알림, 저장 끝남)에
+    // 쓴다. NotificationList는 새 알림마다 스스로 부른다. 문구는 이 창의 언어로 푼다. 듣는 도구나
+    // 서비스가 없으면 아무 일도 하지 않는다.
+    //
+    // 사용 예:
+    //   app.Announce(Loc("Editor.Saved", "All assets saved"));
+    void Announce(const Text& text) const noexcept;
+    // 판독기나 자동화 도구가 부탁한 동작을 한다. 사람이 조작한 것과 같은 알림이 온다. 했으면
+    // 참이다. 요소가 이 창의 트리에 없거나, 숨었거나, 꺼졌거나(ScrollIntoView는 꺼져도 한다), 그
+    // 동작을 받지 않으면 아무것도 하지 않고 거짓이다. 입력 처리와 같은 때(프레임 시작)에 부른다.
+    //
+    // 사용 예:
+    //   for (const AccessibleNode& node : tree) {
+    //       if (node.name.View() == "Save") {
+    //           (void)app.PerformAccessibleAction(node.native.Lock(), AccessibleAction::Invoke);
+    //       }
+    //   }
+    bool PerformAccessibleAction(const SharedPtr<Element>& element, AccessibleAction action,
+                                 const AccessibleArgument& argument = {}) noexcept;
     bool IsToolTipOpen(uint32 user) const noexcept;
     void CloseToolTip(uint32 user) noexcept;
     // content를 그 사용자의 툴팁으로 지연 없이 연다(Docs/Design/Localization 7.8절 키 보기 — 소유
@@ -313,6 +363,9 @@ public:
     // 어느 사용자든 target(또는 그 자손) 위에 포인터를 두고 있는지다(hover 경로 조회 — 진입·이탈
     // 통지를 세지 않으므로 통지 중 경로가 바뀌어도 어긋나지 않는다).
     bool IsHoveredByAnyUser(const Element& target) const noexcept;
+    // 어느 사용자든 초점이 target이나 그 자손에 있는지다(UE HasFocusedDescendants와
+    // HasAnyUserFocus를 함께 본 것 — 목록이 선택 바탕의 짙고 옅음을 고를 때).
+    bool IsFocusWithin(const Element& target) const noexcept;
     void ClearHover(uint32 user) noexcept;
     // 창이 그 사용자의 커서를 잃었을 때(MouseLeave·PointerCaptureLost) 합성 이동 기억을 지운다
     // (Docs/Design/UiToolkit 20.14절). 다음 실제 마우스 사건까지 그 사용자에게 합성 이동을 보내지
@@ -517,6 +570,10 @@ public:
     // 함수가 돌아간 뒤(호출자가 행을 떼거나 다른 항목으로 다시 묶은 뒤)에 오므로, 놓기 콜백에서
     // 값을 확정하는 요소는 묶인 항목을 포인터가 아닌 키로 다시 찾아야 한다(PropertyGrid 값 칸처럼).
     void ReleaseInputForSubtree(const Element& subtree) noexcept;
+    // subtree를 모든 사용자의 올림 경로에서 빼고 OnMouseLeave를 잎부터 보낸다. 목록이 반납한 행을
+    // 다른 항목에 다시 쓰기 전에 부른다 — 부르지 않으면 포인터가 없는 자리의 행이 다음 합성
+    // 이동까지 올린 모습으로 남는다. 포인터 밑의 새 요소는 다음 SynthesizePointerMoves가 찾는다.
+    void ReleaseHoverForSubtree(const Element& subtree) noexcept;
 
     // hit된 Element에서 루트 방향으로 전달한다. 경로 할당에 실패하면 이벤트를 전달하지 않는다.
     Result<bool> RoutePointer(const PointerEvent& event) noexcept;
@@ -792,6 +849,7 @@ private:
     SharedPtr<Application*> context_;
     Allocator& allocator_;
     ThemeColors theme_{};
+    ColorRef foreground_ = ColorRef::Specified({1, 1, 1, 1});
     // SetTheme마다 늘린다(지역 캐시가 같은 주소의 테마 값이 바뀐 것을 알게 한다).
     uint64 themeRevision_ = 0;
     VectorImageResolver* vectorImages_ = nullptr;
@@ -812,6 +870,21 @@ private:
         Array<WeakPtr<Element>> path;
     };
     Result<void> UpdateHover(uint32 user, Element* hit, const SharedPtr<Element>& scope) noexcept;
+    // 초점이 든 경로다(잎부터 루트까지). 보유자를 떼거나 없앤 뒤에도 남은 조상에게 나감을 알리려고
+    // 초점과 따로 적어 둔다.
+    struct FocusPath {
+        uint32 user;
+        Array<WeakPtr<Element>> path;
+    };
+    // holder의 경로를 path에 만들고 user의 기록 자리를 잡는다. 이것이 성공하면 SwitchFocusPath는
+    // 실패하지 않는다. 오류: 루트 밖 NotFound, 할당 실패.
+    Result<void> BuildFocusPath(uint32 user, Element& holder,
+                                Array<WeakPtr<Element>>& path) noexcept;
+    // user의 초점 경로를 next로 바꾸고 두 경로에 알린다(Element::OnFocusWithinChanged — 공통 조상은
+    // 빼고, 나감 먼저). 빈 next는 초점을 비운 것이다. focusChanging_ 안에서 부른다.
+    void SwitchFocusPath(uint32 user, Array<WeakPtr<Element>>&& next) noexcept;
+    // 초점을 쥔 채 트리에서 옮겨진 holder의 경로를 다시 맞춘다. focusChanging_ 안에서 부른다.
+    void SyncFocusPath(uint32 user, Element& holder) noexcept;
     // capture를 잡은 순간 그 사용자의 hover 경로를 captor 경로로 줄인다 — captor의 자손 등 captor
     // 조상이 아닌 요소가 나감을 받는다(UE ProcessReply의 capture 설정, SlateApplication.cpp
     // 3497–3535행).
@@ -950,6 +1023,7 @@ private:
     void TrackPointerButtons(const PointerEvent& event) noexcept;
     Array<PointerButtons> pointerButtons_;
     Array<Focus> focus_;
+    Array<FocusPath> focusPaths_;
     // 창 초점을 가진 사용자다(HasWindowFocus — focus_에 항목이 없는 사용자만).
     Array<uint32> windowFocus_;
     struct UserModifiers {

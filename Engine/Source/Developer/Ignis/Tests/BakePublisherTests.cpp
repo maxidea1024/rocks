@@ -131,6 +131,8 @@ void CheckInstance(const LevelLightingData& data, const PublishBake& bake, uint3
     CHECK(entry->atlas == atlas);
     CHECK(entry->shadowChannelMask == channels);
     CHECK(entry->inputFingerprint == bake.Value(900 + instance));
+    CHECK((BakeInstanceOwner{entry->owner, entry->ownerIsPlacement} ==
+           PublishBake::OwnerOf(instance)));
     CHECK(entry->relevantStaticLights.Size() == 1);
     CHECK(entry->relevantStaticLights[0] == PublishBake::LightKey(0));
     CHECK(entry->irrelevantLights.Size() == 2);

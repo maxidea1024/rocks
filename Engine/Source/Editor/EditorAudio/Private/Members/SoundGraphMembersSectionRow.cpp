@@ -72,7 +72,7 @@ Result<void> SoundGraphMembersSectionRow::Initialize() noexcept {
 
     icon.Value()->SetDesiredSize(MemberRowIconSize);
     auto ready = icon.Value()->SetStyleBrush(
-        ui::StyleBrush::Svg(ui::icons::Plus, MemberRowIconSize, ui::ThemeSlot::Foreground));
+        ui::StyleBrush::SvgForeground(ui::icons::Plus, MemberRowIconSize));
     if (ready) {
         ready =
             add.Value()->Construct({.content = icon.Value(),
@@ -103,7 +103,6 @@ Result<void> SoundGraphMembersSectionRow::Initialize() noexcept {
     // 단추를 눌러도 초점은 목록에 남는다.
     add.Value()->SetFocusable(false);
     label.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-    label.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
     label.Value()->SetClipping(ui::ElementClipping::OnDemand);
     expander_ = expander.Value();
     label_ = label.Value();

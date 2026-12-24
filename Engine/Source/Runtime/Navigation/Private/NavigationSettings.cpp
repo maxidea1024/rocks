@@ -47,6 +47,13 @@ Result<void> NavigationSettings::Validate(const NavigationSettings& settings) no
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (settings.maxStreamedTilesPerTick < 0) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation settings rejected: maxStreamedTilesPerTick must not be negative "
+                     "(0 attaches a whole cell at once)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (!math::IsFinite(settings.activeTilesUpdateInterval) ||
         settings.activeTilesUpdateInterval < 0.0) {
         Log::Warning(navigation::LogNavigation,

@@ -248,7 +248,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
    - 구현 확인(개정 13) — 착수 확인과 달라진 점이다.
      - `RecentProjects::Load`는 파일이 아니라 폴더를 받는다(파일 이름은 저장소가 정한다). 기술자 이름은 `RecentProjects::NameOf`(마지막 '/' 뒤, `.rocksproject` 뺌) 하나로 패널·메뉴가 같이 쓴다.
      - 저장 물음은 `ShellLevels::ConfirmDiscard`(공개로 돌림)를 그대로 쓰고, 고른 뒤 `ConfirmExit`로 나가기 확인을 세운다. 따로 `ConfirmSwitch`를 두지 않았다.
-     - 마지막 연 때는 지역 시각 `yyyy-mm-dd hh:mm`이다(`DateTime::TryToLocal` — 그 시각의 DST 포함, 셸 공용 표기 `AppendShellLocalMinute`). 변환이 실패하면 UTC 값에 " UTC"를 붙여 보인다(Warning — 조용히 바꾸지 않는다).
+     - 마지막 연 때는 지역 시각을 UI 언어 표기로 쓴 날짜와 시각이다(셸 공용 표기 `MakeShellTimeText` — 문구 `Shell.TimeFormat`, `DateTime::TryToLocal`이라 그 시각의 DST 포함). 변환이 실패하면 UTC 값에 " UTC"를 붙여 보인다(Warning — 조용히 바꾸지 않는다, Localization 5.7절).
      - 엔진 전용 시작 판정은 "사람 실행이고 프로젝트 폴더가 비었음"이다. 저장 배치가 패널을 이미 열었으면 그대로 둔다. 최근 목록에 넣은 뒤 열린 패널을 다시 묶어 "(open)"과 시각이 바로 보인다.
      - 패널은 기본 배치에 없다. Window 메뉴로 열고, 열린 채 닫으면 배치 저장이 다음 실행에도 연다.
      - 실패 알림 글은 넷이다: 기술자 없음, 다시 띄우기 실패, 다시 띄우기 꺼짐(실행 파일 경로 없음 — self-test·시험), 파일 대화상자 실패.

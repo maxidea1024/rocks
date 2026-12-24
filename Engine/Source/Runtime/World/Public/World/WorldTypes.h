@@ -3,11 +3,14 @@
 #include <Core/Assert.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
+#include <StaticLightingTypes/LevelLightingPayload.h>
 #include <World/LevelKeepAlive.h>
+#include <World/Navigation/LevelNavigationData.h>
 #include <World/TickScheduler.h>
 
 namespace rocks {
@@ -477,10 +480,10 @@ struct LevelAdoptOptions {
     // Level만 주 편입할 수 있다). 주 Level은 WorldSettings를 정확히 하나 가져야 한다(아니면
     // InvalidArgument).
     bool main = false;
-    // 레벨 navigation 데이터 byte다(Docs/Design/Navigation 5.4절 NV5 — 비면 데이터 없음). World는
-    // 형식을 모르고 NavigationSystem::OnLevelAdopting에 넘기기만 한다. AdoptLevel 호출 동안만 살아
-    // 있으면 된다(호출자 소유).
-    Span<const uint8> navigationData{};
+    // 레벨 navigation 데이터다(Docs/Design/Navigation 5.4·8.6.1절 — 비면 데이터 없음). World는
+    // 형식을 모르고 NavigationSystem::OnLevelAdopting에 넘기기만 한다. 편입이 실패하면 그대로 둔다
+    // (호출자 소유).
+    LevelNavigationData navigationData{};
     // 레벨 스크립트의 FinishSpawning을 미룬다(Docs/Design/LevelScript 11.5절). 참이면 AdoptLevel이
     // 레벨 스크립트를 Constructed로 두고 호출자가 배치 펼치기·참조 되살리기 뒤
     // World::FinishLevelScript를 부른다(레벨 본문 편입 AdoptPreparedLevel이 그렇게 한다). 거짓이면
@@ -492,6 +495,10 @@ struct LevelAdoptOptions {
     // ULevel::MapBuildData). World는 형식을 모르고 Level 레코드에 두어
     // World::GetLevelLightingData로 돌려주기만 한다(로드는 조명 등록부가 한다).
     AssetId lightingData{};
+    // Level과 함께 읽은 구운 조명 결과다(Docs/Design/Ignis 14.17.6절 — 쿠킹한 스트리밍 레벨의 주
+    // Level과 셀). World는 내용을 모르고 World::GetLevelLightingPayload로 돌려주기만 한다.
+    // lightingData나 levelInstanceGuid와 함께 주면 InvalidArgument다.
+    SharedPtr<const LevelLightingPayload> lightingPayload{};
     // 레벨 Transform이다(Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42.2절 — UE AddToWorld의
     // LevelTransform). identity가 아니면 편입이 정리 뒤 최종 부모가 없는 Scene Component의 모든
     // 성분과 부모 있는 Component의 absolute 성분을 ApplyLevelTransformTo로 옮긴다(T2). 받을 수 없는

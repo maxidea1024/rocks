@@ -54,28 +54,6 @@ void ReadyWith(FakeResources& resources, AssetId material, Span<const AssetId> s
                                                       : SettingsOf(overrideProfile);
 }
 
-// 기본 머티리얼을 실은 첫 프레임을 받아들인다(뒤 프레임은 시험이 더한 것만 싣는다).
-bool Prime(SceneRig& rig) noexcept {
-    RenderSceneFrame frame;
-    if (!rig.Frame(frame)) {
-        return false;
-    }
-
-    rig.connection->Commit(true);
-    return true;
-}
-
-// 받아들인 뒤 lane 표지를 기다려 Retiring 항목을 놓는다.
-bool Accept(SceneRig& rig) noexcept {
-    rig.connection->Commit(true);
-    if (!rig.Settle()) {
-        return false;
-    }
-
-    rig.connection->Update();
-    return true;
-}
-
 // 첫 packet에서 id가 profile인 추가다(없으면 null).
 const render::RenderSubsurfaceProfileAdd* FindProfileAdd(const render::SceneChangeList& changes,
                                                          render::RenderSubsurfaceProfileId id) {

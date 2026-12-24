@@ -18,6 +18,7 @@
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderSkinBone.h>
 #include <RenderData/RenderSubsurfaceProfileDesc.h>
+#include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
@@ -67,7 +68,24 @@ enum RenderInstanceFlagBits : uint32 {
     // CastShadow ∧ bCastDynamicShadow, PrimitiveSceneProxy.cpp:363). 반투명 그림자 켠 광원마다
     // 물체별 반투명 그림자(Fourier opacity)를 만들고 볼륨 조명 반투명 self-shadow·불투명 받기가
     // 읽는다.
-    RenderInstanceCastVolumetricTranslucentShadow = 1u << 8
+    RenderInstanceCastVolumetricTranslucentShadow = 1u << 8,
+    // 주 pass에 그리지 않는다(UE bRenderInMainPass 거짓 — Renderer 53.2절).
+    // 깊이·velocity·base·하늘· 물·반투명·Wireframe 묶음에서 빠지고 그림자와 custom depth는 남는다.
+    RenderInstanceNoMainPass = 1u << 9,
+    // 반사 capture와 장면 sky light capture가 찍지 않는다(UE bVisibleInReflectionCaptures 거짓).
+    RenderInstanceNoReflectionCapture = 1u << 10,
+    // 실시간 sky light capture가 찍지 않는다(UE bVisibleInRealTimeSkyCaptures 거짓). 하늘
+    // 머티리얼 section에만 뜻이 있다.
+    RenderInstanceNoRealTimeSkyCapture = 1u << 11,
+    // 그림자를 양면으로 드리운다(UE bCastShadowAsTwoSided — Renderer 53.3절). 그림자 묶음의 cull을
+    // 끈다.
+    RenderInstanceCastShadowTwoSided = 1u << 12,
+    // directional 그림자를 물체별로 따로 만든다(UE bCastInsetShadow). cascade에서 빠지고 local
+    // 그림자에는 남는다.
+    RenderInstanceCastInsetShadow = 1u << 13,
+    // 자기 그림자만 드리운다(UE bSelfShadowOnly). 장면 전체 그림자에서 모두 빠지고, 물체별 그림자를
+    // 이 인스턴스만 받는다.
+    RenderInstanceSelfShadowOnly = 1u << 14
 };
 
 struct RenderInstanceDesc {
@@ -79,6 +97,17 @@ struct RenderInstanceDesc {
     uint32 flags = RenderInstanceVisible;
     // 최대 그리기 거리(cm — bounds 원점과 카메라 거리, 0 = 무한)다.
     double maxDrawDistance = 0.0;
+    // 최소 그리기 거리(cm — 이보다 가까우면 그리지 않는다, 0 = 없음)다.
+    double minDrawDistance = 0.0;
+    // 머티리얼의 WPO를 계산하는가다(UE bEvaluateWorldPositionOffset — Renderer 53.5절 FU5).
+    // 거짓이면 정점이 움직이지 않는다. 머티리얼이 "늘 평가"를 켰으면 이 값과 끄기 거리를 무시한다.
+    bool evaluateWorldPositionOffset = true;
+    // 카메라에서 bounds 중심까지 이 거리(cm) 이상이면 WPO를 끈다(UE
+    // WorldPositionOffsetDisableDistance, 0 = 없음). 렌더러의 render.view_distance_scale을 곱한다.
+    double worldPositionOffsetDisableDistance = 0.0;
+    // 켜진 WPO가 있으면 서 있어도 velocity를 쓰는가다(UE bWorldPositionOffsetWritesVelocity).
+    // 거짓이면 물체가 움직인 프레임에만 쓴다.
+    bool worldPositionOffsetWritesVelocity = true;
     // 편집 보기 모드 Wireframe 색(sRGB 8bit — Renderer 42.5c절 RN6c, UE 프록시 WireframeColor)이다.
     // 기본은 흰색(UE 프록시 기본)이고 호스트가 UE 규칙(mobility·재정의)으로 채운다. 바꾸려면
     // 인스턴스를 다시 추가한다(UE 프록시 재생성과 같다).
@@ -131,6 +160,10 @@ struct SceneChangeList {
     // 머티리얼 추가·갱신 앞이라 머티리얼이 같은 packet의 새 profile을 가리킬 수 있다.
     Span<const RenderSubsurfaceProfileAdd> subsurfaceProfileAdds;
     Span<const RenderSubsurfaceProfileUpdate> subsurfaceProfileUpdates;
+    // toon profile 추가·갱신이다(Docs/Design/ToonShading 5절 — 순서 규칙은 subsurface profile과
+    // 같다).
+    Span<const RenderToonProfileAdd> toonProfileAdds;
+    Span<const RenderToonProfileUpdate> toonProfileUpdates;
     // sparse volume texture 추가(렌더러 전역 표 — Docs/Design/Renderer 48.8절 2)다. 머티리얼
     // 추가 앞이라 머티리얼이 같은 packet의 새 SVT를 가리킬 수 있다. 값 교체는 없다(제거 + 추가).
     Span<const RenderSparseVolumeTextureAdd> sparseVolumeTextureAdds;
@@ -150,6 +183,7 @@ struct SceneChangeList {
     Span<const RenderMaterialId> materialRemoves;
     // subsurface profile 제거다. 머티리얼 제거 뒤라 지운 머티리얼이 놓은 profile을 지울 수 있다.
     Span<const RenderSubsurfaceProfileId> subsurfaceProfileRemoves;
+    Span<const RenderToonProfileId> toonProfileRemoves;
     // sparse volume texture 제거다(머티리얼 제거 뒤).
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextureRemoves;
     // sparse volume texture 스트리밍 요청이다(48.9절 2 — SVT 추가 뒤 렌더러 전역 스트리밍 관리자에
@@ -161,11 +195,12 @@ struct SceneChangeList {
     Span<const RenderLightAdd> lightAdds;
     Span<const RenderLightUpdate> lightUpdates;
     Span<const RenderLightTransform> lightTransforms;
-    // 반사 capture(Docs/Design/Renderer 30.3절 RS7b — 광원 다음에 제거 → 추가 → 값 교체 순으로
-    // 적용)다.
+    // 반사 capture(Docs/Design/Renderer 30.3절 RS7b — 광원 다음에 제거 → 추가 → 값 교체 → 다시
+    // 찍기 요청(53.9절) 순으로 적용)다.
     Span<const RenderReflectionCaptureId> reflectionCaptureRemoves;
     Span<const RenderReflectionCaptureAdd> reflectionCaptureAdds;
     Span<const RenderReflectionCaptureUpdate> reflectionCaptureUpdates;
+    Span<const RenderReflectionCaptureRefresh> reflectionCaptureRefreshes;
     // decal(Docs/Design/Renderer 30.5절 RS7d — 반사 capture 다음에 제거 → 추가 → 값 교체 순으로
     // 적용)이다.
     Span<const RenderDecalId> decalRemoves;
@@ -227,19 +262,21 @@ struct SceneChangeList {
 inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
     const bool lists =
         !changes.subsurfaceProfileAdds.IsEmpty() || !changes.subsurfaceProfileUpdates.IsEmpty() ||
-        !changes.materialAdds.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
-        !changes.meshAdds.IsEmpty() || !changes.removes.IsEmpty() || !changes.adds.IsEmpty() ||
-        !changes.transforms.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
-        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
-        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
-        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
-        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
-        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
-        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
-        !changes.decalRemoves.IsEmpty() || !changes.decalAdds.IsEmpty() ||
-        !changes.decalUpdates.IsEmpty() || !changes.localFogVolumeRemoves.IsEmpty() ||
-        !changes.localFogVolumeAdds.IsEmpty() || !changes.localFogVolumeUpdates.IsEmpty() ||
-        !changes.heterogeneousVolumeRemoves.IsEmpty() ||
+        !changes.toonProfileAdds.IsEmpty() || !changes.toonProfileUpdates.IsEmpty() ||
+        !changes.toonProfileRemoves.IsEmpty() || !changes.materialAdds.IsEmpty() ||
+        !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
+        !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
+        !changes.flagUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
+        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
+        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
+        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
+        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
+        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
+        !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
+        !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
+        !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
+        !changes.localFogVolumeUpdates.IsEmpty() || !changes.heterogeneousVolumeRemoves.IsEmpty() ||
         !changes.heterogeneousVolumeAdds.IsEmpty() ||
         !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||

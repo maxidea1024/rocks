@@ -72,13 +72,13 @@ TEST(BakeMaterialSupply_SourceTable) {
         }
     }
 
-    CHECK(counts[static_cast<usize>(BakeContextSource::Constant)] == 15);
+    CHECK(counts[static_cast<usize>(BakeContextSource::Constant)] == 13);
     CHECK(counts[static_cast<usize>(BakeContextSource::PassThrough)] == 17);
     CHECK(counts[static_cast<usize>(BakeContextSource::Geometry)] == 20);
     CHECK(counts[static_cast<usize>(BakeContextSource::Primitive)] == 41);
     CHECK(counts[static_cast<usize>(BakeContextSource::View)] == 10);
     // 출처 이름이 문맥 값 테이블에 없으면 여기가 늘고 위의 수가 준다.
-    CHECK(counts[static_cast<usize>(BakeContextSource::TypeDefault)] == 113);
+    CHECK(counts[static_cast<usize>(BakeContextSource::TypeDefault)] == 115);
     CHECK(counts[static_cast<usize>(BakeContextSource::Evaluator)] == 1);
     CHECK(counts[static_cast<usize>(BakeContextSource::Unsupported)] == 30);
     CHECK(RuleOf("PixelNormal").source == BakeContextSource::Evaluator);
@@ -89,7 +89,7 @@ TEST(BakeMaterialSupply_SourceTable) {
     CHECK(!RuleOf("TwoSidedSign").perLane);
 }
 
-// 상수 출처 15개의 값(14.9.3절 "값 출처 테이블").
+// 상수 출처 13개의 값(14.9.3절 "값 출처 테이블").
 TEST(BakeMaterialSupply_ConstantValues) {
     struct Expected {
         StringView name;
@@ -109,8 +109,6 @@ TEST(BakeMaterialSupply_ConstantValues) {
         {"PreExposure", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
         {"OneOverPreExposure", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
         {"TemporalSampleCount", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
-        {"PerInstanceFadeAmount", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
-        {"DistanceCullFade", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
         {"TwoSidedSign", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
     };
     SupplyFixture f;
@@ -150,7 +148,11 @@ TEST(BakeMaterialSupply_ConstantsAndDefaults) {
     REQUIRE(f.Call(supply, "LightBakePass", batch, true).IsOk());
     CHECK(f.words[0] == 1);
 
-    // 형별 기본값: Float 0, Bool 거짓, 행렬 단위 행렬, defaultArgument.
+    // 형별 기본값: Float 0, Bool 거짓, 행렬 단위 행렬, defaultArgument. 흐려짐은 기본값이 1이다.
+    REQUIRE(f.Call(supply, "PerInstanceFadeAmount", batch, true).IsOk());
+    CHECK(f.Value(0) == 1.0f);
+    REQUIRE(f.Call(supply, "DistanceCullFade", batch, true).IsOk());
+    CHECK(f.Value(0) == 1.0f);
     REQUIRE(f.Call(supply, "Time", batch, true).IsOk());
     CHECK(f.words[0] == 0);
     f.words[0] = 1;

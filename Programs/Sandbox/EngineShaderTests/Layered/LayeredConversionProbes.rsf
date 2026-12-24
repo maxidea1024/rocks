@@ -1,0 +1,195 @@
+// 셰이딩 모델 표면 → 다층 표면 화소 데이터 변환 probe다(Docs/Design/LayeredSurface 8.6절 LS2c1). 모델마다 표면
+// 하나를 base pass와 같은 함수로 묶고 다시 풀어 기록하면 CPU(Sandbox LayeredTableSelfTest.cpp)가 미리 푼 값과
+// 대조한다.
+//
+// 사례마다 기록 일곱이다.
+// 0: 종류, 단어 수, 표지, AO
+// 1: 확산 색(Hair·Eye·Toon은 기본색), 거칠기
+// 2: F0(Hair는 산란·specular·backlit, Eye는 홍채 mask·거리·0, Toon은 specular·metallic·0), 최상층 거칠기
+// 3: 모델 값(wrap: 산란 색 · 위상 이방성, profile: 번호 · 반경 · MFP 있음 · 0, clear coat: 양 · 위층 거칠기 ·
+//    아래 법선 x·y, cloth: 양 · 거칠기 · fuzz 색 r·b, Eye: 홍채 법선 · 홍채 평면 법선 y, Toon: 패턴 UV · 번호 · 0)
+// 4: 최상층 법선, 최상층 종류
+// 5: 산란 데이터의 종류, 반경, profile 번호, 기본색 g
+// 6: GBuffer로 푼 shading model, 원래 표면을 바로 GBuffer에 담은 것과의 최대 차이(확산 색 · F0 · 거칠기와 D 칸)
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+#define ROCKS_LAYERED_SURFACE_WORDS 4
+#define CLEAR_COAT_BOTTOM_NORMAL 1
+
+#include "/Engine/Private/Layered/LayeredSurfaceFromAttributes.rsh"
+
+static uint ProbeWords[ROCKS_LAYERED_SURFACE_WORDS];
+
+uint LoadLayeredWord(uint2 pixel, uint index) {
+    return ProbeWords[min(index + pixel.x, ROCKS_LAYERED_SURFACE_WORDS - 1u)];
+}
+
+#include "/Engine/Private/Layered/LayeredGBufferFromPixel.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+static const uint ConversionRecordsPerCase = 7u;
+static const float3 ConversionNormal = float3(0.36, 0.48, 0.8);
+
+SurfaceAttributes ConversionSurface(uint testCase, float one) {
+    SurfaceAttributes surface = DefaultSurfaceAttributes();
+    surface.baseColor = float3(0.5, 0.25, 0.75) * one;
+    surface.specular = 0.5;
+    surface.roughness = 0.3;
+    surface.subsurfaceColor = float3(0.8, 0.4, 0.2) * one;
+    surface.clearCoatBottomNormal = ConversionNormal;
+    if (testCase == 0u) {
+        surface.metallic = 0.5;
+    } else if (testCase == 1u) {
+        surface.shadingModel = ShadingModelUnlit;
+    } else if (testCase == 2u) {
+        surface.shadingModel = ShadingModelSubsurface;
+        surface.opacity = 0.25;
+    } else if (testCase == 3u) {
+        surface.shadingModel = ShadingModelTwoSidedFoliage;
+        surface.opacity = 0.75;
+    } else if (testCase == 4u) {
+        surface.shadingModel = ShadingModelSubsurfaceProfile;
+        surface.subsurfaceProfile = 37.0 / 255.0;
+        surface.opacity = 0.5;
+    } else if (testCase == 5u) {
+        surface.shadingModel = ShadingModelClearCoat;
+        surface.roughness = 0.6;
+        surface.customData0 = 0.75;
+        surface.customData1 = 0.1;
+        surface.clearCoatBottomNormal = float3(-0.48, 0.6, 0.64);
+    } else if (testCase == 6u) {
+        surface.shadingModel = ShadingModelClearCoat;
+        surface.customData0 = 0.0;
+        surface.customData1 = 0.1;
+    } else if (testCase == 7u) {
+        surface.shadingModel = ShadingModelCloth;
+        surface.customData0 = 0.5;
+    } else if (testCase == 8u) {
+        surface.shadingModel = ShadingModelCloth;
+        surface.customData0 = 0.0;
+    } else if (testCase == 9u) {
+        surface.shadingModel = ShadingModelHair;
+        surface.metallic = 0.7;
+        surface.customData0 = 0.2;
+    } else if (testCase == 11u) {
+        surface.shadingModel = ShadingModelToon;
+        surface.metallic = 0.4;
+        surface.customData0 = 0.2;
+        surface.customData1 = 0.7;
+        surface.subsurfaceProfile = 45.0 / 255.0;
+    } else {
+        surface.shadingModel = ShadingModelEye;
+        surface.subsurfaceProfile = 201.0 / 255.0;
+        surface.customData0 = 0.9;
+        surface.customData1 = 0.4;
+    }
+
+    return ApplyShadingModelSurfaceRules(surface);
+}
+
+// slab 모델의 기록 3이다.
+float4 ConversionSlabValues(LayeredSlab slab, float3 topNormal) {
+    const uint scatter = LayeredScatterKind(slab.state);
+    float4 values = float4(0.0, 0.0, 0.0, 0.0);
+    if (scatter == LayeredScatterProfile) {
+        values = float4(float(slab.scatterProfile), slab.scatterRadius,
+                        HasLayeredState(slab.state, LayeredStateMeanFreePath) ? 1.0 : 0.0, 0.0);
+    } else if (scatter != LayeredScatterNone) {
+        values = float4(LayeredSubsurfaceColor(slab.meanFreePath), slab.phaseAnisotropy);
+    } else if (HasLayeredState(slab.state, LayeredStateHaze)) {
+        values = float4(slab.hazeWeight, slab.hazeRoughness,
+                        DecodeClearCoatBottomNormal(slab.clearCoatBottomNormal, topNormal).xy);
+    } else if (HasLayeredState(slab.state, LayeredStateFuzz)) {
+        values = float4(slab.fuzzAmount, slab.fuzzRoughness, slab.fuzzColor.r, slab.fuzzColor.b);
+    }
+
+    return values;
+}
+
+// 기록 6이다. 겹이 없는 ClearCoat와 fuzz가 없는 Cloth는 DefaultLit으로 풀린다.
+float4 ConversionGBufferValues(SurfaceAttributes original, LayeredSurfaceFrame frame, LayeredTopLayer topLayer,
+                               uint2 scatterWords) {
+    if (original.customData0 == 0.0 &&
+        (original.shadingModel == ShadingModelClearCoat || original.shadingModel == ShadingModelCloth)) {
+        original.shadingModel = ShadingModelDefaultLit;
+    }
+
+    original.irisPlaneNormalCode = EncodeOctahedral(frame.irisPlaneNormal) * 0.5 + 0.5;
+    const GBufferTargets targets = LayeredGBufferFromPixel(uint2(0u, 0u), topLayer, scatterWords);
+    const GBufferData decoded = DecodeGBuffer(targets.a, targets.b, targets.c, targets.d);
+    const ShadingParameters expected = MakeShadingParameters(original);
+    const ShadingParameters actual = MakeShadingParameters(GBufferSurfaceAttributes(decoded));
+    const float4 customData = EncodeGBufferCustomData(original, frame.normal);
+    const float4 customError = abs(decoded.customData - customData);
+    const float dataError = max(max(customError.x, customError.y), max(customError.z, customError.w));
+    return float4(float(decoded.shadingModel), LayeredLargestComponent(abs(expected.diffuseColor - actual.diffuseColor)),
+                  LayeredLargestComponent(abs(expected.f0 - actual.f0)),
+                  original.shadingModel == ShadingModelUnlit
+                      ? 0.0
+                      : max(dataError, abs(original.roughness - decoded.roughness)));
+}
+
+[numthreads(12, 1, 1)]
+void LayeredConversionProbe(uint3 thread : SV_DispatchThreadID) {
+    const uint testCase = thread.x;
+    LayeredSurfaceFrame frame;
+    frame.normal = ConversionNormal;
+    frame.irisNormal = float3(0.6, 0.0, 0.8);
+    frame.irisPlaneNormal = float3(0.0, 0.6, 0.8);
+    frame.flags = LayeredFlagContactShadow;
+    frame.ambientOcclusion = 0.6;
+    frame.noise = 0.5;
+    const SurfaceAttributes original = ConversionSurface(testCase, Probe.parameters.x);
+    const LayeredPixelData data = LayeredPixelFromSurface(original, frame);
+    ProbeWords[0] = data.words.values[0];
+    ProbeWords[1] = data.words.values[1];
+    ProbeWords[2] = data.words.values[2];
+    ProbeWords[3] = data.words.values[3];
+
+    const LayeredTopLayer topLayer = UnpackLayeredTopLayer(data.topLayer);
+    LayeredReader reader = BeginLayeredReader(uint2(0u, 0u));
+    const LayeredPixel surface = ReadLayeredHeader(reader);
+    float4 colors = float4(0.0, 0.0, 0.0, 0.0);
+    float3 reflectances = float3(0.0, 0.0, 0.0);
+    float4 values = float4(0.0, 0.0, 0.0, 0.0);
+    if (surface.header.kind == LayeredKindHair) {
+        const LayeredHair hair = ReadLayeredHair(reader);
+        colors = float4(hair.baseColor, hair.roughness);
+        reflectances = float3(hair.scatter, hair.specular, hair.backlit);
+    } else if (surface.header.kind == LayeredKindEye) {
+        const LayeredEye eye = ReadLayeredEye(reader, surface);
+        colors = float4(eye.diffuseAlbedo, eye.roughness);
+        reflectances = float3(eye.irisMask, eye.irisDistance, 0.0);
+        values = float4(eye.irisNormal, eye.irisPlaneNormal.y);
+    } else if (surface.header.kind == LayeredKindToon) {
+        const LayeredToon toon = ReadLayeredToon(reader, surface);
+        colors = float4(toon.baseColor, toon.roughness);
+        reflectances = float3(toon.specular, toon.metallic, 0.0);
+        values = float4(UnpackToonPatternUv(toon.pattern), UnpackToonProfile(toon.pattern) * 255.0, 0.0);
+    } else if (surface.header.kind != LayeredKindNone) {
+        const LayeredSlab slab = ReadLayeredSlab(reader, surface, topLayer.roughness);
+        colors = float4(slab.diffuseAlbedo, slab.roughness);
+        reflectances = slab.f0;
+        values = ConversionSlabValues(slab, topLayer.normal);
+    }
+
+    // 쓴 단어와 읽은 단어 수가 다르면 큰 값을 남겨 대조가 실패하게 한다(빈 화소는 머리만 읽는다).
+    const uint readWords = surface.header.kind == LayeredKindNone ? 0u : reader.next;
+    const float words = readWords == data.words.count ? float(readWords) : 1000.0;
+    const LayeredScatter scatter = UnpackLayeredScatter(data.scatter);
+    const uint first = testCase * ConversionRecordsPerCase;
+    ProbeRecords[first] = asuint(
+        float4(float(surface.header.kind), words, float(surface.header.flags), surface.header.ambientOcclusion));
+    ProbeRecords[first + 1u] = asuint(colors);
+    ProbeRecords[first + 2u] = asuint(float4(reflectances, topLayer.roughness));
+    ProbeRecords[first + 3u] = asuint(values);
+    ProbeRecords[first + 4u] =
+        asuint(topLayer.kind == LayeredTopNone ? float4(0.0, 0.0, 0.0, 0.0)
+                                               : float4(topLayer.normal, float(topLayer.kind)));
+    ProbeRecords[first + 5u] = asuint(data.scatter.x == 0u ? float4(0.0, 0.0, 0.0, 0.0)
+                                                           : float4(float(scatter.kind), scatter.radius,
+                                                                    float(scatter.profile), scatter.baseColor.g));
+    ProbeRecords[first + 6u] = asuint(ConversionGBufferValues(original, frame, topLayer, data.scatter));
+}

@@ -8,7 +8,6 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
-#include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
 #include <Platform/File.h>
 #include <UiCore/ColorRef.h>
@@ -114,6 +113,8 @@ Result<void> ProjectsView::Initialize() noexcept {
     }
 
     ProjectsView* self = this;
+    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
+    list_->SetRowPainting(ui::ListRowPainting::TextColor);
     list_->SetSelectionMode(ui::ListSelectionMode::Single);
     // 두 번 누르기는 고른 뒤 알린다(ListView) — Open과 같다.
     list_->SetOnItemDoubleClicked(
@@ -243,11 +244,7 @@ ProjectsRow::Content ProjectsView::RowContent(usize index) const noexcept {
         content.name = name.Clone();
     }
 
-    StringBuilder<> time(allocator_);
-    if (AppendShellLocalMinute(time, entry.openedUtc)) {
-        content.opened = Text::FromValue(time.View());
-    }
-
+    content.opened = MakeShellTimeText(entry.openedUtc);
     content.path = Text::FromValue(entry.path.View());
     content.missing = IsMissing(index);
     return content;

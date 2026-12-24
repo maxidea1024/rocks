@@ -33,6 +33,12 @@ constexpr usize InputQueueCapacity = 1024;
 // OS 끌기 바로 그리기의 최대 횟수다(그리는 동안의 콜백이 다시 무효화하면 한 번 더 — 36.10절).
 constexpr uint32 OsFileDragRenderPasses = 2;
 
+// 프레임에서 그리는 창인지다. 최소화했거나 크기가 없거나 닫히는 창은 그리지 않는다.
+bool IsDrawn(const platform::Window& window) noexcept {
+    return !window.IsMinimized() && window.Width() != 0 && window.Height() != 0 &&
+           !window.IsCloseRequested();
+}
+
 } // namespace
 
 UiWindowSet::UiWindowSet(Allocator& allocator, UiRenderer& renderer,
@@ -232,6 +238,10 @@ void UiWindowSet::SyncHangulWrapping() noexcept {
     if (font_->ShapingGeneration() != generation) {
         InvalidateAllTextShaping();
     }
+}
+
+void UiWindowSet::SetAccessibilityEnabledSource(Delegate<bool()>&& source) noexcept {
+    accessibilityEnabled_ = Move(source);
 }
 
 void UiWindowSet::PumpFontDistanceFields() noexcept {
@@ -573,6 +583,10 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
 
     // 복제는 할당하지 않는다(같은 노드를 공유한다).
     host.title_ = title.Clone();
+    if (host.accessibility_) {
+        host.accessibility_->SetDialog(modal);
+    }
+
     if (auto chromed = AttachChrome(host, modal, makeMenu); !chromed) {
         return Result<UiWindow*>::Failure(chromed.Error());
     }
@@ -748,6 +762,13 @@ Result<bool> UiWindowSet::Update(UiWindow& host, UiDrawBuffer& buffer) noexcept 
     // 프레임 시각을 입력 처리 전에 정한다(Docs/Design/UiToolkit 20.3절).
     host.app_.BeginFrame();
     host.stats_.Begin();
+    // 판독기가 부탁한 동작은 사용자 입력과 같은 자리에서, 먼저 온 것으로 처리한다(53.14.5절).
+    if (host.accessibility_) {
+        host.accessibility_->SetEnabled(!accessibilityEnabled_.IsBound() ||
+                                        accessibilityEnabled_.Execute());
+        host.accessibility_->RunRequests(IsInputBlocked(host));
+    }
+
     auto routed =
         host.adapter_.RouteBatch(events, host.consumed_.View(), host.queue_.DroppedCount());
     host.queue_.Clear();
@@ -881,6 +902,13 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     SyncFontCulture();
     SyncFontRasterPolicy();
     SyncHangulWrapping();
+    // 묶음까지 갱신하지 못한 프레임(최소화·실패)은 한 일이 없는 것으로 낸다(53.10.4절 7항).
+    bool published = false;
+    ROCKS_ON_SCOPE_EXIT {
+        if (!published) {
+            host.statistics_.PublishIdle();
+        }
+    };
     uint32 width = 0, height = 0;
     // 값만 바뀐 머티리얼 갱신도 그린다(batch가 같아도 — Docs/Design/UiToolkit 41.12절 5항). 어느
     // 창이 그 머티리얼을 쓰는지는 렌더 lane만 알아 모든 창을 다시 그린다.
@@ -938,10 +966,25 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
 
     host.stats_.Mark(FrameStage::Layout);
 
+    // 보관 표면은 자식 기록이 바뀌어야 다시 그리므로, 기록이 그대로인 변화는 여기서 알린다
+    // (Docs/Design/UiToolkit 53.10.3절 8항): 거리장으로 바뀐 글리프, UI 밖에서 다시 그려진 텍스처,
+    // 값이 바뀐 머티리얼.
+    if (host.fontSerialPainted_ != fontCommitSerial_) {
+        host.surfaces_.InvalidateCaptures();
+    }
+
+    // 같은 버퍼에 다른 화면(창 안 게임 화면 등)의 pass가 먼저 있을 수 있어 이 창이 쌓은 것만
+    // 버린다(53.10.8절 3항).
+    const usize pendingBefore = buffer.PendingPassCount();
+    if (host.surfaces_.CaptureChangedContent(renderer_.HasPendingMaterialUpdates())) {
+        // 버려진 것이 창 대상일 수도 있다. 이 창을 다시 낼 때까지 내지 않은 창으로 친다.
+        host.presented_ = false;
+    }
+
     auto prepared = host.surfaces_.Record(host.content_, host.frameNumber_++, host.window_->Width(),
                                           host.window_->Height(), buffer);
     if (!prepared) {
-        buffer.DiscardPending();
+        buffer.DiscardPending(pendingBefore);
         return Result<bool>::Failure(prepared.Error());
     }
 
@@ -951,7 +994,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     host.stats_.Mark(FrameStage::Record);
     auto cache = host.app_.UpdateArrangedPaintCache();
     if (!cache) {
-        buffer.DiscardPending();
+        buffer.DiscardPending(pendingBefore);
         host.surfaces_.InvalidateCaptures();
         return Result<bool>::Failure(cache.Error());
     }
@@ -983,7 +1026,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     if (changed) {
         auto batched = host.batch_.Update(*cache.Value());
         if (!batched) {
-            buffer.DiscardPending();
+            buffer.DiscardPending(pendingBefore);
             host.surfaces_.InvalidateCaptures();
             return Result<bool>::Failure(batched.Error());
         }
@@ -999,6 +1042,13 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     // 창 전체 색을 바꾸는 설정(색각 보정)이 바뀌면 목록이 같아도 다시 제출한다.
     const uint64 outputRevision = renderer_.OutputRevision();
     repaint = repaint || outputRevision != host.outputRevisionSeen_;
+    host.statistics_.PublishFrame(host.app_, &host.surfaces_, host.batch_);
+    published = true;
+    // 배치가 끝난 트리를 판독기에 낸다(도구가 없으면 아무 일도 하지 않는다 — 53.14.5절).
+    if (host.accessibility_) {
+        host.accessibility_->Publish(IsInputBlocked(host));
+    }
+
     host.stats_.Mark(FrameStage::Batch);
     host.stats_.EndFrame(host.statsIndex_);
     if (frameSamples_) {
@@ -1022,7 +1072,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     auto added = buffer.AddWindow(host.surface_, host.window_->Width(), host.window_->Height(),
                                   background, host.batch_);
     if (!added) {
-        buffer.DiscardPending();
+        buffer.DiscardPending(pendingBefore);
         host.surfaces_.InvalidateCaptures();
         return Result<bool>::Failure(added.Error());
     }
@@ -1045,9 +1095,15 @@ void UiWindowSet::AdvanceTextureContentSeen(uint64 beforeUpload) noexcept {
 
     for (usize i = 0; i < windows_.SlotCount(); ++i) {
         const SlotHandle handle = windows_.HandleAt(i);
-        if (!handle.IsNull() && windows_[handle]->textureContentSeen_ >= beforeUpload) {
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        if (windows_[handle]->textureContentSeen_ >= beforeUpload) {
             windows_[handle]->textureContentSeen_ = now;
         }
+
+        windows_[handle]->surfaces_.AdvanceTextureContentSeen(beforeUpload);
     }
 }
 
@@ -1297,9 +1353,7 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
     // Step 안 모달 루프에서 반영한 경우 — 49.2절 UO1b4). 그리기를 건너뛰는 창(Render의 최소화·
     // 크기 0·닫기 요청)은 보지 않는다(복원하면 그린다).
     for (const auto& window : windows_) {
-        const platform::Window& native = *window->window_;
-        if (window->fontSerialPainted_ != fontCommitSerial_ && !native.IsMinimized() &&
-            native.Width() != 0 && native.Height() != 0 && !native.IsCloseRequested()) {
+        if (window->fontSerialPainted_ != fontCommitSerial_ && IsDrawn(*window->window_)) {
             return 0;
         }
     }
@@ -1311,8 +1365,17 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
         hostActions = hostActions || window->app_.HasPendingHostActions();
     }
 
-    const uint32 cap =
-        backgroundPending_ || hostActions ? BackgroundUpdateMilliseconds : MaxIdleWaitMilliseconds;
+    // 간격 때문에 미룬 접근성 발행이 있으면 그 간격 안에 깬다(53.14.5절). 그리지 않는 창은 발행도
+    // 하지 않으므로 보지 않는다.
+    uint32 idleCap = MaxIdleWaitMilliseconds;
+    for (const auto& window : windows_) {
+        if (window->accessibility_ && window->accessibility_->IsPublishPending() &&
+            IsDrawn(*window->window_)) {
+            idleCap = WindowAccessibility::PublishIntervalMilliseconds;
+        }
+    }
+
+    const uint32 cap = backgroundPending_ || hostActions ? BackgroundUpdateMilliseconds : idleCap;
     return milliseconds >= cap ? cap : static_cast<uint32>(milliseconds);
 }
 

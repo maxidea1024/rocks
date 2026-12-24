@@ -15,6 +15,8 @@
 #include <UiWidget/Core/WidgetAsset.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Lists/ListViewWidget.generated.h>
+#include <UiWidget/Text/RichTextBlockWidget.generated.h>
+#include <UiWidget/Text/RichTextStyleSheet.generated.h>
 #include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
 #include <UiWidget/ViewModel/ViewModelDefinition.h>
 
@@ -45,6 +47,10 @@ constexpr AssetId EntryToolUnknown{Guid{EntryToolIdHigh, 7}};
 constexpr AssetId EntryToolListLost{Guid{EntryToolIdHigh, 8}};
 constexpr AssetId EntryToolEventEntry{Guid{EntryToolIdHigh, 9}};
 constexpr AssetId EntryToolListEvent{Guid{EntryToolIdHigh, 10}};
+constexpr AssetId SheetToolSheet{Guid{EntryToolIdHigh, 11}};
+constexpr AssetId SheetToolOk{Guid{EntryToolIdHigh, 12}};
+constexpr AssetId SheetToolWrong{Guid{EntryToolIdHigh, 13}};
+constexpr AssetId SheetToolLost{Guid{EntryToolIdHigh, 14}};
 // 이벤트 결합의 controller 함수 ID다(카탈로그가 없으므로 아무 값이나 된다).
 constexpr Guid EntryToolEventMethod{EntryToolIdHigh, 0x21};
 // navigation 대상이 없는 안정 ID다(트리에 없는 값).
@@ -384,11 +390,127 @@ TEST(UiAssetTools_ListEntryRoundTripAndSoftDependency) {
         CHECK(!asset.IsNull());
         return Result<void>::Success();
     };
-    CHECK(source.WithAsset(EntryToolEntry, WidgetAssetSource::Visit(visit)));
+    CHECK(source.WithAsset(EntryToolEntry, GeneratedType<WidgetAsset>::Id(),
+                           WidgetAssetSource::Visit(visit)));
     CHECK(visits == 1);
-    auto unknown = source.WithAsset(EntryToolUnknown, WidgetAssetSource::Visit(visit));
+    // 다른 타입으로 열면 visit을 부르지 않는다(스타일 시트 자리에 위젯 에셋 — 53.9.2절 3항).
+    auto wrong = source.WithAsset(EntryToolEntry, GeneratedType<RichTextStyleSheet>::Id(),
+                                  WidgetAssetSource::Visit(visit));
+    CHECK(!wrong && wrong.Error() == ErrorCode::TypeMismatch);
+    CHECK(visits == 1);
+    auto unknown = source.WithAsset(EntryToolUnknown, GeneratedType<WidgetAsset>::Id(),
+                                    WidgetAssetSource::Visit(visit));
     REQUIRE(!unknown);
     CHECK(unknown.Error() == ErrorCode::NotFound);
+    CHECK(visits == 1);
+}
+
+// validate --ui(53.9.2절 3항): 저장한 스타일 시트를 읽어 검사한다. 좋은 화면은 줄이 없고, 시트
+// 자리에 위젯 에셋이 있으면 RUI1022 TypeMismatch, 색인에 없는 시트는 RUI1022 NotFound다. 시트의
+// 글꼴 항목은 저장하고 다시 열어도 그대로다.
+TEST(UiAssetTools_ValidateResolvesStyleSheets) {
+    constexpr float SheetToolSize = 24;
+    SystemAllocator allocator;
+    EntryValidateRun run(allocator);
+    CommandScene scene("ui-asset-tools-validate-sheets");
+    REQUIRE(scene.ready);
+    {
+        EditSession session(run.context);
+        Result<int32> failure = Result<int32>::Success(1);
+        CommandletOutput output = run.captured.Output();
+        REQUIRE(OpenSession(output, allocator, "ui-asset-tools-sheet-test", scene.root.Root(), {},
+                            {}, true, session, failure));
+        EditorPackageSet& set = session.service->Packages();
+        ObjectRegistry& objects = set.Registry();
+        const ObjectAccessContext access = objects.OwnerAccess();
+        const struct {
+            StringView path;
+            AssetId id;
+            AssetId sheet;
+        } assets[] = {{"/Game/Ui/T_Sheet", SheetToolSheet, {}},
+                      {"/Game/Ui/W_SheetOk", SheetToolOk, SheetToolSheet},
+                      {"/Game/Ui/W_SheetWrong", SheetToolWrong, SheetToolOk},
+                      {"/Game/Ui/W_SheetLost", SheetToolLost, EntryToolUnknown}};
+        for (const auto& item : assets) {
+            const bool isSheet = item.sheet.IsNull();
+            auto path = ParseLogicalPath(allocator, item.path);
+            REQUIRE(path);
+            auto package = set.Create(path.Value(),
+                                      isSheet ? GeneratedType<RichTextStyleSheet>::Id()
+                                              : GeneratedType<WidgetAsset>::Id(),
+                                      item.id);
+            REQUIRE(package);
+            {
+                ObjectAccessScope scope(access);
+                auto asset = objects.FindChild(access, package.Value(), StringView());
+                REQUIRE(asset);
+                if (isSheet) {
+                    auto sheet = objects.ResolveForWrite<RichTextStyleSheet>(access, asset.Value());
+                    REQUIRE(sheet);
+                    auto row = sheet.Value().Get().Value()->styles.TryEmplaceBack(allocator);
+                    REQUIRE(row);
+                    REQUIRE(row.Value()->name.TryAssign("title"));
+                    row.Value()->overrideTypeface = true;
+                    row.Value()->typeface = WidgetTypeface::BoldCondensed;
+                    row.Value()->overrideFontSize = true;
+                    row.Value()->fontSize = SheetToolSize;
+                } else {
+                    const ObjectHandle rich = EntryToolRoot(
+                        objects, asset.Value(), GeneratedType<RichTextBlockWidget>::Id());
+                    REQUIRE(!rich.IsNull());
+                    auto widget = objects.ResolveForWrite<RichTextBlockWidget>(access, rich);
+                    REQUIRE(widget);
+                    REQUIRE(widget.Value().Get().Value()->SetStyleSheetAsset(item.sheet));
+                }
+            }
+
+            REQUIRE(set.Save(item.id, session.lock, EditorSaveOptions{}, &session.warnings));
+        }
+    }
+
+    char project[512] = {};
+    FixedStringBuilder projectOption{Span<char>(project)};
+    REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
+    const StringView all[] = {"--ui", projectOption.View()};
+    CHECK(run.Call(all) == 1);
+    const StringView error(run.captured.error.View());
+    const StringView wrong = EntryToolLine(error, "/Game/Ui/W_SheetWrong: ");
+    CHECK(
+        wrong.StartsWith("validate: RUI1022: /Game/Ui/W_SheetWrong: TextStyleSheetInvalid: widget ",
+                         StringComparison::CaseSensitive));
+    CHECK(wrong.EndsWith(": error TypeMismatch", StringComparison::CaseSensitive));
+    const StringView lost = EntryToolLine(error, "/Game/Ui/W_SheetLost: ");
+    CHECK(lost.StartsWith("validate: RUI1022: /Game/Ui/W_SheetLost: TextStyleSheetInvalid: widget ",
+                          StringComparison::CaseSensitive));
+    CHECK(lost.EndsWith(": error NotFound", StringComparison::CaseSensitive));
+    CHECK(!error.Contains("W_SheetOk: "));
+    CHECK(StringView(run.captured.out.View()) == "validate: 3 widget assets, 2 failed\n");
+
+    // 저장한 시트를 새 세션에서 다시 읽는다.
+    EditSession session(run.context);
+    Result<int32> failure = Result<int32>::Success(1);
+    CommandletOutput output = run.captured.Output();
+    REQUIRE(OpenSession(output, allocator, "ui-asset-tools-sheet-test", scene.root.Root(), {}, {},
+                        true, session, failure));
+    ObjectAccessScope scope(session.service->Packages().Registry().OwnerAccess());
+    EditorPackageWidgetAssetSource source(session.service->Packages(), &session.warnings);
+    int32 visits = 0;
+    auto visit = [&](ObjectRegistry& objects, ObjectHandle object) noexcept -> Result<void> {
+        ++visits;
+        auto sheet = objects.Resolve<RichTextStyleSheet>(objects.OwnerAccess(), object);
+        if (!sheet) {
+            return Result<void>::Failure(sheet.Error());
+        }
+
+        const auto& styles = sheet.Value().Get().Value()->styles;
+        CHECK(styles.Size() == 1);
+        CHECK(!styles.IsEmpty() && styles[0].name.View() == "title" && styles[0].overrideTypeface &&
+              styles[0].typeface == WidgetTypeface::BoldCondensed && styles[0].overrideFontSize &&
+              styles[0].fontSize == SheetToolSize && styles[0].overrideTint);
+        return Result<void>::Success();
+    };
+    CHECK(source.WithAsset(SheetToolSheet, GeneratedType<RichTextStyleSheet>::Id(),
+                           WidgetAssetSource::Visit(visit)));
     CHECK(visits == 1);
 }
 

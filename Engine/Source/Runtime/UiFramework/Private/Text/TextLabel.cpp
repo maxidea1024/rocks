@@ -1,10 +1,11 @@
-#include "DottedLine.h"
+#include "TextLabelReveal.h"
 
 #include <UiFramework/Text/TextLabel.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Fatal.h>
 #include <UiCore/UiHostServices.h>
+#include <UiFramework/Text/DottedLine.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
@@ -759,15 +760,28 @@ Result<void> TextLabel::OnPaint(PaintList& list, int32 layer) const noexcept {
             area.MakeChild(area.size, {1, 0, 0, 1, shadowOffset_.x, shadowOffset_.y}, {}, {});
         const auto shadowColor =
             LinearColor(shadowColor_.r, shadowColor_.g, shadowColor_.b, shadowColor_.a * color.a);
-        auto shadow = PaintShadowGlyphs(list, geometry, positioned_.View(), shadowColor, layer);
+        Result<void> shadow = Result<void>::Success();
+        if (!IsPartlyRevealed()) {
+            shadow = PaintShadowGlyphs(list, geometry, positioned_.View(), shadowColor, layer);
+        } else {
+            for (const auto& line : layout_.Lines()) {
+                shadow =
+                    PaintShadowSpan(list, geometry, line, 0, line.visualCount, shadowColor, layer);
+                if (!shadow) {
+                    break;
+                }
+            }
+        }
+
         if (!shadow) {
             return shadow;
         }
     }
 
-    // 클러스터별 색·바탕·선택이 없으면 글리프를 한 번에 그린다(지금까지의 빠른 길). 선택 바탕은
-    // 글리프 아래라 줄마다 그리는 길로 간다(27.8절). 외곽선은 채움 바로 앞이다(45.2절 7항).
-    if (!HasClusterPaint() && selectionBegin_ == selectionEnd_) {
+    // 클러스터별 색·바탕·선택이 없고 모두 드러났으면 글리프를 한 번에 그린다(지금까지의 빠른 길).
+    // 선택 바탕은 글리프 아래라 줄마다 그리는 길로 간다(27.8절). 외곽선은 채움 바로 앞이다(45.2절
+    // 7항).
+    if (!HasClusterPaint() && selectionBegin_ == selectionEnd_ && !IsPartlyRevealed()) {
         auto painted = PaintOutlineGlyphs(list, area, positioned_.View(), layer);
         if (painted) {
             painted = list.TryAddGlyphRun(area, positioned_.View(), color, layer);
@@ -804,6 +818,14 @@ Result<void> TextLabel::OnPaint(PaintList& list, int32 layer) const noexcept {
 Result<void> TextLabel::PaintSpan(PaintList& list, const Geometry& area, int32 layer,
                                   const text::TextLine& line, usize first, usize count,
                                   LinearColor color, SpanPhase phase) const noexcept {
+    return VisitRevealed(line, first, count, [&](usize begin, usize size) noexcept {
+        return PaintRevealedSpan(list, area, layer, line, begin, size, color, phase);
+    });
+}
+
+Result<void> TextLabel::PaintRevealedSpan(PaintList& list, const Geometry& area, int32 layer,
+                                          const text::TextLine& line, usize first, usize count,
+                                          LinearColor color, SpanPhase phase) const noexcept {
     if (phase == SpanPhase::Background) {
         auto painted = PaintHighlights(list, area, layer, line, first, count);
         if (painted) {

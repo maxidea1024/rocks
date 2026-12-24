@@ -43,7 +43,12 @@ public:
 
 private:
     UiRenderer& renderer_;
+    // 맞춘 텍스처 수와 byte 수를 Trace 카운터에 낸다(앞에 낸 값과의 차이만).
+    void PublishCounters(uint64 bytes) noexcept;
+
     Array<UiTextureId> textures_;
+    usize publishedPages_ = 0;
+    uint64 publishedBytes_ = 0;
 };
 
 } // namespace rocks::ui

@@ -85,7 +85,7 @@ UE `UWidgetAnimation`은 MovieScene 시퀀스이며 이름(Widget 이름·slot W
 
 | Rocks | UE 5.8 대응 | 계약 |
 |---|---|---|
-| `WidgetPool` | `FUserWidgetPool`(`UMG/Public/Blueprint/UserWidgetPool.h:14-158`) | 활성·비활성 목록. 비활성 항목은 Element를 cache하여 구성·해체 통지를 생략할 수 있고, 전체 해제 시 모두 해체한다 |
+| `WidgetPool` | `FUserWidgetPool`(`UMG/Public/Blueprint/UserWidgetPool.h:14-158`) | 활성·비활성 목록. 비활성 항목은 Element를 cache하여 구성·해체 통지를 생략할 수 있고, 전체 해제 시 모두 해체한다. 엔트리의 outer는 소유 Widget이다(UE `CreateWidget(OwningWidget)` — 53장 개정 42) |
 | 엔트리 목록 Widget | `UListViewBase` · `IUserObjectListEntry` | 항목 객체마다 엔트리 Widget을 풀에서 받아 Element 가상화 목록(3.5절)에 표시 |
 | 동적 엔트리 상자 | `UDynamicEntryBoxBase` | 가상화 없이 엔트리 Widget을 동적으로 추가·제거. 풀 사용 |
 

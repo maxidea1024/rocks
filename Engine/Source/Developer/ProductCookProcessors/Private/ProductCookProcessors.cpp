@@ -80,12 +80,23 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered =
+            RegisterRichTextStyleSheetCookProcessor(&processors.richTextStyleSheet, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterCurveTableCookProcessor(&processors.curveTable, table);
         !registered) {
         return registered;
     }
 
     if (auto registered = RegisterPlumeSystemCookProcessor(&processors.plumeSystem, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterPlumeEmitterCookProcessor(&processors.plumeEmitter, table);
         !registered) {
         return registered;
     }
