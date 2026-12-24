@@ -128,18 +128,18 @@ public:
     // --- 소리(Docs/Design/AudioSystem 3.63.11절 AU11e — 읽는 쪽은 AudioWorldSubsystem이다) ---
 
     // 리스너가 리버브 존 밖에 있을 때의 리버브다(UE DefaultReverbSettings).
-    ROCKS_PROPERTY(Edit, ScriptReadOnly, Category = "Audio",
+    ROCKS_PROPERTY(Edit, Category = "Audio",
                    Help = "Reverb used while the listener is outside every reverb zone.")
     WorldReverbSettings defaultReverb;
     // 리버브 존 밖의 안팎 설정이다(UE DefaultAmbientZoneSettings). 분류의 applyAmbientVolumes가
     // 켜진 소리만 받는다.
-    ROCKS_PROPERTY(Edit, ScriptReadOnly, Category = "Audio",
+    ROCKS_PROPERTY(Edit, Category = "Audio",
                    Help = "Interior settings used outside every reverb zone, for sounds whose "
                           "category applies ambient volumes.")
     ZoneInteriorSettings defaultAmbientZone;
     // 이 맵의 base 믹스다(MixSnapshot 에셋 — UE DefaultBaseSoundMix). 비었으면 엔진 기본 믹스다.
     // 게임과 Tryout에서만 건다.
-    ROCKS_PROPERTY(Edit, ScriptReadOnly, Category = "Audio",
+    ROCKS_PROPERTY(Edit, Category = "Audio",
                    Help = "Mix snapshot asset active while the map is played. Empty uses the "
                           "engine default mix.")
     SoftObjectRef<Object> defaultBaseSoundMix;
