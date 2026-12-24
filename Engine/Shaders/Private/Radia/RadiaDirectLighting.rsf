@@ -26,7 +26,8 @@ void RadiaDirectLightingCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_Gr
         }
 
         const uint2 texel = lit.atlasTexel + thread.xy;
-        const uint updates = radiaPageUpdateList.Load((lit.pageIndex * RadiaPageUpdateUints + 1u) * 4u);
+        const uint updates =
+            radiaPageUpdateList.Load((lit.pageIndex * RadiaPageUpdateUints + RadiaPageDirectCount) * 4u);
         radiaDirectTarget[texel] =
             QuantizeRadiaLighting(lighting * RadiaLightingRoot.lightingScale.x, texel, updates);
     }

@@ -208,6 +208,87 @@ constinit CVar<float> MaxTraceDistanceVar =
             "Longest distance, in centimeters, a Radia ray travels (UE Lumen Max Trace Distance).")
         .Range(1.0f, 1.0e7f);
 
+constinit CVar<bool> RadiosityVar =
+    cvar::Var("render.radia.radiosity", Defaults.radiosity.enabled)
+        .Help("Add the light surfaces bounce onto each other to the surface cache (UE "
+              "r.LumenScene.Radiosity).");
+
+constinit CVar<float> RadiosityUpdateFactorVar =
+    cvar::Var("render.radia.radiosity.update_factor", Defaults.radiosity.updateFactor)
+        .Help("How many times smaller than the surface cache atlas the area whose bounced light is "
+              "updated in one frame is (UE r.LumenScene.Radiosity.UpdateFactor).")
+        .Range(1.0f, 1024.0f);
+
+constinit CVar<int32> RadiosityProbeSpacingVar =
+    cvar::Var("render.radia.radiosity.probe_spacing",
+              static_cast<int32>(Defaults.radiosity.probeSpacing))
+        .Help("Surface cache texels between two radiosity probes, rounded up to a power of two (UE "
+              "r.LumenScene.Radiosity.ProbeSpacing).")
+        .Range(1, 8);
+
+constinit CVar<int32> RadiosityProbeResolutionVar =
+    cvar::Var("render.radia.radiosity.probe_resolution",
+              static_cast<int32>(Defaults.radiosity.probeResolution))
+        .Help("Rays of one radiosity probe along each axis of its hemisphere (UE "
+              "r.LumenScene.Radiosity.HemisphereProbeResolution).")
+        .Range(1, 16);
+
+constinit CVar<int32> RadiosityFilterKernelVar =
+    cvar::Var("render.radia.radiosity.filter_kernel",
+              static_cast<int32>(Defaults.radiosity.filterKernel))
+        .Help(
+            "Blends the rays of nearby radiosity probes: 0 = off, 1 = four neighbors, 2 = thirteen "
+            "probes (UE r.LumenScene.Radiosity.SpatialFilterProbes.KernelSize).")
+        .Range(0, 2);
+
+constinit CVar<bool> RadiosityPlaneWeightingVar =
+    cvar::Var("render.radia.radiosity.plane_weighting", Defaults.radiosity.planeWeighting)
+        .Help("Do not blend radiosity probes that lie on another surface (UE "
+              "r.LumenScene.Radiosity.ProbePlaneWeighting).");
+
+constinit CVar<float> RadiosityPlaneWeightingScaleVar =
+    cvar::Var("render.radia.radiosity.plane_weighting_scale",
+              Defaults.radiosity.planeWeightingScale)
+        .Help("How strictly radiosity probes off the plane of a surface are left out (UE "
+              "r.LumenScene.Radiosity.ProbePlaneWeightingDepthScale with the opposite sign).")
+        .Range(0.0f, 10000.0f);
+
+constinit CVar<float> RadiosityMaxRayIntensityVar =
+    cvar::Var("render.radia.radiosity.max_ray_intensity", Defaults.radiosity.maxRayIntensity)
+        .Help("Brightest value, after the exposure of the view, one radiosity ray can bring. Lower "
+              "values "
+              "remove fireflies (UE r.LumenScene.Radiosity.MaxRayIntensity).")
+        .Range(0.0f, 1000000.0f);
+
+constinit CVar<float> RadiositySurfaceBiasVar =
+    cvar::Var("render.radia.radiosity.surface_bias", Defaults.radiosity.surfaceBias)
+        .Help("Distance, in centimeters, between a surface and the start of its radiosity rays (UE "
+              "r.LumenScene.Radiosity.DistanceFieldSurfaceSlopeBias).")
+        .Range(0.0f, 100.0f);
+
+constinit CVar<float> RadiosityMinTraceDistanceVar =
+    cvar::Var("render.radia.radiosity.min_trace_distance", Defaults.radiosity.minTraceDistance)
+        .Help("Distance, in centimeters, a radiosity ray travels before it can hit a surface (UE "
+              "r.LumenScene.Radiosity.DistanceFieldSurfaceBias).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<bool> RadiosityTemporalVar =
+    cvar::Var("render.radia.radiosity.temporal", Defaults.radiosity.temporal)
+        .Help("Blend radiosity with its earlier updates (UE r.LumenScene.Radiosity.Temporal).");
+
+constinit CVar<int32> RadiosityMaxFramesVar =
+    cvar::Var("render.radia.radiosity.max_frames", static_cast<int32>(Defaults.radiosity.maxFrames))
+        .Help("Updates radiosity accumulates, and the length of its jitter pattern (UE "
+              "r.LumenScene.Radiosity.Temporal.MaxFramesAccumulated).")
+        .Range(1, 64);
+
+constinit CVar<int32> RadiosityFixedJitterVar =
+    cvar::Var("render.radia.radiosity.fixed_jitter", Defaults.radiosity.fixedJitter)
+        .Help("Use only this index of the radiosity jitter pattern, for debugging. -1 uses every "
+              "index (UE "
+              "r.LumenScene.Radiosity.Temporal.FixedJitterIndex).")
+        .Range(-1, 63);
+
 constinit CVar<float> VisualizeCardDistanceVar =
     cvar::Var("render.radia.visualize.card_distance", Defaults.placement.maxDistance)
         .Help("The card placement view draws the cards of instances closer than this distance, in "
@@ -254,9 +335,16 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         cvars::DirectUpdateFactorVar, cvars::ShadowBiasVar, cvars::MeshDistanceFieldsVar,
         cvars::MeshShadowBiasVar, cvars::ShadowTileSizeVar, cvars::ObjectsPerShadowTileVar,
         cvars::LightingUpdateSpeedVar, cvars::LightingFrustumDistanceVar,
-        cvars::LightingUpdateAllVar, cvars::MaxTraceDistanceVar, cvars::VisualizeCardDistanceVar,
-        cvars::VisualizeCardIndexVar, cvars::VisualizeCardDirectionVar,
-        cvars::VisualizeMeshTraceDistanceVar, cvars::VisualizeFinestPagesVar);
+        cvars::LightingUpdateAllVar, cvars::MaxTraceDistanceVar, cvars::RadiosityVar,
+        cvars::RadiosityUpdateFactorVar, cvars::RadiosityProbeSpacingVar,
+        cvars::RadiosityProbeResolutionVar, cvars::RadiosityFilterKernelVar,
+        cvars::RadiosityPlaneWeightingVar, cvars::RadiosityPlaneWeightingScaleVar,
+        cvars::RadiosityMaxRayIntensityVar, cvars::RadiositySurfaceBiasVar,
+        cvars::RadiosityMinTraceDistanceVar, cvars::RadiosityTemporalVar,
+        cvars::RadiosityMaxFramesVar, cvars::RadiosityFixedJitterVar,
+        cvars::VisualizeCardDistanceVar, cvars::VisualizeCardIndexVar,
+        cvars::VisualizeCardDirectionVar, cvars::VisualizeMeshTraceDistanceVar,
+        cvars::VisualizeFinestPagesVar);
 }
 
 RadiaSettings RadiaSettingsFromCVars() noexcept {
@@ -296,6 +384,20 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.lighting.frustumDistance = cvars::LightingFrustumDistanceVar.Get();
     settings.lighting.updateAll = cvars::LightingUpdateAllVar.Get();
     settings.lighting.maxTraceDistance = cvars::MaxTraceDistanceVar.Get();
+    settings.radiosity.enabled = cvars::RadiosityVar.Get();
+    settings.radiosity.updateFactor = cvars::RadiosityUpdateFactorVar.Get();
+    settings.radiosity.probeSpacing = static_cast<uint32>(cvars::RadiosityProbeSpacingVar.Get());
+    settings.radiosity.probeResolution =
+        static_cast<uint32>(cvars::RadiosityProbeResolutionVar.Get());
+    settings.radiosity.filterKernel = static_cast<uint32>(cvars::RadiosityFilterKernelVar.Get());
+    settings.radiosity.planeWeighting = cvars::RadiosityPlaneWeightingVar.Get();
+    settings.radiosity.planeWeightingScale = cvars::RadiosityPlaneWeightingScaleVar.Get();
+    settings.radiosity.maxRayIntensity = cvars::RadiosityMaxRayIntensityVar.Get();
+    settings.radiosity.surfaceBias = cvars::RadiositySurfaceBiasVar.Get();
+    settings.radiosity.minTraceDistance = cvars::RadiosityMinTraceDistanceVar.Get();
+    settings.radiosity.temporal = cvars::RadiosityTemporalVar.Get();
+    settings.radiosity.maxFrames = static_cast<uint32>(cvars::RadiosityMaxFramesVar.Get());
+    settings.radiosity.fixedJitter = cvars::RadiosityFixedJitterVar.Get();
     settings.placement.maxDistance = cvars::VisualizeCardDistanceVar.Get();
     settings.placement.card = cvars::VisualizeCardIndexVar.Get();
     settings.placement.direction = cvars::VisualizeCardDirectionVar.Get();

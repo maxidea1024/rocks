@@ -9668,6 +9668,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             radiaInputs.bindings = &bindings;
             radiaInputs.lightProfileAtlas = sky.lightProfileAtlas;
             radiaInputs.rectLightAtlas = rectLightAtlas;
+            radiaInputs.skyCube = sky.cube;
             if (auto sampled = sampledCloudShadowMaps(radiaInputs.cloudShadowMaps); !sampled) {
                 return sampled;
             }

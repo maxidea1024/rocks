@@ -9,10 +9,10 @@
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RendererSystemSettings.h>
 
-// 장면 RL(surface cache 조명과 그 표본 — Docs/Design/Renderer 37.5j절 6)이다. 바닥, 벽, 상자에 해
-// 하나를 비추고, 카메라 광선이 거리장에서 맞은 자리를 surface cache에서 읽은 그림을 CPU 식과
-// 견준다. 카드 캡처, 직접광(37.5h절), 두 거리장의 그림자(37.5i절), 객체 격자, 표본 함수를 끝까지
-// 지난다.
+// 장면 RL(surface cache 조명과 그 표본 — Docs/Design/Renderer 37.5j절 6, 간접광은 37.5k절 6)이다.
+// 바닥, 벽, 상자에 해 하나를 비추고, 카메라 광선이 거리장에서 맞은 자리를 surface cache에서 읽은
+// 그림을 CPU 식과 견준다. 카드 캡처, 직접광(37.5h절), 두 거리장의 그림자(37.5i절), 객체 격자, 표본
+// 함수, 여러 번 튕긴 간접광(37.5k절)을 끝까지 지난다.
 namespace sandbox {
 
 // 모두 cube 메시(한 변 100 cm)이고 머티리얼은 M_LitConstant다.
@@ -27,10 +27,14 @@ struct RadiaLightingSceneStep {
     bool meshTraces = false;
     // 그림자 광선이 메시마다의 거리장을 추적한다.
     bool meshShadows = true;
+    // 간접광을 더한다.
+    bool radiosity = false;
+    // 이 프레임의 그림을 견준다. 거짓이면 조명이 쌓이기를 기다리는 프레임이다.
+    bool compares = true;
 };
 
-// 거리장 mip이 모두 올라오고 카드를 찍을 때까지의 프레임 뒤에, 견줄 프레임이 이어진다.
-inline constexpr rocks::uint32 RadiaLightingWarmupFrames = 10;
+// 거리장 mip이 모두 올라오고 카드를 찍을 때까지의 프레임, 직접광만 견주는 프레임, 간접광이 쌓일
+// 때까지의 프레임, 간접광을 견주는 프레임이 이어진다.
 rocks::uint32 RadiaLightingSceneFrames() noexcept;
 RadiaLightingSceneStep RadiaLightingSceneStepOf(rocks::uint32 frame) noexcept;
 

@@ -1,4 +1,4 @@
-// 다시 찍은 페이지의 옛 직접광을 임시 텍스처로 읽는다(엔진 셰이더 타입 RadiaLightingMoveCompute — Docs/Design/Renderer
+// 다시 찍은 페이지의 옛 직접광과 간접광을 임시 텍스처로 읽는다(엔진 셰이더 타입 RadiaLightingMoveCompute — Docs/Design/Renderer
 // 37.5h절 4.1, UE LumenSurfaceCache.usf ResampleLightingHistoryToCardCaptureAtlasPS). 임시 텍스처의 자리는 캡처
 // atlas와 같다. 타일 하나가 묶음 하나다. C++ 기록은 Renderer/RadiaLightingGpu.h다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -17,7 +17,8 @@ void RadiaLightingMoveCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_Grou
         const uint4 corners = radiaMovePages.Load(base + RadiaMovePageCorners);
         const uint2 local = RadiaTileCoordinate(tile) * RadiaLightingTileSize + thread.xy;
         const float2 inverseAtlasSize = RadiaLightingMoveRoot.moveAtlas.xy;
-        float3 lighting = float3(0.0, 0.0, 0.0);
+        float3 direct = float3(0.0, 0.0, 0.0);
+        float3 indirect = float3(0.0, 0.0, 0.0);
         if (corners.w != RadiaMoveNone) {
             // 같은 자리는 texel의 가운데라 이중선형 표본이 그 값 그대로다.
             float2 texel = float2(UnpackRadiaCoordinates(corners.x) + local) + 0.5;
@@ -33,9 +34,13 @@ void RadiaLightingMoveCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_Grou
                 texel = float2(UnpackRadiaCoordinates(radiaPreviousPages.Load(page))) + previous.texel;
             }
 
-            lighting = radiaDirectLighting.SampleLevel(radiaDirectLightingSampler, texel * inverseAtlasSize, 0.0).xyz;
+            const float2 atlasUv = texel * inverseAtlasSize;
+            direct = radiaDirectLighting.SampleLevel(radiaDirectLightingSampler, atlasUv, 0.0).xyz;
+            indirect = radiaIndirectLighting.SampleLevel(radiaIndirectLightingSampler, atlasUv, 0.0).xyz;
         }
 
-        radiaMovedLighting[UnpackRadiaCoordinates(corners.y) + local] = lighting;
+        const uint2 target = UnpackRadiaCoordinates(corners.y) + local;
+        radiaMovedLighting[target] = direct;
+        radiaMovedIndirect[target] = indirect;
     }
 }

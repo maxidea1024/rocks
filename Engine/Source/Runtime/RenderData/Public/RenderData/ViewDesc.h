@@ -127,10 +127,15 @@ enum class RadiaVisualization : uint8 {
     // 직접광의 조도다.
     DirectLighting = 9,
     // 마지막으로 비춘 뒤 지난 프레임이다: 이번이면 흰색, 오래될수록 빨강에서 파랑이다.
-    DirectLightingUpdates = 10
+    DirectLightingUpdates = 10,
+    // 간접광(radiosity)의 조도와 그 갱신이다.
+    IndirectLighting = 11,
+    IndirectLightingUpdates = 12,
+    // 간접광의 시간 누적에 센 수다: 상한이면 흰색, 이력이 없으면 검정이다.
+    RadiosityFrames = 13
 };
 inline constexpr uint8 LastRadiaVisualization =
-    static_cast<uint8>(RadiaVisualization::DirectLightingUpdates);
+    static_cast<uint8>(RadiaVisualization::RadiosityFrames);
 
 // view 노출 설정이다(Renderer 51.4.6절 PP1f1·PP1f2 — UE r.EyeAdaptation.MethodOverride·
 // r.EyeAdaptationQuality·LensAttenuation·BlackHistogramBucketInfluence·ExponentialTransitionDistance·

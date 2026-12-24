@@ -19,6 +19,9 @@ ROCKS_RADIA_CONSTANT RadiaVisualizeEmissive = 7u;
 ROCKS_RADIA_CONSTANT RadiaVisualizeCardWeights = 8u;
 ROCKS_RADIA_CONSTANT RadiaVisualizeDirectLighting = 9u;
 ROCKS_RADIA_CONSTANT RadiaVisualizeDirectLightingUpdates = 10u;
+ROCKS_RADIA_CONSTANT RadiaVisualizeIndirectLighting = 11u;
+ROCKS_RADIA_CONSTANT RadiaVisualizeIndirectLightingUpdates = 12u;
+ROCKS_RADIA_CONSTANT RadiaVisualizeRadiosityFrames = 13u;
 
 #undef ROCKS_RADIA_CONSTANT
 #if !defined(ROCKS_SHADER_MODEL_MAJOR)

@@ -235,6 +235,19 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.lighting.frustum_distance", "-1"));
     REQUIRE(Assign(context, "render.radia.lighting.update_all", "1"));
     REQUIRE(Assign(context, "render.radia.max_trace_distance", "5000"));
+    REQUIRE(Assign(context, "render.radia.radiosity", "0"));
+    REQUIRE(Assign(context, "render.radia.radiosity.update_factor", "16"));
+    REQUIRE(Assign(context, "render.radia.radiosity.probe_spacing", "2"));
+    REQUIRE(Assign(context, "render.radia.radiosity.probe_resolution", "8"));
+    REQUIRE(Assign(context, "render.radia.radiosity.filter_kernel", "2"));
+    REQUIRE(Assign(context, "render.radia.radiosity.plane_weighting", "0"));
+    REQUIRE(Assign(context, "render.radia.radiosity.plane_weighting_scale", "50"));
+    REQUIRE(Assign(context, "render.radia.radiosity.max_ray_intensity", "10"));
+    REQUIRE(Assign(context, "render.radia.radiosity.surface_bias", "3"));
+    REQUIRE(Assign(context, "render.radia.radiosity.min_trace_distance", "6"));
+    REQUIRE(Assign(context, "render.radia.radiosity.temporal", "0"));
+    REQUIRE(Assign(context, "render.radia.radiosity.max_frames", "8"));
+    REQUIRE(Assign(context, "render.radia.radiosity.fixed_jitter", "1"));
     REQUIRE(Assign(context, "render.radia.visualize.card_distance", "750"));
     REQUIRE(Assign(context, "render.radia.visualize.card_index", "4"));
     REQUIRE(Assign(context, "render.radia.visualize.card_direction", "2"));
@@ -325,6 +338,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.cachedExposure = 3.0f;
     radia.lighting = render::RadiaLightingSettings{false, 8.0f, 2.0f,  false, 3.0f,   400.0f,
                                                    64,    4.0f, -1.0f, true,  5000.0f};
+    radia.radiosity = render::RadiaRadiositySettings{false, 16.0f, 2,    8,     2, false, 50.0f,
+                                                     10.0f, 3.0f,  6.0f, false, 8, 1};
     CHECK(system.radia == radia);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 

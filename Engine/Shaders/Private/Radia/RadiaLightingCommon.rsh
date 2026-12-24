@@ -23,6 +23,11 @@ uint2 RadiaTileCoordinate(uint packed) {
     return uint2(packed & RadiaTileMask, (packed >> RadiaTileYShift) & RadiaTileMask);
 }
 
+// 이번에 비추는 타일만 담는 임시 텍스처에서, 목록의 index번째 타일이 있는 칸이다. tilesPerRow는 한 줄의 타일 수다.
+uint2 RadiaTileSlot(uint index, uint tilesPerRow) {
+    return uint2(index % tilesPerRow, index / tilesPerRow);
+}
+
 uint2 UnpackRadiaCoordinates(uint packed) {
     return uint2(packed & 65535u, packed >> 16u);
 }

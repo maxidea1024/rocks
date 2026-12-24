@@ -16,10 +16,11 @@
 // RadiaLightingBucket.rsf다.
 namespace rocks::render {
 
-// 한 프레임에 다시 비추는 타일 수의 상한이다(타일 = 8 × 8 texel). atlasSize는 atlas 한 변의 texel
+// 한 프레임에 다시 비추는 넓이를 정사각형으로 볼 때 한 변의 타일 수다(타일 = 8 × 8 texel).
+// updateFactor는 atlas 넓이를 나누는 값(직접광이나 간접광의 설정), atlasSize는 atlas 한 변의 texel
 // 수다. 멈춘 surface cache(freeze)는 0이다.
-ROCKS_RENDERER_API uint32 RadiaLightingUpdateTiles(const RadiaSettings& settings,
-                                                   uint32 atlasSize) noexcept;
+ROCKS_RENDERER_API uint32 RadiaLightingUpdateSide(const RadiaSettings& settings, float updateFactor,
+                                                  uint32 atlasSize) noexcept;
 
 // 페이지가 갱신되는 속도(0–2)다. distance는 가장 가까운 카메라에서 페이지의 상자까지의 거리,
 // firstClipmapExtent는 전역 거리장 첫 clipmap의 반 크기(cm)다.

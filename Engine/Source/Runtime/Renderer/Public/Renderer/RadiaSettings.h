@@ -68,6 +68,38 @@ struct RadiaLightingSettings {
     bool operator==(const RadiaLightingSettings&) const noexcept = default;
 };
 
+// surface cache 간접광의 설정이다(Docs/Design/Renderer 37.5k절 5, 괄호는 r.LumenScene.Radiosity.*).
+struct RadiaRadiositySettings {
+    // 표면이 서로 비추는 빛을 더한다(r.LumenScene.Radiosity). 끄면 직접광과 자체 발광만 남는다.
+    bool enabled = true;
+    // 한 프레임에 atlas 넓이를 이 값으로 나눈 만큼 다시 비춘다(UpdateFactor).
+    float updateFactor = 64.0f;
+    // 카드 texel 몇 개마다 probe를 두는가다. 2의 거듭제곱(8까지)으로 올린다(ProbeSpacing).
+    uint32 probeSpacing = 4;
+    // probe마다 반구를 이 수의 제곱으로 나눠 광선을 하나씩 쏜다(HemisphereProbeResolution).
+    uint32 probeResolution = 4;
+    // 이웃 probe와 섞는다: 0 끔, 1 네 이웃, 2 열세 칸(SpatialFilterProbes와 그 KernelSize).
+    uint32 filterKernel = 1;
+    // 다른 면에 있는 probe를 섞지 않는다(ProbePlaneWeighting). 배율이 클수록 엄하게 거른다
+    // (ProbePlaneWeightingDepthScale의 부호를 바꾼 값).
+    bool planeWeighting = true;
+    float planeWeightingScale = 100.0f;
+    // 한 광선이 가져오는 밝기의 상한이다. 화면의 노출을 곱한 값으로 견준다(MaxRayIntensity).
+    float maxRayIntensity = 40.0f;
+    // 광선의 시작을 표면에서 띄우는 거리와, 그 자리부터 맞기 시작하는 거리(cm)다
+    // (DistanceFieldSurfaceSlopeBias·DistanceFieldSurfaceBias).
+    float surfaceBias = 5.0f;
+    float minTraceDistance = 10.0f;
+    // 지난 값과 섞는다(Temporal). maxFrames는 세는 프레임 수의 상한(1–64)이고, probe와 광선을
+    // 흔드는 순서의 길이이기도 하다(Temporal.MaxFramesAccumulated).
+    bool temporal = true;
+    uint32 maxFrames = 4;
+    // 음수가 아니면 그 순서로 고정한다(진단 — Temporal.FixedJitterIndex).
+    int32 fixedJitter = -1;
+
+    bool operator==(const RadiaRadiositySettings&) const noexcept = default;
+};
+
 // Radia 장면과 surface cache의 렌더러 설정이다(Docs/Design/Renderer 37.5f절 3.5 — CVar
 // render.radia.*, 괄호는 UE 이름).
 struct RadiaSettings {
@@ -119,6 +151,7 @@ struct RadiaSettings {
     RadiaPlacementSettings placement{};
     RadiaVisualizeSettings visualize{};
     RadiaLightingSettings lighting{};
+    RadiaRadiositySettings radiosity{};
 
     bool operator==(const RadiaSettings&) const noexcept = default;
 };

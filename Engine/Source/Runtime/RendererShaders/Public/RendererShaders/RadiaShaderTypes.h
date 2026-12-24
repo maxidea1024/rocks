@@ -48,6 +48,15 @@ ROCKS_SHADER_TYPE_NAME(RadiaDirectLightingComputeType, "RadiaDirectLightingCompu
 ROCKS_SHADER_TYPE_NAME(RadiaLightingCombineComputeType, "RadiaLightingCombineCompute");
 // RadiaLightShadowCompute가 directional 광원에 메시마다의 거리장을 추적하는가다(0·1 — 37.5i절).
 inline constexpr char RadiaMeshShadowsDimension[] = "RADIA_MESH_SHADOWS";
+// RadiaLightingCombineCompute가 새 간접광을 atlas로 옮기는가다(0·1 — 37.5k절).
+inline constexpr char RadiaStoreIndirectDimension[] = "RADIA_STORE_INDIRECT";
+
+// 간접광(radiosity)의 CS들이다(37.5k절): 추적할 view 고르기, 광선, 공간 필터, SH, texel의 조도.
+ROCKS_SHADER_TYPE_NAME(RadiaRadiosityTilesComputeType, "RadiaRadiosityTilesCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaRadiosityTraceComputeType, "RadiaRadiosityTraceCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaRadiosityFilterComputeType, "RadiaRadiosityFilterCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaRadiosityProbesComputeType, "RadiaRadiosityProbesCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaRadiosityIntegrateComputeType, "RadiaRadiosityIntegrateCompute");
 
 // directional 광원의 그림자 격자를 채우는 셋이다: 객체가 걸치는 타일 묶음, 타일마다의 객체(세기와
 // 쓰기), 목록의 자리.
@@ -69,7 +78,9 @@ inline constexpr char RadiaMovePagesName[] = "radiaMovePages";
 inline constexpr char RadiaMoveTilesName[] = "radiaMoveTiles";
 inline constexpr char RadiaPreviousPagesName[] = "radiaPreviousPages";
 inline constexpr char RadiaMovedLightingName[] = "radiaMovedLighting";
+inline constexpr char RadiaMovedIndirectName[] = "radiaMovedIndirect";
 inline constexpr char RadiaDirectTargetName[] = "radiaDirectTarget";
+inline constexpr char RadiaIndirectTargetName[] = "radiaIndirectTarget";
 inline constexpr char RadiaFinalTargetName[] = "radiaFinalTarget";
 inline constexpr char RadiaPageUpdatesName[] = "radiaPageUpdates";
 inline constexpr char RadiaPageUpdateListName[] = "radiaPageUpdateList";
@@ -88,6 +99,16 @@ inline constexpr char RadiaShadowTilesName[] = "radiaShadowTiles";
 inline constexpr char RadiaShadowObjectsName[] = "radiaShadowObjects";
 inline constexpr char RadiaShadowTileListName[] = "radiaShadowTileList";
 inline constexpr char RadiaShadowObjectListName[] = "radiaShadowObjectList";
+inline constexpr char RadiosityCountsName[] = "radiosityCounts";
+inline constexpr char RadiosityViewTileListName[] = "radiosityViewTileList";
+inline constexpr char RadiosityStateName[] = "radiosityState";
+inline constexpr char RadiosityViewTilesName[] = "radiosityViewTiles";
+inline constexpr char RadiosityRaysTargetName[] = "radiosityRaysTarget";
+inline constexpr char RadiosityFilteredTargetName[] = "radiosityFilteredTarget";
+inline constexpr char RadiosityRedTargetName[] = "radiosityRedTarget";
+inline constexpr char RadiosityGreenTargetName[] = "radiosityGreenTarget";
+inline constexpr char RadiosityBlueTargetName[] = "radiosityBlueTarget";
+inline constexpr char RadiaIndirectUpdateTargetName[] = "radiaIndirectUpdateTarget";
 inline constexpr char RadiaVisualizeOutputName[] = "radiaVisualizeOutput";
 
 } // namespace rocks::render

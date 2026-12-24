@@ -55,8 +55,7 @@ RadiaLitTile LoadRadiaLitTile(uint index) {
 
 // 타일의 texel에 있는 표면의 카드 평면 공간 위치다. depth는 surface cache 깊이다.
 float3 RadiaTileCardPosition(RadiaLitTile lit, uint2 texel, float depth) {
-    const float2 uv = RadiaCardPageUv(lit.page, lit.pageTexel + texel);
-    return lit.card.halfExtent * float3(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 1.0 - 2.0 * depth);
+    return RadiaCardPosition(lit.card, RadiaCardPageUv(lit.page, lit.pageTexel + texel), depth);
 }
 
 struct RadiaLitSurface {

@@ -102,6 +102,11 @@ float3 RadiaMeshCardsToCard(RadiaCardData card, float3 position) {
     return RadiaRotateToCard(card, position - card.localCenter);
 }
 
+// 카드 UV와 surface cache 깊이(앞면 0, 뒷면 1)가 가리키는 카드 평면 공간의 위치다.
+float3 RadiaCardPosition(RadiaCardData card, float2 uv, float depth) {
+    return card.halfExtent * float3(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 1.0 - 2.0 * depth);
+}
+
 // 카드 평면 공간의 xy → [0, 1) 카드 UV다. v는 아래쪽이 +다.
 float2 RadiaCardUv(RadiaCardData card, float2 position) {
     return min(saturate(position / card.halfExtent.xy * float2(0.5, -0.5) + 0.5), 0.999999);

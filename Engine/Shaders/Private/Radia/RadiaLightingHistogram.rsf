@@ -9,7 +9,7 @@ void RadiaLightingHistogramCompute(uint3 groupId : SV_GroupID, uint groupIndex :
     if (index < RadiaLightingSelectRoot.selectControl.x) {
         const RadiaCardPageData page = LoadRadiaCardPage(index);
         if (page.mapped) {
-            const uint lastFrame = radiaPageUpdates.Load(index * RadiaPageUpdateUints * 4u);
+            const uint lastFrame = radiaPageUpdates.Load(RadiaPageUpdateAddress(index));
             const uint2 tiles = RadiaPageTiles(page);
             const uint bucket = RadiaPageBucket(page, lastFrame);
             radiaLightingState.InterlockedAdd((RadiaLightingStateBuckets + bucket) * 4u, tiles.x * tiles.y);

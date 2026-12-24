@@ -1,6 +1,6 @@
 // 고르기 상태의 개수로 간접 dispatch 인자를 쓴다(엔진 셰이더 타입 RadiaLightingArgumentsCompute — Docs/Design/Renderer
 // 37.5h절 3). 개수마다 인자 둘이다: 원소 64개마다 묶음 하나, 원소마다 묶음 하나. 상한(argumentsControl.z)을 넘은
-// 개수는 0으로 본다(넘친 목록은 쓰지 않는다).
+// 개수는 0으로 본다(넘친 목록은 쓰지 않는다). 원소 수는 개수 × argumentsControl.w다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Generated/RendererShaders/RadiaLightingArgumentsParameters.rsh"
@@ -11,7 +11,7 @@
 void RadiaLightingArgumentsCompute(uint3 groupId : SV_GroupID) {
     const uint4 control = RadiaLightingArgumentsRoot.argumentsControl;
     const uint counted = radiaLightingCounts.Load((control.x + groupId.x) * 4u);
-    const uint count = counted > control.z ? 0u : counted;
+    const uint count = (counted > control.z ? 0u : counted) * control.w;
     const uint target = groupId.x * RadiaLightingArgumentsBytes;
     WriteDispatchArguments(radiaLightingArguments, target, DispatchArgumentsForThreads(count, 64u));
     WriteDispatchArguments(radiaLightingArguments, target + RadiaLightingArgumentsPerElement,

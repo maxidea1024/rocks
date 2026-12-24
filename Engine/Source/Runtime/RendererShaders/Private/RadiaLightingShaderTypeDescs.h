@@ -10,7 +10,7 @@
 
 #include "RadiaShaderTypeDescs.h"
 
-// Radia surface cache 직접광의 엔진 셰이더 타입 desc다(Docs/Design/Renderer 37.5h·37.5i절).
+// Radia surface cache 조명의 엔진 셰이더 타입 desc다(Docs/Design/Renderer 37.5h·37.5i·37.5k절).
 // RendererShaderTypes.cpp만 include해 타입 목록에 넣는다.
 namespace rocks::render::radia {
 
@@ -40,12 +40,31 @@ inline constexpr shader::ShaderParameterLayout ShadowGridLayouts[] = {
     shader::ShaderParameterLayoutOf<RadiaShadowGridConstants>()};
 inline constexpr shader::ShaderPermutationDimension LightShadowDimensions[] = {
     shader::ShaderPermutationDimension::Bool(RadiaMeshShadowsDimension)};
+inline constexpr shader::ShaderPermutationDimension LightingCombineDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(RadiaStoreIndirectDimension)};
+inline constexpr shader::ShaderParameterLayout RadiosityLayouts[] = {
+    shader::ShaderParameterLayoutOf<RadiaRadiosityParameters>(),
+    shader::ShaderParameterLayoutOf<RadiaRadiosityConstants>()};
+// 광선만 카메라와 하늘을 읽는다.
+inline constexpr shader::ShaderParameterLayout RadiosityTraceLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<RadiaRadiosityParameters>(),
+    shader::ShaderParameterLayoutOf<RadiaRadiosityConstants>()};
 
 constexpr shader::ShaderTypeDesc MakeLightShadowType() noexcept {
     shader::ShaderTypeDesc desc =
         MakeType(RadiaLightShadowComputeType, "/Engine/Private/Radia/RadiaLightShadow.rsf",
                  shader::ShaderStageCompute, LightingLayouts);
     desc.permutation.dimensions = LightShadowDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MakeLightingCombineType() noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeType(RadiaLightingCombineComputeType, "/Engine/Private/Radia/RadiaLightingCombine.rsf",
+                 shader::ShaderStageCompute, LightingCombineLayouts);
+    desc.permutation.dimensions = LightingCombineDimensions;
     return desc;
 }
 
@@ -74,9 +93,22 @@ inline constexpr shader::ShaderTypeDesc LightShadowComputeDesc = MakeLightShadow
 inline constexpr shader::ShaderTypeDesc DirectLightingComputeDesc =
     MakeType(RadiaDirectLightingComputeType, "/Engine/Private/Radia/RadiaDirectLighting.rsf",
              shader::ShaderStageCompute, LightingLayouts);
-inline constexpr shader::ShaderTypeDesc LightingCombineComputeDesc =
-    MakeType(RadiaLightingCombineComputeType, "/Engine/Private/Radia/RadiaLightingCombine.rsf",
-             shader::ShaderStageCompute, LightingCombineLayouts);
+inline constexpr shader::ShaderTypeDesc LightingCombineComputeDesc = MakeLightingCombineType();
+inline constexpr shader::ShaderTypeDesc RadiosityTilesComputeDesc =
+    MakeType(RadiaRadiosityTilesComputeType, "/Engine/Private/Radia/RadiaRadiosityTiles.rsf",
+             shader::ShaderStageCompute, RadiosityLayouts);
+inline constexpr shader::ShaderTypeDesc RadiosityTraceComputeDesc =
+    MakeType(RadiaRadiosityTraceComputeType, "/Engine/Private/Radia/RadiaRadiosityTrace.rsf",
+             shader::ShaderStageCompute, RadiosityTraceLayouts);
+inline constexpr shader::ShaderTypeDesc RadiosityFilterComputeDesc =
+    MakeType(RadiaRadiosityFilterComputeType, "/Engine/Private/Radia/RadiaRadiosityFilter.rsf",
+             shader::ShaderStageCompute, RadiosityLayouts);
+inline constexpr shader::ShaderTypeDesc RadiosityProbesComputeDesc =
+    MakeType(RadiaRadiosityProbesComputeType, "/Engine/Private/Radia/RadiaRadiosityProbes.rsf",
+             shader::ShaderStageCompute, RadiosityLayouts);
+inline constexpr shader::ShaderTypeDesc RadiosityIntegrateComputeDesc = MakeType(
+    RadiaRadiosityIntegrateComputeType, "/Engine/Private/Radia/RadiaRadiosityIntegrate.rsf",
+    shader::ShaderStageCompute, RadiosityLayouts);
 inline constexpr shader::ShaderTypeDesc ShadowObjectsComputeDesc =
     MakeType(RadiaShadowObjectsComputeType, "/Engine/Private/Radia/RadiaShadowObjects.rsf",
              shader::ShaderStageCompute, ShadowGridLayouts);

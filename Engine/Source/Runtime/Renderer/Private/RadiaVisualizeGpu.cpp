@@ -3,10 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
-#include <Graphics/Device.h>
-#include <Platform/Atomics.h>
-#include <RenderGraph/GraphParameterCollector.h>
-#include <RenderGraph/GraphPassAccesses.h>
+#include <Renderer/RadiaRadiosityLayout.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SkyLightGpu.h>
 #include <RendererShaders/RadiaShaderParameters.h>
@@ -16,6 +13,7 @@
 #include <Shared/RadiaVisualizeLayout.h>
 
 #include "DistanceFieldBindings.h"
+#include "EngineComputeDispatch.h"
 #include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
 
@@ -33,6 +31,12 @@ static_assert(static_cast<uint32>(RadiaVisualization::DirectLighting) ==
               RadiaVisualizeDirectLighting);
 static_assert(static_cast<uint32>(RadiaVisualization::DirectLightingUpdates) ==
               RadiaVisualizeDirectLightingUpdates);
+static_assert(static_cast<uint32>(RadiaVisualization::IndirectLighting) ==
+              RadiaVisualizeIndirectLighting);
+static_assert(static_cast<uint32>(RadiaVisualization::IndirectLightingUpdates) ==
+              RadiaVisualizeIndirectLightingUpdates);
+static_assert(static_cast<uint32>(RadiaVisualization::RadiosityFrames) ==
+              RadiaVisualizeRadiosityFrames);
 
 namespace {
 
@@ -72,6 +76,10 @@ GraphTexture RadiaVisualizeSource(const RadiaVisualizeInputs& inputs) noexcept {
     case RadiaVisualization::DirectLighting:
     case RadiaVisualization::DirectLightingUpdates:
         return inputs.lighting.direct;
+    case RadiaVisualization::IndirectLighting:
+    case RadiaVisualization::IndirectLightingUpdates:
+    case RadiaVisualization::RadiosityFrames:
+        return inputs.lighting.indirect;
     default:
         return inputs.lighting.final;
     }
@@ -87,49 +95,6 @@ bool HasRadiaVisualizeInputs(const RadiaVisualizeInputs& inputs) noexcept {
            !inputs.sceneColor.IsNull() && inputs.renderSize.x > 0 && inputs.renderSize.y > 0;
 }
 
-SamplerOverride RadiaTexelSampler() noexcept {
-    graphics::SamplerDesc desc;
-    desc.filter = graphics::Filter::Point;
-    desc.addressU = graphics::AddressMode::Clamp;
-    desc.addressV = graphics::AddressMode::Clamp;
-    desc.addressW = graphics::AddressMode::Clamp;
-    return SamplerOverride::Of(desc);
-}
-
-// 추적 pass 람다가 값으로 잡는 기록이다.
-struct RadiaVisualizeRecord {
-    explicit RadiaVisualizeRecord(const SharedConstantBindings& source) noexcept
-        : bindings(source) {
-    }
-
-    SharedConstantBindings bindings;
-    SharedConstantSlotMap slotMap;
-    const ShaderResourceMap* resourceMap = nullptr;
-    const RadiaVisualizeSceneParameters* parameters = nullptr;
-    graphics::PipelineHandle pipeline;
-    ComputeGroupCount groups;
-    RadiaVisualizeSceneConstants constants{};
-    uint32* failures = nullptr;
-};
-
-void ExecuteRadiaVisualize(GraphPassContext& pass, const RadiaVisualizeRecord& record) noexcept {
-    graphics::CommandContext& commands = pass.Commands();
-    commands.SetPipeline(record.pipeline);
-    if (!commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)) ||
-        !record.bindings.Apply(commands, record.slotMap) ||
-        !pass.SetParameters(*record.resourceMap, record.parameters)) {
-        // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번).
-        if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
-            Log::Error(LogRenderer, "Renderer Radia visualization could not bind its constants or "
-                                    "resources; its image is undefined");
-        }
-
-        return;
-    }
-
-    commands.Dispatch(record.groups.x, record.groups.y, record.groups.z);
-}
-
 RadiaVisualizeSceneConstants
 MakeRadiaVisualizeConstants(const RadiaVisualizeInputs& inputs) noexcept {
     const RadiaVisualizeSettings& visualize = inputs.settings.visualize;
@@ -139,7 +104,8 @@ MakeRadiaVisualizeConstants(const RadiaVisualizeInputs& inputs) noexcept {
         inputs.meshFields.objectCount, static_cast<uint32>(inputs.mode)};
     // 페이지를 비춘 프레임은 1을 더해 적는다(0은 비춘 적이 없다).
     constants.visualizeOptions = shader::ShaderUint4{
-        visualize.finestPages ? 1u : 0u, static_cast<uint32>(inputs.frameNumber + 1), 0u, 0u};
+        visualize.finestPages ? 1u : 0u, static_cast<uint32>(inputs.frameNumber + 1),
+        RadiosityHistoryLimit(inputs.settings.radiosity), 0u};
     constants.visualizeTrace = shader::ShaderFloat4{
         math::Min(visualize.meshTraceDistance, RadiaVisualizeMaxTraceDistance),
         RadiaVisualizeMaxTraceDistance, static_cast<float>(inputs.surface.size),
@@ -166,9 +132,9 @@ MakeRadiaVisualizeParameters(RenderGraph& graph, const RadiaVisualizeInputs& inp
     parameters->radiaCardPages.view = inputs.scene.cardPages;
     parameters->radiaInstances.view = inputs.scene.instances;
     parameters->radiaSurfaceDepth.texture = inputs.surface.depth;
-    parameters->radiaSurfaceDepth.sampler = RadiaTexelSampler();
+    parameters->radiaSurfaceDepth.sampler = radia_lighting::TexelSampler();
     parameters->radiaSurfaceValues.texture = RadiaVisualizeSource(inputs);
-    parameters->radiaSurfaceValues.sampler = RadiaTexelSampler();
+    parameters->radiaSurfaceValues.sampler = radia_lighting::TexelSampler();
     parameters->radiaPageUpdateList.view = views.Read(inputs.lighting.pageUpdates);
     parameters->visualizeSkyCube.texture = inputs.skyCube;
     parameters->visualizeSkyCube.sampler = SamplerOverride::Of(SkyLightCubeSampler());
@@ -181,46 +147,15 @@ Result<void> AddRadiaVisualizeTrace(RenderGraph& graph, PipelineCache& cache, Sh
                                     const RadiaVisualizeShaders& opened,
                                     const RadiaVisualizeInputs& inputs,
                                     GraphTextureView output) noexcept {
-    ComputePipelineRequest request;
-    request.set = &shaders;
-    request.computeEntry = opened.scene.entry;
-    request.state.bindings = RadiaVisualizeSceneNames();
-    request.state.drawConstantBytes = sizeof(RadiaVisualizeSceneConstants);
-    auto pipeline = cache.FindOrCreate(request);
-    if (!pipeline) {
-        Log::Error(LogRenderer,
-                   "Renderer Radia visualization pipeline could not be created: {Error}",
-                   ErrorCodeName(pipeline.Error()));
-        return Result<void>::Failure(pipeline.Error());
-    }
-
     auto parameters = MakeRadiaVisualizeParameters(graph, inputs, output);
-    auto failures = graph.Arena().TryNew<uint32>(0u);
-    if (!parameters || !failures) {
-        return Result<void>::Failure(!parameters ? parameters.Error() : failures.Error());
+    if (!parameters) {
+        return Result<void>::Failure(parameters.Error());
     }
 
-    GraphPassAccesses accesses(graph);
-    if (auto collected = CollectGraphPassAccesses(
-            accesses, GraphPassKind::Compute,
-            shader::ShaderParameterLayoutOf<RadiaVisualizeSceneParameters>(), parameters.Value(),
-            opened.scene.map.Get());
-        !collected) {
-        return collected;
-    }
-
-    RadiaVisualizeRecord record(*inputs.bindings);
-    record.slotMap = opened.sceneSlots;
-    record.resourceMap = opened.scene.map.Get();
-    record.parameters = parameters.Value();
-    record.pipeline = pipeline.Value();
-    record.groups = post_pass::GroupsOf(inputs.renderSize);
-    record.constants = MakeRadiaVisualizeConstants(inputs);
-    record.failures = failures.Value();
-    auto added = graph.AddPass(
-        RadiaVisualizeScenePassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
-        [record](GraphPassContext& pass) noexcept { ExecuteRadiaVisualize(pass, record); });
-    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    return engine_compute::AddSharedDispatch(
+        graph, cache, shaders, opened.scene.entry, *opened.scene.map, RadiaVisualizeSceneNames(),
+        parameters.Value(), MakeRadiaVisualizeConstants(inputs), *inputs.bindings,
+        opened.sceneSlots, post_pass::GroupsOf(inputs.renderSize), RadiaVisualizeScenePassName);
 }
 
 } // namespace

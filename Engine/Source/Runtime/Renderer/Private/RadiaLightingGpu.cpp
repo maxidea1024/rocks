@@ -20,6 +20,7 @@
 #include "PostPassHelpers.h"
 #include "PowerOfTwo.h"
 #include "RadiaLightingPasses.h"
+#include "RadiaRadiosityPasses.h"
 #include "RadiaShadowPasses.h"
 
 namespace rocks::render {
@@ -34,7 +35,15 @@ TraceScopeName RadiaLightingPlacePassName("Renderer.RadiaLightingPlace");
 
 constexpr graphics::PixelFormat RadiaLightingFormat = graphics::PixelFormat::RG11B10Ufloat;
 constexpr char RadiaDirectAtlasLabel[] = "RadiaDirectLighting";
+constexpr char RadiaIndirectAtlasLabel[] = "RadiaIndirectLighting";
 constexpr char RadiaFinalAtlasLabel[] = "RadiaFinalLighting";
+constexpr graphics::PixelFormat RadiosityProbeFormat = graphics::PixelFormat::RGBA16Float;
+constexpr char RadiosityRaysLabel[] = "RadiosityRays";
+constexpr char RadiosityRedLabel[] = "RadiosityRed";
+constexpr char RadiosityGreenLabel[] = "RadiosityGreen";
+constexpr char RadiosityBlueLabel[] = "RadiosityBlue";
+// surface cache와 크기가 같은 atlas(직접광·간접광·최종 조명)의 수다.
+constexpr usize RadiaSurfaceAtlasCount = 3;
 constexpr char RadiaPageUpdatesLabel[] = "RadiaPageUpdates";
 // 페이지 갱신 표의 첫 크기(페이지)다.
 constexpr uint32 RadiaMinPageUpdates = 1024;
@@ -55,6 +64,7 @@ graphics::PipelineBindingNames RadiaMoveNames() noexcept {
     names.bufferViews[1] = RadiaMoveTilesName;
     names.bufferViews[2] = RadiaPreviousPagesName;
     names.writableTextures[0] = RadiaMovedLightingName;
+    names.writableTextures[1] = RadiaMovedIndirectName;
     return names;
 }
 
@@ -63,8 +73,9 @@ graphics::PipelineBindingNames RadiaPlaceNames() noexcept {
     names.bufferViews[0] = RadiaMovePagesName;
     names.bufferViews[1] = RadiaMoveTilesName;
     names.writableTextures[0] = RadiaDirectTargetName;
-    names.writableTextures[1] = RadiaFinalTargetName;
-    names.writableBuffers[2] = RadiaPageUpdatesName;
+    names.writableTextures[1] = RadiaIndirectTargetName;
+    names.writableTextures[2] = RadiaFinalTargetName;
+    names.writableBuffers[3] = RadiaPageUpdatesName;
     return names;
 }
 
@@ -157,12 +168,85 @@ Result<RadiaMoveTables> UploadMoveTables(RenderGraph& graph, const RadiaSurfaceC
     return Out::Success(tables);
 }
 
+// 장면이 갖는 atlas 하나다. handle은 프레임을 넘어 남고 texture는 이 그래프의 것이다.
+struct RadiaAtlasSlot {
+    RenderHandle* handle;
+    GraphTexture* texture;
+    const char* label;
+    graphics::PixelFormat format;
+    uint32 size;
+};
+
+Result<void> ImportAtlases(RenderGraph& graph, Span<const RadiaAtlasSlot> slots) noexcept {
+    for (const RadiaAtlasSlot& slot : slots) {
+        auto imported = graph.ImportTexture(*slot.handle, slot.label);
+        if (!imported) {
+            return Result<void>::Failure(imported.Error());
+        }
+
+        *slot.texture = imported.Value();
+    }
+
+    return Result<void>::Success();
+}
+
+// 새 atlas를 만들어 0으로 지우고 handle에 넣는다. 크기가 같은 것끼리 한 pass에서 지운다.
+Result<void> CreateAtlases(RenderGraph& graph, Span<const RadiaAtlasSlot> slots) noexcept {
+    for (usize first = 0; first < slots.Size();) {
+        GraphPassAccesses accesses(graph);
+        usize next = first;
+        for (; next < slots.Size() && slots[next].size == slots[first].size; ++next) {
+            graphics::TextureDesc desc =
+                RadiaLightingTextureDesc(slots[next].size, slots[next].size);
+            desc.format = slots[next].format;
+            desc.usage = graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Storage;
+            auto texture = graph.CreateTexture(desc, slots[next].label);
+            if (!texture) {
+                return Result<void>::Failure(texture.Error());
+            }
+
+            *slots[next].texture = texture.Value();
+            accesses.RenderTarget(texture.Value(), GraphLoadAction::Clear, graphics::ClearColor{});
+        }
+
+        auto cleared =
+            graph.AddPass(RadiaLightingClearPassName, GraphPassKind::Raster, GraphPassFlags::None,
+                          accesses, [](GraphPassContext&) noexcept {});
+        if (!cleared) {
+            return Result<void>::Failure(cleared.Error());
+        }
+
+        for (; first < next; ++first) {
+            auto exported =
+                graph.ExportTexture(*slots[first].texture, graphics::ResourceAccess::SrvCompute);
+            if (!exported) {
+                return Result<void>::Failure(exported.Error());
+            }
+
+            *slots[first].handle = exported.Value();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 RadiaLightingMoveConstants MoveConstants(uint32 tileCount, uint32 atlasSize) noexcept {
     RadiaLightingMoveConstants constants{};
     const float texel = 1.0f / static_cast<float>(atlasSize);
     constants.moveControl = shader::ShaderUint4{tileCount, 0u, 0u, 0u};
     constants.moveAtlas = shader::ShaderFloat4{texel, texel, 0.0f, 0.0f};
     return constants;
+}
+
+// 간접광의 광선은 맞은 객체와 하늘을 읽는다.
+bool HasRadiosityInputs(const RadiaLightingInputs& inputs) noexcept {
+    for (const RadiaLightingView& view : inputs.views) {
+        if (view.field.pageObjects.IsNull()) {
+            return false;
+        }
+    }
+
+    return !inputs.skyCube.IsNull();
 }
 
 } // namespace
@@ -216,14 +300,27 @@ Result<void> OpenRadiaLightingShaders(Allocator& allocator, ShaderSet& shaders,
     open(RadiaShadowOffsetsComputeType, shadowGrid, radia_lighting::ShadowGridNames(),
          opened.shadowOffsets);
     open(RadiaDirectLightingComputeType, lighting, radia_lighting::LightingNames(), opened.direct);
+    const auto& radiosity = shader::ShaderParameterLayoutOf<RadiaRadiosityParameters>();
+    open(RadiaRadiosityTilesComputeType, radiosity, radia_lighting::RadiosityNames(),
+         opened.radiosityTiles);
+    open(RadiaRadiosityTraceComputeType, radiosity, radia_lighting::RadiosityNames(),
+         opened.radiosityTrace);
+    open(RadiaRadiosityFilterComputeType, radiosity, radia_lighting::RadiosityNames(),
+         opened.radiosityFilter);
+    open(RadiaRadiosityProbesComputeType, radiosity, radia_lighting::RadiosityNames(),
+         opened.radiosityProbes);
+    open(RadiaRadiosityIntegrateComputeType, radiosity, radia_lighting::RadiosityNames(),
+         opened.radiosityIntegrate);
+    const auto& combine = shader::ShaderParameterLayoutOf<RadiaLightingCombineParameters>();
+    // 새 간접광을 옮기는 퍼뮤테이션(RadiaStoreIndirectDimension)은 1번이다.
+    open(RadiaLightingCombineComputeType, combine, radia_lighting::CombineNames(),
+         opened.storeIndirect, 1);
     if (result) {
         result = radia_lighting::BuildSlotMaps(shaders, slots, opened);
     }
 
     // 마지막이다. IsOpen이 이것을 본다.
-    open(RadiaLightingCombineComputeType,
-         shader::ShaderParameterLayoutOf<RadiaLightingCombineParameters>(),
-         radia_lighting::CombineNames(), opened.combine);
+    open(RadiaLightingCombineComputeType, combine, radia_lighting::CombineNames(), opened.combine);
     if (result) {
         out = Move(opened);
     }
@@ -232,15 +329,18 @@ Result<void> OpenRadiaLightingShaders(Allocator& allocator, ShaderSet& shaders,
 }
 
 bool RadiaLightingSupported(const graphics::Device& device) noexcept {
-    return graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(RadiaLightingFormat),
-                                        graphics::PixelFormatCaps::StorageWrite);
+    const auto writable = [&device](graphics::PixelFormat format) noexcept {
+        return graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(format),
+                                            graphics::PixelFormatCaps::StorageWrite);
+    };
+    return writable(RadiaLightingFormat) && writable(RadiosityProbeFormat);
 }
 
 void RadiaLightingGpu::SetShaders(RadiaLightingShaders&& shaders) noexcept {
     shaders_ = Move(shaders);
 }
 
-Result<void> RadiaLightingGpu::Prepare(const SceneGpuFrame& frame,
+Result<void> RadiaLightingGpu::Prepare(const SceneGpuFrame& frame, const RadiaSettings& settings,
                                        const RadiaSceneBinding& radiaScene,
                                        const RadiaSurfaceBinding& surface,
                                        RenderSceneId scene) noexcept {
@@ -263,7 +363,8 @@ Result<void> RadiaLightingGpu::Prepare(const SceneGpuFrame& frame,
         return Result<void>::Success();
     }
 
-    Result<void> prepared = PrepareAtlases(frame, surface.size, *entry);
+    Result<void> prepared = PrepareAtlases(
+        frame, surface.size, MakeRadiaRadiosityLayout(settings, surface.size), *entry);
     if (prepared) {
         prepared = PreparePageUpdates(frame, radiaScene.pageCount, *entry);
     }
@@ -279,59 +380,41 @@ Result<void> RadiaLightingGpu::Prepare(const SceneGpuFrame& frame,
 }
 
 Result<void> RadiaLightingGpu::PrepareAtlases(const SceneGpuFrame& frame, uint32 size,
+                                              const RadiaRadiosityLayout& radiosity,
                                               SceneEntry& entry) noexcept {
-    entry.created = entry.size != size || !IsReady(frame, entry.handles.direct) ||
-                    !IsReady(frame, entry.handles.final);
-    if (!entry.created) {
-        auto direct = frame.graph.ImportTexture(entry.handles.direct, RadiaDirectAtlasLabel);
-        auto final = frame.graph.ImportTexture(entry.handles.final, RadiaFinalAtlasLabel);
-        if (!direct || !final) {
-            return Result<void>::Failure(!direct ? direct.Error() : final.Error());
-        }
+    RadiaLightingHandles& handles = entry.handles;
+    const uint32 raySize = radiosity.RayAtlasSize(size);
+    const uint32 probeSize = radiosity.ProbeAtlasSize(size);
+    const RadiaAtlasSlot slots[] = {
+        {&handles.direct, &entry.direct, RadiaDirectAtlasLabel, RadiaLightingFormat, size},
+        {&handles.indirect, &entry.indirect, RadiaIndirectAtlasLabel, RadiaLightingFormat, size},
+        {&handles.final, &entry.final, RadiaFinalAtlasLabel, RadiaLightingFormat, size},
+        {&handles.rays, &entry.rays, RadiosityRaysLabel, RadiaLightingFormat, raySize},
+        {&handles.probes[0], &entry.probes[0], RadiosityRedLabel, RadiosityProbeFormat, probeSize},
+        {&handles.probes[1], &entry.probes[1], RadiosityGreenLabel, RadiosityProbeFormat,
+         probeSize},
+        {&handles.probes[2], &entry.probes[2], RadiosityBlueLabel, RadiosityProbeFormat,
+         probeSize}};
+    // 광선과 SH 계수는 radiosity가 켜져 있을 때만 있다.
+    const Span<const RadiaAtlasSlot> all(slots);
+    const Span<const RadiaAtlasSlot> used =
+        radiosity.IsEnabled() ? all : all.Left(RadiaSurfaceAtlasCount);
+    entry.created = entry.size != size || entry.radiosity != radiosity;
+    for (const RadiaAtlasSlot& slot : used) {
+        entry.created = entry.created || !IsReady(frame, *slot.handle);
+    }
 
-        entry.direct = direct.Value();
-        entry.final = final.Value();
-        return Result<void>::Success();
+    if (!entry.created) {
+        return ImportAtlases(frame.graph, used);
     }
 
     entry.Release(frame.retired);
-    graphics::TextureDesc desc = RadiaLightingTextureDesc(size, size);
-    desc.usage = graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Storage;
-    auto direct = frame.graph.CreateTexture(desc, RadiaDirectAtlasLabel);
-    auto final = frame.graph.CreateTexture(desc, RadiaFinalAtlasLabel);
-    if (!direct || !final) {
-        return Result<void>::Failure(!direct ? direct.Error() : final.Error());
+    if (auto created = CreateAtlases(frame.graph, used); !created) {
+        return created;
     }
 
-    GraphPassAccesses accesses(frame.graph);
-    accesses.RenderTarget(direct.Value(), GraphLoadAction::Clear, graphics::ClearColor{})
-        .RenderTarget(final.Value(), GraphLoadAction::Clear, graphics::ClearColor{});
-    auto cleared =
-        frame.graph.AddPass(RadiaLightingClearPassName, GraphPassKind::Raster, GraphPassFlags::None,
-                            accesses, [](GraphPassContext&) noexcept {});
-    if (!cleared) {
-        return Result<void>::Failure(cleared.Error());
-    }
-
-    auto directHandle =
-        frame.graph.ExportTexture(direct.Value(), graphics::ResourceAccess::SrvCompute);
-    auto finalHandle =
-        frame.graph.ExportTexture(final.Value(), graphics::ResourceAccess::SrvCompute);
-    if (directHandle) {
-        entry.handles.direct = directHandle.Value();
-    }
-
-    if (finalHandle) {
-        entry.handles.final = finalHandle.Value();
-    }
-
-    if (!directHandle || !finalHandle) {
-        return Result<void>::Failure(!directHandle ? directHandle.Error() : finalHandle.Error());
-    }
-
-    entry.direct = direct.Value();
-    entry.final = final.Value();
     entry.size = size;
+    entry.radiosity = radiosity;
     return Result<void>::Success();
 }
 
@@ -426,15 +509,18 @@ Result<void> RadiaLightingGpu::RecordMove(const SceneGpuFrame& frame,
     const uint32 captureSize = surfaceCache.CapturePages() * RadiaPhysicalPageSize;
     auto moved = frame.graph.CreateTexture(RadiaLightingTextureDesc(captureSize, captureSize),
                                            "RadiaMovedLighting");
-    if (!moved) {
-        return Result<void>::Failure(moved.Error());
+    auto movedIndirect = frame.graph.CreateTexture(
+        RadiaLightingTextureDesc(captureSize, captureSize), "RadiaMovedIndirect");
+    if (!moved || !movedIndirect) {
+        return Result<void>::Failure(!moved ? moved.Error() : movedIndirect.Error());
     }
 
-    auto target = radia_lighting::StorageView(frame.graph, moved.Value());
     auto* parameters = frame.graph.AllocateParameters<RadiaLightingMoveParameters>();
-    if (!target || parameters == nullptr) {
-        return Result<void>::Failure(!target ? target.Error() : ErrorCode::OutOfMemory);
+    if (parameters == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
+
+    radia_lighting::GraphViews views(frame.graph);
 
     parameters->radiaMovePages.view = tables.Value().pages;
     parameters->radiaMoveTiles.view = tables.Value().tiles;
@@ -442,7 +528,14 @@ Result<void> RadiaLightingGpu::RecordMove(const SceneGpuFrame& frame,
     parameters->radiaDirectLighting.texture = entry->direct;
     parameters->radiaDirectLighting.sampler =
         post_pass::BilinearSampler(graphics::AddressMode::Clamp);
-    parameters->radiaMovedLighting.view = target.Value();
+    parameters->radiaIndirectLighting.texture = entry->indirect;
+    parameters->radiaIndirectLighting.sampler = parameters->radiaDirectLighting.sampler;
+    parameters->radiaMovedLighting.view = views.Write(moved.Value());
+    parameters->radiaMovedIndirect.view = views.Write(movedIndirect.Value());
+    if (auto made = views.Status(); !made) {
+        return made;
+    }
+
     if (auto added = engine_compute::AddDispatch(
             frame.graph, frame.cache, frame.shaders, shaders_.move.entry, *shaders_.move.map,
             RadiaMoveNames(), parameters, MoveConstants(tables.Value().tileCount, entry->size),
@@ -456,6 +549,7 @@ Result<void> RadiaLightingGpu::RecordMove(const SceneGpuFrame& frame,
     entry->moveTiles = tables.Value().tiles;
     entry->moveTileCount = tables.Value().tileCount;
     entry->moved = moved.Value();
+    entry->movedIndirect = movedIndirect.Value();
     return Result<void>::Success();
 }
 
@@ -476,9 +570,11 @@ Result<void> RadiaLightingGpu::RecordPlace(const SceneGpuFrame& frame,
     parameters->radiaMovePages.view = entry->movePages;
     parameters->radiaMoveTiles.view = entry->moveTiles;
     parameters->radiaMovedSource.view = views.Read(entry->moved);
+    parameters->radiaMovedIndirectSource.view = views.Read(entry->movedIndirect);
     parameters->radiaSurfaceAlbedo.view = views.Read(surface.albedo);
     parameters->radiaSurfaceEmissive.view = views.Read(surface.emissive);
     parameters->radiaDirectTarget.view = views.Write(entry->direct);
+    parameters->radiaIndirectTarget.view = views.Write(entry->indirect);
     parameters->radiaFinalTarget.view = views.Write(entry->final);
     parameters->radiaPageUpdates.view = views.Write(entry->pageUpdates);
     if (auto made = views.Status(); !made) {
@@ -506,13 +602,28 @@ Result<void> RadiaLightingGpu::RecordLighting(const SceneGpuFrame& frame,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (entry->radiosity.IsEnabled() && !HasRadiosityInputs(inputs)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     radia_lighting::Targets targets;
     targets.direct = entry->direct;
+    targets.indirect = entry->indirect;
+    targets.rays = entry->rays;
+    for (usize index = 0; index < RadiosityProbeAtlasCount; ++index) {
+        targets.probes[index] = entry->probes[index];
+    }
+
     targets.final = entry->final;
     targets.pageUpdates = entry->pageUpdates;
     targets.atlasSize = entry->size;
-    targets.maxTiles = RadiaLightingUpdateTiles(inputs.settings, entry->size);
-    return targets.maxTiles == 0 || inputs.scene.pageCount == 0
+    const uint32 side = RadiaLightingUpdateSide(
+        inputs.settings, inputs.settings.lighting.directUpdateFactor, entry->size);
+    targets.maxTiles = side * side;
+    targets.radiosity = entry->radiosity;
+    targets.indirectSide = RadiaLightingUpdateSide(
+        inputs.settings, inputs.settings.radiosity.updateFactor, entry->size);
+    return inputs.scene.pageCount == 0
                ? Result<void>::Success()
                : radia_lighting::AddPasses(frame, shaders_, inputs, targets);
 }
@@ -526,6 +637,7 @@ bool RadiaLightingGpu::FindBinding(RenderSceneId scene, uint64 frameNumber,
     }
 
     out.direct = entry->direct;
+    out.indirect = entry->indirect;
     out.final = entry->final;
     out.pageUpdates = entry->pageUpdates;
     out.size = entry->size;
@@ -557,9 +669,20 @@ void RadiaLightingGpu::Release(Array<RenderHandle>& retired) noexcept {
 
 void RadiaLightingGpu::SceneEntry::Release(Array<RenderHandle>& retired) noexcept {
     HandBackResource(handles.direct, retired, RadiaDirectAtlasLabel);
+    HandBackResource(handles.indirect, retired, RadiaIndirectAtlasLabel);
     HandBackResource(handles.final, retired, RadiaFinalAtlasLabel);
+    HandBackResource(handles.rays, retired, RadiosityRaysLabel);
+    HandBackResource(handles.probes[0], retired, RadiosityRedLabel);
+    HandBackResource(handles.probes[1], retired, RadiosityGreenLabel);
+    HandBackResource(handles.probes[2], retired, RadiosityBlueLabel);
     HandBackResource(handles.pageUpdates, retired, RadiaPageUpdatesLabel);
+    rays = GraphTexture{};
+    for (GraphTexture& probe : probes) {
+        probe = GraphTexture{};
+    }
+
     size = 0;
+    radiosity = RadiaRadiosityLayout{};
     pageCapacity = 0;
     moveTileCount = 0;
     preparedFrame = NumericLimits<uint64>::Max();

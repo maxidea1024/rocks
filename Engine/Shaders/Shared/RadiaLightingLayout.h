@@ -48,9 +48,16 @@ ROCKS_RADIA_CONSTANT RadiaLightingStateUints = 24u;
 // 한 번도 비추지 않은 페이지가 기다린 것으로 보는 프레임 수다.
 ROCKS_RADIA_CONSTANT RadiaLightingNeverLitFrames = 2048u;
 
-// ---- 페이지 갱신 표: 페이지마다 uint 둘 ----
-// 마지막으로 비춘 프레임(0이면 비춘 적이 없다)과, 비춘 횟수다.
-ROCKS_RADIA_CONSTANT RadiaPageUpdateUints = 2u;
+// ---- 페이지 갱신 표: 페이지마다 uint 넷 ----
+// 마지막으로 직접광을 비춘 프레임(0이면 비춘 적이 없다)과, 비춘 횟수다.
+ROCKS_RADIA_CONSTANT RadiaPageDirectFrame = 0u;
+ROCKS_RADIA_CONSTANT RadiaPageDirectCount = 1u;
+// 간접광의 그 프레임과, 비춘 횟수 | 시간 누적에 센 수 << 24다. 센 수는 이력이 없으면 0이다.
+ROCKS_RADIA_CONSTANT RadiaPageIndirectFrame = 2u;
+ROCKS_RADIA_CONSTANT RadiaPageIndirectCount = 3u;
+ROCKS_RADIA_CONSTANT RadiaPageUpdateUints = 4u;
+ROCKS_RADIA_CONSTANT RadiaPageHistoryShift = 24u;
+ROCKS_RADIA_CONSTANT RadiaPageCountMask = 0xFFFFFFu;
 
 // ---- 타일마다의 광원: uint 아홉 ----
 // 광원 수 | 추적하는 view << 8과, 광원 번호 여덟이다.

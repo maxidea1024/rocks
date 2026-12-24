@@ -13,6 +13,11 @@ uint2 RadiaPageTiles(RadiaCardPageData page) {
     return page.size / RadiaLightingTileSize;
 }
 
+// 갱신 표에서 고르는 조명(직접광이나 간접광)의 두 칸이 있는 자리(byte)다.
+uint RadiaPageUpdateAddress(uint index) {
+    return (index * RadiaPageUpdateUints + RadiaLightingSelectRoot.selectOptions.x) * 4u;
+}
+
 uint RadiaPageBucket(RadiaCardPageData page, uint lastFrame) {
     const uint4 control = RadiaLightingSelectRoot.selectControl;
     const RadiaCardData card = LoadRadiaCard(page.card);

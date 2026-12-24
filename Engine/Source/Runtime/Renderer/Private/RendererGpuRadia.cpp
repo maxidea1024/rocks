@@ -22,7 +22,7 @@ Result<void> RendererGpu::PrepareRadiaLighting(const SceneGpuFrame& frame,
         return Result<void>::Success();
     }
 
-    return radiaLighting_.Prepare(frame, tables, surface, scene);
+    return radiaLighting_.Prepare(frame, renderer_->Radia().Settings(), tables, surface, scene);
 }
 
 Result<void> RendererGpu::AddRadiaLighting(const SceneGpuFrame& frame, RenderSceneId scene,

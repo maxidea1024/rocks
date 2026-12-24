@@ -2,10 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Graphics/Device.h>
-#include <Platform/Atomics.h>
 #include <RenderBase/ComputeDispatch.h>
-#include <RenderGraph/GraphParameterCollector.h>
-#include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LightProfileAtlasGpu.h>
@@ -21,6 +18,7 @@
 
 #include "DistanceFieldBindings.h"
 #include "EngineComputeDispatch.h"
+#include "RadiaRadiosityPasses.h"
 #include "RadiaShadowPasses.h"
 
 namespace rocks::render::radia_lighting {
@@ -54,21 +52,6 @@ struct LightingBuffers {
     GraphBufferView lights;
     // 격자가 있을 때만 있다.
     ShadowLists shadows;
-};
-
-// 공유 상수를 함께 묶는 dispatch의 기록이다.
-struct LightingRecord {
-    explicit LightingRecord(const SharedConstantBindings& source) noexcept : bindings(source) {
-    }
-
-    SharedConstantBindings bindings;
-    SharedConstantSlotMap slotMap;
-    const ShaderResourceMap* resourceMap = nullptr;
-    const RadiaLightingParameters* parameters = nullptr;
-    graphics::PipelineHandle pipeline;
-    RadiaLightingConstants constants{};
-    engine_compute::IndirectGroups groups;
-    uint32* failures = nullptr;
 };
 
 // 비추는 CS 하나다.
@@ -148,63 +131,6 @@ Result<void> UploadTables(RenderGraph& graph, const RadiaLightingInputs& inputs,
     return Result<void>::Success();
 }
 
-// 비출 타일을 고른다(4.2절).
-Result<void> AddSelectPasses(const SceneGpuFrame& frame, const RadiaLightingShaders& shaders,
-                             const RadiaLightingInputs& inputs, const Targets& targets,
-                             const LightingBuffers& buffers) noexcept {
-    GraphViews views(frame.graph);
-    auto* parameters = frame.graph.AllocateParameters<RadiaLightingSelectParameters>();
-    if (parameters == nullptr) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    const GraphBufferView state = views.Write(buffers.state);
-    parameters->radiaCards.view = inputs.scene.cards;
-    parameters->radiaCardPages.view = inputs.scene.cardPages;
-    parameters->radiaLightingViews.view = buffers.views;
-    parameters->radiaLightingState.view = state;
-    parameters->radiaPageUpdates.view = views.Write(targets.pageUpdates);
-    parameters->radiaLightingTiles.view = views.Write(buffers.tiles);
-    if (auto made = views.Status(); !made) {
-        return made;
-    }
-
-    const GraphBufferView cleared[] = {state};
-    if (auto added = engine_compute::AddRawClear(
-            frame.graph, cleared, 0, RadiaLightingStateClearPassName, "Radia lighting state");
-        !added) {
-        return added;
-    }
-
-    RadiaLightingSelectConstants constants{};
-    constants.selectControl = shader::ShaderUint4{inputs.scene.pageCount, targets.maxTiles,
-                                                  static_cast<uint32>(frame.number + 1),
-                                                  static_cast<uint32>(inputs.views.Size())};
-    constants.selectSpeed.x = static_cast<float>(1.0 / inputs.firstClipmapExtent);
-    const ComputeGroupCount pages =
-        WrapGroupCount(GroupsFor(inputs.scene.pageCount, RadiaSelectGroupSize));
-    struct SelectPass {
-        const PostShaderPass& shader;
-        ComputeGroupCount groups;
-        TraceScopeName& name;
-    };
-
-    const SelectPass passes[] = {
-        {shaders.histogram, pages, RadiaLightingHistogramPassName},
-        {shaders.bucket, ComputeGroupCount{1, 1, 1}, RadiaLightingBucketPassName},
-        {shaders.tiles, pages, RadiaLightingTilesPassName}};
-    for (const SelectPass& pass : passes) {
-        if (auto added = engine_compute::AddDispatch(
-                frame.graph, frame.cache, frame.shaders, pass.shader.entry, *pass.shader.map,
-                SelectNames(), parameters, constants, GraphTextureView{}, pass.groups, pass.name);
-            !added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 // 비추는 CS 셋이 함께 쓰는 자원이다. CS마다 자원 지도가 자기가 읽는 것만 고른다.
 Result<RadiaLightingParameters*> FillLightingParameters(const SceneGpuFrame& frame,
                                                         const RadiaLightingInputs& inputs,
@@ -251,69 +177,14 @@ Result<RadiaLightingParameters*> FillLightingParameters(const SceneGpuFrame& fra
     return made ? Out::Success(parameters) : Out::Failure(made.Error());
 }
 
-void ExecuteLighting(GraphPassContext& pass, const LightingRecord& record) noexcept {
-    graphics::CommandContext& commands = pass.Commands();
-    commands.SetPipeline(record.pipeline);
-    const bool bound =
-        record.bindings.Apply(commands, record.slotMap).IsOk() &&
-        pass.SetParameters(*record.resourceMap, record.parameters).IsOk() &&
-        commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
-    if (!bound) {
-        // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번).
-        if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
-            Log::Error(LogRenderer, "Renderer Radia lighting could not bind its constants or "
-                                    "resources; the lit pages are undefined");
-        }
-
-        return;
-    }
-
-    commands.DispatchIndirect(pass.Buffer(record.groups.buffer), record.groups.offset);
-}
-
 Result<void> AddLightingPass(const SceneGpuFrame& frame, const LightingPass& lighting,
                              const RadiaLightingParameters* parameters,
                              const RadiaLightingConstants& constants,
                              const SharedConstantBindings& bindings) noexcept {
-    ComputePipelineRequest request;
-    request.set = &frame.shaders;
-    request.computeEntry = lighting.shader.entry;
-    request.state.bindings = LightingNames();
-    request.state.drawConstantBytes = sizeof(RadiaLightingConstants);
-    auto pipeline = frame.cache.FindOrCreate(request);
-    if (!pipeline) {
-        Log::Error(LogRenderer, "Renderer Radia lighting pipeline could not be created: {Error}",
-                   ErrorCodeName(pipeline.Error()));
-        return Result<void>::Failure(pipeline.Error());
-    }
-
-    auto failures = frame.graph.Arena().TryNew<uint32>(0u);
-    if (!failures) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    GraphPassAccesses accesses(frame.graph);
-    if (auto collected =
-            CollectGraphPassAccesses(accesses, GraphPassKind::Compute,
-                                     shader::ShaderParameterLayoutOf<RadiaLightingParameters>(),
-                                     parameters, lighting.shader.map.Get());
-        !collected) {
-        return collected;
-    }
-
-    accesses.Buffer(lighting.groups.buffer, graphics::ResourceAccess::IndirectArgs);
-    LightingRecord record(bindings);
-    record.slotMap = lighting.slotMap;
-    record.resourceMap = lighting.shader.map.Get();
-    record.parameters = parameters;
-    record.pipeline = pipeline.Value();
-    record.constants = constants;
-    record.groups = lighting.groups;
-    record.failures = failures.Value();
-    auto added = frame.graph.AddPass(
-        lighting.name, GraphPassKind::Compute, GraphPassFlags::None, accesses,
-        [record](GraphPassContext& pass) noexcept { ExecuteLighting(pass, record); });
-    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    return engine_compute::AddSharedDispatch(
+        frame.graph, frame.cache, frame.shaders, lighting.shader.entry, *lighting.shader.map,
+        LightingNames(), parameters, constants, bindings, lighting.slotMap, ComputeGroupCount{},
+        lighting.name, lighting.groups);
 }
 
 RadiaLightingConstants LightingConstants(const SceneGpuFrame& frame,
@@ -388,33 +259,49 @@ Result<void> AddLightingPasses(const SceneGpuFrame& frame, const RadiaLightingSh
     return AddLightingPass(frame, direct, parameters.Value(), constants, *inputs.bindings);
 }
 
-Result<void> AddCombinePass(const SceneGpuFrame& frame, const RadiaLightingShaders& shaders,
-                            const RadiaLightingInputs& inputs, const Targets& targets,
-                            const LightingBuffers& buffers) noexcept {
-    auto* parameters = frame.graph.AllocateParameters<RadiaLightingCombineParameters>();
-    if (parameters == nullptr) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+// 직접광을 다시 비추고 최종 조명을 합친다.
+Result<void> AddDirectPasses(const SceneGpuFrame& frame, const RadiaLightingShaders& shaders,
+                             const RadiaLightingInputs& inputs, const Targets& targets,
+                             LightingBuffers& buffers) noexcept {
+    if (auto created = CreateBuffers(frame.graph, inputs, targets.maxTiles, buffers); !created) {
+        return created;
     }
 
-    GraphViews views(frame.graph);
-    parameters->radiaCardPages.view = inputs.scene.cardPages;
-    parameters->radiaTileList.view = views.Read(buffers.tiles);
-    parameters->radiaLightingCounts.view = views.Read(buffers.state);
-    parameters->radiaDirectLighting.view = views.Read(targets.direct);
-    parameters->radiaSurfaceAlbedo.view = views.Read(inputs.surface.albedo);
-    parameters->radiaSurfaceEmissive.view = views.Read(inputs.surface.emissive);
-    parameters->radiaFinalTarget.view = views.Write(targets.final);
-    if (auto made = views.Status(); !made) {
-        return made;
+    SelectRequest select;
+    select.state = buffers.state;
+    select.tiles = buffers.tiles;
+    select.viewTable = buffers.views;
+    select.budget = targets.maxTiles;
+    select.updateColumn = RadiaPageDirectFrame;
+    if (auto added = AddSelectPasses(frame, shaders, inputs, targets, select); !added) {
+        return added;
     }
 
-    RadiaLightingCombineConstants constants{};
-    constants.combineAtlas.x = static_cast<float>(targets.atlasSize);
-    return engine_compute::AddDispatch(
-        frame.graph, frame.cache, frame.shaders, shaders.combine.entry, *shaders.combine.map,
-        CombineNames(), parameters, constants, GraphTextureView{}, ComputeGroupCount{},
-        RadiaLightingCombinePassName,
-        engine_compute::IndirectGroups{buffers.tileArguments, RadiaLightingArgumentsPerElement});
+    if (auto added = AddArgumentsPass(
+            frame, shaders,
+            ArgumentsRequest{buffers.state, buffers.tileArguments, RadiaLightingStateTiles, 1});
+        !added) {
+        return added;
+    }
+
+    if (!inputs.shadowGrids.IsEmpty()) {
+        auto shadows = AddShadowGridPasses(frame, shaders, inputs, buffers.views);
+        if (!shadows) {
+            return Result<void>::Failure(shadows.Error());
+        }
+
+        buffers.shadows = shadows.Value();
+    }
+
+    if (auto added = AddLightingPasses(frame, shaders, inputs, targets, buffers); !added) {
+        return added;
+    }
+
+    CombineRequest combine;
+    combine.state = buffers.state;
+    combine.tiles = buffers.tiles;
+    combine.tileArguments = buffers.tileArguments;
+    return AddCombinePass(frame, shaders, inputs, targets, combine);
 }
 
 } // namespace
@@ -448,11 +335,116 @@ Result<void> AddArgumentsPass(const SceneGpuFrame& frame, const RadiaLightingSha
 
     RadiaLightingArgumentsConstants constants{};
     constants.argumentsControl =
-        shader::ShaderUint4{request.firstState, request.count, request.limit, 0u};
+        shader::ShaderUint4{request.firstState, request.count, request.limit, request.multiplier};
     return engine_compute::AddDispatch(
         frame.graph, frame.cache, frame.shaders, shaders.arguments.entry, *shaders.arguments.map,
         ArgumentsNames(), parameters, constants, GraphTextureView{},
         ComputeGroupCount{request.count, 1, 1}, RadiaLightingArgumentsPassName);
+}
+
+Result<void> AddSelectPasses(const SceneGpuFrame& frame, const RadiaLightingShaders& shaders,
+                             const RadiaLightingInputs& inputs, const Targets& targets,
+                             const SelectRequest& request) noexcept {
+    GraphViews views(frame.graph);
+    auto* parameters = frame.graph.AllocateParameters<RadiaLightingSelectParameters>();
+    if (parameters == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const GraphBufferView state = views.Write(request.state);
+    parameters->radiaCards.view = inputs.scene.cards;
+    parameters->radiaCardPages.view = inputs.scene.cardPages;
+    parameters->radiaLightingViews.view = request.viewTable;
+    parameters->radiaLightingState.view = state;
+    parameters->radiaPageUpdates.view = views.Write(targets.pageUpdates);
+    parameters->radiaLightingTiles.view = views.Write(request.tiles);
+    if (auto made = views.Status(); !made) {
+        return made;
+    }
+
+    const GraphBufferView cleared[] = {state};
+    if (auto added = engine_compute::AddRawClear(
+            frame.graph, cleared, 0, RadiaLightingStateClearPassName, "Radia lighting state");
+        !added) {
+        return added;
+    }
+
+    RadiaLightingSelectConstants constants{};
+    constants.selectControl = shader::ShaderUint4{inputs.scene.pageCount, request.budget,
+                                                  static_cast<uint32>(frame.number + 1),
+                                                  static_cast<uint32>(inputs.views.Size())};
+    constants.selectOptions =
+        shader::ShaderUint4{request.updateColumn, request.historyLimit, 0u, 0u};
+    constants.selectSpeed.x = static_cast<float>(1.0 / inputs.firstClipmapExtent);
+    const ComputeGroupCount pages =
+        WrapGroupCount(GroupsFor(inputs.scene.pageCount, RadiaSelectGroupSize));
+    struct SelectPass {
+        const PostShaderPass& shader;
+        ComputeGroupCount groups;
+        TraceScopeName& name;
+    };
+
+    const SelectPass passes[] = {
+        {shaders.histogram, pages, RadiaLightingHistogramPassName},
+        {shaders.bucket, ComputeGroupCount{1, 1, 1}, RadiaLightingBucketPassName},
+        {shaders.tiles, pages, RadiaLightingTilesPassName}};
+    for (const SelectPass& pass : passes) {
+        if (auto added = engine_compute::AddDispatch(
+                frame.graph, frame.cache, frame.shaders, pass.shader.entry, *pass.shader.map,
+                SelectNames(), parameters, constants, GraphTextureView{}, pass.groups, pass.name);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AddCombinePass(const SceneGpuFrame& frame, const RadiaLightingShaders& shaders,
+                            const RadiaLightingInputs& inputs, const Targets& targets,
+                            const CombineRequest& request) noexcept {
+    auto* parameters = frame.graph.AllocateParameters<RadiaLightingCombineParameters>();
+    if (parameters == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    GraphViews views(frame.graph);
+    parameters->radiaCardPages.view = inputs.scene.cardPages;
+    parameters->radiaTileList.view = views.Read(request.tiles);
+    parameters->radiaLightingCounts.view = views.Read(request.state);
+    parameters->radiaDirectLighting.view = views.Read(targets.direct);
+    const bool storesIndirect = !request.indirectUpdate.IsNull();
+    if (storesIndirect) {
+        parameters->radiaIndirectUpdate.view = views.Read(request.indirectUpdate);
+        parameters->radiaIndirectTarget.view = views.Write(targets.indirect);
+    } else {
+        parameters->radiaIndirectLighting.view = views.Read(targets.indirect);
+    }
+
+    parameters->radiaSurfaceAlbedo.view = views.Read(inputs.surface.albedo);
+    parameters->radiaSurfaceEmissive.view = views.Read(inputs.surface.emissive);
+    parameters->radiaFinalTarget.view = views.Write(targets.final);
+    if (auto made = views.Status(); !made) {
+        return made;
+    }
+
+    RadiaLightingCombineConstants constants{};
+    constants.combineAtlas.x = static_cast<float>(targets.atlasSize);
+    constants.combineAtlas.y = static_cast<float>(request.updateSide);
+    const PostShaderPass& pass = storesIndirect ? shaders.storeIndirect : shaders.combine;
+    return engine_compute::AddDispatch(
+        frame.graph, frame.cache, frame.shaders, pass.entry, *pass.map, CombineNames(), parameters,
+        constants, GraphTextureView{}, ComputeGroupCount{}, RadiaLightingCombinePassName,
+        engine_compute::IndirectGroups{request.tileArguments, RadiaLightingArgumentsPerElement});
+}
+
+SamplerOverride TexelSampler() noexcept {
+    graphics::SamplerDesc desc;
+    desc.filter = graphics::Filter::Point;
+    desc.addressU = graphics::AddressMode::Clamp;
+    desc.addressV = graphics::AddressMode::Clamp;
+    desc.addressW = graphics::AddressMode::Clamp;
+    return SamplerOverride::Of(desc);
 }
 
 graphics::PipelineBindingNames SelectNames() noexcept {
@@ -502,6 +494,7 @@ graphics::PipelineBindingNames CombineNames() noexcept {
     names.bufferViews[1] = RadiaTileListName;
     names.bufferViews[2] = RadiaLightingCountsName;
     names.writableTextures[0] = RadiaFinalTargetName;
+    names.writableTextures[1] = RadiaIndirectTargetName;
     return names;
 }
 
@@ -517,7 +510,9 @@ Result<void> BuildSlotMaps(ShaderSet& shaders, const SharedConstantSlotTable& sl
         {opened.tileLights.entry, &opened.tileLightsSlots, RadiaTileLightsComputeType.name},
         {opened.shadow.entry, &opened.shadowSlots, RadiaLightShadowComputeType.name},
         {opened.meshShadow.entry, &opened.meshShadowSlots, RadiaLightShadowComputeType.name},
-        {opened.direct.entry, &opened.directSlots, RadiaDirectLightingComputeType.name}};
+        {opened.direct.entry, &opened.directSlots, RadiaDirectLightingComputeType.name},
+        {opened.radiosityTrace.entry, &opened.radiosityTraceSlots,
+         RadiaRadiosityTraceComputeType.name}};
     for (const Request& request : requests) {
         const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(request.entry)};
         const char* reason = nullptr;
@@ -584,39 +579,19 @@ Result<void> GraphViews::Status() const noexcept {
 Result<void> AddPasses(const SceneGpuFrame& frame, const RadiaLightingShaders& shaders,
                        const RadiaLightingInputs& inputs, const Targets& targets) noexcept {
     LightingBuffers buffers;
-    if (auto created = CreateBuffers(frame.graph, inputs, targets.maxTiles, buffers); !created) {
-        return created;
-    }
-
     if (auto uploaded = UploadTables(frame.graph, inputs, buffers); !uploaded) {
         return uploaded;
     }
 
-    if (auto added = AddSelectPasses(frame, shaders, inputs, targets, buffers); !added) {
-        return added;
-    }
-
-    if (auto added = AddArgumentsPass(
-            frame, shaders,
-            ArgumentsRequest{buffers.state, buffers.tileArguments, RadiaLightingStateTiles, 1});
-        !added) {
-        return added;
-    }
-
-    if (!inputs.shadowGrids.IsEmpty()) {
-        auto shadows = AddShadowGridPasses(frame, shaders, inputs, buffers.views);
-        if (!shadows) {
-            return Result<void>::Failure(shadows.Error());
+    if (targets.maxTiles != 0) {
+        if (auto added = AddDirectPasses(frame, shaders, inputs, targets, buffers); !added) {
+            return added;
         }
-
-        buffers.shadows = shadows.Value();
     }
 
-    if (auto added = AddLightingPasses(frame, shaders, inputs, targets, buffers); !added) {
-        return added;
-    }
-
-    return AddCombinePass(frame, shaders, inputs, targets, buffers);
+    return targets.radiosity.IsEnabled() && targets.indirectSide != 0
+               ? AddRadiosityPasses(frame, shaders, inputs, targets, buffers.views)
+               : Result<void>::Success();
 }
 
 } // namespace rocks::render::radia_lighting

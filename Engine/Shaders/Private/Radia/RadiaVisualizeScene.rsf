@@ -3,7 +3,7 @@
 // surface cache에서 읽는다. 장면 색은 DistanceFieldVisualizeApply.rsf가 덮는다.
 //
 // root 상수 RadiaVisualizeSceneRoot: visualizeControl = (폭, 높이, 객체 수, 종류 RadiaVisualize*), visualizeOptions =
-// (1이면 고운 페이지부터, 지금 프레임 번호, 0, 0), visualizeTrace = (객체마다의 거리장을 추적하는 거리, 전역 거리장까지
+// (1이면 고운 페이지부터, 지금 프레임 번호, 시간 누적에 셀 수 있는 수, 0), visualizeTrace = (객체마다의 거리장을 추적하는 거리, 전역 거리장까지
 // 추적하는 거리, atlas 한 변의 texel 수, atlas의 빛에 곱할 배율)이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/RadiaVisualizeSceneParameters.rsh"
@@ -45,8 +45,9 @@ uint RadiaVisualizeEncoding(uint mode) {
 }
 
 // 페이지를 마지막으로 비춘 때의 색이다: 이번이면 흰색, 오래될수록 빨강에서 파랑이다. 비춘 적이 없으면 검정이다.
-float3 RadiaVisualizeUpdate(uint cardPage) {
-    const uint lit = radiaPageUpdateList.Load(cardPage * RadiaPageUpdateUints * 4u);
+// column은 갱신 표에서 그 프레임이 있는 칸이다.
+float3 RadiaVisualizeUpdate(uint cardPage, uint column) {
+    const uint lit = radiaPageUpdateList.Load((cardPage * RadiaPageUpdateUints + column) * 4u);
     const uint age = RadiaVisualizeSceneRoot.visualizeOptions.y - lit;
     float3 color = float3(0.0, 0.0, 0.0);
     if (lit != 0u) {
@@ -58,6 +59,12 @@ float3 RadiaVisualizeUpdate(uint cardPage) {
     }
 
     return color;
+}
+
+// 간접광의 시간 누적에 센 수다: 상한이면 흰색, 이력이 없으면 검정이다.
+float3 RadiaVisualizeHistory(uint cardPage) {
+    const uint counted = radiaPageUpdateList.Load((cardPage * RadiaPageUpdateUints + RadiaPageIndirectCount) * 4u);
+    return (float(counted >> RadiaPageHistoryShift) / float(RadiaVisualizeSceneRoot.visualizeOptions.z)).xxx;
 }
 
 float3 RadiaVisualizeSurface(uint mode, RadiaSurfaceSum sum, float3 normal, float fade) {
@@ -73,7 +80,11 @@ float3 RadiaVisualizeSurface(uint mode, RadiaSurfaceSum sum, float3 normal, floa
     } else if (mode == RadiaVisualizeNormals) {
         color = value / max(length(value), 1.0e-6) * 0.5 + 0.5;
     } else if (mode == RadiaVisualizeDirectLightingUpdates) {
-        color = RadiaVisualizeUpdate(sum.cardPage);
+        color = RadiaVisualizeUpdate(sum.cardPage, RadiaPageDirectFrame);
+    } else if (mode == RadiaVisualizeIndirectLightingUpdates) {
+        color = RadiaVisualizeUpdate(sum.cardPage, RadiaPageIndirectFrame);
+    } else if (mode == RadiaVisualizeRadiosityFrames) {
+        color = RadiaVisualizeHistory(sum.cardPage);
     } else if (mode != RadiaVisualizeAlbedo && mode != RadiaVisualizeCardWeights) {
         color = value * (RadiaVisualizeSceneRoot.visualizeTrace.w * preExposure * fade);
     }
@@ -168,7 +179,7 @@ void RadiaVisualizeSceneCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_
                 SampleRadiaObjects(objects, view.start + view.direction * nearest, normal, sampling);
             color = RadiaVisualizeSurface(mode, sum, normal, fade);
         } else if (mode == RadiaVisualizeScene || mode == RadiaVisualizeSurfaceCache ||
-                   mode == RadiaVisualizeDirectLighting) {
+                   mode == RadiaVisualizeDirectLighting || mode == RadiaVisualizeIndirectLighting) {
             color = DistanceFieldVisualizeMiss(view.direction);
         }
 

@@ -12490,8 +12490,8 @@ void RunRadiaCardScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
-// 장면 RL(surface cache 조명과 표본 — 37.5j절 6, MaterialSceneRadiaLighting.h)을 그리고 대조한다.
-// surface cache는 렌더 경로를 가리지 않는다.
+// 장면 RL(surface cache 조명과 표본 — 37.5j절 6, 37.5k절 6, MaterialSceneRadiaLighting.h)을 그리고
+// 대조한다. surface cache는 렌더 경로를 가리지 않는다.
 void RunRadiaLightingScene(graphics::Device& device, Allocator& allocator,
                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                            render::ShaderSet& projectShaders,
@@ -12565,7 +12565,7 @@ void RunRadiaLightingScene(graphics::Device& device, Allocator& allocator,
     for (uint32 index = 0; index < RadiaLightingSceneFrames(); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
         const RadiaLightingSceneStep step = RadiaLightingSceneStepOf(index);
-        const bool compares = index >= RadiaLightingWarmupFrames;
+        const bool compares = step.compares;
         const render::ViewDesc view = MakeRadiaLightingSceneView(step);
         const render::RendererSystemSettings settings = RadiaLightingSceneSettings(step);
         renderer.SetSystemSettings(settings);
