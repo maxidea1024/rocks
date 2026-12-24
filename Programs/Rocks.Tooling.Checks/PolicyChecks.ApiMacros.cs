@@ -71,6 +71,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
         // 시험이 콘솔 영역과 CVar를 직접 등록한다(StateTree SR6a — EngineModular 링크).
         "Engine/Source/Runtime/GameplayStateTree/Private/GameplayStateTreeSettings.h",
+        // 시험이 콘솔 영역과 디버그 표시 CVar를 직접 등록한다(Navigation 9.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/Navigation/Private/NavDebugConfig.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadSlotTable.h",
         // 시험이 iOS·Mac 입력 대응 표를 Windows에서 직접 푼다.

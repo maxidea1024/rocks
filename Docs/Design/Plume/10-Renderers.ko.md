@@ -110,3 +110,5 @@ UE `UNiagaraSpriteRendererProperties` 필드 전부를 같은 의미로 둔다.
 ## 세부 절
 
 - [10.12 PU6 Sprite 렌더러 — 세부 단계와 PU6a 렌더러 자산·binding](10-Renderers/10.12-Pu6SpriteRenderer.ko.md)
+- [10.13 PU6b cutout 굽기](10-Renderers/10.13-Pu6bCutoutBake.ko.md)
+- [10.14 PU7 Ribbon·Mesh·Light 렌더러 — 세부 단계와 PU7a 렌더러 자산·binding](10-Renderers/10.14-Pu7RibbonMeshLight.ko.md)

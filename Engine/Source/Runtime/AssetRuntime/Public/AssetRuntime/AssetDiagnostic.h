@@ -411,7 +411,14 @@ enum class AssetDiagnosticCode : uint16 {
     // PlumeCompileMessageCode 번호, 문구는 로그), 컴파일 Warning(PlumeSystemCompileWarning — 경고,
     // 쿠킹 진단 setting = 메시지 code 번호).
     PlumeSystemCompileFailed,
-    PlumeSystemCompileWarning
+    PlumeSystemCompileWarning,
+    // Plume cutout 굽기(Docs/Design/Plume/10-Renderers/10.13-Pu6bCutoutBake.ko.md 10.13.4절 PU6b —
+    // 둘 다 경고, related = cutout 텍스처 에셋): 텍스처 원본 형식을 굽지 못해 기본 사각형을 썼다
+    // (PlumeCutoutUnsupportedFormat — setting = TextureSourceFormat 값), 볼록 껍질을 만들지 못한
+    // 프레임이 있어 그 프레임은 기본 사각형을 썼다(PlumeCutoutDegenerateHull — setting = 그런
+    // 프레임 수).
+    PlumeCutoutUnsupportedFormat,
+    PlumeCutoutDegenerateHull
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은
