@@ -147,8 +147,11 @@ void World::ProcessStarts() noexcept {
 
         // 비활성 Actor는 활성화될 때까지 시작을 미룬다(Unity와 같은 의미). 큐에 남기지 않고
         // 활성화(EnableActor)가 다시 넣는다 — 오래 꺼진 Actor를 프레임마다 다시 훑지 않는다.
+        // 관찰자에게는 지금 시작을 알린다. 켜질 때까지 미루면 꺼 둔 채 만든 Actor가 있다는 것을
+        // 아무도 모른다(44.13절).
         if (!record->enabledApplied) {
             FindActorRecord(actor)->startDeferred = true;
+            AnnounceActorStart(actor);
             continue;
         }
 
@@ -162,6 +165,18 @@ void World::ProcessStarts() noexcept {
         // 묶는다).
         if (!ready.Value() || !ComponentsReadyToStart(actor)) {
             pendingStart_[kept++] = actor;
+            continue;
+        }
+
+        // OnStart가 쓴 값을 관찰자가 놓치지 않게 그보다 먼저 알린다.
+        AnnounceActorStart(actor);
+        ActorRecord* announced = FindActorRecord(actor);
+        if (announced == nullptr || announced->state != ActorState::Initialized) {
+            continue;
+        }
+
+        if (!announced->enabledApplied) {
+            announced->startDeferred = true;
             continue;
         }
 
@@ -242,14 +257,10 @@ void World::ProcessStarts() noexcept {
             continue;
         }
 
-        // Actor 관찰자에 시작을 알린다(Docs/Design/AiRuntime 9.5절 — UE APawn::OnPawnBeginPlay).
-        if (actorPlayObserver_ != nullptr) {
-            updated->playObserved = true;
-            actorPlayObserver_(actorPlayObserverContext_, actor, ActorPlayChange::Started);
-            updated = FindActorRecord(actor);
-            if (updated == nullptr || updated->state != ActorState::Playing) {
-                continue;
-            }
+        NoticeAnnouncedActor(ActorNoticeKind::Started, actor, ObjectHandle{});
+        updated = FindActorRecord(actor);
+        if (updated == nullptr || updated->state != ActorState::Playing) {
+            continue;
         }
 
         // initialLifeSpan을 지금부터 센다(UE BeginPlay의 SetLifeSpan(InitialLifeSpan)).

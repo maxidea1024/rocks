@@ -75,10 +75,9 @@ public:
     Result<void> StartPlay(World& world) noexcept override;
 
     // 권한이 있는지다(NetMode가 Client가 아니면 참 — Possess·AI 자동 Possess 판정, 20.8절).
-    // OpenWorld가 정한다(GameInstance 없이 만든 World에는 이 Subsystem이 없다).
-    bool HasAuthority() const noexcept {
-        return hasAuthority_;
-    }
+    // World::HasAuthority의 값이다(OpenWorld가 정한다). 이 프로세스가 서버 쪽인지를 묻는 것이고,
+    // 객체를 두고 물을 때는 Actor::HasAuthority를 쓴다(44.9절).
+    bool HasAuthority() const noexcept;
 
     // 서버의 게임이 시작했으니 이 클라이언트 World도 시작해 달라고 남긴다. BeginPlay는 World Tick
     // 안에서 부를 수 없어 다음 OnEngineTick이 부른다. 되풀이해도 한 번이고, 서버의 시작을
@@ -144,7 +143,8 @@ private:
     detail::GameStateRecord regeneratedGameState_;
     ObjectHandle director_;
     ObjectHandle gameState_;
-    bool hasAuthority_ = true;
+    // Initialize부터 Deinitialize까지 이 Subsystem이 붙은 World다.
+    World* world_ = nullptr;
     // 클라이언트의 게임 World라 서버의 시작을 기다린다.
     bool waitsForServer_ = false;
     bool populating_ = false;

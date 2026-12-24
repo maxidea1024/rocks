@@ -1928,6 +1928,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedActor::score",
+      "id": "2126d191014440058f6ecd4712bf4afb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReplicatedComponent::charge",
+      "id": "176addf812f14d0bac68b98b1400f417",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SaveActor::asset",
       "id": "3c26e0afd09349a2900c53d3e3e50119",
       "aliases": [],
@@ -2511,6 +2525,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::world_fixture::ReplicatedPartActor::part",
+      "id": "908cade5e6b945d8b22fdc41f0137054",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::world_fixture::SubobjectActor::logic",
       "id": "7b3fc807c25f436a91dc52b05240fae9",
       "aliases": [],
@@ -2849,6 +2870,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::CookedPayloadComponent",
       "id": "82a6a8c3fc834a619c8d17bf4bf31672",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::DerivedReplicatedActor",
+      "id": "0728011d8a7745a0b4f368438002c1e2",
       "aliases": [],
       "retired": false
     },
@@ -3311,6 +3339,27 @@
       "kind": "type",
       "name": "rocks::world_fixture::ReferenceProbeComponent",
       "id": "8fa1ba7ed1a145c4b2bf67fb2b97cb6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedActor",
+      "id": "8837545251ac4ccb981ac24b2ab035f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedComponent",
+      "id": "6fdf581d47b149c0af09193dd3a493f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReplicatedPartActor",
+      "id": "05af639c950d4f0a9a0f0e437a135e45",
       "aliases": [],
       "retired": false
     },

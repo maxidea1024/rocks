@@ -555,29 +555,16 @@ TEST(GameFrameworkComponent_FindsLinkedObjects) {
     CHECK(owned && owned.Value());
 }
 
-// 권한: 접속한 클라이언트만 거짓이다.
-TEST(GameFrameworkComponent_AuthorityFollowsTheNetMode) {
-    constexpr NetMode modes[] = {NetMode::Standalone, NetMode::DedicatedServer,
-                                 NetMode::ListenServer, NetMode::Client};
-    for (const NetMode mode : modes) {
-        Fixture fixture;
-        fixture.game.netMode = mode;
-        REQUIRE(fixture.Start());
-        World& world = fixture.Current();
-        const ObjectHandle probe = fixture.Add<PawnProbe>(fixture.Spawn<Pawn>());
-        auto authority = world.With<PawnProbe>(
-            probe, [](PawnProbe& value) noexcept { return value.HasAuthority(); });
-        REQUIRE(authority);
-        CHECK(authority.Value() == (mode != NetMode::Client));
-
-        // 클라이언트에는 GameDirector가 없다.
-        if (mode == NetMode::Client) {
-            const ObjectHandle onGame = fixture.Add<GameStateProbe>(fixture.Spawn<GameState>());
-            auto director = world.With<GameStateProbe>(
-                onGame, [](GameStateProbe& value) noexcept { return value.DirectorHandle(); });
-            CHECK(director && director.Value().IsNull());
-        }
-    }
+// 접속한 클라이언트에는 GameDirector가 없다.
+TEST(GameFrameworkComponent_FindsNoDirectorOnTheClient) {
+    Fixture fixture;
+    fixture.game.netMode = NetMode::Client;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const ObjectHandle onGame = fixture.Add<GameStateProbe>(fixture.Spawn<GameState>());
+    auto director = world.With<GameStateProbe>(
+        onGame, [](GameStateProbe& value) noexcept { return value.DirectorHandle(); });
+    CHECK(director && director.Value().IsNull());
 }
 
 // 2.1절: 카메라가 한 번도 갱신되지 않았으면 보는 대상의 위치다(눈 높이를 더하지 않는다).

@@ -44,6 +44,19 @@ public:
         return Result<void>::Success();
     }
 
+    // GameInstance가 World를 끝내기 바로 앞에 초기화 역순으로 부른다(World 전환과 GameInstance
+    // 종료 — Docs/Design/GameNetworking 6.22절). World의 Actor와 Player가 모두 살아 있고 Logout은
+    // 아직 돌지 않았다. 게임 코드가 World::EndPlay나 Engine::DestroyWorld를 직접 부르면 오지
+    // 않는다. 그래서 여기서 하는 정리는 OnWorldClosing도 되풀이해야 한다(이미 했으면 건너뛴다).
+    // GameInstance::CurrentWorld는 아직 이 World다. 여기서 World를 파괴하면 OnWorldClosing이 바로
+    // 오고 남은 Subsystem의 OnWorldEnding은 부르지 않는다. 이 안의 OpenWorld는 Busy다.
+    //
+    // 사용 예(살아 있는 객체로 마지막 상태를 보낸다):
+    //   void OnWorldEnding(GameInstance&, World& world) noexcept override { FlushAll(world); }
+    //   void OnWorldClosing(GameInstance&, World&) noexcept override { ReleaseIfNotFlushed(); }
+    virtual void OnWorldEnding(GameInstance&, World&) noexcept {
+    }
+
     // 성공한 OnWorldOpening마다 한 번, 초기화 역순으로 부른다: World의 EndPlay 뒤 파괴 앞이거나,
     // 여는 데 실패해 버리기 앞이다. 누가 World를 직접 파괴했으면 World는 이미 Destroyed이고
     // 저장소만 유효하다. 시작하지 않은 World(서버의 시작을 기다리던 클라이언트, 열다가 실패)면
@@ -438,6 +451,8 @@ private:
     void ForgetPlayerControllers() noexcept;
     // Subsystem의 OnWorldOpening을 초기화 순서로 부른다. 실패하면 성공한 것만 닫는다.
     Result<void> AttachSubsystems(World& world, const MapDesc& map) noexcept;
+    // 붙은 World면 OnWorldEnding을 역순으로 부른다(아니면 아무것도 하지 않는다).
+    void NotifyWorldEnding(World& world) noexcept;
     // 붙은 World면 OnWorldClosing을 역순으로 부른다(아니면 아무것도 하지 않는다).
     void DetachSubsystems(World& world) noexcept;
     void CloseSubsystems(World& world, usize count) noexcept;

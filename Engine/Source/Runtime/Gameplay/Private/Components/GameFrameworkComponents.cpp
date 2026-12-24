@@ -42,13 +42,6 @@ bool HasAwakened(const Component& component) noexcept {
 
 } // namespace
 
-// --- GameFrameworkComponent ---
-
-bool GameFrameworkComponent::HasAuthority() const noexcept {
-    const auto* gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>();
-    return gameplay == nullptr || gameplay->HasAuthority();
-}
-
 // --- PawnComponent ---
 
 ObjectHandle PawnComponent::PlayerStateHandle() const noexcept {

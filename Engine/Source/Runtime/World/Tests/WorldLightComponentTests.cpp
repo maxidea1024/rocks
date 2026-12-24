@@ -1102,9 +1102,9 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
          84 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(),
          40 + ComponentEditorFields, false},
-        {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields, true},
-        {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 14 + ActorEditorFields, false},
-        {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 14 + ActorEditorFields, false},
+        {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields, true},
+        {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 16 + ActorEditorFields, false},
+        {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 16 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);

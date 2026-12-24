@@ -482,6 +482,11 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
         QueueComponentStart(component);
     }
 
+    // 위 hook이 Component를 다시 없앴으면 ComponentRemoving만 온다.
+    if (!IsPendingDestroy(component)) {
+        NoticeAnnouncedActor(ActorNoticeKind::ComponentAdded, actor, component);
+    }
+
     return Result<void>::Success();
 }
 
@@ -877,6 +882,7 @@ Result<void> World::RecordComponent(ObjectHandle actor, ObjectHandle component) 
     ComponentRecord entry;
     entry.component = component;
     entry.actor = actor;
+    entry.netClass = HasOwnNetFields(component, false);
     auto indexed = componentRecords_.Insert(component.slot, entry);
     if (!indexed) {
         return Result<void>::Failure(indexed.Error());
@@ -884,6 +890,7 @@ Result<void> World::RecordComponent(ObjectHandle actor, ObjectHandle component) 
 
     // 목록 용량은 호출자가 확보했다.
     (void)record->components.TryPushBack(component);
+    record->netBundle = record->netBundle || entry.netClass;
     ++componentCount_;
     (void)With<Component>(component, [this, actor](Component& value) noexcept {
         value.world_ = this;
@@ -1148,6 +1155,7 @@ void World::ForgetRecordedComponent(ObjectHandle actor, ObjectHandle component) 
         const usize at = record->components.Find(component);
         if (at != Array<ObjectHandle>::NotFound) {
             (void)record->components.TryRemoveAt(at);
+            RefreshNetBundle(*record);
         }
     }
 

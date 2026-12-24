@@ -22,15 +22,6 @@ class ROCKS_GAMEPLAY_API GameFrameworkComponent : public Component {
 public:
     explicit GameFrameworkComponent(Allocator& allocator) noexcept : Component(allocator) {
     }
-
-    // 이 World가 게임 규칙을 정하는 쪽인지다(UE HasAuthority). 서버와 혼자 하는 게임은 참이고
-    // 접속한 클라이언트는 거짓이다. 게임플레이 프레임워크 없이 만든 World도 참이다.
-    //
-    // 사용 예:
-    //   if (HasAuthority()) {
-    //       GrantStartingItems();
-    //   }
-    bool HasAuthority() const noexcept;
 };
 
 } // namespace rocks

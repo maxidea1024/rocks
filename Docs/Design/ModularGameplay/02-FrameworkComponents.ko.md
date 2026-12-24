@@ -10,7 +10,7 @@
 
 | 클래스 | 부모 | 소유 Actor | 더하는 것 |
 |---|---|---|---|
-| `GameFrameworkComponent` | `Component` | 아무 Actor | `HasAuthority` |
+| `GameFrameworkComponent` | `Component` | 아무 Actor | 없음. 권한은 `Component::HasAuthority`로 묻는다(엔진 런타임 44.9절) |
 | `PawnComponent` | `GameFrameworkComponent` | `Pawn` 파생 | Pawn, PlayerState, Controller 찾기 |
 | `ControllerComponent` | `GameFrameworkComponent` | `Controller` 파생 | Pawn, PlayerState 찾기, `IsLocalController`, `PlayerViewPoint`, `OnReceivedPlayer`, `OnPlayerTick` |
 | `PlayerStateComponent` | `GameFrameworkComponent` | `PlayerState` 파생 | Pawn 찾기 |
@@ -56,7 +56,7 @@ UE의 `HandleMatchHasEnded`는 경기 상태 기계(`AGameState::MatchState`)가
 
 - 파생 넷이 맞는 소유 Actor에 붙고, 틀린 소유 Actor에는 등록이 실패하고 Error가 남는다.
 - 빙의 전후의 `GetPlayerState`·`GetController`, 빙의를 바꾼 뒤의 값.
-- 서버·클라이언트·Standalone World에서 `HasAuthority`.
+- 클라이언트 World의 `DirectorHandle`은 비었다.
 - 시점: 카메라가 갱신되기 전에는 보는 대상의 위치이고, 갱신된 뒤에는 카메라와 같다. Pawn 없는 AiController는 거짓이고 출력을 바꾸지 않는다.
 - `OnReceivedPlayer`: 붙인 뒤 로그인(`PostLogin`보다 먼저), 로그인 뒤 붙이기(`OnStart`보다 먼저)에서 각각 한 번. 꺼진 채 붙인 것은 시작할 때 한 번이고, 로그인 때 이미 꺼져 있던 것은 그때 받는다. 접속한 사람도 받는다. AiController에서는 부르지 않는다. hook이 자신을 끄거나 파괴하면 시작하지 않고, 준비를 미루면 준비된 뒤 시작한다. 플레이어를 떼거나 내보내면 남은 것은 받지 않는다.
 - `OnPlayerTick`: 붙은 순서, pause 중 생략, 꺼진 컴포넌트 생략, hook 안에서 자신을 파괴, 다른 컴포넌트 추가·파괴, PlayerController 끄기·파괴.

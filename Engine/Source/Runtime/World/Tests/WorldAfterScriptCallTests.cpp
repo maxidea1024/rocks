@@ -10,7 +10,7 @@
 #include <World/World.h>
 #include <World/WorldTypes.h>
 
-// 스크립트가 돌아온 뒤에 부르기의 시험이다(Docs/Design/EngineRuntime 7.4절 ERD203). 스크립트 진입은
+// 스크립트가 돌아온 뒤에 부르기의 시험이다(Docs/Design/EngineRuntime 7.4절 ERD206). 스크립트 진입은
 // BeginScriptEntry와 EndScriptEntry로 흉내 낸다.
 using namespace rocks;
 namespace world_after_script_call_tests_file {
