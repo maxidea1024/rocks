@@ -163,7 +163,7 @@ UE의 `WaitConfirm`은 서버가 예측을 확인하기를 기다리는 것이�
 
 - `self`는 `Any`, `OnlySelf`, `ExceptSelf`이고 자신은 능력의 몸 Actor다. `requiredClass`가 등록되지 않은 클래스면 `NotFound`다.
 - `reversed`는 앞의 둘의 결과를 뒤집는다. `unique`는 그 뒤에 되풀이된 Actor를 뺀다. 먼저 나온 것이 남는다.
-- 사라진 Actor는 늘 뺀다. 비게 된 `AbilityTargetActors`는 항목째 뺀다.
+- 사라진 Actor와 `AbilityTargetActors`의 빈 handle은 늘 뺀다. 비게 된 `AbilityTargetActors`는 항목째 뺀다.
 - Actor가 없는 `HitResult`(벽)는 `self`나 `requiredClass`를 정했으면 맞지 않는 것이고, `unique`에는 걸리지 않는다. UE는 거르기만 하면 늘 뺀다.
 - `AbilityTargetLocation`과 게임의 항목은 그대로 둔다.
 - 직접 짠 조건은 조준 Actor의 `AcceptsTarget`(7.4절)으로 넣는다. 능력은 받은 목록을 스스로 거를 수 있어 따로 객체를 두지 않는다.

@@ -20,6 +20,11 @@ Result<void> FilterActors(AbilityTargetSieve& sieve, const AbilityTargetActors& 
                           AbilityTargetData& out, Allocator& allocator) noexcept {
     Array<ObjectHandle> kept(allocator);
     for (const WeakObjectRef<Actor>& actor : source.actors) {
+        // Keeps는 빈 handle을 벽에 맞은 자리로 본다. 여기서는 없는 Actor다.
+        if (actor.Handle().IsNull()) {
+            continue;
+        }
+
         const auto keeps = sieve.Keeps(actor.Handle());
         if (!keeps) {
             return Result<void>::Failure(keeps.Error());
