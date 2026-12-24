@@ -13,7 +13,8 @@ namespace rocks::level_navigation_test {
 
 class RecordingNavigation final : public NavigationSystem {
 public:
-    RecordingNavigation() noexcept : exportBytes(allocator), adopted(allocator) {
+    RecordingNavigation() noexcept
+        : exportBytes(allocator), exportExcluded(allocator), adopted(allocator) {
     }
 
     NavPathResult FindPath(const NavPathQuery&, const NavAgentProperties&) noexcept override {
@@ -96,9 +97,15 @@ public:
     }
 
     // exportError가 None이 아니면 그 오류, 아니면 exportBytes와 exportPending을 돌려준다.
-    Result<uint32> ExportLevelData(ObjectHandle, Array<uint8>& out) noexcept override {
+    Result<uint32> ExportLevelData(ObjectHandle, Span<const ObjectHandle> excludedActors,
+                                   Array<uint8>& out) noexcept override {
         ++exports;
         out.Clear();
+        exportExcluded.Clear();
+        if (!exportExcluded.TryAppend(excludedActors)) {
+            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+        }
+
         if (exportError != ErrorCode::None) {
             return Result<uint32>::Failure(exportError);
         }
@@ -115,6 +122,8 @@ public:
     ErrorCode exportError = ErrorCode::None;
     uint32 exportPending = 0;
     uint32 exports = 0;
+    // 마지막 내보내기가 뺄 Actor로 받은 목록이다.
+    Array<ObjectHandle> exportExcluded;
     // 마지막 편입이 받은 byte와 편입 수다.
     Array<uint8> adopted;
     uint32 adoptions = 0;

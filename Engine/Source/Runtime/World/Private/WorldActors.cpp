@@ -336,20 +336,21 @@ Result<Transform> World::GetPendingRootWorld(ObjectHandle actor) noexcept {
 }
 
 Result<void> World::ApplySpawnTransform(ObjectHandle actor) noexcept {
-    auto world = GetPendingRootWorld(actor);
-    if (ActorRecord* record = FindActorRecord(actor)) {
-        record->hasSpawnTransform = false;
+    ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr || !record->hasSpawnTransform) {
+        return Result<void>::Success();
     }
 
-    if (!world) {
-        // 줄 Transform이나 root가 없으면 할 일이 없다.
-        return world.Error() == ErrorCode::NotFound ? Result<void>::Success()
-                                                    : Result<void>::Failure(world.Error());
-    }
-
+    // root가 아직 없으면 남겨 둔다. OnRegister나 OnAwake가 만들면 그 뒤의 호출이 쓴다.
     auto root = With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
-    if (!root) {
-        return Result<void>::Failure(root.Error());
+    if (!root || root.Value().IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto world = GetPendingRootWorld(actor);
+    record->hasSpawnTransform = false;
+    if (!world) {
+        return Result<void>::Failure(world.Error());
     }
 
     auto parent = With<SceneComponent>(
@@ -635,6 +636,30 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         return outcome;
     };
 
+    // Spawn 인자의 Transform을 지금 있는 root에 쓴다(17.3절 ERD196). UE 기본(MultiplyWithRoot)처럼
+    // root 상대 Transform × Spawn Transform을 root의 월드 Transform으로 둔다. 표현할 수 없는
+    // 합성(shear)이면 Actor를 정리하고 Spawn이 실패한다.
+    auto place = [this, actor]() noexcept {
+        auto placed = ApplySpawnTransform(actor);
+        if (FindActorRecord(actor) == nullptr) {
+            return Result<void>::Failure(ErrorCode::Destroyed);
+        }
+
+        if (!placed) {
+            auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
+            (void)destroyed;
+        }
+
+        return placed;
+    };
+
+    // 0) root가 이미 있으면 등록 전에 옮긴다. 물리 body·navigation이 원점에 생겼다가 옮겨지지 않게
+    //    하려는 것이다(UE PostSpawnInitialize도 root를 옮긴 뒤 RegisterAllComponents를 부른다 —
+    //    Actor.cpp:4303–4336).
+    if (auto placed = place(); !placed) {
+        return finish(Result<bool>::Failure(placed.Error()));
+    }
+
     // 1) 이미 추가된 Component의 엔진 등록(OnRegister). 실패한 Component만 정리한다. hook이 목록을
     //    바꿀 수 있으므로 원소마다 개수를 다시 읽고 null 원소는 건너뛴다.
     for (usize index = 0;; ++index) {
@@ -663,14 +688,31 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
 
     record = FindActorRecord(actor);
     if (record == nullptr || record->state == ActorState::PendingDestroy) {
-        // OnRegister 안에서 Actor 파괴가 요청됐다. OnAwake 전이므로 OnDestroy 없이 정리된다.
+        // 0)의 이동 통지나 OnRegister 안에서 Actor 파괴가 요청됐다. OnAwake 전이므로 OnDestroy
+        // 없이 정리된다.
         return finish(Result<bool>::Failure(ErrorCode::Destroyed));
     }
 
-    // Component 등록 hook(17.8절 — UE PostRegisterAllComponents). 편집 World도 부른다(Spawn
-    // Transform 뒤 — UE PostSpawnInitialize는 root를 옮긴 뒤 등록한다). 게임 World는 PreAwake
-    // 전이다. 표지를 먼저 두어 hook 안에서 파괴가 요청돼도 정리 때 해제 hook을 받는다. 거짓이면
-    // hook 안에서 Actor 파괴가 요청됐다(OnRegister 안 파괴와 같다 — OnDestroy 없이 정리).
+    // 편집 World는 여기서부터 등록을 마친 Actor다. 아래 배치의 이동 통지가 붙인 Component도 바로
+    // 등록되도록 배치 전에 적는다.
+    if (!RunsGameplayHooks()) {
+        record->registeredOnly = true;
+    }
+
+    // 1.5) root가 없었고 Component OnRegister가 만들었으면 지금 쓴다. 등록 hook부터 옮긴 위치를
+    //      본다(두 World 같다).
+    if (auto placed = place(); !placed) {
+        return finish(Result<bool>::Failure(placed.Error()));
+    }
+
+    record = FindActorRecord(actor);
+    if (record->state == ActorState::PendingDestroy) {
+        return finish(Result<bool>::Failure(ErrorCode::Destroyed));
+    }
+
+    // Component 등록 hook(17.8절 — UE PostRegisterAllComponents). 편집 World도 부른다. 게임 World는
+    // PreAwake 전이다. 표지를 먼저 두어 hook 안에서 파괴가 요청돼도 정리 때 해제 hook을 받는다.
+    // 거짓이면 hook 안에서 Actor 파괴가 요청됐다(OnRegister 안 파괴와 같다 — OnDestroy 없이 정리).
     auto notifyComponentsRegistered = [this, actor]() noexcept {
         ActorRecord* current = FindActorRecord(actor);
         if (current == nullptr) {
@@ -686,28 +728,9 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
     };
 
     // 편집 World 모드(LevelPackage 6.6절 LP-W9): 등록과 시스템 상태(렌더·물리·오디오 — OnRegister
-    // 단계)까지만 하고 게임 hook(PreAwake·OnAwake·PostAwake·OnEnable)은 부르지 않는다. Spawn
-    // Transform은 적용한다. 깨어나지 않았으므로 정리 때 OnDestroy도 받지 않는다(OnUnregister만).
+    // 단계)까지만 하고 게임 hook(PreAwake·OnAwake·PostAwake·OnEnable)은 부르지 않는다. 깨어나지
+    // 않았으므로 정리 때 OnDestroy도 받지 않는다(OnUnregister만).
     if (!RunsGameplayHooks()) {
-        auto placed = ApplySpawnTransform(actor);
-        record = FindActorRecord(actor);
-        if (record == nullptr) {
-            return finish(Result<bool>::Failure(ErrorCode::Destroyed));
-        }
-
-        if (!placed) {
-            auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
-            (void)destroyed;
-            return finish(Result<bool>::Failure(placed.Error()));
-        }
-
-        // 배치 중 hook(OnTransformUpdated)이 파괴를 요청했으면 그 상태를 지킨다(OnRegister 안
-        // 파괴와 같다 — 깨어나지 않았으므로 OnDestroy 없이 정리된다).
-        record->registeredOnly = true;
-        if (record->state == ActorState::PendingDestroy) {
-            return finish(Result<bool>::Failure(ErrorCode::Destroyed));
-        }
-
         if (!notifyComponentsRegistered()) {
             return finish(Result<bool>::Failure(ErrorCode::Destroyed));
         }
@@ -837,21 +860,9 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         return finish(Result<bool>::Failure(ErrorCode::InvalidArgument));
     }
 
-    // 3) Spawn 인자의 Transform을 root에 쓴다. Actor OnAwake에서 만든 root도 받도록 그 뒤,
-    // Component
-    //    OnAwake 전에 한다 — UE PostSpawnInitialize는 root를 옮긴 뒤 InitializeComponent를 부른다
-    //    (Actor.cpp:4303–4323 — constraint frame처럼 OnAwake가 월드 위치를 읽는다). UE
-    //    기본(MultiplyWithRoot)처럼 root 상대 Transform × Spawn Transform을 root의 월드
-    //    Transform으로 둔다. 표현할 수 없는 합성(shear)이면 Spawn이 실패한다.
-    auto placed = ApplySpawnTransform(actor);
-    record = FindActorRecord(actor);
-    if (record == nullptr) {
-        return finish(Result<bool>::Failure(ErrorCode::Destroyed));
-    }
-
-    if (!placed) {
-        auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
-        (void)destroyed;
+    // 3) 등록할 때 root가 없었으면 Actor OnAwake가 만든 root에 지금 쓴다. Component OnAwake 전이다
+    //    (constraint frame처럼 OnAwake가 월드 위치를 읽는다).
+    if (auto placed = place(); !placed) {
         return finish(Result<bool>::Failure(placed.Error()));
     }
 
