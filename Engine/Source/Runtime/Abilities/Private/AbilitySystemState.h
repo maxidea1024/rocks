@@ -16,6 +16,7 @@
 #include <Abilities/AbilityEvent.h>
 #include <Abilities/AbilityEventData.h>
 #include <Abilities/AttributeChange.h>
+#include <Abilities/ConfirmAnswer.h>
 #include <Abilities/TagCountChange.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SharedPtr.h>
@@ -142,6 +143,11 @@ public:
         return eventWatches_;
     }
 
+    // 확인을 기다리는 쪽이다. 번호는 취소만 듣는지다.
+    AbilityWatchList<bool, ConfirmAnswer>& ConfirmWatches() noexcept {
+        return confirmWatches_;
+    }
+
     // 입력이 눌려 있는 동안 World가 프레임마다 TickInput을 부르게 한다. 이미 그러면 아무 일도 하지
     // 않는다. 오류: 능력을 쓰지 못하는 World면 NotReady, 할당 실패.
     Result<void> ListForInput() noexcept;
@@ -201,6 +207,7 @@ private:
     AbilityWatchList<uint64, AbilityEffectEvent> effectWatches_;
     AbilityWatchList<uint64, AbilityEvent> abilityWatches_;
     AbilityWatchList<EventWatchKey, AbilityEventData> eventWatches_;
+    AbilityWatchList<bool, ConfirmAnswer> confirmWatches_;
     AbilityCueList cues_;
     ActiveEffectList effects_;
     StartingAssetList startingAssets_;

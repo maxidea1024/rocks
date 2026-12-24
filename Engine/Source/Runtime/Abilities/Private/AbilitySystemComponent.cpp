@@ -903,6 +903,16 @@ AbilitySystemComponent::WatchEvents(tags::TagId tag, EventWatcher&& function, bo
 
 // --- 입력 ---
 
+Result<uint32> AbilitySystemComponent::Confirm() noexcept {
+    return state_ ? state_->Abilities().Answer(ConfirmAnswer::Confirmed)
+                  : Result<uint32>::Failure(ErrorCode::NotReady);
+}
+
+Result<uint32> AbilitySystemComponent::CancelTargeting() noexcept {
+    return state_ ? state_->Abilities().Answer(ConfirmAnswer::Cancelled)
+                  : Result<uint32>::Failure(ErrorCode::NotReady);
+}
+
 Result<void> AbilitySystemComponent::PressInput(tags::TagId tag) noexcept {
     return state_ ? state_->Abilities().PressInput(tag)
                   : Result<void>::Failure(ErrorCode::NotReady);

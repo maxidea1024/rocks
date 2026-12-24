@@ -13,8 +13,8 @@ AbilitySystemState::AbilitySystemState(AbilitySystemComponent& component,
                                        Allocator& allocator) noexcept
     : component_(component), attributes_(*this, component, allocator), attributeWatches_(allocator),
       tagWatches_(allocator), effectWatches_(allocator), abilityWatches_(allocator),
-      eventWatches_(allocator), cues_(*this, world, allocator), effects_(*this, world, allocator),
-      startingAssets_(allocator), tagEffects_(*this, allocator),
+      eventWatches_(allocator), confirmWatches_(allocator), cues_(*this, world, allocator),
+      effects_(*this, world, allocator), startingAssets_(allocator), tagEffects_(*this, allocator),
       abilities_(*this, world, dictionary, allocator), input_(*this, allocator), world_(world) {
     if (dictionary != nullptr) {
         tags_.Emplace(*dictionary, allocator);
@@ -250,6 +250,7 @@ void AbilitySystemState::Close() noexcept {
     effectWatches_.Clear();
     abilityWatches_.Clear();
     eventWatches_.Clear();
+    confirmWatches_.Clear();
     attributeWatches_.Clear();
     tagWatches_.Clear();
     attributes_.Close();

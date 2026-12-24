@@ -195,6 +195,14 @@ public:
     Result<AbilityTargetData> FilterTargets(const AbilityTargetData& data,
                                             const AbilityTargetFilter& filter) const noexcept;
 
+    // 이름이 state인 상태(AbilityStateTask)를 모두 끝낸다(UE EndAbilityState). 상태의 함수가
+    // Ended를 받는다. 반환: 끝낸 수다. 오류: 돌고 있지 않으면 NotReady, 빈 이름이면
+    // InvalidArgument, 크기 계산 안이면 Busy.
+    Result<uint32> EndState(Name state) noexcept;
+
+    // 상태를 모두 끝낸다. 오류는 위와 같다.
+    Result<uint32> EndAllStates() noexcept;
+
     // --- 조회 ---
 
     // 돌고 있는지다. OnEnd 안에서는 거짓이다.

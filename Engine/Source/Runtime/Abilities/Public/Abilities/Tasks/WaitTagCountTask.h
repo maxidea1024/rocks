@@ -14,9 +14,10 @@
 
 namespace rocks {
 
-// 태그와 그 하위 태그를 가진 수가 바뀔 때마다 새 수를 준다(UE
-// UAbilityTask_WaitGameplayTagCountChanged — Docs/Design/Abilities 7.2절). 시작할 때는 부르지
-// 않는다. 능력이 끝나거나 EndTask를 부를 때까지 듣는다.
+// 태그와 그 하위 태그를 가진 수가 바뀔 때마다 지금 수를 준다(UE
+// UAbilityTask_WaitGameplayTagCountChanged — Docs/Design/Abilities 7.2절). 앞의 것을 알리는 동안 또
+// 바뀌었으면 마지막 수만 준다. 시작할 때는 부르지 않는다. 능력이 끝나거나 EndTask를 부를 때까지
+// 듣는다.
 //
 // 사용 예:
 //   (void)WaitTagCountTask::Start(*this, {.tag = bleeding.Id()},
@@ -49,9 +50,14 @@ public:
 private:
     Result<void> Prepare() noexcept override;
     void OnDestroy(bool ownerFinished) noexcept override;
+    void Review() noexcept;
 
     Callback callback_;
     Options options_;
+    // 태그를 가진 컴포넌트다.
+    ObjectHandle system_{};
+    // 마지막으로 준 수다. 아직 주지 않았으면 시작할 때의 수다.
+    uint32 told_ = 0;
     AbilityWatchHandle watch_;
 };
 

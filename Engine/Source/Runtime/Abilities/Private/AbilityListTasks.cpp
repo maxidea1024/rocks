@@ -57,7 +57,7 @@ Result<void> AbilityList::StartTask(AbilityInstance& instance,
     }
 
     // OnGameplayTaskInitialized가 실패하지 않는다.
-    if (auto reserved = held->tasks.TryReserve(held->tasks.Size() + 1); !reserved) {
+    if (auto reserved = held->tasks.TryEnsureCapacity(held->tasks.Size() + 1); !reserved) {
         return reserved;
     }
 
@@ -73,8 +73,15 @@ Result<void> AbilityList::StartTask(AbilityInstance& instance,
         return started;
     }
 
-    if (task->IsFinished()) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+    if (task->IsFinished() || !HasTask(*held, *task)) {
+        // Prepare가 같은 능력에 다른 task를 시작해 잡아 둔 자리를 썼다.
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 함수를 부른 뒤에 목록에 넣으므로, 이 시작을 부른 바깥의 시작들이 넣을 자리까지 잡는다.
+    if (auto reserved = owner_.Component().ReserveTaskLists(world_->depth); !reserved) {
+        task->EndTask();
+        return reserved;
     }
 
     task->ReadyForActivation();
@@ -82,8 +89,8 @@ Result<void> AbilityList::StartTask(AbilityInstance& instance,
 }
 
 bool AbilityList::CallFromTask(const SharedPtr<AbilityInstance>& instance, uint64 run, void* target,
-                               void (*call)(void*) noexcept) noexcept {
-    if (instance->run != run || !CheckTask(instance.Get())) {
+                               void (*call)(void*) noexcept, Phase phase) noexcept {
+    if (instance->run != run || instance->phase != phase || AttributeSolver::IsSolving()) {
         return false;
     }
 
@@ -122,6 +129,52 @@ void AbilityList::EndTasks(AbilityInstance& instance) noexcept {
         (void)instance.tasks.TryPopBack();
         task->TaskOwnerEnded();
     }
+}
+
+// --- 확인 ---
+
+Result<uint32> AbilityList::Answer(ConfirmAnswer answer) noexcept {
+    if (auto usable = CheckUse(); !usable) {
+        return Result<uint32>::Failure(usable.Error());
+    }
+
+    const Lock lock(*this);
+    const Nesting nesting(*world_);
+    if (nesting.IsTooDeep()) {
+        const AbilitySystemComponent& component = owner_.Component();
+        Log::Error(LogAbilities, "The confirmations of actor {Owner} answer each other too deep",
+                   component.GetWorld().GetEntityId(component.GetOwner()));
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    return Result<uint32>::Success(owner_.ConfirmWatches().Notify(
+        [answer](bool cancelOnly) noexcept {
+            return answer == ConfirmAnswer::Cancelled || !cancelOnly;
+        },
+        answer));
+}
+
+// --- 이름 붙은 상태 ---
+
+uint32 AbilityList::SignalEndState(AbilityInstance& instance, Name state,
+                                   const AbilityTask* except) noexcept {
+    return instance.signals.Notify(
+        [&](const AbilitySignalKey& key) noexcept {
+            return key.signal == AbilitySignal::EndState && key.task != except &&
+                   (state.IsNone() || key.state == state);
+        },
+        AbilitySignal::EndState);
+}
+
+Result<uint32> AbilityList::EndStates(AbilityInstance& instance, Name state) noexcept {
+    if (auto usable = CheckTask(&instance); !usable) {
+        return Result<uint32>::Failure(usable.Error());
+    }
+
+    // 상태의 함수가 능력을 뺄 수 있다.
+    const Lock lock(*this);
+    const SharedPtr<AbilityInstance> held = instance.SharedFromThis();
+    return Result<uint32>::Success(SignalEndState(*held, state, nullptr));
 }
 
 } // namespace rocks::detail

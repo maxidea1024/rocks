@@ -17,15 +17,18 @@ Result<void> WaitTagTask::Prepare() noexcept {
         return Result<void>::Failure(target.Error());
     }
 
-    system_ = target.Value();
     auto function = AbilitySystemComponent::TagWatcher::TryCreate(
-        TaskAllocator(), [this](const TagCountChange&) noexcept { Review(); });
+        TaskAllocator(), [this](const TagCountChange& change) noexcept {
+            present_ = change.now != 0;
+            Review();
+        });
     if (!function) {
         return Result<void>::Failure(function.Error());
     }
 
     auto watch = AbilitySystem()->GetWorld().With<AbilitySystemComponent>(
-        system_, [&](AbilitySystemComponent& system) noexcept {
+        target.Value(), [&](AbilitySystemComponent& system) noexcept {
+            present_ = system.TagCount(options_.tag) != 0;
             return system.WatchTag(options_.tag, TagWatchKind::Presence, Move(function.Value()));
         });
     if (!watch) {
@@ -42,12 +45,7 @@ void WaitTagTask::OnDestroy(bool ownerFinished) noexcept {
 }
 
 bool WaitTagTask::Holds() const noexcept {
-    // 태그의 알림을 받을 때는 그 뒤에 또 바뀌었을 수 있다. 지금 가진 것을 본다.
-    const auto count = GetWorld().With<AbilitySystemComponent>(
-        system_, [this](const AbilitySystemComponent& system) noexcept {
-            return system.TagCount(options_.tag);
-        });
-    return count && (count.Value() != 0) == (options_.until == Until::Present);
+    return present_ == (options_.until == Until::Present);
 }
 
 } // namespace rocks

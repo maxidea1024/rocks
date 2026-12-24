@@ -6,6 +6,7 @@
 #include <Abilities/EffectGrantedTags.h>
 #include <Abilities/Tasks/RepeatTask.h>
 #include <Abilities/Tasks/WaitDelayTask.h>
+#include <Abilities/Tasks/WaitTagQueryTask.h>
 #include <Abilities/Tasks/WaitTagTask.h>
 #include <Base/InitializerList.h>
 #include <Core/Function.h>
@@ -57,6 +58,11 @@ public:
         return SetTimerAt(time);
     }
 
+    // 때가 되면 한 번, seconds만큼 지난 때로 다시 정한다.
+    void RepeatLate(double seconds) noexcept {
+        late_ = seconds;
+    }
+
     void Silence() noexcept {
         ClearTimer();
     }
@@ -73,6 +79,9 @@ public:
         return ResolveTarget(target).Error();
     }
 
+    // 끝나면서 컴포넌트를 World에서 뺀다.
+    bool leaves = false;
+
 private:
     Result<void> Prepare() noexcept override {
         // 기다리지 못하게 되어도 timer는 남지 않는다.
@@ -87,18 +96,28 @@ private:
 
     void OnTimer() noexcept override {
         scene_.Note("timer");
+        if (late_ > 0.0) {
+            const double time = Now() - late_;
+            late_ = 0.0;
+            CHECK(SetTimerAt(time));
+        }
     }
 
     void OnDestroy(bool ownerFinished) noexcept override {
         AbilityTask::OnDestroy(ownerFinished);
         scene_.Note(name_);
         scene_.Note(ownerFinished ? StringView("owner") : StringView("alone"));
+        if (leaves) {
+            leaves = false;
+            scene_.LeaveNow();
+        }
     }
 
     Callback callback_;
     AbilityTaskScene& scene_;
     StringView name_;
     ErrorCode refusal_;
+    double late_ = 0.0;
 };
 
 // 능력을 모르는 task다.
@@ -187,6 +206,18 @@ TEST(WaitDelayTask_StopsWithTheWorld) {
     CHECK(scene.Noted(""));
     scene.world.world->Clock().SetPaused(false);
     scene.Frame(0.2);
+    CHECK(scene.Noted("done"));
+}
+
+// 게임 시간의 배율을 따른다.
+TEST(WaitDelayTask_FollowsTheTimeScale) {
+    AbilityTaskScene scene;
+    World& world = *scene.world.world;
+    REQUIRE(WaitDelayTask::Start(scene.Running(), 0.5f, scene.Noting("done")));
+    REQUIRE(world.SetTimeDilation(0.5));
+    scene.Frame(0.8);
+    CHECK(scene.Noted(""));
+    scene.Frame(0.4);
     CHECK(scene.Noted("done"));
 }
 
@@ -366,6 +397,46 @@ TEST(AbilityTask_HasOneTimer) {
     CHECK(state.WorldState()->schedule.SlotCount() == slots);
 }
 
+// 함수 안에서 지난 때를 정해도 한 프레임이 끝난다.
+TEST(AbilityTask_LateTimerMovesOn) {
+    AbilityTaskScene scene;
+    auto made = NotingTask::Start(scene, "task", scene.Noting("called"));
+    REQUIRE(made);
+    made.Value()->RepeatLate(5.0);
+    REQUIRE(made.Value()->Alarm(0.1));
+    scene.Frame(1.0);
+    CHECK(scene.Noted("timer timer") && made.Value()->IsActive());
+}
+
+// 어느 할당이 실패해도 시작하지 않은 것이면 아무것도 남지 않고 함수도 부르지 않는다.
+TEST(AbilityTask_StartsWholeOrNotAtAll) {
+    bool finished = false;
+    uint32 failures = 0;
+    for (uint32 attempt = 1; !finished; ++attempt) {
+        AbilityTaskScene scene;
+        scene.AddOwned(RootedTag);
+        const detail::AbilitySystemState& state = scene.world.State(scene.component);
+        const usize slots = state.WorldState()->schedule.SlotCount();
+        scene.world.memory.FailOnAttempt(attempt);
+        auto ready = WaitTagTask::Start(scene.Running(), {.tag = scene.world.Tag(RootedTag)},
+                                        scene.Noting("ready"));
+        auto waiting = WaitDelayTask::Start(scene.Running(), 0.1f, scene.Noting("done"));
+        finished = scene.world.memory.Attempts() < attempt;
+        scene.world.memory.DisableFailure();
+        CHECK(ready || ready.Error() == ErrorCode::OutOfMemory);
+        CHECK(waiting || waiting.Error() == ErrorCode::OutOfMemory);
+        CHECK(scene.Noted(ready ? "ready" : ""));
+        CHECK(!ready || ready.Value()->IsFinished());
+        CHECK(!waiting || waiting.Value()->IsActive());
+        CHECK(state.WorldState()->schedule.SlotCount() == slots + (waiting ? 1u : 0u));
+        scene.Frame(0.5);
+        CHECK(scene.Noted(waiting ? "done" : "") && scene.Running().IsActive());
+        failures += ready && waiting ? 0u : 1u;
+    }
+
+    CHECK(failures > 0);
+}
+
 // --- 함수 안에서 하는 일 ---
 
 // 능력이 자기 함수에서 하는 것처럼, 다시 시작하기는 함수가 끝난 뒤다.
@@ -398,6 +469,26 @@ TEST(AbilityTask_CallbackMayRemoveTheComponent) {
     CHECK(scene.Noted("other owner left"));
     CHECK(waiting.Value()->IsFinished() && other.Value()->IsFinished());
     CHECK(!other.Value()->HasSystem() && !other.Value()->Tell());
+}
+
+// task가 끝나면서 컴포넌트를 빼도 능력의 OnEnd는 한 번 부른다.
+TEST(AbilityTask_EndMayRemoveTheComponent) {
+    for (const bool cancels : {false, true}) {
+        AbilityTaskScene scene;
+        auto first = NotingTask::Start(scene, "first", scene.Noting("called"));
+        auto second = NotingTask::Start(scene, "second", scene.Noting("called"));
+        REQUIRE(first && second);
+        scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+            if (call == TestAbilityCall::End) {
+                scene.Note("end");
+            }
+        });
+        second.Value()->leaves = true;
+        REQUIRE(cancels ? scene.Running().Cancel() : scene.Running().End());
+        CHECK(scene.Noted("second owner first owner end"));
+        CHECK(first.Value()->IsFinished());
+        scene.probe.hook.Reset();
+    }
 }
 
 // 이미 이루어진 것을 기다리며 서로를 시작시키면 한도에서 끊긴다.
@@ -460,6 +551,41 @@ TEST(AbilityTask_EndsItsChildren) {
     parent.Value()->EndTask();
     CHECK(scene.Noted("child alone parent alone") && scene.Running().IsActive());
     CHECK(scene.Running().GameplayTasksComponentFor(*child.Value()).IsNull());
+}
+
+// 다른 능력의 task를 자식으로 맡겨도, 부모와 함께 끝난 것을 그 능력이 안다.
+TEST(AbilityTask_MayOwnTasksOfOthers) {
+    AbilityTaskScene scene;
+    const AbilityHandle other = scene.Give(scene.Definition());
+    CHECK(scene.Started(other));
+    auto parent = NotingTask::Start(scene, "parent", scene.Noting("called"));
+    auto child = WaitDelayTask::Start(scene.Object(other), 0.5f, scene.Noting("bad"));
+    REQUIRE(parent && child && parent.Value()->AddChildTask(child.Value()));
+    CHECK(!scene.Object(other).GameplayTasksComponentFor(*child.Value()).IsNull());
+    REQUIRE(scene.Running().End());
+    CHECK(child.Value()->IsFinished() && scene.Object(other).IsActive());
+    CHECK(scene.Object(other).GameplayTasksComponentFor(*child.Value()).IsNull());
+    scene.Frame(1.0);
+    CHECK(scene.Noted("parent owner"));
+}
+
+// 엔진의 task도 능력이 먼저 끝나면 더 부르지 않는다.
+TEST(AbilityTask_EngineTasksStopWithTheAbility) {
+    AbilityTaskScene scene;
+    uint32 calls = 0;
+    auto repeat = RepeatTask::Start(scene.Running(), {.interval = 0.1f, .count = 10},
+                                    [&](const RepeatStep&) noexcept { ++calls; });
+    auto tag = WaitTagTask::Start(scene.Running(), {.tag = scene.world.Tag(RootedTag)},
+                                  scene.Noting("bad"));
+    auto query = WaitTagQueryTask::Start(
+        scene.Running(), scene.Query(tags::TagQueryExpressionType::AnyTagsMatch, {RootedTag}), {},
+        scene.Noting("bad"));
+    REQUIRE(repeat && tag && query && calls == 1);
+    REQUIRE(scene.Running().End());
+    CHECK(repeat.Value()->IsFinished() && tag.Value()->IsFinished() && query.Value()->IsFinished());
+    scene.AddOwned(RootedTag);
+    scene.Frame(1.0);
+    CHECK(calls == 1 && scene.Noted(""));
 }
 
 TEST(AbilityTask_SurvivesOutOfMemory) {

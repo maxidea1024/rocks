@@ -51,6 +51,7 @@ AbilityHandle AbilityList::HandleOf(const AbilityGrant& grant) const noexcept {
 void AbilityList::Notify(AbilityEvent event, const AbilityGrant& grant) noexcept {
     event.ability = HandleOf(grant);
     event.definition = grant.asset;
+    event.tags = grant.prepared ? &grant.tags : nullptr;
     owner_.NotifyAbility(event);
 }
 

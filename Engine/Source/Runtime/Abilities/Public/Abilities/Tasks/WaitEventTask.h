@@ -1,9 +1,7 @@
 #pragma once
 
 #include <Abilities/AbilityEventData.h>
-#include <Abilities/AbilityTask.h>
-#include <Abilities/AbilityWatchHandle.h>
-#include <Core/Function.h>
+#include <Abilities/Tasks/AbilityWatchTask.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
@@ -22,11 +20,10 @@ namespace rocks {
 //                              [this](const AbilityEventData& event) noexcept {
 //                                  (void)ApplyEffectTo(event.target, damageName);
 //                              });
-class ROCKS_ABILITIES_API WaitEventTask final : public AbilityTask {
+//
+// 이벤트는 부르는 동안만 유효하다. 뒤에 쓰려면 TryClone으로 베낀다.
+class ROCKS_ABILITIES_API WaitEventTask final : public AbilityWatchTask<AbilityEventData> {
 public:
-    // 이벤트는 부르는 동안만 유효하다. 뒤에 쓰려면 TryClone으로 베낀다.
-    using Callback = Function<void(const AbilityEventData&)>;
-
     struct Options {
         tags::TagId tag{};
         // 거짓이면 tag의 하위 태그도 듣는다.
@@ -54,12 +51,8 @@ public:
 
 private:
     Result<void> Prepare() noexcept override;
-    void OnDestroy(bool ownerFinished) noexcept override;
-    void OnEvent(const AbilityEventData& event) noexcept;
 
-    Callback callback_;
     Options options_;
-    AbilityWatchHandle watch_;
 };
 
 } // namespace rocks

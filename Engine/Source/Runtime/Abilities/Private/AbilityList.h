@@ -19,6 +19,7 @@
 #include <Abilities/AbilityRemoval.h>
 #include <Abilities/AbilityStartCause.h>
 #include <Abilities/AbilityTemplateLease.h>
+#include <Abilities/ConfirmAnswer.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -148,13 +149,22 @@ public:
     static Result<void> CheckTask(const AbilityInstance* instance) noexcept;
     // 오류는 AbilityTask::StartNew와 같다. 오류면 task는 돌지 않았다.
     Result<void> StartTask(AbilityInstance& instance, const SharedPtr<AbilityTask>& task) noexcept;
-    // 능력이 아직 run번 시작으로 돌면 call을 능력의 함수처럼 부른다. 반환: 불렀는지다.
+    // 능력이 아직 run번 시작이고 phase면 call을 능력의 함수처럼 부른다. 반환: 불렀는지다.
     bool CallFromTask(const SharedPtr<AbilityInstance>& instance, uint64 run, void* target,
-                      void (*call)(void*) noexcept) noexcept;
+                      void (*call)(void*) noexcept, AbilityInstance::Phase phase) noexcept;
     // instance의 객체를 주인으로 삼은 task다. 넣지 못하면 Error를 남기고, 그 task는 바로 끝난다.
     static void AddTask(AbilityInstance& instance, GameplayTask& task) noexcept;
     static void RemoveTask(AbilityInstance& instance, const GameplayTask& task) noexcept;
     static bool HasTask(const AbilityInstance& instance, const GameplayTask& task) noexcept;
+    // 이름이 state인 상태를 끝낸다. 비었으면 모두다. 반환: 끝낸 수다. 오류는 CheckTask와 같다.
+    Result<uint32> EndStates(AbilityInstance& instance, Name state) noexcept;
+    // except만 빼고 state인 상태의 task에 끝을 알린다. 반환: 알린 수다.
+    static uint32 SignalEndState(AbilityInstance& instance, Name state,
+                                 const AbilityTask* except) noexcept;
+
+    // 확인을 기다리는 쪽에 답한다. 반환: 들은 수다. 오류: NotReady, 계산 안이면 Busy,
+    // CapacityExceeded.
+    Result<uint32> Answer(ConfirmAnswer answer) noexcept;
 
     // --- 입력(6.7절) ---
 
@@ -377,6 +387,8 @@ private:
                              AbilityFailure failure, Span<const tags::TagId> reasons) noexcept;
     // 도는 능력을 SetCancelable과 상관없이 끝낸다. 돌고 있지 않으면 아무 일도 하지 않는다.
     void EndNow(const SharedPtr<AbilityInstance>& instance, bool cancelled) noexcept;
+    // 끝나는 능력의 task를 모두 끝내고 OnEnd를 부른다. 이미 했으면 아무 일도 하지 않는다.
+    void TellEnd(const SharedPtr<AbilityInstance>& instance) noexcept;
     // 나중에 시작한 것부터 끝낸다. 하는 가운데 새 task는 시작하지 않는다.
     static void EndTasks(AbilityInstance& instance) noexcept;
     // OnEnd를 부른 뒤의 정리다. 이미 했으면 아무 일도 하지 않는다.

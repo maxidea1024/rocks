@@ -67,21 +67,25 @@ public:
         return nextOrder_;
     }
 
+    // 반환: 부른 수다.
     template <class Matches>
-    void Notify(Matches&& matches, const Event& event, uint64 limit = Everyone) noexcept {
+    uint32 Notify(Matches&& matches, const Event& event, uint64 limit = Everyone) noexcept {
         ++notifying_;
+        uint32 called = 0;
         const usize count = records_.Size();
         // 함수가 컴포넌트를 World에서 빼면 목록이 빈다.
         for (usize index = 0; index < count && index < records_.Size(); ++index) {
             // 목록이 늘며 옮겨져도 부르는 함수는 살아 있어야 한다.
             const SharedPtr<Record> record = records_[index];
             if (record->order < limit && record->flag->active && matches(record->key)) {
+                ++called;
                 record->callback(event);
             }
         }
 
         --notifying_;
         DropReleased();
+        return called;
     }
 
     // matches(key)가 참인 등록을 푼다. handle은 무효가 된다. 부르는 가운데여도 된다.

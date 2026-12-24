@@ -56,7 +56,6 @@ private:
     Result<void> Prepare() noexcept override;
     void OnDestroy(bool ownerFinished) noexcept override;
     bool Holds() const noexcept override;
-    Result<void> CopyQuery() noexcept;
 
     // Prepare가 베끼면 null이다.
     const tags::TagQuery* source_;

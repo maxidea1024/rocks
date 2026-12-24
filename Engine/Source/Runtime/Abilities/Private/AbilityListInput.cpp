@@ -102,6 +102,9 @@ void AbilityList::SignalInput(const SharedPtr<AbilityGrant>& grant) noexcept {
         }
 
         instance->heardPress = pressed;
+        const uint64 run = instance->run;
+        // 능력의 함수 안에서 기다리기 시작한 task는 이번 것을 듣지 않는다(7.2절).
+        const uint64 limit = instance->signals.Mark();
         const Using use(instance);
         (void)Call(*instance, [pressed](Ability& ability) noexcept {
             if (pressed) {
@@ -110,6 +113,15 @@ void AbilityList::SignalInput(const SharedPtr<AbilityGrant>& grant) noexcept {
                 ability.OnInputReleased();
             }
         });
+        if (instance->phase != Phase::Running || instance->run != run) {
+            return;
+        }
+
+        const AbilitySignal signal =
+            pressed ? AbilitySignal::InputPressed : AbilitySignal::InputReleased;
+        (void)instance->signals.Notify(
+            [signal](const AbilitySignalKey& key) noexcept { return key.signal == signal; }, signal,
+            limit);
     };
     tell(SharedPtr<AbilityInstance>(grant->primary));
     // 부르는 동안 끝난 것은 목록에서 빠지므로 뒤에서부터 본다.

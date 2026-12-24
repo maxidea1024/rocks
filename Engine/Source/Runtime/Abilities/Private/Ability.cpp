@@ -157,6 +157,17 @@ AbilitySystemComponent* Ability::AbilitySystem() const noexcept {
     return instance_ != nullptr ? &instance_->list.Owner().Component() : nullptr;
 }
 
+Result<uint32> Ability::EndState(Name state) noexcept {
+    return state.IsNone()         ? Result<uint32>::Failure(ErrorCode::InvalidArgument)
+           : instance_ != nullptr ? instance_->list.EndStates(*instance_, state)
+                                  : Result<uint32>::Failure(ErrorCode::NotReady);
+}
+
+Result<uint32> Ability::EndAllStates() noexcept {
+    return instance_ != nullptr ? instance_->list.EndStates(*instance_, Name{})
+                                : Result<uint32>::Failure(ErrorCode::NotReady);
+}
+
 AbilityHandle Ability::GrantHandle() const noexcept {
     return instance_ != nullptr ? AbilityHandle{AbilitySystem()->Handle(), instance_->grant->serial}
                                 : AbilityHandle{};

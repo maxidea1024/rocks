@@ -1,5 +1,6 @@
 #include "../AbilitySystemAccess.h"
 #include "../AbilitySystemState.h"
+#include "CopyTagQuery.h"
 
 #include <Abilities/AbilitySystemComponent.generated.h>
 #include <Abilities/AbilitySystemComponent.h>
@@ -19,22 +20,12 @@ WaitTagQueryTask::WaitTagQueryTask(Allocator& allocator, Callback&& function,
       query_(allocator), tags_(allocator), options_(options) {
 }
 
-Result<void> WaitTagQueryTask::CopyQuery() noexcept {
+Result<void> WaitTagQueryTask::Prepare() noexcept {
+    // 도는 능력이 있는 World라 태그 사전이 있고, 같은 World의 컴포넌트는 그것을 함께 쓴다.
+    const tags::TagDictionary& dictionary = AbilitySystem()->OwnedTags()->Dictionary();
     const tags::TagQuery& source = *source_;
     source_ = nullptr;
-    if (source.IsEmpty() || !tags::IsWellFormed(source)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (auto copied = query_.expressions.TryAppend(source.expressions.View()); !copied) {
-        return copied;
-    }
-
-    return query_.tags.TryAppend(source.tags.View());
-}
-
-Result<void> WaitTagQueryTask::Prepare() noexcept {
-    if (auto copied = CopyQuery(); !copied) {
+    if (auto copied = detail::CopyTagQuery(source, dictionary, query_, tags_); !copied) {
         return copied;
     }
 
@@ -48,19 +39,6 @@ Result<void> WaitTagQueryTask::Prepare() noexcept {
         detail::AbilitySystemAccess::StateOf(AbilitySystem()->GetWorld(), system_);
     if (!state) {
         return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    // 도는 능력이 있는 World라 태그 사전이 있고, 같은 World의 컴포넌트는 그것을 함께 쓴다.
-    const tags::TagDictionary& dictionary = state->Tags()->Dictionary();
-    for (const tags::Tag& tag : query_.tags) {
-        const tags::TagId id = tags::Resolve(dictionary, tag);
-        if (!id.IsValid()) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        if (auto added = tags_.TryPushBack(id); !added) {
-            return added;
-        }
     }
 
     auto function = AbilitySystemComponent::TagWatcher::TryCreate(

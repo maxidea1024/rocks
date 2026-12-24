@@ -3,10 +3,13 @@
 #include "AbilityListTestSupport.h"
 
 #include <Abilities/AbilityEventData.h>
+#include <Base/InitializerList.h>
 #include <Base/Types.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Fatal.h>
+#include <Tags/TagQuery.h>
+#include <Tags/TagQueryBuilder.h>
 #include <stdio.h>
 
 // 능력 task 시험의 환경이다(Docs/Design/Abilities 7.1절).
@@ -76,8 +79,32 @@ struct AbilityTaskScene : AbilityListScene {
         }
     }
 
+    // 능력 체계가 있는 다른 Actor다. 그 컴포넌트는 otherSystem이다.
+    ObjectHandle Other() noexcept {
+        const ObjectHandle actor = world.Spawn();
+        otherSystem = world.Give(actor);
+        return actor;
+    }
+
+    tags::TagQuery Query(tags::TagQueryExpressionType type,
+                         std::initializer_list<StringView> names) noexcept {
+        tags::TagQuery query(world.system);
+        tags::TagQueryBuilder builder(query);
+        builder.Begin(type);
+        for (const StringView name : names) {
+            builder.Add(assets.Tag(name));
+        }
+
+        if (!builder.End().Finish()) {
+            platform::Fatal("Test query could not be made");
+        }
+
+        return query;
+    }
+
     StringBuilder<NoteBytes> notes{world.system};
     AbilityHandle ability;
+    ObjectHandle otherSystem{};
 };
 
 } // namespace rocks::ability_test

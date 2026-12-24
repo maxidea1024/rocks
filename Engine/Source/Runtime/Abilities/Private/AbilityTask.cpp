@@ -28,6 +28,10 @@ Result<void> AbilityTaskAccess::Prepare(AbilityTask& task) noexcept {
     return task.Prepare();
 }
 
+SharedPtr<AbilityInstance> AbilityTaskAccess::Instance(const AbilityTask& task) noexcept {
+    return task.instance_.Lock();
+}
+
 void AbilityTaskAccess::RunTimer(AbilityTask& task) noexcept {
     if (!task.IsFinished()) {
         task.OnTimer();
@@ -85,7 +89,21 @@ bool AbilityTask::NotifyThrough(void* target, void (*call)(void*) noexcept) noex
 
     // 함수가 이 task를 끝내도 함수와 그 캡처는 돌아올 때까지 남는다.
     const SharedPtr<GameplayTask> hold = SharedFromThis();
-    return instance->list.CallFromTask(instance, run_, target, call);
+    return instance->list.CallFromTask(instance, run_, target, call,
+                                       detail::AbilityInstance::Phase::Running);
+}
+
+bool AbilityTask::NotifyEndingThrough(void* target, void (*call)(void*) noexcept) noexcept {
+    const SharedPtr<detail::AbilityInstance> instance = instance_.Lock();
+    return !IsFinished() && instance &&
+           instance->list.CallFromTask(instance, run_, target, call,
+                                       detail::AbilityInstance::Phase::Ending);
+}
+
+bool AbilityTask::IsAbilityCancelled() const noexcept {
+    const SharedPtr<detail::AbilityInstance> instance = instance_.Lock();
+    return instance && instance->run == run_ &&
+           instance->phase == detail::AbilityInstance::Phase::Ending && instance->cancelled;
 }
 
 AbilitySystemComponent* AbilityTask::AbilitySystem() const noexcept {
@@ -141,9 +159,15 @@ Result<void> AbilityTask::SetTimerAt(double time) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (IsFinished() || !state_) {
+    const AbilitySystemComponent* const own = AbilitySystem();
+    if (IsFinished() || own == nullptr || !state_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
+
+    // 일정을 처리하는 가운데 지난 때를 정하면 한 프레임이 끝나지 않는다.
+    const double earliest = state_->itemTime.HasValue()
+                                ? state_->itemTime.Value() + AbilityMinimumSeconds
+                                : own->GetWorld().Clock().GameTimeSeconds();
 
     if (timer_ == detail::EffectSchedule::NoSlot) {
         const auto slot = state_->schedule.CreateTimer(SharedFromThis());
@@ -154,7 +178,7 @@ Result<void> AbilityTask::SetTimerAt(double time) noexcept {
         timer_ = slot.Value();
     }
 
-    state_->schedule.Start(timer_, time);
+    state_->schedule.Start(timer_, math::Max(time, earliest));
     return Result<void>::Success();
 }
 

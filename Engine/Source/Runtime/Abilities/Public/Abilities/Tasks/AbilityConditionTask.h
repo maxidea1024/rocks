@@ -26,6 +26,11 @@ protected:
     // 상태를 다시 본다. 게임 코드를 부를 수 있다.
     void Review() noexcept;
 
+    // 마지막으로 본 상태다. 아직 보지 않았으면 거짓이다.
+    bool IsMet() const noexcept {
+        return met_;
+    }
+
     void Activate() noexcept override;
 
 private:

@@ -604,6 +604,19 @@ public:
     // 없으면 아무 일도 하지 않는다. 오류: NotReady, 계산 안이면 Busy.
     Result<void> UnbindInput() noexcept;
 
+    // --- 확인(Docs/Design/Abilities 7.2절) ---
+
+    // 확인이나 취소를 기다리는 능력에 답한다(UE LocalInputConfirm, LocalInputCancel). 플레이어의
+    // 확인 버튼과 취소 버튼이 부른다. 답하는 동안 새로 기다리기 시작한 것은 듣지 않는다. 반환: 답을
+    // 들은 수다. 오류: NotReady, 계산이나 CanActivate 안이면 Busy, 답을 듣는 쪽이 서로를 너무 깊이
+    // 부르면 CapacityExceeded.
+    //
+    // 사용 예(조준하고 있지 않으면 Esc가 메뉴를 연다):
+    //   const auto cancelled = abilities.CancelTargeting();
+    //   if (!cancelled || cancelled.Value() == 0) { OpenMenu(); }
+    Result<uint32> Confirm() noexcept;
+    Result<uint32> CancelTargeting() noexcept;
+
     // --- 연출 신호 ---
 
     // 이 컴포넌트가 신호를 보낼 때의 값이다. 일으킨 Actor와 옮긴 Actor는 MakeEffectContext와 같다.

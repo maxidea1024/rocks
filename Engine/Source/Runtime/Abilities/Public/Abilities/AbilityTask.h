@@ -113,13 +113,34 @@ protected:
 
     // call을 능력의 함수와 같은 자리에서 부른다(UE ShouldBroadcastAbilityTaskDelegates). 능력이 이
     // task를 시작한 그 시작으로 아직 돌 때만 부른다. 반환: 불렀는지다. 부른 뒤에는 능력도 이
-    // task도 끝났을 수 있으므로 IsFinished를 본다. 이 함수가 돌아올 때까지 이 객체는 남는다.
+    // task도 끝났을 수 있으므로 IsFinished를 본다.
+    //
+    // Activate와 OnTimer 안에서는 돌아올 때까지 이 객체가 남는다. 다른 곳(감시 함수)에서 부르고 그
+    // 뒤에도 이 객체를 쓰려면 먼저 쥔다.
+    //   const SharedPtr<GameplayTask> hold = SharedFromThis();
+    //   (void)Notify([this]() noexcept { callback_(); });
+    //   EndTask();
     template <class Call>
     bool Notify(Call&& call) noexcept {
         using Target = RemoveReferenceT<Call>;
         return NotifyThrough(const_cast<void*>(static_cast<const void*>(&call)),
                              [](void* target) noexcept { (*static_cast<Target*>(target))(); });
     }
+
+    // 능력이 끝나며 함께 끝날 때 call을 부른다. OnDestroy(true)의 재정의가 기반을 부르기 전에만
+    // 듣는다. 능력의 OnEnd보다 먼저이고, call 안은 OnEnd 안과 같다. 새 task는 시작하지 못한다.
+    // 반환: 불렀는지다. 부른 뒤에는 call이 이 task를 끝냈을 수 있으므로 IsFinished를 보고, 끝났으면
+    // 기반을 부르지 않는다.
+    template <class Call>
+    bool NotifyEnding(Call&& call) noexcept {
+        using Target = RemoveReferenceT<Call>;
+        return NotifyEndingThrough(
+            const_cast<void*>(static_cast<const void*>(&call)),
+            [](void* target) noexcept { (*static_cast<Target*>(target))(); });
+    }
+
+    // 능력이 취소되어 끝나는 중인지다. NotifyEnding을 부를 때 본다.
+    bool IsAbilityCancelled() const noexcept;
 
     // 능력을 가진 컴포넌트다. 끝난 task면 null이다.
     AbilitySystemComponent* AbilitySystem() const noexcept;
@@ -139,8 +160,8 @@ protected:
     // InvalidArgument, 끝난 task면 NotReady, 할당 실패.
     Result<void> SetTimer(double seconds) noexcept;
 
-    // 게임 시간 time에 부른다. 되풀이하는 일이 오차를 쌓지 않게 할 때 쓴다. 지난 때면 바로 다음
-    // 차례에 부른다. 오류는 위와 같다.
+    // 게임 시간 time에 부른다. 되풀이하는 일이 오차를 쌓지 않게 할 때 쓴다. 지난 때면 가장 이른
+    // 때에 부른다. OnTimer 안이면 Now에서 AbilityMinimumSeconds 뒤다. 오류는 위와 같다.
     Result<void> SetTimerAt(double time) noexcept;
 
     // 정한 때를 지운다.
@@ -152,6 +173,7 @@ private:
     static Result<void> CheckStart(const Ability& ability) noexcept;
     static Result<void> Run(Ability& ability, const SharedPtr<AbilityTask>& task) noexcept;
     bool NotifyThrough(void* target, void (*call)(void*) noexcept) noexcept;
+    bool NotifyEndingThrough(void* target, void (*call)(void*) noexcept) noexcept;
     void ReleaseTimer() noexcept;
 
     WeakPtr<detail::AbilityInstance> instance_;

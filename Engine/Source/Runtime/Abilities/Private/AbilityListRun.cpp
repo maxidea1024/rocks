@@ -468,17 +468,35 @@ void AbilityList::EndNow(const SharedPtr<AbilityInstance>& instance, bool cancel
     const bool hasRun = instance->phase == Phase::Running;
     instance->phase = Phase::Ending;
     instance->cancelled = cancelled;
-    if (hasRun) {
-        EndTasks(*instance);
-        (void)Call(*instance, [cancelled](Ability& ability) noexcept { ability.OnEnd(cancelled); });
-    }
-
-    instance->commits = false;
-
+    instance->endDue = hasRun;
+    TellEnd(instance);
     FinishEnd(instance);
 }
 
+void AbilityList::TellEnd(const SharedPtr<AbilityInstance>& instance) noexcept {
+    if (!instance->endDue) {
+        return;
+    }
+
+    const Using use(instance);
+    // 끝나는 task가 부른 게임 코드가 컴포넌트를 World에서 빼면, 안쪽이 나머지를 하고 바깥은
+    // endDue를 보고 그만둔다.
+    EndTasks(*instance);
+    if (!instance->endDue) {
+        return;
+    }
+
+    instance->endDue = false;
+    (void)Call(*instance, [&](Ability& ability) noexcept { ability.OnEnd(instance->cancelled); });
+    instance->commits = false;
+}
+
 void AbilityList::FinishEnd(const SharedPtr<AbilityInstance>& instance) noexcept {
+    if (instance->phase != Phase::Ending) {
+        return;
+    }
+
+    TellEnd(instance);
     if (instance->phase != Phase::Ending) {
         return;
     }

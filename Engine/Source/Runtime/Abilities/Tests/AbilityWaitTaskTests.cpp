@@ -28,13 +28,6 @@ constexpr StringView RootedTag = "State.Rooted";
 constexpr tags::TagId UnknownTag{1000000};
 
 struct WaitScene : AbilityTaskScene {
-    // 능력 체계가 있는 다른 Actor다.
-    ObjectHandle Other() noexcept {
-        const ObjectHandle actor = world.Spawn();
-        otherSystem = world.Give(actor);
-        return actor;
-    }
-
     void SendTo(ObjectHandle system, StringView tag) noexcept {
         AbilityEventData event;
         event.tag = world.Tag(tag);
@@ -47,24 +40,6 @@ struct WaitScene : AbilityTaskScene {
     auto Hearing(StringView word) noexcept {
         return [this, word](const AbilityEventData&) noexcept { Note(word); };
     }
-
-    tags::TagQuery Query(TagQueryExpressionType type,
-                         std::initializer_list<StringView> names) noexcept {
-        tags::TagQuery query(world.system);
-        tags::TagQueryBuilder builder(query);
-        builder.Begin(type);
-        for (const StringView name : names) {
-            builder.Add(assets.Tag(name));
-        }
-
-        if (!builder.End().Finish()) {
-            platform::Fatal("Test query could not be made");
-        }
-
-        return query;
-    }
-
-    ObjectHandle otherSystem{};
 };
 
 } // namespace
@@ -132,10 +107,11 @@ TEST(WaitEventTask_ListensToOthers) {
         ErrorCode::InvalidArgument);
     CHECK(WaitEventTask::Start(scene.Running(), {}, scene.Hearing("bad")).Error() ==
           ErrorCode::InvalidArgument);
-    // 대상이 떠나면 더 올 것이 없다.
+    // 대상이 떠나면 더 올 것이 없다. 기다리는 능력은 그대로 돈다.
     REQUIRE(scene.world.world->DestroyActor(other) && scene.world.world->Settle());
+    scene.Frame();
+    CHECK(scene.Noted("") && scene.Running().IsActive());
     REQUIRE(scene.Running().End());
-    CHECK(scene.Noted(""));
 }
 
 // 이벤트로 시작한 능력이 같은 이벤트를 기다리면 다음 것부터 듣는다. 전부터 기다리던 함수는 능력이
@@ -294,6 +270,76 @@ TEST(WaitTagCountTask_TellsEveryCount) {
     REQUIRE(scene.Running().End());
     scene.AddOwned(StunnedTag);
     CHECK(calls == 3);
+}
+
+// 태그가 붙어 시작한 능력은 시작하게 한 수를 이미 안다.
+TEST(WaitTagCountTask_DoesNotHearWhatStartedIt) {
+    WaitScene scene;
+    const ObjectHandle definition = scene.Definition();
+    AbilityTrigger trigger;
+    trigger.kind = AbilityTriggerKind::TagAdded;
+    trigger.tag = scene.assets.Tag(RootedTag);
+    REQUIRE(scene.Edit(definition).triggers.TryPushBack(trigger));
+    const AbilityHandle rooted = scene.Give(definition);
+    uint32 calls = 0;
+    uint32 last = 0;
+    scene.OnCall([&](TestAbilityCall call, TestAbility& ability) noexcept {
+        if (call == TestAbilityCall::Activate && ability.GrantHandle() == rooted) {
+            scene.Note("start");
+            CHECK(WaitTagCountTask::Start(ability, {.tag = scene.world.Tag(RootedTag)},
+                                          [&](uint32 count) noexcept {
+                                              ++calls;
+                                              last = count;
+                                          }));
+        }
+    });
+    scene.AddOwned(RootedTag);
+    CHECK(scene.Noted("start") && calls == 0);
+    scene.AddOwned(RootedTag);
+    CHECK(calls == 1 && last == 2);
+    scene.probe.hook.Reset();
+}
+
+// 앞의 감시자가 도로 뗀 태그도 알린 것이면 듣는다. 질의는 그때의 태그를 본다.
+TEST(WaitTagTask_HearsWhatWasUndone) {
+    WaitScene scene;
+    auto undo = AbilitySystemComponent::TagWatcher::TryCreate(
+        scene.world.system, [&](const TagCountChange& change) noexcept {
+            if (change.now != 0) {
+                scene.RemoveOwned(RootedTag);
+            }
+        });
+    REQUIRE(undo);
+    const auto watch = scene.Abilities().WatchTag(scene.world.Tag(RootedTag),
+                                                  TagWatchKind::Presence, Move(undo.Value()));
+    REQUIRE(watch);
+    REQUIRE(WaitTagTask::Start(scene.Running(), {.tag = scene.world.Tag(RootedTag)},
+                               scene.Noting("tag")));
+    REQUIRE(WaitTagQueryTask::Start(scene.Running(),
+                                    scene.Query(TagQueryExpressionType::AnyTagsMatch, {RootedTag}),
+                                    {}, scene.Noting("query")));
+    scene.AddOwned(RootedTag);
+    CHECK(scene.Noted("tag"));
+    CHECK(scene.Abilities().TagCount(scene.world.Tag(RootedTag)) == 0);
+}
+
+// 대상이 떠나도 기다리는 능력은 그대로다.
+TEST(WaitTagTasks_OutliveTheirTarget) {
+    WaitScene scene;
+    const ObjectHandle other = scene.Other();
+    REQUIRE(WaitTagTask::Start(scene.Running(),
+                               {.tag = scene.world.Tag(RootedTag), .target = other},
+                               scene.Noting("bad")));
+    REQUIRE(WaitTagCountTask::Start(scene.Running(),
+                                    {.tag = scene.world.Tag(RootedTag), .target = other},
+                                    [&](uint32) noexcept { scene.Note("bad"); }));
+    REQUIRE(WaitTagQueryTask::Start(scene.Running(),
+                                    scene.Query(TagQueryExpressionType::AnyTagsMatch, {RootedTag}),
+                                    {.target = other}, scene.Noting("bad")));
+    REQUIRE(scene.world.world->DestroyActor(other) && scene.world.world->Settle());
+    scene.Frame();
+    scene.AddOwned(RootedTag);
+    CHECK(scene.Noted("") && scene.Running().IsActive());
 }
 
 // --- 질의 ---

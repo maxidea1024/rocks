@@ -25,17 +25,33 @@ Result<uint32> ResolvedTagRequirements::Read(const TagRequirements& source) noex
         unknown += Resolve(dictionary, tag).IsValid() ? 0u : 1u;
     }
 
-    query_.expressions.Clear();
-    query_.tags.Clear();
-    if (auto copied = query_.expressions.TryAppend(source.query.expressions.View()); !copied) {
-        return Result<uint32>::Failure(copied.Error());
-    }
-
-    if (auto copied = query_.tags.TryAppend(source.query.tags.View()); !copied) {
+    if (auto copied = CopyQuery(source.query); !copied) {
         return Result<uint32>::Failure(copied.Error());
     }
 
     return Result<uint32>::Success(unknown);
+}
+
+Result<void> ResolvedTagRequirements::TryCopyFrom(const ResolvedTagRequirements& source) noexcept {
+    if (auto copied = required_.TryCopyFrom(source.required_); !copied) {
+        return copied;
+    }
+
+    if (auto copied = ignored_.TryCopyFrom(source.ignored_); !copied) {
+        return copied;
+    }
+
+    return CopyQuery(source.query_);
+}
+
+Result<void> ResolvedTagRequirements::CopyQuery(const TagQuery& source) noexcept {
+    query_.expressions.Clear();
+    query_.tags.Clear();
+    if (auto copied = query_.expressions.TryAppend(source.expressions.View()); !copied) {
+        return copied;
+    }
+
+    return query_.tags.TryAppend(source.tags.View());
 }
 
 bool ResolvedTagRequirements::Matches(const TagIdSet& tags) const noexcept {

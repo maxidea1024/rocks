@@ -56,8 +56,8 @@ private:
     bool Holds() const noexcept override;
 
     Options options_;
-    // 태그를 가진 컴포넌트다.
-    ObjectHandle system_{};
+    // 마지막으로 알린 것이다. 앞의 감시자가 태그를 도로 바꿨어도 알린 변화는 듣는다.
+    bool present_ = false;
     AbilityWatchHandle watch_;
 };
 

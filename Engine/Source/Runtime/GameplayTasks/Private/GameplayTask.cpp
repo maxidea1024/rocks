@@ -256,7 +256,8 @@ void GameplayTask::EndChildren(bool ownerFinished) noexcept {
     while (!children_.IsEmpty()) {
         const SharedPtr<GameplayTask> child = children_.Last();
         (void)children_.TryPopBack();
-        if (ownerFinished) {
+        // 다른 주인의 자식이면 그 주인은 끝나지 않았으므로 알려야 한다.
+        if (ownerFinished && child->owner_ == owner_) {
             child->TaskOwnerEnded();
         } else {
             child->EndTask();
