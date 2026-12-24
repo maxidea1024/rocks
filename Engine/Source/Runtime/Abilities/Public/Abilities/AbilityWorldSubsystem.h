@@ -46,6 +46,7 @@ public:
     ~AbilityWorldSubsystem() override;
 
     Result<void> Initialize(World& world) noexcept override;
+    void PreDeinitialize(World& world) noexcept override;
     void Deinitialize(World& world) noexcept override;
 
     bool IsTickable() const noexcept override {

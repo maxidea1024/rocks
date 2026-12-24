@@ -97,6 +97,13 @@ Result<void> AbilityWorldSubsystem::Initialize(World& world) noexcept {
     return manager != nullptr ? templates_->BindManager(*manager) : Result<void>::Success();
 }
 
+void AbilityWorldSubsystem::PreDeinitialize(World&) noexcept {
+    // 스크립트를 돌리는 Subsystem이 떠나기 전에 그 객체를 놓는다.
+    if (state_) {
+        state_->effectScripts.Close();
+    }
+}
+
 void AbilityWorldSubsystem::Deinitialize(World& world) noexcept {
     if (state_) {
         state_->closing = true;

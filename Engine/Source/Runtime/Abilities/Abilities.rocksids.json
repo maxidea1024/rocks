@@ -1690,6 +1690,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EffectScriptCapture::attribute",
+      "id": "dbf15ddfd2484fa09bc8502beaf7e58f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectScriptCapture::name",
+      "id": "74dd81a1450d4f98aee0ede1a3a34434",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectScriptCapture::side",
+      "id": "f8b59340da3b4ad5a64158af64856704",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectScriptCapture::snapshot",
+      "id": "e41c80f102104950b4577df8a38194a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EffectTagConditions::application",
       "id": "2b73c9e19b8542beb8472e9ab2e9dd3e",
       "aliases": [],
@@ -1776,6 +1804,62 @@
       "kind": "field",
       "name": "rocks::RepeatStep::isLast",
       "id": "b246a233f56d4b5e94e8a75d3156c51f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScriptEffectCondition::scriptClass",
+      "id": "160020091abf4528b827f56b702770e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScriptEffectCondition::values",
+      "id": "df34a9f70dff473aad50354c60fad1ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScriptEffectExecution::captures",
+      "id": "5ba3996aa786436fa57e5ca3a4a178ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScriptEffectExecution::scriptClass",
+      "id": "b801fd7f49c54600b7fbeff94d520d1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScriptEffectExecution::values",
+      "id": "e95a656c1eb644108f519a726d4468f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScriptMagnitudeCalculation::captures",
+      "id": "d23cbc14ccdc4c6b84cdf2a7102e7e13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScriptMagnitudeCalculation::scriptClass",
+      "id": "b3990dec8a2540cbadc5f21c1934a24c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScriptMagnitudeCalculation::values",
+      "id": "258fbb38af5646268ea088d4cbcb1a11",
       "aliases": [],
       "retired": false
     },
@@ -3881,6 +3965,223 @@
     },
     {
       "kind": "function",
+      "name": "rocks::EffectCalculationScript::CapturedAttribute",
+      "id": "6940e895584543bc85bc663f7951af82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectCalculationScript::Read",
+      "id": "cd060dbda7734492bf3626becaa27249",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectCalculationScript::ReadAs",
+      "id": "f44b1b55c95d4c268c15c24816d38118",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectCalculationScript::ReadTagged",
+      "id": "a101fd66b3374faba3f15d422bf75820",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectCalculationScript::ReadUpTo",
+      "id": "1eb0e052249a473d9f7b28952d87a9d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectConditionScript::RandomFloat",
+      "id": "69c88468404b401e887773c79df3ddd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectConditionScript::ReceiveCanApply",
+      "id": "cd59551a7a63419fa45edf4e5e49c7d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectExecutionScript::AddCaptured",
+      "id": "47df7a1a662e4ad29b633761998e262d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectExecutionScript::AddChange",
+      "id": "ecc3a82808674b368e3e39650cf72ef0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectExecutionScript::ApplyLinks",
+      "id": "d72de6bd234c450faea5d64d9088a3bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectExecutionScript::Effect",
+      "id": "3b38e67731654382a82ddf561ddd9969",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectExecutionScript::HandleCues",
+      "id": "ff4c796b7857400c8fbd5260dff75792",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectExecutionScript::HandleStacks",
+      "id": "a7cf422e323146c68312956271045016",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectExecutionScript::RandomFloat",
+      "id": "b6b408d6cf464353af8eb1ad83b889fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectExecutionScript::ReceiveExecute",
+      "id": "741e658ba9cb459f9320029ce977ce17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectMagnitudeScript::ReceiveCalculate",
+      "id": "94c51c6c8c7e4279886fe9967762a84b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::CallerValue",
+      "id": "bad96c2afe464b969755881e0144e413",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::CallerValueByName",
+      "id": "f50db946c3764e7198eaaceb880025ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::Causer",
+      "id": "8a73b821419e432889a11cda0d58d0a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::Hit",
+      "id": "18444a8b99b44bdbba5d4cbdaad6a160",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::Instigator",
+      "id": "98e4d5836920423fb76de28eb1472f7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::Level",
+      "id": "366b298d5f4b4166893a7be978cfcbb3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::Origin",
+      "id": "4780b2cf7d294fd98a23267443d4d20f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::Source",
+      "id": "e0c59ea2f64647758ec56298e15941f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::SourceHasTag",
+      "id": "bd2480fa75fd4af3b8c74cfc8da3d625",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::SourceObject",
+      "id": "df9c037fae9e400ab60f092d7beb1cdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::SourceTags",
+      "id": "a3071dab9e2241e19aa289505f94a3d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::StackCount",
+      "id": "c88972bb42324e49b68551738375cee7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::Target",
+      "id": "00776afc1fa44aef8cb1fd2c82d44721",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::TargetHasTag",
+      "id": "e882c1b564484fc4840d33b912cfdaec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::EffectScript::TargetTags",
+      "id": "271f7e43966e4bcfa4edd89442609253",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::TagWatch::Count",
       "id": "3fc1bdc8988a445e89b65c40aa0c3b89",
       "aliases": [],
@@ -4518,6 +4819,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EffectCalculationScript",
+      "id": "6539bfa196c443c1986bd549c1e0a497",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EffectCancelAbilities",
       "id": "eb83960bffef41308bb40ea29b737d63",
       "aliases": [],
@@ -4548,6 +4856,13 @@
       "kind": "type",
       "name": "rocks::EffectCondition",
       "id": "4e012c9c11d94333a364078b57aabcf6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectConditionScript",
+      "id": "2d44c7f993a4408c8fc440eefb6882bf",
       "aliases": [],
       "retired": false
     },
@@ -4595,6 +4910,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EffectExecutionScript",
+      "id": "edd24b30117240a0bbcbed4292e19a6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EffectGrantAbilities",
       "id": "21d328e0cbca4f79af9f3c4eb8d677fd",
       "aliases": [],
@@ -4630,6 +4952,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EffectMagnitudeScript",
+      "id": "f8dbae4da06f4c22b8ae2ef5e1ff527e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EffectModifier",
       "id": "cb8b3d71d5ef4beaad3d83070dacbb54",
       "aliases": [],
@@ -4660,6 +4989,20 @@
       "kind": "type",
       "name": "rocks::EffectRule",
       "id": "eff36a4071e8464899eaad82c1bf5fee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectScript",
+      "id": "2b1c29e9abb84f04b41094a61f536286",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectScriptCapture",
+      "id": "1a7597ad1b58437d903aac2d1bbdf436",
       "aliases": [],
       "retired": false
     },
@@ -4737,6 +5080,27 @@
       "kind": "type",
       "name": "rocks::RepeatStep",
       "id": "fad3c1b0b7d74736ac7103ccfb63be5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScriptEffectCondition",
+      "id": "393573b14eea4933bdc8ad5bd35ff8fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScriptEffectExecution",
+      "id": "9a1ebca1356f440d88b04d8c4967e8a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScriptMagnitudeCalculation",
+      "id": "531c196b7c3745f1a17886d128e374ac",
       "aliases": [],
       "retired": false
     },

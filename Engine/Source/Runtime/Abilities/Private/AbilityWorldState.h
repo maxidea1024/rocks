@@ -3,6 +3,7 @@
 #include "EffectSchedule.h"
 #include "Script/AbilityScriptFunctions.h"
 #include "Script/AttributeScriptFunctions.h"
+#include "Script/EffectScriptStore.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -26,7 +27,8 @@ struct AbilityWorldState {
     static constexpr uint32 MaxDepth = 16;
 
     AbilityWorldState(World& owner, Allocator& allocator) noexcept
-        : world(owner), schedule(allocator), inputUsers(allocator), scriptWaiters(allocator) {
+        : world(owner), schedule(allocator), inputUsers(allocator), effectScripts(owner, allocator),
+          scriptWaiters(allocator) {
     }
 
     World& world;
@@ -53,6 +55,8 @@ struct AbilityWorldState {
     Optional<AbilityScriptFunctions> scriptFunctions;
     // 첫 Sparks 수치 묶음을 만들 때 찾는다(9.6절).
     Optional<AttributeScriptFunctions> attributeFunctions;
+    // Sparks로 쓴 효과 조건과 계산의 객체다(9.7절).
+    EffectScriptStore effectScripts;
     // 도는 스크립트가 돌아오기를 기다리는 능력 객체다.
     Array<WeakPtr<AbilityInstance>> scriptWaiters;
     // 스크립트가 돌아오면 부르도록 World에 부탁했다.

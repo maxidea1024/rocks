@@ -372,7 +372,7 @@ class WarriorSet : AttributeSet {
 
 **필드.** `AttributeValue` 필드가 수치다. C++ 묶음을 파생하면 그 수치도 갖는다. 에셋과 컴포넌트에서 고르는 이름은 필드 이름이다. `AttributeValue(BaseValue: …)`로 처음 값을 적는다. `@edit`를 붙이면 에디터에 보인다. `let`으로 적으면 컴포넌트가 값을 쓸 수 없어 묶음을 붙이지 못하고 Error가 까닭을 말한다.
 
-- 컴포넌트가 정본을 갖고 필드에 사본을 써 준다(ABD5). 스크립트는 읽기만 한다. 바꿀 때는 컴포넌트를 부른다. 컴파일러가 필드에 쓰는 것을 막지는 못한다. 컴포넌트가 다음에 그 수치를 쓸 때 정본과 다른 값을 보면 Error로 수치를 말하고 정본으로 덮는다.
+- 컴포넌트가 정본을 갖고 필드에 사본을 써 준다(ABD5). 스크립트는 읽기만 한다. 바꿀 때는 컴포넌트를 부른다. 컴파일러가 필드에 쓰는 것을 막지는 못한다. 그 수치가 다음에 바뀌어 컴포넌트가 필드에 쓸 때 정본과 다른 값을 보면 Error로 수치를 말하고 정본으로 덮는다. 그때까지는 스크립트가 쓴 틀린 값이 필드에 보인다.
 - C++ 묶음의 수치도 필드에 `ScriptReadOnly`를 붙이면 `set.Health.CurrentValue`로 읽힌다.
 
 **hook.** C++의 hook과 짝이다(2.3절). C++ 함수의 기본 본문이 부른다. C++ 파생이 재정의하고 기반을 부르지 않으면 Sparks의 것은 불리지 않는다. 9.1절과 같다. 재정의한 것만 부르므로 재정의하지 않은 묶음을 셈하는 데는 스크립트가 끼지 않는다.
@@ -388,7 +388,7 @@ class WarriorSet : AttributeSet {
 | `ReceiveEffectExecuted(execution)` | `OnEffectExecuted` | 없음 |
 | `ReceiveStackRule(attribute): AttributeStackRule` | `StackRule` | `All` |
 
-- 답하지 못한 까닭은 묶음마다 한 번 Warning으로 남긴다. 유한하지 않은 값을 돌려주면 C++ hook과 같이 Error다.
+- 답하지 못한 까닭은 묶음의 함수마다 한 번 Warning으로 남긴다. 스크립트를 다시 읽으면 다시 알린다. 유한하지 않은 값을 돌려주면 C++ hook과 같이 Error다.
 - 두 자르기와 `ReceiveStackRule`은 `const`다. 자기 필드에 쓰거나 무엇을 바꾸는 엔진 함수를 부르면 컴파일 오류다. 그래서 값을 세는 가운데 능력 체계를 바꾸려는 일은 생기지 않는다.
 - `ReceiveCanExecute`가 참이면 이어서 `ReceiveExecutionMagnitude`를 묻는다. `AttributeScriptExecution`은 `Attribute`, `Op`, `Magnitude`, `Old`, `Now`, `Effect`, `EffectAsset`, `Instigator`, `Causer`, `SourceObject`, `Level`, `Stacks`다. `Old`와 `Now`는 바꾼 뒤의 `ReceiveEffectExecuted`에서만 뜻이 있다.
 
@@ -400,7 +400,7 @@ class WarriorSet : AttributeSet {
 **만들기와 없애기.** 능력의 객체와 같다(9.1절). `World::CreateScriptObject`로 만들고, 떼면 기다리던 실행을 취소한 뒤 `DestroyScriptObject`다. 스크립트 host가 없는 World에서는 `Unsupported`이고, 능력의 World 상태가 아직 없으면 `NotReady`다.
 
 - 묶음 클래스에서도 `World`를 쓴다(`ScriptWorldAccess`). 시간과 시스템을 능력 클래스와 같이 읽는다.
-- 스크립트를 다시 읽어도 붙은 묶음은 남고 값은 지킨다. 고친 hook은 바로 듣는다. 더한 수치는 묶음을 다시 붙일 때 듣는다. 없앤 수치는 다음에 셀 때 Error를 남기고 앞의 값에 멈춘다.
+- 스크립트를 다시 읽어도 붙은 묶음은 남고 값은 지킨다. 고친 hook은 바로 듣는다. `@formerly`로 이름만 바꾼 수치는 다음 hook부터 새 이름으로 찾는다. 더한 수치는 묶음을 다시 붙일 때 듣고, 그 전에 이름으로 찾으면 한 번 Warning이다. 없앴거나 다른 형식이 된 수치는 다음에 셀 때 Error를 남기고 앞의 값에 멈춘다. 다른 형식이 된 필드에는 쓰지 않는다.
 - `AttributeValue`의 두 필드는 스크립트가 쓸 수 있는 값이 된다. 그래야 `AttributeValue(BaseValue: …)`로 만들 수 있다. 사본이라 고쳐도 컴포넌트에는 영향이 없다. `currentValue`의 `ReadOnly`는 뺀다. `Edit`가 아니므로 에디터에 보이지 않는 것은 같다.
 
 **코드.** `Private/Script/AttributeScript.h`가 묻고 알리는 함수이고, `AttributeScriptFunctions`가 함수 id다. World마다 한 번 찾는다. `AttributeSetRecord`가 Sparks 클래스인지와 이미 알렸는지를 갖는다.
@@ -416,11 +416,66 @@ class WarriorSet : AttributeSet {
 
 ## 9.7 조건, 계산, 연출 Actor
 
-**조건과 계산(AB7e).** `ScriptEffectCondition`·`ScriptMagnitudeCalculation`·`ScriptEffectExecution`은 하위 객체이고 스크립트 클래스와 값 묶음을 고른다. StateTree의 스크립트 노드와 같다. 실행 객체는 컴포넌트마다 클래스별로 하나를 만들어 계속 쓴다. 상태를 남기지 않는 것이 규칙이다.
+**조건과 계산(AB7e).** 효과 에셋의 직접 짠 조건(5.2절), 크기 계산(5.5절), 실행 계산(5.6절)을 Sparks로 쓴다. UE에서 블루프린트로 `UGameplayEffectCustomApplicationRequirement`, `UGameplayModMagnitudeCalculation`, `UGameplayEffectExecutionCalculation`을 파생하는 것과 같다.
 
-- `ReceiveCalculate(context): Result<float32>`, `ReceiveCanApply(context): Result<bool>`, `ReceiveExecute(context, output): Result<void>`.
-- 스크립트 오류는 실패다. 크기면 적용이 거절되고, 실행이면 결과를 모두 버린다.
-- 기다릴 수 없다. 기다리기를 시작하면 돌아온 뒤 취소한다.
+| 에셋의 하위 객체 | 고르는 Sparks 클래스의 기반 | 재정의하는 함수 |
+|---|---|---|
+| `ScriptEffectCondition` | `EffectConditionScript` | `ReceiveCanApply(): Result<bool>` |
+| `ScriptMagnitudeCalculation` | `EffectMagnitudeScript` | `ReceiveCalculate(): Result<float32>`(`const`) |
+| `ScriptEffectExecution` | `EffectExecutionScript` | `ReceiveExecute(): Result<void>` |
+
+```
+// 공격력에서 방어력을 뺀 피해다. 에셋의 captures에 Power, Armor, Health가 있다.
+class Strike : EffectExecutionScript {
+    var Pierce: float32 = 0.0;
+
+    override fn ReceiveExecute(): Result<void> {
+        let power = Read("Power") ?? 0.0;
+        let armor = (Read("Armor") ?? 0.0) * (1.0 - Pierce);
+        AddCaptured("Health", AttributeOp.Add, -Math.Max(power - armor, 1.0));
+        return;
+    }
+}
+```
+
+**에셋.** 하위 객체는 `scriptClass`와 `values`를 갖는다. `values`는 같은 이름의 필드에 쓰는 값 묶음이다. 능력 정의의 `parameters`(6.1절)와 같은 규칙이고 객체 참조는 담지 못한다. 계산 둘은 `captures`도 갖는다. 항목은 `EffectScriptCapture{name, attribute, side, snapshot}`이다. UE는 읽을 수치를 클래스의 기본값에 적지만, 여기서는 에셋을 읽을 때 스크립트를 돌리지 않으므로 에셋에 적는다. 같은 클래스를 여러 수치에 쓸 수도 있다.
+
+- 데이터 오류(`RuleRejected`): 빈 클래스, 등록되지 않은 클래스, 다른 기반의 클래스, 추상 클래스, 클래스에 없는 이름의 값, 형식이 다른 값, 객체 참조, 이름이 비거나 겹치는 `captures`. 이름은 ASCII 대소문자를 가리지 않는다.
+- 클래스의 필드만 고치면 이미 쿠킹한 효과를 다시 검사하지 않는다(3.6절의 스크립트 묶음과 같다). 게임이 사본을 만들 때 다시 검사하고 Error를 남긴다.
+
+**부르는 동안의 함수.** 함수가 도는 동안만 듣는다. 밖에서 부르면 Warning 뒤 비었거나 0이다.
+
+| 기반 | 함수 |
+|---|---|
+| 모두(`EffectScript`) | `Level`, `StackCount`, `CallerValue(tag)`, `CallerValueByName(name)`, `Target`, `Source`, `Instigator`, `Causer`, `SourceObject`, `Hit`, `Origin`, `SourceTags`, `TargetTags`, `SourceHasTag(tag)`, `TargetHasTag(tag)` |
+| 조건 | `RandomFloat` |
+| 계산(`EffectCalculationScript`) | `Read(name): float32?`, `ReadAs(name, value)`, `ReadUpTo(name, channel)`, `ReadTagged(name, value, sourceTag, targetTag)`, `CapturedAttribute(name): AttributeRef` |
+| 실행 | `AddChange(attribute, op, magnitude)`, `AddCaptured(name, op, magnitude)`, `HandleStacks`, `HandleCues`, `ApplyLinks`, `Effect`, `RandomFloat` |
+
+- `Read`는 지금 값이다. `ReadAs`의 `value`는 `AttributeCaptureValue`이고 `UpToChannel`은 `ReadUpTo`로 읽는다. 원본이나 대상에 그 수치가 없으면 null이다. `captures`에 없는 이름이면 Warning을 남기고 null이다. C++에서는 말하지 않은 수치를 읽으면 Fatal이지만 스크립트의 실수로 프로그램을 멈추지는 않는다.
+- `ReadTagged`는 그 태그를 가진 효과가 준 변경만 더한다. 두 태그 가운데 null인 것은 보지 않는다.
+- `AddChange`의 수치는 `AbilityWorldSystem.MakeAttribute<Set>("name")`이나 `AttributeRef` 필드에서 얻는다. 틀린 수치나 유한하지 않은 크기를 내면 5.6절처럼 실행 전체가 실패다.
+
+**답하지 못하면.** 오류를 돌려주거나 함수가 중간에 멈추거나 재정의하지 않았으면 실패다. 조건이면 적용하지 않고, 크기면 적용을 `InvalidMagnitude`로 거절하고(붙은 뒤에는 앞의 크기), 실행이면 낸 것을 모두 버린다. 까닭은 규칙마다 한 번 Warning으로 남긴다. 스크립트를 다시 읽으면 다시 알린다.
+
+**객체.** World마다 규칙 하나에 객체 하나다. 처음 부를 때 `World::CreateScriptObject`로 만들고 `values`를 첫 함수 전에 쓴다. 같은 효과를 받는 모든 대상이 함께 쓴다. UE도 클래스 기본 객체 하나로 부른다.
+
+- 그래서 필드에 남긴 것에 기대면 안 된다. 다음 부름은 다른 대상의 것일 수 있다. 크기 계산은 함수가 `const`라 컴파일러가 막는다.
+- 효과의 사본을 아무도 쥐지 않으면 객체도 놓는다. 다음에 다른 객체를 만들 때와 World가 끝날 때 치운다.
+- 스크립트를 다시 읽어 클래스가 바뀌었으면 다음 부름에 새로 만든다. 만들지 못하면 다시 읽을 때까지 시도하지 않는다.
+- 기다릴 수 없다. 기다리기를 시작하면 함수가 돌아온 뒤 취소한다.
+- 실행 계산 안에서 능력 체계를 바꾸면 C++과 같이 `Busy`다.
+- 효과 밖의 것에 기대는 크기(`DependsOn`)는 C++만 만든다. UE도 블루프린트에 열지 않았다.
+
+**코드.** `Private/Script/EffectScriptSetup`이 에셋에서 읽은 것이고, `EffectScriptRunner`가 World의 객체 하나를 만들고 부른다. `EffectScriptStore`가 World마다 그것을 찾아 준다. `EffectScriptScope`가 부르는 동안 보이는 것이다.
+
+**시험.**
+
+- 데이터 오류마다 하나, 값 묶음이 첫 부름 전에 들어가는 것.
+- 조건의 허락과 거절, 크기, 실행이 낸 변경과 쌓인 수, 신호, `links`.
+- 읽기 다섯 함수, 없는 이름, 부르는 동안의 함수가 주는 값, 밖에서 부르는 함수.
+- 오류·멈춤·재정의 없음의 결과와 한 번뿐인 Warning, NaN.
+- 두 대상이 객체 하나를 쓰는 것, 사본을 놓은 뒤의 정리, 다시 읽기, World가 끝난 뒤, 할당 실패.
 
 **연출 Actor(AB7f).** `AbilityCueActor`(8.7절)를 Sparks가 파생한다. 신호마다 재정의 함수가 있고, 신호의 값은 struct로 받는다.
 
