@@ -53,7 +53,8 @@ struct ROCKS_TERRAIN_API TerrainGrassPlacement {
     Array<Box<double>> exclusionBoxes{TerrainAllocator()};
 
     // 놓은 인스턴스를 공간 순서(Morton)로 돌려준다. custom data는 없다. 오류: map이 없거나, 구역이
-    // 범위 밖이거나, scale이 유한하지 않으면 InvalidArgument, 할당 실패는 OutOfMemory다.
+    // 범위 밖이거나, scale이나 placementJitter가 유한하지 않으면 InvalidArgument, 할당 실패는
+    // OutOfMemory다.
     Result<InstancedStaticMeshInstances> Place() const noexcept;
 };
 

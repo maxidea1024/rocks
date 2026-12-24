@@ -33,8 +33,8 @@ struct ROCKS_TERRAIN_API TerrainEditDataFormat {
 
     // bytes 전체를 편집 소스 하나로 읽는다. 실패: 마커 다름·잘림·남는 byte·알 수 없는 남은
     // 병합 마커·알 수 없는 마커 bit·허용 밖 component 크기·겹치거나 null인 GUID·layerInfo(layer
-    // 안·병합 결과 안)·읽을 수 없는 grass map은 CorruptData, 이 코드보다 새 판은 Unsupported, 할당
-    // 실패는 OutOfMemory.
+    // 안·병합 결과 안)은 CorruptData, 이 코드보다 새 판은 Unsupported, 할당 실패는 OutOfMemory.
+    // 안의 grass map만 읽을 수 없거나 크기가 다르면 없음으로 읽고 Warning을 남긴다(다시 만든다).
     static Result<TerrainComponentEditData> TryRead(Span<const uint8> bytes) noexcept;
 };
 

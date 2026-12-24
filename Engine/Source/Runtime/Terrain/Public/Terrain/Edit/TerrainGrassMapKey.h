@@ -23,7 +23,7 @@ namespace rocks {
 //   auto key = TerrainGrassMapKey(input);
 //   if (key && key.Value() != component.EditData()->grass.key) { ... 다시 만든다 ... }
 struct TerrainGrassMapKeyInput {
-    // 병합이 끝난 편집 소스다. 병합한 높이와 weight, 구멍 weight를 읽는다(법선은 읽지 않는다).
+    // 병합이 끝난 편집 소스다. 병합한 높이와 weight, 구멍 weight를 읽는다.
     const TerrainComponentEditData& data;
     // component가 쓰는 머티리얼의 해시다: 인스턴스부터 부모까지의 내용과 정적 파라미터.
     ContentHash material;
@@ -32,6 +32,9 @@ struct TerrainGrassMapKeyInput {
     // 머티리얼이 world 변환에 기대면(WPO, world 위치, world 법선) component의 world 변환이다.
     // 기대지 않으면 null이다: 지형을 옮기거나 돌려도 다시 만들지 않는다.
     const Transform* placement = nullptr;
+    // 머티리얼이 지형 법선을 읽는다(기울기로 나누는 grass). 가장자리 정점의 법선은 이웃 component의
+    // 높이에서도 나오므로 이 component의 높이만으로는 바뀐 것을 모른다.
+    bool readsNormals = false;
 };
 
 // 입력의 생성 키다. 칠하지 않은 layer와 모두 0인 layer는 같다. 구멍은 weight가 아니라 구멍인

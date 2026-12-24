@@ -10,16 +10,17 @@ namespace rocks {
 
 namespace {
 
-// source의 배열을 allocator의 것으로 만든다. 배열을 옮기면 그 allocator까지 따라오므로 다르면
-// 복사한다.
+// 배열을 옮기면 그 allocator까지 따라온다. source의 것이 allocator가 아니면 복사해 둔다.
 template <typename T>
-Result<void> TakeInstanceArray(Allocator& allocator, Array<T>&& source, Array<T>& out) noexcept {
-    if (&source.GetAllocator() == &allocator) {
-        out = Move(source);
-        return Result<void>::Success();
-    }
+Result<void> CopyForeignArray(Allocator& allocator, const Array<T>& source,
+                              Array<T>& copy) noexcept {
+    return &source.GetAllocator() == &allocator ? Result<void>::Success()
+                                                : copy.TryAppend(source.View());
+}
 
-    return out.TryAppend(source.View());
+template <typename T>
+Array<T>&& OwnArray(Allocator& allocator, Array<T>& source, Array<T>& copy) noexcept {
+    return Move(&source.GetAllocator() == &allocator ? source : copy);
 }
 
 } // namespace
@@ -50,18 +51,19 @@ InstancedStaticMeshInstances::Assign(Array<InstancedStaticMeshInstanceData>&& in
         }
     }
 
-    Array<InstancedStaticMeshInstanceData> ownInstances(*allocator_);
-    if (auto taken = TakeInstanceArray(*allocator_, Move(instances), ownInstances); !taken) {
-        return taken;
+    // 실패할 수 있는 복사를 먼저 모두 한다: 실패하면 넘긴 배열도 그대로다.
+    Array<InstancedStaticMeshInstanceData> copiedInstances(*allocator_);
+    if (auto copied = CopyForeignArray(*allocator_, instances, copiedInstances); !copied) {
+        return copied;
     }
 
-    Array<float> ownCustomData(*allocator_);
-    if (auto taken = TakeInstanceArray(*allocator_, Move(customData), ownCustomData); !taken) {
-        return taken;
+    Array<float> copiedCustomData(*allocator_);
+    if (auto copied = CopyForeignArray(*allocator_, customData, copiedCustomData); !copied) {
+        return copied;
     }
 
-    instances_ = Move(ownInstances);
-    customData_ = Move(ownCustomData);
+    instances_ = OwnArray(*allocator_, instances, copiedInstances);
+    customData_ = OwnArray(*allocator_, customData, copiedCustomData);
     numCustomDataFloats_ = numCustomDataFloats;
     payload_ = SharedPtr<const render::RenderInstancePayload>();
     hasBounds_ = false;

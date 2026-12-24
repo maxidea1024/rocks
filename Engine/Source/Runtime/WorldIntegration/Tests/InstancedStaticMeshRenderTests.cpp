@@ -776,8 +776,10 @@ void FollowRandomEdits(uint64 seed, int32 startCount, uint32 packets) {
                             ism.CommitRenderChanges(true);
                         } else {
                             const bool sent = Send(fixture, ism, scene, update);
-                            wholeSent =
-                                wholeSent || (sent && update.all && !update.all->flags.IsEmpty());
+                            wholeSent = wholeSent ||
+                                        (sent && update.all && !update.all->occupied.IsEmpty() &&
+                                         static_cast<usize>(ism.GetInstanceCount()) <
+                                             update.all->transforms.Size());
                             same = same && SameAsComponent(scene, ism);
                         }
                     })

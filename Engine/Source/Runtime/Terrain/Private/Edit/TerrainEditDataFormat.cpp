@@ -4,12 +4,16 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Base/NumericLimits.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
+#include <Core/Error.h>
 #include <Core/Move.h>
 #include <Terrain/Edit/TerrainEditDataFormat.h>
 #include <Terrain/Grass/TerrainGrassMapFormat.h>
 #include <Terrain/TerrainSizing.h>
+
+#include "../TerrainLog.h"
 
 namespace rocks {
 
@@ -221,7 +225,10 @@ Result<void> WriteEditGrass(ByteWriter& writer, const TerrainStoredGrassMap& gra
     return writer.Status();
 }
 
-Result<void> ReadEditGrass(ByteReader& reader, TerrainStoredGrassMap& grass) noexcept {
+// 안의 grass map만 읽을 수 없으면 없음으로 읽고 알린다: 다시 만들 수 있는 값이 손으로 만든 높이와
+// weight를 막지 않는다. 바깥의 길이가 어긋난 것은 손상이다.
+Result<void> ReadEditGrass(ByteReader& reader, int32 componentSizeQuads,
+                           TerrainStoredGrassMap& grass) noexcept {
     const uint8 present = reader.ReadU8();
     if (reader.Failed() || present > 1) {
         return Result<void>::Failure(ErrorCode::CorruptData);
@@ -239,8 +246,17 @@ Result<void> ReadEditGrass(ByteReader& reader, TerrainStoredGrassMap& grass) noe
     }
 
     auto map = TerrainGrassMapFormat::TryRead(mapBytes);
-    if (!map) {
+    if (!map && map.Error() == ErrorCode::OutOfMemory) {
         return Result<void>::Failure(map.Error());
+    }
+
+    const bool usable = map && map.Value()->ComponentSizeQuads() == componentSizeQuads;
+    if (!usable) {
+        Log::Warning(terrain::LogTerrain,
+                     "The stored grass map of a terrain component could not be read and has to be "
+                     "built again: {Error}",
+                     ErrorCodeName(map ? ErrorCode::CorruptData : map.Error()));
+        return Result<void>::Success();
     }
 
     for (usize index = 0; index < ContentHash::Bytes; ++index) {
@@ -388,7 +404,7 @@ Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8
     }
 
     if (version >= EditGrassMapVersion) {
-        if (auto read = ReadEditGrass(reader, data.grass); !read) {
+        if (auto read = ReadEditGrass(reader, componentSizeQuads, data.grass); !read) {
             return ReadResult::Failure(read.Error());
         }
     }

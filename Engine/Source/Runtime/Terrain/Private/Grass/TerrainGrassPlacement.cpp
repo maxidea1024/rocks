@@ -313,8 +313,13 @@ Result<InstancedStaticMeshInstances> TerrainGrassPlacement::Place() const noexce
     const bool insideLayout = section.x >= 0 && section.y >= 0 &&
                               section.x < layout.sectionsPerSide &&
                               section.y < layout.sectionsPerSide;
-    if (!map || !insideLayout || !math::IsFinite(terrainScale.x) ||
-        !math::IsFinite(terrainScale.y) || !math::IsFinite(terrainScale.z)) {
+    if (!map || !insideLayout || !math::IsFinite(rules.placementJitter)) {
+        return PlaceResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 자리를 정수로 바꾸는 식이 넘치지 않게 component 전체의 크기로 본다.
+    const Vec3d extent = terrainScale * static_cast<double>(map->ComponentSizeQuads());
+    if (!math::IsFinite(extent.x) || !math::IsFinite(extent.y) || !math::IsFinite(extent.z)) {
         return PlaceResult::Failure(ErrorCode::InvalidArgument);
     }
 

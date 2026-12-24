@@ -70,6 +70,18 @@ bool HasGrassKeyWeight(Span<const uint8> weights) noexcept {
     return false;
 }
 
+// q와 −q는 같은 회전이다. 0이 아닌 첫 값이 양수가 되게 하는 부호다.
+double GrassKeyRotationSign(const Quatd& rotation) noexcept {
+    const double parts[] = {rotation.w, rotation.x, rotation.y, rotation.z};
+    for (const double part : parts) {
+        if (part != 0.0) {
+            return part < 0.0 ? -1.0 : 1.0;
+        }
+    }
+
+    return 1.0;
+}
+
 // 구멍인 칸의 번호를 차례로 넣는다. 구멍 layer가 없는 것과 구멍인 칸이 없는 것은 같다.
 void HashGrassKeyHoles(ContentHasher& hasher, const TerrainMergedData& merged,
                        int32 quads) noexcept {
@@ -95,7 +107,8 @@ Result<ContentHash> TerrainGrassMapKey(const TerrainGrassMapKeyInput& input) noe
     const TerrainComponentEditData& data = input.data;
     const usize vertices = data.VertexCount();
     if (!TerrainSizing::IsValidComponentSizeQuads(data.componentSizeQuads) ||
-        data.merged.heights.Size() != vertices) {
+        data.merged.heights.Size() != vertices || data.merged.normalX.Size() != vertices ||
+        data.merged.normalY.Size() != vertices) {
         return KeyResult::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -123,9 +136,14 @@ Result<ContentHash> TerrainGrassMapKey(const TerrainGrassMapKeyInput& input) noe
     HashGrassKeyValue(hasher, static_cast<uint64>(data.componentSizeQuads));
     hasher.Update(Span<const uint8>(input.material.bytes));
     HashGrassKeyHeights(hasher, data.merged.heights.View());
+    HashGrassKeyValue(hasher, input.readsNormals ? 1 : 0);
+    if (input.readsNormals) {
+        hasher.Update(data.merged.normalX.View());
+        hasher.Update(data.merged.normalY.View());
+    }
 
     // 묶음마다 앞에 수를 넣지 않고 끝에 마커를 둔다: 0인 layer를 세지 않으려면 끝에서야 수를
-    // 안다. layer는 32 byte GUID 값과 정해진 길이의 평면이라 마커와 섞이지 않는다.
+    // 안다. layer는 16 byte GUID 값과 정해진 길이의 평면이라 마커와 섞이지 않는다.
     uint64 layerCount = 0;
     Guid previous;
     for (const Guid& layer : layers) {
@@ -149,9 +167,8 @@ Result<ContentHash> TerrainGrassMapKey(const TerrainGrassMapKeyInput& input) noe
     HashGrassKeyHoles(hasher, data.merged, data.componentSizeQuads);
     HashGrassKeyValue(hasher, NumericLimits<uint64>::Max());
     if (input.placement != nullptr) {
-        // q와 −q는 같은 회전이라 부호를 맞춘다.
         const Transform& placement = *input.placement;
-        const double sign = placement.rotation.w < 0.0 ? -1.0 : 1.0;
+        const double sign = GrassKeyRotationSign(placement.rotation);
         const double parts[] = {
             placement.rotation.x * sign, placement.rotation.y * sign, placement.rotation.z * sign,
             placement.rotation.w * sign, placement.translation.x,     placement.translation.y,

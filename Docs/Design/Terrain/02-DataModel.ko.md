@@ -111,7 +111,7 @@ weight alpha 평면은 height alpha와 같은 `uint16`(상위 14 bit alpha·하�
 4. 이웃 가장자리: 있음 마커 `uint8`(bit i = 방향 i), 있는 방향마다 소스 지형 GUID(`high`·`low` `uint64`, 판 3부터 — 앞 판은 null로 읽는다)와 높이. 방향 순서는 (−1, −1)·(0, −1)·(+1, −1)·(−1, 0)·(+1, 0)·(−1, +1)·(0, +1)·(+1, +1)이고, 변 방향은 경계 바깥 한 줄 `uint16 × (CSQ + 1)`(x 또는 y 증가 순), 모서리 방향은 `uint16` 하나다.
 5. grass map(판 4부터 — 앞 판은 없음으로 읽는다): 있음 `uint8`(0이나 1), 있으면 생성 키 32 byte, byte 수 `uint32`, grass map byte(6.8.2절 `TerrainGrassMapFormat`).
 
-읽기 오류: 마커 다름·잘림·남는 byte·판 0·읽을 수 없는 grass map·null `layerGuid` 또는 null `layerInfo`·같은 `layerGuid` 두 번·같은 layer 안 또는 병합 결과 안 같은 `layerInfo` 두 번·알 수 없는 마커 bit·허용 밖 CSQ는 `CorruptData`, 판이 이 코드보다 새로우면 `Unsupported`다. 줄이 없는 방향의 소스 GUID는 null이어야 한다(`Validate`). 알 수 없는 남은 병합 마커도 `CorruptData`다. 다른 layer끼리 같은 `layerInfo`는 정상이다. 겹침 검사는 정렬로 해서 항목 수 n에 O(n log n)이다(손상된 bulk의 큰 n이 시간을 끌지 않게).
+읽기 오류: 마커 다름·잘림·남는 byte·판 0·null `layerGuid` 또는 null `layerInfo`·같은 `layerGuid` 두 번·같은 layer 안 또는 병합 결과 안 같은 `layerInfo` 두 번·알 수 없는 마커 bit·허용 밖 CSQ는 `CorruptData`, 판이 이 코드보다 새로우면 `Unsupported`다. 줄이 없는 방향의 소스 GUID는 null이어야 한다(`Validate`). 알 수 없는 남은 병합 마커도 `CorruptData`다. 안의 grass map만 읽을 수 없거나 크기가 다르면 없음으로 읽고 Warning을 남긴다: 다시 만들 수 있는 값이 손으로 만든 높이와 weight를 막지 않는다. 다른 layer끼리 같은 `layerInfo`는 정상이다. 겹침 검사는 정렬로 해서 항목 수 n에 O(n log n)이다(손상된 bulk의 큰 n이 시간을 끌지 않게).
 
 `TerrainComponent`의 리플렉션 필드(런타임에도 있음):
 

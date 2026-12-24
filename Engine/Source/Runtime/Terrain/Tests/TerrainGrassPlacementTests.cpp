@@ -75,6 +75,14 @@ Vec3d UpOf(const Transform& transform) noexcept {
     return transform.rotation.RotateVector(Vec3d(0.0, 0.0, 1.0));
 }
 
+// at이 placement.section의 네모 안인지다.
+bool InsideSection(const Vec3d& at, const TerrainGrassPlacement& placement) noexcept {
+    const double size = PlaceSize / placement.layout.sectionsPerSide;
+    const double x = at.x / size - placement.section.x;
+    const double y = at.y / size - placement.section.y;
+    return x >= 0.0 && x <= 1.0 && y >= 0.0 && y <= 1.0;
+}
+
 bool NearVector(const Vec3d& left, const Vec3d& right, double tolerance) noexcept {
     return (left - right).Length() <= tolerance;
 }
@@ -181,12 +189,33 @@ TEST(Terrain_GrassSectionsTileComponent) {
             REQUIRE(placed.Count() == side * side);
             for (const InstancedStaticMeshInstanceData& instance : placed.Instances()) {
                 const Vec3d& at = instance.transform.translation;
+                REQUIRE(InsideSection(at, placement));
                 const usize index = static_cast<usize>(at.x / cell) * static_cast<usize>(whole) +
                                     static_cast<usize>(at.y / cell);
                 REQUIRE(index < seen.Size());
                 CHECK(seen[index] == 0);
                 seen[index] = 1;
             }
+        }
+    }
+}
+
+// Halton 배치도 구역마다 제 자리에만 놓는다.
+TEST(Terrain_GrassHaltonSections) {
+    TerrainGrassPlacement placement;
+    GrassMapInput input(PlaceQuads);
+    REQUIRE(StartPlacement(placement, input));
+    placement.layout = TerrainGrassLayout::Make(Vec2d(PlaceSize, PlaceSize), 400.0f, 1024);
+    REQUIRE(placement.layout.sectionsPerSide == 4);
+    placement.rules.useGrid = false;
+    const IntVec2 sections[] = {IntVec2(0, 0), IntVec2(3, 1), IntVec2(1, 3), IntVec2(3, 3)};
+    for (const IntVec2& section : sections) {
+        placement.section = section;
+        placement.haltonStart += placement.layout.SectionCandidates();
+        const auto placed = PlaceNow(placement);
+        REQUIRE(placed.Count() == static_cast<int32>(placement.layout.SectionCandidates()));
+        for (const InstancedStaticMeshInstanceData& instance : placed.Instances()) {
+            REQUIRE(InsideSection(instance.transform.translation, placement));
         }
     }
 }
@@ -290,10 +319,14 @@ TEST(Terrain_GrassPaintingKeepsOthers) {
     }
 }
 
-// 기울어진 면: 높이는 면 위에 있고 위쪽 축은 법선이다. 음수 Z scale이어도 위를 본다.
+// 기울어진 면: 높이는 면 위에 있고 위쪽 축은 법선이다. 축마다 scale이 다르거나 음수여도 그렇다.
 TEST(Terrain_GrassFollowsSlope) {
     // 로컬 높이 = 0.5x + 0.25y(정점 번호)다. 부호 간격 1/128로 정확히 나타난다.
-    for (const double scaleZ : {PlaceScale, -PlaceScale}) {
+    const Vec3d scales[] = {
+        Vec3d(100.0, 100.0, 100.0),  Vec3d(100.0, 100.0, -100.0), Vec3d(200.0, 100.0, 50.0),
+        Vec3d(-100.0, 100.0, 100.0), Vec3d(100.0, -200.0, 100.0),
+    };
+    for (const Vec3d& scale : scales) {
         TerrainGrassPlacement placement;
         GrassMapInput input(PlaceQuads);
         REQUIRE(input.ok);
@@ -301,17 +334,17 @@ TEST(Terrain_GrassFollowsSlope) {
             return 0.5f * static_cast<float>(x) + 0.25f * static_cast<float>(y);
         });
         REQUIRE(StartPlacement(placement, input));
-        placement.terrainScale.z = scaleZ;
-        const double slope = scaleZ / PlaceScale;
-        const Vec3d normal =
-            Vec3d(-0.5 * slope, -0.25 * slope, 1.0).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
+        placement.terrainScale = scale;
+        const double slopeX = 0.5 * scale.z / scale.x;
+        const double slopeY = 0.25 * scale.z / scale.y;
+        const Vec3d normal = Vec3d(-slopeX, -slopeY, 1.0).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
         for (const bool triangleNormals : {true, false}) {
             placement.rules.alignToTriangleNormals = triangleNormals;
             const auto placed = PlaceNow(placement);
             REQUIRE(placed.Count() == static_cast<int32>(placement.layout.SectionCandidates()));
             for (const InstancedStaticMeshInstanceData& instance : placed.Instances()) {
                 const Vec3d& at = instance.transform.translation;
-                CHECK(math::Abs(at.z - (0.5 * at.x + 0.25 * at.y) * slope) < 1.0e-3);
+                CHECK(math::Abs(at.z - (slopeX * at.x + slopeY * at.y)) < 1.0e-3);
                 CHECK(NearVector(UpOf(instance.transform), normal, 1.0e-5));
             }
         }
@@ -321,6 +354,57 @@ TEST(Terrain_GrassFollowsSlope) {
         REQUIRE(upright.Count() > 0);
         CHECK(NearVector(UpOf(upright.Instances()[0].transform), Vec3d(0.0, 0.0, 1.0), 1.0e-9));
     }
+}
+
+// 굽은 면에서 매끈한 법선은 이웃 자리의 중심 차분이고, 가장자리에서는 한쪽 차분이다.
+TEST(Terrain_GrassSmoothNormalsFollowNeighbors) {
+    TerrainGrassPlacement placement;
+    GrassMapInput input(PlaceQuads);
+    REQUIRE(input.ok);
+    input.SetHeights([](int32 x, int32 y) noexcept {
+        const float along = static_cast<float>(x - 20);
+        return along * along * 0.03125f + static_cast<float>(x * y) * 0.0078125f;
+    });
+    REQUIRE(StartPlacement(placement, input));
+    placement.rules.placementJitter = 0.0f;
+    placement.rules.randomRotation = false;
+    placement.rules.alignToTriangleNormals = false;
+    const auto smooth = PlaceNow(placement);
+    placement.rules.alignToTriangleNormals = true;
+    const auto flat = PlaceNow(placement);
+    const int32 side = placement.layout.candidatesPerSide;
+    REQUIRE(side == PlaceQuads && smooth.Count() == side * side && flat.Count() == side * side);
+
+    // 결과는 공간 순서이므로 자리(열, 행)로 되돌린다.
+    const double cell = PlaceSize / side;
+    Array<Vec3d> points(TerrainAllocator());
+    REQUIRE(points.TryResize(static_cast<usize>(side * side)));
+    const auto at = [&points, side](int32 column, int32 row) noexcept -> Vec3d& {
+        return points[static_cast<usize>(column * side + row)];
+    };
+    for (const InstancedStaticMeshInstanceData& instance : smooth.Instances()) {
+        const Vec3d& where = instance.transform.translation;
+        at(static_cast<int32>(where.x / cell), static_cast<int32>(where.y / cell)) = where;
+    }
+
+    double widest = 0.0;
+    for (usize index = 0; index < smooth.Instances().Size(); ++index) {
+        const Transform& transform = smooth.Instances()[index].transform;
+        const int32 column = static_cast<int32>(transform.translation.x / cell);
+        const int32 row = static_cast<int32>(transform.translation.y / cell);
+        const Vec3d& left = at(math::Max(column - 1, 0), row);
+        const Vec3d& right = at(math::Min(column + 1, side - 1), row);
+        const Vec3d& low = at(column, math::Max(row - 1, 0));
+        const Vec3d& high = at(column, math::Min(row + 1, side - 1));
+        const Vec3d expected = Vec3d(-(right.z - left.z) / (right.x - left.x),
+                                     -(high.z - low.z) / (high.y - low.y), 1.0)
+                                   .NormalizedOr(Vec3d(0.0, 0.0, 1.0));
+        CHECK(NearVector(UpOf(transform), expected, 1.0e-5));
+        const Vec3d triangle = UpOf(flat.Instances()[index].transform);
+        widest = math::Max(widest, (triangle - expected).Length());
+    }
+
+    CHECK(widest > 0.01);
 }
 
 // 칸의 두 삼각형은 (0, 0)–(1, 1) 대각선으로 나뉜다: (1, 0) 정점만 높으면 아래 삼각형만 기운다.
@@ -557,7 +641,7 @@ TEST(Terrain_GrassKeepsNeighborsTogether) {
         const auto placed = PlaceNow(placement);
         REQUIRE(placed.Count() >= 4096);
         const Span<const InstancedStaticMeshInstanceData> instances = placed.Instances();
-        double total = 0.0;
+        double longest = 0.0;
         usize chunks = 0;
         for (usize start = 0; start + ChunkSize <= instances.Size(); start += ChunkSize) {
             Vec3d low = instances[start].transform.translation;
@@ -568,12 +652,16 @@ TEST(Terrain_GrassKeepsNeighborsTogether) {
                 high = Vec3d(math::Max(high.x, at.x), math::Max(high.y, at.y), 0.0);
             }
 
-            total += (high.x - low.x) * (high.y - low.y);
+            const double width = high.x - low.x;
+            const double depth = high.y - low.y;
+            CHECK(width * depth < PlaceSize * PlaceSize / 8.0);
+            longest += math::Max(width, depth);
             ++chunks;
         }
 
-        // 넓이의 평균이다: Morton 순서의 한두 묶음은 큰 경계를 걸칠 수 있다.
-        CHECK(total / static_cast<double>(chunks) < PlaceSize * PlaceSize / 16.0);
+        // 긴 변의 평균이다: Morton 순서의 몇 묶음은 큰 경계를 걸쳐 길다. 만든 순서 그대로면 격자는
+        // 0.9, Halton은 0.99이고 정렬하면 둘 다 0.18이다.
+        CHECK(longest / static_cast<double>(chunks) < PlaceSize * 0.3);
     }
 }
 
@@ -589,8 +677,13 @@ TEST(Terrain_GrassPlacementRefusesBadInput) {
     placement.section = IntVec2(0, 0);
     placement.terrainScale.z = platform::PlatformMath::QuietNaN<double>();
     CHECK(placement.Place().Error() == ErrorCode::InvalidArgument);
+    placement.terrainScale.z = 1.0e308;
+    CHECK(placement.Place().Error() == ErrorCode::InvalidArgument);
     placement.terrainScale.z = 0.0;
     CHECK(PlaceNow(placement).Count() > 0);
+    placement.rules.placementJitter = platform::PlatformMath::QuietNaN<float>();
+    CHECK(placement.Place().Error() == ErrorCode::InvalidArgument);
+    placement.rules.placementJitter = 1.0f;
     placement.terrainScale.x = 0.0;
     auto flat = placement.Place();
     REQUIRE(flat);

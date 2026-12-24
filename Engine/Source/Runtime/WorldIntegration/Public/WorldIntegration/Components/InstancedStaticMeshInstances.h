@@ -33,8 +33,8 @@ public:
 
     // 인스턴스와 custom data(인스턴스마다 numCustomDataFloats개를 이어 붙인 것)를 담는다. 앞에
     // 준비한 값은 버린다. 배열의 allocator가 이 객체의 것이면 옮겨 담고, 다르면 복사한다.
-    // 오류(바뀌지 않는다): 무효 변환, 음수 개수, 어긋난 길이, 비유한 custom data는
-    // InvalidArgument, 복사의 할당 실패는 OutOfMemory다.
+    // 오류(이 객체도 넘긴 배열도 바뀌지 않는다): 무효 변환, 음수 개수, 어긋난 길이, 비유한 custom
+    // data는 InvalidArgument, 복사의 할당 실패는 OutOfMemory다.
     Result<void> Assign(Array<InstancedStaticMeshInstanceData>&& instances,
                         Array<float>&& customData, int32 numCustomDataFloats) noexcept;
 

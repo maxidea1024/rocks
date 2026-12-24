@@ -14,6 +14,7 @@
 #include <TestSupport/Test.h>
 
 #include "TerrainGrassMapTestSupport.h"
+#include "TerrainWorldTestSupport.h"
 
 namespace rocks::test::terrain_grass_map_tests_file {
 
@@ -314,10 +315,11 @@ bool FillGrassEditData(TerrainComponentEditData& data) noexcept {
 }
 
 ContentHash GrassKeyOf(const TerrainComponentEditData& data, Span<const AssetId> layers,
-                       const Transform* placement = nullptr, uint8 material = 1) noexcept {
+                       const Transform* placement = nullptr, uint8 material = 1,
+                       bool readsNormals = false) noexcept {
     ContentHash materialHash;
     materialHash.bytes[0] = material;
-    TerrainGrassMapKeyInput input{data, materialHash, layers, placement};
+    TerrainGrassMapKeyInput input{data, materialHash, layers, placement, readsNormals};
     auto key = TerrainGrassMapKey(input);
     return key ? key.Value() : ContentHash{};
 }
@@ -384,15 +386,33 @@ TEST(Terrain_GrassMapStoredWithEditData) {
     REQUIRE(olderRead);
     CHECK(!olderRead.Value().grass.map);
 
-    // 잘렸거나 안의 map이 어긋난 bulk는 읽지 않는다.
+    // 잘린 bulk는 읽지 않는다.
     for (usize length = without.Size(); length < bytes.Size(); ++length) {
         auto cut = TerrainEditDataFormat::TryRead(Span<const uint8>(bytes.Data(), length));
         REQUIRE(!cut && cut.Error() == ErrorCode::CorruptData);
     }
 
-    // 있음 1 + 키 32 + 수 4 뒤가 map의 마커다.
-    bytes[without.Size() + ContentHash::Bytes + 4] = 'X';
-    CHECK(TerrainEditDataFormat::TryRead(bytes.View()).Error() == ErrorCode::CorruptData);
+    // 안의 map만 어긋났거나 다른 크기의 것이면 편집 소스는 읽고 grass map만 없음이 된다. 있음 1 +
+    // 키 32 + 수 4 뒤가 map의 마커다.
+    const usize mapStart = without.Size() + ContentHash::Bytes + 4;
+    TerrainTestLogs logs;
+    bytes[mapStart] = 'X';
+    auto damaged = TerrainEditDataFormat::TryRead(bytes.View());
+    REQUIRE(damaged);
+    CHECK(!damaged.Value().grass.map && damaged.Value().grass.key == ContentHash{});
+    CHECK(damaged.Value().merged.heights[5] == data.merged.heights[5]);
+    CHECK(logs.Warnings() == 1);
+
+    Array<uint8> otherMap(allocator);
+    REQUIRE(TerrainGrassMapFormat::TryWrite(*other.Value(), otherMap));
+    Array<uint8> resized(allocator);
+    REQUIRE(resized.TryAppend(Span<const uint8>(bytes.Data(), mapStart)));
+    REQUIRE(resized.TryAppend(otherMap.View()));
+    resized[mapStart - 4] = static_cast<uint8>(otherMap.Size());
+    resized[mapStart - 3] = static_cast<uint8>(otherMap.Size() >> 8);
+    auto mismatched = TerrainEditDataFormat::TryRead(resized.View());
+    REQUIRE(mismatched);
+    CHECK(!mismatched.Value().grass.map && logs.Warnings() == 2);
 }
 
 // 결과를 바꾸는 입력마다 키가 바뀌고, 바꾸지 않는 입력에는 그대로다.
@@ -412,9 +432,18 @@ TEST(Terrain_GrassMapKeyFollowsInputs) {
     CHECK(!(GrassKeyOf(data, rock) == base));
     CHECK(!(GrassKeyOf(data, both, nullptr, 2) == base));
 
-    // 법선은 배치도 머티리얼 입력도 아니다(높이에서 나온 값이다).
-    data.merged.normalX[3] = 9;
+    // 법선은 머티리얼이 읽을 때만 든다(가장자리의 법선은 이웃 component가 바꾼다).
+    const ContentHash withNormals = GrassKeyOf(data, both, nullptr, 1, true);
+    CHECK(!(withNormals == base));
+    data.merged.normalX[3] ^= 9;
     CHECK(GrassKeyOf(data, both) == base);
+    const ContentHash turnedX = GrassKeyOf(data, both, nullptr, 1, true);
+    CHECK(!(turnedX == withNormals));
+    data.merged.normalX[3] ^= 9;
+    data.merged.normalY[3] ^= 9;
+    CHECK(!(GrassKeyOf(data, both, nullptr, 1, true) == withNormals));
+    CHECK(!(GrassKeyOf(data, both, nullptr, 1, true) == turnedX));
+    data.merged.normalY[3] ^= 9;
 
     data.merged.heights[GrassMapVertices - 1] ^= 1;
     CHECK(!(GrassKeyOf(data, both) == base));
@@ -475,6 +504,13 @@ TEST(Terrain_GrassMapKeyFollowsPlacement) {
     negated.rotation = Quatd(-placement.rotation.x, -placement.rotation.y, -placement.rotation.z,
                              -placement.rotation.w);
     CHECK(GrassKeyOf(data, none, &negated) == placed);
+
+    // 반 바퀴는 w가 0이다.
+    Transform half = placement;
+    half.rotation = Quatd(0.0, 0.0, 1.0, 0.0);
+    Transform halfNegated = placement;
+    halfNegated.rotation = Quatd(0.0, 0.0, -1.0, 0.0);
+    CHECK(GrassKeyOf(data, none, &half) == GrassKeyOf(data, none, &halfNegated));
 
     Transform moved = placement;
     moved.translation.z += 1.0;
