@@ -5,7 +5,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/StreamingCellRecord.generated.h>
 #include <LevelAssetsEditor/LevelEditing.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <LevelAssetsEditor/LevelStreamingOwners.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
