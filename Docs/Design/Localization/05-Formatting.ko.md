@@ -9,7 +9,9 @@
 ```text
 message    := ( literal | argument )*
 argument   := '{' name '}'
-            | '{' name ',' 'number' [ ',' '::group-off' ] '}'
+            | '{' name ',' 'number' [ ',' ( '::group-off' | 'percent' ) ] '}'
+            | '{' name ',' 'date' [ ',' ( 'short' | 'medium' | 'long' | 'full' ) ] '}'
+            | '{' name ',' 'time' [ ',' ( 'short' | 'medium' ) ] '}'
             | '{' name ',' 'plural' ',' cases '}'
             | '{' name ',' 'selectordinal' ',' cases '}'
             | '{' name ',' 'select' ',' cases '}'
@@ -32,7 +34,7 @@ name       := [A-Z][A-Za-z0-9]*                      ; PascalCase, 64바이트 �
 - **구조 꺼내기(LZ3c2a)**: 번역문 항목 검사(7.9절)는 원문과 번역문의 구조를 비교한다. 검사 모드 파서는 처리기에 선택 hook 둘을 부른다 — 값 자리마다(`{Name}`·`number`·`josa`의 표기와 원문 위치), 선택 인자마다(종류와 case 배열 — selector·`=N`·본문 위치). 처리기가 hook을 정의하지 않으면 부르지 않는다(`if constexpr` — `Loc` 컴파일 때 검사와 intern의 비용·코드가 그대로). `TextPatternOutline`(공개, 문구 allocator)이 hook으로 인자(이름·사용)·값 자리·선택 인자와 selector·서식 밖 글자 수를 모은다. 보는 뷰는 읽은 문구를 빌린다.
 - 인자 이름은 PascalCase다. Sparks의 이름 있는 인자 라벨(PascalCase)과 같은 표기여서 원문의 `{Current}`와 스크립트의 `Current: hp`가 글자 그대로 맞는다(6.3절). C++도 같은 규칙이다.
 - `{N, number, ::group-off}`는 묶음 기호 없이 쓴다(연도, ID). ICU 숫자 skeleton 가운데 이것만 받는다.
-- 중첩은 `MaxTextFormatDepth`(8)까지다. `plural`의 `offset:`과 ICU의 `spellout`·`date`·`time`·`duration`은 받지 않는다(날짜·시각은 후속 — 11.3절).
+- 중첩은 `MaxTextFormatDepth`(8)까지다. `plural`의 `offset:`과 ICU의 `spellout`·`duration`, `date`·`time`의 skeleton(`::yMMMd`)과 `time`의 `long`·`full`(시간대 이름)은 받지 않는다(5.7절).
 - 코드 원문 문법은 `Loc`이 컴파일 때(4.5절), 에셋 원문은 입력할 때(위), 번역문은 들어오는 문(7.9절)이 검사한다. 이진 catalog에는 검사를 통과한 번역문만 있다. 개발 중 JSON5를 바로 읽을 때의 처리는 7.8절이다.
 
 ### 5.3 인자 형식과 값
@@ -43,6 +45,9 @@ name       := [A-Z][A-Za-z0-9]*                      ; PascalCase, 64바이트 �
 | `{Name}` | 숫자 | `{Name, number}`와 같음 |
 | `{Name, number}` | 숫자 | 언어별 숫자 표기(묶음 기호, 소수점) |
 | `{Name, number, ::group-off}` | 숫자 | 묶음 기호 없음 |
+| `{Name, number, percent}` | 숫자(비율 — 0.25) | 언어별 백분율(`25%`, 5.7절) |
+| `{Name, date, medium}`·`{Name, time, short}` | 날짜·시각 | 언어별 날짜·시각(5.7절) |
+| `{Name}` | 날짜·시각 | `{Name, date, short} {Name, time, short}`와 같음 |
 | `{Name, plural, ...}` | 숫자 | 언어의 기수 복수 범주로 고른 case. `=N`이 먼저 |
 | `{Name, selectordinal, ...}` | 숫자 | 언어의 서수 범주로 고른 case |
 | `{Name, select, ...}` | Text(Invariant) | 값 문자열과 같은 selector, 없으면 `other` |
@@ -87,7 +92,7 @@ name       := [A-Z][A-Za-z0-9]*                      ; PascalCase, 64바이트 �
 - 그래서 서버·도구·Sandbox 모두 같은 규칙으로 돈다(LR12).
 - LZ1–LZ3 동안(생성 표 전)은 영어 규칙만 손으로 쓴 임시 구현이다: 기수 one = 정수 1, 서수 one(n%10=1, n%100≠11)·two(n%10=2, n%100≠12)·few(n%10=3, n%100≠13)·other, 숫자는 `,` 묶음 3자리와 `.` 소수점. 다른 언어로 `SetCulture`하면 `Unsupported`다. LZ4가 이것을 생성 표로 바꾼다.
 - 넣는 언어 범위는 CLDR "modern" 범위 전부다(규칙 표는 작다 — 크기는 LZ4에서 재서 기록).
-- 대소문자 변환·정렬 비교·날짜는 이 표로 하지 않는다(후속 — 11.3절).
+- 대소문자 변환·정렬 비교는 이 표로 하지 않는다(후속 — 11.3절). 날짜·시각은 5.7절의 따로 생성한 표다.
 
 ```cpp
 // Localization 모듈
@@ -183,3 +188,43 @@ Result<String> ResolveText(const Text& text, const TextContextSnapshot& context,
   - **해석**: 숫자 인자 표기는 `Rules().FormatNumber`, `plural`은 `Cardinal`, `selectordinal`은 `Ordinal`이다(`TextNumber`의 소수 자리는 기본값 — 실수 최소 0·최대 3). `=N`은 범주보다 먼저이고, 보이는 값(같은 반올림 결과)이 음이 아닌 정수(소수부가 모두 0 — `-0` 포함)이고 uint64에 들 때만 맞는다(언어와 무관 — ICU의 `=N`이 n으로 비교하는 것과 같다). 숫자 표기는 결과 String에 붙이기 전에 한 번 임시 String에 쓰고, 그 byte를 출력 byte로 센다(한도는 전과 같다). NaN·무한대 기호는 CLDR 기호다(root·en은 `NaN`·`∞`로 전과 같다).
   - **경고**: TextService는 `SetCulture`로 게시한 문맥이 `UsesRootNumbers()`이면 그 culture 태그를 처음 게시할 때 한 번 Warning을 남긴다(`Culture {Culture} has no CLDR number data; numbers use the CLDR root format` — 같은 서비스에서 같은 태그를 다시 게시·다시 읽기해도 다시 남기지 않는다. 숫자 profile은 지역까지 본 사슬로 정하므로 태그마다다 — `mt`와 `mt-MT`는 각각 한 번). 번역 누락 진단과 따로 두어 원문 언어 변형(`en-Dsrt`)도 알린다.
   - **UE 비교**: UE는 culture마다 ICU 규칙을 쓰고, 실은 ICU 데이터(묶음 — English·EFIGS·All 등)에 없는 culture는 `GetCulture`가 기본 culture로 대신하지 않아(`EAllowDefaultCultureFallback::No` — `ICUInternationalization.cpp`) `FInternationalization::SetCurrentCulture`가 실패하고 앞 culture가 남는다. Rocks는 번역이 있는 언어는 게시하고 숫자만 root 표기로 두며 경고한다(번역·복수형을 막지 않는다 — 조용한 대체가 아니다).
+
+### 5.7 백분율과 날짜·시각
+
+**LZ8 구현 규칙**(2026-12-24). UE `FText::AsPercent`·`AsDate`·`AsTime`·`AsDateTime` 자리다. UE처럼 함수마다 이력 종류를 두지 않고 서식 자리로 쓴다(ICU MessageFormat 문법 — 번역 도구가 읽고, 번역자가 날짜와 시각의 순서와 사이 글자를 고칠 수 있다).
+
+```cpp
+constexpr TextLiteral DoneText = Loc("Example.Done", "{Fraction, number, percent}");
+constexpr TextLiteral SavedText = Loc("Example.Saved", "{When, date, medium} {When, time, short}");
+Text done = DoneText.Format({{"Fraction", 0.25}});            // en "25%", tr "%25", fr "25 %"
+Text saved = SavedText.Format({{"When", DateTime::UtcNow()}}); // en "Dec 24, 2026 7:17 PM"(지역 시각)
+```
+
+- **백분율** `{N, number, percent}`(LZ8a)
+  - 값은 비율이다: 100을 곱해 쓴다(ICU `percent` 스타일·UE `AsPercent`와 같다). ICU의 다른 꼴 `::percent`는 곱하지 않아 헷갈리므로 받지 않는다(`InvalidNumberStyle`).
+  - 소수 자리는 0이고 반올림한다(ICU 백분율 패턴·UE 기본). 곱셈은 double이고, 정수 인자는 넘치지 않으면 정수로 곱한다.
+  - 표기는 locale의 `percentFormats` standard 패턴이다: 기호 앞뒤 자리와 띄어쓰기(`%#,##0`·`#,##0 %`), 그 숫자 체계의 `percentSign`(방향 표지 포함), 패턴의 묶음 크기(bn은 숫자 3·2와 달리 3·3). 최소 묶음은 숫자와 같다. 음수 부호는 앞 기호보다 앞이다(`-%25`). NaN·무한대에도 기호를 붙인다. 반올림해 0이 된 음수는 `-0%`다(5.6절 `-0`과 같다).
+  - API: `CultureRules::FormatPercent(ratio, out)`.
+- **날짜·시각 값**(LZ8c): 서식 인자는 `DateTime`과 `TextWallClock`을 받는다.
+  - `DateTime`은 UTC다(Core 규칙 — 저장·비교는 UTC). 해석할 때 OS 지역 벽시계로 바꾼다(UE 기본과 같다). 그래서 서버가 보낸 이력도 보는 사람의 지역 시각으로 보인다.
+  - `TextWallClock{시각}`은 바꾸지 않고 쓴다(UE `GetInvariantTimeZone` — 이미 지역 시각인 값, 게임 안 달력).
+  - 지역 시각으로 바꾸지 못하면(OS 실패·범위 밖) UTC로 쓰고 시각 자리 뒤에 ` UTC`를 붙이며, 프로세스에서 한 번 Warning을 남긴다. 조용히 다른 시각을 보이지 않는다.
+  - 다시 풀기: 언어를 바꾸면 다시 쓴다. OS 시간대가 바뀐 것은 알리지 않는다(UE와 같다 — 다음 해석부터 맞다).
+- **날짜·시각 자리**: `date`는 `short`·`medium`·`long`·`full`, `time`은 `short`·`medium`이고 스타일이 없으면 `medium`이다(ICU 기본). 그 밖은 `InvalidDateTimeStyle` 오류다. `time`의 `long`·`full`은 시간대 이름이 필요해 받지 않는다.
+  - 인자 쓰임 `TextArgumentUse::DateTime`: 날짜·시각 값만 받는다. `number`·`plural`·`select` 자리와 섞으면 `ConflictingArgumentKinds`다. 코드 문구가 다른 값을 넘기면 지금처럼 계약 위반이다(4.6절).
+  - 번역·데이터 때문에 종류가 어긋나면 그 값의 `{Name}` 표기를 쓴다(숫자 자리에 온 날짜, 날짜 자리에 온 숫자·Text). `plural`·`select`는 `other`다.
+  - ICU의 날짜·시각 합침 패턴(`dateTimeFormats`)은 쓰지 않는다. 합치는 순서와 글자는 문구에 있다.
+- **데이터**(LZ8b): `cldr-dates-full/main/<locale>/ca-gregorian.json`(숫자와 같은 428 locale, 8,704,125 byte — 저장소에만 있다)과 `cldr-core/supplemental/dayPeriods.json`. 생성기가 `CldrDates.generated.h`를 만든다(정책 `cldr-tables`).
+  - 달력은 언제나 그레고리력이다. ICU·UE는 locale의 기본 달력(th 불기, fa 이란력)을 쓴다 — 다른 달력 데이터가 필요한 곳이 생기면 더한다(차이 기록). th의 `long`·`full`은 CLDR 그대로 기원 이름이 붙는다.
+  - 패턴 필드: `y`·`yy`·`M`·`MM`·`MMM`·`MMMM`·`d`·`dd`, 요일(`EEE`·`EEEE`·`cccc` — `full`에만), `G`, `H`·`HH`·`h`·`hh`, `m`·`mm`, `s`·`ss`, `a`, `B`와 `'` 인용. 그 밖의 필드나 자리는 생성 실패다. 요일 이름은 그 패턴의 필드가 가리키는 목록 하나만 싣는다.
+  - `B`(zh-Hant의 "晚上7:17")는 `dayPeriods.json`의 시간대 규칙을 시(0–23)마다의 이름 24칸으로 편다. 정각에만 쓰는 이름(자정·정오)은 쓰지 않는다(ICU는 0시 0분에 "午夜"을 쓴다 — 차이 기록).
+  - 숫자는 그 locale의 숫자 체계 숫자다(5.5절 profile). 묶음은 없다.
+  - 언어 찾기는 숫자 profile과 같은 부모 사슬이고, 없으면 root(`2026-12-24`·`19:17`)다. `CultureRules`가 색인 하나를 더 가진다.
+  - 표기는 CLDR 그대로다. en의 시각과 AM·PM 사이는 좁은 비분리 공백(U+202F)이다.
+  - API: `CultureRules::FormatDate(wall, style, out)`·`FormatTime(wall, style, out)`(벽시계 값 — 시간대를 바꾸지 않는다).
+- **조사**: josa는 그 인자를 마지막으로 넣은 표기의 끝소리를 본다. 백분율은 "퍼센트"(받침 없음 — `25%를`), 날짜·시각은 쓴 글자의 끝이다. 아직 넣지 않은 날짜·시각은 `{Name}` 표기로 본다. 숫자 표기 뒤는 지금과 같다(5.4절).
+- **이력**(4.9절 LZ7 표지에 더함): 9 UTC 시각, 10 벽시계 시각(각 i64 tick). 인자 자리에만 오고, `DateTime` 범위 밖이면 CorruptData다. 옛 빌드는 모르는 표지라 CorruptData로 거부한다.
+- **번역 파일과 도구**: `args` 선언에 `"date"`를 더한다(`"number"`·`"text"` 옆). 번역문 검사는 날짜 인자를 숫자·select 자리에 쓴 것과 그 반대를 `ArgumentKind`로 알린다. PO·CSV 내보내기의 인자 설명에도 나온다.
+- **Sparks**: 언어에 날짜·시각 값 타입이 없어 `date`·`time` 자리가 있는 `Loc`은 인자를 채울 수 없다(컴파일 오류 S0431과 실행 쪽 검사). 백분율은 숫자라 그대로 쓴다.
+- **쓰는 곳**(LZ8d): 진행 창과 오디오 인스펙터의 백분율(원문의 `%` 글자를 없앤다), 최근 프로젝트와 자동 저장 복원 창의 시각(셸 문구 `Shell.TimeFormat` 하나 — `MakeShellTimeText`, 숫자를 직접 이어 붙이던 코드를 지운다). 진행 창은 끝나기 전에 100%가 보이지 않게 정수 백분율로 내린 비율을 넘긴다(UE와 같다).
+- **하지 않는 것**(쓰는 곳이 생기면 — 11.3절): 통화, 기간(`TimeSpan`), 시간대 이름, 날짜 skeleton.

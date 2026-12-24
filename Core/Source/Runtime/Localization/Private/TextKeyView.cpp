@@ -101,6 +101,7 @@ private:
         case TextKind::Invariant:
         case TextKind::Integer:
         case TextKind::Number:
+        case TextKind::DateTime:
             return Result<void>::Success();
         }
 

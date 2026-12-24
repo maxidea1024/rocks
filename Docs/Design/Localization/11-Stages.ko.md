@@ -13,6 +13,7 @@
 | LZ5 | 에셋·쿠킹: 메타데이터 Text(6.2절), 에셋 Text id 규칙(6.4절)과 인스펙터 Text 편집기, 이진 catalog와 쿠킹(7.6절), 언어별 에셋 판(6.5절), 에디터 미리보기 언어(8.4절) | 10.3절 메타데이터·에셋·쿠킹 행, 쿠킹 결정성, Tryout 미리보기 언어 확인 |
 | LZ6 | Sparks: `Loc` 꼴 변경과 컴파일 때 인자 대조(6.3절), 스크립트 수집 | Sparks 규칙별 양성·음성·golden |
 | LZ7 | 조합 이력(Format·Integer)의 저장·전송 형태(4.9절 "LZ7 구현 규칙"): LZ7a Localization `TextHistory.h`(쓰기·검사·읽기), LZ7b wire Text 형태 4 `Composed`와 리플렉션 codec(저장·세이브 게임이 씀 — 복제는 wire 형태만 함께 쓰고 받은 값은 LZ7c로 읽음), LZ7c 받은 문구 읽기 `ReceivedText.h`(빠진 키를 알리지 않음 — 네트워킹 NW5가 씀) | 10장 조합 이력 두 행 |
+| LZ8 | 백분율과 날짜·시각 서식(5.7절 "LZ8 구현 규칙"): LZ8a `{N, number, percent}`와 숫자 profile의 백분율 칸, LZ8b CLDR dates vendoring·`CldrDates.generated.h`·`FormatDate`·`FormatTime`, LZ8c `DateTime`·`TextWallClock` 인자와 `date`·`time` 자리·이력 표지 9·10·`args`의 `"date"`, LZ8d 쓰는 곳(진행 창·오디오 인스펙터·최근 프로젝트·자동 저장 복원) | 10장 백분율·날짜·시각 두 행 |
 
 LZ1b 측정(2026-12-04, Release, `Programs/TextBench`): intern한 리터럴 변환 약 10 ns·할당 0, 600개를 돌아가며 약 12 ns, 처음 보는 리터럴의 첫 변환 약 0.9 µs(리터럴마다 한 번), `Text::FromValue` 약 100 ns·할당 2, `Loc(...).Format({{"Count", n}})` 약 185 ns·할당 5, 그 해석까지 약 315 ns·할당 7, 보통 노드 `Clone` 약 35 ns. 컴파일 시간은 4.5절(`Loc` 1만 개 0.55초, 기준 0.14초).
 
@@ -205,7 +206,7 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 
 ### 11.3 후속(이 설계의 단계 밖)
 
-- 날짜·시각·기간·통화·백분율 서식(ICU `date`·`time` 인자, UE `AsDate`·`AsCurrency`)
+- 통화·기간 서식, 시간대 이름, 날짜 skeleton(UE `AsCurrency`·`AsTimespan` — 백분율과 날짜·시각은 LZ8에서 함)
 - 언어와 지역 서식을 따로 고르기(UE `SetCurrentLocale`)
 - 에셋 그룹별 언어(UE `SetCurrentAssetGroupCulture` — 예: 음성만 영어)
 - 대소문자 바꾸기·정렬 비교(UE `FText::ToUpper`·`CompareTo`)

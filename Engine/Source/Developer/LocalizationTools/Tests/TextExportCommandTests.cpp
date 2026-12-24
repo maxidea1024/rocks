@@ -15,6 +15,30 @@ using namespace rocks::texttooltest;
 using namespace rocks::textchecktest;
 using namespace rocks::textexporttest;
 
+// 날짜 인자의 형식은 PO·CSV의 인자 설명에 "date"로 나온다.
+TEST(TextExport_DateArgumentsAreDescribed) {
+    CommandScratch scratch;
+    const String root = RootArgument(scratch);
+    scratch.MakeFolder("Engine/Content/Localization/ko");
+    scratch.Write("Core/Source/Runtime/Alpha/Alpha.Build.cs", "// rules\n");
+    scratch.Write(
+        "Core/Source/Runtime/Alpha/Private/Alpha.cpp",
+        "auto a = Loc(\"Alpha.Saved\", \"Saved {When, date} {Ratio, number, percent}\");\n");
+    Sync(root);
+
+    const String po = RootArgument(scratch, "--out=", "ko.po");
+    const StringView poArgs[] = {root.View(), "--culture=ko", po.View(), ExportDate};
+    CapturedOutput captured;
+    CHECK(RunExport(Span<const StringView>(poArgs), captured) == TextExportCommandSuccess);
+    CHECK(scratch.Read("ko.po").View().Contains("#. arg Ratio: number\n#. arg When: date\n"));
+
+    const String csv = RootArgument(scratch, "--out=", "ko.csv");
+    const StringView csvArgs[] = {root.View(), "--culture=ko", csv.View(), ExportDate,
+                                  "--format=csv"};
+    CHECK(RunExport(Span<const StringView>(csvArgs), captured) == TextExportCommandSuccess);
+    CHECK(scratch.Read("ko.csv").View().Contains("\"Ratio: number\nWhen: date\""));
+}
+
 // PO 전체와 기록: 상태 일곱, 항목 차례(메모·인자·한도·상태·발견·보조 지문·쓰인 자리·fuzzy·이전
 // 원문), 이스케이프·여러 줄, 쓰인 자리 최대 5개(같은 자리 한 번, 공백 경로는 `#. used:`).
 TEST(TextExport_PoAndRecordGolden) {
