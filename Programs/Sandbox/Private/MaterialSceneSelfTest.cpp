@@ -31,6 +31,7 @@
 #include "MaterialSceneSupply.h"
 #include "MaterialSceneShadowCache.h"
 #include "MaterialSceneSkyTimeSlice.h"
+#include "MaterialSceneVolumeLightmap.h"
 #include "MaterialSceneVoxelRelight.h"
 #include "MaterialSceneViewModes.h"
 #include "MaterialSceneViewportTarget.h"
@@ -13285,6 +13286,240 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     }
 
     for (const render::RenderHandle handle : cubes) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
+}
+
+// 장면 VL(볼륨 라이트맵 정책 — 30.6.10절 RS7e4c, MaterialSceneVolumeLightmap.h)을 그리고 대조한다.
+constexpr render::RenderSceneId VolumeLightmapSceneId{80, 1, 0};
+
+void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
+                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                            render::ShaderSet& projectShaders,
+                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                            const MaterialMesh& cube, render::RenderPath path, const Vec3d& origin,
+                            Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    bool complete = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                    gpu.InstallMaterialContext(handles).IsOk();
+    Check(complete, "the scene VL renderer opens with its material context");
+    renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId material = MaterialIdOf(TestMaterial::LitConstant);
+
+    // 라이트맵 판의 atlas다(계수와 정적 그림자).
+    constexpr usize LightmapTextureCount = 2;
+    render::RenderHandle textures[LightmapTextureCount];
+    Array<Color> texels[LightmapTextureCount] = {Array<Color>(allocator), Array<Color>(allocator)};
+    complete =
+        complete && FillLightmapSceneTexels(texels[0]) && FillLightmapSceneShadowTexels(texels[1]);
+    for (usize index = 0; complete && index < LightmapTextureCount; ++index) {
+        auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
+        textures[index] = reserved ? reserved.Value() : render::RenderHandle{};
+        complete =
+            !textures[index].IsNull() &&
+            BindLightmapSceneAtlas(device, allocator, handles, textures[index], texels[index]);
+    }
+
+    render::RenderLightmapAtlasAdd atlas;
+    atlas.id = render::RenderLightmapAtlasId{SlotHandle{0, 1}};
+    atlas.desc.coefficients = render::RenderTextureRef{textures[0].slot};
+    atlas.desc.staticShadow = render::RenderTextureRef{textures[1].slot};
+
+    // 판 셋과 화면 밖의 막는 상자다.
+    constexpr uint32 InstanceCount = VolumeLightmapScenePlateCount + 1;
+    render::RenderInstanceAdd instances[InstanceCount];
+    for (uint32 index = 0; index < InstanceCount; ++index) {
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld = index < VolumeLightmapScenePlateCount
+                                         ? VolumeLightmapScenePlateTransform(
+                                               static_cast<VolumeLightmapScenePlate>(index), origin)
+                                         : VolumeLightmapSceneBlocker(origin);
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+    }
+
+    render::RenderInstanceAdd& marked =
+        instances[static_cast<uint32>(VolumeLightmapScenePlate::SingleSample)];
+    marked.desc.flags |= render::RenderInstanceSingleSampleStationaryShadow;
+    render::RenderInstanceAdd& lightmapped =
+        instances[static_cast<uint32>(VolumeLightmapScenePlate::Lightmapped)];
+    lightmapped.desc.staticLighting = LightmapSceneLighting(1);
+    lightmapped.desc.staticLighting.atlas = atlas.id;
+    instances[VolumeLightmapScenePlateCount].desc.flags |= render::RenderInstanceCastShadow |
+                                                           render::RenderInstanceCastsStaticShadow |
+                                                           render::RenderInstanceBakedOccluder;
+    const render::RenderInstanceId unmarkedOnlyRemoves[] = {marked.id, lightmapped.id};
+
+    VolumeLightmapSceneVolume base(allocator);
+    VolumeLightmapSceneVolume part(allocator);
+    complete = complete && base.Build(origin, false) && part.Build(origin, true);
+    Check(complete, "scene VL creates its lightmap atlas and volume data");
+    const render::RenderVolumeLightmapAdd baseAdd{render::RenderVolumeLightmapId{SlotHandle{0, 1}},
+                                                  base.Desc()};
+    const render::RenderVolumeLightmapAdd partAdd{render::RenderVolumeLightmapId{SlotHandle{1, 1}},
+                                                  part.Desc()};
+    const render::ViewDesc view = MakeVolumeLightmapSceneView(path, origin);
+    const render::RenderLightId lightId{SlotHandle{0, 1}};
+    const render::RenderLightAdd lightAdd{
+        lightId, VolumeLightmapSceneLight(VolumeLightmapSceneFrame::Off, origin)};
+    Array<Array<uint8>> images(allocator);
+    bool readsMasks = false;
+    for (uint32 step = 0; complete && step < VolumeLightmapSceneFrameCount; ++step) {
+        const VolumeLightmapSceneFrame sceneFrame = static_cast<VolumeLightmapSceneFrame>(step);
+        const render::RenderLightUpdate lightUpdate{lightId,
+                                                    VolumeLightmapSceneLight(sceneFrame, origin)};
+        const uint64 frame = FirstFrame + 1 + step;
+        render::RenderVolumeLightmapUse use;
+        render::RendererFramePacket packet;
+        packet.scene = VolumeLightmapSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (sceneFrame == VolumeLightmapSceneFrame::Off) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.lightmapAtlasAdds =
+                Span<const render::RenderLightmapAtlasAdd>(&atlas, 1);
+            packet.changes.adds = instances;
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&lightAdd, 1);
+            packet.changes.volumeLightmapAdds =
+                Span<const render::RenderVolumeLightmapAdd>(&baseAdd, 1);
+        } else {
+            packet.changes.lightUpdates = Span<const render::RenderLightUpdate>(&lightUpdate, 1);
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = VolumeLightmapSceneSky(sceneFrame);
+        }
+
+        const auto useVolume = [&packet, &use](render::RenderVolumeLightmapId id,
+                                               bool used) noexcept {
+            use = render::RenderVolumeLightmapUse{id, used};
+            packet.changes.volumeLightmapUses =
+                Span<const render::RenderVolumeLightmapUse>(&use, 1);
+        };
+        switch (sceneFrame) {
+        case VolumeLightmapSceneFrame::On:
+            // 바탕은 앞 프레임에 준비됐다. 조각은 바탕이 준비된 뒤에만 넣는다.
+            useVolume(baseAdd.id, true);
+            packet.changes.volumeLightmapAdds =
+                Span<const render::RenderVolumeLightmapAdd>(&partAdd, 1);
+            break;
+        case VolumeLightmapSceneFrame::PartOn:
+            useVolume(partAdd.id, true);
+            break;
+        case VolumeLightmapSceneFrame::PartOff:
+            useVolume(partAdd.id, false);
+            break;
+        case VolumeLightmapSceneFrame::UnmarkedOnly:
+            packet.changes.removes = unmarkedOnlyRemoves;
+            break;
+        case VolumeLightmapSceneFrame::Disabled:
+            useVolume(baseAdd.id, false);
+            break;
+        default:
+            break;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, VolumeLightmapSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, VolumeLightmapSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1;
+            Check(ok, "scene VL applies, uploads and adds the scene passes");
+            if (sceneFrame == VolumeLightmapSceneFrame::SunMasked) {
+                readsMasks = ok && renderer.Views()[0].readsStaticShadows;
+            }
+
+            if (ok) {
+                auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene VL scene color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene VL graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            gpu.FinishVolumeLightmaps(executed.IsOk(), frameRetired);
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene VL frame");
+        if (ok && step <= static_cast<uint32>(VolumeLightmapSceneFrame::On)) {
+            ok = step == 0 ? base.IsReady() : part.IsReady();
+            Check(ok, "scene VL uploads its volume lightmap in one frame");
+        }
+
+        if (ok) {
+            const usize bytes = static_cast<usize>(SpecifiedCaptureSceneSize.x) *
+                                static_cast<usize>(SpecifiedCaptureSceneSize.y) * 8;
+            Array<uint8> pixels(allocator);
+            ok = ReadExported(device, handles, exported, bytes, pixels) &&
+                 images.TryPushBack(Move(pixels)).IsOk();
+            Check(ok, "scene VL scene color reads back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        complete = ok;
+    }
+
+    if (complete) {
+        printf("    scene VL %s at (%.0f, %.0f, %.0f)\n",
+               path == render::RenderPath::Deferred ? "Deferred" : "Forward+", origin.x, origin.y,
+               origin.z);
+        CheckVolumeLightmapScene(images, base, part, origin, readsMasks, &Check);
+    }
+
+    for (const render::RenderHandle handle : textures) {
         RetireHandle(device, handles, handle, removals);
     }
 
@@ -27513,6 +27748,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube,
                                      lightmapPath, removals);
+                }
+
+                // 장면 VL(볼륨 라이트맵 — 30.6.10절 RS7e4c): 같은 두 렌더 경로를 원점과 먼 자리에서
+                // 그린다. 먼 자리의 좌표는 float의 한 칸이 화소보다 큰 크기다.
+                const Vec3d volumeOrigins[] = {Vec3d(0.0, 0.0, 0.0), Vec3d(1.0e6, -5.0e5, 2.0e5)};
+                for (const render::RenderPath volumePath : skyPaths) {
+                    for (const Vec3d& volumeOrigin : volumeOrigins) {
+                        RunVolumeLightmapScene(device, allocator, handles, *resources.Shaders(),
+                                               *resources.ProjectShaders(),
+                                               cooked.Host().SharedConstantSlots(), content, cube,
+                                               volumePath, volumeOrigin, removals);
+                    }
                 }
 
                 // 장면 VR(원점이 아닌 view 사각형 — 53.12절 FU12): 두 렌더 경로를 같이 그린다.

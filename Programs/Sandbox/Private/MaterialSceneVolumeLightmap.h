@@ -1,0 +1,125 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderVolumeLightmapDesc.h>
+#include <RenderData/ViewDesc.h>
+#include <StaticLighting/Volume/VolumeLightmapView.h>
+
+#include "MaterialSceneDecals.h"
+
+// 장면 VL(볼륨 라이트맵 정책 — Docs/Design/Renderer 30.6.10절 RS7e4c)이다. 카메라가 볼륨 안의 판
+// 셋(M_LitConstant)을 본다. 왼쪽 위는 표지 없는 물체, 오른쪽 위는 볼륨에서 한 점 그림자를 읽는
+// 물체, 왼쪽 아래는 라이트맵을 가진 물체다. 볼륨 값은 위치에 선형이라 벽돌이나 층을 잘못 읽으면
+// 드러나고, 화소마다 CPU 조회(StaticLighting/Volume/SampleVolumeLightmap.h)와 대조한다.
+//
+// 태양은 대조하지 않는 프레임에서 직접광을 구운 표시를 달아 아무것도 더하지 않는다. 화면 밖의 구운
+// 상자는 spot이 오른쪽 위 판에 닿지 못하게 막는다.
+namespace sandbox {
+
+enum class VolumeLightmapSceneFrame : rocks::uint8 {
+    // 바탕을 올렸지만 켜지 않았다.
+    Off,
+    // 바탕을 켜고 조각을 올린다.
+    On,
+    // 조각을 켠다.
+    PartOn,
+    // 조각을 끈다.
+    PartOff,
+    // 확산이 구워진 하늘이다. 나머지 하늘 프레임의 기준이다.
+    SkyBaked,
+    // 모든 화소에 가림 없이 더하는 하늘이다.
+    SkyDynamic,
+    // 저품질·고품질 라이트맵의 Stationary 하늘이다. 볼륨 화소는 둘 다 가림을 곱해 더한다.
+    SkyLowQuality,
+    SkyHighQuality,
+    // 가려지지 않은 태양이다.
+    SunFull,
+    // 채널 0을 받은 Stationary 태양이다.
+    SunMasked,
+    // 채널 1을 받은 Stationary 태양이다. 볼륨에는 채널 0의 가림만 있다.
+    SunOtherChannel,
+    // 그림자 없는 spot과 구운 상자에 막힌 Stationary spot이다.
+    SpotFull,
+    SpotBlocked,
+    // 표지 없는 판만 남고 SunMasked의 태양이 있다.
+    UnmarkedOnly,
+    // 바탕을 끈다.
+    Disabled,
+    Count
+};
+
+inline constexpr rocks::uint32 VolumeLightmapSceneFrameCount =
+    static_cast<rocks::uint32>(VolumeLightmapSceneFrame::Count);
+
+enum class VolumeLightmapScenePlate : rocks::uint8 {
+    Unmarked,
+    SingleSample,
+    Lightmapped,
+    Count
+};
+
+inline constexpr rocks::uint32 VolumeLightmapScenePlateCount =
+    static_cast<rocks::uint32>(VolumeLightmapScenePlate::Count);
+
+// 장면의 바탕이나 조각이다. 값은 볼륨 안 위치에 선형이고 바탕과 조각이 서로 다르다.
+//
+// 사용 예:
+//   VolumeLightmapSceneVolume base(allocator);
+//   if (base.Build(origin, false)) { changes = {id, base.Desc()}; }
+class VolumeLightmapSceneVolume {
+public:
+    explicit VolumeLightmapSceneVolume(rocks::Allocator& allocator) noexcept;
+
+    // origin은 카메라 자리다. 할당에 실패하면 거짓이다.
+    bool Build(const rocks::Vec3d& origin, bool isPart) noexcept;
+    // 상태는 이 객체에 게시된다. 이 객체보다 오래 쓰지 않는다.
+    rocks::render::RenderVolumeLightmapDesc Desc() noexcept;
+    // CPU 조회의 입력이다. 조각은 Covers인 자리에서만 뜻이 있다.
+    rocks::VolumeLightmapView View() const noexcept;
+    // position(cm)의 칸을 이 볼륨의 벽돌이 덮는가다.
+    bool Covers(const rocks::Vec3d& position) const noexcept;
+
+    bool IsReady() const noexcept {
+        return status_.State() == rocks::render::RenderVolumeLightmapState::Ready;
+    }
+
+private:
+    bool AppendBrick(const rocks::IntVec3& firstCell, rocks::int32 cellCount,
+                     rocks::uint32 brick) noexcept;
+
+    rocks::Vec3d origin_;
+    bool isPart_ = false;
+    rocks::IntVec3 atlas_;
+    rocks::Array<rocks::uint8> indirection_;
+    rocks::Array<rocks::IntVec3> positions_;
+    rocks::Array<rocks::uint8> ambient_;
+    // 색 층 일곱을 이어 붙인 byte다.
+    rocks::Array<rocks::uint8> colors_;
+    rocks::Array<rocks::uint8> shadowing_;
+    rocks::render::RenderVolumeLightmapStatus status_;
+};
+
+rocks::render::ViewDesc MakeVolumeLightmapSceneView(rocks::render::RenderPath path,
+                                                    const rocks::Vec3d& origin) noexcept;
+// 판과 막는 상자(cube 메시)다.
+rocks::Mat4d VolumeLightmapScenePlateTransform(VolumeLightmapScenePlate plate,
+                                               const rocks::Vec3d& origin) noexcept;
+rocks::Mat4d VolumeLightmapSceneBlocker(const rocks::Vec3d& origin) noexcept;
+rocks::render::RenderLightDesc VolumeLightmapSceneLight(VolumeLightmapSceneFrame frame,
+                                                        const rocks::Vec3d& origin) noexcept;
+// 하늘 프레임이 아니면 sky light가 없다.
+rocks::render::RenderSkyLightDesc VolumeLightmapSceneSky(VolumeLightmapSceneFrame frame) noexcept;
+
+// frames는 프레임마다의 장면 색(RGBA16F, SpecifiedCaptureSceneSize)이다. readsMasks는 그 view가
+// 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows).
+void CheckVolumeLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& frames,
+                              const VolumeLightmapSceneVolume& base,
+                              const VolumeLightmapSceneVolume& part, const rocks::Vec3d& origin,
+                              bool readsMasks, DecalCheck check) noexcept;
+
+} // namespace sandbox
