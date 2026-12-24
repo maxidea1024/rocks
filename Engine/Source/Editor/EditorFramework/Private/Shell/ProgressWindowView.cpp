@@ -20,9 +20,10 @@ namespace rocks::editor {
 
 namespace {
 
-// "{Percent}%" 서식이다(UE SSlowTaskWidget GetPercentageText — 백분율 기호 자리는 언어마다 다르다).
+// 끝낸 비율이다(UE SSlowTaskWidget GetPercentageText).
 constexpr TextLiteral ProgressPercentFormatText =
-    Loc("Shell.Progress.PercentFormat", "{Percent}%", {.note = "Percent of a task done."});
+    Loc("Shell.Progress.PercentFormat", "{Fraction, number, percent}",
+        {.note = "Part of a task done, for example 25%."});
 // 주 글·백분율 글자 크기다(UE NormalFont 14 — UE는 넘치면 9까지 줄이고, Rocks는 말줄임과 툴팁).
 constexpr float ProgressWindowMainFontSize = 14.0f;
 // UE SSlowTaskWidget 간격: 주 글과 백분율 사이 5, 주 글 아래 5, 보조 위 8 + 16, 보조 글 아래 4,
@@ -33,8 +34,8 @@ constexpr float ProgressWindowSecondaryGap = 24.0f;
 constexpr float ProgressWindowSecondaryMessageGap = 4.0f;
 constexpr float ProgressWindowCancelGap = 7.0f;
 constexpr float ProgressWindowItemGap = 24.0f;
-// 비율을 백분율 정수로 바꾸는 배수다.
-constexpr float PercentScale = 100.0f;
+// 백분율 정수로 내릴 때 쓰는 배수다.
+constexpr double PercentScale = 100.0;
 
 ui::FontStyle MainFont() noexcept {
     return ui::FontStyle{
@@ -333,9 +334,11 @@ void ProgressWindowView::Refresh(ItemParts& parts, const ProgressWindowItem& ite
     const bool showPercent = !item.marquee;
     parts.percent->SetVisibility(showPercent ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     if (showPercent) {
+        // 끝나기 전에 반올림으로 100%가 보이지 않게 정수 백분율로 내린다(UE와 같다).
         const int32 percent = static_cast<int32>(item.fraction * PercentScale);
         BindItemText(*parts.percent, shaper_,
-                     ProgressPercentFormatText.Format({{"Percent", percent}}), MainFont());
+                     ProgressPercentFormatText.Format({{"Fraction", percent / PercentScale}}),
+                     MainFont());
     }
 
     parts.secondary->SetVisibility(item.hasSecondary ? ui::Visibility::Visible

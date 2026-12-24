@@ -202,6 +202,25 @@ TEST(TranslatedText_ArgumentKinds) {
     REQUIRE(checker.Check(named, "{Name, number}", ko, false));
     CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 1);
 
+    // 날짜·시각 인자는 date·time 자리에만 쓴다({Name}·josa는 제약 없음).
+    const TextArgumentDeclaration date[] = {{"When", TextArgumentKind::Date}};
+    const TranslatedTextSource saved{"Saved {When}", Span<const TextArgumentDeclaration>(date), 0};
+    REQUIRE(checker.Check(saved, "{When, date, full} {When, time, short}{When, josa, 에} {When}",
+                          ko, false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 0);
+    REQUIRE(checker.Check(saved, "{When, number, percent}", ko, false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::ArgumentKind, "date argument 'When'"));
+    REQUIRE(checker.Check(saved, "{When, select, other {x}}", ko, false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 1);
+    REQUIRE(checker.Check(counted, "{Count, date}", ko, false));
+    CHECK(MessageHas(checker, TranslatedTextIssue::ArgumentKind,
+                     "number argument 'Count' as a date or time"));
+    REQUIRE(checker.Check(counted, "{Count, number, percent}", ko, false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 0);
+    CheckKo(checker, "On {When, date}", "{When, number}");
+    CHECK(MessageHas(checker, TranslatedTextIssue::ArgumentKind, "date argument 'When'"));
+
     // 선언이 없으면 원문 서식의 사용이다(Any는 제약 없음).
     CheckKo(checker, "{Count, plural, one {# file} other {# files}}",
             "{Count, select, other {파일}}");
