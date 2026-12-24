@@ -13,12 +13,13 @@ UE 근거: `DrawDebugHelpers.cpp:743–778`(함수), `HUD.cpp:683–905`(목록�
 | 단계 | 내용 | 모듈 |
 |---|---|---|
 | DT1 | 글자 목록(`DebugTextSubsystem`), `DrawDebugString`·`FlushDebugStrings`, 상한 CVar | World |
-| DT2 | 목록을 화면에 그리는 Element와 게임 화면 연결 | UiWorld |
+| DT2a | 목록을 화면에 그리는 Element(`DebugTextLayer`) | UiWorld |
+| DT2b | 게임 화면 연결 | UiWorld |
 | DT3 | 그릴 때마다 채우는 공급자와 화면 줄 | World |
 
 World는 글자와 자리만 안다. 글꼴, 투영, 화면은 UiWorld가 맡는다. 렌더러는 바뀌지 않는다. 편집 화면은 같은 Element를 Strata가 자기 viewport 위에 올려 쓴다.
 
-DT2는 UI의 UH6(플레이어 시점 `WorldWidgetPlayerView`) 뒤에 한다. DT3은 DT2를 기다리지 않는다.
+DT2b는 UI의 UH6(플레이어 시점 `WorldWidgetPlayerView`) 뒤에 한다. DT2a와 DT3은 기다리지 않는다.
 
 ### 45.2 목록(DT1)
 
@@ -48,8 +49,16 @@ DT2는 UI의 UH6(플레이어 시점 `WorldWidgetPlayerView`) 뒤에 한다. DT3
 `UiWorld/DebugTextLayer.h`의 Element 하나다.
 
 - 입력은 글자 목록과 시점 하나다. 게임 화면을 모르므로 편집 화면도 그대로 쓴다.
-- 글자마다 레이블 하나를 두고, 글과 크기가 같은 레이블을 다시 쓴다. 매 프레임 다시 넣는 글자는 항목 번호(`DebugTextEntry::id`)가 바뀌므로 번호로만 찾지 않는다.
-- 카메라 뒤의 글자와 화면 밖의 글자는 그리지 않는다. 투영한 자리가 글자의 왼쪽 위이고 픽셀로 올림한다.
+- 글자마다 레이블 하나를 두고, 글, 크기, 그림자가 같은 레이블을 다시 쓴다. 매 프레임 다시 넣는 글자는 항목 번호(`DebugTextEntry::id`)가 바뀌므로 번호로 찾지 않는다. 카메라가 움직여 차례가 바뀌어도 다시 셰이핑하지 않는다.
+- 쓰지 않는 레이블은 64개까지 남기고 버린다.
+- 레이블은 Element 트리의 자식이 아니다. Element가 직접 배치하고 그린다(FlameChart의 상자 글자와 같다). 매 프레임 자식을 넣고 빼면 트리의 그리기 계획을 계속 다시 세워야 하기 때문이다.
+- 보일 글자, 자리, 색이 앞과 같으면 다시 그리지 않는다.
+- 카메라 뒤의 글자(clip w가 0 이하)와 화면 밖의 글자는 셰이핑하지 않는다. 왼쪽과 위로 벗어난 글자는 글이 차지할 수 있는 가장 큰 크기로 판정한다. 투영한 자리가 글자의 왼쪽 위이고 픽셀로 올림한다.
+- 글꼴은 셰이퍼의 기본 글꼴 `NormalFontSize`(10)에 `fontScale`을 곱한 크기다. 엔진 글꼴 설정([글꼴 7.5절](../Font/07-Consumers.ko.md))이 생기면 `SmallFont`로 바꾼다.
+- 크기와 자리는 픽셀 기준이다. UI 배율(`uiScale`)로 나눠 Element 좌표로 바꾸므로 UI 배율이 커져도 글자는 커지지 않는다(UE HUD와 같다). 편집 화면처럼 모니터 배율을 따라야 하면 호스트가 `textScale`을 준다.
+- 그림자는 검은색이고 오른쪽 아래로 1픽셀이다(UE `EnableShadow`).
+- 줄(`SourceBatch().Lines()`)은 화면 왼쪽에서 10, 위에서 70 픽셀에 시작한다. 빈 줄은 한 줄 높이를 띄운다. 화면 아래를 넘은 줄은 그리지 않는다.
+- 글자 하나를 셰이핑하지 못하면 그 글자만 빠지고 나머지는 보인다. 첫 오류를 돌려주고, 호스트가 한 번 알린다.
 - 포인터 입력을 받지 않는다(`HitTestInvisible`).
 - 게임 화면에서는 플레이어 layer와 화면 공간 월드 위젯 layer보다 아래다. 분할 화면이면 플레이어마다 자기 시점으로 그린다.
 - 화면이 여러 개면 화면마다 Element를 하나 둔다. 시점(행렬과 화면 크기)은 Element마다 따로 넣는다.
@@ -65,6 +74,7 @@ DT2는 UI의 UH6(플레이어 시점 `WorldWidgetPlayerView`) 뒤에 한다. DT3
 - `DebugTextBatch`에 두 가지를 더한다. `AddLabel`은 월드의 한 자리에 뜨는 글자다(자리, 글자, 색). `AddLine`은 화면 왼쪽 위에서 아래로 쌓이는 줄이다(글자, 색). 빈 줄은 한 줄을 띄운다.
 - 그리는 쪽이 view마다 `DrawSources(view)`를 부르고 `SourceBatch()`를 읽는다. 앞 view의 글자는 남지 않는다. World가 멈춰 있어도 불린다.
 - 글자와 줄을 합쳐 4,096개까지다. 넘으면 넣지 않고 World마다 한 번 Warning이다. 가까운 것부터 넣으면 먼 것이 빠진다.
+- 잘못된 UTF-8은 넣지 않는다. `DrawDebugString`은 목록이 `String`이라 이미 거절한다.
 - 할당에 실패한 글자도 빠진다. 빠진 것이 있으면 `DebugTextBatch::IsIncomplete()`가 참이고 `DebugTextSubsystem`이 같은 Warning으로 알린다.
 - `ROCKS_DEBUG_DRAWING`이 0이면 부르지 않는다.
 
@@ -99,7 +109,16 @@ DT2는 UI의 UH6(플레이어 시점 `WorldWidgetPlayerView`) 뒤에 한다. DT3
 - 오류 값, 다른 World의 Actor.
 - Subsystem이 없는 World, 항목 번호가 겹치지 않음.
 
-### 45.8 시험(DT3)
+### 45.8 시험(DT2a)
+
+- 투영한 자리와 올림, 카메라 뒤, 화면 밖 네 방향, 왼쪽으로 조금 벗어난 글자.
+- 화면 자리(`rectMin`), UI 배율, 글자 배율, 글자마다의 배율과 그림자.
+- 다시 쓰기: 항목 번호와 차례가 바뀐 같은 글, 같은 글 여러 개, 크기만 다른 같은 글, 남는 레이블 버리기, 글꼴 언어가 바뀜.
+- 그대로인 화면은 다시 그리지 않음.
+- 줄 쌓기, 빈 줄, 화면 아래.
+- 셰이퍼 없음, 잘못된 시점, 셰이핑 실패, 어느 할당이 실패해도 다음에 되살아남.
+
+### 45.9 시험(DT3)
 
 - 등록한 차례로 부름, 두 번 더하기, 빼기, 부르는 동안의 더하기와 빼기, 멈춘 World.
 - view마다 새로 채움, view 없이 부르면 비우기만.
