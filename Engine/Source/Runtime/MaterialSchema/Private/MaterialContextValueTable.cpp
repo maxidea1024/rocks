@@ -40,6 +40,14 @@ constexpr MaterialContextValue WithDefaultArgument(MaterialContextValue value,
     return value;
 }
 
+// value를 공급하지 않을 때, 표시 define을 켠 pass가 MaterialPass<name>을 부르게 한다(6.9절).
+constexpr MaterialContextValue WithSubstitute(MaterialContextValue value, StringView define,
+                                              StringView name) noexcept {
+    value.substituteDefine = define;
+    value.substituteName = name;
+    return value;
+}
+
 // pass가 늘 채우는 고정 칸이다(alwaysSupplied — 7.3절).
 constexpr MaterialContextValue AlwaysSupplied(MaterialContextValue value) noexcept {
     value.alwaysSupplied = true;
@@ -252,11 +260,13 @@ constexpr MaterialContextValue ContextValues[] = {
                  MaterialContextValueForm::Function, 0, MaterialContextFeature::View,
                  ToMask(MaterialDomain::Surface), MaterialPixelStage,
                  MaterialCapabilityTier::Mobile, MaterialDerivative::NotAware, {}, false),
-    // UE SphericalParticleOpacity.
-    ContextValue("SphericalParticleOpacity", "SphericalParticleOpacity", MaterialPinType::Float1,
-                 MaterialContextValueForm::Function, 1, MaterialContextFeature::Particle,
-                 AllMaterialDomains, MaterialPixelStage, MaterialCapabilityTier::Mobile,
-                 MaterialDerivative::NotAware, {}, false),
+    // UE SphericalParticleOpacity. 입자가 아닌 메시는 물체 경계의 구로 계산한다(6.9절 MRD20).
+    WithSubstitute(ContextValue("SphericalParticleOpacity", "SphericalParticleOpacity",
+                                MaterialPinType::Float1, MaterialContextValueForm::Function, 1,
+                                MaterialContextFeature::Particle, AllMaterialDomains,
+                                MaterialPixelStage, MaterialCapabilityTier::Mobile,
+                                MaterialDerivative::NotAware, {}, false),
+                   "MATERIAL_PASS_HAS_OBJECT_SPHERE", "SphericalObjectOpacity"),
     // UE DecalMipmapLevel.
     ContextValue("DecalMipmapLevel", "DecalMipmapLevel", MaterialPinType::Float1,
                  MaterialContextValueForm::Function, 1, MaterialContextFeature::Decal,
