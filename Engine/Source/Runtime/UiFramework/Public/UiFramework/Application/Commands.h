@@ -172,6 +172,9 @@ struct CommandAction {
     // 지금 상태를 말하는 툴팁 글이다(예: 꺼진 까닭). 툴팁을 열 때마다 부른다. 묶지 않거나 빈 Text를
     // 돌려주면 명령 설명을 보인다.
     Delegate<Text()> describe{};
+    // 상태에 따라 바뀌는 단추·메뉴 글이다(예: 켜고 끄는 명령의 "Activate …"·"Deactivate …"). 툴바는
+    // 프레임마다, 메뉴는 열 때 부른다. 묶지 않거나 빈 Text를 돌려주면 명령 이름이다.
+    Delegate<Text()> label{};
 };
 
 class ROCKS_UIFRAMEWORK_API CommandList {
@@ -200,6 +203,10 @@ public:
     //   const Text now = list.Describe(PlayId);
     //   const Text& shown = now.IsEmpty() ? info->description : now;
     Text Describe(Guid id) const noexcept;
+    // 지금 보일 명령 글이다(CommandAction::label, 없으면 명령 이름). 정의에 없는 id면 빈 Text다.
+    Text LabelOf(Guid id) const noexcept;
+    // 글이 상태에 따라 바뀌는 명령인지다(CommandAction::label이 묶임).
+    bool HasLiveLabel(Guid id) const noexcept;
     // 생성자에 준 명령 정의·바인딩이다(빌더가 이름·설명·단축키를 찾는다 — 32.3절).
     const CommandSet& Definitions() const noexcept;
     const BindingManager& Bindings() const noexcept;

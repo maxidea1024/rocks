@@ -407,6 +407,10 @@ void InspectorView::FlushPending() noexcept {
     }
 }
 
+bool InspectorView::IsDragging() const noexcept {
+    return source_ && source_->DragKey() != 0;
+}
+
 void InspectorView::Reread() noexcept {
     // 자기 끌기 중이면 기다린다(끌기 행은 원본이 바로 다시 읽었다 — 끝난 뒤 revision에서 맞춘다).
     if (source_->DragKey() != 0) {

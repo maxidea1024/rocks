@@ -83,6 +83,24 @@ public:
     static Result<NavTileData> BuildTile(const NavTileBuildContext& context, NavTileCoord tile,
                                          const NavGeometry& geometry) noexcept;
 
+    // navMesh의 빌드 문맥(원점·높이 범위·경계·설정)으로 tiles만 geometry에서 지은 새
+    // navmesh다(8.8절 NV9d — 다른 입력으로 지은 tile을 navMesh와 견주거나 대신 저장할 때).
+    // navMesh는 읽기만 한다. tile 데이터는 BuildTile이 같은 입력으로 지은 것과 같다. 경계 tile 범위
+    // 밖 좌표는 짓지 않는다(남는 좌표가 없으면 tile 없는 navmesh다). tiles의 순서는 상관없지만
+    // 겹치지 않아야 한다. geometry는 tile마다의 TileInputBounds와
+    // 겹치는 입력이면 되고 더 있어도 된다. scheduler가 있으면 Build처럼 worker와 함께 짓는다. 빌드
+    // 번호는 새 번호라 두 navmesh의 tile을 섞어 commit하지 못한다.
+    //
+    // 사용 예:
+    //   Result<NavMesh> without = NavMeshBuilder::BuildSubset(navMesh, changed.View(), geometry,
+    //                                                         world.GcScheduler());
+    //
+    // 실패: NotReady(빈 navmesh), InvalidArgument(좌표가 원점에서 float 정밀도 한도 밖, Build와
+    // 같은 입력 오류 — Warning), OutOfMemory.
+    static Result<NavMesh> BuildSubset(const NavMesh& navMesh, Span<const NavTileCoord> tiles,
+                                       const NavGeometry& geometry,
+                                       WorkerScheduler* scheduler) noexcept;
+
     // navMesh 빌드 문맥의 바뀌지 않는 사본을 잡는다(4.10절 NV4b). 사본은 뒤의 UpdateBounds·다시
     // 짓기와 상관없이 잡은 때의 값이다. 소유 스레드에서 부른다. 실패: NotReady(빈 navmesh),
     // OutOfMemory.
@@ -172,6 +190,12 @@ public:
     // 알린다): NotReady(빈 navmesh), InvalidArgument.
     static Result<void> CheckLevelOrigin(const NavMesh& navMesh,
                                          const NavLevelAgent& data) noexcept;
+
+    // data의 tile 좌표 coord를 navMesh 원점 기준 좌표로 옮긴다(LevelTile이 붙이는 자리). 실패(로그
+    // 없음): NotReady, InvalidArgument(CheckLevelOrigin 실패, 옮긴 tile이 원점의 float 정밀도 한도
+    // 밖).
+    static Result<NavTileCoord> LevelTileCoord(const NavMesh& navMesh, const NavLevelAgent& data,
+                                               NavTileCoord coord) noexcept;
 
     // data.tiles[index]를 navMesh 원점으로 옮긴 tile 사본으로 만든다(5.5절 — Recast 이동량
     // (on.x − od.x, od.z − on.z, on.y − od.y), tile 좌표 이동량 X·Y 차이 / tile 폭. header

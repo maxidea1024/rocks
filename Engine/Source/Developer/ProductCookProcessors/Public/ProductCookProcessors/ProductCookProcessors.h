@@ -15,6 +15,7 @@
 #include <MeshTools/PhysicsAssetCook.h>
 #include <MeshTools/SkeletalMeshCook.h>
 #include <MeshTools/StaticMeshCook.h>
+#include <PlumeCook/PlumeSystemCook.h>
 #include <PrefabEditor/PrefabCook.h>
 #include <SoundGraphTools/SoundGraphCook.h>
 #include <StaticLightingCook/LevelLightingDataCook.h>
@@ -45,7 +46,7 @@ namespace rocks {
 // 건다(MaterialSystem 12.8절 MS3d4).
 struct ProductCookProcessors {
     explicit ProductCookProcessors(Allocator& allocator) noexcept
-        : soundGraph(allocator), level(allocator), prefab(allocator),
+        : soundGraph(allocator), plumeSystem(allocator), level(allocator), prefab(allocator),
           material(allocator, {}, nullptr), formats(allocator), bundles(allocator) {
     }
 
@@ -63,6 +64,9 @@ struct ProductCookProcessors {
     // WaveTable bank(AudioSystem 3.57.47절 f10b — 곡선·원본을 표로 굽는다).
     WaveTableBankCookProcessor waveTableBank;
     CurveTableCookProcessor curveTable;
+    // PlumeSystem(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md PU5h3b2 —
+    // 시스템 컴파일 결과를 쿠킹 패키지에 싣는다).
+    PlumeSystemCookProcessor plumeSystem;
     // WidgetAsset(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md — 컴파일 검증 뒤
     // 기본 쓰기).
     WidgetAssetCookProcessor widgetAsset;
