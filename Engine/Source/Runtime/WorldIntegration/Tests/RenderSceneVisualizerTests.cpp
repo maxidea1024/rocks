@@ -74,7 +74,7 @@ TEST(WorldIntegration_RenderSceneSendsVisualizers) {
     REQUIRE(set.triangles.Size() == ArrowTriangles && set.lines.Size() == FrustumLines);
     // 화살표 끝은 크기 1 × 길이 80, 색은 기본 빨강이다.
     CHECK(math::Abs(MaxTriangleX(set) - ArrowComponent::DefaultArrowLength) <= VisualizerTolerance);
-    CHECK(set.triangles[0].color == render::RenderSimpleColor(255, 0, 0));
+    CHECK(set.triangles[0].colors[0] == render::RenderSimpleColor(255, 0, 0));
     // 원평면 모서리: x 1000, |y| 1000 × tan 45°, |z| 그 / 1.333333.
     double maxY = 0.0;
     double maxZ = 0.0;
