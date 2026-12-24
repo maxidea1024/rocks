@@ -37,7 +37,7 @@
 | 번호 | 대상 | 내용 | 단계 |
 |---|---|---|---|
 | MXR1 | Strata(29장 Inspector) | 사용자 정의 행: 범주에 이름 칸·값 칸 위젯을 주는 행(UE `IDetailCategoryBuilder::AddCustomRow`), 행 고르기·강조 상태, 다시 짓기 요청(콤보 열기 때 항목 갱신 등). **물리 세션이 29장을 개정하고 구현한다**(Strata 답 2026-12-18 — 구현 전 스펙 diff를 Strata에 보여 29장 규칙 충돌을 확인받는다) | MX2 |
-| MXR2 | 렌더(Renderer 39.5d절 RS13d1 World 디버그 그리기) | `DrawDebugMesh` 판: 정점별 색(길이 = 정점 수, unlit, 색 알파로 반투명), 와이어프레임 겹치기, 앞 깊이 그룹(UE `SDPG_Foreground`), 뒷면 처리 고르기. 미리보기 `SkeletalMeshComponent`의 섹션 숨기기. 렌더가 맡지 않으면 물리 세션이 39.5d절 개정과 함께 구현한다 | MX6 |
+| MXR2 | 렌더(Renderer 39.5d절 RS13d1 World 디버그 그리기) | `DrawDebugMesh` 판: 정점별 색(길이 = 정점 수, unlit, 색 알파로 반투명), 와이어프레임 겹치기, 앞 깊이 그룹(UE `SDPG_Foreground`), 뒷면 처리 고르기. 미리보기 `SkeletalMeshComponent`의 섹션 숨기기. **구현(개정 49 — 물리 세션):** 디버그 메시가 아니라 뷰어의 단순 요소로 했다. 정점별 색의 삼각형과 자기끼리 가리는 앞 그룹이다(Renderer [39.5f절](../Renderer/39-RS13Design.ko.md)). 섹션 숨기기는 MXR16이다 | MX6 |
 | MXR3 | Strata(39장 에디터 에셋 원천)·엔진 런타임·렌더 | 편집 중(저장 전) 메시 객체의 미리보기 빌드: 고친 객체에서 렌더 데이터를 다시 만들어 미리보기 컴포넌트에 주는 길과 완료 이벤트. 에셋 원천(SP-AS5)은 저장된 패키지를 쿠킹하므로, 에셋이 아닌 렌더 데이터를 올리는 길은 렌더 세션과 정한다. **Strata가 ST9b4와 같은 때 39장 개정으로 받음**(2026-12-18) | MX5 |
 | MXR4 | Strata(37장 viewport) | 미리보기 장면(MXD7)의 자리. **정해짐** — `EditorViewport`(37장 STD189, 장면 렌더 `ShellSceneRendering` STD191·`AddView` STD192). ST9b2가 끝나면 Strata가 알림 | MX5 |
 | MXR5 | Strata(23장 임포트) | 열린 문서를 둔 채 제자리 재임포트하고 문서를 새 값으로 바꾸는 공개 진입점(지금 STD51은 열린 출력을 먼저 닫고 dirty면 Busy, 진입점은 AssetBrowser 안쪽). "+ LODs"(LOD 원본 재임포트)와 "Reimport Content"(Geometry·Skinning And Weights만 다시 읽기)도 포함. **물리 세션이 23장을 개정하고 구현한다**(Strata 답 — 구현 전 스펙 diff를 보여 STD51 충돌을 확인받는다) | MX2 |
@@ -49,9 +49,9 @@
 | MXR12 | Strata(29장 Inspector) | `PerPlatformFloat`·`PerPlatformInt32`·`PerPlatformBool` 행을 UE 모양으로: 머리 행의 기본값 칸과 덮어쓰기 더하기 메뉴, 덮어쓰기마다 값 칸과 지우기 단추 행(UE `FPerPlatformPropertyCustomNodeBuilder`). 메시뿐 아니라 텍스처 등 모든 Details에 적용된다. **구현**(29장 ST6d8 — 물리 세션) | MX2c 전 |
 | MXR13 | Strata(33장 에셋 창·끝내기 사슬) | 에셋 편집기 창을 닫기 전에 묻는 연결점 `AssetEditorContent::hasUnapplied`·`confirmClose`와 에디터 끝내기 사슬의 에셋 창 물음(UE `OnRequestClose`·`CanCloseManager` — 9.7절, 계약은 RocksStrata 33.15절). **구현**(물리 세션) | MX2c2 |
 | MXR14 | 에셋 시스템(7장 저장)·Strata(19장) | 실행 취소 기록이 남은 패키지를 저장할 때 참조가 끊긴 bulk를 메모리에 남겨, 저장 뒤 실행 취소가 원본 메시를 되찾게 하기(9.8절 5). **구현**(물리 세션). 설계는 AssetSystem 23장(UB1·UB2) | MX2c3 |
-| MXR6 | 렌더 | 쿠킹 `MeshRenderSection::disabled`(MXC15) 섹션을 그리지 않기(정적·스킨 공통 렌더 섹션 — 그림자·hit proxy 포함). 렌더 세션과 합의: MXR15·MXR16과 함께 물리 세션이 구현(MX5r) | MX5 |
-| MXR15 | 렌더(49장) | picking 점 결과에 섹션 번호(13.3절). 물리 세션이 구현 | MX5b |
-| MXR16 | 렌더(49장) | 인스턴스마다 섹션 숨김과 외곽선에서 빼기(13.3절 — MXR2의 섹션 숨기기를 대신한다). 물리 세션이 구현 | MX5b·MX6 |
+| MXR6 | 렌더 | 쿠킹 `MeshRenderSection::disabled`(MXC15) 섹션을 그리지 않기(정적·스킨 공통 렌더 섹션 — 그림자·hit proxy 포함). 렌더 세션과 합의: MXR15·MXR16과 함께 물리 세션이 구현(MX5r — 개정 49) | MX5 |
+| MXR15 | 렌더(49장) | picking 점 결과에 섹션 번호(13.3절). 물리 세션이 구현(MX5r — 개정 49) | MX5b |
+| MXR16 | 렌더(49장) | 인스턴스마다 섹션 숨김과 외곽선에서 빼기(13.3절 — MXR2의 섹션 숨기기를 대신한다). 물리 세션이 구현(MX5r — 개정 49) | MX5b·MX6 |
 | MXR17 | 엔진 런타임(30장 — 렌더 세션에 알림) | 정적 메시의 고정 LOD 그리기(13.3절): 렌더 메시 키와 캐시가 `forcedLodModel`을 따른다. 물리 세션이 구현 | MX5a |
 | MXR18 | Rocks Strata 29장·31장 | 필드 경로 행이 `InstancedStruct` 안을 지남(29장 ST6d9), 설정 절 하나를 다른 화면에서 고치는 `EditSection`(31장 세부 17). 물리 세션이 개정·구현하고 Strata에 알림. MX5d |
 

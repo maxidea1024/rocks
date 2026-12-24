@@ -28,6 +28,7 @@ namespace rocks::editor {
 class EditorCommands;
 class EditorPreviewScene;
 class EditorPreviewViewport;
+class EditorPreviewViewportTool;
 class EditorViewportView;
 class MenuRegistry;
 class SceneViewRegistry;
@@ -142,6 +143,14 @@ public:
         return *view_;
     }
 
+    // 도구를 바꾼다(null이면 뗀다). 빌린 포인터라 도구가 부서지기 전에 뗀다. 앞 도구가 왼쪽 누름을
+    // 받은 채면 그 누름을 잃었다고 알린다. 다시 그리기를 요청한다.
+    void SetTool(EditorPreviewViewportTool* tool) noexcept;
+
+    EditorPreviewViewportTool* Tool() const noexcept {
+        return tool_;
+    }
+
     // 명령 목록이다(셸 명령이 없으면 null). 에셋 편집기는 AssetEditorContent::elementCommands로
     // 넘길 수 있다.
     const ui::CommandList* Commands() const noexcept;
@@ -173,12 +182,14 @@ private:
         Light
     };
 
-    // --- EditorViewportInteraction --- (K·L이 눌려 있을 때만 왼쪽 누름을 받는다)
+    // --- EditorViewportInteraction --- (왼쪽 누름은 K·L 조명 끌기, 도구 차례로 받는다)
     bool OnLeftDown(const EditorViewportPointer& pointer) noexcept override;
     void OnLeftDrag(const EditorViewportPointer& pointer) noexcept override;
     void OnLeftUp(const EditorViewportPointer& pointer) noexcept override;
     void OnLeftLost() noexcept override;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
+    void OnClick(const EditorViewportClick& click) noexcept override;
+    void OnMarquee(const EditorViewportMarquee& marquee) noexcept override;
     void OnViewFocusLost() noexcept override;
 
     Result<void> BuildCommands() noexcept;
@@ -212,6 +223,9 @@ private:
     bool skyKeyDown_ = false;
     bool lightKeyDown_ = false;
     RigDrag drag_ = RigDrag::None;
+    EditorPreviewViewportTool* tool_ = nullptr;
+    // 지금 왼쪽 누름을 도구가 받았다.
+    bool toolPress_ = false;
     Vec2d dragPixel_{};
 };
 

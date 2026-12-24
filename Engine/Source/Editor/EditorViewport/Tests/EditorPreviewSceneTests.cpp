@@ -10,6 +10,7 @@
 #include <EditorViewport/EditorPreviewAssets.h>
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorPreviewViewportTool.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Platform/PlatformMath.h>
@@ -88,6 +89,62 @@ bool UsesAssets(World& world, ObjectHandle component, AssetId mesh, AssetId mate
         });
     return read && read.Value();
 }
+
+// 불린 횟수를 세는 도구다.
+class RecordingTool final : public editor::EditorPreviewViewportTool {
+public:
+    Result<void> DrawElements(const render::ViewDesc&,
+                              editor::SceneViewElements& out) noexcept override {
+        ++draws;
+        return out.AddLine(render::RenderDepthGroup::Foreground, {Vec3d(), Vec3d(1.0, 0.0, 0.0)});
+    }
+
+    bool OnKey(const ui::KeyEvent& key) noexcept override {
+        ++keys;
+        return key.input.key == handledKey;
+    }
+
+    bool OnLeftDown(const editor::EditorViewportPointer&) noexcept override {
+        ++downs;
+        return takesPress;
+    }
+
+    void OnLeftDrag(const editor::EditorViewportPointer&) noexcept override {
+        ++drags;
+    }
+
+    void OnLeftUp(const editor::EditorViewportPointer&) noexcept override {
+        ++ups;
+    }
+
+    void OnLeftLost() noexcept override {
+        ++losses;
+    }
+
+    void OnHover(const Optional<editor::EditorViewportPointer>& pointer) noexcept override {
+        hovers += pointer.HasValue() ? 1u : 0u;
+    }
+
+    void OnClick(const editor::EditorViewportClick&) noexcept override {
+        ++clicks;
+    }
+
+    void OnViewFocusLost() noexcept override {
+        ++focusLosses;
+    }
+
+    input::Key handledKey = input::Key::None;
+    bool takesPress = true;
+    uint32 draws = 0;
+    uint32 keys = 0;
+    uint32 downs = 0;
+    uint32 drags = 0;
+    uint32 ups = 0;
+    uint32 losses = 0;
+    uint32 hovers = 0;
+    uint32 clicks = 0;
+    uint32 focusLosses = 0;
+};
 
 // 장면 하나와 그것을 그리는 viewport를 창 루트에 둔 시험대다(셸 렌더 없음 — view는 채우지 않지만
 // 맞추기까지는 간다).
@@ -486,6 +543,85 @@ TEST(EditorPreviewViewport_ForgetsRigKeysWithoutFocus) {
     CHECK(bench.Pointer(ui::PointerEventType::Move, moved));
     CHECK(bench.Pointer(ui::PointerEventType::Up, moved));
     CHECK(bench.scene->SkyRotation() == sky);
+}
+
+// 도구는 viewport에 얹힌 동안 그리기와 포인터를 받는다. 왼쪽 누름은 K·L 조명 끌기가 먼저다. 도구가
+// 받지 않은 누름은 카메라의 것이다.
+TEST(EditorPreviewViewport_ToolTakesLeftPress) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    bench.viewport->SetScene(bench.scene.Get());
+    REQUIRE(bench.Frame());
+    RecordingTool tool;
+    const uint64 redraws = bench.viewport->View().RedrawChanges();
+    bench.viewport->SetTool(&tool);
+    CHECK(bench.viewport->Tool() == &tool && bench.viewport->View().RedrawChanges() > redraws);
+    editor::SceneViewElements elements(bench.host.allocator);
+    REQUIRE(bench.viewport->DrawSceneViewElements(render::ViewDesc{}, elements));
+    CHECK(tool.draws == 1u && elements.Lines(render::RenderDepthGroup::Foreground).Size() == 1u);
+
+    const Vec2 moved{PreviewViewCenter.x + PreviewDragPixels, PreviewViewCenter.y};
+    CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    CHECK(bench.Pointer(ui::PointerEventType::Move, moved));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, moved));
+    CHECK(tool.downs == 1u && tool.drags >= 1u && tool.ups == 1u && tool.losses == 0u);
+
+    // 조명 끌기는 도구가 모른다.
+    REQUIRE(bench.scene->SetSkyRotation(PreviewSkyStart));
+    CHECK(bench.Key(input::Key::K, true));
+    CHECK(tool.keys == 0u);
+    CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    CHECK(bench.Pointer(ui::PointerEventType::Move, moved));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, moved));
+    CHECK(bench.Key(input::Key::K, false));
+    CHECK(tool.downs == 1u && tool.ups == 1u);
+    CHECK(bench.scene->SkyRotation() != PreviewSkyStart);
+
+    // 누름을 받은 채 떼면 잃은 것으로 안다. 뗀 뒤에는 아무것도 받지 않는다.
+    CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    bench.viewport->SetTool(nullptr);
+    CHECK(tool.downs == 2u && tool.losses == 1u && bench.viewport->Tool() == nullptr);
+    CHECK(bench.Pointer(ui::PointerEventType::Up, PreviewViewCenter));
+    CHECK(tool.ups == 1u && tool.losses == 1u);
+    elements.Clear();
+    REQUIRE(bench.viewport->DrawSceneViewElements(render::ViewDesc{}, elements));
+    CHECK(tool.draws == 1u && elements.IsEmpty());
+
+    // 받지 않은 누름의 뗌은 클릭으로 온다.
+    tool.takesPress = false;
+    bench.viewport->SetTool(&tool);
+    CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, PreviewViewCenter));
+    CHECK(tool.downs == 3u && tool.ups == 1u && tool.clicks == 1u);
+    bench.viewport->SetTool(nullptr);
+}
+
+// 키는 K·L 다음에 도구가 받고, 도구가 처리하지 않은 키만 viewport 명령으로 간다. 초점을 잃은 것도
+// 안다.
+TEST(EditorPreviewViewport_ToolSeesKeys) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    viewport.SetScene(bench.scene.Get());
+    REQUIRE(bench.Frame());
+    RecordingTool tool;
+    tool.takesPress = false;
+    viewport.SetTool(&tool);
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, PreviewViewCenter));
+
+    // O는 바닥 명령의 키다.
+    tool.handledKey = input::Key::O;
+    CHECK(bench.Key(input::Key::O, true));
+    (void)bench.Key(input::Key::O, false);
+    CHECK(tool.keys == 2u && bench.scene->IsFloorVisible());
+    tool.handledKey = input::Key::None;
+    CHECK(bench.Key(input::Key::O, true));
+    CHECK(tool.keys == 3u && !bench.scene->IsFloorVisible());
+
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<ui::Element>()));
+    CHECK(tool.focusLosses >= 1u);
+    viewport.SetTool(nullptr);
 }
 
 // 격자를 켜면 그 view가 격자 선을 낸다. 편집 view가 아니면 셸이 선을 묻지 않는다.

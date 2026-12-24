@@ -1,4 +1,5 @@
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorPreviewViewportTool.h>
 
 #include "EditorViewportLog.h"
 
@@ -440,11 +441,33 @@ void EditorPreviewViewport::OnSceneChanged() noexcept {
     view_->RequestRedraw();
 }
 
-Result<void> EditorPreviewViewport::DrawSceneViewElements(const render::ViewDesc&,
+Result<void> EditorPreviewViewport::DrawSceneViewElements(const render::ViewDesc& view,
                                                           SceneViewElements& out) noexcept {
-    return view_->IsGridVisible()
-               ? AppendEditorViewportGrid(view_->Navigation().Camera(), view_->PixelSize(), out)
-               : Result<void>::Success();
+    if (view_->IsGridVisible()) {
+        if (auto grid =
+                AppendEditorViewportGrid(view_->Navigation().Camera(), view_->PixelSize(), out);
+            !grid) {
+            return grid;
+        }
+    }
+
+    return tool_ != nullptr ? tool_->DrawElements(view, out) : Result<void>::Success();
+}
+
+void EditorPreviewViewport::SetTool(EditorPreviewViewportTool* tool) noexcept {
+    if (tool_ == tool) {
+        return;
+    }
+
+    if (toolPress_) {
+        toolPress_ = false;
+        tool_->OnLeftLost();
+    }
+
+    tool_ = tool;
+    if (view_) {
+        view_->RequestRedraw();
+    }
 }
 
 ui::KeyReply EditorPreviewViewport::OnKeyEvent(const ui::KeyEvent& key) noexcept {
@@ -463,6 +486,10 @@ ui::KeyReply EditorPreviewViewport::OnKeyEvent(const ui::KeyEvent& key) noexcept
         return ui::KeyReply::Handled();
     }
 
+    if (tool_ != nullptr && (down || up) && tool_->OnKey(key)) {
+        return ui::KeyReply::Handled();
+    }
+
     if (down && commands_ && commands_->Process(key.chord, key.input.repeat)) {
         return ui::KeyReply::Handled();
     }
@@ -474,11 +501,19 @@ void EditorPreviewViewport::OnViewFocusLost() noexcept {
     // 뗌이 오지 않는다. 눌린 채로 두면 돌아온 뒤의 왼쪽 끌기가 카메라 대신 하늘·빛을 돌린다.
     skyKeyDown_ = false;
     lightKeyDown_ = false;
+    if (tool_ != nullptr) {
+        tool_->OnViewFocusLost();
+    }
 }
 
 bool EditorPreviewViewport::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
-    if (scene_ == nullptr || (!skyKeyDown_ && !lightKeyDown_)) {
+    if (scene_ == nullptr) {
         return false;
+    }
+
+    if (!skyKeyDown_ && !lightKeyDown_) {
+        toolPress_ = tool_ != nullptr && tool_->OnLeftDown(pointer);
+        return toolPress_;
     }
 
     drag_ = skyKeyDown_ ? RigDrag::Sky : RigDrag::Light;
@@ -487,6 +522,11 @@ bool EditorPreviewViewport::OnLeftDown(const EditorViewportPointer& pointer) noe
 }
 
 void EditorPreviewViewport::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
+    if (toolPress_) {
+        tool_->OnLeftDrag(pointer);
+        return;
+    }
+
     if (scene_ == nullptr || drag_ == RigDrag::None) {
         return;
     }
@@ -507,15 +547,38 @@ void EditorPreviewViewport::OnLeftDrag(const EditorViewportPointer& pointer) noe
     view_->RequestRedraw();
 }
 
-void EditorPreviewViewport::OnLeftUp(const EditorViewportPointer&) noexcept {
+void EditorPreviewViewport::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
     drag_ = RigDrag::None;
+    if (toolPress_) {
+        toolPress_ = false;
+        tool_->OnLeftUp(pointer);
+    }
 }
 
 void EditorPreviewViewport::OnLeftLost() noexcept {
     drag_ = RigDrag::None;
+    if (toolPress_) {
+        toolPress_ = false;
+        tool_->OnLeftLost();
+    }
 }
 
-void EditorPreviewViewport::OnHover(const Optional<EditorViewportPointer>&) noexcept {
+void EditorPreviewViewport::OnHover(const Optional<EditorViewportPointer>& pointer) noexcept {
+    if (tool_ != nullptr) {
+        tool_->OnHover(pointer);
+    }
+}
+
+void EditorPreviewViewport::OnClick(const EditorViewportClick& click) noexcept {
+    if (tool_ != nullptr) {
+        tool_->OnClick(click);
+    }
+}
+
+void EditorPreviewViewport::OnMarquee(const EditorViewportMarquee& marquee) noexcept {
+    if (tool_ != nullptr) {
+        tool_->OnMarquee(marquee);
+    }
 }
 
 } // namespace rocks::editor

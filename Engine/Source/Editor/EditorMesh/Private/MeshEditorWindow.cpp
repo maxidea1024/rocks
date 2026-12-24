@@ -13,6 +13,8 @@
 
 #include "Clothing/ClothingSelfCheck.h"
 #include "Clothing/ClothingTab.h"
+#include "Clothing/Paint/ClothPaintSelfCheck.h"
+#include "Clothing/Paint/ClothPaintViewportTool.h"
 #include "EditorMeshLog.h"
 #include "MeshDetailsLayout.h"
 #include "MeshLodImport.h"
@@ -296,6 +298,10 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
         built = StartContentImport(args);
     }
 
+    if (built && args.kind == MeshEditorKind::Skeletal) {
+        built = StartClothPaint(args);
+    }
+
     if (!built) {
         Release();
         return built;
@@ -453,6 +459,20 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
                                 {}, ui::DockRole::Panel, true, true, Move(spawner.Value()));
 }
 
+Result<void> MeshEditorWindow::StartClothPaint(const MeshEditorWindowArgs& args) noexcept {
+    auto made = UniquePtr<ClothPaintViewportTool>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    paintTool_ = Move(made.Value());
+    return paintTool_->Start({.clothing = clothing_.Get(),
+                              .viewport = preview_->Viewport().Get(),
+                              .settings = args.editor->preview.settings,
+                              .isActive = Delegate<bool()>::CreateLambda(
+                                  [this]() noexcept { return IsClothPaintActive(); })});
+}
+
 Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& args,
                                                     ui::DockManager& area) noexcept {
     const AssetEditorArgs& editor = *args.editor;
@@ -563,6 +583,13 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
 
     if (kind_ == MeshEditorKind::Skeletal && !context.scratchProject) {
         passed = SelfCheckPreviewScene(context) && passed;
+        MeshEditorSelfExpect(document_ != nullptr && assets_ != nullptr &&
+                                 CheckClothPaintDrawing({.window = *this,
+                                                         .history = document_->History(),
+                                                         .packages = assets_->Packages(),
+                                                         .mesh = mesh_},
+                                                        context),
+                             "the cloth paint tool draws over the preview", passed);
     }
 
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
@@ -768,6 +795,11 @@ void MeshEditorWindow::Release() noexcept {
     }
 
     released_ = true;
+    // 도구는 천 상태와 viewport를 빌린다.
+    if (const UniquePtr<ClothPaintViewportTool> paintTool = Move(paintTool_)) {
+        paintTool->Release();
+    }
+
     // 탭 내용은 미리보기 장면을 가리킨다.
     if (const SharedPtr<PreviewSceneTab> previewScene = Move(previewScene_)) {
         previewScene->Release();

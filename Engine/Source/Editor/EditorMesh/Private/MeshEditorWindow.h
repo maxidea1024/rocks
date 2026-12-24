@@ -26,6 +26,7 @@ namespace rocks::editor {
 
 class AssetWindowReimport;
 class ClothingTab;
+class ClothPaintViewportTool;
 class EditDocument;
 class EditorCommands;
 class MeshDetailsLayout;
@@ -130,6 +131,11 @@ public:
 
     // 천 칠하기가 켜져 있는지다(Clothing 탭을 닫으면 꺼진 것이다 — 14.6절 1).
     bool IsClothPaintActive() const noexcept;
+    // 천을 칠하는 viewport 도구다(정적 메시이거나 Build 전·Release 뒤에는 null — 시험·self-test).
+    ClothPaintViewportTool* PaintTool() const noexcept {
+        return paintTool_.Get();
+    }
+
     // 천 칠하기를 켜고 끈다. 켜면 Clothing 탭을 열고 앞으로 가져온다. 탭을 열지 못하면 Warning을
     // 남기고 켜지 않는다. 정적 메시이거나 Release 뒤에는 아무것도 하지 않는다.
     void SetClothPaintActive(bool active) noexcept;
@@ -192,6 +198,8 @@ private:
     Result<void> BuildDocks(const MeshEditorWindowArgs& args) noexcept;
     // 스킨 메시의 Clothing 탭을 등록한다(열지는 않는다).
     Result<void> RegisterClothing(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
+    // 천 칠하기 도구를 미리보기 viewport에 얹는다(탭 등록 뒤).
+    Result<void> StartClothPaint(const MeshEditorWindowArgs& args) noexcept;
     // Preview Scene Settings 탭을 등록한다(열지는 않는다).
     Result<void> RegisterPreviewScene(const MeshEditorWindowArgs& args,
                                       ui::DockManager& area) noexcept;
@@ -217,6 +225,8 @@ private:
     SharedPtr<ui::Element> viewport_;
     UniquePtr<MeshPreview> preview_;
     SharedPtr<ui::DockManager> docks_;
+    // Clothing 탭과 viewport를 빌린다(Release가 먼저 놓는다).
+    UniquePtr<ClothPaintViewportTool> paintTool_;
     bool released_ = false;
 };
 

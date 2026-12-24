@@ -11,8 +11,10 @@
 #include "../Private/Clothing/Paint/ClothPaintPanel.h"
 #include "../Private/Clothing/Paint/ClothPaintPanelSetup.h"
 #include "../Private/Clothing/Paint/ClothPaintViewRange.h"
+#include "../Private/Clothing/Paint/ClothPaintViewportTool.h"
 #include "../Private/MeshEditorCommands.h"
 #include "../Private/MeshEditorWindow.h"
+#include "../Private/Preview/MeshPreview.h"
 #include "MeshClothTestSupport.h"
 #include "MeshEditorWindowTestSupport.h"
 
@@ -27,17 +29,21 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/ClothPaintSettings.generated.h>
 #include <EditorMesh/ClothPaintSettings.h>
 #include <EditorMesh/EditorMesh.module.generated.h>
 #include <EditorMesh/MeshEditorIds.h>
+#include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportView.h>
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <Object/EditorDisplayText.h>
 #include <Object/ObjectRegistry.h>
+#include <RenderData/ViewDesc.h>
 #include <SettingsEditor/SettingsEditor.module.generated.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
@@ -724,6 +730,82 @@ TEST(MeshClothPaint_ViewRange) {
     CHECK(is(ClothPaintViewRangeOf(settings, ClothPaintTool::Smooth, {}), Smallest, 0.0f));
     settings.gradientStartValue = 0.0f;
     CHECK(is(ClothPaintViewRangeOf(settings, ClothPaintTool::Gradient, values), Smallest, 50.0f));
+}
+
+// 켜짐이 바뀔 때만, 상태 알림 다음에 도구를 부른다. 도구를 바꾼 것은 켜짐이 아니다.
+TEST(MeshClothPaint_ActiveHook) {
+    editor::ClothPaintMode mode;
+    uint32 changes = 0;
+    uint32 actives = 0;
+    bool ordered = true;
+    mode.SetOnChanged(Delegate<void()>::CreateLambda([&]() noexcept { ++changes; }));
+    mode.SetOnActiveChanged(Delegate<void()>::CreateLambda([&]() noexcept {
+        ++actives;
+        ordered = ordered && changes == actives;
+    }));
+    mode.SetActive(true);
+    mode.SetActive(true);
+    mode.SetActive(false);
+    CHECK(changes == 2u && actives == 2u && ordered);
+    mode.SetTool(ClothPaintTool::Fill);
+    CHECK(changes == 3u && actives == 2u);
+    mode.SetOnActiveChanged({});
+    mode.SetActive(true);
+    CHECK(actives == 2u);
+}
+
+// 창의 칠하기 도구는 켜진 동안만 고른 마스크를 그리고 다음 그리기를 청한다. 정적 메시 창에는 없다.
+TEST(MeshClothPaint_WindowTool) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(AddCloths(scene, true));
+    PaintWindow bench(scene, MeshEditorKind::Skeletal);
+    REQUIRE(bench.list);
+    editor::ClothPaintViewportTool* const tool = bench.window->PaintTool();
+    REQUIRE(tool != nullptr);
+    editor::EditorPreviewViewport& viewport = *bench.window->Preview()->Viewport();
+    CHECK(viewport.Tool() == tool);
+    render::ViewDesc view;
+    view.cameraLocation = Vec3d(0.0, 0.0, 100.0);
+    view.cameraRotation = Rotator<double>(-90.0, 0.0, 0.0);
+    editor::SceneViewElements elements(scene.allocator);
+    uint64 redraws = viewport.View().RedrawChanges();
+    const auto redrawn = [&]() noexcept {
+        const uint64 before = redraws;
+        redraws = viewport.View().RedrawChanges();
+        return redraws != before;
+    };
+    const auto draw = [&]() noexcept {
+        elements.Clear();
+        return tool->DrawElements(view, elements).IsOk();
+    };
+    CHECK(draw() && elements.IsEmpty() && !redrawn());
+
+    // 고른 천이 없어도 켜져 있으면 다음 그리기를 청한다.
+    bench.window->SetClothPaintActive(true);
+    CHECK(redrawn() && draw() && elements.IsEmpty() && redrawn());
+    REQUIRE(bench.window->Clothing()->State() != nullptr);
+    bench.window->Clothing()->State()->SelectCloth(0);
+    CHECK(draw() && tool->Painter().IsReady() && !elements.OccluderTriangles().IsEmpty());
+
+    // 끄면 한 번 다시 그려 지운다. 고르기는 남아 있어도 그리지 않는다.
+    (void)redrawn();
+    bench.window->SetClothPaintActive(false);
+    CHECK(redrawn() && !tool->Painter().IsReady());
+    CHECK(draw() && elements.IsEmpty() && !redrawn());
+
+    // 탭을 닫으면 꺼진 것이다.
+    bench.window->SetClothPaintActive(true);
+    CHECK(draw() && !elements.IsEmpty());
+    REQUIRE(bench.window->Docks()->CloseTab(editor::SkeletalMeshEditorClothingTab));
+    CHECK(draw() && elements.IsEmpty());
+
+    bench.window->Release();
+    CHECK(bench.window->PaintTool() == nullptr);
+
+    PaintWindow box(scene, MeshEditorKind::Static);
+    REQUIRE(box.list);
+    CHECK(box.window->PaintTool() == nullptr);
 }
 
 // 창의 토글: 켜면 Clothing 탭이 앞에 열리고 단추 글이 바뀐다. 탭을 닫으면 꺼지고, 다시 연 탭도
