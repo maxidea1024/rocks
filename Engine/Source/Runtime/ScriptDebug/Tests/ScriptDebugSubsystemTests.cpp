@@ -104,6 +104,20 @@ struct ProgramFolder : test::script_game::ProgramFolderFiles {
     bool ready = false;
 };
 
+// 디버거가 붙지 못하면 게임이 기다리기를 그만둔다(시험이 멈추는 대신 실패한다).
+class GiveUpWithAdapter final : public EngineLoopHooks {
+public:
+    explicit GiveUpWithAdapter(const Adapter& adapter) noexcept : adapter_(adapter) {
+    }
+
+    bool IsExitPending(Engine&) noexcept override {
+        return adapter_.IsLost();
+    }
+
+private:
+    const Adapter& adapter_;
+};
+
 struct Game {
     Game(StringView programFile, StringView debug, StringView wait) noexcept {
         spawnedWalker = ObjectHandle();
@@ -255,6 +269,8 @@ TEST(ScriptDebugSubsystem_StopsInTheFirstStart) {
         at.Must(R"("command":"continue")", __LINE__);
         static_cast<void>(at.Event("ended", __LINE__));
     });
+    GiveUpWithAdapter hooks(adapter);
+    game.config.hooks = &hooks;
     REQUIRE(adapter.Start());
     REQUIRE(game.Start());
     CHECK(game.Debug().IsBound());
@@ -279,6 +295,8 @@ TEST(ScriptDebugSubsystem_WaitsOnlyBeforeTheFirstWorld) {
         static_cast<void>(at.Event("started", __LINE__));
         at.Must(R"("command":"start")", __LINE__);
     });
+    GiveUpWithAdapter hooks(adapter);
+    game.config.hooks = &hooks;
     REQUIRE(adapter.Start());
     REQUIRE(game.Start());
     adapter.Finish();

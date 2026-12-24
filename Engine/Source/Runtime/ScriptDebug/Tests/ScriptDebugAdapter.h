@@ -4,6 +4,8 @@
 #include <Core/Text/Json.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <Platform/Atomics.h>
+#include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Process.h>
 #include <Platform/Thread.h>
@@ -31,13 +33,35 @@ struct Adapter {
         return thread.Start(
                    [](void* context) noexcept {
                        Adapter& self = *static_cast<Adapter*>(context);
-                       self.Expect(static_cast<bool>(self.link.Connect(platform::CurrentProcessId(),
-                                                                       PatienceMs, self.peer)),
-                                   __LINE__);
-                       self.script(self);
+                       if (self.Attach()) {
+                           self.script(self);
+                       } else {
+                           self.Expect(false, __LINE__);
+                       }
+
                        self.link.Close();
+                       self.lost.Store<platform::MemoryOrder::Release>(self.failedLine != 0);
                    },
                    this) == platform::ThreadStatus::Success;
+    }
+
+    // 게임이 채널을 열기를 기다려 붙는다. 게임보다 먼저 시작해도 된다.
+    bool Attach() noexcept {
+        const uint64 deadline = platform::MonotonicNanoseconds() + uint64(PatienceMs) * 1'000'000;
+        for (;;) {
+            const auto attached = link.Connect(platform::CurrentProcessId(), PatienceMs, peer);
+            if (attached || attached.Error() != ErrorCode::NotFound ||
+                platform::MonotonicNanoseconds() >= deadline) {
+                return static_cast<bool>(attached);
+            }
+
+            platform::SleepFor(1);
+        }
+    }
+
+    // 붙지 못했거나 어긋난 채로 떠났다. 게임이 그 디버거를 끝없이 기다리지 않게 하는 데 쓴다.
+    bool IsLost() const noexcept {
+        return lost.Load<platform::MemoryOrder::Acquire>();
     }
 
     // 스크립트가 끝나기를 기다리고 결과를 단언한다. 끝나지 않으면 연결을 끊어 끝낸다.
@@ -142,6 +166,7 @@ struct Adapter {
     DebugLinkPeer peer;
     Script script;
     platform::Thread thread;
+    platform::Atomic<bool> lost{false};
     uint64 sent = 0;
     int failedLine = 0;
 };
