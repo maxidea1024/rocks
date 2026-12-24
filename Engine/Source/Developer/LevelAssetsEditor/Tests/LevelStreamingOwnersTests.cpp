@@ -5,7 +5,9 @@
 #include "LevelStreamingTestSupport.h"
 #include "RecordingNavigation.h"
 
+#include <ContentHashing/DeriveGuid.h>
 #include <LevelAssets/LevelInstanceActor.generated.h>
+#include <LevelAssets/LevelInstanceSubsystem.h>
 #include <LevelAssetsEditor/LevelStreamingOwners.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
@@ -110,6 +112,7 @@ TEST(LevelStreamingOwners_MatchTheCook) {
     REQUIRE((!innerActor.IsNull() &&
              !scene.AddScene<SaveComponent>(innerActor, NearPoint, true).IsNull() &&
              SaveInner(scene, inner)));
+    const Guid innerEntity = scene.world->GetEntityId(innerActor);
     const ObjectHandle nearby = PointActor<SaveActor>(scene, NearPoint);
     const ObjectHandle distant = PointActor<Actor>(scene, Vec3d(5100.0, 200.0, 0.0));
     const ObjectHandle night = PointActor<Actor>(scene, NearPoint);
@@ -143,6 +146,14 @@ TEST(LevelStreamingOwners_MatchTheCook) {
     CHECK((owners.actors.Count() == 4 && owners.placements.Count() == 1));
     CHECK(owners.actors.Find(world.GetEntityId(always)) == nullptr);
     CHECK(owners.actors.Find(world.GetEntityId(instance)) == nullptr);
+    // 구운 레벨의 Actor는 편집 World에 펼친 인스턴스 안 Actor와 같은 Guid다. 굽기가 이 Guid로
+    // 찾는다.
+    const Guid embeddedActor = DeriveGuid(
+        World::LevelInstanceEntityDomain,
+        LevelInstanceSubsystem::DeriveLevelInstanceGuid(world.GetEntityId(instance)), innerEntity);
+    const uint32* embeddedCell = owners.actors.Find(embeddedActor);
+    REQUIRE(embeddedCell != nullptr);
+    CHECK(level.asset->streamingCells[*embeddedCell].x == 3);
     CHECK(owners.actors.Find(world.GetEntityId(placed.actor)) == nullptr);
     const uint32* placement = owners.placements.Find(placed.instance);
     const uint32* actor = owners.actors.Find(placed.instance);

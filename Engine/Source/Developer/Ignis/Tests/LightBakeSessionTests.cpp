@@ -7,9 +7,12 @@
 #include "../Private/Session/CheckPublishLevels.h"
 
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelStreamingOwners.h>
-#include <World/LevelCellSplit.h>
 #include <Progress/ProgressHub.h>
+#include <World/LevelCellSplit.h>
+#include <WorldTestFixtures/SaveFixture.generated.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 namespace rocks::light_bake_session_tests_file {
 
@@ -70,6 +73,104 @@ struct NestedApply {
     uint32 calls = 0;
     bool isApplied = true;
 };
+
+// 주 Level에 배치 하나를 두고 Actor 하나를 그 배치가 펼친 것으로 만든다(prefab 인스턴스와 같은
+// 길이다). scene보다 늦게 만든다.
+class ScenePlacement {
+public:
+    using Element = world_fixture::SavePlacement;
+
+    static constexpr Guid Instance{0x504c4143ull, 21};
+
+    explicit ScenePlacement(SessionScene& scene) noexcept : scene_(scene) {
+    }
+
+    bool Place(ObjectHandle actor) noexcept {
+        World& world = scene_.GetWorld();
+        LevelPlacementHooks table;
+        table.spawn = &SpawnNone;
+        table.memberOf = &MemberOf;
+        table.user = this;
+        if (!generated::WorldTestFixtures::RegisterModuleTypes(scene_.env.modules) ||
+            !world.BindLevelPlacementHooks(GeneratedType<Element>::Id(), table)) {
+            return false;
+        }
+
+        auto remap =
+            RegisterLevelPlacementRemap(scene_.project.hooks, GeneratedType<Element>::Id(), Remap);
+        InstancedStruct<> element;
+        if (!remap || !element.Emplace<Element>(scene_.env.types, scene_.env.allocator)) {
+            return false;
+        }
+
+        remap_ = Move(remap.Value());
+        element.Get<Element>()->instance = Instance;
+        Array<InstancedStruct<>> placements(scene_.env.allocator);
+        actor_ = actor;
+        return placements.TryPushBack(Move(element)) &&
+               world.SetLevelPlacements(scene_.mainLevel, Move(placements)) &&
+               world.MoveActorsToList(Span<const ObjectHandle>(&actor_, 1),
+                                      ActorAdoptList::Spawned);
+    }
+
+    // 배치를 풀어 Actor를 레벨의 것으로 만든다. Entity Guid는 그대로다.
+    bool Unpack() noexcept {
+        World& world = scene_.GetWorld();
+        const ObjectHandle actor = actor_;
+        actor_ = {};
+        return world.SetLevelPlacements(scene_.mainLevel,
+                                        Array<InstancedStruct<>>(scene_.env.allocator)) &&
+               world.MoveActorsToList(Span<const ObjectHandle>(&actor, 1), ActorAdoptList::Placed);
+    }
+
+private:
+    static Result<uint32> SpawnNone(World&, ObjectHandle, Span<const uint32>, void*) noexcept {
+        return Result<uint32>::Success(0);
+    }
+
+    static LevelPlacementMember MemberOf(World&, ObjectHandle actor, void* user) noexcept {
+        LevelPlacementMember member;
+        if (actor == static_cast<const ScenePlacement*>(user)->actor_) {
+            member.instance = Instance;
+            member.first = true;
+        }
+
+        return member;
+    }
+
+    static Result<Guid> InstanceOf(const InstancedStruct<>& element) noexcept {
+        return Result<Guid>::Success(element.Get<Element>()->instance);
+    }
+
+    static Result<void> Derive(const EntityRemapAssets*, const InstancedStruct<>&, Guid,
+                               Array<EntityRemap>&) noexcept {
+        return Result<void>::Success();
+    }
+
+    static Result<void> Apply(Allocator&, const EntityRemapAssets*, InstancedStruct<>& element,
+                              Guid fresh, Span<const EntityRemap>) noexcept {
+        element.Get<Element>()->instance = fresh;
+        return Result<void>::Success();
+    }
+
+    static constexpr EntityRemapPlacementHook Remap{&InstanceOf, &Derive, &Apply,
+                                                    nullptr,     nullptr, nullptr};
+
+    SessionScene& scene_;
+    AssetTypeHookRegistration remap_;
+    ObjectHandle actor_;
+};
+
+// 셀에 드는 Actor 가운데 Guid가 가장 작은 것이다.
+Guid FirstCellActor(const LevelStreamingOwners& owners) noexcept {
+    Guid first{};
+    owners.actors.ForEach([&](const Guid& actor, uint32) noexcept {
+        if (first == Guid{} || GuidLess(actor, first)) {
+            first = actor;
+        }
+    });
+    return first;
+}
 
 } // namespace
 
@@ -578,6 +679,14 @@ TEST(LightBakeSession_GroupsAtlasesByStreamingCell) {
     REQUIRE(ListLevelStreamingOwners(scene.env.allocator, world, scene.mainLevel,
                                      scene.service.Packages(), owners));
     REQUIRE(owners.actors.Count() > 1);
+    // 그 가운데 하나를 배치가 펼친 Actor로 만든다.
+    const Guid placedActor = FirstCellActor(owners);
+    ScenePlacement placement(scene);
+    REQUIRE(placement.Place(world.FindActorByEntityId(placedActor)));
+    REQUIRE(ListLevelStreamingOwners(scene.env.allocator, world, scene.mainLevel,
+                                     scene.service.Packages(), owners));
+    REQUIRE((owners.placements.Find(ScenePlacement::Instance) != nullptr &&
+             owners.actors.Find(placedActor) == nullptr));
     LightBakeSession session;
     REQUIRE(session.Start(world, scene.BothRequest()));
     REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
@@ -591,12 +700,16 @@ TEST(LightBakeSession_GroupsAtlasesByStreamingCell) {
     REQUIRE(data->instances.Size() == CornellInstances);
     // 셀 번호다. 셀에 들지 않으면 LevelMainBodyCell이다.
     const auto cellOf = [&](const LightmapInstanceEntry& entry) noexcept {
-        const uint32* cell = owners.actors.Find(entry.owner);
+        const uint32* cell = entry.ownerIsPlacement ? owners.placements.Find(entry.owner)
+                                                    : owners.actors.Find(entry.owner);
         return cell != nullptr ? *cell : LevelMainBodyCell;
     };
     Array<uint32> cells(scene.env.allocator);
+    uint32 placed = 0;
     for (const LightmapInstanceEntry& entry : data->instances) {
-        CHECK((!entry.ownerIsPlacement && !world.FindActorByEntityId(entry.owner).IsNull()));
+        placed += entry.ownerIsPlacement ? 1u : 0u;
+        CHECK((entry.ownerIsPlacement ? entry.owner == ScenePlacement::Instance
+                                      : !world.FindActorByEntityId(entry.owner).IsNull()));
         for (const LightmapInstanceEntry& other : data->instances) {
             CHECK((entry.atlas != other.atlas || cellOf(entry) == cellOf(other)));
         }
@@ -608,6 +721,7 @@ TEST(LightBakeSession_GroupsAtlasesByStreamingCell) {
     }
 
     CHECK(cells.Size() > 1);
+    CHECK((placed == 1 && cells.Contains(*owners.placements.Find(ScenePlacement::Instance))));
     CHECK(outcome.statistics[MainIndex].streamingCells == cells.Size());
     CHECK(outcome.statistics[MainIndex].atlases == data->atlases.Size());
     // 하위 Level은 스트리밍하지 않는다.
@@ -620,6 +734,16 @@ TEST(LightBakeSession_GroupsAtlasesByStreamingCell) {
     }));
     REQUIRE(session.Start(world, current));
     CHECK(session.Outcome().result == LightBakeResult::UpToDate);
+
+    // 배치를 풀면 입력은 그대로인데 주인만 바뀐다. 셀에 나눠 쿠킹할 레벨만 다시 굽는다.
+    REQUIRE(placement.Unpack());
+    REQUIRE(scene.EditSettings(
+        [](WorldSettings& settings) noexcept { settings.streaming.enabled = false; }));
+    REQUIRE(session.Start(world, current));
+    CHECK(session.Outcome().result == LightBakeResult::UpToDate);
+    REQUIRE(scene.EditSettings(
+        [](WorldSettings& settings) noexcept { settings.streaming.enabled = true; }));
+    CHECK(StartsAgain(scene, session, current));
 
     // 월드 층이 아닌 에셋을 층으로 쓴다.
     bool isAdded = false;
@@ -636,6 +760,15 @@ TEST(LightBakeSession_GroupsAtlasesByStreamingCell) {
     REQUIRE(session.Outcome().statistics.Size() == 1);
     CHECK((session.Outcome().statistics[0].streamingCells == 0 &&
            session.Outcome().statistics[0].atlases == 1));
+
+    // 주 Level을 게시하지 않으면 셀을 묻지 않는다.
+    LightBakeRequest sub = scene.Request();
+    sub.buildLevels = Span<const ObjectHandle>(&scene.subLevel, 1);
+    REQUIRE(session.Start(world, sub));
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    for (const BakeDiagnostic& diagnostic : session.Outcome().diagnostics) {
+        CHECK(diagnostic.code != IgnisDiagnosticCode::StreamingCellsUnavailable);
+    }
 }
 
 } // namespace rocks::light_bake_session_tests_file

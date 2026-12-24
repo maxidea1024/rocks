@@ -363,8 +363,17 @@ Result<bool> LightBakeSession::Run::Extract(World& world,
         }
 
         if (extracted.status != BakeExtractStatus::Blocked) {
-            auto current =
-                bake_session::IsBakeCurrent(*options.packages, extracted, workerVersion.View());
+            bool isStreaming = false;
+            if (auto read = world.WithWorldSettings<WorldSettings>(
+                    [&](const WorldSettings& settings) noexcept {
+                        isStreaming = settings.streaming.enabled;
+                    });
+                !read) {
+                return Result<bool>::Failure(read.Error());
+            }
+
+            auto current = bake_session::IsBakeCurrent(*options.packages, extracted,
+                                                       workerVersion.View(), isStreaming);
             if (!current || current.Value()) {
                 return current;
             }

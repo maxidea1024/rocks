@@ -297,7 +297,8 @@ Result<void> SplitForOwners(Allocator& allocator, World& edit, ObjectHandle leve
 
     const LevelScriptRegistryBinder* binder = FindLevelScriptRegistryBinder(&hooks);
     TryoutLevelBody body(allocator);
-    if (auto encoded = EncodeLevelForTryout(allocator, edit, level, binder, body); !encoded) {
+    if (auto encoded = level_detail::EncodeTryoutLevelBody(allocator, edit, level, body);
+        !encoded) {
         return encoded;
     }
 
