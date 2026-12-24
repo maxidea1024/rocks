@@ -4,6 +4,8 @@
 #include <AiTestFixtures/AiTestFixtures.module.generated.h>
 #include <AiTestFixtures/TestTagOwnerActor.generated.h>
 #include <AiTestFixtures/TestTagOwnerActor.h>
+#include <AiTestFixtures/TestTagOwnerComponent.generated.h>
+#include <AiTestFixtures/TestTagOwnerComponent.h>
 #include <Base/Compiler.h>
 #include <Platform/Fatal.h>
 #include <SmartObjects/Conditions/MatchActorTagsCondition.generated.h>
@@ -33,6 +35,7 @@ namespace {
 
 using namespace smart_object_test;
 using ai_fixture::TestTagOwnerActor;
+using ai_fixture::TestTagOwnerComponent;
 using smart_object_fixture::TestIntrudingUser;
 using smart_object_fixture::TestMoodSchema;
 using smart_object_fixture::TestMoodUser;
@@ -529,10 +532,21 @@ TEST(SmartObjectCondition_ActorTags) {
     owned.Clear();
     CHECK(scene.Find() == 0 && logs.Total() == 0);
 
+    // 태그가 Actor에 붙은 컴포넌트에 있어도 된다.
+    REQUIRE(owned.TryAdd(scene.definitions.tags.dictionary.Find("Guard")));
+    const ObjectHandle holder = scene.Seat(Vec3d{}, seat);
+    REQUIRE(!holder.IsNull());
+    auto part = scene.world->AddComponent<TestTagOwnerComponent>(holder);
+    REQUIRE(part && scene.Find() == 1);
+    REQUIRE(scene.world->With<TestTagOwnerComponent>(
+        part.Value(), [&](TestTagOwnerComponent& value) noexcept { value.SetOwnedTags(&owned); }));
+    CHECK(scene.Find() == 2 && logs.Total() == 0);
+    owned.Clear();
+
     // 태그를 가질 수 없는 Actor는 조건마다 한 번 알린다.
     REQUIRE(!scene.Seat(Vec3d{}, seat).IsNull());
     CHECK(scene.Find() == 0 && scene.Find() == 0);
-    CHECK(logs.Count(LogLevel::Error, "doesn't implement ITagOwner") == 1 && logs.Total() == 1);
+    CHECK(logs.Count(LogLevel::Error, "implement ITagOwner") == 1 && logs.Total() == 1);
 }
 
 // 빈 질의는 늘 거짓이라 만들기가 거부한다.

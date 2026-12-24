@@ -58,6 +58,7 @@ void AbilitySystemState::Flush() noexcept {
 
     // 감시자가 컴포넌트를 World에서 빼도 이 함수는 끝까지 돈다.
     const SharedPtr<AbilitySystemState> hold = SharedFromThis();
+    const auto owner = component_.GetWorld().GetEntityId(component_.GetOwner());
     flushing_ = true;
     uint32 sent = 0;
     while (NotifyTag() || NotifyAttribute()) {
@@ -69,7 +70,7 @@ void AbilitySystemState::Flush() noexcept {
         Log::Error(LogAbilities,
                    "The watchers of actor {Owner} changed attributes or tags more "
                    "than {Limit} times in a row; the remaining notifications are dropped",
-                   component_.GetWorld().GetEntityId(component_.GetOwner()), MaxNotifications);
+                   owner, MaxNotifications);
         if (tags_.HasValue()) {
             tags_.Value().DropChanges();
         }

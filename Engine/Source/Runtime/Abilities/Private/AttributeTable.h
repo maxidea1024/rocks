@@ -99,6 +99,8 @@ private:
     Result<void> CheckAttachable(const TypeLease& type) const noexcept;
     Result<void> AttachFields(AttributeSetRecord& set) noexcept;
     void ApplyInitial(const AttributeSetRecord& set, Span<const AttributeInitial> initial) noexcept;
+    // 처음 값을 묶음의 필드에 모두 적는다. 자르는 hook이 다른 수치를 읽으므로 자르기 전에 부른다.
+    Result<void> WriteInitial(const AttributeSetRecord& set) noexcept;
     void SettleInitial(const AttributeSetRecord& set) noexcept;
     void DetachFields(const AttributeSetRecord& set) noexcept;
     void ReleaseObject(const AttributeSetRecord& set) noexcept;

@@ -10,8 +10,9 @@
 namespace rocks {
 
 // 객체를 가진 Actor의 태그가 query에 맞는지 본다(UE FWorldCondition_SmartObjectActorTagQuery —
-// Docs/Design/SmartObject 4.10절). Actor는 tags::ITagOwner를 구현해야 한다. Actor의 태그가 바뀐
-// 것을 알 길이 없어 볼 때마다 다시 묻는다. 컴포넌트 없는 객체는 거짓이다.
+// Docs/Design/SmartObject 4.10절). 태그는 FindTagOwner로 찾는다(Actor 자신, 거기 붙은
+// 컴포넌트, Pawn의 PlayerState). Actor의 태그가 바뀐 것을 알 길이 없어 볼 때마다 다시 묻는다.
+// SmartObjectComponent 없는 객체는 거짓이다.
 ROCKS_CLASS(DisplayName = "Match Actor Tags", Category = "Smart Object")
 class ROCKS_SMARTOBJECTS_API MatchActorTagsCondition final : public WorldCondition {
     ROCKS_GENERATED_BODY()

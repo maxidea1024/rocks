@@ -164,9 +164,9 @@ event의 까닭과 payload:
 - 객체 조건은 `SlotHandle` 없이 평가한다.
 - 조건은 객체 수명 동안 활성이다. 만들기는 조건 상태도 같이 만들고, 못 만들면 객체를 만들지 않는다. 모든 콜백은 고치기 금지 구간이다(4.8절).
 - 태그 구독: 조건은 `WatchTags`·`WatchSlotTags`로 무효화 손잡이를 맡기고 `UnwatchTags`로 푼다. 게임이 만든 조건도 쓸 수 있다.
-- 기본 조건 셋: `MatchObjectTagsCondition`(객체 태그), `MatchSlotTagsCondition`(자리 태그), `MatchActorTagsCondition`(주인 Actor의 `ITagOwner` 태그). 앞의 둘은 태그가 바뀔 때 캐시를 무효화한다(4.8절). 셋째는 Actor의 태그가 바뀐 것을 알 길이 없어 매번 평가한다. UE는 ability system이 있을 때만 캐시한다. CR45가 생기면 맞춘다.
+- 기본 조건 셋: `MatchObjectTagsCondition`(객체 태그), `MatchSlotTagsCondition`(자리 태그), `MatchActorTagsCondition`(주인 Actor의 태그 — `FindTagOwner`로 찾는다). 앞의 둘은 태그가 바뀔 때 캐시를 무효화한다(4.8절). 셋째는 Actor의 태그가 바뀐 것을 알 길이 없어 매번 평가한다. UE는 ability system이 있을 때만 캐시한다. CR45가 생기면 맞춘다.
 - 셋 모두 빈 질의나 깨진 질의는 만들기 Error다. UE는 `MatchActorTagsCondition`만 활성화에서 실패한다.
-- `MatchActorTagsCondition`의 Actor가 `ITagOwner`가 아니면 조건마다 한 번 Error를 남기고 거짓이다.
+- `MatchActorTagsCondition`의 Actor, 거기 붙은 컴포넌트, Pawn이면 그 PlayerState 가운데 어디에도 `ITagOwner`가 없으면 조건마다 한 번 Error를 남기고 거짓이다.
 
 ### 4.11 시험
 

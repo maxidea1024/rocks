@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::AbilitySystemComponent::attributeSetObjects_",
+      "id": "4db41307674943a69c6cbc464bd63dff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilitySystemComponent::attributeSets_",
+      "id": "555a7486689e4e7496c1a95bb06b3d1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeInitial::attribute",
+      "id": "a999f832066a49bea7f806422ea87810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeInitial::value",
+      "id": "c2d1d1fc3ca64865900cef0aaf116544",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeRef::attribute",
+      "id": "00cb84a9ff2343e9aa62edc4224b81f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeRef::set",
+      "id": "4a6deb1530fd4f33b53f7483a2e3b724",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeSetEntry::initial",
+      "id": "48dfa22011774f50abdf42f62e8c8536",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeSetEntry::set",
+      "id": "ffc1997138b949b08ae96bc13060d5e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeValue::baseValue",
+      "id": "77049ddd68dd4a708b5a96f4f320af14",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeValue::currentValue",
+      "id": "75ac8c1f42b14df99cc9bdccd7198b4b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilitySystemComponent",
+      "id": "7068fda902a0455a97f44dfecfad9277",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AttributeInitial",
+      "id": "eebb0bfc3d894ac78b6df97435b0f0e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AttributeOp",
+      "id": "53112ab930504bb289046d61cadbc5b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AttributeRef",
+      "id": "ba0694ca93a045cdba7a762f69c7741c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AttributeSet",
+      "id": "8f313dcb37174525ac4e15734194a516",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AttributeSetEntry",
+      "id": "d3fe19d4089144918804fe923d989c39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AttributeValue",
+      "id": "0a71233c906e40ed8266021ff144eeb2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IAbilitySystemOwner",
+      "id": "784c8406be0e404899a42151b50b6115",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

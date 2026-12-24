@@ -185,7 +185,8 @@ public:
             state.reported = true;
             Log::Error(LogSmartObjects,
                        "Actor {Actor} has a smart object that tests its tags, but the actor has "
-                       "none (it doesn't implement ITagOwner)",
+                       "none (neither it, its components nor its player state implement "
+                       "ITagOwner)",
                        world->GetEntityId(actor));
         }
 

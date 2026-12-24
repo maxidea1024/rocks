@@ -75,7 +75,7 @@ tree를 갱신하는 중에 온 중단(노드 안의 `RequestAbort`, 객체 파�
 - EQS 질의가 있으면 돌려서 결과 순서대로 예약을 시도한다. 결과 형식은 7.1절의 Smart Object item이어야 한다(아니면 Error 뒤 실패). 예약하기 전에 그 자리에 위 행동이 있는지 본다. `activityRequirements`는 보지 않는다. 활동은 질의의 생성기가 거른다(UE와 같다).
 - 밖에서 중단한 질의도 실패로 끝낸다. UE는 이때 노드가 끝나지 않고 남는다.
 - 예약 event를 받은 쪽이 트리를 멈출 수 있으므로, 질의가 끝난 뒤에는 예약하고 나서 노드의 memory를 다시 찾는다. 없으면 예약을 푼다.
-- 없으면 Pawn 위치 ± radius 상자에서 찾아 순서대로 시도한다. 사용자 태그는 Pawn의 `ITagOwner`에서 얻는다.
+- 없으면 Pawn 위치 ± radius 상자에서 찾아 순서대로 시도한다. 사용자 태그는 `FindTagOwner`로 Pawn, 거기 붙은 컴포넌트, 그 PlayerState에서 찾는다.
 - 처음 예약한 자리로 6.3절 task를 만든다. 하나도 예약하지 못하면 실패다.
 - task의 끝이 노드의 성공·실패다(`DetermineGameplayTaskResult`를 재정의한다). 노드를 중단하면 질의나 task를 취소한다. 기반의 `waitForGameplayTask`는 쓰지 않는다. 노드가 끝나면 노드의 task도 끝나므로 기다리지 않는 자리 쓰기는 없다. 끄면 만들 때 Warning을 남긴다.
 

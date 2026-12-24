@@ -97,14 +97,19 @@ Result<ObjectHandle> AttributeTable::AddSet(TypeId type,
         return Added::Failure(held.Error());
     }
 
-    if (auto attached = AttachFields(set); !attached) {
+    auto attached = AttachFields(set);
+    if (attached) {
+        ApplyInitial(set, initial);
+        attached = WriteInitial(set);
+    }
+
+    if (!attached) {
         DetachFields(set);
         ReleaseObject(set);
         return Added::Failure(attached.Error());
     }
 
     (void)sets_.TryPushBack(Move(record.Value()));
-    ApplyInitial(set, initial);
     SettleInitial(set);
     return Added::Success(object);
 }
@@ -204,8 +209,7 @@ void AttributeTable::ApplyInitial(const AttributeSetRecord& set,
     }
 }
 
-void AttributeTable::SettleInitial(const AttributeSetRecord& set) noexcept {
-    // 자르는 hook이 다른 수치를 읽으므로 묶음의 필드에 모두 적은 뒤에 자른다.
+Result<void> AttributeTable::WriteInitial(const AttributeSetRecord& set) noexcept {
     for (const UniquePtr<AttributeNode>& node : nodes_) {
         if (node->set != &set) {
             continue;
@@ -213,11 +217,14 @@ void AttributeTable::SettleInitial(const AttributeSetRecord& set) noexcept {
 
         node->value.currentValue = node->base;
         if (auto written = WriteField(*node, node->value); !written) {
-            Log::Error(LogAbilities, "Could not write {Set}.{Attribute}: {Error}", set.type.Name(),
-                       node->name, ErrorCodeName(written.Error()));
+            return written;
         }
     }
 
+    return Result<void>::Success();
+}
+
+void AttributeTable::SettleInitial(const AttributeSetRecord& set) noexcept {
     for (const UniquePtr<AttributeNode>& node : nodes_) {
         if (node->set != &set) {
             continue;

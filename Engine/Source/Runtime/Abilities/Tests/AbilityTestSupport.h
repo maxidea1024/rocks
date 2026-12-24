@@ -1,0 +1,159 @@
+#pragma once
+
+#include "../Private/AbilitySystemState.h"
+
+#include <AbilitiesTestFixtures/TestVitalsSet.generated.h>
+#include <AbilitiesTestFixtures/TestVitalsSet.h>
+#include <Abilities/AbilitySystemComponent.generated.h>
+#include <Abilities/AbilitySystemComponent.h>
+#include <Abilities/AttributeKey.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringView.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/TypeRegistry.h>
+#include <Platform/Fatal.h>
+#include <Tags/TagDictionary.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/World.h>
+
+// Abilities 시험 공용 환경이다(Docs/Design/Abilities 11.4절): 태그 사전과 실패를 넣는 allocator가
+// 있는 World, 능력 컴포넌트를 가진 Actor, 로그 기록.
+namespace rocks::ability_test {
+
+using abilities_fixture::TestVitalsSet;
+
+// Abilities 범주의 Error와 Warning을 모은다.
+class AbilityLogSink final : public RuntimeLogSink {
+public:
+    static constexpr usize TextBytes = 512;
+
+    Result<void> Write(const LogEvent& event) noexcept override;
+
+    uint32 errors = 0;
+    uint32 warnings = 0;
+    // 마지막 Error나 Warning의 본문이다.
+    char last[TextBytes] = {};
+};
+
+struct AbilityLogs {
+    AbilityLogs() noexcept;
+
+    // 지난 확인 뒤 Error와 Warning이 정확히 이만큼이고, 있으면 마지막 것에 text가 들었는지다. 본
+    // 것은 비운다.
+    bool Took(uint32 errors, uint32 warnings = 0, StringView text = {}) noexcept;
+
+    SystemAllocator allocator;
+    AbilityLogSink sink;
+    LogSystem logs;
+    // 설치하면 앞에서 버린 기록 수를 바로 알리므로 먼저 시작한다.
+    bool started;
+    LogInstallScope installed;
+};
+
+// 묶음의 수치 하나에 줄 처음 값이다.
+struct InitialValue {
+    StringView attribute{};
+    float value = 0.0f;
+};
+
+struct SetSpec {
+    TypeId set{};
+    Span<const InitialValue> initial{};
+};
+
+// 시작한 World 하나다. 태그는 State, State.Stunned, State.Stunned.Long, State.Rooted, Team이다.
+struct AbilityScene {
+    static constexpr double FrameSeconds = 1.0 / 60.0;
+
+    explicit AbilityScene(WorldKind kind = WorldKind::Game, bool withTags = true) noexcept;
+    ~AbilityScene();
+
+    AbilityScene(const AbilityScene&) = delete;
+    AbilityScene& operator=(const AbilityScene&) = delete;
+
+    bool Ready() const noexcept {
+        return world.Get() != nullptr;
+    }
+
+    bool Frame() noexcept {
+        return world->Tick(FrameSeconds).IsOk();
+    }
+
+    ObjectHandle Spawn() noexcept;
+
+    // actor에 sets를 적은 능력 컴포넌트를 붙인다. 실패하면 Fatal이다.
+    ObjectHandle Give(ObjectHandle actor, Span<const SetSpec> sets = {}) noexcept;
+
+    // sets를 적은 능력 컴포넌트가 있는 새 Actor를 만들고 그 컴포넌트를 돌려준다.
+    ObjectHandle Make(Span<const SetSpec> sets = {}) noexcept {
+        return Give(Spawn(), sets);
+    }
+
+    // 묶음 Set 하나만 있는 능력 컴포넌트를 만든다.
+    template <class Set>
+    ObjectHandle MakeWith() noexcept {
+        const SetSpec spec{TypeIdOf<Set>(), {}};
+        return Make(Span<const SetSpec>(&spec, 1));
+    }
+
+    // 살아 있는 객체다. 없으면 Fatal이다. World가 그 객체를 치울 때까지 쓴다.
+    template <class T>
+    T& Get(ObjectHandle handle) noexcept {
+        auto borrow = world->Resolve<T>(handle);
+        if (!borrow) {
+            platform::Fatal("Test object does not exist");
+        }
+
+        auto pointer = borrow.Value().Get();
+        if (!pointer) {
+            platform::Fatal("Test object could not be read");
+        }
+
+        return *pointer.Value();
+    }
+
+    AbilitySystemComponent& Abilities(ObjectHandle component) noexcept {
+        return Get<AbilitySystemComponent>(component);
+    }
+
+    // component에 붙은 묶음 Set이다. 없으면 Fatal이다.
+    template <class Set>
+    Set& Attached(ObjectHandle component) noexcept {
+        return Get<Set>(Abilities(component).FindAttributeSet(TypeIdOf<Set>()));
+    }
+
+    detail::AbilitySystemState& State(ObjectHandle component) noexcept;
+
+    // component의 수치 key의 지금 값이다. 묶음이 없으면 Fatal이다.
+    float Current(ObjectHandle component, const AttributeKey& key) noexcept;
+    float Base(ObjectHandle component, const AttributeKey& key) noexcept;
+
+    tags::TagId Tag(StringView name) const noexcept {
+        return dictionary.Find(name);
+    }
+
+    SystemAllocator system;
+    // World와 그 객체가 쓰는 allocator다.
+    test::NFailAllocator memory;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    NamePool names;
+    tags::TagDictionary dictionary;
+    UniquePtr<World> world;
+};
+
+// TestVitalsSet의 수치다.
+struct VitalKeys {
+    AttributeKey health = AttributeKey::Of<TestVitalsSet>("health");
+    AttributeKey maxHealth = AttributeKey::Of<TestVitalsSet>("maxHealth");
+    AttributeKey mana = AttributeKey::Of<TestVitalsSet>("mana");
+};
+
+} // namespace rocks::ability_test
