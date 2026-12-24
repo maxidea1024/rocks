@@ -90,7 +90,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 
 ### 7.6 Details의 지형 Actor·component
 
-`Terrain`·`TerrainRegion`은 일반 Inspector로 보인다. `TerrainComponent` 필드(component 단위 덮어쓰기 — 2.5절)는 구성 요소 트리(ST9b) 뒤에 보인다(7.2절). 공유 속성 meta(2.5절 — `TerrainInherited`는 region에서 읽기 전용, `TerrainOverridable`은 override 마커)를 Inspector가 그린다(TNR6). 지형 Actor Details에는 UE `FLandscapeProxyUIDetails`처럼 정보 행(component 수·정점 수·크기 cm)과 "Change Component Size"·"Recreate Collision" 단추를 둔다.
+`Terrain`·`TerrainRegion`은 일반 Inspector로 보인다. `TerrainComponent` 필드(component 단위 덮어쓰기 — 2.5절)는 구성 요소 트리(ST9b) 뒤에 보인다(7.2절). 공유 속성(2.5절)은 region에서 상속 필드가 읽기 전용이고 덮어쓰기 가능 필드에 체크 상자가 붙는다. 지형 Actor에는 UE `FLandscapeProxyUIDetails`처럼 정보 줄이 있다. 둘 다 9.8.5절이다. component 크기는 Resize 도구에서 바꾼다(8.9.8절).
 
 ### 7.7 시험과 화면 확인
 

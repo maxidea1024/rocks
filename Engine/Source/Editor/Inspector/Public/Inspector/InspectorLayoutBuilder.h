@@ -8,6 +8,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Inspector/InspectorAssetContext.h>
+#include <Inspector/InspectorFieldToggle.h>
 #include <Inspector/InspectorTargets.h>
 #include <Localization/Loc.h>
 #include <Meta/TypeSchema.h>
@@ -303,6 +304,20 @@ public:
     // 사용 예(WorldSettings의 ClassRef<Actor> 필드를 GameDirector로):
     //   layout.RestrictFieldClass("directorOverride", GeneratedType<GameDirector>::Id());
     Result<void> RestrictFieldClass(StringView toolName, TypeId base) noexcept;
+    // 기준 타입의 최상위 필드 하나의 행에 배치가 여닫는 체크 상자를 둔다(29장 ST6d11 — 규칙은
+    // InspectorFieldToggle). 필드 자신의 인라인 토글 상자를 대신한다. 상자와 되돌리기는 타입의
+    // CanEdit가 거부한 행에서도 눌린다(그 잠금을 여닫는 상자다). 같은 필드에 여러 번이면 마지막
+    // 기록이 이기고, 행이 없는 필드면 아무 일도 없다. 오류: 빈 이름·빈 state·change
+    // InvalidArgument, 기록 상한 CapacityExceeded, 할당 실패.
+    Result<void> SetFieldToggle(StringView toolName, InspectorFieldToggle&& toggle) noexcept;
+    // 기준 타입의 최상위 필드 하나의 툴팁 끝에 note 한 줄을 더한다(29장 ST6d11 — 값이 왜 잠겼는지
+    // 등). 설정 화면 hook(InspectorEditGate)의 안내가 있으면 그것을 보인다. 여러 번이면 마지막
+    // 기록이 이기고, 행이 없는 필드면 아무 일도 없다. 오류: 빈 이름·빈 note InvalidArgument, 기록
+    // 상한 CapacityExceeded, 할당 실패.
+    //
+    // 사용 예:
+    //   layout.SetFieldNote("maxLodLevel", Loc("Lamp.Inherited", "Inherited from the parent."));
+    Result<void> SetFieldNote(StringView toolName, Text note) noexcept;
     // 객체 구획을 기록한다(복사한다 — 객체 거르기·필드 확인은 짓는 쪽이 하고 맞지 않으면 그
     // 구획·행을 짓지 않고 Warning이다). 오류: 빈 category·field·objects·rows·멤버 이름
     // InvalidArgument, objects가 InspectorMaxTargets 넘음·구획 수·행 수 상한 CapacityExceeded,
@@ -405,6 +420,10 @@ public:
     Optional<bool> ShowAdvancedOf(StringView category) const noexcept;
     // RestrictFieldClass의 마지막 기록 base다(없으면 빈 TypeId).
     TypeId FieldClassOf(StringView toolName) const noexcept;
+    // SetFieldToggle의 마지막 기록이다(없으면 null). 마디가 함께 쥔다.
+    SharedPtr<InspectorFieldToggle> FieldToggleOf(StringView toolName) const noexcept;
+    // SetFieldNote의 마지막 기록이다(없으면 null). 다음 기록·Rollback까지 유효하다.
+    const Text* FieldNoteOf(StringView toolName) const noexcept;
 
     // 기록한 구획 행·구획이다(짓는 쪽 읽기 — 기록 순서).
     struct SectionRow {
@@ -497,6 +516,8 @@ private:
         HiddenCategory,
         HiddenField,
         FieldClass,
+        FieldToggle,
+        FieldNote,
         CategoryHeader,
         ShowAdvanced,
         // SortCategories 한 번의 시작(이름 없음)과 그 이름들이다.
@@ -508,7 +529,8 @@ private:
         EditKind kind = EditKind::Category;
         InspectorCategoryPriority priority = InspectorCategoryPriority::Default;
         String name;
-        // 범주 표시 이름이다(EditCategory만 — 비면 범주 메타데이터 Text).
+        // 범주 표시 이름이다(EditCategory만 — 비면 범주 메타데이터 Text). SetFieldNote에서는
+        // 안내다.
         Text displayName{};
         // 좁힐 클래스다(RestrictFieldClass만).
         TypeId type{};
@@ -516,10 +538,14 @@ private:
         InspectorRowFactory header{};
         // 고급 행 펼침이다(SetShowAdvanced만).
         bool expanded = false;
+        // 필드 행의 체크 상자다(SetFieldToggle만).
+        SharedPtr<InspectorFieldToggle> toggle{};
     };
 
     Result<void> Record(EditKind kind, StringView name, InspectorCategoryPriority priority,
                         Text displayName, TypeId type = {}) noexcept;
+    // kind와 name이 같은 마지막 기록이다(없으면 null — 파생 배치가 부모 뒤에 불리므로 이긴다).
+    const Edit* LastEdit(EditKind kind, StringView name) const noexcept;
     // 행 하나를 검사한다(빈·'/' 든 tag, 빈 name, 칸 공장 없음(needsFactory), 메뉴 항목의 빈 label·
     // execute InvalidArgument, 메뉴 항목 상한 CapacityExceeded). 필드 경로 행은 CheckFieldRow다.
     static Result<void> CheckCustomRow(const InspectorCustomRow& row, bool needsFactory) noexcept;

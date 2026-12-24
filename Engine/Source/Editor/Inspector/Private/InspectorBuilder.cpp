@@ -1932,7 +1932,17 @@ Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& fi
     }
 
     node.field = &field;
-    node.toggle = InlineToggleOf(field, owner, node.toggleWhenTrue);
+    if (const InspectorLayoutBuilder* layout = sources_[currentSource_].layout;
+        layout != nullptr && frame.depth == 1) {
+        const StringView tool = BuilderTextView(EffectiveToolName(field));
+        node.layoutToggle = layout->FieldToggleOf(tool);
+        if (const Text* note = layout->FieldNoteOf(tool)) {
+            node.layoutNote = note->Clone();
+        }
+    }
+
+    // 배치의 체크 상자가 있으면 필드 자신의 토글 상자를 대신한다(29장 ST6d11).
+    node.toggle = node.layoutToggle ? nullptr : InlineToggleOf(field, owner, node.toggleWhenTrue);
     node.value = field.value;
     node.internalName = BuilderTextView(EffectiveToolName(field));
     node.advanced = topLevel && HasFlag(field.editor->flags, FieldEditFlags::Advanced);

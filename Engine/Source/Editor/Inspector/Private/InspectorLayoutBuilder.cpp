@@ -59,15 +59,8 @@ Result<void> InspectorLayoutBuilder::SetShowAdvanced(StringView category, bool e
 }
 
 Optional<bool> InspectorLayoutBuilder::ShowAdvancedOf(StringView category) const noexcept {
-    // 마지막 기록이 이긴다(파생 배치가 부모 뒤에 불린다).
-    for (usize index = edits_.Size(); index > 0; --index) {
-        const Edit& edit = edits_[index - 1];
-        if (edit.kind == EditKind::ShowAdvanced && edit.name.View() == category) {
-            return edit.expanded;
-        }
-    }
-
-    return {};
+    const Edit* const edit = LastEdit(EditKind::ShowAdvanced, category);
+    return edit != nullptr ? Optional<bool>(edit->expanded) : Optional<bool>();
 }
 
 Result<void> InspectorLayoutBuilder::TakeCategoryHeaders(Array<CategoryHeader>& out) noexcept {
@@ -116,6 +109,59 @@ Result<void> InspectorLayoutBuilder::RestrictFieldClass(StringView toolName, Typ
     return Record(EditKind::FieldClass, toolName, InspectorCategoryPriority::Default, Text(), base);
 }
 
+Result<void> InspectorLayoutBuilder::SetFieldToggle(StringView toolName,
+                                                    InspectorFieldToggle&& toggle) noexcept {
+    if (!toggle.state.IsBound() || !toggle.change.IsBound()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto kept = SharedPtr<InspectorFieldToggle>::TryMake(allocator_);
+    if (!kept) {
+        return Result<void>::Failure(kept.Error());
+    }
+
+    if (auto recorded =
+            Record(EditKind::FieldToggle, toolName, InspectorCategoryPriority::Default, Text());
+        !recorded) {
+        return recorded;
+    }
+
+    *kept.Value() = Move(toggle);
+    edits_[edits_.Size() - 1].toggle = Move(kept.Value());
+    return Result<void>::Success();
+}
+
+Result<void> InspectorLayoutBuilder::SetFieldNote(StringView toolName, Text note) noexcept {
+    if (note.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Record(EditKind::FieldNote, toolName, InspectorCategoryPriority::Default, Move(note));
+}
+
+const InspectorLayoutBuilder::Edit*
+InspectorLayoutBuilder::LastEdit(EditKind kind, StringView name) const noexcept {
+    for (usize index = edits_.Size(); index > 0; --index) {
+        const Edit& edit = edits_[index - 1];
+        if (edit.kind == kind && edit.name.View() == name) {
+            return &edit;
+        }
+    }
+
+    return nullptr;
+}
+
+SharedPtr<InspectorFieldToggle>
+InspectorLayoutBuilder::FieldToggleOf(StringView toolName) const noexcept {
+    const Edit* const edit = LastEdit(EditKind::FieldToggle, toolName);
+    return edit != nullptr ? edit->toggle : SharedPtr<InspectorFieldToggle>();
+}
+
+const Text* InspectorLayoutBuilder::FieldNoteOf(StringView toolName) const noexcept {
+    const Edit* const edit = LastEdit(EditKind::FieldNote, toolName);
+    return edit != nullptr ? &edit->displayName : nullptr;
+}
+
 Result<void> InspectorLayoutBuilder::Record(EditKind kind, StringView name,
                                             InspectorCategoryPriority priority, Text displayName,
                                             TypeId type) noexcept {
@@ -145,15 +191,9 @@ InspectorCategoryPriority InspectorLayoutBuilder::PriorityOf(StringView category
 
 Optional<InspectorCategoryPriority>
 InspectorLayoutBuilder::FindPriority(StringView category) const noexcept {
-    // 마지막 기록이 이긴다(파생 배치가 부모 뒤에 불린다).
-    for (usize index = edits_.Size(); index > 0; --index) {
-        const Edit& edit = edits_[index - 1];
-        if (edit.kind == EditKind::Category && edit.name.View() == category) {
-            return edit.priority;
-        }
-    }
-
-    return {};
+    const Edit* const edit = LastEdit(EditKind::Category, category);
+    return edit != nullptr ? Optional<InspectorCategoryPriority>(edit->priority)
+                           : Optional<InspectorCategoryPriority>();
 }
 
 const Text* InspectorLayoutBuilder::CategoryDisplayNameOf(StringView category) const noexcept {
@@ -191,15 +231,8 @@ bool InspectorLayoutBuilder::IsFieldHidden(StringView toolName) const noexcept {
 }
 
 TypeId InspectorLayoutBuilder::FieldClassOf(StringView toolName) const noexcept {
-    // 마지막 기록이 이긴다(파생 배치가 부모 뒤에 불린다).
-    for (usize index = edits_.Size(); index > 0; --index) {
-        const Edit& edit = edits_[index - 1];
-        if (edit.kind == EditKind::FieldClass && edit.name.View() == toolName) {
-            return edit.type;
-        }
-    }
-
-    return TypeId{};
+    const Edit* const edit = LastEdit(EditKind::FieldClass, toolName);
+    return edit != nullptr ? edit->type : TypeId{};
 }
 
 Result<void>

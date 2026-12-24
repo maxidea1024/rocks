@@ -287,6 +287,10 @@ public:
 
             out.editConditionToggle =
                 notesMixed ? CheckState::Indeterminate : ToCheckState(notesEnabled);
+            out.editConditionToolTip = &notesToggleToolTip;
+            out.readOnly = notesReadOnly;
+            out.editConditionWhenReadOnly = notesToggleWhenReadOnly;
+            out.customResetVisible = notesResetVisible;
             return true;
         case VisibleKey:
             out.displayName = Loc("Test.PropertyGrid.Visible", "Visible");
@@ -517,6 +521,10 @@ public:
     bool notesEnabled = false;
     // 여러 대상의 편집 조건 값이 갈린 섞임이다(35.12절).
     bool notesMixed = false;
+    bool notesReadOnly = false;
+    bool notesToggleWhenReadOnly = false;
+    bool notesResetVisible = false;
+    Text notesToggleToolTip{};
     bool rotationDiffers = true;
     bool tagsReadOnly = false;
     // 고정 길이 배열이다(35.14 — 단추·원소 메뉴 없음).
@@ -1213,6 +1221,38 @@ TEST(ToolElements_PropertyGridEditConditionIndeterminate) {
     CHECK(bench.source.editConditionChanges == 1 && bench.source.notesEnabled);
     REQUIRE(bench.grid->UpdateItemStates());
     CHECK(notes->EditCondition()->GetState() == CheckState::Checked);
+    bench.app.Shutdown();
+}
+
+// 읽기 전용 행의 체크 상자와 되돌리기는 꺼지고, 원본이 허락하면 켜진다(값 칸은 계속 잠긴다).
+// 체크 상자의 툴팁은 원본이 줄 때만 있다(35.18절).
+TEST(ToolElements_PropertyGridEditConditionWhenReadOnly) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.source.notesEnabled = true;
+    bench.source.notesReadOnly = true;
+    bench.source.notesResetVisible = true;
+    REQUIRE(bench.Make());
+    PropertyGridPropertyRow* notes = bench.PropertyRow(NotesKey);
+    REQUIRE(notes && notes->EditCondition() && notes->ValueElement() && notes->ResetButton());
+    CHECK(!notes->EditCondition()->HasToolTip());
+    CHECK(!notes->EditCondition()->IsEnabled());
+    CHECK(!notes->ResetButton()->Differs() && !notes->ResetButton()->IsEnabled());
+
+    bench.source.notesToggleWhenReadOnly = true;
+    REQUIRE(bench.grid->UpdateItemStates());
+    CHECK(notes->EditCondition()->IsEnabled());
+    CHECK(notes->ResetButton()->Differs() && notes->ResetButton()->IsEnabled());
+    CHECK(!notes->ValueElement()->IsEnabled());
+    CHECK(notes->NameLabel()->GetRenderOpacity() == 1.0f);
+    bench.ClickElement(*notes->EditCondition());
+    CHECK(bench.source.editConditionChanges == 1 && !bench.source.notesEnabled);
+
+    bench.source.notesToggleToolTip = Text::FromValue("Overrides the note");
+    REQUIRE(bench.grid->Refresh());
+    notes = bench.PropertyRow(NotesKey);
+    REQUIRE(notes && notes->EditCondition());
+    CHECK(notes->EditCondition()->HasToolTip());
     bench.app.Shutdown();
 }
 

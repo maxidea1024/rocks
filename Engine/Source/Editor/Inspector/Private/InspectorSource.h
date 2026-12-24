@@ -488,6 +488,16 @@ private:
     void ReadDefaults() noexcept;
     // 행 hook 상태를 읽는다(31장 세부 14 c1 — ReadValues 끝, hook이 없으면 모두 지운다).
     void ReadEditGate() noexcept;
+    // 필드 마디마다 대상 타입의 CanEdit에 묻는다(29장 ST6d11 — ReadValues 끝). 빌리지 못한 대상은
+    // 건너뛴다(값 읽기가 알린다).
+    void ReadTypeLocks() noexcept;
+    // 배치의 체크 상자마다 상태를 묻는다(29장 ST6d11 — ReadConditions 앞).
+    void ReadLayoutToggles() noexcept;
+    // 배치의 체크 상자나 그 되돌리기를 지금 누를 수 있는지다: 편집 명령이 있고 필드 메타가 읽기
+    // 전용이 아니며 필드의 EnableIf와 바깥 행이 켜져 있다. 타입의 CanEdit는 보지 않는다.
+    bool CanUseLayoutToggle(const InspectorNode& node) const noexcept;
+    // 배치의 체크 상자(reset이면 되돌리기)를 부른다. 배치의 것이 아니면 거짓이다.
+    bool UseLayoutToggle(const InspectorNode& node, Optional<bool> enabled) noexcept;
     // 복사·붙여넣기를 받는 단일 값 행이다(세부 7 — 아니면 null).
     const InspectorNode* CopyNode(uint64 key) const noexcept;
     // 붙여넣기 범위 이름이다(구획 행 "Paste {이름}", 아니면 "Paste Property").

@@ -6,6 +6,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
+#include <Object/EditChange.h>
+#include <Object/ObjectAccessContext.h>
 #include <ObjectSerialization/ClassDefaults.h>
 #include <ReflectionText/TextCodecOptions.h>
 #include <ReflectionText/TextDiagnostics.h>
@@ -123,6 +125,46 @@ void InspectorSource::ReadEditGate() noexcept {
     }
 }
 
+void InspectorSource::ReadTypeLocks() noexcept {
+    for (InspectorNode& node : table_.nodes) {
+        node.typeLocked = false;
+    }
+
+    // 대상 하나라도 거부하면 잠근다(CanEditTargets와 같은 판정 — 대상을 행마다 다시 빌리지 않으려고
+    // 여기서 돈다).
+    ObjectRegistry& registry = Registry();
+    for (uint32 group = 0; group <= groups_.Size(); ++group) {
+        for (const ObjectHandle target : TargetsOf(group)) {
+            auto lease = registry.AcquireType(Access(), target);
+            if (!lease || lease.Value().Ops().editHooks.canEdit == nullptr) {
+                continue;
+            }
+
+            auto borrowed = registry.Resolve<Object>(Access(), target);
+            if (!borrowed) {
+                continue;
+            }
+
+            auto object = borrowed.Value().Get();
+            if (!object) {
+                continue;
+            }
+
+            const auto canEdit = lease.Value().Ops().editHooks.canEdit;
+            const ObjectAccessScope scope(Access());
+            for (InspectorNode& node : table_.nodes) {
+                if (node.group != group || node.pathCount == 0 || node.pathStale ||
+                    node.typeLocked) {
+                    continue;
+                }
+
+                const PropertyPath path = table_.FieldPathOf(node);
+                node.typeLocked = !canEdit(*object.Value(), EditQuery{path.steps[0].fieldId, path});
+            }
+        }
+    }
+}
+
 void InspectorSource::ReadDefaults() noexcept {
     bool any = false;
     for (InspectorNode& node : table_.nodes) {
@@ -203,6 +245,10 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
     }
 
     const InspectorNode* node = table_.Find(key);
+    if (node != nullptr && UseLayoutToggle(*node, Optional<bool>())) {
+        return;
+    }
+
     if (node == nullptr || !node->resettable) {
         Log::Warning(LogInspector, "The Inspector row {Key} cannot be reset to its default", key);
         return;

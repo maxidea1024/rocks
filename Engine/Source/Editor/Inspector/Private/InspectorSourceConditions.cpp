@@ -193,9 +193,66 @@ void InspectorSource::ReadConditions() noexcept {
 
         const bool parentOff =
             node.parent != InspectorNoNode && table_.nodes[node.parent].conditionOff;
+        const bool toggledOff = node.layoutToggle && node.layoutState == ui::CheckState::Unchecked;
         node.conditionOff =
-            parentOff || node.rowOff || node.condition == EditConditionResult::False;
+            parentOff || node.rowOff || toggledOff || node.condition == EditConditionResult::False;
     }
+}
+
+void InspectorSource::ReadLayoutToggles() noexcept {
+    // 묻는 동안 표를 다시 짓지 않는다(배치 주인의 약속 — InspectorFieldToggle). 요청은 미룬다.
+    const CustomCall call(*this);
+    for (InspectorNode& node : table_.nodes) {
+        if (node.layoutToggle) {
+            node.layoutState = node.layoutToggle->state.Execute();
+        }
+    }
+}
+
+bool InspectorSource::CanUseLayoutToggle(const InspectorNode& node) const noexcept {
+    const bool parentOff = node.parent != InspectorNoNode && table_.nodes[node.parent].conditionOff;
+    return CanEdit() && !node.readOnly && !node.gateReadOnly && !node.rowOff && !node.pathStale &&
+           !parentOff && node.condition != EditConditionResult::False;
+}
+
+bool InspectorSource::UseLayoutToggle(const InspectorNode& node, Optional<bool> enabled) noexcept {
+    // 부르는 동안 다시 지어도 delegate가 남도록 쥔다.
+    const SharedPtr<InspectorFieldToggle> toggle = node.layoutToggle;
+    if (!toggle || (!enabled && !toggle->reset.IsBound())) {
+        return false;
+    }
+
+    if (dragKey_ != 0 || !CanUseLayoutToggle(node)) {
+        Log::Warning(LogInspector,
+                     "The Inspector could not switch the check box of {Field} ({Error})",
+                     node.persistId.View(),
+                     ErrorCodeName(dragKey_ != 0 ? ErrorCode::Busy : ErrorCode::PermissionDenied));
+        return true;
+    }
+
+    if (!enabled && node.layoutState == ui::CheckState::Unchecked) {
+        return true;
+    }
+
+    {
+        const CustomCall call(*this);
+        if (enabled) {
+            toggle->change.Execute(*enabled);
+        } else {
+            toggle->reset.Execute();
+        }
+    }
+
+    // 배치가 값을 바꿨다. 원소 수나 모양이 바뀌었으면 다시 짓는다.
+    ReadValues();
+    if (structureChanged_) {
+        if (auto rebuilt = Rebuild(); !rebuilt) {
+            Log::Warning(LogInspector, "The Inspector could not rebuild its rows ({Error})",
+                         ErrorCodeName(rebuilt.Error()));
+        }
+    }
+
+    return true;
 }
 
 void InspectorSource::FormatValueText(InspectorNode& node, const FieldValue& value) noexcept {
@@ -256,6 +313,10 @@ void InspectorSource::FormatValueText(InspectorNode& node, const FieldValue& val
 
 void InspectorSource::OnEditConditionChanged(uint64 key, bool enabled) noexcept {
     InspectorNode* node = table_.Find(key);
+    if (node != nullptr && UseLayoutToggle(*node, enabled)) {
+        return;
+    }
+
     if (node == nullptr || node->toggle == nullptr) {
         Log::Warning(LogInspector, "The Inspector row has no edit condition toggle");
         return;

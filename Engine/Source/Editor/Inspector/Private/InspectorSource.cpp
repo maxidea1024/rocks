@@ -517,7 +517,9 @@ void InspectorSource::ReadValues() noexcept {
 
     ReadPlatformHeaders();
 
-    // 편집 조건과 ShowIf다(29장 ST6c1 세부 4 — ShowIf가 바뀌면 구조 바뀜).
+    // 편집 조건과 ShowIf다(29장 ST6c1 세부 4 — ShowIf가 바뀌면 구조 바뀜). 배치의 체크 상자를 먼저
+    // 읽는다(꺼짐이 자식으로 이어진다).
+    ReadLayoutToggles();
     ReadConditions();
 
     FieldValue value(allocator_);
@@ -573,8 +575,10 @@ void InspectorSource::ReadValues() noexcept {
         WarnReadFailure(*firstFailed, firstError, failed);
     }
 
-    // 행 hook 상태(31장 세부 14 c1)와 기본값 다름이다(29장 ST6c2 세부 4).
+    // 행 hook 상태(31장 세부 14 c1), 타입의 편집 거부(29장 ST6d11), 기본값 다름이다(29장 ST6c2
+    // 세부 4).
     ReadEditGate();
+    ReadTypeLocks();
     ReadDefaults();
 }
 
@@ -1433,7 +1437,7 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     out.displayName = node->nameText.Clone();
     out.internalName = node->internalName;
     out.toolTip = node->toolTipText.Clone();
-    out.toolTipNote = &node->gateNote;
+    out.toolTipNote = node->gateNote.IsEmpty() ? &node->layoutNote : &node->gateNote;
     out.valueText = node->valueText.View();
     out.undetermined = node->undetermined;
     out.differsFromDefault = node->differs;
@@ -1441,7 +1445,17 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     // (꺼진 토글도 누를 수 있다 — 격자가 이름·값을 흐린다).
     const bool parentOff =
         node->parent != InspectorNoNode && table_.nodes[node->parent].conditionOff;
-    if (node->toggle != nullptr) {
+    if (node->layoutToggle) {
+        // 배치의 상자(29장 ST6d11): 꺼짐은 상자가 보이고 행 활성은 나머지 조건만 본다.
+        out.editConditionToggle = node->layoutState;
+        out.editConditionToolTip = &node->layoutToggle->toolTip;
+        out.editConditionWhenReadOnly = CanUseLayoutToggle(*node);
+        out.enabled = !parentOff && !node->rowOff && node->condition != EditConditionResult::False;
+        if (node->layoutToggle->reset.IsBound()) {
+            out.differsFromDefault = false;
+            out.customResetVisible = node->layoutState != ui::CheckState::Unchecked;
+        }
+    } else if (node->toggle != nullptr) {
         out.editConditionToggle =
             node->condition == EditConditionResult::True    ? ui::CheckState::Checked
             : node->condition == EditConditionResult::False ? ui::CheckState::Unchecked
