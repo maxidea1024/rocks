@@ -33,6 +33,9 @@ namespace {
 
 // self-check가 고치는 값이다: Constant3의 빨강(대리 객체의 필드 경로)과 새 값.
 constexpr StringView MaterialDetailsSelfCheckNode = "Constant3";
+// 새 노드 자리다(패널 가운데에서 떨어진 거리). 가운데의 결과 노드와 겹치지 않아야 화면에서 주석
+// 상자까지 다 보인다.
+constexpr Vec2 MaterialDetailsSelfCheckOffset{280.0f, 0.0f};
 // 섞인 선택에 더하는 속성 없는 노드다. 두 노드가 함께 갖는 필드는 설명뿐이다.
 constexpr StringView MaterialDetailsSelfCheckOther = "Multiply";
 constexpr StringView MaterialDetailsSelfCheckShared = "description";
@@ -320,7 +323,8 @@ bool MaterialEditorWindow::SelfCheckNodeDetails(const PanelSelfCheckContext& con
         return condition;
     };
     canvas_->ClearSelection();
-    if (!expect(nodes_ && AddNodeFromMenu({}, MaterialDetailsSelfCheckNode),
+    if (!expect(nodes_ && AddNodeFromMenu({}, MaterialDetailsSelfCheckNode,
+                                          MaterialDetailsSelfCheckOffset),
                 "a Constant3 node can be added to the material graph")) {
         return false;
     }

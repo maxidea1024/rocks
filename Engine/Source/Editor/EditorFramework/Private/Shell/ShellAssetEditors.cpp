@@ -520,6 +520,7 @@ Result<void> ShellAssetEditors::MakeContent(Entry& entry, ObjectHandle object) n
                                                        .toolBar = entry.toolBar.View(),
                                                        .window = &entry,
                                                        .reimport = entry.reimport.Get(),
+                                                       .assetEvents = assetEvents_,
                                                        .preview = preview_});
     if (!made) {
         return Result<void>::Failure(made.Error());

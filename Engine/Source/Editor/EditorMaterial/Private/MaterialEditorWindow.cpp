@@ -12,6 +12,8 @@
 #include "EditorMaterialLog.h"
 #include "MaterialEditorCommands.h"
 #include "MaterialNodeAssets.h"
+#include "MaterialPalette.h"
+#include "MaterialPaletteFeed.h"
 #include "MaterialPinPresenter.h"
 #include "Preview/MaterialPreview.h"
 
@@ -61,6 +63,8 @@ constexpr StringView MaterialLayoutField = "layout";
 // UE는 0.2지만 우리 기본 창 폭에서는 Details 이름이 두세 글자만 남아 SoundGraph와 같은 폭으로 둔다.
 constexpr float MaterialEditorLeftColumnShare = 0.25f;
 constexpr float MaterialEditorDetailsShare = 0.5f;
+// Palette 서랍의 처음 폭이다. UE는 0.14지만 우리 기본 창 폭에서는 노드 이름이 잘려 조금 넓힌다.
+constexpr float MaterialEditorPaletteShare = 0.2f;
 // self-test Home 검사의 보기 가운데 허용 차이다(그래프 단위 — 배율 단계 반올림).
 constexpr float MaterialEditorSelfCheckTolerance = 1.0f;
 // 노드 메뉴 self-check가 고르는 항목 이름이다(속성 struct가 있는 상수 종류 — ME1e 세부 5).
@@ -70,6 +74,7 @@ constexpr StringView MaterialEditorSelfCheckConstant3 = "Constant3";
 constexpr TextLiteral MaterialEditorViewportText = Loc("MaterialEditor.Tab.Viewport", "Viewport");
 constexpr TextLiteral MaterialEditorDetailsText = Loc("MaterialEditor.Tab.Details", "Details");
 constexpr TextLiteral MaterialEditorGraphText = Loc("MaterialEditor.Tab.Graph", "Graph");
+constexpr TextLiteral MaterialEditorPaletteText = Loc("MaterialEditor.Tab.Palette", "Palette");
 
 // self-check 메모리 클립보드 대역이다(ME1c2b2 — OS 클립보드를 건드리지 않는다). SelfCheck가
 // 도는 동안만 그 지역 글을 가리킨다(소유 스레드 전용 — 그 밖에서는 null이라 읽기·쓰기가
@@ -158,6 +163,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
 
     details_ = Move(details.Value());
     Result<void> built = BuildGraph(args);
+    if (built) {
+        built = BuildPalette(args);
+    }
+
     if (built) {
         built = BuildDocks(args);
     }
@@ -281,10 +290,10 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     }
 
     nodeAssets_ = Move(nodeAssets.Value());
-    // 새 노드에 Asset Browser에서 고른 에셋을 넣는다.
+    // 새 노드에 항목의 함수나 Asset Browser에서 고른 에셋을 넣는다.
     canvas.Value()->SetNodePrepare(nodegraph::GraphNodePrepare::CreateLambda(
-        [this](const nodegraph::NodeTypeDescriptor& type, Array<uint8>& properties) noexcept {
-            return nodeAssets_->FillSelected(type.type, properties);
+        [this](const nodegraph::GraphNodePrepareArgs& prepare, Array<uint8>& properties) noexcept {
+            return nodeAssets_->FillNew(prepare, properties);
         }));
 
     pins_ = Move(pins.Value());
@@ -295,6 +304,26 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     model_ = Move(model.Value());
     canvas_ = Move(canvas.Value());
     return Result<void>::Success();
+}
+
+MaterialPalette* MaterialEditorWindow::Palette() const noexcept {
+    return paletteFeed_ ? paletteFeed_->Palette().Get() : nullptr;
+}
+
+Result<void> MaterialEditorWindow::BuildPalette(const MaterialEditorWindowArgs& args) noexcept {
+    auto feed = UniquePtr<MaterialPaletteFeed>::TryMake(allocator_, allocator_);
+    if (!feed) {
+        return Result<void>::Failure(feed.Error());
+    }
+
+    paletteFeed_ = Move(feed.Value());
+    return paletteFeed_->Start({.registry = *args.registry,
+                                .nodes = *args.nodes,
+                                .index = args.editor->details.assets->Service().Index(),
+                                .events = args.editor->assetEvents,
+                                .nodeCommands = args.nodeCommands,
+                                .bindings = args.bindings},
+                               *canvas_, args.editor->details.shaper);
 }
 
 Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& args) noexcept {
@@ -318,10 +347,13 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
                                                  details_.element, details_.lease);
     auto graphSpawner = ui::MakeDockTabSpawner(allocator_, shaper, MaterialEditorGraphText,
                                                SharedPtr<ui::Element>(canvas_));
-    if (!viewportSpawner || !detailsSpawner || !graphSpawner) {
+    auto paletteSpawner = ui::MakeDockTabSpawner(allocator_, shaper, MaterialEditorPaletteText,
+                                                 SharedPtr<ui::Element>(paletteFeed_->Palette()));
+    if (!viewportSpawner || !detailsSpawner || !graphSpawner || !paletteSpawner) {
         return Result<void>::Failure(!viewportSpawner  ? viewportSpawner.Error()
                                      : !detailsSpawner ? detailsSpawner.Error()
-                                                       : graphSpawner.Error());
+                                     : !graphSpawner   ? graphSpawner.Error()
+                                                       : paletteSpawner.Error());
     }
 
     Result<void> ready =
@@ -338,6 +370,11 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     }
 
     if (ready) {
+        ready = area.RegisterSpawner(MaterialEditorPaletteTab, Text(MaterialEditorPaletteText), {},
+                                     ui::DockRole::Panel, true, true, Move(paletteSpawner.Value()));
+    }
+
+    if (ready) {
         ready = area.SetTabIcon(MaterialEditorViewportTab, panel_icons::Viewport);
     }
 
@@ -349,7 +386,12 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
         ready = area.SetTabIcon(MaterialEditorGraphTab, panel_icons::Graph);
     }
 
-    // 기본 배치: 가운데 Graph, 왼쪽 기둥(위 Viewport·아래 Details), Viewport·Graph 탭 줄 숨김(UE).
+    if (ready) {
+        ready = area.SetTabIcon(MaterialEditorPaletteTab, panel_icons::Palette);
+    }
+
+    // 기본 배치: 가운데 Graph, 왼쪽 기둥(위 Viewport·아래 Details), 오른쪽 옆줄에 접은 Palette,
+    // Viewport·Graph 탭 줄 숨김(UE).
     if (ready) {
         ready = area.OpenTab(MaterialEditorGraphTab);
     }
@@ -362,6 +404,15 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     if (ready) {
         ready = area.Dock(MaterialEditorDetailsTab, MaterialEditorViewportTab, ui::DockSide::Bottom,
                           MaterialEditorDetailsShare);
+    }
+
+    if (ready) {
+        ready = area.DockAtEdge(MaterialEditorPaletteTab, ui::DockSide::Right,
+                                MaterialEditorPaletteShare);
+    }
+
+    if (ready) {
+        ready = area.DockToSidebar(MaterialEditorPaletteTab);
     }
 
     if (ready) {
@@ -621,9 +672,10 @@ bool MaterialEditorWindow::HasEdge(Guid from, const GraphPinRef& to) const noexc
     return false;
 }
 
-bool MaterialEditorWindow::AddNodeFromMenu(Span<const GraphPinRef> pins, StringView name) noexcept {
-    const Vec2 center = canvas_->View().PanelToGraph(canvas_->GetGeometry().size * 0.5f);
-    if (!canvas_->OpenActionMenu(center, pins)) {
+bool MaterialEditorWindow::AddNodeFromMenu(Span<const GraphPinRef> pins, StringView name,
+                                           Vec2 offset) noexcept {
+    const Vec2 point = canvas_->View().PanelToGraph(canvas_->GetGeometry().size * 0.5f + offset);
+    if (!canvas_->OpenActionMenu(point, pins)) {
         return false;
     }
 
@@ -784,6 +836,10 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
             passed = false;
         }
 
+        if (!SelfCheckPalette(context)) {
+            passed = false;
+        }
+
         return passed;
     }
 
@@ -814,6 +870,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // Palette(9장): 검색해 끌어 놓은 노드가 생기고 undo로 사라진다.
+    if (!SelfCheckPalette(context)) {
+        passed = false;
+    }
+
     // 결과 노드 핀(8장): 설정과 연결에 따라 핀이 바뀐다.
     if (!SelfCheckOutputPins(context)) {
         passed = false;
@@ -834,6 +895,10 @@ void MaterialEditorWindow::Release() noexcept {
 
     released_ = true;
     StopDetails();
+    if (paletteFeed_) {
+        paletteFeed_->Stop();
+    }
+
     if (preview_) {
         preview_->Release();
     }
@@ -866,6 +931,8 @@ void MaterialEditorWindow::Release() noexcept {
     details_.retarget = {};
     nodes_ = nullptr;
     nodeAssets_ = nullptr;
+    // 노드 메뉴가 닫힌 뒤(모델을 뗀 뒤) 글을 놓는다.
+    paletteFeed_ = nullptr;
 }
 
 } // namespace rocks::editor

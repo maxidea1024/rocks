@@ -310,7 +310,41 @@ Result<void> MaterialNodeAssets::WriteFunctionPins(AssetId function,
                                                    pointer.Value()->graph, writer);
 }
 
-Result<void> MaterialNodeAssets::FillSelected(Name type, Array<uint8>& properties) noexcept {
+Result<void> MaterialNodeAssets::FillNew(const nodegraph::GraphNodePrepareArgs& args,
+                                         Array<uint8>& properties) noexcept {
+    const AssetId item{args.hostItem};
+    if (item.IsNull()) {
+        return FillSelected(args.type.type, properties, args.checking);
+    }
+
+    const MaterialNodeDefinition* definition = sources_.catalog.Find(args.type.type);
+    const MaterialAssetReferenceField* reference = FilledReference(definition);
+    if (reference == nullptr || reference->role != MaterialAssetReferenceRole::Function) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    StringView typeName;
+    auto fits = Fits(*definition, *reference, item, typeName);
+    if (!fits) {
+        return Result<void>::Failure(fits.Error());
+    }
+
+    Result<void> filled = fits.Value()
+                              ? FillAsset(*definition, *reference, item, typeName, properties)
+                              : Result<void>::Failure(ErrorCode::NotFound);
+    if (!filled && !args.checking) {
+        Log::Error(
+            LogEditorMaterial,
+            "The material function {Asset} could not be used ({Error}); no function call was "
+            "created",
+            item.value, ErrorCodeName(filled.Error()));
+    }
+
+    return filled;
+}
+
+Result<void> MaterialNodeAssets::FillSelected(Name type, Array<uint8>& properties,
+                                              bool checking) noexcept {
     const MaterialNodeDefinition* definition = sources_.catalog.Find(type);
     const MaterialAssetReferenceField* reference = FilledReference(definition);
     if (reference == nullptr || sources_.browsing == nullptr) {
@@ -323,10 +357,13 @@ Result<void> MaterialNodeAssets::FillSelected(Name type, Array<uint8>& propertie
             return read;
         }
 
-        Log::Warning(LogEditorMaterial,
-                     "The selected assets could not be read ({Error}); the new {Node} node is left "
-                     "empty",
-                     ErrorCodeName(read.Error()), definition->type);
+        if (!checking) {
+            Log::Warning(LogEditorMaterial,
+                         "The selected assets could not be read ({Error}); the new {Node} node is "
+                         "left empty",
+                         ErrorCodeName(read.Error()), definition->type);
+        }
+
         return Result<void>::Success();
     }
 
@@ -353,10 +390,13 @@ Result<void> MaterialNodeAssets::FillSelected(Name type, Array<uint8>& propertie
         return filled;
     }
 
-    Log::Warning(LogEditorMaterial,
-                 "The selected asset {Asset} could not be used ({Error}); the new {Node} node is "
-                 "left empty",
-                 asset.value, ErrorCodeName(filled.Error()), definition->type);
+    if (!checking) {
+        Log::Warning(LogEditorMaterial,
+                     "The selected asset {Asset} could not be used ({Error}); the new {Node} node "
+                     "is left empty",
+                     asset.value, ErrorCodeName(filled.Error()), definition->type);
+    }
+
     return Result<void>::Success();
 }
 

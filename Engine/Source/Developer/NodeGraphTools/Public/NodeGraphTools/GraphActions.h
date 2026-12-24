@@ -34,7 +34,9 @@ enum class GraphActionKind : uint8 {
     Domain,
     // 화면이 스스로 더하는 주석 만들기 항목이다. CollectGraphActions는 담지 않고
     // BuildGraphActionCommands는 InvalidArgument로 거부한다(상자 크기를 화면이 안다).
-    Comment
+    Comment,
+    // 화면이 스스로 더하는 여기에 붙이기 항목이다(Comment와 같은 규칙 — 클립보드를 화면이 안다).
+    Paste
 };
 
 // 메뉴 항목 하나다(UE FEdGraphSchemaAction).
@@ -51,6 +53,9 @@ struct GraphActionEntry {
     Name nodeType;
     // Domain 항목의 schema 번호다.
     uint32 domainAction = 0;
+    // 호스트가 더한 NodeType 항목의 값이다(예: 함수 에셋 id). 새 노드의 속성을 채울 때
+    // GraphNodePrepare가 받는다. 등록 종류 항목은 0이다.
+    Guid hostItem;
     // 모은 순서다(정렬의 마지막 기준 — 결정적 순서).
     uint32 order = 0;
 };
@@ -80,6 +85,40 @@ inline constexpr float GraphActionSnap = 16.0f;
 ROCKS_NODEGRAPHTOOLS_API Result<void> CollectGraphActions(const GraphMenuQuery& query,
                                                           Allocator& scratch,
                                                           Array<GraphActionEntry>& out) noexcept;
+
+// 문서 없이 domain의 노드 종류 항목을 정렬해 out에 담는다(out은 먼저 비운다 — 팔레트, 11.4.13절
+// GD-V103). 메뉴에 보이는 종류의 기준은 CollectGraphActions와 같지만, 문서에 하나만 둘 수 있는
+// 종류도 담는다(놓을 때 CheckGraphAction이 막는다). schema의 도메인 항목은 문서가 있어야 하므로
+// 담지 않는다. 오류: 할당 실패(out은 빈다).
+//
+// 사용 예:
+//   Array<GraphActionEntry> entries(allocator);
+//   if (auto listed = CollectNodeTypeActions(registry, domain, allocator, entries); !listed) { ...
+//   }
+ROCKS_NODEGRAPHTOOLS_API Result<void> CollectNodeTypeActions(const NodeTypeRegistry& registry,
+                                                             Name domain, Allocator& scratch,
+                                                             Array<GraphActionEntry>& out) noexcept;
+
+// 항목을 query의 자리에 놓을 수 없는 이유다.
+enum class GraphActionBlock : uint8 {
+    // 놓을 수 있다.
+    None,
+    // 문서에 하나만 둘 수 있는 종류가 이미 있다.
+    AlreadyPlaced,
+    // query의 첫 핀과 이을 수 있는 핀이 없다.
+    NoConnection
+};
+
+// entry를 query의 자리에 놓을 수 있는지 본다(끌어 놓기 — 11.4.13절 GD-V105). 끈 핀이 있으면
+// BuildGraphActionCommands와 같은 첫 값(query.prepareNode 포함)을 넣은 시험 노드로 첫 핀과 이을 수
+// 있는지 본다. 끈 핀이 없어도 호스트 항목(hostItem이 0이 아님)이면 첫 값을 채울 수 있는지 본다.
+// 도메인·주석 항목은 늘 None이다. 아무것도 바꾸지 않는다.
+//
+// 오류: query.view null·그래프 없음 InvalidArgument, 종류가 등록되어 있지 않으면 NotFound, 첫 값
+// 쓰기와 핀 목록·연결 판정의 오류, 할당 실패.
+ROCKS_NODEGRAPHTOOLS_API Result<GraphActionBlock> CheckGraphAction(const GraphMenuQuery& query,
+                                                                   const GraphActionEntry& entry,
+                                                                   Allocator& scratch) noexcept;
 
 // 항목을 메뉴 순서로 정렬한다(grouping 내림차순 → 분류 경로 → 이름, 문자열은 ASCII 대소문자 무시
 // 뒤 byte 비교 → 모은 순서 — UE AlphabeticalNodeCompare).

@@ -107,7 +107,7 @@ private:
     void NotifyCreateFailed(ErrorCode error) noexcept;
     // self-test 내용 검사다(content가 이 등록이 만든 창 내용이면 그 창 검사 — 아니면 Error와 거짓).
     bool SelfCheck(ui::Element& content, const PanelSelfCheckContext& context) noexcept;
-    // 명령 셋을 정의하고 셸에 올린다(ME1c2 세부 2 — 부모 GraphEditor 셋).
+    // 명령 셋을 정의하고 셸에 올린다(ME1c2 세부 2 — 부모 GraphEditor 셋, 노드 키 셋은 부모 없음).
     Result<void> RegisterCommands(const Shell& shell, const ModuleLease& lease) noexcept;
     // 셋 등록을 놓고 부모를 끊는다(Release·등록 실패 되감기 — 셋 정의는 남는다).
     void ReleaseCommands() noexcept;
@@ -133,6 +133,8 @@ private:
     // 창 명령 목록이 공유 소유로 쥔다(목록은 셋을 참조로 쥐고, host 메뉴 문맥이 창이 닫힐 때까지
     // 목록을 쥔다 — 이 등록이 먼저 부서져도 셋은 남는다).
     SharedPtr<ui::CommandSet> commandSet_;
+    // 키로 노드를 만드는 셋이다(9.2절 MEN4 — 수명은 commandSet_과 같다).
+    SharedPtr<ui::CommandSet> nodeCommandSet_;
     // 편집기 catalog는 등록 토큰보다 먼저 선언된다(토큰을 먼저 놓아 창 내용이 catalog를 놓은 뒤
     // 부서진다).
     UniquePtr<MaterialCookCatalog, MaterialEditorCatalogDeleter> catalog_;
@@ -146,6 +148,7 @@ private:
     ShellExtensionToken preSave_;
     ShellExtensionToken thumbnail_;
     CommandSetToken commandsToken_;
+    CommandSetToken nodeCommandsToken_;
     MenuOwnerToken menuOwner_;
 };
 

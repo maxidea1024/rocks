@@ -2,14 +2,15 @@
 
 #include <Base/Types.h>
 #include <Core/Text/StringView.h>
+#include <MaterialSchema/MaterialGraphTypes.h>
 
 // 함수·레이어 펼치기가 쓰는 노드 종류 이름·핀 키·용도 규칙이다(Docs/Design/MaterialSystem 6.12절
 // MS2e2·MS2e3). TranslateFunctions·TranslateLayers가 함께 쓴다.
 namespace rocks::material::detail {
 
-inline constexpr StringView FunctionCallTypeName = "Material.FunctionCall";
-inline constexpr StringView FunctionInputTypeName = "Material.FunctionInput";
-inline constexpr StringView FunctionOutputTypeName = "Material.FunctionOutput";
+inline constexpr StringView FunctionCallTypeName = MaterialFunctionCallNodeTypeName;
+inline constexpr StringView FunctionInputTypeName = MaterialFunctionInputNodeTypeName;
+inline constexpr StringView FunctionOutputTypeName = MaterialFunctionOutputNodeTypeName;
 inline constexpr StringView MaterialSampleTypeName = "Material.MaterialSample";
 inline constexpr StringView LayerOutputTypeName = "Material.LayerOutput";
 inline constexpr StringView AttributeLayersTypeName = "Material.AttributeLayers";

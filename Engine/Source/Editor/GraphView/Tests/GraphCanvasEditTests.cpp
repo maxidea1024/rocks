@@ -5,6 +5,7 @@
 
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvasClipboard.h>
 #include <GraphView/GraphNodeElement.h>
 #include <Localization/Text.h>
@@ -1100,6 +1101,49 @@ TEST(GraphView_EditPreparePaste) {
     edit.Canvas().SetOnPreparePaste({});
     REQUIRE(edit.Canvas().PasteClipboard());
     CHECK(calls == 2);
+}
+
+// 여기에 붙이기는 클립보드에 조각이 있을 때 빈 곳의 메뉴에만 있고, 메뉴를 연 자리에 붙인다.
+TEST(GraphView_MenuPasteHere) {
+    EditBench edit;
+    REQUIRE(edit.ok);
+    GraphCanvas& canvas = edit.Canvas();
+    const Vec2 place{480, 448};
+    const auto pasteEntry = [&canvas]() noexcept {
+        const editor::GraphActionMenu* menu = canvas.OpenedActionMenu();
+        for (usize index = 0; menu != nullptr && index < menu->EntryCount(); ++index) {
+            if (menu->EntryAt(index).kind == GraphActionKind::Paste) {
+                return Optional<usize>(index);
+            }
+        }
+
+        return Optional<usize>();
+    };
+    REQUIRE(canvas.OpenActionMenu(place, {}));
+    CHECK(!pasteEntry());
+    canvas.CloseActionMenu();
+
+    edit.Select({SampleAdd});
+    REQUIRE(canvas.CopySelection());
+    const editor::GraphPinRef pins[] = {
+        {SampleParamA, edit.bench.env.pinValue, PinDirection::Output}};
+    REQUIRE(canvas.OpenActionMenu(place, pins));
+    CHECK(!pasteEntry());
+    canvas.CloseActionMenu();
+
+    REQUIRE(canvas.OpenActionMenu(place, {}));
+    const Optional<usize> paste = pasteEntry();
+    REQUIRE(paste);
+    CHECK(canvas.OpenedActionMenu()->EntryAt(*paste).displayName == "Paste Here");
+    REQUIRE(canvas.OpenedActionMenu()->ChooseEntry(*paste));
+    REQUIRE(edit.bench.Paint());
+    CHECK(!canvas.ActionMenuOpen());
+    REQUIRE(canvas.Selection().Count() == 1);
+    CHECK(!canvas.IsSelected(SampleAdd));
+    const Optional<Box2<float>> bounds = canvas.NodeBounds(*canvas.Selection().begin());
+    REQUIRE(bounds);
+    CHECK(bounds->min == place);
+    CHECK(canvas.UndoEdit() && !edit.model->CanUndo());
 }
 
 } // namespace graph_canvas_edit_tests_file

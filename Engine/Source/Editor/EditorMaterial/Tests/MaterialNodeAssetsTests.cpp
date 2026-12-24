@@ -8,6 +8,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
@@ -29,9 +30,11 @@
 #include <MaterialSchema/Nodes/Functions/FunctionCallOutput.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
+#include <NodeGraph/GraphMenu.h>
 #include <NodeGraph/GraphMutator.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodePropertyWriter.h>
+#include <NodeGraph/NodeTypeDescriptor.h>
 #include <TestSupport/Test.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
@@ -336,6 +339,13 @@ struct NodeAssetsBench {
         return properties;
     }
 
+    // type의 새 노드를 메뉴 항목 item으로 채운다(놓을 때와 같다).
+    bool FillNew(StringView type, AssetId item, Array<uint8>& properties) noexcept {
+        NodeTypeDescriptor descriptor;
+        descriptor.type = Intern(type);
+        return assets->FillNew({.type = descriptor, .hostItem = item.value}, properties).IsOk();
+    }
+
     bool AddNode(GraphCommandList& list, Guid id, StringView type,
                  const Array<uint8>& properties) noexcept {
         GraphNode node(env.allocator);
@@ -589,6 +599,34 @@ TEST(MaterialNodeAssets_FillFunction) {
     CHECK(SameRecord(bench.CallRecord(BrokenFunctionId), bench.Record(Call)));
     CHECK(SameRecord(bench.CallRecord(LooseInstanceId), bench.Record(Call)));
     CHECK(SameRecord(bench.CallRecord(ClashFunctionId), bench.Record(Call)));
+}
+
+// 함수 항목으로 만든 호출 노드는 고른 에셋이 아니라 그 함수를 부른다. 쓸 수 없으면 실패한다.
+TEST(MaterialNodeAssets_FillItem) {
+    NodeAssetsBench bench;
+    REQUIRE(bench.ok);
+    constexpr StringView Call = "Material.FunctionCall";
+    const AssetId chosen[] = {FixedId(FirstFunctionId)};
+    bench.browser.chosen = chosen;
+    Array<uint8> properties = bench.Record(Call);
+    REQUIRE(bench.FillNew(Call, FixedId(SecondFunctionId), properties));
+    CHECK(bench.Look(Call, "materialFunction", properties.View()).asset ==
+          FixedId(SecondFunctionId));
+    CHECK(bench.PinCount(properties.View(), false) == 2);
+
+    properties = bench.Record(Call);
+    REQUIRE(bench.FillNew(Call, AssetId{}, properties));
+    CHECK(bench.Look(Call, "materialFunction", properties.View()).asset ==
+          FixedId(FirstFunctionId));
+
+    properties = bench.Record(Call);
+    for (const uint64 bad : {AbsentAssetId, BrokenFunctionId, NormalTextureId}) {
+        CHECK(!bench.FillNew(Call, FixedId(bad), properties));
+        CHECK(SameRecord(properties, bench.Record(Call)));
+    }
+
+    CHECK(!bench.FillNew("Material.TextureSample", FixedId(FirstFunctionId), properties));
+    bench.browser.chosen = {};
 }
 
 // Details에서 텍스처를 바꾸면 샘플러 종류가 따라온다. 비우거나 읽지 못하면 그대로다.

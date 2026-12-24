@@ -609,6 +609,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                     .menus = &menus,
                                     .settings = args.settings});
     assetEditors.SetThumbnails(&thumbnails.Service());
+    assetEditors.SetAssetEvents(&assets.Events());
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);

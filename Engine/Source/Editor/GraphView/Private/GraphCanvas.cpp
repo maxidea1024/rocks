@@ -357,6 +357,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     jumpPending_.Reset();
     fitSelectionPending_ = false;
     pastePoint_.Reset();
+    heldChord_.Reset();
     graphCheckPending_ = false;
     panning_ = false;
     loggedPinFailures_.Clear();
@@ -425,6 +426,7 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
     jumpPending_.Reset();
     fitSelectionPending_ = false;
     pastePoint_.Reset();
+    heldChord_.Reset();
     // 아직 맞추지 않은 보기는 저장하지 않는다(다시 오면 처음처럼 전체 보기).
     if (!(graph_ == Guid{}) && !fitPending_) {
         if (auto stored = states_.Store(graph_, view_); !stored) {

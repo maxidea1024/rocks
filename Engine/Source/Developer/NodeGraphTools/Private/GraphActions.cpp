@@ -50,6 +50,20 @@ bool IsMenuNodeType(const NodeTypeRegistry& registry, const RegisteredNodeType& 
            !registry.IsCollapsed(name);
 }
 
+// 등록 종류의 항목을 out 끝에 더한다.
+Result<void> AddNodeTypeAction(const NodeTypeDescriptor& descriptor,
+                               Array<GraphActionEntry>& out) noexcept {
+    GraphActionEntry entry;
+    entry.kind = GraphActionKind::NodeType;
+    entry.displayName = descriptor.menu.displayName;
+    entry.category = descriptor.menu.category;
+    entry.keywords = descriptor.menu.keywords;
+    entry.tooltip = descriptor.menu.tooltip;
+    entry.nodeType = descriptor.type;
+    entry.order = static_cast<uint32>(out.Size());
+    return out.TryPushBack(entry);
+}
+
 bool DocumentHasNodeType(const GraphDocument& document, Name type) noexcept {
     for (const Graph& graph : document.graphs) {
         for (const GraphNode& node : graph.nodes) {
@@ -153,19 +167,50 @@ Result<void> WriteGraphNewNodeProperties(const GraphReadView& view,
     return Result<void>::Success();
 }
 
+// 호스트가 새 노드의 속성을 고친다(GD-V109). 속성이 없는 종류에는 부르지 않는다. 오류: 처리기의
+// 오류, 고친 Record의 schema가 서술과 다르면 InvalidArgument.
+Result<void> PrepareNewNode(const GraphNodePrepare* prepare, const GraphNodePrepareArgs& args,
+                            PropertyRecord& properties) noexcept {
+    if (prepare == nullptr || !prepare->IsBound() || properties.bytes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (auto prepared = prepare->Execute(args, properties.bytes); !prepared) {
+        return prepared;
+    }
+
+    auto header = ReadRecordHeader(properties.bytes.View());
+    return header && header.Value().schema == args.type.propertiesStruct
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// 시험 노드의 속성을 채우는 호스트 처리기다(없으면 schema의 첫 값 그대로다).
+struct GraphActionProbeHost {
+    const GraphNodePrepare* prepare = nullptr;
+    Guid hostItem;
+};
+
 // 시험 노드(문서에 없음)의 핀 가운데 끈 핀과 자동 잇기로 이을 수 있는 것이 있는지다. 할당 밖 판정
 // 실패는 failures에 적고 "잇지 못함"으로 본다.
 Result<bool> ProbeNodeConnects(const GraphReadView& view, const Graph& graph,
                                const GraphMenuPin& from, const RegisteredNodeType& type,
-                               Allocator& scratch, GraphActionProbeFailures& failures) noexcept {
+                               const GraphActionProbeHost& host, Allocator& scratch,
+                               GraphActionProbeFailures& failures) noexcept {
     GraphNode probe(scratch);
     probe.id = GraphActionProbeNodeId;
     probe.type = type.descriptor.type;
     probe.typeSchemaVersion = type.descriptor.schemaVersion;
     // 동적 핀이 속성을 읽는 종류도 새 노드와 같은 핀을 내게 속성을 채운다(GD-V45a).
-    if (auto filled =
-            WriteGraphNewNodeProperties(view, type.descriptor, nullptr, scratch, probe.properties);
-        !filled) {
+    auto filled =
+        WriteGraphNewNodeProperties(view, type.descriptor, nullptr, scratch, probe.properties);
+    if (filled) {
+        filled = PrepareNewNode(
+            host.prepare, {.type = type.descriptor, .hostItem = host.hostItem, .checking = true},
+            probe.properties);
+    }
+
+    if (!filled) {
         if (GraphActionIsResourceError(filled.Error())) {
             return Result<bool>::Failure(filled.Error());
         }
@@ -472,7 +517,7 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
 
         if (!query.fromPins.IsEmpty()) {
             auto connects =
-                ProbeNodeConnects(view, *graph, query.fromPins[0], *type, scratch, failures);
+                ProbeNodeConnects(view, *graph, query.fromPins[0], *type, {}, scratch, failures);
             if (!connects) {
                 return fail(connects.Error());
             }
@@ -482,15 +527,7 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
             }
         }
 
-        GraphActionEntry entry;
-        entry.kind = GraphActionKind::NodeType;
-        entry.displayName = descriptor.menu.displayName;
-        entry.category = descriptor.menu.category;
-        entry.keywords = descriptor.menu.keywords;
-        entry.tooltip = descriptor.menu.tooltip;
-        entry.nodeType = descriptor.type;
-        entry.order = static_cast<uint32>(out.Size());
-        if (auto added = out.TryPushBack(entry); !added) {
+        if (auto added = AddNodeTypeAction(descriptor, out); !added) {
             return fail(added.Error());
         }
     }
@@ -511,6 +548,89 @@ Result<void> CollectGraphActions(const GraphMenuQuery& query, Allocator& scratch
 
     SortGraphActions(out.View());
     return Result<void>::Success();
+}
+
+Result<void> CollectNodeTypeActions(const NodeTypeRegistry& registry, Name domain,
+                                    Allocator& scratch, Array<GraphActionEntry>& out) noexcept {
+    out.Clear();
+    Array<const RegisteredNodeType*> types(scratch);
+    if (auto listed = registry.ListNodeTypes(domain, true, types); !listed) {
+        return listed;
+    }
+
+    for (const RegisteredNodeType* type : types) {
+        if (!IsMenuNodeType(registry, *type)) {
+            continue;
+        }
+
+        if (auto added = AddNodeTypeAction(type->descriptor, out); !added) {
+            out.Clear();
+            return added;
+        }
+    }
+
+    SortGraphActions(out.View());
+    return Result<void>::Success();
+}
+
+Result<GraphActionBlock> CheckGraphAction(const GraphMenuQuery& query,
+                                          const GraphActionEntry& entry,
+                                          Allocator& scratch) noexcept {
+    const Graph* graph = query.view != nullptr ? query.view->FindGraph(query.graph) : nullptr;
+    if (graph == nullptr) {
+        return Result<GraphActionBlock>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (entry.kind != GraphActionKind::NodeType) {
+        return Result<GraphActionBlock>::Success(GraphActionBlock::None);
+    }
+
+    const GraphReadView& view = *query.view;
+    const RegisteredNodeType* type =
+        view.Registry().FindNodeType(view.Document().domain, entry.nodeType);
+    if (type == nullptr) {
+        return Result<GraphActionBlock>::Failure(ErrorCode::NotFound);
+    }
+
+    if (HasCapability(type->descriptor.capabilities, NodeCapabilities::SinglePerDocument) &&
+        DocumentHasNodeType(view.Document(), entry.nodeType)) {
+        return Result<GraphActionBlock>::Success(GraphActionBlock::AlreadyPlaced);
+    }
+
+    if (query.fromPins.IsEmpty()) {
+        // 호스트 항목은 호스트가 채우지 못할 수 있다(읽지 못하는 함수 등). 놓기 전에 알린다.
+        if (entry.hostItem == Guid{}) {
+            return Result<GraphActionBlock>::Success(GraphActionBlock::None);
+        }
+
+        PropertyRecord properties(scratch);
+        auto filled =
+            WriteGraphNewNodeProperties(view, type->descriptor, nullptr, scratch, properties);
+        if (filled) {
+            filled = PrepareNewNode(
+                query.prepareNode,
+                {.type = type->descriptor, .hostItem = entry.hostItem, .checking = true},
+                properties);
+        }
+
+        return filled ? Result<GraphActionBlock>::Success(GraphActionBlock::None)
+                      : Result<GraphActionBlock>::Failure(filled.Error());
+    }
+
+    GraphActionProbeFailures failures;
+    auto connects = ProbeNodeConnects(view, *graph, query.fromPins[0], *type,
+                                      {.prepare = query.prepareNode, .hostItem = entry.hostItem},
+                                      scratch, failures);
+    if (!connects) {
+        return Result<GraphActionBlock>::Failure(connects.Error());
+    }
+
+    if (!connects.Value() && failures.count != 0) {
+        return Result<GraphActionBlock>::Failure(failures.firstError);
+    }
+
+    return Result<GraphActionBlock>::Success(connects.Value() ? GraphActionBlock::None
+                                                              : GraphActionBlock::NoConnection);
 }
 
 Result<void> BuildGraphActionCommands(const GraphMenuQuery& query, const GraphActionEntry& entry,
@@ -557,17 +677,11 @@ Result<void> BuildGraphActionCommands(const GraphMenuQuery& query, const GraphAc
         return filled;
     }
 
-    if (query.prepareNode != nullptr && query.prepareNode->IsBound() &&
-        !node.properties.bytes.IsEmpty()) {
-        if (auto prepared = query.prepareNode->Execute(type->descriptor, node.properties.bytes);
-            !prepared) {
-            return prepared;
-        }
-
-        auto header = ReadRecordHeader(node.properties.bytes.View());
-        if (!header || header.Value().schema != type->descriptor.propertiesStruct) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
+    if (auto prepared =
+            PrepareNewNode(query.prepareNode,
+                           {.type = type->descriptor, .hostItem = entry.hostItem}, node.properties);
+        !prepared) {
+        return prepared;
     }
 
     return AddNewNode(query, *graph, node, entry.displayName, scratch, out);

@@ -215,7 +215,12 @@ TEST(MaterialSchema_PinTypeTable) {
     for (uint32 index = 0; index < MaterialPinTypeCount; ++index) {
         CHECK(MaterialPinTypes().types[index].name ==
               MaterialPinTypeName(static_cast<MaterialPinType>(index)));
+        const auto found = FindMaterialPinType(MaterialPinTypes().types[index].name);
+        CHECK(found && *found == static_cast<MaterialPinType>(index));
     }
+
+    CHECK(!FindMaterialPinType("Invalid").HasValue());
+    CHECK(!FindMaterialPinType("").HasValue());
 }
 
 // 연결 규칙(5.3절): 수 군끼리·static, 같은 텍스처, TextureAny ← 텍스처, wildcard는 모두.

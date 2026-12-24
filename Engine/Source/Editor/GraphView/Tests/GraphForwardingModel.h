@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Delegate.h>
 #include <GraphView/GraphMutatorModel.h>
 #include <GraphView/GraphViewModel.h>
 #include <GraphView/GraphViewModelListener.h>
@@ -75,7 +76,9 @@ public:
             return RejectedResult(CommandIssue::NotPermitted);
         }
 
-        return inner_->CommitInteraction(owner);
+        const GraphEditResult result = inner_->CommitInteraction(owner);
+        onCommit.ExecuteIfBound();
+        return result;
     }
 
     GraphEditResult CancelInteraction(GraphInteractionOwner owner) noexcept override {
@@ -125,6 +128,8 @@ public:
     // 참이면 UpdateInteraction이 NotPermitted 거부다.
     bool refuseUpdates = false;
     uint32 commits = 0;
+    // commit이 끝난 직후 부른다(통지 안에서 화면을 바꾸는 호스트 대역).
+    Delegate<void()> onCommit;
     // Execute를 거부한다(NotPermitted — 노드 생성 메뉴 실행 실패 시험).
     bool refuseExecutes = false;
     uint32 executes = 0;

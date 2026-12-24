@@ -8,6 +8,7 @@
 #include "MaterialEditorCreate.h"
 #include "MaterialEditorVisuals.h"
 #include "MaterialEditorWindow.h"
+#include "MaterialNodeKeys.h"
 #include "Preview/MaterialPreview.h"
 #include "Preview/MaterialPreviewToolBar.h"
 
@@ -68,7 +69,7 @@ constexpr TextLiteral MaterialCreateFailedText =
 // 편집기 표시 이름이다(UE FMaterialEditor::GetBaseToolkitName "Material Editor").
 constexpr TextLiteral MaterialEditorDisplayText = Loc("MaterialEditor.Name", "Material Editor");
 // 배치 판이다(5.8절 Startup 2).
-constexpr uint32 MaterialEditorLayoutVersion = 1;
+constexpr uint32 MaterialEditorLayoutVersion = 2;
 // 머티리얼 썸네일(구)의 카메라 방향(도 — UE 궤도 −35·−180)과 그리는 법의 판이다(그림이 달라지게
 // 고치면 올린다).
 constexpr double MaterialThumbnailPitch = -35.0;
@@ -323,10 +324,39 @@ Result<void> MaterialEditorRegistration::RegisterCommands(const Shell& shell,
     }
 
     commandsToken_ = Move(token.Value());
-    return Result<void>::Success();
+    if (!nodeCommandSet_) {
+        auto made = SharedPtr<ui::CommandSet>::TryMake(allocator_, allocator_);
+        if (!made) {
+            Log::Error(LogEditorMaterial, "The material node key set could not be made ({Error})",
+                       ErrorCodeName(made.Error()));
+            ReleaseCommands();
+            return Result<void>::Failure(made.Error());
+        }
+
+        nodeCommandSet_ = Move(made.Value());
+    }
+
+    auto defined = DefineMaterialNodeCommands(*nodeCommandSet_);
+    if (defined) {
+        auto registered =
+            shell.commands.RegisterSet(MaterialNodeCommandSetName, *nodeCommandSet_, lease);
+        defined = registered ? Result<void>::Success() : Result<void>::Failure(registered.Error());
+        if (registered) {
+            nodeCommandsToken_ = Move(registered.Value());
+        }
+    }
+
+    if (!defined) {
+        Log::Error(LogEditorMaterial, "The material node keys could not be registered ({Error})",
+                   ErrorCodeName(defined.Error()));
+        ReleaseCommands();
+    }
+
+    return defined;
 }
 
 void MaterialEditorRegistration::ReleaseCommands() noexcept {
+    nodeCommandsToken_.Reset();
     commandsToken_.Reset();
     // 부모(GraphEditor)는 GraphView 모듈이 쥐므로 끊는다(다음 Register가 다시 잇는다 — SetParent
     // 수명 계약). 셋은 열린 창 명령 목록이 놓을 때까지 산다.
@@ -487,6 +517,8 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         .generic = commands_ != nullptr ? commands_->FindSet(GenericCommandSetName) : nullptr,
         .graphEditor =
             commands_ != nullptr ? commands_->FindSet(GraphEditorCommandSetName) : nullptr,
+        .nodeCommands = nodeCommandSet_,
+        .bindings = commands_ != nullptr ? &commands_->Bindings() : nullptr,
         .preferences = &preferences_};
     if (auto built = window.Value()->Build(windowArgs); !built) {
         return Result<AssetEditorContent>::Failure(built.Error());

@@ -28,17 +28,17 @@ LinearColor WithAlpha(LinearColor color, float scale) noexcept {
     return color;
 }
 
-// 노드 로컬 두께를 화면에서 최소 1 장치 픽셀로 늘린다(MEG3 — 축소 화면에서 1픽셀보다 얇은 띠는
-// 픽셀 중심을 덮지 못하면 노드 위치에 따라 사라진다). 세로 축 배율로 잰다. 변환이 퇴화했으면
-// 두께를 그대로 돌려준다.
-float GraphNodeAtLeastOnePixel(const ui::Geometry& geometry, float thickness) noexcept {
+// 노드 로컬 두께를 장치 픽셀의 정수배(최소 1)로 맞춘다(MEG3). 1픽셀보다 얇은 띠는 노드 위치에 따라
+// 사라지고, 1.3픽셀 같은 띠는 노드마다 1픽셀이나 2픽셀로 다르게 보인다. 세로 축 배율로 잰다. 변환이
+// 퇴화했으면 두께를 그대로 돌려준다.
+float GraphNodeWholePixels(const ui::Geometry& geometry, float thickness) noexcept {
     const float pixelsPerUnit = math::Sqrt(geometry.render.m01 * geometry.render.m01 +
                                            geometry.render.m11 * geometry.render.m11);
     if (!(pixelsPerUnit > 0.0f)) {
         return thickness;
     }
 
-    return math::Max(thickness, 1.0f / pixelsPerUnit);
+    return math::Max(1.0f, math::Round(thickness * pixelsPerUnit)) / pixelsPerUnit;
 }
 
 ui::Brush FillBrush(Vec4 radii) noexcept {
@@ -771,7 +771,7 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
     // 제목 칸 아래 구분선이다(MEG3 — 위 가장자리 띠는 테두리 뒤에 그린다).
     if (style_.titleDividerWidth > 0.0f) {
         const float width =
-            math::Min(GraphNodeAtLeastOnePixel(geometry, style_.titleDividerWidth), title.Size().y);
+            math::Min(GraphNodeWholePixels(geometry, style_.titleDividerWidth), title.Size().y);
         const Box2<float> divider({title.min.x, title.max.y - width}, title.max);
         if (auto painted = fill(divider, faded(style_.titleDividerColor)); !painted) {
             return painted;
@@ -864,7 +864,7 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
         const LinearColor stripe =
             disabled ? WithAlpha(content_.titleColor, style_.disabledTitleTextAlpha)
                      : content_.titleColor;
-        const float height = GraphNodeAtLeastOnePixel(geometry, style_.titleStripeHeight);
+        const float height = GraphNodeWholePixels(geometry, style_.titleStripeHeight);
         const Box2<float> band(title.min,
                                {title.max.x, title.min.y + math::Min(height, title.Size().y)});
         if (auto painted = fill(band, stripe); !painted) {

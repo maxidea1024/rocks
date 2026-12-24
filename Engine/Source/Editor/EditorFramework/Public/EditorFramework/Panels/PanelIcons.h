@@ -15,6 +15,7 @@ inline constexpr ui::VectorImageKey KeyboardShortcuts =
     ui::VectorImageKey::FromPath("Tabs/KeyboardShortcuts");
 inline constexpr ui::VectorImageKey Members = ui::VectorImageKey::FromPath("Tabs/Members");
 inline constexpr ui::VectorImageKey Parts = ui::VectorImageKey::FromPath("Tabs/Parts");
+inline constexpr ui::VectorImageKey Palette = ui::VectorImageKey::FromPath("Tabs/Palette");
 inline constexpr ui::VectorImageKey ReferenceViewer =
     ui::VectorImageKey::FromPath("Tabs/ReferenceViewer");
 inline constexpr ui::VectorImageKey MessageLog = ui::VectorImageKey::FromPath("Tabs/MessageLog");

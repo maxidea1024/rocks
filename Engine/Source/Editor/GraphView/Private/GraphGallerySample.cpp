@@ -44,8 +44,8 @@ constexpr GalleryPlace GalleryPlaces[] = {
     {GalleryConstantA, {0.0f, 0.0f}},     {GalleryConstantB, {0.0f, 140.0f}},
     {GalleryAdd, {240.0f, 40.0f}},        {GalleryMultiply, {480.0f, 80.0f}},
     {GalleryClamp, {720.0f, 60.0f}},      {GalleryOutput, {960.0f, 60.0f}},
-    {GalleryLegacy, {240.0f, 260.0f}},    {GalleryFirstStep, {0.0f, 420.0f}},
-    {GallerySecondStep, {240.0f, 420.0f}}};
+    {GalleryLegacy, {240.0f, 260.0f}},    {GalleryFirstStep, {0.0f, 460.0f}},
+    {GallerySecondStep, {240.0f, 460.0f}}};
 
 // 주석 상자 표본이다(11.4.12절 NG6b1 — 큰 상자 안의 작은 상자, 어두운 색과 밝은 색).
 struct GalleryComment {
@@ -58,13 +58,13 @@ struct GalleryComment {
 
 constexpr GalleryComment GalleryComments[] = {{{GalleryIdHigh, 20},
                                                "Flow steps",
-                                               {-48.0f, 352.0f},
-                                               {512.0f, 208.0f},
+                                               {-48.0f, 368.0f},
+                                               {512.0f, 224.0f},
                                                {0.15f, 0.15f, 0.15f, 0.5f}},
                                               {{GalleryIdHigh, 21},
                                                "First step",
-                                               {-24.0f, 392.0f},
-                                               {224.0f, 144.0f},
+                                               {-24.0f, 412.0f},
+                                               {224.0f, 156.0f},
                                                {0.9f, 0.55f, 0.1f, 0.5f}}};
 constexpr uint32 GalleryCommentFontSize = 18;
 

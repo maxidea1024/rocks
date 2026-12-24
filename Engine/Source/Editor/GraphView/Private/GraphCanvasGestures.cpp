@@ -1024,6 +1024,14 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
             // 빈 곳·연결선 클릭은 선택을 비운다.
             if (deadZone) {
                 ClearSelection();
+                const Optional<Vec2> local = Local(event.position);
+                // 만들기는 몸짓이 끝난 상태에서 한다(주석 이름 칸 등이 몸짓 중이면 거부한다).
+                ResetLeftGesture();
+                if (local) {
+                    (void)PlaceNodeByClick(*local, event.userId);
+                }
+
+                return reply;
             }
 
             break;
@@ -1058,6 +1066,7 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
 
 ui::KeyReply GraphCanvas::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     if (key.input.type != input::InputEventType::KeyDown) {
+        TrackNodeKey(key);
         return Element::OnKeyEvent(key);
     }
 
@@ -1070,6 +1079,12 @@ ui::KeyReply GraphCanvas::OnKeyEvent(const ui::KeyEvent& key) noexcept {
                 return Element::OnKeyEvent(key);
             }
         }
+    }
+
+    TrackNodeKey(key);
+    // 선을 끄는 동안의 노드 키는 명령보다 먼저 본다(UE SGraphPanel::OnKeyDown).
+    if (PlaceNodeOnWire(key)) {
+        return ui::KeyReply::Handled();
     }
 
     // 편집 명령은 범위 목록이 정한다(바인딩이 키를 정하고 꺼진 명령은 키를 위로 넘긴다 — UE

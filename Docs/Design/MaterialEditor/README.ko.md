@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-24, 개정 38. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-25, 개정 42. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -21,12 +21,13 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [07-NodeDetails](07-NodeDetails.ko.md) | 노드 속성(ME2): 대리 객체, undo, 기준값, 에셋 참조 칸, 끄는 동안 반영, 하위 단계 |
 | [08-OutputNodePins](08-OutputNodePins.ko.md) | 결과 노드 핀: 설정과 연결에 따라 보이는 핀·흐린 핀·이름·툴팁, Make·Break Attributes 노드(MEP1–MEP11) |
 | [09-Palette](09-Palette.ko.md) | ME3: Palette 탭, 키로 노드 만들기, 새 노드의 첫 값, Paste Here(MEN1–MEN9) |
+| [10-Find](10-Find.ko.md) | ME4: Find Results 탭, 머티리얼 검색 글, 함수 안 찾기(MEF1–MEF7) |
 
 ## 요약
 
 - **창 하나에 UE 배치.** 에셋을 열면 에셋마다 새 창 하나가 열린다. 창 안은 독 영역이고 기본 배치는 UE v17과 같다.
   - 왼쪽 기둥: 위 미리보기(Viewport), 아래 Details·Parameters·Overview 탭
-  - 가운데: 그래프, 그 아래 Platform Stats·Stats·Find Results 탭(ME5부터)
+  - 가운데: 그래프, 그 아래 Platform Stats·Stats·Find Results 탭(ME4부터)
   - 오른쪽 옆줄(sidebar): Palette
 - **툴바.** UE 묶음 순서 그대로다: 에셋(Save·Browse) → 머티리얼(Apply·Search·Home·Hierarchy·Live Update) → 그래프(Clean Graph·Preview State·Hide Unrelated) → 통계(Stats·Platform Stats). 창 메뉴 막대는 UE 에셋 편집기와 같은 File·Edit·Asset·Window·Tools·Help다.
 - **편집기 틀은 공개 host.** 셸의 일반 에셋 창을 공개 에셋 편집기 host(`ShellExtensions::RegisterAssetEditor`)로 일반화하고, EditorMaterial이 머티리얼 종류와 편집기를 등록한다(2장 MED1·MED1a).
@@ -84,3 +85,6 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 37 | 2026-12-24 | ME3 설계(9장 — ME3a–ME3c) |
 | 38 | 2026-12-24 | ME3a1 리뷰 반영: 함수 호출 입력은 이름 뒤에 타입(MEP10), 모르는 속성의 핀은 키를 보임, DynamicParameter가 여럿일 때와 이름을 덜 적었을 때의 규칙(MEN6) |
 | 39 | 2026-12-24 | ME3a2 세부(9장 MEN7·MEN7a): 고른 에셋을 새 노드에 넣기, 에셋을 바꿀 때 샘플러 종류와 함수 핀 맞추기 |
+| 40 | 2026-12-24 | ME3b 세부(9장 MEN2a–MEN2c): 노드 메뉴와 Palette의 머티리얼 함수 항목, 함수의 색인 태그. New Comment를 끌어 놓을 때도 선택을 감싼다 |
+| 41 | 2026-12-25 | ME3c 세부(9장 MEN4·MEN9): 노드 키의 명령 셋과 단축키 범주, 여기에 붙이기 |
+| 42 | 2026-12-25 | ME4 세부(10장 MEF1–MEF7): Find Results 탭, Search 명령, 머티리얼 검색 글, 함수 안 찾기. 보기 북마크는 NodeGraph GD-V120 |

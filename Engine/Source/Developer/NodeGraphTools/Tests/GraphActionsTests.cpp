@@ -571,6 +571,70 @@ TEST(GraphActions_CollectFromPins) {
     CHECK(NamesAre(actions, {"Add", "Multiply", "Dynamic Input", "Reroute"}));
 }
 
+// 팔레트 항목은 문서 없이 모은다: 메뉴와 같은 종류이고, 문서에 하나만 둘 수 있는 종류도 든다.
+// 도메인 항목은 없다.
+TEST(GraphActions_CollectNodeTypes) {
+    MenuEnv menu;
+    REQUIRE(menu.ready);
+    Array<GraphActionEntry> actions(menu.env.allocator);
+    REQUIRE(
+        CollectNodeTypeActions(menu.env.registry, menu.schema.domain, menu.env.allocator, actions));
+    CHECK(NamesAre(actions, {"Output", "Sequence", "Add", "Multiply", "Constant", "Vector Length",
+                             "Dynamic Input", "Reroute"}));
+    for (const GraphActionEntry& entry : actions) {
+        CHECK(entry.kind == GraphActionKind::NodeType && entry.hostItem == Guid{});
+    }
+
+    // 모르는 도메인이면 공통 종류만이다.
+    REQUIRE(CollectNodeTypeActions(menu.env.registry, Name(), menu.env.allocator, actions));
+    CHECK(NamesAre(actions, {"Reroute"}));
+}
+
+// 놓을 수 있는지: 이미 있는 하나뿐인 종류, 핀과 맞지 않는 종류, 등록되지 않은 종류. 노드 종류가
+// 아닌 항목은 막지 않는다.
+TEST(GraphActions_CheckAction) {
+    MenuEnv menu;
+    REQUIRE(menu.ready);
+    MenuDocument doc(menu, true);
+    Array<GraphActionEntry> actions(menu.env.allocator);
+    REQUIRE(
+        CollectNodeTypeActions(menu.env.registry, menu.schema.domain, menu.env.allocator, actions));
+    const auto check = [&](const GraphMenuQuery& query, const GraphActionEntry& entry) noexcept {
+        auto checked = CheckGraphAction(query, entry, menu.env.allocator);
+        CHECK(checked);
+        return checked ? checked.Value() : GraphActionBlock::None;
+    };
+    const GraphMenuQuery empty = doc.Query({0.0f, 0.0f});
+    CHECK(check(empty, EntryNamed(actions, "Output")) == GraphActionBlock::AlreadyPlaced);
+    CHECK(check(empty, EntryNamed(actions, "Sequence")) == GraphActionBlock::None);
+
+    const GraphMenuPin from[] = {Pin(ConstantA, menu.pinValue, PinDirection::Output)};
+    const GraphMenuQuery wired = doc.Query({0.0f, 0.0f}, from);
+    CHECK(check(wired, EntryNamed(actions, "Multiply")) == GraphActionBlock::None);
+    CHECK(check(wired, EntryNamed(actions, "Reroute")) == GraphActionBlock::None);
+    CHECK(check(wired, EntryNamed(actions, "Sequence")) == GraphActionBlock::NoConnection);
+    CHECK(check(wired, EntryNamed(actions, "Constant")) == GraphActionBlock::NoConnection);
+    CHECK(check(wired, EntryNamed(actions, "Output")) == GraphActionBlock::AlreadyPlaced);
+
+    GraphActionEntry other;
+    other.kind = GraphActionKind::Comment;
+    CHECK(check(wired, other) == GraphActionBlock::None);
+    other.kind = GraphActionKind::Domain;
+    CHECK(check(wired, other) == GraphActionBlock::None);
+
+    GraphActionEntry unknown = EntryNamed(actions, "Add");
+    unknown.nodeType = Name();
+    CHECK(CheckGraphAction(empty, unknown, menu.env.allocator).Error() == ErrorCode::NotFound);
+    GraphMenuQuery broken = empty;
+    broken.view = nullptr;
+    CHECK(CheckGraphAction(broken, unknown, menu.env.allocator).Error() ==
+          ErrorCode::InvalidArgument);
+    broken = empty;
+    broken.graph = Id(99);
+    CHECK(CheckGraphAction(broken, unknown, menu.env.allocator).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
 TEST(GraphActions_CollectErrors) {
     MenuEnv menu;
     REQUIRE(menu.ready);
@@ -1048,15 +1112,22 @@ TEST(GraphActions_NewNodeProperties) {
 
     // 호스트 처리기(GD-V109): 문서에 넣을 노드에만 불리고, 고친 Record가 AddNode에 든다. 다른
     // schema의 Record와 처리기 오류는 명령을 만들지 않는다.
-    uint32 prepared = 0;
-    bool prepareFails = false;
-    const TypeSchema* prepareSchema = &pointSchema;
+    struct {
+        uint32 calls = 0;
+        Guid item{1, 1};
+        bool fails = false;
+        bool checking = false;
+        const TypeSchema* schema = nullptr;
+    } host;
+    host.schema = &pointSchema;
     const GraphNodePrepare prepare = GraphNodePrepare::CreateLambda(
-        [&](const NodeTypeDescriptor& type, Array<uint8>& properties) noexcept {
-            ++prepared;
-            CHECK(type.type == entry.nodeType && !properties.IsEmpty());
-            NodePropertyWriter writer(menu.env.allocator, *prepareSchema);
-            if (prepareSchema == &pointSchema) {
+        [&](const GraphNodePrepareArgs& args, Array<uint8>& properties) noexcept {
+            ++host.calls;
+            host.item = args.hostItem;
+            host.checking = args.checking;
+            CHECK(args.type.type == entry.nodeType && !properties.IsEmpty());
+            NodePropertyWriter writer(menu.env.allocator, *host.schema);
+            if (host.schema == &pointSchema) {
                 CHECK(writer.WriteInteger("x", 11));
             }
 
@@ -1066,27 +1137,40 @@ TEST(GraphActions_NewNodeProperties) {
             }
 
             properties = Move(bytes.Value());
-            return prepareFails ? Result<void>::Failure(ErrorCode::Busy) : Result<void>::Success();
+            return host.fails ? Result<void>::Failure(ErrorCode::Busy) : Result<void>::Success();
         });
     GraphMenuQuery hosted = doc.Query({0.0f, 0.0f}, fromInput);
     hosted.prepareNode = &prepare;
     actions.Clear();
     REQUIRE(CollectGraphActions(hosted, menu.env.allocator, actions));
-    CHECK(prepared == 0);
+    CHECK(host.calls == 0);
     GraphCommandList filled(menu.env.allocator);
     REQUIRE(BuildGraphActionCommands(hosted, entry, ids, menu.env.allocator, filled));
-    CHECK(prepared == 1);
+    CHECK(host.calls == 1 && host.item == Guid{} && !host.checking);
     REQUIRE(filled.Size() == 2u);
     auto filledReader = NodePropertyReader::Open(
         menu.env.allocator, filled.View()[0].nodeData.properties.bytes.View(), pointSchema);
     REQUIRE(filledReader);
     CHECK(filledReader.Value().ReadInteger("x", 0).Value() == 11);
+    // 놓을 자리 판정도 호스트가 채운 노드로 보고, 처리기 오류는 그대로 넘긴다.
+    GraphActionEntry hostEntry = entry;
+    hostEntry.hostItem = Guid{0xA55E7, 3};
+    auto checked = CheckGraphAction(hosted, hostEntry, menu.env.allocator);
+    CHECK(checked && checked.Value() == GraphActionBlock::None);
+    CHECK(host.calls == 2 && host.item == hostEntry.hostItem && host.checking);
+    // 빈 곳에서는 호스트 항목만 채워 본다.
+    GraphMenuQuery empty = doc.Query({0.0f, 0.0f});
+    empty.prepareNode = &prepare;
+    CHECK(CheckGraphAction(empty, entry, menu.env.allocator) && host.calls == 2);
+    CHECK(CheckGraphAction(empty, hostEntry, menu.env.allocator) && host.calls == 3);
     GraphCommandList hostRefused(menu.env.allocator);
-    prepareFails = true;
+    host.fails = true;
+    CHECK(CheckGraphAction(hosted, hostEntry, menu.env.allocator).Error() == ErrorCode::Busy);
+    CHECK(CheckGraphAction(empty, hostEntry, menu.env.allocator).Error() == ErrorCode::Busy);
     CHECK(BuildGraphActionCommands(hosted, entry, ids, menu.env.allocator, hostRefused).Error() ==
           ErrorCode::Busy);
-    prepareFails = false;
-    prepareSchema = &GeneratedType<InstancedScale>::Schema();
+    host.fails = false;
+    host.schema = &GeneratedType<InstancedScale>::Schema();
     CHECK(BuildGraphActionCommands(hosted, entry, ids, menu.env.allocator, hostRefused).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(hostRefused.Size() == 0u);

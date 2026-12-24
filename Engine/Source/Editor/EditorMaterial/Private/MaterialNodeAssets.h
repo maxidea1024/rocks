@@ -18,6 +18,7 @@
 namespace rocks::nodegraph {
 
 class NodePropertyWriter;
+struct GraphNodePrepareArgs;
 
 } // namespace rocks::nodegraph
 
@@ -28,7 +29,7 @@ class ShellAssetBrowsing;
 // 에셋이 정하는 노드 속성을 채운다(Docs/Design/MaterialEditor 9.2절 MEN7·MEN7a — UE
 // CreateMaterialExpressionEx, UMaterialExpressionTextureBase::AutoSetSampleType,
 // UMaterialExpressionMaterialFunctionCall::SetMaterialFunctionEx).
-//   - 새 노드: Asset Browser에서 고른 에셋이 맞으면 넣는다.
+//   - 새 노드: 함수 항목으로 만들면 그 함수를, 아니면 Asset Browser에서 고른 에셋이 맞으면 넣는다.
 //   - Details에서 에셋을 바꿈: 텍스처면 샘플러 종류를 맞추고, 함수면 핀 목록과 연결을 다시 만든다.
 //
 // 수명: packages·index·browsing·catalog는 이 객체보다 오래 산다. 소유 스레드 전용이다.
@@ -37,8 +38,8 @@ class ShellAssetBrowsing;
 //   MaterialNodeAssets assets(allocator, {.packages = packages, .index = index,
 //                                         .browsing = browsing, .catalog = catalog});
 //   canvas.SetNodePrepare(GraphNodePrepare::CreateLambda(
-//       [&assets](const NodeTypeDescriptor& type, Array<uint8>& properties) noexcept {
-//           return assets.FillSelected(type.type, properties);
+//       [&assets](const GraphNodePrepareArgs& args, Array<uint8>& properties) noexcept {
+//           return assets.FillNew(args, properties);
 //       }));
 //   nodes.SetOnPropertyChange(GraphNodeEditing::PropertyChangeHandler::CreateLambda(
 //       [&assets](GraphNodePropertyChange& change) noexcept { return assets.Adjust(change); }));
@@ -59,9 +60,17 @@ public:
     MaterialNodeAssets(const MaterialNodeAssets&) = delete;
     MaterialNodeAssets& operator=(const MaterialNodeAssets&) = delete;
 
+    // 새 노드의 properties를 채운다. args.hostItem이 0이면 고른 에셋이고(FillSelected), 아니면
+    // 노드 메뉴나 Palette의 함수 항목이라 그 함수를 넣는다. args.checking이면 로그를 남기지 않는다.
+    // 오류: 할당 실패, 함수가 색인에 없거나 함수가 아님 NotFound, 함수를 읽지 못함 — 이때는 노드를
+    // 만들지 않는다(UE와 같다).
+    Result<void> FillNew(const nodegraph::GraphNodePrepareArgs& args,
+                         Array<uint8>& properties) noexcept;
+
     // 종류가 type인 새 노드의 properties에 고른 에셋 가운데 맞는 첫 것을 넣는다. 맞는 것이 없거나
-    // 고른 에셋을 읽지 못하거나 쓸 수 없으면 그대로 두고 성공이다(까닭은 Warning). 오류: 할당 실패.
-    Result<void> FillSelected(Name type, Array<uint8>& properties) noexcept;
+    // 고른 에셋을 읽지 못하거나 쓸 수 없으면 그대로 두고 성공이다(까닭은 Warning — checking이면
+    // 남기지 않는다). 오류: 할당 실패.
+    Result<void> FillSelected(Name type, Array<uint8>& properties, bool checking = false) noexcept;
 
     // 에셋이 바뀐 노드의 나머지 속성과 연결을 맞춘다. 텍스처를 읽지 못하면 샘플러 종류를 그대로
     // 둔다(Warning). 함수를 읽지 못하면 실패다 — 핀을 모르는 호출 노드를 남기지 않는다.

@@ -472,6 +472,20 @@ TEST(GraphView_NodePaintTitleStripe) {
     REQUIRE(label != nullptr);
     CHECK(label->GetVisibility() != ui::Visibility::Hidden);
 
+    // 축소하면 두께는 장치 픽셀의 정수배다(노드마다 1픽셀과 2픽셀로 갈리지 않는다).
+    editor::GraphViewTransform smaller = canvas.View();
+    REQUIRE(smaller.zoomLevel >= 2);
+    smaller.zoomLevel -= 2;
+    canvas.SetView(smaller);
+    REQUIRE(bench.Paint());
+    REQUIRE(add->Detail() != editor::GraphDetail::Lowest);
+    const float smallPixel = onePixel();
+    const auto wholePixels = [smallPixel](float thickness) noexcept {
+        return math::Max(1.0f, math::Round(thickness / smallPixel)) * smallPixel;
+    };
+    CHECK(!Near(wholePixels(style.titleStripeHeight), style.titleStripeHeight));
+    CHECK(paintsTitle(wholePixels(style.titleStripeHeight), wholePixels(style.titleDividerWidth)));
+
     // 가장 작은 확대 단계는 LowestDetail이다.
     editor::GraphViewTransform lowest = canvas.View();
     lowest.zoomLevel = 0;

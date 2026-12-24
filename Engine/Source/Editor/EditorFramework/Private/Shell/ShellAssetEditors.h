@@ -56,6 +56,7 @@ class MenuRegistry;
 class PanelRegistry;
 class ShellAssetBrowsing;
 class ShellAssetEditing;
+class ShellAssetEvents;
 class ShellConsole;
 class ShellExtensions;
 class ShellProgress;
@@ -129,6 +130,11 @@ public:
     // 건 썸네일 서비스다(없으면 null).
     AssetThumbnailService* Thumbnails() const noexcept {
         return thumbnails_;
+    }
+
+    // 창 내용이 구독할 에셋 색인 알림이다(이 객체보다 오래 산다). 창을 열기 전에 준다.
+    void SetAssetEvents(ShellAssetEvents* events) noexcept {
+        assetEvents_ = events;
     }
 
     // OS 창 공장을 바꾼다(Attach 전 — 비우면 platform::Window::Create).
@@ -419,6 +425,7 @@ private:
     SharedPtr<ui::TextShaper> shaper_;
     ShellAssetBrowsing* browsing_ = nullptr;
     AssetThumbnailService* thumbnails_ = nullptr;
+    ShellAssetEvents* assetEvents_ = nullptr;
     AssetEditorPreviewArgs preview_{};
     WindowMaker makeWindow_;
     // 공통 메뉴 소유자다(RegisterMenus).

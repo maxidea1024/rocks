@@ -15,8 +15,10 @@
 #include <Object/AssetId.h>
 
 namespace rocks::nodegraph {
+
 class NodeTypeRegistry;
 struct GraphTextContext;
+
 } // namespace rocks::nodegraph
 
 namespace rocks::material {
@@ -26,6 +28,7 @@ class MaterialNodeCatalog;
 } // namespace rocks::material
 
 namespace rocks::ui {
+class BindingManager;
 class CommandList;
 class CommandSet;
 class DockManager;
@@ -43,6 +46,8 @@ class GraphSessionModel;
 class GraphVisualRegistry;
 class MaterialEditorPreferences;
 class MaterialNodeAssets;
+class MaterialPalette;
+class MaterialPaletteFeed;
 class MaterialPinPresenter;
 class MaterialPreview;
 class ShellExtensions;
@@ -64,15 +69,19 @@ struct MaterialEditorWindowArgs {
     SharedPtr<const GraphVisualRegistry> visuals;
     const ui::CommandSet* generic = nullptr;
     const ui::CommandSet* graphEditor = nullptr;
+    // 키로 노드를 만드는 셋과 그 단축키다(9.2절 MEN4 — 없으면 그 키를 쓰지 않는다).
+    SharedPtr<const ui::CommandSet> nodeCommands{};
+    ui::BindingManager* bindings = nullptr;
     // 미리보기 사용자 설정이다(6.3절 7 — 없으면 Build InvalidArgument).
     MaterialEditorPreferences* preferences = nullptr;
 };
 
 // 머티리얼 편집기 창 내용이다(Docs/Design/MaterialEditor 5.8절 ME1c1 — UE FMaterialEditor의 탭
-// 셋). 독 영역 하나에 Viewport(미리보기 — 6장)·Details(Inspector 세부 공장 — 머티리얼
-// 객체)·Graph(그래프 세션 캔버스) 탭을 등록하고 기본 배치(왼쪽 기둥 0.2 — 위 Viewport·아래 Details
-// 1:1, 가운데 Graph, Viewport·Graph 탭 줄 숨김)로 연다. Release는 캔버스 모델·세부 내용을 놓는다(그
-// 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약). 소유 스레드 전용이다.
+// 탭). 독 영역 하나에 Viewport(미리보기 — 6장)·Details(Inspector 세부 공장 — 머티리얼 객체)·
+// Graph(그래프 세션 캔버스)·Palette(9장) 탭을 등록하고 기본 배치(왼쪽 기둥 0.25 — 위 Viewport·아래
+// Details 1:1, 가운데 Graph, 오른쪽 옆줄에 접은 Palette, Viewport·Graph 탭 줄 숨김)로 연다.
+// Release는 캔버스 모델·세부 내용을 놓는다(그 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent
+// 계약). 소유 스레드 전용이다.
 //
 // 클립보드(5.8절 ME1c2b 세부 6): 창이 조각 JSON 문맥(에셋 Registry의 Name pool·Registry·접근
 // 문맥)을 쥐고 캔버스에 OS 클립보드로 단다(출처는 그래프 세션의 에셋 id). 결과 노드는 정의에
@@ -93,7 +102,7 @@ public:
     MaterialEditorWindow(const MaterialEditorWindow&) = delete;
     MaterialEditorWindow& operator=(const MaterialEditorWindow&) = delete;
 
-    // 탭 셋을 짓는다. 오류: 그래프 기반(graphs·graphCommands)이나 명령 셋(generic·graphEditor)이
+    // 탭을 짓는다. 오류: 그래프 기반(graphs·graphCommands)이나 명령 셋(generic·graphEditor)이
     // 없음 NotReady, 재료가 모자람 InvalidArgument, 세부 공장·그래프 세션·모델·캔버스·독 영역의
     // 오류(지은 내용·모델은 놓는다 — 그래프 세션은 남는다: 세션은 창보다 오래 살고 패키지 닫기나
     // 모듈 Shutdown이 닫는다, 5.1절). 에셋 세션(editor->details.assets)이 없으면 InvalidArgument,
@@ -141,6 +150,9 @@ public:
         return preview_;
     }
 
+    // Palette 탭의 내용이다(시험·self-test).
+    MaterialPalette* Palette() const noexcept;
+
     // 창 명령 목록이다(편집기 셋 — Home·연결선 Curve·Line, 5.8절 ME1c2 세부 3).
     const SharedPtr<ui::CommandList>& Commands() const noexcept {
         return commands_;
@@ -159,6 +171,8 @@ public:
 
 private:
     Result<void> BuildGraph(const MaterialEditorWindowArgs& args) noexcept;
+    // Palette를 짓고 노드 메뉴에 함수 항목을 잇는다.
+    Result<void> BuildPalette(const MaterialEditorWindowArgs& args) noexcept;
     Result<void> BuildDocks(const MaterialEditorWindowArgs& args) noexcept;
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
     // 고른 노드를 Details에 잇는다(MaterialEditorWindowDetails.cpp — 결과 노드 종류를 정한 뒤).
@@ -184,13 +198,17 @@ private:
     // 연 메뉴로 Constant3을 더하면 새 노드가 그 입력에 이어지고 undo 하나로 되돌아간다. 실패는
     // Error 로그와 거짓이다.
     bool SelfCheckNodeMenu() noexcept;
-    // 보기 가운데에서 연 노드 메뉴로 이름이 name인 항목을 더한다(pins는 메뉴를 연 핀 — 오른쪽
-    // 클릭·핀 끌기와 같은 길).
-    bool AddNodeFromMenu(Span<const GraphPinRef> pins, StringView name) noexcept;
+    // 보기 가운데에서 offset(패널 거리)만큼 떨어진 곳에 연 노드 메뉴로 이름이 name인 항목을 더한다
+    // (pins는 메뉴를 연 핀 — 오른쪽 클릭·핀 끌기와 같은 길).
+    bool AddNodeFromMenu(Span<const GraphPinRef> pins, StringView name, Vec2 offset = {}) noexcept;
     // 하나만 고른 노드의 속성 바이트를 out에 읽는다(self-check용 — 못 읽으면 거짓).
     bool ReadSelectedNode(Array<uint8>& out) const noexcept;
     // 하나만 고른 노드의 속성 바이트가 bytes인지다.
     bool SelectedNodeIs(Span<const uint8> bytes) const noexcept;
+    // Palette self-check다(MaterialEditor 9.4절): 옆줄 서랍을 열어 목록을 보고, 검색해 고른
+    // Multiply를 그래프의 빈 곳에 끌어 놓으면 노드가 하나 늘고 undo 하나로 사라진다. 읽기 전용
+    // 문서면 놓을 수 없음을 본다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckPalette(const PanelSelfCheckContext& context) noexcept;
     // 노드 속성 self-check다(MaterialEditor 7.5절 ME2b·ME2d): 새 Constant3을 고르면 Details가 그
     // 속성이고, 색 바꾸기와 기준값 되돌리기가 undo 하나씩이며, 끄는 동안 노드가 따라 바뀌고
     // 취소하면 돌아온다. 결과 노드가 든 선택과 빈 선택은 머티리얼이고 섞인 선택은 설명만 함께
@@ -200,6 +218,8 @@ private:
     // Surface를 잇거나 Use Material Attributes를 켜면 핀이 바뀌며 undo 하나로 되돌아간다. 프레임을
     // 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckOutputPins(const PanelSelfCheckContext& context) noexcept;
+    // 그래프에서 아무것도 없는 자리다(창 좌표, 없으면 빈 Optional).
+    Optional<Vec2> EmptyGraphPoint() const noexcept;
     // 결과 노드에 있는 핀이 규칙이 보이라고 한 핀과 같은지다.
     bool ResultPinsFollowRules(Guid result) const noexcept;
     // 결과 노드의 첫 입력 핀이다(없거나 읽지 못하면 빈 Optional).
@@ -224,6 +244,8 @@ private:
     // 새 노드와 Details 편집에 에셋이 정하는 속성을 채운다(9.2절 MEN7 — Release가 캔버스와 대리
     // 편집에서 뗀 뒤 부순다).
     UniquePtr<MaterialNodeAssets> nodeAssets_;
+    // Palette와 노드 메뉴의 항목을 댄다(9.2절 — Release가 캔버스를 놓기 전에 멈춘다).
+    UniquePtr<MaterialPaletteFeed> paletteFeed_;
     SharedPtr<MaterialPreview> preview_;
     SharedPtr<ui::DockManager> docks_;
     // 고른 노드의 대리 편집이다(Details가 놓은 뒤 부순다).

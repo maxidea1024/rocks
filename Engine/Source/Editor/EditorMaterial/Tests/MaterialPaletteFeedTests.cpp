@@ -1,0 +1,356 @@
+#include "../../GraphView/Tests/GraphViewTestShaper.h"
+#include "../Private/MaterialNodeKeys.h"
+#include "../Private/MaterialPalette.h"
+#include "../Private/MaterialPaletteFeed.h"
+#include "MaterialFunctionLibraryTestBench.h"
+
+#include <Base/Compiler.h>
+#include <Core/Memory/SharedPtr.h>
+#include <EditorFramework/Shell/ShellAssetEvents.h>
+#include <GraphView/GraphActionMenu.h>
+#include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphMutatorModel.h>
+#include <GraphView/GraphPalette.h>
+#include <NodeGraph/GraphIdSource.h>
+#include <TestSupport/Test.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Text/TextLabel.h>
+
+// Palette와 노드 메뉴에 항목을 대는 쪽의 시험이다(Docs/Design/MaterialEditor 9.2절 MEN1–MEN2c):
+// 노드·함수·주석 항목, 색인이 바뀌면 다시 모으고 열린 메뉴를 닫기, 핀에서 연 메뉴 거르기, 멈추면
+// 알림과 항목을 놓기.
+#if ROCKS_WITH_EDITOR_DATA
+
+namespace material_palette_feed_tests_file {
+
+using namespace rocks;
+using namespace rocks::editor::test;
+using editor::GraphActionMenu;
+using editor::GraphCanvas;
+using editor::GraphMutatorModel;
+using editor::GraphPalette;
+using editor::GraphPinRef;
+using editor::MaterialPaletteFeed;
+using editor::ShellAssetEvents;
+
+namespace {
+
+constexpr uint64 FeedBlendId = 4410;
+constexpr uint64 FeedSampleId = 4411;
+constexpr uint64 FeedLaterId = 4412;
+constexpr Guid FeedGraph{0x4d50, 1};
+constexpr Guid FeedConstant{0x4d50, 2};
+constexpr Guid FeedSeed{0x4d50, 3};
+constexpr Vec2 FeedViewport{800, 600};
+constexpr Vec2 FeedMenuPoint{300, 300};
+// 키로 만드는 노드의 수다(9.2절 MEN4의 표).
+constexpr usize FeedKeyCount = 21;
+
+struct FeedBench {
+    FeedBench() noexcept
+        : events(library.env.allocator), document(library.env.allocator),
+          layout(library.env.allocator), ids(FeedSeed.high, FeedSeed), app(library.env.allocator),
+          bindings(library.env.allocator), feed(library.env.allocator),
+          paletteApp(library.env.allocator) {
+        auto commands =
+            SharedPtr<ui::CommandSet>::TryMake(library.env.allocator, library.env.allocator);
+        ok = library.ok && commands && MakeCanvas();
+        if (ok) {
+            nodeCommands = commands.Value();
+        }
+    }
+
+    // Constant 노드 하나인 머티리얼 그래프를 캔버스로 연다.
+    bool MakeCanvas() noexcept {
+        Allocator& allocator = library.env.allocator;
+        document.domain = library.Intern("Material");
+        document.mainGraph = FeedGraph;
+        Graph main(allocator);
+        main.id = FeedGraph;
+        GraphNode node(allocator);
+        node.id = FeedConstant;
+        node.type = library.Intern("Material.Constant");
+        node.typeSchemaVersion = 1;
+        const material::MaterialNodeDefinition* definition =
+            library.catalog.Catalog().Find(node.type);
+        if (definition == nullptr) {
+            return false;
+        }
+
+        auto bytes = NodePropertyWriter(allocator, definition->propertiesSchema()).Finish();
+        GraphLayout place(allocator);
+        place.graph = FeedGraph;
+        NodeLayout spot(allocator);
+        spot.node = FeedConstant;
+        if (!bytes || !node.properties.bytes.TryAppend(bytes.Value().View()) ||
+            !main.nodes.TryPushBack(Move(node)) || !place.nodes.TryPushBack(Move(spot)) ||
+            !document.graphs.TryPushBack(Move(main)) || !layout.graphs.TryPushBack(Move(place))) {
+            return false;
+        }
+
+        auto model = GraphMutatorModel::TryMake(allocator, document, layout,
+                                                library.catalog.MutableRegistry(), ids);
+        auto madeShaper = SharedPtr<GraphViewTestShaper>::TryMake(allocator, allocator);
+        auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        if (!model || !madeShaper || !overlay) {
+            return false;
+        }
+
+        shaper = SharedPtr<ui::TextShaper>(madeShaper.Value());
+        auto element = SharedPtr<GraphCanvas>::TryMake(allocator, allocator, shaper);
+        if (!element || !overlay.Value()->TryAddChild(element.Value()) ||
+            !element.Value()->SetModel(model.Value())) {
+            return false;
+        }
+
+        canvas = element.Value();
+        root = overlay.Value();
+        app.SetRoot(root);
+        return Paint();
+    }
+
+    bool Paint() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(ui::Geometry::Root(FeedViewport, {}), 1));
+    }
+
+    Result<void> Start() noexcept {
+        return feed.Start({.registry = library.catalog.Registry(),
+                           .nodes = library.catalog.Catalog(),
+                           .index = library.project.index,
+                           .events = &events,
+                           .nodeCommands = nodeCommands,
+                           .bindings = &bindings},
+                          *canvas, shaper);
+    }
+
+    bool PaletteLists(StringView name) const noexcept {
+        const GraphPalette& actions = *feed.Palette()->Actions();
+        for (usize index = 0; index < actions.EntryCount(); ++index) {
+            if (actions.EntryAt(index).displayName == name) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 열린 노드 메뉴에 이름이 name인 항목이 있는지다.
+    bool MenuLists(StringView name) const noexcept {
+        const GraphActionMenu* menu = canvas->OpenedActionMenu();
+        for (usize index = 0; menu != nullptr && index < menu->EntryCount(); ++index) {
+            if (menu->EntryAt(index).displayName == name) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Palette의 name 행에 보이는 키 글자다(없으면 빈 글). 검색해서 행을 보이게 한다.
+    StringView KeyTextOf(StringView name) noexcept {
+        if (!paletteRoot) {
+            auto overlay =
+                SharedPtr<ui::Overlay>::TryMake(library.env.allocator, library.env.allocator);
+            if (!overlay || !overlay.Value()->TryAddChild(feed.Palette())) {
+                return "?";
+            }
+
+            paletteRoot = overlay.Value();
+            paletteApp.SetRoot(paletteRoot);
+        }
+
+        GraphPalette& actions = *feed.Palette()->Actions();
+        if (!actions.SetSearch(name) ||
+            !paletteApp.UpdatePaintCache(ui::Geometry::Root(FeedViewport, {}), 1)) {
+            return "?";
+        }
+
+        ui::TreeView& tree = *actions.Tree();
+        for (usize row = 0; row < tree.RowCount(); ++row) {
+            const uint64 key = tree.ItemAtRow(row).key;
+            if (actions.IsCategoryKey(key) || actions.KeyLabel(key) != name) {
+                continue;
+            }
+
+            ui::Element* element = tree.ChildAt(row);
+            ui::Element* last = element->ChildAt(element->ChildCount() - 1);
+            return last->GetVisibility() == ui::Visibility::Collapsed
+                       ? StringView()
+                       : ui::StaticElementCast<ui::TextLabel>(*last).GetText();
+        }
+
+        return "?";
+    }
+
+    // 캔버스에 초점을 주고 key를 누른 채 at을 클릭한다.
+    bool KeyClick(input::Key key, Vec2 at) noexcept {
+        ui::PointerEvent down{ui::PointerEventType::Down, at};
+        ui::PointerEvent up{ui::PointerEventType::Up, at};
+        return app.SetFocus(0, canvas) && app.RouteKey(0, input::InputEvent::KeyDown(key)) &&
+               app.RoutePointer(down) && app.RoutePointer(up) &&
+               app.RouteKey(0, input::InputEvent::KeyUp(key)) && Paint();
+    }
+
+    usize NodeCount() noexcept {
+        auto read = canvas->Model()->Read();
+        return read ? read.Value().View().FindGraph(FeedGraph)->nodes.Size() : usize{0};
+    }
+
+    LibraryBench library;
+    ShellAssetEvents events;
+    GraphDocument document;
+    GraphDocumentLayout layout;
+    SeededGraphIdSource ids;
+    SharedPtr<ui::TextShaper> shaper;
+    SharedPtr<GraphCanvas> canvas;
+    SharedPtr<ui::Overlay> root;
+    ui::Application app;
+    SharedPtr<ui::CommandSet> nodeCommands;
+    ui::BindingManager bindings;
+    MaterialPaletteFeed feed;
+    // Palette만 그리는 앱이다(항목의 글은 feed가 쥐므로 먼저 부서진다).
+    SharedPtr<ui::Overlay> paletteRoot;
+    ui::Application paletteApp;
+    bool ok = false;
+};
+
+bool AddFeedFunction(FeedBench& bench, StringView path, uint64 id, FunctionInputType input,
+                     bool withOutput) noexcept {
+    return bench.library.Add(path, id, input, withOutput, [](MaterialFunction&) noexcept {});
+}
+
+} // namespace
+
+// 노드·함수·주석이 든다. 결과 노드는 빠진다. 색인이 바뀌면 다시 모으고 열린 메뉴를 닫는다.
+TEST(MaterialPaletteFeed_FollowsTheIndex) {
+    FeedBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(
+        AddFeedFunction(bench, "/Game/MF_Blend", FeedBlendId, FunctionInputType::Vector3, true));
+    CHECK(!bench.feed.Palette());
+    REQUIRE(bench.Start());
+    CHECK(bench.Start().Error() == ErrorCode::AlreadyExists);
+    CHECK(bench.PaletteLists("Multiply") && bench.PaletteLists("MF_Blend"));
+    CHECK(bench.PaletteLists("New Comment") && !bench.PaletteLists("MF_Later"));
+    for (usize index = 0; index < bench.feed.Palette()->Actions()->EntryCount(); ++index) {
+        const Name type = bench.feed.Palette()->Actions()->EntryAt(index).nodeType;
+        const material::MaterialNodeDefinition* definition =
+            bench.library.catalog.Catalog().Find(type);
+        CHECK(definition == nullptr ||
+              !material::HasNodeFlag(definition->flags,
+                                     material::MaterialNodeFlags::HiddenFromPalette));
+    }
+
+    // 목록이 그대로면 열린 메뉴를 두고, 달라지면 닫는다.
+    REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, {}));
+    CHECK(bench.MenuLists("MF_Blend") && !bench.MenuLists("MF_Later"));
+    bench.events.Publish(1);
+    CHECK(bench.canvas->ActionMenuOpen());
+    REQUIRE(AddFeedFunction(bench, "/Game/MF_Later", FeedLaterId, FunctionInputType::Scalar, true));
+    bench.events.Publish(2);
+    CHECK(!bench.canvas->ActionMenuOpen());
+    CHECK(bench.PaletteLists("MF_Later"));
+    REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, {}));
+    CHECK(bench.MenuLists("MF_Later"));
+}
+
+// 핀에서 연 메뉴에는 그 핀과 이을 수 있는 함수만 나온다.
+TEST(MaterialPaletteFeed_MenuFiltersByPin) {
+    FeedBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(
+        AddFeedFunction(bench, "/Game/MF_Blend", FeedBlendId, FunctionInputType::Vector3, true));
+    REQUIRE(AddFeedFunction(bench, "/Game/MF_Sample", FeedSampleId, FunctionInputType::Texture2D,
+                            true));
+    REQUIRE(bench.Start());
+    const GraphPinRef pins[] = {
+        {FeedConstant, bench.library.Intern("Result"), PinDirection::Output}};
+    REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, pins));
+    CHECK(bench.MenuLists("MF_Blend") && !bench.MenuLists("MF_Sample"));
+}
+
+// 멈추면 메뉴에 함수가 더 나오지 않고, Palette가 비며, 알림을 받지 않는다. 두 번 멈춰도 된다.
+TEST(MaterialPaletteFeed_StopLetsGo) {
+    FeedBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(
+        AddFeedFunction(bench, "/Game/MF_Blend", FeedBlendId, FunctionInputType::Vector3, true));
+    REQUIRE(bench.Start());
+    REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, {}));
+    bench.feed.Stop();
+    bench.feed.Stop();
+    CHECK(!bench.canvas->ActionMenuOpen());
+    CHECK(bench.feed.Palette()->Actions()->EntryCount() == 0);
+    REQUIRE(AddFeedFunction(bench, "/Game/MF_Later", FeedLaterId, FunctionInputType::Scalar, true));
+    bench.events.Publish(1);
+    CHECK(bench.feed.Palette()->Actions()->EntryCount() == 0);
+    REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, {}));
+    CHECK(bench.MenuLists("Multiply") && !bench.MenuLists("MF_Blend"));
+}
+
+// 키는 노드 메뉴에 있는 종류를 만들고, 명령 이름은 그 종류의 메뉴 이름이다. 겹치는 키가 없다.
+TEST(MaterialPaletteFeed_NodeKeyTable) {
+    FeedBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(editor::DefineMaterialNodeCommands(*bench.nodeCommands));
+    CHECK(bench.nodeCommands->Commands().Size() == FeedKeyCount);
+    editor::MaterialNodeKeys keys(bench.library.env.allocator);
+    REQUIRE(keys.Start(bench.library.catalog.Registry(), bench.nodeCommands, bench.bindings,
+                       editor::MaterialNodeKeys::ChangedHandler::CreateLambda([]() noexcept {})));
+    for (const ui::CommandInfo& info : bench.nodeCommands->Commands()) {
+        const ui::KeyChord chord = bench.bindings.Chords(info).primary;
+        const Optional<GraphActionEntry> entry = keys.EntryOf(chord);
+        REQUIRE(entry);
+        const RegisteredNodeType* type =
+            bench.library.catalog.Registry().FindNodeType(bench.document.domain, entry->nodeType);
+        REQUIRE(type != nullptr);
+        CHECK(type->descriptor.menu.displayName == entry->displayName);
+        CHECK(info.label.SourcePattern() == entry->displayName);
+        CHECK(!keys.TextOf(*entry).IsEmpty());
+    }
+
+    CHECK(!keys.EntryOf({.key = input::Key::A, .control = true}));
+    CHECK(!keys.EntryOf({.key = input::Key::R, .shift = true, .alt = true}));
+    keys.Stop();
+    CHECK(!keys.EntryOf({.key = input::Key::A}));
+}
+
+// 단축키를 바꾸면 만드는 키와 Palette 글자가 함께 바뀐다. 멈추면 모두 놓는다.
+TEST(MaterialPaletteFeed_KeysFollowBindings) {
+    FeedBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(editor::DefineMaterialNodeCommands(*bench.nodeCommands));
+    REQUIRE(bench.bindings.Register(*bench.nodeCommands));
+    REQUIRE(bench.Start());
+    CHECK(bench.KeyTextOf("Multiply") == "M" && bench.KeyTextOf("Constant3") == "3");
+    CHECK(bench.KeyTextOf("New Comment").IsEmpty() && bench.KeyTextOf("Sine").IsEmpty());
+
+    const Vec2 spot{480, 320};
+    const usize before = bench.NodeCount();
+    CHECK(bench.KeyClick(input::Key::M, spot) && bench.NodeCount() == before + 1);
+    const ui::CommandInfo* multiply = nullptr;
+    for (const ui::CommandInfo& info : bench.nodeCommands->Commands()) {
+        if (info.label.SourcePattern() == "Multiply") {
+            multiply = &info;
+        }
+    }
+
+    REQUIRE(multiply != nullptr);
+    REQUIRE(bench.bindings.SetChord(*multiply, ui::CommandPrimarySlot, {.key = input::Key::K}));
+    CHECK(bench.KeyTextOf("Multiply") == "K");
+    const Vec2 next = spot + Vec2{0, 160};
+    CHECK(bench.KeyClick(input::Key::M, next) && bench.NodeCount() == before + 1);
+    CHECK(bench.KeyClick(input::Key::K, next) && bench.NodeCount() == before + 2);
+
+    bench.feed.Stop();
+    CHECK(bench.KeyClick(input::Key::K, {640, 80}) && bench.NodeCount() == before + 2);
+    REQUIRE(bench.bindings.SetChord(*multiply, ui::CommandPrimarySlot, {.key = input::Key::J}));
+    bench.bindings.Unregister(*bench.nodeCommands);
+}
+
+} // namespace material_palette_feed_tests_file
+
+#endif // ROCKS_WITH_EDITOR_DATA

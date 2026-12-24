@@ -40,6 +40,13 @@ using editor::MenuOutlineKind;
 using editor::MenuRegistry;
 using editor::ShellExtensions;
 
+namespace {
+
+// 키로 만드는 노드의 수다(9.2절 MEN4의 표).
+constexpr usize RegisteredNodeKeyCount = 21;
+
+} // namespace
+
 TEST(MaterialEditor_RegistersKindEditorAndPreSave) {
     SystemAllocator allocator;
     ShellExtensions extensions(allocator);
@@ -174,8 +181,14 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
     CHECK(wires[1].name == "CurveWires");
     CHECK(wires[2].name == "LineWires");
 
+    // 노드 키 셋은 부모가 없다(누른 채 클릭하는 키라 편집 단축키와 겹쳐도 된다).
+    const ui::CommandSet* nodeKeys = commands.FindSet(editor::MaterialNodeCommandSetName);
+    REQUIRE(nodeKeys != nullptr);
+    CHECK(nodeKeys->Parent() == nullptr && nodeKeys->Commands().Size() == RegisteredNodeKeyCount);
+
     registration.Release();
     CHECK(commands.FindSet(editor::MaterialEditorCommandSetName) == nullptr);
+    CHECK(commands.FindSet(editor::MaterialNodeCommandSetName) == nullptr);
     Array<MenuOutlineItem> released(allocator);
     REQUIRE(menus.Outline(editor::MaterialEditorToolBarName, released));
     CHECK(released.IsEmpty());
@@ -190,6 +203,8 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
         {.extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus}, {}));
     CHECK(commands.FindSet(editor::MaterialEditorCommandSetName) == set);
     CHECK(set->Commands().Size() == 3);
+    CHECK(commands.FindSet(editor::MaterialNodeCommandSetName) == nodeKeys);
+    CHECK(nodeKeys->Commands().Size() == RegisteredNodeKeyCount);
     registration.Release();
 }
 
@@ -222,6 +237,7 @@ TEST(MaterialEditor_RegisterRollsBackOnKindClash) {
     CHECK(registration.Register(shell, {}).Error() == ErrorCode::AlreadyExists);
     CHECK(!registration.IsRegistered());
     CHECK(commands.FindSet(editor::MaterialEditorCommandSetName) == nullptr);
+    CHECK(commands.FindSet(editor::MaterialNodeCommandSetName) == nullptr);
     CHECK(set->Parent() == nullptr);
     CHECK(!menus.IsRegistered(editor::MaterialEditorWiresMenuName));
     CHECK(extensions.AssetEditorName(material).IsEmpty());

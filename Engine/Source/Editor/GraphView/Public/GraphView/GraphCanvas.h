@@ -56,6 +56,7 @@ struct GraphFragment;
 
 namespace rocks::editor {
 
+class GraphActionDragOperation;
 class GraphActionMenu;
 struct GraphArrangeGroups;
 class GraphCommentLayer;
@@ -152,6 +153,11 @@ public:
     using PinToolTipSource = Delegate<Text(const GraphPinRef&)>;
     // 노드 메뉴에 종류를 넣을지다(인자는 종류 이름).
     using MenuTypeFilter = Delegate<bool(Name)>;
+    // 누른 키 조합으로 만들 노드의 항목이다(없으면 빈 Optional — SetNodeKeySource).
+    using NodeKeySource = Delegate<Optional<nodegraph::GraphActionEntry>(const ui::KeyChord&)>;
+    // 노드 메뉴에 호스트의 항목을 더한다(query는 지금 그래프와 끈 핀, 항목 목록의 끝에 더한다).
+    using MenuEntrySource = Delegate<Result<void>(const nodegraph::GraphMenuQuery&,
+                                                  Array<nodegraph::GraphActionEntry>&)>;
     // 붙이기 직전의 조각이다. 노드 속성을 고칠 수 있다(그래프는 아직 바뀌지 않았다).
     using PreparePasteHandler = Delegate<void(nodegraph::GraphFragment&)>;
 
@@ -336,9 +342,9 @@ public:
     //
     // 사용 예:
     //   canvas->SetNodePrepare(nodegraph::GraphNodePrepare::CreateLambda(
-    //       [assets](const nodegraph::NodeTypeDescriptor& type, Array<uint8>& properties) noexcept
-    //       {
-    //           return assets->FillSelected(type.type, properties);
+    //       [assets](const nodegraph::GraphNodePrepareArgs& args,
+    //                Array<uint8>& properties) noexcept {
+    //           return assets->FillNew(args, properties);
     //       }));
     void SetNodePrepare(nodegraph::GraphNodePrepare&& handler) noexcept {
         prepareNode_ = Move(handler);
@@ -663,7 +669,8 @@ public:
     //           OpenNodeMenu(graphPoint, pins);
     //       }));
     void SetOnConnectionDrop(ConnectionDropHandler&& handler) noexcept;
-    // 다른 패널에서 끌어 놓는 것을 받는다(GraphDropHandler). 읽기 전용 그래프와 노드 몸통 위는
+    // 다른 패널에서 끌어 놓는 것을 받는다(GraphDropHandler). 팔레트(GraphPalette)에서 끈 노드
+    // 항목은 캔버스가 스스로 처리하고 처리기에 묻지 않는다. 읽기 전용 그래프와 노드 몸통 위는
     // 처리기에 묻지 않는다. 빈 처리기를 주면 뗀다. 캔버스가 쥔다.
     void SetDropHandler(GraphDropHandler&& handler) noexcept;
     // 에셋 핀 값 칸을 만드는 공장이다. 그 뒤에 만드는 노드부터 쓰므로 SetModel 전에 준다. 없으면
@@ -680,6 +687,29 @@ public:
     //   canvas->SetMenuTypeFilter(GraphCanvas::MenuTypeFilter::CreateLambda(
     //       [this](Name type) noexcept { return !IsPatchOnly(type); }));
     void SetMenuTypeFilter(MenuTypeFilter&& filter) noexcept;
+    // 노드 메뉴에 항목을 더하는 호스트 처리기다(Docs/Design/NodeGraph 11.4.13절 GD-V109a). 노드
+    // 종류 하나에 hostItem(예: 함수 에셋 id)을 붙인 항목을 넣는다. 핀에서 연 메뉴면
+    // query.fromPins에 맞는 것만 넣는다. 항목의 글은 메뉴가 닫힐 때까지 살아 있어야 한다. 호스트
+    // 메뉴(OpenNodeTypeMenu)에는 부르지 않는다. 처리기가 실패하면 메뉴를 열지 않는다. 빈 처리기를
+    // 주면 뗀다.
+    //
+    // 사용 예:
+    //   canvas->SetMenuEntrySource(GraphCanvas::MenuEntrySource::CreateLambda(
+    //       [this](const nodegraph::GraphMenuQuery& query,
+    //              Array<nodegraph::GraphActionEntry>& entries) noexcept {
+    //           return library_.AppendEntries(query, entries);
+    //       }));
+    void SetMenuEntrySource(MenuEntrySource&& source) noexcept;
+    // 키로 노드를 만드는 표다(Docs/Design/NodeGraph 11.4.13절 GD-V106 — UE
+    // OnSpawnNodeByShortcut). 키 조합에 맞는 항목을 돌려준다(없으면 빈 Optional). 그 키를 누른 채
+    // 빈 곳을 왼쪽 클릭하거나, 핀 하나에서 선을 끄는 동안 그 키를 누르면 노드를 만든다. 항목의
+    // 글은 만들기가 끝날 때까지 살아 있어야 한다. 처리기 안에서 이 캔버스와 그래프를 바꾸지
+    // 않는다. 빈 처리기를 주면 뗀다.
+    //
+    // 사용 예:
+    //   canvas->SetNodeKeySource(GraphCanvas::NodeKeySource::CreateLambda(
+    //       [this](const ui::KeyChord& chord) noexcept { return keys_.EntryOf(chord); }));
+    void SetNodeKeySource(NodeKeySource&& source) noexcept;
 
     // 노드 생성 메뉴(Docs/Design/NodeGraph 11.4.7절 GD-V49 — UE SGraphEditorActionMenu)를
     // graphPoint의 패널 자리에 연다. 항목은 지금 그래프·끈 핀(fromPins — 빈 곳이면 빈 목록)으로
@@ -802,6 +832,9 @@ public:
     }
 
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
+    void OnKeyCancelled(uint32 userId, input::Key key) noexcept override;
+    void OnFocusLost(uint32 userId) noexcept override;
+    void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept override;
     // 주석 제목은 이동, 가장자리는 크기 조절 커서다(고칠 수 있을 때만).
     input::MouseCursor QueryMouseCursor(Vec2 position) const noexcept override;
 
@@ -1052,8 +1085,11 @@ private:
                           GraphNodeTypeMenu&& host, uint32 user) noexcept;
     // 모은 항목에서 보이지 않을 것을 뺀다.
     void FilterMenuEntries() noexcept;
-    // 주석 만들기 항목을 더한다(핀에서 연 메뉴와 호스트 메뉴는 빼고 — GD-V92).
-    Result<void> AppendCommentAction() noexcept;
+    // 호스트 처리기(SetMenuEntrySource)의 항목을 더한다.
+    Result<void> AppendSourceEntries(const nodegraph::GraphMenuQuery& query) noexcept;
+    // 주석 만들기와 여기에 붙이기 항목을 더한다(핀에서 연 메뉴와 호스트 메뉴는 빼고 — GD-V92·
+    // GD-V111). 붙이기는 클립보드에 그래프 조각이 있을 때만이다.
+    Result<void> AppendCanvasActions() noexcept;
     // 문맥 메뉴를 연다(상태를 두고 anchor를 연다 — 선택 규칙은 부른 쪽).
     Result<void> OpenContextMenuAt(GraphContextMenuKind kind, Guid node, const GraphPinRef& pin,
                                    Vec2 graphPoint, uint32 user) noexcept;
@@ -1101,6 +1137,34 @@ private:
     void RestoreArrowLook() noexcept;
     // 메뉴 항목을 실행한다(메뉴를 닫고 명령을 만들어 Execute — 실패는 Warning).
     void ChooseAction(const nodegraph::GraphActionEntry& entry) noexcept;
+    // entry를 point에 만들고 끈 핀과 이은 뒤 그 노드만 고른다(undo 하나 — 메뉴와 팔레트가 함께
+    // 쓴다). 만들었으면 참이고, 실패는 Warning이다.
+    bool PlaceAction(const nodegraph::GraphActionEntry& entry, Vec2 point,
+                     Span<const GraphPinRef> fromPins, uint32 user) noexcept;
+    // entry를 point에 만들고 fromPins와 잇는 명령을 list에 담는다. 실패는 Warning과 거짓이다.
+    bool BuildPlaceCommands(const SharedPtr<GraphViewModel>& model,
+                            const nodegraph::GraphActionEntry& entry, Vec2 point,
+                            Span<const GraphPinRef> fromPins,
+                            nodegraph::GraphCommandList& list) noexcept;
+
+    // 키로 만들기다(GraphCanvasKeys.cpp — 11.4.13절 GD-V106).
+    //
+    // 누르고 있는 키 조합을 적고 지운다.
+    void TrackNodeKey(const ui::KeyEvent& key) noexcept;
+    void ForgetNodeKey(uint32 user) noexcept;
+    // 문턱 안에서 뗀 클릭이 노드를 만드는 키를 누른 채였으면 local에 만들고 참이다.
+    bool PlaceNodeByClick(Vec2 local, uint32 user) noexcept;
+    // 핀 하나에서 선을 끄는 중이고 누른 키에 항목이 있으면 만들고 잇는다(참이면 끌기가 끝났거나
+    // 재경유에서 이어진다).
+    bool PlaceNodeOnWire(const ui::KeyEvent& key) noexcept;
+    // entry를 만들어 from과 잇고, 이어진 핀이 point에 오게 옮긴다(undo 하나). 돌려주는 값은 새
+    // 노드다(실패는 로그와 0).
+    Guid PlaceActionOnPin(const SharedPtr<GraphViewModel>& model,
+                          const nodegraph::GraphActionEntry& entry, Vec2 point,
+                          const GraphPinRef& from) noexcept;
+    // 열어 둔 bracket 안의 새 노드를 pin이 point에 오게 옮긴다(격자 맞춤 — 실패는 Warning).
+    void MovePinTo(const SharedPtr<GraphViewModel>& model, const GraphPinRef& pin,
+                   Vec2 point) noexcept;
 
     // 편집 명령(NG5f1)의 도움 함수다(GraphCanvasEdit.cpp).
     //
@@ -1182,6 +1246,13 @@ private:
                       nodegraph::GraphFragment& fragment) noexcept;
     // 놓을 자리다. 받을 수 없으면(노드 몸통·읽기 전용·모델 없음) 없다.
     Optional<GraphDropSpot> DropSpotAt(const ui::DragEvent& event) const noexcept;
+    // 팔레트에서 끈 노드 항목의 판정과 놓기다.
+    ui::DragOverReply OnActionDragOver(GraphActionDragOperation& drag,
+                                       const ui::DragEvent& event) noexcept;
+    bool OnActionDrop(const GraphActionDragOperation& drag, const ui::DragEvent& event) noexcept;
+    // entry를 spot에 놓을 수 있는지다(모델이 있어야 한다).
+    Result<nodegraph::GraphActionBlock> CheckActionAt(const nodegraph::GraphActionEntry& entry,
+                                                      const GraphDropSpot& spot) noexcept;
     // 조각을 클립보드에 쓴다(실패는 Warning과 false).
     bool WriteFragment(const nodegraph::GraphFragment& fragment) noexcept;
     // 클립보드 글을 조각으로 읽는다(조각이 아니면 Info, 읽기 실패는 Warning — 둘 다 false).
@@ -1383,6 +1454,11 @@ private:
     ConnectionDropHandler onConnectionDrop_;
     GraphDropHandler dropHandler_;
     MenuTypeFilter menuTypeFilter_;
+    MenuEntrySource menuEntrySource_;
+    NodeKeySource nodeKeySource_;
+    // 마지막에 누른 채인 키 조합과 그 사용자다(nodeKeySource_가 있을 때만 적는다).
+    Optional<ui::KeyChord> heldChord_;
+    uint32 heldKeyUser_ = 0;
     // 마지막에 연 노드 메뉴의 호스트 처리다(캔버스의 메뉴면 비었다).
     GraphNodeTypeMenu hostMenu_;
     GraphAssetFieldFactory assetFieldFactory_;
