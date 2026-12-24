@@ -1,4 +1,5 @@
 #include "AbilitySystemState.h"
+#include "Script/AbilityScriptNotices.h"
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilitySystemComponent.h>
@@ -13,9 +14,10 @@ AbilitySystemState::AbilitySystemState(AbilitySystemComponent& component,
                                        Allocator& allocator) noexcept
     : component_(component), attributes_(*this, component, allocator), attributeWatches_(allocator),
       tagWatches_(allocator), effectWatches_(allocator), abilityWatches_(allocator),
-      eventWatches_(allocator), confirmWatches_(allocator), cues_(*this, world, allocator),
-      effects_(*this, world, allocator), startingAssets_(allocator), tagEffects_(*this, allocator),
-      abilities_(*this, world, dictionary, allocator), input_(*this, allocator), world_(world) {
+      eventWatches_(allocator), confirmWatches_(allocator), scriptWatches_(*this, allocator),
+      cues_(*this, world, allocator), effects_(*this, world, allocator), startingAssets_(allocator),
+      tagEffects_(*this, allocator), abilities_(*this, world, dictionary, allocator),
+      input_(*this, allocator), world_(world) {
     if (dictionary != nullptr) {
         tags_.Emplace(*dictionary, allocator);
     }
@@ -37,10 +39,16 @@ void AbilitySystemState::NotifyEffect(const AbilityEffectEvent& event) noexcept 
     const uint64 serial = isOwn ? event.effect.serial : AnyEffect;
     effectWatches_.Notify(
         [serial](uint64 key) noexcept { return key == AnyEffect || key == serial; }, event);
+    if (!closed_) {
+        AbilityScriptNotices::Send(component_, event);
+    }
 }
 
 void AbilitySystemState::NotifyAbility(const AbilityEvent& event) noexcept {
     abilityWatches_.Notify([](uint64) noexcept { return true; }, event);
+    if (!closed_) {
+        AbilityScriptNotices::Send(component_, event);
+    }
 }
 
 void AbilitySystemState::ReleaseEffectWatches(uint64 serial) noexcept {
@@ -247,6 +255,7 @@ void AbilitySystemState::Close() noexcept {
     // 떠나며 부르는 게임 코드가 태그를 바꿔도 효과를 새로 걸지 않는다.
     tagEffects_.Close();
     effects_.Close();
+    scriptWatches_.Close();
     effectWatches_.Clear();
     abilityWatches_.Clear();
     eventWatches_.Clear();

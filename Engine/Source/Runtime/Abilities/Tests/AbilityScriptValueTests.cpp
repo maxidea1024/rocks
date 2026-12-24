@@ -230,6 +230,7 @@ class Sends : Checker {
 // 만든 것을 필드에 적어 둔다. 참조는 객체를 붙잡지 않는다.
 class Holds : Ability {
     var Keeper: Actor? = null;
+    var Another: Actor? = null;
     var Spec: AbilityEffectSpecObject? = null;
     var Loose: AbilityTargets? = null;
     var Kept: AbilityTargets? = null;
@@ -249,6 +250,9 @@ class Holds : Ability {
         // 같은 주인에게 여러 번 맡겨도 한 번이다.
         Kept?.KeepWith(Keeper);
         Kept?.KeepWith(Keeper);
+        if (Another != null) {
+            Kept?.KeepWith(Another);
+        }
     }
 }
 )spark";
@@ -260,7 +264,7 @@ constexpr StringView Names[] = {"Checker",      "Checker.Checks", "Checker.Faile
                                 "Hears",        "Hears.Victim",   "Sends",
                                 "Sends.Victim", "Sends.Bare",     "Holds",
                                 "Holds.Keeper", "Holds.Spec",     "Holds.Loose",
-                                "Holds.Kept",   "Holds.Refused"};
+                                "Holds.Kept",   "Holds.Refused",  "Holds.Another"};
 
 constexpr NamedProgram Program{Text, Names};
 
@@ -478,6 +482,24 @@ TEST(AbilityScriptValue_LivesAsLongAsItsMaker) {
     // 사라진 주인에게는 맡기지 못한다. 지난 것이 언제 회수되는지에 기대지 않게 비워 둔다.
     scene.SetObject(object, "Holds.Spec", {});
     CHECK(scene.Started(ability) && logs.Took(0, 2, "AbilityScriptObject.KeepWith"));
+}
+
+// 여럿에게 맡기면 마지막 주인이 사라질 때까지다.
+TEST(AbilityScriptValue_LivesWithTheLastKeeper) {
+    AbilityValueScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    const AbilityHandle ability = scene.GiveUser("Holds");
+    const ObjectHandle object = scene.ObjectOf(ability);
+    const ObjectHandle keepers[] = {scene.world.Spawn(), scene.world.Spawn()};
+    scene.SetObject(object, "Holds.Keeper", keepers[0]);
+    scene.SetObject(object, "Holds.Another", keepers[1]);
+    REQUIRE(scene.Started(ability) && scene.Abilities().CancelAbility(ability));
+    REQUIRE(scene.world.world->DestroyActor(keepers[0]));
+    CHECK(scene.world.Frame() && scene.world.Frame() && scene.IsUsable(object, "Holds.Kept"));
+    REQUIRE(scene.world.world->DestroyActor(keepers[1]));
+    CHECK(scene.world.Frame() && scene.world.Frame() && !scene.IsUsable(object, "Holds.Kept"));
+    CHECK(logs.Took(0));
 }
 
 // 지난 시작의 것이 객체로는 아직 남았으면 비어 있다고 알린다.

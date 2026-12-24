@@ -2,6 +2,7 @@
 
 #include <Abilities/AbilityEffectHandle.h>
 #include <Abilities/AbilityHandle.h>
+#include <Abilities/AttributeRef.h>
 #include <Abilities/Script/AbilityScriptEvent.h>
 #include <Abilities/Script/AbilityTargets.h>
 #include <Base/Types.h>
@@ -10,8 +11,10 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
+#include <Object/ClassRef.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRefs.h>
 #include <ScriptWorld/ScriptWorldSystem.h>
@@ -19,6 +22,7 @@
 namespace rocks {
 
 class AbilitySystemComponent;
+class AttributeSet;
 
 namespace detail {
 class AbilityObjectKeeper;
@@ -52,6 +56,28 @@ public:
     // 빈 대상 목록이다. 다음 프레임의 스크립트 단계까지 산다. 만들지 못하면 Warning을 남기고
     // null이다.
     ROCKS_FUNCTION(ScriptCallable) WeakObjectRef<AbilityTargets> MakeTargets() const noexcept;
+
+    // --- 수치 ---
+
+    // set의 수치 name을 가리키는 값이다. 그런 수치가 없으면 Warning을 남기고 비었다. 되풀이해 쓰는
+    // 수치는 @edit var로 두고 에디터에서 고르는 편이 낫다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
+    AttributeRef MakeAttribute(ClassRef<AttributeSet> set, StringView name) const noexcept;
+
+    // 정해진 수치인지다. 그 이름의 수치가 정말 있는지는 보지 않는다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
+    bool IsAttributeSet(const AttributeRef& attribute) const noexcept {
+        return !attribute.IsNull();
+    }
+
+    // 같은 수치인지다. 파생 묶음으로 가리켜도 같은 수치면 같다. 풀리지 않는 값은 어느 것과도 같지
+    // 않다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
+    bool IsSameAttribute(const AttributeRef& left, const AttributeRef& right) const noexcept;
+
+    // 에셋에 적는 이름이다. 정하지 않은 수치면 비었다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
+    String AttributeName(const AttributeRef& attribute) const noexcept;
 
     // --- handle ---
 

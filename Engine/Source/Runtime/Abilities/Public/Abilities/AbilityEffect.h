@@ -27,7 +27,7 @@ namespace rocks {
 // modifiers = [health Add −5]다.
 //
 // 스레드: 에셋 객체 Registry의 소유 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_ABILITIES_API AbilityEffect final : public Asset {
     ROCKS_GENERATED_BODY()
 

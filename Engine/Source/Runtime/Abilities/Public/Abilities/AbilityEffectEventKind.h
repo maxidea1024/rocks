@@ -1,10 +1,12 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 
 namespace rocks {
 
 // 효과에 일어난 일이다(Docs/Design/Abilities 4.7절).
+ROCKS_ENUM(ScriptType)
 enum class AbilityEffectEventKind : uint8 {
     // 이 컴포넌트에 붙거나 쌓였다. 즉시 효과면 실행이 끝났다.
     Applied,

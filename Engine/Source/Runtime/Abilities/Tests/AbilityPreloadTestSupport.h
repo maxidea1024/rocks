@@ -15,8 +15,11 @@ namespace rocks::ability_test {
 struct PreloadScene {
     static constexpr uint64 CookedContextHigh = 0x4142494c434f4f4bull; // "ABILCOOK"
 
-    PreloadScene() noexcept
-        : assets(&world.dictionary, PackageKind::Cooked), cooked(assets.env, CookedContextHigh) {
+    // outer와 extra는 AbilityScene의 것이다.
+    explicit PreloadScene(OuterSubsystemLookup outer = {},
+                          Span<const WorldSubsystemType> extra = {}) noexcept
+        : world(WorldKind::Game, true, outer, false, extra),
+          assets(&world.dictionary, PackageKind::Cooked), cooked(assets.env, CookedContextHigh) {
         if (!world.Ready()) {
             platform::Fatal("Test world could not be made");
         }
@@ -28,11 +31,7 @@ struct PreloadScene {
     }
 
     void EndWorld() noexcept {
-        world.memory.DisableFailure();
-        if (world.world) {
-            CHECK(world.world->Shutdown());
-            world.world.Reset();
-        }
+        world.End();
     }
 
     // 지금까지 만든 효과를 쿠킹하고 World가 읽을 곳으로 정한다.

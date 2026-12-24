@@ -7,6 +7,7 @@
 #include "ActiveEffectList.h"
 #include "AttributeTable.h"
 #include "EventWatchKey.h"
+#include "Script/AbilityScriptWatches.h"
 #include "StartingAssetList.h"
 #include "TagCountMap.h"
 #include "TagEffectResponder.h"
@@ -148,6 +149,11 @@ public:
         return confirmWatches_;
     }
 
+    // Sparks에 준 감시 객체다(9.4절).
+    AbilityScriptWatches& ScriptWatches() noexcept {
+        return scriptWatches_;
+    }
+
     // 입력이 눌려 있는 동안 World가 프레임마다 TickInput을 부르게 한다. 이미 그러면 아무 일도 하지
     // 않는다. 오류: 능력을 쓰지 못하는 World면 NotReady, 할당 실패.
     Result<void> ListForInput() noexcept;
@@ -208,6 +214,7 @@ private:
     AbilityWatchList<uint64, AbilityEvent> abilityWatches_;
     AbilityWatchList<EventWatchKey, AbilityEventData> eventWatches_;
     AbilityWatchList<bool, ConfirmAnswer> confirmWatches_;
+    AbilityScriptWatches scriptWatches_;
     AbilityCueList cues_;
     ActiveEffectList effects_;
     StartingAssetList startingAssets_;

@@ -397,6 +397,57 @@ class Looks : Ability {
     }
 }
 
+// 자기 함수 안에서 끝나거나 빠진 뒤에도 하던 일을 마저 한다.
+class Leaver : Ability {
+    var Removes: bool = false;
+
+    fn Note(step: int) {
+        if (let to = SourceObject() as? Recorder) {
+            to.Note(step);
+        }
+    }
+
+    override fn ReceiveActivate() {
+        Note(1);
+        if (Removes) {
+            if (AbilitySystem()?.RemoveAbility(GrantHandle()) ?? false) {
+                Note(6);
+            }
+        } else {
+            End();
+        }
+
+        if (!IsActive() && OwnerActor() != null) {
+            Note(7);
+        }
+
+        End();
+        Note(8);
+    }
+
+    override fn ReceiveEnd(cancelled: bool) {
+        if (cancelled) {
+            Note(3);
+        } else {
+            Note(2);
+        }
+    }
+
+    override fn ReceiveRemoved() { Note(5); }
+}
+
+// 다른 스크립트가 능력을 시작시킨다.
+class Poker : Actor {
+    var Target: Actor? = null;
+    var Started: int32 = 0;
+
+    on Start() {
+        var poke = AbilityScriptEvent();
+        poke.EventTag = Tag("Event.Hit");
+        Started = World.System<AbilityWorldSystem>().SendEvent(Target, poke);
+    }
+}
+
 class Spawner : Ability {
     var Kind: Class<Actor>? = null;
     var Made: int32 = 0;
@@ -459,6 +510,11 @@ constexpr StringView Names[] = {"Recorder",
                                 "Stubborn.Blocks",
                                 "Looks",
                                 "Looks.Right",
+                                "Leaver",
+                                "Leaver.Removes",
+                                "Poker",
+                                "Poker.Target",
+                                "Poker.Started",
                                 "Spawner",
                                 "Spawner.Kind",
                                 "Spawner.Made"};
@@ -754,6 +810,46 @@ TEST(AbilityScript_RestartsAfterTheScriptReturns) {
         CHECK(scene.IntIs(ability, "Restarter.Started", 0));
         CHECK(scene.journal.Took("Activated1 Ended1 Activated1 Ended1 Activated1"));
         CHECK(scene.Abilities().IsAbilityActive(ability) && logs.Took(0));
+    }
+}
+
+// 다른 객체의 스크립트가 시킨 시작은 미루지 않는다.
+TEST(AbilityScript_RestartsAtOnceForOthers) {
+    AbilityFlowScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    const ObjectHandle definition = scene.ScriptDefinition("Steps");
+    scene.TriggerByEvent(definition);
+    scene.Edit(definition).retrigger = true;
+    const AbilityHandle ability = scene.GiveRecorded(definition);
+    REQUIRE(scene.Started(ability) && scene.Traced(41));
+    const ObjectHandle poker = scene.SpawnScript("Poker");
+    scene.SetObject(poker, "Poker.Target", scene.Abilities().GetOwner());
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.Traced(29) && scene.IntIs(poker, "Poker.Started", 1));
+    CHECK(scene.Abilities().IsAbilityActive(ability) && logs.Took(0));
+}
+
+// 끝나거나 빠져도 부르던 함수는 마저 돈다.
+TEST(AbilityScript_MayLeaveInsideItsOwnFunction) {
+    for (const AbilityInstancing instancing :
+         {AbilityInstancing::PerActor, AbilityInstancing::PerExecution}) {
+        AbilityFlowScene scene;
+        REQUIRE(scene.ready);
+        AbilityLogs logs;
+        const ObjectHandle definition = scene.ScriptDefinition("Leaver");
+        scene.Edit(definition).instancing = instancing;
+        auto& parameters =
+            scene.assets.AddParameter(definition, "Removes", PropertyBagPropertyType::Bool);
+        const AbilityHandle ends = scene.GiveRecorded(definition);
+        CHECK(scene.Started(ends) && scene.Traced(1278));
+        CHECK(scene.Abilities().HasAbility(ends) && scene.world.Frame());
+
+        REQUIRE(parameters.SetBool("Removes", true));
+        const AbilityHandle leaves = scene.GiveRecorded(definition);
+        CHECK(scene.Started(leaves) && scene.Traced(135678));
+        CHECK(!scene.Abilities().HasAbility(leaves) && scene.world.Frame());
+        CHECK(logs.Took(0));
     }
 }
 

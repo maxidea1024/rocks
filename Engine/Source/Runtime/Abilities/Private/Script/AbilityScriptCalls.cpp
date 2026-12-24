@@ -1,7 +1,7 @@
 // Sparks 능력이 부르는 함수다(Docs/Design/Abilities 9.1절). C++의 같은 함수를 부르고, 오류를
 // Warning으로 바꾼다.
 #include "../AbilityInstance.h"
-#include "AbilityScriptLog.h"
+#include "AbilityScriptCall.h"
 #include "AbilityScriptValues.h"
 
 #include <Abilities/Ability.h>
@@ -18,54 +18,15 @@ namespace {
 
 using Values = detail::AbilityScriptValues;
 
-void WarnAbility(StringView function, ErrorCode error) noexcept {
-    detail::WarnAbilityScript("Ability", function, error);
-}
-
-bool CheckAbility(StringView function, const Result<void>& result) noexcept {
-    if (!result) {
-        WarnAbility(function, result.Error());
-    }
-
-    return result.IsOk();
+constexpr detail::AbilityScriptCall AbilityCall(StringView function) noexcept {
+    return {"Ability", function};
 }
 
 // 이미 끝난 능력을 끝내는 것은 잘못이 아니다.
 void CheckAbilityEnd(StringView function, const Result<void>& result) noexcept {
     if (!result && result.Error() != ErrorCode::NotReady) {
-        WarnAbility(function, result.Error());
+        AbilityCall(function).Warn(result.Error());
     }
-}
-
-int32 ReadAbilityCount(StringView function, const Result<uint32>& result) noexcept {
-    if (!result) {
-        WarnAbility(function, result.Error());
-        return 0;
-    }
-
-    return static_cast<int32>(result.Value());
-}
-
-Optional<AbilityEffectApplied>
-ReadAbilityApplied(StringView function, const Result<AbilityEffectApplied>& result) noexcept {
-    if (!result) {
-        WarnAbility(function, result.Error());
-        return {};
-    }
-
-    return Optional<AbilityEffectApplied>(result.Value());
-}
-
-// 만든 객체다. 만들지 못했으면 Warning을 남기고 null이다.
-template <class T>
-WeakObjectRef<T> ReadAbilityObject(StringView function,
-                                   const Result<WeakObjectRef<T>>& result) noexcept {
-    if (!result) {
-        WarnAbility(function, result.Error());
-        return {};
-    }
-
-    return result.Value();
 }
 
 } // namespace
@@ -83,14 +44,15 @@ Name Ability::FindScriptName(StringView text) const noexcept {
 bool Ability::ScriptAddFailureReason(const tags::Tag& tag) noexcept {
     constexpr StringView Function("AddFailureReason");
     if (instance_ == nullptr || instance_->reasons == nullptr) {
-        WarnAbility(Function, ErrorCode::WrongContext);
+        AbilityCall(Function).Warn(ErrorCode::WrongContext);
         return false;
     }
 
     const tags::TagDictionary* const dictionary = AbilitySystem()->GetWorld().Tags();
     const tags::TagId id = dictionary != nullptr ? tags::Resolve(*dictionary, tag) : tags::TagId{};
-    return CheckAbility(Function, id.IsValid() ? instance_->reasons->Add(id)
-                                               : Result<void>::Failure(ErrorCode::InvalidArgument));
+    return AbilityCall(Function).Check(id.IsValid()
+                                           ? instance_->reasons->Add(id)
+                                           : Result<void>::Failure(ErrorCode::InvalidArgument));
 }
 
 bool Ability::ScriptCommit() noexcept {
@@ -114,11 +76,11 @@ void Ability::ScriptCancel() noexcept {
 }
 
 void Ability::ScriptSetCancelable(bool cancelable) noexcept {
-    (void)CheckAbility("SetCancelable", SetCancelable(cancelable));
+    (void)AbilityCall("SetCancelable").Check(SetCancelable(cancelable));
 }
 
 void Ability::ScriptSetBlocking(bool blocking) noexcept {
-    (void)CheckAbility("SetBlocking", SetBlocking(blocking));
+    (void)AbilityCall("SetBlocking").Check(SetBlocking(blocking));
 }
 
 // --- 효과와 대상 ---
@@ -126,14 +88,14 @@ void Ability::ScriptSetBlocking(bool blocking) noexcept {
 WeakObjectRef<AbilityEffectSpecObject> Ability::ScriptMakeEffectSpec(StringView effect) noexcept {
     using Made = Result<WeakObjectRef<AbilityEffectSpecObject>>;
     auto spec = MakeEffectSpec(FindScriptName(effect));
-    return ReadAbilityObject("MakeEffectSpec",
-                             spec ? Values::Make(AbilitySystem()->GetWorld(), Move(spec.Value()),
-                                                 instance_->SharedFromThis())
-                                  : Made::Failure(spec.Error()));
+    return AbilityCall("MakeEffectSpec")
+        .Object(spec ? Values::Make(AbilitySystem()->GetWorld(), Move(spec.Value()),
+                                    instance_->SharedFromThis())
+                     : Made::Failure(spec.Error()));
 }
 
 Optional<AbilityEffectApplied> Ability::ScriptApplyEffect(StringView effect) noexcept {
-    return ReadAbilityApplied("ApplyEffect", ApplyEffect(FindScriptName(effect)));
+    return AbilityCall("ApplyEffect").Value(ApplyEffect(FindScriptName(effect)));
 }
 
 Optional<AbilityEffectApplied> Ability::ScriptApplyEffectTo(WeakObjectRef<Object> target,
@@ -146,7 +108,7 @@ Optional<AbilityEffectApplied> Ability::ScriptApplyEffectTo(WeakObjectRef<Object
         return {};
     }
 
-    return ReadAbilityApplied("ApplyEffectTo", applied);
+    return AbilityCall("ApplyEffectTo").Value(applied);
 }
 
 int32 Ability::ScriptApplyEffectToTargets(WeakObjectRef<AbilityTargets> targets,
@@ -154,26 +116,25 @@ int32 Ability::ScriptApplyEffectToTargets(WeakObjectRef<AbilityTargets> targets,
     constexpr StringView Function("ApplyEffectToTargets");
     const AbilitySystemComponent* const abilities = AbilitySystem();
     if (abilities == nullptr) {
-        WarnAbility(Function, ErrorCode::NotReady);
+        AbilityCall(Function).Warn(ErrorCode::NotReady);
         return 0;
     }
 
     // 적용이 이 능력을 끝내도 목록은 남는다.
     const Values::Targets chosen = Values::Read(abilities->GetWorld(), targets);
-    return ReadAbilityCount(Function,
-                            chosen.data != nullptr
-                                ? ApplyEffectToTargets(*chosen.data, FindScriptName(effect))
-                                : Result<uint32>::Failure(ErrorCode::InvalidArgument));
+    return AbilityCall(Function).Count(
+        chosen.data != nullptr ? ApplyEffectToTargets(*chosen.data, FindScriptName(effect))
+                               : Result<uint32>::Failure(ErrorCode::InvalidArgument));
 }
 
 WeakObjectRef<AbilityTargets> Ability::ScriptMakeTargets() noexcept {
     using Made = Result<WeakObjectRef<AbilityTargets>>;
     const AbilitySystemComponent* const abilities = AbilitySystem();
-    return ReadAbilityObject(
-        "MakeTargets", abilities != nullptr ? Values::Make(abilities->GetWorld(),
-                                                           AbilityTargetData(abilities->GetWorld()),
-                                                           instance_->SharedFromThis())
-                                            : Made::Failure(ErrorCode::NotReady));
+    return AbilityCall("MakeTargets")
+        .Object(abilities != nullptr
+                    ? Values::Make(abilities->GetWorld(), AbilityTargetData(abilities->GetWorld()),
+                                   instance_->SharedFromThis())
+                    : Made::Failure(ErrorCode::NotReady));
 }
 
 WeakObjectRef<AbilityTargets>
@@ -196,13 +157,13 @@ Ability::ScriptFilterTargets(WeakObjectRef<AbilityTargets> targets,
                                    instance_->SharedFromThis())
                     : Made::Failure(kept.Error());
     }();
-    return ReadAbilityObject("FilterTargets", filtered);
+    return AbilityCall("FilterTargets").Object(filtered);
 }
 
 WeakObjectRef<Actor> Ability::ScriptSpawnActor(const Transform& at, ClassRef<Actor> type) noexcept {
     const auto actor = SpawnActor(type, at);
     if (!actor) {
-        WarnAbility("SpawnActor", actor.Error());
+        AbilityCall("SpawnActor").Warn(actor.Error());
         return {};
     }
 
@@ -212,11 +173,11 @@ WeakObjectRef<Actor> Ability::ScriptSpawnActor(const Transform& at, ClassRef<Act
 int32 Ability::ScriptEndState(StringView state) noexcept {
     // 쓴 적이 없는 이름이면 그 상태도 없다.
     const Name name = FindScriptName(state);
-    return name.IsNone() && !state.IsEmpty() ? 0 : ReadAbilityCount("EndState", EndState(name));
+    return name.IsNone() && !state.IsEmpty() ? 0 : AbilityCall("EndState").Count(EndState(name));
 }
 
 int32 Ability::ScriptEndAllStates() noexcept {
-    return ReadAbilityCount("EndAllStates", EndAllStates());
+    return AbilityCall("EndAllStates").Count(EndAllStates());
 }
 
 // --- 조회 ---

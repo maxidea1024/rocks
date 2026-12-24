@@ -38,9 +38,13 @@ detail::AbilitySystemAccess::StateOf(World& world, ObjectHandle component) noexc
 }
 
 AbilitySystemComponent::AbilitySystemComponent(Allocator& allocator) noexcept
-    : GameplayTasksComponent(allocator), attributeSets_(allocator), startingEffects_(allocator),
-      tagEffects_(allocator), startingAbilities_(allocator), inputMap_(allocator),
-      attributeSetObjects_(allocator), abilityObjects_(allocator), allocator_(&allocator) {
+    : GameplayTasksComponent(allocator), abilityGranted(allocator), abilityRemoved(allocator),
+      abilityActivated(allocator), abilityCommitted(allocator), abilityEnded(allocator),
+      abilityFailed(allocator), effectApplied(allocator), effectAppliedToTarget(allocator),
+      effectUpdated(allocator), effectRemoved(allocator), attributeSets_(allocator),
+      startingEffects_(allocator), tagEffects_(allocator), startingAbilities_(allocator),
+      inputMap_(allocator), attributeSetObjects_(allocator), abilityObjects_(allocator),
+      allocator_(&allocator) {
 }
 
 AbilitySystemComponent::~AbilitySystemComponent() noexcept = default;
@@ -207,6 +211,28 @@ AbilitySystemComponent::Attribute(const AttributeKey& attribute) const noexcept 
     }
 
     return node->value;
+}
+
+Optional<float>
+AbilitySystemComponent::AttributeWithTags(const AttributeKey& attribute,
+                                          const tags::TagIdSet& sourceTags,
+                                          const tags::TagIdSet& targetTags) const noexcept {
+    const detail::AttributeNode* const node =
+        state_ ? state_->Attributes().Find(attribute) : nullptr;
+    // 태그의 번호는 사전마다 다르다. 사전이 없는 World에는 태그 조건이 있는 변경도 없다.
+    const detail::TagCountMap* const counts = state_ ? state_->Tags() : nullptr;
+    if (node == nullptr ||
+        (counts != nullptr && (&counts->Dictionary() != &sourceTags.Dictionary() ||
+                               &counts->Dictionary() != &targetTags.Dictionary()))) {
+        return {};
+    }
+
+    const float value =
+        node->aggregate
+            .Evaluate(node->value.baseValue, node->rule,
+                      detail::AttributeQuery{.sourceTags = sourceTags, .targetTags = targetTags})
+            .value;
+    return math::IsFinite(value) ? Optional<float>(value) : Optional<float>{};
 }
 
 Result<void> AbilitySystemComponent::SetAttributeBase(const AttributeKey& attribute,
@@ -501,6 +527,33 @@ AbilitySystemComponent::EffectRemaining(const AbilityEffectHandle& effect) const
     }
 
     return static_cast<float>(math::Max(found->EndTime() - state_->Effects().Now(), 0.0));
+}
+
+Optional<float>
+AbilitySystemComponent::EffectDuration(const AbilityEffectHandle& effect) const noexcept {
+    const detail::ActiveEffect* const found = FindEffect(effect);
+    return found != nullptr && found->HasDuration()
+               ? Optional<float>(static_cast<float>(found->duration))
+               : Optional<float>{};
+}
+
+Optional<float>
+AbilitySystemComponent::EffectMagnitude(const AbilityEffectHandle& effect,
+                                        const AttributeKey& attribute) const noexcept {
+    const detail::ActiveEffect* const found = FindEffect(effect);
+    if (found == nullptr) {
+        return {};
+    }
+
+    const Array<EffectModifierTemplate>& modifiers = found->Spec().Effect().modifiers;
+    const Span<const detail::EffectSpecState::ModifierValue> values = found->Spec().Modifiers();
+    for (usize index = 0; index < values.Size(); ++index) {
+        if (values[index].known && modifiers[index].attribute == attribute) {
+            return Optional<float>(values[index].stacked);
+        }
+    }
+
+    return {};
 }
 
 Optional<double>
@@ -1058,7 +1111,7 @@ Result<void> AbilitySystemComponent::RemoveCue(const AbilityCueHandle& cue) noex
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (!(cue.component == Handle())) {
+    if (!(cue.Component() == Handle())) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 

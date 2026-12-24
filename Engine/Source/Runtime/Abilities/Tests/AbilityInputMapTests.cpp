@@ -13,6 +13,10 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Gameplay/Components/InputComponent.generated.h>
 #include <Gameplay/Components/InputComponent.h>
+#include <Gameplay/Pawn.generated.h>
+#include <Gameplay/Pawn.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
 #include <Input/InputEvent.h>
 #include <Input/InputState.h>
 #include <Input/InputTypes.h>
@@ -773,6 +777,35 @@ TEST(AbilityInputBinding_RebindsToAnotherLayer) {
     scene.Step({InputEvent::KeyUp(Key::Space)});
     scene.Step({InputEvent::KeyDown(Key::Space)});
     CHECK(scene.journal.Took("press1"));
+}
+
+// 스크립트는 Pawn만 준다. 플레이어가 조종해야 입력을 받는 컴포넌트가 생긴다.
+TEST(AbilityInputBinding_BindsThePlayerOfAPawn) {
+    BindingScene scene;
+    World& world = *scene.world.world;
+    const auto spawned = world.SpawnActor<Pawn>();
+    const auto controller = world.SpawnActor<PlayerController>();
+    REQUIRE(spawned && controller);
+    const WeakObjectRef<Actor> body(spawned.Value());
+    AbilityLogs logs;
+    CHECK(!scene.Abilities().ScriptBindPlayerInput(body));
+    CHECK(logs.Took(0, 1, "AbilitySystemComponent.BindPlayerInput"));
+    CHECK(!scene.Abilities().ScriptBindPlayerInput(WeakObjectRef<Actor>(scene.pawn)));
+    CHECK(!scene.Abilities().ScriptBindPlayerInput({}) && logs.Took(0, 2));
+
+    REQUIRE(world.With<PlayerController>(controller.Value(), [&](PlayerController& value) noexcept {
+        return value.Possess(spawned.Value());
+    }));
+    CHECK(scene.Abilities().ScriptBindPlayerInput(body));
+    scene.Settle();
+    const ObjectHandle input = scene.world.Get<Pawn>(spawned.Value()).PlayerInputComponent();
+    REQUIRE(!input.IsNull());
+    CHECK(scene.world.Get<InputComponent>(input).Bindings().BindingCount() == EntryCount);
+    CHECK(scene.Abilities().ScriptUnbindInput() && logs.Took(0));
+    CHECK(scene.world.Get<InputComponent>(input).Bindings().BindingCount() == 0);
+    // Pawn은 컨트롤러보다 오래 산다.
+    REQUIRE(world.With<PlayerController>(
+        controller.Value(), [](PlayerController& value) noexcept { value.UnPossess(); }));
 }
 
 // 콜백 안에서 스스로를 풀어도 된다.

@@ -2,9 +2,12 @@
 
 #include <Abilities/AbilityFailure.h>
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 
 namespace rocks {
 
+// 능력을 시작시킨 결과다(Docs/Design/Abilities 6.4절).
+ROCKS_ENUM(ScriptType)
 enum class AbilityActivationOutcome : uint8 {
     // 게임의 사정으로 시작하지 않았다. 까닭은 AbilityFailure다.
     Refused,
@@ -15,7 +18,7 @@ enum class AbilityActivationOutcome : uint8 {
     Deferred,
 };
 
-// 능력을 시작시킨 결과다(Docs/Design/Abilities 6.4절).
+// 능력을 시작시킨 결과와 까닭이다(Docs/Design/Abilities 6.4절).
 //
 // 사용 예:
 //   const auto activated = abilities.TryActivate(dash_);

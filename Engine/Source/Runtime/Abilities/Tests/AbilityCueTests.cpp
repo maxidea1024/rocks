@@ -454,7 +454,7 @@ TEST(AbilityCue_CodeSendsCues) {
     const auto first = abilities.AddCue(burn, parameters);
     const auto second = abilities.AddCue(burn);
     REQUIRE(first && second);
-    CHECK(!(first.Value() == second.Value()) && first.Value().component == scene.target);
+    CHECK(!(first.Value() == second.Value()) && first.Value().Component() == scene.target);
     CHECK(scene.cues.Took({Cue::Started, Cue::Active, Cue::Started, Cue::Active}));
     // 효과와 코드가 함께 센다.
     (void)scene.MakeInfinite(scene.effect);

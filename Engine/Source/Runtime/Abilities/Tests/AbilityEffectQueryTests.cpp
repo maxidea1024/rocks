@@ -449,6 +449,69 @@ TEST(AbilityEffectQuery_ReadsAnAttachedEffect) {
     CHECK(!target.EffectLevel(effect).HasValue() && !target.IsEffectInhibited(effect));
 }
 
+// 기간은 시작부터 끝까지고, 크기는 쌓인 만큼이다.
+TEST(AbilityEffectQuery_ReadsDurationAndMagnitude) {
+    QueryScene scene;
+    const ObjectHandle timed = scene.assets.Effect();
+    (void)scene.MakeTimed(timed, 4.0f);
+    (void)scene.Change(timed, "mana", AttributeOp::Add, 5.0f);
+    (void)scene.Change(timed, "maxHealth", AttributeOp::Multiply, 2.0f);
+    (void)scene.Change(timed, "mana", AttributeOp::Add, 7.0f);
+    const AbilityEffectHandle effect = scene.Attach(timed, 3);
+    const AbilitySystemComponent& target = scene.Target();
+    scene.Advance(1.0);
+    CHECK(target.EffectDuration(effect).Value() == 4.0f);
+    CHECK(target.EffectRemaining(effect).Value() == 3.0f);
+    // 같은 수치를 두 번 바꾸면 첫째다.
+    CHECK(target.EffectMagnitude(effect, scene.keys.mana).Value() == 15.0f);
+    CHECK(!target.EffectMagnitude(effect, scene.keys.health).HasValue());
+    CHECK(!target.EffectMagnitude(effect, AttributeKey{}).HasValue());
+
+    const AbilityEffectHandle endless = scene.Attach(scene.Lasting());
+    CHECK(!target.EffectDuration(endless).HasValue());
+    REQUIRE(scene.Target().RemoveEffect(effect));
+    CHECK(!target.EffectDuration(effect).HasValue());
+    CHECK(!target.EffectMagnitude(effect, scene.keys.mana).HasValue());
+}
+
+// 태그 조건이 있는 변경은 이 컴포넌트의 태그 대신 준 태그로 본다.
+TEST(AbilityEffectQuery_ReadsAnAttributeForOtherTags) {
+    QueryScene scene;
+    const ObjectHandle data = scene.assets.Effect();
+    (void)scene.MakeInfinite(data);
+    (void)scene.Change(data, "mana", AttributeOp::Add, 1.0f);
+    scene.assets.AddTag(scene.Change(data, "mana", AttributeOp::Add, 10.0f).targetTags.required,
+                        "State.Stunned");
+    scene.assets.AddTag(scene.Change(data, "mana", AttributeOp::Add, 100.0f).sourceTags.required,
+                        "Team");
+    (void)scene.Attach(data);
+    const auto tagged = [&](StringView name) noexcept {
+        tags::TagIdSet made(scene.world.dictionary, scene.world.system);
+        CHECK(made.TryAdd(scene.world.Tag(name)));
+        return made;
+    };
+    const tags::TagIdSet none(scene.world.dictionary, scene.world.system);
+    const tags::TagIdSet team = tagged("Team");
+    const tags::TagIdSet stunned = tagged("State.Stunned.Long");
+    const AbilitySystemComponent& target = scene.Target();
+    const AttributeKey& mana = scene.keys.mana;
+    CHECK(target.AttributeWithTags(mana, none, none).Value() == 51.0f);
+    CHECK(target.AttributeWithTags(mana, none, stunned).Value() == 61.0f);
+    CHECK(target.AttributeWithTags(mana, team, none).Value() == 151.0f);
+    CHECK(target.AttributeWithTags(mana, team, stunned).Value() == 161.0f);
+    // 자리를 바꾸면 듣지 않는다.
+    CHECK(target.AttributeWithTags(mana, stunned, team).Value() == 51.0f);
+    // 지금 값은 이 컴포넌트의 태그로 센 것 그대로다.
+    CHECK(scene.Mana() == 51.0f);
+
+    CHECK(!target.AttributeWithTags(AttributeKey{}, none, none).HasValue());
+    // 다른 사전의 태그는 번호가 다르다.
+    AbilityScene other;
+    const tags::TagIdSet foreign(other.dictionary, other.system);
+    CHECK(!target.AttributeWithTags(mana, foreign, none).HasValue());
+    CHECK(!target.AttributeWithTags(mana, none, foreign).HasValue());
+}
+
 } // namespace ability_effect_query_tests_file
 } // namespace
 } // namespace rocks::test

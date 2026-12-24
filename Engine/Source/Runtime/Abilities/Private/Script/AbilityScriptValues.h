@@ -11,6 +11,9 @@
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRefs.h>
 #include <ScriptWorld/TraceHit.h>
+#include <Tags/Tag.h>
+#include <Tags/TagId.h>
+#include <Tags/TagIdSet.h>
 #include <World/Physics/HitResult.h>
 
 namespace rocks {
@@ -52,6 +55,14 @@ struct AbilityScriptValues {
 
     // targets의 목록이다. null이거나 이미 놓은 것이면 data가 null이다.
     static Targets Read(World& world, const WeakObjectRef<AbilityTargets>& targets) noexcept;
+
+    // --- 태그 ---
+
+    // 오류: 태그 사전이 없는 World면 Unsupported, 비었거나 사전에 없는 태그면 InvalidArgument.
+    static Result<tags::TagId> ToTag(const World& world, const tags::Tag& tag) noexcept;
+    // 오류: 태그 사전이 없는 World면 Unsupported, 사전에 없는 태그가 있으면 InvalidArgument, 할당
+    // 실패.
+    static Result<tags::TagIdSet> ToTags(World& world, const tags::TagSet& tags) noexcept;
 
     // --- struct ---
 

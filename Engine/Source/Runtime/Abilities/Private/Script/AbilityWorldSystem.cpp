@@ -1,12 +1,15 @@
 #include "AbilityObjectKeeper.h"
 #include "AbilityScriptLog.h"
 #include "AbilityScriptValues.h"
+#include "AbilitySystemScript.h"
 
 #include <Abilities/AbilitySystemComponent.generated.h>
+#include <Abilities/AttributeSet.generated.h>
 #include <Abilities/FindAbilitySystem.h>
 #include <Abilities/Script/AbilityWorldSystem.h>
 #include <Abilities/SendAbilityEvent.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -76,6 +79,76 @@ int32 AbilityWorldSystem::SendEvent(WeakObjectRef<Object> target,
     }
 
     return static_cast<int32>(started.Value());
+}
+
+AttributeRef AbilityWorldSystem::MakeAttribute(ClassRef<AttributeSet> set,
+                                               StringView name) const noexcept {
+    constexpr StringView Function("MakeAttribute");
+    World* const world = BoundWorld();
+    NamePool* const names = world != nullptr ? world->Objects().Names() : nullptr;
+    if (names == nullptr) {
+        Warn(Function, world != nullptr ? ErrorCode::Unsupported : ErrorCode::NotReady);
+        return {};
+    }
+
+    // 없는 이름을 pool에 남기지 않도록 먼저 찾고, 적는 이름은 필드의 것을 쓴다.
+    const auto type = set.Resolve(world->Objects().Types());
+    if (!type) {
+        Warn(Function, type.Error());
+        return {};
+    }
+
+    const TypeSchema& schema = type.Value().Schema();
+    const AttributeKey key = AttributeKey::Find(schema, name);
+    for (const FieldSchema& field : schema.fields) {
+        if (!key.IsValid() || field.id != key.field) {
+            continue;
+        }
+
+        const auto interned = names->TryIntern(AttributeKey::NameOf(field));
+        if (!interned) {
+            Warn(Function, interned.Error());
+            return {};
+        }
+
+        AttributeRef made;
+        made.set = set;
+        made.attribute = interned.Value();
+        return made;
+    }
+
+    Warn(Function, ErrorCode::NotFound);
+    return {};
+}
+
+bool AbilityWorldSystem::IsSameAttribute(const AttributeRef& left,
+                                         const AttributeRef& right) const noexcept {
+    World* const world = BoundWorld();
+    if (world == nullptr) {
+        return false;
+    }
+
+    const auto first = detail::AbilitySystemScript::Key(*world, left);
+    const auto second = detail::AbilitySystemScript::Key(*world, right);
+    return first && second && first.Value() == second.Value();
+}
+
+String AbilityWorldSystem::AttributeName(const AttributeRef& attribute) const noexcept {
+    String made(*allocator_);
+    World* const world = BoundWorld();
+    NamePool* const names = world != nullptr ? world->Objects().Names() : nullptr;
+    if (names == nullptr || attribute.IsNull()) {
+        return made;
+    }
+
+    const auto text = names->Acquire(attribute.attribute);
+    const auto copied =
+        text ? made.TryAssign(text.Value().View()) : Result<void>::Failure(text.Error());
+    if (!copied) {
+        Warn("AttributeName", copied.Error());
+    }
+
+    return made;
 }
 
 WeakObjectRef<AbilityTargets> AbilityWorldSystem::MakeTargets() const noexcept {

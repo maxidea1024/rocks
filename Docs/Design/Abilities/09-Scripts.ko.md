@@ -144,13 +144,13 @@ class DashButton : Component {
         HealthWatch = System?.WatchAttribute(Health);
     }
 
-    on HealthWatch.ValueChanged(old: float, now: float) { }
+    on HealthWatch.ValueChanged(old: float32, now: float32) { }
 
     on System.AbilityFailed(ability: AbilityHandle, definition: Soft<AbilityDefinition>?,
                             failure: AbilityFailure, reasons: TagSet) { }
 
     fn Press() {
-        let outcome = System?.TryActivateDefinition(Dash);
+        _ = System?.TryActivateDefinition(Dash);
     }
 }
 ```
@@ -160,7 +160,7 @@ class DashButton : Component {
 | 묶음 | 함수 |
 |---|---|
 | Actor | `OwnerActor()`, `AvatarActor()`, `SetActors(owner, avatar): bool` |
-| 수치 | `Attribute(attribute): AttributeValue?`, `AttributeWithTags(attribute, sourceTags, targetTags): float?`, `SetAttributeBase(attribute, value): bool`, `ApplyToAttribute(attribute, op, magnitude): bool` |
+| 수치 | `Attribute(attribute): AttributeValue?`, `AttributeWithTags(attribute, sourceTags, targetTags): float32?`, `SetAttributeBase(attribute, value): bool`, `ApplyToAttribute(attribute, op, magnitude): bool` |
 | 수치 묶음 | `AddAttributeSet(type)`, `FindAttributeSet(type)`: `AttributeSet?`, `RemoveAttributeSet(type): bool` |
 | 태그 | `HasTag(tag): bool`, `TagCount(tag): int32`, `OwnedTags(): TagSet`, `AddLooseTag(tag): bool`, `RemoveLooseTag(tag): bool` |
 | 효과를 쓰기 | `Preload(effect): AbilityPreload?`, `MakeEffectSpec(effect, level): AbilityEffectSpecObject?`, `ApplyEffect(effect, level): AbilityEffectApplied?` |
@@ -177,8 +177,8 @@ class DashButton : Component {
 - `AttributeWithTags`는 태그 조건이 있는 변경까지 넣어 센 값이다(UE `EvaluateAttributeValueWithTags`). 예: 언데드를 때릴 때의 공격력. `EffectDuration`은 처음부터 끝까지의 시간, `EffectMagnitude`는 효과가 그 수치를 바꾸는 크기다(UE `GetActiveGameplayEffectTotalDuration`, `GetGameplayEffectMagnitude`). 셋은 C++ 컴포넌트에도 더한다.
 - 스크립트 안에서 시작시킨 능력이 그 진입이 끝난 뒤로 미뤄지면 `Deferred`다(9.1절). 그래서 `TryActivate`는 참과 거짓이 아니라 `AbilityActivationOutcome`을 준다. 거절된 까닭은 `AbilityFailed`로 오고, 묻기만 하려면 `CanActivate`다. 막는 것이 없으면 `None`이다. 물어보지 못한 오류면 Warning 뒤 `Rejected`다.
 - `CancelAbilities`의 두 태그 집합은 비었으면 보지 않는다. 둘 다 비었으면 도는 능력을 모두 취소한다.
-- `BindPlayerInput(pawn)`은 `pawn`이 지금 플레이어의 입력을 받는 컴포넌트에 `inputMap`을 잇는다. 플레이어가 조종하기 전이면 받을 컴포넌트가 없어 Warning 뒤 거짓이다. 빙의할 때마다 부른다.
-- 쓰는 값: `AbilityScriptGrant`(주는 물건, 더하는 태그, 입력 태그, 한 번 돌고 뺄지), `AbilityScriptEffectQuery`(효과, 수치, 태그 집합 셋, 일으킨 Actor, 준 객체, 모두 고를지), `AbilityScriptCue`(8.2절의 값). 각각 C++의 `AbilityGrantOptions`, `AbilityEffectQuery`, `AbilityCueParameters`에 해당하는 struct다. 질의의 태그 집합은 하나라도 가졌으면 맞는다. 고르는 칸이 모두 비면 아무것도 고르지 않는다. 모든 효과는 `All`을 켠다. UE의 태그 질의 식은 C++만이다.
+- `BindPlayerInput(pawn)`은 Actor를 받는다. Pawn이 아니면 Warning 뒤 거짓이다. `pawn`이 지금 플레이어의 입력을 받는 컴포넌트에 `inputMap`을 잇는다. 플레이어가 조종하기 전이면 받을 컴포넌트가 없어 Warning 뒤 거짓이다. 빙의할 때마다 부른다.
+- 쓰는 값: `AbilityScriptGrant`(주는 물건, 더하는 태그, 입력 태그, 한 번 돌고 뺄지), `AbilityScriptEffectQuery`(효과, 수치, 태그 집합 셋, 일으킨 Actor, 준 객체, 모두 고를지), `AbilityScriptCue`(8.2절의 값). 각각 C++의 `AbilityGrantOptions`, `AbilityEffectQuery`, `AbilityCueParameters`에 해당하는 struct다. 질의의 태그 집합은 하나라도 가졌으면 맞는다. 고르는 칸이 모두 비면 아무것도 고르지 않는다. 모든 효과는 `MatchAll`을 켠다. `AbilityScriptCue`에는 물리 머티리얼이 없다. 표면은 `SurfaceType`으로 준다. UE의 태그 질의 식은 C++만이다.
 
 **event.** 컴포넌트의 것이다. C++의 알림(4.7절, 6.4절) 뒤에 온다. 엔진의 일 가운데 일어난 것은 다음 스크립트 단계에 듣는다. 그때는 능력이나 효과가 이미 없을 수 있으므로 필요한 것을 인자로 준다.
 
@@ -193,7 +193,7 @@ class DashButton : Component {
 | `EffectUpdated(notice)` | 쌓인 수, 시간, 억제가 바뀜. 주기 효과의 실행과 면역이 막은 것도 온다. `Kind`로 가른다 |
 | `EffectRemoved(notice)` | 떨어짐. 까닭은 `Removal` |
 
-- `AbilityEffectNotice`는 `Kind`, `Effect`, `Asset`, `Target`, `Instigator`, `Causer`, `Level`, `OldStacks`, `Stacks`, `Inhibited`, `Removal`이다.
+- `AbilityEffectNotice`는 `Kind`, `Effect`, `EffectAsset`, `Target`, `Instigator`, `Causer`, `Level`, `OldStacks`, `Stacks`, `Inhibited`, `Removal`이다.
 - 듣는 쪽이 없는 event는 값을 만들지 않는다.
 - 컴포넌트가 World를 떠나며 끝나는 능력과 떨어지는 효과는 스크립트에 오지 않을 수 있다. 엔진이 파괴되는 객체의 event를 보내지 않는다.
 
@@ -211,7 +211,8 @@ class DashButton : Component {
 
 **수치를 글로 가리키기.** `AbilityWorldSystem`에 `MakeAttribute(set: Class<AttributeSet>?, name: string): AttributeRef`를 더한다. 그런 수치가 없으면 Warning 뒤 빈 값이다. `IsAttributeSet(attribute)`, `IsSameAttribute(a, b)`, `AttributeName(attribute): string`도 둔다. 되풀이해 쓰는 수치는 `@edit var Health: AttributeRef`로 두고 에디터에서 고른다.
 
-- `AttributeRef`의 이름은 엔진 `Name`이다. 지금 `ScriptRuntime`은 struct의 `Name` 멤버를 옮기지 않아, 스크립트를 지난 `AttributeRef`가 조용히 비게 된다. 그래서 그 멤버를 옮기게 고친다([ScriptRuntime](../ScriptRuntime/52-StructNames.ko.md) 39절).
+- `AttributeValue`의 `BaseValue`와 `CurrentValue`는 스크립트가 읽기만 한다. 수치는 `SetAttributeBase`와 `ApplyToAttribute`로 바꾼다.
+- `AttributeRef`의 이름은 엔진 `Name`이다. 스크립트에는 보이지 않지만 값과 함께 옮긴다([ScriptRuntime](../ScriptRuntime/52-StructNames.ko.md) 39절).
 
 ## 9.5 기다리기
 

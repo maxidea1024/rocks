@@ -8,7 +8,9 @@ namespace rocks::ability_test {
 
 // 쿠킹한 능력과 효과를 읽는 World이고, 능력의 기록이다.
 struct GrantPreloadScene : PreloadScene {
-    GrantPreloadScene() noexcept : journal(world.system) {
+    explicit GrantPreloadScene(OuterSubsystemLookup outer = {},
+                               Span<const WorldSubsystemType> extra = {}) noexcept
+        : PreloadScene(outer, extra), journal(world.system) {
         auto heard = decltype(probe.onCall)::TryCreate(
             world.system,
             [this](TestAbilityCall call, const TestAbility& ability, bool cancelled) noexcept {

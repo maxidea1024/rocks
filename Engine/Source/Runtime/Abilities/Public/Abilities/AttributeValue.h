@@ -14,10 +14,10 @@ struct AttributeValue {
     ROCKS_GENERATED_BODY()
 
     // 영구히 바뀐 결과다. 피해를 받으면 체력의 바탕값이 준다. 묶음의 처음 값은 이 칸에 적는다.
-    ROCKS_PROPERTY(Edit, Category = "Attribute", DisplayName = "Base Value")
+    ROCKS_PROPERTY(Edit, ScriptReadOnly, Category = "Attribute", DisplayName = "Base Value")
     float baseValue = 0.0f;
     // 바탕값에 살아 있는 효과의 변경을 모두 더한 값이다. 컴포넌트가 센다.
-    ROCKS_PROPERTY(ReadOnly) float currentValue = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, ScriptReadOnly) float currentValue = 0.0f;
 };
 
 } // namespace rocks

@@ -1,10 +1,12 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 
 namespace rocks {
 
 // 붙어 있던 효과가 사라진 이유다(Docs/Design/Abilities 4.6절).
+ROCKS_ENUM(ScriptType)
 enum class AbilityEffectRemoval : uint8 {
     // 사라지지 않았다.
     None,

@@ -25,10 +25,21 @@
 #include <Abilities/AttributeChange.h>
 #include <Abilities/AttributeKey.h>
 #include <Abilities/AttributeOp.h>
+#include <Abilities/AttributeRef.h>
 #include <Abilities/AttributeSet.h>
 #include <Abilities/AttributeSetEntry.h>
 #include <Abilities/AttributeValue.h>
 #include <Abilities/IAbilitySystemOwner.h>
+#include <Abilities/Script/AbilityEffectNotice.h>
+#include <Abilities/Script/AbilityEffectSpecObject.h>
+#include <Abilities/Script/AbilityEventWatch.h>
+#include <Abilities/Script/AbilityPreload.h>
+#include <Abilities/Script/AbilityScriptCue.h>
+#include <Abilities/Script/AbilityScriptEffectQuery.h>
+#include <Abilities/Script/AbilityScriptEvent.h>
+#include <Abilities/Script/AbilityScriptGrant.h>
+#include <Abilities/Script/AttributeWatch.h>
+#include <Abilities/Script/TagWatch.h>
 #include <Abilities/StartingAbility.h>
 #include <Abilities/StartingEffect.h>
 #include <Abilities/TagCountChange.h>
@@ -40,11 +51,17 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <GameplayTasks/GameplayTasksComponent.h>
 #include <Meta/Annotations.h>
+#include <Object/ClassRef.h>
+#include <Object/Event.h>
 #include <Object/ObjectRefArray.h>
+#include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
 #include <Tags/ITagOwner.h>
+#include <Tags/Tag.h>
+#include <World/Actor.h>
 
 namespace rocks {
 
@@ -143,6 +160,16 @@ public:
 
     // 수치의 값이다. 그 묶음이 없으면 비었다.
     Optional<AttributeValue> Attribute(const AttributeKey& attribute) const noexcept;
+
+    // sourceTags와 targetTags를 가진 효과가 읽는 지금 값이다(UE EvaluateAttributeValueWithTags).
+    // 태그 조건이 있는 변경은 이 컴포넌트의 태그 대신 이 둘로 본다. ClampCurrent는 부르지 않는다.
+    // 수치가 없거나, 다른 태그 사전의 집합이거나, 유한한 값이 나오지 않으면 비었다.
+    //
+    // 사용 예(언데드를 때릴 때의 공격력을 보여 준다):
+    //   const auto damage = abilities.AttributeWithTags(attack, myTags, undeadTags);
+    Optional<float> AttributeWithTags(const AttributeKey& attribute,
+                                      const tags::TagIdSet& sourceTags,
+                                      const tags::TagIdSet& targetTags) const noexcept;
 
     // 바탕값을 쓴다(UE SetNumericAttributeBase). ClampBase가 자르고, 살아 있는 변경 위에서 지금
     // 값을 다시 센다. 값이 같으면 아무 일도 하지 않는다. 오류(값 그대로): 등록되기 전이면 NotReady,
@@ -324,6 +351,7 @@ public:
     Result<AbilityEffectQuery> MakeEffectQuery() const noexcept;
 
     // 이 컴포넌트에 붙어 있는 효과인지다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     bool HasEffect(const AbilityEffectHandle& effect) const noexcept;
 
     // 쌓인 수다. 없는 효과면 0이다.
@@ -335,15 +363,29 @@ public:
     const AbilityEffectContext* EffectContext(const AbilityEffectHandle& effect) const noexcept;
 
     // 붙은 효과의 레벨이다. 없는 효과면 비었다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     Optional<float> EffectLevel(const AbilityEffectHandle& effect) const noexcept;
 
     // 규칙이나 태그 조건이 효과가 준 것을 거두어 두었는지다(5.3절). 없는 효과면 거짓이다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     bool IsEffectInhibited(const AbilityEffectHandle& effect) const noexcept;
 
     // 남은 시간(초)이다. 끝이 없거나 없는 효과면 비었다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     Optional<float> EffectRemaining(const AbilityEffectHandle& effect) const noexcept;
 
+    // 처음부터 끝까지의 기간(초)이다(UE GetActiveGameplayEffectTotalDuration). 끝이 없거나 없는
+    // 효과면 비었다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
+    Optional<float> EffectDuration(const AbilityEffectHandle& effect) const noexcept;
+
+    // 효과가 attribute를 바꾸는 크기다(UE GetGameplayEffectMagnitude). 쌓인 수를 곱한 것이다. 같은
+    // 수치를 여러 번 바꾸면 첫째다. 바꾸지 않거나 없는 효과면 비었다.
+    Optional<float> EffectMagnitude(const AbilityEffectHandle& effect,
+                                    const AttributeKey& attribute) const noexcept;
+
     // 기간을 세기 시작한 World의 게임 시간(초)이다. 없는 효과면 비었다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     Optional<double> EffectStart(const AbilityEffectHandle& effect) const noexcept;
 
     // 붙어 있는 효과를 붙은 순서로 out 뒤에 더한다. 오류: NotReady, 할당 실패.
@@ -436,12 +478,15 @@ public:
                                AbilityRemoval how = AbilityRemoval::Cancel) noexcept;
 
     // 받은 능력인지다. 아직 읽고 있는 능력도 참이다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     bool HasAbility(const AbilityHandle& ability) const noexcept;
 
     // 돌고 있는지다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     bool IsAbilityActive(const AbilityHandle& ability) const noexcept;
 
     // 받은 레벨이다. 없는 능력이면 비었다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     Optional<float> AbilityLevel(const AbilityHandle& ability) const noexcept;
 
     // 이 능력을 준 효과다(EffectGrantAbilities — 5.9절). 효과가 떨어진 뒤에도 남은 능력이면 그
@@ -491,6 +536,7 @@ public:
 
     // 능력의 남은 재사용 대기다(UE GetCooldownTimeRemainingAndDuration — 6.5절). 대기 중이
     // 아니거나 없거나 아직 읽고 있는 능력이면 비었다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     Optional<AbilityCooldownTime> CooldownRemaining(const AbilityHandle& ability) const noexcept;
 
     // definition으로 받은 능력 가운데 먼저 받은 것을 시작시킨다. 오류는 TryActivate와 같다.
@@ -534,6 +580,7 @@ public:
     // 쓴다. 도는 능력은 그대로다. 막힌 동안 스스로 시작하려던 passive와 TagPresent의 능력은 풀 때
     // 다시 시작해 본다. 오류: 등록되기 전이면 NotReady, 계산이나 CanActivate 안이면 Busy.
     Result<void> SetActivationInhibited(bool inhibited) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     bool IsActivationInhibited() const noexcept;
 
     // 이 컴포넌트의 능력이 받아지고, 빠지고, 시작하고, 비용을 내고, 실패하고, 끝난 것을 알릴 함수를
@@ -647,6 +694,238 @@ public:
     // AddCue로 켠 신호를 끈다. 오류: 등록되기 전이면 NotReady, 이미 껐거나 다른 컴포넌트의 것이면
     // NotFound.
     Result<void> RemoveCue(const AbilityCueHandle& cue) noexcept;
+
+    // --- Sparks가 듣는 event(Docs/Design/Abilities 9.4절) ---
+    // C++의 알림 뒤에 온다. C++는 WatchAbilities와 WatchEffects를 쓴다. 컴포넌트가 World를 떠나며
+    // 생긴 일은 오지 않을 수 있다.
+
+    // 받아서 쓸 준비가 되었다, 뺐다, 시작했다, 비용을 냈다.
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Abilities", Params = "ability,definition")
+    Event<const AbilityHandle&, const SoftObjectRef<AbilityDefinition>&> abilityGranted;
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Abilities", Params = "ability,definition")
+    Event<const AbilityHandle&, const SoftObjectRef<AbilityDefinition>&> abilityRemoved;
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Abilities", Params = "ability,definition")
+    Event<const AbilityHandle&, const SoftObjectRef<AbilityDefinition>&> abilityActivated;
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Abilities", Params = "ability,definition")
+    Event<const AbilityHandle&, const SoftObjectRef<AbilityDefinition>&> abilityCommitted;
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Abilities",
+                   Params = "ability,definition,cancelled")
+    Event<const AbilityHandle&, const SoftObjectRef<AbilityDefinition>&, bool> abilityEnded;
+    // 시작하지 못했다. reasons는 까닭의 태그다.
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Abilities",
+                   Params = "ability,definition,failure,reasons")
+    Event<const AbilityHandle&, const SoftObjectRef<AbilityDefinition>&, AbilityFailure,
+          const tags::TagSet&>
+        abilityFailed;
+    // 이 컴포넌트에 붙거나 쌓였다. 즉시 효과면 실행했다.
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Abilities", Params = "notice")
+    Event<const AbilityEffectNotice&> effectApplied;
+    // 이 컴포넌트가 쓴 효과가 어딘가에 적용되었다.
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Abilities", Params = "notice")
+    Event<const AbilityEffectNotice&> effectAppliedToTarget;
+    // 그 밖의 일이다. notice의 Kind로 가른다.
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Abilities", Params = "notice")
+    Event<const AbilityEffectNotice&> effectUpdated;
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Abilities", Params = "notice")
+    Event<const AbilityEffectNotice&> effectRemoved;
+
+    // --- Sparks가 부르는 함수(Docs/Design/Abilities 9.4절) ---
+    // C++의 같은 이름 함수를 부른다. 오류면 Warning을 남기고 거짓, 0, 빈 값을 준다.
+
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "OwnerActor")
+    WeakObjectRef<Actor> ScriptOwnerActor() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AvatarActor")
+    WeakObjectRef<Actor> ScriptAvatarActor() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetActors")
+    bool ScriptSetActors(WeakObjectRef<Actor> owner, WeakObjectRef<Actor> avatar) noexcept;
+
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "Attribute")
+    Optional<AttributeValue> ScriptAttribute(const AttributeRef& attribute) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AttributeWithTags")
+    Optional<float> ScriptAttributeWithTags(const AttributeRef& attribute,
+                                            const tags::TagSet& sourceTags,
+                                            const tags::TagSet& targetTags) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAttributeBase")
+    bool ScriptSetAttributeBase(const AttributeRef& attribute, float value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ApplyToAttribute")
+    bool ScriptApplyToAttribute(const AttributeRef& attribute, AttributeOp op,
+                                float magnitude) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "AddAttributeSet")
+    WeakObjectRef<AttributeSet> ScriptAddAttributeSet(ClassRef<AttributeSet> type) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "FindAttributeSet")
+    WeakObjectRef<AttributeSet> ScriptFindAttributeSet(ClassRef<AttributeSet> type) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RemoveAttributeSet")
+    bool ScriptRemoveAttributeSet(ClassRef<AttributeSet> type) noexcept;
+
+    // 비었거나 모르는 태그면 조용히 거짓과 0이다.
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "HasTag")
+    bool ScriptHasTag(const tags::Tag& tag) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "TagCount")
+    int32 ScriptTagCount(const tags::Tag& tag) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "OwnedTags")
+    tags::TagSet ScriptOwnedTags() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "AddLooseTag")
+    bool ScriptAddLooseTag(const tags::Tag& tag) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RemoveLooseTag")
+    bool ScriptRemoveLooseTag(const tags::Tag& tag) noexcept;
+
+    // 감시 객체다. 같은 것을 부르면 같은 객체이고, 컴포넌트가 World를 떠날 때까지 산다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "WatchAttribute")
+    WeakObjectRef<AttributeWatch> ScriptWatchAttribute(const AttributeRef& attribute) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "WatchTag")
+    WeakObjectRef<TagWatch> ScriptWatchTag(const tags::Tag& tag) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "WatchEvent")
+    WeakObjectRef<AbilityEventWatch> ScriptWatchEvent(const tags::Tag& tag, bool exact) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "Preload")
+    WeakObjectRef<AbilityPreload>
+    ScriptPreload(const SoftObjectRef<AbilityEffect>& effect) noexcept;
+
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "MakeEffectSpec")
+    WeakObjectRef<AbilityEffectSpecObject>
+    ScriptMakeEffectSpec(const SoftObjectRef<AbilityEffect>& effect, float level) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ApplyEffect")
+    Optional<AbilityEffectApplied> ScriptApplyEffect(const SoftObjectRef<AbilityEffect>& effect,
+                                                     float level) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RemoveEffect")
+    bool ScriptRemoveEffect(const AbilityEffectHandle& effect) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RemoveEffectStacks")
+    bool ScriptRemoveEffectStacks(const AbilityEffectHandle& effect, int32 stacks) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RemoveEffects")
+    int32 ScriptRemoveEffects(const AbilityScriptEffectQuery& query) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RemoveEffectsWithTags")
+    int32 ScriptRemoveEffectsWithTags(const tags::TagSet& tags) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ActiveEffects")
+    Array<AbilityEffectHandle> ScriptActiveEffects() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ActiveEffectsMatching")
+    Array<AbilityEffectHandle>
+    ScriptActiveEffectsMatching(const AbilityScriptEffectQuery& query) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "EffectAsset")
+    SoftObjectRef<AbilityEffect>
+    ScriptEffectAsset(const AbilityEffectHandle& effect) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "EffectStackCount")
+    int32 ScriptEffectStackCount(const AbilityEffectHandle& effect) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "EffectMagnitude")
+    Optional<float> ScriptEffectMagnitude(const AbilityEffectHandle& effect,
+                                          const AttributeRef& attribute) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "EffectInstigator")
+    WeakObjectRef<Actor> ScriptEffectInstigator(const AbilityEffectHandle& effect) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "EffectCauser")
+    WeakObjectRef<Actor> ScriptEffectCauser(const AbilityEffectHandle& effect) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "EffectSourceObject")
+    WeakObjectRef<Object>
+    ScriptEffectSourceObject(const AbilityEffectHandle& effect) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetEffectDuration")
+    bool ScriptSetEffectDuration(const AbilityEffectHandle& effect, float seconds) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "AddEffectDuration")
+    bool ScriptAddEffectDuration(const AbilityEffectHandle& effect, float seconds) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetEffectLevel")
+    bool ScriptSetEffectLevel(const AbilityEffectHandle& effect, float level) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetEffectCallerValue")
+    bool ScriptSetEffectCallerValue(const AbilityEffectHandle& effect, const tags::Tag& tag,
+                                    float value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetEffectCallerValueByName")
+    bool ScriptSetEffectCallerValueByName(const AbilityEffectHandle& effect, StringView name,
+                                          float value) noexcept;
+
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "GiveAbility")
+    Optional<AbilityHandle> ScriptGiveAbility(const SoftObjectRef<AbilityDefinition>& definition,
+                                              float level) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "GiveAbilityWith")
+    Optional<AbilityHandle>
+    ScriptGiveAbilityWith(const SoftObjectRef<AbilityDefinition>& definition, float level,
+                          const AbilityScriptGrant& grant) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RemoveAbility")
+    bool ScriptRemoveAbility(const AbilityHandle& ability) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RemoveAbilityWhenEnded")
+    bool ScriptRemoveAbilityWhenEnded(const AbilityHandle& ability) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "GivenAbilities")
+    Array<AbilityHandle> ScriptGivenAbilities() const noexcept;
+    // tags를 모두 가진 능력이다. 비었으면 아무것도 고르지 않는다.
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AbilitiesWithTags")
+    Array<AbilityHandle> ScriptAbilitiesWithTags(const tags::TagSet& tags) const noexcept;
+    // definition으로 받은 것 가운데 첫째다. 없으면 로그 없이 비었다.
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "FindAbility")
+    Optional<AbilityHandle>
+    ScriptFindAbility(const SoftObjectRef<AbilityDefinition>& definition) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AbilityAsset")
+    SoftObjectRef<AbilityDefinition>
+    ScriptAbilityAsset(const AbilityHandle& ability) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AbilityTags")
+    tags::TagSet ScriptAbilityTags(const AbilityHandle& ability) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AbilityObject")
+    WeakObjectRef<Ability> ScriptAbilityObject(const AbilityHandle& ability) const noexcept;
+
+    // 오류면 Refused다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "TryActivate")
+    AbilityActivationOutcome ScriptTryActivate(const AbilityHandle& ability) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "TryActivateFromEvent")
+    AbilityActivationOutcome
+    ScriptTryActivateFromEvent(const AbilityHandle& ability,
+                               const AbilityScriptEvent& eventData) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "TryActivateDefinition")
+    AbilityActivationOutcome
+    ScriptTryActivateDefinition(const SoftObjectRef<AbilityDefinition>& definition) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "TryActivateByTags")
+    int32 ScriptTryActivateByTags(const tags::TagSet& tags) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SendEvent")
+    int32 ScriptSendEvent(const AbilityScriptEvent& eventData) noexcept;
+    // 막는 까닭이다. 묻지 못한 오류면 Rejected다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "CanActivate")
+    AbilityFailure ScriptCanActivate(const AbilityHandle& ability) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "CancelAbility")
+    int32 ScriptCancelAbility(const AbilityHandle& ability) noexcept;
+    // 빈 집합은 보지 않는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "CancelAbilities")
+    int32 ScriptCancelAbilities(const tags::TagSet& with, const tags::TagSet& without) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "BlockAbilities")
+    bool ScriptBlockAbilities(const tags::TagSet& tags) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "UnblockAbilities")
+    bool ScriptUnblockAbilities(const tags::TagSet& tags) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AreAbilitiesBlocked")
+    bool ScriptAreAbilitiesBlocked(const tags::TagSet& tags) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetActivationInhibited")
+    bool ScriptSetActivationInhibited(bool inhibited) noexcept;
+
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "PressInput")
+    bool ScriptPressInput(const tags::Tag& tag) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ReleaseInput")
+    bool ScriptReleaseInput(const tags::Tag& tag) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "BlockInput")
+    bool ScriptBlockInput(const tags::Tag& tag) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "UnblockInput")
+    bool ScriptUnblockInput(const tags::Tag& tag) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "IsInputBlocked")
+    bool ScriptIsInputBlocked(const tags::Tag& tag) const noexcept;
+    // tag가 비면 듣지 않는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetAbilityInputTag")
+    bool ScriptSetAbilityInputTag(const AbilityHandle& ability, const tags::Tag& tag) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AbilityInputTag")
+    tags::Tag ScriptAbilityInputTag(const AbilityHandle& ability) const noexcept;
+    // pawn이 지금 플레이어의 입력을 받는 컴포넌트에 잇는다. 빙의할 때마다 부른다. 플레이어가
+    // 조종하지 않으면 Warning을 남기고 거짓이다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "BindPlayerInput")
+    bool ScriptBindPlayerInput(WeakObjectRef<Actor> pawn) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "UnbindInput")
+    bool ScriptUnbindInput() noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "Confirm")
+    int32 ScriptConfirm() noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "CancelTargeting")
+    int32 ScriptCancelTargeting() noexcept;
+
+    // 일으킨 Actor와 옮긴 Actor를 채운 값이다.
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "MakeCue")
+    AbilityScriptCue ScriptMakeCue() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ExecuteCue")
+    bool ScriptExecuteCue(const tags::Tag& tag) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ExecuteCueWith")
+    bool ScriptExecuteCueWith(const tags::Tag& tag, const AbilityScriptCue& cue) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "AddCue")
+    Optional<AbilityCueHandle> ScriptAddCue(const tags::Tag& tag) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "AddCueWith")
+    Optional<AbilityCueHandle> ScriptAddCueWith(const tags::Tag& tag,
+                                                const AbilityScriptCue& cue) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RemoveCue")
+    bool ScriptRemoveCue(const AbilityCueHandle& cue) noexcept;
 
     // --- IAbilitySystemOwner ---
 

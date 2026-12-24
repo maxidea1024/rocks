@@ -131,6 +131,37 @@ AbilityScriptValues::Read(World& world, const WeakObjectRef<AbilityTargets>& tar
     return found;
 }
 
+// --- 태그 ---
+
+Result<tags::TagId> AbilityScriptValues::ToTag(const World& world, const tags::Tag& tag) noexcept {
+    using Made = Result<tags::TagId>;
+    const tags::TagDictionary* const dictionary = world.Tags();
+    if (dictionary == nullptr) {
+        return Made::Failure(ErrorCode::Unsupported);
+    }
+
+    const tags::TagId id = tags::Resolve(*dictionary, tag);
+    return id.IsValid() ? Made::Success(id) : Made::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<tags::TagIdSet> AbilityScriptValues::ToTags(World& world,
+                                                   const tags::TagSet& tags) noexcept {
+    using Made = Result<tags::TagIdSet>;
+    const tags::TagDictionary* const dictionary = world.Tags();
+    if (dictionary == nullptr) {
+        return Made::Failure(ErrorCode::Unsupported);
+    }
+
+    tags::TagIdSet made(*dictionary, world.Objects().ObjectAllocator());
+    const auto unknown = tags::TryToTagIdSet(*dictionary, tags, made);
+    if (!unknown) {
+        return Made::Failure(unknown.Error());
+    }
+
+    return unknown.Value() == 0 ? Made::Success(Move(made))
+                                : Made::Failure(ErrorCode::InvalidArgument);
+}
+
 // --- struct ---
 
 Result<void> AbilityScriptValues::FromEvent(World& world, const AbilityEventData& event,
@@ -194,14 +225,13 @@ Result<AbilityEventData> AbilityScriptValues::ToEvent(World& world,
             return Result<void>::Success();
         }
 
-        const auto unknown = tags::TryToTagIdSet(
-            *dictionary, from, to.Emplace(*dictionary, world.Objects().ObjectAllocator()));
-        if (!unknown) {
-            return Result<void>::Failure(unknown.Error());
+        auto made = ToTags(world, from);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
         }
 
-        return unknown.Value() == 0 ? Result<void>::Success()
-                                    : Result<void>::Failure(ErrorCode::InvalidArgument);
+        to.Emplace(Move(made.Value()));
+        return Result<void>::Success();
     };
     if (auto copied = copyTags(event.instigatorTags, data.instigatorTags); !copied) {
         return Made::Failure(copied.Error());

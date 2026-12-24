@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 #include <Tags/TagId.h>
 
 namespace rocks {
@@ -10,6 +11,7 @@ class TagDictionary;
 } // namespace tags
 
 // 능력이 시작하지 않은 까닭이다(Docs/Design/Abilities 6.4절).
+ROCKS_ENUM(ScriptType)
 enum class AbilityFailure : uint8 {
     None,
     // 능력의 에셋을 아직 읽고 있다.
