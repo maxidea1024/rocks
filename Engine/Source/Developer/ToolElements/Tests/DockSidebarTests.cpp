@@ -473,7 +473,7 @@ TEST(ToolElements_DockSidebarKeepsTheOrderWithClosedTabs) {
         Array<uint8> folded(allocator);
         REQUIRE(bench.area->SaveLayout(1, folded));
         const StringView text(reinterpret_cast<const char*>(folded.Data()), folded.Size());
-        CHECK(text.Contains("\"index\":0"));
+        CHECK(text.Contains("\"index\": 0"));
         REQUIRE(bench.area->OpenTab(pair[1]));
         REQUIRE(bench.area->UndockFromSidebar(pair[0]));
         REQUIRE(bench.Frames());
