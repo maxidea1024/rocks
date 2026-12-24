@@ -664,7 +664,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     packet.window = surface_;
     packet.width = width_;
     packet.height = height_;
-    const bool overlay = overlay_ && overlayVisible_;
+    // 막대는 고른 텍스처의 상태라 월드 장면을 보는 동안은 뜻이 없다.
+    const bool overlay = overlay_ && overlayVisible_ && (builtinScene || selected_ < inspectors_.Size());
     if (overlay || gameViewport_ != nullptr) {
         auto recorded = RecordUi(arena, overlay);
         if (recorded) {
