@@ -27,7 +27,8 @@
 // 바이트(렌더 lane에서 EvaluateMaterialConstants)·판정을 만든다.
 //
 // 판정(머티리얼 단위 — section 판정의 재료):
-//   - Draw: 지원(RendererSupportsMaterial)·컬렉션 미사용·묶음 완결·자원 Ready.
+//   - Draw: 지원(RendererSupportsMaterial)·컬렉션 미사용·묶음 완결(StaticMesh나 Terrain 정점 입력
+//     가운데 하나 — 엔진 기본 머티리얼은 StaticMesh)·자원 Ready.
 //   - Skip: 미지원·컬렉션 사용·묶음 불완전·자원 Failed(RS0b5부터 기본 머티리얼로 대체).
 //   - Wait: 자원 Pending(문맥 없음 포함 — 그리지 않고 대체하지 않는다).
 //
@@ -79,7 +80,10 @@ enum class RenderMaterialReason : uint8 {
     CompileFailed,
     // 묶음에 Terrain 정점 입력 셰이더가 없다(머티리얼 사용 대상에 지형이 없음 — 지형 고르기만,
     // 45.2.12절 TNR1d2).
-    NoTerrainShaders
+    NoTerrainShaders,
+    // 묶음에 StaticMesh 정점 입력 셰이더가 없다(지형 조합 머티리얼을 메시에 배정함 — section
+    // 판정만, 45.2.12절 TNR1d2).
+    NoMeshShaders
 };
 
 // Skip·Wait 원인 이름이다(영어 — 로그).
@@ -131,8 +135,8 @@ struct RendererMaterialContext {
     material::MaterialQualityLevel quality = material::MaterialQualityLevel::None;
     void* user = nullptr;
     // 묶음 완결 판정이다(RS0b3은 Project 셰이더 집합의 MaterialBundlePasses). null이면
-    // Incomplete다. vertexInput은 그 정점 입력의 pass를 본다(StaticMesh는 머티리얼 판정, Terrain은
-    // terrainReady).
+    // Incomplete다. vertexInput은 그 정점 입력의 pass를 본다(StaticMesh는 meshReady, Terrain은
+    // terrainReady). 둘 가운데 하나라도 완결이면 머티리얼은 그릴 수 있다.
     MaterialBundleState (*bundleState)(void* user, uint64 bundleId,
                                        shader::VertexInputTypeId vertexInput,
                                        const material::MaterialShaderTraitsFixed& traits) = nullptr;
@@ -187,6 +191,10 @@ struct RenderMaterial {
     material::MaterialRenderState state;
     // 셰이더 묶음 id(MaterialShaderBundleId(artifact.shaderSetId))다.
     uint64 bundleId = 0;
+    // 묶음이 StaticMesh 정점 입력 pass를 모두 갖췄는가다(판정이 Draw·Wait일 때만 참일 수 있다).
+    // 지형 조합 머티리얼은 Terrain 셰이더만 가져 거짓이고, 메시 section은 엔진 기본 머티리얼로
+    // 바꾼다. 표면이 아닌 영역은 정점 입력이 없어 묶음이 완결이면 참이다.
+    bool meshReady = false;
     // 묶음이 Terrain 정점 입력 pass를 모두 갖췄는가다(판정이 Draw·Wait일 때만 참일 수 있다). 표면이
     // 아닌 영역은 정점 입력이 없어 묶음이 완결이면 참이다.
     bool terrainReady = false;

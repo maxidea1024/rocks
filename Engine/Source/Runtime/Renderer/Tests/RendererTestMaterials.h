@@ -189,6 +189,11 @@ struct TestMaterialContext {
                 return render::MaterialBundleState::Incomplete;
             }
 
+            if (vertexInput != render::TerrainVertexInputName.hash && bundleId != 0 &&
+                bundleId == self.terrainOnlyBundle) {
+                return render::MaterialBundleState::Incomplete;
+            }
+
             return bundleId != 0 && bundleId == self.completeBundle
                        ? render::MaterialBundleState::Complete
                        : self.bundle;
@@ -213,6 +218,8 @@ struct TestMaterialContext {
     uint64 completeBundle = 0;
     // Terrain 정점 입력 셰이더만 없는 묶음 id다(0이면 없음).
     uint64 noTerrainBundle = 0;
+    // Terrain 정점 입력 셰이더만 있는 묶음 id다(0이면 없음 — 지형 조합 머티리얼).
+    uint64 terrainOnlyBundle = 0;
     // 묶음 불완전일 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — 기본 Unknown).
     render::MaterialBundleProvision provision = render::MaterialBundleProvision::Unknown;
     render::RenderResourceState texture = render::RenderResourceState::Ready;

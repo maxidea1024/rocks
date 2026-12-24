@@ -106,6 +106,8 @@ const char* RenderMaterialReasonName(RenderMaterialReason reason) noexcept {
         return "CompileFailed";
     case RenderMaterialReason::NoTerrainShaders:
         return "NoTerrainShaders";
+    case RenderMaterialReason::NoMeshShaders:
+        return "NoMeshShaders";
     }
 
     return "Unknown";
@@ -308,6 +310,7 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
     material.state = material::MaterialRenderState{};
     material.traits = material::MaterialShaderTraitsFixed{};
     material.bundleId = 0;
+    material.meshReady = false;
     material.terrainReady = false;
     material.textureReferences.Clear();
     material.constants.Clear();
@@ -764,6 +767,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     const material::MaterialArtifact* const oldArtifact = material.artifact;
     const RenderMaterialVerdict oldVerdict = material.verdict;
     const RenderMaterialReason oldReason = material.reason;
+    material.meshReady = false;
     material.terrainReady = false;
     const material::MaterialRenderState oldState = material.state;
     // 상수가 바뀌었는지 보려고 옛 값을 잠시 둔다(작은 블록 — float4 몇 개).
@@ -919,14 +923,24 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
         return;
     }
 
+    // 지형 조합 머티리얼은 Terrain 셰이더만 갖는다(지형 14.6절). 정점 입력마다 따로 보고, 쓰는 쪽
+    // (메시 section·지형)이 자기 정점 입력을 확인한다. 엔진 기본 머티리얼은 메시의 대체라
+    // StaticMesh가 있어야 한다.
+    const auto complete = [&](shader::VertexInputTypeId vertexInput) noexcept {
+        return context_.bundleState != nullptr &&
+               context_.bundleState(context_.user, material.bundleId, vertexInput,
+                                    material.traits) == MaterialBundleState::Complete;
+    };
+    const bool meshComplete = complete(StaticMeshVertexInputName.hash);
+    const bool terrainComplete = material.traits.domain == MaterialDomain::Surface
+                                     ? complete(TerrainVertexInputName.hash)
+                                     : meshComplete;
+
     if (artifact.collections.Size() != 0) {
         SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Collections);
     } else if (!RendererSupportsMaterial(material.traits, context_.format)) {
         SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Unsupported);
-    } else if (context_.bundleState == nullptr ||
-               context_.bundleState(context_.user, material.bundleId,
-                                    StaticMeshVertexInputName.hash,
-                                    material.traits) != MaterialBundleState::Complete) {
+    } else if (!meshComplete && (!terrainComplete || material.traits.engineDefaultMaterial)) {
         // 공급자 상태(MaterialSystem 11.6절 MDS7): 컴파일 중이면 조용히 기본 머티리얼, 빠졌으면
         // Error 한 번, 모르면 지금 규칙(Incomplete)이다.
         const MaterialBundleProvision provision =
@@ -949,10 +963,8 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
             SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Incomplete);
         }
     } else {
-        material.terrainReady =
-            material.traits.domain != MaterialDomain::Surface ||
-            context_.bundleState(context_.user, material.bundleId, TerrainVertexInputName.hash,
-                                 material.traits) == MaterialBundleState::Complete;
+        material.meshReady = meshComplete;
+        material.terrainReady = terrainComplete;
         if (pending) {
             SetVerdict(row, RenderMaterialVerdict::Wait, RenderMaterialReason::PendingTexture);
         } else {

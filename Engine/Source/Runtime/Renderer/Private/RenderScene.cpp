@@ -984,6 +984,14 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         }
 
         state.choice = ChooseSectionMaterial(ownMaterial, engineDefault, materials.HasContext());
+        // 메시 셰이더가 없는 머티리얼(지형 조합)은 머티리얼 전체를 엔진 기본으로 바꾼다(지형
+        // 고르기의 NoTerrainShaders와 짝 — 45.2.12절 TNR1d2).
+        if (state.choice == SectionMaterialChoice::Own && !ownMaterial->meshReady) {
+            state.verdict = RenderMaterialVerdict::Skip;
+            state.reason = RenderMaterialReason::NoMeshShaders;
+            state.choice = ChooseSectionMaterial(nullptr, engineDefault, materials.HasContext());
+        }
+
         // 그리는 머티리얼이다(대체면 엔진 기본 머티리얼).
         const bool substituted = state.choice == SectionMaterialChoice::EngineDefault;
         const RenderMaterialId id = substituted ? materials.EngineDefault() : own;

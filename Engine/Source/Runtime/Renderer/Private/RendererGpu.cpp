@@ -4729,8 +4729,11 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         return nullptr;
     };
 
-    if (const char* reason = openMeshPasses(); reason != nullptr) {
-        return fail(reason);
+    // 메시가 그리지 않는 머티리얼(지형 조합 — meshReady 거짓)은 정적 메시 pass가 없다.
+    if (found->meshReady) {
+        if (const char* reason = openMeshPasses(); reason != nullptr) {
+            return fail(reason);
+        }
     }
 
     // skin 메시용 pass(38.5a절 RS12a): 묶음이 SkinnedMesh pass를 모두 가질 때만 연다(그 머티리얼이
