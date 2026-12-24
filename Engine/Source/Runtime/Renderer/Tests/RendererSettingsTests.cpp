@@ -29,7 +29,8 @@ TEST(RendererSettings_GpuSceneCapacityIsTheSmallerLimit) {
     CHECK(render::GpuSceneMaxInstancesSetting() == render::DefaultGpuSceneMaxInstances);
     // D3D 2^27 원소면 설정이, GLES 최소 보장 65536이면 장치가 작다.
     CHECK(render::GpuSceneCapacityFor(1u << 27) == render::DefaultGpuSceneMaxInstances);
-    CHECK(render::GpuSceneCapacityFor(65536) == 65536 / 11);
+    // 인스턴스 하나가 float4 12개다.
+    CHECK(render::GpuSceneCapacityFor(65536) == 65536 / 12);
     CHECK(render::GpuSceneCapacityFor(10) == 0);
 }
 
@@ -45,7 +46,7 @@ TEST(RendererSettings_AssignedGpuSceneLimitIsRead) {
     CHECK(render::GpuSceneMaxInstancesSetting() == 1000);
     CHECK(render::GpuSceneCapacityFor(1u << 27) == 1000);
     CHECK(render::GpuSceneCapacityFor(65536) == 1000);
-    CHECK(render::GpuSceneCapacityFor(1100) == 100);
+    CHECK(render::GpuSceneCapacityFor(1200) == 100);
 }
 
 // whole-scene 그림자 캐시(43.5c절 BW3a·43.5d절 BW3b)는 local 켬·150 MiB·CSM 끔이 기본(UE 기본)이고

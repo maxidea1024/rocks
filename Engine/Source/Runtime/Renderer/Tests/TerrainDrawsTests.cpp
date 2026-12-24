@@ -68,8 +68,8 @@ constexpr const char* VolumeTemplate =
     "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} is a Volume "
     "domain material; terrain volume voxelization is not drawn yet";
 constexpr const char* TranslucentTemplate =
-    "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} is translucent "
-    "or single layer water; terrain draws only opaque and masked materials for now";
+    "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} is translucent, "
+    "single layer water or a sky; terrain draws only opaque and masked surface materials for now";
 constexpr const char* MissingDefaultTemplate =
     "Render terrain {Index}:{Generation} needs the engine default material ({Reason}, material "
     "{Material}:{MaterialGeneration}) but it is not in the material table or cannot be drawn";

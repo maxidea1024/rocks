@@ -127,11 +127,13 @@ struct TestMaterial {
             // 텍스처 번호 0을 읽는 명령 뒤에 크기 명령이 온다.
             constant = material::MaterialConstantInstruction{};
             constant.op = material::MaterialConstantOp::Texture;
+            constant.scalar = material::MaterialConstantScalar::Texture;
             constant.components = 0;
             ready = ready && artifact.program.TryPushBack(constant).IsOk();
             constant = material::MaterialConstantInstruction{};
             constant.op = material::MaterialConstantOp::TextureSize;
             constant.components = 3;
+            constant.operandCount = 1;
             constant.operands[0] = 0;
             slot.components = 3;
             slot.instruction = 1;

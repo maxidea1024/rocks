@@ -277,6 +277,20 @@ void CheckLayeredScene(const Array<uint8> (&gbuffer)[LayeredSceneWallCount],
                                a.b + (b.b - a.b) * share, 1.0f);
         };
     };
+    // 겉층 c가 불투명하면 아래층의 직접광은 (1 − c)², 하늘빛과 발광은 1 − c가 남는다.
+    const Array<uint8>& skyA = imageOf(layered, LayeredSceneWall::SlabASky);
+    const auto coated = [&slabA, &slabB, &skyA](usize texel) noexcept {
+        const LinearColor a = MsaaSceneColor(slabA, texel);
+        const LinearColor b = MsaaSceneColor(slabB, texel);
+        const LinearColor sky = MsaaSceneColor(skyA, texel);
+        const float coat = static_cast<float>(CoatCoverage);
+        const auto channel = [coat](float base, float top, float indirect) noexcept {
+            const float open = 1.0f - coat;
+            return top * coat + (indirect + (base - indirect) * open) * open;
+        };
+        return LinearColor(channel(a.r, b.r, sky.r), channel(a.g, b.g, sky.g),
+                           channel(a.b, b.b, sky.b), 1.0f);
+    };
     for (uint32 index = 0; index < WallRegionCount; ++index) {
         const Region region = WallRegion(index);
         const struct {
@@ -303,10 +317,9 @@ void CheckLayeredScene(const Array<uint8> (&gbuffer)[LayeredSceneWallCount],
             "horizontal mix of two slabs", region,
             CompareRegion(region, imageOf(layered, LayeredSceneWall::Mix), weighted(MixForeground)),
             MeanTolerance, PixelTolerance, check);
-        Expect(
-            "coat that covers part of the base", region,
-            CompareRegion(region, imageOf(layered, LayeredSceneWall::Coat), weighted(CoatCoverage)),
-            MeanTolerance, PixelTolerance, check);
+        Expect("coat that covers part of the base", region,
+               CompareRegion(region, imageOf(layered, LayeredSceneWall::Coat), coated),
+               MeanTolerance, PixelTolerance, check);
     }
 }
 
