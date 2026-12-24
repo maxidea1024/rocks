@@ -67,6 +67,14 @@ usize SplineRowVertices(const TerrainVertexRect& rect) noexcept {
     return static_cast<usize>(rect.max.x - rect.min.x + 1);
 }
 
+// 섞기 전의 높이를 줄이는 끝이다. 16 bit 범위보다 훨씬 커서 결과를 바꾸지 않는다.
+constexpr double SplineFarHeight = 1.0e12;
+
+// 높이가 쓰는 옆선이다.
+constexpr SplineSides SplineHeightSides{
+    &TerrainSplineCurvePoint::left, &TerrainSplineCurvePoint::right,
+    &TerrainSplineCurvePoint::falloffLeft, &TerrainSplineCurvePoint::falloffRight};
+
 } // namespace
 
 void MoveTerrainSplinePoints(Span<TerrainSplineCurvePoint> points,
@@ -122,17 +130,44 @@ void RasterizeTerrainSplineHeights(Span<const TerrainSplineCurvePoint> points, b
         remaining = store(static_cast<float>(remaining) * (1.0f - alpha));
         planes.flags[index] = static_cast<uint8>(planes.flags[index] | flags);
     };
-    RasterizeSplineTriangles(
-        points,
-        SplineSides{&TerrainSplineCurvePoint::left, &TerrainSplineCurvePoint::right,
-                    &TerrainSplineCurvePoint::falloffLeft, &TerrainSplineCurvePoint::falloffRight},
-        rect, pixel);
+    RasterizeSplineTriangles(points, SplineHeightSides, rect, pixel);
 
     // UE는 segment마다 평면에 쓰면서 마커 자리(하위 2 bit)를 지운다. 다음 segment가 그 값에서
     // 시작한다.
     for (uint16& remaining : planes.remaining) {
         remaining = static_cast<uint16>(remaining & SplineRemainingMask);
     }
+}
+
+void BlendTerrainSplineHeights(Span<const TerrainSplineCurvePoint> points, bool raises, bool lowers,
+                               const TerrainVertexRect& rect, Span<uint16> heights) noexcept {
+    if (!raises && !lowers) {
+        return;
+    }
+
+    const usize rowVertices = SplineRowVertices(rect);
+    auto pixel = [&](int32 x, int32 y, const Vec3d& value) noexcept {
+        const float alpha =
+            math::Clamp(SplineCosineFalloff(value.x) * SplineCosineFalloff(value.y), 0.0f, 1.0f);
+        uint16& height = heights[static_cast<usize>(y - rect.min.y) * rowVertices +
+                                 static_cast<usize>(x - rect.min.x)];
+        // 셀 수 없이 먼 점은 정수로 바꿀 수 없는 값을 만든다.
+        if (!math::IsFinite(alpha) || !math::IsFinite(value.z)) {
+            return;
+        }
+
+        // 16 bit 범위 밖의 곡선은 섞은 뒤에 자른다(UE). 먼 높이는 float에 담기게만 줄인다.
+        const float current = static_cast<float>(height);
+        const float wanted =
+            static_cast<float>(math::Clamp(value.z, -SplineFarHeight, SplineFarHeight));
+        const float mixed = current + alpha * (wanted - current);
+        const uint16 target =
+            static_cast<uint16>(math::Clamp(mixed, 0.0f, TerrainHeightCodec::MaxValue));
+        if ((raises && target > height) || (lowers && target < height)) {
+            height = target;
+        }
+    };
+    RasterizeSplineTriangles(points, SplineHeightSides, rect, pixel);
 }
 
 void RasterizeTerrainSplineWeights(Span<const TerrainSplineCurvePoint> points,

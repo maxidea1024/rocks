@@ -283,3 +283,8 @@
   - 리뷰 반영: 답이 모두 Cancel이면 고른 것도 그대로고 기록이 없다. 다른 지형의 segment는 그 지형의 표면을 누를 때만 나눈다. 숨거나 잠긴 까닭이 Splines edit layer를 짚어 말한다. 물음에 답할 때 고칠 수 있는지 다시 본다. Inspector에는 한 번만 보인다.
   - TN10a5 리뷰 반영: 고르는 단추와 Ctrl+A도 gizmo의 방식을 맞춘다. 복사할 수 없는 손상된 것이 섞이면 자르지 않는다. 고른 것이 많아도 번호를 빨리 찾는다. 점과 segment를 함께 고르면 Inspector 줄이 없다고 적었다.
   - 시험 `TerrainSplinePath_*`, `TerrainSplineCommand_*`, `TerrainSplinePanel_*`, `TerrainSplineDetails_Rows`, `Terrain_Resize{MovesSplines,SkipsBrokenSplines,KeepsOldWithoutSplines}`, `Terrain_SplineEdit{CopySkipsBroken,AddsNetwork}`, `TerrainEditLayerPanel_TogglesSplines`, `TerrainSplineMode_{EditsOtherTerrain,KeepsRotationWhenOff}`, `TerrainSplineDrag_{AltPicksSegment,TurnedTerrain}`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 206(2026-12-24): TN10a6 구현 — `SplineComponent` 하나를 지형에 적용하기(8.12.7절).
+  - `ApplySplineToTerrain`과 값 `TerrainSplineApplyArgs`. 이름으로 고른 edit layer에 높이와 칠을 쓰고 sink에 기록한다. 지형 spline의 래스터를 함께 쓴다(`BlendTerrainSplineHeights`가 UE의 alpha 없는 갈래다).
+  - UE와 다른 것: 숨기거나 잠근 layer와 spline layer는 거부한다. 지형의 목록에 없는 칠 layer는 거부한다(구멍 layer는 된다).
+  - 리뷰 반영: 이름 pool이 없는 World에서도 layer를 찾지 못한 까닭을 알린다. 시험의 지형 원점, 칠의 scale, 진행 중인 편집.
+  - 시험 `TerrainTools_SplineBlend*`, `Terrain_ApplySpline*`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

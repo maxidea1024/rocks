@@ -1,5 +1,5 @@
 // spline 래스터 시험이다(Docs/Design/Terrain 8.12.3절, 8.12.8절): 삼각형의 정점 집합과 값, segment
-// 하나의 높이, 남은 alpha, 마커, weight, 겹친 segment의 순서, 변조, component 경계.
+// 하나의 높이, 남은 alpha, 마커, 바로 섞기, weight, 겹친 segment의 순서, 변조, component 경계.
 #include "../Private/Spline/TerrainSplineRaster.h"
 #include "../Private/Spline/TerrainTriangleRaster.h"
 
@@ -275,6 +275,91 @@ TEST(TerrainTools_SplineRasterSkipsNonFinite) {
     CHECK(planes.Is(3, 4, 0, 0, RasterBoth));
 }
 
+// 바로 섞기: 폭 안은 곡선 높이, 감쇠의 가운데는 반이다. 다시 섞으면 남은 만큼 더 다가간다.
+TEST(TerrainTools_SplineBlendHeights) {
+    RasterPlanes planes;
+    const RasterStrip strip(40000.0);
+    BlendTerrainSplineHeights(strip.View(), true, true, RasterWhole, Span<uint16>(planes.heights));
+    for (int32 x = 0; x < RasterSide - 1; ++x) {
+        CHECK(planes.heights[RasterIndex(x, 1)] == RasterNeutral);
+        CHECK(planes.heights[RasterIndex(x, 2)] == 36384);
+        CHECK(planes.heights[RasterIndex(x, 3)] == 40000);
+        CHECK(planes.heights[RasterIndex(x, 5)] == 40000);
+        CHECK(planes.heights[RasterIndex(x, 6)] == 36384);
+        CHECK(planes.heights[RasterIndex(x, 7)] == RasterNeutral);
+    }
+
+    CHECK(planes.heights[RasterIndex(RasterSide - 1, 4)] == RasterNeutral);
+    BlendTerrainSplineHeights(strip.View(), true, true, RasterWhole, Span<uint16>(planes.heights));
+    CHECK(planes.heights[RasterIndex(3, 2)] == 38192);
+    CHECK(planes.heights[RasterIndex(3, 4)] == 40000);
+
+    // 끝 감쇠는 옆 감쇠에 곱한다.
+    RasterPlanes faded;
+    BlendTerrainSplineHeights(RasterStrip(40000.0, 0.0f).View(), true, true, RasterWhole,
+                              Span<uint16>(faded.heights));
+    CHECK(faded.heights[RasterIndex(0, 4)] == RasterNeutral);
+    CHECK(faded.heights[RasterIndex(4, 4)] == 36384);
+    CHECK(faded.heights[RasterIndex(4, 2)] == 34576);
+}
+
+// 올림은 커질 때만, 내림은 작아질 때만 들어간다. 둘 다 아니면 그대로다.
+TEST(TerrainTools_SplineBlendRaisesAndLowers) {
+    struct Case {
+        double height;
+        bool raises;
+        bool lowers;
+        uint16 center;
+        uint16 side;
+    };
+
+    const Case cases[] = {
+        {40000.0, true, false, 40000, 36384},
+        {40000.0, false, true, RasterNeutral, RasterNeutral},
+        {20000.0, true, false, RasterNeutral, RasterNeutral},
+        {20000.0, false, true, 20000, 26384},
+        {20000.0, true, true, 20000, 26384},
+        {40000.0, false, false, RasterNeutral, RasterNeutral},
+    };
+    for (const Case& used : cases) {
+        RasterPlanes planes;
+        BlendTerrainSplineHeights(RasterStrip(used.height).View(), used.raises, used.lowers,
+                                  RasterWhole, Span<uint16>(planes.heights));
+        CHECK(planes.heights[RasterIndex(3, 4)] == used.center);
+        CHECK(planes.heights[RasterIndex(3, 2)] == used.side);
+    }
+}
+
+// 범위 밖의 높이는 섞은 뒤에 자른다: 감쇠의 가운데는 자르기 전의 높이에서 나온다. 유한하지 않은
+// 점은 아무것도 바꾸지 않는다.
+TEST(TerrainTools_SplineBlendRange) {
+    RasterPlanes planes;
+    BlendTerrainSplineHeights(RasterStrip(90000.0).View(), true, true, RasterWhole,
+                              Span<uint16>(planes.heights));
+    CHECK(planes.heights[RasterIndex(3, 4)] == 65535);
+    CHECK(planes.heights[RasterIndex(3, 2)] == 61384);
+    BlendTerrainSplineHeights(RasterStrip(-1.0e300).View(), true, true, RasterWhole,
+                              Span<uint16>(planes.heights));
+    CHECK(planes.heights[RasterIndex(3, 4)] == 0);
+    BlendTerrainSplineHeights(RasterStrip(1.0e300).View(), true, true, RasterWhole,
+                              Span<uint16>(planes.heights));
+    CHECK(planes.heights[RasterIndex(3, 4)] == 65535);
+
+    const double bad = platform::PlatformMath::QuietNaN<double>();
+    RasterStrip lost(40000.0);
+    lost.points[1].left.x = bad;
+    lost.points[1].right.x = bad;
+    lost.points[1].falloffLeft.x = bad;
+    lost.points[1].falloffRight.x = bad;
+    RasterPlanes kept;
+    BlendTerrainSplineHeights(lost.View(), true, true, RasterWhole, Span<uint16>(kept.heights));
+    BlendTerrainSplineHeights(RasterStrip(bad).View(), true, true, RasterWhole,
+                              Span<uint16>(kept.heights));
+    for (const uint16 height : kept.heights) {
+        CHECK(height == RasterNeutral);
+    }
+}
+
 // weight는 255로 가는 섞기다. 두 번 칠하면 남은 만큼 다시 섞는다.
 TEST(TerrainTools_SplineWeightsOfOneSegment) {
     uint8 weights[RasterVertices] = {};
@@ -358,12 +443,14 @@ TEST(TerrainTools_SplineRasterAgreesAtBorders) {
                                        {IntVec2{Border, 0}, IntVec2{2 * Border, RasterSide - 1}}};
     uint16 heights[2][PartVertices];
     uint16 remaining[2][PartVertices];
+    uint16 blended[2][PartVertices];
     uint8 flags[2][PartVertices] = {};
     uint8 weights[2][PartVertices] = {};
     for (usize part = 0; part < 2; ++part) {
         for (usize vertex = 0; vertex < PartVertices; ++vertex) {
             heights[part][vertex] = RasterNeutral;
             remaining[part][vertex] = RasterRemaining;
+            blended[part][vertex] = RasterNeutral;
         }
 
         RasterizeTerrainSplineHeights(
@@ -371,6 +458,8 @@ TEST(TerrainTools_SplineRasterAgreesAtBorders) {
             {Span<uint16>(heights[part]), Span<uint16>(remaining[part]), Span<uint8>(flags[part])});
         RasterizeTerrainSplineWeights(strip.View(), nullptr, IntVec2(), rects[part],
                                       Span<uint8>(weights[part]));
+        BlendTerrainSplineHeights(strip.View(), true, true, rects[part],
+                                  Span<uint16>(blended[part]));
     }
 
     usize touched = 0;
@@ -381,6 +470,7 @@ TEST(TerrainTools_SplineRasterAgreesAtBorders) {
         CHECK(remaining[0][last] == remaining[1][first]);
         CHECK(flags[0][last] == flags[1][first]);
         CHECK(weights[0][last] == weights[1][first]);
+        CHECK(blended[0][last] == blended[1][first]);
         touched += flags[0][last] != 0 ? 1u : 0u;
     }
 

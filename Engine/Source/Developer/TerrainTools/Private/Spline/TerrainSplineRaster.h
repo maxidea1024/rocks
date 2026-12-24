@@ -31,6 +31,12 @@ void RasterizeTerrainSplineHeights(Span<const TerrainSplineCurvePoint> points, b
                                    bool lowers, const TerrainVertexRect& rect,
                                    const TerrainSplineHeightPlanes& planes) noexcept;
 
+// 나눈 점들의 높이를 heights(rect의 정점, 행 우선)에 바로 섞는다(UE RasterizeSegmentHeight, spline
+// 전용이 아닌 layer 갈래). 정점의 지금 값에서 곡선 높이로 감쇠만큼 옮긴 값이, raises면 더 클 때만,
+// lowers면 더 작을 때만 들어간다. points는 MoveTerrainSplinePoints를 거친 것이다.
+void BlendTerrainSplineHeights(Span<const TerrainSplineCurvePoint> points, bool raises, bool lowers,
+                               const TerrainVertexRect& rect, Span<uint16> heights) noexcept;
+
 // segment 하나의 칠을 rect의 weight 평면에 섞는다(UE RasterizeSegmentAlpha). modulation이 null이면
 // 코사인 감쇠다. terrainMinimum은 지형의 최소 정점이다(변조의 원점).
 void RasterizeTerrainSplineWeights(Span<const TerrainSplineCurvePoint> points,
