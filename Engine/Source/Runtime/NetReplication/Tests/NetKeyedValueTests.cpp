@@ -243,6 +243,7 @@ TEST(NetKeyedValue_EntriesBeyondTheLimitWaitForTheLostRemovals) {
     SystemAllocator system;
     FieldRig rig(KeyedShape<NetSet<int32>>(ValueKind::Set, One(IntPart), &CountMeta));
     REQUIRE(rig.schema);
+    REQUIRE(TryRegisterNetReplicationStats());
     NetStatBlock stats;
     REQUIRE(stats.TryInitialize(NetStatScope::Host));
     rig.context.stats = &stats;
