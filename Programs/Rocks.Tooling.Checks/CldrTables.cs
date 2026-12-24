@@ -86,7 +86,7 @@ public static partial class CldrTables
         return failures;
     }
 
-    /// <summary>생성 결과 셋을 쓴다(write가 false면 차이만 보고). 하나라도 바뀌었으면 true다.</summary>
+    /// <summary>생성 결과를 모두 쓴다(write가 false면 차이만 보고). 하나라도 바뀌었으면 true다.</summary>
     public static bool Run(string root, bool write)
     {
         bool changed = false;
@@ -112,14 +112,14 @@ public static partial class CldrTables
         return changed;
     }
 
-    // 생성 파일 셋과 만드는 함수다. 규칙 표와 시험 표는 같은 읽기 한 번으로 만든다.
+    // 생성 파일과 만드는 함수다. 규칙 표와 시험 표는 같은 읽기 한 번으로 만든다.
     private static (string Path, Func<string> Generate)[] Generators(string root)
     {
         var rules = new Lazy<(string Rules, string Examples)>(() => BuildRules(root));
         return
         [
             (OutputPath, () => Generate(root)), (RulesOutputPath, () => rules.Value.Rules), (RuleExamplesOutputPath, () => rules.Value.Examples),
-            (NamesOutputPath, () => GenerateNames(root)),
+            (DatesOutputPath, () => GenerateDates(root)), (NamesOutputPath, () => GenerateNames(root)),
         ];
     }
 

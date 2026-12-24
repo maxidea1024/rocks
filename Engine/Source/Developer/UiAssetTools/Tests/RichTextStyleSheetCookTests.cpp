@@ -111,7 +111,8 @@ TEST(UiAssetTools_WidgetAssetCookFollowsSoftDependencies) {
     const AssetIndexEntry entry(env.allocator);
     const auto follows = [&](const CookProcessor* classifier, PackageDependencyKind kind) noexcept {
         return CookDependencyFollowed(classifier, &profile, entry,
-                                      {asset_test::FixedId(SheetCookTarget), kind}, false);
+                                      {asset_test::FixedId(SheetCookTarget), kind},
+                                      false) == CookDependencyReach::Target;
     };
     CHECK(follows(&processor, PackageDependencyKind::Soft));
     CHECK(!follows(nullptr, PackageDependencyKind::Soft));

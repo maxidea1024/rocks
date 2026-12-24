@@ -5,12 +5,14 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 
-// 언어 규칙이다(Docs/Design/Localization 5.5절 "LZ4a 구현 규칙"): 기수·서수 복수 범주와 숫자 표기.
-// 표는 CLDR 49에서 생성했다(CldrRules.generated.h — 정책 cldr-tables). 모든 함수는 전역 상태를
+// 언어 규칙이다(Docs/Design/Localization 5.5절 "LZ4a 구현 규칙"·5.7절): 기수·서수 복수 범주와
+// 숫자·백분율·날짜·시각 표기. 표는 CLDR 49에서 생성했다(CldrRules.generated.h·
+// CldrDates.generated.h — 정책 cldr-tables). 모든 함수는 전역 상태를
 // 바꾸지 않아 어느 스레드에서 불러도 된다.
 namespace rocks {
 
 class CultureTag;
+class DateTime;
 
 // 복수 범주다(CLDR 순서 — 서식 문구 plural·selectordinal의 selector 이름은 PluralCategoryName).
 // 예: rules.Cardinal(TextNumber::Signed(2)) == PluralCategory::Few(ru),
@@ -43,6 +45,22 @@ constexpr StringView PluralCategoryName(PluralCategory category) noexcept {
 
     return "other";
 }
+
+// 날짜 표기 길이다(CLDR dateFormats — 서식 문구 {When, date, medium}). en의 2026-12-24는 순서대로
+// "12/24/26", "Dec 24, 2026", "December 24, 2026", "Thursday, December 24, 2026"이다.
+enum class TextDateStyle : uint8 {
+    Short,
+    Medium,
+    Long,
+    Full
+};
+
+// 시각 표기 길이다(CLDR timeFormats — 서식 문구 {When, time, short}). Short는 분까지, Medium은
+// 초까지다. 시간대 이름이 드는 long·full은 없다(5.7절).
+enum class TextTimeStyle : uint8 {
+    Short,
+    Medium
+};
 
 // 실수의 표시 소수 자리 기본 최댓값과 받는 최댓값이다.
 inline constexpr uint8 DefaultTextNumberMaxFractionDigits = 3;
@@ -92,7 +110,7 @@ struct TextNumber {
     }
 };
 
-// 한 언어의 규칙이다: CLDR 생성 표의 숫자 profile·기수 묶음·서수 묶음을 가리키는 색인 셋이라
+// 한 언어의 규칙이다: CLDR 생성 표의 숫자·날짜 profile과 기수·서수 묶음을 가리키는 색인 넷이라
 // 할당하지 않고 복사가 싸며 여러 스레드에서 같이 써도 된다. 값은 Find·Root로만 만든다.
 //
 // 사용 예:
@@ -102,7 +120,7 @@ struct TextNumber {
 //   rules.Value().FormatNumber(TextNumber::Real(1234.5), true, out);  // "1 234,5"
 class ROCKS_LOCALIZATION_API CultureRules {
 public:
-    // culture의 규칙이다. 숫자 profile은 부모 사슬(BuildCultureChain) 단계 순서로, 기수·서수
+    // culture의 규칙이다. 숫자·날짜 profile은 부모 사슬(BuildCultureChain) 단계 순서로, 기수·서수
     // 묶음은 확장형에서 subtag를 하나씩 떼고 마지막에 언어만으로 찾는다(ICU PluralRules와 같다 —
     // pt-AO는 pt 규칙, hi-Latn은 hi 규칙). 없으면 root(other만 — CLDR과 같다)다.
     // 예: Find(CultureTag::Parse("pt-AO").Value()).Value().Cardinal(TextNumber::Signed(0)) == One.
@@ -111,9 +129,10 @@ public:
     // 알린다), 사슬 오류(표에 없는 언어 Unsupported, CapacityExceeded) 그대로.
     static Result<CultureRules> Find(const CultureTag& culture) noexcept;
 
-    // 숫자는 root 표기이고 기수·서수는 Find와 같은 찾기(subtag 떼기, 없으면 root)로 찾은 culture
-    // 규칙이다(5.6절 "LZ4b 구현 규칙"). Find가 NotFound인 언어(CLDR modern 밖 — 숫자 데이터는
-    // 없지만 복수 규칙은 있다)에 쓴다. 해석 문맥이 이렇게 만들고 TextService가 경고한다. 예:
+    // 숫자·날짜는 root 표기이고 기수·서수는 Find와 같은 찾기(subtag 떼기, 없으면 root)로 찾은
+    // culture 규칙이다(5.6절 "LZ4b 구현 규칙"). Find가 NotFound인 언어(CLDR modern 밖 — 숫자
+    // 데이터는 없지만 복수 규칙은 있다)에 쓴다. 해석 문맥이 이렇게 만들고 TextService가 경고한다.
+    // 예:
     // FindWithRootNumbers(CultureTag::Parse("mt").Value()).Value().Cardinal(TextNumber::Signed(2))
     //     == PluralCategory::Two, FormatNumber(Signed(1234))는 "1,234".
     // 오류: 빈 태그·pseudo 태그 InvalidArgument, likely subtags 표에 없는 언어 Unsupported.
@@ -129,7 +148,8 @@ public:
     static Result<CultureRules> FindForText(const CultureTag& culture, bool& rootNumbers) noexcept;
 
     // CLDR root(und)다: latn 숫자, 소수점 ".", 묶음 ",", 음수 "-", 묶음 3·3, 최소 묶음 1, 기수·서수
-    // other만. 예: Root().FormatNumber(TextNumber::Real(-1234.5), true, out) → "-1,234.5".
+    // other만, 날짜 "2026-12-24"·시각 "19:17". 예: Root().FormatNumber(TextNumber::Real(-1234.5),
+    // true, out) → "-1,234.5".
     static CultureRules Root() noexcept;
 
     // 기수(plural)·서수(selectordinal) 범주다. FormatNumber와 같은 반올림 결과(보이는 값)로 고른다.
@@ -142,6 +162,22 @@ public:
     // 실패하지 않는다(out의 할당 실패는 Fatal — 4.8절).
     void FormatNumber(const TextNumber& value, bool grouping, String& out) const noexcept;
 
+    // 비율을 이 언어의 백분율 표기로 out에 덧붙인다(UE FText::AsPercent — 100을 곱하고 정수로
+    // 반올림한다). 기호 자리·띄어쓰기·묶음은 CLDR 백분율 패턴이다. ratio의 소수 자리 설정은 쓰지
+    // 않는다. 예: FormatPercent(TextNumber::Real(0.25), out)은 en "25%", tr "%25". 실패하지
+    // 않는다(할당 실패는 Fatal).
+    void FormatPercent(const TextNumber& ratio, String& out) const noexcept;
+
+    // 벽시계 날짜·시각을 이 언어 표기로 out에 덧붙인다(그레고리력, 5.7절). 시간대를 바꾸지 않으므로
+    // UTC 값은 먼저 DateTime::TryToLocal로 바꾼다(서식 인자는 해석이 바꾼다). 실패하지
+    // 않는다(할당 실패는 Fatal).
+    //
+    // 사용 예:
+    //   rules.FormatDate(local, TextDateStyle::Medium, out);  // en "Dec 24, 2026"
+    //   rules.FormatTime(local, TextTimeStyle::Short, out);   // ko "오후 7:17"
+    void FormatDate(DateTime wall, TextDateStyle style, String& out) const noexcept;
+    void FormatTime(DateTime wall, TextTimeStyle style, String& out) const noexcept;
+
     // 그 묶음에 있는 범주다(Zero → Other 순, Other는 늘 있다). 정적 표를 가리킨다.
     Span<const PluralCategory> CardinalCategories() const noexcept;
     Span<const PluralCategory> OrdinalCategories() const noexcept;
@@ -149,14 +185,16 @@ public:
     bool operator==(const CultureRules&) const noexcept = default;
 
 private:
-    CultureRules(uint16 numbers, uint16 cardinal, uint16 ordinal) noexcept
-        : numbers_(numbers), cardinal_(cardinal), ordinal_(ordinal) {
+    CultureRules(uint16 numbers, uint16 dates, uint16 cardinal, uint16 ordinal) noexcept
+        : numbers_(numbers), dates_(dates), cardinal_(cardinal), ordinal_(ordinal) {
     }
 
-    // numbers 숫자 profile에 culture의 기수·서수 묶음을 찾아 붙인다(Find·FindWithRootNumbers 공용).
-    static Result<CultureRules> WithPlurals(const CultureTag& culture, uint16 numbers) noexcept;
+    // 숫자·날짜 profile에 culture의 기수·서수 묶음을 찾아 붙인다(Find·FindWithRootNumbers 공용).
+    static Result<CultureRules> WithPlurals(const CultureTag& culture, uint16 numbers,
+                                            uint16 dates) noexcept;
 
     uint16 numbers_;
+    uint16 dates_;
     uint16 cardinal_;
     uint16 ordinal_;
 };
