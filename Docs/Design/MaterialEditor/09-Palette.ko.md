@@ -37,8 +37,9 @@
   | O | OneMinus | C | 주석(NG6b) |
 
 - **MEN5 첫 배열 원소(MaterialSystem E15).** Custom은 이름 없는 입력 하나, Switch도 이름 없는 입력 하나, Operator는 연산의 항 수만큼이다.
-- **MEN6 그 밖의 첫 값.** TransformPosition은 Local에서 World로 만든다. DynamicParameter는 문서에 `parameterIndex`가 같은 노드가 있으면 이름 넷과 기본값을 그대로 가져온다.
-- **MEN7 고른 에셋 넣기.** Asset Browser에서 고른 에셋이 새 노드에 맞으면 넣는다: 텍스처 노드에 텍스처, 함수 호출에 머티리얼 함수, 파라미터 컬렉션 노드에 컬렉션. 텍스처 노드는 샘플러 종류도 그 텍스처에 맞춘다(UE `AutoSetSampleType`). 맞지 않으면 빈 채로 만든다.
+  - Layer Stack의 배경 층은 Layer Parameters 탭(ME9)과 함께 넣는다.
+- **MEN6 그 밖의 첫 값.** TransformPosition은 Local에서 World로 만든다. DynamicParameter의 이름은 Param1–Param4다. 문서에 `parameterIndex`가 같은 노드가 있으면 그 첫 노드의 이름 넷과 기본값을 가져온다.
+- **MEN7 고른 에셋 넣기.** Asset Browser에서 고른 에셋이 새 노드에 맞으면 넣는다: 텍스처 노드에 텍스처, 함수 호출에 머티리얼 함수, 파라미터 컬렉션 노드에 컬렉션. 텍스처 노드는 샘플러 종류도 그 텍스처에 맞춘다(UE `AutoSetSampleType`). 맞지 않으면 빈 채로 만든다. Details에서 텍스처를 바꿀 때도 샘플러 종류를 맞춘다(UE `PostEditChangeProperty`). 이때 undo는 하나다.
 - **MEN8 읽기 전용 머티리얼.** 엔진 머티리얼 창에서도 Palette를 볼 수 있다. 끌어 놓으면 금지 커서가 뜨고, 키는 듣지 않는다.
 - **MEN9 여기에 붙이기.** 빈 곳 오른쪽 클릭 메뉴에 "Paste Here"가 있다. 메뉴를 연 자리에 붙인다. 클립보드에 그래프 조각이 없으면 흐리다.
 
@@ -46,7 +47,7 @@
 
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
-| ME3a | 새 노드의 첫 값(MEN5–MEN7) | 메뉴로 만든 노드의 속성이 UE와 같음 |
+| ME3a | 새 노드의 첫 값. ME3a1은 노드 스키마가 정하는 값(MEN5·MEN6), ME3a2는 고른 에셋(MEN7) | 메뉴로 만든 노드의 속성이 UE와 같음 |
 | ME3b | 공용 팔레트와 Palette 탭(MEN1–MEN3, MEN8) | 분류·검색·끌어 놓기로 노드가 생기고 undo 하나 |
 | ME3c | 키로 만들기(MEN4)와 팔레트 행의 키 글자, 여기에 붙이기(MEN9) | 누르기와 선 끌기 두 길 모두에서 노드가 생기고 undo 하나 |
 
