@@ -321,6 +321,11 @@ bool TerrainEditLayerEditing::Reorder(const Guid& layer, const Guid& target,
         return End(false);
     }
 
+    if (!selects) {
+        // 고르지 않아 맨 아래 layer를 쓰고 있었을 수 있다. 맨 아래가 바뀌어도 그 layer를 쓴다.
+        target_.SetEditLayer(target_.EditLayer());
+    }
+
     const auto move = [&](TerrainChangeSink&) noexcept {
         return ReorderTerrainEditLayer(target_.GetWorld(), Owner(), layer, *index);
     };

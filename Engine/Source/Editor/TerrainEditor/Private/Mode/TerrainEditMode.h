@@ -207,7 +207,8 @@ public:
     // - 없으면 맨 위에 만든다. 프로젝트 설정 showDialogForAutomaticLayerCreation이 켜져 있으면 넣을
     //   자리를 from의 창 위에서 묻는다. 만들지 못하면 까닭을 창으로 알리고 null이다.
     // - done은 한 번 부른다. 묻는 창이 열리면 닫힌 뒤, 아니면 이 함수 안이다. 창이 열린 동안 모드가
-    //   끝나면 부르지 않는다. 고른 edit layer는 바꾸지 않는다: 부르는 쪽이 정한다.
+    //   끝나면 부르지 않는다. 창이 열린 동안 다시 부르면 앞의 done은 새 요청을 마친 뒤에 온다. 고른
+    //   edit layer는 바꾸지 않는다: 부르는 쪽이 정한다.
     //
     // 사용 예(spline 도구):
     //   mode.FindOrCreateEditLayer(splines, ObjectTypeIdOf<TerrainSplineLayer>(), panel,
@@ -776,6 +777,11 @@ private:
     struct ImportQuestion;
     struct PlaceQuestion;
 
+    // FindOrCreateEditLayer의 본문이다. done은 마지막에 부른다.
+    void MakeToolEditLayer(Name name, TypeId kind, const ui::Element& from,
+                           EditLayerCallback&& done) noexcept;
+    // 지금 지형에 layer가 있는지다.
+    bool HasEditLayer(const Guid& layer) const noexcept;
     // made의 자리를 묻는다. 묻지 못하면 맨 위에 둔 채 done을 부른다.
     void AskEditLayerPlace(const Guid& made, const ui::Element& from,
                            EditLayerCallback&& done) noexcept;

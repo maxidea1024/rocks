@@ -175,14 +175,14 @@ UE의 Paint 도구는 칠 layer가 없으면 대상이 Invalid다. Rocks의 대�
 spline처럼 자기 layer가 있어야 하는 도구가 부른다(TN10, TN15).
 
 - `TerrainEditMode::FindOrCreateEditLayer(name, kind, from, done)`(UE `GetOrCreateEditLayer`). 이름이 같은 layer가 있으면 그것이다. 없으면 만들고, 설정 `showDialogForAutomaticLayerCreation`이 켜져 있으면 넣을 자리를 묻는 창을 연다. `done`은 layer의 GUID를 받는다. 쓸 수 없거나 만들지 못했으면 null이다. 창을 열었으면 닫힌 뒤, 아니면 함수 안에서 온다.
-- `done`은 한 번 온다. 창이 열린 동안 모드가 끝나면 오지 않는다(layer는 남는다. undo로 지운다). 창이 열린 동안 다시 부르면 앞의 물음은 자리를 바꾸지 않은 것으로 끝난다. 그동안 layer가 없어졌으면(undo) null이다.
+- `done`은 한 번 온다. 창이 열린 동안 모드가 끝나면 오지 않는다(layer는 남는다. undo로 지운다). 창이 열린 동안 다시 부르면 앞의 물음은 자리를 바꾸지 않은 것으로 끝난다. 앞의 `done`은 새 요청을 마친 뒤에 온다. `done`은 다시 부르거나 모드를 끝낼 수 있다. 그동안 layer가 없어졌으면(undo) null이다.
 - 이름이 같은데 종류가 다르면 만들지 않고 까닭을 창으로 알린다(`ShowRefusal`). 만들지 못했을 때도 그렇다. UE는 종류를 보지 않는다. 그러면 spline 도구가 표준 layer에 쓴다.
 - 창의 제목은 "Insert New Terrain Edit Layer", 글은 `Drag/drop the "{Layer}" layer in the list to choose where in the edit layer stack it should be inserted.`, 목록과 "Complete" 단추 하나다. 새 layer의 줄만 끌 수 있고 나머지는 흐리다. 창을 닫는 단추와 Esc는 Complete와 같다: layer는 이미 있다.
 - 목록은 위 layer부터다. 손잡이는 끌 수 있는 줄에 포인터를 올렸을 때 보인다. 다른 줄에 놓으면 그 줄의 자리로 간다(8.11.3절의 끌기와 같다). 목록의 높이는 125까지고 넘으면 스크롤한다. 끄는 동안에도 휠로 스크롤한다.
 - 창은 창 안의 차례만 바꾼다. layer는 닫을 때 한 번 옮긴다(UE도 창이 닫힌 뒤 한 번 옮긴다).
 - 창을 열지 못하면 로그를 남기고 맨 위에 둔다. `TerrainEditPrompter::AskEditLayerPlace`가 거짓을 준다.
 - 만들기와 옮기기는 undo 둘이다(UE. 창이 열린 동안 Transaction을 열어 두지 않는다).
-- 도구가 쓸 layer로 고르는 것은 부르는 쪽이 정한다. 이 함수는 고른 layer를 바꾸지 않는다.
+- 도구가 쓸 layer로 고르는 것은 부르는 쪽이 정한다. 이 함수는 고른 layer를 바꾸지 않는다. 고른 것이 없어 맨 아래 layer를 쓰고 있었으면 새 layer가 그 아래로 가도 쓰던 layer를 그대로 쓴다.
 
 #### 8.11.5 시험
 

@@ -86,8 +86,22 @@ void TerrainEditMode::InspectEditLayer(const Guid& layer) noexcept {
 
 void TerrainEditMode::FindOrCreateEditLayer(Name name, TypeId kind, const ui::Element& from,
                                             EditLayerCallback&& done) noexcept {
-    // 앞에 물은 것이 남아 있으면 그대로 둔 것으로 끝낸다.
-    AnswerEditLayerPlace(Guid{});
+    // undo가 남긴 것을 먼저 정리한다. 대상이 바뀔 수 있다.
+    FinishPress();
+    RefreshStale();
+    // 앞에 물은 것이 남아 있으면 그대로 둔 것으로 끝낸다. 그 done은 다시 묻거나 모드를 끝낼 수
+    // 있으므로 이 요청을 마친 뒤에 부르고, 부른 뒤에는 이 객체를 쓰지 않는다.
+    const SharedPtr<PlaceQuestion> asked = Move(placeQuestion_);
+    placeQuestion_ = {};
+    const Guid askedLayer = asked && HasEditLayer(asked->layer) ? asked->layer : Guid{};
+    MakeToolEditLayer(name, kind, from, Move(done));
+    if (asked) {
+        asked->done.ExecuteIfBound(askedLayer);
+    }
+}
+
+void TerrainEditMode::MakeToolEditLayer(Name name, TypeId kind, const ui::Element& from,
+                                        EditLayerCallback&& done) noexcept {
     TerrainEditLayerList now(*target_);
     // 읽지 못한 까닭은 로그에 있다.
     const bool isRead = now.Refresh(LayerTargetType()).IsOk();
@@ -99,7 +113,11 @@ void TerrainEditMode::FindOrCreateEditLayer(Name name, TypeId kind, const ui::El
         World& world = target_->GetWorld();
         auto type = world.Objects().AcquireType(world.Access(), entry.object);
         const bool isUsable = type && type.Value().IsA(kind);
-        if (!isUsable) {
+        if (!type) {
+            Log::Error(LogTerrainEditor, "The type of edit layer {Name} could not be read: {Error}",
+                       entry.nameText.View(), ErrorCodeName(type.Error()));
+            prompter_->ShowRefusal(from, services_->shaper, TerrainEditLayerFailedText());
+        } else if (!isUsable) {
             auto wanted = Types().Acquire(kind);
             auto wantedName = wanted ? TypeDisplayName(wanted.Value().Schema())
                                      : Result<Text>::Failure(wanted.Error());
@@ -168,14 +186,18 @@ void TerrainEditMode::AnswerEditLayerPlace(const Guid& target) noexcept {
         return;
     }
 
-    TerrainEditLayerList now(*target_);
-    const bool isHere = now.Refresh(LayerTargetType()) && now.Find(asked->layer) != nullptr;
+    const bool isHere = HasEditLayer(asked->layer);
     if (isHere && !(target == Guid{})) {
         // 옮기지 못한 까닭은 목록 아래에 남는다. layer는 만든 자리에 있다.
         (void)editLayers_->Place(asked->layer, target);
     }
 
     asked->done.ExecuteIfBound(isHere ? asked->layer : Guid{});
+}
+
+bool TerrainEditMode::HasEditLayer(const Guid& layer) const noexcept {
+    TerrainEditLayerList now(*target_);
+    return now.Refresh(LayerTargetType()) && now.Find(layer) != nullptr;
 }
 
 TypeRegistry& TerrainEditMode::Types() const noexcept {

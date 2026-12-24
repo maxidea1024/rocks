@@ -19,6 +19,7 @@
 #include <ToolElements/Tests/DialogTestBench.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/DragOverReply.h>
+#include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/TextLabel.h>
 
 #include "../Private/EditLayers/TerrainEditLayerEditing.h"
@@ -119,17 +120,19 @@ struct PlaceScene : LayersScene {
 // layer 셋의 자리를 고르는 창을 연 장면이다. 새 layer는 맨 위의 "New"다.
 struct PlaceBench {
     static constexpr usize Count = 3;
+    static constexpr usize MaxCount = 12;
 
-    bool Open() noexcept {
+    bool Open(usize layerCount = Count) noexcept {
+        count = layerCount;
         if (!bench.Make()) {
             return false;
         }
 
         Allocator& allocator = bench.owner.allocator;
         const StringView names[Count] = {"New", "Detail", "Base"};
-        for (usize index = 0; index < Count; ++index) {
+        for (usize index = 0; index < count; ++index) {
             entries[index].layer = Id(index);
-            if (!entries[index].nameText.TryAssign(names[index])) {
+            if (!entries[index].nameText.TryAssign(index < Count ? names[index] : "More")) {
                 return false;
             }
         }
@@ -145,7 +148,7 @@ struct PlaceBench {
     }
 
     Result<void> TryOpen(const Guid& layer) noexcept {
-        return dialog->Open(*bench.opener, entries, layer,
+        return dialog->Open(*bench.opener, Span<const TerrainEditLayerEntry>(entries, count), layer,
                             TerrainEditLayerPlaceDialog::PlacedCallback::CreateLambda(
                                 [this](const Guid& chosen) noexcept {
                                     ++placed;
@@ -179,8 +182,17 @@ struct PlaceBench {
         return Row(to).OnDrop(drag) && isShown && !Row(to).DropsBelow() && bench.DialogFrame();
     }
 
+    bool Pointer(ui::PointerEventType type, Vec2 at, float wheel = 0.0f) noexcept {
+        ui::PointerEvent event;
+        event.type = type;
+        event.position = at;
+        event.wheel = wheel;
+        return bench.dialogApp.RoutePointer(event).IsOk() && bench.DialogFrame();
+    }
+
     ui::DialogBench bench;
-    TerrainEditLayerEntry entries[Count];
+    TerrainEditLayerEntry entries[MaxCount];
+    usize count = Count;
     SharedPtr<TerrainEditLayerPlaceDialog> dialog;
     Guid target = Id(Count);
     int32 placed = 0;
@@ -250,8 +262,8 @@ TEST(TerrainEditLayerPlace_CreatesAndMoves) {
     REQUIRE(env.Ready());
     PlaceScene scene(env);
     REQUIRE(scene.StartLayers(env));
+    // 고르지 않아서 맨 아래 layer를 쓴다. 새 layer가 그 아래로 가도 그대로다.
     const Guid bottom = scene.Mode()->EditLayer();
-    scene.Mode()->SetEditLayer(bottom);
     const usize undo = scene.Level().UndoCount();
     scene.FindSplines();
     EditLayerQuestion& question = scene.editLayerQuestion;
@@ -335,6 +347,47 @@ TEST(TerrainEditLayerPlace_LateAnswers) {
     CHECK(scene.answers == 2 && scene.Level().UndoCount() == undo);
 }
 
+// 앞의 done이 다시 물어도 done마다 한 번이다.
+TEST(TerrainEditLayerPlace_AnswerAsksAgain) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PlaceScene scene(env);
+    REQUIRE(scene.StartLayers(env));
+    int32 firstAnswers = 0;
+    scene.Mode()->FindOrCreateEditLayer(
+        scene.Layer(PlaceName), ObjectTypeIdOf<TerrainSplineLayer>(), *scene.view,
+        TerrainEditMode::EditLayerCallback::CreateLambda([&](const Guid&) noexcept {
+            ++firstAnswers;
+            scene.Find("Roads", ObjectTypeIdOf<TerrainStandardLayer>());
+        }));
+    scene.Find("Rivers", ObjectTypeIdOf<TerrainStandardLayer>());
+    // Rivers의 물음은 Roads의 요청이 끝냈고, Roads가 기다린다.
+    CHECK(firstAnswers == 1 && scene.answers == 1 && scene.editLayerQuestion.placeCount == 3);
+    scene.Answer(Guid{});
+    CHECK(firstAnswers == 1 && scene.answers == 2);
+    CHECK(scene.answer == scene.editLayerQuestion.placeLayer && scene.HasNoLogs());
+}
+
+// 앞의 done이 모드를 끝내도 된다.
+TEST(TerrainEditLayerPlace_AnswerEndsMode) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PlaceScene scene(env);
+    REQUIRE(scene.StartLayers(env));
+    int32 firstAnswers = 0;
+    scene.Mode()->FindOrCreateEditLayer(
+        scene.Layer(PlaceName), ObjectTypeIdOf<TerrainSplineLayer>(), *scene.view,
+        TerrainEditMode::EditLayerCallback::CreateLambda([&](const Guid& layer) noexcept {
+            firstAnswers += layer == Guid{} ? 0 : 1;
+            CHECK(scene.modes.Activate(editor::SelectionModeId));
+        }));
+    scene.Find("Rivers", ObjectTypeIdOf<TerrainStandardLayer>());
+    CHECK(firstAnswers == 1 && scene.answers == 0);
+    // 모드가 끝나 Rivers의 답은 오지 않는다.
+    scene.Answer(Guid{});
+    CHECK(scene.answers == 0 && scene.HasNoLogs());
+}
+
 // --- 창
 
 TEST(TerrainEditLayerPlace_DialogShowsLayers) {
@@ -387,6 +440,54 @@ TEST(TerrainEditLayerPlace_DialogDragsNewLayer) {
 
     REQUIRE(bench.bench.Key(input::Key::Enter));
     CHECK(bench.placed == 1 && bench.target == PlaceBench::Id(1));
+}
+
+// 창에 온 포인터로 끈다. 누르기만 하거나 조금 움직인 것은 끌기가 아니다.
+TEST(TerrainEditLayerPlace_DialogRoutesPointer) {
+    PlaceBench bench;
+    REQUIRE(bench.Open());
+    ui::Application& app = bench.bench.dialogApp;
+    const Vec2 from = ui::BasicsBench::Center(bench.Row(0));
+    const Vec2 to = ui::BasicsBench::Center(bench.Row(2));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, from));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Move, from + Vec2{1, 1}));
+    CHECK(!app.IsDragging(0));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Move, to));
+    CHECK(app.IsDragging(0));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Move, to + Vec2{1, 0}));
+    CHECK(bench.Row(2).DropsBelow() == Optional<bool>(true));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, to + Vec2{1, 0}));
+    CHECK(!app.IsDragging(0) && bench.Shows({"Detail", "Base", "New"}));
+
+    // 목록 밖에 놓으면 그대로다.
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, to));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Move, Vec2{1, 1}));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, Vec2{1, 1}));
+    CHECK(!app.IsDragging(0) && bench.Shows({"Detail", "Base", "New"}));
+}
+
+// 넘치는 목록은 끄는 동안에도 휠로 스크롤한다.
+TEST(TerrainEditLayerPlace_DialogScrollsWhileDragging) {
+    PlaceBench bench;
+    REQUIRE(bench.Open(PlaceBench::MaxCount));
+    ui::Application& app = bench.bench.dialogApp;
+    auto* scroll = Part<ui::ScrollView>(app.GetRoot());
+    REQUIRE(scroll != nullptr && scroll->GetMaxScrollOffset() > 0.0f);
+    const Vec2 from = ui::BasicsBench::Center(bench.Row(0));
+    const Vec2 over = ui::BasicsBench::Center(bench.Row(2));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, from));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Move, over));
+    REQUIRE(app.IsDragging(0));
+    for (int32 step = 0; step < 20; ++step) {
+        REQUIRE(bench.Pointer(ui::PointerEventType::Wheel, over, -1.0f));
+    }
+
+    CHECK(app.IsDragging(0) && scroll->GetScrollOffset() == scroll->GetMaxScrollOffset());
+    // 스크롤로 드러난 맨 아래 줄에 놓는다.
+    const Vec2 last = ui::BasicsBench::Center(bench.Row(PlaceBench::MaxCount - 1));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Move, last));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, last));
+    CHECK(bench.dialog->List()->Target() == PlaceBench::Id(PlaceBench::MaxCount - 1));
 }
 
 // 취소는 없다. Esc와 창을 닫는 단추도 고른 자리를 알린다.
