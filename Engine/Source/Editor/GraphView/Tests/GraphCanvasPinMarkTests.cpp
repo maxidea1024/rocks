@@ -63,6 +63,8 @@ TEST(GraphView_PinMarkConnects) {
     const GraphPinRef source = mark.Out(SampleParamA, env.pinValue);
     const GraphPinRef target = mark.In(SampleDefaults, env.pinB);
     const GraphEdge made = MakeEdge(SampleParamA, env.pinValue, SampleDefaults, env.pinB);
+    mark.Canvas().SetPinToolTipSource(GraphCanvas::PinToolTipSource::CreateLambda(
+        [](const GraphPinRef&) noexcept { return Text::FromValue("Pin"); }));
     REQUIRE(mark.ShiftClick(source));
     CHECK(mark.Marked(source));
     CHECK(!mark.model->CanUndo());

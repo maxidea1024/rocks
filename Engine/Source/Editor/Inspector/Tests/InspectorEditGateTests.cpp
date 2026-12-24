@@ -1,5 +1,6 @@
 #include "InspectorTestFixture.h"
 
+#include <Base/Compiler.h>
 #include <Core/Text/StringView.h>
 #include <Inspector/InspectorEditGate.h>
 

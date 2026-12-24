@@ -25,8 +25,20 @@ constexpr float GraphWireToolTipGap = 6.0f;
 constexpr TextLiteral GraphWireFromText = Loc("GraphView.WireToolTip.From", "<< {Node}");
 constexpr TextLiteral GraphWireToText = Loc("GraphView.WireToolTip.To", "{Node} >>");
 constexpr TextLiteral GraphWireToolTipText =
-    Loc("GraphView.WireToolTip", "From {FromNode} {FromPin} to {ToNode} {ToPin}",
-        {.note = "Read by screen readers for a wire; a pin without a name leaves its part empty"});
+    Loc("GraphView.WireToolTip", "From {From} to {To}",
+        {.note = "Read by screen readers for a wire: its two ends, each a node and a pin."});
+constexpr TextLiteral GraphWireEndText =
+    Loc("GraphView.WireToolTip.End", "{Node} {Pin}",
+        {.note = "One end of a wire: the node's title, then the pin's name."});
+
+// 연결선 한쪽 끝의 이름이다. 핀 이름이나 제목이 없으면 있는 쪽만 쓴다(이름 없는 핀이 흔하다).
+Text MakeWireEndText(const Text& node, const Text& pin) noexcept {
+    if (node.IsEmpty() || pin.IsEmpty()) {
+        return ui::BlankIfEmpty(node.IsEmpty() ? pin : node);
+    }
+
+    return Text::Format(Text(GraphWireEndText), {{"Node", node}, {"Pin", pin}});
+}
 
 } // namespace
 
@@ -126,11 +138,11 @@ Text GraphCanvas::HoveredWireToolTip() const noexcept {
         return Text();
     }
 
+    const GraphNodeContent& source = from.node->Content();
+    const GraphNodeContent& target = to.node->Content();
     return Text::Format(Text(GraphWireToolTipText),
-                        {{"FromNode", from.node->Content().title.Clone()},
-                         {"FromPin", from.node->Content().outputs[from.index].name.Clone()},
-                         {"ToNode", to.node->Content().title.Clone()},
-                         {"ToPin", to.node->Content().inputs[to.index].name.Clone()}});
+                        {{"From", MakeWireEndText(source.title, source.outputs[from.index].name)},
+                         {"To", MakeWireEndText(target.title, target.inputs[to.index].name)}});
 }
 
 Result<SharedPtr<ui::Element>> GraphCanvas::MakeWireToolTip() noexcept {
@@ -169,14 +181,14 @@ Result<SharedPtr<ui::Element>> GraphCanvas::MakeWireToolTip() noexcept {
     const GraphNodeContent& source = from.node->Content();
     const GraphNodeContent& target = to.node->Content();
     Result<void> added =
-        add(Text::Format(Text(GraphWireFromText), {{"Node", source.title.Clone()}}),
+        add(Text::Format(Text(GraphWireFromText), {{"Node", ui::BlankIfEmpty(source.title)}}),
             ui::StackAlignment::Start, 0.0f);
     if (added) {
         added = add(source.outputs[from.index].name, ui::StackAlignment::Start, 0.0f);
     }
 
     if (added) {
-        added = add(Text::Format(Text(GraphWireToText), {{"Node", target.title.Clone()}}),
+        added = add(Text::Format(Text(GraphWireToText), {{"Node", ui::BlankIfEmpty(target.title)}}),
                     ui::StackAlignment::End, GraphWireToolTipGap);
     }
 

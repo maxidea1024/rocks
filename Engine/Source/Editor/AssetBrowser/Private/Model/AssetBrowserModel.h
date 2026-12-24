@@ -6,6 +6,7 @@
 #include "AssetBrowserType.h"
 #include "AssetBrowserViewEntry.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Delegate.h>
@@ -27,9 +28,9 @@ class EditorAssetSession;
 using AssetBrowserLabelResolver = Delegate<Result<void>(const Text&, String&)>;
 
 // 모델을 만든 적 없음을 뜻하는 revision이다(AssetBrowserModel::Revision).
-inline constexpr uint64 AssetBrowserNoRevision = ~uint64{0};
+inline constexpr uint64 AssetBrowserNoRevision = NumericLimits<uint64>::Max();
 // 형식 칸 번호가 없음을 뜻한다(AssetBrowserModel::FindTypeIndex).
-inline constexpr uint32 AssetBrowserNoType = ~uint32{0};
+inline constexpr uint32 AssetBrowserNoType = NumericLimits<uint32>::Max();
 
 // Asset Browser 화면 모델이다(Docs/Design/RocksStrata 22.5절): 세션 색인에서 만든 폴더 표(마운트
 // 뿌리와 에셋이 있는 논리 디렉터리)와 에셋 표(모든 색인 항목), 형식 칸 캐시다. 자산 보기 목록은
@@ -192,7 +193,7 @@ private:
     AssetBrowserLabelResolver resolver_;
     // 마지막으로 맞춘 종류 등록부와 그 Revision이다(바뀌면 SyncKinds가 다시 찾는다).
     const AssetKindRegistry* syncedKinds_ = nullptr;
-    uint64 kindsRevision_ = ~uint64{0};
+    uint64 kindsRevision_ = NumericLimits<uint64>::Max();
 };
 
 } // namespace rocks::editor

@@ -1,4 +1,6 @@
+#include "../Private/GraphViewIcons.h"
 #include "GraphCanvasTestBench.h"
+#include "GraphViewTestIconProbe.h"
 
 #include <Base/InitializerList.h>
 #include <GraphView/GraphNodeElement.h>
@@ -56,6 +58,8 @@ constexpr float FarSpacing = 400;
 constexpr Vec2 EmptyPoint{300, 560};
 // 점의 핀 상자 밖, 노드 상자 안이다(왼쪽 위 모서리 근처).
 constexpr Vec2 RimInset{3, 3};
+// 시험 도메인의 핀 타입 색이다(도메인 기본 색과 다르다).
+constexpr LinearColor RerouteTypeColor{0.1f, 0.8f, 0.3f, 1.0f};
 
 bool Near(float a, float b) noexcept {
     return math::Abs(a - b) <= Tolerance;
@@ -360,9 +364,14 @@ TEST(GraphView_RerouteDot) {
     CHECK(!dot->Content().title.IsEmpty());
     CHECK(dot->Content().inputs[0].name.IsEmpty() && dot->Content().outputs[0].name.IsEmpty());
     CHECK(dot->ChildCount() == 0);
+    // 핀 그림은 resolver가 있어야 기록된다.
+    editor::test::GraphViewTestIconProbe probe;
     ui::PaintList list(reroute.bench.env.allocator);
+    list.SetVectorImageResolver(&probe);
     REQUIRE(dot->OnPaint(list, 0));
-    CHECK(list.Boxes().Size() == 1);
+    REQUIRE(list.Boxes().Size() == 1);
+    CHECK(list.Boxes()[0].resource ==
+          editor::test::GraphViewTestIconProbe::ResourceOf(editor::graph_icons::PinDataConnected));
 
     // 점은 핀(출력), 둘레는 노드다. 둘레의 커서는 이동 모양이다.
     const Vec2 center = reroute.Dot(SampleReroute);
@@ -379,9 +388,10 @@ TEST(GraphView_RerouteDot) {
     const Guid selected[] = {SampleReroute};
     canvas.SetSelection(selected);
     REQUIRE(reroute.bench.Paint());
-    list.Clear();
-    REQUIRE(dot->OnPaint(list, 0));
-    CHECK(list.Boxes().Size() == 2);
+    ui::PaintList outlined(reroute.bench.env.allocator);
+    outlined.SetVectorImageResolver(&probe);
+    REQUIRE(dot->OnPaint(outlined, 0));
+    CHECK(outlined.Boxes().Size() == 2);
 }
 
 // 색: 점과 그 뒤의 선은 거슬러 처음 나온 핀의 색이고, 들어오는 연결이 없으면 도메인 기본 색이다.
@@ -389,12 +399,23 @@ TEST(GraphView_RerouteColor) {
     RerouteBench reroute;
     REQUIRE(reroute.ok);
     GraphCanvas& canvas = reroute.Canvas();
+    // 타입 색과 도메인 기본 색이 달라야 가려진다.
+    const LinearColor typeColors[] = {RerouteTypeColor, RerouteTypeColor};
+    editor::GraphDomainVisuals domain;
+    domain.domain = reroute.bench.env.domain;
+    domain.pinTypeColors = Span<const LinearColor>(typeColors);
+    auto visuals = SharedPtr<editor::GraphVisualRegistry>::TryMake(reroute.bench.env.allocator,
+                                                                   reroute.bench.env.allocator);
+    REQUIRE(visuals);
+    REQUIRE(visuals.Value()->RegisterDomain(domain));
+    canvas.SetVisuals(SharedPtr<const editor::GraphVisualRegistry>(visuals.Value()));
+    REQUIRE(reroute.bench.Paint());
     const GraphNodeElement* source = canvas.FindNodeElement(SampleParamB);
     const GraphNodeElement* first = canvas.FindNodeElement(SampleReroute);
     const GraphNodeElement* second = canvas.FindNodeElement(SecondReroute);
     REQUIRE(source != nullptr && first != nullptr && second != nullptr);
     const LinearColor color = source->Content().outputs[0].color;
-    const LinearColor fallback = first->Content().outputs[0].color;
+    const LinearColor fallback = editor::GraphDefaultPinColor;
     REQUIRE(!SameColor(color, fallback));
     CHECK(SameColor(first->RerouteColor(), color));
     CHECK(SameColor(second->RerouteColor(), color));
@@ -441,7 +462,7 @@ TEST(GraphView_RerouteReversed) {
     // 첫 재경유의 나가는 끝(둘째 재경유·Add)을 모두 왼쪽으로 옮긴다. 둘째 재경유의 앞은 이제
     // 오른쪽이고 뒤(Defaults)는 그보다 오른쪽이라 그대로다.
     REQUIRE(reroute.MoveNode(SampleParamB, {520, 480}));
-    REQUIRE(reroute.MoveNode(SampleAdd, {40, 260}));
+    REQUIRE(reroute.MoveNode(SampleAdd, {40, 170}));
     REQUIRE(reroute.MoveNode(SecondReroute, {120, 460}));
     CHECK(reroute.Bends(reroute.IntoFirst(), Out, Out));
     CHECK(reroute.Bends(reroute.FirstToSecond(), In, In));

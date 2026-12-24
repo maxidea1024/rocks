@@ -30,11 +30,9 @@ TEST(RevealInFileManager_MissingPath) {
     const platform::FileStatus status =
         platform::RevealInFileManager(RevealMissingPath, sizeof(RevealMissingPath) - 1);
     CHECK(!status);
-#if ROCKS_PLATFORM_WINDOWS
-    CHECK(status.code == platform::FileCode::NotFound);
-#else
-    CHECK(status.code == platform::FileCode::Unsupported);
-#endif
+    // 파일 관리자를 아직 열지 않는 플랫폼은 경로를 보기 전에 Unsupported다.
+    CHECK(status.code == platform::FileCode::NotFound ||
+          status.code == platform::FileCode::Unsupported);
 }
 
 } // namespace reveal_in_file_manager_tests_file

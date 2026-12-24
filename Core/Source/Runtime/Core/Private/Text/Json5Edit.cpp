@@ -1,3 +1,4 @@
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/Json5Edit.h>
@@ -13,7 +14,7 @@ namespace {
 namespace json5_edit {
 
 // 없는 위치다.
-constexpr usize NoOffset = static_cast<usize>(-1);
+constexpr usize NoOffset = IndexNone;
 
 // 따옴표 키를 풀어 비교할 때 쓰는 고정 칸 크기다(설정 키는 짧다 — 넘으면 맞지 않는 키로 본다).
 constexpr usize MaxDecodedKeyBytes = 256;

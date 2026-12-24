@@ -239,7 +239,7 @@ Result<void> RelinkMaterialFunctionCalls(Allocator& allocator, NamePool& names,
         }
 
         for (const Name target : targets) {
-            if (!source.IsValid()) {
+            if (source.IsNone()) {
                 break;
             }
 
