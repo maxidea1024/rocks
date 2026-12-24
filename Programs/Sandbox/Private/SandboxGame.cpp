@@ -6,6 +6,7 @@
 #include "SandboxSpawn.h"
 #include "SandboxTestAssets.h"
 #include "SourceShowcase.h"
+#include "SourceShowcases.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -23,9 +24,6 @@
 #include <Gameplay/PlayerController.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsWorldSubsystem.h>
-#if SANDBOX_EDITOR_SOURCE
-#include <Terrain/World/TerrainWorldSubsystem.h>
-#endif
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
@@ -512,7 +510,7 @@ SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowca
     worldSubsystems[6] = rocks::LineBatchSubsystem::Type();
 #if SANDBOX_EDITOR_SOURCE
     // 지형 색인(Docs/Design/Terrain 2.7절)이다.
-    worldSubsystems[7] = rocks::TerrainWorldSubsystem::Type();
+    worldSubsystems[7] = SourceShowcaseWorldSubsystem();
 #endif
     config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();

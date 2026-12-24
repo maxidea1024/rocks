@@ -11,6 +11,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/FilePackageBulkStore.h>
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Time/DateTime.h>
 #include <Platform/Thread.h>

@@ -6,6 +6,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <World/World.h>
 
 namespace sandbox {
 
@@ -22,5 +23,9 @@ class SandboxEditorSource;
 rocks::Result<rocks::UniquePtr<SourceShowcase>>
 CreateSourceShowcase(rocks::Allocator& allocator, SandboxShowcase showcase,
                      SandboxEditorSource& source, const char* capturePath) noexcept;
+
+// 소스 쇼케이스의 World가 더 쓰는 하위 시스템(지형 색인 — Docs/Design/Terrain 2.7절)이다.
+// SandboxSource 모듈에만 있다.
+rocks::WorldSubsystemType SourceShowcaseWorldSubsystem() noexcept;
 
 } // namespace sandbox

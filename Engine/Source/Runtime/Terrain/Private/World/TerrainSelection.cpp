@@ -1,5 +1,5 @@
 // 지형의 편집 선택(Docs/Design/Terrain 7.8.2절).
-#include <Terrain/World/TerrainSelection.h>
+#include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -9,6 +9,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
+#include <Terrain/World/TerrainSelection.h>
 
 namespace rocks {
 

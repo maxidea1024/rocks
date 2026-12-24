@@ -1,5 +1,6 @@
 #include "TerrainMaterialTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <MaterialSchema/MaterialUnrealClassEntry.h>
 #include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/GraphReadView.h>

@@ -52,10 +52,6 @@ struct Bench {
     bool ready = false;
 };
 
-} // namespace runtime_material_render_cache_tests_file
-
-using namespace runtime_material_render_cache_tests_file;
-
 // 부모가 준비되면 부모 테이블에 저장소의 값을 덮은 사본이 된다. 없는 이름·다른 종류는 빼고 나머지를
 // 넣는다. 저장소에 없는 번호는 NotFound다.
 TEST(WorldIntegration_RuntimeMaterialCacheValues) {
@@ -405,3 +401,5 @@ TEST(WorldIntegration_RuntimeMaterialCacheAllocationRetry) {
 
     CHECK(finished);
 }
+
+} // namespace runtime_material_render_cache_tests_file

@@ -1,5 +1,7 @@
 #include "TerrainMaterialTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // Terrain.LayerBlend의 숫자 섞기 시험이다(Docs/Design/Terrain 14.6.3절): 엔진 노드로 짠 같은 식과
 // IR hash 대조.
 namespace rocks::terrain_material_test {

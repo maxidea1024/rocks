@@ -1,5 +1,6 @@
 #include "TerrainMaterialTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <TerrainMaterial/Nodes/TerrainLayerSampleProperties.generated.h>
 #include <TerrainMaterial/Nodes/TerrainLayerSwitchProperties.generated.h>

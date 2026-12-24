@@ -7,6 +7,7 @@
 
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 
 namespace sandbox {
 
@@ -25,6 +26,10 @@ Result<UniquePtr<SourceShowcase>> AsSourceShowcase(Result<UniquePtr<T>>&& made) 
 }
 
 } // namespace
+
+WorldSubsystemType SourceShowcaseWorldSubsystem() noexcept {
+    return TerrainWorldSubsystem::Type();
+}
 
 Result<UniquePtr<SourceShowcase>> CreateSourceShowcase(Allocator& allocator,
                                                        SandboxShowcase showcase,
