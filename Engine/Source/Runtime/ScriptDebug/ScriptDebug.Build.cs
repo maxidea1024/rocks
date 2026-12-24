@@ -1,4 +1,5 @@
 using Rocks.Build;
+using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // Game side of the Sparks debugger (Docs/Design/SparksDebugger.ko.md section 5, stage DB4): answers the debug adapter's requests, holds
@@ -9,6 +10,9 @@ public sealed class ScriptDebug : EngineModuleRules
 
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
+
+    // Starts with PlatformWindow (Default): a module must not start before a module it depends on (Docs/Design/ModuleLoader MD6).
+    protected override LoadingPhase LoadingPhase => LoadingPhase.Default;
 
     // Engine: ScriptDebugSubsystem is an engine subsystem. SparksDebugLink and SparksVm: the controller holds the link server and the VM
     // debugger.

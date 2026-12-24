@@ -29,7 +29,7 @@ VS Code ── stdio(DAP) ── SparksLsp dap ── 로컬 채널 ── 게�
 | 정지·step·값 읽기 | `SparksVm` `SparksVm/VmDebugger.h`(새 헤더) | Core에만 의존한다. 통신과 창을 모른다 |
 | 값의 글자 표기 | `SparksVm` `SparksVm/VmValueView.h`(새 헤더) | 레지스터와 버퍼의 값을 목록 한 줄과 펼친 원소로 만든다 |
 | 통신 | `SparksDebugLink`(새 모듈, Engine/Source/Runtime) | 메시지 틀, 버전 확인, 게임 쪽 서버 스레드. 메시지의 뜻은 모른다. adapter도 쓴다 |
-| 게임 쪽 요청 처리 | `ScriptDebug`(새 모듈, Engine/Source/Runtime) | 정지 loop, World·instance 이름, 필드 읽기와 쓰기 |
+| 게임 쪽 요청 처리 | `ScriptDebug`(새 모듈, Engine/Source/Runtime) | 정지 loop, World·instance 이름, 필드 읽기와 쓰기. 로딩 단계는 `PlatformWindow`와 같은 `Default`다(MD6) |
 | adapter | `SparksTools`의 `RunDebugAdapter`(프로그램 `SparksLsp`의 첫 인자 `dap`) | DAP와 게임 쪽 프로토콜 사이 변환, 원문 경로, 조건식 컴파일 |
 | 편집기 | `Tools/VSCode/sparks` | `debuggers` 기여, 실행 구성 |
 
