@@ -455,6 +455,7 @@
     {symbol: "TypefaceName", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "UiHostServices::FindStyle", name: "name", reason: "style, theme, font or icon name (identifier)"},
     {symbol: "UiHostServices::SetStyles", name: "appStyle", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
+    {symbol: "UiStatisticsPublisher::CounterName", name: "return", reason: "trace counter name (identifier), not shown as text"},
     {symbol: "UiWindowSet::SetAppStyle", name: "name", reason: "style, theme, font or icon name (identifier)"},
     {symbol: "UserSettingsWriter::UserSettingsWriter", name: "subject", reason: "log subject (runtime messages are English), not shown in the UI"},
     {symbol: "UserSettingsWriter::Write", name: "target", reason: "settings key (identifier), not shown as text"},

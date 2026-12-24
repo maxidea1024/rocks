@@ -11,12 +11,13 @@
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <UiWidget/Core/AssetManagerWidgetAssetSource.h>
 #include <UiWidget/Core/UserWidget.generated.h>
-#include <UiWidget/Core/WidgetAsset.generated.h>
-#include <UiWidget/Core/WidgetAsset.h>
+#include <UiWidget/Core/WidgetTemplateLibrary.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
 #include <InputActions/InputContext.generated.h>
+#include <UiConversationSample/ConversationSampleNames.h>
 #include <UiInventorySample/InventorySampleNames.h>
 #include <UiScreens/Screen.generated.h>
 #include <UiScreens/ScreenInputRouter.h>
@@ -35,8 +36,7 @@ namespace {
 
 inline constexpr LogCategory LogSandboxHud{"Sandbox.Hud"};
 
-// HUD 동기 로드 위치 이름이다(AssetManager::LoadBlocking site).
-constexpr const char SandboxHudLoadSite[] = "Sandbox HUD";
+// HUD 입력 context 동기 로드 위치 이름이다(AssetManager::LoadBlocking site).
 constexpr const char SandboxHudContextLoadSite[] = "Sandbox HUD input context";
 // 견본 단추의 아이콘 하위 Widget 이름이다(BoundActionButtonWidget 기본 트리 — 51.7절 UG3c 2항).
 constexpr StringView SandboxHudActionIconName = "actionIcon";
@@ -54,7 +54,8 @@ struct SandboxHudOwner {
 } // namespace
 
 SandboxGameHud::SandboxGameHud(Allocator& allocator, platform::Window& window) noexcept
-    : allocator_(allocator), host_(window), viewport_(allocator, host_), inventory_(allocator) {
+    : allocator_(allocator), host_(window), viewport_(allocator, host_), inventory_(allocator),
+      conversation_(allocator) {
 }
 
 SandboxGameHud::~SandboxGameHud() noexcept {
@@ -101,30 +102,17 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
         return Result<bool>::Failure(id.Error());
     }
 
-    AssetRequest request;
-    request.id = id.Value();
-    request.expectedType = GeneratedType<ui::WidgetAsset>::Id();
-    auto lease = manager.LoadBlocking(request, SandboxHudLoadSite);
-    if (!lease) {
-        Log::Error(LogSandboxHud, "The game HUD {Path} could not be loaded: {Error}",
-                   SandboxGameHudPath, ErrorCodeName(lease.Error()));
-        return Result<bool>::Failure(lease.Error());
-    }
-
-    // 에셋 Registry 범위에서 Compile한다. template이 객체 그래프 byte를 복사해 쥐므로 lease는 이
-    // 함수 끝에서 놓아도 된다.
-    Result<ui::WidgetTemplate> compiled = Result<ui::WidgetTemplate>::Failure(ErrorCode::NotFound);
-    auto opened = manager.With(lease.Value(), [&](ObjectHandle object) noexcept {
-        ObjectRegistry& registry = manager.Registry();
-        auto asset = registry.Resolve<ui::WidgetAsset>(registry.OwnerAccess(), object);
-        compiled = asset ? asset.Value().Get().Value()->Compile(registry, allocator_)
-                         : Result<ui::WidgetTemplate>::Failure(asset.Error());
-    });
-    if (!opened || !compiled) {
-        const ErrorCode error = !opened ? opened.Error() : compiled.Error();
-        Log::Error(LogSandboxHud, "The game HUD {Path} could not be compiled: {Error}",
-                   SandboxGameHudPath, ErrorCodeName(error));
-        return Result<bool>::Failure(error);
+    // 목록 엔트리·스타일 시트까지 풀어야 하므로 WidgetAsset::Compile이 아니라 라이브러리로 만든다.
+    // template이 객체 그래프 byte를 복사해 쥐므로 라이브러리와 소스는 여기서 끝난다.
+    ui::AssetManagerWidgetAssetSource source(manager);
+    ui::WidgetTemplateLibrary library(source, allocator_);
+    ui::WidgetCompileDiagnostic why(allocator_);
+    auto compiled = library.FindOrCompile(id.Value(), &why);
+    if (!compiled) {
+        Log::Error(LogSandboxHud, "The game HUD {Path} could not be compiled: {Error} ({Why})",
+                   SandboxGameHudPath, ErrorCodeName(compiled.Error()),
+                   ui::WidgetCompileDiagnosticName(why.code));
+        return Result<bool>::Failure(compiled.Error());
     }
 
     ObjectRegistry& objects = engine.Objects();
@@ -132,7 +120,7 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
         Result<RootRef<ui::UserWidget>>::Failure(ErrorCode::NotReady);
     {
         ObjectAccessScope scope(objects.OwnerAccess());
-        instance = compiled.Value().Instantiate(objects);
+        instance = compiled.Value()->Instantiate(objects);
     }
 
     if (!instance) {
@@ -167,6 +155,11 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
 
     // 원인은 준비 함수가 남긴다.
     if (auto ready = PrepareInventory(manager); !ready) {
+        contextLease_ = AssetLease{};
+        return Result<bool>::Failure(ready.Error());
+    }
+
+    if (auto ready = PrepareConversation(manager); !ready) {
         contextLease_ = AssetLease{};
         return Result<bool>::Failure(ready.Error());
     }
@@ -247,6 +240,14 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
         return Result<bool>::Failure(mode.Error());
     }
 
+    // 보관 레이어·내용 그림자의 텍스처를 만든다(Hide가 뗀다).
+    if (auto attached = viewport_.AttachRenderer(screen.UiRenderer()); !attached) {
+        Log::Error(LogSandboxHud, "The game HUD surfaces could not be prepared: {Error}",
+                   ErrorCodeName(attached.Error()));
+        Hide();
+        return Result<bool>::Failure(attached.Error());
+    }
+
     screen_ = &screen;
     screen.AttachGameViewport(&viewport_);
     Log::Info(LogSandboxHud, "Game HUD {Path} is shown", SandboxGameHudPath);
@@ -258,17 +259,30 @@ void SandboxGameHud::Hide() noexcept {
         return;
     }
 
+    Log::Info(LogSandboxHud,
+              "Game HUD paint cache: {Reused} branches reused in {Rebuilds} rebuilds",
+              reusedBranches_, paintRebuilds_);
+    paintRebuilds_ = 0;
+    reusedBranches_ = 0;
+
     if (screen_ != nullptr) {
         screen_->AttachGameViewport(nullptr);
     }
+
+    viewport_.DetachRenderer();
 
     // 화면 동작 mapping은 플레이어 화면 입력에 남으므로 뗀다 — 남으면 같은 플레이어로 다시 Show할
     // 때 AddActionMapping이 AlreadyExists다. 붙이기 전에 실패했으면 NotFound다(할 일 없음).
     const bool inventory = inventory_.IsReady();
     const AssetId mapped[] = {
-        jumpAction_, pauseAction_, inventory_.OpenAction(),
+        jumpAction_,
+        pauseAction_,
+        inventory_.OpenAction(),
         inventory ? AssetId{inventory_sample::InventoryUseActionId} : AssetId{},
-        inventory ? AssetId{inventory_sample::InventoryViewActionId} : AssetId{}};
+        inventory ? AssetId{inventory_sample::InventoryViewActionId} : AssetId{},
+        conversation_.Kind() == SandboxConversationKind::Dialogue
+            ? AssetId{conversation_sample::ConversationContinueActionId}
+            : AssetId{}};
     for (const AssetId& action : mapped) {
         if (action.IsNull()) {
             continue;
@@ -286,8 +300,9 @@ void SandboxGameHud::Hide() noexcept {
     (void)viewport_.App().SetAssetResolver(nullptr);
     // Detach가 화면 스택 등록을 지운다(창을 떼면 등록이 모두 지워진다 — AddScreens).
     subsystem_->Detach();
-    // inventory 화면은 HUD 화면 스택 아래 객체라 HUD보다 먼저 놓는다.
+    // 견본 화면들은 HUD 화면 스택 아래 객체라 HUD보다 먼저 놓는다.
     inventory_.Release(engine_->Objects());
+    conversation_.Release(engine_->Objects());
     hud_.Reset();
     contextLease_ = AssetLease{};
     screen_ = nullptr;
@@ -440,6 +455,19 @@ Result<void> SandboxGameHud::PrepareInventory(AssetManager& manager) noexcept {
     return ready ? Result<void>::Success() : Result<void>::Failure(ready.Error());
 }
 
+Result<void> SandboxGameHud::PrepareConversation(AssetManager& manager) noexcept {
+    if (conversationKind_ == SandboxConversationKind::None) {
+        return Result<void>::Success();
+    }
+
+    if (!shaper_) {
+        Log::Error(LogSandboxHud, "--conversation needs text fonts, which are not loaded");
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return conversation_.Prepare(manager, conversationKind_);
+}
+
 Result<void> SandboxGameHud::PushActionScreen(Engine& engine) noexcept {
     {
         ObjectRegistry& objects = engine.Objects();
@@ -509,9 +537,20 @@ Result<void> SandboxGameHud::PushActionScreen(Engine& engine) noexcept {
             return jump;
         }
 
-        if (auto pause = screens.AddActionMapping({Guid{}, pauseAction_.value, 0});
-            !pause || !inventory_.IsReady()) {
+        if (auto pause = screens.AddActionMapping({Guid{}, pauseAction_.value, 0}); !pause) {
             return pause;
+        }
+
+        if (conversation_.Kind() == SandboxConversationKind::Dialogue) {
+            if (auto next = screens.AddActionMapping(
+                    {Guid{}, conversation_sample::ConversationContinueActionId, 0});
+                !next) {
+                return next;
+            }
+        }
+
+        if (!inventory_.IsReady()) {
+            return Result<void>::Success();
         }
 
         const Guid actions[] = {inventory_.OpenAction().value,
@@ -540,6 +579,55 @@ bool SandboxGameHud::OpenInventory() noexcept {
     }
 
     return true;
+}
+
+template <class Fn>
+Result<void> SandboxGameHud::WithWorld(Fn&& fn) noexcept {
+    if (client_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    World* world = nullptr;
+    auto borrowed = client_->WithInstance(
+        [&world](GameInstance& game) noexcept { world = game.CurrentWorld(); });
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    return world != nullptr ? fn(*world) : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+bool SandboxGameHud::OpenConversation() noexcept {
+    auto opened = WithWorld([this](World& world) noexcept {
+        return conversation_.Open(engine_->Objects(), screens_, world);
+    });
+    if (!opened) {
+        Log::Error(LogSandboxHud, "The conversation sample could not be opened: {Error}",
+                   ErrorCodeName(opened.Error()));
+    }
+
+    return static_cast<bool>(opened);
+}
+
+void SandboxGameHud::Update() noexcept {
+    UpdateConversation();
+    if (subsystem_ != nullptr) {
+        const ui::UiFrameStatistics& frame = viewport_.Statistics();
+        paintRebuilds_ += frame.Get(ui::UiStatistic::PaintRebuilds);
+        reusedBranches_ += frame.Get(ui::UiStatistic::PaintReusedBranches);
+    }
+}
+
+void SandboxGameHud::UpdateConversation() noexcept {
+    if (conversation_.Kind() == SandboxConversationKind::None) {
+        return;
+    }
+
+    // World를 바꾸는 중이면 볼 자막이 없다.
+    (void)WithWorld([this](World& world) noexcept {
+        conversation_.Update(world);
+        return Result<void>::Success();
+    });
 }
 
 bool SandboxGameHud::OpenPauseMenu() noexcept {
@@ -594,12 +682,16 @@ Result<SandboxGameHudActionBarState> SandboxGameHud::ActionBarState() noexcept {
     const BoundActionBarWidget& value = *bar.Value().Get().Value();
     state.entries = value.ChildCount();
     auto stack = objects.Resolve<ui::ScreenStackWidget>(access, screens_);
-    const ObjectHandle inventory = inventory_.Screen();
-    const bool inventoryOpen =
-        stack && !inventory.IsNull() && stack.Value().Get().Value()->ActiveScreen() == inventory;
-    state.expected = inventoryOpen
-                         ? SandboxInventoryActionCount
-                         : SandboxGameHudActionCount + (inventory_.IsReady() ? usize{1} : usize{0});
+    const ObjectHandle active =
+        stack ? stack.Value().Get().Value()->ActiveScreen() : ObjectHandle{};
+    if (!active.IsNull() && active == inventory_.Screen()) {
+        state.expected = SandboxInventoryActionCount;
+    } else if (!active.IsNull() && active == conversation_.Screen()) {
+        state.expected = conversation_.ActionCount();
+    } else {
+        state.expected = SandboxGameHudActionCount + (inventory_.IsReady() ? usize{1} : usize{0});
+    }
+
     for (usize index = 0; index < state.entries; ++index) {
         auto entry = value.EntryAt(objects, index);
         auto button = entry ? objects.Resolve<BoundActionButtonWidget>(access, entry.Value())

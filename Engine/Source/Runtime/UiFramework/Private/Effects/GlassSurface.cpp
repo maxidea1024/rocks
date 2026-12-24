@@ -327,6 +327,9 @@ void GlassSurface::ApplyStyles(const UiHostServices& host) noexcept {
 void GlassSurface::OnUiHostServicesChanged() noexcept {
     SizeBox::OnUiHostServicesChanged();
     SyncShapeLease(FindUiHostServices(), false);
+    // 자리가 같아도 바깥 GlassGroup이 바뀌었을 수 있다. 그룹 값은 그릴 때 조상에서 읽으므로 다시
+    // 그린다(CachePanel이 옛 그룹의 기록을 옮겨 쓰지 않게 — 53.10.2절).
+    InvalidatePaint();
 }
 
 Result<void> GlassSurface::OnPaint(PaintList& list, int32 layer) const noexcept {
