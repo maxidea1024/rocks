@@ -69,7 +69,11 @@ constexpr int32 MountainRepeatLevels = 2;
 constexpr float MountainShadowDistance = 500000.0f;
 
 // 고정 노출(EV100)이다. 낮은 해 10 lux가 비추는 풀밭이 화면의 중간쯤에 온다.
-constexpr float MountainExposureEv100 = 4.0f;
+constexpr float MountainExposureEv100 = 1.4f;
+
+// 상자를 두른 화면의 고정 노출(EV100)이다. 상자의 빛(40 nit)이 흰색으로 날아가지 않고 자홍으로
+// 남는다. 지형은 거의 검게 나와 틈이 더 잘 갈린다.
+constexpr float MountainShellExposureEv100 = 7.0f;
 
 // 틈을 찾는 상자의 한 변이 지형의 한 변의 몇 배인가다. 카메라와 지형을 모두 감싼다.
 constexpr double MountainShellScale = 1.5;
@@ -372,6 +376,10 @@ Result<void> TerrainMountainShowcase::SpawnShell(World& world) noexcept {
             PostProcessSettings settings;
             settings.overrideBloomIntensity = true;
             settings.bloomIntensity = 0.0f;
+            settings.overrideAutoExposureMinBrightness = true;
+            settings.autoExposureMinBrightness = MountainShellExposureEv100;
+            settings.overrideAutoExposureMaxBrightness = true;
+            settings.autoExposureMaxBrightness = MountainShellExposureEv100;
             value.SetUnbound(true);
             if (auto raised = value.SetPriority(MountainShellPriority); !raised) {
                 return raised;
@@ -423,8 +431,8 @@ Result<void> TerrainMountainShowcase::SpawnCameras(World& world) noexcept {
         cameras_[view] = actor.Value();
         Log::Info(LogTerrainMountain,
                   "The {View} camera is at ({X}, {Y}, {Z}) cm, pitch {Pitch}, yaw {Yaw}",
-                  mountain::MountainJudge::NameOf(static_cast<MountainViewKind>(view)),
-                  at.translation.x, at.translation.y, at.translation.z, shot.pitch, shot.yaw);
+                  mountain::NameOf(static_cast<MountainViewKind>(view)), at.translation.x,
+                  at.translation.y, at.translation.z, shot.pitch, shot.yaw);
     }
 
     return Result<void>::Success();
@@ -633,7 +641,7 @@ bool TerrainMountainShowcase::Finish(const screen::ScreenRenderer& renderer) noe
     bool written = true;
     for (usize view = 0; view < MountainViewCount; ++view) {
         const auto kind = static_cast<MountainViewKind>(view);
-        const StringView name = mountain::MountainJudge::NameOf(kind);
+        const StringView name = mountain::NameOf(kind);
         const ShowcasePicture picture = ShowcasePicture::Of(renderer, static_cast<uint32>(view));
         const ShowcasePicture shell =
             ShowcasePicture::Of(renderer, static_cast<uint32>(view + MountainViewCount));

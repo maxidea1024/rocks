@@ -1,5 +1,6 @@
 #include "MountainViewFinder.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
@@ -10,6 +11,8 @@ namespace sandbox::mountain {
 using namespace rocks;
 
 namespace {
+
+inline constexpr LogCategory LogMountainView{"Sandbox.MountainView"};
 
 constexpr double FullWeight = 255.0;
 // 광선이 나아가는 최대 단계 수다.
@@ -50,6 +53,10 @@ constexpr int32 GroundDirections = 16;
 
 // 둘레를 재는 칸의 수(가운데에서 한쪽)다.
 constexpr int32 SpotReach = 4;
+
+// 오목함을 재는 거리(칸)와 마주 보는 두 쪽의 축이다. 거리는 SpotReach를 넘지 않는다.
+constexpr int32 HollowReaches[] = {1, 2, 4};
+constexpr IntVec2 HollowAxes[] = {IntVec2(1, 0), IntVec2(0, 1), IntVec2(1, 1), IntVec2(1, -1)};
 
 // 점수에서 빼는 정도다. 지형 밖이 보이면 가장 나쁘다.
 constexpr double OutsidePenalty = 8.0;
@@ -94,7 +101,9 @@ Result<void> MountainViewFinder::Find(MountainShots& shots) noexcept {
     groundRule.separation = 15;
     groundRule.count = 64;
     groundRule.secondWeight = 80;
-    groundRule.slopeLimit = 0.25f;
+    // layer는 비탈에서 섞이므로 약 42도까지 받고, 양쪽이 솟아 시야를 막는 골짜기 바닥은 뺀다.
+    groundRule.slopeLimit = 0.9f;
+    groundRule.hollowLimit = 0.1f;
 
     Array<IntVec2> slopes(allocator_);
     Array<IntVec2> grounds(allocator_);
@@ -117,13 +126,18 @@ Result<void> MountainViewFinder::Find(MountainShots& shots) noexcept {
         FindMiddle(slopes.View(), found[static_cast<usize>(MountainViewKind::Middle)]);
     shots.views[static_cast<usize>(MountainViewKind::Ground)] =
         FindGround(grounds.View(), found[static_cast<usize>(MountainViewKind::Ground)]);
-    for (const bool one : found) {
-        if (!one) {
-            return Result<void>::Failure(ErrorCode::NotFound);
+    bool complete = true;
+    for (usize view = 0; view < MountainViewCount; ++view) {
+        if (!found[view]) {
+            Log::Error(LogMountainView,
+                       "The mountain has no place for the {View} view; {Slopes} slope and "
+                       "{Grounds} ground spots were tried",
+                       NameOf(static_cast<MountainViewKind>(view)), slopes.Size(), grounds.Size());
+            complete = false;
         }
     }
 
-    return Result<void>::Success();
+    return complete ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
 }
 
 MountainView MountainViewFinder::FindOverview(bool& found) const noexcept {
@@ -221,7 +235,7 @@ MountainView MountainViewFinder::FindGround(Span<const IntVec2> spots, bool& fou
     goal.layerShare = 0.2;
     goal.skyShare = 0.2;
     goal.litShare = 0.6;
-    goal.nearLimit = 1.2;
+    goal.nearLimit = 3.0;
     goal.columns = 24;
     goal.rows = 14;
 
@@ -263,12 +277,20 @@ Result<void> MountainViewFinder::FindMixedSpots(const MixedSpotRule& rule,
     for (int32 y = margin; y < grid.size - margin; y += rule.stride) {
         for (int32 x = margin; x < grid.size - margin; x += rule.stride) {
             const auto center = static_cast<usize>(grid.IndexOf(x, y));
-            const float dx =
-                (terrain_.heights[center + 1] - terrain_.heights[center - 1]) / (2.0f * grid.cell);
-            const float dy = (terrain_.heights[static_cast<usize>(grid.IndexOf(x, y + 1))] -
-                              terrain_.heights[static_cast<usize>(grid.IndexOf(x, y - 1))]) /
-                             (2.0f * grid.cell);
-            if (math::Sqrt(dx * dx + dy * dy) > rule.slopeLimit) {
+            // 네 이웃까지의 기울기를 따로 본다. 마주 보는 두 이웃의 차이로 재면 골짜기 바닥이
+            // 평지로 보인다.
+            const float height = terrain_.heights[center];
+            const float dx = math::Max(math::Abs(terrain_.heights[center + 1] - height),
+                                       math::Abs(height - terrain_.heights[center - 1])) /
+                             grid.cell;
+            const float dy =
+                math::Max(math::Abs(terrain_.heights[static_cast<usize>(grid.IndexOf(x, y + 1))] -
+                                    height),
+                          math::Abs(height -
+                                    terrain_.heights[static_cast<usize>(grid.IndexOf(x, y - 1))])) /
+                grid.cell;
+            if (math::Sqrt(dx * dx + dy * dy) > rule.slopeLimit ||
+                HollowAt(x, y) > rule.hollowLimit) {
                 continue;
             }
 
@@ -449,6 +471,24 @@ bool MountainViewFinder::IsLit(usize vertex) const noexcept {
     const double cell = static_cast<double>(grid.cell);
     const Vec3d at(x * cell, y * cell, static_cast<double>(terrain_.heights[vertex]) + ShadowLift);
     return March(at, toSun_) < 0.0;
+}
+
+float MountainViewFinder::HollowAt(int32 x, int32 y) const noexcept {
+    const MountainGrid& grid = terrain_.grid;
+    const float height = terrain_.heights[static_cast<usize>(grid.IndexOf(x, y))];
+    float hollow = 0.0f;
+    for (const int32 reach : HollowReaches) {
+        for (const IntVec2 axis : HollowAxes) {
+            const int32 dx = axis.x * reach;
+            const int32 dy = axis.y * reach;
+            const float ahead = terrain_.heights[static_cast<usize>(grid.IndexOf(x + dx, y + dy))];
+            const float behind = terrain_.heights[static_cast<usize>(grid.IndexOf(x - dx, y - dy))];
+            const float distance = grid.cell * math::Sqrt(static_cast<float>(dx * dx + dy * dy));
+            hollow = math::Max(hollow, ((ahead + behind) * 0.5f - height) / distance);
+        }
+    }
+
+    return hollow;
 }
 
 double MountainViewFinder::HeightAt(double x, double y) const noexcept {

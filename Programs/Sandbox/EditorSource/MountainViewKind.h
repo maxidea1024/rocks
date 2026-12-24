@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Text/StringView.h>
 
 namespace sandbox::mountain {
 
@@ -15,5 +16,19 @@ enum class MountainViewKind : rocks::uint8 {
 };
 
 inline constexpr rocks::usize MountainViewCount = 3;
+
+// 로그와 화면 파일의 이름에 쓰는 이름이다.
+constexpr rocks::StringView NameOf(MountainViewKind kind) noexcept {
+    switch (kind) {
+    case MountainViewKind::Overview:
+        return "Overview";
+    case MountainViewKind::Middle:
+        return "Middle";
+    case MountainViewKind::Ground:
+        return "Ground";
+    }
+
+    return "Unknown";
+}
 
 } // namespace sandbox::mountain
