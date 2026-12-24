@@ -231,13 +231,15 @@ struct PreviewWindow {
 };
 
 // 스킨 메시 미리보기에 LOD가 count개인 로드 사본을 넣는다(본 없음 — LOD 고르기만 본다).
-inline bool GiveSkinnedLods(World& world, Allocator& allocator, uint32 count) noexcept {
+inline bool GiveSkinnedLods(World& world, Allocator& allocator, uint32 count,
+                            int32 minimumLod = 0) noexcept {
     auto made = SharedPtr<SkinnedMeshShared>::TryMake(allocator, allocator);
     if (!made) {
         return false;
     }
 
     made.Value()->generation = 1;
+    made.Value()->meshMinLod = minimumLod;
     for (uint32 lod = 0; lod < count; ++lod) {
         SkinnedMeshLodInfo info(allocator);
         info.hasData = true;

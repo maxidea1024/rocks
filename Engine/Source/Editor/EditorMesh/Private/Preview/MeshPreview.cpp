@@ -355,13 +355,23 @@ void MeshPreview::OnPick(const EditorPreviewPick& pick) noexcept {
     }
 
     const render::EditorPickResult& result = pick.result;
-    bool otherLod = false;
+    // 지금 장면과 맞지 않는 칸이 있는지다. 있으면 빈 곳을 눌렀다고 볼 수 없다.
+    bool stale = false;
     // 칸이 미리보기 메시면 그 섹션이다.
     const auto sectionAt = [&](usize cell) noexcept {
         const render::RenderInstanceId instance = result.instances[cell];
+        if (instance.IsNull()) {
+            return Optional<uint32>();
+        }
+
         const Optional<ObjectHandle> component = scene->FindComponent(instance);
-        if (!component.HasValue() || component.Value() != component_ ||
-            cell >= result.sections.Size() ||
+        if (!component.HasValue()) {
+            // 답이 오는 사이 LOD가 바뀌었거나 메시를 다시 만들었다.
+            stale = true;
+            return Optional<uint32>();
+        }
+
+        if (component.Value() != component_ || cell >= result.sections.Size() ||
             result.sections[cell] == render::EditorPickNoSection) {
             return Optional<uint32>();
         }
@@ -369,7 +379,7 @@ void MeshPreview::OnPick(const EditorPreviewPick& pick) noexcept {
         // 새 LOD를 기다리며 앞 LOD를 그리는 동안의 답은 다른 LOD의 섹션 번호다.
         const Optional<uint32> lod = scene->FindInstanceLod(instance);
         if (!lod.HasValue() || static_cast<int32>(lod.Value()) != shown.Value()) {
-            otherLod = true;
+            stale = true;
             return Optional<uint32>();
         }
 
@@ -392,7 +402,7 @@ void MeshPreview::OnPick(const EditorPreviewPick& pick) noexcept {
     }
 
     if (!section.HasValue()) {
-        if (!otherLod) {
+        if (!stale) {
             state_->ClearHighlight();
         }
 
@@ -401,7 +411,7 @@ void MeshPreview::OnPick(const EditorPreviewPick& pick) noexcept {
 
     const MeshSectionRef picked{.lod = static_cast<uint32>(shown.Value()),
                                 .section = section.Value()};
-    state_->HighlightSection(picked);
+    state_->PickSection(picked);
     if (pick.click.button == EditorViewportButton::Right) {
         sectionMenu_.ExecuteIfBound(picked, pick.click);
     }
@@ -438,22 +448,34 @@ Result<void> MeshPreview::UpdateStatic(World& world, int32 forcedLodModel) noexc
 Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noexcept {
     // 컴포넌트가 Tick하지 않으므로 Tick이 하던 LOD 고르기와 skinning을 여기서 한다(기준 자세라
     // LOD나 메시가 바뀔 때만 다시 구한다).
-    return world.With<SkeletalMeshComponent>(
-        component_, [this, forcedLodModel](SkeletalMeshComponent& value) noexcept {
+    Optional<uint32> minimumLod;
+    Result<void> updated = world.With<SkeletalMeshComponent>(
+        component_, [this, forcedLodModel, &minimumLod](SkeletalMeshComponent& value) noexcept {
             if (auto forced = value.SetForcedLodModel(forcedLodModel); !forced) {
                 return forced;
             }
 
-            // 자동은 정적 메시처럼 LOD 0이다. 렌더가 고른 값이 없으면 컴포넌트는 앞 LOD에 머문다.
+            // 자동은 정적 메시처럼 LOD 0(Minimum LOD 아래면 그 LOD)이다. 렌더가 고른 값이 없으면
+            // 컴포넌트는 앞 LOD에 머문다.
             value.SetDesiredLodFromRender(0);
             (void)value.UpdateLodStatus();
-            if (value.LoadedSkinnedMesh() == nullptr ||
-                (value.HasSkinningFrame() && value.SkinningLod() == value.RenderLod())) {
+            if (value.LoadedSkinnedMesh() == nullptr) {
+                return Result<void>::Success();
+            }
+
+            minimumLod = static_cast<uint32>(value.ComputeMinLod());
+            if (value.HasSkinningFrame() && value.SkinningLod() == value.RenderLod()) {
                 return Result<void>::Success();
             }
 
             return value.RefreshSkinning(++skinningFrame_);
         });
+    if (minimumLod.HasValue()) {
+        // 듣는 쪽이 World를 읽을 수 있게 컴포넌트를 놓은 뒤에 알린다.
+        state_->SetMinimumLod(minimumLod.Value());
+    }
+
+    return updated;
 }
 
 Result<MeshPreview::Target> MeshPreview::ReadTarget() const noexcept {

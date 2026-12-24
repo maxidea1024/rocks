@@ -14,14 +14,17 @@ MeshPreviewState::MeshPreviewState(Allocator& allocator) noexcept : changed_(all
 
 void MeshPreviewState::SetLod(int32 lod) noexcept {
     const int32 next = lod < AutoLod ? AutoLod : lod;
-    const uint32 drawn = next == AutoLod ? 0 : static_cast<uint32>(next);
-    Marks marks = marks_;
-    if (drawn != DrawnLod()) {
-        marks.highlightedSection.Reset();
-        marks.isolatedSection.Reset();
+    Change(next, MarksOnLod(DrawnLodOf(next, minimumLod_)));
+}
+
+void MeshPreviewState::SetMinimumLod(uint32 lod) noexcept {
+    if (minimumLod_ == lod) {
+        return;
     }
 
-    Change(next, marks);
+    marks_ = MarksOnLod(DrawnLodOf(lod_, lod));
+    minimumLod_ = lod;
+    changed_.Broadcast();
 }
 
 void MeshPreviewState::KeepLodBelow(uint32 count) noexcept {
@@ -31,6 +34,10 @@ void MeshPreviewState::KeepLodBelow(uint32 count) noexcept {
 }
 
 void MeshPreviewState::HighlightSection(MeshSectionRef section) noexcept {
+    if (section.lod < minimumLod_) {
+        return;
+    }
+
     Marks marks;
     marks.highlightedSection = section;
     if (marks_.isolatedSection.HasValue() && marks_.isolatedSection.Value() == section) {
@@ -40,7 +47,26 @@ void MeshPreviewState::HighlightSection(MeshSectionRef section) noexcept {
     Change(LodToDraw(section.lod), marks);
 }
 
+void MeshPreviewState::PickSection(MeshSectionRef section) noexcept {
+    if (section.lod < minimumLod_) {
+        return;
+    }
+
+    Marks marks = marks_;
+    marks.highlightedSection = section;
+    marks.highlightedSlot.Reset();
+    if (marks.isolatedSection.HasValue() && marks.isolatedSection.Value() != section) {
+        marks.isolatedSection.Reset();
+    }
+
+    Change(LodToDraw(section.lod), marks);
+}
+
 void MeshPreviewState::IsolateSection(MeshSectionRef section) noexcept {
+    if (section.lod < minimumLod_) {
+        return;
+    }
+
     Marks marks;
     marks.isolatedSection = section;
     if (marks_.highlightedSection.HasValue() && marks_.highlightedSection.Value() == section) {
@@ -106,6 +132,17 @@ void MeshPreviewState::KeepMarksWithin(Span<const uint32> sectionCounts,
     }
 
     Change(lod_, marks);
+}
+
+MeshPreviewState::Marks MeshPreviewState::MarksOnLod(uint32 drawn) const noexcept {
+    Marks marks = marks_;
+    for (Optional<MeshSectionRef>* section : {&marks.highlightedSection, &marks.isolatedSection}) {
+        if (section->HasValue() && section->Value().lod != drawn) {
+            section->Reset();
+        }
+    }
+
+    return marks;
 }
 
 void MeshPreviewState::Change(int32 lod, const Marks& marks) noexcept {

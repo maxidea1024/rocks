@@ -6,6 +6,7 @@
 #include "MeshPreviewTestSupport.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportCommands.h>
 
@@ -17,6 +18,9 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/Components/StaticMeshLoadInfo.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 
 // 미리보기의 섹션을 클릭하는 시험들이 함께 쓰는 재료다: 렌더러 대역과, 창을 화면에 놓고 클릭의
@@ -61,6 +65,19 @@ struct SectionRenderer {
         return connection && scene != nullptr && scene->AttachConnection(connection.Get()).IsOk();
     }
 
+    // 바닥에 메시를 준다. 다음 Frame이 그 인스턴스를 other에 적는다.
+    bool GiveFloor(editor::EditorPreviewScene& preview) noexcept {
+        auto given = worlds.last->With<StaticMeshComponent>(
+            preview.Floor(), [this](StaticMeshComponent& component) noexcept {
+                StaticMeshLoadInfo info(allocator);
+                info.materialSlotCount = 1;
+                info.renderLodCount = 1;
+                return info.renderSlotMaterials.TryPushBack(AssetId{}).IsOk() &&
+                       component.ApplyLoadedMeshInfo(component.GetStaticMesh().asset, info).IsOk();
+            });
+        return given && given.Value();
+    }
+
     // 미리보기를 갱신하고 packet 하나를 받아들인다. 스킨 메시를 새로 실었으면 그 인스턴스를 적는다.
     bool Frame() noexcept {
         (void)arena.Reset();
@@ -95,7 +112,7 @@ struct SectionRenderer {
     UniquePtr<RenderSceneConnection> connection;
     RenderSceneSubsystem* scene = nullptr;
     render::RenderInstanceId body;
-    // 바닥이나 하늘이다.
+    // 바닥이다(GiveFloor).
     render::RenderInstanceId other;
     uint32 adds = 0;
     bool started = false;

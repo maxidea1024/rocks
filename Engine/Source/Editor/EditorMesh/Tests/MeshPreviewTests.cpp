@@ -263,6 +263,55 @@ TEST(MeshPreviewState_MarksFollowLod) {
     state.OnChanged().Remove(handle.Value());
 }
 
+// 그릴 수 있는 가장 낮은 LOD가 바뀌면 자동과 그 아래 번호가 그 LOD를 그린다. 그 아래 LOD의 섹션은
+// 표시하지 못한다.
+TEST(MeshPreviewState_MinimumLod) {
+    SystemAllocator allocator;
+    MeshPreviewState state(allocator);
+    uint32 changes = 0;
+    auto handle = state.OnChanged().TryAddLambda([&changes]() noexcept { ++changes; });
+    REQUIRE(handle);
+    const MeshSectionRef base{0, 1};
+    const MeshSectionRef second{1, 1};
+    state.HighlightSection(base);
+    state.SetMinimumLod(1);
+    CHECK(changes == 2u && state.DrawnLod() == 1u && !state.HighlightedSection().HasValue());
+    state.SetMinimumLod(1);
+    state.HighlightSection(base);
+    state.IsolateSection(base);
+    state.PickSection(base);
+    CHECK(changes == 2u);
+    state.IsolateSection(second);
+    CHECK(state.Lod() == MeshPreviewState::AutoLod);
+    // LOD 0을 골라도 그리는 LOD는 같다.
+    state.SetLod(0);
+    CHECK(state.DrawnLod() == 1u && state.IsolatedSection() == second);
+    state.SetMinimumLod(0);
+    CHECK(state.DrawnLod() == 0u && !state.IsolatedSection().HasValue());
+    state.OnChanged().Remove(handle.Value());
+}
+
+// viewport에서 누른 섹션의 강조는 슬롯 강조만 지우고 슬롯 격리와 같은 섹션의 격리는 남긴다.
+TEST(MeshPreviewState_PickKeepsIsolation) {
+    SystemAllocator allocator;
+    MeshPreviewState state(allocator);
+    const MeshSectionRef first{0, 0};
+    const MeshSectionRef second{0, 1};
+    state.HighlightSlot(2);
+    state.IsolateSlot(2);
+    state.PickSection(first);
+    CHECK(state.HighlightedSection() == first && !state.HighlightedSlot().HasValue());
+    CHECK(state.IsolatedSlot() == 2u);
+    // Details의 체크는 지금처럼 다른 종류의 값을 지운다.
+    state.HighlightSection(second);
+    CHECK(!state.IsolatedSlot().HasValue());
+    state.IsolateSection(second);
+    state.PickSection(second);
+    CHECK(state.IsolatedSection() == second);
+    state.PickSection(first);
+    CHECK(!state.IsolatedSection().HasValue() && state.HighlightedSection() == first);
+}
+
 // 셸 렌더가 없으면 두 종류 모두 안내 글만 있는 viewport다. LOD를 바꾸고 놓아도 된다.
 TEST(MeshPreview_HintWithoutWorlds) {
     Scene scene;

@@ -557,6 +557,8 @@ private:
     // 슬롯 행의 이름 칸이다(name과 체크 둘).
     Result<SharedPtr<ui::Element>> MakeSlotName(Allocator& allocator, uint32 slot,
                                                 const Text& name) noexcept;
+    // 미리보기가 그릴 수 있는 대상인지다(Minimum LOD 아래 LOD의 섹션이면 체크가 꺼진다).
+    bool CanMark(const MarkTarget& target) const noexcept;
     bool IsMarked(const MarkTarget& target, bool isolate) const noexcept;
     void SetMarked(const MarkTarget& target, bool isolate, bool on) noexcept;
     // 살아 있는 체크를 창 상태에 맞춘다.

@@ -73,6 +73,7 @@ Result<void> MeshDetailsLayout::AddMarkChecks(Allocator& allocator, ui::StackPan
             return placed;
         }
 
+        check.Value()->SetEnabled(CanMark(target));
         (isolate ? widgets.isolate : widgets.highlight) = check.Value();
     }
 
@@ -100,6 +101,10 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSlotName(Allocator& alloca
     }
 
     return made ? ElementResult::Success(column.Value()) : ElementResult::Failure(made.Error());
+}
+
+bool MeshDetailsLayout::CanMark(const MarkTarget& target) const noexcept {
+    return target.slot || (preview_ != nullptr && target.lod >= preview_->MinimumLod());
 }
 
 bool MeshDetailsLayout::IsMarked(const MarkTarget& target, bool isolate) const noexcept {
@@ -150,6 +155,7 @@ void MeshDetailsLayout::SyncMarks() noexcept {
                 continue;
             }
 
+            check->SetEnabled(CanMark(target));
             if (auto set = check->SetState(MeshCheckState(IsMarked(target, isolate))); !set) {
                 Warn("refresh a highlight check", set.Error());
             }

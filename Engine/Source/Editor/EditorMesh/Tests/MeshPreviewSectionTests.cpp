@@ -113,7 +113,8 @@ TEST(MeshPreview_ClickHighlightsSection) {
     SectionBench bench(scene, MeshEditorKind::Skeletal, worlds);
     REQUIRE(bench.ready && renderer.Attach());
     REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 2));
-    REQUIRE(renderer.Frame() && renderer.adds == 1u);
+    REQUIRE(renderer.GiveFloor(*bench.window->window->Preview()->Scene()));
+    REQUIRE(renderer.Frame() && renderer.adds == 1u && !renderer.other.IsNull());
     const uint64 revision = scene.bodyDoc->Revision();
     MeshPreviewState& state = bench.State();
 
@@ -137,6 +138,11 @@ TEST(MeshPreview_ClickHighlightsSection) {
     bench.Click();
     REQUIRE(bench.Answer(renderer.other, 0));
     CHECK(!state.HighlightedSlot().HasValue());
+    // 격리한 슬롯의 섹션을 눌러도 격리가 남는다.
+    state.IsolateSlot(1);
+    bench.Click();
+    REQUIRE(bench.Answer(renderer.body, 1));
+    CHECK(state.HighlightedSection() == (MeshSectionRef{0, 1}) && state.IsolatedSlot() == 1u);
     CHECK(scene.bodyDoc->Revision() == revision);
 
     // 창을 놓으면 묻지 않는다.
@@ -170,10 +176,47 @@ TEST(MeshPreview_ClickIgnoresPreviousLod) {
     REQUIRE(bench.Answer(renderer.body, 1));
     CHECK(state.HighlightedSlot() == 2u && state.Lod() == 1);
 
+    // 답이 오는 사이 새 LOD로 바뀌면 답의 인스턴스는 이미 없다. 빈 곳을 누른 것이 아니다.
+    const render::RenderInstanceId previous = renderer.body;
+    bench.Click();
     renderer.resources.waitingLod = NumericLimits<uint32>::Max();
-    REQUIRE(renderer.Frame() && renderer.adds == 2u);
+    REQUIRE(renderer.Frame() && renderer.adds == 2u && renderer.body != previous);
+    REQUIRE(bench.Answer(previous, 1));
+    CHECK(state.HighlightedSlot() == 2u && !state.HighlightedSection().HasValue());
     bench.Click();
     REQUIRE(bench.Answer(renderer.body, 1));
+    CHECK(state.HighlightedSection() == (MeshSectionRef{1, 1}));
+}
+
+// 메시의 Minimum LOD가 1이면 자동은 LOD 1을 그린다. 누른 섹션은 LOD 1의 것이고 자동이 풀리지
+// 않는다. LOD 0을 골라도 LOD 1을 그린다.
+TEST(MeshPreview_ClickFollowsMinimumLod) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    PreviewWorlds worlds;
+    REQUIRE(worlds.registered);
+    PreviewConfig settings(worlds);
+    REQUIRE(settings.ready);
+    SectionRenderer renderer(worlds);
+    SectionBench bench(scene, MeshEditorKind::Skeletal, worlds);
+    REQUIRE(bench.ready && renderer.Attach());
+    MeshPreviewState& state = bench.State();
+    state.HighlightSection({.lod = 0, .section = 0});
+    REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 3, 1));
+    REQUIRE(renderer.Frame() && renderer.adds == 1u);
+    CHECK(state.MinimumLod() == 1u && state.DrawnLod() == 1u);
+    CHECK(!state.HighlightedSection().HasValue());
+    bench.Click();
+    REQUIRE(bench.Answer(renderer.body, 1));
+    CHECK(state.HighlightedSection() == (MeshSectionRef{1, 1}));
+    CHECK(state.Lod() == MeshPreviewState::AutoLod);
+    REQUIRE(renderer.Frame());
+    const EditorSectionView shown = ShownSections(*worlds.last, MeshEditorKind::Skeletal);
+    CHECK(shown.lod == 1 && shown.selectedSection == 1);
+
+    state.SetLod(0);
+    REQUIRE(renderer.Frame());
+    CHECK(bench.window->window->Preview()->ShownLod() == 1);
     CHECK(state.HighlightedSection() == (MeshSectionRef{1, 1}));
 }
 
@@ -220,6 +263,12 @@ TEST(MeshPreview_FocusFramesSection) {
     REQUIRE(worlds.registered);
     SectionBench bench(scene, MeshEditorKind::Skeletal, worlds);
     REQUIRE(bench.ready && bench.Viewport().Commands() != nullptr);
+    // 메시가 올라온 첫 프레임이 전체를 맞춘다.
+    CHECK(bench.Viewport().IsFramePending());
+    REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 1));
+    render::ViewDesc drawn;
+    (void)bench.Viewport().FillSceneView(drawn, render::ViewId{});
+    REQUIRE(!bench.Viewport().IsFramePending());
     const auto lookAt = [&bench]() noexcept {
         return bench.Viewport().View().Navigation().Camera().perspective.lookAt;
     };
@@ -237,6 +286,12 @@ TEST(MeshPreview_FocusFramesSection) {
     const uint64 camera = bench.Viewport().View().Navigation().Revision();
     CHECK(focus());
     CHECK(bench.Viewport().View().Navigation().Revision() == camera);
+    CHECK(!bench.Viewport().IsFramePending());
+
+    // 슬롯만 강조했으면 메시 전체다.
+    bench.State().HighlightSlot(0);
+    CHECK(focus());
+    CHECK(bench.Viewport().IsFramePending());
 }
 
 // 섹션 경계는 원본 LOD의 그 묶음 정점으로 구한다. 문서가 바뀌면 다시 읽고, 읽지 못하면 빈 값이다.
@@ -263,6 +318,10 @@ TEST(MeshSectionBounds_ReadsSourceSections) {
     REQUIRE(scene.EditBody(
         fields, [](SkeletalMesh& mesh) noexcept { mesh.sourceLods[0].hasSource = false; }));
     CHECK(!bounds.Find({.lod = 0, .section = 0}).HasValue());
+    // 되돌리면 다시 읽는다.
+    REQUIRE(scene.commands.Undo(scene.Header(scene.bodyDoc)).IsSuccess());
+    const Optional<Box<double>> restored = bounds.Find({.lod = 0, .section = 0});
+    CHECK(restored.HasValue() && restored.Value().max == Vec3d(100.0, 100.0, 0.0));
     bounds.Release();
     CHECK(!bounds.Find({.lod = 1, .section = 1}).HasValue());
 }
