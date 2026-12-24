@@ -276,8 +276,8 @@ void AbilityInputBinder::OnAction(const SharedPtr<Link>& link, usize index,
 }
 
 bool AbilityInputBinder::IsAroundPause() const noexcept {
-    const AbilityWorldState* const world = owner_.WorldState();
-    return owner_.Component().GetWorld().IsFramePaused() || (world != nullptr && world->wasPaused);
+    const SharedPtr<AbilityWorldState>& world = owner_.WorldState();
+    return owner_.Component().GetWorld().IsFramePaused() || (world && world->wasPaused);
 }
 
 void AbilityInputBinder::Release(Entry& entry) noexcept {

@@ -90,12 +90,12 @@ public:
         return abilities_;
     }
 
-    // 플레이어의 입력에 이은 것이다(6.7절).
-    // World를 떠났으면 null이다.
-    const AbilityWorldState* WorldState() const noexcept {
-        return world_.Get();
+    // 효과를 쓰지 못하는 World거나 World를 떠났으면 null이다.
+    const SharedPtr<AbilityWorldState>& WorldState() const noexcept {
+        return world_;
     }
 
+    // 플레이어의 입력에 이은 것이다(6.7절).
     AbilityInputBinder& Input() noexcept {
         return input_;
     }
