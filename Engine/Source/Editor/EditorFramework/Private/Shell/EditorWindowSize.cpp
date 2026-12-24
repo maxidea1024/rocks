@@ -17,8 +17,8 @@ constexpr float EditorWindowWorkAreaShare = 0.65f;
 
 Vec2 EditorWindowSizeFor(const IntRect& workArea, float dpiScale) noexcept {
     const float share = EditorWindowWorkAreaShare / dpiScale;
-    return {math::Floor(static_cast<float>(workArea.max.x - workArea.min.x) * share),
-            math::Floor(static_cast<float>(workArea.max.y - workArea.min.y) * share)};
+    return {math::Round(static_cast<float>(workArea.max.x - workArea.min.x) * share),
+            math::Round(static_cast<float>(workArea.max.y - workArea.min.y) * share)};
 }
 
 Vec2 EditorWindowSize(const platform::Window& window) noexcept {

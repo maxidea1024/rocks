@@ -346,7 +346,7 @@ void AssetBrowserAssetRow::ApplyThumbnailSize() noexcept {
 }
 
 bool AssetBrowserAssetRow::HasVisibleCaption() const noexcept {
-    return mode_ == AssetBrowserViewMode::Tiles &&
+    return mode_ != AssetBrowserViewMode::Tiles ||
            AssetTileMetricsOf(view_.ThumbnailSize()).hasCaption;
 }
 

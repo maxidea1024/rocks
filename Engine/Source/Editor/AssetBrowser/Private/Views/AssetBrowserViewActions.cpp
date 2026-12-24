@@ -1081,8 +1081,9 @@ bool AssetBrowserView::CheckActions() noexcept {
     if (editor != nullptr) {
         editor->CancelEditMode();
         expect(!editor->IsInEditMode() && editor->IsReadOnly() &&
-                   editor->GetText() == asset->Name(),
-               "Escape restores the name and the read-only label");
+                   editor->GetText() == asset->Name() &&
+                   editor->GetVisibility() == ui::Visibility::Visible,
+               "Escape restores the name and the read-only label, and the name stays visible");
     }
 
     return passed;
