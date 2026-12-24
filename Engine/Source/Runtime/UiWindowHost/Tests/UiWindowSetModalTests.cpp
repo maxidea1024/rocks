@@ -188,11 +188,39 @@ public:
         return KeyReply::Handled();
     }
 
+    void OnFocusLost(uint32) noexcept override {
+        ++losses;
+    }
+
     Vec2 ComputeDesiredSize(float) const noexcept override {
         return {};
     }
 
     int keys = 0;
+    int losses = 0;
+};
+
+// 누름과 뗌을 버튼과 상관없이 센다.
+class PressCounter final : public Element {
+    ROCKS_UI_ELEMENT(PressCounter, Element)
+
+public:
+    using Element::Element;
+
+    PointerReply OnPointerEvent(const PointerEvent& event) noexcept override {
+        downs += event.type == PointerEventType::Down ? 1 : 0;
+        ups += event.type == PointerEventType::Up ? 1 : 0;
+        moves += event.type == PointerEventType::Move ? 1 : 0;
+        return {.handled = true};
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return ModalContentSize;
+    }
+
+    int downs = 0;
+    int ups = 0;
+    int moves = 0;
 };
 
 // 소멸자에서 창 목록을 모으는 창 내용이다(33.18절 3 — 창 소멸 중 목록에 그 창이 드는지 본다).
@@ -1123,6 +1151,286 @@ TEST(UiWindowHost_ModalFrameSkipsTheModalBeingUpdated) {
     CHECK(pumps == 2 && nested.IsOk() && !nested.Value());
     REQUIRE(bench.windows.CloseModalWindow(opened.Value()));
     REQUIRE(bench.Step());
+}
+
+namespace {
+
+// 프레임 갱신 안에서 한 번 멈추는 자리다. 주 창의 단추 위가 동작 1이다.
+struct HeldScene {
+    ModalBench bench;
+    Delegate<void()> whileHeld;
+    bool hold = false;
+    int updates = 0;
+    int runs = 0;
+    uint32 lastAction = 0;
+    bool drawable = false;
+    bool painted = false;
+    bool failed = false;
+
+    bool Build() noexcept {
+        if (!bench.Build()) {
+            return false;
+        }
+
+        HeldScene* const self = this;
+        bench.windows.SetFrameUpdate(Delegate<void()>::CreateLambda([self]() noexcept {
+            ++self->updates;
+            if (self->hold) {
+                self->hold = false;
+                self->Stop();
+            }
+        }));
+        return true;
+    }
+
+    UiWindowSet::HeldFrameActions Actions() noexcept {
+        HeldScene* const self = this;
+        return {.find = Delegate<uint32(UiWindow&, const Element&)>::CreateLambda(
+                    [self](UiWindow& window, const Element& hit) noexcept -> uint32 {
+                        const Element* above = &hit;
+                        while (above != nullptr &&
+                               above != self->bench.primaryContent.button.Get()) {
+                            above = above->Parent();
+                        }
+
+                        return &window == self->bench.primary && above != nullptr ? 1 : 0;
+                    }),
+                .run = Delegate<void(uint32)>::CreateLambda([self](uint32 action) noexcept {
+                    ++self->runs;
+                    self->lastAction = action;
+                })};
+    }
+
+    void Stop() noexcept {
+        bench.windows.HoldFrames(Actions());
+        drawable = bench.windows.CanDrawHeldFrame();
+        whileHeld.ExecuteIfBound();
+        bench.windows.ReleaseFrames();
+    }
+
+    // 멈춘 동안 한 번 그린다.
+    void Draw() noexcept {
+        auto drawn = bench.windows.DrawHeldFrame();
+        failed = failed || !drawn;
+        painted = painted || (drawn && drawn.Value());
+    }
+
+    // 다음 프레임 갱신 안에서 멈춰 body를 부른다.
+    bool StepHeld(Delegate<void()>&& body) noexcept {
+        whileHeld = Move(body);
+        hold = true;
+        const bool stepped = bench.Step();
+        whileHeld = {};
+        return stepped && !hold && !failed;
+    }
+};
+
+} // namespace
+
+// 멈춘 동안(HoldFrames — 스크립트 디버거의 정지) 창은 그려지고, 누를 수 있는 것은 동작뿐이다. 누름은
+// 요소에 가지 않고 갱신 hook은 돌지 않는다.
+TEST(UiWindowHost_HeldFramesDrawAndRunOnlyActions) {
+    HeldScene scene;
+    REQUIRE(scene.Build());
+    ModalBench& bench = scene.bench;
+    REQUIRE(bench.primary->App().SetFocus(0, bench.primaryContent.keys));
+    int background = 0;
+    int preDraw = 0;
+    bench.windows.SetBackgroundUpdate(Delegate<bool()>::CreateLambda([&background]() noexcept {
+        ++background;
+        return false;
+    }));
+    bench.windows.SetPreDrawUpdate(
+        Delegate<void()>::CreateLambda([&preDraw]() noexcept { ++preDraw; }));
+    scene.updates = 0;
+    REQUIRE(scene.StepHeld(Delegate<void()>::CreateLambda([&scene]() noexcept {
+        ModalBench& at = scene.bench;
+        FakeModalWindow& window = *at.primaryFake;
+        CHECK(at.windows.IsHoldingFrames() && scene.drawable);
+        CHECK(window.Click(10, 10));
+        CHECK(window.Add(input::InputEvent::KeyDown(input::Key::A)));
+        CHECK(window.Add(input::InputEvent::KeyUp(input::Key::A)));
+        CHECK(window.Add(input::InputEvent::MouseWheel(1.0f, 10, 10)));
+        scene.Draw();
+        CHECK(scene.painted && scene.runs == 1 && scene.lastAction == 1);
+        CHECK(at.primaryContent.clicks == 0 && at.primaryContent.keys->keys == 0);
+        CHECK(at.primaryContent.button->IsHovered() && !at.primaryContent.button->IsPressed());
+
+        // 동작 밖에서 떼거나, 다른 버튼이거나, 누르지 않고 떼면 부르지 않는다.
+        const float outside = static_cast<float>(window.width) * 2;
+        CHECK(window.Add(input::InputEvent::MouseDown(input::MouseButton::Left, 10, 10)));
+        CHECK(window.Add(input::InputEvent::MouseUp(input::MouseButton::Left, outside, 10)));
+        CHECK(window.Add(input::InputEvent::MouseDown(input::MouseButton::Right, 10, 10)));
+        CHECK(window.Add(input::InputEvent::MouseUp(input::MouseButton::Right, 10, 10)));
+        CHECK(window.Add(input::InputEvent::MouseDown(input::MouseButton::Left, outside, 10)));
+        CHECK(window.Add(input::InputEvent::MouseUp(input::MouseButton::Left, 10, 10)));
+        scene.Draw();
+        CHECK(scene.runs == 1);
+
+        // 창 테두리를 끄는 동안의 바로 그리기는 World를 갱신하므로 하지 않는다.
+        const uint64 drawn = at.renderer.Statistics().drawCalls;
+        window.liveResize.Execute();
+        CHECK(at.renderer.Statistics().drawCalls == drawn);
+        // 닫기 요청은 남는다(멈춘 쪽이 본다).
+        window.closeRequested = true;
+        scene.Draw();
+        CHECK(window.closeRequested);
+        window.closeRequested = false;
+    })));
+    // hook은 바깥 Step의 몫 한 번씩뿐이다.
+    CHECK(scene.updates == 1 && background == 1 && preDraw == 1);
+    CHECK(!bench.windows.IsHoldingFrames());
+    CHECK(bench.primary->App().GetFocus(0) == bench.primaryContent.keys);
+    CHECK(bench.primaryContent.keys->losses == 0);
+    // 끝나면 입력과 바로 그리기가 돌아온다.
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    REQUIRE(bench.primaryFake->Add(input::InputEvent::KeyDown(input::Key::B)));
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.clicks == 1 && scene.runs == 1);
+    const uint64 drawn = bench.renderer.Statistics().drawCalls;
+    bench.primaryFake->liveResize.Execute();
+    CHECK(bench.renderer.Statistics().drawCalls > drawn);
+}
+
+// 정지를 시작하고 끝내는 일은 초점과 눌린 상태를 건드리지 않는다. 그것을 끝내는 이벤트는 정지 뒤에
+// 전하고, 정지 중에 버린 누름은 그 뗌도 (정지 뒤에 와도) 버린다.
+TEST(UiWindowHost_HeldFramesDeferWhatEndsAnEdit) {
+    HeldScene scene;
+    REQUIRE(scene.Build());
+    ModalBench& bench = scene.bench;
+    auto native = UniquePtr<FakeModalWindow>::TryMake(bench.allocator, bench.allocator,
+                                                      platform::WindowFrame::System);
+    auto counter = SharedPtr<PressCounter>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(native && counter);
+    FakeModalWindow& other = *native.Value();
+    const PressCounter& seen = *counter.Value();
+    REQUIRE(bench.windows.Add(UniquePtr<platform::Window>(Move(native.Value())), counter.Value(),
+                              Invariant("Counter")));
+    REQUIRE(bench.primaryFake->Add(input::InputEvent::MouseMove(10, 10)));
+    REQUIRE(bench.primaryFake->Add(
+        input::InputEvent::MouseDown(input::MouseButton::Left, 10, 10)));
+    REQUIRE(bench.Step());
+    REQUIRE(bench.primaryContent.button->IsPressed());
+    REQUIRE(bench.primary->App().SetFocus(0, bench.primaryContent.keys));
+    REQUIRE(scene.StepHeld(Delegate<void()>::CreateLambda([&scene, &other, &seen]() noexcept {
+        ModalBench& at = scene.bench;
+        CHECK(at.primaryFake->Add(
+            input::InputEvent::MouseUp(input::MouseButton::Left, 10, 10)));
+        input::InputEvent lost;
+        lost.type = input::InputEventType::FocusLost;
+        CHECK(at.primaryFake->Add(lost) && at.primaryFake->Add(lost));
+        CHECK(other.Add(input::InputEvent::MouseMove(5, 5)));
+        CHECK(other.Add(input::InputEvent::MouseDown(input::MouseButton::Right, 5, 5)));
+        CHECK(other.Add(input::InputEvent::MouseUp(input::MouseButton::Right, 5, 5)));
+        CHECK(other.Add(input::InputEvent::MouseDown(input::MouseButton::Middle, 5, 5)));
+        scene.Draw();
+        scene.Draw();
+        CHECK(at.primaryContent.button->IsPressed() && at.primaryContent.clicks == 0);
+        CHECK(at.primaryContent.keys->losses == 0 && scene.runs == 0);
+        CHECK(seen.downs == 0 && seen.ups == 0 && seen.moves != 0);
+    })));
+    // 같은 Step의 창 갱신이 미룬 것을 처리했다.
+    CHECK(!bench.primaryContent.button->IsPressed() && bench.primaryContent.clicks == 1);
+    CHECK(bench.primaryContent.keys->losses == 1);
+    REQUIRE(other.Add(input::InputEvent::MouseUp(input::MouseButton::Middle, 5, 5)));
+    REQUIRE(bench.Step());
+    CHECK(seen.downs == 0 && seen.ups == 0);
+    REQUIRE(other.Add(input::InputEvent::MouseDown(input::MouseButton::Middle, 5, 5)));
+    REQUIRE(other.Add(input::InputEvent::MouseUp(input::MouseButton::Middle, 5, 5)));
+    REQUIRE(bench.Step());
+    CHECK(seen.downs == 1 && seen.ups == 1);
+}
+
+// 모달이 막은 창에서도 동작은 눌린다. 막힌 창의 닫기 요청은 정지 뒤에 모달이 거절한다.
+TEST(UiWindowHost_HeldFramesRunActionsBehindAModal) {
+    HeldScene scene;
+    REQUIRE(scene.Build());
+    ModalBench& bench = scene.bench;
+    ModalContent content;
+    REQUIRE(content.Build(bench.allocator));
+    REQUIRE(bench.windows.AddModalWindow({.title = Invariant("Ask")}, content.root,
+                                         *bench.primary));
+    REQUIRE(bench.Settle());
+    FakeModalWindow& modal = *bench.made[0];
+    REQUIRE(scene.StepHeld(Delegate<void()>::CreateLambda([&scene, &modal]() noexcept {
+        ModalBench& at = scene.bench;
+        CHECK(at.windows.IsInputBlocked(*at.primary));
+        CHECK(at.primaryFake->Click(10, 10) && modal.Click(10, 10));
+        at.primaryFake->closeRequested = true;
+        scene.Draw();
+        CHECK(scene.runs == 1 && at.primaryFake->closeRequested);
+    })));
+    CHECK(content.clicks == 0 && bench.primaryContent.clicks == 0);
+    CHECK(!bench.primaryFake->closeRequested);
+    REQUIRE(modal.Click(10, 10));
+    REQUIRE(bench.Step());
+    CHECK(content.clicks == 1);
+}
+
+// Step 밖이나 창을 돌고 있는 자리에서 멈추면 그리지 않는다. 입력은 큐에 남는다.
+TEST(UiWindowHost_HeldFramesNeedTheFrameUpdate) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    CHECK(!bench.windows.IsHoldingFrames());
+    auto idle = bench.windows.DrawHeldFrame();
+    CHECK(idle && !idle.Value());
+    bench.windows.ReleaseFrames(); // 멈춰 있지 않으면 할 일이 없다
+
+    REQUIRE(bench.primary->App().SetFocus(0, bench.primaryContent.keys));
+    const uint64 drawn = bench.renderer.Statistics().drawCalls;
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    bench.windows.HoldFrames({});
+    CHECK(bench.windows.IsHoldingFrames() && !bench.windows.CanDrawHeldFrame());
+    auto outside = bench.windows.DrawHeldFrame();
+    CHECK(outside && !outside.Value());
+    bench.primaryFake->liveResize.Execute();
+    CHECK(bench.renderer.Statistics().drawCalls == drawn);
+    CHECK(bench.primary->App().GetFocus(0) == bench.primaryContent.keys);
+    bench.windows.ReleaseFrames();
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.clicks == 1);
+
+    // 창의 입력 콜백 안이다.
+    bool drawable = true;
+    UiWindowSet* const windows = &bench.windows;
+    bench.primaryContent.onClick = Delegate<void()>::CreateLambda([windows, &drawable]() noexcept {
+        windows->HoldFrames({});
+        drawable = windows->CanDrawHeldFrame();
+        windows->ReleaseFrames();
+    });
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.clicks == 2 && !drawable);
+}
+
+// 버린 누름의 뗌만 가로챈다.
+TEST(UiWindowHost_HeldPressesTakeTheirReleases) {
+    using input::InputEvent;
+    HeldPresses presses;
+    CHECK(presses.IsEmpty());
+    CHECK(!presses.Take(InputEvent::MouseUp(input::MouseButton::Left, 0, 0)));
+    presses.Add(InputEvent::MouseDown(input::MouseButton::Left, 0, 0));
+    presses.Add(InputEvent::KeyDown(input::Key::A));
+    presses.Add(InputEvent::MouseMove(1, 1)); // 누름이 아니다
+    CHECK(!presses.IsEmpty());
+    CHECK(!presses.Take(InputEvent::MouseUp(input::MouseButton::Right, 0, 0)));
+    CHECK(presses.Take(InputEvent::MouseUp(input::MouseButton::Left, 0, 0)));
+    CHECK(!presses.Take(InputEvent::MouseUp(input::MouseButton::Left, 0, 0)));
+    // 자동 반복은 버린 누름에 딸린 것이다. 뗌을 놓치고 새로 누르면 새 누름은 UI의 것이다.
+    CHECK(presses.Take(InputEvent::KeyDown(input::Key::A, true)));
+    CHECK(!presses.Take(InputEvent::KeyDown(input::Key::A)));
+    CHECK(!presses.Take(InputEvent::KeyUp(input::Key::A)) && presses.IsEmpty());
+    InputEvent touch;
+    touch.type = input::InputEventType::TouchBegan;
+    touch.touchIndex = 3;
+    presses.Add(touch);
+    touch.type = input::InputEventType::TouchEnded;
+    CHECK(presses.Take(touch) && presses.IsEmpty());
+    // 창이 초점을 잃으면 뗌이 오지 않을 수 있다.
+    presses.Add(InputEvent::KeyDown(input::Key::B));
+    InputEvent lost;
+    lost.type = input::InputEventType::FocusLost;
+    CHECK(!presses.Take(lost) && presses.IsEmpty());
 }
 
 } // namespace rocks::ui

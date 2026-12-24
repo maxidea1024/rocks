@@ -96,6 +96,10 @@ Result<void> CompileContext(CommandContext& context, CompilationStage stage) noe
         return stripped;
     }
 
+    if (auto kept = context.compilation.SetKeepLocals(context.arguments.keepLocals); !kept) {
+        return kept;
+    }
+
     if (auto checked = context.compilation.Check(context.diagnostics); !checked) {
         return checked;
     }
@@ -132,6 +136,8 @@ options:
                       the .sparkc files of --out that are not in it
   --strip <side>      'build' and 'dump' leave out the code a target does not run: server (for a
                       Client target) or client (for a Server target)
+  --keep-locals       'build' and 'dump' keep local variables until the end of their block, so the
+                      debugger can show them after their last use
   --issue-ids         'build' first issues the pending stable IDs (like 'ids')
   --check             'fmt' writes nothing and fails when a file is not formatted
   --max-frames <N>    'test' lets a waiting test run N frames (1 to 1000000, default 600)
@@ -277,6 +283,18 @@ bool Parse(Span<const StringView> input, CommandArguments& out, StringView& mess
                 return false;
             }
 
+            continue;
+        }
+
+        if (argument == "--keep-locals") {
+            const bool allowed = out.command == "build" || out.command == "dump";
+            if (!allowed || out.keepLocals) {
+                message = !allowed ? "'--keep-locals' is only for 'build' and 'dump'"
+                                   : "'--keep-locals' is given twice";
+                return false;
+            }
+
+            out.keepLocals = true;
             continue;
         }
 

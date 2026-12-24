@@ -4,6 +4,7 @@
 #include "ShellCommandSets.h"
 #include "ShellLevels.h"
 #include "ShellPreviewText.h"
+#include "ShellSparksDebug.h"
 #include "ShellTryout.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -145,6 +146,32 @@ void CheckTryoutPause(ui::UiWindowSet& windows, ui::Application& app,
     const bool resumed = StepTryoutFrames(windows);
     expect(resumed && world->Clock().GameTimeSeconds() > stepped,
            "the resumed Tryout world advances its game time");
+}
+
+// 스크립트가 디버거에 멈춘 동안의 명령이다(SparksDebugger 7절 DB-D18): Resume과 Stop만 보이고
+// 켜진다. 정지는 채널의 기다림으로 흉내 낸다(셸 프레임 밖이라 창은 그리지 않는다).
+void CheckTryoutScriptStop(const ui::CommandList& commands, ShellTryout& tryout,
+                           const auto& expect) noexcept {
+    ShellSparksDebug* const debugger = tryout.SparksDebug();
+    if (!expect(debugger != nullptr, "the Tryout has a Sparks debugger channel")) {
+        return;
+    }
+
+    ScriptDebugStop stop;
+    stop.path = "Game/Door.spark";
+    stop.line = 12;
+    debugger->Pump().Stopped(stop);
+    expect(tryout.IsScriptStopped() && commands.IsVisible(PlayWorldResumeCommand) &&
+               commands.IsEnabled(PlayWorldResumeCommand) &&
+               commands.IsEnabled(PlayWorldStopCommand) &&
+               !commands.IsVisible(PlayWorldPauseCommand) &&
+               !commands.IsEnabled(PlayWorldTogglePauseCommand) &&
+               !commands.IsEnabled(PlayWorldSkipCommand),
+           "a stopped script leaves only Resume and Stop");
+    debugger->Pump().Resumed(0);
+    expect(!tryout.IsScriptStopped() && commands.IsVisible(PlayWorldPauseCommand) &&
+               !commands.IsVisible(PlayWorldResumeCommand),
+           "the commands return when the script continues");
 }
 
 // Tryout World의 Director가 고른 override 형인지 본다(41장 41.6절 1 — Ignis 요청: 유효 override가
@@ -458,6 +485,7 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
         CheckTryoutSettings(allocator, tryout, *session, settings, expect);
         CheckTryoutExtensions(extensions, *session->GetEngine(), expect);
         CheckTryoutPause(windows, app, *commands, tryout, expect);
+        CheckTryoutScriptStop(*commands, tryout, expect);
     }
 
     // Stop(Esc)도 표시만 하고 다음 프레임이 끝낸다.

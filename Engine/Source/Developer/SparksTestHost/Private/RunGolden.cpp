@@ -1516,6 +1516,42 @@ Result<bool> CompileFolderRevision(Allocator& allocator, const CaseInput& input,
     return Result<bool>::Success(true);
 }
 
+// 줄 끝의 ` (N steps)`를 뗀 줄이다.
+StringView WithoutSteps(StringView line) noexcept {
+    constexpr StringView Tail = " steps)";
+    if (!line.EndsWith(Tail)) {
+        return line;
+    }
+
+    usize at = line.ByteCount() - Tail.ByteCount();
+    while (at > 0 && line.Data()[at - 1] >= '0' && line.Data()[at - 1] <= '9') {
+        --at;
+    }
+
+    return at >= 2 && line.Data()[at - 1] == '(' && line.Data()[at - 2] == ' '
+               ? StringView(line.Data(), at - 2)
+               : line;
+}
+
+// 명령 수를 빼고 견준 첫 다른 줄이다(같으면 line은 0).
+LineDifference FindResultDifference(StringView expected, StringView actual) noexcept {
+    LineDifference difference;
+    usize left = 0;
+    usize right = 0;
+    for (usize line = 1; left < expected.ByteCount() || right < actual.ByteCount(); ++line) {
+        const StringView wanted = LineAt(expected, left);
+        const StringView given = LineAt(actual, right);
+        if (WithoutSteps(wanted) != WithoutSteps(given)) {
+            difference.line = line;
+            difference.expected = wanted;
+            difference.actual = given;
+            return difference;
+        }
+    }
+
+    return difference;
+}
+
 Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                            const Compilation& compilation, uint32 mainModule, Report& report,
                            const RunInjection& injection, uint32& awaitsSeen,
@@ -2114,6 +2150,11 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                     }
 
                     RunRevision& revision = *revisions[revisions.Size() - 1];
+                    if (auto keep = revision.compilation.SetKeepLocals(compilation.KeepsLocals());
+                        !keep) {
+                        return keep;
+                    }
+
                     auto compiled = CompileRevision(allocator, input, *source, host, revision, why);
                     spent.compile += platform::MonotonicNanoseconds() - started;
                     if (!compiled) {
@@ -2160,6 +2201,11 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                     }
 
                     RunFolderRevision& revision = *folderRevisions[folderRevisions.Size() - 1];
+                    if (auto keep = revision.compilation.SetKeepLocals(compilation.KeepsLocals());
+                        !keep) {
+                        return keep;
+                    }
+
                     auto compiled =
                         CompileFolderRevision(allocator, input, *source, host, *currentCompilation,
                                               codes.View(), revision, pairs, next, why, spent);
@@ -3307,11 +3353,18 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
         return Result<void>::Success();
     }
 
-    const LineDifference difference = FindLineDifference(input.run, actual.View());
-    if (auto formatted = message.TryAppendFormat("{}: run differ from .run at line {}\n"
-                                                 "  expected: {}\n  actual:   {}\n  actual run:\n",
-                                                 input.name, difference.line, difference.expected,
-                                                 difference.actual);
+    const bool kept = compilation.KeepsLocals();
+    const LineDifference difference = kept ? FindResultDifference(input.run, actual.View())
+                                           : FindLineDifference(input.run, actual.View());
+    if (kept && difference.line == 0) {
+        return Result<void>::Success();
+    }
+
+    if (auto formatted = message.TryAppendFormat(
+            "{}: run differ from .run{} at line {}\n"
+            "  expected: {}\n  actual:   {}\n  actual run:\n",
+            input.name, kept ? StringView(" when local variables are kept") : StringView(),
+            difference.line, difference.expected, difference.actual);
         !formatted) {
         return formatted;
     }
@@ -3339,7 +3392,8 @@ Result<void> CheckRunGolden(Allocator& allocator, const CaseInput& input,
 
     // Gate G4(SparksRuntime 4절): 통과한 사례는 모든 AWAIT에서 fault·취소를 하나씩 주입해 누수를
     // 본다.
-    if (!input.gateSweep || report.Failures().Size() != failures) {
+    // 지역을 남긴 컴파일은 결과만 본다(같은 AWAIT를 이미 훑었다).
+    if (!input.gateSweep || compilation.KeepsLocals() || report.Failures().Size() != failures) {
         return Result<void>::Success();
     }
 

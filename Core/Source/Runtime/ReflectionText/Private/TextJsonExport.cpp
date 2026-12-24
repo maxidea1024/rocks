@@ -270,7 +270,7 @@ Result<void> Exporter::WriteInstanced(uint32 flags) noexcept {
 Result<void> Exporter::WriteField(const SchemaScope& scope, usize index, uint32 flags) noexcept {
     const TextSlot slot = FieldSlot(scope, index, flags);
     // 용도의 출력 제외 플래그가 경로의 어느 단계에 있으면 그 필드를 통째로 뺀다(10.1절).
-    if (IsTextOutputExcluded(context.Options().use, slot.flags)) {
+    if (IsTextOutputExcluded(context.Options().use, context.Options().JudgedFlags(slot.flags))) {
         return Result<void>::Success();
     }
 

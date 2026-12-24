@@ -42,6 +42,7 @@ enum class IrScalar : uint8 {
 
 inline constexpr uint32 NoIrRegister = NumericLimits<uint32>::Max();
 inline constexpr uint32 NoIrBlock = NumericLimits<uint32>::Max();
+inline constexpr uint32 NoIrStatement = NumericLimits<uint32>::Max();
 
 // 가상 레지스터 하나다.
 struct IrRegister {
@@ -164,6 +165,16 @@ struct IrInstruction {
     // Call의 명시한 타입 인자 목록(operands[types]가 개수, 뒤로 타입 번호), 없으면 NoIrRegister.
     uint32 types = NoIrRegister;
     SourceSpan span; // 낸 식·문장의 원문 범위
+    // 문장이 낸 첫 명령이면 그 문장의 원문 byte 위치, 아니면 NoIrStatement(SparksDebugger 3절).
+    uint32 statement = NoIrStatement;
+};
+
+// 원문 이름이 있는 지역 변수(매개변수·this 포함) 하나의 범위다: 명령 [begin, end)에서 보인다.
+struct IrLocal {
+    uint32 first = NoIrRegister; // 묶음의 첫 레지스터
+    uint32 begin = 0;
+    uint32 end = 0;
+    bool open = true; // 아직 범위가 끝나지 않았다(내리는 중)
 };
 
 // 기본 블록이다: 명령 [first, first + count). 마지막 명령이 끝 명령(Jump·Branch·Switch·Return·
@@ -183,7 +194,7 @@ struct IrCase {
 struct IrFunction {
     explicit IrFunction(Allocator& allocator) noexcept
         : registers(allocator), instructions(allocator), blocks(allocator), cases(allocator),
-          parameters(allocator), operands(allocator), strings(allocator) {
+          parameters(allocator), operands(allocator), strings(allocator), locals(allocator) {
     }
 
     uint32 module = 0;
@@ -203,6 +214,8 @@ struct IrFunction {
     Array<uint32> operands;
     // 문자열 상수(원문을 빌린다 — 컴파일이 살아 있는 동안 유효)다.
     Array<StringView> strings;
+    // 디버거에 보일 지역 변수다(BindLocal 순 — 안쪽 블록의 같은 이름이 뒤다).
+    Array<IrLocal> locals;
 };
 
 const char* IrOpName(IrOp op) noexcept;

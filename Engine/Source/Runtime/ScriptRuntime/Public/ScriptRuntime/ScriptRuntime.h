@@ -98,7 +98,7 @@ struct ScriptReloadReport {
 // runtime이 소멸할 때) 한 번 불린다. worldEnding은 묶인 World가 끝날 때 불린다: 게임 진행과 정리
 // hook이 끝났고 Registry는 아직 열려 있다. bridge가 쥔 엔진 객체의 루트를 여기서 놓는다(남으면
 // Registry를 닫을 수 없다). 함수는 null일 수 있다(모두 null은 안 된다). VM 실행을 열지 않아야
-// 한다. context는 runtime보다 오래 산다.
+// 한다. context는 runtime보다 오래 살거나 먼저 RemoveListener로 뺀다.
 //
 // 사용 예:
 //   const ScriptRuntimeListener listener{&bridge, &OnFrameEnd, &OnClosed};
@@ -249,6 +249,11 @@ public:
     // 더했으면 WrongContext(원인 로그), 함수가 모두 null이면 InvalidArgument, 할당 실패
     // OutOfMemory.
     Result<void> AddListener(const ScriptRuntimeListener& listener) noexcept;
+
+    // context가 같은 bridge를 모두 뺀다. runtime보다 먼저 끝나는 쪽이 부른다. 통지를 받는 도중에는
+    // 부르지 않는다. 없으면 아무 일도 하지 않는다.
+    //   runtime.RemoveListener(&bridge);   // bridge를 부수기 전에
+    void RemoveListener(const void* context) noexcept;
 
     // 프레임 끝을 알린다(ScriptWorldSubsystem의 프레임 끝 단계가 부른다 — 스크립트 단계 밖). 닫힌
     // runtime이나 수명 진입 안(호출자 버그 — Error 로그)이면 아무것도 하지 않는다.

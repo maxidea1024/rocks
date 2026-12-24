@@ -1270,6 +1270,7 @@ Result<void> Engine::RunFrame() noexcept {
     //    5단계로 미룬다.
     Result<void> outcome = Move(synced);
     const uint64 worldStart = platform::MonotonicNanoseconds();
+    const uint64 excludedBeforeWorlds = excludedNanoseconds_;
     deferWorldDestroy_ = true;
     worldTicking_ = true;
     for (usize index = 0; index < worlds_.Size(); ++index) {
@@ -1293,7 +1294,8 @@ Result<void> Engine::RunFrame() noexcept {
     }
 
     worldTicking_ = false;
-    worldTickNanoseconds_ = platform::MonotonicNanoseconds() - worldStart;
+    worldTickNanoseconds_ = platform::MonotonicNanoseconds() - worldStart -
+                            (excludedNanoseconds_ - excludedBeforeWorlds);
     BlockRequestedStreaming();
     deferWorldDestroy_ = false;
 
@@ -1746,6 +1748,17 @@ void Engine::LogShutdownFailure(const char* stage, ErrorCode error) const noexce
                "pending destroys, {LiveObjects} live objects)",
                stage, ErrorCodeName(error), static_cast<uint32>(worlds_.Size()), pending,
                liveObjects);
+}
+
+bool Engine::IsExitPending() noexcept {
+    return exitRequested_ || (config_.hooks != nullptr && config_.hooks->IsExitPending(*this));
+}
+
+void Engine::ResumeAfterStop(uint64 stoppedNanoseconds) noexcept {
+    ExcludeElapsedTime(stoppedNanoseconds);
+    if (config_.hooks != nullptr) {
+        config_.hooks->OnExecutionResumed(*this);
+    }
 }
 
 EngineStats Engine::Stats() const noexcept {

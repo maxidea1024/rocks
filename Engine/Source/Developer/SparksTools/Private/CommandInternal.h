@@ -42,6 +42,7 @@ struct CommandArguments {
     bool check = false;    // fmt의 `--check`
     // build·dump의 `--strip <server|client>`(SparksLanguage 14.7절, 없으면 None)
     CodeStrip strip = CodeStrip::None;
+    bool keepLocals = false; // build·dump의 `--keep-locals`(SparksDebugger 3절)
     uint32 maxFrames = 0; // test의 `--max-frames`(없으면 0 — 실행기 기본값)
     // check·build·ids의 `--json`(JSON Lines 출력 — Docs/Design/ScriptRuntime/36-EI6f4.ko.md
     // 32.112절 f4-D1)

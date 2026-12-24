@@ -738,6 +738,56 @@ TEST(SparksTools_BuildStrip) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// `--keep-locals`는 `--issue-ids`의 확인 컴파일에도 닿는다: 발급하며 쓴 모듈이 다음 build와 같은
+// byte이고, 옵션을 빼면 다르다.
+TEST(SparksTools_BuildKeepLocalsWhileIssuingIds) {
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(temp.Write("Schema/Engine.sparkbind.json",
+                           R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+{ "name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object", "scriptExtensible": true },
+{ "name": "Component", "id": "5a7e0000000000000000000000000002", "kind": "object", "fields": [ { "name": "Owner", "id": "5a7e0000000000000000000000000201", "type": "Actor" } ] },
+{ "name": "ScriptableComponent", "id": "5a7e0000000000000000000000000003", "kind": "object", "base": "Component", "scriptExtensible": true }
+] })"));
+        REQUIRE(temp.Write("Pkg/SparksPackage.json5",
+                           "{ name: \"Game\", sparks: 1, profile: \"full\" }\n"));
+        REQUIRE(temp.Write("Pkg/Door.spark",
+                           "class Door : ScriptableComponent {\n    @save var Open = false;\n\n"
+                           "    fn Sum(count: int): int {\n        let early = count * 3;\n"
+                           "        let late = early + 1;\n        let last = late * late;\n"
+                           "        return last;\n    }\n}\n"));
+        const String schema = temp.PathOf("Schema");
+        const String folder = temp.PathOf("Pkg");
+        const String out = temp.PathOf("Out");
+        const StringView issuing[] = {"build",    "--schema",      schema.View(), "--out",
+                                      out.View(), "--keep-locals", "--issue-ids", folder.View()};
+        const StringView keeping[] = {"build",    "--schema",      schema.View(), "--out",
+                                      out.View(), "--keep-locals", folder.View()};
+        const StringView plain[] = {"build", "--schema", schema.View(),
+                                    "--out", out.View(), folder.View()};
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, issuing, output) == ExitSuccess);
+            CHECK(output.output.View().EndsWith("wrote 1 of 1 modules\n"));
+        }
+
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, keeping, output) == ExitSuccess);
+            CHECK(output.output.View() == "0 errors in 1 modules\nwrote 0 of 1 modules\n");
+        }
+
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, plain, output) == ExitSuccess);
+            CHECK(output.output.View() == "0 errors in 1 modules\nwrote 1 of 1 modules\n");
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 TEST(SparksTools_BuildPendingIds) {
     SystemAllocator allocator;
     {

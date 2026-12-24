@@ -173,8 +173,8 @@ function processAlive(pid: number): boolean {
     }
 }
 
-// 자기 폴더에서 keep 밖의 칸을, 다른 pid 폴더는 그 프로세스가 없을 때만 지운다.
-export async function cleanSlots(storage: string, keep: string | undefined): Promise<void> {
+// 자기 폴더에서 이름이 keep에 없는 칸을, 다른 pid 폴더는 그 프로세스가 없을 때만 지운다.
+export async function cleanSlots(storage: string, keep: readonly string[]): Promise<void> {
     const server = path.join(storage, "server");
     let entries: fs.Dirent[];
     try {
@@ -210,7 +210,7 @@ export async function cleanSlots(storage: string, keep: string | undefined): Pro
         }
 
         for (const slot of slots) {
-            if (slot !== keep) {
+            if (!keep.includes(slot)) {
                 await removeQuietly(path.join(directory, slot));
             }
         }

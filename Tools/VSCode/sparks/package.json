@@ -1,7 +1,7 @@
 {
   "name": "sparks",
   "displayName": "Sparks",
-  "description": "Sparks language support for Rocks: syntax highlighting and the sparks-lsp language server.",
+  "description": "Sparks language support for Rocks: syntax highlighting, the sparks-lsp language server and the Sparks debugger.",
   "version": "0.1.0",
   "publisher": "rocks",
   "private": true,
@@ -10,12 +10,14 @@
     "vscode": "^1.91.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Debuggers"
   ],
   "main": "./out/extension.js",
   "activationEvents": [
     "onLanguage:sparks",
-    "workspaceContains:**/SparksPackage.json5"
+    "workspaceContains:**/SparksPackage.json5",
+    "onDebugResolve:sparks"
   ],
   "contributes": {
     "languages": [
@@ -70,6 +72,98 @@
         "command": "sparks.restartServer",
         "title": "Restart Language Server",
         "category": "Sparks"
+      },
+      {
+        "command": "sparks.pickProcess",
+        "title": "Choose the Program to Debug",
+        "category": "Sparks"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "sparks.pickProcess",
+          "when": "false"
+        }
+      ]
+    },
+    "breakpoints": [
+      {
+        "language": "sparks"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "sparks",
+        "label": "Sparks",
+        "languages": [
+          "sparks"
+        ],
+        "variables": {
+          "PickProcess": "sparks.pickProcess"
+        },
+        "configurationAttributes": {
+          "attach": {
+            "properties": {
+              "processId": {
+                "type": [
+                  "integer",
+                  "string"
+                ],
+                "default": "${command:PickProcess}",
+                "markdownDescription": "Process number of the program to debug. When empty, the only program that accepts the debugger is used, or you choose one."
+              },
+              "allProcesses": {
+                "type": "boolean",
+                "default": false,
+                "description": "Debugs every program that accepts the debugger, including the ones that start later. Each gets its own session."
+              },
+              "workspaceFolders": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Folders of the Sparks sources. When empty, the open folders are used."
+              },
+              "schemas": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "markdownDescription": "Engine binding schema folders used to evaluate conditions and watch expressions. When empty, `#sparks.server.schemas#` is used."
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "sparks",
+            "request": "attach",
+            "name": "Sparks: Attach"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Sparks: Attach",
+            "description": "Attach to Rocks Strata or a running game",
+            "body": {
+              "type": "sparks",
+              "request": "attach",
+              "name": "Sparks: Attach",
+              "processId": "^\"\\${command:PickProcess}\""
+            }
+          },
+          {
+            "label": "Sparks: Attach to All",
+            "description": "Attach to every program, including the ones that start later",
+            "body": {
+              "type": "sparks",
+              "request": "attach",
+              "name": "Sparks: Attach to All",
+              "allProcesses": true
+            }
+          }
+        ]
       }
     ],
     "configurationDefaults": {

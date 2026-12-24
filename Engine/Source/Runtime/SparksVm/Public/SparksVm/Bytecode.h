@@ -100,6 +100,31 @@ struct BytecodeLocation {
     uint32 column = 0;
 };
 
+// 문장 하나의 시작이다(형식 25 — SparksDebugger 3절 DB-D4). 줄·열은 문장의 첫 글자다(첫 명령의 위치와
+// 다를 수 있다 — 여러 줄 호출식은 첫 인자의 명령이 먼저 온다). breakpoint와 step이 멈추는 자리다.
+struct BytecodeStatement {
+    uint32 word = 0; // 문장이 낸 첫 명령의 모듈 단어 번호
+    uint32 line = 0;
+    uint32 column = 0;
+};
+
+inline constexpr uint8 BytecodeLocalParameter = 1 << 0; // 매개변수(this 포함)
+inline constexpr uint8 BytecodeLocalFlagsMask = BytecodeLocalParameter;
+
+// 지역 변수가 레지스터에 있는 구간 하나다(형식 25 — SparksDebugger 3절 DB-D5). 블록 배치가 원문 순서와
+// 달라 변수 하나가 여러 항목일 수 있다. 구간 밖에서는 그 레지스터를 다른 값이 쓸 수 있다.
+struct BytecodeLocal {
+    uint32 function = 0;            // 함수 번호
+    uint32 name = NoBytecodeIndex;  // 문자열 번호
+    uint32 type = NoBytecodeIndex;  // 타입 표기의 문자열 번호
+    uint32 firstAddress = 0;        // 값이 있는 함수 안 명령 주소 [firstAddress, endAddress)
+    uint32 endAddress = 0;
+    uint16 first = 0; // 첫 레지스터
+    uint8 slots = 0;
+    BytecodeBank bank = BytecodeBank::Scalar;
+    uint8 flags = 0;
+};
+
 struct BytecodeSwitchCase {
     int64 value = 0;
     uint32 target = 0; // 함수 안 명령 주소
@@ -446,6 +471,10 @@ struct BytecodeFunction {
     // handle이다. 매개변수 뒤·할당 수 안.
     uint16 heldFirst = 0;
     uint16 heldCount = 0;
+    // 선언의 첫 줄과 끝 줄이다(형식 25 — SparksDebugger 4.2절). `$init`은 class 선언의 범위이고,
+    // 원문에 문장이 없는 `$default`는 0이다.
+    uint32 firstLine = 0;
+    uint32 lastLine = 0;
 };
 
 class BytecodeModule final {
@@ -457,7 +486,7 @@ public:
           handlerPaths(allocator), events(allocator), functions(allocator), words(allocator),
           locations(allocator), switches(allocator), cases(allocator), awaits(allocator),
           liveRanges(allocator), cvars(allocator), editRanges(allocator), classNatives(allocator),
-          classInterfaces(allocator) {
+          classInterfaces(allocator), statements(allocator), locals(allocator) {
     }
 
     BytecodeModule(BytecodeModule&&) noexcept = default;
@@ -507,6 +536,10 @@ public:
     // 형식 23: 클래스가 처음 쓴 엔진 interface의 TypeId 표(CLAS 구역 끝 classNatives 뒤 — 클래스
     // 순).
     Array<BytecodeStableId> classInterfaces;
+    // 형식 25: 디버거 표(DBUG 구역 끝). 문장은 단어 번호 순(단어마다 하나까지), 지역 변수는 함수·시작
+    // 주소·bank·레지스터 순이다.
+    Array<BytecodeStatement> statements;
+    Array<BytecodeLocal> locals;
 };
 
 // 모듈의 bytecode 덤프(Docs/Design/SparksBytecode.ko.md 4.6절 `.bc`)를 out에 붙인다:

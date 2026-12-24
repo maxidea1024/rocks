@@ -224,7 +224,12 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
 
     // travel 뒤 남은 runtime은 다시 묶는다(g1-D4).
     if (runtime_) {
-        return Rebind(world, reason);
+        auto rebound = Rebind(world, reason);
+        if (rebound) {
+            NotifyBound(world);
+        }
+
+        return rebound;
     }
 
     // CVar 변경 관찰은 묶지 못하고 끝나면 푼다(MakeRuntime이 걸었다).
@@ -251,7 +256,17 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
     registered_ = modules_.Size();
     SetWorldCallbacks(&world);
     world_ = &world;
+    NotifyBound(world);
     return Result<void>::Success();
+}
+
+void ScriptSession::NotifyBound(World& world) noexcept {
+    for (usize index = 0; index < extensionCount_; ++index) {
+        const ScriptSessionExtension& extension = extensions_[index];
+        if (extension.bound != nullptr) {
+            extension.bound(extension.context, *this, world);
+        }
+    }
 }
 
 Result<void> ScriptSession::MakeRuntime(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -628,6 +643,21 @@ Result<void> ScriptSession::AddExtension(const ScriptSessionExtension& extension
 
     extensions_[extensionCount_++] = extension;
     return Result<void>::Success();
+}
+
+void ScriptSession::RemoveExtension(StringView name) noexcept {
+    usize kept = 0;
+    for (usize index = 0; index < extensionCount_; ++index) {
+        if (extensions_[index].name != name) {
+            extensions_[kept++] = extensions_[index];
+        }
+    }
+
+    for (usize index = kept; index < extensionCount_; ++index) {
+        extensions_[index] = ScriptSessionExtension();
+    }
+
+    extensionCount_ = kept;
 }
 
 Result<void> ScriptSession::DefineActorEvents() noexcept {

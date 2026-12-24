@@ -828,7 +828,7 @@ public static class InstalledSdk
         // 33-EI6d.ko.md 32.83절 d-D1, 32.86절 e2-D8). 엔진 schema는 타깃이 링크한 SDK 변형의 것이다.
         return await SparksCompileRunner.RunAsync(new(project, output, sdk, SparksCompileRunner.SdkTool(sdk),
             SparksCompileRunner.SdkSchemaFolder(sdk, configuration, layout.Variant), EditorSave: false,
-            SparksCompileRunner.IssuesIds(configuration), Kind: rules.Target.Kind.Type), cancellationToken);
+            SparksCompileRunner.IssuesIds(configuration), SparksCompileRunner.KeepsLocals(configuration), Kind: rules.Target.Kind.Type), cancellationToken);
     }
 
     public static void PublishVerifiedGameResult(string sdk, NativeConfiguration configuration, NativeToolchain toolchain,

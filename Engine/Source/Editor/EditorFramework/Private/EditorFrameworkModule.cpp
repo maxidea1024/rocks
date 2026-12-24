@@ -47,6 +47,7 @@
 #include "Shell/ShellFolderSaving.h"
 #include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
+#include "Shell/ShellSparksDebug.h"
 #include "Shell/ShellSparksDictionary.h"
 #include "Shell/ShellSparksCommands.h"
 #include "Shell/ShellSparksMessageLog.h"
@@ -342,6 +343,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             : ShellTryoutScripts{.projectDirectory = projectDirectory,
                                  .projectName = args.projectName,
                                  .configuration = args.buildConfiguration};
+    // Sparks 디버거 채널이다(SparksDebugger 5.3절 — Tryout 세션이 묶이므로 먼저 만들어 나중에
+    // 부순다). 사람 없는 실행은 열지 않는다.
+    ShellSparksDebug sparksDebug(allocator, notifications, args.settings);
+    if (!headless && !tryoutScripts.projectDirectory.IsEmpty()) {
+        sparksDebug.Open(tryoutScripts.projectName);
+    }
+
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
                        assets.Session().Layout(), &assetSource,
                        {args.bootTryoutSettings, args.bootTryoutState}, extensions, tryoutScripts,
@@ -351,6 +359,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         extensions.AttachTryout(nullptr);
     };
+    tryout.SetSparksDebug(&sparksDebug);
     if (auto initialized = tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
         !initialized) {
         Log::Error(LogEditorFramework, "The Tryout commands could not be made ({Error})",
@@ -827,6 +836,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     BackgroundTargets* background = &backgroundTargets;
     ui::UiWindowSet windows(allocator, renderer, {}, icons,
                             MakeLabelFactory(allocator, labelShaper));
+    // 스크립트가 멈춰 있는 동안의 창이다. 창이 Tryout보다 먼저 사라진다.
+    sparksDebug.SetWindows(&windows);
+    ROCKS_ON_SCOPE_EXIT {
+        sparksDebug.SetWindows(nullptr);
+    };
     // 사람 없는 실행은 패널 창·대화상자도 화면에 띄우지 않는다(16.6절).
     windows.SetWindowsHidden(headless);
     windows.SetFrameStats(args.frameStats);
@@ -916,6 +930,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ui::UiWindowSet* windows;
         ShellSparksDictionary* sparks;
         ShellSparksSave* sparksSave;
+        ShellSparksDebug* sparksDebug;
         ShellSparksEditScripts* sparksEdit;
         ShellLevels* levels;
         ShellSparksCommands* sparksCommands;
@@ -941,6 +956,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .windows = &windows,
                               .sparks = &sparksDictionary,
                               .sparksSave = &sparksSave,
+                              .sparksDebug = &sparksDebug,
                               .sparksEdit = &sparksEditScripts,
                               .levels = &levels,
                               .sparksCommands = &sparksCommands,
@@ -969,6 +985,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                static_cast<double>(platform::MonotonicTickFrequency());
         frame->sparks->Tick(seconds);
         frame->sparksSave->Tick(seconds);
+        // Tryout이 없을 때도 붙은 디버거에 답한다.
+        frame->sparksDebug->Tick();
         // 끝난 저장 compile의 편집 World reload와 적용 구간이다(32.128절 b-D5·b-D6 — 저장 compile
         // 바로 뒤, 같은 프레임에 반영한다).
         frame->sparksEdit->Tick(&frame->levels->Session(), frame->sparksSave);
@@ -1415,6 +1433,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                           .assets = &assets.Session(),
                           .browsing = &assetBrowsing,
                           .kinds = &kinds});
+    // 스크립트가 멈춰 있는 동안 누를 수 있는 Resume·Stop이 이 툴바에 있다.
+    sparksDebug.SetToolBar(&toolBar);
+    ROCKS_ON_SCOPE_EXIT {
+        sparksDebug.SetToolBar(nullptr);
+    };
     Result<void> toolBarReady = toolBar.Register();
     if (toolBarReady) {
         toolBarReady = toolBar.Build(primary.Value()->App(), content.Value().toolBar);

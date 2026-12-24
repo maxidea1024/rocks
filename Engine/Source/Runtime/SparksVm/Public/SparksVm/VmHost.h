@@ -410,6 +410,7 @@ public:
     }
 
 private:
+    friend class VmDebugger;
     friend class VmExecution;
     friend class VmSession;
     friend ROCKS_SPARKSVM_API Result<void> LinkModule(const BytecodeModule& module, VmHost* host,

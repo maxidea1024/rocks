@@ -46,6 +46,35 @@ Result<TypeLease> TypeRegistry::AcquireByToolName(Span<const char> toolName) noe
     return LeaseLocked(record);
 }
 
+Result<TypeLease> TypeRegistry::AcquireEnumByName(Span<const char> name) noexcept {
+    if (name.Size() == 0) {
+        return Result<TypeLease>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView wanted(name.Data(), name.Size());
+    platform::LockGuard lock(gate_);
+    if (closed_) {
+        return Result<TypeLease>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    Record* found = nullptr;
+    for (Record* record = records_; record != nullptr; record = record->next) {
+        if (record->kind != TypeKind::Enum || record->retired ||
+            StringView(record->enumSchema.name.Data(), record->enumSchema.name.Size()) != wanted) {
+            continue;
+        }
+
+        if (found != nullptr) {
+            return Result<TypeLease>::Failure(ErrorCode::AlreadyExists);
+        }
+
+        found = record;
+    }
+
+    return found != nullptr ? LeaseLocked(found)
+                            : Result<TypeLease>::Failure(ErrorCode::NotFound);
+}
+
 Result<TypeLease> TypeRegistry::AcquireDerivedClass(TypeId type, TypeId base) noexcept {
     if (base == TypeId{}) {
         return Result<TypeLease>::Failure(ErrorCode::InvalidArgument);

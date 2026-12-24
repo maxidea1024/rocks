@@ -47,6 +47,11 @@ struct WorkspaceFile {
     bool selected = false; // 인자로 고른 모듈(파일 인자 그 자신, 폴더 인자 아래 — dump·fmt의 대상)
 };
 
+// 파일의 byte를 text에 읽는다(MaxWorkspaceFileBytes까지). 읽지 못하면 false이고 reason이 까닭(정적
+// 글자)이다. 실패: 할당 실패.
+Result<bool> ReadWorkspaceText(platform::FileSystem& files, StringView full, Array<char>& text,
+                               StringView& reason) noexcept;
+
 class Workspace final {
 public:
     explicit Workspace(Allocator& allocator) noexcept;

@@ -2,6 +2,7 @@
 
 #include "ShellAssetSource.h"
 #include "ShellLevels.h"
+#include "ShellSparksDebug.h"
 #include "ShellSparksSave.h"
 #include "ShellPreviewText.h"
 
@@ -73,6 +74,7 @@ ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevel
 
 ShellTryout::~ShellTryout() noexcept {
     levels_.SetTryout(nullptr);
+    SetSparksDebug(nullptr);
     if (listening_) {
         levels_.Session().RemoveListener(*this);
     }
@@ -158,9 +160,15 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
 
     // 보임·켜짐은 UE DebuggerCommands.cpp MapAction(392–513행)과 같다(35.14절 4).
     ShellTryout* self = this;
-    const auto running = [self]() noexcept { return self->CanStop(); };
-    const auto paused = [self]() noexcept { return self->IsPaused(); };
-    const auto playing = [self]() noexcept { return self->CanStop() && !self->IsPaused(); };
+    // 스크립트가 멈춰 있으면(DB-D18) Resume과 Stop만 남는다.
+    const auto running = [self]() noexcept { return self->CanStop() && !self->IsScriptStopped(); };
+    const auto paused = [self]() noexcept { return self->IsPaused() && !self->IsScriptStopped(); };
+    const auto playing = [self]() noexcept {
+        return self->CanStop() && !self->IsPaused() && !self->IsScriptStopped();
+    };
+    const auto resumable = [self]() noexcept {
+        return self->IsPaused() || self->IsScriptStopped();
+    };
     auto mapped = list.Value()->Map(
         PlayWorldPlayCommand,
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RequestPlay(); }),
@@ -196,8 +204,8 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
         mapped = list.Value()->Map(
             PlayWorldResumeCommand,
             {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Resume(); }),
-             .canExecute = Delegate<bool()>::CreateLambda(paused),
-             .isVisible = Delegate<bool()>::CreateLambda(paused)});
+             .canExecute = Delegate<bool()>::CreateLambda(resumable),
+             .isVisible = Delegate<bool()>::CreateLambda(resumable)});
     }
 
     if (mapped) {
@@ -259,7 +267,30 @@ void ShellTryout::Pause() noexcept {
 }
 
 void ShellTryout::Resume() noexcept {
+    // 멈춘 스크립트를 먼저 이어 간다. pause는 그대로다(pause 중 Skip한 프레임에서 멈췄을 수 있다).
+    if (IsScriptStopped()) {
+        sparksDebug_->Continue();
+        return;
+    }
+
     SetPaused(false);
+}
+
+bool ShellTryout::IsScriptStopped() const noexcept {
+    return sparksDebug_ != nullptr && sparksDebug_->IsStopped();
+}
+
+void ShellTryout::SetSparksDebug(ShellSparksDebug* debug) noexcept {
+    if (sparksDebug_ != nullptr) {
+        sparksDebug_->SetStopAction({});
+    }
+
+    sparksDebug_ = debug;
+    if (sparksDebug_ != nullptr) {
+        ShellTryout* const self = this;
+        sparksDebug_->SetStopAction(
+            Delegate<void()>::CreateLambda([self]() noexcept { self->RequestStop(); }));
+    }
 }
 
 void ShellTryout::TogglePause() noexcept {
@@ -345,6 +376,11 @@ void ShellTryout::RequestStop() noexcept {
     CloseWaitNotice();
     if (session_) {
         session_->RequestStop();
+    }
+
+    // 멈춘 실행을 가운데서 버리지 않는다. 이어 간 뒤 다음 Tick이 세션을 끝낸다.
+    if (IsScriptStopped()) {
+        sparksDebug_->Abandon();
     }
 }
 

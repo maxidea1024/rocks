@@ -123,10 +123,10 @@ Workspace::Workspace(Allocator& allocator) noexcept
       skippedLinks_(allocator) {
 }
 
-Result<bool> Workspace::ReadInto(platform::FileSystem& files, StringView full, WorkspaceFile& file,
-                                 StringBuilderBase& problem, bool& ioFailure) noexcept {
+Result<bool> ReadWorkspaceText(platform::FileSystem& files, StringView full, Array<char>& text,
+                               StringView& reason) noexcept {
     platform::File handle;
-    StringView reason;
+    reason = StringView();
     if (auto opened =
             handle.Open(files, full.Data(), full.ByteCount(), platform::FileOpenMode::ReadExisting);
         !opened) {
@@ -140,14 +140,13 @@ Result<bool> Workspace::ReadInto(platform::FileSystem& files, StringView full, W
         }
 
         if (reason.IsEmpty()) {
-            if (auto resized = file.text.TryResize(static_cast<usize>(size)); !resized) {
+            if (auto resized = text.TryResize(static_cast<usize>(size)); !resized) {
                 static_cast<void>(handle.Close());
                 return Result<bool>::Failure(resized.Error());
             }
 
-            const platform::FileTransfer read =
-                handle.ReadExact(file.text.Data(), file.text.Size());
-            if (!read.status || read.bytes != file.text.Size()) {
+            const platform::FileTransfer read = handle.ReadExact(text.Data(), text.Size());
+            if (!read.status || read.bytes != text.Size()) {
                 reason = "cannot read the file";
             }
         }
@@ -157,8 +156,15 @@ Result<bool> Workspace::ReadInto(platform::FileSystem& files, StringView full, W
         }
     }
 
-    if (reason.IsEmpty()) {
-        return Result<bool>::Success(true);
+    return Result<bool>::Success(reason.IsEmpty());
+}
+
+Result<bool> Workspace::ReadInto(platform::FileSystem& files, StringView full, WorkspaceFile& file,
+                                 StringBuilderBase& problem, bool& ioFailure) noexcept {
+    StringView reason;
+    auto read = ReadWorkspaceText(files, full, file.text, reason);
+    if (!read || read.Value()) {
+        return read;
     }
 
     ioFailure = true;

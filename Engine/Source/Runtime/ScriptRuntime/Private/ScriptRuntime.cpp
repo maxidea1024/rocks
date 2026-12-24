@@ -325,6 +325,14 @@ Result<void> ScriptRuntime::AddListener(const ScriptRuntimeListener& listener) n
     return listeners_.TryPushBack(listener);
 }
 
+void ScriptRuntime::RemoveListener(const void* context) noexcept {
+    for (usize at = listeners_.Size(); at > 0; --at) {
+        if (listeners_[at - 1].context == context) {
+            static_cast<void>(listeners_.TryRemoveAt(at - 1)); // 범위 안이다
+        }
+    }
+}
+
 void ScriptRuntime::NotifyFrameEnd() noexcept {
     if (listenersClosed_) {
         return;

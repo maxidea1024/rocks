@@ -76,7 +76,7 @@ Result<void> Visitor::VisitInstanced(uint32 flags) noexcept {
 Result<void> Visitor::VisitField(const SchemaScope& scope, usize index, uint32 flags) noexcept {
     const TextSlot slot = FieldSlot(scope, index, flags);
     // 용도의 출력 제외 플래그가 경로의 어느 단계에 있으면 그 필드를 통째로 뺀다(10.1절).
-    if (IsTextOutputExcluded(context.Options().use, slot.flags)) {
+    if (IsTextOutputExcluded(context.Options().use, context.Options().JudgedFlags(slot.flags))) {
         return Result<void>::Success();
     }
 
@@ -96,16 +96,15 @@ Result<void> Visitor::VisitField(const SchemaScope& scope, usize index, uint32 f
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    detail::GetterFieldScope getter(registry.ObjectAllocator());
-    if (auto entered = getter.Enter(registry, access, root, scope, index, path.View()); !entered) {
-        path.Pop();
-        return entered;
-    }
-
     Result<void> visited =
         visitor.Field(detail::FieldToolName(*slot.field), *slot.field, slot.flags);
-    if (visited) {
-        visited = VisitValue(slot);
+    if (visited && visitor.WantsValue()) {
+        // 받는 쪽이 원하지 않는 값은 getter도 부르지 않는다.
+        detail::GetterFieldScope getter(registry.ObjectAllocator());
+        visited = getter.Enter(registry, access, root, scope, index, path.View());
+        if (visited) {
+            visited = VisitValue(slot);
+        }
     }
 
     path.Pop();
@@ -198,6 +197,10 @@ Result<void> Visitor::VisitArray(const TextSlot& slot) noexcept {
     }
 
     for (usize index = 0; index < count; ++index) {
+        if (!visitor.WantsValue()) {
+            continue;
+        }
+
         path.SetIndex(static_cast<uint32>(index));
         auto visited = VisitElement(slot);
         if (!visited) {
@@ -238,6 +241,10 @@ Result<void> Visitor::VisitKeyed(const TextSlot& slot) noexcept {
     for (const FieldValue& key : keys) {
         if (auto keyed = visitor.MapKey(key); !keyed) {
             return keyed;
+        }
+
+        if (!visitor.WantsValue()) {
+            continue;
         }
 
         if (auto selected = path.SetKey(context.Options().names, allocator, key); !selected) {

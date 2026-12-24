@@ -544,6 +544,11 @@ private:
 
 void TypeChecker::LowerProgram() noexcept {
     Compilation& c = compilation_;
+    if (c.probeModule_ != NoModule) {
+        LowerProbe();
+        return;
+    }
+
     if (c.codeStrip_ != CodeStrip::None) {
         PlanStrip();
         if (binder_.error_ != ErrorCode::None) {
@@ -571,6 +576,41 @@ void TypeChecker::LowerProgram() noexcept {
         if (c.nodeBase_[module] != NoNode) {
             LowerModule(module);
         }
+    }
+}
+
+void TypeChecker::RequireLowered(const IrBuilder& builder,
+                                 const IrFunction& function) const noexcept {
+    // 내림의 결함이다 — 깨진 명령(번호·연산 번호·원문 byte 위치)을 남긴다.
+    if (uint32 failed = 0; !builder.Validate(failed)) {
+        const IrInstruction* const broken =
+            failed < function.instructions.Size() ? &function.instructions[failed] : nullptr;
+        const uint32 op =
+            broken != nullptr ? static_cast<uint32>(broken->op) : NumericLimits<uint32>::Max();
+        const uint32 offset = broken != nullptr ? broken->span.begin : 0u;
+        Log::Error(LogSparksIr,
+                   "Sparks typed IR invariant violated at instruction {Index} (op {Op}, byte "
+                   "offset {Offset}) of a function in module {Module}",
+                   failed, op, offset, function.module);
+        char message[160];
+        snprintf(message, sizeof(message),
+                 "Sparks typed IR invariant violated at instruction %u (op %u, byte offset %u) "
+                 "of a function in module %u",
+                 failed, op, offset, function.module);
+        platform::Fatal(message);
+    }
+}
+
+void TypeChecker::RequireVerified(const BytecodeModule& bytecode) const noexcept {
+    if (const BytecodeRejection rejection = VerifyBytecode(bytecode);
+        rejection.error != BytecodeLoadError::None) {
+        // 인코딩의 결함: 사유와 자리를 진단 출력에 남기고 멈춘다.
+        StringBuilder<256> reason(allocator_);
+        reason.AppendFormat("Sparks verifier: {} in function {} at {}\n",
+                            BytecodeLoadErrorName(rejection.error), rejection.function,
+                            rejection.address);
+        platform::WriteDiagnostic(reason.View().Data(), reason.ByteCount());
+        platform::Fatal("Sparks bytecode rejected by the verifier");
     }
 }
 
@@ -695,25 +735,7 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
             return;
         }
 
-        // 내림의 결함이다 — 깨진 명령(번호·연산 번호·원문 byte 위치)을 남긴다.
-        if (uint32 failed = 0; !builder.Validate(failed)) {
-            const IrInstruction* const broken =
-                failed < function.instructions.Size() ? &function.instructions[failed] : nullptr;
-            const uint32 op =
-                broken != nullptr ? static_cast<uint32>(broken->op) : NumericLimits<uint32>::Max();
-            const uint32 offset = broken != nullptr ? broken->span.begin : 0u;
-            Log::Error(LogSparksIr,
-                       "Sparks typed IR invariant violated at instruction {Index} (op {Op}, byte "
-                       "offset {Offset}) of a function in module {Module}",
-                       failed, op, offset, module);
-            char message[160];
-            snprintf(message, sizeof(message),
-                     "Sparks typed IR invariant violated at instruction %u (op %u, byte offset %u) "
-                     "of a function in module %u",
-                     failed, op, offset, module);
-            platform::Fatal(message);
-        }
-
+        RequireLowered(builder, function);
         if (!out.View().IsEmpty()) {
             out.Append("\n"); // 함수 사이의 빈 줄
         }
@@ -850,17 +872,7 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
         return;
     }
 
-    if (const BytecodeRejection rejection = VerifyBytecode(bytecode);
-        rejection.error != BytecodeLoadError::None) {
-        // 인코딩의 결함: 사유와 자리를 진단 출력에 남기고 멈춘다.
-        StringBuilder<256> reason(allocator_);
-        reason.AppendFormat("Sparks verifier: {} in function {} at {}\n",
-                            BytecodeLoadErrorName(rejection.error), rejection.function,
-                            rejection.address);
-        platform::WriteDiagnostic(reason.View().Data(), reason.ByteCount());
-        platform::Fatal("Sparks bytecode rejected by the verifier");
-    }
-
+    RequireVerified(bytecode);
     const StringView text = out.View();
     const usize offset = c.text_.Size();
     if (auto appended = c.text_.TryAppend(Span<const char>(text.Data(), text.ByteCount()));
@@ -877,6 +889,10 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
 } // namespace rocks::sparks::detail
 
 namespace rocks::sparks {
+
+const BytecodeModule* Compilation::ProbeBytecode() const noexcept {
+    return probeBytecode_.IsEmpty() ? nullptr : &probeBytecode_[0];
+}
 
 const BytecodeModule* Compilation::ModuleBytecode(uint32 module) const noexcept {
     return module < bytecode_.Size() && module < lowered_.Size() && lowered_[module] != 0 &&

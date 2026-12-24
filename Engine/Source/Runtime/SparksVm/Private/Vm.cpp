@@ -1,4 +1,5 @@
 #include <SparksVm/Vm.h>
+#include <SparksVm/VmDebugger.h>
 #include <SparksVm/VmSession.h>
 
 #include <Platform/FloatingPointEnvironment.h>
@@ -140,6 +141,7 @@ Result<VmCallResult> VmExecution::Call(const VmLinkedModule& linked, uint32 func
         session_->TraceSegmentBegin(linked, function);
     }
 
+    const uint64 debugExecution = debugger_ != nullptr ? debugger_->Begin(0) : 0;
     running_ = true;
     platform::RunWithDeterministicFloatingPoint(
         [](void* context) noexcept {
@@ -150,6 +152,11 @@ Result<VmCallResult> VmExecution::Call(const VmLinkedModule& linked, uint32 func
     running_ = false;
     hostLimits_ = nullptr;
     runSteps_ = nullptr;
+    if (debugger_ != nullptr &&
+        (!job.result || job.result.Value().outcome != VmOutcome::Suspended)) {
+        debugger_->Finish(debugExecution, 0);
+    }
+
     if (session_ != nullptr) {
         // 실행 중 정한 격리를 맨 바깥 실행이 끝난 지금 적용한다(그 길들의 NoteFault 자리 —
         // ScriptRuntime 33.9절 e10c-D6).
@@ -375,6 +382,11 @@ Result<VmCallResult> VmExecution::MakeFault(VmFaultKind kind, uint32 word, uint6
     result.fault.address = word - module_->functions[function].firstWord;
     if (word < module_->locations.Size()) {
         result.fault.location = module_->locations[word];
+    }
+
+    // 디버거는 stack을 풀기 전에 멈춘다(SparksDebugger 4.4절). 결과는 바꾸지 않는다.
+    if (debugger_ != nullptr) {
+        debugger_->Fault(*this, kind, word);
     }
 
     Unwind();

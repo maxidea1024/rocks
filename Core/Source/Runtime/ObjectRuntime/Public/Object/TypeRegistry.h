@@ -279,6 +279,17 @@ public:
     //   if (lease && lease.Value().Kind() == TypeKind::Class) { ... }
     Result<TypeLease> AcquireByToolName(Span<const char> toolName) noexcept;
 
+    // 이름이 name인 enum의 레코드를 연다. enum은 도구 이름 색인에 없으므로 등록된 타입을 모두
+    // 훑는다: 사람이 보는 도구(스크립트 디버거의 값 표기)만 쓴다.
+    //
+    // 오류: 빈 이름 InvalidArgument, 종료 뒤 ShuttingDown, 없으면 NotFound, 다른 namespace의 같은
+    // 이름이 둘 이상이면 AlreadyExists(하나를 고르지 않는다).
+    //
+    // 사용 예:
+    //   auto lease = types.AcquireEnumByName(Span<const char>("DoorState", 9));
+    //   if (lease) { const EnumSchema& states = lease.Value().Enum(); }
+    Result<TypeLease> AcquireEnumByName(Span<const char> name) noexcept;
+
     // 파생 클래스 조회다(ClassRef 값 판정 — 5.2절): type이 등록된 클래스이고 base 자신이거나 그
     // 파생(스키마 사슬 TypeLease::IsA)이면 그 클래스의 lease를 준다. 추상 클래스도 받는다. 판정
     // 규칙은 detail::CheckClassReferenceLease(Object/ClassRef.h)와 같다.

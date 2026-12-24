@@ -1,6 +1,6 @@
 # Sparks VS Code 확장
 
-Sparks(`.spark`) 언어 등록·문법 강조와 언어 서버 `sparks-lsp`(진단·의미 강조·자동완성·hover·정의 이동·빠른 수정·서식) 연결이다. 저장소 안 개발용이며 마켓에 올리지 않는다. 설계는 [Docs/Design/SparksTools.ko.md](../../../Docs/Design/SparksTools.ko.md) 12절.
+Sparks(`.spark`) 언어 등록·문법 강조와 언어 서버 `sparks-lsp`(진단·의미 강조·자동완성·hover·정의 이동·빠른 수정·서식)·디버거 연결이다. 저장소 안 개발용이며 마켓에 올리지 않는다. 설계는 [Docs/Design/SparksTools.ko.md](../../../Docs/Design/SparksTools.ko.md) 12절.
 
 ## 준비
 
@@ -15,6 +15,25 @@ Sparks(`.spark`) 언어 등록·문법 강조와 언어 서버 `sparks-lsp`(진�
 | `sparks.server.path` | 빈 글자 | 서버 실행 파일. 비우면 작업 공간 위의 Rocks 저장소에서 `out/dotnet-<플랫폼>-sparkslsp-<구성>/bin`의 가장 최근 빌드 |
 | `sparks.server.schemas` | `[]` | 엔진 binding schema 폴더(`*.sparkbind.json`) — 상대 경로는 첫 작업 공간 폴더 기준 |
 | `sparks.trace.server` | `off` | 프로토콜 기록(`Sparks` 출력 창) |
+
+## 디버깅
+
+실행 중인 Rocks Strata의 Tryout이나 게임에 붙어 멈추고, 한 문장씩 진행하고, 값을 본다. 설계는 [Docs/Design/SparksDebugger.ko.md](../../../Docs/Design/SparksDebugger.ko.md).
+
+1. Strata를 켠다. 게임이면 `--set=script.debug=true`로 시작한다. 시작 코드부터 멈추려면 `--set=script.debug_wait=true`를 더한다.
+2. `.spark` 파일의 줄 번호 왼쪽을 눌러 breakpoint를 건다. 조건(`Health < 10`), 횟수(`5`, `>=3`, `%2`), 로그 메시지(`health {Health}`)도 된다.
+3. F5를 누른다. 붙을 프로그램이 여럿이면 고른다.
+
+`launch.json`의 구성:
+
+| 항목 | 비우면 | 뜻 |
+|---|---|---|
+| `processId` | 하나면 그것, 여럿이면 고르기 | 붙을 process. `${command:PickProcess}`는 언제나 고르는 창을 띄운다 |
+| `allProcesses` | `false` | 모든 프로그램에, 나중에 뜨는 것까지 붙는다(프로그램마다 세션 하나) |
+| `workspaceFolders` | 연 폴더 전부 | Sparks 원문 폴더 |
+| `schemas` | `sparks.server.schemas` | 조건과 조사식이 쓰는 엔진 binding schema 폴더 |
+
+원문을 저장했는데 프로그램이 아직 새 코드를 읽지 않았으면 그 파일의 breakpoint는 회색이다. 프로그램이 코드를 다시 읽으면 다시 켜진다.
 
 ## 서버를 켠 채 다시 빌드하기
 

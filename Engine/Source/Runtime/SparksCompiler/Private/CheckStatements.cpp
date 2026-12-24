@@ -1003,6 +1003,11 @@ void TypeChecker::CheckSimpleStatement(const CheckContext& context, uint32 node)
     case SyntaxKind::DiscardAssignment:
     case SyntaxKind::ExpressionStatement: {
         const uint32 valueNode = tree.Child(node, 0);
+        if (IsProbe(context.module, node)) {
+            CheckProbe(context, valueNode);
+            break;
+        }
+
         const ExpressionValue value = Check(context, valueNode, NoType);
         if (value.kind == K::Wait || value.kind == K::Event) {
             Report(context, DiagnosticCode::Unawaited, valueNode, "This must be awaited.",

@@ -23,6 +23,8 @@ const OpenSettings = "Open Settings";
 export class ServerController implements vscode.Disposable {
     private client: LanguageClient | undefined;
     private running: ServerSlot | undefined;
+    // 마지막으로 만든 칸이다. 언어 서버가 시작하지 못해도 디버그 어댑터는 이것으로 띄운다.
+    private staged: ServerSlot | undefined;
     private source: string | undefined;
     private watcher: vscode.FileSystemWatcher | undefined;
     private rebuildTimer: NodeJS.Timeout | undefined;
@@ -39,12 +41,22 @@ export class ServerController implements vscode.Disposable {
         return this.enqueue(() => this.restartNow());
     }
 
+    // 디버그 어댑터로 띄울 실행 파일이다. 없으면 까닭을 던진다.
+    async debugAdapter(): Promise<string> {
+        await this.queue;
+        if (this.staged === undefined) {
+            throw new Error(this.reportedError ?? "The Sparks language server is not ready yet.");
+        }
+
+        return this.staged.executable;
+    }
+
     async dispose(): Promise<void> {
         this.disposed = true;
         this.clearWatch();
         await this.queue;
         await this.stopClient();
-        await cleanSlots(this.storage, undefined);
+        await cleanSlots(this.storage, []);
         await removeOwnServerDirectory(this.storage);
     }
 
@@ -67,6 +79,7 @@ export class ServerController implements vscode.Disposable {
             this.clearWatch();
             await this.stopClient();
             this.source = undefined;
+            this.staged = undefined;
             this.reportError(lookup.error);
             return;
         }
@@ -107,6 +120,8 @@ export class ServerController implements vscode.Disposable {
         }
 
         this.stageRetries = 0;
+        const previous = this.staged?.name;
+        this.staged = staged.slot;
         const updated = this.client !== undefined && this.running?.name !== staged.slot.name;
         if (!always && this.running?.name === staged.slot.name) {
             return;
@@ -117,7 +132,8 @@ export class ServerController implements vscode.Disposable {
             return;
         }
 
-        await cleanSlots(this.storage, staged.slot.name);
+        // 디버그 어댑터가 막 앞 칸으로 뜨는 중일 수 있으므로 하나는 남긴다. 다음 칸을 만들 때 지운다.
+        await cleanSlots(this.storage, previous === undefined ? [staged.slot.name] : [staged.slot.name, previous]);
         if (updated) {
             vscode.window.setStatusBarMessage("Sparks language server updated", UpdatedMessageMilliseconds);
         }

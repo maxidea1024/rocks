@@ -160,6 +160,7 @@ struct VmCallResult {
     bool skipped = false;
 };
 
+class VmDebugger;
 class VmSession;
 
 // Text 버퍼의 host 값을 놓는 hook이다(ScriptRuntime 23.2절 b-D5). context는
@@ -327,6 +328,7 @@ public:
 
 private:
     friend class detail::VmLibrary;
+    friend class VmDebugger;
     friend class VmSession;
     friend class VmHostCall; // 관찰 문맥(Viewer)
 
@@ -451,6 +453,8 @@ private:
     const VmLinkedModule* link_ = nullptr;
     // 이 실행 문맥을 가진 session(없으면 로컬 필드 명령은 ContractViolation — SparksRuntime 2.2절).
     VmSession* session_ = nullptr;
+    // 붙은 디버거다(session에 붙일 때만 — SparksDebugger 4절).
+    VmDebugger* debugger_ = nullptr;
     // 방금 끝난 host 호출의 VmHostCall::Ignore 값이다(0이면 없음). 실행 루프가 host 호출 앞에서
     // 비우고, 호출이 성공으로 돌아오면 NoteIgnored로 기록한다. 실패·fault로 끝난 호출의 값은
     // 기록하지 않는다(fault 진단이 위치를 준다 — 42장 34.3절 ls3-D1).

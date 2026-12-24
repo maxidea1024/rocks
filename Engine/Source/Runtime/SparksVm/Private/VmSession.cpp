@@ -1,3 +1,4 @@
+#include <SparksVm/VmDebugger.h>
 #include <SparksVm/VmSession.h>
 #include "VmValues.h"
 
@@ -34,6 +35,11 @@ VmSession::VmSession(Allocator& allocator, VmHost* host) noexcept
 }
 
 VmSession::~VmSession() noexcept {
+    // 디버거가 더 오래 살 수 있다: 떼고 닫는다.
+    if (execution_.debugger_ != nullptr) {
+        static_cast<void>(execution_.debugger_->Detach());
+    }
+
     // 남은 발행 항목·떼어 낸 실행 요청·Changed 시작 값의 참조를 놓고 instance를 모두 Detach한다
     // (CloseSession).
     static_cast<void>(DropLaunches(NoBytecodeIndex));
@@ -75,6 +81,10 @@ Result<void> VmSession::AddModule(const VmLinkedModule& linked) noexcept {
             added.String(added.path) == other.String(other.path)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+    }
+
+    if (execution_.debugger_ != nullptr) {
+        execution_.debugger_->ModulesChanged();
     }
 
     return modules_.TryPushBack(&linked);
@@ -1572,6 +1582,10 @@ Result<void> VmSession::ReleaseWorldState() noexcept {
 }
 
 RandomStream& VmSession::CurrentRandom() noexcept {
+    if (probing_) {
+        return probeRandom_;
+    }
+
     const bool owned =
         currentInstance_ < instances_.Size() && instances_[currentInstance_].attached;
     RandomStream& stream = owned ? instances_[currentInstance_].random : random_;
@@ -1681,6 +1695,10 @@ void VmSession::RecordIgnored(const VmIgnoredSite& site) noexcept {
 }
 
 void VmSession::NoteFault(uint32 instance, const VmCallResult& result, bool counts) noexcept {
+    if (probing_) {
+        return;
+    }
+
     RecordFault(result.fault, instance);
     if (!counts || instance >= instances_.Size() || !instances_[instance].attached ||
         instances_[instance].isolated) {

@@ -13,6 +13,11 @@ void IrBuilder::LowerStatement(uint32 node) noexcept {
         return;
     }
 
+    // 블록은 문장이 아니다(안의 첫 문장에서 멈춘다).
+    if (tree_->Node(node).kind != SyntaxKind::Block) {
+        statement_ = tree_->Node(node).span.begin;
+    }
+
     if (checker_.IsStripped(module_, node)) {
         LowerStripped(node);
         return;
@@ -78,11 +83,19 @@ void IrBuilder::LowerBlock(uint32 node) noexcept {
     }
 
     if (!Terminated()) {
+        // 본문의 끝에 도달하는 경로다. 디버거가 닫는 `}`에서 한 번 멈춘다 — 유지 자원을 해제하기 전에
+        // 본문의 지역이 모두 보인다(지역은 Build가 반환 뒤에 닫는다).
+        if (node == body_ && tree_->Node(node).span.end > tree_->Node(node).span.begin) {
+            statement_ = tree_->Node(node).span.end - 1;
+        }
+
         ReleaseHeld(heldMark, node);
     }
 
-    // 축소는 실패하지 않는다.
-    static_cast<void>(locals_.TryResize(localMark));
+    if (node != body_) {
+        EndLocals(localMark);
+    }
+
     static_cast<void>(held_.TryResize(heldMark));
 }
 
@@ -400,7 +413,7 @@ void IrBuilder::LowerIf(uint32 node) noexcept {
     }
 
     LowerStatement(thenNode);
-    static_cast<void>(locals_.TryResize(localMark));
+    EndLocals(localMark);
     if (!Terminated()) {
         ReleaseHeld(heldMark, thenNode);
         Add(IrOp::Jump, done, NoIrRegister, NoIrRegister, 0, node);
@@ -423,8 +436,12 @@ void IrBuilder::LowerWhile(uint32 node) noexcept {
     const uint32 head = NewBlock();
     const uint32 body = NewBlock();
     const uint32 exit = NewBlock();
+    // 문장의 시작은 들어가는 JMP가 아니라 조건이다. 반복마다 `while` 줄에서 멈춘다.
+    const uint32 statement = statement_;
+    statement_ = NoIrStatement;
     Add(IrOp::Jump, head, NoIrRegister, NoIrRegister, 0, node);
     StartBlock(head);
+    statement_ = statement;
     LowerCondition(tree_->Child(node, 0), body, exit);
     StartBlock(body);
     if (auto pushed = loops_.TryPushBack(Loop{exit, head, held_.Size()}); !pushed) {
@@ -532,6 +549,8 @@ void IrBuilder::LowerFor(uint32 node) noexcept {
         }
     }
 
+    StartLocal(a);
+    StartLocal(b);
     if (auto pushed = loops_.TryPushBack(Loop{exit, step, held_.Size()}); !pushed) {
         Fail(pushed.Error());
         return;
@@ -549,7 +568,7 @@ void IrBuilder::LowerFor(uint32 node) noexcept {
     Add(IrOp::Binary, index, index, one, 0, node, static_cast<uint8>(IrArith::Add));
     Add(IrOp::Jump, head, NoIrRegister, NoIrRegister, 0, node);
     StartBlock(exit);
-    static_cast<void>(locals_.TryResize(localMark));
+    EndLocals(localMark);
 }
 
 void IrBuilder::LowerSwitch(uint32 node) noexcept {

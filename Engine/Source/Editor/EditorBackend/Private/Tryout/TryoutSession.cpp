@@ -146,7 +146,10 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
     config.editor = true;
     diagnostic_ = AssetDiagnosticCode::None;
     // 기본 맵 열기(편입 포함)는 Initialize 안 OnEngineReady에서 한다.
-    if (auto initialized = engine_->Initialize(config); !initialized) {
+    starting_ = true;
+    auto initialized = engine_->Initialize(config);
+    starting_ = false;
+    if (!initialized) {
         if (engine_->State() == EngineState::Stopping) {
             // 실패 정리가 Busy로 끝나지 않았다 — Engine을 두고 다음 Step이 마저 정리한다(Engine
             // 계약: 호출자가 다시 Shutdown).
@@ -242,7 +245,7 @@ Result<void> TryoutSession::PopulateTryoutWorld(World& world, PreparedLevel* pre
 }
 
 void TryoutSession::RequestStop() noexcept {
-    if (state_ == TryoutState::Running) {
+    if (state_ == TryoutState::Running || starting_) {
         stopRequested_ = true;
     }
 }

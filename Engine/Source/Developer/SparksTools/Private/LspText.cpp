@@ -1,5 +1,6 @@
 #include <Core/Containers/Array.h>
 #include <Core/Text/Uri.h>
+#include <Platform/Path.h>
 #include "LspText.h"
 
 // 언어 서버의 위치·URI 변환이다(Docs/Design/SparksTools.ko.md 10.6절).
@@ -26,7 +27,8 @@ constexpr uint8 LspFourSecondMax = 0x8F; // F4 뒤는 8F 이하
 constexpr StringView LspFileScheme = "file";
 constexpr StringView LspUriPrefix = "file:///";
 constexpr StringView LspLocalHost = "localhost";
-constexpr usize LspEscapeBytes = 3; // `%XX`
+constexpr usize LspEscapeBytes = 3;    // `%XX`
+constexpr usize LspPathBytes = 4096;   // 작업 디렉터리 경로 버퍼
 
 bool LspTrail(uint8 value) noexcept {
     return (value & LspTrailMask) == LspTrailBits;
@@ -291,6 +293,27 @@ Result<void> LspPathKey(StringView path, String& key) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> LspFullPath(StringView path, StringView base, String& full) noexcept {
+    full.Clear();
+    const bool absolute = path.StartsWith("/") || path.StartsWith("\\") ||
+                          (path.ByteCount() >= 2 && path.Data()[1] == ':');
+    if (!absolute) {
+        char working[LspPathBytes];
+        usize bytes = 0;
+        StringView prefix = base;
+        if (prefix.IsEmpty() && platform::GetStandardDirectory(platform::StandardDirectory::Working,
+                                                               working, LspPathBytes, bytes)) {
+            prefix = StringView(working, bytes);
+        }
+
+        if (!prefix.IsEmpty() && (!full.TryAssign(prefix) || !full.TryAppend("/"))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return full.TryAppend(path);
 }
 
 } // namespace rocks::sparks::tools::detail

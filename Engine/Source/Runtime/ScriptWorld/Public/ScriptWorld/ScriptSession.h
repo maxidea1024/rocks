@@ -110,7 +110,8 @@ inline constexpr Guid ScriptWorldAddComponentFunctionId{0x53574143ull, 0x4144444
 // ScriptSession이 runtime을 만들 때 공급자를 넣는 확장이다(Docs/Design/ScriptRuntime/
 // 20-EI5c.ko.md 24.5절 c2-D3 — 입력·CVar 등 시스템 bridge가 리터럴 공급자·host 언어 함수·host 값
 // 종류를 등록한다). install은 runtime 생성 직후·모듈 등록 전에 불리고, 실패하면 reason(영어 한
-// 줄)과 함께 오류를 돌려준다(그 BindWorld가 실패한다). name·context는 session보다 오래 산다.
+// 줄)과 함께 오류를 돌려준다(그 BindWorld가 실패한다). name·context는 session보다 오래 살거나 먼저
+// RemoveExtension으로 뺀다.
 //
 // 사용 예:
 //   ScriptSessionExtension input{"ScriptInput", &bridge, &ScriptInputBridge::Install};
@@ -119,10 +120,16 @@ using ScriptSessionInstall = Result<void> (*)(void* context, ScriptSession& sess
                                               ScriptRuntime& runtime,
                                               StringBuilderBase& reason) noexcept;
 
+// session이 world에 묶인 직후, 그 World의 첫 스크립트 수명 hook보다 먼저 불린다(BindWorld가 성공한
+// 뒤 — travel의 다시 묶기도). 스크립트 디버거가 여기서 breakpoint가 정해지기를 기다린다. VM 실행을
+// 열지 않는다. 임시 Registry 묶기(BindRegistry)에는 불리지 않는다.
+using ScriptSessionBound = void (*)(void* context, ScriptSession& session, World& world) noexcept;
+
 struct ScriptSessionExtension {
     StringView name;
     void* context = nullptr;
     ScriptSessionInstall install = nullptr;
+    ScriptSessionBound bound = nullptr; // 없어도 된다
 };
 
 // 소유 계층(게임·Tryout session)의 Sparks 묶음이다(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절
@@ -186,6 +193,10 @@ public:
     // 로그): runtime이 이미 있으면 WrongContext(공급자는 모듈 링크 전이어야 한다), 이름이 비거나
     // install이 null이면 InvalidArgument, 같은 이름은 AlreadyExists, 상한은 CapacityExceeded.
     Result<void> AddExtension(const ScriptSessionExtension& extension) noexcept;
+
+    // 이름이 name인 확장을 뺀다. session보다 먼저 끝나는 쪽이 부른다. 이미 만든 runtime에 넣은
+    // 것(공급자·listener)은 그대로이므로 넣은 쪽이 따로 뺀다. 없으면 아무 일도 하지 않는다.
+    void RemoveExtension(StringView name) noexcept;
 
     usize ExtensionCount() const noexcept {
         return extensionCount_;
@@ -451,6 +462,9 @@ private:
     World* world_ = nullptr;
     // 진입 경계 콜백이 알리는 World다(SetWorldCallbacks가 둔다 — 풀면 nullptr).
     World* entryWorld_ = nullptr;
+    // 묶기가 끝났다고 확장에 알린다.
+    void NotifyBound(World& world) noexcept;
+
     // 바깥 진입 끝의 일이다(SetEntryEndWork — so-D5).
     EntryEndWork entryEndWork_ = nullptr;
     void* entryEndContext_ = nullptr;

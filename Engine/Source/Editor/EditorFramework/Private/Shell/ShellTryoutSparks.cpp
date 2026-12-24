@@ -10,6 +10,7 @@
 #include <EditorShellApi/EditorShell.h>
 #include <Localization/Loc.h>
 #include <Platform/File.h>
+#include <ScriptDebug/ScriptDebugSubsystem.h>
 #include <ScriptGame/ScriptGameSubsystem.h>
 
 namespace rocks::editor {
@@ -54,7 +55,16 @@ bool ShellTryoutSparks::Boot(ShellTryoutSettings& settings) noexcept {
 
 Result<void>
 ShellTryoutSparks::AddEngineSubsystems(Array<EngineSubsystemType>& subsystems) const noexcept {
-    return scripts_ ? subsystems.TryPushBack(ScriptGameSubsystem::Type()) : Result<void>::Success();
+    if (!scripts_) {
+        return Result<void>::Success();
+    }
+
+    // 뒤의 것은 셸이 연 디버거 채널(ShellSparksDebug)에 세션의 스크립트를 묶는다.
+    if (auto added = subsystems.TryPushBack(ScriptGameSubsystem::Type()); !added) {
+        return added;
+    }
+
+    return subsystems.TryPushBack(ScriptDebugSubsystem::Type());
 }
 
 bool ShellTryoutSparks::Plan() noexcept {

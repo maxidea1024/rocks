@@ -357,6 +357,52 @@ public:
     bool IsSystemModal() const noexcept {
         return systemModal_;
     }
+
+    // 게임 스레드가 프레임 가운데에서 멈춰 있는 동안 누를 수 있는 것이다(HoldFrames).
+    struct HeldFrameActions {
+        // 누른 자리의 가장 위 요소가 어느 동작의 것인지다. 0이면 누를 수 없는 요소다.
+        Delegate<uint32(UiWindow& window, const Element& element)> find;
+        // 같은 동작 위에서 왼쪽 버튼이나 손가락을 누르고 뗐다.
+        Delegate<void(uint32 action)> run;
+    };
+
+    // 게임 스레드가 프레임 가운데에서 멈춰 있는 동안(스크립트 디버거의 정지) 창을 살려 둔다(Docs/
+    // Design/SparksDebugger 7절 DB-D18). ReleaseFrames까지 UI는 hover만 받는다: 누름, 키, 글자,
+    // 휠을 넘기지 않고, 초점·팝업·끌기는 그대로 두며, 그 상태를 끝내는 이벤트(정지 앞에 누른 것의
+    // 뗌, 창의 초점 잃음)는 정지 뒤로 미룬다. 그래서 정지 중에 편집이 확정되거나 명령이 실행되지
+    // 않는다. 누를 수 있는 것은 actions뿐이고 요소를 거치지 않고 바로 부른다. OS 파일 끌기는 받지
+    // 않고, 창 테두리를 끄는 동안의 바로 그리기도 하지 않는다(그 길은 World 갱신까지 부른다).
+    //
+    // 프레임 갱신 hook(SetFrameUpdate) 안에서 멈췄을 때만 그릴 수 있다. 다른 자리(Step 밖, 창
+    // 갱신·모달 프레임·바로 그리기·시스템 모달 안)에서 멈추면 DrawHeldFrame은 아무것도 하지 않고
+    // 입력은 큐에 남는다. 모달이 막은 창에서도 actions는 눌린다. 겹쳐 부르지 않는다.
+    //
+    // 사용 예(프레임 갱신 안에서 부른 게임이 멈춘 자리):
+    //   windows.HoldFrames({.find = ..., .run = ...}); // find는 Resume 단추 위에서 1을 돌려준다
+    //   while (stopped) {
+    //       platform::PumpMessages();
+    //       (void)windows.DrawHeldFrame();
+    //   }
+    //   windows.ReleaseFrames();
+    void HoldFrames(HeldFrameActions&& actions) noexcept;
+    // 멈춘 프레임 하나를 그린다: 창마다 hover와 actions·배치·그리기만 하고 한 번 제출한다. 어떤 갱신
+    // hook도 부르지 않고, 창을 여닫지 않으며, 닫기 요청은 남겨 둔다. OS 메시지는 부르는 쪽이 먼저
+    // 처리한다(platform::PumpMessages). 그린 창이 있으면 참이다. 멈춰 있지 않거나 그릴 수 없는
+    // 자리면 거짓이다. 오류(창 갱신·제출)가 나면 그 정지 동안은 더 그리지 않는다.
+    Result<bool> DrawHeldFrame() noexcept;
+    // 정지를 끝낸다. 미룬 이벤트는 다음 창 갱신이 먼저 받는다. 멈춰 있지 않으면 아무 일도 하지
+    // 않는다.
+    void ReleaseFrames() noexcept;
+    // DrawHeldFrame이 그릴 수 있는 자리에서 멈춰 있는지다.
+    bool CanDrawHeldFrame() const noexcept {
+        return heldDrawing_;
+    }
+
+    // HoldFrames와 ReleaseFrames 사이인지다.
+    bool IsHoldingFrames() const noexcept {
+        return holding_;
+    }
+
     // Run이 다음 Step 전에 기다릴 시간(ms)이다: 모든 창의 다음 타이머 마감까지(상한 있음), 남은
     // 시스템 모달 task가 있거나 반영한 거리장 글리프를 아직 그리지 않은 창이 있으면
     // 0이다(시험·진단).
@@ -513,6 +559,17 @@ private:
     // 모달 프레임 동안 막힌 창의 대기 입력을 비운다(33.17절 — 사용자 입력은 버리고 창 상태 이벤트는
     // 그 창에 쥐어 둔다).
     void HoldBlockedEvents(UiWindow& window) noexcept;
+    // 정지 동안(HoldFrames) 창의 입력이다: hover만 넘기고, 누름은 동작을 부르거나 버리며, 상태를
+    // 끝내는 이벤트는 held_에 미룬다.
+    void RouteHeldInput(UiWindow& window) noexcept;
+    Span<const input::InputEvent> FilterHeldInput(UiWindow& window,
+                                                  Span<const input::InputEvent> events) noexcept;
+    void TakeHeldPress(UiWindow& window, const input::InputEvent& event) noexcept;
+    uint32 HeldActionAt(UiWindow& window, const input::InputEvent& event) const noexcept;
+    void DeferHeldInput(UiWindow& window, const input::InputEvent& event) noexcept;
+    // 정지 중에 버린 누름의 뗌을 정지 뒤에도 버린다.
+    Span<const input::InputEvent> FilterHeldReleases(UiWindow& window,
+                                                     Span<const input::InputEvent> events) noexcept;
     // 모달 창의 닫기 요청(X·Alt+F4)을 요청 콜백이나 닫기로 바꾼다.
     void HandleModalCloseRequest(usize index) noexcept;
     // 빠진 창이 모달이면 스택에서 빼고 다음 창을 앞으로 가져온다.
@@ -595,6 +652,19 @@ private:
     // 모달 프레임 안(재진입 막음)·바로 그리기 안(RenderNow — 모달 프레임을 돌지 않는다)이다.
     bool modalFramePumping_ = false;
     bool immediateRendering_ = false;
+    // 프레임 갱신 hook 안이다(이 안에서 시작한 정지만 창을 그린다).
+    bool frameUpdating_ = false;
+    // 정지 중이다(HoldFrames). heldDrawing_이면 그릴 수 있는 자리다.
+    bool holding_ = false;
+    bool heldDrawing_ = false;
+    HeldFrameActions heldActions_;
+    // 정지 중에 누르고 있는 것이다(pointer는 마우스가 0, 손가락은 1 + touchIndex).
+    struct HeldPress {
+        SlotHandle window{};
+        uint32 pointer = 0;
+        uint32 action = 0;
+    };
+    HeldPress heldPress_;
     // 모달 프레임이 막힌 창의 대기 입력을 받는 큐다(처음 쓸 때 초기화).
     input::InputQueue pumpQueue_;
     bool pumpQueueReady_ = false;

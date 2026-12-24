@@ -1,7 +1,8 @@
 // Sparks VS Code 확장 진입점(Docs/Design/SparksTools.ko.md 12절): 언어 등록·문법은 manifest가, 서버 수명은
-// ServerController가 맡는다.
+// ServerController가 맡고, 디버거는 debugging.ts다.
 
 import * as vscode from "vscode";
+import { registerDebugging } from "./debugging";
 import { ServerController } from "./serverController";
 
 let controller: ServerController | undefined;
@@ -18,6 +19,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         }
     }));
     context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(() => void active.restart()));
+    registerDebugging(context, active);
     await active.restart();
 }
 

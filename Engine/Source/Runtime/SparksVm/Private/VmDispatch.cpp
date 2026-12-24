@@ -3,6 +3,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Memory.h>
 #include <SparksVm/Vm.h>
+#include <SparksVm/VmDebugger.h>
 #include <SparksVm/VmSession.h>
 
 #include "VmArithmetic.h"
@@ -148,6 +149,15 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
         if (steps >= limits.instructions) {
             return MakeFault(VmFaultKind::BudgetExceeded, at, steps);
         }
+
+#if !ROCKS_BUILD_RELEASE
+        // 정지 지점이다(SparksDebugger 4.1절): 지금 명령을 frame에 적어 두면 host 호출 안에서 멈춘
+        // 때도 바깥 frame의 자리가 맞다.
+        if (debugger_ != nullptr) {
+            frames_[frames_.Size() - 1].pc = at;
+            debugger_->Before(*this, at);
+        }
+#endif
 
         ++steps;
         const BytecodeModule& module = *module_;

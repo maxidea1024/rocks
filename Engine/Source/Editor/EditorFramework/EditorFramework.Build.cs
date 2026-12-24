@@ -40,6 +40,8 @@ public sealed class EditorFramework : EngineModuleRules
     // section 32.122 d1-D2).
     // ScriptGame and ScriptWorld: Tryout runs the project's Sparks program through the ScriptGame engine subsystem, and ScriptWorld offers the
     // script World service to the World catalog of the host closure (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.93 f-D1).
+    // ScriptDebug: the shell keeps the Sparks debugger channel open and Tryout binds its scripts to it (Docs/Design/SparksDebugger.ko.md
+    // section 5.3). Rocks Strata has no Release configuration, so no Release executable links it.
     // SaveGame: Tryout stores saves in the project's Saved/SaveGames folder (Docs/Design/SaveGame.ko.md section 8.3).
     // WorldSave: Tryout worlds keep the state of levels and cells that leave and come back; the module offers its subsystem to the World
     // catalog (Docs/Design/SaveGame.ko.md section 7).
@@ -53,7 +55,7 @@ public sealed class EditorFramework : EngineModuleRules
         [
             "EditorAssetSourceHost", "EngineAssets", "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
             "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets", "Progress",
-            "Projects", "DesktopDialogs", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "ScriptGame", "ScriptWorld", "ScriptLevelHooks", "SaveGame", "WorldSave",
+            "Projects", "DesktopDialogs", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "ScriptDebug", "ScriptGame", "ScriptWorld", "ScriptLevelHooks", "SaveGame", "WorldSave",
             "SourceCodeAccess", "WorldIntegration", "Task", "Ignis", "StaticLightingWorld",
             "AssetNugget", "TargetProfiles", "MaterialCook", "ShaderCore",
         ];

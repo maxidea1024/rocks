@@ -298,6 +298,8 @@ void IrBuilder::Add(const IrInstruction& instruction) noexcept {
         return;
     }
 
+    function_.instructions[function_.instructions.Size() - 1].statement = statement_;
+    statement_ = NoIrStatement;
     ++function_.blocks[current_].count;
 }
 
@@ -381,7 +383,45 @@ uint32 IrBuilder::LocalRegister(uint32 symbol) const noexcept {
 void IrBuilder::BindLocal(uint32 symbol, uint32 first) noexcept {
     if (auto pushed = locals_.TryPushBack((uint64(symbol) << 32) | first); !pushed) {
         Fail(pushed.Error());
+        return;
     }
+
+    if (first == NoIrRegister) {
+        return;
+    }
+
+    IrLocal local;
+    local.first = first;
+    local.begin = static_cast<uint32>(function_.instructions.Size());
+    if (auto pushed = function_.locals.TryPushBack(local); !pushed) {
+        Fail(pushed.Error());
+    }
+}
+
+void IrBuilder::StartLocal(uint32 first) noexcept {
+    for (usize index = function_.locals.Size(); index > 0; --index) {
+        IrLocal& local = function_.locals[index - 1];
+        if (local.open && local.first == first) {
+            local.begin = static_cast<uint32>(function_.instructions.Size());
+            return;
+        }
+    }
+}
+
+void IrBuilder::EndLocals(usize mark) noexcept {
+    for (usize index = locals_.Size(); index > mark; --index) {
+        const uint32 first = static_cast<uint32>(locals_[index - 1]);
+        for (usize at = function_.locals.Size(); at > 0; --at) {
+            IrLocal& local = function_.locals[at - 1];
+            if (local.open && local.first == first) {
+                local.end = static_cast<uint32>(function_.instructions.Size());
+                local.open = false;
+                break;
+            }
+        }
+    }
+
+    static_cast<void>(locals_.TryResize(mark)); // 축소는 실패하지 않는다
 }
 
 bool IrBuilder::Validate(uint32& failed) const noexcept {

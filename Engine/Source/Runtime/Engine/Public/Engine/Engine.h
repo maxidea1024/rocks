@@ -155,6 +155,18 @@ public:
     virtual void EndFrame(Engine&) noexcept {
     }
 
+    // 게임 스레드가 프레임 가운데에서 멈춰 있다가(스크립트 디버거) 이어 간다
+    // (Engine::ResumeAfterStop). 멈춘 동안 쌓인 입력은 여기서 버리게 한다.
+    virtual void OnExecutionResumed(Engine&) noexcept {
+    }
+
+    // 게임 스레드가 프레임 가운데에서 멈춰 있는 동안(스크립트 디버거) 프로그램을 끝내라는 요청이
+    // 왔는지다(창을 닫았다). 이때는 PumpEvents가 불리지 않으므로 OS 메시지를 처리한 뒤 이것으로
+    // 묻는다. 참이면 멈춘 실행을 이어 가고, 다음 PumpEvents가 RequestExit를 부른다.
+    virtual bool IsExitPending(Engine&) noexcept {
+        return false;
+    }
+
     // 종료: 새 게임·편집 요청과 새 프레임 제출을 막는다(계획 3.2절 첫 단계).
     virtual void BeginShutdown(Engine&) noexcept {
     }
@@ -474,6 +486,10 @@ public:
         return exitRequested_;
     }
 
+    // 멈춰 있는 게임을 이어 가서 끝내야 하는지다(RequestExit를 불렀거나 hook이
+    // EngineLoopHooks::IsExitPending으로 답했다). 게임 스레드에서 부른다.
+    bool IsExitPending() noexcept;
+
     // 앱 수명 이벤트를 Subsystem(초기화 순), client 순으로 알린다. 게임 스레드에서 프로세스 큐를
     // 꺼내는 호스트가 PumpEvents 안에서 부른다. Running이 아니면 아무것도 하지 않는다.
     //
@@ -615,6 +631,17 @@ public:
     const EngineTime& Time() const noexcept {
         return time_;
     }
+
+    // 게임 스레드가 stoppedNanoseconds 동안 멈춰 있다가 이어 간다고 알린다(스크립트 디버거의 정지
+    // — Docs/Design/SparksDebugger.ko.md 5.3절). 그 시간은 다음 프레임의 delta와 이 프레임의 통계에
+    // 들어가지 않는다: 멈춘 자리에서 게임이 건너뛰지 않는다. hook에는 OnExecutionResumed로
+    // 알린다. 게임 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   const uint64 begin = platform::MonotonicNanoseconds();
+    //   WaitForDebugger();
+    //   engine.ResumeAfterStop(platform::MonotonicNanoseconds() - begin);
+    void ResumeAfterStop(uint64 stoppedNanoseconds) noexcept;
 
     template <class T>
     T* GetSubsystem() const noexcept {
@@ -780,7 +807,7 @@ private:
     EngineState state_ = EngineState::Uninitialized;
     uint64 lastClock_ = 0;
     uint64 frameNanoseconds_ = 0;
-    // 이번 프레임에서 뺀 시간이다(ExcludeElapsedTime).
+    // 이번 프레임에서 뺀 시간이다(ExcludeElapsedTime, ResumeAfterStop).
     uint64 excludedNanoseconds_ = 0;
     uint64 worldTickNanoseconds_ = 0;
     uint32 initializedSteps_ = 0;

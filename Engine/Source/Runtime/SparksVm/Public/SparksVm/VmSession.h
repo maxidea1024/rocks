@@ -1119,6 +1119,7 @@ public:
                 Span<const VmReloadModule> pending = Span<const VmReloadModule>()) const noexcept;
 
 private:
+    friend class VmDebugger;
     friend class VmExecution;
     friend class VmHostCall; // 관찰 문맥(Viewer)
     friend class detail::VmLibrary;
@@ -1166,6 +1167,7 @@ private:
         uint64 order = 0;
         uint64 childWait = 0;   // 하위 실행이면 부모 묶음 안의 하위 대기 handle
         uint32 depthOffset = 0; // 바깥 frame 수(재개 때 누적 호출 깊이 — LC6c2 리뷰 B1)
+        uint64 debugId = 0;     // 디버거가 매긴 실행 번호(0이면 아직 — SparksDebugger 4.3절)
         // 이벤트 handler로 시작된 실행이면 그 발행자·handler(재진입 판정 — SD11).
         uint64 publisher = 0;
         const VmLinkedModule* handlerModule = nullptr;
@@ -1506,11 +1508,15 @@ private:
     // instance의 유지 자원 필드를 선언 역순(파생 → 기반)으로 멈추고 null로 둔다(Disable 뒤·Detach —
     // SparksRuntime 2.6절).
     void ReleaseHeldFields(uint32 instance) noexcept;
+    // 하위 대기 childWait를 기다리는 실행의 디버거 번호다(기다리는 실행이 없으면 0).
+    uint64 WaitingDebugId(uint64 childWait) noexcept;
 
     Allocator* allocator_;
     VmHost* host_;
     VmExecution execution_;
     Array<const VmLinkedModule*> modules_;
+    // 디버거가 매긴 마지막 실행 번호다(디버거를 바꿔 붙여도 겹치지 않는다).
+    uint64 debugExecutions_ = 0;
     Array<Instance> instances_;
     HashMap<uint64, uint32> byHandle_;
     // 발행·전달(LC6b).
@@ -1566,6 +1572,10 @@ private:
     // 시작한다.
     RandomStream random_{0};
     bool randomSeeded_ = false;
+    // 디버거의 식을 계산하는 중이다(VmDebugger::Evaluate). 식이 native를 거쳐 다른 instance의
+    // 스크립트로 들어가도 Random은 probeRandom_에서 뽑고, fault는 어느 instance에도 적지 않는다.
+    bool probing_ = false;
+    RandomStream probeRandom_{0};
     uint32 pendingInstances_ = 0; // VM 마커로 파괴 대기인 붙은 instance 수(HiddenPending 빠른 길)
     // 실행 중인 handler 조각의 발행자·handler(정지 실행에 남긴다).
     uint64 currentPublisher_ = 0;
