@@ -122,6 +122,7 @@ TEST(UnrealExchangePhysicsAsset_ImportCommand) {
                                    "notForDedicatedServer=false",
                                    "bodies[0].settings.linearDamping=0.75",
                                    "bodies[0].physicalMaterial=none",
+                                   "bodies[0].settings.physMaterialOverride=none",
                                    "constraints[0].defaults.limits.linearLimit=9",
                                    scene.project.View()};
         if (tool.Set(edit) != 0) {
