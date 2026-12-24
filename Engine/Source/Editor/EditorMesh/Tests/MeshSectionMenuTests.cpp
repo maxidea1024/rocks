@@ -272,12 +272,14 @@ TEST(MeshSectionMenu_CreatesClothLod) {
     panel->SelectTargetLod(1);
     REQUIRE(panel->CanCreate());
     REQUIRE(panel->RemoveFromMesh()->SetState(ui::CheckState::Checked));
+    REQUIRE(panel->RemapParameters()->SetState(ui::CheckState::Checked));
     panel->Create();
     CHECK(menu.Menu() == nullptr);
     CHECK(menu.UndoCount() == before + 1);
-    // 섹션을 묶지는 않는다.
+    // 섹션을 묶지는 않는다. 앞 LOD에 마스크가 없어 새 LOD에도 없다(옮기지 않으면 하나가 생긴다).
     CHECK(menu.scene.ReadBody([](const SkeletalMesh& mesh) noexcept {
         return mesh.clothing.Size() == 2 && mesh.clothing[Belt].lods.Size() == 2 &&
+               mesh.clothing[Belt].lods[1].weightMaps.IsEmpty() &&
                mesh.sourceLods[0].clothBindings.IsEmpty() && mesh.sectionInfo.Size() == 1 &&
                mesh.sectionInfo[0].section == 0 && mesh.sectionInfo[0].info.disabled;
     }));

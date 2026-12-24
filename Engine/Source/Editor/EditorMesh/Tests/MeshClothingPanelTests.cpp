@@ -595,6 +595,29 @@ TEST(MeshClothingPanel_DeleteCloths) {
     CHECK(!bench.Data().ContextMenu()->IsOpen());
 }
 
+// Rebuild Asset Parameter Masks는 늘 보이고 LOD가 둘 이상일 때 켜진다. LOD 0의 마스크가 아래 LOD로
+// 가고 실행 취소 하나다.
+TEST(MeshClothingPanel_RebuildMasks) {
+    constexpr StringView Rebuild = "Rebuild Asset Parameter Masks";
+    PanelBench bench;
+    REQUIRE(bench.ready);
+    const usize before = bench.UndoCount();
+    ui::MenuRow* disabled = bench.MenuEntry(bench.Data(), Belt, Rebuild);
+    REQUIRE(disabled != nullptr);
+    CHECK(!disabled->IsEnabled());
+    bench.Data().ContextMenu()->Close();
+    bench.Frames();
+
+    CHECK(bench.Invoke(bench.Data(), Cloak, Rebuild));
+    CHECK(bench.UndoCount() == before + 1 && bench.UndoTitle() == Rebuild);
+    CHECK(bench.scene.ReadBody([&](const SkeletalMesh& mesh) noexcept {
+        const Array<ClothWeightMap>& masks = mesh.clothing[Cloak].lods[1].weightMaps;
+        return masks.Size() == 3 && NameIs(bench.scene, masks[Reach].name, "Reach") &&
+               masks[Reach].enabled && masks[Reach].values[0] == 5.0f &&
+               masks[Spare].values[2] == 7.0f;
+    }));
+}
+
 // 마스크 더하기는 새 마스크를 고르고 이름 칸을 연다. 켜기 칸은 대상이 없으면 꺼지고, 켜면 대상이
 // 같은 다른 마스크가 꺼진다. 메뉴로 대상을 정하고 베끼고 지운다.
 TEST(MeshClothingPanel_Masks) {
@@ -651,6 +674,7 @@ TEST(MeshClothingPanel_StaleMenus) {
         {false, Cloak, "Rename", {}, "A"},
         {false, Cloak, "Delete", {}, "B"},
         {false, Cloak, "Delete LOD1", {}, "C"},
+        {false, Cloak, "Rebuild Asset Parameter Masks", {}, "H"},
         {true, Loose, "Rename", {}, "D"},
         {true, Loose, "Delete", {}, "E"},
         {true, Loose, "Set Target", "Drag", "F"},

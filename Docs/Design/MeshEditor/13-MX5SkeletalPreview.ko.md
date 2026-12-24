@@ -98,7 +98,7 @@ Rocks:
 4. **만들기 두 패널**은 하위 메뉴 안의 `ClothCreatePanel` 하나다. 칸은 13.1절 4다. Create는 메뉴를 닫고 MeshTools의 만들기 함수를 `EditFields` 하나로 부른다(실행 취소 하나). 성공하면 네 값을 비우고, 실패하면 알림과 로그를 남기고 메시는 그대로다.
    - 만들기는 Clothing 탭과 같은 편집 창구 `ClothEditing`(`CreateCloth`·`CreateClothLod`)에 있다. 원본을 읽을 패키지는 그 쓰기 안에서만 빌린다.
    - 칸은 UE처럼 범주로 묶는다: Target(대상 천·대상 LOD), Basic(Asset Name·Remove from Mesh), Collision(Physics Asset).
-   - Remap Parameters 칸은 마스크 옮기기가 생기는 MX7에서 더한다. 동작하지 않는 칸은 두지 않는다.
+   - Remap Parameters 칸은 마스크 옮기기와 함께 MX7a에서 더했다(15.2절 6).
    - 정점 예산 경고(UE `[ClothSettings] LODVertexBudget`, 기본 꺼짐)는 설정과 함께 MX7에서 잇는다.
 
 ### 13.7 MX5d — Preview Scene Settings 탭

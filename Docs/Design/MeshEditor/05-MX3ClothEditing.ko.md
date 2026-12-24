@@ -67,7 +67,7 @@ struct ClothFromSectionSettings {
 | 함수 | 결과 | 규칙 |
 |---|---|---|
 | `CreateClothFromSection(mesh, context, lod, section, settings, failure)` | 새 천 번호 | 3장 MXC2. 5.4절 추출(빈 `usedBoneNames`에서 시작) 뒤 `clothing` 끝에 더한다. 공유 설정은 천이 이미 있으면 0번 천의 값, 없으면 기본값. `lodMap` = `sourceLods.Size()` × `ClothNoLod`. `removeFromMesh`면 5.6절 3 |
-| `CreateClothLodFromSection(mesh, context, lod, section, dataIndex, clothLod, removeFromMesh, vertexBudget, failure)` | 천 LOD 번호 | `clothLod`가 천 LOD 수면 끝에 더하고, 작으면 그 LOD를 바꾼다. 바꾸기는 시뮬레이션 메시·마스크만 새로 하고 LOD 설정(`useMultipleInfluences`·`skinningKernelRadius`·`smoothTransition`)은 그대로다(UE `PhysicalMeshData`만 리셋). 새 마스크는 5.4절 9(remap은 MX7). 섹션이 이미 묶였으면 실패. 추출은 그 천의 `usedBoneNames`에 이어 붙인다(UE `AddUnique`). 바인딩·`lodMap`은 바꾸지 않는다(UE의 remap 때 다시 묶기는 렌더 매핑 재계산용이라 Rocks에서는 할 일이 없다 — 쿠킹이 만든다). 그 천 모든 LOD의 전환 자료(`transitionUp/DownSkinData`)를 비운다(쿠킹이 다시 계산). `removeFromMesh`면 5.6절 3 |
+| `CreateClothLodFromSection(mesh, context, lod, section, settings, failure)`(설정은 `ClothLodFromSectionSettings` — 15.2절 3) | 천 LOD 번호 | `clothLod`가 천 LOD 수면 끝에 더하고, 작으면 그 LOD를 바꾼다. 바꾸기는 시뮬레이션 메시·마스크만 새로 하고 LOD 설정(`useMultipleInfluences`·`skinningKernelRadius`·`smoothTransition`)은 그대로다(UE `PhysicalMeshData`만 리셋). 새 마스크는 5.4절 9(remap은 MX7). 섹션이 이미 묶였으면 실패. 추출은 그 천의 `usedBoneNames`에 이어 붙인다(UE `AddUnique`). 바인딩·`lodMap`은 바꾸지 않는다(UE의 remap 때 다시 묶기는 렌더 매핑 재계산용이라 Rocks에서는 할 일이 없다 — 쿠킹이 만든다). 그 천 모든 LOD의 전환 자료(`transitionUp/DownSkinData`)를 비운다(쿠킹이 다시 계산). `removeFromMesh`면 5.6절 3 |
 | `BindCloth(mesh, context, lod, section, dataIndex, clothLod, failure)` | — | 섹션 번호는 고른 입력의 `MeshSourceData::polygonGroupCount` 안이어야 한다(빌드 없이 — 5.2절). 섹션이 이미 묶였으면 실패(UI는 먼저 `UnbindCloth`). UE `BindToSkeletalMesh` 순서: 천 LOD가 없으면 실패(알림 `Error_NoClothingLod`) → 그 천 LOD가 `lodMap`의 어느 칸에든(이 메시 LOD 포함) 있으면 실패(알림 3장 MXC3 글) → `lodMap[lod]`가 다른 천 LOD를 가리키면 실패(알림 없음) → 성공하면 `lodMap[lod] = clothLod`, 바인딩을 `clothBindings`의 section 오름차순 자리에 넣고, 5.4절 7로 기준 본을 다시 계산한다. 빈 섹션은 막지 않는다(쿠킹이 `RenderClothSection`으로 알린다) |
 | `UnbindCloth(mesh, context, lod, section, failure)` | 바인딩이 있었는지 | 그 섹션 바인딩을 지우고 그 천의 `lodMap[lod] = ClothNoLod`(UE `UnbindFromSkeletalMesh` — 무조건. 한 LOD에 같은 천 바인딩은 하나뿐이다 — 검증). 없으면 거짓(실패 아님) |
 | `DeleteCloth(mesh, context, dataIndex, failure)` | — | `RemoveElementAt`(실패하면 그대로) 뒤 모든 LOD에서 그 천 바인딩을 지우고, 뒤 천을 가리키는 바인딩의 `dataIndex`를 1 줄인다(실패할 수 있는 단계가 먼저) |
@@ -78,7 +78,7 @@ struct ClothFromSectionSettings {
 
 마스크를 바꾸는 함수는 그 천 LOD의 `simMesh.weightMaps`(`PushClothWeightMaps`)와 `fixedVertexCount`(`CountClothFixedVertices`)를 다시 맞춘다(UE `ApplyParameterMasks` — 원본도 쿠킹 결과와 같은 모양을 유지).
 
-`CopyClothFrom`·`CopyClothMaskFromVertexColor`·`RebuildClothMasks`·remap은 MX7이다.
+`RebuildClothMasks`와 마스크를 옮기며 LOD 만들기는 15.2절이다. `CopyClothFrom`·`CopyClothMaskFromVertexColor`는 MX7의 뒤 단계다.
 
 ### 5.4 섹션 추출(`ExtractClothSection`)
 
@@ -112,6 +112,7 @@ struct ClothFromSectionSettings {
 | `InvalidBoneHierarchy` | 묶기: 메시 본 계층이 `ValidateBoneHierarchy`를 통과하지 못함(기준 본 계산 전 — 쿠킹과 같음, 쓰는 본 번호는 지금 본 이름으로 다시 구함) | 본 번호 |
 | `ClothEditTarget` | 천·마스크 번호 밖, 천 LOD 번호 밖(묶기 밖), LOD 하나뿐인데 마지막 LOD 지우기, 대상 None 마스크 켜기 | 걸린 번호 |
 | `ClothEditName` | 정리 뒤 빈 이름·None | — |
+| `ClothEditRemap` | 마스크를 옮길 수 없음: 원본 천 LOD에 삼각형이 없거나 옮긴 값이 유한하지 않음(15.2절 5) | 원본 천 LOD |
 | `ClothNonFinite` | 마스크 값이 유한하지 않음(14.4절) | 정점 번호 |
 | `ClothLodVertexBudget`(경고) | 예산 넘음 | 정점 수(`count`는 예산) |
 

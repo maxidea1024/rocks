@@ -329,9 +329,13 @@ Optional<uint32> ClothEditing::CreateClothLod(const NewClothLod& settings) noexc
         "Create Clothing LOD from Section", settings.lod, settings.section,
         ClothMake::CreateLambda([&settings](SkeletalMesh& mesh, const ClothEditContext& context,
                                             MeshDiagnostic* failure) noexcept {
-            return CreateClothLodFromSection(mesh, context, settings.lod, settings.section,
-                                             settings.cloth, settings.clothLod,
-                                             settings.removeFromMesh, 0, failure);
+            ClothLodFromSectionSettings source;
+            source.dataIndex = settings.cloth;
+            source.clothLod = settings.clothLod;
+            source.remapMasks = settings.remapMasks;
+            source.removeFromMesh = settings.removeFromMesh;
+            return CreateClothLodFromSection(mesh, context, settings.lod, settings.section, source,
+                                             failure);
         }));
 }
 
@@ -361,6 +365,14 @@ bool ClothEditing::DeleteLastLod(uint32 cloth) noexcept {
                 ClothChange::CreateLambda(
                     [cloth](SkeletalMesh& mesh, const ClothEditContext& context) noexcept {
                         return ChangedIfOk(DeleteLastClothLod(mesh, context, cloth));
+                    }));
+}
+
+bool ClothEditing::RebuildMasks(uint32 cloth) noexcept {
+    return Edit("Rebuild Asset Parameter Masks", false,
+                ClothChange::CreateLambda(
+                    [cloth](SkeletalMesh& mesh, const ClothEditContext& context) noexcept {
+                        return ChangedIfOk(RebuildClothMasks(mesh, context, cloth));
                     }));
 }
 

@@ -62,6 +62,8 @@ public:
         uint32 section = 0;
         uint32 cloth = 0;
         uint32 clothLod = 0;
+        // 마스크를 앞 천 LOD에서 옮겨 온다. LOD 0을 바꿀 때는 바꾸기 전 LOD 0이다.
+        bool remapMasks = false;
         bool removeFromMesh = false;
     };
 
@@ -96,6 +98,9 @@ public:
     // 앞뒤 공백을 자르고 다른 천과 겹치면 번호를 붙인다(실제 이름은 다시 읽는다).
     bool RenameCloth(uint32 cloth, StringView name) noexcept;
     bool DeleteLastLod(uint32 cloth) noexcept;
+    // LOD 0의 마스크를 아래 LOD에 차례로 옮긴다(15.2절 4). 아래 LOD의 마스크는 모두 바뀐다. LOD가
+    // 하나뿐이면 실패다.
+    bool RebuildMasks(uint32 cloth) noexcept;
     // 새 마스크의 번호다. 실패면 빈 값이다.
     Optional<uint32> AddMask(uint32 cloth, uint32 lod) noexcept;
     bool DeleteMask(uint32 cloth, uint32 lod, uint32 mask) noexcept;

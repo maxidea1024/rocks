@@ -42,6 +42,12 @@ constexpr TextLiteral ClothCreateTargetLodText =
     Loc("MeshEditor.ClothCreate.TargetLod", "Target LOD");
 constexpr TextLiteral ClothCreateTargetLodToolTipText =
     Loc("MeshEditor.ClothCreate.TargetLodToolTip", "Target LOD to import to when importing LODs");
+constexpr TextLiteral ClothCreateRemapText =
+    Loc("MeshEditor.ClothCreate.RemapParameters", "Remap Parameters");
+constexpr TextLiteral ClothCreateRemapToolTipText =
+    Loc("MeshEditor.ClothCreate.RemapParametersToolTip",
+        "If reimporting, this will map the old LOD parameters to the new LOD mesh. If adding a new "
+        "LOD this will map the parameters from the preceeding LOD.");
 constexpr TextLiteral ClothCreateNameText = Loc("MeshEditor.ClothCreate.Name", "Asset Name");
 constexpr TextLiteral ClothCreateNameToolTipText =
     Loc("MeshEditor.ClothCreate.NameToolTip", "Name of the clothing asset");
@@ -147,7 +153,8 @@ Result<void> ClothCreatePanel::Build() noexcept {
     }
 
     if (made) {
-        made = AddRemoveRow();
+        made =
+            AddCheckRow(Text(ClothCreateRemoveText), Text(ClothCreateRemoveToolTipText), remove_);
     }
 
     if (made && !lod) {
@@ -228,6 +235,10 @@ Result<void> ClothCreatePanel::AddTargetRows() noexcept {
                                 SharedPtr<ui::Element>(lodCombo_));
     }
 
+    if (made) {
+        made = AddCheckRow(Text(ClothCreateRemapText), Text(ClothCreateRemapToolTipText), remap_);
+    }
+
     return made;
 }
 
@@ -247,15 +258,16 @@ Result<void> ClothCreatePanel::AddNameRow() noexcept {
                             Text(ClothCreateNameToolTipText), SharedPtr<ui::Element>(name_), true);
 }
 
-Result<void> ClothCreatePanel::AddRemoveRow() noexcept {
-    auto box = SharedPtr<ui::CheckBox>::TryMake(allocator_, allocator_);
-    if (!box) {
-        return Result<void>::Failure(box.Error());
+Result<void> ClothCreatePanel::AddCheckRow(const Text& text, const Text& toolTip,
+                                           SharedPtr<ui::CheckBox>& box) noexcept {
+    auto made = SharedPtr<ui::CheckBox>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
     }
 
-    remove_ = box.Value();
-    return AddClothFieldRow(*this, allocator_, args_.ui.shaper, Text(ClothCreateRemoveText),
-                            Text(ClothCreateRemoveToolTipText), SharedPtr<ui::Element>(remove_));
+    box = made.Value();
+    return AddClothFieldRow(*this, allocator_, args_.ui.shaper, text, toolTip,
+                            SharedPtr<ui::Element>(box));
 }
 
 Result<void> ClothCreatePanel::AddPhysicsRow() noexcept {
@@ -444,6 +456,7 @@ void ClothCreatePanel::Create() noexcept {
     } else {
         choice.cloth = target_.Value();
         choice.clothLod = targetLod_.Value();
+        choice.remapMasks = remap_->GetState() == ui::CheckState::Checked;
     }
 
     args_.onCreate.Execute(choice);
@@ -456,6 +469,10 @@ Vec2 ClothCreatePanel::ComputeDesiredSize(float scale) const noexcept {
 
 ui::EditableTextBox* ClothCreatePanel::NameBox() const noexcept {
     return name_.Get();
+}
+
+ui::CheckBox* ClothCreatePanel::RemapParameters() const noexcept {
+    return remap_.Get();
 }
 
 ui::CheckBox* ClothCreatePanel::RemoveFromMesh() const noexcept {

@@ -358,6 +358,8 @@ const char* MeshIssueName(MeshIssue issue) noexcept {
         return "ClothEditTarget";
     case MeshIssue::ClothEditName:
         return "ClothEditName";
+    case MeshIssue::ClothEditRemap:
+        return "ClothEditRemap";
     case MeshIssue::ClothLodVertexBudget:
         return "ClothLodVertexBudget";
     }

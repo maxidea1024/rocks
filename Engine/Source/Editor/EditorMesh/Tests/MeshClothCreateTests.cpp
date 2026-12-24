@@ -27,9 +27,9 @@ constexpr uint32 Belt = 1;
 
 // Body를 고치는 편집 명령이다.
 struct EditBench {
-    explicit EditBench(bool cloths) noexcept
+    explicit EditBench(bool cloths, bool masks = false) noexcept
         : window(scene.allocator, ""), editing(scene.allocator) {
-        ready = scene.ready && (!cloths || AddCloths(scene, false));
+        ready = scene.ready && (!cloths || AddCloths(scene, masks));
         if (ready) {
             editing.Set(*scene.bodyDoc, scene.commands, scene.body, &window);
         }
@@ -259,6 +259,25 @@ TEST(MeshClothCreate_ClothLod) {
     CHECK(bench.UndoCount() == recorded);
 }
 
+// 마스크를 옮기며 바꾸면 앞 LOD의 마스크가 이름까지 온다. 값이 고른 마스크는 그대로다.
+TEST(MeshClothCreate_ClothLodRemapsMasks) {
+    EditBench bench(true, true);
+    REQUIRE(bench.ready);
+    const usize before = bench.UndoCount();
+    REQUIRE(bench.editing
+                .CreateClothLod(
+                    {.lod = 0, .section = 0, .cloth = Cloak, .clothLod = 1, .remapMasks = true})
+                .HasValue());
+    CHECK(bench.UndoCount() == before + 1);
+    CHECK(bench.scene.ReadBody([&](const SkeletalMesh& mesh) noexcept {
+        const Array<ClothWeightMap>& masks = mesh.clothing[Cloak].lods[1].weightMaps;
+        return masks.Size() == 3 && NameIs(bench.scene, masks[0].name, "Reach") &&
+               masks[0].enabled && masks[0].target == ClothWeightTarget::MaxDistance &&
+               math::Abs(masks[0].values[0] - 5.0f) <= 1.0e-3f &&
+               NameIs(bench.scene, masks[1].name, "Spare") && !masks[1].enabled;
+    }));
+}
+
 // 새 천 판은 처음 이름을 보이고 Create가 켜져 있다. 누르면 칸의 값이 간다.
 TEST(MeshClothCreatePanel_Cloth) {
     CreateBench bench;
@@ -269,6 +288,7 @@ TEST(MeshClothCreatePanel_Cloth) {
     CHECK(panel.PhysicsAsset() != nullptr);
     CHECK(panel.TargetCombo() == nullptr);
     CHECK(panel.LodCombo() == nullptr);
+    CHECK(panel.RemapParameters() == nullptr);
     CHECK(panel.CreateButton()->IsEnabled());
     CHECK(panel.GetDesiredSize().x >= 300.0f);
 
@@ -315,11 +335,18 @@ TEST(MeshClothCreatePanel_Lod) {
     panel.SelectTargetLod(2);
     CHECK(!panel.CanCreate());
     REQUIRE(bench.Pick(*panel.LodCombo(), "Add LOD 1"));
+    REQUIRE(panel.RemapParameters() != nullptr);
+    CHECK(panel.RemapParameters()->GetState() == ui::CheckState::Unchecked);
     bench.Click(*panel.CreateButton());
     CHECK(bench.created == 1u);
     CHECK(bench.choice.cloth == Belt);
     CHECK(bench.choice.clothLod == 1u);
     CHECK(!bench.choice.removeFromMesh);
+    CHECK(!bench.choice.remapMasks);
+    bench.Click(*panel.RemapParameters());
+    bench.Click(*panel.CreateButton());
+    CHECK(bench.created == 2u);
+    CHECK(bench.choice.remapMasks && !bench.choice.removeFromMesh);
 }
 
 // 셰이퍼나 받을 곳이 없으면 만들지 않는다.

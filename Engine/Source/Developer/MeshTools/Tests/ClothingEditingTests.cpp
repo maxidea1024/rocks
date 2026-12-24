@@ -23,6 +23,7 @@
 #include <Object/ObjectRegistryOptions.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
 #include <PhysicsAssets/PhysicsAssetsTypes.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // 천 편집 함수 층 시험이다(Docs/Design/MeshEditor 4.4절 MX3·5장): 섹션에서 천·천 LOD 만들기(용접·
@@ -91,8 +92,8 @@ bool BuildClothMesh(MeshSource& mesh, float height, uint16 rowBone) noexcept {
 // (원본 bulk는 로드한 Package가 가진다 — 편집기와 같은 상태).
 struct EditScene {
     EditScene() noexcept
-        : types(allocator), registration(types, allocator), names(allocator), bulk(allocator),
-          warnings(allocator) {
+        : allocator(backing), types(allocator), registration(types, allocator), names(allocator),
+          bulk(allocator), warnings(allocator) {
         ready = RegisterMeshTypes(registration).IsOk() &&
                 RegisterPhysicsAssetsTypes(registration).IsOk() && names.Initialize().IsOk();
         RegistryOptions options;
@@ -318,12 +319,23 @@ struct EditScene {
     }
 
     Result<uint32> CreateLod(uint32 lod, uint32 section, uint32 data, uint32 clothLod,
-                             MeshDiagnostic* failure = nullptr,
-                             bool removeFromMesh = false) noexcept {
+                             MeshDiagnostic* failure = nullptr, bool removeFromMesh = false,
+                             bool remapMasks = false) noexcept {
+        const ClothEditContext context = Context();
+        ClothLodFromSectionSettings settings;
+        settings.dataIndex = data;
+        settings.clothLod = clothLod;
+        settings.remapMasks = remapMasks;
+        settings.removeFromMesh = removeFromMesh;
+        return Run([&](SkeletalMesh& value) noexcept {
+            return CreateClothLodFromSection(value, context, lod, section, settings, failure);
+        });
+    }
+
+    Result<void> Rebuild(uint32 data, MeshDiagnostic* failure = nullptr) noexcept {
         const ClothEditContext context = Context();
         return Run([&](SkeletalMesh& value) noexcept {
-            return CreateClothLodFromSection(value, context, lod, section, data, clothLod,
-                                             removeFromMesh, 0, failure);
+            return RebuildClothMasks(value, context, data, failure);
         });
     }
 
@@ -335,7 +347,41 @@ struct EditScene {
         });
     }
 
-    SystemAllocator allocator;
+    // 0번 천의 LOD lod에 마스크 둘을 둔다: MaxDistance(켬)와 이름 spare의 Drag(끔). 값은
+    // SlopeMasks의 경사다.
+    Result<void> PaintSlope(uint32 lod, Name spare) noexcept {
+        return Run([&](SkeletalMesh& value) noexcept -> Result<void> {
+            ClothingLod& target = value.clothing[0].lods[lod];
+            ClothWeightMap extra(target.weightMaps.GetAllocator());
+            extra.name = spare;
+            extra.target = ClothWeightTarget::Drag;
+            for (usize vertex = 0; vertex < target.simMesh.positions.Size(); ++vertex) {
+                const Vec3& position = target.simMesh.positions[vertex];
+                target.weightMaps[0].values[vertex] = position.x;
+                if (auto added = extra.values.TryPushBack(position.y + 1.0f); !added) {
+                    return added;
+                }
+            }
+
+            if (auto added = target.weightMaps.TryPushBack(Move(extra)); !added) {
+                return added;
+            }
+
+            if (auto pushed = PushClothWeightMaps(
+                    target.weightMaps.View(), static_cast<uint32>(target.simMesh.positions.Size()),
+                    target.simMesh.weightMaps);
+                !pushed) {
+                return pushed;
+            }
+
+            target.simMesh.fixedVertexCount =
+                CountClothFixedVertices(target.simMesh.weightMaps.View());
+            return Result<void>::Success();
+        });
+    }
+
+    SystemAllocator backing;
+    test::NFailAllocator allocator;
     TypeRegistry types;
     ModuleRegistration registration;
     NamePool names;
@@ -391,6 +437,29 @@ bool MasksInSync(const ClothingLod& lod, Allocator& allocator) noexcept {
     }
 
     return true;
+}
+
+// EditScene::PaintSlope의 마스크 둘인지다. 값은 위치를 따른 경사라 어느 LOD로 옮겨도 정점 위치로
+// 구할 수 있다.
+bool SlopeMasks(const ClothingLod& lod, Name spare) noexcept {
+    if (lod.weightMaps.Size() != 2) {
+        return false;
+    }
+
+    const ClothWeightMap& reach = lod.weightMaps[0];
+    const ClothWeightMap& drag = lod.weightMaps[1];
+    const usize count = lod.simMesh.positions.Size();
+    bool same = reach.name == Name{} && reach.enabled &&
+                reach.target == ClothWeightTarget::MaxDistance && drag.name == spare &&
+                !drag.enabled && drag.target == ClothWeightTarget::Drag &&
+                reach.values.Size() == count && drag.values.Size() == count;
+    for (usize vertex = 0; same && vertex < count; ++vertex) {
+        const Vec3& position = lod.simMesh.positions[vertex];
+        same = math::Abs(reach.values[vertex] - position.x) <= 1.0e-3f &&
+               math::Abs(drag.values[vertex] - position.y - 1.0f) <= 1.0e-3f;
+    }
+
+    return same;
 }
 
 bool HasName(Span<const Name> names, Name name) noexcept {
@@ -643,6 +712,104 @@ TEST(ClothingEditing_CreateLod) {
     }
 
     CHECK(removed.Value() == 2 && mesh->clothing[0].lods.Size() == 3 && disabled && scene.Valid());
+}
+
+// 마스크를 옮기며 LOD 만들기: 끝에 더하기는 앞 LOD, LOD 0 바꾸기는 옛 LOD 0에서 이름·대상·켬과 값을
+// 옮긴다. 시뮬레이션 map과 고정 정점 수도 맞는다. 원본에 마스크가 없으면 새 LOD에도 없다.
+TEST(ClothingEditing_CreateLodRemapsMasks) {
+    EditScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Create(0, 0, "Cloth"));
+    const Name spare = scene.Intern("Spare");
+    REQUIRE(scene.PaintSlope(0, spare));
+
+    // LOD 1의 섹션 0은 같은 격자가 법선 방향으로 떨어져 있다.
+    REQUIRE(scene.CreateLod(1, 0, 0, 1, nullptr, false, true));
+    const ClothingData* cloth = &scene.Mesh()->clothing[0];
+    REQUIRE(cloth->lods.Size() == 2);
+    CHECK(SlopeMasks(cloth->lods[1], spare) && MasksInSync(cloth->lods[1], scene.allocator));
+    CHECK(cloth->lods[1].simMesh.fixedVertexCount == 3 && scene.Valid());
+
+    // 섹션 1은 x 100의 사각형이다. 원본 밖이라 값이 경사를 따라 커진다(자르지 않는다).
+    REQUIRE(scene.CreateLod(0, 1, 0, 0, nullptr, false, true));
+    cloth = &scene.Mesh()->clothing[0];
+    CHECK(cloth->lods[0].simMesh.positions.Size() == 4);
+    CHECK(SlopeMasks(cloth->lods[0], spare) && MasksInSync(cloth->lods[0], scene.allocator));
+    CHECK(scene.Valid());
+
+    REQUIRE(scene.Run([](SkeletalMesh& value) noexcept {
+        ClothingLod& lod = value.clothing[0].lods[1];
+        lod.weightMaps.Clear();
+        lod.simMesh.weightMaps.Clear();
+        lod.simMesh.fixedVertexCount = 0;
+        return Result<void>::Success();
+    }));
+    REQUIRE(scene.CreateLod(0, 1, 0, 2, nullptr, false, true));
+    cloth = &scene.Mesh()->clothing[0];
+    CHECK(cloth->lods[2].weightMaps.IsEmpty() && cloth->lods[2].simMesh.weightMaps.IsEmpty() &&
+          scene.Valid());
+
+    // 원본 LOD에 삼각형이 없으면 실패하고 그대로다.
+    REQUIRE(scene.Run([](SkeletalMesh& value) noexcept {
+        value.clothing[0].lods[2].simMesh.indices.Clear();
+        return Result<void>::Success();
+    }));
+    const Array<uint8> before = scene.Bytes();
+    MeshDiagnostic failure;
+    CHECK(!scene.CreateLod(0, 1, 0, 3, &failure, true, true));
+    CHECK(Rejected(failure, MeshIssue::ClothEditRemap, 2) && SameBytes(before, scene.Bytes()));
+}
+
+// LOD 0의 마스크가 아래 LOD로 차례로 옮겨지고 옛 마스크는 사라진다. LOD가 하나거나 옮길 수 없으면
+// 모든 LOD가 그대로다. 어느 할당이 실패해도 그대로다.
+TEST(ClothingEditing_RebuildMasks) {
+    EditScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Create(0, 0, "Cloth"));
+    MeshDiagnostic failure;
+    CHECK(!scene.Rebuild(0, &failure));
+    CHECK(Rejected(failure, MeshIssue::ClothEditTarget, 0));
+    MeshDiagnostic range;
+    CHECK(!scene.Rebuild(1, &range));
+    CHECK(Rejected(range, MeshIssue::ClothEditTarget, 1));
+
+    const Name spare = scene.Intern("Spare");
+    REQUIRE(scene.PaintSlope(0, spare));
+    REQUIRE(scene.CreateLod(1, 0, 0, 1));
+    REQUIRE(scene.CreateLod(0, 1, 0, 2));
+    const Array<uint8> before = scene.Bytes();
+    bool done = false;
+    uint64 attempt = 1;
+    for (; !done && attempt < 1000; ++attempt) {
+        MeshDiagnostic memory;
+        scene.allocator.FailOnAttempt(attempt);
+        const Result<void> rebuilt = scene.Rebuild(0, &memory);
+        scene.allocator.DisableFailure();
+        done = rebuilt.IsOk();
+        if (!done) {
+            CHECK(rebuilt.Error() == ErrorCode::OutOfMemory && memory.issue == MeshIssue::None);
+            CHECK(SameBytes(before, scene.Bytes()));
+        }
+    }
+
+    REQUIRE(done && attempt > 5);
+    const ClothingData& cloth = scene.Mesh()->clothing[0];
+    for (const ClothingLod& lod : cloth.lods) {
+        CHECK(SlopeMasks(lod, spare) && MasksInSync(lod, scene.allocator));
+    }
+
+    CHECK(scene.Valid());
+
+    // 가운데 LOD를 원본으로 쓸 수 없으면 앞 LOD도 바꾸지 않는다.
+    REQUIRE(scene.Run([](SkeletalMesh& value) noexcept {
+        value.clothing[0].lods[0].weightMaps[1].values[0] = 9.0f;
+        value.clothing[0].lods[1].simMesh.indices.Clear();
+        return Result<void>::Success();
+    }));
+    const Array<uint8> broken = scene.Bytes();
+    MeshDiagnostic middle;
+    CHECK(!scene.Rebuild(0, &middle));
+    CHECK(Rejected(middle, MeshIssue::ClothEditRemap, 1) && SameBytes(broken, scene.Bytes()));
 }
 
 // 묶기: lodMap·바인딩·기준 본(가장 깊은 공통 조상), UE 순서의 거부(천 LOD가 다른·같은 메시 LOD에

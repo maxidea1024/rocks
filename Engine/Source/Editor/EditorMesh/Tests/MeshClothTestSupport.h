@@ -18,7 +18,8 @@ constexpr uint32 ClothTestVertices = 3;
 inline ClothingLod MakeClothLod(Allocator& allocator, int32 fixed) noexcept {
     ClothingLod lod(allocator);
     for (uint32 vertex = 0; vertex < ClothTestVertices; ++vertex) {
-        CHECK(lod.simMesh.positions.TryPushBack(Vec3(static_cast<float>(vertex) * 10.0f, 0, 0)));
+        CHECK(lod.simMesh.positions.TryPushBack(
+            Vec3(static_cast<float>(vertex) * 10.0f, vertex == 2 ? 10.0f : 0.0f, 0)));
         CHECK(lod.simMesh.normals.TryPushBack(Vec3(0, 0, 1)));
         CHECK(lod.simMesh.indices.TryPushBack(vertex));
     }

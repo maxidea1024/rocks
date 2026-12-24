@@ -9,6 +9,7 @@
 #include <MeshSource/MeshSource.h>
 #include <MeshTools/Clothing/ClothBoneCook.h>
 #include <MeshTools/Clothing/ClothSectionExtract.h>
+#include <MeshTools/Clothing/ClothMaskRemap.h>
 #include <MeshTools/Clothing/ClothWeightMapPush.h>
 #include <MeshTools/SkinnedMeshBuilder.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
@@ -382,6 +383,43 @@ Result<void> RepushMasks(ClothingLod& lod, MeshDiagnostic* failure) noexcept {
     return Result<void>::Success();
 }
 
+// sourceMasks를 sourceMesh에서 target으로 옮겨 out과 pushed(시뮬레이션 map)에 쓴다(MeshEditor
+// 15.2절). sourceLod는 진단의 번호다.
+Result<void> RemapMasks(const ClothSimMesh& sourceMesh, Span<const ClothWeightMap> sourceMasks,
+                        uint32 sourceLod, const ClothSimMesh& target, Array<ClothWeightMap>& out,
+                        Array<ClothTargetWeights>& pushed, MeshDiagnostic* failure) noexcept {
+    const auto fail = [failure, sourceLod](ErrorCode error) noexcept {
+        return Result<void>::Failure(error == ErrorCode::InvalidArgument
+                                         ? Reject(failure, MeshIssue::ClothEditRemap, sourceLod)
+                                         : FailWith(failure, error));
+    };
+    Allocator& allocator = out.GetAllocator();
+    Array<ClothMaskAnchor> anchors(allocator);
+    if (auto found = FindClothMaskAnchors(target, sourceMesh, anchors); !found) {
+        return fail(found.Error());
+    }
+
+    out.Clear();
+    for (const ClothWeightMap& source : sourceMasks) {
+        ClothWeightMap map(allocator);
+        map.name = source.name;
+        map.target = source.target;
+        map.enabled = source.enabled;
+        if (auto moved = RemapClothMaskValues(anchors.View(), source.values.View(), map.values);
+            !moved) {
+            return fail(moved.Error());
+        }
+
+        if (auto added = out.TryPushBack(Move(map)); !added) {
+            return fail(added.Error());
+        }
+    }
+
+    auto done =
+        PushClothWeightMaps(out.View(), static_cast<uint32>(target.positions.Size()), pushed);
+    return done ? Result<void>::Success() : fail(done.Error());
+}
+
 // 마스크 값을 values로 바꾸고 다시 맞춘다. 실패하면 앞선 값이 남는다.
 Result<void> ReplaceMaskValues(ClothingLod& lod, ClothWeightMap& map, Span<const float> values,
                                MeshDiagnostic* failure) noexcept {
@@ -535,10 +573,12 @@ Result<uint32> CreateClothFromSection(SkeletalMesh& mesh, const ClothEditContext
 }
 
 Result<uint32> CreateClothLodFromSection(SkeletalMesh& mesh, const ClothEditContext& context,
-                                         uint32 lod, uint32 section, uint32 dataIndex,
-                                         uint32 clothLod, bool removeFromMesh, int32 vertexBudget,
+                                         uint32 lod, uint32 section,
+                                         const ClothLodFromSectionSettings& settings,
                                          MeshDiagnostic* failure) noexcept {
     using namespace clothing_editing;
+    const uint32 dataIndex = settings.dataIndex;
+    const uint32 clothLod = settings.clothLod;
     if (!HasSource(context)) {
         return Result<uint32>::Failure(Reject(failure, MeshIssue::None, MeshNoIndex));
     }
@@ -569,7 +609,18 @@ Result<uint32> CreateClothLodFromSection(SkeletalMesh& mesh, const ClothEditCont
         return Result<uint32>::Failure(built.Error());
     }
 
-    if (auto masks = SetupNewLodMasks(fresh, failure); !masks) {
+    if (settings.remapMasks) {
+        const uint32 sourceLod = clothLod > 0 ? clothLod - 1 : 0;
+        const ClothingLod& source = cloth.lods[sourceLod];
+        if (auto moved =
+                RemapMasks(source.simMesh, source.weightMaps.View(), sourceLod, fresh.simMesh,
+                           fresh.weightMaps, fresh.simMesh.weightMaps, failure);
+            !moved) {
+            return Result<uint32>::Failure(moved.Error());
+        }
+
+        fresh.simMesh.fixedVertexCount = CountClothFixedVertices(fresh.simMesh.weightMaps.View());
+    } else if (auto masks = SetupNewLodMasks(fresh, failure); !masks) {
         return Result<uint32>::Failure(masks.Error());
     }
 
@@ -581,11 +632,12 @@ Result<uint32> CreateClothLodFromSection(SkeletalMesh& mesh, const ClothEditCont
 
     const usize vertexCount = fresh.simMesh.positions.Size();
     SectionDisablePlan plan;
-    if (auto prepared = PrepareSectionDisable(mesh, removeFromMesh, plan, failure); !prepared) {
+    if (auto prepared = PrepareSectionDisable(mesh, settings.removeFromMesh, plan, failure);
+        !prepared) {
         return Result<uint32>::Failure(prepared.Error());
     }
 
-    if (auto prepared = PrepareBudgetWarning(context, vertexBudget, vertexCount, failure);
+    if (auto prepared = PrepareBudgetWarning(context, settings.vertexBudget, vertexCount, failure);
         !prepared) {
         return Result<uint32>::Failure(prepared.Error());
     }
@@ -605,7 +657,7 @@ Result<uint32> CreateClothLodFromSection(SkeletalMesh& mesh, const ClothEditCont
     cloth.usedBoneIndices = Move(boneIndices);
     ClearTransitions(cloth);
     CommitSectionDisable(mesh, lod, section, plan);
-    CommitBudgetWarning(context, vertexBudget, vertexCount);
+    CommitBudgetWarning(context, settings.vertexBudget, vertexCount);
     return Result<uint32>::Success(clothLod);
 }
 
@@ -789,6 +841,53 @@ Result<void> DeleteLastClothLod(SkeletalMesh& mesh, const ClothEditContext& cont
     RemoveClothBindings(mesh, dataIndex, false, last);
     (void)cloth.lods.TryPopBack();
     ClearTransitions(cloth);
+    return Result<void>::Success();
+}
+
+Result<void> RebuildClothMasks(SkeletalMesh& mesh, const ClothEditContext& context,
+                               uint32 dataIndex, MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    (void)context;
+    if (dataIndex >= mesh.clothing.Size() || mesh.clothing[dataIndex].lods.Size() < 2) {
+        return Result<void>::Failure(Reject(failure, MeshIssue::ClothEditTarget, dataIndex));
+    }
+
+    // 모든 LOD를 지역 값으로 만든 뒤 한꺼번에 넣는다(중간에 실패하면 메시가 그대로다).
+    struct LodMasks {
+        explicit LodMasks(Allocator& allocator) noexcept : masks(allocator), pushed(allocator) {
+        }
+
+        Array<ClothWeightMap> masks;
+        Array<ClothTargetWeights> pushed;
+    };
+    ClothingData& cloth = mesh.clothing[dataIndex];
+    Allocator& allocator = cloth.lods.GetAllocator();
+    Array<LodMasks> made(allocator);
+    if (auto reserved = made.TryReserve(cloth.lods.Size() - 1); !reserved) {
+        return Result<void>::Failure(FailWith(failure, reserved.Error()));
+    }
+
+    for (uint32 lod = 0; lod + 1 < cloth.lods.Size(); ++lod) {
+        const Span<const ClothWeightMap> source =
+            lod == 0 ? cloth.lods[0].weightMaps.View() : made[lod - 1].masks.View();
+        LodMasks next(allocator);
+        if (auto moved = RemapMasks(cloth.lods[lod].simMesh, source, lod,
+                                    cloth.lods[lod + 1].simMesh, next.masks, next.pushed, failure);
+            !moved) {
+            return moved;
+        }
+
+        // 용량을 앞에서 잡았다.
+        (void)made.TryPushBack(Move(next));
+    }
+
+    for (usize index = 0; index < made.Size(); ++index) {
+        ClothingLod& lod = cloth.lods[index + 1];
+        lod.weightMaps = Move(made[index].masks);
+        lod.simMesh.weightMaps = Move(made[index].pushed);
+        lod.simMesh.fixedVertexCount = CountClothFixedVertices(lod.simMesh.weightMaps.View());
+    }
+
     return Result<void>::Success();
 }
 

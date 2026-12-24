@@ -348,6 +348,7 @@ void MeshSectionMenu::Create(ClothCreatePanel::Kind kind,
                                        .section = section_.section,
                                        .cloth = chosen.cloth,
                                        .clothLod = chosen.clothLod,
+                                       .remapMasks = chosen.remapMasks,
                                        .removeFromMesh = chosen.removeFromMesh});
     // 섹션이 메시에서 빠졌을 수 있다. UE도 강조와 격리를 모두 푼다.
     if (made.HasValue()) {

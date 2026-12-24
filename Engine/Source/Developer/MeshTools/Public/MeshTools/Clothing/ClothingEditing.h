@@ -57,6 +57,21 @@ struct ClothFromSectionSettings {
     int32 vertexBudget = 0;
 };
 
+// 섹션에서 천 LOD 만들기 설정이다(UE FSkeletalMeshClothBuildParams의 LOD 칸).
+struct ClothLodFromSectionSettings {
+    // 대상 천 번호다.
+    uint32 dataIndex = 0;
+    // 천 LOD 번호다. 천 LOD 수면 끝에 더하고, 작으면 그 LOD를 바꾼다.
+    uint32 clothLod = 0;
+    // 마스크를 옮겨 온다(UE bRemapParameters). 원본은 clothLod가 0보다 크면 바로 앞 LOD, 0이면
+    // 바꾸기 전 LOD 0이다. 거짓이면 MaxDistance 0 마스크 하나로 시작한다.
+    bool remapMasks = false;
+    // 섹션을 그리지 않게 한다.
+    bool removeFromMesh = false;
+    // 시뮬레이션 정점 예산이다(0 이하 = 끔).
+    int32 vertexBudget = 0;
+};
+
 // lod번 원본 LOD의 section번 섹션에서 새 천을 만들어 clothing 끝에 더한다(UE
 // UClothingAssetFactory::CreateFromSkeletalMesh). 빌드는 쿠킹과 같은 입력 고르기에 고정밀 영향을
 // 쓴다. 새 천: 이름(이름 규칙), 공유 설정은 천이 있으면 0번 천 값, LOD 0 하나(칠한 map
@@ -77,17 +92,24 @@ CreateClothFromSection(SkeletalMesh& mesh, const ClothEditContext& context, uint
                        uint32 section, const ClothFromSectionSettings& settings,
                        MeshDiagnostic* failure = nullptr) noexcept;
 
-// dataIndex번 천의 clothLod번 LOD를 섹션에서 만든다(UE CreateLodFromSkeletalMesh). clothLod가 천
-// LOD 수면 끝에 더하고, 작으면 그 LOD의 시뮬레이션 메시와 마스크만 새로 한다(LOD 설정은 그대로).
-// 쓰는 본 이름은 이어 붙인다. 바인딩·lodMap은 바꾸지 않고, 그 천 모든 LOD의 전환 자료를 비운다.
+// settings.dataIndex번 천의 clothLod번 LOD를 섹션에서 만든다(UE CreateLodFromSkeletalMesh).
+// 바꾸기는 그 LOD의 시뮬레이션 메시와 마스크만 새로 한다(LOD 설정은 그대로). 쓰는 본 이름은 이어
+// 붙인다. 바인딩·lodMap은 바꾸지 않고, 그 천 모든 LOD의 전환 자료를 비운다.
+//
+// 사용 예(앞 LOD의 마스크를 옮겨 끝에 더하기):
+//   ClothLodFromSectionSettings settings;
+//   settings.clothLod = static_cast<uint32>(mesh.clothing[0].lods.Size());
+//   settings.remapMasks = true;
+//   auto made = CreateClothLodFromSection(mesh, context, 1, 0, settings, &failure);
 //
 // 반환: 천 LOD 번호다.
 // 오류: 천·천 LOD 번호 밖 ClothEditTarget, 섹션이 이미 묶임과 CreateClothFromSection의 섹션 오류
-// ClothEditSection, 추출 오류, 할당 실패.
+// ClothEditSection, 추출 오류, 마스크를 옮길 수 없음(원본 LOD에 삼각형이 없거나 옮긴 값이 유한하지
+// 않음) ClothEditRemap(index = 원본 천 LOD), 할당 실패.
 ROCKS_MESHTOOLS_API Result<uint32>
 CreateClothLodFromSection(SkeletalMesh& mesh, const ClothEditContext& context, uint32 lod,
-                          uint32 section, uint32 dataIndex, uint32 clothLod, bool removeFromMesh,
-                          int32 vertexBudget, MeshDiagnostic* failure = nullptr) noexcept;
+                          uint32 section, const ClothLodFromSectionSettings& settings,
+                          MeshDiagnostic* failure = nullptr) noexcept;
 
 // lod번 원본 LOD의 section번 섹션을 dataIndex번 천의 clothLod번 LOD에 묶는다(UE
 // UClothingAssetCommon::BindToSkeletalMesh). lodMap[lod] = clothLod, 바인딩을 섹션 순서 자리에 넣고
@@ -136,6 +158,17 @@ ROCKS_MESHTOOLS_API Result<void> DeleteLastClothLod(SkeletalMesh& mesh,
                                                     const ClothEditContext& context,
                                                     uint32 dataIndex,
                                                     MeshDiagnostic* failure = nullptr) noexcept;
+
+// dataIndex번 천의 LOD 0 마스크를 아래 LOD에 차례로 옮긴다(UE Rebuild Asset Parameter Masks).
+// LOD마다 마스크를 모두 바꾼다: 앞 LOD의 이름·대상·켬과 옮긴 값이다. 앞에서 옮긴 결과가 그다음
+// LOD의 원본이다. 시뮬레이션 map과 고정 정점 수도 다시 구한다.
+//
+// 오류: 천 번호 밖·LOD가 하나뿐 ClothEditTarget(index = dataIndex), 옮길 수 없음
+// ClothEditRemap(index = 원본 천 LOD), 할당 실패.
+ROCKS_MESHTOOLS_API Result<void> RebuildClothMasks(SkeletalMesh& mesh,
+                                                   const ClothEditContext& context,
+                                                   uint32 dataIndex,
+                                                   MeshDiagnostic* failure = nullptr) noexcept;
 
 // 칠한 마스크를 끝에 더한다({"New Mask", 대상 None, 끔, 정점 수 × 0} — UE AddNewMask).
 //

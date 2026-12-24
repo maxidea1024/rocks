@@ -33,7 +33,8 @@ class InspectorObjectEntryBox;
 // 않는다. Create를 누르면 onCreate가 값을 받는다.
 //
 // - 새 천: Asset Name, Remove From Mesh, Physics Asset. Create는 늘 켜져 있다.
-// - 천 LOD: Target Asset, Target LOD, Remove From Mesh. 대상을 둘 다 고르기 전에는 Create가 꺼진다.
+// - 천 LOD: Target Asset, Target LOD, Remap Parameters, Remove From Mesh. 대상을 둘 다 고르기
+// 전에는 Create가 꺼진다.
 //   대상 천을 바꾸면 대상 LOD를 비운다.
 //
 // 사용 예:
@@ -71,6 +72,8 @@ public:
         uint32 cloth = 0;
         // 천의 LOD 수와 같으면 끝에 더하기다.
         uint32 clothLod = 0;
+        // 앞 LOD의 마스크를 옮겨 온다.
+        bool remapMasks = false;
     };
 
     struct Args {
@@ -111,6 +114,7 @@ public:
     InspectorObjectEntryBox* PhysicsAsset() const noexcept;
     ui::ComboButton* TargetCombo() const noexcept;
     ui::ComboButton* LodCombo() const noexcept;
+    ui::CheckBox* RemapParameters() const noexcept;
     ui::Button* CreateButton() const noexcept;
 
 private:
@@ -118,7 +122,9 @@ private:
     Result<void> AddHeading(const Text& text) noexcept;
     Result<void> AddTargetRows() noexcept;
     Result<void> AddNameRow() noexcept;
-    Result<void> AddRemoveRow() noexcept;
+    // 이름이 text인 체크 칸 하나를 더하고 box에 둔다.
+    Result<void> AddCheckRow(const Text& text, const Text& toolTip,
+                             SharedPtr<ui::CheckBox>& box) noexcept;
     Result<void> AddPhysicsRow() noexcept;
     Result<void> AddCreateRow() noexcept;
     Result<SharedPtr<ui::ComboButton>>
@@ -141,6 +147,7 @@ private:
     SharedPtr<ui::TextLabel> targetText_;
     SharedPtr<ui::ComboButton> lodCombo_;
     SharedPtr<ui::TextLabel> lodText_;
+    SharedPtr<ui::CheckBox> remap_;
     SharedPtr<ui::Button> create_;
 };
 

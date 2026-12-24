@@ -209,6 +209,8 @@ enum class MeshIssue : uint8 {
     ClothEditBind,   // 천 LOD 없음·천 LOD가 이미 매핑됨·lodMap이 다른 천 LOD(index = 메시 LOD)
     ClothEditTarget, // 천·천 LOD·마스크 번호 밖·하나뿐인 LOD 지우기·대상 None 켜기(index = 번호)
     ClothEditName,   // 정리 뒤 빈 이름·None
+    ClothEditRemap, // 마스크를 옮길 수 없음: 원본에 삼각형이 없거나 옮긴 값이 비유한(index = 원본
+                    // 천 LOD)
     ClothLodVertexBudget // 경고: 정점 수가 예산을 넘음(index = 정점 수)
 };
 
