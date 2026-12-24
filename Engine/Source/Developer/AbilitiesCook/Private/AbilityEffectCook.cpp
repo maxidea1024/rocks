@@ -36,25 +36,12 @@ StringView EffectPath(const CookContext& context) noexcept {
 
 // 잘못마다 한 줄을 남긴다. 쿠킹을 막는 잘못이 있었는지다. 등록되지 않은 수치 묶음은 스크립트
 // 클래스일 수 있어 막지 않는다(3.6절). 그런 묶음의 수치는 실행 사본을 만들 때 본다.
-bool ReportIssues(StringView path, const Array<AbilityEffectIssue>& issues) noexcept {
-    bool broken = false;
+void ReportIssues(StringView path, const Array<AbilityEffectIssue>& issues) noexcept {
     for (const AbilityEffectIssue& issue : issues) {
-        const char* const problem = DescribeAbilityEffectIssue(issue);
-        const char* const part = AbilityEffectPartName(issue.part);
-        if (issue.kind == AbilityEffectIssue::Kind::UnknownAttributeSet) {
-            Log::Info(LogAbilitiesCook,
-                      "{Path}: {Problem} ({Part} {Item}); the game checks this attribute when it "
-                      "loads the effect",
-                      path, problem, part, issue.item);
-            continue;
-        }
-
-        Log::Error(LogAbilitiesCook, "{Path}: {Problem} ({Part} {Item})", path, problem, part,
+        Log::Error(LogAbilitiesCook, "{Path}: {Problem} ({Part} {Item})", path,
+                   DescribeAbilityEffectIssue(issue), AbilityEffectPartName(issue.part),
                    issue.item);
-        broken = true;
     }
-
-    return broken;
 }
 
 // types에 있는 수치 묶음마다 그 수치 이름을 모은 해시다. 타입 버전은 필드 이름이 바뀌어도 그대로라
@@ -130,7 +117,8 @@ Result<void> AbilityEffectCookProcessor::Cook(CookContext& context) const noexce
         return EffectCookFail(context, AssetDiagnosticCode::None, checked.Error());
     }
 
-    if (ReportIssues(EffectPath(context), issues)) {
+    if (!issues.IsEmpty()) {
+        ReportIssues(EffectPath(context), issues);
         return EffectCookFail(context, AssetDiagnosticCode::InvalidAbilityEffect,
                               ErrorCode::InvalidArgument);
     }

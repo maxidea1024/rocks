@@ -389,6 +389,12 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
         return Applied::Failure(captured.Error());
     }
 
+    // 넘침 효과나 규칙이 부른 게임 코드가 대상의 태그를 바꿨을 수 있다.
+    const AbilityEffectTemplate& data = spec->Effect();
+    if (!data.removalTags.IsEmpty() && data.removalTags.Matches(spec->TargetTags())) {
+        return Refuse(AbilityEffectRefusal::Rule);
+    }
+
     if (auto calculated = spec->CalculateModifiers(owner_); !calculated) {
         return RefuseOrFail(calculated.Error(), AbilityEffectRefusal::InvalidMagnitude);
     }
@@ -404,20 +410,13 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
     }
 
     const bool isNew = found == nullptr;
-    // 에셋을 고쳐 다시 읽으면 사본이 바뀐다.
-    const bool reloaded = !isNew && &found->Spec().Effect() != &spec->Effect();
-    SharedPtr<EffectRuleStates> ruleStates;
-    if (isNew || reloaded) {
-        auto made = EffectRuleStates::TryMake(spec->Effect(), *allocator_);
-        if (!made) {
-            return Applied::Failure(made.Error());
-        }
-
-        ruleStates = Move(made.Value());
-    }
-
     UniquePtr<ActiveEffect> created;
     if (isNew) {
+        auto rules = AttachedRules::TryMake(spec->Effects(), spec->Index(), *allocator_);
+        if (!rules) {
+            return Applied::Failure(rules.Error());
+        }
+
         auto made = UniquePtr<ActiveEffect>::TryMake(*allocator_);
         if (!made) {
             return Applied::Failure(made.Error());
@@ -429,10 +428,11 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
 
         created = Move(made.Value());
         created->serial = nextSerial_;
+        created->rules = Move(rules.Value());
         created->inhibitedBy = created->InhibitedByWith(
-            Inhibition::Conditions, !spec->Effect().ongoingTags.Matches(spec->TargetTags()));
+            Inhibition::Conditions, !data.ongoingTags.Matches(spec->TargetTags()));
         created->inhibitedBy =
-            created->InhibitedByWith(Inhibition::Attaching, !spec->Effect().rules.IsEmpty());
+            created->InhibitedByWith(Inhibition::Attaching, static_cast<bool>(created->rules));
     }
 
     ActiveEffect& effect = isNew ? *created : *found;
@@ -456,16 +456,13 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
     }
 
     // 여기부터는 실패하지 않는다.
-    const EffectRuleCalls before{owner_,
-                                 isNew ? SharedPtr<EffectSpecState>{} : effect.attachment->Spec(),
-                                 effect.ruleStates, HandleOf(effect)};
+    const SharedPtr<EffectSpecState> before =
+        isNew ? SharedPtr<EffectSpecState>{} : effect.attachment->Spec();
     effect.attachment = Move(attachment.Value());
     effect.released = effect.released || !effect.IsInhibited();
-    if (isNew || reloaded) {
-        effect.ruleStates = Move(ruleStates);
-    }
-
-    reviewsAgain_ = reviewsAgain_ || reloaded;
+    // 에셋을 고쳐 다시 읽으면 쌓을 때 사본이 바뀐다.
+    reviewsAgain_ = reviewsAgain_ || !data.ongoingTags.IsEmpty() || !data.removalTags.IsEmpty() ||
+                    (before && &before->Effect() != &data);
     StartTimers(effect, slots.Value(), timing.Value(), isNew);
     if (isNew) {
         effect.reportedStacks = spec->stackCount;
@@ -479,11 +476,11 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
     applied.effect = HandleOf(effect);
     if (!effect.IsInhibited()) {
         // 신호는 게임 코드를 부르기 전에 보낸다. 그래서 켜고 끄는 차례가 뒤집히지 않는다.
-        if (before.spec) {
-            owner_.Cues().Finish(*before.spec);
+        if (before) {
+            owner_.Cues().Finish(*before);
         }
 
-        owner_.Cues().Start(*spec, isNew || !spec->Effect().suppressStackCues);
+        owner_.Cues().Start(*spec, isNew || !data.suppressStackCues);
     }
 
     // 아래에서 부르는 게임 코드가 이 효과를 지우거나 또 쌓을 수 있다. Lock이 있어 자리는 남는다.
@@ -492,11 +489,9 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
         if (auto started = StartRules(effect); !started) {
             return Applied::Failure(started.Error());
         }
-    } else if (reloaded) {
-        RestartRules(effect, before);
     }
 
-    const EffectRuleCalls rules{owner_, spec, effect.ruleStates, applied.effect};
+    const EffectRuleCalls rules{owner_, spec, effect.rules, applied.effect};
     rules.ForEach([&](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
         if (!effect.removed) {
             rule.OnApplied(context);
@@ -504,12 +499,13 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
 
         return !effect.removed;
     });
-    const AbilityEffectTemplate& data = spec->Effect();
-    if (!effect.removed && data.HasPeriod() && data.executeOnApply &&
-        (isNew || data.stackPeriod == EffectStackPeriod::Restart)) {
-        if (effect.IsInhibited()) {
-            effect.executesWhenReleased = true;
-        } else {
+    if (!effect.removed) {
+        // 붙는 가운데 쌓여 미룬 실행도 여기서 한 번에 한다.
+        const bool starts =
+            data.executeOnApply && (isNew || data.stackPeriod == EffectStackPeriod::Restart);
+        const bool executes = data.HasPeriod() && (starts || effect.executesWhenReleased);
+        effect.executesWhenReleased = executes && effect.IsInhibited();
+        if (executes && !effect.IsInhibited()) {
             ExecutePeriodic(effect);
         }
     }
@@ -1017,7 +1013,12 @@ void ActiveEffectList::RaiseStacks(ActiveEffect& effect) noexcept {
 }
 
 void ActiveEffectList::RaiseApplied(const SharedPtr<EffectSpecState>& spec,
-                                    const ActiveEffect* effect) noexcept {
+                                    ActiveEffect* effect) noexcept {
+    if (effect != nullptr) {
+        effect->announced = true;
+        effect->reportedInhibited = effect->IsInhibited();
+    }
+
     const SharedPtr<AbilitySystemState> source =
         AbilitySystemAccess::StateOf(owner_.Component().GetWorld(), spec->context.sourceComponent);
     AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::Applied, *spec, effect);

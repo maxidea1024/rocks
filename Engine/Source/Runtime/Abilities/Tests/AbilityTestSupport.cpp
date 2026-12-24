@@ -65,22 +65,18 @@ void EditList(World& world, ObjectHandle component, StringView name, Fill fill) 
 } // namespace
 
 Result<void> AbilityLogSink::Write(const LogEvent& event) noexcept {
-    char* text = last;
     if (event.level == LogLevel::Error) {
         ++errors;
     } else if (event.level == LogLevel::Warning) {
         ++warnings;
-    } else if (event.level == LogLevel::Info) {
-        ++infos;
-        text = lastInfo;
     } else {
         return Result<void>::Success();
     }
 
     const usize bytes =
         event.message.ByteCount() < TextBytes - 1 ? event.message.ByteCount() : TextBytes - 1;
-    memcpy(text, event.message.Data(), bytes);
-    text[bytes] = 0;
+    memcpy(last, event.message.Data(), bytes);
+    last[bytes] = 0;
     return Result<void>::Success();
 }
 
@@ -95,7 +91,6 @@ AbilityLogs::AbilityLogs() noexcept
     (void)logs.Pump();
     sink.errors = 0;
     sink.warnings = 0;
-    sink.infos = 0;
 }
 
 bool AbilityLogs::Took(uint32 errors, uint32 warnings, StringView text) noexcept {
@@ -109,18 +104,6 @@ bool AbilityLogs::Took(uint32 errors, uint32 warnings, StringView text) noexcept
 
     sink.errors = 0;
     sink.warnings = 0;
-    return matched;
-}
-
-bool AbilityLogs::TookInfo(uint32 count, StringView text) noexcept {
-    (void)logs.Pump();
-    const bool matched = sink.infos == count &&
-                         StringView(sink.lastInfo).Contains(text, StringComparison::CaseSensitive);
-    if (!matched) {
-        printf("  %u infos, last '%s'\n", sink.infos, sink.lastInfo);
-    }
-
-    sink.infos = 0;
     return matched;
 }
 

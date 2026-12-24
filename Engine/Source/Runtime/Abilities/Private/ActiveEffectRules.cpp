@@ -40,12 +40,17 @@ bool ActiveEffectList::AllowsApplication(const SharedPtr<EffectSpecState>& spec)
         }
     }
 
+    bool allowed = true;
     const EffectRuleCalls calls{owner_, spec, {}, {}};
-    if (!calls.MeetsConditions()) {
+    calls.ForEachCondition(
+        [&](const EffectRuntimeCondition& condition, EffectRuleContext& context) noexcept {
+            allowed = !closing_ && condition.IsMet(context);
+            return allowed;
+        });
+    if (!allowed) {
         return false;
     }
 
-    bool allowed = true;
     calls.ForEach([&](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
         allowed = !closing_ && rule.CanApply(context);
         return allowed;
@@ -56,19 +61,20 @@ bool ActiveEffectList::AllowsApplication(const SharedPtr<EffectSpecState>& spec)
 // --- 규칙의 시작 ---
 
 EffectRuleCalls ActiveEffectList::RulesOf(const ActiveEffect& effect) noexcept {
-    return EffectRuleCalls{owner_, effect.attachment->Spec(), effect.ruleStates, HandleOf(effect)};
+    return EffectRuleCalls{owner_, effect.attachment->Spec(), effect.rules, HandleOf(effect)};
 }
 
 bool ActiveEffectList::AttachRules(const ActiveEffect& effect) noexcept {
     bool allowed = true;
-    RulesOf(effect).ForEach(
-        [&](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
-            if (!effect.removed) {
-                allowed = rule.OnAttached(context) && allowed;
-            }
+    RulesOf(effect).ForEachEntry([&](const EffectRuntimeRule& rule, EffectRuleContext& context,
+                                     AttachedRules::Entry& entry) noexcept {
+        if (!effect.removed) {
+            entry.attached = true;
+            allowed = rule.OnAttached(context) && allowed;
+        }
 
-            return !effect.removed;
-        });
+        return !effect.removed;
+    });
     return allowed;
 }
 
@@ -89,21 +95,6 @@ Result<void> ActiveEffectList::StartRules(ActiveEffect& effect) noexcept {
     }
 
     return released;
-}
-
-void ActiveEffectList::RestartRules(ActiveEffect& effect, const EffectRuleCalls& before) noexcept {
-    before.ForEach([](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
-        rule.OnRemoved(context, AbilityEffectRemoval::Reloaded);
-        return true;
-    });
-    const bool allowed = AttachRules(effect);
-    if (effect.removed) {
-        return;
-    }
-
-    if (auto changed = ChangeInhibition(effect, Inhibition::Rule, !allowed); !changed) {
-        ReportNotGivenBack(effect, changed.Error());
-    }
 }
 
 // --- 억제 ---
@@ -149,8 +140,12 @@ Result<void> ActiveEffectList::ChangeInhibition(ActiveEffect& effect, Inhibition
         }
 
         effect.inhibitedBy = next;
-        executes = effect.executesWhenReleased;
-        effect.executesWhenReleased = false;
+        // 붙는 가운데면 미룬 실행도 붙이기가 한다.
+        if (cause != Inhibition::Attaching) {
+            executes = effect.executesWhenReleased;
+            effect.executesWhenReleased = false;
+        }
+
         const EffectPeriodInhibition policy = effect.Spec().Effect().periodInhibition;
         if (effect.HasPeriod() && effect.released && policy != EffectPeriodInhibition::Continue) {
             RestartPeriod(effect);
@@ -162,26 +157,31 @@ Result<void> ActiveEffectList::ChangeInhibition(ActiveEffect& effect, Inhibition
     }
 
     Settle();
-    // 붙는 가운데의 풀림은 붙이기의 일부다. 아직 Applied도 알리지 않았다.
-    if (cause != Inhibition::Attaching) {
-        RulesOf(effect).ForEach(
-            [&](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
-                // 앞의 규칙이 억제를 다시 바꿨으면 그쪽이 모두에게 알렸다.
-                const bool current = !effect.removed && effect.IsInhibited() == (next != 0);
-                if (current) {
-                    rule.OnInhibitionChanged(context, next != 0);
-                }
-
-                return current;
-            });
-        Raise(AbilityEffectEventKind::InhibitionChanged, effect);
-    }
-
+    TellInhibition(effect);
     if (executes && !effect.removed && !effect.IsInhibited()) {
         ExecutePeriodic(effect);
     }
 
     return Result<void>::Success();
+}
+
+void ActiveEffectList::TellInhibition(ActiveEffect& effect) noexcept {
+    // 듣는 쪽이 억제를 다시 바꾸면 안쪽의 호출이 새 값을 모두에게 알린다. 그래서 여기서는 아직
+    // 모르는 쪽에만 지금의 값을 알린다.
+    RulesOf(effect).ForEachEntry([&](const EffectRuntimeRule& rule, EffectRuleContext& context,
+                                     AttachedRules::Entry& entry) noexcept {
+        const bool inhibited = effect.IsInhibited();
+        if (!effect.removed && entry.attached && entry.toldInhibited != inhibited) {
+            entry.toldInhibited = inhibited;
+            rule.OnInhibitionChanged(context, inhibited);
+        }
+
+        return !effect.removed;
+    });
+    if (effect.announced && effect.reportedInhibited != effect.IsInhibited()) {
+        effect.reportedInhibited = effect.IsInhibited();
+        Raise(AbilityEffectEventKind::InhibitionChanged, effect);
+    }
 }
 
 // --- 태그 조건 ---
@@ -201,8 +201,10 @@ void ActiveEffectList::ReviewConditions(uint32& passes) noexcept {
         --passes;
         reviewedRevision_ = counts->Revision();
         reviewsAgain_ = false;
-        // 보는 동안 게임 코드가 효과를 더 붙일 수 있다.
-        for (usize index = 0; index < effects_.Size() && !closing_; ++index) {
+        // 보는 동안 게임 코드가 효과를 더 붙일 수 있다. 새 것은 다음 되풀이에서 본다. 여기서 보면
+        // 지운 효과가 새 효과를 부르는 고리가 한 번의 되풀이 안에서 끝나지 않는다.
+        const usize count = effects_.Size();
+        for (usize index = 0; index < count && !closing_; ++index) {
             ReviewEffect(*effects_[index]);
         }
     }

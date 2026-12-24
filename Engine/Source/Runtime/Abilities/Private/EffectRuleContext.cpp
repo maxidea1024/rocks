@@ -55,6 +55,12 @@ float EffectRuleContext::RandomFloat() const noexcept {
     return owner_.Random().NextFloat01();
 }
 
+bool EffectRuleContext::IsInhibited() const noexcept {
+    const detail::ActiveEffect* const effect =
+        effect_.IsNull() ? nullptr : owner_.Effects().Find(effect_.serial);
+    return effect != nullptr && effect->IsInhibited();
+}
+
 Result<void> EffectRuleContext::SetInhibited(bool inhibited) const noexcept {
     return effect_.IsNull() ? Result<void>::Failure(ErrorCode::Unsupported)
                             : owner_.Effects().SetInhibited(effect_.serial, inhibited);

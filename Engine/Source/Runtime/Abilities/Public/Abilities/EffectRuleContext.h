@@ -42,6 +42,7 @@ public:
         return effect_;
     }
 
+    // 이번 적용의 사본이다. 에셋을 고쳐 다시 읽은 효과가 쌓였으면 규칙이 들어 있던 사본과 다르다.
     const AbilityEffectTemplate& Data() const noexcept;
     const AbilityEffectContext& Context() const noexcept;
     float Level() const noexcept;
@@ -67,6 +68,9 @@ public:
     // 0 이상 1 미만의 난수다. 대상 컴포넌트마다 흐름이 하나이고, World::Seed가 같으면 같은 순서로
     // 나온다.
     float RandomFloat() const noexcept;
+
+    // 이 효과가 지금 억제되어 있는지다. 붙은 효과가 아니거나 이미 떨어졌으면 거짓이다.
+    bool IsInhibited() const noexcept;
 
     // 이 효과를 억제하거나 푼다. 태그 조건이 맞지 않으면 풀어도 억제된 채다. 오류: 붙은 효과가
     // 아니면 Unsupported, 이미 떨어졌으면 NotFound, 수치를 세는 가운데면 Busy, 할당 실패(다시 주지

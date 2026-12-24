@@ -1,6 +1,6 @@
 #pragma once
 
-#include "EffectRuleStates.h"
+#include "AttachedRules.h"
 #include "EffectSpecState.h"
 
 #include <Abilities/AbilityEffectHandle.h>
@@ -13,48 +13,63 @@ namespace rocks::detail {
 class AbilitySystemState;
 
 // 효과의 게임 규칙을 부를 때 쓰는 것을 한데 쥔다. 부르는 동안 효과가 떨어지거나 쌓여 적용 값이
-// 바뀌어도 규칙과 상태의 짝이 그대로다.
+// 바뀌어도 남아 있다.
 //
 // 사용 예:
-//   const EffectRuleCalls calls{owner, spec, states, handle};
+//   const EffectRuleCalls calls{owner, spec, attached, handle};
 //   calls.ForEach([](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
 //       rule.OnExecuted(context);
 //       return true;
 //   });
 struct EffectRuleCalls {
-    bool IsEmpty() const noexcept {
-        return spec->Effect().rules.IsEmpty();
-    }
-
-    // 규칙마다 call(rule, context)를 부른다. 거짓을 돌려주면 멈춘다.
+    // 규칙마다 call(rule, context)를 부른다. 거짓을 돌려주면 멈춘다. 붙은 효과면 OnAttached를
+    // 부르기 시작한 규칙만이고, 아니면 적용 값의 규칙 모두다.
     template <class Call>
     void ForEach(const Call& call) const noexcept {
-        const Array<UniquePtr<EffectRuntimeRule>>& rules = spec->Effect().rules;
-        for (usize index = 0; index < rules.Size(); ++index) {
-            EffectRuleContext context(owner, *spec, effect,
-                                      states ? states->states[index].Get() : nullptr);
-            if (!call(static_cast<const EffectRuntimeRule&>(*rules[index]), context)) {
+        if (!effect.IsNull()) {
+            ForEachEntry([&](const EffectRuntimeRule& rule, EffectRuleContext& context,
+                             AttachedRules::Entry& entry) noexcept {
+                return !entry.attached || call(rule, context);
+            });
+            return;
+        }
+
+        for (const UniquePtr<EffectRuntimeRule>& rule : spec->Effect().rules) {
+            EffectRuleContext context(owner, *spec, effect, nullptr);
+            if (!call(static_cast<const EffectRuntimeRule&>(*rule), context)) {
                 return;
             }
         }
     }
 
-    // 직접 짠 조건이 모두 참인지다. 하나라도 거짓이면 나머지는 보지 않는다.
-    bool MeetsConditions() const noexcept {
-        for (const UniquePtr<EffectRuntimeCondition>& condition : spec->Effect().conditions) {
-            EffectRuleContext context(owner, *spec, effect, nullptr);
-            if (!condition->IsMet(context)) {
-                return false;
+    // 붙은 효과의 규칙마다 call(rule, context, entry)를 부른다. 거짓을 돌려주면 멈춘다.
+    template <class Call>
+    void ForEachEntry(const Call& call) const noexcept {
+        const usize count = attached ? attached->entries.Size() : 0;
+        for (usize index = 0; index < count; ++index) {
+            AttachedRules::Entry& entry = attached->entries[index];
+            EffectRuleContext context(owner, *spec, effect, entry.state.Get());
+            if (!call(attached->Rule(index), context, entry)) {
+                return;
             }
         }
+    }
 
-        return true;
+    // 적용 값의 직접 짠 조건마다 call(condition, context)를 부른다. 거짓을 돌려주면 멈춘다.
+    template <class Call>
+    void ForEachCondition(const Call& call) const noexcept {
+        for (const UniquePtr<EffectRuntimeCondition>& condition : spec->Effect().conditions) {
+            EffectRuleContext context(owner, *spec, effect, nullptr);
+            if (!call(static_cast<const EffectRuntimeCondition&>(*condition), context)) {
+                return;
+            }
+        }
     }
 
     AbilitySystemState& owner;
     SharedPtr<EffectSpecState> spec;
-    // 즉시 효과이거나 게임 규칙이 없으면 null이다.
-    SharedPtr<EffectRuleStates> states;
+    // 즉시 효과이거나 아직 붙기 전이거나 게임 규칙 없이 붙었으면 null이다.
+    SharedPtr<AttachedRules> attached;
     // 즉시 효과이거나 아직 붙기 전이면 비었다.
     AbilityEffectHandle effect{};
 };

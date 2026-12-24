@@ -304,6 +304,25 @@ TEST(AbilityEffectRule_StopsConditionsThatNeverSettle) {
     CHECK(logs.Took(0) && scene.Works());
 }
 
+// 넘침 효과가 게이지를 지우는 태그를 준다. 넘치게 한 적용이 게이지를 되살리지 않는다.
+TEST(AbilityEffectRule_OverflowMayEndTheGauge) {
+    RuleScene scene;
+    AbilityEffect& gauge = scene.assets.Edit(scene.effect);
+    gauge.stacking = EffectStacking::ByTarget;
+    gauge.stackLimit = 1;
+    scene.assets.AddTag(scene.assets.AddRule<EffectTagConditions>(scene.effect).removal.required,
+                        "State.Stunned");
+    const ObjectHandle freeze = scene.assets.Effect();
+    (void)scene.MakeInfinite(freeze);
+    scene.assets.AddTag(scene.assets.AddRule<EffectGrantedTags>(freeze).tags, "State.Stunned");
+    scene.assets.Append<AbilityEffect>(scene.effect, gauge.overflowEffects, freeze);
+    const AbilityEffectSpec spec = scene.Spec();
+    const auto applied = scene.Apply(spec);
+    CHECK(scene.Apply(spec).refusal == AbilityEffectRefusal::Rule);
+    CHECK(!scene.Target().HasEffect(applied.effect) && scene.Count() == 1);
+    CHECK(scene.TagCount("State.Stunned") == 1 && !scene.Works());
+}
+
 // --- 확률 ---
 
 TEST(AbilityEffectRule_ChanceDecides) {
@@ -448,7 +467,68 @@ TEST(AbilityEffectRule_AllocationFailureChangesNothing) {
         }
     }
 
+    // 붙인 뒤에 다시 세는 일이 실패했으면 다음에 센다.
+    REQUIRE(scene.world.State(scene.target).Settle());
     CHECK(scene.Works() && scene.TagCount("Team") == 1 && scene.probe.liveStates == 1);
+}
+
+TEST(AbilityEffectRule_FailedReleaseStaysInhibited) {
+    RuleScene scene;
+    AbilityLogs logs;
+    scene.assets.AddTag(scene.assets.AddRule<EffectGrantedTags>(scene.effect).tags, "Team");
+    scene.assets.AddTag(scene.assets.AddRule<EffectTagConditions>(scene.effect).ongoing.ignored,
+                        "State.Stunned");
+    const uint64 serial = scene.Apply().effect.serial;
+    const auto inhibited = [&]() noexcept { return scene.Effects().Find(serial)->IsInhibited(); };
+
+    // 코드가 푸는 것이다.
+    uint32 failures = 0;
+    REQUIRE(scene.Effects().SetInhibited(serial, true));
+    for (usize attempt = 1; inhibited(); ++attempt) {
+        scene.world.memory.FailOnAttempt(attempt);
+        const auto released = scene.Effects().SetInhibited(serial, false);
+        scene.world.memory.DisableFailure();
+        CHECK(released.IsOk() != inhibited());
+        if (!released) {
+            ++failures;
+            CHECK(released.Error() == ErrorCode::OutOfMemory && scene.TagCount("Team") == 0);
+            REQUIRE(scene.world.State(scene.target).Settle());
+            CHECK(!scene.Works());
+        }
+    }
+
+    CHECK(failures != 0);
+    (void)logs.Took(0);
+    REQUIRE(scene.world.State(scene.target).Settle());
+    CHECK(scene.Works() && scene.TagCount("Team") == 1);
+
+    // 태그 조건이 푸는 것이다. 알리고, 태그가 다음에 바뀔 때 다시 한다.
+    failures = 0;
+    for (usize attempt = 1; attempt < 64; ++attempt) {
+        scene.Tag("State.Stunned");
+        CHECK(inhibited());
+        (void)logs.Took(0);
+        scene.world.memory.FailOnAttempt(attempt);
+        const auto removed = scene.Target().RemoveLooseTag(scene.world.Tag("State.Stunned"));
+        const bool reached = scene.world.memory.Attempts() >= attempt;
+        scene.world.memory.DisableFailure();
+        if (!removed) {
+            scene.Untag("State.Stunned");
+        } else if (inhibited()) {
+            ++failures;
+            CHECK(logs.Took(1, 0, "stays inhibited"));
+            scene.Tag("State.Rooted");
+            scene.Untag("State.Rooted");
+        }
+
+        REQUIRE(scene.world.State(scene.target).Settle());
+        CHECK(!inhibited() && scene.Works() && scene.TagCount("Team") == 1);
+        if (!reached) {
+            break;
+        }
+    }
+
+    CHECK(failures != 0);
 }
 
 } // namespace ability_effect_rule_tests_file

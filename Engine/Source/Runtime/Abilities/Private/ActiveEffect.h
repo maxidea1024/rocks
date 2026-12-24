@@ -1,7 +1,7 @@
 #pragma once
 
+#include "AttachedRules.h"
 #include "EffectAttachment.h"
-#include "EffectRuleStates.h"
 #include "EffectSchedule.h"
 
 #include <Base/Types.h>
@@ -86,8 +86,8 @@ struct ActiveEffect {
     uint32 expirySlot = EffectSchedule::NoSlot;
     uint32 periodSlot = EffectSchedule::NoSlot;
 
-    // 게임 규칙의 상태다. 게임 규칙이 없으면 null이다.
-    SharedPtr<EffectRuleStates> ruleStates;
+    // 게임 규칙 없이 붙었으면 null이다.
+    SharedPtr<AttachedRules> rules;
 
     // Inhibition을 모은 것이다. 0이 아니면 준 것을 거두어 두었다. 기간은 흐른다.
     uint8 inhibitedBy = 0;
@@ -97,6 +97,10 @@ struct ActiveEffect {
     bool executesWhenReleased = false;
     // 억제되지 않은 적이 있다. 처음 풀리는 것은 붙이기의 일부라 주기를 다시 세지 않는다.
     bool released = false;
+    // Applied를 알렸다. 그 전의 억제는 따로 알리지 않는다. Applied가 지금의 억제를 말한다.
+    bool announced = false;
+    // 마지막으로 알린 억제다. announced일 때만 쓴다.
+    bool reportedInhibited = false;
     bool removed = false;
 };
 

@@ -45,7 +45,7 @@ struct AbilityEffectIssue {
         InvalidChannel,
         // 수치가 비었다.
         MissingAttribute,
-        // 등록되지 않은 묶음 클래스다. 쿠킹할 때 스크립트 클래스면 아직 모르는 것일 수 있다.
+        // 등록되지 않은 묶음 클래스다.
         UnknownAttributeSet,
         // 등록된 타입이지만 수치 묶음이 아니다.
         NotAttributeSet,

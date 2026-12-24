@@ -576,7 +576,7 @@ public abstract class TestsModule : ModuleRules
     {
         // PackageInternal.h: the package writer internals the asset tests build packages with.
         ["Abilities"] = ["AssetRuntime"],
-        ["AbilitiesCook"] = ["AssetRuntime"],
+        ["AbilitiesCook"] = ["Abilities", "AssetRuntime"],
         ["ProductCookProcessors"] = ["AssetRuntime"],
         ["Ai"] = ["AssetRuntime"],
         ["AssetCooker"] = ["AssetRuntime"],

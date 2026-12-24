@@ -34,22 +34,23 @@ TEST(AbilityGameRule_HearsTheLifeOfAnEffect) {
     (void)scene.Observe<TestEffectRule>(poison, scene.probe);
     const auto applied = scene.Apply(scene.SpecOf(poison, scene.source));
     const TestRuleProbe& probe = scene.probe;
-    CHECK(
-        Took(scene.probe, {TestRuleCall::CanApply, TestRuleCall::CreateState,
-                           TestRuleCall::Attached, TestRuleCall::Applied, TestRuleCall::Executed}));
+    CHECK(Took(scene.probe,
+               {TestRuleCall::CanApply, TestRuleCall::CreateState, TestRuleCall::Attached,
+                TestRuleCall::InhibitionChanged, TestRuleCall::Applied, TestRuleCall::Executed}));
     // 붙기 전에는 효과도 상태도 없다.
     CHECK(probe.seen[0].effect.IsNull() && probe.seen[0].order == 0);
-    for (uint32 index = 2; index < 5; ++index) {
+    CHECK(!probe.seen[3].inhibited);
+    for (uint32 index = 2; index < 6; ++index) {
         CHECK(probe.seen[index].effect == applied.effect && probe.seen[index].order == index - 1);
         CHECK(probe.seen[index].stacks == 1);
     }
 
     CHECK(probe.liveStates == 1 && scene.Health() == 99.0f);
     scene.Advance(1.25);
-    CHECK(Took(scene.probe, {TestRuleCall::Executed}) && probe.seen[0].order == 4);
+    CHECK(Took(scene.probe, {TestRuleCall::Executed}) && probe.seen[0].order == 5);
     scene.Advance(1.5);
     CHECK(Took(scene.probe, {TestRuleCall::Executed, TestRuleCall::Removed}));
-    CHECK(probe.seen[1].removal == AbilityEffectRemoval::Expired && probe.seen[1].order == 6);
+    CHECK(probe.seen[1].removal == AbilityEffectRemoval::Expired && probe.seen[1].order == 7);
     CHECK(probe.liveStates == 0 && scene.Health() == 97.0f);
 }
 
@@ -98,17 +99,19 @@ TEST(AbilityGameRule_AttachesBeforeTheEffectWorks) {
     const AbilityWatchHandle watch = scene.Record(scene.target, events);
     scene.Hook(scene.probe, [&](TestRuleCall call, EffectRuleContext& context) noexcept {
         CHECK(events.count == 0);
+        const bool works = call == TestRuleCall::InhibitionChanged || call == TestRuleCall::Applied;
+        CHECK(scene.Works() == works && scene.TagCount("Team") == (works ? 1u : 0u));
+        CHECK(context.IsInhibited() == (call == TestRuleCall::Attached));
         if (call == TestRuleCall::Attached) {
-            CHECK(!scene.Works() && scene.TagCount("Team") == 0);
             CHECK(scene.Target().HasEffect(context.Effect()));
-        } else if (call == TestRuleCall::Applied) {
-            CHECK(scene.Works() && scene.TagCount("Team") == 1);
         }
     });
     (void)scene.Apply();
+    // 처음 풀리는 것은 알림이 따로 없다.
     CHECK(events.Took({Kind::Applied}));
-    CHECK(Took(scene.probe, {TestRuleCall::CanApply, TestRuleCall::CreateState,
-                             TestRuleCall::Attached, TestRuleCall::Applied}));
+    CHECK(Took(scene.probe,
+               {TestRuleCall::CanApply, TestRuleCall::CreateState, TestRuleCall::Attached,
+                TestRuleCall::InhibitionChanged, TestRuleCall::Applied}));
 }
 
 TEST(AbilityGameRule_StackingAsksAndTellsAgain) {
@@ -125,7 +128,7 @@ TEST(AbilityGameRule_StackingAsksAndTellsAgain) {
     CHECK(Took(scene.probe, {TestRuleCall::CanApply, TestRuleCall::Applied}));
     // 물을 때는 이번에 더할 수이고, 끝난 뒤에는 쌓인 수다.
     CHECK(scene.probe.seen[0].stacks == 1 && scene.probe.seen[1].stacks == 2);
-    CHECK(scene.probe.seen[1].effect == applied.effect && scene.probe.seen[1].order == 3);
+    CHECK(scene.probe.seen[1].effect == applied.effect && scene.probe.seen[1].order == 4);
     // 규칙이 받아도 한도가 거절할 수 있다.
     CHECK(scene.Apply(spec).refusal == AbilityEffectRefusal::StackOverflow);
     CHECK(Took(scene.probe, {TestRuleCall::CanApply}));
@@ -182,6 +185,7 @@ TEST(AbilityGameRule_RemovedComesBeforeTheEvent) {
         CHECK(call == TestRuleCall::Removed && context.Effect() == applied.effect);
         CHECK(!scene.Works() && !scene.Target().HasEffect(applied.effect) && events.count == 0);
         CHECK(context.SetInhibited(false).Error() == ErrorCode::NotFound);
+        CHECK(!context.IsInhibited());
     });
     REQUIRE(scene.Target().RemoveEffect(applied.effect));
     CHECK(called && events.Took({Kind::Removed}));
@@ -201,7 +205,7 @@ TEST(AbilityGameRule_CanStartInhibited) {
     const auto applied = scene.Apply();
     CHECK(Took(second, {TestRuleCall::CanApply, TestRuleCall::CreateState, TestRuleCall::Attached,
                         TestRuleCall::Applied}));
-    CHECK(events.Took({Kind::Applied}) && !scene.Works());
+    CHECK(events.Took({Kind::Applied}) && events.seen[0].inhibited && !scene.Works());
     REQUIRE(scene.Effects().SetInhibited(applied.effect.serial, false));
     CHECK(events.Took({Kind::InhibitionChanged}) && scene.Works());
     CHECK(Took(second, {TestRuleCall::InhibitionChanged}) && !second.seen[0].inhibited);
@@ -216,8 +220,9 @@ TEST(AbilityGameRule_ReturnValueDecidesTheStart) {
         }
     });
     (void)scene.Apply();
-    CHECK(Took(scene.probe, {TestRuleCall::CanApply, TestRuleCall::CreateState,
-                             TestRuleCall::Attached, TestRuleCall::Applied}));
+    CHECK(Took(scene.probe,
+               {TestRuleCall::CanApply, TestRuleCall::CreateState, TestRuleCall::Attached,
+                TestRuleCall::InhibitionChanged, TestRuleCall::Applied}));
     CHECK(scene.Works());
 }
 
@@ -233,12 +238,16 @@ TEST(AbilityGameRule_InhibitsAndReleases) {
             CHECK(context.SetInhibited(true));
         }
     });
+    EffectEvents events;
+    const AbilityWatchHandle watch = scene.Record(scene.target, events);
     const auto applied = scene.Apply();
     const uint64 serial = applied.effect.serial;
-    CHECK(Took(scene.probe,
-               {TestRuleCall::CanApply, TestRuleCall::CreateState, TestRuleCall::Attached,
-                TestRuleCall::Applied, TestRuleCall::InhibitionChanged}));
-    CHECK(scene.probe.seen[4].inhibited && !scene.Works());
+    CHECK(Took(scene.probe, {TestRuleCall::CanApply, TestRuleCall::CreateState,
+                             TestRuleCall::Attached, TestRuleCall::InhibitionChanged,
+                             TestRuleCall::Applied, TestRuleCall::InhibitionChanged}));
+    CHECK(!scene.probe.seen[3].inhibited && scene.probe.seen[5].inhibited && !scene.Works());
+    // Applied가 끝에 정해진 억제를 말한다.
+    CHECK(events.Took({Kind::Applied}) && events.seen[0].inhibited);
     // 억제의 까닭은 둘이고, 하나라도 있으면 억제다.
     scene.Tag("State.Stunned");
     REQUIRE(scene.Effects().SetInhibited(serial, false));
@@ -252,7 +261,7 @@ TEST(AbilityGameRule_InhibitsAndReleases) {
     CHECK(Took(scene.probe, {TestRuleCall::InhibitionChanged}) && !scene.Works());
 }
 
-// 앞의 규칙이 되돌리면 뒤의 규칙은 마지막 것만 듣는다.
+// 앞의 규칙이 되돌리면 뒤의 규칙과 감시자에게는 바뀐 것이 없다.
 TEST(AbilityGameRule_OnlyTheLastChangeIsTold) {
     TestRuleProbe second;
     RuleScene scene;
@@ -266,18 +275,20 @@ TEST(AbilityGameRule_OnlyTheLastChangeIsTold) {
             CHECK(context.SetInhibited(false));
         }
     });
+    EffectEvents events;
+    const AbilityWatchHandle watch = scene.Record(scene.target, events);
     REQUIRE(scene.Effects().SetInhibited(applied.effect.serial, true));
     CHECK(Took(scene.probe, {TestRuleCall::InhibitionChanged, TestRuleCall::InhibitionChanged}));
     CHECK(scene.probe.seen[0].inhibited && !scene.probe.seen[1].inhibited);
-    CHECK(Took(second, {TestRuleCall::InhibitionChanged}) && !second.seen[0].inhibited);
+    CHECK(Took(second, {}) && events.Took({}));
     CHECK(scene.Works());
 }
 
 // --- 규칙이 부르는 게임 코드 ---
 
 TEST(AbilityGameRule_MayRemoveItsOwnEffect) {
-    for (const TestRuleCall when :
-         {TestRuleCall::Attached, TestRuleCall::Applied, TestRuleCall::Executed}) {
+    for (const TestRuleCall when : {TestRuleCall::Attached, TestRuleCall::InhibitionChanged,
+                                    TestRuleCall::Applied, TestRuleCall::Executed}) {
         TestRuleProbe second;
         RuleScene scene;
         const ObjectHandle poison = scene.assets.Effect();
@@ -295,7 +306,7 @@ TEST(AbilityGameRule_MayRemoveItsOwnEffect) {
         const auto applied = scene.Apply(scene.SpecOf(poison, scene.source));
         CHECK(!scene.Target().HasEffect(applied.effect) && scene.Count() == 0);
         CHECK(events.CountOf(Kind::Removed) == 1 && events.CountOf(Kind::Applied) == 0);
-        // 뒤의 규칙도 끝을 한 번 듣는다. 그 뒤로는 아무것도 듣지 않는다.
+        // 뒤의 규칙도 붙었으면 끝을 한 번 듣는다. 그 뒤로는 아무것도 듣지 않는다.
         REQUIRE(second.count != 0);
         CHECK(second.liveStates == 0);
         usize removed = 0;
@@ -303,11 +314,12 @@ TEST(AbilityGameRule_MayRemoveItsOwnEffect) {
             removed += second.seen[index].call == TestRuleCall::Removed ? 1u : 0u;
         }
 
-        CHECK(removed == 1);
+        CHECK(removed == (when == TestRuleCall::Attached ? 0u : 1u));
         CHECK(scene.Health() == (when == TestRuleCall::Executed ? 99.0f : 100.0f));
-        CHECK(second.count == (when == TestRuleCall::Attached  ? 3u
-                               : when == TestRuleCall::Applied ? 4u
-                                                               : 5u));
+        CHECK(second.count == (when == TestRuleCall::Attached            ? 2u
+                               : when == TestRuleCall::InhibitionChanged ? 4u
+                               : when == TestRuleCall::Applied           ? 5u
+                                                                         : 6u));
         scene.Advance(3.0);
         CHECK(scene.Health() == (when == TestRuleCall::Executed ? 99.0f : 100.0f));
     }
@@ -357,7 +369,7 @@ TEST(AbilityGameRule_ReadsTheApplication) {
         }
     });
     (void)scene.Apply(spec);
-    CHECK(scene.probe.count == 4);
+    CHECK(scene.probe.count == 5);
 }
 
 // --- 실행 객체와 상태 ---
@@ -390,7 +402,7 @@ TEST(AbilityGameRule_StateBelongsToOneEffect) {
     REQUIRE(scene.Effects().SetInhibited(first.effect.serial, false));
     REQUIRE(scene.Effects().SetInhibited(second.effect.serial, true));
     CHECK(scene.probe.count == 3);
-    CHECK(scene.probe.seen[1].order == 4 && scene.probe.seen[2].order == 3);
+    CHECK(scene.probe.seen[1].order == 5 && scene.probe.seen[2].order == 4);
     REQUIRE(scene.Target().RemoveEffect(first.effect));
     CHECK(scene.probe.liveStates == 2);
 
@@ -413,8 +425,8 @@ TEST(AbilityGameRule_FailedStateStopsTheEffect) {
     CHECK(Took(scene.probe, {TestRuleCall::CanApply, TestRuleCall::CreateState}));
 }
 
-// 에셋을 고쳐 다시 읽은 효과가 쌓이면 앞 사본의 규칙을 끝내고 새 사본의 규칙을 시작한다.
-TEST(AbilityGameRule_ReloadedEffectRestartsItsRules) {
+// 에셋을 고쳐 다시 읽은 효과가 쌓여도 붙을 때의 규칙이 끝까지 듣는다. 새 사본에는 받을지만 묻는다.
+TEST(AbilityGameRule_ReloadedEffectKeepsItsRules) {
     TestRuleProbe later;
     RuleScene scene;
     TestEffectRule& rule = scene.Observe();
@@ -424,29 +436,142 @@ TEST(AbilityGameRule_ReloadedEffectRestartsItsRules) {
     rule.probe = &later;
     scene.assets.AddTag(scene.assets.AddRule<EffectTagConditions>(scene.effect).ongoing.ignored,
                         "State.Rooted");
+    // 새 조건은 쌓을 때 이미 맞지 않아도 듣는다.
+    scene.Tag("State.Rooted");
+    CHECK(scene.Works());
     EffectEvents events;
     const AbilityWatchHandle watch = scene.Record(scene.target, events);
     const auto again = scene.Apply();
-    CHECK(again.effect == applied.effect && events.CountOf(Kind::Removed) == 0);
-    CHECK(Took(scene.probe, {TestRuleCall::Removed}));
-    CHECK(scene.probe.seen[0].removal == AbilityEffectRemoval::Reloaded);
-    CHECK(scene.probe.seen[0].stacks == 1 && scene.probe.liveStates == 0);
-    CHECK(Took(later, {TestRuleCall::CanApply, TestRuleCall::CreateState, TestRuleCall::Attached,
-                       TestRuleCall::Applied}));
-    CHECK(later.liveStates == 1 && later.seen[2].stacks == 2);
-    // 새 조건이 듣는다.
-    CHECK(scene.MaxHealth() == 200.0f);
-    scene.Tag("State.Rooted");
-    CHECK(scene.MaxHealth() == 100.0f);
-
-    // 새 사본의 조건은 이미 맞지 않으면 바로 끈다. 새 규칙이 억제하면 억제된다.
+    CHECK(again.effect == applied.effect && scene.MaxHealth() == 100.0f);
+    CHECK(events.CountOf(Kind::Removed) == 0 && events.CountOf(Kind::InhibitionChanged) == 1);
+    CHECK(Took(later, {TestRuleCall::CanApply}) && later.liveStates == 0);
+    CHECK(Took(scene.probe, {TestRuleCall::InhibitionChanged, TestRuleCall::Applied}));
+    CHECK(scene.probe.seen[1].stacks == 2 && scene.probe.liveStates == 1);
     scene.Untag("State.Rooted");
-    CHECK(scene.MaxHealth() == 200.0f);
-    later.attaches = false;
-    (void)scene.Apply();
-    CHECK(scene.MaxHealth() == 100.0f && scene.Target().HasEffect(applied.effect));
+    CHECK(Took(scene.probe, {TestRuleCall::InhibitionChanged}) && scene.MaxHealth() == 200.0f);
     REQUIRE(scene.Target().RemoveEffect(applied.effect));
-    CHECK(later.liveStates == 0);
+    CHECK(Took(scene.probe, {TestRuleCall::Removed}) && Took(later, {}));
+}
+
+// 같은 에셋을 다른 효과의 넘침으로 받아도 쌓인다. 그때는 사본의 묶음이 다르다.
+TEST(AbilityGameRule_SharesItsStateAcrossTemplates) {
+    RuleScene scene;
+    (void)scene.Observe();
+    scene.assets.Edit(scene.effect).stacking = EffectStacking::ByTarget;
+    const ObjectHandle gauge = scene.assets.Effect();
+    AbilityEffect& data = scene.MakeInfinite(gauge);
+    data.stacking = EffectStacking::ByTarget;
+    data.stackLimit = 1;
+    scene.assets.Append<AbilityEffect>(gauge, data.overflowEffects, scene.effect);
+    const auto applied = scene.Apply();
+    (void)scene.Apply(scene.SpecOf(gauge, scene.source));
+    scene.probe.count = 0;
+    (void)scene.Apply(scene.SpecOf(gauge, scene.source));
+    CHECK(scene.Target().EffectStackCount(applied.effect) == 2 && scene.Count() == 2);
+    CHECK(Took(scene.probe, {TestRuleCall::CanApply, TestRuleCall::Applied}));
+    CHECK(scene.probe.seen[1].order == 4 && scene.probe.liveStates == 1);
+}
+
+// --- 규칙이 바꾸는 태그 ---
+
+TEST(AbilityGameRule_MayChangeTheTargetTags) {
+    RuleScene scene;
+    (void)scene.Observe();
+    EffectTagConditions& conditions = scene.assets.AddRule<EffectTagConditions>(scene.effect);
+    scene.assets.AddTag(conditions.removal.required, "State.Stunned");
+    scene.assets.AddTag(conditions.ongoing.ignored, "State.Rooted");
+    // 묻는 가운데 지우는 조건이 맞으면 받지 않는다.
+    scene.Hook(scene.probe, [&](TestRuleCall call, EffectRuleContext&) noexcept {
+        if (call == TestRuleCall::CanApply) {
+            scene.Tag("State.Stunned");
+        }
+    });
+    CHECK(scene.Apply().refusal == AbilityEffectRefusal::Rule);
+    CHECK(Took(scene.probe, {TestRuleCall::CanApply}) && scene.Count() == 0);
+    scene.Untag("State.Stunned");
+
+    // 붙는 가운데 켜 둘 조건이 깨지면 억제된 채 시작한다.
+    scene.Hook(scene.probe, [&](TestRuleCall call, EffectRuleContext&) noexcept {
+        if (call == TestRuleCall::Attached) {
+            scene.Tag("State.Rooted");
+        }
+    });
+    EffectEvents events;
+    const AbilityWatchHandle watch = scene.Record(scene.target, events);
+    (void)scene.Apply();
+    CHECK(Took(scene.probe, {TestRuleCall::CanApply, TestRuleCall::CreateState,
+                             TestRuleCall::Attached, TestRuleCall::Applied}));
+    CHECK(events.Took({Kind::Applied}) && events.seen[0].inhibited && !scene.Works());
+    scene.Untag("State.Rooted");
+    CHECK(events.Took({Kind::InhibitionChanged}) && scene.Works());
+}
+
+// 지운 효과의 규칙이 같은 효과를 다시 부르는 고리다. 한도에서 끊고 한 번 알린다.
+TEST(AbilityGameRule_StopsReplacingItselfForever) {
+    RuleScene scene;
+    ability_test::AbilityLogs logs;
+    (void)scene.Observe();
+    scene.assets.AddTag(scene.assets.AddRule<EffectGrantedTags>(scene.effect).tags, "State.Rooted");
+    EffectTagConditions& conditions = scene.assets.AddRule<EffectTagConditions>(scene.effect);
+    scene.assets.AddTag(conditions.removal.required, "State.Rooted");
+    scene.assets.AddTag(conditions.removal.required, "State.Stunned");
+    scene.Tag("State.Stunned");
+    const AbilityEffectSpec spec = scene.Spec();
+    scene.Hook(scene.probe, [&](TestRuleCall call, EffectRuleContext& context) noexcept {
+        if (call == TestRuleCall::Removed) {
+            CHECK(context.Target().ApplyEffect(spec));
+        }
+    });
+    (void)scene.Apply(spec);
+    CHECK(logs.Took(1, 0, "removed and applied each other more than"));
+    CHECK(scene.Count() == 1 && scene.probe.liveStates == 1);
+    scene.probe.hook.Reset();
+}
+
+// --- 규칙과 주기 ---
+
+TEST(AbilityGameRule_ExecutesWhenItLetsTheEffectGo) {
+    RuleScene scene;
+    const ObjectHandle poison = scene.assets.Effect();
+    (void)scene.Change(poison, "health", AttributeOp::Add, -1.0f);
+    scene.MakeInfinite(poison).period.value = 1.0f;
+    (void)scene.Observe<TestEffectRule>(poison, scene.probe);
+    scene.probe.attaches = false;
+    const auto applied = scene.Apply(scene.SpecOf(poison, scene.source));
+    CHECK(Took(scene.probe, {TestRuleCall::CanApply, TestRuleCall::CreateState,
+                             TestRuleCall::Attached, TestRuleCall::Applied}));
+    CHECK(scene.Health() == 100.0f);
+    scene.Advance(1.25);
+    CHECK(Took(scene.probe, {}) && scene.Health() == 100.0f);
+    REQUIRE(scene.Effects().SetInhibited(applied.effect.serial, false));
+    CHECK(Took(scene.probe, {TestRuleCall::InhibitionChanged, TestRuleCall::Executed}));
+    CHECK(scene.Health() == 99.0f);
+    // 박자는 붙은 때부터 그대로다.
+    scene.Advance(1.0);
+    CHECK(Took(scene.probe, {TestRuleCall::Executed}) && scene.Health() == 98.0f);
+}
+
+// 붙는 가운데 쌓은 것의 실행은 붙이기의 실행 하나로 합친다.
+TEST(AbilityGameRule_StackingWhileAttachingExecutesOnce) {
+    RuleScene scene;
+    const ObjectHandle poison = scene.assets.Effect();
+    (void)scene.Change(poison, "health", AttributeOp::Add, -1.0f);
+    AbilityEffect& data = scene.MakeInfinite(poison);
+    data.period.value = 1.0f;
+    data.stacking = EffectStacking::ByTarget;
+    (void)scene.Observe<TestEffectRule>(poison, scene.probe);
+    const AbilityEffectSpec spec = scene.SpecOf(poison, scene.source);
+    scene.Hook(scene.probe, [&](TestRuleCall call, EffectRuleContext& context) noexcept {
+        if (call == TestRuleCall::Attached) {
+            CHECK(context.Target().ApplyEffect(spec));
+        }
+    });
+    const auto applied = scene.Apply(spec);
+    CHECK(scene.Target().EffectStackCount(applied.effect) == 2 && scene.Health() == 98.0f);
+    CHECK(Took(scene.probe,
+               {TestRuleCall::CanApply, TestRuleCall::CreateState, TestRuleCall::Attached,
+                TestRuleCall::CanApply, TestRuleCall::Applied, TestRuleCall::InhibitionChanged,
+                TestRuleCall::Applied, TestRuleCall::Executed}));
 }
 
 TEST(AbilityGameRule_CallsAreLimitedInDepth) {

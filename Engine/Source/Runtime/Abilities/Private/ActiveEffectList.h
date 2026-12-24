@@ -220,13 +220,13 @@ private:
     EffectRuleCalls RulesOf(const ActiveEffect& effect) noexcept;
     // 새로 붙은 효과의 규칙을 시작하고 준 것을 준다. 오류: 할당 실패. 그때는 효과를 지웠다.
     Result<void> StartRules(ActiveEffect& effect) noexcept;
-    // 쌓으면서 사본이 바뀌었다. 앞의 규칙을 끝내고 effect의 새 규칙을 시작한다.
-    void RestartRules(ActiveEffect& effect, const EffectRuleCalls& before) noexcept;
     // 규칙마다 OnAttached를 부른다. 반환: 모두 참인지다.
     bool AttachRules(const ActiveEffect& effect) noexcept;
-    // 억제의 까닭을 더하거나 뺀다. 억제가 바뀌면 거두거나 주고 알린다. 붙는 가운데였으면 알리지
-    // 않는다. 오류: 다시 주다가 할당 실패. 그때는 억제된 채다.
+    // 억제의 까닭을 더하거나 뺀다. 억제가 바뀌면 거두거나 주고 알린다. 오류: 다시 주다가 할당 실패.
+    // 그때는 억제된 채다.
     Result<void> ChangeInhibition(ActiveEffect& effect, Inhibition cause, bool inhibited) noexcept;
+    // 억제가 마지막으로 알린 것과 다르면 규칙과 감시자에게 알린다.
+    void TellInhibition(ActiveEffect& effect) noexcept;
     Result<void> GiveBack(ActiveEffect& effect) noexcept;
     void ReviewEffect(ActiveEffect& effect) noexcept;
     void RunPeriod(ActiveEffect& effect) noexcept;
@@ -247,7 +247,7 @@ private:
     // 알린 수와 다르면 알린다.
     void RaiseStacks(ActiveEffect& effect) noexcept;
     // 대상과 원본에 적용을 알린다. effect가 null이면 즉시 효과다.
-    void RaiseApplied(const SharedPtr<EffectSpecState>& spec, const ActiveEffect* effect) noexcept;
+    void RaiseApplied(const SharedPtr<EffectSpecState>& spec, ActiveEffect* effect) noexcept;
     // 쌓인 수는 effect의 지금 것이다. spec은 그 사이에 바뀐 앞의 적용 값일 수 있다.
     AbilityEffectEvent MakeEvent(AbilityEffectEventKind kind, const EffectSpecState& spec,
                                  const ActiveEffect* effect) const noexcept;
@@ -261,7 +261,7 @@ private:
     uint64 nextSerial_ = 1;
     // 태그 조건을 마지막으로 본 때의 TagCountMap::Revision이다.
     uint64 reviewedRevision_ = 0;
-    // 태그가 그대로여도 다시 본다. 쌓으면서 태그 조건이 바뀌었다.
+    // 태그가 그대로여도 다시 본다. 태그 조건이 있는 효과가 붙었거나 쌓으면서 조건이 바뀌었다.
     bool reviewsAgain_ = false;
     uint32 locks_ = 0;
     bool givesLater_ = false;

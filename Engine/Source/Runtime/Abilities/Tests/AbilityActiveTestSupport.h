@@ -22,12 +22,13 @@ struct EffectEvents {
         uint32 oldStacks = 0;
         uint32 stacks = 0;
         AbilityEffectRemoval removal = AbilityEffectRemoval::None;
+        bool inhibited = false;
     };
 
     void Add(const AbilityEffectEvent& event) noexcept {
         if (count < Capacity) {
-            seen[count++] = Seen{event.kind,      event.effect, event.target,
-                                 event.oldStacks, event.stacks, event.removal};
+            seen[count++] = Seen{event.kind,   event.effect,  event.target,   event.oldStacks,
+                                 event.stacks, event.removal, event.inhibited};
         }
     }
 

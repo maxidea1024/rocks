@@ -145,24 +145,13 @@ TEST(AbilityEffectCook_LooksTagsUpInTheGivenDictionary) {
     CHECK(logs.Took(1, 0, EffectAssetPath));
 }
 
-// 스크립트의 수치 묶음은 쿠킹하는 프로그램에 없을 수 있다. 그 수치만 넘기고 나머지는 그대로 본다.
-TEST(AbilityEffectCook_LetsUnknownAttributeSetsThrough) {
+// 스크립트의 수치 묶음도 쿠킹 전에 등록된다. 모르는 묶음은 잘못이다.
+TEST(AbilityEffectCook_RejectsUnknownAttributeSets) {
     EffectScene scene;
     AbilityLogs logs;
     const ObjectHandle effect = scene.Effect();
     const ObjectHandle modifier = scene.Modifier(effect, "health", AttributeOp::Add);
     scene.Get<EffectModifier>(modifier).attribute.set = ClassRef<AttributeSet>(TypeId{Guid{1, 2}});
-    REQUIRE(scene.Issues(effect).Size() == 1);
-    {
-        EffectCookRig rig(scene);
-        REQUIRE(rig.ready);
-        CHECK(rig.Cook());
-        CHECK(rig.Wrote());
-        CHECK(logs.Took(0));
-        CHECK(logs.TookInfo(1, EffectAssetPath));
-    }
-
-    scene.Edit(effect).durationPolicy = EffectDurationPolicy::Timed;
     EffectCookRig rig(scene);
     REQUIRE(rig.ready);
     CHECK(!rig.Cook());
