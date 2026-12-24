@@ -391,7 +391,7 @@ public abstract class TestsModule : ModuleRules
         ["Abilities"] = ["AbilitiesTestFixtures", "Ai", "AssetTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay"],
         // The effect cook tests (AB2d3) make effects with the ability test support and cook them like the asset cooker does.
         ["AbilitiesCook"] = ["Abilities", "AbilitiesTestFixtures", "AssetDatabase", "AssetNugget", "AssetTestFixtures", "ContentHashing", "CurveAssets", "Curves",
-            "Gameplay", "Tags", "TargetProfiles", "World"],
+            "Gameplay", "PropertyBinding", "Tags", "TargetProfiles", "World"],
         // The cook tag dictionary tests (AB2d3) write tag sources of a project and its plugins to a temporary folder.
         ["ProductCookProcessors"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing"],
         // The diagnostics tests watch the endpoints of the connection bed and run the net.* console commands in a settings context.
