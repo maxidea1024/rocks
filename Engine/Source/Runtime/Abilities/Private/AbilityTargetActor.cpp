@@ -208,14 +208,16 @@ void AbilityTargetActor::StartTargeting(WaitTargetsTask& task) noexcept {
     task_ = &task;
     socketReported_ = false;
     OnStartTargeting();
-    // 재정의가 조준을 끝낼 수 있다.
+    // 재정의가 조준을 끝낼 수 있다. 가늠쇠는 겨눈 자리에 만든다.
+    if (task_ != nullptr) {
+        OnAim();
+    }
+
     if (task_ != nullptr) {
         SpawnReticle();
     }
 
-    if (task_ != nullptr) {
-        UpdateAim();
-    }
+    PlaceReticle();
 }
 
 void AbilityTargetActor::SpawnReticle() noexcept {
@@ -231,21 +233,28 @@ void AbilityTargetActor::SpawnReticle() noexcept {
     if (spawned) {
         // 만드는 게임 코드가 조준을 끝내면 StopTargeting이 없앤다.
         reticle_ = spawned.Value();
-        (void)world.With<TargetReticle>(reticle_, [](TargetReticle& reticle) noexcept {
-            return reticle.SetActorEnableCollision(false);
-        });
-        error = world.FinishSpawning(spawned.Value()).Error();
+        // 충돌이 남으면 가늠쇠를 겨누게 된다.
+        const auto passable =
+            world.With<TargetReticle>(reticle_, [](TargetReticle& reticle) noexcept {
+                return reticle.SetActorEnableCollision(false);
+            });
+        error = passable ? world.FinishSpawning(spawned.Value()).Error() : passable.Error();
     }
 
     if (error != ErrorCode::None && task_ != nullptr) {
         Log::Error(LogAbilities, "The target reticle of actor {Avatar} could not be made: {Error}",
                    world.GetEntityId(Avatar()), ErrorCodeName(error));
+        (void)world.DestroyActor(reticle_);
         reticle_ = {};
     }
 }
 
 void AbilityTargetActor::UpdateAim() noexcept {
     OnAim();
+    PlaceReticle();
+}
+
+void AbilityTargetActor::PlaceReticle() noexcept {
     if (task_ == nullptr || reticle_.IsNull()) {
         return;
     }

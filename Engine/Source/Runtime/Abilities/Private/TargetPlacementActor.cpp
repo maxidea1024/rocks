@@ -41,6 +41,7 @@ void TargetPlacementActor::OnStartTargeting() noexcept {
     }
 
     preview_ = made.Value();
+    paintReported_ = false;
 }
 
 void TargetPlacementActor::OnStopTargeting() noexcept {
@@ -67,7 +68,14 @@ void TargetPlacementActor::OnAim() noexcept {
         });
     if (!previewMaterial.IsNull()) {
         const bool blocked = !blockedMaterial.IsNull() && !CanConfirm();
-        detail::PaintPlacementPreview(world, preview_, blocked ? blockedMaterial : previewMaterial);
+        const SoftObjectRef<Object>& material = blocked ? blockedMaterial : previewMaterial;
+        const auto painted = detail::PaintPlacementPreview(world, preview_, material);
+        if (!painted && !paintReported_) {
+            paintReported_ = true;
+            Log::Warning(LogAbilities,
+                         "A placement preview could not use material {Material}: {Error}",
+                         material.asset, ErrorCodeName(painted.Error()));
+        }
     }
 }
 

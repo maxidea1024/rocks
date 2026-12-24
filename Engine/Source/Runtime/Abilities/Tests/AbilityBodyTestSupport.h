@@ -43,6 +43,7 @@ struct AbilityBodyScene : AbilityTaskScene {
         BoxComponent& shape = world.Get<BoxComponent>(box.Value());
         if (!shape.SetBoxExtent(halfExtent) || !shape.SetRelativeLocation(location) ||
             !shape.SetCollisionResponseToAllChannels(response) ||
+            !world.Get<Actor>(actor.Value()).SetRootComponent(box.Value()) ||
             !target.FinishSpawning(actor.Value())) {
             platform::Fatal("Test box could not be placed");
         }

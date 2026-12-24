@@ -4,6 +4,7 @@
 #include <Base/InitializerList.h>
 #include <Base/Types.h>
 #include <Core/Function.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
@@ -24,6 +25,10 @@ public:
 
     static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
 
+    Result<void> OnAwake() noexcept override;
+
+    // OnAwake에서 본 자리다.
+    ROCKS_NATIVE() Vec3d awakenedAt {};
     ROCKS_NATIVE() uint32 changes = 0;
     // 횟수를 센 뒤 부른다.
     ROCKS_NATIVE() Function<void()> hook;

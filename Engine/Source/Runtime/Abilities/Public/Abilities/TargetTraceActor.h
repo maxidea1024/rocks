@@ -16,6 +16,8 @@
 
 namespace rocks {
 
+struct TraceContact;
+
 // 바라보는 곳에서 맞은 것 하나를 고른다(UE AGameplayAbilityTargetActor_SingleLineTrace —
 // Docs/Design/Abilities 7.4절). 고른 것은 HitResult 하나다. 카메라에서 바라보는 점을 찾고,
 // source에서 그 점을 지나 maxRange까지 쏜다. 그래서 3인칭에서 캐릭터 앞을 가로막은 것을 맞는다.
@@ -76,14 +78,14 @@ protected:
     }
 
     // start에서 end까지 쏘아 거르기를 지난 첫 것을 hit에 쓴다. 맞지 않았으면 위에 적은 HitResult를
-    // 쓴다. sweepRadius가 0보다 크면 구로 쓴다. 시작할 때 이미 겹친 것은, 막는 것 안에서 시작한
-    // 선과 Pawn이 아니면 맞지 않는다. 반환: 맞았는지다. 오류: 할당 실패(hit는 그대로다).
+    // 쓴다. sweepRadius가 0보다 크면 구로 쓴다. 시작할 때 이미 겹친 것은 앞에 있는 벽과 Pawn만
+    // 맞는다. 반환: 맞았는지다. 오류: 할당 실패(hit는 그대로다).
     Result<bool> Trace(const Vec3d& start, const Vec3d& end, double sweepRadius,
                        HitResult& hit) const noexcept;
 
     // start에서 end까지 shape(Line이면 선)로 쓸어 닿은 것을 hits에 가까운 순서로 모은다. 거르기는
     // 보지 않는다. 몸과 source의 Actor, 이 Actor, ignored는 뺀다. collisionProfile이 비었을 때
-    // blockingHit가 거짓인 것은 Visibility를 막지 않는 Pawn뿐이다. 오류: 할당 실패.
+    // blockingHit가 거짓인 것은 Pawn뿐이다. 오류: 할당 실패.
     Result<void> Gather(const Vec3d& start, const Vec3d& end, const CollisionShape& shape,
                         Array<HitResult>& hits,
                         Span<const ObjectHandle> ignored = {}) const noexcept;
@@ -108,6 +110,10 @@ private:
 
     Result<bool> TraceFrom(Origin origin, const Vec3d& start, const Vec3d& end, double sweepRadius,
                            HitResult& hit) const noexcept;
+
+    // 쏘는 길에서 만난 것을 만난 순서로 contacts에 넣는다. 오류: 할당 실패.
+    Result<void> FindContacts(Origin origin, const Vec3d& start, const Vec3d& end,
+                              double sweepRadius, Array<TraceContact>& contacts) const noexcept;
 
     ROCKS_NATIVE() HitResult aim_ {};
     ROCKS_NATIVE() bool hasHit_ = false;

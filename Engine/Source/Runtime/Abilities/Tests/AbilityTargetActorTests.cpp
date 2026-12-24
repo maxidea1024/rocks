@@ -273,6 +273,53 @@ TEST(TargetTraceActor_StartsInsideThings) {
     CHECK(scene.ChosenHit()->actor == close);
 }
 
+// 구가 처음부터 닿아 있는 것은 앞에 있을 때만 맞는다.
+TEST(TargetTraceActor_SweepsFromATouch) {
+    TargetScene scene;
+    (void)scene.EmbodyBox();
+    const auto swept = [](TargetTraceActor& actor) noexcept { actor.radius = 20.0; };
+    const ObjectHandle enemy = scene.SpawnPawn(Vec3d(200.0, 0.0, 0.0));
+    // 등 뒤와 옆에 붙은 Pawn이다. 캡슐의 반지름은 34다.
+    const ObjectHandle behind = scene.SpawnPawn(Vec3d(-45.0, 0.0, 0.0));
+    const ObjectHandle beside = scene.SpawnPawn(Vec3d(-5.0, 50.0, 0.0));
+    REQUIRE(scene.Trace(swept) == ErrorCode::None);
+    REQUIRE(scene.ChosenHit() != nullptr);
+    CHECK(scene.ChosenHit()->actor == enemy);
+    REQUIRE(scene.TheWorld().DestroyActor(behind) && scene.TheWorld().DestroyActor(beside));
+    // 비스듬히 앞에 붙은 것은 가운데의 선이 비켜 가도 맞는다.
+    const ObjectHandle aslant = scene.SpawnPawn(Vec3d(20.0, 45.0, 0.0));
+    REQUIRE(scene.Trace(swept) == ErrorCode::None);
+    REQUIRE(scene.ChosenHit() != nullptr);
+    CHECK(scene.ChosenHit()->actor == aslant);
+    REQUIRE(scene.TheWorld().DestroyActor(aslant));
+    // 붙어 선 벽에 막힌다. 그 뒤의 Pawn은 고르지 않는다.
+    const ObjectHandle wall = scene.Blocker(Vec3d(25.0, 0.0, 0.0), Vec3d(10.0, 100.0, 100.0));
+    REQUIRE(scene.Trace(swept) == ErrorCode::None);
+    REQUIRE(scene.ChosenHit() != nullptr);
+    CHECK(scene.ChosenHit()->actor == wall && scene.HitNear(Vec3d()));
+    REQUIRE(scene.Trace([&](TargetTraceActor& actor) noexcept {
+        swept(actor);
+        actor.filter.requiredClass = ClassRef<Actor>::Of<Pawn>();
+    }) == ErrorCode::None);
+    REQUIRE(scene.ChosenHit() != nullptr);
+    CHECK(scene.ChosenHit()->actor.IsNull() && scene.HitNear(Vec3d()));
+}
+
+// 카메라와 시작점 사이에 선 것을 겨누느라 뒤로 쏘지 않는다.
+TEST(TargetTraceActor_LooksPastWhatIsBehindTheSource) {
+    TargetScene scene;
+    scene.Control();
+    (void)scene.SpawnPawn(Vec3d(100.0, 0.0, 0.0));
+    const Vec3d eye(0.0, 0.0, EyeHeight);
+    const ObjectHandle seen = scene.Blocker(Ahead + eye, Thin);
+    REQUIRE(scene.Trace([](TargetTraceActor& actor) noexcept {
+        actor.source.offset = Vec3d(200.0, 0.0, 0.0);
+    }) == ErrorCode::None);
+    REQUIRE(scene.ChosenHit() != nullptr);
+    CHECK(scene.ChosenHit()->actor == seen);
+    CHECK(scene.HitNear(Ahead + eye - Vec3d(Thin.x, 0.0, 0.0)));
+}
+
 TEST(TargetActors_RefuseBadSettings) {
     TargetScene scene;
     (void)scene.EmbodyBox();

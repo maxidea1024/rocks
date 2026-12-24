@@ -1,3 +1,5 @@
+#include "TraceContact.h"
+
 #include <Abilities/AbilityTargetData.h>
 #include <Abilities/TargetTraceActor.h>
 #include <Base/InitializerList.h>
@@ -7,6 +9,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
+#include <Core/Optional.h>
 #include <Core/Text/NamePool.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/Controller.h>
@@ -57,6 +60,32 @@ Vec3d ViewEnd(const TargetView& view, const Vec3d& center, double range) noexcep
 Vec3d DirectionOr(const Vec3d& way, const Vec3d& otherwise) noexcept {
     const auto direction = way.TryNormalize();
     return direction ? direction.Value() : otherwise;
+}
+
+// 구가 처음부터 닿아 있던 found가 길 앞에 있으면 그것을 준다. line은 구의 가운데가 가는 선이 맞은
+// 것이다. 선에 맞으면 앞에 있는 것이다. Pawn은 선이 비켜 가도 닿은 자리가 앞쪽이면 된다. 뒤나 옆의
+// 것, 발밑의 바닥이면 비었다.
+Optional<TraceContact> ContactAhead(const HitResult& found, Span<const HitResult> line, bool isPawn,
+                                    double radius) noexcept {
+    const Vec3d& start = found.traceStart;
+    const Vec3d way = DirectionOr(found.traceEnd - start, Vec3d());
+    for (const HitResult& crossed : line) {
+        if (crossed.component != found.component || !(crossed.blockingHit || isPawn)) {
+            continue;
+        }
+
+        TraceContact contact{crossed, crossed.distance - radius, crossed.blockingHit};
+        const double moved = math::Max(contact.reach, 0.0);
+        contact.hit.time = moved > 0.0 ? crossed.time * (moved / crossed.distance) : 0.0;
+        contact.hit.distance = moved;
+        contact.hit.location = start + way * moved;
+        return Optional<TraceContact>(contact);
+    }
+
+    const double ahead = Dot(found.impactPoint - start, way);
+    return isPawn && ahead > 0.0
+               ? Optional<TraceContact>(TraceContact{found, ahead - radius, false})
+               : Optional<TraceContact>();
 }
 
 } // namespace
@@ -147,8 +176,13 @@ Result<Vec3d> TargetTraceActor::AimEnd(const Transform& from) const noexcept {
 
     const Vec3d& forward = view.Value().direction;
     const Vec3d viewEnd = ViewEnd(view.Value(), start, maxRange);
+    // source의 옆에서부터 본다. 3인칭의 카메라와 몸 사이에 선 것을 겨누면 뒤로 쏘게 된다.
+    const double beside = math::Max(Dot(start - view.Value().location, forward), 0.0);
+    const Vec3d viewStart = view.Value().location + forward * beside;
     HitResult seen;
-    const auto traced = TraceFrom(Origin::Camera, view.Value().location, viewEnd, 0.0, seen);
+    const auto traced = Dot(viewEnd - viewStart, forward) > 0.0
+                            ? TraceFrom(Origin::Camera, viewStart, viewEnd, 0.0, seen)
+                            : Result<bool>::Success(false);
     if (!traced) {
         return End::Failure(traced.Error());
     }
@@ -173,33 +207,22 @@ Result<bool> TargetTraceActor::Trace(const Vec3d& start, const Vec3d& end, doubl
 
 Result<bool> TargetTraceActor::TraceFrom(Origin origin, const Vec3d& start, const Vec3d& end,
                                          double sweepRadius, HitResult& hit) const noexcept {
-    const bool sweeps = sweepRadius > 0.0;
-    Array<HitResult> hits(GetWorld().Objects().ObjectAllocator());
-    if (auto gathered = Gather(
-            start, end, sweeps ? CollisionShape::Sphere(sweepRadius) : CollisionShape{}, hits);
-        !gathered) {
-        return Result<bool>::Failure(gathered.Error());
+    Array<TraceContact> contacts(GetWorld().Objects().ObjectAllocator());
+    if (auto found = FindContacts(origin, start, end, sweepRadius, contacts); !found) {
+        return Result<bool>::Failure(found.Error());
     }
 
     Vec3d stop = end;
-    for (const HitResult& found : hits) {
-        if (found.startPenetrating) {
-            // 구는 발밑의 바닥에도 닿아 있고, 선은 둘레의 볼륨 안에서 시작할 수 있다.
-            const bool counts = IsPawn(found.actor) || (!sweeps && found.blockingHit);
-            if (origin == Origin::Camera || !counts) {
-                continue;
-            }
-        }
-
-        if (Passes(found.actor)) {
-            hit = found;
+    for (const TraceContact& contact : contacts) {
+        if (Passes(contact.hit.actor)) {
+            hit = contact.hit;
             // 기본 추적이 따로 찾은 Pawn도 막은 것으로 준다.
-            hit.blockingHit = found.blockingHit || collisionProfile.IsNone();
+            hit.blockingHit = contact.hit.blockingHit || collisionProfile.IsNone();
             return Result<bool>::Success(true);
         }
 
-        if (found.blockingHit && !(found.startPenetrating && sweeps)) {
-            stop = found.location;
+        if (contact.stops) {
+            stop = contact.hit.location;
             break;
         }
     }
@@ -211,6 +234,55 @@ Result<bool> TargetTraceActor::TraceFrom(Origin origin, const Vec3d& start, cons
     hit.impactPoint = stop;
     hit.distance = (stop - start).Length();
     return Result<bool>::Success(false);
+}
+
+Result<void> TargetTraceActor::FindContacts(Origin origin, const Vec3d& start, const Vec3d& end,
+                                            double sweepRadius,
+                                            Array<TraceContact>& contacts) const noexcept {
+    const bool sweeps = sweepRadius > 0.0;
+    Allocator& allocator = GetWorld().Objects().ObjectAllocator();
+    Array<HitResult> hits(allocator);
+    if (auto gathered = Gather(
+            start, end, sweeps ? CollisionShape::Sphere(sweepRadius) : CollisionShape{}, hits);
+        !gathered) {
+        return gathered;
+    }
+
+    // 구가 처음부터 닿아 있는 것은 어느 쪽에 있는지 모른다. 구의 가운데가 가는 선으로 다시 본다.
+    Array<HitResult> line(allocator);
+    if (sweeps && !hits.IsEmpty() && hits[0].startPenetrating) {
+        if (auto gathered = Gather(start, end, CollisionShape{}, line); !gathered) {
+            return gathered;
+        }
+    }
+
+    for (const HitResult& found : hits) {
+        Optional<TraceContact> contact;
+        if (!found.startPenetrating) {
+            contact.Emplace(TraceContact{found, found.distance, found.blockingHit});
+        } else if (origin == Origin::Source) {
+            const bool pawn = IsPawn(found.actor);
+            if (sweeps) {
+                contact = ContactAhead(found, line.View(), pawn, sweepRadius);
+            } else if (pawn || found.blockingHit) {
+                contact.Emplace(TraceContact{found, 0.0, found.blockingHit});
+            }
+        }
+
+        if (!contact.HasValue()) {
+            continue;
+        }
+
+        if (auto added = contacts.TryPushBack(contact.Value()); !added) {
+            return added;
+        }
+    }
+
+    algo::Sort(contacts.View(), [](const TraceContact& first, const TraceContact& second) noexcept {
+        return first.reach != second.reach ? first.reach < second.reach
+                                           : !first.stops && second.stops;
+    });
+    return Result<void>::Success();
 }
 
 Result<void> TargetTraceActor::Gather(const Vec3d& start, const Vec3d& end,
