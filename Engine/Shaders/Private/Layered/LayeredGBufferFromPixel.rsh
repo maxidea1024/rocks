@@ -5,11 +5,12 @@
 //
 // 사용 예(해독 pass PS):
 //   const LayeredTopLayer top = UnpackLayeredTopLayer(layeredTopLayer.Load(texel));
-//   const GBufferTargets targets = LayeredGBufferFromPixel(pixel, top, scatterWords, storage);
+//   const GBufferTargets targets = LayeredGBufferFromPixel(pixel, top, scatterWords);
 #pragma once
 
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
 #include "/Engine/Private/Layered/LayeredClosureSurface.rsh"
+#include "/Engine/Private/Layered/LayeredStaticLightingState.rsh"
 #include "/Engine/Private/Layered/LayeredSurfaceUnpack.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 
@@ -55,18 +56,17 @@ SurfaceAttributes LayeredApproximateSurface(inout LayeredReader reader, LayeredP
 }
 
 // 화소 하나의 GBuffer A–D 값이다. scatterWords는 산란 데이터 두 단어로 Eye의 profile만 읽는다.
-GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, uint2 scatterWords,
-                                       GBufferOcclusionStorage storage) {
+GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, uint2 scatterWords) {
     LayeredReader reader = BeginLayeredReader(pixel);
     const LayeredPixel layered = ReadLayeredHeader(reader);
     SurfaceAttributes surface = DefaultSurfaceAttributes();
     GBufferData data;
-    data.staticLightingMarks = 0u;
+    data.staticLightingMarks = LayeredStaticLightingMarks(layered.header.flags);
     data.normal = topLayer.normal;
     data.perObjectData = EncodeGBufferPerObjectData((layered.header.flags & LayeredFlagContactShadow) != 0u,
                                                     (layered.header.flags & LayeredFlagSelfShadowOnly) != 0u);
-    data.ambientOcclusion = layered.header.ambientOcclusion;
-    // 다층 표면은 아직 구운 조명을 받지 않는다(Renderer 30.6.1절 RS7e5).
+    // 머리의 값은 이미 부호화한 것이라 그대로 옮긴다(아래 PlainGBufferOcclusion).
+    data.ambientOcclusion = layered.header.occlusionCode;
     data.indirectIrradiance = 0.0;
     data.shadingModel = ShadingModelUnlit;
     data.customData = float4(0.0, 0.0, 0.0, 0.0);
@@ -136,7 +136,7 @@ GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, ui
     data.shadingModel = layered.header.kind == LayeredKindNone ? ShadingModelUnlit : surface.shadingModel;
     data.baseColor = surface.baseColor;
     data.roughness = surface.roughness;
-    GBufferTargets targets = EncodeGBuffer(data, storage);
+    GBufferTargets targets = EncodeGBuffer(data, PlainGBufferOcclusion());
     if (closureLighting) {
         targets.b.w = MarkGBufferLayeredPixel(targets.b.w);
     }

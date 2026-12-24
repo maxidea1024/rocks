@@ -1,6 +1,6 @@
 # 다층 표면(UE Substrate 전체 대응) 후속 계획
 
-상태: LS0·LS1 끝, LS2는 타일 분류(LS2d)만 남기고 구현(개정 15, 2026-12-24 — 단계는 8.1절). 나머지 LS3–LS7은 계획이다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
+상태: LS0·LS1 끝, LS2는 타일 분류(LS2d)만 남기고 구현(개정 16, 2026-12-25 — 단계는 8.1절). 나머지 LS3–LS7은 계획이다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
 
 ## 1. 목적과 지금 범위
 
@@ -160,12 +160,11 @@ glint(2 bit 경로와 4 uint)는 LS-F1, specular profile(1 uint)은 LS-F2, Toon�
 | bit | 뜻 |
 |---|---|
 | 0–2 | 종류: 없음 0, 단순 1, 단일 2, 복합 3, SingleLayerWater 4, Hair 5, Eye 6, Toon 7 |
-| 3 | 미리 계산한 그림자 mask가 있다 |
-| 4 | 그 mask가 0이다(정적 조명이 없으면 1인칭 표지) |
+| 3–4 | 정적 조명 상태: 없음 0, 라이트맵 1, 볼륨 라이트맵 2, 볼륨과 한 점 그림자 3(Renderer 30.7.6절) |
 | 5 | 접촉 그림자를 드리운다 |
 | 6 | 동적 간접 그림자를 드리운다 |
 | 7 | 표면 산란이 있다 |
-| 8–15 | 머티리얼 AO |
+| 8–15 | GBuffer C 알파와 같은 부호의 값: 구운 조명이 있는 view면 간접 조도 × 머티리얼 AO, 아니면 머티리얼 AO |
 | 16–31 | 종류마다 다르다(아래) |
 
 **복합의 머리 나머지.** closure 수 4 bit(16), 공유 기저 수 3 bit(20), 기저 종류 4 bit(23, 1 = 접선 있음), 복합 경로 2 bit(27 — slab 0, 특수 slab 1, Toon 2).
@@ -257,11 +256,12 @@ Var(r) = a ÷ (1 − a), a = r^1.1이다(Belcour 2018 식 6). 바닥이 아닌 s
 | 0–2 | 단어 0–2 | 렌더 타깃 |
 | 3–4 | 산란 데이터 두 단어 | PS 저장 이미지 |
 | 5부터 | 단어 3부터 | PS 저장 이미지 |
+| 마지막 | 정적 그림자 mask 넷(RGBA8). 구운 mask를 읽는 view에만 있다 | 렌더 타깃 |
 
 `LayeredTopLayer`는 R32Uint 2D 텍스처다(최상층 데이터).
 
-- base pass의 렌더 타깃은 SceneColor, 단어 0–2, 최상층 데이터 다섯이다. 단어 0과 최상층 데이터만 0으로 지운다. 종류 0이면 나머지를 읽지 않으므로 단어 1·2는 지우지 않는다.
-- 장 수는 5 + (그 렌더러가 만난 머티리얼의 가장 많은 단어 수 − 3)이고 최소 5다. 줄이지 않는다(UE `r.Substrate.AllocationMode` 1).
+- base pass의 렌더 타깃은 SceneColor, 단어 0–2, 최상층 데이터 다섯이고, 구운 mask를 읽는 view면 mask 장까지 여섯이다. 단어 0과 최상층 데이터만 0으로 지운다. 종류 0이면 나머지를 읽지 않으므로 단어 1·2는 지우지 않는다. mask 장도 정적 조명 상태가 있는 화소에서만 읽으므로 지우지 않는다.
+- 장 수는 5 + (그 렌더러가 만난 머티리얼의 가장 많은 단어 수 − 3)이고 최소 5다. mask 장이 있으면 하나 더한다. 줄이지 않는다(UE `r.Substrate.AllocationMode` 1).
 - 저장 이미지에 쓰는 것은 단어가 넷 이상이거나 산란 데이터를 내는 머티리얼뿐이다. 지금 모델 가운데 Cloth(4단어)와 Eye(산란 데이터)다. 나머지는 저장 이미지 묶기가 없다.
 - 같은 화소의 저장 이미지 쓰기는 그리기 순서를 지키지 않으므로 앞 화소만 써야 한다. 그래서 `DeferredLayered`는 depth prepass를 요구하고, 저장 이미지에 쓰는 PS는 `earlydepthstencil`이다. PDO 머티리얼은 PS가 깊이를 내서 앞당길 수 없으므로 깊이 사본과 직접 비교하고 다르면 쓰지 않는다(UE `ManualDepthTestEqual`).
 
@@ -285,7 +285,7 @@ Var(r) = a ÷ (1 − a), a = r^1.1이다(Belcour 2018 식 6). 바닥이 아닌 s
 
 UE는 GBuffer를 읽는 pass마다 Substrate 갈래를 두고(`SUBSTRATE_ENABLED`) 단어를 직접 읽는다. Rocks는 base pass 바로 뒤에서 한 번 풀어 GBuffer A–D를 만든다(LSD17). 뒤의 pass는 저장 방식을 모른다.
 
-**해독 pass.** `LayeredGBufferResolvePixel`이 view 사각형을 전체 화면 삼각형으로 그린다. 입력은 `LayeredSurface`와 `LayeredTopLayer`, 출력은 GBuffer A·B·C다. GBuffer D를 쓰는 모델이 view에 있으면(view shading model mask) D도 쓴다. 화소 종류마다 다음과 같이 푼다(`LayeredGBufferFromPixel.rsh`).
+**해독 pass.** `LayeredGBufferResolvePixel`이 view 사각형을 전체 화면 삼각형으로 그린다. 입력은 `LayeredSurface`와 `LayeredTopLayer`, 출력은 GBuffer A·B·C다. GBuffer D를 쓰는 모델이 view에 있으면(view shading model mask) D도 쓴다. 정적 그림자 mask가 있으면 D와 E를 쓴다. 화소 종류마다 다음과 같이 푼다(`LayeredGBufferFromPixel.rsh`).
 
 | 화소 | GBuffer |
 |---|---|
@@ -298,14 +298,14 @@ UE는 GBuffer를 읽는 pass마다 Substrate 갈래를 두고(`SUBSTRATE_ENABLED
 | Hair, Eye | 같은 모델. Eye의 산란 profile 번호는 산란 데이터에서 읽는다 |
 
 - 확산색 D와 F0 F는 base color·metallic·specular로 바꾼다. F가 0.08 이하면 metallic 0, specular = F ÷ 0.08이다. 넘으면 specular를 0.5로 두고 가장 밝은 성분으로 0.04m² + (D + F − 0.08)m + (0.04 − F) = 0을 풀어 metallic m을 얻는다. 되풀어 얻은 확산색과 F0는 묶은 값과 같다.
-- AO는 머리의 AO 칸, 접촉 그림자 표지는 머리 bit 5에서 얻는다.
+- C 알파는 머리의 bit 8–15를 그대로 옮긴다. 접촉 그림자 표지는 머리 bit 5, 구운 조명의 세 표지(B 알파)는 bit 3–4에서 얻는다.
 - 물 pass와 조도계 표지는 해독한 GBuffer에 쓴다. decal은 base pass가 이미 적용했다(8.10절). 저장 이미지는 base pass 뒤에 바뀌지 않는다.
 
 **여러 겹 화소(LS2f).** closure가 둘 이상이거나 한 겹이어도 위 표에 없는 특성(F90, 이방성, fuzz와 산란을 함께 가짐)이 있으면 GBuffer로 옮길 수 없다. 해독 pass는 그런 화소의 GBuffer B shading model 칸 위 bit(`GBufferLayeredPixelBit`, 0x10)를 켜고, closure를 시선 무게로 합친 DefaultLit 근사를 쓴다. AO·SSR·장면 텍스처는 그 근사를 읽는다. 조명 pass는 표지 화소를 건너뛰고, 따로 도는 pass가 단어에서 closure마다 평가해 더한다.
 
 한 겹이어도 표지를 켜는 특성은 F90, 이방성, clear coat가 아닌 흐린 광택, 얇은 부피, fuzz와 산란·clear coat의 겹침, Cloth 식(0.5 + 0.5 × 거칠기)과 다른 fuzz 거칠기다. 바닥 closure가 산란 profile이면 근사는 SubsurfaceProfile이고 base color에 closure 무게를 곱한 확산색을 둔다. 화면 공간 산란의 재합성이 이 색을 곱하므로 조명 pass는 그 closure의 확산광을 색 없이 내고 알파에 휘도를 쓴다.
 
-**조명 pass.** `Layered/LayeredClosureLighting.rsf`의 PS 둘이 GBuffer 조명 바로 뒤에서 같은 자원·퍼뮤테이션으로 돈다. `LayeredClosureLightingPixel`은 직접광, `LayeredClosureReflectionPixel`은 sky light·반사 capture·SSR·voxel 확산이다. closure를 순서대로 읽어 GBuffer 조명과 같은 광원 반복(그림자·접촉 그림자·구름·이종 볼륨 포함)에 넣고 closure 무게로 더한다. D3D11 SRV 16장에 맞추려고 GBuffer D 자리에 단어 배열을 둔다.
+**조명 pass.** `Layered/LayeredClosureLighting.rsf`의 PS 둘이 GBuffer 조명 바로 뒤에서 같은 자원·퍼뮤테이션으로 돈다. `LayeredClosureLightingPixel`은 직접광, `LayeredClosureReflectionPixel`은 sky light·반사 capture·SSR·voxel 확산이다. closure를 순서대로 읽어 GBuffer 조명과 같은 광원 반복(그림자·접촉 그림자·구름·이종 볼륨 포함)에 넣고 closure 무게로 더한다. D3D11 SRV 16장에 맞추려고 GBuffer D 자리에 단어 배열을 둔다. 정적 그림자 mask도 이 배열의 마지막 장에서 읽는다. 구운 확산은 base pass가 closure마다 더하므로(`Layered/LayeredStaticLighting.rsh`), 구운 표지가 있는 화소에서는 하늘 확산을 더하지 않는다(Renderer 30.7.6절).
 
 | 항 | 직접광 | 간접광 |
 |---|---|---|
@@ -327,7 +327,7 @@ SSR은 맨 위 closure만 받는다. 흐린 광택 둘째 lobe는 받지 않는�
 | LSD6 | 비트 자리는 UE와 같고, 값의 반올림은 Rocks 공용 함수를 쓴다. UE `PackR8`은 버림이고 Rocks `EncodeUnorm`은 반올림이다. 저장 데이터는 프레임 안에서만 쓰므로 UE와 숫자가 같을 필요가 없다 |
 | LSD7 | RG11B10은 Rocks 형식 순서(R이 하위)를 쓴다. UE `PackR11G11B10F`는 R이 상위다 |
 | LSD8 | 물의 거칠기는 7 bit로 묶고 분리 주광 bit를 따로 쓴다. UE는 거칠기 8 bit를 그대로 쓰면서 풀 때 최하위 bit를 분리 주광으로 읽어(`SubstrateExport.ush`의 Roughness8Bits, `Substrate.ush`의 UnpackFastWaterPath) 거칠기에 따라 bit가 켜진다 |
-| LSD9 | AO 칸에는 머티리얼 AO만 둔다. UE가 정적 조명에서 넣는 간접 조도와 AO의 곱은 구운 조명(RS7e)이 들어올 때 정한다 |
+| LSD9 | AO 칸에는 GBuffer C 알파와 같은 부호의 값을 둔다(개정 16). 부호화는 base pass가 한 번만 하고 해독 pass는 byte를 옮기기만 한다. 두 번 부호화하면 반올림과 dither가 겹친다 |
 | LSD10 | 단어를 화소마다 지역 배열에 모은 뒤 렌더 타깃 3개와 배열 텍스처에 나눠 쓴다. UE는 매크로로 자리마다 바로 쓴다. 배열 길이는 머티리얼의 단어 수라 컴파일할 때 정해진다 |
 | LSD11 | 세로 연산의 투과를 합친 coverage로 나눈다. UE는 마디를 만들 때는 나누지 않고 위층 투과를 쌓을 때만 나눈다. 그래서 세로 결과를 다시 위층으로 쓰면 coverage가 두 번 곱해져 아래층이 어두워진다. 위층이 늘 slab 하나인 머티리얼은 UE와 같은 값이다 |
 | LSD12 | 경계면 굴절률로 분산을 줄이는 항은 넣지 않는다. UE 코드에는 있으나 물과 공기의 굴절률을 모두 1로 정의해(`SubstrateTree.ush` 13–14행) 값이 바뀌지 않는다 |
@@ -412,14 +412,15 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 
 ### 8.11 화면 시험
 
-`TestContentLayered`는 렌더 경로 `ForwardPlus`·`Deferred`·`DeferredLayered`를 모두 쿠킹한다. 장면 LS는 같은 장면을 `RendererGpuDesc::layeredSurfaceStorage`를 끄고 한 번, 켜고 한 번 그린다. 위쪽에는 셰이딩 모델마다 상자가 하나 있고, 아래쪽 벽은 프레임마다 머티리얼을 바꾼다. 벽에는 색·법선·발광 decal이 걸린다.
+`TestContentLayered`는 렌더 경로 `ForwardPlus`·`Deferred`·`DeferredLayered`를 모두 쿠킹한다. 장면 LS는 같은 장면을 `RendererGpuDesc::layeredSurfaceStorage`를 끄고 한 번, 켜고 한 번 그린다. 위쪽에는 셰이딩 모델마다 상자가 하나 있고, 아래쪽 벽은 프레임마다 머티리얼을 바꾼다. 벽에는 색·법선·발광 decal이 걸린다. 같은 비교를 구운 조명으로 한 번 더 한다(모든 물체에 라이트맵, 광원 둘은 Stationary — Renderer 30.7.11절).
 
 | 비교 | 기대 |
 |---|---|
-| 셰이딩 모델 상자 아홉, DefaultLit 벽, slab 하나인 벽 둘 | 두 저장의 장면 색이 같다 |
+| 셰이딩 모델 상자 아홉, DefaultLit 벽, slab 하나인 벽 다섯(기운 법선 둘과 산란 profile 포함) | 두 저장의 장면 색이 같다. 구운 조명이면 GBuffer C 알파의 간접 조도도 같다 |
 | slab A와 B를 가로로 섞은 벽(B 0.25) | 다층 저장으로 따로 그린 A와 B의 색을 0.75와 0.25로 더한 값 |
+| 법선이 반대로 기운 slab 둘을 반씩 섞은 벽 | 따로 그린 둘의 평균. 구운 조명이면 간접 조도도 평균이다 |
 | B가 A를 일부 덮은 벽(coverage c = 0.4) | c·B + (1 − c)·(하늘빛과 발광 + (1 − c)·직접광). 불투명한 위층은 아래층을 시선 쪽과 광원 쪽에서 한 번씩 가린다(8.7절 표의 위층 투과). 직접광은 A에서 광원 둘을 뺀 프레임으로 나눈다 |
-| decal 자리 | 위 비교가 모두 그대로 성립한다. decal이 closure마다 같게 적용되기 때문이다 |
+| decal 자리 | 위 비교가 모두 그대로 성립한다. decal이 closure마다 같게 적용되기 때문이다. 다만 산란 profile 벽은 산란이 decal 경계를 번지게 하므로 보지 않는다. 구운 조명에서는 두 저장끼리의 비교도 보지 않는다. GBuffer 저장의 decal은 base pass 뒤에 적용돼 구운 확산에 들어가지 않는다 |
 
 한도는 자리마다 평균 상대 오차 3%, 화소 하나 12%다. 색을 두 번 양자화하는 차이(LSD17)를 담는다. Eye는 두 저장의 F0가 달라(LSD16) 8%와 30%다. A와 B가 서로 비슷해 보이면 무게 합 비교가 아무것도 말하지 않으므로, 두 벽의 차이가 20%를 넘는지도 본다. `pixelStorage`가 없는 장치는 이유를 출력하고 비교하지 않는다.
 
@@ -440,3 +441,4 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 - 개정 13(2026-12-23): LS2g4 화면 시험(8.11절)을 더했다.
 - 개정 14(2026-12-23): LS-F4 Toon의 설계를 [ToonShading](ToonShading.ko.md)으로 옮겼다. LS2d는 화면이 그대로이고 비용만 주는 일이라 사용자 지시(최적화는 나중에 따로)에 따라 최적화 단계로 미뤘다.
 - 개정 15(2026-12-24): 첫 실행에서 나온 결과를 반영했다. 최상층 무게가 coverage에서 시작하고(LSD24), 전용 배치가 담지 않는 값을 적었다.
+- 개정 16(2026-12-25): 구운 조명(Renderer RS7e5c)을 반영했다. 머리 bit 3–4를 정적 조명 상태로, bit 8–15를 GBuffer C 알파와 같은 부호로 바꾸고(LSD9), 정적 그림자 mask 장과 해독 pass의 GBuffer E 출력, 장면 LS의 구운 조명 비교를 더했다.

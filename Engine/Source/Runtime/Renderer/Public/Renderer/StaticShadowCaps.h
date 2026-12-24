@@ -15,11 +15,12 @@ namespace rocks::render {
 struct StaticShadowCaps {
     // Forward+ base pass가 라이트맵과 함께 표본한다(프로젝트 셰이더에 정적 조명이 있음).
     bool forward = false;
-    // Deferred는 GBuffer E로 나른다. 색 대상 여섯과 대상마다의 쓰기 mask도 있어야 한다.
+    // Deferred는 GBuffer E로 나르고, 다층 저장은 화소 데이터 배열의 끝 장을 거친다. 두 저장 모두 색
+    // 대상 여섯과 대상마다의 쓰기 mask가 있어야 한다.
     bool deferred = false;
 };
 
-// path로 그리는 view가 mask를 읽는가다. 다층 저장 view는 아직 라이트맵을 읽지 않는다(RS7e5).
+// path로 그리는 view가 mask를 읽는가다.
 constexpr bool ReadsStaticShadows(RenderPath path, const StaticShadowCaps& caps) noexcept {
     return path == RenderPath::ForwardPlus ? caps.forward
                                            : path == RenderPath::Deferred && caps.deferred;

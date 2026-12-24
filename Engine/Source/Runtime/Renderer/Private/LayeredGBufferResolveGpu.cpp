@@ -21,8 +21,6 @@ TraceScopeName LayeredGBufferResolvePassName("Renderer.LayeredGBufferResolve");
 
 // pass 람다가 값으로 잡는 기록이다.
 struct LayeredGBufferResolveRecord {
-    SharedConstantBindings bindings;
-    SharedConstantSlotMap slotMap;
     const ShaderResourceMap* resourceMap = nullptr;
     const LayeredGBufferResolveParameters* parameters = nullptr;
     graphics::Viewport viewport;
@@ -34,7 +32,6 @@ struct LayeredGBufferResolveRecord {
 } // namespace
 
 Result<void> OpenLayeredGBufferResolve(Allocator& allocator, ShaderSet& shaders,
-                                       const SharedConstantSlotTable& slots,
                                        bool clearCoatBottomNormal, bool irisNormal,
                                        LayeredGBufferResolveShaders& out) noexcept {
     if (auto present =
@@ -54,11 +51,12 @@ Result<void> OpenLayeredGBufferResolve(Allocator& allocator, ShaderSet& shaders,
 
     LayeredGBufferResolveShaders opened;
     opened.vertexEntry = vertex.Value();
-    for (uint32 customData = 0; customData < 2; ++customData) {
+    constexpr uint32 VariantPermutations[LayeredGBufferResolveVariants] = {
+        0, LayeredGBufferResolveCustomData, LayeredGBufferResolveStaticShadow};
+    for (uint32 variant = 0; variant < LayeredGBufferResolveVariants; ++variant) {
         const uint32 permutation =
             (clearCoatBottomNormal ? DeferredLightingClearCoatBottomNormal : 0u) |
-            (irisNormal ? DeferredLightingIrisNormal : 0u) |
-            (customData != 0 ? LayeredGBufferResolveCustomData : 0u);
+            (irisNormal ? DeferredLightingIrisNormal : 0u) | VariantPermutations[variant];
         auto pixel = shaders.FindEntry(LayeredGBufferResolvePixelType.hash,
                                        shader::NoVertexInputType, permutation);
         if (!pixel) {
@@ -72,17 +70,14 @@ Result<void> OpenLayeredGBufferResolve(Allocator& allocator, ShaderSet& shaders,
         const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(vertex.Value()),
                                                        shaders.BindingLayout(pixel.Value())};
         const char* reason = nullptr;
-        auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
-        auto resourceMap =
-            slotMap
-                ? ShaderResourceMap::Build(
-                      allocator, shader::ShaderParameterLayoutOf<LayeredGBufferResolveParameters>(),
-                      stages, graphics::PipelineBindingNames{}, &reason)
-                : Result<ShaderResourceMap>::Failure(slotMap.Error());
-        if (!slotMap || !resourceMap) {
-            Log::Error(LogRenderer, "Renderer layered surface resolve binding map failed: {Reason}",
+        auto resourceMap = ShaderResourceMap::Build(
+            allocator, shader::ShaderParameterLayoutOf<LayeredGBufferResolveParameters>(), stages,
+            graphics::PipelineBindingNames{}, &reason);
+        if (!resourceMap) {
+            Log::Error(LogRenderer,
+                       "Renderer layered surface resolve resource map failed: {Reason}",
                        reason != nullptr ? reason : "no reason");
-            return Result<void>::Failure(!slotMap ? slotMap.Error() : resourceMap.Error());
+            return Result<void>::Failure(resourceMap.Error());
         }
 
         auto map = UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(resourceMap.Value()));
@@ -90,9 +85,8 @@ Result<void> OpenLayeredGBufferResolve(Allocator& allocator, ShaderSet& shaders,
             return Result<void>::Failure(map.Error());
         }
 
-        opened.pixelEntries[customData] = pixel.Value();
-        opened.slotMaps[customData] = slotMap.Value();
-        opened.resourceMaps[customData] = Move(map.Value());
+        opened.pixelEntries[variant] = pixel.Value();
+        opened.resourceMaps[variant] = Move(map.Value());
     }
 
     out = Move(opened);
@@ -103,13 +97,13 @@ Result<void> AddLayeredGBufferResolvePass(RenderGraph& graph, PipelineCache& cac
                                           ShaderSet& shaders,
                                           const LayeredGBufferResolveShaders& opened,
                                           const LayeredGBufferResolveInputs& inputs) noexcept {
-    if (!opened.IsOpen() || inputs.bindings == nullptr || inputs.surface.IsNull() ||
-        inputs.topLayer.IsNull() || inputs.gbufferA.IsNull() || inputs.gbufferB.IsNull() ||
-        inputs.gbufferC.IsNull()) {
+    if (!opened.IsOpen() || inputs.surface.IsNull() || inputs.topLayer.IsNull() ||
+        inputs.gbufferA.IsNull() || inputs.gbufferB.IsNull() || inputs.gbufferC.IsNull() ||
+        (inputs.staticShadow && inputs.gbufferD.IsNull())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const uint32 variant = inputs.gbufferD.IsNull() ? 0u : 1u;
+    const uint32 variant = inputs.gbufferD.IsNull() ? 0u : (inputs.staticShadow ? 2u : 1u);
     auto request =
         FullscreenPipelineRequest(shaders, opened.pixelEntries[variant], RendererGBufferAFormat);
     if (!request) {
@@ -118,11 +112,12 @@ Result<void> AddLayeredGBufferResolvePass(RenderGraph& graph, PipelineCache& cac
 
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
-    pipeline.state.colorTargetCount = 3 + variant;
+    constexpr uint32 BaseTargets = 3;
+    pipeline.state.colorTargetCount = BaseTargets + variant;
     pipeline.state.colorFormats[1] = RendererGBufferBFormat;
     pipeline.state.colorFormats[2] = RendererGBufferCFormat;
-    if (variant != 0) {
-        pipeline.state.colorFormats[3] = RendererGBufferDFormat;
+    for (uint32 target = BaseTargets; target < pipeline.state.colorTargetCount; ++target) {
+        pipeline.state.colorFormats[target] = RendererGBufferDFormat;
     }
 
     auto handle = cache.FindOrCreate(pipeline);
@@ -143,19 +138,22 @@ Result<void> AddLayeredGBufferResolvePass(RenderGraph& graph, PipelineCache& cac
     parameters->layeredTopLayer.texture = inputs.topLayer;
     GraphPassAccesses accesses(graph);
     const GraphTexture targets[] = {inputs.gbufferA, inputs.gbufferB, inputs.gbufferC,
-                                    inputs.gbufferD};
-    for (uint32 index = 0; index < 3 + variant; ++index) {
+                                    inputs.gbufferD, inputs.gbufferD};
+    for (uint32 index = 0; index < BaseTargets + variant; ++index) {
         GraphColorTarget target;
         target.texture = targets[index];
         target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+        if (index == BaseTargets + GBufferStaticShadowLayer) {
+            target.slice = GBufferStaticShadowLayer;
+            target.clear = graphics::ClearColor{1.0f, 1.0f, 1.0f, 1.0f};
+        }
+
         accesses.ColorTarget(target);
     }
 
     accesses.Texture(inputs.surface, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.topLayer, graphics::ResourceAccess::SrvGraphics);
     const LayeredGBufferResolveRecord record{
-        *inputs.bindings,
-        opened.slotMaps[variant],
         opened.resourceMaps[variant].Get(),
         parameters,
         graphics::Viewport{static_cast<float>(inputs.viewRectMin.x),
@@ -174,11 +172,10 @@ Result<void> AddLayeredGBufferResolvePass(RenderGraph& graph, PipelineCache& cac
             commands.SetPipeline(record.pipeline);
             commands.SetViewport(record.viewport);
             commands.SetScissor(record.scissor);
-            if (!record.bindings.Apply(commands, record.slotMap) ||
-                !pass.SetParameters(*record.resourceMap, record.parameters)) {
+            if (!pass.SetParameters(*record.resourceMap, record.parameters)) {
                 if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
                     Log::Error(LogRenderer, "Renderer layered surface resolve could not bind its "
-                                            "constants or resources; the view has no surface data");
+                                            "resources; the view has no surface data");
                 }
 
                 return;

@@ -61,6 +61,7 @@
 #include <AssetRuntime/CookedManifest.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Base/InitializerList.h>
 #include <Collision/CollisionSettings.h>
 #include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
@@ -310,12 +311,18 @@ enum class TestMaterial : uint8 {
     PostVelocity,
     PostUserRead,
     PostGreen,
-    // 다층 표면 재질 넷(LayeredSurface 8.1절 LS2g4 — TestContentLayered, 장면 LS만 쓴다): slab
-    // 하나씩 둘, 둘을 가로로 섞은 것, 하나가 다른 하나를 일부 덮은 것이다.
+    // 다층 표면 재질 여덟(LayeredSurface 8.1절 LS2g4 — TestContentLayered, 장면 LS만 쓴다): slab
+    // 하나씩 둘, 둘을 가로로 섞은 것, 하나가 다른 하나를 일부 덮은 것이다. 뒤의
+    // 넷(Renderer 30.7.6절 RS7e5c)은 법선이 반대로 기운 slab 둘과 둘을 섞은 것, 산란 profile이 있는
+    // slab이다.
     LayerA,
     LayerB,
     LayerMix,
     LayerCoat,
+    LayerTiltA,
+    LayerTiltB,
+    LayerTiltMix,
+    LayerProfile,
     // Toon 재질 둘(ToonShading TO5 — TestContentLayered, 장면 TN만 쓴다): 비금속과 금속이다.
     ToonLit,
     ToonMetal,
@@ -461,6 +468,10 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_LayerB",
     "/Game/Materials/M_LayerMix",
     "/Game/Materials/M_LayerCoat",
+    "/Game/Materials/M_LayerTiltA",
+    "/Game/Materials/M_LayerTiltB",
+    "/Game/Materials/M_LayerTiltMix",
+    "/Game/Materials/M_LayerProfile",
     "/Game/Materials/M_ToonLit",
     "/Game/Materials/M_ToonMetal",
     "/Game/Materials/M_SkyDome",
@@ -502,6 +513,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f},    {0.002f, 0.0f, 0.0f},
     {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.1f, 0.4f, 0.9f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
@@ -1636,9 +1648,13 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 116, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 120, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -11240,17 +11256,50 @@ void RunCustomDepthScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 라이트맵 atlas의 texel(LightmapSceneAtlasSize²)로 텍스처를 만들어 예약한 handle에 묶는다.
+bool BindLightmapSceneAtlas(graphics::Device& device, Allocator& allocator,
+                            render::RenderHandleTable& handles, render::RenderHandle handle,
+                            const Array<Color>& texels) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = LightmapSceneAtlasSize;
+    desc.height = LightmapSceneAtlasSize;
+    desc.format = graphics::PixelFormat::RGBA8Unorm;
+    // Color의 메모리 배치는 GPU 포맷 계약이 아니라 채널마다 쓴다.
+    Array<uint8> bytes(allocator);
+    if (!bytes.TryReserve(texels.Size() * 4)) {
+        return false;
+    }
+
+    for (const Color& texel : texels) {
+        const uint8 channels[] = {texel.r, texel.g, texel.b, texel.a};
+        for (const uint8 channel : channels) {
+            (void)bytes.TryPushBack(channel);
+        }
+    }
+
+    auto created = device.CreateTexture(desc, bytes.View());
+    if (!created) {
+        return false;
+    }
+
+    if (!handles.BindTexture(handle, created.Value())) {
+        device.Retire(created.Value());
+        return false;
+    }
+
+    return true;
+}
+
 // 장면 LS(다층 표면 저장 — LayeredSurface 8.1절 LS2g4)를 저장 방식 하나로 그려 벽 머티리얼마다 장면
-// 색을 읽는다. 장치가 다층 저장을 쓰지 못하면(요청과 다른 저장이 나오면) 거짓이다.
+// 색과 GBuffer C를 읽는다. 장치가 다층 저장을 쓰지 못하면(요청과 다른 저장이 나오면) 거짓이다.
 constexpr render::RenderSceneId LayeredSceneId{55, 1, 0};
 
 bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                      render::ShaderSet& projectShaders,
                      const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                     const MaterialMesh& cube, bool layeredStorage,
-                     Array<render::RenderHandle>& removals,
-                     Array<uint8> (&images)[LayeredSceneWallCount]) noexcept {
+                     const MaterialMesh& cube, bool layeredStorage, LayeredSceneLighting lighting,
+                     Array<render::RenderHandle>& removals, LayeredSceneImages& images) noexcept {
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -11274,7 +11323,14 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene LS renderer opens with its material context");
+    // 구운 장면의 라이트맵 텍스처(계수와 정적 그림자)다.
+    constexpr usize LightmapTextureCount = 2;
+    render::RenderHandle textures[LightmapTextureCount];
     const auto close = [&]() noexcept {
+        for (const render::RenderHandle handle : textures) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
         for (const render::RenderHandle handle : closed) {
@@ -11295,11 +11351,37 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         TestMaterial::ClearCoat,   TestMaterial::Cloth,         TestMaterial::TwoSidedFoliage,
         TestMaterial::Eye,         TestMaterial::Hair,          TestMaterial::ProfileSkinDefault};
     const TestMaterial wallMaterials[LayeredSceneWallCount] = {
-        TestMaterial::LitConstant, TestMaterial::LayerA,    TestMaterial::LayerB,
-        TestMaterial::LayerMix,    TestMaterial::LayerCoat, TestMaterial::LayerA};
+        TestMaterial::LitConstant, TestMaterial::LayerA,       TestMaterial::LayerB,
+        TestMaterial::LayerMix,    TestMaterial::LayerCoat,    TestMaterial::LayerTiltA,
+        TestMaterial::LayerTiltB,  TestMaterial::LayerTiltMix, TestMaterial::LayerProfile,
+        TestMaterial::LayerA};
     const TestMaterial decalMaterials[LayeredSceneDecalCount] = {TestMaterial::DecalBaseColor,
                                                                  TestMaterial::DecalNormalRoughness,
                                                                  TestMaterial::DecalEmissive};
+    // 구운 장면의 라이트맵 atlas(계수와 정적 그림자)다. 모든 물체가 같은 자리를 읽는다.
+    const bool baked = lighting == LayeredSceneLighting::Baked;
+    render::RenderLightmapAtlasAdd atlas;
+    bool complete = true;
+    if (baked) {
+        Array<Color> texels[LightmapTextureCount] = {Array<Color>(allocator),
+                                                     Array<Color>(allocator)};
+        complete = FillLightmapSceneTexels(texels[0]) && FillLightmapSceneShadowTexels(texels[1]);
+        for (usize index = 0; complete && index < LightmapTextureCount; ++index) {
+            auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
+            textures[index] = reserved ? reserved.Value() : render::RenderHandle{};
+            complete =
+                !textures[index].IsNull() &&
+                BindLightmapSceneAtlas(device, allocator, handles, textures[index], texels[index]);
+        }
+
+        Check(complete, "scene LS creates its lightmap atlas");
+        atlas.id = render::RenderLightmapAtlasId{SlotHandle{0, 1}};
+        atlas.desc.coefficients = render::RenderTextureRef{textures[0].slot};
+        atlas.desc.staticShadow = render::RenderTextureRef{textures[1].slot};
+        atlas.desc.highQuality = true;
+        renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
+    }
+
     // 상자들 다음이 벽이다.
     constexpr uint32 InstanceCount = LayeredSceneBoxCount + 1;
     const render::RenderInstanceId wallId{SlotHandle{LayeredSceneBoxCount, 1}};
@@ -11317,6 +11399,10 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
         instance.desc.flags = render::RenderInstanceVisible;
         instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[index], 1);
+        if (baked) {
+            instance.desc.staticLighting = LightmapSceneLighting(0);
+            instance.desc.staticLighting.atlas = atlas.id;
+        }
     }
 
     render::RenderDecalAdd decals[LayeredSceneDecalCount];
@@ -11332,7 +11418,7 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
     render::RenderLightAdd lights[LayeredSceneLightCount];
     for (uint32 index = 0; index < LayeredSceneLightCount; ++index) {
         lightIds[index] = render::RenderLightId{SlotHandle{index, 1}};
-        lights[index] = {lightIds[index], LayeredSceneLight(index)};
+        lights[index] = {lightIds[index], LayeredSceneLight(index, lighting)};
     }
 
     const render::RenderSkyLightDesc sky = SceneESkyLight();
@@ -11345,7 +11431,6 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         return false;
     }
 
-    bool complete = true;
     for (uint32 step = 0; complete && step < LayeredSceneFrames; ++step) {
         const uint64 frame = FirstFrame + step;
         const bool read = step >= LayeredSceneWarmFrames;
@@ -11363,6 +11448,8 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
             packet.changes.toonProfileAdds = content.toonProfileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, InstanceCount);
+            packet.changes.lightmapAtlasAdds =
+                Span<const render::RenderLightmapAtlasAdd>(&atlas, baked ? 1u : 0u);
             packet.changes.lightAdds = lights;
             packet.changes.decalAdds = decals;
             packet.changes.skyLightChanged = true;
@@ -11383,6 +11470,7 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
         render::RenderHandle exported;
+        render::RenderHandle exportedGBufferC;
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -11406,9 +11494,15 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
 
             if (ok && read) {
                 auto handle = graph.ExportTexture(outputs[0].sceneColor);
-                ok = handle.IsOk();
+                auto gbufferC = graph.ExportTexture(outputs[0].gbufferC);
+                ok = handle.IsOk() && gbufferC.IsOk();
                 exported = handle ? handle.Value() : render::RenderHandle{};
-                Check(ok, "scene LS scene color exports");
+                exportedGBufferC = gbufferC ? gbufferC.Value() : render::RenderHandle{};
+                Check(ok, "scene LS scene color and GBuffer C export");
+                images.preExposure = renderer.Views()[0].constants.preExposure;
+                if (wall == 0) {
+                    images.readsStaticShadows = renderer.Views()[0].readsStaticShadows;
+                }
             }
 
             auto executed =
@@ -11424,13 +11518,19 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
 
         Check(device.WaitIdle().IsOk(), "the device finishes the scene LS frame");
         if (ok && read) {
-            const usize bytes =
-                static_cast<usize>(LayeredSceneSize.x) * static_cast<usize>(LayeredSceneSize.y) * 8;
-            Check(ReadExported(device, handles, exported, bytes, images[wall]),
-                  "scene LS scene color reads back");
+            const usize pixels =
+                static_cast<usize>(LayeredSceneSize.x) * static_cast<usize>(LayeredSceneSize.y);
+            Array<uint8> color(allocator);
+            Array<uint8> gbufferC(allocator);
+            ok = ReadExported(device, handles, exported, pixels * 8, color) &&
+                 ReadExported(device, handles, exportedGBufferC, pixels * 4, gbufferC) &&
+                 images.sceneColor.TryPushBack(Move(color)).IsOk() &&
+                 images.gbufferC.TryPushBack(Move(gbufferC)).IsOk();
+            Check(ok, "scene LS scene color and GBuffer C read back");
         }
 
         RetireHandle(device, handles, exported, removals);
+        RetireHandle(device, handles, exportedGBufferC, removals);
         for (const render::RenderHandle handle : frameRetired) {
             RetireHandle(device, handles, handle, removals);
         }
@@ -11449,29 +11549,25 @@ void CheckLayeredStorages(graphics::Device& device, Allocator& allocator,
                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
                           const MaterialMesh& cube,
                           Array<render::RenderHandle>& removals) noexcept {
-    static_assert(LayeredSceneWallCount == 6,
-                  "CheckLayeredStorages initializes one image per wall material");
-    Array<uint8> gbuffer[LayeredSceneWallCount] = {
-        Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
-        Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)};
-    Array<uint8> layered[LayeredSceneWallCount] = {
-        Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
-        Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)};
     const bool layeredSupported =
         render::SelectDeferredStorage(projectShaders.Library().Facts().renderPaths,
                                       device.Caps().features.pixelStores,
                                       true) == render::DeferredStorage::LayeredSurface;
-    const bool gbufferDrawn =
-        RunLayeredScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
-                        cube, false, removals, gbuffer);
     if (!layeredSupported) {
         printf("    scene LS: this device has no layered surface storage\n");
         return;
     }
 
-    if (gbufferDrawn && RunLayeredScene(device, allocator, handles, engineShaders, projectShaders,
-                                        slots, content, cube, true, removals, layered)) {
-        CheckLayeredScene(gbuffer, layered, &Check);
+    for (const LayeredSceneLighting lighting :
+         {LayeredSceneLighting::Dynamic, LayeredSceneLighting::Baked}) {
+        LayeredSceneImages gbuffer(allocator);
+        LayeredSceneImages layered(allocator);
+        if (RunLayeredScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                            content, cube, false, lighting, removals, gbuffer) &&
+            RunLayeredScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                            content, cube, true, lighting, removals, layered)) {
+            CheckLayeredScene(gbuffer, layered, lighting, &Check);
+        }
     }
 }
 
@@ -13011,40 +13107,6 @@ void RunSpecifiedCaptureScene(graphics::Device& device, Allocator& allocator,
     }
 }
 
-// 라이트맵 atlas의 texel(LightmapSceneAtlasSize²)로 텍스처를 만들어 예약한 handle에 묶는다.
-bool BindLightmapSceneAtlas(graphics::Device& device, Allocator& allocator,
-                            render::RenderHandleTable& handles, render::RenderHandle handle,
-                            const Array<Color>& texels) noexcept {
-    graphics::TextureDesc desc;
-    desc.width = LightmapSceneAtlasSize;
-    desc.height = LightmapSceneAtlasSize;
-    desc.format = graphics::PixelFormat::RGBA8Unorm;
-    // Color의 메모리 배치는 GPU 포맷 계약이 아니라 채널마다 쓴다.
-    Array<uint8> bytes(allocator);
-    if (!bytes.TryReserve(texels.Size() * 4)) {
-        return false;
-    }
-
-    for (const Color& texel : texels) {
-        const uint8 channels[] = {texel.r, texel.g, texel.b, texel.a};
-        for (const uint8 channel : channels) {
-            (void)bytes.TryPushBack(channel);
-        }
-    }
-
-    auto created = device.CreateTexture(desc, bytes.View());
-    if (!created) {
-        return false;
-    }
-
-    if (!handles.BindTexture(handle, created.Value())) {
-        device.Retire(created.Value());
-        return false;
-    }
-
-    return true;
-}
-
 // 장면 LM(구운 라이트맵 — 30.6.5절 RS7e1, MaterialSceneLightmap.h)을 그리고 대조한다.
 constexpr render::RenderSceneId LightmapSceneId{67, 1, 0};
 
@@ -13052,7 +13114,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
                       render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                       render::ShaderSet& projectShaders,
                       const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                      const MaterialMesh& cube, render::RenderPath path,
+                      const MaterialMesh& cube, render::RenderPath path, bool layeredStorage,
                       Array<render::RenderHandle>& removals) noexcept {
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
@@ -13071,6 +13133,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
+    gpuDesc.layeredSurfaceStorage = layeredStorage;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     bool complete = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                     gpu.InstallMaterialContext(handles).IsOk();
@@ -13228,6 +13291,9 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
                      .IsOk() &&
                  outputs.Size() == 1;
             Check(ok, "scene LM applies, uploads and adds the scene passes");
+            Check(!ok || !layeredStorage ||
+                      outputs[0].deferredStorage == render::DeferredStorage::LayeredSurface,
+                  "scene LM draws with the requested surface storage");
             readsMasks = ok && renderer.Views()[0].readsStaticShadows;
             if (ok) {
                 const uint32 flags = renderer.Views()[0].constants.viewFlags;
@@ -13272,13 +13338,15 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     }
 
     if (complete) {
-        printf("    scene LM %s\n", path == render::RenderPath::Deferred ? "Deferred" : "Forward+");
+        printf("    scene LM %s\n", layeredStorage ? "Deferred, layered storage"
+                                    : path == render::RenderPath::Deferred ? "Deferred"
+                                                                           : "Forward+");
         // D3D11·GLES 형식의 Forward+는 텍스처 자리가 없어 하늘 가림을 읽지 않는다(30.6.12절).
         const graphics::Backend backend = device.Info().backend;
         const bool readsSkyOcclusion =
             path == render::RenderPath::Deferred ||
             (backend != graphics::Backend::D3D11 && backend != graphics::Backend::OpenGL);
-        CheckLightmapScene(images, path == render::RenderPath::Deferred, readsMasks,
+        CheckLightmapScene(images, path == render::RenderPath::Deferred, layeredStorage, readsMasks,
                            readsSkyOcclusion, &Check);
     }
 
@@ -13304,8 +13372,8 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
                             render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                             render::ShaderSet& projectShaders,
                             const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                            const MaterialMesh& cube, render::RenderPath path, const Vec3d& origin,
-                            Array<render::RenderHandle>& removals) noexcept {
+                            const MaterialMesh& cube, render::RenderPath path, bool layeredStorage,
+                            const Vec3d& origin, Array<render::RenderHandle>& removals) noexcept {
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -13322,6 +13390,7 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
+    gpuDesc.layeredSurfaceStorage = layeredStorage;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     bool complete = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                     gpu.InstallMaterialContext(handles).IsOk();
@@ -13471,6 +13540,9 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
                      .IsOk() &&
                  outputs.Size() == 1;
             Check(ok, "scene VL applies, uploads and adds the scene passes");
+            Check(!ok || !layeredStorage ||
+                      outputs[0].deferredStorage == render::DeferredStorage::LayeredSurface,
+                  "scene VL draws with the requested surface storage");
             if (sceneFrame == VolumeLightmapSceneFrame::SunMasked) {
                 readsMasks = ok && renderer.Views()[0].readsStaticShadows;
             } else if (ok && sceneFrame == VolumeLightmapSceneFrame::Fog) {
@@ -13523,7 +13595,7 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
         printf("    scene VL %s at (%.0f, %.0f, %.0f)\n",
                path == render::RenderPath::Deferred ? "Deferred" : "Forward+", origin.x, origin.y,
                origin.z);
-        CheckVolumeLightmapScene(images, base, part, origin, readsMasks, &Check);
+        CheckVolumeLightmapScene(images, base, part, origin, layeredStorage, readsMasks, &Check);
         CheckVolumeLightmapSceneFog(images, base, fogVolume, origin, readsMasks, &Check);
     }
 
@@ -28033,7 +28105,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     RunLightmapScene(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube,
-                                     lightmapPath, removals);
+                                     lightmapPath, false, removals);
                 }
 
                 // 장면 VL(볼륨 라이트맵 — 30.6.10절 RS7e4c): 같은 두 렌더 경로를 원점과 먼 자리에서
@@ -28044,7 +28116,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         RunVolumeLightmapScene(device, allocator, handles, *resources.Shaders(),
                                                *resources.ProjectShaders(),
                                                cooked.Host().SharedConstantSlots(), content, cube,
-                                               volumePath, volumeOrigin, removals);
+                                               volumePath, false, volumeOrigin, removals);
                     }
                 }
 
@@ -28590,6 +28662,22 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckLayeredStorages(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube, removals);
+                // 장면 LM과 VL을 다층 저장으로 그린다(Renderer 30.7.6절 RS7e5c). 셰이딩 모델
+                // 머티리얼의 구운 조명이 GBuffer 저장과 같은 CPU 기준에 맞아야 한다.
+                if (render::SelectDeferredStorage(
+                        resources.ProjectShaders()->Library().Facts().renderPaths,
+                        device.Caps().features.pixelStores,
+                        true) == render::DeferredStorage::LayeredSurface) {
+                    RunLightmapScene(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube,
+                                     render::RenderPath::Deferred, true, removals);
+                    RunVolumeLightmapScene(
+                        device, allocator, handles, *resources.Shaders(),
+                        *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content,
+                        cube, render::RenderPath::Deferred, true, Vec3d(0.0, 0.0, 0.0), removals);
+                }
+
                 // 장면 TN(Toon — ToonShading TO5)이다.
                 CheckToonScenes(device, allocator, handles, *resources.Shaders(),
                                 *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),

@@ -486,9 +486,11 @@ constexpr shader::ShaderTypeDesc GBufferPixelDesc = MakeStaticLightingPass(
 constexpr shader::ShaderTypeDesc MakeLayeredGBufferPass(shader::ShaderTypeName name,
                                                         StringView entry, uint32 stage,
                                                         uint32 requiredFeatures) noexcept {
-    shader::ShaderTypeDesc desc = MakeMaterialPass(name, LayeredGBufferSource, entry, stage,
-                                                   &MaterialPassShouldCompile<&OpaquePassNeeded>,
-                                                   shader::ShaderRenderPathDeferredLayered);
+    shader::ShaderTypeDesc desc = MakeStaticLightingPass(
+        name, LayeredGBufferSource, entry, stage,
+        &StaticLightingPassShouldCompile<&MaterialPassShouldCompile<&OpaquePassNeeded>,
+                                         &OpaquePassNeeded>,
+        shader::ShaderRenderPathDeferredLayered);
     desc.requiredFeatures = requiredFeatures;
     return desc;
 }
@@ -2357,13 +2359,14 @@ constexpr shader::ShaderTypeDesc StaticAmbientOcclusionPixelDesc =
 
 // 다층 표면 화소 데이터 해독 PS(LayeredSurface 8.7절 — DeferredLayered만)다.
 constexpr shader::ShaderParameterLayout LayeredGBufferResolveLayouts[] = {
-    shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<LayeredGBufferResolveParameters>()};
 
+constexpr StringView LayeredGBufferResolveTargetNames[] = {"Base", "CustomData", "StaticShadow"};
 constexpr shader::ShaderPermutationDimension LayeredGBufferResolveDimensions[] = {
     shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL"),
     shader::ShaderPermutationDimension::Bool("IRIS_NORMAL"),
-    shader::ShaderPermutationDimension::Bool("LAYERED_RESOLVE_CUSTOM_DATA")};
+    shader::ShaderPermutationDimension::Enum("LAYERED_RESOLVE_TARGETS",
+                                             LayeredGBufferResolveTargetNames)};
 
 constexpr shader::ShaderTypeDesc MakeLayeredGBufferResolvePixel() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
@@ -3652,6 +3655,8 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         presentStaticLighting(GBufferPixelDesc, gbuffer) &&
         present(LayeredGBufferVertexDesc, !translucent && !water) &&
         present(LayeredGBufferPixelDesc, !translucent && !water) &&
+        presentStaticLighting(LayeredGBufferVertexDesc, !translucent && !water) &&
+        presentStaticLighting(LayeredGBufferPixelDesc, !translucent && !water) &&
         present(TranslucentVertexDesc, translucent) && present(TranslucentPixelDesc, translucent) &&
         presentStaticLighting(TranslucentVertexDesc, translucentBaked) &&
         presentStaticLighting(TranslucentPixelDesc, translucentBaked) &&

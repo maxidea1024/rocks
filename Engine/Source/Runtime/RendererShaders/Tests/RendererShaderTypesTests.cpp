@@ -369,11 +369,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(layeredResolve->renderPaths == shader::ShaderRenderPathDeferredLayered);
     CHECK(layeredResolve->requiredFeatures == shader::ShaderFeatureAdaptiveSurface);
     CHECK(layeredResolve->stage == shader::ShaderStagePixel && layeredResolve->flags == 0);
-    CHECK(layeredResolve->parameterLayouts.Size() == 2);
+    CHECK(layeredResolve->parameterLayouts.Size() == 1);
     REQUIRE(layeredResolve->permutation.dimensions.Size() == 3);
     CHECK(layeredResolve->permutation.dimensions[2].defineName ==
-          StringView("LAYERED_RESOLVE_CUSTOM_DATA"));
+          StringView("LAYERED_RESOLVE_TARGETS"));
     CHECK(render::LayeredGBufferResolveCustomData == 4);
+    CHECK(render::LayeredGBufferResolveStaticShadow == 8);
     // 여러 겹 화소의 조명 PS 둘(8.7절)은 GBuffer 조명과 자원·퍼뮤테이션이 같다.
     for (const StringView name :
          {StringView("LayeredClosureLightingPixel"), StringView("LayeredClosureReflectionPixel")}) {
@@ -606,13 +607,13 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // illuminance 계 stamp PS(51.4.5절 PP1e4 — GBuffer D 판은 색 대상 다섯이라 GLES에서
         // 빠진다)다.
         usize illuminanceMeterStampCombinations;
-        // 다층 표면(LayeredSurface 8.7절)의 해독 PS 여덟과 조명 PS 넷 둘이다. adaptiveSurface가
+        // 다층 표면(LayeredSurface 8.7절)의 해독 PS 열둘과 조명 PS 넷 둘이다. adaptiveSurface가
         // 있는 형식에만 있다.
         usize layeredSurfaceCombinations;
         // reflection capture 밝기 CS(30.6.8절 RS7e3)와 볼륨 라이트맵 올리기·옮기기·색인
         // CS(30.6.10절 RS7e4)다. GLES는 올리기와 옮기기가 퍼뮤테이션 하나씩이다.
         usize bakedLightingCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 13, 2, 16, 6}, {"GLES31_PC", 1, 0, 8, 6, 1, 0, 4}};
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 13, 2, 20, 6}, {"GLES31_PC", 1, 0, 8, 6, 1, 0, 4}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
@@ -1073,8 +1074,8 @@ TEST(RendererShaders_StaticLightingPolicyFilter) {
     const Array<uint8> maskedBytes = TraitsBytes(masked);
     const Array<uint8> unlitBytes = TraitsBytes(unlit);
     const Array<uint8> translucentBytes = TraitsBytes(translucent);
-    for (const char* name :
-         {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel"}) {
+    for (const char* name : {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex",
+                             "GBufferPixel", "LayeredGBufferVertex", "LayeredGBufferPixel"}) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
         REQUIRE(type->permutation.dimensions.Size() == 1);

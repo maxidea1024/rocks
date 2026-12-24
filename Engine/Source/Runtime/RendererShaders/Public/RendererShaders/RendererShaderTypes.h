@@ -601,10 +601,11 @@ ROCKS_SHADER_TYPE_NAME(TranslucentShadowDepthPixelType, "TranslucentShadowDepthP
 // 다층 표면 화소 데이터 해독 PS다(LayeredSurface 8.7절, 원문
 // /Engine/Private/Layered/LayeredGBufferResolve.rsf — 렌더 경로 DeferredLayered만,
 // FullscreenTriangleVertex와 짝, 파라미터 LayeredGBufferResolve). 색 타깃은 GBuffer A·B·C이고
-// 퍼뮤테이션 LAYERED_RESOLVE_CUSTOM_DATA면 D까지다. 퍼뮤테이션 id는
-// DeferredLightingClearCoatBottomNormal·DeferredLightingIrisNormal과 아래 비트를 OR한다.
+// 퍼뮤테이션 LAYERED_RESOLVE_TARGETS가 1이면 D까지, 2면 정적 그림자 채널 넷인 E까지다. 퍼뮤테이션
+// id는 DeferredLightingClearCoatBottomNormal·DeferredLightingIrisNormal과 아래 값 하나를 OR한다.
 ROCKS_SHADER_TYPE_NAME(LayeredGBufferResolvePixelType, "LayeredGBufferResolvePixel");
 inline constexpr uint32 LayeredGBufferResolveCustomData = 4;
+inline constexpr uint32 LayeredGBufferResolveStaticShadow = 8;
 // 여러 겹 화소의 조명 PS 둘이다(LayeredSurface 8.7절, 원문
 // /Engine/Private/Layered/LayeredClosureLighting.rsf — 렌더 경로 DeferredLayered만). 화소
 // 데이터에서 closure마다 직접광, sky light·반사를 평가한다. 파라미터·퍼뮤테이션은

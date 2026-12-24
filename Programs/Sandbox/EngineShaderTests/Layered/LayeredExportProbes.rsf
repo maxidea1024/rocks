@@ -92,15 +92,16 @@ void LayeredExportProbe(uint3 thread : SV_DispatchThreadID) {
     frame.mirror = false;
     frame.flags = 0u;
     frame.noise = 0.5;
-    const LayeredClosurePixel layered =
-        LayeredPixelFromClosures(ExportedClosures(testCase, Probe.parameters.x), frame);
+    const LayeredPlacedClosures placed =
+        PlaceLayeredClosures(ExportedClosures(testCase, Probe.parameters.x), frame);
+    const LayeredPixelData data = PackLayeredClosures(placed, frame, placed.ambientOcclusion);
     [unroll]
     for (uint slot = 0u; slot < ROCKS_LAYERED_SURFACE_WORDS; ++slot) {
-        ProbeWords[slot] = layered.data.words.values[slot];
+        ProbeWords[slot] = data.words.values[slot];
     }
 
     const uint first = testCase * ExportRecords;
-    const LayeredTopLayer topLayer = UnpackLayeredTopLayer(layered.data.topLayer);
+    const LayeredTopLayer topLayer = UnpackLayeredTopLayer(data.topLayer);
     const bool hasTop = topLayer.kind == LayeredTopSurface;
     LayeredReader reader = BeginLayeredReader(uint2(0u, 0u));
     const LayeredPixel surface = ReadLayeredHeader(reader);
@@ -122,11 +123,11 @@ void LayeredExportProbe(uint3 thread : SV_DispatchThreadID) {
     }
 
     // 빈 화소는 단어를 쓰지 않고 머리 0만 읽는다.
-    const bool sameWords = reader.next == max(layered.data.words.count, 1u);
+    const bool sameWords = reader.next == max(data.words.count, 1u);
     ProbeRecords[first] =
         asuint(float4(float(surface.header.kind), float(surface.header.closureCount), sameWords ? 1.0 : 0.0,
                       (surface.header.flags & LayeredFlagSubsurface) != 0u ? 1.0 : 0.0));
-    ProbeRecords[first + 1u] = asuint(float4(layered.emissive, hasTop ? topLayer.roughness : 0.0));
+    ProbeRecords[first + 1u] = asuint(float4(placed.emissive, hasTop ? topLayer.roughness : 0.0));
     ProbeRecords[first + 2u] =
-        asuint(float4(hasTop ? topLayer.normal : float3(0.0, 0.0, 0.0), surface.header.ambientOcclusion));
+        asuint(float4(hasTop ? topLayer.normal : float3(0.0, 0.0, 0.0), surface.header.occlusionCode));
 }

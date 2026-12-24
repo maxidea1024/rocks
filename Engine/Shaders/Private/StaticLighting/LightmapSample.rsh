@@ -34,23 +34,45 @@ struct StaticLightingSource {
     float2 uv;
 };
 
-// 인스턴스의 라이트맵을 atlas 좌표 uv에서 읽어 worldNormal 쪽과 반대쪽의 조도 ÷ π로 푼다.
-LightmapLighting SampleStaticIrradiance(StaticLightingSource source, float3 worldNormal) {
+// 라이트맵 텍스처에서 읽은 값이다. 법선과 관계없으므로 화소마다 한 번만 읽고, 법선이 여럿인 표면은 이 값을 법선마다 푼다.
+struct StaticLightingSample {
+    LightmapCoefficients coefficients;
+    bool highQuality;
+    // 하늘 가림을 적용하는가와 그 값(rgb bent normal, a 가림)이다.
+    bool hasSkyOcclusion;
+    float4 skyOcclusion;
+};
+
+// 표본은 화소 미분을 쓰므로 분기 밖에서 부른다.
+StaticLightingSample SampleStaticLighting(StaticLightingSource source) {
     const GpuSceneLightmap lightmap = LoadGpuSceneLightmap(source.instanceIndex);
     const float2 colorUv = source.uv * float2(1.0, LightmapCoefficientHeight);
-    LightmapCoefficients coefficients;
-    coefficients.color = StaticLightingCoefficients.Sample(StaticLightingCoefficientsSampler, colorUv);
-    coefficients.direction = StaticLightingCoefficients.Sample(StaticLightingCoefficientsSampler,
-                                                               colorUv + float2(0.0, LightmapCoefficientHeight));
-    coefficients.scale[0] = lightmap.scale[0];
-    coefficients.scale[1] = lightmap.scale[1];
-    coefficients.add[0] = lightmap.add[0];
-    coefficients.add[1] = lightmap.add[1];
+    StaticLightingSample fetched;
+    fetched.coefficients.color = StaticLightingCoefficients.Sample(StaticLightingCoefficientsSampler, colorUv);
+    fetched.coefficients.direction = StaticLightingCoefficients.Sample(
+        StaticLightingCoefficientsSampler, colorUv + float2(0.0, LightmapCoefficientHeight));
+    fetched.coefficients.scale[0] = lightmap.scale[0];
+    fetched.coefficients.scale[1] = lightmap.scale[1];
+    fetched.coefficients.add[0] = lightmap.add[0];
+    fetched.coefficients.add[1] = lightmap.add[1];
+    fetched.highQuality = lightmap.highQuality;
+    fetched.hasSkyOcclusion = false;
+    fetched.skyOcclusion = float4(0.0, 0.0, 0.0, 1.0);
+#if LIGHTMAP_READS_SKY_OCCLUSION
+    fetched.skyOcclusion =
+        DecodeSkyOcclusionTexel(StaticLightingSkyOcclusion.Sample(StaticLightingSkyOcclusionSampler, source.uv));
+    fetched.hasSkyOcclusion = SkyLightingAppliesOcclusion() && lightmap.hasSkyOcclusion;
+#endif
+    return fetched;
+}
+
+// worldNormal 쪽과 반대쪽이 받는 구운 조도 ÷ π다.
+LightmapLighting StaticIrradiance(StaticLightingSample fetched, float3 worldNormal) {
     LightmapLighting lighting;
-    if (lightmap.highQuality) {
-        lighting = DecodeLightmapHighQuality(coefficients, worldNormal);
+    if (fetched.highQuality) {
+        lighting = DecodeLightmapHighQuality(fetched.coefficients, worldNormal);
     } else {
-        lighting = DecodeLightmapLowQuality(coefficients, worldNormal);
+        lighting = DecodeLightmapLowQuality(fetched.coefficients, worldNormal);
     }
 
     return lighting;
@@ -65,23 +87,13 @@ float4 SampleStaticShadows(StaticLightingSource source) {
 }
 
 // 라이트맵 화소가 받는 Stationary sky light의 조도 ÷ π다. LQ 라이트맵은 하늘을 이미 담아 0이다.
-LightmapLighting SampleStaticSkyLight(StaticLightingSource source, float3 worldNormal) {
-    float3 bentNormal = worldNormal;
-    float visibility = 1.0;
-#if LIGHTMAP_READS_SKY_OCCLUSION
-    // 표본은 화소 미분을 쓰므로 분기 밖에서 읽는다.
-    const float4 occlusion =
-        DecodeSkyOcclusionTexel(StaticLightingSkyOcclusion.Sample(StaticLightingSkyOcclusionSampler, source.uv));
-    if (SkyLightingAppliesOcclusion() && LoadGpuSceneLightmap(source.instanceIndex).hasSkyOcclusion) {
-        bentNormal = occlusion.xyz;
-        visibility = occlusion.w;
-    }
-#endif
-
+LightmapLighting StaticSkyLight(StaticLightingSample fetched, float3 worldNormal) {
     LightmapLighting lighting;
     lighting.diffuse = float3(0.0, 0.0, 0.0);
     lighting.subsurface = float3(0.0, 0.0, 0.0);
     if (SkyLightingOccludedInLightmap()) {
+        const float3 bentNormal = fetched.hasSkyOcclusion ? fetched.skyOcclusion.xyz : worldNormal;
+        const float visibility = fetched.hasSkyOcclusion ? fetched.skyOcclusion.w : 1.0;
         lighting = OccludedSkyLight(worldNormal, bentNormal, visibility);
     }
 

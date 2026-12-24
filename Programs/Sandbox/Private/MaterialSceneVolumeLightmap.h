@@ -155,11 +155,12 @@ rocks::Vec3d VolumeLightmapSceneSkyIrradiance() noexcept;
 double VolumeLightmapSceneSkyBrightness() noexcept;
 
 // frames는 프레임마다의 장면 색(RGBA16F, SpecifiedCaptureSceneSize)이다. readsMasks는 그 view가
-// 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows).
+// 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). layered는 다층 저장으로 그렸는가다.
+// base color를 두 번 양자화해 GBuffer에서 되돌린 색이 덜 정확하다.
 void CheckVolumeLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& frames,
                               const VolumeLightmapSceneVolume& base,
                               const VolumeLightmapSceneVolume& part, const rocks::Vec3d& origin,
-                              bool readsMasks, DecalCheck check) noexcept;
+                              bool layered, bool readsMasks, DecalCheck check) noexcept;
 
 // 안개 프레임의 화소를 CPU 열 적분과 대조한다. volume은 안개 프레임 view의 격자다.
 void CheckVolumeLightmapSceneFog(const rocks::Array<rocks::Array<rocks::uint8>>& frames,

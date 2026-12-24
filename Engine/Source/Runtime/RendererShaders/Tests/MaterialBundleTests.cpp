@@ -104,6 +104,8 @@ struct BundleSet {
                                       type.hash == render::ForwardOpaquePixelType.hash ||
                                       type.hash == render::GBufferVertexType.hash ||
                                       type.hash == render::GBufferPixelType.hash ||
+                                      type.hash == render::LayeredGBufferVertexType.hash ||
+                                      type.hash == render::LayeredGBufferPixelType.hash ||
                                       type.hash == render::TranslucentVertexType.hash ||
                                       type.hash == render::TranslucentPixelType.hash ||
                                       type.hash == render::TranslucentVolumeVertexType.hash ||
@@ -421,6 +423,19 @@ TEST(RendererShaders_MaterialBundleLayeredRenderPath) {
     BundleSet broken(vertexOnly, shader::ShaderRenderPathDeferredLayered, EightTargets, Features);
     REQUIRE(broken.ready);
     CHECK(Judge(broken, UnlitTraits()) == render::MaterialBundleState::Incomplete);
+
+    // 정적 조명을 쿠킹하면 이 pass의 두 정책 퍼뮤테이션도 있어야 한다(Renderer 30.7.6절).
+    for (const BundleLighting lighting :
+         {BundleLighting::MissingPolicies, BundleLighting::LightmapOnly, BundleLighting::VolumeOnly,
+          BundleLighting::All}) {
+        BundleSet baked(layered, shader::ShaderRenderPathDeferredLayered, EightTargets, Features,
+                        lighting);
+        REQUIRE(baked.ready);
+        CHECK(Judge(baked, subsurface) == (lighting == BundleLighting::All
+                                               ? render::MaterialBundleState::Complete
+                                               : render::MaterialBundleState::Incomplete));
+        CHECK(Judge(baked, UnlitTraits()) == render::MaterialBundleState::Complete);
+    }
 
     // 두 저장 방식을 함께 쿠킹하면 넷 모두다.
     BundleSet both(layered, shader::DeferredShaderRenderPaths, EightTargets, Features);

@@ -2063,17 +2063,18 @@ private:
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), baseBaked(allocator), gbufferBaked(allocator),
-              layeredGBuffer(allocator), depth(allocator), velocity(allocator), shadow(allocator),
-              wireframe(allocator), hitProxy(allocator), editorSelection(allocator),
-              voxel(allocator), translucent(allocator), translucentBaked(allocator),
-              translucentVolume(allocator), translucentVolumeBaked(allocator),
-              translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
-              distortion(allocator), water(allocator), waterGBuffer(allocator),
-              waterBaked(allocator), waterGBufferBaked(allocator), decalGBuffer(allocator),
-              decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
-              lightFunction(allocator), postMaterial(allocator), volumetricFogVoxelize(allocator),
-              volumetricCloud(allocator), volumetricCloudCompute(allocator),
-              volumetricCloudMinMaxCompute(allocator), volumetricCloudComputeLocalLights(allocator),
+              layeredGBuffer(allocator), layeredGBufferBaked(allocator), depth(allocator),
+              velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
+              editorSelection(allocator), voxel(allocator), translucent(allocator),
+              translucentBaked(allocator), translucentVolume(allocator),
+              translucentVolumeBaked(allocator), translucencyVolumeMark(allocator),
+              translucentShadowDepth(allocator), distortion(allocator), water(allocator),
+              waterGBuffer(allocator), waterBaked(allocator), waterGBufferBaked(allocator),
+              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
+              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
+              volumetricFogVoxelize(allocator), volumetricCloud(allocator),
+              volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
+              volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
@@ -2104,6 +2105,7 @@ private:
         // 다층 저장 base pass다(LayeredSurface 8.6절 — 경로 DeferredLayered를 쿠킹했고 장치가 PS
         // 저장 이미지를 쓸 때만).
         MaterialPassShaders layeredGBuffer;
+        StaticLightingPassShaders layeredGBufferBaked;
         // 다층 저장 base pass가 prepass 깊이 사본과 직접 비교하는가다(저장 이미지에 쓰는 PDO
         // 머티리얼 — 깊이 시험을 앞당길 수 없다).
         bool layeredDepthCompare = false;
@@ -2598,9 +2600,10 @@ private:
     // 쓰는 것이 있다)다. 머티리얼을 준비하므로 recordMaterialDraws 전에 부른다.
     bool ViewNeedsGBufferD(graphics::Device& device, Span<const InstanceBatch> batches) noexcept;
     // view의 base pass에 GBuffer E가 필요한가(라이트맵이나 볼륨 정책으로 그릴 묶음이 있다)다.
-    // hasVolumeLightmap은 장면의 볼륨 라이트맵이 켜져 있는가다.
+    // hasVolumeLightmap은 장면의 볼륨 라이트맵이 켜져 있는가, layered는 다층 저장 view인가다. 다층
+    // 저장 view면 화소 데이터 배열에도 정적 그림자 장이 있다.
     bool ViewNeedsGBufferE(graphics::Device& device, Span<const InstanceBatch> batches,
-                           bool hasVolumeLightmap) noexcept;
+                           bool hasVolumeLightmap, bool layered) noexcept;
     // view의 다층 저장 base pass에 prepass 깊이 사본이 필요한가다(LayeredSurface 8.6절).
     bool LayeredStorageNeedsDepthCopy(graphics::Device& device,
                                       Span<const InstanceBatch> batches) noexcept;

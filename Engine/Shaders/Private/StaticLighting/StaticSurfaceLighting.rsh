@@ -2,8 +2,9 @@
 // GetPrecomputedIndirectLightingAndSkyLight·1326–1376). 라이트맵과 볼륨 정책이 같은 표면 식을 쓰고, 조도를 얻는 방법만
 // 다르다. STATIC_LIGHTING_POLICY가 "없음"이 아닌 base pass PS만 include한다.
 //
-// 정책의 표본 파일은 StaticLightingSource와 세 함수를 정의한다: SampleStaticIrradiance(구운 간접광), SampleStaticSkyLight
-// (Stationary sky light), SampleStaticShadows(정적 그림자 채널 넷). include하는 쪽이 SKY_LIGHTING_IRRADIANCE
+// 정책의 표본 파일은 StaticLightingSource와 네 함수를 정의한다: SampleStaticLighting(텍스처를 한 번 읽는다),
+// StaticIrradiance(그 표본의 구운 간접광), StaticSkyLight(Stationary sky light), SampleStaticShadows(정적 그림자 채널
+// 넷). include하는 쪽이 SKY_LIGHTING_IRRADIANCE
 // (Lighting/SkyLightingSh.rsh)를 먼저 정의한다. 라이트맵 정책에서 LIGHTMAP_READS_SKY_OCCLUSION을 0으로 두면 하늘 가림
 // 텍스처를 묶지 않고 가림 없이 더한다.
 //
@@ -37,8 +38,17 @@ struct StaticSurfaceLighting {
     float irradiance;
 };
 
-// 구운 조명이 주는 빛이다. 구운 값에만 간접광 배율을 곱하고, 그 뒤에 sky 확산을 더한다(UE
-// GetPrecomputedIndirectLightingAndSkyLight). shading의 색은 pass가 고른 값 그대로 쓴다: 산란 view의
+// direction 쪽과 반대쪽 면이 받는 조도 ÷ π다. 구운 값에만 간접광 배율을 곱하고, 그 뒤에 실행 중의 하늘빛을 더한다(UE
+// GetPrecomputedIndirectLightingAndSkyLight).
+LightmapLighting StaticIncomingLighting(StaticLightingSample fetched, float3 direction) {
+    LightmapLighting lighting = StaticIrradiance(fetched, direction);
+    const LightmapLighting sky = StaticSkyLight(fetched, direction);
+    lighting.diffuse = lighting.diffuse * precomputedIndirectLightingColorScale.rgb + sky.diffuse;
+    lighting.subsurface = lighting.subsurface * precomputedIndirectLightingColorScale.rgb + sky.subsurface;
+    return lighting;
+}
+
+// 구운 조명이 주는 빛이다. shading의 색은 pass가 고른 값 그대로 쓴다: 산란 view의
 // SubsurfaceProfile은 확산 색 1, 보기 모드 재정의도 pass가 건다. materialAo는 표면의 AO(0–1)이고, 다중 반사 색은
 // 표면의 원래 base color(surfaceBaseColor)로 정한다(UE GBuffer.BaseColor — 산란 view에서도 1로 바꾸지 않는다).
 // Unlit은 0이다.
@@ -52,10 +62,7 @@ StaticSurfaceLighting EvaluateStaticLighting(ShadingParameters shading, float3 s
     }
 
     // 라이트맵 표본은 화소 미분을 쓰므로 분기 밖에서 읽는다.
-    LightmapLighting lighting = SampleStaticIrradiance(source, direction);
-    const LightmapLighting sky = SampleStaticSkyLight(source, direction);
-    lighting.diffuse = lighting.diffuse * precomputedIndirectLightingColorScale.rgb + sky.diffuse;
-    lighting.subsurface = lighting.subsurface * precomputedIndirectLightingColorScale.rgb + sky.subsurface;
+    const LightmapLighting lighting = StaticIncomingLighting(SampleStaticLighting(source), direction);
     float3 diffuse = lighting.diffuse * diffuseColor;
     // 뒷면 조도는 TwoSidedFoliage만 쓴다(UE bEvaluateBackface — Subsurface는 확산 색에 더했다).
     if (shading.shadingModel == ShadingModelTwoSidedFoliage) {

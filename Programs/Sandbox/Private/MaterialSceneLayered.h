@@ -5,6 +5,7 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/ViewDesc.h>
 
@@ -16,6 +17,11 @@
 //   적용되므로 decal 자리에서도 그렇다.
 // - 일부만 덮은 불투명 겉층은 아래층을 시선 쪽과 광원 쪽에서 한 번씩 가린다. 하늘빛과 발광은 시선
 //   쪽만 가리므로, 아래층에서 광원 둘을 뺀 색을 따로 그려 나눈다.
+//
+// Baked는 같은 장면의 모든 물체에 라이트맵(장면 LM의 고품질 atlas — MaterialSceneLightmap.h)을 주고
+// 광원 둘을 Stationary로 바꾼다(Renderer 30.7.6절 RS7e5c). 태양의 정적 그림자는 중간 값이고 point는
+// 완전히 가려졌다. 위의 관계가 구운 확산과 정적 그림자를 넣어도 그대로 성립하고, GBuffer C 알파의
+// 간접 조도도 두 저장이 같아야 한다.
 namespace sandbox {
 
 inline constexpr rocks::IntVec2 LayeredSceneSize(256, 256);
@@ -36,12 +42,18 @@ enum class LayeredSceneBox : rocks::uint8 {
 
 // 벽의 머티리얼이다. A와 B는 slab 하나씩이고, Mix는 A와 B를 가로로 섞은 것, Coat는 A를 일부 덮은
 // B다. SlabASky는 광원을 모두 뺀 A이고, 광원을 되돌리지 않으므로 마지막이다.
+// TiltA와 TiltB는 법선이 반대로 기운 slab이고 TiltMix는 둘을 반씩 섞은 것이다. Profile은 subsurface
+// profile이 있는 slab이다.
 enum class LayeredSceneWall : rocks::uint8 {
     DefaultLit,
     SlabA,
     SlabB,
     Mix,
     Coat,
+    TiltA,
+    TiltB,
+    TiltMix,
+    Profile,
     SlabASky,
     Count
 };
@@ -51,6 +63,11 @@ enum class LayeredSceneDecal : rocks::uint8 {
     NormalRoughness,
     Emissive,
     Count
+};
+
+enum class LayeredSceneLighting : rocks::uint8 {
+    Dynamic,
+    Baked
 };
 
 inline constexpr rocks::uint32 LayeredSceneBoxCount =
@@ -65,8 +82,9 @@ inline constexpr rocks::uint32 LayeredSceneFrames = LayeredSceneWarmFrames + Lay
 inline constexpr rocks::uint32 LayeredSceneLightCount = 2;
 
 rocks::render::ViewDesc MakeLayeredSceneView() noexcept;
-// 그림자 없는 directional과 point다.
-rocks::render::RenderLightDesc LayeredSceneLight(rocks::uint32 index) noexcept;
+// directional과 point다. Dynamic이면 그림자가 없고, Baked면 정적 그림자 채널을 받은 Stationary다.
+rocks::render::RenderLightDesc LayeredSceneLight(rocks::uint32 index,
+                                                 LayeredSceneLighting lighting) noexcept;
 // cube mesh(한 변 100 cm)의 local → world다.
 rocks::Mat4d LayeredSceneBoxTransform(LayeredSceneBox box) noexcept;
 rocks::Mat4d LayeredSceneWallTransform() noexcept;
@@ -74,9 +92,22 @@ rocks::Mat4d LayeredSceneDecalTransform(LayeredSceneDecal decal) noexcept;
 
 using LayeredSceneCheck = void (*)(bool, const char*) noexcept;
 
-// 두 배열은 LayeredSceneWall 순서의 장면 색(RGBA16F, LayeredSceneSize)이다.
-void CheckLayeredScene(const rocks::Array<rocks::uint8> (&gbuffer)[LayeredSceneWallCount],
-                       const rocks::Array<rocks::uint8> (&layered)[LayeredSceneWallCount],
-                       LayeredSceneCheck check) noexcept;
+// 저장 방식 하나로 그린 결과다. 두 배열은 LayeredSceneWall 순서고 크기는 LayeredSceneSize다.
+struct LayeredSceneImages {
+    explicit LayeredSceneImages(rocks::Allocator& allocator) noexcept
+        : sceneColor(allocator), gbufferC(allocator) {
+    }
+
+    // 장면 색(RGBA16F)이다.
+    rocks::Array<rocks::Array<rocks::uint8>> sceneColor;
+    // GBuffer C(RGBA8)다. 알파에 구운 간접 조도가 있다.
+    rocks::Array<rocks::Array<rocks::uint8>> gbufferC;
+    float preExposure = 1.0f;
+    // 광원이 정적 그림자 채널을 읽었는가다(RenderViewResult::readsStaticShadows).
+    bool readsStaticShadows = false;
+};
+
+void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImages& layered,
+                       LayeredSceneLighting lighting, LayeredSceneCheck check) noexcept;
 
 } // namespace sandbox

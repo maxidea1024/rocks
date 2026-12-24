@@ -89,7 +89,10 @@ rocks::render::RenderSkyLightDesc LightmapSceneSky(LightmapSceneFrame frame) noe
 // frames는 프레임마다의 장면 색(RGBA16F, SpecifiedCaptureSceneSize)이다. readsMasks는 그 view가
 // 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). 읽지 못하는 형식에서는 태양이 동적
 // 그림자로 벽을 모두 비춘다. readsSkyOcclusion은 그 형식·경로의 셰이더가 하늘 가림을 읽는가다.
+// layered는 다층 저장으로 그렸는가다. base color를 두 번 양자화해 GBuffer에서 되돌린 색이 덜
+// 정확하다.
 void CheckLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& frames, bool deferred,
-                        bool readsMasks, bool readsSkyOcclusion, DecalCheck check) noexcept;
+                        bool layered, bool readsMasks, bool readsSkyOcclusion,
+                        DecalCheck check) noexcept;
 
 } // namespace sandbox

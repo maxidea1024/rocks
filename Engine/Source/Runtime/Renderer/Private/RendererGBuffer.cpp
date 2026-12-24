@@ -124,7 +124,7 @@ StaticShadowCaps RendererGpu::StaticShadowCapsFor(const graphics::Device& device
     const DeferredStorage storage = SelectDeferredStorage(
         facts.renderPaths, deviceCaps.features.pixelStores, desc_.layeredSurfaceStorage);
     caps.forward = facts.staticLighting;
-    caps.deferred = facts.staticLighting && storage == DeferredStorage::GBuffer &&
+    caps.deferred = facts.staticLighting && storage != DeferredStorage::None &&
                     facts.limits.renderTargets >= GBufferPassTargetsWithStaticShadow &&
                     deviceCaps.limits.colorAttachments >= GBufferPassTargetsWithStaticShadow &&
                     deviceCaps.features.independentBlend;
@@ -171,11 +171,15 @@ bool RendererGpu::ViewNeedsGBufferD(graphics::Device& device,
 }
 
 bool RendererGpu::ViewNeedsGBufferE(graphics::Device& device, Span<const InstanceBatch> batches,
-                                    bool hasVolumeLightmap) noexcept {
+                                    bool hasVolumeLightmap, bool layered) noexcept {
     if (!StaticShadowCapsFor(device).deferred) {
         return false;
     }
 
+    const auto bakedOf =
+        [layered](const MaterialGpu& material) noexcept -> const StaticLightingPassShaders& {
+        return layered ? material.layeredGBufferBaked : material.gbufferBaked;
+    };
     for (const InstanceBatch& batch : batches) {
         const bool usesLightmap = !batch.lightmapAtlas.IsNull();
         if (!usesLightmap && !hasVolumeLightmap) {
@@ -188,13 +192,13 @@ bool RendererGpu::ViewNeedsGBufferE(graphics::Device& device, Span<const Instanc
             (!material->skinned || !material->morph || !material->cloth)) {
             const MaterialGpu* const fallback =
                 PrepareMaterial(device, renderer_->Materials().EngineDefault());
-            if (fallback != nullptr && WritesGBufferE(fallback->gbufferBaked.volume)) {
+            if (fallback != nullptr && WritesGBufferE(bakedOf(*fallback).volume)) {
                 return true;
             }
         }
 
-        if (material != nullptr && WritesGBufferE(usesLightmap ? material->gbufferBaked.lightmap
-                                                               : material->gbufferBaked.volume)) {
+        if (material != nullptr && WritesGBufferE(usesLightmap ? bakedOf(*material).lightmap
+                                                               : bakedOf(*material).volume)) {
             return true;
         }
     }

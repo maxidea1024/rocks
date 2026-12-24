@@ -6,7 +6,8 @@
 //   LayeredMaterialClosures closures = (LayeredMaterialClosures)0;
 //   closures.ambientOcclusion = 1.0;
 //   EvaluateMaterialLayeredClosures(inputs, closures);
-//   const LayeredClosurePixel layered = LayeredPixelFromClosures(closures, frame);
+//   const LayeredPlacedClosures placed = PlaceLayeredClosures(closures, frame);
+//   const LayeredPixelData data = PackLayeredClosures(placed, frame, placed.ambientOcclusion);
 #pragma once
 
 #include "/Engine/Private/Layered/LayeredFuzz.rsh"
@@ -28,8 +29,23 @@ struct LayeredClosureFrame {
     float noise;
 };
 
-struct LayeredClosurePixel {
-    LayeredPixelData data;
+// 연산 트리를 거친 closure들과 그 합이다.
+struct LayeredPlacedClosures {
+    // 무게까지 정한 slab이다. 무게가 0이면 보이지 않는다.
+    LayeredSlab slabs[MATERIAL_LAYERED_CLOSURES];
+    LayeredBases bases;
+    // 보이는 closure가 하나일 때 그 slab이다.
+    LayeredSlab only;
+    uint visibleCount;
+    // 화소 종류(LayeredKind*)다.
+    uint kind;
+    // 화면 공간 산란이나 wrap이 있는가다.
+    bool scatters;
+    // 최상층 데이터로 저장하는 값이다.
+    float3 topNormal;
+    float topRoughness;
+    // F0의 평균으로 다중 반사를 넣은 머티리얼 AO다.
+    float ambientOcclusion;
     // closure마다의 값 × 무게의 합이다. 확산색과 F0는 Unlit 보기 모드가 쓴다.
     float3 emissive;
     float3 diffuse;
@@ -107,11 +123,8 @@ float LayeredSpecularTransmission(LayeredSlab slab, float NoV) {
     return saturate(1.0 - dot(reflected, AmbientOcclusionLuminanceWeights));
 }
 
-LayeredClosurePixel LayeredPixelFromClosures(LayeredMaterialClosures closures, LayeredClosureFrame frame) {
-    LayeredClosurePixel result;
-    result.data.words = BeginLayeredWords();
-    result.data.topLayer = 0u;
-    result.data.scatter = uint2(0u, 0u);
+LayeredPlacedClosures PlaceLayeredClosures(LayeredMaterialClosures closures, LayeredClosureFrame frame) {
+    LayeredPlacedClosures result;
     result.emissive = float3(0.0, 0.0, 0.0);
     result.diffuse = float3(0.0, 0.0, 0.0);
     result.f0 = float3(0.0, 0.0, 0.0);
@@ -184,27 +197,45 @@ LayeredClosurePixel LayeredPixelFromClosures(LayeredMaterialClosures closures, L
     }
 
     const float3 meanF0 = result.f0 / max(weightSum, LayeredEpsilon);
+    result.slabs = slabs;
+    result.bases = bases;
+    result.only = only;
+    result.visibleCount = visibleCount;
+    result.kind = visibleCount == 0u ? LayeredKindNone : ChooseLayeredSlabKind(only, visibleCount);
+    result.scatters = scatters;
+    // 서로 반대인 법선을 섞으면 0이 된다. 그때는 첫 기저를 쓴다.
+    const float lengthSquared = dot(topNormal, topNormal);
+    result.topNormal = lengthSquared > 1.0e-8 ? topNormal / sqrt(max(lengthSquared, 1.0e-8)) : bases.normals[0];
+    result.topRoughness = saturate(topRoughness / max(topWeight, LayeredEpsilon));
+    result.ambientOcclusion = GBufferAmbientOcclusion(meanF0, saturate(closures.ambientOcclusion));
+    return result;
+}
+
+// occlusionCode는 머리에 담을 값이다(LayeredHeader::occlusionCode).
+LayeredPixelData PackLayeredClosures(LayeredPlacedClosures placed, LayeredClosureFrame frame, float occlusionCode) {
+    LayeredPixelData data;
+    data.words = BeginLayeredWords();
+    data.topLayer = 0u;
+    data.scatter = uint2(0u, 0u);
     LayeredHeader header;
-    header.kind = visibleCount == 0u ? LayeredKindNone : ChooseLayeredSlabKind(only, visibleCount);
-    header.flags = frame.flags | (scatters ? LayeredFlagSubsurface : 0u);
-    header.ambientOcclusion = GBufferAmbientOcclusion(meanF0, saturate(closures.ambientOcclusion));
-    header.closureCount = visibleCount;
+    header.kind = placed.kind;
+    header.flags = frame.flags | (placed.scatters ? LayeredFlagSubsurface : 0u);
+    header.occlusionCode = occlusionCode;
+    header.closureCount = placed.visibleCount;
     header.basisCount = MATERIAL_LAYERED_BASES;
     header.basisTypes = MATERIAL_LAYERED_BASIS_TANGENTS;
     header.complexPath = LayeredComplexPathSlab;
-    if (visibleCount != 0u) {
+    if (placed.visibleCount != 0u) {
         LayeredTopLayer topLayer;
         topLayer.kind = LayeredTopSurface;
-        // 서로 반대인 법선을 섞으면 0이 된다. 그때는 첫 기저를 쓴다.
-        const float lengthSquared = dot(topNormal, topNormal);
-        topLayer.normal = lengthSquared > 1.0e-8 ? topNormal / sqrt(max(lengthSquared, 1.0e-8)) : bases.normals[0];
-        topLayer.roughness = saturate(topRoughness / max(topWeight, LayeredEpsilon));
-        result.data.topLayer = PackLayeredTopLayer(topLayer);
+        topLayer.normal = placed.topNormal;
+        topLayer.roughness = placed.topRoughness;
+        data.topLayer = PackLayeredTopLayer(topLayer);
     }
 
 #if MATERIAL_LAYERED_COMPLEX
     if (header.kind == LayeredKindComplex) {
-        PackLayeredComplexHeader(result.data.words, header, bases);
+        PackLayeredComplexHeader(data.words, header, placed.bases);
         // 묶는 코드가 길어 펼치지 않는다(closure가 많으면 컴파일이 몇 배 느려진다).
 #if MATERIAL_LAYERED_CLOSURES > 1
         [loop]
@@ -212,17 +243,17 @@ LayeredClosurePixel LayeredPixelFromClosures(LayeredMaterialClosures closures, L
         [unroll]
 #endif
         for (uint packedIndex = 0u; packedIndex < MATERIAL_LAYERED_CLOSURES; ++packedIndex) {
-            if (any(slabs[packedIndex].weight > 0.0)) {
-                PackLayeredComplexSlab(result.data.words, slabs[packedIndex], frame.noise);
+            if (any(placed.slabs[packedIndex].weight > 0.0)) {
+                PackLayeredComplexSlab(data.words, placed.slabs[packedIndex], frame.noise);
             }
         }
     } else
 #endif
     if (header.kind == LayeredKindSingle) {
-        PackLayeredSingle(result.data.words, header, only, frame.noise);
+        PackLayeredSingle(data.words, header, placed.only, frame.noise);
     } else if (header.kind == LayeredKindSimple) {
-        PackLayeredSimple(result.data.words, header, only, frame.noise);
+        PackLayeredSimple(data.words, header, placed.only, frame.noise);
     }
 
-    return result;
+    return data;
 }

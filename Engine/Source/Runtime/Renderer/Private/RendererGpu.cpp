@@ -1128,9 +1128,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     // 다층 표면 화소 데이터 해독(LayeredSurface 8.7절): DeferredLayered와 같이 쿠킹된다(NotFound면
     // Project가 DeferredLayered를 쿠킹한 Deferred view에서 알린다).
     LayeredGBufferResolveShaders layeredGBufferResolve;
-    if (auto opened =
-            OpenLayeredGBufferResolve(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
-                                      desc_.irisNormal, layeredGBufferResolve);
+    if (auto opened = OpenLayeredGBufferResolve(*allocator_, shaders, desc_.clearCoatBottomNormal,
+                                                desc_.irisNormal, layeredGBufferResolve);
         !opened && opened.Error() != ErrorCode::NotFound) {
         return opened;
     }
@@ -4587,6 +4586,8 @@ void RendererGpu::ReleaseMaterial(graphics::Device& device, MaterialGpu& materia
                                      &material.baseBaked.volume,
                                      &material.gbufferBaked.lightmap,
                                      &material.gbufferBaked.volume,
+                                     &material.layeredGBufferBaked.lightmap,
+                                     &material.layeredGBufferBaked.volume,
                                      &material.translucentBaked.lightmap,
                                      &material.translucentBaked.volume,
                                      &material.translucentVolumeBaked.lightmap,
@@ -4971,6 +4972,11 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             device.Caps().features.pixelStores) {
             if (const char* reason = openBase(LayeredGBufferVertexType, LayeredGBufferPixelType,
                                               target->layeredGBuffer)) {
+                return reason;
+            }
+
+            if (const char* reason = openBaked(LayeredGBufferVertexType, LayeredGBufferPixelType,
+                                               target->layeredGBufferBaked)) {
                 return reason;
             }
 
@@ -7315,7 +7321,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 정책이 없는 pass는 null이다. holdout 누적은 조명을 쓰지 않으므로 정책 없이 그린다.
             const StaticLightingPassShaders* baked = nullptr;
             if (pass == MeshPass::BasePass) {
-                baked = gbuffer ? &passes->gbufferBaked : &passes->baseBaked;
+                baked = layered   ? &passes->layeredGBufferBaked
+                        : gbuffer ? &passes->gbufferBaked
+                                  : &passes->baseBaked;
             } else if (pass == MeshPass::SingleLayerWater) {
                 baked = gbuffer ? &passes->waterGBufferBaked : &passes->waterBaked;
             } else if (pass == MeshPass::Translucent &&
@@ -7325,7 +7333,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             // 셰이더가 없으면 구운 조명 없이 그리고 원인마다 한 번 알린다.
-            const bool layeredBase = pass == MeshPass::BasePass && layered;
             const auto reportUnavailable = [&](bool& reported, const char* what) noexcept {
                 const shader::ShaderFormatFacts& facts = project_->Library().Facts();
                 const bool formatIsFull = facts.staticLighting && pass == MeshPass::Translucent;
@@ -7339,8 +7346,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                              "Render mesh {Index}:{Generation} is drawn without its {Lighting}: "
                              "{Reason} (reported once)",
                              batch.mesh.slot.index, batch.mesh.slot.generation, what,
-                             layeredBase ? "layered material storage views do not read it yet"
-                             : formatIsFull
+                             formatIsFull
                                  ? "the shader format has too few texture slots for baked "
                                    "lighting on translucent surfaces"
                                  : "the project shaders were cooked without static lighting");
@@ -7350,8 +7356,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 baked != nullptr && !batch.lightmapAtlas.IsNull()
                     ? renderer_->LightmapAtlases().Find(batch.lightmapAtlas)
                     : nullptr;
-            const bool lightmapDraw =
-                lightmapAtlas != nullptr && !layeredBase && baked->lightmap.ready;
+            const bool lightmapDraw = lightmapAtlas != nullptr && baked->lightmap.ready;
             if (lightmapAtlas != nullptr && !lightmapDraw) {
                 reportUnavailable(lightmapUnavailableReported_, "baked lightmap");
             }
@@ -7360,7 +7365,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 그리기 항목을 다시 만들지 않는다.
             const bool wantsVolume = baked != nullptr && hasVolumeLightmap &&
                                      batch.lightmapAtlas.IsNull() && passes->receivesStaticLighting;
-            const bool volumeDraw = wantsVolume && !layeredBase && baked->volume.ready;
+            const bool volumeDraw = wantsVolume && baked->volume.ready;
             if (wantsVolume && !volumeDraw) {
                 reportUnavailable(volumeLightmapUnavailableReported_,
                                   "volume lightmap of the scene");
@@ -7496,7 +7501,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 Span<const graphics::VertexStream>(layout.streams, layout.streamCount);
             if (basePass) {
                 if (layered) {
-                    SetLayeredBasePassColorTargets(request.state);
+                    SetLayeredBasePassColorTargets(request.state, gbufferTargets.staticShadow,
+                                                   writtenTargets.staticShadow);
                 } else {
                     SetBasePassColorTargets(request.state, gbuffer, gbufferTargets, writtenTargets);
                 }
@@ -10563,11 +10569,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.shadingModelMask =
                 deferred ? ViewShadingModelMask(device, surfaceBatches, layeredView) : 0u;
             // E는 라이트맵이나 볼륨 정책으로 그릴 묶음이 있을 때 붙이고, 그때는 D 층도
-            // 있다(30.6.7절 RS7e2b).
+            // 있다(30.6.7절 RS7e2b). 다층 저장 view는 화소 데이터 배열의 끝 장에 쓰고 해독 pass가
+            // E로 푼다(30.7.6절).
             GBufferOptionalTargets gbufferTargets;
             gbufferTargets.staticShadow =
-                deferred && !layeredView &&
-                ViewNeedsGBufferE(device, surfaceBatches, hasVolumeLightmap);
+                deferred &&
+                ViewNeedsGBufferE(device, surfaceBatches, hasVolumeLightmap, layeredView);
             output.gbufferCustomData =
                 layeredView ? (output.shadingModelMask & GBufferCustomDataShadingModels) != 0
                             : deferred && ViewNeedsGBufferD(device, surfaceBatches);
@@ -10652,7 +10659,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     CreateLayeredSurfaceTargets(graph,
                                                 IntVec2(static_cast<int32>(depthDesc.width),
                                                         static_cast<int32>(depthDesc.height)),
-                                                use.words);
+                                                use.words, gbufferTargets.staticShadow);
                 if (!created) {
                     return Result<void>::Failure(created.Error());
                 }
@@ -10674,6 +10681,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 topTarget.texture = layeredTargets.topLayer;
                 topTarget.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
                 baseAccesses.ColorTarget(topTarget);
+                // 정적 그림자 채널은 머리의 표지가 있는 화소에서만 읽으므로 지우지 않는다.
+                if (gbufferTargets.staticShadow) {
+                    GraphColorTarget shadowTarget;
+                    shadowTarget.texture = layeredTargets.surface;
+                    shadowTarget.slice = layeredTargets.staticShadowSlice;
+                    shadowTarget.load = GraphLoadAction::DontCare;
+                    baseAccesses.ColorTarget(shadowTarget);
+                }
+
                 baseAccesses.TextureView(layeredTargets.storage,
                                          graphics::ResourceAccess::UavGraphics);
                 // PDO 머티리얼은 깊이 시험을 앞당길 수 없어 prepass 깊이 사본과 직접 비교한다.
@@ -10858,9 +10874,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             if (layeredView) {
                 const LayeredGBufferResolveInputs resolveInputs{
-                    &bindings,       output.layeredSurface, output.layeredTopLayer,
-                    output.gbufferA, output.gbufferB,       output.gbufferC,
-                    output.gbufferD, view.view.viewRectMin, view.view.renderSize};
+                    output.layeredSurface, output.layeredTopLayer, output.gbufferA,
+                    output.gbufferB,       output.gbufferC,        output.gbufferD,
+                    view.view.viewRectMin, view.view.renderSize,   gbufferTargets.staticShadow};
                 if (auto resolved = AddLayeredGBufferResolvePass(
                         graph, cache, *shaders_, layeredGBufferResolve_, resolveInputs);
                     !resolved) {

@@ -48,6 +48,8 @@ constexpr Color UnusedSkyTexel(255, 128, 255, 20);
 // cube 해상도로 적분한 SH의 오차다. 비율은 서로 나눠 없어진다.
 constexpr double SkyTolerance = 0.03;
 constexpr double SkyRatioTolerance = 0.015;
+// 다층 저장이 색을 한 번 더 양자화해 생기는 오차다(장면 LS의 평균 한도와 같다).
+constexpr double LayeredColorTolerance = 0.03;
 
 // 반사 capture다. 배율을 재기 쉽게 반사만 밝게 한다. 평균 밝기에는 이 값이 들어가지 않는다.
 constexpr double CaptureBrightness = 10.0;
@@ -304,8 +306,9 @@ render::RenderSkyLightDesc LightmapSceneSky(LightmapSceneFrame frame) noexcept {
 namespace {
 
 // 하늘 프레임 넷을 대조한다. 모두 SkyBaked를 뺀 차이라 라이트맵과 하늘 반사가 빠진다.
-void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool readsSkyOcclusion,
+void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool layered, bool readsSkyOcclusion,
                            DecalCheck check) noexcept {
+    const double colorTolerance = layered ? LayeredColorTolerance : 0.0;
     const Array<uint8>& base = frames[static_cast<usize>(LightmapSceneFrame::SkyBaked)];
     const double weight = SkyLobe(Vec3d(-1.0, 0.0, 0.0)) * (1.0 - Metallic);
     const Vec3d expected(SkyColor.x * SkyLowerColor.x * BaseColor.x * weight,
@@ -343,9 +346,9 @@ void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool readsSkyOcclu
         printf("    scene LM %s sky: dynamic error %.5f, lightmap error %.5f, occlusion %.4f, "
                "reference %.4f, error %.5f\n",
                name, dynamicError, lightmapError, ratioSample, ratio, ratioError);
-        check(dynamicError <= SkyTolerance,
+        check(dynamicError <= SkyTolerance + colorTolerance,
               "scene LM dynamic sky light matches the lower hemisphere irradiance");
-        check(lightmapError <= RelativeTolerance,
+        check(lightmapError <= RelativeTolerance + colorTolerance,
               "scene LM sky light added with the lightmap matches the dynamic sky light");
         check(ratioError <= SkyRatioTolerance,
               side == 0
@@ -509,8 +512,8 @@ void CheckLightmapSceneOcclusion(const Array<Array<uint8>>& frames, bool deferre
 
 } // namespace
 
-void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool readsMasks,
-                        bool readsSkyOcclusion, DecalCheck check) noexcept {
+void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool layered,
+                        bool readsMasks, bool readsSkyOcclusion, DecalCheck check) noexcept {
     const Array<uint8>& bakedImage = frames[static_cast<usize>(LightmapSceneFrame::Baked)];
     const Array<uint8>& maskedImage = frames[static_cast<usize>(LightmapSceneFrame::Masked)];
     const Array<uint8>& litImage = frames[static_cast<usize>(LightmapSceneFrame::Unbaked)];
@@ -573,7 +576,7 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool r
           "scene LM stationary sun is shadowed where the lightmap has no channel for it");
     check(weakest >= 1.0 - RelativeTolerance,
           "scene LM walls without lightmaps are lit by the sun again");
-    CheckLightmapSceneSky(frames, readsSkyOcclusion, check);
+    CheckLightmapSceneSky(frames, layered, readsSkyOcclusion, check);
     CheckLightmapSceneMixing(frames, deferred, readsSkyOcclusion, check);
     CheckLightmapSceneOcclusion(frames, deferred, check);
 }

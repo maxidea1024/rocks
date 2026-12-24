@@ -85,6 +85,8 @@ constexpr double DarkTolerance = 0.001;
 constexpr double ShadowTolerance = 0.01;
 constexpr double SkyTolerance = 0.03;
 constexpr double SkyRatioTolerance = 0.015;
+// 다층 저장이 색을 한 번 더 양자화해 생기는 오차다(장면 LS의 평균 한도와 같다).
+constexpr double LayeredColorTolerance = 0.03;
 constexpr double BlockedTolerance = 0.01;
 // 막히지 않은 spot이 적어도 이만큼은 더해야 대조에 뜻이 있다.
 constexpr double MinimumSpot = 0.05;
@@ -659,8 +661,9 @@ render::RenderSkyLightDesc VolumeLightmapSceneSky(VolumeLightmapSceneFrame frame
 void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
                               const VolumeLightmapSceneVolume& base,
                               const VolumeLightmapSceneVolume& part, const Vec3d& origin,
-                              bool readsMasks, DecalCheck check) noexcept {
+                              bool layered, bool readsMasks, DecalCheck check) noexcept {
     using namespace material_scene_volume_lightmap_cpp;
+    const double colorTolerance = layered ? LayeredColorTolerance : 0.0;
     const auto at = [&frames](Frame frame, usize pixel) noexcept {
         return PixelAt(frames[static_cast<usize>(frame)], pixel);
     };
@@ -777,9 +780,9 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
           "scene VL adds nothing while the volume lightmap is uploaded but not used");
     check(lightmapKept <= KeptTolerance,
           "scene VL objects with a lightmap do not read the volume lightmap");
-    check(skyDynamic <= SkyTolerance,
+    check(skyDynamic <= SkyTolerance + colorTolerance,
           "scene VL dynamic sky light matches the lower hemisphere irradiance");
-    check(skyLow <= SkyRatioTolerance && skyHigh <= SkyRatioTolerance,
+    check(math::Max(skyLow, skyHigh) <= SkyRatioTolerance + colorTolerance,
           "scene VL stationary sky light is multiplied by the occlusion of the volume lightmap");
     check(lightmapSky <= KeptTolerance,
           "scene VL low quality lightmaps keep the sky light they were baked with");

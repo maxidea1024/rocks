@@ -79,7 +79,7 @@ uint ChooseLayeredDedicated(LayeredSlab slab) {
 
 uint PackLayeredHeaderCommon(LayeredHeader header) {
     return (header.kind & LayeredKindMask) | (header.flags & LayeredFlagMask) |
-           (EncodeUnorm(header.ambientOcclusion, 8u) << LayeredOcclusionShift);
+           (EncodeUnorm(header.occlusionCode, 8u) << LayeredOcclusionShift);
 }
 
 // 확산색 20 bit와 F0 하위 12 bit다.
