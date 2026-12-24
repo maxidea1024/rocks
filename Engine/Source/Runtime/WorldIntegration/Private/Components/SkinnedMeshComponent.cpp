@@ -217,6 +217,24 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
         return built;
     }
 
+    if (auto built = BuildSkeletonBoneTable(skeleton, out.skeletonBones); !built) {
+        return built;
+    }
+
+    for (const SkeletonCurveInfo& curve : skeleton.curves) {
+        for (const Name boneName : curve.linkedBones) {
+            const int32 bone = out.bones.FindBone(boneName);
+            if (bone < 0) {
+                continue;
+            }
+
+            const SkinnedMeshLinkedCurve linked{curve.name, static_cast<uint16>(bone)};
+            if (auto added = out.linkedCurves.TryPushBack(linked); !added) {
+                return added;
+            }
+        }
+    }
+
     for (const PoseSkeletonWarning& warning : report.warnings) {
         Log::Warning(LogSkinnedMeshLoad,
                      "Skinned mesh {Mesh} skeleton binding: {Kind} ({Index}, {Related})", mesh.Id(),

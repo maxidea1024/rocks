@@ -13,6 +13,7 @@
 #include <Mesh/SkeletalMesh/SkinnedAsset.generated.h>
 #include <Meta/TypeSchema.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -85,7 +86,7 @@ public:
 
 struct Fixture {
     explicit Fixture(rocks::WorldKind kind = rocks::WorldKind::Game) noexcept
-        : types(allocator), modules(types, allocator) {
+        : worldAllocator(allocator), types(allocator), modules(types, allocator) {
         registered = rocks::RegisterWorldIntegrationTypes(modules).IsOk();
         if (registered) {
             auto token = rocks::RegisterNativeClass<EmptyActor>(types);
@@ -100,7 +101,8 @@ struct Fixture {
         desc.context = {0x534b494eull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.kind = kind;
-        auto created = rocks::UniquePtr<rocks::World>::TryMake(allocator, allocator, types, desc);
+        auto created =
+            rocks::UniquePtr<rocks::World>::TryMake(allocator, worldAllocator, types, desc);
         if (created) {
             world = rocks::Move(created.Value());
         }
@@ -139,6 +141,8 @@ struct Fixture {
     }
 
     rocks::SystemAllocator allocator;
+    // World가 쓴다. 실패를 켜지 않으면 그대로 통과한다.
+    rocks::test::NFailAllocator worldAllocator;
     rocks::TypeRegistry types;
     rocks::ModuleRegistration modules;
     rocks::TypeRegistrationToken emptyToken{};

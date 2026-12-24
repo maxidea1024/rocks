@@ -378,6 +378,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BranchFilter::blendDepth",
+      "id": "6291f30dd71640ae9ee34a3d97e8e6ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BranchFilter::boneName",
+      "id": "7e410923ec784a2788f9838d5fae2032",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ClipBoneTrack::bone",
       "id": "386ea4e9cdce49b0a0fdaad9804edcb2",
       "aliases": [],
@@ -935,6 +949,13 @@
       "kind": "type",
       "name": "rocks::BoneTranslationRetarget",
       "id": "c42b83f510294b67941c18ff6f5480ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BranchFilter",
+      "id": "890e0d82e62e4c2782d09cffb66bd4aa",
       "aliases": [],
       "retired": false
     },

@@ -1,0 +1,91 @@
+#pragma once
+
+#include <AnimationRuntime/BoneMaskWeight.h>
+#include <AnimationRuntime/Composition/AnimationSlotPlayback.h>
+#include <AnimationRuntime/Composition/AnimationSlotScratch.h>
+#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/PerBoneBlendScratch.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Transform.h>
+#include <Core/Result.h>
+#include <Core/Text/Name.h>
+
+namespace rocks {
+
+class AnimationCompositionPlayer;
+class RequiredBones;
+struct AnimationSlotLayer;
+struct SkinnedMeshShared;
+
+// 컴포지션 재생을 슬롯 레이어 순서로 pose에 덮는다(Docs/Design/AnimationComposition 7.2절). 본
+// 마스크와 작업 버퍼를 갖고 있어 프레임마다 할당하지 않는다. WorldIntegration 비공개 타입이다.
+//
+// 사용 예(pose 평가 한 번):
+//   if (auto ready = layers.Prepare(mesh, component.SlotLayers()); !ready) { return ready; }
+//   if (auto done = layers.Evaluate(mesh, required, player, local, curves); !done) { return done; }
+//
+// 수명: 할당기는 이 객체보다 오래 살아야 한다. 스레드: World의 게임 스레드 전용이다.
+class SkeletalMeshSlotLayers {
+public:
+    explicit SkeletalMeshSlotLayers(Allocator& allocator) noexcept;
+
+    SkeletalMeshSlotLayers(const SkeletalMeshSlotLayers&) = delete;
+    SkeletalMeshSlotLayers& operator=(const SkeletalMeshSlotLayers&) = delete;
+
+    // 레이어 설정이 바뀌었다. 다음 Prepare가 마스크를 다시 만든다.
+    void Invalidate() noexcept;
+
+    // mesh와 layers에 맞는 마스크가 있게 한다. 바뀐 것이 없으면 바로 돌아온다. layers가 비어 있으면
+    // 온몸을 덮는 DefaultSlot 하나로 본다. 스켈레톤에 없는 본은 Warning을 내고 건너뛴다.
+    // 오류: 할당 실패. 다음 호출이 다시 만든다.
+    Result<void> Prepare(const SkinnedMeshShared& mesh,
+                         Span<const AnimationSlotLayer> layers) noexcept;
+
+    // slot을 덮는 레이어가 있는지다. Prepare가 성공한 뒤에 부른다.
+    bool Covers(Name slot) const noexcept;
+
+    // player의 재생을 레이어 순서로 local과 curves에 덮는다. required의 평가 목록 칸만 바꾼다.
+    // 오류: 할당 실패. 그때 local과 curves는 끝난 레이어까지의 결과다.
+    //
+    // 계약(ROCKS_ASSERT): 같은 mesh로 Prepare가 성공했고 local의 길이는 메시 본 수다.
+    Result<void> Evaluate(const SkinnedMeshShared& mesh, const RequiredBones& required,
+                          const AnimationCompositionPlayer& player, Span<Transform3f> local,
+                          CurveSet& curves) noexcept;
+
+private:
+    // 준비한 레이어 하나다.
+    struct Layer {
+        Name slot;
+        bool isWholeBody = true;
+        // isWholeBody가 아니면 masks_에서 시작하는 칸이다. 길이는 메시 본 수다.
+        usize firstMask = 0;
+    };
+
+    Result<void> Build(const SkinnedMeshShared& mesh,
+                       Span<const AnimationSlotLayer> layers) noexcept;
+    // 마스크를 쓰는 레이어의 pose_와 curves_를 local과 curves에 본별로 블렌드한다.
+    Result<void> BlendMasked(const SkinnedMeshShared& mesh, const RequiredBones& required,
+                             const Layer& layer, Span<Transform3f> local,
+                             CurveSet& curves) noexcept;
+
+    Array<Layer> layers_;
+    // 마스크를 쓰는 레이어마다 메시 본 수만큼 이어 둔다.
+    Array<BoneMaskWeight> masks_;
+    Array<BoneMaskWeight> skeletonMask_;
+    // 준비한 메시 사본의 번호다. 0이면 준비하지 않았다.
+    uint64 meshGeneration_ = 0;
+    // 설정이 비어 있어 DefaultSlot 하나를 쓰는지다.
+    bool usesDefault_ = false;
+
+    Array<AnimationSlotPlayback> playbacks_;
+    // 슬롯 하나의 결과와, 그것을 본별로 블렌드한 결과다.
+    Array<Transform3f> pose_;
+    Array<Transform3f> blended_;
+    CurveSet curves_;
+    CurveSet blendedCurves_;
+    AnimationSlotScratch scratch_;
+    PerBoneBlendScratch blendScratch_;
+};
+
+} // namespace rocks
