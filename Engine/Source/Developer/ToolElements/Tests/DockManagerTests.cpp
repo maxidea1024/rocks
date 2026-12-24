@@ -6,6 +6,7 @@
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -126,6 +127,25 @@ TEST(ToolElements_DockTabCloseButtonShowsToolTipWithShaper) {
             CHECK(close->MakeToolTip());
         }
     }
+}
+
+// 탭 이름은 탭이 이름보다 좁을 때만 끝을 줄이고 전체 이름을 툴팁으로 보인다(UE SDockTab
+// LabelOverflowPolicy 기본값 Ellipsis).
+TEST(ToolElements_DockTabLabelShortensOnlyWhenNarrow) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    REQUIRE(bench.shaper);
+    auto label = MakeDockTabLabel(bench.allocator, bench.shaper, Invariant("Preview Scene"));
+    REQUIRE(label);
+    REQUIRE(bench.Make(label.Value()));
+    TextLabel& name = *label.Value();
+    const Vec2 full = name.GetDesiredSize();
+    REQUIRE(full.x > 0);
+    REQUIRE(name.ArrangeIfNeeded(Geometry::Root(full, {})));
+    CHECK(!name.IsElided());
+    REQUIRE(name.ArrangeIfNeeded(Geometry::Root({full.x * 0.5f, full.y}, {})));
+    CHECK(name.IsElided() && name.HasToolTip());
+    bench.app.SetRoot({});
 }
 
 TEST(ToolElements_FixedDockTabsSelectWithoutDraggingOrTransferring) {
