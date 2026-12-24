@@ -534,6 +534,50 @@ TEST(LevelViewportMode_GizmoTargetChoosesMode) {
 }
 
 // gizmo를 끌기 전에 쥔 키는 끄는 동안 편집하지 않고, 뗌만 온다.
+// 모드가 바꾼 gizmo 모드는 되돌리면 처음 것이다. 끄는 중에는 바꾸지 않는다.
+TEST(LevelViewportMode_TakesGizmoMode) {
+    using Mode = EditorViewportGizmoMode;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RouterScene router(env);
+    REQUIRE(router.Start(env));
+    LevelViewportGizmo& gizmo = *router.gizmo;
+    CHECK(!router.view->GizmoMode());
+    router.view->SetInteraction(router.interaction.Get());
+    gizmo.SetMode(Mode::Rotate);
+    CHECK(router.view->GizmoMode() == Optional<Mode>(Mode::Rotate));
+    gizmo.ReturnMode();
+    CHECK(gizmo.Mode() == Mode::Rotate);
+
+    gizmo.TakeMode(Mode::Scale);
+    CHECK(gizmo.Mode() == Mode::Scale);
+    // 바꾼 채로 또 바꿔도 처음 것을 기억한다.
+    gizmo.TakeMode(Mode::Scale);
+    gizmo.ReturnMode();
+    CHECK(gizmo.Mode() == Mode::Rotate);
+    gizmo.ReturnMode();
+    CHECK(gizmo.Mode() == Mode::Rotate);
+
+    // 사용자가 그사이 바꿔도 되돌린다. 다시 바꿀 때는 사용자가 고른 것이 처음이다.
+    gizmo.TakeMode(Mode::Scale);
+    gizmo.SetMode(Mode::Translate);
+    gizmo.TakeMode(Mode::Scale);
+    gizmo.ReturnMode();
+    CHECK(gizmo.Mode() == Mode::Translate);
+    gizmo.TakeMode(Mode::Scale);
+    gizmo.ForgetTakenMode();
+    gizmo.ReturnMode();
+    CHECK(gizmo.Mode() == Mode::Scale);
+
+    gizmo.SetMode(Mode::Translate);
+    REQUIRE(router.interaction->OnPress(router.Handle()));
+    REQUIRE(gizmo.IsDragging());
+    gizmo.TakeMode(Mode::Scale);
+    CHECK(gizmo.Mode() == Mode::Translate);
+    router.interaction->OnRelease(router.Handle());
+    router.view->SetInteraction(nullptr);
+}
+
 TEST(LevelViewportMode_HeldKeyDuringGizmo) {
     AssetEnv env;
     REQUIRE(env.Ready());

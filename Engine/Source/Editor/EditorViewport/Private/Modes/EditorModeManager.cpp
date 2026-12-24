@@ -167,6 +167,18 @@ void EditorModeManager::RequestUpdate() noexcept {
     Notify([this](EditorModeListener& listener) noexcept { listener.OnUpdateRequested(*this); });
 }
 
+void EditorModeManager::TakeGizmoMode(EditorViewportGizmoMode mode) noexcept {
+    Notify([this, mode](EditorModeListener& listener) noexcept {
+        listener.OnGizmoModeTaken(*this, Optional<EditorViewportGizmoMode>(mode));
+    });
+}
+
+void EditorModeManager::ReturnGizmoMode() noexcept {
+    Notify([this](EditorModeListener& listener) noexcept {
+        listener.OnGizmoModeTaken(*this, Optional<EditorViewportGizmoMode>());
+    });
+}
+
 Result<void> EditorModeManager::AddListener(EditorModeListener& listener) noexcept {
     for (const EditorModeListener* other : listeners_) {
         if (other == &listener) {

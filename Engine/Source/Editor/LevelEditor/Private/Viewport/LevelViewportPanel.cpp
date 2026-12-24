@@ -538,6 +538,7 @@ void LevelViewportPanel::OnActiveModeLeaving(EditorModeManager&, EditorMode* mod
 
 void LevelViewportPanel::OnActiveModeChanged(EditorModeManager&, StringView) noexcept {
     modeDrawFailed_ = false;
+    gizmo_->ForgetTakenMode();
     // 새 모드의 브러시와 gizmo는 마우스를 움직이기 전에도 지금 자리에 보인다.
     interaction_->RefreshHover();
     viewport_->RequestRedraw();
@@ -548,6 +549,15 @@ void LevelViewportPanel::OnUpdateRequested(EditorModeManager&) noexcept {
     interaction_->DropBlockedDrag();
     viewport_->RequestRedraw();
     UpdateModeTimer();
+}
+
+void LevelViewportPanel::OnGizmoModeTaken(EditorModeManager&,
+                                          const Optional<EditorViewportGizmoMode>& mode) noexcept {
+    if (mode) {
+        gizmo_->TakeMode(*mode);
+    } else {
+        gizmo_->ReturnMode();
+    }
 }
 
 void LevelViewportPanel::OnCurrentViewportChanged() noexcept {

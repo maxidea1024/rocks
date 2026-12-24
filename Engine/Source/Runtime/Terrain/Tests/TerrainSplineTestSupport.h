@@ -1,7 +1,7 @@
 #pragma once
 
 // 지형 spline 시험 공용 틀이다(Docs/Design/Terrain 8.12.8절): 도구 없이 component에 점과 segment를
-// 만들고, component가 그리는 선과 점을 모은다.
+// 만들고, component가 그리는 요소를 모은다.
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
 #include <Meta/GeneratedType.h>
@@ -106,7 +106,24 @@ public:
         float size = 0.0f;
     };
 
-    explicit SplineLineSink(Allocator& allocator) noexcept : lines(allocator), points(allocator) {
+    struct Triangle {
+        Vec3d a;
+        Vec3d b;
+        Vec3d c;
+        Color color;
+    };
+
+    struct Sprite {
+        Vec3d position;
+        double halfSize = 0.0;
+        Color color;
+    };
+
+    // 화면의 선택색이다.
+    static constexpr Color Selection{255, 128, 0};
+
+    explicit SplineLineSink(Allocator& allocator) noexcept
+        : lines(allocator), points(allocator), triangles(allocator), sprites(allocator) {
     }
 
     Result<void> AddLine(const Vec3d& start, const Vec3d& end, Color color, float thickness,
@@ -118,8 +135,24 @@ public:
         return points.TryPushBack(Point{position, color, size});
     }
 
+    Result<void> AddTriangle(const Vec3d& a, const Vec3d& b, const Vec3d& c,
+                             Color color) noexcept override {
+        return triangles.TryPushBack(Triangle{a, b, c, color});
+    }
+
+    Result<void> AddSprite(const Vec3d& position, double halfSize, Color color,
+                           float) noexcept override {
+        return sprites.TryPushBack(Sprite{position, halfSize, color});
+    }
+
+    Color SelectionColor() const noexcept override {
+        return Selection;
+    }
+
     Array<Line> lines;
     Array<Point> points;
+    Array<Triangle> triangles;
+    Array<Sprite> sprites;
 };
 
 } // namespace rocks::test::terrain_spline

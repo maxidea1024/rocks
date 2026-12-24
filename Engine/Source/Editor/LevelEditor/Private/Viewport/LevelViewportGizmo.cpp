@@ -163,6 +163,30 @@ void LevelViewportGizmo::SetMode(EditorViewportGizmoMode mode) noexcept {
     viewport_.RequestRedraw();
 }
 
+void LevelViewportGizmo::TakeMode(EditorViewportGizmoMode mode) noexcept {
+    if (drag_.IsActive()) {
+        return;
+    }
+
+    // 바꾼 채로 또 바꾸면 기억할 것은 처음 것이다. 사용자가 그사이 바꿨으면 그것이 새 처음이다.
+    if (!returnMode_ || mode_ != takenMode_) {
+        returnMode_ = mode_;
+    }
+
+    takenMode_ = mode;
+    SetMode(mode);
+}
+
+void LevelViewportGizmo::ReturnMode() noexcept {
+    if (drag_.IsActive() || !returnMode_) {
+        return;
+    }
+
+    const EditorViewportGizmoMode mode = *returnMode_;
+    returnMode_.Reset();
+    SetMode(mode);
+}
+
 void LevelViewportGizmo::CycleMode() noexcept {
     switch (mode_) {
     case EditorViewportGizmoMode::Translate:

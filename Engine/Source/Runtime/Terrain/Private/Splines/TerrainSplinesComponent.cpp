@@ -12,11 +12,15 @@
 #include "../TerrainLog.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/Color.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Move.h>
+#include <Terrain/TerrainAllocator.h>
+#include <World/Editor/EditorSpriteIds.h>
 #include <World/Primitives/RenderVisualizerLines.h>
 #include <World/World.h>
 
@@ -33,15 +37,66 @@ constexpr Color TerrainSplineLineColor(0, 192, 48);
 constexpr float TerrainSplinePointPixels = 6.0f;
 constexpr float TerrainSplineLineDepthBias = 0.0001f;
 
+// 감쇠 선의 점선 한 토막의 길이(월드 cm — UE)와 한 줄의 토막 수 상한이다. 아주 긴 줄은 토막을
+// 늘린다.
+constexpr double TerrainSplineDashLength = 100.0;
+constexpr double TerrainSplineMaxDashes = 64.0;
+
+// 좌우 선 사이를 채우는 면의 알파다.
+constexpr uint8 TerrainSplineFaceAlpha = 48;
+
+// 점의 그림에서 고르지 않은 것의 색이다.
+constexpr Color TerrainSplineIconColor(255, 255, 255);
+
 // 옮길 행렬과 받을 곳이다.
 struct SplineLineOutput {
     const Mat4d& toWorld;
     RenderVisualizerLines& lines;
 
-    Result<void> Add(const Vec3d& start, const Vec3d& end) const noexcept {
-        return lines.AddLine(toWorld.TransformPoint(start), toWorld.TransformPoint(end),
-                             TerrainSplineLineColor, 0.0f, TerrainSplineLineDepthBias);
+    Result<void> Add(const Vec3d& start, const Vec3d& end, Color color) const noexcept {
+        return lines.AddLine(toWorld.TransformPoint(start), toWorld.TransformPoint(end), color,
+                             0.0f, TerrainSplineLineDepthBias);
     }
+
+    // 점선이다: 한 토막을 그리고 한 토막을 비운다(UE DrawDashedLine).
+    Result<void> AddDashed(const Vec3d& start, const Vec3d& end, Color color) const noexcept {
+        const Vec3d from = toWorld.TransformPoint(start);
+        const Vec3d line = toWorld.TransformPoint(end) - from;
+        const double length = line.Length();
+        if (!(length > 0.0) || !math::IsFinite(length)) {
+            return Result<void>::Success();
+        }
+
+        const double dash =
+            math::Max(TerrainSplineDashLength, length / (2.0 * TerrainSplineMaxDashes));
+        for (double at = 0.0; at < length; at += 2.0 * dash) {
+            const double stop = math::Min(at + dash, length);
+            if (auto added =
+                    lines.AddLine(from + line * (at / length), from + line * (stop / length), color,
+                                  0.0f, TerrainSplineLineDepthBias);
+                !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 네 점의 면이다(a-b와 c-d가 마주 보는 변).
+    Result<void> AddFace(const Vec3d& a, const Vec3d& b, const Vec3d& c, const Vec3d& d,
+                         Color color) const noexcept {
+        const Vec3d corners[] = {toWorld.TransformPoint(a), toWorld.TransformPoint(b),
+                                 toWorld.TransformPoint(c), toWorld.TransformPoint(d)};
+        color.a = TerrainSplineFaceAlpha;
+        auto added = lines.AddTriangle(corners[0], corners[1], corners[2], color);
+        return added ? lines.AddTriangle(corners[2], corners[1], corners[3], color) : Move(added);
+    }
+};
+
+// 폭의 끝과 감쇠의 끝이다.
+struct SplineEdge {
+    Vec3d side;
+    Vec3d falloff;
 };
 
 // 목록에 남은 객체가 없어진 오류다. 빈 자리와 같게 다룬다.
@@ -52,7 +107,7 @@ bool IsGoneSplineObject(ErrorCode error) noexcept {
 } // namespace
 
 TerrainSplinesComponent::TerrainSplinesComponent(Allocator& allocator) noexcept
-    : PrimitiveComponent(allocator), points(allocator), segments(allocator) {
+    : PrimitiveComponent(allocator), points(allocator), segments(allocator), selected_(allocator) {
     SetMobility(ComponentMobility::Static);
     InitializeHiddenInGame(true);
     generateOverlapEvents_ = false;
@@ -152,12 +207,36 @@ Result<const TerrainSplineShape*> TerrainSplinesComponent::Shape() const noexcep
     return Out::Success(&shape_);
 }
 
-Result<void>
-TerrainSplinesComponent::CollectVisualizerLines(RenderVisualizerLines& out) const noexcept {
-    if (drawnByTool_) {
-        return Result<void>::Success();
+Result<void> TerrainSplinesComponent::ShowForTool(Span<const ObjectHandle> selected,
+                                                  const TerrainSplineIconStyle& icon) noexcept {
+    Array<ObjectHandle> next(TerrainAllocator());
+    if (auto copied = next.TryAppend(selected); !copied) {
+        return copied;
     }
 
+    algo::Sort(Span<ObjectHandle>(next.Data(), next.Size()), &ObjectHandleLess);
+    selected_ = Move(next);
+    icon_ = icon;
+    isShownForTool_ = true;
+    return Result<void>::Success();
+}
+
+void TerrainSplinesComponent::HideForTool() noexcept {
+    isShownForTool_ = false;
+    selected_.Reset();
+}
+
+bool TerrainSplinesComponent::IsSelectedForTool(ObjectHandle object) const noexcept {
+    return isShownForTool_ &&
+           algo::BinarySearch(selected_.View(), object, &ObjectHandleLess) != algo::NotFound;
+}
+
+AssetId TerrainSplinesComponent::VisualizerSprite() const noexcept {
+    return isShownForTool_ ? editor_sprites::TerrainSplinePoint : AssetId{};
+}
+
+Result<void>
+TerrainSplinesComponent::CollectVisualizerLines(RenderVisualizerLines& out) const noexcept {
     auto built = Shape();
     if (!built) {
         return Result<void>::Failure(built.Error());
@@ -172,28 +251,68 @@ TerrainSplinesComponent::CollectVisualizerLines(RenderVisualizerLines& out) cons
             continue;
         }
 
-        if (auto added = out.AddPoint(toWorld.TransformPoint(point->center), TerrainSplineLineColor,
-                                      TerrainSplinePointPixels);
-            !added) {
+        const bool isSelected = IsSelectedForTool(points[index]);
+        const Color color = isSelected ? out.SelectionColor() : TerrainSplineLineColor;
+        const Vec3d center = toWorld.TransformPoint(point->center);
+        if (auto added = out.AddPoint(center, color, TerrainSplinePointPixels); !added) {
             return added;
         }
 
-        if (auto added = output.Add(point->left, point->right); !added) {
+        if (auto added = output.Add(point->left, point->right, color); !added) {
+            return added;
+        }
+
+        if (!isShownForTool_) {
+            continue;
+        }
+
+        for (const auto& [side, falloff] : {SplineEdge{point->left, point->falloffLeft},
+                                            SplineEdge{point->right, point->falloffRight}}) {
+            if (auto added = output.AddDashed(falloff, side, color); !added) {
+                return added;
+            }
+        }
+
+        if (!(icon_.halfSize > 0.0)) {
+            continue;
+        }
+
+        if (auto added = out.AddSprite(center + Vec3d(0.0, 0.0, icon_.height), icon_.halfSize,
+                                       isSelected ? color : TerrainSplineIconColor);
+            !added) {
             return added;
         }
     }
 
     for (usize segment = 0; segment < shape.SegmentCount(); ++segment) {
         const Span<const TerrainSplineCurvePoint> line = shape.SegmentPoints(segment);
+        const Color color =
+            IsSelectedForTool(segments[segment]) ? out.SelectionColor() : TerrainSplineLineColor;
         for (usize index = 1; index < line.Size(); ++index) {
             const TerrainSplineCurvePoint& from = line[index - 1];
             const TerrainSplineCurvePoint& to = line[index];
             for (Vec3d TerrainSplineCurvePoint::* const side :
                  {&TerrainSplineCurvePoint::center, &TerrainSplineCurvePoint::left,
                   &TerrainSplineCurvePoint::right}) {
-                if (auto added = output.Add(from.*side, to.*side); !added) {
+                if (auto added = output.Add(from.*side, to.*side, color); !added) {
                     return added;
                 }
+            }
+
+            if (!isShownForTool_) {
+                continue;
+            }
+
+            for (Vec3d TerrainSplineCurvePoint::* const side :
+                 {&TerrainSplineCurvePoint::falloffLeft, &TerrainSplineCurvePoint::falloffRight}) {
+                if (auto added = output.AddDashed(from.*side, to.*side, color); !added) {
+                    return added;
+                }
+            }
+
+            if (auto added = output.AddFace(from.left, from.right, to.left, to.right, color);
+                !added) {
+                return added;
             }
         }
     }

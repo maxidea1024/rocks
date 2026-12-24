@@ -60,7 +60,7 @@
 
 ### 45.4 렌더 장면(WorldIntegration)
 
-- `RenderVisualizerKind::EditorSprite`를 더한다. `BuildVisualizerElements`가 이 종류에서 sprite 하나를 만든다.
+- `RenderVisualizerKind::EditorSprite`를 더한다. `BuildVisualizerElements`가 이 종류에서 sprite 하나를 만든다. 아이콘이 아닌 sprite를 여럿 그리는 컴포넌트는 `Lines` 종류를 쓴다(렌더러 39.5e절 RS13d2e). 그 그림도 같은 폴더와 `EditorSpriteIds.h`에 둔다(지형 spline 점의 `S_TerrainSplinePoint`).
   - 자리는 컴포넌트의 world 위치, 반 크기는 0.5 × 0.25 × 텍셀 수(128이면 16 cm), 화면 크기 배율은 billboard와 같은 식(`ScreenSize` 0.0025), masked 기준은 0.3이다. 색은 `SceneComponent::EditorSpriteTint()`(가상, 기본 흰색)이고 `LightComponent`가 라이트 색으로 재정의한다(8비트 값을 선형 값으로 읽어 sRGB로 옮긴다).
   - 컴포넌트와 부모의 scale은 쓰지 않는다(UE 절대 scale).
 - 화살표는 `ArrowComponent`와 같은 기하(크기 1, 길이 80)를 +X 방향으로 그린다. 자리와 회전은 컴포넌트의 world 값이고, scale은 쓰지 않는다. 화면 크기 배율은 아이콘과 같다. 텍스처가 준비되기 전에도 그린다.

@@ -227,6 +227,8 @@ private:
     void OnActiveModeLeaving(EditorModeManager& modes, EditorMode* mode) noexcept override;
     void OnActiveModeChanged(EditorModeManager& modes, StringView previous) noexcept override;
     void OnUpdateRequested(EditorModeManager& modes) noexcept override;
+    void OnGizmoModeTaken(EditorModeManager& modes,
+                          const Optional<EditorViewportGizmoMode>& mode) noexcept override;
     bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override;
     void OnSceneViewDrawn() noexcept override;
     void OnSceneChanged() noexcept override;

@@ -1,5 +1,6 @@
 // 지형 spline component 시험이다(Docs/Design/Terrain 8.12.2절, 8.12.8절): 점과 segment의 값 사본,
-// 바뀔 때만 다시 만드는 모양, 그리는 선과 점, 도구가 그릴 때, 없어진 점, 게임 World의 거부.
+// 바뀔 때만 다시 만드는 모양, 그리는 선과 점, 도구가 켜졌을 때의 표시, 없어진 점, 게임 World의
+// 거부.
 #include "TerrainSplineTestSupport.h"
 #include "TerrainWorldTestSupport.h"
 
@@ -168,14 +169,68 @@ TEST(Terrain_SplinesComponentDrawsLines) {
         CHECK((bounds.boxExtent - Vec3d(512.0, 2000.0, 0.0)).Length() <= ComponentLineTolerance);
     }));
 
-    // 도구가 그리는 동안에는 그리지 않는다.
-    SplineLineSink hidden(owner.allocator);
+    // 도구가 꺼져 있으면 면과 그림이 없다.
+    CHECK(sink.triangles.IsEmpty() && sink.sprites.IsEmpty());
     REQUIRE(scene.With([](TerrainSplinesComponent& value) noexcept {
-        CHECK(!value.IsDrawnByTool());
-        value.SetDrawnByTool(true);
+        CHECK(!value.IsShownForTool() && value.VisualizerSprite().IsNull());
     }));
-    REQUIRE(scene.Draw(hidden));
-    CHECK(hidden.lines.IsEmpty() && hidden.points.IsEmpty());
+}
+
+// 도구가 켜지면 면, 감쇠의 점선, 점의 그림을 더하고 고른 것만 선택색이다.
+TEST(Terrain_SplinesComponentShowsForTool) {
+    TerrainTestWorld owner;
+    REQUIRE(owner.Ready());
+    SplineScene scene(owner);
+    REQUIRE(scene.Ready());
+    constexpr Color Plain(0, 192, 48);
+    constexpr Color Selected = SplineLineSink::Selection;
+    SplineLineSink off(owner.allocator);
+    REQUIRE(scene.Draw(off));
+    const ObjectHandle selected[] = {scene.end, scene.segment};
+    REQUIRE(scene.With([&](TerrainSplinesComponent& value) noexcept {
+        auto shown = value.ShowForTool(selected, {.height = 40.0, .halfSize = 30.0});
+        CHECK(value.IsShownForTool() && !value.VisualizerSprite().IsNull());
+        CHECK(value.IsSelectedForTool(scene.end) && !value.IsSelectedForTool(scene.start));
+        return shown;
+    }));
+    SplineLineSink on(owner.allocator);
+    REQUIRE(scene.Draw(on));
+    REQUIRE(on.points.Size() == 2 && on.sprites.Size() == 2);
+    CHECK(on.points[0].color == Plain && on.points[1].color == Selected);
+    CHECK(on.sprites[0].color == Color(255, 255, 255) && on.sprites[1].color == Selected);
+    CHECK(on.sprites[1].position == Vec3d(1024.0, 0.0, 40.0) && on.sprites[1].halfSize == 30.0);
+    // 길이 512의 토막 둘마다 삼각형 둘이다. 면은 옅다.
+    REQUIRE(on.triangles.Size() == 4);
+    CHECK((on.triangles[0].a - Vec3d(0.0, -1000.0, 0.0)).Length() <= ComponentLineTolerance);
+    for (const SplineLineSink::Triangle& face : on.triangles) {
+        CHECK(face.color.r == Selected.r && face.color.a > 0 && face.color.a < 128);
+    }
+
+    // 첫 점의 감쇠 1000은 100짜리 토막 다섯이다. 폭의 끝에서 멈추지 않고 겹치지 않는다.
+    CHECK(on.lines.Size() > off.lines.Size());
+    usize dashes = 0;
+    for (const SplineLineSink::Line& line : on.lines) {
+        if (math::Abs(line.start.x) <= ComponentLineTolerance &&
+            math::Abs(line.end.x) <= ComponentLineTolerance && line.start.y < -1000.5) {
+            CHECK(math::Abs((line.end - line.start).Length() - 100.0) <= ComponentLineTolerance);
+            CHECK(line.color == Plain);
+            ++dashes;
+        }
+    }
+
+    CHECK(dashes == 5);
+    // 그림의 크기가 0이면 그림만 없다. 끄면 처음과 같다.
+    REQUIRE(scene.With([](TerrainSplinesComponent& value) noexcept {
+        return value.ShowForTool({}, {.height = 0.0, .halfSize = 0.0});
+    }));
+    SplineLineSink bare(owner.allocator);
+    REQUIRE(scene.Draw(bare));
+    CHECK(bare.sprites.IsEmpty() && bare.triangles.Size() == 4);
+    CHECK(bare.points[1].color == Plain);
+    REQUIRE(scene.With([](TerrainSplinesComponent& value) noexcept { value.HideForTool(); }));
+    SplineLineSink again(owner.allocator);
+    REQUIRE(scene.Draw(again));
+    CHECK(again.lines.Size() == off.lines.Size() && again.triangles.IsEmpty());
 }
 
 TEST(Terrain_SplinesComponentRebuildsChangedShape) {

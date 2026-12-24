@@ -7,6 +7,7 @@
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 #include <Object/Event.h>
 #include <World/Lights/LightingChannels.h>
 #include <World/MovementOverlap.h>
@@ -522,6 +523,12 @@ public:
     // 컴포넌트만 보이는 프레임마다 불린다. 기본은 아무것도 담지 않는다. 오류: 할당 실패(그 프레임의
     // 시각화 전체가 실패한다).
     virtual Result<void> CollectVisualizerLines(RenderVisualizerLines& out) const noexcept;
+
+    // CollectVisualizerLines가 담는 그림(RenderVisualizerLines::AddSprite)의 텍스처다. 컴포넌트마다
+    // 하나다. 렌더 장면이 그 컴포넌트가 있는 동안 텍스처를 잡아 둔다. 기본은 null(그림 없음)이다.
+    virtual AssetId VisualizerSprite() const noexcept {
+        return {};
+    }
 
     // 실효 충돌 profile 이름이다(저장 값이 비면 클래스 기본 — 24.3.4절).
     StringView CollisionProfileName() const noexcept;

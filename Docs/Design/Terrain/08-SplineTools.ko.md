@@ -53,7 +53,7 @@
 - 시각화 종류 `RenderVisualizerKind::Lines`를 더한다: `PrimitiveComponent::CollectVisualizerLines(RenderVisualizerLines& out)`가 월드 좌표의 선과 점을 담는다. 다른 컴포넌트도 쓴다. 단순 선에 깊이 당김 `depthBias`를 더한다. 렌더러 39.5e절(RS13d2d)에 적는다.
 - component는 게임 World에 없으므로(`EditorOnly`) 이 선은 에디터 화면에만 있다. 숨기면 그리지 않는다.
 - 그리는 점은 값이 바뀔 때만 다시 구한다.
-- Splines 도구가 켜진 동안 대상 지형의 spline은 도구가 그리므로(8.12.5절) 그 component만 자기 선을 멈춘다(저장하지 않는 표시, `SetDrawnByTool`). 다른 지형의 것은 그대로 보인다.
+- Splines 도구가 켜진 동안에는 그 World의 모든 지형의 component가 도구의 모양까지 그린다(8.12.5절 "그리기"). 도구가 `ShowForTool(고른 객체들, 그림의 모양)`으로 켜고 `HideForTool()`로 끈다. 저장하지 않는 표시라 undo로 되살아난 component에는 다시 켜 준다.
 - 선을 눌러 지형 Actor를 고르는 것은 다른 시각화 요소와 같다.
 
 #### 8.12.3 TN10a2 — 래스터
@@ -164,7 +164,7 @@ Manage 탭의 도구다. 자리는 UE 도구 막대의 순서를 따른다. 붓�
 
 - 도구에 들어가면 고른 Actor를 놓는다. 나가면 spline의 선택을 비운다.
 - 고른 것은 Inspector에 보인다(`RequestInspect`).
-- 처음 segment를 고르면 gizmo의 방식을 기억하고 Scale로 바꾼다. 점을 다시 고르면 기억한 방식으로 돌아간다(SS:36–110).
+- 처음 segment를 고르면 gizmo의 방식을 기억하고 Scale로 바꾼다. 점을 다시 고르면 기억한 방식으로 돌아간다(SS:36–110). 비우기만 해서는 돌아가지 않는다(UE). 도구를 떠날 때도 돌아간다: UE는 Scale에 둔 채 떠나지만, 도구가 바꾼 것이니 도구가 되돌린다. 길은 `EditorModeManager::TakeGizmoMode`다(RocksStrata 51.4절).
 - **차례.** 마지막에 고른 것에서 이어진 길을 하나로 편 것이다(점과 segment). segment가 셋 이상인 점은 길을 끊는다. 처음, 앞, 다음, 끝으로 옮기고, 앞과 다음은 더하기도 있다. 고른 것이 서로 다른 길에 있으면 끈다(SS:237–520). UE에서 고리 모양의 길은 고른 점에서 시작한다.
 
 **누르기.** 화면에서 가까운 것을 고른다. 점은 그림과 자리의 점, segment는 그린 세 선에서 화면 거리로 보고, 없으면 좌우 선 사이의 면에 닿는지 본다(UE는 그 폭의 메시를 놓아 누르게 한다 — SP:2873). 점, 선, 면의 차례고, 같으면 카메라에 가까운 것이다. 지형에 가린 면은 고르지 않는다.
@@ -194,7 +194,7 @@ Manage 탭의 도구다. 자리는 UE 도구 막대의 순서를 따른다. 붓�
 
 **Alt + 끌기**(ST:1560–1730). 옮기기 방식에서 점 하나만 골랐을 때 복제한다. 이동을 세 번 모은 뒤 네 번째에 방향을 정한다. 이어진 segment가 하나면 그 방향이 90도 안일 때 나누고, 아니면 끝에 새 점을 잇는다. 둘 이상이면 늘 방향이 가장 가까운 segment를 나눈다(UE는 바로 앞의 것과만 견줘 셋부터 틀릴 수 있다). 끄는 동안 새 점이 따라가고 회전은 원래 점의 것이다. 나눈 segment의 접선 길이와 새 점의 폭, 감쇠는 처음 값에서 다시 구한다. 끝나면 설정이 켜져 있을 때 자동 회전한다.
 
-**그리기.** 도구가 켜진 동안 대상 지형의 spline 모두다(SP:230–430). 다른 지형의 것은 component가 그린다.
+**그리기.** 도구가 켜진 동안 그 World의 spline 모두다(SP:230–430). 대상이 아닌 지형의 것도 같은 모양이고 눌러 고를 수 있다. 면, 선, 점, 그림은 component가 그린다(`ShowForTool`). 도구는 고른 점의 앞쪽 선과 접선 손잡이만 그린다: 화면의 gizmo 방식을 따르기 때문이다.
 
 | 요소 | 모양 |
 | --- | --- |
@@ -205,11 +205,11 @@ Manage 탭의 도구다. 자리는 UE 도구 막대의 순서를 따른다. 붓�
 | 고른 점 | 앞쪽으로 ±20 cm의 흰 점선 |
 | 접선 손잡이 | 흰 선과 점 10 px, 끄는 동안 노랑 |
 
-그림은 `Terrain/SplinePoint` SVG다.
+그림은 `/Engine/Editor/Sprites/S_TerrainSplinePoint`다(RocksStrata 45장의 sprite와 같은 길). 면의 알파는 48이다. 감쇠 점선은 선 하나에 64토막까지고, 더 길면 토막을 늘인다.
 
 **Transaction 이름.** UE의 글에서 "Landscape"를 "Terrain"으로 바꾼다: "Add Terrain Spline Control Point", "Add Terrain Spline Segment", "Split Terrain Spline Segment", "Flip Terrain Spline Segment", "Delete Terrain Splines", "Snap Terrain Spline to Ground", "Auto-rotate Terrain Spline Control Points", "Auto-flip Terrain Spline Tangents", "Modify Terrain Spline Control Point", "Modify Terrain Spline Tangent", "Duplicate Terrain Spline Point", "Select Terrain Splines". 복사와 붙이기는 편집기의 Cut, Paste, Duplicate 이름을 쓴다.
 
-**코드.** `Private/Tools/Spline/`: `TerrainSplineTool`(누름과 끌기), `TerrainSplineSelection`, `TerrainSplinePath`(차례), `TerrainSplinePicking`(화면 거리), `TerrainSplineDrawing`. 모드의 몫은 `TerrainEditModeSpline.cpp`다.
+**코드.** `Private/Tools/Spline/`: `TerrainSplineTool`(누름과 끌기), `TerrainSplineSelection`, `TerrainSplinePath`(차례), `TerrainSplinePicking`(화면 거리), `TerrainSplineDrawing`(손잡이). 모드의 몫은 `TerrainEditModeSpline.cpp`다.
 
 #### 8.12.6 TN10a5 — 화면과 나머지
 

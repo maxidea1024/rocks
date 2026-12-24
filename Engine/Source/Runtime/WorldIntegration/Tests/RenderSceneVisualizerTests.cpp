@@ -402,7 +402,7 @@ TEST(WorldIntegration_RenderSceneEditorVisualizers) {
     REQUIRE(scene->AttachConnection(nullptr));
 }
 
-// 선과 점을 스스로 담는 컴포넌트(39.5e절 RS13d2d)다.
+// 요소를 스스로 담는 컴포넌트(39.5e절 RS13d2d, RS13d2e)다. sprite가 있으면 면과 그림도 담는다.
 class LineDrawingComponent final : public PrimitiveComponent {
     ROCKS_NATIVE_TYPE(LineDrawingComponent, PrimitiveComponent, 0x6e2b9d40c7f1835aull,
                       0xb4083fd52a9e671cull)
@@ -418,8 +418,28 @@ public:
             return line;
         }
 
-        return out.AddPoint(Vec3d(7.0, 8.0, 9.0), green, 6.0f);
+        if (auto point = out.AddPoint(Vec3d(7.0, 8.0, 9.0), green, 6.0f); !point) {
+            return point;
+        }
+
+        if (sprite.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        if (auto face = out.AddTriangle(Vec3d(), Vec3d(1.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0),
+                                        Color(0, 192, 48, 64));
+            !face) {
+            return face;
+        }
+
+        return out.AddSprite(Vec3d(0.0, 0.0, 100.0), 125.0, out.SelectionColor());
     }
+
+    AssetId VisualizerSprite() const noexcept override {
+        return sprite;
+    }
+
+    AssetId sprite;
 
 protected:
     bool WantsSystemState(SystemStateKind kind) const noexcept override {
@@ -471,6 +491,34 @@ TEST(WorldIntegration_RenderSceneSendsComponentLines) {
     const render::RenderSimplePoint& point = set.points[0];
     CHECK(point.position == Vec3d(7.0, 8.0, 9.0) && point.size == 6.0f);
     CHECK(point.color == render::RenderSimpleColor(0, 192, 48) && point.hitProxy == 2);
+    rig.connection->Commit(true);
+
+    // 텍스처가 준비되기 전에는 면만 보내고, 준비되면 그림도 보낸다. 색은 화면의 선택색이다.
+    FakeResources::Entry& icon = rig.resources.Ensure(IconAsset);
+    icon.textureState = TextureRenderState::Uploading;
+    icon.dimension = graphics::TextureDimension::Texture2D;
+    icon.textureWidth = IconWidth;
+    icon.textureHeight = IconHeight;
+    REQUIRE(world.With<LineDrawingComponent>(
+        drawing.Value(), [](LineDrawingComponent& value) noexcept { value.sprite = IconAsset; }));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+    CHECK(frame.packets[0].simpleElements[0].sprites.IsEmpty() && icon.users == 1);
+    rig.connection->Commit(true);
+    icon.textureState = TextureRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+    const render::RenderSimpleElementSet& drawn = frame.packets[0].simpleElements[0];
+    REQUIRE(drawn.triangles.Size() == 1 && drawn.sprites.Size() == 1);
+    CHECK(drawn.triangles[0].b == Vec3d(1.0, 0.0, 0.0) && drawn.triangles[0].hitProxy == 2);
+    CHECK(drawn.triangles[0].color == render::RenderSimpleColor(0, 192, 48, 64));
+    const render::RenderSimpleSprite& sprite = drawn.sprites[0];
+    const Color selection = render::ViewDesc().editorSelectionColor.ToSRGB();
+    CHECK(sprite.position == Vec3d(0.0, 0.0, 100.0) && sprite.hitProxy == 2);
+    CHECK(sprite.sizeX == 125.0f && sprite.sizeY == 125.0f && sprite.maskReference == 0.5f);
+    CHECK(sprite.texture.slot == rig.resources.TextureSlot(IconAsset));
+    CHECK(sprite.color ==
+          render::RenderSimpleColor(selection.r, selection.g, selection.b, selection.a));
     rig.connection->Commit(true);
 
     // 숨기면 묻지 않는다.

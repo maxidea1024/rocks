@@ -55,6 +55,10 @@ bool LevelViewportInteraction::HasModeTarget() const noexcept {
     return gizmo_.ModeTarget() != nullptr;
 }
 
+Optional<EditorViewportGizmoMode> LevelViewportInteraction::GizmoMode() const noexcept {
+    return gizmo_.Mode();
+}
+
 void LevelViewportInteraction::NotifyModeInput(bool redraw) noexcept {
     onModeInput_.ExecuteIfBound(redraw);
 }

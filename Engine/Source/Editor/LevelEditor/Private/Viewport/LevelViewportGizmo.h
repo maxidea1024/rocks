@@ -91,6 +91,16 @@ public:
 
     // 모드를 바꾼다(끄는 중이면 무시 — UE도 끄는 동안 모드 키를 받지 않는다).
     void SetMode(EditorViewportGizmoMode mode) noexcept;
+    // 편집 모드가 잠깐 바꾼다(51.4절). 바꾸기 전의 모드를 기억하고, 이미 바꾼 채면 처음 것을 그대로
+    // 둔다. 끄는 중이면 무시한다.
+    void TakeMode(EditorViewportGizmoMode mode) noexcept;
+    // TakeMode가 기억한 모드로 되돌린다(그사이 사용자가 바꿨어도 — UE). 기억한 것이 없거나 끄는
+    // 중이면 그대로다.
+    void ReturnMode() noexcept;
+    // 기억한 모드를 잊는다(편집 모드가 바뀌었다).
+    void ForgetTakenMode() noexcept {
+        returnMode_.Reset();
+    }
     // Translate → Rotate → Scale → Translate다(UE CycleTransformGizmos). Select면 그대로다(gizmo가
     // 없다 — UE OnCycleWidgetMode).
     void CycleMode() noexcept;
@@ -176,6 +186,9 @@ private:
     // 선택을 구독한 문서다(null이면 구독 없음).
     EditDocument* listened_ = nullptr;
     EditorViewportGizmoMode mode_ = EditorViewportGizmoMode::Translate;
+    // 편집 모드가 바꾼 모드와 그 전의 모드다. 바꾸지 않았으면 비어 있다.
+    EditorViewportGizmoMode takenMode_ = EditorViewportGizmoMode::Translate;
+    Optional<EditorViewportGizmoMode> returnMode_;
     EditorViewportGizmoSpace space_ = EditorViewportGizmoSpace::World;
     EditorViewportGizmoPart hovered_ = EditorViewportGizmoPart::None;
     EditorViewportGizmoDrag drag_;

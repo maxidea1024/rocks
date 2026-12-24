@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorViewport/EditorViewportGizmo.h>
 #include <EditorViewport/EditorViewportGizmoTarget.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/Modes/EditorModeCall.h>
@@ -24,6 +25,7 @@ using editor::EditorModeDesc;
 using editor::EditorModeListener;
 using editor::EditorModeManager;
 using editor::EditorModeToken;
+using editor::EditorViewportGizmoMode;
 using editor::SelectionModeId;
 
 namespace {
@@ -150,6 +152,14 @@ struct CountingListener final : public EditorModeListener {
         ++updates;
     }
 
+    void OnGizmoModeTaken(EditorModeManager&,
+                          const Optional<EditorViewportGizmoMode>& mode) noexcept override {
+        ++gizmoModes;
+        gizmoMode = mode;
+    }
+
+    int32 gizmoModes = 0;
+    Optional<EditorViewportGizmoMode> gizmoMode;
     // 있으면 목록 알림 때까지 부서진 모드 수를 적는다.
     const ModeLog* log = nullptr;
     int32 destroyedAtList = 0;
@@ -464,6 +474,13 @@ TEST(EditorModes_BlockAndUpdate) {
     CHECK(listener.updates == 0);
     modes.RequestUpdate();
     CHECK(listener.updates == 1);
+    CHECK(listener.gizmoModes == 0);
+    modes.TakeGizmoMode(EditorViewportGizmoMode::Scale);
+    CHECK(listener.gizmoModes == 1);
+    CHECK(listener.gizmoMode == Optional<EditorViewportGizmoMode>(EditorViewportGizmoMode::Scale));
+    modes.ReturnGizmoMode();
+    CHECK(listener.gizmoModes == 2);
+    CHECK(!listener.gizmoMode);
     modes.RemoveListener(listener);
 }
 

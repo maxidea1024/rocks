@@ -6,7 +6,7 @@
 
 레벨 편집기에서 한 가지 일에 집중하는 상태(지형 편집, 식생 칠하기 등)를 기능 모듈이 더하는 틀이다. 모드는 viewport 입력을 먼저 받고, 자기 화면을 Modes 패널에 넣고, 장면 위에 표시를 그리고, 편집 명령을 가로챌 수 있다. 첫 사용자는 지형 편집 모드다([지형](../Terrain/07-EditorMode.ko.md) 7.3절의 요구, 요청 번호 TNR11).
 
-상태: 개정 10(2026-12-24 — `RequestInspect`가 Actor나 컴포넌트가 아닌 레벨 객체도 보임: 지형의 edit layer). 개정 9(2026-12-23 — 편집 명령이 명령을 낸 요소를 함께 넘김: 모드가 까닭을 창으로 보임). 개정 8(2026-12-23 — 모드의 gizmo 대상을 끄는 동안 Esc는 끌기를 되돌림). 개정 7(2026-12-23 — gizmo 대상이 자기에게 보일 gizmo의 모드를 정함). 개정 6(2026-12-23 — TNR11c 리뷰 반영: Selection을 떠날 때의 알림, 움직이는 기본 단축키. 모드가 고른 것을 Inspector에 보이는 `RequestInspect`). 개정 5(2026-12-23 — TNR11c 구현: 모드 명령과 콤보, Modes 패널과 탭, 이 셋의 단위 시험과 실제 셸 검사). 개정 4(2026-12-23 — TNR11b 구현: 숨긴 gizmo 부위, Tryout이 바뀐 알림, 편집 명령을 묻는 곳 하나, View Modes 메뉴에 항목 더하기). 개정 3(2026-12-23 — 모드가 자기 gizmo 대상을 주면 gizmo가 모드보다 먼저). 개정 2(2026-12-23 — 리뷰 반영: 모든 단추를 모드가 먼저 받음, 모드 전용 gizmo 대상, 커서, 켤 때 셸 재료, 레벨 닫기 순서, 누름·키의 주인). 개정 1(2026-12-23 — 첫 판, 지형 세션이 쓰고 구현한다). 결정 번호는 STD330부터 쓴다.
+상태: 개정 11(2026-12-24 — 모드가 viewport의 gizmo 모드를 읽고 잠깐 바꿈: 지형 spline의 접선). 개정 10(2026-12-24 — `RequestInspect`가 Actor나 컴포넌트가 아닌 레벨 객체도 보임: 지형의 edit layer). 개정 9(2026-12-23 — 편집 명령이 명령을 낸 요소를 함께 넘김: 모드가 까닭을 창으로 보임). 개정 8(2026-12-23 — 모드의 gizmo 대상을 끄는 동안 Esc는 끌기를 되돌림). 개정 7(2026-12-23 — gizmo 대상이 자기에게 보일 gizmo의 모드를 정함). 개정 6(2026-12-23 — TNR11c 리뷰 반영: Selection을 떠날 때의 알림, 움직이는 기본 단축키. 모드가 고른 것을 Inspector에 보이는 `RequestInspect`). 개정 5(2026-12-23 — TNR11c 구현: 모드 명령과 콤보, Modes 패널과 탭, 이 셋의 단위 시험과 실제 셸 검사). 개정 4(2026-12-23 — TNR11b 구현: 숨긴 gizmo 부위, Tryout이 바뀐 알림, 편집 명령을 묻는 곳 하나, View Modes 메뉴에 항목 더하기). 개정 3(2026-12-23 — 모드가 자기 gizmo 대상을 주면 gizmo가 모드보다 먼저). 개정 2(2026-12-23 — 리뷰 반영: 모든 단추를 모드가 먼저 받음, 모드 전용 gizmo 대상, 커서, 켤 때 셸 재료, 레벨 닫기 순서, 누름·키의 주인). 개정 1(2026-12-23 — 첫 판, 지형 세션이 쓰고 구현한다). 결정 번호는 STD330부터 쓴다.
 
 ### 51.1 확인한 UE 5.8 사실
 
@@ -132,13 +132,16 @@ public:
     void SetBlockQuery(Delegate<EditorModeBlock()>&&) noexcept;
     EditorModeBlock Block() const noexcept;       // None, NoLevel, Tryout
     void RequestUpdate() noexcept;                // 다시 그리기와 Tick 여부 다시 보기
+    void TakeGizmoMode(EditorViewportGizmoMode) noexcept;  // 모든 viewport의 gizmo를 잠깐 바꾼다
+    void ReturnGizmoMode() noexcept;              // 바꾸기 전의 것으로
     Result<void> AddListener(EditorModeListener&) noexcept;
     void RemoveListener(EditorModeListener&) noexcept;
 };
 ```
 
 - 셸 재료와 까닭은 `LevelEditor` 모듈이 Startup에서 달고 Shutdown에서 뗀다. 셸 재료는 `ShellExtensions::Services()`(새로 더한다 — 패널 등록부가 쥔 `PanelServices`)다. 까닭은 셸 재료의 레벨 세션과 Tryout 상태로 정한다. Tryout이 시작되고 끝난 것은 `ShellTryoutState::OnChanged()`로 듣는다. 셸은 프레임 갱신 끝에 값이 바뀌었을 때만 부른다.
-- `EditorModeListener`는 다섯을 받는다: `OnModesChanged`(목록), `OnActiveModeLeaving`(끝내기 전 — 받은 누름, 키, hover, gizmo 끌기를 끝낸다. Selection을 떠날 때도 오고 그때 모드는 null이다. 다음 모드의 `Enter`보다 먼저다), `OnActiveModeChanged(previous)`, `OnUpdateRequested`, `OnModeActivationFailed`(실패 알림을 띄운다).
+- `EditorModeListener`는 여섯을 받는다: `OnModesChanged`(목록), `OnActiveModeLeaving`(끝내기 전 — 받은 누름, 키, hover, gizmo 끌기를 끝낸다. Selection을 떠날 때도 오고 그때 모드는 null이다. 다음 모드의 `Enter`보다 먼저다), `OnActiveModeChanged(previous)`, `OnUpdateRequested`, `OnGizmoModeTaken`, `OnModeActivationFailed`(실패 알림을 띄운다).
+- **gizmo 모드.** 모드는 `EditorViewportView::GizmoMode()`로 그 화면의 gizmo 모드를 읽는다(gizmo가 없는 화면은 빈 값). 고른 것에 따라 쓸 만한 gizmo가 다르면 `TakeGizmoMode`로 바꾼다. viewport마다 바꾸기 전의 모드를 기억하고 `ReturnGizmoMode`가 되돌린다. 바꾼 채로 또 바꾸면 처음 것을 그대로 기억하고, 사용자가 그사이 다른 모드로 갔으면 그것이 처음이 된다. gizmo를 끄는 중인 viewport는 두 부름을 무시한다. 활성 모드가 바뀌면 기억을 잊는다. 첫 사용자는 지형의 Splines 도구다(UE `LandscapeSplineSelection.cpp:36–110`).
 - 토큰을 놓으면 그 모드가 켜져 있을 때 Selection으로 돌아간 뒤 객체를 부순다.
 - 모드의 함수 안에서 `Activate`를 불러도 된다(예: Esc로 모드 끝내기). 바꾸기는 그 함수가 끝난 뒤에 한다. 부르는 쪽은 `EditorModeCall` 범위 안에서 모드의 입력 함수를 부르고, 가장 바깥 범위가 끝날 때 마지막 요청 하나만 한다. `Enter`, `Exit`, 관찰자 알림 안의 `Activate`는 `Busy`다. 모드의 함수 안에서 자기 토큰을 놓거나 레벨을 닫으면 Fatal이다.
 - 소유 스레드(셸 UI 스레드) 전용이다.
@@ -212,6 +215,7 @@ public:
 - **LevelEditor 단위 시험**
   - 입력 순서: 모드가 받으면 gizmo와 picking이 모름, 받지 않으면 지금과 같음, Tryout 키가 먼저, gizmo 끌기 중 키와 편집 명령 막힘.
   - 주인: 누름 중과 gizmo 끌기 중에 모드가 바뀔 때, 그 뒤의 끌기와 뗌이 버려짐, 쥔 키.
+  - gizmo 모드: 바꾸고 되돌리기, 거듭 바꾸기, 사용자가 그사이 바꾼 때, 끄는 중의 무시, 모드가 바뀐 뒤의 잊기.
   - gizmo 대상: 모드의 대상으로 그리고 끎, 모드와 겹친 자리는 gizmo가 받음, `ModeFor`, `AllowsPart`, `Begin` 거부, `Apply` 실패는 `Cancel`.
   - Tick: 타이머를 걸고 놓음, 지금 viewport만, `RequestUpdate`. Realtime이 꺼진 채 hover로 다시 그림.
   - 명령: 단축키 배정(아홉 개까지), 목록이 바뀔 때 사용자 단축키 유지, 편집 명령의 Skip·Process·Halt(viewport, Outliner, 패널).

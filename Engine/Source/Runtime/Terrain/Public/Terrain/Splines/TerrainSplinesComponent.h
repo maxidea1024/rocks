@@ -1,11 +1,15 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRefArray.h>
+#include <Terrain/Splines/TerrainSplineIconStyle.h>
 #include <Terrain/Splines/TerrainSplineNetwork.h>
 #include <Terrain/Splines/TerrainSplinePoint.h>
 #include <Terrain/Splines/TerrainSplineSegment.h>
@@ -22,7 +26,8 @@ class World;
 // 하위 객체고, spline edit layer의 갱신(8.12.3절)이 그 모양대로 지형을 깎고 칠한다. 게임은 병합한
 // 결과만 쓰므로 EditorOnly다: 쿠킹이 빼고 게임과 Tryout World에는 만들어지지 않는다.
 //
-// 에디터 화면에는 늘 가운데, 좌우 선과 점의 자리를 그린다. 만들기와 고치기는 TerrainTools의
+// 에디터 화면에는 늘 가운데, 좌우 선과 점의 자리를 그린다. Splines 도구가 켜진 동안(ShowForTool)은
+// 면, 감쇠 선, 점의 그림을 더하고 고른 것을 선택색으로 그린다. 만들기와 고치기는 TerrainTools의
 // TerrainSplineEdit이다.
 //
 // 사용 예:
@@ -65,17 +70,26 @@ public:
         return shapeRevision_;
     }
 
-    // Splines 도구가 이 spline을 대신 그리는지다. 참이면 component는 그리지 않는다. 저장하지
-    // 않는다.
-    void SetDrawnByTool(bool drawn) noexcept {
-        drawnByTool_ = drawn;
+    // Splines 도구가 켜졌다. 도구의 그림을 더하고 selected에 있는 점과 segment를 선택색으로 그린다
+    // (UE SetSelected, ShowSplineEditorMesh). 저장하지 않고 undo에도 남지 않는다. 다시 부르면
+    // 바꾼다. 오류: 할당 실패(앞의 상태 그대로).
+    Result<void> ShowForTool(Span<const ObjectHandle> selected,
+                             const TerrainSplineIconStyle& icon) noexcept;
+
+    // 도구가 꺼졌다. 선과 점의 자리만 그린다.
+    void HideForTool() noexcept;
+
+    bool IsShownForTool() const noexcept {
+        return isShownForTool_;
     }
 
-    bool IsDrawnByTool() const noexcept {
-        return drawnByTool_;
-    }
+    // 도구가 켜졌고 이 점이나 segment를 골랐는지다.
+    bool IsSelectedForTool(ObjectHandle object) const noexcept;
 
     Result<void> CollectVisualizerLines(RenderVisualizerLines& out) const noexcept override;
+
+    // 점의 그림이다. 도구가 꺼져 있으면 null이다.
+    AssetId VisualizerSprite() const noexcept override;
 
 protected:
     // 클래스 기본 충돌 profile이다(UE — 충돌이 없다).
@@ -104,7 +118,11 @@ private:
     ROCKS_NATIVE() mutable uint64 shapeRevision_ = 0;
     // 마지막 모양이 건너뛴 점과 segment의 수다. 같은 경고를 되풀이하지 않는다.
     ROCKS_NATIVE() mutable usize skippedReported_ = 0;
-    ROCKS_NATIVE() bool drawnByTool_ = false;
+    // Splines 도구의 표시다.
+    ROCKS_NATIVE() bool isShownForTool_ = false;
+    ROCKS_NATIVE() TerrainSplineIconStyle icon_;
+    // 고른 점과 segment다(ObjectHandleLess 순).
+    ROCKS_NATIVE() Array<ObjectHandle> selected_;
 };
 
 } // namespace rocks

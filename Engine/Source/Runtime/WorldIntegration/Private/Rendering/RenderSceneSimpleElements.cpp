@@ -311,12 +311,22 @@ render::RenderSimpleSprite VisualizerEditorSprite(const Vec3d& origin, Color tin
 }
 #endif
 
-// 컴포넌트가 담는 선과 점을 단순 요소로 받는다(39.5e절 RS13d2d).
+// 컴포넌트가 담는 요소를 받을 목록이다.
+struct VisualizerElementLists {
+    Array<render::RenderSimpleLine>& lines;
+    Array<render::RenderSimplePoint>& points;
+    Array<render::RenderSimpleTriangle>& triangles;
+    Array<render::RenderSimpleSprite>& sprites;
+};
+
+// 컴포넌트가 담는 요소를 단순 요소로 받는다(39.5e절 RS13d2d, RS13d2e). texture는 준비된 그림
+// 텍스처고, null이면 그림을 버린다.
 class VisualizerLineSink final : public RenderVisualizerLines {
 public:
-    VisualizerLineSink(Array<render::RenderSimpleLine>& lines,
-                       Array<render::RenderSimplePoint>& points) noexcept
-        : lines_(lines), points_(points) {
+    VisualizerLineSink(const VisualizerElementLists& lists, const TextureRenderInfo* texture,
+                       Color selection) noexcept
+        : lines_(lists.lines), points_(lists.points), triangles_(lists.triangles),
+          sprites_(lists.sprites), texture_(texture), selection_(selection) {
     }
 
     Result<void> AddLine(const Vec3d& start, const Vec3d& end, Color color, float thickness,
@@ -331,9 +341,39 @@ public:
             render::RenderSimplePoint{position, VisualizerPacked(color), size});
     }
 
+    Result<void> AddTriangle(const Vec3d& a, const Vec3d& b, const Vec3d& c,
+                             Color color) noexcept override {
+        return triangles_.TryPushBack(
+            render::RenderSimpleTriangle{a, b, c, VisualizerPacked(color)});
+    }
+
+    Result<void> AddSprite(const Vec3d& position, double halfSize, Color color,
+                           float maskReference) noexcept override {
+        if (texture_ == nullptr) {
+            return Result<void>::Success();
+        }
+
+        render::RenderSimpleSprite sprite;
+        sprite.position = position;
+        sprite.texture = render::RenderTextureRef{texture_->handle.slot};
+        sprite.sizeX = static_cast<float>(halfSize);
+        sprite.sizeY = static_cast<float>(halfSize);
+        sprite.color = VisualizerPacked(color);
+        sprite.maskReference = maskReference;
+        return sprites_.TryPushBack(sprite);
+    }
+
+    Color SelectionColor() const noexcept override {
+        return selection_;
+    }
+
 private:
     Array<render::RenderSimpleLine>& lines_;
     Array<render::RenderSimplePoint>& points_;
+    Array<render::RenderSimpleTriangle>& triangles_;
+    Array<render::RenderSimpleSprite>& sprites_;
+    const TextureRenderInfo* texture_;
+    Color selection_;
 };
 
 // 원·반원 선이다(UE DrawCircle·DrawHalfCircle — PrimitiveDrawingUtils.cpp:1074, 1223). 반원은
@@ -678,8 +718,14 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
         } else if (visualizer.kind == RenderVisualizerKind::Lines) {
             (void)world_->With<PrimitiveComponent>(
                 visualizer.component, [&](PrimitiveComponent& component) noexcept {
+                    TextureRenderInfo info;
+                    const bool hasTexture = ResolveVisualizerSprite(
+                        visualizer, component.VisualizerSprite(), component.IsVisible(), info);
                     if (component.IsVisible()) {
-                        VisualizerLineSink sink(visualizerLines_, visualizerPoints_);
+                        VisualizerLineSink sink({visualizerLines_, visualizerPoints_,
+                                                 visualizerTriangles_, visualizerSprites_},
+                                                hasTexture ? &info : nullptr,
+                                                selectionColors.selected.ToSRGB());
                         result = component.CollectVisualizerLines(sink);
                     }
                 });

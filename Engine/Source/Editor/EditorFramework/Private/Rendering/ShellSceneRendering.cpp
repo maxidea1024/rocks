@@ -585,7 +585,8 @@ ShellSceneRendering::AppendViewElements(FrameArena& arena,
                 const Span<const render::RenderSimpleLine> lines = viewElements_.Lines(group);
                 const Span<const render::RenderSimpleTriangle> triangles =
                     viewElements_.Triangles(group);
-                if (lines.IsEmpty() && triangles.IsEmpty()) {
+                const Span<const render::RenderSimplePoint> points = viewElements_.Points(group);
+                if (lines.IsEmpty() && triangles.IsEmpty() && points.IsEmpty()) {
                     continue;
                 }
 
@@ -608,6 +609,15 @@ ShellSceneRendering::AppendViewElements(FrameArena& arena,
                     copiedTriangles.Value()[index] = triangles[index];
                 }
 
+                auto copiedPoints = arena.TryNewArray<render::RenderSimplePoint>(points.Size());
+                if (!copiedPoints) {
+                    return Result<Packets>::Failure(copiedPoints.Error());
+                }
+
+                for (usize index = 0; index < points.Size(); ++index) {
+                    copiedPoints.Value()[index] = points[index];
+                }
+
                 render::RenderSimpleElementSet& set = sets.Value()[count++];
                 set = render::RenderSimpleElementSet{};
                 set.collection = render::RenderSimpleElementCollection::Editor;
@@ -617,6 +627,8 @@ ShellSceneRendering::AppendViewElements(FrameArena& arena,
                     Span<const render::RenderSimpleLine>(copiedLines.Value().Data(), lines.Size());
                 set.triangles = Span<const render::RenderSimpleTriangle>(
                     copiedTriangles.Value().Data(), triangles.Size());
+                set.points = Span<const render::RenderSimplePoint>(copiedPoints.Value().Data(),
+                                                                   points.Size());
                 pendingEditorElementLines_ += lines.Size();
                 pendingEditorElementTriangles_ += triangles.Size();
             }

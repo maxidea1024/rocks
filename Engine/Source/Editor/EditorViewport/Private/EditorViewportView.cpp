@@ -652,6 +652,11 @@ void EditorViewportView::SetInteraction(EditorViewportInteraction* interaction) 
     interaction_ = interaction;
 }
 
+Optional<EditorViewportGizmoMode> EditorViewportView::GizmoMode() const noexcept {
+    return interaction_ != nullptr ? interaction_->GizmoMode()
+                                   : Optional<EditorViewportGizmoMode>();
+}
+
 bool EditorViewportView::GiveKeyToInteraction(const ui::KeyEvent& key) noexcept {
     const bool down = key.input.type == input::InputEventType::KeyDown;
     if (interaction_ == nullptr || (!down && key.input.type != input::InputEventType::KeyUp)) {

@@ -265,3 +265,8 @@ RS13d2는 둘이다: **RS13d2a** 틀(렌더 장면의 시각화 컴포넌트 목
   - 종류 `RenderVisualizerKind::Lines`. 렌더 장면은 보이는 컴포넌트마다 `PrimitiveComponent::CollectVisualizerLines(RenderVisualizerLines& out)`를 부르고, 담은 선(두께, 깊이 당김)과 점을 그 컴포넌트의 시각화 요소로 보낸다. 수집, 깊이 그룹, 편집 hit proxy는 다른 시각화와 같다. 색은 받은 그대로다(모양 선의 0.5^2.2 배와 선택색은 컴포넌트가 정할 일이다).
   - 단순 선에 `RenderSimpleLine::depthBias`를 더한다(UE PDI `DrawLine`의 `DepthBias`). UE는 래스터 상태의 깊이 치우침을 쓰고, Rocks는 정점을 만들 때 clip z에 값 · w를 더한다. 장치 깊이에 같은 값이 더해지고 backend마다 다르지 않다. 유한하지 않은 값이 있는 집합은 다른 잘못된 값처럼 그리지 않는다.
   - 시험: `Renderer_SimpleElementDepthBias`(1픽셀과 두꺼운 선, 원근, 비유한 값), `WorldIntegration_RenderSceneSendsComponentLines`(선, 점, 숨김, hit proxy).
+- **RS13d2e 세부(개정 658) — 컴포넌트가 담는 삼각형과 sprite.** 지형 spline의 옅은 면과 점의 그림(지형 8.12.5절)이 첫 사용자다. UE는 이것을 프리미티브의 `DrawDynamicElements`에서 반투명 메시와 `DrawSprite`로 그린다.
+  - `RenderVisualizerLines`에 `AddTriangle(a, b, c, 색)`, `AddSprite(자리, 반 크기, 색, 마스크 기준)`, `SelectionColor()`를 더한다. 선택색은 렌더 장면이 아는 편집 선택색이다. 컴포넌트가 자기 일부(고른 segment)만 물들일 때 쓴다.
+  - 삼각형은 양면이고 빛을 받지 않는다. 에디터와 미리보기 World의 요소는 Editor 수집이라 합칠 때 정점 알파로 섞인다. 게임 World의 요소는 장면 pass에 불투명하게 그려진다. 렌더러는 바뀌지 않는다.
+  - sprite의 텍스처는 컴포넌트마다 하나다: `PrimitiveComponent::VisualizerSprite()`가 AssetId를 준다(기본은 없음). 텍스처를 푸는 길은 `EditorSprite` 종류와 같다. 아직 올라오지 않았으면 그 프레임의 sprite만 빠지고 선과 면은 그린다.
+  - 시험: `WorldIntegration_RenderSceneSendsComponentLines`에 더한다(텍스처를 올리는 동안 sprite 없음, 준비된 뒤 하나, 삼각형).

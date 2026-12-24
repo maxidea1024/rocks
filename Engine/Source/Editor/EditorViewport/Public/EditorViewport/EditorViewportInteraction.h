@@ -10,6 +10,8 @@
 
 namespace rocks::editor {
 
+enum class EditorViewportGizmoMode : uint8;
+
 // 누른 자리에서 곧은 거리가 이 값(viewport 물리 픽셀)을 넘으면 끌기다(Docs/Design/RocksStrata
 // 42.9절 1 — UE ViewportClickDragBehavior DragDistanceThreshold 2). 문턱 안의 뗌은 클릭이다.
 inline constexpr double EditorViewportDragThreshold = 2.0;
@@ -89,6 +91,11 @@ public:
     virtual Optional<input::MouseCursor>
     Cursor(const EditorViewportPointer& pointer) const noexcept {
         (void)pointer;
+        return {};
+    }
+
+    // 이 화면의 gizmo 모드다(51.4절). gizmo가 없는 처리기는 빈 값이다.
+    virtual Optional<EditorViewportGizmoMode> GizmoMode() const noexcept {
         return {};
     }
 

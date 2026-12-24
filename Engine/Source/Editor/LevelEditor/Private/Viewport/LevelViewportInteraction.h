@@ -79,6 +79,7 @@ public:
     void OnClick(const EditorViewportClick& click) noexcept override;
     void OnMarquee(const EditorViewportMarquee& marquee) noexcept override;
     void OnViewFocusLost() noexcept override;
+    Optional<EditorViewportGizmoMode> GizmoMode() const noexcept override;
 
 private:
     // 누름의 주인이다.
