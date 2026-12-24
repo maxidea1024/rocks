@@ -3,7 +3,7 @@
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssetsEditor/TryoutLevelCells.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
-#include <ScriptLevelHooks/ScriptWorldRegistryBinder.h>
+#include <ScriptGame/ScriptRegistryBinder.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/WorldSettings.generated.h>
@@ -237,11 +237,18 @@ struct LinkBench {
     bool Encode() noexcept {
         Allocator& allocator = types.env.allocator;
         World& world = *author.world;
-        ScriptWorldRegistryBinder binder(allocator, &author.opened.host, types.env.types,
-                                         ScriptRegistryContext{});
-        auto encoded = SyncLevelsForTryout(world);
+        ScriptRegistryBinder binder(allocator, types.env.types, ScriptRegistryContext{});
+        auto encoded = binder.Install();
         if (encoded) {
-            encoded = EncodeLevelForTryout(allocator, world, author.levelHandle, &binder, body);
+            encoded = binder.SetHost(&author.opened.host);
+        }
+
+        if (encoded) {
+            encoded = SyncLevelsForTryout(world);
+        }
+
+        if (encoded) {
+            encoded = EncodeLevelForTryout(allocator, world, author.levelHandle, body);
         }
 
         if (encoded) {
@@ -254,10 +261,14 @@ struct LinkBench {
 
     // 주 본문을 나눠 world에 편입한다.
     bool OpenMap(World& world) noexcept {
-        ScriptWorldRegistryBinder binder(tryoutTypes.allocator, world);
+        ScriptRegistryBinder binder(tryoutTypes.allocator, tryoutTypes.types);
+        if (!binder.Install() || !binder.SetHost(&host.host)) {
+            return FailWith("map", "binder");
+        }
+
         TryoutLevelAdoption report;
-        auto prepared = PrepareTryoutStreamingLevel(tryoutTypes.allocator, world, body,
-                                                    binder.Get(), cells, report, nullptr);
+        auto prepared =
+            PrepareTryoutStreamingLevel(tryoutTypes.allocator, world, body, cells, report, nullptr);
         if (!prepared || !AdoptPreparedTryoutLevel(world, Move(prepared.Value()), report)) {
             return FailWith("map", prepared ? "adopt" : ErrorCodeName(prepared.Error()));
         }

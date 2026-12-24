@@ -85,7 +85,7 @@ Result<void> LevelCookReferenceReader::AddLevel(const AssetIndexEntry& entry) no
     return Result<void>::Success();
 }
 
-Result<void> LevelCookReferenceReader::AddScriptAssets(const LevelScriptClassKeySource* scripts,
+Result<void> LevelCookReferenceReader::AddScriptAssets(const ScriptClassCookSource* scripts,
                                                        Span<const TypeId> placementTypes,
                                                        LevelBodyEncodeResult& body) noexcept {
     if (scripts == nullptr) {

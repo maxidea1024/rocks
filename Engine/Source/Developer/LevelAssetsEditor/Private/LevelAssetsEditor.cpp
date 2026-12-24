@@ -20,11 +20,11 @@
 #include <World/EntityRemap.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
+#include <WorldBody/WorldBodyRegistryBinding.h>
 
 #include "LevelComponentRows.h"
 #include "LevelEmbeddedLevels.h"
 #include "LevelEntityOrder.h"
-#include "LevelScriptBind.h"
 
 // 레벨 패키지 편집기 도구다(Docs/Design/LevelPackage 2.4·3.2절).
 namespace rocks {
@@ -476,11 +476,8 @@ Result<void> WithLevelCopy(const AssetTypeHookContext& context, const LevelCopyS
     ObjectRegistry temporary(allocator, context.types, NewLevelRegistryContext, options);
     const ObjectAccessContext access = temporary.OwnerAccess();
     // Sparks 클래스 객체를 만들 수 있게 runtime을 묶는다(03-SaveLoad.ko.md 3.7절 LP8a).
-    const LevelScriptRegistryBinder* binder = FindLevelScriptRegistryBinder(&context.table);
-    bool bound = false;
-    if (auto bindResult =
-            level_detail::BindLevelScriptRegistry(binder, temporary, source.original, use, bound);
-        !bindResult) {
+    WorldBodyRegistryBinding binding("Level", source.original.value, use);
+    if (auto bindResult = binding.Bind(temporary); !bindResult) {
         error = bindResult.Error();
     }
 
@@ -513,8 +510,7 @@ Result<void> WithLevelCopy(const AssetTypeHookContext& context, const LevelCopyS
         error = closed.Error();
     }
 
-    level_detail::ReleaseLevelScriptRegistry(binder, temporary, bound, closed.IsOk(),
-                                             source.original, use);
+    binding.Release(closed.IsOk());
 
     if (error != ErrorCode::None) {
         return Result<void>::Failure(error);

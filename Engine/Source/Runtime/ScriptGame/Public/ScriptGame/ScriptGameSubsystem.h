@@ -14,6 +14,7 @@
 #include <ScriptGame/CookedScriptProgram.h>
 #include <ScriptGame/ScriptProgram.h>
 #include <ScriptGame/ScriptProgramHost.h>
+#include <ScriptGame/ScriptRegistryBinder.h>
 #include <ScriptWorld/ScriptSession.h>
 
 namespace rocks {
@@ -63,6 +64,10 @@ RegisterScriptGameSettings(config::ConfigContext& context) noexcept;
 // 프로그램 세대·session·bridge는 ScriptProgramHost가 가진다(35-EI6f.ko.md 32.103절 f3-D1 — 레벨
 // 편집기와 같은 규칙). 이 Subsystem은 목록 경로·bridge 공급처·World 수명·프레임 끝 정리를 정한다.
 //
+// 임시 Registry(54-EI11.ko.md 54.3절): Engine의 TypeRegistry에 ScriptRegistryBinder를 건다. Sparks
+// 클래스가 든 prefab을 펼칠 때(임시 Registry에서 객체를 만든다)와 Tryout이 레벨을 준비할 때 이
+// session이 묶인 World의 문맥으로 링크한다.
+//
 // 스레드: Engine과 같은 게임 스레드 전용이다.
 class ROCKS_SCRIPTGAME_API ScriptGameSubsystem final : public EngineSubsystem {
 public:
@@ -84,6 +89,7 @@ public:
     //     오류.
     //   - WorldService가 쓰는 에셋을 올리지 못함은 그 로드 오류(Docs/Design/SparksRelease.ko.md
     //     4.1.1절 — service는 레벨보다 먼저 만들어지므로 여기서 상주시켜 끝까지 쥔다).
+    //   - Engine의 TypeRegistry에 다른 임시 Registry binder가 이미 걸려 있음 AlreadyExists.
     //   - 할당 실패 OutOfMemory.
     Result<void> Initialize(Engine& engine) noexcept override;
 
@@ -159,6 +165,8 @@ private:
 
     Allocator& allocator_;
     ScriptProgramHost host_;
+    // Engine의 TypeRegistry에 거는 임시 Registry binder다(host_를 빌린다 — 먼저 놓는다).
+    UniquePtr<ScriptRegistryBinder> binder_;
     // Initialize 때 받은 Engine이다(기다려 올리는 구간을 연다).
     Engine* engine_ = nullptr;
     // 상주시킨 에셋, HoldClassAssets가 준 클래스, 그것을 구한 프로그램이다.

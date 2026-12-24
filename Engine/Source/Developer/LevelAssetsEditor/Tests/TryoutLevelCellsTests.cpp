@@ -223,8 +223,7 @@ TEST(TryoutLevelCells_SkipsUndividedLevels) {
     REQUIRE(tryout.Encode());
     REQUIRE(tryout.body.streaming.enabled);
     // 나눌 값이 있어도 PrepareTryoutLevel은 레벨을 통째로 준비한다.
-    REQUIRE(
-        AdoptTryoutLevel(tryout.host.allocator, *tryout.host.world, tryout.body, nullptr, nullptr));
+    REQUIRE(AdoptTryoutLevel(tryout.host.allocator, *tryout.host.world, tryout.body, nullptr));
     CHECK(!tryout.Copied(nearby).IsNull());
 }
 
@@ -244,8 +243,8 @@ TEST(TryoutLevelCells_Refusals) {
         REQUIRE(game.world.Get() != nullptr);
         TryoutLevelCells cells(game.allocator);
         TryoutLevelAdoption report;
-        CHECK(PrepareTryoutStreamingLevel(game.allocator, *game.world, tryout.body, nullptr, cells,
-                                          report, nullptr)
+        CHECK(PrepareTryoutStreamingLevel(game.allocator, *game.world, tryout.body, cells, report,
+                                          nullptr)
                   .Error() == ErrorCode::InvalidArgument);
     }
 
@@ -265,8 +264,7 @@ TEST(TryoutLevelCells_Refusals) {
     REQUIRE(row != nullptr);
     const double edge = row->boundsMax.x;
     row->boundsMax.x = TooFar;
-    CHECK(RefreshTryoutCells(tryout.host.allocator, *tryout.host.world, tryout.body, nullptr,
-                             tryout.cells)
+    CHECK(RefreshTryoutCells(tryout.host.allocator, *tryout.host.world, tryout.body, tryout.cells)
               .Error() == ErrorCode::InvalidArgument);
     CHECK(tryout.cells.records.Size() == 1 && !tryout.cells.bodies[0].IsEmpty());
     AssetDiagnosticCode code = AssetDiagnosticCode::None;
@@ -301,14 +299,12 @@ TEST(TryoutLevelCells_Refresh) {
     REQUIRE(tryout.OpenMap());
     TryoutLevelCells refreshed(tryout.host.allocator);
     // 셀 수가 다른 표는 다른 레벨의 것이다.
-    CHECK(RefreshTryoutCells(tryout.host.allocator, *tryout.host.world, tryout.body, nullptr,
-                             refreshed)
+    CHECK(RefreshTryoutCells(tryout.host.allocator, *tryout.host.world, tryout.body, refreshed)
               .Error() == ErrorCode::CorruptData);
     TryoutLevelAdoption report;
     REQUIRE(PrepareTryoutStreamingLevel(tryout.host.allocator, *tryout.host.world, tryout.body,
-                                        nullptr, refreshed, report, nullptr));
-    REQUIRE(RefreshTryoutCells(tryout.host.allocator, *tryout.host.world, tryout.body, nullptr,
-                               refreshed));
+                                        refreshed, report, nullptr));
+    REQUIRE(RefreshTryoutCells(tryout.host.allocator, *tryout.host.world, tryout.body, refreshed));
     REQUIRE(refreshed.records.Size() == 2 && tryout.cells.records.Size() == 2);
     for (usize index = 0; index < 2; ++index) {
         CHECK(SameCell(refreshed.records[index], tryout.cells.records[index]));

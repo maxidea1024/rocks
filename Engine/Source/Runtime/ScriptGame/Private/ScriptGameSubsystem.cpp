@@ -173,6 +173,20 @@ Result<void> ScriptGameSubsystem::Initialize(Engine& engine) noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    auto binder = UniquePtr<ScriptRegistryBinder>::TryMake(allocator_, allocator_, engine.Types());
+    Result<void> installed =
+        binder ? binder.Value()->SetHost(&host_) : Result<void>::Failure(binder.Error());
+    if (installed) {
+        installed = binder.Value()->Install();
+    }
+
+    if (!installed) {
+        static_cast<void>(host_.Close());
+        return installed;
+    }
+
+    binder_ = Move(binder.Value());
+
     // 에셋 Subsystem이 없으면 에셋 bridge가 리터럴을 거부하므로 상주시킬 것도 없다.
     engine_ = &engine;
     if (bridges.assets != nullptr) {
@@ -185,6 +199,7 @@ Result<void> ScriptGameSubsystem::Initialize(Engine& engine) noexcept {
 
         if (!loaded) {
             held_.Reset();
+            binder_.Reset();
             static_cast<void>(host_.Close());
             return loaded;
         }
@@ -250,6 +265,7 @@ void ScriptGameSubsystem::Deinitialize(Engine&) noexcept {
     // 의존).
     held_.Reset();
     heldOf_ = nullptr;
+    binder_.Reset();
     // 남은 Sparks 객체는 엔진 수명 소유자의 계약 위반이다(World·GameInstance는 이미 끝났다).
     // 등록이 runtime 함수표를 가리키므로 session을 소멸할 수 없다.
     if (auto closed = host_.Close(); !closed) {
@@ -268,7 +284,6 @@ Span<const SubsystemKey> ScriptGameSubsystem::OuterObjectKeys() const noexcept {
 }
 
 void* ScriptGameSubsystem::FindOuterObject(SubsystemKey key) noexcept {
-    // host 키는 임시 Registry binder가 찾는다(32.129절 b2-D2 — Tryout 합류).
     if (key == SubsystemKeyOf<ScriptProgramHost>()) {
         return &host_;
     }

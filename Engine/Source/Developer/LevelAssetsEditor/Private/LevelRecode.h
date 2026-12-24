@@ -7,7 +7,6 @@
 #include <Object/SoftObjectRef.h>
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssets/LevelEntityLookup.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <World/EntityRef.h>
 #include <World/Level.h>
 #include <World/LevelStrip.h>
@@ -137,11 +136,13 @@ Result<void> CookRecodedPlacements(Allocator& allocator, ObjectRegistry& registr
 // 배치 기록 꺼내기·고치기(cook)·Soft 값·Entity 값 모으기 오류(Error 로그), nodeCheck 노드가 본문에
 // 없음 InvalidArgument(Error 로그), componentData->locate·cook의 오류, 임시 Registry 닫기 오류,
 // 할당 실패.
-Result<void> RecodeLevelBodyCooked(
-    Allocator& allocator, ObjectRegistry& registry, AssetId asset, Span<const uint8> editorBytes,
-    const WorldBodyTables& tables, ContextId context, StringView use, LevelBodyEncodeResult& out,
-    LevelRecodeReport& report, const LevelRecodePlacements* placements,
-    const LevelRecodeNodeCheck* nodeCheck, const LevelRecodeComponentData* componentData,
-    const LevelRecodeCells* cells, const LevelScriptRegistryBinder* binder) noexcept;
+Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
+                                   Span<const uint8> editorBytes, const WorldBodyTables& tables,
+                                   ContextId context, StringView use, LevelBodyEncodeResult& out,
+                                   LevelRecodeReport& report,
+                                   const LevelRecodePlacements* placements,
+                                   const LevelRecodeNodeCheck* nodeCheck,
+                                   const LevelRecodeComponentData* componentData,
+                                   const LevelRecodeCells* cells) noexcept;
 
 } // namespace rocks::level_detail

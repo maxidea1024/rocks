@@ -35,4 +35,8 @@ Result<void> RegisterCommandletCookProcessors(void* state, CookProcessorTable& t
     return Result<void>::Success();
 }
 
+void ReleaseCommandletCookTypes(void* state) noexcept {
+    static_cast<CommandletCookProcessors*>(state)->processors.prefab.ReleaseTypes();
+}
+
 } // namespace rocks

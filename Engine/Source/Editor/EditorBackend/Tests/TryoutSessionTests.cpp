@@ -343,7 +343,7 @@ TEST(TryoutSession_MainLevelOverrideDecidesDirector) {
         // 편집 World의 주 Level이었는지는 복사 표시다(시험 편집 레벨은 CreateLevel이라 주가
         // 아니다).
         const bool encoded = written && SyncLevelsForTryout(*scene.edit) &&
-                             EncodeLevelForTryout(env.allocator, *scene.edit, level, nullptr, body);
+                             EncodeLevelForTryout(env.allocator, *scene.edit, level, body);
         body.main = main;
         return encoded;
     };
@@ -551,8 +551,8 @@ TEST(TryoutSession_FindEngineSubsystem) {
     CHECK(!late && late.Error() == ErrorCode::WrongContext);
 }
 
-// 시작하는 가운데 온 끝내기 요청은 시작을 마친 뒤 첫 Step이 처리한다. 프레임은 돌지 않는다. 시작 전의
-// 요청은 남지 않는다.
+// 시작하는 가운데 온 끝내기 요청은 시작을 마친 뒤 첫 Step이 처리한다. 프레임은 돌지 않는다. 시작
+// 전의 요청은 남지 않는다.
 TEST(TryoutSession_StopRequestedWhileStarting) {
     AssetEnv env;
     REQUIRE(env.Ready());

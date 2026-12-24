@@ -3,7 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
+#include <WorldBodyEditor/ScriptClassCookSource.h>
 #include <Object/AssetId.h>
 #include <ScriptGame/ScriptAssetUses.h>
 
@@ -14,7 +14,7 @@ namespace rocks {
 class ScriptAssetLookup;
 class ScriptProgram;
 
-// LevelScriptClassKeySource 구현이다: 클래스를 정의한 모듈과 그 import 닫힘(기반 사슬·필드 struct
+// ScriptClassCookSource 구현이다: 클래스를 정의한 모듈과 그 import 닫힘(기반 사슬·필드 struct
 // 모듈 — 다른 모듈 선언 참조가 모두 담는다)의 (경로, contentHash)를 경로 순으로 쓴다. 프로그램 전체
 // 해시는 쓰지 않으므로 관계없는 모듈을 고쳐도 그 클래스를 쓰는 레벨의 키는 그대로다.
 //
@@ -27,12 +27,12 @@ class ScriptProgram;
 // 사용 예(쿠킹 준비):
 //   ScriptClassKeys keys(allocator);
 //   if (auto built = keys.Build(*host.CurrentProgram(), &lookup); !built) { return built; }
-//   processor.SetScriptClassKeySource(&keys);
+//   processor.SetScriptClassCookSource(&keys);
 //
 // 수명: program은 이 객체보다 오래 살고 그동안 바뀌지 않는다(쿠킹 parent는 reload하지 않는다).
 // WriteClassKey는 읽기만 하므로 Build 뒤 어느 스레드에서 불러도 된다(호출마다 allocator로 작업
 // 목록을 잡는다 — allocator는 동시 사용이 안전해야 한다).
-class ROCKS_SCRIPTLEVELHOOKS_API ScriptClassKeys final : public LevelScriptClassKeySource {
+class ROCKS_SCRIPTLEVELHOOKS_API ScriptClassKeys final : public ScriptClassCookSource {
 public:
     explicit ScriptClassKeys(Allocator& allocator) noexcept;
 

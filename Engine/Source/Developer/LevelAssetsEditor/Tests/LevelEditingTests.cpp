@@ -1561,7 +1561,7 @@ TEST(LevelEditing_LightingDataPaths) {
         auto lighting = world->GetLevelLightingData(level);
         CHECK(lighting && lighting.Value() == FixedId(LitDataId));
         TryoutLevelBody body(env.allocator);
-        REQUIRE(EncodeLevelForTryout(env.allocator, *world, level, nullptr, body));
+        REQUIRE(EncodeLevelForTryout(env.allocator, *world, level, body));
         CHECK(body.lightingData == FixedId(LitDataId));
 
         // 편집 저장은 lightingData를 쓰지 않는다(이전 값 그대로).

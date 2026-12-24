@@ -3,16 +3,17 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
-#include <ScriptLevelHooks/ScriptWorldRegistryBinder.h>
+#include <ScriptGame/ScriptRegistryBinder.h>
 #include <World/Actor.generated.h>
 #include <WorldTestFixtures/NativeEditDataFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 #include <string.h>
 
 // Sparks 클래스 Actor 레벨의 Tryout 복사 끝단 시험이다(Docs/Design/LevelPackage/03-SaveLoad.ko.md
-// 3.7절 LP8b2): 편집 host에 묶인 편집 World의 레벨(Marker와 native 편집 데이터 Actor)을 셸 생성자
-// binder로 Encode하고, 편집과 다른 TypeRegistry(Tryout Engine — g2-D2)의 Tryout host가 묶은 Tryout
-// World에 World 생성자 binder로 Prepare·AdoptPrepared한다. binder가 없으면 두 쪽 다 WrongContext다.
+// 3.7절): 편집 host에 묶인 편집 World의 레벨(Marker와 native 편집 데이터 Actor)을 Encode하고,
+// 편집과 다른 TypeRegistry(Tryout Engine — g2-D2)의 Tryout host가 묶은 Tryout World에
+// Prepare·AdoptPrepared한다. 두 쪽 다 자기 TypeRegistry에 건 binder를
+// 쓰고(Docs/Design/ScriptRuntime/ 54-EI11.ko.md 54.3절), binder가 없으면 WrongContext다.
 using namespace rocks;
 using namespace rocks::test::script_level_package;
 using namespace rocks::test::script_level_tryout;
@@ -58,9 +59,9 @@ bool PayloadCarried(World& world, Guid entity) noexcept {
 
 } // namespace
 
-// 편집: binder null이면 Encode가 WrongContext이고 본문이 빈다(native 노드 확인 다시 쓰기의 임시
-// Registry가 Marker를 만들지 못한다). 셸 생성자 binder면 성공·native 노드 1·묶임이 풀린다.
-// Tryout: binder null이면 Prepare가 WrongContext·진단 None·Level 없음, World 생성자 binder면
+// 편집: binder가 없으면 Encode가 WrongContext이고 본문이 빈다(native 노드 확인 다시 쓰기의 임시
+// Registry가 Marker를 만들지 못한다). 셸 생성자 binder를 걸면 성공·native 노드 1·묶임이 풀린다.
+// Tryout: binder가 없으면 Prepare가 WrongContext·진단 None·Level 없음, 게임 생성자 binder를 걸면
 // Prepare·AdoptPrepared 성공 — Marker는 Score 11·Gain 13·Seeded 7, native payload가 실린다.
 TEST(ScriptLevelTryout_CopiesSparksActor) {
     Logs logs;
@@ -98,16 +99,17 @@ TEST(ScriptLevelTryout_CopiesSparksActor) {
     REQUIRE(SyncLevelsForTryout(editWorld));
 
     TryoutLevelBody refused(allocator);
-    CHECK(EncodeLevelForTryout(allocator, editWorld, level.Value(), nullptr, refused).Error() ==
+    CHECK(EncodeLevelForTryout(allocator, editWorld, level.Value(), refused).Error() ==
           ErrorCode::WrongContext);
     CHECK(refused.bytes.IsEmpty() && refused.nativeNodes.IsEmpty());
 
-    ScriptWorldRegistryBinder editBinder(allocator, &editHost.host, types.env.types,
-                                         ScriptRegistryContext{});
+    ScriptRegistryBinder editBinder(allocator, types.env.types, ScriptRegistryContext{});
+    REQUIRE(editBinder.Install());
+    REQUIRE(editBinder.SetHost(&editHost.host));
     TryoutLevelBody body(allocator);
-    REQUIRE(EncodeLevelForTryout(allocator, editWorld, level.Value(), &editBinder, body));
+    REQUIRE(EncodeLevelForTryout(allocator, editWorld, level.Value(), body));
     CHECK(body.nativeNodes.Size() == 1);
-    CHECK(!editBinder.IsBound());
+    CHECK(editBinder.BoundCount() == 0);
     // 합류 host가 임시 Registry를 묶고 풀어도 편집 World 묶음은 그대로다.
     CHECK(editHost.host.Session().BoundWorld() == &editWorld);
 
@@ -124,22 +126,22 @@ TEST(ScriptLevelTryout_CopiesSparksActor) {
         {
             TryoutLevelAdoption report;
             AssetDiagnosticCode code = AssetDiagnosticCode::CorruptPackage;
-            auto prepared = PrepareTryoutLevel(tryoutTypes.allocator, tryoutWorld, body, nullptr,
-                                               report, &code);
+            auto prepared =
+                PrepareTryoutLevel(tryoutTypes.allocator, tryoutWorld, body, report, &code);
             CHECK(prepared.Error() == ErrorCode::WrongContext);
             CHECK(code == AssetDiagnosticCode::None);
         }
 
         CHECK(CountLevels(tryoutWorld) == levels);
-        ScriptWorldRegistryBinder tryoutBinder(tryoutTypes.allocator, tryoutWorld);
-        REQUIRE(tryoutBinder.Get() != nullptr);
+        ScriptRegistryBinder tryoutBinder(tryoutTypes.allocator, tryoutTypes.types);
+        REQUIRE(tryoutBinder.Install());
+        REQUIRE(tryoutBinder.SetHost(&tryoutHost.host));
         TryoutLevelAdoption report;
         AssetDiagnosticCode code = AssetDiagnosticCode::CorruptPackage;
-        auto prepared = PrepareTryoutLevel(tryoutTypes.allocator, tryoutWorld, body,
-                                           tryoutBinder.Get(), report, &code);
+        auto prepared = PrepareTryoutLevel(tryoutTypes.allocator, tryoutWorld, body, report, &code);
         REQUIRE(prepared);
         CHECK(code == AssetDiagnosticCode::None);
-        CHECK(!tryoutBinder.IsBound());
+        CHECK(tryoutBinder.BoundCount() == 0);
         CHECK(tryoutHost.host.Session().BoundWorld() == &tryoutWorld);
         REQUIRE(AdoptPreparedTryoutLevel(tryoutWorld, Move(prepared.Value()), report));
         CHECK(CountLevels(tryoutWorld) == levels + 1);

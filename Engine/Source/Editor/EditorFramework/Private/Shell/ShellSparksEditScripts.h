@@ -3,7 +3,6 @@
 #include "ShellSparksLevelContext.h"
 #include "ShellTryoutSparks.h"
 
-#include <AssetRuntime/AssetTypeHooks.h>
 #include <Core/Error.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -19,7 +18,7 @@ class ProjectLayout;
 class ScriptAssetLookup;
 class ScriptProgramHost;
 class ScriptSession;
-class ScriptWorldRegistryBinder;
+class ScriptRegistryBinder;
 class World;
 } // namespace rocks
 
@@ -67,11 +66,11 @@ struct ShellSparksEditAssets {
 //   ROCKS_ON_SCOPE_EXIT { editScripts.BeginShutdown(); };
 //   editScripts.Start(tryoutScripts, assets.Session().Layout(),
 //                     {sceneConnection.Manager(), &editAssetLookup},
-//                     {&assets.Hooks(), &assets.Types(), shellTags.Dictionary(), settings});
+//                     {&assets.Types(), shellTags.Dictionary(), settings});
 //   ... 셸 프레임마다 editScripts.Tick(&levels.Session(), &sparksSave) ...
 //
-// 레벨 사본(LP7 복제·새 레벨·Tryout 인코딩)의 임시 Registry에는 Start가 만든 binder가 같은
-// 프로그램의 합류 host를 묶는다(32.129절 c-D2·c-D3 — level의 hook 표에 LevelAsset 확장으로 건다).
+// 레벨·prefab 사본의 임시 Registry에는 Start가 만든 binder가 같은 프로그램의 합류 host를 묶는다
+// (54-EI11.ko.md 54.3절 — level의 TypeRegistry에 건다).
 //
 // 수명: 생성자 인자와 Start 인자(재료 view·layout·manager·level 재료)는 이 객체보다 오래 산다. 레벨
 // 세션은 이 객체보다 먼저 끝난다(그 hook이 여기를 부른다). UI 스레드 전용이다.
@@ -91,7 +90,7 @@ public:
     // 재료가 비면 Info 뒤 session 없이 끝이다. 목록이 없으면 빈 프로그램 session이다(첫 저장
     // compile이 reload로 더한다). 읽기 실패는 Warning·실패 알림과 다시 세움 표지다(b-D3). assets는
     // 편집 bridge의 에셋 재료다(51장 ea-D5). 두 번 부르면 아무것도 하지 않는다(Warning). level은
-    // 레벨 사본 binder 재료다(hooks·types가 null이면 binder 없음 — 32.129절 c-D2). 재료가 비어도
+    // 임시 Registry binder 재료다(types가 null이면 binder 없음 — 54.3절). 재료가 비어도
     // binder는 건다(host 없는 binder — 레벨의 Sparks 클래스 노드는 모르는 형).
     void Start(const ShellTryoutScripts& scripts, const ProjectLayout& layout,
                const ShellSparksEditAssets& assets, const ShellSparksLevelContext& level) noexcept;
@@ -120,8 +119,8 @@ public:
     // 표에 넣은 session이다(없으면 nullptr — 시험·진단).
     ScriptSession* Session() const noexcept;
 
-    // 레벨 사본 binder다(없으면 nullptr — 시험·진단).
-    ScriptWorldRegistryBinder* LevelBinder() const noexcept {
+    // 건 binder다(없으면 nullptr — 시험·진단).
+    ScriptRegistryBinder* LevelBinder() const noexcept {
         return binder_.Get();
     }
 
@@ -132,7 +131,7 @@ public:
 
 private:
     static void OnWorldEnded(void* context, World& world) noexcept;
-    // level 재료로 binder를 만들어 hook 표에 건다(c-D3 — 실패는 Error 뒤 binder 없음).
+    // level 재료로 binder를 만들어 TypeRegistry에 건다(실패는 Error 뒤 binder 없음).
     void StartLevelBinder(const ShellSparksLevelContext& level) noexcept;
     void EndWorld(World& world) noexcept;
     // 새 host를 세워 표에 넣는다(실패면 알림·표지). 성공이면 참이다.
@@ -167,10 +166,9 @@ private:
     // 클래스 해제가 Busy라 닫지 못한 옛 host다(32.128절 S3 — 다음 기회에 다시 닫는다).
     UniquePtr<ScriptProgramHost> closingHost_;
     UniquePtr<input::ActionNameDictionary> closingActions_;
-    // 레벨 사본 binder와 그 hook 등록이다(소멸은 binder를 host에서 떼고 → 등록 해제 → binder 소멸
-    // → host 닫기 순 — R5).
-    UniquePtr<ScriptWorldRegistryBinder> binder_;
-    AssetTypeHookRegistration binderToken_;
+    // 셸 TypeRegistry에 건 binder다(소멸은 binder를 host에서 떼고 → binder 소멸 → host 닫기 순 —
+    // 32.129절 R5).
+    UniquePtr<ScriptRegistryBinder> binder_;
     // 묶기 실패를 이미 보고한 World다(World 끝 hook이 지운다).
     const World* reportedWorld_ = nullptr;
     // 이번 Tick의 적용 결과 알림이다(구간을 닫은 뒤 띄운다).

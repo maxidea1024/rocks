@@ -13,6 +13,7 @@
 #include <Object/PathTarget.h>
 #include <Object/PreparedReferences.h>
 #include <Object/PropertyPath.h>
+#include <Object/TemporaryRegistryBinder.h>
 #include <Platform/Atomics.h>
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabGraphStage.h>
@@ -21,6 +22,7 @@
 #include <Prefab/PrefabSpawn.h>
 #include <World/EntityRemap.h>
 #include <WorldBody/WorldBody.h>
+#include <WorldBody/WorldBodyRegistryBinding.h>
 
 // 기준·중첩 있는 prefab의 펼치기다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.16·15.17·
 // 15.20절 PF6c2). 걷기(PrefabResolve.cpp)가 모은 입력을 임시 Registry에 층마다 올려 묶음 집합을
@@ -323,6 +325,8 @@ private:
     Result<void> BuildAliases() noexcept;
     Result<void> CheckNodeLimit() const noexcept;
     Result<void> BuildPlans() noexcept;
+    // 층 원형이나 추가 노드에 Sparks 클래스가 있어 임시 Registry를 묶어야 하는지다.
+    bool NeedsBinding() const noexcept;
     // 임시 Registry 안의 단계 전부다(Stage → 적용 → 다시 매기기 → 끝 검사 → Commit → 인코딩).
     Result<void> Expand(ObjectRegistry& registry, const ObjectAccessContext& access,
                         Array<RootRef<Object>>& held, Array<PrefabArchetypeGraph>& graphs) noexcept;
@@ -411,6 +415,39 @@ Result<void> PrefabExpander::Contract(const char* what) const noexcept {
     return Fail(ErrorCode::InvalidArgument);
 }
 
+bool PrefabExpander::NeedsBinding() const noexcept {
+    for (const ExpandLayer& layer : layers_) {
+        if (layer.archetype == nullptr) {
+            continue;
+        }
+
+        for (const PrefabArchetypeGraph& graph : layer.archetype->Graphs()) {
+            if (WorldBodyNeedsBinding(types_, graph.types.View())) {
+                return true;
+            }
+        }
+    }
+
+    // 층 원형에 없는 타입은 추가 Object 노드가 들여온다.
+    if (types_.GetTemporaryRegistryBinder() == nullptr) {
+        return false;
+    }
+
+    for (const ExpandBundle& bundle : bundles_) {
+        if (!bundle.plan) {
+            continue;
+        }
+
+        for (const prefab_override_apply::AddedNodePlan& planned : bundle.plan->added) {
+            if (planned.known && NeedsTemporaryRegistryBinder(types_, planned.lease.Schema().id)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
     if (names_ == nullptr) {
         (void)Contract("the input has no name pool");
@@ -456,7 +493,19 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
         // 임시 Registry 객체 접근은 그 Registry 문맥으로 한다 — 바깥 scope가 남으면 WrongContext다.
         ObjectAccessScope scope(access);
         Array<RootRef<Object>> held(allocator_);
-        expanded = Expand(registry, access, held, graphs);
+        // Sparks 클래스 노드가 있을 때만 묶는다(묶을 때마다 프로그램을 링크한다 —
+        // Docs/Design/ScriptRuntime/54-EI11.ko.md 54.3절).
+        WorldBodyRegistryBinding binding("Prefab", Asset().value, "expansion");
+        if (NeedsBinding()) {
+            if (auto bound = binding.Bind(registry); !bound) {
+                expanded = Fail(bound.Error());
+            }
+        }
+
+        if (expanded) {
+            expanded = Expand(registry, access, held, graphs);
+        }
+
         // Registry를 닫기 전에 그것을 가리키는 것을 모두 놓는다(쥔 root·적용 문맥·Stage).
         for (RootRef<Object>& root : held) {
             root.Reset();
@@ -471,7 +520,9 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
             layer.staged = {};
         }
 
-        if (auto closed = registry.Shutdown(access); !closed) {
+        const auto closed = registry.Shutdown(access);
+        binding.Release(closed.IsOk());
+        if (!closed) {
             Log::Error(LogPrefabExpand,
                        "Prefab {Prefab} expansion could not close its temporary registry: {Error}",
                        Asset().value, ErrorCodeName(closed.Error()));

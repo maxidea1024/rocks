@@ -346,7 +346,7 @@ struct PackageScene {
         return (world.Shutdown().IsOk() && saved) || FailWith("plain", "save");
     }
 
-    // id 레벨을 processor로 쿠킹한다(hook 표는 장면의 것 — binder는 거기서 찾는다).
+    // id 레벨을 processor로 쿠킹한다(hook 표는 장면의 것이다).
     Result<void> Cook(const LevelCookProcessor& processor, uint64 id, CookedLevel& out) noexcept {
         AssetEnv& env = types.env;
         auto entry = project.index.FindById(asset_test::FixedId(id));

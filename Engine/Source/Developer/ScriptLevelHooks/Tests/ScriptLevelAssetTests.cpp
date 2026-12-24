@@ -101,14 +101,14 @@ bool CookSparksLevel(PackageScene& scene, const PackageProgram& program,
     ScriptCookScripts scripts(scene.types.env.allocator);
     if (!cook.ready ||
         !scripts.Start(program.ListPath(), scene.root.Root(), StringView(), scene.project.index,
-                       scene.types.env.types, nullptr, scene.hooks) ||
+                       scene.types.env.types, nullptr) ||
         scripts.Host() == nullptr) {
         return FailWith("cook", "scripts");
     }
 
-    cook.processor.SetScriptClassKeySource(scripts.KeySource());
+    cook.processor.SetScriptClassCookSource(scripts.KeySource());
     auto done = scene.Cook(cook.processor, SparksLevelId, cooked);
-    cook.processor.SetScriptClassKeySource(nullptr);
+    cook.processor.SetScriptClassCookSource(nullptr);
     return done.IsOk() || FailWith("cook", ErrorCodeName(done.Error()));
 }
 

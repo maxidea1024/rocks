@@ -484,7 +484,7 @@ public abstract class TestsModule : ModuleRules
         // with world fixture actors and copy them into a Tryout world (Docs/Design/LevelPackage/03-SaveLoad.ko.md section 3.7 LP8b2).
         ["ScriptLevelHooks"] = ["ContentHashing", "ScriptRuntime", "ScriptWorld", "ScriptGame", "SparksCompiler", "SparksTestHost",
             "ReflectionTestFixtures", "AssetTestFixtures", "ObjectSerialization", "LevelAssets", "LevelAssetsEditor", "AssetNugget", "World",
-            "SparksVm", "WorldTestFixtures"],
+            "Prefab", "PrefabEditor", "SparksVm", "WorldTestFixtures"],
         // The Plume VM tests measure the transcendental functions against the double reference (Docs/Design/Plume/07-PlumeVm.ko.md section 7.13)
         // and run the parallel chunk path on a worker scheduler (section 7.14).
         ["PlumeVm"] = ["DeterministicMath", "Task"],

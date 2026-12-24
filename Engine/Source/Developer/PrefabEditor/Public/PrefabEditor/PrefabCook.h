@@ -39,6 +39,8 @@
 namespace rocks {
 
 class LevelCookProcessor;
+class ScriptClassCookSource;
+struct PrefabCookedArchetype;
 
 // 프리팹 처리기 정체성이다(출력 의미가 바뀌면 버전 Guid를 바꾼다 — PrefabCookFlattenVersion과
 // 함께).
@@ -72,12 +74,30 @@ public:
 
     // 대상에서 색인 Hard 의존을 따라 걸은 PrefabAsset 항목(대상 포함 — 대표 타입이 PrefabAsset인
     // 것만 따라간다)의 Prefab.BodyType 태그 타입 행(WorldBodyCookKeyRows::Write), 해석할 수 없는
-    // 태그 값 수, 평탄화 판(PrefabCookFlattenVersion)을 쓴다. 언제나 참이다. 오류: 등록 전
-    // InvalidArgument, 걷기 한도 CapacityExceeded, 할당 실패.
+    // 태그 값 수, 평탄화 판(PrefabCookFlattenVersion), 그 타입 가운데 Sparks 클래스의 코드
+    // digest 목록을 쓴다. 언제나 참이다. 오류: 등록 전 InvalidArgument, 걷기 한도
+    // CapacityExceeded, 클래스 공급의 오류, 할당 실패.
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
                                  const AssetIndex& index) const noexcept override;
 
     Result<void> Cook(CookContext& context) const noexcept override;
+
+    // prefab이 만들 수 있는 Sparks 클래스가 함수에서 쓰는 하드 에셋을 쿠킹 대상에 넣는다
+    // (Docs/Design/ScriptRuntime/54-EI11.ko.md 54.4절). 저장한 의존에는 없다. 공급이 없으면
+    // 아무것도 더하지 않는다.
+    Result<void> AppendCookDependencies(const AssetIndexEntry& entry,
+                                        Array<AssetId>& out) const noexcept override;
+
+    // Sparks 클래스의 쿠킹 입력 공급을 건다(null이면 뗀다 — LevelCookProcessor와 같은 규칙).
+    // 공급은 처리기보다 오래 살거나 먼저 뗀다. 프로그램을 닫기 전에 떼고 새 프로그램으로 다시
+    // 건다(부를 때마다 ReleaseTypes를 한다). 쿠킹 사이에만 부른다.
+    //
+    // 사용 예: processors.prefab.SetScriptClassCookSource(scripts.KeySource());
+    void SetScriptClassCookSource(const ScriptClassCookSource* source) noexcept;
+
+    // 기억한 쿠킹 원천·원형·지문을 버린다. 원형은 본문 타입의 TypeLease를 쥐므로 그 타입의 등록을
+    // 해제하거나 TypeRegistry를 없애기 전에 부른다. 쿠킹 사이에만 부른다.
+    void ReleaseTypes() noexcept;
 
     // spawn 한 번이 Hard 닫힘 전체를 상주시킨다(닫힘의 개수 경고 PrefabDependencyBudget과 따로,
     // 크기는 프로파일의 예산이 막는다).
@@ -135,7 +155,8 @@ private:
     // prefab 하나의 쿠킹 원천이다(16.37.3절 B3 "기억" — 편집기 원형 키가 같으면 쿠킹 키·원형도
     // 같다).
     struct CookSource {
-        explicit CookSource(Allocator& allocator) noexcept : softUses(allocator) {
+        explicit CookSource(Allocator& allocator) noexcept
+            : softUses(allocator), classAssets(allocator) {
         }
 
         AssetId prefab{};
@@ -143,14 +164,21 @@ private:
         SharedPtr<const PrefabArchetype> editor;
         ContentHash cookedKey{};
         SharedPtr<const PrefabArchetype> cooked;
-        // 쿠킹 원형 본문의 Soft 쓰임이다(prefab 쿠킹의 의존 분류 입력).
+        // 쿠킹 원형 본문의 Soft 쓰임과 classAssets다(prefab 쿠킹의 의존 분류 입력).
         Array<WorldBodySoftUse> softUses;
+        // 원형이 만들 수 있는 Sparks 클래스가 쓰는 하드 에셋이다(id 순).
+        Array<AssetId> classAssets;
     };
 
     // context의 쿠커 공급으로 prefab의 쿠킹 원천을 얻는다(기억 — 없으면 편집기 해석·진단 판정·쿠킹
     // 키·평탄화). 돌려준 포인터는 다음 PrepareSource까지 유효하다. 실패하면 진단은
     // context.failure다(prefab 쿠킹과 같다 — asset = 쿠킹 대상).
     Result<const CookSource*> PrepareSource(CookContext& context, AssetId prefab) const noexcept;
+
+    // cooked의 노드 타입과 본문 값이 고른 클래스가 쓰는 하드 에셋을 source에 담는다. 오류: 클래스
+    // 공급의 오류, 할당 실패.
+    Result<void> AddClassAssets(const PrefabCookedArchetype& cooked,
+                                CookSource& source) const noexcept;
 
     // starts에서 걸은 prefab 닫힘의 키 입력을 쓴다(WriteDerivedKey·WritePlacementKey). subject는
     // 로그용이다.
@@ -166,6 +194,7 @@ private:
     // Editor 구성 원형 캐시다(키에 contentRevision이 들어 낡은 원형을 막는다).
     mutable PrefabArchetypeCache archetypes_;
     WorldBodyCookKeyRows rows_;
+    const ScriptClassCookSource* scriptClasses_ = nullptr;
     uint32 flattenVersion_ = PrefabCookFlattenVersion;
     usize closureLimit_ = MaxPrefabCookClosure;
     usize budget_ = PrefabCookHardDependencyBudget;

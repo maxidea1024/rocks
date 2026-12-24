@@ -1,7 +1,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
-#include <Object/ClassRef.h>
+#include <WorldBodyEditor/WorldBodyClassUses.h>
 
 // 레벨 배치 원소가 더하는 노드 타입 수집이다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5).
 namespace rocks {
@@ -130,25 +130,7 @@ Result<void> CollectLevelPlacementClassUses(Allocator& allocator, const AssetTyp
         }
     }
 
-    // 원소마다 같은 값이 되풀이되므로 조회 전에 줄인다.
-    SortLevelTypes(values);
-    for (const Guid& value : values) {
-        auto found = detail::CheckClassReferenceLease(types.Acquire(value), TypeId{}, nullptr);
-        if (!found) {
-            if (found.Error() == ErrorCode::OutOfMemory) {
-                return Result<void>::Failure(found.Error());
-            }
-
-            continue;
-        }
-
-        if (auto pushed = out.TryPushBack(value); !pushed) {
-            return pushed;
-        }
-    }
-
-    SortLevelTypes(out);
-    return Result<void>::Success();
+    return AddRegisteredClasses(types, values, out);
 }
 
 } // namespace rocks

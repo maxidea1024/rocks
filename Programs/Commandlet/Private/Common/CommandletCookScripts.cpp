@@ -35,7 +35,7 @@ Result<void> BeginCommandletCookScripts(void* state, commandlet_host::EditSessio
     if (auto started =
             made.Value()->Start(cookScripts.programs.CookFile(), session.layout.EngineDirectory(),
                                 session.layout.ConfigDirectory(), session.service->Index(),
-                                session.types.Types(), settings, session.hooks);
+                                session.types.Types(), settings);
         !started) {
         return started;
     }
@@ -54,7 +54,8 @@ Result<void> BeginCommandletCookScripts(void* state, commandlet_host::EditSessio
     }
 
     cookScripts.scripts = Move(made.Value());
-    cookScripts.cook.processors.level.SetScriptClassKeySource(cookScripts.scripts->KeySource());
+    cookScripts.cook.processors.level.SetScriptClassCookSource(cookScripts.scripts->KeySource());
+    cookScripts.cook.processors.prefab.SetScriptClassCookSource(cookScripts.scripts->KeySource());
     for (usize at = 0; at < count; ++at) {
         cookScripts.files[at].formatId = CookedScriptProgramFormat(cookScripts.programs.Strip(at));
         cookScripts.files[at].bytes = cookScripts.programs.Bytes(at);
@@ -67,7 +68,8 @@ Result<void> BeginCommandletCookScripts(void* state, commandlet_host::EditSessio
 
 void EndCommandletCookScripts(void* state) noexcept {
     auto& cookScripts = *static_cast<CommandletCookScripts*>(state);
-    cookScripts.cook.processors.level.SetScriptClassKeySource(nullptr);
+    cookScripts.cook.processors.level.SetScriptClassCookSource(nullptr);
+    cookScripts.cook.processors.prefab.SetScriptClassCookSource(nullptr);
     cookScripts.scripts.Reset();
 }
 

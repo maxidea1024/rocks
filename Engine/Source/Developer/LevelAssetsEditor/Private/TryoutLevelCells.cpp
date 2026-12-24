@@ -125,8 +125,7 @@ Result<void> SplitNativeNodes(const TryoutLevelBody& body,
 }
 
 Result<void> SplitTryoutBody(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
-                             const LevelScriptRegistryBinder* binder, SplitBody& out,
-                             AssetDiagnosticCode* diagnostic) noexcept {
+                             SplitBody& out, AssetDiagnosticCode* diagnostic) noexcept {
     if (diagnostic != nullptr) {
         *diagnostic = AssetDiagnosticCode::None;
     }
@@ -160,7 +159,7 @@ Result<void> SplitTryoutBody(Allocator& allocator, World& tryout, const TryoutLe
         allocator, tryout.Objects(), body.level, body.bytes.View(),
         WorldBodyTables{body.types.View(), body.subobjects.View()},
         level_detail::TryoutLevelRegistryContext, level_detail::TryoutLevelCopyUse, out.main,
-        out.report, nullptr, nullptr, nullptr, &cells, binder);
+        out.report, nullptr, nullptr, nullptr, &cells);
     if (split) {
         split = TakeCells(allocator, state, parts, out.cells);
     }
@@ -347,15 +346,15 @@ Result<void> EncodeLevelStreamingForTryout(Allocator& allocator, World& edit, Ob
     return Result<void>::Success();
 }
 
-Result<PreparedLevel>
-PrepareTryoutStreamingLevel(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
-                            const LevelScriptRegistryBinder* binder, TryoutLevelCells& cells,
-                            TryoutLevelAdoption& report, AssetDiagnosticCode* diagnostic) noexcept {
+Result<PreparedLevel> PrepareTryoutStreamingLevel(Allocator& allocator, World& tryout,
+                                                  const TryoutLevelBody& body,
+                                                  TryoutLevelCells& cells,
+                                                  TryoutLevelAdoption& report,
+                                                  AssetDiagnosticCode* diagnostic) noexcept {
     report = TryoutLevelAdoption{};
     cells = TryoutLevelCells(allocator);
     tryout_level_cells::SplitBody split(allocator);
-    if (auto done =
-            tryout_level_cells::SplitTryoutBody(allocator, tryout, body, binder, split, diagnostic);
+    if (auto done = tryout_level_cells::SplitTryoutBody(allocator, tryout, body, split, diagnostic);
         !done) {
         return Result<PreparedLevel>::Failure(done.Error());
     }
@@ -385,11 +384,9 @@ PrepareTryoutStreamingLevel(Allocator& allocator, World& tryout, const TryoutLev
 }
 
 Result<void> RefreshTryoutCells(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
-                                const LevelScriptRegistryBinder* binder,
                                 TryoutLevelCells& cells) noexcept {
     tryout_level_cells::SplitBody split(allocator);
-    if (auto done =
-            tryout_level_cells::SplitTryoutBody(allocator, tryout, body, binder, split, nullptr);
+    if (auto done = tryout_level_cells::SplitTryoutBody(allocator, tryout, body, split, nullptr);
         !done) {
         return done;
     }

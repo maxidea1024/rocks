@@ -10,7 +10,6 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <InputActions/ActionNameDictionary.h>
-#include <LevelAssets/LevelAsset.generated.h>
 #include <Object/ObjectRegistry.h>
 #include <ScriptGame/ScriptProgram.h>
 #include <SparksDictionaryExport/SparksConfigSources.h>
@@ -40,7 +39,7 @@ ScriptCookScripts::~ScriptCookScripts() {
     Stop();
 }
 
-const LevelScriptClassKeySource* ScriptCookScripts::KeySource() const noexcept {
+const ScriptClassCookSource* ScriptCookScripts::KeySource() const noexcept {
     return keys_.Get();
 }
 
@@ -107,7 +106,7 @@ Result<void> ScriptCookScripts::OpenProgram(StringView programFile, TypeRegistry
         // 원인은 host가 Error로 이미 보고했다(R3 — 한 번). 여기서는 쿠킹 결과만 덧붙인다.
         Log::Warning(LogScriptLevelHooks,
                      "Sparks program {Path} could not be opened for cooking ({Error}); levels "
-                     "with Sparks classes fail to cook with an unknown type",
+                     "and prefabs with Sparks classes fail to cook with an unknown type",
                      programFile, ErrorCodeName(opened.Error()));
         static_cast<void>(host.Value()->Close());
         return opened.Error() == ErrorCode::OutOfMemory ? Move(opened) : Result<void>::Success();
@@ -124,7 +123,7 @@ Result<void> ScriptCookScripts::OpenProgram(StringView programFile, TypeRegistry
         !bound) {
         Log::Error(LogScriptLevelHooks,
                    "Sparks program {Path} could not be linked for cooking: {Reason}; levels "
-                   "with Sparks classes fail to cook with an unknown type",
+                   "and prefabs with Sparks classes fail to cook with an unknown type",
                    programFile, reason.View());
         static_cast<void>(registry.Shutdown(registry.OwnerAccess()));
         Result<void> undone = Result<void>::Success();
@@ -158,8 +157,8 @@ Result<void> ScriptCookScripts::OpenProgram(StringView programFile, TypeRegistry
 
 Result<void> ScriptCookScripts::Start(StringView programFile, StringView engineDirectory,
                                       StringView projectConfigDirectory, const AssetIndex& index,
-                                      TypeRegistry& types, config::ConfigContext* settings,
-                                      AssetTypeHookTable& hooks) noexcept {
+                                      TypeRegistry& types,
+                                      config::ConfigContext* settings) noexcept {
     if (started_) {
         Log::Error(LogScriptLevelHooks, "ScriptCookScripts::Start was called twice");
         return Result<void>::Failure(ErrorCode::WrongContext);
@@ -188,27 +187,21 @@ Result<void> ScriptCookScripts::Start(StringView programFile, StringView engineD
     ScriptRegistryContext context;
     context.tags = tags_.Get();
     context.settings = settings;
-    ScriptProgramHost* linkedHost = linked_ ? host_.Get() : nullptr;
-    auto binder = UniquePtr<ScriptWorldRegistryBinder>::TryMake(allocator_, allocator_, linkedHost,
-                                                                types, context);
+    auto binder = UniquePtr<ScriptRegistryBinder>::TryMake(allocator_, allocator_, types, context);
     if (!binder) {
         return fail(Result<void>::Failure(binder.Error()));
     }
 
     binder_ = Move(binder.Value());
-    AssetTypeHooks extension;
-    extension.extension = static_cast<const LevelScriptRegistryBinder*>(binder_.Get());
-    extension.extensionKind = LevelScriptRegistryBinderExtension;
-    auto registered = hooks.Register(GeneratedType<LevelAsset>::Id(), extension);
-    if (!registered) {
-        Log::Error(LogScriptLevelHooks,
-                   "The Sparks level registry binder could not be registered for cooking "
-                   "({Error})",
-                   ErrorCodeName(registered.Error()));
-        return fail(Result<void>::Failure(registered.Error()));
+    auto installed = binder_->SetHost(linked_ ? host_.Get() : nullptr);
+    if (installed) {
+        installed = binder_->Install();
     }
 
-    token_ = Move(registered.Value());
+    if (!installed) {
+        return fail(Move(installed));
+    }
+
     if (linked_) {
         auto keys = UniquePtr<ScriptClassKeys>::TryMake(allocator_, allocator_);
         if (!keys) {
@@ -285,7 +278,6 @@ Result<void> ScriptCookScripts::AddPrograms(Span<const ScriptProgram* const> pro
 }
 
 void ScriptCookScripts::Stop() noexcept {
-    token_ = AssetTypeHookRegistration();
     binder_.Reset();
     keys_.Reset();
     programUses_.Clear();

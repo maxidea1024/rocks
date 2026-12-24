@@ -11,7 +11,6 @@
 #include <LevelAssets/LevelInstanceActor.generated.h>
 #include <LevelAssets/LevelInstanceActor.h>
 #include <LevelAssetsEditor/LevelCook.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <TargetProfiles/TargetProfile.h>
 #include <WorldTestFixtures/CookedComponentFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
@@ -187,7 +186,7 @@ public:
 };
 
 // SaveActor를 Sparks 클래스인 양 다룬다(값은 revision).
-class SaveActorClassKeys final : public LevelScriptClassKeySource {
+class SaveActorClassKeys final : public ScriptClassCookSource {
 public:
     Result<bool> WriteClassKey(NuggetKeyWriter& writer, TypeId type) const noexcept override {
         if (!(type == GeneratedType<SaveActor>::Id())) {
@@ -680,7 +679,7 @@ TEST(LevelEmbedded_KeyIncludesInnerTypes) {
     KeyRig rig(scene.env);
     REQUIRE(rig.ready);
     SaveActorClassKeys classes;
-    rig.processor.SetScriptClassKeySource(&classes);
+    rig.processor.SetScriptClassCookSource(&classes);
     const auto before = DeriveMain(scene, rig.processor);
     classes.revision = 2;
     const auto after = DeriveMain(scene, rig.processor);

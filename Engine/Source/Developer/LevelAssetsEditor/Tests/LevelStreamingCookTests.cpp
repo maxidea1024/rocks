@@ -15,7 +15,6 @@
 #include <LevelAssets/StreamingCellLimits.h>
 #include <LevelAssets/WorldLayerAsset.generated.h>
 #include <LevelAssetsEditor/LevelCook.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <TargetProfiles/TargetProfile.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -291,7 +290,7 @@ TEST(LevelStreamingCook_CellAssetsAreCookTargets) {
 // 에셋이다. 그 클래스가 없는 셀과 주 본문은 쥐지 않고, 주 본문에 그 클래스가 있으면 주 레벨도
 // Hard로 쥔다.
 TEST(LevelStreamingCook_ScriptClassAssetsStayInTheirCell) {
-    class SaveActorAssets final : public LevelScriptClassKeySource {
+    class SaveActorAssets final : public ScriptClassCookSource {
     public:
         Result<bool> WriteClassKey(NuggetKeyWriter&, TypeId) const noexcept override {
             return Result<bool>::Success(false);
@@ -310,7 +309,7 @@ TEST(LevelStreamingCook_ScriptClassAssetsStayInTheirCell) {
     REQUIRE(scene.Save());
     const SaveActorAssets source;
     LevelCookProcessor processor(scene.env.allocator);
-    processor.SetScriptClassKeySource(&source);
+    processor.SetScriptClassCookSource(&source);
     CellCookOptions options;
     options.processor = &processor;
     {

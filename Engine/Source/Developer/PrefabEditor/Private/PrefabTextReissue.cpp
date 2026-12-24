@@ -12,6 +12,7 @@
 #include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabPlacement.generated.h>
 #include <Prefab/PrefabRevision.h>
+#include <WorldBody/WorldBodyRegistryBinding.h>
 
 // PrefabAsset 제자리 문구 재발급 hook이다(Docs/Design/Localization/07-TranslationFiles/
 // 07.03-TextSync.ko.md "LZ5c3e2b1 구현 규칙" e2b1b2 — text-fix-ids `--apply`).
@@ -319,7 +320,17 @@ Result<void> ReissuePrefabTexts(const AssetTypeHookContext& context, Span<const 
         options.names = registry.Names();
         ObjectRegistry temporary(allocator, context.types, PrefabReissueRegistryContext, options);
         const ObjectAccessContext access = temporary.OwnerAccess();
-        {
+        WorldBodyRegistryBinding binding("Prefab", self.value, "text reissue");
+        if (WorldBodyNeedsBinding(context.types, types.View())) {
+            step = "binding the Sparks program";
+            if (auto bound = binding.Bind(temporary); !bound) {
+                error = bound.Error();
+            } else {
+                step = "loading the body";
+            }
+        }
+
+        if (error == ErrorCode::None) {
             WorldBodyLoadOptions load;
             load.limits = MakePrefabGraphLimits();
             load.configuration = ClassDefaultsConfiguration::Editor;
@@ -401,7 +412,9 @@ Result<void> ReissuePrefabTexts(const AssetTypeHookContext& context, Span<const 
             }
         }
 
-        if (auto closed = temporary.Shutdown(access); !closed && error == ErrorCode::None) {
+        const auto closed = temporary.Shutdown(access);
+        binding.Release(closed.IsOk());
+        if (!closed && error == ErrorCode::None) {
             error = closed.Error();
             step = "closing the temporary registry";
         }

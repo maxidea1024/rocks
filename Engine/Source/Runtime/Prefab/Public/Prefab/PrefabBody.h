@@ -89,7 +89,7 @@ private:
 struct PrefabBodyEncodeResult {
     explicit PrefabBodyEncodeResult(Allocator& allocator) noexcept
         : bytes(allocator), nodeInfo(allocator), description(allocator), softUses(allocator),
-          crossReferences(allocator) {
+          classUses(allocator), crossReferences(allocator) {
     }
 
     // graph v2 Editor 본문(NodeTable 있음, BaseOuter 없음, 외부 참조 0)이다. 여러 그래프 원형의
@@ -102,6 +102,8 @@ struct PrefabBodyEncodeResult {
     WorldBodyDescription description;
     // 본문 Soft 값과 쓰임 표지다(EncodeWorldBody와 같다).
     Array<WorldBodySoftUse> softUses;
+    // 본문 값이 고른 클래스다(TypeId 순·중복 없음 — EncodeWorldBody와 같다).
+    Array<TypeId> classUses;
     // 본문 → 중첩 참조 행이다((referrer, path) 순 — 중첩 대상 표가 있을 때만 생긴다).
     Array<PrefabCrossReference> crossReferences;
 };

@@ -30,6 +30,11 @@ public:
     // 지문을 구할 등록소를 건다(다른 등록소면 기억을 비운다).
     void Bind(TypeRegistry* types) noexcept;
 
+    // 기억한 지문을 비운다. 같은 등록소라도 타입 등록이 바뀌면(Sparks 프로그램을 갈아 끼움) 부른다.
+    void Clear() noexcept {
+        cached_.Clear();
+    }
+
     TypeRegistry* Types() const noexcept {
         return types_;
     }

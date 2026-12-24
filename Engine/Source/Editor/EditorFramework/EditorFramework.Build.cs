@@ -45,8 +45,8 @@ public sealed class EditorFramework : EngineModuleRules
     // SaveGame: Tryout stores saves in the project's Saved/SaveGames folder (Docs/Design/SaveGame.ko.md section 8.3).
     // WorldSave: Tryout worlds keep the state of levels and cells that leave and come back; the module offers its subsystem to the World
     // catalog (Docs/Design/SaveGame.ko.md section 7).
-    // ScriptLevelHooks: level copies (LP7 duplicate, new level, Tryout encoding) bind the Sparks classes of the level editor program through a
-    // registry binder in the shell asset hook table (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.129 c-D3).
+    // ScriptLevelHooks: the shell links the level editor program with the authoring index lookup (ScriptAssetIndexLookup). ScriptGame also gives
+    // the registry binder that lets level and prefab copies make Sparks class objects (Docs/Design/ScriptRuntime/54-EI11.ko.md section 54.3).
     // Ignis and StaticLightingWorld: the shell installs the baked lighting validity check over the asset session's packages and updates the lighting
     // registry of the editing World and the Tryout Worlds (Docs/Design/Ignis section 14.9.10, IG4b3).
     // AssetNugget, TargetProfiles, MaterialCook and ShaderCore: the shell gives the lighting build the derived data cache, the target profile and

@@ -1,7 +1,6 @@
 #include "ScriptLevelHooksTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <Platform/File.h>
 #include <ScriptAssets/ScriptAssetLookup.h>
 #include <ScriptGame/ScriptProgram.h>

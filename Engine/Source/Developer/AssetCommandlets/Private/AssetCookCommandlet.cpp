@@ -618,6 +618,12 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
         }
     }
 
+    ROCKS_ON_SCOPE_EXIT {
+        if (command.cookProcessors.releaseTypes != nullptr) {
+            command.cookProcessors.releaseTypes(command.cookProcessors.state);
+        }
+    };
+
     // Sparks 프로그램은 처리기 등록 뒤·쿠킹 전에 세운다(b2-D10 — 레벨 처리기에 키 공급을 건다).
     // 원인 로그는 begin이 남긴다(프로그램 없음·링크 거부는 성공 — 그 레벨만 실패한다, R1·R3).
     bool scriptsBegun = false;

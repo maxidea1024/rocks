@@ -20,7 +20,6 @@
 #include <Engine/PendingWorkRegistry.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <LevelAssetsEditor/LevelEditing.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <LevelAssetsEditor/TryoutLevelCells.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <Localization/Loc.h>
@@ -511,10 +510,8 @@ void ShellTryout::StartSession() noexcept {
         return;
     }
 
-    // 편집 쪽 binder는 셸 hook 표의 것이다(LevelPackage 3.7절 LP8b — 걸지 않았으면 nullptr).
-    const LevelScriptRegistryBinder* binder = FindLevelScriptRegistryBinder(&levels_.Hooks());
     if (auto encoded =
-            EncodeLevelForTryout(allocator_, *edit, level.Level(), binder, body, &levels_.Hooks());
+            EncodeLevelForTryout(allocator_, *edit, level.Level(), body, &levels_.Hooks());
         !encoded) {
         NotifyStartFailed(encoded.Error());
         return;

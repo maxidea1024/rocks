@@ -357,13 +357,13 @@ struct StageBench {
     bool Cook(CookedLevel& out) noexcept {
         ScriptCookScripts scripts(Alloc());
         if (!scripts.Start(program.ListPath(), noEngine.View(), StringView(), scene.project.index,
-                           types.env.types, nullptr, scene.hooks)) {
+                           types.env.types, nullptr)) {
             return FailWith("cook", "scripts");
         }
 
-        cook.processor.SetScriptClassKeySource(scripts.KeySource());
+        cook.processor.SetScriptClassCookSource(scripts.KeySource());
         auto cooked = scene.Cook(cook.processor, SparksLevelId, out);
-        cook.processor.SetScriptClassKeySource(nullptr);
+        cook.processor.SetScriptClassCookSource(nullptr);
         return cooked.IsOk() || FailWith("cook", ErrorCodeName(cooked.Error()));
     }
 
@@ -371,14 +371,14 @@ struct StageBench {
     bool KeyWith(StringView listPath, ContentHash& out) noexcept {
         ScriptCookScripts scripts(Alloc());
         if (!scripts.Start(listPath, noEngine.View(), StringView(), scene.project.index,
-                           types.env.types, nullptr, scene.hooks) ||
+                           types.env.types, nullptr) ||
             scripts.KeySource() == nullptr) {
             return FailWith("keys", "cook scripts");
         }
 
-        cook.processor.SetScriptClassKeySource(scripts.KeySource());
+        cook.processor.SetScriptClassCookSource(scripts.KeySource());
         auto key = scene.DerivedKey(cook.processor, SparksLevelId);
-        cook.processor.SetScriptClassKeySource(nullptr);
+        cook.processor.SetScriptClassCookSource(nullptr);
         if (!key) {
             return FailWith("keys", ErrorCodeName(key.Error()));
         }

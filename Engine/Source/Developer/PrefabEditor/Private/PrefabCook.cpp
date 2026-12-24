@@ -13,6 +13,8 @@
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabCook.h>
 #include <PrefabEditor/PrefabEditing.h>
+#include <WorldBodyEditor/ScriptClassCookSource.h>
+#include <WorldBodyEditor/WorldBodyClassUses.h>
 #include <WorldBodyEditor/WorldBodyReferences.h>
 
 #include "PrefabCookShared.h"
@@ -325,7 +327,79 @@ Result<void> PrefabCookProcessor::WriteClosureKey(NuggetKeyWriter& writer,
 
     writer.WriteU32(invalid);
     writer.WriteU32(flattenVersion_);
+    // 닫힘 prefab들이 쓰는 Sparks 클래스의 코드다(rows_.Write가 bodyTypes를 중복 없이 줄였다).
+    return WriteScriptClassKeys(writer, scriptClasses_, bodyTypes.View(), *allocator_);
+}
+
+void PrefabCookProcessor::SetScriptClassCookSource(const ScriptClassCookSource* source) noexcept {
+    scriptClasses_ = source;
+    // 기억한 원천은 앞 프로그램의 클래스 에셋을, 원형은 그 클래스의 TypeLease를 담는다.
+    ReleaseTypes();
+}
+
+void PrefabCookProcessor::ReleaseTypes() noexcept {
+    sources_.Clear();
+    archetypes_.Clear();
+    rows_.Clear();
+}
+
+Result<void> PrefabCookProcessor::AppendCookDependencies(const AssetIndexEntry& entry,
+                                                         Array<AssetId>& out) const noexcept {
+    if (scriptClasses_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 해석하지 못한 태그 값은 여기서 보지 않는다(cookKey가 그 수를 담고 본문 해석이 판정한다).
+    // 기준·중첩 prefab은 Hard 의존이라 자기 차례에 같은 물음을 받는다.
+    Array<TypeId> bodyTypes(out.GetAllocator());
+    if (auto listed = AppendWorldBodyTagTypes(entry, PrefabBodyTypeTagKey, bodyTypes); !listed) {
+        return Result<void>::Failure(listed.Error());
+    }
+
+    for (const TypeId& type : bodyTypes) {
+        if (auto appended = scriptClasses_->AppendClassAssets(type, out); !appended) {
+            return appended;
+        }
+    }
+
     return Result<void>::Success();
+}
+
+Result<void> PrefabCookProcessor::AddClassAssets(const PrefabCookedArchetype& cooked,
+                                                 CookSource& source) const noexcept {
+    if (scriptClasses_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (const PrefabArchetypeGraph& graph : cooked.archetype->Graphs()) {
+        for (const WorldBodyType& row : graph.types) {
+            if (auto appended = scriptClasses_->AppendClassAssets(row.type, source.classAssets);
+                !appended) {
+                return appended;
+            }
+        }
+    }
+
+    for (const TypeId& type : cooked.classUses) {
+        if (auto appended = scriptClasses_->AppendClassAssets(type, source.classAssets);
+            !appended) {
+            return appended;
+        }
+    }
+
+    // 부분집합 판정이 찾아본다(중복은 남아도 된다).
+    algo::Sort(source.classAssets.View(), &prefab_cook::AssetIdLess);
+    Array<SoftObjectRef<>> values(source.softUses.GetAllocator());
+    for (const AssetId asset : source.classAssets) {
+        SoftObjectRef<> value(values.GetAllocator());
+        value.asset = asset;
+        if (auto pushed = values.TryPushBack(Move(value)); !pushed) {
+            return pushed;
+        }
+    }
+
+    // 본문 값과 같은 정렬·병합 규칙이다(본문이 Soft로만 쓰던 에셋도 Hard가 된다).
+    return AddWorldBodyPlainSoftUses(values.View(), source.softUses);
 }
 
 Result<bool> PrefabCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
@@ -422,8 +496,13 @@ PrefabCookProcessor::PrepareSource(CookContext& context, AssetId prefab) const n
     source.editorKey = editorKey;
     source.editor = editor.Value();
     source.cookedKey = revision.Value();
-    source.cooked = Move(cooked.archetype);
     source.softUses = Move(cooked.softUses);
+    if (auto added = AddClassAssets(cooked, source); !added) {
+        (void)Fail(context, AssetDiagnosticCode::None, added.Error());
+        return Out::Failure(added.Error());
+    }
+
+    source.cooked = Move(cooked.archetype);
     if (!sources_.TryPushBack(Move(source))) {
         (void)Fail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
         return Out::Failure(ErrorCode::OutOfMemory);
@@ -486,6 +565,7 @@ Result<void> PrefabCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     const PrefabArchetype& archetype = *prepared.Value()->cooked;
+    const Span<const AssetId> classAssets = prepared.Value()->classAssets.View();
 
     // C6: Cooked 본문 Soft 쓰임을 쿠킹 색인으로 다시 분류한다.
     Array<WorldBodyReferenceRow> rows(allocator);
@@ -565,7 +645,10 @@ Result<void> PrefabCookProcessor::Cook(CookContext& context) const noexcept {
 
         const bool soft = row.kind == WorldBodyReferenceKind::Soft;
         const AssetId target = row.value.asset;
+        // 클래스가 쓰는 에셋은 저장한 의존에 없다(프로그램이 바꾼다 — AppendCookDependencies가
+        // 쿠킹 대상에 넣었다).
         const bool inClosure = prefab_cook::ContainsAsset(closure.View(), target) ||
+                               prefab_cook::ContainsAsset(classAssets, target) ||
                                (soft && prefab_cook::ContainsAsset(closureSoft.View(), target));
         if (!inClosure) {
             Log::Error(prefab_cook::LogPrefabCook,

@@ -1,18 +1,16 @@
 #include "ScriptAssetIndexScene.h"
 #include "ScriptLevelHooksTestSupport.h"
 
-#include <AssetRuntime/AssetTypeHooks.h>
-#include <LevelAssets/LevelAsset.generated.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
+#include <Object/TypeRegistry.h>
 #include <Platform/File.h>
 #include <ScriptGame/ScriptProgram.h>
 #include <ScriptLevelHooks/ScriptCookScripts.h>
 
 // asset-cook의 Sparks 재료 시험이다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D7·R1·R3·
-// R7): 정상 프로그램은 anchor Registry에 한 번 묶여 클래스가 한 번 등록되고, LevelAsset hook 표에서
-// binder를 찾을 수 있으며 키 공급이 있다. 레벨마다의 Bind·Release는 등록·retired 수를 바꾸지
-// 않는다. 프로그램이 없거나 링크가 거부되면 Start는 성공하고 원인 Error가 하나이며 binder는 host
-// 없이 걸린다. 에셋 리터럴은 저작 색인으로 링크된다(51장 ea-D6).
+// R7): 정상 프로그램은 anchor Registry에 한 번 묶여 클래스가 한 번 등록되고, TypeRegistry에
+// 임시 Registry binder가 걸리며(54-EI11.ko.md 54.3절) 키 공급이 있다. 레벨마다의 Bind·Release는
+// 등록·retired 수를 바꾸지 않는다. 프로그램이 없거나 링크가 거부되면 Start는 성공하고 원인 Error가
+// 하나이며 binder는 host 없이 걸린다. 에셋 리터럴은 저작 색인으로 링크된다(51장 ea-D6).
 using namespace rocks;
 using namespace rocks::test::script_level_hooks;
 using asset_test::FixedId;
@@ -26,11 +24,10 @@ namespace {
 // 사전 원천이 없는 엔진 폴더다(폴더 이름만 — 없는 Config 폴더는 건너뛴다).
 constexpr StringView NoEngineDirectory = "rocks-level-hooks-no-engine";
 
-// hook 표와 쿠킹 재료 한 벌이다. 재료가 hook 표보다 먼저 없어진다.
+// 저작 색인과 쿠킹 재료 한 벌이다.
 struct CookScene {
     explicit CookScene(HookTypes& types) noexcept
-        : assets(types.env.allocator), hooks(types.env.allocator, types.env.types),
-          scripts(types.env.allocator) {
+        : assets(types.env.allocator), scripts(types.env.allocator) {
     }
 
     Result<void> Start(HookTypes& types, StringView programFile) noexcept {
@@ -39,44 +36,36 @@ struct CookScene {
         }
 
         return scripts.Start(programFile, NoEngineDirectory, StringView(), assets.Index(),
-                             types.env.types, nullptr, hooks);
-    }
-
-    const void* Extension() const noexcept {
-        return hooks.FindExtension(GeneratedType<LevelAsset>::Id(),
-                                   LevelScriptRegistryBinderExtension);
+                             types.env.types, nullptr);
     }
 
     AssetIndexScene assets;
-    AssetTypeHookTable hooks;
     ScriptCookScripts scripts;
 };
 
 } // namespace
 
-// 정상 프로그램: Start가 클래스를 한 번 등록하고 hook 표에 binder가 있으며 키 공급이 있다. 레벨
-// 셋을 Bind·Release해도 등록·retired 수가 그대로이고(합류만 한다) 각 Registry에 Probe를 만들 수
-// 있다. 두 번째 Start는 WrongContext이고, 재료가 없어지면 등록이 해제되고 hook 표 확장이 빠진다.
+// 정상 프로그램: Start가 클래스를 한 번 등록하고 TypeRegistry에 binder가 걸리며 키 공급이 있다.
+// 레벨 셋을 Bind·Release해도 등록·retired 수가 그대로이고(합류만 한다) 각 Registry에 Probe를 만들
+// 수 있다. 두 번째 Start는 WrongContext이고, 재료가 없어지면 등록이 해제되고 binder가 빠진다.
 TEST(ScriptCookScripts_AnchorRegistersOnce) {
     Logs logs;
     HookTypes types;
     REQUIRE(types.prepared);
     HookProgram program(types, "anchor", ProbeProgram, ProbeManifest);
     REQUIRE(program.written);
-    AssetTypeHookTable hooks(types.env.allocator, types.env.types);
     AssetIndexScene assets(types.env.allocator);
     REQUIRE(assets.Rebuild());
     const uint32 before = types.env.types.Stats().registeredTypes;
     {
         ScriptCookScripts scripts(types.env.allocator);
         REQUIRE(scripts.Start(program.ListPath(), NoEngineDirectory, StringView(), assets.Index(),
-                              types.env.types, nullptr, hooks));
+                              types.env.types, nullptr));
         REQUIRE(scripts.Host() != nullptr);
         REQUIRE(scripts.Binder() != nullptr);
         CHECK(scripts.KeySource() != nullptr);
-        CHECK(scripts.Binder()->Get() == scripts.Binder());
-        CHECK(hooks.FindExtension(GeneratedType<LevelAsset>::Id(),
-                                  LevelScriptRegistryBinderExtension) == scripts.Binder());
+        CHECK(scripts.Binder()->Host() == scripts.Host());
+        CHECK(types.env.types.GetTemporaryRegistryBinder() == scripts.Binder());
         const TypeStats anchored = types.env.types.Stats();
         CHECK(anchored.registeredTypes == before + 1);
         for (uint64 level = 1; level <= 3; ++level) {
@@ -94,18 +83,17 @@ TEST(ScriptCookScripts_AnchorRegistersOnce) {
 
         CHECK(scripts
                   .Start(program.ListPath(), NoEngineDirectory, StringView(), assets.Index(),
-                         types.env.types, nullptr, hooks)
+                         types.env.types, nullptr)
                   .Error() == ErrorCode::WrongContext);
         CHECK(ErrorsAre(logs, 1));
     }
 
     CHECK(types.env.types.Stats().registeredTypes == before);
-    CHECK(hooks.FindExtension(GeneratedType<LevelAsset>::Id(),
-                              LevelScriptRegistryBinderExtension) == nullptr);
+    CHECK(types.env.types.GetTemporaryRegistryBinder() == nullptr);
 }
 
-// 프로그램 목록이 없으면 Start는 성공하고 원인 Error가 하나다. binder는 hook 표에 걸리지만 host가
-// 없고(Get() null) 키 공급이 없다.
+// 프로그램 목록이 없으면 Start는 성공하고 원인 Error가 하나다. binder는 걸리지만 host가
+// 없고 키 공급이 없다.
 TEST(ScriptCookScripts_MissingProgram) {
     Logs logs;
     HookTypes types;
@@ -115,8 +103,8 @@ TEST(ScriptCookScripts_MissingProgram) {
     CHECK(scene.scripts.Host() == nullptr);
     CHECK(scene.scripts.KeySource() == nullptr);
     REQUIRE(scene.scripts.Binder() != nullptr);
-    CHECK(scene.scripts.Binder()->Get() == nullptr);
-    CHECK(scene.Extension() == scene.scripts.Binder());
+    CHECK(scene.scripts.Binder()->Host() == nullptr);
+    CHECK(types.env.types.GetTemporaryRegistryBinder() == scene.scripts.Binder());
     CHECK(logs.Contains("could not be opened for cooking"));
     CHECK(ErrorsAre(logs, 1));
 }
@@ -147,8 +135,8 @@ TEST(ScriptCookScripts_LinkFailure) {
             CHECK(scene.scripts.Host() == nullptr);
             CHECK(scene.scripts.KeySource() == nullptr);
             REQUIRE(scene.scripts.Binder() != nullptr);
-            CHECK(scene.scripts.Binder()->Get() == nullptr);
-            CHECK(scene.Extension() == scene.scripts.Binder());
+            CHECK(scene.scripts.Binder()->Host() == nullptr);
+            CHECK(types.env.types.GetTemporaryRegistryBinder() == scene.scripts.Binder());
             CHECK(types.env.types.Stats().registeredTypes == before);
             CHECK(logs.Contains("could not be linked for cooking"));
             CHECK(logs.Contains(refused.reason));

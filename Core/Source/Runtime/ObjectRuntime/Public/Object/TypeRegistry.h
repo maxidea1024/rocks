@@ -13,6 +13,7 @@ namespace rocks {
 
 class TypeRegistry;
 class FunctionHandle;
+class TemporaryRegistryBinder;
 
 struct TypeRegistrationToken {
     uint64 registry = 0;
@@ -352,6 +353,17 @@ public:
         return propertyBags_;
     }
 
+    // 이 TypeRegistry 위의 임시 ObjectRegistry에 스크립트 runtime을 묶는 binder를 건다
+    // (TemporaryRegistryBinder.h). 하나만 걸 수 있고 null이면 뗀다. binder는 뗄 때까지 산다.
+    // 오류: 다른 스레드 WrongThread, 이미 걸려 있음 AlreadyExists.
+    //
+    // 사용 예:
+    //   if (auto set = types.SetTemporaryRegistryBinder(&binder); !set) { return set; }
+    Result<void> SetTemporaryRegistryBinder(const TemporaryRegistryBinder* binder) noexcept;
+
+    // 걸린 binder다(없으면 null). 어느 스레드에서나 부른다.
+    const TemporaryRegistryBinder* GetTemporaryRegistryBinder() const noexcept;
+
 private:
     // Unregister·RevertRevision의 한 번 시도다(Busy면 바깥이 묶음 배치를 거두고 다시 부른다).
     Result<void> UnregisterOnce(TypeRegistrationToken token) noexcept;
@@ -486,6 +498,8 @@ private:
     IdIndex byId_;
     NativeIndex byNative_;
     ToolNameIndex byToolName_;
+    // 임시 Registry를 묶는 binder다(gate_ — 소유하지 않는다).
+    const TemporaryRegistryBinder* temporaryBinder_ = nullptr;
     bool idErased_ = false;
     bool nativeErased_ = false;
     bool toolNameErased_ = false;

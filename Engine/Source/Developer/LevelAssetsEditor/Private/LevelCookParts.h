@@ -8,7 +8,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <LevelAssets/LevelBody.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
+#include <WorldBodyEditor/ScriptClassCookSource.h>
 #include <Object/SoftObjectRef.h>
 #include <WorldBody/WorldBody.h>
 
@@ -62,7 +62,7 @@ public:
     // 클래스가 함수에서 쓰는 하드 에셋을 body.softUses에 더하고, 저장한 Hard 의존처럼 받아들인다
     // (AppendCookDependencies가 쿠커에 이미 알린 에셋이다). 그 본문의 Read 전에 부른다. scripts가
     // null이면 아무것도 하지 않는다. 오류(진단은 context): 할당 실패.
-    Result<void> AddScriptAssets(const LevelScriptClassKeySource* scripts,
+    Result<void> AddScriptAssets(const ScriptClassCookSource* scripts,
                                  Span<const TypeId> placementTypes,
                                  LevelBodyEncodeResult& body) noexcept;
 

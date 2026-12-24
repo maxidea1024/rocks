@@ -1,10 +1,9 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
 
-// Sparks side of the level package hooks (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.129, LevelPackage section 3.7 LP8):
-// the temporary registry binder that lets level cooking, duplication and Tryout adoption make Sparks class objects, the Sparks class
-// cook key source and the asset-cook Sparks setup. The level modules do not depend on the script runtime, so this module implements
-// their interfaces. Developer module: the editor, the Tryout session and the commandlet host link it; game targets do not.
+// Sparks side of cooking levels and prefabs (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.129 and 54-EI11.ko.md, LevelPackage
+// section 3.7): the Sparks class cook inputs and the asset-cook Sparks setup. The level and prefab modules do not depend on the script
+// runtime, so this module implements their interface. Developer module: the editor and the commandlet host link it; game targets do not.
 public sealed class ScriptLevelHooks : EngineModuleRules
 {
     protected override string Group => "Developer";
@@ -14,12 +13,11 @@ public sealed class ScriptLevelHooks : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    // LevelAssetsEditor: the binder and key source interfaces. ScriptGame: the program host the binder joins. AssetNugget: the cook key
-    // writer. AssetRuntime: the type hook table the binder is registered in. ScriptAssets: the edit-mode asset lookup interface.
-    protected override string[] PublicDependencies => ["Core", "LevelAssetsEditor", "ScriptGame", "ScriptWorld", "ScriptRuntime", "AssetNugget", "AssetRuntime", "ScriptAssets"];
+    // WorldBodyEditor: the class cook input interface. ScriptGame: the program host and the temporary registry binder that joins it.
+    // AssetNugget: the cook key writer. ScriptAssets: the edit-mode asset lookup interface.
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "WorldBodyEditor", "ScriptGame", "ScriptAssets", "AssetNugget", "SparksVm"];
 
-    // LevelAssets: the LevelAsset type the binder extension is registered under. SparksDictionaryExport: the tag and action sources the
-    // cook setup reads (the same as the editor shell). SparksVm: the bytecode module classes and references. World: the Tryout World the
-    // binder borrows. Config, Tags and InputActions: the cook link context. AssetDatabase: the authoring index the asset lookup reads.
-    protected override string[] PrivateDependencies => ["AssetDatabase", "LevelAssets", "SparksDictionaryExport", "SparksVm", "World", "Config", "Tags", "InputActions"];
+    // SparksDictionaryExport: the tag and action sources the cook setup reads (the same as the editor shell). ScriptRuntime: the script
+    // instance types. Config, Tags and InputActions: the cook link context. AssetDatabase: the authoring index the asset lookup reads.
+    protected override string[] PrivateDependencies => ["AssetDatabase", "SparksDictionaryExport", "ScriptRuntime", "Config", "Tags", "InputActions"];
 }

@@ -1345,14 +1345,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     sceneConnection.Start(assetSource, levels.Session());
     // 편집 World의 Sparks 프로그램은 Tryout과 같은 목록이다(32.128절 b-D1). viewport AssetManager가
     // 선 뒤이고 첫 레벨이 열리기 전이다(시작 레벨·자동 저장 복구는 프레임 루프). 알림 서비스가 붙은
-    // 뒤라 프로그램 읽기 실패도 알림으로 보인다(51장 ea-D5). 레벨 사본의 임시 Registry는 셸 hook
-    // 테이블의 binder가 같은 프로그램으로 묶는다(32.129절 c-D2 — 셸 타입·태그 사전·설정 문맥).
-    sparksEditScripts.Start(tryoutScripts, assets.Session().Layout(),
-                            {.manager = sceneConnection.Manager(), .lookup = &sparksAssetLookup},
-                            {.hooks = &assets.Hooks(),
-                             .types = &assets.Types(),
-                             .tags = shellTags.Dictionary(),
-                             .settings = args.settings});
+    // 뒤라 프로그램 읽기 실패도 알림으로 보인다(51장 ea-D5). 레벨·prefab 사본의 임시
+    // Registry는 셸 TypeRegistry에 거는 binder가 같은 프로그램으로 묶는다(ScriptRuntime 54.3절 —
+    // 셸 타입·태그 사전·설정 문맥).
+    sparksEditScripts.Start(
+        tryoutScripts, assets.Session().Layout(),
+        {.manager = sceneConnection.Manager(), .lookup = &sparksAssetLookup},
+        {.types = &assets.Types(), .tags = shellTags.Dictionary(), .settings = args.settings});
     shellTags.NotifyIfFailed(notifications);
     assets.WorldSettingsClass().NotifyIfFailed(notifications);
 

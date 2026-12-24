@@ -680,6 +680,7 @@ struct PresetProbe {
     config::ConfigContext* context = nullptr;
     usize atRegistration = 0;
     usize registrations = 0;
+    usize releases = 0;
 };
 
 // Sparks 쿠킹 준비 호출 기록이다(처리기 등록과 begin의 순서·인자, end 수).
@@ -748,6 +749,10 @@ Result<void> RecordPresetsAtRegistration(void* state, CookProcessorTable& table)
     return Result<void>::Success();
 }
 
+void RecordTypeRelease(void* state) noexcept {
+    ++static_cast<PresetProbe*>(state)->releases;
+}
+
 } // namespace
 
 // PhysicsModule 7.1.30절 PH6e3c: 프로세스 설정 문맥(HostSettings — 엔진 층 파일 없이 코드 기본값)을
@@ -775,8 +780,9 @@ TEST(AssetCookCommand_ProjectEngineSettings) {
     cook.run.context.settings = &context;
     PresetProbe probe;
     probe.context = &context;
-    cook.run.context.cookProcessors = {&RecordPresetsAtRegistration, &probe};
+    cook.run.context.cookProcessors = {&RecordPresetsAtRegistration, &probe, &RecordTypeRelease};
     CHECK(cook.Cook() == 0);
+    CHECK(probe.releases == 1);
     CHECK(presets().IsEmpty() && probe.registrations == 1 && probe.atRegistration == 0);
 
     REQUIRE(cook.scene.WriteFile("Config/Engine.json5",

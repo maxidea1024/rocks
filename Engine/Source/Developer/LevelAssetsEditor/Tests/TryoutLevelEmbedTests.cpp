@@ -221,12 +221,11 @@ TEST(TryoutLevelEmbed_UsesSavedInnerLevel) {
         CHECK(ScoreOf(world, Embedded(tryout, instance, actor)) == SavedScore);
         REQUIRE(world.DestroyLevel(level));
         REQUIRE(world.Settle());
-        REQUIRE(
-            RefreshTryoutCells(tryout.host.allocator, world, tryout.body, nullptr, tryout.cells));
+        REQUIRE(RefreshTryoutCells(tryout.host.allocator, world, tryout.body, tryout.cells));
     }
 
     REQUIRE(tryout.Encode());
-    REQUIRE(RefreshTryoutCells(tryout.host.allocator, world, tryout.body, nullptr, tryout.cells));
+    REQUIRE(RefreshTryoutCells(tryout.host.allocator, world, tryout.body, tryout.cells));
     REQUIRE(!tryout.OpenCell(0).IsNull());
     CHECK(ScoreOf(world, Embedded(tryout, instance, actor)) == LaterScore);
 }
@@ -378,14 +377,13 @@ TEST(TryoutLevelEmbed_RefusalsAndOtherLevels) {
     REQUIRE(!instance.IsNull());
     REQUIRE(tryout.Encode());
     CHECK(!tryout.body.streaming.enabled);
-    REQUIRE(
-        AdoptTryoutLevel(tryout.host.allocator, *tryout.host.world, tryout.body, nullptr, nullptr));
+    REQUIRE(AdoptTryoutLevel(tryout.host.allocator, *tryout.host.world, tryout.body, nullptr));
     CHECK(!tryout.Copied(instance).IsNull());
 
     REQUIRE(EnableStreaming(scene));
     TryoutLevelBody plain(scene.env.allocator);
     REQUIRE(SyncLevelsForTryout(*scene.world));
-    REQUIRE(EncodeLevelForTryout(scene.env.allocator, *scene.world, scene.level, nullptr, plain));
+    REQUIRE(EncodeLevelForTryout(scene.env.allocator, *scene.world, scene.level, plain));
     CHECK(tryout.Encode().Error() == ErrorCode::InvalidArgument);
     CHECK(!tryout.body.streaming.enabled && tryout.body.streaming.descriptors.IsEmpty());
     REQUIRE(tryout.body.bytes.Size() == plain.bytes.Size());
