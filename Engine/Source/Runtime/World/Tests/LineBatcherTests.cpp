@@ -123,12 +123,16 @@ TEST(LineBatcher_LifetimeBatchesAndFrames) {
 namespace {
 
 struct LineWorld {
-    LineWorld() noexcept : types(allocator), modules(types, allocator) {
+    LineWorld() noexcept : LineWorld(WorldKind::Game) {
+    }
+
+    explicit LineWorld(WorldKind kind) noexcept : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk();
         subsystemTypes[0] = LineBatchSubsystem::Type();
         WorldDesc desc;
         desc.name = "LineBatch";
         desc.context = {0x4C494E45ull, 1};
+        desc.kind = kind;
         desc.timeStep = {FrameSeconds, 0.25, 8};
         desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, 1);
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
@@ -224,6 +228,38 @@ TEST(DebugDraw_ChoosesBatchersAndExpires) {
 #endif
     REQUIRE(world.Shutdown());
 }
+
+#if ROCKS_DEBUG_DRAWING
+// Tick하지 않는 편집 World에서도 한 프레임 선과 수명이 있는 선이 빠진다.
+TEST(DebugDraw_ExpiresInEditorWorlds) {
+    LineWorld fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world && fixture.world->Initialize());
+    World& world = *fixture.world;
+    LineBatchSubsystem* lines = world.GetSubsystem<LineBatchSubsystem>();
+    REQUIRE(lines != nullptr);
+    const Vec3d a(0.0, 0.0, 0.0);
+    const Vec3d b(100.0, 0.0, 0.0);
+    constexpr float LifeFrames = 10.0f;
+    DrawDebugLine(world, a, b, Color::Red());
+    DrawDebugLine(world, a, b, Color::Red(), false, static_cast<float>(FrameSeconds) * LifeFrames);
+    DrawDebugLine(world, a, b, Color::Red(), true);
+    const LineBatcher& transient = lines->Batcher(LineBatcherType::World);
+    const LineBatcher& persistent = lines->Batcher(LineBatcherType::WorldPersistent);
+    REQUIRE(transient.Lines().Size() == 1 && persistent.Lines().Size() == 2);
+    for (uint32 frame = 0; frame < 5; ++frame) {
+        REQUIRE(world.UpdateEditorFrame(FrameSeconds));
+    }
+
+    CHECK(transient.IsEmpty() && persistent.Lines().Size() == 2);
+    for (uint32 frame = 0; frame < 10; ++frame) {
+        REQUIRE(world.UpdateEditorFrame(FrameSeconds));
+    }
+
+    REQUIRE(persistent.Lines().Size() == 1);
+    CHECK(persistent.Lines()[0].remainingLifeTime == LineBatcherPersistentLifeTime);
+    REQUIRE(world.Shutdown());
+}
+#endif
 
 namespace {
 

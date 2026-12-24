@@ -37,7 +37,7 @@ inline constexpr uint64 DebugTextUnshownKeepFrames = 1;
 // - 차례는 넣은 차례다. 다만 같은 묶음의 글자는 이어져 있다.
 // - 시간은 처음 보인 때부터 게임 시각으로 잰다. World가 멈추면 흐르지 않는다. 시간이 다 된 글자는
 //   NoteShown이 바로 빼므로, 매 프레임 다시 넣는 글자(duration 0)가 앞 프레임 것과 겹치지 않는다.
-//   World Tick이 없는 편집 World도 같다. 아무도 보여 주지 않으면 DebugTextUnshownKeepFrames 프레임
+//   편집 World도 같다. 아무도 보여 주지 않으면 DebugTextUnshownKeepFrames 프레임
 //   뒤에 넣은 때부터 잰다.
 // - Actor가 사라지거나 파괴 대기가 되면 다음 Tick이나 NoteShown에 그 묶음을 뺀다.
 //
@@ -59,6 +59,11 @@ public:
 
     // 멈춘 World에서도 사라진 Actor의 글자를 뺀다.
     bool TickWhenPaused() const noexcept override {
+        return true;
+    }
+
+    // 편집 World에서도 시간이 다 된 글자를 뺀다.
+    bool TickInEditor() const noexcept override {
         return true;
     }
 

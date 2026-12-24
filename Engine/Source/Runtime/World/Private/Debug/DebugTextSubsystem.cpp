@@ -163,7 +163,7 @@ Result<void> DebugTextSubsystem::Add(const Vec3d& location, StringView text,
     };
     Group group = FindGroup(options.baseActor);
     if (isGroupFull(group) || entries_.Size() >= DebugTextMaxEntries) {
-        // World Tick도 그리는 쪽도 없는 World에서는 여기서 지난 글자를 뺀다.
+        // Actor Tick은 이 Subsystem의 Tick보다 앞이다. 지난 글자를 빼고 다시 센다.
         RemoveExpired();
         group = FindGroup(options.baseActor);
     }

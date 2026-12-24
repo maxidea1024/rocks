@@ -183,7 +183,7 @@ RS13d는 둘로 나눈다: **RS13d1** World 디버그 그리기(line batcher·`D
   - 상한은 batcher마다 선·점·메시 정점 수(`LineBatcherMax*`)이고, 넘으면 그 항목을 넣지 않고 Warning 한 번이다(조용히 자르지 않는다).
 - **`LineBatchSubsystem`(World 서브시스템).** batcher 넷(`LineBatcherType` World·WorldPersistent·Foreground·ForegroundPersistent)을 갖는다. `IsTickable`·`TickWhenPaused` 참이다.
   - 일시 batcher 둘의 항목은 그린 World 프레임 번호(`GameClock::FrameIndex`)를 단다. `OnTick`(LateUpdate 시작)이 지금 프레임보다 앞 프레임 항목을 뺀다 — 한 프레임에 그린 선은 그 프레임 끝 packet에 한 번 실린다(UE는 view를 그린 뒤 비운다 — 결과가 같다). 렌더 장면·연결 준비와 무관하다(연결이 없어도 쌓이지 않는다).
-  - 지속 batcher 둘은 pause가 아닐 때만 `OnTick`의 게임 delta로 수명을 줄인다(UE line batch 컴포넌트는 pause 중 tick하지 않는다).
+  - 지속 batcher 둘은 pause가 아닐 때만 `OnTick`의 게임 delta로 수명을 줄인다(UE line batch 컴포넌트는 pause 중 tick하지 않는다). 편집 World에서도 `UpdateEditorFrame`마다 돈다(엔진 런타임 16장 `TickInEditor` — UE `ULineBatchComponent`는 `bTickInEditor`다).
   - `FlushPersistent`는 지속 둘을 비운다. `Batcher(type)`이 batcher를 준다(UE `GetLineBatcher`).
 - **`DebugDraw` 함수(UE `DrawDebug*` 대응).** `World/Debug/DebugDraw.h` 자유 함수다: `DrawDebugLine`·`DrawDebugPoint`·`DrawDebugDirectionalArrow`·`DrawDebugBox`(축·회전)·`DrawDebugCoordinateSystem`·`DrawDebugCrosshairs`·`DrawDebugCircle`·`DrawDebugCircleArc`·`DrawDebugSphere`·`DrawDebugCylinder`·`DrawDebugCone`·`DrawDebugCapsule`·`DrawDebugFrustum`·`DrawDebugCamera`·`DrawDebugSolidBox`·`DrawDebugMesh`·`DrawDebugSolidPlane`·`FlushPersistentDebugLines`.
   - 인자 순서·기본값은 UE와 같다(`persistent = false`, `lifeTime = -1`, `depthGroup = World`, `thickness = 0`). batcher 고르기·수명은 UE 규칙 그대로다.

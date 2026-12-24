@@ -58,6 +58,11 @@ public:
         return true;
     }
 
+    // 편집 World에서도 시간이 다 된 선을 뺀다.
+    bool TickInEditor() const noexcept override {
+        return true;
+    }
+
     void OnTick(World& world, const TickContext& context) noexcept override;
 
     LineBatcher& Batcher(LineBatcherType type) noexcept {

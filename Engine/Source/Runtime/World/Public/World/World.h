@@ -110,6 +110,12 @@ public:
         return false;
     }
 
+    // 참이면 Tick하지 않는 편집 World에서도 UpdateEditorFrame마다 OnTick을 받는다(IsTickable도
+    // 참이어야 한다 — UE IsTickableInEditor, 16장 ERD202).
+    virtual bool TickInEditor() const noexcept {
+        return false;
+    }
+
     virtual void OnTick(World&, const TickContext&) noexcept {
     }
 
@@ -1183,11 +1189,11 @@ public:
     // 4b STD232·37.18절 STD278 — UE 편집 World Tick(LEVELTICK_TimeOnly)의 시간 진행과 끝의
     // SendAllEndOfFrameUpdates 자리). WorldSettings 값을 다시 읽고 시계를 realDeltaSeconds만큼
     // 진행한 뒤(LastStep이 그 계획이 된다 — view delta·시간의 소스) Tick과 같은 순서로 미룬 편집
-    // 효과 → 넘긴 지연 변경 → 시스템 상태 다시 보내기를 한다. Tick 함수·고정 스텝·물리·파괴 정리는
-    // 하지 않는다(고정 스텝 수는 계획에 남지만 돌리지 않는다). 호스트가 장면을 그리기 직전
-    // 프레임마다 앞 프레임과의 실제 시간 차를 넘겨 부른다. 오류는 Settle 진입과 같다:
-    // Tick·hook·스크립트 진입 안 Busy, Created InvalidArgument, 종료 이후 ShuttingDown. 음수·비유한
-    // delta는 InvalidArgument이고 시계와 대기열은 그대로다.
+    // 효과 → 넘긴 지연 변경 → TickInEditor인 Subsystem → 시스템 상태 다시 보내기를 한다. 그 밖의
+    // Tick 함수·고정 스텝·물리·파괴 정리는 하지 않는다(고정 스텝 수는 계획에 남지만 돌리지 않는다).
+    // 호스트가 장면을 그리기 직전 프레임마다 앞 프레임과의 실제 시간 차를 넘겨 부른다. 오류는
+    // Settle 진입과 같다: Tick·hook·스크립트 진입 안 Busy, Created InvalidArgument, 종료 이후
+    // ShuttingDown. 음수·비유한 delta는 InvalidArgument이고 시계와 대기열은 그대로다.
     //
     // 사용 예:
     //   if (auto updated = world.UpdateEditorFrame(frameSeconds); !updated) {
@@ -3576,6 +3582,9 @@ private:
                                              LevelAdoptOptions&& options) noexcept;
     // tickable WorldSubsystem의 OnTick을 부른다(엔진 단계 TickableSubsystems의 World 부분).
     void RunTickableSubsystems(const TickPhaseFrame& frame) noexcept;
+    // 편집 프레임에 TickInEditor인 Subsystem만 돌린다(UpdateEditorFrame).
+    void RunEditorTickableSubsystems() noexcept;
+    void TickSubsystem(WorldSubsystem& subsystem, const TickPhaseFrame& frame) noexcept;
     // World API 밖에서 파괴(RequestDestroy·Object::Destroy)된 Actor·Component·Level을 찾아 World
     // 파괴로 돌린다(Actor는 DestroyActor, Component는 파괴 큐, Level은 DestroyLevel — 영구 Level은
     // Fatal). 하나라도 있으면 참.

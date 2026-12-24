@@ -385,8 +385,7 @@ TEST(DebugText_RedrawnTextsFitTheLimitEveryFrame) {
     CHECK(logs.Warnings() == before);
 }
 
-// 편집 World는 Tick이 없다. 보인 글자는 시간이 되면 빠지고, 보이지 않는 글자는 자리가 모자랄 때
-// 빠진다.
+// 편집 World에서도 보인 글자는 시간이 되면 빠지고, 보이지 않는 글자도 쌓이지 않는다.
 TEST(DebugText_ExpiresInEditorWorlds) {
     TextWorld fixture(TextWorldKind::Editor);
     REQUIRE(fixture.ready);
@@ -410,7 +409,12 @@ TEST(DebugText_ExpiresInEditorWorlds) {
         }
 
         REQUIRE(fixture.world->UpdateEditorFrame(FrameSeconds));
+        CHECK(texts.Texts().Size() <= static_cast<usize>(HalfLimit) * 2);
     }
+
+    REQUIRE(fixture.world->UpdateEditorFrame(FrameSeconds));
+    REQUIRE(fixture.world->UpdateEditorFrame(FrameSeconds));
+    CHECK(texts.Texts().IsEmpty());
 }
 
 // Actor가 사라지면 그 묶음만 빠지고, 파괴 대기 Actor에는 넣을 수 없다.
