@@ -220,6 +220,7 @@ private:
         context.package = info.package;
         context.entry = &entry;
         context.index = request_.index;
+        context.excluded = request_.targets->excluded.View();
         context.cookKey = key.cookKey;
         context.profile = request_.profile;
         context.profileSettings = request_.profileSettings;

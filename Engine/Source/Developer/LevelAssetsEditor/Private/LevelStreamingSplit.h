@@ -39,8 +39,9 @@ public:
 struct LevelStreamingSplitState {
     explicit LevelStreamingSplitState(Allocator& stateAllocator) noexcept
         : allocator(stateAllocator), descriptors(allocator), navigation(allocator),
-          partition(allocator), actorCells(allocator), blockingGrids(allocator),
-          clientOnlyGrids(allocator), layerTypes(allocator), baseLayers(allocator) {
+          partition(allocator), actorCells(allocator), placementCells(allocator),
+          blockingGrids(allocator), clientOnlyGrids(allocator), layerTypes(allocator),
+          baseLayers(allocator) {
     }
 
     Allocator& allocator;
@@ -58,6 +59,8 @@ struct LevelStreamingSplitState {
     StreamingPartition partition;
     // 셀로 간 Actor의 entity와 셀 번호다.
     HashMap<Guid, uint32> actorCells;
+    // 셀로 간 배치의 행 값(entity)과 셀 번호다. actorCells와 Guid가 겹칠 수 있어 따로 둔다.
+    HashMap<Guid, uint32> placementCells;
     // 격자 번호마다의 blockOnSlowStreaming·clientOnlyVisible이다.
     Array<bool> blockingGrids;
     Array<bool> clientOnlyGrids;
