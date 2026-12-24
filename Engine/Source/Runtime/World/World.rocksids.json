@@ -94,6 +94,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::savesWithWorld_",
+      "id": "d5cfb6e405714bc3b6833a7138572106",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::spatiallyLoaded_",
       "id": "6ca137fd2e9f41b5b92257b400b53be0",
       "aliases": [],
