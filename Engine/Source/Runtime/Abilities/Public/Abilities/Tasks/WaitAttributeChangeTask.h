@@ -13,7 +13,8 @@
 namespace rocks {
 
 // 수치의 지금 값이 바뀌기를 기다린다(UE UAbilityTask_WaitAttributeChange — Docs/Design/Abilities
-// 7.2절). 시작할 때는 부르지 않는다. 어떤 값이 되기를 기다리려면 WaitAttributeTask를 쓴다.
+// 7.2절). 시작할 때는 부르지 않고, 시작하기 전에 바뀐 것도 듣지 않는다. 어떤 값이 되기를 기다리려면
+// WaitAttributeTask를 쓴다.
 //
 // 사용 예(맞으면 투명이 풀린다):
 //   (void)WaitAttributeChangeTask::Start(*this, {.attribute = health, .once = false},
@@ -48,8 +49,14 @@ public:
 
 private:
     Result<void> Prepare() noexcept override;
+    void OnChange(const AttributeChange& change) noexcept;
 
     Options options_;
+    // 수치를 가진 컴포넌트와, 그 수치가 든 묶음이다.
+    ObjectHandle system_{};
+    ObjectHandle set_{};
+    // 마지막으로 준 값이다. 처음에는 시작할 때의 값이다.
+    float told_ = 0.0f;
 };
 
 } // namespace rocks

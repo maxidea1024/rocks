@@ -104,6 +104,22 @@ TEST(TagRequirements_QueryJoinsTheOtherConditions) {
     CHECK(!scene.Ask());
 }
 
+TEST(TagRequirements_CopyOfItselfKeepsEverything) {
+    RequirementScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.stored.required.tags.TryPushBack(scene.Of("Team.Red")));
+    TagQueryBuilder builder(scene.stored.query);
+    REQUIRE(
+        builder.Begin(TagQueryExpressionType::AnyTagsMatch).Add(scene.Of("Status")).End().Finish());
+    ResolvedTagRequirements resolved(scene.dictionary, scene.allocator);
+    REQUIRE(resolved.Read(scene.stored));
+    REQUIRE(resolved.TryCopyFrom(resolved));
+    REQUIRE(scene.Hold("Team.Red"));
+    CHECK(!resolved.Matches(scene.live));
+    REQUIRE(scene.Hold("Status.Stunned"));
+    CHECK(resolved.Matches(scene.live));
+}
+
 TEST(TagRequirements_CountsUnknownTags) {
     RequirementScene scene;
     REQUIRE(scene.ready);

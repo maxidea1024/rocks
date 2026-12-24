@@ -95,6 +95,8 @@ struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
 
     // OnGranted를 불렀다. 그 뒤에만 OnRemoved를 부른다.
     bool prepared = false;
+    // 능력을 읽어 태그를 모두 안다. 뺀 뒤에도 참이다.
+    bool knowsTags = false;
     // Granted를 알렸다. 그 전에 스스로를 시작시키면 미룬다.
     bool granted = false;
     Leaving leaving = Leaving::No;

@@ -26,15 +26,28 @@ Result<void> WaitAttributeTask::Prepare() noexcept {
         detail::WatchAttributeFromTask(world, target.Value(), TaskAllocator(), options_.attribute,
                                        [this](const AttributeChange& change) noexcept {
                                            current_ = change.now;
-                                           Review();
+                                           OnChange();
                                        });
     if (!watch) {
         return Result<void>::Failure(watch.Error());
     }
 
     watch_ = Move(watch.Value());
-    current_ = detail::CurrentAttribute(world, target.Value(), options_.attribute).Value();
+    system_ = target.Value();
+    set_ = detail::AttachedSetOf(world, system_, options_.attribute);
+    current_ = detail::CurrentAttribute(world, system_, options_.attribute).Value();
     return Result<void>::Success();
+}
+
+void WaitAttributeTask::OnChange() noexcept {
+    const ObjectHandle set = detail::AttachedSetOf(GetWorld(), system_, options_.attribute);
+    if (set != set_) {
+        // 묶음이 떨어져 있는 동안은 맞지 않은 것이다.
+        set_ = set;
+        NoteMiss();
+    }
+
+    Review();
 }
 
 void WaitAttributeTask::OnDestroy(bool ownerFinished) noexcept {

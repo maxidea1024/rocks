@@ -59,10 +59,14 @@ private:
     bool Holds() const noexcept override;
     Result<AbilityWatchHandle> Watch(const AttributeKey& attribute) noexcept;
     void OnChange() noexcept;
+    // 두 수치가 든 묶음을 적어 둔다. 전에 적은 것과 같으면 참이다.
+    bool FindSets() noexcept;
 
     Options options_;
     // 두 수치를 가진 컴포넌트다.
     ObjectHandle system_{};
+    ObjectHandle numeratorSet_{};
+    ObjectHandle denominatorSet_{};
     AbilityWatchHandle numeratorWatch_;
     AbilityWatchHandle denominatorWatch_;
     // 바뀐 것을 다음 프레임에 보기로 했다.

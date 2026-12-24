@@ -296,6 +296,8 @@ private:
     AbilityHandle HandleOf(const AbilityGrant& grant) const noexcept;
     void Notify(AbilityEvent event, const AbilityGrant& grant) noexcept;
     void ReportGrant(const AbilityGrant& grant, const char* problem) const noexcept;
+    // 소유 Actor의 what이 서로를 너무 깊이 부르면 Error를 남기고 CapacityExceeded다.
+    Result<void> CheckDepth(const Nesting& nesting, const char* what) const noexcept;
 
     // 받을 능력을 만든다. 사본은 부른 쪽이 넣는다. 오류는 Give와 같다.
     Result<SharedPtr<AbilityGrant>> MakeGrant(AssetId asset, float level,

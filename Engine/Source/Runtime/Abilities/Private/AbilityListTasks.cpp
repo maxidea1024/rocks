@@ -131,6 +131,17 @@ void AbilityList::EndTasks(AbilityInstance& instance) noexcept {
     }
 }
 
+Result<void> AbilityList::CheckDepth(const Nesting& nesting, const char* what) const noexcept {
+    if (!nesting.IsTooDeep()) {
+        return Result<void>::Success();
+    }
+
+    const AbilitySystemComponent& component = owner_.Component();
+    Log::Error(LogAbilities, "The {What} of actor {Owner} cause each other too deep", what,
+               component.GetWorld().GetEntityId(component.GetOwner()));
+    return Result<void>::Failure(ErrorCode::CapacityExceeded);
+}
+
 // --- 확인 ---
 
 Result<uint32> AbilityList::Answer(ConfirmAnswer answer) noexcept {
@@ -140,11 +151,8 @@ Result<uint32> AbilityList::Answer(ConfirmAnswer answer) noexcept {
 
     const Lock lock(*this);
     const Nesting nesting(*world_);
-    if (nesting.IsTooDeep()) {
-        const AbilitySystemComponent& component = owner_.Component();
-        Log::Error(LogAbilities, "The confirmations of actor {Owner} answer each other too deep",
-                   component.GetWorld().GetEntityId(component.GetOwner()));
-        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    if (auto shallow = CheckDepth(nesting, "confirmations"); !shallow) {
+        return Result<uint32>::Failure(shallow.Error());
     }
 
     return Result<uint32>::Success(owner_.ConfirmWatches().Notify(
@@ -174,6 +182,11 @@ Result<uint32> AbilityList::EndStates(AbilityInstance& instance, Name state) noe
     // 상태의 함수가 능력을 뺄 수 있다.
     const Lock lock(*this);
     const SharedPtr<AbilityInstance> held = instance.SharedFromThis();
+    const Nesting nesting(*world_);
+    if (auto shallow = CheckDepth(nesting, "ability states"); !shallow) {
+        return Result<uint32>::Failure(shallow.Error());
+    }
+
     return Result<uint32>::Success(SignalEndState(*held, state, nullptr));
 }
 

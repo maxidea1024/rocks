@@ -164,6 +164,32 @@ TEST(WaitDelayTask_ZeroIsTheNextFrame) {
     CHECK(scene.Noted(""));
 }
 
+// 프레임이 1ms보다 짧아도 0초는 바로 다음 프레임이다.
+TEST(WaitDelayTask_ZeroKeepsUpWithShortFrames) {
+    AbilityTaskScene scene;
+    constexpr double ShortFrame = 0.0002;
+    constexpr uint32 FrameCount = 5;
+
+    struct Chain {
+        void Next() noexcept {
+            CHECK(WaitDelayTask::Start(scene.Running(), 0.0f, [this]() noexcept {
+                ++calls;
+                Next();
+            }));
+        }
+
+        AbilityTaskScene& scene;
+        uint32 calls = 0;
+    };
+
+    Chain chain{scene};
+    chain.Next();
+    for (uint32 frame = 1; frame <= FrameCount; ++frame) {
+        scene.Frame(ShortFrame);
+        CHECK(chain.calls == frame);
+    }
+}
+
 // 한 프레임에 겹친 것은 시각 순서이고, 그 안에서 건 것은 그 시각부터 센다.
 TEST(WaitDelayTask_KeepsTheOrderInASlowFrame) {
     AbilityTaskScene scene;

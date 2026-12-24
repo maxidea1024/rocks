@@ -159,6 +159,33 @@ TEST(WaitAbilityTask_MayHearTriggered) {
     CHECK(scene.Started(reaction) && scene.Noted("plain triggered"));
 }
 
+// 뺀 능력의 알림에도 태그가 있다.
+TEST(AbilityEvent_ShowsTheTagsOfRemovedAbilities) {
+    SignalScene scene;
+    const AbilityHandle dash = scene.GiveTagged(DashTag);
+    uint32 removed = 0;
+    const AbilityWatchHandle watch = scene.Watch([&](const AbilityEvent& event) noexcept {
+        if (event.kind == AbilityEventKind::Removed) {
+            ++removed;
+            CHECK(event.tags != nullptr && event.tags->Has(scene.world.Tag(DashTag)));
+        }
+    });
+    REQUIRE(scene.Abilities().RemoveAbility(dash));
+    CHECK(removed == 1);
+}
+
+TEST(WaitAbilityTask_FunctionMayRemoveTheComponent) {
+    SignalScene scene;
+    const AbilityHandle dash = scene.GiveTagged(DashTag);
+    REQUIRE(WaitAbilityTask::Start(scene.Running(), {.when = When::Ended},
+                                   [&](const AbilityEvent&) noexcept {
+                                       scene.Note("left");
+                                       scene.LeaveNow();
+                                   }));
+    REQUIRE(scene.Started(dash) && scene.Object(dash).End());
+    CHECK(scene.Noted("left"));
+}
+
 // 비용을 내는 것은 자기 것도 듣는다. 컴포넌트가 다르면 듣지 않는다.
 TEST(WaitAbilityTask_HearsCommits) {
     SignalScene scene;
@@ -261,6 +288,50 @@ TEST(WaitInputTask_ComesAfterTheAbility) {
     scene.probe.hook.Reset();
 }
 
+// 누른 것을 들은 함수가 떼고 또 누르면 한도에서 끊긴다.
+TEST(WaitInputTask_StopsWhenTooDeep) {
+    SignalScene scene;
+    AbilityLogs logs;
+    scene.ListenToInput();
+    uint32 calls = 0;
+    ErrorCode deepest = ErrorCode::None;
+    scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+        if (call != TestAbilityCall::InputPressed) {
+            return;
+        }
+
+        ++calls;
+        const auto released = scene.Abilities().ReleaseInput(scene.world.Tag(InputTag));
+        if (released) {
+            CHECK(scene.Abilities().PressInput(scene.world.Tag(InputTag)));
+        } else {
+            deepest = released.Error();
+        }
+    });
+    scene.Press();
+    CHECK(calls == detail::AbilityWorldState::MaxDepth);
+    CHECK(deepest == ErrorCode::CapacityExceeded && logs.Took(1, 0, "inputs of actor"));
+    scene.probe.hook.Reset();
+    // 거절한 것은 세지 않아 여전히 한 번 누른 것이다.
+    REQUIRE(scene.WaitInput(Until::Held, "held") && scene.Noted("held"));
+    scene.Release();
+    REQUIRE(scene.WaitInput(Until::Released, "released"));
+    CHECK(scene.Noted("released"));
+}
+
+// 함수가 기다리던 능력을 끝내거나 컴포넌트를 World에서 빼도 된다.
+TEST(WaitInputTask_FunctionMayRemoveTheComponent) {
+    SignalScene scene;
+    scene.ListenToInput();
+    REQUIRE(WaitInputTask::Start(scene.Running(), Until::Held, [&](double) noexcept {
+        scene.Note("left");
+        scene.LeaveNow();
+    }));
+    REQUIRE(scene.WaitInput(Until::Pressed, "bad"));
+    scene.Press();
+    CHECK(scene.Noted("left"));
+}
+
 // --- 확인 ---
 
 TEST(WaitConfirmTask_HearsOneAnswer) {
@@ -298,26 +369,45 @@ TEST(WaitConfirmTask_StopsWhenTooDeep) {
     AbilityLogs logs;
 
     struct Loop {
-        void Wait() noexcept {
-            CHECK(WaitConfirmTask::Start(scene.Running(), {}, [this](ConfirmAnswer) noexcept {
-                ++calls;
-                Wait();
-                const auto told = scene.Abilities().Confirm();
-                deepest = told ? deepest : told.Error();
-            }));
+        ErrorCode Wait() noexcept {
+            return WaitConfirmTask::Start(scene.Running(), {},
+                                          [this](ConfirmAnswer) noexcept {
+                                              ++calls;
+                                              const ErrorCode waited = Wait();
+                                              unheard =
+                                                  waited == ErrorCode::None ? unheard : waited;
+                                              const auto told = scene.Abilities().Confirm();
+                                              deepest = told ? deepest : told.Error();
+                                          })
+                .Error();
         }
 
         SignalScene& scene;
         uint32 calls = 0;
+        ErrorCode unheard = ErrorCode::None;
         ErrorCode deepest = ErrorCode::None;
     };
 
+    // 가장 깊은 곳에서는 기다리기를 시작하지도, 답하지도 못한다.
     Loop loop{scene};
-    loop.Wait();
+    REQUIRE(loop.Wait() == ErrorCode::None);
     REQUIRE(scene.Abilities().Confirm());
     CHECK(loop.calls == detail::AbilityWorldState::MaxDepth);
+    CHECK(loop.unheard == ErrorCode::CapacityExceeded);
     CHECK(loop.deepest == ErrorCode::CapacityExceeded);
-    CHECK(logs.Took(1, 0, "answer each other too deep"));
+    CHECK(logs.Took(2, 0, "confirmations of actor"));
+}
+
+TEST(WaitConfirmTask_FunctionMayRemoveTheComponent) {
+    SignalScene scene;
+    REQUIRE(WaitConfirmTask::Start(scene.Running(), {}, [&](ConfirmAnswer) noexcept {
+        scene.Note("left");
+        scene.LeaveNow();
+    }));
+    REQUIRE(WaitConfirmTask::Start(scene.Running(), {},
+                                   [&](ConfirmAnswer) noexcept { scene.Note("bad"); }));
+    const auto told = scene.Abilities().Confirm();
+    CHECK(told && told.Value() == 1 && scene.Noted("left"));
 }
 
 // --- 이름 붙은 상태 ---
@@ -389,6 +479,47 @@ TEST(AbilityStateTask_LastStartedStays) {
     CHECK(middle.Value()->IsFinished() && scene.Noted("first middle ended"));
     const auto left = scene.Running().EndAllStates();
     CHECK(left && left.Value() == 1 && scene.Noted("Last ended"));
+}
+
+// 상태의 함수가 다음 상태를 끝내기를 잇달아 하면 한도에서 끊긴다.
+TEST(AbilityStateTask_StopsWhenTooDeep) {
+    SignalScene scene;
+    AbilityLogs logs;
+    constexpr StringView Names = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    static_assert(detail::AbilityWorldState::MaxDepth + 1 < 26);
+    uint32 calls = 0;
+    ErrorCode deepest = ErrorCode::None;
+    const auto end = [&](usize index) noexcept {
+        return scene.Running().EndState(scene.assets.Text(Names.SliceBytes(index, 1)));
+    };
+    for (usize index = 0; index < Names.ByteCount() - 1; ++index) {
+        REQUIRE(AbilityStateTask::Start(
+            scene.Running(),
+            {.name = scene.assets.Text(Names.SliceBytes(index, 1)), .endCurrent = false},
+            [&, index](AbilityStateEnd) noexcept {
+                ++calls;
+                const auto next = end(index + 1);
+                deepest = next ? deepest : next.Error();
+            }));
+    }
+
+    const auto first = end(0);
+    CHECK(first && first.Value() == 1);
+    CHECK(calls == detail::AbilityWorldState::MaxDepth);
+    CHECK(deepest == ErrorCode::CapacityExceeded && logs.Took(1, 0, "ability states of actor"));
+}
+
+// 상태도 다른 task의 자식이 된다. 부모가 끝나면 다른 자식처럼 조용히 끝난다.
+TEST(AbilityStateTask_MayBeAChild) {
+    SignalScene scene;
+    auto parent = WaitDelayTask::Start(scene.Running(), 0.1f, scene.Noting("parent"));
+    auto state = AbilityStateTask::Start(scene.Running(), {.name = scene.assets.Text("Aim")},
+                                         scene.Ending("Aim"));
+    REQUIRE(parent && state && parent.Value()->AddChildTask(state.Value()));
+    scene.Frame(0.5);
+    CHECK(scene.Noted("parent") && state.Value()->IsFinished());
+    const auto left = scene.Running().EndAllStates();
+    CHECK(left && left.Value() == 0 && scene.Noted(""));
 }
 
 // 상태의 함수에서 컴포넌트가 떠나도 OnEnd는 한 번이다.

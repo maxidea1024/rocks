@@ -31,6 +31,12 @@ Result<void> AbilityList::PressInput(tags::TagId tag) noexcept {
         return usable;
     }
 
+    const Lock lock(*this);
+    const Nesting nesting(*world_);
+    if (auto shallow = CheckDepth(nesting, "inputs"); !shallow) {
+        return shallow;
+    }
+
     // 누르고 있는 동안 World의 처리에서 다시 부른다.
     if (auto listed = owner_.ListForInput(); !listed) {
         return listed;
@@ -51,6 +57,12 @@ Result<void> AbilityList::PressInput(tags::TagId tag) noexcept {
 Result<void> AbilityList::ReleaseInput(tags::TagId tag) noexcept {
     if (auto usable = CheckInputTag(tag); !usable) {
         return usable;
+    }
+
+    const Lock lock(*this);
+    const Nesting nesting(*world_);
+    if (auto shallow = CheckDepth(nesting, "inputs"); !shallow) {
+        return shallow;
     }
 
     if (pressedInputs_.Remove(tag) == 1) {

@@ -53,8 +53,12 @@ private:
     Result<void> Prepare() noexcept override;
     void OnDestroy(bool ownerFinished) noexcept override;
     bool Holds() const noexcept override;
+    void OnChange() noexcept;
 
     Options options_;
+    // 수치를 가진 컴포넌트와, 그 수치가 든 묶음이다.
+    ObjectHandle system_{};
+    ObjectHandle set_{};
     // 마지막으로 알린 값이다. 앞의 감시자가 도로 바꿨어도 알린 변화는 듣는다.
     float current_ = 0.0f;
     AbilityWatchHandle watch_;

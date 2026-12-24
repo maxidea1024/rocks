@@ -46,10 +46,26 @@ Result<void> WaitAttributeRatioTask::Prepare() noexcept {
 
     numeratorWatch_ = Move(numerator.Value());
     denominatorWatch_ = Move(denominator.Value());
+    (void)FindSets();
     return Result<void>::Success();
 }
 
+bool WaitAttributeRatioTask::FindSets() noexcept {
+    const ObjectHandle numerator = detail::AttachedSetOf(GetWorld(), system_, options_.numerator);
+    const ObjectHandle denominator =
+        detail::AttachedSetOf(GetWorld(), system_, options_.denominator);
+    const bool same = numerator == numeratorSet_ && denominator == denominatorSet_;
+    numeratorSet_ = numerator;
+    denominatorSet_ = denominator;
+    return same;
+}
+
 void WaitAttributeRatioTask::OnChange() noexcept {
+    // 묶음이 떨어져 있는 동안은 맞지 않은 것이다.
+    if (!FindSets()) {
+        NoteMiss();
+    }
+
     // 프레임마다 바뀌어도 처음 정한 때에 본다.
     if (!pending_) {
         pending_ = SetTimer(0.0).IsOk();

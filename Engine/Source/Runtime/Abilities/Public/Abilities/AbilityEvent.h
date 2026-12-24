@@ -36,7 +36,8 @@ struct AbilityEvent {
     AbilityHandle ability{};
     // 능력의 에셋이다.
     AssetId definition{};
-    // 능력의 태그와, 부여할 때 더한 태그다. 아직 읽고 있거나 읽지 못한 능력이면 null이다.
+    // 능력의 태그와, 부여할 때 더한 태그다. 아직 읽고 있거나 읽지 못한 능력이면 null이다. 읽은
+    // 능력이면 Removed에도 있다.
     const tags::TagIdSet* tags = nullptr;
     // 시작시킨 것이다. Activated와 Failed일 때만 정해진다.
     AbilityStartCause cause = AbilityStartCause::Code;

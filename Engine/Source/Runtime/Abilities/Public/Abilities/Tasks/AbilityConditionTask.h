@@ -26,6 +26,12 @@ protected:
     // 상태를 다시 본다. 게임 코드를 부를 수 있다.
     void Review() noexcept;
 
+    // 그 사이에 그렇지 않은 때가 있었음을 알린다. 다음 Review가 지금 그러면 다시 부른다. 알림 없이
+    // 어긋났다가 돌아온 것을 아는 파생이 부른다.
+    void NoteMiss() noexcept {
+        met_ = met_ && once_;
+    }
+
     // 마지막으로 본 상태다. 아직 보지 않았으면 거짓이다.
     bool IsMet() const noexcept {
         return met_;

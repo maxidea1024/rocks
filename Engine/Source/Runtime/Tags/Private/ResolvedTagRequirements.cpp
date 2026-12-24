@@ -33,6 +33,10 @@ Result<uint32> ResolvedTagRequirements::Read(const TagRequirements& source) noex
 }
 
 Result<void> ResolvedTagRequirements::TryCopyFrom(const ResolvedTagRequirements& source) noexcept {
+    if (&source == this) {
+        return Result<void>::Success();
+    }
+
     if (auto copied = required_.TryCopyFrom(source.required_); !copied) {
         return copied;
     }

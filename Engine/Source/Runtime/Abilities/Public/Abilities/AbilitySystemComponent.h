@@ -562,8 +562,9 @@ public:
     // 누르면 inputTag가 tag인 능력을 받은 순서로, 돌면 OnInputPressed를 부르고 아니면 정의의
     // inputStart대로 시작시킨다. 떼면 누를 때 있던 능력 가운데 도는 것의 OnInputReleased를 부른다.
     // 오류: NotReady, 태그 사전이 없는 World면 Unsupported, 사전에 없는 태그면 InvalidArgument,
-    // 계산이나 CanActivate 안이면 Busy, 누른 수가 넘치면 Overflow, 할당 실패. 능력 하나가 시작하지
-    // 못한 것은 Failed로 알린다.
+    // 계산이나 CanActivate 안이면 Busy, 누른 수가 넘치면 Overflow, 입력을 듣는 능력이 서로를 너무
+    // 깊이 부르면 CapacityExceeded, 할당 실패. 오류면 누른 수는 그대로다. 능력 하나가 시작하지 못한
+    // 것은 Failed로 알린다.
     //
     // 사용 예(AI가 방아쇠를 당긴다):
     //   (void)abilities.PressInput(primaryInput.Id());
@@ -608,8 +609,8 @@ public:
 
     // 확인이나 취소를 기다리는 능력에 답한다(UE LocalInputConfirm, LocalInputCancel). 플레이어의
     // 확인 버튼과 취소 버튼이 부른다. 답하는 동안 새로 기다리기 시작한 것은 듣지 않는다. 반환: 답을
-    // 들은 수다. 오류: NotReady, 계산이나 CanActivate 안이면 Busy, 답을 듣는 쪽이 서로를 너무 깊이
-    // 부르면 CapacityExceeded.
+    // 들은 수다. 오류: NotReady, 태그 사전이 없는 World면 Unsupported, 계산이나 CanActivate 안이면
+    // Busy, 답을 듣는 쪽이 서로를 너무 깊이 부르면 CapacityExceeded.
     //
     // 사용 예(조준하고 있지 않으면 Esc가 메뉴를 연다):
     //   const auto cancelled = abilities.CancelTargeting();

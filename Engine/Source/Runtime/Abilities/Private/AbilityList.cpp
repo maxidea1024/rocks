@@ -51,7 +51,7 @@ AbilityHandle AbilityList::HandleOf(const AbilityGrant& grant) const noexcept {
 void AbilityList::Notify(AbilityEvent event, const AbilityGrant& grant) noexcept {
     event.ability = HandleOf(grant);
     event.definition = grant.asset;
-    event.tags = grant.prepared ? &grant.tags : nullptr;
+    event.tags = grant.knowsTags ? &grant.tags : nullptr;
     owner_.NotifyAbility(event);
 }
 
@@ -380,6 +380,7 @@ void AbilityList::Prepare(const SharedPtr<AbilityGrant>& grant) noexcept {
     }
 
     grant->prepared = true;
+    grant->knowsTags = true;
     {
         // 받자마자 스스로를 시작시키면 이 함수가 끝난 뒤에 시작한다.
         const Using use(grant->primary);

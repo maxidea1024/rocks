@@ -3,11 +3,16 @@
 #include <Abilities/AbilityEffectApplied.h>
 #include <Abilities/AbilityEffectEvent.h>
 #include <Abilities/AbilityEffectQuery.h>
+#include <Abilities/AbilityTrigger.h>
 #include <Abilities/AttributeChange.h>
 #include <Abilities/EffectAssetTags.generated.h>
 #include <Abilities/EffectAssetTags.h>
+#include <Abilities/EffectGrantedTags.generated.h>
+#include <Abilities/EffectGrantedTags.h>
 #include <Abilities/EffectImmunity.generated.h>
 #include <Abilities/EffectImmunity.h>
+#include <Abilities/TagCountChange.h>
+#include <Abilities/TagWatchKind.h>
 #include <Abilities/Tasks/RepeatTask.h>
 #include <Abilities/Tasks/WaitAttributeChangeTask.h>
 #include <Abilities/Tasks/WaitAttributeRatioTask.h>
@@ -15,6 +20,7 @@
 #include <Abilities/Tasks/WaitEffectRemovedTask.h>
 #include <Abilities/Tasks/WaitEffectStacksTask.h>
 #include <Abilities/Tasks/WaitEffectTask.h>
+#include <Base/InitializerList.h>
 #include <Platform/PlatformMath.h>
 #include <Tags/TagRequirements.h>
 
@@ -27,6 +33,8 @@ namespace {
 
 using ability_test::AbilityLogs;
 using ability_test::AbilityTaskScene;
+using ability_test::TestAbility;
+using ability_test::TestAbilityCall;
 using When = WaitEffectTask::When;
 
 constexpr StringView RootedTag = "State.Rooted";
@@ -285,8 +293,8 @@ TEST(WaitAttributeRatioTask_LooksAfterBothChanged) {
               .Error() == ErrorCode::InvalidArgument);
 }
 
-// 쉬지 않고 바뀌어도 다음 프레임에는 본다.
-TEST(WaitAttributeRatioTask_IsNotPutOff) {
+// 한 프레임에 여러 번 바뀌어도 다음 프레임에 한 번 본다.
+TEST(WaitAttributeRatioTask_LooksWhileItKeepsChanging) {
     EffectWaitScene scene;
     REQUIRE(WaitAttributeRatioTask::Start(
         scene.Running(),
@@ -299,6 +307,179 @@ TEST(WaitAttributeRatioTask_IsNotPutOff) {
     scene.Frame(0.02);
     scene.Frame(0.02);
     CHECK(scene.Noted("low"));
+}
+
+// 효과가 준 태그로 시작한 능력은 그 효과가 바꾼 수치를 이미 안다.
+TEST(WaitAttributeChangeTask_DoesNotHearWhatStartedIt) {
+    EffectWaitScene scene;
+    const ObjectHandle definition = scene.Definition();
+    AbilityTrigger trigger;
+    trigger.kind = AbilityTriggerKind::TagAdded;
+    trigger.tag = scene.assets.Tag(RootedTag);
+    REQUIRE(scene.Edit(definition).triggers.TryPushBack(trigger));
+    const AbilityHandle rooted = scene.Give(definition);
+    float old = 0.0f;
+    float now = 0.0f;
+    scene.OnCall([&](TestAbilityCall call, TestAbility& ability) noexcept {
+        if (call == TestAbilityCall::Activate && ability.GrantHandle() == rooted) {
+            scene.Note("start");
+            CHECK(WaitAttributeChangeTask::Start(ability, {.attribute = scene.keys.mana},
+                                                 [&](const AttributeChange& change) noexcept {
+                                                     old = change.old;
+                                                     now = change.now;
+                                                     scene.Note("changed");
+                                                 }));
+        }
+    });
+    const ObjectHandle effect = scene.Lasting();
+    (void)scene.assets.Modifier(effect, "mana", AttributeOp::Add,
+                                scene.assets.Leveled(effect, -10.0f));
+    scene.assets.AddTag(scene.assets.AddRule<EffectGrantedTags>(effect).tags, RootedTag);
+    (void)scene.Apply(effect);
+    CHECK(scene.world.Current(scene.component, scene.keys.mana) == 40.0f);
+    CHECK(scene.Noted("start"));
+    scene.SetMana(30.0f);
+    CHECK(scene.Noted("changed") && old == 40.0f && now == 20.0f);
+    scene.probe.hook.Reset();
+}
+
+// 앞의 알림에서 시작했으면 아직 알리지 않은 변화도 이미 안다. 그 뒤에 또 바뀌면 시작할 때의 값과
+// 견준다.
+TEST(WaitAttributeChangeTask_CountsFromItsStart) {
+    EffectWaitScene scene;
+    const auto on = [&](const AttributeKey& attribute, auto function) noexcept {
+        auto made =
+            AbilitySystemComponent::AttributeWatcher::TryCreate(scene.world.system, Move(function));
+        if (!made) {
+            platform::Fatal("Test watcher could not be made");
+        }
+
+        auto watch = scene.Abilities().WatchAttribute(attribute, Move(made.Value()));
+        if (!watch) {
+            platform::Fatal("Test watcher could not be added");
+        }
+
+        return Move(watch.Value());
+    };
+    float old = 0.0f;
+    bool changesAgain = false;
+    const AbilityWatchHandle watch = on(scene.keys.health, [&](const AttributeChange&) noexcept {
+        CHECK(WaitAttributeChangeTask::Start(scene.Running(), {.attribute = scene.keys.mana},
+                                             [&](const AttributeChange& change) noexcept {
+                                                 old = change.old;
+                                                 scene.Note("mana");
+                                             }));
+        if (changesAgain) {
+            scene.SetMana(5.0f);
+        }
+    });
+    // 체력과 마나를 함께 바꾸는 효과다. 체력을 먼저 알린다.
+    const ObjectHandle effect = scene.assets.Effect();
+    (void)scene.assets.Modifier(effect, "health", AttributeOp::Add,
+                                scene.assets.Leveled(effect, -10.0f));
+    (void)scene.assets.Modifier(effect, "mana", AttributeOp::Add,
+                                scene.assets.Leveled(effect, -10.0f));
+    (void)scene.Apply(effect);
+    CHECK(scene.Noted(""));
+    scene.SetMana(30.0f);
+    CHECK(scene.Noted("mana") && old == 40.0f);
+    changesAgain = true;
+    (void)scene.Apply(effect);
+    CHECK(scene.Noted("mana") && old == 20.0f);
+}
+
+// 묶음이 떨어져 있는 동안은 맞지 않은 것이다. 다시 붙은 묶음이 맞으면 또 부른다.
+TEST(WaitAttributeTasks_NoticeAReplacedSet) {
+    EffectWaitScene scene;
+    REQUIRE(WaitAttributeTask::Start(scene.Running(),
+                                     {.attribute = scene.keys.mana, .value = 20.0f, .once = false},
+                                     scene.Noting("value")));
+    REQUIRE(WaitAttributeRatioTask::Start(scene.Running(),
+                                          {.numerator = scene.keys.mana,
+                                           .denominator = scene.keys.maxHealth,
+                                           .ratio = 0.3f,
+                                           .once = false},
+                                          scene.Noting("ratio")));
+    float old = 0.0f;
+    REQUIRE(WaitAttributeChangeTask::Start(
+        scene.Running(), {.attribute = scene.keys.mana, .once = false},
+        [&](const AttributeChange& change) noexcept { old = change.old; }));
+    scene.SetMana(10.0f);
+    scene.Frame();
+    CHECK(scene.Noted("value ratio") && old == 50.0f);
+    AbilitySystemComponent& abilities = scene.Abilities();
+    REQUIRE(abilities.RemoveAttributeSet(TypeIdOf<ability_test::TestVitalsSet>()));
+    REQUIRE(abilities.AddAttributeSet<ability_test::TestVitalsSet>());
+    scene.Frame();
+    CHECK(scene.Noted(""));
+    const float fresh = scene.world.Current(scene.component, scene.keys.mana);
+    REQUIRE(fresh > 20.0f);
+    scene.SetMana(10.0f);
+    scene.Frame();
+    CHECK(scene.Noted("value ratio") && old == fresh);
+}
+
+// 어느 할당이 실패해도 기다리던 것이 남지 않는다.
+TEST(WaitTasks_StartWholeOrNotAtAll) {
+    bool finished = false;
+    uint32 failures = 0;
+    for (uint32 attempt = 1; !finished; ++attempt) {
+        EffectWaitScene scene;
+        const ObjectHandle lasting = scene.Lasting();
+        const AbilityEffectHandle attached = scene.Apply(lasting).effect;
+        const AbilityEffectQuery query = scene.Tagged(TeamTag);
+        const ObjectHandle team = scene.Lasting();
+        scene.assets.AddTag(scene.assets.AddRule<EffectAssetTags>(team).tags, TeamTag);
+        const detail::AbilitySystemState& state = scene.world.State(scene.component);
+        const usize slots = state.WorldState()->schedule.SlotCount();
+        scene.world.memory.FailOnAttempt(attempt);
+        auto change = WaitAttributeChangeTask::Start(
+            scene.Running(), {.attribute = scene.keys.mana},
+            [&](const AttributeChange&) noexcept { scene.Note("change"); });
+        auto ratio = WaitAttributeRatioTask::Start(
+            scene.Running(),
+            {.numerator = scene.keys.mana, .denominator = scene.keys.maxHealth, .ratio = 0.3f},
+            scene.Noting("ratio"));
+        auto effect =
+            WaitEffectTask::Start(scene.Running(), {.query = &query}, scene.Hearing("effect"));
+        auto removed = WaitEffectRemovedTask::Start(
+            scene.Running(), attached,
+            [&](AbilityEffectRemoval) noexcept { scene.Note("removed"); });
+        finished = scene.world.memory.Attempts() < attempt;
+        scene.world.memory.DisableFailure();
+        for (const ErrorCode error :
+             {change.Error(), ratio.Error(), effect.Error(), removed.Error()}) {
+            CHECK(error == ErrorCode::None || error == ErrorCode::OutOfMemory);
+            failures += error == ErrorCode::None ? 0u : 1u;
+        }
+
+        CHECK(state.WorldState()->schedule.SlotCount() == slots + (ratio ? 1u : 0u));
+        scene.SetMana(10.0f);
+        CHECK(scene.Noted(change ? "change" : ""));
+        scene.Frame();
+        CHECK(scene.Noted(ratio ? "ratio" : ""));
+        (void)scene.Apply(team);
+        CHECK(scene.Noted(effect ? "effect" : ""));
+        REQUIRE(scene.Abilities().RemoveEffect(attached));
+        CHECK(scene.Noted(removed ? "removed" : "") && scene.Running().IsActive());
+    }
+
+    CHECK(failures > 0);
+}
+
+// 수치의 함수가 컴포넌트를 World에서 빼도 된다.
+TEST(WaitAttributeTasks_FunctionMayRemoveTheComponent) {
+    EffectWaitScene scene;
+    REQUIRE(WaitAttributeTask::Start(
+        scene.Running(), {.attribute = scene.keys.mana, .value = 20.0f}, [&]() noexcept {
+            scene.Note("left");
+            scene.LeaveNow();
+        }));
+    REQUIRE(WaitAttributeChangeTask::Start(
+        scene.Running(), {.attribute = scene.keys.mana},
+        [&](const AttributeChange&) noexcept { scene.Note("bad"); }));
+    scene.SetMana(1.0f);
+    CHECK(scene.Noted("left"));
 }
 
 // 나눌 수 없는 동안은 앞의 답을 둔다.
@@ -456,7 +637,61 @@ TEST(WaitEffectTask_HearsWhatWasBlocked) {
     CHECK(scene.Noted(""));
 }
 
+// 들은 함수가 같은 효과를 또 적용하면 한도에서 끊긴다.
+TEST(WaitEffectTask_StopsWhenTooDeep) {
+    EffectWaitScene scene;
+    AbilityLogs logs;
+    const ObjectHandle instant = scene.assets.Effect();
+    (void)scene.assets.Modifier(instant, "mana", AttributeOp::Add);
+    const auto spec = scene.Abilities().MakeEffectSpec(scene.assets.Built(instant),
+                                                       AbilityTemplateSet::Root, 1.0f);
+    REQUIRE(spec);
+    uint32 calls = 0;
+    ErrorCode deepest = ErrorCode::None;
+    REQUIRE(WaitEffectTask::Start(
+        scene.Running(), {.once = false}, [&](const AbilityEffectEvent&) noexcept {
+            ++calls;
+            const auto again = scene.Abilities().ApplyEffect(spec.Value());
+            deepest = again ? deepest : again.Error();
+        }));
+    REQUIRE(scene.Abilities().ApplyEffect(spec.Value()));
+    CHECK(calls == detail::AbilityWorldState::MaxDepth);
+    CHECK(deepest == ErrorCode::CapacityExceeded && logs.Took(1));
+}
+
 // --- 효과 하나 ---
+
+// 효과를 지우는 가운데 그 효과를 가진 컴포넌트가 떠나도 한 번 듣는다.
+TEST(WaitEffectRemovedTask_HearsWhenTheComponentLeavesMeanwhile) {
+    EffectWaitScene scene;
+    (void)scene.Other();
+    const ObjectHandle effect = scene.Lasting();
+    scene.assets.AddTag(scene.assets.AddRule<EffectGrantedTags>(effect).tags, RootedTag);
+    const AbilityEffectHandle attached = scene.ApplyTo(scene.otherSystem, effect).effect;
+    uint32 calls = 0;
+    AbilityEffectRemoval told = AbilityEffectRemoval::None;
+    REQUIRE(WaitEffectRemovedTask::Start(scene.Running(), attached,
+                                         [&](AbilityEffectRemoval removal) noexcept {
+                                             ++calls;
+                                             told = removal;
+                                         }));
+    auto stacks = WaitEffectStacksTask::Start(scene.Running(), attached,
+                                              [](const AbilityEffectEvent&) noexcept {});
+    REQUIRE(stacks);
+    auto leave = AbilitySystemComponent::TagWatcher::TryCreate(
+        scene.world.system, [&](const TagCountChange&) noexcept {
+            CHECK(scene.world.world->DestroyComponent(scene.otherSystem));
+            CHECK(scene.world.world->Settle());
+        });
+    REQUIRE(leave);
+    const auto watch =
+        scene.world.Abilities(scene.otherSystem)
+            .WatchTag(scene.world.Tag(RootedTag), TagWatchKind::Presence, Move(leave.Value()));
+    REQUIRE(watch);
+    (void)scene.world.Abilities(scene.otherSystem).RemoveEffect(attached);
+    CHECK(calls == 1 && told == AbilityEffectRemoval::Removed);
+    CHECK(stacks.Value()->IsFinished() && scene.Running().IsActive());
+}
 
 TEST(WaitEffectRemovedTask_TellsWhy) {
     EffectWaitScene scene;

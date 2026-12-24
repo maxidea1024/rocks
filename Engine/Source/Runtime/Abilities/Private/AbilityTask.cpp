@@ -164,10 +164,13 @@ Result<void> AbilityTask::SetTimerAt(double time) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    // 일정을 처리하는 가운데 지난 때를 정하면 한 프레임이 끝나지 않는다.
-    const double earliest = state_->itemTime.HasValue()
-                                ? state_->itemTime.Value() + AbilityMinimumSeconds
-                                : own->GetWorld().Clock().GameTimeSeconds();
+    // 일정을 처리하는 가운데 지난 때를 정하면 한 프레임이 끝나지 않는다. 이번 프레임을 넘긴 때는
+    // 그럴 일이 없다. 프레임이 1ms보다 짧아도 0초는 바로 다음 프레임이다.
+    const double now = own->GetWorld().Clock().GameTimeSeconds();
+    const double earliest =
+        state_->itemTime.HasValue()
+            ? math::Min(state_->itemTime.Value() + AbilityMinimumSeconds, JustAfter(now))
+            : now;
 
     if (timer_ == detail::EffectSchedule::NoSlot) {
         const auto slot = state_->schedule.CreateTimer(SharedFromThis());

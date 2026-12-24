@@ -27,7 +27,8 @@ namespace rocks {
 class ROCKS_ABILITIES_API WaitEffectTask final : public AbilityWatchTask<AbilityEffectEvent> {
 public:
     enum class When : uint8 {
-        // target이 효과를 받았다. 붙거나 쌓인 것과 즉시 효과다.
+        // target이 효과를 받았다. 붙거나 쌓인 것과 즉시 효과다. 효과가 준 태그로 시작한 능력은 그
+        // 효과도 듣는다.
         Received,
         // target이 원본인 효과가 어딘가에 적용되었다. 자신에게 건 것도 든다.
         Given,

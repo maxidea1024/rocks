@@ -3,6 +3,7 @@
 #include "../AbilityTaskAccess.h"
 
 #include <Abilities/Tasks/WaitInputTask.h>
+#include <Core/Math/MathUtility.h>
 
 namespace rocks {
 
@@ -48,7 +49,8 @@ void WaitInputTask::Review() noexcept {
 
     const SharedPtr<GameplayTask> hold = SharedFromThis();
     watch_.Reset();
-    const double waited = Now() - start_;
+    // 일정은 이번 프레임의 앞선 때를 처리하고 있을 수 있다.
+    const double waited = math::Max(Now() - start_, 0.0);
     (void)Notify([&]() noexcept { callback_(waited); });
     EndTask();
 }
