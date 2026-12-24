@@ -2,6 +2,7 @@
 
 #include <Abilities/AbilityCueParameters.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRefs.h>
@@ -9,6 +10,8 @@
 #include <World/SceneComponent.h>
 
 namespace rocks {
+
+struct AbilityScriptCue;
 
 namespace detail {
 class CueActorSet;
@@ -51,12 +54,31 @@ public:
 
     // 이 연출을 끝낸다. 그 프레임의 연출을 내는 자리에서 끝내므로 불러도 바로 사라지지 않는다.
     // 켜진 채면 OnCueRemoved가 먼저 온다. 연출을 내는 중이 아니면 아무 일도 없다.
-    void FinishCue() noexcept;
+    ROCKS_FUNCTION(ScriptCallable) void FinishCue() noexcept;
+
+    // --- Sparks가 재정의하는 함수(9.7절) ---
+
+    // 아래 가상 함수의 기본 본문이 부른다. 뜻은 그 함수와 같다.
+    ROCKS_FUNCTION(ScriptOverridable)
+    virtual void ReceiveCueStarted(WeakObjectRef<Actor> target,
+                                   const AbilityScriptCue& cue) noexcept;
+    ROCKS_FUNCTION(ScriptOverridable)
+    virtual void ReceiveCueActive(WeakObjectRef<Actor> target,
+                                  const AbilityScriptCue& cue) noexcept;
+    ROCKS_FUNCTION(ScriptOverridable)
+    virtual void ReceiveCueExecuted(WeakObjectRef<Actor> target,
+                                    const AbilityScriptCue& cue) noexcept;
+    ROCKS_FUNCTION(ScriptOverridable)
+    virtual void ReceiveCueRemoved(WeakObjectRef<Actor> target,
+                                   const AbilityScriptCue& cue) noexcept;
+    // 오류로 끝나면 되돌리지 못한 것으로 보고 Warning을 남긴 뒤 없앤다.
+    ROCKS_FUNCTION(ScriptOverridable) virtual Result<bool> ReceiveRecycle() noexcept;
 
 protected:
     // --- 재정의 ---
 
-    // target은 신호를 받은 몸 Actor다. parameters는 부르는 동안만 유효하다.
+    // target은 신호를 받은 몸 Actor다. parameters는 부르는 동안만 유효하다. 기본 본문은 Sparks의
+    // Receive 함수를 부른다. 이 클래스를 Sparks가 다시 파생하게 하려면 부모의 본문도 부른다.
 
     // 붙은 순간이다.
     virtual void OnCueStarted(ObjectHandle target, const AbilityCueParameters& parameters) noexcept;

@@ -402,9 +402,9 @@ public abstract class TestsModule : ModuleRules
             "InputActions", "Physics", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "WorldIntegration"],
         // The cue asset tests (AB6a) make cues with the effect test support and the elements of the fixture module.
         // The play tests (AB6b) read cooked cues with the cooked scene support of the AI tests. The element tests (AB6c) play cooked clips on the
-        // deterministic audio engine and hand made Plume systems.
+        // deterministic audio engine and hand made Plume systems. The script tests (AB7f) bind Sparks cue actors with the script support of Abilities.
         ["AbilityCues"] = ["Abilities", "AbilitiesTestFixtures", "Ai", "AssetTestFixtures", "Audio", "AudioAssets", "AudioTools", "Collision", "Config", "ConfigTestFixtures", "ContentHashing",
-            "CurveAssets", "Curves", "Engine", "EngineAssets", "EngineAudio", "EnginePlume", "Gameplay", "InputActions", "Localization", "ModuleLoader", "Plume", "PlumeTestFixtures", "PropertyBinding", "World"],
+            "CurveAssets", "Curves", "Engine", "EngineAssets", "EngineAudio", "EnginePlume", "Gameplay", "InputActions", "Localization", "ModuleLoader", "Plume", "PlumeTestFixtures", "PropertyBinding", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "World"],
         // The effect cook tests (AB2d3) make effects with the ability test support and cook them like the asset cooker does.
         ["AbilitiesCook"] = ["Abilities", "AbilitiesTestFixtures", "AbilityCues", "AssetDatabase", "AssetNugget", "AssetTestFixtures", "Collision", "Config", "ConfigTestFixtures", "ContentHashing", "CurveAssets", "Curves",
             "Gameplay", "InputActions", "PropertyBinding", "Tags", "TargetProfiles", "World"],

@@ -10,6 +10,8 @@
 
 namespace rocks {
 
+struct AbilityCueParameters;
+
 // 연출 신호에 딸린 값의 Sparks 모양이다(UE FGameplayCueParameters — Docs/Design/Abilities 9.4절).
 // C++는 AbilityCueParameters를 쓴다. AbilitySystemComponent의 MakeCue가 일으킨 Actor를 채워 준다.
 //
@@ -18,7 +20,7 @@ namespace rocks {
 //   cue.Location = hit.Hit.ImpactPoint;
 //   _ = system.ExecuteCueWith(Tag("Cue.Explosion"), cue);
 ROCKS_STRUCT(ScriptType)
-struct AbilityScriptCue {
+struct ROCKS_ABILITIES_API AbilityScriptCue {
     ROCKS_GENERATED_BODY()
 
     // 0과 1 사이의 세기다.
@@ -37,6 +39,10 @@ struct AbilityScriptCue {
     ROCKS_PROPERTY(Transient, ScriptWritable) Optional<Vec3d> normal;
     // 맞은 표면의 종류(PhysicalMaterial::surfaceType)다. 0은 기본 표면이다.
     ROCKS_PROPERTY(Transient, ScriptWritable) uint8 surfaceType = 0;
+
+    // C++ 값과 바꾼다. 물리 재질은 싣지 않으므로 되돌린 값에서는 비었다.
+    static AbilityScriptCue From(const AbilityCueParameters& parameters) noexcept;
+    AbilityCueParameters ToParameters() const noexcept;
 };
 
 } // namespace rocks

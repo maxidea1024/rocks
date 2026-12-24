@@ -479,7 +479,57 @@ Sparks는 짧은 동안 세 번 멈춘 객체를 격리해 더는 부르지 않�
 - 오류·멈춤·재정의 없음의 결과와 한 번뿐인 Warning, NaN.
 - 두 대상이 객체 하나를 쓰는 것, 사본을 놓은 뒤의 정리, 다시 읽기, World가 끝난 뒤, 할당 실패.
 
-**연출 Actor(AB7f).** `AbilityCueActor`(8.7절)를 Sparks가 파생한다. 신호마다 재정의 함수가 있고, 신호의 값은 struct로 받는다.
+**연출 Actor(AB7f).** `AbilityCueActor`(8.7절)를 Sparks가 파생한다. UE에서 블루프린트로 `AGameplayCueNotify_Actor`를 파생하는 것과 같다. 만든 클래스는 연출 에셋의 `actor.type`에서 고른다.
+
+| Sparks 함수 | 부르는 때 |
+|---|---|
+| `ReceiveCueStarted(target, cue)` | `OnCueStarted` |
+| `ReceiveCueActive(target, cue)` | `OnCueActive` |
+| `ReceiveCueExecuted(target, cue)` | `OnCueExecuted` |
+| `ReceiveCueRemoved(target, cue)` | `OnCueRemoved` |
+| `ReceiveRecycle(): Result<bool>` | `OnRecycle` |
+
+```
+// 맞을 때마다 깜박이는 방패다.
+class ShieldCue : AbilityCueActor {
+    var Strength: float32 = 0.0;
+
+    override fn ReceiveCueActive(_: Actor?, cue: AbilityScriptCue) {
+        Strength = cue.NormalizedMagnitude;
+    }
+
+    override fn ReceiveCueExecuted(_: Actor?, _: AbilityScriptCue) {
+        Launch(Blink());
+    }
+
+    override fn ReceiveRecycle(): Result<bool> {
+        Strength = 0.0;
+        return true;
+    }
+
+    async fn Blink() {
+        _ = SetActorHiddenInGame(true);
+        await Delay(0.1, Clock.Game);
+        _ = SetActorHiddenInGame(false);
+    }
+}
+```
+
+- `target`은 `Actor?`, `cue`는 신호를 보낼 때 쓰는 것과 같은 `AbilityScriptCue`다(9.4절). 물리 재질은 없고 표면 종류만 있다. `ReceiveCueRemoved`의 `target`이 null이면 `cue`도 비었다.
+- `FinishCue()`를 부를 수 있다. 신호를 받는 함수는 기다릴 수 없으므로 시간이 걸리는 일은 `Launch`로 시작한다.
+- C++ 가상 함수의 기본 본문이 부른다. `OnCueStarted`를 재정의한 C++ 클래스를 Sparks가 다시 파생하면 그 클래스가 부모의 본문을 불러야 한다.
+- 다시 쓰는 것은 C++과 같다. `on Awake`와 `on Start`는 한 번, `on Enable`과 `on Disable`은 쓸 때마다다. 필드는 저절로 처음 값으로 돌아가지 않으므로 `ReceiveRecycle`이나 `on Disable`에서 되돌린다. 모을 때 Actor를 끄므로 기다리던 것은 모두 취소된다.
+- `ReceiveRecycle`이 오류로 끝나거나 멈추면 되돌리지 못한 것이다. Warning을 남기고 모으지 않고 없앤다. 재정의하지 않으면 모은다.
+- 거듭 멈춰 격리된 Actor도 모으지 않는다. 다시 써도 아무 함수도 받지 않기 때문이다. 스스로 끝내는 Actor가 끝나 가는 동안 격리되면 바로 끝낸다. 켜져 있는 동안에는 신호가 꺼질 때까지 둔다.
+- 스크립트를 다시 읽으면 쓰는 중인 것과 모아 둔 것 모두 World의 다른 Actor처럼 바뀐다. 기반 클래스가 바뀌어 새로 만든 Actor도 연출 체계가 이어서 쓴다(8.7절).
+- 연출 에셋의 `type`은 에셋을 읽을 때 검사한다. 스크립트를 등록한 뒤에 읽으므로 Sparks 클래스도 찾는다. 스크립트를 돌리지 않는 World(편집 World)에서는 만들 수 없다.
+
+**시험.**
+
+- 신호 넷이 받은 대상과 값, `FinishCue`, 켠 채 대상이 사라졌을 때의 빈 값.
+- 다시 쓸 때 필드가 남는 것과 되돌리는 것, 취소된 기다리기, 수명 함수의 횟수.
+- `ReceiveRecycle`의 거짓·오류·멈춤, 격리된 Actor, 스스로 끝내는 Actor의 격리.
+- 미리 만든 Actor, 다시 읽기(본문만, 기반 바꿈).
 
 ## 9.8 안 되는 것
 

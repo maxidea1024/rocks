@@ -263,6 +263,7 @@ protected:
 - 수명(`initialLifeSpan`)이 있는 Actor는 `OnRecycle`까지만 부르고 없앤다. 다시 쓰는 도중에 사라지기 때문이다.
 - 게임이 Actor를 직접 없애도 된다. 끝난 것으로 본다. UE는 오류로 남긴다.
 - `preallocated`는 연출 에셋을 모두 읽은 뒤 프레임마다 하나씩 만든다. 같은 클래스를 여러 에셋이 쓰면 가장 큰 수다. 만들지 못하면 Error를 남기고 그 클래스는 미리 만들지 않는다.
+- 스스로 끝내는 Actor(`finishesItself`)가 끝나 가는 동안 스크립트가 거듭 멈춰 격리되면(9.7절) 그 프레임에 끝낸다. `FinishCue()`를 부를 것이 없기 때문이다.
 - 뿌리 `base`의 자리는 엔진이 정한다. 파생은 보일 것을 그 아래에 붙인다.
 
-`type`이 없는 클래스이거나, `AbilityCueActor`의 파생이 아니거나, 추상 클래스이거나, 시간이 0–60000 ms를 벗어나거나, `preallocated`가 64를 넘으면 쿠킹 오류 `InvalidAbilityCue`다. Sparks에서 파생하는 것은 AB7에서 연다(9.6절).
+`type`이 없는 클래스이거나, `AbilityCueActor`의 파생이 아니거나, 추상 클래스이거나, 시간이 0–60000 ms를 벗어나거나, `preallocated`가 64를 넘으면 쿠킹 오류 `InvalidAbilityCue`다. Sparks로 만드는 것은 9.7절이다.

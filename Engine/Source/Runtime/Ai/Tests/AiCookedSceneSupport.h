@@ -170,6 +170,11 @@ public:
         return false;
     }
 
+    // 다 읽은 뒤 원본 패키지를 놓는다. env의 Registry를 먼저 끝내는 시험이 Publish 뒤에 부른다.
+    void ReleasePackages() noexcept {
+        packages_.Clear();
+    }
+
     static constexpr StringView Root = "cooked";
 
     CookedManifest manifest;

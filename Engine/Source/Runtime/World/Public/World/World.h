@@ -801,8 +801,9 @@ public:
     // host가 없으면 0이다.
     uint32 ScriptRevision() const noexcept;
 
-    // CreateScriptObject로 만든 object가 거듭 멈춰 더는 함수를
-    // 받지 않는지다(ScriptObjectHost::IsScriptObjectIsolated). host가 없으면 거짓이다.
+    // 스크립트 클래스의 object가 거듭 멈춰 더는 함수를 받지 않는지다(
+    // ScriptObjectHost::IsScriptObjectIsolated). CreateScriptObject로 만든 것, Actor, Component에
+    // 묻는다. 스크립트 클래스가 아니거나 host가 없으면 거짓이다.
     bool IsScriptObjectIsolated(ObjectHandle object) const noexcept;
 
     // 중력 Z(cm/s²)다(UE UWorld::GetGravityZ — Docs/Design/WorldSettings 3.4.3절): 유효

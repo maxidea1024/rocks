@@ -373,6 +373,48 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::AbilityCueActor::FinishCue",
+      "id": "770984c188f040789192927838e84eb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityCueActor::ReceiveCueActive",
+      "id": "760c58b3b96f4346999f9441b220eb5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityCueActor::ReceiveCueExecuted",
+      "id": "0f84e5dfaba341e7ae17b199979c9ab8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityCueActor::ReceiveCueRemoved",
+      "id": "77b8f575b83e4fb6b32adcb9c5c3c1f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityCueActor::ReceiveCueStarted",
+      "id": "4ce3789634e041bab778cc16b123c91e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityCueActor::ReceiveRecycle",
+      "id": "449d46ce24244fa3aa8fcd365d15a46d",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::AbilityCueActor::base",
       "id": "69845deef86843e3b415425ab2842b17",

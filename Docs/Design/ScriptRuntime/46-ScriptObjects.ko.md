@@ -69,7 +69,7 @@ Ai 모듈의 스크립트 노드(AI7 — BT `BtScriptTask` 등, StateTree SR7도
   - runtime: `Result<uint32> ScriptRuntime::CancelPendingCalls(ObjectHandle object) noexcept` — handle 변환 실패는 그 오류, 붙은 instance가 없으면 0.
   - host: 오류면 Warning. 추적하지 않는 객체도 받는다(스크립트 객체면 누구든).
 - **so-D11 `ScriptRevision`(2026-12-25).** 스크립트를 다시 읽을 때마다 커지는 1부터의 번호다(`World::ScriptRevision`, host가 없으면 0). 함수 본문만 바뀐 reload(R1)는 클래스의 TypeSchema revision을 바꾸지 않는다. 스크립트에 기대어 만든 것이나 한 번만 남긴 로그를 다시 살필 때는 이 번호를 본다. runtime은 확정한 reload를 센다(`ScriptRuntime::ReloadCount`).
-- **so-D12 `IsScriptObjectIsolated`(2026-12-25).** 세 번 멈춰 격리됐거나 지금 진입이 끝나면 격리할 객체인지다(`VmSession::RefusesCalls`). 격리는 되돌릴 수 없으므로, 객체 하나를 여럿이 함께 쓰는 쪽은 이것을 보고 새로 만든다. 첫 소비자는 능력 효과의 스크립트 규칙이다(Abilities 9.7절).
+- **so-D12 `IsScriptObjectIsolated`(2026-12-25).** 세 번 멈춰 격리됐거나 지금 진입이 끝나면 격리할 객체인지다(`VmSession::RefusesCalls`). 격리는 되돌릴 수 없으므로, 객체 하나를 여럿이 함께 쓰는 쪽은 이것을 보고 새로 만든다. 첫 소비자는 능력 효과의 스크립트 규칙이다(Abilities 9.7절). Actor와 Component에도 물을 수 있다. 다시 쓰려고 모아 두는 Actor(능력 연출)는 격리됐으면 버린다.
 - **so-D10 시험(`ScriptWorldObjectTests.cpp`, `ScriptObjects_` 접두).** 엔진 기반은 ReflectionTestFixtures.
   - 시험용 fixture는 `ScriptObjectProbe`(재정의 가능 `Ping`, 스크립트가 부르는 `Call`, 정적 `Signal` — 시험 hook)다. 재정의·`$init`·실행 중 만들기·파괴는 Probe 파생 클래스로, hook 순서·handler 취소는 WorldService 파생 클래스로 본다(위 "hook을 선언할 수 있는 클래스").
   - S1: 만든 객체에 `QueryScriptOverride` Overridden·NotOverridden, Registry 밖 객체 NotOverridden.

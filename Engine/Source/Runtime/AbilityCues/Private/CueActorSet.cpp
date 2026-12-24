@@ -322,7 +322,10 @@ void CueActorSet::Sweep(World& world) noexcept {
         const bool isLive = IsLiveCueObject(world, used.actor);
         const bool isLost =
             !IsLiveCueObject(world, used.component) || !IsLiveCueObject(world, used.target);
-        if (isLive && !isLost && !used.finished && now < used.finishAt) {
+        // 스스로 끝내야 하는데 스크립트가 격리되어 FinishCue를 부를 수 없는지다.
+        const bool isStuck = used.ending && !math::IsFinite(used.finishAt) &&
+                             world.IsScriptObjectIsolated(used.actor);
+        if (isLive && !isLost && !used.finished && !isStuck && now < used.finishAt) {
             ++index;
             continue;
         }
@@ -343,11 +346,13 @@ void CueActorSet::Recycle(World& world, const UsedActor& used) noexcept {
         return;
     }
 
-    // 수명이 있는 것을 모으면 다시 쓰는 도중에 사라진다. OnRecycle은 그런 것에도 부른다.
+    // 수명이 있는 것을 모으면 다시 쓰는 도중에 사라진다. 격리된 스크립트 Actor는 다시 써도 아무
+    // 함수도 받지 않는다. OnRecycle은 그런 것에도 부른다.
     const auto keeps = world.With<AbilityCueActor>(used.actor, [](AbilityCueActor& actor) noexcept {
         return actor.OnRecycle() && actor.InitialLifeSpan() <= 0.0;
     });
     if (!keeps || !keeps.Value() || !Rest(world, used.actor) ||
+        world.IsScriptObjectIsolated(used.actor) ||
         !Store({used.actor, used.type, used.state})) {
         (void)world.DestroyActor(used.actor);
     }

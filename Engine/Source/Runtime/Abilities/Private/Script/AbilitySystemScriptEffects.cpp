@@ -17,21 +17,6 @@ constexpr detail::AbilityScriptCall EffectCall(StringView function) noexcept {
     return detail::AbilitySystemScript::Call(function);
 }
 
-AbilityCueParameters ReadCue(const AbilityScriptCue& cue) noexcept {
-    AbilityCueParameters made;
-    made.normalizedMagnitude = cue.normalizedMagnitude;
-    made.rawMagnitude = cue.rawMagnitude;
-    made.level = cue.level;
-    made.instigator = cue.instigator.Handle();
-    made.causer = cue.causer.Handle();
-    made.sourceObject = cue.sourceObject.Handle();
-    made.attachComponent = cue.attachComponent.Handle();
-    made.location = cue.location;
-    made.normal = cue.normal;
-    made.surfaceType = cue.surfaceType;
-    return made;
-}
-
 } // namespace
 
 // --- 쓰기 ---
@@ -180,11 +165,7 @@ bool AbilitySystemComponent::ScriptSetEffectCallerValueByName(const AbilityEffec
 // --- 연출 ---
 
 AbilityScriptCue AbilitySystemComponent::ScriptMakeCue() const noexcept {
-    const AbilityCueParameters parameters = MakeCueParameters();
-    AbilityScriptCue made;
-    made.instigator = WeakObjectRef<Actor>(parameters.instigator);
-    made.causer = WeakObjectRef<Actor>(parameters.causer);
-    return made;
+    return AbilityScriptCue::From(MakeCueParameters());
 }
 
 bool AbilitySystemComponent::ScriptExecuteCue(const tags::Tag& tag) noexcept {
@@ -198,7 +179,7 @@ bool AbilitySystemComponent::ScriptExecuteCueWith(const tags::Tag& tag,
                                                   const AbilityScriptCue& cue) noexcept {
     const auto id = EffectValues::ToTag(GetWorld(), tag);
     return EffectCall("ExecuteCueWith")
-        .Check(id ? ExecuteCue(id.Value(), ReadCue(cue)) : Result<void>::Failure(id.Error()));
+        .Check(id ? ExecuteCue(id.Value(), cue.ToParameters()) : Result<void>::Failure(id.Error()));
 }
 
 Optional<AbilityCueHandle> AbilitySystemComponent::ScriptAddCue(const tags::Tag& tag) noexcept {
@@ -212,7 +193,7 @@ AbilitySystemComponent::ScriptAddCueWith(const tags::Tag& tag,
                                          const AbilityScriptCue& cue) noexcept {
     const auto id = EffectValues::ToTag(GetWorld(), tag);
     return EffectCall("AddCueWith")
-        .Value(id ? AddCue(id.Value(), ReadCue(cue))
+        .Value(id ? AddCue(id.Value(), cue.ToParameters())
                   : Result<AbilityCueHandle>::Failure(id.Error()));
 }
 
