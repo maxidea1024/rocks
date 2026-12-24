@@ -40,6 +40,7 @@
 #include <Engine/Engine.h>
 #include <Engine/ModuleStartProgress.h>
 #include <Engine/SplashSettings.h>
+#include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <EngineAssets/HostCookedTexts.h>
 #include <UiWorld/GameInputFilter.h>
@@ -326,6 +327,11 @@ public:
         // captureAtFrame은 0으로 시작하고 준비된 프레임에 정해진다.
         uint64 captureAfterHudReady = 0;
         uint64 hudReadyDeadline = 0;
+        // 지형 준비 캡처의 K와 상한 프레임이다(`--capture-after-terrain-ready` —
+        // Docs/Design/Terrain 9.7.7절). 0이면 쓰지 않는다. 쓰면 captureAtFrame은 0으로 시작하고
+        // 준비된 프레임에 정해진다.
+        uint64 captureAfterTerrainReady = 0;
+        uint64 terrainReadyDeadline = 0;
         // 준비 프레임 R 기준 패드 주입이다(UG6a 3항 — 앞 padInjectionCount개).
         EnginePadInjection padInjections[MaxEnginePadInjections] = {};
         usize padInjectionCount = 0;
@@ -378,6 +384,15 @@ public:
 
     uint64 HudReadyFrame() const noexcept {
         return hudReadyFrame_;
+    }
+
+    // 지형 준비 캡처가 계획한 프레임(R + K + 1)에 종료를 요청했는가와 준비된 프레임 R이다.
+    bool TerrainReadyExitRequested() const noexcept {
+        return terrainReadyExitRequested_;
+    }
+
+    uint64 TerrainReadyFrame() const noexcept {
+        return terrainReadyFrame_;
     }
 
     // 게임 HUD를 붙인다(null이면 뗀다). 붙은 동안 프레임 입력을 HUD viewport의 화면 입력에 먼저
@@ -558,6 +573,7 @@ public:
             }
 
             UpdateHudReadyCapture(engine);
+            UpdateTerrainReadyCapture(engine);
             screen_->HandleInspectorInput(input_);
             if (options_.captureAtFrame != 0 && pumped_ == options_.captureAtFrame) {
                 if (auto requested = screen_->RequestCapture(); !requested) {
@@ -734,6 +750,55 @@ private:
         }
     }
 
+    // 지금 World의 컴포넌트가 기다리는 에셋이 없는지다. World가 없으면(맵 여는 중) 거짓이다.
+    bool ComponentAssetsReady() noexcept {
+        bool ready = false;
+        (void)options_.client->WithInstance([&ready](GameInstance& instance) noexcept {
+            World* world = instance.CurrentWorld();
+            if (world == nullptr) {
+                return;
+            }
+
+            const auto* loader = world->GetSubsystem<ComponentAssetLoader>();
+            ready = loader == nullptr || loader->Stats().pending == 0;
+        });
+        return ready;
+    }
+
+    // 레벨의 지형이 다 그려졌는지 판정한다(Terrain 9.7.7절). 컴포넌트 에셋이 다 온 뒤에 넘긴
+    // 프레임이 기다리는 것 없이 지형을 그렸으면 준비된 프레임 R이다. capture 프레임을 R + K, 종료
+    // 프레임을 R + K + 1로 정한다. 상한 프레임까지 준비되지 않으면 Error다.
+    void UpdateTerrainReadyCapture(Engine& engine) noexcept {
+        if (options_.captureAfterTerrainReady == 0 || terrainReadyExitRequested_) {
+            return;
+        }
+
+        if (terrainReadyFrame_ == 0) {
+            if (!terrainAssetsReady_ && ComponentAssetsReady()) {
+                terrainAssetsReady_ = true;
+                terrainReadyAfter_ = screen_->FramesSubmitted();
+            }
+
+            if (terrainAssetsReady_ && screen_->LastDrawnTerrainFrame() > terrainReadyAfter_) {
+                terrainReadyFrame_ = pumped_;
+                options_.captureAtFrame = pumped_ + options_.captureAfterTerrainReady;
+                terrainReadyExitFrame_ = options_.captureAtFrame + 1;
+                Log::Info(LogSandboxHost, "The terrain is drawn completely at frame {Frame}",
+                          pumped_);
+            } else if (pumped_ == options_.terrainReadyDeadline) {
+                Log::Error(LogSandboxHost,
+                           "The terrain was not drawn completely by frame {Frame} (component "
+                           "assets ready {Assets}, last frame with complete terrain {Drawn})",
+                           pumped_, terrainAssetsReady_, screen_->LastDrawnTerrainFrame());
+            }
+        }
+
+        if (terrainReadyExitFrame_ != 0 && pumped_ == terrainReadyExitFrame_) {
+            terrainReadyExitRequested_ = true;
+            engine.RequestExit();
+        }
+    }
+
     // HUD가 붙었으면 창 focus를 viewport에 알리고 프레임 입력을 화면 입력에 먼저 보낸 뒤 게임에 줄
     // 사건을 돌려준다(51.6절 "UG2b 세부" — 순서: --ignore-input 비우기 → 시험 주입 → 창 focus
     // 알림 → 거르기). 붙지 않았으면 그대로다. 거르기가 실패하면 그 프레임 사건을 버리고 lost를
@@ -859,6 +924,13 @@ private:
     uint64 hudReadyExitFrame_ = 0;
     bool hudReadyExitRequested_ = false;
     bool hudReadyWarned_ = false;
+    // 지형 준비 캡처다: 컴포넌트 에셋이 다 왔는지와 그때까지 넘긴 프레임 수, 준비 프레임(R), 종료
+    // 프레임(R + K + 1)이다. 프레임이 0이면 아직 아니다.
+    bool terrainAssetsReady_ = false;
+    uint64 terrainReadyAfter_ = 0;
+    uint64 terrainReadyFrame_ = 0;
+    uint64 terrainReadyExitFrame_ = 0;
+    bool terrainReadyExitRequested_ = false;
     input::InputState input_;
     // 게임 HUD(선택)와 게임 입력 거르기, 그 결과 버퍼다.
     SandboxGameHud* hud_ = nullptr;
@@ -1372,6 +1444,14 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         hookOptions.padInjectionCount = options.padInjectionCount;
     }
 
+    // 지형 준비 캡처도 준비된 프레임에 capture 프레임을 정한다(상한은 --frames).
+    const bool terrainReadyCapture = options.captureAfterTerrainReady != 0;
+    if (terrainReadyCapture) {
+        hookOptions.captureAtFrame = 0;
+        hookOptions.captureAfterTerrainReady = options.captureAfterTerrainReady;
+        hookOptions.terrainReadyDeadline = options.frames;
+    }
+
 #if SANDBOX_EDITOR_SOURCE
     // 공급 판정 캡처는 가라앉은 프레임에 capture 프레임을 정한다.
     if (supplyCapture) {
@@ -1811,6 +1891,18 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                        "The HUD action bar was ready at frame {Ready} but the run ended before the "
                        "capture frame",
                        bridge.HudReadyFrame());
+        }
+
+        exitCode = 1;
+    }
+
+    // 지형 준비 캡처의 결과다(준비되지 않았거나 capture 전에 끝났으면 실패).
+    if (terrainReadyCapture && !bridge.TerrainReadyExitRequested()) {
+        if (bridge.TerrainReadyFrame() != 0) {
+            Log::Error(LogSandboxHost,
+                       "The terrain was complete at frame {Ready} but the run ended before the "
+                       "capture frame",
+                       bridge.TerrainReadyFrame());
         }
 
         exitCode = 1;
@@ -2307,6 +2399,39 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
 
 } // namespace
 
+int StartSandboxSettings(HostSettings& settings, ModuleLoader& modules,
+                         const EngineHostOptions& options, Span<char> engineDirectory) noexcept {
+    HostSettingsOptions boot;
+    boot.modules = &modules;
+    // 설정 struct를 RegisterSettings로 올리는 엔진 모듈의 리플렉션 타입을 설정 문맥의 타입 등록에
+    // 넣는다(HostSettings는 Config·TraceControl 타입만 스스로 넣는다). Collision 모듈의
+    // CollisionSettings(Engine branch Collision 섹션, Docs/Design/CollisionData.ko.md 3절)와
+    // Physics 모듈의 PhysicsSettings(Physics 섹션, Docs/Design/PhysicsModule 6.8절)다 — 없으면 모듈
+    // 설정 등록이 NotFound로 실패한다.
+    boot.registerModuleTypes = &RegisterSandboxSettingsTypes;
+    if (auto found = FindEngineDirectory(engineDirectory); found) {
+        boot.engineDir = StringView(engineDirectory.Data(), found.Value());
+    } else {
+        // 엔진 층 파일 없이 코드 기본값으로 돈다(설치 전이므로 비상 경로로 나간다).
+        engineDirectory[0] = '\0';
+        Log::Warning(LogSandboxHost,
+                     "Engine/Config was not found above the executable ({Error}); engine config "
+                     "files are not read",
+                     ErrorCodeName(found.Error()));
+    }
+
+    if (!settings.Initialize(boot)) {
+        return 1;
+    }
+
+    const bool started =
+        settings.LoadFiles() &&
+        (options.configPath == nullptr ||
+         settings.AddFile(config::ConfigLayer::Project, "Engine", options.configPath)) &&
+        settings.ApplyCommandLine(options.arguments) && settings.CompleteStartup();
+    return started ? 0 : 2;
+}
+
 // 엔진 호스트 본문이다(Docs/Design/ModuleLoader 3.11절). Launch가 소유한 프로세스 모듈
 // 로더(부트 모듈이 시작해 있다)로 설정(HostSettings — 모든 모듈의 RegisterSettings) → LogHost·trace
 // → PostConfigInit 단계 → 엔진(엔진 단계) → 호스트 묶음 종료를 돈다. 프로세스 묶음은 Launch가
@@ -2316,25 +2441,6 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
     // 프로세스의 범용 할당자다(기본 BinnedAllocator — Launch가 소유한다).
     Allocator& allocator = context.DefaultAllocator();
     ModuleLoader& modules = context.Modules();
-    char engineDir[4096] = {};
-    HostSettingsOptions boot;
-    boot.modules = &modules;
-    // 설정 struct를 RegisterSettings로 올리는 엔진 모듈의 리플렉션 타입을 설정 문맥의 타입 등록에
-    // 넣는다(HostSettings는 Config·TraceControl 타입만 스스로 넣는다). Collision 모듈의
-    // CollisionSettings(Engine branch Collision 섹션, Docs/Design/CollisionData.ko.md 3절)와
-    // Physics 모듈의 PhysicsSettings(Physics 섹션, Docs/Design/PhysicsModule 6.8절)다 — 없으면 모듈
-    // 설정 등록이 NotFound로 실패한다.
-    boot.registerModuleTypes = &RegisterSandboxSettingsTypes;
-    if (auto found = FindEngineDirectory(Span<char>(engineDir)); found) {
-        boot.engineDir = StringView(engineDir, found.Value());
-    } else {
-        // 엔진 층 파일 없이 코드 기본값으로 돈다(설치 전이므로 비상 경로로 나간다).
-        Log::Warning(LogSandboxHost,
-                     "Engine/Config was not found above the executable ({Error}); engine config "
-                     "files are not read",
-                     ErrorCodeName(found.Error()));
-    }
-
     // 1)–5) 설정 문맥과 시작 설정. 실패는 HostSettings가 진단과 함께 기록했다. 설정 문맥과
     // LogHost는 정적 저장소에 만들고 끝에서 직접 파괴한다(멈춘 출력 스레드를 포기했으면 파괴하지
     // 않고 Launch가 정적 소멸 없이 끝낸다).
@@ -2349,16 +2455,14 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
             }
         }
     } settingsScope{&settings};
-    if (!settings.Initialize(boot)) {
-        return 1;
+    char engineDirectoryText[SandboxEngineDirectoryBytes] = {};
+    if (const int failed =
+            StartSandboxSettings(settings, modules, options, Span<char>(engineDirectoryText));
+        failed != 0) {
+        return failed;
     }
 
-    if (!settings.LoadFiles() ||
-        (options.configPath != nullptr &&
-         !settings.AddFile(config::ConfigLayer::Project, "Engine", options.configPath)) ||
-        !settings.ApplyCommandLine(options.arguments) || !settings.CompleteStartup()) {
-        return 2;
-    }
+    const StringView engineDirectory(engineDirectoryText);
 
     // 6) 로그. log.mode·log.file.* 는 5)에서 고정됐다. 접근 위반·치명 신호 때 마지막 로그는
     // Launch가 설치한 크래시 수집기의 종료 콜백이 flush한다.
@@ -2379,7 +2483,7 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
     // 6b) 실행 중 언어(Docs/Design/Localization 8.3절 "호스트 연결"): 설정·로그 뒤, 시작 화면 전에
     // 만든다. 만들 수 없으면(명령줄 --culture= 값을 쓸 수 없음, catalog 문제) 시작 실패다.
     Result<UniquePtr<TextService>> textService =
-        StartSandboxTextService(allocator, host, options, boot.engineDir, settings.Context());
+        StartSandboxTextService(allocator, host, options, engineDirectory, settings.Context());
     int exitCode = textService ? 0 : 1;
     if (textService) {
         LogInstallScope installed(host.System());
@@ -2405,7 +2509,7 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
             }
         } progressExit{progressReady};
         SandboxSplash shownSplash =
-            ShowSandboxSplash(allocator, options, boot.engineDir, textService.Value()->Acquire());
+            ShowSandboxSplash(allocator, options, engineDirectory, textService.Value()->Acquire());
         splash::SplashScreen* splashScreen =
             shownSplash.screen ? &shownSplash.screen.Value() : nullptr;
         splash::StartupProgress* startup =
@@ -2472,7 +2576,7 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
 
             if (hostModules.IsOk()) {
                 exitCode = RunEngine(allocator, options, settings.Context(), modules,
-                                     boot.engineDir, splashScreen, startup);
+                                     engineDirectory, splashScreen, startup);
             } else {
                 Log::Error(LogSandboxHost,
                            "Host module {Module} failed to start ({Code}) at {Stage}: {Message}",

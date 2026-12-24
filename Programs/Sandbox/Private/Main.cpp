@@ -133,6 +133,11 @@
 //                                  asset.cooked_root=<쿠킹>이나 --editor-source에서 읽는다.
 //                                  --view-tag=<태그>는 그 레벨에서 태그를 가진 Actor를 시점으로
 //                                  삼는다
+//                                  --capture-after-terrain-ready K는 그 레벨의 지형이 다 그려진
+//                                  프레임 R의 K 프레임 뒤(R + K)에 찍고 R + K + 1에서 끝낸다
+//                                  (Docs/Design/Terrain 9.7.7절 — --level·--window·--capture·
+//                                  --frames가 있어야 하고 다른 캡처 프레임 인자와 같이 줄 수 없다.
+//                                  --frames는 상한이고 그 전에 다 그려지지 않으면 종료 1)
 //   SandboxSource --showcase <지형 장면> --editor-source=<프로젝트> --save-level=<경로>
 //                                  엔진과 창 없이 장면을 레벨 패키지로 저장하고 끝낸다(지형
 //                                  9.7.7절 — 종료 코드 0 = 저장함, 1 = 실패)
@@ -189,7 +194,7 @@ int Usage() noexcept {
             "[--preview-mesh <asset-id>] "
             "[--preview-placement x y z pitch yaw roll scale] "
             "[--capture <png> [--capture-frame N | --capture-after-supply K | "
-            "--capture-after-hud-ready K]] "
+            "--capture-after-hud-ready K | --capture-after-terrain-ready K]] "
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
             "[--showcase materials [--showcase-tour | --showcase-focus <name> "
@@ -199,7 +204,8 @@ int Usage() noexcept {
             "[--level=<path>[?<options>]] [--view-tag=<tag>] "
             "[--config <file>] [--culture=<tag>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>] | "
-            "--showcase <terrain showcase> --editor-source=<project> --save-level=<path>\n");
+            "--showcase <terrain showcase> --editor-source=<project> --save-level=<path> "
+            "[--config <file>] [--set=<target>=<value>]...\n");
     return 2;
 }
 
@@ -572,6 +578,9 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if (Is(argument, "--capture-after-hud-ready") && hasValue &&
                    ParseFrames(arguments[index + 1], options.captureAfterHudReady)) {
             ++index;
+        } else if (Is(argument, "--capture-after-terrain-ready") && hasValue &&
+                   ParseFrames(arguments[index + 1], options.captureAfterTerrainReady)) {
+            ++index;
         } else if (Is(argument, "--config") && hasValue) {
             options.configPath = arguments[++index].Data();
         } else if (Is(argument, "--trace-file") && hasValue) {
@@ -628,41 +637,53 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
 
 #if SANDBOX_EDITOR_SOURCE
     // 레벨 저장은 엔진과 창 없이 소스 쇼케이스를 저장하고 끝낸다(지형 9.7.7절). 다른 실행의 인자를
-    // 조용히 버리지 않도록 세 인자만 받는다.
+    // 조용히 버리지 않도록 세 인자와 설정 인자만 받는다.
     if (!saveLevel.IsEmpty()) {
-        constexpr rocks::usize SaveLevelArguments = 4;
+        const rocks::usize saveLevelArguments =
+            4 + settingCount + (options.configPath != nullptr ? 2 : 0);
         if (options.editorSourceProject == nullptr ||
             !sandbox::IsSourceShowcase(options.showcase) ||
-            arguments.Size() != SaveLevelArguments) {
+            arguments.Size() != saveLevelArguments) {
             return Usage();
         }
 
-        return sandbox::SaveSourceShowcaseLevel(context.DefaultAllocator(), context.Modules(),
-                                                options.showcase,
-                                                StringView(options.editorSourceProject), saveLevel)
-                   ? 0
-                   : 1;
+        options.arguments = Span<const StringView>(settingArguments, settingCount);
+        return sandbox::RunSourceLevelSave(context, options, saveLevel);
     }
 
 #endif
-    // 레벨은 기본 맵 자리에 열리므로 엔진 실행에서만 쓰고, 그 자리를 채우는 다른 인자와 같이 줄 수
-    // 없다. 레벨이 자기 하늘을 갖는다.
+    // 첫 프레임을 돌리는 엔진 실행인지다. 엔진을 돌리지 않는 실행과 첫 프레임 전에 끝나는 사전
+    // 내보내기는 아니다. 그런 실행에서 레벨이나 소스 옵션을 조용히 버리거나 헛되이 시작하지 않는다.
+    const bool engineRun = engine && !splashSelfTest && !showcaseSelfTest && !hudSelfTest &&
+                           !audioTone && !microphone && !engineShaders && !cookedShaders &&
+                           !textures && !shaderReload && !rendererPasses &&
+                           options.exportSparksDictionaryPath == nullptr;
+    // 레벨은 기본 맵 자리에 열리므로 그 자리를 채우는 다른 인자와 같이 줄 수 없다. 레벨이 자기
+    // 하늘을 갖는다.
     if (!options.levelPath.IsEmpty() &&
-        (!engine || options.showcase != sandbox::SandboxShowcase::None || previewGiven ||
-         skyGiven || options.exportSparksDictionaryPath != nullptr)) {
+        (!engineRun || options.showcase != sandbox::SandboxShowcase::None || previewGiven ||
+         skyGiven)) {
         return Usage();
     }
 
-    if (!options.viewTag.IsEmpty() && options.levelPath.IsEmpty()) {
+    // 시점 태그는 레벨의 Actor를 고르고, 카메라 경로는 카메라를 스스로 움직인다.
+    if (!options.viewTag.IsEmpty() &&
+        (options.levelPath.IsEmpty() ||
+         options.cameraPath != sandbox::screen::ScreenCameraPath::None)) {
         return Usage();
     }
 
-    // 소스 모드는 엔진 실행에서만 쓴다. 엔진을 돌리지 않는 실행과 첫 프레임 전에 끝나는 사전
-    // 내보내기와는 같이 줄 수 없다(39.3절 3 — 소스 옵션을 조용히 버리거나 헛되이 시작하지 않는다).
-    if (options.editorSourceProject != nullptr &&
-        (!engine || splashSelfTest || showcaseSelfTest || hudSelfTest || audioTone || microphone ||
-         engineShaders || cookedShaders || textures || shaderReload || rendererPasses ||
-         options.exportSparksDictionaryPath != nullptr)) {
+    // 지형 준비 캡처는 레벨의 창 캡처에서만 쓰고 프레임 상한이 있어야 하며 다른 캡처 프레임
+    // 인자와 같이 줄 수 없다(지형 9.7.7절).
+    if (options.captureAfterTerrainReady != 0 &&
+        (options.levelPath.IsEmpty() || options.capturePath == nullptr || !options.window ||
+         !options.render || !framesGiven || options.captureFrame != 0 ||
+         options.captureAfterSupply != 0 || options.captureAfterHudReady != 0)) {
+        return Usage();
+    }
+
+    // 소스 모드는 첫 프레임을 돌리는 엔진 실행에서만 쓴다(39.3절 3).
+    if (options.editorSourceProject != nullptr && !engineRun) {
         return Usage();
     }
 

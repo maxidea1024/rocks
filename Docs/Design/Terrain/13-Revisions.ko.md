@@ -326,3 +326,10 @@
   - 병합이 이웃의 가장자리 줄을 읽어 법선을 계산하고, 읽은 줄을 component에 저장한다. 이웃 Level을 내린 뒤에는 저장한 줄을 쓴다.
   - 에디터는 `TerrainEditorGroupWatch`로 이웃의 추가, 이동, 편집, 삭제를 알아채 필요한 component만 다시 병합한다. 끄는 동안에는 기다린다.
   - 시험 `TerrainTools_Group*` 여섯, `TerrainEditorGroup_*` 여덟. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 214(2026-12-24): TN12a4 둘째 부분 리뷰 반영(9.7.7절).
+  - 산맥 장면의 태그가 없는 함수를 부르던 컴파일 오류를 고쳤다.
+  - 쿠킹이 없는 트리에서는 경로를 준 쿠킹이 레벨을 빼고 전체를 쿠킹한다. 확인 스크립트가 전체를 먼저 쿠킹한다.
+  - 정해 둔 프레임 번호로 찍던 것을 `--capture-after-terrain-ready K`로 바꿨다. 지형이 보이고 기다리는 것이 없는 프레임을 기준으로 한다.
+  - `--save-level`의 World가 게임 실행과 같은 설정과 `WorldSettings` 클래스를 쓴다. 설정 시작은 `StartSandboxSettings` 하나로 모았다.
+  - `--level`을 엔진을 돌리지 않는 실행과, `--view-tag`를 `--camera-path`와 같이 주면 사용법 오류다.
+  - `LevelPackageMap_Failures`가 까닭마다의 문구를 보고, 에셋 관리자가 없는 경우를 더했다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

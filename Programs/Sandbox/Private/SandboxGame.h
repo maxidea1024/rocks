@@ -17,7 +17,7 @@ class SourceShowcase;
 // 입력 스냅숏에서 새로 눌린 키·마우스 버튼을 로그로 남긴다(엔진 1차 목표 입력 확인 — 창 입력은
 // 호스트가 SetLocalPlayerInput으로 넘긴다). World Subsystem은 링크한 모듈의 catalog에서
 // 모은다(GameInstanceConfig::moduleSubsystems — EngineRuntime 40장 ERD135). 그래서 `--level`로 여는
-// 레벨도 다른 게임과 같은 World에서 돈다.
+// 레벨도, Sandbox가 링크한 모듈의 Subsystem은 따로 적지 않아도 모두 갖는다.
 struct SandboxGame {
     explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {},
                          SandboxShowcase selected = SandboxShowcase::None, bool startTour = false,

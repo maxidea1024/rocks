@@ -382,12 +382,18 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
         if (output.displayed) {
             ++stats_.rendererSceneFrames;
             uint32 waiting = 0;
+            bool visible = false;
             for (const render::RenderViewResult& view : scenes_.GetRenderer().Views()) {
                 waiting += view.terrainWaiting + view.terrainDisplaysWaiting;
+                visible |= !view.visibleTerrain.IsEmpty();
             }
 
             if (waiting == 0) {
                 lastCompleteTerrainFrame_.Store<platform::MemoryOrder::Relaxed>(packet.number);
+            }
+
+            if (waiting == 0 && visible) {
+                lastDrawnTerrainFrame_.Store<platform::MemoryOrder::Relaxed>(packet.number);
             }
 
             return true;

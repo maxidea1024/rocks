@@ -24,7 +24,11 @@ using rocks::test::config::DevelopmentRules;
 namespace {
 
 constexpr double TickSeconds = 1.0 / 60.0;
-constexpr const char* FailureText = "cannot be opened as a map";
+// 열지 못한 까닭마다의 로그 문구다.
+constexpr const char* MissingAssetText =
+    "cannot be opened as a map: the asset is not in the loaded content";
+constexpr const char* NoLoaderText = "cannot be opened as a map: the world has no LevelLoader";
+constexpr const char* NoManagerText = "cannot be opened as a map: the engine has no asset manager";
 
 Result<void> RegisterMapFixtures(ModuleRegistration& modules) noexcept {
     if (auto registered = engine_assets_test::RegisterFixtureTypes(modules); !registered) {
@@ -53,8 +57,8 @@ struct PackageMapScene {
                 engine_assets_test::PrepareSettings(settings.Context(), disk.Root());
     }
 
-    // map을 기본 맵으로 엔진을 시작한다.
-    Result<void> Start(const MapDesc& map) noexcept {
+    // map을 기본 맵으로 엔진을 시작한다. withAssets가 거짓이면 EngineAssets 없이 시작한다.
+    Result<void> Start(const MapDesc& map, bool withAssets = true) noexcept {
         game.timeStep = {TickSeconds, 0.25, 8};
         game.worldSubsystems = subsystems;
         game.defaultMap = map;
@@ -65,8 +69,11 @@ struct PackageMapScene {
 
         client = Move(made.Value());
         const EngineSubsystemType engineSubsystems[] = {EngineAssetsSubsystemType()};
-        EngineConfig config = engine_assets_test::MakeEngineConfig(&settings.Context(),
-                                                                   engineSubsystems, client.Get());
+        const Span<const EngineSubsystemType> used =
+            withAssets ? Span<const EngineSubsystemType>(engineSubsystems)
+                       : Span<const EngineSubsystemType>();
+        EngineConfig config =
+            engine_assets_test::MakeEngineConfig(&settings.Context(), used, client.Get());
         config.registerModuleTypes = &RegisterMapFixtures;
         return engine.Initialize(config);
     }
@@ -115,7 +122,7 @@ TEST(LevelPackageMap_Failures) {
     {
         PackageMapScene scene("level-map-missing", true);
         REQUIRE(scene.ready);
-        level_streaming_test::DescriptorLogs logs(FailureText);
+        level_streaming_test::DescriptorLogs logs(MissingAssetText);
         REQUIRE(logs.started);
         auto started = scene.Start(LevelPackageMap("/Game/Maps/NoSuchLevel"));
         CHECK(!started && started.Error() == ErrorCode::NotFound);
@@ -126,10 +133,21 @@ TEST(LevelPackageMap_Failures) {
     {
         PackageMapScene scene("level-map-no-loader", false);
         REQUIRE(scene.ready);
-        level_streaming_test::DescriptorLogs logs(FailureText);
+        level_streaming_test::DescriptorLogs logs(NoLoaderText);
         REQUIRE(logs.started);
         auto started = scene.Start(LevelPackageMap(scene.path.View()));
         CHECK(!started && started.Error() == ErrorCode::NotFound);
+        logs.Pump();
+        CHECK(logs.counter.errors == 1);
+    }
+
+    {
+        PackageMapScene scene("level-map-no-assets", true);
+        REQUIRE(scene.ready);
+        level_streaming_test::DescriptorLogs logs(NoManagerText);
+        REQUIRE(logs.started);
+        auto started = scene.Start(LevelPackageMap(scene.path.View()), false);
+        CHECK(!started && started.Error() == ErrorCode::Unsupported);
         logs.Pump();
         CHECK(logs.counter.errors == 1);
     }

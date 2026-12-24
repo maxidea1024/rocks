@@ -13,6 +13,13 @@
 #include <Input/InputTypes.h>
 #include <Launch/Application.h>
 
+namespace rocks {
+
+class HostSettings;
+class ModuleLoader;
+
+} // namespace rocks
+
 namespace sandbox {
 
 // 시험용 패드 주입 하나다(`--inject-pad-after-hud-ready N:<button>` — Docs/Design/UiToolkit/
@@ -133,6 +140,13 @@ struct EngineHostOptions {
     // captureAfterSupply와 같이 쓰지 않는다(Main이 확인한다). frames는 상한이다 — 그 전에 준비되지
     // 않거나 capture 전에 끝나면 실행 실패(1)다.
     rocks::uint64 captureAfterHudReady = 0;
+    // 0이 아니면 레벨의 지형이 다 그려진 프레임 R의 이 수만큼 뒤(R + K)에 capture하고 R + K + 1에서
+    // 끝낸다(`--capture-after-terrain-ready K` — Docs/Design/Terrain 9.7.7절). 다 그려졌다는 것은
+    // 컴포넌트가 기다리는 에셋이 없고, 그 뒤에 넘긴 프레임에서 렌더러가 머티리얼을 기다리지 않고
+    // 화면에 보이는 지형을 그렸다는 뜻이다. levelPath·capturePath·창·frames가 있어야 하고 다른
+    // 캡처 프레임 인자와 같이 쓰지 않는다(Main이 확인한다). frames는 상한이다. 그 전에 다 그려지지
+    // 않거나 capture 전에 끝나면 실행 실패(1)다.
+    rocks::uint64 captureAfterTerrainReady = 0;
     // 시험용 패드 주입이다(앞 padInjectionCount개 — frame이 2 이상씩 오른다. captureAfterHudReady가
     // 있어야 한다 — Main이 확인한다).
     EnginePadInjection padInjections[MaxEnginePadInjections] = {};
@@ -165,6 +179,27 @@ struct EngineHostOptions {
 // 설치 전 설정 오류는 비상 경로(stderr)로만 나간다. 성공 0, 실패 1, 설정 오류 2다.
 int RunEngineHost(rocks::launch::ApplicationContext& context,
                   const EngineHostOptions& options) noexcept;
+
+// 엔진 층 파일, configPath, `--set`까지 읽어 settings의 시작을 끝낸다(RunEngineHost 1–5단계). 엔진
+// 없이 World를 여는 실행도 이것으로 게임과 같은 설정을 읽는다. engineDirectory는 엔진 폴더 경로를
+// 받을 칸이고 찾지 못하면 빈다(Warning을 남기고 코드 기본값으로 돈다).
+//
+// 성공 0, 문맥을 만들지 못하면 1, 설정 파일이나 인자를 쓸 수 없으면 2다. 까닭은 HostSettings가
+// 기록했다.
+//
+// 사용 예:
+//   HostSettings settings(allocator);
+//   char engineDirectory[SandboxEngineDirectoryBytes] = {};
+//   if (const int failed = StartSandboxSettings(settings, context.Modules(), options,
+//                                               engineDirectory); failed != 0) {
+//       return failed;
+//   }
+int StartSandboxSettings(rocks::HostSettings& settings, rocks::ModuleLoader& modules,
+                         const EngineHostOptions& options,
+                         rocks::Span<char> engineDirectory) noexcept;
+
+// StartSandboxSettings에 넘길 엔진 폴더 경로 칸의 크기다.
+inline constexpr rocks::usize SandboxEngineDirectoryBytes = 4096;
 
 // --self-test의 한 단계다. 이 실행 파일을 `--engine --frames 3`으로 다시 띄워 종료 코드 0과
 // stderr의 엔진 시작·Run 종료·종료 줄을 확인하고, 설정 파일(Sync·파일 기록)로 다시 띄워 로그 파일에

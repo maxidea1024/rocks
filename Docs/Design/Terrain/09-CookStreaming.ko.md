@@ -193,9 +193,9 @@ HLOD(CR36)에서 지형은 낮은 LOD 메시로 구워 `TerrainMeshProxyComponen
 
 산맥 장면(14.7.5절)을 레벨로 저장하고 쿠킹한 다음, 에디터 데이터가 없는 게임 target에서 연다. 새 길을 만들지 않고 제품이 쓰는 저장, 쿠킹, 맵 열기를 그대로 지나게 한다.
 
-- **저장.** `SandboxSource --showcase terrain-mountain --editor-source=<프로젝트> --save-level=<경로>`는 화면을 열지 않는다. 에디터 World에 장면을 만들고 `SaveLevel`로 그 경로에 저장한 뒤 끝낸다. 저장하지 못하면 종료 코드 1이다. 이미 있는 레벨은 같은 에셋에 다시 저장한다(AssetId가 그대로다).
-- **쿠킹.** `asset-cook <경로> --project=<프로젝트> --profile=Windows`다. 지형 쿠커는 `ProductCookProcessors`가 건다(9.7.5절).
+- **저장.** `SandboxSource --showcase terrain-mountain --editor-source=<프로젝트> --save-level=<경로>`는 화면을 열지 않는다. 에디터 World에 장면을 만들고 `SaveLevel`로 그 경로에 저장한 뒤 끝낸다. 저장하지 못하면 종료 코드 1이다. 이미 있는 레벨은 같은 에셋에 다시 저장한다(AssetId가 그대로다). World는 게임 실행과 같은 설정(엔진 층 파일, `--config`, `--set`)과 프로젝트 `WorldSettings` 클래스로 연다. 장면은 persistent Level에 만들고 그 Level을 저장한다. 에디터가 여는 레벨은 따로 연 Level이지만, 여기서는 World에 이 장면뿐이고 저장이 끝나면 World를 버리므로 일부러 그렇게 한다.
+- **쿠킹.** `asset-cook --project=<프로젝트> --profile=Windows`로 프로젝트 전체를 쿠킹한 다음 `asset-cook <경로> --project=<프로젝트> --profile=Windows`로 이 레벨을 더한다. 경로를 준 쿠킹은 이미 있는 쿠킹에만 더하고, 쿠킹이 없으면 경로를 빼고 전체를 쿠킹하기 때문이다. 지형 쿠커는 `ProductCookProcessors`가 건다(9.7.5절).
 - **열기.** 게임 target `Sandbox --level=<경로>`가 `LevelPackageMap`(EngineRuntime 40장 ERD197)으로 연다. 쿠킹한 콘텐츠의 자리는 다른 게임처럼 `asset.cooked_root`가 정한다. `--view-tag=<태그>`는 레벨에서 그 태그를 가진 첫 Actor를 화면의 시점으로 삼는다. 장면의 세 카메라는 화면 이름(`Overview`, `Middle`, `Ground`)을 태그로 갖는다.
-- **비교.** 세 화면을 소스 쇼케이스의 화면과 견준다. 두 실행 모두 고정 프레임 시간으로 같은 프레임에 찍는다. BC로 압축한 색 텍스처처럼 쿠킹이 바꾸는 것이 있어 byte가 같지는 않다. 화면마다 평균 차이와 크게 다른 화소의 비율을 재고, 눈으로도 본다. 기준값은 처음 잰 값으로 12.5절에 적는다. 저장부터 비교까지 `Sources/Terrain/check_cooked_level.sh`가 한다. 저장한 레벨은 만든 결과라 저장소에 넣지 않는다.
+- **비교.** 세 화면을 소스 쇼케이스의 화면과 견준다. 두 실행 모두 고정 프레임 시간으로 돌고, 정해 둔 프레임 번호가 아니라 지형이 다 그려진 때를 기준으로 그 240 프레임 뒤에 찍는다. 게임 쪽은 `--capture-after-terrain-ready 240`이다. 컴포넌트가 기다리는 에셋이 없고, 그 뒤에 넘긴 프레임에서 렌더러가 머티리얼을 기다리지 않고 지형을 그렸으면 다 그려진 것이다. `--frames` 상한까지 그렇게 되지 않으면 종료 코드 1이다. BC로 압축한 색 텍스처처럼 쿠킹이 바꾸는 것이 있어 byte가 같지는 않다. 화면마다 평균 차이와 크게 다른 화소의 비율을 재고, 눈으로도 본다. 기준값은 처음 잰 값으로 12.5절에 적는다. 저장부터 비교까지 `Sources/Terrain/check_cooked_level.sh`가 한다. 저장한 레벨은 만든 결과라 저장소에 넣지 않는다.
 - **Development로 본다.** Release는 서명한 매니페스트만 열고, 믿을 키 목록을 빌드가 만드는 일(ContentSigning CS3)이 아직 없다. 지형 코드에서 Release와 Development의 차이는 에디터 데이터의 유무뿐이고 그것은 게임 target에서도 없다. CS3가 되면 같은 스크립트를 Release로도 돌린다.
 - 서버 조건은 `TerrainTools_LevelCookLoadsInAGame`이 서버 profile로 확인한다.

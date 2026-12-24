@@ -430,7 +430,7 @@ Result<void> TerrainMountainShowcase::SpawnCameras(World& world) noexcept {
 
         // 저장한 레벨을 여는 게임이 태그로 시점을 고른다(`--view-tag` — Terrain 9.7.7절).
         auto tag = world.Objects().Names()->TryIntern(
-            mountain::MountainJudge::NameOf(static_cast<MountainViewKind>(view)));
+            mountain::NameOf(static_cast<MountainViewKind>(view)));
         if (!tag) {
             return Result<void>::Failure(tag.Error());
         }
