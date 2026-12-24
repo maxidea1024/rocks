@@ -59,6 +59,22 @@ void EmptyNavMesh(const char* query) noexcept {
                  StringView(query, strlen(query)));
 }
 
+// Detour 통로의 앞 count개를 결과 통로에 붙인다. dtPolyRef와 NavPolyRef는 크기만 같고 플랫폼에
+// 따라 다른 타입이라(Android의 uint64_t는 unsigned long) 하나씩 옮긴다. 할당 실패면 false다.
+bool AppendCorridor(const Array<dtPolyRef>& corridor, usize count,
+                    Array<NavPolyRef>& out) noexcept {
+    auto added = out.TryAppendUninitialized(count);
+    if (!added) {
+        return false;
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        added.Value()[index] = static_cast<NavPolyRef>(corridor[index]);
+    }
+
+    return true;
+}
+
 // center를 수평으로 품는 다각형 가운데 다각형 위 가장 가까운 점까지 거리가 가장 짧고 그 거리가
 // 높이 범위 안인 것을 고른다(UE findNearestContainingPoly — 3.4절).
 class NavContainingPolyQuery final : public dtPolyQuery {
@@ -407,8 +423,8 @@ NavPathResult FindPathIn(NavMesh::State* navState, navigation::NavQueryContext* 
     // 시작점과 끝점(끝 poly가 없으면 투영하지 않은 끝점) 둘이고 통로는 그대로다.
     if (query.skipStringPulling) {
         if (!out.path.points.TryReserve(2) ||
-            !out.path.corridor.TryAppend(Span<const NavPolyRef>(
-                context.corridor.Data(), static_cast<usize>(corridorCount)))) {
+            !AppendCorridor(context.corridor, static_cast<usize>(corridorCount),
+                            out.path.corridor)) {
             Log::Warning(navigation::LogNavigation, "Navmesh FindPath ran out of memory");
             out.result = NavQueryResult::Error;
             return out;
@@ -451,8 +467,8 @@ NavPathResult FindPathIn(NavMesh::State* navState, navigation::NavQueryContext* 
 
         out.truncated = out.truncated || dtStatusDetail(status, DT_BUFFER_TOO_SMALL);
         if (!out.path.points.TryReserve(static_cast<usize>(pointCount)) ||
-            !out.path.corridor.TryAppend(Span<const NavPolyRef>(
-                context.corridor.Data(), static_cast<usize>(corridorCount)))) {
+            !AppendCorridor(context.corridor, static_cast<usize>(corridorCount),
+                            out.path.corridor)) {
             Log::Warning(navigation::LogNavigation, "Navmesh FindPath ran out of memory");
             out.result = NavQueryResult::Error;
             return out;

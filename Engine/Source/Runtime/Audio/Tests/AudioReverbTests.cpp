@@ -1,6 +1,7 @@
 #include "AudioTestSupport.h"
 
 #include <Audio/AudioEffect.h>
+#include <Audio/PlateReverb.h>
 #include <Audio/PlateReverbSettings.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
@@ -473,6 +474,47 @@ TEST(Audio_Reverb_OtherSampleRates) {
 
 // Reset·mono 입력(리뷰 반영): Reset 뒤 무음 입력은 0(옛 꼬리 없음), mono 입력은 같은 값 stereo
 // 입력과 bit까지 같다(early는 양쪽에 같은 입력, late는 (x + x)·c/2 = x·c).
+// 재생 중 그래프 교체(3.60b절): 꼬리를 받은 처리기는 원본과 같은 소리를 이어 내고, 원본을 비워도
+// 영향이 없다(지연선 주소가 자기 메모리다).
+TEST(Audio_Reverb_CopyStateContinues) {
+    SystemAllocator allocator;
+    PlateReverbSettings settings;
+    settings.early.preDelayMs = 20.0f;
+    settings.late.lateDelayMs = 30.0f;
+    const usize floats = PlateReverb::FloatsFor(Rate);
+    Array<float> memoryA(allocator);
+    Array<float> memoryB(allocator);
+    Array<float> memoryC(allocator);
+    REQUIRE(memoryA.TryResize(floats) && memoryB.TryResize(floats) && memoryC.TryResize(floats));
+    PlateReverb source(memoryA.Data(), Rate, settings);
+    PlateReverb steady(memoryB.Data(), Rate, settings);
+    PlateReverb target(memoryC.Data(), Rate, settings);
+
+    RandomStream random(0x5D);
+    PlanarBuffer input = MakeBuffer(2, Chunk, allocator);
+    PlanarBuffer output = MakeBuffer(2, Chunk, allocator);
+    PlanarBuffer expected = MakeBuffer(2, Chunk, allocator);
+    constexpr uint32 WarmChunks = 8;
+    for (uint32 chunk = 0; chunk < WarmChunks; ++chunk) {
+        FillRandom(input.View(), random);
+        source.Process(input.Channel(0), input.Channel(1), Chunk, output.Channel(0),
+                       output.Channel(1));
+        steady.Process(input.Channel(0), input.Channel(1), Chunk, output.Channel(0),
+                       output.Channel(1));
+    }
+
+    target.CopyStateFrom(source);
+    source.Flush();
+    for (uint32 chunk = 0; chunk < WarmChunks; ++chunk) {
+        FillRandom(input.View(), random);
+        target.Process(input.Channel(0), input.Channel(1), Chunk, output.Channel(0),
+                       output.Channel(1));
+        steady.Process(input.Channel(0), input.Channel(1), Chunk, expected.Channel(0),
+                       expected.Channel(1));
+        CHECK(BitEqual(output.View(), expected.View()));
+    }
+}
+
 TEST(Audio_Reverb_ResetAndMonoInput) {
     SystemAllocator allocator;
     RandomStream random(47);

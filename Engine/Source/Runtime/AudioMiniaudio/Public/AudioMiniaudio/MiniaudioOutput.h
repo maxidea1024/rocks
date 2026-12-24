@@ -35,8 +35,8 @@ namespace rocks::audio {
 ROCKS_AUDIOMINIAUDIO_API Result<UniquePtr<AudioOutputBackend>>
 CreateMiniaudioOutput(Allocator& allocator) noexcept;
 
-// registry가 비었으면 CreateMiniaudioOutput을 넣고 true다. 다른 factory가 이미 있으면 그대로 두고
-// false다(호스트가 고른 backend를 존중한다).
+// registry가 비었으면 CreateMiniaudioOutput과 이 플랫폼의 오디오 포커스 기능을 넣고 true다. 다른
+// factory가 이미 있으면 그대로 두고 false다(호스트가 고른 backend를 존중한다).
 ROCKS_AUDIOMINIAUDIO_API bool
 RegisterMiniaudioOutput(AudioOutputBackendRegistry& registry) noexcept;
 

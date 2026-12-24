@@ -16,6 +16,7 @@ class BindingManager;
 class CommandList;
 class DockManager;
 class Element;
+class UiRenderer;
 
 } // namespace rocks::ui
 
@@ -43,6 +44,9 @@ struct AssetEditorPreviewArgs {
     PreviewWorldHost* worlds = nullptr;
     // 장면을 그리는 셸 서비스다.
     ShellSceneRendering* scenes = nullptr;
+    // 편집기가 계산한 화소를 텍스처로 올려 그릴 때 쓴다(소리의 Spectrogram 등). 만든 텍스처는
+    // 내용의 release가 놓는다.
+    ui::UiRenderer* renderer = nullptr;
     // 셸 명령·메뉴 등록부다(viewport 단축키와 툴바).
     EditorCommands* commands = nullptr;
     MenuRegistry* menus = nullptr;

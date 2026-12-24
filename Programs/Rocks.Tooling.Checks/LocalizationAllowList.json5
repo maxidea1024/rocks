@@ -429,6 +429,7 @@
     {symbol: "ToolBar::BlockStyleName", name: "return", reason: "style, theme, font or icon name (identifier)"},
     {symbol: "ToolBarBuilder::BeginSection", name: "name", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "ToolBarBuilder::SetNextBlockStyle", name: "name", reason: "style, theme, font or icon name (identifier)"},
+    {symbol: "TryoutExtension", name: "owner", reason: "extension owner name (identifier) for log messages, not shown as text"},
     {symbol: "TypefaceName", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "UiHostServices::FindStyle", name: "name", reason: "style, theme, font or icon name (identifier)"},
     {symbol: "UiHostServices::SetStyles", name: "appStyle", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},

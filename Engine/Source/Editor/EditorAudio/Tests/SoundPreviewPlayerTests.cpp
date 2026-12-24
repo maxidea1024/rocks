@@ -163,6 +163,32 @@ TEST(EditorAudio_PlayerCloseSession) {
     CHECK(player.Playing() == AssetId{});
 }
 
+// 에디터가 뒤로 가면 미리듣기 소리가 나지 않고(audio.unfocused.volume 기본 0) 돌아오면 다시 난다.
+// 엔진을 만들기 전에 정한 것도 걸린다.
+TEST(EditorAudio_PlayerFollowsForeground) {
+    PreviewScene scene("sound-preview-focus", "sound-preview-focus-engine");
+    REQUIRE(scene.ready && scene.sounds.MakeClip(LongPath, LongId, LongFrames));
+    SoundPreviewPlayer& player = scene.player;
+    player.SetForeground(false);
+    player.Play(FixedId(LongId));
+    REQUIRE(player.Audio() != nullptr);
+    Array<float> chunk(scene.sounds.env.allocator);
+    constexpr uint32 CapturedFrames = 4;
+    REQUIRE(chunk.TryResize(engine_audio_test::PumpFrames * 2 * CapturedFrames));
+    const auto peak = [&]() noexcept {
+        player.Audio()->Device()->NullOutput()->CaptureTo(Span<float>(chunk.Data(), chunk.Size()));
+        for (uint32 frame = 0; frame < CapturedFrames; ++frame) {
+            scene.Frame();
+        }
+
+        return engine_audio_test::MaxAbs(Span<const float>(chunk.Data(), chunk.Size()));
+    };
+    CHECK(peak() == 0.0f);
+    player.SetForeground(true);
+    CHECK(peak() > 0.0f);
+    CHECK(player.IsPlaying(FixedId(LongId)));
+}
+
 } // namespace sound_preview_player_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

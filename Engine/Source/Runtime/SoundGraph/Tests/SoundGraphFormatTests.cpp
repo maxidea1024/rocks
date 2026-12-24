@@ -18,8 +18,10 @@ namespace {
 
 constexpr float FormatRampStep = 1.0e-3f;
 constexpr uint32 FormatClipFrames = 300;
-// 형식 머리 안 판 칸 위치다(magic 4 byte 뒤).
+// 형식 헤더 안 버전 칸 위치다(magic 4 byte 뒤).
 constexpr usize FormatVersionOffset = 4;
+// 헤더의 노드 키 수 칸 위치다(bank 칸 수 바로 뒤).
+constexpr usize FormatNodeKeyCountOffset = 77;
 
 SharedPtr<const SoundPcm> FormatClip(Allocator& allocator) noexcept {
     auto made = SoundPcm::TryAllocate(allocator, 1, FormatClipFrames, audio::DefaultMixSampleRate);
@@ -37,7 +39,8 @@ SharedPtr<const SoundPcm> FormatClip(Allocator& allocator) noexcept {
 
 // OnPlay → Clip Player → Gain(파라미터 Volume) → 출력인 그래프다.
 SharedPtr<const SoundGraphProgram> FormatGraph(Allocator& allocator,
-                                               const SharedPtr<const SoundPcm>& clip) noexcept {
+                                               const SharedPtr<const SoundPcm>& clip,
+                                               bool keys = false) noexcept {
     SoundGraphBuilder builder(allocator);
     SoundNodeSettings mono;
     mono.ints[0] = 1;
@@ -53,7 +56,8 @@ SharedPtr<const SoundGraphProgram> FormatGraph(Allocator& allocator,
                     builder.ConnectInput(volume, gain, 1).IsOk() &&
                     builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
                     builder.ConnectOutput(0, gain, 0).IsOk() &&
-                    builder.ConnectFinished(player, 1).IsOk();
+                    builder.ConnectFinished(player, 1).IsOk() &&
+                    (!keys || builder.SetNodeKey(gain, Guid{1, 2}).IsOk());
     SoundGraphBuildError error;
     auto built = builder.Build(allocator, error);
     if (!ok || !built) {
@@ -113,6 +117,76 @@ TEST(SoundGraph_FormatRoundTrip) {
     REQUIRE(WriteSoundGraphProgram(*read.Value(), again));
     CHECK(again.Size() == bytes.Size() &&
           platform::MemoryCompare(again.Data(), bytes.Data(), bytes.Size()) == 0);
+}
+
+// 노드 키(3.60b절): 키를 정하지 않으면 테이블이 비고, 하나라도 정하면 실행 순서의 노드마다
+// 하나다(정하지 않은 노드는 0). 왕복이 같고, 노드 수와 다른 키 수는 CorruptData다.
+TEST(SoundGraph_FormatNodeKeys) {
+    SystemAllocator allocator;
+    const SharedPtr<const SoundPcm> clip = FormatClip(allocator);
+    const SharedPtr<const SoundPcm> clips[] = {clip};
+    const Span<const SharedPtr<const SoundPcm>> table(clips);
+    CHECK(FormatGraph(allocator, clip)->NodeKeys().IsEmpty());
+
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteSoundGraphProgram(*FormatGraph(allocator, clip, true), bytes));
+    auto read = ReadSoundGraphProgram(bytes.View(), table, allocator);
+    REQUIRE(read);
+    const Span<const Guid> keys = read.Value()->NodeKeys();
+    REQUIRE(keys.Size() == read.Value()->Nodes().Size());
+    for (usize index = 0; index < keys.Size(); ++index) {
+        const bool gain = read.Value()->Nodes()[index].type->id == StringView("Sound.Gain");
+        CHECK(keys[index] == (gain ? Guid{1, 2} : Guid{}));
+    }
+
+    REQUIRE(bytes[FormatNodeKeyCountOffset] == keys.Size());
+    bytes[FormatNodeKeyCountOffset] = static_cast<uint8>(keys.Size() - 1);
+    CHECK(ReadSoundGraphProgram(bytes.View(), table, allocator).Error() == ErrorCode::CorruptData);
+
+    SoundGraphBuilder builder(allocator);
+    CHECK(builder.SetNodeKey(0, Guid{1, 2}).Error() == ErrorCode::InvalidArgument);
+}
+
+// 같은 키가 둘이면 만들지도 읽지도 않는다(교체가 옛 노드 하나를 두 노드에 잇게 된다).
+TEST(SoundGraph_FormatDuplicateNodeKeys) {
+    SystemAllocator allocator;
+    constexpr Guid Keys[] = {Guid{0x51, 0x61}, Guid{0x52, 0x62}, Guid{0x53, 0x63}};
+    const auto build = [&](const Guid& last, SoundGraphBuildError& error) noexcept {
+        SoundGraphBuilder builder(allocator);
+        for (uint32 index = 0; index < 3; ++index) {
+            const uint32 node = builder.AddNode("Sound.Gain", SoundNodeSettings{}).Value();
+            CHECK(builder.SetNodeKey(node, index == 2 ? last : Keys[index]));
+        }
+
+        CHECK(builder.SetOutputFormat(audio::ChannelLayout::Mono));
+        return builder.Build(allocator, error);
+    };
+
+    SoundGraphBuildError error;
+    CHECK(build(Keys[0], error).Error() == ErrorCode::InvalidArgument);
+    CHECK(error.code == SoundGraphBuildCode::DuplicateNodeKey && error.node == 2);
+
+    SoundGraphBuildError none;
+    auto built = build(Keys[2], none);
+    REQUIRE(built);
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteSoundGraphProgram(*built.Value(), bytes));
+    REQUIRE(
+        ReadSoundGraphProgram(bytes.View(), Span<const SharedPtr<const SoundPcm>>(), allocator));
+
+    // 마지막 키의 byte를 첫 키로 바꾼다.
+    uint32 patched = 0;
+    for (usize at = 0; at + 9 <= bytes.Size(); ++at) {
+        if (bytes[at] == 0x53 && bytes[at + 1] == 0 && bytes[at + 8] == 0x63) {
+            bytes[at] = 0x51;
+            bytes[at + 8] = 0x61;
+            ++patched;
+        }
+    }
+
+    REQUIRE(patched == 1);
+    CHECK(ReadSoundGraphProgram(bytes.View(), Span<const SharedPtr<const SoundPcm>>(), allocator)
+              .Error() == ErrorCode::CorruptData);
 }
 
 // 손상·판: magic·잘림·남는 byte·칸 색인 CorruptData, 새 판·모르는 노드 Unsupported, clip 수가 다름
