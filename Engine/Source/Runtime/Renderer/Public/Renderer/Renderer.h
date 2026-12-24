@@ -709,6 +709,14 @@ public:
         return postChainSettings_;
     }
 
+    // 그림자 캐시 설정을 바꾼다(43.5c절 — render.shadow.cache_whole_scene, whole_scene_cache_mb,
+    // csm_caching). 호스트가 프레임마다 준다(RendererLaneScenes::SetShadowCacheSettings). 다음
+    // ApplyFrame부터 쓰고, 끈 종류의 캐시 텍스처는 그때 놓는다. 주지 않으면
+    // RendererDesc::shadows.cache 값이다.
+    void SetShadowCacheSettings(const ShadowCacheSettings& settings) noexcept {
+        shadowSettings_.cache = settings;
+    }
+
     // 지형 자료 버퍼(LOD 영역 + 레코드) float4 원소 상한(장치 texelBufferElements — 45.2.9절)을
     // 바꾼다. 다음 ApplyFrame부터 쓴다. 0이면 무시한다.
     void SetMaxTerrainDataElements(uint32 elements) noexcept {

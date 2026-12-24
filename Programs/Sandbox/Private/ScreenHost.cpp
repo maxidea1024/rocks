@@ -716,6 +716,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.terrain = render::TerrainRenderSettingsFromCVars();
         // 후처리 사슬 설정(Renderer 41.6c절 개정 606)도 같이 싣는다.
         packet.postChain = render::PostChainSettingsFromCVars();
+        // 그림자 캐시 설정(Renderer 43.5c절)도 같이 싣는다.
+        packet.shadowCache = render::ShadowCacheSettingsFromCVars();
         UpdateHdrOutput();
         contentReadyThisFrame_ = false;
         RenderSceneFrame frame;

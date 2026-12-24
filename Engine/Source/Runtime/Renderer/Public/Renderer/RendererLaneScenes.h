@@ -137,6 +137,12 @@ public:
         renderer_.SetPostChainSettings(settings);
     }
 
+    // 그림자 캐시 설정을 준다(43.5c절 — 렌더 lane은 설정을 읽지 않는다: 호스트가 게임 lane에서
+    // ShadowCacheSettingsFromCVars()로 만들어 lane packet에 싣고 Record 전에 이것을 부른다).
+    void SetShadowCacheSettings(const ShadowCacheSettings& settings) noexcept {
+        renderer_.SetShadowCacheSettings(settings);
+    }
+
     const Renderer& GetRenderer() const noexcept {
         return renderer_;
     }

@@ -153,6 +153,8 @@ struct ScreenPacket {
     // 후처리 사슬 설정이다(Renderer 41.6c절 개정 606 — 게임 lane이 PostChainSettingsFromCVars()로
     // 싣는다).
     render::PostChainSettings postChain;
+    // 그림자 캐시 설정이다(Renderer 43.5c절 — 게임 lane이 ShadowCacheSettingsFromCVars()로 싣는다).
+    render::ShadowCacheSettings shadowCache;
     graphics::ClearColor clear;
     render::TonemapConstants tonemap;
     // null이 아니면 마지막 pass 뒤 스왑체인 내용(UI 포함)을 이 텍스처(RGBA8Unorm RenderTarget,
