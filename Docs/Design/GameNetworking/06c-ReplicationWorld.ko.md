@@ -178,7 +178,7 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
   - 참이 되는 곳은 레벨 편입(`AdoptLevel`)과, 편입이 배치된 prefab을 펼치는 길 둘이다. 편집 재생성은 앞 Actor의 표시를 옮긴다. 그 밖은 모두 거짓이다.
   - `Pawn::IsPlacedInWorld`와는 다르다. 그것은 `OpenWorld`의 `prepare`에서 코드로 만든 것도 참이다. 클라이언트에는 그 객체가 없으므로 복제에는 쓰지 않는다.
 - **World가 끝나기 전의 알림**은 `GameInstanceSubsystem::OnWorldEnding(GameInstance&, World&)`다. `NetGame`에는 GameInstance Subsystem만 있고, World 쪽 hook으로는 자리가 늦다. `Logout`은 `CleanupPlayers`가 대기에 넣은 PlayerController의 EndPlay에서 돈다.
-  - `GameInstance`가 `CleanupPlayers` 바로 앞에서, 붙은 Subsystem마다 역순으로 부른다. World 전환과 GameInstance 종료 두 곳이다. World의 Actor와 Player가 모두 살아 있을 때다.
+  - `GameInstance`가 `CleanupPlayers` 바로 앞에서, 붙은 Subsystem마다 역순으로 부른다. World 전환, GameInstance 종료, `BeginPlay`가 World를 시작한 뒤 실패해 버릴 때의 세 곳이다. World의 Actor와 Player가 모두 살아 있을 때다.
   - 게임 코드가 `World::EndPlay`나 `Engine::DestroyWorld`를 직접 부르면 오지 않는다. 그래서 `OnWorldClosing`이 이 hook의 일을 되풀이해도 되게 한다(이미 했으면 하지 않는다). 그 길에서는 객체의 `Ending`이 하나씩 파괴 레코드가 되고, 보내기 전에 World가 없어진다.
   - 시작하지 않은 World(`OpenWorld`가 도중에 실패, BeginPlay를 기다리는 클라이언트)는 `EndPlay`가 바로 돌아온다. Actor의 `Ending`이 없을 수 있다. 정리는 `Ending`에 기대지 않고 `OnWorldClosing`이 한다.
 
