@@ -7,8 +7,8 @@
 #include <TestSupport/Test.h>
 
 // 큰 그래프의 색인과 증분 갱신 시험이다(Docs/Design/NodeGraph 11.4.16절 NG6f): 전체를 훑는 판정과
-// 색인 판정의 결과가 같음, 말풍선만 화면에 걸친 노드, 상자가 연결선을 감쌈, 다시 정한 연결선 수가
-// 문서 크기와 무관함, 화면에 들어온 노드의 핀 흐림.
+// 색인 판정의 결과가 같음, 그리는 순서, 화면 밖 노드의 값 편집기, 말풍선만 화면에 걸친 노드, 상자가
+// 연결선을 감쌈, 다시 정한 연결선 수가 문서 크기와 무관함, 화면에 들어온 노드의 핀 흐림.
 
 using namespace rocks;
 
@@ -44,6 +44,8 @@ constexpr uint32 PointsPerView = 60;
 constexpr uint32 ScaleRounds = 24;
 // 부동소수 끝자리로 갈릴 수 있는 거리다. 그 안의 결과는 견주지 않는다.
 constexpr float EdgeSlack = 0.05f;
+// 그림자와 테두리가 번지는 폭보다 먼 거리다(그래프 단위).
+constexpr float NodeReach = 64.0f;
 constexpr int32 CurveSamples = 64;
 constexpr float CurveTolerance = 0.02f;
 
@@ -292,6 +294,40 @@ bool SameVisibleWires(ScaleBench& scale, GraphWireShape shape) noexcept {
     return matched == visible.Size();
 }
 
+// 화면에 놓은 노드가 모든 노드를 그리는 순서로 훑어 구한 것과 같은지다(순서도 본다).
+bool SameVisibleNodes(ScaleBench& scale) noexcept {
+    GraphCanvas& canvas = scale.Canvas();
+    const Box2<float> panel(canvas.View().PanelToGraph({0, 0}),
+                            canvas.View().PanelToGraph(CanvasViewport));
+    usize matched = 0;
+    for (usize index = 0; index < canvas.NodeElementCount(); ++index) {
+        const GraphNodeElement* node = canvas.PaintedNodeAt(index);
+        const editor::GraphMargin overhang = node->PaintOverhang();
+        const Vec2 min = node->GraphPosition() - Vec2{overhang.left, overhang.top};
+        const Vec2 max =
+            node->GraphPosition() + node->Layout().size + Vec2{overhang.right, overhang.bottom};
+        const bool shown = canvas.VisibleNodeAt(matched) == node;
+        matched += shown ? 1 : 0;
+        const float outside = math::Max(math::Max(panel.min.x - max.x, min.x - panel.max.x),
+                                        math::Max(panel.min.y - max.y, min.y - panel.max.y));
+        if ((outside < 0.0f && !shown) || (outside > NodeReach && shown)) {
+            return false;
+        }
+    }
+
+    return matched == canvas.VisibleNodeCount();
+}
+
+bool IsShown(const GraphCanvas& canvas, const GraphNodeElement* node) noexcept {
+    for (usize index = 0; index < canvas.VisibleNodeCount(); ++index) {
+        if (canvas.VisibleNodeAt(index) == node) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // 점 아래 맨 위 노드를 그리는 순서의 뒤에서부터 찾는다.
 Guid BruteNodeAt(ScaleBench& scale, Vec2 point) noexcept {
     GraphCanvas& canvas = scale.Canvas();
@@ -324,7 +360,7 @@ bool SameHits(ScaleBench& scale) noexcept {
 }
 
 // 처음부터 새로 만든 캔버스와 연결선의 색과 두께가 같은지다.
-bool SameLooksAsFresh(ScaleBench& scale) noexcept {
+bool SameLooksAsFresh(ScaleBench& scale, GraphWireShape shape) noexcept {
     Allocator& allocator = scale.bench.env.allocator;
     auto made = SharedPtr<GraphCanvas>::TryMake(allocator, allocator,
                                                 SharedPtr<ui::TextShaper>(scale.bench.shaper));
@@ -336,6 +372,7 @@ bool SameLooksAsFresh(ScaleBench& scale) noexcept {
     ui::Application app(allocator);
     app.SetClock(scale.bench.clock.Function());
     app.SetRoot(made.Value());
+    fresh.SetWireShape(shape);
     fresh.SetView(scale.Canvas().View());
     if (!app.UpdatePaintCache(ui::Geometry::Root(CanvasViewport, {}), 1)) {
         return false;
@@ -382,11 +419,12 @@ TEST(GraphView_ScaleMatchesFullScan) {
             scale.Canvas().SetSelection(selected);
             scale.Canvas().SetView(scale.RandomView());
             REQUIRE(scale.bench.Paint());
+            CHECK(SameVisibleNodes(scale));
             CHECK(SameVisibleWires(scale, shape));
             CHECK(SameHits(scale));
         }
 
-        CHECK(SameLooksAsFresh(scale));
+        CHECK(SameLooksAsFresh(scale, shape));
     }
 }
 
@@ -443,13 +481,14 @@ TEST(GraphView_ScaleBubbleKeepsNode) {
     REQUIRE(scale.bench.Paint());
     const GraphNodeElement* noted = canvas.FindNodeElement(ScaleNode(0));
     REQUIRE(noted->PaintOverhang().top > 20.0f);
-    CHECK(noted->GetGeometry().size.x > 0.0f);
+    CHECK(IsShown(canvas, noted));
 
     view.viewOffset = place + Far - Vec2{100, CanvasViewport.y + 20};
     canvas.SetView(view);
     REQUIRE(scale.bench.Paint());
     const GraphNodeElement* plain = canvas.FindNodeElement(ScaleNode(2));
-    CHECK(plain->GetGeometry().size.x == 0.0f);
+    CHECK(!IsShown(canvas, plain));
+    CHECK(!IsShown(canvas, noted));
 
     // 작은 배율로 바꿔도 말풍선이 있는 노드의 상자는 같다.
     const float overhang = noted->PaintOverhang().top;
@@ -459,6 +498,101 @@ TEST(GraphView_ScaleBubbleKeepsNode) {
     REQUIRE(scale.bench.Paint());
     CHECK(noted->Detail() == editor::GraphDetail::Lowest);
     CHECK(noted->PaintOverhang().top == overhang);
+}
+
+// 화면 밖 노드의 값 편집기도 작은 배율에서 숨는다(초점을 받지 않게). 작은 배율에서 되살린 노드도
+// 같고, 배율을 되돌리면 모두 다시 보인다.
+TEST(GraphView_ScaleHidesFarEditors) {
+    ScaleBench scale(ScaleNodes, 71);
+    REQUIRE(scale.ok);
+    GraphCanvas& canvas = scale.Canvas();
+    // 값 편집기가 있는 노드 하나다.
+    Guid owner;
+    const auto editors = [&](ui::Visibility expected) noexcept {
+        usize count = 0;
+        for (usize index = 0; index < canvas.NodeElementCount(); ++index) {
+            const GraphNodeElement* node = canvas.NodeElementAt(index);
+            for (usize input = 0; input < node->Content().inputs.Size(); ++input) {
+                const ui::Element* editor = node->PinValueEditorAt(input);
+                if (editor == nullptr) {
+                    continue;
+                }
+
+                owner = node->Content().node;
+                ++count;
+                if (editor->GetVisibility() != expected) {
+                    return usize{0};
+                }
+            }
+        }
+
+        return count;
+    };
+    const usize count = editors(ui::Visibility::Visible);
+    REQUIRE(count > 0);
+
+    GraphViewTransform view;
+    view.zoomLevel = 0;
+    view.SetCenter({60000, 0}, CanvasViewport);
+    canvas.SetView(view);
+    REQUIRE(scale.bench.Paint());
+    REQUIRE(canvas.VisibleNodeCount() == 0);
+    CHECK(editors(ui::Visibility::Hidden) == count);
+
+    const Guid removed[] = {owner};
+    GraphCommandList list(scale.bench.env.allocator);
+    REQUIRE(list.RemoveNodes(SampleMain, removed));
+    REQUIRE(scale.Run(list));
+    REQUIRE(scale.bench.Paint());
+    REQUIRE(scale.bench.model->Undo().IsSuccess());
+    REQUIRE(scale.bench.Paint());
+    CHECK(editors(ui::Visibility::Hidden) == count);
+
+    view.zoomLevel = editor::GraphDefaultZoomLevel;
+    view.SetCenter({60000, 0}, CanvasViewport);
+    canvas.SetView(view);
+    REQUIRE(scale.bench.Paint());
+    REQUIRE(canvas.VisibleNodeCount() == 0);
+    CHECK(editors(ui::Visibility::Visible) == count);
+}
+
+// 연결선은 넣은 순서로 그린다. 가운데 선을 지워도 나머지 순서는 그대로고, 다시 넣은 선은 맨 뒤다.
+TEST(GraphView_ScaleWireOrder) {
+    ScaleBench scale(24, 81);
+    REQUIRE(scale.ok);
+    GraphCanvas& canvas = scale.Canvas();
+    GraphViewTransform view;
+    view.zoomLevel = 0;
+    view.SetCenter({0, 0}, CanvasViewport);
+    canvas.SetView(view);
+    REQUIRE(scale.bench.Paint());
+    Allocator& allocator = scale.bench.env.allocator;
+    Array<GraphEdge> before(allocator);
+    REQUIRE(canvas.CollectVisibleWires(before));
+    REQUIRE(before.Size() > 4);
+
+    constexpr usize Taken = 2;
+    GraphCommandList list(allocator);
+    REQUIRE(list.Disconnect(SampleMain, before[Taken]));
+    REQUIRE(scale.Run(list));
+    REQUIRE(scale.bench.Paint());
+    Array<GraphEdge> without(allocator);
+    REQUIRE(canvas.CollectVisibleWires(without));
+    REQUIRE(without.Size() == before.Size() - 1);
+    for (usize index = 0; index < without.Size(); ++index) {
+        CHECK(editor::SameGraphEdgeEnds(without[index], before[index < Taken ? index : index + 1]));
+    }
+
+    REQUIRE(scale.bench.model->Undo().IsSuccess());
+    REQUIRE(scale.bench.Paint());
+    Array<GraphEdge> again(allocator);
+    REQUIRE(canvas.CollectVisibleWires(again));
+    REQUIRE(again.Size() == before.Size());
+    for (usize index = 0; index < without.Size(); ++index) {
+        CHECK(editor::SameGraphEdgeEnds(again[index], without[index]));
+    }
+
+    CHECK(editor::SameGraphEdgeEnds(again[again.Size() - 1], before[Taken]));
 }
 
 // 등록하는 상자는 어느 배율, 모양, 방향에서도 연결선을 감싼다.
@@ -556,7 +690,7 @@ TEST(GraphView_ScaleConnectDimsEntering) {
     ScaleBench scale(8, 61);
     REQUIRE(scale.ok);
     GraphCanvas& canvas = scale.Canvas();
-    const TestEnv& env = scale.bench.env;
+    TestEnv& env = scale.bench.env;
     constexpr Vec2 Far{6000, 0};
     REQUIRE(scale.MoveNode(0, {4000, 4000}));
     REQUIRE(scale.MoveNode(2, Vec2{4000, 4000} + Far));
@@ -579,9 +713,98 @@ TEST(GraphView_ScaleConnectDimsEntering) {
     canvas.SetView(view);
     REQUIRE(scale.bench.Paint());
     CHECK(canvas.IsPinDimmed(other));
+
+    // 끄는 동안 다시 채운 노드도 흐린 채다.
+    GraphCommandList list(env.allocator);
+    NodeLayout noted = MakeLayout(env, ScaleNode(2), 4000 + Far.x, 4000);
+    noted.bubbleVisible = true;
+    REQUIRE(noted.bubble.TryAssign("Changed"));
+    REQUIRE(list.SetLayout(SampleMain, ScaleNode(2), noted));
+    REQUIRE(scale.Run(list));
+    REQUIRE(scale.bench.Paint());
+    CHECK(canvas.IsPinDimmed(other));
     REQUIRE(scale.bench.Pointer(PointerEventType::Up, {780, 590}, input::MouseButton::Left));
     REQUIRE(scale.bench.Paint());
     CHECK(!canvas.IsPinDimmed(other));
+
+    // Esc로 그만두어도 들어온 노드를 되돌린다.
+    view.viewOffset -= Far;
+    canvas.SetView(view);
+    REQUIRE(scale.bench.Paint());
+    REQUIRE(scale.bench.Pointer(PointerEventType::Down, press, input::MouseButton::Left));
+    view.viewOffset += Far;
+    canvas.SetView(view);
+    REQUIRE(scale.bench.Paint());
+    REQUIRE(canvas.IsPinDimmed(other));
+    ui::KeyChord escape;
+    escape.key = input::Key::Escape;
+    CHECK(canvas.SendKey(0, input::InputEvent::KeyDown(input::Key::Escape), escape).IsHandled());
+    CHECK(!canvas.ConnectDragOpen());
+    CHECK(!canvas.IsPinDimmed(other));
+    REQUIRE(scale.bench.Pointer(PointerEventType::Up, press, input::MouseButton::Left));
+
+    // 흐린 노드를 끄는 동안 지워도 끝낼 수 있고, 되살린 노드는 흐리지 않다.
+    view.viewOffset -= Far;
+    canvas.SetView(view);
+    REQUIRE(scale.bench.Paint());
+    REQUIRE(scale.bench.Pointer(PointerEventType::Down, press, input::MouseButton::Left));
+    view.viewOffset += Far;
+    canvas.SetView(view);
+    REQUIRE(scale.bench.Paint());
+    REQUIRE(canvas.IsPinDimmed(other));
+    const Guid removed[] = {ScaleNode(2)};
+    GraphCommandList removal(env.allocator);
+    REQUIRE(removal.RemoveNodes(SampleMain, removed));
+    REQUIRE(scale.Run(removal));
+    REQUIRE(scale.bench.Paint());
+    REQUIRE(scale.bench.Pointer(PointerEventType::Up, {780, 590}, input::MouseButton::Left));
+    REQUIRE(scale.bench.model->Undo().IsSuccess());
+    REQUIRE(scale.bench.Paint());
+    REQUIRE(canvas.FindNodeElement(ScaleNode(2)) != nullptr);
+    CHECK(!canvas.IsPinDimmed(other));
+}
+
+// 재경유에서 끌다 시작 핀이 바뀌면, 화면 밖에 있던 흐린 노드도 돌아올 때 다시 정한다.
+TEST(GraphView_ScaleConnectDimsRestart) {
+    ScaleBench scale(4, 62);
+    REQUIRE(scale.ok);
+    GraphCanvas& canvas = scale.Canvas();
+    const TestEnv& env = scale.bench.env;
+    REQUIRE(scale.MoveNode(1, {4000, 4000}));
+    REQUIRE(scale.MoveNode(2, {4200, 4000}));
+    GraphViewTransform view;
+    view.viewOffset = {3700, 3700};
+    canvas.SetView(view);
+    REQUIRE(scale.bench.Paint());
+    const Optional<Vec2> dot =
+        canvas.PinEndpoint(GraphPinRef{ScaleNode(1), env.pinOut, PinDirection::Output});
+    REQUIRE(dot);
+    const GraphPinRef input{ScaleNode(2), env.pinA, PinDirection::Input};
+    const GraphPinRef output{ScaleNode(2), env.pinResult, PinDirection::Output};
+    REQUIRE(scale.bench.Pointer(PointerEventType::Down, *dot, input::MouseButton::Left));
+    REQUIRE(scale.bench.Pointer(PointerEventType::Move, *dot + Vec2{-40, 90},
+                                input::MouseButton::Left));
+    REQUIRE(scale.bench.Paint());
+    REQUIRE(canvas.ConnectStartPins().Size() == 1);
+    REQUIRE(canvas.ConnectStartPins()[0].direction == PinDirection::Input);
+    CHECK(canvas.IsPinDimmed(input));
+
+    // 위아래로만 옮겨 커서는 점의 왼쪽 그대로다.
+    view.viewOffset.y += 6000;
+    canvas.SetView(view);
+    REQUIRE(scale.bench.Paint());
+    REQUIRE(canvas.VisibleNodeCount() == 0);
+    REQUIRE(
+        scale.bench.Pointer(PointerEventType::Move, *dot + Vec2{40, 90}, input::MouseButton::Left));
+    REQUIRE(scale.bench.Paint());
+    REQUIRE(canvas.ConnectStartPins()[0].direction == PinDirection::Output);
+
+    view.viewOffset.y -= 6000;
+    canvas.SetView(view);
+    REQUIRE(scale.bench.Paint());
+    CHECK(!canvas.IsPinDimmed(input));
+    CHECK(canvas.IsPinDimmed(output));
+    REQUIRE(scale.bench.Pointer(PointerEventType::Up, {780, 590}, input::MouseButton::Left));
 }
 
 } // namespace graph_canvas_scale_tests_file

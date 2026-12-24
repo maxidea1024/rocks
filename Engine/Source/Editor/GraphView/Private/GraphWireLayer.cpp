@@ -161,9 +161,13 @@ void GraphWireLayer::DropBounds(GraphWireEntry& wire) noexcept {
 }
 
 Result<void> GraphWireLayer::UpdateBounds(uint32 key, GraphWireEntry& wire) noexcept {
-    const Box2<double> bounds = GraphItemBounds(ComputeWireGraphBounds(
-        wire.graphStart, wire.graphEnd, wire.startDirection, wire.endDirection));
-    if (!bounds.IsValid()) {
+    // 유한하지 않은 끝은 상자로 알 수 없다(최소·최대가 다른 끝의 값을 남긴다).
+    const bool finite = wire.graphStart.IsFinite() && wire.graphEnd.IsFinite();
+    const Box2<double> bounds =
+        finite ? GraphItemBounds(ComputeWireGraphBounds(wire.graphStart, wire.graphEnd,
+                                                        wire.startDirection, wire.endDirection))
+               : Box2<double>();
+    if (!finite || !bounds.IsValid()) {
         // 자리가 유한하지 않은 노드에 닿은 선이다. 노드 층이 노드마다 알린다.
         DropBounds(wire);
         return Result<void>::Success();

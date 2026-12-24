@@ -303,6 +303,16 @@ const GraphNodeElement* GraphCanvas::PaintedNodeAt(usize index) const noexcept {
     return nodeLayer_.Get() != nullptr ? nodeLayer_->NodeInPaintOrder(index) : nullptr;
 }
 
+usize GraphCanvas::VisibleNodeCount() const noexcept {
+    return nodeLayer_.Get() != nullptr ? nodeLayer_->VisibleNodes().Size() : 0;
+}
+
+const GraphNodeElement* GraphCanvas::VisibleNodeAt(usize index) const noexcept {
+    return index < VisibleNodeCount()
+               ? static_cast<const GraphNodeElement*>(nodeLayer_->VisibleNodes()[index].Get())
+               : nullptr;
+}
+
 Result<void> GraphCanvas::CollectNodePlaces(const GraphViewRead& read,
                                             const OrderedSet<Guid>& nodes,
                                             Array<DragNode>& out) noexcept {

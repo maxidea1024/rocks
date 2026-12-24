@@ -85,6 +85,7 @@ Result<void> GraphNodeLayer::InsertNode(Guid id, const SharedPtr<GraphNodeElemen
     }
 
     node->SetDetail(view_.Detail());
+    node->SetEditorsShown(EditorsShown());
     node->SetBoundsSink(this, key);
     NoteNodeBounds(key);
     InvalidateArrangement();
@@ -299,12 +300,24 @@ Result<void> GraphNodeLayer::CollectNodes(const Box2<float>& area,
     return Result<void>::Success();
 }
 
+bool GraphNodeLayer::EditorsShown() const noexcept {
+    return view_.Detail() >= GraphDetail::Medium;
+}
+
 void GraphNodeLayer::SetView(const GraphViewTransform& view) noexcept {
     if (view == view_) {
         return;
     }
 
+    const bool before = EditorsShown();
     view_ = view;
+    // 숨기기 전 확정은 캔버스가 보기를 바꿀 때(배치 전) 한다. 여기는 배치 안에서도 불린다.
+    if (const bool shown = EditorsShown(); shown != before) {
+        for (NodeSlot& slot : slots_) {
+            slot.node->SetEditorsShown(shown);
+        }
+    }
+
     InvalidateArrangement();
     InvalidatePaint();
 }
@@ -355,20 +368,6 @@ Result<void> GraphNodeLayer::CollectShown(Vec2 panelSize) noexcept {
     return Result<void>::Success();
 }
 
-void GraphNodeLayer::MatchDetail(GraphNodeElement& node) noexcept {
-    if (node.Detail() == view_.Detail()) {
-        return;
-    }
-
-    node.SetDetail(view_.Detail());
-    // 레이블을 숨기고 보이는 것은 크기를 바꾸지 않는다(GD-V6). 측정 표지만 지금 정리한다.
-    const float scale = MeasuredLayoutScale();
-    if (auto measured = node.Prepass(scale > 0.0f ? scale : 1.0f); !measured) {
-        Log::Warning(LogGraphView, "A graph node layer could not measure a node ({Error})",
-                     ErrorCodeName(measured.Error()));
-    }
-}
-
 Result<void> GraphNodeLayer::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
     if (auto repaired = RepairBounds(); !repaired) {
@@ -383,7 +382,8 @@ Result<void> GraphNodeLayer::Arrange(const ui::Geometry& geometry) noexcept {
     nextVisible_.Clear();
     for (const ShownNode& shown : shown_) {
         const SharedPtr<GraphNodeElement> node = slots_.ElementAt(shown.key).node;
-        MatchDetail(*node);
+        // 레이블을 숨기고 보이는 것은 크기를 바꾸지 않는다(GD-V6).
+        node->SetDetail(view_.Detail());
         const Vec2 panel = view_.GraphToPanel(node->GraphPosition());
         if (auto arranged = node->Arrange(geometry.MakeChild(
                 node->GetDesiredSize(), ui::AffineTransform2D{zoom, 0, 0, zoom, panel.x, panel.y},

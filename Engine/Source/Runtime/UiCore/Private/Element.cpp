@@ -1299,7 +1299,14 @@ void Element::ApplyVisibility(Visibility visibility) noexcept {
         (void)parent_->MarkLayoutDirty();
     }
 
-    InvalidateLayout();
+    if (collapsedChanged) {
+        InvalidateLayout();
+    } else {
+        // 숨긴 요소도 보일 때와 같이 잰다. 다시 재지 않고 배치와 그리기만 다시 한다.
+        (void)MarkPaintPlanDirty();
+        InvalidateArrangement();
+    }
+
     NoteInputPathChanged();
 }
 

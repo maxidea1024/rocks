@@ -46,7 +46,8 @@ public:
 
     GraphNodeElement* NodeAt(usize index) const noexcept;
 
-    // 보기를 바꾼다. 상세 등급은 배치가 화면에 걸친 노드에만 준다(GD-V135).
+    // 보기를 바꾼다. 상세 등급은 배치가 화면에 걸친 노드에만 준다. 값 편집기는 초점을 받을 수 있어
+    // 모든 노드에서 보이거나 숨긴다(GD-V135).
     void SetView(const GraphViewTransform& view) noexcept;
     void SetNodeStyle(const GraphNodeStyle& style) noexcept;
 
@@ -133,11 +134,11 @@ private:
     Result<void> RepairBounds() noexcept;
     // 화면에 걸친 노드를 그리기 순서로 shown_에 담는다. 오류: 할당 실패.
     Result<void> CollectShown(Vec2 panelSize) noexcept;
-    // 화면에 놓을 노드의 상세 등급을 보기에 맞춘다.
-    void MatchDetail(GraphNodeElement& node) noexcept;
     // id가 들어갈(또는 있는) 자식 자리다.
     usize OrderOf(Guid id) const noexcept;
     void DropVisible(const ui::Element& node) noexcept;
+    // 지금 배율이 값 편집기를 보이는지다.
+    bool EditorsShown() const noexcept;
 
     SlotArray<NodeSlot> slots_;
     // 자식과 같은 순서다(넣을 자리를 이진 탐색으로 찾는다).

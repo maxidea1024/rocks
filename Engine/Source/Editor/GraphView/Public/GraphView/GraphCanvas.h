@@ -835,6 +835,10 @@ public:
     // 그리기 순서 index번째 노드 Element다(선택되지 않은 노드 다음 선택 노드 — 적중은 역순, 범위
     // 밖이면 null).
     const GraphNodeElement* PaintedNodeAt(usize index) const noexcept;
+    // 마지막 배치에서 화면에 걸친 노드의 수와 그 index번째다(그리는 순서, 범위 밖이면 null —
+    // 시험·진단).
+    usize VisibleNodeCount() const noexcept;
+    const GraphNodeElement* VisibleNodeAt(usize index) const noexcept;
 
     // 연결선 표 줄 수다(진단 — 지금 그래프 간선 수).
     usize WireCount() const noexcept;

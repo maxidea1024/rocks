@@ -217,7 +217,9 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
     RemoveLabels();
     InvalidateLayout();
     // 편집기를 먼저 맞춘다(레이블 실패로 일찍 돌아가도 편집기 칸이 새 핀 줄과 맞게).
-    if (auto editors = ReconcileEditors(); !editors) {
+    auto editors = ReconcileEditors();
+    ApplyEditorsShown();
+    if (!editors) {
         ApplyDetail();
         return editors;
     }
@@ -337,6 +339,23 @@ void GraphNodeElement::SetDetail(GraphDetail detail) noexcept {
     detail_ = detail;
     ApplyDetail();
     InvalidatePaint();
+}
+
+void GraphNodeElement::SetEditorsShown(bool shown) noexcept {
+    if (shown == editorsShown_) {
+        return;
+    }
+
+    editorsShown_ = shown;
+    ApplyEditorsShown();
+}
+
+void GraphNodeElement::ApplyEditorsShown() noexcept {
+    for (const SharedPtr<GraphPinValueEditor>& editor : editors_) {
+        if (editor) {
+            editor->SetVisibility(editorsShown_ ? ui::Visibility::Visible : ui::Visibility::Hidden);
+        }
+    }
 }
 
 void GraphNodeElement::SetSelected(bool selected) noexcept {
@@ -471,15 +490,6 @@ void GraphNodeElement::ApplyDetail() noexcept {
     for (const SharedPtr<ui::TextLabel>& label : pinLabels_) {
         if (label) {
             label->SetVisibility(pinNames ? shown : hidden);
-        }
-    }
-
-    // 값 편집기는 Medium 이상이다(GD-V52 — 크기는 그대로). 숨기기 전 확정은 캔버스가 보기를 바꿀
-    // 때(배치 전) 한다 — 여기는 배치 안에서도 불린다.
-    const bool editors = detail_ >= GraphDetail::Medium;
-    for (const SharedPtr<GraphPinValueEditor>& editor : editors_) {
-        if (editor) {
-            editor->SetVisibility(editors ? ui::Visibility::Visible : hidden);
         }
     }
 

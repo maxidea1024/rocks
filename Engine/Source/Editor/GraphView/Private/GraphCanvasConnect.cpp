@@ -693,16 +693,26 @@ void GraphCanvas::ApplyVisibleConnectDims() noexcept {
         collected = connectDimmed_.TryReserve(connectDimmed_.Size() + pending.Size());
     }
 
+    // 배치마다 불리므로 경고는 끌기마다 한 번이다.
     if (!collected) {
-        Log::Warning(LogGraphView, "A graph canvas could not dim pins ({Error})",
-                     ErrorCodeName(collected.Error()));
+        if (!connectCheckWarned_) {
+            connectCheckWarned_ = true;
+            Log::Warning(LogGraphView, "A graph canvas could not dim pins ({Error})",
+                         ErrorCodeName(collected.Error()));
+        }
+
         return;
     }
 
     auto read = model_->Read();
     if (!read) {
-        Log::Warning(LogGraphView, "A graph canvas could not read its model to dim pins ({Error})",
-                     ErrorCodeName(read.Error()));
+        if (!connectCheckWarned_) {
+            connectCheckWarned_ = true;
+            Log::Warning(LogGraphView,
+                         "A graph canvas could not read its model to dim pins ({Error})",
+                         ErrorCodeName(read.Error()));
+        }
+
         return;
     }
 
