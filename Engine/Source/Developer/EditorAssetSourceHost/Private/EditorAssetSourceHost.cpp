@@ -425,14 +425,14 @@ Result<void> HostRegisterProcessors(EditorAssetSourceHost::Impl& impl) noexcept 
         return Result<void>::Success();
     }
 
-    auto made = UniquePtr<ProductCookProcessors>::TryMake(impl.allocator, impl.allocator);
+    auto made =
+        UniquePtr<ProductCookProcessors>::TryMake(impl.allocator, impl.allocator, impl.desc.layout);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
 
     impl.product = Move(made.Value());
     impl.product->settings = impl.desc.settings;
-    impl.product->layout = impl.desc.layout;
     if (auto registered = RegisterProductCookProcessors(impl.product.Get(), impl.processors);
         !registered) {
         return registered;

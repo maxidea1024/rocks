@@ -1,6 +1,8 @@
 #include "../../../Runtime/Abilities/Tests/AbilityEffectTestSupport.h"
 
+#include <Abilities/AbilitiesModule.h>
 #include <Abilities/AbilityEffectIssue.h>
+#include <Abilities/AttributeKey.h>
 #include <AbilitiesCook/AbilityEffectCook.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/ProjectLayout.h>
@@ -26,7 +28,7 @@ constexpr StringView EffectAssetPath = "/Game/Fire/Burn";
 struct EffectCookRig {
     explicit EffectCookRig(EffectScene& target) noexcept
         : scene(target), bulk(target.env.allocator), profile(target.env.allocator),
-          entry(target.env.allocator), sink(target.env.allocator) {
+          entry(target.env.allocator), sink(target.env.allocator), processor(target.env.allocator) {
         entry.id = asset_test::FixedId(EffectScene::FirstPackage + 1);
         ready = profile.id.TryAssign("Windows") && entry.path.TryAssign(EffectAssetPath);
         processor.SetTags(&target.dictionary);
@@ -133,6 +135,7 @@ TEST(AbilityEffectCook_LetsUnknownAttributeSetsThrough) {
         CHECK(rig.Cook());
         CHECK(rig.Wrote());
         CHECK(logs.Took(0));
+        CHECK(logs.TookInfo(1, EffectAssetPath));
     }
 
     scene.Edit(effect).durationPolicy = EffectDurationPolicy::Timed;
@@ -179,7 +182,7 @@ TEST(AbilityEffectCook_KeyFollowsTheTags) {
     const AssetIndexEntry entry(scene.env.allocator);
     const ProjectLayout layout(scene.env.allocator);
     const AssetIndex index(scene.env.allocator, layout);
-    AbilityEffectCookProcessor processor;
+    AbilityEffectCookProcessor processor(scene.env.allocator);
     const auto keyOf = [&](const tags::TagDictionary& dictionary) noexcept {
         NuggetKeyWriter writer;
         processor.SetTags(&dictionary);
@@ -199,12 +202,83 @@ TEST(AbilityEffectCook_KeyFollowsTheTags) {
     CHECK(wrote && !wrote.Value());
 }
 
+// 수치 하나의 이름만 다르게 할 수 있는 등록소와 처리기다.
+struct AttributeKeyRig {
+    AttributeKeyRig(StringView renamed, StringView name) noexcept
+        : types(allocator), modules(types, allocator), dictionary(allocator), fields(allocator),
+          processor(allocator), table(allocator, types, fallback) {
+        TypeSchema schema = GeneratedType<ability_test::TestVitalsSet>::Schema();
+        ready = RegisterAbilitiesTypes(modules) && fields.TryAppend(schema.fields);
+        if (!ready) {
+            return;
+        }
+
+        for (FieldSchema& field : fields) {
+            if (AttributeKey::NameOf(field) == renamed) {
+                field.toolName = Span<const char>(name.Data(), name.ByteCount());
+            }
+        }
+
+        schema.fields = fields.View();
+        auto registered = types.Register(schema, GeneratedType<ability_test::TestVitalsSet>::Ops());
+        ready = static_cast<bool>(registered);
+        if (registered) {
+            token = registered.Value();
+        }
+
+        processor.SetTags(&dictionary);
+        ready = ready && RegisterAbilityEffectCookProcessor(&processor, table);
+    }
+
+    ~AttributeKeyRig() noexcept {
+        if (token.registry != 0) {
+            CHECK(types.Unregister(token));
+        }
+
+        CHECK(modules.Unregister().IsOk());
+        CHECK(types.Shutdown());
+    }
+
+    ContentHash Key() noexcept {
+        const AssetIndexEntry entry(allocator);
+        const ProjectLayout layout(allocator);
+        const AssetIndex index(allocator, layout);
+        NuggetKeyWriter writer;
+        auto wrote = processor.WriteDerivedKey(writer, entry, index);
+        CHECK(wrote && wrote.Value());
+        auto key = writer.Finish();
+        CHECK(key);
+        return key ? key.Value() : ContentHash{};
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    tags::TagDictionary dictionary;
+    Array<FieldSchema> fields;
+    TypeRegistrationToken token{};
+    DefaultCookProcessor fallback;
+    AbilityEffectCookProcessor processor;
+    CookProcessorTable table;
+    bool ready = false;
+};
+
+// 수치의 이름을 바꾸면 타입의 버전이 그대로여도 효과를 다시 검사한다.
+TEST(AbilityEffectCook_KeyFollowsTheAttributes) {
+    AttributeKeyRig first("health", "health");
+    AttributeKeyRig same("health", "health");
+    AttributeKeyRig renamed("health", "vitality");
+    REQUIRE(first.ready && same.ready && renamed.ready);
+    CHECK(first.Key() == same.Key());
+    CHECK(first.Key() != renamed.Key());
+}
+
 TEST(AbilityEffectCook_Register) {
     EffectScene scene;
     DefaultCookProcessor fallback;
     CookProcessorTable table(scene.env.allocator, scene.env.types, fallback);
     CHECK(RegisterAbilityEffectCookProcessor(nullptr, table).Error() == ErrorCode::InvalidArgument);
-    AbilityEffectCookProcessor processor;
+    AbilityEffectCookProcessor processor(scene.env.allocator);
     REQUIRE(RegisterAbilityEffectCookProcessor(&processor, table));
     CHECK(RegisterAbilityEffectCookProcessor(&processor, table).Error() ==
           ErrorCode::AlreadyExists);

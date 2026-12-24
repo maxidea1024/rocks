@@ -40,8 +40,10 @@ public:
 
     uint32 errors = 0;
     uint32 warnings = 0;
+    uint32 infos = 0;
     // 마지막 Error나 Warning의 본문이다.
     char last[TextBytes] = {};
+    char lastInfo[TextBytes] = {};
 };
 
 struct AbilityLogs {
@@ -50,6 +52,9 @@ struct AbilityLogs {
     // 지난 확인 뒤 Error와 Warning이 정확히 이만큼이고, 있으면 마지막 것에 text가 들었는지다. 본
     // 것은 비운다.
     bool Took(uint32 errors, uint32 warnings = 0, StringView text = {}) noexcept;
+
+    // 지난 확인 뒤 Info가 정확히 count줄이고 마지막 것에 text가 들었는지다. Info만 비운다.
+    bool TookInfo(uint32 count, StringView text) noexcept;
 
     SystemAllocator allocator;
     AbilityLogSink sink;

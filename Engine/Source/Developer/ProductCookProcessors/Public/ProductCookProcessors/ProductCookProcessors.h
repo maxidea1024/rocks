@@ -34,9 +34,8 @@
 // 건다(원천 쿠킹에는 산출물 단계가 없고, 걸면 같은 프로세스의 다른 쿠킹이 Busy가 된다).
 //
 // 사용 예:
-//   ProductCookProcessors cook(allocator);
+//   ProductCookProcessors cook(allocator, &layout); // 태그 원본을 찾을 프로젝트 배치
 //   cook.settings = &settings.Context();      // 물리·navigation 설정을 읽을 문맥
-//   cook.layout = &layout;                    // 태그 원본을 찾을 프로젝트 배치
 //   DefaultCookProcessor fallback;
 //   CookProcessorTable table(allocator, types, fallback);
 //   if (auto registered = RegisterProductCookProcessors(&cook, table); !registered) { ... }
@@ -49,9 +48,11 @@ class ProjectLayout;
 // 제품 쿠킹 처리기다. 머티리얼 처리기는 등록 때 형식 정의 사실을 읽고 실행 안 셰이더 묶음 표를
 // 건다(MaterialSystem 12.8절 MS3d4).
 struct ProductCookProcessors {
-    explicit ProductCookProcessors(Allocator& allocator) noexcept
-        : soundGraph(allocator), level(allocator), prefab(allocator), tags(allocator),
-          material(allocator, {}, nullptr), formats(allocator), bundles(allocator) {
+    // project는 layout이다. 아직 모르면 null을 주고 등록하기 전에 넣는다.
+    ProductCookProcessors(Allocator& allocator, const ProjectLayout* project) noexcept
+        : layout(project), soundGraph(allocator), level(allocator), prefab(allocator),
+          tags(allocator), abilityEffect(allocator), material(allocator, {}, nullptr),
+          formats(allocator), bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook은 쿠킹 프로젝트 층을 넣은
@@ -60,7 +61,7 @@ struct ProductCookProcessors {
     // 쿠킹하는 프로젝트의 배치다(Docs/Design/Abilities 3.6절). 등록할 때 엔진·프로젝트·켜진
     // 플러그인의 `Config/Tags`를 읽어 tags를 만든다. 등록할 때만 읽는다. null이면 태그 사전이 없어
     // 능력 효과의 쿠킹만 실패한다.
-    const ProjectLayout* layout = nullptr;
+    const ProjectLayout* layout;
     TextureCookProcessor texture;
     StaticMeshCookProcessor staticMesh;
     SkeletalMeshCookProcessor skeletalMesh;

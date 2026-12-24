@@ -30,4 +30,8 @@ AttributeKey AttributeKey::Find(const TypeSchema& schema, StringView name) noexc
     return {};
 }
 
+StringView AttributeKey::NameOf(const FieldSchema& field) noexcept {
+    return detail::IsAttributeField(field) ? detail::AttributeFieldName(field) : StringView();
+}
+
 } // namespace rocks

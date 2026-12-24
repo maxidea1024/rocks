@@ -23,6 +23,10 @@ struct ROCKS_ABILITIES_API AttributeKey {
     // 비었다.
     static AttributeKey Find(const TypeSchema& schema, StringView name) noexcept;
 
+    // field가 수치면 에셋에 적는 이름이고, 아니면 비었다. schema의 수치를 모두 볼 때 쓴다. 스키마가
+    // 살아 있는 동안 유효하다.
+    static StringView NameOf(const FieldSchema& field) noexcept;
+
     // 묶음 클래스 Set의 수치다. Set의 생성 헤더가 보여야 한다. 없는 이름이면 비었다.
     template <class Set>
     static AttributeKey Of(StringView name) noexcept {

@@ -22,7 +22,9 @@ struct EditSession;
 
 // 명령 동안 산다. 전역 원천 연결은 처음 등록이 만들고 묶음이 파괴될 때 뗀다.
 struct CommandletCookProcessors {
-    explicit CommandletCookProcessors(Allocator& allocator) noexcept : processors(allocator) {
+    // 배치는 세션을 연 뒤 PrepareCommandletCookProcessors가 넣는다.
+    explicit CommandletCookProcessors(Allocator& allocator) noexcept
+        : processors(allocator, nullptr) {
     }
 
     ProductCookProcessors processors;

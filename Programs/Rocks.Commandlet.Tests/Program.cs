@@ -2076,6 +2076,35 @@ try
         wired.StdErr.Contains("InvalidSource: /Game/Rock: error", StringComparison.Ordinal) &&
         wired.StdErr.Contains("InvalidSource: /Game/Body: error", StringComparison.Ordinal) &&
         wired.StdErr.Contains("MissingDependency: /Game/Walk: error", StringComparison.Ordinal), wired);
+
+    // 능력 효과(Docs/Design/Abilities 3.6절): 처리기는 쿠킹하는 프로젝트의 태그 사전이 있어야 효과를 쿠킹한다. 태그 원본이 틀리면
+    // 효과만 실패하고, 적용할 수 없는 효과는 InvalidAbilityEffect다.
+    string effects = Path.Combine(cookDirectory, "Effects");
+    string tagFolder = Path.Combine(effects, "Config", "Tags");
+    string tagFile = Path.Combine(tagFolder, "Tags.json5");
+    Directory.CreateDirectory(tagFolder);
+    File.WriteAllText(Path.Combine(effects, "Effects.rocksproject"), MinimalProjectDescriptor);
+    File.WriteAllText(Path.Combine(effects, "Config", "CookSettings.json5"), "{\"alwaysCook\": [\"/Game/\"]}\n");
+    File.WriteAllText(tagFile, "{ tags: [");
+    string effectsOption = $"--project={effects}";
+    ProcessResult burn = await RunCook("asset-new", "AbilityEffect", "/Game/Burn", "durationPolicy=Infinite", effectsOption);
+    ProcessResult plain = await RunCook("asset-new", "Skeleton", "/Game/Plain", effectsOption);
+    ReportCook("asset-new ability effect", burn.ExitCode == 0 && plain.ExitCode == 0, burn.ExitCode != 0 ? burn : plain);
+    ProcessResult brokenTags = await RunCook("asset-cook", "--profile=Windows", effectsOption);
+    ReportCook("asset-cook ability effect without tags", brokenTags.ExitCode == 1 &&
+        brokenTags.StdErr.Contains("/Game/Burn: error", StringComparison.Ordinal) &&
+        !brokenTags.StdErr.Contains("/Game/Plain: error", StringComparison.Ordinal), brokenTags);
+    File.WriteAllText(tagFile, "{ tags: [ { name: \"State.Burning\" } ] }\n");
+    ProcessResult taggedCook = await RunCook("asset-cook", "--profile=Windows", effectsOption);
+    ReportCook("asset-cook ability effect", taggedCook.ExitCode == 0 && taggedCook.StdErr.Length == 0, taggedCook);
+
+    // 기간이 없는 시간 효과다.
+    ProcessResult endless = await RunCook("asset-new", "AbilityEffect", "/Game/Endless", "durationPolicy=Timed", effectsOption);
+    ReportCook("asset-new ability effect without a duration", endless.ExitCode == 0, endless);
+    ProcessResult refused = await RunCook("asset-cook", "--profile=Windows", effectsOption);
+    ReportCook("asset-cook invalid ability effect", refused.ExitCode == 1 &&
+        refused.StdErr.Contains("InvalidAbilityEffect: /Game/Endless: error", StringComparison.Ordinal) &&
+        !refused.StdErr.Contains("/Game/Burn: error", StringComparison.Ordinal), refused);
 }
 finally
 {
