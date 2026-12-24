@@ -1624,11 +1624,20 @@ TEST(UnrealExchange_MaterialGraphOutputsMatchPreset) {
              {StringView(R"("MSM_DefaultLit")"), StringView(R"("MSM_TwoSidedFoliage")"),
               StringView(R"("MSM_ClearCoat")"), StringView(R"("MSM_Unlit")")}) {
             const JsonEdit edits[] = {{"settings.ShadingModel", model},
-                                      {"data.outputs.7.from", FromConstant3}};
+                                      {"data.outputs.7.from", FromConstant3},
+                                      {"data.outputs.0.from", "null"},
+                                      {"data.outputs.0.mask", "null"},
+                                      {"data.outputs.3.from", "null"}};
+            constexpr usize SharedEditCount = 2;
+            const Span<const JsonEdit> all(edits, sizeof(edits) / sizeof(edits[0]));
+            const Span<const JsonEdit> shared(edits, SharedEditCount);
+            // Unlit의 BaseColor·Roughness 핀은 비활성이라 이어도 기본값이다(UE Material.cpp:
+            // 7992–7999). 옛 모양은 연결을 썼으므로 golden이 이은 두 칸을 끊은 것과 견준다.
+            const bool unlit = model == StringView(R"("MSM_Unlit")");
             Attempt pins(allocator);
             Attempt preset(allocator);
-            Run(env, allocator, golden, edits, pins);
-            Run(env, allocator, golden, edits, preset);
+            Run(env, allocator, golden, shared, pins);
+            Run(env, allocator, golden, unlit ? all : shared, preset);
             REQUIRE(pins.error == ErrorCode::None && preset.error == ErrorCode::None);
             REQUIRE(MakePresetShape(env, allocator, preset));
             material::MaterialTranslation fromPins(allocator);
