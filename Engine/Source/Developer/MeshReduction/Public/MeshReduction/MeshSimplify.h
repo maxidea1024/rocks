@@ -1,0 +1,84 @@
+#pragma once
+
+#include <Base/NumericLimits.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Result.h>
+
+// 삼각형 수를 줄이는 축소기다(Docs/Design/Polyte 2.2절).
+namespace rocks {
+
+// 정점 하나의 최대 속성 수다(라이브러리 상한).
+inline constexpr uint32 MeshSimplifyMaxAttributes = 32;
+
+// 정점마다의 표시(bit)다.
+// 움직이지도 없애지도 않는다. 위치와 속성이 bit까지 그대로 남는다.
+inline constexpr uint8 MeshSimplifyVertexLocked = 1u << 0;
+// CrossSeams에서도 이 정점의 속성 경계를 넘지 않는다(머티리얼 경계).
+inline constexpr uint8 MeshSimplifyVertexKeepSeam = 1u << 1;
+
+// 얼마나 자유롭게 줄이는가다. 뒤로 갈수록 더 줄지만 모양이 나빠진다.
+enum class MeshSimplifyMode : uint8 {
+    // 위상과 속성 경계(같은 위치에 정점이 여럿인 곳)를 지킨다.
+    KeepSeams,
+    // 속성 경계를 넘어 줄인다. KeepSeam 정점의 경계만 지킨다.
+    CrossSeams,
+    // 위상을 보지 않는다. 떨어진 조각이 붙을 수 있다. 위치와 속성은 새 값을 만들지 않고 원래 정점만
+    // 고른다.
+    IgnoreTopology
+};
+
+// SimplifyMesh의 입력이다. 배열은 제자리에서 바뀐다.
+struct MeshSimplifyInput {
+    // 정점 위치(cm)다. 축소는 남은 정점을 가장 알맞은 자리로 옮긴다.
+    Span<Vec3> positions;
+    // 정점마다 attributeWeights.Size()개의 값이다(정점 0의 모든 값, 정점 1의 모든 값, …). 남은
+    // 정점의 값도 새로 구한다. 가중치가 0인 값은 바뀌지 않는다. 단위 벡터는 길이가 달라질 수 있으니
+    // 호출자가 다시 정규화한다.
+    Span<float> attributes;
+    // 속성 값이 1만큼 틀린 것을 위치가 몇 cm 틀린 것과 같게 볼지다. 음수일 수 없다.
+    Span<const float> attributeWeights;
+    // 정점마다의 표시다. 비어 있으면 모두 0이다. 위치가 같은 정점은 하나만 잠가도 함께 잠긴다.
+    Span<const uint8> vertexFlags;
+    // 삼각형 목록이다. 앞에서부터 줄인 결과를 쓴다. 정점은 지우지 않으므로 쓰이지 않는 정점이
+    // 남는다(BuildVertexFetchOrder로 당긴다).
+    Span<uint32> indices;
+    // 이 수까지 줄인다. 위상이나 maxError 때문에 더 많이 남을 수 있다.
+    uint32 targetTriangles = 0;
+    // 이 오차(cm)를 넘으면 멈춘다.
+    float maxError = NumericLimits<float>::Max();
+    MeshSimplifyMode mode = MeshSimplifyMode::KeepSeams;
+    // 열린 경계(삼각형 하나만 쓰는 모서리)의 정점을 모두 잠근다.
+    bool lockBorders = false;
+};
+
+struct MeshSimplifyResult {
+    // indices 앞부분에 남은 삼각형 수다. 0일 수 있다(모두 한 점으로 줄어든 메시).
+    uint32 triangleCount = 0;
+    // 축소가 만든 가장 큰 오차(cm)다. 속성 오차도 가중치만큼 든다. 평면만 줄여도 0은 아니다:
+    // 삼각형 모양을 고르게 하려고 옮긴 거리의 0.0003배쯤이 든다.
+    float error = 0.0f;
+};
+
+// 메시의 삼각형 수를 targetTriangles까지 줄인다. 같은 입력이면 결과가 bit까지 같다.
+//
+// 스레드: 여러 스레드가 서로 다른 입력으로 함께 불러도 된다.
+// 오류: 배열 크기가 맞지 않음, 유한하지 않은 위치·속성, 정점 수를 넘는 index, 음수이거나 유한하지
+// 않은 가중치, 속성 수가 MeshSimplifyMaxAttributes보다 많음, maxError가 음수나 NaN이면
+// InvalidArgument다. 이때 입력은 바뀌지 않는다. 라이브러리의 임시 메모리가 모자라면 Fatal이다.
+//
+// 사용 예:
+//   const float weights[] = {16.0f, 16.0f, 16.0f};   // 법선
+//   MeshSimplifyInput input;
+//   input.positions = positions.View();
+//   input.attributes = normals.View();
+//   input.attributeWeights = weights;
+//   input.indices = indices.View();
+//   input.targetTriangles = triangles / 2;
+//   auto reduced = SimplifyMesh(input);
+//   if (!reduced) { return reduced.Error(); }
+//   indices.TryResize(reduced.Value().triangleCount * 3);
+ROCKS_MESHREDUCTION_API Result<MeshSimplifyResult>
+SimplifyMesh(const MeshSimplifyInput& input) noexcept;
+
+} // namespace rocks

@@ -1,0 +1,339 @@
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <MeshReduction/MeshSimplify.h>
+#include <Platform/Memory.h>
+#include <TestSupport/Test.h>
+
+#include "MeshReductionTestMeshes.h"
+
+// 축소기 시험이다(Docs/Design/Polyte 7.2절).
+using namespace rocks;
+using mesh_reduction_tests::AppendGrid;
+using mesh_reduction_tests::AppendSphere;
+using mesh_reduction_tests::FlatHeight;
+using mesh_reduction_tests::TestMesh;
+
+namespace mesh_simplify_tests_file {
+namespace {
+
+MeshSimplifyInput InputOf(TestMesh& mesh, uint32 targetTriangles) noexcept {
+    MeshSimplifyInput input;
+    input.positions = Span<Vec3>(mesh.positions.Data(), mesh.positions.Size());
+    input.indices = Span<uint32>(mesh.indices.Data(), mesh.indices.Size());
+    input.targetTriangles = targetTriangles;
+    return input;
+}
+
+bool SameBits(const Vec3& left, const Vec3& right) noexcept {
+    return platform::MemoryCompare(&left, &right, sizeof(Vec3)) == 0;
+}
+
+} // namespace
+
+TEST(MeshSimplify_PlaneBecomesTwoTriangles) {
+    SystemAllocator allocator;
+    TestMesh mesh(allocator);
+    REQUIRE(AppendGrid(16, Vec3(), FlatHeight, mesh));
+    auto reduced = SimplifyMesh(InputOf(mesh, 2));
+    REQUIRE(reduced);
+    CHECK(reduced.Value().triangleCount == 2);
+    // 라이브러리는 평면에서도 옮긴 거리의 0.0003배쯤을 오차로 센다.
+    CHECK(reduced.Value().error < 0.01f);
+    // 남은 정점은 네 귀퉁이다.
+    for (uint32 corner = 0; corner < reduced.Value().triangleCount * 3; ++corner) {
+        const Vec3& position = mesh.positions[mesh.indices[corner]];
+        CHECK(math::Min(math::Abs(position.x), math::Abs(position.x - 16.0f)) < 1.0e-3f);
+        CHECK(math::Min(math::Abs(position.y), math::Abs(position.y - 16.0f)) < 1.0e-3f);
+        CHECK(math::Abs(position.z) < 1.0e-3f);
+    }
+}
+
+TEST(MeshSimplify_ErrorGrowsAsTrianglesShrink) {
+    SystemAllocator allocator;
+    float previous = 0.0f;
+    const uint32 targets[] = {1000, 500, 250, 125, 60};
+    for (const uint32 target : targets) {
+        TestMesh mesh(allocator);
+        REQUIRE(AppendSphere(32, 32, 100.0f, mesh));
+        auto reduced = SimplifyMesh(InputOf(mesh, target));
+        REQUIRE(reduced);
+        const MeshSimplifyResult& result = reduced.Value();
+        CHECK(result.triangleCount <= target);
+        CHECK(result.triangleCount > target / 2);
+        CHECK(result.error >= previous);
+        previous = result.error;
+        // 구에서 벗어난 거리는 반지름의 절반보다 훨씬 작다.
+        for (uint32 corner = 0; corner < result.triangleCount * 3; ++corner) {
+            const float length = mesh.positions[mesh.indices[corner]].Length();
+            CHECK(math::Abs(length - 100.0f) < 20.0f);
+        }
+    }
+
+    CHECK(previous > 0.0f);
+}
+
+TEST(MeshSimplify_StopsAtTheErrorLimit) {
+    SystemAllocator allocator;
+    TestMesh mesh(allocator);
+    REQUIRE(AppendSphere(32, 32, 100.0f, mesh));
+    MeshSimplifyInput input = InputOf(mesh, 4);
+    input.maxError = 0.5f;
+    auto reduced = SimplifyMesh(input);
+    REQUIRE(reduced);
+    CHECK(reduced.Value().error <= 0.5f);
+    CHECK(reduced.Value().triangleCount > 60);
+    CHECK(reduced.Value().triangleCount < 1984);
+}
+
+TEST(MeshSimplify_LockedVerticesKeepTheirBits) {
+    SystemAllocator allocator;
+    const MeshSimplifyMode modes[] = {MeshSimplifyMode::KeepSeams, MeshSimplifyMode::CrossSeams,
+                                      MeshSimplifyMode::IgnoreTopology};
+    for (const MeshSimplifyMode mode : modes) {
+        TestMesh mesh(allocator);
+        const auto bumpy = [](uint32 x, uint32 y) noexcept {
+            return static_cast<float>((x * 7 + y * 5) % 3) * 0.2f;
+        };
+        REQUIRE(AppendGrid(24, Vec3(), bumpy, mesh));
+        const usize vertexCount = mesh.positions.Size();
+        Array<Vec3> original(allocator);
+        Array<uint8> flags(allocator);
+        Array<float> attributes(allocator);
+        REQUIRE(original.TryAppend(mesh.positions.View()));
+        REQUIRE(flags.TryResize(vertexCount));
+        REQUIRE(attributes.TryResize(vertexCount));
+        for (usize vertex = 0; vertex < vertexCount; ++vertex) {
+            const bool border =
+                vertex % 25 == 0 || vertex % 25 == 24 || vertex < 25 || vertex >= vertexCount - 25;
+            flags[vertex] = border ? MeshSimplifyVertexLocked : uint8{0};
+            attributes[vertex] = static_cast<float>(vertex % 11);
+        }
+
+        const float weights[] = {0.01f};
+        MeshSimplifyInput input = InputOf(mesh, 200);
+        input.mode = mode;
+        input.vertexFlags = flags.View();
+        input.attributes = Span<float>(attributes.Data(), attributes.Size());
+        input.attributeWeights = weights;
+        auto reduced = SimplifyMesh(input);
+        REQUIRE(reduced);
+        CHECK(reduced.Value().triangleCount < 1152);
+        Array<uint8> used(allocator);
+        REQUIRE(used.TryResize(vertexCount));
+        for (uint32 corner = 0; corner < reduced.Value().triangleCount * 3; ++corner) {
+            used[mesh.indices[corner]] = 1;
+        }
+
+        for (usize vertex = 0; vertex < vertexCount; ++vertex) {
+            if (flags[vertex] != 0) {
+                CHECK(used[vertex] == 1);
+                CHECK(SameBits(mesh.positions[vertex], original[vertex]));
+                CHECK(attributes[vertex] == static_cast<float>(vertex % 11));
+            }
+        }
+    }
+}
+
+// 위치가 같은 정점 가운데 하나만 잠가도 그 자리의 정점이 모두 남는다.
+TEST(MeshSimplify_LocksEveryVertexAtThePosition) {
+    SystemAllocator allocator;
+    TestMesh mesh(allocator);
+    REQUIRE(AppendGrid(8, Vec3(), FlatHeight, mesh));
+    REQUIRE(AppendGrid(8, Vec3(8.0f, 0.0f, 0.0f), FlatHeight, mesh));
+    Array<uint8> flags(allocator);
+    REQUIRE(flags.TryResize(mesh.positions.Size()));
+    // 앞 격자의 오른쪽 변 가운데 정점이다. 뒤 격자의 왼쪽 변에 같은 위치의 정점이 있다.
+    const uint32 left = 4 * 9 + 8;
+    const uint32 right = 81 + 4 * 9;
+    flags[left] = MeshSimplifyVertexLocked;
+    MeshSimplifyInput input = InputOf(mesh, 4);
+    input.vertexFlags = flags.View();
+    auto reduced = SimplifyMesh(input);
+    REQUIRE(reduced);
+    bool usedLeft = false;
+    bool usedRight = false;
+    for (uint32 corner = 0; corner < reduced.Value().triangleCount * 3; ++corner) {
+        usedLeft = usedLeft || mesh.indices[corner] == left;
+        usedRight = usedRight || mesh.indices[corner] == right;
+    }
+
+    CHECK(usedLeft);
+    CHECK(usedRight);
+    CHECK(SameBits(mesh.positions[left], Vec3(8.0f, 4.0f, 0.0f)));
+    CHECK(SameBits(mesh.positions[right], Vec3(8.0f, 4.0f, 0.0f)));
+}
+
+// 정점을 나눠 가진 두 면은 경계를 넘지 않고 줄고, 경계에 틈이 생기지 않는다.
+TEST(MeshSimplify_KeepsMaterialSeams) {
+    SystemAllocator allocator;
+    const MeshSimplifyMode modes[] = {MeshSimplifyMode::KeepSeams, MeshSimplifyMode::CrossSeams};
+    for (const MeshSimplifyMode mode : modes) {
+        TestMesh mesh(allocator);
+        REQUIRE(AppendGrid(16, Vec3(), FlatHeight, mesh));
+        const auto first = static_cast<uint32>(mesh.positions.Size());
+        REQUIRE(AppendGrid(16, Vec3(16.0f, 0.0f, 0.0f), FlatHeight, mesh));
+        Array<uint8> flags(allocator);
+        REQUIRE(flags.TryResize(mesh.positions.Size()));
+        for (uint8& value : flags) {
+            value = MeshSimplifyVertexKeepSeam;
+        }
+
+        MeshSimplifyInput input = InputOf(mesh, 4);
+        input.mode = mode;
+        input.vertexFlags = flags.View();
+        auto reduced = SimplifyMesh(input);
+        REQUIRE(reduced);
+        CHECK(reduced.Value().triangleCount == 4);
+        double area[2] = {};
+        for (uint32 triangle = 0; triangle < reduced.Value().triangleCount; ++triangle) {
+            const uint32* const corners = mesh.indices.Data() + triangle * 3;
+            const uint32 side = corners[0] >= first ? 1 : 0;
+            for (uint32 corner = 0; corner < 3; ++corner) {
+                const Vec3& position = mesh.positions[corners[corner]];
+                CHECK((corners[corner] >= first) == (side == 1));
+                CHECK(side == 1 ? position.x > 15.999f : position.x < 16.001f);
+            }
+
+            const Vec3 a = mesh.positions[corners[0]];
+            const Vec3 cross =
+                Cross(mesh.positions[corners[1]] - a, mesh.positions[corners[2]] - a);
+            area[side] += 0.5 * static_cast<double>(cross.Length());
+        }
+
+        CHECK(math::Abs(area[0] - 256.0) < 0.01);
+        CHECK(math::Abs(area[1] - 256.0) < 0.01);
+    }
+}
+
+// 가중치가 큰 속성은 모양이 평면이어도 삼각형을 남긴다. 가중치가 0이면 값도 결과도 바뀌지 않는다.
+TEST(MeshSimplify_AttributeWeightsAreCentimeters) {
+    SystemAllocator allocator;
+    uint32 counts[2] = {};
+    const float cases[] = {0.0f, 10.0f};
+    for (uint32 index = 0; index < 2; ++index) {
+        TestMesh mesh(allocator);
+        REQUIRE(AppendGrid(16, Vec3(), FlatHeight, mesh));
+        Array<float> attributes(allocator);
+        REQUIRE(attributes.TryResize(mesh.positions.Size()));
+        for (usize vertex = 0; vertex < attributes.Size(); ++vertex) {
+            const float x = mesh.positions[vertex].x - 8.0f;
+            const float y = mesh.positions[vertex].y - 8.0f;
+            attributes[vertex] = x * x + y * y < 20.0f ? 1.0f : 0.0f;
+        }
+
+        const float weights[] = {cases[index]};
+        MeshSimplifyInput input = InputOf(mesh, 2);
+        input.maxError = 0.5f;
+        input.attributes = Span<float>(attributes.Data(), attributes.Size());
+        input.attributeWeights = weights;
+        auto reduced = SimplifyMesh(input);
+        REQUIRE(reduced);
+        counts[index] = reduced.Value().triangleCount;
+        CHECK(reduced.Value().error <= 0.5f);
+        if (index == 0) {
+            for (const float value : attributes) {
+                CHECK(value == 0.0f || value == 1.0f);
+            }
+        }
+    }
+
+    CHECK(counts[0] == 2);
+    CHECK(counts[1] > 20);
+}
+
+TEST(MeshSimplify_LockBordersKeepsTheOutline) {
+    SystemAllocator allocator;
+    TestMesh mesh(allocator);
+    REQUIRE(AppendGrid(16, Vec3(), FlatHeight, mesh));
+    MeshSimplifyInput input = InputOf(mesh, 2);
+    input.lockBorders = true;
+    auto reduced = SimplifyMesh(input);
+    REQUIRE(reduced);
+    // 둘레 정점 64개를 모두 쓰는 삼각형 분할은 62개보다 적을 수 없다.
+    CHECK(reduced.Value().triangleCount >= 62);
+    CHECK(reduced.Value().triangleCount < 512);
+}
+
+TEST(MeshSimplify_SameInputSameBits) {
+    SystemAllocator allocator;
+    TestMesh left(allocator);
+    TestMesh right(allocator);
+    REQUIRE(AppendSphere(24, 40, 50.0f, left));
+    REQUIRE(AppendSphere(24, 40, 50.0f, right));
+    auto first = SimplifyMesh(InputOf(left, 300));
+    auto second = SimplifyMesh(InputOf(right, 300));
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK(first.Value().triangleCount == second.Value().triangleCount);
+    CHECK(first.Value().error == second.Value().error);
+    CHECK(platform::MemoryCompare(left.positions.Data(), right.positions.Data(),
+                                  left.positions.Size() * sizeof(Vec3)) == 0);
+    CHECK(platform::MemoryCompare(left.indices.Data(), right.indices.Data(),
+                                  first.Value().triangleCount * 3 * sizeof(uint32)) == 0);
+}
+
+TEST(MeshSimplify_DegenerateInputs) {
+    SystemAllocator allocator;
+    auto empty = SimplifyMesh(MeshSimplifyInput{});
+    REQUIRE(empty);
+    CHECK(empty.Value().triangleCount == 0);
+
+    // 모든 정점이 한 점이면 줄이지 않는다.
+    Vec3 points[3] = {Vec3(1.0f, 2.0f, 3.0f), Vec3(1.0f, 2.0f, 3.0f), Vec3(1.0f, 2.0f, 3.0f)};
+    uint32 indices[3] = {0, 1, 2};
+    MeshSimplifyInput input;
+    input.positions = points;
+    input.indices = indices;
+    auto collapsed = SimplifyMesh(input);
+    REQUIRE(collapsed);
+    CHECK(collapsed.Value().triangleCount == 1);
+    CHECK(collapsed.Value().error == 0.0f);
+}
+
+TEST(MeshSimplify_RejectsBadInput) {
+    Vec3 points[3] = {Vec3(), Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f)};
+    uint32 indices[3] = {0, 1, 2};
+    float attributes[3] = {};
+    const float weights[] = {1.0f};
+    const uint8 flags[2] = {};
+    MeshSimplifyInput good;
+    good.positions = points;
+    good.indices = indices;
+    good.attributes = attributes;
+    good.attributeWeights = weights;
+    REQUIRE(SimplifyMesh(good));
+
+    const auto rejected = [](const MeshSimplifyInput& input) noexcept {
+        auto result = SimplifyMesh(input);
+        return !result && result.Error() == ErrorCode::InvalidArgument;
+    };
+    MeshSimplifyInput input = good;
+    input.indices = Span<uint32>(indices, 2);
+    CHECK(rejected(input));
+    input = good;
+    input.positions = Span<Vec3>(points, 2);
+    CHECK(rejected(input));
+    input = good;
+    input.attributes = Span<float>(attributes, 2);
+    CHECK(rejected(input));
+    input = good;
+    input.vertexFlags = flags;
+    CHECK(rejected(input));
+    input = good;
+    input.maxError = -1.0f;
+    CHECK(rejected(input));
+    const float negative[] = {-1.0f};
+    input = good;
+    input.attributeWeights = negative;
+    CHECK(rejected(input));
+    attributes[1] = __builtin_nanf("");
+    CHECK(rejected(good));
+    attributes[1] = 0.0f;
+    points[2].z = __builtin_huge_valf();
+    CHECK(rejected(good));
+    points[2].z = 0.0f;
+    indices[1] = 3;
+    CHECK(rejected(good));
+}
+
+} // namespace mesh_simplify_tests_file
