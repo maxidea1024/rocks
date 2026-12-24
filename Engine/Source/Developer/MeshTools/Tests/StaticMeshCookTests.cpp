@@ -629,6 +629,9 @@ TEST(StaticMeshCook_LodInputs) {
     CHECK(mesh->minLod.defaultValue == 1 && mesh->lodForCollision == 1);
     // 자동 화면 크기: 2.0, 0.75.
     CHECK(mesh->renderData.lods[1].screenSize == 0.75f);
+    // 원본이 있는 LOD는 자기 라이트맵을 원본 번호로 찾는다(Renderer 30.6.11절).
+    CHECK(
+        (mesh->renderData.lods[0].lightmapLod == 0u && mesh->renderData.lods[1].lightmapLod == 2u));
     CHECK(scene.EditorUntouched(2, 5));
 
     // baked: 생성 LOD에 baked가 있으면 그것을 쓴다(크기 1 — 원본 buildScale을 무시).

@@ -142,6 +142,8 @@ struct FakeResources final : public RenderSceneResources {
 
         out.sectionMaterialIndices =
             Span<const uint32>(sectionSlots, mesh.lod == twoSectionLod ? 2 : 1);
+        out.lightmapTexCoordIndex = lightmapTexCoordIndex;
+        out.lightmapLod = shareLightmapLods ? 0 : mesh.lod;
         return true;
     }
 
@@ -307,6 +309,9 @@ struct FakeResources final : public RenderSceneResources {
     bool waitingLodFailed = false;
     // 이 LOD만 section이 둘이다(머티리얼 slot 0·1).
     uint32 twoSectionLod = NumericLimits<uint32>::Max();
+    uint32 lightmapTexCoordIndex = 0;
+    // 참이면 모든 LOD가 LOD 0의 라이트맵을 읽는다.
+    bool shareLightmapLods = false;
     render::RenderMeshDesc meshDesc;
     // skinned 메시 기술(LOD마다)과 마지막으로 잡은 메시 키다.
     static constexpr uint32 MaxSkinnedLods = 4;
@@ -337,6 +342,22 @@ public:
 
     uint32 count = 0;
 };
+
+// world의 정적 메시 컴포넌트에 MeshAsset과 slot 0 머티리얼 material을 준다.
+inline bool SetTestMesh(World& world, Allocator& allocator, ObjectHandle mesh,
+                        AssetId material) noexcept {
+    return IsTrue(
+        world.With<StaticMeshComponent>(mesh, [&](StaticMeshComponent& component) noexcept {
+            SoftObjectRef<StaticMesh> asset(allocator);
+            asset.asset = MeshAsset;
+            StaticMeshLoadInfo info(allocator);
+            info.materialSlotCount = 1;
+            info.renderLodCount = MeshLodCount;
+            return component.SetStaticMesh(asset).IsOk() &&
+                   info.renderSlotMaterials.TryPushBack(material).IsOk() &&
+                   component.ApplyLoadedMeshInfo(MeshAsset, info).IsOk();
+        }));
+}
 
 // 시험 월드의 Subsystem 수(렌더 장면·line batch)다.
 inline constexpr usize SceneRigSubsystemCount = 2;
@@ -450,18 +471,8 @@ struct SceneRig {
             return {};
         }
 
-        const bool applied = IsTrue(target.With<StaticMeshComponent>(
-            added.Value(), [&](StaticMeshComponent& component) noexcept {
-                SoftObjectRef<StaticMesh> mesh(allocator);
-                mesh.asset = MeshAsset;
-                StaticMeshLoadInfo info(allocator);
-                info.materialSlotCount = 1;
-                info.renderLodCount = MeshLodCount;
-                return component.SetStaticMesh(mesh).IsOk() &&
-                       info.renderSlotMaterials.TryPushBack(material).IsOk() &&
-                       component.ApplyLoadedMeshInfo(MeshAsset, info).IsOk();
-            }));
-        return applied ? added.Value() : ObjectHandle{};
+        return SetTestMesh(target, allocator, added.Value(), material) ? added.Value()
+                                                                       : ObjectHandle{};
     }
 
     // 새 액터에 광원 컴포넌트 T를 더한다(Movable — 게임 중 값·위치를 바꾼다).

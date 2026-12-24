@@ -28,12 +28,21 @@ SystemAllocator& Allocator_() noexcept {
 constexpr uint64 Bundle = 11;
 constexpr uint8 Code[] = {1, 2, 3, 4};
 
+// 라이브러리의 정적 조명 형식 사실과 base pass 라이트맵 퍼뮤테이션이다(30.6.4절 RS7e1).
+enum class BundleLighting : uint8 {
+    None,
+    // 형식은 정적 조명을 쿠킹하지만 라이트맵 퍼뮤테이션이 빠졌다.
+    MissingLightmap,
+    Lightmap
+};
+
 // 머티리얼 묶음 하나의 Project 라이브러리를 types 항목으로 만들어 연다(라이브러리 렌더 경로
-// renderPaths, 형식의 MRT 수 renderTargets, 형식 기능 features).
+// renderPaths, 형식의 MRT 수 renderTargets, 형식 기능 features, 정적 조명 lighting).
 struct BundleSet {
     explicit BundleSet(Span<const shader::ShaderTypeName> types,
                        uint32 renderPaths = shader::ShaderRenderPathForwardPlus,
-                       uint32 renderTargets = 0, uint32 features = 0) noexcept
+                       uint32 renderTargets = 0, uint32 features = 0,
+                       BundleLighting lighting = BundleLighting::None) noexcept
         : registry(Allocator_()), device(Allocator_()) {
         if (!registry.Freeze()) {
             return;
@@ -43,7 +52,7 @@ struct BundleSet {
         Array<shader::ShaderLibraryValue> values(Allocator_());
         Array<shader::ShaderLibraryBuildEntry> entries(Allocator_());
         if (!layouts.TryReserve(types.Size()) || !values.TryReserve(types.Size() * 2) ||
-            !entries.TryReserve(types.Size())) {
+            !entries.TryReserve(types.Size() * 2)) {
             return;
         }
 
@@ -79,6 +88,15 @@ struct BundleSet {
                 shader::ShaderParameterLayoutSignature(Span<const shader::ShaderParameterLayout>());
             entry.values = Span<const shader::ShaderLibraryValue>(values.Data() + first, 2);
             (void)entries.TryPushBack(entry);
+            const bool basePass = type.hash == render::ForwardOpaqueVertexType.hash ||
+                                  type.hash == render::ForwardOpaquePixelType.hash ||
+                                  type.hash == render::GBufferVertexType.hash ||
+                                  type.hash == render::GBufferPixelType.hash;
+            if (basePass && lighting == BundleLighting::Lightmap) {
+                entry.key.permutationId =
+                    static_cast<uint32>(render::StaticLightingPolicy::Lightmap);
+                (void)entries.TryPushBack(entry);
+            }
         }
 
         shader::ShaderLibraryBuildDesc library;
@@ -91,6 +109,7 @@ struct BundleSet {
         library.facts.renderPaths = renderPaths;
         library.facts.limits.renderTargets = renderTargets;
         library.facts.features = features;
+        library.facts.staticLighting = lighting != BundleLighting::None;
         library.typeSetHash = registry.TypeSetDigest();
         library.entries = entries.View();
         Array<uint8> bytes(Allocator_());
@@ -284,6 +303,27 @@ TEST(RendererShaders_MaterialBundleRenderPaths) {
     BundleSet deferredDefault(deferredAll, shader::ShaderRenderPathDeferred);
     REQUIRE(deferredDefault.ready);
     CHECK(Judge(deferredDefault, engineDefault) == render::MaterialBundleState::Complete);
+}
+
+// 정적 조명을 쿠킹한 라이브러리는 조명을 받는 머티리얼의 라이트맵 퍼뮤테이션도 요구한다(30.6.4절
+// RS7e1). Unlit과 정적 조명을 끈 라이브러리는 요구하지 않는다.
+TEST(RendererShaders_MaterialBundleStaticLighting) {
+    material::MaterialShaderTraitsFixed lit = UnlitTraits();
+    lit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    const shader::ShaderTypeName basePasses[] = {
+        render::ForwardOpaqueVertexType, render::ForwardOpaquePixelType, render::GBufferVertexType,
+        render::GBufferPixelType};
+    BundleSet disallowed(basePasses, shader::AllShaderRenderPaths);
+    REQUIRE(disallowed.ready);
+    CHECK(Judge(disallowed, lit) == render::MaterialBundleState::Complete);
+    BundleSet missing(basePasses, shader::AllShaderRenderPaths, 0, 0,
+                      BundleLighting::MissingLightmap);
+    REQUIRE(missing.ready);
+    CHECK(Judge(missing, lit) == render::MaterialBundleState::Incomplete);
+    CHECK(Judge(missing, UnlitTraits()) == render::MaterialBundleState::Complete);
+    BundleSet complete(basePasses, shader::AllShaderRenderPaths, 0, 0, BundleLighting::Lightmap);
+    REQUIRE(complete.ready);
+    CHECK(Judge(complete, lit) == render::MaterialBundleState::Complete);
 }
 
 // 다층 표면 라이브러리는 GBuffer 대신 다층 표면 base pass 둘을 요구한다(LayeredSurface 8.4절).

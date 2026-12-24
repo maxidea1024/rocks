@@ -8,6 +8,7 @@
 #include <Core/Containers/Span.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
+#include <Renderer/LightShadowRule.h>
 #include <Renderer/ReflectionCaptureSlot.h>
 #include <Renderer/RenderView.h>
 #include <ShaderCore/ShaderParameterTypes.h>
@@ -91,6 +92,9 @@ struct LightGridSettings {
     // contact shadow 설정(34.2절 RS10e1 — UE r.ContactShadows 기본 1)이다. 끄면 광원 데이터 칸 9가
     // 길이 0·세기 1·0이다(평가 대상 표지는 그대로 — UE도 원본 길이로 묶음을 정한다).
     bool contactShadows = true;
+    // 굽지 않은 정적 광원의 미리 보기 그림자(30.6.6절 RS7e2 — ShadowSettings::unbuilt와 같은 값)다.
+    // 광원의 그림자 표지를 정한다.
+    UnbuiltShadowSettings unbuiltShadows{};
 };
 
 // slice = log2(z·b + o)·s다(UE CalculateGridZParams).

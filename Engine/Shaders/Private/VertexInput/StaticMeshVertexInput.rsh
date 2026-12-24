@@ -19,6 +19,8 @@
 //   void VertexInputSetPreviousPosition(inout VertexInputVaryings, float3)와
 //   float3 VertexInputGetPreviousPosition(VertexInputVaryings)  (VERTEX_INPUT_PREVIOUS_POSITION 1만)
 //   MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings, bool isFrontFace)
+//   float2 VertexInputGetLightmapUv(VertexInputVaryings)  (STATIC_LIGHTING_POLICY가 라이트맵인 base pass만 —
+//                              Renderer 30.6.3절 RS7e1, 이 정점 입력에만 있다)
 //   void VertexInputFinishMaterialInputs(inout MaterialInputs)  (EvaluateMaterialNormal → 반사 벡터)
 #pragma once
 
@@ -38,6 +40,13 @@
 #define STATIC_MESH_TEXCOORD_PAIRS ((MATERIAL_NUM_TEXCOORDS + 1) / 2)
 #elif !VERTEX_INPUT_POSITION_ONLY
 #define STATIC_MESH_TEXCOORD_PAIRS 0
+#endif
+
+#include "/Engine/Shared/StaticLightingPolicy.h"
+#if VERTEX_INPUT_MATERIAL_PASS && defined(STATIC_LIGHTING_POLICY)
+#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+#define STATIC_MESH_LIGHTMAP_TEXCOORD 1
+#endif
 #endif
 
 #include "/Engine/Private/VertexInput/StaticMeshVertexFetch.rsh"
@@ -74,6 +83,10 @@
 #endif
 #if STATIC_MESH_PREVIOUS_POSITION_SLOT == 15 && MATERIAL_MAX_INTERPOLANT_VECTORS >= STATIC_MESH_MAX_INTERPOLANT_VECTORS
 #error "the previous position uses the top vertex interpolator slot (see Renderer 53.5)"
+#endif
+
+#if STATIC_MESH_LIGHTMAP_TEXCOORD && (MATERIAL_NUM_INTERPOLANT_VECTORS > 4 || VERTEX_INPUT_TRANSLUCENCY_SLOTS > 0)
+#error "the lightmap texture coordinate uses vertex interpolator slot 14 (see Renderer 30.6.3)"
 #endif
 
 // tangentToWorld0.w(pass 전용 값)의 기본값이다.
@@ -126,6 +139,10 @@ struct VertexInputVaryings {
 #endif
 #if MATERIAL_NUM_INTERPOLANT_VECTORS > 4
     float4 interpolant4 : TEXCOORD14;
+#endif
+#if STATIC_MESH_LIGHTMAP_TEXCOORD
+    // atlas 좌표로 바꾼 라이트맵 UV다. 머티리얼 보간은 MATERIAL_MAX_INTERPOLANT_VECTORS(4)까지라 이 자리는 늘 비어 있다.
+    float2 lightmapUv : TEXCOORD14;
 #endif
 #if MATERIAL_NUM_INTERPOLANT_VECTORS > 5
     float4 interpolant5 : TEXCOORD15;
@@ -267,8 +284,18 @@ VertexInputVaryings VertexInputGetVaryings(VertexInputAttributes input, VertexIn
 #if MATERIAL_NUM_INTERPOLANT_VECTORS > 5
     varyings.interpolant5 = result.interpolants[5];
 #endif
+#if STATIC_MESH_LIGHTMAP_TEXCOORD
+    varyings.lightmapUv = GetVertexInputLightmapUv(input, intermediates.instanceIndex);
+#endif
     return varyings;
 }
+
+#if STATIC_MESH_LIGHTMAP_TEXCOORD
+// atlas 좌표로 바꾼 라이트맵 UV다.
+float2 VertexInputGetLightmapUv(VertexInputVaryings varyings) {
+    return varyings.lightmapUv;
+}
+#endif
 
 #if STATIC_MESH_PREVIOUS_POSITION_SLOT
 // 이전 프레임의 카메라 상대 위치(이전 WPO 포함)를 싣고 읽는다.

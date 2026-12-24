@@ -1017,6 +1017,58 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
 }
 
 // 거르기 테이블이다(21.4절): traits 조합 × 형식 등급마다 네 타입의 컴파일 여부가 스펙 식과 같다.
+// 라이트맵 정책 퍼뮤테이션(Docs/Design/Renderer 30.6.4절 RS7e1)은 정적 조명을 쿠킹하는 형식,
+// StaticMesh 정점 입력, 조명을 받는 불투명·Masked 표면에서만 컴파일한다. 정책 없음은 설정과
+// 상관없이 그대로다.
+TEST(RendererShaders_StaticLightingPolicyFilter) {
+    constexpr uint32 None = static_cast<uint32>(render::StaticLightingPolicy::None);
+    constexpr uint32 Lightmap = static_cast<uint32>(render::StaticLightingPolicy::Lightmap);
+    const uint64 staticMesh = render::StaticMeshVertexInputName.hash;
+    shader::ShaderFormatFacts format = FormatFacts("D3D12_SM6");
+    format.renderPaths = shader::AllShaderRenderPaths;
+    format.staticLighting = true;
+    shader::ShaderFormatFacts disallowed = format;
+    disallowed.staticLighting = false;
+
+    MaterialShaderTraits lit(manager_test::TestAllocator());
+    lit.shadingModels = Bit(ShadingModel::DefaultLit);
+    MaterialShaderTraits masked(manager_test::TestAllocator());
+    masked.shadingModels = Bit(ShadingModel::DefaultLit);
+    masked.blendMode = BlendMode::Masked;
+    masked.usesOpacityMask = true;
+    MaterialShaderTraits unlit(manager_test::TestAllocator());
+    unlit.shadingModels = Bit(ShadingModel::Unlit);
+    MaterialShaderTraits translucent(manager_test::TestAllocator());
+    translucent.shadingModels = Bit(ShadingModel::DefaultLit);
+    translucent.blendMode = BlendMode::Translucent;
+    const Array<uint8> litBytes = TraitsBytes(lit);
+    const Array<uint8> maskedBytes = TraitsBytes(masked);
+    const Array<uint8> unlitBytes = TraitsBytes(unlit);
+    const Array<uint8> translucentBytes = TraitsBytes(translucent);
+    for (const char* name :
+         {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel"}) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        REQUIRE(type->permutation.dimensions.Size() == 1);
+        CHECK(type->permutation.dimensions[0].kind == shader::ShaderPermutationKind::Enum);
+        CHECK(type->permutation.dimensions[0].defineName == "STATIC_LIGHTING_POLICY");
+        const auto compiles = [&](const Array<uint8>& traits, uint64 vertexInput,
+                                  uint32 permutation,
+                                  const shader::ShaderFormatFacts& facts) noexcept {
+            return type->materialShouldCompile(traits.View(), vertexInput, permutation, facts);
+        };
+        CHECK(compiles(litBytes, staticMesh, Lightmap, format));
+        CHECK(compiles(maskedBytes, staticMesh, Lightmap, format));
+        CHECK(compiles(unlitBytes, staticMesh, None, format));
+        CHECK(!compiles(unlitBytes, staticMesh, Lightmap, format));
+        CHECK(!compiles(translucentBytes, staticMesh, Lightmap, format));
+        CHECK(compiles(litBytes, staticMesh, None, disallowed));
+        CHECK(!compiles(litBytes, staticMesh, Lightmap, disallowed));
+        CHECK(compiles(litBytes, render::TerrainVertexInputName.hash, None, format));
+        CHECK(!compiles(litBytes, render::TerrainVertexInputName.hash, Lightmap, format));
+    }
+}
+
 TEST(RendererShaders_MaterialFilterTable) {
     const shader::ShaderTypeDesc* depthVertex = FindType("DepthPassVertex");
     const shader::ShaderTypeDesc* depthPixel = FindType("DepthPassPixel");

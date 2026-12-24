@@ -1964,6 +1964,10 @@ private:
         Array<uint32> sparseVolumeSlots;
         // 지형 heightmap 묶기 자리다(45.2.10절 TNR1b3b1 — Terrain 정점 입력 pass만).
         TerrainBindingSlots terrainSlots;
+        // 라이트맵 계수 atlas의 픽셀 단계 텍스처·샘플러 자리다(30.6.4절 RS7e1 — 라이트맵 정책
+        // 퍼뮤테이션만, 아니면 없음).
+        uint32 lightmapTextureSlot = 0xFFFF'FFFFu;
+        uint32 lightmapSamplerSlot = 0xFFFF'FFFFu;
         bool ready = false;
     };
 
@@ -1994,7 +1998,8 @@ private:
     // 머티리얼 하나의 GPU 자원이다(23.5절).
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
-            : base(allocator), gbuffer(allocator), layeredGBuffer(allocator), depth(allocator),
+            : base(allocator), gbuffer(allocator), baseLightmap(allocator),
+              gbufferLightmap(allocator), layeredGBuffer(allocator), depth(allocator),
               velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
               editorSelection(allocator), voxel(allocator), translucent(allocator),
               translucentVolume(allocator), translucencyVolumeMark(allocator),
@@ -2022,6 +2027,10 @@ private:
         // ForwardPlus가 있을 때), gbuffer는 GBuffer(Deferred가 있을 때).
         MaterialPassShaders base;
         MaterialPassShaders gbuffer;
+        // 라이트맵 정책의 base·gbuffer다(30.6.4절 RS7e1 — 라이브러리가 정적 조명을 쿠킹했고
+        // StaticLightingPassNeeded인 머티리얼의 StaticMesh 입력만 연다).
+        MaterialPassShaders baseLightmap;
+        MaterialPassShaders gbufferLightmap;
         // GBuffer pass가 쿠킹 형식에 없다(32.3절 RS9a1 — GBuffer D 모델 머티리얼 × MRT 4 형식, 결정
         // RN4: Forward+ view에서만 그린다, Deferred view는 Error 한 번과 함께 뺀다).
         bool gbufferUnsupported = false;
@@ -3095,6 +3104,8 @@ private:
     // Deferred view에서 DBuffer 조회를 쓰는 불투명 머티리얼을 알렸는가(28.7.2절 RS5f2b — Deferred
     // view에는 DBuffer가 없어 (0, 0, 0, 1), Warning 한 번)다.
     bool deferredDBufferLookupReported_ = false;
+    // 라이트맵이 있는 물체를 라이트맵 없이 그린 것을 알렸는가(30.6.4절 RS7e1)다.
+    bool lightmapUnavailableReported_ = false;
     // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.
     bool renderPathMissingReported_[2] = {};
     // Deferred view인데 장치가 SceneColor를 블렌드하지 못함을 알렸는가(한 번)다.

@@ -59,6 +59,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ShaderSettings::allowStaticLighting",
+      "id": "9ddea223d6d940818057fefcdf6051af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ShaderSettings::clearCoatBottomNormal",
       "id": "cb3de94e276f4ad6b1e12576b6536b40",
       "aliases": [],

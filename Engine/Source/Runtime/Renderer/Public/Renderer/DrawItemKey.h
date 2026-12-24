@@ -86,6 +86,11 @@ struct DrawItemKey {
     RenderMaterialId material;
     // 메시 section 번호다.
     uint32 section = 0;
+    // 라이트맵으로 그리는 BasePass 항목의 atlas(30.6.3절 RS7e1 — 없으면 null)다. 텍스처 묶음이
+    // atlas마다 다르다.
+    RenderLightmapAtlasId lightmapAtlas = {};
+    // 메시 라이트맵 UV 채널이 든 UV 쌍 번호(채널 ÷ 2, 라이트맵이 없으면 0)다. 정점 배치가 읽는다.
+    uint32 lightmapTexCoordPair = 0;
 
     bool operator==(const DrawItemKey&) const noexcept = default;
 };

@@ -16,8 +16,10 @@ TEST(ProjectShaderSettings_ReadsManifestBits) {
     CHECK(render::ProjectShaderSettingsFrom(
               CookedManifestShaderSettingForwardScreenSpaceReflections) ==
           (render::ProjectShaderSettings{false, false, true}));
+    CHECK(render::ProjectShaderSettingsFrom(CookedManifestShaderSettingNoStaticLighting) ==
+          (render::ProjectShaderSettings{false, false, false, false}));
     CHECK(render::ProjectShaderSettingsFrom(CookedManifestShaderSettingsMask) ==
-          (render::ProjectShaderSettings{true, true, true}));
+          (render::ProjectShaderSettings{true, true, true, false}));
 }
 
 } // namespace project_shader_settings_tests_file

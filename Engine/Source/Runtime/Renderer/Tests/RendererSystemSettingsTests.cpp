@@ -26,6 +26,9 @@ bool SameShadows(const render::ShadowSettings& left, const render::ShadowSetting
            left.objectTransitionScale == right.objectTransitionScale &&
            left.objectCastDistanceScale == right.objectCastDistanceScale &&
            left.objectCastDistanceMin == right.objectCastDistanceMin &&
+           left.unbuilt.distance == right.unbuilt.distance &&
+           left.unbuilt.cascades == right.unbuilt.cascades &&
+           left.unbuilt.previewInGame == right.unbuilt.previewInGame &&
            left.maxObjects == right.maxObjects && left.csmMaxCascades == right.csmMaxCascades &&
            left.csmResolution == right.csmResolution && left.maxResolution == right.maxResolution &&
            left.minResolution == right.minResolution &&
@@ -135,6 +138,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.shadow.per_object", "0"));
     REQUIRE(Assign(context, "render.shadow.object.depth_bias", "5"));
     REQUIRE(Assign(context, "render.shadow.object.max_count", "9"));
+    REQUIRE(Assign(context, "render.shadow.unbuilt_distance", "5000"));
+    REQUIRE(Assign(context, "render.shadow.unbuilt_cascades", "2"));
+    REQUIRE(Assign(context, "render.shadow.unbuilt_preview_in_game", "0"));
     REQUIRE(Assign(context, "render.refraction.blur", "1"));
     REQUIRE(Assign(context, "render.refraction.blur_max_screen_percent", "10"));
     REQUIRE(Assign(context, "render.refraction.blur_temporal_aa", "0"));
@@ -168,6 +174,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.shadows.spotDepthBias == 7.0f && system.shadows.maxLocalLights == 3);
     CHECK(system.shadows.quality == 2 && !system.shadows.perObject);
     CHECK(system.shadows.objectDepthBias == 5.0f && system.shadows.maxObjects == 9);
+    CHECK(system.shadows.unbuilt.distance == 5000.0f && system.shadows.unbuilt.cascades == 2 &&
+          !system.shadows.unbuilt.previewInGame);
     CHECK(system.roughRefraction.blur && !system.roughRefraction.temporalAntiAliasing);
     CHECK(system.roughRefraction.maxScreenPercent == 10.0f);
     CHECK(system.roughRefraction.maxLuminance == 4.0f);

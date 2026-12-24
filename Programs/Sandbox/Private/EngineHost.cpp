@@ -1511,6 +1511,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                     if (connection && connection.Value()->Start()) {
                         sceneCaches = Move(caches.Value());
                         sceneConnection = Move(connection.Value());
+                        sceneConnection->SetStaticLighting(startup.project.allowStaticLighting);
                         // 소스 실행이면 기본 머티리얼 셰이더 묶음 게시를 기다린다(MDS-3c).
                         sceneConnection->AttachShaderHost(
                             modules.Services().Find<render::EngineShaderHost>());

@@ -20,6 +20,8 @@
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Rendering/PostProcessAssetCache.h>
+#include <WorldIntegration/Rendering/RenderSceneInstanceLighting.h>
+#include <WorldIntegration/Rendering/RenderSceneStaticLighting.h>
 #include <WorldIntegration/Rendering/SparseVolumeStreamingMip.h>
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
 
@@ -314,6 +316,8 @@ private:
         // LOD를 다시 볼 차례다. 바뀐 LOD로 옮길 때까지 남는다(MarkLodDirty).
         bool lodDirty = false;
         render::RenderInstanceId instance;
+        // 인스턴스에 실은(실을) 구운 조명이다(Renderer 30.6.11절 RS7e1).
+        RenderSceneInstanceLighting lighting;
         bool addSent = false;
         bool addInFlight = false;
         bool transformDirty = false;
@@ -426,6 +430,13 @@ private:
         // 이종 볼륨의 SVT다(머티리얼의 첫 SVT 파라미터).
         SparseVolumeUse sparseVolume;
         bool texturePrepared = false;
+        // 구운 결과가 이 광원의 빛을 모두 대신한다(30.6.6절 RS7e1). local 광원은 보내지 않는다.
+        bool baked = false;
+        // 이 광원의 구운 결과다. 값과 함께 렌더러로 보낸다. 구운 directional은 대기·구름·안개의
+        // 태양으로 남아야 하므로 거두지 않는다.
+        RenderSceneLightLighting lighting;
+        // baked를 한 번 정했다.
+        bool bakedKnown = false;
     };
 
     // 지정 cube 해석 결과다(30.3절 RS7b5a).
@@ -490,6 +501,23 @@ private:
     // 프리미티브의 인스턴스(있으면)를 빼고 대기로 돌린다. 잡은 자원은 놓고 next를 이어받는다(LOD
     // 바뀜 — 38.5d절 RS12d2, MeshEditor 13.3절 MXR17).
     void RestartPrimitive(Primitive& primitive) noexcept;
+    // 새 인스턴스 id와 구운 조명을 정하고 Live로 만든다. 거짓이면 id를 얻지 못했다.
+    bool AssignInstance(Primitive& primitive) noexcept;
+    // component가 파괴 대기 Level에 있는가다.
+    bool IsInLeavingLevel(ObjectHandle component) const noexcept;
+    // 이번 프레임에 조명을 쓰기 시작한 스트리밍 셀의 정적 메시인가다.
+    bool IsInReadyCell(const Primitive& primitive) const noexcept;
+    // 컴포넌트가 지금 쓸 구운 조명이다(Movable·skinned면 없음).
+    RenderSceneInstanceLighting FindLighting(const Primitive& primitive) const noexcept;
+    // 구운 조명이 달라졌으면 메시·머티리얼은 둔 채 인스턴스만 바꾼다.
+    void UpdateLighting(Primitive& primitive) noexcept;
+    // 구운 결과를 쓰는 Static 광원을 렌더러에서 거두거나 되돌린다. directional은 표시만
+    // 바꾼다(30.6.6절).
+    void UpdateLightBaked(Light& light) noexcept;
+    // 구운 결과와 장면 종류를 light의 값에 채운다.
+    void FillLightBaked(const Light& light, render::RenderLightDesc& desc) const noexcept;
+    // sky light의 확산을 어떻게 더하는가다(30.6.9절).
+    render::RenderSkyLightDiffuse FindSkyDiffuse(ObjectHandle component) const noexcept;
     // skinned 프리미티브의 새 skinning frame을 out에 arena 복사로 채운다(실었으면 참 — 같은
     // frame·다른 LOD 배치·본·가중치 수 불일치면 거짓). 오류: arena 할당 실패.
     Result<bool> BuildSkinPose(FrameArena& arena, Primitive& primitive,
@@ -571,6 +599,7 @@ private:
     RenderSceneConnection* connection_ = nullptr;
     render::RenderSceneId scene_{};
     PostProcessAssetCache postProcessAssets_;
+    RenderSceneStaticLighting staticLighting_;
     Array<Primitive> primitives_;
     // 천 렌더 갱신을 만들 때 컴포넌트 천 값을 받는 자리다(천 14.3절 — 결과 배열 재사용).
     ClothSimulationUpdate clothScratch_;
@@ -659,6 +688,8 @@ private:
     // 장면 sky light를 다시 보내야 한다(sky 추가·제거·값 바뀜).
     bool skyDirty_ = false;
     bool skyInFlight_ = false;
+    // 구운 조명이 바뀔 때마다 올린다(RenderSkyLightDesc::captureRevision).
+    uint32 skyCaptureRevision_ = 0;
     // 렌더러에 보낸 장면 sky의 지정 cube(사용자 하나)와 이번 packet에 실은 것이다(30.3절 RS7b5a).
     AssetId skyCubemapSent_{};
     AssetId skyCubemapInFlight_{};

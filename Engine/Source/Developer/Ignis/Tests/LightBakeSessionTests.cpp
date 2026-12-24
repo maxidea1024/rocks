@@ -431,6 +431,12 @@ TEST(LightBakeSession_RefusesToStart) {
     CHECK(session.Outcome().result == LightBakeResult::Blocked);
     CHECK(HasDiagnostic(session.Outcome(), IgnisDiagnosticCode::GpuBackendUnavailable, 0));
 
+    // 정적 조명을 끈 프로젝트는 굽지 않는다.
+    scene.profile.shaderSettings.allowStaticLighting = false;
+    REQUIRE(session.Start(scene.GetWorld(), scene.Request()));
+    CHECK(IsRefused(session, BakeRefusal::StaticLightingNotAllowed));
+    scene.profile.shaderSettings.allowStaticLighting = true;
+
     request = scene.Request();
     request.assets = nullptr;
     auto started = session.Start(scene.GetWorld(), request);

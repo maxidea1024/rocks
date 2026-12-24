@@ -62,6 +62,11 @@ struct MeshRenderInfo {
     render::RenderHandle buffer;
     const render::RenderMeshDesc* desc = nullptr;
     Span<const uint32> sectionMaterialIndices;
+    // 라이트맵 UV 채널이다(정적 메시만 — UE LightMapCoordinateIndex). 메시에 없는 채널이면
+    // 라이트맵을 쓰지 않는다.
+    uint32 lightmapTexCoordIndex = 0;
+    // 읽을 라이트맵의 LOD 번호다(StaticMeshRenderLod::lightmapLod).
+    uint32 lightmapLod = 0;
 };
 
 } // namespace rocks

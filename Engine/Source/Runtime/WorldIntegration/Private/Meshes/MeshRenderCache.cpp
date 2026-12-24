@@ -281,6 +281,10 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
                 entry.info.desc = &entry.staticStreams->desc;
                 entry.info.sectionMaterialIndices =
                     entry.staticStreams->sectionMaterialIndices.View();
+                // 음수는 에셋 검사가 막는다. 그래도 들어오면 없는 채널로 보아 라이트맵을 끈다.
+                entry.info.lightmapTexCoordIndex =
+                    static_cast<uint32>(asset.lightMapCoordinateIndex);
+                entry.info.lightmapLod = lod.lightmapLod;
             }
 
             return;

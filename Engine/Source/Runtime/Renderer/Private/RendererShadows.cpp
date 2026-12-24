@@ -24,6 +24,13 @@ bool BetterShadowDirectional(const RenderLightDesc& candidate,
                : Luminance(candidate.color) > Luminance(best.color);
 }
 
+// 그림자 규칙(30.6.6절)을 적용한 광원이다.
+RenderLightDesc ShadowedLight(const RenderLightDesc& light,
+                              const ShadowSettings& settings) noexcept {
+    return ApplyLightShadowRule(
+        light, ResolveLightShadowRule(light, settings.unbuilt, StaticShadowMasksReadable));
+}
+
 // 화면 반지름으로 고르는 그림자 후보(local 광원 행 또는 물체 행)다.
 struct ShadowCandidate {
     uint32 row = 0;
@@ -97,7 +104,7 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
     // view별 CSM(26.3절 — view 순서, 가까운 단 먼저).
     for (usize viewIndex = firstView; directionalRow != nullptr && viewIndex < endView;
          ++viewIndex) {
-        const RenderLightDesc& sun = lights.Desc(*directionalRow);
+        const RenderLightDesc sun = ShadowedLight(lights.Desc(*directionalRow), shadowSettings_);
         CsmCascade cascades[MaxShadowCascades];
         const uint32 count =
             ComputeCsmCascades(views[viewIndex].view, sun, shadowSettings_, cascades);
@@ -172,7 +179,8 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
         for (uint32 index = 0; index < view.lightGrid.localCount; ++index) {
             const uint32 row = view.lights.local[index];
             const RenderLightDesc& desc = lights.Desc(row);
-            if (!desc.castShadows) {
+            if (!ResolveLightShadowRule(desc, shadowSettings_.unbuilt, StaticShadowMasksReadable)
+                     .isDynamic) {
                 continue;
             }
 
@@ -285,13 +293,15 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     const bool enabled = shadowSettings_.quality > 0 && !views.IsEmpty();
 
     // 그림자 directional(26.2절): view 상한(4)과 무관하게 장면 테이블 전체에서 하나를 고른다
-    // (directional은 늘 보인다).
+    // (directional은 늘 보인다). 구운 결과가 있는 광원은 30.6.6절 규칙을 따른다.
     uint32 chosen = 0;
     bool hasDirectional = false;
     uint32 directionalCount = 0;
     for (uint32 row = 0; enabled && row < lights.RowCount(); ++row) {
         if (!lights.IsRowAlive(row) || lights.Desc(row).kind != RenderLightKind::Directional ||
-            !lights.Desc(row).castShadows) {
+            !ResolveLightShadowRule(lights.Desc(row), shadowSettings_.unbuilt,
+                                    StaticShadowMasksReadable)
+                 .isDynamic) {
             continue;
         }
 
@@ -504,6 +514,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     // 구름 불투명 그림자(44.5d절 VC4b2 — UE GetFirstWholeSceneShadowMap, CSM은 먼 단부터 정렬):
     // 대기 광원 0이 그림자 directional이고 castShadowsOnClouds면 view마다 그 광원의 배치된 가장 먼
     // cascade 데이터 위치를 구름 상수에 넣는다.
+    const RenderLightDesc sun =
+        hasDirectional ? ShadowedLight(lights.Desc(chosen), shadowSettings_) : RenderLightDesc{};
     const RenderLightDesc* cloudLight = lights.AtmosphereLight(0);
     const bool cloudOpaqueShadow = hasDirectional &&
                                    volumetricCloud_.sampleAtmosphericLightShadowmap &&
@@ -637,8 +649,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         }
 
         if (farCascadeFound) {
-            const ShadowDistanceFade fade =
-                ComputeShadowDistanceFade(lights.Desc(chosen), shadowSettings_);
+            const ShadowDistanceFade fade = ComputeShadowDistanceFade(sun, shadowSettings_);
             const shader::ShaderFloat4 shadow{static_cast<float>(farCascadeAt),
                                               static_cast<float>(fade.scale),
                                               static_cast<float>(fade.offset), 1.0f};
@@ -659,7 +670,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         PackShadowViewData(*captureShadowSetup, *cloudLight, shadowSettings_,
                            skyLight_.desc.capturePosition, shadows_.atlas.size,
                            skyLight_.cloudOpaqueShadowData);
-        const ShadowDistanceFade fade = ComputeShadowDistanceFade(*cloudLight, shadowSettings_);
+        const ShadowDistanceFade fade = ComputeShadowDistanceFade(sun, shadowSettings_);
         for (SkyCloudCaptureFace& face : skyLight_.cloudFaces) {
             face.cloudConstants.cloudOpaqueShadow = shader::ShaderFloat4{
                 0.0f, static_cast<float>(fade.scale), static_cast<float>(fade.offset), 1.0f};

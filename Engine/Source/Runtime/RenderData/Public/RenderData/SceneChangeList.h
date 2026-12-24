@@ -17,6 +17,7 @@
 #include <RenderData/RenderLocalFogVolumeDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderSkinBone.h>
+#include <RenderData/RenderStaticLightingDesc.h>
 #include <RenderData/RenderSubsurfaceProfileDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
@@ -114,6 +115,9 @@ struct RenderInstanceDesc {
     Color wireframeColor = Color(255, 255, 255, 255);
     // custom depth(Renderer 51.9.5절 PP6b)다. 바꾸려면 인스턴스를 다시 추가한다.
     RenderCustomDepthDesc customDepth;
+    // 구운 정적 조명(Renderer 30.6.3절 RS7e1)이다. StaticMesh만 가질 수 있다. 바꾸려면 인스턴스를
+    // 다시 추가한다.
+    RenderStaticLightingDesc staticLighting;
     // section 순 머티리얼이다(UE GetMaterial(sectionIndex) — 메시 section은 slot 번호를 갖지
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
     // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명).
@@ -169,6 +173,9 @@ struct SceneChangeList {
     Span<const RenderSparseVolumeTextureAdd> sparseVolumeTextureAdds;
     Span<const RenderMaterialAdd> materialAdds;
     Span<const RenderMaterialUpdate> materialUpdates;
+    // 라이트맵 atlas 추가(렌더러 전역 테이블 — Docs/Design/Renderer 30.6.3절)다. 인스턴스 추가
+    // 앞이라 인스턴스가 같은 packet의 새 atlas를 가리킬 수 있다. 값 교체는 없다(제거 + 추가).
+    Span<const RenderLightmapAtlasAdd> lightmapAtlasAdds;
     Span<const RenderMeshAdd> meshAdds;
     Span<const RenderInstanceId> removes;
     Span<const RenderInstanceAdd> adds;
@@ -180,6 +187,8 @@ struct SceneChangeList {
     Span<const RenderClothUpdate> clothUpdates;
     Span<const RenderMaterialAssignment> materialAssignments;
     Span<const RenderMeshId> meshRemoves;
+    // 라이트맵 atlas 제거다(인스턴스 제거 뒤).
+    Span<const RenderLightmapAtlasId> lightmapAtlasRemoves;
     Span<const RenderMaterialId> materialRemoves;
     // subsurface profile 제거다. 머티리얼 제거 뒤라 지운 머티리얼이 놓은 profile을 지울 수 있다.
     Span<const RenderSubsurfaceProfileId> subsurfaceProfileRemoves;
@@ -280,6 +289,7 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.heterogeneousVolumeAdds.IsEmpty() ||
         !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
+        !changes.lightmapAtlasAdds.IsEmpty() || !changes.lightmapAtlasRemoves.IsEmpty() ||
         !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
            changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull() ||

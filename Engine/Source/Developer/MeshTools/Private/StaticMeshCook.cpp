@@ -13,6 +13,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
+#include <MeshTools/StaticMeshLightmapRules.h>
 #include <Object/ObjectRegistry.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsShapeCook.h>
@@ -1269,10 +1270,12 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             filled = data.lods.TryReserve(cooked.lods.Size());
         }
 
+        const bool sharesLighting = StaticMeshLodsShareStaticLighting(mesh);
         for (usize index = 0; filled && index < cooked.lods.Size(); ++index) {
             CookedLod& source = cooked.lods[index];
             StaticMeshRenderLod lod = Move(source.lod);
             lod.screenSize = screens[index];
+            lod.lightmapLod = sharesLighting ? 0 : inputs[index].sourceLod;
             if (device) {
                 auto added = bulk.Add(source.bytes.View());
                 if (!added) {

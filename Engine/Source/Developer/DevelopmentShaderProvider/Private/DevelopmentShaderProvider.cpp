@@ -524,6 +524,7 @@ struct DevelopmentShaderProvider::State {
             // 렌더 경로를 모두 만든다(Renderer 25.2절 — 호스트가 어느 경로의 view든 그릴 수 있게.
             // 이 라이브러리는 머티리얼 묶음이 없어 경로별 엔진 타입만 늘어난다).
             desc.renderPaths = AllShaderRenderPaths;
+            desc.staticLighting = true;
             desc.manager = manager;
             desc.formatDirectory = StringView(formats);
             desc.debugSymbols = options.debugSymbols;

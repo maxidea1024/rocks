@@ -72,6 +72,8 @@ struct ShaderLibraryReloaderDesc {
     // 라이브러리 렌더 경로(ShaderRenderPathBits — 12.2절 SSD25 개정 75, 하나 이상의 아는 비트)다.
     // 형식 정의 snapshot의 renderPaths에 넣는다. 잘못된 값이면 Build가 InvalidArgument다.
     uint32 renderPaths = ShaderRenderPathForwardPlus;
+    // 구운 조명을 읽는 퍼뮤테이션을 담는가(ShaderFormatFacts::staticLighting)다.
+    bool staticLighting = false;
     // Start된 관리자다(이 객체보다 오래 산다).
     ShaderCompileManager* manager = nullptr;
     // 형식 정의 디렉터리(<engine>/Config/ShaderFormats)다. 복사한다.
@@ -106,7 +108,8 @@ enum class ShaderBundleDropReason : uint8 {
     UnknownVertexInput
 };
 
-ROCKS_SHADERCOMPILER_API const char* ShaderBundleDropReasonName(ShaderBundleDropReason reason) noexcept;
+ROCKS_SHADERCOMPILER_API const char*
+ShaderBundleDropReasonName(ShaderBundleDropReason reason) noexcept;
 
 // 뺀 머티리얼 묶음 하나다(묶음 id마다 한 번 — asset은 그 묶음의 첫 머티리얼).
 struct ShaderDroppedBundle {
@@ -196,8 +199,9 @@ public:
                          ShaderBundleRebuildReport& report,
                          const ShaderCompileControl& control = {}) noexcept;
 
-    // formatId 라이브러리에 든 머티리얼 묶음 id(받아들인 것 — 정렬 없음, 중복 없음)를 out에 둔다(out은
-    // 먼저 비운다). 만들지 않은 형식이면 빈 목록이다. 짧은 잠금만 잡는다. 할당 실패만 OutOfMemory다.
+    // formatId 라이브러리에 든 머티리얼 묶음 id(받아들인 것 — 정렬 없음, 중복 없음)를 out에
+    // 둔다(out은 먼저 비운다). 만들지 않은 형식이면 빈 목록이다. 짧은 잠금만 잡는다. 할당 실패만
+    // OutOfMemory다.
     Result<void> ReadyBundles(StringView formatId, Array<uint64>& out) const noexcept;
 
     // bundleId가 formatId 라이브러리에 든 머티리얼 묶음인가(할당 없음, 짧은 잠금).

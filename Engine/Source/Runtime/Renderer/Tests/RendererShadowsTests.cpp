@@ -442,4 +442,27 @@ TEST(RendererShadows_AtlasDropsLowestPriorityAndWarnsOnce) {
     CHECK(logs.Count(LogLevel::Warning, AtlasFullTemplate) == 1);
 }
 
+// 직접광을 구운 태양은 우선순위가 높아도 동적 그림자를 갖지 않는다(30.6.6절 RS7e1).
+TEST(RendererShadows_BakedSunIsSkipped) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    render::Renderer renderer(allocator, desc);
+    RenderLightDesc baked = Sun(5, true);
+    baked.directLightingBaked = true;
+    const RenderLightAdd adds[] = {{Light(0), baked}, {Light(1), Sun(0, true)}};
+    const render::ViewDesc views[] = {View(0, 0)};
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{22, 1, 0};
+    packet.views = views;
+    packet.changes.lightAdds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    const render::ShadowFrame& shadows = renderer.Shadows();
+    REQUIRE(!shadows.views.IsEmpty());
+    CHECK(shadows.droppedDirectional == 0u);
+    for (const render::ShadowViewSetup& setup : shadows.views) {
+        CHECK(setup.lightRow == 1u);
+    }
+}
+
 } // namespace renderer_shadows_tests_file

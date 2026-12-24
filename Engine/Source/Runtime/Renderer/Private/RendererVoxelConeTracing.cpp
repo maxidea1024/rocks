@@ -855,7 +855,8 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     Array<VoxelInjectLight> lights(*allocator_);
     const RenderLightTable& table = scene.Lights();
     for (uint32 row = 0; row < table.RowCount(); ++row) {
-        if (!table.IsRowAlive(row)) {
+        // 구운 직접광은 voxel에도 넣지 않는다(간접광도 라이트맵에 있다 — 30.6.6절 RS7e1).
+        if (!table.IsRowAlive(row) || table.Desc(row).directLightingBaked) {
             continue;
         }
 

@@ -1594,6 +1594,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     msaaDeferredReported_ = false;
     decalCustomDepthReported_ = false;
     forwardGBufferReadsReported_ = false;
+    lightmapUnavailableReported_ = false;
     deferredDBufferLookupReported_ = false;
     heightFog_ = Move(fog);
     volumetricFog_ = Move(volumetricFog);
@@ -4370,6 +4371,12 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
     out.slotMap = slotMap.Value();
     out.resourceMap = Move(map.Value());
     out.terrainSlots = FindTerrainBindingSlots(*stages[0], *stages[1]);
+    static_assert(NoMaterialBindingSlot == 0xFFFF'FFFFu,
+                  "MaterialPassShaders lightmap slots start as the none marker");
+    out.lightmapTextureSlot =
+        SlotOrNone(graphics::FindTextureSlot(*stages[1], StaticLightingCoefficientsName));
+    out.lightmapSamplerSlot =
+        SlotOrNone(graphics::FindSamplerSlot(*stages[1], StaticLightingCoefficientsSamplerName));
     out.ready = true;
     return Result<void>::Success();
 }
@@ -4452,7 +4459,8 @@ void RendererGpu::ReleaseMaterial(graphics::Device& device, MaterialGpu& materia
         material.constants = graphics::ConstantBufferHandle{};
     }
 
-    MaterialPassShaders* passes[] = {&material.base, &material.depth};
+    MaterialPassShaders* passes[] = {&material.base, &material.baseLightmap,
+                                     &material.gbufferLightmap, &material.depth};
     for (MaterialPassShaders* pass : passes) {
         pass->resourceMap = UniquePtr<ShaderResourceMap>{};
         pass->textureSlots.Clear();
@@ -4596,10 +4604,12 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     shader::VertexInputTypeId meshInput = StaticMeshVertexInputName.hash;
     MaterialGpu* target = entry;
     const auto openBase = [&](const shader::ShaderTypeName& vertexType,
-                              const shader::ShaderTypeName& pixelType,
-                              MaterialPassShaders& out) noexcept -> const char* {
-        auto vertex = project_->FindMaterialEntry(found->bundleId, vertexType.hash, meshInput);
-        auto pixel = project_->FindMaterialEntry(found->bundleId, pixelType.hash, meshInput);
+                              const shader::ShaderTypeName& pixelType, MaterialPassShaders& out,
+                              uint32 permutation = 0) noexcept -> const char* {
+        auto vertex =
+            project_->FindMaterialEntry(found->bundleId, vertexType.hash, meshInput, permutation);
+        auto pixel =
+            project_->FindMaterialEntry(found->bundleId, pixelType.hash, meshInput, permutation);
         if (!vertex || !pixel) {
             return "base pass shaders are missing from the project shader set";
         }
@@ -4663,6 +4673,11 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     const auto openMeshPasses = [&]() noexcept -> const char* {
         // 투명 머티리얼(28.3절)은 투명 pass만 연다(base·depth·그림자 타입이 없다).
         const bool translucent = !meshless && TranslucentPassNeeded(found->traits);
+        // 라이트맵 정책의 base pass도 연다(30.6.4절 RS7e1 — 셰이더 거르기와 같은 조건).
+        constexpr uint32 LightmapPermutation = static_cast<uint32>(StaticLightingPolicy::Lightmap);
+        const bool lightmaps = !meshless && project_->Library().Facts().staticLighting &&
+                               meshInput == StaticMeshVertexInputName.hash &&
+                               StaticLightingPassNeeded(found->traits);
         if (translucent) {
             if (const char* reason =
                     openBase(TranslucentVertexType, TranslucentPixelType, target->translucent)) {
@@ -4765,6 +4780,13 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                     openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType, target->base)) {
                 return reason;
             }
+
+            if (lightmaps) {
+                if (const char* reason = openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType,
+                                                  target->baseLightmap, LightmapPermutation)) {
+                    return reason;
+                }
+            }
         }
 
         // 다층 저장 base pass(LayeredSurface 8.6절)다. 장치가 PS 저장 이미지를 못 쓰면 그 저장을
@@ -4791,6 +4813,12 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             } else if (const char* reason =
                            openBase(GBufferVertexType, GBufferPixelType, target->gbuffer)) {
                 return reason;
+            } else if (lightmaps) {
+                if (const char* lightmapReason =
+                        openBase(GBufferVertexType, GBufferPixelType, target->gbufferLightmap,
+                                 LightmapPermutation)) {
+                    return lightmapReason;
+                }
             }
         }
 
@@ -5627,7 +5655,8 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
                                    static_cast<float>(frame.desc.color.y * frame.colorScale),
                                    static_cast<float>(frame.desc.color.z * frame.colorScale), 1.0f};
         constants.skyLightParameters = {
-            static_cast<float>(SkyLightCubeMipCount(frame.resolution) - 1), 0.0f, 0.0f, 0.0f};
+            static_cast<float>(SkyLightCubeMipCount(frame.resolution) - 1),
+            static_cast<float>(static_cast<uint32>(frame.desc.diffuse)), 0.0f, 0.0f};
     } else {
         // sky light가 없으면 capture를 놓고 검은 cube·0 버퍼를 묶는다(셰이딩 없음 상수).
         const RenderHandle previous[] = {buffers.skyCube, buffers.skyIrradiance};
@@ -7070,6 +7099,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
+            // 라이트맵 정책(30.6.4절 RS7e1)이다. 묶음 키에 atlas가 있으면 그 정책의 셰이더로
+            // 그린다. 셰이더가 없는 두 경우(정적 조명을 끄고 쿠킹한 라이브러리, 다층 저장 view)는
+            // 라이트맵 없이 그리고 한 번 알린다.
+            const MaterialPassShaders& lightmapShaders =
+                gbuffer ? passes->gbufferLightmap : passes->baseLightmap;
+            const RenderLightmapAtlasDesc* const lightmapAtlas =
+                pass == MeshPass::BasePass && !batch.lightmapAtlas.IsNull()
+                    ? renderer_->LightmapAtlases().Find(batch.lightmapAtlas)
+                    : nullptr;
+            const bool lightmapDraw = lightmapAtlas != nullptr && !layered && lightmapShaders.ready;
+            if (lightmapAtlas != nullptr && !lightmapDraw && !lightmapUnavailableReported_) {
+                lightmapUnavailableReported_ = true;
+                Log::Warning(LogRenderer,
+                             "Render mesh {Index}:{Generation} has a baked lightmap but is drawn "
+                             "without it: {Reason} (reported once)",
+                             batch.mesh.slot.index, batch.mesh.slot.generation,
+                             layered ? "layered material storage views do not read lightmaps yet"
+                                     : "the project shaders were cooked without static lighting");
+            }
+
             const MaterialPassShaders& shaders =
                 pass == MeshPass::ShadowMaterial     ? passes->shadow
                 : pass == MeshPass::MaterialVelocity ? passes->velocity
@@ -7085,12 +7134,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 : pass == MeshPass::EditorSelection        ? passes->editorSelection
                 : IsEditorMeshPass(pass)                   ? passes->hitProxy
                 : !basePass                                ? passes->depth
+                : lightmapDraw                             ? lightmapShaders
                 : layered                                  ? passes->layeredGBuffer
                 : gbuffer                                  ? passes->gbuffer
                                                            : passes->base;
             MaterialVertexLayout layout;
-            const MaterialLayoutResult laid =
-                BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout);
+            const MaterialLayoutResult laid = BuildMaterialVertexLayout(
+                *mesh, shaders.attributeMask, layout, batch.lightmapTexCoordPair);
             if (laid != MaterialLayoutResult::Ready) {
                 MeshState* state = MeshStateOf(batch.mesh);
                 if (state == nullptr || !state->materialLayoutReported) {
@@ -7150,6 +7200,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             ReportMeshState(batch.mesh, state);
+
+            // 라이트맵 atlas도 머티리얼 텍스처와 같다(장면은 준비된 atlas만 쓰므로 보통 Ready다).
+            const RenderHandle lightmapHandle =
+                lightmapDraw ? RenderHandle{lightmapAtlas->coefficients.slot} : RenderHandle{};
+            if (lightmapDraw && state == RenderResourceState::Ready) {
+                auto lightmapState = handles.State(lightmapHandle);
+                state = !lightmapState ? RenderResourceState::Failed : lightmapState.Value();
+            }
+
             if (!streamsReady || state != RenderResourceState::Ready) {
                 notePending(state);
                 continue;
@@ -7339,7 +7398,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
             auto bindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
                 material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot +
-                1);
+                1 + LightmapTextureBindings);
             auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
                 material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
             bool recorded =
@@ -7429,6 +7488,32 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
+            if (recorded && lightmapDraw) {
+                auto lightmap =
+                    ImportTextureOnce(device, handles, graph, importedTextures, lightmapHandle);
+                recorded = lightmap.IsOk();
+                if (!recorded) {
+                    failedStep = "lightmap atlas import";
+                    failedError = lightmap.Error();
+                }
+
+                bool seen = false;
+                for (const GraphTexture& entry : declared) {
+                    seen = seen || (recorded && entry == lightmap.Value());
+                }
+
+                if (recorded && !seen) {
+                    accesses.Texture(lightmap.Value(), graphics::ResourceAccess::SrvGraphics);
+                    recorded = declared.TryPushBack(lightmap.Value()).IsOk();
+                }
+
+                if (recorded && shaders.lightmapTextureSlot != NoMaterialBindingSlot) {
+                    bindings.Value()[textureBindings++] =
+                        MaterialTextureBinding{graphics::ShaderStage::Pixel,
+                                               shaders.lightmapTextureSlot, lightmap.Value()};
+                }
+            }
+
             if (!recorded) {
                 if (!material->recordFailureReported) {
                     // 장치가 셰이더·파이프라인을 거부하면(DependencyFailed) 그 이유(GLSL
@@ -7464,6 +7549,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             bound.textureCount = textureBindings;
             bound.sparseVolumes = sparseBindings.Value().Data();
             bound.sparseVolumeCount = sparseVolumeBindings;
+            bound.lightmapSamplerSlot =
+                lightmapDraw ? shaders.lightmapSamplerSlot : NoMaterialBindingSlot;
             sections.Value()[0] = mesh->sections[batch.section];
             accesses.Buffer(indexBuffer.Value(), graphics::ResourceAccess::VertexOrIndex);
             draw.pipeline = pipeline.Value();

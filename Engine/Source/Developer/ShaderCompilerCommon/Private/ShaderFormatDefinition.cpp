@@ -1100,6 +1100,7 @@ ShaderFormatFacts MakeShaderFormatFacts(const ShaderFormatDefinition& definition
     facts.capabilityTier = definition.capabilityTier;
     facts.renderPaths = definition.renderPaths;
     facts.dualSourceBlending = definition.dualSourceBlending;
+    facts.staticLighting = definition.staticLighting;
     return facts;
 }
 

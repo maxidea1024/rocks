@@ -44,6 +44,7 @@
 // 스레드: 렌더 lane 전용이다(동기화 없음).
 namespace rocks::render {
 
+class RenderLightmapAtlasTable;
 class RenderMeshTable;
 
 // 장면 capture sky light(실시간이 아닌 CapturedScene — Docs/Design/Renderer 30.3절 RS7b5c2)를
@@ -98,6 +99,12 @@ public:
     // 프레임에 먼저 적용을 끝낸 장면도) 다음 적용의 목록에 넣는다.
     void RebuildRowsUsing(Span<const RenderMaterialId> changed,
                           const RenderMaterialTable& materials, bool applying) noexcept;
+
+    // 라이트맵 atlas 테이블이다(30.6.3절 — 렌더러가 장면을 만들 때 준다, 장면보다 오래 산다).
+    // 없으면 라이트맵을 가진 인스턴스 추가는 계약 위반이다.
+    void SetLightmapAtlases(RenderLightmapAtlasTable* atlases) noexcept {
+        lightmapAtlases_ = atlases;
+    }
 
     // 그리기 거리와 WPO 끄기 거리의 배율이다(render.view_distance_scale — 53.5절). 바뀌면 다음
     // 적용이 끄기 거리가 있는 행을 변경 행으로 둔다(GPU Scene 항목이 배율을 곱한 값이다).
@@ -221,6 +228,19 @@ public:
     const RenderCustomDepthDesc& CustomDepth(uint32 row) const noexcept {
         return customDepth_[row];
     }
+
+    // 구운 정적 조명 값(30.6.3절 RS7e1)이다.
+    const RenderStaticLightingDesc& StaticLighting(uint32 row) const noexcept {
+        return staticLighting_[row];
+    }
+
+    // 라이트맵을 가진 행인가다.
+    bool HasLightmap(uint32 row) const noexcept {
+        return !staticLighting_[row].atlas.IsNull();
+    }
+
+    // 그 행의 라이트맵 atlas가 고품질(HQ) 인코딩인가다(라이트맵이 없으면 거짓).
+    bool IsLightmapHighQuality(uint32 row) const noexcept;
 
     const DrawDistanceRange& DrawDistance(uint32 row) const noexcept {
         return drawDistance_[row];
@@ -434,6 +454,10 @@ private:
     bool RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept;
     void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
 
+    // 구운 정적 조명 값 검사다(위반이면 이유 — 통과면 nullptr).
+    const char* AddStaticLightingViolation(const RenderInstanceDesc& desc,
+                                           const RenderMeshTable& meshes) const noexcept;
+
     // 행 하나의 section 머티리얼·판정·그리기 항목이다(Reserve가 용량을 확보한다).
     struct RowSections {
         explicit RowSections(Allocator& allocator) noexcept
@@ -518,6 +542,7 @@ private:
     Array<uint32> flags_;
     Array<Color> wireframeColor_;
     Array<RenderCustomDepthDesc> customDepth_;
+    Array<RenderStaticLightingDesc> staticLighting_;
     Array<DrawDistanceRange> drawDistance_;
     Array<bool> evaluateWorldOffset_;
     Array<bool> worldOffsetWritesVelocity_;
@@ -552,6 +577,7 @@ private:
     RenderHeterogeneousVolumeTable heterogeneousVolumes_;
     RenderTerrainTable terrains_;
     SkySceneCaptureState skySceneCapture_;
+    RenderLightmapAtlasTable* lightmapAtlases_ = nullptr;
     uint32 liveCount_ = 0;
     uint64 lastFrame_ = 0;
     uint64 clothChangeFrame_ = 0;
