@@ -1,6 +1,6 @@
 # Polyte 설계
 
-기준일: 2026-12-25, 개정 6. 상태: **PY1–PY5 구현**(엔진 빌드 전 — 다음 묶음에서 빌드한다), 다음은 PY6. 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2026-12-25, 개정 7. 상태: **PY1–PY5 구현**(엔진 빌드 전 — 다음 묶음에서 빌드한다), PY6a 구현, 다음은 PY6b. 단계는 [7장](07-StagesTests.ko.md)이다.
 
 Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메시를 작은 삼각형 묶음(cluster)의 계층으로 쿠킹하고, 실행할 때 화면에서 약 1픽셀 오차가 되는 cluster만 GPU가 골라 visibility buffer에 그린 뒤 머티리얼을 픽셀 단위로 평가한다. 삼각형 수가 화면 해상도에 묶이고, LOD를 사람이 만들지 않으며, 메모리는 보이는 만큼만 쓴다.
 
@@ -28,3 +28,4 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 4 | 2026-12-25 | PY3 구현 반영: `StaticMesh::polyte`와 표 bulk, cluster 머리 96 byte, 정점 창과 위치 정밀도 규칙, 잰 크기, page·조각·묶음 표, 대체 메시의 섹션과 tangent, 쿠킹 단계·너겟 키·경고, 엔진 기본 끔, Ignis는 원래 LOD 0(PYD12) |
 | 5 | 2026-12-25 | 리뷰 반영(루트 묶음은 모두 루트 page, 읽을 때 표와 page 대조), 읽기 모듈 `PolyteData` 분리, PY4 상세: page 자리와 cluster 자리 값, "지금은 잎" bit 표(PYD13), 해제한 자리는 바로 다시 씀, 메시 자료의 길, GPU Scene 칸, 고정 LOD(PYD14) |
 | 6 | 2026-12-25 | PY5 상세: 인스턴스 후보는 CPU 가시성 목록(PYD15), 양 끝에서 쓰는 목록(PYD16), pass 표, LOD 비교의 여유, 카운터는 텍스처 readback(PYD18, PYR2 없앰), 용량 늘리기와 상한 CVar |
+| 7 | 2026-12-25 | PY6 상세(PY6a–c로 나눔): 정점과 채움 규칙, pass 표, 무게중심 좌표, 깊이와 velocity 내보내기, 섹션 상태 표의 자리, 시각화 셋, 래스터 대조 방법, PYD19–22 |

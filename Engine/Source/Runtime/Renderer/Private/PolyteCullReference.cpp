@@ -1,5 +1,7 @@
 #include <Renderer/PolyteCullReference.h>
 
+#include "PolyteReferenceTransform.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector3.h>
 #include <Platform/PlatformMath.h>
@@ -48,14 +50,6 @@ PolyteCullAnswer GreaterScaled(double a, double b, double tolerance) noexcept {
                     a * (1.0 - tolerance) > b * (1.0 + tolerance));
 }
 
-Vec3d Load(const shader::ShaderFloat3& value) noexcept {
-    return Vec3d(value.x, value.y, value.z);
-}
-
-Vec3d Load(const shader::ShaderFloat4& value) noexcept {
-    return Vec3d(value.x, value.y, value.z);
-}
-
 double HalfOf(uint32 bits) noexcept {
     return PlatformMath::HalfToFloat(static_cast<uint16>(bits & 0xFFFFu));
 }
@@ -80,10 +74,7 @@ double RoundUpHalf(double value) noexcept {
 }
 
 struct Object {
-    Vec3d position;
-    // local → 상대 world 행렬의 열 셋과, 그 이동의 나머지다.
-    Vec3d columns[3];
-    Vec3d offset;
+    Transform transform;
     Vec3d axisScale;
     double smallestAxis = 0.0;
     double largestAxis = 0.0;
@@ -108,17 +99,10 @@ struct Projected {
 
 Object LoadObject(const shader::ShaderFloat4* entry) noexcept {
     Object object;
-    object.position = Load(entry[GpuSceneCurrentPositionFloat4]);
-    double* const offsets[] = {&object.offset.x, &object.offset.y, &object.offset.z};
-    for (uint32 column = 0; column < 3; ++column) {
-        const shader::ShaderFloat4& row = entry[GpuSceneCurrentMatrixFloat4 + column];
-        object.columns[column] = Load(row);
-        *offsets[column] = row.w;
-    }
-
-    const Vec3d& x = object.columns[0];
-    const Vec3d& y = object.columns[1];
-    const Vec3d& z = object.columns[2];
+    object.transform = LoadTransform(entry);
+    const Vec3d& x = object.transform.columns[0];
+    const Vec3d& y = object.transform.columns[1];
+    const Vec3d& z = object.transform.columns[2];
     object.axisScale = Vec3d(PlatformMath::Sqrt(x.x * x.x + y.x * y.x + z.x * z.x),
                              PlatformMath::Sqrt(x.y * x.y + y.y * y.y + z.y * z.y),
                              PlatformMath::Sqrt(x.z * x.z + y.z * y.z + z.z * z.z));
@@ -129,14 +113,6 @@ Object LoadObject(const shader::ShaderFloat4* entry) noexcept {
         math::Max(object.axisScale.x, math::Max(object.axisScale.y, object.axisScale.z));
     object.worldPad = entry[GpuSceneWorldOffsetFloat4].x;
     return object;
-}
-
-// 카메라에 상대적인 world 위치다.
-Vec3d Translate(const Object& object, const PolyteCullCamera& camera, const Vec3d& local) noexcept {
-    const Vec3d relative(Dot(local, object.columns[0]) + object.offset.x,
-                         Dot(local, object.columns[1]) + object.offset.y,
-                         Dot(local, object.columns[2]) + object.offset.z);
-    return (object.position - Load(camera.positionHigh)) + (relative - Load(camera.positionLow));
 }
 
 class Selector {
@@ -306,7 +282,7 @@ Projected Selector::ProjectSphere(const Vec3d& local, double localRadius) const 
         return Projected{1.0, false};
     }
 
-    const Vec3d center = Translate(object_, view_->current, local);
+    const Vec3d center = Translate(object_.transform, view_->current, local);
     const double radius = localRadius * object_.largestAxis;
     const double nearest = view_->nearPlane;
     const double distanceSquared = Dot(center, center);
@@ -358,7 +334,6 @@ BoxAnswer Selector::TestBox(const Box& box) const noexcept {
     };
     const Vec3d extent = box.extent + Vec3d(pad(object_.axisScale.x), pad(object_.axisScale.y),
                                             pad(object_.axisScale.z));
-    const shader::ShaderFloat4x4& matrix = view_->current.translatedToClip;
     double minW = 1.0e30;
     double maxW = -1.0e30;
     double magnitude = 0.0;
@@ -369,23 +344,17 @@ BoxAnswer Selector::TestBox(const Box& box) const noexcept {
         const Vec3d local = box.center + Vec3d((corner & 1) != 0 ? extent.x : -extent.x,
                                                (corner & 2) != 0 ? extent.y : -extent.y,
                                                (corner & 4) != 0 ? extent.z : -extent.z);
-        const Vec3d at = Translate(object_, view_->current, local);
-        double clip[4] = {};
-        for (uint32 column = 0; column < 4; ++column) {
-            clip[column] = at.x * matrix[0][column] + at.y * matrix[1][column] +
-                           at.z * matrix[2][column] + matrix[3][column];
-        }
-
-        minW = math::Min(minW, clip[3]);
-        maxW = math::Max(maxW, clip[3]);
-        magnitude =
-            math::Max(magnitude, math::Abs(clip[0]) + math::Abs(clip[1]) + math::Abs(clip[3]));
-        const double outward[4] = {clip[0], clip[1], -clip[0], -clip[1]};
+        const ClipPosition clip =
+            ToClip(view_->current, Translate(object_.transform, view_->current, local));
+        minW = math::Min(minW, clip.w);
+        maxW = math::Max(maxW, clip.w);
+        magnitude = math::Max(magnitude, math::Abs(clip.x) + math::Abs(clip.y) + math::Abs(clip.w));
+        const double outward[4] = {clip.x, clip.y, -clip.x, -clip.y};
         for (uint32 side = 0; side < 4; ++side) {
-            sides[side] = math::Min(sides[side], outward[side] - clip[3]);
+            sides[side] = math::Min(sides[side], outward[side] - clip.w);
         }
 
-        const Vec3d ndc(clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3]);
+        const Vec3d ndc(clip.x / clip.w, clip.y / clip.w, clip.z / clip.w);
         low = Vec3d(math::Min(low.x, ndc.x), math::Min(low.y, ndc.y), math::Min(low.z, ndc.z));
         high = Vec3d(math::Max(high.x, ndc.x), math::Max(high.y, ndc.y), math::Max(high.z, ndc.z));
     }

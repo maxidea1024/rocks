@@ -10,6 +10,9 @@
 | PY4 | `RendererPolyte`·`PolytePageStreaming`·`PolyteGpu`: 버퍼, 루트 page, 메시 등록·해제, 모든 page 읽기. GPU Scene의 인스턴스 판정(1.3절의 메시·머티리얼 조건) | PY3 |
 | PY5 | 인스턴스·계층·cluster culling, 두 단계 HZB, 통계 readback | PY4 |
 | PY6 | (PYR1 먼저) 1.3절의 view 조건과 CPU 그리기 목록에서 빼기, 소프트웨어·하드웨어 래스터(고정 기능), visibility buffer, 깊이·velocity 내보내기, 시각화 Triangles·Clusters·Raster Mode | PY5 |
+| PY6a | page 읽기 셰이더, visibility buffer, `PolyteRasterGpu`, CPU 참조와 Sandbox 대조 | PYR1 |
+| PY6b | 섹션 상태 표, `RendererGpu` 연결: view마다 후보 나누기, Main과 Post 순서, 깊이와 velocity 내보내기 | PY6a |
+| PY6c | 시각화 셋, 뷰포트 메뉴 | PY6b |
 | PY7 | bin 나누기, `PolyteVertexInput`, 셰이딩 compute, 섹션 상태, 정적 조명, Layered. 끝나면 Windows 프로필의 `polyte`를 켠다 | PY6 |
 | PY8 | 머티리얼 래스터 bin: Masked, pixel depth offset, WPO와 거리 끔 | PY7 |
 | PY9 | 그림자, custom depth, 선택·집기, 카드 캡처, ISM | PY7 |
@@ -33,7 +36,9 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 
 - 고른 cluster 집합이 CPU 참조(`Renderer/PolyteCullReference.h`, 배정밀도)와 같다. 비교하는 두 값이 거의 같아 반올림으로 갈릴 수 있는 cluster는 참조가 "모름"으로 돌려주고, 그것은 골라도 고르지 않아도 맞다. 참조 자체는 CPU 시험에서 여러 거리의 절단면이 틈 없이 닫히는지로 확인한다.
 - Sandbox `RunPolyteCullChecks`(PY5): 구를 그 자리에서 빌드해 올리고 원근과 직교 view를 본다. page가 올라오는 프레임마다 같고, 이전 HZB가 모두 가려도 Post까지 하면 가림이 없을 때와 같다. 두 HZB가 같으면 그 깊이로 본 참조와 같다. 같은 cluster를 두 번 고르지 않는다. 목록을 8칸으로 줄여도 몇 프레임 뒤 다시 같아진다.
-- 소프트웨어만, 하드웨어만, 섞은 래스터의 깊이 영상이 같은 픽셀에서 정해진 오차 안이고 빈 픽셀이 같다.
+- Sandbox `RunPolyteRasterChecks`(PY6a): 원근에서 섞음, 소프트웨어만, 하드웨어만, Main이 모두 가린 프레임과 직교 둘을 그려 CPU 참조와 구멍을 본다. 거울로 뒤집은 것, 눌린 것, 가까운 평면에 잘린 양면, 숨긴 섹션이 들어 있다. 단위 시험 `PolyteRasterReference_*`는 참조 자신이 틀린 픽셀을 찾는지 본다.
+- 소프트웨어만, 하드웨어만, 섞은 래스터가 CPU 참조(`Renderer/PolyteRasterReference.h`, 배정밀도)와 맞는다. 맞음의 뜻은 둘이다. (1) GPU 픽셀이 가리키는 삼각형은 1/128 픽셀 넓힌 모양으로 그 픽셀 중심을 덮고, 깊이가 그 삼각형 평면의 값과 정해진 오차 안이다. (2) 1/128 픽셀 좁힌 모양으로 픽셀 중심을 덮는 어떤 삼각형도 GPU 깊이보다 오차 넘게 앞에 있지 않다. 반올림이 갈리는 가장자리 픽셀을 빼지 않고도 틀린 픽셀을 모두 잡는다.
+- 닫힌 구를 그린 영상에 구멍(빈 픽셀이 실루엣 안에 있음)이 없다. 세 방식 모두 본다.
 - 자가 검사 장면 PY: 같은 장면을 대체 메시(오차 0)와 Polyte로 그려 GBuffer와 최종 색을 비교한다. 장면에는 머티리얼 셋, 섹션 숨김, 음수 배율, 양면, Masked, WPO, 움직이는 인스턴스, 카메라 끊김, 가까운 평면에 걸친 메시가 있다.
 - 두 단계 culling: 벽이 갑자기 사라지는 프레임에 뒤 물체가 바로 보인다.
 - 스트리밍: 자리를 page 4개로 줄여도 구멍이 없고, 요청 결과가 충분해지면 상주 전체와 같은 영상이 된다. 읽기 실패·메시 해제·재등록을 섞는다.
@@ -63,6 +68,10 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 | PYD16 | 노드와 cluster 후보 목록은 버퍼 하나를 Main과 Post가 양 끝에서 쓴다 | 버퍼를 둘로 나누면 한쪽이 남아도 다른 쪽이 넘친다. UE의 cluster 후보 목록과 같은 방식이다 |
 | PYD17 | Post는 보류한 것을 LOD부터 다시 시험한다 | 답이 같으므로 플래그와 분기가 필요 없다 |
 | PYD18 | 카운터 readback은 텍스처로 한다 | 네 백엔드에 이미 있는 길이다. 양이 적어 버퍼 readback을 새로 만들 이유가 없다 |
+| PYD19 | 하드웨어 래스터는 장면 깊이를 붙이고 먼저 시험한다 | attachment 없는 raster pass를 새로 만들지 않아도 되고, Post에서 가려진 픽셀의 atomic을 줄인다. 답은 visibility buffer가 정하므로 시험이 있든 없든 결과가 같다 |
+| PYD20 | 양면과 숨김은 bin이 아니라 섹션 상태의 bit다 | 고정 기능 bin이 하나로 남는다. 뒷면을 PS가 버리므로 큰 뒷면 삼각형에 픽셀 비용이 든다. 대부분의 삼각형은 소프트웨어로 가므로 작다. UE는 파이프라인 상태로 나눈다. 이름 있는 차이다 |
+| PYD21 | 소프트웨어 래스터의 모서리식은 32비트 정수이고 삼각형은 64픽셀 이하다 | 틈과 겹침이 없음을 식으로 보일 수 있다. UE는 float이고 상자를 64픽셀로 자른다 |
+| PYD22 | velocity는 무게중심 좌표로 되찾은 local 위치로 계산한다 | 6.1.2절 |
 
 ## 7.4 선행 요구
 

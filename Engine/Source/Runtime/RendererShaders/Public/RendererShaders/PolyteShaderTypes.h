@@ -10,6 +10,11 @@ ROCKS_SHADER_TYPE_NAME(PolyteNodeCullComputeType, "PolyteNodeCullCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteClusterCullComputeType, "PolyteClusterCullCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteCullArgsComputeType, "PolyteCullArgsCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteCullCountersComputeType, "PolyteCullCountersCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteClearComputeType, "PolyteClearCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteRasterArgsComputeType, "PolyteRasterArgsCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteRasterSoftwareComputeType, "PolyteRasterSoftwareCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwareVertexType, "PolyteRasterHardwareVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwarePixelType, "PolyteRasterHardwarePixel");
 
 inline constexpr char PolyteSceneName[] = "polyteScene";
 inline constexpr char PolyteCandidatesName[] = "polyteCandidates";
@@ -25,5 +30,10 @@ inline constexpr char PolyteVisibleName[] = "polyteVisible";
 inline constexpr char PolytePostInstancesName[] = "polytePostInstances";
 inline constexpr char PolyteArgumentsName[] = "polyteArguments";
 inline constexpr char PolyteCounterTargetName[] = "polyteCounterTarget";
+inline constexpr char PolyteSectionsName[] = "polyteSections";
+inline constexpr char PolyteStateReadName[] = "polyteStateRead";
+inline constexpr char PolyteVisibleReadName[] = "polyteVisibleRead";
+inline constexpr char PolyteRasterArgumentsName[] = "polyteRasterArguments";
+inline constexpr char PolyteVisibilityName[] = "polyteVisibility";
 
 } // namespace rocks::render

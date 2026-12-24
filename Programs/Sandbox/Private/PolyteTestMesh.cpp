@@ -55,8 +55,9 @@ bool PolyteSphereShape::Make(uint32 rings, uint32 slices) noexcept {
     for (uint32 ring = 0; ring < rings; ++ring) {
         for (uint32 slice = 0; slice < slices; ++slice) {
             const uint32 at = ring * stride + slice;
-            const uint32 corners[6] = {at,     at + stride, at + 1,
-                                       at + 1, at + stride, at + stride + 1};
+            // UE처럼 (c − a) × (b − a)가 바깥쪽이다.
+            const uint32 corners[6] = {at,     at + 1,          at + stride,
+                                       at + 1, at + stride + 1, at + stride};
             for (const uint32 corner : corners) {
                 (void)indices.TryPushBack(corner);
             }

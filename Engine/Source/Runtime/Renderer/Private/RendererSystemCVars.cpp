@@ -158,7 +158,7 @@ constinit CVar<float> PolyteMinPixelsPerEdgeHardwareVar =
     cvar::Var("render.polyte.min_pixels_per_edge_hw", PolyteSettings{}.minPixelsPerEdgeHardware)
         .Help("Polyte clusters whose triangle edges are longer than this many pixels are drawn "
               "with the hardware rasterizer (UE r.Nanite.MinPixelsPerEdgeHW).")
-        .Range(1.0f, 4096.0f);
+        .Range(1.0f, 64.0f);
 
 constinit CVar<int32> PolyteMaxNodesVar =
     cvar::Var("render.polyte.max_nodes", static_cast<int32>(PolyteSettings{}.maxNodes))

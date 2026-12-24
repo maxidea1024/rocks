@@ -83,18 +83,61 @@ HZB는 view 하나의 것 하나를 묶는다. 그림자처럼 HZB가 없는 vie
 
 cluster마다 둘 중 하나를 고른다.
 
-- **하드웨어**: 투영한 가장 긴 모서리가 `render.polyte.min_pixels_per_edge_hw`(기본 32)보다 크거나, 가까운 평면에 걸친다
+- **하드웨어**: 투영한 가장 긴 모서리가 `render.polyte.min_pixels_per_edge_hw`(기본 32, 1–64)보다 크거나, 가까운 평면에 걸친다
 - **소프트웨어**: 나머지. compute가 삼각형을 직접 채운다
 
-소프트웨어 래스터는 픽셀 1/256 고정소수 격자, 왼쪽 위 채움 규칙, 삼각형 상자 순회다. 상자가 넓으면 줄 단위로 시작·끝을 계산한다. 격자와 규칙이 하드웨어와 같아야 두 방식의 경계에 틈이 없다. D3D와 Vulkan 모두 8비트 서브픽셀을 요구 조건으로 확인한다.
+모서리의 투영 길이는 LOD 구에서 가장 작은 거리로 어림한 위쪽 한계다. 그래서 소프트웨어로 가는 삼각형은 어느 축으로도 한계 픽셀보다 넓지 않다. 한계의 최댓값이 64인 것은 정수 계산이 32비트에 들게 하기 위해서다(PYD21).
 
-하드웨어 래스터는 cluster마다 인스턴스 하나, 정점 384개짜리 간접 그리기다. VS가 page에서 정점을 읽는다. PS는 색 타깃 없이 visibility buffer에 atomic으로 쓴다. 메시 셰이더 경로는 나중 최적화다.
+### 5.5.1 정점
+
+두 방식은 같은 함수(`Polyte/PolytePage.rsh`, `Polyte/PolyteRaster.rsh`)로 같은 차례로 정점을 구하고 모두 `precise`를 붙인다. 격자 위치를 풀고, GPU Scene의 현재 변환과 카메라 위치의 상위와 하위로 translated world를 만들고, view의 clip 행렬(jitter 포함)을 곱한다. 이웃 cluster가 서로 다른 방식으로 그려져도 같은 정점은 같은 clip 값이다.
+
+### 5.5.2 소프트웨어
+
+thread group 하나(64 thread)가 cluster 하나를 맡는다. 정점을 모두 변환해 groupshared에 두고, 그다음 thread마다 삼각형을 최대 둘씩 채운다.
+
+1. NDC를 화면 픽셀로 바꾸고 1/256 단위로 반올림한다. 하드웨어와 같은 16.8 고정소수다. D3D11부터는 이 정밀도가 정해져 있고, Vulkan은 `subPixelPrecisionBits`가 8 이상인지 확인한다. 아니면 `PolyteCaps::supported`가 거짓이다.
+2. 넓이의 부호로 앞뒤를 정한다. 뒤집는 조건은 음수 배율과 view의 뒤집기다. 뒷면이고 양면이 아니면 버린다. 양면이면 두 정점을 바꿔 같은 식을 쓴다. 넓이 0은 버린다.
+3. 정점에서 상자를 구해 픽셀 중심이 들 수 있는 범위로 줄이고 view 사각형으로 자른다.
+4. 상자의 첫 픽셀 중심을 원점으로 옮긴 정수 모서리식 셋을 만든다. 왼쪽과 위 모서리가 아니면 1을 뺀다. 상자가 4픽셀보다 넓으면 줄마다 시작과 끝을 나눗셈으로 구하고, 아니면 모두 본다.
+5. 깊이는 화면에서 선형인 device Z를 무게중심 좌표로 보간한다.
+
+모서리식이 정수라서 이웃한 두 삼각형이 같은 픽셀을 함께 채우거나 함께 놓치지 않는다. UE는 같은 식을 float로 계산한다.
+
+### 5.5.3 하드웨어
+
+cluster마다 인스턴스 하나이고 정점은 384개다. 간접 그리기 한 번이 모두 그린다. VS는 `SV_InstanceID`로 보이는 목록의 뒤쪽 항목을, `SV_VertexID`로 삼각형을 찾아 page에서 읽는다. 삼각형 수를 넘은 정점과 숨긴 섹션의 정점은 NaN 위치를 내서 버리게 한다.
+
+PS는 색 대상 없이 visibility buffer에 `InterlockedMax`한다. 장면 깊이를 `[earlydepthstencil]`로 붙이고 GreaterEqual로 시험하며 쓰지 않는다(PYD19). 첫 그리기가 장면 깊이를 0으로 지운다. Post에서는 이미 그려진 것 뒤의 픽셀이 여기서 걸러진다. 뒷면은 파이프라인이 아니라 PS가 `SV_IsFrontFace`로 버린다(PYD20). 그래서 양면인 섹션과 아닌 섹션이 한 번의 그리기에 섞일 수 있다.
+
+메시 셰이더 경로는 나중 최적화다.
+
+### 5.5.4 pass
+
+| 차례 | 셰이더 | 일 |
+|---|---|---|
+| 1 | `PolyteClearCompute` | Main만. visibility buffer를 0으로 지운다 |
+| 2 | `PolyteRasterArgsCompute` | 이번 단계에 더해진 두 구간으로 간접 dispatch와 간접 그리기 인자를 만든다. Main의 구간은 0부터이고 Post는 Main이 적어 둔 두 카운터부터다 |
+| 3 | `PolyteRasterSoftwareCompute` | 목록 앞쪽 cluster마다 group 하나 |
+| 4 | `PolyteRasterHardwareVertex`·`Pixel` | 목록 뒤쪽 cluster마다 인스턴스 하나 |
+
+Group 수가 65535를 넘을 수 있으므로 인자는 `ComputeDispatch.rsh`의 접기 규칙을 쓴다. 한 번의 래스터는 view 하나다. 그림자처럼 view가 여럿인 경우는 PY9에서 목록의 view 번호로 넓힌다. culling 객체는 한 프레임에 여러 view가 차례로 쓰고, 카운터는 프레임마다 view 하나씩 돌아가며 읽는다. 용량은 한 번이라도 넘친 view에 맞춰 자란다.
+
+`PolyteRasterGpu`가 이 pass들을 소유하고 `PolyteCullOutput`을 받는다. 시험은 강제 방식(`PolyteRasterMode`: 섞음, 소프트웨어만, 하드웨어만)을 준다. culling이 방식을 고르므로 강제는 cluster culling의 배율로 한다. 소프트웨어만은 가까운 평면에 걸친 cluster가 없는 장면에서만 쓴다.
 
 ## 5.6 visibility buffer
 
 `R64Uint` 이미지 하나다. 위 32비트는 reversed-Z 깊이의 float bit, 아래 32비트는 `보이는 cluster 번호 + 1`(25비트)과 삼각형 번호(7비트)다. `InterlockedMax`가 깊이 시험을 겸한다. 0은 빈 픽셀이다. 깊이가 같으면 번호가 큰 쪽이 이기므로 결과는 GPU 실행 순서와 무관하다.
 
+보이는 cluster 번호는 목록의 자리(0부터 용량 − 1까지)다. 양 끝에서 쓰는 목록이라 소프트웨어와 하드웨어가 겹치지 않는다. 그래서 `render.polyte.max_visible_clusters`의 상한은 2^25 − 1이다.
+
+배치와 부호화는 `Shared/PolyteVisibilityLayout.h`와 `Polyte/PolyteVisibility.rsh`가 정한다. 읽는 pass는 `Texture2D<uint64_t>`로 읽는다. 픽셀에서 표면을 되찾는 순서는 cluster 번호 → 목록 항목(GPU Scene 행, cluster 자리, view) → page의 삼각형 → 정점 셋이다.
+
 그림자와 깊이만 필요한 view는 같은 경로를 32비트 깊이 이미지(`R32Uint`)로 그린다.
+
+### 5.6.1 무게중심 좌표
+
+`PolyteBarycentrics`는 세 정점의 clip 위치와 픽셀의 NDC에서 원근이 맞는 무게중심 좌표와 그 화면 기울기 둘을 구한다. 각 정점을 (x, y, w) 벡터로 보고 역행렬 대신 세 외적의 행렬식을 쓰므로, w가 음수인 정점이 있어도(가까운 평면에 걸친 삼각형) 맞다. 결과를 쓰는 곳은 velocity(6.1절)와 PY7의 정점 속성이다.
 
 ## 5.7 래스터 bin
 
@@ -102,8 +145,8 @@ cluster마다 둘 중 하나를 고른다.
 
 - 정점: WPO
 - 픽셀: Masked의 opacity mask, pixel depth offset
-- 양면은 고정 기능 bin의 변형이다
+- 양면은 bin이 아니다. 한 bin 안에서 섹션 상태(6.3절)의 bit로 정한다(PYD20)
 
-bin은 (래스터 프로그램, 양면, 스킨 여부) 조합마다 하나다. 섹션이 숨겨져 있으면 **아무것도 그리지 않는 bin**으로 보낸다. cluster의 머티리얼 범위마다 bin을 정하므로 한 cluster가 여러 bin에 들어갈 수 있다. 순서는 세기 → 자리 잡기 → 채우기 compute 세 pass다.
+bin은 (래스터 프로그램, 스킨 여부) 조합마다 하나다. 섹션이 숨겨져 있으면 **아무것도 그리지 않는 bin**으로 보낸다. cluster의 머티리얼 범위마다 bin을 정하므로 한 cluster가 여러 bin에 들어갈 수 있다. 순서는 세기 → 자리 잡기 → 채우기 compute 세 pass다.
 
 WPO는 `worldPositionOffsetDisableDistance`보다 멀면, 픽셀 셰이더는 `nanitePixelProgrammableDistance`보다 멀면 고정 기능 bin으로 바꾼다. WPO가 켜진 인스턴스의 경계는 머티리얼 최대 변위만큼 넓힌다.

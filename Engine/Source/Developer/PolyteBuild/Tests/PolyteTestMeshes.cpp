@@ -39,6 +39,15 @@ void AddGrid(TestMesh& mesh, uint32 first, uint32 rows, uint32 columns, SectionO
     }
 }
 
+// firstIndex부터의 삼각형을 뒤집는다. 앞면은 UE처럼 (c − a) × (b − a) 쪽이다.
+void FlipTriangles(TestMesh& mesh, usize firstIndex) {
+    for (usize index = firstIndex; index < mesh.indices.Size(); index += 3) {
+        const uint32 kept = mesh.indices[index + 1];
+        mesh.indices[index + 1] = mesh.indices[index + 2];
+        mesh.indices[index + 2] = kept;
+    }
+}
+
 float Angle(uint32 index, uint32 count) {
     // 끝 정점이 첫 정점과 bit까지 같은 자리에 놓인다.
     return static_cast<float>(index % count) / static_cast<float>(count) * 2.0f * math::Pi<float>;
@@ -75,6 +84,7 @@ void MakeSphere(TestMesh& mesh, uint32 rings, uint32 slices, uint32 sectionCount
 
     AddGrid(mesh, 0, rings, slices,
             [&](uint32, uint32 column) noexcept { return column * sectionCount / slices; });
+    FlipTriangles(mesh, 0);
 }
 
 void MakeTorus(TestMesh& mesh, uint32 rings, uint32 slices) {
@@ -95,6 +105,7 @@ void MakeTorus(TestMesh& mesh, uint32 rings, uint32 slices) {
     }
 
     AddGrid(mesh, 0, rings, slices, [](uint32, uint32) noexcept { return 0u; });
+    FlipTriangles(mesh, 0);
 }
 
 void MakeSectionBox(TestMesh& mesh, uint32 cells) {
@@ -120,10 +131,8 @@ void MakeSectionBox(TestMesh& mesh, uint32 cells) {
         const auto firstIndex = mesh.indices.Size();
         AddGrid(mesh, first, cells, cells, [face](uint32, uint32) noexcept { return face; });
         // 두 방향의 면이 모두 바깥을 보게 한다.
-        for (usize index = firstIndex; side > 0.0f && index < mesh.indices.Size(); index += 3) {
-            const uint32 kept = mesh.indices[index + 1];
-            mesh.indices[index + 1] = mesh.indices[index + 2];
-            mesh.indices[index + 2] = kept;
+        if (side < 0.0f) {
+            FlipTriangles(mesh, firstIndex);
         }
     }
 }
@@ -162,8 +171,8 @@ void MakeCards(TestMesh& mesh, uint32 count) {
         AddVertex(mesh, center + right - up, normal, Vec2(1.0f, 0.0f));
         AddVertex(mesh, center - right + up, normal, Vec2(0.0f, 1.0f));
         AddVertex(mesh, center + right + up, normal, Vec2(1.0f, 1.0f));
-        AddTriangle(mesh, first, first + 1, first + 2, 0);
-        AddTriangle(mesh, first + 2, first + 1, first + 3, 0);
+        AddTriangle(mesh, first, first + 2, first + 1, 0);
+        AddTriangle(mesh, first + 2, first + 3, first + 1, 0);
     }
 }
 

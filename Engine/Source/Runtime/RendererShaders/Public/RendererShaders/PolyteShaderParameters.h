@@ -11,7 +11,8 @@
 // Polyte 엔진 셰이더의 상수와 자원이다(Docs/Design/Polyte 5장). 빌드가
 // PolyteShaderParameters.shaderparams.h(생성 표)와 /Engine/Generated/RendererShaders/<구조체
 // 이름>.rsh(생성 HLSL)를 만든다. 버퍼의 배치는 Shared/PolyteLayout.h와
-// Shared/PolyteCullLayout.h이고 채우는 쪽은 Renderer/PolyteCullGpu다.
+// Shared/PolyteCullLayout.h, Shared/PolyteVisibilityLayout.h이고 채우는 쪽은
+// Renderer/PolyteCullGpu와 Renderer/PolyteRasterGpu다.
 namespace rocks::render {
 
 // culling CS들의 자원이다. CS마다 저마다 일부만 쓴다.
@@ -47,6 +48,31 @@ ROCKS_SHADER_PARAMETERS(Name = "PolyteCull", RootConstants)
 struct alignas(16) PolyteCullConstants {
     shader::ShaderUint4 polyteControl;
     shader::ShaderUint4 polyteCapacity;
+};
+
+// 래스터 셰이더들의 자원이다(5.5절). 셰이더마다 저마다 일부만 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "PolyteRasterResources")
+struct alignas(16) PolyteRasterParameters {
+    // culling과 같은 GPU Scene 항목과 view 표다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteViews;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    // 섹션의 상태다(6.3절).
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+    // culling의 카운터와 보이는 cluster 목록이다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteStateRead;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    // 간접 dispatch와 draw의 인자다.
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteRasterArguments;
+    // 픽셀마다 가장 가까운 삼각형이다.
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<uint64, shader::ShaderImageR64ui>>
+        polyteVisibility;
+};
+
+// 그 상수다(16 byte — 뜻은 Polyte/PolyteRaster.rsh).
+ROCKS_SHADER_PARAMETERS(Name = "PolyteRaster", RootConstants)
+struct alignas(16) PolyteRasterConstants {
+    shader::ShaderUint4 polyteRasterSize;
 };
 
 } // namespace rocks::render

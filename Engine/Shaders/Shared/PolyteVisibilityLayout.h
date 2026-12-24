@@ -1,0 +1,51 @@
+// Polyte visibility buffer와 섹션 상태 표의 배치다(Docs/Design/Polyte 5.5–5.6·6.3절).
+#pragma once
+
+#include "PolyteLayout.h"
+
+#if defined(ROCKS_SHADER_MODEL_MAJOR)
+#define ROCKS_POLYTE_VISIBILITY_CONSTANT static const uint
+#else
+#include <Base/Types.h>
+namespace rocks::polyte_layout {
+#define ROCKS_POLYTE_VISIBILITY_CONSTANT inline constexpr rocks::uint32
+#endif
+
+// ---- visibility buffer(R64Uint)의 픽셀 ----
+// 위 32 bit는 reversed-Z 깊이의 float bit이고, 아래 32 bit는 삼각형 번호(0) | 보이는 목록의 자리 + 1(7)이다.
+// 0은 빈 픽셀이다.
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisibilityTriangleBits = 7u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisibilityTriangleMask = 127u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisibilityMaxClusters = (1u << 25u) - 1u;
+
+// ---- 래스터 ----
+// 픽셀 하나를 나누는 고정소수 단위의 수다. 하드웨어의 16.8과 같다.
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSubpixelBits = 8u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSubpixels = 1u << 8u;
+// 소프트웨어로 채우는 삼각형이 한 축으로 덮는 픽셀 수의 한계다. 모서리식이 32 bit 정수에 든다.
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSoftwareMaxPixels = 64u;
+// 소프트웨어 래스터의 그룹 하나가 cluster 하나를 맡는 thread 수다.
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterGroupSize = 64u;
+// 하드웨어 래스터의 인스턴스 하나가 그리는 정점 수다.
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteClusterDrawVertices = PolyteLayoutMaxTriangles * 3u;
+
+// ---- 간접 인자(PolyteRasterArguments)의 byte 자리 ----
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterDispatchOffset = 0u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterDrawOffset = 16u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterArgumentWords = 8u;
+
+// ---- 섹션 상태(PolyteSections): 섹션마다 uint 하나 ----
+// 줄의 시작 + 1은 GPU Scene 항목 WorldOffset의 w다. 0이면 표가 없고 모든 섹션의 상태는 0이다.
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionTwoSided = 1u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionHidden = 2u;
+
+ROCKS_SHADER_STATIC_ASSERT(PolyteVisibilityTriangleMask + 1u == PolyteLayoutMaxTriangles,
+                           "a pixel names every triangle of a cluster");
+ROCKS_SHADER_STATIC_ASSERT(PolyteVisibilityMaxClusters ==
+                               (~0u >> PolyteVisibilityTriangleBits),
+                           "a pixel names every place of the visible list");
+
+#undef ROCKS_POLYTE_VISIBILITY_CONSTANT
+#if !defined(ROCKS_SHADER_MODEL_MAJOR)
+} // namespace rocks::polyte_layout
+#endif

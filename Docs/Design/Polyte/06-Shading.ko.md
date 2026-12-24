@@ -2,7 +2,7 @@
 
 ## 6.1 내보내기
 
-visibility buffer에서 다음을 만든다. 모두 전체 화면 픽셀 pass다.
+visibility buffer에서 다음을 만든다. 모두 전체 화면 픽셀 pass다. 스텐실과 bin 번호는 PY7에서 넣는다. 보통 메시의 스텐실도 base pass가 쓰기 때문이다.
 
 | 출력 | 내용 |
 |---|---|
@@ -10,6 +10,16 @@ visibility buffer에서 다음을 만든다. 모두 전체 화면 픽셀 pass다
 | 스텐실 | 보통 메시와 같은 비트(decal 받기, 조명 채널 등) |
 | velocity | 인스턴스의 이전 변환으로 픽셀마다 계산. 움직이지 않은 인스턴스는 쓰지 않는다(보통 경로와 같은 규칙). WPO가 있는 cluster는 이전 프레임 WPO도 계산한다 |
 | 셰이딩 bin 번호 | 픽셀이 속한 섹션 머티리얼의 bin(16비트) + 플래그 |
+
+### 6.1.1 깊이
+
+`PolyteDepthExportPixel`이 `SV_Depth`로 쓴다. 빈 픽셀은 버린다. 깊이 시험은 GreaterEqual이므로 Main 뒤와 Post 뒤에 같은 pass를 두 번 돌려도 된다. 그 뒤의 보통 depth prepass와 base pass는 지우지 않고 이어 그린다. prepass를 끈 view도 Polyte 깊이는 base pass보다 먼저 있어야 하므로 이 pass는 그대로 돈다. 그때 culling은 가림을 보지 않는다(이전 HZB의 조건이 prepass다).
+
+### 6.1.2 velocity
+
+보통 velocity pass가 만든 대상에 이어 쓴다. `PolyteVelocityExportPixel`은 visibility buffer의 깊이를 `SV_Depth`로 내고 GreaterEqual로 시험해, 보통 메시에 가린 픽셀을 건드리지 않는다.
+
+어느 인스턴스가 velocity를 쓰는지는 보통 경로와 같은 CPU 판정이다(움직임, 화소 애니메이션, WPO, 화면에서 너무 작은 물체 빼기). 결과를 culling 후보의 첫 word에 플래그로 싣고, 그 word는 보이는 cluster까지 그대로 간다. 픽셀은 5.6.1절의 무게중심 좌표로 local 위치를 되찾아 현재와 이전 변환을 곱하고 `EncodeSceneVelocity`로 적는다. UE는 깊이에서 world 위치를 되찾아 역변환을 곱하지만, 변환의 역행렬을 GPU Scene에 두지 않아도 되고 한 축을 누른 물체에서도 맞는 이 방식을 쓴다.
 
 ## 6.2 머티리얼 셰이딩
 
@@ -36,6 +46,8 @@ UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileC
 | 머티리얼 없음 | 기본 머티리얼의 bin |
 | 편집기 섹션 강조·격리 | 강조는 셰이딩 플래그, 격리는 나머지를 숨김 |
 
+표는 `PolyteSectionTable`(typed uint 버퍼, 줄마다 원소 하나 — raw 버퍼는 Vulkan 셰이더마다 넷까지라 아낀다)이고 PY6이 bit 둘, 양면과 숨김을 넣는다. 나머지 bit는 PY7의 셰이딩 bin과 PY8의 래스터 bin이 쓴다. 줄의 시작은 GPU Scene 항목 `WorldOffset`의 w에 정수값 float로 둔다. 상한은 1,600만 줄이다. 줄을 갖는 것은 Polyte로 그리는 행뿐이고 `ElementRangeAllocator`로 나눈다. 바뀐 것은 `RenderScene::MaterialStamp`로 안다. 표가 넘치면 그 행은 대체 메시로 그리고 Warning을 한 번 낸다.
+
 상태가 바뀌면 그 프리미티브의 줄만 다시 올린다. 메시 데이터와 cluster는 바뀌지 않는다. 대체 메시로 그릴 때와 Polyte로 그릴 때 같은 상태가 같은 결과를 내는 것을 시험한다.
 
 ## 6.4 다른 기능
@@ -57,5 +69,7 @@ UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileC
 ## 6.5 시각화
 
 view mode "Polyte Visualization"의 종류: Overview, Triangles, Clusters, Groups, Primitives, Instances, Pages, Overdraw, Raster Mode, Raster Bins, Shading Bins, Mask, Material Count, Fallback(대체 메시로 그린 인스턴스와 이유). 마지막 종류는 UE에 없다. "왜 이 메시는 Polyte가 아닌가"를 화면에서 바로 알 수 있게 1.3절의 번호별 색을 준다.
+
+PY6이 넣는 것은 Triangles, Clusters, Raster Mode 셋이다. `ViewDesc::polyteVisualization`이 고르고, 후처리 뒤 화면에 visibility buffer를 다시 읽어 색을 칠한다. 색은 번호의 해시이고 법선 없이 깊이의 기울기로 옅은 음영을 준다. 보통 메시가 앞에 있는 픽셀과 Polyte가 아닌 픽셀은 원래 화면을 어둡게 남긴다.
 
 통계: 인스턴스·노드·cluster·삼각형 수(후보, 보임, 소프트웨어, 하드웨어), 상주 page, 요청, 넘침 횟수, 화질 배율.

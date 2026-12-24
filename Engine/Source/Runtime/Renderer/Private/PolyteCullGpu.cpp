@@ -196,6 +196,8 @@ Result<PolyteCullOutput> PolyteCullGpu::AddMain(const SceneGpuFrame& frame,
     PolyteCullOutput output;
     output.state = lists_.state;
     output.visible = lists_.visible;
+    output.scene = lists_.scene;
+    output.views = lists_.views;
     output.capacity = lists_.capacity;
     output.needsPost = lists_.needsPost;
     return Out::Success(output);

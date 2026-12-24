@@ -13,6 +13,8 @@ static_assert(PolyteCullViewRows == layout::PolyteViewFloat4Count);
 
 // 픽셀 한계의 아래 한계다. 0이면 모든 메시가 가장 자세한 단계로 간다.
 constexpr float PolyteMinPixelLimit = 0.01f;
+// 모든 cluster가 하드웨어 한계를 넘는 배율이다.
+constexpr float PolyteAlwaysHardwareScale = 1.0e20f;
 
 bool IsPolyteOrthographic(const PolyteCullCamera& camera) noexcept {
     return camera.viewToClip[3][3] >= 1.0f;
@@ -23,6 +25,21 @@ void EncodePolyteMatrix(const shader::ShaderFloat4x4& matrix, shader::ShaderFloa
         rows[row] =
             shader::ShaderFloat4{matrix[row][0], matrix[row][1], matrix[row][2], matrix[row][3]};
     }
+}
+
+// pixels는 거리 1 cm에 있는 1 cm의 픽셀 수다.
+float PolyteHardwareScale(PolyteRasterMode mode, float pixels,
+                          const PolyteSettings& settings) noexcept {
+    switch (mode) {
+    case PolyteRasterMode::Software:
+        return 0.0f;
+    case PolyteRasterMode::Hardware:
+        return PolyteAlwaysHardwareScale;
+    case PolyteRasterMode::Auto:
+        break;
+    }
+
+    return pixels / math::Max(settings.minPixelsPerEdgeHardware, PolyteMinPixelLimit);
 }
 
 shader::ShaderFloat4 EncodePolyteSizes(const PolyteCullCamera& camera) noexcept {
@@ -46,8 +63,7 @@ void EncodePolyteCullView(const PolyteCullView& view, const PolyteSettings& sett
     // 거리 1 cm에 있는 1 cm의 픽셀 수다(UE FPackedView::UpdateLODScales).
     const float pixels = 0.5f * current.viewToClip[1][1] * static_cast<float>(current.viewSize.y);
     const float lodScale = pixels / math::Max(settings.maxPixelsPerEdge, PolyteMinPixelLimit);
-    const float hardwareScale =
-        pixels / math::Max(settings.minPixelsPerEdgeHardware, PolyteMinPixelLimit);
+    const float hardwareScale = PolyteHardwareScale(view.raster, pixels, settings);
     const auto position = [](const shader::ShaderFloat3& value, float w) noexcept {
         return shader::ShaderFloat4{value.x, value.y, value.z, w};
     };

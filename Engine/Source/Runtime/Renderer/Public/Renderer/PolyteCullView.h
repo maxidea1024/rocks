@@ -23,6 +23,16 @@ struct PolyteCullCamera {
     uint32 hzbMips = 0;
 };
 
+// 보이는 cluster를 그리는 방식이다.
+enum class PolyteRasterMode : uint8 {
+    // 모서리의 화면 길이로 고른다.
+    Auto,
+    // 가까운 평면에 걸친 것만 빼고 소프트웨어로 그린다. 모서리가 64 픽셀보다 길면 다 그려지지
+    // 않으므로 시험과 진단에만 쓴다.
+    Software,
+    Hardware
+};
+
 struct PolyteCullView {
     PolyteCullCamera current;
     PolyteCullCamera previous;
@@ -34,6 +44,7 @@ struct PolyteCullView {
     bool nearClip = true;
     // previous가 이전 프레임의 화면이고 그 HZB가 있다. 카메라가 끊긴 프레임은 거짓이다.
     bool occlusion = false;
+    PolyteRasterMode raster = PolyteRasterMode::Auto;
 };
 
 // 표 한 view의 float4 수다(PolyteViewFloat4Count).

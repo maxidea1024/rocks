@@ -45,6 +45,9 @@ struct PolyteCullOutput {
     // 카운터와 보이는 cluster 목록(raw)이다. 볼 인스턴스가 없으면 null이다.
     GraphBuffer state;
     GraphBuffer visible;
+    // culling이 읽은 GPU Scene 항목과 view 표다. 래스터가 같은 것을 읽는다.
+    GraphBufferView scene;
+    GraphBufferView views;
     PolyteCullCapacity capacity;
     // Post를 불러야 한다(가림을 보았다).
     bool needsPost = false;

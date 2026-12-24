@@ -12,6 +12,7 @@
 #include <Renderer/RendererLog.h>
 #include <Renderer/RendererPolyte.h>
 #include <Shared/PolyteLayout.h>
+#include <Shared/PolyteVisibilityLayout.h>
 
 namespace rocks::render {
 
@@ -34,11 +35,14 @@ bool IsPolyteBufferReady(const SceneGpuFrame& frame, const RenderHandle& handle)
 } // namespace
 
 PolyteCaps PolyteCapsOf(const graphics::Device& device) noexcept {
+    // 소프트웨어 래스터의 격자가 하드웨어와 같아야 두 방식의 경계에 틈이 없다.
+    constexpr uint32 SubpixelBits = polyte_layout::PolyteSubpixelBits;
     PolyteCaps caps;
     const graphics::Backend backend = device.Info().backend;
     caps.supported =
         (backend == graphics::Backend::D3D12 || backend == graphics::Backend::Vulkan) &&
-        device.Caps().features.atomic64 &&
+        device.Caps().features.atomic64 && device.Caps().features.pixelStores &&
+        device.Caps().limits.subpixelBits >= SubpixelBits &&
         graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(graphics::PixelFormat::R64Uint),
                                      graphics::PixelFormatCaps::Sampled |
                                          graphics::PixelFormatCaps::StorageWrite |

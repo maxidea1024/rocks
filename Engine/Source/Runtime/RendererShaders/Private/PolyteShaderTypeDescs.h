@@ -14,12 +14,26 @@ namespace rocks::render::polyte {
 inline constexpr shader::ShaderParameterLayout CullLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteCullParameters>(),
     shader::ShaderParameterLayoutOf<PolyteCullConstants>()};
+inline constexpr shader::ShaderParameterLayout RasterLayouts[] = {
+    shader::ShaderParameterLayoutOf<PolyteRasterParameters>(),
+    shader::ShaderParameterLayoutOf<PolyteRasterConstants>()};
 
 // 64 bit 이미지 원자 연산이 있는 backend만이다(PolyteCapsOf).
 inline bool ShouldCompile(shader::VertexInputTypeId, uint32,
                           const shader::ShaderFormatFacts& format) noexcept {
     return format.backend == shader::ShaderBackend::D3D12 ||
            format.backend == shader::ShaderBackend::Vulkan;
+}
+
+constexpr shader::ShaderTypeDesc MakeRasterType(const shader::ShaderTypeName& type,
+                                                const char* path, uint32 stage,
+                                                uint32 features) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(type, path, type.name, stage, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = RasterLayouts;
+    desc.shouldCompile = &ShouldCompile;
+    desc.requiredFeatures = features;
+    return desc;
 }
 
 constexpr shader::ShaderTypeDesc MakeCullType(const shader::ShaderTypeName& type,
@@ -42,5 +56,20 @@ inline constexpr shader::ShaderTypeDesc CullArgsComputeDesc =
     MakeCullType(PolyteCullArgsComputeType, "/Engine/Private/Polyte/PolyteCullArgs.rsf");
 inline constexpr shader::ShaderTypeDesc CullCountersComputeDesc =
     MakeCullType(PolyteCullCountersComputeType, "/Engine/Private/Polyte/PolyteCullCounters.rsf");
+inline constexpr shader::ShaderTypeDesc ClearComputeDesc =
+    MakeRasterType(PolyteClearComputeType, "/Engine/Private/Polyte/PolyteClear.rsf",
+                   shader::ShaderStageCompute, shader::ShaderFeatureCompute);
+inline constexpr shader::ShaderTypeDesc RasterArgsComputeDesc =
+    MakeRasterType(PolyteRasterArgsComputeType, "/Engine/Private/Polyte/PolyteRasterArgs.rsf",
+                   shader::ShaderStageCompute, shader::ShaderFeatureCompute);
+inline constexpr shader::ShaderTypeDesc RasterSoftwareComputeDesc = MakeRasterType(
+    PolyteRasterSoftwareComputeType, "/Engine/Private/Polyte/PolyteRasterSoftware.rsf",
+    shader::ShaderStageCompute, shader::ShaderFeatureCompute);
+inline constexpr shader::ShaderTypeDesc RasterHardwareVertexDesc = MakeRasterType(
+    PolyteRasterHardwareVertexType, "/Engine/Private/Polyte/PolyteRasterHardware.rsf",
+    shader::ShaderStageVertex, shader::ShaderFeaturePixelStorage);
+inline constexpr shader::ShaderTypeDesc RasterHardwarePixelDesc =
+    MakeRasterType(PolyteRasterHardwarePixelType, "/Engine/Private/Polyte/PolyteRasterHardware.rsf",
+                   shader::ShaderStagePixel, shader::ShaderFeaturePixelStorage);
 
 } // namespace rocks::render::polyte
