@@ -1,6 +1,7 @@
 #include "SkeletonTree.h"
 
 #include "../EditorMeshLog.h"
+#include "SkeletonBonePicker.h"
 #include "SkeletonCommands.h"
 #include "SkeletonEditing.h"
 #include "SkeletonModel.h"
@@ -37,6 +38,14 @@ constexpr TextLiteral ItemActionsHeading =
     Loc("SkeletonTree.ItemActionsHeading", "Selected Item Actions");
 constexpr TextLiteral BoneActionsHeading =
     Loc("SkeletonTree.BoneActionsHeading", "Selected Bone Actions");
+constexpr TextLiteral VirtualBoneActionsHeading =
+    Loc("SkeletonTree.VirtualBoneActionsHeading", "Selected Virtual Bone Actions");
+constexpr TextLiteral RenameVirtualBoneText =
+    Loc("SkeletonTree.RenameVirtualBone", "Rename Virtual Bone");
+constexpr TextLiteral AddVirtualBoneText = Loc("SkeletonTree.AddVirtualBone", "Add Virtual Bone");
+constexpr TextLiteral AddVirtualBoneToolTip =
+    Loc("SkeletonTree.AddVirtualBoneToolTip", "Adds a virtual bone to the skeleton.");
+constexpr TextLiteral PickTargetText = Loc("SkeletonTree.PickTargetBone", "Pick Target Bone...");
 constexpr TextLiteral SocketActionsHeading =
     Loc("SkeletonTree.SocketActionsHeading", "Selected Socket Actions");
 constexpr TextLiteral CopyBoneNamesText = Loc("SkeletonTree.CopyBoneNames", "Copy Bone Names");
@@ -84,15 +93,17 @@ Result<SharedPtr<ui::Element>> SkeletonTree::MakeContextMenu() noexcept {
     }
 
     usize joints = 0;
+    usize virtualBones = 0;
     usize sockets = 0;
     for (const SkeletonItemRef& picked : State().Selection().Items()) {
         ++(picked.IsSocket() ? sockets : joints);
+        virtualBones += picked.kind == SkeletonItemKind::VirtualBone ? 1 : 0;
     }
 
-    // 묶음과 항목의 차례와 있음은 UE와 같다(17.7절 7).
+    // 묶음과 항목의 차례와 있음은 UE와 같다(17.7절 7, 17.9절 MX9e2 5).
     ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
     const SkeletonCommands& commands = *args_.commands;
-    if (sockets != 0) {
+    if (sockets != 0 || virtualBones != 0) {
         menu.BeginSection(Text(ItemActionsHeading));
         commands.AddTo(menu, GenericDeleteCommand);
     }
@@ -109,6 +120,13 @@ Result<SharedPtr<ui::Element>> SkeletonTree::MakeContextMenu() noexcept {
             commands.AddTo(menu, GenericPasteCommand);
             commands.AddTo(menu, SkeletalMeshPasteSocketsToBoneCommand);
         }
+
+        AddVirtualBoneMenu(menu, contextMenu_);
+    }
+
+    if (virtualBones == 1) {
+        menu.BeginSection(Text(VirtualBoneActionsHeading));
+        commands.AddTo(menu, GenericRenameCommand, Text(RenameVirtualBoneText));
     }
 
     if (sockets != 0) {
@@ -126,6 +144,47 @@ Result<SharedPtr<ui::Element>> SkeletonTree::MakeContextMenu() noexcept {
 
     auto panel = menu.MakePanel();
     return panel ? ElementResult::Success(panel.Value()) : ElementResult::Failure(panel.Error());
+}
+
+void SkeletonTree::AddVirtualBoneMenu(ui::MenuBuilder& menu,
+                                      const SharedPtr<ui::MenuAnchor>& anchor) noexcept {
+    menu.AddSubMenu(Text(AddVirtualBoneText),
+                    ui::MenuFill::CreateLambda([this, weak = WeakPtr<ui::MenuAnchor>(anchor)](
+                                                   ui::MenuBuilder& sub) noexcept {
+                        return FillVirtualBoneMenu(sub, weak);
+                    }),
+                    {.canExecute = Delegate<bool()>::CreateLambda(
+                         [this]() noexcept { return Editing().CanAddVirtualBones(); }),
+                     .toolTip = Text(AddVirtualBoneToolTip)});
+}
+
+Result<void> SkeletonTree::FillVirtualBoneMenu(ui::MenuBuilder& menu,
+                                               const WeakPtr<ui::MenuAnchor>& anchor) noexcept {
+    auto picker = SharedPtr<SkeletonBonePicker>::TryMake(allocator_, allocator_);
+    if (!picker) {
+        return Result<void>::Failure(picker.Error());
+    }
+
+    auto ready = picker.Value()->Initialize(
+        {.state = args_.state,
+         .shaper = args_.shaper,
+         .platform = args_.platform,
+         .title = Text(PickTargetText),
+         .onPicked = Delegate<void(Name)>::CreateLambda([this, anchor](Name target) noexcept {
+             // 편집의 알림이 창을 닫을 수 있어 편집을 쥔다.
+             const SharedPtr<SkeletonEditing> editing = args_.editing;
+             if (const SharedPtr<ui::MenuAnchor> open = anchor.Lock()) {
+                 open->Close();
+             }
+
+             // 실패는 편집이 알린다.
+             (void)editing->AddVirtualBones(target);
+         })});
+    if (ready) {
+        menu.AddWidget(Text(), picker.Value());
+    }
+
+    return ready;
 }
 
 void SkeletonTree::AddSocketPlaceCommand(ui::MenuBuilder& menu) const noexcept {
@@ -236,12 +295,12 @@ ui::KeyReply SkeletonTree::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 
 // ---- 이름 바꾸기 ----
 
-void SkeletonTree::BeginRename(const SkeletonItemRef& socket, uint32 user) noexcept {
-    if (!tree_ || !socket.IsSocket() || !Editing().CanEdit(socket.kind)) {
+void SkeletonTree::BeginRename(const SkeletonItemRef& renamed, uint32 user) noexcept {
+    if (!tree_ || !renamed.IsRenamable() || !Editing().CanEdit(renamed.kind)) {
         return;
     }
 
-    const SkeletonItemRef target = socket;
+    const SkeletonItemRef target = renamed;
     const uint32 item = State().Model().Find(target);
     if (item != NoSkeletonItem && !filter_.IsVisible(item) && IsSearching()) {
         ClearSearch();
@@ -289,7 +348,7 @@ void SkeletonTree::HandleDoubleClicked(uint64 key) noexcept {
                 application != nullptr ? application->LastInputUser() : 0);
 }
 
-void SkeletonTree::HandleSocketsPicked() noexcept {
+void SkeletonTree::HandleEditPicked() noexcept {
     if (!IsSearching()) {
         return;
     }

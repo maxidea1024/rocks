@@ -27,9 +27,10 @@ class SkeletonEditing;
 // 메시 편집기의 셋에 더한다. 이미 있으면 그대로다. 오류: 셋의 오류.
 Result<void> DefineSkeletonCommands(ui::CommandSet& set, TextLiteral category) noexcept;
 
-// 스킨 메시 창의 소켓 명령이다(Docs/Design/MeshEditor 17.7절 7): 공용 편집 명령(Delete·Copy·Paste·
-// Rename)과 스킨 메시 편집기 셋의 소켓 명령을 편집에 잇는다. 트리의 키와 메뉴, viewport의 키가 함께
-// 쓴다. 메뉴 항목이 창보다 오래 남을 수 있어 약하게 가리킨다. UI 스레드 전용이다.
+// 스킨 메시 창의 소켓과 가상 본 명령이다(Docs/Design/MeshEditor 17.7절 7, 17.9절): 공용 편집
+// 명령(Delete·Copy·Paste· Rename)과 스킨 메시 편집기 셋의 소켓 명령을 편집에 잇는다. 트리의 키와
+// 메뉴, viewport의 키가 함께 쓴다. 메뉴 항목이 창보다 오래 남을 수 있어 약하게 가리킨다. UI 스레드
+// 전용이다.
 //
 // 사용 예:
 //   commands->Start({.editing = editing, .shell = &shell, .beginRename = ...});
@@ -42,7 +43,7 @@ public:
     struct StartArgs {
         SharedPtr<SkeletonEditing> editing{};
         const EditorCommands* shell = nullptr;
-        // 소켓의 이름 칸을 연다.
+        // 소켓이나 가상 본의 이름 칸을 연다.
         Delegate<void(const SkeletonItemRef&)> beginRename{};
     };
 
@@ -62,8 +63,9 @@ public:
     void Run(Guid command) noexcept;
     // 키가 켜진 명령의 단축키이면 부르고 참이다.
     bool ProcessKey(const ui::KeyEvent& key) const noexcept;
-    // 메뉴에 명령을 더한다. 셋에 없는 명령이면 더하지 않는다. 메뉴는 이 요소가 사는 동안만 연다.
-    void AddTo(ui::MenuBuilder& menu, Guid command) const noexcept;
+    // 메뉴에 명령을 더한다. label이 비지 않으면 그 이름으로 보인다. 셋에 없는 명령이면 더하지
+    // 않는다. 메뉴는 이 요소가 사는 동안만 연다.
+    void AddTo(ui::MenuBuilder& menu, Guid command, const Text& label = {}) const noexcept;
 
 private:
     Result<SharedPtr<ui::CommandList>> MakeList(StringView setName,

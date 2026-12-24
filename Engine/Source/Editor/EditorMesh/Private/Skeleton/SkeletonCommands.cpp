@@ -241,8 +241,8 @@ void SkeletonCommands::Run(Guid command) noexcept {
         (void)editing->Promote();
     } else if (command == GenericRenameCommand || editing->Add()) {
         // 더한 소켓은 골라져 있다.
-        if (const Optional<SkeletonItemRef> socket = editing->RenameTarget(); socket.HasValue()) {
-            args_.beginRename.ExecuteIfBound(socket.Value());
+        if (const Optional<SkeletonItemRef> renamed = editing->RenameTarget(); renamed.HasValue()) {
+            args_.beginRename.ExecuteIfBound(renamed.Value());
         }
     }
 }
@@ -256,12 +256,13 @@ bool SkeletonCommands::ProcessKey(const ui::KeyEvent& key) const noexcept {
            (sockets_ && sockets_->Process(key.chord, key.input.repeat));
 }
 
-void SkeletonCommands::AddTo(ui::MenuBuilder& menu, Guid command) const noexcept {
+void SkeletonCommands::AddTo(ui::MenuBuilder& menu, Guid command,
+                             const Text& label) const noexcept {
     for (const Guid& generic : GenericIds) {
         if (generic == command) {
             if (generic_) {
                 menu.AddCommand(command, *generic_, ui::MenuCheckKind::None, {},
-                                MenuLabelOf(command));
+                                label.IsEmpty() ? MenuLabelOf(command) : label.Clone());
             }
 
             return;
@@ -269,7 +270,7 @@ void SkeletonCommands::AddTo(ui::MenuBuilder& menu, Guid command) const noexcept
     }
 
     if (sockets_) {
-        menu.AddCommand(command, *sockets_);
+        menu.AddCommand(command, *sockets_, ui::MenuCheckKind::None, {}, label);
     }
 }
 

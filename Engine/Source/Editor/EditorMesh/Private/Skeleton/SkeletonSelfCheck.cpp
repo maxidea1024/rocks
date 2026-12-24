@@ -21,6 +21,7 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiFramework/Menus/MenuRow.h>
@@ -32,10 +33,12 @@ namespace skeleton_self_check_file {
 namespace {
 
 constexpr StringView SkeletonTreeCaptureName = "SkeletalMeshSkeletonTree.ppm";
+constexpr StringView BonePickerCaptureName = "SkeletalMeshVirtualBonePicker.ppm";
 constexpr StringView BonesCaptureName = "SkeletalMeshViewportBones.ppm";
 constexpr StringView BonesMenuCaptureName = "SkeletalMeshViewportBonesMenu.ppm";
 constexpr StringView SocketCaptureName = "SkeletalMeshSocketGizmo.ppm";
 constexpr StringView BonesMenuLabel = "Bones";
+constexpr StringView AddVirtualBoneLabel = "Add Virtual Bone";
 
 bool Expect(bool condition, StringView what, bool& passed) noexcept {
     if (!condition) {
@@ -73,6 +76,30 @@ ui::MenuRow* FindRow(ui::Element* panel, StringView label) noexcept {
     return nullptr;
 }
 
+// 고른 본의 "+" 메뉴에서 타깃 본 고르개를 열어 찍는다.
+void CaptureBonePicker(const SkeletonTreePanel& panel, const PanelSelfCheckContext& context,
+                       bool& passed) noexcept {
+    ui::MenuAnchor& add = *panel.NewButton();
+    if (!Expect(add.OpenFocused().IsOk() && context.drawFrames.Execute() && add.IsOpen(),
+                "the menu of the add button opens", passed)) {
+        return;
+    }
+
+    ui::MenuRow* const row = FindRow(add.MenuContent(), AddVirtualBoneLabel);
+    if (Expect(row != nullptr, "the menu adds virtual bones", passed)) {
+        if (row->IsEnabled()) {
+            Expect(row->OpenSubMenuFocused(0).IsOk() && context.drawFrames.Execute() &&
+                       row->IsOpen() && context.capture.Execute(BonePickerCaptureName),
+                   "the capture of the bone picker is written", passed);
+        } else {
+            Log::Info(LogEditorMesh, "Skeleton self check: the skeleton is read-only; the bone "
+                                     "picker is not checked");
+        }
+    }
+
+    add.Close();
+}
+
 } // namespace
 
 } // namespace skeleton_self_check_file
@@ -105,6 +132,7 @@ bool CheckSkeletonTree(MeshEditorWindow& window, const PanelSelfCheckContext& co
                panel->Tree()->State().Selection().IsSelected(items[0].ref),
            "the first bone is selected", passed);
     Expect(context.capture.Execute(SkeletonTreeCaptureName), "the capture is written", passed);
+    CaptureBonePicker(*panel, context, passed);
     state.Selection().Clear();
     return Expect(context.drawFrames.Execute(), "the tree draws without a selection", passed) &&
            passed;

@@ -107,8 +107,7 @@ Result<void> SkeletonTree::Initialize() noexcept {
         Delegate<void(uint64)>::CreateRaw(this, &SkeletonTree::HandleDoubleClicked));
     tree_->SetOnRowDragDetected(ui::ListView::RowDragHandler::CreateLambda(
         [this](uint64 key, const ui::PointerEvent&) noexcept { return BeginDrag(key); }));
-    args_.editing->SetOnPicked(
-        Delegate<void()>::CreateRaw(this, &SkeletonTree::HandleSocketsPicked));
+    args_.editing->SetOnPicked(Delegate<void()>::CreateRaw(this, &SkeletonTree::HandleEditPicked));
     Sync();
     return Result<void>::Success();
 }

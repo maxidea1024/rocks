@@ -65,6 +65,8 @@ public:
         bool flatten = false;
         // 자손만 보이는 항목을 빼고 그 자손을 끌어올린다.
         bool hideParents = false;
+        // 스켈레톤에 있는 본만 맞는다. 가상 본과 메시에만 있는 본은 맞지 않는다.
+        bool skeletonBonesOnly = false;
     };
 
     explicit SkeletonTreeFilter(Allocator& allocator) noexcept

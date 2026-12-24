@@ -26,6 +26,11 @@ struct SkeletonItemRef {
         return kind == SkeletonItemKind::SkeletonSocket || kind == SkeletonItemKind::MeshSocket;
     }
 
+    // 이름을 고칠 수 있는 종류인지다. 본의 이름은 임포트한 것이라 고치지 않는다.
+    bool IsRenamable() const noexcept {
+        return kind != SkeletonItemKind::Bone;
+    }
+
     friend bool operator==(const SkeletonItemRef&, const SkeletonItemRef&) noexcept = default;
 };
 

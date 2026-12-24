@@ -35,8 +35,9 @@ struct SkeletonSocketSide {
     bool changed = false;
 };
 
-// 메시와 스켈레톤의 소켓을 함께 고치는 작업 사본이다(Docs/Design/MeshEditor 17.7절). 사본에서 다
-// 고친 뒤 한 번에 쓰므로, 도중에 실패해도 두 에셋은 그대로다. 소유 스레드 전용이다.
+// 메시와 스켈레톤의 소켓, 스켈레톤의 가상 본을 함께 고치는 작업 사본이다(Docs/Design/MeshEditor
+// 17.7·17.9절). 사본에서 다 고친 뒤 한 번에 쓰므로, 도중에 실패해도 두 에셋은 그대로다. 소유
+// 스레드 전용이다.
 //
 // 사용 예:
 //   SkeletonSheet sheet(allocator);
@@ -45,13 +46,14 @@ struct SkeletonSocketSide {
 //   ROCKS_RETURN_IF_ERROR(sheet.Write(document, packages, "Create Mesh Socket"));
 class SkeletonSheet final {
 public:
-    explicit SkeletonSheet(Allocator& allocator) noexcept : skeleton_(allocator), mesh_(allocator) {
+    explicit SkeletonSheet(Allocator& allocator) noexcept
+        : skeleton_(allocator), mesh_(allocator), virtualBones_(allocator) {
     }
 
     SkeletonSheet(const SkeletonSheet&) = delete;
     SkeletonSheet& operator=(const SkeletonSheet&) = delete;
 
-    // mesh와 그 스켈레톤의 소켓을 읽는다(앞 내용은 버린다). 오류: 에셋 읽기의 오류, 할당 실패.
+    // mesh와 그 스켈레톤을 읽는다(앞 내용은 버린다). 오류: 에셋 읽기의 오류, 할당 실패.
     Result<void> Read(EditDocument& document, ObjectHandle mesh) noexcept;
 
     // 소켓 종류의 에셋이다. kind는 SkeletonSocket이나 MeshSocket이다.
@@ -72,14 +74,39 @@ public:
     // 없는 소켓이면 거짓이다.
     bool Remove(const SkeletonItemRef& ref) noexcept;
 
-    // 바뀐 에셋의 소켓을 실행 취소 기록 title 하나로 쓴다. 바뀐 것이 없으면 아무것도 하지 않는다.
+    // ---- 가상 본 ----
+
+    Span<const VirtualBone> VirtualBones() const noexcept {
+        return virtualBones_.View();
+    }
+
+    // 끝에 더한다. 오류: 스켈레톤이 없음 NotFound, 할당 실패.
+    Result<void> AddVirtualBone(const VirtualBone& bone) noexcept;
+    // from을 쓰던 가상 본과 두 에셋의 소켓이 to를 쓴다. 메시의 소켓이 바뀌면 메시도 쓴다.
+    void RenameVirtualBone(Name from, Name to) noexcept;
+    // 뺀 것에 붙어 있던 두 에셋의 소켓은 뺀 것의 타깃 본에 붙는다. 없는 가상 본이면 거짓이다.
+    bool RemoveVirtualBone(Name name) noexcept;
+
+    // Write가 kind 항목을 가진 에셋을 쓸 것인지다.
+    bool IsChanged(SkeletonItemKind kind) const noexcept {
+        return kind == SkeletonItemKind::MeshSocket ? mesh_.changed
+                                                    : skeleton_.changed || virtualBonesChanged_;
+    }
+
+    // 바뀐 에셋을 실행 취소 기록 title 하나로 쓴다. 바뀐 것이 없으면 아무것도 하지 않는다.
     // 오류: EditRecorded의 오류(두 에셋은 그대로다).
     Result<void> Write(EditDocument& document, EditorPackageSet& packages,
                        StringView title) noexcept;
 
 private:
+    // from에 붙은 두 에셋의 소켓을 to에 붙인다.
+    void MoveSockets(Name from, Name to) noexcept;
+    Result<void> StoreAssets(EditDocument& document) noexcept;
+
     SkeletonSocketSide skeleton_;
     SkeletonSocketSide mesh_;
+    Array<VirtualBone> virtualBones_;
+    bool virtualBonesChanged_ = false;
 };
 
 // 기준 자세에서 본이나 가상 본 name의 component 공간 자리다. 가상 본은 타깃 본의 자리다(UE와 같다).

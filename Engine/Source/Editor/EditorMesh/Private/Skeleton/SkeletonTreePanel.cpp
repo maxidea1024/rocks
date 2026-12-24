@@ -316,6 +316,7 @@ Result<SharedPtr<ui::Element>> SkeletonTreePanel::MakeNewMenu() noexcept {
     ui::MenuBuilder menu(context.Value(), new_.Get());
     menu.BeginSection(Text(CreateHeading));
     commands_->AddTo(menu, SkeletalMeshAddSocketCommand);
+    tree_->AddVirtualBoneMenu(menu, new_);
     auto panel = menu.MakePanel();
     return panel ? ElementResult::Success(panel.Value()) : ElementResult::Failure(panel.Error());
 }

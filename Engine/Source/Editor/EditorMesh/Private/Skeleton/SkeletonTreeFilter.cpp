@@ -27,6 +27,11 @@ bool PassesBoneFilter(const SkeletonItem& item, SkeletonBoneFilter filter) noexc
 SkeletonItemMatch MatchItem(const SkeletonModel& model, uint32 item, StringView text,
                             const SkeletonTreeFilter::Options& options) noexcept {
     const SkeletonItem& entry = model.Items()[item];
+    if (options.skeletonBonesOnly &&
+        (entry.ref.kind != SkeletonItemKind::Bone || entry.number == NoSkeletonItem)) {
+        return SkeletonItemMatch::Hidden;
+    }
+
     // 가상 본은 본 거르기를 따르지 않는다(UE와 같다).
     if (entry.ref.kind == SkeletonItemKind::Bone && !PassesBoneFilter(entry, options.bones)) {
         return SkeletonItemMatch::Hidden;

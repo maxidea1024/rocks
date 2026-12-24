@@ -40,8 +40,8 @@ class SkeletonTreeRow;
 inline constexpr float SkeletonTreeRowHeight = 22.0f;
 
 // 스킨 메시 창의 본·가상 본·소켓 트리다(Docs/Design/MeshEditor 17.4절). 거르기와 펼침을 갖고, 고른
-// 것은 SkeletonState의 것을 보인다. 소켓의 이름 바꾸기·끌어 놓기·메뉴·키도 받는다(17.7절). 소유
-// 스레드 전용이다.
+// 것은 SkeletonState의 것을 보인다. 소켓과 가상 본의 이름 바꾸기·메뉴·키와 소켓의 끌어 놓기도
+// 받는다(17.7·17.9절). 소유 스레드 전용이다.
 //
 // 펼침: 처음에는 모두 펼친다. 찾는 글이 있는 동안에는 언제나 모두 펼치고, 글을 비우면 사용자가 접어
 // 둔 것이 다시 접힌다.
@@ -97,9 +97,14 @@ public:
     void CopyBoneNames() noexcept;
     bool CanCopyBoneNames() const noexcept;
 
-    // 소켓의 이름 칸을 user가 고치게 연다. 찾는 글에 걸러졌으면 글을 비우고, 접힌 부모를 펼친다.
-    // 소켓 거르기로 보이지 않으면 Warning을 남긴다.
-    void BeginRename(const SkeletonItemRef& socket, uint32 user) noexcept;
+    // "Add Virtual Bone" 하위 메뉴를 더한다. 본을 고르면 anchor의 메뉴를 닫고 고른 본들에 가상 본을
+    // 더한다. 메뉴는 이 요소가 사는 동안만 연다.
+    void AddVirtualBoneMenu(ui::MenuBuilder& menu,
+                            const SharedPtr<ui::MenuAnchor>& anchor) noexcept;
+
+    // 소켓이나 가상 본의 이름 칸을 user가 고치게 연다. 찾는 글에 걸러졌으면 글을 비우고, 접힌
+    // 부모를 펼친다. 소켓 거르기로 보이지 않으면 Warning을 남긴다.
+    void BeginRename(const SkeletonItemRef& renamed, uint32 user) noexcept;
     // 이름을 고치는 행이 있는지다.
     bool IsEditingName() const noexcept;
 
@@ -165,12 +170,14 @@ private:
 
     Result<void> BuildContextMenu() noexcept;
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
+    Result<void> FillVirtualBoneMenu(ui::MenuBuilder& menu,
+                                     const WeakPtr<ui::MenuAnchor>& anchor) noexcept;
     // 고른 소켓 하나를 다른 에셋으로 옮기는 명령이다.
     void AddSocketPlaceCommand(ui::MenuBuilder& menu) const noexcept;
     ui::PointerReply BeginDrag(uint64 key) noexcept;
     void HandleDoubleClicked(uint64 key) noexcept;
-    // 편집이 고른 소켓이 찾는 글에 걸러졌으면 글을 비워 보이게 한다.
-    void HandleSocketsPicked() noexcept;
+    // 편집이 고른 것이 찾는 글에 걸러졌으면 글을 비워 보이게 한다.
+    void HandleEditPicked() noexcept;
     void ClearSearch() noexcept;
     void CancelEditing() noexcept;
 
@@ -209,7 +216,7 @@ private:
     String searchText_;
     SkeletonBoneFilter boneFilter_ = SkeletonBoneFilter::All;
     PendingRowRename rename_;
-    // rename_이 여는 소켓이다.
+    // rename_이 여는 항목이다.
     SkeletonItemRef renaming_{};
     // 코드가 트리를 고치는 중이다(트리의 알림을 사용자의 것으로 보지 않는다).
     bool syncing_ = false;

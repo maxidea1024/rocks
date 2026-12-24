@@ -5,6 +5,7 @@
 #include "SkeletonSheet.h"
 
 #include "../EditorMeshLog.h"
+#include "SkeletonVirtualBones.h"
 
 #include <Animation/BoneHierarchy.h>
 #include <Animation/Skeleton.generated.h>
@@ -59,27 +60,28 @@ Result<void> VisitAssets(EditDocument& document, ObjectHandle mesh,
                          : Result<void>::Failure(skeletonValue.Error());
 }
 
-// T의 sockets를 next로 바꾼다. 자리를 먼저 잡아 도중에 비지 않게 한다.
+// to를 from으로 바꾼다. 자리를 먼저 잡아 도중에 비지 않게 한다.
 template <class T>
-Result<void> StoreSockets(EditDocument& document, const SkeletonSocketSide& side) noexcept {
+Result<void> Store(Array<T>& to, const Array<T>& from) noexcept {
+    if (auto reserved = to.TryReserve(from.Size()); !reserved) {
+        return reserved;
+    }
+
+    to.Clear();
+    return to.TryAppend(from.View());
+}
+
+// 쓰려고 빌린 object를 store(값)에 준다.
+template <class T, class Fn>
+Result<void> StoreInto(EditDocument& document, ObjectHandle object, Fn&& store) noexcept {
     TransactionHistory& history = document.History();
-    auto borrowed = history.Registry().ResolveForWrite<T>(history.Access(), side.object);
+    auto borrowed = history.Registry().ResolveForWrite<T>(history.Access(), object);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());
     }
 
     const auto value = borrowed.Value().Get();
-    if (!value) {
-        return Result<void>::Failure(value.Error());
-    }
-
-    Array<BoneSocket>& sockets = value.Value()->sockets;
-    if (auto reserved = sockets.TryReserve(side.sockets.Size()); !reserved) {
-        return reserved;
-    }
-
-    sockets.Clear();
-    return sockets.TryAppend(side.sockets.View());
+    return value ? store(*value.Value()) : Result<void>::Failure(value.Error());
 }
 
 } // namespace
@@ -95,6 +97,8 @@ Result<void> SkeletonSheet::Read(EditDocument& document, ObjectHandle mesh) noex
         side->changed = false;
     }
 
+    virtualBones_.Clear();
+    virtualBonesChanged_ = false;
     return VisitAssets(document, mesh,
                        AssetsVisitor::CreateLambda([this, mesh](const SkeletalMesh& value,
                                                                 const Skeleton* skeleton,
@@ -106,7 +110,9 @@ Result<void> SkeletonSheet::Read(EditDocument& document, ObjectHandle mesh) noex
                                return copied;
                            }
 
-                           return skeleton_.sockets.TryAppend(skeleton->sockets.View());
+                           auto copied = skeleton_.sockets.TryAppend(skeleton->sockets.View());
+                           return copied ? virtualBones_.TryAppend(skeleton->virtualBones.View())
+                                         : Move(copied);
                        }));
 }
 
@@ -155,14 +161,78 @@ bool SkeletonSheet::Remove(const SkeletonItemRef& ref) noexcept {
     return side.sockets.TryRemoveAt(static_cast<usize>(found - side.sockets.Data())).IsOk();
 }
 
+Result<void> SkeletonSheet::AddVirtualBone(const VirtualBone& bone) noexcept {
+    if (skeleton_.object.IsNull()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    virtualBonesChanged_ = true;
+    return virtualBones_.TryPushBack(bone);
+}
+
+void SkeletonSheet::RenameVirtualBone(Name from, Name to) noexcept {
+    editor::RenameVirtualBone(virtualBones_.View(), from, to);
+    virtualBonesChanged_ = true;
+    MoveSockets(from, to);
+}
+
+bool SkeletonSheet::RemoveVirtualBone(Name name) noexcept {
+    const Optional<VirtualBone> removed = editor::RemoveVirtualBone(virtualBones_, name);
+    if (!removed.HasValue()) {
+        return false;
+    }
+
+    virtualBonesChanged_ = true;
+    MoveSockets(name, removed.Value().targetBone);
+    return true;
+}
+
+void SkeletonSheet::MoveSockets(Name from, Name to) noexcept {
+    for (SkeletonSocketSide* const side : {&skeleton_, &mesh_}) {
+        for (BoneSocket& socket : side->sockets) {
+            if (socket.boneName == from) {
+                socket.boneName = to;
+                side->changed = true;
+            }
+        }
+    }
+}
+
+Result<void> SkeletonSheet::StoreAssets(EditDocument& document) noexcept {
+    if (IsChanged(SkeletonItemKind::SkeletonSocket)) {
+        auto stored = StoreInto<Skeleton>(
+            document, skeleton_.object, [this](Skeleton& value) noexcept -> Result<void> {
+                if (skeleton_.changed) {
+                    if (auto sockets = Store(value.sockets, skeleton_.sockets); !sockets) {
+                        return sockets;
+                    }
+                }
+
+                return virtualBonesChanged_ ? Store(value.virtualBones, virtualBones_)
+                                            : Result<void>::Success();
+            });
+        if (!stored) {
+            return stored;
+        }
+    }
+
+    return mesh_.changed ? StoreInto<SkeletalMesh>(document, mesh_.object,
+                                                   [this](SkeletalMesh& value) noexcept {
+                                                       return Store(value.sockets, mesh_.sockets);
+                                                   })
+                         : Result<void>::Success();
+}
+
 Result<void> SkeletonSheet::Write(EditDocument& document, EditorPackageSet& packages,
                                   StringView title) noexcept {
     ObjectHandle objects[2];
     usize count = 0;
-    for (const SkeletonSocketSide* const side : {&skeleton_, &mesh_}) {
-        if (side->changed) {
-            objects[count++] = side->object;
-        }
+    if (IsChanged(SkeletonItemKind::SkeletonSocket)) {
+        objects[count++] = skeleton_.object;
+    }
+
+    if (IsChanged(SkeletonItemKind::MeshSocket)) {
+        objects[count++] = mesh_.object;
     }
 
     if (count == 0) {
@@ -171,18 +241,8 @@ Result<void> SkeletonSheet::Write(EditDocument& document, EditorPackageSet& pack
 
     return EditRecorded(document.History(), packages, title,
                         Span<const ObjectHandle>(objects, count),
-                        RecordedWrite::CreateLambda([this, &document]() noexcept {
-                            Result<void> stored = Result<void>::Success();
-                            if (skeleton_.changed) {
-                                stored = StoreSockets<Skeleton>(document, skeleton_);
-                            }
-
-                            if (stored && mesh_.changed) {
-                                stored = StoreSockets<SkeletalMesh>(document, mesh_);
-                            }
-
-                            return stored;
-                        }));
+                        RecordedWrite::CreateLambda(
+                            [this, &document]() noexcept { return StoreAssets(document); }));
 }
 
 Optional<Transform3d> FindReferencePlace(const BoneHierarchy& bones,

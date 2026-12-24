@@ -4,12 +4,13 @@
 #include "../MeshListRowPaint.h"
 #include "SkeletonEditing.h"
 #include "SkeletonModel.h"
+#include "SkeletonNameHighlight.h"
 #include "SkeletonState.h"
 #include "SkeletonTree.h"
 #include "SkeletonTreeFilter.h"
 #include "SkeletonViewOptions.h"
+#include "SkeletonVirtualBones.h"
 
-#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
@@ -162,8 +163,9 @@ Result<void> SkeletonTreeRow::Initialize() noexcept {
     auto expander = SharedPtr<ui::ExpanderArrow>::TryMake(allocator_, allocator_);
     auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto name = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
+    auto prefix = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
     auto suffix = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
-    if (!expander || !icon || !name || !suffix) {
+    if (!expander || !icon || !name || !prefix || !suffix) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -179,6 +181,10 @@ Result<void> SkeletonTreeRow::Initialize() noexcept {
 
     if (ready) {
         ready = TryAddChild(name.Value());
+    }
+
+    if (ready) {
+        ready = TryAddChild(prefix.Value());
     }
 
     if (ready) {
@@ -202,6 +208,8 @@ Result<void> SkeletonTreeRow::Initialize() noexcept {
     name_->SetVisibility(ui::Visibility::HitTestInvisible);
     // 긴 이름은 칸의 끝에서 자른다.
     name_->SetClipping(ui::ElementClipping::OnDemand);
+    prefix_ = Move(prefix.Value());
+    prefix_->SetVisibility(ui::Visibility::Collapsed);
     editor_ = Move(editor.Value());
     editor_->SetVisibility(ui::Visibility::Collapsed);
     editor_->SetClipping(ui::ElementClipping::OnDemand);
@@ -245,8 +253,8 @@ void SkeletonTreeRow::HandleCommitted(StringView text, bool cancelled) noexcept 
     // 취소는 원래 글로 온다.
     if (!cancelled && text != shownName_.View()) {
         // 실패는 편집이 알린다.
-        const SkeletonItemRef socket = ref_;
-        (void)tree_.Editing().Rename(socket, text);
+        const SkeletonItemRef renamed = ref_;
+        (void)tree_.Editing().Rename(renamed, text);
     }
 
     if (!tree_.List()->IsRefreshPending()) {
@@ -303,19 +311,23 @@ Result<void> SkeletonTreeRow::Bind(ui::TableItem item) noexcept {
 Result<void> SkeletonTreeRow::BindName(uint32 item) noexcept {
     const SkeletonModel& model = tree_.State().Model();
     const SkeletonItem& entry = model.Items()[item];
-    const bool socket = entry.ref.IsSocket();
-    editor_->SetVisibility(socket ? ui::Visibility::Visible : ui::Visibility::Collapsed);
-    name_->SetVisibility(socket ? ui::Visibility::Collapsed : ui::Visibility::HitTestInvisible);
+    const bool renamable = entry.ref.IsRenamable();
+    editor_->SetVisibility(renamable ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+    name_->SetVisibility(renamable ? ui::Visibility::Collapsed : ui::Visibility::HitTestInvisible);
+    prefix_->SetVisibility(entry.ref.kind == SkeletonItemKind::VirtualBone
+                               ? ui::Visibility::HitTestInvisible
+                               : ui::Visibility::Collapsed);
     ui::TextLabel& label = *Name();
+    ui::ColorRef color = ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground);
     if (tree_.Filter().MatchOf(item) == SkeletonItemMatch::Descendant) {
-        label.SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+        color = ui::ColorRef::FromTheme(ui::ThemeSlot::White25);
     } else if (IsSubdued(entry)) {
-        label.SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
-    } else {
-        label.SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
+        color = ui::ColorRef{ui::ColorSource::SubduedForeground};
     }
 
-    if (socket) {
+    label.SetColor(color);
+    prefix_->SetColor(color);
+    if (renamable) {
         return BindEditor(model.TextOf(item));
     }
 
@@ -324,7 +336,9 @@ Result<void> SkeletonTreeRow::BindName(uint32 item) noexcept {
         name_->BindText(Text::FromValue(model.TextOf(item)), tree_.Shaper(),
                         {.typeface = slanted ? ui::Typeface::Italic : ui::Typeface::Regular,
                          .size = ui::NormalFontSize});
-    return bound ? HighlightName(*name_, model.TextOf(item)) : Move(bound);
+    return bound ? HighlightSkeletonName(allocator_, *name_, model.TextOf(item), model.TextOf(item),
+                                         tree_.SearchText())
+                 : Move(bound);
 }
 
 Result<void> SkeletonTreeRow::BindEditor(StringView name) noexcept {
@@ -333,34 +347,29 @@ Result<void> SkeletonTreeRow::BindEditor(StringView name) noexcept {
         return Result<void>::Success();
     }
 
-    auto bound = shownName_.TryAssign(name);
+    const VirtualBoneNameParts parts = ref_.kind == SkeletonItemKind::VirtualBone
+                                           ? SplitVirtualBoneName(name)
+                                           : VirtualBoneNameParts{.prefix = {}, .rest = name};
+    auto bound = shownName_.TryAssign(parts.rest);
     if (bound) {
-        bound = editor_->SetText(name);
+        bound = editor_->SetText(parts.rest);
     }
 
-    return bound ? HighlightName(*editor_->Label(), name) : Move(bound);
-}
-
-Result<void> SkeletonTreeRow::HighlightName(ui::TextLabel& label, StringView name) noexcept {
-    Array<ui::TextByteRange> found(allocator_);
-    const StringView text = tree_.SearchText().TrimAscii();
-    for (usize at = 0; !text.IsEmpty() && at < name.ByteCount();) {
-        const usize next = name.SliceBytes(at, name.ByteCount() - at).Find(text);
-        if (next == StringView::NotFound) {
-            break;
-        }
-
-        const usize begin = at + next;
-        if (auto added = found.TryPushBack({begin, begin + text.ByteCount()}); !added) {
-            return added;
-        }
-
-        at = begin + text.ByteCount();
+    if (bound) {
+        bound = HighlightSkeletonName(allocator_, *editor_->Label(), name, parts.rest,
+                                      tree_.SearchText());
     }
 
-    const Array<ui::TextByteRange>& ranges = found;
-    return label.SetHighlightRanges(ranges.View(),
-                                    ui::ColorRef::FromTheme(ui::ThemeSlot::Highlight));
+    if (!bound || parts.prefix.IsEmpty()) {
+        prefix_->SetVisibility(ui::Visibility::Collapsed);
+        return bound;
+    }
+
+    bound = prefix_->BindText(Text::FromValue(parts.prefix), tree_.Shaper(),
+                              {.size = ui::NormalFontSize});
+    return bound
+               ? HighlightSkeletonName(allocator_, *prefix_, name, parts.prefix, tree_.SearchText())
+               : Move(bound);
 }
 
 Result<void> SkeletonTreeRow::BindSuffix(const SkeletonItem& entry) noexcept {
@@ -399,11 +408,15 @@ ui::ExpanderArrow* SkeletonTreeRow::Expander() const noexcept {
 }
 
 ui::TextLabel* SkeletonTreeRow::Name() const noexcept {
-    return ref_.IsSocket() ? editor_->Label() : name_.Get();
+    return ref_.IsRenamable() ? editor_->Label() : name_.Get();
+}
+
+ui::TextLabel* SkeletonTreeRow::Prefix() const noexcept {
+    return prefix_.Get();
 }
 
 ui::InlineEditableText* SkeletonTreeRow::Editor() const noexcept {
-    return ref_.IsSocket() ? editor_.Get() : nullptr;
+    return ref_.IsRenamable() ? editor_.Get() : nullptr;
 }
 
 ui::TextLabel* SkeletonTreeRow::Suffix() const noexcept {
@@ -433,13 +446,19 @@ Result<void> SkeletonTreeRow::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     x += IconSize.x + IconGap;
+    if (placed && prefix_->GetVisibility() != ui::Visibility::Collapsed) {
+        const Vec2 prefixSize = prefix_->GetDesiredSize();
+        placed = PlaceCell(*prefix_, geometry, x, prefixSize);
+        x += prefixSize.x + CellGap;
+    }
+
     const bool hasSuffix = suffix_->GetVisibility() != ui::Visibility::Collapsed;
     const Vec2 suffixSize = hasSuffix ? suffix_->GetDesiredSize() : Vec2{};
     // 꼬리글은 이름 바로 뒤에 붙고, 자리가 모자라면 이름이 먼저 잘린다.
     const float left = math::Max(0.0f, geometry.size.x - CellGap - x);
     const float reserved = hasSuffix ? math::Min(left, CellGap + suffixSize.x) : 0.0f;
     float nameWidth = left - reserved;
-    if (placed && ref_.IsSocket()) {
+    if (placed && ref_.IsRenamable()) {
         // 고치는 동안에는 상자가 자리를 다 쓴다.
         if (!editor_->IsInEditMode()) {
             nameWidth = math::Min(editor_->GetDesiredSize().x, nameWidth);
