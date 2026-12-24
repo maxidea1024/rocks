@@ -35,6 +35,8 @@ public sealed class EditorMesh : EngineModuleRules
     // Cloth paint drawing (section 14.7 MX6c): RenderData (the simple elements and the view of the preview viewport).
     // Clothing creation panel (section 13.6 MX5c): PhysicsAssets (the type of the physics asset box).
     // Add Clothing (section 15.4 MX7c): EditorBackend (the asset session that opens the source mesh), EditorFramework (the asset picker).
+    // Collision menu (section 16.4 MX8c): Task (the convex decomposition worker), Collision (the body defaults copied from another mesh),
+    // PlatformBase (showing the source file), PhysicsAssets (the simple collision shapes).
     // The later stages add their own dependencies (section 6.2 item 2).
     protected override string[] PrivateDependencies =>
     [
@@ -42,6 +44,6 @@ public sealed class EditorMesh : EngineModuleRules
         "Localization", "Inspector", "EditorBackend", "MeshTools", "MeshSource", "AssetRuntime", "AssetDatabase",
         "Material", "Config", "ReflectionText", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture",
         "EditorViewport", "World", "WorldIntegration", "PlatformBase", "PlatformWindow", "Animation",
-        "SettingsEditor", "RenderData", "PhysicsAssets"
+        "SettingsEditor", "RenderData", "PhysicsAssets", "Collision", "Task"
     ];
 }

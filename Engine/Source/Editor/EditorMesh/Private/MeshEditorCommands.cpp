@@ -5,6 +5,7 @@
 #include "MeshEditorCommands.h"
 
 #include "Clothing/Paint/ClothPaintCommands.h"
+#include "Collision/MeshCollisionCommands.h"
 #include "EditorMeshLog.h"
 #include "MeshEditorRegistration.h"
 #include "MeshReimportMenu.h"
@@ -257,7 +258,13 @@ Result<void> DefineMeshEditorCommands(MeshEditorKind kind, ui::CommandSet& set) 
     }
 
     if (kind != MeshEditorKind::Skeletal) {
-        return Result<void>::Success();
+        auto collision = DefineMeshCollisionCommands(set, names.category);
+        if (!collision) {
+            Log::Error(LogEditorMesh, "The collision commands could not be defined ({Error})",
+                       ErrorCodeName(collision.Error()));
+        }
+
+        return collision;
     }
 
     auto painting = DefineClothPaintCommands(set);
@@ -277,6 +284,10 @@ Result<MenuOwnerToken> RegisterMeshEditorToolBars(MenuRegistry& menus, const Mod
               : Result<void>::Failure(owner.Error());
     if (added) {
         added = RegisterToolBar(menus, owner.Value(), MeshEditorKind::Skeletal, windows);
+    }
+
+    if (added) {
+        added = RegisterMeshCollisionMenus(menus, owner.Value(), windows);
     }
 
     if (added) {
@@ -341,8 +352,10 @@ MakeMeshEditorCommandList(Allocator& allocator, MeshEditorKind kind, SharedPtr<u
                  })});
     }
 
-    if (mapped && kind == MeshEditorKind::Skeletal) {
-        mapped = MapClothPaint(*made.Value(), set, weak);
+    if (mapped) {
+        mapped = kind == MeshEditorKind::Skeletal
+                     ? MapClothPaint(*made.Value(), set, weak)
+                     : MapMeshCollisionCommands(*made.Value(), set, weak);
     }
 
     return mapped ? Result<SharedPtr<ui::CommandList>>::Success(Move(made.Value()))

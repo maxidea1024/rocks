@@ -1,10 +1,9 @@
 #include "ClothAddMenu.h"
 
 #include "../EditorMeshLog.h"
+#include "../MeshAssetOpen.h"
 #include "ClothingState.h"
 
-#include <AssetDatabase/EditorPackageSet.h>
-#include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SharedPtr.h>
@@ -15,7 +14,6 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Object/NativeClass.h>
-#include <Object/ObjectRegistry.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -178,7 +176,7 @@ Result<SharedPtr<ui::Element>> ClothAddMenu::MakePicker(uint64 opened,
 
 void ClothAddMenu::Copy(AssetId asset) noexcept {
     ClothEditing& editing = args_.state->Editing();
-    auto mesh = OpenMesh(asset);
+    auto mesh = OpenMeshAsset(allocator_, args_.assets->Packages(), asset);
     if (!mesh) {
         Log::Warning(LogEditorMesh, "The skeletal mesh {Asset} could not be opened: {Error}",
                      asset.value, ErrorCodeName(mesh.Error()));
@@ -188,22 +186,6 @@ void ClothAddMenu::Copy(AssetId asset) noexcept {
 
     // 실패한 까닭은 편집이 알린다.
     (void)editing.CopyClothFrom(mesh.Value());
-}
-
-Result<ObjectHandle> ClothAddMenu::OpenMesh(AssetId asset) noexcept {
-    EditorPackageSet& packages = args_.assets->Packages();
-    Array<EditorWarning> warnings(allocator_);
-    auto package = packages.Open(asset, &warnings);
-    for (const EditorWarning& warning : warnings) {
-        Log::Warning(LogEditorMesh, "Opening the skeletal mesh {Asset} reported {Code}",
-                     asset.value, AssetDiagnosticName(warning.diagnostic.code));
-    }
-
-    if (!package) {
-        return Result<ObjectHandle>::Failure(package.Error());
-    }
-
-    return packages.Registry().FindChild(packages.Access(), package.Value(), StringView());
 }
 
 } // namespace rocks::editor

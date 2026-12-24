@@ -78,8 +78,8 @@ public:
     // 읽기의 오류.
     Result<void> LoadSource(const MeshSourceData& data, MeshSource& out) const noexcept;
 
-    // 한 번에 고치는 필드 수의 상한이다(sourceLods·materialSlots·sectionInfo·clothing).
-    static constexpr usize MaxFields = 4;
+    // 한 번에 고치는 필드 수의 상한이다(다른 메시의 충돌 복사 — simpleCollision과 충돌 값 넷).
+    static constexpr usize MaxFields = 5;
 
 private:
     MeshEditorKind kind_ = MeshEditorKind::Static;

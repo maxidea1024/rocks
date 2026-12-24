@@ -73,7 +73,7 @@ MeshEditorKindRow MeshEditorRowOf(MeshEditorKind kind) noexcept {
 } // namespace
 
 MeshEditorRegistration::MeshEditorRegistration(Allocator& allocator) noexcept
-    : allocator_(allocator), windows_(allocator) {
+    : allocator_(allocator), collisionWorker_(allocator), windows_(allocator) {
 }
 
 MeshEditorRegistration::~MeshEditorRegistration() noexcept {
@@ -138,6 +138,7 @@ void MeshEditorRegistration::ReleaseTokens() noexcept {
     menuOwner_.Reset();
     staticCommandsToken_.Reset();
     skeletalCommandsToken_.Reset();
+    collisionWorker_.Stop();
 }
 
 Result<void> MeshEditorRegistration::RegisterCommands(const Shell& shell,
@@ -249,7 +250,8 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
              .commands = commands_,
              .viewports = viewports_,
              .clothPaint = clothPaint_,
-             .commandSet = kind == MeshEditorKind::Skeletal ? skeletalCommands_ : staticCommands_});
+             .commandSet = kind == MeshEditorKind::Skeletal ? skeletalCommands_ : staticCommands_,
+             .collisionWorker = &collisionWorker_});
         !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }

@@ -27,9 +27,11 @@ namespace rocks::editor {
 
 class AssetWindowReimport;
 class ClothingTab;
+class CollisionWorker;
 class ClothPaintViewportTool;
 class EditDocument;
 class EditorCommands;
+class MeshCollisionTools;
 class MeshDetailsLayout;
 class MeshLodImport;
 class EditorViewportModuleApi;
@@ -63,6 +65,8 @@ struct MeshEditorWindowArgs {
     ClothPaintServices clothPaint{};
     // 스킨 메시 편집기의 명령 셋이다(천 칠하기 단축키가 찾는다). 비면 그 단축키가 없다.
     SharedPtr<ui::CommandSet> commandSet{};
+    // 정적 메시의 볼록 나누기가 도는 worker다. null이면 충돌 도구가 없다.
+    CollisionWorker* collisionWorker = nullptr;
 };
 
 // 메시 편집기 창 내용이다(Docs/Design/MeshEditor 6.7절 MX1 — UE FStaticMeshEditor·
@@ -150,6 +154,11 @@ public:
         return released_ ? nullptr : previewScene_.Get();
     }
 
+    // 충돌 도구다(스킨 메시이거나 worker가 없거나 Build 전·Release 뒤에는 null).
+    MeshCollisionTools* Collision() const noexcept {
+        return released_ ? nullptr : collision_.Get();
+    }
+
     // Details 상태다(Build 전·Release 뒤에는 null — 시험·self-test).
     MeshDetailsLayout* DetailsLayout() const noexcept {
         return layout_.Get();
@@ -210,6 +219,9 @@ private:
     // Preview Scene Settings 탭을 등록한다(열지는 않는다).
     Result<void> RegisterPreviewScene(const MeshEditorWindowArgs& args,
                                       ui::DockManager& area) noexcept;
+    // 정적 메시의 충돌 도구를 만들고 Convex Decomposition 탭을 등록한다(열지는 않는다).
+    Result<void> RegisterCollision(const MeshEditorWindowArgs& args,
+                                   ui::DockManager& area) noexcept;
 
     Allocator& allocator_;
     MeshEditorKind kind_ = MeshEditorKind::Static;
@@ -224,6 +236,7 @@ private:
     // 탭 생성기도 쥔다. 내용은 탭을 처음 열 때 만든다.
     SharedPtr<ClothingTab> clothing_;
     SharedPtr<PreviewSceneTab> previewScene_;
+    SharedPtr<MeshCollisionTools> collision_;
     AssetDetailsContent details_{};
     // Details 상태와 그 인스턴스 배치다(세부 내용이 빌린다 — release까지 산다). 행 요소는 상태를
     // 약하게 잡는다.

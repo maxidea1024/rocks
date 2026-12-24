@@ -5,7 +5,7 @@
 #include "ClothEditing.h"
 
 #include "../EditorMeshLog.h"
-#include "ClothNotice.h"
+#include "../MeshNotice.h"
 #include "Paint/ClothPaintMesh.h"
 
 #include <AssetRuntime/Package.generated.h>
@@ -209,10 +209,10 @@ void ClothEditing::ReportBudget(Span<const MeshDiagnostic> warnings) noexcept {
                      "The cloth LOD has {Excess} more vertices than the project budget "
                      "(current {Current}, budget {Budget})",
                      excess, warning.index, budget);
-        ShowClothInfo(allocator_, window_,
-                      ClothBudgetText.Format(
-                          {{"Excess", excess}, {"Current", warning.index}, {"Budget", budget}}),
-                      true);
+        ShowMeshInfo(allocator_, window_,
+                     ClothBudgetText.Format(
+                         {{"Excess", excess}, {"Current", warning.index}, {"Budget", budget}}),
+                     true);
     }
 }
 
@@ -280,11 +280,11 @@ Result<void> ClothEditing::AppendBoundSections(uint32 cloth, uint32 meshLod,
 }
 
 void ClothEditing::NotifyFailed() noexcept {
-    ShowClothNotice(allocator_, window_, Text(ClothEditFailedText));
+    ShowMeshNotice(allocator_, window_, Text(ClothEditFailedText));
 }
 
 void ClothEditing::NotifyCopyFailed() noexcept {
-    ShowClothNotice(allocator_, window_, Text(ClothCopyFailedText));
+    ShowMeshNotice(allocator_, window_, Text(ClothCopyFailedText));
 }
 
 bool ClothEditing::Edit(StringView title, bool bindings, const ClothChange& change) noexcept {
@@ -310,7 +310,7 @@ bool ClothEditing::EditWith(StringView title, Span<const StringView> fields,
                      }));
     // 로그는 MeshEditTarget이 남긴다.
     if (!edited) {
-        ShowClothNotice(allocator_, window_, Text(failed));
+        ShowMeshNotice(allocator_, window_, Text(failed));
     }
 
     return edited.IsOk();
@@ -450,7 +450,7 @@ Optional<uint32> ClothEditing::CopyClothFrom(ObjectHandle source) noexcept {
     }
 
     if (added == 0) {
-        ShowClothInfo(allocator_, window_, Text(ClothCopyNoneText), false);
+        ShowMeshInfo(allocator_, window_, Text(ClothCopyNoneText), false);
     }
 
     return added;

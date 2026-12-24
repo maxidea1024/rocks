@@ -65,6 +65,9 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(shell.menus.RegisterMenu(host.Value(), editor::SkeletalMeshEditorToolBarName,
                                      {.kind = editor::MenuKind::ToolBar}));
 
+    REQUIRE(shell.menus.RegisterMenu(host.Value(), editor::StaticMeshEditorMainMenuName,
+                                     {.kind = editor::MenuKind::MenuBar}));
+
     MeshEditorRegistration registration(allocator);
     REQUIRE(registration.Register(shell.Shell(), {}));
     CHECK(registration.IsRegistered());
@@ -107,8 +110,9 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
         CHECK(shell.extensions.AssetEditorLayoutVersion(type) == 2);
     }
 
-    // 명령 셋 둘에는 재임포트 넷씩이, 스킨 메시에는 천 칠하기 토글과 칠하기 명령 일곱도 있고
-    // 부모가 없다(6.6절·10.13절·10.14절 7·14.6절 1·14.8절 6).
+    // 명령 셋 둘에는 재임포트 넷씩이 있고 부모가 없다(6.6절·10.13절·10.14절 7). 정적 메시에는 충돌
+    // 명령 열일곱(16.4절 4), 스킨 메시에는 천 칠하기 토글과 칠하기 명령 일곱(14.6절 1·14.8절 6)도
+    // 있다.
     const ui::CommandSet* staticSet =
         shell.commands.FindSet(editor::StaticMeshEditorCommandSetName);
     const ui::CommandSet* skeletalSet =
@@ -117,7 +121,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(skeletalSet != nullptr);
     CHECK(staticSet == registration.StaticCommandSet());
     CHECK(skeletalSet == registration.SkeletalCommandSet());
-    CHECK(staticSet->Commands().Size() == 4 &&
+    CHECK(staticSet->Commands().Size() == 21 &&
           staticSet->Find(editor::StaticMeshReimportCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportNewFileCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsCommand) != nullptr &&
@@ -135,6 +139,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
           skeletalSet->Find(editor::SkeletalMeshBrushFalloffUpCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshBrushFalloffDownCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshApplyClothGradientCommand) != nullptr);
+    CHECK(staticSet->Find(editor::StaticMeshAddSphereCollisionCommand) != nullptr &&
+          staticSet->Find(editor::StaticMeshFindSourceCommand) != nullptr);
     CHECK(staticSet->Parent() == nullptr);
     CHECK(skeletalSet->Parent() == nullptr);
 
@@ -151,11 +157,16 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     for (const ToolBarRow& row : toolBars) {
         Array<editor::MenuOutlineItem> outline(allocator);
         REQUIRE(shell.menus.Outline(row.toolBar, outline));
-        // 스킨 메시에는 천 칠하기 토글이 뒤에 있다(14.6절 1).
+        // 스킨 메시에는 천 칠하기 토글이(14.6절 1), 정적 메시에는 Command 묶음의 충돌 메뉴가 뒤에
+        // 있다(16.4절 3).
         const bool skeletal = row.toolBar == editor::SkeletalMeshEditorToolBarName;
-        REQUIRE(outline.Size() == (skeletal ? 4 : 3));
+        REQUIRE(outline.Size() == (skeletal ? 4 : 5));
         CHECK(!skeletal || (outline[3].entry == editor::MenuEntryKind::Command &&
                             outline[3].name == StringView("ClothPaint")));
+        CHECK(skeletal || (outline[3].kind == editor::MenuOutlineKind::Section &&
+                           outline[3].name == editor::MeshEditorToolBarCommandSection &&
+                           outline[4].entry == editor::MenuEntryKind::SubMenu &&
+                           outline[4].subMenu == editor::StaticMeshEditorCollisionMenuName));
         CHECK(outline[0].kind == editor::MenuOutlineKind::Section &&
               outline[0].name == editor::MeshEditorToolBarSection);
         CHECK(outline[1].entry == editor::MenuEntryKind::Command &&
@@ -178,6 +189,20 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
         }
     }
 
+    // 메뉴 막대의 Collision은 툴바와 같은 메뉴를 열고, 메뉴는 열 때 채우는 두 묶음이다(16.4절 3·4).
+    Array<editor::MenuOutlineItem> bar(allocator);
+    REQUIRE(shell.menus.Outline(editor::StaticMeshEditorMainMenuName, bar));
+    REQUIRE(!bar.IsEmpty());
+    CHECK(bar[bar.Size() - 1].name == editor::MeshEditorCollisionEntry &&
+          bar[bar.Size() - 1].subMenu == editor::StaticMeshEditorCollisionMenuName);
+    Array<editor::MenuOutlineItem> collision(allocator);
+    REQUIRE(shell.menus.Outline(editor::StaticMeshEditorCollisionMenuName, collision));
+    REQUIRE(collision.Size() == 4);
+    CHECK(collision[0].name == editor::MeshEditorCollisionEditSection &&
+          collision[1].kind == editor::MenuOutlineKind::DynamicFill &&
+          collision[2].name == editor::MeshEditorCollisionToolsSection &&
+          collision[3].kind == editor::MenuOutlineKind::DynamicFill);
+
     // 두 번이면 AlreadyExists, 다른 등록도 같은 셋 이름·종류를 올리지 못한다.
     CHECK(registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
     MeshEditorRegistration other(allocator);
@@ -196,7 +221,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     CHECK(shell.commands.FindSet(editor::StaticMeshEditorCommandSetName) == nullptr);
     CHECK(shell.commands.FindSet(editor::SkeletalMeshEditorCommandSetName) == nullptr);
     CHECK(!shell.menus.IsRegistered(editor::StaticMeshEditorReimportMenuName) &&
-          !shell.menus.IsRegistered(editor::SkeletalMeshEditorReimportMenuName));
+          !shell.menus.IsRegistered(editor::SkeletalMeshEditorReimportMenuName) &&
+          !shell.menus.IsRegistered(editor::StaticMeshEditorCollisionMenuName));
 
     // 놓은 뒤 다른 등록이 올릴 수 있다(앞 등록이 남기지 않았다).
     REQUIRE(other.Register(shell.Shell(), {}));

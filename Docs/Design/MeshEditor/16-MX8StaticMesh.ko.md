@@ -76,22 +76,77 @@ UE 근거는 `Developer/PhysicsUtilities/Private/ConvexDecompTool.cpp`와 `Stati
 
 ## 16.4 MX8c — Collision 메뉴와 탭
 
-1. **고른 것.** 창 상태가 형상 참조 목록을 갖는다. 실행 취소나 재임포트로 없어진 형상은 빠진다.
-2. **메뉴 자리.** 메뉴 막대의 Asset 뒤에 "Collision"을 둔다. 툴바 `Command` 묶음의 Collision 콤보도 같은 메뉴를 연다.
-3. **항목 순서.** Add Sphere·Capsule·Box, Add 10DOP-X·Y·Z·18DOP·26DOP Simplified Collision, Convert Boxes to Convex, Remove Collision, Delete·Duplicate·Copy Selected Collision, Paste Copied Collision, 구분선, Auto Convex Collision, Copy Collision from Selected Static Mesh, Find Source다. 글과 도움말은 UE와 같다. UE 도움말의 오타 "coppied"는 고친다.
-4. **더하기.** 새 형상을 고르고 단순 충돌 보기를 켠다. 구·캡슐·상자는 겹치지 않을 때까지 밀고, k-DOP은 밀지 않는다. 더하기와 밀기가 실행 취소 하나다(UE는 미는 것을 기록하지 않는다).
-5. **Convert Boxes to Convex.** "Are you sure you want to convert all box collision?"을 묻는다. UE는 실행 취소를 남기지 않지만 Rocks는 남긴다.
-6. **복사·붙여넣기.** 고른 형상을 글로 클립보드에 둔다. convex의 점도 함께 담아 다른 메시에 붙일 수 있다.
-7. **Copy Collision from Selected Static Mesh.** 에셋 창에서 이 메시가 아닌 정적 메시 하나를 골랐을 때 켜진다.
-8. **Convex Decomposition 탭.** 오른쪽 아래 묶음에 닫힌 채 둔다. 설정 셋과 Apply·Defaults 단추, 진행 표시다. Auto Convex Collision이 이 탭을 연다.
-9. **Secondary Toolbar 탭**은 생성기만 두고 기본 배치에 넣지 않는다(UE와 같다).
+UE 근거는 `StaticMeshEditor.cpp` 640–760행(메뉴)·1172–1757행(고른 형상)·2096–2300행(명령)·2408–2502행(나누기), `StaticMeshEditorActions.cpp`, `ConvexDecomposition` 탭의 `StaticMeshEditorTools.cpp`다. 자리는 EditorMesh `Private/Collision/`과 MeshTools `Collision/`이다.
+
+1. **고른 것**(`CollisionViewState`). 창이 하나를 갖는다. 고른 형상 참조의 목록(끝이 마지막에 고른 것)과 단순 충돌 보기의 켬이다. 형상을 고르면 보기가 켜지고, 보기를 끄면 고른 것이 비워진다(UE와 같다). 문서가 바뀔 때마다 없어진 형상을 뺀다. 그리기와 클릭으로 고르기는 MX8e다.
+2. **옮길 형상**(MeshTools `CollisionClip`). 형상 묶음과 convex마다의 점을 함께 담은 메모리 값이다. 더하기·복사·붙여넣기·다른 메시에서 복사·나누기의 결과가 모두 이것을 거친다. convex의 점은 고치기 전에 패키지의 저장 전 bulk로 옮기고, 고치기가 실패하면 뗀다.
+3. **메뉴 자리.** 메뉴 막대의 Asset 뒤에 "Collision"을 둔다. 툴바의 `Command` 묶음에 있는 Collision 콤보도 같은 메뉴를 연다.
+4. **항목 순서.** Add Sphere·Capsule·Box, Add 10DOP-X·Y·Z·18DOP·26DOP Simplified Collision, Convert Boxes to Convex, Remove Collision, Delete·Duplicate·Copy Selected Collision, Paste Copied Collision, 구분선, Auto Convex Collision, Copy Collision from Selected Static Mesh, Find Source다. 글과 도움말은 UE와 같다. UE 도움말의 오타 "coppied"는 고치고, "Content Browser"는 "Asset Browser"로 쓴다. 앞 묶음의 머리글은 "Edit Collision"이다. UE는 Delete·Duplicate·Copy·Paste를 공용 편집 명령으로 내어 Delete, Ctrl+D, Ctrl+C, Ctrl+V가 붙는다. Rocks는 그 키를 창 전체에 걸지 않고 초점이 있는 소켓 목록(16.5절 7)과 viewport(16.6절)가 받게 한다. 메뉴 항목에는 단축키를 적지 않는다. 모두 정적 메시 편집기 명령 셋에 있다.
+5. **켜짐.** 형상이나 선택이 있어야 하는 명령은 없으면 꺼진다. 읽기 전용 문서에서는 Copy·Auto Convex·Find Source만 켜진다. 클립보드, 에셋 창의 고름, 소스 파일의 유무는 메뉴를 열 때 한 번 본다.
+6. **더하기.** 새 형상을 고르고 보기를 켠다. 구·캡슐·상자는 겹치지 않을 때까지 (10, 10, 10)씩 밀고, k-DOP은 밀지 않는다. 더하기와 밀기가 실행 취소 하나다(UE는 미는 것을 기록하지 않는다). 만들지 못하면 "Could not create geometry."를 알린다.
+7. **Convert Boxes to Convex.** "Are you sure you want to convert all box collision?"을 묻는다. 묻는 동안 문서가 바뀌었으면 하지 않는다. 새 convex를 고른다. UE는 실행 취소를 남기지 않지만 Rocks는 남긴다.
+8. **복제·지우기.** 복제는 (20, 20, 20) 옮기고 새 형상을 고른다. 지우기는 고른 것을 비운다.
+9. **복사·붙여넣기.** 클립보드의 글은 `rocksCollision` 판 번호로 시작하는 JSON이다. 모든 종류의 값과 이름, convex의 점·삼각형을 담아 다른 메시에도 붙는다. 수는 그대로 되돌아온다. 붙여넣기는 규칙에 맞지 않는 값을 하나라도 보면 아무것도 바꾸지 않는다. 고른 것은 그대로 두고 보기를 켠다(UE는 켜지 않아 붙인 결과가 보이지 않는다).
+10. **Copy Collision from Selected Static Mesh.** 에셋 창에서 이 메시가 아닌 정적 메시 하나만 골랐을 때 켜진다. 단순 충돌과 함께 충돌 복잡도, 기본 충돌 값, 양면, 물리 머티리얼도 바꾼다(UE `CopyBodyPropertiesFrom`). 고른 것을 비우고 보기를 켠다.
+11. **Find Source.** 파일 관리자에서 소스 파일을 보인다. 임포트 기록이 없거나 파일이 없으면 꺼진다.
+12. **Convex Decomposition 탭.** Details 아래에 따로 된 묶음(0.3)으로 닫힌 채 둔다(UE와 같다). Auto Convex Collision이 이 탭을 열고 앞으로 가져온다. 설정 셋(Hull Count, Max Hull Verts, Hull Precision — 이름 1 : 값 3)과 가운데의 Apply·Defaults 단추, 진행 막대다. 범위와 기본값은 16.3절 3이다.
+    - **Apply:** worker에서 나누기를 시작하고, 고른 것을 비우고 보기를 켠다. 시작하지 못하면 고른 것은 그대로다. LOD 0에서 충돌을 켠 섹션이 대상이다. 그런 삼각형이 없으면 "Could not create geometry."를, 다른 까닭이면 충돌을 바꾸지 못했다고 알린다.
+    - **도는 동안** Apply는 Cancel로 바뀐다(UE는 멈출 길이 없다). 탭을 닫아도 계속 돌고, 창을 닫으면 취소한다.
+    - **끝나면** 단순 충돌을 결과로 한 번에 바꾼다(실행 취소 "Create Convex Collision"). 도는 동안 사용자가 충돌을 고쳤어도 바꾸고, 실행 취소로 돌아간다. 문서가 읽기 전용이 되었거나 만들 것이 없으면 알리고 그대로 둔다.
+    - worker는 모듈에 하나다. 처음 쓸 때 만들고 모듈을 내릴 때 취소하며 닫는다.
+13. **Secondary Toolbar 탭**은 두지 않는다. UE의 이 탭은 확장이 항목을 더해야 보이고 기본은 비어 있다. 쓸 항목이 생기면 더한다.
+
+### 시험
+
+- `CollisionClip`: 종류마다 글을 거쳐 같은 값으로 돌아온다. convex, 이름, 음수·아주 작은 수. 깨진 글, 다른 판, 규칙에 어긋난 값, 할당 실패에서는 대상이 그대로다. bulk는 실패하면 떼어진다.
+- 상태: 고르기·더하기·빼기, 보기와의 관계, 실행 취소 뒤 없어진 형상.
+- 편집: 명령마다 값·고른 것·실행 취소 하나·되돌리기. 겹침 밀기. 읽기 전용. 다른 메시에서 복사, 이 메시와 정적 메시가 아닌 것.
+- 명령과 메뉴: 항목 차례, 켜짐, 묻기의 예·아니요와 묻는 동안의 변경, 클립보드.
+- 탭: 값의 범위와 Defaults, Apply → 진행 → 결과, Cancel, 탭을 닫아도 계속, 창을 닫으면 취소, 만들 것 없음.
+- self-test: 펼친 Collision 메뉴와 Convex Decomposition 탭의 캡처.
 
 ## 16.5 MX8d — Socket Manager
 
-1. **배치.** 위에 검색 칸과 머리 줄("SOCKETS"와 Create Socket 단추), 여러 개를 고를 수 있는 목록, "{0} sockets" 글이 있다. 아래는 고른 소켓의 Details다. 고른 것이 없으면 "Select a Socket"이다.
-2. **이름.** 새 이름은 "Socket", "Socket0", "Socket1" 순이고 바로 이름 바꾸기로 들어간다. 빈 이름은 "Sockets must have a name!", 쓰는 이름은 "Socket name in use!"로 막는다.
-3. **명령.** Edit 메뉴의 "Sockets" 묶음에 Delete Socket·Duplicate Socket, 목록 문맥 메뉴에 Delete·Duplicate·Rename이다. Delete 키는 고른 소켓과 형상을 모두 지운다.
-4. 임포트한 소켓에는 아이콘과 도움말 "Socket was imported from the source mesh."를 붙인다.
+UE 근거는 `UnrealEd/Private/SSocketManager.cpp`, `StaticMeshEditor.cpp` 173–377행(탭과 배치)·508–520행(Edit 메뉴)·2505–2680행(명령)·2852–2863행(고른 소켓)이다. 자리는 EditorMesh `Private/Sockets/`다.
+
+1. **고른 것**(`SocketViewState`). 창이 하나를 갖는다. 소켓 목록의 사본(이름, 임포트한 것인지)과 고른 번호들(끝이 마지막에 고른 것)이다. 소켓은 값이고 정체성이 없으므로(MeshAnimationAssets MA-D6) 문서가 바뀔 때 번호와 이름으로 다시 찾는다.
+   - 같은 번호의 이름이 같으면 그대로다. 아니면 그 이름을 가진 다른 번호를 찾는다.
+   - 못 찾았고 소켓 수가 그대로면 번호를 유지한다(이름 바꾸기와 그 실행 취소). 수가 다르면 뺀다.
+2. **배치.** 탭 "Socket Manager"는 Details와 같은 묶음의 뒤쪽 탭으로 열려 있다. 세로로 나눈 칸의 위 0.3이 목록, 아래 0.7이 Details다. 기본 배치가 바뀌므로 배치 판이 3이 된다.
+   - **위:** 검색 칸, 머리 줄("SOCKETS"와 Create Socket 단추 — 읽기 전용이면 없다), 구분선, 여러 개를 고를 수 있는 목록, "{0} sockets"(거르지 않은 수)다.
+   - **행:** 이름 칸(누른 채 다시 누르면 고친다)과, 임포트한 소켓이면 오른쪽 아이콘이다. 아이콘의 도움말은 "Socket was imported from the source mesh."다.
+   - **아래:** 고른 소켓의 Details다. 없으면 가운데에 "Select a Socket"이다.
+3. **거르기.** 이름에 글이 들어 있으면 보인다(대소문자 무시). 거르기를 바꿔 보이지 않게 된 소켓은 고른 것에서 뺀다. 보이지 않는 소켓을 지우지 않게 하기 위해서다(UE는 목록이 바뀌면 모두 비운다). 새로 만들거나 복제하거나 이름을 바꾼 소켓이 걸러지면 거르기를 비운다.
+4. **이름.** 앞뒤 빈칸은 뗀다. 빈 이름은 "Sockets must have a name!", 다른 소켓이 쓰는 이름은 "Socket name in use!"로 막는다(대소문자 무시). "None"은 빈 이름과 같은 값이라 막는다(UE는 막지 않는다).
+5. **편집**(`MeshSocketEditing`). 명령 하나가 실행 취소 하나다. 실패하면 메시와 고른 것은 그대로이고 "The sockets could not be changed."를 알린다.
+
+   | 명령 | 실행 취소 글 | 하는 일 |
+   |---|---|---|
+   | Create | Create Socket | 끝에 기본값으로 더하고 고른 뒤 이름 바꾸기로 들어간다. 이름은 "Socket", "Socket0", "Socket1" 순에서 비어 있는 첫 이름이다 |
+   | Duplicate | Duplicate Socket | 고른 소켓을 번호 차례로 끝에 복제하고 새것을 고른다. 이름은 밑이름에 번호를 붙인 "Muzzle_0", "Muzzle_1" 순에서 비어 있는 첫 이름이다. 복제한 것은 임포트한 소켓이 아니다 |
+   | Delete | Delete Sockets | 고른 소켓을 모두 지운다 |
+   | Rename | Set Socket Name | 하나를 골랐을 때만이다 |
+
+   UE는 복제한 소켓의 임포트 표시를 그대로 둔다. 그러면 다음 재임포트가 복제본을 지운다. Rocks는 사용자가 만든 것으로 본다.
+6. **Details.** 메시의 필드를 모두 숨기고 고른 소켓의 필드만 "Static Mesh Socket" 범주로 보인다. 하나면 Inspector의 필드 경로 행(`sockets[i].…`)이라 되돌리기·복사·끌기가 그대로 된다. 여럿이면 필드마다 칸을 직접 만든다(필드 경로 행은 객체마다 경로 하나다).
+   - 성분마다 값이 같으면 그 값, 다르면 "Multiple Values"다. 성분 하나를 확정하면 고른 소켓 모두의 그 성분만 바꾼다. 끌기는 없다(UE도 여럿이면 없다). 바꾼 필드가 하나라도 기본값과 다르면 되돌리기 화살표가 있다.
+7. **명령.** 창이 Generic 셋 위에 명령 목록 하나를 갖는다(`MeshSocketCommands`). 소켓 목록이 초점을 가졌을 때 키를 이 목록으로 처리하고, Edit 메뉴도 이 목록에서 찾는다.
+   - **Delete·Duplicate:** 고른 소켓, 그다음 고른 충돌 형상이다(UE `DeleteSelected`·`DuplicateSelected` — 저마다 실행 취소 하나). 둘 다 없거나 읽기 전용이면 꺼진다.
+   - **Copy·Paste:** 충돌 형상이다(16.4절 9). **Rename:** 소켓 하나를 골랐을 때다. 탭이 닫혀 있으면 연다.
+   - viewport에 초점이 있을 때의 키는 고르기가 생기는 MX8e에서 잇는다.
+8. **메뉴.** 정적 메시 편집기의 Edit 메뉴에 "Sockets" 묶음을 두고 Delete Socket·Duplicate Socket을 넣는다. 목록 문맥 메뉴는 Delete·Duplicate·Rename이고, 고른 소켓이 있을 때 연다.
+9. **충돌 형상과의 관계.** 소켓을 고르면 고른 충돌 형상을 비운다(UE `OnSocketSelectionChanged`). 반대쪽은 MX8e의 클릭이 맡는다.
+10. **이름 바꾸기를 여는 일**(행이 놓이기를 기다렸다가 칸을 연다)은 천 목록과 같으므로 `PendingRowRename`으로 떼어 함께 쓴다. 소켓 목록은 스크롤하므로 먼저 그 행으로 스크롤한다.
+
+### 시험
+
+- 상태: 문서가 바뀐 뒤의 고른 것 — 같은 자리, 옮겨진 이름, 이름 바꾸기, 지워진 소켓, 같은 이름 둘. 거르기로 빠지는 것.
+- 편집: 명령마다 값·고른 것·실행 취소 하나·되돌리기. 이름 만들기, 이름 검사. 읽기 전용. 여러 소켓의 성분·태그·기본값.
+- 목록: 행과 아이콘, 여러 개 고르기, 칸 안 이름 바꾸기, 만들고 바로 이름 바꾸기, 거르기와 비우기, 키, 문맥 메뉴.
+- Details: 없음·하나·여럿, 섞인 값, 밖에서 바뀐 값.
+- 명령과 메뉴: 소켓과 형상을 함께 지우기, 켜짐, 메뉴 항목 차례.
+- 창: 탭의 기본 배치, 창을 닫은 뒤.
+- self-test: 소켓 둘을 만든 탭의 캡처.
 
 ## 16.6 MX8e — viewport 그리기
 

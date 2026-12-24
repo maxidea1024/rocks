@@ -27,6 +27,11 @@ inline constexpr StringView SkeletalMeshEditorClothingTab = "SkeletalMeshEditor.
 inline constexpr StringView StaticMeshEditorPreviewSceneTab = "StaticMeshEditor.PreviewScene";
 inline constexpr StringView SkeletalMeshEditorPreviewSceneTab = "SkeletalMeshEditor.PreviewScene";
 
+// 볼록 나누기 설정 탭이다(16.4절 12). 기본 배치에는 없고 Auto Convex Collision이나 Window 메뉴로
+// 연다.
+inline constexpr StringView StaticMeshEditorConvexDecompositionTab =
+    "StaticMeshEditor.ConvexDecomposition";
+
 // 메시 편집기 명령 셋이다(6.6절 — UE FStaticMeshEditorCommands·FSkeletalMeshEditorCommands). 사용자
 // 단축키 파일이 id로 가리키므로 바꾸지 않는다.
 inline constexpr StringView StaticMeshEditorCommandSetName = "Strata.StaticMeshEditor";
@@ -45,6 +50,24 @@ inline constexpr Guid StaticMeshReimportLodsCommand{StaticMeshEditorCommandDomai
 inline constexpr Guid StaticMeshReimportLodsNewFileCommand{StaticMeshEditorCommandDomain, 4};
 inline constexpr Guid SkeletalMeshReimportLodsCommand{SkeletalMeshEditorCommandDomain, 3};
 inline constexpr Guid SkeletalMeshReimportLodsNewFileCommand{SkeletalMeshEditorCommandDomain, 4};
+// 정적 메시의 단순 충돌 명령이다(16.4절 4 — 메뉴 차례).
+inline constexpr Guid StaticMeshAddSphereCollisionCommand{StaticMeshEditorCommandDomain, 5};
+inline constexpr Guid StaticMeshAddCapsuleCollisionCommand{StaticMeshEditorCommandDomain, 6};
+inline constexpr Guid StaticMeshAddBoxCollisionCommand{StaticMeshEditorCommandDomain, 7};
+inline constexpr Guid StaticMeshAdd10DopXCollisionCommand{StaticMeshEditorCommandDomain, 8};
+inline constexpr Guid StaticMeshAdd10DopYCollisionCommand{StaticMeshEditorCommandDomain, 9};
+inline constexpr Guid StaticMeshAdd10DopZCollisionCommand{StaticMeshEditorCommandDomain, 10};
+inline constexpr Guid StaticMeshAdd18DopCollisionCommand{StaticMeshEditorCommandDomain, 11};
+inline constexpr Guid StaticMeshAdd26DopCollisionCommand{StaticMeshEditorCommandDomain, 12};
+inline constexpr Guid StaticMeshConvertBoxesCommand{StaticMeshEditorCommandDomain, 13};
+inline constexpr Guid StaticMeshRemoveCollisionCommand{StaticMeshEditorCommandDomain, 14};
+inline constexpr Guid StaticMeshDeleteCollisionCommand{StaticMeshEditorCommandDomain, 15};
+inline constexpr Guid StaticMeshDuplicateCollisionCommand{StaticMeshEditorCommandDomain, 16};
+inline constexpr Guid StaticMeshCopyCollisionCommand{StaticMeshEditorCommandDomain, 17};
+inline constexpr Guid StaticMeshPasteCollisionCommand{StaticMeshEditorCommandDomain, 18};
+inline constexpr Guid StaticMeshAutoConvexCommand{StaticMeshEditorCommandDomain, 19};
+inline constexpr Guid StaticMeshCopyCollisionFromSelectedCommand{StaticMeshEditorCommandDomain, 20};
+inline constexpr Guid StaticMeshFindSourceCommand{StaticMeshEditorCommandDomain, 21};
 // 천 칠하기를 켜고 끈다(14.6절 1).
 inline constexpr Guid SkeletalMeshClothPaintCommand{SkeletalMeshEditorCommandDomain, 5};
 // 천 칠하기 단축키다(14.8절 5·6 — 미리보기 viewport가 초점을 가졌을 때).
@@ -66,5 +89,14 @@ inline constexpr StringView StaticMeshEditorReimportMenuName =
 inline constexpr StringView SkeletalMeshEditorReimportMenuName =
     "AssetEditor.SkeletalMeshEditor.ToolBar.Reimport";
 inline constexpr StringView MeshEditorReimportSection = "Reimport";
+// 정적 메시의 충돌 메뉴다(16.4절 3). 메뉴 막대와 툴바의 Command 묶음이 같은 메뉴를 연다. 묶음
+// Edit는 형상을 고치는 명령, Tools는 나누기·다른 메시·소스 파일이다.
+inline constexpr StringView StaticMeshEditorMainMenuName = "AssetEditor.StaticMeshEditor.MainMenu";
+inline constexpr StringView StaticMeshEditorCollisionMenuName =
+    "AssetEditor.StaticMeshEditor.MainMenu.Collision";
+inline constexpr StringView MeshEditorCollisionEntry = "Collision";
+inline constexpr StringView MeshEditorToolBarCommandSection = "Command";
+inline constexpr StringView MeshEditorCollisionEditSection = "CollisionEdit";
+inline constexpr StringView MeshEditorCollisionToolsSection = "CollisionTools";
 
 } // namespace rocks::editor

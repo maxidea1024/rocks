@@ -6,7 +6,6 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
-#include <Object/ObjectHandle.h>
 
 namespace rocks::ui {
 
@@ -66,7 +65,6 @@ private:
     Result<SharedPtr<ui::Element>> MakePicker(uint64 opened, Delegate<void()>&& close) noexcept;
     // 고른 메시를 열어 천을 복사한다. 실패는 로그와 알림으로 알린다.
     void Copy(AssetId asset) noexcept;
-    Result<ObjectHandle> OpenMesh(AssetId asset) noexcept;
 
     Allocator& allocator_;
     Args args_;

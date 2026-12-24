@@ -16,6 +16,9 @@
 #include "Clothing/ClothingTab.h"
 #include "Clothing/Paint/ClothPaintSelfCheck.h"
 #include "Clothing/Paint/ClothPaintViewportTool.h"
+#include "Collision/CollisionSelfCheck.h"
+#include "Collision/ConvexDecompositionTab.h"
+#include "Collision/MeshCollisionTools.h"
 #include "EditorMeshLog.h"
 #include "MeshDetailsLayout.h"
 #include "MeshLodImport.h"
@@ -95,6 +98,8 @@ constexpr TextLiteral SkeletalMeshEditorAssetDetailsText =
     Loc("SkeletalMeshEditor.Tab.AssetDetails", "Asset Details");
 constexpr TextLiteral SkeletalMeshEditorClothingText =
     Loc("SkeletalMeshEditor.Tab.Clothing", "Clothing");
+constexpr TextLiteral StaticMeshEditorConvexDecompositionText =
+    Loc("StaticMeshEditor.Tab.ConvexDecomposition", "Convex Decomposition");
 constexpr TextLiteral MeshEditorPreviewSceneText =
     Loc("MeshEditor.Tab.PreviewScene", "Preview Scene Settings");
 
@@ -398,6 +403,12 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
         ready = RegisterClothing(args, area);
     }
 
+    const bool collides = args.kind == MeshEditorKind::Static && args.collisionWorker != nullptr &&
+                          args.editor->details.assets != nullptr;
+    if (ready && collides) {
+        ready = RegisterCollision(args, area);
+    }
+
     if (ready && args.viewports != nullptr) {
         ready = RegisterPreviewScene(args, area);
     }
@@ -432,11 +443,22 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
             area.SetClosedPlace(SkeletalMeshEditorClothingTab, tabs.details, ui::DockSide::Center);
     }
 
+    // Convex Decomposition 탭은 세부 아래에 열린다(16.4절 12 — UE도 세부 밑의 따로 된 묶음이다).
+    if (ready && collision_) {
+        constexpr float DecompositionShare = 0.3f;
+        ready = area.SetClosedPlace(StaticMeshEditorConvexDecompositionTab, tabs.details,
+                                    ui::DockSide::Bottom, DecompositionShare);
+    }
+
     if (!ready) {
         return ready;
     }
 
     docks_ = Move(docks.Value());
+    if (collision_) {
+        collision_->SetDocks(docks_);
+    }
+
     return Result<void>::Success();
 }
 
@@ -574,6 +596,42 @@ Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& 
                                 true, Move(spawner.Value()));
 }
 
+Result<void> MeshEditorWindow::RegisterCollision(const MeshEditorWindowArgs& args,
+                                                 ui::DockManager& area) noexcept {
+    auto made = SharedPtr<MeshCollisionTools>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto started = made.Value()->Start(*args.editor, *args.collisionWorker); !started) {
+        return started;
+    }
+
+    collision_ = Move(made.Value());
+    auto spawner = ui::DockTabSpawner::TryCreateLambda(
+        allocator_,
+        [tab = collision_->Decomposition(), shaper = args.editor->details.shaper](
+            Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
+            auto header = ui::MakeStyledLabel(
+                allocator, shaper, Text(StaticMeshEditorConvexDecompositionText), ui::FontStyle{});
+            auto content = tab->Content();
+            if (!header || !content) {
+                return Result<ui::DockTabViews>::Failure(!header ? header.Error()
+                                                                 : content.Error());
+            }
+
+            return Result<ui::DockTabViews>::Success(
+                {.header = SharedPtr<ui::Element>(header.Value()), .content = content.Value()});
+        });
+    if (!spawner) {
+        return Result<void>::Failure(spawner.Error());
+    }
+
+    return area.RegisterSpawner(StaticMeshEditorConvexDecompositionTab,
+                                Text(StaticMeshEditorConvexDecompositionText), {},
+                                ui::DockRole::Panel, true, true, Move(spawner.Value()));
+}
+
 bool MeshEditorWindow::IsClothPaintActive() const noexcept {
     return !released_ && clothing_ && clothing_->Paint().IsActive() &&
            docks_->IsOpen(SkeletalMeshEditorClothingTab);
@@ -655,6 +713,8 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
 
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
         passed = SelfCheckBuildSettings(context) && passed;
+        MeshEditorSelfExpect(collision_ && CheckMeshCollision(*docks_, *collision_, context),
+                             "the collision menu and the decomposition tab open", passed);
     } else if (context.scratchProject) {
         MeshEditorSelfExpect(clothing_ && document_ != nullptr && assets_ != nullptr &&
                                  CheckClothingTab({.docks = *docks_,
@@ -866,6 +926,11 @@ void MeshEditorWindow::Release() noexcept {
     if (const UniquePtr<MeshSectionMenu> sectionMenu = Move(sectionMenu_)) {
         preview_->SetSectionMenu({});
         sectionMenu->Release();
+    }
+
+    // 도는 나누기와 열린 물음은 문서보다 먼저 끝낸다.
+    if (const SharedPtr<MeshCollisionTools> collision = Move(collision_)) {
+        collision->Release();
     }
 
     // 탭 내용은 미리보기 장면을 가리킨다.
