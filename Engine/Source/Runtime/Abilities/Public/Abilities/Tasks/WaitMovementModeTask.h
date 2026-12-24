@@ -28,6 +28,7 @@ public:
 
     struct Options {
         // 이 모드가 된 것만 듣는다. 비면 모든 변화다.
+        // NavWalking은 Character가 Walking으로 바꾸므로 오지 않는다.
         Optional<MovementMode> mode{};
         // 참이면 한 번 듣고 끝난다.
         bool once = true;

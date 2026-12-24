@@ -160,8 +160,12 @@ Result<ObjectHandle> Ability::SpawnActorThrough(ClassRef<Actor> type, const Tran
     }
 
     SpawnParams params = SpawnParams::At(at);
-    params.owner = OwnerActor();
-    params.instigator = AvatarActor();
+    // 떠나는 Actor는 소유자가 되지 못한다. 죽으며 끝나는 능력도 OnEnd에서 만들 수 있어야 한다.
+    const auto staying = [&](ObjectHandle linked) noexcept {
+        return world.IsPendingDestroy(linked) ? ObjectHandle{} : linked;
+    };
+    params.owner = staying(OwnerActor());
+    params.instigator = staying(AvatarActor());
     auto actor = world.SpawnActorDeferred(type.Id(), params);
     if (!actor) {
         return actor;

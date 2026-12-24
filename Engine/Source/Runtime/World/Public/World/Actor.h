@@ -450,7 +450,7 @@ public:
 
     // Actor를 location(cm)과 rotation으로 바로 옮긴다(UE AActor::TeleportTo —
     // Docs/Design/PhysicsModule 5.6절). 그 자리가 막혔으면 가까운 빈자리에 놓는다. 반환:
-    // 옮겼는지다. 거짓이면 놓을 자리나 루트가 없는 것이고 Actor는 그대로다. 속도는 바뀌지 않는다.
+    // 놓았는지다. 거짓이면 놓을 자리나 루트가 없는 것이고 Actor는 그대로다. 속도는 바뀌지 않는다.
     // 검사 없이 옮기려면 루트의 SetWorldLocationAndRotation을, 옮기지 않고 물으려면
     // FindTeleportSpot을 쓴다.
     //
@@ -458,8 +458,8 @@ public:
     //   const auto moved = actor.TeleportTo(exit, Quatd::Identity());
     //   if (moved && !moved.Value()) { ... }   // 출구가 막혔다
     //
-    // 오류: World에 없거나 유한하지 않은 자리이거나 게임 중에 Static 루트면 InvalidArgument, 할당
-    // 실패.
+    // 오류: World에 없거나 유한하지 않은 자리면 InvalidArgument, 할당 실패. 놓을 자리를 찾았는데
+    // 게임 중이고 루트가 Movable이 아니어도 InvalidArgument다.
     Result<bool> TeleportTo(const Vec3d& location, const Quatd& rotation) noexcept;
 
     // 눈 시점(위치 cm·회전 도)이다(UE AActor::GetActorEyesViewPoint — Docs/Design/AiRuntime 9.3절).

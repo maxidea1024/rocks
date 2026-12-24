@@ -277,13 +277,8 @@ Result<bool> EncroachmentTester::BlocksPart(PrimitiveComponent& primitive, const
 
     const QueryFilter filter =
         QueryFilter::ByChannel(collision.Value().objectType, collision.Value().responses);
-    if (adjustment == nullptr) {
-        return Result<bool>::Success(
-            OverlapBlocking(world_, location, rotation, shape, filter, params));
-    }
-
     auto found = OverlapAll(world_, location, rotation, shape, filter, params, overlaps_);
-    if (!found || !found.Value()) {
+    if (!found || !found.Value() || adjustment == nullptr) {
         return found;
     }
 

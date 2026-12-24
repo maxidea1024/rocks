@@ -22,6 +22,8 @@ constexpr Vec3d Goal(100.0, 200.0, -50.0);
 constexpr double Quarter = 0.25; // 초
 constexpr double Tall = 500.0;
 constexpr double WallHalf = 50.0;
+// 겹친 깊이는 float로 잰다(cm).
+constexpr double DepthTolerance = 0.05;
 
 struct MoveScene : AbilityBodyScene {
     ErrorCode Move(const MoveToLocationTask::Options& options) noexcept {
@@ -117,6 +119,48 @@ TEST(MoveToLocationTask_HoldsTheMovementMode) {
     CHECK(movement.GetMovementMode() == MovementMode::Flying);
 }
 
+// 돌려놓은 다음에 알리므로 함수가 정한 모드가 남고, 이어서 옮길 수 있다.
+TEST(MoveToLocationTask_ReleasesTheModeBeforeItTells) {
+    MoveScene scene;
+    CharacterMovementComponent& movement = scene.Movement(scene.EmbodyCharacter());
+    constexpr uint8 Climbing = 3;
+    REQUIRE(MoveToLocationTask::Start(scene.Running(), {.location = Goal}, [&](bool) noexcept {
+        CHECK(movement.GetMovementMode() == MovementMode::Falling);
+        movement.SetMovementMode(MovementMode::Custom, Climbing);
+    }));
+    scene.Frame();
+    CHECK(movement.GetMovementMode() == MovementMode::Custom &&
+          movement.CustomMovementMode() == Climbing);
+
+    movement.SetMovementMode(MovementMode::Flying);
+    REQUIRE(MoveToLocationTask::Start(scene.Running(), {.location = Vec3d()}, [&](bool) noexcept {
+        CHECK(scene.Move({.location = Goal, .seconds = 1.0}) == ErrorCode::None);
+    }));
+    scene.Frame();
+    CHECK(movement.GetMovementMode() == MovementMode::Custom && scene.Noted(""));
+    scene.Frame(1.0);
+    CHECK(movement.GetMovementMode() == MovementMode::Falling && scene.Noted("arrived"));
+}
+
+// 커브가 끝나기 전에 이미 도착해 있어도 도착한 것이다.
+TEST(MoveToLocationTask_ArrivesWhereItAlreadyIs) {
+    MoveScene scene;
+    const ObjectHandle actor = scene.OwnerOf(scene.EmbodyBox());
+    TangentCurve early(scene.world.system);
+    REQUIRE(early.TryAddKey(0.0f, 0.0f) && early.TryAddKey(0.5f, 1.0f) &&
+            early.TryAddKey(1.0f, 1.0f));
+    REQUIRE(scene.Move({.location = Goal,
+                        .seconds = 1.0,
+                        .curves = Span<const TangentCurve>(&early, 1)}) == ErrorCode::None);
+    scene.Frame(0.75);
+    CHECK(scene.IsAt(actor, Goal) && scene.Noted(""));
+    scene.Frame(0.5);
+    CHECK(scene.Noted("arrived"));
+    REQUIRE(scene.Move({.location = Goal}) == ErrorCode::None);
+    scene.Frame();
+    CHECK(scene.Noted("arrived"));
+}
+
 TEST(MoveToLocationTask_LandsWhereThereIsRoom) {
     MoveScene scene;
     const ObjectHandle body = scene.EmbodyBox(CollisionResponse::Block);
@@ -130,7 +174,7 @@ TEST(MoveToLocationTask_LandsWhereThereIsRoom) {
     scene.Frame();
     CHECK(scene.Noted("arrived"));
     const double x = scene.world.Get<Actor>(actor).ActorLocation().x;
-    CHECK(x <= face - scene.BoxHalf && x > face - 2.0 * scene.BoxHalf);
+    CHECK(x <= face - scene.BoxHalf + DepthTolerance && x > face - 2.0 * scene.BoxHalf);
 
     // 몸보다 좁은 틈에는 놓지 못한다.
     (void)scene.Box(Vec3d(face - scene.BoxHalf - WallHalf, 0.0, 0.0), CollisionResponse::Block,
@@ -229,6 +273,26 @@ TEST(AbilitySpawnActor_OnlyWhileItRuns) {
     });
     REQUIRE(ability.End());
     CHECK(spawnedAtEnd && ability.SpawnActor(type, at).Error() == ErrorCode::NotReady);
+    scene.probe.hook.Reset();
+}
+
+// 능력을 가진 Actor가 사라지며 끝나는 능력도 OnEnd에서 만든다.
+TEST(AbilitySpawnActor_WorksWhileTheOwnerLeaves) {
+    MoveScene scene;
+    World& world = scene.TheWorld();
+    ObjectHandle spawned;
+    scene.OnCall([&](TestAbilityCall call, TestAbility& ending) noexcept {
+        if (call == TestAbilityCall::End) {
+            const auto actor =
+                ending.SpawnActor(ClassRef<Actor>::Of<Character>(), Transform::Identity());
+            CHECK(actor);
+            spawned = actor ? actor.Value() : ObjectHandle{};
+        }
+    });
+    REQUIRE(world.DestroyActor(scene.Abilities().GetOwner()));
+    scene.Frame();
+    REQUIRE(!spawned.IsNull() && world.GetActorState(spawned));
+    CHECK(scene.world.Get<Actor>(spawned).Owner().IsNull());
     scene.probe.hook.Reset();
 }
 

@@ -68,8 +68,9 @@ void WaitMovementModeTask::OnChange() noexcept {
     }
 
     closed_ = options_.once;
-    (void)Notify([&]() noexcept { callback_(change); });
-    if (options_.once) {
+    const bool told = Notify([&]() noexcept { callback_(change); });
+    closed_ = closed_ && told;
+    if (closed_) {
         EndTask();
     }
 }

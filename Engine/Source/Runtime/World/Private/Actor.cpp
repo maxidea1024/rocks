@@ -1,4 +1,5 @@
 #include "ActorLabelEdit.h"
+#include "MoveTeleportScope.h"
 #include "WorldTags.h"
 
 #include <Base/Compiler.h>
@@ -397,10 +398,17 @@ Result<bool> Actor::TeleportTo(const Vec3d& location, const Quatd& rotation) noe
         return primitive.MoveComponent(target - primitive.WorldLocation(), rotation, false, nullptr,
                                        {.teleport = TeleportMode::TeleportPhysics});
     });
-    if (moved || moved.Error() != ErrorCode::TypeMismatch) {
+    if (moved) {
+        // MoveComponent의 거짓은 이미 그 자리라 바꿀 것이 없었다는 뜻이다.
+        return Result<bool>::Success(true);
+    }
+
+    if (moved.Error() != ErrorCode::TypeMismatch) {
         return moved;
     }
 
+    // 아래에 붙은 kinematic 몸이 옮긴 거리를 속도로 얻지 않게 한다.
+    const detail::MoveTeleportScope teleport(TeleportMode::TeleportPhysics);
     return world.With<SceneComponent>(root, [&](SceneComponent& scene) noexcept -> Result<bool> {
         const auto placed = scene.SetWorldLocationAndRotation(target, rotation);
         return placed ? Result<bool>::Success(true) : Result<bool>::Failure(placed.Error());

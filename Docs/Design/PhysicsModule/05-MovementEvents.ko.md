@@ -116,7 +116,7 @@ if (moved && !moved.Value()) { /* 놓을 자리가 없다. Actor는 그대로다
 
 | Rocks | 하는 일 |
 |---|---|
-| `Actor::TeleportTo(location, rotation) → Result<bool>` | 자리를 찾아 옮긴다. 거짓이면 옮기지 않았다 |
+| `Actor::TeleportTo(location, rotation) → Result<bool>` | 자리를 찾아 놓는다. 거짓이면 놓을 곳이 없어 그대로다. 이미 그 자리면 참이다 |
 | `FindTeleportSpot(world, actor, location, rotation) → Result<Optional<Vec3d>>` | 옮기지 않고 놓을 자리만 찾는다. AI가 갈 수 있는지 묻는 데 쓴다 |
 | `EncroachesBlockingGeometry(world, actor, location, rotation, adjustment) → Result<bool>` | 그 자리에서 막는 것과 겹치는지 본다. `adjustment`를 주면 빠져나갈 방향과 거리도 센다 |
 
@@ -128,7 +128,7 @@ if (moved && !moved.Value()) { /* 놓을 자리가 없다. Actor는 그대로다
 
 **자리 찾기.** 그 자리가 비었으면 그대로다. 막혔으면 방향의 Z만, XY만, 둘 다를 차례로 해 본다. 아직 시작하지 않은 Actor(`Playing` 전)는 XY의 부호와 축을 바꾼 여덟 가지를 모두 해 본다. 게임 중에는 첫 것만 본다. 벽 반대쪽으로 넘어가지 않게 하려는 것이다. 모두 막혔으면 자리가 없다.
 
-**옮기기.** 루트를 `TeleportMode::TeleportPhysics`로 옮긴다. 속도는 그대로이고 겹침은 끝 위치에서 갱신한다. 루트가 없으면 거짓이다. 루트가 Static이면 `InvalidArgument`다. 루트가 Primitive가 아니어도 그 아래의 컴포넌트로 자리를 찾는다. UE는 찾지 않고 그대로 옮긴다. 이동 컴포넌트에는 따로 알리지 않는다. 캐릭터는 다음 이동 때 밖에서 옮겨진 것을 알아채고 바닥을 다시 찾는다([엔진 런타임](../EngineRuntime/35-CharacterMovement.ko.md) 35장).
+**옮기기.** 루트를 `TeleportMode::TeleportPhysics`로 옮긴다. 속도는 그대로이고 겹침은 끝 위치에서 갱신한다. 루트가 없으면 거짓이다. 자리를 찾았는데 루트가 `Movable`이 아니면 `InvalidArgument`다. 루트가 Primitive가 아니어도 그 아래의 컴포넌트로 자리를 찾는다. UE는 찾지 않고 그대로 옮긴다. 이동 컴포넌트에는 따로 알리지 않는다. 캐릭터는 다음 이동 때 밖에서 옮겨진 것을 알아채고 바닥을 다시 찾는다([엔진 런타임](../EngineRuntime/35-CharacterMovement.ko.md) 35장).
 
 UE와 다른 점:
 

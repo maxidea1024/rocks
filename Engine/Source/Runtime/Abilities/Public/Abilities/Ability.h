@@ -203,7 +203,7 @@ public:
     // type의 Actor를 at에 만든다(UE UAbilityTask_SpawnActor — 7.2절). 소유자는 OwnerActor, 원인은
     // AvatarActor다. prepare(ObjectHandle) → Result<void>는 만든 뒤 OnAwake 전에 부른다. 투사체의
     // 속도처럼 시작할 때 볼 값을 채우는 자리다. 실패를 돌려주면 그 Actor를 없앤다. 만든 Actor는
-    // 능력이 끝나도 남는다.
+    // 능력이 끝나도 남는다. 없애기로 한 Actor는 소유자나 원인으로 넣지 않는다.
     //
     // 사용 예:
     //   auto shot = SpawnActor(ClassRef<Actor>::Of<Arrow>(), muzzle, [&](ObjectHandle arrow)

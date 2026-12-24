@@ -18,7 +18,8 @@ namespace rocks {
 
 // 몸 Actor를 정한 시간에 한 곳으로 옮긴다(UE UAbilityTask_MoveToLocation — Docs/Design/Abilities
 // 7.2절). 옮기는 동안 벽을 보지 않고, 끝에서는 Actor::TeleportTo로 놓는다. 몸이 Character면 옮기는
-// 동안 이동 모드가 Custom이고, 어떻게 끝나든 그때도 Custom이면 Falling으로 돌아간다.
+// 동안 이동 모드가 Custom이고, 어떻게 끝나든 그때도 Custom이면 함수를 부르기 전에 Falling으로
+// 돌아간다. 한 몸을 둘이 함께 옮기면 서로 자리를 덮어쓴다. 이어서 옮기려면 함수 안에서 시작한다.
 //
 // 사용 예(0.3초에 걸쳐 뛰어든다):
 //   (void)MoveToLocationTask::Start(*this, {.location = landing, .seconds = 0.3},
@@ -69,6 +70,8 @@ private:
     // 시간의 비 fraction에 있을 자리다.
     Vec3d LocationAt(double fraction) const noexcept;
     void Finish(bool arrived) noexcept;
+    // 이동 모드를 돌려놓는다.
+    void ReleaseMovement(World& world) noexcept;
 
     Callback callback_;
     // curves는 Prepare가 베낀 뒤 비운다.

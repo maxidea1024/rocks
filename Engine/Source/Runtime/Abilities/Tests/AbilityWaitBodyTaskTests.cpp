@@ -100,11 +100,14 @@ TEST(WaitTouchTask_HearsNewOverlaps) {
     (void)scene.EmbodyBox();
     const ObjectHandle inside = scene.Box(Vec3d(5.0, 0.0, 0.0));
     const ObjectHandle enemy = scene.Box(Far);
+    scene.Frame();
     // 이미 겹친 것은 듣지 않는다.
     REQUIRE(scene.Wait({}, "once") && scene.Wait({.once = false}, "each"));
     CHECK(scene.Noted(""));
     scene.Shift(enemy, -Far);
     CHECK(scene.Noted("once each") && scene.TouchedBy(enemy));
+    // 쓸고 가다 닿은 것이 아니면 상대의 자리를 안다.
+    CHECK((scene.last.location - Vec3d()).Length() <= scene.PlaceTolerance);
     scene.Shift(enemy, Far);
     CHECK(scene.Noted(""));
     scene.Shift(enemy, -Far);
@@ -124,14 +127,28 @@ TEST(WaitTouchTask_HearsEnds) {
     (void)scene.EmbodyBox();
     const ObjectHandle first = scene.Box(Vec3d());
     const ObjectHandle second = scene.Box(Vec3d());
+    scene.Frame();
     REQUIRE(scene.Wait({.when = When::OverlapEnded, .once = false}, "left"));
     scene.Shift(first, Far);
     CHECK(scene.Noted("left") && scene.TouchedBy(first));
+    CHECK((scene.last.location - Far).Length() <= scene.PlaceTolerance);
     // 상대가 사라져서 끝난 것도 듣는다.
     const ObjectHandle gone = scene.OwnerOf(second);
     REQUIRE(scene.TheWorld().DestroyActor(gone));
     scene.Frame();
     CHECK(scene.Noted("left") && scene.last.actor == gone && scene.last.component == second);
+}
+
+// 몸이 사라지는 것은 상대가 나간 것이 아니다.
+TEST(WaitTouchTask_IgnoresEndsOfItsOwnBody) {
+    TouchScene scene;
+    const ObjectHandle body = scene.EmbodyBox();
+    (void)scene.Box(Vec3d());
+    scene.Frame();
+    REQUIRE(scene.Wait({.when = When::OverlapEnded, .once = false}, "left"));
+    REQUIRE(scene.TheWorld().DestroyActor(scene.OwnerOf(body)));
+    scene.Frame();
+    CHECK(scene.Noted(""));
 }
 
 TEST(WaitTouchTask_HearsHits) {
@@ -151,6 +168,7 @@ TEST(WaitTouchTask_CallsOnceEvenWhenTheCallTouchesAgain) {
     TouchScene scene;
     (void)scene.EmbodyBox();
     const ObjectHandle enemy = scene.Box(Far);
+    scene.Frame();
     uint32 calls = 0;
     REQUIRE(WaitTouchTask::Start(scene.Running(), {}, [&](const HitResult&) noexcept {
         ++calls;
@@ -176,6 +194,7 @@ TEST(WaitTouchTask_PicksWhoTouches) {
             scene.Wait({.filter = others, .once = false}, "other") &&
             scene.Wait({.filter = unique, .once = false}, "unique"));
     const ObjectHandle box = scene.Box(Far);
+    scene.Frame();
     scene.Shift(box, -Far);
     CHECK(scene.Noted("other unique"));
     scene.Shift(box, Far);
@@ -183,6 +202,7 @@ TEST(WaitTouchTask_PicksWhoTouches) {
     CHECK(scene.Noted("other"));
     // 만들 때 이미 겹친 것도 새로 닿은 것이다. 캡슐은 Pawn의 응답으로 겹친다.
     REQUIRE(scene.TheWorld().SpawnActor<Character>());
+    scene.Frame();
     CHECK(scene.Noted("pawn unique"));
 }
 
@@ -198,6 +218,7 @@ TEST(WaitTouchTask_PicksWhatListens) {
           ErrorCode::NotFound);
     REQUIRE(scene.Wait({.component = weapon}, "weapon"));
     const ObjectHandle enemy = scene.Box(Far);
+    scene.Frame();
     scene.Shift(enemy, -Far);
     CHECK(scene.Noted("weapon") && scene.TouchedBy(enemy));
 

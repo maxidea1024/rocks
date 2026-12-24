@@ -143,6 +143,8 @@ Vec3d MoveToLocationTask::LocationAt(double fraction) const noexcept {
 }
 
 void MoveToLocationTask::Finish(bool arrived) noexcept {
+    // 함수가 정한 이동 모드를 건드리지 않게 먼저 돌려놓는다.
+    ReleaseMovement(GetWorld());
     (void)Notify([&]() noexcept { callback_(arrived); });
     EndTask();
 }
@@ -150,7 +152,12 @@ void MoveToLocationTask::Finish(bool arrived) noexcept {
 void MoveToLocationTask::OnDestroy(bool ownerFinished) noexcept {
     World& world = GetWorld();
     AbilityTask::OnDestroy(ownerFinished);
+    ReleaseMovement(world);
+}
+
+void MoveToLocationTask::ReleaseMovement(World& world) noexcept {
     if (holdsMovement_) {
+        holdsMovement_ = false;
         // 바닥에 있으면 다음 이동이 걷기로 바꾼다.
         detail::ChangeMovementMode(world, detail::CharacterMovementOf(world, avatar_),
                                    MovementMode::Falling, MovementMode::Custom);

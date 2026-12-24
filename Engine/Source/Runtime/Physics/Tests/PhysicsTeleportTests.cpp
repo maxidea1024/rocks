@@ -100,6 +100,35 @@ TEST(PhysicsTeleport_KeepsAFreeSpot) {
     CHECK(beside && beside.Value() && world.IsAt(crate, touching));
 }
 
+// 이미 있는 자리에 놓은 것도 놓은 것이다.
+TEST(PhysicsTeleport_SucceedsWhereItAlreadyIs) {
+    TeleportWorld world;
+    REQUIRE(world.started);
+    const ObjectHandle crate = world.Crate();
+    for (const double off : {0.0, 1.0e-9, 1.0e-5}) {
+        const auto moved = world.Teleport(crate, Vec3d(off, 0.0, 0.0));
+        CHECK(moved && moved.Value());
+    }
+}
+
+// 루트가 형상이 아니어도 아래에 붙은 body가 끌려오지 않고 바로 옮겨진다.
+TEST(PhysicsTeleport_CarriesBodiesUnderAPlainRoot) {
+    TeleportWorld world;
+    REQUIRE(world.started);
+    const auto actor = world.Get().SpawnActor<PhysicsTestActor>();
+    REQUIRE(actor);
+    const auto root = world.Get().AddComponent<SceneComponent>(actor.Value());
+    const auto box = world.Get().AddComponent<BoxComponent>(actor.Value());
+    REQUIRE(root && box);
+    REQUIRE(world.Get().With<BoxComponent>(
+        box.Value(), [&](BoxComponent& value) noexcept { return value.AttachTo(root.Value()); }));
+    const Vec3d spot(0.0, 100.0, 30.0);
+    const auto moved = world.Teleport(root.Value(), spot);
+    REQUIRE(moved);
+    CHECK(moved.Value() && world.IsAt(box.Value(), spot));
+    CHECK(Near(world.fixture.Kinematics(box.Value()).location.y, spot.y, PositionTolerance));
+}
+
 TEST(PhysicsTeleport_StepsOutOfAWall) {
     TeleportWorld world;
     REQUIRE(world.started);

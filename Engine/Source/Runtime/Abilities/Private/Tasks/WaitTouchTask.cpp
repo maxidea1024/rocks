@@ -30,6 +30,21 @@ ObjectHandle FindTouchComponent(World& world, ObjectHandle actor) noexcept {
     return usable ? root.Value() : world.FindComponent<PrimitiveComponent>(actor);
 }
 
+// 상대가 sweep해 온 hit를 이쪽에서 본 것으로 바꾼다. 법선은 물리가 이미 뒤집었다. 상대의 어느
+// 삼각형인지와 물리 재질은 모른다.
+void TurnAround(HitResult& hit) noexcept {
+    const int32 item = hit.item;
+    const Name boneName = hit.boneName;
+    hit.item = hit.myItem;
+    hit.boneName = hit.myBoneName;
+    hit.myItem = item;
+    hit.myBoneName = boneName;
+    hit.faceIndex = NoHitFaceIndex;
+    hit.elementIndex = 0;
+    hit.physicalMaterial = {};
+    hit.surfaceType = 0;
+}
+
 } // namespace
 
 WaitTouchTask::WaitTouchTask(Allocator& allocator, Callback&& function,
@@ -80,9 +95,9 @@ Result<DelegateHandle> WaitTouchTask::Subscribe(PrimitiveComponent& component) n
     switch (options_.when) {
     case When::OverlapBegan:
         return component.componentOverlapBegan.TryAddLambda(
-            [this, weak](Self, Other actor, Self other, bool, const HitResult& hit) noexcept {
+            [this, weak](Self, Other actor, Self other, bool swept, const HitResult& hit) noexcept {
                 if (const SharedPtr<GameplayTask> hold = weak.Lock()) {
-                    OnTouch(actor.Handle(), other.Handle(), &hit);
+                    OnTouch(actor.Handle(), other.Handle(), swept ? &hit : nullptr);
                 }
             });
     case When::OverlapEnded:
@@ -104,9 +119,27 @@ Result<DelegateHandle> WaitTouchTask::Subscribe(PrimitiveComponent& component) n
         });
 }
 
+Vec3d WaitTouchTask::LocationOf(World& world, ObjectHandle other) const noexcept {
+    const auto read = [](const PrimitiveComponent& value) noexcept {
+        return value.WorldLocation();
+    };
+    if (const auto place = world.With<PrimitiveComponent>(other, read)) {
+        return place.Value();
+    }
+
+    const auto own = world.With<PrimitiveComponent>(component_, read);
+    return own ? own.Value() : Vec3d::Zero();
+}
+
 void WaitTouchTask::OnTouch(ObjectHandle actor, ObjectHandle component,
                             const HitResult* hit) noexcept {
     if (IsFinished() || closed_) {
+        return;
+    }
+
+    // 몸이 사라지며 끝난 겹침은 상대가 나간 것이 아니다.
+    World& world = GetWorld();
+    if (world.IsPendingDestroy(component_)) {
         return;
     }
 
@@ -119,12 +152,23 @@ void WaitTouchTask::OnTouch(ObjectHandle actor, ObjectHandle component,
         return;
     }
 
-    HitResult told = hit != nullptr ? *hit : HitResult();
-    told.actor = actor;
-    told.component = component;
+    HitResult seen;
+    if (hit == nullptr) {
+        seen.location = LocationOf(world, component);
+        seen.impactPoint = seen.location;
+    } else {
+        seen = *hit;
+        if (seen.component == component_) {
+            TurnAround(seen);
+        }
+    }
+
+    seen.actor = actor;
+    seen.component = component;
     closed_ = options_.once;
-    (void)Notify([&]() noexcept { callback_(told); });
-    if (options_.once) {
+    const bool told = Notify([&]() noexcept { callback_(seen); });
+    closed_ = closed_ && told;
+    if (closed_) {
         EndTask();
     }
 }

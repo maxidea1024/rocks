@@ -23,7 +23,7 @@ class AbilityTargetSieve;
 
 // 몸 Actor가 무엇에 닿기를 기다린다(UE UAbilityTask_WaitOverlap — Docs/Design/Abilities 7.2절).
 // 새로 닿은 것만 듣는다. 시작할 때 이미 겹쳐 있던 것은 PrimitiveComponent::OverlappingComponents로
-// 본다.
+// 본다. 겹침은 Actor가 Playing이 된 때부터 센다.
 //
 // 사용 예(돌진하다 처음 부딪친 적을 넘어뜨린다):
 //   AbilityTargetFilter enemies;
@@ -35,13 +35,15 @@ class AbilityTargetSieve;
 //   });
 class ROCKS_ABILITIES_API WaitTouchTask final : public AbilityTask {
 public:
-    // hit의 actor와 component는 늘 상대다. hit는 부르는 동안만 유효하다.
+    // hit의 actor와 component는 늘 상대다. hit는 부르는 동안만 유효하다. 쓸고 가다 닿은 것이 아니면
+    // actor와 component, 상대 컴포넌트의 자리인 location과 impactPoint만 채운다. OverlapEnded는 늘
+    // 그렇다.
     using Callback = Function<void(const HitResult& hit)>;
 
     enum class When : uint8 {
         // 겹치기 시작했다.
         OverlapBegan,
-        // 겹침이 끝났다. 상대가 사라져서 끝난 것도 듣는다. hit는 actor와 component만 채운다.
+        // 겹침이 끝났다. 상대가 사라져서 끝난 것도 듣는다. 몸이 사라져서 끝난 것은 듣지 않는다.
         OverlapEnded,
         // 부딪쳤다. 시뮬레이션하는 몸이면 닿아 있는 동안 스텝마다 온다.
         Hit,
@@ -81,6 +83,8 @@ private:
 
     Result<DelegateHandle> Subscribe(PrimitiveComponent& component) noexcept;
     void Unsubscribe(PrimitiveComponent& component) noexcept;
+    // other의 자리다. 이미 사라졌으면 듣는 컴포넌트의 자리다.
+    Vec3d LocationOf(World& world, ObjectHandle other) const noexcept;
     // hit가 null이면 상대만 안다.
     void OnTouch(ObjectHandle actor, ObjectHandle component, const HitResult* hit) noexcept;
 
