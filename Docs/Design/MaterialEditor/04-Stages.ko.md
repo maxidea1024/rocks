@@ -24,6 +24,23 @@
 - NG7(diff·접기 화면 — 머티리얼 Diff 포함)은 ME7 뒤다.
 - 이 순서는 NodeGraph 11.4.9절의 NG6b–NG6f 순서를 바꾼다. NodeGraph 문서에 같은 순서로 개정한다(ME0 착수 때 3.4절 개정과 함께).
 
+### 4.1a UE 탭마다 들어가는 단계
+
+UE 머티리얼 에디터의 탭은 모두 구현한다(사용자 확정, 2026-12-24 — 순서는 4.1절 그대로). 아래 단계는 그 탭이 제자리(1.1절)에 있고 Window 메뉴로 여닫을 수 있어야 끝난다.
+
+| UE 탭 | 자리 | 단계 |
+|---|---|---|
+| Palette | 오른쪽 옆줄 | ME3 |
+| Find Results | 가운데 아래 | ME4 |
+| Stats | 가운데 아래(열린 채 시작) | ME5 |
+| Preview Scene Settings | 왼쪽 아래 | ME6 |
+| Parameters·Overview | 왼쪽 아래 | ME7 |
+| Custom Primitive Data | 왼쪽 아래 | ME7 |
+| Named Reroutes | 오른쪽 옆줄 | ME7 |
+| Platform Stats | 가운데 아래 | ME8 |
+| Layer Parameters | 왼쪽 아래 | ME9(Layer Stack 편집과 함께) |
+| Substrate | 가운데 아래 | LayeredSurface 편집 단계 |
+
 ### 4.2 선행·막힘
 
 - **ME1 선행:** 모두 ME1 안에서 먼저 한다.
