@@ -6,6 +6,7 @@
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
@@ -21,6 +22,7 @@
 #include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Object/ObjectRegistry.h>
+#include <ShaderCompiler/DevelopmentMaterialBundles.h>
 
 namespace rocks::editor {
 
@@ -30,23 +32,52 @@ constexpr StringView MissingOutputMessage = "The material has no Material Output
 // 상수 블록 한 칸(float4)의 크기다.
 constexpr uint32 ConstantVectorBytes = 16;
 
-const nodegraph::GraphNode* FindGraphNode(const nodegraph::GraphDocument& document,
-                                          Guid id) noexcept {
+struct FoundGraphNode {
+    const nodegraph::Graph* graph = nullptr;
+    const nodegraph::GraphNode* node = nullptr;
+};
+
+FoundGraphNode FindGraphNode(const nodegraph::GraphDocument& document, Guid id) noexcept {
     for (const nodegraph::Graph& graph : document.graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
             if (node.id == id) {
-                return &node;
+                return {&graph, &node};
             }
         }
     }
 
-    return nullptr;
+    return {};
+}
+
+// 그래프 구조는 번역 키가 보므로 노드 속성만 더한다.
+void HashNodeProperties(const nodegraph::GraphDocument& document, ContentHasher& hasher) noexcept {
+    for (const nodegraph::Graph& graph : document.graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            const uint64 head[] = {node.id.high, node.id.low, node.properties.bytes.Size()};
+            hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(head), sizeof(head)));
+            hasher.Update(node.properties.bytes.View());
+        }
+    }
+}
+
+ContentHash HashNodeProperties(const MaterialTranslationPrepared& prepared) noexcept {
+    ContentHasher hasher;
+    HashNodeProperties(prepared.Root()->graph, hasher);
+    const MaterialCookSources& sources = prepared.Sources();
+    for (usize index = 0; index < sources.GraphCount(); ++index) {
+        if (const nodegraph::GraphDocument* document = sources.Graph(index).document) {
+            HashNodeProperties(*document, hasher);
+        }
+    }
+
+    return hasher.Finish();
 }
 
 } // namespace
 
 MaterialDiagnosis::MaterialDiagnosis(Allocator& allocator, const Sources& sources) noexcept
-    : allocator_(allocator), sources_(sources), found_(allocator), dependencies_(allocator) {
+    : allocator_(allocator), sources_(sources), translated_(allocator), found_(allocator),
+      reported_(allocator), dependencies_(allocator) {
 }
 
 MaterialDiagnosis::~MaterialDiagnosis() noexcept = default;
@@ -57,18 +88,158 @@ Result<MaterialDiagnosisChange> MaterialDiagnosis::Update() noexcept {
     bool unchanged = false;
     if (auto examined = Examine(next, unchanged); !examined) {
         // 틀린 앞 결과를 남기지 않는다. 다음에 부르면 다시 번역한다.
+        translated_ = Findings(allocator_);
         found_ = Findings(allocator_);
         key_.Reset();
         return ChangeResult::Failure(examined.Error());
     }
 
-    if (unchanged) {
-        return ChangeResult::Success({});
+    if (!unchanged) {
+        translated_ = Move(next);
     }
 
-    const MaterialDiagnosisChange change = Compare(next);
+    return Present();
+}
+
+bool MaterialDiagnosis::HasShaderChanges() const noexcept {
+    return sources_.shaders != nullptr && sources_.shaders->FailuresRevision() != shaderRevision_;
+}
+
+Result<MaterialDiagnosisChange> MaterialDiagnosis::UpdateShaderErrors() noexcept {
+    return Present();
+}
+
+Result<MaterialDiagnosisChange> MaterialDiagnosis::Present() noexcept {
+    using ChangeResult = Result<MaterialDiagnosisChange>;
+    MaterialShaderReport shaders(allocator_);
+    // 셰이더를 보지 않으면 번역만으로 끝난 결과다.
+    shaders.verdict = sources_.shaders == nullptr ? MaterialShaderVerdict::Compiled
+                                                  : MaterialShaderVerdict::Pending;
+    Result<void> made = Result<void>::Success();
+    if (sources_.shaders != nullptr) {
+        // 읽는 사이 또 끝나면 다음에 다시 본다.
+        shaderRevision_ = sources_.shaders->FailuresRevision();
+        if (!translated_.source.IsEmpty()) {
+            made = ReadMaterialShaderReport(*sources_.shaders, translated_.source.View(),
+                                            translated_.locations.View(), shaders);
+        }
+    }
+
+    Findings next(allocator_);
+    if (made) {
+        made = Combine(shaders, next);
+    }
+
+    if (!made) {
+        found_ = Findings(allocator_);
+        return ChangeResult::Failure(made.Error());
+    }
+
+    MaterialDiagnosisChange change = Compare(next);
     found_ = Move(next);
+    auto noted = NoteErrors(shaders.verdict);
+    if (!noted) {
+        return ChangeResult::Failure(noted.Error());
+    }
+
+    change.newErrors = noted.Value();
     return ChangeResult::Success(change);
+}
+
+Result<void> MaterialDiagnosis::Combine(const MaterialShaderReport& shaders,
+                                        Findings& out) const noexcept {
+    if (!shaders.errors.IsEmpty()) {
+        if (auto added = AddShaderErrors(shaders.errors.View(), out); !added) {
+            return added;
+        }
+    } else {
+        out.statistics = translated_.statistics;
+    }
+
+    // 원문이 있으면 번역에는 경고만 있으므로 오류가 여전히 앞이다.
+    out.errors = out.diagnostics.items.Size() + translated_.errors;
+    for (usize index = 0; index < translated_.titles.Size(); ++index) {
+        String title(allocator_);
+        if (auto copied = title.TryAssign(translated_.titles[index].View()); !copied) {
+            return copied;
+        }
+
+        if (auto added = AddFinding(translated_.diagnostics.items[index], Move(title), out);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> MaterialDiagnosis::AddShaderErrors(Span<const MaterialErrorLine> errors,
+                                                Findings& out) const noexcept {
+    ObjectRegistry& registry = sources_.packages.Registry();
+    auto borrow = registry.Resolve<Material>(sources_.packages.Access(), sources_.material);
+    auto material = borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
+    if (!material) {
+        return Result<void>::Failure(material.Error());
+    }
+
+    const nodegraph::GraphDocument& document = material.Value()->graph;
+    for (const MaterialErrorLine& error : errors) {
+        const FoundGraphNode place = FindGraphNode(document, error.node);
+        nodegraph::GraphDiagnostic diagnostic(allocator_);
+        diagnostic.asset = asset_.value;
+        diagnostic.graph = place.graph != nullptr ? place.graph->id : document.mainGraph;
+        // 그 사이 지운 노드로는 갈 수 없다.
+        diagnostic.node = place.node != nullptr ? place.node->id : Guid{};
+        if (auto copied = diagnostic.message.TryAssign(error.message.View()); !copied) {
+            return copied;
+        }
+
+        String title(allocator_);
+        if (place.node != nullptr) {
+            if (auto read = nodegraph::ReadGraphNodeTitle(
+                    sources_.catalog.Registry(), document.domain, *place.node, allocator_, title);
+                !read) {
+                return read;
+            }
+        }
+
+        if (auto added = AddFinding(diagnostic, Move(title), out); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool> MaterialDiagnosis::NoteErrors(MaterialShaderVerdict verdict) noexcept {
+    if (found_.errors == 0) {
+        // 다시 컴파일하는 동안 잠깐 사라진 셰이더 오류는 기억해 둔다.
+        if (!reportedShaders_ || verdict == MaterialShaderVerdict::Compiled) {
+            reported_.Clear();
+        }
+
+        return Result<bool>::Success(false);
+    }
+
+    Array<MaterialErrorLine> errors(allocator_);
+    for (usize index = 0; index < found_.errors; ++index) {
+        const nodegraph::GraphDiagnostic& diagnostic = found_.diagnostics.items[index];
+        MaterialErrorLine line(allocator_);
+        line.node = diagnostic.node;
+        Result<void> kept = line.message.TryAssign(diagnostic.message.View());
+        if (kept) {
+            kept = errors.TryPushBack(Move(line));
+        }
+
+        if (!kept) {
+            return Result<bool>::Failure(kept.Error());
+        }
+    }
+
+    const bool changed = !SameMaterialErrorLines(errors.View(), reported_.View());
+    reported_ = Move(errors);
+    reportedShaders_ = translated_.errors == 0;
+    return Result<bool>::Success(changed);
 }
 
 bool MaterialDiagnosis::HasDependencyChanges() const noexcept {
@@ -110,6 +281,7 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged) noexcept
         return stamped;
     }
 
+    asset_ = prepared.RootId();
     const nodegraph::GraphDocument& document = prepared.Root()->graph;
     if (!HasMaterialOutput(document, *names)) {
         // 번역기는 이 경우를 내부 오류와 구별하지 않으므로 먼저 본다.
@@ -131,7 +303,8 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged) noexcept
         return Result<void>::Failure(key.Error());
     }
 
-    if (key_ && *key_ == key.Value()) {
+    const ContentHash properties = HashNodeProperties(prepared);
+    if (key_ && *key_ == key.Value() && properties_ == properties) {
         unchanged = true;
         return Result<void>::Success();
     }
@@ -141,6 +314,7 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged) noexcept
     }
 
     key_ = key.Value();
+    properties_ = properties;
     return Result<void>::Success();
 }
 
@@ -184,8 +358,13 @@ Result<void> MaterialDiagnosis::Translate(const MaterialTranslationPrepared& pre
         }
     }
 
-    return out.errors == 0 && source.succeeded ? ReadStatistics(translation, out)
-                                               : Result<void>::Success();
+    if (out.errors != 0 || !source.succeeded) {
+        return Result<void>::Success();
+    }
+
+    out.source = Move(source.text);
+    out.locations = Move(source.locations);
+    return ReadStatistics(translation, out);
 }
 
 Result<void> MaterialDiagnosis::ReadStatistics(const material::MaterialTranslation& translation,
@@ -199,7 +378,7 @@ Result<void> MaterialDiagnosis::ReadStatistics(const material::MaterialTranslati
         MaterialStatistics{.textures = static_cast<uint32>(translation.module.Textures().Size()),
                            .samplers = translation.samplers,
                            .maxSamplers = sources_.target.maxSamplers,
-                           .interpolants = translation.module.InterpolantComponents(),
+                           .interpolants = translation.interpolants,
                            .constantBytes = constants.floatVectors * ConstantVectorBytes,
                            .values = static_cast<uint32>(translation.module.Values().Size())};
     return Result<void>::Success();
@@ -215,7 +394,7 @@ Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document
         }
 
         String title(allocator_);
-        if (const nodegraph::GraphNode* node = FindGraphNode(document, diagnostic.node)) {
+        if (const nodegraph::GraphNode* node = FindGraphNode(document, diagnostic.node).node) {
             if (auto read = nodegraph::ReadGraphNodeTitle(
                     sources_.catalog.Registry(), document.domain, *node, allocator_, title);
                 !read) {
@@ -254,6 +433,14 @@ MaterialDiagnosis::StampDependencies(const MaterialTranslationPrepared& prepared
         }
     }
 
+    // 함수 인스턴스의 부모와 컬렉션의 base는 참조 선언에 없다.
+    for (const AssetId& base : prepared.Sources().BaseAssets()) {
+        if (auto stamped = dependencies_.TryPushBack(StampEditorPackage(sources_.packages, base));
+            !stamped) {
+            return stamped;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -263,12 +450,6 @@ MaterialDiagnosisChange MaterialDiagnosis::Compare(const Findings& next) const n
     change.diagnostics = !nodegraph::SameGraphDiagnostics(found_.diagnostics, next.diagnostics);
     for (usize index = 0; !change.diagnostics && index < next.titles.Size(); ++index) {
         change.diagnostics = !(found_.titles[index].View() == next.titles[index].View());
-    }
-
-    change.errors = found_.errors != next.errors;
-    for (usize index = 0; !change.errors && index < next.errors; ++index) {
-        change.errors = !nodegraph::SameGraphDiagnostic(found_.diagnostics.items[index],
-                                                        next.diagnostics.items[index]);
     }
 
     return change;

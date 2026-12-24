@@ -4,6 +4,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "MaterialShaderReport.h"
+
 #include <AssetDatabase/EditorPackageStamp.h>
 #include <Core/Containers/Array.h>
 #include <Core/Hash/ContentHash.h>
@@ -11,8 +13,10 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <MaterialCompiler/MaterialSourceLocation.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <NodeGraph/GraphDiagnostic.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -37,7 +41,7 @@ struct MaterialStatistics {
     uint32 samplers = 0;
     // 형식의 샘플러 상한이다.
     uint32 maxSamplers = 0;
-    // 보간 값의 성분 수다.
+    // 정점에서 픽셀로 보내는 scalar 수다(텍스처 좌표와 사용자 보간).
     uint32 interpolants = 0;
     uint32 constantBytes = 0;
     uint32 values = 0;
@@ -50,25 +54,29 @@ struct MaterialDiagnosisChange {
     bool statistics = false;
     // 진단이나 그 노드 이름이다.
     bool diagnostics = false;
-    // 진단 가운데 오류다.
-    bool errors = false;
+    // 마지막에 알린 것과 다른 오류가 있다. 고친 뒤 다시 낸 같은 오류는 새 오류지만, 편집하는 동안
+    // 다시 컴파일해 돌아온 같은 셰이더 오류는 아니다.
+    bool newErrors = false;
 
     bool IsAny() const noexcept {
         return statistics || diagnostics;
     }
 };
 
-// 머티리얼 하나를 쿠킹과 같은 함수로 번역해 진단과 자원 수를 만든다(Docs/Design/MaterialEditor
-// 11장 MES1·MES3·MES7). 화면을 모른다. 언제 부를지는 쓰는 쪽이 정한다(MES2).
+// 머티리얼 하나를 쿠킹과 같은 함수로 번역해 진단과 자원 수를 만들고, 그 원문을 셰이더로 컴파일한
+// 오류를 더한다(Docs/Design/MaterialEditor 11장 MES1·MES3·MES7·MES13–MES17). 화면을 모른다. 언제
+// 부를지는 쓰는 쪽이 정한다(MES2).
 //
 // 사용 예(문서가 바뀐 다음 프레임):
 //   MaterialDiagnosis diagnosis(allocator, {.packages = packages, .catalog = catalog,
 //                                           .material = material, .target = target});
 //   auto changed = diagnosis.Update();
 //   if (changed && changed.Value().diagnostics) { Show(diagnosis.Diagnostics()); }
+//   ...
+//   if (diagnosis.HasShaderChanges()) { changed = diagnosis.UpdateShaderErrors(); }
 //
-// 수명: Sources가 가리키는 것은 이 객체보다 오래 산다. 의존 패키지를 열고 닫지 않는다(저장 전 참조
-// 맞춤과 같다). 소유 스레드 전용이다.
+// 수명: Sources가 가리키는 것은 이 객체보다 오래 산다. 그래프가 쓰는 의존 패키지를 열고 열어
+// 둔다(닫으면 편집할 때마다 다시 읽는다). 소유 스레드 전용이다.
 class MaterialDiagnosis final {
 public:
     struct Sources {
@@ -77,6 +85,8 @@ public:
         // Material 객체다.
         ObjectHandle material{};
         material::MaterialTranslationTarget target{};
+        // 셰이더 컴파일 결과를 읽을 표다(없으면 셰이더 오류를 보지 않는다).
+        const shader::DevelopmentMaterialBundleTable* shaders = nullptr;
     };
 
     MaterialDiagnosis(Allocator& allocator, const Sources& sources) noexcept;
@@ -89,9 +99,16 @@ public:
     // 번역하다 난 시스템 오류(앞 결과는 비운다). 그래프의 잘못은 오류가 아니라 진단이다.
     Result<MaterialDiagnosisChange> Update() noexcept;
 
-    // 지난 Update가 읽은 함수·텍스처·파라미터 모음이 그 뒤에 바뀌었는지다. 머티리얼 자신은 보지
-    // 않는다(쓰는 쪽이 문서 revision을 본다).
+    // 지난 Update가 읽은 함수·텍스처·파라미터 모음과 그 부모가 그 뒤에 바뀌었는지다. 머티리얼
+    // 자신은 보지 않는다(쓰는 쪽이 문서 revision을 본다).
     bool HasDependencyChanges() const noexcept;
+
+    // 마지막으로 본 뒤 셰이더 컴파일이 또 끝났는지다.
+    bool HasShaderChanges() const noexcept;
+
+    // 셰이더 오류만 다시 고른다. 번역하지 않는다(MES17). 오류: 할당 실패, 머티리얼을 읽지 못함(앞
+    // 결과는 비운다).
+    Result<MaterialDiagnosisChange> UpdateShaderErrors() noexcept;
 
     // 오류가 먼저, 경고가 나중이다. 그 안에서는 번역기가 낸 순서다. Info는 없다.
     const nodegraph::GraphDiagnosticList& Diagnostics() const noexcept {
@@ -116,6 +133,11 @@ public:
         return found_.statistics;
     }
 
+    // 셰이더로 컴파일하는 원문이다(번역 오류가 있으면 비었다).
+    StringView ShaderSource() const noexcept {
+        return translated_.source.View();
+    }
+
     // 지금까지 번역한 수다(시험).
     uint32 TranslationCount() const noexcept {
         return translations_;
@@ -125,13 +147,16 @@ private:
     // 한 번 진단한 결과다.
     struct Findings {
         explicit Findings(Allocator& allocator) noexcept
-            : diagnostics(allocator), titles(allocator) {
+            : diagnostics(allocator), titles(allocator), source(allocator), locations(allocator) {
         }
 
         nodegraph::GraphDiagnosticList diagnostics;
         Array<String> titles;
         usize errors = 0;
         Optional<MaterialStatistics> statistics;
+        // 번역 결과만 쓴다: 셰이더 원문과 그 줄의 노드다.
+        String source;
+        Array<material::MaterialSourceLocation> locations;
     };
 
     Result<void> Examine(Findings& out, bool& unchanged) noexcept;
@@ -142,6 +167,13 @@ private:
     Result<void> Collect(const nodegraph::GraphDocument& document,
                          const nodegraph::GraphDiagnosticList& from,
                          nodegraph::GraphDiagnosticSeverity severity, Findings& out) const noexcept;
+    // 셰이더 오류와 번역 결과를 합쳐 found_를 바꾼다.
+    Result<MaterialDiagnosisChange> Present() noexcept;
+    Result<void> Combine(const MaterialShaderReport& shaders, Findings& out) const noexcept;
+    Result<void> AddShaderErrors(Span<const MaterialErrorLine> errors,
+                                 Findings& out) const noexcept;
+    // found_의 오류가 마지막에 알린 것과 다르면 기억하고 true다.
+    Result<bool> NoteErrors(MaterialShaderVerdict verdict) noexcept;
     static Result<void> AddFinding(const nodegraph::GraphDiagnostic& diagnostic, String&& title,
                                    Findings& out) noexcept;
     Result<void> StampDependencies(const MaterialTranslationPrepared& prepared) noexcept;
@@ -149,9 +181,21 @@ private:
 
     Allocator& allocator_;
     Sources sources_;
+    // 마지막 번역의 결과다.
+    Findings translated_;
+    // 보이는 결과다(셰이더 오류를 더했다).
     Findings found_;
-    // 지난번 번역 입력의 키다(결과 노드가 없었거나 실패했으면 비었다).
+    // 마지막에 알린 오류와 그것이 셰이더 오류인지다.
+    Array<MaterialErrorLine> reported_;
+    bool reportedShaders_ = false;
+    // 마지막으로 본 셰이더 실패 목록의 순번이다.
+    uint64 shaderRevision_ = 0;
+    // 지난번 번역 입력의 키와 노드 속성의 해시다(결과 노드가 없었거나 실패했으면 비었다). 키는
+    // 파라미터 기본값처럼 셰이더에 들지 않는 값을 빼지만 진단은 그 값도 본다.
     Optional<ContentHash> key_;
+    ContentHash properties_{};
+    // 머티리얼의 에셋이다(첫 번역 뒤).
+    AssetId asset_{};
     Array<EditorPackageStamp> dependencies_;
     uint32 translations_ = 0;
 };

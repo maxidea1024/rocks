@@ -12,7 +12,11 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Commands/CommandTypes.h>
+#include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/GraphEditing/GraphNodeEditing.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/MessageLog/MessageLogListView.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorMaterial/MaterialEditorIds.h>
@@ -21,7 +25,10 @@
 #include <GraphView/GraphSessionModel.h>
 #include <Localization/Loc.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <Object/PropertyPath.h>
+#include <Platform/Clock.h>
 #include <PlatformWindow/Clipboard.h>
+#include <ShaderCompiler/DevelopmentMaterialBundles.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
@@ -49,6 +56,13 @@ constexpr StringView MaterialStatsSelfCheckLooseNode = "Constant";
 constexpr Vec2 MaterialStatsSelfCheckLoosePlace{0, 120};
 constexpr StringView MaterialStatsCapture = "MaterialStats.ppm";
 constexpr StringView MaterialStatsErrorsCapture = "MaterialStatsErrors.ppm";
+// 번역은 되지만 셰이더 컴파일이 실패하는 노드다.
+constexpr StringView MaterialStatsSelfCheckCustom = "Custom Hlsl";
+constexpr StringView MaterialStatsSelfCheckCode = "properties.code";
+constexpr StringView MaterialStatsSelfCheckBadCode = "return UndeclaredSelfCheckValue;";
+constexpr StringView MaterialStatsShaderErrorCapture = "MaterialStatsShaderError.ppm";
+// 셰이더 컴파일을 기다리는 한도다(초). 캐시가 빈 첫 실행은 오래 걸린다.
+constexpr double MaterialStatsShaderErrorSeconds = 300.0;
 
 } // namespace
 
@@ -76,7 +90,8 @@ Result<void> MaterialEditorWindow::BuildStats(const MaterialEditorWindowArgs& ar
             MaterialDiagnosis::Sources{.packages = args.editor->details.assets->Packages(),
                                        .catalog = *args.catalog,
                                        .material = material_,
-                                       .target = *args.target});
+                                       .target = *args.target,
+                                       .shaders = &shader::DevelopmentMaterialBundles()});
         if (!diagnosis) {
             return Result<void>::Failure(diagnosis.Error());
         }
@@ -106,24 +121,33 @@ void MaterialEditorWindow::Update() noexcept {
     }
 
     canvas_->SyncReadOnly();
-    if (NeedsDiagnosis()) {
-        Diagnose();
+    if (!CanDiagnose()) {
+        return;
+    }
+
+    if (IsDiagnosisStale()) {
+        // 실패해도 같은 문서를 프레임마다 다시 하지 않는다.
+        diagnosedRevision_ = document_->Revision();
+        ShowDiagnosis(diagnosis_->Update());
+    } else if (diagnosis_->HasShaderChanges()) {
+        ShowDiagnosis(diagnosis_->UpdateShaderErrors());
     }
 }
 
-bool MaterialEditorWindow::NeedsDiagnosis() const noexcept {
-    if (released_ || !diagnosis_ || !docks_ || document_->OpenDrags() != 0 ||
-        model_->InteractionOwner() != nullptr) {
-        return false;
-    }
+bool MaterialEditorWindow::CanDiagnose() const noexcept {
+    return !released_ && diagnosis_ && docks_ && document_->OpenDrags() == 0 &&
+           model_->InteractionOwner() == nullptr;
+}
 
+bool MaterialEditorWindow::IsDiagnosisStale() const noexcept {
     return document_->Revision() != diagnosedRevision_ || diagnosis_->HasDependencyChanges();
 }
 
-void MaterialEditorWindow::Diagnose() noexcept {
-    // 실패해도 같은 문서를 프레임마다 다시 하지 않는다.
-    diagnosedRevision_ = document_->Revision();
-    auto changed = diagnosis_->Update();
+bool MaterialEditorWindow::NeedsDiagnosis() const noexcept {
+    return CanDiagnose() && (IsDiagnosisStale() || diagnosis_->HasShaderChanges());
+}
+
+void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& changed) noexcept {
     if (!changed) {
         Log::Warning(LogEditorMaterial, "The material {Asset} could not be checked ({Error})",
                      asset_, ErrorCodeName(changed.Error()));
@@ -143,8 +167,8 @@ void MaterialEditorWindow::Diagnose() noexcept {
 
     stats_->Show(*diagnosis_);
     statsView_->Refresh();
-    // 표지를 바꾸면 노드를 모두 다시 만드므로 진단이 바뀐 때만 한다.
-    if (change.diagnostics) {
+    // 실패하면 표지를 뗐으므로 되돌린다.
+    if (change.diagnostics || restored) {
         if (auto marked = canvas_->SetDiagnostics(diagnosis_->Diagnostics().items.View());
             !marked) {
             Log::Warning(LogEditorMaterial,
@@ -153,7 +177,7 @@ void MaterialEditorWindow::Diagnose() noexcept {
         }
     }
 
-    if (change.errors && diagnosis_->ErrorCount() != 0) {
+    if (change.newErrors) {
         RevealStats();
     }
 }
@@ -259,6 +283,83 @@ bool MaterialEditorWindow::SelfCheckStats(const PanelSelfCheckContext& context) 
     expect(commands_->Execute(MaterialEditorStatsCommand) &&
                docks_->IsActive(MaterialEditorStatsTab) && context.drawFrames.Execute(),
            "the Stats command opens the tab again");
+    return SelfCheckShaderErrors(context) && passed;
+}
+
+bool MaterialEditorWindow::SelfCheckShaderErrors(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        if (!condition) {
+            Log::Error(LogEditorMaterial, "Material shader error self check failed: {Check}", what);
+            passed = false;
+        }
+
+        return condition;
+    };
+    const Optional<GraphPinRef> input = ResultFirstInput();
+    if (!expect(nodes_ && input.HasValue(), "the material graph has a result node")) {
+        return false;
+    }
+
+    const GraphPinRef pins[] = {*input};
+    canvas_->ClearSelection();
+    if (!expect(AddNodeFromMenu(pins, MaterialStatsSelfCheckCustom) &&
+                    canvas_->Selection().Count() == 1,
+                "a Custom node can be wired to the result node")) {
+        return false;
+    }
+
+    const Guid node = *canvas_->Selection().begin();
+    FlushDetails();
+    const ObjectHandle target =
+        nodes_->Targets().Size() == 1 ? nodes_->Targets()[0] : ObjectHandle{};
+    EditDocument& document = nodes_->Document();
+    ObjectRegistry& objects = document.History().Registry();
+    PropertyPathBuffer path;
+    FieldValue value(allocator_);
+    value.kind = ValueKind::Utf8String;
+    CommandHeader header;
+    header.document = document.Id();
+    header.expectedRevision = AnyRevision;
+    const ObjectHandle targets[] = {target};
+    const bool written =
+        !target.IsNull() && value.string.TryAssign(MaterialStatsSelfCheckBadCode).IsOk() &&
+        ParsePropertyPath(objects, objects.OwnerAccess(), target, MaterialStatsSelfCheckCode,
+                          path) &&
+        nodes_->Commands().SetProperty(header, targets, path.View(), value).IsSuccess();
+    expect(written, "the Custom code can be changed in Details");
+    if (written) {
+        nodes_->Flush();
+        Update();
+        expect(diagnosis_->ErrorCount() == 0,
+               "wrong Custom code is not an error before its shaders are compiled");
+        const double frequency = static_cast<double>(platform::MonotonicTickFrequency());
+        const uint64 start = platform::MonotonicTicks();
+        bool waiting = true;
+        while (waiting && diagnosis_->ErrorCount() == 0) {
+            const double elapsed =
+                static_cast<double>(platform::MonotonicTicks() - start) / frequency;
+            waiting = elapsed <= MaterialStatsShaderErrorSeconds && context.drawFrames.Execute();
+            Update();
+        }
+
+        const GraphNodeElement* element = canvas_->FindNodeElement(node);
+        expect(diagnosis_->ErrorCount() != 0 && !diagnosis_->Statistics() && element != nullptr &&
+                   element->Content().marked,
+               "a shader compile error is an error in the list and on the Custom node");
+        expect(context.drawFrames.Execute() &&
+                   (!context.capture.IsBound() ||
+                    context.capture.Execute(MaterialStatsShaderErrorCapture)),
+               "the shader error can be captured");
+        expect(canvas_->UndoEdit(), "the Custom code change is one undo step");
+    }
+
+    canvas_->ClearSelection();
+    const bool removed = canvas_->UndoEdit();
+    Update();
+    expect(removed && diagnosis_->ErrorCount() == 0 && diagnosis_->Statistics() &&
+               context.drawFrames.Execute(),
+           "undoing the Custom node removes the shader error");
     return passed;
 }
 

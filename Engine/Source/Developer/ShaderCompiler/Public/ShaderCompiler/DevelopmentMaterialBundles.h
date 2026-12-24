@@ -10,6 +10,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Platform/Sync.h>
+#include <ShaderCompiler/DevelopmentMaterialFailures.h>
 #include <ShaderCompiler/MaterialShaderBundleSource.h>
 
 // 개발 실행의 머티리얼 셰이더 묶음 표다(Docs/Design/MaterialSystem 11.6절 SP-AS6 MDS2·"MDS-1 세부",
@@ -108,6 +109,14 @@ struct DevelopmentMaterialBundleCurrent {
     uint64 generation = 0;
 };
 
+// 마지막에 끝낸 다시 만들기의 실패다(처음엔 null, 순번은 올릴 때마다 1씩 오른다 — 처음 0).
+struct DevelopmentMaterialFailuresCurrent {
+    SharedPtr<const DevelopmentMaterialFailures> failures;
+    uint64 revision = 0;
+    // 다시 만든 묶음 snapshot의 세대다. 그 snapshot에 있고 실패에 없는 묶음은 컴파일됐다.
+    uint64 generation = 0;
+};
+
 class ROCKS_SHADERCOMPILER_API DevelopmentMaterialBundleTable final {
 public:
     DevelopmentMaterialBundleTable() noexcept = default;
@@ -126,6 +135,20 @@ public:
     // 초과는 기다림의 상한일 뿐 — 판정에 쓰지 않는다).
     bool WaitForChange(uint64 afterGeneration, uint32 timeoutMilliseconds) const noexcept;
 
+    // generation 세대 snapshot의 다시 만들기가 끝났다: 빠진 묶음 목록을 지금 값으로 두고 순번을
+    // 올린다(빠진 것이 없으면 빈 목록). 공급자가 부른다. 오류: null InvalidArgument.
+    Result<uint64> PublishFailures(SharedPtr<const DevelopmentMaterialFailures> failures,
+                                   uint64 generation) noexcept;
+
+    // 마지막 다시 만들기의 실패다. 취소한 다시 만들기는 목록을 바꾸지 않는다.
+    DevelopmentMaterialFailuresCurrent Failures() const noexcept;
+
+    // Failures의 순번만 읽는다(프레임마다 바뀜을 볼 때).
+    uint64 FailuresRevision() const noexcept;
+
+    // 실패 목록을 놓는다(순번은 오른다). 공급자가 자기 allocator가 사라지기 전에 부른다.
+    void ResetFailures() noexcept;
+
     // snapshot을 놓는다(세대는 그대로). 올린 쪽이 자기 allocator가 사라지기 전에 부른다(프로세스
     // 표는 정적 수명이라 종료 때 남은 snapshot을 놓을 allocator가 없다).
     void Reset() noexcept;
@@ -135,6 +158,9 @@ private:
     mutable platform::ConditionVariable changed_;
     SharedPtr<const DevelopmentMaterialBundleSnapshot> snapshot_;
     uint64 generation_ = 0;
+    SharedPtr<const DevelopmentMaterialFailures> failures_;
+    uint64 failuresRevision_ = 0;
+    uint64 failuresGeneration_ = 0;
 };
 
 // 프로세스 표 하나다(ShaderCompiler 모듈 소유 — 머티리얼 쪽이 올리고 공급자가 읽는다).

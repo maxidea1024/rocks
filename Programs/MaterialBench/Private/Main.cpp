@@ -17,7 +17,7 @@
 #include <stdio.h>
 
 // 머티리얼 번역 비용 측정 도구다(Docs/Design/MaterialEditor 11.5절). 편집기가 편집마다 하는 일인
-// 그래프 번역과 셰이더 원문 쓰기를 노드 수를 바꿔 가며 잰다. 그래프는 텍스처 좌표에서 시작해 Add와
+// 그래프 번역과 셰이더 원문 쓰기를 노드 수를 바꿔 가며 잰다. 그래프는 카메라 벡터에서 시작해 Add와
 // Multiply가 번갈아 앞의 두 값을 받는 사슬이라 모든 노드가 번역에 든다.
 //
 // 사용: MaterialBench
@@ -33,7 +33,7 @@ constexpr uint64 BenchNodeIdHigh = 0x4d424e4f4445ull;
 constexpr double NanosecondsToMilliseconds = 1e-6;
 
 struct BenchNames {
-    Name coordinate;
+    Name camera;
     Name add;
     Name multiply;
     Name output;
@@ -52,7 +52,7 @@ struct BenchNames {
             out = name.Value();
             return true;
         };
-        return set(coordinate, "Material.TextureCoordinate") && set(add, "Material.Add") &&
+        return set(camera, "Material.CameraVector") && set(add, "Material.Add") &&
                set(multiply, "Material.Multiply") &&
                set(output, material::MaterialOutputNodeTypeName) && set(pinA, "A") &&
                set(pinB, "B") && set(result, "Result") && set(emissive, "EmissiveColor");
@@ -109,7 +109,8 @@ bool AddEdge(nodegraph::Graph& graph, Guid from, Name fromPin, Guid to, Name toP
     return graph.edges.TryPushBack(edge).IsOk();
 }
 
-// 노드 nodeCount개의 사슬과 결과 노드다. 첫 노드가 텍스처 좌표다.
+// 노드 nodeCount개의 사슬과 결과 노드다. 첫 노드가 float3인 카메라 벡터다(Emissive 입력이 셋을
+// 받는다).
 bool BuildGraph(Allocator& allocator, const MaterialCookCatalog& catalog, NamePool& names,
                 const BenchNames& bench, uint32 nodeCount,
                 nodegraph::GraphDocument& document) noexcept {
@@ -123,7 +124,7 @@ bool BuildGraph(Allocator& allocator, const MaterialCookCatalog& catalog, NamePo
     nodegraph::Graph main(allocator);
     main.id = BenchGraph;
     main.role = nodegraph::GraphRole::Main;
-    if (!AddNode(allocator, catalog.Catalog(), main, NodeId(0), bench.coordinate)) {
+    if (!AddNode(allocator, catalog.Catalog(), main, NodeId(0), bench.camera)) {
         return false;
     }
 

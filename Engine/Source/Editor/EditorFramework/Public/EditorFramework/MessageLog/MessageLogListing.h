@@ -94,6 +94,12 @@ public:
         return Text();
     }
 
+    // 메시지가 없을 때 화면이 "없음" 안내 글을 보일지다. 아직 만들지 못한 목록이면 거짓이다(까닭은
+    // StatusText에 적는다).
+    virtual bool ShowsEmptyText() const noexcept {
+        return true;
+    }
+
     // index 메시지의 위치를 listing이 여는지다(물체·에셋처럼 파일이 아닌 위치 — Docs/Design/Ignis
     // 14.16.7절). 참이면 위치 글 누르기와 행 메뉴가 Open을 부르고, 거짓이면 location의 파일을 소스
     // 편집기로 연다.

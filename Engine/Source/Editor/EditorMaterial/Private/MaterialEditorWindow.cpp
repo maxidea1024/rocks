@@ -84,7 +84,7 @@ constexpr TextLiteral MaterialEditorGraphText = Loc("MaterialEditor.Tab.Graph", 
 constexpr TextLiteral MaterialEditorPaletteText = Loc("MaterialEditor.Tab.Palette", "Palette");
 constexpr TextLiteral MaterialEditorFindResultsText =
     Loc("MaterialEditor.Tab.FindResults", "Find Results");
-constexpr TextLiteral MaterialEditorStatsText = Loc("MaterialEditor.Tab.Stats", "Stats");
+constexpr TextLiteral MaterialEditorStatsTabText = Loc("MaterialEditor.Tab.Stats", "Stats");
 
 // self-check 메모리 클립보드 대역이다(ME1c2b2 — OS 클립보드를 건드리지 않는다). SelfCheck가
 // 도는 동안만 그 지역 글을 가리킨다(소유 스레드 전용 — 그 밖에서는 null이라 읽기·쓰기가
@@ -369,7 +369,7 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
                                                  SharedPtr<ui::Element>(paletteFeed_->Palette()));
     auto findSpawner = ui::MakeDockTabSpawner(allocator_, shaper, MaterialEditorFindResultsText,
                                               SharedPtr<ui::Element>(find_));
-    auto statsSpawner = ui::MakeDockTabSpawner(allocator_, shaper, MaterialEditorStatsText,
+    auto statsSpawner = ui::MakeDockTabSpawner(allocator_, shaper, MaterialEditorStatsTabText,
                                                SharedPtr<ui::Element>(statsView_));
     if (!viewportSpawner || !detailsSpawner || !graphSpawner || !paletteSpawner || !findSpawner ||
         !statsSpawner) {
@@ -406,7 +406,7 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     }
 
     if (ready) {
-        ready = area.RegisterSpawner(MaterialEditorStatsTab, Text(MaterialEditorStatsText), {},
+        ready = area.RegisterSpawner(MaterialEditorStatsTab, Text(MaterialEditorStatsTabText), {},
                                      ui::DockRole::Panel, true, true, Move(statsSpawner.Value()));
     }
 

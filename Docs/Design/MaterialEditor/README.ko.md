@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-25, 개정 43. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-25, 개정 46. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -22,7 +22,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [08-OutputNodePins](08-OutputNodePins.ko.md) | 결과 노드 핀: 설정과 연결에 따라 보이는 핀·흐린 핀·이름·툴팁, Make·Break Attributes 노드(MEP1–MEP11) |
 | [09-Palette](09-Palette.ko.md) | ME3: Palette 탭, 키로 노드 만들기, 새 노드의 첫 값, Paste Here(MEN1–MEN9) |
 | [10-Find](10-Find.ko.md) | ME4: Find Results 탭, 머티리얼 검색 글, 함수 안 찾기(MEF1–MEF7) |
-| [11-Stats](11-Stats.ko.md) | ME5: 편집 중 번역, Stats 탭, 진단과 노드 표지, 통계 줄(MES1–MES12) |
+| [11-Stats](11-Stats.ko.md) | ME5: 편집 중 번역, Stats 탭, 진단과 노드 표지, 통계 줄, 셰이더 컴파일 오류(MES1–MES17) |
 
 ## 요약
 
@@ -92,3 +92,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 43 | 2026-12-25 | ME4 구현에 맞춤(10장 MEF3·MEF4): 노드의 이름과 찾기만 하는 글을 나눔, 읽지 못하는 속성과 함수, 함수 안에서 보는 것 |
 | 44 | 2026-12-25 | ME5 설계(11장 MES1–MES12): 쿠킹과 같은 함수로 편집 중 그래프를 번역, Stats 탭과 진단, 통계 줄. Apply는 Live Update와 함께 ME6으로 옮김 |
 | 45 | 2026-12-25 | ME5a 구현에 맞춤(11장 MES1·MES2·MES4·MES8): 대상 프로필은 셸이 줌, 의존 에셋의 변경은 패키지 상태로 앎, 프레임 확장으로 갱신, 옆줄에 접힌 Stats 탭은 저절로 열지 않음, 번역 시간은 `MaterialBench`로 잼 |
+| 46 | 2026-12-25 | ME5b 셰이더 컴파일 오류(11.6절 MES13–MES17): 개발 셰이더 공급자가 묶음마다 실패를 올리고, 생성 원문의 줄로 노드를 찾음. ME5a 리뷰 반영(11.2절): 노드 속성도 견줌, 함수 인스턴스의 부모, 빠진 입력의 핀 이름, 진단하지 못했을 때의 빈 글 |

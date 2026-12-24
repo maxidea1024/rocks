@@ -61,6 +61,7 @@ class MaterialPaletteFeed;
 class MaterialPinPresenter;
 class MaterialPreview;
 class MaterialStatsListing;
+struct MaterialDiagnosisChange;
 class MessageLogListView;
 class ShellExtensions;
 struct PanelSelfCheckContext;
@@ -184,7 +185,8 @@ public:
         return diagnosis_.Get();
     }
 
-    // 셸 프레임마다 부른다. 읽기 전용 여부를 캔버스에 맞추고, 필요하면 그래프를 다시 진단한다.
+    // 셸 프레임마다 부른다. 읽기 전용 여부를 캔버스에 맞추고, 필요하면 그래프를 다시 진단하거나
+    // 셰이더 오류를 다시 고른다.
     void Update() noexcept;
     // 다음 Update가 진단할지다. 끄는 동안에는 거짓이고, 그 끝이 프레임을 부른다.
     bool NeedsDiagnosis() const noexcept;
@@ -217,8 +219,12 @@ private:
     Result<void> BuildStats(const MaterialEditorWindowArgs& args) noexcept;
     // Stats 목록에서 진단을 뗀다.
     void ReleaseStats() noexcept;
-    // 그래프를 진단해 목록과 노드 표지를 바꾼다. 새 오류가 있으면 Stats 탭을 앞에 세운다.
-    void Diagnose() noexcept;
+    // 지금 진단해도 되는지다(끄는 중이거나 놓은 창이면 거짓).
+    bool CanDiagnose() const noexcept;
+    // 마지막 진단 뒤 문서나 의존 에셋이 바뀌었는지다.
+    bool IsDiagnosisStale() const noexcept;
+    // 진단 결과로 목록과 노드 표지를 바꾼다. 새 오류가 있으면 Stats 탭을 앞에 세운다.
+    void ShowDiagnosis(const Result<MaterialDiagnosisChange>& changed) noexcept;
     void RevealStats() noexcept;
     Result<void> BuildDocks(const MaterialEditorWindowArgs& args) noexcept;
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
@@ -264,6 +270,8 @@ private:
     // 이으면 오류 줄과 노드 표지가 생기며 줄을 열면 그 노드로 간다. undo 하나로 사라진다. 프레임을
     // 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckStats(const PanelSelfCheckContext& context) noexcept;
+    // Custom 노드의 틀린 HLSL이 그 노드의 오류로 나오고 되돌리면 사라지는지 본다.
+    bool SelfCheckShaderErrors(const PanelSelfCheckContext& context) noexcept;
     // 노드 속성 self-check다(MaterialEditor 7.5절 ME2b·ME2d): 새 Constant3을 고르면 Details가 그
     // 속성이고, 색 바꾸기와 기준값 되돌리기가 undo 하나씩이며, 끄는 동안 노드가 따라 바뀌고
     // 취소하면 돌아온다. 결과 노드가 든 선택과 빈 선택은 머티리얼이고 섞인 선택은 설명만 함께

@@ -106,7 +106,8 @@ constexpr TextLiteral MaterialEditorLineWiresToolTip =
     Loc("MaterialEditor.Commands.LineWiresToolTip",
         "Draws wires as straight lines with rounded corners.");
 
-constexpr TextLiteral MaterialEditorStatsText = Loc("MaterialEditor.Commands.Stats", "Stats");
+constexpr TextLiteral MaterialEditorStatsCommandText =
+    Loc("MaterialEditor.Commands.Stats", "Stats");
 constexpr TextLiteral MaterialEditorStatsToolTip =
     Loc("MaterialEditor.Commands.StatsToolTip",
         "Shows or hides the errors and statistics of the current Material");
@@ -128,7 +129,7 @@ constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
      MaterialEditorSearchText,
      MaterialEditorSearchToolTip,
      {.primary = {.key = input::Key::F, .control = true}, .secondary = {}}},
-    {MaterialEditorStatsCommand, MaterialEditorStatsText, MaterialEditorStatsToolTip},
+    {MaterialEditorStatsCommand, MaterialEditorStatsCommandText, MaterialEditorStatsToolTip},
 };
 
 // 메뉴 소유자 이름은 모듈 이름이다(다른 편집기 모듈과 같은 관례 — AssetBrowser·Inspector).
@@ -571,8 +572,8 @@ Result<void> MaterialEditorRegistration::SyncReferences(const AssetPreSaveArgs& 
 Optional<material::MaterialTranslationTarget>
 MaterialEditorRegistration::ReadTarget(ShellHostProfile* host) noexcept {
     if (host == nullptr) {
-        Log::Error(LogEditorMaterial,
-                   "The material editor has no target profile; materials are not checked");
+        Log::Info(LogEditorMaterial,
+                  "The material editor has no host profile; materials are not checked");
         return {};
     }
 

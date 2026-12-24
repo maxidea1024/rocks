@@ -1016,8 +1016,7 @@ void GraphCanvas::SetWireShape(GraphWireShape shape) noexcept {
 
 Result<void>
 GraphCanvas::SetDiagnostics(Span<const nodegraph::GraphDiagnostic> diagnostics) noexcept {
-    diagnostics_.Clear();
-    RequestNodeRebuild();
+    HashMap<Guid, DiagnosticMark> next(allocator_);
     for (const nodegraph::GraphDiagnostic& diagnostic : diagnostics) {
         if (diagnostic.node == Guid{} ||
             diagnostic.severity == nodegraph::GraphDiagnosticSeverity::Info) {
@@ -1025,11 +1024,10 @@ GraphCanvas::SetDiagnostics(Span<const nodegraph::GraphDiagnostic> diagnostics) 
         }
 
         // 띠는 가장 심한 것이고 툴팁은 받은 순서의 글 전부다.
-        DiagnosticMark* mark = diagnostics_.Find(diagnostic.node);
+        DiagnosticMark* mark = next.Find(diagnostic.node);
         if (mark == nullptr) {
-            auto added = diagnostics_.FindOrAdd(Guid(diagnostic.node), DiagnosticMark(allocator_));
+            auto added = next.FindOrAdd(Guid(diagnostic.node), DiagnosticMark(allocator_));
             if (!added) {
-                diagnostics_.Clear();
                 return Result<void>::Failure(added.Error());
             }
 
@@ -1047,11 +1045,25 @@ GraphCanvas::SetDiagnostics(Span<const nodegraph::GraphDiagnostic> diagnostics) 
         }
 
         if (!joined) {
-            diagnostics_.Clear();
             return joined;
         }
     }
 
+    // 표지가 바뀐 노드만 다시 채운다. 다른 노드의 입력 중인 칸은 그대로다.
+    diagnostics_.ForEach([&](const Guid& node, DiagnosticMark&) noexcept {
+        if (next.Find(node) == nullptr) {
+            MarkNodeDirty(node, GraphNodeDirtyFill);
+        }
+    });
+    next.ForEach([&](const Guid& node, DiagnosticMark& mark) noexcept {
+        const DiagnosticMark* before = diagnostics_.Find(node);
+        if (before == nullptr || before->severity != mark.severity ||
+            !(before->message.View() == mark.message.View())) {
+            MarkNodeDirty(node, GraphNodeDirtyFill);
+        }
+    });
+    diagnostics_ = Move(next);
+    InvalidatePaint();
     return Result<void>::Success();
 }
 

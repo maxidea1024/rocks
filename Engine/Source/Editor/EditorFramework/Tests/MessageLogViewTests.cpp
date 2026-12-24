@@ -137,6 +137,10 @@ public:
         return statusToolTip ? Text::FromValue(MessageLogTestStatusToolTip) : Text();
     }
 
+    bool ShowsEmptyText() const noexcept override {
+        return showsEmptyText;
+    }
+
     // 메시지를 더하고 Version을 올린다.
     void Add(MessageLogMessageView message) noexcept {
         REQUIRE(messages.TryPushBack(message));
@@ -153,6 +157,7 @@ public:
     uint64 version = 1;
     bool status = false;
     bool statusToolTip = false;
+    bool showsEmptyText = true;
 };
 
 // listing 하나만 보이는 화면의 출처다.
@@ -477,7 +482,8 @@ TEST(MessageLogView_SingleListingWithoutFilter) {
     CHECK(view.EmptyLabel()->GetText() == MessageLogTestEmpty);
     CHECK(view.EmptyLabel()->GetVisibility() == ui::Visibility::HitTestInvisible);
     CHECK(view.StatusLabel()->GetText() == MessageLogTestStatus);
-    CHECK(!view.StatusLabel()->HasToolTip());
+    // 정한 툴팁이 없으면 줄여 보일 때만 전체 글이 툴팁이다.
+    CHECK(!view.StatusLabel()->MakeToolTip());
 
     listing.statusToolTip = true;
     AddThreeMessages(listing);
@@ -485,13 +491,18 @@ TEST(MessageLogView_SingleListingWithoutFilter) {
     REQUIRE(app.UpdatePaintCache(ui::Geometry::Root(MessageLogTestViewport, {}), 1));
     CHECK(view.VisibleCount() == 3);
     CHECK(view.EmptyLabel()->GetVisibility() == ui::Visibility::Collapsed);
-    CHECK(view.StatusLabel()->HasToolTip());
+    CHECK(view.StatusLabel()->MakeToolTip());
 
     listing.statusToolTip = false;
     listing.Clear();
     view.Refresh();
     CHECK(view.EmptyLabel()->GetVisibility() == ui::Visibility::HitTestInvisible);
-    CHECK(!view.StatusLabel()->HasToolTip());
+    CHECK(!view.StatusLabel()->MakeToolTip());
+
+    // 만들지 못한 목록은 "없음"이라고 하지 않는다.
+    listing.showsEmptyText = false;
+    view.Refresh();
+    CHECK(view.EmptyLabel()->GetVisibility() == ui::Visibility::Collapsed);
     view.SetSource(nullptr);
     app.SetRoot({});
 }

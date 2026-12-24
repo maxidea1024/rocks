@@ -1847,12 +1847,6 @@ Result<void> Translator::TranslateCustomizedUvs(const nodegraph::GraphNode& outp
 }
 
 Result<void> Translator::CheckInterpolantBudget() noexcept {
-    // UE는 사용자 보간이 있을 때만 UV(채널마다 2 scalar)와 합쳐 본다.
-    const uint32 custom = out_.module.InterpolantComponents();
-    if (custom == 0) {
-        return Result<void>::Success();
-    }
-
     uint32 texCoords = 0;
     for (const IrResult& result : results_) {
         texCoords +=
@@ -1861,8 +1855,11 @@ Result<void> Translator::CheckInterpolantBudget() noexcept {
                 : 0u;
     }
 
+    const uint32 custom = out_.module.InterpolantComponents();
     const uint32 used = texCoords + custom;
-    if (used <= MaxInterpolantScalars) {
+    out_.interpolants = used;
+    // UE는 사용자 보간이 있을 때만 UV와 합쳐 상한을 본다.
+    if (custom == 0 || used <= MaxInterpolantScalars) {
         return Result<void>::Success();
     }
 
@@ -2128,6 +2125,7 @@ Result<void> Translator::Run() noexcept {
     out_.translucencyLightingMode = TranslucencyLightingMode::SurfacePerPixelLighting;
     out_.dependencies.Clear();
     out_.samplers = 0;
+    out_.interpolants = 0;
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;
     auto domain = input_.names.TryFind(MaterialDomainName);

@@ -75,6 +75,12 @@ public:
         return references_.View();
     }
 
+    // 참조를 읽으려고 거친 부모 에셋이다(함수 인스턴스 사슬의 부모와 기반 함수, 컬렉션의 base).
+    // 참조 선언에는 없지만 내용이 바뀌면 번역도 바뀐다. 중복이 없다.
+    Span<const AssetId> BaseAssets() const noexcept {
+        return bases_.View();
+    }
+
     // 모은 그래프 snapshot 수와 index번째다(함수·머티리얼 — 모은 순서).
     usize GraphCount() const noexcept;
     const material::MaterialGraphSnapshot& Graph(usize index) const noexcept;
@@ -118,6 +124,11 @@ private:
                                         ObjectHandle object) noexcept;
     Result<void> AddCollection(const MaterialCookGatherContext& context, Guid asset,
                                ObjectHandle object, MaterialCookReference& reference) noexcept;
+    // object의 패키지를 BaseAssets에 더한다(패키지가 없거나 이미 있으면 그대로다).
+    Result<void> AddBase(const MaterialCookGatherContext& context, ObjectHandle object) noexcept;
+    // collection의 base 사슬을 BaseAssets에 더한다. 끊기거나 도는 사슬이면 거기서 멈춘다.
+    Result<void> AddCollectionBases(const MaterialCookGatherContext& context,
+                                    ObjectHandle collection) noexcept;
     void Clear() noexcept;
 
     Allocator* allocator_;
@@ -130,6 +141,7 @@ private:
     Array<material::MaterialSparseVolumeTextureFacts> sparseVolumeTextures_;
     Array<material::MaterialCollectionLayout> collections_;
     Array<MaterialCookReference> references_;
+    Array<AssetId> bases_;
 };
 
 } // namespace rocks

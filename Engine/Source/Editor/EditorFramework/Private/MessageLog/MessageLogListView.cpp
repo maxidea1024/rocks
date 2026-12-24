@@ -554,7 +554,8 @@ void MessageLogListView::Rebuild() noexcept {
     // 상태 글은 listing이 줄 때만 보인다.
     ShowStatus(listing != nullptr ? listing->StatusText() : Text(),
                listing != nullptr ? listing->StatusToolTip() : Text());
-    const bool empty = empty_ && visible_.IsEmpty();
+    const bool empty =
+        empty_ && visible_.IsEmpty() && (listing == nullptr || listing->ShowsEmptyText());
     if (empty_) {
         empty_->SetVisibility(empty ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
     }

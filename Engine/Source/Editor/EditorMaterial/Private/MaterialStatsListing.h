@@ -59,6 +59,10 @@ public:
     Result<void> AppendCopyText(usize index, StringBuilderBase& out) const noexcept override;
     Text StatusText() const noexcept override;
     Text StatusToolTip() const noexcept override;
+    bool ShowsEmptyText() const noexcept override {
+        return IsShowing();
+    }
+
     bool CanOpen(usize index) const noexcept override;
     void Open(usize index) noexcept override;
     Text OpenLabel() const noexcept override;
