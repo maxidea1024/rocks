@@ -162,6 +162,21 @@ void GalleryWidgetHost::Release(ObjectHandle instance) noexcept {
     }
 }
 
+void GalleryWidgetHost::ReleaseElements() noexcept {
+    const auto release = [](Widget& widget) noexcept {
+        widget.ReleaseElements();
+        return Result<void>::Success();
+    };
+    // 자리로 돈다: 해체 통지가 화면을 놓으면(Release) 배열이 줄 수 있다.
+    for (usize i = 0; i < instances_.Size(); ++i) {
+        (void)Edit<Widget>(instances_[i].Handle(), release);
+    }
+
+    for (usize i = 0; i < widgets_.Size(); ++i) {
+        (void)Edit<Widget>(widgets_[i].Handle(), release);
+    }
+}
+
 Result<void> GalleryWidgetHost::ShareShaper(ObjectHandle user) noexcept {
     ObjectHandle tree{};
     auto found = Edit<UserWidget>(user, [&tree](UserWidget& widget) noexcept {

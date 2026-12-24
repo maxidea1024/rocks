@@ -87,6 +87,11 @@ public:
                   SharedPtr<RingLogSink> logSink, config::ConfigContext* config,
                   RemoteImagePresenter* remoteImages = nullptr,
                   GalleryMaterials* materials = nullptr) noexcept;
+    // Game UI 견본의 화면·위젯을 명시로 놓는다(해체 통지가 빠지지 않게 — 39.3.1절).
+    ~GalleryWindow() noexcept;
+
+    GalleryWindow(const GalleryWindow&) = delete;
+    GalleryWindow& operator=(const GalleryWindow&) = delete;
 
     // 문자열 표를 읽고 탭을 만든다. catalog는 Web Images 탭 견본이며 창보다 오래 살아야 한다
     // (WebImageCatalog::Samples 또는 시험 견본). 문자열 파일이 없으면 NotFound다.
