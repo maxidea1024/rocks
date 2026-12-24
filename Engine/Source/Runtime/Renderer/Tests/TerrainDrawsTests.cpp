@@ -185,6 +185,28 @@ TEST(Renderer_TerrainMaterialWithoutTerrainShaders) {
           bench.Pick(0).id == DistortionMaterialId);
 }
 
+// 지형 조합 머티리얼은 Terrain 셰이더만 갖는다. 지형은 그 머티리얼로 그리고 경고하지 않는다.
+TEST(Renderer_TerrainDrawsTerrainOnlyMaterial) {
+    DrawCapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    DrawBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.materials.table.SetEngineDefault(TwoSidedMaterialId));
+    const RenderMaterialId combination[1] = {DistortionMaterialId};
+    TerrainRenderDesc desc = TerrainAt(0.0);
+    desc.materials = combination;
+    const RenderTerrainAdd adds[] = {{Terrain(0), desc}};
+    REQUIRE(bench.Add(adds));
+    renderer_test::TestMaterialContext& context = bench.materials.context;
+    context.terrainOnlyBundle = bench.materials.table.Find(DistortionMaterialId)->bundleId;
+    REQUIRE(context.terrainOnlyBundle != 0);
+    bench.materials.table.SetContext(&context.context);
+    CHECK(!bench.materials.table.Find(DistortionMaterialId)->meshReady);
+    CHECK(bench.Pick(0).outcome == TerrainMaterialOutcome::Draw &&
+          bench.Pick(0).id == DistortionMaterialId);
+    CHECK(logs.Count(LogLevel::Warning, DefaultTemplate) == 0);
+}
+
 // heightmap 크기 0은 거부, 행 값 revision은 추가·값 교체마다 테이블 전체 counter에서 새 값이고
 // 제거·재추가에도 앞 값으로 돌아가지 않는다.
 TEST(Renderer_TerrainTableRevisionAndHeightmapSize) {

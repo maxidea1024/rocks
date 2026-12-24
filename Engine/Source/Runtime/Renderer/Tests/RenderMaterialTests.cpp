@@ -273,6 +273,49 @@ TEST(RenderMaterial_VerdictsAndSectionStates) {
     CHECK(bench.scene.SectionStates(0)[1].reason == RenderMaterialReason::NoMaterial);
 }
 
+// Terrain 셰이더만 가진 머티리얼(지형 조합)은 그릴 수 있지만 메시 section은 엔진 기본 머티리얼로
+// 바꾸고 이유를 남긴다. 엔진 기본 머티리얼은 메시의 대체라 메시 셰이더가 있어야 한다.
+TEST(RenderMaterial_TerrainOnlyShaders) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions fallbackOptions;
+    fallbackOptions.shaderSet = 0x5B;
+    renderer_test::TestMaterial fallback(bench.allocator, fallbackOptions);
+    renderer_test::TestMaterialOptions combinationOptions;
+    combinationOptions.shaderSet = 0x5C;
+    renderer_test::TestMaterial combination(bench.allocator, combinationOptions);
+    REQUIRE(bench.AddMaterial(Material(0), fallback));
+    REQUIRE(bench.AddMaterial(Material(1), combination));
+    REQUIRE(bench.materials.SetEngineDefault(Material(0)));
+    const RenderMaterialId sections[] = {Material(0), Material(1)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.materials.Find(Material(1))->meshReady &&
+          bench.materials.Find(Material(1))->terrainReady);
+    CHECK(bench.scene.SectionStates(0)[1].choice == render::SectionMaterialChoice::Own);
+
+    bench.context.terrainOnlyBundle = bench.materials.Find(Material(1))->bundleId;
+    REQUIRE(bench.context.terrainOnlyBundle != 0);
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    const render::RenderMaterial* terrainOnly = bench.materials.Find(Material(1));
+    CHECK(terrainOnly->verdict == RenderMaterialVerdict::Draw && !terrainOnly->meshReady &&
+          terrainOnly->terrainReady);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::Own);
+    CHECK(bench.scene.SectionStates(0)[1].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[1].reason == RenderMaterialReason::NoMeshShaders);
+    for (const DrawItemKey& item : bench.scene.DrawItems(0)) {
+        CHECK(item.material.IsNull() || item.material == Material(0));
+    }
+
+    // 두 정점 입력 셰이더가 다 없으면 불완전이다.
+    bench.context.noTerrainBundle = bench.context.terrainOnlyBundle;
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(bench.materials.Find(Material(1))->reason == RenderMaterialReason::Incomplete);
+    CHECK(StringView(render::RenderMaterialReasonName(RenderMaterialReason::NoMeshShaders)) ==
+          StringView("NoMeshShaders"));
+}
+
 // 묶음 공급 상태(MaterialSystem 11.6절 MDS-3 세부 MDS7): 묶음이 완결이면 공급자 상태와 무관하게
 // Draw다. 불완전이면 공급자가 Pending·Ready일 때 Compiling, Failed일 때 CompileFailed, Unknown일 때
 // 지금 규칙 Incomplete다(모두 Skip — section은 엔진 기본 머티리얼).
