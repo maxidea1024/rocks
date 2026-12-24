@@ -73,7 +73,7 @@
 | hook | 언제 | `NetInstanceSubsystem`이 하는 일 |
 |---|---|---|
 | `OnWorldOpening(GameInstance&, World&, const MapDesc&) → Result<void>` | `OpenWorld`가 World를 만들고 권한을 정한 뒤, `prepare` 앞 | 세션 World면 시간 정책을 정하고 엔진 단계 여섯을 등록한다. 실패하면 `OpenWorld`가 `NetworkAttach` 단계 실패로 끝난다 |
-| `OnWorldEnding(GameInstance&, World&)`(NW6d2) | GameInstance가 World를 끝내기 바로 앞(World 전환, GameInstance 종료). Logout과 `EndPlay`보다 먼저라 Actor와 Player가 모두 살아 있다. 게임 코드가 World를 직접 끝내거나 파괴하면 오지 않는다 | 객체마다 파괴를 보내지 않게 복제를 한 번에 끊는다(게임 네트워킹 6.22절). `OnWorldClosing`이 같은 정리를 되풀이해도 된다 |
+| `OnWorldEnding(GameInstance&, World&)`(NW6d2) | GameInstance가 World를 끝내기 바로 앞(World 전환, GameInstance 종료). Logout과 `EndPlay`보다 먼저라 Actor와 Player가 모두 살아 있다. `BeginPlay`가 World를 시작한 뒤 실패해 버릴 때도 온다. 게임 코드가 World를 직접 끝내거나 파괴하면 오지 않는다. 이 동안 `CurrentWorld()`는 아직 그 World다 | 객체마다 파괴를 보내지 않게 복제를 한 번에 끊는다(게임 네트워킹 6.22절). `OnWorldClosing`이 같은 정리를 되풀이해도 된다 |
 | `OnWorldClosing(GameInstance&, World&)` | 21.3절 정리와 `EndPlay` 뒤, World 파괴 앞. 열기에 실패해 정리할 때와 게임 코드가 World를 직접 파괴할 때도 부른다 | 등록을 풀고 World 참조를 놓는다 |
 | `OnInstanceTick(GameInstance&)` | `OnEngineTick`에서, 미룬 `OpenWorld` 처리 앞 | 붙은 World가 없으면 수신·세션 처리·송신을 직접 한다 |
 
@@ -168,9 +168,9 @@
 
 지금 `GameplayWorldSubsystem::HasAuthority`는 World 하나의 답이다. 게임 네트워킹 6.14절(NWD57)에 맞춰 객체 단위로 넓힌다. World 값(`World::HasAuthority`)과 `Actor::HasAuthority`의 선언은 Sparks EI12와 함께 정했다.
 
-- `Actor::HasAuthority()`와 `Component::HasAuthority()`를 World 모듈에 둔다. 권한 World(서버, 단독 실행)에서는 참이다. World가 권한 World인지는 `OpenWorld`가 World에 정하고, `GameplayWorldSubsystem::HasAuthority`는 그 값을 읽는다. 게임 프레임워크 없이 만든 World는 권한 World다.
+- `Actor::HasAuthority()`와 `Component::HasAuthority()`를 World 모듈에 둔다. 권한 World(서버, 단독 실행)에서는 참이다. World가 권한 World인지는 만들 때 정한다(`WorldDesc::hasAuthority`, `WorldCreateDesc::hasAuthority` — 스트리밍 방식 `streamingMode`도 같다). `OpenWorld`가 `NetMode`로 채운다. 그래서 WorldSubsystem의 `Initialize`와 그 안에서 만든 Actor의 `OnAwake`도 맞는 답을 받는다. `GameplayWorldSubsystem::HasAuthority`는 이 값을 읽는다. 게임 프레임워크 없이 만든 World는 권한 World다.
 - 클라이언트 World에서는 **로컬 묶음**만 참이다. 서버에서 복제로 받지 않았고, 루트 Actor와 그 component에 복제 클래스가 하나도 없는 묶음이다. 복제 클래스는 자기나 base에 복제 필드 또는 RPC가 있는 클래스다(RPC는 NW7부터 센다). `Actor`와 `Component` 자신의 복제 필드(44.13절)는 모두가 가지므로 세지 않는다. 타입 등록이 정한 복제 필드 수를 `Actor`나 `Component`의 수와 견줘 정하고, 답은 `World::IsReplicatedClass`다. component가 아닌 소유 객체는 World 장부에 없어 세지 않는다. 복제로 받는 소유 객체는 루트도 복제로 받은 것이다.
-- 답은 World의 Actor 레코드에 있는 표시 둘로 정한다. "복제로 받음"(`World::MarkActorReceived`)과 "묶음에 복제 클래스가 있음"이다. component는 자기 Actor의 답을 쓴다. 물을 때마다 묶음을 훑지 않는다. 표시는 객체를 장부에 넣을 때 서고(끝내지 않은 component도 붙는 순간), component 하나를 뺀 뒤에만 다시 정한다. Actor를 정리하는 동안에는 그대로라 정리 hook이 순서와 관계없이 같은 답을 받는다.
+- 답은 World의 Actor 레코드에 있는 표시 둘로 정한다. "복제로 받음"(`World::MarkActorReceived`, 묶음 편입은 `ActorAdoptOptions::received`)과 "묶음에 복제 클래스가 있음"이다. component는 자기 Actor의 답을 쓴다. 물을 때마다 묶음을 훑지 않는다. 표시는 객체를 장부에 넣을 때 서고(끝내지 않은 component도 붙는 순간), component 하나를 뺀 뒤에만 다시 정한다. Actor를 정리하는 동안에는 그대로라 정리 hook이 순서와 관계없이 같은 답을 받는다. 묶음 편입은 한 호출 안에서 `OnAwake`까지 돌므로 "복제로 받음"을 나중에 세우면 늦다. 그래서 편입 인자로 받는다.
 - 복제가 끊겨 남은 객체(`StopReplication(keepOnClients)`)는 거짓이다. UE `TearOff`와 다르다. 표시를 그대로 두는 것으로 충분하고, 뒷정리는 `OnNetDetached`에서 한다.
 - **World 단위 판정이 남는 곳.** Controller의 PlayerState 만들기(44.6절), Possess, AI 자동 Possess는 "이 프로세스가 서버 쪽인가"를 묻는 것이라 World 단위 값을 쓴다. 객체 단위로 바꾸면 클라이언트가 로컬로 만든 Pawn이 Possess를 시작한다.
 
@@ -226,10 +226,12 @@ NW4c를 셋으로 나눈다. **c1**은 이 장의 World·Gameplay 부분이고, 
 
 - 열기는 초기화 순서로 부른다. 하나가 실패하면 성공한 것만 역순으로 닫고 `OpenWorld`가 `NetworkAttach` 단계 실패로 끝난다. 실패한 Subsystem의 `OnWorldClosing`은 부르지 않는다.
 - 닫기는 역순이고 연 World마다 정확히 한 번이다. 부르는 자리는 넷이다: 21.3절 정리와 `EndPlay` 뒤, 열기에 실패해 World를 버리기 앞, 엔진 종료의 `EndPlay` 뒤, 그리고 누가 World를 직접 파괴한 `EngineClient::OnWorldDestroyed`(이때 World는 이미 `Destroyed`이지만 저장소는 유효하다).
+- `OnWorldEnding`은 `CurrentWorld()`를 비우기 앞이다. 그 안의 `LogoutPlayer`는 여느 때처럼 PlayerController까지 내보낸다. 그 안에서 World를 파괴해도 된다. 그러면 닫기 hook이 그 자리에서 오고, 남은 Subsystem의 `OnWorldEnding`은 부르지 않는다.
+- `BeginPlay`가 실패했을 때 World가 이미 `Playing`이면(`StartPlay`가 시작한 뒤 오류를 돌려줌) 보통 닫기와 같은 순서로 끝낸다: `OnWorldEnding` → 21.3절 정리 → `EndPlay` → `OnWorldClosing`.
 - 게임 World가 아닌 종류(`Editor`·`Preview`·`Inactive`)에는 부르지 않는다.
 - `OnInstanceTick`은 미룬 `OpenWorld`보다 앞이고, 그 안의 `OpenWorld`는 바로 실행된다.
 - 시작하지 않은 World(서버의 시작을 기다리던 클라이언트, 열다가 실패)는 `EndPlay`가 할 일이 없으므로 닫기 hook 때 Actor가 아직 살아 있다. 등록을 푸는 쪽은 이것을 견뎌야 한다.
-- `SetNetMode`는 옛 World를 닫는 hook까지 되고, 새 World의 권한을 정한 뒤부터 여는 일이 끝날 때까지 `Busy`다. 접속을 떠나게 만든 `OpenWorld` 자신이 단독 실행으로 열리게 하려는 것이다.
+- `SetNetMode`는 옛 World를 닫는 hook까지 되고, 새 World를 만들기 시작할 때부터 여는 일이 끝날 때까지 `Busy`다. 접속을 떠나게 만든 `OpenWorld` 자신이 단독 실행으로 열리게 하려는 것이다.
 
 **OpenWorld의 순서**(월드 스트리밍 WS6와 맞춘 것).
 
@@ -270,10 +272,10 @@ NW4c를 셋으로 나눈다. **c1**은 이 장의 World·Gameplay 부분이고, 
 |---|---|
 | `Starting` | Actor와 그 component의 `OnStart` 앞. Actor마다 한 번. 꺼진 Actor는 첫 시작 처리에서 받고 켜질 때 다시 받지 않는다 |
 | `Started` | Actor가 `Playing`이 된 뒤. 앞의 `Started`와 같다 |
-| `Ending` | 정리 hook 앞. `Starting`을 받은 Actor면 시작하지 않았어도 온다 |
+| `Ending` | 정리 hook 앞. `Starting`을 받은 Actor면 시작하지 않았어도 온다. World API 밖에서 파괴된 Actor면 객체에 접근할 수 없다 |
 | `OwnerChanged` | `Starting`과 `Ending` 사이에 소유자가 바뀐 뒤 |
 | `ComponentAdded` | `Starting`과 `Ending` 사이에 더한 component의 등록과 `OnAwake`가 끝난 뒤 |
-| `ComponentRemoving` | `Starting`과 `Ending` 사이에 component 하나를 정리하기 앞. World API 밖에서 파괴된 것도 온다. 그때는 객체에 접근할 수 없다 |
+| `ComponentRemoving` | `Starting`과 `Ending` 사이에 component 하나를 정리하기 앞. World API 밖에서 파괴된 것도 온다. 그때는 객체에 접근할 수 없다. 다른 component의 `OnAwake`가 더한 component는 먼저 끝나므로 `ComponentAdded`도 먼저 온다 |
 
 - 더한 순서로 부른다. 알림 도중에 더한 관찰자는 다음 알림부터 받고, 뺀 관찰자는 그 뒤로 받지 않는다.
 - 관찰자는 hook 범위 안에서 돈다. World 구조는 바꾸지 않는다(계약). `OwnerChanged`는 그 Actor를 쓰는 중에 온다.
@@ -283,5 +285,5 @@ NW4c를 셋으로 나눈다. **c1**은 이 장의 World·Gameplay 부분이고, 
 **복제 필드.** `Actor`의 `owner_`·`instigator_`는 `WeakObjectRef<Actor>` 필드가 됐다(`Replicated, Transient`). `enabled_`·`hidden_`과 `Component::enabled_`에 `Replicated`를 더했다. 공개 함수의 모양은 그대로다.
 
 - `OwnerChanged`는 `owner` setter의 `Apply`가 낸다. `SetActorOwner`, 편집 되돌리기, 재생성의 참조 교체, 복제가 모두 이 길을 지난다. Spawn 인자와 레벨 편입은 시작 전이라 바로 쓴다.
-- 복제로 받은 `owner`는 `SetActorOwner`의 고리 검사를 거치지 않는다. 소유 사슬을 걷는 코드는 걸음 수에 상한을 둔다.
+- 복제로 받은 `owner`는 `SetActorOwner`의 고리 검사를 거치지 않는다. 그래서 소유 사슬은 `World::IsActorOwnedBy(actor, owner)`로만 걷는다. 자기부터 올라가고, 고리에 들면 거짓으로 끝난다. `SetActorOwner`와 AI 시야 판정이 이것을 쓴다.
 - `FinishSpawning`은 시작할 때 숨김·충돌·수명의 장부 사본을 필드에 맞춘다. `SpawnActorDeferred` 뒤에 필드로 바로 쓴 값이 화면에 나타나게 하려는 것이다.
