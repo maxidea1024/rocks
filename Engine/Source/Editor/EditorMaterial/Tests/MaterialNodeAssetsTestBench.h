@@ -38,7 +38,6 @@
 #include <NodeGraph/NodePropertyWriter.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 #include <TestSupport/Test.h>
-#include <stdio.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 
@@ -377,10 +376,6 @@ struct NodeAssetsBench {
         GraphCommandFailure failure;
         auto applied = mutator->Execute(NodeAssetsSource, mutator->Revision(), list, &failure);
         CHECK(failure.reason == GraphCommandReason::None);
-        if (failure.reason != GraphCommandReason::None) {
-            printf("graph command reason %u\n", static_cast<unsigned>(failure.reason));
-        }
-
         return applied.IsOk();
     }
 
