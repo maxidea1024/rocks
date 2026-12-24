@@ -1,8 +1,8 @@
 #include "SkeletonDetailsPanel.h"
 
 #include "../EditorMeshLog.h"
+#include "SkeletonEditing.h"
 #include "SkeletonSelection.h"
-#include "SkeletonSocketEditing.h"
 #include "SkeletonState.h"
 
 #include <Core/Delegate.h>

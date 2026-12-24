@@ -18,7 +18,7 @@ class TextLabel;
 
 namespace rocks::editor {
 
-class SkeletonSocketEditing;
+class SkeletonEditing;
 class SkeletonState;
 
 // 스킨 메시 창의 Details 탭 내용이다(Docs/Design/MeshEditor 17.8절 1): 고른 소켓의 값 행이다. 고른
@@ -34,7 +34,7 @@ class SkeletonDetailsPanel final : public ui::Element {
 public:
     struct Args {
         SharedPtr<SkeletonState> state{};
-        SharedPtr<SkeletonSocketEditing> editing{};
+        SharedPtr<SkeletonEditing> editing{};
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
     };

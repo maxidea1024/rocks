@@ -2,13 +2,13 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "SkeletonSocketEditing.h"
+#include "SkeletonEditing.h"
 
 #include "../EditorMeshLog.h"
 #include "../MeshNotice.h"
 #include "../Sockets/SocketNames.h"
+#include "SkeletonSheet.h"
 #include "SkeletonSocketClip.h"
-#include "SkeletonSocketSheet.h"
 #include "SkeletonState.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -25,7 +25,7 @@
 
 namespace rocks::editor {
 
-namespace skeleton_socket_editing_file {
+namespace skeleton_editing_file {
 
 namespace {
 
@@ -39,11 +39,11 @@ bool IsBone(const SkeletonItemRef& ref) noexcept {
 
 } // namespace
 
-} // namespace skeleton_socket_editing_file
+} // namespace skeleton_editing_file
 
-using namespace skeleton_socket_editing_file;
+using namespace skeleton_editing_file;
 
-Result<void> SkeletonSocketEditing::Start(StartArgs&& args) noexcept {
+Result<void> SkeletonEditing::Start(StartArgs&& args) noexcept {
     if (args_.document != nullptr) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -56,20 +56,20 @@ Result<void> SkeletonSocketEditing::Start(StartArgs&& args) noexcept {
     return Result<void>::Success();
 }
 
-void SkeletonSocketEditing::Release() noexcept {
+void SkeletonEditing::Release() noexcept {
     args_ = {};
     picked_ = {};
 }
 
-void SkeletonSocketEditing::SetOnPicked(Delegate<void()>&& picked) noexcept {
+void SkeletonEditing::SetOnPicked(Delegate<void()>&& picked) noexcept {
     picked_ = Move(picked);
 }
 
-NamePool* SkeletonSocketEditing::Names() const noexcept {
+NamePool* SkeletonEditing::Names() const noexcept {
     return args_.document != nullptr ? args_.document->History().Registry().Names() : nullptr;
 }
 
-ObjectHandle SkeletonSocketEditing::ObjectOf(SkeletonItemKind kind) const noexcept {
+ObjectHandle SkeletonEditing::ObjectOf(SkeletonItemKind kind) const noexcept {
     if (args_.document == nullptr || kind == SkeletonItemKind::MeshSocket) {
         return args_.mesh;
     }
@@ -85,7 +85,7 @@ ObjectHandle SkeletonSocketEditing::ObjectOf(SkeletonItemKind kind) const noexce
     return mesh ? mesh.Value()->skeleton.Handle() : ObjectHandle{};
 }
 
-bool SkeletonSocketEditing::CanEdit(SkeletonItemKind kind) const noexcept {
+bool SkeletonEditing::CanEdit(SkeletonItemKind kind) const noexcept {
     if (args_.document == nullptr || args_.packages == nullptr ||
         (kind == SkeletonItemKind::MeshSocket && args_.document->IsReadOnly())) {
         return false;
@@ -106,7 +106,7 @@ bool SkeletonSocketEditing::CanEdit(SkeletonItemKind kind) const noexcept {
 
 // ---- 고른 것과 부모 ----
 
-Optional<SkeletonItemRef> SkeletonSocketEditing::SingleSocket() const noexcept {
+Optional<SkeletonItemRef> SkeletonEditing::SingleSocket() const noexcept {
     if (!args_.state) {
         return {};
     }
@@ -116,7 +116,7 @@ Optional<SkeletonItemRef> SkeletonSocketEditing::SingleSocket() const noexcept {
                                                     : Optional<SkeletonItemRef>();
 }
 
-Optional<SkeletonItemRef> SkeletonSocketEditing::SingleBone() const noexcept {
+Optional<SkeletonItemRef> SkeletonEditing::SingleBone() const noexcept {
     if (!args_.state) {
         return {};
     }
@@ -126,8 +126,7 @@ Optional<SkeletonItemRef> SkeletonSocketEditing::SingleBone() const noexcept {
                                                  : Optional<SkeletonItemRef>();
 }
 
-bool SkeletonSocketEditing::CanHold(SkeletonItemKind kind,
-                                    const SkeletonItemRef& bone) const noexcept {
+bool SkeletonEditing::CanHold(SkeletonItemKind kind, const SkeletonItemRef& bone) const noexcept {
     if (!args_.state || !IsBone(bone)) {
         return false;
     }
@@ -146,13 +145,13 @@ bool SkeletonSocketEditing::CanHold(SkeletonItemKind kind,
                 : model.HasSkeleton() && found.number != NoSkeletonItem);
 }
 
-bool SkeletonSocketEditing::CanHold(SkeletonItemKind kind, Name bone) const noexcept {
+bool SkeletonEditing::CanHold(SkeletonItemKind kind, Name bone) const noexcept {
     return CanHold(kind, SkeletonItemRef{.kind = SkeletonItemKind::Bone, .name = bone}) ||
            CanHold(kind, SkeletonItemRef{.kind = SkeletonItemKind::VirtualBone, .name = bone});
 }
 
-bool SkeletonSocketEditing::ParentFits(const SkeletonItemRef& socket,
-                                       SkeletonItemKind kind) const noexcept {
+bool SkeletonEditing::ParentFits(const SkeletonItemRef& socket,
+                                 SkeletonItemKind kind) const noexcept {
     const SkeletonModel& model = args_.state->Model();
     const uint32 item = model.Find(socket);
     if (item == NoSkeletonItem || model.Items()[item].parent == NoSkeletonItem) {
@@ -162,7 +161,7 @@ bool SkeletonSocketEditing::ParentFits(const SkeletonItemRef& socket,
     return CanHold(kind, model.Items()[model.Items()[item].parent].ref);
 }
 
-Result<Name> SkeletonSocketEditing::RootBone(SkeletonItemKind kind) const noexcept {
+Result<Name> SkeletonEditing::RootBone(SkeletonItemKind kind) const noexcept {
     // 항목은 메시의 본부터 있으므로 메시의 0번 본은 첫 항목이다. 스켈레톤의 번호는 number에 있다.
     const Span<const SkeletonItem> items = args_.state->Model().Items();
     for (usize index = 0; index < items.Size(); ++index) {
@@ -177,15 +176,14 @@ Result<Name> SkeletonSocketEditing::RootBone(SkeletonItemKind kind) const noexce
     return Result<Name>::Failure(ErrorCode::NotFound);
 }
 
-Result<Name> SkeletonSocketEditing::FreeName(const SkeletonSocketSheet& sheet, StringView base,
-                                             bool tryBase) const noexcept {
+Result<Name> SkeletonEditing::FreeName(const SkeletonSheet& sheet, StringView base,
+                                       bool tryBase) const noexcept {
     return FindFreeSocketName(allocator_, *Names(), base, NumberSeparator, tryBase, sheet.Count(),
                               SocketNameUsed::CreateLambda(
                                   [&sheet](Name name) noexcept { return sheet.IsNameUsed(name); }));
 }
 
-Result<Name> SkeletonSocketEditing::FreeName(const SkeletonSocketSheet& sheet,
-                                             Name base) const noexcept {
+Result<Name> SkeletonEditing::FreeName(const SkeletonSheet& sheet, Name base) const noexcept {
     if (!sheet.IsNameUsed(base)) {
         return Result<Name>::Success(base);
     }
@@ -202,7 +200,7 @@ Result<Name> SkeletonSocketEditing::FreeName(const SkeletonSocketSheet& sheet,
 
 // ---- 고치기 ----
 
-Result<void> SkeletonSocketEditing::Edit(StringView title, const SheetEdit& apply) noexcept {
+Result<void> SkeletonEditing::Edit(StringView title, const SheetEdit& apply) noexcept {
     if (args_.document == nullptr || args_.packages == nullptr || Names() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -211,10 +209,10 @@ Result<void> SkeletonSocketEditing::Edit(StringView title, const SheetEdit& appl
     return edited ? Move(edited) : NotifyFailed(title, edited.Error());
 }
 
-Result<void> SkeletonSocketEditing::EditSheet(StringView title, const SheetEdit& apply) noexcept {
+Result<void> SkeletonEditing::EditSheet(StringView title, const SheetEdit& apply) noexcept {
     // 알림이 창을 닫을 수 있으므로 상태를 쥔다.
     const SharedPtr<SkeletonState> state = args_.state;
-    SkeletonSocketSheet sheet(allocator_);
+    SkeletonSheet sheet(allocator_);
     Array<SkeletonItemRef> select(allocator_);
     if (auto read = sheet.Read(*args_.document, args_.mesh); !read) {
         return read;
@@ -244,14 +242,14 @@ Result<void> SkeletonSocketEditing::EditSheet(StringView title, const SheetEdit&
     return Result<void>::Success();
 }
 
-Result<void> SkeletonSocketEditing::NotifyFailed(StringView action, ErrorCode error) noexcept {
+Result<void> SkeletonEditing::NotifyFailed(StringView action, ErrorCode error) noexcept {
     Log::Warning(LogEditorMesh, "\"{Action}\" did not change the sockets: {Error}", action,
                  ErrorCodeName(error));
     ShowMeshNotice(allocator_, args_.window, SocketEditFailedText());
     return Result<void>::Failure(error);
 }
 
-bool SkeletonSocketEditing::CanAdd() const noexcept {
+bool SkeletonEditing::CanAdd() const noexcept {
     const Optional<SkeletonItemRef> bone = SingleBone();
     // 만들어도 보이지 않는 거르기에서는 끈다(UE와 같다).
     if (!bone.HasValue() || args_.state->SocketFilter() == SkeletonSocketFilter::Mesh ||
@@ -263,14 +261,14 @@ bool SkeletonSocketEditing::CanAdd() const noexcept {
            CanEdit(SkeletonItemKind::SkeletonSocket);
 }
 
-Result<void> SkeletonSocketEditing::Add() noexcept {
+Result<void> SkeletonEditing::Add() noexcept {
     if (!CanAdd()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const Name bone = SingleBone().Value().name;
     return Edit("Add Socket to Skeleton",
-                SheetEdit::CreateLambda([this, bone](SkeletonSocketSheet& sheet,
+                SheetEdit::CreateLambda([this, bone](SkeletonSheet& sheet,
                                                      Array<SkeletonItemRef>& select) noexcept {
                     const auto text = Names()->Acquire(bone);
                     if (!text) {
@@ -300,7 +298,7 @@ Result<void> SkeletonSocketEditing::Add() noexcept {
                 }));
 }
 
-bool SkeletonSocketEditing::CanDelete() const noexcept {
+bool SkeletonEditing::CanDelete() const noexcept {
     if (!args_.state) {
         return false;
     }
@@ -318,12 +316,12 @@ bool SkeletonSocketEditing::CanDelete() const noexcept {
     return any;
 }
 
-Result<void> SkeletonSocketEditing::DeleteSelected() noexcept {
+Result<void> SkeletonEditing::DeleteSelected() noexcept {
     if (!CanDelete()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Edit("Delete Sockets", SheetEdit::CreateLambda([this](SkeletonSocketSheet& sheet,
+    return Edit("Delete Sockets", SheetEdit::CreateLambda([this](SkeletonSheet& sheet,
                                                                  Array<SkeletonItemRef>&) noexcept {
                     // 지운 소켓은 상태가 고른 것에서 뺀다.
                     for (const SkeletonItemRef& ref : args_.state->Selection().Items()) {
@@ -336,7 +334,7 @@ Result<void> SkeletonSocketEditing::DeleteSelected() noexcept {
                 }));
 }
 
-bool SkeletonSocketEditing::CanCreateMeshSocket() const noexcept {
+bool SkeletonEditing::CanCreateMeshSocket() const noexcept {
     const Optional<SkeletonItemRef> socket = SingleSocket();
     if (!socket.HasValue() || socket.Value().kind != SkeletonItemKind::SkeletonSocket) {
         return false;
@@ -349,7 +347,7 @@ bool SkeletonSocketEditing::CanCreateMeshSocket() const noexcept {
            CanEdit(SkeletonItemKind::MeshSocket);
 }
 
-Result<void> SkeletonSocketEditing::CreateMeshSocket() noexcept {
+Result<void> SkeletonEditing::CreateMeshSocket() noexcept {
     if (!CanCreateMeshSocket()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -357,7 +355,7 @@ Result<void> SkeletonSocketEditing::CreateMeshSocket() noexcept {
     const SkeletonItemRef from = SingleSocket().Value();
     return Edit("Create Mesh Socket",
                 SheetEdit::CreateLambda(
-                    [from](SkeletonSocketSheet& sheet, Array<SkeletonItemRef>& select) noexcept {
+                    [from](SkeletonSheet& sheet, Array<SkeletonItemRef>& select) noexcept {
                         const BoneSocket* const socket = sheet.Find(from);
                         if (socket == nullptr) {
                             return Result<void>::Failure(ErrorCode::NotFound);
@@ -372,7 +370,7 @@ Result<void> SkeletonSocketEditing::CreateMeshSocket() noexcept {
                     }));
 }
 
-bool SkeletonSocketEditing::CanRemoveMeshSocket() const noexcept {
+bool SkeletonEditing::CanRemoveMeshSocket() const noexcept {
     const Optional<SkeletonItemRef> socket = SingleSocket();
     if (!socket.HasValue() || socket.Value().kind != SkeletonItemKind::MeshSocket) {
         return false;
@@ -384,7 +382,7 @@ bool SkeletonSocketEditing::CanRemoveMeshSocket() const noexcept {
            CanEdit(SkeletonItemKind::MeshSocket);
 }
 
-Result<void> SkeletonSocketEditing::RemoveMeshSocket() noexcept {
+Result<void> SkeletonEditing::RemoveMeshSocket() noexcept {
     if (!CanRemoveMeshSocket()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -392,7 +390,7 @@ Result<void> SkeletonSocketEditing::RemoveMeshSocket() noexcept {
     const SkeletonItemRef from = SingleSocket().Value();
     return Edit("Delete Sockets",
                 SheetEdit::CreateLambda(
-                    [from](SkeletonSocketSheet& sheet, Array<SkeletonItemRef>& select) noexcept {
+                    [from](SkeletonSheet& sheet, Array<SkeletonItemRef>& select) noexcept {
                         if (!sheet.Remove(from)) {
                             return Result<void>::Failure(ErrorCode::NotFound);
                         }
@@ -402,7 +400,7 @@ Result<void> SkeletonSocketEditing::RemoveMeshSocket() noexcept {
                     }));
 }
 
-bool SkeletonSocketEditing::CanPromote() const noexcept {
+bool SkeletonEditing::CanPromote() const noexcept {
     const Optional<SkeletonItemRef> socket = SingleSocket();
     if (!socket.HasValue() || socket.Value().kind != SkeletonItemKind::MeshSocket) {
         return false;
@@ -415,13 +413,13 @@ bool SkeletonSocketEditing::CanPromote() const noexcept {
            CanEdit(SkeletonItemKind::SkeletonSocket);
 }
 
-Result<void> SkeletonSocketEditing::Promote() noexcept {
+Result<void> SkeletonEditing::Promote() noexcept {
     if (!CanPromote()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const SkeletonItemRef from = SingleSocket().Value();
-    return Edit("Promote Socket", SheetEdit::CreateLambda([from](SkeletonSocketSheet& sheet,
+    return Edit("Promote Socket", SheetEdit::CreateLambda([from](SkeletonSheet& sheet,
                                                                  Array<SkeletonItemRef>&) noexcept {
                     const BoneSocket* const socket = sheet.Find(from);
                     return socket != nullptr ? sheet.Add(SkeletonItemKind::SkeletonSocket, *socket)
@@ -431,13 +429,13 @@ Result<void> SkeletonSocketEditing::Promote() noexcept {
 
 // ---- 이름과 부모 ----
 
-Optional<SkeletonItemRef> SkeletonSocketEditing::RenameTarget() const noexcept {
+Optional<SkeletonItemRef> SkeletonEditing::RenameTarget() const noexcept {
     const Optional<SkeletonItemRef> socket = SingleSocket();
     return socket.HasValue() && CanEdit(socket.Value().kind) ? socket : Optional<SkeletonItemRef>();
 }
 
-bool SkeletonSocketEditing::ValidateName(const SkeletonItemRef& socket, StringView text,
-                                         Text& error) const noexcept {
+bool SkeletonEditing::ValidateName(const SkeletonItemRef& socket, StringView text,
+                                   Text& error) const noexcept {
     const auto used = SocketNameUsed::CreateLambda([this, &socket](Name name) noexcept {
         const SkeletonItemRef other{.kind = socket.kind, .name = name};
         return other != socket && args_.state->Model().Find(other) != NoSkeletonItem;
@@ -445,8 +443,8 @@ bool SkeletonSocketEditing::ValidateName(const SkeletonItemRef& socket, StringVi
     return ValidateSocketName(Names(), text, used, error);
 }
 
-Result<void> SkeletonSocketEditing::Rename(const SkeletonItemRef& socket, StringView text,
-                                           bool pick) noexcept {
+Result<void> SkeletonEditing::Rename(const SkeletonItemRef& socket, StringView text,
+                                     bool pick) noexcept {
     NamePool* const names = Names();
     Text error;
     if (names == nullptr) {
@@ -464,42 +462,42 @@ Result<void> SkeletonSocketEditing::Rename(const SkeletonItemRef& socket, String
     }
 
     const Name name = renamed.Value();
-    return Edit(Title, SheetEdit::CreateLambda([this, &socket, pick,
-                                                &name](SkeletonSocketSheet& sheet,
-                                                       Array<SkeletonItemRef>& select) noexcept {
-                    BoneSocket* const found = sheet.Find(socket);
-                    if (found == nullptr) {
-                        return Result<void>::Failure(ErrorCode::NotFound);
-                    }
+    return Edit(
+        Title,
+        SheetEdit::CreateLambda([this, &socket, pick, &name](
+                                    SkeletonSheet& sheet, Array<SkeletonItemRef>& select) noexcept {
+            BoneSocket* const found = sheet.Find(socket);
+            if (found == nullptr) {
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
 
-                    // 대소문자만 바꾼 이름은 같은 이름이지만 보이는 글이 다르다.
-                    if (found->name.displayId != name.displayId) {
-                        found->name = name;
-                        sheet.Side(socket.kind).changed = true;
-                    }
+            // 대소문자만 바꾼 이름은 같은 이름이지만 보이는 글이 다르다.
+            if (found->name.displayId != name.displayId) {
+                found->name = name;
+                sheet.Side(socket.kind).changed = true;
+            }
 
-                    const SkeletonItemRef next{.kind = socket.kind, .name = name};
-                    if (pick) {
-                        return select.TryPushBack(next);
-                    }
+            const SkeletonItemRef next{.kind = socket.kind, .name = name};
+            if (pick) {
+                return select.TryPushBack(next);
+            }
 
-                    // 고른 것 가운데 있으면 그 자리를 새 이름이 잇는다.
-                    const SkeletonSelection& picked = args_.state->Selection();
-                    if (picked.IsSelected(socket)) {
-                        for (const SkeletonItemRef& item : picked.Items()) {
-                            if (auto added = select.TryPushBack(item == socket ? next : item);
-                                !added) {
-                                return added;
-                            }
-                        }
+            // 고른 것 가운데 있으면 그 자리를 새 이름이 잇는다.
+            const SkeletonSelection& picked = args_.state->Selection();
+            if (picked.IsSelected(socket)) {
+                for (const SkeletonItemRef& item : picked.Items()) {
+                    if (auto added = select.TryPushBack(item == socket ? next : item); !added) {
+                        return added;
                     }
+                }
+            }
 
-                    return Result<void>::Success();
-                }));
+            return Result<void>::Success();
+        }));
 }
 
-bool SkeletonSocketEditing::CanDrop(const SkeletonItemRef& socket, const SkeletonItemRef& bone,
-                                    bool duplicate) const noexcept {
+bool SkeletonEditing::CanDrop(const SkeletonItemRef& socket, const SkeletonItemRef& bone,
+                              bool duplicate) const noexcept {
     if (!socket.IsSocket() || !CanHold(socket.kind, bone) || !CanEdit(socket.kind)) {
         return false;
     }
@@ -514,14 +512,14 @@ bool SkeletonSocketEditing::CanDrop(const SkeletonItemRef& socket, const Skeleto
     return duplicate || parent == NoSkeletonItem || model.Items()[parent].ref != bone;
 }
 
-Result<void> SkeletonSocketEditing::Reparent(const SkeletonItemRef& socket,
-                                             const SkeletonItemRef& bone, bool keepPlace) noexcept {
+Result<void> SkeletonEditing::Reparent(const SkeletonItemRef& socket, const SkeletonItemRef& bone,
+                                       bool keepPlace) noexcept {
     if (!CanDrop(socket, bone, false)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     return Edit("Re-parent Socket", SheetEdit::CreateLambda([this, &socket, &bone, keepPlace](
-                                                                SkeletonSocketSheet& sheet,
+                                                                SkeletonSheet& sheet,
                                                                 Array<SkeletonItemRef>&) noexcept {
                     BoneSocket* const found = sheet.Find(socket);
                     if (found == nullptr) {
@@ -542,39 +540,39 @@ Result<void> SkeletonSocketEditing::Reparent(const SkeletonItemRef& socket,
                 }));
 }
 
-Result<void> SkeletonSocketEditing::DuplicateTo(const SkeletonItemRef& socket,
-                                                const SkeletonItemRef& bone) noexcept {
+Result<void> SkeletonEditing::DuplicateTo(const SkeletonItemRef& socket,
+                                          const SkeletonItemRef& bone) noexcept {
     if (!CanDrop(socket, bone, true)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     return Edit(
         "Copy Socket",
-        SheetEdit::CreateLambda([this, &socket, &bone](SkeletonSocketSheet& sheet,
-                                                       Array<SkeletonItemRef>& select) noexcept {
-            const BoneSocket* const found = sheet.Find(socket);
-            if (found == nullptr) {
-                return Result<void>::Failure(ErrorCode::NotFound);
-            }
+        SheetEdit::CreateLambda(
+            [this, &socket, &bone](SkeletonSheet& sheet, Array<SkeletonItemRef>& select) noexcept {
+                const BoneSocket* const found = sheet.Find(socket);
+                if (found == nullptr) {
+                    return Result<void>::Failure(ErrorCode::NotFound);
+                }
 
-            BoneSocket copy = *found;
-            const auto name = FreeName(sheet, copy.name);
-            if (!name) {
-                return Result<void>::Failure(name.Error());
-            }
+                BoneSocket copy = *found;
+                const auto name = FreeName(sheet, copy.name);
+                if (!name) {
+                    return Result<void>::Failure(name.Error());
+                }
 
-            copy.name = name.Value();
-            copy.boneName = bone.name;
-            if (auto added = sheet.Add(socket.kind, copy); !added) {
-                return added;
-            }
+                copy.name = name.Value();
+                copy.boneName = bone.name;
+                if (auto added = sheet.Add(socket.kind, copy); !added) {
+                    return added;
+                }
 
-            return select.TryPushBack({.kind = socket.kind, .name = copy.name});
-        }));
+                return select.TryPushBack({.kind = socket.kind, .name = copy.name});
+            }));
 }
 
-Result<void> SkeletonSocketEditing::AppendParents(SkeletonItemKind kind,
-                                                  Array<SkeletonItemRef>& out) const noexcept {
+Result<void> SkeletonEditing::AppendParents(SkeletonItemKind kind,
+                                            Array<SkeletonItemRef>& out) const noexcept {
     if (!args_.state) {
         return Result<void>::Success();
     }
@@ -592,7 +590,7 @@ Result<void> SkeletonSocketEditing::AppendParents(SkeletonItemKind kind,
 
 // ---- 클립보드 ----
 
-bool SkeletonSocketEditing::CanCopy() const noexcept {
+bool SkeletonEditing::CanCopy() const noexcept {
     if (!args_.state || args_.platform.writeClipboardText == nullptr) {
         return false;
     }
@@ -606,12 +604,12 @@ bool SkeletonSocketEditing::CanCopy() const noexcept {
     return false;
 }
 
-Result<void> SkeletonSocketEditing::CopySelected() noexcept {
+Result<void> SkeletonEditing::CopySelected() noexcept {
     if (!CanCopy() || Names() == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    SkeletonSocketSheet sheet(allocator_);
+    SkeletonSheet sheet(allocator_);
     Array<SkeletonSocketClipEntry> entries(allocator_);
     Result<void> copied = sheet.Read(*args_.document, args_.mesh);
     for (const SkeletonItemRef& ref : args_.state->Selection().Items()) {
@@ -641,7 +639,7 @@ Result<void> SkeletonSocketEditing::CopySelected() noexcept {
     return copied;
 }
 
-bool SkeletonSocketEditing::CanPaste(bool toSelectedBone) const noexcept {
+bool SkeletonEditing::CanPaste(bool toSelectedBone) const noexcept {
     if (args_.document == nullptr || args_.platform.readClipboardText == nullptr ||
         (toSelectedBone && !SingleBone().HasValue()) ||
         (!CanEdit(SkeletonItemKind::MeshSocket) && !CanEdit(SkeletonItemKind::SkeletonSocket))) {
@@ -653,7 +651,7 @@ bool SkeletonSocketEditing::CanPaste(bool toSelectedBone) const noexcept {
     return args_.platform.readClipboardText(text).IsOk() && IsSkeletonSocketText(text.View());
 }
 
-Result<void> SkeletonSocketEditing::Paste(bool toSelectedBone) noexcept {
+Result<void> SkeletonEditing::Paste(bool toSelectedBone) noexcept {
     if (args_.document == nullptr || args_.platform.readClipboardText == nullptr ||
         (toSelectedBone && !SingleBone().HasValue())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -671,10 +669,10 @@ Result<void> SkeletonSocketEditing::Paste(bool toSelectedBone) noexcept {
     return PasteText(text.View(), toSelectedBone ? SingleBone().Value().name : Name());
 }
 
-Result<void> SkeletonSocketEditing::PasteText(StringView text, Name bone) noexcept {
+Result<void> SkeletonEditing::PasteText(StringView text, Name bone) noexcept {
     return Edit(
         "Paste Sockets",
-        SheetEdit::CreateLambda([this, text, &bone](SkeletonSocketSheet& sheet,
+        SheetEdit::CreateLambda([this, text, &bone](SkeletonSheet& sheet,
                                                     Array<SkeletonItemRef>& select) noexcept {
             Array<SkeletonSocketClipEntry> entries(allocator_);
             if (auto read = ReadSkeletonSocketText(text, *Names(), entries); !read) {

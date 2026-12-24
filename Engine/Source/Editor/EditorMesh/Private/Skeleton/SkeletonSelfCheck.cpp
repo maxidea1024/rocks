@@ -191,7 +191,7 @@ bool CheckSkeletonSocket(MeshEditorWindow& window, TransactionHistory& history,
     }
 
     SkeletonSelection& selection = tools->State()->Selection();
-    SkeletonSocketEditing& editing = *tools->Editing();
+    SkeletonEditing& editing = *tools->Editing();
     const usize records = history.UndoCount();
     Expect(selection.SelectOne(tools->State()->Model().Items()[0].ref).IsOk(),
            "the first bone is selected", passed);

@@ -47,8 +47,8 @@ Result<void> MeshSkeletonTools::Start(const StartArgs& args) noexcept {
     auto state = SharedPtr<SkeletonState>::TryMake(allocator_, allocator_);
     auto options =
         SharedPtr<SkeletonViewOptions>::TryMake(allocator_, allocator_, args.config, args.services);
-    auto editing = SharedPtr<SkeletonSocketEditing>::TryMake(allocator_, allocator_);
-    auto commands = SharedPtr<SkeletonSocketCommands>::TryMake(allocator_, allocator_);
+    auto editing = SharedPtr<SkeletonEditing>::TryMake(allocator_, allocator_);
+    auto commands = SharedPtr<SkeletonCommands>::TryMake(allocator_, allocator_);
     auto tab = SharedPtr<SkeletonTreeTab>::TryMake(allocator_, allocator_);
     auto detailsTab = SharedPtr<SkeletonDetailsTab>::TryMake(allocator_, allocator_);
     if (!state || !options || !editing || !commands || !tab || !detailsTab) {
@@ -121,11 +121,11 @@ void MeshSkeletonTools::Release() noexcept {
         tab->Release();
     }
 
-    if (const SharedPtr<SkeletonSocketCommands> commands = Move(commands_)) {
+    if (const SharedPtr<SkeletonCommands> commands = Move(commands_)) {
         commands->Release();
     }
 
-    if (const SharedPtr<SkeletonSocketEditing> editing = Move(editing_)) {
+    if (const SharedPtr<SkeletonEditing> editing = Move(editing_)) {
         editing->Release();
     }
 

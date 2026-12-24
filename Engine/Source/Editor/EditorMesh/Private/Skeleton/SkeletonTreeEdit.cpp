@@ -1,11 +1,11 @@
 #include "SkeletonTree.h"
 
 #include "../EditorMeshLog.h"
+#include "SkeletonCommands.h"
+#include "SkeletonEditing.h"
 #include "SkeletonModel.h"
 #include "SkeletonSelection.h"
-#include "SkeletonSocketCommands.h"
 #include "SkeletonSocketDragOperation.h"
-#include "SkeletonSocketEditing.h"
 #include "SkeletonState.h"
 #include "SkeletonTreeRow.h"
 
@@ -91,7 +91,7 @@ Result<SharedPtr<ui::Element>> SkeletonTree::MakeContextMenu() noexcept {
 
     // 묶음과 항목의 차례와 있음은 UE와 같다(17.7절 7).
     ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
-    const SkeletonSocketCommands& commands = *args_.commands;
+    const SkeletonCommands& commands = *args_.commands;
     if (sockets != 0) {
         menu.BeginSection(Text(ItemActionsHeading));
         commands.AddTo(menu, GenericDeleteCommand);

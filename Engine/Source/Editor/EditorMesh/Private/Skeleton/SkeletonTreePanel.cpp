@@ -1,7 +1,7 @@
 #include "SkeletonTreePanel.h"
 
 #include "../EditorMeshLog.h"
-#include "SkeletonSocketCommands.h"
+#include "SkeletonCommands.h"
 #include "SkeletonState.h"
 #include "SkeletonTree.h"
 #include "SkeletonViewTexts.h"

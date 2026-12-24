@@ -23,8 +23,8 @@ class TextShaper;
 
 namespace rocks::editor {
 
-class SkeletonSocketCommands;
-class SkeletonSocketEditing;
+class SkeletonCommands;
+class SkeletonEditing;
 class SkeletonState;
 class SkeletonTree;
 
@@ -43,8 +43,8 @@ public:
     struct Args {
         SharedPtr<SkeletonState> state{};
         SharedPtr<SkeletonViewOptions> options{};
-        SharedPtr<SkeletonSocketEditing> editing{};
-        SharedPtr<SkeletonSocketCommands> commands{};
+        SharedPtr<SkeletonEditing> editing{};
+        SharedPtr<SkeletonCommands> commands{};
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
     };
@@ -86,7 +86,7 @@ private:
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
     ui::Platform platform_{};
-    SharedPtr<SkeletonSocketCommands> commands_;
+    SharedPtr<SkeletonCommands> commands_;
     SharedPtr<ui::StackPanel> column_;
     SharedPtr<ui::ActionButton> new_;
     SharedPtr<ui::SearchBox> search_;

@@ -31,7 +31,7 @@ class VectorInputBox;
 
 namespace rocks::editor {
 
-class SkeletonSocketEditing;
+class SkeletonEditing;
 class SkeletonState;
 
 // 소켓 Details의 행이다.
@@ -60,7 +60,7 @@ class SkeletonSocketRows final : public ui::PropertyGridSource,
 public:
     struct Args {
         SharedPtr<SkeletonState> state{};
-        SharedPtr<SkeletonSocketEditing> editing{};
+        SharedPtr<SkeletonEditing> editing{};
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
         // 칸의 값이나 기본값과 다른지가 바뀌었다. 격자의 행 상태를 맞추는 데 쓴다.

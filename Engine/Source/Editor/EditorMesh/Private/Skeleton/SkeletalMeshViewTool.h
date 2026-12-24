@@ -3,11 +3,11 @@
 #include "../Viewport/ViewportNameLabels.h"
 #include "BoneDrawSize.h"
 #include "SkeletalMeshOverlay.h"
+#include "SkeletonCommands.h"
+#include "SkeletonEditing.h"
 #include "SkeletonItemRef.h"
 #include "SkeletonPose.h"
 #include "SkeletonPoseSource.h"
-#include "SkeletonSocketCommands.h"
-#include "SkeletonSocketEditing.h"
 #include "SkeletonSocketGizmo.h"
 
 #include <Base/Types.h>
@@ -84,14 +84,14 @@ public:
         EditorPreviewViewport* viewport = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
         SharedPtr<SkeletonState> state{};
-        SharedPtr<SkeletonSocketEditing> editing{};
+        SharedPtr<SkeletonEditing> editing{};
         SharedPtr<SkeletonViewOptions> options{};
         UniquePtr<SkeletonPoseSource> source{};
         MeshPreviewState* preview = nullptr;
         // 선택 — 안에 품는 칠하기 도구다. BlocksPicking이 참인 동안이 칠하는 동안이다.
         EditorPreviewViewportTool* paint = nullptr;
         // 선택 — 칠하지 않는 동안 키를 받는 소켓 명령이다.
-        SharedPtr<SkeletonSocketCommands> socketCommands{};
+        SharedPtr<SkeletonCommands> socketCommands{};
     };
 
     explicit SkeletalMeshViewTool(Allocator& allocator) noexcept;

@@ -42,7 +42,7 @@ struct DetailsBench : EditBench {
         app.SetClock(clock.Function());
         const bool started = ready;
         ready = false;
-        auto madeEditing = SharedPtr<SkeletonSocketEditing>::TryMake(allocator, allocator);
+        auto madeEditing = SharedPtr<SkeletonEditing>::TryMake(allocator, allocator);
         auto madePanel = SharedPtr<SkeletonDetailsPanel>::TryMake(allocator, allocator);
         auto root = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
         if (!started || !madeEditing || !madePanel || !root) {
@@ -206,7 +206,7 @@ struct DetailsBench : EditBench {
 
     ui::ManualClock clock;
     ui::Application app;
-    SharedPtr<SkeletonSocketEditing> shared;
+    SharedPtr<SkeletonEditing> shared;
     SharedPtr<SkeletonDetailsPanel> panel;
     Vec2 grabbed{};
 };

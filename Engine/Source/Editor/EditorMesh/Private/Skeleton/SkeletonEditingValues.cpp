@@ -2,8 +2,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "SkeletonSocketEditing.h"
-#include "SkeletonSocketSheet.h"
+#include "SkeletonEditing.h"
+#include "SkeletonSheet.h"
 #include "SkeletonState.h"
 
 #include <Core/Move.h>
@@ -11,11 +11,11 @@
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Documents/EditDocument.h>
 
-// SkeletonSocketEditing의 값 고치기다(Docs/Design/MeshEditor 17.8절). 명령은
-// SkeletonSocketEditing.cpp에 있다.
+// SkeletonEditing의 값 고치기다(Docs/Design/MeshEditor 17.8절). 명령은
+// SkeletonEditing.cpp에 있다.
 namespace rocks::editor {
 
-namespace skeleton_socket_editing_values_file {
+namespace skeleton_editing_values_file {
 
 namespace {
 
@@ -35,16 +35,16 @@ void CopyPlace(const BoneSocket& from, BoneSocket& to) noexcept {
 
 } // namespace
 
-} // namespace skeleton_socket_editing_values_file
+} // namespace skeleton_editing_values_file
 
-using namespace skeleton_socket_editing_values_file;
+using namespace skeleton_editing_values_file;
 
-Result<BoneSocket> SkeletonSocketEditing::ReadSocket(const SkeletonItemRef& socket) const noexcept {
+Result<BoneSocket> SkeletonEditing::ReadSocket(const SkeletonItemRef& socket) const noexcept {
     if (args_.document == nullptr) {
         return Result<BoneSocket>::Failure(ErrorCode::NotReady);
     }
 
-    SkeletonSocketSheet sheet(allocator_);
+    SkeletonSheet sheet(allocator_);
     if (auto read = sheet.Read(*args_.document, args_.mesh); !read) {
         return Result<BoneSocket>::Failure(read.Error());
     }
@@ -54,7 +54,7 @@ Result<BoneSocket> SkeletonSocketEditing::ReadSocket(const SkeletonItemRef& sock
                             : Result<BoneSocket>::Failure(ErrorCode::NotFound);
 }
 
-Result<void> SkeletonSocketEditing::CopyNameText(Name name, String& out) const noexcept {
+Result<void> SkeletonEditing::CopyNameText(Name name, String& out) const noexcept {
     if (Names() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -63,14 +63,14 @@ Result<void> SkeletonSocketEditing::CopyNameText(Name name, String& out) const n
     return text ? out.TryAssign(text.Value().View()) : Result<void>::Failure(text.Error());
 }
 
-Result<void> SkeletonSocketEditing::ReadSockets(Span<const SkeletonItemRef> sockets,
-                                                Array<BoneSocket>& out) const noexcept {
+Result<void> SkeletonEditing::ReadSockets(Span<const SkeletonItemRef> sockets,
+                                          Array<BoneSocket>& out) const noexcept {
     out.Clear();
     if (args_.document == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    SkeletonSocketSheet sheet(allocator_);
+    SkeletonSheet sheet(allocator_);
     if (auto read = sheet.Read(*args_.document, args_.mesh); !read) {
         return read;
     }
@@ -94,30 +94,29 @@ Result<void> SkeletonSocketEditing::ReadSockets(Span<const SkeletonItemRef> sock
     return Result<void>::Success();
 }
 
-Result<void> SkeletonSocketEditing::EditValues(Span<const SkeletonItemRef> sockets,
-                                               StringView field, const ValueEdit& apply) noexcept {
+Result<void> SkeletonEditing::EditValues(Span<const SkeletonItemRef> sockets, StringView field,
+                                         const ValueEdit& apply) noexcept {
     auto title = TryFormat(allocator_, "Edit {}", field);
     if (!title) {
         return NotifyFailed(field, title.Error());
     }
 
     return Edit(title.Value().View(),
-                SheetEdit::CreateLambda([sockets, &apply](SkeletonSocketSheet& sheet,
-                                                          Array<SkeletonItemRef>&) noexcept {
-                    for (const SkeletonItemRef& ref : sockets) {
-                        BoneSocket* const found = sheet.Find(ref);
-                        if (found != nullptr && apply.Execute(*found)) {
-                            sheet.Side(ref.kind).changed = true;
+                SheetEdit::CreateLambda(
+                    [sockets, &apply](SkeletonSheet& sheet, Array<SkeletonItemRef>&) noexcept {
+                        for (const SkeletonItemRef& ref : sockets) {
+                            BoneSocket* const found = sheet.Find(ref);
+                            if (found != nullptr && apply.Execute(*found)) {
+                                sheet.Side(ref.kind).changed = true;
+                            }
                         }
-                    }
 
-                    return Result<void>::Success();
-                }));
+                        return Result<void>::Success();
+                    }));
 }
 
-Result<void> SkeletonSocketEditing::SetComponent(Span<const SkeletonItemRef> sockets,
-                                                 SocketField field, uint32 component,
-                                                 double value) noexcept {
+Result<void> SkeletonEditing::SetComponent(Span<const SkeletonItemRef> sockets, SocketField field,
+                                           uint32 component, double value) noexcept {
     return EditValues(
         sockets, SocketFieldName(field),
         ValueEdit::CreateLambda([field, component, value](BoneSocket& socket) noexcept {
@@ -125,8 +124,8 @@ Result<void> SkeletonSocketEditing::SetComponent(Span<const SkeletonItemRef> soc
         }));
 }
 
-Result<void> SkeletonSocketEditing::ResetField(Span<const SkeletonItemRef> sockets,
-                                               SocketField field) noexcept {
+Result<void> SkeletonEditing::ResetField(Span<const SkeletonItemRef> sockets,
+                                         SocketField field) noexcept {
     return EditValues(sockets, SocketFieldName(field),
                       ValueEdit::CreateLambda([field](BoneSocket& socket) noexcept {
                           const bool changed = !IsSocketFieldDefault(socket, field);
@@ -135,8 +134,8 @@ Result<void> SkeletonSocketEditing::ResetField(Span<const SkeletonItemRef> socke
                       }));
 }
 
-Result<void> SkeletonSocketEditing::SetAlwaysAnimated(Span<const SkeletonItemRef> sockets,
-                                                      bool animated) noexcept {
+Result<void> SkeletonEditing::SetAlwaysAnimated(Span<const SkeletonItemRef> sockets,
+                                                bool animated) noexcept {
     return EditValues(sockets, AlwaysAnimatedField,
                       ValueEdit::CreateLambda([animated](BoneSocket& socket) noexcept {
                           const bool changed = socket.forceAlwaysAnimated != animated;
@@ -145,7 +144,7 @@ Result<void> SkeletonSocketEditing::SetAlwaysAnimated(Span<const SkeletonItemRef
                       }));
 }
 
-Result<void> SkeletonSocketEditing::CommitPreview(StringView title) noexcept {
+Result<void> SkeletonEditing::CommitPreview(StringView title) noexcept {
     // 쓰는 동안의 알림이 이 객체를 놓을 수 있으므로 상태를 쥔다.
     const SharedPtr<SkeletonState> state = args_.state;
     if (!state || !state->Preview().HasValue()) {
@@ -155,37 +154,37 @@ Result<void> SkeletonSocketEditing::CommitPreview(StringView title) noexcept {
     // 에셋을 쓰면 상태가 미리 보기를 버린다.
     const SkeletonSocketPreview preview = state->Preview().Value();
     auto edited = Edit(
-        title, SheetEdit::CreateLambda([this, &preview](SkeletonSocketSheet& sheet,
-                                                        Array<SkeletonItemRef>& select) noexcept {
-            BoneSocket* const found = sheet.Find(preview.socket);
-            if (found == nullptr) {
-                return Result<void>::Failure(ErrorCode::NotFound);
-            }
+        title, SheetEdit::CreateLambda(
+                   [this, &preview](SkeletonSheet& sheet, Array<SkeletonItemRef>& select) noexcept {
+                       BoneSocket* const found = sheet.Find(preview.socket);
+                       if (found == nullptr) {
+                           return Result<void>::Failure(ErrorCode::NotFound);
+                       }
 
-            if (IsSamePlace(*found, preview.value)) {
-                return Result<void>::Success();
-            }
+                       if (IsSamePlace(*found, preview.value)) {
+                           return Result<void>::Success();
+                       }
 
-            if (!preview.duplicate) {
-                CopyPlace(preview.value, *found);
-                sheet.Side(preview.socket.kind).changed = true;
-                return Result<void>::Success();
-            }
+                       if (!preview.duplicate) {
+                           CopyPlace(preview.value, *found);
+                           sheet.Side(preview.socket.kind).changed = true;
+                           return Result<void>::Success();
+                       }
 
-            BoneSocket copy = *found;
-            CopyPlace(preview.value, copy);
-            const auto name = FreeName(sheet, copy.name);
-            if (!name) {
-                return Result<void>::Failure(name.Error());
-            }
+                       BoneSocket copy = *found;
+                       CopyPlace(preview.value, copy);
+                       const auto name = FreeName(sheet, copy.name);
+                       if (!name) {
+                           return Result<void>::Failure(name.Error());
+                       }
 
-            copy.name = name.Value();
-            if (auto added = sheet.Add(preview.socket.kind, copy); !added) {
-                return added;
-            }
+                       copy.name = name.Value();
+                       if (auto added = sheet.Add(preview.socket.kind, copy); !added) {
+                           return added;
+                       }
 
-            return select.TryPushBack({.kind = preview.socket.kind, .name = copy.name});
-        }));
+                       return select.TryPushBack({.kind = preview.socket.kind, .name = copy.name});
+                   }));
     // 쓰지 않았거나 실패했으면 에셋의 자리로 되돌린다.
     state->EndPreview();
     return edited;

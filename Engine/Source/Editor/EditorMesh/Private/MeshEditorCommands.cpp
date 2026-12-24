@@ -12,7 +12,7 @@
 #include "MeshReimportMenu.h"
 #include "Preview/MeshPreviewToolBar.h"
 #include "Skeleton/SkeletalMeshViewCommands.h"
-#include "Skeleton/SkeletonSocketCommands.h"
+#include "Skeleton/SkeletonCommands.h"
 #include "Viewport/StaticMeshViewCommands.h"
 
 #include <EditorFramework/Menus/MenuEntryDesc.h>
@@ -285,7 +285,7 @@ Result<void> DefineMeshEditorCommands(MeshEditorKind kind, ui::CommandSet& set) 
         return painting;
     }
 
-    auto sockets = DefineSkeletonSocketCommands(set, names.category);
+    auto sockets = DefineSkeletonCommands(set, names.category);
     if (!sockets) {
         Log::Error(LogEditorMesh, "The socket commands could not be defined ({Error})",
                    ErrorCodeName(sockets.Error()));

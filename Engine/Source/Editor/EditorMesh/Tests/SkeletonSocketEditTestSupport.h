@@ -4,7 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/Skeleton/SkeletonSocketEditing.h"
+#include "../Private/Skeleton/SkeletonEditing.h"
 #include "MeshImportFlowTestSupport.h"
 #include "MeshSkeletonTestSupport.h"
 
@@ -12,7 +12,7 @@
 namespace skeleton_socket_edit_test {
 
 using namespace mesh_skeleton_test;
-using editor::SkeletonSocketEditing;
+using editor::SkeletonEditing;
 using mesh_import_flow_test::RecordingWindow;
 
 inline constexpr SkeletonItemKind OnSkeleton = SkeletonItemKind::SkeletonSocket;
@@ -150,7 +150,7 @@ struct EditBench {
     SkeletonScene assets;
     RecordingWindow window;
     SharedPtr<SkeletonState> state;
-    SkeletonSocketEditing editing;
+    SkeletonEditing editing;
     usize records = 0;
     bool ready = false;
 };

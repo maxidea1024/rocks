@@ -1,7 +1,7 @@
-#include "SkeletonSocketCommands.h"
+#include "SkeletonCommands.h"
 
 #include "../EditorMeshLog.h"
-#include "SkeletonSocketEditing.h"
+#include "SkeletonEditing.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -17,7 +17,7 @@
 
 namespace rocks::editor {
 
-namespace skeleton_socket_commands_file {
+namespace skeleton_commands_file {
 
 namespace {
 
@@ -48,11 +48,11 @@ Text MenuLabelOf(Guid command) noexcept {
 
 } // namespace
 
-} // namespace skeleton_socket_commands_file
+} // namespace skeleton_commands_file
 
-using namespace skeleton_socket_commands_file;
+using namespace skeleton_commands_file;
 
-Result<void> DefineSkeletonSocketCommands(ui::CommandSet& set, TextLiteral category) noexcept {
+Result<void> DefineSkeletonCommands(ui::CommandSet& set, TextLiteral category) noexcept {
     struct Row {
         Guid id;
         TextLiteral label;
@@ -106,13 +106,12 @@ Result<void> DefineSkeletonSocketCommands(ui::CommandSet& set, TextLiteral categ
     return Result<void>::Success();
 }
 
-SkeletonSocketCommands::SkeletonSocketCommands(Allocator& allocator) noexcept
-    : allocator_(allocator) {
+SkeletonCommands::SkeletonCommands(Allocator& allocator) noexcept : allocator_(allocator) {
 }
 
-SkeletonSocketCommands::~SkeletonSocketCommands() noexcept = default;
+SkeletonCommands::~SkeletonCommands() noexcept = default;
 
-Result<void> SkeletonSocketCommands::Start(StartArgs&& args) noexcept {
+Result<void> SkeletonCommands::Start(StartArgs&& args) noexcept {
     if (!args.editing || !args.beginRename.IsBound()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -135,12 +134,12 @@ Result<void> SkeletonSocketCommands::Start(StartArgs&& args) noexcept {
     return Result<void>::Success();
 }
 
-void SkeletonSocketCommands::Release() noexcept {
+void SkeletonCommands::Release() noexcept {
     args_ = {};
 }
 
-Result<SharedPtr<ui::CommandList>>
-SkeletonSocketCommands::MakeList(StringView setName, Span<const Guid> commands) noexcept {
+Result<SharedPtr<ui::CommandList>> SkeletonCommands::MakeList(StringView setName,
+                                                              Span<const Guid> commands) noexcept {
     using ListResult = Result<SharedPtr<ui::CommandList>>;
     const ui::CommandSet* const set =
         args_.shell != nullptr ? args_.shell->FindSet(setName) : nullptr;
@@ -158,16 +157,16 @@ SkeletonSocketCommands::MakeList(StringView setName, Span<const Guid> commands) 
         return ListResult::Failure(list.Error());
     }
 
-    const WeakPtr<SkeletonSocketCommands> weak = WeakFromThis();
+    const WeakPtr<SkeletonCommands> weak = WeakFromThis();
     for (const Guid& command : commands) {
         auto mapped = list.Value()->Map(
             command, {.execute = Delegate<void()>::CreateLambda([weak, command]() noexcept {
-                          if (const SharedPtr<SkeletonSocketCommands> self = weak.Lock()) {
+                          if (const SharedPtr<SkeletonCommands> self = weak.Lock()) {
                               self->Run(command);
                           }
                       }),
                       .canExecute = Delegate<bool()>::CreateLambda([weak, command]() noexcept {
-                          const SharedPtr<SkeletonSocketCommands> self = weak.Lock();
+                          const SharedPtr<SkeletonCommands> self = weak.Lock();
                           return self && self->CanRun(command);
                       })});
         if (!mapped) {
@@ -178,12 +177,12 @@ SkeletonSocketCommands::MakeList(StringView setName, Span<const Guid> commands) 
     return ListResult::Success(Move(list.Value()));
 }
 
-bool SkeletonSocketCommands::CanRun(Guid command) const noexcept {
+bool SkeletonCommands::CanRun(Guid command) const noexcept {
     if (!args_.editing) {
         return false;
     }
 
-    const SkeletonSocketEditing& editing = *args_.editing;
+    const SkeletonEditing& editing = *args_.editing;
     if (command == GenericDeleteCommand) {
         return editing.CanDelete();
     }
@@ -219,13 +218,13 @@ bool SkeletonSocketCommands::CanRun(Guid command) const noexcept {
     return command == SkeletalMeshPromoteSocketCommand && editing.CanPromote();
 }
 
-void SkeletonSocketCommands::Run(Guid command) noexcept {
+void SkeletonCommands::Run(Guid command) noexcept {
     if (!CanRun(command)) {
         return;
     }
 
     // 실패는 편집이 알린다. 편집의 알림이 창을 닫을 수 있어 편집을 쥔다.
-    const SharedPtr<SkeletonSocketEditing> editing = args_.editing;
+    const SharedPtr<SkeletonEditing> editing = args_.editing;
     if (command == GenericDeleteCommand) {
         (void)editing->DeleteSelected();
     } else if (command == GenericCopyCommand) {
@@ -248,7 +247,7 @@ void SkeletonSocketCommands::Run(Guid command) noexcept {
     }
 }
 
-bool SkeletonSocketCommands::ProcessKey(const ui::KeyEvent& key) const noexcept {
+bool SkeletonCommands::ProcessKey(const ui::KeyEvent& key) const noexcept {
     if (key.input.type != input::InputEventType::KeyDown) {
         return false;
     }
@@ -257,7 +256,7 @@ bool SkeletonSocketCommands::ProcessKey(const ui::KeyEvent& key) const noexcept 
            (sockets_ && sockets_->Process(key.chord, key.input.repeat));
 }
 
-void SkeletonSocketCommands::AddTo(ui::MenuBuilder& menu, Guid command) const noexcept {
+void SkeletonCommands::AddTo(ui::MenuBuilder& menu, Guid command) const noexcept {
     for (const Guid& generic : GenericIds) {
         if (generic == command) {
             if (generic_) {

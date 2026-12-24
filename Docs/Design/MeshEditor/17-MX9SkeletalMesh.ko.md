@@ -122,7 +122,7 @@ UE 근거는 `Runtime/Engine/Private/SkeletalDebugRendering.cpp`, `PE/AnimationE
 
 ## 17.7 MX9c1 — 소켓 편집
 
-UE 근거는 `SK/EditableSkeleton.cpp` 43–133·278–900행, `SK/SSkeletonTree.cpp` 490–555·817–1060·1339–1480·2307–2353행, `SK/SkeletonTreeSocketItem.cpp`, `SK/SkeletonTreeBoneItem.cpp` 455–520행(놓기)이다. 편집은 `SkeletonSocketEditing` 하나가 맡고 트리와 viewport가 함께 부른다.
+UE 근거는 `SK/EditableSkeleton.cpp` 43–133·278–900행, `SK/SSkeletonTree.cpp` 490–555·817–1060·1339–1480·2307–2353행, `SK/SkeletonTreeSocketItem.cpp`, `SK/SkeletonTreeBoneItem.cpp` 455–520행(놓기)이다. 편집은 `SkeletonEditing` 하나가 맡고 트리와 viewport가 함께 부른다.
 
 1. **명령.** 명령 하나가 실행 취소 하나다. 실패하면 두 에셋과 고른 것은 그대로이고 "The sockets could not be changed."를 알린다.
 

@@ -2,7 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "SkeletonSocketSheet.h"
+#include "SkeletonSheet.h"
 
 #include "../EditorMeshLog.h"
 
@@ -22,7 +22,7 @@
 
 namespace rocks::editor {
 
-namespace skeleton_socket_sheet_file {
+namespace skeleton_sheet_file {
 
 namespace {
 
@@ -84,11 +84,11 @@ Result<void> StoreSockets(EditDocument& document, const SkeletonSocketSide& side
 
 } // namespace
 
-} // namespace skeleton_socket_sheet_file
+} // namespace skeleton_sheet_file
 
-using namespace skeleton_socket_sheet_file;
+using namespace skeleton_sheet_file;
 
-Result<void> SkeletonSocketSheet::Read(EditDocument& document, ObjectHandle mesh) noexcept {
+Result<void> SkeletonSheet::Read(EditDocument& document, ObjectHandle mesh) noexcept {
     for (SkeletonSocketSide* const side : {&skeleton_, &mesh_}) {
         side->object = {};
         side->sockets.Clear();
@@ -110,7 +110,7 @@ Result<void> SkeletonSocketSheet::Read(EditDocument& document, ObjectHandle mesh
                        }));
 }
 
-BoneSocket* SkeletonSocketSheet::Find(const SkeletonItemRef& ref) noexcept {
+BoneSocket* SkeletonSheet::Find(const SkeletonItemRef& ref) noexcept {
     if (ref.IsSocket()) {
         for (BoneSocket& socket : Side(ref.kind).sockets) {
             if (socket.name == ref.name) {
@@ -122,7 +122,7 @@ BoneSocket* SkeletonSocketSheet::Find(const SkeletonItemRef& ref) noexcept {
     return nullptr;
 }
 
-bool SkeletonSocketSheet::IsNameUsed(Name name) const noexcept {
+bool SkeletonSheet::IsNameUsed(Name name) const noexcept {
     for (const SkeletonSocketSide* const side : {&skeleton_, &mesh_}) {
         for (const BoneSocket& socket : side->sockets) {
             if (socket.name == name) {
@@ -134,7 +134,7 @@ bool SkeletonSocketSheet::IsNameUsed(Name name) const noexcept {
     return false;
 }
 
-Result<void> SkeletonSocketSheet::Add(SkeletonItemKind kind, const BoneSocket& socket) noexcept {
+Result<void> SkeletonSheet::Add(SkeletonItemKind kind, const BoneSocket& socket) noexcept {
     SkeletonSocketSide& side = Side(kind);
     if (side.object.IsNull()) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -144,7 +144,7 @@ Result<void> SkeletonSocketSheet::Add(SkeletonItemKind kind, const BoneSocket& s
     return side.sockets.TryPushBack(socket);
 }
 
-bool SkeletonSocketSheet::Remove(const SkeletonItemRef& ref) noexcept {
+bool SkeletonSheet::Remove(const SkeletonItemRef& ref) noexcept {
     const BoneSocket* const found = Find(ref);
     if (found == nullptr) {
         return false;
@@ -155,8 +155,8 @@ bool SkeletonSocketSheet::Remove(const SkeletonItemRef& ref) noexcept {
     return side.sockets.TryRemoveAt(static_cast<usize>(found - side.sockets.Data())).IsOk();
 }
 
-Result<void> SkeletonSocketSheet::Write(EditDocument& document, EditorPackageSet& packages,
-                                        StringView title) noexcept {
+Result<void> SkeletonSheet::Write(EditDocument& document, EditorPackageSet& packages,
+                                  StringView title) noexcept {
     ObjectHandle objects[2];
     usize count = 0;
     for (const SkeletonSocketSide* const side : {&skeleton_, &mesh_}) {

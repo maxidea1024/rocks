@@ -1,10 +1,10 @@
 #pragma once
 
 #include "../MeshSettingsServices.h"
+#include "SkeletonCommands.h"
 #include "SkeletonDetailsTab.h"
+#include "SkeletonEditing.h"
 #include "SkeletonItemRef.h"
-#include "SkeletonSocketCommands.h"
-#include "SkeletonSocketEditing.h"
 #include "SkeletonState.h"
 #include "SkeletonTreeTab.h"
 #include "SkeletonViewOptions.h"
@@ -104,12 +104,12 @@ public:
         return options_;
     }
 
-    const SharedPtr<SkeletonSocketEditing>& Editing() const noexcept {
+    const SharedPtr<SkeletonEditing>& Editing() const noexcept {
         return editing_;
     }
 
     // 트리와 viewport의 소켓 명령이다.
-    const SharedPtr<SkeletonSocketCommands>& Commands() const noexcept {
+    const SharedPtr<SkeletonCommands>& Commands() const noexcept {
         return commands_;
     }
 
@@ -135,8 +135,8 @@ private:
     // 탭의 요소도 함께 쥔다.
     SharedPtr<SkeletonState> state_;
     SharedPtr<SkeletonViewOptions> options_;
-    SharedPtr<SkeletonSocketEditing> editing_;
-    SharedPtr<SkeletonSocketCommands> commands_;
+    SharedPtr<SkeletonEditing> editing_;
+    SharedPtr<SkeletonCommands> commands_;
     SharedPtr<SkeletonTreeTab> tab_;
     SharedPtr<SkeletonDetailsTab> detailsTab_;
     WeakPtr<ui::DockManager> docks_;

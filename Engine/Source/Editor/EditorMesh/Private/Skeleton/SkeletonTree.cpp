@@ -1,9 +1,9 @@
 #include "SkeletonTree.h"
 
 #include "../EditorMeshLog.h"
+#include "SkeletonEditing.h"
 #include "SkeletonModel.h"
 #include "SkeletonSelection.h"
-#include "SkeletonSocketEditing.h"
 #include "SkeletonState.h"
 #include "SkeletonTreeRow.h"
 

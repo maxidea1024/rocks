@@ -5,7 +5,7 @@
 #include "SkeletonSocketRows.h"
 
 #include "../EditorMeshLog.h"
-#include "SkeletonSocketEditing.h"
+#include "SkeletonEditing.h"
 #include "SkeletonState.h"
 
 #include <Animation/Skeleton.generated.h>

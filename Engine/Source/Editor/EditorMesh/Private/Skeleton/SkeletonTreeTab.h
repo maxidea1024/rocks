@@ -1,7 +1,7 @@
 #pragma once
 
-#include "SkeletonSocketCommands.h"
-#include "SkeletonSocketEditing.h"
+#include "SkeletonCommands.h"
+#include "SkeletonEditing.h"
 #include "SkeletonState.h"
 #include "SkeletonViewOptions.h"
 
@@ -32,8 +32,8 @@ public:
     struct StartArgs {
         SharedPtr<SkeletonState> state{};
         SharedPtr<SkeletonViewOptions> options{};
-        SharedPtr<SkeletonSocketEditing> editing{};
-        SharedPtr<SkeletonSocketCommands> commands{};
+        SharedPtr<SkeletonEditing> editing{};
+        SharedPtr<SkeletonCommands> commands{};
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
     };

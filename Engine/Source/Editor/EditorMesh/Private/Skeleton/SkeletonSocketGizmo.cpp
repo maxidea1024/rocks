@@ -6,8 +6,8 @@
 
 #include "../EditorMeshLog.h"
 #include "SkeletonDraw.h"
+#include "SkeletonEditing.h"
 #include "SkeletonPose.h"
-#include "SkeletonSocketEditing.h"
 #include "SkeletonSocketMotion.h"
 #include "SkeletonState.h"
 

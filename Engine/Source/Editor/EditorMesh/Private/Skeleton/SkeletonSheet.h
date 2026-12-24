@@ -39,18 +39,17 @@ struct SkeletonSocketSide {
 // 고친 뒤 한 번에 쓰므로, 도중에 실패해도 두 에셋은 그대로다. 소유 스레드 전용이다.
 //
 // 사용 예:
-//   SkeletonSocketSheet sheet(allocator);
+//   SkeletonSheet sheet(allocator);
 //   ROCKS_RETURN_IF_ERROR(sheet.Read(document, mesh));
 //   ROCKS_RETURN_IF_ERROR(sheet.Add(SkeletonItemKind::MeshSocket, socket));
 //   ROCKS_RETURN_IF_ERROR(sheet.Write(document, packages, "Create Mesh Socket"));
-class SkeletonSocketSheet final {
+class SkeletonSheet final {
 public:
-    explicit SkeletonSocketSheet(Allocator& allocator) noexcept
-        : skeleton_(allocator), mesh_(allocator) {
+    explicit SkeletonSheet(Allocator& allocator) noexcept : skeleton_(allocator), mesh_(allocator) {
     }
 
-    SkeletonSocketSheet(const SkeletonSocketSheet&) = delete;
-    SkeletonSocketSheet& operator=(const SkeletonSocketSheet&) = delete;
+    SkeletonSheet(const SkeletonSheet&) = delete;
+    SkeletonSheet& operator=(const SkeletonSheet&) = delete;
 
     // mesh와 그 스켈레톤의 소켓을 읽는다(앞 내용은 버린다). 오류: 에셋 읽기의 오류, 할당 실패.
     Result<void> Read(EditDocument& document, ObjectHandle mesh) noexcept;

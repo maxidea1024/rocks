@@ -28,7 +28,7 @@ namespace rocks::editor {
 
 class AssetEditorWindow;
 class EditDocument;
-class SkeletonSocketSheet;
+class SkeletonSheet;
 class SkeletonState;
 
 // 스킨 메시 창의 소켓 편집이다(Docs/Design/MeshEditor 17.7절 — UE FEditableSkeleton·SSkeletonTree).
@@ -41,7 +41,7 @@ class SkeletonState;
 //   if (editing.CanAdd() && editing.Add()) {
 //       BeginRename(state->Selection().Items()[0]);
 //   }
-class SkeletonSocketEditing final {
+class SkeletonEditing final {
 public:
     // 포인터는 Release까지 산다. window는 없어도 된다(알림을 띄우지 않는다). platform의 클립보드
     // 함수가 없으면 복사와 붙여넣기가 꺼진다.
@@ -54,11 +54,11 @@ public:
         ui::Platform platform{};
     };
 
-    explicit SkeletonSocketEditing(Allocator& allocator) noexcept : allocator_(allocator) {
+    explicit SkeletonEditing(Allocator& allocator) noexcept : allocator_(allocator) {
     }
 
-    SkeletonSocketEditing(const SkeletonSocketEditing&) = delete;
-    SkeletonSocketEditing& operator=(const SkeletonSocketEditing&) = delete;
+    SkeletonEditing(const SkeletonEditing&) = delete;
+    SkeletonEditing& operator=(const SkeletonEditing&) = delete;
 
     // 오류: document·state가 없거나 mesh가 null InvalidArgument, 두 번 AlreadyExists. packages가
     // 없으면 시작하지만 아무것도 고칠 수 없다.
@@ -150,7 +150,7 @@ public:
     Result<void> CommitPreview(StringView title) noexcept;
 
 private:
-    using SheetEdit = Delegate<Result<void>(SkeletonSocketSheet&, Array<SkeletonItemRef>& select)>;
+    using SheetEdit = Delegate<Result<void>(SkeletonSheet&, Array<SkeletonItemRef>& select)>;
     // 소켓 하나를 고치고 바뀌었는지 돌려준다.
     using ValueEdit = Delegate<bool(BoneSocket&)>;
 
@@ -173,9 +173,8 @@ private:
     bool ParentFits(const SkeletonItemRef& socket, SkeletonItemKind kind) const noexcept;
     // 두 에셋 어디에도 없는 이름이다. tryBase면 base부터, 아니면 번호를 붙인 이름만 본다. Name을
     // 주면 그 이름부터 보고, 쓰는 이름이면 밑이름에 번호를 붙인다.
-    Result<Name> FreeName(const SkeletonSocketSheet& sheet, StringView base,
-                          bool tryBase) const noexcept;
-    Result<Name> FreeName(const SkeletonSocketSheet& sheet, Name base) const noexcept;
+    Result<Name> FreeName(const SkeletonSheet& sheet, StringView base, bool tryBase) const noexcept;
+    Result<Name> FreeName(const SkeletonSheet& sheet, Name base) const noexcept;
     // kind의 에셋의 뿌리 본(0번 본)이다. 오류: 본이 없음 NotFound.
     Result<Name> RootBone(SkeletonItemKind kind) const noexcept;
     Result<void> PasteText(StringView text, Name bone) noexcept;

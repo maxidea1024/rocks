@@ -19,7 +19,7 @@ class EditorViewportGizmoGuideView;
 class EditorViewportProjection;
 class SceneViewElements;
 class SkeletonPose;
-class SkeletonSocketEditing;
+class SkeletonEditing;
 class SkeletonState;
 
 // 스킨 메시 viewport에서 고른 소켓을 옮기고 돌리고 키우는 gizmo다(Docs/Design/MeshEditor 17.8절 4 —
@@ -37,7 +37,7 @@ class SkeletonSocketGizmo final : public EditorViewportGizmoModes {
 public:
     // 포인터는 Release까지 산다. pose는 마지막으로 그린 자세다.
     struct StartArgs {
-        SkeletonSocketEditing* editing = nullptr;
+        SkeletonEditing* editing = nullptr;
         SkeletonState* state = nullptr;
         const SkeletonPose* pose = nullptr;
         EditorPreviewViewport* viewport = nullptr;

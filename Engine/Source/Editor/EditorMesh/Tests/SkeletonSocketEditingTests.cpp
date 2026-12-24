@@ -14,7 +14,7 @@ using namespace skeleton_socket_edit_test;
 using editor::SkeletonSocketFilter;
 
 // 더하기는 스켈레톤에만 하고 새 소켓을 고른다. 이름은 두 에셋 어디에도 없는 것이다.
-TEST(SkeletonSocketEditing_Add) {
+TEST(SkeletonEditing_Add) {
     EditBench bench;
     REQUIRE(bench.ready);
     CHECK(!bench.editing.CanAdd());
@@ -57,7 +57,7 @@ TEST(SkeletonSocketEditing_Add) {
 }
 
 // 지우기는 두 에셋의 소켓을 함께 지우는 실행 취소 하나다. 본은 고른 채로 남는다.
-TEST(SkeletonSocketEditing_Delete) {
+TEST(SkeletonEditing_Delete) {
     EditBench bench;
     REQUIRE(bench.ready);
     REQUIRE(bench.Pick(SkeletonItemKind::Bone, "hand"));
@@ -76,7 +76,7 @@ TEST(SkeletonSocketEditing_Delete) {
 }
 
 // 메시 소켓 만들기·지우기·올리기는 모든 값을 옮기고 이름을 지킨다.
-TEST(SkeletonSocketEditing_MovesBetweenAssets) {
+TEST(SkeletonEditing_MovesBetweenAssets) {
     EditBench bench;
     REQUIRE(bench.ready);
     REQUIRE(bench.assets.Change<Skeleton>(bench.assets.skeleton, [](Skeleton& value) noexcept {
@@ -118,7 +118,7 @@ TEST(SkeletonSocketEditing_MovesBetweenAssets) {
 }
 
 // 이름은 고른 에셋의 것만 바꾼다. 같은 에셋의 다른 이름, 빈 이름, "None"은 막는다.
-TEST(SkeletonSocketEditing_Rename) {
+TEST(SkeletonEditing_Rename) {
     EditBench bench;
     REQUIRE(bench.ready);
     REQUIRE(bench.editing.Rename(bench.Ref(OnSkeleton, "Grip"), "  Handle "));
@@ -152,7 +152,7 @@ TEST(SkeletonSocketEditing_Rename) {
 }
 
 // 부모를 바꾸면 상대 변환은 그대로다. 자리를 지키면 기준 자세에서 제자리에 있게 바뀐다.
-TEST(SkeletonSocketEditing_Reparent) {
+TEST(SkeletonEditing_Reparent) {
     EditBench bench;
     REQUIRE(bench.ready);
     // root (0,0,0) → spine (0,0,10) → hand (5,0,0) 배율 2, tail은 (0,3,0)이다.
@@ -206,7 +206,7 @@ TEST(SkeletonSocketEditing_Reparent) {
 }
 
 // 복제는 같은 에셋에 비어 있는 이름으로 더하고 고른다. 지금 부모에도 된다.
-TEST(SkeletonSocketEditing_Duplicate) {
+TEST(SkeletonEditing_Duplicate) {
     EditBench bench;
     REQUIRE(bench.ready);
     const SkeletonItemRef hand = bench.Ref(SkeletonItemKind::Bone, "hand");
@@ -230,7 +230,7 @@ TEST(SkeletonSocketEditing_Duplicate) {
 
 // 메시 소켓의 자리는 메시의 기준 자세로 지킨다. 새 부모의 자리를 알 수 없으면 상대 변환은 그대로고
 // 로그에 남긴다.
-TEST(SkeletonSocketEditing_KeepsTheMeshPlace) {
+TEST(SkeletonEditing_KeepsTheMeshPlace) {
     EditBench bench;
     REQUIRE(bench.ready);
     REQUIRE(
@@ -261,7 +261,7 @@ TEST(SkeletonSocketEditing_KeepsTheMeshPlace) {
 }
 
 // 클립보드를 거친 소켓은 이름만 다르고 값이 같다. 깨진 글은 아무것도 바꾸지 않고 알린다.
-TEST(SkeletonSocketEditing_Clipboard) {
+TEST(SkeletonEditing_Clipboard) {
     EditBench bench;
     REQUIRE(bench.ready);
     REQUIRE(bench.assets.Change<Skeleton>(bench.assets.skeleton, [](Skeleton& value) noexcept {
@@ -328,7 +328,7 @@ TEST(SkeletonSocketEditing_Clipboard) {
 }
 
 // 스켈레톤이 없는 메시에는 메시 소켓만 있다. 스켈레톤의 소켓은 메시에 붙는다.
-TEST(SkeletonSocketEditing_WithoutSkeleton) {
+TEST(SkeletonEditing_WithoutSkeleton) {
     EditBench bench;
     REQUIRE(bench.ready);
     REQUIRE(bench.Pick(OnSkeleton, "Back") && bench.editing.CopySelected());
@@ -350,7 +350,7 @@ TEST(SkeletonSocketEditing_WithoutSkeleton) {
 }
 
 // 읽기 전용 메시의 소켓은 고칠 수 없고 스켈레톤의 것은 고친다. 놓은 뒤에는 모두 꺼진다.
-TEST(SkeletonSocketEditing_ReadOnly) {
+TEST(SkeletonEditing_ReadOnly) {
     EditBench bench;
     REQUIRE(bench.ready);
     bench.assets.scene.bodyDoc->SetReadOnly(true);

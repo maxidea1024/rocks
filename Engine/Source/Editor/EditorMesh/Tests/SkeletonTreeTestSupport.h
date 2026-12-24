@@ -5,7 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/Skeleton/MeshSkeletonTools.h"
-#include "../Private/Skeleton/SkeletonSocketCommands.h"
+#include "../Private/Skeleton/SkeletonCommands.h"
 #include "../Private/Skeleton/SkeletonTree.h"
 #include "../Private/Skeleton/SkeletonTreePanel.h"
 #include "../Private/Skeleton/SkeletonTreeRow.h"
@@ -60,7 +60,7 @@ struct TreeBench {
         auto registered =
             shell.commands.RegisterSet(editor::SkeletalMeshEditorCommandSetName, sockets);
         if (!assets.ready || !shell.ready || !registered ||
-            !editor::DefineSkeletonSocketCommands(sockets, Loc("Test.Category", "Test"))) {
+            !editor::DefineSkeletonCommands(sockets, Loc("Test.Category", "Test"))) {
             return;
         }
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "SkeletonSocketEditing.h"
+#include "SkeletonEditing.h"
 #include "SkeletonState.h"
 
 #include <Core/Memory/Allocator.h>
@@ -29,7 +29,7 @@ class SkeletonDetailsTab final {
 public:
     struct StartArgs {
         SharedPtr<SkeletonState> state{};
-        SharedPtr<SkeletonSocketEditing> editing{};
+        SharedPtr<SkeletonEditing> editing{};
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
     };

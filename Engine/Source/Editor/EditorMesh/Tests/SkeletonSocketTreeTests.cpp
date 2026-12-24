@@ -361,7 +361,7 @@ TEST(SkeletonSocketTree_WindowCommands) {
     tools.Commands()->Run(editor::SkeletalMeshAddSocketCommand);
     CHECK(docks.IsOpen(editor::SkeletalMeshEditorSkeletonTreeTab) &&
           assets.Find(*tools.State(), OnSkeleton, "spineSocket") != NoSkeletonItem);
-    const SharedPtr<editor::SkeletonSocketCommands> commands = tools.Commands();
+    const SharedPtr<editor::SkeletonCommands> commands = tools.Commands();
     bench.window->Release();
     CHECK(!commands->CanRun(editor::SkeletalMeshAddSocketCommand));
 }

@@ -2,8 +2,8 @@
 
 #include "../EditorMeshLog.h"
 #include "../MeshListRowPaint.h"
+#include "SkeletonEditing.h"
 #include "SkeletonModel.h"
-#include "SkeletonSocketEditing.h"
 #include "SkeletonState.h"
 #include "SkeletonTree.h"
 #include "SkeletonTreeFilter.h"

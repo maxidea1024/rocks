@@ -32,8 +32,8 @@ enum class SelectionCause : uint8;
 
 namespace rocks::editor {
 
-class SkeletonSocketCommands;
-class SkeletonSocketEditing;
+class SkeletonCommands;
+class SkeletonEditing;
 class SkeletonState;
 class SkeletonTreeRow;
 
@@ -62,8 +62,8 @@ public:
     struct Args {
         SharedPtr<SkeletonState> state{};
         SharedPtr<SkeletonViewOptions> options{};
-        SharedPtr<SkeletonSocketEditing> editing{};
-        SharedPtr<SkeletonSocketCommands> commands{};
+        SharedPtr<SkeletonEditing> editing{};
+        SharedPtr<SkeletonCommands> commands{};
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
         // 찾는 칸을 비우고 SetSearchText({})를 부른다. 없으면 트리만 비운다.
@@ -108,7 +108,7 @@ public:
     bool DropOnRow(uint64 key, const ui::DragEvent& event) noexcept;
     void LeaveRow(const ui::DragEvent& event) noexcept;
 
-    SkeletonSocketEditing& Editing() const noexcept {
+    SkeletonEditing& Editing() const noexcept {
         return *args_.editing;
     }
 

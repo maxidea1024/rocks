@@ -5,8 +5,8 @@
 #include "GenericCommandsTestSupport.h"
 #include "SkeletalMeshViewTestSupport.h"
 
-#include "../Private/Skeleton/SkeletonSocketCommands.h"
-#include "../Private/Skeleton/SkeletonSocketEditing.h"
+#include "../Private/Skeleton/SkeletonCommands.h"
+#include "../Private/Skeleton/SkeletonEditing.h"
 #include "../Private/Skeleton/SkeletonWire.h"
 #include "../Private/Viewport/MeshWire.h"
 
@@ -459,9 +459,9 @@ TEST(SkeletalMeshViewTool_SocketKeys) {
     REQUIRE(bench.ready);
     Allocator& allocator = bench.assets.scene.allocator;
     mesh_editor_window_test::GenericCommands shell(allocator);
-    auto commands = SharedPtr<editor::SkeletonSocketCommands>::TryMake(allocator, allocator);
+    auto commands = SharedPtr<editor::SkeletonCommands>::TryMake(allocator, allocator);
     REQUIRE(shell.ready && commands);
-    const SharedPtr<editor::SkeletonSocketEditing> editing = bench.Window().Skeleton()->Editing();
+    const SharedPtr<editor::SkeletonEditing> editing = bench.Window().Skeleton()->Editing();
     REQUIRE(editing);
     REQUIRE(commands.Value()->Start(
         {.editing = editing,
