@@ -10,6 +10,7 @@
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportInteraction.h>
 #include <EditorViewport/PreviewSceneSettings.h>
+#include <EditorViewport/EditorViewportView.h>
 #include <Inspector/InspectorView.h>
 
 #include "Clothing/ClothingSelfCheck.h"
@@ -29,6 +30,8 @@
 #include "Preview/MeshSectionSelfCheck.h"
 #include "Preview/PreviewSceneTab.h"
 #include "Sockets/MeshSocketEditing.h"
+#include "Morphs/MeshMorphTools.h"
+#include "Morphs/MorphTargetSelfCheck.h"
 #include "Skeleton/MeshSkeletonTools.h"
 #include "Skeleton/PreviewSkeletonReader.h"
 #include "Skeleton/SkeletalMeshViewCommands.h"
@@ -116,6 +119,8 @@ constexpr TextLiteral SkeletalMeshEditorClothingText =
     Loc("SkeletalMeshEditor.Tab.Clothing", "Clothing");
 constexpr TextLiteral SkeletalMeshEditorDetailsText =
     Loc("SkeletalMeshEditor.Tab.Details", "Details");
+constexpr TextLiteral SkeletalMeshEditorMorphTargetsText =
+    Loc("SkeletalMeshEditor.Tab.MorphTargets", "Morph Target Previewer");
 constexpr TextLiteral SkeletalMeshEditorSkeletonTreeText =
     Loc("SkeletalMeshEditor.Tab.SkeletonTree", "Skeleton Tree");
 constexpr TextLiteral StaticMeshEditorConvexDecompositionText =
@@ -453,6 +458,10 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
         if (ready) {
             ready = RegisterSkeleton(args, area);
         }
+
+        if (ready) {
+            ready = RegisterMorphTargets(args, area);
+        }
     }
 
     const bool collides = args.kind == MeshEditorKind::Static && args.collisionWorker != nullptr &&
@@ -486,6 +495,15 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
     if (ready && skeleton_) {
         ready = area.Dock(SkeletalMeshEditorSkeletonTreeTab, tabs.details, ui::DockSide::Top,
                           SkeletalMeshEditorTreeShare);
+    }
+
+    // Morph Target Previewer는 Skeleton Tree의 뒤쪽 탭이다(17.10절 1).
+    if (ready && morphs_) {
+        ready = area.Dock(SkeletalMeshEditorMorphTargetsTab, SkeletalMeshEditorSkeletonTreeTab,
+                          ui::DockSide::Center);
+        if (ready) {
+            ready = area.ActivateTab(SkeletalMeshEditorSkeletonTreeTab);
+        }
     }
 
     // 고른 본과 소켓의 값은 에셋 세부의 뒤쪽 탭이다(17.8절 1).
@@ -543,6 +561,10 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
 
     if (skeleton_) {
         skeleton_->SetDocks(docks_);
+    }
+
+    if (morphs_) {
+        morphs_->SetDocks(docks_);
     }
 
     return Result<void>::Success();
@@ -614,8 +636,11 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
 
     skeleton_ = Move(made.Value());
     preview_->SetSkinnedLodShown(MeshPreview::SkinnedLodShown::CreateLambda(
-        [tools = skeleton_.Get()](const SkinnedMeshShared& mesh, uint32 lod) noexcept {
-            tools->ShowLod(mesh, lod);
+        [this](const SkinnedMeshShared& mesh, uint32 lod) noexcept {
+            skeleton_->ShowLod(mesh, lod);
+            if (morphs_) {
+                morphs_->ShowMesh(mesh);
+            }
         }));
     auto spawner = MakeLazyTabSpawner(allocator_, editor.details.shaper,
                                       SkeletalMeshEditorSkeletonTreeText, skeleton_->Tab());
@@ -638,6 +663,41 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
 
     return area.RegisterSpawner(SkeletalMeshEditorDetailsTab, Text(SkeletalMeshEditorDetailsText),
                                 {}, ui::DockRole::Panel, true, true, Move(detailsSpawner.Value()));
+}
+
+Result<void> MeshEditorWindow::RegisterMorphTargets(const MeshEditorWindowArgs& args,
+                                                    ui::DockManager& area) noexcept {
+    auto made = UniquePtr<MeshMorphTools>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const AssetEditorArgs& editor = *args.editor;
+    if (auto started =
+            made.Value()->Start({.document = editor.details.document,
+                                 .mesh = editor.details.object,
+                                 .assets = editor.details.assets,
+                                 .shaper = editor.details.shaper,
+                                 .requestRedraw = Delegate<void()>::CreateLambda([this]() noexcept {
+                                     // Realtime이 꺼져도 새 가중치를 그린다.
+                                     preview_->Viewport()->View().RequestRedraw();
+                                 })});
+        !started) {
+        return started;
+    }
+
+    morphs_ = Move(made.Value());
+    preview_->SetMorphWeights(
+        MeshPreview::MorphWeights::CreateRaw(morphs_.Get(), &MeshMorphTools::Write));
+    auto spawner = MakeLazyTabSpawner(allocator_, editor.details.shaper,
+                                      SkeletalMeshEditorMorphTargetsText, morphs_->Tab());
+    if (!spawner) {
+        return Result<void>::Failure(spawner.Error());
+    }
+
+    return area.RegisterSpawner(SkeletalMeshEditorMorphTargetsTab,
+                                Text(SkeletalMeshEditorMorphTargetsText), {}, ui::DockRole::Panel,
+                                true, true, Move(spawner.Value()));
 }
 
 Result<void> MeshEditorWindow::StartSectionMenu(const MeshEditorWindowArgs& args) noexcept {
@@ -1001,6 +1061,14 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         MeshEditorSelfExpect(sockets_ && CheckMeshSockets(*docks_, *sockets_, context),
                              "the socket manager edits the mesh", passed);
     } else if (context.scratchProject) {
+        MeshEditorSelfExpect(morphs_ && document_ != nullptr && assets_ != nullptr &&
+                                 CheckMorphTargets({.docks = *docks_,
+                                                    .tools = *morphs_,
+                                                    .history = document_->History(),
+                                                    .packages = assets_->Packages(),
+                                                    .mesh = mesh_},
+                                                   context),
+                             "the morph target previewer shows the morph targets", passed);
         MeshEditorSelfExpect(clothing_ && document_ != nullptr && assets_ != nullptr &&
                                  CheckClothingTab({.docks = *docks_,
                                                    .tab = *clothing_,
@@ -1225,6 +1293,11 @@ void MeshEditorWindow::Release() noexcept {
     if (const UniquePtr<MeshSkeletonTools> skeleton = Move(skeleton_)) {
         preview_->SetSkinnedLodShown({});
         skeleton->Release();
+    }
+
+    if (const UniquePtr<MeshMorphTools> morphs = Move(morphs_)) {
+        preview_->SetMorphWeights({});
+        morphs->Release();
     }
 
     // UV 지우기는 보기 도구를 빌린다.

@@ -1,0 +1,130 @@
+#include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
+#include <MeshSource/MeshSourceData.h>
+#include <MeshTools/MorphTargetEditing.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/Test.h>
+
+// 스킨 메시 원본에서 morph target을 읽는 시험이다(Docs/Design/MeshEditor 17.10절): 두 접두사를
+// 묶기, LOD를 합친 차례, 생성 LOD의 baked, 대소문자만 다른 이름, 할당 실패.
+namespace morph_target_editing_tests_file {
+
+using namespace rocks;
+
+namespace {
+
+struct MorphRig {
+    MorphRig() noexcept : names(allocator), mesh(allocator), targets(allocator) {
+    }
+
+    // 원본 LOD를 하나 더한다. generated면 줄인 LOD다.
+    bool AddLod(bool generated = false) noexcept {
+        SkeletalMeshSourceLod lod(allocator);
+        lod.hasSource = true;
+        lod.reduction.baseLod = 0;
+        lod.reduction.percentTriangles = generated ? 0.5f : 1.0f;
+        return mesh.sourceLods.TryPushBack(Move(lod)).IsOk();
+    }
+
+    bool Add(MeshSourceData& source, MeshElement element, StringView name) noexcept {
+        const auto interned = names.TryIntern(name);
+        MeshAttributeRecord record;
+        record.element = element;
+        if (interned) {
+            record.name = interned.Value();
+        }
+
+        return interned && source.attributes.TryPushBack(Move(record)).IsOk();
+    }
+
+    bool Collect() noexcept {
+        targets.Clear();
+        return CollectMorphTargets(mesh, names, targets).IsOk();
+    }
+
+    // index번 morph의 이름 글과 LOD들이 맞는지다. 글은 처음 넣은 대소문자다.
+    bool Is(usize index, StringView name, uint32 lods) noexcept {
+        if (index >= targets.Size()) {
+            return false;
+        }
+
+        const auto text = names.Acquire(targets[index].name);
+        return text && text.Value().View() == name && targets[index].lods == lods;
+    }
+
+    SystemAllocator allocator;
+    NamePool names;
+    SkeletalMesh mesh;
+    Array<MorphTargetEntry> targets;
+};
+
+} // namespace
+
+// 정점 속성과 코너 노멀이 한 morph이고, 접두사만 있거나 다른 요소에 있는 속성은 morph가 아니다.
+TEST(MorphTargetEditing_GroupsTheTwoPrefixes) {
+    MorphRig rig;
+    REQUIRE(rig.AddLod());
+    MeshSourceData& source = rig.mesh.sourceLods[0].source;
+    REQUIRE(rig.Add(source, MeshElement::Vertex, "Morph-Blink") &&
+            rig.Add(source, MeshElement::Vertex, "Morph-Smile") &&
+            rig.Add(source, MeshElement::Vertex, "Position") &&
+            rig.Add(source, MeshElement::Vertex, "MorphNormal-Wrong") &&
+            rig.Add(source, MeshElement::Corner, "Morph-Wrong") &&
+            rig.Add(source, MeshElement::Corner, "MorphNormal-Smile") &&
+            rig.Add(source, MeshElement::Corner, "MorphNormal-Frown"));
+    REQUIRE(rig.Collect() && rig.targets.Size() == 3u);
+    CHECK(rig.Is(0, "Blink", 1u) && rig.Is(1, "Smile", 1u) && rig.Is(2, "Frown", 1u));
+    CHECK(rig.targets[0].HasLod(0) && !rig.targets[0].HasLod(1));
+}
+
+// LOD 0의 차례가 먼저이고, LOD 0에 없는 것이 뒤에 온다. 대소문자만 다른 이름은 하나다.
+TEST(MorphTargetEditing_MergesLods) {
+    MorphRig rig;
+    REQUIRE(rig.AddLod() && rig.AddLod() && rig.AddLod());
+    REQUIRE(rig.Add(rig.mesh.sourceLods[0].source, MeshElement::Vertex, "Morph-Smile") &&
+            rig.Add(rig.mesh.sourceLods[1].source, MeshElement::Vertex, "Morph-Angry") &&
+            rig.Add(rig.mesh.sourceLods[1].source, MeshElement::Vertex, "Morph-smile") &&
+            rig.Add(rig.mesh.sourceLods[2].source, MeshElement::Vertex, "Morph-Angry") &&
+            rig.Add(rig.mesh.sourceLods[2].source, MeshElement::Vertex, "Morph-Blink"));
+    REQUIRE(rig.Collect() && rig.targets.Size() == 3u);
+    CHECK(rig.Is(0, "Smile", 0b011u) && rig.Is(1, "Angry", 0b110u) && rig.Is(2, "Blink", 0b100u));
+
+    // out에 있던 것은 그대로 두고 뒤에 더한다.
+    REQUIRE(CollectMorphTargets(rig.mesh, rig.names, rig.targets));
+    CHECK(rig.targets.Size() == 6u && rig.Is(3, "Smile", 0b011u));
+}
+
+// 줄인 LOD는 쿠킹처럼 baked에서 읽고, baked가 없으면 원본에서 읽는다. 원본이 없는 LOD는 건너뛴다.
+TEST(MorphTargetEditing_ReadsWhatTheCookReads) {
+    MorphRig rig;
+    REQUIRE(rig.AddLod() && rig.AddLod(true));
+    SkeletalMeshSourceLod& reduced = rig.mesh.sourceLods[1];
+    REQUIRE(rig.Add(reduced.source, MeshElement::Vertex, "Morph-Raw") &&
+            rig.Add(reduced.bakedSource, MeshElement::Vertex, "Morph-Baked"));
+    REQUIRE(rig.Collect() && rig.targets.Size() == 1u);
+    CHECK(rig.Is(0, "Raw", 0b10u));
+    reduced.hasBakedSource = true;
+    REQUIRE(rig.Collect() && rig.targets.Size() == 1u);
+    CHECK(rig.Is(0, "Baked", 0b10u));
+    reduced.hasBakedSource = false;
+    reduced.hasSource = false;
+    REQUIRE(rig.Collect());
+    CHECK(rig.targets.IsEmpty());
+}
+
+// 할당에 실패하면 그 오류를 낸다.
+TEST(MorphTargetEditing_ReportsOutOfMemory) {
+    MorphRig rig;
+    REQUIRE(rig.AddLod() &&
+            rig.Add(rig.mesh.sourceLods[0].source, MeshElement::Vertex, "Morph-Smile"));
+    test::NFailAllocator failing(rig.allocator);
+    failing.FailOnAttempt(1);
+    Array<MorphTargetEntry> targets(failing);
+    CHECK(CollectMorphTargets(rig.mesh, rig.names, targets).Error() == ErrorCode::OutOfMemory);
+}
+
+} // namespace morph_target_editing_tests_file

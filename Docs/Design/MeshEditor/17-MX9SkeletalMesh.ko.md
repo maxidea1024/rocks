@@ -280,4 +280,4 @@ UE 근거는 `PE/SMorphTargetViewer.cpp`, `InterchangeMeshUtilities.cpp`의 `Imp
 - 컴포넌트: 자세가 그대로일 때 가중치만 바꾸면 pose가 나가고, 멈추면 더 나가지 않음. 멈춘 World.
 - 목록: 찾기와 강조, 다시 읽어도 남는 고르기, 화면에 없는 morph의 꺼진 칸, 메뉴와 복사.
 - 이름 바꾸기와 지우기: 모든 LOD, 속성 차례, 겹친 이름, 실행 취소. 임포트: 토폴로지 거절, 이름, 재임포트.
-- self-test 캡처: `SkeletalMeshMorphTargets.ppm`.
+- self-test 캡처: `SkeletalMeshMorphTargets.ppm`(가중치를 쓴 행과 화면에 없어 꺼진 행).
