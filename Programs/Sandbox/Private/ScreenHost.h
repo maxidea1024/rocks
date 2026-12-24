@@ -130,8 +130,13 @@ inline constexpr double ScreenNearPlane = 10.0;
 // 카메라 결과와 화면 크기로 view를 만든다. 실패: 크기 0·FOV 범위 밖 InvalidArgument.
 Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32 height) noexcept;
 
-// 첫 LocalPlayer의 CameraDirector 결과를 읽는다. 없으면 false다.
-bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera) noexcept;
+// 첫 LocalPlayer의 CameraDirector 결과를 읽는다. 없으면 false다. fade가 null이 아니면 켜져 있는
+// 카메라 fade를 화면 fade로 담는다(꺼져 있으면 그대로 둔다). postLayers가 null이 아니면 카메라 쪽
+// 후처리 층을 순서대로 담는다(앞의 내용은 지운다 — 층은 World가 다음에 진행할 때까지만 유효하다).
+// 층을 담을 메모리가 없으면 비운 채로 두고 Error를 남긴다.
+bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera,
+                      render::ViewFade* fade = nullptr,
+                      Array<PostProcessLayer>* postLayers = nullptr) noexcept;
 
 // Sandbox 장면 항목 하나다(월드 cm, 회전 없음).
 struct SceneObject {
@@ -355,6 +360,11 @@ public:
 
     // --- 종료(엔진 종료 hook, 5.5절) ---
     void BlockFrames() noexcept;
+
+    // 새 프레임을 막고 이미 낸 프레임이 렌더 lane에서 끝나기를 기다린다. 프레임 packet은 메시·
+    // 머티리얼 캐시의 메모리를 빌리므로, 엔진 종료 hook은 캐시를 놓기 전에 이것을 부른다. 여러 번
+    // 불러도 된다. 오류는 lane 실패다.
+    Result<void> FinishFrames() noexcept;
     Result<void> WaitFramesIdle() noexcept;
     Result<uint64> DrainRetires() noexcept;
     Result<void> CloseResources() noexcept;
@@ -405,14 +415,35 @@ private:
 
     // 장면 view 공급(이번 프레임 카메라 — RenderSceneViewSource)이다.
     static uint32 SceneViewOf(void* user, World& world, Span<render::ViewDesc> out) noexcept;
-    // 카메라 위치의 후처리 볼륨 혼합 결과를 view 후처리에 싣는다(SceneViewOf가 부른다).
-    void ApplyPostProcessVolumes(World& world, render::ViewDesc& out) noexcept;
+    // 창의 HDR 출력을 설정 render.hdr.*에 맞춘다(Renderer 51.8.17절 — 장면이 있을 때 프레임마다).
+    void UpdateHdrOutput() noexcept;
+    // world의 장면 내용(메시·머티리얼·텍스처)이 아직 준비되는 중이거나 이번에 처음 다 준비됐는가다
+    // (Docs/Design/Renderer 51.4.1절). 참인 프레임은 노출과 시간 이력을 새로 시작한다.
+    // SceneViewOf가 프레임마다 한 번 부른다.
+    bool SceneContentStarting(World& world) noexcept;
+    // 프로젝트 기본값·카메라 위치의 볼륨·카메라 층을 섞어 view 후처리에 싣는다(SceneViewOf가
+    // 부른다).
+    void ApplyPostProcess(World& world, render::ViewDesc& out) noexcept;
 
     Allocator& allocator_;
     TextureRenderCache* cache_ = nullptr;
     RenderSceneConnection* scenes_ = nullptr;
     RenderSceneCaches* sceneCaches_ = nullptr;
     CameraView sceneCamera_;
+    render::ViewFade sceneFade_;
+    // 내용 준비를 보고 있는 장면이다(장면이 바뀌면 처음부터 다시 본다).
+    render::RenderSceneId contentScene_{};
+    // 그 장면의 내용이 처음 다 준비됐다.
+    bool contentReady_ = false;
+    // 준비됐을 때 그릴 내용이 있었다(없었으면 뒤에 시작한 로드가 첫 내용이다). 참이 되면 이
+    // 장면에서는 뒤의 로드가 이력을 다시 시작하지 않는다.
+    bool contentDrawn_ = false;
+    // 이 장면이 로드를 한 번이라도 기다렸다.
+    bool contentLoadSeen_ = false;
+    // 이번 프레임에 처음 준비됐다(제출이 실패하면 다음 프레임이 다시 첫 프레임이다).
+    bool contentReadyThisFrame_ = false;
+    // 이번 프레임 카메라 쪽 후처리 층이다(CameraDirector 값을 가리킨다 — 프레임 안에서만 쓴다).
+    Array<PostProcessLayer> scenePostLayers_;
     ScreenCameraPath cameraPath_ = ScreenCameraPath::None;
     // HUD만 그리는가다(SetHudOnly).
     bool hudOnly_ = false;
@@ -424,12 +455,10 @@ private:
     // 품질 모드 비율을 못 얻어 화면 비율로 그렸다고 알린 (방식 << 8 | 모드)다(0xFFFFFFFF은 알림
     // 없음, 50.5절 4).
     uint32 upscalerQualityWarned_ = NumericLimits<uint32>::Max();
-    // 후처리 볼륨 혼합 실패(오류 코드 — 없으면 None)와 렌더러에 대응이 없어 옮기지 못한
-    // override 수·첫 이름이다. 값이 바뀔 때만 다시 알린다(Docs/Design/EngineRuntime 28.4.1절).
+    // 후처리 볼륨 혼합 실패(오류 코드 — 없으면 None)와 카메라에 걸린 볼륨 수다. 값이 바뀔 때만
+    // 다시 알린다(Docs/Design/EngineRuntime 28.4.1절).
     ErrorCode postVolumeError_ = ErrorCode::None;
     uint32 postVolumeCount_ = 0;
-    uint32 postVolumeUnsupported_ = 0;
-    const char* postVolumeUnsupportedName_ = nullptr;
     render::RenderHandle pending_;
     render::RenderHandle capture_;
     Array<InspectorEntry> inspectors_;
@@ -453,6 +482,7 @@ private:
     bool overlayWarned_ = false;
     // 게임 viewport UI를 빼고 보낸 프레임의 Warning을 이미 남겼다.
     bool gameViewportWarned_ = false;
+    bool hdrOutputWarned_ = false;
     // 게임 UI 글꼴 갱신 실패의 Warning을 이미 남겼다(성공한 프레임이 오면 되돌린다).
     bool fontsWarned_ = false;
 };

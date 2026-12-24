@@ -573,6 +573,15 @@ ROCKS_PLATFORMWINDOW_API bool HasPendingWindowEvents() noexcept;
 // 스레드에 빈 메시지를 게시한다).
 ROCKS_PLATFORMWINDOW_API void WakeMessageWait() noexcept;
 
+// 이 프로세스가 사용자의 앞 앱인지다(UE FPlatformApplicationMisc::IsThisApplicationForeground).
+// 창마다의 HasFocus와 달리 같은 프로세스의 파일 대화상자나 다른 창으로 옮겨도 참이다. 뒤로 간
+// 앱의 소리를 줄이는 데 쓴다. 게임 lane에서 부른다. 데스크톱(Windows, macOS)만 판정한다. 그 밖의
+// 플랫폼과 macOS 메인 스레드 호스트 없이 도는 프로그램은 늘 참이다.
+//
+// 사용 예:
+//   audio->SetApplicationForeground(platform::IsApplicationForeground());
+ROCKS_PLATFORMWINDOW_API bool IsApplicationForeground() noexcept;
+
 // 창 시스템 메인 스레드 호스트다(launch::MainThreadHostFunction 모양, Docs/Design/MacPlatform.ko.md
 // 3절, IosPlatform.ko.md 5절). 창을 쓰는 프로그램이 Launch configure에서
 // ApplicationSettings::mainThreadHost에 넣는다.

@@ -238,7 +238,7 @@ ShaderResourceMap::Build(Allocator& allocator, const shader::ShaderParameterLayo
     }
 
     ShaderResourceMap map(allocator);
-    map.layout_ = &layout;
+    map.layout_ = layout;
     // 표 항목: 셰이더에 묶이는 자원 멤버와 그 짝 샘플러.
     for (const shader::ShaderParameterResource& resource : layout.resources) {
         if (!shader::IsShaderBoundResource(resource.kind)) {

@@ -467,6 +467,10 @@ Result<void> VulkanDevice::CreateInstance(const DeviceDesc& desc) noexcept {
     if (surfaceExtension_) {
         enabled[enabledCount++] = VK_KHR_SURFACE_EXTENSION_NAME;
         enabled[enabledCount++] = SurfaceExtensionName();
+        // HDR10·scRGB 색 공간이다. 없으면 surface가 sRGB만 알린다.
+        if (HasExtension(extensions, extensionCount, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME)) {
+            enabled[enabledCount++] = VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME;
+        }
     }
 
     debugUtils_ = HasExtension(extensions, extensionCount, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);

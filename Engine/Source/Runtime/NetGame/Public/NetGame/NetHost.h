@@ -79,6 +79,11 @@ public:
     // 형태, 월드, 속도, 접속자를 여러 줄로 적는다(net.status). 오류: OutOfMemory.
     Result<void> DescribeStatus(StringBuilderBase& out) noexcept;
 
+    // 클래스의 복제 schema를 여러 줄로 적는다(net.schema). typeName은 타입의 도구 이름이다.
+    // 접속하지 않아도 된다. 없는 타입이거나 복제할 수 없으면 그 이유를 적고 성공한다. 오류:
+    // OutOfMemory.
+    Result<void> DescribeSchema(StringView typeName, StringBuilderBase& out) const noexcept;
+
     // 서버의 net.tick.* 통계를 읽을 곳이다. tick마다 부른다. null이면 뗀다. context는 NetHost보다
     // 오래 살거나 먼저 뗀다. DedicatedServer가 부르므로 스스로 루프를 돌리는 서버만 쓴다.
     void SetTickStatsSource(NetTickStatsSource source, void* context) noexcept;

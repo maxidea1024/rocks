@@ -154,6 +154,81 @@ float4 TranslucentHoldoutAccumulation(bool holdout, float coverage, float fogTra
     return float4(visibility, visibility, visibility, throughput);
 }
 
+#if TRANSLUCENCY_VOLUME_LIGHTING && !VERTEX_INPUT_TRANSLUCENCY_VARYINGS
+#include "/Engine/Private/Shadow/TranslucentShadowCommon.rsh"
+
+// 머티리얼 self-shadow 값(UE TranslucentSelfShadowDensityScale·…SecondDensityScale·…SecondOpacity·
+// TranslucentBackscatteringExponent·TranslucentMultipleScatteringExtinction)의 float bit 값이다(번역이 반투명 blend
+// 머티리얼에 낸다 — 정의 없는 원문은 UE 기본값).
+#ifndef MATERIAL_TRANSLUCENT_SELF_SHADOW_DENSITY_SCALE_BITS
+#define MATERIAL_TRANSLUCENT_SELF_SHADOW_DENSITY_SCALE_BITS 0x40000000u
+#endif
+#ifndef MATERIAL_TRANSLUCENT_SELF_SHADOW_SECOND_DENSITY_SCALE_BITS
+#define MATERIAL_TRANSLUCENT_SELF_SHADOW_SECOND_DENSITY_SCALE_BITS 0x41200000u
+#endif
+#ifndef MATERIAL_TRANSLUCENT_SELF_SHADOW_SECOND_OPACITY_BITS
+#define MATERIAL_TRANSLUCENT_SELF_SHADOW_SECOND_OPACITY_BITS 0u
+#endif
+#ifndef MATERIAL_TRANSLUCENT_BACKSCATTERING_EXPONENT_BITS
+#define MATERIAL_TRANSLUCENT_BACKSCATTERING_EXPONENT_BITS 0x41f00000u
+#endif
+#ifndef MATERIAL_TRANSLUCENT_MULTIPLE_SCATTERING_EXTINCTION_R_BITS
+#define MATERIAL_TRANSLUCENT_MULTIPLE_SCATTERING_EXTINCTION_R_BITS 0x3f800000u
+#endif
+#ifndef MATERIAL_TRANSLUCENT_MULTIPLE_SCATTERING_EXTINCTION_G_BITS
+#define MATERIAL_TRANSLUCENT_MULTIPLE_SCATTERING_EXTINCTION_G_BITS 0x3f553f7du
+#endif
+#ifndef MATERIAL_TRANSLUCENT_MULTIPLE_SCATTERING_EXTINCTION_B_BITS
+#define MATERIAL_TRANSLUCENT_MULTIPLE_SCATTERING_EXTINCTION_B_BITS 0x3f16872bu
+#endif
+
+// 볼륨 확산에 물체별 반투명 self-shadow를 건다(52.12절 TLV6c3 — UE BasePassPixelShader.usf:336–396): 이 인스턴스의
+// 반투명 그림자(표의 마지막 일치)가 있고 fade > 0이면 그림자 자리의 밀도 ÷ 다중 산란 소멸로 self 투과(두 번째 배율·
+// 불투명도와 곱)를 구하고(uv 밖은 1) 볼륨 rgb에서 광원 색 × 볼륨 a × (1 − self)를 뺀다. Subsurface는 광원 진행 방향과
+// 시선의 pow 산란 × subsurface 색 × 광원 색 × (지수 + 2) ÷ 8 × self² × 볼륨 a를 더한다. 그림자가 없으면 볼륨 rgb ×
+// 확산 색이다.
+float3 TranslucentSelfShadowDiffuse(float4 volume, MaterialInputs inputs, ShadingParameters shading,
+                                    VertexInputVaryings varyings) {
+    uint base;
+    if (!FindTranslucentSelfShadow(varyings.instanceIndex, base)) {
+        return volume.rgb * shading.diffuseColor;
+    }
+
+    const float4 lightColor = DIRECT_LIGHTING_LIGHT_DATA[base + TranslucentShadowColorRow];
+    if (lightColor.a <= 0.0) {
+        return volume.rgb * shading.diffuseColor;
+    }
+
+    float3 selfShadow = float3(1.0, 1.0, 1.0);
+    TranslucentShadowLookup lookup;
+    if (TranslucentShadowLocate(base, inputs.translatedWorldPosition, lookup)) {
+        const float3 extinction = float3(asfloat(uint(MATERIAL_TRANSLUCENT_MULTIPLE_SCATTERING_EXTINCTION_R_BITS)),
+                                         asfloat(uint(MATERIAL_TRANSLUCENT_MULTIPLE_SCATTERING_EXTINCTION_G_BITS)),
+                                         asfloat(uint(MATERIAL_TRANSLUCENT_MULTIPLE_SCATTERING_EXTINCTION_B_BITS)));
+        const float3 density = TranslucentShadowDensity(lookup) / extinction;
+        const float3 first =
+            saturate(exp(-density * asfloat(uint(MATERIAL_TRANSLUCENT_SELF_SHADOW_DENSITY_SCALE_BITS))));
+        const float3 second =
+            lerp(float3(1.0, 1.0, 1.0),
+                 saturate(exp(-density * asfloat(uint(MATERIAL_TRANSLUCENT_SELF_SHADOW_SECOND_DENSITY_SCALE_BITS)))),
+                 asfloat(uint(MATERIAL_TRANSLUCENT_SELF_SHADOW_SECOND_OPACITY_BITS)));
+        selfShadow = first * second;
+    }
+
+    float3 backscattered = float3(0.0, 0.0, 0.0);
+    if (shading.shadingModel == ShadingModelSubsurface) {
+        const float power = asfloat(uint(MATERIAL_TRANSLUCENT_BACKSCATTERING_EXPONENT_BITS));
+        const float3 direction = DIRECT_LIGHTING_LIGHT_DATA[base + TranslucentShadowLightRow].xyz;
+        const float inScattering = pow(saturate(dot(direction, inputs.cameraVector)), power);
+        backscattered = shading.subsurfaceColor * inScattering * lightColor.rgb * (power + 2.0) / 8.0 * selfShadow *
+                        selfShadow * volume.a;
+    }
+
+    const float3 correction = lightColor.rgb * volume.a * (1.0 - selfShadow);
+    return backscattered + shading.diffuseColor * max(volume.rgb - correction, 0.0);
+}
+#endif
+
 #if TRANSLUCENCY_VOLUME_LIGHTING
 // 반투명 조명 볼륨 확산이다(UE GetTranslucencyVolumeLighting — BasePassPixelShader.usf:247–299, 더하는 조건 :1612):
 // Translucent·Additive 블렌드의 DefaultLit·Subsurface 픽셀만이다. 위치 offset 반경 > 0이면 offset = (파란 잡음 셋 −
@@ -200,18 +275,17 @@ float3 TranslucentVolumeDiffuse(MaterialInputs inputs, ShadingParameters shading
         translucencyLightingVolume_ambientOuter, translucencyLightingVolume_ambientOuterSampler, innerUv, outerUv,
         lerpFactor);
 #if TRANSLUCENCY_LIGHTING_VOLUMETRIC_NONDIRECTIONAL
-    return GetTranslucencyVolumeLightingNonDirectional(ambient).rgb * shading.diffuseColor;
+    const float4 volume = GetTranslucencyVolumeLightingNonDirectional(ambient);
 #else
     const float3 directional = SampleTranslucencyVolumeDirectional(
         translucencyLightingVolume_directionalInner, translucencyLightingVolume_directionalInnerSampler,
         translucencyLightingVolume_directionalOuter, translucencyLightingVolume_directionalOuterSampler, innerUv,
         outerUv, lerpFactor);
-    return GetTranslucencyVolumeLightingDirectional(
-               ambient, directional, inputs.pixelNormal,
-               asfloat(uint(MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS)))
-               .rgb *
-           shading.diffuseColor;
+    const float4 volume = GetTranslucencyVolumeLightingDirectional(
+        ambient, directional, inputs.pixelNormal,
+        asfloat(uint(MATERIAL_TRANSLUCENCY_DIRECTIONAL_LIGHTING_INTENSITY_BITS)));
 #endif
+    return TranslucentSelfShadowDiffuse(volume, inputs, shading, varyings);
 #endif
 #else
     return float3(0.0, 0.0, 0.0);

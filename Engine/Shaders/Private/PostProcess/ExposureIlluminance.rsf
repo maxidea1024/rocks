@@ -1,0 +1,128 @@
+// illuminance 노출의 계산 CS다(엔진 셰이더 타입 ExposureIlluminanceCompute, Deferred만 — Docs/Design/Renderer 51.4.6절
+// PP1f4, UE PostProcessEyeAdaptation.usf CalculateExposureIlluminance·PostProcessExposureMaterial.ush). 불투명 조명·안개
+// 뒤, 반투명 앞의 장면 색에서 texel마다:
+//   1. L = max(dot(장면 색 ÷ preExposure, 가중), 하한). 하늘·Unlit 픽셀은 이 값이 결과다.
+//   2. 확산 albedo 휘도가 문턱보다 밝고 재구성이 켜져 있으면 illuminance = max(0, L − emissive) ÷ 방향 albedo 휘도.
+//      방향 albedo = 확산색 + 투과 모델의 subsurface 색(TwoSidedFoliage ÷ π) + EnvBRDF, emissive는 setup CS 값이다.
+//   3. 아니면 반투명 조명 볼륨을 (위치 + 법선 × bias)에서 표본한 법선 방향 조명(TwoSidedFoliage는 뒷면도 더함)의 휘도다.
+//   4. 결과 = illuminance × lerp(휘도 배율, 1, albedo 하한) × preExposure.
+// GBuffer 해독은 Deferred 조명과 같다(산란 켬 view의 profile 픽셀은 base color 1, 보기 모드 재정의). CPU 참조는
+// Renderer/ExposureIlluminance.h다.
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeConstants.rsh"
+#include "/Engine/Generated/RendererShaders/ExposureIlluminanceParameters.rsh"
+#include "/Engine/Generated/RendererShaders/ExposureIlluminanceConstants.rsh"
+#include "/Engine/Shared/SubsurfaceProfileLayout.h"
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Common/ViewMode.rsh"
+#include "/Engine/Private/PostProcess/ExposureIlluminanceCommon.rsh"
+#define PREINTEGRATED_GF_TABLE preintegratedGf
+#include "/Engine/Private/Shading/PreintegratedGf.rsh"
+#define TRANSLUCENCY_VOLUME_SLOT 1
+#include "/Engine/Private/Lighting/TranslucencyVolumeCommon.rsh"
+
+// GBuffer D(D가 없는 view는 1×1 0 — Deferred 조명과 같다)다.
+float4 ExposureIlluminanceCustomData(uint shadingModel, int2 pixel) {
+    float4 customData = float4(0.0, 0.0, 0.0, 0.0);
+    [branch] if (ShadingModelUsesCustomData(shadingModel)) {
+        uint width = 0u;
+        uint height = 0u;
+        gbufferD.GetDimensions(width, height);
+        customData = gbufferD.Load(int3(min(pixel, int2(width, height) - int2(1, 1)), 0));
+    }
+
+    return customData;
+}
+
+// 방향 albedo에 더하는 투과 색이다(UE GetExposureMaterial — 모델 넷이 CustomData.rgb를 같은 식으로 해독한다.
+// PreintegratedSkin은 그 모델을 들일 때 더한다).
+float3 ExposureIlluminanceSubsurfaceColor(GBufferData gbuffer) {
+    float3 color = float3(0.0, 0.0, 0.0);
+    if (gbuffer.shadingModel == ShadingModelSubsurface || gbuffer.shadingModel == ShadingModelTwoSidedFoliage ||
+        gbuffer.shadingModel == ShadingModelCloth || gbuffer.shadingModel == ShadingModelEye) {
+        color = DecodeSubsurfaceColor(gbuffer.customData.rgb);
+        if (gbuffer.shadingModel == ShadingModelTwoSidedFoliage) {
+            color *= 1.0 / Pi;
+        }
+    }
+
+    return color;
+}
+
+// 볼륨을 표본한 확산 조명이다(뒷면 조명 모델은 −N도 더한다).
+float3 ExposureIlluminanceVolumeLighting(float3 position, float3 normal, bool backface) {
+    float3 innerUv;
+    float3 outerUv;
+    float lerpFactor;
+    ComputeTranslucencyVolumeUvs(TranslucencyVolumeSpaceFromSlot(), position, float3(0.0, 0.0, 0.0), innerUv, outerUv,
+                                 lerpFactor);
+    const float4 ambient = SampleTranslucencyVolumeAmbient(
+        translucencyLightingVolume_ambientInner, translucencyLightingVolume_ambientInnerSampler,
+        translucencyLightingVolume_ambientOuter, translucencyLightingVolume_ambientOuterSampler, innerUv, outerUv,
+        lerpFactor);
+    const float3 directional = SampleTranslucencyVolumeDirectional(
+        translucencyLightingVolume_directionalInner, translucencyLightingVolume_directionalInnerSampler,
+        translucencyLightingVolume_directionalOuter, translucencyLightingVolume_directionalOuterSampler, innerUv,
+        outerUv, lerpFactor);
+    float3 lighting = GetTranslucencyVolumeLightingDirectional(ambient, directional, normal, 1.0).rgb;
+    if (backface) {
+        lighting += GetTranslucencyVolumeLightingDirectional(ambient, directional, -normal, 1.0).rgb;
+    }
+
+    return lighting;
+}
+
+[numthreads(8, 8, 1)]
+void ExposureIlluminanceCompute(uint3 id : SV_DispatchThreadID) {
+    const int4 rect = ExposureIlluminanceRoot.illuminanceRect;
+    if (all(int2(id.xy) < rect.zw)) {
+        const int4 sceneRect = ExposureIlluminanceRoot.illuminanceSceneRect;
+        const int2 texel = rect.xy + int2(id.xy);
+        const int3 pixel = int3(ExposureIlluminanceSceneTexel(int2(id.xy), rect.zw, sceneRect), 0);
+        const float4 weights = ExposureIlluminanceRoot.illuminanceWeights;
+        const float4 material = ExposureIlluminanceRoot.illuminanceMaterial;
+        const float currentPreExposure = ExposureIlluminanceRoot.illuminanceScales.x;
+        const float oneOverPreExposure = ExposureIlluminanceRoot.illuminanceScales.y;
+        const float3 sceneColor = illuminanceSceneColor.Load(pixel).rgb * oneOverPreExposure;
+        float luminance = max(dot(sceneColor, weights.xyz), weights.w);
+
+        const float depth = sceneDepth.Load(pixel);
+        const float4 encodedB = gbufferB.Load(pixel);
+        const uint storedModel = DecodeGBufferShadingModel(encodedB.w);
+        [branch] if (depth > 0.0 && storedModel != ShadingModelUnlit) {
+            const GBufferData gbuffer = DecodeGBuffer(gbufferA.Load(pixel), encodedB, gbufferC.Load(pixel),
+                                                      ExposureIlluminanceCustomData(storedModel, pixel.xy));
+            ShadingParameters shading = MakeShadingParameters(GBufferSurfaceAttributes(gbuffer));
+            if (ShadingModelUsesSubsurfaceProfile(gbuffer.shadingModel) &&
+                (viewFlags & SubsurfaceViewScattering) != 0u) {
+                shading.diffuseColor = float3(1.0, 1.0, 1.0) * (1.0 - shading.metallic);
+            }
+
+            ApplyViewModeShadingOverride(shading);
+            const float2 viewUv = (float2(pixel.xy - sceneRect.xy) + 0.5) / float2(sceneRect.zw);
+            const float4 clip = float4(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0, depth, 1.0);
+            const float4 homogeneous = mul(clip, clipToTranslatedWorld);
+            const float3 position = homogeneous.xyz / homogeneous.w;
+            const float3 N = gbuffer.normal;
+
+            float illuminance = 0.0;
+            [branch] if (material.w != 0.0 && dot(shading.diffuseColor, weights.xyz) > material.z) {
+                // UE는 직교 view도 카메라 위치에서 V를 만든다.
+                const float3 V = normalize(-position);
+                const float3 albedo =
+                    shading.diffuseColor + ExposureIlluminanceSubsurfaceColor(gbuffer) +
+                    PreintegratedEnvBrdf(shading.f0, saturate(gbuffer.roughness), max(0.0, dot(N, V)));
+                const float emissive = illuminanceEmissive.Load(int3(texel, 0)) * oneOverPreExposure;
+                illuminance = max(0.0, luminance - emissive) / max(dot(albedo, weights.xyz), material.z);
+            } else {
+                const float3 lighting = ExposureIlluminanceVolumeLighting(
+                    position + N * material.x, N, gbuffer.shadingModel == ShadingModelTwoSidedFoliage);
+                illuminance = max(dot(lighting, weights.xyz), weights.w);
+            }
+
+            luminance = illuminance * lerp(material.y, 1.0, material.z);
+        }
+
+        illuminanceTarget[texel] = luminance * currentPreExposure;
+    }
+}

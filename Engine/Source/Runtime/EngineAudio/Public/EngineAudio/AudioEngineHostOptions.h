@@ -49,6 +49,8 @@ struct AudioEngineHostOptions {
     // 교체 시험의 가짜 backend, 3.50.8절).
     audio::AudioOutputBackendFactory backendFactory = nullptr;
     audio::AudioChannel nullDevicePositions[audio::MaxDeviceChannels] = {};
+    // 시험: 있으면 HostServices 등록부 대신 이 오디오 포커스 기능을 쓴다(3.62.6절).
+    audio::AudioFocusApi focus;
     // 시험: 제어 쪽이 묶음을 처리하기 직전에 부른다(제어 스레드). 이벤트 gate로 제어 쪽을 멈춰 묶음
     // 부족(deferredFrames)을 재현한다. 보통은 nullptr이다.
     void (*beforeControlBatch)(void* context) noexcept = nullptr;

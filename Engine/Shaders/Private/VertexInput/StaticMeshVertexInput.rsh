@@ -18,6 +18,8 @@
 //   void VertexInputFinishMaterialInputs(inout MaterialInputs)  (EvaluateMaterialNormal → 반사 벡터)
 #pragma once
 
+#include "/Engine/Shared/ViewFlagDefinitions.h"
+
 #if !defined(VERTEX_INPUT_POSITION_ONLY) || !defined(VERTEX_INPUT_MATERIAL_PASS)
 #error "VERTEX_INPUT_POSITION_ONLY and VERTEX_INPUT_MATERIAL_PASS must be defined before the vertex input"
 #endif
@@ -285,7 +287,8 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
     inputs.cameraVector = MaterialPassIsOrthographicView() ? -viewForward : normalize(-translated);
     // 양면 머티리얼만 facing·view culling 부호·행렬식 부호를 곱한다(UE :4713–4728).
 #if MATERIAL_TWO_SIDED
-    inputs.twoSidedSign = (isFrontFace ? 1.0 : -1.0) * cullingSign *
+    inputs.twoSidedSign = (isFrontFace ? 1.0 : -1.0) *
+                          ((viewFlags & VIEW_FLAG_MIRRORED) != 0u ? -1.0 : 1.0) *
                           GpuSceneDeterminantSign(MaterialPassInstance);
 #else
     inputs.twoSidedSign = 1.0;

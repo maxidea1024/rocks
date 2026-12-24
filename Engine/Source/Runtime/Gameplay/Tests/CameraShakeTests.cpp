@@ -382,4 +382,76 @@ TEST(CameraShake_InstanceScrub) {
     CHECK(!shake.IsActive());
 }
 
+namespace {
+
+// 후처리만 내는 끝없는 패턴이다.
+class PostPattern final : public CameraShakePattern {
+public:
+    CameraShakeInfo Info() const noexcept override {
+        CameraShakeInfo info;
+        info.durationType = CameraShakeDurationType::Infinite;
+        return info;
+    }
+
+    void Start(const CameraShakePatternStartParams&) noexcept override {
+    }
+
+    void Update(const CameraShakePatternUpdateParams&,
+                CameraShakePatternUpdateResult& result) noexcept override {
+        result.postProcessSettings.overrideVignetteIntensity = true;
+        result.postProcessSettings.vignetteIntensity = 0.7f;
+        result.postProcessBlendWeight = 0.8f;
+    }
+
+    void Scrub(const CameraShakePatternUpdateParams& params,
+               CameraShakePatternUpdateResult& result) noexcept override {
+        Update(params, result);
+    }
+
+    bool IsFinished() const noexcept override {
+        return false;
+    }
+
+    void Stop(bool) noexcept override {
+    }
+
+    void Teardown() noexcept override {
+    }
+};
+
+} // namespace
+
+// 37.8.3절: Director가 없으면 후처리는 배율을 한 번 곱해 view에 쓴다. Composite를 거쳐도 같다.
+TEST(CameraShake_PostProcessWithoutDirector) {
+    SystemAllocator allocator;
+    RandomStream random(TestSeed);
+    const bool wraps[] = {false, true};
+    for (const bool composite : wraps) {
+        auto pattern = UniquePtr<PostPattern>::TryMake(allocator);
+        REQUIRE(pattern);
+        UniquePtr<CameraShakePattern> root(Move(pattern.Value()));
+        if (composite) {
+            auto made = UniquePtr<CompositeCameraShakePattern>::TryMake(allocator, allocator);
+            REQUIRE(made);
+            CHECK(made.Value()->AddChild(Move(root)));
+            root = UniquePtr<CameraShakePattern>(Move(made.Value()));
+        }
+
+        CameraShakeHandle handle;
+        handle.id = 1;
+        CameraShake shake(Move(root), nullptr, handle);
+        CameraShakeStartParams params;
+        params.scale = 0.5;
+        shake.Start(params, random);
+        CameraView view;
+        shake.UpdateAndApply(0.1, 1.0, view);
+        CHECK(view.postProcessBlendWeight == 0.4f);
+        CHECK(view.postProcessSettings.vignetteIntensity == 0.7f);
+        view = CameraView{};
+        shake.ScrubAndApply(0.1, 0.5, view);
+        CHECK(view.postProcessBlendWeight == 0.2f);
+        shake.Teardown();
+    }
+}
+
 } // namespace gameplay_camera_shake_tests_file

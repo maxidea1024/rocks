@@ -1,6 +1,7 @@
 #include "PlumeAllocator.h"
 
 #include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeScriptInputPlan.h>
@@ -129,6 +130,10 @@ const Transform& PlumeSystemInstance::GetTransform() const noexcept {
     return transform_;
 }
 
+bool PlumeSystemInstance::HasPreviousLocation() const noexcept {
+    return hasPreviousLocation_;
+}
+
 PlumeParameterStore& PlumeSystemInstance::Users() noexcept {
     return users_;
 }
@@ -165,6 +170,20 @@ int32 PlumeSystemInstance::RandomSeed() const noexcept {
 
 int32 PlumeSystemInstance::RandomSeedOffset() const noexcept {
     return randomSeedOffset_;
+}
+
+void PlumeSystemInstance::SetRandomSeedOffset(int32 offset) noexcept {
+    randomSeedOffset_ = offset;
+}
+
+Result<void> PlumeSystemInstance::SetWarmupOverride(int32 tickCount, float tickDelta) noexcept {
+    if (tickCount < -1 || !math::IsFinite(tickDelta)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    warmupTickCount_ = tickCount;
+    warmupTickDelta_ = tickDelta;
+    return Result<void>::Success();
 }
 
 const PlumeEngineFrame& PlumeSystemInstance::Frame() const noexcept {

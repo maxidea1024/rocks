@@ -25,6 +25,16 @@ ROCKS_TOOLELEMENTS_API float ChartPixelY(const ChartAxis& y, double value) noexc
 // 비우고 채운다. 메모리가 모자라면 OutOfMemory다.
 ROCKS_TOOLELEMENTS_API Result<void> ReduceLine(Span<const ChartPoint> points, const ChartAxis& x,
                                                const ChartAxis& y, ChartPolyline& out) noexcept;
+// 줄이지 않는 꺾은선: 보이는 표본을 모두 반올림 없이 내보낸다. 안티에일리어싱으로 그리는 계산
+// 곡선처럼 표본이 화소 수와 비슷한 선에 쓴다. 정수 화소로 옮기면 매끈한 곡선이 꺾여 보인다. 화면
+// 밖 끝과 y NaN은 ReduceLine과 같다. 출력 점 수는 보이는 표본 수의 두 배 이하다. 메모리가 모자라면
+// OutOfMemory다.
+//
+// 사용 예:
+//   auto placed = series.antialias ? PlaceLine(points, x, y, line) : ReduceLine(points, x, y,
+//   line);
+ROCKS_TOOLELEMENTS_API Result<void> PlaceLine(Span<const ChartPoint> points, const ChartAxis& x,
+                                              const ChartAxis& y, ChartPolyline& out) noexcept;
 // 계단: 표본 사이를 가로로 이은 뒤 꺾은선처럼 줄인다.
 ROCKS_TOOLELEMENTS_API Result<void> ReduceSteps(Span<const ChartPoint> points, const ChartAxis& x,
                                                 const ChartAxis& y, ChartPolyline& out) noexcept;

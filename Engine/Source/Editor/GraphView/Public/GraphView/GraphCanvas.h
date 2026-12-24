@@ -24,6 +24,7 @@
 #include <GraphView/GraphViewStates.h>
 #include <GraphView/GraphViewTransform.h>
 #include <GraphView/GraphVisualRegistry.h>
+#include <GraphView/GraphWireActivity.h>
 #include <GraphView/GraphWireCurve.h>
 #include <GraphView/GraphWireLook.h>
 #include <Localization/Text.h>
@@ -40,6 +41,7 @@ namespace rocks::ui {
 class MenuAnchor;
 class MenuBuilder;
 class MenuPanel;
+class TextLabel;
 class TextShaper;
 
 } // namespace rocks::ui
@@ -140,6 +142,8 @@ public:
     // 처리기 안에서만 유효하다).
     using ConnectionDropHandler = Delegate<void(Vec2, Span<const GraphPinRef>)>;
 
+    // 핀 툴팁의 글이다(빈 Text면 그 핀은 툴팁이 없다).
+    using PinToolTipSource = Delegate<Text(const GraphPinRef&)>;
     // 노드 메뉴에 종류를 넣을지다(인자는 종류 이름).
     using MenuTypeFilter = Delegate<bool(Name)>;
     // 붙이기 직전의 조각이다. 노드 속성을 고칠 수 있다(그래프는 아직 바뀌지 않았다).
@@ -303,6 +307,23 @@ public:
     GraphWireShape WireShape() const noexcept {
         return wireShape_;
     }
+
+    // 핀 툴팁의 글을 주는 쪽이다(Docs/Design/AudioSystem 3.60b.5절). 없으면 핀 툴팁이 없다.
+    // 포인터가 다른 핀으로 가면 툴팁을 닫고 지연부터 다시 센다. 캔버스가 쥔다.
+    //
+    // 사용 예:
+    //   canvas->SetPinToolTipSource(GraphCanvas::PinToolTipSource::CreateLambda(
+    //       [this](const GraphPinRef& pin) noexcept { return DescribePin(pin); }));
+    void SetPinToolTipSource(PinToolTipSource&& source) noexcept;
+    // 떠 있는 핀 툴팁의 글을 다시 묻는다. 글이 자주 바뀌는 쪽(재생 중인 값)이 부른다. 툴팁은 닫히지
+    // 않는다. 떠 있지 않으면 할 일이 없다.
+    void RefreshPinToolTip() noexcept;
+    // 연결선의 세기를 주는 쪽이다(GraphWireActivity.h). 빈 처리기를 주면 평소 모양이다. 캔버스가
+    // 쥔다. 세기가 바뀌면 RefreshWireActivity를 부른다.
+    void SetWireActivitySource(GraphWireActivitySource&& source) noexcept;
+    void RefreshWireActivity() noexcept;
+    // 마지막 배치에서 화면 안에 있는 연결선을 edges 끝에 더한다. 오류: 할당 실패.
+    Result<void> CollectVisibleWires(Array<nodegraph::GraphEdge>& edges) const noexcept;
 
     // 도메인 진단 표지를 바꾼다(GD-V19 — 노드별 가장 높은 심각도와 그 첫 문구를 복사해 쥔다, 노드
     // 없는 진단은 버린다, Info는 표지가 없다). 노드를 전부 다시 만든다. 오류: 할당 실패(표지는 비운
@@ -653,6 +674,8 @@ public:
     // edge 연결선의 마지막 그리기 모양(강조 적용 뒤)이다. 표에 없으면 비었다(화면 밖이면 마지막으로
     // 그린 모양).
     Optional<GraphWireLook> PaintedWireLook(const nodegraph::GraphEdge& edge) const noexcept;
+    // edge 연결선의 마지막 그리기에서 띠의 가장 센 크기다(띠가 없으면 0 — 시험·진단).
+    float PaintedWireSignal(const nodegraph::GraphEdge& edge) const noexcept;
     // 연결선 선분을 다시 나눈 횟수다(진단 — pan은 늘리지 않고 끝 노드 이동은 닿은 선만큼 늘린다).
     uint64 WireSegmentBuildCount() const noexcept;
 
@@ -1013,6 +1036,9 @@ private:
     // hover 핀·연결선을 바꾸고 연결선 층 강조 대상을 정한다(핀은 연결이 있을 때만 — GD-V15).
     void SetHover(const Optional<GraphPinRef>& pin,
                   const Optional<nodegraph::GraphEdge>& wire) noexcept;
+    // hover 핀의 툴팁을 달거나 뗀다(GraphCanvasActivity.cpp). hover 핀이 바뀔 때 부른다.
+    void UpdatePinToolTip() noexcept;
+    Result<SharedPtr<ui::Element>> MakePinToolTip() noexcept;
     // hover 노드를 바꾸고 이전·새 노드 Element의 hover 테두리를 맞춘다(없는 노드면 지운다).
     void SetHoverNode(const Optional<Guid>& node) noexcept;
     PinSlot FindPinSlot(const GraphPinRef& pin) const noexcept;
@@ -1050,6 +1076,11 @@ private:
     bool nodesReadOnly_ = false;
     uint64 nodeRebuildCount_ = 0;
     Optional<GraphPinRef> hoveredPin_;
+    PinToolTipSource pinToolTipSource_;
+    // 마지막으로 만든 핀 툴팁의 레이블이다(닫혔으면 비었다).
+    WeakPtr<ui::TextLabel> pinToolTipLabel_;
+    // 그 레이블에 넣은 글이다.
+    Text pinToolTipText_;
     Optional<nodegraph::GraphEdge> hoveredWire_;
     Optional<Guid> hoveredNode_;
     // 화살표 줄 단추 바탕을 건 노드와 상태다(다시 채운 Element에 다시 건다).

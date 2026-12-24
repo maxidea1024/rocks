@@ -782,6 +782,48 @@ TEST(EngineAudio_SettingsDriveMasterVolumeAndBootValues) {
     CHECK(platform::PlatformMath::Abs(peak.left - 0.125f) < 1.0e-4f);
 }
 
+// 잠시 곱하는 음량은 첫 프레임 전에 0이면 소리가 새지 않고, 게임이 audio.master.volume을 바꿔도
+// 남는다. 1로 돌리면 설정한 음량이 그대로 나온다.
+TEST(EngineAudio_TransientMasterVolumeSurvivesMasterVolume) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(RegisterEngineAudioSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    AudioEngine fixture(DeterministicOptions(true), &context);
+    REQUIRE(fixture.initialized);
+    CHECK(fixture.audio->TransientMasterVolume() == 1.0f);
+    REQUIRE(fixture.audio->SetTransientMasterVolume(0.0f));
+    const float outside[] = {-0.1f, 1.1f, platform::PlatformMath::QuietNaN<float>()};
+    for (const float wrong : outside) {
+        const Result<void> set = fixture.audio->SetTransientMasterVolume(wrong);
+        CHECK(!set && set.Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(fixture.audio->TransientMasterVolume() == 0.0f);
+    const SharedPtr<const SoundPcm> pcm = MakeConstantPcm(fixture.allocator, 0.5f, 480);
+    REQUIRE(fixture.audio->Play2D(MakeSound(fixture.allocator, pcm, true)));
+    Array<float> chunk(fixture.allocator);
+    REQUIRE(chunk.TryResize(PumpFrames * 2 * 4));
+    fixture.audio->Device()->NullOutput()->CaptureTo(Span<float>(chunk.Data(), chunk.Size()));
+    REQUIRE(fixture.Frames(4));
+    CHECK(MaxAbs(Span<const float>(chunk.Data(), chunk.Size())) == 0.0f);
+
+    REQUIRE(
+        context.AddAssignment(config::ConfigLayer::Session, "test", "audio.master.volume", "0.5"));
+    REQUIRE(context.Sync());
+    fixture.audio->Device()->NullOutput()->CaptureTo(Span<float>(chunk.Data(), chunk.Size()));
+    REQUIRE(fixture.Frames(4));
+    CHECK(MaxAbs(Span<const float>(chunk.Data(), chunk.Size())) == 0.0f);
+
+    REQUIRE(fixture.audio->SetTransientMasterVolume(1.0f));
+    REQUIRE(fixture.Frames(4));
+    Array<float> last(fixture.allocator);
+    REQUIRE(last.TryResize(PumpFrames * 2));
+    const StereoPeak peak = CapturePeak(fixture, last);
+    CHECK(platform::PlatformMath::Abs(peak.left - 0.125f) < 1.0e-4f);
+}
+
 TEST(EngineAudio_StalledControlDefersFramesWithoutLosingCommands) {
     ControlGate gate;
     AudioEngineHostOptions options = DeterministicOptions(true);

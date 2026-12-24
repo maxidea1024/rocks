@@ -8,6 +8,8 @@ namespace rocks {
 struct LevelLightingRegistryStats {
     // 올린 자료 수다.
     uint32 registered = 0;
+    // 자료를 올린 누적 수다. 같은 수의 자료가 다른 것으로 바뀌었는지 안다.
+    uint64 registrations = 0;
     // 기다리는 자료 수다(요청 중·manager 묶기 대기·옛 판이 놓이기를 기다림).
     uint32 pending = 0;
     // 그 가운데 다시 구운 자료를 읽으려고 옛 판이 놓이기를 기다리는 수다.

@@ -2,6 +2,7 @@
 #include <Audio/AudioSignalPatchRing.h>
 #include <Audio/OfflineAudioRender.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Fatal.h>
 #include <TestSupport/Test.h>
@@ -9,7 +10,8 @@
 // AU10f7d 신호 버스 patch 시험이다(Docs/Design/AudioSystem 3.57.44절): 링 쓰기·읽기(interleaved
 // 왕복), 전부 아니면 버림(dropped), 모자란 읽기, 무음·버리기, 채널 수 차이(남는 채널 0), 생성 검사,
 // 믹서 Read patch(블록 끝 버스 버퍼 → 링), Write patch(링 → 다음 블록 버스 버퍼), patch 칸·검사
-// 오류와 놓은 뒤 재사용 frame. Offline 렌더(블록 256, stereo, limiter 끔).
+// 오류와 놓은 뒤 재사용 frame, 최종 출력 patch와 신호 버스 meter(3.61.5절). Offline 렌더(블록 256,
+// stereo, limiter 끔).
 using namespace rocks;
 namespace audio_signal_patch_tests_file {
 
@@ -23,6 +25,7 @@ constexpr uint32 RingFrames = 16;
 constexpr uint32 PatchRingFrames = 8 * Block;
 constexpr float First = 0.25f;
 constexpr float Second = -0.5f;
+constexpr float MeterTolerance = 1.0e-6f;
 
 struct Ones {
     Ones() noexcept {
@@ -44,11 +47,11 @@ UniquePtr<AudioSignalPatchRing> MakeRing(Allocator& allocator, uint32 channels,
     return Move(ring.Value());
 }
 
-OfflineAudioRender MakeRig(Allocator& allocator) noexcept {
+OfflineAudioRender MakeRig(Allocator& allocator, bool limiter = false) noexcept {
     AudioMixerConfig config;
     config.blockFrames = Block;
     config.layout = ChannelLayout::Stereo;
-    config.masterLimiterEnabled = false;
+    config.masterLimiterEnabled = limiter;
     config.maxVoices = 8;
     config.maxClips = 8;
     auto created = OfflineAudioRender::TryCreate(config, allocator);
@@ -80,8 +83,7 @@ void Play(OfflineAudioRender& rig, AudioClipId clip, const AudioVoiceRoute& rout
     }
 }
 
-// 1을 bus로만 보내는 재생 voice다(Master level 0).
-void PlayOnesInto(OfflineAudioRender& rig, const Ones& ones, AudioSignalBusHandle bus) noexcept {
+AudioClipId RegisterOnes(OfflineAudioRender& rig, const Ones& ones) noexcept {
     AudioClipDesc desc;
     desc.channels[0] = ones.samples;
     desc.channelCount = 1;
@@ -92,11 +94,18 @@ void PlayOnesInto(OfflineAudioRender& rig, const Ones& ones, AudioSignalBusHandl
         platform::Fatal("Signal patch test clip was rejected");
     }
 
+    return clip.Value();
+}
+
+// 1을 bus로만 보내는 재생 voice다(Master level 0).
+void PlayOnesInto(OfflineAudioRender& rig, const Ones& ones, AudioSignalBusHandle bus,
+                  float level = 1.0f) noexcept {
     AudioVoiceRoute route = AudioMixer::MasterRoute();
     route.sends[0].level = 0.0f;
     route.signalSendCount = 1;
     route.signalSends[0].bus = bus;
-    Play(rig, clip.Value(), route);
+    route.signalSends[0].level = level;
+    Play(rig, RegisterOnes(rig, ones), route);
 }
 
 // bus를 읽어 Master로 내는 신호 버스 원본 voice다.
@@ -310,6 +319,104 @@ TEST(Audio_SignalPatchErrors) {
     (void)Render(rig, 4, allocator);
     CHECK(mixer.CompletedMixFrame() >= released.Value());
     CHECK(mixer.AcquireSignalPatch(desc));
+}
+
+// Output patch: limiter와 자르기 뒤의 최종 출력을 그대로 링에 쓴다(버스는 보지 않는다). 채널 수가
+// 출력과 다르면 InvalidArgument다. 놓으면 더 쓰지 않는다.
+TEST(Audio_SignalPatchOutput) {
+    constexpr uint32 Blocks = 4;
+    // 넷이 겹치면 1을 넘어 limiter가 줄인다(mono의 Direct 패닝은 한쪽 0.5).
+    constexpr uint32 Voices = 4;
+    SystemAllocator allocator;
+    const Ones ones;
+    OfflineAudioRender rig = MakeRig(allocator, true);
+    AudioMixer& mixer = rig.Mixer();
+    const AudioClipId clip = RegisterOnes(rig, ones);
+    for (uint32 voice = 0; voice < Voices; ++voice) {
+        Play(rig, clip, AudioMixer::MasterRoute());
+    }
+
+    UniquePtr<AudioSignalPatchRing> mono = MakeRing(allocator, 1, PatchRingFrames);
+    UniquePtr<AudioSignalPatchRing> ring = MakeRing(allocator, 2, PatchRingFrames);
+    AudioSignalPatchDesc desc;
+    desc.direction = AudioSignalPatchDirection::Output;
+    desc.ring = mono.Get();
+    CHECK(mixer.AcquireSignalPatch(desc).Error() == ErrorCode::InvalidArgument);
+    desc.ring = ring.Get();
+    auto patch = mixer.AcquireSignalPatch(desc);
+    REQUIRE(patch);
+
+    const Array<float> output = Render(rig, Blocks, allocator);
+    REQUIRE(ring->AvailableFrames() == Blocks * Block);
+    Array<float> left(allocator);
+    Array<float> right(allocator);
+    REQUIRE(left.TryResize(Blocks * Block));
+    REQUIRE(right.TryResize(Blocks * Block));
+    float* targets[] = {left.Data(), right.Data()};
+    REQUIRE(ring->Read(targets, 2, Blocks * Block) == Blocks * Block);
+    bool same = true;
+    float peak = 0.0f;
+    for (uint32 frame = 0; frame < Blocks * Block; ++frame) {
+        const usize sample = static_cast<usize>(frame) * 2;
+        same = same && left[frame] == output[sample] && right[frame] == output[sample + 1];
+        peak = math::Max(peak, left[frame]);
+    }
+
+    CHECK(same);
+    CHECK(peak > 0.0f && peak <= 1.0f);
+
+    auto released = mixer.ReleaseSignalPatch(patch.Value());
+    REQUIRE(released);
+    (void)Render(rig, Blocks, allocator);
+    CHECK(mixer.CompletedMixFrame() >= released.Value());
+    (void)ring->Discard(PatchRingFrames);
+    (void)Render(rig, 1, allocator);
+    CHECK(ring->AvailableFrames() == 0);
+}
+
+// 신호 버스 meter: 믹스 버스 meter와 함께 켜고 끄고, 마지막 Reset 뒤의 peak와 RMS를 누적한다.
+TEST(Audio_SignalBusMeter) {
+    SystemAllocator allocator;
+    const Ones ones;
+    OfflineAudioRender rig = MakeRig(allocator);
+    AudioMixer& mixer = rig.Mixer();
+    const AudioSignalBusHandle bus = Bus(mixer);
+    const AudioSignalBusHandle quiet = Bus(mixer, 2);
+    (void)Render(rig, 1, allocator);
+    CHECK(mixer.SignalBusMeter(bus).peak == 0.0f);
+
+    // 무음 한 블록과 1 한 블록을 더하면 RMS는 √½이다.
+    mixer.SetBusMetering(true);
+    (void)Render(rig, 1, allocator);
+    PlayOnesInto(rig, ones, bus);
+    PlayOnesInto(rig, ones, quiet, 0.25f);
+    (void)Render(rig, 1, allocator);
+    AudioBusMeter meter = mixer.SignalBusMeter(bus);
+    CHECK(meter.peak == 1.0f);
+    CHECK(math::Abs(meter.rms - math::Sqrt(0.5f)) < MeterTolerance);
+    // mono는 stereo 버스의 두 칸에 0.5씩 간다(3.50.4절).
+    constexpr float QuietPeak = 0.125f;
+    meter = mixer.SignalBusMeter(quiet);
+    CHECK(meter.peak == QuietPeak);
+    CHECK(math::Abs(meter.rms - QuietPeak * math::Sqrt(0.5f)) < MeterTolerance);
+
+    mixer.ResetBusMeters();
+    (void)Render(rig, 1, allocator);
+    meter = mixer.SignalBusMeter(bus);
+    CHECK(meter.peak == 1.0f && math::Abs(meter.rms - 1.0f) < MeterTolerance);
+
+    // 끄면 마지막 값이 남는다. 이전 generation과 범위 밖은 0이다.
+    mixer.SetBusMetering(false);
+    mixer.ResetBusMeters();
+    (void)Render(rig, 1, allocator);
+    CHECK(mixer.SignalBusMeter(bus).peak == 1.0f);
+    AudioSignalBusHandle stale = bus;
+    ++stale.generation;
+    CHECK(mixer.SignalBusMeter(stale).peak == 0.0f);
+    AudioSignalBusHandle outside = bus;
+    outside.index = MaxSignalBuses;
+    CHECK(mixer.SignalBusMeter(outside).peak == 0.0f);
+    CHECK(mixer.SignalBusMeter(AudioSignalBusHandle{}).peak == 0.0f);
 }
 
 } // namespace audio_signal_patch_tests_file

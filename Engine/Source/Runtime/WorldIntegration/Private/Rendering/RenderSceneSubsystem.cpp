@@ -33,6 +33,17 @@ namespace rocks {
 
 namespace {
 
+// component와 렌더 데이터의 스텐실 쓰기 방식은 같은 순서다(Renderer 51.9.5절 PP6b).
+static_assert(static_cast<uint32>(RendererStencilMask::Default) ==
+                      static_cast<uint32>(render::RenderStencilMask::Default) &&
+                  static_cast<uint32>(RendererStencilMask::Mask255) ==
+                      static_cast<uint32>(render::RenderStencilMask::Mask255) &&
+                  static_cast<uint32>(RendererStencilMask::Mask1) ==
+                      static_cast<uint32>(render::RenderStencilMask::Mask1) &&
+                  static_cast<uint32>(RendererStencilMask::Mask128) ==
+                      static_cast<uint32>(render::RenderStencilMask::Mask128),
+              "RendererStencilMask and RenderStencilMask must have the same order");
+
 inline constexpr LogCategory LogRenderScene{"WorldIntegration.RenderScene"};
 
 template <class T>
@@ -56,14 +67,14 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
 } // namespace
 
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), primitives_(allocator), clothScratch_(allocator),
-      freePrimitives_(allocator), instanceGenerations_(allocator), instancePrimitives_(allocator),
-      freeInstances_(allocator), removes_(allocator), sparseVolumeTextureRequests_(allocator),
-      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
-      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
-      localFogVolumeRemoves_(allocator), heterogeneousVolumeRemoves_(allocator),
-      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
-      visualizerTriangles_(allocator), visualizerSprites_(allocator),
+    : allocator_(allocator), postProcessAssets_(allocator), primitives_(allocator),
+      clothScratch_(allocator), freePrimitives_(allocator), instanceGenerations_(allocator),
+      instancePrimitives_(allocator), freeInstances_(allocator), removes_(allocator),
+      sparseVolumeTextureRequests_(allocator), lights_(allocator), freeLights_(allocator),
+      lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
+      captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
+      heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
+      visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerPickFrames_(allocator), visualizerBuiltComponents_(allocator),
       editorSelections_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
       terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator) {
@@ -152,6 +163,10 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         ClearTerrain();
         ClearLights();
         ReleaseVisualizers();
+        if (world_ != nullptr) {
+            postProcessAssets_.Clear(*world_, *connection_);
+        }
+
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
     }
@@ -454,7 +469,20 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     // RS7b5a).
     ResolveLights();
     PrepareLightTextures();
+    postProcessAssets_.Prepare(*world_, *connection_);
     return Result<void>::Success();
+}
+
+void RenderSceneSubsystem::ApplyPostProcessAssets(
+    Span<const PostProcessLayer> layers, render::PostSettings& post,
+    Span<const render::ViewPostMaterial>* materials) noexcept {
+    if (connection_ != nullptr && world_ != nullptr) {
+        postProcessAssets_.Apply(*world_, *connection_, layers, post, materials);
+    }
+}
+
+void RenderSceneSubsystem::PostProcessCurveReady(const ComponentAssetReady& ready) noexcept {
+    postProcessAssets_.CurveReady(ready);
 }
 
 void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
@@ -688,12 +716,19 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         Vec3d location;
         uint32 flags = 0;
         Color wireframeColor;
+        render::RenderCustomDepthDesc customDepth;
         (void)world_->With<MeshComponent>(
             primitive.component, [&](MeshComponent& component) noexcept {
                 matrix = component.WorldMatrix();
                 location = component.WorldLocation();
                 // 편집 Wireframe 색(Renderer 42.5c절 RN6c — UE 프록시 WireframeColor)이다.
                 wireframeColor = component.WireframeColorForSceneProxy();
+                // custom depth(Renderer 51.9.5절 PP6b)다. setter가 render state를 다시 만들어
+                // 늘 추가로 실린다.
+                customDepth.enabled = component.RendersCustomDepth();
+                customDepth.stencilValue = static_cast<uint8>(component.CustomDepthStencilValue());
+                customDepth.stencilMask =
+                    static_cast<render::RenderStencilMask>(component.CustomDepthStencilWriteMask());
                 // 인스턴스 플래그(Renderer 26.3·26.7절): 동적 그림자 caster는 UE 프록시처럼
                 // castShadow && castDynamicShadow이고 숨었으면 castHiddenShadow일 때만이다(숨은
                 // caster는 Visible 없이 그림자만 그린다). 플래그 setter는 render state를 다시
@@ -761,6 +796,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.actorWorldPosition = location;
             entry.desc.flags = flags;
             entry.desc.wireframeColor = wireframeColor;
+            entry.desc.customDepth = customDepth;
             entry.desc.sectionMaterials = materials.Value();
             primitive.addInFlight = true;
         } else {

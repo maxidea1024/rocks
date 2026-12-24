@@ -117,6 +117,9 @@ public:
     // 활성화 첫 Tick의 Engine.Owner.Velocity다(나머지 Tick은 이전 위치 차 — 8.19.1절).
     // 오류: NaN·무한 InvalidArgument(지난 값을 둔다).
     Result<void> SetOwnerVelocity(const Vec3d& velocity) noexcept;
+    // 이전 위치가 있는가다(첫 Tick — warmup 포함 — 뒤 true, 인스턴스 수명 동안 그대로). false인
+    // 동안은 다음 Tick이 SetOwnerVelocity 값을 쓴다(쓰는 쪽은 그 전에 소유자 속도를 다시 넣는다).
+    bool HasPreviousLocation() const noexcept;
 
     // 지금 LWC tile이다(Engine.Owner.LWCTile xyz — 활성화 뒤 첫 Tick 모으기에서 정하고 tile
     // 다시 정하기가 바꾼다. 시스템이 LWC를 쓰지 않으면 늘 0).
@@ -152,9 +155,26 @@ public:
     float Age() const noexcept;
     int32 TickCount() const noexcept;
 
-    // 인스턴스 시드(8.16.4절)와 시드 offset이다. Engine.System.RandomSeed = 시드 + offset.
+    // 인스턴스 시드(8.16.4절)와 지금 실행의 시드 offset이다. Engine.System.RandomSeed = 시드 +
+    // offset.
     int32 RandomSeed() const noexcept;
     int32 RandomSeedOffset() const noexcept;
+
+    // 시드 offset을 바꾼다(08.22-Pu5hWorldAndComponent.ko.md 8.22.2절 — UE SetRandomSeedOffset이
+    // 시스템 인스턴스 값을 바로 바꾸는 것과 같다). 시스템 시드(Engine.System.RandomSeed)는 다음
+    // 모으기부터, 이미터 시드는 다음 재설정(Activate의 ResetSystem·ResetAll·ReInit, tile 재설정
+    // 포함)부터 새 값이다. 완료 처리기 안에서도 부를 수 있다.
+    //   instance->SetRandomSeedOffset(42);
+    //   (void)instance->Activate(PlumeResetMode::ResetAll);
+    void SetRandomSeedOffset(int32 offset) noexcept;
+
+    // 다음 재설정부터 쓸 warmup override를 둔다(UE SetWarmupSettings — tickCount −1이면 시스템
+    // 값). 지금 실행에는 영향이 없다(warmup은 재설정 때만 돈다). 완료 처리기 안에서도 부를 수
+    // 있다.
+    //   (void)instance->SetWarmupOverride(30, 1.0f / 30.0f);
+    // 오류: tickCount < −1이거나 tickDelta가 유한하지 않으면 InvalidArgument(값 그대로 —
+    // AddInstance 검사와 같다).
+    Result<void> SetWarmupOverride(int32 tickCount, float tickDelta) noexcept;
 
     // 지금 묶음이다(solo면 solo 묶음 — 08.20-Pu5fTimeAndDeterminism.ko.md 8.20.3절. 옮기기가
     // 바꾼다).

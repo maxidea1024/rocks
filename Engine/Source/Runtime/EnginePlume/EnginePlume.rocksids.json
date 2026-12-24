@@ -1,0 +1,208 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::ageUpdateMode",
+      "id": "e73b2f6639ab4ca8a6533a2640fc6ba3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::allowScalability",
+      "id": "633de59af5f1422882a4aa346965de5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::autoActivate",
+      "id": "b08c415b1f3b4cdeaf9ed7e7bc28fe48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::autoDestroy",
+      "id": "eedc9f6a1c5c478abf2163792a3c6cfc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::canRenderWhileSeeking",
+      "id": "06d4a6b070f443198965bdf318aeb049",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::customTimeDilation",
+      "id": "bccf3d62f51f48778e61aa820356cf69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::desiredAge",
+      "id": "0bd84f7763354ada9b9f3346157f75f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::fixedBounds",
+      "id": "32fb61af2ca64648a828a300d5beeac0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::forceLocalPlayerEffect",
+      "id": "cdea534d71c346aba6d7bce02bde98c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::forceSolo",
+      "id": "86ea4e5406c541b19cc5adc950dd7067",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::lockDesiredAgeToSeekDelta",
+      "id": "ded3494328dc414cbb4de6750f8a943c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::maxSimTime",
+      "id": "b6d0eae640e047229f8ddee0a0af717d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::maxTimeBeforeForceUpdateTransform",
+      "id": "a59e4dedca874596b2e91886d67f5977",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::occlusionQueryMode",
+      "id": "99ae6d97e2c24123b9fb04c608f5377e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::parameterOverrides",
+      "id": "e21ff2e11bd84693a423771b6f7de771",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::previewLodDistance",
+      "id": "1d60623ebb5647099fcb505fa03a6810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::randomSeedOffset",
+      "id": "4694550eac0c4fb894c6b7271633314b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::renderingEnabled",
+      "id": "060cccf3151042af8ce74d2fb09b20a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::seekDelta",
+      "id": "422717cb43134892aa1e8311c86b07b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::systemFinished",
+      "id": "4138c3aa46b142aa8ec0fa9e82fd2677",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::system_",
+      "id": "3763e46f5e5b486186ee56045347b002",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::tickBehavior",
+      "id": "4d4a0112772d4565926a16028ffff8c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::warmupOverride",
+      "id": "707dc0a9c54d45cbb413a7bb2b005033",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectWarmupOverride::tickCount",
+      "id": "c2565b8c92d848c8b1064a6b574e5066",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectWarmupOverride::tickDelta",
+      "id": "b79ad1fe0c7848a08ca60ed580cc58bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectComponent",
+      "id": "b8238b966cc844a0a25fd28a668ab6d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectOcclusionQueryMode",
+      "id": "3bad5ea7b089488aa4d74801489008f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectTickBehavior",
+      "id": "7b2be0631ac244cbb632c7f0270035cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectWarmupOverride",
+      "id": "c59c0176617a4783a8e900ce188c42dd",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

@@ -8,6 +8,24 @@
 // CompositeCameraShakePattern.cpp).
 namespace rocks {
 
+namespace {
+
+// 자식을 다 적용한 작업 view를 절대 결과로 낸다. 후처리는 Director가 있으면 자식마다 이미 층으로
+// 더했고, 없으면 작업 view에 쓴 값을 넘긴다.
+void FinishComposite(const CameraShakePatternUpdateParams& params, const CameraView& working,
+                     CameraShakePatternUpdateResult& result) noexcept {
+    result.location = working.location;
+    result.rotation = working.rotation;
+    result.fov = working.fov;
+    result.flags = CameraShakeResultFlags::ApplyAsAbsolute;
+    if (params.director == nullptr) {
+        result.postProcessSettings = working.postProcessSettings;
+        result.postProcessBlendWeight = working.postProcessBlendWeight;
+    }
+}
+
+} // namespace
+
 Result<void> CompositeCameraShakePattern::AddChild(UniquePtr<CameraShakePattern> child) noexcept {
     if (child.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -58,18 +76,17 @@ void CompositeCameraShakePattern::Update(const CameraShakePatternUpdateParams& p
         childParams.dynamicScale = params.dynamicScale;
         childParams.playSpace = params.playSpace;
         childParams.userPlaySpaceRotation = params.userPlaySpaceRotation;
+        childParams.director = params.director;
         CameraShakePatternUpdateResult childResult;
         child->Update(childParams, childResult);
         if (!child->IsFinished()) {
             CameraShake::ApplyResult(params.TotalScale(), params.playSpace,
-                                     params.userPlaySpaceRotation, childResult, working);
+                                     params.userPlaySpaceRotation, childResult, working,
+                                     params.director);
         }
     }
 
-    result.location = working.location;
-    result.rotation = working.rotation;
-    result.fov = working.fov;
-    result.flags = CameraShakeResultFlags::ApplyAsAbsolute;
+    FinishComposite(params, working, result);
 }
 
 void CompositeCameraShakePattern::Scrub(const CameraShakePatternUpdateParams& params,
@@ -81,14 +98,12 @@ void CompositeCameraShakePattern::Scrub(const CameraShakePatternUpdateParams& pa
         child->Scrub(params, childResult);
         if (!child->IsFinished()) {
             CameraShake::ApplyResult(params.TotalScale(), params.playSpace,
-                                     params.userPlaySpaceRotation, childResult, working);
+                                     params.userPlaySpaceRotation, childResult, working,
+                                     params.director);
         }
     }
 
-    result.location = working.location;
-    result.rotation = working.rotation;
-    result.fov = working.fov;
-    result.flags = CameraShakeResultFlags::ApplyAsAbsolute;
+    FinishComposite(params, working, result);
 }
 
 bool CompositeCameraShakePattern::IsFinished() const noexcept {

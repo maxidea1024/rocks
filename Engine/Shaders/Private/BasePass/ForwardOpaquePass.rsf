@@ -13,6 +13,13 @@
 #define RENDER_PATH_FORWARD_PLUS 1
 #define MATERIAL_SUPPLY_SCENE 1
 #define MATERIAL_SUPPLY_DBUFFER 1
+// 물체별 반투명 그림자 받기(52.12절 TLV6c4)다. D3D11(SRV 16장 결정 RN13 — 조명 11·DBuffer 3·SSR 2에 더할 자리가
+// 없다)과 OpenGL ES(UE ES3.1 — 반투명 그림자 없음) 형식은 받지 않는다.
+#if defined(ROCKS_BACKEND_D3D11) || defined(ROCKS_BACKEND_GLES)
+#define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 0
+#else
+#define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 1
+#endif
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"

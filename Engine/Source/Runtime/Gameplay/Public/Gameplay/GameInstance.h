@@ -5,6 +5,7 @@
 #include <Gameplay/LocalPlayer.h>
 #include <InputActions/ActionNameDictionary.h>
 #include <Object/ObjectRefArray.h>
+#include <Platform/AppLifecycle.h>
 #include <World/WorldTypes.h>
 
 namespace rocks {
@@ -58,6 +59,11 @@ public:
     //       if (accepted_) { (void)game.OpenWorld(map_); }
     //   }
     virtual void OnInstanceTick(GameInstance&) noexcept {
+    }
+
+    // 앱 수명 이벤트다(GameInstance::OnAppLifecycleEvent보다 앞, 초기화 순). World가 없을 때도
+    // 온다.
+    virtual void OnAppLifecycleEvent(GameInstance&, platform::AppLifecycleEvent) noexcept {
     }
 };
 
@@ -362,6 +368,19 @@ protected:
     // 종료 때 현재 World를 EndPlay(Quit)로 끝낸 뒤, LocalPlayer·Subsystem 정리 전이다(UE Shutdown의
     // ReceiveShutdown 자리).
     virtual void OnShutdown() noexcept {
+    }
+
+    // 앱 수명 이벤트다(Docs/Design/AudioSystem 3.62.4절, UE ApplicationWillEnterBackgroundDelegate
+    // 등). 모바일은 뒤로 간 앱을 알림 없이 끝낼 수 있으므로 EnteredBackground에서 저장한다. 이
+    // 함수가 돌아온 뒤 게임 루프가 멈추니 저장은 이 안에서 끝낸다. 이 안의 OpenWorld는 다음
+    // 프레임으로 미룬다.
+    //
+    // 사용 예:
+    //   void OnAppLifecycleEvent(platform::AppLifecycleEvent event) noexcept override {
+    //       if (event == platform::AppLifecycleEvent::EnteredBackground) { SaveProgress(); }
+    //   }
+    virtual void OnAppLifecycleEvent(platform::AppLifecycleEvent event) noexcept {
+        static_cast<void>(event);
     }
 
 private:

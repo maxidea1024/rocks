@@ -94,8 +94,10 @@ AudioEngineSubsystem::AudioEngineSubsystem(Allocator& allocator) noexcept
       playbacks_(allocator), freeSlots_(allocator), ignored_(allocator), delivering_(allocator),
       scenes_(allocator), sceneEpochs_(allocator), emitters_(allocator), readyTickets_(allocator),
       freeReadyTickets_(allocator), busModifiers_(allocator), manualSignalBuses_(allocator),
-      reverbZones_(allocator), busMeters_(allocator), capturePath_(allocator),
-      activeReverbs_(allocator), deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
+      reverbZones_(allocator), busMeters_(allocator), signalBusMeters_(allocator),
+      playbackSnapshots_(allocator), listenerSnapshots_(allocator), controlMixSnapshots_(allocator),
+      playbackEnds_(allocator), capturePath_(allocator), activeReverbs_(allocator),
+      deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
       pendingSceneRemovals_(allocator), freeBatches_(allocator), captures_(allocator) {
 }
 
@@ -127,6 +129,14 @@ Result<void> AudioEngineSubsystem::Initialize(Engine& engine) noexcept {
     captureRegistry_ = options_.captureRegistry;
     if (captureRegistry_ == nullptr && engine.Modules() != nullptr) {
         captureRegistry_ = engine.Modules()->Services().Find<audio::AudioCaptureBackendRegistry>();
+    }
+
+    focus_ = options_.focus;
+    if (!focus_ && options_.useBackend && engine.Modules() != nullptr) {
+        if (const auto* registry =
+                engine.Modules()->Services().Find<audio::AudioOutputBackendRegistry>()) {
+            focus_ = registry->Focus();
+        }
     }
 
     traits_ = options_.traits.HasValue() ? options_.traits.Value() : CurrentAudioRunTraits();
@@ -163,6 +173,8 @@ Result<void> AudioEngineSubsystem::Initialize(Engine& engine) noexcept {
     }
 
     drained_ = false;
+    // 앞 실행의 테이블은 새 제어 쪽과 맞지 않는다.
+    modulation_.Reset();
     if (traits_.audioOutput) {
         if (auto opened = OpenDevice(engine); !opened) {
             Drain();
@@ -180,18 +192,30 @@ Result<void> AudioEngineSubsystem::Initialize(Engine& engine) noexcept {
 
     // 진단 명령(3.49.5절)을 이 서브시스템에 묶는다(설정 문맥이 있을 때만).
     if (config::ConfigContext* settings = engine.Settings()) {
-        for (const cvar::ConsoleCommand* command : engine_audio_detail::AudioDiagnosticCommands()) {
-            if (auto bound = settings->BindCommand(*command, *this); !bound) {
-                Log::Warning(LogEngineAudio, "Audio console command could not be bound ({Error})",
-                             ErrorCodeName(bound.Error()));
-            }
-        }
-
         boundSettings_ = settings;
+        BindConsoleCommands();
     }
 
+    assets_ = engine.GetSubsystem<EngineAssetsSubsystem>();
     accepting_ = true;
     return Result<void>::Success();
+}
+
+void AudioEngineSubsystem::BindConsoleCommands() noexcept {
+    if (boundSettings_ == nullptr) {
+        return;
+    }
+
+    for (const cvar::ConsoleCommand* command : engine_audio_detail::AudioDiagnosticCommands()) {
+        if (auto bound = boundSettings_->BindCommand(*command, *this); !bound) {
+            Log::Warning(LogEngineAudio, "Audio console command could not be bound ({Error})",
+                         ErrorCodeName(bound.Error()));
+        }
+    }
+}
+
+void AudioEngineSubsystem::SetSoundPathResolver(SoundPathResolver resolver) noexcept {
+    soundPathResolver_ = Move(resolver);
 }
 
 UniquePtr<audio::AudioOutputBackend> AudioEngineSubsystem::CreateBackend(Engine& engine) noexcept {
@@ -482,7 +506,9 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
             !batch.modulationMixEnded.TryReserve(engine_audio_detail::MaxControlMixes +
                                                  engine_audio_detail::MaxGlobalBusValues) ||
             !batch.busMeters.TryReserve(audio::MaxMixerBuses) ||
+            !batch.signalBusMeters.TryReserve(audio::MaxSignalBuses) ||
             !batch.graphWatches.TryReserve(MaxGraphOutputWatches) ||
+            !batch.graphReplaced.TryReserve(MaxPlaybacks) ||
             !batch.subtitleStarts.TryReserve(MaxPlaybacks) ||
             !batch.occlusionRequests.TryReserve(OcclusionRequestsPerBatch)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -553,9 +579,20 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
             CollectBeatEvents(*batch);
             CollectModulation(*batch);
             CollectGraphWatches(*batch);
+            for (GraphReplaceRecord& replaced : batch->graphReplaced) {
+                if (GamePlayback* playback = FindLive(replaced.handle)) {
+                    playback->graphReplacing = false;
+                    playback->graphReplaceFailed = replaced.failed;
+                    if (replaced.failed) {
+                        // 실패했다. 파라미터의 입력 번호도 도는 프로그램에서 찾는다.
+                        playback->graph = Move(replaced.kept);
+                    }
+                }
+            }
 
             lastControlStats_ = batch->stats;
             CollectDiagnostics(*batch);
+            CollectInspection(*batch);
 
             batch->Recycle();
             (void)freeBatches_.TryPushBack(batch);
@@ -619,8 +656,10 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
         (void)current_->commands.TryPushBack(Move(command));
     }
 
+    UpdateAudioFocus(engine);
     current_->masterGain = MasterGainTarget(engine);
-    current_->busMetering = busMetering_;
+    current_->busMetering = IsBusMetering();
+    PrepareInspection(*current_);
     // 실효 voice 상한(3.50.9절): 설정 문맥이 없으면 audio.voices.max 그대로다.
     current_->voiceLimit =
         engine.Settings() != nullptr
@@ -716,6 +755,7 @@ void AudioEngineSubsystem::Deinitialize(Engine& engine) noexcept {
         boundSettings_ = nullptr;
     }
 
+    assets_ = nullptr;
     preparedAssets_.Clear();
     // 게임이 쥔 stream이 backend 모듈보다 오래 살아도 backend를 부르지 않게 먼저 닫는다.
     ShutdownCaptures();
@@ -1214,6 +1254,7 @@ Result<void> AudioEngineSubsystem::SendGraphParameter(
     command.graphValue = value;
     command.graphHolder = Move(holder);
     command.graphTrigger = type == soundgraph::SoundPinType::Trigger;
+    command.graphProgram = playback->graph.Get();
     if (!current_->commands.TryPushBack(Move(command))) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -1479,7 +1520,8 @@ Result<void> AudioEngineSubsystem::SetWaveTableBankArrayParameter(
 }
 
 Result<void> AudioEngineSubsystem::ReplaceGraph(PlaybackHandle handle, const SoundSourceRef& sound,
-                                                float fadeSeconds) noexcept {
+                                                float fadeSeconds,
+                                                soundgraph::SoundGraphReplaceMode mode) noexcept {
     if (!handle.IsValid() || !sound.IsValid() ||
         !engine_audio_detail::IsFiniteInRange(fadeSeconds, 0.0f, MaxGraphReplaceFadeSeconds)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -1503,8 +1545,19 @@ Result<void> AudioEngineSubsystem::ReplaceGraph(PlaybackHandle handle, const Sou
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 상태를 이으려면 두 프로그램에 노드 키가 있어야 한다(편집용 컴파일 — 3.60b절).
+    if (mode == soundgraph::SoundGraphReplaceMode::KeepState &&
+        (!playback->graph->CanKeepState() || !graph->Program()->CanKeepState())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (playback->graphReplacing) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     ControlCommand command;
     command.type = ControlCommandType::ReplaceGraph;
+    command.replaceMode = mode;
     command.handle = handle;
     command.sound = sound;
     command.seconds = fadeSeconds;
@@ -1514,7 +1567,44 @@ Result<void> AudioEngineSubsystem::ReplaceGraph(PlaybackHandle handle, const Sou
 
     playback->graph = graph->Program();
     playback->graphWarned = false;
+    playback->graphReplacing = true;
+    playback->graphReplaceFailed = false;
     return Result<void>::Success();
+}
+
+bool AudioEngineSubsystem::IsReplacingGraph(PlaybackHandle handle) const noexcept {
+    const GamePlayback* playback = FindLive(handle);
+    return playback != nullptr && playback->status != PlaybackStatus::Finished &&
+           playback->graphReplacing;
+}
+
+bool AudioEngineSubsystem::HasGraphReplaceFailed(PlaybackHandle handle) const noexcept {
+    const GamePlayback* playback = FindLive(handle);
+    return playback != nullptr && playback->graphReplaceFailed;
+}
+
+Result<void>
+AudioEngineSubsystem::SetGraphProbes(PlaybackHandle handle,
+                                     SharedPtr<soundgraph::SoundGraphProbeSet> probes) noexcept {
+    if (!handle.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    GamePlayback* playback = FindLive(handle);
+    if (playback == nullptr || playback->status == PlaybackStatus::Ignored ||
+        playback->status == PlaybackStatus::Finished || drained_) {
+        return Result<void>::Success();
+    }
+
+    if (!playback->graph || (probes && probes->Program() != playback->graph.Get())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::SetGraphProbes;
+    command.handle = handle;
+    command.graphProbes = Move(probes);
+    return current_->commands.TryPushBack(Move(command));
 }
 
 namespace {
@@ -2476,11 +2566,15 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
     playback.onEvent = Move(options.onEvent);
     playback.asset = sound.Get()->asset;
     playback.revision = sound.Get()->revision;
+    playback.order = nextPlaybackOrder_++;
+    playback.component = options.component;
     soundgraph::SoundGraphGeneratorFactory* graphFactory =
         sound.Get()->generator ? sound.Get()->generator.Get()->AsSoundGraph() : nullptr;
     playback.graph = graphFactory != nullptr ? graphFactory->Program()
                                              : SharedPtr<const soundgraph::SoundGraphProgram>{};
     playback.graphWarned = false;
+    playback.graphReplacing = false;
+    playback.graphReplaceFailed = false;
     playback.hasEvent = false;
     // Ignored 재생은 명령이 없으니 요청 값도 없다(3.58.1절).
     playback.paused = options.startPaused && playback.status != PlaybackStatus::Ignored;
@@ -2555,6 +2649,7 @@ void AudioEngineSubsystem::Deliver(const PlaybackEvent& event) noexcept {
         return;
     }
 
+    RecordPlaybackEnd(*playback, event);
     NotifySubtitlesEnded(event.handle);
     playback->status = PlaybackStatus::Finished;
     // 콜백이 같은 슬롯을 건드려도 되도록 먼저 꺼낸다. 슬롯은 콜백이 돌아온 뒤 놓는다.
@@ -2594,10 +2689,25 @@ float AudioEngineSubsystem::MasterGainTarget(Engine& engine) const noexcept {
         unfocused = UnfocusedVolumeVar.Get();
     }
 
-    return volume * (foreground_ ? 1.0f : unfocused);
+    return volume * transientMasterVolume_ * (foreground_ ? 1.0f : unfocused) *
+           (focusHeld_ ? 1.0f : 0.0f);
+}
+
+Result<void> AudioEngineSubsystem::SetTransientMasterVolume(float volume) noexcept {
+    if (!math::IsFinite(volume) || volume < 0.0f || volume > 1.0f) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    transientMasterVolume_ = volume;
+    return Result<void>::Success();
 }
 
 void AudioEngineSubsystem::SubmitCurrent() noexcept {
+    // 멈춘 동안 AudioRT는 명령을 꺼내지 않는다. 이 묶음에 계속 쌓았다가 돌아온 뒤 보낸다.
+    if (suspended_) {
+        return;
+    }
+
     if (freeBatches_.IsEmpty()) {
         ++stats_.deferredFrames;
         return;
@@ -2645,6 +2755,7 @@ void AudioEngineSubsystem::Drain() noexcept {
         return;
     }
 
+    ReleaseAudioFocus();
     drained_ = true;
     accepting_ = false;
     if (control_ != nullptr && control_->laneStarted) {
@@ -2670,9 +2781,10 @@ void AudioEngineSubsystem::Drain() noexcept {
             const audio::AudioOutputDeviceInfo& info = device_->Info();
             const bool manualNull =
                 info.usingNull && options_.nullMode == audio::NullAudioOutputMode::Manual;
-            // 장치 교체 중에는 소비자가 없어 꼬리가 닿지 않으므로 기다리지 않는다(3.50.8절).
+            // 장치 교체 중이거나 멈췄으면 소비자가 없어 꼬리가 닿지 않으므로 기다리지
+            // 않는다(3.50.8절, 3.62.5절).
             if (options_.renderMode == audio::AudioRenderMode::Thread && !manualNull &&
-                !device_->IsSwapping()) {
+                !device_->IsSwapping() && !device_->IsSuspended()) {
                 // 꼬리 대기(3.35.9절 4단계): voice가 모두 놓이고, 출력 링이 렌더한 frame을 다 낼
                 // 때까지. 상한을 넘어도 아래 Close가 수명 장벽이다.
                 const uint64 deadline = platform::MonotonicNanoseconds() +

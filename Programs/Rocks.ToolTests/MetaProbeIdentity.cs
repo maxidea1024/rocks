@@ -129,6 +129,11 @@ internal static class MetaProbeIdentity
             "probe::Cheats::Level", "probe::Cheats::SetLevel", "probe::Cheats::Pick", "probe::Cheats::Tune", "probe::Cheats::Long",
             "probe::Cheats::Place", "probe::Cheats::Give_Item"];
 
+    // 복제 지정자 시험(MetaTests.NetSpecifiers — GameNetworking 6.16절)의 필드다. f0…는 필드 수 상한(256)을 넘기는 원본이 쓴다.
+    private static readonly string[] NetFields =
+        ["probe::Leaf::low", "probe::Leaf::plain", "probe::Value::zeta", "probe::Value::local", "probe::Value::jump", "probe::Value::aim",
+            "probe::Value::open", "probe::Value::gold", .. Enumerable.Range(0, 257).Select(index => $"probe::Value::f{index}")];
+
     public static void Create(string path)
     {
         StableIdManifest.Update(path, true, manifest =>
@@ -206,7 +211,7 @@ internal static class MetaProbeIdentity
                 "probe::Holder::range", "probe::Holder::plain", "probe::Value::range", "probe::Value::child",
                 "probe::Holder::cell", "probe::Holder::array", "probe::Holder::fixed", "probe::Holder::mapKey", "probe::Holder::mapValue",
                 "probe::Holder::set", "probe::Holder::maybe", "probe::Cell::cell" }
-                .Concat(Enumerable.Range(2, 16).Select(level => $"probe::Chain{level}::inner")).Concat(SparksBindingFields).Concat(FunctionFields).Concat(EventFields).Concat(SubobjectFields).Concat(SetterFields).Concat(CheatFields).Concat(BindUsageFields).Append("probe::Holder2::target"))
+                .Concat(Enumerable.Range(2, 16).Select(level => $"probe::Chain{level}::inner")).Concat(SparksBindingFields).Concat(FunctionFields).Concat(EventFields).Concat(SubobjectFields).Concat(SetterFields).Concat(CheatFields).Concat(BindUsageFields).Concat(NetFields).Append("probe::Holder2::target"))
             {
                 manifest.Register("field", name);
             }

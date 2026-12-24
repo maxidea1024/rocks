@@ -8,8 +8,9 @@
 // 깊이, 정수 Load = UE point clamp 표본), sceneColorCopy(부호화 RGBA8 복사본 — bilinear clamp 짝
 // 샘플러, 굴절 누적 pass는 1×1 검정이라 SceneColor가 0 — UE distortion pass에 SceneColorCopy가 없는
 // 것과 같은 결과), sceneGBufferA–D(Deferred view의 GBuffer, 그 밖은 1×1 검정 — 정수 Load),
-// sceneAmbientOcclusion(화면 AO, 없으면 흰 1×1 — 정수 Load). 식과 UE 근거는 28.7절·28.7.1절이고 CPU
-// 기준은 C++ Renderer/SceneSupply.h다.
+// sceneAmbientOcclusion(화면 AO, 없으면 흰 1×1 — 정수 Load), sceneCustomDepth·sceneCustomStencil(custom
+// depth, 없으면 0인 1×1 — 정수 Load, 51.9.5절). 식과 UE 근거는 28.7절·28.7.1절이고 CPU 기준은 C++
+// Renderer/SceneSupply.h다.
 //
 // UE 함수 경계를 그대로 둔다: ViewportUvToBufferUv(UE ViewportUVToBufferUV — clamp 없음)와
 // ClampToBufferBilinear(UE ClampSceneTextureUV 비-PP 갈래)는 helper이고 문맥 함수는 계약대로 조합한다.
@@ -98,6 +99,23 @@ float MaterialPassSceneAmbientOcclusionAtUv(float2 bufferUv) {
     uint height = 0u;
     sceneAmbientOcclusion.GetDimensions(width, height);
     return sceneAmbientOcclusion.Load(MaterialPassScenePointTexel(bufferUv, width, height)).r;
+}
+
+// UE CalcSceneCustomDepth다(point clamp — custom depth가 없는 view는 먼 깊이).
+float MaterialPassSceneCustomDepthAtUv(float2 bufferUv) {
+    uint width = 0u;
+    uint height = 0u;
+    sceneCustomDepth.GetDimensions(width, height);
+    return MaterialPassConvertFromDeviceZ(
+        sceneCustomDepth.Load(MaterialPassScenePointTexel(bufferUv, width, height)));
+}
+
+// UE CalcSceneCustomStencil이다(정수 0–255를 실수로 — 스텐실 view의 값은 G 채널).
+float MaterialPassSceneCustomStencilAtUv(float2 bufferUv) {
+    uint width = 0u;
+    uint height = 0u;
+    sceneCustomStencil.GetDimensions(width, height);
+    return float(sceneCustomStencil.Load(MaterialPassScenePointTexel(bufferUv, width, height)).g);
 }
 
 // GBuffer 넷의 point 표본이다(UE GetGBufferData — PointClampSampler). D는 1×1일 수 있어 크기를 따로
@@ -222,17 +240,21 @@ float2 MaterialPassSceneTextureDefaultUvOf(MaterialInputs c) {
 }
 
 // UE SceneTextureLookup이다. SceneDepth는 깊이를 네 채널에 복제한다(UE float → float4 암묵 변환),
-// CustomDepth는 custom depth가 없어 먼 깊이(UE DepthDummy device Z 0)를 복제한다, AmbientOcclusion은
+// CustomDepth·CustomStencil은 custom depth pass의 값을 복제한다(없으면 먼 깊이와 0), AmbientOcclusion은
 // 화면 AO를 복제한다, SeparateTranslucency는 1이다(UE "todo" 값), GBuffer id는 묶인 GBuffer의 해독
-// 값이다(Forward+ view는 1×1 검정이라 UE 대체 값 — 28.7.1절), CustomStencil·나머지는 0이다. 모든 표본은
-// UE처럼 filtered와 무관한 point다.
+// 값이다(Forward+ view는 1×1 검정이라 UE 대체 값 — 28.7.1절), 나머지는 0이다. 모든 표본은 UE처럼
+// filtered와 무관한 point다.
 float4 MaterialPassSceneTextureLookupAt(float2 bufferUv, uint sceneTextureId, bool filtered) {
     if (sceneTextureId == SceneTextureIdSceneDepth) {
         return MaterialPassSceneDepthAtUv(bufferUv).xxxx;
     }
 
     if (sceneTextureId == SceneTextureIdCustomDepth) {
-        return MaterialPassConvertFromDeviceZ(SceneCustomDepthDummyDeviceZ).xxxx;
+        return MaterialPassSceneCustomDepthAtUv(bufferUv).xxxx;
+    }
+
+    if (sceneTextureId == SceneTextureIdCustomStencil) {
+        return MaterialPassSceneCustomStencilAtUv(bufferUv).xxxx;
     }
 
     if (sceneTextureId == SceneTextureIdAmbientOcclusion) {

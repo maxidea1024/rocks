@@ -357,6 +357,15 @@ void ExecuteAdditiveSynth(void* state, const SoundNodeContext& context) noexcept
     }
 }
 
+void CarrySuperOscillator(SoundNodeCarry& carry) noexcept {
+    audio::DynamicsProcessor* limiter = carry.To<SuperOscillatorState>().limiter;
+    carry.CopyState();
+    carry.To<SuperOscillatorState>().limiter = limiter;
+    if (limiter != nullptr && carry.From<SuperOscillatorState>().limiter != nullptr) {
+        limiter->CopyStateFrom(*carry.From<SuperOscillatorState>().limiter);
+    }
+}
+
 } // namespace
 
 const SoundNodeType SuperOscillatorNode{"Sound.SuperOscillator",
@@ -365,6 +374,7 @@ const SoundNodeType SuperOscillatorNode{"Sound.SuperOscillator",
                                         &SuperOscillatorStateBytes,
                                         &InitSuperOscillator,
                                         &ExecuteSuperOscillator,
+                                        &CarrySuperOscillator,
                                         nullptr,
                                         nullptr,
                                         &SuperOscillatorResourceBytes,
@@ -373,6 +383,7 @@ const SoundNodeType SuperOscillatorNode{"Sound.SuperOscillator",
 
 const SoundNodeType AdditiveSynthNode{"Sound.AdditiveSynth",  1,
                                       &DescribeAdditiveSynth, &AdditiveStateBytes,
-                                      &InitAdditive,          &ExecuteAdditiveSynth};
+                                      &InitAdditive,          &ExecuteAdditiveSynth,
+                                      &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

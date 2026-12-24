@@ -95,7 +95,8 @@ void InitSend(void*, const SoundNodeSettings&, const SoundNodeEnvironment&) noex
 // 블록 끝 값을 쓰고 sequence를 올린다(Trigger는 이 블록 trigger 수를 더한다).
 void ExecuteSend(void*, const SoundNodeContext& context) noexcept {
     SoundGraphTransmitChannel* channel = context.environment->Channel(context.settings->ints[1]);
-    if (channel == nullptr) {
+    // 교체 페이드 동안에는 새 인스턴스만 보낸다(3.60b절 — 옛 값이 새 값을 덮지 않는다).
+    if (channel == nullptr || context.fade.IsRetiring()) {
         return;
     }
 
@@ -165,10 +166,11 @@ void ExecuteReceive(void* state, const SoundNodeContext& context) noexcept {
 
 } // namespace
 
-const SoundNodeType SendNode{"Sound.Send",    1,         &DescribeSend,
-                             &SendStateBytes, &InitSend, &ExecuteSend};
+const SoundNodeType SendNode{
+    "Sound.Send", 1, &DescribeSend, &SendStateBytes, &InitSend, &ExecuteSend, &CopySoundNodeState};
 
 const SoundNodeType ReceiveNode{
-    "Sound.Receive", 1, &DescribeReceive, &ReceiveStateBytes, &InitReceive, &ExecuteReceive};
+    "Sound.Receive",    1, &DescribeReceive, &ReceiveStateBytes, &InitReceive, &ExecuteReceive,
+    &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

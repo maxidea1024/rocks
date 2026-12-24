@@ -1,0 +1,457 @@
+#include <EnginePlume/PlumeSystemRuntimeData.h>
+
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/StructRefArray.h>
+#include <Plume/PlumeCompiledFormat.h>
+#include <Plume/PlumeEmitter.generated.h>
+#include <Plume/PlumeEmitter.h>
+#include <Plume/PlumeEmitterSlot.h>
+#include <Plume/PlumeEmitterVersion.generated.h>
+#include <Plume/PlumeEmitterVersion.h>
+#include <Plume/PlumeParameterArchive.h>
+#include <Plume/PlumeParameterStore.h>
+#include <Plume/PlumeSystem.generated.h>
+#include <Plume/PlumeSystem.h>
+#include <Plume/PlumeTypeClass.h>
+#include <Plume/PlumeTypeLayout.h>
+#include <Plume/PlumeTypeRegistry.h>
+
+#include "EnginePlumeLog.h"
+
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlumeSystemRuntimeData)
+
+namespace rocks {
+
+PlumeSystemRuntimeData::PlumeSystemRuntimeData(Allocator& allocator) noexcept
+    : name(allocator), emitters(allocator), userParameters(allocator), userNames(allocator),
+      userBytes(allocator) {
+}
+
+PlumeSystemRuntimeData::~PlumeSystemRuntimeData() = default;
+
+namespace {
+
+using MakeResult = Result<SharedPtr<PlumeSystemRuntimeData>>;
+
+// 자산 경계(Optional<Box<double>>)를 설정 경계로 바꾼다(값이 없으면 무효 경계). 값이 있으면
+// IsWellFormed여야 한다 — 아니면 InvalidArgument(로그는 부르는 쪽이 낸다).
+Result<PlumeBounds> RuntimeBounds(const Optional<Box<double>>& stored) noexcept {
+    if (!stored.HasValue()) {
+        return Result<PlumeBounds>::Success(PlumeBounds{});
+    }
+
+    const PlumeBounds bounds = PlumeBounds::FromMinMax(stored.Value().min, stored.Value().max);
+    if (!bounds.IsWellFormed()) {
+        return Result<PlumeBounds>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<PlumeBounds>::Success(bounds);
+}
+
+// 시스템 실행 필드(고정 tick·warmup)를 검사한다(8.20.2·8.20.3절 — 묶음이 같은 조건으로 거부하는
+// 값을 자산 오류로 먼저 알린다).
+Result<void> CheckSystemTiming(const PlumeSystem& system, StringView systemName) noexcept {
+    if (system.fixedTick.HasValue() && !math::IsFinite(system.fixedTick.Value())) {
+        Log::Error(LogEnginePlume, "Plume system {System} fixed tick is not finite", systemName);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (system.warmup.tickCount < 0 || !math::IsFinite(system.warmup.tickDelta)) {
+        Log::Error(
+            LogEnginePlume,
+            "Plume system {System} warmup has tick count {Count} and tick delta {Delta}; the "
+            "count must not be negative and the delta must be finite",
+            systemName, system.warmup.tickCount, system.warmup.tickDelta);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+// 이미터 판 하나를 이미터 설정으로 옮긴다(8.22.4절 — 같은 이름 칸, estimate는 World 기록).
+Result<PlumeEmitterSimSettings> RuntimeEmitter(const PlumeEmitterVersion& version,
+                                               StringView systemName, usize slot) noexcept {
+    PlumeEmitterSimSettings emitter;
+    emitter.simTarget = version.simTarget;
+    emitter.localSpace = version.localSpace;
+    emitter.determinism = version.determinism;
+    emitter.randomSeed = version.randomSeed;
+    emitter.interpolatedSpawn = version.interpolatedSpawn;
+    emitter.allocation = version.allocation;
+    emitter.preAllocationCount = version.preAllocationCount;
+    emitter.boundsMode = version.boundsMode;
+    auto bounds = RuntimeBounds(version.fixedBounds);
+    if (!bounds) {
+        Log::Error(
+            LogEnginePlume,
+            "Plume system {System} emitter slot {Slot} fixed bounds are not finite or min > max",
+            systemName, slot);
+        return Result<PlumeEmitterSimSettings>::Failure(bounds.Error());
+    }
+
+    emitter.fixedBounds = bounds.Value();
+    return Result<PlumeEmitterSimSettings>::Success(emitter);
+}
+
+// User 매개변수를 검사하고 값 타입 매개변수의 이름·타입·값 byte 사본을 out에 둔다(8.22.11절).
+// 검사는 빈 저장소에 LoadPlumeParameters를 해 보아 한다(실행 저장소와 같은 오류 코드).
+// objectValues는 값이 있는 Object·DataPort 매개변수 수다(PU7 — 경고).
+Result<void> RuntimeUsers(const PlumeSystem& system, NamePool& names, StringView systemName,
+                          PlumeSystemRuntimeData& out, usize& objectValues) noexcept {
+    objectValues = 0;
+    const Span<const ObjectHandle> objects = system.userParameterObjects.View();
+    {
+        PlumeParameterStore check;
+        if (auto loaded = LoadPlumeParameters(system.userParameters.View(), objects, names, check);
+            !loaded) {
+            Log::Error(LogEnginePlume,
+                       "Plume system {System} user parameters are not usable ({Error})", systemName,
+                       ErrorCodeName(loaded.Error()));
+            return loaded;
+        }
+    }
+
+    const usize count = system.userParameters.Size();
+    Array<usize> offsets(out.userBytes.GetAllocator());
+    if (auto reserved = out.userNames.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = out.userParameters.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = offsets.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    usize nextObject = 0;
+    for (const PlumeStoredParameter& stored : system.userParameters) {
+        // LoadPlumeParameters가 이름·타입을 이미 읽었으므로 실패는 없다.
+        auto name = names.Acquire(stored.name);
+        auto typeName = names.Acquire(stored.type);
+        if (!name || !typeName) {
+            return Result<void>::Failure(!name ? name.Error() : typeName.Error());
+        }
+
+        const PlumeTypeId type = PlumeTypeRegistry::Find(typeName.Value().View()).Value();
+        const PlumeTypeClass typeClass = PlumeTypeRegistry::Layout(type)->typeClass;
+        if (typeClass == PlumeTypeClass::Object || typeClass == PlumeTypeClass::DataPort) {
+            objectValues += objects[nextObject++].IsNull() ? 0 : 1;
+            continue;
+        }
+
+        auto added = out.userNames.TryEmplaceBack(out.userBytes.GetAllocator());
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (auto assigned = added.Value()->TryAssign(name.Value().View()); !assigned) {
+            return assigned;
+        }
+
+        (void)offsets.TryPushBack(out.userBytes.Size());
+        if (auto appended = out.userBytes.TryAppend(stored.value.View()); !appended) {
+            return appended;
+        }
+
+        PlumeSimUserParameter parameter;
+        parameter.type = type;
+        (void)out.userParameters.TryPushBack(parameter);
+    }
+
+    // 원본 배열이 다 찬 뒤에 가리킨다(늘어나며 옮겨지지 않게).
+    for (usize index = 0; index < out.userParameters.Size(); ++index) {
+        const usize begin = offsets[index];
+        const usize end = index + 1 < offsets.Size() ? offsets[index + 1] : out.userBytes.Size();
+        out.userParameters[index].name = out.userNames[index].View();
+        out.userParameters[index].value =
+            Span<const uint8>(out.userBytes.Data() + begin, end - begin);
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+MakeResult MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled,
+                                      const PlumeSystemRuntimeInput& input,
+                                      Allocator& allocator) noexcept {
+    PlumeCompiledSystemData consumed = Move(compiled);
+    if (input.system == nullptr || input.names == nullptr) {
+        Log::Error(LogEnginePlume,
+                   "Plume system {System} runtime data needs the system and a name pool",
+                   input.name);
+        return MakeResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const PlumeSystem& system = *input.system;
+    const usize slots = input.emitterVersions.Size();
+    if (consumed.emitters.Size() != slots) {
+        Log::Error(
+            LogEnginePlume,
+            "Plume system {System} has {Slots} emitter slots and {Compiled} compiled emitters",
+            input.name, slots, consumed.emitters.Size());
+        return MakeResult::Failure(ErrorCode::CorruptData);
+    }
+
+    auto made = SharedPtr<PlumeSystemRuntimeData>::TryMake(allocator, allocator);
+    if (!made) {
+        return MakeResult::Failure(made.Error());
+    }
+
+    PlumeSystemRuntimeData& data = *made.Value();
+    if (auto assigned = data.name.TryAssign(input.name); !assigned) {
+        return MakeResult::Failure(assigned.Error());
+    }
+
+    auto systemBounds = RuntimeBounds(system.fixedBounds);
+    if (!systemBounds) {
+        Log::Error(LogEnginePlume, "Plume system {System} fixed bounds are not finite or min > max",
+                   input.name);
+        return MakeResult::Failure(systemBounds.Error());
+    }
+
+    if (auto timing = CheckSystemTiming(system, input.name); !timing) {
+        return MakeResult::Failure(timing.Error());
+    }
+
+    if (auto reserved = data.emitters.TryReserve(slots); !reserved) {
+        return MakeResult::Failure(reserved.Error());
+    }
+
+    usize dynamicWithoutCalculators = 0;
+    for (usize slot = 0; slot < slots; ++slot) {
+        const PlumeEmitterVersion* version = input.emitterVersions[slot];
+        if (version == nullptr) {
+            Log::Error(
+                LogEnginePlume,
+                "Plume system {System} emitter slot {Slot} version was not found in its emitter",
+                input.name, slot);
+            return MakeResult::Failure(ErrorCode::CorruptData);
+        }
+
+        auto emitter = RuntimeEmitter(*version, input.name, slot);
+        if (!emitter) {
+            return MakeResult::Failure(emitter.Error());
+        }
+
+        // 렌더러 경계 계산은 PU6이다 — 그 전 Dynamic 경계는 무효(컬링하지 않음).
+        dynamicWithoutCalculators += emitter.Value().boundsMode == PlumeBoundsMode::Dynamic ? 1 : 0;
+        (void)data.emitters.TryPushBack(emitter.Value());
+    }
+
+    usize objectValues = 0;
+    if (auto users = RuntimeUsers(system, *input.names, input.name, data, objectValues); !users) {
+        return MakeResult::Failure(users.Error());
+    }
+
+    data.compiled = Move(consumed);
+    data.requireCurrentFrameData = system.requireCurrentFrameData;
+    PlumeSystemSimSettings& settings = data.settings;
+    settings.compiled = &data.compiled;
+    settings.determinism = system.determinism;
+    settings.randomSeed = system.randomSeed;
+    settings.userParameters = data.userParameters.View();
+    settings.emitters = data.emitters.View();
+    settings.name = data.name.View();
+    settings.supportLargeWorld = system.supportLargeWorld && input.projectSupportLargeWorld;
+    settings.lwcTileUpdateMode = system.lwcTileUpdateMode.HasValue()
+                                     ? system.lwcTileUpdateMode.Value()
+                                     : input.projectLwcTileUpdateMode;
+    settings.initialOwnerVelocityFromActor = system.initialOwnerVelocityFromActor;
+    settings.fixedBounds = systemBounds.Value();
+    settings.fixedTick = system.fixedTick;
+    settings.warmupTickCount = system.warmup.tickCount;
+    settings.warmupTickDelta = system.warmup.tickDelta;
+    if (objectValues != 0) {
+        Log::Warning(LogEnginePlume,
+                     "Plume system {System} has {Count} object user parameter values; object "
+                     "parameters are not used yet",
+                     input.name, objectValues);
+    }
+
+    if (dynamicWithoutCalculators != 0) {
+        Log::Warning(
+            LogEnginePlume,
+            "Plume system {System} has {Count} dynamic bounds emitters without renderer bounds "
+            "calculators; their bounds stay invalid",
+            input.name, dynamicWithoutCalculators);
+    }
+
+    return MakeResult::Success(Move(made.Value()));
+}
+
+namespace {
+
+using ReadResult = Result<SharedPtr<const PlumeSystemRuntimeData>>;
+
+// 읽기 실패 하나를 Error 로그로 남기고 그 코드를 돌려준다.
+ErrorCode ReadFailure(AssetId asset, const char* step, ErrorCode error) noexcept {
+    Log::Error(LogEnginePlume, "Plume system {Asset} runtime data was not read: {Step} ({Error})",
+               asset, step, ErrorCodeName(error));
+    return error;
+}
+
+// 객체 하나를 Borrow로 열어 값 포인터를 얻는다(Borrow는 kept에 남긴다).
+template <class T>
+Result<const T*> ReadBorrow(ObjectRegistry& registry, ObjectHandle handle,
+                            Borrow<T>& kept) noexcept {
+    auto borrowed = registry.Resolve<T>(registry.OwnerAccess(), handle);
+    if (!borrowed) {
+        return Result<const T*>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<const T*>::Failure(value.Error());
+    }
+
+    kept = Move(borrowed.Value());
+    return Result<const T*>::Success(value.Value());
+}
+
+// slot이 쓰는 이미터 판을 찾는다(빈 Guid면 노출 버전 — PlumeSlotEmitterVersionId). 찾으면 판의
+// Borrow를 versions에, 포인터를 pointers에 붙이고, 이미터에 그 판이 없으면 nullptr을 붙인다(변환이
+// CorruptData로 알린다). 객체 열기 오류는 그 코드로 돌려준다.
+Result<void> FindEmitterVersion(ObjectRegistry& registry, AssetId asset,
+                                const PlumeEmitterSlot& slot,
+                                Array<Borrow<PlumeEmitterVersion>>& versions,
+                                Array<const PlumeEmitterVersion*>& pointers) noexcept {
+    Borrow<PlumeEmitter> emitterBorrow;
+    auto emitter = ReadBorrow(registry, slot.emitter.Handle(), emitterBorrow);
+    if (!emitter) {
+        return Result<void>::Failure(ReadFailure(asset, "slot emitter", emitter.Error()));
+    }
+
+    const Guid wanted = PlumeSlotEmitterVersionId(slot, *emitter.Value());
+    const PlumeEmitterVersion* found = nullptr;
+    Borrow<PlumeEmitterVersion> kept;
+    for (ObjectHandle handle : emitter.Value()->versions.View()) {
+        Borrow<PlumeEmitterVersion> versionBorrow;
+        auto version = ReadBorrow(registry, handle, versionBorrow);
+        if (!version) {
+            return Result<void>::Failure(ReadFailure(asset, "emitter version", version.Error()));
+        }
+
+        if (version.Value()->version.id == wanted) {
+            found = version.Value();
+            kept = Move(versionBorrow);
+            break;
+        }
+    }
+
+    if (auto pushed = pointers.TryPushBack(found); !pushed) {
+        return pushed;
+    }
+
+    return versions.TryPushBack(Move(kept));
+}
+
+} // namespace
+
+ReadResult ReadPlumeSystemRuntimeData(const ComponentAssetReady& ready) noexcept {
+    if (ready.error != ErrorCode::None) {
+        return ReadResult::Failure(ReadFailure(ready.asset, "load failed", ready.error));
+    }
+
+    if (ready.manager == nullptr || ready.lease == nullptr || ready.loader == nullptr) {
+        return ReadResult::Failure(
+            ReadFailure(ready.asset, "the ready notice has no lease", ErrorCode::InvalidArgument));
+    }
+
+    if (SharedPtr<const PlumeSystemRuntimeData> found =
+            ready.loader->FindShared<PlumeSystemRuntimeData>(ready)) {
+        return ReadResult::Success(Move(found));
+    }
+
+    ErrorCode error = ErrorCode::None;
+    MakeResult made = MakeResult::Failure(ErrorCode::InvalidArgument);
+    auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = ready.manager->Registry();
+        Borrow<PlumeSystem> systemBorrow;
+        auto system = ReadBorrow(registry, object, systemBorrow);
+        if (!system) {
+            error = ReadFailure(ready.asset, "system object", system.Error());
+            return;
+        }
+
+        auto outermost = registry.GetOutermost(registry.OwnerAccess(), object);
+        if (!outermost) {
+            error = ReadFailure(ready.asset, "outermost package", outermost.Error());
+            return;
+        }
+
+        Borrow<Package> packageBorrow;
+        auto package = ReadBorrow(registry, outermost.Value(), packageBorrow);
+        if (!package) {
+            error = ReadFailure(ready.asset, "package object", package.Error());
+            return;
+        }
+
+        auto bytes = package.Value()->BulkBytes(system.Value()->compiled);
+        if (!bytes) {
+            error = ReadFailure(ready.asset, "compiled bulk", bytes.Error());
+            return;
+        }
+
+        // ReadPlumeCompiledSystemData는 형식 오류마다 Error 로그를 낸다.
+        PlumeCompiledSystemData compiled;
+        if (auto read = ReadPlumeCompiledSystemData(bytes.Value(), compiled); !read) {
+            error = read.Error();
+            return;
+        }
+
+        Array<Borrow<PlumeEmitterVersion>> versions(*ready.allocator);
+        Array<const PlumeEmitterVersion*> pointers(*ready.allocator);
+        const StructRefArray<PlumeEmitterSlot>& slots = system.Value()->emitters;
+        for (usize slot = 0; slot < slots.Size(); ++slot) {
+            if (auto searched =
+                    FindEmitterVersion(registry, ready.asset, slots[slot], versions, pointers);
+                !searched) {
+                error = searched.Error();
+                return;
+            }
+        }
+
+        String name(*ready.allocator);
+        if (auto named = registry.GetName(registry.OwnerAccess(), object, name); !named) {
+            error = ReadFailure(ready.asset, "system name", named.Error());
+            return;
+        }
+
+        PlumeSystemRuntimeInput input;
+        input.name = name.View();
+        input.system = system.Value();
+        input.emitterVersions = pointers.View();
+        input.names = registry.Names();
+        made = MakePlumeSystemRuntimeData(Move(compiled), input, *ready.allocator);
+    });
+    if (!opened) {
+        return ReadResult::Failure(ReadFailure(ready.asset, "asset scope", opened.Error()));
+    }
+
+    if (error != ErrorCode::None) {
+        return ReadResult::Failure(error);
+    }
+
+    if (!made) {
+        return ReadResult::Failure(made.Error());
+    }
+
+    if (auto added = ready.loader->AddShared(ready, made.Value()); !added) {
+        Log::Warning(LogEnginePlume, "Plume system {Asset} runtime data is not shared ({Error})",
+                     ready.asset, ErrorCodeName(added.Error()));
+    }
+
+    return ReadResult::Success(SharedPtr<const PlumeSystemRuntimeData>(Move(made.Value())));
+}
+
+} // namespace rocks
