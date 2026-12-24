@@ -398,7 +398,7 @@ TEST(EngineAudioWorldSettings_MainLevelReplacesSettings) {
         level = body.Value().Handle();
         LevelAdoptOptions adopt;
         adopt.main = true;
-        REQUIRE(world.AdoptLevel(Move(body.Value()), adopt));
+        REQUIRE(world.AdoptLevel(Move(body.Value()), Move(adopt)));
     }
 
     REQUIRE(scene.Run());
