@@ -7,6 +7,7 @@
 #include <Core/Move.h>
 #include <Core/Text/Path.h>
 #include <ScriptDebug/ScriptDebugSubsystem.h>
+#include <ScriptGame/ScriptGameSubsystem.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <World/World.h>

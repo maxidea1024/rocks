@@ -20,6 +20,7 @@
 #include <InputActions/ActionNameDictionary.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <ScriptGame/ScriptProgramHost.h>
+#include <ScriptGame/ScriptRegistryBinder.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <UiFramework/Notifications/NotificationItem.h>

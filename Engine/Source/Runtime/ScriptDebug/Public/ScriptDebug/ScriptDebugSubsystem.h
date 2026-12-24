@@ -7,9 +7,12 @@
 #include <ScriptDebug/ScriptDebugObjects.h>
 #include <ScriptDebug/ScriptDebugService.h>
 #include <ScriptDebug/ScriptDebugWindowPump.h>
-#include <ScriptGame/ScriptGameSubsystem.h>
 
 namespace rocks {
+
+class ScriptRuntime;
+class ScriptSession;
+class World;
 
 namespace config {
 

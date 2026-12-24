@@ -14,6 +14,7 @@ namespace rocks {
 
 class ScriptRuntime;
 class ScriptSession;
+struct ScriptServiceClass;
 
 // Sparks를 World에 잇는 WorldSubsystem이다(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절
 // EI3b1c). Initialize에서 바깥 계층 창의 키 `SubsystemKeyOf<ScriptSession>()`로 session을 찾아

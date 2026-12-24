@@ -256,8 +256,8 @@ public:
         CHECK(debugger.Frames(stack, frames) && frame < frames.Size());
         const BytecodeLocation place = frames[frame].location;
         ProbeSource probe(allocator_);
-        if (!InsertProbe(allocator_, Main, SourceLocation{place.line, place.column}, expression,
-                         probe, answer.reason)) {
+        if (!InsertProbe(allocator_, Main, sparks::SourceLocation{place.line, place.column},
+                         expression, probe, answer.reason)) {
             return false;
         }
 
@@ -534,7 +534,7 @@ TEST(SparksProbe_ReadsObjectsAndRefusesWrites) {
         SystemAllocator allocator;
         StringBuilder<256> reason(allocator);
         ProbeSource probe(allocator);
-        CHECK(!InsertProbe(allocator, Doors, SourceLocation{LineOf(Doors, "// here"), 9},
+        CHECK(!InsertProbe(allocator, Doors, sparks::SourceLocation{LineOf(Doors, "// here"), 9},
                            "await NextTick()", probe, reason) &&
               !reason.View().IsEmpty());
     }
@@ -543,7 +543,7 @@ TEST(SparksProbe_ReadsObjectsAndRefusesWrites) {
         SystemAllocator allocator;
         StringBuilder<256> reason(allocator);
         ProbeSource probe(allocator);
-        REQUIRE(InsertProbe(allocator, Doors, SourceLocation{LineOf(Doors, "// here"), 9},
+        REQUIRE(InsertProbe(allocator, Doors, sparks::SourceLocation{LineOf(Doors, "// here"), 9},
                             entry.expression, probe, reason));
         SourceSet sources(allocator);
         DiagnosticList diagnostics(allocator);
@@ -582,12 +582,13 @@ TEST(SparksProbe_InsertsBeforeTheStatement) {
                                   "    let one = 1;\n    return one;\n}\n";
     StringBuilder<256> reason(allocator);
     ProbeSource probe(allocator);
-    REQUIRE(InsertProbe(allocator, Source, SourceLocation{7, 5}, "one + 2", probe, reason));
+    REQUIRE(InsertProbe(allocator, Source, sparks::SourceLocation{7, 5}, "one + 2", probe, reason));
     CHECK(probe.text.View().SliceBytes(probe.begin, probe.end - probe.begin) == "one + 2");
     CHECK(probe.text.View().SliceBytes(probe.position, 1) == "(");
     CHECK(probe.text.View().Contains("(one + 2\n);return one;"));
-    CHECK(InsertProbe(allocator, Source, SourceLocation{2, 17}, "1", probe, reason).Error() ==
-          ErrorCode::InvalidArgument);
+    CHECK(
+        InsertProbe(allocator, Source, sparks::SourceLocation{2, 17}, "1", probe, reason).Error() ==
+        ErrorCode::InvalidArgument);
     CHECK(reason.View() == "Expressions are evaluated only where the game stops inside a function");
 }
 
