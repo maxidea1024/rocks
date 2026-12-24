@@ -3,6 +3,7 @@
 #include <Animation/Composition/AnimationBlendMode.h>
 #include <Animation/Composition/BlendEasing.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Text/Name.h>
 #include <Curves/TangentCurve.h>
 
 namespace rocks {

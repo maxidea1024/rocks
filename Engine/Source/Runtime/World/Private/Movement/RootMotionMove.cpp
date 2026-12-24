@@ -1,3 +1,4 @@
+#include <Object/Interface.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
