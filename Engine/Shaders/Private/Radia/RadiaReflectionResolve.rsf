@@ -54,7 +54,11 @@ RadiaReflectionCenter LoadRadiaReflectionCenter(uint2 pixel, RadiaProbeSurface s
                 abs(dot(ray.position - surface.position, surface.normal)) < RadiaReflectionSamePlane * surface.depth;
             const float weight =
                 ray.valid ? max((2.0 - apart.x) * (2.0 - apart.y), 1.0e-3) * (same ? 1.0 : 1.0e-3) : 0.0;
-            center.radiance += LoadRadiaReflectionRadiance(texel) * weight;
+            // 추적하지 않은 texel에는 아무 값이나 있을 수 있다. 무게 0을 곱해도 NaN은 남으므로 읽지 않는다.
+            if (ray.valid) {
+                center.radiance += LoadRadiaReflectionRadiance(texel) * weight;
+            }
+
             sum += weight;
             if (weight > heaviest) {
                 heaviest = weight;

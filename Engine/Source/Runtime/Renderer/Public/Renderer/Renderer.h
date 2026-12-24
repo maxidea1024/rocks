@@ -692,9 +692,11 @@ public:
     // 넣지 않으면 기본(구현 없음)이라 모든 동적 방식이 낮춰진다(Warning).
     void SetIndirectLightingCaps(const IndirectLightingCaps& caps) noexcept {
         indirectLightingCaps_ = caps;
-        distanceFields_.SetIndirectLightingCaps(caps);
-        radia_.SetIndirectLightingCaps(caps);
     }
+
+    // 넣은 능력에 지금 설정(Radia와 그 반사를 껐는가)을 더한 값이다. view의 방식을 정하는 곳은
+    // 모두 이 값을 쓴다.
+    IndirectLightingCaps EffectiveIndirectLightingCaps() const noexcept;
 
     const IndirectLightingCaps& GetIndirectLightingCaps() const noexcept {
         return indirectLightingCaps_;

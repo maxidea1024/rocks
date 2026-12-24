@@ -234,8 +234,7 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
                           ValidateVoxelConeTracingSettings(voxelConeTracing_) == nullptr;
     for (usize viewIndex = firstView; voxelSun && viewIndex < endView; ++viewIndex) {
         const RenderView& view = views[viewIndex].view;
-        if (ResolveIndirectLightingMethods(view.post, view.renderPath, indirectLightingCaps_).gi !=
-            DynamicGiMethod::VoxelConeTracing) {
+        if (view.indirectLighting.gi != DynamicGiMethod::VoxelConeTracing) {
             continue;
         }
 

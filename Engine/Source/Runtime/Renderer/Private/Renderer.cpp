@@ -331,6 +331,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     }
 
     particles_.SetGpuRows(gpuScene);
+    // 설정으로 끈 방식은 장면을 켜지 않는다. 아래 두 갱신과 BuildViews가 같은 값을 본다.
+    const IndirectLightingCaps indirectCaps = EffectiveIndirectLightingCaps();
+    distanceFields_.SetIndirectLightingCaps(indirectCaps);
+    radia_.SetIndirectLightingCaps(indirectCaps);
     // 장면 거리장(37.5b절 3.3)이다. GPU Scene 행을 쓰므로 그 갱신 뒤다.
     if (auto updated = distanceFields_.Update(scene, gpuScene, packet.views, frame); !updated) {
         return updated;
@@ -1308,11 +1312,8 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         if (made) {
             captureSubsurfaceTransmittanceDistance_ = made.Value().subsurfaceTransmittanceDistance;
             // 낮춘 방식은 (축, 요청)마다 한 번 알린다(35.2절 RS11a — 조용한 대체 금지).
-            IndirectLightingCaps caps = indirectLightingCaps_;
-            caps.radiaEnabled = radia_.Settings().enabled;
-            caps.radiaReflectionsEnabled = radia_.Settings().reflection.enabled;
-            const IndirectLightingResolution resolved =
-                ResolveIndirectLightingMethods(made.Value().post, made.Value().renderPath, caps);
+            const IndirectLightingResolution resolved = ResolveIndirectLightingMethods(
+                made.Value().post, made.Value().renderPath, EffectiveIndirectLightingCaps());
             made.Value().indirectLighting = resolved;
             const uint32 giBit = 1u << static_cast<uint32>(resolved.requestedGi);
             if (resolved.giLowering != IndirectLightingLowering::None &&
@@ -2427,6 +2428,13 @@ void Renderer::ReportForwardLightDrops(const ForwardLightRecordDrops& drops) noe
                      "the transmittance at each pixel",
                      maxLightGridEntries_);
     }
+}
+
+IndirectLightingCaps Renderer::EffectiveIndirectLightingCaps() const noexcept {
+    IndirectLightingCaps caps = indirectLightingCaps_;
+    caps.radiaEnabled = radia_.Settings().enabled;
+    caps.radiaReflectionsEnabled = radia_.Settings().reflection.enabled;
+    return caps;
 }
 
 Result<void> Renderer::BuildRadiaLighting(const RenderScene& scene) noexcept {

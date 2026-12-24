@@ -718,6 +718,29 @@ TEST(RendererRadia_ActiveOnlyWhileRequested) {
     CHECK(!radia.IsActive());
     CHECK(bench.renderer.RadiaLighting().views.IsEmpty());
 
+    // view가 Radia를 달라고 하면 장면을 켜고, 설정으로 끄면 유지 시간 뒤에 놓는다.
+    IndirectLightingCaps caps;
+    caps.radiaImplemented = true;
+    caps.radiaDevice = true;
+    caps.meshDistanceFields = true;
+    bench.renderer.SetIndirectLightingCaps(caps);
+    const auto previousGi = bench.view.post.dynamicGlobalIlluminationMethod;
+    bench.view.post.dynamicGlobalIlluminationMethod = DynamicGiMethod::Radia;
+    REQUIRE(bench.Frame());
+    REQUIRE(radia.IsActive());
+    CHECK(bench.renderer.RadiaLighting().views.Size() == 1);
+    RendererSystemSettings disabled;
+    disabled.radia.enabled = false;
+    bench.renderer.SetSystemSettings(disabled);
+    for (uint64 frame = 0; frame <= RadiaKeepFrames; ++frame) {
+        REQUIRE(bench.Frame());
+        CHECK(bench.renderer.RadiaLighting().views.IsEmpty());
+    }
+
+    CHECK(!radia.IsActive());
+    bench.Keep(false);
+    bench.view.post.dynamicGlobalIlluminationMethod = previousGi;
+
     // 켜져 있지 않은 동안 바뀐 메시도 안다. 같은 번호를 카드 없는 메시가 이어 쓴다.
     const RenderInstanceId instance = InstanceId(0);
     const RenderMeshId mesh = BoxMeshId();
