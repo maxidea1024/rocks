@@ -38,9 +38,11 @@
     },
     {
       "kind": "field",
-      "name": "rocks::EffectComponent::customTimeDilation",
+      "name": "rocks::EffectComponent::customTimeDilation_",
       "id": "bccf3d62f51f48778e61aa820356cf69",
-      "aliases": [],
+      "aliases": [
+        "rocks::EffectComponent::customTimeDilation"
+      ],
       "retired": false
     },
     {
@@ -52,9 +54,11 @@
     },
     {
       "kind": "field",
-      "name": "rocks::EffectComponent::fixedBounds",
+      "name": "rocks::EffectComponent::fixedBounds_",
       "id": "32fb61af2ca64648a828a300d5beeac0",
-      "aliases": [],
+      "aliases": [
+        "rocks::EffectComponent::fixedBounds"
+      ],
       "retired": false
     },
     {
@@ -66,9 +70,11 @@
     },
     {
       "kind": "field",
-      "name": "rocks::EffectComponent::forceSolo",
+      "name": "rocks::EffectComponent::forceSolo_",
       "id": "86ea4e5406c541b19cc5adc950dd7067",
-      "aliases": [],
+      "aliases": [
+        "rocks::EffectComponent::forceSolo"
+      ],
       "retired": false
     },
     {
@@ -150,9 +156,11 @@
     },
     {
       "kind": "field",
-      "name": "rocks::EffectComponent::tickBehavior",
+      "name": "rocks::EffectComponent::tickBehavior_",
       "id": "4d4a0112772d4565926a16028ffff8c9",
-      "aliases": [],
+      "aliases": [
+        "rocks::EffectComponent::tickBehavior"
+      ],
       "retired": false
     },
     {
@@ -178,6 +186,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EffectActor",
+      "id": "0f9ea7b205f949e8a7ae9673133f43ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectAttachLocation",
+      "id": "baff7792c9574388957444cc75fb47cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EffectComponent",
       "id": "b8238b966cc844a0a25fd28a668ab6d6",
       "aliases": [],
@@ -187,6 +209,13 @@
       "kind": "type",
       "name": "rocks::EffectOcclusionQueryMode",
       "id": "3bad5ea7b089488aa4d74801489008f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectPoolMethod",
+      "id": "8b71c088efa344bea2738d0212efdf0c",
       "aliases": [],
       "retired": false
     },

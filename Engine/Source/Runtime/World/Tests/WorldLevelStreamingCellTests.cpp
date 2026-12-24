@@ -126,6 +126,42 @@ TEST(LevelStreamingCell_RecordedAtAdoption) {
     CHECK(world.GetLevelStreamingCell(ObjectHandle{}).Error() == ErrorCode::StaleHandle);
 }
 
+// baseNavigation은 셀의 값만 남고, 셀이 아닌 Level은 거짓을 줘도 참이다.
+TEST(LevelStreamingCell_BaseNavigationRecorded) {
+    CellFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    struct Case {
+        int32 cell;
+        bool given;
+        bool expected;
+    };
+
+    for (const Case& each : {Case{SomeCell, true, true}, Case{SomeCell, false, false},
+                             Case{NoStreamingCell, false, true}}) {
+        auto root = fixture.MakeLevel();
+        REQUIRE(root);
+        const ObjectHandle level = root.Value().Handle();
+        CHECK(world.IsLevelBaseNavigation(level).Error() == ErrorCode::StaleHandle);
+        LevelAdoptOptions options = CellOptions(each.cell);
+        options.baseNavigation = each.given;
+        REQUIRE(world.AdoptLevel(Move(root.Value()), Move(options)));
+        auto stored = world.IsLevelBaseNavigation(level);
+        CHECK(stored && stored.Value() == each.expected);
+        REQUIRE(world.DestroyLevel(level));
+        // 등록 해제를 받는 쪽이 보므로 파괴를 기다리는 동안에도 읽힌다.
+        auto pending = world.IsLevelBaseNavigation(level);
+        CHECK(pending && pending.Value() == each.expected);
+        REQUIRE(world.Settle());
+        CHECK(world.IsLevelBaseNavigation(level).Error() == ErrorCode::StaleHandle);
+    }
+
+    auto created = world.CreateLevel("Plain");
+    REQUIRE(created);
+    auto plain = world.IsLevelBaseNavigation(created.Value());
+    CHECK(plain && plain.Value());
+}
+
 // 음수 번호·주 Level·레벨 인스턴스·옮긴 레벨·레벨 에셋 없음은 InvalidArgument이고 World가
 // 그대로다.
 TEST(LevelStreamingCell_RejectsOtherOptions) {

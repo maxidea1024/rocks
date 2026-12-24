@@ -1472,6 +1472,125 @@ TEST(LevelLoader_PlacementsSurviveCookAndCountFailures) {
 
 namespace {
 
+// 레벨 알림마다 그때까지 불린 배치 spawn hook 수를 적는다.
+struct AdoptionOrder {
+    static void Record(void* owner, World& world, ObjectHandle level, LevelChange change) noexcept {
+        AdoptionOrder& order = *static_cast<AdoptionOrder*>(owner);
+        if (change == LevelChange::Adopted) {
+            ++order.adopted;
+            order.spawnedAtAdopted = order.spawns->calls;
+        } else if (change == LevelChange::AdoptionFinished) {
+            ++order.finished;
+            order.spawnedAtFinished = order.spawns->calls;
+            order.level = level;
+            order.listed = world.HasLevel(level);
+        }
+    }
+
+    const PlacementSpawns* spawns = nullptr;
+    uint32 adopted = 0;
+    uint32 finished = 0;
+    uint32 spawnedAtAdopted = 0;
+    uint32 spawnedAtFinished = 0;
+    ObjectHandle level;
+    bool listed = false;
+};
+
+} // namespace
+
+// 레벨 listener의 AdoptionFinished는 배치를 펼친 뒤에 한 번 온다(Docs/Design/WorldStreaming
+// 4.10절). Adopted는 펼치기 전이다. 펼치지 못한 배치가 있어도 알린다.
+TEST(LevelLoader_AdoptionFinishedFollowsPlacements) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord unbound;
+    LoadRecord bound;
+    {
+        LevelLoadScene scene(env);
+        CookSetup setup;
+        setup.withPlacement = true;
+        REQUIRE(scene.Start(setup));
+        PlacementSpawns spawns;
+        AdoptionOrder order;
+        order.spawns = &spawns;
+        REQUIRE(scene.world->AddLevelListener(&AdoptionOrder::Record, &order));
+        auto first = scene.Request(unbound);
+        REQUIRE(first);
+        REQUIRE(scene.Run());
+        REQUIRE((unbound.calls == 1 && unbound.error == ErrorCode::None));
+        CHECK(unbound.level.FailedPlacements() == 1);
+        CHECK((order.adopted == 1 && order.finished == 1 && order.spawnedAtFinished == 0));
+        CHECK((order.level == unbound.level.Level() && order.listed));
+
+        LevelPlacementHooks hooks;
+        hooks.spawn = &CountPlacements;
+        hooks.user = &spawns;
+        REQUIRE(scene.world->BindLevelPlacementHooks(
+            GeneratedType<world_fixture::SavePlacement>::Id(), hooks));
+        auto second = scene.Request(bound, InstanceGuid);
+        REQUIRE(second);
+        REQUIRE(scene.Run());
+        REQUIRE((bound.calls == 1 && bound.error == ErrorCode::None));
+        CHECK((order.adopted == 2 && order.finished == 2));
+        CHECK((order.spawnedAtAdopted == 0 && order.spawnedAtFinished == 1));
+        CHECK(order.level == bound.level.Level());
+        CHECK(scene.loader->UnloadLevel(Move(unbound.level)));
+        CHECK(scene.loader->UnloadLevel(Move(bound.level)));
+        REQUIRE(scene.world->RemoveLevelListener(&AdoptionOrder::Record, &order));
+        REQUIRE(scene.world->UnbindLevelPlacementHooks(
+            GeneratedType<world_fixture::SavePlacement>::Id()));
+    }
+}
+
+namespace {
+
+// 배치를 펼치다가 그 Level의 파괴를 요청하는 spawn hook이다.
+Result<uint32> DestroyLevelWhileSpawning(World& world, ObjectHandle level, Span<const uint32>,
+                                         void* user) noexcept {
+    ErrorCode& error = *static_cast<ErrorCode*>(user);
+    auto destroyed = world.DestroyLevel(level);
+    error = destroyed ? ErrorCode::None : destroyed.Error();
+    return Result<uint32>::Success(0);
+}
+
+} // namespace
+
+// 편입 도중 hook이 Level의 파괴를 요청하면 AdoptionFinished는 오지
+// 않는다(Docs/Design/WorldStreaming 4.10절).
+TEST(LevelLoader_AdoptionFinishedSkipsDestroyedLevel) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord record;
+    {
+        LevelLoadScene scene(env);
+        CookSetup setup;
+        setup.withPlacement = true;
+        REQUIRE(scene.Start(setup));
+        PlacementSpawns spawns;
+        AdoptionOrder order;
+        order.spawns = &spawns;
+        REQUIRE(scene.world->AddLevelListener(&AdoptionOrder::Record, &order));
+        ErrorCode destroyed = ErrorCode::NotFound;
+        LevelPlacementHooks hooks;
+        hooks.spawn = &DestroyLevelWhileSpawning;
+        hooks.user = &destroyed;
+        REQUIRE(scene.world->BindLevelPlacementHooks(
+            GeneratedType<world_fixture::SavePlacement>::Id(), hooks));
+        auto ticket = scene.Request(record);
+        REQUIRE(ticket);
+        REQUIRE(scene.Run());
+        CHECK((destroyed == ErrorCode::None && record.calls == 1));
+        CHECK((order.adopted == 1 && order.finished == 0));
+        record.level = LoadedLevel();
+        REQUIRE(scene.world->Settle());
+        REQUIRE(scene.world->RemoveLevelListener(&AdoptionOrder::Record, &order));
+        REQUIRE(scene.world->UnbindLevelPlacementHooks(
+            GeneratedType<world_fixture::SavePlacement>::Id()));
+    }
+}
+
+namespace {
+
 // 상주한 쿠킹 LevelAsset의 navigation codec·푼 byte 수다.
 struct CookedNavigation {
     bool read = false;
