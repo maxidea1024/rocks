@@ -479,6 +479,10 @@ Result<void> SoundGraphEditorWindow::BuildDocks(const SoundGraphEditorWindowArgs
         ready = area.SetTabIcon(SoundGraphEditorGraphTab, panel_icons::Graph);
     }
 
+    if (ready && analyzersPanel_.Root()) {
+        ready = area.SetTabIcon(SoundGraphEditorAnalyzersTab, panel_icons::Analyzers);
+    }
+
     if (ready) {
         ready = area.OpenTab(SoundGraphEditorGraphTab);
     }

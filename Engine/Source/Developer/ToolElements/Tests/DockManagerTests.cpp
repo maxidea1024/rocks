@@ -618,6 +618,52 @@ TEST(ToolElements_DockTabLeavesAGapAboveItsShape) {
     CHECK(hit == header);
 }
 
+// 이름이 긴 탭은 자리가 있으면 이름만큼 넓어지고(한도까지), 보통 탭은 그대로다. 줄에 다 들어가지
+// 않으면 넓은 탭부터 줄고, 더 좁아지면 모두 같은 너비다.
+TEST(ToolElements_DockTabWidensForALongTitleWhileThereIsRoom) {
+    constexpr float Standard = PanelTabMaxSize.x;
+    BasicsBench bench;
+    auto area = SharedPtr<DockManager>::TryMake(bench.allocator, bench.allocator);
+    auto longTitle = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    auto shortTitle = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    auto first = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    auto second = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(area && longTitle && shortTitle && first && second);
+    longTitle.Value()->SetDesiredSize({Standard, 16});
+    shortTitle.Value()->SetDesiredSize({40, 16});
+    REQUIRE(area.Value()->RegisterTab({"Long", longTitle.Value(), first.Value()}));
+    REQUIRE(area.Value()->RegisterTab({"Short", shortTitle.Value(), second.Value()}));
+    REQUIRE(area.Value()->OpenTab("Long") && area.Value()->OpenTab("Short"));
+    REQUIRE(bench.Make(area.Value()));
+    const Element* wide = area.Value()->TabHeader("Long");
+    const Element* narrow = area.Value()->TabHeader("Short");
+    REQUIRE(wide && narrow);
+    const float gap = DefaultDockTabStyle().tabGap;
+    const auto arrange = [&area](float width) noexcept {
+        return static_cast<bool>(area.Value()->ArrangeIfNeeded(Geometry::Root({width, 200}, {})));
+    };
+
+    REQUIRE(arrange(Standard * 4));
+    CHECK(wide->GetGeometry().size.x > Standard);
+    CHECK(longTitle.Value()->GetGeometry().size.x >= Standard);
+    CHECK(narrow->GetGeometry().size.x == Standard);
+
+    REQUIRE(arrange(Standard * 2 + gap + 4));
+    CHECK(math::IsNearlyEqual(wide->GetGeometry().size.x, Standard + 4,
+                              math::KindaSmallNumber<float>));
+    CHECK(narrow->GetGeometry().size.x == Standard);
+
+    REQUIRE(arrange(Standard + gap));
+    CHECK(math::IsNearlyEqual(wide->GetGeometry().size.x, Standard * 0.5f,
+                              math::KindaSmallNumber<float>));
+    CHECK(wide->GetGeometry().size.x == narrow->GetGeometry().size.x);
+
+    longTitle.Value()->SetDesiredSize({Standard * 4, 16});
+    bench.app.BeginFrame();
+    REQUIRE(bench.app.UpdatePaintCache(Geometry::Root({Standard * 4, 200}, {}), 1));
+    CHECK(wide->GetGeometry().size.x == Standard * 1.5f);
+}
+
 // FlashTab은 열린 탭 머리에 1초 동안 겹치는 brush 하나를 더 그리고, 끝나면 그치며, 다시 부르면
 // 처음부터다. 닫힌 탭과 모르는 id는 거짓이다(UE SDockTab::FlashTab).
 TEST(ToolElements_DockFlashTabFadesAfterASecond) {

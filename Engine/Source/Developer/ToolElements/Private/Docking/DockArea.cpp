@@ -23,6 +23,8 @@ constexpr float DropEdgeRatio = 0.05f;
 constexpr float EmptyTabHeight = 22;
 constexpr float Divider = 5;
 constexpr float DragThreshold = 5;
+// 이름이 긴 탭이 넓어지는 한도다(DockTabStyle::maxTabSize 폭의 배수).
+constexpr float LongTitleWidthScale = 1.5f;
 
 bool Contains(const Box2<float>& box, Vec2 p) noexcept {
     return p.x >= box.min.x && p.x < box.max.x && p.y >= box.min.y && p.y < box.max.y;
@@ -167,6 +169,13 @@ Result<void> PaintGuide(PaintList& list, const Geometry& geometry, Box2<float> t
                   : Move(result);
 }
 
+// 자리가 넉넉할 때의 탭 너비다. 보통은 standard로 같고, 이름이 들어가지 않는 탭만 이름만큼
+// 넓어진다(UE는 모든 탭이 같은 너비라 옆이 비어 있어도 이름을 줄인다).
+float RoomyTabWidth(const Element& header, float standard) noexcept {
+    return math::Clamp(math::Ceil(header.GetDesiredSize().x), standard,
+                       standard * LongTitleWidthScale);
+}
+
 } // namespace
 
 Vec2 DockManager::MeasureNode(SlotHandle handle) const noexcept {
@@ -186,7 +195,7 @@ Vec2 DockManager::MeasureNode(SlotHandle handle) const noexcept {
             return content;
         }
 
-        const float maxWidth = tabStyle_.maxTabSize.x;
+        const float maxWidth = tabStyle_.maxTabSize.x * LongTitleWidthScale;
         float width = TabGap() * static_cast<float>(node.tabs.Size() - 1);
         for (usize i : node.tabs) {
             width += math::Min(tabs_[i].header->GetDesiredSize().x, maxWidth);
@@ -301,15 +310,41 @@ Result<void> DockManager::ArrangeNode(SlotHandle handle, Vec2 origin, Vec2 size)
         }
 
         const float height = math::Min(TabHeight(), size.y);
-        // 한 탭 줄의 탭은 모두 같은 너비다: 줄 너비를 나누고 최대 너비로 자른다(UE
-        // SDockingTabWell::ComputeChildSize — (W − Overlap)/N + Overlap, Overlap = −간격).
+        // 탭은 저마다 넉넉한 너비를 받고, 줄에 다 들어가지 않으면 넓은 탭부터 같은 너비로
+        // 줄인다(모두 좁아지면 UE SDockingTabWell::ComputeChildSize의 (W + 간격)/N − 간격이다).
         const float gap = TabGap();
-        const float count = static_cast<float>(node.tabs.Size());
-        const float width =
-            math::Max(0.0f, math::Min((size.x + gap) / count - gap, tabStyle_.maxTabSize.x));
+        const float standard = tabStyle_.maxTabSize.x;
+        const usize count = node.tabs.Size();
+        const float available = math::Max(0.0f, size.x - gap * static_cast<float>(count - 1));
+        float limit = available / static_cast<float>(count);
+        for (usize pass = 0; pass < count; ++pass) {
+            float settled = 0.0f;
+            usize wide = 0;
+            for (usize i : node.tabs) {
+                const float wanted = RoomyTabWidth(*tabs_[i].header, standard);
+                if (wanted <= limit) {
+                    settled += wanted;
+                } else {
+                    ++wide;
+                }
+            }
+
+            if (wide == 0) {
+                break;
+            }
+
+            const float next = (available - settled) / static_cast<float>(wide);
+            if (next <= limit) {
+                break;
+            }
+
+            limit = next;
+        }
+
         float x = origin.x;
         for (usize i : node.tabs) {
             auto& tab = tabs_[i];
+            const float width = math::Min(RoomyTabWidth(*tab.header, standard), limit);
             const Vec2 headerSize{width, height};
             tab.headerBounds = {{x, origin.y}, {x + width, origin.y + height}};
             auto arranged = tab.header->ArrangeIfNeeded(

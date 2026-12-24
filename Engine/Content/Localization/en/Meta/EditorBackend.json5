@@ -41,7 +41,7 @@
       "context": "rocks::editor::SourceCodeAccessSettings::editor Help"
     },
     "338d00ae-b152-f15b-7dcd-67d87f4e9884": {
-      "source": "Warning in seconds",
+      "source": "Warning in Seconds",
       "context": "rocks::editor::LoadingSavingSettings::warningSeconds DisplayName"
     },
     "3d1da4da-5db8-2c04-a7cc-bd60a25f8fb1": {
