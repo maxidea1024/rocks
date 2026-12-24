@@ -3,6 +3,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <Core/Containers/Array.h>
+#include <LevelAssets/LevelInstanceRow.h>
 #include <LevelAssets/StreamingActorDescriptor.h>
 #include <World/World.h>
 

@@ -1,6 +1,5 @@
 #include <UiWidget/Core/AssetManagerWidgetAssetSource.h>
 #include <AssetRuntime/AssetManager.h>
-#include <UiWidget/Core/WidgetAsset.generated.h>
 
 namespace rocks::ui {
 
@@ -15,10 +14,11 @@ AssetManagerWidgetAssetSource::AssetManagerWidgetAssetSource(AssetManager& manag
     : manager_(manager) {
 }
 
-Result<void> AssetManagerWidgetAssetSource::WithAsset(AssetId asset, Visit visit) noexcept {
+Result<void> AssetManagerWidgetAssetSource::WithAsset(AssetId asset, TypeId type,
+                                                      Visit visit) noexcept {
     AssetRequest request;
     request.id = asset;
-    request.expectedType = GeneratedType<WidgetAsset>::Id();
+    request.expectedType = type;
     auto lease = manager_.LoadBlocking(request, WidgetTemplateLoadSite);
     if (!lease) {
         return Result<void>::Failure(lease.Error());

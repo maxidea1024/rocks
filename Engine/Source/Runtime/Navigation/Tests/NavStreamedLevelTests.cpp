@@ -693,13 +693,34 @@ TEST(NavStreamedLevel_ModifiersOnlySkipsCellsThatAreNotLoaded) {
 
 namespace {
 
+// 셀 tile을 한 번에 붙이는 설정과 여러 Tick에 나눠 붙이는 설정이다.
+constexpr const char* JobLayers[] = {ModifiersOnlyLayer, R"({
+  "Navigation": { "runtimeGeneration": "DynamicModifiersOnly", "maxStreamedTilesPerTick": 3 }
+})"};
+
+// job을 막아 둔 채 셀의 붙이기가 끝날 때까지 Tick한다. 한 번에 붙이는 설정이면 Tick하지 않는다.
+bool TickCellsIn(AttachFixture& fixture) noexcept {
+    for (int i = 0; i < MaxSettleTicks; ++i) {
+        if (!fixture.Navigation().HasPendingLevelTiles()) {
+            return true;
+        }
+
+        if (!fixture.Tick()) {
+            return false;
+        }
+    }
+
+    return false;
+}
+
 // 남서 셀의 tile을 짓는 동안 other면 북동 셀을 올린다. 끝까지 돌린 뒤 job 몸체가 지나간 수다
 // (실패면 0). 남서쪽 구멍이 반영됐는지를 holed에 적는다.
-uint32 JobsWhileCellAttaches(const SplitLevel& split, bool other, bool& holed) noexcept {
+uint32 JobsWhileCellAttaches(const char* layer, const SplitLevel& split, bool other,
+                             bool& holed) noexcept {
     TileWorkers workers(1);
     TestGate gate;
     TileJobHooksScope hooks(gate);
-    AttachFixture fixture(StringView(ModifiersOnlyLayer), WorldKind::Game, &workers.scheduler);
+    AttachFixture fixture(StringView(layer), WorldKind::Game, &workers.scheduler);
     GateOpener opener(gate);
     if (!workers.started || !fixture.ready || !fixture.AddWideFloor() ||
         fixture.AdoptMain(split.main.View()).IsNull() ||
@@ -709,7 +730,8 @@ uint32 JobsWhileCellAttaches(const SplitLevel& split, bool other, bool& holed) n
         return 0;
     }
 
-    if (other && AdoptCellOf(fixture, split, split.CellAt(NorthEast)).IsNull()) {
+    if (other &&
+        (AdoptCellOf(fixture, split, split.CellAt(NorthEast)).IsNull() || !TickCellsIn(fixture))) {
         return 0;
     }
 
@@ -728,25 +750,28 @@ uint32 JobsWhileCellAttaches(const SplitLevel& split, bool other, bool& holed) n
 TEST(NavStreamedLevel_CellAttachKeepsJobsOfOtherTiles) {
     const SplitLevel split = WideFloor();
     REQUIRE(split.ready);
-    bool controlHoled = false;
-    bool holed = false;
-    const uint32 control = JobsWhileCellAttaches(split, false, controlHoled);
-    const uint32 attached = JobsWhileCellAttaches(split, true, holed);
-    REQUIRE(control > 0u);
-    CHECK(attached == control);
-    CHECK(controlHoled);
-    CHECK(holed);
+    for (const char* layer : JobLayers) {
+        bool controlHoled = false;
+        bool holed = false;
+        const uint32 control = JobsWhileCellAttaches(layer, split, false, controlHoled);
+        const uint32 attached = JobsWhileCellAttaches(layer, split, true, holed);
+        REQUIRE(control > 0u);
+        CHECK(attached == control);
+        CHECK(controlHoled);
+        CHECK(holed);
+    }
 }
 
 namespace {
 
 // 레벨 인스턴스의 tile을 다시 짓는 동안 covers면 같은 좌표에 셀을 올린다. 끝까지 돌린 뒤 job
 // 몸체가 지나간 수다(실패면 0). 구멍이 반영됐는지를 holed에 적는다.
-uint32 JobsWhileCellCovers(const SplitLevel& split, bool covers, bool& holed) noexcept {
+uint32 JobsWhileCellCovers(const char* layer, const SplitLevel& split, bool covers,
+                           bool& holed) noexcept {
     TileWorkers workers(1);
     TestGate gate;
     TileJobHooksScope hooks(gate);
-    AttachFixture fixture(StringView(ModifiersOnlyLayer), WorldKind::Game, &workers.scheduler);
+    AttachFixture fixture(StringView(layer), WorldKind::Game, &workers.scheduler);
     GateOpener opener(gate);
     if (!workers.started || !fixture.ready || !fixture.AddWideFloor() ||
         fixture.AdoptMain(split.main.View()).IsNull() ||
@@ -756,7 +781,8 @@ uint32 JobsWhileCellCovers(const SplitLevel& split, bool covers, bool& holed) no
         return 0;
     }
 
-    if (covers && AdoptCellOf(fixture, split, split.CellAt(SouthWest)).IsNull()) {
+    if (covers &&
+        (AdoptCellOf(fixture, split, split.CellAt(SouthWest)).IsNull() || !TickCellsIn(fixture))) {
         return 0;
     }
 
@@ -775,43 +801,53 @@ uint32 JobsWhileCellCovers(const SplitLevel& split, bool covers, bool& holed) no
 TEST(NavStreamedLevel_CellAttachDropsJobsOfItsTiles) {
     const SplitLevel split = WideFloor();
     REQUIRE(split.ready);
-    bool controlHoled = false;
-    bool holed = false;
-    const uint32 control = JobsWhileCellCovers(split, false, controlHoled);
-    const uint32 covered = JobsWhileCellCovers(split, true, holed);
-    REQUIRE(control > 0u);
-    CHECK(covered > control);
-    CHECK(controlHoled);
-    CHECK(holed);
+    for (const char* layer : JobLayers) {
+        bool controlHoled = false;
+        bool holed = false;
+        const uint32 control = JobsWhileCellCovers(layer, split, false, controlHoled);
+        const uint32 covered = JobsWhileCellCovers(layer, split, true, holed);
+        REQUIRE(control > 0u);
+        CHECK(covered > control);
+        CHECK(controlHoled);
+        CHECK(holed);
+    }
 }
 
 // 짓는 중인 셀을 내리면 그 결과를 버린다. 좌표는 미상주이고 tile이 되살아나지 않는다.
 TEST(NavStreamedLevel_CellDetachDropsItsJobs) {
     const SplitLevel split = WideFloor();
     REQUIRE(split.ready);
-    TileWorkers workers(1);
-    REQUIRE(workers.started);
-    TestGate gate;
-    TileJobHooksScope hooks(gate);
-    AttachFixture fixture(StringView(ModifiersOnlyLayer), WorldKind::Game, &workers.scheduler);
-    GateOpener opener(gate);
-    REQUIRE(fixture.ready);
-    NavigationWorldSubsystem& navigation = fixture.Navigation();
-    REQUIRE(fixture.AddWideFloor());
-    REQUIRE(!fixture.AdoptMain(split.main.View()).IsNull());
-    const ObjectHandle level = AdoptCellOf(fixture, split, split.CellAt(SouthWest));
-    REQUIRE(!level.IsNull());
-    REQUIRE(fixture.world->BeginPlay());
-    REQUIRE(!fixture.AddHole(SouthWest).IsNull());
-    REQUIRE(fixture.Tick());
-    REQUIRE(navigation.RunningTileJobCount() > 0u);
-    REQUIRE(gate.WaitEntered());
+    for (const char* layer : JobLayers) {
+        TileWorkers workers(1);
+        REQUIRE(workers.started);
+        TestGate gate;
+        TileJobHooksScope hooks(gate);
+        AttachFixture fixture(StringView(layer), WorldKind::Game, &workers.scheduler);
+        GateOpener opener(gate);
+        REQUIRE(fixture.ready);
+        NavigationWorldSubsystem& navigation = fixture.Navigation();
+        REQUIRE(fixture.AddWideFloor());
+        REQUIRE(!fixture.AdoptMain(split.main.View()).IsNull());
+        const ObjectHandle level = AdoptCellOf(fixture, split, split.CellAt(SouthWest));
+        REQUIRE(!level.IsNull());
+        REQUIRE(fixture.world->BeginPlay());
+        REQUIRE(!fixture.AddHole(SouthWest).IsNull());
+        REQUIRE(fixture.Tick());
+        REQUIRE(navigation.RunningTileJobCount() > 0u);
+        REQUIRE(gate.WaitEntered());
 
-    REQUIRE(fixture.world->DestroyLevel(level));
-    gate.Open();
-    REQUIRE(SettleTiles(fixture));
-    CHECK(navigation.AgentNavMesh(0).TileCount() == 0u);
-    CHECK(UnloadedCount(navigation, split) == split.TileCount());
+        REQUIRE(fixture.world->DestroyLevel(level));
+        // job이 도는 동안 tile을 모두 뗀다.
+        for (int i = 0; i < MaxSettleTicks && navigation.AgentNavMesh(0).TileCount() != 0; ++i) {
+            REQUIRE(fixture.Tick());
+        }
+
+        CHECK(navigation.AgentNavMesh(0).TileCount() == 0u);
+        gate.Open();
+        REQUIRE(SettleTiles(fixture));
+        CHECK(navigation.AgentNavMesh(0).TileCount() == 0u);
+        CHECK(UnloadedCount(navigation, split) == split.TileCount());
+    }
 }
 
 } // namespace rocks::test::nav_streamed_level_tests_file

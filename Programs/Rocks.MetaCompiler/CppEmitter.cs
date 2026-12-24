@@ -846,16 +846,18 @@ internal static partial class CppEmitter
                         $", GeneratedType<{native}>::template ApplyOf<{member}>()";
                 }
 
-                // 복제 필드의 컨테이너 연산과 OnReplicated thunk(GameNetworking 6.16절)는 apply 뒤 끝 칸이다. thunk는 이 클래스가 선언한 필드만
+                // 복제 필드의 컨테이너 연산, OnReplicated thunk, 강한 참조 쓰기(GameNetworking 6.16·6.17절)는 apply 뒤 끝 칸이다. thunk는 이 클래스가 선언한 필드만
                 // 채운다(상속 필드는 등록이 물려받는다).
                 bool notified = field.Owner == type.Name && field.Spec.Net.OnReplicated.Length != 0;
-                if (replicated && (field.HasElement || notified))
+                bool strong = field.IsReference;
+                if (replicated && (field.HasElement || notified || strong))
                 {
                     // 지금까지 채운 setter·getter·apply 칸 수다(상속 필드는 셋 다 비어 있다).
                     int filled = setter.Length == 0 ? 0 : field.Spec.Apply.Length != 0 ? 3 : field.Spec.Getter.Length != 0 ? 2 : 1;
                     setter += string.Concat(Enumerable.Repeat(", nullptr", 3 - filled)) +
                         (field.HasElement ? $", detail::ContainerOpsOf<decltype(::{field.Owner}::{field.Name})>()" : ", nullptr") +
-                        (notified ? $", GeneratedType<{native}>::template OnReplicatedOf<{member}>()" : "");
+                        (notified ? $", GeneratedType<{native}>::template OnReplicatedOf<{member}>()" : strong ? ", nullptr" : "") +
+                        (strong ? $", detail::ReferenceAssignOf<decltype(::{field.Owner}::{field.Name})>()" : "");
                 }
 
                 Body($"{{{GuidValue(field.Id)},");

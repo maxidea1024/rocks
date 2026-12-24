@@ -305,7 +305,7 @@ World가 요청 표시와 처리 함수 자리를 가진다(Engine은 `WorldStre
 
 - `World::RequestStreamingBlock(scope)` — 표시를 세운다(UE `bRequestedBlockOnAsyncLoading`). 여러 번 부르면 넓은 범위가 남는다. 범위 `StreamingBlockScope`는 `SlowCells`(`blockOnSlowStreaming` 격자의 셀만)와 `AllCells`다.
 - `World::SetStreamingBlocker(function, user)` — `WorldStreamingSubsystem`이 단다.
-- `World::BlockTillStreamed(scope)` — 표시를 지우고 처리 함수를 부른다. 기다리는 동안 새로 온 요청은 다음 프레임 몫이다. 함수가 없으면 표시만 지운다. Tick·hook 안이면 `Busy`다.
+- `World::BlockTillStreamed(scope)` — 표시를 지우고 처리 함수를 부른다. 기다리는 동안 새로 온 요청은 다음 프레임 몫이다. 함수가 없으면 표시만 지운다. 끝에 `NavigationSystem::OnStreamingBlocked()`를 불러 나눠 붙이던 셀의 navigation tile을 마저 붙인다([내비게이션](../Navigation/08-StreamingCells.ko.md) 8.6.1절). Tick·hook 안이면 `Busy`다.
 
 부르는 자리:
 

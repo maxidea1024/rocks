@@ -1,7 +1,7 @@
 // DetourCrowd Rocks.patch 1·2 시험이다(Docs/Design/Navigation 7.6·7.7절 NV7a2): sliced 검색의
 // heuristic 배율·비용 상한, filter 칸(포인터·배율 짝), 단계 함수 분할, 대기·상태 갱신·통로
-// 지정·통로 밖 접점, checkPathValidity의 다시 놓기. 값은 UE 식으로 손계산한다. Rocks.patch 6의
-// 다시 묶기와 칸 바꿔 쓰기 취소(NV7b2b2b)도 여기서 본다.
+// 지정·통로 밖 접점, checkPathValidity의 다시 놓기. 값은 UE 식으로 손계산한다. 자리
+// 키우기(8.6.2절)와 칸 바꿔 쓰기 취소(NV7b2b2b)도 여기서 본다.
 #include "../Private/NavDetourFilter.h"
 #include "../Private/NavFilterCosts.h"
 #include "NavCrowdTestSupport.h"
@@ -954,22 +954,13 @@ TEST(NavCrowdPatch_AgentWithoutTargetSkipsLocationCheck) {
     CHECK(crowd.getAgent(indices[2])->state == DT_CROWDAGENT_STATE_INVALID);
 }
 
-TEST(NavCrowdPatch_RebindRequeuesSearch) {
-    // rebindNavMesh(7.6절 NV7b2b2b — Rocks.patch 6): 찾는 중 agent는 대기로 되돌아가 새 navmesh로
-    // 다시 찾고(대기열 handle은 되돌리지 않는다), VALID agent는 그대로다. 같은 배치로 지은 다른
-    // navmesh는 다각형 ref가 같다(자리 키우기가 salt를 옮기는 것과 같은 조건).
-    const NavMesh navMesh = Corridor(LongLength, LongTileSize);
-    const NavMesh grown = Corridor(LongLength, LongTileSize);
-    REQUIRE(navMesh.IsValid() && grown.IsValid());
+TEST(NavCrowdPatch_GrownPoolKeepsSearch) {
+    // 자리 키우기(8.6.2절)는 navmesh 객체와 다각형 ref를 바꾸지 않는다. 대기열이 여러 update에 나눠
+    // 찾던 요청도, 이미 걷는 agent의 통로도 그대로 이어 간다.
+    NavMesh navMesh = Corridor(LongLength, LongTileSize);
+    REQUIRE(navMesh.IsValid());
     const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
-    const NavMesh::State* grownState = NavMeshInternal::StateOf(grown);
-    REQUIRE(state != nullptr && grownState != nullptr);
-
-    // init 전 crowd는 다시 묶지 못한다.
-    const CrowdHolder unready;
-    REQUIRE(unready.crowd != nullptr);
-    CHECK(!unready.crowd->rebindNavMesh(grownState->mesh));
-
+    REQUIRE(state != nullptr);
     const CrowdHolder holder;
     REQUIRE(holder.crowd != nullptr);
     dtCrowd& crowd = *holder.crowd;
@@ -987,37 +978,19 @@ TEST(NavCrowdPatch_RebindRequeuesSearch) {
     const dtCrowdAgent* valid = crowd.getAgent(settled);
     REQUIRE(agent->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH);
     REQUIRE(valid->targetState == DT_CROWDAGENT_TARGET_VALID);
-    const dtPathQueueRef first = agent->targetPathqRef;
-    REQUIRE(dtStatusInProgress(queue->getRequestStatus(first)));
+    const dtPathQueueRef request = agent->targetPathqRef;
+    REQUIRE(dtStatusInProgress(queue->getRequestStatus(request)));
     const int validCount = valid->corridor.getPathCount();
     dtPolyRef validPath[CorridorCapacity];
     memcpy(validPath, valid->corridor.getPath(), sizeof(dtPolyRef) * validCount);
 
-    // null navmesh는 거짓이고 아무것도 바꾸지 않는다.
-    CHECK(!crowd.rebindNavMesh(nullptr));
-    CHECK(agent->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH);
-    CHECK(agent->targetPathqRef == first);
-    CHECK(dtStatusInProgress(queue->getRequestStatus(first)));
+    REQUIRE(NavMeshBuilder::ResizeTilePool(navMesh, navMesh.TilePoolSize() * 2u));
     CHECK(crowd.getNavMeshQuery()->getAttachedNavMesh() == state->mesh);
-
-    REQUIRE(crowd.rebindNavMesh(grownState->mesh));
-    CHECK(agent->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_QUEUE);
-    CHECK(agent->targetPathqRef == DT_PATHQ_INVALID);
-    CHECK(dtStatusFailed(queue->getRequestStatus(first)));
-    CHECK(crowd.getNavMeshQuery()->getAttachedNavMesh() == grownState->mesh);
-    CHECK(queue->getNavQuery()->getAttachedNavMesh() == grownState->mesh);
-    CHECK(valid->targetState == DT_CROWDAGENT_TARGET_VALID);
+    CHECK(queue->getNavQuery()->getAttachedNavMesh() == state->mesh);
+    CHECK(agent->targetPathqRef == request);
+    CHECK(dtStatusInProgress(queue->getRequestStatus(request)));
     CHECK(valid->corridor.getPathCount() == validCount);
     CHECK(memcmp(valid->corridor.getPath(), validPath, sizeof(dtPolyRef) * validCount) == 0);
-
-    // 다음 update가 다시 줄 세운다(새 handle — 낡은 ref와 겹치지 않는다).
-    REQUIRE(crowd.cacheActiveAgents() == 2);
-    crowd.updateStepPaths(StepSeconds, nullptr);
-    REQUIRE(agent->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH);
-    const dtPathQueueRef second = agent->targetPathqRef;
-    // handle은 계속 오른다(rebind가 되돌리면 1부터 다시 줘 낡은 ref와 겹칠 수 있다).
-    CHECK(second > first);
-    CHECK(dtStatusInProgress(queue->getRequestStatus(second)));
     REQUIRE(PlanUpdates(crowd, searching) > 0);
     CHECK(!agent->partial);
     CHECK(agent->corridor.getLastPoly() == agent->targetRef);

@@ -58,6 +58,8 @@ public:
     bool IsDeviceLost() const noexcept override;
     // RenderLane::BeginFrame(프레임 slot 확보) 대기 시간이다.
     double LastDrawWaitMilliseconds() const noexcept override;
+    // 렌더 lane 짝이 버린 대상 수다(UiLaneRenderer::DroppedTargets).
+    uint64 DroppedTargetCount() const noexcept override;
     // 마지막으로 제출한 DrawWindows의 렌더 lane 프레임 번호다(RenderLane FrameTicket — 1부터, 아직
     // 없으면 0). 렌더 lane 프레임 함수의 RenderFrameContext::FrameNumber와 같은 번호라, GPU 계측
     // 기록(GpuTrace 프레임 번호)을 게임 lane 프레임 범위와 맞출 때 쓴다(Docs/Design/UiToolkit

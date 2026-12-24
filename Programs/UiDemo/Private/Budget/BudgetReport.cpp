@@ -7,6 +7,7 @@
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
+#include <UiFramework/Statistics/UiStatisticsPublisher.h>
 
 namespace rocks::ui::budget {
 
@@ -227,6 +228,19 @@ void WriteBudgetCase(JsonWriter& writer, const BudgetCaseResult& result) noexcep
 
     (void)writer.EndArray();
     (void)writer.EndObject();
+    (void)writer.Key("ui");
+    (void)writer.BeginObject();
+    for (usize index = 0; index < UiStatisticCount; ++index) {
+        (void)writer.Key(UiStatisticsPublisher::CounterName(static_cast<UiStatistic>(index)));
+        (void)writer.BeginObject();
+        (void)writer.Key("average");
+        (void)writer.Double(result.ui.Average(index));
+        (void)writer.Key("max");
+        (void)writer.UInt64(result.ui.maximums[index]);
+        (void)writer.EndObject();
+    }
+
+    (void)writer.EndObject();
     if (result.counted) {
         const ListViewStats& stats = result.listStats;
         (void)writer.Key("list");
@@ -304,6 +318,22 @@ void LogBudget(const BudgetRunInfo& info, Span<const BudgetCaseResult> cases) no
                   result.laneResidual.p95, result.gpuBusy.p50, result.gpuBusy.p95,
                   result.gpuBusy.maximum, result.gpuSpan.p95, result.recordingsPerFrame,
                   result.timestampInvalid);
+        const auto average = [&result](UiStatistic statistic) noexcept {
+            return result.ui.Average(static_cast<usize>(statistic));
+        };
+        Log::Info(LogUiDemo,
+                  "Budget {Scene}/{Case}: per frame average paint calls {Paints:.1f}, rebuilds "
+                  "{Rebuilds:.2f}, reused branches {Branches:.1f}, layout invalidations "
+                  "{Layouts:.1f}, paint invalidations {PaintInvalidations:.1f}, retained captures "
+                  "{Captures:.2f} of {Targets:.0f} targets, list rows {Rows:.0f}, commands "
+                  "{Commands:.1f}, vertices {Vertices:.0f}, clipped commands {Clipped:.1f}",
+                  info.scene, result.name, average(UiStatistic::PaintCalls),
+                  average(UiStatistic::PaintRebuilds), average(UiStatistic::PaintReusedBranches),
+                  average(UiStatistic::InvalidationsLayout),
+                  average(UiStatistic::InvalidationsPaint), average(UiStatistic::RetainedCaptures),
+                  average(UiStatistic::RetainedTargets), average(UiStatistic::ListRows),
+                  average(UiStatistic::BatchCommands), average(UiStatistic::BatchVertices),
+                  average(UiStatistic::ClipCommands));
         if (result.cpuLoadKnown && result.otherCpuLoadIntervals == 0) {
             Log::Info(LogUiDemo,
                       "Budget {Scene}/{Case}: other processes used {Load:.3f} of the machine CPU "

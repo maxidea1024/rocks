@@ -95,7 +95,7 @@ bool IsValidExternalField(const FieldSchema& field, const RuntimeFieldOps& ops) 
     // 객체 안 접근 칸은 비어 있어야 한다 — 값 단위 칸은 등록이 dispatcher로 채운다.
     if (ops.read || ops.write || ops.writeStaged || ops.readStaged || ops.encode || ops.decode ||
         ops.path || ops.storage || ops.setter || ops.getter || ops.apply || ops.container ||
-        ops.onReplicated) {
+        ops.onReplicated || ops.assignReference) {
         return false;
     }
 

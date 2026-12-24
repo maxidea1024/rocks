@@ -102,6 +102,7 @@ UiToolkit 3.4절 lane 모델을 따른다: 측정·shaping·cache 조회는 UI l
 | FT2c | shaping·측정(6.4절) |
 | FT2d | 래스터·글리프 cache CPU(6.5–6.6절) |
 | FT2e | 전처리 geometry·거리장(6.5절) |
+| FT2f | **남음.** 전처리 geometry에서 윤곽의 자기 교차 풀기(10장 FT2f 행) |
 
 **FT2a API.**
 - `TextLayout`(Runtime, Core만 의존):

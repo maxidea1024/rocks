@@ -85,6 +85,9 @@ inline constexpr const char* DynamicLayer =
     R"({ "Navigation": { "runtimeGeneration": "Dynamic" } })";
 inline constexpr const char* ModifiersOnlyLayer =
     R"({ "Navigation": { "runtimeGeneration": "DynamicModifiersOnly" } })";
+// 셀 tile을 편입하고 내릴 때 한 번에 붙이고 뗀다. AttachFixture가 엔진 층으로 깔고, 나눠 붙이는
+// 시험(NavStreamedAttachTests.cpp)은 자기 층으로 덮는다.
+inline constexpr const char* AtOnceLayer = R"({ "Navigation": { "maxStreamedTilesPerTick": 0 } })";
 // 활성 tile 모드(invoker 둘레만 짓기)의 ModifiersOnly다(레벨 데이터를 붙이지 않는다).
 inline constexpr const char* InvokerModifiersOnlyLayer = R"({
   "Navigation": { "runtimeGeneration": "DynamicModifiersOnly", "generateOnlyAroundInvokers": true }
@@ -191,22 +194,24 @@ struct AttachFixture {
     explicit AttachFixture(StringView layer = {}, WorldKind kind = WorldKind::Game,
                            WorkerScheduler* scheduler = nullptr) noexcept
         : types(allocator), modules(types, allocator) {
-        registered = RegisterWorldTypes(modules).IsOk() && RegisterNavigationTypes(modules).IsOk();
-        if (!layer.IsEmpty()) {
-            rocks::config::ConfigContext& context = settings.Context();
-            registered = registered && RegisterWorldTypes(settings.registration).IsOk() &&
-                         RegisterNavigationTypes(settings.registration).IsOk() &&
-                         context.RegisterSettings<NavigationSettings>().IsOk() &&
-                         context
-                             .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5",
-                                           "Engine", "<engine>", layer)
-                             .IsOk() &&
-                         context.Sync().IsOk();
-        }
-
+        rocks::config::ConfigContext& context = settings.Context();
+        registered =
+            RegisterWorldTypes(modules).IsOk() && RegisterNavigationTypes(modules).IsOk() &&
+            RegisterWorldTypes(settings.registration).IsOk() &&
+            RegisterNavigationTypes(settings.registration).IsOk() &&
+            context.RegisterSettings<NavigationSettings>().IsOk() &&
+            context
+                .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
+                              "<engine>", StringView(AtOnceLayer))
+                .IsOk() &&
+            (layer.IsEmpty() || context
+                                    .AddLayerText(rocks::config::ConfigLayer::Project,
+                                                  "Project.json5", "Engine", "<project>", layer)
+                                    .IsOk()) &&
+            context.Sync().IsOk();
         subsystemTypes[0] = NavigationWorldSubsystem::Type();
         CreateWorld(Span<const WorldSubsystemType>(subsystemTypes, 1), kind, scheduler,
-                    layer.IsEmpty() ? nullptr : &settings.Context());
+                    &settings.Context());
     }
 
     ~AttachFixture() {
@@ -327,7 +332,7 @@ struct AttachFixture {
         LevelAdoptOptions options;
         options.levelInstanceGuid = Guid{LevelInstanceHigh, ++levelCount};
         options.levelAsset = asset;
-        options.navigationData = data;
+        options.navigationData = LevelNavigationData::Borrow(data);
         options.levelTransform = levelTransform;
         return AdoptGraph(bytes.Value().View(), Move(options));
     }
@@ -340,7 +345,7 @@ struct AttachFixture {
 
         LevelAdoptOptions options;
         options.levelAsset = StreamedMap;
-        options.navigationData = data;
+        options.navigationData = LevelNavigationData::Borrow(data);
         options.main = true;
         return AdoptGraph(mainGraph.View(), Move(options));
     }
@@ -357,6 +362,12 @@ struct AttachFixture {
 
     // baseNavigation이면 저장한 navmesh가 담은 셀이다(8.7.1절).
     ObjectHandle AdoptCellWith(Span<const uint8> data, int32 cell, bool baseNavigation) noexcept {
+        return AdoptCellData(LevelNavigationData::Borrow(data), cell, baseNavigation);
+    }
+
+    // AdoptCellWith와 같되 byte를 쥔 데이터를 넘길 수 있다.
+    ObjectHandle AdoptCellData(LevelNavigationData&& data, int32 cell,
+                               bool baseNavigation) noexcept {
         if (source.IsNull()) {
             auto created = world->CreateLevel("NavDataLevel");
             if (!created) {
@@ -373,7 +384,7 @@ struct AttachFixture {
 
         LevelAdoptOptions options;
         options.levelAsset = StreamedMap;
-        options.navigationData = data;
+        options.navigationData = Move(data);
         options.streamingCell = cell;
         options.baseNavigation = baseNavigation;
         return AdoptGraph(bytes.Value().View(), Move(options));

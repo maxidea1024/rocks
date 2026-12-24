@@ -217,8 +217,12 @@ Result<WidgetTemplate> GameWidgetBudgetScene::CompileCell(ObjectRegistry& object
     return asset.Compile(objects, allocator_);
 }
 
+Result<ObjectHandle> GameWidgetBudgetScene::WrapCell(ObjectHandle cell, uint32, uint32) noexcept {
+    return Result<ObjectHandle>::Success(cell);
+}
+
 Result<void> GameWidgetBudgetScene::AddCell(const WidgetTemplate& cell, ObjectHandle grid,
-                                            uint32 index) noexcept {
+                                            uint32 index, uint32 caseIndex) noexcept {
     gallery::GalleryWidgetHost& host = Host();
     ObjectRegistry& objects = host.Objects();
     const auto access = objects.OwnerAccess();
@@ -281,16 +285,21 @@ Result<void> GameWidgetBudgetScene::AddCell(const WidgetTemplate& cell, ObjectHa
         return brushed;
     }
 
+    auto placed = WrapCell(user, index, caseIndex);
+    if (!placed) {
+        return Result<void>::Failure(placed.Error());
+    }
+
     return host.Edit<UniformGridPanelWidget>(grid, [&](UniformGridPanelWidget& panel) noexcept {
         const IntVec2 at{static_cast<int32>(index % GameBudgetColumns),
                          static_cast<int32>(index / GameBudgetColumns)};
-        auto added = panel.AddAt(objects, user, at);
+        auto added = panel.AddAt(objects, placed.Value(), at);
         return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     });
 }
 
 Result<SharedPtr<Element>> GameWidgetBudgetScene::Build(BudgetSceneContext& context,
-                                                        uint32) noexcept {
+                                                        uint32 caseIndex) noexcept {
     if (auto ready = PrepareHost(context); !ready) {
         return Result<SharedPtr<Element>>::Failure(ready.Error());
     }
@@ -349,7 +358,7 @@ Result<SharedPtr<Element>> GameWidgetBudgetScene::Build(BudgetSceneContext& cont
     }
 
     for (uint32 index = 0; index < GameBudgetCellCount; ++index) {
-        if (auto added = AddCell(compiled.Value(), grid.Value(), index); !added) {
+        if (auto added = AddCell(compiled.Value(), grid.Value(), index, caseIndex); !added) {
             return Result<SharedPtr<Element>>::Failure(added.Error());
         }
     }

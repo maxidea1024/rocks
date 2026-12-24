@@ -20,6 +20,7 @@
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/Effects/CachePanelWidget.generated.h>
 #include <UiWidget/Core/NamedSlotWidget.generated.h>
 #include <UiWidget/Controls/CheckBoxWidget.generated.h>
 #include <UiWidget/Layout/AnchorCanvasWidget.generated.h>
@@ -55,8 +56,10 @@ constexpr StringView HudBarNames[] = {"HealthBar", "EnergyBar"};
 // 틀·조준선 Border 수와 막대 수다(막대 i는 틀 i 안).
 constexpr usize HudBorderCount = sizeof(HudBorderNames) / sizeof(HudBorderNames[0]);
 constexpr usize HudBarCount = sizeof(HudBarNames) / sizeof(HudBarNames[0]);
-// HUD Widget 수다(canvas 하나, 화면 스택, 틀 둘, 막대 둘, 조준선 둘, 동작 표시줄).
-constexpr usize HudWidgetCount = 9;
+// 고정 부분 캐시 판 안 canvas 이름이다.
+constexpr StringView HudFixedCanvasName = "HudFixedCanvas";
+// HUD Widget 수다(canvas 둘, 고정 부분 캐시 판, 화면 스택, 틀 둘, 막대 둘, 조준선 둘, 동작 표시줄).
+constexpr usize HudWidgetCount = 11;
 // 아이콘 자료의 항목 수다(키보드 그림 둘, 패드 그림 셋).
 constexpr usize SampleKeyboardIcons = 5;
 constexpr usize SampleGamepadIcons = 5;
@@ -159,6 +162,8 @@ struct HudFacts {
     CanvasSlot actionBarSlot{};
     bool actionBarHorizontal = false;
     bool actionBarHasClass = false;
+    // 틀·조준선이 모두 캐시를 켠 고정 부분 판 안에 있고, 그 판이 root의 첫 자식인지다.
+    bool fixedPartsCached = false;
 };
 
 // 트리에서 name Widget을 찾는다(없으면 null).
@@ -242,7 +247,28 @@ bool ReadHudFacts(ObjectRegistry& objects, ObjectHandle asset, HudFacts& out) no
         return false;
     }
 
+    const ObjectHandle fixedHandle = FindHudWidget(objects, tree, SandboxHudFixedName);
+    const ObjectHandle fixedCanvasHandle = FindHudWidget(objects, tree, HudFixedCanvasName);
+    auto fixed = objects.Resolve<CachePanelWidget>(access, fixedHandle);
+    auto fixedCanvas = objects.Resolve<AnchorCanvasWidget>(access, fixedCanvasHandle);
+    if (!fixed || !fixedCanvas) {
+        return false;
+    }
+
     const AnchorCanvasWidget& panel = *canvas.Value().Get().Value();
+    auto fixedContent = fixed.Value().Get().Value()->GetContent(objects);
+    auto first = panel.GetChildAt(objects, 0);
+    out.fixedPartsCached = fixed.Value().Get().Value()->CanCache() && fixedContent &&
+                           fixedContent.Value() == fixedCanvasHandle && first &&
+                           first.Value() == fixedHandle;
+    const AnchorCanvasWidget& fixedPanel = *fixedCanvas.Value().Get().Value();
+    out.fixedPartsCached = out.fixedPartsCached && fixedPanel.ChildCount() == HudBorderCount;
+    for (usize index = 0; out.fixedPartsCached && index < HudBorderCount; ++index) {
+        auto part = fixedPanel.GetChildAt(objects, index);
+        out.fixedPartsCached =
+            part && part.Value() == FindHudWidget(objects, tree, HudBorderNames[index]);
+    }
+
     const usize children = panel.ChildCount();
     if (children < 2) {
         return false;
@@ -412,6 +438,7 @@ void CheckSavedHud(Allocator& allocator, SampleRun& run, StringView project) noe
     // 기준 값: 체력 틀(0번)이 기운 틀(1번)보다 위, 둘 다 왼쪽 아래 기준, 막대는 제 틀 안.
     CHECK(expected.widgetCount == HudWidgetCount);
     CHECK(expected.rootIsCanvas);
+    CHECK(expected.fixedPartsCached);
     CHECK(expected.slots[0].offset.y < expected.slots[1].offset.y);
     CHECK(expected.slots[0].anchorMin == Vec2(0, 1) && expected.slots[1].anchorMin == Vec2(0, 1));
     CHECK(expected.barInFrame[0] && expected.barInFrame[1]);
@@ -452,6 +479,7 @@ void CheckSavedHud(Allocator& allocator, SampleRun& run, StringView project) noe
     REQUIRE(ReadHudFacts(set.Registry(), asset.Value(), actual));
     CHECK(actual.widgetCount == expected.widgetCount);
     CHECK(actual.rootIsCanvas);
+    CHECK(actual.fixedPartsCached);
     for (usize index = 0; index < HudBorderCount; ++index) {
         CHECK(actual.tints[index] == expected.tints[index]);
         CHECK(actual.paddings[index] == expected.paddings[index]);

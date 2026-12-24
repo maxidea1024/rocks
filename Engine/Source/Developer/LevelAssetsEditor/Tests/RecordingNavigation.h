@@ -90,10 +90,10 @@ public:
     void OnNavigationElementChanged(PrimitiveComponent&, NavElementChange) noexcept override {
     }
 
-    void OnLevelAdopting(ObjectHandle, Span<const uint8> data) noexcept override {
+    void OnLevelAdopting(ObjectHandle, LevelNavigationData& data) noexcept override {
         ++adoptions;
         adopted.Clear();
-        (void)adopted.TryAppend(data);
+        (void)adopted.TryAppend(data.Bytes());
     }
 
     // exportError가 None이 아니면 그 오류, 아니면 exportBytes와 exportPending을 돌려준다.

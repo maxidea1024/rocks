@@ -2,6 +2,7 @@
 #include <Config/Tests/ConfigTestSupport.h>
 #include <TestSupport/Test.h>
 #include <Crypto/KeyId.h>
+#include <NetTransport/NetReliableChannel.h>
 #include <NetTransport/NetTransportSettings.h>
 
 namespace rocks::net::test {
@@ -88,6 +89,28 @@ TEST(NetTransportSettings_ValuesReachTheDescription) {
     CHECK(desc.socket.receiveBufferBytes == 64 * 1024);
     CHECK(desc.connection.captureBytes == 8192 && NetCaptureRingBytesSetting() == 8192);
     CHECK(desc.stats.detail == 2 && desc.maskAddresses);
+}
+
+// 가장 큰 메시지도 언젠가는 보낼 수 있어야 한다.
+TEST(NetTransportSettings_QueuesHoldTheLargestMessageTwice) {
+    ConfigFixture fixture(DevelopmentRules());
+    config::ConfigContext& settings = fixture.Context();
+    REQUIRE(RegisterNetTransportSettings(settings));
+    REQUIRE(Set(settings, "net.reliable.max_queued", "16"));
+    REQUIRE(settings.Sync());
+    NetEndpointDesc desc;
+    ApplyNetTransportSettings(desc);
+    NetReliableChannel channel;
+    REQUIRE(channel.TryInitialize(desc.connection.reliable));
+    CHECK(channel.Room().now == NetMaxReliableMessageBytes);
+    CHECK(channel.Room().largest == NetMaxReliableMessageBytes);
+
+    REQUIRE(Set(settings, "net.reliable.max_message", "8"));
+    REQUIRE(Set(settings, "net.reliable.max_queued", "64"));
+    REQUIRE(settings.Sync());
+    ApplyNetTransportSettings(desc);
+    CHECK(desc.connection.reliable.maxMessageBytes == 8 * 1024);
+    CHECK(desc.connection.reliable.maxQueuedBytes == 64 * 1024);
 }
 
 #if !ROCKS_BUILD_RELEASE

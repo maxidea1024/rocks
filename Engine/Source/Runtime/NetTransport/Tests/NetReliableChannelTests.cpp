@@ -79,7 +79,7 @@ struct Link {
 
     void ResolveOldest() noexcept {
         for (const NetPacketItem& item : inFlight[0].items) {
-            confirmed += sender.OnFragmentFate(item, inFlight[0].arrives) ? 1 : 0;
+            confirmed += sender.OnFragmentFate(item, inFlight[0].arrives);
         }
 
         (void)inFlight.TryRemoveAt(0);
@@ -100,6 +100,16 @@ struct Link {
     uint32 confirmed = 0;
     bool accepted = true;
 };
+
+Array<uint8> TakeReady(NetReliableChannel& channel) noexcept {
+    Array<uint8> bytes(NetAllocator());
+    CHECK(bytes.TryAppend(channel.PeekReady()));
+    if (!bytes.IsEmpty()) {
+        channel.PopReady();
+    }
+
+    return bytes;
+}
 
 struct Fragment {
     uint32 sequence = 0;
@@ -148,9 +158,9 @@ TEST(NetReliable_SizesAroundTheFragmentArriveIntact) {
             REQUIRE(link.SendPacket(true) != 0);
         }
 
-        const Array<uint8> message = link.receiver.TakeReady();
+        const Array<uint8> message = TakeReady(link.receiver);
         CHECK(IsMessage(message.View(), number, size));
-        CHECK(link.receiver.TakeReady().IsEmpty());
+        CHECK(TakeReady(link.receiver).IsEmpty());
         ++number;
     }
 
@@ -175,6 +185,37 @@ TEST(NetReliable_RejectsSizesItCannotCarry) {
           ErrorCode::InvalidArgument);
 }
 
+// 미룰 수 있는 메시지는 대기열의 절반까지만 채운다.
+TEST(NetReliable_RoomLeavesHalfTheQueue) {
+    constexpr usize Queue = 4000;
+    constexpr usize Half = Queue / 2 - NetReliableMessageCost;
+    Link link;
+    REQUIRE(link.Start({.maxMessageBytes = 3000, .maxQueuedBytes = Queue}));
+    CHECK((link.sender.Room().now == Half && link.sender.Room().largest == Half));
+    REQUIRE(link.sender.TryQueue(MakeMessage(0, 500).View()));
+    CHECK(link.sender.Room().now == Half - 500 - NetReliableMessageCost);
+    REQUIRE(link.sender.TryQueue(MakeMessage(1, link.sender.Room().now).View()));
+    CHECK((link.sender.Room().now == 0 && link.sender.Room().largest == Half));
+    // 미룰 수 없는 메시지는 나머지 절반을 쓴다.
+    REQUIRE(link.sender.TryQueue(MakeMessage(2, 1900).View()));
+    CHECK(link.sender.Room().now == 0);
+
+    for (uint32 packet = 0; packet < 12; ++packet) {
+        (void)link.SendPacket(true);
+    }
+
+    while (!link.inFlight.IsEmpty()) {
+        link.ResolveOldest();
+    }
+
+    CHECK((link.accepted && link.sender.QueuedBytes() == 0));
+    CHECK(link.sender.Room().now == Half);
+
+    Link small;
+    REQUIRE(small.Start({.maxMessageBytes = 100, .maxQueuedBytes = Queue}));
+    CHECK((small.sender.Room().now == 100 && small.sender.Room().largest == 100));
+}
+
 TEST(NetReliable_OnlyLostFragmentsAreSentAgain) {
     Link link;
     REQUIRE(link.Start());
@@ -196,8 +237,34 @@ TEST(NetReliable_OnlyLostFragmentsAreSentAgain) {
 
     CHECK(link.stats.Total(StatReliableSent) == 10);
     CHECK(link.stats.Total(StatReliableResent) == 3);
-    CHECK(IsMessage(link.receiver.TakeReady().View(), 0, NetReliableFragmentBytes * 10));
+    CHECK(IsMessage(TakeReady(link.receiver).View(), 0, NetReliableFragmentBytes * 10));
     CHECK(link.confirmed == 1);
+}
+
+TEST(NetReliable_ConfirmsInTheOrderSent) {
+    // 뒤의 것이 먼저 도착해도 앞의 것을 기다린다. 받는 쪽도 그때까지 처리하지 못한다.
+    Link link;
+    REQUIRE(link.Start());
+    link.delay = 100;
+    for (uint32 number = 0; number < 3; ++number) {
+        REQUIRE(link.sender.TryQueue(MakeMessage(number, NetReliableFragmentBytes).View()));
+        CHECK(link.SendPacket(number != 0) == 1);
+    }
+
+    CHECK(TakeReady(link.receiver).IsEmpty());
+    link.Settle();
+    CHECK((link.confirmed == 0 && link.sender.OldestUnconfirmed() == 0));
+    CHECK(link.SendPacket(true) == 1);
+    link.Settle();
+    CHECK((link.confirmed == 3 && link.sender.OldestUnconfirmed() == 3));
+
+    // 빼지 않은 메시지는 그대로 있다.
+    for (uint32 number = 0; number < 3; ++number) {
+        CHECK(IsMessage(link.receiver.PeekReady(), number, NetReliableFragmentBytes));
+        CHECK(IsMessage(TakeReady(link.receiver).View(), number, NetReliableFragmentBytes));
+    }
+
+    CHECK((link.receiver.PeekReady().IsEmpty() && link.accepted));
 }
 
 TEST(NetReliable_OrderSurvivesHeavyLossAcrossManyWindows) {
@@ -221,7 +288,7 @@ TEST(NetReliable_OrderSurvivesHeavyLossAcrossManyWindows) {
         random = random * 1'664'525U + 1'013'904'223U;
         (void)link.SendPacket((random >> 16) % 10 >= 4);
         for (;;) {
-            const Array<uint8> message = link.receiver.TakeReady();
+            const Array<uint8> message = TakeReady(link.receiver);
             if (message.IsEmpty()) {
                 break;
             }
@@ -269,7 +336,7 @@ TEST(NetReliable_WindowsHoldBackNewMessages) {
 
     CHECK(!large.sender.HasPending());
     large.Settle();
-    CHECK(large.confirmed == 1 && large.sender.IsWindowFull());
+    CHECK(large.confirmed == 0 && large.sender.IsWindowFull());
     CHECK(large.SendPacket(true) == 1);
     large.Settle();
     CHECK(large.confirmed == 2 && !large.sender.IsWindowFull() && large.accepted);
@@ -295,10 +362,10 @@ TEST(NetReliable_InvalidFragmentsAreRejected) {
     // 앞 조각과 총수가 다르다.
     CHECK(Deliver(receiver, {.index = 1, .count = 2, .split = true}) == Accepted);
     CHECK(Deliver(receiver, {.index = 2, .count = 3, .split = true}) == Invalid);
-    CHECK(receiver.TakeReady().IsEmpty());
+    CHECK(TakeReady(receiver).IsEmpty());
     CHECK(Deliver(receiver, {.count = 2, .byteCount = NetReliableFragmentBytes, .split = true}) ==
           Accepted);
-    CHECK(receiver.TakeReady().Size() == NetReliableFragmentBytes + 1);
+    CHECK(TakeReady(receiver).Size() == NetReliableFragmentBytes + 1);
 
     // 받을 크기를 줄이면 총수만 보고도 거절한다.
     receiver.SetReceiveLimits(4096, 8);

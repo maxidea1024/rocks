@@ -11,7 +11,7 @@
 // RichText 동작 보강 시험이다(Docs/Design/UiToolkit 27.14절 — UW4r 리뷰 반영): 마크업 가장자리(빈
 // 글·태그만·원문의 진짜 U+FFFC), 데코레이터 등록 순서·실패 시 바깥 스타일 내용, 선택 바탕이 실제로
 // 그려지는지(초점 없으면 흐림), 여러 줄 링크의 조각별 초점 외곽선, 말줄임으로 숨은 인라인 Element의
-// 보이기, 셰이퍼 없는 넘침 정책, 링크 서비스 실패 전달.
+// 보이기, 셰이퍼 없는 넘침 정책, 링크 서비스 실패 전달, 태그 밖 run 스타일, 말줄임 표지 크기.
 
 namespace rocks::ui {
 
@@ -211,7 +211,7 @@ TEST(UiFramework_RichTextLinkFocusOutlinesEveryPiece) {
     CHECK(bench.FocusOutlines() == 2);
 }
 
-// 말줄임으로 숨은 인라인 Element는 HitTestInvisible이고(Tab에서 빠진다), 다시 보이면 원래 값이다.
+// 말줄임으로 숨은 인라인 Element는 Hidden이고(그리지 않고 Tab에서 빠진다), 다시 보이면 원래 값이다.
 TEST(UiFramework_RichTextHiddenInlineElementLeavesTabOrder) {
     SystemAllocator allocator;
     RichBench bench(allocator);
@@ -222,7 +222,7 @@ TEST(UiFramework_RichTextHiddenInlineElementLeavesTabOrder) {
     REQUIRE(bench.Set("abcdefgh <box/>"));
     REQUIRE(bench.Layout({30, 20}));
     REQUIRE(boxes.Value()->button);
-    CHECK(boxes.Value()->button->GetVisibility() == Visibility::HitTestInvisible);
+    CHECK(boxes.Value()->button->GetVisibility() == Visibility::Hidden);
     REQUIRE(bench.Layout({200, 20}));
     CHECK(boxes.Value()->button->GetVisibility() == Visibility::Visible);
 }
@@ -241,6 +241,57 @@ TEST(UiFramework_RichTextReportsMissingShaperAndServiceFailure) {
     auto failing = SharedPtr<BehaviorFailingLinks>::TryMake(bench.allocator);
     REQUIRE(failing && bench.app.SetLinkService(failing.Value()));
     CHECK(bench.rich.rich->ActivateLink(0).Error() == ErrorCode::DependencyFailed);
+}
+
+// 태그 없는 글자의 run 스타일(SetBaseRun — 53.9.2절 5항): 태그는 그 안에 중첩된 것처럼 덮고, 링크
+// 밑줄은 링크 규칙이 이긴다. 전체 글자 툴팁 사본은 색만 툴팁 글자색이고 나머지는 같다.
+TEST(UiFramework_RichTextBaseRunActsAsOuterStyle) {
+    SystemAllocator allocator;
+    RichBench bench(allocator);
+    REQUIRE(bench.Make());
+    RichText& rich = *bench.rich;
+    REQUIRE(rich.Styles().Set("upright", {.italic = false}));
+    const ColorRef red = ColorRef::Specified({1, 0, 0, 1});
+    rich.SetBaseRun({.typeface = Typeface::Bold, .italic = true, .color = red, .underline = true});
+    REQUIRE(bench.Set("a<upright>b</><Code>c</><a href=\"https://example.com/\">d</>"));
+    REQUIRE(bench.shaper->runs.Size() == 4);
+    CHECK(bench.shaper->runs[0].font.typeface == Typeface::BoldItalic);
+    CHECK(bench.shaper->runs[1].font.typeface == Typeface::Bold);
+    CHECK(bench.shaper->runs[3].font.typeface == Typeface::BoldItalic);
+    const auto decorations = rich.Label()->Decorations();
+    REQUIRE(decorations.Size() == 4);
+    CHECK(decorations[0].color == Optional<ColorRef>(red) && !decorations[0].highlight);
+    CHECK(decorations[0].underline == LabelUnderline::Solid);
+    CHECK(decorations[1].underline == LabelUnderline::Solid);
+    CHECK(decorations[2].highlight == Optional<ColorRef>(ColorRef::FromTheme(ThemeSlot::Input)));
+    CHECK(decorations[3].underline == LabelUnderline::Dotted);
+
+    REQUIRE(rich.SetOverflow(TextOverflow::End));
+    REQUIRE(bench.Layout({12, 20}));
+    REQUIRE(rich.Label()->IsTruncated());
+    // 드러내는 중에는 전체 글자 툴팁이 없다(53.9.4절).
+    REQUIRE(rich.SetRevealedClusters(1));
+    CHECK(rich.MakeToolTip().Error() == ErrorCode::NotFound);
+    REQUIRE(rich.SetRevealedClusters({}));
+    REQUIRE(rich.MakeToolTip());
+    REQUIRE(bench.shaper->runs.Size() == 4);
+    CHECK(bench.shaper->runs[0].font.typeface == Typeface::BoldItalic);
+    CHECK(bench.shaper->runs[1].font.typeface == Typeface::Bold);
+}
+
+// 기본 글꼴 크기를 바꾸면 말줄임 표지도 새 크기로 다시 만든다.
+TEST(UiFramework_RichTextFontSizeReshapesEllipsis) {
+    SystemAllocator allocator;
+    RichBench bench(allocator);
+    REQUIRE(bench.Make());
+    REQUIRE(bench.rich->SetOverflow(TextOverflow::End));
+    REQUIRE(bench.Set("abcdefghijklmnop"));
+    REQUIRE(bench.rich->SetTextStyle({.font = {.size = RichTestFontSize / 2}}));
+    // 글자와 표지가 모두 폭 2.5다: 폭 20에 글자 일곱과 표지가 들어간다(표지가 앞 크기 5면 여섯).
+    REQUIRE(bench.Layout({20, 20}));
+    REQUIRE(bench.rich->Label()->IsElided());
+    REQUIRE(bench.rich->Label()->VisibleRuns().Size() == 1);
+    CHECK(bench.rich->Label()->VisibleRuns()[0].count == 7);
 }
 
 } // namespace rocks::ui

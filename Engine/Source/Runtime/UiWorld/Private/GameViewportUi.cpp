@@ -72,6 +72,7 @@ GameViewportUi::~GameViewportUi() noexcept {
     }
 
     ReleaseCapture();
+    DetachRenderer();
     app_.SetRoot({});
     entries_.Clear();
     fullScreen_ = {};
@@ -125,6 +126,10 @@ Result<void> GameViewportUi::Resize(uint32 width, uint32 height, float scale) no
     height_ = height;
     scale_ = scale;
     return Result<void>::Success();
+}
+
+Vec2 GameViewportUi::LogicalSize() const noexcept {
+    return Vec2(static_cast<float>(width_) / scale_, static_cast<float>(height_) / scale_);
 }
 
 void GameViewportUi::SetFullscreen(bool fullscreen) noexcept {
@@ -245,33 +250,114 @@ ui::Application& GameViewportUi::App() noexcept {
     return app_;
 }
 
+Result<void> GameViewportUi::AttachRenderer(ui::UiRenderer& renderer,
+                                            ui::VectorImageResolver* vectorImages) noexcept {
+    if (surfaces_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // 게임 UI는 창과 같은 감마 공간에서 섞는다(53.8절 3항).
+    auto surfaces = UniquePtr<ui::SurfaceRecorder>::TryMake(allocator_, allocator_, renderer,
+                                                            ui::UiTargetBlendSpace::Gamma);
+    if (!surfaces) {
+        return Result<void>::Failure(surfaces.Error());
+    }
+
+    surfaces_ = Move(surfaces.Value());
+    renderer_ = &renderer;
+    surfaces_->SetVectorImages(vectorImages);
+    app_.SetVectorImageResolver(vectorImages);
+    return Result<void>::Success();
+}
+
+void GameViewportUi::DetachRenderer() noexcept {
+    if (!surfaces_) {
+        return;
+    }
+
+    app_.SetVectorImageResolver(nullptr);
+    surfaces_.Reset();
+    renderer_ = nullptr;
+    // 숨긴 화면은 더 기록하지 않을 수 있다. 다시 기록하면 그 프레임 값을 낸다.
+    statistics_.Withdraw();
+}
+
+void GameViewportUi::InvalidateSurfaces() noexcept {
+    if (surfaces_) {
+        surfaces_->InvalidateCaptures();
+    }
+}
+
+void GameViewportUi::AdvanceTextureContentSeen(uint64 beforeUpload) noexcept {
+    if (surfaces_) {
+        surfaces_->AdvanceTextureContentSeen(beforeUpload);
+    }
+}
+
 void GameViewportUi::BeginFrame() noexcept {
+    if (!recordedFrame_) {
+        statistics_.PublishIdle();
+    }
+
+    recordedFrame_ = false;
     app_.BeginFrame();
 }
 
-Result<void> GameViewportUi::UpdateBatch() noexcept {
+Result<void> GameViewportUi::UpdateBatch(ui::UiDrawBuffer& buffer) noexcept {
     if (!root_ || width_ == 0 || height_ == 0) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     // 배율은 창 루트 변환으로 준다(ScreenOverlay·UiDemo와 같은 방식 — UiToolkit 19.2절).
-    const Vec2 viewport(static_cast<float>(width_) / scale_, static_cast<float>(height_) / scale_);
-    auto cache =
-        app_.UpdatePaintCache(ui::Geometry::Root(viewport, {.m00 = scale_, .m11 = scale_}), scale_);
+    const Vec2 viewport = LogicalSize();
+    if (auto arranged = app_.PrepareLayout(
+            ui::Geometry::Root(viewport, {.m00 = scale_, .m11 = scale_}), scale_);
+        !arranged) {
+        return arranged;
+    }
+
+    // 표면 텍스처가 바뀌면 그것을 그리는 요소가 다시 기록되므로 그리기 목록보다 먼저다. 프레임마다
+    // 대상을 다시 그리는 화면이라 표면이 바뀌었는지는 볼 필요가 없다.
+    if (surfaces_) {
+        (void)surfaces_->CaptureChangedContent(renderer_->HasPendingMaterialUpdates());
+        if (auto recorded = surfaces_->Record(root_, surfaceFrame_++, width_, height_, buffer);
+            !recorded) {
+            return Result<void>::Failure(recorded.Error());
+        }
+    }
+
+    auto cache = app_.UpdateArrangedPaintCache();
     if (!cache) {
         return Result<void>::Failure(cache.Error());
     }
 
-    return batch_.Update(*cache.Value());
+    if (auto updated = batch_.Update(*cache.Value()); !updated) {
+        return updated;
+    }
+
+    statistics_.PublishFrame(app_, surfaces_.Get(), batch_);
+    recordedFrame_ = true;
+    return Result<void>::Success();
+}
+
+void GameViewportUi::DropSurfacePasses(ui::UiDrawBuffer& buffer, usize keep) noexcept {
+    buffer.DiscardPending(keep);
+    InvalidateSurfaces();
 }
 
 Result<void> GameViewportUi::Record(ui::UiWindowSurfaceId window,
                                     ui::UiDrawBuffer& buffer) noexcept {
-    if (auto updated = UpdateBatch(); !updated) {
-        return updated;
+    const usize before = buffer.PendingPassCount();
+    auto recorded = UpdateBatch(buffer);
+    if (recorded) {
+        recorded = buffer.AddWindow(window, width_, height_, GameViewportUnusedClear, batch_);
     }
 
-    return buffer.AddWindow(window, width_, height_, GameViewportUnusedClear, batch_);
+    if (!recorded) {
+        DropSurfacePasses(buffer, before);
+    }
+
+    return recorded;
 }
 
 Result<void> GameViewportUi::RecordToTexture(ui::UiTextureId target,
@@ -280,12 +366,19 @@ Result<void> GameViewportUi::RecordToTexture(ui::UiTextureId target,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto updated = UpdateBatch(); !updated) {
-        return updated;
+    const usize before = buffer.PendingPassCount();
+    auto recorded = UpdateBatch(buffer);
+    if (recorded) {
+        // 투명 바탕이라 장면 위에 그대로 합성된다.
+        recorded =
+            buffer.AddRetainedPass(target, width_, height_, GameViewportTextureClear, batch_);
     }
 
-    // 투명 바탕이라 장면 위에 그대로 합성된다.
-    return buffer.AddRetainedPass(target, width_, height_, GameViewportTextureClear, batch_);
+    if (!recorded) {
+        DropSurfacePasses(buffer, before);
+    }
+
+    return recorded;
 }
 
 Result<InputRoute> GameViewportUi::RouteInput(ObjectHandle player,

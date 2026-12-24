@@ -58,7 +58,11 @@ ObjectHandle ScreenContainerWidget::ActiveScreen() const noexcept {
 }
 
 void ScreenContainerWidget::ReleaseElements() noexcept {
-    (void)ClearScreens();
+    // 화면 통지 안에서 불려 Busy이면 남은 화면은 컨테이너 소멸자가 미룬 해체로 넘긴다(21.4절).
+    if (auto live = NativeContainer()) {
+        (void)live->ReleaseScreens();
+    }
+
     Widget::ReleaseElements();
 }
 } // namespace rocks::ui

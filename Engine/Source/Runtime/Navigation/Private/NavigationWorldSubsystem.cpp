@@ -1169,6 +1169,9 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
                                 : 0.0;
     maxTileJobs_ =
         settings != nullptr ? settings->maxSimultaneousTileJobs : NavDefaultMaxSimultaneousTileJobs;
+    maxStreamedTiles_ =
+        settings != nullptr ? settings->maxStreamedTilesPerTick : NavDefaultMaxStreamedTilesPerTick;
+    playing_ = false;
     // 활성 tile 모드는 Game·Tryout World의 실행 중 갱신만이다(4.10절 NV4c — Editor는 전체, 차이
     // 24).
     invokers_.Clear();
@@ -1315,6 +1318,7 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
 }
 
 void NavigationWorldSubsystem::OnWorldBeginPlay(World& world) noexcept {
+    playing_ = true;
     if (!BuildsOnBeginPlay(world.Kind())) {
         return;
     }
@@ -1348,6 +1352,7 @@ void NavigationWorldSubsystem::OnWorldBeginPlay(World& world) noexcept {
 
 void NavigationWorldSubsystem::OnWorldEndPlay(World&) noexcept {
     // 게임이 끝난 World는 더 짓지 않는다(4.10절 NV4a3b — 정리 중 해제가 영역·Warning을 내지 않게).
+    playing_ = false;
     built_ = false;
     fullRebuildRequested_ = false;
     invokers_.Clear();
@@ -1357,6 +1362,11 @@ void NavigationWorldSubsystem::OnWorldEndPlay(World&) noexcept {
 
     ClearWatchedPaths("EndPlay");
     ClearAsyncPaths("EndPlay");
+    // 줄에 남은 셀 tile은 붙이지도 떼지도 않는다(질의는 지금 navmesh로 한다).
+    if (levelData_) {
+        levelData_->cellWork.Clear();
+    }
+
     if (crowd_) {
         crowd_->EndPlay();
     }
@@ -1437,6 +1447,7 @@ void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
     customLinks_.Reset();
     // 쌓기·미상주 집합은 World 종료 때 레벨 떼기 없이 비운다(5.4절).
     levelData_.Reset();
+    playing_ = false;
     geometryBuilt_ = false;
     invokers_.Clear();
     relevantOwners_.Clear();
@@ -1454,6 +1465,8 @@ void NavigationWorldSubsystem::OnTick(World&, const TickContext& context) noexce
     DeliverAsyncPaths();
     PaintDirtyCustomLinks();
     DropGoneRetiredLevels();
+    // 셀 tile을 정한 수만큼 붙이고 뗀다(8.6.1절). 0이면 줄에 남는 것이 없다.
+    ProcessCellWork(static_cast<usize>(maxStreamedTiles_));
     TickNavMeshes(context);
     // 관찰과 비동기 경로 넘기기는 navmesh 갱신의 모든 경로 끝이다(6.4·6.5절 — 이른 return 포함).
     CheckWatchedPaths();
@@ -3407,11 +3420,6 @@ Result<void> NavigationWorldSubsystem::CommitRebuiltTiles(usize agent,
                     NavMeshBuilder::ResizeTilePool(navMesh, static_cast<uint32>(grown));
                 if (!resized && resized.Error() == ErrorCode::OutOfMemory) {
                     return resized;
-                }
-
-                if (resized) {
-                    // 다시 붙인 tile의 smart link를 표와 맞춘다(6.11절 ND48).
-                    PaintCustomLinks(agent, {}, true);
                 }
 
                 error = resized ? ErrorCode::None : resized.Error();

@@ -215,11 +215,10 @@ public:
     // 지우면 판이 1 오른다. 실패: NotReady, InvalidArgument(Detour가 지우지 못함 — Warning).
     static Result<void> RemoveTile(NavMesh& navMesh, NavTileCoord coord) noexcept;
 
-    // tile 자리를 tilePoolSize로 바꾼다(5.5절 자리 키우기 — 새 Detour navmesh에 tile 사본을 모두
-    // 붙인 뒤 바꿔 끼운다, 실패하면 navMesh는 그대로). 원점·계획·경계·빌드 번호는 그대로이고 poly
-    // ref가 바뀌므로 판이 1 오른다. tile 자리와 salt는 그대로라 옛 poly ref는 같은 뜻이다(6.4절 —
-    // 경로 관찰). 실패: NotReady, InvalidArgument(지금 자리 수보다 작음 — 키우기만, Detour 한도
-    // 넘음), OutOfMemory.
+    // tile 자리를 tilePoolSize로 키운다(8.6.2절). tile을 복사하거나 다시 잇지 않고 자리 배열만 새로
+    // 잡는다. tile의 자리·salt·link가 그대로라 옛 poly ref는 같은 뜻이고(6.4절 — 경로 관찰) 질의
+    // 문맥과 crowd도 그대로 쓴다. 판이 1 오른다. 실패하면 navMesh는 그대로다: NotReady,
+    // InvalidArgument(지금 자리 수보다 작음 — 키우기만, Detour 한도 넘음), OutOfMemory.
     static Result<void> ResizeTilePool(NavMesh& navMesh, uint32 tilePoolSize) noexcept;
 
     // 데이터만 있는 navmesh의 경계와 높이 범위(원점 기준 cm)를 바꾼다(5.5절 — 붙은 레벨 상자의 합,

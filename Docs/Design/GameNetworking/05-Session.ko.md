@@ -18,9 +18,9 @@
 | `TravelBegin` | 서버 → 클라 | 새 월드, 월드 번호(전환마다 1 오른다) |
 | `TravelReady` | 클라 → 서버 | 월드 번호 |
 
-- 첫 byte가 종류다: 1 `JoinRequest`, 2 `JoinRejected`, 3 `JoinAccepted`, 4 `WorldReady`, 5 `PlayerStart`, 6 `TravelBegin`, 7 `TravelReady`. 16 이상은 위 계층(복제·셀 보고·큰 상태)의 것이고 참가한 연결(`WorldReady` 뒤)에서만 오간다. 나머지는 `NetBitWriter`로 쓴다. 모르는 종류, 잘리거나 남는 내용, 방향이나 순서가 틀린 메시지는 위반이다. 클라이언트의 위 계층 frame은 `WorldReady`가 도착한 것을 확인한 뒤부터 나간다. frame은 신뢰 메시지를 앞지를 수 있어, 먼저 닿으면 서버가 위반으로 센다.
+- 첫 byte가 종류다: 1 `JoinRequest`, 2 `JoinRejected`, 3 `JoinAccepted`, 4 `WorldReady`, 5 `PlayerStart`, 6 `TravelBegin`, 7 `TravelReady`. 16 이상은 위 계층(복제·셀 보고·큰 상태)의 것이고 참가한 연결(`WorldReady` 뒤)에서만 오간다. 나머지는 `NetBitWriter`로 쓴다. 모르는 종류, 잘리거나 남는 내용, 방향이나 순서가 틀린 메시지는 위반이고 연결을 닫는다. 클라이언트의 위 계층 frame은 `WorldReady`가 도착한 것을 확인한 뒤부터 나간다. frame은 신뢰 메시지를 앞지를 수 있어, 먼저 닿으면 서버가 위반으로 센다.
 - 길이 상한: 빌드 ID 64, 이름 64, 승인 토큰 1,024, 옵션 16개(key 32, value 256, 합계 1,536), 월드 이름 256, 월드 옵션 1,024, 거절 문구 512, 거절 상세 1,024 byte. `JoinRequest`는 어떤 값으로도 참가 전 상한(4 KiB)을 넘지 않는다.
-- 프로토콜 번호는 싣지 않는다. handshake의 version 칸과 `Open` frame이 이미 본다(3.3절). 정적 토큰 테이블 해시도 싣지 않는다. 콘텐츠 manifest 해시에 들어 있다(5.2절).
+- 프로토콜 번호는 싣지 않는다. handshake의 version 칸과 `Open` frame이 이미 본다(3.3절).
 - 정상 종료를 미리 알리는 메시지는 두지 않는다. `Close` frame이 사유와 함께 세 번 나가므로 같은 일을 두 번 하는 셈이다. 상대가 `Close`를 보냈으면 정상 종료다. 세 번을 모두 잃으면 timeout으로 닫히고 재접속을 기다리는 시간만 헛돈다.
 
 첫 Transport 패킷에 `JoinRequest`가 함께 실린다(3.3절). 왕복 수는 Hello·Welcome 1회 + `JoinRequest`·`JoinAccepted` 1회다.
@@ -38,7 +38,7 @@
 
 1. **프로토콜 번호.** 정확히 같아야 한다. handshake에서 이미 봤다(3.3절). wire 형식(3–9장)이 바뀌면 올린다. **빌드 ID는 검증하지 않는다.** 로그와 캡처에 남길 뿐이다. 서버만 고친 빌드나 플랫폼별 빌드가 서로 붙을 수 있어야 하고, 붙어도 되는지는 아래 두 해시가 정한다.
 2. **schema 묶음 해시.** 모든 복제 schema와 RPC 서명의 해시(6.2절)를 안정 타입 ID 순으로 모아 BLAKE3로 묶은 값이다(타입 이름을 바꿔도 값이 같다). 다르면 `SchemaMismatch`다. 개발 빌드는 클라이언트가 이어서 schema별 해시 목록을 보내고 서버가 다른 schema 이름을 돌려준다(어느 타입의 어느 필드가 다른지 양쪽 로그에 남는다). 배포 빌드는 이름을 보내지 않는다.
-3. **콘텐츠 manifest 해시.** 쿠킹 manifest의 네트워크 관련 부분(레벨 패키지의 복제 객체 목록, 정적 토큰 테이블)의 해시다. 이 부분은 쿠킹 대상과 무관한 입력으로 만든다(6.9절). 다르면 `ContentMismatch`. 에디터·개발 빌드는 `net.dev.skip_content_check 1`로 건너뛸 수 있다(쿠킹하지 않은 콘텐츠로 시험할 때).
+3. **콘텐츠 manifest 해시.** 쿠킹 manifest의 네트워크 관련 부분(레벨 패키지의 복제 객체 목록)의 해시다. 이 부분은 쿠킹 대상(클라이언트·서버)과 무관한 입력으로 만든다. 다르면 `ContentMismatch`. 에디터·개발 빌드는 `net.dev.skip_content_check 1`로 건너뛸 수 있다(쿠킹하지 않은 콘텐츠로 시험할 때).
 4. **정원.** 접속 수가 정원(`net.session.max_players`)에 닿았으면 `ServerFull`이다. 외부 호출이 드는 다음 단계보다 먼저 본다. 승인을 기다리는 연결도 센다(여럿이 함께 기다리다 정원을 넘지 않는다).
 5. **승인 토큰.** `NetAuthProvider`가 검증한다(5.4절).
 6. **게임 규칙 승인.** GameDirector의 `ApproveJoin`(5.3절).
@@ -83,9 +83,10 @@ struct NetAuthResult { String account; String displayName; uint32 flags; /* Admi
 1. 서버 게임 코드가 `NetHost::TravelTo(월드, 옵션)`을 부른다.
 2. 서버는 모든 연결에 `TravelBegin`(새 월드 번호)을 보내고 복제 범위를 비운다(객체 파괴 레코드를 보내지 않는다 — 클라이언트는 World를 통째로 버린다). 클라이언트는 `TravelBegin`을 받으면 아직 보내지 않은 RPC와 입력을 버린다. 그 사이에 엇갈린 `State`·`Input`·`Rpc` frame은 월드 번호가 달라 양쪽에서 건너뛴다(3.5절).
 3. 서버는 이어받을 상태를 모은다: PlayerState의 `SaveForTravel`이 `TravelRecord`를 만들고, 새 World의 PlayerState가 `RestoreFromTravel`로 받는다(`OpenWorld`는 옛 World를 파괴한 뒤 새 World를 만들어 두 PlayerState가 함께 살아 있지 않다. UE `CopyProperties` 대응). 게임이 등록한 이어받기 상태는 GameDirector의 같은 이름 함수가 맡는다(엔진 런타임 44장).
-4. 서버가 `OpenWorld`로 새 World를 연다. 연결과 `NetPlayer`는 유지된다. 복제 객체 등록부와 동적 토큰 표를 비운다. slot의 generation은 0으로 되돌리지 않고 이어 간다(6.1절).
+4. 서버가 `OpenWorld`로 새 World를 연다. 연결과 `NetPlayer`는 유지된다. 복제 객체 등록부와 토큰 표를 비운다. slot의 generation은 0으로 되돌리지 않고 이어 간다(6.1절).
 5. 클라이언트는 `TravelBegin`을 받으면 새 월드를 로드하고 `TravelReady`를 보낸다. 서버는 그 연결에 대해 5.3절의 Login부터 다시 한다(이어받은 PlayerState를 붙인다).
 
+- 연결마다의 복제 기록도 새로 시작한다. 건너뛴 frame과 메시지도 ACK되므로, 옛 기록을 이어 쓰면 서버만 확정된 것으로 안다. `NetServerReplication`과 `NetClientReplication`은 World마다 하나이고 월드 번호는 만들 때 정해져 바뀌지 않는다. 그래서 옛 기록을 이어 쓰는 길이 없다. 새것에 연결을 더할 때(`AddConnection`) 그 연결이 다음에 쓸 패킷 번호를 주고, 그보다 앞선 패킷의 결말은 버린다. 전환과 엇갈린 `WorldReady`·`TravelReady`는 위반으로 치지 않고 버린다.
 - 전환 중 timeout은 로드 timeout(3.9절)을 쓴다.
 - tick 번호는 전환해도 이어진다.
 - UE의 seamless travel처럼 중간 월드를 거치지 않는다. 연결을 유지한 채 월드만 바꾼다.
@@ -121,7 +122,7 @@ struct NetAuthResult { String account; String displayName; uint32 flags; /* Admi
 | 8 | `ServerFull` | 인원 초과 |
 | 9 | `Rejected` | 게임 규칙이 거절(문구 포함) |
 | 10 | `Kicked`·11 `Banned` | 운영 조치 |
-| 12 | `ProtocolViolation` | 형식 위반 누적(2.8절) |
+| 12 | `ProtocolViolation` | 형식 위반 누적, 받을 수 없는 신뢰 메시지(2.8절) |
 | 13 | `Flood` | 수신 한도 초과 지속(3.12절) |
 | 14 | `ReliableOverflow` | 신뢰 대기열 넘침(3.6절) |
 | 15 | `RpcValidationFailed`·16 `RpcFlood` | RPC 검증 실패·빈도 한도(8.5절) |

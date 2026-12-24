@@ -210,6 +210,11 @@ TEST(LevelCellLoad_AttachesTilesToTheNavMesh) {
             REQUIRE(record.error == ErrorCode::None);
             auto adopted = AdoptPreparedLevel(*scene.world, Move(*record.prepared));
             REQUIRE(adopted);
+            // tile은 편입한 뒤의 Tick이 붙인다(Docs/Design/Navigation 8.6.1절).
+            CHECK(navigation->HasPendingLevelTiles());
+            CHECK(navigation->AgentNavMesh(0).TileCount() == levels.Size());
+            REQUIRE(scene.world->Tick(TickSeconds));
+            CHECK(!navigation->HasPendingLevelTiles());
             CHECK(navigation->AgentNavMesh(0).TileCount() == levels.Size() + 1u);
             if (round != 0) {
                 REQUIRE(levels.TryPushBack(adopted.Value().level));
@@ -218,6 +223,7 @@ TEST(LevelCellLoad_AttachesTilesToTheNavMesh) {
 
             REQUIRE(scene.world->DestroyLevel(adopted.Value().level));
             REQUIRE(scene.world->Settle());
+            REQUIRE(scene.world->Tick(TickSeconds));
             CHECK(navigation->AgentNavMesh(0).TileCount() == levels.Size());
         }
     }

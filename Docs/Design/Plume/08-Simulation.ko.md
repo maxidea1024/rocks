@@ -142,3 +142,4 @@ GPU 경로는 Renderer의 compute·간접 dispatch·async compute 규칙을 따�
 - [8.21 이벤트 — 생성기·처리기·실행 순서(PU5g)](08-Simulation/08.21-Pu5gEvents.ko.md)
 - [8.22 World 연결·`EffectComponent`(PU5h)](08-Simulation/08.22-Pu5hWorldAndComponent.ko.md)
 - [8.23 실효 phase 다시 계산·solo·시간·경계 API(PU5h3c)](08-Simulation/08.23-Pu5h3cPhaseSoloTime.ko.md)
+- [8.24 효과 생성 함수·효과 Actor·카탈로그(PU5h4)](08-Simulation/08.24-Pu5h4SpawnFunctions.ko.md)

@@ -1414,11 +1414,12 @@ TEST(UnrealExchange_MaterialGraphOutputs) {
         REQUIRE(OpenFixture(allocator, "Golden.rxbundle", bundle));
         const ExchangeAsset& golden = bundle.Assets()[FindAsset(bundle, GoldenMaterialPath)];
         for (const OutputLink& link : OutputLinks) {
-            const JsonEdit edits[] = {{"settings.ShadingModel", R"("MSM_FromMaterialExpression")"},
+            // golden이 이은 두 칸(0·3)을 끊고 link만 잇는다. 같은 칸이면 앞의 편집이 이긴다.
+            const JsonEdit edits[] = {{link.path, FromScalar},
+                                      {"settings.ShadingModel", R"("MSM_FromMaterialExpression")"},
                                       {"data.outputs.0.from", "null"},
                                       {"data.outputs.0.mask", "null"},
-                                      {"data.outputs.3.from", "null"},
-                                      {link.path, FromScalar}};
+                                      {"data.outputs.3.from", "null"}};
             Attempt attempt(allocator);
             Run(env, allocator, golden, edits, attempt);
             REQUIRE(attempt.error == ErrorCode::None);
@@ -1637,7 +1638,16 @@ TEST(UnrealExchange_MaterialGraphOutputsMatchPreset) {
             CHECK(fromPins.shadingModels == fromPreset.shadingModels);
             const auto left = fromPins.module.Results();
             const auto right = fromPreset.module.Results();
-            REQUIRE(left.Size() == right.Size());
+            // subsurface 모델의 Opacity 핀은 고전 갈래에서만 활성이다(UE Material.cpp:8012–8081).
+            // 불투명이면 Surface를 거친 쪽에는 그 결과가 없다.
+            const bool opacityPin = model == StringView(R"("MSM_TwoSidedFoliage")");
+            CHECK(left.Size() == right.Size() + (opacityPin ? 1 : 0));
+            usize opacities = 0;
+            for (const auto& actual : left) {
+                opacities += actual.entry == material::IrEntry::Opacity ? 1 : 0;
+            }
+
+            CHECK(opacities == (opacityPin ? 1 : 0));
             for (const auto& expected : right) {
                 usize matched = 0;
                 for (const auto& actual : left) {

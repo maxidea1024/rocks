@@ -52,6 +52,11 @@ bool EditableTextWidget::IsReadOnly() const noexcept {
     return readOnly_;
 }
 
+bool EditableTextWidget::IsComposing() const noexcept {
+    const auto* editor = LiveEditor(*this);
+    return editor && editor->IsComposing();
+}
+
 void EditableTextWidget::SetReadOnly(bool readOnly) noexcept {
     if (auto* editor = LiveEditor(*this)) {
         editor->SetReadOnly(readOnly);

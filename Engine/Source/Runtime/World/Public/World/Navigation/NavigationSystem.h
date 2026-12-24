@@ -6,6 +6,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
+#include <World/Navigation/LevelNavigationData.h>
 #include <World/Navigation/NavAgentProperties.h>
 #include <World/Navigation/NavElementChange.h>
 #include <World/Navigation/NavLinkId.h>
@@ -266,10 +267,11 @@ public:
 
     // 레벨이 편입된다(Docs/Design/Navigation 5.4절 NV5 — 레벨 navigation 데이터).
     // World::AdoptLevel이 편입이 확정된 뒤 Actor를 시작하기 전에 부른다. data는
-    // LevelAdoptOptions::navigationData이고 호출 동안만 유효하다(비어도 부른다). 붙이지 못하면 받는
+    // LevelAdoptOptions::navigationData다(비어도 부른다). 호출 뒤에도 읽으려면 옮겨 가진다. 옮긴
+    // 값의 byte는 level이 World에서 내려갈 때까지 유효하다(LevelNavigationData). 붙이지 못하면 받는
     // 쪽이 Warning을 남기고 데이터 없이 간다(World는 결과를 보지 않는다). 기본 구현은 아무것도 하지
     // 않는다.
-    virtual void OnLevelAdopting(ObjectHandle level, Span<const uint8> data) noexcept {
+    virtual void OnLevelAdopting(ObjectHandle level, LevelNavigationData& data) noexcept {
         (void)level;
         (void)data;
     }
@@ -286,6 +288,22 @@ public:
     // 때는 부르지 않는다. 기본 구현은 아무것도 하지 않는다.
     virtual void OnLevelRemoving(ObjectHandle level) noexcept {
         (void)level;
+    }
+
+    // World::BlockTillStreamed가 셀을 다 기다렸다(8.6.1절). 여러 Tick에 나눠 붙이던 레벨 navigation
+    // 데이터를 지금 모두 붙인다. 기본 구현은 아무것도 하지 않는다.
+    virtual void OnStreamingBlocked() noexcept {
+    }
+
+    // 편입한 레벨의 navigation 데이터 가운데 아직 붙이지 않은 것이 있는지다(8.6.1절). 셀이 활성이
+    // 된 뒤에도 몇 Tick 동안 참일 수 있다. 그동안 그 자리에 닿는 경로는 needsStreaming으로 알린다.
+    // 기본 구현은 거짓이다.
+    //
+    // 사용 예(순간 이동한 자리의 길까지 기다리기):
+    //   auto ready = streaming->IsStreamingCompleted(Span<const StreamingSource>(&target, 1));
+    //   if (ready && ready.Value() && !navigation->HasPendingLevelTiles()) { ... }
+    virtual bool HasPendingLevelTiles() const noexcept {
+        return false;
     }
 
     // level에 저장할 navigation 데이터를 out에 쓴다(5.6절 — 편집기 저장이 부른다, out은 비운 뒤

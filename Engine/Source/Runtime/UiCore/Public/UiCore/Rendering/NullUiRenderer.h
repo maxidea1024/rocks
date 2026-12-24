@@ -56,6 +56,14 @@ public:
     Result<void> WaitCapture(uint64 capture) noexcept override;
     Result<void> TakeCapture(uint64 capture, Array<uint8>& rgba) noexcept override;
     Result<void> Flush() noexcept override;
+    uint64 DroppedTargetCount() const noexcept override {
+        return droppedTargets_;
+    }
+
+    // 렌더 lane이 대상 하나를 버린 것으로 친다(DroppedTargetCount를 쓰는 쪽의 시험).
+    void NoteDroppedTarget() noexcept {
+        ++droppedTargets_;
+    }
 
     // 살아 있는 텍스처·창 표면 수다(누수 확인).
     usize LiveTextures() const noexcept;
@@ -76,6 +84,8 @@ protected:
     Result<void> ApplyHdrOutput(const UiHdrOutputSettings& settings) noexcept override;
 
 private:
+    uint64 droppedTargets_ = 0;
+
     // 갱신 검사에 쓰는 등록 때 수다.
     struct MaterialShape {
         usize parameterCount = 0;

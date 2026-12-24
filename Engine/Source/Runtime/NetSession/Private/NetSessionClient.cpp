@@ -170,11 +170,19 @@ void NetSessionClient::OnStabilityChanged(NetConnection& connection, bool unstab
     }
 }
 
-bool NetSessionClient::OnMessage(NetConnection& connection, Span<const uint8> message) noexcept {
+NetFrameOutcome NetSessionClient::OnMessage(NetConnection& connection,
+                                            Span<const uint8> message) noexcept {
     if (message[0] >= NetFirstClientMessageKind) {
-        return ReceivesContent() && handler_->OnMessage(connection, message);
+        return ReceivesContent() ? handler_->OnMessage(connection, message)
+                                 : NetFrameOutcome::Rejected;
     }
 
+    return HandleSessionMessage(connection, message) ? NetFrameOutcome::Accepted
+                                                     : NetFrameOutcome::Rejected;
+}
+
+bool NetSessionClient::HandleSessionMessage(NetConnection& connection,
+                                            Span<const uint8> message) noexcept {
     switch (static_cast<NetSessionMessageKind>(message[0])) {
     case NetSessionMessageKind::JoinRejected:
         return HandleRejected(connection, message);

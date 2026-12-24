@@ -3,6 +3,8 @@
 #include "NetValueTestSupport.h"
 
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <NetReplication/NetClientReplication.h>
@@ -17,15 +19,44 @@
 // 구현은 NetReplicationTestSupport.cpp에 있다.
 namespace rocks::net::test {
 
+// 살아 있는 동안 남은 NetRepl 로그의 수를 센다.
+class LogCounter final : public RuntimeLogSink {
+public:
+    explicit LogCounter(Allocator& allocator) noexcept;
+
+    Result<void> Write(const LogEvent& event) noexcept override;
+
+    Result<void> Flush() noexcept override {
+        return Result<void>::Success();
+    }
+
+    uint32 warnings = 0;
+    uint32 errors = 0;
+
+private:
+    LogSystem logs_;
+    LogInstallScope installed_{logs_};
+};
+
 struct ReplicationTypes {
     ReplicationTypes() noexcept;
 
     SystemAllocator allocator;
+    // 양쪽이 함께 쓴다. 그래서 두 상태의 이름을 byte로 견줄 수 있다.
+    NamePool names;
     TypeRegistry types;
     ModuleRegistration bindings;
-    TypeRegistrationToken childToken{}; // ReplicatedWriterChild
+    TypeRegistrationToken childToken{};      // ReplicatedWriterChild
+    TypeRegistrationToken modelChildToken{}; // ReplicatedModelChild
     NetSchemaCache schemas;
     NetSchemaTable table;
+};
+
+// 시험이 끼어들 수 있는 host의 함수다.
+enum class HostCall : uint8 {
+    Finish,
+    Destroy,
+    Detach,
 };
 
 // Registry만으로 객체를 만든다. subobject는 언제나 ReplicatedWriter다.
@@ -36,18 +67,43 @@ public:
     Result<void> Spawn(const NetSpawnRequest& request, Span<ObjectHandle> parts) noexcept override;
     void FinishSpawn(NetObjectId id, ObjectHandle root) noexcept override;
     void Destroy(NetObjectId id, ObjectHandle root, NetDestroyReason reason) noexcept override;
+    Result<ObjectHandle> SpawnSubobject(NetObjectId id, ObjectHandle root,
+                                        TypeId type) noexcept override;
+    void FinishSubobject(NetObjectId id, ObjectHandle root, ObjectHandle object) noexcept override;
+    void DestroySubobject(NetObjectId id, ObjectHandle root, ObjectHandle object) noexcept override;
+    void Detach(NetObjectId id, ObjectHandle root) noexcept override;
+    void OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
+                       bool owned) noexcept override;
+
+    // 이 루트에 대해 들은 것이 이것과 같은지다. parts는 루트까지 센 객체 수다.
+    bool Knows(ObjectHandle root, NetRole role, bool owned, usize parts) const noexcept;
+
+    // 떼어 낸 뒤 남겨 둔 객체나 그 부분인지다.
+    bool IsDetached(ObjectHandle object) const noexcept;
 
     // 게임이 스스로 없앤 것처럼 한다.
     void Lose(ObjectHandle root) noexcept;
 
     ObjectRegistry& registry;
     ObjectAccessContext access;
-    bool failSpawn = false;
+    // Spawn의 답이다. None이 아니면 이 오류로 실패한다.
+    ErrorCode spawnError = ErrorCode::None;
+    ErrorCode subobjectError = ErrorCode::None;
     uint32 spawned = 0;
     uint32 finished = 0;
     uint32 destroyed = 0;
     NetDestroyReason lastReason = NetDestroyReason::Reset;
     bool lastOwned = false;
+    NetRole lastRole = NetRole::None;
+    uint32 roleChanges = 0;
+    uint32 subobjectsMade = 0;
+    uint32 subobjectsFinished = 0;
+    uint32 subobjectsDestroyed = 0;
+    uint32 detached = 0;
+    ObjectHandle lastDetached{};
+    // 그 함수의 끝에 부른다. Destroy면 까닭은 lastReason이다.
+    void (*onCall)(void* user, HostCall call, NetObjectId id) noexcept = nullptr;
+    void* onCallUser = nullptr;
 
 private:
     struct Made {
@@ -56,7 +112,15 @@ private:
 
         ObjectHandle root{};
         Array<RootRef<Object>> parts;
+        NetRole role = NetRole::None;
+        bool owned = false;
+        bool finished = false;
+        bool detached = false;
     };
+
+    Made* FindMade(ObjectHandle root) noexcept;
+    void Tell(HostCall call, NetObjectId id) noexcept;
+    void CollectNow() noexcept;
 
     Allocator& allocator_;
     Array<Made> made_;
@@ -84,6 +148,7 @@ struct ServerSide {
     void Pass() noexcept;
     // setter가 없는 필드를 쓴 뒤에 부른다.
     void Mark(ObjectHandle object, StringView field) noexcept;
+    Guid FieldId(ObjectHandle object, StringView field) noexcept;
 
     PlainReferences references;
     NetStatBlock stats;
@@ -95,8 +160,9 @@ struct ServerSide {
 };
 
 struct ClientSide {
+    // names가 null이면 types의 이름 표를 쓴다.
     explicit ClientSide(ReplicationTypes& types, const NetClientReplicationDesc& desc = {},
-                        Allocator* objects = nullptr) noexcept;
+                        Allocator* objects = nullptr, NamePool* names = nullptr) noexcept;
 
     // 이 번호의 부분이다. 없으면 null이다.
     template <class T>
@@ -136,6 +202,64 @@ struct TestPacket {
     }
 };
 
+// 큰 레코드가 가는, 순서가 있고 잃지 않는 길이다. 상대가 처리하는 때는 시험이 정한다.
+class TestMessages final : public NetMessageSender {
+public:
+    explicit TestMessages(Allocator& allocator) noexcept
+        : queue_(allocator), allocator_(allocator) {
+    }
+
+    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override;
+
+    NetMessageRoom MessageRoom() const noexcept override {
+        ++asked;
+        return room;
+    }
+
+    // 가장 앞의 메시지를 상대가 읽고 서버가 그 확인을 받는다. 없으면 거짓이다. 읽지 못하면
+    // 메시지는 남고 error에 오류가 있다.
+    bool DeliverNext(ServerSide& server, ClientSide& client, uint32 connection) noexcept;
+
+    // 가장 앞의 메시지다. 없으면 비어 있다.
+    Span<const uint8> Front() const noexcept {
+        return queue_.IsEmpty() ? Span<const uint8>() : queue_[0].bytes.View();
+    }
+
+    usize Count() const noexcept {
+        return queue_.Size();
+    }
+
+    uint32 FrontSequence() const noexcept {
+        return queue_[0].sequence;
+    }
+
+    void Pop() noexcept {
+        CHECK(queue_.TryRemoveAt(0));
+    }
+
+    // None이 아니면 보내기가 이 오류로 실패한다.
+    ErrorCode failure = ErrorCode::None;
+    ErrorCode error = ErrorCode::None;
+    // MessageRoom의 답이다.
+    NetMessageRoom room{.now = NetMaxReliableMessageBytes, .largest = NetMaxReliableMessageBytes};
+    // 보내려 한 횟수와 자리를 물은 횟수다.
+    uint32 attempts = 0;
+    mutable uint32 asked = 0;
+
+private:
+    struct Message {
+        explicit Message(Allocator& allocator) noexcept : bytes(allocator) {
+        }
+
+        uint32 sequence = 0;
+        Array<uint8> bytes;
+    };
+
+    Array<Message> queue_;
+    Allocator& allocator_;
+    uint32 next_ = 7;
+};
+
 // 패킷 하나를 만든다. 보낼 것이 없으면 bytes가 0이다.
 void WritePacket(ServerSide& server, uint32 connection, TestPacket& packet,
                  usize capacity = TestPacketBytes, usize ledgerItems = TestLedgerItems) noexcept;
@@ -146,13 +270,23 @@ ErrorCode ReadPacket(ClientSide& client, Span<const uint8> body) noexcept;
 void Resolve(ServerSide& server, uint32 connection, const TestPacket& packet,
              bool delivered) noexcept;
 
-// 한 패스에 보낼 것을 모두 보내고 모두 도착시킨다. 보낸 패킷 수를 돌려준다.
+// 한 패스에 보낼 것을 모두 보내고 모두 도착시킨다. 패킷에 들어가지 않는 것은 메시지로 간다. 보낸
+// 패킷 수를 돌려준다.
 uint32 Deliver(ServerSide& server, ClientSide& client, uint32 connection,
                usize capacity = TestPacketBytes) noexcept;
 
-// 받는 쪽의 객체 집합과 보이는 상태가 권한 쪽의 그 연결 몫과 같은지다. ownerOnly는 objects와
-// 나란하고, 비었으면 모두 Always다.
+// 객체 하나를 등록하며 정한 것이다.
+struct TestScope {
+    bool ownerOnly = false;
+    bool keep = false; // keepWhenOutOfScope
+    NetGroupId group{};
+    NetGroupId allies{}; // SetFieldGroup("Allies")
+    StringView closed{}; // SetFieldReplicated로 끈 루트의 필드
+};
+
+// 받는 쪽의 객체 집합, 구성, 역할, 보이는 상태가 권한 쪽의 그 연결 몫과 같은지다. scopes는
+// objects와 나란하고, 비었으면 모두 처음 값이다.
 bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
-                  Span<const NetObjectId> objects, Span<const bool> ownerOnly = {}) noexcept;
+                  Span<const NetObjectId> objects, Span<const TestScope> scopes = {}) noexcept;
 
 } // namespace rocks::net::test

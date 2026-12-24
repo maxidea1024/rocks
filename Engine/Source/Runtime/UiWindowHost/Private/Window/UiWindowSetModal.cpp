@@ -548,6 +548,7 @@ Result<bool> UiWindowSet::PumpModalFrame() noexcept {
 
         if (handle != topWindow) {
             HoldBlockedEvents(window);
+            window.statistics_.PublishIdle();
             continue;
         }
 

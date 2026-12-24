@@ -129,7 +129,7 @@ Result<PreparedLevel> PrepareLevelBody(Allocator& allocator, World& world, World
         }
     }
 
-    PreparedLevel prepared(allocator);
+    PreparedLevel prepared;
     prepared.world_ = &world;
     prepared.root_ = Move(root);
     prepared.options_ = Move(options);
@@ -150,7 +150,6 @@ PreparedLevel& PreparedLevel::operator=(PreparedLevel&& other) noexcept {
     options_ = Move(other.options_);
     checks_ = other.checks_;
     repair_ = other.repair_;
-    navigation_ = Move(other.navigation_);
     other.world_ = nullptr;
     return *this;
 }

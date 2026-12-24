@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SandboxConversation.h"
 #include "SandboxInventory.h"
 #include "SandboxViewportHost.h"
 
@@ -59,7 +60,7 @@ inline constexpr StringView SandboxGameHudIconSetsSetting =
 // `ui.input.show_keys`).
 struct SandboxGameHudActionBarState {
     usize entries = 0;
-    // 지금 화면(HUD나 inventory)의 키보드 기대 항목 수다.
+    // 지금 화면(HUD·inventory·대화 견본)의 키보드 기대 항목 수다.
     usize expected = 0;
     usize iconsShown = 0;
     // 아직 로드 중인 아이콘 자료 수다(0이면 NotReady로 접힌 아이콘이 없다).
@@ -75,7 +76,8 @@ struct SandboxGameHudActionBarState {
 // 올려 HUD 입력 context·점프 바인딩(표시 전용)·뒤로 표시를 건다 — 표시줄이 점프·뒤로 두 항목을
 // 보인다. 일시 정지 메뉴(51.10절 UG6a): 견본 화면의 일시 정지 바인딩(패드 Start)이 같은 스택에
 // SandboxPauseScreen을 올린다. inventory 견본(53.7.5절 UH3e4): 글꼴이 있고 쿠킹에 견본이 있으면
-// 패드 View·키보드 I가 같은 스택에 W_Inventory를 올린다(SandboxInventory).
+// 패드 View·키보드 I가 같은 스택에 W_Inventory를 올린다(SandboxInventory). 대화 견본(53.9.5절
+// UH4d): `--conversation`으로 고른 하나를 OpenConversation이 연다(SandboxConversation).
 //
 // 사용 예(RunEngine — 화면 시작 뒤, 엔진 Run 전·Shutdown 전):
 //   auto hud = UniquePtr<SandboxGameHud>::TryMake(allocator, allocator, *window);
@@ -139,6 +141,20 @@ public:
     // Error 로그 뒤 거짓이다.
     bool OpenInventory() noexcept;
 
+    // 열 대화 견본이다(Show 전에 부른다 — `--conversation`). None이 아니면 글꼴이나 쿠킹의 견본이
+    // 없을 때 Show가 실패한다.
+    void RequireConversation(SandboxConversationKind kind) noexcept {
+        conversationKind_ = kind;
+    }
+
+    // RequireConversation으로 고른 견본을 연다(한 번). 참이면 열었다. 실패는 Error 로그 뒤
+    // 거짓이다.
+    bool OpenConversation() noexcept;
+
+    // 프레임마다 부른다: 자막 견본이 보이는 줄의 바뀜을 로그로 남기고, 앞 프레임이 창 기록을 다시
+    // 만들며 옮겨 쓴 캐시 판 수를 모은다(Hide가 로그 한 줄로 낸다 — 53.10.5절 1항).
+    void Update() noexcept;
+
     // 동작 표시줄의 지금 상태다. 오류: 띄우지 않았음 NotReady, 표시줄을 읽지 못함(Resolve의 오류).
     Result<SandboxGameHudActionBarState> ActionBarState() noexcept;
 
@@ -158,6 +174,12 @@ private:
     Result<void> ApplyTextShaper(Engine& engine, ObjectHandle hud) noexcept;
     // 글꼴과 쿠킹의 견본이 있으면 inventory를 준비한다(없으면 Info, 필수면 Error와 실패).
     Result<void> PrepareInventory(AssetManager& manager) noexcept;
+    // 고른 대화 견본을 준비한다(고르지 않았으면 할 일 없음). 오류(Error 로그와 함께): 글꼴 없음
+    // NotFound, SandboxConversation::Prepare의 오류.
+    Result<void> PrepareConversation(AssetManager& manager) noexcept;
+    // 지금 World에 fn(World&)을 부른다. 오류: 띄우지 않았음 NotReady, World 없음 NotFound.
+    template <class Fn>
+    Result<void> WithWorld(Fn&& fn) noexcept;
     // 화면 스택에 견본 화면을 올리고 입력 context·점프·일시 정지·inventory 바인딩·뒤로 표시와
     // 동작 mapping을 건다.
     Result<void> PushActionScreen(Engine& engine) noexcept;
@@ -165,6 +187,11 @@ private:
     // 처리했다(실패는 Error 로그 뒤 거짓 — 누름이 게임에 간다).
     bool OpenPauseMenu() noexcept;
 
+    void UpdateConversation() noexcept;
+
+    // 띄운 동안 창 기록을 다시 만든 프레임 수와 그때 옮겨 쓴 캐시 판 수다.
+    uint64 paintRebuilds_ = 0;
+    uint64 reusedBranches_ = 0;
     Allocator& allocator_;
     SandboxViewportHost host_;
     GameViewportUi viewport_;
@@ -178,6 +205,8 @@ private:
     SharedPtr<ui::TextShaper> shaper_;
     SandboxInventory inventory_;
     bool inventoryRequired_ = false;
+    SandboxConversation conversation_;
+    SandboxConversationKind conversationKind_ = SandboxConversationKind::None;
     // HUD 트리의 화면 스택·표시줄과 올린 화면이다.
     ObjectHandle screens_{};
     ObjectHandle actionBar_{};

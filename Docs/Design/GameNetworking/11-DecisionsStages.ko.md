@@ -73,6 +73,10 @@
 | NWD63 | 지정자가 없는 `Vec3`는 줄이지 않고 그대로 보낸다. 줄이려면 `NetPrecision`을 단다 | 기본을 1 cm로 두면 크기·방향·색이 조용히 망가진다. UE `FVector` 필드도 그대로 보낸다. 대역은 `net.schema`의 표시로 찾는다(6.3절) |
 | NWD64 | 컨테이너의 delta는 연산 기록이 아니라 원소마다의 변경 순번과 지운 키의 묘비로 만든다 | 연결마다 기록을 두지 않고 잃은 레코드도 보통 규칙으로 다시 보낸다. 순번 공백과 전체 재요청이 없다. 중간 삽입이 비싼 것은 받아들인다(6.16절) |
 | NWD65 | 객체 참조의 양자화 상태는 handle이 아니라 `NetObjectId`다 | 서버와 클라이언트의 상태가 같은 값이라 수렴 시험과 `checksum`이 바로 비교한다. 받는 쪽은 대상이 늦게 와도 번호를 잃지 않는다(6.17절) |
+| NWD66 | 실행 중에 더하고 뺀 subobject는 하위 생성·파괴 레코드가 아니라 지금 구성 전체로 싣고, 확정될 때까지 되풀이한다 | 사건을 따로 보내면 하나만 잃었을 때의 순서와 묘비를 연결마다 다뤄야 한다. 구성이 바뀌는 일은 드물고 목록은 짧다(6.7절) |
+| NWD67 | 큰 레코드의 메시지가 처리될 때까지 그 객체의 다른 레코드를 보내지 않는다 | 신뢰 흐름과 `State`는 도착 순서가 서로 정해지지 않는다. 겹쳐 보내면 옛 값이 새 값을 덮는다(3.7절) |
+| NWD68 | 쿠킹이 만드는 정적 토큰 표를 두지 않는다. 에셋·클래스의 정의는 16 byte ID다 | 표가 있으면 쿠킹 대상과 무관한 입력, 경로 해시, 표 해시의 불일치 거절이 모두 필요하다. 아끼는 것은 연결마다 에셋 하나에 18 byte쯤, 한 번이다 |
+| NWD69 | 토큰의 정의를 따로 된 frame이 아니라 처음 쓰는 자리에 싣는다 | 정의할 자리의 예약과 "이 frame을 먼저 적용"이 없어진다. 레코드를 되돌리면 정의도 함께 되돌아가고, 큰 레코드의 메시지도 같은 형식이다. 확정된 뒤의 비용은 같다 |
 
 ## 11.2 UE와 다른 점
 
@@ -120,7 +124,7 @@
 | NW12 | 캐릭터 이동 예측(엔진 런타임 35장 CR28), 이동 애니메이션과 클립 하나의 `NetAnimation`(9.15절), 용량 산정표 다시 재기(11.7절) | 입력 timeline |
 | NW13 | 되감기 판정 | `rewind.*`, `draw_rewind`, 서버 디버그 도형 전달 |
 | NW14 | rendezvous·홀펀칭·relay(`NetRelay`), 경로 전환, 플레이어 호스팅(프로세스 안 서버), 주소 숨김 모드, relay 용량 측정(11.7절) | `nat.*`·`path.*`·`relay.*`, relay 지표, NAT 모형 시험 |
-| NW15 | Sparks 실행부(`ScriptNet`), 빌드별 본문 제거 | Sparks 쪽 진단 문구 |
+| NW15 | Sparks 실행부(`ScriptNet`), 빌드별 본문 제거. 자기를 담는 struct의 거절(C++에서는 메타 컴파일러가 막아 `NetShapeTree`의 `Unsupported`에 닿는 것은 Sparks 타입뿐이다)의 시험. 핫 리로드로 복제 필드와 필드 그룹의 번호가 바뀔 때(필드 문·`SetFieldGroup`이 번호로 적혀 있다)와, 빈 pool을 놓는 때(`NetStateStore::ReleaseEmptyPools`) | Sparks 쪽 진단 문구 |
 | NW16 | 재접속, 월드 전환, 기록 연결과 재생 | `session.reconnect.*`, 캡처를 재생 source로 |
 | NW17 | Strata 패널과 Tryout 다중 클라이언트, `NetBot`(full), 장시간 시험, 용량 산정표 완성과 권장 구성의 24시간 확인(11.7절) | 패널 전체 |
 | NW18 | 매치메이킹 핵심(12·13장): `NetMatchClient`·`NetMatchService`·`NetMatch`, 신원(`Dev`·`SignedToken`), 파티, 대기열 정의, matcher(평점 폭·팀 균형·ping·규칙·역할), host 인증서·등록·배정(`Registered`·`LocalProcess`)과 배정 증서, 승인 토큰(`NetAuthMatch`)과 ticket 발급, 재개 토큰, `MatchClient`·`MatchHostAgent`, 서비스 loop와 matcher 조각 실행, 가벼운 연결 설정. 평점 값은 저장소에서 읽기만 한다. 용량 측정(11.7절) | `net.match.*` 통계(연결·대기열·matcher·배정·토큰·방어), `net.match.status`·`queues`·`why`·`player`·`hosts`·`matches`, 이벤트 이력, `match-sim`·`match-cert`, `NetBot` 매치 방식, 프로세스 안 서버 |
@@ -137,7 +141,7 @@
 | --- | --- |
 | 단위 | bit reader·writer 경계, 직렬화기마다 round-trip·범위·잘린 입력, ACK·손실 판정, 신뢰 메시지 순서와 창, token bucket, 격자 등록·이동 |
 | 시나리오 | 접속과 사유별 거절, 참가 전 시한·상한, 재접속(복제 상태 비우기 포함), 월드 전환과 엇갈린 frame, 범위 들어옴·떠남과 지연, 멈춤 상태에서의 파괴, RPC 순서·소유 검사·빈도 제한, 파괴·소유 변경과 엇갈린 RPC, pause 중 RPC와 복제, 주소 이동, 경로 전환(올리기·내리기), 초기 동기화 순서와 완료, 생성·파괴 레코드의 중복 도착, `LevelBlock`과 상태의 도착 순서, slot 재사용 뒤의 옛 참조, ACK 손실 뒤의 번호 복원, 위조 주소 패킷 속에서 연결 유지 |
-| **수렴 불변식** | 임의 연산 열(필드 쓰기, spawn·destroy, 범위 변화, 소유 변경, 그룹 가입·탈퇴, 필드 문, pause 중 쓰기)과 임의 망 조건(손실·순서 바뀜·중복·지연) 뒤에 연산을 멈추고 충분히 진행하면 **클라이언트 저장소가 서버 저장소의 그 연결 몫과 같다**. seed를 바꿔 가며 대량으로 돌린다. 실패하면 seed와 연산 열을 남긴다 |
+| **수렴 불변식** | 임의 연산 열(필드 쓰기, spawn·destroy, 범위 변화, 소유 변경, 그룹 가입·탈퇴, 필드 문, pause 중 쓰기)과 임의 망 조건(손실·순서 바뀜·중복·지연) 뒤에 연산을 멈추고 충분히 진행하면 **클라이언트 저장소가 서버 저장소의 그 연결 몫과 같다**. seed를 바꿔 가며 대량으로 돌린다. 실패하면 seed와 까닭을 남긴다. `StopReplication`으로 놓은 객체는 저장소에 남지 않으므로, 끝낼 때 서버 객체의 값을 따로 적어 두고 놓는 순간 받은 객체와 견준다. 받는 쪽에는 객체 메모리 부족, host의 `Busy`, 여러 단계에 걸친 고정을 섞고, 권한 쪽에는 파괴를 먼저 요청하고 등록을 나중에 푸는 객체와 부분을 섞는다 |
 | 병렬 동등성 | `net.send.parallel` 0과 1, `net.recv.inline` 0과 1의 출력 byte가 같다 |
 | wire golden | 정해진 시나리오의 캡처 파일을 golden과 비교한다. 프로토콜 번호를 올릴 때만 갱신한다 |
 | 적대적 입력 | 복호 뒤 평문을 변형한 패킷(bit 뒤집기, 절단, 범위 밖 값, 모르는 index)을 수신 경로에 넣는다. crash·assert 없음, 위반 수만 오른다. 고정 seed |
@@ -190,7 +194,7 @@
 | 리플렉션 확장·[함수 리플렉션](../FunctionReflection.ko.md) FD12 | 필드 지정자(6.2절 표), 타입 지정자 `NetDelta`·`NetLod`·`NetInput`, 함수 지정자 `Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`NetBurst`·`Validate`(FD12가 예약해 둔 `Server`·`Client`·`NetMulticast`를 대체), 매개변수에 지정자를 다는 기구와 `NetRange`·`NetPrecision`·`NetMaxCount`·`NetSensitive`, 선언 매크로 `ROCKS_RPC_SENDER`. 메타 컴파일러의 schema·보내는 함수 생성 |
 | [Sparks 14장](../SparksLanguage/14-Network.ko.md)·6장·12장 | 8.8절 목록, 6.2절의 schema 생성과 hot reload 규칙. 반영됨(Sparks 14장 2026-12-22 개정). 14.10절의 질문 Q1–Q11은 8.8절의 표로 답했다. 개정 5에서 바뀐 것(복제 클래스 instance의 `HasAuthority`, 문맥의 `fromNetwork`, 입력 조각의 자리 번호)은 Sparks 14.7·14.4·14.6절에 영향이 있다 |
 | [월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9·5.2절 | 클라이언트 셀 보고와 `LevelBlock`(7.4절), listen server 언급 삭제, 레벨이 다 들어온 뒤의 통지 `LevelChange::AdoptionFinished`(6.17절) |
-| 레벨 패키지·쿠킹 | 복제 배치 객체의 안정 순서 목록, 정적 토큰 표, 콘텐츠 manifest 해시(5.2·6.1·6.9절). 표와 해시는 쿠킹 대상(클라이언트·서버)과 무관한 입력으로 만들고, 그 패키지에 실리지 않는 에셋은 경로 해시만 싣는다(6.9절). 추가 콘텐츠별로 표를 나눌지는 쿠킹 쪽이 정한다 |
+| 레벨 패키지·쿠킹 | 콘텐츠 manifest 해시(5.2·6.1절). 쿠킹 대상(클라이언트·서버)과 무관한 입력으로 만든다 |
 | 물리 | 판정 도형의 tick별 transform 읽기(9.10절), 관찰 객체의 kinematic 전환(9.12절), 네트워크 권한 World에서 고정 스텝마다 결과 반영(2.5절) |
 | [Trace](../TraceSystem.ko.md) | `net.*` 채널, 역할을 붙인 counter 이름 `net.sv.*`·`net.cl.*`(10.2절), `trace-report --net`(10.4절) |
 | CVar 13.2절·24장 | `Authority` 치트의 전달 경로(8.7절). `ConfigContext::SetNetworkRole`을 `NetHost`가 부른다. 문맥의 네트워크 역할을 GameInstance 단위로(한 프로세스에 서버와 클라이언트가 함께 있을 때) |

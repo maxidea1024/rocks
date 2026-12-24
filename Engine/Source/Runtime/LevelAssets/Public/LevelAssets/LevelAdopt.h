@@ -133,8 +133,7 @@ ROCKS_LEVELASSETS_API Result<LevelAdoption> AdoptLevelBody(Allocator& allocator,
 //   if (directorFailed) { return; }   // prepared 소멸이 예약을 풀고 객체는 GC가 회수한다
 class ROCKS_LEVELASSETS_API PreparedLevel {
 public:
-    explicit PreparedLevel(Allocator& allocator) noexcept : navigation_(allocator) {
-    }
+    PreparedLevel() noexcept = default;
 
     PreparedLevel(PreparedLevel&&) noexcept = default;
     PreparedLevel& operator=(PreparedLevel&& other) noexcept;
@@ -173,8 +172,7 @@ public:
     //   prepared.Value().SetNavigationData(Move(bytes));
     //   auto adopted = AdoptPreparedLevel(world, Move(prepared.Value()));
     void SetNavigationData(Array<uint8>&& bytes) noexcept {
-        navigation_ = Move(bytes);
-        options_.navigationData = navigation_.View();
+        options_.navigationData = LevelNavigationData::Own(Move(bytes));
     }
 
     // prepare의 WorldSettings 수리 결과다(수리하지 않았으면 모두 거짓·0).
@@ -201,9 +199,6 @@ private:
     LevelAdoptOptions options_;
     LevelBodyAdoptChecks checks_;
     LevelWorldSettingsRepair repair_;
-    // options_.navigationData가 가리키는 사본이다(SetNavigationData와 LevelLoader가 채운다. 비면
-    // options_.navigationData는 호출자 byte이고 편입까지 살아 있어야 한다).
-    Array<uint8> navigation_;
 };
 
 } // namespace rocks

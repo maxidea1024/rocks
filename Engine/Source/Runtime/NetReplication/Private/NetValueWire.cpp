@@ -46,6 +46,17 @@ void ReadInteger(const NetValueNode& node, NetBitReader& reader, uint8* cell) no
     }
 }
 
+// 읽은 값을 칸에 두거나 오류를 넘긴다.
+template <class T, class Sink>
+Result<void> Keep(Result<T> value, Sink&& store) noexcept {
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    store(value.Value());
+    return Result<void>::Success();
+}
+
 void WriteGuid(NetBitWriter& writer, const Guid& id) noexcept {
     writer.WriteBits(id.high, NetMaxFieldBits);
     writer.WriteBits(id.low, NetMaxFieldBits);
@@ -90,7 +101,7 @@ void NetValueOps::Write(const NetValueNode& node, const uint8* cell, NetBitWrite
         References().WriteName(writer, Load<rocks::Name>(cell));
         return;
     case NetValueForm::Object:
-        References().WriteObject(writer, Load<ObjectHandle>(cell));
+        References().WriteObject(writer, Load<NetObjectReference>(cell));
         return;
     case NetValueForm::Asset:
         References().WriteAsset(writer, Load<AssetId>(cell));
@@ -219,19 +230,18 @@ Result<void> NetValueOps::Read(const NetValueNode& node, NetBitReader& reader, u
         Store(cell, id);
         break;
     }
-    case NetValueForm::Name: {
-        const rocks::Name name = References().ReadName(reader);
-        return Quantize(node, &name, cell);
-    }
+    case NetValueForm::Name:
+        return Keep(References().ReadName(reader),
+                    [&](rocks::Name name) noexcept { scalar_cell::StoreName(name, cell); });
     case NetValueForm::Object:
         Store(cell, References().ReadObject(reader));
         break;
     case NetValueForm::Asset:
-        Store(cell, References().ReadAsset(reader));
-        break;
+        return Keep(References().ReadAsset(reader),
+                    [&](AssetId asset) noexcept { Store(cell, asset); });
     case NetValueForm::Class:
-        Store(cell, References().ReadClass(reader));
-        break;
+        return Keep(References().ReadClass(reader),
+                    [&](TypeId type) noexcept { Store(cell, type); });
     case NetValueForm::String:
     case NetValueForm::Text:
         return ReadBytes(node, reader, cell);
@@ -240,19 +250,18 @@ Result<void> NetValueOps::Read(const NetValueNode& node, NetBitReader& reader, u
             break;
         }
 
-        const AssetId asset = References().ReadAsset(reader);
-        uint8* path = cell + offsetof(NetSoftCell, path);
-        if (auto done = ReadBytes(node, reader, path); !done) {
-            return done;
+        auto asset = References().ReadAsset(reader);
+        if (!asset) {
+            return Result<void>::Failure(asset.Error());
         }
 
-        // 이쪽에 없는 에셋이면 경로도 뜻이 없다.
-        if (asset.IsNull()) {
-            Release(node, cell);
+        if (asset.Value().IsNull()) {
+            reader.MarkFailed(); // null은 앞의 bit로 온다
+            break;
         }
 
-        Store(cell + offsetof(NetSoftCell, asset), asset);
-        break;
+        Store(cell + offsetof(NetSoftCell, asset), asset.Value());
+        return ReadBytes(node, reader, cell + offsetof(NetSoftCell, path));
     }
     case NetValueForm::Struct:
         for (uint32 index = 0; index < node.childCount && !reader.HasFailed(); ++index) {
@@ -313,10 +322,8 @@ Result<void> NetValueOps::ReadEntries(const NetValueNode& node, NetBitReader& re
         entries = block.Value()->Data();
     }
 
-    // 쓰는 쪽은 키를 정렬하고 겹치지 않게 한다. 참조 키는 이쪽에 없으면 null이 되어 순서가 어긋날
-    // 수 있으므로 위반으로 보지 않고 다시 정렬한다.
+    // 쓰는 쪽은 키를 정렬하고 겹치지 않게 한다.
     const bool keyed = node.form == NetValueForm::Set || node.form == NetValueForm::Map;
-    const bool resorted = keyed && IsReferenceForm(Child(node, 0).form);
     for (usize index = 0; index < count && !reader.HasFailed(); ++index) {
         uint8* entry = entries + index * node.entrySize;
         for (uint32 child = 0; child < node.childCount && !reader.HasFailed(); ++child) {
@@ -326,7 +333,7 @@ Result<void> NetValueOps::ReadEntries(const NetValueNode& node, NetBitReader& re
             }
         }
 
-        if (keyed && !resorted && index != 0 && !reader.HasFailed()) {
+        if (keyed && index != 0 && !reader.HasFailed()) {
             const NetValueNode& key = Child(node, 0);
             const uint8* current = entry + key.stateOffset;
             if (CompareKeys(key, current - node.entrySize, current) >= 0) {
@@ -335,7 +342,7 @@ Result<void> NetValueOps::ReadEntries(const NetValueNode& node, NetBitReader& re
         }
     }
 
-    return resorted && !reader.HasFailed() ? SortEntries(node, cell) : Result<void>::Success();
+    return Result<void>::Success();
 }
 
 } // namespace rocks::net

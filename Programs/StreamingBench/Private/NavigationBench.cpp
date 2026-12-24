@@ -14,6 +14,7 @@
 #include <Navigation/NavMeshBoundsVolume.h>
 #include <Navigation/NavTileChunk.h>
 #include <Navigation/NavigationAllocator.h>
+#include <Navigation/NavigationSettings.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Object/ModuleTypeRegistrations.h>
 #include <Object/TypeRegistry.h>
@@ -49,6 +50,8 @@ constexpr double BoundsHalfHeight = 500.0;
 constexpr double VolumeHalf = 100.0;
 // 256 m, 512 m, 그리고 기본값인 1,024 m다.
 constexpr double ChunkSizes[] = {25600.0, 51200.0, 102400.0};
+// 셀 하나의 tile을 다 붙이거나 뗄 때까지 도는 Tick 수의 위 한계다. 넘으면 멈춘 것으로 본다.
+constexpr uint32 MostTicksPerCell = 10000;
 constexpr AssetId BenchMap{Guid{0x4e415642454e4348ull, 1}};
 
 double Milliseconds(uint64 nanoseconds) noexcept {
@@ -166,18 +169,26 @@ public:
     ObjectHandle AdoptMain(Span<const uint8> data, uint64& elapsed) noexcept {
         LevelAdoptOptions options;
         options.levelAsset = BenchMap;
-        options.navigationData = data;
+        options.navigationData = LevelNavigationData::Borrow(data);
         options.main = true;
         return Adopt(main_.View(), Move(options), elapsed);
     }
 
-    // data를 가진 셀을 편입하고 걸린 시간을 elapsed에 쓴다.
-    ObjectHandle AdoptCell(Span<const uint8> data, int32 cell, uint64& elapsed) noexcept {
+    // data를 가진 셀을 편입하고 걸린 시간을 elapsed에 쓴다. tile은 뒤의 Tick들이 붙인다.
+    ObjectHandle AdoptCell(LevelNavigationData&& data, int32 cell, uint64& elapsed) noexcept {
         LevelAdoptOptions options;
         options.levelAsset = BenchMap;
-        options.navigationData = data;
+        options.navigationData = Move(data);
         options.streamingCell = cell;
         return Adopt(empty_.View(), Move(options), elapsed);
+    }
+
+    // Tick을 한 번 돌리고 걸린 시간을 elapsed에 쓴다.
+    bool Tick(uint64& elapsed) noexcept {
+        const uint64 started = platform::MonotonicNanoseconds();
+        const bool ticked = world_->Tick(FrameSeconds).IsOk();
+        elapsed = platform::MonotonicNanoseconds() - started;
+        return ticked;
     }
 
     // level을 내리고 걸린 시간을 elapsed에 쓴다.
@@ -318,14 +329,87 @@ bool MeasureData(Span<const uint8> data, Spread& open, Spread& copy) noexcept {
     return copied;
 }
 
-// 셀을 모두 올렸다가 모두 내린다. 내린 뒤 tile이 남으면 거짓이다.
-bool MeasureCells(Allocator& memory, TypeRegistry& types, NamePool& names,
-                  const NavLevelData& whole, double chunkSize) noexcept {
-    Array<NavTileChunk> chunks(NavigationAllocator());
-    if (!BuildNavTileChunks(whole, chunkSize, chunks)) {
+// 셀을 올리고 내리며 잰 시간들이다.
+struct CellTimes {
+    // 셀 데이터를 여는 시간과 복사하는 시간이다. 붙이기에 들지 않는 비교 값이다.
+    Spread open;
+    Spread copy;
+    // 편입 한 번이다. tile을 붙이지 않는다.
+    Spread adopt;
+    // 편입하고 곧바로 tile을 모두 붙이는 시간이다(막고 기다리기).
+    Spread atOnce;
+    // tile을 나눠 붙이는 Tick 하나다. 자리를 키운 Tick은 grow에 든다.
+    Spread attachTick;
+    Spread grow;
+    // Level 하나를 파괴하고 정리하는 시간과, 그 뒤 tile을 나눠 떼는 Tick 하나다.
+    Spread remove;
+    Spread detachTick;
+    // 할 일이 없는 Tick과 navigation 데이터가 없는 셀의 편입이다.
+    Spread idleTick;
+    Spread bare;
+};
+
+// 셀의 tile이 다 붙을 때까지 Tick을 돌린다.
+bool TickUntilAttached(NavigationScene& scene, const NavMesh& mesh, CellTimes& times) noexcept {
+    for (uint32 tick = 0; scene.Navigation().HasPendingLevelTiles(); ++tick) {
+        const uint32 pool = mesh.TilePoolSize();
+        uint64 elapsed = 0;
+        if (tick == MostTicksPerCell || !scene.Tick(elapsed)) {
+            return false;
+        }
+
+        (mesh.TilePoolSize() == pool ? times.attachTick : times.grow).Add(elapsed);
+    }
+
+    return true;
+}
+
+// level을 내리고 tile이 remaining개만 남을 때까지 Tick을 돌린다.
+bool RemoveCell(NavigationScene& scene, const NavMesh& mesh, ObjectHandle level, usize remaining,
+                CellTimes& times) noexcept {
+    uint64 elapsed = 0;
+    if (!scene.Remove(level, elapsed)) {
         return false;
     }
 
+    times.remove.Add(elapsed);
+    for (uint32 tick = 0; mesh.TileCount() > remaining; ++tick) {
+        if (tick == MostTicksPerCell || !scene.Tick(elapsed)) {
+            return false;
+        }
+
+        times.detachTick.Add(elapsed);
+    }
+
+    return mesh.TileCount() == remaining;
+}
+
+// 할 일이 없는 Tick과 데이터 없는 셀의 편입을 count번 잰다.
+bool MeasureEmptyCells(NavigationScene& scene, usize firstCell, usize count,
+                       CellTimes& times) noexcept {
+    for (usize i = 0; i < count; ++i) {
+        uint64 elapsed = 0;
+        const ObjectHandle level =
+            scene.AdoptCell(LevelNavigationData(), static_cast<int32>(firstCell + i), elapsed);
+        times.bare.Add(elapsed);
+        if (level.IsNull() || !scene.Tick(elapsed)) {
+            return false;
+        }
+
+        times.idleTick.Add(elapsed);
+        if (!scene.Remove(level, elapsed)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 셀을 모두 올렸다가 모두 내린다. atOnce면 셀마다 막고 기다리기처럼 tile을 한 번에 붙인다.
+// 내린 뒤 tile이 남으면 거짓이다.
+bool MeasureCells(Allocator& memory, TypeRegistry& types, NamePool& names,
+                  const NavLevelData& whole, Span<const NavTileChunk> chunks, bool atOnce,
+                  CellTimes& times) noexcept {
     Result<Array<uint8>> main = WriteNavMainData(whole);
     NavigationScene scene(memory, types, names, 2, nullptr);
     uint64 mainTime = 0;
@@ -336,83 +420,90 @@ bool MeasureCells(Allocator& memory, TypeRegistry& types, NamePool& names,
 
     const NavMesh& mesh = scene.Navigation().AgentNavMesh(0);
     const uint32 firstPool = mesh.TilePoolSize();
-    Spread open;
-    Spread copy;
-    Spread attach;
-    Spread grow;
-    Spread frame;
-    Spread detach;
     usize mostTiles = 0;
     usize mostBytes = 0;
     Array<ObjectHandle> levels(memory);
     for (usize i = 0; i < chunks.Size(); ++i) {
         const NavTileChunk* const placed[] = {&chunks[i]};
         Result<Array<uint8>> cell = WriteNavCellData(whole, placed);
-        if (!cell) {
+        if (!cell || !MeasureData(cell.Value().View(), times.open, times.copy)) {
             return false;
         }
 
         mostTiles = chunks[i].tiles.Size() > mostTiles ? chunks[i].tiles.Size() : mostTiles;
         mostBytes = cell.Value().Size() > mostBytes ? cell.Value().Size() : mostBytes;
-        // 붙이기 안에서 하는 일 가운데 검사와 byte 복사만 따로 잰다.
-        if (!MeasureData(cell.Value().View(), open, copy)) {
-            return false;
-        }
-
-        const uint32 pool = mesh.TilePoolSize();
         uint64 elapsed = 0;
-        const ObjectHandle level =
-            scene.AdoptCell(cell.Value().View(), static_cast<int32>(i), elapsed);
+        const ObjectHandle level = scene.AdoptCell(LevelNavigationData::Own(Move(cell.Value())),
+                                                   static_cast<int32>(i), elapsed);
         if (level.IsNull() || !levels.TryPushBack(level)) {
             return false;
         }
 
-        (mesh.TilePoolSize() == pool ? attach : grow).Add(elapsed);
-        const uint64 started = platform::MonotonicNanoseconds();
-        if (!scene.Get().Tick(FrameSeconds)) {
-            return false;
+        if (atOnce) {
+            const uint64 started = platform::MonotonicNanoseconds();
+            scene.Navigation().OnStreamingBlocked();
+            times.atOnce.Add(elapsed + (platform::MonotonicNanoseconds() - started));
+        } else {
+            times.adopt.Add(elapsed);
         }
 
-        frame.Add(platform::MonotonicNanoseconds() - started);
+        if (!TickUntilAttached(scene, mesh, times)) {
+            return false;
+        }
     }
 
     const uint32 attached = mesh.TileCount();
-    // navigation 데이터가 없는 셀의 편입이다.
-    Spread bare;
-    for (usize i = 0; i < chunks.Size(); ++i) {
-        uint64 elapsed = 0;
-        uint64 removed = 0;
-        const ObjectHandle level =
-            scene.AdoptCell({}, static_cast<int32>(chunks.Size() + i), elapsed);
-        if (level.IsNull() || !scene.Remove(level, removed)) {
-            return false;
-        }
-
-        bare.Add(elapsed);
+    if (!MeasureEmptyCells(scene, chunks.Size(), chunks.Size(), times)) {
+        return false;
     }
 
-    for (const ObjectHandle level : levels) {
-        uint64 elapsed = 0;
-        if (!scene.Remove(level, elapsed)) {
+    usize remaining = attached;
+    for (usize i = 0; i < levels.Size(); ++i) {
+        remaining -= chunks[i].tiles.Size();
+        if (!RemoveCell(scene, mesh, levels[i], remaining, times)) {
             return false;
         }
-
-        detach.Add(elapsed);
     }
 
-    printf("navigation chunk=%.0fm cells=%zu tiles=%u largestCell=%zutiles/%zuKiB main=%.3fms "
-           "pool=%u->%u\n",
-           chunkSize * 0.01, chunks.Size(), attached, mostTiles, mostBytes / 1024,
+    printf("  %s: cells=%zu tiles=%u largestCell=%zutiles/%zuKiB main=%.3fms pool=%u->%u\n",
+           atOnce ? "at once" : "per tick", chunks.Size(), attached, mostTiles, mostBytes / 1024,
            Milliseconds(mainTime), firstPool, mesh.TilePoolSize());
-    printf("  attach=%.3f/%.3fms grow(%u)=%.3f/%.3fms nextFrame=%.3f/%.3fms detach=%.3f/%.3fms "
-           "withoutData=%.3f/%.3fms (average/longest)\n",
-           attach.Average(), Milliseconds(attach.longest), grow.count, grow.Average(),
-           Milliseconds(grow.longest), frame.Average(), Milliseconds(frame.longest),
-           detach.Average(), Milliseconds(detach.longest), bare.Average(),
-           Milliseconds(bare.longest));
-    printf("  open=%.3f/%.3fms copy=%.3f/%.3fms (average/longest, part of the attach)\n",
-           open.Average(), Milliseconds(open.longest), copy.Average(), Milliseconds(copy.longest));
     return mesh.TileCount() == 0 && scene.Get().Shutdown().IsOk();
+}
+
+void PrintSpread(const char* name, const Spread& spread) noexcept {
+    printf("    %-11s %.3f/%.3fms x%u\n", name, spread.Average(), Milliseconds(spread.longest),
+           spread.count);
+}
+
+// 묶음 크기 하나를 나눠 붙이기와 한 번에 붙이기로 잰다.
+bool MeasureChunkSize(Allocator& memory, TypeRegistry& types, NamePool& names,
+                      const NavLevelData& whole, double chunkSize) noexcept {
+    Array<NavTileChunk> chunks(NavigationAllocator());
+    if (!BuildNavTileChunks(whole, chunkSize, chunks)) {
+        return false;
+    }
+
+    printf("navigation chunk=%.0fm tilesPerTick=%d (average/longest)\n", chunkSize * 0.01,
+           NavDefaultMaxStreamedTilesPerTick);
+    CellTimes times;
+    for (const bool atOnce : {false, true}) {
+        if (!MeasureCells(memory, types, names, whole, chunks.View(), atOnce, times)) {
+            return false;
+        }
+    }
+
+    PrintSpread("adopt", times.adopt);
+    PrintSpread("attachTick", times.attachTick);
+    PrintSpread("growTick", times.grow);
+    PrintSpread("atOnce", times.atOnce);
+    PrintSpread("remove", times.remove);
+    PrintSpread("detachTick", times.detachTick);
+    PrintSpread("idleTick", times.idleTick);
+    PrintSpread("withoutData", times.bare);
+    PrintSpread("open", times.open);
+    PrintSpread("copy", times.copy);
+    return true;
 }
 
 bool Run(Allocator& memory, TypeRegistry& types, NamePool& names) noexcept {
@@ -424,7 +515,7 @@ bool Run(Allocator& memory, TypeRegistry& types, NamePool& names) noexcept {
     }
 
     for (const double chunkSize : ChunkSizes) {
-        if (!MeasureCells(memory, types, names, whole.Value(), chunkSize)) {
+        if (!MeasureChunkSize(memory, types, names, whole.Value(), chunkSize)) {
             printf("navigation cells failed: chunk %.0f m\n", chunkSize * 0.01);
             return false;
         }

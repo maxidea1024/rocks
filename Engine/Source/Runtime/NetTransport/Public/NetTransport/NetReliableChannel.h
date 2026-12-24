@@ -27,11 +27,22 @@ inline constexpr uint32 NetPacketItemMessage = 15;
 struct NetReliableDesc {
     // 결말이 없는 채로 보내 두는 메시지 수다. 2의 거듭제곱이고 NetReliableWindow 이하다.
     uint32 window = NetReliableWindow;
-    // 보내고 받을 메시지 하나의 최대 크기다(net.reliable.max_message). NetMaxReliableMessageBytes
+    // 보낼 메시지 하나의 최대 크기다(net.reliable.max_message). 받는 쪽의 상한은 이것과 무관하다
+    // (SetReceiveLimits). 양쪽의 설정이 달라도 연결이 끊기지 않게 한다. NetMaxReliableMessageBytes
     // 이하다.
     usize maxMessageBytes = NetMaxReliableMessageBytes;
     // 보내지 않은 것과 미확정을 더한 크기의 상한이다(net.reliable.max_queued).
     usize maxQueuedBytes = usize{1} << 20;
+};
+
+// 메시지 하나가 대기열에서 차지하는 관리 비용의 어림이다. 작은 메시지가 끝없이 쌓이지 않게 센다.
+inline constexpr usize NetReliableMessageCost = 64;
+
+// 큰 내용을 미룰 수 있는 계층이 넣기 전에 묻는 자리다. 다른 계층의 메시지가 밀려 연결이 닫히지 않게
+// 대기열의 절반은 남긴 크기다.
+struct NetMessageRoom {
+    usize now = 0;     // 지금 넣어도 되는 메시지의 크기
+    usize largest = 0; // 대기열이 비었을 때의 now. 이보다 큰 메시지는 기다려도 들어가지 않는다
 };
 
 enum class NetReliableOutcome : uint8 {
@@ -46,7 +57,7 @@ enum class NetReliableOutcome : uint8 {
 //
 // 보내는 쪽: TryQueue로 넣고, 패킷을 만들 때 WriteNext를 되풀이해 싣고, 장부가 정한 결말을
 // OnFragmentFate로 넣는다.
-// 받는 쪽: Receive에 frame 내용을 넣고, TakeReady가 빌 때까지 순서대로 꺼낸다.
+// 받는 쪽: Receive에 frame 내용을 넣고, PeekReady가 빌 때까지 차례로 읽고 PopReady로 뺀다.
 class ROCKS_NETTRANSPORT_API NetReliableChannel {
 public:
     NetReliableChannel() noexcept;
@@ -71,14 +82,24 @@ public:
     // 자리에 들어가지 않으면 거짓이다.
     bool WriteNext(NetPacketWriter& packet, NetStatBlock& stats) noexcept;
 
-    // 조각의 결말이다. 이것으로 메시지 하나가 모두 도착했으면 참이다(순번은 item.first).
-    bool OnFragmentFate(const NetPacketItem& item, bool delivered) noexcept;
+    // 조각의 결말이다. 이것으로 상대가 처리한 것이 된 메시지의 수다. 순번은 부르기 전의
+    // OldestUnconfirmed()부터다. 앞의 메시지가 도착하지 않았으면 뒤의 것은 도착했어도 세지 않는다.
+    // 받는 쪽이 순서를 기다리며 붙잡고 있기 때문이다.
+    uint32 OnFragmentFate(const NetPacketItem& item, bool delivered) noexcept;
+
+    uint32 OldestUnconfirmed() const noexcept {
+        return oldest_;
+    }
 
     // 받은 Message frame의 내용이다. 이미 받은 것은 Accepted이고 아무 일도 없다.
     NetReliableOutcome Receive(NetBitReader& reader) noexcept;
 
-    // 다음 순번의 메시지가 다 왔으면 꺼낸다. 없으면 빈 배열이다(빈 메시지는 없다).
-    Array<uint8> TakeReady() noexcept;
+    // 다음 순번의 메시지가 다 왔으면 그 내용이다. 없으면 비어 있다(빈 메시지는 없다). PopReady까지
+    // 유효하다.
+    Span<const uint8> PeekReady() const noexcept;
+
+    // PeekReady가 준 메시지를 뺀다. 빼지 않으면 다음에 같은 것을 다시 준다.
+    void PopReady() noexcept;
 
     // 받을 메시지의 최대 크기와 순서를 기다리며 붙잡아 둘 수를 바꾼다(인증 전에는 작게). 상수의
     // 상한으로 자른다.
@@ -87,6 +108,8 @@ public:
     usize QueuedBytes() const noexcept {
         return queuedBytes_;
     }
+
+    NetMessageRoom Room() const noexcept;
 
     // 아직 한 번도 싣지 못했거나 다시 실어야 하는 크기의 어림이다.
     usize PendingBytes() const noexcept {

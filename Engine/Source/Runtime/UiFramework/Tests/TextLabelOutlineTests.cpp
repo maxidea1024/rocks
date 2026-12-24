@@ -310,4 +310,22 @@ TEST(UiFramework_TextLabelOutlineElisionKeepsMarginAndPhases) {
     CHECK(markerOutline < firstFill);
 }
 
+// 드러난 글자만 그림자·외곽선·채움을 그린다(53.9.4절 2항).
+TEST(UiFramework_TextLabelOutlineFollowsReveal) {
+    SystemAllocator allocator;
+    OutlineGlyphs resolver;
+    TextLabel label(allocator);
+    ShapeTwo(label, resolver);
+    REQUIRE(label.SetOutline({.size = 2}));
+    REQUIRE(label.SetParagraphStyle({}, {1, 1}, {0, 0, 0, 1}));
+    REQUIRE(label.Arrange(Geometry::Root({100, 40}, {})));
+    label.SetRevealedClusters(1);
+    PaintList paint(allocator);
+    REQUIRE(label.OnPaint(paint, 0));
+    const auto boxes = paint.Boxes();
+    REQUIRE(boxes.Size() == 3);
+    CHECK(IsFillBox(boxes[0]) && IsOutlineBox(boxes[1]) && IsFillBox(boxes[2]));
+    CHECK(boxes[1].resource.index == OutlineResource && boxes[2].resource.index == FillResource);
+}
+
 } // namespace rocks::ui

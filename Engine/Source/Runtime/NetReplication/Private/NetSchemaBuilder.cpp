@@ -69,6 +69,7 @@ NetValueForm FormOf(const NetValueShape& shape) noexcept {
         return NetValueForm::Guid;
     case ValueKind::Utf8String:
         return NetValueForm::String;
+    case ValueKind::ObjectReference:
     case ValueKind::WeakObjectReference:
         return NetValueForm::Object;
     case ValueKind::Enum:
@@ -96,7 +97,6 @@ NetValueForm FormOf(const NetValueShape& shape) noexcept {
     case ValueKind::Text:
         return NetValueForm::Text;
     case ValueKind::Opaque:
-    case ValueKind::ObjectReference: // Registry를 거쳐 써야 한다. 객체 등록부와 함께 온다(NW6)
     case ValueKind::Digest256:
     case ValueKind::InstancedStruct:
     case ValueKind::PropertyBag:
@@ -129,6 +129,14 @@ constexpr bool IsKeyForm(NetValueForm form) noexcept {
     default:
         return false;
     }
+}
+
+// 강한 참조는 Registry를 거쳐 써야 한다. 그 함수가 없는데 handle만 덮어쓰면 GC가 대상을 놓친다.
+constexpr const char* MissingReferenceWrite =
+    "this strong reference has no registry write function";
+
+bool HasReferenceWrite(const NetValueShape& shape) noexcept {
+    return shape.kind != ValueKind::ObjectReference || shape.assignReference != nullptr;
 }
 
 void SetCell(NetValueNode& node, uint32 size, uint32 alignment, uint64 maxBits) noexcept {
@@ -274,6 +282,10 @@ Result<void> NetSchemaBuilder::AddField(const FieldInput& input) noexcept {
         return built;
     }
 
+    if (!HasReferenceWrite(input.shape)) {
+        return Fail(ErrorCode::Unsupported, MissingReferenceWrite);
+    }
+
     NetValueNode& node = schema_.nodes_[field.node];
     node.stateOffset = AlignUp(static_cast<uint32>(schema_.stateSize_), node.stateAlignment);
     if (uint64{node.stateOffset} + node.stateSize > NetMaxStateBytes) {
@@ -362,6 +374,7 @@ Result<void> NetSchemaBuilder::BuildNode(uint32 index, const NetValueShape& shap
     node.enumeration = shape.enumeration;
     node.container = shape.container;
     node.address = shape.address;
+    node.assignReference = shape.assignReference;
 
     const bool sized = node.form == NetValueForm::String || node.form == NetValueForm::Text ||
                        node.form == NetValueForm::List || node.form == NetValueForm::Set ||
@@ -409,13 +422,14 @@ Result<void> NetSchemaBuilder::BuildNode(uint32 index, const NetValueShape& shap
         return Result<void>::Success();
     case NetValueForm::Asset:
     case NetValueForm::Class:
-        SetCell<rocks::Guid>(node, NetMaxReferenceBits);
+        SetCell<rocks::Guid>(node, NetMaxIdReferenceBits);
         return Result<void>::Success();
     case NetValueForm::Name:
         SetCell<rocks::Name>(node, NetMaxReferenceBits);
         return Result<void>::Success();
     case NetValueForm::Object:
-        SetCell<ObjectHandle>(node, NetMaxReferenceBits);
+        node.hasObjects = true;
+        SetCell<NetObjectReference>(node, NetMaxReferenceBits);
         return Result<void>::Success();
     case NetValueForm::String:
     case NetValueForm::Text:
@@ -427,7 +441,7 @@ Result<void> NetSchemaBuilder::BuildNode(uint32 index, const NetValueShape& shap
     case NetValueForm::SoftObject:
         node.maxCount = NetMaxSoftPathBytes;
         node.hasBlocks = true;
-        SetCell<NetSoftCell>(node, 1 + NetMaxReferenceBits + NetBitsForRange(node.maxCount) +
+        SetCell<NetSoftCell>(node, 1 + NetMaxIdReferenceBits + NetBitsForRange(node.maxCount) +
                                        uint64{node.maxCount} * NetBitsPerByte);
         return Result<void>::Success();
     case NetValueForm::Struct:
@@ -634,6 +648,7 @@ Result<void> NetSchemaBuilder::BuildStruct(uint32 index, const NetValueShape& sh
     uint64 maxBits = 0;
     uint32 alignment = 1;
     bool hasBlocks = false;
+    bool hasObjects = false;
     for (usize child = 0; child < shape.children.Size(); ++child) {
         const NetValueShape& member = shape.children[child];
         failure_.member = member.name;
@@ -642,6 +657,10 @@ Result<void> NetSchemaBuilder::BuildStruct(uint32 index, const NetValueShape& sh
         if (member.address == nullptr || HasFieldSpecifier(memberMeta)) {
             return Fail(ErrorCode::InvalidArgument,
                         "a struct member needs an address and no field specifiers");
+        }
+
+        if (!HasReferenceWrite(member)) {
+            return Fail(ErrorCode::Unsupported, MissingReferenceWrite);
         }
 
         const auto node = static_cast<uint32>(first + child);
@@ -655,6 +674,7 @@ Result<void> NetSchemaBuilder::BuildStruct(uint32 index, const NetValueShape& sh
         maxBits += built.maxBits;
         alignment = built.stateAlignment > alignment ? built.stateAlignment : alignment;
         hasBlocks = hasBlocks || built.hasBlocks;
+        hasObjects = hasObjects || built.hasObjects;
         if (size > NetMaxStateBytes) {
             return Fail(ErrorCode::CapacityExceeded, "the replicated state is larger than 64 KiB");
         }
@@ -664,6 +684,7 @@ Result<void> NetSchemaBuilder::BuildStruct(uint32 index, const NetValueShape& sh
     SetCell(node, AlignUp(static_cast<uint32>(size), alignment), alignment, maxBits);
     node.entrySize = node.stateSize;
     node.hasBlocks = hasBlocks;
+    node.hasObjects = hasObjects;
     return Result<void>::Success();
 }
 
@@ -700,6 +721,7 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
     uint64 entryBits = 0;
     uint32 alignment = 1;
     bool hasBlocks = false;
+    bool hasObjects = false;
     bool holdsText = false;
     for (usize child = 0; child < partCount; ++child) {
         // Map의 키는 문자열 상한만 받는다.
@@ -719,8 +741,15 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
         }
 
         NetValueNode& built = schema_.nodes_[node];
+        built.assignReference = shape.container->assignElement;
         if (IsContainerForm(built.form)) {
             return Fail(ErrorCode::Unsupported, "a container cannot hold another container");
+        }
+
+        if (childShape.kind == ValueKind::ObjectReference &&
+            (shape.container->replaceOwned == nullptr ||
+             (form == NetValueForm::FixedArray && built.assignReference == nullptr))) {
+            return Fail(ErrorCode::Unsupported, MissingReferenceWrite);
         }
 
         if ((key || form == NetValueForm::Set || form == NetValueForm::KeyedSet) &&
@@ -733,6 +762,7 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
         entryBits += built.maxBits;
         alignment = built.stateAlignment > alignment ? built.stateAlignment : alignment;
         hasBlocks = hasBlocks || built.hasBlocks;
+        hasObjects = hasObjects || built.hasObjects;
     }
 
     if (meta.maxElementBytes != 0 && !holdsText) {
@@ -741,6 +771,7 @@ Result<void> NetSchemaBuilder::BuildContainer(uint32 index, const NetValueShape&
 
     NetValueNode& node = schema_.nodes_[index];
     node.entrySize = AlignUp(static_cast<uint32>(size), alignment);
+    node.hasObjects = hasObjects;
     if (form == NetValueForm::Optional) {
         node.hasBlocks = hasBlocks;
         SetCell(node, node.entrySize, alignment, 1 + entryBits);

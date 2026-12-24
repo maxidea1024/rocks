@@ -82,6 +82,19 @@ public:
     // 상한, 종류에 맞지 않는 내용 — 8.3절), OutOfMemory.
     static Result<NavLevelData> Open(Span<const uint8> bytes) noexcept;
 
+    // Open과 같되 tile 내용은 보지 않는다(8.6.1절 — tile을 여러 Tick에 나눠 붙이는 셀). 머리말,
+    // agent 항목, 좌표 순서, tile 길이만 본다. tile마다 쓰기 직전에 IsTileValid를 불러야 한다.
+    // 실패: Open과 같다.
+    //
+    // 사용 예:
+    //   Result<NavLevelData> data = NavLevelData::OpenFrame(bytes);
+    //   const NavLevelTile& tile = data.Value().Agents()[0].tiles[i];
+    //   if (!NavLevelData::IsTileValid(tile)) { ... }   // CorruptData로 다룬다
+    static Result<NavLevelData> OpenFrame(Span<const uint8> bytes) noexcept;
+
+    // tile 하나의 내용이 Detour addTile에 넘겨도 안전한지다(5.3절 tile 검사).
+    static bool IsTileValid(const NavLevelTile& tile) noexcept;
+
     // 데이터의 종류다(Docs/Design/Navigation 8.3절).
     NavLevelDataKind Kind() const noexcept {
         return kind_;

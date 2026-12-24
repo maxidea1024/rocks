@@ -4,9 +4,25 @@
   "culture": "en",
   "domain": "SaveGame",
   "texts": {
+    "156873a5-60e5-f9db-4ad5-65be23be2e13": {
+      "source": "Saved World State",
+      "context": "rocks::SavedWorldState DisplayName"
+    },
+    "6a818fba-a15a-f4e6-a9ee-42ddbb7c4737": {
+      "source": "Bytes",
+      "context": "rocks::SavedWorldState::bytes DisplayName"
+    },
+    "78ec79eb-d5a2-facf-463a-cb3eb80b8ff1": {
+      "source": "Level",
+      "context": "rocks::SavedWorldState::level DisplayName"
+    },
     "ebbcf5dc-4276-aa5b-14d2-b97c82ee1eb9": {
       "source": "Save Data",
       "context": "rocks::SaveData DisplayName"
+    },
+    "fd6ccbe9-1755-63aa-1887-2c2e8e55f2fa": {
+      "source": "World States",
+      "context": "rocks::SaveData::worldStates_ DisplayName"
     }
   }
 }

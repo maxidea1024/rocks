@@ -1222,9 +1222,9 @@ uint64 NextDetourMeshSerial() noexcept {
     return platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&serial, 1) + 1;
 }
 
-// Detour navmesh(tile 자리 poolSize)만 잡고 새 판을 준다. state의 계획 tile 폭이 채워져 있어야
-// 한다.
-Result<void> InitDetourMesh(NavMesh::State& state, uint64 poolSize) noexcept {
+// Detour navmesh(tile 자리 poolSize)와 게임 스레드 질의 문맥을 잡고 새 판을 준다(3.1절). state의
+// 계획 tile 폭과 generation이 채워져 있어야 한다.
+Result<void> InitDetour(NavMesh::State& state, uint64 poolSize) noexcept {
     state.mesh = dtAllocNavMesh();
     state.detourMeshSerial = NextDetourMeshSerial();
     if (state.mesh == nullptr) {
@@ -1239,16 +1239,6 @@ Result<void> InitDetourMesh(NavMesh::State& state, uint64 poolSize) noexcept {
     meshParams.maxPolys = 1 << DT_POLY_BITS;
     if (dtStatusFailed(state.mesh->init(&meshParams))) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    return Result<void>::Success();
-}
-
-// Detour navmesh(tile 자리 poolSize)와 게임 스레드 질의 문맥을 잡는다(3.1절). state의 계획 tile
-// 폭과 generation이 채워져 있어야 한다.
-Result<void> InitDetour(NavMesh::State& state, uint64 poolSize) noexcept {
-    if (Result<void> made = InitDetourMesh(state, poolSize); !made) {
-        return made;
     }
 
     if (!state.context.Initialize(state.mesh, state.generation.maxSearchNodes)) {
@@ -2282,62 +2272,12 @@ Result<void> NavMeshBuilder::ResizeTilePool(NavMesh& navMesh, uint32 tilePoolSiz
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 새 Detour navmesh에 tile 사본을 자리 순서대로 붙인 뒤 바꿔 끼운다(실패하면 새것만 버린다).
-    // 질의 문맥은 새 navmesh에 다시 묶는다(6.5절 NV6c — 할당 없음).
-    NavMesh::State fresh;
-    fresh.plan.tileWidth = state->plan.tileWidth;
-    fresh.generation = state->generation;
-    if (Result<void> initialized = InitDetourMesh(fresh, tilePoolSize); !initialized) {
-        return initialized;
-    }
-
-    // 자리와 salt를 그대로 둔다(6.4절 NV6b — 관찰한 경로의 ref가 자리 키우기 뒤에도 같은 뜻).
-    // tile 있는 자리는 옛 ref(lastRef)로 붙이고, 빈 자리는 salt만 옮긴다(새 navmesh의 빈 자리
-    // salt는 1이라 그 자리에 붙는 새 tile이 죽은 ref를 되살릴 수 있다 — addTile은 빈 자리 salt를
-    // 그대로 쓴다).
-    const dtNavMesh& old = *state->mesh;
-    for (int slot = 0; slot < old.getMaxTiles(); ++slot) {
-        const dtMeshTile* tile = old.getTile(slot);
-        if (tile == nullptr || tile->header == nullptr) {
-            if (tile != nullptr) {
-                const_cast<dtMeshTile*>(static_cast<const dtNavMesh*>(fresh.mesh)->getTile(slot))
-                    ->salt = tile->salt;
-            }
-
-            continue;
-        }
-
-        auto* bytes = static_cast<uint8*>(dtAlloc(tile->dataSize, DT_ALLOC_PERM));
-        if (bytes == nullptr) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        memcpy(bytes, tile->data, static_cast<usize>(tile->dataSize));
-        if (dtStatusFailed(fresh.mesh->addTile(bytes, tile->dataSize, DT_TILE_FREE_DATA,
-                                               old.getTileRef(tile), nullptr))) {
-            dtFree(bytes);
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
-    // 문맥을 새 navmesh에 묶는다. 실패하면 옛 navmesh에 되돌려 묶는다(같은 크기라 할당이 없다).
-    const uint32 maxNodes = state->generation.maxSearchNodes;
-    navigation::NavQueryContext* const async = state->asyncContext.Get();
-    if (!state->context.Rebind(fresh.mesh, maxNodes) ||
-        (async != nullptr && !async->Rebind(fresh.mesh, maxNodes))) {
-        (void)state->context.Rebind(state->mesh, maxNodes);
-        if (async != nullptr) {
-            (void)async->Rebind(state->mesh, maxNodes);
-        }
-
+    // 자리 배열만 새로 잡는다(Rocks.patch growTiles — 8.6.2절). tile의 데이터·link·자리·salt와
+    // dtNavMesh 객체가 그대로라 다각형 ref도, 이 navmesh를 쥔 질의 문맥과 crowd도 그대로 쓴다.
+    if (dtStatusFailed(state->mesh->growTiles(static_cast<int>(tilePoolSize)))) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // 소멸자가 옛 Detour navmesh를 푼다(fresh에 옛것을 넘긴다).
-    dtNavMesh* const oldMesh = state->mesh;
-    state->mesh = fresh.mesh;
-    state->detourMeshSerial = fresh.detourMeshSerial;
-    fresh.mesh = oldMesh;
     state->tilePoolSize = tilePoolSize;
     ++state->version;
     return Result<void>::Success();

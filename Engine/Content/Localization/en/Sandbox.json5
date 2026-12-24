@@ -5,6 +5,12 @@
   "domain": "Sandbox",
   "use": "tools",
   "texts": {
+    "Sandbox.Conversation.Mira": {
+      "source": "Mira"
+    },
+    "Sandbox.Conversation.Tobin": {
+      "source": "Tobin"
+    },
     "Sandbox.Menu.InvertLook": {
       "source": "Invert look"
     },
