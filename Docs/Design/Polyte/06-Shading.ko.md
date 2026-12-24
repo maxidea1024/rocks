@@ -23,16 +23,61 @@ visibility buffer에서 다음을 만든다. 모두 전체 화면 픽셀 pass다
 
 ## 6.2 머티리얼 셰이딩
 
-셰이딩은 bin마다 간접 dispatch 하나인 **compute**다. 새 pass 타입 `MeshPass::PolyteShading`이 GBuffer pass와 같은 표면 함수를 쓰고 결과를 UAV로 쓴다.
+셰이딩은 화면을 8×8 픽셀 타일로 나눠 bin마다 타일 목록을 **픽셀 셰이더**로 그린다. 픽셀 셰이더는 보통 메시의 base pass와 같은 파일, 같은 진입점(`GBufferPixel`, `LayeredGBufferPixel`)이다. 바뀌는 것은 정점 입력뿐이다. 새 정점 입력 타입 `Polyte`의 정점 쪽은 타일 사각형을 내고, 픽셀 쪽은 visibility buffer에서 표면 값을 되찾아 같은 `MaterialInputs`를 채운다.
 
-1. **bin 나누기.** 2×2 픽셀 quad마다 들어 있는 bin을 찾아, bin마다 (quad 좌표, 픽셀 mask 4비트) 목록을 만든다.
-2. **평가.** 스레드 네 개가 quad 하나다. 스레드는 자기 픽셀의 cluster·삼각형을 읽고, 무게중심 좌표와 그 화면 기울기를 삼각형 식에서 직접 구해 정점 속성을 보간한다. mask에 없는 픽셀은 mask에 있는 가장 가까운 픽셀의 삼각형을 자기 자리까지 늘려 계산하고 쓰지 않는다. 기울기 계산에 참여하기 위해서다.
-3. **기울기.** compute에는 암묵 미분이 없다. 그래서 정점 보간값은 (값, 가로 기울기, 세로 기울기)를 함께 가진다. 머티리얼 번역기는 텍스처 좌표로 이어지는 식을 따라 기울기를 연쇄 법칙으로 함께 계산하는 코드를 만들고 `SampleGrad`로 샘플한다(UE `MaterialDerivativeAutogen`과 같은 방식). 미분 규칙이 없는 연산과 `ddx`·`ddy` 노드는 quad 이웃과의 차이(`QuadReadAcrossX`·`Y`)를 쓴다. 픽셀보다 작은 삼각형에서 quad를 삼각형마다 나누지 않아도 되고, UV seam에서 mip이 튀지 않는다.
-4. **쓰기.** GBuffer A–F, 장면 색(emissive), 필요하면 정적 그림자 대상까지 UAV 8개 안이다. 겹 표면(Layered) 저장은 추가 UAV가 필요하므로 GBuffer를 두 번에 나누지 않고 바이트 버퍼 하나로 합쳐 쓴 뒤 푸는 pass를 둔다(PY7 세부에서 정한다).
+UE 5.8은 compute로 한다. Rocks는 다르게 한다(PYD26). GBuffer C가 sRGB여서 UAV로 쓰려면 형식을 바꿔 여는 view가 필요하고, quad 이웃 읽기에는 wave 연산 지원이 필요한데 둘 다 엔진에 없다. 픽셀 셰이더로 그리면 Layered 저장, GBuffer D, 보기 모드, holdout, 앞으로 생길 base pass 기능이 모두 그대로 동작하고, 카드 캡처와 머티리얼 가시화도 같은 방법으로 쓴다. compute로 옮기는 것은 나중의 최적화다.
 
-셰이더는 정점 입력 타입 `PolyteVertexInput`이 공급한다. 정점 입력은 머티리얼에 local·world 위치, 법선, tangent, UV, 색, 인스턴스 번호를 준다. usage 이름은 `Polyte`이고 `StaticMesh` usage가 켜진 머티리얼은 Polyte도 켠 것으로 본다(UE `bUsedWithNanite`는 따로지만 자동으로 켜진다).
+### 6.2.1 셰이딩 bin
 
-UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileClear를 쓴다. 그것은 최적화이므로 뒤로 둔다.
+bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pass 그리기 항목의 머티리얼과, 픽셀 셰이더의 답을 바꾸는 그리기 플래그 넷(decal 받기, 접촉 그림자, 자기 전용 그림자, holdout)이다.
+
+- `PolyteShadingBinTable`(장면마다 하나, `RendererPolyte`가 가진다)이 키마다 번호를 주고 쓰는 섹션 수를 센다. 0이 되면 번호를 다시 쓴다. 번호는 1부터 65535까지이고 0은 "셰이딩하지 않음"이다. 넘치면 그 섹션을 가진 행을 대체 메시로 그리고 Warning을 한 번 낸다.
+- 번호는 섹션 상태 word의 위 16비트에 둔다(6.3절). 그래서 머티리얼이나 플래그가 바뀌면 그 행의 줄만 다시 올린다. 플래그 변경도 `ChangedSectionRows()`에 넣는다.
+- 표는 bin마다 쓰는 행을 세지 않는다. view는 자기 후보 행의 섹션을 훑어 그릴 bin의 bit 집합을 만든다. 화면에 없는 bin도 간접 그리기 하나를 내지만 타일이 0개라 비용이 작다.
+
+### 6.2.2 pass
+
+보통 base pass **뒤에** 돈다. 그때의 장면 깊이는 최종 깊이이므로 가려진 Polyte 픽셀을 셰이딩하지 않는다.
+
+| pass | 종류 | 내용 |
+|---|---|---|
+| `Polyte.MaterialDepth` | 전체 화면 PS | visibility buffer의 픽셀 → cluster → 섹션 상태 word → bin. `bin / 65536`을 `SV_Depth`로 `D32Float` 임시 텍스처에 쓴다. 비었거나, 보통 메시가 앞에 있거나, bin이 0이면 버린다. 이 값은 float에 정확히 담긴다 |
+| `Polyte.TileCount` | compute 8×8 | 타일 안의 서로 다른 bin마다 그 bin의 타일 수를 1 늘린다 |
+| `Polyte.TileArgs` | compute 64 | bin마다 목록 자리를 나누고 간접 인자 `{6, 타일 수, 0, 0}`을 쓴다 |
+| `Polyte.TileList` | compute 8×8 | 같은 판정을 다시 해 bin의 목록에 타일 좌표를 적는다 |
+| `Polyte.Stencil` | 전체 화면 PS | decal을 받는 bin의 픽셀에 장면 스텐실 ReceiveDecal을 세운다. 보통 메시가 base pass에서 쓰는 비트와 같다 |
+| `BasePass.Polyte` | raster | 대상은 base pass와 같고 이어 그린다. 깊이는 `MaterialDepth`를 읽기 전용으로 붙이고 비교는 Equal이다. bin마다 간접 그리기 하나이고 사각형의 z가 그 bin의 깊이 값이다. 깊이 시험이 그 bin의 픽셀만 남긴다 |
+
+- 타일 하나에 든 bin은 많아야 픽셀 수만큼이다. 그래서 목록의 상한은 view 픽셀 수이고 넘칠 수 없다. 원소는 타일 x, y를 16비트씩 담은 word다.
+- 자리 나누기는 bin끼리 순서가 섞여도 되므로 atomic 더하기 하나다. 앞에서부터 합을 구하는 pass가 필요 없다.
+- 간접 그리기의 `firstInstance`는 쓰지 않는다. D3D12에서 `SV_InstanceID`에 더해지지 않기 때문이다. 정점 셰이더가 bin 번호(그리기 상수)로 목록 시작을 읽는다.
+- 색 대상 하나라도 clear가 필요하면(보통 base pass가 아무것도 그리지 않는 view) 보통 base pass가 먼저 지운다. 이 pass는 늘 Load다.
+
+### 6.2.3 정점 입력 `Polyte`
+
+픽셀 쪽이 하는 일이다.
+
+1. visibility buffer에서 cluster 자리와 삼각형 번호를 읽고, page에서 삼각형의 세 정점(위치, 법선, tangent, UV, 색)을 푼다.
+2. 세 정점마다 보통 메시와 같은 중간값과 `EvaluateMaterialVertex`를 계산한다. 정점에서 계산하는 UV와 보간 값(customized UV, Vertex Interpolator)이 보통 메시와 같은 뜻이 된다. 보통 메시 정점 입력의 함수를 그대로 부르므로 식이 둘로 갈리지 않는다.
+3. 5.6.1절의 무게중심 좌표와 그 화면 기울기로 모든 보간 값을 세 자리에서 구한다. 이 픽셀 `c`, 오른쪽 이웃 `cx`, 아래 이웃 `cy`다. 이웃의 무게중심 좌표는 `b + ∂b/∂x`처럼 **이 픽셀에서 편 1차식**이다. 그래서 늘 같은 삼각형 위의 점이고, 삼각형이 지평선을 넘는 자리에서도 값이 튀지 않는다.
+4. `svPosition`은 타일 사각형의 z가 아니라 표면의 깊이로 바꿔 둔다.
+5. 앞면 판정은 visibility buffer를 그릴 때와 같은 식(삼각형의 화면 넓이 부호와 변환의 행렬식)이다. `SV_IsFrontFace`는 타일의 것이라 읽지 않는다.
+
+이웃 픽셀의 법선과 반사 벡터는 노멀맵을 다시 읽지 않는다. 정점 법선의 변화를 이 픽셀의 최종 법선에 더해 편다. 이 값은 텍스처 좌표가 반사 벡터나 픽셀 법선에서 나온 때(예: 반사 벡터로 cube 읽기)의 mip을 정하는 데만 쓰인다.
+
+### 6.2.4 기울기
+
+픽셀 셰이더이지만 이웃 픽셀이 다른 삼각형이나 다른 bin일 수 있어 하드웨어의 암묵 미분을 믿을 수 없다. 그래서 생성 원문이 기울기를 직접 계산한다(PYR3, [MaterialSystem 7.9절](../MaterialSystem/07-CodeGeneration.ko.md)). 암묵 샘플의 좌표로 이어지는 값만 `c`, `cx`, `cy` 세 자리에서 계산하고 그 차로 `SampleGrad`를 부른다. `ddx`와 `ddy` 노드도 같은 차다. 연쇄 법칙 식을 연산마다 만드는 UE(`MaterialDerivativeAutogen`)와 달리 차분이라 미분 규칙이 없는 연산이 없다(PYD27).
+
+임의 HLSL 노드가 안에서 직접 부르는 `Sample`과 `ddx`는 하드웨어 미분을 그대로 쓴다. 삼각형 경계에서 mip이 틀릴 수 있다. UE의 Nanite 셰이딩도 같은 제한이 있다.
+
+### 6.2.5 쿠킹과 대체
+
+- `Polyte`는 사용자가 고르는 usage가 아니다. 프로필의 `polyte`가 켜져 있고 최종 usage에 `StaticMesh`가 있으면 쿠커가 더한다. 그래서 프로필을 켜지 않은 프로젝트의 셰이더 수는 그대로다.
+- `Polyte` 정점 입력은 GBuffer pass의 셰이더만 컴파일한다. 64비트 저장 이미지를 지원하는 형식(D3D12, Vulkan)의 불투명과 Masked 표면이다.
+- 머티리얼에 이 셰이더가 없으면(프로필을 켜기 전에 쿠킹한 에셋 등) 그 행은 대체 메시로 그린다. 틀린 그림보다 보통 메시가 낫다는 PYD23과 같은 규칙이고 Warning을 머티리얼마다 한 번 낸다.
+
+UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileClear를 쓴다. 픽셀 셰이더로 그리면 필요 없다.
 
 ## 6.3 섹션 상태
 
@@ -45,10 +90,10 @@ UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileC
 | `visibleInDistanceFieldLighting` 등 카드 캡처 제외 | 캡처 view에서만 "그리지 않음" |
 | 양면 머티리얼 | 뒷면을 버리지 않는 bit |
 | 화소 애니메이션 머티리얼 | velocity에 표시를 쓰는 bit |
-| 머티리얼 없음 | 기본 머티리얼의 bin |
+| 머티리얼 없음 | 기본 머티리얼의 셰이딩 bin |
 | 편집기 섹션 강조·격리 | 강조는 셰이딩 플래그, 격리는 나머지를 숨김 |
 
-표는 `PolyteSectionTable`(typed uint 버퍼, 줄마다 원소 하나 — raw 버퍼는 Vulkan 셰이더마다 넷까지라 아낀다)이고 PY6이 bit 셋, 양면과 숨김과 화소 애니메이션을 넣는다. 나머지 bit는 PY7의 셰이딩 bin과 PY8의 래스터 bin이 쓴다. 줄의 시작은 GPU Scene 항목 `WorldOffset`의 w에 정수값 float로 둔다. 상한은 1,600만 줄이다. 줄을 갖는 것은 메시에 Polyte 데이터가 있는 정적 메시 행뿐이고 `ElementRangeAllocator`로 나눈다. 인스턴스 플래그나 머티리얼 때문에 지금 대체 메시로 그리는 행도 줄을 가진다. 그래서 줄의 자리는 인스턴스가 사는 동안 바뀌지 않는다. 표가 넘치면 그 행은 대체 메시로 그리고 Warning을 한 번 낸다.
+표는 `PolyteSectionTable`(typed uint 버퍼, 줄마다 원소 하나 — raw 버퍼는 Vulkan 셰이더마다 넷까지라 아낀다)이고 PY6이 bit 셋, 양면과 숨김과 화소 애니메이션을 넣는다. 위 16비트는 PY7의 셰이딩 bin이고(6.2.1절), 나머지는 PY8의 래스터 bin이 쓴다. 줄의 시작은 GPU Scene 항목 `WorldOffset`의 w에 정수값 float로 둔다. 상한은 1,600만 줄이다. 줄을 갖는 것은 메시에 Polyte 데이터가 있는 정적 메시 행뿐이고 `ElementRangeAllocator`로 나눈다. 인스턴스 플래그나 머티리얼 때문에 지금 대체 메시로 그리는 행도 줄을 가진다. 그래서 줄의 자리는 인스턴스가 사는 동안 바뀌지 않는다. 표가 넘치면 그 행은 대체 메시로 그리고 Warning을 한 번 낸다.
 
 장면마다 표가 하나이고 `RendererPolyte`가 가진다. `RenderScene`은 그리기 항목을 다시 만들거나 지운 행을 `ChangedSectionRows()`에 모은다. 렌더러가 GPU Scene 갱신 앞에서 표를 갱신하고 목록을 비운다. 갱신이 실패하면 목록이 남아 다음 프레임에 다시 한다. 줄의 값은 보통 메시의 그리기 항목에서 얻는다: base pass 항목이 컬하지 않으면 양면이고, velocity 항목이 머티리얼을 가지면 화소 애니메이션이다. 두 경로가 같은 판정에서 나오므로 어긋날 수 없다.
 
@@ -61,12 +106,12 @@ PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 �
 | 기능 | 연결 |
 |---|---|
 | 그림자 | cascade·spot·cube 면을 view 배열로 한 번에 culling하고 `R32Uint` 임시 atlas에 그린 뒤 그림자 atlas 깊이로 옮긴다(UE `NaniteEmitShadow.usf`). 보통 메시와 같은 atlas를 쓴다. 그림자용 허용 오차는 메인과 같은 1픽셀이다 |
-| GBuffer decal·DBuffer | 장면 깊이와 GBuffer에 이미 들어 있으므로 그대로 받는다. DBuffer는 셰이딩 compute가 읽는다 |
+| GBuffer decal·DBuffer | 장면 깊이와 GBuffer에 이미 들어 있으므로 그대로 받는다. DBuffer는 셰이딩 픽셀 셰이더가 보통 메시와 똑같이 읽는다 |
 | custom depth·stencil | 표시된 인스턴스만 view 하나로 다시 그려 옮긴다 |
 | 선택·집기 | visibility buffer의 cluster → 인스턴스 → 프리미티브로 푼다. 외곽선은 custom depth와 같은 방식 |
 | Radia 카드 캡처 | 카드마다 view 하나. 셰이딩은 캡처용 출력(albedo·법선·emissive) 변형. 카드 나눠 쓰기(RDD39)는 이때 넣는다 |
 | 거리장·물리·Ignis·내비게이션 | 모두 원래 LOD 0에서 만든다(3.5절). Ignis도 원래 LOD 0을 가림으로 넣는다(PYD12) |
-| 정적 조명 | lightmap UV를 정점 속성으로 보간해 보통 경로와 같은 조명 데이터를 읽는다 |
+| 정적 조명 | 보통 base pass가 lightmap을 읽게 되면(Ignis RS7e) 같은 픽셀 셰이더이므로 함께 된다. lightmap UV는 이미 정점 속성이다 |
 | 인스턴스 메시(ISM) | 인스턴스마다 GPU Scene 줄이 이미 있으므로 인스턴스 culling이 그대로 받는다 |
 | 반투명·하늘·안개·구름·후처리 | 장면 깊이만 읽으므로 바뀌는 것이 없다 |
 | path tracing·하드웨어 RT | 대체 메시 |

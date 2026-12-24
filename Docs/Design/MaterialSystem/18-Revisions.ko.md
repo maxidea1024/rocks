@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 173 | 2026-12-25 | 7.9절 추가: 암묵 미분이 있는 함수는 기울기를 직접 계산하는 값 블록을 함께 낸다(`MATERIAL_ANALYTIC_DERIVATIVES` — Polyte PY7a, PYR3). `MaterialInputs`에 그때만 `derivativeCorner` 칸이 있다. 보통 pass가 컴파일하는 내용은 바뀌지 않는다. 172는 머티리얼 세션 몫이다 |
 | 171 | 2026-12-23 | 반투명 velocity와 temporal 반응성(Renderer 54.6절 TS5a): 셰이더 특성에 `velocityFromDepth`·`usesTemporalResponsiveness`·`usesMotionVectorOffset`(판 19)을 더했다. 뒤의 둘은 custom 출력 이름에서 나오고, 그 출력이 있는 불투명·Masked는 `writesVelocity`도 참이다(UE `AlwaysHasVelocity`) |
 | 170 | 2026-12-23 | 화소 애니메이션(Renderer 54.1절 TS1): 셰이더 특성에 `hasPixelAnimation`(판 18)을 더했다. Surface 영역의 Opaque·Masked만 값이 있고 셰이더는 바뀌지 않는다 |
 | 169 | 2026-12-23 | 입자 ribbon·mesh(Renderer 53.13b·53.13c절 FU13b·c): 사용 대상 이름 상수 `PlumeRibbonVertexInputName`·`PlumeMeshVertexInputName`을 더하고 렌더러가 두 정점 입력을 등록한다. 둘 다 sprite처럼 쿠커가 `StaticMesh`를 더한다 |

@@ -13,7 +13,10 @@
 | PY6a | page 읽기 셰이더, visibility buffer, `PolyteRasterGpu`, CPU 참조와 Sandbox 대조 | PYR1 |
 | PY6b | 섹션 상태 표, `RendererGpu` 연결: view마다 후보 나누기, Main과 Post 순서, 깊이와 velocity 내보내기 | PY6a |
 | PY6c | 시각화 셋(6.5절) | PY6b |
-| PY7 | bin 나누기, `PolyteVertexInput`, 셰이딩 compute, 섹션 상태, 정적 조명, Layered | PY6 |
+| PY7 | 머티리얼 셰이딩(6.2절), Layered | PY6 |
+| PY7a | 생성 원문의 기울기(PYR3, MaterialSystem 7.9절) | — |
+| PY7b | 셰이딩 bin 표, 머티리얼 깊이, 타일 목록, 스텐실 | PY6 |
+| PY7c | `Polyte` 정점 입력, 쿠킹 usage, `BasePass.Polyte`, 자가 검사 장면 PY | PY7a, PY7b |
 | PY8 | 머티리얼 래스터 bin: Masked, pixel depth offset, WPO와 거리 끔 | PY7 |
 | PY9 | 그림자, custom depth, 선택·집기, 카드 캡처, ISM. 끝나면 Windows 프로필의 `polyte`를 켠다(PYD25) | PY8 |
 | PY10 | page 스트리밍(4.2–4.5절), 화질 배율, 나머지 시각화·통계, 에디터(메시 편집기 Polyte 설정 적용·통계, view 메뉴), 품질 묶음 | PY9 |
@@ -45,6 +48,9 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 - 섹션 상태 표(CPU, PY6b): 머티리얼을 바꾸거나 인스턴스를 지우고 다시 만들 때 줄의 값과 자리, 올릴 구간, 넘침. view 후보: Polyte 행은 보통 메시 pass와 가림 후보에 없고 그림자 항목은 남는다.
 - Sandbox `RunPolyteExportChecks`(PY6b): 렌더러가 쓰는 `PolyteViewGpu`를 장면 깊이보다 작은 view 사각형에 돌린다. 내보낸 깊이가 visibility buffer와 픽셀마다 bit까지 같고 사각형 밖은 비어 있다. velocity는 깊이에서 되살린 자리를 이전 변환과 이전 카메라로 옮긴 CPU 값과 맞고, 쓰지 않는 인스턴스에는 표지가 남는다. Main과 Post 사이에 더 가까운 깊이가 들어오면 그 뒤의 픽셀은 깊이도 velocity도 바꾸지 않는다.
 - 같은 시험의 시각화(PY6c): 그린 화면에 세 종류를 칠한다. 같은 cluster나 삼각형의 픽셀은 색상이 같고 이웃한 것끼리는 대부분 다르다. Raster Mode는 목록의 하드웨어 bit와 맞고, 음영은 구의 법선과 평균 0.05 안에서 맞는다. 가려진 픽셀과 빈 픽셀은 원래 색의 1/4이다.
+- 생성 원문의 기울기(PY7a): 텍스처 좌표의 식마다 golden 원문과, 같은 머티리얼을 두 방식으로 컴파일해 본다. GPU probe는 큰 삼각형 하나에서 하드웨어 미분과 생성한 기울기가 같은지 본다.
+- 셰이딩 bin(CPU, PY7b): 같은 키는 같은 번호, 섹션이 없어지면 번호를 다시 씀, 플래그만 바뀐 행도 다시 올림, 넘침. Sandbox `RunPolyteShadingChecks`: 타일 목록에 적힌 (타일, bin)의 집합이 머티리얼 깊이를 CPU로 센 것과 정확히 같고 겹친 것이 없다. 스텐실은 받는 bin의 보이는 픽셀에만 선다.
+- 자가 검사 장면 PY는 텍스처가 있는 머티리얼로 mip 선택까지 견준다. 대체 메시는 오차 0이라 삼각형이 원본과 같다.
 - page 상태(CPU, PY4): 표와 가짜 소스로 올리기 차례(종속 page 먼저), 묶음이 갖춰지기 전에는 잎 칸이 비어 있고 부모 bit가 서 있음, 자리 부족, 읽기 실패와 다시 읽기, 읽는 중 메시 해제, GPU 자원 손실 뒤 다시 올리기를 본다. 모든 상태에서 CPU 절단면이 틈 없이 하나로 정해진다.
 - 넘침: 용량을 작게 해 Warning과 다음 프레임 확장을 본다.
 - D3D12와 Vulkan 모두.
@@ -57,7 +63,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 | PYD2 | Polyte는 Deferred·표본 1에서만 | UE와 같다 |
 | PYD3 | D3D11의 벤더 확장 64비트 atomic은 쓰지 않는다 | `DeviceFeatures::atomic64` 기존 규칙 |
 | PYD4 | 순회는 단계별 간접 dispatch | GPU가 보장하는 방식, UE 기본 |
-| PYD5 | 셰이딩은 quad 단위 compute | UE 5.8 방식. `QuadReadAcross`는 D3D12 SM 6.0과 Vulkan subgroup quad로 모두 된다 |
+| PYD5 | 없앴다(PYD26) | 처음 안은 quad 단위 compute였다 |
 | PYD6 | 색인은 삼각형당 18비트, strip 아님 | 해독이 O(1)이고 검증이 쉽다. 크기는 삼각형당 약 1.6 byte 는다. 형식 버전으로 나중에 바꿀 수 있다 |
 | PYD7 | 디스크 형식 = GPU 형식 + LZ4 | GPU 변환 pass가 없다. 용량은 실제 메시로 재고 나서 다시 정한다 |
 | PYD8 | 대체 메시는 늘 만든다 | Forward+·낮은 장치·물리·굽기가 쓴다 |
@@ -78,6 +84,9 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 | PYD23 | PY8 전에는 머티리얼 래스터가 필요한 행을 대체 메시로 그린다 | 고정 기능으로 그리면 Masked의 구멍이 막히고 WPO가 멈춘다. 틀린 그림보다 보통 메시가 낫다 |
 | PYD24 | GPU가 그리지 못하면 Error를 한 번 내고 다음 프레임부터 대체 메시로 바꾼다 | 물체가 조용히 사라지면 안 된다. CPU 목록은 이미 후보를 뺐으므로 같은 프레임에 되돌릴 수 없다 |
 | PYD25 | 프로필의 `polyte`는 PY9 뒤에 켠다 | 그 전에는 그림자가 대체 메시여서 표면과 그림자가 어긋난다 |
+| PYD26 | 셰이딩은 타일을 그리는 픽셀 셰이더다 | base pass의 셰이더와 대상을 그대로 쓴다. compute에는 엔진에 없는 sRGB UAV view와 wave 연산이 필요하고, pass마다 compute 판이 따로 생긴다. 이름 있는 차이다 |
+| PYD27 | 텍스처 기울기는 같은 식을 세 자리에서 계산한 차다 | 연산마다 미분 규칙을 만들지 않아도 되고, 어떤 연산도 빠지지 않는다. 좌표로 이어지는 값만 세 번 계산하므로 대부분의 머티리얼에서 늘어나는 것은 보간 몇 개다 |
+| PYD28 | 셰이딩 pass는 보통 base pass 뒤에 돈다 | 장면 깊이가 끝난 뒤라 가려진 픽셀을 셰이딩하지 않는다 |
 
 ## 7.4 선행 요구
 
@@ -85,6 +94,6 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 |---|---|---|
 | PYR1 | 셰이더 파라미터의 64비트 저장 이미지(`RWTexture2D<uint64_t>`), `R64Uint` 형식의 storage·atomic 능력 확인, 리플렉션. 구현함(ShaderSystem 개정 93, PixelFormat 개정 9) | ShaderSystem, PixelFormat |
 | PYR2 | 없앴다: 카운터와 page 요청은 텍스처로 옮겨 기존 readback으로 읽는다(PYD18) | — |
-| PYR3 | 머티리얼 IR에서 텍스처 좌표의 기울기를 연쇄 법칙으로 만드는 변환(6.2절 3). `Polyte` usage의 셰이딩 pass에서만 켠다 | MaterialSystem 번역기 |
-| PYR4 | compute 머티리얼 pass의 UAV 8개 출력 | 이미 있음(이종 볼륨 셰이딩 compute). 색 타깃 배치 대응만 추가 |
+| PYR3 | 생성 원문이 텍스처 좌표의 기울기를 직접 계산하는 판(6.2.4절). `Polyte` 정점 입력의 셰이더에서만 켠다 | MaterialSystem 7.9절 |
+| PYR4 | 없앴다: 셰이딩은 픽셀 셰이더다(PYD26) | — |
 | PYR5 | GPU Scene 프리미티브 → Polyte 메시 번호·머티리얼 표 시작 | Renderer GPU Scene 항목 |
