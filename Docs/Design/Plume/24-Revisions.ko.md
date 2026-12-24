@@ -218,3 +218,4 @@
 - [24.106 PU6b cutout 굽기 구현 리뷰](24-Revisions/24.106-Pu6bImplementationReview.ko.md)
 - [24.107 PU7a Ribbon·Mesh·Light 렌더러 자산·binding 설계 리뷰](24-Revisions/24.107-Pu7aDesignReview.ko.md)
 - [24.108 PU7a Ribbon·Mesh·Light 렌더러 자산·binding 구현 리뷰](24-Revisions/24.108-Pu7aImplementationReview.ko.md)
+- [24.109 PU7b Ribbon CPU 정점 자료 설계 리뷰](24-Revisions/24.109-Pu7bDesignReview.ko.md)
