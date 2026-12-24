@@ -7,8 +7,8 @@
 #include <SparksVm/VmDebugger.h>
 
 // 레지스터·struct·컨테이너에 놓인 값 하나를 타입 표기로 읽어 글자로 바꾸고 펼친다
-// (Docs/Design/SparksDebugger.ko.md 4.5절, DB4). 디버거의 변수 창이 쓴다. 값을 바꾸거나 참조를 더하지
-// 않는다.
+// (Docs/Design/SparksDebugger.ko.md 4.5절, DB4). 디버거의 변수 창이 쓴다. 값을 바꾸거나 참조를
+// 더하지 않는다.
 //
 // 사용 예:
 //   VmValueView view;
@@ -19,8 +19,8 @@
 //       (void)VmValueChildren(view, host, 0, 100, children);    // [0], [1], [2]
 //   }
 //
-// 타입 표기는 모듈의 디버그 정보와 TYPE 표가 쓰는 정규 표시 이름이다: `int`, `Array<Combat.Score:Hit>`,
-// `Door?`. 다른 모듈의 선언은 `<import 경로>:` 접두가 있다.
+// 타입 표기는 모듈의 디버그 정보와 TYPE 표가 쓰는 정규 표시 이름이다: `int`,
+// `Array<Combat.Score:Hit>`, `Door?`. 다른 모듈의 선언은 `<import 경로>:` 접두가 있다.
 
 namespace rocks::sparks {
 
@@ -107,14 +107,14 @@ public:
     }
 };
 
-// 디버거가 준 지역 변수(VmDebugger::Locals)를 value로 연다. 값이 레지스터에 남아 있지 않거나 slot 수가
-// 상한을 넘으면 false다.
+// 디버거가 준 지역 변수(VmDebugger::Locals)를 value로 연다. 값이 레지스터에 남아 있지 않거나 slot
+// 수가 상한을 넘으면 false다.
 ROCKS_SPARKSVM_API bool VmViewLocal(const BytecodeModule& module, const VmDebugLocal& local,
                                     VmValueView& value) noexcept;
 
-// value의 한 줄 표기를 out에 붙인다. 문자열은 따옴표로 감싸 escape하고 256 byte에서 자르며, struct는
-// 멤버를, 컨테이너는 원소 수를 보인다. 표기 규칙은 문자열 보간과 같다(정수값인 float는 `3.0`). 실패:
-// 할당 실패는 OutOfMemory.
+// value의 한 줄 표기를 out에 붙인다. 문자열은 따옴표로 감싸 escape하고 256 byte에서 자르며,
+// struct는 멤버를, 컨테이너는 원소 수를 보인다. 표기 규칙은 문자열 보간과 같다(정수값인 float는
+// `3.0`). 실패: 할당 실패는 OutOfMemory.
 ROCKS_SPARKSVM_API Result<void> VmAppendValue(const VmValueView& value, VmValueHost& host,
                                               StringBuilderBase& out) noexcept;
 
@@ -138,14 +138,15 @@ ROCKS_SPARKSVM_API Result<void> VmValueChildren(const VmValueView& value, VmValu
 ROCKS_SPARKSVM_API Result<void> VmInstanceFields(const VmSession& session, uint64 handle,
                                                  Array<VmValueChild>& out) noexcept;
 
-// 사람이 적은 text를 value의 타입으로 읽어 value.slots를 바꾼다(변수 바꾸기). bool, 정수, 실수, enum의
-// case 이름, `null`(nullable)을 받는다. string은 VmParseText를 쓴다. 실패: 읽을 수 없거나 그 타입의
-// 범위를 넘으면 InvalidArgument, 바꿀 수 없는 타입이면 Unsupported(value는 그대로다).
+// 사람이 적은 text를 value의 타입으로 읽어 value.slots를 바꾼다(변수 바꾸기). bool, 정수, 실수,
+// enum의 case 이름, `null`(nullable)을 받는다. string은 VmParseText를 쓴다. 실패: 읽을 수 없거나 그
+// 타입의 범위를 넘으면 InvalidArgument, 바꿀 수 없는 타입이면 Unsupported(value는 그대로다).
 ROCKS_SPARKSVM_API Result<void> VmParseValue(StringView text, VmValueHost& host,
                                              VmValueView& value) noexcept;
 
-// 큰따옴표로 감싼 text의 escape(\n \r \t \" \\ \u{…})를 풀어 out에 둔다. 따옴표가 없으면 적힌 그대로
-// 쓴다. 실패: 잘못된 escape·닫지 않은 따옴표·UTF-8이 아니면 InvalidArgument, 할당 실패는 OutOfMemory.
+// 큰따옴표로 감싼 text의 escape(\n \r \t \" \\ \u{…})를 풀어 out에 둔다. 따옴표가 없으면 적힌
+// 그대로 쓴다. 실패: 잘못된 escape·닫지 않은 따옴표·UTF-8이 아니면 InvalidArgument, 할당 실패는
+// OutOfMemory.
 ROCKS_SPARKSVM_API Result<void> VmParseText(StringView text, StringBuilderBase& out) noexcept;
 
 } // namespace rocks::sparks

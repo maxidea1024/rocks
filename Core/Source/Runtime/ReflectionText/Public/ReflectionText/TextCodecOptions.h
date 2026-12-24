@@ -73,8 +73,8 @@ struct TextCodecOptions {
     // 멈추지 않고 건너뛴다. 값 일부만 보는 소비자(에셋 bundle 태그 수집 — 소프트 참조만 본다,
     // AssetSystem 10.2절 A4e2b)가 쓴다. 텍스트 출력·키 기록은 거짓(빠진 필드를 숨기지 않는다).
     bool skipFieldsWithoutText = false;
-    // 참이면 Transient 필드도 읽고 쓴다. 저장하지 않는 실행 중 상태를 보는 쪽(스크립트 디버거의 변수
-    // 창)이 쓴다. 용도의 나머지 제외 플래그는 그대로다.
+    // 참이면 Transient 필드도 읽고 쓴다. 저장하지 않는 실행 중 상태를 보는 쪽(스크립트 디버거의
+    // 변수 창)이 쓴다. 용도의 나머지 제외 플래그는 그대로다.
     //
     // 사용 예:
     //   options.includeTransient = true;

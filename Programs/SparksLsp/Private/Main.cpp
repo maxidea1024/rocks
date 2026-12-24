@@ -5,9 +5,9 @@
 #include <SparksTools/DebugAdapter.h>
 #include <SparksTools/LanguageServer.h>
 
-// 편집기를 돕는 Sparks 프로그램이다(Docs/Design/SparksTools.ko.md 10.1절 — LC8e). 첫 인자가 `dap`이면
-// 디버그 어댑터(Docs/Design/SparksDebugger.ko.md 6절), 아니면 언어 서버다. 일은 SparksTools가 하고 이
-// 프로그램은 표준 입력·출력·오류(SE-B7)를 잇는다.
+// 편집기를 돕는 Sparks 프로그램이다(Docs/Design/SparksTools.ko.md 10.1절 — LC8e). 첫 인자가
+// `dap`이면 디버그 어댑터(Docs/Design/SparksDebugger.ko.md 6절), 아니면 언어 서버다. 일은
+// SparksTools가 하고 이 프로그램은 표준 입력·출력·오류(SE-B7)를 잇는다.
 namespace {
 
 using namespace rocks;
@@ -49,8 +49,8 @@ int RunMain(launch::ApplicationContext& context) noexcept {
                                               arguments.Slice(1, arguments.Size() - 1), channel);
     }
 
-    return sparks::tools::RunLanguageServer(
-        context.DefaultAllocator(), platform::PhysicalFileSystem(), arguments, channel);
+    return sparks::tools::RunLanguageServer(context.DefaultAllocator(),
+                                            platform::PhysicalFileSystem(), arguments, channel);
 }
 
 const launch::ApplicationDescription& Describe() noexcept {

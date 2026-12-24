@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Text/String.h>
@@ -36,7 +37,7 @@ struct EntityLink {
 // 않는다(풀기·쓰기는 World의 AdoptEntityLinks가 한다).
 class ROCKS_WORLD_API EntityLinkTable {
 public:
-    static constexpr uint32 None = 0xffffffff;
+    static constexpr uint32 None = NumericLimits<uint32>::Max();
 
     explicit EntityLinkTable(Allocator& allocator) noexcept : links_(allocator), heads_(allocator) {
     }

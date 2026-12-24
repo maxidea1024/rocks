@@ -385,9 +385,9 @@ public:
     //   }
     //   windows.ReleaseFrames();
     void HoldFrames(HeldFrameActions&& actions) noexcept;
-    // 멈춘 프레임 하나를 그린다: 창마다 hover와 actions·배치·그리기만 하고 한 번 제출한다. 어떤 갱신
-    // hook도 부르지 않고, 창을 여닫지 않으며, 닫기 요청은 남겨 둔다. OS 메시지는 부르는 쪽이 먼저
-    // 처리한다(platform::PumpMessages). 그린 창이 있으면 참이다. 멈춰 있지 않거나 그릴 수 없는
+    // 멈춘 프레임 하나를 그린다: 창마다 hover와 actions·배치·그리기만 하고 한 번 제출한다. 어떤
+    // 갱신 hook도 부르지 않고, 창을 여닫지 않으며, 닫기 요청은 남겨 둔다. OS 메시지는 부르는 쪽이
+    // 먼저 처리한다(platform::PumpMessages). 그린 창이 있으면 참이다. 멈춰 있지 않거나 그릴 수 없는
     // 자리면 거짓이다. 오류(창 갱신·제출)가 나면 그 정지 동안은 더 그리지 않는다.
     Result<bool> DrawHeldFrame() noexcept;
     // 정지를 끝낸다. 미룬 이벤트는 다음 창 갱신이 먼저 받는다. 멈춰 있지 않으면 아무 일도 하지

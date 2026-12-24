@@ -182,8 +182,8 @@ Result<bool> DapServer::TryMatch(Source& source) noexcept {
     Array<Outcome> outcomes(allocator_);
     for (const Breakpoint& breakpoint : source.breakpoints) {
         Outcome outcome(allocator_);
-        if (auto copied = outcome.problem.TryAssign(problem.IsEmpty() ? breakpoint.wrong.View()
-                                                                      : problem);
+        if (auto copied =
+                outcome.problem.TryAssign(problem.IsEmpty() ? breakpoint.wrong.View() : problem);
             !copied) {
             return Result<bool>::Failure(copied.Error());
         }
@@ -806,8 +806,8 @@ bool DapServer::Compute(StringView expression, const Frame& frame, Variable& fou
     }
 
     String code(allocator_);
-    auto compiled = expressions_.Compile(*file, frame.location, expression, ProbeKind::Value, code,
-                                         problem_);
+    auto compiled =
+        expressions_.Compile(*file, frame.location, expression, ProbeKind::Value, code, problem_);
     if (!compiled) {
         problem_.Clear();
         problem_.Append(ErrorCodeName(compiled.Error()));
@@ -837,7 +837,8 @@ void DapServer::Evaluate(JsonValue request, JsonValue arguments) noexcept {
         return;
     }
 
-    // 이름과 필드는 변수 창과 같은 값을 읽는다(바꿀 수 있고, 원문이 없어도 된다). 나머지는 계산한다.
+    // 이름과 필드는 변수 창과 같은 값을 읽는다(바꿀 수 있고, 원문이 없어도 된다). 나머지는
+    // 계산한다.
     Variable found(allocator_);
     StringBuilder<128> parent(allocator_);
     if (Resolve(expression, *frame, found)) {

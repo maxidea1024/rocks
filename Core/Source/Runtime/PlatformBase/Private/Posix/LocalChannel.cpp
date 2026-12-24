@@ -2,6 +2,7 @@
 #include "../Common/WaitDeadline.h"
 #include "PosixFileError.h"
 
+#include <Base/Compiler.h>
 #include <Base/PlacementNew.h>
 #include <Platform/Atomics.h>
 #include <Platform/Memory.h>

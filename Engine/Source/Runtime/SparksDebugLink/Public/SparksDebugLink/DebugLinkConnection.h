@@ -48,8 +48,9 @@ public:
     DebugLinkConnection() noexcept = default;
 
     // process 게임에 붙고 인사한다. 실패: 게임이 없으면 NotFound, 시간 안에 받지
-    // 않거나 받고도 그 시간 안에 답하지 않으면 Busy, 다른 사용자의 게임이면 PermissionDenied, 게임이 거절하거나 버전이 다르면
-    // Unsupported(game.error가 까닭), 이미 열려 있으면 WrongContext.
+    // 않거나 받고도 그 시간 안에 답하지 않으면 Busy, 다른 사용자의 게임이면 PermissionDenied,
+    // 게임이 거절하거나 버전이 다르면 Unsupported(game.error가 까닭), 이미 열려 있으면
+    // WrongContext.
     Result<void> Connect(uint32 process, uint32 timeoutMilliseconds, DebugLinkPeer& game) noexcept;
 
     // process 게임이 무엇인지만 묻는다. 붙지 않으므로 게임 스레드는 모르고, 다른 디버거가 붙어

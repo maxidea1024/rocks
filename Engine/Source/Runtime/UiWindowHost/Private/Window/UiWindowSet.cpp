@@ -1203,7 +1203,8 @@ bool UiWindowSet::HandleOsFileDrag(UiWindow& window, platform::OsFileDragPhase p
             window.osFileDragSession_ = false;
             window.app_.LeaveExternalDrag();
             if (auto cleared = window.osFileDrag_->SetPaths({}); !cleared) {
-                Log::Warning(LogUiWindowHost, "The dragged file paths could not be cleared: {Error}",
+                Log::Warning(LogUiWindowHost,
+                             "The dragged file paths could not be cleared: {Error}",
                              ErrorCodeName(cleared.Error()));
             }
         }

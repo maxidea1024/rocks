@@ -302,8 +302,7 @@ bool DebugLinkServer::Greet() noexcept {
     DebugLinkGreeting greeting{project_.View(), kind_.View(), {}};
     StringBuilder<512> answer(allocator_);
     if (query || peer.version == DebugLinkVersion) {
-        const bool written =
-            WriteGreeting(answer, greeting) && connection_.Write(answer.View());
+        const bool written = WriteGreeting(answer, greeting) && connection_.Write(answer.View());
         return written && !query;
     }
 

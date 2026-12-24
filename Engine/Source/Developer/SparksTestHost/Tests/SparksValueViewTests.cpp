@@ -10,7 +10,8 @@
 #include <TestSupport/Test.h>
 
 // 디버거 값 표기 시험이다(Docs/Design/SparksDebugger.ko.md 4.5절, DB4): 타입마다의 한 줄 표기,
-// 펼치기, 다른 모듈이 선언한 타입, 글자로 값 바꾸기. 컴파일한 프로그램을 멈춰 진짜 레지스터를 읽는다.
+// 펼치기, 다른 모듈이 선언한 타입, 글자로 값 바꾸기. 컴파일한 프로그램을 멈춰 진짜 레지스터를
+// 읽는다.
 using namespace rocks;
 using namespace rocks::sparks;
 namespace sparks_value_view_tests_file {
@@ -83,9 +84,9 @@ public:
     // Show의 return 앞에서 멈춰 inspect를 부른다.
     bool Run(void (*inspect)(Fixture& fixture)) noexcept {
         inspect_ = inspect;
-        auto manifest = sources_.TryAdd(
-            "Game/SparksPackage.json5", R"({ name: "Game", sparks: 1, profile: "full" })",
-            diagnostics_);
+        auto manifest =
+            sources_.TryAdd("Game/SparksPackage.json5",
+                            R"({ name: "Game", sparks: 1, profile: "full" })", diagnostics_);
         auto shapes = sources_.TryAdd("Game/Shapes.spark", Shapes, diagnostics_);
         auto main = sources_.TryAdd("Game/Main.spark", Main, diagnostics_);
         if (!manifest || !shapes || !main) {
@@ -112,17 +113,16 @@ public:
         VmLinkedModule* const links[] = {&shapes_, &main_};
         if (modules_[0] == nullptr || modules_[1] == nullptr ||
             !LinkModule(*modules_[0], nullptr, shapes_, reason_) ||
-            !LinkModule(*modules_[1], nullptr, main_, reason_) ||
-            !LinkImports(links, reason_) || !session_.AddModule(shapes_) ||
-            !session_.AddModule(main_) || !debugger_.Attach(session_)) {
+            !LinkModule(*modules_[1], nullptr, main_, reason_) || !LinkImports(links, reason_) ||
+            !session_.AddModule(shapes_) || !session_.AddModule(main_) ||
+            !debugger_.Attach(session_)) {
             return false;
         }
 
         const uint32 lines[] = {32};
         uint32 matched[1] = {};
         const BytecodeModule& code = *modules_[1];
-        if (!debugger_.SetBreakpoints(code.String(code.path), lines, matched) ||
-            matched[0] != 32) {
+        if (!debugger_.SetBreakpoints(code.String(code.path), lines, matched) || matched[0] != 32) {
             return false;
         }
 
@@ -282,8 +282,9 @@ TEST(SparksValueView_ExpandsContainersAndStructs) {
         CHECK(at.Expands(at.View("table"), 0, 100, "[\"one\"]=1; [\"two\"]=2; "));
         CHECK(at.Expands(at.View("seen"), 0, 100, "[0]=5; [1]=6; "));
         const VmValueView pair = at.View("pair");
-        CHECK(at.Expands(pair, 0, 100, "First=Hit {Amount: 2.5, Kind: Ice, Note: \"soft\", "
-                                       "Where: (1.0, 2.0, 3.0), Ranks: 1 item}; Count=7; "));
+        CHECK(at.Expands(pair, 0, 100,
+                         "First=Hit {Amount: 2.5, Kind: Ice, Note: \"soft\", "
+                         "Where: (1.0, 2.0, 3.0), Ranks: 1 item}; Count=7; "));
         // 다른 모듈의 struct 안으로도 내려간다(Pair.First.Kind).
         CHECK(at.Shows(at.Child(at.Child(pair, 0), 1), "Ice"));
         CHECK(at.Shows(at.Child(at.Child(at.View("hits"), 1), 0), "9.0"));

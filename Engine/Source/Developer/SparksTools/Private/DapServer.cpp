@@ -44,12 +44,10 @@ DapServer::DapServer(Allocator& allocator, platform::FileSystem& files,
                      Span<const StringView> schemas, MessageChannel& channel,
                      DebugProcessList& processes) noexcept
     : allocator_(allocator), files_(files), schemas_(schemas), channel_(channel),
-      processes_(processes), inbox_(allocator),
-      answer_(allocator), sources_(allocator), expressions_(allocator, sources_),
-      watched_(allocator), modules_(allocator),
-      handles_(allocator), frames_(allocator), attachFolders_(allocator),
-      request_(allocator), reply_(allocator),
-      event_(allocator), problem_(allocator), fault_(allocator) {
+      processes_(processes), inbox_(allocator), answer_(allocator), sources_(allocator),
+      expressions_(allocator, sources_), watched_(allocator), modules_(allocator),
+      handles_(allocator), frames_(allocator), attachFolders_(allocator), request_(allocator),
+      reply_(allocator), event_(allocator), problem_(allocator), fault_(allocator) {
 }
 
 DapServer::~DapServer() noexcept {

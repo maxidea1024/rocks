@@ -254,8 +254,7 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
     out.keys_.Clear();
     out.importsLinked_ = false;
     out.linked_ = false;
-    out.generation_ =
-        g_lastLinkGeneration.FetchAdd<platform::MemoryOrder::Relaxed>(1) + 1;
+    out.generation_ = g_lastLinkGeneration.FetchAdd<platform::MemoryOrder::Relaxed>(1) + 1;
     const usize count = module.refs.Size();
     if (auto resized = out.hosts_.TryResize(count); !resized) {
         return resized;

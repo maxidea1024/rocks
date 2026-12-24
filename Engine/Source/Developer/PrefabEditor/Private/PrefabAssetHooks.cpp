@@ -4,6 +4,7 @@
 
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Base/Compiler.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>

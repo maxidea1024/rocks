@@ -1,6 +1,7 @@
 #include "../../PrefabEditor/Tests/PrefabPlacementTestScene.h"
 #include "ScriptLevelPackageScene.h"
 
+#include <Base/Compiler.h>
 #include <Prefab/PrefabCookFlatten.h>
 #include <Prefab/PrefabResolve.h>
 #include <Prefab/PrefabSpawn.h>

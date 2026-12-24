@@ -694,9 +694,8 @@ Result<void> ScriptDebugController::MatchLines(const JsonValue& request,
 
     const BytecodeModule* const module = FindModule(path.Value());
     static_cast<void>(answer.Key("hash"));
-    static_cast<void>(module == nullptr
-                          ? answer.String("")
-                          : answer.String(HashText(*module).View()));
+    static_cast<void>(module == nullptr ? answer.String("")
+                                        : answer.String(HashText(*module).View()));
     static_cast<void>(answer.Key("lines"));
     static_cast<void>(answer.BeginArray());
     Array<sparks::BytecodeLocation> places(allocator_);
@@ -708,8 +707,8 @@ Result<void> ScriptDebugController::MatchLines(const JsonValue& request,
 
         places.Clear();
         if (module != nullptr) {
-            if (auto found = sparks::VmBreakpointPlaces(*module, static_cast<uint32>(line.Value()),
-                                                        places);
+            if (auto found =
+                    sparks::VmBreakpointPlaces(*module, static_cast<uint32>(line.Value()), places);
                 !found) {
                 return found;
             }
@@ -745,9 +744,9 @@ Result<void> ScriptDebugController::SetBreakpoints(const JsonValue& request,
 
     // 식은 adapter가 본 원문으로 컴파일한 것이다. 그 사이 게임이 다른 코드를 읽었으면 받지 않는다.
     const BytecodeModule* const module = FindModule(path.Value());
-    if (const JsonValue hash = request.Find("hash");
-        hash.IsValid() && hash.IsString() && module != nullptr &&
-        hash.GetString() != HashText(*module).View()) {
+    if (const JsonValue hash = request.Find("hash"); hash.IsValid() && hash.IsString() &&
+                                                     module != nullptr &&
+                                                     hash.GetString() != HashText(*module).View()) {
         return Refuse("The game has loaded other code for this module");
     }
 
@@ -1109,8 +1108,7 @@ Result<void> ScriptDebugController::Evaluate(const JsonValue& request,
     }
 
     // `await`에 멈춰 있던 실행은 reload 앞의 코드를 돌고 있을 수 있다.
-    if (hash.Value() !=
-        HashText(frames[frame.Value()].module->Module()).View()) {
+    if (hash.Value() != HashText(frames[frame.Value()].module->Module()).View()) {
         return Refuse("This frame runs other code than the source");
     }
 
@@ -1125,8 +1123,7 @@ Result<void> ScriptDebugController::Evaluate(const JsonValue& request,
     }
 
     VmValueView value;
-    if (auto evaluated =
-            probe->Evaluate(debugger_, stack.Value(), frame.Value(), value, refusal_);
+    if (auto evaluated = probe->Evaluate(debugger_, stack.Value(), frame.Value(), value, refusal_);
         !evaluated) {
         return evaluated;
     }

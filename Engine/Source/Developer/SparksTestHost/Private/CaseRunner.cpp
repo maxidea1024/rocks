@@ -440,8 +440,8 @@ Result<void> CheckRunWithKeptLocals(Allocator& allocator, const CaseInput& input
     Compilation compilation(allocator, sources);
     uint32 mainModule = NoModule;
     StringView reason;
-    auto added = AddCaseSources(allocator, input, sources, diagnostics, compilation, mainModule,
-                                reason);
+    auto added =
+        AddCaseSources(allocator, input, sources, diagnostics, compilation, mainModule, reason);
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
@@ -511,8 +511,8 @@ Result<void> RunCase(Allocator& allocator, const CaseInput& input, Report& repor
     Compilation compilation(allocator, sources);
     uint32 mainModule = NoModule;
     StringView reason;
-    auto added = AddCaseSources(allocator, input, sources, diagnostics, compilation, mainModule,
-                                reason);
+    auto added =
+        AddCaseSources(allocator, input, sources, diagnostics, compilation, mainModule, reason);
     if (!added) {
         return Result<void>::Failure(added.Error());
     }

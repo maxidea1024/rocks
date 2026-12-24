@@ -289,8 +289,9 @@ public:
 
     LogSystemStats Stats() const noexcept;
 
-    // 지금 전역 로그 대상으로 설치된 LogSystem이다(LogInstallScope — 없으면 nullptr). 부르는 쪽은 그
-    // 설치 범위 안에 있어야 한다: 호스트가 로그를 내리기 전에 끝나는 서비스가 sink를 붙일 때 쓴다.
+    // 지금 전역 로그 대상으로 설치된 LogSystem이다(LogInstallScope — 없으면 nullptr). 부르는 쪽은
+    // 그 설치 범위 안에 있어야 한다: 호스트가 로그를 내리기 전에 끝나는 서비스가 sink를 붙일 때
+    // 쓴다.
     //
     // 사용 예:
     //   if (LogSystem* logs = LogSystem::Installed()) {

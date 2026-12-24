@@ -38,9 +38,9 @@ struct Fixture {
 
     // program 하나를 컴파일한다. 진단이 있거나 실패하면 null이다.
     const BytecodeModule* Compile(StringView program, bool keepLocals) noexcept {
-        auto manifest = sources.TryAdd(
-            "Game/SparksPackage.json5", R"({ name: "Game", sparks: 1, profile: "full" })",
-            diagnostics);
+        auto manifest =
+            sources.TryAdd("Game/SparksPackage.json5",
+                           R"({ name: "Game", sparks: 1, profile: "full" })", diagnostics);
         if (!manifest) {
             return nullptr;
         }
@@ -301,7 +301,8 @@ TEST(SparksDebugTables_FunctionsKnowTheirLines) {
 TEST(SparksDebugTables_FieldInitializersAreStatements) {
     SystemAllocator allocator;
     Fixture fixture(allocator);
-    const BytecodeModule* module = fixture.Compile(R"(fn Twice(value: int): int { return value * 2; }
+    const BytecodeModule* module =
+        fixture.Compile(R"(fn Twice(value: int): int { return value * 2; }
 
 class Probe : Thing {
     var Plain: int;
@@ -315,7 +316,7 @@ class Probe : Thing {
     var Visits = 3;
 }
 )",
-                                                   true);
+                        true);
     REQUIRE(module != nullptr);
     CHECK(StatementsAt(*module, 4) == 0);
     CHECK(StatementsAt(*module, 5) == 1);
@@ -418,8 +419,9 @@ TEST(SparksDebugTables_KeepLocalsFallsBackWhenItDoesNotFit) {
         narrow.AppendFormat("    let b{} = x + {};\n    total += b{};\n", index, index, index);
     }
 
-    narrow.Append("    return total;\n}\n\nfn After(): int {\n    let kept = 1;\n    Log.Info(\"${kept}\");\n"
-                  "    return 2;\n}\n");
+    narrow.Append(
+        "    return total;\n}\n\nfn After(): int {\n    let kept = 1;\n    Log.Info(\"${kept}\");\n"
+        "    return 2;\n}\n");
     REQUIRE(!narrow.HasFailed());
     Fixture kept(allocator);
     Fixture plain(allocator);
@@ -473,8 +475,7 @@ TEST(SparksDebugTables_LocalsLiveAcrossAwait) {
             for (const BytecodeLocal& local : module->locals) {
                 // 매개변수는 할당이 함수 끝까지 자리를 지킨다(다 읽은 뒤에는 표에 없다).
                 if (local.function != index || (local.flags & BytecodeLocalParameter) != 0 ||
-                    point.address < local.firstAddress ||
-                    point.address + 1 >= local.endAddress) {
+                    point.address < local.firstAddress || point.address + 1 >= local.endAddress) {
                     continue;
                 }
 
@@ -516,9 +517,8 @@ TEST(SparksDebugTables_RoundTripAndTampering) {
     };
     CHECK(verify([](BytecodeModule&) noexcept {}) == BytecodeLoadError::None);
     constexpr BytecodeLoadError Bad = BytecodeLoadError::BadTable;
-    CHECK(verify([](BytecodeModule& m) noexcept {
-              m.statements[1].word = m.statements[0].word;
-          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.statements[1].word = m.statements[0].word; }) ==
+          Bad);
     CHECK(verify([](BytecodeModule& m) noexcept {
               m.statements[m.statements.Size() - 1].word = static_cast<uint32>(m.words.Size());
           }) == Bad);
@@ -559,9 +559,8 @@ TEST(SparksDebugTables_RoundTripAndTampering) {
     // EXTRA 단어는 문장의 시작이 아니다.
     CHECK(verify([](BytecodeModule& m) noexcept {
               for (usize at = m.statements.Size(); at > 0; --at) {
-                  const uint32 end = at < m.statements.Size()
-                                         ? m.statements[at].word
-                                         : static_cast<uint32>(m.words.Size());
+                  const uint32 end = at < m.statements.Size() ? m.statements[at].word
+                                                              : static_cast<uint32>(m.words.Size());
                   for (uint32 word = m.statements[at - 1].word; word < end; ++word) {
                       if (DecodeOpcode(m.words[word]) == Opcode::Extra) {
                           m.statements[at - 1].word = word;

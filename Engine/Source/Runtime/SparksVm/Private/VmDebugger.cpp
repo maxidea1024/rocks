@@ -61,7 +61,7 @@ BytecodeLocation VmLocationOf(const BytecodeModule& module, uint32 word) noexcep
     return location;
 }
 
-void VmSetBit(Array<uint64>& bits, uint32 word) noexcept {
+void VmSetStopBit(Array<uint64>& bits, uint32 word) noexcept {
     bits[word / VmStopWordBits] |= uint64(1) << (word % VmStopWordBits);
 }
 
@@ -263,7 +263,7 @@ void VmDebugger::Mark(const BytecodeModule& module, ModuleStops& stops) const no
 
             VmForEachBreakpointStatement(
                 module, matched, [&stops](const BytecodeStatement& statement, bool) noexcept {
-                    VmSetBit(stops.breakpoints, statement.word);
+                    VmSetStopBit(stops.breakpoints, statement.word);
                 });
         }
     }
@@ -284,7 +284,7 @@ Result<uint32> VmDebugger::Build(const VmLinkedModule& link) noexcept {
     }
 
     for (const BytecodeStatement& statement : module.statements) {
-        VmSetBit(stops.statements, statement.word);
+        VmSetStopBit(stops.statements, statement.word);
     }
 
     Mark(module, stops);

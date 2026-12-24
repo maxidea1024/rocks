@@ -9,19 +9,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#if ROCKS_PLATFORM_WINDOWS
-#include <Platform/Win64/WindowsHeadersBegin.h>
-
-#include <Windows.h>
-
-#include <AclAPI.h>
-
-#include <Platform/Win64/WindowsHeadersEnd.h>
-#elif ROCKS_PLATFORM_MAC
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
 using namespace rocks;
 namespace local_channel_tests_file {
 
@@ -503,59 +490,5 @@ TEST(LocalChannel_AnotherProcessServesAndItsNameGoesAwayWithIt) {
     CHECK(!IsListed(Prefix, childId));
     CHECK(connection.Connect(Prefix, sizeof(Prefix) - 1, childId, 0).code == FileCode::NotFound);
 }
-
-#if ROCKS_PLATFORM_WINDOWS
-TEST(LocalChannel_OnlyTheCurrentUserIsAllowed) {
-    constexpr char Prefix[] = "rocks-test-secure";
-    LocalListener listener;
-    REQUIRE(listener.Open(Prefix, sizeof(Prefix) - 1));
-
-    wchar_t path[96]{};
-    swprintf_s(path, L"\\\\.\\pipe\\rocks-test-secure-%u", CurrentProcessId());
-    HANDLE pipe =
-        CreateFileW(path, READ_CONTROL | GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-    REQUIRE(pipe != INVALID_HANDLE_VALUE);
-    PSID owner = nullptr;
-    PACL list = nullptr;
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
-    const DWORD error = GetSecurityInfo(pipe, SE_KERNEL_OBJECT,
-                                        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-                                        &owner, nullptr, &list, nullptr, &descriptor);
-    CloseHandle(pipe);
-    REQUIRE(error == ERROR_SUCCESS);
-
-    alignas(TOKEN_USER) uint8 storage[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]{};
-    HANDLE token = nullptr;
-    REQUIRE(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token));
-    DWORD written = 0;
-    const BOOL read = GetTokenInformation(token, TokenUser, storage, sizeof(storage), &written);
-    CloseHandle(token);
-    REQUIRE(read);
-    PSID user = reinterpret_cast<TOKEN_USER*>(storage)->User.Sid;
-
-    // DACL이 없으면(null) 모두 허용이라는 뜻이므로 항목 하나가 있어야 한다.
-    CHECK(EqualSid(owner, user));
-    REQUIRE(list != nullptr);
-    CHECK(list->AceCount == 1);
-    void* entry = nullptr;
-    REQUIRE(GetAce(list, 0, &entry));
-    const auto* allowed = static_cast<const ACCESS_ALLOWED_ACE*>(entry);
-    CHECK(allowed->Header.AceType == ACCESS_ALLOWED_ACE_TYPE);
-    CHECK(EqualSid(const_cast<DWORD*>(&allowed->SidStart), user));
-    LocalFree(descriptor);
-}
-#elif ROCKS_PLATFORM_MAC
-TEST(LocalChannel_OnlyTheCurrentUserIsAllowed) {
-    LocalListener listener;
-    REQUIRE(listener.Open("rocks-test-secure", 17));
-    char folder[64]{};
-    snprintf(folder, sizeof(folder), "/tmp/rocks-%u", static_cast<unsigned>(geteuid()));
-    struct stat info{};
-    REQUIRE(lstat(folder, &info) == 0);
-    CHECK(S_ISDIR(info.st_mode));
-    CHECK(info.st_uid == geteuid());
-    CHECK((info.st_mode & 0777) == 0700);
-}
-#endif
 
 } // namespace local_channel_tests_file

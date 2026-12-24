@@ -46,8 +46,8 @@ enum class VmStopReason : uint8 {
 
 // 멈춘 뒤 이어 가는 방법이다. Fault에서는 그 실행이 끝나므로 step은 남은 바깥 실행에 적용된다.
 enum class VmStopAction : uint8 {
-    Ignore, // 멈추지 않은 것으로 한다: 진행하던 step이 그대로 남는다(거짓 조건·횟수·로그
-            // breakpoint)
+    Ignore,   // 멈추지 않은 것으로 한다: 진행하던 step이 그대로 남는다(거짓 조건·횟수·로그
+              // breakpoint)
     Continue, // 다음 breakpoint까지
     StepOver, // 같은 깊이나 바깥의 다음 문장까지
     StepInto, // 다음 문장까지(부른 함수 안으로)

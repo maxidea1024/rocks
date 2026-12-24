@@ -1,3 +1,4 @@
+#include "../../../Runtime/UiFramework/Tests/BasicsBench.h"
 #include "../Private/Shell/ShellSparksDebug.h"
 #include "../Private/Shell/ShellSparksPlayControls.h"
 #include "../Private/Shell/ShellSparksStopNotice.h"
@@ -13,7 +14,6 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Notifications/NotificationList.h>
-#include <UiFramework/Tests/BasicsBench.h>
 #include <UiFramework/Text/TextLabel.h>
 
 // 셸의 Sparks 디버거 채널과 멈춘 동안의 표시 시험이다(Docs/Design/SparksDebugger.ko.md 5.3절, 7절

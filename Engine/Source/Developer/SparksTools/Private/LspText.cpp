@@ -27,8 +27,8 @@ constexpr uint8 LspFourSecondMax = 0x8F; // F4 뒤는 8F 이하
 constexpr StringView LspFileScheme = "file";
 constexpr StringView LspUriPrefix = "file:///";
 constexpr StringView LspLocalHost = "localhost";
-constexpr usize LspEscapeBytes = 3;    // `%XX`
-constexpr usize LspPathBytes = 4096;   // 작업 디렉터리 경로 버퍼
+constexpr usize LspEscapeBytes = 3;  // `%XX`
+constexpr usize LspPathBytes = 4096; // 작업 디렉터리 경로 버퍼
 
 bool LspTrail(uint8 value) noexcept {
     return (value & LspTrailMask) == LspTrailBits;

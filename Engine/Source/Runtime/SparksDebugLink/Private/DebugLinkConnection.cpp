@@ -164,9 +164,8 @@ Result<void> DebugLinkConnection::Write(StringView message) noexcept {
 Result<void> DebugLinkConnection::Open(uint32 process, uint32 timeoutMilliseconds) noexcept {
     const platform::FileStatus status = channel_.Connect(
         DebugLinkPrefix.Data(), DebugLinkPrefix.ByteCount(), process, timeoutMilliseconds);
-    return status.code == platform::FileCode::Success
-               ? Result<void>::Success()
-               : Result<void>::Failure(LinkError(status));
+    return status.code == platform::FileCode::Success ? Result<void>::Success()
+                                                      : Result<void>::Failure(LinkError(status));
 }
 
 Result<void> DebugLinkConnection::Greet(bool query, DebugLinkPeer& game) noexcept {
@@ -178,8 +177,7 @@ Result<void> DebugLinkConnection::Greet(bool query, DebugLinkPeer& game) noexcep
     }
 
     // 거절한 게임은 인사를 읽지 않고 닫을 수 있다. 쓰지 못했어도 까닭은 읽는다.
-    if (auto written = Write(hello.View());
-        !written && written.Error() != ErrorCode::Cancelled) {
+    if (auto written = Write(hello.View()); !written && written.Error() != ErrorCode::Cancelled) {
         return written;
     }
 

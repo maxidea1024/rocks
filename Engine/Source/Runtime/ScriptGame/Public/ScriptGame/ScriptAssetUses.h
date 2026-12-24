@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -100,7 +101,7 @@ private:
     Result<void> RootClass(ClassPlace place, Array<bool>& rooted, Array<bool>& seen,
                            Array<uint32>& work) const noexcept;
 
-    static constexpr uint32 NoFunction = 0xFFFFFFFFu;
+    static constexpr uint32 NoFunction = NumericLimits<uint32>::Max();
 
     Allocator& allocator_;
     const ScriptProgram* program_ = nullptr;

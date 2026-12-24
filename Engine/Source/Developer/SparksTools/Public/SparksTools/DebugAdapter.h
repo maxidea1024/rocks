@@ -32,9 +32,9 @@ struct DebugProcess {
     }
 
     uint32 id = 0;
-    String project; // 프로젝트 이름(모르면 빈 글자)
-    String kind;    // "Strata", "Game"
-    String problem; // 지금 붙을 수 없는 까닭(붙을 수 있으면 빈 글자)
+    String project;        // 프로젝트 이름(모르면 빈 글자)
+    String kind;           // "Strata", "Game"
+    String problem;        // 지금 붙을 수 없는 까닭(붙을 수 있으면 빈 글자)
     bool debugged = false; // 이미 디버거가 붙어 있다(problem이 까닭이다)
 };
 
@@ -48,10 +48,10 @@ public:
 };
 
 // 디버그 어댑터를 돈다. arguments는 `dap` 뒤 인자다: `--stdio`(받고 무시), `--schema <폴더>`(엔진
-// binding schema — 조건식과 watch를 컴파일할 때 쓴다. 상대 경로는 첫 작업 공간 폴더 기준), `--list`(
-// 디버거를 받는 process의 목록을 JSON 배열 한 줄로 쓰고 끝낸다). processes가 없으면 이 컴퓨터에서
-// 도는 게임을 찾는다. 편집기가 disconnect를 보내거나 입력이 끝나면 돌아온다. 종료 코드: 0(disconnect), 1(입력 끝·틀 오류),
-// 2(인자 오류), 3(입출력·할당 실패).
+// binding schema — 조건식과 watch를 컴파일할 때 쓴다. 상대 경로는 첫 작업 공간 폴더 기준),
+// `--list`( 디버거를 받는 process의 목록을 JSON 배열 한 줄로 쓰고 끝낸다). processes가 없으면 이
+// 컴퓨터에서 도는 게임을 찾는다. 편집기가 disconnect를 보내거나 입력이 끝나면 돌아온다. 종료 코드:
+// 0(disconnect), 1(입력 끝·틀 오류), 2(인자 오류), 3(입출력·할당 실패).
 ROCKS_SPARKSTOOLS_API int32 RunDebugAdapter(Allocator& allocator, platform::FileSystem& files,
                                             Span<const StringView> arguments,
                                             MessageChannel& channel,

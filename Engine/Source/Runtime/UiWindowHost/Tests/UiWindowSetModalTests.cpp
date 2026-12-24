@@ -1227,8 +1227,8 @@ struct HeldScene {
 
 } // namespace
 
-// 멈춘 동안(HoldFrames — 스크립트 디버거의 정지) 창은 그려지고, 누를 수 있는 것은 동작뿐이다. 누름은
-// 요소에 가지 않고 갱신 hook은 돌지 않는다.
+// 멈춘 동안(HoldFrames — 스크립트 디버거의 정지) 창은 그려지고, 누를 수 있는 것은 동작뿐이다.
+// 누름은 요소에 가지 않고 갱신 hook은 돌지 않는다.
 TEST(UiWindowHost_HeldFramesDrawAndRunOnlyActions) {
     HeldScene scene;
     REQUIRE(scene.Build());
@@ -1307,15 +1307,13 @@ TEST(UiWindowHost_HeldFramesDeferWhatEndsAnEdit) {
     REQUIRE(bench.windows.Add(UniquePtr<platform::Window>(Move(native.Value())), counter.Value(),
                               Invariant("Counter")));
     REQUIRE(bench.primaryFake->Add(input::InputEvent::MouseMove(10, 10)));
-    REQUIRE(bench.primaryFake->Add(
-        input::InputEvent::MouseDown(input::MouseButton::Left, 10, 10)));
+    REQUIRE(bench.primaryFake->Add(input::InputEvent::MouseDown(input::MouseButton::Left, 10, 10)));
     REQUIRE(bench.Step());
     REQUIRE(bench.primaryContent.button->IsPressed());
     REQUIRE(bench.primary->App().SetFocus(0, bench.primaryContent.keys));
     REQUIRE(scene.StepHeld(Delegate<void()>::CreateLambda([&scene, &other, &seen]() noexcept {
         ModalBench& at = scene.bench;
-        CHECK(at.primaryFake->Add(
-            input::InputEvent::MouseUp(input::MouseButton::Left, 10, 10)));
+        CHECK(at.primaryFake->Add(input::InputEvent::MouseUp(input::MouseButton::Left, 10, 10)));
         input::InputEvent lost;
         lost.type = input::InputEventType::FocusLost;
         CHECK(at.primaryFake->Add(lost) && at.primaryFake->Add(lost));
@@ -1348,8 +1346,8 @@ TEST(UiWindowHost_HeldFramesRunActionsBehindAModal) {
     ModalBench& bench = scene.bench;
     ModalContent content;
     REQUIRE(content.Build(bench.allocator));
-    REQUIRE(bench.windows.AddModalWindow({.title = Invariant("Ask")}, content.root,
-                                         *bench.primary));
+    REQUIRE(
+        bench.windows.AddModalWindow({.title = Invariant("Ask")}, content.root, *bench.primary));
     REQUIRE(bench.Settle());
     FakeModalWindow& modal = *bench.made[0];
     REQUIRE(scene.StepHeld(Delegate<void()>::CreateLambda([&scene, &modal]() noexcept {

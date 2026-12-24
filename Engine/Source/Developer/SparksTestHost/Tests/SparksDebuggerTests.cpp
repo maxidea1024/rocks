@@ -198,9 +198,9 @@ public:
     }
 
     bool Build(StringView program, StringView schema = StringView()) noexcept {
-        auto manifest = sources.TryAdd(
-            "Game/SparksPackage.json5", R"({ name: "Game", sparks: 1, profile: "full" })",
-            diagnostics);
+        auto manifest =
+            sources.TryAdd("Game/SparksPackage.json5",
+                           R"({ name: "Game", sparks: 1, profile: "full" })", diagnostics);
         auto source = sources.TryAdd("Game/Main.spark", program, diagnostics);
         if (!manifest || !source) {
             return false;
@@ -313,9 +313,9 @@ TEST(SparksDebugger_BreakpointLinesMatchTheNextStatement) {
         uint32 matched;
     };
     // 함수 머리·빈 줄은 그 함수의 다음 문장, 뒤에 문장이 없는 줄과 함수 밖은 맞추지 않는다.
-    const Case cases[] = {{1, 2},   {2, 2},   {3, 3},   {4, 0},   {5, 0},  {6, 7},
-                          {9, 9},   {10, 12}, {11, 12}, {13, 0},  {14, 0}, {15, 16},
-                          {19, 19}, {100, 0}, {0, 0}};
+    const Case cases[] = {{1, 2},  {2, 2},   {3, 3},   {4, 0},   {5, 0},
+                          {6, 7},  {9, 9},   {10, 12}, {11, 12}, {13, 0},
+                          {14, 0}, {15, 16}, {19, 19}, {100, 0}, {0, 0}};
     for (const Case& entry : cases) {
         CHECK(VmBreakpointLine(*fixture.code, entry.line) == entry.matched);
     }
@@ -481,8 +481,8 @@ TEST(SparksDebugger_BudgetFaultsKeepTheirFrame) {
     for (uint32 budget = 1; budget <= 24; ++budget) {
         VmLimits limits;
         limits.instructions = budget;
-        auto called = fixture.session.Execution().Call(
-            fixture.linked, fixture.Function("Sum"), many, {}, {}, limits);
+        auto called = fixture.session.Execution().Call(fixture.linked, fixture.Function("Sum"),
+                                                       many, {}, {}, limits);
         REQUIRE(called);
         CHECK(called.Value().fault.kind == VmFaultKind::BudgetExceeded);
     }
@@ -491,8 +491,8 @@ TEST(SparksDebugger_BudgetFaultsKeepTheirFrame) {
     CHECK(seen.mismatches == 0);
 }
 
-// 놓은 모듈을 가리키지 않는다: 모듈을 뺀 뒤 요청을 바꾸고, 같은 자리에 다른 모듈을 링크해도 새 모듈의
-// 표를 쓴다.
+// 놓은 모듈을 가리키지 않는다: 모듈을 뺀 뒤 요청을 바꾸고, 같은 자리에 다른 모듈을 링크해도 새
+// 모듈의 표를 쓴다.
 TEST(SparksDebugger_ForgetsReplacedModules) {
     SystemAllocator allocator;
     Fixture first(allocator);
@@ -520,8 +520,8 @@ TEST(SparksDebugger_ForgetsReplacedModules) {
     REQUIRE(LinkModule(*second.code, nullptr, fresh, reason));
     VmLinkedModule* const links[] = {&fresh};
     REQUIRE(LinkImports(links, reason));
-    REQUIRE(first.session.PlanReload(first.linked, fresh, VmReloadExecutions::Cancel, plan,
-                                     reason));
+    REQUIRE(
+        first.session.PlanReload(first.linked, fresh, VmReloadExecutions::Cancel, plan, reason));
     REQUIRE(first.session.ApplyReload(plan));
     REQUIRE(!first.session.References(first.linked));
     const uint32 lines[] = {3};

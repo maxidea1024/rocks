@@ -19,7 +19,7 @@
 
 // 디버그 어댑터 시험이다(Docs/Design/SparksDebugger.ko.md 6절, DB5). 주 스레드가 게임(실제
 // ScriptDebugController)이고, 다른 두 스레드가 어댑터와 편집기다. 순서는 메시지와 Gate가 만든다.
-#if ROCKS_PLATFORM_WINDOWS || ROCKS_PLATFORM_MAC
+
 using namespace rocks;
 using namespace rocks::sparks;
 using namespace rocks::test::sparks_lsp;
@@ -205,9 +205,8 @@ public:
             DebugProcess process(out.GetAllocator());
             process.id = entry.id;
             process.debugged = StringView(entry.problem) == "Another debugger is already attached";
-            if (!process.project.TryAssign(entry.project) ||
-                !process.kind.TryAssign(entry.kind) || !process.problem.TryAssign(entry.problem) ||
-                !out.TryPushBack(Move(process))) {
+            if (!process.project.TryAssign(entry.project) || !process.kind.TryAssign(entry.kind) ||
+                !process.problem.TryAssign(entry.problem) || !out.TryPushBack(Move(process))) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
@@ -655,14 +654,14 @@ TEST(SparksTools_DapStopsStepsAndReadsValues) {
                                         __LINE__),
                                 "result") == "7",
                   __LINE__);
-        const uint64 computed = Editor::Whole(
-            at.Must("evaluate", R"j({"expression":"(hit)","frameId":1})j", __LINE__),
-            "variablesReference");
+        const uint64 computed =
+            Editor::Whole(at.Must("evaluate", R"j({"expression":"(hit)","frameId":1})j", __LINE__),
+                          "variablesReference");
         StringBuilder<64> children(at.allocator);
         children.AppendFormat("{{\"variablesReference\":{}}}", computed);
-        at.Expect(Editor::Field(Editor::Variable(at.Must("variables", children.View(), __LINE__),
-                                                 "Amount"),
-                                "evaluateName") == "((hit)).Amount",
+        at.Expect(Editor::Field(
+                      Editor::Variable(at.Must("variables", children.View(), __LINE__), "Amount"),
+                      "evaluateName") == "((hit)).Amount",
                   __LINE__);
         at.Refused("evaluate", R"({"expression":" ","frameId":1})",
                    "Write an expression to evaluate", __LINE__);
@@ -763,10 +762,10 @@ TEST(SparksTools_DapConditionalBreakpoints) {
 
         at.Stopped("breakpoint", __LINE__);
         at.Must("stackTrace", R"({"threadId":1})", __LINE__);
-        at.Expect(Editor::Field(at.Must("evaluate", R"({"expression":"count","frameId":1})",
-                                        __LINE__),
-                                "result") == "4",
-                  __LINE__);
+        at.Expect(
+            Editor::Field(at.Must("evaluate", R"({"expression":"count","frameId":1})", __LINE__),
+                          "result") == "4",
+            __LINE__);
         at.Must("disconnect", "{}", __LINE__);
     });
     REQUIRE(editor.Start());
@@ -1055,8 +1054,8 @@ TEST(SparksTools_DapFollowsEveryProcess) {
 TEST(SparksTools_DapDecidesWhomToFollow) {
     constexpr uint64 Second = 1'000'000'000;
     struct World {
-        // free는 붙을 수 있는 process, debugged는 디버거가 붙은 process다(0은 없음). 부탁한 process의
-        // 번호이고, 그만두었으면 음수, 할 일이 없으면 0이다.
+        // free는 붙을 수 있는 process, debugged는 디버거가 붙은 process다(0은 없음). 부탁한
+        // process의 번호이고, 그만두었으면 음수, 할 일이 없으면 0이다.
         int64 Look(uint64 now, uint32 free, uint32 debugged) noexcept {
             Array<DebugProcess> list(allocator);
             Array<tools::detail::DapFollowStep> steps(allocator);
@@ -1144,4 +1143,3 @@ TEST(SparksTools_DapListsProcesses) {
 }
 
 } // namespace sparks_tools_dap_tests_file
-#endif

@@ -22,7 +22,7 @@
 
 // 실제 Engine과 World의 스크립트를 디버거로 멈추는 시험이다(Docs/Design/SparksDebugger.ko.md 5절,
 // DB4). 주 스레드가 게임이고 다른 스레드가 adapter다. 순서는 메시지가 만든다.
-#if ROCKS_PLATFORM_WINDOWS || ROCKS_PLATFORM_MAC
+
 namespace rocks::test {
 ModuleLoader& ProcessModules() noexcept;
 } // namespace rocks::test
@@ -343,4 +343,3 @@ TEST(ScriptDebugSubsystem_UsesTheServiceOfTheProgram) {
 }
 
 } // namespace script_debug_subsystem_tests_file
-#endif

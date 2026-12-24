@@ -294,7 +294,7 @@ private:
     Array<GameModule> modules_;
     Array<Handle> handles_;
     Array<Frame> frames_;
-    String attachFolders_;   // 더하는 세션에 줄 workspaceFolders와 schemas(JSON 객체)
+    String attachFolders_; // 더하는 세션에 줄 workspaceFolders와 schemas(JSON 객체)
     JsonDocument request_;
     JsonDocument reply_;
     JsonDocument event_;
@@ -304,7 +304,7 @@ private:
     int64 sequence_ = 0; // 편집기에 보낸 메시지 수
     uint32 breakpoints_ = 0;
     bool linesFromOne_ = true;
-    bool refreshes_ = false; // 편집기가 invalidated 알림을 안다
+    bool refreshes_ = false;      // 편집기가 invalidated 알림을 안다
     bool startsSessions_ = false; // 편집기가 startDebugging 요청을 안다
     bool attached_ = false;
     bool bound_ = false;      // 스크립트가 도는 게임이 있다

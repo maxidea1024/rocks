@@ -71,8 +71,7 @@ Result<TypeLease> TypeRegistry::AcquireEnumByName(Span<const char> name) noexcep
         found = record;
     }
 
-    return found != nullptr ? LeaseLocked(found)
-                            : Result<TypeLease>::Failure(ErrorCode::NotFound);
+    return found != nullptr ? LeaseLocked(found) : Result<TypeLease>::Failure(ErrorCode::NotFound);
 }
 
 Result<TypeLease> TypeRegistry::AcquireDerivedClass(TypeId type, TypeId base) noexcept {

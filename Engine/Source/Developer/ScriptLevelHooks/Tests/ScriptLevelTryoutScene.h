@@ -3,7 +3,6 @@
 #include "ScriptLevelPackageScene.h"
 
 #include <LevelAssets/LevelAssetsModule.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // Sparks 레벨 Tryout 시험들의 공용 장면이다: 편집과 다른 TypeRegistry, Sparks host에 묶인 World.
 namespace rocks::test::script_level_tryout {
@@ -13,16 +12,8 @@ using script_level_package::SceneTimeStep;
 
 // Tryout Engine의 타입 Registry를 흉내 낸다(편집기와 다른 Registry, 같은 모듈 집합).
 struct TryoutTypes {
-    TryoutTypes() noexcept : types(allocator), modules(types, allocator) {
-        registered = RegisterWorldTypes(modules).IsOk() &&
-                     RegisterScriptWorldTypes(modules).IsOk() &&
-                     RegisterLevelAssetsTypes(modules).IsOk() &&
-                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
-    }
-
-    ~TryoutTypes() {
-        CHECK(modules.Unregister().IsOk());
-    }
+    TryoutTypes() noexcept;
+    ~TryoutTypes();
 
     SystemAllocator allocator;
     TypeRegistry types;

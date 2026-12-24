@@ -17,7 +17,7 @@
 
 // 게임 쪽 디버거 제어기 시험이다(Docs/Design/SparksDebugger.ko.md 5.2·5.3절, DB4). 주 스레드가
 // 게임이고 다른 스레드가 adapter다. 순서는 메시지가 만든다(시간에 기대지 않는다).
-#if ROCKS_PLATFORM_WINDOWS || ROCKS_PLATFORM_MAC
+
 using namespace rocks;
 using namespace rocks::sparks;
 using namespace rocks::test::script_debug;
@@ -60,9 +60,9 @@ public:
 // 게임이다: 컴파일한 프로그램의 session과 제어기.
 struct Game {
     explicit Game(StringView text = Program) noexcept
-        : program(text), sources(allocator), diagnostics(allocator), compilation(allocator, sources),
-          linked(allocator), session(allocator, nullptr), reason(allocator),
-          controller(allocator, pump) {
+        : program(text), sources(allocator), diagnostics(allocator),
+          compilation(allocator, sources), linked(allocator), session(allocator, nullptr),
+          reason(allocator), controller(allocator, pump) {
     }
 
     ~Game() {
@@ -135,16 +135,16 @@ struct Game {
     ScriptDebugController controller;
 };
 
-// program의 line번 줄 5번째 열에서 계산할 expression을 컴파일한 Base64 글자를 text에 붙인다(adapter가
-// 하는 일).
+// program의 line번 줄 5번째 열에서 계산할 expression을 컴파일한 Base64 글자를 text에
+// 붙인다(adapter가 하는 일).
 void AppendCode(Adapter& at, uint32 line, StringView expression, ProbeKind kind,
                 StringBuilderBase& text, StringView program = Program) noexcept {
     Allocator& allocator = at.allocator;
     ProbeSource probe(allocator);
     StringBuilder<128> reason(allocator);
-    at.Expect(InsertProbe(allocator, program, SourceLocation{line, 5}, expression, probe, reason)
-                  .IsOk(),
-              __LINE__);
+    at.Expect(
+        InsertProbe(allocator, program, SourceLocation{line, 5}, expression, probe, reason).IsOk(),
+        __LINE__);
     SourceSet sources(allocator);
     DiagnosticList diagnostics(allocator);
     Compilation compilation(allocator, sources);
@@ -430,14 +430,14 @@ TEST(ScriptDebugController_EvaluatesExpressions) {
     REQUIRE(game.Build());
     Adapter adapter([](Adapter& at) noexcept {
         String hash(at.allocator);
-        at.Expect(hash.TryAssign(Adapter::Field(
-                                     at.Event("started", __LINE__).Find("modules").At(0), "hash"))
+        at.Expect(hash.TryAssign(Adapter::Field(at.Event("started", __LINE__).Find("modules").At(0),
+                                                "hash"))
                       .IsOk(),
                   __LINE__);
         const JsonValue lines =
             at.Must(R"("command":"matchLines","path":"Main","lines":[14,15,99])", __LINE__);
-        at.Expect(Adapter::Field(lines, "hash") == hash.View() &&
-                      lines.Find("lines").Size() == 3 && lines.Find("lines").At(1).Size() == 1 &&
+        at.Expect(Adapter::Field(lines, "hash") == hash.View() && lines.Find("lines").Size() == 3 &&
+                      lines.Find("lines").At(1).Size() == 1 &&
                       Adapter::Whole(lines.Find("lines").At(1).At(0), "line") == 15 &&
                       Adapter::Whole(lines.Find("lines").At(1).At(0), "column") == 5 &&
                       lines.Find("lines").At(2).Size() == 0,
@@ -451,8 +451,8 @@ TEST(ScriptDebugController_EvaluatesExpressions) {
         at.Stopped("breakpoint", 15, __LINE__);
         const auto evaluate = [&](StringView expression) noexcept {
             StringBuilder<> request(at.allocator);
-            request.AppendFormat(
-                R"("command":"evaluate","stack":0,"frame":0,"hash":"{}","code":")", hash.View());
+            request.AppendFormat(R"("command":"evaluate","stack":0,"frame":0,"hash":"{}","code":")",
+                                 hash.View());
             AppendCode(at, 15, expression, ProbeKind::Value, request);
             request.Append("\"");
             return at.Ask(request.View());
@@ -491,7 +491,9 @@ TEST(ScriptDebugController_StopsStepsAndReadsValues) {
         at.Expect(at.peer.project.View() == "Castle", __LINE__);
         // 15번은 문장, 10번은 함수 밖, 99번은 파일 밖이다.
         const JsonValue lines =
-            at.Must(R"("command":"setBreakpoints","path":"Main","breakpoints":[{"line":15},{"line":10},{"line":99}])", __LINE__)
+            at.Must(
+                  R"("command":"setBreakpoints","path":"Main","breakpoints":[{"line":15},{"line":10},{"line":99}])",
+                  __LINE__)
                 .Find("lines");
         at.Expect(lines.Size() == 3 && lines.At(0).TryGetUInt64().Value() == 15 &&
                       lines.At(1).TryGetUInt64().Value() == 0 &&
@@ -609,7 +611,8 @@ TEST(ScriptDebugController_RefusesWrongRequests) {
         at.Expect(static_cast<bool>(at.link.Write("not json")), __LINE__);
         at.Expect(static_cast<bool>(at.link.Write("[1]")), __LINE__);
         at.Expect(static_cast<bool>(at.link.Write(R"({"command":"start"})")), __LINE__);
-        at.Must(R"("command":"setBreakpoints","path":"Main","breakpoints":[{"line":15}])", __LINE__);
+        at.Must(R"("command":"setBreakpoints","path":"Main","breakpoints":[{"line":15}])",
+                __LINE__);
         at.Must(R"("command":"start")", __LINE__);
         at.Stopped("breakpoint", 15, __LINE__);
         const Case stopped[] = {
@@ -677,7 +680,9 @@ TEST(ScriptDebugController_ContinuesWhenTheDebuggerDisappears) {
     for (uint32 round = 0; round < 2; ++round) {
         Adapter adapter([](Adapter& at) noexcept {
             at.Event("started", __LINE__);
-            at.Must(R"("command":"setBreakpoints","path":"Main","breakpoints":[{"line":15},{"line":7}])", __LINE__);
+            at.Must(
+                R"("command":"setBreakpoints","path":"Main","breakpoints":[{"line":15},{"line":7}])",
+                __LINE__);
             at.Must(R"("command":"start")", __LINE__);
             at.Stopped("breakpoint", 15, __LINE__);
         });
@@ -734,7 +739,9 @@ TEST(ScriptDebugController_AbandonEndsTheStop) {
     CHECK(controller.Bind(game.session, game.host).Error() == ErrorCode::WrongContext);
     Adapter adapter([](Adapter& at) noexcept {
         at.Event("started", __LINE__);
-        at.Must(R"("command":"setBreakpoints","path":"Main","breakpoints":[{"line":15},{"line":7}])", __LINE__);
+        at.Must(
+            R"("command":"setBreakpoints","path":"Main","breakpoints":[{"line":15},{"line":7}])",
+            __LINE__);
         at.Must(R"("command":"start")", __LINE__);
         at.Stopped("breakpoint", 15, __LINE__);
         // 이 요청이 게임을 깨운다. 게임은 답하기 전에 이어 간다.
@@ -806,7 +813,8 @@ TEST(ScriptDebugController_ContinuesWithoutTheDebugger) {
 
     Adapter adapter([](Adapter& at) noexcept {
         at.Event("started", __LINE__);
-        at.Must(R"("command":"setBreakpoints","path":"Main","breakpoints":[{"line":15}])", __LINE__);
+        at.Must(R"("command":"setBreakpoints","path":"Main","breakpoints":[{"line":15}])",
+                __LINE__);
         at.Must(R"("command":"start")", __LINE__);
         for (uint32 call = 0; call < 2; ++call) {
             at.Stopped("breakpoint", 15, __LINE__);
@@ -841,7 +849,8 @@ TEST(ScriptDebugController_StaysAttachedAcrossGames) {
                   __LINE__);
         at.Event("ended", __LINE__);
         at.Event("started", __LINE__);
-        at.Must(R"("command":"setBreakpoints","path":"Main","breakpoints":[{"line":17}])", __LINE__);
+        at.Must(R"("command":"setBreakpoints","path":"Main","breakpoints":[{"line":17}])",
+                __LINE__);
         at.Must(R"("command":"start")", __LINE__);
         at.Stopped("breakpoint", 17, __LINE__);
         at.Must(R"("command":"continue")", __LINE__);
@@ -907,4 +916,3 @@ TEST(ScriptDebugController_PauseReachesARunningScript) {
 }
 
 } // namespace script_debug_controller_tests_file
-#endif

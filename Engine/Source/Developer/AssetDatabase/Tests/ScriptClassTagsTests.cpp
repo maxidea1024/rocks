@@ -1,5 +1,6 @@
 #include "../../../Runtime/AssetRuntime/Tests/AssetTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <AssetDatabase/ScriptClassTags.h>
 #include <AssetTestFixtures/CombinationAssets.generated.h>
 #include <AssetTestFixtures/CombinationAssets.h>

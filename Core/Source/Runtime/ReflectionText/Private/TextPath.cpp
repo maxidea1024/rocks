@@ -262,7 +262,8 @@ Result<bool> ResolveTextPath(TextCodecContext& context, const TypeLease& type, S
         return detail::Report(context, keyCheck.code, source, text, keyCheck.message);
     }
 
-    if (ClassifyTextInput(context.Options().use, context.Options().JudgedFlags(out.slot.flags)) == TextFieldInput::Excluded) {
+    if (ClassifyTextInput(context.Options().use, context.Options().JudgedFlags(out.slot.flags)) ==
+        TextFieldInput::Excluded) {
         return detail::Report(context, TextDiagnosticCode::ExcludedProperty, source, text,
                               "property is excluded from text input");
     }

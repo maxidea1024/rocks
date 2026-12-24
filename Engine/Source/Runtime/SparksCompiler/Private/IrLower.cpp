@@ -201,7 +201,7 @@ bool IrBuilder::BuildProbe() noexcept {
 
     const uint32 type = c_.probeKind_ == ProbeKind::Condition ? checker_.boolType_
                         : c_.probeKind_ == ProbeKind::Text    ? checker_.stringType_
-                                                              : c_.ExpressionType(module_, valueNode);
+                                                           : c_.ExpressionType(module_, valueNode);
     returnType_ = type;
     function_.returnType = type;
     StartBlock(NewBlock());

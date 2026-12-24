@@ -63,10 +63,9 @@ constexpr VmScalarName VmScalarNames[] = {
 };
 
 // `Error` case 이름이다(VmScriptError 순).
-constexpr StringView VmErrorCases[] = {"NotFound",     "InvalidArgument",  "LoadFailed",
-                                       "SpawnFailed",  "NotAuthority",     "AlreadyTraveling",
-                                       "ModuleUnloading", "Unsupported",   "Busy",
-                                       "Failed"};
+constexpr StringView VmErrorCases[] = {
+    "NotFound",         "InvalidArgument", "LoadFailed",  "SpawnFailed", "NotAuthority",
+    "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy",        "Failed"};
 static_assert(sizeof(VmErrorCases) / sizeof(VmErrorCases[0]) ==
               static_cast<usize>(VmScriptError::Failed) + 1);
 
@@ -134,8 +133,8 @@ struct VmResolvedType {
     uint8 slots = 1; // nullable 표지를 포함한다
     uint32 display = 0;
     VmTypeText text;
-    // TYPE 표의 타입과 그 표를 가진 모듈이다(엔진 타입이면 null). 표에는 모듈이 참조하는 다른 모듈의
-    // 선언과 그 멤버의 타입까지 모두 있다.
+    // TYPE 표의 타입과 그 표를 가진 모듈이다(엔진 타입이면 null). 표에는 모듈이 참조하는 다른
+    // 모듈의 선언과 그 멤버의 타입까지 모두 있다.
     const BytecodeModule* owner = nullptr;
     const BytecodeType* table = nullptr;
 };
@@ -209,9 +208,8 @@ VmResolvedType VmResolveType(const BytecodeModule& module, StringView type,
 
     resolved.owner = &module;
     resolved.table = VmFindTable(module, name);
-    const BytecodeTypeKind expected = resolved.shape == VmValueShape::Struct
-                                          ? BytecodeTypeKind::Struct
-                                          : BytecodeTypeKind::Enum;
+    const BytecodeTypeKind expected =
+        resolved.shape == VmValueShape::Struct ? BytecodeTypeKind::Struct : BytecodeTypeKind::Enum;
     if (resolved.table == nullptr || resolved.table->kind != expected) {
         resolved.owner = nullptr;
         resolved.table = nullptr;
@@ -535,9 +533,10 @@ bool VmViewLocal(const BytecodeModule& module, const VmDebugLocal& local,
     value.bank = local.bank;
     value.count = static_cast<uint8>(count);
     for (usize index = 0; index < count; ++index) {
-        value.slots[index] = local.bank == BytecodeBank::Buf
-                                 ? static_cast<uint64>(reinterpret_cast<usize>(local.buffers[index]))
-                                 : local.values[index];
+        value.slots[index] =
+            local.bank == BytecodeBank::Buf
+                ? static_cast<uint64>(reinterpret_cast<usize>(local.buffers[index]))
+                : local.values[index];
     }
 
     return true;
@@ -675,9 +674,9 @@ Result<void> VmInstanceFields(const VmSession& session, uint64 handle,
             return grown;
         }
 
-        depth = session.ClassChain(
-            instance, Span<const VmLinkedModule*>(modules.Data(), modules.Size()),
-            Span<uint32>(classes.Data(), classes.Size()));
+        depth = session.ClassChain(instance,
+                                   Span<const VmLinkedModule*>(modules.Data(), modules.Size()),
+                                   Span<uint32>(classes.Data(), classes.Size()));
     } while (depth == modules.Size());
 
     for (uint32 level = depth; level-- != 0;) {
@@ -707,9 +706,9 @@ Result<void> VmInstanceFields(const VmSession& session, uint64 handle,
                                         reinterpret_cast<usize>(storage.buffers[at.at + slot]));
             }
 
-            if (auto added = VmAddChild(out, module.String(field.name),
-                                        VmMakeValue(module, module.String(field.type), bank, slots,
-                                                    count));
+            if (auto added =
+                    VmAddChild(out, module.String(field.name),
+                               VmMakeValue(module, module.String(field.type), bank, slots, count));
                 !added) {
                 return added;
             }

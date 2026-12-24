@@ -10,7 +10,7 @@
 
 // 디버그 통로 시험이다(Docs/Design/SparksDebugger.ko.md 5.2절, DB4). 서버와 adapter를 한 프로세스에
 // 둔다. 순서는 큐 신호로 만든다(시간에 기대지 않는다).
-#if ROCKS_PLATFORM_WINDOWS || ROCKS_PLATFORM_MAC
+
 using namespace rocks;
 using namespace rocks::sparks;
 namespace debug_link_tests_file {
@@ -482,4 +482,3 @@ TEST(SparksDebugLink_ClosesWithAFullQueueAndASilentPeer) {
 }
 
 } // namespace debug_link_tests_file
-#endif
