@@ -306,7 +306,7 @@ TEST(ToolElements_CodeDocumentMatchesPlainTextModel) {
 // 할당이 어디서 실패해도 글자와 기록이 전과 같다.
 TEST(ToolElements_CodeDocumentEditIsAllOrNothing) {
     SystemAllocator system;
-    test::NFailAllocator allocator(system);
+    rocks::test::NFailAllocator allocator(system);
     CodeDocument document(allocator);
     REQUIRE(document.SetText("a b\nc\nd b\ne"));
     REQUIRE(Edit(document, {{3, 0}, {3, 1}}, "f"));

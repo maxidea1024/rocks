@@ -124,7 +124,7 @@ TEST(ToolElements_CodeDiagnosticsFollowEdits) {
 
 TEST(ToolElements_CodeDiagnosticsKeepListOnFailure) {
     SystemAllocator allocator;
-    test::NFailAllocator failing(allocator);
+    rocks::test::NFailAllocator failing(allocator);
     CodeDocument document(allocator);
     REQUIRE(document.SetText("a\nb"));
     CodeDiagnostics found(failing, document);

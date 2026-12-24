@@ -163,7 +163,7 @@ TEST(ToolElements_CodeSearchFollowsManyReplacements) {
 
 TEST(ToolElements_CodeSearchRecoversFromAllocationFailure) {
     SystemAllocator system;
-    test::NFailAllocator allocator(system);
+    rocks::test::NFailAllocator allocator(system);
     CodeDocument document(system);
     REQUIRE(document.SetText("ab\nab"));
     CodeSearch search(allocator, document);

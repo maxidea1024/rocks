@@ -174,7 +174,7 @@ SharedPtr<Button> MakeButton(Allocator& allocator, StringView name, uint32* clic
 // 세로 묶음에 버튼 둘("Save"·"Load")을 둔 화면과 그 창이다.
 struct AccessibilityBench {
     SystemAllocator allocator;
-    test::NFailAllocator failing{allocator};
+    rocks::test::NFailAllocator failing{allocator};
     ManualClock clock;
     Application app{allocator};
     AccessibleFakeWindow window{allocator};
