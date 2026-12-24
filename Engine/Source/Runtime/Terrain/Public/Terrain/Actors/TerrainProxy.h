@@ -23,6 +23,7 @@
 #include <Terrain/Actors/TerrainSharedCollisionSettings.h>
 #include <Terrain/Actors/TerrainSharedRenderSettings.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
+#include <Terrain/Grass/TerrainGrassTypeOverride.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
 #include <Terrain/Render/TerrainLodInput.h>
 #include <Terrain/Render/TerrainMaterialParameterValue.h>
@@ -50,7 +51,7 @@ class TerrainRegion;
 //
 // 공유 속성(2.5절)은 상속(주인 값을 region이 그대로 받는다)과 덮어쓰기 가능(region이 바꿀 수
 // 있다)으로 나뉜다. 그 테이블과 region 복사는 TerrainSharedProperties(TN2b2)가 갖는다. 아직 들이지
-// 않은 2.5절 값(grass·쿠킹 빼기)은 쓰는 단계가 더한다. 충돌 값은
+// 않은 2.5절 값(grass 쿠킹 빼기)은 쓰는 단계가 더한다. 충돌 값은
 // TN3(4.6절)이다: bodyCollision·generateOverlapEvents와 내비 값 둘(usedForNavigation·
 // fillCollisionUnderTerrainForNavmesh)은 충돌 component에 그대로 들어가고(렌더 값과
 // 같은 때), defaultPhysicalMaterial·collisionMipLevel·simpleCollisionMipLevel은 병합이 충돌
@@ -323,6 +324,12 @@ public:
                    Help = "Strip the terrain collision when the level is cooked for a dedicated "
                           "server.")
     bool stripPhysicsWhenCookedServer = false;
+
+    // 머티리얼의 grass 이름을 다른 grass 종류로 바꾼다(UE GrassTypesOverrides — 덮어쓰기 가능,
+    // 6.8.1절). 목록에 없는 이름은 머티리얼 노드의 종류를 쓴다.
+    ROCKS_PROPERTY(Edit, Category = "Grass",
+                   Help = "Replaces the grass types of the terrain material by grass name.")
+    Array<TerrainGrassTypeOverride> grassTypeOverrides;
 
 #if ROCKS_WITH_EDITOR_DATA
     // component 하나에 칠할 수 있는 칠 layer 수 상한이다(UE MaxPaintedLayersPerComponent — 0은 상한

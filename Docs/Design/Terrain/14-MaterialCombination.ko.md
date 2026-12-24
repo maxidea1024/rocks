@@ -364,7 +364,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | `Terrain.GrassOutput` | `grassTypes[]`: `id`, `name`. 새 노드는 `Grass` 하나 |
 | `Terrain.PhysicalMaterialOutput` | `inputs[]`: `id`, `physicalMaterial` |
 
-- grass 에셋 필드는 TN11이 그 에셋과 함께 더한다. 지금 두면 가리킬 타입이 없는 참조가 저장된다.
+- grass 에셋 필드 `grassType`은 TN11a가 더했다(6.8.1절). 비면 원소마다 `InvalidProperty` Warning "Grass type not set."이다. 지금 두면 가리킬 타입이 없는 참조가 저장된다.
 - 물리 재질 에셋은 있으므로 참조 역할 `PhysicalMaterial`을 지금 더한다. 번역은 이 에셋의 내용을 읽지 않아 번역 키에는 역할과 AssetId만 들어간다. 쿠킹 입력을 모을 때 PhysicalMaterial이 아닌 에셋이면 Warning을 남긴다.
 
 **핀.** UE는 입력을 배열 원소 안에 두어 layer 이름을 바꾸거나 순서를 옮겨도 연결이 따라온다. Rocks의 연결은 핀 키를 가리키므로 원소의 `id`로 키를 만든다: `L_<id>`(layer), `H_<id>`(height), `G_<id>`(grass), `M_<id>`(물리 재질). 표시 이름은 UE와 같다("Layer Grass", "Height Grass", grass 이름).
@@ -430,7 +430,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - `Layers`·`GrassTypes`·`Inputs` 배열은 원소의 일반 칸만 옮긴다. 원소 안의 입력(`LayerInput`, `HeightInput`, `Input`)은 덤프에 없고 연결 목록이 따로 옮긴다. 원소 `id`는 에셋 경로, 노드 이름, 원소 번호의 해시다. 다시 가져와도 같다.
 - 입력은 번호로 맞춘다. 두 쪽의 순서가 같고 이름은 겹칠 수 있다. 수가 다르면 손상된 묶음이다. 자세한 규칙은 UnrealExchange 8.7절 15번에 있다.
 - 구멍 layer의 UE 이름은 `__LANDSCAPE_VISIBILITY__`이고 Rocks는 `Hole`이다. VisibilityMask는 이름 속성이 없어 저절로 맞는다. 다른 노드의 layer 이름이 `__LANDSCAPE_VISIBILITY__`면 `Hole`로 바꾼다.
-- `GrassType`은 TN11까지 UnsupportedSetting 경고다.
+- `GrassType`은 `grassType` 참조로 옮긴다(TN11a). 대상 에셋이 이번 임포트에 없으면 물리 재질과 같은 UnsupportedSetting 경고다.
 
 **나누기.** TN5c1 모듈, 노드, 이름, 올리는 자리, 에디터 표시 → TN5c2 Unreal 교환. 리뷰는 둘 다 끝나고 한 번이다.
 

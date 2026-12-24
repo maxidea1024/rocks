@@ -9,7 +9,7 @@ using Rocks.Build.Rules;
 // interpolation and normal, and the double sided ray cast with component and 4 x 4 quad block height bounds). Stage TN2a adds the
 // paint layer definition asset (TerrainLayerInfo), the project settings (TerrainSettings), the edit layer classes (TerrainEditLayer and
 // its standard, spline and procedural kinds) and the hole layer engine asset id. Stage TN2b1 adds the actors (TerrainProxy, Terrain,
-// TerrainRegion) and the component (TerrainComponent) with its registration rules. Stage TN10a1 adds the editor only splines
+// TerrainRegion) and the component (TerrainComponent) with its registration rules. Stage TN11a adds the grass type asset (TerrainGrassType). Stage TN10a1 adds the editor only splines
 // (TerrainSplinesComponent, its points and segments, and the World independent curve math in TerrainSplineGeometry). Generated headers
 // are <Terrain/*.generated.h>, module registration is rocks::RegisterTerrainTypes, and the identity spec is Terrain.rocksids.json.
 public sealed class Terrain : EngineModuleRules
@@ -22,8 +22,8 @@ public sealed class Terrain : EngineModuleRules
     // names a paint layer. AssetRuntime: the Asset base of TerrainLayerInfo. PhysicsAssets and Texture: the physical material and the
     // spline falloff modulation texture a layer info references. CoreTypeBindings: reflection of the Name, Guid, LinearColor, IntVec2 and
     // box fields. World: the Actor and PrimitiveComponent bases of the terrain actors and component. Material: the terrain material and
-    // its per LOD overrides.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "PhysicsAssets", "Texture", "CoreTypeBindings", "World", "Material"];
+    // its per LOD overrides. Mesh: the static mesh a grass variety places (Docs/Design/Terrain section 6.8.1).
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "PhysicsAssets", "Texture", "CoreTypeBindings", "World", "Material", "Mesh"];
 
     // Compression: the lossless storage of the cooked terrain textures (TerrainTextureCodec, Docs/Design/Terrain section 9.7.2).
     // Config: the settings registration of the module object (TerrainSettings). ContentHashing: the engine content hash that picks the

@@ -393,3 +393,9 @@
   - 6.8절을 새 파일로 더했다: `TerrainGrassType`, grass map 형식·생성 키·저장, 배치 식, 수명, 에디터, 쿠킹, 단계 TN11a–TN11e, 시험.
   - 결정 TND26(에디터가 만들어 저장, 쿠커는 읽기만), TND27(런타임 생성 없음), TND28(구멍 칸에는 놓지 않음).
   - 선행 설계도 이 세션이 썼다: 엔진 런타임 43.11절·43.12절(CM6a2·CM6a4), 렌더러 55장(개정 730 — 인스턴스 묶음과 TNR10).
+- 개정 226(2026-12-25): TN11 설계 리뷰 반영과 TN11a 구현(6.8절).
+  - 설계: 생성 키에 구멍 weight를 넣고 구멍은 칸 단위로 본다(weight를 누르지 않는다). 배치 결과는 공간 순서로 낸다. 끝 거리 0인 variety는 건너뛴다. Halton 시작 번호는 카메라 길과 무관하다. 구역 수가 바뀌면 variety 단위로 한꺼번에 바꾼다. 쿠킹 빼기는 UE 테이블(서버 전용·클라이언트 전용)이다. 저장·undo·자동 저장 때의 map 규칙을 적었다.
+  - 같은 리뷰로 엔진 런타임 43.11절·43.12절과 렌더러 55장(개정 731)도 고쳤다: 자리마다의 `Reset`·`Teleport`, 번호 순서의 `PerInstanceRandom`(UE와 같음), 그림자 캐시, 음수 scale, 직교화한 행렬의 chunk 상자, 버퍼 늘리기 순서, 소비자 테이블.
+  - 구현: 에셋 `TerrainGrassType`(`TerrainGrassVariety`, `TerrainGrassScaling`, 값 검사, 상태 해시), 공유 속성 `grassTypeOverrides`, `Terrain.GrassOutput` 원소의 `grassType`과 역할 `MaterialAssetReferenceRole::Opaque`, "Grass type not set." Warning, Unreal 교환의 `GrassType` 참조, Content Browser의 종류.
+  - `ULandscapeGrassType` 교환은 UE 쪽 추출과 함께 TN11f로 나눴다.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

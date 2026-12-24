@@ -203,6 +203,10 @@ TEST(InstanceIdTable_RetiresExhaustedSlots) {
     const PrimitiveInstanceId next = table.Add();
     CHECK(next.slot == 1 && table.SlotCount() == 2);
     CHECK(table.Find(last) == InstanceIdTable::InvalidIndex && table.Find(next) == 0);
+    // 비우기는 세대를 1부터 다시 센다.
+    table.Reset(1);
+    CHECK((table.IdAt(0) == PrimitiveInstanceId{0, 1}));
+    CHECK(table.Find(next) == InstanceIdTable::InvalidIndex);
 }
 
 // 무작위로 더하고 지우며 순서대로 id만 적은 목록과 견준다.

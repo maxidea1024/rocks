@@ -5,6 +5,8 @@
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <Object/AssetId.h>
+#include <TerrainMaterial/Nodes/TerrainGrassInput.generated.h>
+#include <TerrainMaterial/Nodes/TerrainGrassOutputProperties.generated.h>
 #include <TerrainMaterial/Nodes/TerrainPhysicalMaterialInput.generated.h>
 #include <TerrainMaterial/Nodes/TerrainPhysicalMaterialOutputProperties.generated.h>
 #include <TerrainMaterial/TerrainMaterialNodes.h>
@@ -41,6 +43,60 @@ Result<bool> CheckInputCount(MaterialLoweringContext& context, usize maximum) no
     return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
 }
 
+// 출력 노드의 배열 list에서 원소의 에셋 참조 reference가 빈 원소마다 핀 키로 empty를 부른다.
+// empty가 거짓이면 멈춘다. 속성을 읽지 못하면 진단하고 거짓이다.
+template <class OnEmpty>
+Result<bool> ForEachEmptyReference(MaterialLoweringContext& context, StringView list,
+                                   const TypeSchema& element, StringView reference,
+                                   OnEmpty&& empty) noexcept {
+    const auto unreadable = [&context](ErrorCode error) noexcept {
+        auto reported = ReportPropertyError(context, error);
+        return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
+    };
+
+    auto properties = context.Properties();
+    auto pins = context.DynamicPins();
+    if (!properties || !pins) {
+        return Result<bool>::Failure(!properties ? properties.Error() : pins.Error());
+    }
+
+    if (properties.Value() == nullptr) {
+        return Result<bool>::Success(true);
+    }
+
+    auto items = properties.Value()->OpenStructArray(list, element);
+    if (!items) {
+        return unreadable(items.Error());
+    }
+
+    for (usize index = 0; index < pins.Value().Size() && index < items.Value().Count(); ++index) {
+        auto item = items.Value().Element(index);
+        if (!item) {
+            return unreadable(item.Error());
+        }
+
+        auto value = item.Value().OpenStruct(
+            reference, GeneratedType<material::MaterialAssetReference>::Schema());
+        if (!value) {
+            return unreadable(value.Error());
+        }
+
+        auto asset = value.Value().ReadGuid("assetId", Guid{});
+        if (!asset) {
+            return unreadable(asset.Error());
+        }
+
+        if (asset.Value() == Guid{}) {
+            auto handled = empty(pins.Value()[index].key);
+            if (!handled || !handled.Value()) {
+                return handled;
+            }
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
 } // namespace
 
 Result<void> CheckGrassOutput(MaterialLoweringContext& context) noexcept {
@@ -49,7 +105,19 @@ Result<void> CheckGrassOutput(MaterialLoweringContext& context) noexcept {
         return counted ? Result<void>::Success() : Result<void>::Failure(counted.Error());
     }
 
-    // TODO(TN11): grass를 만드는 pass가 이 출력을 읽으면 지운다.
+    // 빈 종류는 지형의 grassTypeOverrides가 채울 수 있으므로 오류가 아니다(6.8.1절).
+    auto checked = ForEachEmptyReference(
+        context, "grassTypes", GeneratedType<TerrainGrassInput>::Schema(), "grassType",
+        [&context](Name pin) noexcept {
+            auto warned = context.Warning(MaterialDiagnosticCode::InvalidProperty, pin,
+                                          "Grass type not set.");
+            return warned ? Result<bool>::Success(true) : Result<bool>::Failure(warned.Error());
+        });
+    if (!checked || !checked.Value()) {
+        return checked ? Result<void>::Success() : Result<void>::Failure(checked.Error());
+    }
+
+    // TODO(TN11d): grass map이 이 출력을 읽으면 지운다.
     return context.Warning(MaterialDiagnosticCode::PrerequisiteMissing, StringView(),
                            "Terrain grass is not generated yet, so nothing reads these weights");
 }
@@ -60,43 +128,15 @@ Result<void> CheckPhysicalMaterialOutput(MaterialLoweringContext& context) noexc
         return counted ? Result<void>::Success() : Result<void>::Failure(counted.Error());
     }
 
-    auto properties = context.Properties();
-    auto pins = context.DynamicPins();
-    if (!properties || !pins) {
-        return Result<void>::Failure(!properties ? properties.Error() : pins.Error());
-    }
-
-    if (properties.Value() == nullptr) {
-        return Result<void>::Success();
-    }
-
-    auto list = properties.Value()->OpenStructArray(
-        "inputs", GeneratedType<TerrainPhysicalMaterialInput>::Schema());
-    if (!list) {
-        return ReportPropertyError(context, list.Error());
-    }
-
-    for (usize index = 0; index < pins.Value().Size() && index < list.Value().Count(); ++index) {
-        auto item = list.Value().Element(index);
-        if (!item) {
-            return ReportPropertyError(context, item.Error());
-        }
-
-        auto reference = item.Value().OpenStruct(
-            "physicalMaterial", GeneratedType<material::MaterialAssetReference>::Schema());
-        if (!reference) {
-            return ReportPropertyError(context, reference.Error());
-        }
-
-        auto asset = reference.Value().ReadGuid("assetId", Guid{});
-        if (!asset) {
-            return ReportPropertyError(context, asset.Error());
-        }
-
-        if (asset.Value() == Guid{}) {
-            return context.Error(MaterialDiagnosticCode::InvalidProperty, pins.Value()[index].key,
-                                 "Physical material not set.");
-        }
+    auto checked = ForEachEmptyReference(
+        context, "inputs", GeneratedType<TerrainPhysicalMaterialInput>::Schema(),
+        "physicalMaterial", [&context](Name pin) noexcept {
+            auto failed = context.Error(MaterialDiagnosticCode::InvalidProperty, pin,
+                                        "Physical material not set.");
+            return failed ? Result<bool>::Success(false) : Result<bool>::Failure(failed.Error());
+        });
+    if (!checked || !checked.Value()) {
+        return checked ? Result<void>::Success() : Result<void>::Failure(checked.Error());
     }
 
     // TODO(TN15): 물리 재질을 굽는 pass가 이 출력을 읽으면 지운다.

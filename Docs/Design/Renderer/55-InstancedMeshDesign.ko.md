@@ -2,16 +2,17 @@
 
 [목차](README.ko.md)
 
-## 55. 인스턴스 묶음 설계(2026-12-25, 개정 730)
+## 55. 인스턴스 묶음 설계(2026-12-25, 개정 731)
 
-`InstancedStaticMeshComponent`([엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다(렌더 세션 동의). `render-fu13`이 본선에 들어온 뒤에 코드를 고친다. 53장과 54장은 렌더 세션 브랜치가 쓴다.
+`InstancedStaticMeshComponent`([엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다(렌더 세션 동의). `render-fu13`이 본선에 들어온 뒤에 코드를 고친다. 53장과 54장은 렌더 세션 브랜치가 쓴다. 개정 731은 설계 리뷰를 반영했다: 자리마다의 표시, 그림자 캐시, 음수 scale, chunk 상자, 늘리기 순서, 소비자 테이블.
 
 ### 55.1 근거(UE 5.8)와 목표
 
 - **한 primitive, 여러 인스턴스.** `FInstancedStaticMeshSceneProxy` 하나가 GPU Scene 인스턴스 행을 연속으로 갖는다. primitive 값(경계, actor 위치, 플래그)은 따로 한 번만 둔다.
-- **인스턴스 행렬.** 인스턴스 지역 행렬 × primitive 행렬을 직교화한다(`ISMInstanceDataSceneProxy.cpp:544–547`).
+- **인스턴스 행렬.** 인스턴스 지역 행렬 × primitive 행렬을 직교화한다(`ISMInstanceDataSceneProxy.cpp:681–685`).
 - **가시성.** CPU는 primitive 전체만 판정한다. 인스턴스마다의 거리, 절두체, HZB 판정은 GPU다(`BuildInstanceDrawCommands.usf`).
-- **거리.** `instanceEndCullDistance` > 0일 때만 거리로 자른다. `instanceStartCullDistance` > 0일 때만 `PerInstanceFadeAmount`가 1에서 0으로 준다. 셋 모두 view 거리 배율을 곱한다.
+- **거리.** `instanceEndCullDistance` > 0일 때만 거리로 자른다. `instanceStartCullDistance` > 0일 때만 `PerInstanceFadeAmount`가 1에서 0으로 준다. 셋 모두 view 거리 배율을 곱한다. 자르기는 인스턴스 bounds 중심까지의 거리(`NaniteCullingCommon.ush:427–445`), fade는 인스턴스 원점까지의 거리(`LocalVertexFactory.ush:921`)다.
+- **음수 scale.** Nanite가 아닌 ISM은 primitive 행렬의 부호만 본다(`StaticMeshSceneProxy.cpp`). 음수 scale 인스턴스는 앞뒤가 뒤집혀 그려진다.
 - **반투명.** primitive 하나가 정렬 단위다. 인스턴스끼리는 정렬하지 않는다.
 
 목표: 컴포넌트 하나에 인스턴스 65536개, 장면에 100만 개. 움직이지 않는 묶음은 프레임마다 인스턴스 수에 비례하는 게임 스레드 일이 없어야 한다.
@@ -25,24 +26,32 @@
 | 칸 | 뜻 |
 |---|---|
 | `id` | 추가한 장면 인스턴스. 종류가 다르면 계약 위반으로 세고 버린다 |
-| `values` | 자리 수 `slotCount`, `customDataCount`, 거리 셋, 모든 인스턴스를 감싼 local bounds |
-| `isFull` | 참이면 자리 0부터 `slotCount`까지 전부다. 앞의 내용과 이전 변환을 버린다 |
-| `slots` | 부분 갱신의 자리 번호. 전체면 비어 있다 |
-| `transforms` | 자리마다 local 3×4 float(행 벡터 행렬의 열 셋). 부분 갱신에서 비어 있으면 변환은 그대로다 |
-| `randoms`, `customData` | 자리마다 값과 `customDataCount`개. 비어 있으면 그대로다 |
+| `values` | 자리 수 `slotCount`, `customDataCount`, 거리 셋 |
+| `transformSlots`, `transforms`, `transformFlags` | 바뀐 자리와 local 3×4 float(행 벡터 행렬의 열 셋), 표시 |
+| `generations` | `Reset` 자리의 새 세대(picking이 돌려준다) |
+| `randomSlots`, `randoms` | 바뀐 random |
+| `customSlots`, `customData` | 바뀐 자리와 자리마다 `customDataCount`개 |
 | `emptied` | 비운 자리 |
-| `teleport` | 이 갱신이 바꾼 자리의 이전 변환을 지금 값으로 둔다 |
+| `all` | 값이 있으면 모든 자리를 담은 공유 객체 `RenderInstancePayload`다. 위 배열은 비어 있다 |
 
-배열은 프레임 arena에 있고 장면이 복사한다. 추가한 packet에 전체 갱신이 없으면 자리가 0개인 묶음이다. 그리지 않을 뿐 오류가 아니다.
+- 표시는 자리마다다(`RenderInstanceSlotFlag`): `Reset`은 새 인스턴스, `Teleport`는 이어지지 않는 이동이다. 둘 다 이전 변환을 지금 값으로 둔다. **양과 뜻은 따로다**: `all`로 보내도 표시가 없는 자리는 이전 변환이 이어진다. 모두 움직이는 묶음의 속도가 0이 되지 않게 한다.
+- 한 갱신은 마지막 상태다. `emptied`와 `transformSlots`는 겹치지 않는다. 겹치면 계약 위반으로 세고 그 갱신을 버린다.
+- `RenderInstancePayload`는 자리 순서의 변환, random, custom data, 점유 bit, 표시를 갖고 만든 뒤 바뀌지 않는다. 워커가 만들고 `SharedPtr`로 넘긴다(arena 복사 없음 — 65536개면 3.4 MB다). 나머지 배열은 프레임 arena에 있고 장면이 복사한다.
+- `RenderInstanceDesc.localBounds`는 **메시** 상자다. 묶음 상자는 장면이 구한다(55.3절). 추가한 packet에 갱신이 없으면 자리가 0개인 묶음이다. 상자가 없으므로 보이지 않고, 오류가 아니다.
+- `SceneChangeList`의 `HasSceneChanges`가 `instanceGroupUpdates`를 센다(path tracing 누적과 캐시가 다시 시작한다).
 
 비운 자리는 묶음 안에 남는다. 그리는 쪽은 자리 점유 bit를 보고 건너뛴다. 점유가 절반 아래로 내려가도 자리를 당기지 않는다: 자리는 컴포넌트가 정한다. 컴포넌트가 비우거나 재구성할 때 새로 조밀해진다.
 
 ### 55.3 장면 보관(`RenderInstanceGroupTable`)
 
-- 장면 행 하나가 묶음 하나다. `RenderScene`의 행 배열은 바꾸지 않는다. 묶음 데이터는 행 → 묶음 번호로 찾는 별도 테이블이 갖는다: local 행렬, random, custom data, 점유 bit, chunk 경계.
+- 장면 행 하나가 묶음 하나다. `RenderScene`의 행 배열은 바꾸지 않는다. 묶음 데이터는 행 → 묶음 번호로 찾는 별도 테이블이 갖는다: local 행렬, random, custom data, 세대, 점유 bit, 음수 부호 bit, chunk 상자.
 - **월드 행렬.** GPU Scene 항목을 채울 때 계산한다: local × primitive `localToWorld`(double에서 상위를 뺀 상대 값, 상위는 primitive 원점), 그 뒤 3×3 행을 직교화한다(43.8절 CM6a4 식). CPU에는 월드 행렬을 두지 않는다(인스턴스마다 48 byte 절약). 필요한 곳(chunk 경계, path tracing)은 같은 함수로 구한다. 함수는 `InstanceWorldMatrix` 하나다.
-- **이전 변환.** 4.2절 규칙을 자리마다 넓힌다. 프레임의 첫 갱신 때 지금 local을 이전 local로 남긴다. 바뀐 자리만 담는 작은 목록(자리, 이전 local)이고 다음 프레임 끝에 버린다. primitive 이전 변환은 지금처럼 행이 갖는다. 그래서 묶음이 움직인 프레임의 이전 월드 = 이전 local × 이전 primitive다. 새로 생긴 자리와 전체 갱신은 이전 = 현재다.
-- **chunk.** 연속한 자리 64개가 chunk 하나다. chunk마다 local 경계 상자와 점유 수를 둔다. 자리가 바뀐 chunk만 다시 계산한다. 가시성은 이 단위로 판정한다(55.5절).
+- **이전 변환.** 4.2절 규칙을 자리마다 넓힌다. 프레임의 첫 갱신 때 지금 local을 이전 local로 남긴다. 바뀐 자리만 담는 작은 목록(자리, 이전 local)이고 다음 프레임 끝에 버린다. primitive 이전 변환은 지금처럼 행이 갖는다. 그래서 묶음이 움직인 프레임의 이전 월드 = 이전 local × 이전 primitive다. `Reset`·`Teleport` 자리는 이전 = 현재다. 바뀐 자리가 절반을 넘으면 목록 대신 이전 local 배열 하나를 둔다. 움직임이 끝난 다음 프레임에 그 행을 한 번 더 올려 이전 = 현재로 만든다(지금 낱개 행의 규칙).
+- **chunk.** 연속한 자리 64개가 chunk 하나다. chunk마다 상자, 점유 bit 64개, 부호 bit 64개를 둔다. 자리가 바뀐 chunk만 다시 계산한다. 가시성은 이 단위로 판정한다(55.5절).
+- **chunk 상자는 그리는 행렬로 구한다.** `InstanceWorldMatrix`(직교화한 뒤)로 메시 상자를 옮겨 감싼 world 축 상자이고 primitive 원점 상대 값이다. 직교화는 축을 늘릴 수 있어 shear가 있는 행렬의 상자로는 보이는 인스턴스를 잃는다. primitive가 평행 이동만 하면 그대로 쓰고, 회전이나 scale이 바뀌면 모두 다시 구한다(chunk 1024개 단위 병렬). 낱개 행과 같은 여유를 더한다: `boundsScale`, 머티리얼의 최대 WPO.
+- **행의 상자**는 점유한 chunk 상자의 합이다. 절두체 첫 판정, 화면 반지름, 그림자가 이것을 쓴다.
+- **부호.** primitive 행렬식 부호 × 인스턴스 행렬식 부호가 음수면 부호 bit를 켠다. 그리기가 앞뒤를 나눠 묶는다(55.5절, MRD34).
+- **순서.** chunk가 좋은 단위가 되려면 이웃한 자리가 공간에서도 이웃해야 한다. grass는 배치가 공간 순서로 낸다(지형 6.8.3절). 순서 없이 넣은 일반 ISM은 chunk 상자가 크고 CPU 판정이 거의 거르지 못한다. 그때는 GPU 판정(HZB 단계)과 정점 셰이더가 거른다. UE ISM도 CPU에서는 거르지 않는다. 렌더러가 몰래 다시 정렬하지 않는다.
 
 65536개 묶음의 보관은 local 48 + random 4 + 점유 = 약 3.4 MB다.
 
@@ -51,9 +60,9 @@
 **자리 하나 = GPU 행 하나다.** 항목 형식을 그대로 쓰므로 정점 셰이더, picking, Polyte(PY9)가 바뀌지 않는다.
 
 - **연속 구간.** 묶음의 행은 연속이다: 행 = `firstRow` + 자리. `GpuScene`의 낱개 빈 목록을 구간 할당기(`GpuRowRanges`)로 바꾼다. 가장 낮은 빈 구간부터 준다. 이웃한 빈 구간은 합친다. 놓은 구간은 지금처럼 frame slot 수만큼 격리한다. 낱개 행은 길이 1인 구간이다.
-- **늘리기.** 자리가 구간을 넘으면 새 구간(필요한 수의 1.5배와 64의 배수 가운데 큰 쪽으로 올림)을 잡고 전부 다시 올린다. 옛 구간은 격리 뒤 돌아간다. 하나씩 더하는 비용이 분할 상환 O(1)이다.
+- **늘리기.** 첫 구간은 자리 수를 64의 배수로 올린 크기다. 자리가 구간을 넘으면 필요한 수의 1.5배를 64의 배수로 올려 새로 잡고 전부 다시 올린다. 그 크기가 들어가지 않으면 꼭 필요한 크기로 한 번 더 찾는다. 옛 구간은 격리 뒤 돌아간다. 하나씩 더하는 비용이 분할 상환 O(1)이다.
 - **모자랄 때.** 묶음은 테이블에 남아 기다린다. Error 한 줄(필요한 행 수, 남은 행 수, 늘릴 설정 이름)을 낸다. 일부만 그리지 않는다. 다음 `Update`가 다시 잡는다.
-- **용량.** `DefaultGpuSceneMaxInstances` 262144는 100만 개 목표에 모자란다. 버퍼를 128K 행 단위로 늘린다: 새 버퍼를 만들고 살아 있는 행을 GPU 복사로 옮긴다. 상한은 설정 `render.gpu_scene.max_instances`(기본 2097152)와 장치 `texelBufferElements` ÷ 항목 크기 가운데 작은 쪽이다. 최소 보장 장치(65536 원소)는 5,461행이 끝이다. 그 장치에서 모자라면 위의 Error다.
+- **용량.** `DefaultGpuSceneMaxInstances` 262144는 100만 개 목표에 모자란다. 버퍼를 늘린다: 필요한 행 수와 지금의 1.5배 가운데 큰 쪽을 128K 행 단위로 올린다. 새 버퍼를 만들고 **살아 있는 모든 행을 CPU에서 다시 올린다.** GPU 복사는 쓰지 않는다: 프레임 안의 복사는 그 프레임의 올리기보다 늦게 실행돼 새 값을 옛 값으로 덮는다. 옛 버퍼는 지금의 지연 해제로 돌아가고 view와 binding은 새로 만든다. 만들기에 실패하면 옛 버퍼로 계속 그리고, 새 묶음은 위 "모자랄 때"처럼 기다린다. `InstanceGroupData`와 `InstanceCustomData`도 같은 규칙이고, 놓은 묶음 번호와 custom data 구간도 frame slot 수만큼 격리한다. 상한은 설정 `render.gpu_scene.max_instances`(기본 2097152)와 장치 `texelBufferElements` ÷ 항목 크기 가운데 작은 쪽이다. 최소 보장 장치(65536 원소)는 5,461행이 끝이다. 그 장치에서 모자라면 위의 Error다. Error는 필요한 수가 바뀔 때만 다시 낸다.
 
 **항목에 담는 값.** 남은 float 둘을 쓴다.
 
@@ -62,15 +71,16 @@
 | BoundsCenter.w | `PerInstanceRandom` |
 | BoundsExtent.w | 묶음 번호 + 1. 0은 묶음 아님 |
 
-**묶음 값.** `InstanceGroupData`(RGBA32Float typed buffer, 묶음마다 float4 일곱). 정수는 2^24 미만의 float로 담는다(21.7절 denormal 규칙).
+**묶음 값.** `InstanceGroupData`(RGBA32Float typed buffer, 묶음마다 float4 열하나). 정수는 2^24 미만의 float로 담는다(21.7절 denormal 규칙).
 
 | float4 | 값 |
 |---|---|
-| 0 | fade 시작 거리, fade 배율, 최소 그리기 거리, 끝 거리(0 = 자르지 않음) |
+| 0 | fade 시작 거리, fade 끝 거리, 최소 그리기 거리, 끝 거리(0 = 자르지 않음). 배율을 곱하지 않은 값이다. view 거리 배율은 view 상수에 있고 셰이더가 곱한다(묶음 값은 장면에 하나이고 배율은 view마다다) |
 | 1 | `firstRow`, custom data 시작(float 단위 ÷ 4), custom data 수, 예약 |
 | 2 | 합친 local 경계 중심(xyz), 경계 반지름 |
 | 3–5 | primitive의 local → 상대 world 행렬의 열 셋. 상위(high)는 항목의 것과 같다 |
 | 6 | 합친 local 경계 반 크기(xyz), 예약 |
+| 7–10 | 이전 프레임의 primitive 행렬: 상위(xyz)와 열 셋. 움직인 다음 프레임에 지금 값과 같게 올린다. WPO의 이전 위치와 `ActorPosition`의 이전 값이 읽는다 |
 
 custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리마다 ceil(수 ÷ 4) 원소를 쓴다. 위치 = 시작 + (행 − `firstRow`) × 원소 수. 구간 할당기는 GPU Scene과 같은 타입이다.
 
@@ -79,7 +89,7 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | 값 | 묶음 인스턴스 |
 |---|---|
 | `PerInstanceRandom` | 항목 칸 |
-| `PerInstanceFadeAmount` | 1 − saturate((\|인스턴스 원점 − 카메라\| − 시작) × 배율). 시작 거리가 0이면 1 |
+| `PerInstanceFadeAmount` | 1 − saturate((\|인스턴스 원점 − 카메라\| − 시작) × 기울기). 기울기는 UE와 같다(`InstancedStaticMesh.cpp:1372–1391`): 끝 ≤ 0이면 0, 끝 ≤ 시작이면 1, 그 밖은 1 ÷ (끝 − 시작). 시작 ≤ 0이면 fade는 늘 1이다 |
 | `PerInstanceCustomData*(i, 기본값)` | i가 범위 안이면 그 값, 아니면 기본값 |
 | `ObjectPosition`·`ObjectBounds`·`ObjectRadius`·`ObjectOrientation`, `ObjectLocalBounds*` | primitive 전체의 값이다(UE와 같다). 묶음 float4 2–6에서 21.6.1절 식으로 구한다 |
 | `LocalToWorld…`, `primitivePosition` | primitive 행렬이다. 묶음 float4 3–5 |
@@ -92,29 +102,49 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 
 **CPU 판정**(`SceneVisibility`). 행 판정(절두체, `maxDrawDistance`)은 합친 경계로 지금처럼 한다. 통과한 묶음은 chunk마다 절두체와 거리를 판정한다. 결과는 구간 목록 `VisibleInstanceRun { row, firstSlot, count }`이다. 붙은 chunk는 합친다. 빈 자리가 있는 chunk는 점유 bit로 구간을 쪼갠다. 병렬 단위는 chunk 1024개다.
 
-거리: 끝 거리가 0이면 자르지 않는다. 0보다 크면 chunk 경계의 가장 가까운 점이 끝 거리보다 멀거나, 가장 먼 점이 최소 거리보다 가까우면 뺀다. chunk 안에서 갈리는 인스턴스는 GPU가 뺀다: 묶음 인스턴스의 정점 셰이더가 거리를 넘으면 위치를 NaN으로 내보내 삼각형을 버린다. HZB 단계를 타는 pass는 candidate 판정에서 먼저 뺀다. 그래서 HZB가 없는 장치에서도 화면이 같다.
+거리: 재는 점은 인스턴스 bounds의 **중심**이다. 거리 > 끝이거나 거리 < 최소면 뺀다. 끝 거리가 0이면 자르지 않는다. 직교 view는 거리로 자르지 않는다(지금 행 규칙과 같다). 세 곳이 같은 함수 `InstanceInDrawDistance`(C++와 셰이더 공용 헤더)를 쓴다.
+- CPU: chunk 상자의 가장 가까운 점이 끝보다 멀거나 가장 먼 점이 최소보다 가까울 때만 chunk를 뺀다. 상자가 중심을 모두 담으므로 놓치지 않는다.
+- HZB 단계: candidate 판정에서 인스턴스마다 뺀다.
+- 정점 셰이더: 모든 pass가 부른다. 뺄 인스턴스의 정점은 모두 clip 공간 밖의 같은 점 (2, 2, 2, 1)로 내보낸다. 한 인스턴스의 정점은 모두 같은 답을 얻으므로 삼각형이 통째로 사라진다. NaN은 쓰지 않는다(빠른 수학을 켠 셰이더 컴파일러마다 다르다). HZB가 없는 장치에서도 화면이 같다.
 
-**그림자.** cascade와 local 그림자도 같은 chunk 판정을 쓴다. 거리는 주 view의 카메라로 잰다(UE와 같다). 정점 셰이더가 쓰는 카메라 위치도 주 view 것이어야 하므로 그림자 view 상수에 칸 `cullCameraPosition`을 더한다.
+**그림자.** cascade와 local 그림자도 같은 chunk 판정을 쓴다. 거리는 그림자를 쓰는 view의 카메라로 잰다. 그림자 view 상수에 `cullCameraCount`와 `cullCameras[4]`(위치와 거리 배율)를 더한다. 하나라도 범위 안이면 남긴다(지금 `ShadowCasterInDrawDistance`와 같은 뜻). 수가 0이면 거리로 버리지 않는다.
 
-**묶음 만들기**(`InstanceBatches`). 입력이 행 목록에서 구간 목록으로 바뀐다. 낱개 행은 길이 1인 구간이다. `InstanceIndices`에는 구간의 GPU 행을 차례로 쓴다. candidate는 구간의 첫 candidate 번호 + 순번이다. 한 묶음은 (메시, section, 머티리얼)이 같으므로 instanced draw 하나다. 메시와 머티리얼이 같은 다른 컴포넌트와도 합쳐진다.
+| 그림자 view | 카메라 |
+|---|---|
+| `Cascade` | 그 cascade의 view 하나 |
+| local(spot, point 면) | 그 그림자를 쓰는 같은 묶음의 view 모두. 넷을 넘거나 직교 view가 있으면 0 |
+| `VoxelSun`, 하늘·반사 capture, 물체별 그림자 | 0 |
 
-펼치기는 먼저 CPU가 한다(원소마다 uint32 하나). 완료 조건에 측정을 둔다: 보이는 인스턴스 26만 개에서 펼치기와 올리기의 렌더 스레드 시간. 0.5 ms를 넘으면 RSI4에서 구간 목록만 올리고 compute가 펼친다(UE load balancer).
+**그림자 캐시.** 캐시에 담는 깊이는 카메라에 따라 달라지면 안 된다.
+- 거리 제한이 하나도 없고 `mobility`가 Movable이 아닌 묶음은 정적 caster다. 정적 caster 서명에 묶음의 내용 revision을 넣는다. 갱신(변환, 비움, 늘리기)마다 revision이 오르고 캐시를 다시 그린다. custom data와 random은 머티리얼이 WPO나 opacity mask에 쓸 때만 올린다.
+- 거리 제한이 있는 묶음은 움직이는 caster다. 프레임마다 캐시 위에 다시 그린다. grass가 여기에 든다. 비용은 chunk 판정이 줄인다.
 
-**velocity.** `IsInstanceMoving`은 "primitive가 움직였거나 이 자리가 바뀜"이다. 바뀐 자리만 있으면 그 자리들만 구간으로 넣는다.
+**묶음 만들기**(`InstanceBatches`). 입력이 행 목록에서 구간 목록으로 바뀐다. 낱개 행은 길이 1인 구간이다. `InstanceIndices`에는 구간의 GPU 행을 차례로 쓴다. candidate는 구간의 첫 candidate 번호 + 순번이다. 한 묶음은 (메시, section, 머티리얼, 부호)마다 instanced draw 하나다. 음수 scale 인스턴스가 섞이면 둘이다: 구간을 부호 bit로 쪼개고, 음수 쪽은 앞뒤를 뒤집은 cull 상태로 그린다. 그림자를 포함한 모든 pass가 같다. 메시와 머티리얼이 같은 다른 컴포넌트와도 합쳐진다.
+
+**index 버퍼.** 지금은 `maxInstanceIndices_`를 넘은 묶음을 통째로 건너뛴다. 합쳐진 grass 전체가 사라질 수 있으므로 바꾼다: `InstanceIndices`는 장치의 원소 상한을 넘지 않는 page 여럿이고 필요한 만큼 늘어난다. page 끝에 걸린 묶음은 draw 둘로 나눈다. 빠지는 인스턴스는 없다. 같은 view에서 고르는 조건이 같은 pass(depth와 base)는 구간 목록 하나를 같이 쓴다.
+
+펼치기는 먼저 CPU가 한다(원소마다 uint32 하나). 완료 조건에 측정을 둔다: 장면 100만 개, 보이는 인스턴스 26만 개에서 depth, base, velocity, cascade 넷과 HZB candidate 배열까지 **모두 합친** 렌더 스레드 시간. 0.5 ms를 넘으면 RSI4에서 구간 목록만 올리고 compute가 펼친다(UE load balancer). compute가 없는 장치는 CPU 길에 남는다.
+
+**velocity.** `IsInstanceMoving`은 "primitive가 움직였거나 이 자리가 바뀜"이다. 바뀐 자리만 있으면 그 자리들만 구간으로 넣는다. velocity의 화면 크기 하한은 묶음 상자가 아니라 메시 상자 × 인스턴스 최대 scale로 잰다.
 
 **다른 소비자.** 행 하나를 물체 하나로 보는 곳은 모두 정한다. 정하지 않은 곳이 묶음을 원점의 메시 하나로 그리는 일이 없도록, 장면 행 순회는 종류를 묻는 함수 `ForEachDrawnInstance`(구간을 돌려준다)로만 한다.
 
 | 소비자 | 규칙 |
 |---|---|
-| 반투명 | 묶음이 정렬 단위다. 인스턴스는 자리 순서로 그린다 |
+| 반투명(색, SingleLayerWater, Distortion, TranslucentVelocity, Radia 앞 layer) | 묶음이 정렬 단위다. 인스턴스는 자리 순서로 그린다. `AppendTranslucentBatches`가 행 하나짜리 batch 대신 구간을 받는다 |
+| wireframe, HitProxy(반투명 포함), MotionVectorOffset, 하늘 pass | 불투명과 같은 구간 |
+| 하늘·반사 capture view | 자기 카메라로 chunk를 판정한다. 거리 제한은 capture 위치로 잰다(낱개 행과 같다) |
+| VolumetricFogVoxelize, TranslucencyVolumeMark | 구간. 묶음 상자로 넓이를 정하지 않고 chunk 상자로 정한다 |
 | 물체별 반투명 그림자, inset 그림자 | 합친 경계로 그림자 하나 |
-| 편집 picking | GPU 행 → (장면 인스턴스 id, 자리). 결과 형식에 `instanceSlot`을 더한다 |
+| 편집 picking | GPU 행 → (장면 인스턴스 id, 자리). `editorPickInstanceIds_`의 행마다의 값에 자리를 더하고, 결과에 `instanceSlot`과 그린 때의 세대를 담는다 |
 | 편집 선택 외곽선, custom depth | 묶음 전체 |
-| VCT 복셀화 | 인스턴스마다. 구간을 그대로 쓴다 |
+| VCT 복셀화 | chunk마다 page와 겹치는지 보고 겹친 구간만 넣는다. 다시 그릴 영역도 바뀐 chunk의 상자만 표시한다. 행 단위 상태(`state.rows`)에 chunk를 더한다 |
 | path tracing | 인스턴스마다 TLAS 항목 하나. BLAS는 공유 |
-| 거리장, Radia | 인스턴스마다 물체 하나(UE와 같다). 자리 번호를 키에 더한다. 수 상한은 그 장치의 기존 규칙이다 |
-| Polyte | GPU 행 구간을 그대로 받는다(PY9) |
+| 거리장, Radia | 인스턴스마다 물체 하나(UE와 같다). `objectOfRow_`와 `groupOfRow_`의 키를 (행, 자리)로 넓힌다. 수 상한은 그 장치의 기존 규칙이다. `affectDistanceFieldLighting`이 꺼진 묶음(grass 기본)은 넣지 않는다 |
+| Polyte | GPU 행 구간을 받는다(PY9). 정점 셰이더로 버리는 길이 없으므로 인스턴스 cull 셰이더가 `InstanceInDrawDistance`를 부른다 |
 | 스킨, 천 | 해당 없음(정적 메시만) |
+
+종류를 직접 비교하는 곳도 함께 고친다: `GpuScene.cpp`, `RenderScene.cpp`의 행 검사, `RendererShadows.cpp`의 `ShadowCasterOftenMoving`(정적 메시가 아니면 모두 움직이는 것으로 본다), `DistanceFieldScene.cpp`, `RadiaScene.cpp`. `MeshPass`의 모든 값이 위 테이블의 한 줄에 드는지를 시험이 본다(새 pass를 더하면 실패한다).
 
 ### 55.6 LOD
 
@@ -124,12 +154,13 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 
 17.3절 TNR10의 설계다. 지형 component의 머티리얼에서 `GrassWeight` 출력을 읽어 CPU로 돌려준다.
 
-- **요청.** `RendererFramePacket::terrainGrassMaps`: `RenderTerrainGrassMapRequest { terrain, tag, weightCount }`. 결과는 `RenderLane::PostReadbackResult`로 오고 `tag`로 짝을 찾는다(편집 picking과 같은 길).
+- **요청.** `RendererFramePacket::terrainGrassMaps`: `RenderTerrainGrassMapRequest { terrain, tag, weightCount, dataRevision, materialRevision }`. 결과는 `RenderLane::PostReadbackResult`로 오고 `tag`로 짝을 찾는다(편집 picking과 같은 길).
 - **그림.** 출력 텍스처는 RGBA8Unorm, 높이는 component 정점 수(`componentSizeQuads + 1`), 너비는 정점 수 × pass 수다. pass 0은 높이 상위 byte(R), 하위 byte(G), weight 둘(B, A)이다. 뒤 pass는 weight 넷씩이다. pass 수 = 1 + ceil(max(0, weight 수 − 2) ÷ 4)다.
 - **정점.** LOD 0 고정 격자를 쓴다. morph와 이웃 LOD는 끈다. 정점마다 자기 픽셀 하나를 덮는 삼각형을 그린다: vertex id ÷ 3이 격자 정점이고, 세 꼭짓점은 clip 위치만 다르고 보간 값이 모두 같다. 미분이 0이라 텍스처는 mip 0을 읽는다(UE의 점 그리기와 같은 값). 점 topology는 쓰지 않는다(GL ES와 Metal의 점 크기 규칙이 다르다).
 - **높이.** 정점의 local z에 WPO의 local z를 더해 `round(z × 128) + 32768`로 만들고 0–65535로 자른다(UE `LandscapeGrassWeight.usf`).
+- **머티리얼이 보는 값.** world 위치, 지형 좌표, 법선, vertex color는 옮기기 전 격자 정점의 값이다(보간 값으로 넘긴다. SV_Position에서 되돌리지 않는다 — UE `PositionPreOffset`). 카메라 위치는 그 정점의 바로 위 1 m, 화면 위치와 픽셀 깊이는 0, 시간은 0이다. 카메라나 시간에 기대는 weight는 저장할 수 있는 값이 아니므로 `CheckGrassOutput`이 Warning을 낸다.
 - **셰이더.** `MeshPass::TerrainGrass = 24`. `Terrain` 정점 입력과 `GrassWeight` 출력이 모두 있는 머티리얼에만 컴파일한다.
-- **준비.** 머티리얼 셰이더와 텍스처가 모두 준비돼야 그린다. 아니면 결과 대신 `NotReady`를 돌려준다. 텍스처 mip이 다 올라오지 않은 상태의 값을 저장하지 않는다.
+- **준비.** 머티리얼 셰이더와 텍스처가 모두 준비돼야 그린다. 아니면 결과 대신 `NotReady`를 돌려준다. 요청의 두 revision이 렌더러가 지금 적용한 지형 데이터와 머티리얼의 것과 다를 때도 `NotReady`다: 옛 텍스처로 그린 값이 새 키로 저장되지 않는다. 텍스처 mip이 다 올라오지 않은 상태의 값을 저장하지 않는다. 요청이 있는 동안 그 component의 heightmap, weightmap, 머티리얼 텍스처에 전체 mip을 요구한다(화면 밖의 component도 끝난다). 요구는 결과를 보낸 뒤 거둔다.
 - **실패.** component가 없으면 `NotFound`, 장치 오류면 그 오류다. 요청 하나에 결과가 꼭 하나 온다.
 
 ### 55.8 단계와 시험
@@ -143,12 +174,13 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | TNR10 | 55.7절 | 시험 7 |
 
 1. 구간 할당기를 단순 참조 모형과 무작위 대조(겹침 없음, 격리 지킴, 합치기).
-2. 부분 갱신, 비우기, 늘리기, 이전 변환, teleport, 행이 모자랄 때 기다렸다 그림.
+2. 부분 갱신, 비우기, 늘리기, 행이 모자랄 때 기다렸다 그림. 이전 변환: 모든 자리가 움직임, 한 갱신의 teleport와 보통 이동, 같은 packet에서 다시 준 자리, 인스턴스만·primitive만 움직임, 멈춘 다음 프레임. 버퍼 늘리기와 같은 프레임의 행 갱신, frame slot이 도는 동안의 번호와 구간 다시 쓰기. 묶음 갱신만 있는 프레임의 `HasSceneChanges`.
 3. 직교화가 UE 식의 참조 값과 같음(shear 있는 비균일 scale, 음수 scale, 0 축).
-4. chunk 판정이 인스턴스마다 판정한 참조 결과를 빠뜨리지 않음.
-5. 묶음으로 그린 그림이 같은 인스턴스를 낱개 정적 메시로 그린 그림과 같음(장치마다, 그림자와 velocity 포함).
-6. fade, 최소·끝 거리, random, custom data를 색으로 내보내는 머티리얼로 픽셀 값 대조.
-7. weight가 1, 2, 3, 6, 32개인 머티리얼의 결과가 소스 weight와 같음, 높이가 heightmap과 같음, WPO가 더해짐, 준비 전 `NotReady`.
+4. chunk 판정이 인스턴스마다 판정한 참조 결과를 빠뜨리지 않음(shear와 비균일 scale, WPO 여유 포함).
+5. 묶음으로 그린 그림이 같은 인스턴스를 낱개 정적 메시로 그린 그림과 같음(장치마다, 그림자와 velocity, 음수 scale 포함). 그림자 캐시를 켜고 카메라를 움직인 그림이 캐시를 끈 그림과 같음. view 둘이 local 그림자 하나를 같이 씀. 직교 view와 `VoxelSun`. index page를 넘는 묶음.
+6. fade(끝 ≤ 시작, 시작 0, 끝 0), 최소·끝 거리, random, custom data를 색으로 내보내는 머티리얼로 픽셀 값 대조.
+7. weight가 1, 2, 3, 6, 32개인 머티리얼의 결과가 소스 weight와 같음, 높이가 heightmap과 같음, WPO가 더해짐, 준비 전 `NotReady`, revision이 다르면 `NotReady`, world 위치와 경사를 쓰는 머티리얼.
+8. 다시 준 자리에 늦게 온 picking 답이 아무것도 고르지 않음. `MeshPass`의 모든 값이 소비자 테이블에 있음.
 
 ### 55.9 결정
 
@@ -158,3 +190,7 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | MRD31 | 연속 구간 | 묶음 값과 custom data 위치를 뺄셈 하나로 찾고, 올리기가 한 번이다 |
 | MRD32 | CPU chunk 판정 + GPU 인스턴스 판정 | GPU 판정만 쓰면(UE) compute와 indirect가 없는 장치에서 큰 묶음을 자를 길이 없다 |
 | MRD33 | 거리 밖 인스턴스는 정점 셰이더가 버린다 | HZB 단계가 없는 pass와 장치에서도 같은 화면 |
+| MRD34 | 음수 scale 인스턴스는 앞뒤를 바르게 그린다 | UE(Nanite 아닌 ISM)는 뒤집힌다. draw 하나가 느는 것으로 낱개 메시와 같은 그림이 된다 |
+| MRD35 | 거리 제한이 있는 묶음은 그림자 캐시에 넣지 않는다 | 캐시에 담으면 카메라가 움직일 때 낡는다. 카메라를 서명에 넣으면 매 프레임 다시 그려 캐시가 없는 것과 같다 |
+
+**알려진 한계.** 움직이는 묶음은 움직인 프레임과 멈춘 다음 프레임에 모든 행을 다시 올린다(65536개면 12.6 MB). 인스턴스가 많은 묶음을 매 프레임 움직이는 용도는 측정 뒤 이전 변환을 나누는 안(MRD30)과 함께 본다.

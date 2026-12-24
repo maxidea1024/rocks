@@ -16,16 +16,22 @@ namespace {
 
 constexpr float OutputValue = 0.75f;
 constexpr Guid PhysicalMaterialAsset{0x504859534d4154ull, 1};
+constexpr Guid GrassTypeAsset{0x4752415353ull, 1};
 constexpr usize NoOpenInput = static_cast<usize>(-1);
 
-// grass 종류가 count개인 출력이다. open 번호만 연결하지 않는다.
-Guid AddGrassOutput(GraphFixture& fixture, usize count, usize open = NoOpenInput) noexcept {
+// grass 종류가 count개인 출력이다. open은 연결하지 않고 empty는 에셋을 비운다.
+Guid AddGrassOutput(GraphFixture& fixture, usize count, usize open = NoOpenInput,
+                    usize empty = NoOpenInput) noexcept {
     TranslatorEnv& env = fixture.env;
     TerrainGrassOutputProperties properties(env.allocator);
     for (usize index = 0; index < count; ++index) {
         TerrainGrassInput input;
         input.id = ElementId(index);
         input.name = env.Intern("Grass");
+        if (index != empty) {
+            input.grassType.assetId = AssetId{GrassTypeAsset};
+        }
+
         fixture.ready = properties.grassTypes.TryPushBack(input).IsOk() && fixture.ready;
     }
 
@@ -71,6 +77,11 @@ usize UnreadWarnings(const MaterialTranslation& out) noexcept {
                             nodegraph::GraphDiagnosticSeverity::Warning);
 }
 
+usize UnsetWarnings(const MaterialTranslation& out) noexcept {
+    return CountDiagnostics(out, MaterialDiagnosticCode::InvalidProperty,
+                            nodegraph::GraphDiagnosticSeverity::Warning);
+}
+
 // slot 결과의 첫 성분 상수다(결과가 없거나 상수가 아니면 −1).
 float OutputConstant(const MaterialTranslation& out, StringView slot) noexcept {
     const IrResult* result = FindResult(out, slot);
@@ -94,6 +105,21 @@ TEST(TerrainOutputs_GrassWeights) {
     CHECK(OutputConstant(out, "GrassWeight1") == 0.0f);
     CHECK(OutputConstant(out, "GrassWeight2") == OutputValue);
     CHECK(UnreadWarnings(out) == 1);
+    CHECK(UnsetWarnings(out) == 0);
+}
+
+// 종류가 빈 원소는 지형이 이름으로 채울 수 있으므로 Warning이고 번역은 된다.
+TEST(TerrainOutputs_GrassTypeNotSet) {
+    TerrainNodeEnv scene;
+    REQUIRE(scene.ready);
+    GraphFixture fixture(scene.env);
+    AddGrassOutput(fixture, 3, NoOpenInput, 1);
+    MaterialTranslation out(scene.env.allocator);
+    REQUIRE(scene.Translate(fixture, out));
+    CHECK(out.succeeded);
+    CHECK(OutputConstant(out, "GrassWeight1") == OutputValue);
+    CHECK(UnsetWarnings(out) == 1);
+    CHECK(HasMessage(out, "Grass type not set."));
 }
 
 // 물리 재질의 입력은 모두 연결해야 하고 재질이 비면 오류다.

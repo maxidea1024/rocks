@@ -381,6 +381,10 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
 
         reference.object = object.Value();
         return Result<void>::Success();
+    case MaterialAssetReferenceRole::Opaque:
+        // 이 모듈이 모르는 클래스다. 읽는 쪽이 확인한다.
+        reference.object = object.Value();
+        return Result<void>::Success();
     }
 
     return Result<void>::Success();

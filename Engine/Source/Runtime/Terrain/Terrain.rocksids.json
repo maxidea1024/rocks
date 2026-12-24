@@ -206,6 +206,195 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainGrassType::enableDensityScaling",
+      "id": "d0bdd9947b934fdda97628209807372b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassType::varieties",
+      "id": "b8471b751e2f4679b95b3c64b44909a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassTypeOverride::grassType",
+      "id": "9fc167b3e04e4b0c99dc68e679ca049d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassTypeOverride::name",
+      "id": "3d50a5530ded4976861a5d7c4bc96c31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::affectDistanceFieldLighting",
+      "id": "8b3fb94c93dd42c49c5f19c46db59cc3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::alignToSurface",
+      "id": "3abc5d1144404816b0acc86960b66bf8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::alignToTriangleNormals",
+      "id": "ae1e9b7d1dfb42338dbc20a55094b690",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::allowedDensityRange",
+      "id": "dc3a8f0d8d7a4fe9b8d1b9b6866f5bc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::castContactShadow",
+      "id": "ffe88318cc554ccc9f54d4b3c5db6583",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::castDynamicShadow",
+      "id": "1888463989194ccd82d8933cafacee0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::endCullDistance",
+      "id": "0fc98ce8b7b7427eb1306c460f739fc1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::grassDensity",
+      "id": "725642ecf0724696a941156fbea8a0f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::grassMesh",
+      "id": "0b6e95db71464bb3affbe682f4120e9d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::lightingChannels",
+      "id": "3c1c399bd8314f60a3f511eab8882e6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::maxScaleWeightAttenuation",
+      "id": "4dbdefd5ce144a56bc79017277d20e69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::minLod",
+      "id": "e9a241a99f804262a7489013c2a48b6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::overrideMaterials",
+      "id": "21c3f698c1df485cbd6af4aacb0dca9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::placementJitter",
+      "id": "25e49527a9374f7fafb5093dc8ab7a0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::randomRotation",
+      "id": "4f0a45cea68c43afb12941fdc62015d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::receivesDecals",
+      "id": "5722e4406772498ba01b23564ba4a6fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::scaleX",
+      "id": "d995879375e349fcaf8c3df858bf4731",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::scaleY",
+      "id": "5c3a0878e95341318aafccfd1a2b1b72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::scaleZ",
+      "id": "524cefb19da3444b9938002381d40edb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::scaling",
+      "id": "75e1552cc061480ba3e69b9182d03706",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::startCullDistance",
+      "id": "e3649d61849c470bb4c1ad2a0bc7ee8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::useGrid",
+      "id": "faae5c11c05b4a52b3b49c254d66ffd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainGrassVariety::weightAttenuatesMaxScale",
+      "id": "6d9f8959bf714976bb9c4d9cb689ed67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainLayerInfo::blendGroup",
       "id": "1256501fc4ae4de9af3968e83a36f5b4",
       "aliases": [],
@@ -432,6 +621,13 @@
       "kind": "field",
       "name": "rocks::TerrainProxy::generateOverlapEvents",
       "id": "297b95c3c94249a3b30ac7eb2bedb307",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::grassTypeOverrides",
+      "id": "286e4edb226b4d918b574b9a02c07e09",
       "aliases": [],
       "retired": false
     },
@@ -985,6 +1181,34 @@
       "kind": "type",
       "name": "rocks::TerrainEditLayer",
       "id": "5c72b3db39384a6d8f375f04a903fa6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainGrassScaling",
+      "id": "26e54476995a438692b4d4858cc41471",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainGrassType",
+      "id": "edcc08ff813549d3a11ea9ed04059d0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainGrassTypeOverride",
+      "id": "46aa199bbfd3461e9c49454d24800c20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainGrassVariety",
+      "id": "cab71b57509e48ccbeccb143d941d1e8",
       "aliases": [],
       "retired": false
     },

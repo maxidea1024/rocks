@@ -145,8 +145,8 @@ void InstanceIdTable::Reset(int32 count) noexcept {
     ROCKS_ASSERT(count >= 0);
     // 준 id가 없으면 무효로 만들 것도 없다.
     if (SlotCount() > 0) {
-        ROCKS_ASSERT(lastGeneration_ != LastInstanceGeneration);
-        ++lastGeneration_;
+        // 끝에 닿으면 1부터 다시 센다. 겹치려면 2^32번 앞의 id를 들고 있어야 한다.
+        lastGeneration_ = lastGeneration_ == LastInstanceGeneration ? 1 : lastGeneration_ + 1;
         baseGeneration_ = lastGeneration_;
     }
 

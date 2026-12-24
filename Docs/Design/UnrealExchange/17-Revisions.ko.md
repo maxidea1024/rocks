@@ -65,3 +65,4 @@
 - 개정 63(2026-12-22): 8.7절 6번에 후속 UX11을 적었다(MaterialSystem MS11c 알림 — 옛 루트를 `Material.Output` 고전 핀에 바로 잇고 `UseConstant` 값은 `inputDefaults`에 쓴다). 구현은 뒤에 한다.
 - 개정 64(2026-12-23): 지형 머티리얼 노드 8개(8.7절 15번 — 지형 세션 TN5c2). 원소가 핀을 만드는 배열 규칙(결정적 원소 id, 번호로 핀 맞추기, 입력 수 검사)과 구멍 layer 이름.
 - 개정 65(2026-12-23): UX6b3(8.9절 10번) — `PreviousTags`로 결과 변화 판정, `MaterialResultChanged` detail, 고아 출력은 서비스 몫(결과 2번으로 돌아오면 이어받음), 자식 인스턴스 목록은 하지 않음(Log 경고 문구로 대신). 12-07에 멈춘 설계를 옮겨 마무리함.
+- 개정 66(2026-12-25): 지형 grass 출력 노드의 `GrassType` 참조를 `TerrainGrassInput::grassType`으로 옮긴다(8.7절 15번 — 지형 TN11a). `ULandscapeGrassType` 추출과 임포터는 지형 TN11f다.

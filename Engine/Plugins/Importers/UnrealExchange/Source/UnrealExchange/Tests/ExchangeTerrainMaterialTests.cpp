@@ -35,10 +35,10 @@ constexpr StringView GrassPinPrefix = "G_";
 constexpr StringView PhysicalMaterialPinPrefix = "M_";
 constexpr StringView RockMaterialPath = "/Game/Physics/PM_Rock.PM_Rock";
 constexpr AssetId RockMaterialId{Guid{0x504dull, 1}};
+constexpr AssetId MossGrassId{Guid{0x4754ull, 1}};
 
 // data.nodes 번호다.
 constexpr uint64 BlendIndex = 3;
-constexpr uint64 GrassIndex = 9;
 constexpr uint64 PhysicalMaterialIndex = 10;
 constexpr usize TerrainNodeCount = 8;
 
@@ -112,6 +112,9 @@ struct TerrainExchangeScene {
         String path(allocator);
         ready = ready && path.TryAssign(RockMaterialPath) &&
                 references.Insert(Move(path), RockMaterialId);
+        String grass(allocator);
+        ready = ready && grass.TryAssign("/Game/Grass/GT_Moss.GT_Moss") &&
+                references.Insert(Move(grass), MossGrassId);
     }
 
     bool AddTerrainNodes() noexcept {
@@ -306,6 +309,8 @@ TEST(UnrealExchange_TerrainMaterialNodes) {
         REQUIRE(grass.grassTypes.Size() == 2);
         CHECK(scene.NameIs(grass.grassTypes[0].name, "Moss"));
         CHECK(scene.NameIs(grass.grassTypes[1].name, "Fern"));
+        CHECK(grass.grassTypes[0].grassType.assetId == MossGrassId);
+        CHECK(grass.grassTypes[1].grassType.assetId == AssetId{});
         const nodegraph::GraphNode* grassNode = scene.Find(attempt, TerrainGrassOutputNodeType);
         CHECK(scene.Linked(attempt, sample, grassNode, GrassPinPrefix, grass.grassTypes[0].id));
         CHECK(scene.Linked(attempt, a, grassNode, GrassPinPrefix, grass.grassTypes[1].id));
@@ -323,13 +328,11 @@ TEST(UnrealExchange_TerrainMaterialNodes) {
         CHECK(HasEdge(scene.env, attempt, mask, "Result", scene.Find(attempt, "Material.Output"),
                       "OpacityMask"));
 
-        // 버린 칸은 grass 종류와 이번 임포트에 없는 물리 재질뿐이다. null인 칸은 경고하지 않는다.
-        REQUIRE(attempt.warnings.Size() == 2);
-        CHECK(CountWarningKey(attempt, AssetDiagnosticCode::UnsupportedSetting, "GrassType") == 1);
+        // 버린 칸은 이번 임포트에 없는 물리 재질뿐이다. null인 칸은 경고하지 않는다.
+        REQUIRE(attempt.warnings.Size() == 1);
         CHECK(CountWarningKey(attempt, AssetDiagnosticCode::UnsupportedSetting,
                               "PhysicalMaterial") == 1);
-        CHECK(attempt.warnings[0].detail == GrassIndex);
-        CHECK(attempt.warnings[1].detail == PhysicalMaterialIndex);
+        CHECK(attempt.warnings[0].detail == PhysicalMaterialIndex);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

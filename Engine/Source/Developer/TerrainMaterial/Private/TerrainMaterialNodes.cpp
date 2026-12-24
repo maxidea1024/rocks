@@ -3,6 +3,7 @@
 #include <Core/Move.h>
 #include <MaterialSchema/MaterialCustomOutputKind.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
+#include <TerrainMaterial/Nodes/TerrainGrassInput.generated.h>
 #include <TerrainMaterial/Nodes/TerrainGrassOutputProperties.generated.h>
 #include <TerrainMaterial/Nodes/TerrainLayerBlendProperties.generated.h>
 #include <TerrainMaterial/Nodes/TerrainLayerCoordsProperties.generated.h>
@@ -65,6 +66,11 @@ constexpr MaterialAssetReferenceField TerrainPhysicalMaterialReferences[] = {
      &GeneratedType<TerrainPhysicalMaterialInput>::Schema},
 };
 
+constexpr MaterialAssetReferenceField TerrainGrassReferences[] = {
+    {"grassTypes[].grassType", MaterialAssetReferenceRole::Opaque,
+     &GeneratedType<TerrainGrassInput>::Schema},
+};
+
 constexpr MaterialNodeDefinition TerrainNodeDefinitions[] = {
     MaterialNode(TerrainLayerBlendNodeType)
         .Properties(&GeneratedType<TerrainLayerBlendProperties>::Schema)
@@ -99,6 +105,7 @@ constexpr MaterialNodeDefinition TerrainNodeDefinitions[] = {
     MaterialNode(TerrainGrassOutputNodeType)
         .Properties(&GeneratedType<TerrainGrassOutputProperties>::Schema)
         .DynamicPins(&terrain_material::GrassOutputPins)
+        .AssetReferences(TerrainGrassReferences)
         .NewProperties(&terrain_material::NewGrassOutputProperties)
         .Menu("Terrain Grass Output", TerrainMenuCategory, "Landscape",
               "Outputs the density of each grass type."),

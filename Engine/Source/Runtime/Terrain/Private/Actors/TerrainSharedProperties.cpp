@@ -6,6 +6,7 @@
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Actors/TerrainSharedProperties.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.generated.h>
+#include <Terrain/Grass/TerrainGrassTypeOverride.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/Render/TerrainPerLodMaterial.generated.h>
 #include <Terrain/Render/TerrainPerQualityFloat.generated.h>
@@ -81,7 +82,8 @@ namespace {
     X(generateOverlapEvents, Overridable)                                                          \
     X(usedForNavigation, Overridable)                                                              \
     X(fillCollisionUnderTerrainForNavmesh, Overridable)                                            \
-    X(stripPhysicsWhenCookedServer, Overridable)
+    X(stripPhysicsWhenCookedServer, Overridable)                                                   \
+    X(grassTypeOverrides, Overridable)
 
 // 에디터 데이터 빌드에만 있는 공유 속성이다(UE WITH_EDITORONLY_DATA).
 #define ROCKS_TERRAIN_SHARED_PROPERTIES_EDITOR(X) X(maxPaintedLayersPerComponent, Overridable)

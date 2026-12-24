@@ -19,6 +19,7 @@
 #include <Terrain/Actors/TerrainSharedProperties.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Grass/TerrainGrassTypeOverride.generated.h>
 #include <Terrain/Render/TerrainPerLodMaterial.generated.h>
 #include <Terrain/Render/TerrainPerQualityFloat.generated.h>
 #include <Terrain/Render/TerrainQualityValue.generated.h>
@@ -134,7 +135,7 @@ bool TerrainSharedNear(double left, double right) noexcept {
 
 // 공유 속성 수다(에디터 데이터 빌드 — maxPaintedLayersPerComponent 포함, 충돌 여섯 — TN3a,
 // TN12a4).
-constexpr usize TerrainSharedFieldCount = 43;
+constexpr usize TerrainSharedFieldCount = 44;
 
 // 주인에 둘 값이다(모두 TerrainProxy 기본과 다르다).
 constexpr uint64 TerrainSharedGuidHigh = 0x11;
@@ -271,6 +272,16 @@ Result<void> TerrainSharedSetEveryOwnerValue(TerrainProxy& proxy, Name layer,
         return added;
     }
 
+    TerrainGrassTypeOverride grass(allocator);
+    grass.name = layer;
+    if (auto assigned = grass.grassType.TryAssign(material, StringView()); !assigned) {
+        return assigned;
+    }
+
+    if (auto added = proxy.grassTypeOverrides.TryPushBack(Move(grass)); !added) {
+        return added;
+    }
+
     AssetId physicalMaterial;
     physicalMaterial.value.high = TerrainSharedPhysicalMaterialHigh;
     physicalMaterial.value.low = TerrainSharedPhysicalMaterialLow;
@@ -357,6 +368,8 @@ void TerrainSharedCompare(const TerrainProxy& region, const TerrainProxy& owner,
         region.fillCollisionUnderTerrainForNavmesh == owner.fillCollisionUnderTerrainForNavmesh);
     put("stripPhysicsWhenCookedServer",
         region.stripPhysicsWhenCookedServer == owner.stripPhysicsWhenCookedServer);
+    put("grassTypeOverrides",
+        detail::SameValue(region.grassTypeOverrides, owner.grassTypeOverrides));
     put("useScalableLodSettings", region.useScalableLodSettings == owner.useScalableLodSettings);
     put("scalableLod0ScreenSize",
         detail::SameValue(region.scalableLod0ScreenSize, owner.scalableLod0ScreenSize));
