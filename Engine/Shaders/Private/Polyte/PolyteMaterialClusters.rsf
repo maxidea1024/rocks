@@ -1,0 +1,119 @@
+// 머티리얼 셰이더로 그릴 cluster를 bin마다의 목록으로 나눈다(엔진 셰이더 타입 PolyteMaterialClusterCountCompute·
+// PolyteMaterialClusterArgsCompute·PolyteMaterialClusterListCompute — Docs/Design/Polyte 5.7.2절, UE
+// NaniteRasterBinning.usf). bin의 번호는 셰이딩 bin과 같고, cluster 하나가 여러 bin에 들 수 있다.
+//
+// polyteBinState의 앞쪽은 bin 상태(PolyteShadingLayout.h), 뒤쪽은 목록이다. 목록의 원소는 보이는 cluster의 자리다.
+//
+// root 상수 PolyteMaterialClusters: polyteMaterialClusterSizes = (bin 번호의 끝, 목록의 용량, 보이는 목록의 용량)이다.
+#include "/Engine/Generated/RendererShaders/PolyteMaterialClusterConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteMaterialClusterParameters.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Polyte/PolyteInstance.rsh"
+#include "/Engine/Private/Polyte/PolytePage.rsh"
+#include "/Engine/Shared/PolyteShadingLayout.h"
+
+// 이번 단계에 더해진 cluster 하나다. 앞쪽(소프트웨어)과 뒤쪽(하드웨어) 구간을 잇는다.
+struct PolyteAddedCluster {
+    bool used;
+    // 보이는 목록의 자리다.
+    uint visible;
+    uint row;
+    PolyteCluster cluster;
+};
+
+uint PolyteMaterialBinOffset(uint bin, uint field) {
+    return (bin * PolyteBinStateWords + field) * 4u;
+}
+
+// 목록의 끝이다(word). 앞쪽의 bin 상태를 더한 값이다.
+uint PolyteMaterialListEnd() {
+    const uint4 sizes = PolyteMaterialClusters.polyteMaterialClusterSizes;
+    return sizes.x * PolyteBinStateWords + sizes.y;
+}
+
+PolyteAddedCluster LoadPolyteAddedCluster(uint index) {
+    const uint2 ends = polyteStateRead.Load2(PolyteStateSoftware * 4u);
+    const uint2 begins = polyteStateRead.Load2(PolyteStateMainSoftware * 4u);
+    const uint software = ends.x - begins.x;
+    const uint capacity = PolyteMaterialClusters.polyteMaterialClusterSizes.z;
+    PolyteAddedCluster added;
+    added.used = index < software + (ends.y - begins.y);
+    const uint place = index < software ? begins.x + index : capacity - 1u - (begins.y + (index - software));
+    added.visible = added.used ? place : 0u;
+    const PolyteDrawCluster draw = LoadPolyteDrawCluster(added.visible);
+    added.row = draw.row;
+    added.cluster = LoadPolyteCluster(polytePages, draw.place);
+    return added;
+}
+
+// 섹션 구간이 머티리얼 래스터로 그리는 bin이다. 고정 기능으로 그리거나 숨긴 구간이면 0이다.
+uint PolyteRangeBin(PolyteAddedCluster added, uint range) {
+    const uint state = PolyteSectionState(added.row, LoadPolyteRangeSection(polytePages, added.cluster, range));
+    const uint shown = state & (PolyteSectionMaterialRaster | PolyteSectionHidden);
+    return shown == PolyteSectionMaterialRaster ? state >> PolyteSectionBinShift : 0u;
+}
+
+// 앞 구간에 없던 bin만 준다. 그래서 cluster는 bin마다 한 번만 든다.
+uint TakePolyteRangeBin(PolyteAddedCluster added, uint range) {
+    uint bin = PolyteRangeBin(added, range);
+    for (uint earlier = 0u; earlier < range && bin != 0u; ++earlier) {
+        if (PolyteRangeBin(added, earlier) == bin) {
+            bin = 0u;
+        }
+    }
+
+    return bin;
+}
+
+[numthreads(PolyteMaterialClusterGroupSize, 1, 1)]
+void PolyteMaterialClusterCountCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const PolyteAddedCluster added =
+        LoadPolyteAddedCluster(UnwrapDispatchThreadId(groupId, groupIndex, PolyteMaterialClusterGroupSize));
+    const uint ranges = added.used ? PolyteSectionRangeCount(added.cluster) : 0u;
+    for (uint range = 0u; range < ranges; ++range) {
+        const uint bin = TakePolyteRangeBin(added, range);
+        if (bin != 0u) {
+            polyteBinState.InterlockedAdd(PolyteMaterialBinOffset(bin, PolyteBinStateCount), 1u);
+        }
+    }
+}
+
+[numthreads(PolyteBinArgsGroupSize, 1, 1)]
+void PolyteMaterialClusterArgsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint bin = UnwrapDispatchThreadId(groupId, groupIndex, PolyteBinArgsGroupSize);
+    const uint4 sizes = PolyteMaterialClusters.polyteMaterialClusterSizes;
+    if (bin >= sizes.x) {
+        return;
+    }
+
+    const uint wanted = bin != 0u ? polyteBinState.Load(PolyteMaterialBinOffset(bin, PolyteBinStateCount)) : 0u;
+    uint fitting = 0u;
+    if (wanted != 0u) {
+        uint start = 0u;
+        polyteBinState.InterlockedAdd(PolyteMaterialBinOffset(0u, PolyteBinStateStart), wanted, start);
+        polyteBinState.Store(PolyteMaterialBinOffset(bin, PolyteBinStateStart), sizes.x * PolyteBinStateWords + start);
+        // 합계는 용량을 넘을 수 있고, CPU가 읽어 다음 프레임의 용량을 늘린다.
+        polyteState.InterlockedMax(PolyteStateMaterialClusters * 4u, start + wanted);
+        fitting = min(wanted, sizes.y - min(start, sizes.y));
+    }
+
+    polyteBinArguments.Store4(bin * PolyteBinArgumentWords * 4u, uint4(PolyteClusterDrawVertices, fitting, 0u, 0u));
+}
+
+[numthreads(PolyteMaterialClusterGroupSize, 1, 1)]
+void PolyteMaterialClusterListCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const PolyteAddedCluster added =
+        LoadPolyteAddedCluster(UnwrapDispatchThreadId(groupId, groupIndex, PolyteMaterialClusterGroupSize));
+    const uint ranges = added.used ? PolyteSectionRangeCount(added.cluster) : 0u;
+    for (uint range = 0u; range < ranges; ++range) {
+        const uint bin = TakePolyteRangeBin(added, range);
+        if (bin != 0u) {
+            uint written = 0u;
+            polyteBinState.InterlockedAdd(PolyteMaterialBinOffset(bin, PolyteBinStateWritten), 1u, written);
+            const uint place = polyteBinState.Load(PolyteMaterialBinOffset(bin, PolyteBinStateStart)) + written;
+            if (place < PolyteMaterialListEnd()) {
+                polyteBinState.Store(place * 4u, added.visible);
+            }
+        }
+    }
+}

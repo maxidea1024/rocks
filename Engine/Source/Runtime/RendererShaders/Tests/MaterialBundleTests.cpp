@@ -5,6 +5,7 @@
 #include <Core/Move.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <RenderBase/ShaderSet.h>
+#include <RendererShaders/PolyteShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCore/ShaderBindingLayout.h>
 #include <ShaderCore/ShaderLibrary.h>
@@ -53,6 +54,7 @@ struct BundleSet {
             const bool pixel = type.hash == render::ForwardOpaquePixelType.hash ||
                                type.hash == render::GBufferPixelType.hash ||
                                type.hash == render::LayeredGBufferPixelType.hash ||
+                               type.hash == render::PolyteMaterialRasterPixelType.hash ||
                                type.hash == render::ShadowDepthPixelType.hash ||
                                type.hash == render::VelocityMaterialPixelType.hash ||
                                type.hash == render::DepthPassPixelType.hash;
@@ -249,6 +251,18 @@ TEST(RendererShaders_MaterialBundlePolytePasses) {
     material::MaterialShaderTraitsFixed translucent = UnlitTraits();
     translucent.blendMode = BlendMode::Translucent;
     CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, translucent));
+
+    // 깊이를 정하는 머티리얼은 머티리얼 래스터 둘도 있어야 한다(Polyte 5.7절).
+    const shader::ShaderTypeName withRaster[] = {
+        render::GBufferVertexType, render::GBufferPixelType, render::PolyteMaterialRasterVertexType,
+        render::PolyteMaterialRasterPixelType};
+    BundleSet raster(withRaster, deferred, 5, shader::ShaderFeaturePixelStorage, polyte);
+    REQUIRE(raster.ready);
+    material::MaterialShaderTraitsFixed offset = UnlitTraits();
+    offset.usesWpo = true;
+    CHECK(render::MaterialHasPolytePasses(*raster.set, Bundle, offset));
+    CHECK(render::MaterialHasPolytePasses(*raster.set, Bundle, opaque));
+    CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, offset));
 }
 
 // 후처리 영역은 전체 화면 PS 하나가 있어야 한다(51.9.6절 PP6c). 메시 pass 타입으로는 불완전이다.

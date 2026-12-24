@@ -395,7 +395,7 @@ void RunPolyteCullCases(PolyteTestLog& test, PolyteCullRun& run, Allocator& allo
     }
 
     // 넘친 목록은 자라서 다시 모두 담는다.
-    run.Culling().SetCapacity(render::PolyteCullCapacity{8, 8, 8});
+    run.Culling().SetCapacity(render::PolyteCullCapacity{8, 8, 8, 8});
     bool overflowed = false;
     for (frames = 0; ok && frames < MaxGrowthFrames; ++frames) {
         ok = run.Step(both, result);

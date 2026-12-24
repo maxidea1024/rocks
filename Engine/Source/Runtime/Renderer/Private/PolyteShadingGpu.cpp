@@ -275,7 +275,7 @@ PolyteShadingGpu::AddTiles(const SceneGpuFrame& frame,
 
     RenderGraph& graph = frame.graph;
     const IntVec2 size = inputs.drawn->visibility.size;
-    const uint32 binLimit = inputs.bins[inputs.bins.Size() - 1].number + 1;
+    const uint32 binLimit = PolyteBinLimitOf(inputs.bins);
     const ComputeGroupCount tiles = post_pass::GroupsOf(size);
     static_assert(polyte_layout::PolyteShadingTileSize == post_pass::GroupSide);
     // 타일 하나에 든 bin은 많아야 픽셀 수이고, bin 하나의 타일은 많아야 모든 타일이다.

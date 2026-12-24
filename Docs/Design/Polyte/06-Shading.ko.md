@@ -94,7 +94,7 @@ bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pas
 - 머티리얼에 이 셰이더가 없으면(프로필을 켜기 전에 쿠킹한 에셋 등) 그 행은 대체 메시로 그린다. 틀린 그림보다 보통 메시가 낫다는 PYD23과 같은 규칙이고 Warning을 머티리얼마다 한 번 낸다.
 - 엔진 기본 머티리얼은 프로필과 상관없이 이 형식들에서 늘 `Polyte` 셰이더를 가진다. 머티리얼이 없는 섹션도 셰이딩할 수 있어야 한다.
 - 프로젝트의 셰이더 라이브러리에 Deferred 경로가 없으면 장치가 지원해도 Polyte를 쓰지 않고 page도 올리지 않는다(PYD30).
-- Masked, WPO, pixel depth offset 머티리얼도 셰이더는 지금 컴파일한다. PY8에서 래스터가 생기면 다시 쿠킹하지 않고 쓴다.
+- 깊이를 정하는 머티리얼(Masked, WPO, pixel depth offset)은 래스터 셰이더까지 있어야 Polyte 셰이더가 있는 것으로 본다. 하나라도 빠지면 대체 메시다.
 
 UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileClear를 쓴다. 픽셀 셰이더로 그리면 필요 없다.
 
@@ -116,7 +116,7 @@ UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileC
 
 장면마다 표가 하나이고 `RendererPolyte`가 가진다. `RenderScene`은 그리기 항목을 다시 만들거나 지운 행을 `ChangedSectionRows()`에 모은다. 렌더러가 GPU Scene 갱신 앞에서 표를 갱신하고 목록을 비운다. 갱신이 실패하면 목록이 남아 다음 프레임에 다시 한다. 줄의 값은 보통 메시의 그리기 항목에서 얻는다: base pass 항목이 컬하지 않으면 양면이고, velocity 항목이 머티리얼을 가지면 화소 애니메이션이다. 두 경로가 같은 판정에서 나오므로 어긋날 수 없다.
 
-PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 섹션(Masked, WPO, pixel depth offset, temporal 반응성, motion vector offset)이 하나라도 있는 행은 대체 메시로 그린다(PYD23). PY8부터는 섹션 상태의 `PolyteSectionMaterialRaster` bit가 머티리얼 래스터(5.7절)로 보내고, 그 pass의 셰이더가 없는 머티리얼만 대체 메시로 간다.
+PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 섹션(Masked, WPO, pixel depth offset, temporal 반응성, motion vector offset)이 하나라도 있는 행은 대체 메시로 그린다(PYD23). PY8부터는 섹션 상태의 `PolyteSectionMaterialRaster` bit(보통 메시의 머티리얼 depth 항목이 있는 섹션)가 머티리얼 래스터(5.7절)로 보내고, 그 pass의 셰이더가 없는 머티리얼만 대체 메시로 간다. velocity만 머티리얼이 정하는 섹션은 고정 기능으로 래스터한다.
 
 상태가 바뀌면 그 프리미티브의 줄만 다시 올린다. 메시 데이터와 cluster는 바뀌지 않는다. 대체 메시로 그릴 때와 Polyte로 그릴 때 같은 상태가 같은 결과를 내는 것을 시험한다.
 

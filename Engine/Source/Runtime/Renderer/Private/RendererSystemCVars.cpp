@@ -180,6 +180,14 @@ constinit CVar<int32> PolyteMaxVisibleClustersVar =
               "to this size (UE r.Nanite.MaxVisibleClusters).")
         .Range(1024, (1 << 25) - 1);
 
+constinit CVar<int32> PolyteMaxMaterialClustersVar =
+    cvar::Var("render.polyte.max_material_clusters",
+              static_cast<int32>(PolyteSettings{}.maxMaterialClusters))
+        .Help("Most clusters that Polyte can draw in one frame with materials that set their own "
+              "depth (masks, world position offset, pixel depth offset). A cluster counts once "
+              "for each such material. The list starts small and grows up to this size.")
+        .Range(1024, 1 << 26);
+
 constinit CVar<int32> TransientAliasingVar =
     cvar::Var("render.graph.transient_aliasing", 1)
         .Help("Let render graph resources whose lifetimes do not overlap share memory on devices "
@@ -637,6 +645,8 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
         static_cast<uint32>(cvars::PolyteMaxCandidateClustersVar.Get());
     settings.polyte.maxVisibleClusters =
         static_cast<uint32>(cvars::PolyteMaxVisibleClustersVar.Get());
+    settings.polyte.maxMaterialClusters =
+        static_cast<uint32>(cvars::PolyteMaxMaterialClustersVar.Get());
     settings.distanceFields.enabled = cvars::DistanceFieldsEnabledVar.Get() != 0;
     settings.distanceFields.keepScene = cvars::DistanceFieldsKeepSceneVar.Get() != 0;
     settings.distanceFields.atlasMaxDepth =

@@ -121,6 +121,7 @@ TEST(PolyteCullCounters_DecodesThePlaces) {
     CHECK(counters.visible == 0x01000000u + polyte_layout::PolyteStateVisible);
     CHECK(counters.softwareClusters == 0x01000000u + polyte_layout::PolyteStateSoftware);
     CHECK(counters.hardwareClusters == 0x01000000u + polyte_layout::PolyteStateHardware);
+    CHECK(counters.materialClusters == 0x01000000u + polyte_layout::PolyteStateMaterialClusters);
     CHECK(counters.instances == 0x01000000u + polyte_layout::PolyteStateInstances);
     CHECK(counters.postInstances == 0x01000000u + polyte_layout::PolyteStatePostInstances);
 }
@@ -130,15 +131,17 @@ TEST(PolyteCullCounters_GrowsUntilTheListsFit) {
     settings.maxNodes = 1000;
     settings.maxCandidateClusters = 4096;
     settings.maxVisibleClusters = 4096;
-    PolyteCullCapacity capacity{100, 100, 100};
+    settings.maxMaterialClusters = 400;
+    PolyteCullCapacity capacity{100, 100, 100, 100};
     PolyteCullCounters counters;
     counters.nodes = 100;
     counters.clusters = 101;
     counters.visible = 1601;
+    counters.materialClusters = 300;
     PolyteCullGrowth grown = GrowPolyteCullCapacity(capacity, counters, settings);
     CHECK(!grown.overflow);
     CHECK(grown.capacity.nodes == 100 && grown.capacity.clusters == 200 &&
-          grown.capacity.visible == 3200);
+          grown.capacity.visible == 3200 && grown.capacity.material == 400);
 
     // 상한에서 멈추고 넘침을 알린다.
     counters.nodes = 1001;

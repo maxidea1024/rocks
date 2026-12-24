@@ -104,7 +104,8 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
               render::PolyteSettings{}.minPixelsPerEdgeHardware);
     CHECK(system.polyte.maxNodes == render::PolyteSettings{}.maxNodes &&
           system.polyte.maxCandidateClusters == render::PolyteSettings{}.maxCandidateClusters &&
-          system.polyte.maxVisibleClusters == render::PolyteSettings{}.maxVisibleClusters);
+          system.polyte.maxVisibleClusters == render::PolyteSettings{}.maxVisibleClusters &&
+          system.polyte.maxMaterialClusters == render::PolyteSettings{}.maxMaterialClusters);
     const render::DistanceFieldSettings distanceFields;
     CHECK(system.distanceFields.enabled && !system.distanceFields.keepScene);
     CHECK(system.distanceFields.atlasMaxDepth == distanceFields.atlasMaxDepth);
@@ -190,6 +191,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.polyte.max_nodes", "4096"));
     REQUIRE(Assign(context, "render.polyte.max_candidate_clusters", "8192"));
     REQUIRE(Assign(context, "render.polyte.max_visible_clusters", "2048"));
+    REQUIRE(Assign(context, "render.polyte.max_material_clusters", "1024"));
     REQUIRE(Assign(context, "render.distance_fields.enabled", "0"));
     REQUIRE(Assign(context, "render.distance_fields.keep_scene", "1"));
     REQUIRE(Assign(context, "render.distance_fields.atlas_max_depth", "16"));
@@ -402,7 +404,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.polyte.maxPixelsPerEdge == 2.0f &&
           system.polyte.minPixelsPerEdgeHardware == 16.0f);
     CHECK(system.polyte.maxNodes == 4096 && system.polyte.maxCandidateClusters == 8192 &&
-          system.polyte.maxVisibleClusters == 2048);
+          system.polyte.maxVisibleClusters == 2048 && system.polyte.maxMaterialClusters == 1024);
     CHECK(!system.distanceFields.enabled && system.distanceFields.keepScene);
     CHECK(system.distanceFields.atlasMaxDepth == 16 && system.distanceFields.forceMips == 2);
     CHECK(system.distanceFields.uploadLimitBytes == 65536);

@@ -15,6 +15,12 @@ ROCKS_SHADER_TYPE_NAME(PolyteRasterArgsComputeType, "PolyteRasterArgsCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteRasterSoftwareComputeType, "PolyteRasterSoftwareCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwareVertexType, "PolyteRasterHardwareVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwarePixelType, "PolyteRasterHardwarePixel");
+ROCKS_SHADER_TYPE_NAME(PolyteMaterialClusterCountComputeType, "PolyteMaterialClusterCountCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteMaterialClusterArgsComputeType, "PolyteMaterialClusterArgsCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteMaterialClusterListComputeType, "PolyteMaterialClusterListCompute");
+// 머티리얼이 깊이를 정하는 섹션을 그리는 머티리얼 셰이더 타입이다(정점 입력 Polyte만 — 5.7절).
+ROCKS_SHADER_TYPE_NAME(PolyteMaterialRasterVertexType, "PolyteMaterialRasterVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteMaterialRasterPixelType, "PolyteMaterialRasterPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteDepthExportPixelType, "PolyteDepthExportPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteVelocityExportPixelType, "PolyteVelocityExportPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialDepthPixelType, "PolyteMaterialDepthPixel");

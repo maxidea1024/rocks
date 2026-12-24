@@ -65,10 +65,12 @@ public:
     // 빈 visibility buffer를 만든다. 오류: size가 0 이하면 InvalidArgument, 그래프·파이프라인 오류.
     Result<PolyteVisibilityTarget> CreateTarget(const SceneGpuFrame& frame, IntVec2 size) noexcept;
 
-    // 이번 단계의 cluster를 target에 그린다. culled가 비었으면 clearDepth만 따른다. 오류: 입력이
+    // 이번 단계의 cluster를 target에 그린다. 머티리얼이 깊이를 정하는 섹션은 건너뛴다. culled가
+    // 비었으면 clearDepth만 따른다. 돌려주는 버퍼는 이번 단계의 간접 인자이고
+    // (PolyteMaterialClusterInputs::rasterArguments), culled가 비었으면 null이다. 오류: 입력이
     // 모자라면 InvalidArgument, 할당·그래프·파이프라인 오류.
-    Result<void> AddRaster(const SceneGpuFrame& frame, const PolyteRasterInputs& inputs,
-                           const PolyteVisibilityTarget& target) noexcept;
+    Result<GraphBuffer> AddRaster(const SceneGpuFrame& frame, const PolyteRasterInputs& inputs,
+                                  const PolyteVisibilityTarget& target) noexcept;
 
 private:
     struct Shaders {

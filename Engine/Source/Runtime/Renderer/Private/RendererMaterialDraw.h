@@ -43,12 +43,14 @@ inline constexpr uint32 ParticleDataSlot = 9;
 inline constexpr uint32 RadiaTranslucencySlot = 10;
 inline constexpr uint32 RadiaTranslucencyProbeTableSlot = 11;
 inline constexpr uint32 RadiaTranslucencyProbeCellsSlot = 12;
-// Polyte 정점 입력의 버퍼(PolyteSurfaceParameters — Docs/Design/Polyte 6.2.3절)다. 그 정점 입력이
-// 쓰지 않는 메시 자료의 slot을 다시 쓴다(PolyteMeshPassBindingNames의 표에서만).
+// Polyte 정점 입력의 버퍼(PolyteSurfaceParameters와 PolyteMaterialRasterParameters —
+// Docs/Design/Polyte 6.2.3절과 5.7절)다. 그 정점 입력이 쓰지 않는 메시 자료의 slot을 다시
+// 쓴다(PolyteMeshPassBindingNames의 표에서만).
 inline constexpr uint32 PolytePagesSlot = SkinDataSlot;
 inline constexpr uint32 PolyteVisibleSlot = MorphDeltasSlot;
 inline constexpr uint32 PolyteBinStateSlot = ClothVerticesSlot;
 inline constexpr uint32 PolyteTileListSlot = TerrainDataSlot;
+inline constexpr uint32 PolyteSectionsSlot = ParticleDataSlot;
 // 지형 정점 입력의 heightmap 텍스처·샘플러 이름이다(TerrainVertexFetch.rsh — 그리기마다 묶는다).
 inline constexpr StringView TerrainHeightmapName("TerrainHeightmap");
 inline constexpr StringView TerrainHeightmapSamplerName("TerrainHeightmapSampler");
@@ -153,7 +155,8 @@ bool IsTerrainHeightmapResource(const shader::ShaderBindingResource& resource) n
 // 머티리얼 자원과 지형 heightmap.
 bool IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept;
 
-// 같은 판정에 PolyteSurfaceParameters의 자원을 더한 것이다(자기 지도로 따로 묶는다).
+// 같은 판정에 PolyteSurfaceParameters와 PolyteMaterialRasterParameters의 자원을 더한 것이다(자기
+// 지도로 따로 묶는다).
 bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept;
 
 uint32 SlotOrNone(Result<uint32> slot) noexcept;

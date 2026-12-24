@@ -486,6 +486,52 @@ constexpr shader::ShaderTypeDesc GBufferVertexDesc =
 constexpr shader::ShaderTypeDesc GBufferPixelDesc =
     MakeGBufferPass(GBufferPixelType, "GBufferPixel", shader::ShaderStagePixel);
 
+// 메시 pass 자원에 visibility buffer로 래스터하는 자원을 더한 것이다(Docs/Design/Polyte 5.7절).
+constexpr shader::ShaderParameterLayout PolyteMaterialRasterLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
+    shader::ShaderParameterLayoutOf<PolyteMaterialRasterParameters>()};
+
+// 정점 입력 Polyte의 머티리얼 래스터 타입이다. 엔진 기본 머티리얼도 깊이를 정할 때만이다(고정 기능
+// 래스터가 그린다).
+bool PolyteMaterialRasterShouldCompile(Span<const uint8> traitsBytes,
+                                       shader::VertexInputTypeId vertexInputType,
+                                       uint32 permutationId,
+                                       const shader::ShaderFormatFacts& format) noexcept {
+    if (vertexInputType != PolyteVertexInputName.hash ||
+        !MaterialPassShouldCompile<&DepthPassVertexNeeded>(traitsBytes, vertexInputType,
+                                                           permutationId, format)) {
+        return false;
+    }
+
+    material::MaterialShaderTraitsFixed traits;
+    return ReadTraits(traitsBytes, traits) && DepthPassVertexNeeded(traits);
+}
+
+// Polyte는 Deferred view만 그린다. 저장 이미지는 PS만 쓴다.
+constexpr shader::ShaderTypeDesc MakePolyteMaterialRaster(shader::ShaderTypeName name,
+                                                          StringView entry, uint32 stage,
+                                                          uint32 requiredFeatures) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        name, "/Engine/Private/BasePass/PolyteMaterialRasterPass.rsf", entry, stage,
+        &PolyteMaterialRasterShouldCompile,
+        shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered);
+    desc.requiredFeatures = requiredFeatures;
+    desc.parameterLayouts = PolyteMaterialRasterLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PolyteMaterialRasterVertexDesc = MakePolyteMaterialRaster(
+    PolyteMaterialRasterVertexType, "PolyteMaterialRasterVertex", shader::ShaderStageVertex, 0);
+constexpr shader::ShaderTypeDesc PolyteMaterialRasterPixelDesc =
+    MakePolyteMaterialRaster(PolyteMaterialRasterPixelType, "PolyteMaterialRasterPixel",
+                             shader::ShaderStagePixel, shader::ShaderFeaturePixelStorage);
+
 // 다층 표면 base pass(LayeredSurface 8.6절 LS2c — DeferredLayered만, 기능 adaptiveSurface). 저장
 // 이미지는 머티리얼에 따라 쓰지만 요구 기능은 타입 단위이므로 PS에 늘 적는다.
 constexpr shader::ShaderTypeDesc MakeLayeredGBufferPass(shader::ShaderTypeName name,
@@ -3210,6 +3256,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &GBufferPixelDesc,
     &LayeredGBufferVertexDesc,
     &LayeredGBufferPixelDesc,
+    &PolyteMaterialRasterVertexDesc,
+    &PolyteMaterialRasterPixelDesc,
     &DepthPositionOnlyVertexDesc,
     &VelocityPositionOnlyVertexDesc,
     &VelocityPositionOnlyPixelDesc,
@@ -3432,6 +3480,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::RasterSoftwareComputeDesc,
     &polyte::RasterHardwareVertexDesc,
     &polyte::RasterHardwarePixelDesc,
+    &polyte::MaterialClusterCountComputeDesc,
+    &polyte::MaterialClusterArgsComputeDesc,
+    &polyte::MaterialClusterListComputeDesc,
     &polyte::DepthExportPixelDesc,
     &polyte::VelocityExportPixelDesc,
     &polyte::MaterialDepthPixelDesc,
@@ -3644,13 +3695,16 @@ bool TerrainVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
            type.nameHash != VelocityMaterialPixelType.hash;
 }
 
-// Polyte는 visibility buffer를 GBuffer로 옮기는 base pass만 있다(Docs/Design/Polyte 6.2.3절).
+// Polyte는 visibility buffer를 GBuffer로 옮기는 base pass(Docs/Design/Polyte 6.2.3절)와, 머티리얼이
+// 깊이를 정하는 섹션을 visibility buffer에 그리는 pass(5.7절)만 있다.
 bool PolyteVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                                     const shader::ShaderFormatFacts& format) noexcept {
     const bool pass = type.nameHash == GBufferVertexType.hash ||
                       type.nameHash == GBufferPixelType.hash ||
                       type.nameHash == LayeredGBufferVertexType.hash ||
-                      type.nameHash == LayeredGBufferPixelType.hash;
+                      type.nameHash == LayeredGBufferPixelType.hash ||
+                      type.nameHash == PolyteMaterialRasterVertexType.hash ||
+                      type.nameHash == PolyteMaterialRasterPixelType.hash;
     return pass && polyte::FormatHasPolyte(format);
 }
 
@@ -4002,7 +4056,10 @@ bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
     const bool gbuffer = shader::ShaderTypeAvailableInFormat(GBufferPixelDesc, facts) &&
                          GBufferPassFitsFormat(traits, facts);
     const bool layered = shader::ShaderTypeAvailableInFormat(LayeredGBufferPixelDesc, facts);
+    const bool raster = DepthPassVertexNeeded(traits);
     return (gbuffer || layered) &&
+           (!raster ||
+            (found(PolyteMaterialRasterVertexDesc) && found(PolyteMaterialRasterPixelDesc))) &&
            (!gbuffer || (found(GBufferVertexDesc) && found(GBufferPixelDesc))) &&
            (!layered || (found(LayeredGBufferVertexDesc) && found(LayeredGBufferPixelDesc)));
 }

@@ -12,6 +12,7 @@
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/PolyteCullGpu.h>
 #include <Renderer/PolyteExportGpu.h>
+#include <Renderer/PolyteMaterialClusterGpu.h>
 #include <Renderer/PolyteRasterGpu.h>
 #include <Renderer/PolyteSettings.h>
 #include <Renderer/PolyteShadingGpu.h>
@@ -33,6 +34,28 @@ ROCKS_RENDERER_API Result<GraphBufferView> UploadPolyteSections(const SceneGpuFr
                                                                 PolyteSectionTable& table) noexcept;
 inline constexpr char PolyteSectionsLabel[] = "PolyteSections";
 
+struct PolyteViewOutput;
+
+// 머티리얼이 깊이를 정하는 섹션을 그리는 함수다(5.7절). 머티리얼을 아는 쪽이 준다. AddMain과
+// AddPost가 bin마다의 cluster 목록을 만든 뒤 한 번씩 부른다.
+struct PolyteMaterialRasterHook {
+    void* user = nullptr;
+    Result<void> (*add)(void* user, const PolyteViewOutput& drawn,
+                        const PolyteMaterialClusterOutput& clusters) noexcept = nullptr;
+
+    // function은 이 값을 쓰는 동안 살아 있어야 한다.
+    template <typename Function>
+    static PolyteMaterialRasterHook Of(Function& function) noexcept {
+        PolyteMaterialRasterHook hook;
+        hook.user = &function;
+        hook.add = [](void* user, const PolyteViewOutput& drawn,
+                      const PolyteMaterialClusterOutput& clusters) noexcept {
+            return (*static_cast<Function*>(user))(drawn, clusters);
+        };
+        return hook;
+    }
+};
+
 // Polyte로 그리는 view 하나다. 모두 이 그래프의 것이다.
 struct PolyteViewInputs {
     // null이면 그릴 수 없다(InvalidArgument).
@@ -49,6 +72,10 @@ struct PolyteViewInputs {
     // 이전 프레임의 furthest HZB다. null이면 가림을 보지 않는다. view의 크기와 HZB의 크기는 두
     // 프레임이 같다.
     GraphTextureView previousHzb;
+    // 머티리얼 래스터가 필요한 bin이 있을 때만 둔다. add가 null이면 그 단계를 건너뛴다.
+    PolyteMaterialRasterHook materialRaster;
+    // candidates가 쓰는 셰이딩 bin 번호의 끝(가장 큰 번호 + 1)이다. materialRaster가 있을 때 쓴다.
+    uint32 binLimit = 0;
 };
 
 // view 하나를 그린 결과다. 만든 그래프에서만 쓴다.
@@ -62,8 +89,8 @@ struct PolyteViewOutput {
 };
 
 // view의 Polyte 인스턴스를 장면 깊이와 velocity에 그린다(Docs/Design/Polyte 5.1–6.1절, UE
-// DeferredShadingRenderer RenderNanite). cluster 고르기, 래스터, 내보내기를 순서대로 부르고,
-// 카운터는 프레임마다 view 하나씩 돌아가며 읽는다. RendererGpu가 하나를 갖는다.
+// DeferredShadingRenderer RenderNanite). cluster 고르기, 고정 기능과 머티리얼 래스터, 내보내기를
+// 순서대로 부르고, 카운터는 프레임마다 view 하나씩 돌아가며 읽는다. RendererGpu가 하나를 갖는다.
 //
 // 사용 예(장면마다, depth prepass 자리):
 //   views.BeginFrame(frame, settings);                        // 그래프 기록 전
@@ -144,6 +171,7 @@ private:
 
     PolyteCullGpu culling_;
     PolyteRasterGpu raster_;
+    PolyteMaterialClusterGpu materialClusters_;
     PolyteExportGpu exporter_;
     PolyteShadingGpu shading_;
     PolyteVisualizeGpu visualizer_;

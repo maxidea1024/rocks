@@ -86,6 +86,8 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteStateLevelBegin = 12u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateLevelEnd = 13u;
 // 뿌리 노드를 넣은 인스턴스 수다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateInstances = 14u;
+// 머티리얼 래스터의 목록 하나에 넣으려 한 항목 수다(Main과 Post 가운데 큰 값). 용량을 넘을 수 있다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateMaterialClusters = 15u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 16u;
 
 // ---- PolyteCullArgsCompute가 만드는 인자(root 상수 polyteControl.z) ----
@@ -98,7 +100,7 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteCullGroupSize = 64u;
 
 ROCKS_SHADER_STATIC_ASSERT(PolyteViewFloat4Count == PolyteViewMips + 1u,
                            "the mip counts are the last row of a view");
-ROCKS_SHADER_STATIC_ASSERT(PolyteStateInstances < PolyteStateWords,
+ROCKS_SHADER_STATIC_ASSERT(PolyteStateMaterialClusters < PolyteStateWords,
                            "every counter needs a place in the state buffer");
 
 #undef ROCKS_POLYTE_CULL_CONSTANT

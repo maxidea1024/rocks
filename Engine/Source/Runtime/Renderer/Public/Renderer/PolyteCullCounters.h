@@ -9,14 +9,15 @@
 // 넘치면 자란다.
 namespace rocks::render {
 
-// 세 목록의 항목 수다.
+// 목록의 항목 수다. material은 머티리얼 래스터의 목록(5.7.2절)이다.
 struct PolyteCullCapacity {
     uint32 nodes = 2u << 20;
     uint32 clusters = 4u << 20;
     uint32 visible = 2u << 20;
+    uint32 material = 2u << 20;
 };
 
-// 한 프레임의 값이다. nodes·clusters·visible은 넣으려 한 수라 용량을 넘을 수 있다.
+// 한 프레임의 값이다. nodes·clusters·visible·materialClusters는 넣으려 한 수라 용량을 넘을 수 있다.
 struct PolyteCullCounters {
     // 뿌리 노드를 넣은 인스턴스와, 그 가운데 Main에서 가려져 다시 본 인스턴스 수다.
     uint32 instances = 0;
@@ -26,6 +27,7 @@ struct PolyteCullCounters {
     uint32 visible = 0;
     uint32 softwareClusters = 0;
     uint32 hardwareClusters = 0;
+    uint32 materialClusters = 0;
 };
 
 // 판의 texel 수(RGBA8 — uint 하나가 texel 하나)와 byte 수, 형식이다. 셰이더는

@@ -62,9 +62,9 @@ TEST(PolyteSectionTable_StatesFollowTheMaterials) {
         {DrawMaterialId, 0, true},
         {PolyteSceneBench::TwoSidedId, polyte_layout::PolyteSectionTwoSided, true},
         {PolyteSceneBench::AnimatedId, polyte_layout::PolyteSectionPixelAnimation, true},
-        {PolyteSceneBench::MaskedId, 0, false},
-        {PolyteSceneBench::WorldOffsetId, 0, false},
-        {PolyteSceneBench::ResponsiveId, 0, false}};
+        {PolyteSceneBench::MaskedId, polyte_layout::PolyteSectionMaterialRaster, true},
+        {PolyteSceneBench::WorldOffsetId, polyte_layout::PolyteSectionMaterialRaster, true},
+        {PolyteSceneBench::ResponsiveId, 0, true}};
     PolyteSceneBench bench;
     REQUIRE(bench.ready && bench.Add(0, DrawMaterialId));
     PolyteSectionTable* sections = bench.Sections();
@@ -256,7 +256,8 @@ TEST(PolyteShadingBinTable_CountsUsers) {
 // view의 bin은 후보로 그리는 행의 것뿐이고 번호 차례다.
 TEST(PolyteViewRows_CollectsTheBins) {
     PolyteSceneBench bench;
-    REQUIRE(bench.ready && bench.Add(0, PolyteSceneBench::MaskedId));
+    REQUIRE(bench.ready &&
+            bench.Add(0, PolyteSceneBench::MaskedId, PlainInstanceFlags | RenderInstanceNoPolyte));
     REQUIRE(bench.Add(1, PolyteSceneBench::TwoSidedId) && bench.Add(2, DrawMaterialId));
     REQUIRE(bench.Add(3, PolyteSceneBench::TwoSidedId));
     const uint32 rows[] = {3, 2, 1, 0};
@@ -283,11 +284,11 @@ TEST(PolyteViewRows_SplitsByTheConditions) {
     const uint32 rows[] = {0, 1, 2, 3, 4, 5};
     PolyteViewRows out(bench.allocator);
     REQUIRE(bench.Apply() && Split(bench, rows, out));
-    REQUIRE(out.candidates.Size() == 2 && out.meshRows.Size() == 4);
+    REQUIRE(out.candidates.Size() == 3 && out.meshRows.Size() == 3);
     CHECK(out.candidates[0].row == bench.gpu.GpuRowOf(0));
-    CHECK(out.candidates[1].row == bench.gpu.GpuRowOf(5));
-    CHECK(out.meshRows[0] == 1 && out.meshRows[1] == 2 && out.meshRows[2] == 3 &&
-          out.meshRows[3] == 4);
+    CHECK(out.candidates[1].row == bench.gpu.GpuRowOf(2));
+    CHECK(out.candidates[2].row == bench.gpu.GpuRowOf(5));
+    CHECK(out.meshRows[0] == 1 && out.meshRows[1] == 3 && out.meshRows[2] == 4);
     CHECK(!out.writesVelocity);
 
     // GPU가 그리지 못하면 다음 프레임부터 모두 보통 메시다. 렌더 lane은 능력을 프레임마다 다시
@@ -304,7 +305,7 @@ TEST(PolyteViewRows_SplitsByTheConditions) {
 
     bench.polyte.MarkAvailable();
     REQUIRE(bench.Apply() && Split(bench, rows, out));
-    CHECK(out.candidates.Size() == 2);
+    CHECK(out.candidates.Size() == 3);
 }
 
 // velocity 표시는 보통 메시의 velocity 묶음과 같은 판정이다.

@@ -53,3 +53,9 @@ uint PolyteSectionState(uint row, uint section) {
     const uint start = (uint)polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].w;
     return start != 0u ? polyteSections[start - 1u + section] : 0u;
 }
+
+// 고정 기능 래스터가 그리는 섹션인가다. 숨긴 섹션은 아무도 그리지 않고, 머티리얼이 깊이를 정하는 섹션은 머티리얼
+// 래스터가 그린다.
+bool IsPolyteSectionFixedRaster(uint state) {
+    return (state & (PolyteSectionHidden | PolyteSectionMaterialRaster)) == 0u;
+}

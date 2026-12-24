@@ -48,9 +48,8 @@ public:
     // 바뀌지 않는다.
     uint32 StartOf(uint32 sceneRow) const noexcept;
 
-    // 줄이 있고 모든 섹션을 고정 기능으로 그릴 수 있는가다. 머티리얼 셰이더가 깊이나 velocity를
-    // 정하는 섹션, 셰이딩 bin을 얻지 못한 섹션, 머티리얼에 Polyte 셰이더가 없는 섹션이 있으면
-    // 거짓이다.
+    // 줄이 있고 모든 섹션을 Polyte로 그릴 수 있는가다. 셰이딩 bin을 얻지 못한 섹션이나 머티리얼에
+    // Polyte 셰이더가 없는 섹션이 있으면 거짓이다.
     bool IsDrawable(uint32 sceneRow) const noexcept;
 
     // 행의 섹션마다 셰이딩 bin이다(줄이 없으면 비었다). 0은 base pass에 그리지 않는 섹션이다.

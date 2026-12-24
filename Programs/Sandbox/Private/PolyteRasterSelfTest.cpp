@@ -36,7 +36,11 @@ constexpr uint32 RasterListCapacity = 65536;
 // 구멍을 찾을 때 줄여 보는 폭이다: LOD 오차가 화면에서 한 픽셀 남짓이고 면은 구보다 안쪽이다.
 constexpr double RasterHolePixels = 3.0;
 constexpr double RasterHoleRadius = 97.0;
-constexpr uint32 RasterSections[] = {layout::PolyteSectionHidden, layout::PolyteSectionTwoSided};
+// 마지막 것은 머티리얼 래스터가 그린다. 고정 기능 래스터는 건너뛴다.
+constexpr uint32 RasterSections[] = {layout::PolyteSectionHidden, layout::PolyteSectionTwoSided,
+                                     layout::PolyteSectionMaterialRaster};
+constexpr uint32 RasterSkippedStates =
+    layout::PolyteSectionHidden | layout::PolyteSectionMaterialRaster;
 
 struct RasterInstance {
     Mat4d linear;
@@ -46,6 +50,10 @@ struct RasterInstance {
     uint32 section = 0;
     // 가까운 평면이 자른다. 소프트웨어만으로는 다 그릴 수 없다.
     bool cut = false;
+
+    bool IsSkipped() const noexcept {
+        return section != 0 && (RasterSections[section - 1] & RasterSkippedStates) != 0;
+    }
 };
 
 struct RasterCase {
@@ -108,8 +116,8 @@ private:
 
 bool PolyteRasterRun::Open(render::ShaderSet& shaders, PolyteTestMesh& large,
                            PolyteTestMesh& small) noexcept {
-    culling_.SetCapacity(
-        render::PolyteCullCapacity{RasterListCapacity, RasterListCapacity, RasterListCapacity});
+    culling_.SetCapacity(render::PolyteCullCapacity{RasterListCapacity, RasterListCapacity,
+                                                    RasterListCapacity, RasterListCapacity});
     return test_.Check(culling_.Open(shaders).IsOk() && raster_.Open(shaders).IsOk(),
                        "the culling and raster shaders open") &&
            renderer_.Track(0, large) && renderer_.Track(1, small) && renderer_.LoadEveryPage();
@@ -130,6 +138,7 @@ bool PolyteRasterRun::AddScene(const RasterCase& drawn) noexcept {
         {Mat4d::Scale(Vec3d(1.0, -1.0, 1.0)) * other, PolytePlace(600.0, -400.0), small, 2},
         // 앞을 가리지만 섹션이 숨었다.
         {turn, PolytePlace(400.0, 0.0), large, 1},
+        {other, PolytePlace(420.0, 60.0), small, 3},
         // 화면 가장자리에 걸치고, 멀다.
         {other, PolytePlace(790.0, 790.0), large},
         {turn, PolytePlace(4000.0, 100.0), large},
@@ -238,7 +247,7 @@ uint32 PolyteRasterRun::CountHoles(const RasterCase& drawn,
     uint32 holes = 0;
     for (const RasterInstance& instance : instances_) {
         auto inverse = instance.linear.TryInverse();
-        if (instance.cut || instance.section == 1 || !inverse) {
+        if (instance.cut || instance.IsSkipped() || !inverse) {
             continue;
         }
 

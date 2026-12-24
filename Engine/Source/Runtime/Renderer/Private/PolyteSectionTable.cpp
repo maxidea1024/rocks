@@ -26,12 +26,6 @@ uint32 WantedCount(const RenderScene& scene, uint32 row, const RenderMeshTable& 
                : 0;
 }
 
-// 머티리얼 셰이더가 깊이나 velocity를 정하는 pass다(래스터 bin이 필요하다 — PYD23).
-bool NeedsMaterialRaster(MeshPass pass) noexcept {
-    return pass == MeshPass::MaterialDepth || pass == MeshPass::MaterialVelocity ||
-           pass == MeshPass::MotionVectorOffset;
-}
-
 } // namespace polyte_section_table_file
 
 using namespace polyte_section_table_file;
@@ -214,8 +208,8 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
         } else if (item.pass == MeshPass::Velocity && !item.material.IsNull()) {
             // 위치 전용 velocity 항목이 머티리얼을 갖는 것은 화소 애니메이션뿐이다.
             scratch_[item.section] |= polyte_layout::PolyteSectionPixelAnimation;
-        } else if (NeedsMaterialRaster(item.pass)) {
-            row.drawable = false;
+        } else if (item.pass == MeshPass::MaterialDepth) {
+            scratch_[item.section] |= polyte_layout::PolyteSectionMaterialRaster;
         }
     }
 

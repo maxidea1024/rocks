@@ -37,8 +37,11 @@ TraceScopeName HardwarePassName("Renderer.PolyteRasterHardware");
 constexpr uint32 ClearGroupSide = 8;
 
 static_assert(layout::PolyteRasterDrawOffset >= sizeof(graphics::DispatchIndirectArguments));
-static_assert(layout::PolyteRasterArgumentWords * sizeof(uint32) ==
+static_assert(layout::PolyteRasterAddedDispatchOffset >=
               layout::PolyteRasterDrawOffset + sizeof(graphics::DrawIndirectArguments));
+static_assert(layout::PolyteRasterArgumentWords * sizeof(uint32) >=
+              layout::PolyteRasterAddedDispatchOffset +
+                  sizeof(graphics::DispatchIndirectArguments));
 
 graphics::PipelineBindingNames BindingNames() noexcept {
     graphics::PipelineBindingNames names;
@@ -236,20 +239,22 @@ Result<PolyteVisibilityTarget> PolyteRasterGpu::CreateTarget(const SceneGpuFrame
     return Out::Success(PolyteVisibilityTarget{made.Value().texture, made.Value().write, size});
 }
 
-Result<void> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
-                                        const PolyteRasterInputs& inputs,
-                                        const PolyteVisibilityTarget& target) noexcept {
+Result<GraphBuffer> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
+                                               const PolyteRasterInputs& inputs,
+                                               const PolyteVisibilityTarget& target) noexcept {
+    using Out = Result<GraphBuffer>;
     if (!IsOpen() || inputs.culled == nullptr || inputs.depth.IsNull() || target.write.IsNull() ||
         (!inputs.culled->IsEmpty() && inputs.meshes == nullptr) ||
         !polyte_raster::IsPackable(inputs.depthOrigin)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        return Out::Failure(ErrorCode::InvalidArgument);
     }
 
     RenderGraph& graph = frame.graph;
     const PolyteCullOutput& culled = *inputs.culled;
     if (culled.IsEmpty()) {
-        return inputs.clearDepth ? polyte_raster::AddDepthClear(graph, inputs)
-                                 : Result<void>::Success();
+        const auto cleared = inputs.clearDepth ? polyte_raster::AddDepthClear(graph, inputs)
+                                               : Result<void>::Success();
+        return cleared ? Out::Success(GraphBuffer{}) : Out::Failure(cleared.Error());
     }
 
     GraphBufferView sections = inputs.sections;
@@ -257,7 +262,7 @@ Result<void> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
         constexpr uint32 NoState = 0;
         auto none = UploadUintBuffer(graph, Span<const uint32>(&NoState, 1), "PolyteNoSections");
         if (!none) {
-            return Result<void>::Failure(none.Error());
+            return Out::Failure(none.Error());
         }
 
         sections = none.Value();
@@ -268,7 +273,7 @@ Result<void> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
     auto* count = graph.AllocateParameters<PolyteRasterParameters>();
     auto* draw = graph.AllocateParameters<PolyteRasterParameters>();
     if (!arguments || count == nullptr || draw == nullptr) {
-        return Result<void>::Failure(!arguments ? arguments.Error() : ErrorCode::OutOfMemory);
+        return Out::Failure(!arguments ? arguments.Error() : ErrorCode::OutOfMemory);
     }
 
     radia_lighting::GraphViews views(graph);
@@ -282,7 +287,7 @@ Result<void> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
     draw->polyteVisibleRead.view = views.Read(culled.visible);
     draw->polyteVisibility.view = target.write;
     if (auto made = views.Status(); !made) {
-        return made;
+        return Out::Failure(made.Error());
     }
 
     PolyteRasterConstants constants{};
@@ -303,7 +308,7 @@ Result<void> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
     }
 
     if (!added) {
-        return added;
+        return Out::Failure(added.Error());
     }
 
     polyte_raster::HardwareRecord record;
@@ -312,8 +317,9 @@ Result<void> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
     record.arguments = arguments.Value();
     record.origin = inputs.depthOrigin;
     record.size = target.size;
-    return polyte_raster::AddHardware(frame, shaders_.hardware, shaders_.hardwareVertex, inputs,
-                                      record);
+    added = polyte_raster::AddHardware(frame, shaders_.hardware, shaders_.hardwareVertex, inputs,
+                                       record);
+    return added ? Out::Success(arguments.Value()) : Out::Failure(added.Error());
 }
 
 } // namespace rocks::render

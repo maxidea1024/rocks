@@ -4589,16 +4589,17 @@ RendererGpu::MeshState* RendererGpu::MeshStateOf(RenderMeshId mesh) noexcept {
     return &meshStates_[meshStates_.Size() - 1];
 }
 
-Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry,
-                                           ShaderSet& pixelSet, uint32 pixelEntry,
-                                           uint32 textureCount, MaterialPassShaders& out,
-                                           bool polyte) noexcept {
+Result<void>
+RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
+                              uint32 pixelEntry, uint32 textureCount, MaterialPassShaders& out,
+                              const shader::ShaderParameterLayout* polyteLayout) noexcept {
     const shader::ShaderBindingLayout* stages[] = {vertexSet.BindingLayout(vertexEntry),
                                                    pixelSet.BindingLayout(pixelEntry)};
     if (stages[0] == nullptr || stages[1] == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const bool polyte = polyteLayout != nullptr;
     const char* reason = nullptr;
     auto slotMap = SharedConstantSlotMap::Build(*slots_, stages, &reason);
     if (!slotMap) {
@@ -4622,8 +4623,7 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
     if (polyte) {
         // 위 지도의 자원은 모두 이 지도의 바깥이다.
         auto polyteMap = ShaderResourceMap::Build(
-            *allocator_, shader::ShaderParameterLayoutOf<PolyteSurfaceParameters>(), stages,
-            PolyteMeshPassBindingNames(), &reason,
+            *allocator_, *polyteLayout, stages, PolyteMeshPassBindingNames(), &reason,
             [](const shader::ShaderBindingResource&) noexcept { return true; });
         if (!polyteMap) {
             Log::Error(LogRenderer, "Renderer material Polyte resource map failed: {Reason}",
@@ -10312,6 +10312,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 프레임에는 빠지고 다음 프레임부터 대체 메시로 그린다(PYD24).
         PolyteViewInputs polyteInputs;
         PolyteViewOutput polyteDrawn;
+        PolyteMaterialRasterInputs polyteMaterialRaster;
+        // AddMain과 AddPost가 고정 기능 래스터 뒤에 부른다.
+        auto addPolyteMaterialRaster =
+            [&](const PolyteViewOutput& drawn,
+                const PolyteMaterialClusterOutput& clusters) noexcept -> Result<void> {
+            GraphPassAccesses accesses(graph);
+            declareSystemTextures(accesses);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            return AddPolyteMaterialRaster(sceneFrame, polyteMaterialRaster, drawn, clusters,
+                                           accesses, importedTextures);
+        };
         if (!view.polyte.candidates.IsEmpty()) {
             const Vec3d forward = ViewForwardOf(view.view);
             polyteInputs.meshes = polyte_.Binding();
@@ -10326,6 +10337,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             polyteInputs.depth =
                 PolyteExportDepth{depthAttachment, sceneDepthFormat_, view.view.viewRectMin};
             polyteInputs.previousHzb = occlusionPreviousHzb;
+            polyteMaterialRaster.view = &polyteInputs;
+            polyteMaterialRaster.bins = view.polyte.bins.View();
+            polyteMaterialRaster.bindings = &record.bindings;
+            polyteMaterialRaster.parameters = parameters;
+            polyteMaterialRaster.viewport = record.viewport;
+            polyteMaterialRaster.scissor = record.scissor;
+            if (NeedsPolyteMaterialRaster(device, view.polyte.bins.View())) {
+                polyteInputs.materialRaster = PolyteMaterialRasterHook::Of(addPolyteMaterialRaster);
+                polyteInputs.binLimit = PolyteBinLimitOf(view.polyte.bins.View());
+            }
+
             auto drawn =
                 polyteViews_.AddMain(sceneFrame, renderer_->Polyte().Settings(), polyteInputs);
             if (drawn) {

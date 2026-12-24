@@ -161,7 +161,7 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
             const uint state = PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index));
             const uint3 corners = LoadPolyteTriangle(polytePages, cluster, index);
             PolyteScreenTriangle tri;
-            if ((state & PolyteSectionHidden) == 0u &&
+            if (IsPolyteSectionFixedRaster(state) &&
                 SetupPolyteTriangle(corners, flipped, (state & PolyteSectionTwoSided) != 0u, tri)) {
                 FillPolyteTriangle(tri, PolyteSurfaceCode(visible, index));
             }

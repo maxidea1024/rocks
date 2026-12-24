@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/Span.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -33,6 +34,11 @@ struct PolyteShadingBin {
     uint32 number = 0;
     PolyteShadingKey key;
 };
+
+// bin 번호로 찾는 테이블의 줄 수다. bins는 번호 오름차순이다.
+inline uint32 PolyteBinLimitOf(Span<const PolyteShadingBin> bins) noexcept {
+    return bins.IsEmpty() ? 0u : bins[bins.Size() - 1].number + 1u;
+}
 
 // 장면 하나의 셰이딩 bin 번호다(Docs/Design/Polyte 6.2.1절). 쓰는 섹션이 있는 동안 번호가 바뀌지
 // 않는다.

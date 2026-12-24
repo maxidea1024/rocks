@@ -58,8 +58,8 @@ Result<GraphBufferView> UploadPolyteSections(const SceneGpuFrame& frame, Allocat
 }
 
 PolyteViewGpu::PolyteViewGpu(Allocator& allocator) noexcept
-    : culling_(allocator), raster_(allocator), exporter_(allocator), shading_(allocator),
-      visualizer_(allocator) {
+    : culling_(allocator), raster_(allocator), materialClusters_(allocator), exporter_(allocator),
+      shading_(allocator), visualizer_(allocator) {
 }
 
 Result<void> PolyteViewGpu::Open(ShaderSet& shaders) noexcept {
@@ -69,6 +69,10 @@ Result<void> PolyteViewGpu::Open(ShaderSet& shaders) noexcept {
     }
 
     if (auto opened = raster_.Open(shaders); !opened) {
+        return opened;
+    }
+
+    if (auto opened = materialClusters_.Open(shaders); !opened) {
         return opened;
     }
 
@@ -205,8 +209,30 @@ Result<void> PolyteViewGpu::AddRaster(const SceneGpuFrame& frame, const PolyteVi
     raster.depthOrigin = inputs.depth.origin;
     raster.depthFormat = inputs.depth.format;
     raster.clearDepth = clearDepth;
-    if (auto added = raster_.AddRaster(frame, raster, drawn.visibility); !added) {
-        return added;
+    const auto arguments = raster_.AddRaster(frame, raster, drawn.visibility);
+    if (!arguments) {
+        return Result<void>::Failure(arguments.Error());
+    }
+
+    if (inputs.materialRaster.add != nullptr) {
+        PolyteMaterialClusterInputs material;
+        material.culled = &drawn.culled;
+        material.meshes = inputs.meshes;
+        material.sections = inputs.sections;
+        material.rasterArguments = arguments.Value();
+        material.binLimit = inputs.binLimit;
+        const auto clusters = materialClusters_.AddClusters(frame, material);
+        if (!clusters) {
+            return Result<void>::Failure(clusters.Error());
+        }
+
+        if (!clusters.Value().IsEmpty()) {
+            if (auto added =
+                    inputs.materialRaster.add(inputs.materialRaster.user, drawn, clusters.Value());
+                !added) {
+                return added;
+            }
+        }
     }
 
     return exporter_.AddDepth(frame, drawn.visibility, inputs.depth);

@@ -61,6 +61,7 @@
 #include "PixelStorageSelfTest.h"
 #include "PolyteCullSelfTest.h"
 #include "PolyteExportSelfTest.h"
+#include "PolyteMaterialClusterSelfTest.h"
 #include "PolyteRasterSelfTest.h"
 #include "PolyteShadingSelfTest.h"
 #include "SwapChainColorSpaceSelfTest.h"
@@ -643,6 +644,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunRadiaSceneChecks(name, device, result.triangle.GetAllocator());
         failures += RunPolyteCullChecks(name, device, result.triangle.GetAllocator());
         failures += RunPolyteRasterChecks(name, device, result.triangle.GetAllocator());
+        failures += RunPolyteMaterialClusterChecks(name, device, result.triangle.GetAllocator());
         failures += RunPolyteExportChecks(name, device, result.triangle.GetAllocator());
         failures += RunPolyteShadingChecks(name, device, result.triangle.GetAllocator());
         // TLV5b 표지 pass가 기대는 PS storage image 쓰기(52.11절 TLV5b1)다.

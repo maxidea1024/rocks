@@ -227,7 +227,7 @@ Result<void> Walker::DrawCluster(uint32 place, const Visit& visit) noexcept {
         }
 
         const uint32 state = table != 0 ? inputs_.sections[statePlace - 1] : 0u;
-        if ((state & layout::PolyteSectionHidden) != 0) {
+        if ((state & (layout::PolyteSectionHidden | layout::PolyteSectionMaterialRaster)) != 0) {
             continue;
         }
 

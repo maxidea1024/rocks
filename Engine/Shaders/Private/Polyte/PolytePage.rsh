@@ -124,3 +124,24 @@ uint LoadPolyteSection(ByteAddressBuffer pages, PolyteCluster cluster, uint tria
 
     return section;
 }
+
+// cluster 안에서 같은 섹션이 이어지는 구간의 수다(1 이상).
+uint PolyteSectionRangeCount(PolyteCluster cluster) {
+    const uint first = cluster.sections.y & PolyteInlineLengthMask;
+    const uint second = (cluster.sections.y >> PolyteInlineLengthShift) & PolyteInlineLengthMask;
+    const uint inlineCount = first + second < cluster.triangleCount ? 3u : second != 0u ? 2u : 1u;
+    return (cluster.sections.x & PolyteSectionTable) != 0u
+               ? (cluster.sections.x >> PolyteSectionCountShift) & PolyteSectionCountMask
+               : inlineCount;
+}
+
+// 구간 range(PolyteSectionRangeCount 미만)의 섹션 번호다. 같은 섹션이 두 구간에 나올 수 있다.
+uint LoadPolyteRangeSection(ByteAddressBuffer pages, PolyteCluster cluster, uint range) {
+    uint section = (cluster.sections.x >> (range * PolyteInlineSectionShift)) & PolyteInlineSectionMask;
+    if ((cluster.sections.x & PolyteSectionTable) != 0u) {
+        const uint table = cluster.page + (cluster.sections.x & PolyteOffsetMask) * 4u;
+        section = pages.Load(table + range * 4u) & PolyteSectionNumberMask;
+    }
+
+    return section;
+}

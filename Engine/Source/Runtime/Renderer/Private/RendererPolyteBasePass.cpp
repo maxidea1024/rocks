@@ -17,10 +17,12 @@
 #include <Renderer/SceneGpuFrame.h>
 #include <RendererShaders/PolyteShaderParameters.h>
 #include <RendererShaders/PolyteShaderParameters.shaderparams.h>
+#include <RendererShaders/PolyteShaderTypes.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
+#include "PolyteBinDraws.h"
 #include "RadiaLightingPasses.h"
 #include "RendererMaterialDraw.h"
 
@@ -29,68 +31,6 @@ namespace rocks::render {
 namespace polyte_base_pass {
 
 TraceScopeName PassName("Renderer.BasePass.Polyte");
-
-// bin 하나의 그리기다(그래프 arena).
-struct BinDraw {
-    graphics::PipelineHandle pipeline;
-    const MaterialDraw* material = nullptr;
-    const ShaderResourceMap* polyteMap = nullptr;
-    MeshDrawConstants constants;
-    uint64 argumentOffset = 0;
-};
-
-struct PassRecord {
-    Span<const BinDraw> draws;
-    SharedConstantBindings bindings;
-    const MeshPassParameters* parameters = nullptr;
-    const PolyteSurfaceParameters* polyte = nullptr;
-    GraphBuffer arguments;
-    GraphTextureView layeredStorage;
-    graphics::Viewport viewport;
-    graphics::ScissorRect scissor;
-};
-
-void Execute(GraphPassContext& pass, const PassRecord& record) noexcept {
-    graphics::CommandContext& commands = pass.Commands();
-    commands.SetViewport(record.viewport);
-    commands.SetScissor(record.scissor);
-    bool reported = false;
-    for (const BinDraw& draw : record.draws) {
-        commands.SetPipeline(draw.pipeline);
-        const MaterialDraw& material = *draw.material;
-        if (!record.bindings.Apply(commands, material.slotMap) ||
-            !pass.SetParameters(*material.resourceMap, record.parameters) ||
-            !pass.SetParameters(*draw.polyteMap, record.polyte) || !BindMaterial(pass, material)) {
-            if (!reported) {
-                Log::Error(LogRenderer, "Renderer Polyte base pass could not bind its constants or "
-                                        "scene resources; the draw is skipped");
-                reported = true;
-            }
-
-            continue;
-        }
-
-        if (!record.layeredStorage.IsNull()) {
-            commands.SetWritableTexture(0, pass.View(record.layeredStorage));
-        }
-
-        (void)commands.SetDrawConstants(graphics::DrawConstantBytes(draw.constants));
-        commands.DrawIndirect(pass.Buffer(record.arguments), draw.argumentOffset);
-    }
-}
-
-// 보통 메시의 묶음이 받는 값과 같다(ExecuteMeshPass). 셰이더는 메시의 UV 수를 page에서 읽는다.
-MeshDrawConstants DrawConstantsOf(const PolyteShadingBin& bin) noexcept {
-    const BasePassDrawState& state = bin.key.state;
-    MeshDrawConstants constants{};
-    constants.texCoordCount = RenderMeshMaxTexCoords;
-    constants.drawFlags = (state.receivesDecals ? MeshDrawFlagReceivesDecals : 0u) |
-                          (state.castContactShadow ? MeshDrawFlagCastContactShadow : 0u) |
-                          (state.alphaHoldout ? MeshDrawFlagAlphaHoldout : 0u) |
-                          (state.selfShadowOnly ? MeshDrawFlagSelfShadowOnly : 0u);
-    constants.vertexInputRecord = bin.number;
-    return constants;
-}
 
 // 머티리얼 깊이가 bin의 값과 같은 픽셀만 칠한다. 쓰는 대상은 보통 메시의 base pass와 같다.
 void SetFixedState(graphics::PipelineDesc& state) noexcept {
@@ -112,24 +52,37 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
     const uint64 input = PolyteVertexInputName.hash;
     const auto open = [&](const shader::ShaderTypeName& vertexType,
                           const shader::ShaderTypeName& pixelType,
+                          const shader::ShaderParameterLayout& polyte,
                           MaterialPassShaders& out) noexcept -> const char* {
         auto vertex = project_->FindMaterialEntry(found.bundleId, vertexType.hash, input);
         auto pixel = project_->FindMaterialEntry(found.bundleId, pixelType.hash, input);
         if (!vertex || !pixel) {
-            return "Polyte base pass shaders are missing from the project shader set";
+            return "Polyte shaders are missing from the project shader set";
         }
 
         const bool opened = OpenMaterialPass(*project_, vertex.Value(), *project_, pixel.Value(),
-                                             textureCount, out, true)
+                                             textureCount, out, &polyte)
                                 .IsOk();
-        return opened ? nullptr : "Polyte base pass binding maps could not be built";
+        return opened ? nullptr : "Polyte binding maps could not be built";
     };
+    const shader::ShaderParameterLayout& surface =
+        shader::ShaderParameterLayoutOf<PolyteSurfaceParameters>();
+    // 깊이를 정하는 머티리얼은 스스로 래스터한다(5.7절).
+    if (DepthPassVertexNeeded(found.traits)) {
+        if (const char* reason = open(
+                PolyteMaterialRasterVertexType, PolyteMaterialRasterPixelType,
+                shader::ShaderParameterLayoutOf<PolyteMaterialRasterParameters>(), target.depth)) {
+            return reason;
+        }
+
+        target.hasDepth = true;
+    }
 
     // 두 저장의 조건은 보통 메시의 것과 같다(PrepareMaterial).
     if ((renderPaths & shader::ShaderRenderPathDeferredLayered) != 0 &&
         device.Caps().features.pixelStores) {
-        if (const char* reason =
-                open(LayeredGBufferVertexType, LayeredGBufferPixelType, target.layeredGBuffer)) {
+        if (const char* reason = open(LayeredGBufferVertexType, LayeredGBufferPixelType, surface,
+                                      target.layeredGBuffer)) {
             return reason;
         }
     }
@@ -138,11 +91,57 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
         target.gbufferUnsupported =
             !GBufferPassFitsFormat(found.traits, project_->Library().Facts());
         if (!target.gbufferUnsupported) {
-            return open(GBufferVertexType, GBufferPixelType, target.gbuffer);
+            return open(GBufferVertexType, GBufferPixelType, surface, target.gbuffer);
         }
     }
 
     return nullptr;
+}
+
+bool RendererGpu::RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteShadingBin& bin,
+                                      MaterialGpu& material, const MaterialPassShaders& shaders,
+                                      const graphics::PipelineDesc& state,
+                                      GraphPassAccesses& accesses,
+                                      Array<ImportedTexture>& importedTextures,
+                                      Array<GraphTexture>& declared,
+                                      polyte_bins::Draw& out) noexcept {
+    GraphicsPipelineRequest request;
+    request.set = shaders.vertexSet;
+    request.vertexEntry = shaders.vertexEntry;
+    request.pixelSet = shaders.pixelSet;
+    request.pixelEntry = shaders.pixelEntry;
+    request.state = state;
+    auto pipeline = frame.cache.FindOrCreate(request);
+    auto bound = pipeline ? RecordMaterialDraw(frame.device, frame.handles, frame.graph, material,
+                                               shaders, accesses, importedTextures, declared)
+                          : Result<const MaterialDraw*>::Failure(pipeline.Error());
+    if (!bound) {
+        if (!material.recordFailureReported) {
+            Log::Error(LogRenderer,
+                       "Render material {Index}:{Generation} Polyte draw could not be recorded "
+                       "({Error}{Link}); its surfaces are missing",
+                       bin.key.material.slot.index, bin.key.material.slot.generation,
+                       ErrorCodeName(bound.Error()), frame.cache.LastLinkFailure());
+            material.recordFailureReported = true;
+        }
+
+        return false;
+    }
+
+    // 보통 메시의 묶음이 받는 값과 같다(ExecuteMeshPass). 셰이더는 메시의 UV 수를 page에서 읽는다.
+    const BasePassDrawState& drawState = bin.key.state;
+    out.constants = MeshDrawConstants{};
+    out.constants.texCoordCount = RenderMeshMaxTexCoords;
+    out.constants.drawFlags = (drawState.receivesDecals ? MeshDrawFlagReceivesDecals : 0u) |
+                              (drawState.castContactShadow ? MeshDrawFlagCastContactShadow : 0u) |
+                              (drawState.alphaHoldout ? MeshDrawFlagAlphaHoldout : 0u) |
+                              (drawState.selfShadowOnly ? MeshDrawFlagSelfShadowOnly : 0u);
+    out.constants.vertexInputRecord = bin.number;
+    out.pipeline = pipeline.Value();
+    out.material = bound.Value();
+    out.polyteMap = shaders.polyteMap.Get();
+    out.argumentOffset = PolyteShadingGpu::ArgumentOffset(bin.number);
+    return true;
 }
 
 Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
@@ -161,7 +160,7 @@ Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
         return Result<void>::Success();
     }
 
-    auto draws = graph.Arena().TryNewArray<pass::BinDraw>(inputs.bins.Size());
+    auto draws = graph.Arena().TryNewArray<polyte_bins::Draw>(inputs.bins.Size());
     auto* polyte = graph.AllocateParameters<PolyteSurfaceParameters>();
     if (!draws || polyte == nullptr) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -192,42 +191,19 @@ Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
             continue;
         }
 
-        GraphicsPipelineRequest request;
-        request.set = shaders.vertexSet;
-        request.vertexEntry = shaders.vertexEntry;
-        request.pixelSet = shaders.pixelSet;
-        request.pixelEntry = shaders.pixelEntry;
-        pass::SetFixedState(request.state);
+        graphics::PipelineDesc state;
+        pass::SetFixedState(state);
         if (layered) {
-            SetLayeredBasePassColorTargets(request.state);
-            request.state.bindings.writableTextures[0] = LayeredStorageName;
+            SetLayeredBasePassColorTargets(state);
+            state.bindings.writableTextures[0] = LayeredStorageName;
         } else {
-            SetBasePassColorTargets(request.state, true, inputs.gbufferD, WritesGBufferD(shaders));
+            SetBasePassColorTargets(state, true, inputs.gbufferD, WritesGBufferD(shaders));
         }
 
-        auto pipeline = frame.cache.FindOrCreate(request);
-        auto bound = pipeline ? RecordMaterialDraw(frame.device, frame.handles, graph, *material,
-                                                   shaders, accesses, importedTextures, declared)
-                              : Result<const MaterialDraw*>::Failure(pipeline.Error());
-        if (!bound) {
-            if (!material->recordFailureReported) {
-                Log::Error(LogRenderer,
-                           "Render material {Index}:{Generation} Polyte draw could not be recorded "
-                           "({Error}{Link}); its pixels are not shaded",
-                           bin.key.material.slot.index, bin.key.material.slot.generation,
-                           ErrorCodeName(bound.Error()), frame.cache.LastLinkFailure());
-                material->recordFailureReported = true;
-            }
-
-            continue;
+        if (RecordPolyteBinDraw(frame, bin, *material, shaders, state, accesses, importedTextures,
+                                declared, draws.Value()[drawCount])) {
+            ++drawCount;
         }
-
-        pass::BinDraw& draw = draws.Value()[drawCount++];
-        draw.pipeline = pipeline.Value();
-        draw.material = bound.Value();
-        draw.polyteMap = shaders.polyteMap.Get();
-        draw.constants = pass::DrawConstantsOf(bin);
-        draw.argumentOffset = PolyteShadingGpu::ArgumentOffset(bin.number);
     }
 
     if (drawCount == 0) {
@@ -265,18 +241,18 @@ Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
     depth.readOnly = true;
     accesses.DepthTarget(depth).Buffer(tiles.Value().arguments,
                                        graphics::ResourceAccess::IndirectArgs);
-    const pass::PassRecord record{Span<const pass::BinDraw>(draws.Value().Data(), drawCount),
-                                  *inputs.bindings,
-                                  inputs.parameters,
-                                  polyte,
-                                  tiles.Value().arguments,
-                                  inputs.layeredStorage,
-                                  inputs.viewport,
-                                  inputs.scissor};
-    auto added = graph.AddPass(pass::PassName, GraphPassKind::Raster, GraphPassFlags::None,
-                               accesses, [record](GraphPassContext& context) noexcept {
-                                   polyte_base_pass::Execute(context, record);
-                               });
+    polyte_bins::PassRecord<PolyteSurfaceParameters> record{
+        Span<const polyte_bins::Draw>(draws.Value().Data(), drawCount), *inputs.bindings};
+    record.parameters = inputs.parameters;
+    record.polyte = polyte;
+    record.arguments = tiles.Value().arguments;
+    record.layeredStorage = inputs.layeredStorage;
+    record.viewport = inputs.viewport;
+    record.scissor = inputs.scissor;
+    record.passName = "base pass";
+    auto added = graph.AddPass(
+        pass::PassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+        [record](GraphPassContext& context) noexcept { polyte_bins::Execute(context, record); });
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 

@@ -24,6 +24,9 @@ struct PolyteSettings {
     uint32 maxNodes = 8u << 20;
     uint32 maxCandidateClusters = 16u << 20;
     uint32 maxVisibleClusters = 4u << 20;
+    // 깊이를 머티리얼이 정하는 cluster의 목록이 자랄 수 있는 항목 수다. cluster 하나가 머티리얼마다
+    // 한 번씩 든다.
+    uint32 maxMaterialClusters = 4u << 20;
 };
 
 // 장치가 Polyte를 그릴 수 있는가와, page 버퍼 하나의 최대 byte다(PolyteCapsOf).

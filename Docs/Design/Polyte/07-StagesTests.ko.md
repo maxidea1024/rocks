@@ -18,7 +18,7 @@
 | PY7b | 셰이딩 bin 표, 머티리얼 깊이, 타일 목록, 스텐실 | PY6 |
 | PY7c | `Polyte` 정점 입력, 쿠킹 usage, `BasePass.Polyte`, 자가 검사 장면 PY | PY7a, PY7b |
 | PY8 | 머티리얼 래스터(5.7절): Masked, pixel depth offset, WPO. 머티리얼 velocity와 motion vector offset(6.1.2절) | PY7 |
-| PY8a | 섹션 상태 bit, cluster를 bin으로 나누기, 정점 입력 `Polyte`의 depth pass, `Polyte.MaterialRaster` | PY7 |
+| PY8a | 섹션 상태 bit, cluster를 bin으로 나누기, 머티리얼 래스터 셰이더와 pass | PY7 |
 | PY8b | 타일로 그리는 머티리얼 velocity와 motion vector offset, 타일 목록 한 번만 만들기, 장면 PY 넓히기 | PY8a |
 | PY9 | 그림자, custom depth, 선택·집기, 카드 캡처, ISM. 끝나면 Windows 프로필의 `polyte`를 켠다(PYD25) | PY8 |
 | PY10 | page 스트리밍(4.2–4.5절), 화질 배율, 나머지 시각화·통계, 에디터(메시 편집기 Polyte 설정 적용·통계, view 메뉴), 품질 묶음 | PY9 |
@@ -51,7 +51,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 - Sandbox `RunPolyteExportChecks`(PY6b): 렌더러가 쓰는 `PolyteViewGpu`를 장면 깊이보다 작은 view 사각형에 돌린다. 내보낸 깊이가 visibility buffer와 픽셀마다 bit까지 같고 사각형 밖은 비어 있다. velocity는 깊이에서 되살린 자리를 이전 변환과 이전 카메라로 옮긴 CPU 값과 맞고, 쓰지 않는 인스턴스에는 표지가 남는다. Main과 Post 사이에 더 가까운 깊이가 들어오면 그 뒤의 픽셀은 깊이도 velocity도 바꾸지 않는다.
 - 같은 시험의 시각화(PY6c): 그린 화면에 세 종류를 칠한다. 같은 cluster나 삼각형의 픽셀은 색상이 같고 이웃한 것끼리는 대부분 다르다. Raster Mode는 목록의 하드웨어 bit와 맞고, 음영은 구의 법선과 평균 0.05 안에서 맞는다. 가려진 픽셀과 빈 픽셀은 원래 색의 1/4이다.
 - 생성 원문의 기울기(PY7a): 텍스처 좌표의 식마다 golden 원문과, 같은 머티리얼을 두 방식으로 컴파일해 본다. GPU probe는 큰 삼각형 하나에서 하드웨어 미분과 생성한 기울기가 같은지 본다.
-- 머티리얼 래스터(PY8a): Sandbox에서 bin마다 목록에 든 cluster의 집합이 CPU로 센 것과 같고, 고정 래스터가 그 섹션의 삼각형을 그리지 않는다. 목록 용량을 작게 하면 Warning이 나고 몇 프레임 뒤 같아진다.
+- 머티리얼 래스터(PY8a): Sandbox `RunPolyteMaterialClusterChecks`는 섹션이 둘인 구에서 bin마다 목록에 든 cluster의 집합이 CPU로 센 것과 같은지 본다. 두 섹션이 bin 하나를 쓰는 cluster는 한 번만 들고, Main과 Post가 나눠 고른 프레임은 단계마다 자기 것만 든다. 목록이 짧으면 들어간 만큼만 그리고 필요한 수가 카운터에 남는다. 용량이 그 수로 자라는 것은 단위 시험 `PolyteCullCounters_*`가 본다. `RunPolyteRasterChecks`에는 고정 래스터가 건너뛰는 머티리얼 래스터 섹션이 들어 있다. 픽셀의 그림은 PY8b의 장면 PY가 본다.
 - 머티리얼 velocity(PY8b): 장면 PY에서 WPO, pixel depth offset, temporal 반응성, motion vector offset을 보통 메시와 견준다. 멈춘 인스턴스에는 표지가 남는다.
 - 셰이딩 bin(CPU, PY7b): 같은 키는 같은 번호, 섹션이 없어지면 번호를 다시 씀, 플래그만 바뀐 행도 다시 올림, 넘침. Sandbox `RunPolyteShadingChecks`: 타일 목록에 적힌 (타일, bin)의 집합이 머티리얼 깊이를 CPU로 센 것과 정확히 같고 겹친 것이 없다. 스텐실은 받는 bin의 보이는 픽셀에만 선다.
 - 자가 검사 장면 PY {76}(PY7c): 구 둘을 보통 메시와 Polyte로 그려 GBuffer와 장면 색을 픽셀마다 견준다. 왼쪽 구는 tangent를 담았고, 오른쪽 구는 tangent를 UV에서 만들며 음수 배율로 눌린 변환이다. 구마다 위 반구는 `M_PolyteAttributes`, 아래 반구는 엔진 기본 머티리얼이다. 광원은 없고, Polyte는 원래 삼각형을 그대로 고르게 한다. GBuffer 저장과 Layered 저장을 모두 본다. `M_PolyteAttributes`는 UV 둘, 정점 색, tangent 공간 법선, `Ddx`와 `Ddy`를 GBuffer의 다른 자리에 그대로 내보내므로 속성 하나가 틀리면 어느 것인지 바로 드러난다. 기울기는 emissive로 견준다. 두 그림은 프레임 번호가 8로 나눠 같은 나머지인 프레임에서 읽는다. Layered 저장이 프레임마다 다른 잡음으로 값을 흩기 때문이다.
@@ -97,6 +97,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 | PYD31 | 머티리얼 래스터는 하드웨어만이다 | 5.7절. 머티리얼마다의 compute 래스터는 셰이더 수를 늘리고, 하드웨어 quad가 주는 미분을 다시 만들어야 한다. 그림은 같고 속도만 다르다. 이름 있는 차이다 |
 | PYD32 | 래스터 bin은 셰이딩 bin의 번호다 | 번호 표와 넘침 규칙이 하나로 남는다. 상태 word에 자리도 더 필요 없다 |
 | PYD33 | 머티리얼 velocity는 셰이딩 타일로 그린다 | 삼각형을 다시 래스터하면 가까운 깊이와 정확히 같은 픽셀을 다시 찾아야 한다. visibility buffer에서 읽으면 보이는 픽셀만 한 번씩 계산한다. UE는 base pass 셰이딩에서 함께 쓰지만 Rocks의 velocity는 base pass 앞이다 |
+| PYD34 | 머티리얼 래스터는 전용 머티리얼 셰이더 타입 둘이다 | depth pass의 타입을 다시 쓰면 필요한 장치 기능(픽셀 셰이더의 저장 이미지)과 자원 배치를 정점 입력마다 다르게 적어야 하는데, 셰이더 타입은 그것을 타입마다 하나만 가진다. 보통 메시의 depth pass가 그 기능을 요구하게 되면 안 된다 |
 
 ## 7.4 선행 요구
 

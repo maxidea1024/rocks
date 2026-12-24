@@ -37,6 +37,7 @@ PolyteCullCounters DecodePolyteCullCounters(Span<const uint8> bytes) noexcept {
     counters.visible = read(layout::PolyteStateVisible);
     counters.softwareClusters = read(layout::PolyteStateSoftware);
     counters.hardwareClusters = read(layout::PolyteStateHardware);
+    counters.materialClusters = read(layout::PolyteStateMaterialClusters);
     return counters;
 }
 
@@ -50,6 +51,8 @@ PolyteCullGrowth GrowPolyteCullCapacity(const PolyteCullCapacity& capacity,
                                                 settings.maxCandidateClusters, out.overflow);
     out.capacity.visible = GrownPolyteCapacity(capacity.visible, counters.visible,
                                                settings.maxVisibleClusters, out.overflow);
+    out.capacity.material = GrownPolyteCapacity(capacity.material, counters.materialClusters,
+                                                settings.maxMaterialClusters, out.overflow);
     return out;
 }
 

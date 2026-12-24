@@ -142,6 +142,9 @@ struct ImportedTexture;
 struct ImportedBuffer;
 struct MaterialDraw;
 struct MorphFrameData;
+namespace polyte_bins {
+struct Draw;
+} // namespace polyte_bins
 struct RenderMesh;
 class RenderScene;
 struct MeshPassParameters;
@@ -2111,7 +2114,7 @@ private:
         uint32 pixelRenderTargetMask = 0;
         SharedConstantSlotMap slotMap;
         UniquePtr<ShaderResourceMap> resourceMap;
-        // Polyte 정점 입력 pass의 PolyteSurfaceParameters 지도다(다른 pass는 null).
+        // Polyte 정점 입력 pass의 자원(OpenMaterialPass의 polyteLayout) 지도다(다른 pass는 null).
         UniquePtr<ShaderResourceMap> polyteMap;
         uint32 constantSlots[2] = {};
         uint32 sharedWrapSlots[2] = {};
@@ -2371,12 +2374,14 @@ private:
         // skinned와 같은 규칙).
         UniquePtr<MaterialGpu> particles[ParticleShapeCount];
         bool particleFallbackReported[ParticleShapeCount] = {};
-        // Polyte 정점 입력의 GBuffer pass다(Docs/Design/Polyte 6.2.3절).
+        // Polyte 정점 입력의 GBuffer pass와, depth 자리의 머티리얼 래스터다(Docs/Design/Polyte
+        // 6.2.3절과 5.7절).
         // RenderMaterial::polyteShaders가 거짓이면 null이다.
         UniquePtr<MaterialGpu> polyte;
     };
 
-    // Polyte 정점 입력의 GBuffer pass를 target에 연다. 실패 원인 또는 nullptr이다.
+    // Polyte 정점 입력의 GBuffer pass와 머티리얼 래스터를 target에 연다. 실패 원인 또는
+    // nullptr이다.
     const char* PreparePolytePasses(graphics::Device& device, const RenderMaterial& found,
                                     uint32 textureCount, uint32 renderPaths,
                                     MaterialGpu& target) noexcept;
@@ -2484,9 +2489,10 @@ private:
                                                  graphics::CullMode cull, uint32 stride,
                                                  uint32 sampleCount,
                                                  const CustomDepthStencil& customStencil) noexcept;
-    Result<void> OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
-                                  uint32 pixelEntry, uint32 textureCount, MaterialPassShaders& out,
-                                  bool polyte = false) noexcept;
+    Result<void>
+    OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
+                     uint32 pixelEntry, uint32 textureCount, MaterialPassShaders& out,
+                     const shader::ShaderParameterLayout* polyteLayout = nullptr) noexcept;
     // 머티리얼 compute pass를 연다(44.5g절 VC8a — UE SetupComputeBindings): layout 하나로 공유
     // 상수 지도·자원 지도·머티리얼 자리를 만든다. names는 파이프라인 이름 표다(쓰기 텍스처는
     // 구조체 멤버가 아니라 이 표로 자리를 정한다).
@@ -2734,6 +2740,36 @@ private:
     // layered면 다층 저장 view라 GBuffer 거부 규칙이 없다.
     uint32 ViewShadingModelMask(graphics::Device& device, Span<const InstanceBatch> batches,
                                 bool layered) noexcept;
+    // bin 하나의 그리기를 out에 적는다. state는 pass의 상태이고 셰이더와 그리기 상수는 이 함수가
+    // 채운다. 거짓이면 그리지 않는다(이유는 머티리얼마다 한 번 로그에).
+    bool RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteShadingBin& bin,
+                             MaterialGpu& material, const MaterialPassShaders& shaders,
+                             const graphics::PipelineDesc& state, GraphPassAccesses& accesses,
+                             Array<ImportedTexture>& importedTextures,
+                             Array<GraphTexture>& declared, polyte_bins::Draw& out) noexcept;
+    // 머티리얼이 깊이를 정하는 섹션을 visibility buffer에 그리는 pass의 입력이다(Docs/Design/Polyte
+    // 5.7절). view 하나의 Main과 Post가 같은 값을 쓴다.
+    struct PolyteMaterialRasterInputs {
+        const PolyteViewInputs* view = nullptr;
+        // 이 view의 bin이다. 머티리얼 래스터가 필요 없는 bin은 건너뛴다.
+        Span<const PolyteShadingBin> bins;
+        const SharedConstantBindings* bindings = nullptr;
+        const MeshPassParameters* parameters = nullptr;
+        graphics::Viewport viewport;
+        graphics::ScissorRect scissor;
+    };
+
+    // view의 bin 가운데 머티리얼 래스터가 필요한 것이 있는가다. 머티리얼을 준비한다.
+    bool NeedsPolyteMaterialRaster(graphics::Device& device,
+                                   Span<const PolyteShadingBin> bins) noexcept;
+    // 고정 기능 래스터 바로 뒤에 부른다(PolyteMaterialRasterHook). accesses에는 부르는 쪽이
+    // parameters가 읽는 자원을 미리 선언한다. 오류: 할당·그래프 기록 실패.
+    Result<void> AddPolyteMaterialRaster(const SceneGpuFrame& frame,
+                                         const PolyteMaterialRasterInputs& inputs,
+                                         const PolyteViewOutput& drawn,
+                                         const PolyteMaterialClusterOutput& clusters,
+                                         GraphPassAccesses& accesses,
+                                         Array<ImportedTexture>& importedTextures) noexcept;
     // Polyte 픽셀을 머티리얼로 칠하는 pass의 입력이다(Docs/Design/Polyte 6.2.3절).
     struct PolyteBasePassInputs {
         const PolyteViewInputs* view = nullptr;

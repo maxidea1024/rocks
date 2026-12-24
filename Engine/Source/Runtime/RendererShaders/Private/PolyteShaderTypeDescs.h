@@ -17,7 +17,9 @@ inline constexpr shader::ShaderParameterLayout CullLayouts[] = {
 inline constexpr shader::ShaderParameterLayout RasterLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteRasterParameters>(),
     shader::ShaderParameterLayoutOf<PolyteRasterConstants>()};
-
+inline constexpr shader::ShaderParameterLayout MaterialClusterLayouts[] = {
+    shader::ShaderParameterLayoutOf<PolyteMaterialClusterParameters>(),
+    shader::ShaderParameterLayoutOf<PolyteMaterialClusterConstants>()};
 inline constexpr shader::ShaderParameterLayout ExportLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteExportParameters>(),
     shader::ShaderParameterLayoutOf<PolyteExportConstants>()};
@@ -102,6 +104,15 @@ inline constexpr shader::ShaderTypeDesc RasterHardwareVertexDesc = MakeRasterTyp
 inline constexpr shader::ShaderTypeDesc RasterHardwarePixelDesc =
     MakeRasterType(PolyteRasterHardwarePixelType, "/Engine/Private/Polyte/PolyteRasterHardware.rsf",
                    shader::ShaderStagePixel, shader::ShaderFeaturePixelStorage);
+inline constexpr shader::ShaderTypeDesc MaterialClusterCountComputeDesc =
+    MakeComputeType(PolyteMaterialClusterCountComputeType,
+                    "/Engine/Private/Polyte/PolyteMaterialClusters.rsf", MaterialClusterLayouts);
+inline constexpr shader::ShaderTypeDesc MaterialClusterArgsComputeDesc =
+    MakeComputeType(PolyteMaterialClusterArgsComputeType,
+                    "/Engine/Private/Polyte/PolyteMaterialClusters.rsf", MaterialClusterLayouts);
+inline constexpr shader::ShaderTypeDesc MaterialClusterListComputeDesc =
+    MakeComputeType(PolyteMaterialClusterListComputeType,
+                    "/Engine/Private/Polyte/PolyteMaterialClusters.rsf", MaterialClusterLayouts);
 inline constexpr shader::ShaderTypeDesc DepthExportPixelDesc = MakeSurfaceType(
     PolyteDepthExportPixelType, "/Engine/Private/Polyte/PolyteExport.rsf", ExportLayouts);
 inline constexpr shader::ShaderTypeDesc VelocityExportPixelDesc = MakeSurfaceType(

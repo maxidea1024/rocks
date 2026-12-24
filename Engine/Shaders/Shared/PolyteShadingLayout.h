@@ -34,6 +34,10 @@ ROCKS_POLYTE_SHADING_CONSTANT PolyteBinStateWritten = 2u;
 ROCKS_POLYTE_SHADING_CONSTANT PolyteBinArgumentWords = 4u;
 ROCKS_POLYTE_SHADING_CONSTANT PolyteBinArgsGroupSize = 64u;
 
+// ---- 머티리얼 래스터의 cluster 목록(5.7.2절) ----
+// bin 상태 뒤에 목록이 이어진다. 그룹 하나가 맡는 cluster 수다.
+ROCKS_POLYTE_SHADING_CONSTANT PolyteMaterialClusterGroupSize = 64u;
+
 // ---- bin의 플래그(PolyteBinFlags) ----
 ROCKS_POLYTE_SHADING_CONSTANT PolyteBinReceivesDecals = 1u;
 

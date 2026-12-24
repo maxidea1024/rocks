@@ -213,6 +213,7 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
     lists_.capacity.nodes = math::Clamp(capacity_.nodes, 1u, deviceLimit);
     lists_.capacity.clusters = math::Clamp(capacity_.clusters, 1u, deviceLimit);
     lists_.capacity.visible = math::Clamp(capacity_.visible, 1u, deviceLimit);
+    lists_.capacity.material = math::Clamp(capacity_.material, 1u, deviceLimit);
     lists_.candidateCount = static_cast<uint32>(inputs.candidates.Size());
     struct Request {
         GraphBuffer* target;
@@ -429,11 +430,13 @@ void PolyteCullGpu::Accept(const PolyteCullCounters& counters,
     if (grown.overflow && !overflowReported_) {
         overflowReported_ = true;
         Log::Warning(LogRenderer,
-                     "Polyte culling lists are full: {Nodes} nodes, {Clusters} candidate clusters "
-                     "and {Visible} visible clusters are needed, so some clusters are not drawn. "
-                     "Raise render.polyte.max_nodes, render.polyte.max_candidate_clusters or "
-                     "render.polyte.max_visible_clusters",
-                     counters.nodes, counters.clusters, counters.visible);
+                     "Polyte culling lists are full: {Nodes} nodes, {Clusters} candidate clusters, "
+                     "{Visible} visible clusters and {Material} material clusters are needed, so "
+                     "some clusters are not drawn. Raise render.polyte.max_nodes, "
+                     "render.polyte.max_candidate_clusters, render.polyte.max_visible_clusters or "
+                     "render.polyte.max_material_clusters",
+                     counters.nodes, counters.clusters, counters.visible,
+                     counters.materialClusters);
     }
 
     // 상한을 낮춘 설정은 다음 프레임부터 따른다.

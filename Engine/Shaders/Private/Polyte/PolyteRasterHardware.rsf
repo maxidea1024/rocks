@@ -20,7 +20,7 @@ void PolyteRasterHardwareVertex(uint vertexId : SV_VertexID, uint instanceId : S
     surface = uint2(0u, PolyteCullNone);
     if (index < cluster.triangleCount) {
         const uint state = PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index));
-        if ((state & PolyteSectionHidden) == 0u) {
+        if (IsPolyteSectionFixedRaster(state)) {
             const uint corner = LoadPolyteTriangle(polytePages, cluster, index)[vertexId % 3u];
             position = PolyteClipPosition(LoadPolyteTransform(draw), LoadPolytePosition(polytePages, cluster, corner));
             surface = uint2(PolyteSurfaceCode(visible, index), (state & PolyteSectionTwoSided) != 0u ? PolyteCullNone

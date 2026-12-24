@@ -1,0 +1,131 @@
+// 머티리얼이 깊이를 정하는 Polyte 섹션을 하드웨어로 래스터하는 pass다(머티리얼 셰이더 타입
+// PolyteMaterialRasterVertex·PolyteMaterialRasterPixel — Docs/Design/Polyte 5.7절, UE NaniteRasterizer.usf
+// HWRasterizeVS·HWRasterizePS). WPO·마스크·PDO를 쓰는 머티리얼만 컴파일된다.
+//
+// 그리기 하나가 bin 하나다: MeshDraw.vertexInputRecord가 bin 번호이고 instance 하나가 그 bin의 cluster 하나다. 색과
+// 깊이 대신 visibility buffer에 가장 가까운 값을 남긴다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+// 정점 입력 Polyte가 타일 대신 삼각형을 그린다.
+#define MESH_PASS_POLYTE_RASTER 1
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteMaterialRasterParameters.rsh"
+#include "/Engine/Private/BasePass/MeshPassPolyteTriangle.rsh"
+#include "/Engine/Private/Polyte/PolyteVisibility.rsh"
+#include "/Engine/Shared/PolyteShadingLayout.h"
+#include "/Engine/Shared/PolyteVisibilityLayout.h"
+
+#define POLYTE_RASTER_PIXEL_READS_MATERIAL (MATERIAL_USES_OPACITY_MASK || MATERIAL_USES_PIXEL_DEPTH_OFFSET)
+
+// 삼각형이 버리는 쪽이다: 0이면 양면, 1이면 뒷면, 2면 앞면(음수 배율)이다.
+static const uint MeshPassPolyteCullNone = 0u;
+static const uint MeshPassPolyteCullBack = 1u;
+static const uint MeshPassPolyteCullFront = 2u;
+
+struct MeshPassPolyteCorner {
+    // 이 bin의 것이 아니거나 숨긴 삼각형이면 거짓이고, 나머지 값은 0이다.
+    bool visible;
+    uint row;
+    // 삼각형의 번호(PolyteSurfaceCode)와 버리는 쪽이다.
+    uint2 surface;
+    VertexInputAttributes input;
+};
+
+// 섹션 하나의 상태다(PolyteInstance.rsh의 PolyteSectionState와 같다 — 메시 pass의 GPU Scene을 읽는다).
+uint MeshPassPolyteSectionState(uint row, uint section) {
+    const uint start =
+        (uint)sceneResources_instanceData[row * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].w;
+    return start != 0u ? polyteSections[start - 1u + section] : 0u;
+}
+
+MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
+    const uint bin = MeshDraw.vertexInputRecord;
+    const uint first = polyteBinStateRead.Load((bin * PolyteBinStateWords + PolyteBinStateStart) * 4u);
+    const uint visible = polyteBinStateRead.Load((first + instanceId) * 4u);
+    const PolyteDrawCluster draw = LoadPolyteDrawCluster(visible);
+    const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+    const uint index = vertexId / 3u;
+    MeshPassPolyteCorner result = (MeshPassPolyteCorner)0;
+    if (index < cluster.triangleCount) {
+        const uint state = MeshPassPolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index));
+        const uint shown = state & (PolyteSectionMaterialRaster | PolyteSectionHidden);
+        if (shown == PolyteSectionMaterialRaster && state >> PolyteSectionBinShift == bin) {
+            const uint entry = draw.row * GpuSceneInstanceFloat4Count;
+            const uint flags = (uint)sceneResources_instanceData[entry + GpuSceneCurrentPositionFloat4].w;
+            const bool flipped = (flags & GpuSceneInstanceFlagNegativeDeterminant) != 0u;
+            result.visible = true;
+            result.row = draw.row;
+            result.surface = uint2(PolyteSurfaceCode(visible, index),
+                                   (state & PolyteSectionTwoSided) != 0u ? MeshPassPolyteCullNone
+                                   : flipped                            ? MeshPassPolyteCullFront
+                                                                        : MeshPassPolyteCullBack);
+            result.input = LoadMeshPassPolyteAttributes(draw.place, cluster, index).corners[vertexId % 3u];
+        }
+    }
+
+    return result;
+}
+
+// 삼각형이 버려지는 위치다.
+float4 MeshPassPolyteNoPosition() {
+    return asfloat(0x7FC00000u).xxxx;
+}
+
+bool MeshPassPolyteIsCulled(uint2 surface, bool isFrontFace) {
+    return surface.y == (isFrontFace ? MeshPassPolyteCullFront : MeshPassPolyteCullBack);
+}
+
+// 단계 사이 값이다. PS가 머티리얼 값을 읽지 않으면 위치만 보낸다. TEXCOORD15는 이 pass에서 비어 있다
+// (StaticMeshVertexInput.rsh의 배치).
+struct PolyteMaterialRasterVaryings {
+#if POLYTE_RASTER_PIXEL_READS_MATERIAL
+    VertexInputVaryings vertex;
+#else
+    precise float4 position : SV_Position;
+#endif
+    nointerpolation uint2 surface : TEXCOORD15;
+};
+
+PolyteMaterialRasterVaryings PolyteMaterialRasterVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const MeshPassPolyteCorner corner = LoadMeshPassPolyteCorner(vertexId, instanceId);
+    PolyteMaterialRasterVaryings varyings = (PolyteMaterialRasterVaryings)0;
+#if POLYTE_RASTER_PIXEL_READS_MATERIAL
+    varyings.vertex.position = MeshPassPolyteNoPosition();
+    if (corner.visible) {
+        varyings.vertex = MeshPassMaterialVertex(corner.input, corner.row);
+        varyings.surface = corner.surface;
+    }
+#else
+    varyings.position = MeshPassPolyteNoPosition();
+    if (corner.visible) {
+        varyings.position = MeshPassMaterialClipPosition(corner.input, corner.row);
+        varyings.surface = corner.surface;
+    }
+#endif
+    return varyings;
+}
+
+// 장면 깊이는 머티리얼 셰이더 앞에서 시험한다. PDO는 멀어지는 쪽으로만 밀므로 밀기 전에 가려지면 민 뒤에도 가려진다.
+[earlydepthstencil]
+void PolyteMaterialRasterPixel(PolyteMaterialRasterVaryings varyings, bool isFrontFace : SV_IsFrontFace) {
+    if (MeshPassPolyteIsCulled(varyings.surface, isFrontFace)) {
+        discard;
+    }
+
+#if POLYTE_RASTER_PIXEL_READS_MATERIAL
+    const float4 position = varyings.vertex.position;
+    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings.vertex, isFrontFace);
+    MeshPassClipMask(inputs);
+#else
+    const float4 position = varyings.position;
+#endif
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+    const float depth = MeshPassApplyPixelDepthOffset(inputs);
+#else
+    const float depth = position.z;
+#endif
+    // visibility buffer는 view 사각형만 갖는다.
+    const uint2 pixel = uint2(position.xy - viewRectMin);
+    InterlockedMax(polyteVisibility[pixel], EncodePolyteSurface(depth, varyings.surface.x));
+}

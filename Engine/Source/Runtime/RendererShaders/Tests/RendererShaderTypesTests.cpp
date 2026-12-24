@@ -14,6 +14,7 @@
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Platform/File.h>
 #include <RenderBase/UtilityShaderTypes.h>
+#include <RendererShaders/PolyteShaderTypes.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -162,7 +163,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Radia 간접광 볼륨 CS 다섯(37.5p절 RD9a)이 더해졌다.
     // Polyte culling CS 다섯(Polyte 5.4.3절 PY5)과 래스터 타입 다섯(5.5절 PY6a)이 더해졌다.
     // Polyte 셰이딩 준비 타입 다섯(6.2.2절 PY7b)이 더해졌다.
-    REQUIRE(types.Size() == 424);
+    REQUIRE(types.Size() == 429);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -1075,12 +1076,16 @@ TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
                 polyte.shouldCompile(*type, 0, facts)) {
                 ++compiled;
                 // 표면을 되찾는 자원을 선언해야 리플렉션 대조가 그 멤버를 찾는다.
+                const bool raster = type->nameHash == render::PolyteMaterialRasterVertexType.hash ||
+                                    type->nameHash == render::PolyteMaterialRasterPixelType.hash;
                 REQUIRE(type->parameterLayouts.Size() == 8);
-                CHECK(type->parameterLayouts[7].name == StringView("PolyteSurfaceResources"));
+                CHECK(type->parameterLayouts[7].name ==
+                      (raster ? StringView("PolyteMaterialRasterResources")
+                              : StringView("PolyteSurfaceResources")));
             }
         }
 
-        CHECK(compiled == (supported ? 4u : 0u));
+        CHECK(compiled == (supported ? 6u : 0u));
     }
 }
 

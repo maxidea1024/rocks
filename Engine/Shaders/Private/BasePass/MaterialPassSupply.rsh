@@ -199,7 +199,7 @@ float MaterialPassDepthOfFieldFunctionOf(float depth, uint mode) {
 #define MATERIAL_PASS_SHADOW_DEPTH 0
 #endif
 #define MaterialPassLightBakePass(c) (false)
-#if defined(MESH_PASS_POLYTE)
+#if defined(MESH_PASS_POLYTE) || defined(MESH_PASS_POLYTE_RASTER)
 #define MaterialPassVirtualizedGeometryPass(c) (true)
 #else
 #define MaterialPassVirtualizedGeometryPass(c) (false)

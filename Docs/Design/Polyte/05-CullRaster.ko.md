@@ -160,7 +160,7 @@ visibility buffer는 view의 렌더 크기이고 원점은 view 사각형의 왼
 
 깊이를 머티리얼이 정하는 섹션은 고정 기능 래스터로 그릴 수 없다. WPO(정점), Masked의 opacity mask와 pixel depth offset(픽셀)이 그렇다. 양면은 여기 들지 않는다. 섹션 상태의 bit로 정한다(PYD20).
 
-이런 섹션은 **하드웨어 래스터로만** 그린다(PYD31). 셰이더는 머티리얼 depth pass(`DepthPassVertex`·`DepthPassPixel`)를 정점 입력 `Polyte`로 컴파일한 것이다. UE는 머티리얼마다 compute 래스터도 만든다. 작은 삼각형이 많은 잎사귀에서 빠르지만, 머티리얼마다 셰이더가 하나 더 생기고 opacity mask의 기울기도 스스로 구해야 한다. 최적화로 남긴다.
+이런 섹션은 **하드웨어 래스터로만** 그린다(PYD31). 셰이더는 정점 입력 `Polyte`로만 컴파일하는 머티리얼 셰이더 `PolyteMaterialRasterVertex`·`PolyteMaterialRasterPixel`이다(PYD34). 머티리얼 함수와 mask·offset 규칙은 보통 메시의 depth pass와 같은 것을 부른다. UE는 머티리얼마다 compute 래스터도 만든다. 작은 삼각형이 많은 잎사귀에서 빠르지만, 머티리얼마다 셰이더가 하나 더 생기고 opacity mask의 기울기도 스스로 구해야 한다. 최적화로 남긴다.
 
 ### 5.7.1 bin
 
@@ -177,12 +177,14 @@ view의 bin 가운데 머티리얼 래스터가 필요한 것이 있을 때만, 
 | 1 | `PolyteMaterialClusterCountCompute` | 이번 단계에 더해진 cluster(목록의 앞쪽과 뒤쪽 두 구간)마다, 그 안의 서로 다른 머티리얼 래스터 bin의 cluster 수를 1 늘린다 |
 | 2 | `PolyteMaterialClusterArgsCompute` | bin마다 목록 자리를 나누고 간접 인자 `{384, cluster 수, 0, 0}`을 쓴다 |
 | 3 | `PolyteMaterialClusterListCompute` | bin의 목록에 보이는 cluster 번호를 적는다 |
-| 4 | `Polyte.MaterialRaster` | bin마다 간접 그리기 하나. 대상 없이 visibility buffer에 `InterlockedMax`한다 |
+| 4 | `Renderer.PolyteMaterialRaster` | bin마다 간접 그리기 하나. 색 대상 없이 장면 깊이로 시험만 하고 visibility buffer에 `InterlockedMax`한다 |
 
 - bin의 상태 word와 목록은 버퍼 하나에 둔다. 앞쪽이 상태, 뒤쪽이 목록이다. 버퍼를 나누면 목록을 채우는 셰이더의 raw 버퍼가 다섯이 되어 Vulkan 상한을 넘는다.
 - cluster 하나가 여러 bin에 들 수 있어 목록이 보이는 cluster 수보다 길 수 있다. 용량은 `render.polyte.max_material_clusters`까지 자란다(5.4.4절과 같은 방식). 넘치면 뒤의 cluster가 그 프레임에 빠지고 Warning을 낸다.
-- VS는 `SV_InstanceID`로 bin의 목록에서 cluster를, `SV_VertexID`로 삼각형을 찾는다. 삼각형의 섹션이 그리는 bin의 것이 아니면 NaN 위치를 낸다. 정점 값은 셰이딩 pass와 같은 함수로 만든다. 그래서 두 pass의 WPO가 같다.
+- VS는 `SV_InstanceID`로 bin의 목록에서 cluster를, `SV_VertexID`로 삼각형을 찾는다. 삼각형의 섹션이 그리는 bin의 것이 아니면 NaN 위치를 낸다. 정점 값은 셰이딩 pass와 같은 함수(`MeshPassPolyteTriangle.rsh`)로 만든다. 그래서 두 pass의 WPO가 같다.
 - PS는 보간한 값으로 보통 메시의 depth pass처럼 mask를 시험하고 pixel depth offset을 더한다. 하드웨어가 만든 quad이므로 텍스처의 미분도 그대로다. 앞뒤는 5.5.3절처럼 PS가 고르고, 머티리얼을 평가하기 전에 버린다.
+- 앞의 셋은 이번 단계에 더해진 cluster 수로 간접 dispatch한다. 그 인자는 고정 래스터의 인자 버퍼에 함께 적는다. 표의 줄 수는 준비된 bin이 아니라 view가 쓰는 가장 큰 bin 번호로 정한다. 셰이더는 섹션 상태의 번호를 그대로 자리로 쓰기 때문이다.
+- 래스터 방식 시각화(5.6.2절)는 culling이 고른 방식을 보인다. 머티리얼 래스터의 픽셀도 cluster의 방식대로 칠한다. 이름 있는 차이다.
 - 장면 깊이는 `[earlydepthstencil]`로 먼저 시험한다. pixel depth offset은 멀어지는 쪽으로만 밀므로, 밀기 전 깊이가 가려지면 민 뒤에도 가려진다.
 - 고정 래스터와 만나는 모서리: WPO가 없는 정점의 clip 위치는 두 래스터가 같은 식(`precise`)과 같은 view 값으로 구한다.
 
