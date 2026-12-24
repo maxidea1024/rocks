@@ -51,7 +51,10 @@
 #include <Platform/Fatal.h>
 #include <Platform/File.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiCore/KeyChord.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/ThemeColors.h>
+#include <UiFramework/Application/Commands.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
 
 namespace rocks::editor {
@@ -83,6 +86,10 @@ constexpr TextLiteral MaterialEditorCommandCategory =
 constexpr TextLiteral MaterialEditorHomeText = Loc("MaterialEditor.Commands.Home", "Home");
 constexpr TextLiteral MaterialEditorHomeToolTip =
     Loc("MaterialEditor.Commands.HomeToolTip", "Goes home on the canvas.");
+constexpr TextLiteral MaterialEditorSearchText = Loc("MaterialEditor.Commands.Search", "Search");
+constexpr TextLiteral MaterialEditorSearchToolTip =
+    Loc("MaterialEditor.Commands.SearchToolTip",
+        "Finds expressions and comments in the current Material");
 constexpr TextLiteral MaterialEditorCurveWiresText =
     Loc("MaterialEditor.Commands.CurveWires", "Curve");
 constexpr TextLiteral MaterialEditorCurveWiresToolTip =
@@ -93,11 +100,12 @@ constexpr TextLiteral MaterialEditorLineWiresToolTip =
     Loc("MaterialEditor.Commands.LineWiresToolTip",
         "Draws wires as straight lines with rounded corners.");
 
-// 명령 정의 한 줄이다(단축키 없음 — UE도 없다).
+// 명령 정의 한 줄이다(단축키는 UE와 같이 Search에만 있다).
 struct MaterialEditorCommandRow {
     Guid id;
     TextLiteral label;
     TextLiteral toolTip;
+    ui::CommandChords chords{};
 };
 
 constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
@@ -105,11 +113,16 @@ constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
     {MaterialEditorCurveWiresCommand, MaterialEditorCurveWiresText,
      MaterialEditorCurveWiresToolTip},
     {MaterialEditorLineWiresCommand, MaterialEditorLineWiresText, MaterialEditorLineWiresToolTip},
+    {MaterialEditorSearchCommand,
+     MaterialEditorSearchText,
+     MaterialEditorSearchToolTip,
+     {.primary = {.key = input::Key::F, .control = true}, .secondary = {}}},
 };
 
 // 메뉴 소유자 이름은 모듈 이름이다(다른 편집기 모듈과 같은 관례 — AssetBrowser·Inspector).
 constexpr StringView MaterialEditorMenuOwnerName = "EditorMaterial";
 // 툴바 항목이다(5.8절 ME1c2 세부 7·8).
+constexpr StringView MaterialEditorSearchEntry = "Search";
 constexpr StringView MaterialEditorHomeEntry = "Home";
 constexpr StringView MaterialEditorAutoArrangeEntry = "AutoArrange";
 constexpr StringView MaterialEditorWiresEntry = "Wires";
@@ -291,7 +304,8 @@ Result<void> MaterialEditorRegistration::RegisterCommands(const Shell& shell,
             continue;
         }
 
-        if (auto added = set.Add(row.id, row.label, row.toolTip, {}, MaterialEditorCommandCategory);
+        if (auto added =
+                set.Add(row.id, row.label, row.toolTip, row.chords, MaterialEditorCommandCategory);
             !added) {
             Log::Error(LogEditorMaterial,
                        "The material editor commands could not be defined ({Error})",
@@ -383,6 +397,13 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
     if (added) {
         added = menus.AddSection(token, MaterialEditorToolBarName,
                                  {.name = MaterialEditorGraphSection});
+    }
+
+    if (added) {
+        added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorToolsSection,
+                               MaterialEditorCommandEntry(MaterialEditorSearchEntry,
+                                                          MaterialEditorSearchCommand,
+                                                          ui::icons::Search));
     }
 
     if (added) {

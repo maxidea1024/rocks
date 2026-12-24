@@ -17,6 +17,7 @@
 
 namespace rocks::nodegraph {
 
+class NodePropertyReader;
 class NodePropertyWriter;
 struct GraphNodePrepareArgs;
 
@@ -76,6 +77,15 @@ public:
     // 둔다(Warning). 함수를 읽지 못하면 실패다 — 핀을 모르는 호출 노드를 남기지 않는다.
     Result<void> Adjust(GraphNodePropertyChange& change) noexcept;
 
+    // properties의 에셋 참조 field가 가리키는 에셋이다(없으면 빈 id). 오류: 필드가 없거나 참조가
+    // 아님, Record 오류.
+    static Result<AssetId> ReadReference(nodegraph::NodePropertyReader& properties,
+                                         StringView field) noexcept;
+
+    // 함수 에셋을 열고 그래프가 있는 함수 객체(MaterialFunction)를 돌려준다. 함수 인스턴스는 부모를
+    // 따라간다. 오류: 열기 실패, 부모 없는 인스턴스 NotFound, 부모가 너무 깊음 CapacityExceeded.
+    Result<ObjectHandle> OpenFunction(AssetId function) noexcept;
+
 private:
     // definition이 선언한 참조 가운데 에셋을 저절로 넣는 첫 것이다(텍스처·함수·컬렉션 — 없으면
     // null).
@@ -91,6 +101,8 @@ private:
     Result<void> FillAsset(const material::MaterialNodeDefinition& definition,
                            const material::MaterialAssetReferenceField& reference, AssetId asset,
                            StringView typeName, Array<uint8>& properties) noexcept;
+    Result<AssetId> ReadNodeReference(const material::MaterialNodeDefinition& definition,
+                                      StringView field, Span<const uint8> properties) noexcept;
     // asset 패키지를 열고 대표 객체를 돌려준다.
     Result<ObjectHandle> OpenAsset(AssetId asset) noexcept;
     // 텍스처에 맞는 samplerType을 쓴다. 텍스처가 아니면 쓰지 않고 거짓이다.

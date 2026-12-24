@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-25, 개정 42. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-25, 개정 43. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -88,3 +88,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 40 | 2026-12-24 | ME3b 세부(9장 MEN2a–MEN2c): 노드 메뉴와 Palette의 머티리얼 함수 항목, 함수의 색인 태그. New Comment를 끌어 놓을 때도 선택을 감싼다 |
 | 41 | 2026-12-25 | ME3c 세부(9장 MEN4·MEN9): 노드 키의 명령 셋과 단축키 범주, 여기에 붙이기 |
 | 42 | 2026-12-25 | ME4 세부(10장 MEF1–MEF7): Find Results 탭, Search 명령, 머티리얼 검색 글, 함수 안 찾기. 보기 북마크는 NodeGraph GD-V120 |
+| 43 | 2026-12-25 | ME4 구현에 맞춤(10장 MEF3·MEF4): 노드의 이름과 찾기만 하는 글을 나눔, 읽지 못하는 속성과 함수, 함수 안에서 보는 것 |

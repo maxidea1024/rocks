@@ -341,7 +341,7 @@ TEST(GraphView_ArrangeCommandDefinition) {
     SystemAllocator allocator;
     ui::CommandSet set(allocator);
     REQUIRE(editor::DefineGraphEditorCommands(set));
-    CHECK(set.Commands().Size() == 16);
+    CHECK(set.Commands().Size() == editor::test::GraphEditorCommandCount);
     struct Expected {
         Guid id;
         uint64 low;
@@ -391,7 +391,7 @@ TEST(GraphView_ArrangeCommandDefinition) {
     REQUIRE(partial.Add(editor::GraphAutoArrangeCommand, Text::FromValue("Mine"),
                         Text::FromValue("Mine"), {}));
     REQUIRE(editor::DefineGraphEditorCommands(partial));
-    CHECK(partial.Commands().Size() == 16);
+    CHECK(partial.Commands().Size() == editor::test::GraphEditorCommandCount);
     CHECK(partial.Find(editor::GraphAutoArrangeCommand)->label.SourcePattern() == "Mine");
 }
 

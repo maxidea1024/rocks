@@ -15,7 +15,7 @@ struct GraphNodePinContent {
     Name key;
     nodegraph::PinDirection direction = nodegraph::PinDirection::Input;
     nodegraph::PinKind kind = nodegraph::PinKind::Data;
-    nodegraph::PinTypeId type = 0;
+    nodegraph::PinTypeId type = nodegraph::UnresolvedPinType;
     LinearColor color;
     // 표시 이름이다(빈 Text면 이름 없음 — 흐름 핀).
     Text name;

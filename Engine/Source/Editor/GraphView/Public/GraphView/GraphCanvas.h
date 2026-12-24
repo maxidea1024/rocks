@@ -285,6 +285,22 @@ public:
     // 없음 — 노드가 없으면 Warning과 false). 측정·배치 전이면 다음 배치에서 그 노드 측정 상자
     // 가운데로 옮긴다(UE DeferredMovementTargetObject — 그 사이 보기를 정하면 취소된다).
     bool JumpToNode(Guid node) noexcept;
+    // 보기 북마크다(11.4.14절 GD-V120 — UE Quick Jump). 번호(0–9)마다 보기의 가운데와 배율을 지금
+    // 그래프의 배치에 적고 돌아온다. 적기와 지우기는 undo 되는 편집이라 읽기 전용이면 하지 않는다
+    // (Info). 가기는 배율을 있는 단계로 맞춘다(SetZoomAmount).
+    //
+    // 사용 예:
+    //   (void)canvas->SetQuickJump(1);
+    //   (void)canvas->GoToQuickJump(1);
+    //
+    // 거짓: 모델이 없음, 배치 전, 몸짓 중, 범위 밖 번호, 적힌 것이 없음(가기·지우기), 실행
+    // 실패(Warning).
+    bool SetQuickJump(uint32 number) noexcept;
+    bool GoToQuickJump(uint32 number) noexcept;
+    bool ClearQuickJump(uint32 number) noexcept;
+    bool ClearAllQuickJumps() noexcept;
+    // number번에 적힌 보기다(없으면 빈 Optional).
+    Optional<nodegraph::Bookmark> QuickJump(uint32 number) const noexcept;
     // pin 너머 노드(입력이면 위쪽, 출력이면 아래쪽 — 끝까지)를 선택에 더한다(Select All
     // Input/Output Nodes — 모델 변경 없음, 더한 것이 있으면 true).
     bool SelectLinkedNodes(const GraphPinRef& pin) noexcept;
@@ -331,6 +347,13 @@ public:
     //   canvas->SetPinPresenter(presenter);
     //   canvas->RefreshPinPresentation();   // 에셋 설정이 바뀐 뒤
     void SetPinPresenter(const SharedPtr<GraphPinPresenter>& presenter) noexcept;
+    const SharedPtr<GraphPinPresenter>& PinPresenter() const noexcept {
+        return pinPresenter_;
+    }
+
+    // 노드를 그리는 모양 등록부다(SetVisuals로 준 것, 없으면 기본). 화면과 같은 노드 내용이 필요한
+    // 도구(찾기)가 쓴다. 다음 SetVisuals까지 유효하다.
+    const GraphVisualRegistry& Visuals() const noexcept;
     // 처리기의 바깥 상태가 바뀌었을 수 있다. 다음 배치에서 처리기에 묻고, 바뀌었을 때만 노드를
     // 다시 채운다.
     void RefreshPinPresentation() noexcept;
@@ -461,6 +484,12 @@ public:
     // 사용 예(변수의 노드를 모두 보인다):
     //   (void)canvas->ShowNodes(graph, nodes.View());
     bool ShowNodes(Guid graph, Span<const Guid> nodes) noexcept;
+    // graph로 옮겨 주석을 고르고 상자를 가운데에 둔다(배율은 그대로, 배치 전이면 다음 배치에서).
+    // 거짓: 모델·그래프·주석이 없음(Warning 로그).
+    //
+    // 사용 예(찾은 주석으로 간다):
+    //   (void)canvas->ShowComment(item.graph, item.id);
+    bool ShowComment(Guid graph, Guid comment) noexcept;
     // 선택 노드를 graphDelta만큼 옮긴다(명령 하나, 제목 Nudge Node — UE 방향키). 선택이 없으면 빈
     // 성공이다. 오류는 DeleteSelection과 같다.
     GraphEditResult NudgeSelection(Vec2 graphDelta) noexcept;
@@ -1116,7 +1145,9 @@ private:
     Result<void> CheckContextTarget(GraphContextMenuKind kind, const GraphPinRef& pin) noexcept;
     // 선택 노드 상자에 맞춘 보기다. 측정한 노드가 없으면 없다.
     Optional<GraphViewTransform> ComputeSelectionFit(Vec2 size) noexcept;
-    // 배치 전에 부른 JumpToNode를 측정 뒤 옮긴다(Arrange — size는 패널 크기).
+    // target(노드나 주석)의 상자를 가운데에 둔다(상자나 크기가 없으면 다음 배치에서).
+    void CenterOn(Guid target, const Optional<Box2<float>>& bounds) noexcept;
+    // 배치 전에 부른 JumpToNode·ShowComment를 측정 뒤 옮긴다(Arrange — size는 패널 크기).
     void ApplyPendingJump(Vec2 size) noexcept;
     // 문맥 메뉴 편집 명령을 Execute 하나로 보낸다(빈 목록 false, 실패 Warning).
     bool RunContextCommand(const nodegraph::GraphCommandList& list, const Text& title) noexcept;
@@ -1231,6 +1262,10 @@ private:
     bool SelectConnectedNodes(nodegraph::PinDirection direction) noexcept;
     // 선택 노드 사이 연결이 있거나 마우스 아래 핀 대체가 되는지다.
     bool HasStraightenTarget() const noexcept;
+    // GraphEditor 목록에 보기 북마크 명령을 매핑한다(셋에 없으면 Warning).
+    Result<void> MapQuickJumpCommands(const ui::CommandSet& graphEditor,
+                                      ui::CommandList& list) noexcept;
+    bool ExecuteQuickJumpEdit(const nodegraph::GraphCommandList& list, const Text& title) noexcept;
     // GraphEditor 목록에 정리 명령을 매핑한다(셋에 없는 명령은 Warning).
     Result<void> MapArrangeCommands(const ui::CommandSet& graphEditor,
                                     ui::CommandList& list) noexcept;
@@ -1317,7 +1352,6 @@ private:
     // 연결선 끝점과 화면 안 여부를 정한다(노드 층 배치 뒤).
     void PlaceWires(Vec2 size) noexcept;
     void ClearNodes() noexcept;
-    const GraphVisualRegistry& Visuals() const noexcept;
     // 노드가 지금 그래프의 몇 번째인지 맞춰 노드 층 자리를 정한다.
     usize LayerIndexFor(const nodegraph::Graph& graph, Guid node) const noexcept;
 

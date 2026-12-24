@@ -22,6 +22,8 @@ inline constexpr ui::VectorImageKey MessageLog = ui::VectorImageKey::FromPath("T
 inline constexpr ui::VectorImageKey Clothing = ui::VectorImageKey::FromPath("Tabs/Clothing");
 inline constexpr ui::VectorImageKey PreviewScene =
     ui::VectorImageKey::FromPath("Tabs/PreviewScene");
+// 검색 칸의 돋보기와 같은 그림이다.
+inline constexpr ui::VectorImageKey FindResults = ui::VectorImageKey::FromPath("Common/Search");
 // SoundGraph 편집기 툴바의 Analyzers 단추와 같은 그림이다.
 inline constexpr ui::VectorImageKey Analyzers =
     ui::VectorImageKey::FromPath("SoundGraphEditor/Analyzers");

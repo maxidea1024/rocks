@@ -11,6 +11,7 @@
 
 #include "EditorMaterialLog.h"
 #include "MaterialEditorCommands.h"
+#include "MaterialFindWords.h"
 #include "MaterialNodeAssets.h"
 #include "MaterialPalette.h"
 #include "MaterialPaletteFeed.h"
@@ -35,6 +36,7 @@
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorCommandIds.h>
+#include <GraphView/GraphFindResults.h>
 #include <GraphView/GraphSessionModel.h>
 #include <GraphView/GraphVisualRegistry.h>
 #include <Localization/Loc.h>
@@ -65,6 +67,8 @@ constexpr float MaterialEditorLeftColumnShare = 0.25f;
 constexpr float MaterialEditorDetailsShare = 0.5f;
 // Palette 서랍의 처음 폭이다. UE는 0.14지만 우리 기본 창 폭에서는 노드 이름이 잘려 조금 넓힌다.
 constexpr float MaterialEditorPaletteShare = 0.2f;
+// Find Results 탭을 열 때 Graph 아래에서 차지하는 몫이다(UE 0.2).
+constexpr float MaterialEditorFindResultsShare = 0.2f;
 // self-test Home 검사의 보기 가운데 허용 차이다(그래프 단위 — 배율 단계 반올림).
 constexpr float MaterialEditorSelfCheckTolerance = 1.0f;
 // 노드 메뉴 self-check가 고르는 항목 이름이다(속성 struct가 있는 상수 종류 — ME1e 세부 5).
@@ -75,6 +79,8 @@ constexpr TextLiteral MaterialEditorViewportText = Loc("MaterialEditor.Tab.Viewp
 constexpr TextLiteral MaterialEditorDetailsText = Loc("MaterialEditor.Tab.Details", "Details");
 constexpr TextLiteral MaterialEditorGraphText = Loc("MaterialEditor.Tab.Graph", "Graph");
 constexpr TextLiteral MaterialEditorPaletteText = Loc("MaterialEditor.Tab.Palette", "Palette");
+constexpr TextLiteral MaterialEditorFindResultsText =
+    Loc("MaterialEditor.Tab.FindResults", "Find Results");
 
 // self-check 메모리 클립보드 대역이다(ME1c2b2 — OS 클립보드를 건드리지 않는다). SelfCheck가
 // 도는 동안만 그 지역 글을 가리킨다(소유 스레드 전용 — 그 밖에서는 null이라 읽기·쓰기가
@@ -165,6 +171,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
     Result<void> built = BuildGraph(args);
     if (built) {
         built = BuildPalette(args);
+    }
+
+    if (built) {
+        built = BuildFind(args);
     }
 
     if (built) {
@@ -349,11 +359,14 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
                                                SharedPtr<ui::Element>(canvas_));
     auto paletteSpawner = ui::MakeDockTabSpawner(allocator_, shaper, MaterialEditorPaletteText,
                                                  SharedPtr<ui::Element>(paletteFeed_->Palette()));
-    if (!viewportSpawner || !detailsSpawner || !graphSpawner || !paletteSpawner) {
+    auto findSpawner = ui::MakeDockTabSpawner(allocator_, shaper, MaterialEditorFindResultsText,
+                                              SharedPtr<ui::Element>(find_));
+    if (!viewportSpawner || !detailsSpawner || !graphSpawner || !paletteSpawner || !findSpawner) {
         return Result<void>::Failure(!viewportSpawner  ? viewportSpawner.Error()
                                      : !detailsSpawner ? detailsSpawner.Error()
                                      : !graphSpawner   ? graphSpawner.Error()
-                                                       : paletteSpawner.Error());
+                                     : !paletteSpawner ? paletteSpawner.Error()
+                                                       : findSpawner.Error());
     }
 
     Result<void> ready =
@@ -375,6 +388,12 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     }
 
     if (ready) {
+        ready =
+            area.RegisterSpawner(MaterialEditorFindResultsTab, Text(MaterialEditorFindResultsText),
+                                 {}, ui::DockRole::Panel, true, true, Move(findSpawner.Value()));
+    }
+
+    if (ready) {
         ready = area.SetTabIcon(MaterialEditorViewportTab, panel_icons::Viewport);
     }
 
@@ -388,6 +407,10 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
 
     if (ready) {
         ready = area.SetTabIcon(MaterialEditorPaletteTab, panel_icons::Palette);
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(MaterialEditorFindResultsTab, panel_icons::FindResults);
     }
 
     // 기본 배치: 가운데 Graph, 왼쪽 기둥(위 Viewport·아래 Details), 오른쪽 옆줄에 접은 Palette,
@@ -413,6 +436,11 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
 
     if (ready) {
         ready = area.DockToSidebar(MaterialEditorPaletteTab);
+    }
+
+    if (ready) {
+        ready = area.SetClosedPlace(MaterialEditorFindResultsTab, MaterialEditorGraphTab,
+                                    ui::DockSide::Bottom, MaterialEditorFindResultsShare);
     }
 
     if (ready) {
@@ -445,7 +473,10 @@ Result<void> MaterialEditorWindow::BuildCommands(const MaterialEditorWindowArgs&
 
     auto commands =
         MakeMaterialEditorCommandList(allocator_, args.commandSet, *args.editor->bindings,
-                                      WeakPtr<GraphCanvas>(canvas_), output.Value());
+                                      {.canvas = WeakPtr<GraphCanvas>(canvas_),
+                                       .docks = WeakPtr<ui::DockManager>(docks_),
+                                       .find = WeakPtr<GraphFindResults>(find_)},
+                                      output.Value());
     if (!commands) {
         return Result<void>::Failure(commands.Error());
     }
@@ -840,6 +871,10 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
             passed = false;
         }
 
+        if (!SelfCheckFind(context)) {
+            passed = false;
+        }
+
         return passed;
     }
 
@@ -875,6 +910,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 찾기(10장): 탭을 열어 찾고 결과에서 노드로 간다.
+    if (!SelfCheckFind(context)) {
+        passed = false;
+    }
+
     // 결과 노드 핀(8장): 설정과 연결에 따라 핀이 바뀐다.
     if (!SelfCheckOutputPins(context)) {
         passed = false;
@@ -903,6 +943,7 @@ void MaterialEditorWindow::Release() noexcept {
         preview_->Release();
     }
 
+    ReleaseFind();
     // 캔버스가 클립보드 문맥과 세션 모델에서 손을 뗀 뒤 문맥·모델을 놓는다(캔버스는 탭 생성기가
     // 쥐어 더 오래 살 수 있다 — 갤러리 쪽과 같은 순서).
     if (canvas_) {

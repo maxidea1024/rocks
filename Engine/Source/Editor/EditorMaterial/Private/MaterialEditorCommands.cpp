@@ -4,20 +4,52 @@
 
 #include "MaterialEditorCommands.h"
 
+#include "EditorMaterialLog.h"
+
 #include <EditorMaterial/MaterialEditorIds.h>
 
 #include <Core/Delegate.h>
+#include <Core/Diagnostics/Log.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorActions.h>
+#include <GraphView/GraphFindResults.h>
+#include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Commands.h>
 
 namespace rocks::editor {
 
-Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(Allocator& allocator,
-                                                                 SharedPtr<ui::CommandSet> set,
-                                                                 const ui::BindingManager& bindings,
-                                                                 WeakPtr<GraphCanvas> canvas,
-                                                                 Name outputType) noexcept {
+namespace {
+
+// Search 명령이다. 탭이 닫혔거나 다른 탭 뒤에 있으면 앞으로 가져온다.
+ui::CommandAction MaterialSearchAction(const MaterialEditorCommandTargets& targets) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda(
+                [docks = targets.docks, find = targets.find]() noexcept {
+                    const SharedPtr<ui::DockManager> area = docks.Lock();
+                    const SharedPtr<GraphFindResults> results = find.Lock();
+                    if (!area || !results) {
+                        return;
+                    }
+
+                    if (auto opened = area->OpenTab(MaterialEditorFindResultsTab); !opened) {
+                        Log::Error(LogEditorMaterial,
+                                   "The Find Results tab could not be opened ({Error})",
+                                   ErrorCodeName(opened.Error()));
+                        return;
+                    }
+
+                    results->FocusSearch();
+                }),
+            .canExecute = Delegate<bool()>::CreateLambda([targets]() noexcept {
+                return LockOpenGraphCanvas(targets.canvas) && targets.docks.Lock() &&
+                       targets.find.Lock();
+            })};
+}
+
+} // namespace
+
+Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
+    Allocator& allocator, SharedPtr<ui::CommandSet> set, const ui::BindingManager& bindings,
+    const MaterialEditorCommandTargets& targets, Name outputType) noexcept {
     if (!set || !outputType.IsValid() || outputType.IsNone()) {
         return Result<SharedPtr<ui::CommandList>>::Failure(ErrorCode::InvalidArgument);
     }
@@ -27,6 +59,7 @@ Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(Allocator& allo
         return Result<SharedPtr<ui::CommandList>>::Failure(made.Error());
     }
 
+    const WeakPtr<GraphCanvas>& canvas = targets.canvas;
     // Home의 canExecute가 셋 공유 소유를 쥔다(목록이 부서질 때 함께 놓는다 — 목록은 셋을 참조로
     // 쥔다).
     ui::CommandList& list = *made.Value();
@@ -48,6 +81,10 @@ Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(Allocator& allo
     if (mapped) {
         mapped = list.Map(MaterialEditorLineWiresCommand,
                           GraphWireShapeAction(canvas, GraphWireShape::Line));
+    }
+
+    if (mapped) {
+        mapped = list.Map(MaterialEditorSearchCommand, MaterialSearchAction(targets));
     }
 
     if (!mapped) {

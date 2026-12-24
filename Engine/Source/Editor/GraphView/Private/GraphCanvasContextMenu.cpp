@@ -997,28 +997,54 @@ bool GraphCanvas::JumpToNode(Guid node) noexcept {
 
     const Guid only[] = {node};
     SetSelection(only);
+    CenterOn(node, NodeBounds(node));
+    return true;
+}
+
+void GraphCanvas::CenterOn(Guid target, const Optional<Box2<float>>& bounds) noexcept {
     fitPending_ = false;
     fitSelectionPending_ = false;
     const Vec2 size = GetGeometry().size;
-    const Optional<Box2<float>> bounds = NodeBounds(node);
     if (!bounds || size.x <= 0.0f || size.y <= 0.0f) {
         // 측정·배치 전이면 다음 배치에서 옮긴다(측정 상자 가운데 — 배치 자리는 왼쪽 위라 쓰지
         // 않는다).
-        jumpPending_ = node;
+        jumpPending_ = target;
         InvalidateArrangement();
-        return true;
+        return;
     }
 
     jumpPending_.Reset();
     view_.SetCenter(bounds->Center(), size);
     ViewChanged();
+}
+
+bool GraphCanvas::ShowComment(Guid graph, Guid comment) noexcept {
+    if (auto shown = SetGraph(graph); !shown) {
+        Log::Warning(LogGraphView, "A graph canvas could not show graph {Graph} ({Error})", graph,
+                     ErrorCodeName(shown.Error()));
+        return false;
+    }
+
+    const Guid only[] = {comment};
+    SetSelection({}, only);
+    if (!IsCommentSelected(comment)) {
+        Log::Warning(LogGraphView, "Graph comment {Comment} to show is not in graph {Graph}",
+                     comment, graph);
+        return false;
+    }
+
+    CenterOn(comment, CommentBounds(comment));
     return true;
 }
 
 void GraphCanvas::ApplyPendingJump(Vec2 size) noexcept {
     const Guid target = *jumpPending_;
     jumpPending_.Reset();
-    const Optional<Box2<float>> bounds = NodeBounds(target);
+    Optional<Box2<float>> bounds = NodeBounds(target);
+    if (!bounds) {
+        bounds = CommentBounds(target);
+    }
+
     if (!bounds) {
         Log::Warning(LogGraphView, "Graph node {Node} to jump to was not measured; the view stays",
                      target);

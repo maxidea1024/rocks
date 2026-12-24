@@ -75,25 +75,6 @@ bool NodeTakesTexture(StringView type, IrTextureKind kind) noexcept {
     return true;
 }
 
-// 속성 Record의 field 참조가 가리키는 에셋이다.
-Result<AssetId> ReadReference(Allocator& allocator, const MaterialNodeDefinition& definition,
-                              StringView field, Span<const uint8> properties) noexcept {
-    auto reader = NodePropertyReader::Open(allocator, properties, definition.propertiesSchema());
-    if (!reader) {
-        return Result<AssetId>::Failure(reader.Error());
-    }
-
-    auto reference =
-        reader.Value().OpenStruct(field, GeneratedType<MaterialAssetReference>::Schema());
-    if (!reference) {
-        return Result<AssetId>::Failure(reference.Error());
-    }
-
-    auto asset = reference.Value().ReadGuid(NodeAssetIdField, Guid{});
-    return asset ? Result<AssetId>::Success(AssetId{asset.Value()})
-                 : Result<AssetId>::Failure(asset.Error());
-}
-
 // 참조 field에 asset을 쓴다.
 Result<void> WriteReference(Allocator& allocator, StringView field, AssetId asset,
                             StringView typeName, NodePropertyWriter& writer) noexcept {
@@ -228,6 +209,25 @@ Result<ObjectHandle> MaterialNodeAssets::OpenAsset(AssetId asset) noexcept {
     return packages.Registry().FindChild(packages.Access(), package.Value(), StringView());
 }
 
+Result<AssetId> MaterialNodeAssets::ReadReference(nodegraph::NodePropertyReader& properties,
+                                                  StringView field) noexcept {
+    auto reference = properties.OpenStruct(field, GeneratedType<MaterialAssetReference>::Schema());
+    if (!reference) {
+        return Result<AssetId>::Failure(reference.Error());
+    }
+
+    auto asset = reference.Value().ReadGuid(NodeAssetIdField, Guid{});
+    return asset ? Result<AssetId>::Success(AssetId{asset.Value()})
+                 : Result<AssetId>::Failure(asset.Error());
+}
+
+Result<AssetId> MaterialNodeAssets::ReadNodeReference(const MaterialNodeDefinition& definition,
+                                                      StringView field,
+                                                      Span<const uint8> properties) noexcept {
+    auto reader = NodePropertyReader::Open(allocator_, properties, definition.propertiesSchema());
+    return reader ? ReadReference(reader.Value(), field) : Result<AssetId>::Failure(reader.Error());
+}
+
 Result<bool> MaterialNodeAssets::WriteSamplerType(AssetId texture,
                                                   NodePropertyWriter& writer) noexcept {
     auto object = OpenAsset(texture);
@@ -251,55 +251,56 @@ Result<bool> MaterialNodeAssets::WriteSamplerType(AssetId texture,
     return Result<bool>::Success(true);
 }
 
-Result<void> MaterialNodeAssets::WriteFunctionPins(AssetId function,
-                                                   NodePropertyWriter& writer) noexcept {
-    ObjectRegistry& registry = sources_.packages.Registry();
-    const ObjectAccessContext access = sources_.packages.Access();
-    ObjectHandle source{};
-    if (!function.IsNull()) {
-        auto object = OpenAsset(function);
-        if (!object) {
-            return Result<void>::Failure(object.Error());
-        }
-
-        source = object.Value();
+Result<ObjectHandle> MaterialNodeAssets::OpenFunction(AssetId function) noexcept {
+    auto object = OpenAsset(function);
+    if (!object) {
+        return object;
     }
 
-    // 함수 인스턴스는 부모를 따라간다.
-    for (uint32 depth = 0; !source.IsNull(); ++depth) {
+    ObjectRegistry& registry = sources_.packages.Registry();
+    const ObjectAccessContext access = sources_.packages.Access();
+    ObjectHandle source = object.Value();
+    for (uint32 depth = 0; depth < MaxFunctionParents; ++depth) {
         auto type = registry.AcquireType(access, source);
         if (!type) {
-            return Result<void>::Failure(type.Error());
+            return Result<ObjectHandle>::Failure(type.Error());
         }
 
         if (!type.Value().IsA(TypeIdOf<MaterialFunctionInstance>())) {
-            break;
-        }
-
-        if (depth + 1 == MaxFunctionParents) {
-            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+            return Result<ObjectHandle>::Success(source);
         }
 
         auto instance = registry.Resolve<MaterialFunctionInstance>(access, source);
         auto pointer = instance ? instance.Value().Get()
                                 : Result<MaterialFunctionInstance*>::Failure(instance.Error());
         if (!pointer) {
-            return Result<void>::Failure(pointer.Error());
+            return Result<ObjectHandle>::Failure(pointer.Error());
         }
 
         source = pointer.Value()->parent.Handle();
         if (source.IsNull()) {
-            // 부모가 없거나 사라졌다. 핀을 알 수 없다.
-            return Result<void>::Failure(ErrorCode::NotFound);
+            // 부모가 없거나 사라졌다. 그래프를 알 수 없다.
+            return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
         }
     }
 
-    if (source.IsNull()) {
+    return Result<ObjectHandle>::Failure(ErrorCode::CapacityExceeded);
+}
+
+Result<void> MaterialNodeAssets::WriteFunctionPins(AssetId function,
+                                                   NodePropertyWriter& writer) noexcept {
+    if (function.IsNull()) {
         // 함수를 비웠으면 핀도 없다(기본값 — 쓰지 않는다).
         return Result<void>::Success();
     }
 
-    auto borrow = registry.Resolve<MaterialFunction>(access, source);
+    auto source = OpenFunction(function);
+    if (!source) {
+        return Result<void>::Failure(source.Error());
+    }
+
+    ObjectRegistry& registry = sources_.packages.Registry();
+    auto borrow = registry.Resolve<MaterialFunction>(sources_.packages.Access(), source.Value());
     auto pointer =
         borrow ? borrow.Value().Get() : Result<MaterialFunction*>::Failure(borrow.Error());
     if (!pointer) {
@@ -521,13 +522,12 @@ Result<void> MaterialNodeAssets::Adjust(GraphNodePropertyChange& change) noexcep
         }
 
         auto before =
-            ReadReference(allocator_, *definition, reference->field, node->properties.bytes.View());
+            ReadNodeReference(*definition, reference->field, node->properties.bytes.View());
         if (!before) {
             return Result<void>::Failure(before.Error());
         }
 
-        auto after =
-            ReadReference(allocator_, *definition, reference->field, edit.properties.View());
+        auto after = ReadNodeReference(*definition, reference->field, edit.properties.View());
         if (!after) {
             return Result<void>::Failure(after.Error());
         }

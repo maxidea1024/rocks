@@ -208,6 +208,12 @@ Result<void> GraphCanvas::SetCommands(const ui::CommandSet* generic,
         return arranged;
     }
 
+    // 보기 북마크(11.4.14절 GD-V120)다.
+    if (auto jumps = MapQuickJumpCommands(*graphEditor, *graphList.Value()); !jumps) {
+        commands_ = SharedPtr<ui::CommandList>();
+        return jumps;
+    }
+
     graphEditorCommands_ = Move(graphList.Value());
     return Result<void>::Success();
 }

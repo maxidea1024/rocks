@@ -258,7 +258,7 @@ TEST(GraphView_ReconnectReadOnly) {
 }
 
 // 모듈이 셸에 올리는 정의(DefineGraphEditorCommands)다: id 영역 "STRAGRED", 기본 단축키
-// Shift+Delete·Shift+BackSpace, 범주 Graph Editor, 다시 불러도 정리·주석 명령까지 16개. 부모
+// Shift+Delete·Shift+BackSpace, 범주 Graph Editor, 다시 불러도 늘지 않는다. 부모
 // Generic과 겹침 검사 범위가 이어져 Delete(Generic)와 Shift+Delete(GraphEditor)가 따로 찾아진다.
 TEST(GraphView_ReconnectCommandDefinition) {
     CHECK(GraphDeleteAndReconnectCommand.high == 0x5354524147524544ull);
@@ -267,7 +267,7 @@ TEST(GraphView_ReconnectCommandDefinition) {
     ui::CommandSet set(allocator);
     REQUIRE(editor::DefineGraphEditorCommands(set));
     REQUIRE(editor::DefineGraphEditorCommands(set));
-    CHECK(set.Commands().Size() == 16);
+    CHECK(set.Commands().Size() == editor::test::GraphEditorCommandCount);
     const ui::CommandInfo* info = set.Find(GraphDeleteAndReconnectCommand);
     REQUIRE(info != nullptr);
     const ui::KeyChord shiftDelete{.key = input::Key::Delete, .shift = true};

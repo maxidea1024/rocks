@@ -16,6 +16,7 @@ inline constexpr StringView MaterialEditorViewportTab = "MaterialEditor.Viewport
 inline constexpr StringView MaterialEditorDetailsTab = "MaterialEditor.Details";
 inline constexpr StringView MaterialEditorGraphTab = "MaterialEditor.Graph";
 inline constexpr StringView MaterialEditorPaletteTab = "MaterialEditor.Palette";
+inline constexpr StringView MaterialEditorFindResultsTab = "MaterialEditor.FindResults";
 
 // 머티리얼 편집기 명령 셋이다(5.8절 ME1c2 세부 2 — UE FMaterialEditorCommands, 부모는 GraphEditor
 // 셋). 사용자 단축키 파일이 id로 가리키므로 바꾸지 않는다.
@@ -31,6 +32,8 @@ inline constexpr Guid MaterialEditorHomeCommand{MaterialEditorCommandDomain, 1};
 // 연결선 모양이다(라디오 — 창마다, 기본 Curve).
 inline constexpr Guid MaterialEditorCurveWiresCommand{MaterialEditorCommandDomain, 2};
 inline constexpr Guid MaterialEditorLineWiresCommand{MaterialEditorCommandDomain, 3};
+// Find Results 탭을 앞에 열고 검색 칸에 초점을 준다(10.2절 MEF2 — UE FindInMaterial).
+inline constexpr Guid MaterialEditorSearchCommand{MaterialEditorCommandDomain, 4};
 
 // 키로 노드를 만드는 명령 셋이다(9.2절 MEN4 — UE FMaterialEditorSpawnNodeCommands, 부모 없음). 키를
 // 누른 채 그래프를 클릭하면 노드가 생긴다. 명령은 어느 목록에도 매핑하지 않는다. 단축키 표에서

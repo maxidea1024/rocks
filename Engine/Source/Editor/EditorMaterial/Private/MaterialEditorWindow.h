@@ -41,10 +41,12 @@ namespace rocks::editor {
 class EditCommands;
 class EditDocument;
 class GraphCanvas;
+class GraphFindResults;
 class GraphNodeEditing;
 class GraphSessionModel;
 class GraphVisualRegistry;
 class MaterialEditorPreferences;
+class MaterialFindWords;
 class MaterialNodeAssets;
 class MaterialPalette;
 class MaterialPaletteFeed;
@@ -78,8 +80,9 @@ struct MaterialEditorWindowArgs {
 
 // 머티리얼 편집기 창 내용이다(Docs/Design/MaterialEditor 5.8절 ME1c1 — UE FMaterialEditor의 탭
 // 탭). 독 영역 하나에 Viewport(미리보기 — 6장)·Details(Inspector 세부 공장 — 머티리얼 객체)·
-// Graph(그래프 세션 캔버스)·Palette(9장) 탭을 등록하고 기본 배치(왼쪽 기둥 0.25 — 위 Viewport·아래
-// Details 1:1, 가운데 Graph, 오른쪽 옆줄에 접은 Palette, Viewport·Graph 탭 줄 숨김)로 연다.
+// Graph(그래프 세션 캔버스)·Palette(9장)·Find Results(10장) 탭을 등록하고 기본 배치(왼쪽 기둥
+// 0.25 — 위 Viewport·아래 Details 1:1, 가운데 Graph, 오른쪽 옆줄에 접은 Palette, Viewport·Graph 탭
+// 줄 숨김)로 연다. Find Results는 닫혀 있고, 열면 Graph 아래다.
 // Release는 캔버스 모델·세부 내용을 놓는다(그 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent
 // 계약). 소유 스레드 전용이다.
 //
@@ -153,7 +156,12 @@ public:
     // Palette 탭의 내용이다(시험·self-test).
     MaterialPalette* Palette() const noexcept;
 
-    // 창 명령 목록이다(편집기 셋 — Home·연결선 Curve·Line, 5.8절 ME1c2 세부 3).
+    // Find Results 탭의 내용이다(시험·self-test).
+    GraphFindResults* Find() const noexcept {
+        return find_.Get();
+    }
+
+    // 창 명령 목록이다(편집기 셋 — Home·연결선 Curve·Line·Search, 5.8절 ME1c2 세부 3).
     const SharedPtr<ui::CommandList>& Commands() const noexcept {
         return commands_;
     }
@@ -173,6 +181,10 @@ private:
     Result<void> BuildGraph(const MaterialEditorWindowArgs& args) noexcept;
     // Palette를 짓고 노드 메뉴에 함수 항목을 잇는다.
     Result<void> BuildPalette(const MaterialEditorWindowArgs& args) noexcept;
+    // 찾기 화면을 짓는다(MaterialEditorWindowFind.cpp).
+    Result<void> BuildFind(const MaterialEditorWindowArgs& args) noexcept;
+    // 찾기 화면에서 검색 글과 캔버스를 뗀다.
+    void ReleaseFind() noexcept;
     Result<void> BuildDocks(const MaterialEditorWindowArgs& args) noexcept;
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
     // 고른 노드를 Details에 잇는다(MaterialEditorWindowDetails.cpp — 결과 노드 종류를 정한 뒤).
@@ -209,6 +221,10 @@ private:
     // Multiply를 그래프의 빈 곳에 끌어 놓으면 노드가 하나 늘고 undo 하나로 사라진다. 읽기 전용
     // 문서면 놓을 수 없음을 본다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckPalette(const PanelSelfCheckContext& context) noexcept;
+    // 찾기 self-check다(MaterialEditor 10.4절): Search 명령이 탭을 열어 검색 칸에 초점을 주고, 찾은
+    // 핀에서 그 노드로 가며, 맞는 것이 없으면 그렇게 알린다. 끝나면 탭을 닫는다. 프레임을 그릴 수
+    // 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckFind(const PanelSelfCheckContext& context) noexcept;
     // 노드 속성 self-check다(MaterialEditor 7.5절 ME2b·ME2d): 새 Constant3을 고르면 Details가 그
     // 속성이고, 색 바꾸기와 기준값 되돌리기가 undo 하나씩이며, 끄는 동안 노드가 따라 바뀌고
     // 취소하면 돌아온다. 결과 노드가 든 선택과 빈 선택은 머티리얼이고 섞인 선택은 설명만 함께
@@ -246,6 +262,9 @@ private:
     UniquePtr<MaterialNodeAssets> nodeAssets_;
     // Palette와 노드 메뉴의 항목을 댄다(9.2절 — Release가 캔버스를 놓기 전에 멈춘다).
     UniquePtr<MaterialPaletteFeed> paletteFeed_;
+    // 찾기 화면이 쓰는 머티리얼 검색 글이다(nodeAssets_를 쓴다 — Release가 화면에서 뗀 뒤 부순다).
+    UniquePtr<MaterialFindWords> findWords_;
+    SharedPtr<GraphFindResults> find_;
     SharedPtr<MaterialPreview> preview_;
     SharedPtr<ui::DockManager> docks_;
     // 고른 노드의 대리 편집이다(Details가 놓은 뒤 부순다).

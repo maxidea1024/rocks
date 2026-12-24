@@ -13,6 +13,11 @@ inline constexpr ui::VectorImageKey ConnectConversion =
 // 놓으면 새 노드를 고른다(노드 상자와 더하기 — UE Graph.ConnectorFeedback.NewNode).
 inline constexpr ui::VectorImageKey PlaceNode = ui::VectorImageKey::FromPath("GraphView/PlaceNode");
 
+// 찾은 결과 줄의 노드와 주석이다(UE GraphEditor.NodeGlyph).
+inline constexpr ui::VectorImageKey FindNode = ui::VectorImageKey::FromPath("GraphView/FindNode");
+inline constexpr ui::VectorImageKey FindComment =
+    ui::VectorImageKey::FromPath("GraphView/FindComment");
+
 // 주석 상자의 오른쪽 아래 크기 조절 손잡이다(빗금 셋 — UE Graph.Node.Comment.Handle).
 inline constexpr ui::VectorImageKey CommentHandle =
     ui::VectorImageKey::FromPath("GraphView/CommentHandle");
