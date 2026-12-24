@@ -33,9 +33,9 @@ struct AudioFunction {
 // 서술자(SparksVm 6a절): 수신자 `x` Ref, 사운드 에셋 값 `x` Ref, 위치 `v3` Scalar 3(f64), 결과
 // `?<x>` Ref·`b` Scalar·`void`.
 constexpr AudioFunction AudioFunctions[] = {
-    {"World.Audio.Play2D", "Play2D", "x,x>void", "(sound: SoundAsset)"},
-    {"World.Audio.PlayAt", "PlayAt", "x,x,v3>void", "(sound: SoundAsset, location: vec3)"},
-    {"World.Audio.StartLoop", "StartLoop", "x,x>?<x>", "(sound: SoundAsset): LoopHandle?"},
+    {"World.Audio.Play2D", "Play2D", "x,x>void", "(sound: SoundSource)"},
+    {"World.Audio.PlayAt", "PlayAt", "x,x,v3>void", "(sound: SoundSource, location: vec3)"},
+    {"World.Audio.StartLoop", "StartLoop", "x,x>?<x>", "(sound: SoundSource): LoopHandle?"},
     {"LoopHandle.IsPlaying", "IsPlaying", "x>b", "(): bool"},
     {"LoopHandle.Stop", "Stop", "x>void", "()"},
     {"LoopHandle.Pause", "Pause", "x>void", "()"},

@@ -503,7 +503,8 @@ Result<bool> Workspace::Load(platform::FileSystem& files, Span<const StringView>
                 continue;
             }
 
-            const bool schema = HasExtension(entry.name.View(), SchemaExtension);
+            const bool schema = HasExtension(entry.name.View(), SchemaExtension) ||
+                                HasExtension(entry.name.View(), HostDefinedSchemaExtension);
             if (!schema && !HasExtension(entry.name.View(), DictionaryExtension)) {
                 continue;
             }

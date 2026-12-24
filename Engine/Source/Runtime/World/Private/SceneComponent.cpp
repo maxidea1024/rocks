@@ -441,6 +441,19 @@ Result<void> SceneComponent::SetRelativeRotation(const Quatd& rotation) noexcept
     return SetRelativeTransform(transform);
 }
 
+Rotator<double> SceneComponent::RelativeRotator() const noexcept {
+    auto rotator = Rotator<double>::TryFromQuaternion(relative_.rotation);
+    return rotator ? rotator.Value() : Rotator<double>();
+}
+
+Result<void> SceneComponent::SetRelativeRotator(const Rotator<double>& rotation) noexcept {
+    if (!rotation.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return SetRelativeRotation(rotation.ToQuaternion());
+}
+
 Result<void> SceneComponent::SetRelativeScale(const Vec3d& scale) noexcept {
     Transform transform = relative_;
     transform.scale = scale;
@@ -914,6 +927,11 @@ Quatd SceneComponent::WorldQuaternion() const noexcept {
     // UE Relative * Socket * Parent: 회전은 Parent.rot × Socket.rot × (앵커.rot) × Relative.rot이다
     // (socket은 이름이 비어도 묻는다).
     return FrameQuaternion() * relative_.rotation;
+}
+
+Rotator<double> SceneComponent::WorldRotation() const noexcept {
+    auto rotator = Rotator<double>::TryFromQuaternion(WorldQuaternion());
+    return rotator ? rotator.Value() : Rotator<double>();
 }
 
 Result<Transform> SceneComponent::TryWorldTransform() const noexcept {

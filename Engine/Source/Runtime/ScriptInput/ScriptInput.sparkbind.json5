@@ -1,0 +1,25 @@
+{
+    // C++ 함수 없이 ScriptInputBridge가 정의하는 Sparks 선언이다
+    // (Docs/Design/ScriptRuntime/53-EI12.ko.md 53.3절).
+    format: 1,
+    package: "Rocks",
+    module: "ScriptInput",
+    hostDefined: true,
+    types: [
+        // 켜 둔 입력 context다. 값을 버리면 꺼진다.
+        { name: "InputContextHold", id: "0000000053494e50000000484f4c4401", kind: "object", held: true },
+        {
+            extends: "InputSystem",
+            functions: [
+                {
+                    name: "StartContext", id: "0000000053494e500000005354435801", effects: ["acquire"],
+                    parameters: [
+                        { name: "context", type: "InputContext" },
+                        { name: "priority", type: "int" },
+                    ],
+                    returns: "InputContextHold?",
+                },
+            ],
+        },
+    ],
+}

@@ -24,7 +24,7 @@ namespace rocks {
 // 수명을 쥔다(문맥을 놓으면 함께 수거된다). 저장·복제되지 않는다.
 //
 // 스레드: World의 게임 스레드에서만 접근한다.
-ROCKS_CLASS(ScriptType)
+ROCKS_CLASS(ScriptType, Name = "AudioSystem")
 class ROCKS_SCRIPTWORLD_API ScriptAudioSystem : public Object {
     ROCKS_GENERATED_BODY()
 

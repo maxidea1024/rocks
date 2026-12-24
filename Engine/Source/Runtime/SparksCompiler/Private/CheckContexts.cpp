@@ -2057,6 +2057,7 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
 
             const StringView fix =
                 probe ? StringView("Read values and call '@pure' functions only.")
+                : place.Contains("on Start()") ? StringView("Move this code to an event handler.")
                 : contextBits != 0
                     ? StringView("Move this code to a hook or function that allows it, such as "
                                  "'on Start()' or an event handler.")

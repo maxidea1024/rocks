@@ -129,7 +129,7 @@ commands:
   fmt      rewrite each module in the official format (--check: only list the files that differ)
   test     run the @test functions of the modules on the headless test host
 options:
-  --schema <folder>   engine binding schemas (*.sparkbind.json) and literal dictionaries
+  --schema <folder>   engine binding schemas (*.sparkbind.json, *.sparkbind.json5) and literal dictionaries
                       (*.sparkdict.json); may repeat
   --out <folder>      the output folder of 'build'
   --program <file>    'build' also writes the program list (load order and hashes) and removes

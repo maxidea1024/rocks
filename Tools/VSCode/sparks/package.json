@@ -53,7 +53,7 @@
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "Engine binding schema folders (`*.sparkbind.json`) passed to the server as `initializationOptions.schemas`. Relative paths are resolved against the first workspace folder."
+          "markdownDescription": "Engine binding schema folders (`*.sparkbind.json`, `*.sparkbind.json5`) passed to the server as `initializationOptions.schemas`. Relative paths are resolved against the first workspace folder."
         },
         "sparks.trace.server": {
           "type": "string",

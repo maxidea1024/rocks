@@ -1,0 +1,76 @@
+// host 정의 선언 파일(`<모듈>.sparkbind.json5`)의 모든 함수·이벤트·유지 자원·오류 case를 부른다.
+// 만들지 않고 링크만 한다: 선언의 ID나 서술자가 C++ 정의와 어긋나면 프로그램이 열리지 않는다.
+class EveryHostMember : Actor {
+    @edit var Placed: PrefabAsset?;
+    @edit var SpawnedKind: Class<Actor>?;
+    @edit var AddedKind: Class<Component>?;
+    @edit var Effect: SoundSource?;
+    @edit var MenuContext: InputContext?;
+    var Music: LoopHandle?;
+    var Menu: InputContextHold?;
+    var Seen: int = 0;
+
+    on this.TriggerEntered(other: Actor, trigger: PrimitiveComponent) {
+        Count(other, trigger);
+    }
+
+    on this.TriggerExited(other: Actor, trigger: PrimitiveComponent) {
+        Count(other, trigger);
+    }
+
+    on this.CollisionEntered(other: Actor, hit: HitResult) {
+        _ = hit;
+        Count(other, null);
+    }
+
+    on this.CollisionExited(other: Actor, hit: HitResult) {
+        _ = hit;
+        Count(other, null);
+    }
+
+    fn Count(other: Actor, trigger: PrimitiveComponent?) {
+        if (other != this || trigger != null) { Seen += 1; }
+    }
+
+    fn Spawn(): Result<Actor> {
+        let prefab = Placed ?? return Error.InvalidArgument;
+        let kind = SpawnedKind ?? return Error.InvalidArgument;
+        let part = AddedKind ?? return Error.InvalidArgument;
+        let made = try World.Spawn(prefab, Transform());
+        let other = try World.SpawnActor(kind, Transform());
+        let extra = try made.AddComponent(part);
+        extra.RequestDestroy();
+        return other;
+    }
+
+    fn Sounds() {
+        let sound = Effect ?? return;
+        World.Audio.Play2D(sound);
+        World.Audio.PlayAt(sound, Location);
+        Music = World.Audio.StartLoop(sound);
+        if (Music?.IsPlaying() ?? false) { Music?.Pause(); }
+        if (Music?.IsPaused() ?? false) { Music?.Resume(); }
+        Music?.Stop();
+    }
+
+    fn OpenMenu() {
+        let context = MenuContext ?? return;
+        Menu = Input.StartContext(context, 10);
+    }
+
+    fn Describe(error: Error): int {
+        switch (error) {
+            case Error.NotFound: { return 0; }
+            case Error.InvalidArgument: { return 1; }
+            case Error.LoadFailed: { return 2; }
+            case Error.SpawnFailed: { return 3; }
+            case Error.NotAuthority: { return 4; }
+            case Error.AlreadyTraveling: { return 5; }
+            case Error.ModuleUnloading: { return 6; }
+            case Error.Unsupported: { return 7; }
+            case Error.Busy: { return 8; }
+            case Error.Failed: { return 9; }
+            default: { return -1; }
+        }
+    }
+}

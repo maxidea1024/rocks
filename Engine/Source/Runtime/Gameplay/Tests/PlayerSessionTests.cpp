@@ -954,6 +954,11 @@ TEST(PlayerSession_NetModeSwitchAndMapNames) {
     CHECK(fixture.Gameplay()->HasAuthority());
     REQUIRE(fixture.Open("Arena"));
     CHECK(!fixture.Gameplay()->HasAuthority());
+    auto visitor = fixture.Current()->SpawnActor<Actor>();
+    REQUIRE(visitor);
+    auto authority = fixture.Current()->With<Actor>(
+        visitor.Value(), [](const Actor& actor) noexcept { return actor.HasAuthority(); });
+    CHECK(authority && !authority.Value());
     CHECK(
         fixture
             .With([](GameInstance& game) noexcept { return game.SetNetMode(NetMode::Standalone); })

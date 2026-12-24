@@ -1,0 +1,495 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "enumCase",
+      "name": "Game/Props/DoorLogic.DoorState.Closed",
+      "id": "388162283f874574be5ddfdc0d0e5ec9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "enumCase",
+      "name": "Game/Props/DoorLogic.DoorState.Open",
+      "id": "4daa2a1fd52a485aa232fd5f326123a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "enumCase",
+      "name": "Game/Props/DoorLogic.DoorState.Opening",
+      "id": "815c45bea8aa43a196eeebb5a5c461b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Characters/PlayerCharacter.PlayerCharacter.CurrentTarget",
+      "id": "9d31439574f243dfa4bb7fc678e00849",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Characters/PlayerCharacter.PlayerCharacter.EquippedSword",
+      "id": "f53e9f6d604f49d2ba30a6c8a8a39a21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Characters/PlayerCharacter.PlayerCharacter.JumpAction",
+      "id": "45ef86910ccd497ab736a353ecbb4fea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Characters/PlayerCharacter.PlayerCharacter.MaxHealth",
+      "id": "d4c758e0325c406a9106d8307b6f2154",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Characters/PlayerCharacter.PlayerCharacter.MoveAction",
+      "id": "f9d573bc528743e58e5c8fb660fdd6f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Characters/PlayerCharacter.PlayerCharacter.MoveSpeed",
+      "id": "20a92a381f31479e8918f8ecbee8662b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.AddedKind",
+      "id": "fc4f685e118640fb92941829c1983a50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Effect",
+      "id": "1a1cfe9f337d4d85b2323080b136b38f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Menu",
+      "id": "c09c10b88e7e4d90acbdd244dc213aef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.MenuContext",
+      "id": "698933e5c68f424f84dbab0f736dc550",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Music",
+      "id": "8db72a866ccd4293a2f5a6e261930f39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Placed",
+      "id": "b9798d13268a4890b3f28e8833e73bf9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Seen",
+      "id": "251fb20782994e4f83c88ebeb99de6a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.SpawnedKind",
+      "id": "0868db6421f849a5afb6242cc25bc0d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/MemberProbe.MemberProbe.Failures",
+      "id": "f43e8eaa0ba74284989e51965934de46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/MemberProbe.MemberProbe.Steps",
+      "id": "653f7e28a55e4cbc88b05e3daf7862e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/SwingDoor.SwingDoor.Angle",
+      "id": "2ba25641d8da45b78e4245bbec962a1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/SwingDoor.SwingDoor.Opened",
+      "id": "54e402cbee2e406482e2d74d6dfe4d1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/SwingDoor.SwingDoor.Seconds",
+      "id": "8c631ddfaf3c467084412f3d5c137fb9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/SwingDoor.SwingDoor.Swing",
+      "id": "f6840a21fe984932b32b6c545406a706",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/SwingDoor.SwingDoor.Yaw",
+      "id": "074b8268c98f42bea0507c5ef6ec7f0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Items/Inventory.Inventory.Held",
+      "id": "ebd5fccb33464f98abfa2689e47e359b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Props/DoorLogic.DoorLogic.Hinge",
+      "id": "3be27662af21439a843dd626b594f3dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Props/DoorLogic.DoorLogic.OpenAngle",
+      "id": "4ba5481c99814b7d9b2ef4ede61e3591",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Props/DoorLogic.DoorLogic.OpenSound",
+      "id": "d8c7b521f21348068682a26b3cd73a46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Props/DoorLogic.DoorLogic.Opened",
+      "id": "51eef865f7d14ccc8dfc614567916a93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Props/DoorLogic.DoorLogic.RequiredKey",
+      "id": "21d7f04e3e1a4ccc9d688861ff0d1913",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Props/DoorLogic.DoorLogic.ShownState",
+      "id": "b86c35acf33c4c34a2a40b21f51c3ef3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Props/DoorLogic.DoorLogic.State",
+      "id": "b56d64b4d36345e480651e0734c418ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Props/DoorLogic.DoorLogic.Swing",
+      "id": "0d011dea287e4e4eb7465b9035969a5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Props/DoorLogic.DoorLogic.SwingSeconds",
+      "id": "8867f7cf6c464a3d8028e66a94dcabb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Characters/PlayerCharacter.PlayerCharacter.on(JumpAction.Triggered)",
+      "id": "658f37a615214dcd9b44fc8da23ab0f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Characters/PlayerCharacter.PlayerCharacter.on(Start)",
+      "id": "e12456f8958940c79f5ddb4d657f2af5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Characters/PlayerCharacter.PlayerCharacter.on(Tick)",
+      "id": "0b334c2598614abc8c9ad604a056eb75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Characters/PlayerCharacter.PlayerCharacter.on(TriggerEnter)",
+      "id": "143efb432804435e92ab6c458fc226a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.on(this.CollisionEntered)",
+      "id": "5ed450558a56453d8a2756f60895952a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.on(this.CollisionExited)",
+      "id": "8500dbeac0ef400fa640b526238f5024",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.on(this.TriggerEntered)",
+      "id": "743d9315a0aa44f6bdf52f54cba44797",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.on(this.TriggerExited)",
+      "id": "2d8eee96b593456a8500f110e4c24b3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Checks/MemberProbe.MemberProbe.on(Start)",
+      "id": "4c6e55dd20cb45b685994c9fb2ea17e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Checks/MemberProbe.MemberProbe.on(Tick)",
+      "id": "690a80ccf132408b9f6e583744d0c3c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Checks/SwingDoor.SwingDoor.on(Start)",
+      "id": "94bee6f535674ff6a6710347fb3edc89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Checks/SwingDoor.SwingDoor.on(Tick)",
+      "id": "dcc9ad601e804998be20dcd032f3a37c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Checks/SwingDoor.SwingDoor.on(this.DoorPushed)",
+      "id": "4c9bfdedb6fb4255b491c118e668bf79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Props/DoorLogic.DoorLogic.on(Disable)",
+      "id": "05d452e99bdf41d3b3c4bca9b543ca2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Props/DoorLogic.DoorLogic.on(Enable)",
+      "id": "587ab59c22b449e4bee91d2dc795c50b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Props/DoorLogic.DoorLogic.on(Owner.Interacted)",
+      "id": "eb68d8eab8f34e9c934c2395d6ec9643",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Props/DoorLogic.DoorLogic.on(State.Changed)",
+      "id": "301cd5338e7d47e8be6e6bb3016ae2f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "Game/Props/DoorLogic.DoorLogic.on(Tick)",
+      "id": "a9bb5cbd762b4a4b9844210c312d29d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "Game/Characters/PlayerCharacter.PlayerCharacter.PickupRange",
+      "id": "b741a5808f30442688695579ccaad5d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "Game/Checks/MemberProbe.MemberProbe.Ball",
+      "id": "06deec898a3940138812af727b0b50ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "Game/Checks/MemberProbe.MemberProbe.Crate",
+      "id": "4fbf610074a24f438e8be15a3ece5bfc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "Game/Checks/MemberProbe.MemberProbe.Pill",
+      "id": "52bfe9f946df4d0ab135b0689d5a48fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "Game/Checks/MemberProbe.MemberProbe.Reporter",
+      "id": "360b33bfed6e430fa320ca798566cf6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "Game/Checks/SwingDoor.SwingDoor.Frame",
+      "id": "9eb9b4d94d874871b4383c57194eb4cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "Game/Checks/SwingDoor.SwingDoor.Panel",
+      "id": "031db753650b438695a3002de4d92dbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "Game/Characters/Enemy.Enemy",
+      "id": "189af369f7bd454b8142fc0de47ddeb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "Game/Characters/PlayerCharacter.PlayerCharacter",
+      "id": "79f074243c954a45acb65b286a6be348",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember",
+      "id": "e84d36330d9b44ad9e85c16172d34d7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "Game/Checks/MemberProbe.MemberProbe",
+      "id": "2f858152754446c89c521ef531b6a73c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "Game/Checks/MemberProbe.OwnerReporter",
+      "id": "4e3a2598114343b1bbd1ccf68a1a0749",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "Game/Checks/SwingDoor.SwingDoor",
+      "id": "f1d1169c68064f51bb2198a1249a34b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "Game/Items/Inventory.Inventory",
+      "id": "0146e2ebfe5b4a8fbbbc239737168654",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "Game/Items/Pickup.Pickup",
+      "id": "9f8edbf1b3544439a4343160df4db892",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "Game/Props/DoorLogic.DoorLogic",
+      "id": "dcc1ade6b3c346cf842acb80e27d5372",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "Game/Props/DoorLogic.DoorState",
+      "id": "301ebf15309e4e6a89164fe21eda8c8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "Game/Weapons/Sword.Sword",
+      "id": "545189cb746a4e3e85c9409b52435813",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

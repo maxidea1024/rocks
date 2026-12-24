@@ -29,10 +29,17 @@ public:
         return boxExtent_;
     }
 
+    // Sparks 계산 속성 BoxExtent의 읽기 쪽이다(축마다 반 크기 cm, scale 전). C++ 코드는 복사하지
+    // 않는 UnscaledBoxExtent를 쓴다.
+    ROCKS_FUNCTION(Pure, ScriptGetter = "BoxExtent") Vec3d BoxExtentValue() const noexcept {
+        return boxExtent_;
+    }
+
     // extent × 월드 scale(성분별, 부호 유지 — UE GetScaledBoxExtent)이다.
     Vec3d ScaledBoxExtent() const noexcept;
 
     // 오류: 비유한·음수 성분(UE는 검증하지 않는다 — 음수는 상자가 뒤집힌다).
+    ROCKS_FUNCTION(ScriptSetter = "BoxExtent")
     Result<void> SetBoxExtent(const Vec3d& extent) noexcept;
 
     // 반 크기 |extent × scale|의 회전 상자다(28.3절).

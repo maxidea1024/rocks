@@ -22,6 +22,10 @@ World& Component::GetWorld() const noexcept {
     return *world_;
 }
 
+WeakObjectRef<Actor> Component::OwnerActor() const noexcept {
+    return WeakObjectRef<Actor>(owner_);
+}
+
 ComponentState Component::GetState() const noexcept {
     return state_;
 }

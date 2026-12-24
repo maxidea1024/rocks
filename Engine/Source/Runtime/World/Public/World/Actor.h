@@ -10,6 +10,7 @@
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
+#include <Object/ClassRef.h>
 #include <Object/Event.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRefArray.h>
@@ -445,8 +446,59 @@ public:
     void SimpleCollisionCylinder(double& radius, double& halfHeight) const noexcept;
 
     // 뿌리 SceneComponent의 월드 위치다(UE AActor::GetActorLocation — 뿌리가 없거나 World 밖이면
-    // 0 벡터, cm).
-    Vec3d ActorLocation() const noexcept;
+    // 0 벡터, cm). Sparks에는 아래 setter와 함께 쓰기 가능한 계산 속성 Location으로 보인다
+    // (Docs/Design/ScriptRuntime 53장 b-D3).
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Location") Vec3d ActorLocation() const noexcept;
+
+    // 뿌리 SceneComponent를 월드 위치(cm)로 옮긴다(UE AActor::SetActorLocation — sweep 없음).
+    // 회전과 scale은 그대로다. 오류: World 밖 InvalidArgument, 뿌리가 없음 NotFound, 그 밖은
+    // SceneComponent::SetWorldLocationAndRotation과 같다(비유한 값·Mobility 위반). 실패하면
+    // 그대로다.
+    //
+    // 사용 예:
+    //   (void)actor.SetActorLocation(actor.ActorLocation() + Vec3d(0.0, 0.0, 100.0));   // 1 m 위로
+    ROCKS_FUNCTION(ScriptSetter = "Location")
+    Result<void> SetActorLocation(const Vec3d& location) noexcept;
+
+    // 뿌리 SceneComponent의 월드 회전(도)이다(UE AActor::GetActorRotation). 뿌리가 없거나 World
+    // 밖이면 0이다. 저장 값은 quaternion이라 Pitch는 −90–90, Yaw·Roll은 −180–180으로 정규화된
+    // 값이 나온다. Sparks 계산 속성 Rotation이다.
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Rotation") Rotator<double> ActorRotation() const noexcept;
+
+    // 뿌리 SceneComponent의 월드 회전(도)을 정한다(UE AActor::SetActorRotation). 위치와 scale은
+    // 그대로다. 오류는 SetActorLocation과 같다.
+    ROCKS_FUNCTION(ScriptSetter = "Rotation")
+    Result<void> SetActorRotation(const Rotator<double>& rotation) noexcept;
+
+    // 뿌리 SceneComponent의 월드 축(단위 벡터)이다(UE GetActorForwardVector·RightVector·UpVector —
+    // 앞 +X, 오른쪽 +Y, 위 +Z). 뿌리가 없으면 월드 축이다(UE와 같다 — 방향으로 바로 쓸 수 있다).
+    //
+    // 사용 예(Sparks):
+    //   Location += GetForwardVector() * (Speed * dt);
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "GetForwardVector")
+    Vec3d ActorForwardVector() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "GetRightVector")
+    Vec3d ActorRightVector() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "GetUpVector")
+    Vec3d ActorUpVector() const noexcept;
+
+    // 이 프로세스가 이 Actor를 맡는지다(Docs/Design/EngineRuntime 44.9절 — UE
+    // AActor::HasAuthority). 서버와 단독 실행 World에서는 참이고 클라이언트 World에서는 거짓이다.
+    // World 밖이면 참이다. Sparks 계산 속성 HasAuthority이고, 이것을 조건으로 쓴 블록이 권한 구역이
+    // 된다(언어 14절).
+    //
+    // 사용 예(Sparks):
+    //   if (Owner.HasAuthority) { Health -= amount; }
+    ROCKS_FUNCTION(Pure, ScriptGetter = "HasAuthority") bool HasAuthority() const noexcept;
+
+    // 이 Actor의 Component 중 type(또는 파생)인 첫 번째다(UE AActor::FindComponentByClass). 파괴
+    // 대기 Component는 뺀다. 없거나 World 밖이면 null이다. C++에서 형식을 알면
+    // World::FindComponent<T>를 쓴다.
+    //
+    // 사용 예(Sparks):
+    //   if (let health = other.Find<Health>()) { health.Damage(10); }
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "Find")
+    WeakObjectRef<Component> FindComponentByClass(ClassRef<Component> type) const noexcept;
 
     // 눈 시점(위치 cm·회전 도)이다(UE AActor::GetActorEyesViewPoint — Docs/Design/AiRuntime 9.3절).
     // 기본은 ActorLocation()과 뿌리 SceneComponent의 월드 회전(뿌리가 없으면 0)이고 참이다.
@@ -717,6 +769,9 @@ protected:
     }
 
 private:
+    // 뿌리 SceneComponent의 월드 회전이다. 뿌리가 없거나 World 밖이면 단위 회전이다.
+    Quatd RootQuaternion() const noexcept;
+
     // 미룬 편집 효과(Docs/Design/WorldEditing.ko.md 3.1절 3항 — Component::DeferEditEffect와 같은
     // 규칙)다.
     void DeferEditEffect(EditEffect effect) noexcept;

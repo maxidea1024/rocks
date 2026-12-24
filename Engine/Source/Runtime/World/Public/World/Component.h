@@ -8,9 +8,12 @@
 #include <Meta/Annotations.h>
 #include <Object/EditChange.h>
 #include <Object/NativeClass.h>
+#include <Object/ObjectRefs.h>
 #include <World/WorldTypes.h>
 
 namespace rocks {
+
+class Actor;
 
 // Actor에 속하는 기능 단위의 기반이다. 소유 Actor가 강한 GC 간선으로 소유하고 World가 수명을
 // 진행한다.
@@ -79,6 +82,14 @@ public:
     ObjectHandle GetOwner() const noexcept {
         return owner_;
     }
+
+    // Sparks `Owner`다(null 아님 계산 속성 — Docs/Design/ScriptRuntime 53장 b-D2). 스크립트가 도는
+    // Component는 늘 소유 Actor가 있다. C++ 코드는 handle을 바로 주는 GetOwner를 쓴다.
+    //
+    // 사용 예(Sparks):
+    //   let start = Owner.Location;
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Owner", ScriptNonNull)
+    WeakObjectRef<Actor> OwnerActor() const noexcept;
 
     ComponentState GetState() const noexcept;
 

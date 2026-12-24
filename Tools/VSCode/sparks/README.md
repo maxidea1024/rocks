@@ -13,7 +13,7 @@ Sparks(`.spark`) 언어 등록·문법 강조와 언어 서버 `sparks-lsp`(진�
 | 설정 | 기본 | 뜻 |
 |---|---|---|
 | `sparks.server.path` | 빈 글자 | 서버 실행 파일. 비우면 작업 공간 위의 Rocks 저장소에서 `out/dotnet-<플랫폼>-sparkslsp-<구성>/bin`의 가장 최근 빌드 |
-| `sparks.server.schemas` | `[]` | 엔진 binding schema 폴더(`*.sparkbind.json`) — 상대 경로는 첫 작업 공간 폴더 기준 |
+| `sparks.server.schemas` | `[]` | 엔진 binding schema 폴더(`*.sparkbind.json`·`*.sparkbind.json5`) — 상대 경로는 첫 작업 공간 폴더 기준 |
 | `sparks.trace.server` | `off` | 프로토콜 기록(`Sparks` 출력 창) |
 
 ## 디버깅

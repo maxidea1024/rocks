@@ -10,7 +10,7 @@ class DoorLogic : ScriptableComponent {
     on |                                           // Awake, Start, Tick, TriggerEnter, Owner.Interacted, State.Changed …
     on Target.|                                    // Target 타입의 이벤트와 필드 Changed
     fn Ring() {
-        World.Audio.PlayAt(Asset("/Game/Audio/|"), Owner.Location);   // SoundAsset 에셋만
+        World.Audio.PlayAt(Asset("/Game/Audio/|"), Owner.Location);   // SoundSource 에셋만
     }
 }
 ~~~

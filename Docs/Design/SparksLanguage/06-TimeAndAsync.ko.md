@@ -11,7 +11,7 @@ class CutsceneTrigger : ScriptableComponent {
 
     @skipWhileBusy                                          // 재생 중 같은 Actor의 재진입은 버린다
     on TriggerEnter(other: Actor) {
-        if (!other.Tags.Has(Tag("Character.Player"))) { return; }
+        if ((other as? Character) == null) { return; }
         let ctx = Input.StartContext(Asset("/Game/Input/Cinematic"), 10); // 이 블록이 끝나면 해제
         let seq = try await Cutscene.Load();
         await World.Sequencer.Prepare(seq);                 // texture mip·오디오를 미리 상주

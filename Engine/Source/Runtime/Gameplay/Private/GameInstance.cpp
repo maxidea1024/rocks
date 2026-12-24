@@ -983,10 +983,11 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
     // 클라이언트의 게임 World는 서버의 시작을 기다린다(RunReplicatedBeginPlay — 44.6절).
     const bool waitsForServer = netMode_ == NetMode::Client &&
                                 (map.kind == WorldKind::Game || map.kind == WorldKind::Tryout);
-    // 권한(Client가 아니면)을 알린다. GameplayWorldSubsystem은 Preview·Inactive World에는 없다.
+    // 권한 World인지다(44.9절). Subsystem hook과 맵 준비가 보기 전에 정한다.
+    world->SetHasAuthority(netMode_ != NetMode::Client);
+    // GameplayWorldSubsystem은 Preview·Inactive World에는 없다.
     auto* gameplay = world->GetSubsystem<GameplayWorldSubsystem>();
     if (gameplay != nullptr) {
-        gameplay->hasAuthority_ = netMode_ != NetMode::Client;
         gameplay->waitsForServer_ = waitsForServer;
     }
 

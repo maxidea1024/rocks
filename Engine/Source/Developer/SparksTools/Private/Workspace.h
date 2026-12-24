@@ -65,9 +65,9 @@ public:
     explicit Workspace(Allocator& allocator) noexcept;
 
     // paths(폴더 또는 `.spark` 파일 — 그 자신이나 조상 폴더에 `SparksPackage.json5`가 있으면 그
-    // 패키지 뿌리를, 없으면 그 폴더 아래 패키지들을)와 schemaFolders의 `*.sparkbind.json`을 읽는다.
-    // 배치·입출력 문제는 problem에 한 문장을 쓰고 false(read는 입출력 문제면 true), 할당 실패는
-    // Result 실패다.
+    // 패키지 뿌리를, 없으면 그 폴더 아래 패키지들을)와 schemaFolders의
+    // `*.sparkbind.json`·`*.sparkbind.json5`를 읽는다. 배치·입출력 문제는 problem에 한 문장을 쓰고
+    // false(read는 입출력 문제면 true), 할당 실패는 Result 실패다.
     Result<bool> Load(platform::FileSystem& files, Span<const StringView> paths,
                       Span<const StringView> schemaFolders, StringBuilderBase& problem,
                       bool& ioFailure) noexcept;

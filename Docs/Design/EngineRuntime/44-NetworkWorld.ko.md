@@ -166,7 +166,7 @@
 
 지금 `GameplayWorldSubsystem::HasAuthority`는 World 하나의 답이다. 게임 네트워킹 6.14절(NWD57)에 맞춰 객체 단위로 넓힌다.
 
-- `Actor::HasAuthority()`와 `Component::HasAuthority()`를 World 모듈에 둔다. 권한 World(서버, 단독 실행)에서는 참이다. World가 권한 World인지는 `OpenWorld`가 World에 정하고, `GameplayWorldSubsystem::HasAuthority`는 그 값을 읽는다. 게임 프레임워크 없이 만든 World는 권한 World다.
+- `Actor::HasAuthority()`와 `Component::HasAuthority()`를 World 모듈에 둔다. 권한 World(서버, 단독 실행)에서는 참이다. World가 권한 World인지는 `OpenWorld`가 World에 정하고, `GameplayWorldSubsystem::HasAuthority`는 그 값을 읽는다. 게임 프레임워크 없이 만든 World는 권한 World다. 이 World 값(`World::HasAuthority`)과 그것을 그대로 돌려주는 `Actor::HasAuthority`는 Sparks EI12가 먼저 넣었고(ScriptRuntime 53장 b-D3), 아래의 로컬 묶음 판정과 `Component::HasAuthority`가 NW6d에 남았다.
 - 클라이언트 World에서는 **로컬 묶음**만 참이다. 서버에서 복제로 받지 않았고, 루트 Actor와 그 component·소유 객체에 복제 클래스가 하나도 없는 묶음이다. 복제 클래스는 자기나 base에 복제 필드 또는 RPC가 있는 클래스이고, 타입을 등록할 때 descriptor에 표시해 둔다.
 - 답은 루트 Actor의 표시 하나다. 표시는 "복제로 받음" bit와 "복제 클래스 수"로 이루어지고, component를 더하고 뺄 때 수를 고친다. component와 소유 객체는 자기 Actor의 답을 쓴다. 매번 묶음을 훑지 않는다.
 - 복제가 끊겨 남은 객체(`StopReplication(keepOnClients)`)는 거짓이다. UE `TearOff`와 다르다. 표시를 그대로 두는 것으로 충분하고, 뒷정리는 `OnNetDetached`에서 한다.

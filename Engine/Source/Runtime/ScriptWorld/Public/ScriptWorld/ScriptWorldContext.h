@@ -28,7 +28,7 @@ namespace rocks {
 // instance는 `services`가 쥔다(19.3절 f2-D3).
 //
 // 스레드: World의 게임 스레드에서만 접근한다.
-ROCKS_CLASS(ScriptType)
+ROCKS_CLASS(ScriptType, Name = "World")
 class ROCKS_SCRIPTWORLD_API ScriptWorldContext : public Object {
     ROCKS_GENERATED_BODY()
 

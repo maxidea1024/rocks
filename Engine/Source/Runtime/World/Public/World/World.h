@@ -1833,6 +1833,17 @@ public:
         return streamingMode_;
     }
 
+    // 이 World가 게임 결과를 정하는 쪽(서버, 단독 실행)인지다(Docs/Design/EngineRuntime 44.9절).
+    // 기본은 참이고, GameInstance가 맵을 열 때 NetMode가 Client면 거짓으로 정한다. 객체를 두고
+    // 물을 때는 Actor::HasAuthority를 쓴다.
+    void SetHasAuthority(bool authority) noexcept {
+        hasAuthority_ = authority;
+    }
+
+    bool HasAuthority() const noexcept {
+        return hasAuthority_;
+    }
+
     // 맡아 둔 유효 WorldSettings 값(중력·KillZ·시간 범위 — Docs/Design/WorldSettings 3.4.2절)이다.
     // 유효 WorldSettings가 바뀔 때(listener보다 먼저)·물리 장면 접점을 바꿀 때·Tick 시작·
     // RefreshWorldSettingsValues·전체 정리(EndPlay·Shutdown) 끝에서 다시 읽는다. 유효 것이 없으면
@@ -3582,6 +3593,7 @@ private:
         ObjectHandle owner;
     };
     WorldStreamingMode streamingMode_ = WorldStreamingMode::BySources;
+    bool hasAuthority_ = true;
     StreamingBlocker streamingBlocker_ = nullptr;
     void* streamingBlockerOwner_ = nullptr;
     Optional<StreamingBlockScope> requestedStreamingBlock_;

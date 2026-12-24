@@ -20,6 +20,11 @@
 //       }
 //   }
 //
+// 생성 파일과 별도로, C++ 함수 없이 실행 host가 정의하는 함수·이벤트·유지 자원 타입은 사람이
+// `<모듈>.sparkbind.json5`에 적는다(Docs/Design/ScriptRuntime/53-EI12.ko.md 53.3절). 최상위에
+// `hostDefined: true`가 있고, `extends` 항목으로 다른 파일의 타입에 함수·이벤트를 더할 수 있다:
+//   { extends: "World", functions: [ { name: "SpawnActor", id: "…", … } ] }
+//
 // 구조: 타입·필드·함수·매개변수·타입 매개변수·이벤트·enum case를 평평한 배열에 담고, 타입·함수·
 // 이벤트가 자기 항목의 구간(first, count)을 가진다. 글자는 Text(SchemaText)로 읽는다. 타입 표기는
 // 문법만 검사한 문자열이며 이름 해석은 뒤 단계(LC2b)가 한다.
@@ -30,6 +35,9 @@ namespace rocks::sparks {
 
 // 이 reader가 아는 schema 형식 번호다(`format`).
 inline constexpr uint32 BindingSchemaFormat = 1;
+
+// host가 정의하는 선언 파일(JSON5)의 이름 끝이다. 이 이름의 파일만 `hostDefined`·`extends`를 쓴다.
+inline constexpr StringView HostDefinedSchemaExtension = ".sparkbind.json5";
 
 // TypeId·FieldId·FunctionId 표기의 16진 자리 수다(`.rocksids.json`과 같다).
 inline constexpr usize StableIdHexDigits = 32;
@@ -171,6 +179,17 @@ struct SchemaCase {
     SourceSpan span;
 };
 
+// 다른 schema 파일의 타입에 더하는 함수·이벤트 묶음 하나다(`extends` 항목 — hostDefined 파일만).
+// 대상 이름의 해석은 Compilation이 모든 schema를 읽은 뒤 한다.
+struct SchemaTypeExtension {
+    SchemaText target;
+    uint32 firstFunction = 0;
+    uint32 functionCount = 0;
+    uint32 firstEvent = 0;
+    uint32 eventCount = 0;
+    SourceSpan span; // `extends` 값
+};
+
 namespace detail {
 class SchemaReader;
 } // namespace detail
@@ -195,6 +214,11 @@ public:
 
     StringView Module() const noexcept {
         return Text(module_);
+    }
+
+    // 실행 host가 정의하는 것을 사람이 적은 선언 파일인지다(`hostDefined`).
+    bool IsHostDefined() const noexcept {
+        return hostDefined_;
     }
 
     // `module` 값의 원문 범위다(파일 사이 모듈 이름 중복의 위치).
@@ -227,6 +251,10 @@ public:
         return events_.View();
     }
 
+    Span<const SchemaTypeExtension> Extensions() const noexcept {
+        return extensions_.View();
+    }
+
     Span<const SchemaCase> Cases() const noexcept {
         return cases_.View();
     }
@@ -252,9 +280,11 @@ private:
     Array<SchemaEvent> events_;
     Array<SchemaCase> cases_;
     Array<SchemaImplemented> implemented_;
+    Array<SchemaTypeExtension> extensions_;
     SchemaText package_;
     SchemaText module_;
     SourceSpan moduleSpan_;
+    bool hostDefined_ = false;
     SourceId source_;
 };
 

@@ -282,6 +282,15 @@ struct ScriptHostFunctionDesc {
     ScriptAccess access = ScriptAccess::Unspecified;
 };
 
+// host 정의 엔진 함수나 이벤트 하나의 신원이다(ScriptHost::HostFunctionAt·HostEventAt). name은
+// ScriptHost가 살아 있는 동안 유효하다.
+struct ScriptHostDefinition {
+    // 멤버를 가진 엔진 타입이다.
+    TypeId owner{};
+    Guid id{};
+    StringView name;
+};
+
 // Sparks `override fn` 하나가 재정의한 엔진 함수의 변환 계획이다(Docs/Design/ScriptRuntime/
 // 44-EI10d.ko.md 33.10절 d-D3 — ScriptHost::PlanOverride가 채운다). function·functionOps는 owner
 // lease가 붙잡은 schema·연산표(생성 대리가 만드는 호출 frame의 배치)다. structTypes·structLayouts는
@@ -599,6 +608,27 @@ public:
     // 부른다). 실패(원인 Error 로그): 주인·ID가 0이거나 bind·call이 null이면 InvalidArgument, 같은
     // (주인, ID)의 정의는 AlreadyExists, 정의 상한은 CapacityExceeded, 할당 실패는 OutOfMemory다.
     Result<void> DefineHostFunction(const ScriptHostFunctionDesc& desc) noexcept;
+
+    // host가 정의한 엔진 함수·이벤트를 정의한 순서로 읽는다(진단과 시험 — 선언 파일
+    // `<모듈>.sparkbind.json5`에 빠진 정의를 찾는다, 53장 a-D6). index는 수보다 작아야 한다.
+    //
+    // 사용 예:
+    //   for (usize at = 0; at < host.HostFunctionCount(); ++at) {
+    //       const ScriptHostDefinition function = host.HostFunctionAt(at);   // name == "Spawn"
+    //   }
+    usize HostFunctionCount() const noexcept {
+        return hostFunctions_.Size();
+    }
+
+    ScriptHostDefinition HostFunctionAt(usize index) const noexcept {
+        const HostFunction& function = hostFunctions_[index];
+        return {function.owner, function.id, function.name.View()};
+    }
+
+    ScriptHostDefinition HostEventAt(usize index) const noexcept {
+        const HostEvent& event = hostEvents_[index];
+        return {event.owner, event.id, event.name.View()};
+    }
 
     // 리터럴 공급자·host 언어 함수 테이블의 상한이다(22절 a-D4).
     static constexpr usize MaxLiteralProviders = 32;

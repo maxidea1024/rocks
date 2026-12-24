@@ -20,8 +20,6 @@ namespace {
 // 진단 문장 builder의 inline 크기다.
 constexpr usize SchemaMessageInlineBytes = 192;
 
-constexpr StringView SchemaFix = "Regenerate the binding schema; do not edit it by hand.";
-
 constexpr StringView RootKeys[] = {"format", "package", "module", "types"};
 constexpr StringView TypeKeys[] = {
     "name",      "id",     "kind",  "base", "scriptExtensible", "constructible",      "fields",
@@ -36,6 +34,16 @@ constexpr StringView FunctionParameterKeys[] = {"name", "type", "perSecond"};
 constexpr StringView EventParameterKeys[] = {"name", "type"};
 constexpr StringView TypeParameterKeys[] = {"name", "constraint"};
 constexpr StringView EventKeys[] = {"name", "id", "parameters", "publisher"};
+
+// host가 정의하는 선언 파일의 key다. 타입은 object와 enum만이다. 필드와 재정의는 C++ 저장소·가상
+// 함수가 있어야 하므로 없다.
+constexpr StringView HostRootKeys[] = {"format", "package", "module", "hostDefined", "types"};
+constexpr StringView HostTypeKeys[] = {"name", "id",        "kind",   "base",
+                                       "held", "functions", "events", "cases"};
+constexpr StringView ExtensionKeys[] = {"extends", "functions", "events"};
+constexpr StringView HostFunctionKeys[] = {"name",           "id",         "static",  "async",
+                                           "typeParameters", "parameters", "returns", "effects",
+                                           "pure",           "oneShot",    "deferred"};
 
 // 한 ID와 그 위치다(파일 안 중복 검사).
 struct IdUse {
@@ -54,7 +62,7 @@ struct NameUse {
 BindingSchema::BindingSchema(Allocator& allocator) noexcept
     : text_(allocator), types_(allocator), fields_(allocator), functions_(allocator),
       parameters_(allocator), typeParameters_(allocator), events_(allocator), cases_(allocator),
-      implemented_(allocator) {
+      implemented_(allocator), extensions_(allocator) {
 }
 
 bool IsStableIdText(StringView text) noexcept {
@@ -83,7 +91,8 @@ public:
                  BindingSchema& out) noexcept
         : file_(sources.Get(id)), id_(id), diagnostics_(diagnostics), out_(out),
           allocator_(out.text_.GetAllocator()), ids_(allocator_), typeNames_(allocator_),
-          memberNames_(allocator_) {
+          memberNames_(allocator_),
+          hostDefined_(file_.Path().EndsWith(HostDefinedSchemaExtension)) {
     }
 
     Result<bool> Run() noexcept {
@@ -95,21 +104,28 @@ public:
         out_.typeParameters_.Clear();
         out_.events_.Clear();
         out_.cases_.Clear();
+        out_.implemented_.Clear();
+        out_.extensions_.Clear();
+        out_.hostDefined_ = hostDefined_;
         out_.package_ = SchemaText{};
         out_.module_ = SchemaText{};
         out_.moduleSpan_ = SourceSpan{};
         out_.source_ = id_;
 
         JsonDocument document(allocator_);
-        const JsonError parsed = document.Parse(file_.Text());
+        JsonReadOptions options;
+        options.syntax = hostDefined_ ? JsonSyntax::Json5 : JsonSyntax::Strict;
+        const JsonError parsed = document.Parse(file_.Text(), options);
         if (!parsed.Succeeded()) {
             if (parsed.code == JsonErrorCode::OutOfMemory) {
                 return Result<bool>::Failure(ErrorCode::OutOfMemory);
             }
 
             const uint32 at = static_cast<uint32>(parsed.position.byteOffset);
-            Report(SourceSpan{at, at}, "The binding schema is not valid JSON.",
-                   JsonErrorMessage(parsed.code, JsonSyntax::Strict));
+            Report(SourceSpan{at, at},
+                   hostDefined_ ? StringView("The binding schema is not valid JSON5.")
+                                : StringView("The binding schema is not valid JSON."),
+                   JsonErrorMessage(parsed.code, options.syntax));
             return Finish();
         }
 
@@ -120,7 +136,17 @@ public:
         }
 
         constexpr StringView Required[] = {"format", "package", "module", "types"};
-        CheckKeys(root, "binding schema", RootKeys, Required);
+        if (hostDefined_) {
+            CheckKeys(root, "host-defined binding schema", HostRootKeys, Required);
+            const JsonValue marker = root.Find("hostDefined");
+            if (!marker.IsValid() || !marker.IsBool() || !marker.GetBool()) {
+                ReportAt(marker.IsValid() ? marker : root,
+                         "A .sparkbind.json5 file needs 'hostDefined: true'.");
+            }
+        } else {
+            CheckKeys(root, "binding schema", RootKeys, Required);
+        }
+
         const JsonValue format = root.Find("format");
         if (format.IsValid()) {
             const auto number = format.TryGetInt64();
@@ -183,8 +209,9 @@ private:
             return;
         }
 
-        if (auto added = diagnostics_.TryAdd(DiagnosticCode::InvalidBindingSchema, id_, span,
-                                             message, explanation, SchemaFix);
+        if (auto added =
+                diagnostics_.TryAdd(DiagnosticCode::InvalidBindingSchema, id_, span, message,
+                                    explanation, detail::BindingSchemaFix(hostDefined_));
             !added) {
             error_ = added.Error();
         }
@@ -386,8 +413,18 @@ private:
         }
     }
 
-    // kind에서 허용하지 않는 key를 진단한다.
+    // kind에서 허용하지 않는 key를 진단한다. host가 정의하는 선언 파일에 없는 key는 CheckKeys가
+    // 이미 냈다.
     void RejectKey(JsonValue object, StringView key, StringView kinds) noexcept {
+        bool declarable = !hostDefined_;
+        for (const StringView candidate : HostTypeKeys) {
+            declarable = declarable || candidate == key;
+        }
+
+        if (!declarable) {
+            return;
+        }
+
         const JsonValue value = object.Find(key);
         if (value.IsValid()) {
             StringBuilder<SchemaMessageInlineBytes> after(allocator_);
@@ -407,8 +444,18 @@ private:
             return;
         }
 
+        if (object.Find("extends").IsValid()) {
+            ReadExtension(object);
+            return;
+        }
+
         constexpr StringView Required[] = {"name", "id", "kind"};
-        CheckKeys(object, "type", TypeKeys, Required);
+        if (hostDefined_) {
+            CheckKeys(object, "host-defined type", HostTypeKeys, Required);
+        } else {
+            CheckKeys(object, "type", TypeKeys, Required);
+        }
+
         SchemaType type;
         const JsonValue name = object.Find("name");
         if (ReadName(object, "name", false, type.name)) {
@@ -450,6 +497,10 @@ private:
 
             if (!knownKind) {
                 ReportAt(kind, "'kind' must be object, asset, struct, enum or interface.");
+            } else if (hostDefined_ && type.kind != SchemaTypeKind::Object &&
+                       type.kind != SchemaTypeKind::Enum) {
+                ReportAt(kind, "A host-defined type must be an object or enum type.");
+                knownKind = false;
             }
         }
 
@@ -554,20 +605,10 @@ private:
         }
 
         type.fieldCount = static_cast<uint32>(out_.fields_.Size()) - type.firstField;
-        type.firstFunction = static_cast<uint32>(out_.functions_.Size());
-        const JsonValue functions = allowFunctions ? ArrayOf(object, "functions") : JsonValue();
-        for (usize index = 0; index < functions.Size() && error_ == ErrorCode::None; ++index) {
-            ReadFunction(functions.At(index), classKind);
-        }
-
-        type.functionCount = static_cast<uint32>(out_.functions_.Size()) - type.firstFunction;
-        type.firstEvent = static_cast<uint32>(out_.events_.Size());
-        const JsonValue events = allowEvents ? ArrayOf(object, "events") : JsonValue();
-        for (usize index = 0; index < events.Size() && error_ == ErrorCode::None; ++index) {
-            ReadEvent(events.At(index));
-        }
-
-        type.eventCount = static_cast<uint32>(out_.events_.Size()) - type.firstEvent;
+        ReadFunctions(allowFunctions ? ArrayOf(object, "functions") : JsonValue(), classKind,
+                      type.firstFunction, type.functionCount);
+        ReadEvents(allowEvents ? ArrayOf(object, "events") : JsonValue(), type.firstEvent,
+                   type.eventCount);
         type.firstCase = static_cast<uint32>(out_.cases_.Size());
         if (allowCases) {
             ReadCases(object, isEnum);
@@ -575,6 +616,50 @@ private:
 
         type.caseCount = static_cast<uint32>(out_.cases_.Size()) - type.firstCase;
         if (auto pushed = out_.types_.TryPushBack(type); !pushed) {
+            error_ = pushed.Error();
+        }
+    }
+
+    void ReadFunctions(JsonValue functions, bool overridableKind, uint32& first,
+                       uint32& count) noexcept {
+        first = static_cast<uint32>(out_.functions_.Size());
+        for (usize index = 0; index < functions.Size() && error_ == ErrorCode::None; ++index) {
+            ReadFunction(functions.At(index), overridableKind);
+        }
+
+        count = static_cast<uint32>(out_.functions_.Size()) - first;
+    }
+
+    void ReadEvents(JsonValue events, uint32& first, uint32& count) noexcept {
+        first = static_cast<uint32>(out_.events_.Size());
+        for (usize index = 0; index < events.Size() && error_ == ErrorCode::None; ++index) {
+            ReadEvent(events.At(index));
+        }
+
+        count = static_cast<uint32>(out_.events_.Size()) - first;
+    }
+
+    // `extends` 항목이다: 다른 파일의 타입에 함수·이벤트를 더한다(ScriptRuntime 53.3절 a-D2).
+    void ReadExtension(JsonValue object) noexcept {
+        const JsonValue target = object.Find("extends");
+        if (!hostDefined_) {
+            ReportAt(target, "'extends' is only for a .sparkbind.json5 file.");
+            return;
+        }
+
+        CheckKeys(object, "type extension", ExtensionKeys, Span<const StringView>());
+        SchemaTypeExtension extension;
+        extension.span = SpanOf(target);
+        const bool named = ReadName(object, "extends", false, extension.target);
+        memberNames_.Clear();
+        ReadFunctions(ArrayOf(object, "functions"), true, extension.firstFunction,
+                      extension.functionCount);
+        ReadEvents(ArrayOf(object, "events"), extension.firstEvent, extension.eventCount);
+        if (!named || error_ != ErrorCode::None) {
+            return;
+        }
+
+        if (auto pushed = out_.extensions_.TryPushBack(extension); !pushed) {
             error_ = pushed.Error();
         }
     }
@@ -785,7 +870,12 @@ private:
         }
 
         constexpr StringView Required[] = {"name", "id"};
-        CheckKeys(object, "function", FunctionKeys, Required);
+        if (hostDefined_) {
+            CheckKeys(object, "host-defined function", HostFunctionKeys, Required);
+        } else {
+            CheckKeys(object, "function", FunctionKeys, Required);
+        }
+
         SchemaFunction function;
         function.span =
             object.Find("name").IsValid() ? SpanOf(object.Find("name")) : SpanOf(object);
@@ -994,6 +1084,7 @@ private:
     Array<IdUse> ids_;
     Array<NameUse> typeNames_;
     Array<NameUse> memberNames_;
+    const bool hostDefined_; // 파일 이름이 정한다
     bool valid_ = true;
     ErrorCode error_ = ErrorCode::None;
 };
