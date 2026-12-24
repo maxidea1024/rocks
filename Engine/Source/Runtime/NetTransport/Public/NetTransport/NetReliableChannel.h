@@ -27,11 +27,22 @@ inline constexpr uint32 NetPacketItemMessage = 15;
 struct NetReliableDesc {
     // 결말이 없는 채로 보내 두는 메시지 수다. 2의 거듭제곱이고 NetReliableWindow 이하다.
     uint32 window = NetReliableWindow;
-    // 보내고 받을 메시지 하나의 최대 크기다(net.reliable.max_message). NetMaxReliableMessageBytes
+    // 보낼 메시지 하나의 최대 크기다(net.reliable.max_message). 받는 쪽의 상한은 이것과 무관하다
+    // (SetReceiveLimits). 양쪽의 설정이 달라도 연결이 끊기지 않게 한다. NetMaxReliableMessageBytes
     // 이하다.
     usize maxMessageBytes = NetMaxReliableMessageBytes;
     // 보내지 않은 것과 미확정을 더한 크기의 상한이다(net.reliable.max_queued).
     usize maxQueuedBytes = usize{1} << 20;
+};
+
+// 메시지 하나가 대기열에서 차지하는 관리 비용의 어림이다. 작은 메시지가 끝없이 쌓이지 않게 센다.
+inline constexpr usize NetReliableMessageCost = 64;
+
+// 큰 내용을 미룰 수 있는 계층이 넣기 전에 묻는 자리다. 다른 계층의 메시지가 밀려 연결이 닫히지 않게
+// 대기열의 절반은 남긴 크기다.
+struct NetMessageRoom {
+    usize now = 0;     // 지금 넣어도 되는 메시지의 크기
+    usize largest = 0; // 대기열이 비었을 때의 now. 이보다 큰 메시지는 기다려도 들어가지 않는다
 };
 
 enum class NetReliableOutcome : uint8 {
@@ -97,6 +108,8 @@ public:
     usize QueuedBytes() const noexcept {
         return queuedBytes_;
     }
+
+    NetMessageRoom Room() const noexcept;
 
     // 아직 한 번도 싣지 못했거나 다시 실어야 하는 크기의 어림이다.
     usize PendingBytes() const noexcept {

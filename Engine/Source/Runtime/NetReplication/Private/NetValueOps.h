@@ -89,6 +89,8 @@ private:
     Result<void> QuantizeText(const NetValueNode& node, const void* value, uint8* cell) noexcept;
     Result<void> QuantizeEntries(const NetValueNode& node, const void* value, uint8* cell) noexcept;
     Result<void> SortEntries(const NetValueNode& node, uint8* cell) noexcept;
+    // 받은 값을 필드가 담을 수 없어 null로 썼다.
+    void CountRejected() noexcept;
     Result<void> DequantizeObject(const NetValueNode& node, const uint8* cell,
                                   void* value) noexcept;
     Result<void> DequantizeEntries(const NetValueNode& node, const uint8* entries, usize count,

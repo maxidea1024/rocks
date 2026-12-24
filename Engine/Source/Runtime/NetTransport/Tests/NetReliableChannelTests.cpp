@@ -185,6 +185,37 @@ TEST(NetReliable_RejectsSizesItCannotCarry) {
           ErrorCode::InvalidArgument);
 }
 
+// 미룰 수 있는 메시지는 대기열의 절반까지만 채운다.
+TEST(NetReliable_RoomLeavesHalfTheQueue) {
+    constexpr usize Queue = 4000;
+    constexpr usize Half = Queue / 2 - NetReliableMessageCost;
+    Link link;
+    REQUIRE(link.Start({.maxMessageBytes = 3000, .maxQueuedBytes = Queue}));
+    CHECK((link.sender.Room().now == Half && link.sender.Room().largest == Half));
+    REQUIRE(link.sender.TryQueue(MakeMessage(0, 500).View()));
+    CHECK(link.sender.Room().now == Half - 500 - NetReliableMessageCost);
+    REQUIRE(link.sender.TryQueue(MakeMessage(1, link.sender.Room().now).View()));
+    CHECK((link.sender.Room().now == 0 && link.sender.Room().largest == Half));
+    // 미룰 수 없는 메시지는 나머지 절반을 쓴다.
+    REQUIRE(link.sender.TryQueue(MakeMessage(2, 1900).View()));
+    CHECK(link.sender.Room().now == 0);
+
+    for (uint32 packet = 0; packet < 12; ++packet) {
+        (void)link.SendPacket(true);
+    }
+
+    while (!link.inFlight.IsEmpty()) {
+        link.ResolveOldest();
+    }
+
+    CHECK((link.accepted && link.sender.QueuedBytes() == 0));
+    CHECK(link.sender.Room().now == Half);
+
+    Link small;
+    REQUIRE(small.Start({.maxMessageBytes = 100, .maxQueuedBytes = Queue}));
+    CHECK((small.sender.Room().now == 100 && small.sender.Room().largest == 100));
+}
+
 TEST(NetReliable_OnlyLostFragmentsAreSentAgain) {
     Link link;
     REQUIRE(link.Start());

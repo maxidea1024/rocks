@@ -33,7 +33,8 @@ public:
     // 필드에 든 object를 가리킬 번호다. 상대가 볼 수 있는 객체가 아니면 null이다.
     virtual NetObjectReference FindObject(ObjectHandle object) noexcept = 0;
     // 번호가 가리키는 이쪽의 객체다. 아직 없거나 게임이 이미 없앴으면 null이다. expected(필드가
-    // 받는 타입. 비면 아무 객체나)를 만족하지 않으면 TypeMismatch다.
+    // 받는 타입. 비면 아무 객체나)를 만족하지 않으면 TypeMismatch다. 다른 오류(Busy, OutOfMemory)는
+    // 지금 알 수 없다는 뜻이다. null로 쓰지 말고 다음에 다시 묻는다.
     virtual Result<ObjectHandle> ObjectOf(const NetObjectReference& reference,
                                           TypeId expected) noexcept = 0;
 
@@ -54,6 +55,9 @@ public:
 
     virtual void WriteClass(NetBitWriter& writer, TypeId type) noexcept = 0;
     virtual Result<TypeId> ReadClass(NetBitReader& reader) noexcept = 0;
+    // 받은 클래스를 base(비면 아무 클래스나)의 필드에 써도 되는지다. 이쪽에 없거나 파생이 아니거나
+    // 폐기된 클래스면 TypeMismatch다. 다른 오류는 ObjectOf와 같다.
+    virtual Result<void> CheckClass(TypeId type, TypeId base) noexcept = 0;
 
     // CheckName이 성공했거나 ReadName이 준 이름의 글자다. 이름 키를 글자 순서로 늘어놓을 때 쓴다.
     // 이름 표의 잠금을 잡으므로 비교할 때마다가 아니라 이름마다 한 번 부른다.

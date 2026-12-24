@@ -1,5 +1,6 @@
 #include "NetReplicationTestSupport.h"
 
+#include <TestSupport/NFailAllocator.h>
 #include <Core/Diagnostics/Log.h>
 
 // 수렴 불변식이다(Docs/Design/GameNetworking 11.4절): 임의의 변경과 임의의 망 조건 뒤에 변경을
@@ -98,9 +99,7 @@ public:
             auto made = UniquePtr<Link>::TryMake(types.allocator, types, guards_, checksum_);
             REQUIRE(made);
             link = Move(made.Value());
-            auto connection = server_.replication.AddConnection();
-            REQUIRE(connection);
-            link->connection = connection.Value();
+            Connect(*link);
         }
     }
 
@@ -116,6 +115,11 @@ public:
 
     // 변경을 멈추고 망을 고친 뒤 진행한다.
     bool Settle() noexcept {
+        for (UniquePtr<Link>& link : links_) {
+            link->messages.failure = ErrorCode::None;
+            link->messages.room.now = NetMaxReliableMessageBytes;
+        }
+
         for (uint32 step = 0; step < 400; ++step) {
             Step(false);
         }
@@ -130,16 +134,14 @@ public:
             }
         }
 
-        bool settled =
-            server_.replication.AwaitingReuse() == 0 && server_.stats.Total(StatReplOversize) == 0;
+        bool settled = healthy_ && server_.replication.AwaitingReuse() == 0 &&
+                       server_.stats.Total(StatReplOversize) == 0;
         for (UniquePtr<Link>& link : links_) {
             settled = settled && server_.replication.IsSettled(link->connection) &&
                       HasConverged(server_, link->client, link->connection,
                                    Span<const NetObjectId>(ids, count),
                                    Span<const TestScope>(scopes, count)) &&
-                      HaveReferencesConverged(*link) &&
-                      link->client.stats.Total(StatReplCreateReplaced) == 0 &&
-                      link->client.stats.Total(StatReplChecksumMismatch) == 0;
+                      HaveReferencesConverged(*link) && IsHealthy(*link);
             seen_.large += server_.stats.Total(StatReplLargeRecords);
             seen_.detached += link->client.host.detached;
             seen_.roles += link->client.host.roleChanges;
@@ -240,6 +242,10 @@ public:
         uint32 detached = 0;
         uint32 roles = 0;
         uint32 subobjects = 0;
+        uint32 restarts = 0;
+        uint32 reclaimed = 0;
+        uint32 shortages = 0;
+        uint32 pins = 0;
     };
 
     // 넣으려던 일이 실제로 있었는지 본다.
@@ -248,6 +254,46 @@ public:
     }
 
 private:
+    static bool IsHealthy(const Link& link) noexcept {
+        return link.client.stats.Total(StatReplCreateReplaced) == 0 &&
+               link.client.stats.Total(StatReplChecksumMismatch) == 0 &&
+               link.client.stats.Total(StatReplApplyRejected) == 0;
+    }
+
+    void Connect(Link& link) noexcept {
+        auto connection = server_.replication.AddConnection(link.nextNumber);
+        REQUIRE(connection);
+        link.connection = connection.Value();
+    }
+
+    // 같은 연결에서 복제를 처음부터 다시 시작한다. 날아가던 것의 결말은 그래도 온다.
+    void Restart(Link& link) noexcept {
+        ++seen_.restarts;
+        healthy_ = healthy_ && IsHealthy(link);
+        server_.replication.RemoveConnection(link.connection);
+        DestroyAt(&link.client);
+        InitializeAt<ClientSide>(
+            &link.client, types_,
+            NetClientReplicationDesc{.recordGuards = guards_, .checksum = checksum_});
+        for (Flying& flying : link.flying) {
+            flying.received = flying.received || (flying.used && !flying.handled && !flying.lost);
+            flying.handled = true; // 새것은 앞의 frame을 읽지 않는다
+        }
+
+        while (link.messages.Count() != 0) {
+            link.messages.Pop();
+        }
+
+        link.flyingMessages.Clear();
+        Connect(link);
+    }
+
+    // 등록을 풀지 않고 놓은 것이 정말 회수됐는지다. 강한 참조가 잡고 있으면 아니다.
+    bool IsReclaimed(ObjectHandle object) noexcept {
+        CHECK(server_.registry.Collect(server_.access));
+        return !server_.registry.AcquireType(server_.access, object);
+    }
+
     NetGroupId AnyGroup() noexcept {
         const uint32 pick = random_.NextUInt32Below(GroupCount * 2);
         return pick < GroupCount ? groups_[pick] : NetGroupId{};
@@ -300,10 +346,13 @@ private:
     }
 
     void Drop(Entry& entry) noexcept {
-        if (random_.NextUInt32Below(3) == 0) {
-            server_.replication.StopReplication(entry.id, server_.context);
-        } else {
-            server_.replication.Unregister(entry.id);
+        const uint32 how = random_.NextUInt32Below(5);
+        const NetObjectId id = entry.id;
+        const ObjectHandle root = entry.Root();
+        if (how < 2) {
+            server_.replication.StopReplication(id, server_.context);
+        } else if (how < 4) {
+            server_.replication.Unregister(id);
         }
 
         entry.id = NetObjectId{};
@@ -316,10 +365,19 @@ private:
             extra.Reset();
         }
 
-        CHECK(server_.registry.Collect(server_.access));
+        if (!IsReclaimed(root)) {
+            server_.replication.Unregister(id);
+        } else if (how == 4) {
+            ++seen_.reclaimed;
+        }
     }
 
     void Mutate() noexcept {
+        if (random_.NextUInt32Below(400) == 0) {
+            Restart(*links_[random_.NextUInt32Below(ConnectionCount)]);
+            return;
+        }
+
         if (random_.NextUInt32Below(12) == 0) {
             CHECK(server_.replication.SetGroupMember(
                 groups_[random_.NextUInt32Below(GroupCount)],
@@ -387,18 +445,32 @@ private:
         entry.scope.closed = closed ? StringView() : field;
     }
 
+    // 때로는 빼지 않고 놓는다.
+    void RemovePart(RootRef<ReplicatedWriter>& part) noexcept {
+        const ObjectHandle object = part.Handle();
+        const bool forgotten = random_.NextUInt32Below(4) == 0;
+        if (!forgotten) {
+            CHECK(server_.replication.RemoveSubobject(object));
+        }
+
+        part.Reset();
+        if (forgotten && !IsReclaimed(object)) {
+            CHECK(server_.replication.RemoveSubobject(object));
+        } else if (forgotten) {
+            ++seen_.reclaimed;
+        }
+    }
+
     void ChangeParts(Entry& entry, int32 value) noexcept {
         if (value % 8 == 0 && !entry.inventory.Handle().IsNull() && !entry.partRemoved) {
-            CHECK(server_.replication.RemoveSubobject(entry.part.Handle()));
+            RemovePart(entry.part);
             entry.partRemoved = true;
-            entry.part.Reset();
             return;
         }
 
         RootRef<ReplicatedWriter>& extra = entry.extras[static_cast<usize>(value) % MaxExtras];
         if (!extra.Handle().IsNull()) {
-            CHECK(server_.replication.RemoveSubobject(extra.Handle()));
-            extra.Reset();
+            RemovePart(extra);
             return;
         }
 
@@ -653,18 +725,49 @@ private:
 
     void Step(bool rough) noexcept {
         ++now_;
+        const bool scarce = rough && random_.NextUInt32Below(8) == 0;
+        if (scarce) {
+            failing_.FailOnAttempt(1 + random_.NextUInt32Below(40));
+        }
+
         // 패스 없이 지나는 때도 있다.
         if (!rough || random_.NextUInt32Below(4) != 0) {
-            server_.Pass();
+            const auto passed = server_.replication.BeginPass(++server_.tick, server_.context);
+            CHECK((passed || (scarce && passed.Error() == ErrorCode::OutOfMemory)));
         }
 
         for (UniquePtr<Link>& link : links_) {
             SendMessages(*link, rough);
             Send(*link, rough);
-            Receive(*link);
-            ReceiveMessages(*link);
+            ReceiveAll(*link, rough);
             ResolveDue(*link);
         }
+
+        failing_.DisableFailure();
+    }
+
+    void ReceiveAll(Link& link, bool rough) noexcept {
+        if (rough && random_.NextUInt32Below(6) == 0) {
+            failing_.FailOnAttempt(1 + random_.NextUInt32Below(5));
+        }
+
+        // 받는 동안 한 객체를 저장하는 중일 수도 있다.
+        const Entry& entry = entries_[random_.NextUInt32Below(MaxObjects)];
+        const ObjectHandle object = link.client.replication.Find(entry.id);
+        if (rough && !object.IsNull() && random_.NextUInt32Below(6) == 0) {
+            auto pin = link.client.registry.PinForEncode(link.client.host.access, object);
+            seen_.pins += pin ? 1 : 0;
+            ReceiveNow(link);
+            return;
+        }
+
+        ReceiveNow(link);
+    }
+
+    void ReceiveNow(Link& link) noexcept {
+        (void)link.client.replication.ApplyPending(link.client.context);
+        Receive(link);
+        ReceiveMessages(link);
     }
 
     void Send(Link& link, bool rough) noexcept {
@@ -701,6 +804,14 @@ private:
     }
 
     void SendMessages(Link& link, bool rough) noexcept {
+        if (rough) {
+            link.messages.failure =
+                random_.NextUInt32Below(8) == 0 ? ErrorCode::OutOfMemory : ErrorCode::None;
+            link.messages.room.now = random_.NextUInt32Below(4) == 0
+                                         ? random_.NextUInt32Below(10'000)
+                                         : NetMaxReliableMessageBytes;
+        }
+
         const usize before = link.messages.Count();
         const usize sent =
             server_.replication.SendLargeRecords(link.connection, link.messages, server_.context);
@@ -717,7 +828,12 @@ private:
             // 앞서 보낸 패킷은 이제 늦은 것이다.
             const uint64 number = link.flyingMessages[0].number;
             link.lastReceived = number > link.lastReceived ? number : link.lastReceived;
-            CHECK(link.messages.DeliverNext(server_, link.client, link.connection));
+            if (!link.messages.DeliverNext(server_, link.client, link.connection)) {
+                CHECK(link.messages.error == ErrorCode::OutOfMemory);
+                ++seen_.shortages;
+                return; // 상대가 다시 보낸다
+            }
+
             CHECK(link.flyingMessages.TryRemoveAt(0));
         }
     }
@@ -735,8 +851,10 @@ private:
             }
 
             link.lastReceived = flying.packet.number;
-            flying.received = true;
-            CHECK(ReadPacket(link.client, flying.packet.Body()) == ErrorCode::None);
+            const ErrorCode error = ReadPacket(link.client, flying.packet.Body());
+            CHECK((error == ErrorCode::None || error == ErrorCode::OutOfMemory));
+            flying.received = error == ErrorCode::None; // 아니면 ACK하지 않는다
+            seen_.shortages += error == ErrorCode::None ? 0 : 1;
         }
     }
 
@@ -759,6 +877,9 @@ private:
         }
     }
 
+    SystemAllocator system_;
+    rocks::test::NFailAllocator failing_{system_};
+    ScopedNetAllocatorOverride memory_{failing_};
     ReplicationTypes& types_;
     RandomStream random_;
     bool guards_;
@@ -771,6 +892,8 @@ private:
     Entry entries_[MaxObjects];
     uint32 now_ = 0;
     uint32 toggles_ = 0;
+    // 다시 시작한 연결도 그때까지 어긋난 적이 없다.
+    bool healthy_ = true;
 };
 
 TEST(NetReplication_ConvergesAfterRandomChangesAndLoss) {
@@ -798,12 +921,18 @@ TEST(NetReplication_ConvergesAfterRandomChangesAndLoss) {
         total.missing += seen.missing;
         total.strongResolved += seen.strongResolved;
         total.strongMissing += seen.strongMissing;
+        total.restarts += seen.restarts;
+        total.reclaimed += seen.reclaimed;
+        total.shortages += seen.shortages;
+        total.pins += seen.pins;
     }
 
     CHECK((total.large > 100.0 && total.detached > 100));
     CHECK((total.roles > 100 && total.subobjects > 100));
     CHECK((total.resolved > 500 && total.missing > 500));
     CHECK((total.strongResolved > 500 && total.strongMissing > 500));
+    CHECK((total.restarts > 50 && total.reclaimed > 100));
+    CHECK((total.shortages > 100 && total.pins > 500));
 }
 
 } // namespace net_replication_convergence_tests_file

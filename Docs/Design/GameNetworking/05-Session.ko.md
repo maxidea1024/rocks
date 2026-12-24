@@ -86,7 +86,7 @@ struct NetAuthResult { String account; String displayName; uint32 flags; /* Admi
 4. 서버가 `OpenWorld`로 새 World를 연다. 연결과 `NetPlayer`는 유지된다. 복제 객체 등록부와 토큰 표를 비운다. slot의 generation은 0으로 되돌리지 않고 이어 간다(6.1절).
 5. 클라이언트는 `TravelBegin`을 받으면 새 월드를 로드하고 `TravelReady`를 보낸다. 서버는 그 연결에 대해 5.3절의 Login부터 다시 한다(이어받은 PlayerState를 붙인다).
 
-- 연결마다의 복제 기록도 새로 시작한다. 건너뛴 frame과 메시지도 ACK되므로, 옛 기록을 이어 쓰면 서버만 확정된 것으로 안다. 전환과 엇갈린 `WorldReady`·`TravelReady`는 위반으로 치지 않고 버린다.
+- 연결마다의 복제 기록도 새로 시작한다. 건너뛴 frame과 메시지도 ACK되므로, 옛 기록을 이어 쓰면 서버만 확정된 것으로 안다. `NetServerReplication`과 `NetClientReplication`은 World마다 하나이고 월드 번호는 만들 때 정해져 바뀌지 않는다. 그래서 옛 기록을 이어 쓰는 길이 없다. 새것에 연결을 더할 때(`AddConnection`) 그 연결이 다음에 쓸 패킷 번호를 주고, 그보다 앞선 패킷의 결말은 버린다. 전환과 엇갈린 `WorldReady`·`TravelReady`는 위반으로 치지 않고 버린다.
 - 전환 중 timeout은 로드 timeout(3.9절)을 쓴다.
 - tick 번호는 전환해도 이어진다.
 - UE의 seamless travel처럼 중간 월드를 거치지 않는다. 연결을 유지한 채 월드만 바꾼다.

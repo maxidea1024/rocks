@@ -4,8 +4,15 @@
 #include "NetStateWire.h"
 
 #include <NetReplication/NetClientReplication.h>
+#include <Object/ClassRef.h>
 
 namespace rocks::net {
+
+namespace {
+
+constexpr uint32 MaxReportedReferences = 64;
+
+} // namespace
 
 NetClientReferences::NetClientReferences(const NetClientReplication& replication,
                                          ObjectRegistry& registry,
@@ -21,7 +28,8 @@ Result<ObjectHandle> NetClientReferences::ObjectOf(const NetObjectReference& ref
     const auto type = object.IsNull() ? Result<TypeLease>::Failure(ErrorCode::NotFound)
                                       : registry_->AcquireType(access_, object);
     if (!type) {
-        return Result<ObjectHandle>::Success(ObjectHandle{});
+        return IsTransient(type.Error()) ? Result<ObjectHandle>::Failure(type.Error())
+                                         : Result<ObjectHandle>::Success(ObjectHandle{});
     }
 
     if (expected == TypeId{}) {
@@ -33,12 +41,53 @@ Result<ObjectHandle> NetClientReferences::ObjectOf(const NetObjectReference& ref
         return Result<ObjectHandle>::Success(object);
     }
 
-    const auto& name = type.Value().Schema().name;
-    Log::Error(
-        LogNetRepl,
-        "A replicated reference cannot hold object {Index}, which is a {Type}. It stays null",
-        reference.object.Index(), StringView(name.Data(), name.Size()));
+    if (!target && IsTransient(target.Error())) {
+        return Result<ObjectHandle>::Failure(target.Error());
+    }
+
+    if (ShouldReport()) {
+        const auto& name = type.Value().Schema().name;
+        Log::Error(
+            LogNetRepl,
+            "A replicated reference cannot hold object {Index}, which is a {Type}. It stays null",
+            reference.object.Index(), StringView(name.Data(), name.Size()));
+    }
+
     return Result<ObjectHandle>::Failure(ErrorCode::TypeMismatch);
+}
+
+Result<void> NetClientReferences::CheckClass(TypeId type, TypeId base) noexcept {
+    const auto checked = rocks::detail::CheckWritableClassReferenceLease(
+        registry_->AcquireRegisteredType(access_, type), base, nullptr);
+    if (checked) {
+        return Result<void>::Success();
+    }
+
+    if (IsTransient(checked.Error())) {
+        return Result<void>::Failure(checked.Error());
+    }
+
+    if (ShouldReport()) {
+        Log::Error(LogNetRepl,
+                   "A replicated field cannot hold class {Class}: {Error}. It stays null", type,
+                   ErrorCodeName(checked.Error()));
+    }
+
+    return Result<void>::Failure(ErrorCode::TypeMismatch);
+}
+
+bool NetClientReferences::ShouldReport() noexcept {
+    if (reported_ > MaxReportedReferences) {
+        return false;
+    }
+
+    if (++reported_ > MaxReportedReferences) {
+        Log::Error(LogNetRepl, "More replicated references cannot be held. They are only counted "
+                               "in net.repl.apply_rejected");
+        return false;
+    }
+
+    return true;
 }
 
 NetObjectReference NetClientReferences::ReadObject(NetBitReader& reader) noexcept {

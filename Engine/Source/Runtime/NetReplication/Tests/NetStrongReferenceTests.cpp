@@ -18,7 +18,7 @@ constexpr usize WholePacket = 1200;
 struct Rig {
     explicit Rig(Allocator* objects = nullptr) noexcept
         : server(types), client(types, {}, objects) {
-        auto added = server.replication.AddConnection();
+        auto added = server.replication.AddConnection(0);
         REQUIRE(added);
         connection = added.Value();
         root = server.Make<ReplicatedLinks>();
@@ -347,6 +347,43 @@ TEST(NetStrongReference_BusyObjectsAreWrittenLater) {
     CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
     CHECK((notices != 0 && whole && rig.IsSame()));
     CHECK(rig.client.stats.Total(StatReplApplyRejected) == 0);
+}
+
+// 저장하는 쪽이 읽고 있는 문자열을 받은 값이 놓아 버리면 안 된다. 강한 참조가 아닌 필드도 기다린다.
+TEST(NetStrongReference_PinnedObjectsKeepEveryField) {
+    Rig rig;
+    auto model = rig.server.Make<ReplicatedModel>();
+    REQUIRE(rig.server.Get(model).title.TryAssign("Before the save, a long title"));
+    const NetObjectId id = rig.Register(model.Handle());
+    (void)rig.Exchange();
+    const ReplicatedModel* copy = rig.client.Get<ReplicatedModel>(id);
+    REQUIRE(copy != nullptr);
+    const ObjectHandle object = rig.client.replication.Find(id);
+    REQUIRE(rig.server.Get(model).title.TryAssign("After the save, another title"));
+    rig.server.Get(model).health = 7;
+    rig.server.Mark(model.Handle(), "title");
+    rig.server.Mark(model.Handle(), "health");
+    ObjectRegistry& registry = rig.client.registry;
+    const ObjectAccessContext& access = rig.client.host.access;
+    const auto before = registry.MutationStamp(access, object);
+    REQUIRE(before);
+    {
+        auto pin = registry.PinForEncode(access, object);
+        REQUIRE(pin);
+        const uint8* const bytes = reinterpret_cast<const uint8*>(copy->title.View().Data());
+        (void)rig.Exchange();
+        CHECK(copy->title.View() == StringView("Before the save, a long title"));
+        CHECK(reinterpret_cast<const uint8*>(copy->title.View().Data()) == bytes);
+        CHECK(copy->health == 100);
+        CHECK(rig.client.replication.ApplyPending(rig.client.context) == 1);
+        CHECK(registry.MutationStamp(access, object).Value() == before.Value());
+    }
+
+    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK((copy->title.View() == StringView("After the save, another title") && copy->health == 7));
+    // 저장해 둔 것이 낡았음을 이 표지로 안다.
+    CHECK(registry.MutationStamp(access, object).Value() != before.Value());
+    CHECK(rig.client.stats.Total(StatReplApplyDropped) == 0);
 }
 
 TEST(NetStrongReference_AllocationFailuresRecover) {

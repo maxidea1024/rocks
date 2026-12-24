@@ -59,8 +59,8 @@ RegistryHost::RegistryHost(ObjectRegistry& registry_, Allocator& allocator) noex
 
 Result<void> RegistryHost::Spawn(const NetSpawnRequest& request,
                                  Span<ObjectHandle> parts) noexcept {
-    if (failSpawn) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+    if (spawnError != ErrorCode::None) {
+        return Result<void>::Failure(spawnError);
     }
 
     Made made(allocator_);
@@ -207,7 +207,7 @@ ServerSide::ServerSide(ReplicationTypes& types, const NetServerReplicationDesc& 
 }
 
 void ServerSide::Pass() noexcept {
-    CHECK(replication.BeginPass(++tick, 0, context));
+    CHECK(replication.BeginPass(++tick, context));
 }
 
 void ServerSide::Mark(ObjectHandle object, StringView field) noexcept {
@@ -280,6 +280,7 @@ void Resolve(ServerSide& server, uint32 connection, const TestPacket& packet,
 }
 
 Result<uint32> TestMessages::TrySendMessage(Span<const uint8> message) noexcept {
+    ++attempts;
     if (failure != ErrorCode::None) {
         return Result<uint32>::Failure(failure);
     }

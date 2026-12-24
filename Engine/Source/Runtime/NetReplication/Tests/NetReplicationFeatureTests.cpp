@@ -17,7 +17,7 @@ NetObjectId Register(ServerSide& server, const NetObjectDesc& desc) noexcept {
 }
 
 uint32 Connect(ServerSide& server) noexcept {
-    auto connection = server.replication.AddConnection();
+    auto connection = server.replication.AddConnection(0);
     CHECK(connection);
     return connection ? connection.Value() : 0;
 }
@@ -491,7 +491,9 @@ TEST(NetReplication_DetachWaitsForTheLastValues) {
     ClientSide client(types, {}, &objects);
     const uint32 connection = Connect(server);
     auto root = server.Make<ReplicatedWriter>();
+    auto other = server.Make<ReplicatedWriter>();
     const NetObjectId id = Register(server, {.root = root.Handle()});
+    const NetObjectId otherId = Register(server, {.root = other.Handle()});
     server.Pass();
     CHECK(Deliver(server, client, connection) == 1);
     for (int32 mark = 0; mark < 20; ++mark) {
@@ -501,20 +503,117 @@ TEST(NetReplication_DetachWaitsForTheLastValues) {
     server.replication.StopReplication(id, server.context);
     server.Pass();
     objects.FailFromAttempt(1);
-    TestPacket packet;
-    WritePacket(server, connection, packet);
-    CHECK(ReadPacket(client, packet.Body()) == ErrorCode::None);
-    Resolve(server, connection, packet, true);
-    WritePacket(server, connection, packet);
-    REQUIRE(packet.itemCount == 1);
-    CHECK(ReadPacket(client, packet.Body()) == ErrorCode::OutOfMemory);
-    CHECK(client.host.detached == 0);
-    Resolve(server, connection, packet, false);
+    CHECK(Deliver(server, client, connection) == 1); // 마지막 값
+    CHECK(Deliver(server, client, connection) == 1); // 그것이 확정된 뒤의 떼어 내기
+    // 상태는 이쪽에 있으므로 서버는 자리를 놓아도 된다. 같은 frame의 다른 객체도 막히지 않는다.
+    CHECK((client.host.detached == 0 && server.replication.AwaitingReuse() == 0));
+    REQUIRE(server.Get(other).SetSpeed(5));
+    server.Pass();
+    CHECK(Deliver(server, client, connection) == 1);
+    CHECK(client.Get<ReplicatedWriter>(otherId)->speed == 5);
+    CHECK(client.replication.ApplyPending(client.context) == 1);
+    const ReplicatedWriter* copy = client.Get<ReplicatedWriter>(id);
+    REQUIRE(copy != nullptr);
+    CHECK(copy->marks.IsEmpty());
+
     objects.DisableFailure();
     CHECK(client.replication.ApplyPending(client.context) == 0);
-    const ReplicatedWriter* copy = client.Get<ReplicatedWriter>(id);
-    CHECK(Deliver(server, client, connection) == 1);
     CHECK((client.host.detached == 1 && copy->marks.Size() == 20));
+    CHECK((client.replication.ObjectCount() == 1 && client.replication.Find(id).IsNull()));
+    CHECK(client.stats.Total(StatReplDetached) == 1);
+}
+
+// 마지막 값이 확정되기 전에 필드 그룹이 바뀌면 그때의 구성을 따른다.
+TEST(NetReplication_LastValuesFollowTheFieldGroups) {
+    ReplicationTypes types;
+    for (const bool joins : {true, false}) {
+        for (const bool sent : {true, false}) {
+            ServerSide server(types, {.checksumInterval = 1});
+            ClientSide client(types, {.checksum = true});
+            const uint32 connection = Connect(server);
+            const NetGroupId red = Group(server, "Red");
+            REQUIRE(server.replication.SetGroupMember(red, connection, !joins));
+            auto root = server.Make<ReplicatedModel>();
+            server.Get(root).alertness = 0.5f;
+            const NetObjectId id = Register(server, {.root = root.Handle()});
+            REQUIRE(server.replication.SetFieldGroup(id, "Allies", red));
+            server.Pass();
+            CHECK(Deliver(server, client, connection) == 1);
+            const ReplicatedModel* copy = client.Get<ReplicatedModel>(id);
+            REQUIRE(copy != nullptr);
+            CHECK(copy->alertness == (joins ? 0.0f : 0.5f));
+
+            server.Get(root).alertness = 0.75f;
+            server.Mark(root.Handle(), "alertness");
+            server.replication.StopReplication(id, server.context);
+            server.Pass();
+            TestPacket late;
+            if (sent) {
+                WritePacket(server, connection, late, NetMaxBodyBytes);
+            }
+
+            REQUIRE(server.replication.SetGroupMember(red, connection, joins));
+            if (sent) {
+                // 옛 구성으로 쓴 레코드의 확정으로 끝내지 않는다.
+                CHECK(ReadPacket(client, late.Body()) == ErrorCode::None);
+                Resolve(server, connection, late, true);
+            }
+
+            CHECK(Deliver(server, client, connection) == 1);
+            CHECK(Deliver(server, client, connection) == 1);
+            CHECK((client.host.detached == 1 && server.replication.AwaitingReuse() == 0));
+            CHECK(copy->alertness == (joins || sent ? 0.75f : 0.5f));
+            CHECK(client.stats.Total(StatReplChecksumMismatch) == 0);
+        }
+    }
+}
+
+// 떼어 내기를 기다리는 동안 서버가 그 번호를 다시 쓰거나 이쪽이 처음으로 돌아가도 객체는 남는다.
+TEST(NetReplication_WaitingDetachesEndWhenTheNumberIsNeeded) {
+    ReplicationTypes types;
+    for (const bool reused : {true, false}) {
+        rocks::test::NFailAllocator objects(types.allocator);
+        ServerSide server(types, {.maxObjects = 2});
+        ClientSide client(types, {.maxObjects = 2}, &objects);
+        const uint32 connection = Connect(server);
+        auto root = server.Make<ReplicatedWriter>();
+        const NetObjectId id = Register(server, {.root = root.Handle()});
+        server.Pass();
+        CHECK(Deliver(server, client, connection) == 1);
+        const ObjectHandle kept = client.replication.Find(id);
+        for (int32 mark = 0; mark < 20; ++mark) {
+            REQUIRE(server.Get(root).AddMark(mark));
+        }
+
+        server.replication.StopReplication(id, server.context);
+        server.Pass();
+        objects.FailFromAttempt(1);
+        CHECK(Deliver(server, client, connection) == 1); // 마지막 값
+        CHECK(Deliver(server, client, connection) == 1); // 떼어 내기
+        REQUIRE((client.host.detached == 0 && client.replication.ObjectCount() == 1));
+        REQUIRE(server.replication.AwaitingReuse() == 0);
+        objects.DisableFailure();
+        if (!reused) {
+            client.replication.Clear();
+            CHECK((client.host.detached == 1 && client.host.destroyed == 0));
+            CHECK(client.replication.ObjectCount() == 0);
+            continue;
+        }
+
+        auto next = server.Make<ReplicatedWriter>();
+        REQUIRE(server.Get(next).SetSpeed(3));
+        const NetObjectId nextId = Register(server, {.root = next.Handle()});
+        CHECK((nextId.Index() == id.Index() && nextId.Generation() != id.Generation()));
+        server.Pass();
+        CHECK(Deliver(server, client, connection) == 1);
+        CHECK((client.host.detached == 1 && client.host.lastDetached == kept));
+        CHECK(client.host.destroyed == 0);
+        CHECK(client.stats.Total(StatReplCreateReplaced) == 0);
+        const ReplicatedWriter* made = client.Get<ReplicatedWriter>(nextId);
+        REQUIRE(made != nullptr);
+        CHECK(made->speed == 3);
+        CHECK(Converged(server, client, connection, nextId));
+    }
 }
 
 TEST(NetReplication_ObjectsTooLargeToSendStillEnd) {
@@ -885,6 +984,78 @@ TEST(NetReplication_ChecksumsFindDifferentStates) {
     CHECK(client.stats.Total(StatReplChecksumMismatch) == 1);
 }
 
+// 다른 객체가 목록보다 많아도 잃는 것이 없고, 같은 객체가 두 번 들지 않는다.
+TEST(NetReplication_ManyMismatchesAreReportedInTurn) {
+    constexpr usize Count = 1030;
+    constexpr usize Listed = 1024;
+    ReplicationTypes types;
+    ServerSide server(types, {.checksumInterval = 1});
+    ClientSide client(types, {.checksum = true});
+    const uint32 connection = Connect(server);
+    Array<RootRef<ReplicatedWriter>> roots(types.allocator);
+    Array<NetObjectId> ids(types.allocator);
+    for (usize index = 0; index < Count; ++index) {
+        REQUIRE(roots.TryPushBack(server.Make<ReplicatedWriter>()));
+        REQUIRE(ids.TryPushBack(Register(server, {.root = roots[index].Handle()})));
+    }
+
+    server.Pass();
+    (void)Deliver(server, client, connection, NetMaxBodyBytes);
+    // 받는 쪽 상태의 speed만 바꾼다. 서버는 gold를 바꿔 합을 보내게 한다.
+    int32 gold = 0;
+    const auto spoil = [&](usize from, usize to) noexcept {
+        const int32 wrong = 1000 + ++gold;
+        for (usize index = from; index < to; ++index) {
+            const NetStateRef ref = client.replication.StateOf(ids[index], 0);
+            const Span<const uint8> state = client.replication.Store().State(ref);
+            CHECK(client.replication.Store().Type(ref)->Schema().Quantize(
+                0, &wrong, Span<uint8>(const_cast<uint8*>(state.Data()), state.Size()),
+                client.context));
+            CHECK(server.Get(roots[index]).SetGold(gold));
+        }
+
+        server.Pass();
+        (void)Deliver(server, client, connection, NetMaxBodyBytes);
+    };
+    const auto resend = [&](usize from, usize to) noexcept {
+        for (usize index = from; index < to; ++index) {
+            server.replication.Resend(connection, ids[index]);
+        }
+
+        (void)Deliver(server, client, connection, NetMaxBodyBytes);
+    };
+    const auto take = [&]() noexcept {
+        usize taken = 0;
+        while (!client.replication.TakeMismatch().IsNull()) {
+            ++taken;
+        }
+
+        return taken;
+    };
+
+    spoil(0, Count);
+    CHECK(client.stats.Total(StatReplChecksumMismatch) == Count);
+    CHECK(take() == Listed);
+    // 넘친 것은 다음 합에서 다시 알아챈다.
+    resend(0, Count);
+    spoil(0, Count);
+    CHECK(take() == Listed);
+
+    // 고쳐진 것이 목록을 채우고 있어도 새로 알아챈 것이 들어간다.
+    resend(0, Count);
+    spoil(0, Listed);
+    resend(0, Listed);
+    spoil(Listed, Count);
+    CHECK(take() == Count - Listed);
+
+    // 고쳐졌다가 다시 달라진 객체는 한 번만 든다.
+    resend(0, Count);
+    spoil(0, 1);
+    resend(0, 1);
+    spoil(0, 1);
+    CHECK(take() == 1);
+}
+
 TEST(NetReplication_ChecksumsSkipWhatIsNotSent) {
     ReplicationTypes types;
     ServerSide server(types, {.checksumInterval = 1});
@@ -1033,7 +1204,7 @@ TEST(NetReplication_FailedChangesLeaveNothing) {
         REQUIRE(server.replication.SetFieldReplicated(
             part.Handle(), server.FieldId(part.Handle(), "order"), true));
         failing.FailFromAttempt(1);
-        CHECK(server.replication.BeginPass(++server.tick, 0, server.context));
+        CHECK(server.replication.BeginPass(++server.tick, server.context));
         failing.DisableFailure();
         CHECK(Deliver(server, client, connection, NetMaxBodyBytes) == 1);
         REQUIRE(server.Get(part).order.TryPushBack(3));

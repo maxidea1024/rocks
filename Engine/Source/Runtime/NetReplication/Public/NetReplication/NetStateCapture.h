@@ -69,6 +69,9 @@ public:
     // 없으면 IsValid()가 거짓이다. 핫 리로드로 타입이 바뀐 객체는 자리가 달라진다.
     ROCKS_NETREPLICATION_API NetStateRef Find(ObjectHandle object) const noexcept;
 
+    // 이 Registry 자리의 객체를 담고 있는지다. 회수된 객체의 자리는 다른 객체가 다시 쓴다.
+    ROCKS_NETREPLICATION_API bool IsSlotUsed(uint32 slot) const noexcept;
+
     // 모든 필드를 다음 패스에 다시 양자화하게 한다.
     ROCKS_NETREPLICATION_API void MarkAllDirty(ObjectHandle object) noexcept;
 
@@ -107,6 +110,12 @@ public:
     ROCKS_NETREPLICATION_API Result<uint32> VerifyDirty(uint32 portion,
                                                         const NetValueContext& context) noexcept;
 
+    // 빼지 않고 회수되었거나 타입을 다시 읽지 못해 상태를 잃은 객체의 수다. 늘기만 한다. 커졌으면
+    // 등록한 쪽이 Find로 없어진 것을 찾아 정리한다.
+    uint32 LostCount() const noexcept {
+        return lostCount_;
+    }
+
 private:
     void OnNetFieldDirty(ObjectHandle object, uint32 field) noexcept override;
     void OnNetObjectReclaimed(ObjectHandle object) noexcept override;
@@ -138,6 +147,7 @@ private:
     // 지금 양자화하는 필드의 대상이다.
     Array<NetReferenceTarget> targets_;
     uint32 lastRevision_ = 0;
+    uint32 lostCount_ = 0;
     // VerifyDirty가 다음에 볼 refs_의 자리다.
     usize verifyNext_ = 0;
 };

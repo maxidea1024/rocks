@@ -867,6 +867,50 @@ TEST(NetValue_ReferencesGoThroughTheCodec) {
     CHECK(softs.Send(&icon, &receivedIcon) && receivedIcon.IsNull() && softs.bits == 1);
 }
 
+// 받은 참조를 필드가 담을 수 없으면 null이다. 지금 알 수 없을 뿐이면 값을 두고 다음에 다시 쓴다.
+TEST(NetValue_ReferencesThatCannotBeWrittenYetStay) {
+    CHECK(TryRegisterNetReplicationStats());
+    NetStatBlock stats;
+    CHECK(stats.TryInitialize(NetStatScope::Host));
+    FieldRig objects({.id = {1, 0}, .name = "target", .kind = ValueKind::WeakObjectReference});
+    FieldRig classes(
+        {.id = {1, 0}, .name = "kind", .kind = ValueKind::ClassReference, .type = Guid{5, 6}});
+    REQUIRE((objects.schema && classes.schema));
+    objects.slackBits = 128;
+    classes.slackBits = 128;
+    objects.context.stats = &stats;
+    classes.context.stats = &stats;
+    const WeakObjectRef<Object> target(ObjectHandle{3, 4, 5});
+    WeakObjectRef<Object> received;
+    const TypeId kind{7, 8};
+    TypeId receivedKind;
+    REQUIRE((objects.Send(&target, &received) && received.Handle() == target.Handle()));
+    REQUIRE((classes.Send(&kind, &receivedKind) && receivedKind == kind));
+
+    for (const ErrorCode error : {ErrorCode::Busy, ErrorCode::OutOfMemory}) {
+        objects.references.objectError = error;
+        classes.references.classError = error;
+        const auto object =
+            objects.schema->Dequantize(0, objects.Client(), &received, objects.context);
+        const auto type =
+            classes.schema->Dequantize(0, classes.Client(), &receivedKind, classes.context);
+        CHECK((!object && object.Error() == error && received.Handle() == target.Handle()));
+        CHECK((!type && type.Error() == error && receivedKind == kind));
+    }
+
+    CHECK(stats.Total(StatReplApplyRejected) == 0);
+    objects.references.objectError = ErrorCode::TypeMismatch;
+    classes.references.classError = ErrorCode::TypeMismatch;
+    CHECK(objects.schema->Dequantize(0, objects.Client(), &received, objects.context));
+    CHECK(classes.schema->Dequantize(0, classes.Client(), &receivedKind, classes.context));
+    CHECK((received.Handle().IsNull() && receivedKind == TypeId{}));
+    CHECK(stats.Total(StatReplApplyRejected) == 2);
+    // null은 물어볼 것이 없다.
+    const TypeId none{};
+    CHECK((classes.Send(&none, &receivedKind) && receivedKind == TypeId{}));
+    CHECK(stats.Total(StatReplApplyRejected) == 2);
+}
+
 TEST(NetValue_NameIgnoresPaddingBytes) {
     SystemAllocator system;
     NamePool names(system);

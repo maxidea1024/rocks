@@ -1,4 +1,5 @@
 #include "NetReplicationTestSupport.h"
+#include "NetValueTestSupport.h"
 
 #include <TestSupport/NFailAllocator.h>
 #include <Base/InitializerList.h>
@@ -22,7 +23,7 @@ NetObjectId Register(ServerSide& server, const NetObjectDesc& desc) noexcept {
 }
 
 uint32 Connect(ServerSide& server) noexcept {
-    auto connection = server.replication.AddConnection();
+    auto connection = server.replication.AddConnection(0);
     CHECK(connection);
     return connection ? connection.Value() : 0;
 }
@@ -399,8 +400,8 @@ struct TokenRig {
         (void)Deliver(server, client, connection);
     }
 
-    void Pass(uint8 worldEpoch = 0) noexcept {
-        CHECK(server.replication.BeginPass(++server.tick, worldEpoch, server.context));
+    void Pass() noexcept {
+        CHECK(server.replication.BeginPass(++server.tick, server.context));
     }
 
     // 지난번 뒤로 실은 내용의 byte 수다.
@@ -660,7 +661,7 @@ TEST(NetReference_UnrecordedFieldsAreNotForgotten) {
         REQUIRE(source.members.TryPushBack(WeakObjectRef<Object>(kept.Handle())));
         server.Mark(root.Handle(), "members");
         failing.FailOnAttempt(attempt);
-        const auto passed = server.replication.BeginPass(++server.tick, 0, server.context);
+        const auto passed = server.replication.BeginPass(++server.tick, server.context);
         failed = failing.Attempts() >= attempt;
         failing.DisableFailure();
         CHECK((passed || passed.Error() == ErrorCode::OutOfMemory));
@@ -743,61 +744,172 @@ TEST(NetReference_RolledBackRecordsDefineNothing) {
     CHECK(copy->title == copy->history[40]);
 }
 
-TEST(NetReference_WorldsNumberTheirTokensAnew) {
-    TokenRig rig;
-    Entitle(rig.server, rig.roots[0], Intern(rig.types, "Old world"));
-    rig.Pass();
-    (void)Deliver(rig.server, rig.client, rig.connection); // 옛 월드의 1번을 안다
-    Entitle(rig.server, rig.roots[1], Intern(rig.types, "Old name"));
-    rig.Pass();
-    const TestPacket second = rig.Send();
-    rig.Receive(second);
-    // 큰 메시지의 정의도 월드를 넘지 못한다.
-    char text[] = "The old world had many names, like 00";
-    for (uint32 number = 0; number < 60; ++number) {
-        text[sizeof(text) - 3] = static_cast<char>('A' + number / 10);
-        text[sizeof(text) - 2] = static_cast<char>('A' + number % 10);
-        REQUIRE(rig.server.Get(rig.roots[2]).history.TryPushBack(Intern(rig.types, text)));
+// World마다 새 복제를 만든다. 같은 연결을 이어 더해도 앞 World에서 보낸 것의 결말은 새 기록에 들지
+// 않는다.
+TEST(NetReference_NextWorldsIgnoreOldFates) {
+    TokenRig old;
+    Entitle(old.server, old.roots[0], Intern(old.types, "Old world"));
+    old.Pass();
+    (void)Deliver(old.server, old.client, old.connection);
+    Entitle(old.server, old.roots[1], Intern(old.types, "Old name"));
+    old.Pass();
+    TestPacket late = old.Send();
+    late.number = 5;
+    old.Receive(late); // 이 패킷의 결말은 World가 바뀐 뒤에 온다
+    for (uint32 number = 0; number < 400; ++number) {
+        REQUIRE(old.server.Get(old.roots[2]).history.TryPushBack(Intern(old.types, LongName)));
     }
 
-    rig.Pass();
+    old.Pass();
     TestPacket noticed;
-    WritePacket(rig.server, rig.connection, noticed, WholePacket);
-    rig.Receive(noticed);
-    TestMessages messages(rig.types.allocator);
-    REQUIRE(rig.server.replication.SendLargeRecords(rig.connection, messages, rig.server.context) ==
+    WritePacket(old.server, old.connection, noticed, WholePacket);
+    TestMessages messages(old.types.allocator);
+    REQUIRE(old.server.replication.SendLargeRecords(old.connection, messages, old.server.context) ==
             1);
-    CHECK(messages.Count() == 1);
-    CHECK(rig.client.replication.ReadMessage(messages.Front(), rig.client.context));
 
-    // 옛 월드의 결말은 새 월드의 번호를 알려 주지 않는다. 받는 쪽도 옛 번호를 잊었다.
-    rig.Pass(1);
-    rig.client.replication.SetWorldEpoch(1);
-    Resolve(rig.server, rig.connection, second, true);
-    Resolve(rig.server, rig.connection, noticed, true);
-    rig.server.replication.OnMessageDelivered(rig.connection, messages.FrontSequence());
-    (void)rig.NewBytes();
+    ServerSide next(old.types, {.worldEpoch = 1});
+    ClientSide client(old.types, {.worldEpoch = 17}); // 하위 4 bit가 같으면 같은 World다
+    auto added = next.replication.AddConnection(6);
+    REQUIRE(added);
+    const uint32 connection = added.Value();
+    CHECK(connection == old.connection);
     const StringView titles[] = {"New world", "New name", "Another"};
+    RootRef<ReplicatedReferences> roots[3];
+    NetObjectId ids[3];
     for (usize index = 0; index < 3; ++index) {
-        Entitle(rig.server, rig.roots[index], Intern(rig.types, titles[index]));
+        roots[index] = next.Make<ReplicatedReferences>();
+        Entitle(next, roots[index], Intern(old.types, titles[index]));
+        ids[index] = Register(next, {.root = roots[index].Handle()});
     }
 
-    rig.Pass(1);
-    CHECK(rig.server.stats.Value(StatReplTokens) == 0.0);
-    const TestPacket fresh = rig.Send();
-    CHECK(rig.NewBytes() >= 20);
-    rig.Receive(fresh);
-    for (usize index = 0; index < 3; ++index) {
-        CHECK(IsEntitled(rig.client, rig.ids[index], titles[index]));
+    // 앞 World의 frame과 메시지는 건너뛴다.
+    CHECK(ReadPacket(client, late.Body()) == ErrorCode::None);
+    CHECK(client.replication.ReadMessage(messages.Front(), client.context));
+    CHECK((client.stats.Total(StatReplEpochSkipped) == 2 && client.replication.ObjectCount() == 0));
+
+    next.Pass();
+    TestPacket lost;
+    WritePacket(next, connection, lost, WholePacket);
+    lost.number = 6;
+    Resolve(next, connection, late, true);
+    next.replication.OnMessageDelivered(connection, messages.FrontSequence());
+    for (const NetObjectId id : ids) {
+        CHECK(next.replication.RecordState(connection, id) == NetRecordState::Creating);
     }
 
-    // 하위 4 bit가 같으면 같은 월드다.
-    Resolve(rig.server, rig.connection, fresh, true);
-    rig.client.replication.SetWorldEpoch(17);
-    Entitle(rig.server, rig.roots[0], Intern(rig.types, titles[1]));
-    rig.Pass(17);
-    rig.Receive(rig.Send());
-    CHECK((rig.NewBytes() == 0 && IsEntitled(rig.client, rig.ids[0], titles[1])));
+    // 결말을 받아들였으면 객체의 생성이나 이름의 정의가 빠진다.
+    Resolve(next, connection, lost, false);
+    for (uint64 number = 7; number < 20; ++number) {
+        TestPacket packet;
+        WritePacket(next, connection, packet, WholePacket);
+        if (packet.bytes == 0) {
+            break;
+        }
+
+        packet.number = number;
+        CHECK(ReadPacket(client, packet.Body()) == ErrorCode::None);
+        Resolve(next, connection, packet, true);
+    }
+
+    for (usize index = 0; index < 3; ++index) {
+        CHECK(IsEntitled(client, ids[index], titles[index]));
+    }
+
+    CHECK(next.replication.IsSettled(connection));
+}
+
+// 참조와 이름도 표시 없이 바꾸면 찾아낸다. 살펴보는 일이 상태나 사용 기록을 바꾸지 않는다.
+TEST(NetReference_VerifyDirtyFindsUnmarkedReferences) {
+    ReplicationTypes types;
+    ObjectRegistry registry(types.allocator, types.types, {0x4e525644, 1});
+    const ObjectAccessContext access = registry.OwnerAccess();
+    NetStateStore store;
+    {
+        NetStateCapture capture(registry, access, types.schemas, store);
+        REQUIRE(capture.TryAttach());
+        auto root = registry.NewObject<ReplicatedReferences>(
+            access, TypeIdOf<ReplicatedReferences>(), {}, {});
+        auto target =
+            registry.NewObject<ReplicatedWriter>(access, TypeIdOf<ReplicatedWriter>(), {}, {});
+        REQUIRE(root && target);
+        const ObjectHandle object = root.Value().Handle();
+        auto borrowed = registry.Resolve<ReplicatedReferences>(access, object);
+        REQUIRE(borrowed);
+        ReplicatedReferences& value = *borrowed.Value().Get().Value();
+        PlainReferences references(&types.names);
+        const NetValueContext context{.references = &references};
+        REQUIRE(capture.Add(object, NetStateOrigin::Spawned, context));
+        REQUIRE(capture.Capture(1, context));
+        const auto missed = [&]() noexcept {
+            auto found = capture.VerifyDirty(1, context);
+            CHECK(found);
+            return found ? found.Value() : NumericLimits<uint32>::Max();
+        };
+        CHECK(missed() == 0);
+
+        const WeakObjectRef<Object> there(target.Value().Handle());
+        value.target = there;
+        CHECK((missed() == 1 && missed() == 1));
+        REQUIRE(value.members.TryPushBack(there));
+        value.title = Intern(types, "Unmarked");
+        REQUIRE(value.tags.Add(Intern(types, "Tag")));
+        value.icon.asset = AssetId{Guid{7, 1}};
+        value.kind = ClassRef<ReplicatedModel>(TypeIdOf<ReplicatedModel>());
+        CHECK(missed() == 6);
+        // 스스로 표시하는 컨테이너는 놓친 것이 아니다.
+        REQUIRE(value.named.InsertOrAssign(1, there));
+        REQUIRE(value.history.TryPushBack(value.title));
+        CHECK(missed() == 6);
+
+        capture.MarkAllDirty(object);
+        CHECK(missed() == 0);
+        REQUIRE(capture.Capture(2, context));
+        CHECK(missed() == 0);
+        references.nameError = ErrorCode::Unsupported; // 비교할 값이 없으면 세지 않는다
+        value.title = Name{};
+        value.title = Intern(types, "Another");
+        CHECK(missed() == 0);
+        capture.Remove(object);
+    }
+
+    CHECK(registry.Shutdown(access));
+}
+
+// 상대가 보낸 클래스도 믿지 않는다. 그 필드만 null이 되고 나머지는 온다.
+TEST(NetReference_WrongClassesBecomeNull) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedReferences>();
+    ReplicatedReferences& source = server.Get(root);
+    const NetObjectId id = Register(server, {.root = root.Handle()});
+    source.kind = ClassRef<ReplicatedModel>(TypeIdOf<ReplicatedModelChild>());
+    server.Mark(root.Handle(), "kind");
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    const ReplicatedReferences* copy = client.Get<ReplicatedReferences>(id);
+    REQUIRE((copy != nullptr && copy->kind.Id() == TypeIdOf<ReplicatedModelChild>()));
+
+    // 파생이 아닌 클래스와 이쪽에 없는 클래스다.
+    const TypeId wrong[] = {TypeIdOf<ReplicatedWriter>(), Guid{91, 92}};
+    for (usize index = 0; index < 2; ++index) {
+        source.kind = ClassRef<ReplicatedModel>(wrong[index]);
+        source.count = static_cast<int32>(index) + 1;
+        server.Mark(root.Handle(), "kind");
+        server.Mark(root.Handle(), "count");
+        server.Pass();
+        (void)Deliver(server, client, connection);
+        CHECK((copy->kind.IsNull() && copy->count == source.count));
+        CHECK(client.stats.Total(StatReplApplyRejected) == static_cast<double>(index + 1));
+        CHECK(client.replication.ApplyPending(client.context) == 0);
+    }
+
+    source.kind = ClassRef<ReplicatedModel>(TypeIdOf<ReplicatedModel>());
+    server.Mark(root.Handle(), "kind");
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    CHECK(copy->kind.Id() == TypeIdOf<ReplicatedModel>());
 }
 
 class WarningCounter final : public RuntimeLogSink {
@@ -874,7 +986,7 @@ TEST(NetReference_AllocationFailuresRecover) {
         ids[2] = Register(server, {.root = late.Handle(), .filter = NetObjectFilter::OwnerOnly});
         const auto exchange = [&](uint32 failAt) noexcept {
             failing.FailOnAttempt(failAt);
-            const auto passed = server.replication.BeginPass(++server.tick, 0, server.context);
+            const auto passed = server.replication.BeginPass(++server.tick, server.context);
             CHECK((passed || passed.Error() == ErrorCode::OutOfMemory));
             TestPacket packet;
             WritePacket(server, connection, packet, WholePacket);

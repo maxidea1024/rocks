@@ -28,9 +28,8 @@ NetServerReplication::NetServerReplication(ObjectRegistry& registry,
                                            const NetSchemaTable& table) noexcept
     : registry_(&registry), access_(access), table_(&table),
       capture_(registry, access, schemas, store_), slots_(NetAllocator()), indexOf_(NetAllocator()),
-      connections_(NetAllocator()), written_(NetAllocator()), lost_(NetAllocator()),
-      touched_(NetAllocator()), message_(NetAllocator()), sumScratch_(NetAllocator()),
-      traffic_(NetAllocator()) {
+      connections_(NetAllocator()), written_(NetAllocator()), touched_(NetAllocator()),
+      message_(NetAllocator()), sumScratch_(NetAllocator()), traffic_(NetAllocator()) {
 }
 
 NetServerReplication::~NetServerReplication() = default;
@@ -43,10 +42,6 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
     }
 
     if (auto reserved = written_.TryReserve(NetMaxPacketItems); !reserved) {
-        return reserved;
-    }
-
-    if (auto reserved = lost_.TryReserve(NetMaxPacketItems); !reserved) {
         return reserved;
     }
 
@@ -85,6 +80,7 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
     indexBits_ = indexBits;
     recordGuards_ = desc.recordGuards;
     revision_ = desc.lastRevision;
+    worldEpoch_ = desc.worldEpoch;
     return Result<void>::Success();
 }
 
@@ -215,17 +211,18 @@ Result<void> NetServerReplication::TryAddPart(uint32 index, ObjectHandle object,
 }
 
 // 부분 하나의 등록을 푼다. parts에서 빼는 것은 부른 쪽이 한다.
-void NetServerReplication::DropPart(uint32 index, const NetObjectPart& part) noexcept {
+void NetServerReplication::DropPart(const NetObjectPart& part) noexcept {
     if (part.object.IsNull()) {
         return;
     }
 
-    // 먼저 회수된 객체의 Registry 자리는 다른 객체가 쓰고 있을 수 있다.
-    if (indexOf_[part.object.slot] == index) {
+    capture_.Remove(part.object);
+    // 먼저 회수된 객체의 Registry 자리는 다른 객체가 쓰고 있을 수 있다. 같은 복제 객체의 새
+    // 부분일 수도 있으므로 번호로는 가려내지 못한다.
+    if (!capture_.IsSlotUsed(part.object.slot)) {
         indexOf_[part.object.slot] = 0;
     }
 
-    capture_.Remove(part.object);
     capture_.MarkUsers(part.object); // 다음 패스에 null이 된다
 }
 
@@ -261,7 +258,7 @@ Result<NetObjectId> NetServerReplication::Register(const NetObjectDesc& desc,
 
     if (!done) {
         for (const NetObjectPart& part : slot.parts) {
-            DropPart(index, part);
+            DropPart(part);
         }
 
         slot.parts.Empty();
@@ -303,7 +300,7 @@ void NetServerReplication::Unregister(NetObjectId id) noexcept {
 
     const uint32 index = id.Index();
     for (const NetObjectPart& part : slot->parts) {
-        DropPart(index, part);
+        DropPart(part);
     }
 
     ClearSlot(index);
@@ -458,7 +455,7 @@ Result<void> NetServerReplication::AddSubobject(NetObjectId id, ObjectHandle obj
     }
 
     if (auto copied = CopyFieldGroups(*slot, slot->parts.Last().schema); !copied) {
-        DropPart(index, slot->parts.Last());
+        DropPart(slot->parts.Last());
         (void)slot->parts.TryRemoveAt(slot->parts.Size() - 1);
         return copied;
     }
@@ -516,16 +513,23 @@ Result<void> NetServerReplication::RemoveSubobject(ObjectHandle object) noexcept
         ++number;
     }
 
-    const uint32 schema = slot->parts[number].schema;
-    DropPart(index, slot->parts[number]);
-    if (number < slot->baseParts) {
-        slot->parts[number].object = ObjectHandle{};
+    DropSubobject(index, number);
+    return Result<void>::Success();
+}
+
+void NetServerReplication::DropSubobject(uint32 index, usize number) noexcept {
+    Slot& slot = slots_[index];
+    const ObjectHandle object = slot.parts[number].object;
+    const uint32 schema = slot.parts[number].schema;
+    DropPart(slot.parts[number]);
+    if (number < slot.baseParts) {
+        slot.parts[number].object = ObjectHandle{};
     } else {
-        (void)slot->parts.TryRemoveAt(number);
+        (void)slot.parts.TryRemoveAt(number);
     }
 
-    if (slot->options) {
-        Array<ClosedFields>& closed = slot->options->closed;
+    if (slot.options) {
+        Array<ClosedFields>& closed = slot.options->closed;
         for (usize entry = 0; entry < closed.Size(); ++entry) {
             if (closed[entry].object == object) {
                 (void)closed.TryRemoveAtSwap(entry);
@@ -535,9 +539,8 @@ Result<void> NetServerReplication::RemoveSubobject(ObjectHandle object) noexcept
     }
 
     DropFieldGroups(index, schema);
-    slot->structure = revision_ + 1;
+    slot.structure = revision_ + 1;
     Touch(index);
-    return Result<void>::Success();
 }
 
 // 이 타입의 부분이 더는 없으면 그 필드 그룹 설정도 지운다. 남기면 같은 타입을 다시 더할 때 옛
@@ -641,10 +644,17 @@ void NetServerReplication::Rescope(uint32 connection, uint32 index, bool reveale
     Connection& target = *ConnectionOf(connection);
     Record& record = RecordOf(target, index);
     const bool inScope = InScope(slot, connection);
+    const bool stopping = slot.state == SlotState::Stopping;
     // 옛 mask나 역할로 쓴 레코드의 확정을 받아들이지 않도록 처음부터 다시 보낸다.
-    if (revealed && (inScope || slot.keepWhenOutOfScope) &&
+    if (revealed && (inScope || stopping || slot.keepWhenOutOfScope) &&
         (record.state == NetRecordState::Creating || record.state == NetRecordState::Present)) {
         NextEpoch(record);
+    }
+
+    // 끝내는 중인 객체는 이미 아는 연결에 마지막 값을 보내고 있다. 범위는 더 바뀌지 않는다.
+    if (stopping) {
+        Refresh(target, index);
+        return;
     }
 
     if (inScope) {
@@ -735,11 +745,7 @@ Result<void> NetServerReplication::SetGroupMember(NetGroupId group, uint32 conne
     }
 
     groups_.Users(group).ForEach([&](uint32 index) noexcept {
-        // 끝내는 중인 객체는 옛 구성원에게 마지막 값을 보내고 있다. 다음 레코드부터 새 구성을
-        // 따른다.
-        if (slots_[index].state == SlotState::Live) {
-            Rescope(connection, index, HasFieldGroup(slots_[index], group));
-        }
+        Rescope(connection, index, HasFieldGroup(slots_[index], group));
     });
 
     return Result<void>::Success();
@@ -959,7 +965,7 @@ void NetServerReplication::Touch(uint32 index) noexcept {
     }
 }
 
-Result<uint32> NetServerReplication::AddConnection() noexcept {
+Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept {
     if (maxObjects_ == 0) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
@@ -984,6 +990,7 @@ Result<uint32> NetServerReplication::AddConnection() noexcept {
         }
     }
 
+    made.Value()->firstPacket = firstPacket;
     connections_[number - 1] = Move(made.Value());
     for (uint32 index = 1; index < slots_.Size(); ++index) {
         if (InScope(slots_[index], number)) {

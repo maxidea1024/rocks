@@ -482,9 +482,24 @@ Result<void> NetValueOps::Dequantize(const NetValueNode& node, const uint8* cell
         break;
     case NetValueForm::Guid:
     case NetValueForm::Asset:
-    case NetValueForm::Class:
         platform::MemoryCopy(value, cell, sizeof(Guid));
         break;
+    case NetValueForm::Class: {
+        auto type = Load<TypeId>(cell);
+        if (type != TypeId{}) {
+            if (auto valid = References().CheckClass(type, node.type); !valid) {
+                if (valid.Error() != ErrorCode::TypeMismatch) {
+                    return valid;
+                }
+
+                type = TypeId{};
+                CountRejected();
+            }
+        }
+
+        Store(value, type);
+        break;
+    }
     case NetValueForm::Name:
         Store(value, Load<rocks::Name>(cell));
         break;
@@ -534,16 +549,25 @@ Result<void> NetValueOps::Dequantize(const NetValueNode& node, const uint8* cell
     return Result<void>::Success();
 }
 
+void NetValueOps::CountRejected() noexcept {
+    if (context_.stats != nullptr) {
+        context_.stats->Add(StatReplApplyRejected);
+    }
+}
+
 Result<void> NetValueOps::DequantizeObject(const NetValueNode& node, const uint8* cell,
                                            void* value) noexcept {
     const auto reference = Load<NetObjectReference>(cell);
     ObjectHandle object;
     if (!reference.IsNull()) {
         // 타입이 맞지 않으면 대상이 없는 것으로 친다. 컨테이너의 다른 원소까지 버리지 않는다.
-        if (auto found = References().ObjectOf(reference, node.type)) {
+        auto found = References().ObjectOf(reference, node.type);
+        if (found) {
             object = found.Value();
-        } else if (context_.stats != nullptr) {
-            context_.stats->Add(StatReplApplyRejected);
+        } else if (found.Error() == ErrorCode::TypeMismatch) {
+            CountRejected();
+        } else {
+            return Result<void>::Failure(found.Error());
         }
     }
 

@@ -20,6 +20,7 @@ public:
     Result<AssetId> ReadAsset(NetBitReader& reader) noexcept override;
     void WriteClass(NetBitWriter& writer, TypeId type) noexcept override;
     Result<TypeId> ReadClass(NetBitReader& reader) noexcept override;
+    Result<void> CheckClass(TypeId type, TypeId base) noexcept override;
     // 상태에 든 이름은 모두 이 표가 낸 것이므로 언제나 있다(없으면 Fatal).
     NameLease TextOf(Name name) noexcept override;
 

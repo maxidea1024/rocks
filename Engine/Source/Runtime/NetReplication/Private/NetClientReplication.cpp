@@ -55,7 +55,7 @@ NetClientReplication::NetClientReplication(ObjectRegistry& registry,
     : registry_(&registry), access_(access), host_(&host), table_(&table), targets_(NetAllocator()),
       pages_(NetAllocator()), queue_(NetAllocator()), mismatches_(NetAllocator()),
       sumScratch_(NetAllocator()), maxObjects_(desc.maxObjects), maxNewNames_(desc.maxNewNames),
-      recordGuards_(desc.recordGuards), checksum_(desc.checksum) {
+      worldEpoch_(desc.worldEpoch), recordGuards_(desc.recordGuards), checksum_(desc.checksum) {
 }
 
 NetClientReplication::~NetClientReplication() = default;
@@ -99,14 +99,6 @@ NetClientReplication::WithReferences(const NetValueContext& context) const noexc
     NetValueContext own = context;
     own.references = references_.Get();
     return own;
-}
-
-void NetClientReplication::SetWorldEpoch(uint8 epoch) noexcept {
-    if (((worldEpoch_ ^ epoch) & WorldEpochMask) != 0 && references_) {
-        references_->ResetTokens();
-    }
-
-    worldEpoch_ = epoch;
 }
 
 ObjectHandle NetClientReplication::Find(NetObjectId id) const noexcept {
@@ -160,6 +152,7 @@ NetObjectId NetClientReplication::TakeMismatch() noexcept {
     while (!mismatches_.IsEmpty()) {
         const NetObjectId id = mismatches_.Last();
         (void)mismatches_.TryPopBack();
+        mismatchesFull_ = false;
         const Slot* slot = FindSlot(id.Index());
         if (slot != nullptr && slot->generation == id.Generation() && slot->mismatched) {
             return id; // 그사이 없어졌거나 전체 상태를 받은 것은 건너뛴다
@@ -377,12 +370,24 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
 
     Slot& slot = *place.Value();
     if (!slot.parts.IsEmpty() && slot.generation != generation) {
-        // 파괴를 확인한 뒤에만 자리를 다시 쓰므로 정상 흐름에서는 나지 않는다.
-        Count(context, StatReplCreateReplaced);
-        Remove(index, slot, NetDestroyReason::Destroyed);
+        if (slot.detaching) {
+            Log::Error(LogNetRepl,
+                       "Object {Index} of {Type} was kept without its last values, its number is "
+                       "used again",
+                       index, store_.Type(slot.parts[0].ref)->Schema().Name());
+            Detach(index, slot, context);
+        } else {
+            // 파괴를 확인한 뒤에만 자리를 다시 쓰므로 정상 흐름에서는 나지 않는다.
+            Count(context, StatReplCreateReplaced);
+            Remove(index, slot, NetDestroyReason::Destroyed);
+        }
     }
 
     const bool known = !slot.parts.IsEmpty();
+    if (known && slot.detaching) {
+        return Corrupt(reader);
+    }
+
     if (known) {
         // 손실로 판정된 생성과 다시 보낸 생성이 둘 다 왔다. 전체 상태의 갱신이다.
         bool same = slot.baseParts == baseParts;
@@ -450,7 +455,7 @@ Result<void> NetClientReplication::ReadUpdate(NetBitReader& reader, uint32 index
                                               const NetValueContext& context) noexcept {
     NetRecordGuardReader guard(reader, recordGuards_);
     Slot* slot = FindSlot(index);
-    if (slot == nullptr) {
+    if (slot == nullptr || slot->detaching) {
         return Corrupt(reader);
     }
 
@@ -715,13 +720,43 @@ Result<void> NetClientReplication::ReadSums(NetBitReader& reader, uint32 index, 
     }
 
     Count(context, StatReplChecksumMismatch);
-    Log::Error(LogNetRepl, "The state of object {Index} of {Type} is not the same as on the server",
-               index, store_.Type(slot.parts[0].ref)->Schema().Name());
-    // 알릴 자리가 없으면 다음 합에서 다시 알아챈다. 가져가지 않아도 끝없이 쌓이지 않는다.
-    slot.mismatched =
-        mismatches_.Size() < MaxMismatches &&
-        static_cast<bool>(mismatches_.TryPushBack(NetObjectId(index, slot.generation)));
+    NoteMismatch(index, slot);
     return Result<void>::Success();
+}
+
+void NetClientReplication::NoteMismatch(uint32 index, Slot& slot) noexcept {
+    const NetObjectId id(index, slot.generation);
+    bool listed = false;
+    for (const NetObjectId other : mismatches_) {
+        listed = listed || other == id;
+    }
+
+    if (!listed && mismatches_.Size() == MaxMismatches) {
+        // 그사이 없어졌거나 전체 상태를 받은 것을 걷어 낸다.
+        usize kept = 0;
+        for (const NetObjectId other : mismatches_) {
+            const Slot* waiting = FindSlot(other.Index());
+            if (waiting != nullptr && waiting->generation == other.Generation() &&
+                waiting->mismatched) {
+                mismatches_[kept++] = other;
+            }
+        }
+
+        (void)mismatches_.TryResize(kept);
+    }
+
+    // 알릴 자리가 없으면 다음 합에서 다시 알아챈다. 가져가지 않아도 끝없이 쌓이지 않는다.
+    slot.mismatched = listed || (mismatches_.Size() < MaxMismatches &&
+                                 static_cast<bool>(mismatches_.TryPushBack(id)));
+    if (slot.mismatched) {
+        Log::Error(LogNetRepl,
+                   "The state of object {Index} of {Type} is not the same as on the server", index,
+                   store_.Type(slot.parts[0].ref)->Schema().Name());
+    } else if (!mismatchesFull_) {
+        mismatchesFull_ = true;
+        Log::Error(LogNetRepl, "More objects differ from the server than can be listed. They are "
+                               "only counted in net.repl.checksum_mismatch");
+    }
 }
 
 Result<void> NetClientReplication::ReadDestroy(NetBitReader& reader, uint32 index,
@@ -754,22 +789,26 @@ Result<void> NetClientReplication::ReadDestroy(NetBitReader& reader, uint32 inde
         }
 
         if (IsWaiting(*slot)) {
-            // 상대가 다시 보낼 때까지 쥐고 있는다.
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        if (slot->spawned) {
-            FinishObject(index, *slot);
+            // 이 레코드를 거절하면 frame의 다른 객체까지 멈춘다. 상태는 이쪽에 있으므로 다 쓴
+            // 뒤에(ApplyPending) 놓는다.
+            slot->detaching = true;
+            return Result<void>::Success();
         }
     }
 
-    Count(context, StatReplDetached);
-    if (slot->spawned) {
-        host_->Detach(NetObjectId(index, slot->generation), store_.Object(slot->parts[0].ref));
-    }
-
-    Drop(index, *slot);
+    Detach(index, *slot, context);
     return Result<void>::Success();
+}
+
+void NetClientReplication::Detach(uint32 index, Slot& slot,
+                                  const NetValueContext& context) noexcept {
+    Count(context, StatReplDetached);
+    if (slot.spawned) {
+        FinishObject(index, slot);
+        host_->Detach(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref));
+    }
+
+    Drop(index, slot);
 }
 
 void NetClientReplication::Remove(uint32 index, Slot& slot, NetDestroyReason reason) noexcept {
@@ -840,13 +879,16 @@ void NetClientReplication::Clear() noexcept {
     for (uint32 page = 0; page < pages_.Size(); ++page) {
         for (uint32 cell = 0; pages_[page] && cell < PageSlots; ++cell) {
             Slot& slot = pages_[page]->slots[cell];
-            if (!slot.parts.IsEmpty()) {
+            if (slot.detaching) {
+                Detach(page * PageSlots + cell, slot, NetValueContext{});
+            } else if (!slot.parts.IsEmpty()) {
                 Remove(page * PageSlots + cell, slot, NetDestroyReason::Reset);
             }
         }
     }
 
     mismatches_.Clear();
+    mismatchesFull_ = false;
     if (references_) {
         references_->ResetTokens();
     }
@@ -908,25 +950,44 @@ usize NetClientReplication::ApplyPending(const NetValueContext& given) noexcept 
             continue;
         }
 
-        slot.queued = false;
-        if (slot.spawned) {
+        // 놓을 객체는 아래에서 뺀다. 여기서 빼면 그것을 가리키던 객체가 queue_에 더해진다.
+        slot.queued = slot.detaching;
+        if (slot.detaching) {
+            queue_[kept++] = index;
+        } else if (slot.spawned) {
             FinishObject(index, slot);
         }
     }
 
     // 줄이기는 실패하지 않는다.
     (void)queue_.TryResize(kept);
+    for (usize entry = 0; entry < queue_.Size();) {
+        const uint32 index = queue_[entry];
+        Slot& slot = *FindSlot(index);
+        if (slot.detaching && !IsWaiting(slot)) {
+            Detach(index, slot, context); // queue_에서도 빠진다
+        } else {
+            ++entry;
+        }
+    }
+
     if (context.stats != nullptr) {
         context.stats->Set(StatReplUnresolvedRefs, static_cast<double>(uses_.MissingCount()));
     }
 
-    return kept;
+    return queue_.Size();
 }
 
-bool NetClientReplication::IsMade(NetStateRef ref, ObjectHandle object) const noexcept {
+Result<void> NetClientReplication::CheckMade(NetStateRef ref, ObjectHandle object) const noexcept {
     // 부분의 타입이 다르면 남의 자리에 쓰게 된다.
     const auto actual = registry_->AcquireType(access_, object);
-    return actual && actual.Value().IsA(store_.Type(ref)->Type().Id());
+    if (!actual) {
+        return Result<void>::Failure(actual.Error());
+    }
+
+    return actual.Value().IsA(store_.Type(ref)->Type().Id())
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::TypeMismatch);
 }
 
 void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
@@ -947,8 +1008,8 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
     if (spawned) {
         for (usize part = 0; spawned && part < made.Size(); ++part) {
             const NetStateRef ref = slot.parts[part].ref;
-            if (ref.IsValid() && !IsMade(ref, made[part])) {
-                spawned = Result<void>::Failure(ErrorCode::TypeMismatch);
+            if (ref.IsValid()) {
+                spawned = CheckMade(ref, made[part]);
             }
         }
 
@@ -957,7 +1018,7 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
         }
     }
 
-    if (!spawned && spawned.Error() == ErrorCode::OutOfMemory) {
+    if (!spawned && IsTransient(spawned.Error())) {
         return; // 다음 수신 단계에 다시 한다
     }
 
@@ -1001,8 +1062,9 @@ void NetClientReplication::SpawnParts(uint32 index, Slot& slot) noexcept {
 
         const NetTypeSchema& type = *store_.Type(part.ref);
         auto made = host_->SpawnSubobject(id, root, type.Type().Id());
-        ErrorCode error = made ? ErrorCode::TypeMismatch : made.Error();
-        if (made && IsMade(part.ref, made.Value())) {
+        const auto checked =
+            made ? CheckMade(part.ref, made.Value()) : Result<void>::Failure(made.Error());
+        if (checked) {
             store_.SetObject(part.ref, made.Value());
             part.made = true;
             RewriteUsers(NetObjectReference{.object = id, .part = PartNumber(slot, number)});
@@ -1011,12 +1073,14 @@ void NetClientReplication::SpawnParts(uint32 index, Slot& slot) noexcept {
 
         if (made) {
             host_->DestroySubobject(id, root, made.Value());
-        } else if (error == ErrorCode::OutOfMemory) {
+        }
+
+        if (IsTransient(checked.Error())) {
             continue; // 다음 수신 단계에 다시 한다
         }
 
         Log::Error(LogNetRepl, "Could not create the {Type} subobject of object {Index}: {Error}",
-                   type.Schema().Name(), index, ErrorCodeName(error));
+                   type.Schema().Name(), index, ErrorCodeName(checked.Error()));
         part.discarded = true;
     }
 }
@@ -1075,11 +1139,20 @@ void NetClientReplication::ApplyObject(uint32 index, Slot& slot,
         }
 
         NetFieldMask remaining;
-        auto borrowed = part.made ? registry_->Resolve<Object>(access_, store_.Object(ref))
+        // 쓰기용으로 빌린다. 저장하는 쪽이 읽고 있는 문자열을 놓아 버리지 않는다.
+        auto borrowed = part.made ? registry_->ResolveForWrite<Object>(access_, store_.Object(ref))
                                   : Result<Borrow<Object>>::Failure(ErrorCode::StaleHandle);
         auto object =
             borrowed ? borrowed.Value().Get() : Result<Object*>::Failure(borrowed.Error());
-        // 만들지 못했거나 게임이 먼저 없앤 객체면 쓸 곳이 없다.
+        if (!object && IsTransient(object.Error())) {
+            continue; // 표시가 모두 남는다
+        }
+
+        if (!object && part.made) {
+            Count(context, StatReplApplyDropped); // 게임이 먼저 없앴다
+        }
+
+        // 만들지 못했거나 없앤 객체면 쓸 곳이 없다.
         if (object) {
             const NetTypeSchema& type = *store_.Type(ref);
             const NetFieldMask dirty = store_.DirtyFields(ref);
@@ -1099,8 +1172,7 @@ void NetClientReplication::ApplyObject(uint32 index, Slot& slot,
 
                 // Busy는 강한 참조를 쓰는데 그 객체를 저장하는 중이거나 Registry가 다른 일을 하는
                 // 때다.
-                if (written.Error() == ErrorCode::OutOfMemory ||
-                    written.Error() == ErrorCode::Busy) {
+                if (IsTransient(written.Error())) {
                     remaining.Set(field);
                     continue;
                 }

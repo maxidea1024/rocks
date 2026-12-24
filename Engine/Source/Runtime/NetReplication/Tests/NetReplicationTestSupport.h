@@ -54,7 +54,8 @@ public:
 
     ObjectRegistry& registry;
     ObjectAccessContext access;
-    bool failSpawn = false;
+    // Spawn의 답이다. None이 아니면 이 오류로 실패한다.
+    ErrorCode spawnError = ErrorCode::None;
     ErrorCode subobjectError = ErrorCode::None;
     uint32 spawned = 0;
     uint32 finished = 0;
@@ -173,6 +174,11 @@ public:
 
     Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override;
 
+    NetMessageRoom MessageRoom() const noexcept override {
+        ++asked;
+        return room;
+    }
+
     // 가장 앞의 메시지를 상대가 읽고 서버가 그 확인을 받는다. 없으면 거짓이다. 읽지 못하면
     // 메시지는 남고 error에 오류가 있다.
     bool DeliverNext(ServerSide& server, ClientSide& client, uint32 connection) noexcept;
@@ -197,6 +203,11 @@ public:
     // None이 아니면 보내기가 이 오류로 실패한다.
     ErrorCode failure = ErrorCode::None;
     ErrorCode error = ErrorCode::None;
+    // MessageRoom의 답이다.
+    NetMessageRoom room{.now = NetMaxReliableMessageBytes, .largest = NetMaxReliableMessageBytes};
+    // 보내려 한 횟수와 자리를 물은 횟수다.
+    uint32 attempts = 0;
+    mutable uint32 asked = 0;
 
 private:
     struct Message {

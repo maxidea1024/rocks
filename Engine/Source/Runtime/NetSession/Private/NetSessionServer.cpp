@@ -463,7 +463,7 @@ void NetSessionServer::AcceptPlayer(NetSessionPlayer& player) noexcept {
         connection.SetMaxSendRate(player.request_.rate);
     }
 
-    connection.SetReceiveLimits(connection.Settings().reliable.maxMessageBytes, NetReliableWindow);
+    connection.SetReceiveLimits(NetMaxReliableMessageBytes, NetReliableWindow);
     if (player.timeoutMs_ != 0) {
         connection.SetTimeout(limits_.loadTimeoutMs > player.timeoutMs_ ? limits_.loadTimeoutMs
                                                                         : player.timeoutMs_);

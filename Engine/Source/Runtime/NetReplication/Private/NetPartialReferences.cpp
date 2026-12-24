@@ -61,6 +61,10 @@ Result<TypeId> NetPartialReferences::ReadClass(NetBitReader&) noexcept {
     FailUnused();
 }
 
+Result<void> NetPartialReferences::CheckClass(TypeId, TypeId) noexcept {
+    FailUnused();
+}
+
 NameLease NetPartialReferences::TextOf(Name name) noexcept {
     if (names_ != nullptr) {
         if (auto text = names_->Acquire(name)) {

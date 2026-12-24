@@ -45,10 +45,6 @@ NetServerReferences::NetServerReferences(const NetServerReplication& replication
       inFrame_(NetAllocator()), warned_(NetAllocator()), indexBits_(indexBits) {
 }
 
-void NetServerReferences::ResetTokens() noexcept {
-    tokens_.Clear();
-}
-
 void NetServerReferences::MarkKnown(Array<uint64>& known, uint32 number) noexcept {
     (void)SetKnown(known, number);
 }

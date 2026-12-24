@@ -1,6 +1,7 @@
 #include "NetScalarCell.h"
 #include "NetValueOps.h"
 
+#include <NetReplication/NetReplicationStats.h>
 #include <Platform/Fatal.h>
 
 namespace rocks::net {
@@ -455,6 +456,9 @@ Result<bool> NetValueOps::MergeDelta(const NetValueNode& node, uint8* cell, uint
         }
 
         added = accepted;
+        if (context_.stats != nullptr) {
+            context_.stats->Add(StatReplEntriesSkipped, static_cast<uint32>(excess));
+        }
     }
 
     if (!differs && added == 0) {

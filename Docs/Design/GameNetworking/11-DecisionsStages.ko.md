@@ -124,7 +124,7 @@
 | NW12 | 캐릭터 이동 예측(엔진 런타임 35장 CR28), 이동 애니메이션과 클립 하나의 `NetAnimation`(9.15절), 용량 산정표 다시 재기(11.7절) | 입력 timeline |
 | NW13 | 되감기 판정 | `rewind.*`, `draw_rewind`, 서버 디버그 도형 전달 |
 | NW14 | rendezvous·홀펀칭·relay(`NetRelay`), 경로 전환, 플레이어 호스팅(프로세스 안 서버), 주소 숨김 모드, relay 용량 측정(11.7절) | `nat.*`·`path.*`·`relay.*`, relay 지표, NAT 모형 시험 |
-| NW15 | Sparks 실행부(`ScriptNet`), 빌드별 본문 제거 | Sparks 쪽 진단 문구 |
+| NW15 | Sparks 실행부(`ScriptNet`), 빌드별 본문 제거. 자기를 담는 struct의 거절(C++에서는 메타 컴파일러가 막아 `NetShapeTree`의 `Unsupported`에 닿는 것은 Sparks 타입뿐이다)의 시험 | Sparks 쪽 진단 문구 |
 | NW16 | 재접속, 월드 전환, 기록 연결과 재생 | `session.reconnect.*`, 캡처를 재생 source로 |
 | NW17 | Strata 패널과 Tryout 다중 클라이언트, `NetBot`(full), 장시간 시험, 용량 산정표 완성과 권장 구성의 24시간 확인(11.7절) | 패널 전체 |
 | NW18 | 매치메이킹 핵심(12·13장): `NetMatchClient`·`NetMatchService`·`NetMatch`, 신원(`Dev`·`SignedToken`), 파티, 대기열 정의, matcher(평점 폭·팀 균형·ping·규칙·역할), host 인증서·등록·배정(`Registered`·`LocalProcess`)과 배정 증서, 승인 토큰(`NetAuthMatch`)과 ticket 발급, 재개 토큰, `MatchClient`·`MatchHostAgent`, 서비스 loop와 matcher 조각 실행, 가벼운 연결 설정. 평점 값은 저장소에서 읽기만 한다. 용량 측정(11.7절) | `net.match.*` 통계(연결·대기열·matcher·배정·토큰·방어), `net.match.status`·`queues`·`why`·`player`·`hosts`·`matches`, 이벤트 이력, `match-sim`·`match-cert`, `NetBot` 매치 방식, 프로세스 안 서버 |

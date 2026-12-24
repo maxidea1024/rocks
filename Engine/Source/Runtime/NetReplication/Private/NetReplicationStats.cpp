@@ -80,10 +80,32 @@ constinit NetStat StatReplApplyRejected{
     NetStatScope::Host,        NetStatAlways,
     NetStatUnit::Count,        "Received values the object did not take"};
 
+constinit NetStat StatReplApplyDropped{
+    "net.repl.apply_dropped", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Received changes for objects the game destroyed here"};
+
+constinit NetStat StatReplEntriesSkipped{
+    "net.repl.entries_skipped",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Received elements over the container limit, taken when sent again"};
+
 constinit NetStat StatReplLargeRecords{
     "net.repl.large_records", NetStatKind::Counter,
     NetStatScope::Host,       NetStatAlways,
     NetStatUnit::Count,       "Object records sent as a reliable message, larger than a packet"};
+
+constinit NetStat StatReplLargeWaiting{
+    "net.repl.large_waiting", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Times a large record waited for room in the message queue"};
+
+constinit NetStat StatReplDeferred{
+    "net.repl.deferred", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,       NetStatUnit::Count,   "Fields and large records put off, out of memory"};
 
 constinit NetStat StatReplDetached{
     "net.repl.detached", NetStatKind::Counter, NetStatScope::Host,
@@ -122,7 +144,9 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
         &StatReplCreateReplaced,     &StatReplDestroyUnknown,   &StatReplEpochSkipped,
         &StatReplApplyRetry,         &StatReplApplyRejected,    &StatReplLargeRecords,
         &StatReplDetached,           &StatReplChecksumMismatch, &StatReplTokens,
-        &StatReplTokenBytes,         &StatReplTokensFull,       &StatReplUnresolvedRefs};
+        &StatReplTokenBytes,         &StatReplTokensFull,       &StatReplUnresolvedRefs,
+        &StatReplLargeWaiting,       &StatReplDeferred,         &StatReplApplyDropped,
+        &StatReplEntriesSkipped};
     return NetStatRegistry::TryRegister(stats);
 }
 

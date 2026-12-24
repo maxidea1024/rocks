@@ -50,6 +50,10 @@ NetStateRef NetStateCapture::Find(ObjectHandle object) const noexcept {
     return ref.IsValid() && store_->Object(ref) == object ? ref : NetStateRef{};
 }
 
+bool NetStateCapture::IsSlotUsed(uint32 slot) const noexcept {
+    return slot < refs_.Size() && refs_[slot].IsValid();
+}
+
 Result<SharedPtr<const NetTypeSchema>> NetStateCapture::SchemaOf(ObjectHandle object) noexcept {
     auto type = registry_->AcquireType(access_, object);
     if (!type) {
@@ -264,6 +268,7 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision,
         context.stats->Add(StatReplDirtyObjects, result.objects);
         context.stats->Add(StatReplQuantized, result.fields);
         context.stats->Add(StatReplUnchanged, result.unchanged);
+        context.stats->Add(StatReplDeferred, result.deferred);
     }
 
     return failed == ErrorCode::None ? Result<NetCaptureResult>::Success(result)
@@ -429,6 +434,7 @@ void NetStateCapture::OnNetFieldDirty(ObjectHandle object, uint32 field) noexcep
 
 void NetStateCapture::OnNetObjectReclaimed(ObjectHandle object) noexcept {
     if (const NetStateRef ref = Find(object); ref.IsValid()) {
+        ++lostCount_;
         Forget(object, ref);
     }
 }
@@ -446,6 +452,7 @@ void NetStateCapture::OnNetTypeReplaced(ObjectHandle object) noexcept {
         Log::Error(LogNetRepl,
                    "An object of {Type} stopped replicating after its type was reloaded: {Error}",
                    store_->Type(old)->Schema().Name(), ErrorCodeName(added.Error()));
+        ++lostCount_;
         Remove(object);
         return;
     }

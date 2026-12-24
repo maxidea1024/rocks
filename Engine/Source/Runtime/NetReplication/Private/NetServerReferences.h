@@ -27,9 +27,6 @@ public:
                         const ObjectAccessContext& access, const NetSchemaTable& table,
                         uint32 indexBits, uint32 maxTokens) noexcept;
 
-    // 표를 비운다. 연결의 bitmap은 부른 쪽이 비운다.
-    void ResetTokens() noexcept;
-
     uint32 TokenCount() const noexcept {
         return tokens_.Count();
     }

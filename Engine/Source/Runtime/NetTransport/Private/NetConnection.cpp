@@ -27,6 +27,8 @@ constexpr uint32 CloseSendCount = 3;
 // CloseAfterMessages가 도착을 기다리는 시간이다.
 constexpr uint64 CloseFlushNs = 2'000'000'000;
 constexpr uint32 LossBurstLength = 3;
+// 이만큼 이어서 받지 못하면 알린다.
+constexpr uint32 RetriesBeforeWarning = 16;
 // 표본이 평활값의 이 배를 넘고 차이가 최소 폭보다 크면 급증이다.
 constexpr uint64 RttSpikeFactor = 2;
 constexpr uint64 RttSpikeMinimumNs = 20'000'000;
@@ -175,6 +177,11 @@ Result<uint32> NetConnection::TrySendMessage(Span<const uint8> message) noexcept
     }
 
     return queued;
+}
+
+NetMessageRoom NetConnection::MessageRoom() const noexcept {
+    const bool canSend = state_ == NetConnectionState::Open && !dropping_ && !closeAfterMessages_;
+    return canSend ? reliable_.Room() : NetMessageRoom{};
 }
 
 void NetConnection::SetMaxSendRate(uint32 bytesPerSecond) noexcept {
@@ -393,6 +400,7 @@ void NetConnection::ProcessPacket(const NetReceivedPacket& packet, NetTick tick)
 
     bool eliciting = false;
     if (ReadBody(body, packet.receiveNs, eliciting)) {
+        retryRun_ = 0;
         history_.Confirm(packet.number, packet.receiveNs, eliciting);
         // 서버가 보낸 것은 내 receiverIndex를 알아야 만들 수 있다.
         peerConfirmed_ = true;
@@ -412,6 +420,7 @@ bool NetConnection::ReadBody(Span<const uint8> body, uint64 receiveNs, bool& eli
             NetBitReader content(frame.content);
             const NetFrameOutcome outcome = client_->OnFrame(*this, frame.kind, content);
             if (outcome == NetFrameOutcome::Retry) {
+                CountRetry();
                 return false;
             }
 
@@ -449,6 +458,7 @@ bool NetConnection::HandleMessage(Span<const uint8> content) noexcept {
 
     if (outcome == NetReliableOutcome::OutOfMemory) {
         // ACK하지 않으면 상대가 다시 보낸다.
+        CountRetry();
         return false;
     }
 
@@ -461,6 +471,7 @@ bool NetConnection::HandleMessage(Span<const uint8> content) noexcept {
         const NetFrameOutcome taken = client_->OnMessage(*this, message);
         if (taken == NetFrameOutcome::Retry) {
             // 이 패킷을 ACK하지 않으므로 상대가 조각을 다시 보내고, 그때 다시 준다.
+            CountRetry();
             return false;
         }
 
@@ -477,6 +488,16 @@ bool NetConnection::HandleMessage(Span<const uint8> content) noexcept {
     }
 
     return true;
+}
+
+void NetConnection::CountRetry() noexcept {
+    stats_.Add(StatConnRecvRetried);
+    // 상대에게는 손실로만 보이므로 여기서 알리지 않으면 까닭을 찾을 수 없다.
+    if (++retryRun_ == RetriesBeforeWarning) {
+        Log::Warning(LogNetConn,
+                     "Connection {Id} could not take {Count} packets in a row. Is memory short?",
+                     id_, retryRun_);
+    }
 }
 
 void NetConnection::ObserveAddress(const NetReceivedPacket& packet) noexcept {

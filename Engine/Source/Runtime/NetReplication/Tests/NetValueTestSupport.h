@@ -19,6 +19,10 @@ public:
     bool missingObjects = false;
     // CheckName의 답이다.
     ErrorCode nameError = ErrorCode::None;
+    // CheckClass의 답이다.
+    ErrorCode classError = ErrorCode::None;
+    // ObjectOf의 답이다.
+    ErrorCode objectError = ErrorCode::None;
     // TextOf를 부른 횟수다.
     usize textReads = 0;
     // Read…가 이 오류로 실패한다.
@@ -32,6 +36,10 @@ public:
     }
 
     Result<ObjectHandle> ObjectOf(const NetObjectReference& reference, TypeId) noexcept override {
+        if (objectError != ErrorCode::None) {
+            return Result<ObjectHandle>::Failure(objectError);
+        }
+
         return Result<ObjectHandle>::Success(
             missingObjects ? ObjectHandle{}
                            : ObjectHandle{.registry = registry_,
@@ -92,6 +100,11 @@ public:
 
     Result<TypeId> ReadClass(NetBitReader& reader) noexcept override {
         return Answer(ReadId(reader));
+    }
+
+    Result<void> CheckClass(TypeId, TypeId) noexcept override {
+        return classError == ErrorCode::None ? Result<void>::Success()
+                                             : Result<void>::Failure(classError);
     }
 
     NameLease TextOf(Name name) noexcept override {

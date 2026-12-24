@@ -66,13 +66,13 @@ public:
 | 암호 | `crypto.seal_ns`·`open_ns`(표본 측정), `crypto.open_failed`, `crypto.replay_rejected` | L·1 |
 | 패킷 | `packet.sent`·`recv`·`sent_bytes`·`recv_bytes`·`lost`·`late`·`duplicate`, `packet.ack_unknown`, `packet.record_pool_full`, `packet.size`(히스토그램), `packet.wasted_bits`(NW5 — bit 단위로 채우는 frame이 생길 때), `packet.per_tick`(히스토그램) | C·0 |
 | frame | `frame.<종류>.bytes`·`count`(종류 13개, 3.5절) | C·1 |
-| 연결 품질 | `conn.rtt_ms`·`rtt_var_ms`·`rtt_min_ms`, `conn.loss_pct`(1 s)·`conn.loss_long_pct`(10 s), `conn.ack_delay_ms`, `conn.violations`, `conn.open_failed`, `conn.recv_limit_dropped`, `conn.recv_queue_full`, `conn.unstable_seconds` | C·0 |
+| 연결 품질 | `conn.rtt_ms`·`rtt_var_ms`·`rtt_min_ms`, `conn.loss_pct`(1 s)·`conn.loss_long_pct`(10 s), `conn.ack_delay_ms`, `conn.violations`, `conn.open_failed`, `conn.recv_limit_dropped`, `conn.recv_queue_full`, `conn.recv_retried`(지금 받을 수 없어 ACK하지 않은 패킷), `conn.unstable_seconds` | C·0 |
 | 대역 | `rate.current`, `rate.adjust_down`·`adjust_up`, `budget.used_bytes`·`budget.deferred_bytes`, `budget.exhausted_ticks` | C·0 |
 | 신뢰 | `reliable.sent`·`resent`·`delivered`, `reliable.queued_bytes`, `reliable.window_full`, `reliable.reorder_depth` | C·0 |
 | 주소 이동 | `path.migrated`(같은 종류에서 주소만 바뀜), `path.probe_failed` | C·0 |
 | 경로·NAT | `path.kind.<종류>`(연결 수), `path.switch.up`·`down`, `nat.type.<종류>`, `nat.punch.success`·`timeout`·`skipped_symmetric`·`no_candidate`, `nat.punch.time_ms`, `relay.bytes_in`·`bytes_out`, `relay.slot_dropped` | H·0, P·0 |
 | 세션 | `session.join.accepted`·`rejected.<사유>`, `session.join.pending`(gauge)·`pending_timeout`, `session.join.auth_ms`·`time_ms`, `session.initial_sync.ms`·`bytes`·`objects`, `session.close.<사유>`·`by_peer`, `session.reconnect.ok`·`expired`, `session.players`(gauge — 참가했거나 승인을 기다리는 수), `query.recv`·`answered`·`limited` | H·0 |
-| 복제 | `repl.objects`(gauge), `repl.dirty_objects`, `repl.quantized`·`repl.unchanged_after_quantize`, `repl.missed_dirty`(6.4절), `repl.created`·`destroyed`, `repl.create_replaced`·`destroy_unknown`, `repl.stale_block_records`, `repl.epoch_skipped`, `repl.level_block_pending`(gauge), `repl.asset_waiting`(gauge), `repl.slots_awaiting_reuse`(gauge), `repl.records_sent`, `repl.shared_hits`·`shared_misses`, `repl.large_records`(메시지로 보낸 레코드), `repl.oversize`(메시지에도 들어가지 않아 보내지 않은 것), `repl.detached`, `repl.checksum_mismatch`, `repl.apply_retry`·`apply_rejected`, `repl.resent_records`, `repl.tokens`·`token_bytes`·`tokens_full`, `repl.local_replicated_class`, `repl.unresolved_refs`, `quantize.clamped`·`rejected` | H·0, C·0 |
+| 복제 | `repl.objects`(gauge), `repl.dirty_objects`, `repl.quantized`·`repl.unchanged_after_quantize`, `repl.missed_dirty`(6.4절), `repl.created`·`destroyed`, `repl.create_replaced`·`destroy_unknown`, `repl.stale_block_records`, `repl.epoch_skipped`, `repl.level_block_pending`(gauge), `repl.asset_waiting`(gauge), `repl.slots_awaiting_reuse`(gauge), `repl.records_sent`, `repl.shared_hits`·`shared_misses`, `repl.large_records`(메시지로 보낸 레코드), `repl.large_waiting`(대기열에 자리가 없어 기다린 횟수), `repl.deferred`(메모리가 없어 뒤로 미룬 필드와 큰 레코드), `repl.oversize`(메시지에도 들어가지 않아 보내지 않은 것), `repl.detached`, `repl.checksum_mismatch`, `repl.apply_retry`·`apply_rejected`·`apply_dropped`·`entries_skipped`, `repl.resent_records`, `repl.tokens`·`token_bytes`·`tokens_full`, `repl.local_replicated_class`, `repl.unresolved_refs`, `quantize.clamped`·`rejected` | H·0, C·0 |
 | 복제(타입) | `schema.<타입>.bytes`·`records`·`creates`·`resent`, `schema.<타입>.field.<필드>.bits`·`count` | S·1, 필드는 2 |
 | 관심 | `interest.scope_size`(gauge), `interest.entered`·`left`·`leave_pending`, `interest.candidates`, `interest.refine_checks`, `interest.cell_moves`, `filter.<이름>.checks`·`ns` | C·0, F·1 |
 | 우선순위 | `priority.pending`(gauge), `priority.starved`(gauge), `priority.max_wait_ticks`, `priority.eval_capped`, `lod.skipped` | C·0 |
@@ -267,6 +267,7 @@ Door_12 (id 4821) -> conn 3
 - 합은 이 연결에 보이는 필드를 이 연결에 보낼 bit로 써서 이은 CRC32다. 합을 낸 필드의 mask를 함께 싣는다. `InitialOnly` 필드는 처음 뒤의 변경이 가지 않으므로 뺀다.
 - 받는 쪽은 from이 자기가 가진 순번 이하일 때만 이어 받은 것으로 보고, 이어 받은 객체만 견준다. 켜 둔 동안 서버는 실을 필드가 없는 갱신도 보낸다. 보이지 않는 필드만 바뀐 패스 뒤에도 순번이 이어지게 하려는 것이다.
 - 다르면 `net.repl.checksum_mismatch`로 세고 그 객체의 전체 상태를 서버에 청한다(`TakeMismatch` → `NetServerReplication::Resend`). 전체가 오면 전에 갖고 있던 값과 필드마다 견주어 다른 필드의 이름을 로그로 남긴다. 그 뒤로는 다시 견준다.
+- 알릴 목록은 정해진 수까지만 담는다. 차면 그사이 없어졌거나 전체를 받은 것을 걷어 낸다. 그래도 자리가 없는 객체는 다음 합에서 다시 알아채므로 차례로 모두 알린다. 목록이 찼다는 오류는 한 번만 남긴다.
 
 검증 CVar는 접속 때 양쪽이 합의한다(wire가 달라지는 것은 `record_guards`·`checksum`).
 

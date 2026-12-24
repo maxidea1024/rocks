@@ -87,14 +87,16 @@ struct NetClientReplicationDesc {
     // 상대가 보낸 이름 가운데 Registry의 이름 표에 새로 넣는 것의 수다. 이름 표는 프로세스가 함께
     // 쓰고 넣은 이름을 놓지 않으므로, 월드를 바꾸거나 Clear를 불러도 다시 세지 않는다.
     uint32 maxNewNames = 16'384;
+    // 이 월드의 번호다. 하위 4 bit만 본다. 다른 월드의 frame과 메시지는 건너뛴다.
+    uint8 worldEpoch = 0;
 };
 
 // 받는 쪽의 복제다(Docs/Design/GameNetworking 7.11절). State frame을 읽어 상태를 저장소에 쓰고,
 // frame이 끝나면 객체에 옮긴다. 상대가 보낸 bit는 모두 믿지 않는다.
 //
-// Registry의 소유 스레드에서만 쓴다. registry·host·table은 이것보다 오래 살아야 한다. 받은 이름은
-// Registry의 이름 표에 넣는다. 넘겨받는 context의 references는 보지 않는다. host의 함수와 필드
-// 통지를 받은 코드에서는 이 클래스의 바꾸는 함수를 부르지 않는다.
+// Registry의 소유 스레드에서만 쓴다. registry·host·table은 이것보다 오래 살아야 한다. World마다
+// 하나를 만든다. 받은 이름은 Registry의 이름 표에 넣는다. 넘겨받는 context의 references는 보지
+// 않는다. host의 함수와 필드 통지를 받은 코드에서는 이 클래스의 바꾸는 함수를 부르지 않는다.
 //
 // 사용 예:
 //   NetClientReplication replication(registry, access, host, table, {});
@@ -134,14 +136,12 @@ public:
     ROCKS_NETREPLICATION_API Result<void> ReadMessage(Span<const uint8> message,
                                                       const NetValueContext& context) noexcept;
 
-    // 메모리가 없어 만들지 못한 객체와 쓰지 못한 값을 다시 시도한다. 남은 객체의 수를 돌려준다.
+    // 메모리가 없거나 Registry가 바빠 만들지 못한 객체와 쓰지 못한 값을 다시 시도한다. 남은 객체의
+    // 수를 돌려준다.
     ROCKS_NETREPLICATION_API usize ApplyPending(const NetValueContext& context) noexcept;
 
-    // 받은 객체를 모두 없애고 처음으로 돌아간다(월드 전환, 재접속).
+    // 받은 객체를 모두 없애고 처음으로 돌아간다(재접속). 월드를 바꿀 때에는 새로 만든다.
     ROCKS_NETREPLICATION_API void Clear() noexcept;
-
-    // 지금 월드의 번호다. 하위 4 bit만 비교한다. 바뀌면 이름·에셋·클래스의 번호를 모두 잊는다.
-    ROCKS_NETREPLICATION_API void SetWorldEpoch(uint8 epoch) noexcept;
 
     // 이 번호의 루트다. 없거나 만들지 못했으면 null이다.
     ROCKS_NETREPLICATION_API ObjectHandle Find(NetObjectId id) const noexcept;
@@ -226,6 +226,8 @@ private:
         bool discarded = false;
         // 합이 달랐고 전체 상태를 기다린다.
         bool mismatched = false;
+        // 복제가 끝났다. 남은 값을 다 쓰면 객체를 놓는다.
+        bool detaching = false;
     };
 
     // 레코드에 실린 구성이다(NetStateWire.h의 structure).
@@ -277,9 +279,13 @@ private:
     // 필드 하나를 객체에 쓰고 그것이 가리키는 대상을 적는다.
     Result<void> WriteField(uint32 index, NetStateRef ref, usize field, Object& object,
                             NetValueContext& context) noexcept;
-    bool IsMade(NetStateRef ref, ObjectHandle object) const noexcept;
+    // host가 만든 것을 이 상태의 객체로 써도 되는지다.
+    Result<void> CheckMade(NetStateRef ref, ObjectHandle object) const noexcept;
     void ApplyObject(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
     void FinishObject(uint32 index, Slot& slot) noexcept;
+    // 객체를 남기고 상태를 버린다.
+    void Detach(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
+    void NoteMismatch(uint32 index, Slot& slot) noexcept;
     bool IsWaiting(const Slot& slot) const noexcept;
 
     ObjectRegistry* registry_;
@@ -310,6 +316,8 @@ private:
     uint8 worldEpoch_ = 0;
     bool recordGuards_ = false;
     bool checksum_ = false;
+    // 불일치 목록이 찼다고 이미 알렸다.
+    bool mismatchesFull_ = false;
 };
 
 } // namespace rocks::net

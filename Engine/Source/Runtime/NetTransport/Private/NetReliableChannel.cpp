@@ -15,8 +15,6 @@ constexpr uint32 MessageFragmentBits = 8;
 constexpr uint32 MessageMaxFragments = 1U << MessageFragmentBits;
 constexpr uint32 FragmentWordBits = 64;
 constexpr uint32 FragmentWordCount = MessageMaxFragments / FragmentWordBits;
-// 작은 메시지가 셀 수 없이 쌓이지 않도록 메시지마다 더해 세는 관리 비용이다.
-constexpr usize MessageOverheadBytes = 64;
 
 static_assert(NetMaxReliableMessageBytes == MessageMaxFragments * NetReliableFragmentBytes);
 // 순번의 하위 bit만으로 창 안의 값이 하나로 정해진다.
@@ -105,8 +103,17 @@ Result<void> NetReliableChannel::TryInitialize(const NetReliableDesc& desc) noex
     }
 
     desc_ = desc;
-    maxReceiveBytes_ = desc.maxMessageBytes;
     return Result<void>::Success();
+}
+
+NetMessageRoom NetReliableChannel::Room() const noexcept {
+    const usize half = desc_.maxQueuedBytes / 2;
+    const auto roomAfter = [&](usize queued) noexcept {
+        const usize used = queued + NetReliableMessageCost;
+        const usize free = half > used ? half - used : 0;
+        return free < desc_.maxMessageBytes ? free : desc_.maxMessageBytes;
+    };
+    return NetMessageRoom{.now = roomAfter(queuedBytes_), .largest = roomAfter(0)};
 }
 
 Result<uint32> NetReliableChannel::TryQueue(Span<const uint8> message) noexcept {
@@ -114,7 +121,7 @@ Result<uint32> NetReliableChannel::TryQueue(Span<const uint8> message) noexcept 
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const usize cost = message.Size() + MessageOverheadBytes;
+    const usize cost = message.Size() + NetReliableMessageCost;
     if (cost > desc_.maxQueuedBytes || queuedBytes_ > desc_.maxQueuedBytes - cost) {
         return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
     }
@@ -234,7 +241,7 @@ uint32 NetReliableChannel::OnFragmentFate(const NetPacketItem& item, bool delive
         return 0;
     }
 
-    queuedBytes_ -= entry.bytes.Size() + MessageOverheadBytes;
+    queuedBytes_ -= entry.bytes.Size() + NetReliableMessageCost;
     // 자리는 앞의 것이 모두 도착할 때까지 남는다. 받는 쪽도 그때까지 붙잡고 있다.
     entry.bytes = Array<uint8>(NetAllocator());
     const uint32 before = oldest_;
