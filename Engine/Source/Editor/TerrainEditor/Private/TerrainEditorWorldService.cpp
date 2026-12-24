@@ -15,6 +15,7 @@
 #include <Terrain/Render/TerrainConsoleSettings.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainEditor/Grass/TerrainGrassBuilder.h>
 #include <TerrainEditor/TerrainEditorHoleCheck.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
@@ -28,7 +29,8 @@ namespace rocks {
 TerrainEditorWorldService::TerrainEditorWorldService(editor::EditorWorldServices& services) noexcept
     : services_(services), paintLayers_(services), collision_(services), holeMaterials_(services),
       layerColors_(services), layerHardness_(services), brushImages_(services),
-      splineModulation_(services), holeMasks_(services), entries_(TerrainAllocator()) {
+      splineModulation_(services), holeMasks_(services), grassMaterials_(services),
+      entries_(TerrainAllocator()) {
 }
 
 TerrainEditorWorldService::~TerrainEditorWorldService() {
@@ -80,6 +82,18 @@ TerrainEditorHoleCheck* TerrainEditorWorldService::FindHoleCheck(const World& wo
 TerrainWorldDisplay* TerrainEditorWorldService::FindDisplay(const World& world) noexcept {
     const usize index = IndexOf(world);
     return index < entries_.Size() ? entries_[index].display.Get() : nullptr;
+}
+
+TerrainGrassBuilder* TerrainEditorWorldService::FindGrassBuilder(const World& world) noexcept {
+    const usize index = IndexOf(world);
+    return index < entries_.Size() ? entries_[index].grass.Get() : nullptr;
+}
+
+void TerrainEditorWorldService::SetGrassRenderer(TerrainGrassMapRenderer* renderer) noexcept {
+    grassRenderer_ = renderer;
+    for (Entry& entry : entries_) {
+        entry.grass->SetRenderer(renderer);
+    }
 }
 
 Result<void> TerrainEditorWorldService::CollectMaterialLayers(const AssetId& material,
@@ -149,12 +163,22 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
         return Result<void>::Failure(display.Error());
     }
 
+    auto grass = UniquePtr<TerrainGrassBuilder>::TryMake(TerrainAllocator(), world, history,
+                                                         self.grassMaterials_);
+    if (!grass) {
+        Log::Error(LogTerrainEditor, "The terrain grass map builder could not be made: {Error}",
+                   ErrorCodeName(grass.Error()));
+        return Result<void>::Failure(grass.Error());
+    }
+
+    grass.Value()->SetRenderer(self.grassRenderer_);
     Entry entry;
     entry.world = &world;
     entry.history = &history;
     entry.merge = Move(made.Value());
     entry.holes = Move(holes.Value());
     entry.display = Move(display.Value());
+    entry.grass = Move(grass.Value());
     if (auto pushed = self.entries_.TryPushBack(Move(entry)); !pushed) {
         platform::Fatal("A reserved terrain merge processor entry could not be added");
     }
@@ -211,7 +235,8 @@ void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
     self.brushImages_.Clear();
     self.splineModulation_.Clear();
     self.holeMasks_.Clear();
-    // 빼면서 부서지는 표시가 스스로 걷는다.
+    self.grassMaterials_.Clear();
+    // 빼면서 부서지는 표시와 grass map 만들기가 스스로 걷는다.
     self.entries_[index].holes->Detach();
     self.entries_[index].merge->Detach();
     if (auto removed = self.entries_.TryRemoveAtSwap(index); !removed) {
@@ -221,12 +246,16 @@ void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
 
 void TerrainEditorWorldService::Saving(void* context, World& world, AssetId level,
                                        bool copy) noexcept {
-    // 저장할 레벨·자동 저장 사본과 상관없이 남은 예약을 모두 처리한다(5.7절 TN2d5).
+    // 저장할 레벨과 상관없이 남은 예약을 모두 처리한다(5.7절 TN2d5).
     (void)level;
-    (void)copy;
     auto& self = *static_cast<TerrainEditorWorldService*>(context);
     if (TerrainEditorMerge* merge = self.Find(world)) {
         merge->ProcessBeforeSave();
+    }
+
+    // 자동 저장은 사용자를 멈추지 않는다: 낡은 map은 그대로 저장되고 다시 열면 이어서 만든다.
+    if (TerrainGrassBuilder* grass = copy ? nullptr : self.FindGrassBuilder(world)) {
+        grass->ProcessBeforeSave();
     }
 }
 
@@ -280,6 +309,11 @@ void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
 
     const bool isViewChanged = entry.display->ViewMode() != before;
     entry.display->Update();
+    if (FollowsViewMode(world)) {
+        entry.grass->SetMaxRendering(static_cast<uint32>(terrain::ConsoleGrassMapMaxRendering()));
+    }
+
+    entry.grass->Tick();
     if (isViewChanged) {
         (void)self.onViewModeChanged_.ExecuteIfBound();
     }

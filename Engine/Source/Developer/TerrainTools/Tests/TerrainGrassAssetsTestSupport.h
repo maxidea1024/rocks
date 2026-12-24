@@ -51,8 +51,9 @@ inline constexpr uint8 GrassOutputWeight = 200;
 
 struct GrassAssets {
     // set과 lock은 이 객체보다 오래 산다. 지형과 지형 머티리얼 형식은 이미 등록돼 있다.
-    GrassAssets(AssetEnv& assetEnv, EditorPackageSet& packages, AssetDatabaseLock& databaseLock,
-                AssetTypeHookTable& hooks, Array<AssetTypeHookRegistration>& tokens) noexcept
+    GrassAssets(AssetEnv& assetEnv, EditorPackageSet& packages,
+                const AssetDatabaseLock& databaseLock, AssetTypeHookTable& hooks,
+                Array<AssetTypeHookRegistration>& tokens) noexcept
         : env(assetEnv), set(packages), lock(databaseLock), opener(packages, opens) {
         auto nodes = material::RegisterMaterialNodes(TerrainMaterialNodes());
         if (!nodes || !RegisterMaterialAssetHooks(hooks, tokens)) {
@@ -219,7 +220,7 @@ struct GrassAssets {
 
     AssetEnv& env;
     EditorPackageSet& set;
-    AssetDatabaseLock& lock;
+    const AssetDatabaseLock& lock;
     material::MaterialNodeRegistration registration;
     uint64 opens = 0;
     EditorDependencyOpener opener;

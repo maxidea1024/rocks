@@ -155,6 +155,12 @@ uint64 TerrainInfo::EditRevision(ObjectHandle component) const noexcept {
     return own != nullptr && *own > fullEditRevision_ ? *own : fullEditRevision_;
 }
 
+uint64 TerrainInfo::MergedRevision(ObjectHandle component) const noexcept {
+    const uint64* key = componentKeys_.Find(component);
+    const ComponentEntry* entry = key == nullptr ? nullptr : components_.Find(*key);
+    return entry == nullptr ? 0 : entry->mergedRevision;
+}
+
 void TerrainInfo::NoteEdited(ObjectHandle component) noexcept {
     ++editRevision_;
     if (uint64* own = editRevisions_.Find(component)) {

@@ -456,3 +456,10 @@
   - 에디터가 grass map을 언제 견주고 만들고 저장하는지 정했다(6.8.2절 "에디터에서 만들기", "저장").
   - 시험: `TerrainGrassMaterial_IgnoresUnusedFunctions`, `_IgnoresHiddenInstanceLayers`, `_HashFollowsAggregates`, `_InstanceWithoutParent`, `TerrainTools_GrassCookEmbeddedKeyFollowsFunctions`, `LevelEmbedded_KeyFollowsEmbeddedInputs`.
   - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 235(2026-12-25): TN11d1 구현(6.8.2절 "에디터에서 만들기", "저장").
+  - `TerrainGrassBuilder`가 편집 World마다 낡은 grass map을 찾아 `TerrainGrassMapRenderer`에 그리기를 요청하고 결과를 저장한다. 편집 World 서비스가 Tick과 레벨 저장 직전에 부르고, 그리는 쪽은 `TerrainEditorWorldService::SetGrassRenderer`로 받는다. TNR10을 연결하는 TN11d2 앞에는 그리는 쪽이 없어 낡은 map이 그대로 남는다.
+  - `TerrainEditorGrassMaterials`가 저장한 머티리얼 에셋에서 grass 이름과 해시를 읽고, 머티리얼이 쓰는 에셋의 지문이 바뀐 것만 다시 읽는다.
+  - `TerrainInfo::MergedRevision`, `TerrainWorldSubsystem::GrassInputSerial`, `SetGrassMapsPending`, 콘솔 변수 `terrain.grass.map.max_rendering`을 더했다.
+  - 저장 직전의 재시도 한도, 숨긴 component, 고르는 순서, 모르는 `grassTypeOverrides` 이름의 Warning을 6.8.2절에 적었다.
+  - 시험: `TerrainGrassBuilderTests.cpp`(`TerrainEditor_GrassBuild*`), `TerrainGrassServiceTests.cpp`(`TerrainEditor_GrassMaterialsReadSavedAssets`, `TerrainEditor_GrassServiceBuildsAndSaves`), `Terrain_WorldQueryNotifyMergedDataChanged`의 병합 번호.
+  - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.

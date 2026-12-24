@@ -15,6 +15,7 @@
 #include <Core/Text/StringView.h>
 #include <EditorBackend/WorldEditing/EditorWorldServiceToken.h>
 #include <Object/AssetId.h>
+#include <TerrainEditor/Grass/TerrainEditorGrassMaterials.h>
 #include <TerrainEditor/TerrainEditorBrushImages.h>
 #include <TerrainEditor/TerrainEditorCollisionSource.h>
 #include <TerrainEditor/TerrainEditorHoleMasks.h>
@@ -30,6 +31,8 @@ namespace rocks {
 class ObjectRegistry;
 class TerrainEditorHoleCheck;
 class TerrainEditorMerge;
+class TerrainGrassBuilder;
+class TerrainGrassMapRenderer;
 class TerrainWorldDisplay;
 class World;
 
@@ -49,6 +52,8 @@ class TransactionHistory;
 // 처리기 Tick 뒤에는 구멍이 보이지 않는 지형을 찾고
 // (TerrainEditorHoleCheck — 14.7.4절), 새로 생겼으면 SetOnInvisibleHoles의 콜백을 부른다. 그다음
 // 편집 표시(TerrainWorldDisplay — 7.8절)에 보기 모드 콘솔 변수를 넘기고 바뀐 것을 장면에 보낸다.
+// 마지막으로 낡은 grass map을 다시 만든다(TerrainGrassBuilder — 6.8.2절). 그리는 쪽은
+// SetGrassRenderer로 받고, 레벨을 저장하기 직전에 남은 것을 끝낸다(자동 저장 사본은 빼고).
 //
 // 모듈(TerrainEditorModule)은 이것 하나를 쥐고 셸의 목록에 등록만 한다 — 시험은 셸 없이 목록에
 // 직접 등록한다.
@@ -109,6 +114,18 @@ public:
     // world의 편집 표시다(없으면 nullptr). 편집 모드가 선택과 붓을 넘긴다. 보기 모드는 콘솔 변수
     // terrain.debug_view_mode를 따르므로 여기서 바꾸지 않는다. 포인터 수명은 Find와 같다.
     TerrainWorldDisplay* FindDisplay(const World& world) noexcept;
+
+    // world의 grass map 만들기다(없으면 nullptr). 포인터 수명은 Find와 같다.
+    TerrainGrassBuilder* FindGrassBuilder(const World& world) noexcept;
+
+    // grass map을 그리는 쪽을 정한다. 열린 World와 다음에 여는 World가 모두 쓴다. null이면 낡은
+    // map을 그대로 둔다. renderer는 다른 것으로 바꾸거나 이 객체가 끝날 때까지 살아 있어야 한다.
+    //
+    // 사용 예:
+    //   service->SetGrassRenderer(&renderer_);
+    //   ...
+    //   service->SetGrassRenderer(nullptr);   // renderer_를 부수기 전
+    void SetGrassRenderer(TerrainGrassMapRenderer* renderer) noexcept;
 
     // world의 표시가 보기 모드 콘솔 변수를 따르는지다. 렌더 연결이 있는 World만 따른다
     // (TerrainWorldSubsystem::IsTickable과 같은 까닭 — 그리지 않는 World에는 설정 문맥이 없을 수
@@ -191,6 +208,7 @@ private:
         UniquePtr<TerrainEditorMerge> merge;
         UniquePtr<TerrainEditorHoleCheck> holes;
         UniquePtr<TerrainWorldDisplay> display;
+        UniquePtr<TerrainGrassBuilder> grass;
     };
 
     // 서비스 콜백이다(context는 이 객체).
@@ -216,6 +234,8 @@ private:
     TerrainEditorBrushImages brushImages_;
     TerrainEditorSplineModulation splineModulation_;
     TerrainEditorHoleMasks holeMasks_;
+    TerrainEditorGrassMaterials grassMaterials_;
+    TerrainGrassMapRenderer* grassRenderer_ = nullptr;
     TerrainFileFormatRegistry fileFormats_;
     Array<Entry> entries_;
     uint64 packagesRevision_ = 0;

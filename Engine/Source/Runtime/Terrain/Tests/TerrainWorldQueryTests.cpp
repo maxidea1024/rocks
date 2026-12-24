@@ -492,7 +492,18 @@ TEST(Terrain_WorldQueryNotifyMergedDataChanged) {
     CHECK(TerrainQueryNear(*subsystem->SampleHeight(guid, IntVec2{10, 10}),
                            TerrainQueryPlane(10.0, 10.0)));
 
+    // 알린 component만 새 병합 번호를 받고, grass map의 입력이 바뀐 것으로 보인다.
+    const TerrainInfo* revisions = subsystem->FindInfo(guid);
+    REQUIRE(revisions != nullptr);
+    const uint64 merged = revisions->MergedRevision(component);
+    const uint64 otherMerged = revisions->MergedRevision(components[1]);
+    const uint64 inputs = subsystem->GrassInputSerial();
+    CHECK(merged != 0 && otherMerged != 0 && merged != otherMerged);
     REQUIRE(subsystem->NotifyMergedDataChanged(guid, component, TerrainMergeKind::Heightmap));
+    CHECK(revisions->MergedRevision(component) > merged);
+    CHECK(revisions->MergedRevision(components[1]) == otherMerged);
+    CHECK(revisions->MergedRevision(owner) == 0);
+    CHECK(subsystem->GrassInputSerial() > inputs);
     CHECK(TerrainQueryNear(*subsystem->SampleHeight(guid, IntVec2{10, 10}),
                            TerrainQueryRaisedHeight));
     const Optional<TerrainWorldRayHit> after =

@@ -78,7 +78,7 @@ public:
 
     // 놓을 grass가 남았으면 화면이 가만히 있어도 편집 World의 프레임을 이어 간다.
     bool NeedsEditorFrame() const noexcept override {
-        return grass_.HasPendingWork();
+        return grass_.HasPendingWork() || HasGrassMapsPending();
     }
 
     void OnTick(World& world, const TickContext& context) noexcept override;
@@ -262,6 +262,25 @@ public:
         return renderRequestSerial_;
     }
 
+    // grass map의 입력이 바뀔 때마다 커지는 번호다(처음 0 — 6.8.2절 "에디터에서 만들기").
+    // component가 들고 날 때, 병합 결과나 편집 소스가 바뀔 때, component의 렌더 값(머티리얼,
+    // 자리)을 다시 보낼 때다. 바뀌지 않았으면 에디터는 component를 훑지 않는다.
+    //
+    // 사용 예:
+    //   if (subsystem->GrassInputSerial() != seen_) {
+    //       seen_ = subsystem->GrassInputSerial();
+    //       ... 모든 component의 생성 키를 견준다 ...
+    //   }
+    uint64 GrassInputSerial() const noexcept {
+        return grassInputSerial_;
+    }
+
+    // grass map을 만들 일이 남았음을 알린다(에디터의 TerrainGrassBuilder). 참인 동안
+    // NeedsEditorFrame이 참이라 화면이 가만히 있어도 프레임이 이어진다.
+    void SetGrassMapsPending(bool isPending) noexcept {
+        grassMapsPending_ = isPending;
+    }
+
     // World 질의다(2.7절 TN2c2b·4.4절 — UE ULandscapeInfo·ALandscapeProxy 질의). 지금 높이 소스는
     // component 편집 소스의 병합 높이라 에디터 데이터 빌드에만 있다(쿠킹 소스와 게임 빌드는 TN3).
     // "지형 정점 공간"은 x·y가 지형 정점 좌표(quad 단위), z가 로컬 높이(cm, Actor scale 전)다
@@ -362,6 +381,22 @@ private:
     // 없으면 할 일이 없다: 등록할 때 읽는다.
     void ComponentGrassChanged(const TerrainComponent& component) noexcept;
 
+    // component가 렌더 값을 다시 보낸다(머티리얼이나 자리가 바뀌었을 수 있다). TerrainComponent가
+    // 부른다.
+    void ComponentRenderValuesChanged() noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        ++grassInputSerial_;
+#endif
+    }
+
+    bool HasGrassMapsPending() const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        return grassMapsPending_;
+#else
+        return false;
+#endif
+    }
+
     // LOD 콘솔 변수가 바뀌었으면 모든 지형의 렌더 값을 다시 보낸다.
     void RefreshLodConsole(World& world) noexcept;
 
@@ -423,6 +458,8 @@ private:
                                         HashSet<ObjectHandle> TerrainInfo::* requests) noexcept;
     // subsystem 안에서 거는 예약이다(번호를 올린다). 할당에 실패하면 Error다.
     void ReserveRenderData(TerrainInfo& info, ObjectHandle proxy) noexcept;
+    // component의 병합 결과가 바뀌었다(새 MergedRevision을 준다).
+    void NoteMerged(TerrainInfo& info, ObjectHandle component) noexcept;
     void ReserveRenderComponent(TerrainInfo& info, HashSet<ObjectHandle>& requests,
                                 ObjectHandle component) noexcept;
     void FinishRenderReserve(const TerrainInfo& info, const Result<void>& added) noexcept;
@@ -463,6 +500,10 @@ private:
     uint64 renderRequestSerial_ = 0;
     uint64 splineRequestSerial_ = 0;
     uint64 restoredMergeSerial_ = 0;
+    uint64 grassInputSerial_ = 0;
+    // 마지막으로 준 병합 번호다(TerrainInfo::MergedRevision).
+    uint64 mergedRevision_ = 0;
+    bool grassMapsPending_ = false;
 #endif
     // GUID 순이다(GuidLess — 순회가 결정적).
     Array<UniquePtr<TerrainInfo>> infos_{TerrainAllocator()};

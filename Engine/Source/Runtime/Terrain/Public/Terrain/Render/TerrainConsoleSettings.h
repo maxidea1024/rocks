@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Base/Types.h>
 #include <Core/Result.h>
 #if ROCKS_WITH_EDITOR_DATA
 #include <Terrain/Render/TerrainViewMode.h>
@@ -57,6 +58,11 @@ ROCKS_TERRAIN_API cvar::Watcher<TerrainViewMode> WatchConsoleViewMode() noexcept
 // 등록하지 않았으면 기본값(참)이다. 예:
 //   if (!terrain::ConsoleSplineFalloffModulation()) { ... 변조 없이 칠한다 ... }
 ROCKS_TERRAIN_API bool ConsoleSplineFalloffModulation() noexcept;
+
+// 콘솔 변수 terrain.grass.map.max_rendering의 값이다(6.8.2절 — UE grass.GrassMap.
+// MaxComponentsRendering). 에디터가 한 번에 그리는 grass map의 수다. 등록하지 않았으면
+// 기본값(3)이다.
+ROCKS_TERRAIN_API int32 ConsoleGrassMapMaxRendering() noexcept;
 #endif
 
 } // namespace rocks::terrain

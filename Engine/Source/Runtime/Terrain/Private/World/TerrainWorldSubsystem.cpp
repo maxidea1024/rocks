@@ -771,6 +771,7 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
     info.ComponentsChanged();
     grass_.NoteComponent(info.TerrainGuid(), key);
 #if ROCKS_WITH_EDITOR_DATA
+    NoteMerged(info, component);
     // 새 component는 그 proxy의 heightmap 배치에 자리가 있어야 한다.
     ReserveRenderData(info, proxy);
 #endif
@@ -827,6 +828,7 @@ void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle comp
     (void)info.renderComponents_.Erase(component);
     (void)info.renderWeights_.Erase(component);
     info.selection_.RemoveComponents(Span<const ObjectHandle>(&component, 1));
+    ++grassInputSerial_;
     // 남은 component의 배치를 다시 만든다(빈 텍스처와 자리를 돌려준다).
     ReserveRenderData(info, proxy);
 #endif

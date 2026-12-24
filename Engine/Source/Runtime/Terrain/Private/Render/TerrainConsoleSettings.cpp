@@ -99,6 +99,11 @@ constinit cvar::CVar<bool> SplineFalloffModulationVar =
     cvar::Var("terrain.spline_falloff_modulation", true)
         .Help("Whether terrain splines modulate the falloff of painted layers with the texture of "
               "the layer info.");
+
+constinit cvar::CVar<int32> GrassMapMaxRenderingVar =
+    cvar::Var("terrain.grass.map.max_rendering", 3)
+        .Help("Terrain components whose grass maps the editor may render at the same time.")
+        .Range(1, GrassMaxJobs);
 #endif
 
 constinit cvar::CVar<bool> GrassEnableVar =
@@ -194,7 +199,8 @@ Result<void> RegisterTerrainConsoleSettings(config::ConfigContext& context) noex
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    if (auto registered = context.Register(DebugViewModeVar, SplineFalloffModulationVar);
+    if (auto registered =
+            context.Register(DebugViewModeVar, SplineFalloffModulationVar, GrassMapMaxRenderingVar);
         !registered) {
         return registered;
     }
@@ -231,6 +237,10 @@ cvar::Watcher<TerrainViewMode> WatchConsoleViewMode() noexcept {
 
 bool ConsoleSplineFalloffModulation() noexcept {
     return terrain_console_detail::SplineFalloffModulationVar.GetOrDefault();
+}
+
+int32 ConsoleGrassMapMaxRendering() noexcept {
+    return terrain_console_detail::GrassMapMaxRenderingVar.GetOrDefault();
 }
 #endif
 

@@ -353,6 +353,12 @@ Result<void> TerrainComponent::UpdateHeightmap(Span<const uint8> mips, const Box
 
 void TerrainComponent::ResendRenderValues() noexcept {
     sendError_ = ErrorCode::None;
+    if (HasWorld()) {
+        if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
+            subsystem->ComponentRenderValuesChanged();
+        }
+    }
+
     RequestRenderResend();
 }
 

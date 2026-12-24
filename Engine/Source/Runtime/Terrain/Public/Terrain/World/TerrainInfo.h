@@ -188,6 +188,11 @@ public:
     // 끝났는지와는 관계없다. 바뀐 적이 없으면 0이다. edit layer 값을 그대로 보이는 표시가 다시
     // 만들지 정하는 데 쓴다(7.8.4절).
     uint64 EditRevision(ObjectHandle component) const noexcept;
+
+    // component의 병합 결과나 편집 소스가 마지막으로 바뀐 번호다. 칸 테이블에 들어올 때도 새
+    // 번호다. 번호는 World 안에서 겹치지 않아, 같은 번호면 병합 결과도 같다. 칸 테이블에 없으면
+    // 0이다. 병합 결과에서 계산한 값을 다시 구할지 정할 때 쓴다(grass map의 생성 키 — 6.8.2절).
+    uint64 MergedRevision(ObjectHandle component) const noexcept;
 #endif
 
 private:
@@ -201,6 +206,8 @@ private:
     struct ComponentEntry {
         ObjectHandle component{};
         ObjectHandle proxy{};
+        // MergedRevision이다. 충돌 칸 테이블과 에디터 데이터가 없는 빌드는 쓰지 않는다.
+        uint64 mergedRevision = 0;
     };
 
     static uint64 PackKey(IntVec2 key) noexcept;

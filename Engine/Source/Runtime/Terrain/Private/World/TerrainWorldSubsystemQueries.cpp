@@ -114,6 +114,7 @@ void TerrainWorldSubsystem::ComponentEditDataReplaced(TerrainComponent& componen
     if (info != nullptr && info->componentKeys_.Find(component.Handle()) != nullptr) {
         info->DiscardHeightQuery();
         info->NoteEdited(component.Handle());
+        NoteMerged(*info, component.Handle());
         TakeSavedPendingMerge(*info, component);
         ReserveRenderData(*info, component.GetOwner());
     }
@@ -487,6 +488,7 @@ Result<void> TerrainWorldSubsystem::NotifyMergedDataChanged(const Guid& terrainG
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    NoteMerged(*info, component);
     // 병합 결과가 바뀌었으면 그 component의 렌더 텍스처도 낡았다(질의 묶음과 상관없다).
     if (HasTerrainMergeKind(kind, TerrainMergeKind::Heightmap)) {
         ReserveRenderComponent(*info, info->renderComponents_, component);

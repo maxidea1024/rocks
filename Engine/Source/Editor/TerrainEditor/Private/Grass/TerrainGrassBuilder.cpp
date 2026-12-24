@@ -1,0 +1,579 @@
+// 낡은 grass map을 그리게 하고 저장하기(Docs/Design/Terrain 6.8.2절 "에디터에서 만들기").
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../TerrainEditorLog.h"
+
+#include <Base/NumericLimits.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Localization/Loc.h>
+#include <Object/ObjectRegistry.h>
+#include <Progress/ProgressBinding.h>
+#include <Progress/ProgressHub.h>
+#include <Progress/ProgressScope.h>
+#include <Progress/ProgressTaskHandle.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Components/TerrainComponent.h>
+#include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/Grass/TerrainGrassMap.h>
+#include <Terrain/TerrainEngineAssetIds.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainEditor/Grass/TerrainGrassBuilder.h>
+#include <TerrainEditor/Grass/TerrainGrassMapRenderer.h>
+#include <TerrainEditor/Grass/TerrainGrassMaterialSource.h>
+#include <TerrainMaterial/TerrainGrassMaterial.h>
+#include <World/World.h>
+
+namespace rocks {
+
+namespace {
+
+// 한 번에 그리는 수의 기본값이다(UE grass.GrassMap.MaxComponentsRendering의 에디터 값).
+constexpr uint32 DefaultGrassMapsRendering = 3;
+
+// Tick마다 계산하는 생성 키 수다. 큰 지형을 처음 열어도 프레임이 멈추지 않게 한다.
+constexpr usize GrassKeysPerTick = 32;
+
+// Finish가 component 하나를 다시 요청하는 횟수의 한도다. 렌더러의 Wait가 요청마다 셰이더와 텍스처를
+// 진행하므로 보통은 몇 번이면 된다. 넘으면 낡은 것으로 남기고 다음 Tick이 이어 간다.
+constexpr uint32 MaxGrassFinishRetries = 256;
+
+// 저장 경고에 적는 component 수다.
+constexpr usize MaxGrassCellsInWarning = 8;
+constexpr usize GrassCellTextBytes = 256;
+
+constexpr TextLiteral GrassBuildProgressText =
+    Loc("TerrainEditor.Grass.BuildProgress", "Building Grass Maps");
+
+double NearestViewDistanceSquared(Span<const Vec3d> views, const Vec3d& center) noexcept {
+    double nearest = views.IsEmpty() ? 0.0 : NumericLimits<double>::Max();
+    for (const Vec3d& view : views) {
+        const Vec3d offset = view - center;
+        const double distance = Dot(offset, offset);
+        nearest = distance < nearest ? distance : nearest;
+    }
+
+    return nearest;
+}
+
+} // namespace
+
+TerrainGrassBuilder::TerrainGrassBuilder(World& world, const editor::TransactionHistory& history,
+                                         TerrainGrassMaterialSource& materials) noexcept
+    : world_(world), history_(history), materials_(materials),
+      maxRendering_(DefaultGrassMapsRendering) {
+}
+
+TerrainGrassBuilder::~TerrainGrassBuilder() {
+    CancelAll();
+    if (auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->SetGrassMapsPending(false);
+    }
+}
+
+void TerrainGrassBuilder::SetRenderer(TerrainGrassMapRenderer* renderer) noexcept {
+    if (renderer == renderer_) {
+        return;
+    }
+
+    CancelAll();
+    renderer_ = renderer;
+}
+
+void TerrainGrassBuilder::SetMaxRendering(uint32 count) noexcept {
+    maxRendering_ = count == 0 ? 1 : count;
+}
+
+bool TerrainGrassBuilder::IsGone(ErrorCode error) noexcept {
+    return error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed;
+}
+
+bool TerrainGrassBuilder::CanRender() const noexcept {
+    return renderer_ != nullptr && renderer_->IsAvailable(world_);
+}
+
+bool TerrainGrassBuilder::IsEditing() const noexcept {
+    return history_.OpenEditCount() != 0 || history_.IsOpen();
+}
+
+void TerrainGrassBuilder::Tick() noexcept {
+    ++tick_;
+    isSaveCancelled_ = false;
+    warnedCount_ = 0;
+    if (IsEditing()) {
+        UpdatePending();
+        return;
+    }
+
+    if (CanRender()) {
+        (void)TakeResults();
+    } else {
+        CancelAll();
+    }
+
+    ScanIfChanged();
+    if (CanRender()) {
+        RefreshBusy();
+        CheckEntries(GrassKeysPerTick);
+        StartRequests();
+    }
+
+    UpdatePending();
+}
+
+usize TerrainGrassBuilder::PendingCount() const noexcept {
+    if (!CanRender()) {
+        return 0;
+    }
+
+    usize count = 0;
+    for (const Entry& entry : entries_) {
+        count += entry.state == State::Unchecked || entry.state == State::Outdated ||
+                         entry.state == State::Rendering
+                     ? 1
+                     : 0;
+    }
+
+    return count;
+}
+
+void TerrainGrassBuilder::UpdatePending() noexcept {
+    if (auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->SetGrassMapsPending(!IsEditing() && PendingCount() != 0);
+    }
+}
+
+void TerrainGrassBuilder::RebuildAll() noexcept {
+    ScanIfChanged();
+    for (Entry& entry : entries_) {
+        if (entry.state == State::Current && entry.materialHash == ContentHash{}) {
+            continue;
+        }
+
+        CancelRequest(entry);
+        entry.isForced = true;
+        entry.triedTick = 0;
+        if (entry.state != State::Waiting) {
+            entry.state = State::Unchecked;
+        }
+    }
+
+    UpdatePending();
+}
+
+void TerrainGrassBuilder::StartRequests() noexcept {
+    // 숨긴 것이 많아도 Tick마다 묻는 수가 늘지 않게, 시도한 수도 함께 센다.
+    usize rendering = RenderingCount();
+    for (uint32 tried = 0; tried < maxRendering_ && rendering < maxRendering_; ++tried) {
+        Entry* next = NextRequest();
+        if (next == nullptr) {
+            return;
+        }
+
+        Start(*next);
+        rendering += next->state == State::Rendering ? 1 : 0;
+    }
+}
+
+TerrainGrassBuilder::Entry* TerrainGrassBuilder::NextRequest() noexcept {
+    // 낡은 것이 숨긴 것보다 먼저고, 그다음은 오래전에 시도한 것(0은 아직), 가까운 것 순이다. 그래서
+    // 셰이더를 기다리는 것 몇 개가 나머지를 막지 않는다.
+    const Span<const Vec3d> views = world_.ViewLocations();
+    Entry* best = nullptr;
+    double bestDistance = 0.0;
+    for (Entry& entry : entries_) {
+        const bool isWanted = entry.state == State::Outdated || entry.state == State::Hidden;
+        if (!isWanted || terrains_[entry.terrain].isBusy || entry.triedTick == tick_ ||
+            entry.retryCount >= MaxGrassFinishRetries) {
+            continue;
+        }
+
+        const double distance = NearestViewDistanceSquared(views, entry.center);
+        bool isBetter = best == nullptr;
+        if (!isBetter && entry.state != best->state) {
+            isBetter = entry.state == State::Outdated;
+        } else if (!isBetter && entry.triedTick != best->triedTick) {
+            isBetter = entry.triedTick < best->triedTick;
+        } else if (!isBetter) {
+            isBetter = distance < bestDistance;
+        }
+
+        if (isBetter) {
+            best = &entry;
+            bestDistance = distance;
+        }
+    }
+
+    return best;
+}
+
+void TerrainGrassBuilder::Start(Entry& entry) noexcept {
+    auto material = materials_.Find(entry.material);
+    if (!material || material.Value() == nullptr) {
+        // 훑은 뒤 머티리얼의 답이 바뀌었다. 번호가 커져 다음에 다시 훑는다.
+        entry.state = State::Waiting;
+        return;
+    }
+
+    if (auto captured = CaptureInputs(entry, *material.Value()); !captured) {
+        Fail(entry, captured.Error());
+        return;
+    }
+
+    auto begun = renderer_->Begin(world_, {.component = entry.component,
+                                           .material = entry.material,
+                                           .weightCount = entry.capture.weightCount});
+    if (begun) {
+        entry.ticket = begun.Value();
+        entry.state = State::Rendering;
+    } else if (begun.Error() == ErrorCode::NotFound) {
+        Retry(entry, State::Hidden);
+        // 숨긴 것은 기다려도 보이지 않는다. 이 Finish에서는 다시 묻지 않는다.
+        entry.retryCount = isFinishing_ ? MaxGrassFinishRetries : 0;
+    } else if (begun.Error() == ErrorCode::NotReady) {
+        Retry(entry, State::Outdated);
+    } else {
+        Fail(entry, begun.Error());
+    }
+}
+
+void TerrainGrassBuilder::Retry(Entry& entry, State state) noexcept {
+    entry.state = state;
+    entry.triedTick = tick_;
+    entry.retryCount += isFinishing_ ? 1 : 0;
+}
+
+Result<void> TerrainGrassBuilder::CaptureInputs(Entry& entry,
+                                                const TerrainGrassMaterial& material) noexcept {
+    Capture capture;
+    capture.key = entry.key;
+    capture.placement = entry.placement;
+    for (const TerrainGrassMaterialOutput& output : material.outputs) {
+        TerrainGrassPlane plane;
+        auto text = output.name.TryClone(TerrainAllocator());
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
+
+        plane.name = Move(text.Value());
+        if (auto added = capture.planes.TryPushBack(Move(plane)); !added) {
+            return added;
+        }
+
+        if (auto added = capture.indices.TryPushBack(output.index); !added) {
+            return added;
+        }
+
+        capture.weightCount =
+            output.index + 1 > capture.weightCount ? output.index + 1 : capture.weightCount;
+        TerrainNamedGrassType type(TerrainAllocator());
+        auto name = world_.Objects().Names()->TryIntern(output.name.View());
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        type.name = name.Value();
+        if (!output.grassType.IsNull()) {
+            if (auto assigned = type.grassType.TryAssign(output.grassType, StringView());
+                !assigned) {
+                return assigned;
+            }
+        }
+
+        if (auto added = capture.types.TryPushBack(Move(type)); !added) {
+            return added;
+        }
+    }
+
+    auto read = world_.With<TerrainComponent>(
+        entry.component, [&](const TerrainComponent& value) noexcept -> Result<void> {
+            const TerrainComponentEditData* data = value.EditData();
+            if (data == nullptr) {
+                return Result<void>::Failure(ErrorCode::Destroyed);
+            }
+
+            capture.componentSizeQuads = data->componentSizeQuads;
+            for (const TerrainMergedWeights& layer : data->merged.weights) {
+                if (layer.layerInfo == EngineTerrainHoleLayerId) {
+                    return capture.holeWeights.TryAppend(layer.weights.View());
+                }
+            }
+
+            return Result<void>::Success();
+        });
+    if (read) {
+        entry.capture = Move(capture);
+    }
+
+    return read;
+}
+
+uint32 TerrainGrassBuilder::TakeResults() noexcept {
+    uint32 stored = 0;
+    TerrainGrassMapResult result;
+    while (renderer_->Take(result)) {
+        Entry* entry = nullptr;
+        for (Entry& candidate : entries_) {
+            if (candidate.state == State::Rendering && candidate.ticket == result.ticket) {
+                entry = &candidate;
+                break;
+            }
+        }
+
+        if (entry == nullptr) {
+            continue;
+        }
+
+        entry->ticket = 0;
+        entry->state = State::Unchecked;
+        ErrorCode error = result.error;
+        if (error == ErrorCode::None) {
+            auto kept = StoreResult(*entry, result);
+            error = kept ? ErrorCode::None : kept.Error();
+        }
+
+        // 그리는 사이에 바뀐 입력의 실패는 지금 입력의 실패가 아니다.
+        const Capture& capture = entry->capture;
+        const bool isSameInput =
+            entry->isKeyed && capture.key == entry->key && capture.placement == entry->placement;
+        if (error == ErrorCode::None) {
+            ++stored;
+            entry->isForced = false;
+            entry->triedTick = 0;
+            entry->retryCount = 0;
+        } else if (error == ErrorCode::NotReady || !isSameInput) {
+            Retry(*entry, State::Unchecked);
+        } else {
+            Fail(*entry, error);
+        }
+
+        entry->capture = Capture{};
+    }
+
+    return stored;
+}
+
+Result<void> TerrainGrassBuilder::StoreResult(Entry& entry,
+                                              TerrainGrassMapResult& result) noexcept {
+    Capture& capture = entry.capture;
+    const usize side = static_cast<usize>(capture.componentSizeQuads) + 1;
+    const usize vertexCount = side * side;
+    if (result.heights.Size() != vertexCount ||
+        result.weights.Size() != vertexCount * capture.weightCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < capture.planes.Size(); ++index) {
+        const Span<const uint8> weights =
+            result.weights.View().Mid(capture.indices[index] * vertexCount, vertexCount);
+        if (auto copied = capture.planes[index].weights.TryAppend(weights); !copied) {
+            return copied;
+        }
+    }
+
+    auto map = TerrainGrassMap::TryCreate(capture.componentSizeQuads, Move(result.heights),
+                                          Move(capture.planes), capture.holeWeights.View());
+    if (!map) {
+        return Result<void>::Failure(map.Error());
+    }
+
+    // 레벨을 dirty로 만들지 않고 undo에도 넣지 않는다: 다른 데이터에서 다시 구할 수 있는 값이다.
+    return world_.With<TerrainComponent>(
+        entry.component, [&](TerrainComponent& value) noexcept -> Result<void> {
+            return value.StoreGrassMap({capture.key, capture.placement, Move(map.Value())},
+                                       Move(capture.types));
+        });
+}
+
+void TerrainGrassBuilder::Fail(Entry& entry, ErrorCode error) noexcept {
+    CancelRequest(entry);
+    if (IsGone(error)) {
+        SetNothingToBuild(entry);
+        return;
+    }
+
+    entry.state = State::Failed;
+    Log::Error(LogTerrainEditor,
+               "The grass map of terrain component ({X}, {Y}) could not be built; it keeps its "
+               "previous grass until its terrain or material changes: {Error}",
+               entry.cell.x, entry.cell.y, ErrorCodeName(error));
+}
+
+void TerrainGrassBuilder::CancelRequest(Entry& entry) noexcept {
+    if (entry.state != State::Rendering) {
+        return;
+    }
+
+    renderer_->Cancel(entry.ticket);
+    entry.ticket = 0;
+    entry.capture = Capture{};
+    entry.state = State::Unchecked;
+}
+
+void TerrainGrassBuilder::CancelAll() noexcept {
+    for (Entry& entry : entries_) {
+        CancelRequest(entry);
+    }
+}
+
+usize TerrainGrassBuilder::RenderingCount() const noexcept {
+    usize count = 0;
+    for (const Entry& entry : entries_) {
+        count += entry.state == State::Rendering ? 1 : 0;
+    }
+
+    return count;
+}
+
+TerrainGrassBuildSummary TerrainGrassBuilder::Finish() noexcept {
+    TerrainGrassBuildSummary summary;
+    if (IsEditing()) {
+        CountRemaining(summary);
+        return summary;
+    }
+
+    isFinishing_ = true;
+    ScanIfChanged();
+    if (const usize pending = PendingCount(); pending != 0) {
+        const Text title(GrassBuildProgressText);
+        ProgressTaskDesc desc;
+        desc.title = &title;
+        desc.presentation = ProgressPresentation::Blocking;
+        desc.cancel = ProgressCancel::UserCancellable;
+        // hub를 켜지 않은 호스트(시험과 일부 명령)는 진행 표시 없이 한다.
+        ProgressTaskHandle task;
+        if (auto begun = ProgressHub::Get().Begin(desc)) {
+            task = Move(begun.Value());
+        }
+
+        {
+            auto binding = task.IsValid()
+                               ? ProgressBinding::Bind(task.Id(), ProgressBindingRole::Primary)
+                               : Result<ProgressBinding>::Failure(ErrorCode::NotReady);
+            ProgressScope progress(static_cast<double>(pending));
+            summary.built = FinishRequests(progress, summary.isCancelled);
+        }
+
+        if (task.IsValid()) {
+            (void)task.Finish(summary.isCancelled ? ProgressOutcome::Cancelled
+                                                  : ProgressOutcome::Succeeded);
+        }
+    } else {
+        // 그릴 수 없어도 낡은 수는 알 수 있다.
+        RefreshBusy();
+        CheckEntries(NumericLimits<usize>::Max());
+    }
+
+    for (Entry& entry : entries_) {
+        entry.retryCount = 0;
+    }
+
+    isFinishing_ = false;
+    CountRemaining(summary);
+    UpdatePending();
+    return summary;
+}
+
+uint32 TerrainGrassBuilder::FinishRequests(ProgressScope& progress, bool& isCancelled) noexcept {
+    uint32 built = 0;
+    RefreshBusy();
+    while (!progress.IsCancellationRequested()) {
+        // 한 Tick에 한 번씩만 시도하므로 돌 때마다 센다.
+        ++tick_;
+        CheckEntries(GrassKeysPerTick);
+        StartRequests();
+        if (RenderingCount() == 0) {
+            bool isLeft = false;
+            for (const Entry& entry : entries_) {
+                const bool isWaiting =
+                    entry.state == State::Unchecked || entry.state == State::Outdated;
+                isLeft = isLeft || (isWaiting && !terrains_[entry.terrain].isBusy &&
+                                    entry.retryCount < MaxGrassFinishRetries);
+            }
+
+            if (!isLeft) {
+                return built;
+            }
+
+            progress.Tick();
+            continue;
+        }
+
+        renderer_->Wait(world_);
+        const uint32 stored = TakeResults();
+        built += stored;
+        if (stored == 0) {
+            progress.Tick();
+        } else {
+            progress.EnterStep(static_cast<double>(stored));
+        }
+    }
+
+    CancelAll();
+    isCancelled = true;
+    return built;
+}
+
+void TerrainGrassBuilder::CountRemaining(TerrainGrassBuildSummary& summary) const noexcept {
+    for (const Entry& entry : entries_) {
+        if (entry.state == State::Failed) {
+            ++summary.failed;
+        } else if (entry.state != State::Current) {
+            ++summary.outdated;
+        }
+    }
+}
+
+void TerrainGrassBuilder::ProcessBeforeSave() noexcept {
+    if (isSaveCancelled_ || !CanRender()) {
+        return;
+    }
+
+    const TerrainGrassBuildSummary summary = Finish();
+    isSaveCancelled_ = summary.isCancelled;
+    if (!summary.IsComplete()) {
+        WarnOutdated(summary);
+    }
+}
+
+void TerrainGrassBuilder::WarnOutdated(const TerrainGrassBuildSummary& summary) noexcept {
+    // 여러 레벨을 한 번에 저장할 때 같은 말을 되풀이하지 않는다.
+    const uint32 count = summary.outdated + summary.failed;
+    if (count == warnedCount_) {
+        return;
+    }
+
+    warnedCount_ = count;
+    char storage[GrassCellTextBytes];
+    FixedStringBuilder cells{Span<char>(storage)};
+    usize listed = 0;
+    for (const Entry& entry : entries_) {
+        if (entry.state == State::Current) {
+            continue;
+        }
+
+        if (listed == MaxGrassCellsInWarning) {
+            (void)cells.TryAppend(", ...");
+            break;
+        }
+
+        (void)cells.TryAppendFormat("{}({}, {})", listed == 0 ? "" : ", ", entry.cell.x,
+                                    entry.cell.y);
+        ++listed;
+    }
+
+    Log::Warning(LogTerrainEditor,
+                 "{Count} terrain components are saved with outdated grass maps and the level "
+                 "cannot be cooked until they are rebuilt: {Cells}",
+                 count, cells.View());
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

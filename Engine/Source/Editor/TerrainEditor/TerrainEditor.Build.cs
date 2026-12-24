@@ -41,6 +41,8 @@ public sealed class TerrainEditor : EngineModuleRules
     // stage TN6b5). The module therefore starts after the level editor and shuts down before it. ReflectionText: the text of the sculpt
     // settings in the user layer (section 8.9.3, stage TN7b1). AssetRuntime and TextureTools: reading the source pixels of the brush texture
     // (section 8.9.4, stage TN7c3) and of the spline falloff modulation (section 8.12.3).
-    protected override string[] PrivateDependencies => ["Config", "AssetDatabase", "AssetRuntime", "DesktopDialogs", "PhysicsAssets", "ModuleLoader", "EditorShellApi",
-        "EditorFramework", "EditorViewport", "Input", "Inspector", "LevelEditor", "Localization", "PlatformWindow", "ReflectionText", "Task", "TextureTools", "ToolElements", "UiCore", "UiFramework"];
+    // AssetCooker, MaterialCook and MaterialSchema: reading the grass outputs of saved terrain materials (section 6.8.2, stage TN11d1).
+    // Progress: the window shown while grass maps are finished before a save.
+    protected override string[] PrivateDependencies => ["Config", "AssetCooker", "AssetDatabase", "AssetRuntime", "DesktopDialogs", "PhysicsAssets", "ModuleLoader", "EditorShellApi",
+        "EditorFramework", "EditorViewport", "Input", "Inspector", "LevelEditor", "Localization", "MaterialCook", "MaterialSchema", "PlatformWindow", "Progress", "ReflectionText", "Task", "TextureTools", "ToolElements", "UiCore", "UiFramework"];
 }
