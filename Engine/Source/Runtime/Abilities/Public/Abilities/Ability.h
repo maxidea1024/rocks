@@ -9,25 +9,32 @@
 #include <Abilities/AbilityHandle.h>
 #include <Abilities/AbilityTargetData.h>
 #include <Base/InitializerList.h>
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/StringView.h>
 #include <Core/Traits.h>
 #include <GameplayTasks/IGameplayTaskOwner.h>
 #include <Meta/Annotations.h>
 #include <Object/ClassRef.h>
 #include <Object/Object.h>
 #include <Object/ObjectHandle.h>
+#include <Object/ObjectRefs.h>
+#include <Tags/Tag.h>
 
 namespace rocks {
 
+class AbilityEffectSpecObject;
 class AbilitySystemComponent;
+class AbilityTargets;
 class AbilityTask;
 class Actor;
 struct AbilityDefinitionTemplate;
+struct AbilityScriptEvent;
 struct AbilityTargetFilter;
 
 namespace detail {
@@ -69,7 +76,21 @@ struct AbilityInstance;
 // 끝나면 OnEnd를 부르기 전에 모두 끝낸다. 다른 GameplayTask도 이 객체를 주인으로 삼을 수 있다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS(Abstract)
+//
+// Sparks 클래스가 파생하면 On 함수들의 기본 본문이 같은 일의 Receive 함수를 부른다(9.1절). C++
+// 클래스가 On 함수를 재정의하고 기반을 부르지 않으면 그 클래스를 파생한 Sparks의 Receive 함수는
+// 불리지 않는다.
+//
+// 사용 예(Sparks):
+//   class Reload : Ability {
+//       var Rounds: int32 = 30;
+//
+//       override fn ReceiveActivate() {
+//           if (Commit()) { Refill(OwnerActor(), Rounds); }
+//           End();
+//       }
+//   }
+ROCKS_CLASS(ScriptType, ScriptExtensible, ScriptWorldAccess, Abstract)
 class ROCKS_ABILITIES_API Ability : public Object, public IGameplayTaskOwner {
     ROCKS_GENERATED_BODY()
 
@@ -109,8 +130,9 @@ public:
     virtual bool CanPayExtraCost() const noexcept;
     virtual void PayExtraCost() noexcept;
 
-    // 시작했다(UE ActivateAbility).
-    virtual void OnActivate(const AbilityActivationContext& context) noexcept = 0;
+    // 시작했다(UE ActivateAbility). C++ 능력은 언제나 재정의한다. 기본 본문은 Sparks의 함수를
+    // 부르고, 받을 함수가 없으면 Warning을 남기고 능력을 취소한다.
+    virtual void OnActivate(const AbilityActivationContext& context) noexcept;
 
     // 끝났다(UE EndAbility). 어떻게 끝나든 OnActivate마다 한 번 온다. 능력이 건 태그와 막기는 아직
     // 그대로다.
@@ -241,28 +263,29 @@ public:
     // --- 조회 ---
 
     // 돌고 있는지다. OnEnd 안에서는 거짓이다.
-    bool IsActive() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure) bool IsActive() const noexcept;
 
     // 자기 입력이 눌려 있는지다. 받기 전부터 누르고 있던 입력은 눌리지 않은 것이다.
-    bool IsInputHeld() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure) bool IsInputHeld() const noexcept;
 
     // 이 능력을 받은 컴포넌트다. 뺀 뒤나 끝난 PerExecution 객체면 null이다. 아래의 것들도 그때는
     // 비었다.
     AbilitySystemComponent* AbilitySystem() const noexcept;
 
     // 받은 능력의 handle이다.
-    AbilityHandle GrantHandle() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure) AbilityHandle GrantHandle() const noexcept;
 
     // 능력을 가진 Actor와 능력이 움직이는 몸 Actor다. 사라졌으면 null이다.
     ObjectHandle OwnerActor() const noexcept;
     ObjectHandle AvatarActor() const noexcept;
 
-    float Level() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure) float Level() const noexcept;
 
     // 능력을 준 물건이다(AbilityGrantOptions::sourceObject). 사라졌는지는 확인하지 않는다.
     ObjectHandle SourceObject() const noexcept;
 
     // 남은 재사용 대기다. 대기 중이 아니면 비었다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
     Optional<AbilityCooldownTime> CooldownRemaining() const noexcept;
 
     // 능력의 데이터다.
@@ -278,6 +301,107 @@ public:
     void OnGameplayTaskInitialized(GameplayTask& task) noexcept override;
     void OnGameplayTaskDeactivated(GameplayTask& task) noexcept override;
 
+    // --- Sparks가 재정의하는 함수(9.1절) ---
+    //
+    // 위의 같은 일을 하는 가상 함수의 기본 본문이 부른다. C++는 위의 것을 재정의한다. 바로 돌아와야
+    // 하므로 기다리는 일은 Launch로 시작한다. 답을 돌려주는 함수가 오류로 끝나면 거짓이나 실패로
+    // 보고 능력 객체마다 한 번 Warning을 남긴다.
+
+    // CanActivate다. 이벤트로 시작하면 둘을 차례로 묻는다(UE ShouldAbilityRespondToEvent). 거절하는
+    // 까닭은 AddFailureReason으로 더한다. 여기서 기다리기를 시작하지 않는다. 답에 쓰이지 못하고
+    // 능력이 끝날 때까지 남는다.
+    ROCKS_FUNCTION(ScriptOverridable) virtual Result<bool> ReceiveCanActivate() noexcept;
+    ROCKS_FUNCTION(ScriptOverridable)
+    virtual Result<bool> ReceiveCanActivateFromEvent(const AbilityScriptEvent& event) noexcept;
+
+    // OnActivate다. 이벤트로 시작했고 ReceiveActivateFromEvent를 재정의했으면 그것만 부른다. 오류로
+    // 끝나면 SetCancelable과 상관없이 능력을 취소한다.
+    ROCKS_FUNCTION(ScriptOverridable) virtual void ReceiveActivate() noexcept;
+    ROCKS_FUNCTION(ScriptOverridable)
+    virtual void ReceiveActivateFromEvent(const AbilityScriptEvent& event) noexcept;
+
+    ROCKS_FUNCTION(ScriptOverridable) virtual void ReceiveEnd(bool cancelled) noexcept;
+    ROCKS_FUNCTION(ScriptOverridable) virtual void ReceiveGranted() noexcept;
+    ROCKS_FUNCTION(ScriptOverridable) virtual void ReceiveRemoved() noexcept;
+    ROCKS_FUNCTION(ScriptOverridable) virtual void ReceiveAvatarSet() noexcept;
+    ROCKS_FUNCTION(ScriptOverridable) virtual void ReceiveInputPressed() noexcept;
+    ROCKS_FUNCTION(ScriptOverridable) virtual void ReceiveInputReleased() noexcept;
+
+    // spec은 부르는 동안만 값을 갖는다.
+    //
+    // 사용 예(Sparks):
+    //   override fn ReceivePrepareCooldown(spec: AbilityEffectSpecObject?): Result<void> {
+    //       _ = spec?.SetCallerValue(Tag("Data.Cooldown"), Seconds);
+    //       return Ok();
+    //   }
+    ROCKS_FUNCTION(ScriptOverridable)
+    virtual Result<void> ReceivePrepareCost(WeakObjectRef<AbilityEffectSpecObject> spec) noexcept;
+    ROCKS_FUNCTION(ScriptOverridable)
+    virtual Result<void>
+    ReceivePrepareCooldown(WeakObjectRef<AbilityEffectSpecObject> spec) noexcept;
+
+    ROCKS_FUNCTION(ScriptOverridable) virtual Result<bool> ReceiveCanPayExtraCost() noexcept;
+    ROCKS_FUNCTION(ScriptOverridable) virtual void ReceivePayExtraCost() noexcept;
+
+    // --- Sparks가 부르는 함수(9.1절) ---
+    //
+    // 위의 같은 이름의 것이다. 오류면 Warning을 남기고 거짓이나 빈 값이다. C++는 위의 것을 부른다.
+
+    // 시작을 거절하는 까닭의 태그를 더한다. ReceiveCanActivate와 ReceiveCanActivateFromEvent
+    // 안에서만 듣는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "AddFailureReason")
+    bool ScriptAddFailureReason(const tags::Tag& tag) noexcept;
+
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "Commit") bool ScriptCommit() noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "CommitCost") bool ScriptCommitCost() noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "CommitCooldown")
+    bool ScriptCommitCooldown() noexcept;
+
+    // 이미 끝났으면 조용히 아무 일도 하지 않는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "End") void ScriptEnd() noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "Cancel") void ScriptCancel() noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetCancelable")
+    void ScriptSetCancelable(bool cancelable) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetBlocking")
+    void ScriptSetBlocking(bool blocking) noexcept;
+
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "MakeEffectSpec")
+    WeakObjectRef<AbilityEffectSpecObject> ScriptMakeEffectSpec(StringView effect) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ApplyEffect")
+    Optional<AbilityEffectApplied> ScriptApplyEffect(StringView effect) noexcept;
+    // 능력 체계가 없는 대상이면 로그 없이 비었다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ApplyEffectTo")
+    Optional<AbilityEffectApplied> ScriptApplyEffectTo(WeakObjectRef<Object> target,
+                                                       StringView effect) noexcept;
+    // 적용한 수다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ApplyEffectToTargets")
+    int32 ScriptApplyEffectToTargets(WeakObjectRef<AbilityTargets> targets,
+                                     StringView effect) noexcept;
+
+    // 빈 대상 목록이다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "MakeTargets")
+    WeakObjectRef<AbilityTargets> ScriptMakeTargets() noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "FilterTargets")
+    WeakObjectRef<AbilityTargets> ScriptFilterTargets(WeakObjectRef<AbilityTargets> targets,
+                                                      const AbilityTargetFilter& filter) noexcept;
+
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SpawnActor")
+    WeakObjectRef<Actor> ScriptSpawnActor(const Transform& at, ClassRef<Actor> type) noexcept;
+
+    // 끝낸 수다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "EndState")
+    int32 ScriptEndState(StringView state) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "EndAllStates") int32 ScriptEndAllStates() noexcept;
+
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AbilitySystem")
+    WeakObjectRef<AbilitySystemComponent> ScriptAbilitySystem() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "OwnerActor")
+    WeakObjectRef<Actor> ScriptOwnerActor() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AvatarActor")
+    WeakObjectRef<Actor> ScriptAvatarActor() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "SourceObject")
+    WeakObjectRef<Object> ScriptSourceObject() const noexcept;
+
 private:
     friend class detail::AbilityList;
     friend class AbilityTask;
@@ -286,6 +410,9 @@ private:
 
     Result<ObjectHandle> SpawnActorThrough(ClassRef<Actor> type, const Transform& at, void* target,
                                            PrepareActor prepare) noexcept;
+
+    // World가 아는 이름이다. 없으면 비었다.
+    Name FindScriptName(StringView text) const noexcept;
 
     // 컴포넌트가 이 객체를 갖는 동안만 있다.
     ROCKS_NATIVE() detail::AbilityInstance* instance_ = nullptr;

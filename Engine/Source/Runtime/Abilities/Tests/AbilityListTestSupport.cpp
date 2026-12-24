@@ -89,9 +89,10 @@ bool AbilityJournal::Took(StringView expected) noexcept {
     return matched;
 }
 
-AbilityListScene::AbilityListScene(WorldKind kind, bool withPhysics) noexcept
-    : world(kind, true, {}, withPhysics), assets(&world.dictionary), journal(world.system),
-      component(world.MakeWith<TestVitalsSet>()) {
+AbilityListScene::AbilityListScene(WorldKind kind, bool withPhysics, OuterSubsystemLookup outer,
+                                   Span<const WorldSubsystemType> extra) noexcept
+    : world(kind, true, outer, withPhysics, extra), assets(&world.dictionary),
+      journal(world.system), component(world.MakeWith<TestVitalsSet>()) {
     auto heard = decltype(probe.onCall)::TryCreate(
         world.system, [this](TestAbilityCall call, const TestAbility& ability,
                              bool cancelled) noexcept { journal.Add(call, ability, cancelled); });

@@ -416,7 +416,8 @@ AbilitySystemComponent::EffectSerial(const AbilityEffectHandle& effect) const no
 
 const detail::ActiveEffect*
 AbilitySystemComponent::FindEffect(const AbilityEffectHandle& effect) const noexcept {
-    return state_ && effect.component == Handle() ? state_->Effects().Find(effect.serial) : nullptr;
+    return state_ && effect.Component() == Handle() ? state_->Effects().Find(effect.serial)
+                                                    : nullptr;
 }
 
 Result<void> AbilitySystemComponent::RemoveEffect(const AbilityEffectHandle& effect,
@@ -618,8 +619,8 @@ Result<AbilityWatchHandle> AbilitySystemComponent::WatchEffects(EffectWatcher&& 
 
 const detail::AbilityGrant*
 AbilitySystemComponent::FindGrant(const AbilityHandle& ability) const noexcept {
-    return state_ && ability.component == Handle() ? state_->Abilities().Find(ability.serial)
-                                                   : nullptr;
+    return state_ && ability.Component() == Handle() ? state_->Abilities().Find(ability.serial)
+                                                     : nullptr;
 }
 
 Result<void> AbilitySystemComponent::CheckDictionary(const tags::TagIdSet& tags) const noexcept {
@@ -705,8 +706,8 @@ Result<void> AbilitySystemComponent::RemoveAbility(const AbilityHandle& ability,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return ability.component == Handle() ? state_->Abilities().Remove(ability.serial, how)
-                                         : Result<void>::Failure(ErrorCode::NotFound);
+    return ability.Component() == Handle() ? state_->Abilities().Remove(ability.serial, how)
+                                           : Result<void>::Failure(ErrorCode::NotFound);
 }
 
 bool AbilitySystemComponent::HasAbility(const AbilityHandle& ability) const noexcept {
@@ -766,8 +767,8 @@ AbilitySystemComponent::TryActivate(const AbilityHandle& ability) noexcept {
         return Activated::Failure(ErrorCode::NotReady);
     }
 
-    return ability.component == Handle() ? state_->Abilities().Activate(ability.serial)
-                                         : Activated::Failure(ErrorCode::NotFound);
+    return ability.Component() == Handle() ? state_->Abilities().Activate(ability.serial)
+                                           : Activated::Failure(ErrorCode::NotFound);
 }
 
 Result<AbilityActivation>
@@ -778,8 +779,8 @@ AbilitySystemComponent::TryActivate(const AbilityHandle& ability,
         return Activated::Failure(ErrorCode::NotReady);
     }
 
-    return ability.component == Handle() ? state_->Abilities().Activate(ability.serial, event)
-                                         : Activated::Failure(ErrorCode::NotFound);
+    return ability.Component() == Handle() ? state_->Abilities().Activate(ability.serial, event)
+                                           : Activated::Failure(ErrorCode::NotFound);
 }
 
 Result<uint32> AbilitySystemComponent::SendEvent(const AbilityEventData& event) noexcept {
@@ -793,8 +794,8 @@ Result<AbilityFailure> AbilitySystemComponent::CanActivate(const AbilityHandle& 
         return Checked::Failure(ErrorCode::NotReady);
     }
 
-    return ability.component == Handle() ? state_->Abilities().CanActivate(ability.serial)
-                                         : Checked::Failure(ErrorCode::NotFound);
+    return ability.Component() == Handle() ? state_->Abilities().CanActivate(ability.serial)
+                                           : Checked::Failure(ErrorCode::NotFound);
 }
 
 Optional<AbilityCooldownTime>
@@ -821,8 +822,8 @@ Result<uint32> AbilitySystemComponent::CancelAbility(const AbilityHandle& abilit
         return Result<uint32>::Failure(ErrorCode::NotReady);
     }
 
-    return ability.component == Handle() ? state_->Abilities().Cancel(ability.serial)
-                                         : Result<uint32>::Failure(ErrorCode::NotFound);
+    return ability.Component() == Handle() ? state_->Abilities().Cancel(ability.serial)
+                                           : Result<uint32>::Failure(ErrorCode::NotFound);
 }
 
 Result<uint32> AbilitySystemComponent::CancelAbilities(const tags::TagIdSet* with,
@@ -840,7 +841,7 @@ Result<uint32> AbilitySystemComponent::CancelAbilities(const tags::TagIdSet* wit
         }
     }
 
-    const uint64 kept = ignored.component == Handle() ? ignored.serial : 0;
+    const uint64 kept = ignored.Component() == Handle() ? ignored.serial : 0;
     return state_->Abilities().CancelMatching(with, without, kept);
 }
 
@@ -958,8 +959,8 @@ Result<void> AbilitySystemComponent::SetAbilityInputTag(const AbilityHandle& abi
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return ability.component == Handle() ? state_->Abilities().SetInputTag(ability.serial, tag)
-                                         : Result<void>::Failure(ErrorCode::NotFound);
+    return ability.Component() == Handle() ? state_->Abilities().SetInputTag(ability.serial, tag)
+                                           : Result<void>::Failure(ErrorCode::NotFound);
 }
 
 tags::TagId AbilitySystemComponent::AbilityInputTag(const AbilityHandle& ability) const noexcept {

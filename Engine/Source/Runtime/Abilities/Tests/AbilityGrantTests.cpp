@@ -35,7 +35,7 @@ TEST(AbilityGrant_GivesAndRemoves) {
         scene.Give(definition, 3.0f,
                    {.sourceObject = weapon, .dynamicTags = Span<const tags::TagId>(&dash, 1)});
     CHECK(scene.journal.Took("granted1 Granted1"));
-    CHECK(!given.IsNull() && given.component == scene.component);
+    CHECK(!given.IsNull() && given.Component() == scene.component);
     CHECK(abilities.HasAbility(given) && !abilities.IsAbilityActive(given));
     CHECK(abilities.AbilityLevel(given).ValueOr(0.0f) == 3.0f);
     REQUIRE(abilities.AbilityData(given) != nullptr);

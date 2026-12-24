@@ -249,8 +249,8 @@ TEST(AbilityTargets_ReturnAttachedEffects) {
     const auto applied = scene.Source().ApplyEffectToTargets(data, scene.Spec(), &attached);
     REQUIRE(applied && applied.Value() == 2 && attached.Size() == 3);
     CHECK(attached[0].IsNull());
-    CHECK(attached[1].component == FindAbilitySystem(*scene.world.world, other));
-    CHECK(attached[2].component == scene.source);
+    CHECK(attached[1].Component() == FindAbilitySystem(*scene.world.world, other));
+    CHECK(attached[2].Component() == scene.source);
     CHECK(scene.Count() == 0 && scene.HealthOf(other) == 90.0f);
     CHECK(scene.Source().RemoveEffect(attached[2]) && scene.HealthOf(scene.sourceActor) == 100.0f);
 }
@@ -363,7 +363,7 @@ TEST(AbilityTargets_ReportFailures) {
         const bool otherHurt = scene.HealthOf(other) != otherHealth;
         CHECK(attached.Size() == (hurt ? 1u : 0u) + (otherHurt ? 1u : 0u));
         for (const AbilityEffectHandle& effect : attached) {
-            CHECK(scene.world.Abilities(effect.component).RemoveEffect(effect));
+            CHECK(scene.world.Abilities(effect.Component()).RemoveEffect(effect));
         }
 
         attached.Clear();

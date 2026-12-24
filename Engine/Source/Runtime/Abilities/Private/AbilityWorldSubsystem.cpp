@@ -76,7 +76,7 @@ AbilityWorldSubsystem::AbilityWorldSubsystem(Allocator& allocator) noexcept
 AbilityWorldSubsystem::~AbilityWorldSubsystem() = default;
 
 Result<void> AbilityWorldSubsystem::Initialize(World& world) noexcept {
-    auto state = SharedPtr<detail::AbilityWorldState>::TryMake(*allocator_, *allocator_);
+    auto state = SharedPtr<detail::AbilityWorldState>::TryMake(*allocator_, world, *allocator_);
     if (!state) {
         return Result<void>::Failure(state.Error());
     }
@@ -98,7 +98,11 @@ Result<void> AbilityWorldSubsystem::Initialize(World& world) noexcept {
 }
 
 void AbilityWorldSubsystem::Deinitialize(World& world) noexcept {
-    (void)world;
+    if (state_) {
+        state_->closing = true;
+        world.CancelAfterScriptCall(state_.Get());
+    }
+
     if (templates_) {
         templates_->Close();
     }

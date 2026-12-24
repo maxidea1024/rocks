@@ -1,10 +1,12 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 
 namespace rocks {
 
 // 효과를 적용하지 않은 이유다(Docs/Design/Abilities 4.1절).
+ROCKS_ENUM(ScriptType)
 enum class AbilityEffectRefusal : uint8 {
     // 거절하지 않았다.
     None,

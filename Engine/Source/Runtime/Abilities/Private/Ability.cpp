@@ -2,6 +2,7 @@
 #include "AbilityInstance.h"
 #include "AbilityList.h"
 #include "AbilitySystemState.h"
+#include "Script/AbilityScript.h"
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/Ability.h>
@@ -20,6 +21,7 @@ namespace rocks {
 namespace {
 
 using Payment = detail::AbilityList::Payment;
+using Receiver = detail::AbilityScriptFunction;
 
 // 낸 것이면 참이다. failure가 있으면 까닭을 적는다.
 bool Tell(AbilityFailure result, AbilityFailure* failure) noexcept {
@@ -40,46 +42,109 @@ Ability::~Ability() noexcept {
 
 bool Ability::CanActivate(const AbilityActivationContext& context,
                           AbilityActivationReasons& reasons) const noexcept {
-    (void)context;
-    (void)reasons;
-    return true;
+    // 답은 게임의 상태를 바꾸지 않는다. 스크립트 호출이 const가 아닌 객체를 받을 뿐이다.
+    return detail::AbilityScript::CanActivate(const_cast<Ability&>(*this), instance_, context,
+                                              reasons);
 }
 
 Result<void> Ability::PrepareCost(AbilityEffectSpec& cost) const noexcept {
-    (void)cost;
-    return Result<void>::Success();
+    return detail::AbilityScript::Prepare(const_cast<Ability&>(*this), instance_,
+                                          Receiver::PrepareCost, cost);
 }
 
 Result<void> Ability::PrepareCooldown(AbilityEffectSpec& cooldown) const noexcept {
-    (void)cooldown;
-    return Result<void>::Success();
+    return detail::AbilityScript::Prepare(const_cast<Ability&>(*this), instance_,
+                                          Receiver::PrepareCooldown, cooldown);
 }
 
 bool Ability::CanPayExtraCost() const noexcept {
-    return true;
+    return detail::AbilityScript::CanPayExtraCost(const_cast<Ability&>(*this), instance_);
 }
 
 void Ability::PayExtraCost() noexcept {
+    detail::AbilityScript::Tell(*this, instance_, Receiver::PayExtraCost);
+}
+
+void Ability::OnActivate(const AbilityActivationContext& context) noexcept {
+    detail::AbilityScript::Activate(*this, instance_, context);
 }
 
 void Ability::OnEnd(bool cancelled) noexcept {
-    (void)cancelled;
+    detail::AbilityScript::End(*this, instance_, cancelled);
 }
 
 void Ability::OnGranted() noexcept {
+    detail::AbilityScript::Tell(*this, instance_, Receiver::Granted);
 }
 
 void Ability::OnRemoved() noexcept {
+    detail::AbilityScript::Tell(*this, instance_, Receiver::Removed);
 }
 
 void Ability::OnAvatarSet() noexcept {
+    detail::AbilityScript::Tell(*this, instance_, Receiver::AvatarSet);
 }
 
 void Ability::OnInputPressed() noexcept {
+    detail::AbilityScript::Tell(*this, instance_, Receiver::InputPressed);
 }
 
 void Ability::OnInputReleased() noexcept {
+    detail::AbilityScript::Tell(*this, instance_, Receiver::InputReleased);
 }
+
+// --- Sparks가 재정의하는 함수 ---
+//
+// 재정의했을 때만 부르므로 이 본문은 돌지 않는다.
+
+Result<bool> Ability::ReceiveCanActivate() noexcept {
+    return Result<bool>::Success(true);
+}
+
+Result<bool> Ability::ReceiveCanActivateFromEvent(const AbilityScriptEvent&) noexcept {
+    return Result<bool>::Success(true);
+}
+
+void Ability::ReceiveActivate() noexcept {
+}
+
+void Ability::ReceiveActivateFromEvent(const AbilityScriptEvent&) noexcept {
+}
+
+void Ability::ReceiveEnd(bool) noexcept {
+}
+
+void Ability::ReceiveGranted() noexcept {
+}
+
+void Ability::ReceiveRemoved() noexcept {
+}
+
+void Ability::ReceiveAvatarSet() noexcept {
+}
+
+void Ability::ReceiveInputPressed() noexcept {
+}
+
+void Ability::ReceiveInputReleased() noexcept {
+}
+
+Result<void> Ability::ReceivePrepareCost(WeakObjectRef<AbilityEffectSpecObject>) noexcept {
+    return Result<void>::Success();
+}
+
+Result<void> Ability::ReceivePrepareCooldown(WeakObjectRef<AbilityEffectSpecObject>) noexcept {
+    return Result<void>::Success();
+}
+
+Result<bool> Ability::ReceiveCanPayExtraCost() noexcept {
+    return Result<bool>::Success(true);
+}
+
+void Ability::ReceivePayExtraCost() noexcept {
+}
+
+// --- 능력이 부르는 함수 ---
 
 Result<void> Ability::End() noexcept {
     return instance_ != nullptr ? instance_->list.End(*instance_, false)

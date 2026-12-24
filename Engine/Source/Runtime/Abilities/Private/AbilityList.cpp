@@ -15,6 +15,7 @@
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
+#include <World/ScriptObjectPrepare.h>
 #include <World/World.h>
 
 // 능력의 부여, 회수, 객체의 수명이다. 시작과 끝은 AbilityListRun.cpp에, 비용과 재사용 대기는
@@ -191,8 +192,14 @@ void AbilityList::RunChanges() noexcept {
             continue;
         }
 
-        const Change change = Move(changes_[0]);
-        (void)changes_.TryRemoveAt(0);
+        const usize next = FindNextChange();
+        if (next == changes_.Size()) {
+            // 스크립트가 돌아오면 다시 온다.
+            break;
+        }
+
+        const Change change = Move(changes_[next]);
+        (void)changes_.TryRemoveAt(next);
         if (++done == MaxChanges) {
             exhausted_ = true;
             ReportGrant(*change.grant, "abilities give, remove or restart each other without end; "
@@ -250,6 +257,18 @@ void AbilityList::RunChange(const Change& change) noexcept {
         return;
     }
     }
+}
+
+usize AbilityList::FindNextChange() const noexcept {
+    for (usize index = 0; index < changes_.Size(); ++index) {
+        const Change& change = changes_[index];
+        const SharedPtr<AbilityInstance>& primary = change.grant->primary;
+        if (change.kind != Change::Kind::Start || !primary || !primary->waitsForScripts) {
+            return index;
+        }
+    }
+
+    return changes_.Size();
 }
 
 AbilityList::Change* AbilityList::FindWaitingStart(const AbilityGrant& grant) noexcept {
@@ -406,14 +425,45 @@ Result<void> AbilityList::ResolveClass(AbilityGrant& grant) noexcept {
         }
     }
 
-    World& world = owner_.Component().GetWorld();
-    ObjectRegistry& registry = world.Objects();
-    auto type = registry.Types().AcquireDerivedClass(data.ability, TypeIdOf<Ability>());
+    TypeRegistry& types = owner_.Component().GetWorld().Objects().Types();
+    auto type = types.AcquireDerivedClass(data.ability, TypeIdOf<Ability>());
     if (!type) {
         return Result<void>::Failure(type.Error());
     }
 
     grant.type = Move(type.Value());
+    return LinkParameters(grant);
+}
+
+Result<void> AbilityList::RefreshClass(AbilityGrant& grant) noexcept {
+    World& world = owner_.Component().GetWorld();
+    auto type = world.Objects().Types().AcquireDerivedClass(grant.type.Id(), TypeIdOf<Ability>());
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    if (type.Value().Revision() == grant.type.Revision()) {
+        return Result<void>::Success();
+    }
+
+    // 실패하면 다음에 다시 잇도록 앞의 클래스를 남긴다.
+    TypeLease previousType = Move(grant.type);
+    Array<PropertyBagObjectLink> previousLinks = Move(grant.links);
+    grant.type = Move(type.Value());
+    grant.links = Array<PropertyBagObjectLink>(*allocator_);
+    auto linked = LinkParameters(grant);
+    if (!linked) {
+        grant.type = Move(previousType);
+        grant.links = Move(previousLinks);
+    }
+
+    return linked;
+}
+
+Result<void> AbilityList::LinkParameters(AbilityGrant& grant) noexcept {
+    const AbilityDefinitionTemplate& data = grant.Definition();
+    World& world = owner_.Component().GetWorld();
+    ObjectRegistry& registry = world.Objects();
     const Span<const PropertyBagPropertyDesc> descs = data.parameters.Descs();
     if (auto reserved = grant.links.TryReserve(descs.Size()); !reserved) {
         return reserved;
@@ -438,7 +488,8 @@ Result<SharedPtr<AbilityInstance>> AbilityList::MakeInstance(AbilityGrant& grant
     using Made = Result<SharedPtr<AbilityInstance>>;
     World& world = owner_.Component().GetWorld();
     ObjectRegistry& registry = world.Objects();
-    auto object = registry.NewObject<Ability>(world.Access(), grant.type.Id());
+    const bool isScript = grant.type.Ops().externalInstance.lifecycle != nullptr;
+    auto object = MakeObject(grant, isScript);
     if (!object) {
         return Made::Failure(object.Error());
     }
@@ -447,8 +498,14 @@ Result<SharedPtr<AbilityInstance>> AbilityList::MakeInstance(AbilityGrant& grant
     auto instance =
         SharedPtr<AbilityInstance>::TryMake(*allocator_, *allocator_, *this, grant, handle);
     if (!instance) {
+        if (isScript) {
+            world.DestroyScriptObject(handle);
+        }
+
         return instance;
     }
+
+    instance.Value()->isScript = isScript;
 
     // 참조 배열은 그 주인을 쥔 동안에만 바꿀 수 있다.
     auto held =
@@ -457,32 +514,69 @@ Result<SharedPtr<AbilityInstance>> AbilityList::MakeInstance(AbilityGrant& grant
                                          handle);
         });
     if (!held) {
+        if (isScript) {
+            world.DestroyScriptObject(handle);
+        }
+
         return Made::Failure(held.Error());
     }
 
-    if (auto filled = FillInstance(grant, *instance.Value()); !filled) {
-        ReleaseInstance(*instance.Value());
-        return Made::Failure(filled.Error());
+    AbilityInstance& made = *instance.Value();
+    if (!Call(made, [&](Ability& ability) noexcept { ability.instance_ = &made; })) {
+        ReleaseInstance(made);
+        return Made::Failure(ErrorCode::Destroyed);
     }
 
     return instance;
 }
 
-Result<void> AbilityList::FillInstance(const AbilityGrant& grant,
-                                       AbilityInstance& instance) noexcept {
+Result<RootRef<Object>> AbilityList::MakeObject(AbilityGrant& grant, bool isScript) noexcept {
+    using Made = Result<RootRef<Object>>;
     World& world = owner_.Component().GetWorld();
+    if (!isScript) {
+        auto object = world.Objects().NewObject<Object>(world.Access(), grant.type.Id());
+        if (!object) {
+            return object;
+        }
+
+        auto written = WriteParameters(world, grant, object.Value().Handle());
+        return written ? Move(object) : Made::Failure(written.Error());
+    }
+
+    if (!world_->scriptFunctions.HasValue()) {
+        auto found = AbilityScriptFunctions::Find(world.Objects().Types());
+        if (!found) {
+            return Made::Failure(found.Error());
+        }
+
+        world_->scriptFunctions.Emplace(found.Value());
+    }
+
+    if (auto refreshed = RefreshClass(grant); !refreshed) {
+        return Made::Failure(refreshed.Error());
+    }
+
+    // 필드의 초기값을 정한 뒤에 쓴다.
+    ScriptObjectPrepare prepare;
+    prepare.run = [](void* context, World& target, ObjectHandle object) noexcept {
+        return WriteParameters(target, *static_cast<const AbilityGrant*>(context), object);
+    };
+    prepare.context = &grant;
+    return world.CreateScriptObject(grant.type.Id(), ObjectHandle{}, prepare);
+}
+
+Result<void> AbilityList::WriteParameters(World& world, const AbilityGrant& grant,
+                                          ObjectHandle object) noexcept {
     const ObjectAccessScope scope(world.Access());
     for (const PropertyBagObjectLink& link : grant.links) {
-        if (auto written = link.Write(world.Objects(), world.Access(), instance.object,
-                                      grant.Definition().parameters);
+        if (auto written =
+                link.Write(world.Objects(), world.Access(), object, grant.Definition().parameters);
             !written) {
             return written;
         }
     }
 
-    const bool attached =
-        Call(instance, [&](Ability& ability) noexcept { ability.instance_ = &instance; });
-    return attached ? Result<void>::Success() : Result<void>::Failure(ErrorCode::Destroyed);
+    return Result<void>::Success();
 }
 
 void AbilityList::ReleaseInstance(AbilityInstance& instance) noexcept {
@@ -492,6 +586,8 @@ void AbilityList::ReleaseInstance(AbilityInstance& instance) noexcept {
 
     (void)Call(instance, [](Ability& ability) noexcept { ability.instance_ = nullptr; });
     instance.grant = nullptr;
+    instance.scriptObjects.Clear();
+    instance.priceObject.Reset();
     World& world = owner_.Component().GetWorld();
     auto released =
         world.With<AbilitySystemComponent>(component_, [&](AbilitySystemComponent& owner) noexcept {
@@ -501,6 +597,11 @@ void AbilityList::ReleaseInstance(AbilityInstance& instance) noexcept {
     if (!released) {
         Log::Warning(LogAbilities, "Could not release an ability object: {Error}",
                      ErrorCodeName(released.Error()));
+    }
+
+    if (instance.isScript) {
+        // 기다리던 실행을 취소하고, 스크립트 안이면 그것이 돌아온 뒤에 없앤다.
+        world.DestroyScriptObject(instance.object);
     }
 }
 

@@ -184,6 +184,9 @@ struct AbilityScene {
     ModuleRegistration modules;
     NamePool names;
     tags::TagDictionary dictionary;
+    // World를 끝낸 뒤 없애기 전에 부른다. World에 묶인 것을 떼는 자리다. 비었으면 부르지 않는다.
+    void (*onEnded)(void* context, World& ended) noexcept = nullptr;
+    void* endedContext = nullptr;
     // 충돌 profile이 든 설정이다. withPhysics일 때만 있다.
     UniquePtr<test::collision::CollisionConfig> settings;
     UniquePtr<World> world;

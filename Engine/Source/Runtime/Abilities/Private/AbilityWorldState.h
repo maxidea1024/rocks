@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EffectSchedule.h"
+#include "Script/AbilityScriptFunctions.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -11,19 +12,23 @@
 namespace rocks {
 
 class IAbilityCueSink;
+class World;
 
 namespace detail {
 
 class AbilitySystemState;
+struct AbilityInstance;
 
 // World의 능력 컴포넌트들이 함께 쓰는 것이다. AbilityWorldSubsystem이 만들고 컴포넌트마다 쥔다.
 struct AbilityWorldState {
     // 효과를 적용하거나 고치는 일이 서로를 부르는 깊이의 한도다(Docs/Design/Abilities 4.1절).
     static constexpr uint32 MaxDepth = 16;
 
-    explicit AbilityWorldState(Allocator& allocator) noexcept
-        : schedule(allocator), inputUsers(allocator) {
+    AbilityWorldState(World& owner, Allocator& allocator) noexcept
+        : world(owner), schedule(allocator), inputUsers(allocator), scriptWaiters(allocator) {
     }
+
+    World& world;
 
     EffectSchedule schedule;
     // 일정의 일을 하는 동안 그 일의 시각이다. 그동안 능력 체계의 지금은 이것이다(4.4절).
@@ -38,6 +43,17 @@ struct AbilityWorldState {
     IAbilityCueSink* cueSink = nullptr;
     // 받는 곳이 없다고 이미 알렸다.
     bool reportedNoCueSink = false;
+
+    // --- Sparks 능력(9.1절) ---
+
+    // 첫 Sparks 능력의 객체를 만들 때 찾는다.
+    Optional<AbilityScriptFunctions> scriptFunctions;
+    // 도는 스크립트가 돌아오기를 기다리는 능력 객체다.
+    Array<WeakPtr<AbilityInstance>> scriptWaiters;
+    // 스크립트가 돌아오면 부르도록 World에 부탁했다.
+    bool asksWorld = false;
+    // World가 끝난다. 새로 기다리지 않는다.
+    bool closing = false;
 };
 
 } // namespace detail

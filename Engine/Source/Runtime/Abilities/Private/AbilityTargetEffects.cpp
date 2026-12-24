@@ -1,6 +1,7 @@
 #include "AbilityInstance.h"
 #include "AbilitySystemAccess.h"
 #include "AbilitySystemState.h"
+#include "ApplySpecToTargets.h"
 #include "AttributeSolver.h"
 #include "EffectSpecAccess.h"
 
@@ -176,6 +177,11 @@ Result<uint32> ApplyToTargets(World& world, const AbilityTargetData& data,
 }
 
 } // namespace
+
+Result<uint32> detail::ApplySpecToTargets(World& world, const AbilityTargetData& data,
+                                          const AbilityEffectSpec& spec) noexcept {
+    return ApplyToTargets(world, data, spec, nullptr, nullptr);
+}
 
 Result<uint32>
 AbilitySystemComponent::ApplyEffectToTargets(const AbilityTargetData& data,

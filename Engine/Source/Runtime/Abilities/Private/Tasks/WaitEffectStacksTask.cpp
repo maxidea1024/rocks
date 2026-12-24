@@ -13,7 +13,7 @@ Result<void> WaitEffectStacksTask::Prepare() noexcept {
     // 컴포넌트가 떠났으면 효과도 없다.
     World& world = AbilitySystem()->GetWorld();
     const auto attached = world.With<AbilitySystemComponent>(
-        effect_.component, [this](const AbilitySystemComponent& system) noexcept {
+        effect_.Component(), [this](const AbilitySystemComponent& system) noexcept {
             return system.HasEffect(effect_);
         });
     if (!attached || !attached.Value()) {
@@ -21,7 +21,7 @@ Result<void> WaitEffectStacksTask::Prepare() noexcept {
     }
 
     auto watch = detail::WatchFromTask<AbilitySystemComponent::EffectWatcher>(
-        world, effect_.component, TaskAllocator(),
+        world, effect_.Component(), TaskAllocator(),
         [this](const AbilityEffectEvent& event) noexcept { OnEffect(event); },
         [this](AbilitySystemComponent& system, auto&& function) noexcept {
             return system.WatchEffect(effect_, Move(function));

@@ -238,11 +238,13 @@ uint32 ActiveEffectList::RemapHandles(ActorRegenerationRemap remap, void* user) 
     uint32 changed = 0;
     for (const UniquePtr<ActiveEffect>& effect : effects_) {
         AbilityEffectContext& context = effect->Spec().context;
+        ObjectHandle ability = context.ability.Component();
         changed += RemapRegenerationHandle(context.instigator, remap, user) +
                    RemapRegenerationHandle(context.causer, remap, user) +
                    RemapRegenerationHandle(context.sourceComponent, remap, user) +
                    RemapRegenerationHandle(context.sourceObject, remap, user) +
-                   RemapRegenerationHandle(context.ability.component, remap, user);
+                   RemapRegenerationHandle(ability, remap, user);
+        context.ability.component = WeakObjectRef<Object>(ability);
     }
 
     return changed;

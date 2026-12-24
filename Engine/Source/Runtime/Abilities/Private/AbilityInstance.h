@@ -10,11 +10,20 @@
 #include <Core/Memory/SharedPtr.h>
 #include <GameplayTasks/GameplayTask.h>
 #include <Object/ObjectHandle.h>
+#include <Object/ObjectRefs.h>
+
+namespace rocks {
+
+class AbilityActivationReasons;
+class AbilityEffectSpecObject;
+
+} // namespace rocks
 
 namespace rocks::detail {
 
 class AbilityList;
 struct AbilityGrant;
+struct AbilityObjectRecord;
 
 // 능력 객체 하나의 상태다. AbilityGrant가 쥐고, 객체는 약하게 가리킨다.
 struct AbilityInstance : EnableSharedFromThis<AbilityInstance> {
@@ -30,7 +39,8 @@ struct AbilityInstance : EnableSharedFromThis<AbilityInstance> {
 
     AbilityInstance(Allocator& allocator, AbilityList& owner, AbilityGrant& given,
                     ObjectHandle ability) noexcept
-        : list(owner), grant(&given), object(ability), tasks(allocator), signals(allocator) {
+        : list(owner), grant(&given), object(ability), tasks(allocator), signals(allocator),
+          scriptObjects(allocator) {
     }
 
     bool IsActive() const noexcept {
@@ -63,6 +73,20 @@ struct AbilityInstance : EnableSharedFromThis<AbilityInstance> {
     // ownedTags와 blockAbilities를 걸어 두었다.
     bool holdsTags = false;
     bool holdsBlocks = false;
+
+    // --- Sparks 클래스의 객체(9.1절) ---
+
+    bool isScript = false;
+    // 도는 스크립트가 모두 돌아온 뒤에 다시 시작한다. 그 스크립트가 이 객체의 것일 수 있다.
+    bool waitsForScripts = false;
+    // 답하지 못한 Receive 함수를 이미 알렸다.
+    bool reportedScript = false;
+    // ReceiveCanActivate를 부르는 동안 까닭을 더하는 곳이다.
+    AbilityActivationReasons* reasons = nullptr;
+    // 이번 시작이 스크립트에 만들어 준 값이다. commits가 참인 동안만 있다.
+    Array<SharedPtr<AbilityObjectRecord>> scriptObjects;
+    // ReceivePrepareCost와 ReceivePrepareCooldown에 빌려 주는 객체다. 처음 부를 때 만든다.
+    RootRef<AbilityEffectSpecObject> priceObject;
 };
 
 } // namespace rocks::detail

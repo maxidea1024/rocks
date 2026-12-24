@@ -76,7 +76,7 @@ struct ActiveEffect;
 // 있다. 편집 World에서는 묶음을 만들지 않는다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS(DisplayName = "Ability System", Category = "Abilities")
+ROCKS_CLASS(ScriptType, DisplayName = "Ability System", Category = "Abilities")
 class ROCKS_ABILITIES_API AbilitySystemComponent : public GameplayTasksComponent,
                                                    public tags::ITagOwner,
                                                    public IAbilitySystemOwner {

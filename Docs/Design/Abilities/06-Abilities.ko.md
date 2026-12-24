@@ -31,7 +31,7 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 
 ## 6.2 `Ability`
 
-행동이다. C++나 Sparks에서 파생한다. 컴포넌트가 만들고 갖는 World 객체다. AB4a는 C++ 클래스만 받는다(Sparks는 AB7).
+행동이다. C++나 Sparks에서 파생한다. 컴포넌트가 만들고 갖는 World 객체다. Sparks로 만드는 법은 9.1절에 있다.
 
 | 재정의 | 때 |
 |---|---|

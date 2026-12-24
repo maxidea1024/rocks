@@ -188,6 +188,9 @@ void AbilityScene::End() noexcept {
     memory.DisableFailure();
     if (world) {
         CHECK(world->Shutdown());
+        if (onEnded != nullptr) {
+            onEnded(endedContext, *world);
+        }
     }
 
     world.Reset();

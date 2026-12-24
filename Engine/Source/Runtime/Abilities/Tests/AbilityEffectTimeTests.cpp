@@ -47,7 +47,7 @@ TEST(AbilityEffectTime_ExpiresAtItsEnd) {
     const AbilityWatchHandle watch = scene.Record(scene.target, events);
     const auto applied = scene.Apply();
     REQUIRE(applied.outcome == AbilityEffectOutcome::Attached);
-    CHECK(applied.effect.component == scene.target && scene.Target().HasEffect(applied.effect));
+    CHECK(applied.effect.Component() == scene.target && scene.Target().HasEffect(applied.effect));
     CHECK(events.Took({Kind::Applied}));
     CHECK(scene.MaxHealth() == 150.0f);
     CHECK(scene.world.Base(scene.target, scene.keys.maxHealth) == 100.0f);

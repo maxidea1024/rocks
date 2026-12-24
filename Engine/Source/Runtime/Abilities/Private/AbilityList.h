@@ -29,6 +29,7 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectRefs.h>
 #include <Tags/TagIdSet.h>
 #include <World/WorldTypes.h>
 
@@ -142,6 +143,15 @@ public:
     Result<void> End(AbilityInstance& instance, bool cancelled) noexcept;
     Result<void> SetCancelable(AbilityInstance& instance, bool cancelable) noexcept;
     Result<void> SetBlocking(AbilityInstance& instance, bool blocking) noexcept;
+
+    // instance가 아직 run번 시작이면 SetCancelable과 상관없이 취소한다. 시작하는 스크립트가 오류로
+    // 끝났을 때다.
+    void Abort(AbilityInstance& instance, uint64 run) noexcept;
+
+    // Sparks 클래스의 객체를 만든 뒤에만 부른다.
+    const AbilityScriptFunctions& ScriptFunctions() const noexcept {
+        return world_->scriptFunctions.Value();
+    }
 
     // --- 능력이 쥔 task(7.1절) ---
 
@@ -318,6 +328,9 @@ private:
     void RunChange(const Change& change) noexcept;
     // grant의 미룬 시작이다. 없으면 null이다. 목록이 바뀔 때까지 쓴다.
     Change* FindWaitingStart(const AbilityGrant& grant) noexcept;
+    // 지금 할 수 있는 첫 미룬 일의 번호다. 스크립트가 돌아오기를 기다리는 시작은 건너뛴다. 없으면
+    // 미룬 일의 수다.
+    usize FindNextChange() const noexcept;
     void RemoveEnded() noexcept;
 
     void StartReading(const SharedPtr<AbilityGrant>& grant) noexcept;
@@ -329,7 +342,13 @@ private:
     void Retire(const SharedPtr<AbilityGrant>& grant) noexcept;
 
     Result<SharedPtr<AbilityInstance>> MakeInstance(AbilityGrant& grant) noexcept;
-    Result<void> FillInstance(const AbilityGrant& grant, AbilityInstance& instance) noexcept;
+    // 정의의 parameters를 쓴 능력 객체다.
+    Result<RootRef<Object>> MakeObject(AbilityGrant& grant, bool isScript) noexcept;
+    // grant의 클래스를 다시 읽었으면 새것으로 바꾸고 links를 다시 잇는다.
+    Result<void> RefreshClass(AbilityGrant& grant) noexcept;
+    Result<void> LinkParameters(AbilityGrant& grant) noexcept;
+    static Result<void> WriteParameters(World& world, const AbilityGrant& grant,
+                                        ObjectHandle object) noexcept;
     void ReleaseInstance(AbilityInstance& instance) noexcept;
     // 객체의 함수를 부른다. 객체가 사라졌으면 부르지 않고 거짓이다.
     template <class Function>
@@ -398,6 +417,19 @@ private:
     void TellEnd(const SharedPtr<AbilityInstance>& instance) noexcept;
     // 나중에 시작한 것부터 끝낸다. 하는 가운데 새 task는 시작하지 않는다.
     static void EndTasks(AbilityInstance& instance) noexcept;
+    // --- Sparks 능력(AbilityListScripts.cpp) ---
+
+    // instance를 this로 기다리는 스크립트 실행을 취소한다. 지금 도는 조각은 그대로다.
+    void CancelScriptWaits(const AbilityInstance& instance) noexcept;
+    // 스크립트 안에서 끝난 instance다. 스크립트가 모두 돌아오면 한 번 더 취소하고, 그때까지 다시
+    // 시작하지 않는다.
+    void SettleEndedScript(const SharedPtr<AbilityInstance>& instance) noexcept;
+    // 도는 스크립트가 모두 돌아올 때까지 instance를 다시 시작하지 않는다. 돌고 있지 않으면 아무
+    // 일도 하지 않는다. 오류: 할당 실패.
+    Result<void> WaitForScripts(const SharedPtr<AbilityInstance>& instance) noexcept;
+    // 도는 스크립트가 모두 돌아왔다. context는 AbilityWorldState다.
+    static void OnScriptsReturned(void* context) noexcept;
+
     // OnEnd를 부른 뒤의 정리다. 이미 했으면 아무 일도 하지 않는다.
     void FinishEnd(const SharedPtr<AbilityInstance>& instance) noexcept;
 

@@ -997,7 +997,7 @@ TEST(AbilityCommit_ContextFollowsRegeneration) {
         &change));
     const AbilityEffectContext* const context = scene.Abilities().EffectContext(effects[0]);
     REQUIRE(context != nullptr);
-    CHECK(context->ability.component == change.to && context->ability.serial == ability.serial);
+    CHECK(context->ability.Component() == change.to && context->ability.serial == ability.serial);
 }
 
 // 어느 할당이 실패해도 둘 다 내거나 둘 다 내지 않는다.

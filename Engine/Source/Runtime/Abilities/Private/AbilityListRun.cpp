@@ -216,8 +216,13 @@ AbilityFailure AbilityList::CheckState(const AbilityGrant& grant) const noexcept
 }
 
 bool AbilityList::MustWait(const AbilityGrant& grant) const noexcept {
-    return grant.Definition().instancing == AbilityInstancing::PerActor ? grant.primary->calls != 0
-                                                                        : !grant.granted;
+    if (grant.Definition().instancing != AbilityInstancing::PerActor) {
+        return !grant.granted;
+    }
+
+    const AbilityInstance& primary = *grant.primary;
+    return primary.calls != 0 || primary.waitsForScripts ||
+           (primary.isScript && primary.IsActive() && world_->world.InScriptEntry());
 }
 
 AbilityFailure AbilityList::CheckRequirements(const tags::ResolvedTagRequirements& requirements,
@@ -341,7 +346,11 @@ Result<AbilityActivation> AbilityList::Start(const SharedPtr<AbilityGrant>& gran
     }
 
     if (MustWait(*grant)) {
-        auto waiting = StartLater(grant, request);
+        // 스크립트가 도는 능력을 다시 시작시켰다. 그 스크립트가 이 능력의 것일 수 있다.
+        auto waiting = grant->primary->calls == 0 && !grant->primary->waitsForScripts
+                           ? WaitForScripts(grant->primary)
+                           : Result<void>::Success();
+        waiting = waiting ? StartLater(grant, request) : Move(waiting);
         return waiting ? Activated::Success({.outcome = AbilityActivationOutcome::Deferred})
                        : Activated::Failure(waiting.Error());
     }
@@ -487,8 +496,11 @@ void AbilityList::TellEnd(const SharedPtr<AbilityInstance>& instance) noexcept {
     }
 
     instance->endDue = false;
+    CancelScriptWaits(*instance);
     (void)Call(*instance, [&](Ability& ability) noexcept { ability.OnEnd(instance->cancelled); });
     instance->commits = false;
+    instance->scriptObjects.Clear();
+    SettleEndedScript(instance);
 }
 
 void AbilityList::FinishEnd(const SharedPtr<AbilityInstance>& instance) noexcept {
@@ -554,6 +566,13 @@ Result<void> AbilityList::End(AbilityInstance& instance, bool cancelled) noexcep
     const Lock lock(*this);
     EndNow(instance.SharedFromThis(), cancelled);
     return Result<void>::Success();
+}
+
+void AbilityList::Abort(AbilityInstance& instance, uint64 run) noexcept {
+    if (instance.run == run && instance.IsActive()) {
+        const Lock lock(*this);
+        EndNow(instance.SharedFromThis(), true);
+    }
 }
 
 Result<void> AbilityList::SetCancelable(AbilityInstance& instance, bool cancelable) noexcept {

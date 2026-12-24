@@ -17,7 +17,7 @@ Result<void> WaitEffectRemovedTask::Prepare() noexcept {
 
     World& world = AbilitySystem()->GetWorld();
     bool attached = false;
-    (void)world.With<AbilitySystemComponent>(effect_.component,
+    (void)world.With<AbilitySystemComponent>(effect_.Component(),
                                              [&](const AbilitySystemComponent& system) noexcept {
                                                  attached = system.HasEffect(effect_);
                                              });
@@ -26,7 +26,7 @@ Result<void> WaitEffectRemovedTask::Prepare() noexcept {
     }
 
     auto watch = detail::WatchFromTask<AbilitySystemComponent::EffectWatcher>(
-        world, effect_.component, TaskAllocator(),
+        world, effect_.Component(), TaskAllocator(),
         [this](const AbilityEffectEvent& event) noexcept {
             if (event.kind == AbilityEffectEventKind::Removed) {
                 Finish(event.removal);

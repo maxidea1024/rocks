@@ -48,7 +48,10 @@ private:
 
 // 능력 컴포넌트가 있는 Actor 하나와 능력 에셋이다. 능력의 번호는 1부터 받은 순서다.
 struct AbilityListScene {
-    explicit AbilityListScene(WorldKind kind = WorldKind::Game, bool withPhysics = false) noexcept;
+    // outer와 extra는 AbilityScene의 것이다.
+    explicit AbilityListScene(WorldKind kind = WorldKind::Game, bool withPhysics = false,
+                              OuterSubsystemLookup outer = {},
+                              Span<const WorldSubsystemType> extra = {}) noexcept;
     ~AbilityListScene();
 
     AbilityListScene(const AbilityListScene&) = delete;
