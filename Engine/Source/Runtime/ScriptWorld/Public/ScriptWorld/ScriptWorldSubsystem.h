@@ -138,6 +138,8 @@ public:
     void DestroyScriptObject(ObjectHandle object) noexcept override;
     void CancelPendingScriptCalls(ObjectHandle object) noexcept override;
     void OnSavedValuesRestored(ObjectHandle object) noexcept override;
+    Result<uint64> BeginCreation() noexcept override;
+    void EndCreation(uint64 creation) noexcept override;
 
     // 이 host가 만들어 아직 끝내지 않은 스크립트 객체 수다(파괴 대기 포함 — 시험·진단).
     usize ScriptObjectCount() const noexcept {

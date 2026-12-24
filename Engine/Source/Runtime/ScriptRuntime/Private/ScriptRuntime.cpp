@@ -232,6 +232,24 @@ Result<uint64> ScriptRuntime::BeginSpawnScope() noexcept {
         return Result<uint64>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    auto scope = OpenSpawnScope();
+    if (scope) {
+        ++fragmentSpawns_;
+        ++stageSpawns_;
+    }
+
+    return scope;
+}
+
+Result<uint64> ScriptRuntime::BeginEngineSpawn() noexcept {
+    if (!session_.Running() || session_.InFreshSpawn()) {
+        return Result<uint64>::Success(NoSpawnScope);
+    }
+
+    return OpenSpawnScope();
+}
+
+Result<uint64> ScriptRuntime::OpenSpawnScope() noexcept {
     auto scope = session_.BeginSpawn();
     if (!scope) {
         if (scope.Error() == ErrorCode::CapacityExceeded) {
@@ -244,8 +262,6 @@ Result<uint64> ScriptRuntime::BeginSpawnScope() noexcept {
         return scope;
     }
 
-    ++fragmentSpawns_;
-    ++stageSpawns_;
     ++spawnScopes_;
     return scope;
 }

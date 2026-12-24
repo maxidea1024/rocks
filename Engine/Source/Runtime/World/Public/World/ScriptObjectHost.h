@@ -41,6 +41,13 @@ public:
     // 스크립트 필드의 값을 `@edit` 범위 안으로 고치는 자리다. 스크립트 객체가 아니면 할 일이 없다.
     virtual void OnSavedValuesRestored(ObjectHandle object) noexcept = 0;
 
+    // World가 Actor·Component를 만들거나 깨우는 구간의 시작과 끝이다(Docs/Design/EngineRuntime
+    // 17.11절). 스크립트가 부른 엔진 함수가 Sparks 클래스를 만들면 그 생성 hook이 부른 조각 안에서
+    // 돌 자리를 연다. 직접 부르지 않고 ScriptCreationScope를 쓴다. BeginCreation의 반환을
+    // EndCreation에 그대로 넘긴다. 오류: 생성이 너무 깊이 겹치면 CapacityExceeded(원인 Error 로그).
+    virtual Result<uint64> BeginCreation() noexcept = 0;
+    virtual void EndCreation(uint64 creation) noexcept = 0;
+
 protected:
     ScriptObjectHost() noexcept = default;
     ~ScriptObjectHost() = default;

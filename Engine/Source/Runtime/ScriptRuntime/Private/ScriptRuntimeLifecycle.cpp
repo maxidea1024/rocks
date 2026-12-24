@@ -153,6 +153,14 @@ ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& ca
         return Out::Success(ExternalLifecycleOutcome::Done);
     }
 
+    // 만들기와 깨우기를 나눈 생성은 instance를 다른 범위에서 붙였다. 깨우는 범위로 옮겨 그 Awake·
+    // Enable과 실패 정리를 받는다(25장 29.18절 b-D9).
+    if (session_.Running() && call.hook != ExternalLifecycleHook::Enable) {
+        if (auto joined = session_.JoinSpawn(instance); !joined) {
+            return Out::Failure(joined.Error());
+        }
+    }
+
     ScriptLifecycleEntry entry(*this);
     // 새 객체는 `$init`이 Awake hook 앞이다(SR-D10 — 캡처한 클래스는 할 일이 없다). 생성 hook의
     // 기반 오류도 그 생성의 실패다(World b1a): fault와 같이 떼고 돌려준다(뒤 정리가 spawn 실패

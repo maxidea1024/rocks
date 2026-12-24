@@ -122,3 +122,12 @@ Component에는 하나를 둔다(ERD189).
 - `Result<void> FinishAddingComponent(component)`: 소유 Actor가 깨어 있으면 지금 등록·`OnAwake`·`OnEnable`(`OnStart`는 Actor 시작 또는 다음 프레임 시작)이고, 소유 Actor가 아직 Constructed면 그 `FinishSpawning`이 맡는다(성공). 그때까지는 다시 불러도 성공이다. 편집 World(게임 hook 없음)는 등록까지만 하고 상태를 Constructed로 두므로 끝냈는지는 상태와 등록 여부로 본다. 진행이 실패하면 `AddComponent`처럼 Component를 정리 대기로 두고 그 오류다. 막기는 `AddComponent`와 같다: 종료 중 `ShuttingDown`(초기화 전 `InvalidArgument`), 소유 Actor 파괴 대기 `Destroyed`. 장부 밖이면 `StaleHandle`, 이미 끝냈거나(등록됨) Component가 파괴 대기면 `InvalidArgument`다. 진행은 재생성의 `FinishComponentRegeneration`과 같다(재생성은 그 이름을 그대로 쓴다 — 같은 내부 진행을 부른다).
 - 계약: 미뤄 추가한 Component는 같은 호출 흐름 안에서 끝내거나 `DestroyComponent`로 없앤다(Constructed라 즉시 정리 — 7.4절). 끝내지 않고 두면 깨어 있는 Actor 아래 등록되지 않은 Component로 남는다(hook·Tick 없음 — 계약 위반이지만 World가 막지는 않는다, `SpawnActorDeferred` 뒤 `FinishSpawning`을 빠뜨린 것과 같다).
 - 시험(`WorldDeferredAddComponentTests.cpp`): 깨어 있는 Actor — 미뤄 추가 뒤 hook 없음, 값을 넣고 끝내면 `OnRegister`가 그 값을 보고 등록·깨우기 순서가 `AddComponent`와 같음. Constructed Actor — 끝내기는 성공만 하고 `FinishSpawning`이 진행. 두 번 끝내기 `InvalidArgument`(게임 World와 편집 World 둘 다), 장부 밖 handle `StaleHandle`, 끝내기 전 `DestroyComponent`는 hook 없이 즉시 파괴 대기(끝내기 `InvalidArgument`, 정리 Tick 뒤 `StaleHandle`), 소유 Actor 파괴 요청 뒤 끝내기 `Destroyed`. `OnRegister` 실패 — 끝내기가 그 오류(상태 검사와 다른 코드)이고 Component는 정리 대기, 다시 끝내기 `InvalidArgument`.
+
+### 17.11 스크립트 안에서 만들기(ERD207)
+
+Sparks 클래스의 Actor·Component는 만들 때 스크립트의 `Awake`·`Enable`을 돌린다. 스크립트가 부른 C++ 함수가 그런 객체를 만들면 스크립트가 이미 돌고 있다. VM은 만드는 구간을 알려 준 경우에만 그 hook을 부른 조각 안에 끼워 돌린다([스크립트 런타임](../ScriptRuntime/25-EI4-Plan.ko.md) 29.18절 b-D9).
+
+- World의 생성 함수가 그 구간을 스스로 연다: `SpawnActor`·`SpawnActorDeferred`·`FinishSpawning`, `AddComponent`·`AddComponentDeferred`·`FinishAddingComponent`. prefab spawn(`SpawnPrefab`·`SpawnPrefabBatch` 등)도 같다. 이 함수들을 부르는 쪽은 스크립트를 신경 쓰지 않는다.
+- 여는 도구는 `ScriptCreationScope`(`World/ScriptCreationScope.h`)다. 객체를 직접 만들어 `World::AdoptActors`로 넣는 엔진 코드만 직접 쓴다. 스크립트가 돌고 있지 않거나 스크립트 session이 없는 World에서는 아무 일도 하지 않는다.
+- 생성 hook이 다시 만드는 사슬이 너무 깊으면(16겹) `CapacityExceeded`다. 만들기 전이면 아무것도 만들지 않는다. `FinishSpawning`은 만들던 Actor를, `FinishAddingComponent`는 그 Component를 없앤다. 다른 깨우기 실패와 같다.
+- 시험은 ScriptWorld의 `ScriptWorldSpawnTests.cpp`에 있다.

@@ -10,6 +10,7 @@
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/ScriptCreationScope.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
 #include <World/WorldSaveSource.h>
@@ -37,6 +38,12 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     if (!CanMutate()) {
         return Result<ObjectHandle>::Failure(
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
+    }
+
+    // 스크립트 안에서 부른 생성이면 새 객체의 생성 hook이 그 조각 안에서 돈다(17.11절).
+    const ScriptCreationScope creation(*this);
+    if (creation.Refusal() != ErrorCode::None) {
+        return Result<ObjectHandle>::Failure(creation.Refusal());
     }
 
     const ObjectHandle level = params.level.IsNull() ? persistentLevel_ : params.level;
@@ -600,6 +607,12 @@ void World::ExpireLifeSpans() noexcept {
 }
 
 Result<ObjectHandle> World::SpawnActor(TypeId type, const SpawnParams& params) noexcept {
+    // 스크립트 안에서 부른 생성이면 새 객체의 생성 hook이 그 조각 안에서 돈다(17.11절).
+    const ScriptCreationScope creation(*this);
+    if (creation.Refusal() != ErrorCode::None) {
+        return Result<ObjectHandle>::Failure(creation.Refusal());
+    }
+
     auto spawned = SpawnActorDeferred(type, params);
     if (!spawned) {
         return spawned;
@@ -614,6 +627,13 @@ Result<ObjectHandle> World::SpawnActor(TypeId type, const SpawnParams& params) n
 }
 
 Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
+    const ScriptCreationScope creation(*this);
+    if (creation.Refusal() != ErrorCode::None) {
+        // 깨우기 실패와 같이 만들던 Actor를 없앤다.
+        (void)DestroyActor(actor);
+        return Result<void>::Failure(creation.Refusal());
+    }
+
     // 깨우기·켜기가 한 활성 전환 범위다(hook이 낸 지연 변경은 Spawn이 끝난 뒤 적용 — b2d).
     ActivationScope activation(*this);
     auto awoke = AwakenActor(actor);
