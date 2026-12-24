@@ -109,3 +109,4 @@
 - 개정 47(2026-12-24): NG6b2 구현 — 주석 상자 크기 조절·이름 고치기·말풍선·주석 메뉴·커서(11.4.12절). 이름 칸의 최소 글자 크기와 도중에 끊길 때의 규칙을 본문에 적었다. 만들기가 이름 칸을 연다. 공개 API `CreateCommentAt`·`RenameComment`·`RenameSelectedComment`·`OpenCommentContextMenu`, 메뉴 문맥 `GraphContextMenuKind::Comment`.
 - 개정 48(2026-12-24): NG6b3 구현 — 정리 명령이 주석을 안의 것과 함께 다루고 자동 배치가 상자를 다시 맞춤(GD-V99), 머티리얼 Details의 주석 속성(GD-V100 — `GraphNodeEditing::ShowComments`). 고른 것이 모두 한 주석 안일 때와 주석만 골랐을 때의 규칙을 본문에 적었다. 새 주석의 글과 색(`NewCommentText`·`NewCommentColor`)은 NodeGraph로 옮겼다. NG6b가 끝났다.
 - 개정 49(2026-12-24): NG6b3 리뷰 반영(GD-V99·GD-V100)과 핀 모양 둘. 핀 모양 처리기에 `unnamed`를 더했고(11.4.2절), 머티리얼의 색 핀은 값 상자가 색 칸이다(GD-V57). MaterialEditor 개정 36에서 나옴 — 사용자 지적: 세부를 UE와 대조해 맞춘다.
+- 개정 50(2026-12-24): NG6e 팔레트와 키로 만들기 설계(11.4.13절). 결정 GD-V102–GD-V109.
