@@ -189,7 +189,8 @@ Result<void> TerrainEditorSplineUpdate::Update(TerrainWorldSubsystem& subsystem,
         return updated;
     }
 
-    if (!outcome.HasStaleWeights()) {
+    // 갱신하는 동안 새로 요청되었으면 그 요청은 남긴다.
+    if (!outcome.HasStaleWeights() && subsystem.SplineRequest(terrainGuid) == state.attempted) {
         subsystem.FinishSplineUpdate(terrainGuid);
     }
 

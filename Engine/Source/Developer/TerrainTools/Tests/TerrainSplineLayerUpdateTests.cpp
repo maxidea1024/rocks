@@ -369,7 +369,8 @@ TEST(Terrain_SplineLayerUpdateOwnsItsWeights) {
 }
 
 // 요청은 지형마다 하나고, 요청할 때마다 번호가 달라진다. spline component가 생기거나 없어지면
-// 스스로 요청한다. 재저장 목록에는 등록된 proxy만 한 번 든다.
+// 스스로 요청하고, spline이 있는 지형은 색인에 들어올 때도 요청한다. 재저장 목록에는 등록된 proxy만
+// 한 번 든다.
 TEST(Terrain_SplineUpdateRequests) {
     OpsScene scene;
     REQUIRE(scene.ready);
@@ -386,6 +387,22 @@ TEST(Terrain_SplineUpdateRequests) {
     CHECK(subsystem.SplineRequest(terrain) > first);
     subsystem.FinishSplineUpdate(terrain);
     CHECK(subsystem.SplineRequest(terrain) == 0);
+    // spline과 함께 놓은 지형은 component가 지형보다 먼저 등록된다.
+    for (const bool hasSplines : {false, true}) {
+        const Guid other{0x73706c696e650000ull, hasSplines ? 2ull : 1ull};
+        auto spawned = world.SpawnActorDeferred<rocks::Terrain>(SpawnParams{});
+        REQUIRE(spawned);
+        REQUIRE(world.With<TerrainProxy>(spawned.Value(), [&](TerrainProxy& proxy) noexcept {
+            proxy.terrainGuid = other;
+            proxy.componentSizeQuads = OpsQuads;
+            proxy.subsectionSizeQuads = OpsQuads;
+            proxy.numSubsections = 1;
+        }));
+        REQUIRE(!hasSplines || world.AddComponent<TerrainSplinesComponent>(spawned.Value()));
+        REQUIRE(world.FinishSpawning(spawned.Value()));
+        CHECK(subsystem.FindInfo(other) != nullptr);
+        CHECK((subsystem.SplineRequest(other) != 0) == hasSplines);
+    }
 
     auto added = world.AddComponent<TerrainSplinesComponent>(scene.owner);
     REQUIRE(added);

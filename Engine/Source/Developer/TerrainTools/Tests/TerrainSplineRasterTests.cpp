@@ -5,6 +5,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Math/Transform.h>
+#include <Platform/PlatformMath.h>
 #include <TerrainTools/Merge/TerrainAlphaCodec.h>
 #include <TerrainTools/Spline/TerrainSplineModulation.h>
 #include <TestSupport/Test.h>
@@ -150,7 +151,8 @@ TEST(TerrainTools_SplineTriangleFanHasNoGaps) {
     }
 }
 
-// 자르는 범위는 정점의 값을 바꾸지 않고 밖을 부르지 않는다. NaN 꼭짓점은 범위 밖을 쓰지 않는다.
+// 자르는 범위는 정점의 값을 바꾸지 않고 밖을 부르지 않는다. 유한하지 않은 꼭짓점도 밖을 부르지
+// 않는다.
 TEST(TerrainTools_SplineTriangleClip) {
     const TerrainRasterVertex a = RasterVertexAt(0.3f, 0.6f);
     const TerrainRasterVertex b = RasterVertexAt(7.4f, 2.2f);
@@ -167,6 +169,18 @@ TEST(TerrainTools_SplineTriangleClip) {
             CHECK(part.count[vertex] == (isInside ? whole.count[vertex] : 0));
             CHECK(!isInside || part.values[vertex] == whole.values[vertex]);
         }
+    }
+
+    const float strange[] = {platform::PlatformMath::QuietNaN<float>(),
+                             platform::PlatformMath::Infinity<float>(),
+                             -platform::PlatformMath::Infinity<float>()};
+    auto inside = [&clip](int32 x, int32 y, const Vec3d&) noexcept {
+        CHECK(x >= clip.min.x && x <= clip.max.x && y >= clip.min.y && y <= clip.max.y);
+    };
+    for (const float value : strange) {
+        RasterizeTerrainTriangle(RasterVertexAt(value, 0.6f), b, c, clip, inside);
+        RasterizeTerrainTriangle(a, RasterVertexAt(7.4f, value), c, clip, inside);
+        RasterizeTerrainTriangle(a, b, RasterVertexAt(value, value), clip, inside);
     }
 }
 
@@ -223,6 +237,40 @@ TEST(TerrainTools_SplineHeightsClampToRange) {
                                   planes.View());
     CHECK(planes.Is(3, 4, 65535, 0, RasterBoth));
     RasterizeTerrainSplineHeights(RasterStrip(-5000.0).View(), true, true, RasterWhole,
+                                  planes.View());
+    CHECK(planes.Is(3, 4, 0, 0, RasterBoth));
+}
+
+// 유한하지 않은 자리와 높이는 아무것도 바꾸지 않는다. float에 담지 못할 높이는 끝 값이다.
+TEST(TerrainTools_SplineRasterSkipsNonFinite) {
+    const double bad = platform::PlatformMath::QuietNaN<double>();
+    RasterStrip lost(40000.0);
+    lost.points[1].left.x = bad;
+    lost.points[1].right.x = bad;
+    lost.points[1].falloffLeft.x = bad;
+    lost.points[1].falloffRight.x = bad;
+    lost.points[1].layerLeft.x = bad;
+    lost.points[1].layerRight.x = bad;
+    lost.points[1].layerFalloffLeft.x = bad;
+    lost.points[1].layerFalloffRight.x = bad;
+    const TerrainSplineModulation modulation = RasterModulation();
+    RasterPlanes planes;
+    uint8 weights[RasterVertices] = {};
+    RasterizeTerrainSplineHeights(lost.View(), true, true, RasterWhole, planes.View());
+    RasterizeTerrainSplineHeights(RasterStrip(bad).View(), true, true, RasterWhole, planes.View());
+    RasterizeTerrainSplineWeights(lost.View(), nullptr, IntVec2(), RasterWhole,
+                                  Span<uint8>(weights));
+    RasterizeTerrainSplineWeights(lost.View(), &modulation, IntVec2(), RasterWhole,
+                                  Span<uint8>(weights));
+    for (usize vertex = 0; vertex < RasterVertices; ++vertex) {
+        CHECK(planes.heights[vertex] == RasterNeutral && planes.flags[vertex] == 0);
+        CHECK(planes.remaining[vertex] == RasterRemaining && weights[vertex] == 0);
+    }
+
+    RasterizeTerrainSplineHeights(RasterStrip(1.0e300).View(), true, true, RasterWhole,
+                                  planes.View());
+    CHECK(planes.Is(3, 4, 65535, 0, RasterBoth));
+    RasterizeTerrainSplineHeights(RasterStrip(-1.0e300).View(), true, true, RasterWhole,
                                   planes.View());
     CHECK(planes.Is(3, 4, 0, 0, RasterBoth));
 }

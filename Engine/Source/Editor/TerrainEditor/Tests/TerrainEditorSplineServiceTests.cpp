@@ -8,6 +8,8 @@
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Text/String.h>
+#include <Platform/File.h>
 #include <Terrain/Render/TerrainConsoleSettings.h>
 #include <TerrainEditor/TerrainEditorSplineModulation.h>
 #include <TerrainEditor/TerrainEditorSplineUpdate.h>
@@ -242,6 +244,58 @@ TEST(TerrainEditor_SplineRepaintsChangedTexture) {
     setup.services.Tick();
     CHECK(!scene.IsRequested() && merge->Splines().Issues(OpsTerrainGuid()).IsEmpty());
     CHECK(setup.EditorErrors() == 1);
+}
+
+// 변조 텍스처의 패키지가 없어지면 변조가 없는 것과 달리 칠을 그대로 두고 알린다. 텍스처가 돌아온 뒤
+// layer info를 다시 열면 이어진다. 물리 재질만 없어진 layer info는 변조와 상관없다.
+TEST(TerrainEditor_SplineKeepsPaintWithoutTexture) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SplineLevelScene scene(env);
+    ServiceTerrainScene& setup = scene.setup;
+    REQUIRE(scene.Start(env, 0));
+    constexpr int32 FalloffRow = SplineRow + 4;
+    const int32 dim = scene.Weight(FalloffRow);
+    const auto move = [&](StringView from, StringView to) noexcept {
+        const String source = setup.level.base.ContentPath(from);
+        const String target = setup.level.base.ContentPath(to);
+        return static_cast<bool>(platform::PhysicalFileSystem().Move(
+            source.View().Data(), source.View().ByteCount(), target.View().Data(),
+            target.View().ByteCount(), false));
+    };
+    // 디스크의 텍스처만 없앤 채 layer info를 다시 연다.
+    REQUIRE(setup.Packages().Close(OpsGrass));
+    REQUIRE(setup.Packages().Close(SplineNoiseId));
+    REQUIRE(move("Terrain/Noise.rasset", "Terrain/Noise.away"));
+    scene.Notify(OpsGrass);
+    setup.services.Tick();
+    CHECK(scene.IsRequested() && scene.Weight(FalloffRow) == dim);
+    CHECK(setup.EditorErrors() == 1);
+    TerrainEditorMerge* merge = setup.service.Find(setup.GetWorld());
+    REQUIRE(merge != nullptr);
+    const Span<const TerrainSplineLayerIssue> issues = merge->Splines().Issues(OpsTerrainGuid());
+    REQUIRE(issues.Size() == 1);
+    CHECK(issues[0].kind == TerrainSplineLayerIssueKind::UnreadableModulation);
+    CHECK(issues[0].error == ErrorCode::NotFound);
+
+    REQUIRE(move("Terrain/Noise.away", "Terrain/Noise.rasset"));
+    REQUIRE(setup.Packages().Close(OpsGrass));
+    scene.Notify(OpsGrass);
+    setup.services.Tick();
+    CHECK(!scene.IsRequested() && scene.Weight(FalloffRow) == dim);
+    CHECK(merge->Splines().Issues(OpsTerrainGuid()).IsEmpty());
+
+    // 물리 재질을 잃은 layer info다.
+    REQUIRE(setup.MakePhysicalMaterial(ServiceIcePath, ServiceIceId, ServiceIceFriction));
+    REQUIRE(setup.SetSplineModulation(OpsGrass, {}));
+    REQUIRE(setup.SetLayerCollision(OpsGrass, ServiceGrassMinimumWeight, ServiceIceId));
+    REQUIRE(setup.Packages().Close(OpsGrass));
+    REQUIRE(setup.Packages().Close(ServiceIceId));
+    REQUIRE(move("Physics/Ice.rasset", "Physics/Ice.away"));
+    scene.Notify(OpsGrass);
+    setup.services.Tick();
+    CHECK(!scene.IsRequested() && scene.Weight(FalloffRow) > dim);
+    CHECK(merge->Splines().Issues(OpsTerrainGuid()).IsEmpty());
 }
 
 // 콘솔 변수를 끄면 변조 없이 다시 칠하고, 켜면 돌아온다.

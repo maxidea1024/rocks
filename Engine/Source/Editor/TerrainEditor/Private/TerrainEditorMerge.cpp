@@ -785,7 +785,7 @@ void TerrainEditorMerge::ReserveSplines(ObjectHandle terrain, bool dragging,
     }
 
     auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
-    // 색인에 없는 지형은 등록될 때 spline component가 다시 요청한다.
+    // 색인에 없는 지형은 등록될 때 색인이 요청한다.
     if (subsystem != nullptr && subsystem->RequestSplineUpdate(guid.Value()) && splines_.Check()) {
         newRequests_ = true;
     }
@@ -1311,13 +1311,12 @@ Result<void> TerrainEditorMerge::FinishSplineUpdate(const Guid& terrainGuid) noe
     splines_.Retry();
     auto merged = ProcessPending();
     MarkModifiedProxies();
-    if (!merged) {
-        return Result<void>::Failure(merged.Error());
+    // 다른 지형의 실패와 병합의 실패는 이 지형의 spline layer와 상관없다(로그가 있다).
+    if (subsystem->SplineRequest(terrainGuid) == 0) {
+        return Result<void>::Success();
     }
 
-    return subsystem->SplineRequest(terrainGuid) == 0
-               ? Result<void>::Success()
-               : Result<void>::Failure(ErrorCode::DependencyFailed);
+    return Result<void>::Failure(merged ? ErrorCode::DependencyFailed : merged.Error());
 }
 
 void TerrainEditorMerge::CheckOpenedTerrains() noexcept {

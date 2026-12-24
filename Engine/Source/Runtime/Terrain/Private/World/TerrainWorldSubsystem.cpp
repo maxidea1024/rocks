@@ -7,6 +7,8 @@
 #include <Terrain/Actors/TerrainSharedProperties.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Splines/TerrainSplinesComponent.generated.h>
+#include <Terrain/Splines/TerrainSplinesComponent.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 
@@ -393,6 +395,12 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
     // 주인과 region이 둘 다 등록되는 순간 region을 맞춘다(편집 World만 — UE FixupSharedData·
     // FixupProxiesTransform). 주인이 늦게 오면 그때까지 등록된 region 모두다.
     if (world.Kind() == WorldKind::Editor) {
+        // spline component는 지형보다 먼저 등록되어 스스로 요청하지 못했다(놓기, 복제, 붙여넣기,
+        // 삭제의 undo — 8.12.3절).
+        if (becameOwner && !TerrainSplinesComponent::Find(world, handle).IsNull()) {
+            (void)RequestSplineUpdate(guid);
+        }
+
         if (becameOwner) {
             for (usize index = 0; index < info.regions_.Size(); ++index) {
                 SyncRegion(info, owner, handle, nullptr, info.regions_[index].proxy);

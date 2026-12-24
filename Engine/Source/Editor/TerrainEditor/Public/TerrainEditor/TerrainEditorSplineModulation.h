@@ -31,9 +31,10 @@ class EditorWorldServices;
 //   TerrainEditorSplineModulation modulation(services);
 //   TerrainEditorMerge merge(world, history, paintLayers, collision, modulation);
 //
-// Find의 오류: 에셋을 열지 못함, layer info나 Texture2D가 아니면 InvalidArgument, 원본이 없으면
-// NotFound, 텍스처에 고른 channel이 없으면 Unsupported(UE도 오류다), 텍스처 풀기의 오류, 할당 실패.
-// 읽지 못한 것은 쥐지 않아 다음에 다시 읽는다.
+// Find의 오류: 에셋을 열지 못함, layer info나 Texture2D가 아니면 InvalidArgument, 텍스처 패키지가
+// 없어졌거나 원본이 없으면 NotFound(없어진 것은 텍스처를 되살린 뒤 layer info를 다시 열거나, 변조를
+// 비우고 저장해야 풀린다), 텍스처에 고른 channel이 없으면 Unsupported(UE도 오류다), 텍스처 풀기의
+// 오류, 할당 실패. 읽지 못한 것은 쥐지 않아 다음에 다시 읽는다.
 //
 // 수명: services를 빌린다. 게임 스레드 전용이고, 서비스 목록이 에셋을 열 수 있는 자리에서 부른다.
 class ROCKS_TERRAINEDITOR_API TerrainEditorSplineModulation final
@@ -46,13 +47,14 @@ public:
     TerrainEditorSplineModulation(const TerrainEditorSplineModulation&) = delete;
     TerrainEditorSplineModulation& operator=(const TerrainEditorSplineModulation&) = delete;
 
-    // 돌려준 포인터는 PackagesChanged, Clear, 같은 layer info의 다음 Find까지 유효하다.
+    // 돌려준 포인터는 Clear나 같은 layer info의 다음 Find까지 유효하다. PackagesChanged는 값을
+    // 그대로 두므로 갱신이 도는 동안 불려도 된다.
     Result<const TerrainSplineModulation*> Find(const AssetId& layerInfo) noexcept override;
 
-    // 에셋 패키지가 바뀌었다. 물은 변조의 텍스처가 packages에 있으면 버리고 참이다: spline을 다시
-    // 칠해야 한다. 읽지 못했던 텍스처도 든다. packages가 비면 무엇이 바뀌었는지 모르는 것이라 모두
-    // 버리고, 하나라도 있었으면 참이다. layer info의 변경은 칠 layer를 쓰는 지형을 찾는 쪽
-    // (TerrainEditorMerge::ReservePaintLayersChanged)이 본다.
+    // 에셋 패키지가 바뀌었다. 물은 변조의 텍스처가 packages에 있으면 참이다: 다음 Find가 다시
+    // 읽으니 spline을 다시 칠해야 한다. 읽지 못했던 텍스처도 든다. 이미 다시 읽기로 한 것은 세지
+    // 않는다. packages가 비면 무엇이 바뀌었는지 모르는 것이라 물은 텍스처 모두다. layer info의
+    // 변경은 칠 layer를 쓰는 지형을 찾는 쪽 (TerrainEditorMerge::ReservePaintLayersChanged)이 본다.
     bool PackagesChanged(Span<const AssetId> packages) noexcept;
 
     // 콘솔 변수가 지난 호출과 달라졌는지다. 그러면 모든 spline을 다시 칠한다.
@@ -71,9 +73,11 @@ private:
         TerrainSplineModulationColorMask channel = TerrainSplineModulationColorMask::Red;
         // samples가 비었으면 아직 읽지 못했다.
         TerrainSplineModulation modulation;
+        // 텍스처가 바뀌었다. 다음 Find가 다시 읽는다.
+        bool isStale = false;
     };
 
-    // layerInfo의 지금 값을 entry에 담는다. 텍스처가 없으면 entry.texture가 null이다.
+    // layerInfo의 지금 값을 entry에 담는다. 변조가 없으면 entry.texture가 null이다.
     Result<void> ReadValues(const AssetId& layerInfo, Entry& entry) const noexcept;
 
     // entry의 텍스처를 풀어 담는다.

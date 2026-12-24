@@ -27,6 +27,7 @@
 namespace rocks::test::terrain_editor::spline_update_tests_file {
 
 using namespace rocks::test::terrain_spline;
+using editor::TransactionHistory;
 using editor::TransactionScope;
 
 namespace {
@@ -37,6 +38,7 @@ constexpr double SplineEditHeight = 100.0;
 constexpr double SplineEditMoved = 40.0;
 constexpr usize SplineEditCenter =
     static_cast<usize>(SplineEditRow) * OpsSide + static_cast<usize>(SplineEditColumn);
+constexpr Guid SplineEditOtherGuid{0x73706c696e656f74ull, 2};
 constexpr const char* SplineEditDragText =
     R"({ "Terrain": { "updateEditLayersDuringInteractiveChanges": true } })";
 
@@ -157,21 +159,40 @@ struct SplineEditScene {
         return editor.scene.Entry(editor.scene.component, OpsSplines).heightAlpha.IsEmpty();
     }
 
-    // 지형에 칠 layer를 더하고 segment가 칠하게 한다.
-    bool PaintGrass() noexcept {
+    // 지형에 칠 layer Grass를 더한다.
+    bool AddGrass() noexcept {
+        const TerrainCreateTargetLayer layers[] = {
+            {.name = editor.scene.fixture.Intern("Grass"), .layerInfo = OpsGrass}};
+        return AddTerrainTargetLayers(GetWorld(), editor.scene.owner, layers).IsOk();
+    }
+
+    // segment가 Grass를 칠하게 한다. 기록하지 않는다.
+    bool NameGrass() noexcept {
         auto unrecorded = editor.History().BeginUnrecorded();
         const Name grass = editor.scene.fixture.Intern("Grass");
-        const TerrainCreateTargetLayer layers[] = {{.name = grass, .layerInfo = OpsGrass}};
-        if (!unrecorded || !AddTerrainTargetLayers(GetWorld(), editor.scene.owner, layers)) {
-            return false;
-        }
-
-        return GetWorld()
+        return unrecorded &&
+               GetWorld()
                    .With<TerrainSplineSegment>(
                        spline.segment,
                        [&](TerrainSplineSegment& value) noexcept { value.layerName = grass; })
                    .IsOk() &&
                editor.scene.Subsystem().RequestSplineUpdate(OpsTerrainGuid()).IsOk();
+    }
+
+    // 지형에 칠 layer를 더하고 segment가 칠하게 한다.
+    bool PaintGrass() noexcept {
+        {
+            auto unrecorded = editor.History().BeginUnrecorded();
+            if (!unrecorded || !AddGrass()) {
+                return false;
+            }
+        }
+
+        return NameGrass();
+    }
+
+    bool HasGrass() noexcept {
+        return OpsHasWeights(editor.scene.Entry(editor.scene.component, OpsSplines), OpsGrass);
     }
 
     usize IssueCount() noexcept {
@@ -334,9 +355,10 @@ TEST(TerrainEditor_SplineDragFollowsSetting) {
             CHECK(!scene.IsRequested());
             CHECK(scene.HasHeight(isEnabled ? SplineEditMoved : SplineEditHeight));
             REQUIRE(drag.Value().Cancel());
-            scene.merge.Tick();
-            CHECK(scene.HasHeight(SplineEditHeight));
         }
+
+        scene.merge.Tick();
+        CHECK(!scene.IsRequested() && scene.HasHeight(SplineEditHeight));
 
         {
             TransactionScope scope(scene.editor.History(), "Drag Points");
@@ -431,8 +453,7 @@ TEST(TerrainEditor_SplineFailureWaits) {
     scene.modulation.error = ErrorCode::None;
     REQUIRE(scene.merge.FinishSplineUpdate(OpsTerrainGuid()));
     CHECK(!scene.IsRequested() && scene.IssueCount() == 0);
-    CHECK(OpsHasWeights(scene.editor.scene.Entry(scene.editor.scene.component, OpsSplines),
-                        OpsGrass));
+    CHECK(scene.HasGrass());
 
     // 고쳐진 문제가 다시 생기면 다시 남긴다.
     scene.modulation.error = ErrorCode::NotFound;
@@ -440,8 +461,103 @@ TEST(TerrainEditor_SplineFailureWaits) {
     scene.merge.Tick();
     CHECK(scene.editor.EditorErrors() == 2);
     // 읽지 못해도 칠은 그대로다.
-    CHECK(OpsHasWeights(scene.editor.scene.Entry(scene.editor.scene.component, OpsSplines),
-                        OpsGrass));
+    CHECK(scene.HasGrass());
+}
+
+// 갱신 자체가 실패하면 요청이 남고 프레임마다 다시 하지 않는다. 다른 지형의 실패는 이 지형의
+// Collapse를 막지 않는다.
+TEST(TerrainEditor_SplineBrokenTerrainWaits) {
+    SplineEditScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    TerrainWorldSubsystem& subsystem = scene.editor.scene.Subsystem();
+    OpsSpawned other;
+    TerrainEditLayerData kept;
+    {
+        auto unrecorded = scene.editor.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        REQUIRE(OpsSpawnTerrain(world, scene.editor.scene.fixture.names, OpsLayerCount, false, {},
+                                other, SplineEditOtherGuid));
+        REQUIRE(
+            AddUpdateSpline(world, other.owner, SplineEditAt(10.0), SplineEditAt(50.0)).IsReady());
+        // component가 layer 하나의 데이터를 잃어 지형의 편집을 열 수 없다.
+        REQUIRE(
+            world.With<TerrainComponent>(other.component, [&](TerrainComponent& value) noexcept {
+                REQUIRE(value.EditData() != nullptr);
+                auto removed = value.EditData()->TryRemoveLayer(OpsLayerGuid(OpsSplines));
+                REQUIRE(removed);
+                kept = Move(removed.Value());
+            }));
+    }
+
+    CHECK(subsystem.SplineRequest(SplineEditOtherGuid) != 0);
+    scene.merge.Tick();
+    CHECK(subsystem.SplineRequest(SplineEditOtherGuid) != 0);
+    const uint32 errors = scene.editor.EditorErrors();
+    CHECK(errors > 0);
+    scene.merge.Tick();
+    CHECK(scene.editor.EditorErrors() == errors);
+
+    REQUIRE(scene.MoveSpline(SplineEditMoved));
+    REQUIRE(subsystem.RequestSplineUpdate(OpsTerrainGuid()));
+    CHECK(!scene.merge.FinishSplineUpdate(SplineEditOtherGuid));
+    CHECK(scene.HasHeight(SplineEditMoved));
+    REQUIRE(subsystem.RequestSplineUpdate(OpsTerrainGuid()));
+    REQUIRE(scene.merge.FinishSplineUpdate(OpsTerrainGuid()));
+    CHECK(!scene.IsRequested());
+    CHECK(subsystem.SplineRequest(SplineEditOtherGuid) != 0);
+
+    // 고친 뒤의 새 요청은 한다.
+    REQUIRE(world.With<TerrainComponent>(other.component, [&](TerrainComponent& value) noexcept {
+        CHECK(value.EditData()->TryInsertLayer(OpsSplines, Move(kept)));
+    }));
+    REQUIRE(subsystem.RequestSplineUpdate(SplineEditOtherGuid));
+    scene.merge.Tick();
+    CHECK(subsystem.SplineRequest(SplineEditOtherGuid) == 0);
+}
+
+// 칠 layer 목록과 edit layer 목록의 편집은 undo와 redo도 spline을 다시 반영한다.
+TEST(TerrainEditor_SplineFollowsLayerListUndo) {
+    SplineEditScene scene;
+    REQUIRE(scene.ready);
+    TransactionHistory& history = scene.editor.History();
+    REQUIRE(scene.NameGrass());
+    scene.merge.Tick();
+    // 지형에 없는 칠 layer다.
+    CHECK(!scene.IsRequested() && scene.IssueCount() == 1 && !scene.HasGrass());
+    {
+        TransactionScope scope(history, "Add Paint Layer");
+        REQUIRE(scene.AddGrass());
+    }
+
+    CHECK(!scene.IsRequested() && scene.IssueCount() == 0 && scene.HasGrass());
+    REQUIRE(history.Undo());
+    CHECK(!scene.IsRequested() && scene.IssueCount() == 1 && !scene.HasGrass());
+    REQUIRE(history.Redo());
+    CHECK(!scene.IsRequested() && scene.IssueCount() == 0 && scene.HasGrass());
+
+    // spline layer를 지운 동안 옮긴 spline은 되살아난 layer에 반영된다.
+    {
+        TransactionScope scope(history, "Delete Edit Layer");
+        TerrainEditorChangeSink sink(history, scene.GetWorld());
+        REQUIRE(sink.BeginOperation());
+        const auto deleted = DeleteTerrainEditLayer(scene.GetWorld(), scene.editor.scene.owner,
+                                                    OpsLayerGuid(OpsSplines), sink);
+        sink.EndOperation();
+        REQUIRE(deleted);
+    }
+
+    {
+        auto unrecorded = history.BeginUnrecorded();
+        REQUIRE(unrecorded);
+        REQUIRE(scene.MoveSpline(SplineEditMoved));
+    }
+
+    scene.merge.Tick();
+    CHECK(!scene.IsRequested());
+    REQUIRE(history.Undo());
+    CHECK(!scene.IsRequested() && scene.HasHeight(SplineEditMoved) && scene.HasGrass());
+    CHECK(scene.editor.EditorErrors() == 0);
 }
 
 } // namespace rocks::test::terrain_editor::spline_update_tests_file

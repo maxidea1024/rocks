@@ -6,10 +6,14 @@
 #include "TerrainEditorTextureOpen.h"
 #include "Tools/TerrainTextureStrips.h"
 
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/PackageLoad.h>
 #include <Core/Error.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Move.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeLease.h>
 #include <Terrain/Layers/TerrainLayerInfo.generated.h>
 #include <Terrain/Layers/TerrainLayerInfo.h>
 #include <Terrain/Render/TerrainConsoleSettings.h>
@@ -18,6 +22,24 @@
 namespace rocks {
 
 namespace {
+
+// layerInfo 패키지가 잃은 텍스처의 오류다. 잃은 텍스처가 없으면 None이다: 참조가 null인 것이
+// "변조가 없다"는 뜻이다. layer info가 가리키는 텍스처는 변조뿐이다.
+ErrorCode SplineModulationLostTexture(EditorPackageSet& set, const AssetId& layerInfo) noexcept {
+    const EditorPackageInfo* const package = set.Find(layerInfo);
+    if (package == nullptr) {
+        return ErrorCode::None;
+    }
+
+    for (const PackageUnresolvedImport& missing : package->unresolved) {
+        auto type = set.Registry().Types().Acquire(missing.type);
+        if (type && type.Value().IsA(GeneratedType<Texture2D>::Id())) {
+            return TerrainEditorAssetClassError(missing.error);
+        }
+    }
+
+    return ErrorCode::None;
+}
 
 // 형식에 channel이 있는지다. GA의 회색은 Red로 읽는다.
 bool SplineModulationHasChannel(TextureSourceFormat format,
@@ -88,10 +110,11 @@ TerrainEditorSplineModulation::Find(const AssetId& layerInfo) noexcept {
     }
 
     Entry& entry = *entries_[index];
-    if (entry.texture != values.texture || entry.channel != values.channel) {
+    if (entry.isStale || entry.texture != values.texture || entry.channel != values.channel) {
         entry.modulation.samples.Reset();
     }
 
+    entry.isStale = false;
     entry.layerInfo = layerInfo;
     entry.texture = values.texture;
     entry.channel = values.channel;
@@ -109,20 +132,21 @@ TerrainEditorSplineModulation::Find(const AssetId& layerInfo) noexcept {
 }
 
 bool TerrainEditorSplineModulation::PackagesChanged(Span<const AssetId> packages) noexcept {
-    bool isDropped = false;
-    for (usize index = entries_.Size(); index > 0; --index) {
+    bool isAnyStale = false;
+    for (const UniquePtr<Entry>& entry : entries_) {
         bool isChanged = packages.IsEmpty();
         for (const AssetId& package : packages) {
-            isChanged = isChanged || package == entries_[index - 1]->texture;
+            isChanged = isChanged || package == entry->texture;
         }
 
-        if (isChanged) {
-            (void)entries_.TryRemoveAtSwap(index - 1);
-            isDropped = true;
+        // 갱신이 도는 동안 불릴 수도 있어 돌려준 값은 그대로 둔다.
+        if (isChanged && !entry->isStale) {
+            entry->isStale = true;
+            isAnyStale = true;
         }
     }
 
-    return isDropped;
+    return isAnyStale;
 }
 
 bool TerrainEditorSplineModulation::TakeSettingChange() noexcept {
@@ -158,7 +182,9 @@ Result<void> TerrainEditorSplineModulation::ReadValues(const AssetId& layerInfo,
     entry.modulation.scale = value.splineFalloffModulationScale;
     const ObjectHandle texture = value.splineFalloffModulationTexture.Handle();
     if (texture.IsNull()) {
-        return Result<void>::Success();
+        // 잃은 텍스처를 "없음"으로 보면 다른 감쇠로 칠한 결과가 저장된다.
+        const ErrorCode lost = SplineModulationLostTexture(set, layerInfo);
+        return lost == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(lost);
     }
 
     auto asset = set.Registry().Resolve<Texture2D>(set.Access(), texture);

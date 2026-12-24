@@ -103,10 +103,15 @@ void RasterizeTerrainSplineHeights(Span<const TerrainSplineCurvePoint> points, b
     auto pixel = [&](int32 x, int32 y, const Vec3d& value) noexcept {
         const float alpha =
             math::Clamp(SplineCosineFalloff(value.x) * SplineCosineFalloff(value.y), 0.0f, 1.0f);
+        // 셀 수 없이 먼 점은 정수로 바꿀 수 없는 값을 만든다.
+        if (!math::IsFinite(alpha) || !math::IsFinite(value.z)) {
+            return;
+        }
+
         const usize index =
             static_cast<usize>(y - rect.min.y) * rowVertices + static_cast<usize>(x - rect.min.x);
         const uint16 target = static_cast<uint16>(
-            math::Clamp(static_cast<float>(value.z), 0.0f, TerrainHeightCodec::MaxValue));
+            math::Clamp(value.z, 0.0, static_cast<double>(TerrainHeightCodec::MaxValue)));
         const auto store = [](float mixed) noexcept {
             return static_cast<uint16>(math::Clamp(mixed, 0.0f, TerrainHeightCodec::MaxValue));
         };
@@ -144,6 +149,10 @@ void RasterizeTerrainSplineWeights(Span<const TerrainSplineCurvePoint> points,
             const float along = math::Clamp(static_cast<float>(value.y), 0.0f, 1.0f);
             alpha = modulation->Modulate(across * along,
                                          IntVec2(x - terrainMinimum.x, y - terrainMinimum.y));
+        }
+
+        if (!math::IsFinite(alpha)) {
+            return;
         }
 
         uint8& weight = weights[static_cast<usize>(y - rect.min.y) * rowVertices +
