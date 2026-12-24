@@ -11,6 +11,7 @@
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorPreviewViewportTool.h>
+#include <EditorViewport/EditorViewportCommandIds.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Platform/PlatformMath.h>
@@ -33,7 +34,7 @@
 // 에셋 미리보기 장면·viewport 시험이다(Docs/Design/RocksStrata 48.7절 — 셸 렌더 없이): 재료가
 // 없으면 NotReady, 구성요소 다섯과 프로필 값, 하늘·빛 회전 감기와 자르기, 바닥 자리·크기, 잘못된
 // 값 거절, 프레임 갱신 등록과 해제, 고른 프로필, 안내 글, 대상 준비 뒤 한 번 맞추기, 가린 탭은
-// view를 내지 않음, 바닥·배경 명령, K·L 끌기.
+// view를 내지 않음, 바닥·배경 명령, K·L 끌기, 클릭 고르기 요청의 수명, F 처리기.
 
 using namespace rocks;
 
@@ -138,6 +139,12 @@ public:
         ++focusLosses;
     }
 
+    bool BlocksPicking() const noexcept override {
+        return blocksPicking;
+    }
+
+    bool blocksPicking = false;
+
     input::Key handledKey = input::Key::None;
     bool takesPress = true;
     uint32 draws = 0;
@@ -152,6 +159,33 @@ public:
     uint32 clicks = 0;
     uint32 focusLosses = 0;
 };
+
+// viewport가 이번 프레임에 싣는 요청의 번호다(없으면 0).
+uint64 PreviewPickRequest(EditorPreviewViewport& viewport, IntVec2* point = nullptr) noexcept {
+    SystemAllocator allocator;
+    Array<render::EditorPickRequest> requests(allocator);
+    CHECK(viewport.CollectEditorPicks(render::ViewDesc{}, requests));
+    CHECK(requests.Size() <= 1u);
+    if (requests.IsEmpty()) {
+        return 0;
+    }
+
+    CHECK(requests[0].kind == render::EditorPickKind::Point);
+    if (point != nullptr) {
+        *point = requests[0].point;
+    }
+
+    return requests[0].request;
+}
+
+void AnswerPreviewPick(EditorPreviewViewport& viewport, uint64 request,
+                       render::EditorPickStatus status = render::EditorPickStatus::Ok) noexcept {
+    SystemAllocator allocator;
+    render::EditorPickResult result(allocator);
+    result.request = request;
+    result.status = status;
+    viewport.OnEditorPickResult(result);
+}
 
 // 장면 하나와 그것을 그리는 viewport를 창 루트에 둔 시험대다(셸 렌더 없음 — view는 채우지 않지만
 // 맞추기까지는 간다).
@@ -644,6 +678,138 @@ TEST(EditorPreviewViewport_ToolSeesKeys) {
     REQUIRE(bench.app.SetFocus(0, SharedPtr<ui::Element>()));
     CHECK(tool.focusLosses >= 1u);
     viewport.SetTool(nullptr);
+}
+
+// 클릭은 답이 올 때까지 프레임마다 다시 그리며 기다린다. 받아들여지지 않은 프레임의 요청은 다시
+// 싣고, 새 클릭이 앞 클릭을 대신한다. 거부·잃음·장면 바꿈은 처리기를 부르지 않는다.
+TEST(EditorPreviewViewport_PicksLastClick) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    viewport.SetScene(bench.scene.Get());
+    REQUIRE(bench.Frame());
+    const auto click = [&bench](input::MouseButton button) noexcept {
+        CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter, button));
+        CHECK(bench.Pointer(ui::PointerEventType::Up, PreviewViewCenter, button));
+    };
+    // 받는 쪽이 없으면 묻지 않는다.
+    click(input::MouseButton::Left);
+    CHECK(!viewport.IsPickPending() && PreviewPickRequest(viewport) == 0u);
+
+    uint32 answers = 0;
+    IntVec2 answered{};
+    auto button = editor::EditorViewportButton::Middle;
+    viewport.SetOnPick(EditorPreviewViewport::PickHandler::CreateLambda(
+        [&](const editor::EditorPreviewPick& pick) noexcept {
+            ++answers;
+            answered = pick.point;
+            button = pick.click.button;
+        }));
+    const uint64 redraws = viewport.View().RedrawChanges();
+    click(input::MouseButton::Left);
+    CHECK(viewport.IsPickPending() && viewport.View().RedrawChanges() > redraws);
+    IntVec2 point{-1, -1};
+    const uint64 first = PreviewPickRequest(viewport, &point);
+    REQUIRE(first != 0u);
+    CHECK(point.x > 0 && point.y > 0 && point.x < viewport.View().PixelSize().x &&
+          point.y < viewport.View().PixelSize().y);
+    // 그 프레임이 받아들여지지 않았으면 같은 요청을 다시 싣는다. 받아들여지면 싣지 않는다.
+    CHECK(PreviewPickRequest(viewport) == first);
+    viewport.OnSceneViewDrawn();
+    CHECK(PreviewPickRequest(viewport) == 0u && viewport.IsPickPending());
+    const uint64 waiting = viewport.View().RedrawChanges();
+    viewport.OnSceneViewDrawn();
+    CHECK(viewport.View().RedrawChanges() > waiting);
+    AnswerPreviewPick(viewport, first);
+    CHECK(answers == 1u && answered == point && button == editor::EditorViewportButton::Left);
+    CHECK(!viewport.IsPickPending());
+    // 같은 답이 또 오면 버린다.
+    AnswerPreviewPick(viewport, first);
+    CHECK(answers == 1u);
+
+    // 답을 기다리는 사이의 새 클릭이 앞 클릭을 대신한다. 실은 뒤 그리기 전에 온 것도 마찬가지다.
+    click(input::MouseButton::Left);
+    const uint64 second = PreviewPickRequest(viewport);
+    click(input::MouseButton::Right);
+    viewport.OnSceneViewDrawn();
+    const uint64 third = PreviewPickRequest(viewport);
+    CHECK(second != 0u && third > second);
+    viewport.OnSceneViewDrawn();
+    AnswerPreviewPick(viewport, second);
+    CHECK(answers == 1u && viewport.IsPickPending());
+    AnswerPreviewPick(viewport, third);
+    CHECK(answers == 2u && button == editor::EditorViewportButton::Right);
+
+    // 거부한 답과 잃은 답은 없던 클릭이다. 싣지 않은 클릭은 잃음과 상관없다.
+    click(input::MouseButton::Left);
+    AnswerPreviewPick(viewport, PreviewPickRequest(viewport), render::EditorPickStatus::Rejected);
+    CHECK(answers == 2u && !viewport.IsPickPending());
+    click(input::MouseButton::Left);
+    viewport.OnEditorPickResultLost();
+    CHECK(viewport.IsPickPending() && PreviewPickRequest(viewport) != 0u);
+    viewport.OnSceneViewDrawn();
+    viewport.OnEditorPickResultLost();
+    CHECK(!viewport.IsPickPending());
+
+    // 카메라 끌기는 클릭이 아니다.
+    const Vec2 moved{PreviewViewCenter.x + PreviewDragPixels, PreviewViewCenter.y};
+    CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    CHECK(bench.Pointer(ui::PointerEventType::Move, moved));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, moved));
+    CHECK(!viewport.IsPickPending());
+
+    // 클릭을 막는 도구가 있으면 묻지 않고, 묻고 난 뒤에 막아도 답을 주지 않는다.
+    RecordingTool tool;
+    tool.takesPress = false;
+    viewport.SetTool(&tool);
+    click(input::MouseButton::Left);
+    const uint64 fourth = PreviewPickRequest(viewport);
+    CHECK(fourth != 0u && tool.clicks == 1u);
+    tool.blocksPicking = true;
+    AnswerPreviewPick(viewport, fourth);
+    CHECK(answers == 2u && !viewport.IsPickPending());
+    click(input::MouseButton::Left);
+    CHECK(tool.clicks == 2u && !viewport.IsPickPending());
+    viewport.SetTool(nullptr);
+
+    // 장면이나 처리기를 바꾸면 기다리던 답을 버린다.
+    click(input::MouseButton::Left);
+    const uint64 fifth = PreviewPickRequest(viewport);
+    viewport.SetScene(nullptr);
+    CHECK(fifth != 0u && !viewport.IsPickPending());
+    AnswerPreviewPick(viewport, fifth);
+    viewport.SetScene(bench.scene.Get());
+    click(input::MouseButton::Left);
+    CHECK(viewport.IsPickPending());
+    viewport.SetOnPick({});
+    CHECK(!viewport.IsPickPending() && answers == 2u);
+}
+
+// F는 처리기가 먼저 받고, 처리하지 않았을 때만 대상을 맞춘다.
+TEST(EditorPreviewViewport_FocusHandlerComesFirst) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    viewport.SetTargetBounds(EditorPreviewViewport::TargetBounds::CreateLambda([]() noexcept {
+        return Optional<Box<double>>(
+            Box<double>{Vec3d(-50.0, -50.0, 0.0), Vec3d(50.0, 50.0, 100.0)});
+    }));
+    viewport.SetScene(bench.scene.Get());
+    REQUIRE(bench.Frame());
+    (void)bench.SceneFrame();
+    REQUIRE(!viewport.IsFramePending() && viewport.Commands() != nullptr);
+
+    bool handles = true;
+    uint32 asked = 0;
+    viewport.SetOnFocus(EditorPreviewViewport::FocusHandler::CreateLambda([&]() noexcept {
+        ++asked;
+        return handles;
+    }));
+    CHECK(viewport.Commands()->Execute(editor::EditorViewportFrameSelectedCommand));
+    CHECK(asked == 1u && !viewport.IsFramePending());
+    handles = false;
+    CHECK(viewport.Commands()->Execute(editor::EditorViewportFrameSelectedCommand));
+    CHECK(asked == 2u && viewport.IsFramePending());
 }
 
 // 격자를 켜면 그 view가 격자 선을 낸다. 편집 view가 아니면 셸이 선을 묻지 않는다.

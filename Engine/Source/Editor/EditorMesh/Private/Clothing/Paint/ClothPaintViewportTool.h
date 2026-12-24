@@ -80,6 +80,8 @@ public:
     // --- EditorPreviewViewportTool ---
     Result<void> DrawElements(const render::ViewDesc& view,
                               SceneViewElements& out) noexcept override;
+    // 칠하는 동안에는 클릭이 섹션을 고르지 않는다.
+    bool BlocksPicking() const noexcept override;
     bool OnKey(const ui::KeyEvent& key) noexcept override;
 
     // --- EditorViewportInteraction ---

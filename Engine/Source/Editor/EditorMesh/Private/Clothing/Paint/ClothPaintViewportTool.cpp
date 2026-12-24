@@ -230,6 +230,10 @@ Result<void> ClothPaintViewportTool::AppendHiddenSections(uint32 meshLod,
     return state.Editing().AppendBoundSections(state.ClothIndex(), meshLod, out);
 }
 
+bool ClothPaintViewportTool::BlocksPicking() const noexcept {
+    return args_.viewport != nullptr && args_.isActive.Execute();
+}
+
 bool ClothPaintViewportTool::OnKey(const ui::KeyEvent& key) noexcept {
     // 포인터가 멈춰 있어도 Ctrl·Shift가 고를 쪽을 바꾼다.
     if (pointer_.HasValue()) {

@@ -264,6 +264,8 @@ TEST(WorldIntegration_RenderSceneKeepsLodUntilNextIsReady) {
     rig.resources.twoSectionLod = 1;
     REQUIRE(force(2));
     CHECK(unchanged());
+    // 컴포넌트가 고른 LOD가 아니라 그리는 LOD를 답한다.
+    CHECK(rig.scene->FindInstanceLod(first) == 0u);
     CHECK(rig.resources.lastMeshKey == (RenderMeshKey{MeshAsset, 1, RenderMeshKind::Static}));
     CHECK(unchanged());
     rig.resources.waitingLod = NumericLimits<uint32>::Max();
@@ -278,7 +280,11 @@ TEST(WorldIntegration_RenderSceneKeepsLodUntilNextIsReady) {
         frame.packets[0].changes.adds[0].desc.sectionMaterials;
     REQUIRE(materials.Size() == 2);
     CHECK(!materials[0].IsNull() && !materials[1].IsNull() && materials[0] != materials[1]);
+    // 받아들여지기 전과 빠진 인스턴스는 답이 없다.
+    CHECK(!rig.scene->FindInstanceLod(second).HasValue());
     rig.connection->Commit(true);
+    CHECK(rig.scene->FindInstanceLod(second) == 1u);
+    CHECK(!rig.scene->FindInstanceLod(first).HasValue());
 
     // 준비되지 않은 LOD로 갔다가 되돌린다.
     rig.resources.waitingLod = 2;

@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -63,6 +64,14 @@ enum class EditorPreviewHint : uint8 {
     Problem
 };
 
+// 미리보기를 클릭한 자리에 있던 것이다. result는 처리기가 돌아올 때까지만 유효하다.
+struct EditorPreviewPick {
+    EditorViewportClick click{};
+    // 요청한 출력 픽셀이다. result.origin에서 뺀 자리가 누른 칸이다.
+    IntVec2 point{};
+    const render::EditorPickResult& result;
+};
+
 // 미리보기 viewport 재료다. 모두 viewport보다 오래 산다.
 struct EditorPreviewViewportArgs {
     // 셸 장면 렌더 서비스다. null이면(셸 밖) 안내 글만 보인다.
@@ -83,6 +92,9 @@ struct EditorPreviewViewportArgs {
 // 프레임에 바닥과 카메라를 맞춘다. 로드가 끝나기 전에는 빈 값이라 안내 글이 남고, 끝난 프레임에
 // 한 번 맞춘다(시간으로 기다리지 않는다).
 //
+// 고르기: 쓰는 쪽이 SetOnPick을 걸면 왼쪽·오른쪽 클릭마다 렌더러에 그 자리의 물체를 묻고, 답을 다음
+// 프레임들 가운데 하나에서 준다. 마지막 클릭의 답만 온다.
+//
 // 사용 예(정적 메시 편집기):
 //   auto viewport = SharedPtr<EditorPreviewViewport>::TryMake(allocator, allocator, shaper, args);
 //   viewport.Value()->SetTargetBounds(TargetBounds::CreateLambda(
@@ -101,6 +113,10 @@ class ROCKS_EDITORVIEWPORT_API EditorPreviewViewport final : public ui::Element,
 public:
     // 대상의 World 경계다. 아직 모르면 빈 값이다.
     using TargetBounds = Delegate<Optional<Box<double>>()>;
+    // F를 먼저 받는 처리기다. 스스로 처리했으면 참이다.
+    using FocusHandler = Delegate<bool()>;
+    // 클릭의 답을 받는 처리기다.
+    using PickHandler = Delegate<void(const EditorPreviewPick&)>;
     // 처음 카메라 방향(도)이다(UE USceneThumbnailInfo 기본 — 48.4절 4).
     static constexpr double InitialPitch = -11.25;
     static constexpr double InitialYaw = -157.5;
@@ -123,6 +139,25 @@ public:
     }
 
     void SetTargetBounds(TargetBounds&& bounds) noexcept;
+    // F(EditorViewportFrameSelectedCommand)가 대상 맞추기 전에 묻는다. 참이면 대상을 맞추지 않는다.
+    // 비우면 늘 대상을 맞춘다. 장면이 없으면 묻지 않는다.
+    void SetOnFocus(FocusHandler&& handler) noexcept;
+    // 클릭한 자리를 고르기 시작한다. 비우면 클릭을 렌더러에 묻지 않고, 기다리던 답도 버린다.
+    //
+    // - 답이 오기 전에 다시 클릭하면 앞 클릭의 답은 버린다. 장면을 바꿔도 버린다.
+    // - 렌더러가 거부했거나 답을 잃은 클릭은 없던 일이다(처리기를 부르지 않는다).
+    // - 도구가 BlocksPicking이면 묻지 않는다.
+    //
+    // 사용 예:
+    //   viewport->SetOnPick(EditorPreviewViewport::PickHandler::CreateLambda(
+    //       [this](const EditorPreviewPick& pick) noexcept { SelectUnder(pick); }));
+    void SetOnPick(PickHandler&& handler) noexcept;
+
+    // 클릭의 답을 기다리는가다(시험).
+    bool IsPickPending() const noexcept {
+        return pickState_ != PickState::None;
+    }
+
     // 다음에 경계를 알게 되는 장면 프레임에 바닥과 카메라를 맞춘다.
     void RequestFrame() noexcept;
 
@@ -173,8 +208,23 @@ public:
     void OnSceneChanged() noexcept override;
     Result<void> DrawSceneViewElements(const render::ViewDesc& view,
                                        SceneViewElements& out) noexcept override;
+    Result<void> CollectEditorPicks(const render::ViewDesc& view,
+                                    Array<render::EditorPickRequest>& out) noexcept override;
+    void OnEditorPickResult(const render::EditorPickResult& result) noexcept override;
+    void OnEditorPickResultLost() noexcept override;
 
 private:
+    // 마지막 클릭의 요청이 어디까지 갔는가다.
+    enum class PickState : uint8 {
+        None,
+        // 아직 프레임에 싣지 않았다.
+        Waiting,
+        // 프레임에 실었다. 그 프레임이 받아들여지지 않으면 다시 싣는다.
+        Loaded,
+        // 실은 프레임이 받아들여졌다. 답을 기다린다.
+        Sent
+    };
+
     // 끌고 있는 조명 부품이다.
     enum class RigDrag : uint8 {
         None,
@@ -195,6 +245,8 @@ private:
 
     Result<void> BuildCommands() noexcept;
     void BuildToolBar() noexcept;
+    void RequestPick(const EditorViewportClick& click) noexcept;
+    bool CanPick() const noexcept;
     // 경계를 알면 바닥과 카메라를 맞춘다. 맞췄으면 참이다.
     bool TryFrame() noexcept;
     // 지금 상태의 안내 글 종류다.
@@ -207,6 +259,8 @@ private:
     SceneViewRegistry* views_ = nullptr;
     EditorPreviewScene* scene_ = nullptr;
     TargetBounds targetBounds_{};
+    FocusHandler onFocus_{};
+    PickHandler onPick_{};
     Text problem_{};
     SharedPtr<EditorViewportView> view_{};
     SharedPtr<ui::Overlay> toolBarHost_{};
@@ -228,6 +282,11 @@ private:
     // 지금 왼쪽 누름을 도구가 받았다.
     bool toolPress_ = false;
     Vec2d dragPixel_{};
+    PickState pickState_ = PickState::None;
+    // 마지막 요청의 번호다. 되돌리지 않으므로 버린 요청의 늦은 답과 섞이지 않는다.
+    uint64 pickRequest_ = 0;
+    EditorViewportClick pickClick_{};
+    IntVec2 pickPoint_{};
 };
 
 } // namespace rocks::editor

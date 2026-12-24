@@ -147,6 +147,37 @@ TEST(WorldIntegration_RenderSceneEditorSectionStates) {
     CHECK(Changes(scene.frame).sectionStateUpdates.IsEmpty());
 }
 
+// 섹션 번호는 그 번호가 속한 LOD를 그릴 때만 쓴다. 다른 LOD를 그리면 격리·숨김이 없고 강조 외곽선은
+// 어느 섹션에도 없다. 슬롯 값은 그대로다.
+TEST(WorldIntegration_RenderSceneEditorSectionsApplyToTheirLod) {
+    SectionRig scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Show({}));
+    const uint32 hidden[] = {2};
+    EditorSectionView view;
+    view.isolatedSection = 0;
+    view.selectedSection = 0;
+    view.hiddenSections = hidden;
+    view.lod = 0;
+    REQUIRE(scene.Show(view));
+    CHECK(scene.Sent(0, Hidden | NotOutlined, Hidden | NotOutlined));
+    CHECK(scene.rig.scene->GetEditorSections(scene.component).lod == 0);
+    view.lod = 1;
+    REQUIRE(scene.Show(view));
+    CHECK(scene.Sent(NotOutlined, NotOutlined, NotOutlined));
+    view.selectedMaterial = 1;
+    view.isolatedMaterial = 1;
+    REQUIRE(scene.Show(view));
+    CHECK(scene.Sent(Hidden | NotOutlined, 0, Hidden | NotOutlined));
+    // 섹션 번호가 없으면 LOD만으로는 값이 아니다.
+    view = {};
+    view.lod = 1;
+    CHECK(view.IsDefault());
+    REQUIRE(scene.Show(view));
+    CHECK(scene.Sent(0, 0, 0));
+    CHECK(scene.rig.scene->GetEditorSections(scene.component).lod == -1);
+}
+
 // 강조는 선택 표시가 없어도 외곽선 플래그를 켜고, 선택 표시와 따로 남는다. 하위 선택 표시는
 // 그대로다.
 TEST(WorldIntegration_RenderSceneEditorSectionsKeepSelectionApart) {

@@ -52,8 +52,12 @@ enum class EditorSelectionMark : uint8 {
 
 // 편집 화면이 메시 컴포넌트 하나의 섹션을 보여 주는 방식이다(Docs/Design/Renderer 49.10절 SP-RN2d —
 // UE SectionIndexPreview·MaterialIndexPreview·SelectedEditorSection·SelectedEditorMaterial). 섹션
-// 번호는 지금 그리는 LOD의 것이고, 음수는 그 값을 쓰지 않는다는 뜻이다.
+// 번호는 lod의 것이고, 음수는 그 값을 쓰지 않는다는 뜻이다.
 struct EditorSectionView {
+    // 섹션 번호(isolatedSection·selectedSection·hiddenSections)가 속한 메시 LOD다. 다른 LOD를
+    // 그리는 동안에는 그 번호를 쓰지 않는다(격리·숨김 없음, 강조 외곽선 없음). 음수면 그리는 LOD를
+    // 가리지 않는다. 머티리얼 슬롯 값은 LOD와 상관없다.
+    int32 lod = -1;
     // 이 섹션만 그린다.
     int32 isolatedSection = -1;
     // 이 머티리얼 슬롯을 쓰는 섹션만 그린다(isolatedSection과 함께 주면 둘 다 맞아야 한다).
@@ -179,6 +183,13 @@ public:
     //       if (auto component = scene->FindComponent(instance)) { ... }
     //   }
     Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const noexcept;
+    // 그 인스턴스가 그리는 메시 LOD다(FindComponent와 같은 조건 — 아니면 비어 있다). 새 LOD를
+    // 기다리는 동안에는 컴포넌트의 RenderLod와 다르다. picking 결과의 섹션 번호가 어느 LOD의 것인지
+    // 가린다.
+    //
+    // 사용 예(섹션 클릭 — 앞 LOD의 답은 버린다):
+    //   if (scene->FindInstanceLod(instance) == shownLod) { select(section); }
+    Optional<uint32> FindInstanceLod(render::RenderInstanceId instance) const noexcept;
     // 편집 요소 picking(Docs/Design/Renderer 49.8절 SP-RN2c — UE PDI SetHitProxy(HActor)): 시각화
     // 컴포넌트(화살표·frustum·shape·billboard)의 단순 요소는 hitProxy = 시각화 칸 + 1이다
     // (BuildSimpleElements — 칸 + 1이 EditorPickMaxElementProxies를 넘는 칸은 0, Warning 한 번).
@@ -395,6 +406,7 @@ private:
 
         EditorSectionView View() const noexcept;
 
+        int32 lod = -1;
         int32 isolatedSection = -1;
         int32 isolatedMaterial = -1;
         int32 selectedSection = -1;
@@ -562,6 +574,8 @@ private:
     EditorSelectionMark EditorSelectionOf(ObjectHandle component) const noexcept;
     // component의 섹션 값이다(없으면 null).
     const EditorSections* EditorSectionsOf(ObjectHandle component) const noexcept;
+    // 렌더러가 받아들인 살아 있는 인스턴스의 프리미티브다(아니면 null).
+    const Primitive* FindInstance(render::RenderInstanceId instance) const noexcept;
     // sections를 프리미티브의 지금 메시 섹션 목록으로 푼 섹션 상태(RenderSectionStateFlag)다. 켜진
     // bit가 없으면 비어 있다. 오류: arena 할당 실패.
     Result<Span<const uint8>> BuildSectionStates(FrameArena& arena, const Primitive& primitive,

@@ -20,6 +20,8 @@
 #include "MeshLodImport.h"
 #include "SkeletalContentImport.h"
 #include "Preview/MeshPreview.h"
+#include "Preview/MeshSectionBounds.h"
+#include "Preview/MeshSectionSelfCheck.h"
 #include "Preview/PreviewSceneTab.h"
 
 #include <AssetDatabase/AssetSourceRoots.h>
@@ -340,6 +342,21 @@ Result<void> MeshEditorWindow::BuildViewport(const MeshEditorWindowArgs& args) n
         return built;
     }
 
+    if (args.kind == MeshEditorKind::Skeletal) {
+        auto bounds = UniquePtr<MeshSectionBounds>::TryMake(allocator_, allocator_);
+        if (!bounds) {
+            return Result<void>::Failure(bounds.Error());
+        }
+
+        sectionBounds_ = Move(bounds.Value());
+        const AssetDetailsArgs& details = args.editor->details;
+        sectionBounds_->Start(*details.document, *details.commands, details.object);
+        preview.Value()->SetSectionBounds(MeshPreview::SectionBounds::CreateLambda(
+            [bounds = sectionBounds_.Get()](MeshSectionRef section) noexcept {
+                return bounds->Find(section);
+            }));
+    }
+
     preview_ = Move(preview.Value());
     viewport_ = SharedPtr<ui::Element>(preview_->Viewport());
     return Result<void>::Success();
@@ -588,6 +605,8 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     }
 
     if (kind_ == MeshEditorKind::Skeletal && !context.scratchProject) {
+        MeshEditorSelfExpect(CheckSectionPicking(*this, context),
+                             "a click highlights a section of the mesh", passed);
         passed = SelfCheckPreviewScene(context) && passed;
         MeshEditorSelfExpect(document_ != nullptr && assets_ != nullptr &&
                                  CheckClothPaintDrawing({.window = *this,
@@ -814,6 +833,11 @@ void MeshEditorWindow::Release() noexcept {
 
     if (preview_) {
         preview_->Release();
+        preview_->SetSectionBounds({});
+    }
+
+    if (sectionBounds_) {
+        sectionBounds_->Release();
     }
 
     if (const SharedPtr<ClothingTab> clothing = Move(clothing_)) {

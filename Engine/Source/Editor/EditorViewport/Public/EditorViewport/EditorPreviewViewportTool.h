@@ -34,6 +34,12 @@ public:
     virtual Result<void> DrawElements(const render::ViewDesc& view,
                                       SceneViewElements& out) noexcept = 0;
 
+    // 참인 동안 viewport의 클릭은 장면을 고르지 않는다(SetOnPick — UE에서 모드가 선택 모드를 끈
+    // 것과 같다). 클릭할 때와 답이 올 때 묻는다. 기본은 거짓이다.
+    virtual bool BlocksPicking() const noexcept {
+        return false;
+    }
+
     // viewport가 받은 키다. 누름과 뗌, 되풀이가 모두 온다. 처리했으면 참이고, 그러면 viewport
     // 명령은 그 키를 모른다. 기본은 아무 일도 없다.
     virtual bool OnKey(const ui::KeyEvent& key) noexcept {

@@ -347,6 +347,7 @@ EditorSelectionMark RenderSceneSubsystem::EditorSelectionOf(ObjectHandle compone
 
 EditorSectionView RenderSceneSubsystem::EditorSections::View() const noexcept {
     EditorSectionView view;
+    view.lod = lod;
     view.isolatedSection = isolatedSection;
     view.isolatedMaterial = isolatedMaterial;
     view.selectedSection = selectedSection;
@@ -382,11 +383,13 @@ void RenderSceneSubsystem::SetEditorSections(ObjectHandle component,
     }
 
     EditorSections next(allocator_);
+    next.lod = math::Max(view.lod, -1);
     next.isolatedSection = math::Max(view.isolatedSection, -1);
     next.isolatedMaterial = math::Max(view.isolatedMaterial, -1);
     next.selectedSection = math::Max(view.selectedSection, -1);
     next.selectedMaterial = math::Max(view.selectedMaterial, -1);
-    if (found != nullptr && found->isolatedSection == next.isolatedSection &&
+    if (found != nullptr && found->lod == next.lod &&
+        found->isolatedSection == next.isolatedSection &&
         found->isolatedMaterial == next.isolatedMaterial &&
         found->selectedSection == next.selectedSection &&
         found->selectedMaterial == next.selectedMaterial &&
@@ -434,6 +437,9 @@ RenderSceneSubsystem::BuildSectionStates(FrameArena& arena, const Primitive& pri
         return States::Failure(states.Error());
     }
 
+    // 다른 LOD를 그리는 동안에는 섹션 번호를 쓰지 않는다(새 LOD를 기다리는 동안의 앞 메시).
+    const bool numbered =
+        sections->lod < 0 || static_cast<uint32>(sections->lod) == primitive.mesh.lod;
     uint8 used = 0;
     for (usize section = 0; section < slots.Size(); ++section) {
         // 음수는 쓰지 않는 값이라 무엇과도 다르지 않다.
@@ -441,19 +447,23 @@ RenderSceneSubsystem::BuildSectionStates(FrameArena& arena, const Primitive& pri
             return wanted >= 0 && static_cast<usize>(wanted) != actual;
         };
         uint8 state = 0;
-        if (differs(sections->isolatedSection, section) ||
+        if ((numbered && differs(sections->isolatedSection, section)) ||
             differs(sections->isolatedMaterial, slots[section])) {
             state |= render::RenderSectionHidden;
         }
 
         for (const uint32 hidden : sections->hiddenSections) {
-            if (hidden == section) {
+            if (numbered && hidden == section) {
                 state |= render::RenderSectionHidden;
             }
         }
 
-        if (sections->selectedMaterial >= 0 ? differs(sections->selectedMaterial, slots[section])
-                                            : differs(sections->selectedSection, section)) {
+        // 다른 LOD의 섹션을 강조했으면 어느 섹션에도 외곽선이 없다(인스턴스 전체로 번지지 않게).
+        const bool outlined = sections->selectedMaterial >= 0
+                                  ? !differs(sections->selectedMaterial, slots[section])
+                                  : sections->selectedSection < 0 ||
+                                        (numbered && !differs(sections->selectedSection, section));
+        if (!outlined) {
             state |= render::RenderSectionNotOutlined;
         }
 
@@ -466,23 +476,35 @@ RenderSceneSubsystem::BuildSectionStates(FrameArena& arena, const Primitive& pri
                                : Span<const uint8>(states.Value().Data(), states.Value().Size()));
 }
 
-Optional<ObjectHandle>
-RenderSceneSubsystem::FindComponent(render::RenderInstanceId instance) const noexcept {
+const RenderSceneSubsystem::Primitive*
+RenderSceneSubsystem::FindInstance(render::RenderInstanceId instance) const noexcept {
     const uint32 index = instance.slot.index;
     if (instance.slot.IsNull() || index >= instanceGenerations_.Size() ||
         instanceGenerations_[index] != instance.slot.generation ||
         instancePrimitives_[index] >= primitives_.Size()) {
-        return NullOpt;
+        return nullptr;
     }
 
     const Primitive& primitive = primitives_[instancePrimitives_[index]];
     if (primitive.state != PrimitiveState::Live || !primitive.addSent ||
         primitive.instance.slot.index != index ||
         primitive.instance.slot.generation != instance.slot.generation) {
-        return NullOpt;
+        return nullptr;
     }
 
-    return Optional<ObjectHandle>(primitive.component);
+    return &primitive;
+}
+
+Optional<ObjectHandle>
+RenderSceneSubsystem::FindComponent(render::RenderInstanceId instance) const noexcept {
+    const Primitive* found = FindInstance(instance);
+    return found != nullptr ? Optional<ObjectHandle>(found->component) : NullOpt;
+}
+
+Optional<uint32>
+RenderSceneSubsystem::FindInstanceLod(render::RenderInstanceId instance) const noexcept {
+    const Primitive* found = FindInstance(instance);
+    return found != nullptr ? Optional<uint32>(found->mesh.lod) : NullOpt;
 }
 
 void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {

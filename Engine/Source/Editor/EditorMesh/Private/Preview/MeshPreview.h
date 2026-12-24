@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../MeshEditorWindow.h"
+#include "MeshPreviewState.h"
 
 #include <EditorFramework/Rendering/PreviewWorldHost.h>
 
@@ -18,21 +19,23 @@
 
 namespace rocks {
 class World;
+struct EditorSectionView;
 } // namespace rocks
 
 namespace rocks::editor {
 
 class EditorPreviewScene;
 class EditorPreviewViewport;
-class MeshPreviewState;
 class ShellSceneRendering;
 struct AssetEditorArgs;
+struct EditorPreviewPick;
 struct PanelSelfCheckContext;
 
 // 메시 편집기의 미리보기다(Docs/Design/MeshEditor 13.4절, RocksStrata 48.8절 AP4 — UE
 // SStaticMeshEditorViewport·SAnimationEditorViewport + FAdvancedPreviewScene). 미리보기 장면에 메시
 // 컴포넌트 하나를 놓고, 메시가 로드되면 바닥과 카메라를 맞춘다. 스킨 메시는 기준 자세다. 메시를
-// 보일 수 없으면 까닭을 글로 보인다. 창 상태(MeshPreviewState)의 LOD로 그린다.
+// 보일 수 없으면 까닭을 글로 보인다. 창 상태(MeshPreviewState)의 LOD로 그리고, 그 강조·격리를
+// 보인다. 스킨 메시는 섹션을 클릭으로 강조하고, F가 강조한 섹션을 맞춘다(13.5절).
 //
 // 사용 예(창 내용 짓기):
 //   auto preview = UniquePtr<MeshPreview>::TryMake(allocator, allocator);
@@ -68,6 +71,11 @@ public:
     using HiddenSections = Delegate<Result<void>(uint32 meshLod, Array<uint32>& out)>;
     void SetHiddenSections(HiddenSections&& hidden) noexcept;
 
+    // F가 강조한 섹션을 맞출 때 그 경계(메시 공간 cm)를 묻는 함수다. 빈 값이면 카메라를 그대로
+    // 둔다. 묻는 대상이 부서지기 전에 비운다.
+    using SectionBounds = Delegate<Optional<Box<double>>(MeshSectionRef)>;
+    void SetSectionBounds(SectionBounds&& bounds) noexcept;
+
     // 미리보기 장면이 있는가다(시험).
     bool HasScene() const noexcept {
         return static_cast<bool>(scene_);
@@ -102,8 +110,14 @@ private:
     Result<void> SpawnSkeletal(World& world, AssetId mesh) noexcept;
     Result<void> UpdateStatic(World& world, int32 forcedLodModel) noexcept;
     Result<void> UpdateSkeletal(World& world, int32 forcedLodModel) noexcept;
-    // 숨길 섹션을 다시 묻고 바뀌었으면 렌더 장면에 준다.
+    // 창 상태의 강조·격리와 숨길 섹션을 모아, 바뀌었으면 렌더 장면에 준다.
     Result<void> UpdateSections(World& world) noexcept;
+    // view에 창 상태의 강조·격리를 넣는다(섹션 값은 lod의 것만).
+    void FillMarks(uint32 lod, EditorSectionView& view) const noexcept;
+    // 클릭한 자리의 섹션을 강조한다. 메시가 없는 자리면 강조를 지운다.
+    void OnPick(const EditorPreviewPick& pick) noexcept;
+    // 강조한 섹션이 있으면 카메라를 맞추고 참이다.
+    bool FocusSection() noexcept;
     Result<Target> ReadTarget() const noexcept;
     // 로드된 메시의 경계다(기다리는 중이면 빈 값). 실패했으면 안내 글을 보인다.
     Optional<Box<double>> TargetBounds() noexcept;
@@ -120,6 +134,7 @@ private:
     ShellSceneRendering* scenes_ = nullptr;
     ObjectHandle component_{};
     HiddenSections hidden_{};
+    SectionBounds sectionBounds_{};
     // 숨길 섹션을 물을 때 쓰는 임시 배열이다.
     Array<uint32> nextHidden_;
     // 미리보기 World는 Tick하지 않으므로 skinning 갱신 번호를 스스로 센다.

@@ -140,6 +140,7 @@ void EditorPreviewViewport::SetScene(EditorPreviewScene* scene) noexcept {
     }
 
     drag_ = RigDrag::None;
+    pickState_ = PickState::None;
     registration_.Reset();
     scene_ = scene;
     if (view_) {
@@ -165,6 +166,10 @@ void EditorPreviewViewport::SetScene(EditorPreviewScene* scene) noexcept {
 
 void EditorPreviewViewport::SetTargetBounds(TargetBounds&& bounds) noexcept {
     targetBounds_ = Move(bounds);
+}
+
+void EditorPreviewViewport::SetOnFocus(FocusHandler&& handler) noexcept {
+    onFocus_ = Move(handler);
 }
 
 void EditorPreviewViewport::RequestFrame() noexcept {
@@ -216,11 +221,15 @@ Result<void> EditorPreviewViewport::BuildCommands() noexcept {
     EditorPreviewViewport* self = this;
     Result<void> mapped = MapEditorViewportViewCommands(*list.Value(), *view_);
     if (mapped) {
-        mapped = list.Value()->Map(
-            EditorViewportFrameSelectedCommand,
-            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RequestFrame(); }),
-             .canExecute = Delegate<bool()>::CreateLambda(
-                 [self]() noexcept { return self->scene_ != nullptr; })});
+        mapped =
+            list.Value()->Map(EditorViewportFrameSelectedCommand,
+                              {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                                   if (!self->onFocus_.IsBound() || !self->onFocus_.Execute()) {
+                                       self->RequestFrame();
+                                   }
+                               }),
+                               .canExecute = Delegate<bool()>::CreateLambda(
+                                   [self]() noexcept { return self->scene_ != nullptr; })});
     }
 
     if (mapped) {
@@ -433,7 +442,16 @@ bool EditorPreviewViewport::FillSceneView(render::ViewDesc& view, render::ViewId
 }
 
 void EditorPreviewViewport::OnSceneViewDrawn() noexcept {
+    if (pickState_ == PickState::Loaded) {
+        pickState_ = PickState::Sent;
+    }
+
     view_->NotifySceneFrame();
+    if (IsPickPending()) {
+        // 답은 뒤 프레임이 거둔다. Realtime이 꺼져 있어도 올 때까지 그린다.
+        view_->RequestRedraw();
+    }
+
     UpdateHint();
 }
 
@@ -579,6 +597,8 @@ void EditorPreviewViewport::OnClick(const EditorViewportClick& click) noexcept {
     if (tool_ != nullptr) {
         tool_->OnClick(click);
     }
+
+    RequestPick(click);
 }
 
 void EditorPreviewViewport::OnMarquee(const EditorViewportMarquee& marquee) noexcept {

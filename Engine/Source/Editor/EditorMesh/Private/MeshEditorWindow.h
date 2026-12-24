@@ -34,6 +34,7 @@ class MeshDetailsLayout;
 class MeshLodImport;
 class EditorViewportModuleApi;
 class MeshPreview;
+class MeshSectionBounds;
 class PreviewSceneTab;
 class SkeletalContentImport;
 class ShellExtensions;
@@ -226,6 +227,8 @@ private:
     SharedPtr<MeshDetailsLayout> layout_;
     InspectorInstanceLayout instanceLayouts_[1]{};
     SharedPtr<ui::Element> viewport_;
+    // 스킨 메시의 섹션 경계다. 미리보기가 빌린다(Release가 먼저 푼다).
+    UniquePtr<MeshSectionBounds> sectionBounds_;
     UniquePtr<MeshPreview> preview_;
     SharedPtr<ui::DockManager> docks_;
     // Clothing 탭과 viewport를 빌린다(Release가 먼저 놓는다).

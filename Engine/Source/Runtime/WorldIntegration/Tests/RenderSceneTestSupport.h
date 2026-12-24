@@ -1,6 +1,6 @@
 #pragma once
 
-#include <RenderBase/Tests/RecordingDevice.h>
+#include "../../RenderBase/Tests/RecordingDevice.h"
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>

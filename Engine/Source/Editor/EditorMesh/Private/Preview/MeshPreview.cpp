@@ -3,7 +3,6 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "MeshPreview.h"
-#include "MeshPreviewState.h"
 
 #include "../EditorMeshLog.h"
 
@@ -21,6 +20,7 @@
 #include <Localization/Loc.h>
 #include <Object/SoftObjectRef.h>
 #include <Platform/Clock.h>
+#include <RenderData/EditorPicking.h>
 #include <World/World.h>
 #include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
 #include <WorldIntegration/Actors/SkeletalMeshActor.h>
@@ -50,6 +50,29 @@ constexpr double MeshPreviewReadySeconds = 300.0;
 // 로그가 부르는 종류 이름이다.
 StringView MeshPreviewKindName(MeshEditorKind kind) noexcept {
     return kind == MeshEditorKind::Skeletal ? StringView("skeletal") : StringView("static");
+}
+
+// 표시 번호를 렌더 장면의 값으로 바꾼다(없으면 −1).
+int32 MeshPreviewMark(const Optional<uint32>& index) noexcept {
+    return index.HasValue() ? static_cast<int32>(index.Value()) : -1;
+}
+
+bool IsSameSectionView(const EditorSectionView& left, const EditorSectionView& right) noexcept {
+    if (left.lod != right.lod || left.isolatedSection != right.isolatedSection ||
+        left.isolatedMaterial != right.isolatedMaterial ||
+        left.selectedSection != right.selectedSection ||
+        left.selectedMaterial != right.selectedMaterial ||
+        left.hiddenSections.Size() != right.hiddenSections.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.hiddenSections.Size(); ++index) {
+        if (left.hiddenSections[index] != right.hiddenSections[index]) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace
@@ -110,6 +133,14 @@ Result<void> MeshPreview::Build(const AssetEditorArgs& editor, MeshEditorKind ki
     MeshPreview* self = this;
     viewport_->SetTargetBounds(EditorPreviewViewport::TargetBounds::CreateLambda(
         [self]() noexcept { return self->TargetBounds(); }));
+    if (kind_ == MeshEditorKind::Skeletal) {
+        // 섹션 클릭과 F의 섹션 맞추기는 UE에서도 스킨 메시 편집기에만 있다.
+        viewport_->SetOnPick(EditorPreviewViewport::PickHandler::CreateLambda(
+            [self](const EditorPreviewPick& pick) noexcept { self->OnPick(pick); }));
+        viewport_->SetOnFocus(EditorPreviewViewport::FocusHandler::CreateLambda(
+            [self]() noexcept { return self->FocusSection(); }));
+    }
+
     viewport_->SetScene(scene_.Get());
     return Result<void>::Success();
 }
@@ -216,6 +247,8 @@ void MeshPreview::ReleaseScene() noexcept {
         // view 토큰을 World보다 먼저 놓는다.
         viewport_->SetScene(nullptr);
         viewport_->SetTargetBounds({});
+        viewport_->SetOnPick({});
+        viewport_->SetOnFocus({});
     }
 
     component_ = {};
@@ -243,7 +276,7 @@ void MeshPreview::UpdateFrame(double) noexcept {
     World& world = scene_->GetWorld();
     Result<void> updated = kind_ == MeshEditorKind::Skeletal ? UpdateSkeletal(world, model)
                                                              : UpdateStatic(world, model);
-    if (updated && kind_ == MeshEditorKind::Skeletal) {
+    if (updated) {
         updated = UpdateSections(world);
     }
 
@@ -257,6 +290,22 @@ void MeshPreview::UpdateFrame(double) noexcept {
 
 void MeshPreview::SetHiddenSections(HiddenSections&& hidden) noexcept {
     hidden_ = Move(hidden);
+}
+
+void MeshPreview::SetSectionBounds(SectionBounds&& bounds) noexcept {
+    sectionBounds_ = Move(bounds);
+}
+
+void MeshPreview::FillMarks(uint32 lod, EditorSectionView& view) const noexcept {
+    const auto sectionOf = [lod](const Optional<MeshSectionRef>& mark) noexcept {
+        return mark.HasValue() && mark.Value().lod == lod ? static_cast<int32>(mark.Value().section)
+                                                          : -1;
+    };
+    view.lod = static_cast<int32>(lod);
+    view.isolatedSection = sectionOf(state_->IsolatedSection());
+    view.selectedSection = sectionOf(state_->HighlightedSection());
+    view.isolatedMaterial = MeshPreviewMark(state_->IsolatedSlot());
+    view.selectedMaterial = MeshPreviewMark(state_->HighlightedSlot());
 }
 
 Result<void> MeshPreview::UpdateSections(World& world) noexcept {
@@ -274,22 +323,97 @@ Result<void> MeshPreview::UpdateSections(World& world) noexcept {
     }
 
     // 렌더 장면이 가진 값과 견준다. 거기서 저장하지 못했으면 다음 프레임에 다시 준다.
-    const Span<const uint32> current = scene->GetEditorSections(component_).hiddenSections;
-    bool same = nextHidden_.Size() == current.Size();
-    for (usize index = 0; same && index < current.Size(); ++index) {
-        same = nextHidden_[index] == current[index];
-    }
-
-    if (same) {
-        return Result<void>::Success();
-    }
-
     // 메시가 바뀌어도 서브시스템이 컴포넌트마다 값을 이어 준다.
     EditorSectionView view;
     view.hiddenSections = nextHidden_.View();
+    if (lod.HasValue() && lod.Value() >= 0) {
+        FillMarks(static_cast<uint32>(lod.Value()), view);
+    }
+
+    if (view.IsDefault()) {
+        view = {};
+    }
+
+    if (IsSameSectionView(view, scene->GetEditorSections(component_))) {
+        return Result<void>::Success();
+    }
+
     scene->SetEditorSections(component_, view);
     viewport_->View().RequestRedraw();
     return Result<void>::Success();
+}
+
+void MeshPreview::OnPick(const EditorPreviewPick& pick) noexcept {
+    const auto* const scene = scene_->GetWorld().GetSubsystem<RenderSceneSubsystem>();
+    const Optional<int32> shown = ShownLod();
+    if (scene == nullptr || !shown.HasValue()) {
+        return;
+    }
+
+    const render::EditorPickResult& result = pick.result;
+    bool otherLod = false;
+    // 칸이 미리보기 메시면 그 섹션이다.
+    const auto sectionAt = [&](usize cell) noexcept {
+        const render::RenderInstanceId instance = result.instances[cell];
+        const Optional<ObjectHandle> component = scene->FindComponent(instance);
+        if (!component.HasValue() || component.Value() != component_ ||
+            cell >= result.sections.Size() ||
+            result.sections[cell] == render::EditorPickNoSection) {
+            return Optional<uint32>();
+        }
+
+        // 새 LOD를 기다리며 앞 LOD를 그리는 동안의 답은 다른 LOD의 섹션 번호다.
+        const Optional<uint32> lod = scene->FindInstanceLod(instance);
+        if (!lod.HasValue() || static_cast<int32>(lod.Value()) != shown.Value()) {
+            otherLod = true;
+            return Optional<uint32>();
+        }
+
+        return Optional<uint32>(result.sections[cell]);
+    };
+
+    // 누른 칸이 먼저이고, 메시가 없으면 둘레 칸에서 행 순서로 찾는다(레벨 viewport와 같다).
+    Optional<uint32> section;
+    const IntVec2 at = pick.point - result.origin;
+    if (at.x >= 0 && at.y >= 0 && at.x < result.size.x && at.y < result.size.y) {
+        const usize cell =
+            static_cast<usize>(at.y) * static_cast<usize>(result.size.x) + static_cast<usize>(at.x);
+        if (cell < result.instances.Size()) {
+            section = sectionAt(cell);
+        }
+    }
+
+    for (usize cell = 0; !section.HasValue() && cell < result.instances.Size(); ++cell) {
+        section = sectionAt(cell);
+    }
+
+    if (section.HasValue()) {
+        state_->HighlightSection(
+            {.lod = static_cast<uint32>(shown.Value()), .section = section.Value()});
+    } else if (!otherLod) {
+        state_->ClearHighlight();
+    }
+}
+
+bool MeshPreview::FocusSection() noexcept {
+    const Optional<MeshSectionRef>& section = state_->HighlightedSection();
+    if (!section.HasValue()) {
+        return false;
+    }
+
+    // 경계를 모르면 카메라를 그대로 둔다. 메시 전체로 물러나지 않는다(UE와 같다).
+    const Optional<Box<double>> bounds = sectionBounds_.IsBound()
+                                             ? sectionBounds_.Execute(section.Value())
+                                             : Optional<Box<double>>();
+    if (bounds.HasValue()) {
+        const Box<double>& box = bounds.Value();
+        if (auto framed = viewport_->View().FrameBox(box.Center(), box.HalfExtents()); !framed) {
+            Log::Warning(LogEditorMesh, "The preview could not frame section {Section} ({Error})",
+                         section.Value().section, ErrorCodeName(framed.Error()));
+        }
+    }
+
+    return true;
 }
 
 Result<void> MeshPreview::UpdateStatic(World& world, int32 forcedLodModel) noexcept {
