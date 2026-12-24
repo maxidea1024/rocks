@@ -28,6 +28,8 @@ enum class AbilityFailure : uint8 {
     TagsBlocked,
     // 소유자에게 있어야 하는 태그가 없다.
     TagsMissing,
+    // 게임이 능력의 inputTag를 막았다(AbilitySystemComponent::BlockInput).
+    InputBlocked,
     // 능력의 CanActivate가 거절했거나, 능력들이 서로를 너무 깊이 시작했다.
     Rejected,
     // 시작하는 사이나 비용을 내는 사이에 다른 것이 끝냈다.

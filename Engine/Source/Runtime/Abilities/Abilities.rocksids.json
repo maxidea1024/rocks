@@ -66,6 +66,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityDefinition::inputStart",
+      "id": "0ced47e2db634c268ae9293de8c6ea5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilityDefinition::instancing",
       "id": "5597c1374ffd4ebe9cc5a64dbf04670b",
       "aliases": [],
@@ -283,6 +290,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityInputEntry::action",
+      "id": "fd1aa188c66f4a1f978f3a618d51ae07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityInputEntry::inputTag",
+      "id": "81df8dc3d03b4a87b443bc8f730dbb72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityInputMap::entries",
+      "id": "96e1d56869b44934822cced22986330d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilitySystemComponent::abilityObjects_",
       "id": "5b9b4b8eb658441aa3553ba6c5b74361",
       "aliases": [],
@@ -299,6 +327,13 @@
       "kind": "field",
       "name": "rocks::AbilitySystemComponent::attributeSets_",
       "id": "555a7486689e4e7496c1a95bb06b3d1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilitySystemComponent::inputMap_",
+      "id": "835d7ae8ffe6425f8a275fb1cdd7e23a",
       "aliases": [],
       "retired": false
     },
@@ -593,6 +628,13 @@
       "kind": "field",
       "name": "rocks::EffectAbilityGrant::ability",
       "id": "2efec0dd8c894bfa97cc33dddc3c8c3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectAbilityGrant::inputTag",
+      "id": "b13a4df8c9e64f2db43177d9fe8acc9e",
       "aliases": [],
       "retired": false
     },
@@ -997,6 +1039,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StartingAbility::inputTag",
+      "id": "021bec58825242f293ba9035976298eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StartingAbility::level",
       "id": "e9cd7f65587c47f197552a3eab254b70",
       "aliases": [],
@@ -1090,6 +1139,27 @@
       "kind": "type",
       "name": "rocks::AbilityEffectEntry",
       "id": "ba3ac2e5e46d4df595a4b91c87655fd3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityInputEntry",
+      "id": "5cbcb6ed5d374e1b99143c9af2455f05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityInputMap",
+      "id": "dbedaef3f75643f696e3b4bd05af4651",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityInputStart",
+      "id": "3b7f7be837184e79a205b3adacd14a77",
       "aliases": [],
       "retired": false
     },

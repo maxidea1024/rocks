@@ -9,6 +9,7 @@
 #include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/Ability.generated.h>
 #include <Abilities/AbilityDefinition.generated.h>
+#include <Abilities/AbilityInputMap.generated.h>
 #include <Abilities/AbilitySystemComponent.generated.h>
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/AttributeSet.generated.h>
@@ -16,6 +17,8 @@
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Gameplay/Components/InputComponent.generated.h>
+#include <Gameplay/Components/InputComponent.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <World/World.h>
 
@@ -36,8 +39,8 @@ detail::AbilitySystemAccess::StateOf(World& world, ObjectHandle component) noexc
 
 AbilitySystemComponent::AbilitySystemComponent(Allocator& allocator) noexcept
     : GameplayTasksComponent(allocator), attributeSets_(allocator), startingEffects_(allocator),
-      tagEffects_(allocator), startingAbilities_(allocator), attributeSetObjects_(allocator),
-      abilityObjects_(allocator), allocator_(&allocator) {
+      tagEffects_(allocator), startingAbilities_(allocator), inputMap_(allocator),
+      attributeSetObjects_(allocator), abilityObjects_(allocator), allocator_(&allocator) {
 }
 
 AbilitySystemComponent::~AbilitySystemComponent() noexcept = default;
@@ -115,6 +118,7 @@ void AbilitySystemComponent::OnUnregister() noexcept {
     // task다.
     if (state_) {
         const SharedPtr<detail::AbilitySystemState> state = state_;
+        state->Input().Close();
         state->Abilities().Close();
     }
 
@@ -134,7 +138,8 @@ uint32 AbilitySystemComponent::RemapRegenerationHandles(ActorRegenerationRemap r
                            RemapRegenerationHandle(avatarActor_, remap, user) +
                            (state_ ? state_->Effects().RemapHandles(remap, user) +
                                          state_->Cues().RemapHandles(remap, user) +
-                                         state_->Abilities().RemapHandles(remap, user)
+                                         state_->Abilities().RemapHandles(remap, user) +
+                                         state_->Input().RemapHandles(remap, user)
                                    : 0);
     return changed + GameplayTasksComponent::RemapRegenerationHandles(remap, user);
 }
@@ -885,6 +890,104 @@ AbilitySystemComponent::WatchAbilities(AbilityWatcher&& function) noexcept {
     return state_ ? state_->AbilityWatches().Add(detail::AbilitySystemState::AnyAbility,
                                                  Move(function))
                   : Result<AbilityWatchHandle>::Failure(ErrorCode::NotReady);
+}
+
+// --- 입력 ---
+
+Result<void> AbilitySystemComponent::PressInput(tags::TagId tag) noexcept {
+    return state_ ? state_->Abilities().PressInput(tag)
+                  : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> AbilitySystemComponent::ReleaseInput(tags::TagId tag) noexcept {
+    return state_ ? state_->Abilities().ReleaseInput(tag)
+                  : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> AbilitySystemComponent::BlockInput(tags::TagId tag) noexcept {
+    return state_ ? state_->Abilities().BlockInput(tag)
+                  : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> AbilitySystemComponent::UnblockInput(tags::TagId tag) noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const auto unblocked = state_->Abilities().UnblockInput(tag);
+    if (!unblocked) {
+        return Result<void>::Failure(unblocked.Error());
+    }
+
+    if (!unblocked.Value()) {
+        Log::Warning(LogAbilities,
+                     "The ability system of actor {Owner} was asked to unblock the input {Tag} "
+                     "that it did not block",
+                     GetWorld().GetEntityId(GetOwner()), state_->Tags()->Dictionary().Name(tag));
+    }
+
+    return Result<void>::Success();
+}
+
+bool AbilitySystemComponent::IsInputBlocked(tags::TagId tag) const noexcept {
+    return state_ && state_->Abilities().IsInputBlocked(tag);
+}
+
+Result<void> AbilitySystemComponent::SetAbilityInputTag(const AbilityHandle& ability,
+                                                        tags::TagId tag) noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return ability.component == Handle() ? state_->Abilities().SetInputTag(ability.serial, tag)
+                                         : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+tags::TagId AbilitySystemComponent::AbilityInputTag(const AbilityHandle& ability) const noexcept {
+    const detail::AbilityGrant* const grant = FindGrant(ability);
+    return grant != nullptr ? grant->inputTag : tags::TagId{};
+}
+
+Result<void> AbilitySystemComponent::BindInput(InputComponent& input) noexcept {
+    auto* const subsystem = state_ ? GetWorld().GetSubsystem<AbilityWorldSubsystem>() : nullptr;
+    if (subsystem == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (detail::AttributeSolver::IsSolving()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (inputMap_.IsNull()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!input.HasWorld() || &input.GetWorld() != &GetWorld()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto lease = subsystem->Preload(inputMap_);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    // 앞의 이음을 풀며 부른 게임 코드가 컴포넌트를 World에서 뺄 수 있다.
+    const SharedPtr<detail::AbilitySystemState> state = state_;
+    return state->Input().Bind(input.Handle(), inputMap_.asset, Move(lease.Value()));
+}
+
+Result<void> AbilitySystemComponent::UnbindInput() noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (detail::AttributeSolver::IsSolving()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const SharedPtr<detail::AbilitySystemState> state = state_;
+    state->Input().Unbind();
+    return Result<void>::Success();
 }
 
 // --- 연출 신호 ---

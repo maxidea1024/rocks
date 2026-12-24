@@ -1,5 +1,4 @@
-#include "AbilityListTestSupport.h"
-#include "AbilityPreloadTestSupport.h"
+#include "AbilityGrantPreloadTestSupport.h"
 
 #include <Abilities/EffectGrantedTags.generated.h>
 #include <Abilities/EffectGrantedTags.h>
@@ -12,68 +11,16 @@ namespace ability_grant_preload_tests_file {
 
 namespace {
 
-using ability_test::AbilityJournal;
 using ability_test::AbilityLogs;
 using ability_test::AddAbilities;
+using ability_test::GrantPreloadScene;
 using ability_test::PreloadScene;
 using ability_test::SetSpec;
 using ability_test::StartingSpec;
-using ability_test::TestAbility;
-using ability_test::TestAbilityCall;
-using ability_test::TestAbilityProbe;
 using ability_test::TestVitalsSet;
 
 // 매니페스트에 없는 에셋이다.
 constexpr uint64 MissingPackage = 0x3f;
-
-// 쿠킹한 능력과 효과를 읽는 World이고, 능력의 기록이다.
-struct GrantPreloadScene : PreloadScene {
-    GrantPreloadScene() noexcept : journal(world.system) {
-        auto heard = decltype(probe.onCall)::TryCreate(
-            world.system,
-            [this](TestAbilityCall call, const TestAbility& ability, bool cancelled) noexcept {
-                journal.Add(call, ability, cancelled);
-            });
-        if (!heard) {
-            platform::Fatal("Test function could not be made");
-        }
-
-        probe.onCall = Move(heard.Value());
-    }
-
-    ~GrantPreloadScene() {
-        recording.Reset();
-        EndWorld();
-    }
-
-    void Record(ObjectHandle component) noexcept {
-        auto made = AbilitySystemComponent::AbilityWatcher::TryCreate(
-            world.system, [this](const AbilityEvent& event) noexcept { journal.Add(event); });
-        if (!made) {
-            platform::Fatal("Test watcher could not be made");
-        }
-
-        auto watch = world.Abilities(component).WatchAbilities(Move(made.Value()));
-        if (!watch) {
-            platform::Fatal("Test watcher could not be added");
-        }
-
-        recording = Move(watch.Value());
-    }
-
-    SoftObjectRef<AbilityDefinition> Ability(AssetId asset, StringView path = {}) noexcept {
-        SoftObjectRef<AbilityDefinition> ref(world.system);
-        if (!ref.TryAssign(asset, path)) {
-            platform::Fatal("Test asset reference could not be made");
-        }
-
-        return ref;
-    }
-
-    TestAbilityProbe probe;
-    AbilityJournal journal;
-    AbilityWatchHandle recording;
-};
 
 } // namespace
 
@@ -214,6 +161,30 @@ TEST(AbilityStartingAbility_GivesOnceAtTheStart) {
     CHECK(abilities.AbilityLevel(all[0]).ValueOr(0.0f) == 4.0f);
     REQUIRE(scene.world.Frame());
     CHECK(scene.journal.Took("") && logs.Took(0));
+}
+
+// 처음 능력이 듣는 입력이다. 사전에 없는 태그면 Error를 남기고 입력 없이 준다.
+TEST(AbilityStartingAbility_HearsItsInput) {
+    GrantPreloadScene scene;
+    AbilityLogs logs;
+    (void)scene.assets.Definition();
+    scene.Publish();
+    const StartingSpec starting[] = {{PreloadScene::Id(1), 1.0f, scene.assets.Tag("Input.Primary")},
+                                     {PreloadScene::Id(1)},
+                                     {PreloadScene::Id(1), 1.0f, tags::Tag{Guid{3, 4}}}};
+    const ObjectHandle component = AddAbilities(*scene.world.world, scene.world.Spawn(), {}, {}, {},
+                                                Span<const StartingSpec>(starting, 3));
+    scene.Settle();
+    CHECK(logs.Took(0));
+    REQUIRE(scene.world.Frame());
+    CHECK(logs.Took(1, 0, "without its input"));
+    AbilitySystemComponent& abilities = scene.world.Abilities(component);
+    Array<AbilityHandle> all(scene.world.system);
+    REQUIRE(abilities.GivenAbilities(all));
+    REQUIRE(all.Size() == 3);
+    CHECK(abilities.AbilityInputTag(all[0]) == scene.world.Tag("Input.Primary"));
+    CHECK(!abilities.AbilityInputTag(all[1]).IsValid());
+    CHECK(!abilities.AbilityInputTag(all[2]).IsValid());
 }
 
 } // namespace ability_grant_preload_tests_file

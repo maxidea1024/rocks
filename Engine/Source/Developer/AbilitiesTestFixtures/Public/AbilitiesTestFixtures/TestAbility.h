@@ -31,6 +31,8 @@ public:
     void OnGranted() noexcept override;
     void OnRemoved() noexcept override;
     void OnAvatarSet() noexcept override;
+    void OnInputPressed() noexcept override;
+    void OnInputReleased() noexcept override;
 
     // --- AbilityDefinition의 parameters가 쓰는 값 ---
 

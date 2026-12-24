@@ -16,6 +16,8 @@ enum class AbilityStartCause : uint8 {
     // triggers의 태그다.
     TagAdded,
     TagPresent,
+    // 능력의 inputTag를 눌렀거나 누르고 있다(6.7절).
+    Input,
 };
 
 } // namespace rocks

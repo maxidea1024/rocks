@@ -69,6 +69,12 @@ void Ability::OnRemoved() noexcept {
 void Ability::OnAvatarSet() noexcept {
 }
 
+void Ability::OnInputPressed() noexcept {
+}
+
+void Ability::OnInputReleased() noexcept {
+}
+
 Result<void> Ability::End() noexcept {
     return instance_ != nullptr ? instance_->list.End(*instance_, false)
                                 : Result<void>::Failure(ErrorCode::NotReady);
@@ -138,6 +144,10 @@ Optional<AbilityCooldownTime> Ability::CooldownRemaining() const noexcept {
 
 bool Ability::IsActive() const noexcept {
     return instance_ != nullptr && instance_->IsActive();
+}
+
+bool Ability::IsInputHeld() const noexcept {
+    return instance_ != nullptr && instance_->grant->inputPressed;
 }
 
 AbilitySystemComponent* Ability::AbilitySystem() const noexcept {

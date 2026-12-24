@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Abilities/AbilityEffectEntry.h>
+#include <Abilities/AbilityInputStart.h>
 #include <Abilities/AbilityInstancing.h>
 #include <Abilities/AbilityTrigger.h>
 #include <AssetRuntime/Package.h>
@@ -83,6 +84,9 @@ public:
     // 스스로 시작하는 까닭이다. 하나라도 맞으면 시작을 해 본다. 같은 태그는 한 번만 적고,
     // TagAdded와 TagPresent에는 한 태그와 그 상위 태그를 함께 적지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Activation") Array<AbilityTrigger> triggers;
+    // 받을 때 정한 inputTag를 누르면 시작할지다(6.7절).
+    ROCKS_PROPERTY(Edit, Category = "Activation")
+    AbilityInputStart inputStart = AbilityInputStart::OnPressed;
     // 돌고 있을 때 다시 시작하면 끝내고 새로 시작한다. 꺼져 있으면 시작하지 않는다. PerActor에만
     // 쓴다. 조건은 앞의 것이 도는 채로 본다. 자신의 태그를 blockAbilities로 막는 능력은
     // Ability::SetBlocking(false)를 부른 뒤에만 다시 시작한다.

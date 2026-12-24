@@ -14,6 +14,7 @@
 #include <Object/ObjectHandle.h>
 #include <Object/TypeLease.h>
 #include <PropertyBinding/PropertyBagObjectLink.h>
+#include <Tags/TagId.h>
 #include <Tags/TagIdSet.h>
 
 namespace rocks::detail {
@@ -72,6 +73,8 @@ struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
     // 줄 때 더한 태그다. 준비되면 정의의 abilityTags도 든다.
     tags::TagIdSet tags;
     bool removeAfterActivation = false;
+    // 듣는 입력이다. 비면 듣지 않는다.
+    tags::TagId inputTag{};
     // 이 능력을 준 효과의 번호다. 같은 컴포넌트에 붙은 효과다. 효과가 준 것이 아니면 0이다.
     uint64 effectSerial = 0;
     // 그 효과에 쓰는 쪽이 넣은 크기다. 이 능력이 만드는 적용 값에 넣는다.
@@ -107,6 +110,10 @@ struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
     bool missedTags = false;
     // 그 가운데 생긴 알림이 있다. 이때만 새로 시작한다.
     bool missedGain = false;
+    // inputTag가 눌려 있다. 받은 뒤에 누른 것만이다.
+    bool inputPressed = false;
+    // inputPressed가 바뀌었는데 아직 시작하거나 알리지 않았다.
+    bool inputChanged = false;
     // 목록에서 빠졌다.
     bool gone = false;
 };

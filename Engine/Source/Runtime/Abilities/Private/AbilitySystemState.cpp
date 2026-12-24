@@ -14,7 +14,8 @@ AbilitySystemState::AbilitySystemState(AbilitySystemComponent& component,
     : component_(component), attributes_(*this, component, allocator), attributeWatches_(allocator),
       tagWatches_(allocator), effectWatches_(allocator), abilityWatches_(allocator),
       cues_(*this, world, allocator), effects_(*this, world, allocator), startingAssets_(allocator),
-      tagEffects_(*this, allocator), abilities_(*this, world, dictionary, allocator) {
+      tagEffects_(*this, allocator), abilities_(*this, world, dictionary, allocator),
+      input_(*this, allocator), world_(world) {
     if (dictionary != nullptr) {
         tags_.Emplace(*dictionary, allocator);
     }
@@ -44,6 +45,30 @@ void AbilitySystemState::NotifyAbility(const AbilityEvent& event) noexcept {
 
 void AbilitySystemState::ReleaseEffectWatches(uint64 serial) noexcept {
     effectWatches_.Release([serial](uint64 key) noexcept { return key == serial; });
+}
+
+Result<void> AbilitySystemState::ListForInput() noexcept {
+    if (listedForInput_) {
+        return Result<void>::Success();
+    }
+
+    if (!world_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto listed = world_->inputUsers.TryPushBack(WeakPtr<AbilitySystemState>(SharedFromThis()));
+    listedForInput_ = listed.IsOk();
+    return listed;
+}
+
+void AbilitySystemState::TickInput() noexcept {
+    input_.ReleaseSilent();
+    abilities_.RetryHeldInputs();
+}
+
+bool AbilitySystemState::KeepsInputTick() noexcept {
+    listedForInput_ = abilities_.HasPressedInput() || input_.IsFollowing();
+    return listedForInput_;
 }
 
 bool AbilitySystemState::RefreshConditions() noexcept {

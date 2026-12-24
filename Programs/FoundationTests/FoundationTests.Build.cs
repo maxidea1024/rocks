@@ -388,10 +388,10 @@ public abstract class TestsModule : ModuleRules
         // The ability system tests (Docs/Design/Abilities section 11.4, AB1) attach the attribute sets of the fixture module to actors of a world with
         // a tag dictionary and look for the abilities of a pawn in its player state. The preload tests load cooked effects with the cooked scene
         // support of the AI tests.
-        ["Abilities"] = ["AbilitiesTestFixtures", "Ai", "AssetTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay"],
+        ["Abilities"] = ["AbilitiesTestFixtures", "Ai", "AssetTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "Input", "InputActions"],
         // The effect cook tests (AB2d3) make effects with the ability test support and cook them like the asset cooker does.
         ["AbilitiesCook"] = ["Abilities", "AbilitiesTestFixtures", "AssetDatabase", "AssetNugget", "AssetTestFixtures", "ContentHashing", "CurveAssets", "Curves",
-            "Gameplay", "Tags", "TargetProfiles", "World"],
+            "Gameplay", "InputActions", "Tags", "TargetProfiles", "World"],
         // The cook tag dictionary tests (AB2d3) write tag sources of a project and its plugins to a temporary folder.
         ["ProductCookProcessors"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing"],
         // The diagnostics tests watch the endpoints of the connection bed and run the net.* console commands in a settings context.

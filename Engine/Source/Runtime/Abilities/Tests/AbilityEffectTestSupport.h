@@ -11,6 +11,9 @@
 #include <Abilities/AbilityEffect.h>
 #include <Abilities/AbilityEffectEntry.generated.h>
 #include <Abilities/AbilityEffectEntry.h>
+#include <Abilities/AbilityInputIssue.h>
+#include <Abilities/AbilityInputMap.generated.h>
+#include <Abilities/AbilityInputMap.h>
 #include <Abilities/AbilityTemplateSet.h>
 #include <Abilities/AttributeMagnitude.generated.h>
 #include <Abilities/AttributeMagnitude.h>
@@ -41,6 +44,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <CurveAssets/CurveTableAsset.generated.h>
 #include <CurveAssets/CurveTableAsset.h>
+#include <InputActions/InputAction.generated.h>
+#include <InputActions/InputAction.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/PropertyBag.h>
 #include <Object/PropertyBagTypes.h>
@@ -72,6 +77,19 @@ struct EffectScene {
     ObjectHandle TagTable() noexcept {
         return Representative(TypeIdOf<TagEffectTable>());
     }
+
+    // 새 패키지의 대표 에셋인 빈 능력 입력 표다.
+    ObjectHandle InputMap() noexcept {
+        return Representative(TypeIdOf<AbilityInputMap>());
+    }
+
+    // 새 패키지의 대표 에셋인 입력 액션이다.
+    ObjectHandle Action() noexcept {
+        return Representative(TypeIdOf<input::InputAction>());
+    }
+
+    // map에 항목을 더한다. 빈 액션과 빈 태그는 채우지 않는다.
+    void AddInput(ObjectHandle map, ObjectHandle action, StringView tag) noexcept;
 
     // 새 패키지의 대표 에셋인 능력 정의다. 클래스는 TestAbility다.
     ObjectHandle Definition() noexcept;
@@ -215,6 +233,12 @@ struct EffectScene {
 
     Result<SharedPtr<const AbilityTemplateSet>> Build(ObjectHandle effect) noexcept {
         return BuildAbilityTemplateSet(assets, access, effect, dictionary, memory);
+    }
+
+    Array<AbilityInputIssue> InputIssues(ObjectHandle map) noexcept;
+
+    Result<SharedPtr<const AbilityTemplateSet>> BuildInputMap(ObjectHandle map) noexcept {
+        return BuildAbilityInputMapTemplateSet(assets, access, map, dictionary, memory);
     }
 
     // 잘못이 없어야 하는 효과의 사본이다. 만들지 못하면 Fatal이다.

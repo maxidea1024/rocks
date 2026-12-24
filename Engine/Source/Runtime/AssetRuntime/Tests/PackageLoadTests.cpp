@@ -463,5 +463,6 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityEffect));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidTagEffectTable));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityDefinition));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityInputMap));
 }
 } // namespace package_load_tests_file

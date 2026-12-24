@@ -24,7 +24,8 @@ namespace rocks::detail {
 AbilityList::AbilityList(AbilitySystemState& owner, const SharedPtr<AbilityWorldState>& world,
                          const tags::TagDictionary* dictionary, Allocator& allocator) noexcept
     : owner_(owner), world_(world), allocator_(&allocator), component_(owner.Component().Handle()),
-      grants_(allocator), changes_(allocator) {
+      pressedInputs_(allocator), blockedInputs_(allocator), grants_(allocator),
+      changes_(allocator) {
     if (dictionary != nullptr) {
         blocks_.Emplace(*dictionary, allocator);
     }
@@ -127,8 +128,13 @@ AbilityList::MakeGrant(AssetId asset, float level, const AbilityGrantOptions& op
         }
     }
 
+    if (options.inputTag.IsValid() && !dictionary.Contains(options.inputTag)) {
+        return Made::Failure(ErrorCode::InvalidArgument);
+    }
+
     grant.asset = asset;
     grant.level = level;
+    grant.inputTag = options.inputTag;
     grant.sourceObject = options.sourceObject;
     grant.removeAfterActivation = options.removeAfterActivation;
     return made;
@@ -224,6 +230,12 @@ void AbilityList::RunChange(const Change& change) noexcept {
     case Change::Kind::Start: {
         grant->startWaiting = false;
         if (grant->gone || grant->IsLeaving()) {
+            return;
+        }
+
+        if (change.cause == AbilityStartCause::Input && !grant->inputPressed &&
+            StartsWhileHeld(*grant)) {
+            // 기다리는 사이에 뗐다.
             return;
         }
 
@@ -547,6 +559,7 @@ void AbilityList::Close() noexcept {
     }
 
     closed_ = true;
+    pressedInputs_.Clear();
     const Lock lock(*this);
     const Array<Change> waiting = Move(changes_);
     for (const Change& change : waiting) {

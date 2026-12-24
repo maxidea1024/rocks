@@ -30,7 +30,8 @@ constexpr StringView TagText =
         { name: "Event.Hit.Critical" }, { name: "Ability.ActivateFail.NotReady" }, { name: "Ability.ActivateFail.NoAvatar" },
         { name: "Ability.ActivateFail.Inhibited" }, { name: "Ability.ActivateFail.AlreadyActive" },
         { name: "Ability.ActivateFail.TagsBlocked" }, { name: "Ability.ActivateFail.TagsMissing" },
-        { name: "Ability.ActivateFail.Rejected" }, { name: "Ability.ActivateFail.Cancelled" } ] })";
+        { name: "Ability.ActivateFail.InputBlocked" }, { name: "Ability.ActivateFail.Rejected" },
+        { name: "Ability.ActivateFail.Cancelled" }, { name: "Input.Primary.Aimed" }, { name: "Input.Dash" } ] })";
 
 LogSystemConfig AbilityLogConfig() noexcept {
     LogSystemConfig config;
@@ -178,7 +179,7 @@ ObjectHandle AbilityScene::Spawn() noexcept {
 
 ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> sets,
                           Span<const StartingSpec> effects, AssetId tagEffects,
-                          Span<const StartingSpec> abilities) noexcept {
+                          Span<const StartingSpec> abilities, AssetId inputMap) noexcept {
     auto component = world.AddComponentDeferred<AbilitySystemComponent>(actor);
     if (!component) {
         platform::Fatal("Test ability system could not be added");
@@ -221,6 +222,7 @@ ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> 
             for (const StartingSpec& spec : abilities) {
                 StartingAbility entry(allocator);
                 entry.level = spec.level;
+                entry.inputTag = spec.inputTag;
                 if (!entry.ability.TryAssign(spec.asset, StringView()) ||
                     !entries.TryPushBack(Move(entry))) {
                     platform::Fatal("Test ability could not be added");
@@ -233,6 +235,16 @@ ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> 
             [&](SoftObjectRef<TagEffectTable>& table, Allocator&) noexcept {
                 if (!table.TryAssign(tagEffects, StringView())) {
                     platform::Fatal("Test tag effect table could not be chosen");
+                }
+            });
+    }
+
+    if (!inputMap.IsNull()) {
+        EditField<SoftObjectRef<AbilityInputMap>>(
+            world, component.Value(), "inputMap",
+            [&](SoftObjectRef<AbilityInputMap>& map, Allocator&) noexcept {
+                if (!map.TryAssign(inputMap, StringView())) {
+                    platform::Fatal("Test ability input map could not be chosen");
                 }
             });
     }

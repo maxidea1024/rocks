@@ -7,6 +7,7 @@
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefs.h>
+#include <Tags/Tag.h>
 
 namespace rocks {
 
@@ -25,6 +26,8 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Ability") LeveledValue level { 1.0f };
     ROCKS_PROPERTY(Edit, Category = "Ability")
     EffectAbilityRemoval removal = EffectAbilityRemoval::Cancel;
+    // 능력이 듣는 입력이다(6.7절). 비면 입력을 듣지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Ability") tags::Tag inputTag;
 };
 
 } // namespace rocks

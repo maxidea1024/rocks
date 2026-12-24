@@ -6,6 +6,8 @@
 #include <Abilities/AbilityDefinition.generated.h>
 #include <Abilities/AbilityDefinition.h>
 #include <Abilities/AbilityEffect.generated.h>
+#include <Abilities/AbilityInputMap.generated.h>
+#include <Abilities/AbilityInputMap.h>
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/TagEffectTable.generated.h>
 #include <Abilities/TagEffectTable.h>
@@ -35,6 +37,28 @@ AssetManager* FindAbilityAssets(World& world) noexcept {
 
     // 에디터처럼 바깥이 AssetManager를 준다(Docs/Design/EngineRuntime 33장).
     return static_cast<AssetManager*>(world.FindOuterSubsystem(SubsystemKeyOf<AssetManager>()));
+}
+
+// 입력이 눌려 있는 컴포넌트마다 한 번씩 처리한다.
+void TickAbilityInputs(detail::AbilityWorldState& state) noexcept {
+    // 하는 동안 새로 눌린 것은 다음 프레임부터 본다.
+    Array<WeakPtr<detail::AbilitySystemState>>& users = state.inputUsers;
+    const usize count = users.Size();
+    for (usize index = 0; index < count; ++index) {
+        if (const SharedPtr<detail::AbilitySystemState> user = users[index].Lock()) {
+            user->TickInput();
+        }
+    }
+
+    usize index = 0;
+    while (index < users.Size()) {
+        const SharedPtr<detail::AbilitySystemState> user = users[index].Lock();
+        if (user && user->KeepsInputTick()) {
+            ++index;
+        } else {
+            (void)users.TryRemoveAt(index);
+        }
+    }
 }
 
 } // namespace
@@ -108,6 +132,13 @@ AbilityWorldSubsystem::Preload(const SoftObjectRef<AbilityDefinition>& definitio
                : Result<AbilityTemplateLease>::Failure(ErrorCode::InvalidArgument);
 }
 
+Result<AbilityTemplateLease>
+AbilityWorldSubsystem::Preload(const SoftObjectRef<AbilityInputMap>& map) noexcept {
+    return map.objectPath.IsEmpty()
+               ? templates_->Load(map.asset, TypeIdOf<AbilityInputMap>())
+               : Result<AbilityTemplateLease>::Failure(ErrorCode::InvalidArgument);
+}
+
 SharedPtr<const AbilityTemplateSet>
 AbilityWorldSubsystem::FindTemplates(AssetId effect) const noexcept {
     return templates_->Find(effect, TypeIdOf<AbilityEffect>());
@@ -146,6 +177,8 @@ void AbilityWorldSubsystem::OnTick(World& world, const TickContext& context) noe
     }
 
     state_->itemTime.Reset();
+    // 이번 프레임에 끝난 재사용 대기가 이미 풀렸다.
+    TickAbilityInputs(*state_);
 }
 
 } // namespace rocks

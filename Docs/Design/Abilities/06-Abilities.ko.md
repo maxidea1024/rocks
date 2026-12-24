@@ -167,6 +167,7 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 - 떼면 누를 때 있던 능력 가운데 도는 것에 `OnInputReleased`가 간다. 입력으로 시작했는지는 상관없다. 도는 능력은 `IsInputHeld()`로 지금 눌려 있는지 본다.
 - 누르고 있는 동안 받은 능력은 누른 것이 아니다. 다시 눌러야 시작한다. 무기를 바꾸자마자 새 무기가 나가지 않는다. UE와 같다.
 - `OnActivate`를 부르기 전이거나 `OnEnd`를 부른 뒤인 능력에는 가지 않는다.
+- 아직 읽고 있는 능력은 시작하지 못하고 `NotReady`를 알린다. 다 읽은 뒤에도 누르고 있으면 `WhileHeld`는 그때 시작한다.
 - 계산과 `CanActivate` 안에서 부르면 `Busy`, 사전에 없는 태그면 `InvalidArgument`다.
 
 **`inputStart`.** `AbilityInputStart` 열거형이다.
@@ -178,7 +179,7 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 | `Never` | 입력으로 시작하지 않는다. 도는 동안 신호만 받는다 |
 
 - `WhileHeld`가 프레임마다 해 보는 것은 먼저 조용히 묻는다(6.4절 `CanActivate(handle)`). 될 때만 시작하므로 재사용 대기 동안 `Failed`가 프레임마다 쏟아지지 않는다. 막힌 까닭은 처음 누를 때 한 번 알린다. 자리는 World의 능력 처리(`AbilityWorldSubsystem`) 끝이다. 끝난 재사용 대기가 이미 풀린 뒤다. 한 프레임에 한 번이라 프레임보다 짧은 간격으로는 나가지 않는다.
-- 미룬 시작(6.8절)을 할 때 이미 뗐으면 `WhileHeld`는 시작하지 않는다.
+- 미룬 시작(6.8절)을 할 때 이미 뗐으면 `WhileHeld`는 시작하지 않는다. 그래서 미룬 시작이 하나 기다리는 동안 더 확실한 까닭이 오면 그것으로 바꾼다. `WhileHeld`의 입력, `TagPresent`, 나머지 순으로 확실하다.
 - 입력으로 시작한 알림의 `cause`는 `Input`이다.
 
 **입력 막기.** `BlockInput(tag)`은 `inputTag`가 그 태그나 하위 태그인 능력의 새 시작을 모두 막는다. 코드나 태그로 시작하는 것도 그렇다. 까닭은 `InputBlocked`다. 수를 세므로 `UnblockInput`을 같은 수만큼 부른다. 도는 능력과 그 신호는 그대로다. UE `BlockAbilityByInputID`다.
@@ -188,8 +189,8 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 **플레이어의 입력에 잇기.** `AbilityInputMap` 에셋은 입력 액션과 태그의 표다. `StructRefArray<AbilityInputEntry>`이고 항목은 `{ObjectRef<InputAction> action, Tag inputTag}`다. 컴포넌트의 `inputMap`(Edit)으로 고르고, Pawn이 `OnSetupPlayerInput`에서 `BindInput(inputComponent)`을 부른다.
 
 - 표는 `BindInput`을 부를 때 읽는다. AI와 전용 서버는 읽지 않는다. 다 읽으면 잇는다. 그사이 누른 것은 듣지 않는다. 기다림을 없애려면 `Preload(map)`으로 미리 읽어 둔다.
-- 액션의 `Triggered`가 처음 오면 누른 것이고 `Completed`나 `Canceled`가 오면 뗀 것이다. 그래서 액션에 `Hold` trigger를 걸면 그만큼 누른 뒤에 능력이 나간다.
-- 위의 입력 층이 막거나, 다른 바인딩이 액션을 소비하거나, 입력 컴포넌트가 스택에서 빠지면 `Completed`가 오지 않는다. 그러면 연사가 멈추지 않는다. 그래서 이은 액션이 눌린 동안에는 프레임마다 이벤트가 오는지 보고, 한 프레임 동안 오지 않았으면 뗀 것으로 한다. 메뉴를 열면 연사가 멈춘다. UE에서는 이때 눌린 채로 남는다.
+- 액션이 시작된(`Started`) 뒤 `Triggered`가 처음 오면 누른 것이고 `Completed`나 `Canceled`가 오면 뗀 것이다. 그래서 액션에 `Hold` trigger를 걸면 그만큼 누른 뒤에 능력이 나간다.
+- 위의 입력 층이 막거나, 다른 바인딩이 액션을 소비하거나, 입력 컴포넌트가 스택에서 빠지면 `Completed`가 오지 않는다. 그러면 연사가 멈추지 않는다. 그래서 이은 액션이 눌린 동안에는 프레임마다 이벤트가 오는지 보고, 한 프레임 동안 오지 않았으면 뗀 것으로 한다. 메뉴를 열면 연사가 멈춘다. UE에서는 이때 눌린 채로 남는다. 메뉴를 닫을 때 아직 누르고 있어도 다시 눌러야 듣는다. 메뉴를 닫은 클릭으로 총이 나가지 않는다. 잇기 전부터 누르고 있던 액션도 그렇다.
 - World가 멈춘(pause) 동안에는 보지 않는다. 그동안에도 뗀 이벤트가 오면 바로 뗀다.
 - 한 번에 입력 컴포넌트 하나다. 다시 부르면 앞의 이음을 풀고 새로 잇는다. `UnbindInput()`은 풀고 눌린 것을 모두 뗀다. 입력 컴포넌트가 사라져도 뗀다. 직접 `PressInput`한 것은 그대로다.
 - Pawn이 다시 만들어져(재생성) 입력 컴포넌트의 handle이 바뀌면 새 handle로 따라간다.

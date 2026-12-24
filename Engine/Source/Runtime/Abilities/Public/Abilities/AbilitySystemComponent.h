@@ -16,6 +16,7 @@
 #include <Abilities/AbilityEvent.h>
 #include <Abilities/AbilityGrantOptions.h>
 #include <Abilities/AbilityHandle.h>
+#include <Abilities/AbilityInputMap.h>
 #include <Abilities/AbilityRemoval.h>
 #include <Abilities/AbilityTargetData.h>
 #include <Abilities/AbilityTemplateLease.h>
@@ -47,6 +48,7 @@
 
 namespace rocks {
 
+class InputComponent;
 struct AbilityEventData;
 
 namespace detail {
@@ -405,7 +407,8 @@ public:
     // 함수 안에서 부르면 바깥의 부르기가 모두 끝난 뒤에 받는다. handle은 바로 준다.
     // 오류: 등록되기 전이거나 World에 AbilityWorldSubsystem이 없으면 NotReady, 게임 규칙을 정하는
     // 쪽이 아니거나 태그 사전이나 에셋을 읽을 곳이 없는 World면 Unsupported, 비었거나 패키지 안의
-    // 하위 객체를 가리키거나 유한하지 않은 레벨이거나 사전에 없는 dynamicTags면 InvalidArgument,
+    // 하위 객체를 가리키거나 유한하지 않은 레벨이거나 options의 태그가 사전에 없으면
+    // InvalidArgument,
     // 목록에 없는 에셋이면 NotFound, CanActivate나 크기 계산 안이면 Busy, 능력들이 서로를 끝없이
     // 주면 CapacityExceeded, 할당 실패.
     //
@@ -541,6 +544,56 @@ public:
     //   auto watch = abilities.WatchAbilities(Move(function.Value()));
     Result<AbilityWatchHandle> WatchAbilities(AbilityWatcher&& function) noexcept;
 
+    // --- 입력(Docs/Design/Abilities 6.7절) ---
+
+    // 입력을 누르고 뗀다(UE AbilityLocalInputPressed, AbilityLocalInputReleased). 플레이어의 입력은
+    // BindInput이 대신 부른다. AI와 화면의 버튼은 직접 부른다. 짝으로 부른다. 태그마다 누른 수를
+    // 세므로 여럿이 누르면 마지막이 뗄 때 뗀 것이다. 누르지 않은 것을 떼면 아무 일도 없다.
+    //
+    // 누르면 inputTag가 tag인 능력을 받은 순서로, 돌면 OnInputPressed를 부르고 아니면 정의의
+    // inputStart대로 시작시킨다. 떼면 누를 때 있던 능력 가운데 도는 것의 OnInputReleased를 부른다.
+    // 오류: NotReady, 태그 사전이 없는 World면 Unsupported, 사전에 없는 태그면 InvalidArgument,
+    // 계산이나 CanActivate 안이면 Busy, 누른 수가 넘치면 Overflow, 할당 실패. 능력 하나가 시작하지
+    // 못한 것은 Failed로 알린다.
+    //
+    // 사용 예(AI가 방아쇠를 당긴다):
+    //   (void)abilities.PressInput(primaryInput.Id());
+    //   ...
+    //   (void)abilities.ReleaseInput(primaryInput.Id());
+    Result<void> PressInput(tags::TagId tag) noexcept;
+    Result<void> ReleaseInput(tags::TagId tag) noexcept;
+
+    // inputTag가 tag나 그 하위 태그인 능력의 새 시작을 모두 막는다(UE BlockAbilityByInputID). 도는
+    // 능력과 그 신호는 그대로다. 막은 수를 세므로 막은 만큼 풀어야 한다. 막은 적이 없는 것을 풀면
+    // Warning을 남긴다. 오류는 PressInput과 같다.
+    Result<void> BlockInput(tags::TagId tag) noexcept;
+    Result<void> UnblockInput(tags::TagId tag) noexcept;
+
+    // tag나 그 상위 태그가 막혔는지다.
+    bool IsInputBlocked(tags::TagId tag) const noexcept;
+
+    // 능력이 듣는 입력을 바꾼다. tag가 비면 듣지 않는다. 눌린 채 바꾸면 도는 능력은 뗀 신호를 받고,
+    // 새 입력은 다시 눌러야 듣는다. 오류: 없는 능력이면 NotFound, 나머지는 PressInput과 같다.
+    Result<void> SetAbilityInputTag(const AbilityHandle& ability, tags::TagId tag) noexcept;
+    // 능력이 듣는 입력이다. 없는 능력이거나 듣지 않으면 비었다.
+    tags::TagId AbilityInputTag(const AbilityHandle& ability) const noexcept;
+
+    // inputMap의 액션을 input에 잇는다(UE BindAbilityActivationToInputComponent). 표를 다 읽은 뒤에
+    // 잇는다. 읽거나 잇지 못하면 Error를 남긴다. 이을 때 이미 누르고 있던 액션은 다시 눌러야
+    // 듣는다. 한 번에 하나만 이으므로 앞의 이음은 푼다. 위의 층이 막거나 input이 사라져 이벤트가
+    // 끊기면 뗀 것으로 한다. 오류: NotReady, inputMap을 고르지 않았으면 NotFound, 다른 World의
+    // 것이면 InvalidArgument, 계산 안이면 Busy, AbilityWorldSubsystem::Preload의 오류, 할당 실패.
+    //
+    // 사용 예:
+    //   void Hero::OnSetupPlayerInput(InputComponent& input) noexcept {
+    //       (void)abilities.BindInput(input);
+    //   }
+    Result<void> BindInput(InputComponent& input) noexcept;
+
+    // BindInput을 풀고, 그 입력으로 눌린 것을 모두 뗀다. 직접 부른 PressInput은 그대로다. 이은 것이
+    // 없으면 아무 일도 하지 않는다. 오류: NotReady, 계산 안이면 Busy.
+    Result<void> UnbindInput() noexcept;
+
     // --- 연출 신호 ---
 
     // 이 컴포넌트가 신호를 보낼 때의 값이다. 일으킨 Actor와 옮긴 Actor는 MakeEffectContext와 같다.
@@ -622,6 +675,12 @@ private:
                    Help = "Abilities this component gives itself when it starts.")
     Array<StartingAbility> startingAbilities_;
     ROCKS_SETTER(AssignStartingAbilities, startingAbilities_)
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "inputMap", Edit, Category = "Abilities",
+                   Help = "Input actions that press the input tags of abilities. The pawn binds it "
+                          "with BindInput.")
+    SoftObjectRef<AbilityInputMap> inputMap_;
+    ROCKS_SETTER(AssignInputMap, inputMap_)
 
     // 붙은 묶음 객체다. 저장하지 않는다.
     ROCKS_PROPERTY(Transient, ReadOnly, Name = "attributeSetObjects")

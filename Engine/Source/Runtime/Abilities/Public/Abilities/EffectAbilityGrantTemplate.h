@@ -3,6 +3,7 @@
 #include <Abilities/EffectAbilityRemoval.h>
 #include <Abilities/LeveledValueTemplate.h>
 #include <Base/Types.h>
+#include <Tags/TagId.h>
 
 namespace rocks {
 
@@ -12,6 +13,7 @@ struct EffectAbilityGrantTemplate {
     uint32 ability = 0;
     LeveledValueTemplate level{};
     EffectAbilityRemoval removal = EffectAbilityRemoval::Cancel;
+    tags::TagId inputTag{};
 };
 
 } // namespace rocks

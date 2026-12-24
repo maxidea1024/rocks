@@ -14,6 +14,9 @@ struct AbilityGrantOptions {
     Span<const tags::TagId> dynamicTags{};
     // 한 번 돌고 끝나면 뺀다. 도는 동안에는 정의의 retrigger와 상관없이 또 시작하지 않는다.
     bool removeAfterActivation = false;
+    // 능력이 듣는 입력이다(Docs/Design/Abilities 6.7절). 비면 입력을 듣지 않는다. 받은 뒤에는
+    // AbilitySystemComponent::SetAbilityInputTag로 바꾼다.
+    tags::TagId inputTag{};
 };
 
 } // namespace rocks

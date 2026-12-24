@@ -25,6 +25,10 @@ const char* CallName(TestAbilityCall call) noexcept {
         return "removed";
     case TestAbilityCall::AvatarSet:
         return "avatar";
+    case TestAbilityCall::InputPressed:
+        return "press";
+    case TestAbilityCall::InputReleased:
+        return "release";
     }
 
     return "unknown";

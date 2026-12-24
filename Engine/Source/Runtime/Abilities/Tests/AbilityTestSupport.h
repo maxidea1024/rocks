@@ -19,6 +19,7 @@
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
 #include <Tags/TagDictionary.h>
+#include <Tags/Tag.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -74,16 +75,19 @@ struct SetSpec {
 struct StartingSpec {
     AssetId asset{};
     float level = 1.0f;
+    // 능력이 듣는 입력이다. 효과면 쓰지 않는다.
+    tags::Tag inputTag{};
 };
 
-// world의 actor에 sets와 effects, abilities를 적고 태그 효과 테이블 tagEffects를 고른 능력
-// 컴포넌트를 붙인다. 실패하면 Fatal이다.
+// world의 actor에 sets와 effects, abilities를 적고 태그 효과 테이블 tagEffects와 능력 입력 표
+// inputMap을 고른 능력 컴포넌트를 붙인다. 실패하면 Fatal이다.
 ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> sets,
                           Span<const StartingSpec> effects = {}, AssetId tagEffects = {},
-                          Span<const StartingSpec> abilities = {}) noexcept;
+                          Span<const StartingSpec> abilities = {}, AssetId inputMap = {}) noexcept;
 
 // 시작한 World 하나다. 태그는 State.Stunned.Long, State.Rooted, Team, Ability.Attack.Heavy,
-// Ability.Attack.Light, Ability.Dash와 그 조상, 능력이 시작하지 않은 까닭의 태그다.
+// Ability.Attack.Light, Ability.Dash, Input.Primary.Aimed, Input.Dash와 그 조상, 능력이 시작하지
+// 않은 까닭의 태그다.
 struct AbilityScene {
     static constexpr double FrameSeconds = 1.0 / 60.0;
     // 한 번에 흘릴 수 있는 시간(초)이다.

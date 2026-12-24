@@ -114,6 +114,15 @@ public:
     // 몸 Actor가 바뀌었다(UE OnAvatarSet).
     virtual void OnAvatarSet() noexcept;
 
+    // 도는 동안 자기 입력을 누르고 뗐다(UE InputPressed, InputReleased — 6.7절). OnActivate를
+    // 부른 뒤부터 OnEnd 전까지만 온다. 입력으로 시작했는지는 상관없다. 콤보는 OnInputPressed에서
+    // AbilitySystem()->TryActivate(GrantHandle())를 부른다. 이 함수가 끝난 뒤에 다시 시작한다.
+    //
+    // 사용 예(모았다가 떼면 쏜다):
+    //   void OnInputReleased() noexcept override { Fire(); (void)End(); }
+    virtual void OnInputPressed() noexcept;
+    virtual void OnInputReleased() noexcept;
+
     // --- 능력이 부르는 함수 ---
 
     // 도는 것을 끝낸다. 돌고 있지 않으면 NotReady, CanActivate나 크기 계산 안이면 Busy다.
@@ -185,6 +194,9 @@ public:
 
     // 돌고 있는지다. OnEnd 안에서는 거짓이다.
     bool IsActive() const noexcept;
+
+    // 자기 입력이 눌려 있는지다. 받기 전부터 누르고 있던 입력은 눌리지 않은 것이다.
+    bool IsInputHeld() const noexcept;
 
     // 이 능력을 받은 컴포넌트다. 뺀 뒤나 끝난 PerExecution 객체면 null이다. 아래의 것들도 그때는
     // 비었다.

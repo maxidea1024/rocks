@@ -123,6 +123,14 @@ bool AbilityList::StartAndReport(const SharedPtr<AbilityGrant>& grant,
     return activated && activated.Value().IsStarted();
 }
 
+uint32 AbilityList::StartFirmness(const AbilityGrant& grant, AbilityStartCause cause) noexcept {
+    if (cause == AbilityStartCause::Input && StartsWhileHeld(grant)) {
+        return 0;
+    }
+
+    return cause == AbilityStartCause::TagPresent ? 1 : 2;
+}
+
 Result<void> AbilityList::StartLater(const SharedPtr<AbilityGrant>& grant,
                                      const StartRequest& request) noexcept {
     const bool whilePresent = request.cause == AbilityStartCause::TagPresent;
@@ -131,8 +139,8 @@ Result<void> AbilityList::StartLater(const SharedPtr<AbilityGrant>& grant,
     }
 
     Change* const waiting = grant->startWaiting ? FindWaitingStart(*grant) : nullptr;
-    const bool replaces =
-        waiting != nullptr && waiting->cause == AbilityStartCause::TagPresent && !whilePresent;
+    const bool replaces = waiting != nullptr && StartFirmness(*grant, waiting->cause) <
+                                                    StartFirmness(*grant, request.cause);
     if (grant->startWaiting && !replaces) {
         return Result<void>::Success();
     }
@@ -276,6 +284,10 @@ Result<AbilityFailure> AbilityList::CheckConditions(const AbilityGrant& grant,
 
     if (const AbilityFailure failure = CheckTags(grant, request); failure != AbilityFailure::None) {
         return Checked::Success(failure);
+    }
+
+    if (IsInputBlocked(grant.inputTag)) {
+        return Checked::Success(AbilityFailure::InputBlocked);
     }
 
     auto asked = Ask(grant, request.event, reasons);

@@ -4,6 +4,8 @@
 #include <Abilities/AbilityDefinitionTemplate.h>
 #include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/AbilityEffectTemplate.h>
+#include <Abilities/AbilityInputIssue.h>
+#include <Abilities/AbilityInputTemplate.h>
 #include <Abilities/TagEffectIssue.h>
 #include <Abilities/TagEffectTemplate.h>
 #include <Core/Containers/Array.h>
@@ -24,9 +26,9 @@ class TagDictionary;
 } // namespace tags
 
 // 에셋 하나와 거기서 닿는 효과와 능력 모두의 실행 사본이다(Docs/Design/Abilities 3.4절). 에셋은
-// 효과나 태그 효과 테이블(5.7절), 능력 정의(6.1절)다. 이 안의 번호로 가리키므로 서로를 가리켜도
-// 된다. 에셋을 가리키지 않아 만든 뒤에는 에셋을 놓아도 된다. 태그는 만들 때 준 사전의 번호라 그
-// 사전보다 오래 살지 못한다.
+// 효과나 태그 효과 테이블(5.7절), 능력 정의(6.1절), 능력 입력 표(6.7절)다. 이 안의 번호로
+// 가리키므로 서로를 가리켜도 된다. 에셋을 가리키지 않아 만든 뒤에는 에셋을 놓아도 된다. 태그는 만들
+// 때 준 사전의 번호라 그 사전보다 오래 살지 못한다.
 //
 // 스레드: 불변이라 어느 스레드에서도 읽는다.
 class ROCKS_ABILITIES_API AbilityTemplateSet {
@@ -36,7 +38,7 @@ public:
 
     AbilityTemplateSet(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
         : dictionary_(&dictionary), effects_(allocator), abilities_(allocator),
-          tagEffects_(allocator) {
+          tagEffects_(allocator), inputs_(allocator) {
     }
 
     AbilityTemplateSet(const AbilityTemplateSet&) = delete;
@@ -54,6 +56,11 @@ public:
     // 태그 효과 테이블의 항목이다. 다른 에셋으로 만든 사본이면 비었다.
     Span<const TagEffectTemplate> TagEffects() const noexcept {
         return tagEffects_.View();
+    }
+
+    // 능력 입력 표의 항목이다. 다른 에셋으로 만든 사본이면 비었다.
+    Span<const AbilityInputTemplate> Inputs() const noexcept {
+        return inputs_.View();
     }
 
     // 뿌리의 능력 정의다. 다른 에셋으로 만든 사본이면 null이다. 이 사본만큼 산다.
@@ -83,6 +90,7 @@ private:
     Array<AbilityEffectTemplate> effects_;
     Array<AbilityDefinitionTemplate> abilities_;
     Array<TagEffectTemplate> tagEffects_;
+    Array<AbilityInputTemplate> inputs_;
     bool rootsAbility_ = false;
 };
 
@@ -141,5 +149,18 @@ ROCKS_ABILITIES_API Result<void>
 ValidateAbilityDefinition(ObjectRegistry& assets, const ObjectAccessContext& access,
                           ObjectHandle definition, const tags::TagDictionary& dictionary,
                           Array<AbilityDefinitionIssue>& out) noexcept;
+
+// 능력 입력 표 map의 실행 사본을 만든다(6.7절). 계약과 오류는 BuildAbilityTemplateSet과 같다.
+ROCKS_ABILITIES_API Result<SharedPtr<const AbilityTemplateSet>>
+BuildAbilityInputMapTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                ObjectHandle map, const tags::TagDictionary& dictionary,
+                                Allocator& allocator) noexcept;
+
+// 능력 입력 표의 잘못을 모두 out 끝에 더한다. 계약과 오류는 ValidateAbilityEffect와 같다.
+ROCKS_ABILITIES_API Result<void> ValidateAbilityInputMap(ObjectRegistry& assets,
+                                                         const ObjectAccessContext& access,
+                                                         ObjectHandle map,
+                                                         const tags::TagDictionary& dictionary,
+                                                         Array<AbilityInputIssue>& out) noexcept;
 
 } // namespace rocks

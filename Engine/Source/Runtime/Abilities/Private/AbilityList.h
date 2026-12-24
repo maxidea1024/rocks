@@ -3,6 +3,7 @@
 #include "AbilityGrant.h"
 #include "AbilityInstance.h"
 #include "AbilityWorldState.h"
+#include "InputTagCounts.h"
 #include "TagCountMap.h"
 
 #include <Abilities/AbilityActivation.h>
@@ -137,6 +138,34 @@ public:
     Result<void> End(AbilityInstance& instance, bool cancelled) noexcept;
     Result<void> SetCancelable(AbilityInstance& instance, bool cancelable) noexcept;
     Result<void> SetBlocking(AbilityInstance& instance, bool blocking) noexcept;
+
+    // --- 입력(6.7절) ---
+
+    // 입력을 누르고 뗀다. 태그마다 수를 세고, 처음 누를 때와 마지막으로 뗄 때만 능력에 간다. 능력을
+    // 시작하거나 부르므로 게임 코드를 부른다. 오류: NotReady, Unsupported, Busy, 사전에 없는
+    // 태그면 InvalidArgument, 누른 수가 넘치면 Overflow, 할당 실패.
+    Result<void> PressInput(tags::TagId tag) noexcept;
+    Result<void> ReleaseInput(tags::TagId tag) noexcept;
+
+    // 눌린 입력이 있는지다.
+    bool HasPressedInput() const noexcept {
+        return !pressedInputs_.IsEmpty();
+    }
+
+    // 눌려 있고 돌지 않는 WhileHeld 능력을 다시 시작해 본다. 조건이 맞지 않으면 알리지 않는다.
+    // World가 프레임마다 부른다.
+    void RetryHeldInputs() noexcept;
+
+    // 오류는 PressInput과 같다.
+    Result<void> BlockInput(tags::TagId tag) noexcept;
+    // 반환: 막은 적이 있어 하나를 풀었는지다.
+    Result<bool> UnblockInput(tags::TagId tag) noexcept;
+    // tag나 그 상위 태그가 막혔는지다.
+    bool IsInputBlocked(tags::TagId tag) const noexcept;
+
+    // 듣는 입력을 바꾼다. tag가 비면 듣지 않는다. 눌려 있었으면 도는 능력에 뗀 것을 알린다. 오류:
+    // 없는 번호면 NotFound, 나머지는 PressInput과 같다.
+    Result<void> SetInputTag(uint64 serial, tags::TagId tag) noexcept;
 
     // --- 비용과 재사용 대기 ---
 
@@ -275,17 +304,29 @@ private:
     Result<AbilityActivation> Activate(uint64 serial, const StartRequest& request) noexcept;
     Result<AbilityActivation> Start(const SharedPtr<AbilityGrant>& grant,
                                     const StartRequest& request) noexcept;
-    // 지금 부르는 함수가 끝난 뒤에 시작한다. 이미 기다리는 시작이 있으면 그것으로 한다. 다만
-    // TagPresent의 시작은 태그를 잃으면 하지 않으므로, 다른 까닭의 시작이 오면 그것으로 바꾼다.
+    // 지금 부르는 함수가 끝난 뒤에 시작한다. 이미 기다리는 시작이 있으면 그것으로 한다. 다만 까닭이
+    // 사라져 하지 않을 수도 있는 시작이면 더 확실한 것으로 바꾼다(StartFirmness).
     Result<void> StartLater(const SharedPtr<AbilityGrant>& grant,
                             const StartRequest& request) noexcept;
     // 시작시키고, 오류면 Error로 남긴다. 반환: 시작했는지다.
     bool StartAndReport(const SharedPtr<AbilityGrant>& grant, const StartRequest& request) noexcept;
+    // 미룬 시작이 얼마나 확실한지다. 클수록 확실하다. 누르고 있어야 하는 WhileHeld의 입력,
+    // TagPresent, 나머지 순이다.
+    static uint32 StartFirmness(const AbilityGrant& grant, AbilityStartCause cause) noexcept;
     // passive거나, TagPresent의 태그를 소유자가 이미 가진 능력이면 시작시킨다.
     void StartSelf(const SharedPtr<AbilityGrant>& grant) noexcept;
     void StartByTag(const SharedPtr<AbilityGrant>& grant, const Trigger& trigger) noexcept;
     // TagPresent의 태그 가운데 소유자가 가졌다고 알린 첫째다. 없으면 비었다.
     tags::TagId PresentTag(const AbilityGrant& grant) const noexcept;
+    Result<void> CheckInputTag(tags::TagId tag) const noexcept;
+    // tag를 듣는 능력의 눌림을 바꾸고 DeliverInput을 부른다.
+    void ChangeInput(tags::TagId tag, bool pressed) noexcept;
+    // 눌림이 바뀐 능력을 시작하거나 그 능력에 알린다.
+    void DeliverInput() noexcept;
+    // 도는 객체마다 지금의 눌림을 알린다.
+    void SignalInput(const SharedPtr<AbilityGrant>& grant) noexcept;
+    static bool StartsOnPress(const AbilityGrant& grant) noexcept;
+    static bool StartsWhileHeld(const AbilityGrant& grant) noexcept;
     // 도는 것을 취소한다. SetCancelable(false)면 그대로다.
     void CancelGrant(AbilityGrant& grant) noexcept;
     Result<void> CheckEvent(const AbilityEventData& event) const noexcept;
@@ -381,6 +422,8 @@ private:
     ObjectHandle component_{};
     // 막은 태그다. 태그 사전이 없으면 비었다.
     Optional<TagCountMap> blocks_;
+    InputTagCounts pressedInputs_;
+    InputTagCounts blockedInputs_;
     // 받은 순서다.
     Array<SharedPtr<AbilityGrant>> grants_;
     Array<Change> changes_;
