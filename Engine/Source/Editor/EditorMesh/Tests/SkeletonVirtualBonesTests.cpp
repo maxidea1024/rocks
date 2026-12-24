@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Skeleton/SkeletonNameHighlight.h"
 #include "../Private/Skeleton/SkeletonVirtualBones.h"
 #include "SkeletonModelTestSupport.h"
 
@@ -121,6 +122,36 @@ TEST(SkeletonVirtualBones_SplitName) {
     };
     CHECK(splits("VB hand", "VB", "hand") && splits("vb a b", "vb", "a b"));
     CHECK(splits("hand", "", "hand") && splits("VBhand", "", "VBhand") && splits("", "", ""));
+}
+
+// 찾는 글이 접두사와 이름에 걸치면 두 부분 모두에서 맞은 곳을 찾는다.
+TEST(SkeletonNameHighlight_AcrossParts) {
+    SystemAllocator allocator;
+    const StringView name = "VB hand_hand";
+    const auto marks = [&](StringView part, StringView search,
+                           Span<const ui::TextByteRange> expected) noexcept {
+        Array<ui::TextByteRange> found(allocator);
+        if (!editor::FindSkeletonNameHighlights(name, part, search, found) ||
+            found.Size() != expected.Size()) {
+            return false;
+        }
+
+        for (usize index = 0; index < expected.Size(); ++index) {
+            if (!(found[index] == expected[index])) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const StringView prefix = name.SliceBytes(0, 2);
+    const StringView rest = name.SliceBytes(3, name.ByteCount() - 3);
+    constexpr ui::TextByteRange Tail[] = {{1, 2}};
+    constexpr ui::TextByteRange Head[] = {{0, 1}};
+    constexpr ui::TextByteRange Both[] = {{0, 4}, {5, 9}};
+    CHECK(marks(prefix, " b h ", Tail) && marks(rest, " b h ", Head));
+    CHECK(marks(prefix, "HAND", {}) && marks(rest, "HAND", Both));
+    CHECK(marks(prefix, "", {}) && marks(rest, "nothing", {}));
 }
 
 } // namespace skeleton_virtual_bones_tests_file

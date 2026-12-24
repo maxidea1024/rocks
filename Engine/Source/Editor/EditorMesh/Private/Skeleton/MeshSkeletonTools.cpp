@@ -144,10 +144,10 @@ void MeshSkeletonTools::Release() noexcept {
 
 // ---- 이름 바꾸기 ----
 
-void MeshSkeletonTools::BeginRename(const SkeletonItemRef& socket) noexcept {
+void MeshSkeletonTools::BeginRename(const SkeletonItemRef& item) noexcept {
     if (auto shown = ShowTab(); !shown) {
         Log::Warning(LogEditorMesh,
-                     "Could not open the Skeleton Tree tab to rename a socket: {Error}",
+                     "Could not open the Skeleton Tree tab to rename an item: {Error}",
                      ErrorCodeName(shown.Error()));
         ShowMeshNotice(allocator_, window_, Text(OpenTabFailedText));
         return;
@@ -155,7 +155,7 @@ void MeshSkeletonTools::BeginRename(const SkeletonItemRef& socket) noexcept {
 
     SkeletonTree& tree = *tab_->Panel()->Tree();
     const ui::Application* const application = ui::Application::Find(tree);
-    tree.BeginRename(socket, application != nullptr ? application->LastInputUser() : 0);
+    tree.BeginRename(item, application != nullptr ? application->LastInputUser() : 0);
 }
 
 Result<void> MeshSkeletonTools::ShowTab() noexcept {

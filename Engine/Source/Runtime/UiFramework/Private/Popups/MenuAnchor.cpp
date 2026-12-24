@@ -13,6 +13,28 @@ constexpr LogCategory LogMenuAnchor{"UiFramework.MenuAnchor"};
 // 초점에서 메뉴 stack을 찾아 올라가는 단계 수 한도다(누름 경로 한도와 같은 크기 — 순환 끊기).
 constexpr usize MaxMenuStackWalk = 4096;
 
+// element에서 위로(팝업 층은 연 요소로 건너) 메뉴 층 layer나 anchor를 지나는지다. 단계 수 한도는
+// 순환(층을 연 요소가 그 층 안 — 계약 위반)을 끊는다.
+bool IsUnderMenuLayer(const Element& element, const Element& layer,
+                      const Element* anchor) noexcept {
+    const Element* at = &element;
+    for (usize step = 0; at != nullptr && step < MaxMenuStackWalk; ++step) {
+        if (at == &layer || at == anchor) {
+            return true;
+        }
+
+        const Element* parent = at->Parent();
+        if (parent == nullptr) {
+            return false;
+        }
+
+        const SharedPtr<Element> owner = parent->HostedPopupOwner(*at);
+        at = owner ? owner.Get() : parent;
+    }
+
+    return false;
+}
+
 } // namespace
 
 MenuAnchor::MenuAnchor(Allocator& allocator) noexcept : Button(allocator), allocator_(allocator) {
@@ -311,24 +333,9 @@ bool MenuAnchor::IsInPressPath(Span<const SharedPtr<Element>> path) const noexce
 }
 
 bool MenuAnchor::IsInMenuStack(const Element& element) const noexcept {
-    // 누름 경로와 같이 올라간다(팝업 층에서는 그 층을 연 요소로 — 하위 메뉴 안 초점도 이 메뉴 층을
-    // 지난다). 단계 수 한도는 순환(층을 연 요소가 그 층 안 — 계약 위반)을 끊는다.
-    const Element* at = &element;
-    for (usize step = 0; at != nullptr && step < MaxMenuStackWalk; ++step) {
-        if (at == this || (layer_ && at == layer_.Get())) {
-            return true;
-        }
-
-        const Element* parent = at->Parent();
-        if (parent == nullptr) {
-            return false;
-        }
-
-        const SharedPtr<Element> owner = parent->HostedPopupOwner(*at);
-        at = owner ? owner.Get() : parent;
-    }
-
-    return false;
+    // 누름 경로와 같이 올라간다(하위 메뉴 안 초점도 이 메뉴 층을 지난다). 부르는 곳은 열려 있을
+    // 때만 묻는다.
+    return layer_ && IsUnderMenuLayer(element, *layer_, this);
 }
 
 void MenuAnchor::SetKeepOpenWhileHidden(bool keep) noexcept {
@@ -384,7 +391,8 @@ void MenuAnchor::Close() noexcept {
         restoreFocus_.Reset();
         if (app && *app && restore) {
             auto current = (*app)->GetFocus(focusUser_);
-            if (current && current->IsWithin(*layer)) {
+            // 하위 메뉴의 층은 이 층의 형제라 조상으로는 찾지 못한다. 떼기 전에 연 요소를 따라간다.
+            if (current && IsUnderMenuLayer(*current, *layer, nullptr)) {
                 // 메뉴 안에서 마지막으로 쓴 입력(키보드·마우스)을 복원 원인으로 잇는다.
                 (void)(*app)->SetFocus(focusUser_, restore, (*app)->GetFocusCause(focusUser_));
             }

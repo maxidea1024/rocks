@@ -201,7 +201,8 @@ UE 근거는 `SK/EditableSkeleton.cpp` 249–275·603–620·831–848·927–96
    - 소스와 타깃이 같은 가상 본이 이미 있으면 그것은 건너뛴다. 건너뛴 것이 있으면 "A virtual bone between these bones already exists."를 알린다(UE는 로그에만 남긴다). 더할 것이 없으면 기록하지 않는다.
    - 고른 것 가운데 스켈레톤에 없는 본이 하나라도 있거나 스켈레톤을 고칠 수 없으면 꺼진다.
 2. **타깃 고르기.** "Add Virtual Bone"은 하위 메뉴다. 문맥 메뉴의 "Selected Bone Actions" 끝과 "+" 메뉴의 "Create" 끝에 있다. 도움말은 "Adds a virtual bone to the skeleton."이다. 하위 메뉴에는 제목 "Pick Target Bone...", 찾기 칸("Search..."), 본 트리가 있다(300×512). 스켈레톤의 본만 보이고 가상 본은 없다(UE와 같다). 모두 펼쳐 있고, 찾는 글이 있으면 맞는 본만 평평하게 보인다. 열면 초점이 찾기 칸에 간다.
-   - 행을 누르거나, 목록에서 고른 채 Enter를 누르면 그 본을 타깃으로 더하고 메뉴를 모두 닫는다.
+   - 행을 누르거나, 목록에서 고른 채 Enter(숫자판 포함)를 누르면 그 본을 타깃으로 더하고 메뉴를 모두 닫는다. 초점은 메뉴를 열기 전의 자리로 돌아온다. 하위 메뉴의 층이 바깥 메뉴 층의 형제라, `MenuAnchor::Close`는 초점이 이 메뉴에서 연 하위 메뉴 안인지도 본다.
+   - 하위 메뉴에 항목이 없으므로 `MenuPanel::FocusFirstItem`은 항목이 없으면 위젯 줄의 첫 초점 요소에 초점을 둔다.
    - 열려 있는 동안 스켈레톤이 바뀌면 목록을 맞춘다.
 3. **이름 바꾸기.** 소켓과 같은 길이다(F2, 두 번 누르기, 메뉴). 가상 본 하나만 골랐을 때 켜진다. 메뉴는 "Selected Virtual Bone Actions" 묶음의 "Rename Virtual Bone"이다. 실행 취소 글은 "Rename Virtual Bone in Skeleton"이다.
    - 행은 접두사 `VB`를 글자로 보이고 그 뒤의 이름만 고치게 한다(UE와 같다). 찾는 글의 강조는 접두사를 넘어 이어진다.
@@ -210,7 +211,7 @@ UE 근거는 `SK/EditableSkeleton.cpp` 249–275·603–620·831–848·927–96
 4. **지우기.** Delete 명령은 고른 소켓과 가상 본을 함께 지운다. 메뉴의 "Selected Item Actions" 묶음은 소켓이나 가상 본을 골랐을 때 있다. 실행 취소 글은 가상 본만이면 "Remove Virtual Bone from Skeleton", 소켓만이면 "Delete Sockets", 섞이면 "Delete Sockets and Virtual Bones"다.
    - 지운 가상 본을 소스로 쓰던 가상 본의 소스는 지운 것의 소스가 된다(UE와 같다). 타깃으로 쓰던 것의 타깃은 지운 것의 타깃이 된다. 붙어 있던 소켓은 지운 것의 타깃 본에 붙는다. 가상 본의 기준 자리가 타깃 본의 자리라 소켓의 자리는 그대로다.
    - 이어 준 결과로 소스와 타깃이 같은 가상 본이 둘이 되면 아무것도 바꾸지 않고 "Another virtual bone would connect the same bones."를 알린다.
-5. **실패.** 가상 본의 명령이 실패하면 "The virtual bones could not be changed."를 알린다. 이 메시를 고칠 수 없는데 메시의 소켓도 고쳐야 하는 이름 바꾸기와 지우기도 실패다(두 에셋은 그대로다).
+5. **실패.** 가상 본의 명령이 실패하면 "The virtual bones could not be changed."를 알린다. 고르개를 연 뒤 스켈레톤이나 고른 것이 바뀌어 더할 수 없게 된 것도 알린다. 이 메시를 고칠 수 없는데 메시의 소켓도 고쳐야 하는 이름 바꾸기와 지우기도 실패다(두 에셋은 그대로다).
 
 ### MX9e2 — Translation Retargeting
 

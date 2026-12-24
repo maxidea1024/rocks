@@ -61,7 +61,7 @@ TEST(SkeletonVirtualBoneTree_Rename) {
     const SkeletonTreeRow* row = bench.Row(OnVirtual, "VB hand");
     REQUIRE(row != nullptr && row->Editor() != nullptr);
     CHECK(!IsCollapsed(*row->Prefix()) && ShowsAs(row->Prefix()->BoundText(), "VB") &&
-          row->Editor()->GetText() == StringView("hand") && IsCollapsed(*row->Name()));
+          row->Editor()->GetText() == StringView("hand") && !IsCollapsed(*row->Name()));
     CHECK(IsCollapsed(*bench.Bone("hand")->Prefix()) &&
           IsCollapsed(*bench.Socket(OnSkeleton, "Back")->Prefix()));
 
@@ -96,6 +96,29 @@ TEST(SkeletonVirtualBoneTree_Rename) {
     bench.Click(*bench.Bone("hand"));
     bench.Press(input::Key::F2);
     CHECK(!bench.Tree().IsEditingName());
+}
+
+// 찾는 글에 맞지 않게 된 이름도 보인다. 더하거나 이름을 바꾸면 찾기를 지운다.
+TEST(SkeletonVirtualBoneTree_EditsClearTheSearch) {
+    PickerBench bench;
+    REQUIRE(bench.ready);
+    bench.Search("hand");
+    REQUIRE(bench.Row(OnVirtual, "VB hand") != nullptr && bench.Bone("tail") == nullptr);
+    bench.Click(*bench.Row(OnVirtual, "VB hand"));
+    bench.Press(input::Key::F2);
+    REQUIRE(bench.IsRenaming(OnVirtual, "VB hand"));
+    bench.FinishName("wrist", input::Key::Enter);
+    CHECK(bench.Tree().SearchText().IsEmpty() && bench.Bone("tail") != nullptr &&
+          bench.Row(OnVirtual, "VB wrist") != nullptr && bench.IsPicked(OnVirtual, "VB wrist"));
+
+    // "root"는 찾은 본의 부모라 보인다.
+    bench.Search("hand");
+    REQUIRE(bench.Bone("root") != nullptr && bench.Bone("tail") == nullptr);
+    SkeletonBonePicker* const picker = bench.OpenPicker(StringView("root"));
+    REQUIRE(picker != nullptr && picker->FindRow("tail") != nullptr);
+    bench.Click(*picker->FindRow("tail"));
+    CHECK(bench.Tree().SearchText().IsEmpty() && bench.IsPicked(OnVirtual, "VB root_tail") &&
+          bench.Row(OnVirtual, "VB root_tail") != nullptr);
 }
 
 // 메뉴의 묶음은 가상 본과 본, 소켓을 고른 것을 따른다.
@@ -170,6 +193,11 @@ TEST(SkeletonBonePicker_Click) {
     CHECK(!bench.Tree().ContextMenu()->IsOpen() && bench.Records() == records + 1 &&
           bench.IsPicked(OnVirtual, "VB root_tail") &&
           bench.Row(OnVirtual, "VB root_tail") != nullptr);
+
+    // 초점은 트리로 돌아와 더한 것을 바로 고칠 수 있다.
+    bench.Press(input::Key::F2);
+    CHECK(bench.IsRenaming(OnVirtual, "VB root_tail"));
+    bench.Press(input::Key::Escape);
 }
 
 // 더하기 단추의 메뉴에서도 연다. 목록에서 고른 채 Enter를 누르면 더한다. 고르지 않았으면 꺼진다.

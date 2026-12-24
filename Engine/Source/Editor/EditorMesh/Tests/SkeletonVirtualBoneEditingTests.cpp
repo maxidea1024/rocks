@@ -80,6 +80,9 @@ TEST(SkeletonEditing_AddVirtualBones) {
     const Name tail = bench.assets.scene.Intern("tail");
     CHECK(!bench.editing.CanAddVirtualBones() &&
           bench.editing.AddVirtualBones(tail).Error() == ErrorCode::InvalidArgument);
+    // 고르개를 연 뒤 바뀐 것은 까닭 없이 지나가지 않는다.
+    CHECK(bench.Unchanged() && bench.window.notices == 1u &&
+          bench.window.notice.View() == FailedText);
     REQUIRE(bench.Pick(OnSkeleton, "Back"));
     CHECK(!bench.editing.CanAddVirtualBones());
 
@@ -88,7 +91,7 @@ TEST(SkeletonEditing_AddVirtualBones) {
         bench.Ref(OnVirtual, "VB hand"), bench.Ref(SkeletonItemKind::Bone, "spine")};
     REQUIRE(bench.Pick(picked) && bench.editing.CanAddVirtualBones());
     REQUIRE(bench.editing.AddVirtualBones(tail));
-    CHECK(bench.Recorded("Add Virtual Bone to Skeleton") && bench.window.notices == 0u);
+    CHECK(bench.Recorded("Add Virtual Bone to Skeleton") && bench.window.notices == 1u);
     constexpr Link added[] = {{"VB hand", "spine", "hand"},
                               {"VB root_tail", "root", "tail"},
                               {"VB VB hand_tail", "VB hand", "tail"},
@@ -100,6 +103,8 @@ TEST(SkeletonEditing_AddVirtualBones) {
           now[2] == bench.Ref(OnVirtual, "VB spine_tail"));
     REQUIRE(bench.Undo());
     CHECK(bench.Links(Span<const Link>(added, 1)));
+    REQUIRE(bench.Redo());
+    CHECK(bench.Links(added));
 }
 
 // 같은 두 본을 잇는 것은 건너뛰고 알린다. 더할 것이 없으면 기록하지 않고 고른 것도 그대로다.
@@ -171,6 +176,9 @@ TEST(SkeletonEditing_RenameVirtualBone) {
           bench.Picked(OnVirtual, "VB wrist"));
     REQUIRE(bench.Undo());
     CHECK(bench.Links(Followed) && bench.RingsAreOn("VB hand"));
+    REQUIRE(bench.Redo());
+    CHECK(bench.Links(renamed) && bench.RingsAreOn("VB wrist"));
+    REQUIRE(bench.Undo());
 
     // 고르지 않고 바꾸면 고른 것은 그대로다.
     REQUIRE(bench.Pick(SkeletonItemKind::Bone, "tail"));

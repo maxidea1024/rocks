@@ -276,7 +276,9 @@ Result<void> SkeletonEditing::AddVirtualBones(Name target) noexcept {
     if (!CanAddVirtualBones() ||
         !CanHold(SkeletonItemKind::SkeletonSocket,
                  SkeletonItemRef{.kind = SkeletonItemKind::Bone, .name = target})) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        // 고르개를 연 뒤 스켈레톤이나 고른 것이 바뀌었다.
+        return NotifyFailed("Add Virtual Bone to Skeleton", ErrorCode::InvalidArgument,
+                            Subject::VirtualBones);
     }
 
     bool skipped = false;

@@ -124,7 +124,7 @@ public:
 
 private:
     // 소켓의 이름 칸을 연다. 탭이 닫혀 있거나 뒤에 있으면 앞으로 가져온다.
-    void BeginRename(const SkeletonItemRef& socket) noexcept;
+    void BeginRename(const SkeletonItemRef& item) noexcept;
     Result<void> ShowTab() noexcept;
     // mesh의 본 번호 bones의 이름을 문서의 pool 이름으로 out에 더한다.
     Result<void> AppendBoneNames(const SkinnedMeshShared& mesh, Span<const uint16> bones,

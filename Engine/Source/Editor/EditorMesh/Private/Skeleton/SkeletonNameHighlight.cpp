@@ -1,15 +1,12 @@
 #include "SkeletonNameHighlight.h"
 
-#include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <UiCore/Style.h>
-#include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
 
-Result<void> HighlightSkeletonName(Allocator& allocator, ui::TextLabel& label, StringView name,
-                                   StringView part, StringView search) noexcept {
-    Array<ui::TextByteRange> found(allocator);
+Result<void> FindSkeletonNameHighlights(StringView name, StringView part, StringView search,
+                                        Array<ui::TextByteRange>& ranges) noexcept {
     const StringView text = search.TrimAscii();
     const usize partBegin = part.IsEmpty() ? 0 : static_cast<usize>(part.Data() - name.Data());
     const usize partEnd = partBegin + part.ByteCount();
@@ -23,10 +20,20 @@ Result<void> HighlightSkeletonName(Allocator& allocator, ui::TextLabel& label, S
         const usize begin = math::Max(at - text.ByteCount(), partBegin);
         const usize end = math::Min(at, partEnd);
         if (begin < end) {
-            if (auto added = found.TryPushBack({begin - partBegin, end - partBegin}); !added) {
+            if (auto added = ranges.TryPushBack({begin - partBegin, end - partBegin}); !added) {
                 return added;
             }
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> HighlightSkeletonName(Allocator& allocator, ui::TextLabel& label, StringView name,
+                                   StringView part, StringView search) noexcept {
+    Array<ui::TextByteRange> found(allocator);
+    if (auto searched = FindSkeletonNameHighlights(name, part, search, found); !searched) {
+        return searched;
     }
 
     const Array<ui::TextByteRange>& ranges = found;

@@ -200,6 +200,16 @@ bool MenuPanel::FocusFirstItem(uint32 user) noexcept {
         }
     }
 
+    // 항목이 없는 메뉴(찾기 칸과 목록만 있는 고르개)는 위젯 줄의 첫 초점 요소다.
+    for (usize i = 0; i < ChildCount(); ++i) {
+        const auto moved =
+            app.MoveFocusWithin(user, ChildRefAt(i), true, false, FocusCause::Navigation);
+        if (moved && moved.Value()) {
+            ScrollIntoView(i);
+            return true;
+        }
+    }
+
     return false;
 }
 

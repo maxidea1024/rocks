@@ -196,8 +196,9 @@ void SkeletonBonePicker::Pick(uint64 key) noexcept {
 
 ui::KeyReply SkeletonBonePicker::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // 목록이 초점을 가진 채 위로 넘긴 키다.
-    if (tree_ && key.input.type == input::InputEventType::KeyDown && !key.input.repeat &&
-        key.input.key == input::Key::Enter) {
+    const bool enter =
+        key.input.key == input::Key::Enter || key.input.key == input::Key::NumpadEnter;
+    if (tree_ && key.input.type == input::InputEventType::KeyDown && !key.input.repeat && enter) {
         if (const Optional<uint64> selected = tree_->SelectedKey(); selected.HasValue()) {
             Pick(selected.Value());
             return ui::KeyReply::Handled();

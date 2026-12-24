@@ -307,9 +307,8 @@ void SkeletonTree::BeginRename(const SkeletonItemRef& renamed, uint32 user) noex
     }
 
     if (!filter_.IsVisible(item)) {
-        Log::Warning(
-            LogEditorMesh,
-            "A socket is hidden by the filters of the skeleton tree and cannot be renamed");
+        Log::Warning(LogEditorMesh,
+                     "An item is hidden by the filters of the skeleton tree and cannot be renamed");
         return;
     }
 

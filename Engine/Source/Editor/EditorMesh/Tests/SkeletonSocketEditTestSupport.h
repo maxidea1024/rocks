@@ -69,6 +69,12 @@ struct EditBench {
         return undone;
     }
 
+    bool Redo() noexcept {
+        const bool redone = assets.Redo();
+        records = UndoCount();
+        return redone;
+    }
+
     SkeletonItemRef Ref(SkeletonItemKind kind, StringView name) noexcept {
         return assets.Ref(kind, name);
     }
