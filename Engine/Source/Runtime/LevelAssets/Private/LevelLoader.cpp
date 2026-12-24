@@ -2003,7 +2003,17 @@ Result<PreparedLevel> LevelLoader::PrepareValidated(Request& request, uint32& sk
     adopt.levelInstanceGuid = request.options.levelInstanceGuid;
     adopt.levelAsset = request.asset;
     adopt.keepAlive = UniquePtr<LevelKeepAlive>(Move(keepAlive.Value()));
-    adopt.navigationData = request.navigationBytes;
+    // 패키지 안 byte는 keepAlive의 lease가 쥐고, 읽거나 푼 byte는 편입이 가져간다.
+    if (!request.navigationBytes.IsEmpty()) {
+        if (request.navigationCodec != WorldBodyCodec::None) {
+            adopt.navigationData = LevelNavigationData::Own(Move(request.navigationDecoded));
+        } else if (request.navigationRead.IsValid()) {
+            adopt.navigationData = LevelNavigationData::Own(Move(request.navigationBuffer));
+        } else {
+            adopt.navigationData = LevelNavigationData::Borrow(request.navigationBytes);
+        }
+    }
+
     adopt.lightingData = request.lighting;
     adopt.main = request.options.main;
     adopt.levelTransform = request.options.levelTransform;
@@ -2039,21 +2049,6 @@ Result<PreparedLevel> LevelLoader::PrepareValidated(Request& request, uint32& sk
     auto prepared =
         PrepareLevelBody(allocator_, *world_, *request.stage, Move(adopt), checks, beforeAdopt);
     skippedRows = apply.skippedRows;
-    if (prepared) {
-        // navigation byte는 편입(World::AdoptLevel)까지 살아야 한다: 그 byte를 쥔 buffer를
-        // PreparedLevel로 옮긴다(Array 이동은 메모리를 옮기지 않아 span이 그대로 유효하다).
-        // 압축이면 푼 byte, sidecar면 읽은 byte, 패키지 안이면 Package bulk(PreparedLevel의
-        // keepAlive lease가 쥔다)다.
-        PreparedLevel& value = prepared.Value();
-        if (!request.navigationBytes.IsEmpty()) {
-            if (request.navigationCodec != WorldBodyCodec::None) {
-                value.navigation_ = Move(request.navigationDecoded);
-            } else if (request.navigationRead.IsValid()) {
-                value.navigation_ = Move(request.navigationBuffer);
-            }
-        }
-    }
-
     request.stage.Reset();
     request.rowReads.Clear();
     request.componentRows.Clear();
