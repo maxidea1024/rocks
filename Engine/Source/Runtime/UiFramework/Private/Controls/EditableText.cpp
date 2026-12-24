@@ -218,6 +218,7 @@ Result<void> EditableText::SetPassword(bool password) noexcept {
         }
 
         MoveCaret(text_.ByteCount(), false);
+        followCaret_ = focused_;
         ClearHistory();
     }
 
