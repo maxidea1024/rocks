@@ -107,7 +107,7 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
     view_->SetRealtime(!platform::IsRemoteSession());
     view_->SetGridVisible(false);
     EditorViewportCamera camera = view_->Navigation().Camera();
-    camera.perspective.rotation = Rotator<double>(InitialPitch, InitialYaw, 0.0);
+    camera.perspective.rotation = Rotator<double>(args_.initialPitch, args_.initialYaw, 0.0);
     Result<void> built = view_->Navigation().SetCamera(camera);
     EditorPreviewViewport* self = this;
     view_->SetInteraction(this);

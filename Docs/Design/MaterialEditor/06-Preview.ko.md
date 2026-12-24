@@ -6,7 +6,7 @@
 
 머티리얼 편집기 Viewport 탭의 3D 미리보기다(MED10의 첫 부분). 장면·viewport·툴바 바탕은 [Strata 48장](../RocksStrata/48-AssetPreview.ko.md), 저장한 머티리얼이 다시 보이는 길은 [Strata 49장](../RocksStrata/49-AssetRefresh.ko.md)이다. 이 장은 무엇을 어떻게 보일지와 도형 고르기를 정한다.
 
-상태: 개정 2(2026-12-23 — 구현하며 고친 것 반영).
+상태: 개정 3(2026-12-24 — 처음 카메라 방향).
 
 ### 6.1 확인한 UE 5.8 사실
 
@@ -44,7 +44,8 @@
 1. **`MaterialPreview`**(EditorMaterial `Private/Preview`). 메시 편집기의 `MeshPreview`와 같은 자리다. 장면 하나, `StaticMeshActor` 하나, viewport를 갖는다. `SharedPtr`로 창이 쥐고 툴바 메뉴는 약하게 잡는다.
    - `Build(args, asset)`: 렌더 재료가 없거나 장면을 만들 수 없으면 viewport만 두고 성공이다(까닭은 안내 글과 로그). 그래프 편집은 미리보기 없이도 된다.
    - `Choose(choice)`: 툴바에서 고른 도형이다. 보이고 사용자 설정에 저장한다. 처음 도형과 `preview.mesh`를 따라가는 것은 저장하지 않는다.
-   - 메시를 바꾸면 카메라를 다시 맞춘다. Plane만 돌린다: UE의 `EditorPlane`은 서 있어 yaw 180°면 되지만 우리 Plane은 바닥에 누워 있다. 앞면이 처음 카메라 쪽(+X)을 보고 텍스처 위가 화면 위로 가게 세운다(`Rotator(0, -90, 90)`).
+   - 메시를 바꾸면 카메라를 다시 맞춘다. Plane만 돌린다: UE의 `EditorPlane`은 서 있어 yaw 180°면 되지만 우리 Plane은 바닥에 누워 있다. 앞면이 처음 카메라 쪽(+Y)을 보고 텍스처 위가 화면 위로 가게 세운다(`Rotator(0, 0, 90)`).
+   - 처음 카메라는 Pitch −15°, Yaw −90°다(UE `SMaterialEditorViewport.cpp`). 메시 편집기의 값과 다르다.
    - `Release()`: view 토큰 → World 순으로 놓는다. 문서를 닫기 전에 부른다.
 2. **메시.** `/Engine/BasicShapes`의 넷이다. 색인에서 경로로 찾는다(id를 코드에 적지 않는다). 색인에 없으면 Error 뒤 MED17의 메시 실패 글이다.
 3. **머티리얼 칸.** 슬롯 0은 메시를 정할 때 바로 넣는다. 나머지 슬롯은 메시가 로드돼 슬롯 수를 안 다음 넣는다. 메시의 새 판이 와서 슬롯이 늘어도 같다. 상한은 `ComponentMaterialSlotCount`다.
@@ -78,4 +79,5 @@
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-23 | 설계: 사실, MED14–MED18, 구조, 시험 |
+| 3 | 2026-12-24 | 처음 카메라 −15°·−90°(UE 값), Plane 회전을 그 방향에 맞춤 |
 | 2 | 2026-12-23 | 구현 반영: `Choose` 하나로, Plane 회전, `Materials()`, `UserSettingsWriter`, 저장 안내 글 없앰, self-test의 그림 비교 |

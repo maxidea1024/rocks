@@ -59,6 +59,9 @@ constexpr StringView MaterialPreviewCaptureName = "MaterialPreview.ppm";
 constexpr StringView MaterialPreviewCubeCaptureName = "MaterialPreviewCube.ppm";
 // self-test가 메시·머티리얼 준비를 기다리는 상한(초)이다(실패 판정만 — 준비 신호로 끝난다).
 constexpr double MaterialPreviewReadySeconds = 300.0;
+// 처음 카메라 방향(도)이다(UE SMaterialEditorViewport.cpp MakeEditorViewportClient).
+constexpr double MaterialPreviewPitch = -15.0;
+constexpr double MaterialPreviewYaw = -90.0;
 // 구를 큐브로 바꿨을 때 바뀌어야 하는 창 그림의 몫이다(창의 5분의 1인 미리보기에서 두 도형의
 // 윤곽·명암이 다른 넓이보다 작고 툴바 아이콘보다 크다).
 constexpr float MaterialPreviewMinimumChange = 0.003f;
@@ -133,7 +136,9 @@ Result<void> MaterialPreview::Build(const AssetEditorArgs& editor,
         allocator_, allocator_, editor.details.shaper,
         EditorPreviewViewportArgs{.scenes = editor.preview.scenes,
                                   .commands = editor.preview.commands,
-                                  .menus = editor.preview.menus});
+                                  .menus = editor.preview.menus,
+                                  .initialPitch = MaterialPreviewPitch,
+                                  .initialYaw = MaterialPreviewYaw});
     if (!viewport) {
         return Result<void>::Failure(viewport.Error());
     }
