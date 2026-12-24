@@ -55,6 +55,7 @@
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
+#include <EditorFramework/Thumbnails/AssetThumbnailService.h>
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
@@ -339,10 +340,10 @@ constexpr usize AssetWindowMenuCount = 6;
 constexpr usize AssetWindowToolBarBlocks = 2;
 // 에셋 편집기 창 서랍 수다(Content Drawer·Output Log).
 constexpr usize AssetWindowDrawerCount = 2;
-// 에셋 칸 메뉴 캡처다(33.13절 5 ST8d5c). 검색어는 머티리얼의 Preview Mesh 묶음 아래 에셋 칸을
-// 남긴다.
+// 에셋 칸 메뉴 캡처다(33.13절 5 ST8d5c). 검색어는 머티리얼의 Preview Mesh 에셋 칸을 남긴다(참조
+// 칸은 한 줄이라 AssetId 멤버 줄이 없다).
 constexpr StringView AssetFieldMenuFileName = "AssetFieldMenu.ppm";
-constexpr StringView AssetFieldMenuSearch = "Asset";
+constexpr StringView AssetFieldMenuSearch = "Preview Mesh";
 // 복구 창 보기 시험 행이다(32장 세부 6 — 원래 파일이 있는 레벨 하나와 새 에셋 하나).
 constexpr StringView AutosaveRestoreSelfTestLevel = "/Game/Maps/SelfTestMap";
 constexpr StringView AutosaveRestoreSelfTestAsset = "/Game/Props/SelfTestCrate";
@@ -3552,13 +3553,19 @@ void CheckMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, AssetKindR
                       ShellAssetEditors& assetEditors, const ShellExtensions& extensions,
                       RenderSceneConnection& connection, TypeId type, AssetId id,
                       const auto& expect) noexcept {
-    const usize worlds = connection.WorldCount();
+    // 썸네일 무대의 World는 메시 창과 따로 생기고 쉬면 놓이므로 세지 않는다.
+    const auto countWorlds = [&connection,
+                              thumbnails = assetEditors.Thumbnails()]() noexcept -> usize {
+        const bool hasStage = thumbnails != nullptr && thumbnails->HasStage();
+        return connection.WorldCount() - (hasStage ? 1u : 0u);
+    };
+    const usize worlds = countWorlds();
     const bool opened = kinds.Open(type, id).IsOk() && DrawShellFrames(windows);
     ui::UiWindow* window = assetEditors.FindWindow(id);
     ui::Element* content = assetEditors.FindContent(id);
     expect(opened && window != nullptr && content != nullptr, "the mesh opens in its mesh editor");
     if (window != nullptr && content != nullptr) {
-        expect(connection.WorldCount() == worlds + 1, "the mesh editor adds one preview World");
+        expect(countWorlds() == worlds + 1, "the mesh editor adds one preview World");
         const auto capture = [&allocator, &windows, window](StringView fileName) noexcept {
             ShellImage image(allocator);
             return DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image) &&
@@ -3575,7 +3582,7 @@ void CheckMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, AssetKindR
                "the mesh editor window closes");
     }
 
-    expect(connection.WorldCount() == worlds, "closing the mesh editor removes its preview World");
+    expect(countWorlds() == worlds, "closing the mesh editor removes its preview World");
 }
 
 // 메시 미리보기 검사다(48장 48.7절 AP4, MeshEditor 13.9절 — 에셋 원천과 장면 연결이 준비된 뒤):

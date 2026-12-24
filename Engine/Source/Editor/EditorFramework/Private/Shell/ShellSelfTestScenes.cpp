@@ -25,6 +25,7 @@
 #include <World/Subsystem.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks::editor {
 
@@ -303,7 +304,10 @@ bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, Pa
         return false;
     }
 
-    expect(connection->WorldCount() == 1, "the editor World is attached to the scene connection");
+    // 썸네일 무대도 World 하나를 연결에 붙여 두므로 World 수가 아니라 이 World가 붙었는지를 본다.
+    const auto* renderScene = world->GetSubsystem<RenderSceneSubsystem>();
+    expect(renderScene != nullptr && !(renderScene->SceneId() == render::RenderSceneId{}),
+           "the editor World is attached to the scene connection");
     const auto* loader = world->GetSubsystem<ComponentAssetLoader>();
     const auto* outerManager =
         static_cast<AssetManager*>(world->FindOuterSubsystem(SubsystemKeyOf<AssetManager>()));
