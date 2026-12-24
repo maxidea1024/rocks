@@ -20,7 +20,7 @@ AI3은 둘로 나눈다(AID31).
 | AI3a | `GameplayTasks` 모듈(형식·자원 집합·owner interface·`GameplayTask`·`GameplayTasksComponent`·`GameplayTaskClaimResource`), Gameplay 연결(AI 자원 id·`AiTaskPriority`, AiController owner·Possess 때 task component·주장 자원 → brain 잠금·`ClaimTaskResource`, 경로 추종 자원 잠금) | 7.2–7.6 |
 | AI3b | Ai `AiTask`·`AiTaskMoveTo`·`AiOptionFlag` | 7.7–7.8 |
 
-- **들이지 않는 것**: 복제 task(UE `SimulatedTasks`·`bSimulatedTask` — 네트워크 단계, 전용 서버와 함께), 자식 task(UE task가 owner인 task — `ChildTask`. owner는 World 객체다, AID33. 쓰는 곳인 능력 task가 CR45에서 들인다), `GameplayTask_WaitDelay`·`SpawnActor`·`TimeLimitedExecution`(Blueprint·능력용 — CR45), `HasActiveTasks(UClass)`(task가 리플렉션 클래스가 아니다 — 쓰는 곳이 생길 때), `AITask_LockLogic`(UE 본체가 빈 클래스라 잠그지 않는다 — `AiTask::RequestAiLogicLocking`이 같은 일을 한다), 시각 로그·debugger 설명(AI9).
+- **들이지 않는 것**: 복제 task(UE `SimulatedTasks`·`bSimulatedTask` — 네트워크 단계, 전용 서버와 함께), task가 owner인 task(UE `ChildTask` — owner는 World 객체다, AID33. 부모와 함께 끝나는 자식은 `AddChildTask`로 맡는다. CR45의 [능력 task](../Abilities/07-TasksTargeting.ko.md) 7.1절), `GameplayTask_WaitDelay`·`SpawnActor`·`TimeLimitedExecution`(Blueprint·능력용 — CR45), `HasActiveTasks(UClass)`(task가 리플렉션 클래스가 아니다 — 쓰는 곳이 생길 때), `AITask_LockLogic`(UE 본체가 빈 클래스라 잠그지 않는다 — `AiTask::RequestAiLogicLocking`이 같은 일을 한다), 시각 로그·debugger 설명(AI9).
 - **AI4로 넘기는 것**: behavior tree가 task owner가 되는 몫(UE `UBTTaskNode`의 owner interface — Rocks는 `BehaviorTreeComponent`가 owner이고 task id로 노드에 보낸다, 7.4절 task id), AI 설정 값의 Config 경로(UE `[/Script/AIModule.AISystem]` — `BtTaskMoveTo`와 함께, 7.8절).
 
 ### 7.2 모듈과 형식(AI3a)
@@ -134,7 +134,7 @@ UE `UAITask_MoveTo`. `Ai/Tasks/AiTaskMoveTo.h`.
 2. `ShouldPostponePathUpdates`(0.2초 재시도 timer)는 없다. Rocks에는 그 질의가 없고 경로 추종이 link 구간을 미룬다.
 3. 연속 추적의 "다음 Tick 이동"은 World timer가 아니라 task Tick이다(Tick task가 된다 — 연속 추적일 때만).
 4. 자원 id는 이름 있는 상수다(AID34). 클래스 자동 id·`ResourceDescriptions` 이름 표가 없어 설명은 id 숫자다.
-5. task owner는 World 객체만이다(AID33). 자식 task는 CR45.
+5. task owner는 World 객체만이다(AID33). 자식 task는 주인을 그대로 두고 `GameplayTask::AddChildTask`로 부모에 맡긴다. 부모가 끝나면 함께 끝난다.
 6. component 해제 때 남은 task를 끝낸다(7.5절 수명). UE는 GC가 component를 지우면 task가 owner 없이 남는다.
 7. `UnclaimTaskResource`는 자원 칸으로 주장 task를 찾는다(UE 클래스 이름 instance).
 8. `AbortMove`의 instigator는 controller다(UE task 객체 — Rocks task는 World 객체가 아니다).

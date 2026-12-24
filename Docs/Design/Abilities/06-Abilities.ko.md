@@ -138,7 +138,7 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 - 받는 능력을 먼저 고른 뒤 받은 순서로 시작한다. 맞는 항목이 여럿이어도 한 번이다. UE는 태그마다 찾아 이벤트 하나에 같은 능력을 두 번 시작시키기도 한다.
 - 이벤트는 부르는 동안만 유효하다. 능력은 `AbilityActivationContext::event`로 `CanActivate`와 `OnActivate`에서 읽는다. 뒤에 쓰려면 `TryClone`으로 베낀다. 미룬 시작(6.8절)은 엔진이 베껴 둔다. 기다리는 동안 이벤트가 더 와도 첫 이벤트로 한 번 시작한다. 아직 읽고 있는 능력은 이벤트를 듣지 않는다. 문맥의 `custom`을 베낄 수 없으면 시작이 그 오류로 실패한다.
 - 코드가 고른 능력 하나를 이벤트로 시작하려면 `TryActivate(handle, event)`를 부른다. `triggers`와 상관없다.
-- 도는 능력은 7장의 `WaitEvent`로 같은 이벤트를 기다린다.
+- 도는 능력은 7장의 `WaitEventTask`로 같은 이벤트를 기다린다. 이벤트로 시작하는 능력을 모두 시작한 뒤에 부른다.
 
 **양쪽의 태그.** 정의의 `source`와 `target`은 이벤트를 받은 시작에서만 본다. 태그로 시작할 때는 상대가 없으므로 보지 않는다. `instigatorTags`를 주면 그것을, 주지 않으면 `instigator`의 지금 태그를 본다(2.7절의 길). `targetTags`도 같고, `target`이 비었으면 받는 컴포넌트의 태그를 본다. `instigator`가 비었으면 태그가 없는 것이다. UE는 보내는 쪽이 채우지 않으면 빈 태그로 본다. 그러면 채우는 것을 잊은 이벤트가 조용히 막히거나 통과한다. 막힌 까닭은 소유자의 조건과 같은 `TagsBlocked`와 `TagsMissing`이다.
 
