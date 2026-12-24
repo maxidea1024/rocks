@@ -33,6 +33,8 @@ float ApplyAttributeOp(AttributeOp op, float value, float magnitude) noexcept {
 }
 
 Result<uint64> AttributeAggregate::Add(const Contribution& contribution) noexcept {
+    // 굳힌 값은 효과가 끝난 뒤에도 modifier를 읽는다.
+    ROCKS_ASSERT(contribution.modifier == nullptr || contribution.source);
     if (contribution.channel >= ChannelCount ||
         !platform::PlatformMath::IsFinite(contribution.magnitude)) {
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
@@ -79,8 +81,7 @@ bool AttributeAggregate::Update(uint64 id, float magnitude, bool active) noexcep
     }
 
     Contribution& contribution = entries_[index].contribution;
-    const bool changed =
-        contribution.active != active || (active && contribution.magnitude != magnitude);
+    const bool changed = contribution.active != active || contribution.magnitude != magnitude;
     contribution.magnitude = magnitude;
     contribution.active = active;
     return changed;

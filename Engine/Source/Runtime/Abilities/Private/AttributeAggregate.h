@@ -41,7 +41,7 @@ public:
         float magnitude = 0.0f;
         // 태그 조건이 있는 변경의 데이터다. source의 effects 안을 가리킨다. 없으면 조건도 없다.
         const EffectModifierTemplate* modifier = nullptr;
-        // 변경을 준 효과다. 효과가 준 것이 아니면 null이다.
+        // 변경을 준 효과다. 효과가 준 것이 아니면 null이다. modifier가 있으면 이것도 있다.
         SharedPtr<const EffectContributionSource> source{};
     };
 
@@ -64,7 +64,8 @@ public:
     // other의 변경으로 바꾼다. 번호도 같다. 오류: 할당 실패. 그때는 그대로다.
     Result<void> TryCopyFrom(const AttributeAggregate& other) noexcept;
 
-    // 크기와 듣는지를 바꾼다. 셈에 쓰는 값이 달라졌으면 참이다. 크기는 유한해야 한다.
+    // 크기와 듣는지를 바꾼다. 둘 가운데 하나라도 달라졌으면 참이다. 꺼진 변경의 크기도 다른
+    // 효과가 읽는 값에 들 수 있다. 크기는 유한해야 한다.
     bool Update(uint64 id, float magnitude, bool active) noexcept;
 
     bool IsEmpty() const noexcept {

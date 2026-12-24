@@ -196,6 +196,8 @@ Result<void> AbilityEffectReader::ReadStacking(const AbilityEffect& effect, Obje
                                                AbilityEffectTemplate& out,
                                                Array<ObjectHandle>& overflow) noexcept {
     out.stacking = effect.stacking;
+    // 쌓지 않는 효과도 한 번에 여럿을 적용할 수 있다(AbilityEffectSpec::SetStackCount).
+    out.scaleByStacks = effect.scaleByStacks;
     if (effect.stacking == EffectStacking::None) {
         // 나머지는 쓰지 않는 칸이다.
         return Result<void>::Success();
@@ -205,7 +207,6 @@ Result<void> AbilityEffectReader::ReadStacking(const AbilityEffect& effect, Obje
     out.stackDuration = effect.stackDuration;
     out.stackPeriod = effect.stackPeriod;
     out.stackExpiration = effect.stackExpiration;
-    out.scaleByStacks = effect.scaleByStacks;
     out.denyOverflow = effect.denyOverflow;
     out.clearOnOverflow = effect.clearOnOverflow;
 

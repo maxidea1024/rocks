@@ -90,8 +90,9 @@ TEST(AttributeAggregate_RemoveAndUpdate) {
     const uint64 off = Put(aggregate, AttributeOp::Add, 4.0f, 0, false);
     CHECK(first != 0 && second != 0 && first != second && All(aggregate, 0.0f) == 3.0f);
 
-    // 셈이 달라질 때만 바뀐 것이다. 꺼진 변경의 크기는 셈에 들지 않는다.
-    CHECK(!aggregate.Update(first, 1.0f, true) && !aggregate.Update(off, 8.0f, false));
+    CHECK(!aggregate.Update(first, 1.0f, true) && !aggregate.Update(off, 4.0f, false));
+    // 꺼진 변경의 크기도 다른 효과가 읽는 값에 들 수 있으므로 바뀐 것이다.
+    CHECK(aggregate.Update(off, 8.0f, false) && All(aggregate, 0.0f) == 3.0f);
     CHECK(aggregate.Update(off, 8.0f, true) && All(aggregate, 0.0f) == 11.0f);
     CHECK(aggregate.Update(second, 3.0f, true) && All(aggregate, 0.0f) == 12.0f);
 
