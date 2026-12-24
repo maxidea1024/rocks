@@ -252,17 +252,33 @@ TEST(RendererShaders_MaterialBundlePolytePasses) {
     translucent.blendMode = BlendMode::Translucent;
     CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, translucent));
 
-    // 깊이를 정하는 머티리얼은 머티리얼 래스터 둘도 있어야 한다(Polyte 5.7절).
+    // 깊이를 정하는 머티리얼은 머티리얼 래스터 둘도, velocity를 바꾸는 머티리얼은 velocity 둘도
+    // 있어야 한다(Polyte 5.7절과 6.1.2절).
     const shader::ShaderTypeName withRaster[] = {
         render::GBufferVertexType, render::GBufferPixelType, render::PolyteMaterialRasterVertexType,
         render::PolyteMaterialRasterPixelType};
+    const shader::ShaderTypeName withVelocity[] = {render::GBufferVertexType,
+                                                   render::GBufferPixelType,
+                                                   render::VelocityMaterialVertexType,
+                                                   render::VelocityMaterialPixelType,
+                                                   render::PolyteMaterialRasterVertexType,
+                                                   render::PolyteMaterialRasterPixelType};
     BundleSet raster(withRaster, deferred, 5, shader::ShaderFeaturePixelStorage, polyte);
-    REQUIRE(raster.ready);
+    BundleSet velocity(withVelocity, deferred, 5, shader::ShaderFeaturePixelStorage, polyte);
+    REQUIRE(raster.ready && velocity.ready);
+    material::MaterialShaderTraitsFixed masked = UnlitTraits();
+    masked.usesOpacityMask = true;
     material::MaterialShaderTraitsFixed offset = UnlitTraits();
     offset.usesWpo = true;
-    CHECK(render::MaterialHasPolytePasses(*raster.set, Bundle, offset));
+    material::MaterialShaderTraitsFixed responsive = UnlitTraits();
+    responsive.usesTemporalResponsiveness = true;
+    CHECK(render::MaterialHasPolytePasses(*raster.set, Bundle, masked));
     CHECK(render::MaterialHasPolytePasses(*raster.set, Bundle, opaque));
-    CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, offset));
+    CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, masked));
+    CHECK(render::MaterialHasPolytePasses(*velocity.set, Bundle, offset));
+    CHECK(render::MaterialHasPolytePasses(*velocity.set, Bundle, responsive));
+    CHECK(!render::MaterialHasPolytePasses(*raster.set, Bundle, offset));
+    CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, responsive));
 }
 
 // 후처리 영역은 전체 화면 PS 하나가 있어야 한다(51.9.6절 PP6c). 메시 pass 타입으로는 불완전이다.

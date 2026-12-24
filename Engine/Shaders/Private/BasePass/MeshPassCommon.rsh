@@ -76,6 +76,21 @@ float3 MeshPassMaterialTranslatedPosition(VertexInputAttributes input, VertexInp
     return translated;
 }
 
+#if VERTEX_INPUT_PREVIOUS_POSITION
+// 이전 프레임의 카메라 상대 위치다: 이전 변환의 위치에 이전 프레임 WPO를 더한다. 끄기와 최대 변위는 현재
+// 프레임의 판정을 쓴다(UE도 판정은 하나다).
+float3 MeshPassPreviousTranslatedPosition(VertexInputAttributes input, VertexInputIntermediates intermediates) {
+    float3 translated = intermediates.previousTranslatedWorldPosition;
+#if MATERIAL_USES_WPO
+    const MaterialVertexInputs inputs = VertexInputGetMaterialVertexInputs(input, intermediates);
+    MaterialVertexResult previous = (MaterialVertexResult)0;
+    EvaluateMaterialVertexPrevious(inputs, previous);
+    translated += MeshPassLimitWorldOffset(intermediates.instance, previous.worldPositionOffset);
+#endif
+    return translated;
+}
+#endif
+
 // 머티리얼 VS의 clip 위치다. 하늘 재질은 직교 view에서 먼 평면보다 멀면 깊이를 먼 평면으로 막는다(53.6절 —
 // UE BasePassVertexShader.usf:66 MATERIAL_IS_SKY). 직교는 w가 1이고 reversed-Z라 z < 0이 먼 평면 밖이다.
 float4 MeshPassClipPosition(float3 translated) {

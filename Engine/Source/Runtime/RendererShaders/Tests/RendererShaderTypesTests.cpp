@@ -585,9 +585,11 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK(type->materialShouldCompile != nullptr);
         CHECK(type->shouldCompile == nullptr);
         // View·Scene·MeshPass·MeshDraw·SkyLight·SkyAtmosphere·ForwardScreenSpaceReflections(34.2절
-        // RS10d)다. GBuffer 타입은 Polyte 표면 자원도 있다(Polyte 6.2.3절).
-        const bool surface =
-            name == StringView("GBufferVertex") || name == StringView("GBufferPixel");
+        // RS10d)다. GBuffer와 velocity 타입은 Polyte 표면 자원도 있다(Polyte 6.2.3절).
+        const bool surface = name == StringView("GBufferVertex") ||
+                             name == StringView("GBufferPixel") ||
+                             name == StringView("VelocityMaterialVertex") ||
+                             name == StringView("VelocityMaterialPixel");
         CHECK(type->parameterLayouts.Size() == (surface ? 8u : 7u));
     }
 
@@ -1061,7 +1063,8 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
     }
 }
 
-// Polyte 정점 입력은 base pass 넷만, 64 bit 이미지가 있는 형식에서만 컴파일한다(Polyte 6.2.3절).
+// Polyte 정점 입력은 base pass 넷, 머티리얼 래스터 둘, 머티리얼 velocity 둘만, 64 bit 이미지가 있는
+// 형식에서만 컴파일한다(Polyte 6.2.3절).
 TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
     const shader::ShaderVertexInputType& polyte = render::RendererVertexInputTypes()[8];
     REQUIRE(polyte.id == render::PolyteVertexInputName.hash && polyte.shouldCompile != nullptr);
@@ -1085,7 +1088,71 @@ TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
             }
         }
 
-        CHECK(compiled == (supported ? 6u : 0u));
+        CHECK(compiled == (supported ? 8u : 0u));
+    }
+}
+
+// 머티리얼이 깊이나 velocity를 정할 때만 그 pass의 Polyte 판이 더해진다(Polyte 5.7절과 6.1.2절).
+TEST(RendererShaders_PolytePassesFollowTheTraits) {
+    struct Case {
+        bool wpo = false;
+        bool pdo = false;
+        bool mask = false;
+        bool responsive = false;
+        bool motionOffset = false;
+        usize raster = 0;
+        usize velocity = 0;
+    };
+
+    const Case cases[] = {{},
+                          {.wpo = true, .raster = 2, .velocity = 2},
+                          {.pdo = true, .raster = 2, .velocity = 2},
+                          {.mask = true, .raster = 2},
+                          {.responsive = true, .velocity = 2},
+                          {.motionOffset = true, .velocity = 2}};
+    for (const bool engineDefault : {false, true}) {
+        for (const Case& value : cases) {
+            MaterialShaderTraits traits(manager_test::TestAllocator());
+            traits.shadingModels = Bit(ShadingModel::DefaultLit);
+            traits.engineDefaultMaterial = engineDefault;
+            traits.usesWpo = value.wpo;
+            traits.usesPdo = value.pdo;
+            traits.usesOpacityMask = value.mask;
+            traits.blendMode = value.mask ? BlendMode::Masked : BlendMode::Opaque;
+            traits.usesTemporalResponsiveness = value.responsive;
+            traits.usesMotionVectorOffset = value.motionOffset;
+            const Array<uint8> bytes = TraitsBytes(traits);
+            for (const uint32 paths :
+                 {shader::ShaderRenderPathForwardPlus, shader::ShaderRenderPathDeferred}) {
+                shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+                facts.renderPaths = paths;
+                Array<shader::ShaderLibraryCombination> plans(manager_test::TestAllocator());
+                REQUIRE(shader::EnumerateMaterialShaderCombinations(
+                    render::RendererShaderTypes(), render::RendererVertexInputTypes(), facts,
+                    bytes.View(), 7, false, plans));
+                usize raster = 0;
+                usize velocity = 0;
+                for (const shader::ShaderLibraryCombination& plan : plans) {
+                    if (plan.vertexInputType != render::PolyteVertexInputName.hash) {
+                        continue;
+                    }
+
+                    const uint64 type = plan.type->nameHash;
+                    raster += type == render::PolyteMaterialRasterVertexType.hash ||
+                                      type == render::PolyteMaterialRasterPixelType.hash
+                                  ? 1u
+                                  : 0u;
+                    velocity += type == render::VelocityMaterialVertexType.hash ||
+                                        type == render::VelocityMaterialPixelType.hash
+                                    ? 1u
+                                    : 0u;
+                }
+
+                const bool deferred = paths == shader::ShaderRenderPathDeferred;
+                CHECK(raster == (deferred ? value.raster : 0u));
+                CHECK(velocity == (deferred ? value.velocity : 0u));
+            }
+        }
     }
 }
 

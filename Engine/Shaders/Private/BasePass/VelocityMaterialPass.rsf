@@ -12,6 +12,9 @@
 //
 // 픽셀 셰이더가 머티리얼 값을 읽는 것은 마스크·PDO·반투명·temporal 반응성·motion vector offset뿐이다. 모두
 // 없으면(WPO만) VS가 현재·이전 clip 위치만 낸다.
+//
+// 정점 입력 Polyte는 셰이딩 타일을 그려 visibility buffer의 보이는 픽셀에 쓴다(Docs/Design/Polyte 6.1.2절). 마스크와
+// PDO는 래스터가 이미 끝냈으므로 버리지도 깊이를 내지도 않는다.
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 0
@@ -36,19 +39,6 @@
     (MATERIAL_USES_OPACITY_MASK || MATERIAL_USES_PIXEL_DEPTH_OFFSET || VELOCITY_PASS_TRANSLUCENT ||        \
      VELOCITY_PASS_RESPONSIVENESS || VELOCITY_PASS_MOTION_OFFSET)
 
-// 이전 프레임의 카메라 상대 위치다: 이전 변환의 위치에 이전 프레임 WPO를 더한다. 끄기와 최대 변위는 현재
-// 프레임의 판정을 쓴다(UE도 판정은 하나다).
-float3 VelocityPreviousTranslatedPosition(VertexInputAttributes input, VertexInputIntermediates intermediates) {
-    float3 translated = intermediates.previousTranslatedWorldPosition;
-#if MATERIAL_USES_WPO
-    const MaterialVertexInputs inputs = VertexInputGetMaterialVertexInputs(input, intermediates);
-    MaterialVertexResult previous = (MaterialVertexResult)0;
-    EvaluateMaterialVertexPrevious(inputs, previous);
-    translated += MeshPassLimitWorldOffset(intermediates.instance, previous.worldPositionOffset);
-#endif
-    return translated;
-}
-
 float4 VelocityCurrentClip(float3 translatedWorldPosition) {
     return mul(float4(translatedWorldPosition, 1.0), translatedWorldToClipNoJitter);
 }
@@ -57,7 +47,77 @@ float4 VelocityPreviousClip(float3 previousTranslatedWorldPosition) {
     return mul(float4(previousTranslatedWorldPosition, 1.0), prevTranslatedWorldToClipNoJitter);
 }
 
-#if VELOCITY_PASS_PIXEL_READS_MATERIAL
+// 이 화소의 표시다: 물체의 화소 애니메이션 표시에 머티리얼의 temporal 반응성(UE EncodeVelocityToTexture — 0보다
+// 크면 bit 0, 0.5보다 크면 bit 1도)을 더한다.
+float VelocityPixelFlags(MaterialInputs inputs) {
+    float flags = MeshDrawVelocityFlags();
+#if VELOCITY_PASS_RESPONSIVENESS
+    const float responsiveness = EvaluateMaterialCustomOutput_TemporalResponsivenessOutput0(inputs).x;
+    flags = responsiveness > 0.0 ? VelocityPixelAnimation : flags;
+    flags += responsiveness > 0.5 ? VelocityStrongResponsiveness : 0.0;
+#endif
+    return flags;
+}
+
+// 화소 하나의 clip 위치(jitter 없음)들이다.
+struct VelocityClips {
+    float4 current;
+    float4 previous;
+#if VELOCITY_PASS_MOTION_OFFSET
+    // motion vector offset을 더한 표면이다.
+    float4 moved;
+#endif
+};
+
+VelocityClips MakeVelocityClips(MaterialInputs inputs, VertexInputVaryings varyings) {
+    VelocityClips clips;
+    clips.current = VelocityCurrentClip(varyings.translatedWorldPosition.xyz);
+    clips.previous = VelocityPreviousClip(VertexInputGetPreviousPosition(varyings));
+#if VELOCITY_PASS_MOTION_OFFSET
+    clips.moved = VelocityCurrentClip(varyings.translatedWorldPosition.xyz +
+                                      EvaluateMaterialCustomOutput_MotionVectorWorldOffsetOutput0(inputs).xyz);
+#endif
+    return clips;
+}
+
+// PDO가 민 깊이에서 되구한 view 깊이 이동을 모든 clip의 w에 더한다(UE VelocityShader.usf — 원근 배율과 clamp가 든
+// 값이다). screenPosition은 밀기 전의 것이다. 직교 투영은 화면 위치가 깊이와 무관해 그대로다.
+void PushVelocityClips(inout VelocityClips clips, float4 screenPosition, float pushedDepth) {
+    const float push = MaterialPassIsOrthographicView() ? 0.0 : screenPosition.z / pushedDepth - screenPosition.w;
+    clips.current.w += push;
+    clips.previous.w += push;
+#if VELOCITY_PASS_MOTION_OFFSET
+    clips.moved.w += push;
+#endif
+}
+
+#if defined(MESH_PASS_POLYTE)
+MeshPassPixelInput VelocityMaterialVertex(MeshPassVertexInput input, uint instanceId : SV_InstanceID) {
+    return MeshPassStageVertex(input, instanceId);
+}
+
+// 이 bin의 픽셀 가운데 velocity를 쓰는 인스턴스의 것만 쓴다. 나머지는 앞 pass의 값이 남는다.
+void VelocityMaterialPixel(MeshPassPixelInput stage, out float4 velocity : SV_Target0
+#if VELOCITY_PASS_MOTION_OFFSET
+                           ,
+                           out float2 motionOffset : SV_Target1
+#endif
+) {
+    const MeshPassPolytePixel surface = MeshPassPolyteStagePixel(stage.position.xy);
+    if ((surface.draw.flags & PolyteWritesVelocity) == 0u) {
+        discard;
+    }
+
+    VelocityClips clips = MakeVelocityClips(surface.inputs, surface.varyings);
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+    PushVelocityClips(clips, surface.inputs.screenPosition, surface.depth);
+#endif
+    velocity = EncodeSceneVelocity(clips.current, clips.previous, VelocityPixelFlags(surface.inputs));
+#if VELOCITY_PASS_MOTION_OFFSET
+    motionOffset = EncodeVelocity(clips.current, clips.moved);
+#endif
+}
+#elif VELOCITY_PASS_PIXEL_READS_MATERIAL
 VertexInputVaryings VelocityMaterialVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
     MaterialVertexResult result;
@@ -65,7 +125,7 @@ VertexInputVaryings VelocityMaterialVertex(VertexInputAttributes input, uint ins
     VertexInputVaryings varyings =
         VertexInputGetVaryings(input, intermediates, result, translated,
                                MeshPassRasterClipPosition(intermediates, translated));
-    VertexInputSetPreviousPosition(varyings, VelocityPreviousTranslatedPosition(input, intermediates));
+    VertexInputSetPreviousPosition(varyings, MeshPassPreviousTranslatedPosition(input, intermediates));
     return varyings;
 }
 
@@ -83,21 +143,7 @@ void VelocityClipTranslucent(MaterialInputs inputs) {
 #endif
 }
 
-// 이 화소의 표시다: 물체의 화소 애니메이션 표시에 머티리얼의 temporal 반응성(UE EncodeVelocityToTexture — 0보다
-// 크면 bit 0, 0.5보다 크면 bit 1도)을 더한다.
-float VelocityPixelFlags(MaterialInputs inputs) {
-    float flags = MeshDrawVelocityFlags();
-#if VELOCITY_PASS_RESPONSIVENESS
-    const float responsiveness = EvaluateMaterialCustomOutput_TemporalResponsivenessOutput0(inputs).x;
-    flags = responsiveness > 0.0 ? VelocityPixelAnimation : flags;
-    flags += responsiveness > 0.5 ? VelocityStrongResponsiveness : 0.0;
-#endif
-    return flags;
-}
-
-// 마스크는 depth pass와 같은 규칙으로 버린다. PDO는 depth pass와 같은 깊이를 내고, 그 깊이에서 되구한
-// view 깊이 이동을 현재와 이전 clip의 w에 같이 더한다(UE VelocityShader.usf — 원근 배율과 clamp가 든
-// 값이다). 직교 투영은 화면 위치가 깊이와 무관해 그대로다.
+// 마스크는 depth pass와 같은 규칙으로 버리고, PDO는 depth pass와 같은 깊이를 낸다.
 void VelocityMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
                            out float4 velocity : SV_Target0
 #if VELOCITY_PASS_MOTION_OFFSET
@@ -120,29 +166,15 @@ void VelocityMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : SV_I
     MeshPassClipMask(inputs);
 #endif
     VelocityClipTranslucent(inputs);
-    float4 currentClip = VelocityCurrentClip(varyings.translatedWorldPosition.xyz);
-    float4 previousClip = VelocityPreviousClip(VertexInputGetPreviousPosition(varyings));
-#if VELOCITY_PASS_MOTION_OFFSET
-    float4 offsetClip =
-        VelocityCurrentClip(varyings.translatedWorldPosition.xyz +
-                            EvaluateMaterialCustomOutput_MotionVectorWorldOffsetOutput0(inputs).xyz);
-#endif
+    VelocityClips clips = MakeVelocityClips(inputs, varyings);
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
     const float4 screenPosition = inputs.screenPosition;
     depth = MeshPassApplyPixelDepthOffset(inputs);
-    if (!MaterialPassIsOrthographicView()) {
-        const float offset = screenPosition.z / depth - screenPosition.w;
-        currentClip.w += offset;
-        previousClip.w += offset;
-#if VELOCITY_PASS_MOTION_OFFSET
-        offsetClip.w += offset;
+    PushVelocityClips(clips, screenPosition, depth);
 #endif
-    }
-
-#endif
-    velocity = EncodeSceneVelocity(currentClip, previousClip, VelocityPixelFlags(inputs));
+    velocity = EncodeSceneVelocity(clips.current, clips.previous, VelocityPixelFlags(inputs));
 #if VELOCITY_PASS_MOTION_OFFSET
-    motionOffset = EncodeVelocity(currentClip, offsetClip);
+    motionOffset = EncodeVelocity(clips.current, clips.moved);
 #endif
 #if VELOCITY_PASS_TRANSLUCENT
     velocity = (MeshDraw.drawFlags & MESH_DRAW_FLAG_VELOCITY_FROM_DEPTH) != 0u
@@ -166,7 +198,7 @@ VelocityMaterialVaryings VelocityMaterialVertex(VertexInputAttributes input, uin
     VelocityMaterialVaryings varyings;
     varyings.position = MeshPassRasterClipPosition(intermediates, translated);
     varyings.currentClip = VelocityCurrentClip(translated);
-    varyings.previousClip = VelocityPreviousClip(VelocityPreviousTranslatedPosition(input, intermediates));
+    varyings.previousClip = VelocityPreviousClip(MeshPassPreviousTranslatedPosition(input, intermediates));
     return varyings;
 }
 

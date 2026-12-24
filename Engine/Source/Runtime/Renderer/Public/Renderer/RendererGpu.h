@@ -144,6 +144,7 @@ struct MaterialDraw;
 struct MorphFrameData;
 namespace polyte_bins {
 struct Draw;
+struct TilePassInputs;
 } // namespace polyte_bins
 struct RenderMesh;
 class RenderScene;
@@ -2374,14 +2375,13 @@ private:
         // skinned와 같은 규칙).
         UniquePtr<MaterialGpu> particles[ParticleShapeCount];
         bool particleFallbackReported[ParticleShapeCount] = {};
-        // Polyte 정점 입력의 GBuffer pass와, depth 자리의 머티리얼 래스터다(Docs/Design/Polyte
-        // 6.2.3절과 5.7절).
+        // Polyte 정점 입력의 GBuffer pass와 velocity pass, depth 자리의 머티리얼 래스터다
+        // (Docs/Design/Polyte 6.2.3절, 6.1.2절, 5.7절).
         // RenderMaterial::polyteShaders가 거짓이면 null이다.
         UniquePtr<MaterialGpu> polyte;
     };
 
-    // Polyte 정점 입력의 GBuffer pass와 머티리얼 래스터를 target에 연다. 실패 원인 또는
-    // nullptr이다.
+    // Polyte 정점 입력의 pass(MaterialGpu::polyte)를 target에 연다. 실패 원인 또는 nullptr이다.
     const char* PreparePolytePasses(graphics::Device& device, const RenderMaterial& found,
                                     uint32 textureCount, uint32 renderPaths,
                                     MaterialGpu& target) noexcept;
@@ -2770,29 +2770,38 @@ private:
                                          const PolyteMaterialClusterOutput& clusters,
                                          GraphPassAccesses& accesses,
                                          Array<ImportedTexture>& importedTextures) noexcept;
-    // Polyte 픽셀을 머티리얼로 칠하는 pass의 입력이다(Docs/Design/Polyte 6.2.3절).
+    // Polyte 픽셀을 머티리얼로 칠하는 pass가 쓰는 대상이다(Docs/Design/Polyte 6.2.3절).
     struct PolyteBasePassInputs {
-        const PolyteViewInputs* view = nullptr;
-        const PolyteViewOutput* drawn = nullptr;
-        Span<const PolyteShadingBin> bins;
-        IntVec2 bufferSize;
         // 보통 메시의 base pass가 쓴 색 대상이다(Load).
         Span<const GraphColorTarget> targets;
         // 다층 저장 view의 저장 이미지다(아니면 null).
         GraphTextureView layeredStorage;
         bool gbufferD = false;
-        const SharedConstantBindings* bindings = nullptr;
-        const MeshPassParameters* parameters = nullptr;
-        graphics::Viewport viewport;
-        graphics::ScissorRect scissor;
     };
 
     // 보통 메시의 base pass 바로 뒤에 부른다. accesses에는 부르는 쪽이 parameters가 읽는 자원을
     // 미리 선언한다. 갖추지 못한 머티리얼의 픽셀은 칠하지 않는다(그 이유는 로그에 한 번). 오류:
-    // 타일 목록·그래프 기록 실패.
-    Result<void> AddPolyteBasePass(const SceneGpuFrame& frame, const PolyteBasePassInputs& inputs,
-                                   GraphPassAccesses& accesses,
+    // 할당·그래프 기록 실패.
+    Result<void> AddPolyteBasePass(const SceneGpuFrame& frame,
+                                   const polyte_bins::TilePassInputs& tiles,
+                                   const PolyteBasePassInputs& inputs, GraphPassAccesses& accesses,
                                    Array<ImportedTexture>& importedTextures) noexcept;
+    // bin의 velocity를 머티리얼 셰이더로 쓰면 그 머티리얼이다(Docs/Design/Polyte 6.1.2절).
+    // motionVectorOffset은 offset도 쓰는 머티리얼을 찾는가, 쓰지 않는 머티리얼을 찾는가다. 아니면
+    // nullptr이다.
+    MaterialGpu* PolyteVelocityMaterialOf(graphics::Device& device, const PolyteShadingBin& bin,
+                                          bool motionVectorOffset) noexcept;
+    // AddPolyteMaterialVelocity가 그릴 bin이 있는가다. 머티리얼을 준비한다.
+    bool NeedsPolyteMaterialVelocity(graphics::Device& device, Span<const PolyteShadingBin> bins,
+                                     bool motionVectorOffset) noexcept;
+    // 머티리얼이 velocity를 바꾸는 Polyte 픽셀을 다시 쓴다. Polyte의 velocity pass 뒤에 부르고
+    // targets는 velocity와, motionVectorOffset이면 offset이다(모두 Load). accesses의 규칙과 오류는
+    // AddPolyteBasePass와 같다.
+    Result<void> AddPolyteMaterialVelocity(const SceneGpuFrame& frame,
+                                           const polyte_bins::TilePassInputs& tiles,
+                                           Span<const GraphColorTarget> targets,
+                                           bool motionVectorOffset, GraphPassAccesses& accesses,
+                                           Array<ImportedTexture>& importedTextures) noexcept;
     // 다층 저장 view가 그리는 머티리얼의 저장을 합친 값이다(단어 수는 최댓값).
     LayeredMaterialUse ViewLayeredUse(graphics::Device& device,
                                       Span<const InstanceBatch> batches) noexcept;

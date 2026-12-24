@@ -8,7 +8,6 @@
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderData/RenderMeshDesc.h>
-#include <RenderGraph/GraphParameterCollector.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/LayeredSurfaceTargets.h>
 #include <Renderer/PolyteShadingGpu.h>
@@ -23,7 +22,6 @@
 #include <RendererShaders/RendererShaderTypes.h>
 
 #include "PolyteBinDraws.h"
-#include "RadiaLightingPasses.h"
 #include "RendererMaterialDraw.h"
 
 namespace rocks::render {
@@ -31,18 +29,6 @@ namespace rocks::render {
 namespace polyte_base_pass {
 
 TraceScopeName PassName("Renderer.BasePass.Polyte");
-
-// 머티리얼 깊이가 bin의 값과 같은 픽셀만 칠한다. 쓰는 대상은 보통 메시의 base pass와 같다.
-void SetFixedState(graphics::PipelineDesc& state) noexcept {
-    state.depthFormat = PolyteMaterialDepthFormat;
-    state.depthStencil.depthTest = true;
-    state.depthStencil.depthWrite = false;
-    state.depthStencil.depthCompare = graphics::CompareFunction::Equal;
-    state.raster.cullMode = graphics::CullMode::None;
-    state.sampleCount = 1;
-    state.drawConstantBytes = sizeof(MeshDrawConstants);
-    state.bindings = PolyteMeshPassBindingNames();
-}
 
 } // namespace polyte_base_pass
 
@@ -76,6 +62,16 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
         }
 
         target.hasDepth = true;
+    }
+
+    // 6.1.2절
+    if (PolyteMaterialVelocityNeeded(found.traits)) {
+        if (const char* reason = open(VelocityMaterialVertexType, VelocityMaterialPixelType,
+                                      surface, target.velocity)) {
+            return reason;
+        }
+
+        target.hasVelocity = true;
     }
 
     // 두 저장의 조건은 보통 메시의 것과 같다(PrepareMaterial).
@@ -145,32 +141,20 @@ bool RendererGpu::RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteSh
 }
 
 Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
+                                            const polyte_bins::TilePassInputs& tiles,
                                             const PolyteBasePassInputs& inputs,
                                             GraphPassAccesses& accesses,
                                             Array<ImportedTexture>& importedTextures) noexcept {
-    namespace pass = polyte_base_pass;
-    RenderGraph& graph = frame.graph;
-    auto tiles = polyteViews_.AddShadingTiles(frame, *inputs.view, *inputs.drawn, inputs.bins,
-                                              inputs.bufferSize);
-    if (!tiles) {
-        return Result<void>::Failure(tiles.Error());
-    }
-
-    if (tiles.Value().IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    auto draws = graph.Arena().TryNewArray<polyte_bins::Draw>(inputs.bins.Size());
-    auto* polyte = graph.AllocateParameters<PolyteSurfaceParameters>();
-    if (!draws || polyte == nullptr) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    auto draws = frame.graph.Arena().TryNewArray<polyte_bins::Draw>(tiles.bins.Size());
+    if (!draws) {
+        return Result<void>::Failure(draws.Error());
     }
 
     const bool layered = !inputs.layeredStorage.IsNull();
     const graphics::DeviceFeatures& features = frame.device.Caps().features;
     Array<GraphTexture> declared(*allocator_);
     usize drawCount = 0;
-    for (const PolyteShadingBin& bin : inputs.bins) {
+    for (const PolyteShadingBin& bin : tiles.bins) {
         // 준비 실패는 PrepareMaterial이 revision마다 한 번 알린다. Polyte 셰이더가 없는 머티리얼의
         // 섹션은 PolyteSectionTable이 Polyte로 그리지 않는다.
         MaterialGpu* const material = PrepareMaterial(frame.device, bin.key.material);
@@ -191,8 +175,7 @@ Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
             continue;
         }
 
-        graphics::PipelineDesc state;
-        pass::SetFixedState(state);
+        graphics::PipelineDesc state = polyte_bins::TilePassState();
         if (layered) {
             SetLayeredBasePassColorTargets(state);
             state.bindings.writableTextures[0] = LayeredStorageName;
@@ -210,50 +193,13 @@ Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
         return Result<void>::Success();
     }
 
-    radia_lighting::GraphViews views(graph);
-    polyte->polytePages.view = inputs.view->meshes->pages;
-    polyte->polyteVisibleRead.view = views.Read(inputs.drawn->culled.visible);
-    polyte->polyteBinStateRead.view = views.Read(tiles.Value().state);
-    polyte->polyteTileListRead.view = views.Read(tiles.Value().tiles);
-    polyte->polyteVisibilityRead.view = views.Read(inputs.drawn->visibility.texture);
-    if (auto status = views.Status(); !status) {
-        return status;
-    }
-
-    if (auto collected = CollectGraphPassAccesses(
-            accesses, GraphPassKind::Raster,
-            shader::ShaderParameterLayoutOf<PolyteSurfaceParameters>(), polyte, nullptr);
-        !collected) {
-        return collected;
-    }
-
-    for (const GraphColorTarget& target : inputs.targets) {
-        accesses.ColorTarget(target);
-    }
-
-    if (layered) {
-        accesses.TextureView(inputs.layeredStorage, graphics::ResourceAccess::UavGraphics);
-    }
-
-    GraphDepthTarget depth;
-    depth.texture = tiles.Value().materialDepth;
-    depth.depthLoad = GraphLoadAction::Load;
-    depth.readOnly = true;
-    accesses.DepthTarget(depth).Buffer(tiles.Value().arguments,
-                                       graphics::ResourceAccess::IndirectArgs);
-    polyte_bins::PassRecord<PolyteSurfaceParameters> record{
-        Span<const polyte_bins::Draw>(draws.Value().Data(), drawCount), *inputs.bindings};
-    record.parameters = inputs.parameters;
-    record.polyte = polyte;
-    record.arguments = tiles.Value().arguments;
-    record.layeredStorage = inputs.layeredStorage;
-    record.viewport = inputs.viewport;
-    record.scissor = inputs.scissor;
-    record.passName = "base pass";
-    auto added = graph.AddPass(
-        pass::PassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
-        [record](GraphPassContext& context) noexcept { polyte_bins::Execute(context, record); });
-    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    polyte_bins::TilePassTargets targets;
+    targets.colors = inputs.targets;
+    targets.layeredStorage = inputs.layeredStorage;
+    targets.passName = "base pass";
+    return polyte_bins::AddTilePass(frame.graph, polyte_base_pass::PassName, tiles, targets,
+                                    Span<const polyte_bins::Draw>(draws.Value().Data(), drawCount),
+                                    accesses);
 }
 
 } // namespace rocks::render

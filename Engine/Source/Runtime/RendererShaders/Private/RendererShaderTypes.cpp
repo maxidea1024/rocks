@@ -461,8 +461,9 @@ constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc = MakeMaterialPass(
     &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathForwardPlus);
 // GBuffer 거르기는 ForwardOpaque에 형식 조건을 더한 것이다(지원 머티리얼 — 모든 shading model이 두
 // 경로를 가진다, 14.2절. 다만 GBuffer D 모델은 MRT 5가 되는 형식만 — 32.3절 RS9a1).
-// 메시 pass 자원에 Polyte 정점 입력이 표면을 되찾는 자원을 더한 것이다(Docs/Design/Polyte 6.2.3절).
-constexpr shader::ShaderParameterLayout GBufferPassLayouts[] = {
+// 메시 pass 자원에 Polyte 정점 입력이 보이는 표면을 되찾는 자원을 더한 것이다(Docs/Design/Polyte
+// 6.2.3절).
+constexpr shader::ShaderParameterLayout PolyteSurfacePassLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SceneConstants>(),
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
@@ -477,7 +478,7 @@ constexpr shader::ShaderTypeDesc MakeGBufferPass(shader::ShaderTypeName name, St
     shader::ShaderTypeDesc desc =
         MakeMaterialPass(name, GBufferSource, entry, stage, &GBufferPassShouldCompile,
                          shader::ShaderRenderPathDeferred);
-    desc.parameterLayouts = GBufferPassLayouts;
+    desc.parameterLayouts = PolyteSurfacePassLayouts;
     return desc;
 }
 
@@ -541,7 +542,7 @@ constexpr shader::ShaderTypeDesc MakeLayeredGBufferPass(shader::ShaderTypeName n
                                                    &MaterialPassShouldCompile<&OpaquePassNeeded>,
                                                    shader::ShaderRenderPathDeferredLayered);
     desc.requiredFeatures = requiredFeatures;
-    desc.parameterLayouts = GBufferPassLayouts;
+    desc.parameterLayouts = PolyteSurfacePassLayouts;
     return desc;
 }
 
@@ -567,22 +568,45 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyVertexDesc = MakeVelocityPa
 constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc = MakeVelocityPass(
     VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel", shader::ShaderStagePixel);
 
+// Polyte는 Deferred view에서만 그리고, 기본 머티리얼도 velocity를 바꿀 때만이다(Docs/Design/Polyte
+// 6.1.2절).
+bool PolyteVelocityShouldCompile(Span<const uint8> traitsBytes,
+                                 const shader::ShaderFormatFacts& format) noexcept {
+    constexpr uint32 Paths =
+        shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered;
+    material::MaterialShaderTraitsFixed traits;
+    return (format.renderPaths & Paths) != 0 && ReadTraits(traitsBytes, traits) &&
+           PolyteMaterialVelocityNeeded(traits);
+}
+
 // 머티리얼 velocity의 거르기다(53.5절 FU5·54.6절 TS5a): 메시와 입자 정점 입력만이다(지형은
 // velocity pass에 없다).
 bool VelocityMaterialShouldCompile(Span<const uint8> traitsBytes,
                                    shader::VertexInputTypeId vertexInputType, uint32 permutationId,
                                    const shader::ShaderFormatFacts& format) noexcept {
-    return (IsMeshVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType)) &&
+    if (vertexInputType == PolyteVertexInputName.hash &&
+        !PolyteVelocityShouldCompile(traitsBytes, format)) {
+        return false;
+    }
+
+    return (IsMeshVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType) ||
+            vertexInputType == PolyteVertexInputName.hash) &&
            MaterialPassShouldCompile<&VelocityMaterialNeeded>(traitsBytes, vertexInputType,
                                                               permutationId, format);
 }
 
-constexpr shader::ShaderTypeDesc VelocityMaterialVertexDesc =
-    MakeMaterialPass(VelocityMaterialVertexType, VelocityMaterialSource, "VelocityMaterialVertex",
-                     shader::ShaderStageVertex, &VelocityMaterialShouldCompile, 0);
-constexpr shader::ShaderTypeDesc VelocityMaterialPixelDesc =
-    MakeMaterialPass(VelocityMaterialPixelType, VelocityMaterialSource, "VelocityMaterialPixel",
-                     shader::ShaderStagePixel, &VelocityMaterialShouldCompile, 0);
+constexpr shader::ShaderTypeDesc MakeVelocityMaterialPass(shader::ShaderTypeName name,
+                                                          StringView entry, uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(name, VelocityMaterialSource, entry, stage,
+                                                   &VelocityMaterialShouldCompile, 0);
+    desc.parameterLayouts = PolyteSurfacePassLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VelocityMaterialVertexDesc = MakeVelocityMaterialPass(
+    VelocityMaterialVertexType, "VelocityMaterialVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc VelocityMaterialPixelDesc = MakeVelocityMaterialPass(
+    VelocityMaterialPixelType, "VelocityMaterialPixel", shader::ShaderStagePixel);
 // 편집 Wireframe(42.5c절 RN6c)이다: 엔진 타입 둘(정점 입력 축)과 WPO 머티리얼 타입 둘이다.
 constexpr shader::ShaderTypeDesc WireframeVertexDesc = MakeEngineMeshPass(
     WireframeVertexType, WireframeSource, "WireframeVertex", shader::ShaderStageVertex);
@@ -3695,14 +3719,16 @@ bool TerrainVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
            type.nameHash != VelocityMaterialPixelType.hash;
 }
 
-// Polyte는 visibility buffer를 GBuffer로 옮기는 base pass(Docs/Design/Polyte 6.2.3절)와, 머티리얼이
-// 깊이를 정하는 섹션을 visibility buffer에 그리는 pass(5.7절)만 있다.
+// Polyte는 visibility buffer를 GBuffer로 옮기는 base pass(Docs/Design/Polyte 6.2.3절), 머티리얼이
+// 깊이를 정하는 섹션을 visibility buffer에 그리는 pass(5.7절), 머티리얼 velocity(6.1.2절)만 있다.
 bool PolyteVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                                     const shader::ShaderFormatFacts& format) noexcept {
     const bool pass = type.nameHash == GBufferVertexType.hash ||
                       type.nameHash == GBufferPixelType.hash ||
                       type.nameHash == LayeredGBufferVertexType.hash ||
                       type.nameHash == LayeredGBufferPixelType.hash ||
+                      type.nameHash == VelocityMaterialVertexType.hash ||
+                      type.nameHash == VelocityMaterialPixelType.hash ||
                       type.nameHash == PolyteMaterialRasterVertexType.hash ||
                       type.nameHash == PolyteMaterialRasterPixelType.hash;
     return pass && polyte::FormatHasPolyte(format);
@@ -3894,6 +3920,12 @@ bool MotionVectorOffsetPassNeeded(const material::MaterialShaderTraitsFixed& tra
            !SkyPassNeeded(traits);
 }
 
+bool PolyteMaterialVelocityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return OpaqueMaterialVelocityNeeded(traits) &&
+           (traits.usesWpo || traits.usesPdo || traits.usesTemporalResponsiveness ||
+            traits.usesMotionVectorOffset);
+}
+
 bool VelocityMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return OpaqueMaterialVelocityNeeded(traits) || TranslucentVelocityPassNeeded(traits);
 }
@@ -4060,6 +4092,8 @@ bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
     return (gbuffer || layered) &&
            (!raster ||
             (found(PolyteMaterialRasterVertexDesc) && found(PolyteMaterialRasterPixelDesc))) &&
+           (!PolyteMaterialVelocityNeeded(traits) ||
+            (found(VelocityMaterialVertexDesc) && found(VelocityMaterialPixelDesc))) &&
            (!gbuffer || (found(GBufferVertexDesc) && found(GBufferPixelDesc))) &&
            (!layered || (found(LayeredGBufferVertexDesc) && found(LayeredGBufferPixelDesc)));
 }

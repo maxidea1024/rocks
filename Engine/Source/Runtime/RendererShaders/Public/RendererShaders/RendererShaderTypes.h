@@ -1326,6 +1326,10 @@ OpaqueMaterialVelocityNeeded(const material::MaterialShaderTraitsFixed& traits) 
 // 그리는가다.
 ROCKS_RENDERERSHADERS_API bool
 MotionVectorOffsetPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// Polyte로 그린 section의 velocity를 머티리얼 셰이더로 쓰는가다(Docs/Design/Polyte 6.1.2절): 위
+// 조건에 들지만 마스크뿐이면 아니다(래스터가 이미 버렸다).
+ROCKS_RENDERERSHADERS_API bool
+PolyteMaterialVelocityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 반투명 velocity pass(깊이와 velocity를 함께 쓴다 — 54.6절 TS5a)에 그리는가다: 투명 블렌드이고
 // 머티리얼이 켰다(writesVelocity).
 ROCKS_RENDERERSHADERS_API bool
@@ -1459,10 +1463,10 @@ ROCKS_RENDERERSHADERS_API MaterialBundleState MaterialBundlePasses(
     const ShaderSet& set, uint64 bundleId, shader::VertexInputTypeId vertexInputType,
     const material::MaterialShaderTraitsFixed& traits) noexcept;
 
-// 묶음이 Polyte로 셰이딩할 셰이더를 다 가졌는가다(Docs/Design/Polyte 6.2.3절): 집합의 Deferred
-// 경로마다 그 base pass 둘의 Polyte 판이 있어야 한다. Deferred 경로나 Polyte 형식이 없으면
-// 거짓이다. 거짓인 머티리얼을 쓰는 인스턴스는 대체 메시로 그린다. 쿠킹 profile이 Polyte를 켜지 않은
-// 묶음이 그렇다.
+// 묶음이 Polyte로 그릴 셰이더를 다 가졌는가다(Docs/Design/Polyte 6.2.3절): 집합의 Deferred 경로마다
+// 그 base pass 둘의 Polyte 판이 있어야 하고, 머티리얼이 필요로 하면 머티리얼 래스터 둘과 velocity
+// 둘도 있어야 한다. Deferred 경로나 Polyte 형식이 없으면 거짓이다. 거짓인 머티리얼을 쓰는
+// 인스턴스는 대체 메시로 그린다. 쿠킹 profile이 Polyte를 켜지 않은 묶음이 그렇다.
 ROCKS_RENDERERSHADERS_API bool
 MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
                         const material::MaterialShaderTraitsFixed& traits) noexcept;

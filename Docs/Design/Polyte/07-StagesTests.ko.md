@@ -44,7 +44,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 - Sandbox `RunPolyteRasterChecks`(PY6a): 원근에서 섞음, 소프트웨어만, 하드웨어만, Main이 모두 가린 프레임과 직교 둘을 그려 CPU 참조와 구멍을 본다. 거울로 뒤집은 것, 눌린 것, 가까운 평면에 잘린 양면, 숨긴 섹션이 들어 있다. 단위 시험 `PolyteRasterReference_*`는 참조 자신이 틀린 픽셀을 찾는지 본다.
 - 소프트웨어만, 하드웨어만, 섞은 래스터가 CPU 참조(`Renderer/PolyteRasterReference.h`, 배정밀도)와 맞는다. 맞음의 뜻은 둘이다. (1) GPU 픽셀이 가리키는 삼각형은 1/128 픽셀 넓힌 모양으로 그 픽셀 중심을 덮고, 깊이가 그 삼각형 평면의 값과 정해진 오차 안이다. (2) 1/128 픽셀 좁힌 모양으로 픽셀 중심을 덮는 어떤 삼각형도 GPU 깊이보다 오차 넘게 앞에 있지 않다. 반올림이 갈리는 가장자리 픽셀을 빼지 않고도 틀린 픽셀을 모두 잡는다.
 - 닫힌 구를 그린 영상에 구멍(빈 픽셀이 실루엣 안에 있음)이 없다. 세 방식 모두 본다.
-- 자가 검사 장면 PY: 같은 장면을 보통 메시와 Polyte로 그려 비교한다. PY7은 불투명 표면의 GBuffer를 본다. PY8에서 Masked, WPO, 움직이는 인스턴스, 카메라 끊김을 더한다. 섹션 숨김과 가까운 평면은 `RunPolyteRasterChecks`가 이미 본다.
+- 자가 검사 장면 PY: 같은 장면을 보통 메시와 Polyte로 그려 비교한다. 불투명 표면의 GBuffer(PY7)와, Masked, WPO, pixel depth offset, 움직이는 인스턴스의 GBuffer와 velocity(PY8)를 본다. 섹션 숨김과 가까운 평면은 `RunPolyteRasterChecks`가 이미 본다.
 - 두 단계 culling: 벽이 갑자기 사라지는 프레임에 뒤 물체가 바로 보인다.
 - 스트리밍: 자리를 page 4개로 줄여도 구멍이 없고, 요청 결과가 충분해지면 상주 전체와 같은 영상이 된다. 읽기 실패·메시 해제·재등록을 섞는다.
 - 섹션 상태 표(CPU, PY6b): 머티리얼을 바꾸거나 인스턴스를 지우고 다시 만들 때 줄의 값과 자리, 올릴 구간, 넘침. view 후보: Polyte 행은 보통 메시 pass와 가림 후보에 없고 그림자 항목은 남는다.
@@ -52,7 +52,8 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 - 같은 시험의 시각화(PY6c): 그린 화면에 세 종류를 칠한다. 같은 cluster나 삼각형의 픽셀은 색상이 같고 이웃한 것끼리는 대부분 다르다. Raster Mode는 목록의 하드웨어 bit와 맞고, 음영은 구의 법선과 평균 0.05 안에서 맞는다. 가려진 픽셀과 빈 픽셀은 원래 색의 1/4이다.
 - 생성 원문의 기울기(PY7a): 텍스처 좌표의 식마다 golden 원문과, 같은 머티리얼을 두 방식으로 컴파일해 본다. GPU probe는 큰 삼각형 하나에서 하드웨어 미분과 생성한 기울기가 같은지 본다.
 - 머티리얼 래스터(PY8a): Sandbox `RunPolyteMaterialClusterChecks`는 섹션이 둘인 구에서 bin마다 목록에 든 cluster의 집합이 CPU로 센 것과 같은지 본다. 두 섹션이 bin 하나를 쓰는 cluster는 한 번만 들고, Main과 Post가 나눠 고른 프레임은 단계마다 자기 것만 든다. 목록이 짧으면 들어간 만큼만 그리고 필요한 수가 카운터에 남는다. 용량이 그 수로 자라는 것은 단위 시험 `PolyteCullCounters_*`가 본다. `RunPolyteRasterChecks`에는 고정 래스터가 건너뛰는 머티리얼 래스터 섹션이 들어 있다. 픽셀의 그림은 PY8b의 장면 PY가 본다.
-- 머티리얼 velocity(PY8b): 장면 PY에서 WPO, pixel depth offset, temporal 반응성, motion vector offset을 보통 메시와 견준다. 멈춘 인스턴스에는 표지가 남는다.
+- 머티리얼 velocity(PY8b): 장면 PY의 움직이는 판이 velocity(이동, 깊이 비, 화소 표시)를 보통 메시와 픽셀마다 견준다. 왼쪽 구는 변환이 움직이고 위 반구는 Masked, 아래 반구는 motion vector offset과 temporal 반응성이다. 오른쪽 구는 서 있고 위 반구만 WPO(시간)와 pixel depth offset으로 움직이며 아래 반구는 `M_PolyteAttributes`다. GBuffer 저장은 prepass가 있을 때와 없을 때를 모두 봐서 타일을 만드는 두 자리를 지난다. 움직임은 8프레임마다 되풀이해 page가 다 올라오는 프레임이 달라도 같은 자리를 견준다. 멈춘 판에서는 velocity 전체에 표지가 남는다. 첫 프레임은 이전 프레임이 없는 view라 velocity pass 없이 지난다.
+- 어느 pass를 컴파일하는지(CPU, PY8): 머티리얼의 WPO, pixel depth offset, Masked, 반응성, offset마다 머티리얼 래스터와 velocity의 `Polyte` 판이 있어야 할 때만 있는지 보고, 묶음에 하나가 빠지면 대체 메시로 가는지 본다.
 - 셰이딩 bin(CPU, PY7b): 같은 키는 같은 번호, 섹션이 없어지면 번호를 다시 씀, 플래그만 바뀐 행도 다시 올림, 넘침. Sandbox `RunPolyteShadingChecks`: 타일 목록에 적힌 (타일, bin)의 집합이 머티리얼 깊이를 CPU로 센 것과 정확히 같고 겹친 것이 없다. 스텐실은 받는 bin의 보이는 픽셀에만 선다.
 - 자가 검사 장면 PY {76}(PY7c): 구 둘을 보통 메시와 Polyte로 그려 GBuffer와 장면 색을 픽셀마다 견준다. 왼쪽 구는 tangent를 담았고, 오른쪽 구는 tangent를 UV에서 만들며 음수 배율로 눌린 변환이다. 구마다 위 반구는 `M_PolyteAttributes`, 아래 반구는 엔진 기본 머티리얼이다. 광원은 없고, Polyte는 원래 삼각형을 그대로 고르게 한다. GBuffer 저장과 Layered 저장을 모두 본다. `M_PolyteAttributes`는 UV 둘, 정점 색, tangent 공간 법선, `Ddx`와 `Ddy`를 GBuffer의 다른 자리에 그대로 내보내므로 속성 하나가 틀리면 어느 것인지 바로 드러난다. 기울기는 emissive로 견준다. 두 그림은 프레임 번호가 8로 나눠 같은 나머지인 프레임에서 읽는다. Layered 저장이 프레임마다 다른 잡음으로 값을 흩기 때문이다.
 - 쿠킹과 등록(CPU, PY7c): 프로필을 켜면 usage가 더해지고 꺼지면 그대로다. 묶음에 `Polyte` 셰이더가 있는지, 없는 머티리얼을 쓰는 행이 대체 메시로 갔다가 셰이더가 생기면 돌아오는지 본다. `Polyte` 정점 입력으로 GBuffer pass 둘이 컴파일되고 64비트 이미지가 없는 형식에서는 등록되지 않는다.

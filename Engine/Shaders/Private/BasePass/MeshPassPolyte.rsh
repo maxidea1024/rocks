@@ -45,7 +45,12 @@ MeshPassTriangle MeshPassPolyteTriangle(PolyteDrawCluster draw, uint triangleInd
     MeshPassTriangle result;
     [unroll]
     for (uint corner = 0u; corner < 3u; ++corner) {
-        const VertexInputVaryings vertex = MeshPassMaterialVertex(attributes.corners[corner], draw.row);
+        const VertexInputAttributes input = attributes.corners[corner];
+        VertexInputVaryings vertex = MeshPassMaterialVertex(input, draw.row);
+#if VERTEX_INPUT_PREVIOUS_POSITION
+        VertexInputSetPreviousPosition(
+            vertex, MeshPassPreviousTranslatedPosition(input, VertexInputGetIntermediates(input, draw.row)));
+#endif
         result.vertices[corner] = vertex;
         result.clip[corner] = vertex.position;
     }
@@ -53,12 +58,16 @@ MeshPassTriangle MeshPassPolyteTriangle(PolyteDrawCluster draw, uint triangleInd
     return result;
 }
 
-// 삼각형 위 한 자리의 머티리얼 입력이다. corner는 0 = 이 픽셀, 1 = 오른쪽, 2 = 아래다.
-MaterialInputs MeshPassPolyteInputs(MeshPassTriangle surface, float3 weights, float2 pixel, uint corner,
-                                    bool isFrontFace) {
+// 삼각형 위 한 자리의 정점 값이다.
+VertexInputVaryings MeshPassPolyteVaryings(MeshPassTriangle surface, float3 weights, float2 pixel) {
     VertexInputVaryings varyings = VertexInputInterpolate(surface.vertices, weights);
     const float4 clip = surface.clip[0] * weights.x + surface.clip[1] * weights.y + surface.clip[2] * weights.z;
     varyings.position = float4(pixel, clip.z / clip.w, clip.w);
+    return varyings;
+}
+
+// 그 자리의 머티리얼 입력이다. corner는 0 = 이 픽셀, 1 = 오른쪽, 2 = 아래다.
+MaterialInputs MeshPassPolyteInputs(VertexInputVaryings varyings, uint corner, bool isFrontFace) {
     MaterialInputs inputs = VertexInputGetMaterialInputs(varyings, isFrontFace);
     inputs.derivativeCorner = corner;
     MaterialPassStoreTexCoords(corner);
@@ -72,26 +81,44 @@ void MeshPassFinishNeighbor(inout MaterialInputs neighbor, MaterialInputs inputs
     neighbor.reflectionVector = VertexInputReflectionVector(neighbor);
 }
 
-// SV_IsFrontFace는 타일 사각형의 것이라 쓰지 않는다.
-MaterialInputs MeshPassStagePixelInputs(MeshPassPixelInput stage, bool isTileFrontFace) {
-    const float2 place = stage.position.xy - viewRectMin;
+// 보이는 픽셀 하나다.
+struct MeshPassPolytePixel {
+    PolyteDrawCluster draw;
+    // 래스터가 남긴 깊이다(PDO가 민 뒤다).
+    float depth;
+    // 이 픽셀로 보간한 정점 값이다.
+    VertexInputVaryings varyings;
+    MaterialInputs inputs;
+};
+
+// pixel은 SV_Position의 xy다.
+MeshPassPolytePixel MeshPassPolyteStagePixel(float2 pixel) {
+    const float2 place = pixel - viewRectMin;
     const PolyteSurface visible = DecodePolyteSurface(polyteVisibilityRead.Load(int3(int2(place), 0)));
-    const MeshPassTriangle surface =
-        MeshPassPolyteTriangle(LoadPolyteDrawCluster(visible.visible), visible.triangleIndex);
+    MeshPassPolytePixel result;
+    result.draw = LoadPolyteDrawCluster(visible.visible);
+    result.depth = visible.depth;
+    const MeshPassTriangle surface = MeshPassPolyteTriangle(result.draw, visible.triangleIndex);
     const float2 ndc = float2(place.x * invRenderSize.x * 2.0 - 1.0, 1.0 - place.y * invRenderSize.y * 2.0);
     const PolyteWeights weights =
         PolyteBarycentricsWithNeighbors(surface.clip[0], surface.clip[1], surface.clip[2], ndc,
                                         float2(invRenderSize.x * 2.0, invRenderSize.y * -2.0));
-    const float2 pixel = stage.position.xy;
-    MaterialNeighborX =
-        MeshPassPolyteInputs(surface, weights.right, pixel + float2(1.0, 0.0), 1u, weights.isFrontFace);
-    MaterialNeighborY =
-        MeshPassPolyteInputs(surface, weights.below, pixel + float2(0.0, 1.0), 2u, weights.isFrontFace);
-    MaterialInputs inputs = MeshPassPolyteInputs(surface, weights.center, pixel, 0u, weights.isFrontFace);
+    MaterialNeighborX = MeshPassPolyteInputs(
+        MeshPassPolyteVaryings(surface, weights.right, pixel + float2(1.0, 0.0)), 1u, weights.isFrontFace);
+    MaterialNeighborY = MeshPassPolyteInputs(
+        MeshPassPolyteVaryings(surface, weights.below, pixel + float2(0.0, 1.0)), 2u, weights.isFrontFace);
+    result.varyings = MeshPassPolyteVaryings(surface, weights.center, pixel);
+    MaterialInputs inputs = MeshPassPolyteInputs(result.varyings, 0u, weights.isFrontFace);
     // 깊이를 읽는 머티리얼과 뒤의 pass가 같은 값을 쓰게 래스터가 남긴 깊이로 둔다.
     inputs.svPosition.z = visible.depth;
     VertexInputFinishMaterialInputs(inputs);
     MeshPassFinishNeighbor(MaterialNeighborX, inputs);
     MeshPassFinishNeighbor(MaterialNeighborY, inputs);
-    return inputs;
+    result.inputs = inputs;
+    return result;
+}
+
+// SV_IsFrontFace는 타일 사각형의 것이라 쓰지 않는다.
+MaterialInputs MeshPassStagePixelInputs(MeshPassPixelInput stage, bool isTileFrontFace) {
+    return MeshPassPolyteStagePixel(stage.position.xy).inputs;
 }

@@ -23,10 +23,11 @@ visibility buffer에서 다음을 만든다. 모두 전체 화면 픽셀 pass다
 
 머티리얼이 velocity를 바꾸는 bin은 그 뒤에 머티리얼 셰이더로 한 번 더 쓴다(PY8). WPO(이전 프레임 WPO가 필요하다), pixel depth offset, temporal 반응성, motion vector offset이 그렇다. Masked뿐이면 필요 없다. 래스터가 이미 버렸고 위치는 고정 기능과 같다.
 
-- 셰이더는 보통 메시의 `VelocityMaterialVertex`·`VelocityMaterialPixel`을 정점 입력 `Polyte`로 컴파일한 것이고, 6.2.2절의 타일 목록으로 bin마다 그린다(PYD33). 깊이 대상은 머티리얼 깊이이고 Equal이다.
+- 셰이더는 보통 메시의 `VelocityMaterialVertex`·`VelocityMaterialPixel`을 정점 입력 `Polyte`로 컴파일한 것이고, 6.2.2절의 타일 목록으로 bin마다 그린다(PYD33). 깊이 대상은 머티리얼 깊이이고 Equal이다. 위의 네 가지를 쓰지 않는 머티리얼에는 컴파일하지 않는다(`PolyteMaterialVelocityNeeded`).
+- 섹션의 화소 애니메이션 표시는 보통 메시처럼 그리기 플래그로 준다.
 - 이전 위치도 세 정점에서 구해 보간한다. pixel depth offset은 다시 계산하지 않고 visibility buffer의 깊이를 쓴다.
 - culling 후보의 velocity 플래그가 없는 인스턴스의 픽셀은 버린다. 그래서 쓰는 인스턴스의 규칙은 한 곳이다.
-- motion vector offset을 내는 bin은 velocity와 offset 대상 둘에 쓴다. 보통 메시에 그런 묶음이 없어도 Polyte에 있으면 offset 대상을 만들고 합치는 pass를 돌린다.
+- pass는 둘이다. offset을 내지 않는 bin은 `Velocity.PolyteMaterials`가 velocity 하나에, motion vector offset을 내는 bin은 `MotionVectorOffset.Polyte`가 velocity와 offset 대상 둘에 쓴다. 보통 메시에 그런 묶음이 없어도 Polyte에 있으면 offset 대상을 만들고 합치는 pass를 돌린다.
 - 타일 목록은 view마다 한 번만 만든다. prepass가 있는 view는 velocity가 base pass보다 앞이므로 velocity pass가 만든 것을 base pass가 이어 쓴다. prepass가 없는 view는 반대다. 어느 쪽이든 불투명 깊이가 끝난 뒤다.
 
 ## 6.2 머티리얼 셰이딩
@@ -46,7 +47,7 @@ bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pas
 
 ### 6.2.2 pass
 
-보통 base pass **뒤에** 돈다. 그때의 장면 깊이는 최종 깊이이므로 가려진 Polyte 픽셀을 셰이딩하지 않는다.
+`BasePass.Polyte`는 보통 base pass **뒤에** 돈다. 나머지 다섯(타일 준비)은 view마다 한 번, 타일을 처음 쓰는 pass 앞에서 돈다. prepass가 있고 머티리얼 velocity가 필요하면 velocity 앞, 아니면 `BasePass.Polyte` 앞이다. 어느 쪽이든 그때의 장면 깊이는 최종 깊이이므로 가려진 Polyte 픽셀을 셰이딩하지 않는다. 스텐실이 보통 base pass보다 먼저 서도 된다. 보통 base pass는 그때 스텐실을 지우지 않고 이어 쓴다.
 
 | pass | 종류 | 내용 |
 |---|---|---|
@@ -90,11 +91,11 @@ bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pas
 ### 6.2.5 쿠킹과 대체
 
 - `Polyte`는 사용자가 고르는 usage가 아니다. 프로필의 `polyte`가 켜져 있고 최종 usage에 `StaticMesh`가 있으면 쿠커가 더한다. 그래서 프로필을 켜지 않은 프로젝트의 셰이더 수는 그대로다.
-- `Polyte` 정점 입력은 GBuffer pass의 셰이더를 컴파일한다. PY8부터는 머티리얼이 필요로 하는 depth(5.7절)와 velocity(6.1.2절) pass도 컴파일한다. 다른 메시 pass의 것은 만들지 않는다. 64비트 저장 이미지를 지원하는 형식(D3D12, Vulkan)의 불투명과 Masked 표면이다.
+- `Polyte` 정점 입력은 GBuffer pass의 셰이더를 컴파일한다. 머티리얼이 필요로 하면 머티리얼 래스터(5.7절)와 velocity(6.1.2절) pass도 컴파일한다. 다른 메시 pass의 것은 만들지 않는다. 64비트 저장 이미지를 지원하는 형식(D3D12, Vulkan)의 불투명과 Masked 표면이다.
 - 머티리얼에 이 셰이더가 없으면(프로필을 켜기 전에 쿠킹한 에셋 등) 그 행은 대체 메시로 그린다. 틀린 그림보다 보통 메시가 낫다는 PYD23과 같은 규칙이고 Warning을 머티리얼마다 한 번 낸다.
 - 엔진 기본 머티리얼은 프로필과 상관없이 이 형식들에서 늘 `Polyte` 셰이더를 가진다. 머티리얼이 없는 섹션도 셰이딩할 수 있어야 한다.
 - 프로젝트의 셰이더 라이브러리에 Deferred 경로가 없으면 장치가 지원해도 Polyte를 쓰지 않고 page도 올리지 않는다(PYD30).
-- 깊이를 정하는 머티리얼(Masked, WPO, pixel depth offset)은 래스터 셰이더까지 있어야 Polyte 셰이더가 있는 것으로 본다. 하나라도 빠지면 대체 메시다.
+- 깊이를 정하는 머티리얼(Masked, WPO, pixel depth offset)은 래스터 셰이더까지, velocity를 바꾸는 머티리얼은 velocity 셰이더까지 있어야 Polyte 셰이더가 있는 것으로 본다. 하나라도 빠지면 대체 메시다.
 
 UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileClear를 쓴다. 픽셀 셰이더로 그리면 필요 없다.
 

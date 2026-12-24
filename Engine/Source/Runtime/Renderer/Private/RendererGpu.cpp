@@ -1,6 +1,7 @@
 #include <Renderer/RendererGpu.h>
 
 #include "OwnedBuffer.h"
+#include "PolyteBinDraws.h"
 #include "PostPassHelpers.h"
 #include "PowerOfTwo.h"
 #include "RendererMaterialDraw.h"
@@ -10359,6 +10360,53 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         // 참이면 깊이에 이미 그린 것이 있어 지우지 않고 잇는다.
         const bool depthStarted = !polyteDrawn.IsEmpty();
+        // Polyte 셰이딩 타일은 view마다 한 번, 처음 쓰는 pass(prepass가 있으면 velocity, 없으면
+        // base pass) 앞에서 만든다. 그때 장면 깊이는 불투명 메시까지 끝나 있어야 한다. 못 만들면
+        // nullptr이고 다음 프레임부터 대체 메시로 그린다(PYD24).
+        PolyteShadingOutput polyteTiles;
+        bool polyteTilesMade = false;
+        polyte_bins::TilePassInputs polyteTilePass;
+        polyteTilePass.view = &polyteInputs;
+        polyteTilePass.drawn = &polyteDrawn;
+        polyteTilePass.tiles = &polyteTiles;
+        polyteTilePass.bins =
+            depthStarted ? view.polyte.bins.View() : Span<const PolyteShadingBin>();
+        polyteTilePass.bindings = &record.bindings;
+        polyteTilePass.parameters = parameters;
+        polyteTilePass.viewport = record.viewport;
+        polyteTilePass.scissor = record.scissor;
+        const auto preparePolyteTiles = [&]() noexcept -> const polyte_bins::TilePassInputs* {
+            if (!polyteTilesMade) {
+                polyteTilesMade = true;
+                const auto made =
+                    polyteViews_.AddShadingTiles(sceneFrame, polyteInputs, polyteDrawn,
+                                                 polyteTilePass.bins, view.view.bufferSize);
+                if (made) {
+                    polyteTiles = made.Value();
+                } else {
+                    renderer_->Polyte().MarkUnavailable(ErrorCodeName(made.Error()));
+                }
+            }
+
+            return polyteTiles.IsEmpty() ? nullptr : &polyteTilePass;
+        };
+        // 머티리얼이 바꾸는 velocity(Docs/Design/Polyte 6.1.2절)다. 대상은 모두 이어 쓴다.
+        const auto addPolyteMaterialVelocity = [&](Span<const GraphColorTarget> targets,
+                                                   bool motionVectorOffset) noexcept {
+            const polyte_bins::TilePassInputs* const tiles = preparePolyteTiles();
+            if (tiles == nullptr) {
+                return;
+            }
+
+            GraphPassAccesses accesses(graph);
+            declareSystemTextures(accesses);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            if (auto added = AddPolyteMaterialVelocity(
+                    sceneFrame, *tiles, targets, motionVectorOffset, accesses, importedTextures);
+                !added) {
+                renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
+            }
+        };
 
         // 그리기마다 간접 인자(27.7절): section마다 template(indexCount, firstIndex, 묶음
         // 시작·수)을 만들고 인자 pass를 더한 뒤 그리기를 간접으로 바꾼다.
@@ -11131,8 +11179,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             GraphPassAccesses baseAccesses(graph);
             // 대상·저장 크기를 정할 때는 하늘 묶음과 Polyte의 셰이딩 bin도 base 묶음으로 센다.
             const usize meshBatchCount = view.baseBatches.Size() + view.skyBatches.Size();
-            const Span<const PolyteShadingBin> polyteBins =
-                polyteDrawn.IsEmpty() ? Span<const PolyteShadingBin>() : view.polyte.bins.View();
+            const Span<const PolyteShadingBin> polyteBins = polyteTilePass.bins;
             const usize surfaceBatchCount = meshBatchCount + polyteBins.Size();
             auto surfaceBatchArray = graph.Arena().TryNewArray<InstanceBatch>(
                 surfaceBatchCount > 0 ? surfaceBatchCount : 1u);
@@ -11457,25 +11504,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(added.Error());
             }
 
-            if (!polyteBins.IsEmpty()) {
+            if (const polyte_bins::TilePassInputs* const tiles =
+                    polyteBins.IsEmpty() ? nullptr : preparePolyteTiles()) {
+                polyte_bins::TilePassInputs polyteTile = *tiles;
+                polyteTile.parameters = baseParameters;
                 PolyteBasePassInputs polyteBase;
-                polyteBase.view = &polyteInputs;
-                polyteBase.drawn = &polyteDrawn;
-                polyteBase.bins = polyteBins;
-                polyteBase.bufferSize = view.view.bufferSize;
                 polyteBase.targets = Span<const GraphColorTarget>(baseTargets, baseTargetCount);
                 polyteBase.layeredStorage = layeredTargets.storage;
                 polyteBase.gbufferD = gbufferD;
-                polyteBase.bindings = &baseRecord.bindings;
-                polyteBase.parameters = baseParameters;
-                polyteBase.viewport = baseRecord.viewport;
-                polyteBase.scissor = baseRecord.scissor;
                 GraphPassAccesses polyteAccesses(graph);
                 declareSystemTextures(polyteAccesses);
                 declareBaseReads(polyteAccesses);
                 // 칠하지 못한 픽셀은 이 프레임에 검고, 다음 프레임부터 대체 메시로 그린다(PYD24).
-                if (auto shaded =
-                        AddPolyteBasePass(sceneFrame, polyteBase, polyteAccesses, importedTextures);
+                if (auto shaded = AddPolyteBasePass(sceneFrame, polyteTile, polyteBase,
+                                                    polyteAccesses, importedTextures);
                     !shaded) {
                     renderer_->Polyte().MarkUnavailable(ErrorCodeName(shaded.Error()));
                 }
@@ -12173,11 +12215,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(added.Error());
             }
 
-            if (depthStarted && view.polyte.writesVelocity) {
+            const bool polyteVelocity = depthStarted && view.polyte.writesVelocity;
+            if (polyteVelocity) {
                 if (auto added = polyteViews_.AddVelocity(sceneFrame, polyteInputs, polyteDrawn,
                                                           velocityTarget, sceneVelocityFormat_);
                     !added) {
                     renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
+                }
+
+                if (NeedsPolyteMaterialVelocity(device, polyteTilePass.bins, false)) {
+                    GraphColorTarget loaded;
+                    loaded.texture = velocityTarget;
+                    loaded.load = GraphLoadAction::Load;
+                    addPolyteMaterialVelocity(Span<const GraphColorTarget>(&loaded, 1), false);
                 }
             }
 
@@ -12186,7 +12236,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             // motion vector offset을 내는 section(54.7절 TS5b)은 velocity에 이어 그리며 offset도
             // 쓴다. MSAA view는 offset도 MSAA다. 아래(깊이 resolve 뒤)에서 합친다.
-            if (materials && !view.motionVectorOffsetBatches.IsEmpty()) {
+            const bool polyteOffset =
+                polyteVelocity && NeedsPolyteMaterialVelocity(device, polyteTilePass.bins, true);
+            if (materials && (!view.motionVectorOffsetBatches.IsEmpty() || polyteOffset)) {
                 GraphPassAccesses offsetAccesses(graph);
                 auto offsetDraws = recordMaterialDraws(MeshPass::MotionVectorOffset,
                                                        view.motionVectorOffsetBatches.View(),
@@ -12260,6 +12312,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                });
                     !added) {
                     return Result<void>::Failure(added.Error());
+                }
+
+                if (polyteOffset) {
+                    GraphColorTarget loaded[] = {velocityLoad, offsetClear};
+                    loaded[1].load = GraphLoadAction::Load;
+                    addPolyteMaterialVelocity(Span<const GraphColorTarget>(loaded, 2), true);
                 }
 
                 motionOffset = offset.Value();

@@ -377,6 +377,10 @@ enum class TestMaterial : uint8 {
     RadiaCard,
     // 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절)가 쓴다.
     PolyteAttributes,
+    // 같은 장면의 움직이는 판이 쓴다(6.1.2절).
+    PolyteMasked,
+    PolyteOffset,
+    PolyteMotion,
     Count
 };
 
@@ -524,7 +528,10 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_TemporalResponsiveness",
     "/Game/Materials/M_MotionVectorOffset",
     "/Game/Materials/M_RadiaCard",
-    "/Game/Materials/M_PolyteAttributes"};
+    "/Game/Materials/M_PolyteAttributes",
+    "/Game/Materials/M_PolyteMasked",
+    "/Game/Materials/M_PolyteOffset",
+    "/Game/Materials/M_PolyteMotion"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -561,7 +568,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.25f, 0.5f, 0.75f},  {0.1f, 0.4f, 0.9f},   {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f},
-    {0.25f, 0.5f, 0.75f},  {0.5f, 0.25f, 1.0f},  {0.0f, 0.0f, 0.0f}};
+    {0.25f, 0.5f, 0.75f},  {0.5f, 0.25f, 1.0f},  {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1700,9 +1708,12 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 127, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 130, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -12620,15 +12631,30 @@ render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
     return desc;
 }
 
-// 장면 PY(MaterialScenePolyte.h)를 한 저장 방식과 한 가지 메시로 그려 읽는다. 장치가 그 조합을
+// 장면 PY의 구 object가 섹션마다 쓰는 머티리얼이다.
+render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, uint32 object,
+                                             uint32 section) noexcept {
+    if (scene == PolyteSceneCase::Still) {
+        return section == 0 ? MaterialIdOf(TestMaterial::PolyteAttributes)
+                            : EngineDefaultMaterialId;
+    }
+
+    constexpr TestMaterial Materials[PolyteSceneObjects][PolyteTestShape::SectionCount] = {
+        {TestMaterial::PolyteMasked, TestMaterial::PolyteMotion},
+        {TestMaterial::PolyteOffset, TestMaterial::PolyteAttributes}};
+    return MaterialIdOf(Materials[object][section]);
+}
+
+// 장면 PY(MaterialScenePolyte.h)를 한 가지 방식과 한 가지 메시로 그려 읽는다. 장치가 그 조합을
 // 쓰지 못하면 skipped가 참이다.
 bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                      render::ShaderSet& projectShaders,
                      const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                     PolyteSceneMesh (&meshes)[PolyteSceneObjects], bool polyte, bool layered,
-                     Array<render::RenderHandle>& removals, PolyteSceneImages& images,
+                     PolyteSceneMesh (&meshes)[PolyteSceneObjects], const PolyteSceneRun& run,
+                     bool polyte, Array<render::RenderHandle>& removals, PolyteSceneImages& images,
                      bool& skipped) noexcept {
+    const bool layered = run.layered;
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -12644,7 +12670,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.layeredSurfaceStorage = layered;
-    gpuDesc.depthPrepass = true;
+    gpuDesc.depthPrepass = run.depthPrepass;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
@@ -12678,8 +12704,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     render::RenderMeshPolyteDesc polyteDescs[PolyteSceneObjects];
     render::RenderMeshAdd meshAdds[PolyteSceneObjects];
     render::RenderInstanceAdd instances[PolyteSceneObjects];
-    const render::RenderMaterialId sectionMaterials[PolyteTestShape::SectionCount] = {
-        MaterialIdOf(TestMaterial::PolyteAttributes), EngineDefaultMaterialId};
+    render::RenderInstanceTransform transforms[PolyteSceneObjects];
+    render::RenderMaterialId sectionMaterials[PolyteSceneObjects][PolyteTestShape::SectionCount];
     uint32 pageCount = 0;
     for (uint32 index = 0; index < PolyteSceneObjects; ++index) {
         polyteDescs[index] = meshes[index].polyte.Desc();
@@ -12689,16 +12715,20 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         render::RenderInstanceAdd& instance = instances[index];
         instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
         instance.desc.mesh = meshAdds[index].id;
-        instance.desc.localToWorld = PolyteSceneTransform(index);
+        instance.desc.localToWorld = PolyteSceneTransform(run.scene, index, 0);
         instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
-        instance.desc.sectionMaterials =
-            Span<const render::RenderMaterialId>(sectionMaterials, PolyteTestShape::SectionCount);
+        for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
+            sectionMaterials[index][section] = PolyteSceneMaterial(run.scene, index, section);
+        }
+
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(
+            sectionMaterials[index], PolyteTestShape::SectionCount);
     }
 
-    const render::ViewDesc view = MakePolyteSceneView();
     constexpr uint32 MaxPolyteSceneFrames = 32;
-    // Layered 저장은 프레임 번호의 8주기 잡음으로 값을 흩는다. 두 그림을 같은 위상에서 읽는다.
-    constexpr uint32 PolyteSceneNoisePeriod = 8;
+    // page가 다 올라오는 프레임은 실행마다 다를 수 있다. 움직임은 이 주기로 되풀이하므로 두 그림을
+    // 같은 자리에서 읽는다.
+    constexpr uint32 PolyteScenePeriod = PolyteScenePhases;
     bool ok = true;
     bool finished = false;
     for (uint32 step = 0; ok && !finished && step < MaxPolyteSceneFrames; ++step) {
@@ -12706,6 +12736,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         gpu.CollectSceneReadbacks(device, PolyteSceneId);
         render::RendererFramePacket packet;
         packet.scene = PolyteSceneId;
+        const uint32 phase = step % PolyteScenePeriod;
+        const render::ViewDesc view = MakePolyteSceneView(phase);
         packet.views = Span<const render::ViewDesc>(&view, 1);
         if (step == 0) {
             packet.changes.materialAdds =
@@ -12715,6 +12747,16 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             packet.changes.meshAdds =
                 Span<const render::RenderMeshAdd>(meshAdds, PolyteSceneObjects);
             packet.changes.adds = instances;
+        } else if (run.scene == PolyteSceneCase::Moving) {
+            for (uint32 index = 0; index < PolyteSceneObjects; ++index) {
+                render::RenderInstanceTransform& transform = transforms[index];
+                transform.id = instances[index].id;
+                transform.localToWorld = PolyteSceneTransform(run.scene, index, phase);
+                transform.actorWorldPosition = transform.localToWorld.GetTranslation();
+            }
+
+            packet.changes.transforms =
+                Span<const render::RenderInstanceTransform>(transforms, PolyteSceneObjects);
         }
 
         render::RenderGraphDesc graphDesc;
@@ -12724,7 +12766,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         graphDesc.arena = &arena;
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
-        constexpr uint32 ExportCount = 4;
+        constexpr uint32 ExportCount = 5;
         render::RenderHandle exported[ExportCount];
         {
             render::RenderGraph graph(graphDesc);
@@ -12737,25 +12779,26 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                  outputs.Size() == 1;
             Check(ok, "scene PY applies, uploads and adds the scene passes");
             const render::PolyteStreamingStats stats = renderer.Polyte().Streaming().Stats();
-            // 모든 page가 올라온 뒤, 잡음 주기의 마지막 프레임에 대조한다.
-            finished = ok && step % PolyteSceneNoisePeriod == PolyteSceneNoisePeriod - 1 &&
+            // 모든 page가 올라온 뒤, 주기의 마지막 프레임에 대조한다.
+            finished = ok && phase == PolyteScenePeriod - 1 &&
                        (!polyte || stats.rootPages + stats.streamingPages == pageCount);
             if (finished) {
                 skipped = layered && outputs[0].layeredSurface.IsNull();
                 const render::RenderViewResult& drawn = renderer.Views()[0];
+                const uint32 materialCount = run.scene == PolyteSceneCase::Still ? 2 : 4;
                 Check(drawn.polyte.candidates.Size() == (polyte ? PolyteSceneObjects : 0u) &&
-                          drawn.polyte.bins.Size() == (polyte ? PolyteTestShape::SectionCount : 0u),
+                          drawn.polyte.bins.Size() == (polyte ? materialCount : 0u),
                       "scene PY draws both spheres the requested way");
                 const render::GraphTexture textures[ExportCount] = {
                     outputs[0].gbufferA, outputs[0].gbufferB, outputs[0].gbufferC,
-                    outputs[0].sceneColor};
+                    outputs[0].sceneColor, outputs[0].velocity};
                 for (uint32 index = 0; ok && index < ExportCount; ++index) {
                     auto handle = graph.ExportTexture(textures[index]);
                     ok = handle.IsOk();
                     exported[index] = handle ? handle.Value() : render::RenderHandle{};
                 }
 
-                Check(ok, "scene PY exports the GBuffer and the scene color");
+                Check(ok, "scene PY exports the GBuffer, the scene color and the velocity");
             }
 
             auto executed =
@@ -12778,7 +12821,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             ok = ReadExported(device, handles, exported[0], pixels * 4, images.gbufferA) &&
                  ReadExported(device, handles, exported[1], pixels * 4, images.gbufferB) &&
                  ReadExported(device, handles, exported[2], pixels * 4, images.gbufferC) &&
-                 ReadExported(device, handles, exported[3], pixels * 8, images.sceneColor);
+                 ReadExported(device, handles, exported[3], pixels * 8, images.sceneColor) &&
+                 ReadExported(device, handles, exported[4], pixels * 8, images.velocity);
             Check(ok, "scene PY images read back");
         }
 
@@ -12797,7 +12841,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     return close(ok && finished);
 }
 
-// 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절)를 두 표면 저장으로 대조한다.
+// 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절과 6.1.2절)를 두 표면 저장으로 대조한다.
 void RunPolyteScene(graphics::Device& device, Allocator& allocator,
                     render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                     render::ShaderSet& projectShaders, const render::SharedConstantSlotTable& slots,
@@ -12810,22 +12854,24 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
     }
 
     Check(built, "the scene PY meshes are built");
-    for (uint32 storage = 0; built && storage < 2; ++storage) {
-        const bool layered = storage != 0;
+    for (const PolyteSceneRun& run : PolyteSceneRuns) {
+        if (!built) {
+            break;
+        }
+
         PolyteSceneImages ordinary(allocator);
         PolyteSceneImages polyte(allocator);
         bool skipped = false;
         const bool drawn =
             DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
-                            content, meshes, false, layered, removals, ordinary, skipped) &&
+                            content, meshes, run, false, removals, ordinary, skipped) &&
             (skipped ||
              DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
-                             content, meshes, true, layered, removals, polyte, skipped));
-        const char* name = layered ? "layered storage" : "GBuffer storage";
+                             content, meshes, run, true, removals, polyte, skipped));
         if (skipped) {
-            printf("    scene PY: skipped with %s, the device cannot draw it\n", name);
+            printf("    scene PY: skipped %s, the device cannot draw it\n", run.name);
         } else if (drawn) {
-            CheckPolyteScene(polyte, ordinary, name, &Check);
+            CheckPolyteScene(polyte, ordinary, run, &Check);
         }
     }
 

@@ -357,6 +357,9 @@ VertexInputVaryings VertexInputInterpolate(VertexInputVaryings vertices[3], floa
 #if MATERIAL_USES_WPO
     STATIC_MESH_INTERPOLATE(translatedWorldPositionNoOffsets);
 #endif
+#if STATIC_MESH_PREVIOUS_POSITION_SLOT
+    STATIC_MESH_INTERPOLATE(previousTranslatedWorldPosition);
+#endif
 #if STATIC_MESH_CUSTOMIZED_UV_PAIRS > 0
     STATIC_MESH_INTERPOLATE(texCoords0);
 #endif
