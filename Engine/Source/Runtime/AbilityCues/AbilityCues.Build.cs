@@ -12,6 +12,11 @@ public sealed class AbilityCues : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    // AssetRuntime: the cue asset. Tags: the tag a cue answers to and the tags it asks of its target.
-    protected override string[] PublicDependencies => ["ObjectRuntime", "AssetRuntime", "Tags"];
+    // AssetRuntime: the cue asset. Tags: the tag a cue answers to and the tags it asks of its target. Abilities: the cue events and their parameters.
+    // World: AbilityCueSubsystem (section 8.5).
+    protected override string[] PublicDependencies => ["Abilities", "AssetRuntime", "ObjectRuntime", "Tags", "World"];
+
+    // Collision: the physical surface numbers. Config: game.abilities.cue_max_delay_ms. EngineAssets: the asset manager the cues are read with.
+    // Gameplay: whose screen shows a cue (CueViewer).
+    protected override string[] PrivateDependencies => ["Collision", "Config", "EngineAssets", "Gameplay"];
 }

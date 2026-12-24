@@ -1,0 +1,124 @@
+#include "AbilityCueLibrary.h"
+#include "AbilityCuePlayer.h"
+
+#include <Abilities/AbilityWorldSubsystem.h>
+#include <AbilityCues/AbilityCueSubsystem.h>
+#include <Core/Move.h>
+#include <EngineAssets/FindAssetManager.h>
+#include <Object/ObjectAccessContext.h>
+
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::AbilityCueSubsystem)
+
+namespace rocks {
+
+namespace {
+
+uint32 RemapCueHandles(void* player, ActorRegenerationRemap remap, void* user) noexcept {
+    return static_cast<detail::AbilityCuePlayer*>(player)->RemapHandles(remap, user);
+}
+
+} // namespace
+
+WorldSubsystemType AbilityCueSubsystem::Type() noexcept {
+    static const SubsystemKey dependencies[] = {SubsystemKeyOf<AbilityWorldSubsystem>()};
+    WorldSubsystemType type;
+    type.key = SubsystemKeyOf<AbilityCueSubsystem>();
+    type.name = "AbilityCueSubsystem";
+    type.create = [](Allocator& allocator) noexcept -> Result<UniquePtr<WorldSubsystem>> {
+        auto made = UniquePtr<AbilityCueSubsystem>::TryMake(allocator, allocator);
+        return made ? Result<UniquePtr<WorldSubsystem>>::Success(
+                          UniquePtr<WorldSubsystem>(Move(made.Value())))
+                    : Result<UniquePtr<WorldSubsystem>>::Failure(made.Error());
+    };
+    type.dependencies = dependencies;
+    // 어느 World에 만들지는 AbilityWorldSubsystem이 정한다.
+    type.shouldCreate = [](const void*) noexcept { return true; };
+    return type;
+}
+
+AbilityCueSubsystem::AbilityCueSubsystem(Allocator& allocator) noexcept : allocator_(&allocator) {
+}
+
+AbilityCueSubsystem::~AbilityCueSubsystem() = default;
+
+Result<void> AbilityCueSubsystem::Initialize(World& world) noexcept {
+    auto library = UniquePtr<detail::AbilityCueLibrary>::TryMake(*allocator_, *allocator_);
+    if (!library) {
+        return Result<void>::Failure(library.Error());
+    }
+
+    auto player = UniquePtr<detail::AbilityCuePlayer>::TryMake(*allocator_, world.RandomSeedOf({}),
+                                                               *allocator_);
+    if (!player) {
+        return Result<void>::Failure(player.Error());
+    }
+
+    library_ = Move(library.Value());
+    player_ = Move(player.Value());
+    dictionary_ = world.Tags();
+    AssetManager* const manager = FindAssetManager(world);
+    if (manager != nullptr && dictionary_ != nullptr) {
+        if (auto bound = BindManager(*manager); !bound) {
+            return bound;
+        }
+    }
+
+    if (auto listening = world.AddRegenerationHandleListener(&RemapCueHandles, player_.Get());
+        !listening) {
+        return listening;
+    }
+
+    auto connected = world.GetSubsystem<AbilityWorldSubsystem>()->SetCueSink(*this);
+    if (!connected) {
+        Close(world);
+    }
+
+    return connected;
+}
+
+void AbilityCueSubsystem::OnWorldEndPlay(World& world) noexcept {
+    Close(world);
+}
+
+void AbilityCueSubsystem::Deinitialize(World& world) noexcept {
+    Close(world);
+}
+
+// 켜 둔 것을 끄고 에셋을 놓는다. 다시 불러도 된다.
+void AbilityCueSubsystem::Close(World& world) noexcept {
+    if (closed_ || !player_) {
+        return;
+    }
+
+    closed_ = true;
+    world.GetSubsystem<AbilityWorldSubsystem>()->ClearCueSink(*this);
+    (void)world.RemoveRegenerationHandleListener(&RemapCueHandles, player_.Get());
+    const ObjectAccessScope scope(world.Access());
+    player_->Close(world);
+    library_->Close();
+}
+
+Result<void> AbilityCueSubsystem::BindManager(AssetManager& manager) noexcept {
+    if (closed_ || !library_) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    return dictionary_ != nullptr ? library_->Open(*dictionary_, manager)
+                                  : Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+bool AbilityCueSubsystem::IsLoadingCues() const noexcept {
+    return library_ && library_->IsOpen() && !library_->IsReady();
+}
+
+void AbilityCueSubsystem::HandleCue(World& world, const AbilityCueNotice& notice) noexcept {
+    player_->Add(world, notice);
+}
+
+void AbilityCueSubsystem::OnTick(World& world, const TickContext& context) noexcept {
+    (void)context;
+    const ObjectAccessScope scope(world.Access());
+    player_->Tick(world, *library_);
+}
+
+} // namespace rocks

@@ -16,8 +16,7 @@
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
-#include <Engine/Engine.h>
-#include <EngineAssets/EngineAssetsSubsystem.h>
+#include <EngineAssets/FindAssetManager.h>
 #include <GameplayTasks/GameplayTask.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::AbilityWorldSubsystem)
@@ -30,16 +29,6 @@ namespace {
 bool AbilityWorldSubsystemWanted(const void* owner) noexcept {
     const WorldKind kind = static_cast<const World*>(owner)->Kind();
     return kind == WorldKind::Game || kind == WorldKind::Tryout || kind == WorldKind::Preview;
-}
-
-// 이 World가 에셋을 읽는 곳이다. 엔진 밖의 World면 null일 수 있다.
-AssetManager* FindAbilityAssets(World& world) noexcept {
-    if (auto* const assets = GetEngineSubsystem<EngineAssetsSubsystem>(world)) {
-        return &assets->Manager();
-    }
-
-    // 에디터처럼 바깥이 AssetManager를 준다(Docs/Design/EngineRuntime 33장).
-    return static_cast<AssetManager*>(world.FindOuterSubsystem(SubsystemKeyOf<AssetManager>()));
 }
 
 // 입력이 눌려 있는 컴포넌트마다 한 번씩 처리한다.
@@ -103,7 +92,7 @@ Result<void> AbilityWorldSubsystem::Initialize(World& world) noexcept {
 
     state_ = Move(state.Value());
     templates_ = Move(templates.Value());
-    AssetManager* const manager = FindAbilityAssets(world);
+    AssetManager* const manager = FindAssetManager(world);
     return manager != nullptr ? templates_->BindManager(*manager) : Result<void>::Success();
 }
 

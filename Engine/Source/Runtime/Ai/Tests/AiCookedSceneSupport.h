@@ -42,7 +42,7 @@ public:
     AiCookedScene(asset_test::AssetEnv& env, uint64 contextHigh) noexcept
         : manifest(env.allocator), io(env.allocator), worker(env.allocator), env_(env),
           contextHigh_(contextHigh), packages_(env.allocator), ids_(env.allocator),
-          bulks_(env.allocator), files_(env.allocator) {
+          bulks_(env.allocator), files_(env.allocator), primaries_(env.allocator) {
     }
 
     AiCookedScene(const AiCookedScene&) = delete;
@@ -53,6 +53,13 @@ public:
     bool Add(RootRef<Package> package, uint64 id, PackageBulkSource* bulk = nullptr) noexcept {
         return packages_.TryPushBack(Move(package)).IsOk() && ids_.TryPushBack(id).IsOk() &&
                bulks_.TryPushBack(bulk).IsOk();
+    }
+
+    // Add한 패키지 id를 PrimaryAsset으로 한다. bundle이 비지 않으면 그 이름의 bundle에 members(id
+    // 오름차순)를 담는다. 에셋이 members를 가리켜야 한다. bundle과 members는 Publish가 끝날 때까지
+    // 살아야 한다.
+    bool MakePrimary(uint64 id, StringView bundle = {}, Span<const uint64> members = {}) noexcept {
+        return primaries_.TryPushBack(Primary{id, bundle, members}).IsOk();
     }
 
     // 패키지를 쿠킹 byte로 써서 매니페스트·io에 넣고 AssetManager를 띄운다.
@@ -72,6 +79,24 @@ public:
             if (!added ||
                 !asset_test::FillLoaderEntry(env_.allocator, *added.Value(), file, ids_[index]) ||
                 !files_.TryPushBack(Move(file))) {
+                return false;
+            }
+        }
+
+        for (const Primary& primary : primaries_) {
+            bool found = false;
+            for (CookedManifestEntry& entry : manifest.entries) {
+                if (entry.asset == asset_test::FixedId(primary.id)) {
+                    found = true;
+                    entry.flags |= static_cast<uint32>(CookedManifestFlags::PrimaryAsset);
+                    if (!primary.bundle.IsEmpty() &&
+                        !asset_test::AddBundle(entry, primary.bundle, primary.members)) {
+                        return false;
+                    }
+                }
+            }
+
+            if (!found) {
                 return false;
             }
         }
@@ -139,12 +164,19 @@ public:
     AssetManagerConfig config;
 
 private:
+    struct Primary {
+        uint64 id = 0;
+        StringView bundle{};
+        Span<const uint64> members{};
+    };
+
     asset_test::AssetEnv& env_;
     uint64 contextHigh_ = 0;
     Array<RootRef<Package>> packages_;
     Array<uint64> ids_;
     Array<PackageBulkSource*> bulks_;
     Array<Array<uint8>> files_;
+    Array<Primary> primaries_;
 
 public:
     // 마지막 멤버라 가장 먼저 파괴된다(io·files_·매니페스트보다 먼저 — 로더가 그것을 본다).

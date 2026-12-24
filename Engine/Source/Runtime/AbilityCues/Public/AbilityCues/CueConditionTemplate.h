@@ -26,7 +26,7 @@ struct CueConditionTemplate {
     }
 
     CueViewer viewer = CueViewer::Everyone;
-    CueViewerSource viewerSource = CueViewerSource::Target;
+    CueViewerSource viewerSource = CueViewerSource::Instigator;
     float chance = 1.0f;
     // 비트마다 표면 하나다. allowedSurfaces가 0이면 모든 표면이다.
     uint64 allowedSurfaces = 0;

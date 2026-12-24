@@ -24,7 +24,7 @@ struct CueCondition {
 
     ROCKS_PROPERTY(Edit, Category = "Condition") CueViewer viewer = CueViewer::Everyone;
     ROCKS_PROPERTY(Edit, Category = "Condition")
-    CueViewerSource viewerSource = CueViewerSource::Target;
+    CueViewerSource viewerSource = CueViewerSource::Instigator;
     // 낼 확률이다.
     ROCKS_PROPERTY(Edit, Category = "Condition", Min = 0, Max = 1) float chance = 1.0f;
     // 맞은 표면의 종류다(PhysicalMaterial::surfaceType). 비면 모든 표면이다. 맞은 표면을 모르면

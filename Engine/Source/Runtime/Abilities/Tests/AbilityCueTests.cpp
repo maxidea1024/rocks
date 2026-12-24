@@ -413,6 +413,7 @@ TEST(AbilityCue_CarriesTheHit) {
     hit.impactPoint = Vec3d(4.0, 5.0, 6.0);
     hit.impactNormal = Vec3d(0.0, 0.0, 1.0);
     hit.physicalMaterial = asset_test::FixedId(7);
+    hit.surfaceType = 5;
     spec.Context().hit = hit;
     spec.Context().causer = scene.world.Spawn();
     (void)scene.Apply(spec);
@@ -420,7 +421,7 @@ TEST(AbilityCue_CarriesTheHit) {
     const AbilityCueParameters& parameters = scene.cues.seen[0].parameters;
     CHECK(parameters.location.Value() == Vec3d(4.0, 5.0, 6.0));
     CHECK(parameters.normal.Value() == Vec3d(0.0, 0.0, 1.0));
-    CHECK(parameters.physicalMaterial == asset_test::FixedId(7));
+    CHECK(parameters.physicalMaterial == asset_test::FixedId(7) && parameters.surfaceType == 5);
     CHECK(parameters.causer == spec.Context().causer);
 }
 

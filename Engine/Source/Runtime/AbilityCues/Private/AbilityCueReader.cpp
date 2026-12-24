@@ -5,6 +5,7 @@
 #include <AbilityCues/CueDataReader.h>
 #include <AbilityCues/CueElement.generated.h>
 #include <AbilityCues/CueElement.h>
+#include <Collision/BodyMaterial.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -14,13 +15,6 @@
 #include <Tags/TagValues.h>
 
 namespace rocks {
-
-namespace {
-
-// 표면 종류의 끝이다(PhysicalMaterial::surfaceType).
-constexpr uint8 LastCueSurface = 62;
-
-} // namespace
 
 Result<void> AbilityCueReader::Add(Kind kind, const char* problem) noexcept {
     return issues_.TryPushBack(AbilityCueIssue{kind, list_, element_, problem});
@@ -169,7 +163,7 @@ Result<void> AbilityCueReader::ReadCondition(const CueCondition& source,
 
 Result<void> AbilityCueReader::ReadSurfaces(const Array<uint8>& source, uint64& out) noexcept {
     for (const uint8 surface : source) {
-        if (surface > LastCueSurface) {
+        if (surface > MaxPhysicalSurface) {
             return Add(Kind::BadSurface);
         }
 

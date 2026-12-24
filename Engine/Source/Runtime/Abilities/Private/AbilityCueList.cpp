@@ -31,6 +31,7 @@ AbilityCueParameters ParametersOf(const EffectSpecState& spec,
         parameters.location = hit.impactPoint;
         parameters.normal = hit.impactNormal;
         parameters.physicalMaterial = hit.physicalMaterial;
+        parameters.surfaceType = hit.surfaceType;
     } else if (context.origin.HasValue()) {
         parameters.location = context.origin.Value();
     }

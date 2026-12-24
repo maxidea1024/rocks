@@ -97,10 +97,14 @@ struct AbilityScene {
     // 난수를 되풀이하기 위한 World의 seed다.
     static constexpr uint64 Seed = 20261224;
 
+    // 다른 모듈의 시험이 함께 둘 수 있는 World Subsystem의 수다.
+    static constexpr usize MaxExtraSubsystems = 2;
+
     // outer는 World 바깥의 Subsystem을 찾는 길이다. withPhysics면 충돌과 겹침이 있고, 엔진이 싣는
-    // 충돌 profile을 쓰는 World다.
+    // 충돌 profile을 쓰는 World다. extra는 더 만들 World Subsystem이다.
     explicit AbilityScene(WorldKind kind = WorldKind::Game, bool withTags = true,
-                          OuterSubsystemLookup outer = {}, bool withPhysics = false) noexcept;
+                          OuterSubsystemLookup outer = {}, bool withPhysics = false,
+                          Span<const WorldSubsystemType> extra = {}) noexcept;
     ~AbilityScene();
 
     AbilityScene(const AbilityScene&) = delete;

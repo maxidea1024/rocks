@@ -1,0 +1,403 @@
+#include "AbilityCuePlayer.h"
+
+#include "AbilityCueLibrary.h"
+#include "AbilityCueSettings.h"
+#include "CueConditionCheck.h"
+#include "FindCuePlace.h"
+#include "LiveCueObject.h"
+
+#include <Abilities/AbilitiesLog.h>
+#include <Abilities/AbilityCueNotice.h>
+#include <AbilityCues/AbilityCueIssue.h>
+#include <AbilityCues/IAbilityCueReceiver.generated.h>
+#include <AbilityCues/IAbilityCueReceiver.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Core/Optional.h>
+#include <Object/Interface.h>
+#include <Object/Object.h>
+#include <Tags/TagDictionary.h>
+#include <World/World.h>
+
+namespace rocks::detail {
+
+namespace {
+
+constexpr double SecondsPerMillisecond = 0.001;
+
+// World의 다른 난수와 겹치지 않는 stream이다("ROCKSCUE").
+constexpr uint64 CueRandomStream = 0x524f434b53435545ull;
+
+AbilityCueList ListOf(AbilityCueEvent event) noexcept {
+    switch (event) {
+    case AbilityCueEvent::Started:
+        return AbilityCueList::Started;
+    case AbilityCueEvent::Active:
+        return AbilityCueList::Loop;
+    case AbilityCueEvent::Executed:
+        return AbilityCueList::Executed;
+    case AbilityCueEvent::Removed:
+        break;
+    }
+
+    return AbilityCueList::Removed;
+}
+
+// 대상이 IAbilityCueReceiver면 묻는다.
+CueReceiverAnswer AskCueReceiver(World& world, const QueuedAbilityCue& cue) noexcept {
+    if (!IsLiveCueObject(world, cue.target)) {
+        return CueReceiverAnswer::PassOn;
+    }
+
+    auto borrow = world.Resolve<Object>(cue.target);
+    if (!borrow) {
+        return CueReceiverAnswer::PassOn;
+    }
+
+    const auto receiver = ObjectCast<IAbilityCueReceiver>(borrow.Value());
+    if (!receiver || receiver.Value() == nullptr) {
+        return CueReceiverAnswer::PassOn;
+    }
+
+    const AbilityCueNotice notice{.event = cue.event,
+                                  .tag = cue.tag,
+                                  .component = cue.component,
+                                  .target = cue.target,
+                                  .parameters = cue.parameters};
+    return receiver.Value()->ReceiveAbilityCue(notice);
+}
+
+uint32 RemapParameters(AbilityCueParameters& parameters, ActorRegenerationRemap remap,
+                       void* user) noexcept {
+    return RemapRegenerationHandle(parameters.instigator, remap, user) +
+           RemapRegenerationHandle(parameters.causer, remap, user) +
+           RemapRegenerationHandle(parameters.sourceObject, remap, user) +
+           RemapRegenerationHandle(parameters.attachComponent, remap, user);
+}
+
+} // namespace
+
+AbilityCuePlayer::AbilityCuePlayer(uint64 seed, Allocator& allocator) noexcept
+    : allocator_(&allocator), random_(seed, CueRandomStream), queue_(allocator), loops_(allocator),
+      faults_(allocator), missing_(allocator), late_(allocator) {
+}
+
+// --- 받기 ---
+
+void AbilityCuePlayer::Add(World& world, const AbilityCueNotice& notice) noexcept {
+    QueuedAbilityCue cue;
+    cue.event = notice.event;
+    cue.tag = notice.tag;
+    cue.component = notice.component;
+    cue.target = notice.target;
+    cue.parameters = notice.parameters;
+    cue.time = world.Clock().GameTimeSeconds();
+    // 켜 두는 것은 대상이 살아 있을 때만 낸다.
+    if (notice.event != AbilityCueEvent::Active && !cue.parameters.location.HasValue()) {
+        cue.targetPlace = FindCueTargetPlace(world, cue.parameters.attachComponent, cue.target);
+    }
+
+    auto added = queue_.TryEnsureCapacity(queue_.Size() + 1);
+    if (added) {
+        added = queue_.TryPushBack(cue);
+    }
+
+    if (added) {
+        return;
+    }
+
+    Log::Error(LogAbilities, "An ability cue was dropped: {Error}", ErrorCodeName(added.Error()));
+    if (notice.event == AbilityCueEvent::Removed) {
+        // 끄는 신호를 잃으면 켜 둔 것이 남는다. 자리를 잡지 않고 표시만 한다.
+        DropQueued(notice.component, notice.tag, queue_.Size());
+        if (Loop* const loop = FindLoop(notice.component, notice.tag)) {
+            loop->ended = true;
+        }
+    }
+}
+
+// 줄의 end보다 앞에 있는 같은 신호의 Active를 버린다.
+void AbilityCuePlayer::DropQueued(ObjectHandle component, tags::TagId tag, usize end) noexcept {
+    for (usize index = 0; index < end; ++index) {
+        QueuedAbilityCue& cue = queue_[index];
+        if (cue.event == AbilityCueEvent::Active && cue.component == component && cue.tag == tag) {
+            cue.done = true;
+        }
+    }
+}
+
+// --- 내기 ---
+
+void AbilityCuePlayer::Tick(World& world, AbilityCueLibrary& library) noexcept {
+    StopLostLoops(world);
+
+    const usize count = queue_.Size();
+    for (usize index = 0; index < count; ++index) {
+        if (!queue_[index].done && PlayQueued(world, library, index)) {
+            queue_[index].done = true;
+        }
+    }
+
+    usize kept = 0;
+    for (usize index = 0; index < queue_.Size(); ++index) {
+        if (queue_[index].done) {
+            continue;
+        }
+
+        if (kept != index) {
+            queue_[kept] = queue_[index];
+        }
+
+        ++kept;
+    }
+
+    (void)queue_.TryRemoveAt(kept, queue_.Size() - kept);
+}
+
+// 다 다뤘으면 참이다. 거짓이면 다음 프레임에 다시 본다.
+bool AbilityCuePlayer::PlayQueued(World& world, AbilityCueLibrary& library, usize index) noexcept {
+    if (!queue_[index].begun && !Begin(world, index)) {
+        return true;
+    }
+
+    // 내는 동안 신호가 더 와서 줄이 옮겨질 수 있다.
+    const QueuedAbilityCue cue = queue_[index];
+    const bool needsComponent =
+        cue.event == AbilityCueEvent::Active || cue.event == AbilityCueEvent::Removed;
+    if (needsComponent && !IsLiveCueObject(world, cue.component)) {
+        return true;
+    }
+
+    if (cue.waited && cue.event != AbilityCueEvent::Active && IsTooLate(world, library, cue)) {
+        return true;
+    }
+
+    if (!library.IsReady()) {
+        queue_[index].waited = true;
+        if (!library.IsOpen() && !reportedNoAssets_) {
+            reportedNoAssets_ = true;
+            Log::Warning(LogAbilities, "Ability cues cannot be played: this world has no assets");
+        }
+
+        return false;
+    }
+
+    const usize first = library.Find(cue.tag);
+    if (first == IndexNone) {
+        if (!missing_.Contains(cue.tag.value)) {
+            (void)missing_.Add(cue.tag.value);
+            Log::Debug(LogAbilities, "No ability cue answers to {Tag}",
+                       world.Tags()->Name(cue.tag));
+        }
+
+        return true;
+    }
+
+    // 함께 읽도록 하나가 늦어도 나머지를 묻는다.
+    bool isReady = true;
+    bool hasElements = false;
+    for (usize entry = first; entry != IndexNone; entry = library.ParentOf(entry)) {
+        if (!library.Cue(entry)->List(ListOf(cue.event)).IsEmpty()) {
+            hasElements = true;
+            isReady = library.PrepareAssets(entry) && isReady;
+        }
+    }
+
+    if (!isReady) {
+        queue_[index].waited = true;
+        return false;
+    }
+
+    if (hasElements) {
+        PlayChain(world, library, first, cue);
+    }
+
+    return true;
+}
+
+// 줄의 신호를 처음 볼 때 할 일이다. 연출 에셋이 낼 것이 없으면 거짓이다.
+bool AbilityCuePlayer::Begin(World& world, usize index) noexcept {
+    queue_[index].begun = true;
+    const QueuedAbilityCue cue = queue_[index];
+    if (cue.event == AbilityCueEvent::Removed) {
+        // 끄는 것은 에셋을 기다리지 않는다.
+        DropQueued(cue.component, cue.tag, index);
+        if (const Loop* const loop = FindLoop(cue.component, cue.tag)) {
+            StopLoop(world, static_cast<usize>(loop - loops_.Data()));
+        }
+    }
+
+    return AskCueReceiver(world, cue) == CueReceiverAnswer::PassOn;
+}
+
+bool AbilityCuePlayer::IsTooLate(World& world, const AbilityCueLibrary& library,
+                                 const QueuedAbilityCue& cue) noexcept {
+    const double limit = AbilityCueMaxDelayMilliseconds() * SecondsPerMillisecond;
+    const double waited = world.Clock().GameTimeSeconds() - cue.time;
+    if (waited <= limit) {
+        return false;
+    }
+
+    // 읽을 곳이 없는 것은 따로 알렸다.
+    if (library.IsOpen() && !late_.Contains(cue.tag.value)) {
+        (void)late_.Add(cue.tag.value);
+        Log::Warning(LogAbilities,
+                     "The ability cue {Tag} was dropped because its assets were not loaded within "
+                     "{Limit} ms",
+                     world.Tags()->Name(cue.tag), AbilityCueMaxDelayMilliseconds());
+    }
+
+    return true;
+}
+
+// first와 그것이 부르는 조상 에셋을 차례로 낸다.
+void AbilityCuePlayer::PlayChain(World& world, const AbilityCueLibrary& library, usize first,
+                                 const QueuedAbilityCue& cue) noexcept {
+    Array<CuePlayContext::StopFunction>* stops = nullptr;
+    if (cue.event == AbilityCueEvent::Active) {
+        if (FindLoop(cue.component, cue.tag) != nullptr) {
+            return;
+        }
+
+        auto grown = loops_.TryEnsureCapacity(loops_.Size() + 1);
+        if (grown) {
+            grown = loops_.TryPushBack(Loop(cue, *allocator_));
+        }
+
+        if (!grown) {
+            Log::Error(LogAbilities, "The ability cue {Tag} was not started: {Error}",
+                       world.Tags()->Name(cue.tag), ErrorCodeName(grown.Error()));
+            return;
+        }
+
+        // 내는 동안에는 loops_가 바뀌지 않는다.
+        stops = &loops_.Last().stops;
+    }
+
+    for (usize entry = first; entry != IndexNone; entry = library.ParentOf(entry)) {
+        PlayList(world, *library.Cue(entry), entry, ListOf(cue.event), cue, stops);
+    }
+}
+
+void AbilityCuePlayer::PlayList(World& world, const AbilityCueTemplate& data, usize entry,
+                                AbilityCueList list, const QueuedAbilityCue& cue,
+                                Array<CuePlayContext::StopFunction>* stops) noexcept {
+    const Array<CueElementTemplate>& elements = data.List(list);
+    // 에셋의 조건을 쓰는 항목은 한 번 정한 답을 나눠 쓴다.
+    Optional<bool> shared;
+    for (usize index = 0; index < elements.Size(); ++index) {
+        const CueElementTemplate& element = elements[index];
+        bool isMet = false;
+        if (element.condition.HasValue()) {
+            isMet = MeetsCueCondition(world, element.condition.Value(), cue, random_);
+        } else {
+            if (!shared.HasValue()) {
+                shared.Emplace(MeetsCueCondition(world, data.condition, cue, random_));
+            }
+
+            isMet = shared.Value();
+        }
+
+        if (!isMet) {
+            continue;
+        }
+
+        const CuePlacementTemplate& placement =
+            element.placement.HasValue() ? element.placement.Value() : data.placement;
+        const FoundCuePlace found = FindCuePlace(world, cue, placement);
+        if (found.missesSocket && Report({entry, list, index, true})) {
+            Log::Warning(LogAbilities,
+                         "The target of ability cue {Asset} has no socket {Socket} ({List} "
+                         "{Element}). Its root component is used",
+                         data.asset, placement.socket.View(), DescribeAbilityCueList(list), index);
+        }
+
+        if (!found.place.HasValue()) {
+            continue;
+        }
+
+        CuePlayContext context(world, cue, data.asset, found.place.Value(), stops);
+        const Result<void> played = element.runtime->Play(context);
+        if (!played && Report({entry, list, index, false})) {
+            Log::Warning(LogAbilities,
+                         "Ability cue {Asset} could not play {List} {Element}: {Error}", data.asset,
+                         DescribeAbilityCueList(list), index, ErrorCodeName(played.Error()));
+        }
+    }
+}
+
+bool AbilityCuePlayer::Report(const ReportedFault& fault) noexcept {
+    if (faults_.Contains(fault)) {
+        return false;
+    }
+
+    // 적지 못하면 다음에 다시 알린다.
+    if (faults_.TryEnsureCapacity(faults_.Size() + 1)) {
+        (void)faults_.TryPushBack(fault);
+    }
+
+    return true;
+}
+
+// --- 켜 둔 것 ---
+
+AbilityCuePlayer::Loop* AbilityCuePlayer::FindLoop(ObjectHandle component,
+                                                   tags::TagId tag) noexcept {
+    for (Loop& loop : loops_) {
+        if (loop.component == component && loop.tag == tag) {
+            return &loop;
+        }
+    }
+
+    return nullptr;
+}
+
+void AbilityCuePlayer::StopLostLoops(World& world) noexcept {
+    usize index = 0;
+    while (index < loops_.Size()) {
+        const Loop& loop = loops_[index];
+        const bool isLost = !IsLiveCueObject(world, loop.component) ||
+                            (!loop.target.IsNull() && !IsLiveCueObject(world, loop.target));
+        if (loop.ended || isLost) {
+            StopLoop(world, index);
+        } else {
+            ++index;
+        }
+    }
+}
+
+void AbilityCuePlayer::StopLoop(World& world, usize index) noexcept {
+    Loop loop = Move(loops_[index]);
+    (void)loops_.TryRemoveAt(index);
+    for (CuePlayContext::StopFunction& stop : loop.stops) {
+        stop(world);
+    }
+}
+
+// --- 수명 ---
+
+uint32 AbilityCuePlayer::RemapHandles(ActorRegenerationRemap remap, void* user) noexcept {
+    uint32 changed = 0;
+    for (QueuedAbilityCue& cue : queue_) {
+        changed += RemapRegenerationHandle(cue.component, remap, user) +
+                   RemapRegenerationHandle(cue.target, remap, user) +
+                   RemapParameters(cue.parameters, remap, user);
+    }
+
+    for (Loop& loop : loops_) {
+        changed += RemapRegenerationHandle(loop.component, remap, user) +
+                   RemapRegenerationHandle(loop.target, remap, user);
+    }
+
+    return changed;
+}
+
+void AbilityCuePlayer::Close(World& world) noexcept {
+    while (!loops_.IsEmpty()) {
+        StopLoop(world, loops_.Size() - 1);
+    }
+
+    queue_.Clear();
+}
+
+} // namespace rocks::detail

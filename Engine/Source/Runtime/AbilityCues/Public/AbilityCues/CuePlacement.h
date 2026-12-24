@@ -22,8 +22,8 @@ struct CuePlacement {
     // 켜면 회전이 늘 rotation이다. 붙인 뒤에도 대상을 따라 돌지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Placement") bool overrideRotation = false;
     ROCKS_PROPERTY(Edit, Category = "Placement") Rotator<double> rotation {};
-    // 켜면 크기가 늘 scale이다. 붙인 뒤에도 대상을 따라 커지지 않는다.
-    ROCKS_PROPERTY(Edit, Category = "Placement") bool overrideScale = false;
+    // 켜면 크기가 늘 scale이다. 붙인 뒤에도 대상을 따라 커지지 않는다. 끄면 대상의 크기를 따른다.
+    ROCKS_PROPERTY(Edit, Category = "Placement") bool overrideScale = true;
     ROCKS_PROPERTY(Edit, Category = "Placement") Vec3d scale { 1.0, 1.0, 1.0 };
 };
 

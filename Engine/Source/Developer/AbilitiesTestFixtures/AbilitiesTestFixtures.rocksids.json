@@ -24,8 +24,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::abilities_fixture::TestCueElement::asset",
+      "id": "c9799b5af19f443d98eb235ab064ac0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::abilities_fixture::TestCueElement::endless",
       "id": "c0ebdb57d5a34ff6b55acca0d2a50eb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestCueElement::mark",
+      "id": "bf9c3abe194648e2ba21619cedc1bd72",
       "aliases": [],
       "retired": false
     },
@@ -229,6 +243,13 @@
       "kind": "type",
       "name": "rocks::abilities_fixture::TestCueElement",
       "id": "53c72791f7f945358762e63f35facd5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestCueReceiverActor",
+      "id": "bc8995f798ba44a19e472327f4a50d2e",
       "aliases": [],
       "retired": false
     },

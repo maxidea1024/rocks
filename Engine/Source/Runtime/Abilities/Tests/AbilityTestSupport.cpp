@@ -120,7 +120,7 @@ bool AbilityLogs::Took(uint32 errors, uint32 warnings, StringView text) noexcept
 }
 
 AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup outer,
-                           bool withPhysics) noexcept
+                           bool withPhysics, Span<const WorldSubsystemType> extra) noexcept
     : memory(system), types(system), modules(types, system), names(system), dictionary(system) {
     StringBuilder<ReportBytes> report(system);
     if (!RegisterWorldIntegrationTypes(modules) || !RegisterAbilitiesTypes(modules) ||
@@ -133,9 +133,21 @@ AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup o
     desc.name = "Abilities";
     desc.context = {AbilityContext, 1};
     desc.timeStep = {FrameSeconds, LongestFrame, 8};
-    const WorldSubsystemType subsystems[] = {AbilityWorldSubsystem::Type(),
-                                             PhysicsWorldSubsystem::Type()};
-    desc.subsystems = Span<const WorldSubsystemType>(subsystems, withPhysics ? 2 : 1);
+    WorldSubsystemType subsystems[2 + MaxExtraSubsystems] = {AbilityWorldSubsystem::Type()};
+    usize count = 1;
+    if (withPhysics) {
+        subsystems[count++] = PhysicsWorldSubsystem::Type();
+    }
+
+    if (extra.Size() > MaxExtraSubsystems) {
+        platform::Fatal("The test world has too many extra subsystems");
+    }
+
+    for (const WorldSubsystemType& type : extra) {
+        subsystems[count++] = type;
+    }
+
+    desc.subsystems = Span<const WorldSubsystemType>(subsystems, count);
     desc.kind = kind;
     desc.seed = Seed;
     desc.outerSubsystems = outer;

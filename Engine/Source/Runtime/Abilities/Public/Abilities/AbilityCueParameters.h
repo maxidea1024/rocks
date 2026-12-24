@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
 #include <Object/AssetId.h>
@@ -31,8 +32,9 @@ struct AbilityCueParameters {
     // 월드 위치(cm)와 표면의 바깥 방향이다. 비었으면 대상의 자리를 쓴다.
     Optional<Vec3d> location{};
     Optional<Vec3d> normal{};
-    // 맞은 표면의 물리 재질이다.
+    // 맞은 표면의 물리 재질과 그 표면 종류(PhysicalMaterial::surfaceType)다. 모르면 기본 표면이다.
     AssetId physicalMaterial{};
+    uint8 surfaceType = 0;
 };
 
 } // namespace rocks

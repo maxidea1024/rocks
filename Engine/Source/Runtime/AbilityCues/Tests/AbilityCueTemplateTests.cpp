@@ -51,11 +51,15 @@ TEST(AbilityCueTemplate_ReadsAnEmptyCue) {
     CHECK(read.asset == scene.EditCue(cue).Id() && !read.asset.IsNull());
     CHECK(read.tag == scene.dictionary.Find("Team") && !read.callParent);
     CHECK(read.condition.viewer == CueViewer::Everyone &&
-          read.condition.viewerSource == CueViewerSource::Target && read.condition.chance == 1.0f);
+          read.condition.viewerSource == CueViewerSource::Instigator &&
+          read.condition.chance == 1.0f);
     CHECK(read.condition.AllowsSurface(0) && read.condition.AllowsSurface(62) &&
           read.condition.targetTags.IsEmpty());
     CHECK(read.placement.socket.IsEmpty() && read.placement.attach == CueAttach::None &&
-          !read.placement.rotation && !read.placement.scale);
+          !read.placement.rotation);
+    // 크기는 대상을 따르지 않는 것이 기본이다.
+    REQUIRE(read.placement.scale);
+    CHECK((read.placement.scale.Value() - Vec3d::One()).Length() == 0.0);
     for (const Array<CueElementTemplate>& list : read.lists) {
         CHECK(list.IsEmpty());
     }
@@ -67,7 +71,7 @@ TEST(AbilityCueTemplate_ReadsEveryField) {
     AbilityCue& data = scene.EditCue(cue);
     data.callParent = true;
     data.condition.viewer = CueViewer::LocallyControlled;
-    data.condition.viewerSource = CueViewerSource::Instigator;
+    data.condition.viewerSource = CueViewerSource::Target;
     data.condition.chance = 0.25f;
     REQUIRE(data.condition.allowedSurfaces.TryPushBack(uint8{3}) &&
             data.condition.allowedSurfaces.TryPushBack(uint8{62}) &&
@@ -77,7 +81,6 @@ TEST(AbilityCueTemplate_ReadsEveryField) {
     data.placement.attach = CueAttach::Target;
     data.placement.overrideRotation = true;
     data.placement.rotation = Rotator<double>{0.0, 90.0, 0.0};
-    data.placement.overrideScale = true;
     data.placement.scale = Vec3d{2.0, 3.0, 4.0};
 
     const Made made = Make(scene, cue);
@@ -86,7 +89,7 @@ TEST(AbilityCueTemplate_ReadsEveryField) {
     CHECK(read.tag == scene.dictionary.Find("Ability.Dash") && read.callParent);
     const CueConditionTemplate& condition = read.condition;
     CHECK(condition.viewer == CueViewer::LocallyControlled &&
-          condition.viewerSource == CueViewerSource::Instigator && condition.chance == 0.25f);
+          condition.viewerSource == CueViewerSource::Target && condition.chance == 0.25f);
     CHECK(condition.AllowsSurface(3));
     // 거절이 허용을 이긴다.
     CHECK(!condition.AllowsSurface(62) && !condition.AllowsSurface(0));
@@ -108,9 +111,9 @@ TEST(AbilityCueTemplate_IgnoresValuesThatAreOff) {
     AbilityCue& data = scene.EditCue(cue);
     data.placement.rotation = Rotator<double>{PlatformMath::QuietNaN<double>(), 0.0, 0.0};
     data.placement.scale = Vec3d{PlatformMath::QuietNaN<double>(), 1.0, 1.0};
+    data.placement.overrideScale = false;
     abilities_fixture::TestCueElement& element = scene.AddElement(cue, AbilityCueList::Executed);
     element.condition.chance = 2.0f;
-    element.placement.overrideScale = true;
     element.placement.scale = data.placement.scale;
 
     const Made made = Make(scene, cue);
@@ -199,7 +202,6 @@ TEST(AbilityCueTemplate_ChecksThePlacement) {
     CHECK(Make(scene, cue).Only(Kind::BadPlacement));
     placement.overrideRotation = false;
     placement.scale = Vec3d{1.0, 1.0, PlatformMath::QuietNaN<double>()};
-    placement.overrideScale = true;
     CHECK(Make(scene, cue).Only(Kind::BadPlacement));
     placement.scale = Vec3d{1.0, 1.0, 1.0};
     CHECK(Make(scene, cue).cue);
@@ -259,7 +261,6 @@ TEST(AbilityCueTemplate_TellsEveryProblemAtOnce) {
     AbilityCue& data = scene.EditCue(cue);
     data.condition.chance = 2.0f;
     REQUIRE(data.condition.allowedSurfaces.TryPushBack(uint8{70}));
-    data.placement.overrideScale = true;
     data.placement.scale = Vec3d{PlatformMath::Infinity<double>(), 1.0, 1.0};
     abilities_fixture::TestCueElement& element = scene.AddElement(cue, AbilityCueList::Started);
     element.strength = -1.0f;

@@ -217,6 +217,13 @@
       "id": "671fdb0b2279474488f1b00eb76bed7b",
       "aliases": [],
       "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IAbilityCueReceiver",
+      "id": "e80129414f044f46b07cb8120da2fad1",
+      "aliases": [],
+      "retired": false
     }
   ]
 }
