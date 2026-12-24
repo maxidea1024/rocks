@@ -110,6 +110,35 @@ struct IdFixture {
                                  PathTarget::Raw(component, lease.Value()), path.View(), nullptr);
     }
 
+    enum class PathEdit {
+        Write,
+        Insert,
+        Remove
+    };
+
+    // 편집기처럼 경로로 고친다(생성 setter를 거친다).
+    Result<void> EditPath(ObjectHandle component, const char* text, PathEdit kind,
+                          const FieldValue* value) noexcept {
+        auto lease = types.Acquire(ObjectTypeIdOf<InstancedStaticMeshComponent>());
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        PropertyPathBuffer path;
+        if (auto parsed = ParsePropertyPath(lease.Value(), text, path); !parsed) {
+            return parsed;
+        }
+
+        ObjectRegistry& objects = world->Objects();
+        if (kind == PathEdit::Write) {
+            return PathWrite(objects, world->Access(), component, path.View(), *value);
+        }
+
+        return kind == PathEdit::Insert
+                   ? PathInsertElement(objects, world->Access(), component, path.View(), value)
+                   : PathRemoveElement(objects, world->Access(), component, path.View());
+    }
+
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
@@ -403,6 +432,109 @@ TEST(InstancedStaticMesh_IdsMatchRawData) {
     REQUIRE(world.Shutdown());
 }
 
+// 필드를 경로로 바꾸면 전체를 다시 만든다. 인스턴스 수가 그대로여도 옛 id는 무효다.
+TEST(InstancedStaticMesh_FieldEditsInvalidateIds) {
+    IdFixture fixture;
+    const ObjectHandle handle = fixture.Start();
+    REQUIRE(!handle.IsNull());
+    World& world = *fixture.world;
+    CHECK(world.With<InstancedStaticMeshComponent>(
+        handle, [&](InstancedStaticMeshComponent& ism) noexcept {
+            const Transform three[] = {IdAtX(0.0), IdAtX(1.0), IdAtX(2.0)};
+            REQUIRE(ism.AddInstances(Span<const Transform>(three, 3)));
+        }));
+
+    // edit 앞의 id 하나를 쥐고 고친 뒤, 옛 id가 무효이고 새 id가 모두 답하는지 본다.
+    const auto invalidates = [&](auto&& edit, int32 countAfter) noexcept {
+        PrimitiveInstanceId old;
+        bool good = world
+                        .With<InstancedStaticMeshComponent>(
+                            handle,
+                            [&](InstancedStaticMeshComponent& ism) noexcept {
+                                old = ism.GetInstanceId(1).Value();
+                            })
+                        .IsOk() &&
+                    edit().IsOk();
+        good = good && world
+                           .With<InstancedStaticMeshComponent>(
+                               handle,
+                               [&](InstancedStaticMeshComponent& ism) noexcept {
+                                   auto stale = ism.FindInstance(old);
+                                   good = !stale && stale.Error() == ErrorCode::StaleHandle &&
+                                          ism.GetInstanceCount() == countAfter;
+                                   for (int32 at = 0; at < ism.GetInstanceCount(); ++at) {
+                                       auto now = ism.FindInstance(ism.GetInstanceId(at).Value());
+                                       good = good && now && now.Value() == at;
+                                   }
+                               })
+                           .IsOk();
+        return good;
+    };
+
+    FieldValue number(fixture.allocator);
+    number.kind = ValueKind::Float64;
+    number.float64 = 25.0;
+    CHECK(invalidates(
+        [&]() noexcept {
+            return fixture.EditPath(handle, "perInstanceSmData[1].transform.translation.x",
+                                    IdFixture::PathEdit::Write, &number);
+        },
+        3));
+    FieldValue two(fixture.allocator);
+    two.kind = ValueKind::Int32;
+    two.signedInteger = 2;
+    CHECK(invalidates(
+        [&]() noexcept {
+            return fixture.EditPath(handle, "numCustomDataFloats", IdFixture::PathEdit::Write,
+                                    &two);
+        },
+        3));
+    CHECK(invalidates(
+        [&]() noexcept {
+            return fixture.EditPath(handle, "perInstanceSmData[0]", IdFixture::PathEdit::Insert,
+                                    nullptr);
+        },
+        4));
+    CHECK(invalidates(
+        [&]() noexcept {
+            return fixture.EditPath(handle, "perInstanceSmData[2]", IdFixture::PathEdit::Remove,
+                                    nullptr);
+        },
+        3));
+    REQUIRE(world.Shutdown());
+}
+
+// 배열이 있는 테이블의 확보가 어디서 실패해도 테이블은 그대로다.
+TEST(InstanceIdTable_ReserveFailureChangesNothing) {
+    SystemAllocator system;
+    test::NFailAllocator gate(system);
+    InstanceIdTable table(gate);
+    REQUIRE(table.TryReserveAdd(4));
+    for (int32 index = 0; index < 4; ++index) {
+        (void)table.Add();
+    }
+
+    REQUIRE(table.TryPrepareRemove());
+    (void)table.RemoveAt(1);
+    const PrimitiveInstanceId kept = table.IdAt(2);
+    uint32 failures = 0;
+    for (uint64 attempt = 1; attempt < 16; ++attempt) {
+        gate.FailOnAttempt(attempt);
+        auto reserved = table.TryReserveAdd(1000);
+        gate.DisableFailure();
+        if (reserved) {
+            break;
+        }
+
+        ++failures;
+        CHECK(reserved.Error() == ErrorCode::OutOfMemory);
+        CHECK(table.Count() == 3 && table.SlotCount() == 4 && table.Find(kept) == 2);
+    }
+
+    CHECK(failures >= 2);
+    CHECK(table.Add().slot == 1 && table.Find(kept) == 2);
+}
+
 // 확보가 실패한 지우기와 더하기는 id를 바꾸지 않는다.
 TEST(InstancedStaticMesh_IdsSurviveAllocationFailure) {
     IdFixture fixture;
@@ -431,18 +563,26 @@ TEST(InstancedStaticMesh_IdsSurviveAllocationFailure) {
             CHECK(failures >= 2);
             REQUIRE(ism.GetInstanceCount() == 2);
             CHECK(ism.FindInstance(kept).Value() == 1);
+            // 남은 용량을 넘게 더해야 확보가 할당한다.
+            constexpr usize Many = 300;
+            Array<Transform> many(fixture.allocator);
+            REQUIRE(many.TryResize(Many));
+            failures = 0;
             for (uint64 attempt = 1; attempt < 32; ++attempt) {
                 fixture.gate.FailOnAttempt(attempt);
-                auto added = ism.AddInstance(IdAtX(4.0));
+                auto added = ism.AddInstances(many.View());
                 fixture.gate.DisableFailure();
                 if (added) {
                     break;
                 }
 
+                ++failures;
                 CHECK(ism.GetInstanceCount() == 2 && ism.FindInstance(kept).Value() == 1);
             }
 
-            CHECK(ism.GetInstanceCount() == 3 && ism.FindInstance(kept).Value() == 1);
+            CHECK(failures >= 2);
+            CHECK(ism.GetInstanceCount() == static_cast<int32>(Many) + 2 &&
+                  ism.FindInstance(kept).Value() == 1);
         }));
     REQUIRE(world.Shutdown());
 }

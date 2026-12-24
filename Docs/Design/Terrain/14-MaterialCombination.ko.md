@@ -364,7 +364,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | `Terrain.GrassOutput` | `grassTypes[]`: `id`, `name`. 새 노드는 `Grass` 하나 |
 | `Terrain.PhysicalMaterialOutput` | `inputs[]`: `id`, `physicalMaterial` |
 
-- grass 에셋 필드 `grassType`은 TN11a가 더했다(6.8.1절). 비면 원소마다 `InvalidProperty` Warning "Grass type not set."이다. 지금 두면 가리킬 타입이 없는 참조가 저장된다.
+- grass 에셋 필드 `grassType`은 TN11a가 더했다(6.8.1절). 비면 원소마다 `InvalidProperty` Warning "Grass type not set."이다.
 - 물리 재질 에셋은 있으므로 참조 역할 `PhysicalMaterial`을 지금 더한다. 번역은 이 에셋의 내용을 읽지 않아 번역 키에는 역할과 AssetId만 들어간다. 쿠킹 입력을 모을 때 PhysicalMaterial이 아닌 에셋이면 Warning을 남긴다.
 
 **핀.** UE는 입력을 배열 원소 안에 두어 layer 이름을 바꾸거나 순서를 옮겨도 연결이 따라온다. Rocks의 연결은 핀 키를 가리키므로 원소의 `id`로 키를 만든다: `L_<id>`(layer), `H_<id>`(height), `G_<id>`(grass), `M_<id>`(물리 재질). 표시 이름은 UE와 같다("Layer Grass", "Height Grass", grass 이름).

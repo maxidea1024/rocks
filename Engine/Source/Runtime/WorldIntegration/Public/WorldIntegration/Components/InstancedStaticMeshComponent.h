@@ -4,13 +4,18 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Memory/FrameArena.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Meta/Annotations.h>
 #include <Object/EditChange.h>
+#include <RenderData/RenderInstanceGroupUpdate.h>
+#include <RenderData/RenderInstancePayload.h>
 #include <World/Physics/PhysicsBodyHandle.h>
 #include <WorldIntegration/Components/InstanceIdTable.h>
 #include <WorldIntegration/Components/InstanceIndexListener.h>
 #include <WorldIntegration/Components/InstanceIndexListenerHandle.h>
 #include <WorldIntegration/Components/InstanceIndexUpdate.h>
+#include <WorldIntegration/Components/InstancedRenderChanges.h>
 #include <WorldIntegration/Components/InstancedStaticMeshInstanceData.h>
 #include <WorldIntegration/Components/PrimitiveInstanceId.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
@@ -20,13 +25,15 @@ namespace rocks {
 // 인스턴스 body 만들기 값과 장면이다(구현 파일만 include한다).
 struct BodyCreateDesc;
 class PhysicsScene;
+class InstancedStaticMeshInstances;
 
 // 같은 정적 메시를 여러 변환으로 그리는 컴포넌트다(UE UInstancedStaticMeshComponent —
 // Docs/Design/EngineRuntime 43장). 인스턴스는 컴포넌트 local 변환 목록이고 번호는 배열 번호다.
 // 인스턴스마다 custom float을 numCustomDataFloats개 둔다.
 //
-// 범위: 데이터·API·bounds·알림·인스턴스 겹침 질의(CM6a1)와 인스턴스마다 body(CM6a3 — 43.10절,
-// PhysicsModule 13.3절)다. 렌더 상태는 아직 만들지 않는다(ERD155 — 보이지 않는다, 렌더는 CM6a4).
+// 범위: 데이터·API·bounds·알림·인스턴스 겹침 질의(CM6a1), 안정 id(CM6a2), 인스턴스마다
+// body(CM6a3 — 43.10절, PhysicsModule 13.3절), 렌더러에 보낼 변경 모으기(CM6a4a)다. 렌더 상태는
+// 아직 만들지 않는다(ERD155 — 보이지 않는다. 렌더러 55장이 받으면 CM6a4b가 켠다).
 // 컴포넌트 자기 body는 없다: 컴포넌트 단위 body 값 setter는 값만 담고(다음에 만드는 인스턴스
 // body가 쓴다), 힘·속도 같은 물리 동작은 무동작이다(UE 값 틀 BodyInstance와 같다).
 //
@@ -99,6 +106,14 @@ public:
 
     // 모두 지운다(UE ClearInstances — :4800). 빈 상태에서도 Cleared(−1)을 보낸다.
     Result<void> ClearInstances() noexcept;
+
+    // 인스턴스 전체를 바꾼다(UE AcceptPrebuiltTree에 대응 — 43.12절). instances의 배열을 옮겨
+    // 담으므로 게임 스레드의 일이 인스턴스 수에 비례하지 않는다(워커가 Prepare를 불렀을 때). 앞의
+    // id는 모두 무효다. 통지는 Reset 하나다. 오류: 파생 상태의 할당 실패(바뀌지 않고 instances도
+    // 그대로다).
+    //
+    // 사용 예는 InstancedStaticMeshInstances를 본다.
+    Result<void> SetInstances(InstancedStaticMeshInstances&& instances) noexcept;
 
     // index 번 인스턴스 변환이다(UE GetInstanceTransform — :4209).
     Result<Transform> GetInstanceTransform(int32 index, bool worldSpace = false) const noexcept;
@@ -185,9 +200,14 @@ public:
         return instancingRandomSeed_;
     }
 
-    void SetInstancingRandomSeed(int32 seed) noexcept {
-        Change(instancingRandomSeed_, seed);
-    }
+    // PerInstanceRandom의 seed를 정한다. 0이면 컴포넌트마다 정해진 값을 쓴다(EffectiveRandomSeed).
+    void SetInstancingRandomSeed(int32 seed) noexcept;
+
+    // 그리기가 쓰는 seed다. 필드가 0이 아니면 그 값이고, 0이면 소유 Actor의 영속 id와 컴포넌트
+    // 이름에서 구한다(UE InitializeInstancingRandomSeed — ERD201). 필드는 바꾸지 않는다. 저장한
+    // 레벨은 다시 열어도 같다. 게임 중에 만든 Actor는 영속 id가 실행마다 달라 값도 다르다: 같은
+    // 값이 필요하면 seed를 정한다.
+    int32 EffectiveRandomSeed() const noexcept;
 
     float InstanceLodDistanceScale() const noexcept {
         return instanceLodDistanceScale_;
@@ -200,9 +220,7 @@ public:
         return instanceMinDrawDistance_;
     }
 
-    void SetInstanceMinDrawDistance(int32 distance) noexcept {
-        Change(instanceMinDrawDistance_, distance);
-    }
+    void SetInstanceMinDrawDistance(int32 distance) noexcept;
 
     int32 InstanceStartCullDistance() const noexcept {
         return instanceStartCullDistance_;
@@ -240,6 +258,19 @@ public:
     // 자리(scale이 거의 0·형상 없음)·물리 상태 없음은 null handle이다. body는 시뮬레이션하지
     // 않는다(Movable이면 Kinematic, 아니면 Static).
     PhysicsBodyHandle GetInstanceBodyHandle(int32 instance) const noexcept;
+
+    // --- 렌더러에 보낼 변경(43.12절 — RenderSceneSubsystem만 부른다) ---
+
+    // 변경 모으기를 시작한다. 첫 Build가 모든 인스턴스를 싣는다.
+    void StartRenderChanges() noexcept;
+    // 그만두고 메모리를 놓는다.
+    void StopRenderChanges() noexcept;
+    // 모은 변경을 out에 싣는다(out.id는 부른 쪽이 채운다). 보낼 것이 없으면 거짓이다. 오류: 할당
+    // 실패(모은 것은 그대로다).
+    Result<bool> BuildRenderChanges(FrameArena& arena,
+                                    render::RenderInstanceGroupUpdate& out) noexcept;
+    // 실은 것을 렌더러가 받아들였는지 알린다. 받아들이지 않았으면 다음 Build가 다시 싣는다.
+    void CommitRenderChanges(bool accepted) noexcept;
 
     // --- 겹침 질의(43.6절) ---
 
@@ -353,6 +384,22 @@ private:
     Result<void> CollectEditCompanions(EditCompanions& out) const noexcept;
 #endif
 
+    // 필드 직접 변경의 Apply다(값만 다시 보낸다 — 렌더 상태를 다시 만들지 않는다).
+    void OnRandomSeedAssigned() noexcept;
+    void OnDrawDistanceAssigned() noexcept;
+    // 인스턴스 전체를 바꾼 뒤의 통지다: 변경 모으기, custom data 개수 hook(layoutChanged),
+    // body, OnInstancesRebuilt, Reset 순서다. prepared는 워커가 만든 렌더 배열이다(없으면 빈
+    // 포인터).
+    void NotifyRebuilt(bool layoutChanged,
+                       const SharedPtr<const render::RenderInstancePayload>& prepared,
+                       int32 preparedSeed) noexcept;
+    // 번호 알림 묶음을 렌더러에 보낼 변경으로 적는다(내부 virtual hook보다 먼저).
+    void SyncRenderChanges(Span<const InstanceIndexUpdate> updates) noexcept;
+    // 인스턴스를 total개로 늘리기 전에 변경을 적을 자리를 잡는다.
+    Result<void> ReserveRenderChanges(usize total) noexcept;
+    // [first, first + count)의 custom data가 바뀐 것을 적는다.
+    void NoteCustomData(int32 first, int32 count) noexcept;
+
     // 알림 중 변경을 막는다(Fatal — ERD153).
     void CheckNotNotifying() const noexcept;
     // 저장 데이터가 setter를 거치지 않고 들어와 인스턴스 수가 다르면 id 테이블을 새로 만든다.
@@ -428,24 +475,30 @@ private:
     Array<float> perInstanceSmCustomData_;
     ROCKS_SETTER(AssignPerInstanceSmCustomData, perInstanceSmCustomData_)
     ROCKS_PROPERTY(ReadOnly, Name = "instancingRandomSeed", Edit, Category = "Instances",
-                   Help = "Seed of the per instance random value.")
+                   Apply = "OnRandomSeedAssigned",
+                   Help = "Seed of the per instance random value. 0 derives a fixed seed from the "
+                          "actor and the component.")
     int32 instancingRandomSeed_ = 0;
+    ROCKS_SETTER(AssignInstancingRandomSeed, instancingRandomSeed_)
     ROCKS_PROPERTY(ReadOnly, Name = "instanceLodDistanceScale", Edit, Advanced, Category = "LOD",
                    DisplayName = "Instance LOD Distance Scale",
                    Help = "Scale of the distance used to pick the LOD of instances.")
     float instanceLodDistanceScale_ = 1.0f;
     ROCKS_PROPERTY(ReadOnly, Name = "instanceMinDrawDistance", Edit, Category = "Culling",
-                   Units = "Centimeters",
+                   Units = "Centimeters", Apply = "OnDrawDistanceAssigned",
                    Help = "Distance below which instances are not drawn. Zero means off.")
     int32 instanceMinDrawDistance_ = 0;
+    ROCKS_SETTER(AssignInstanceMinDrawDistance, instanceMinDrawDistance_)
     ROCKS_PROPERTY(ReadOnly, Name = "instanceStartCullDistance", Edit, Category = "Culling",
-                   Units = "Centimeters",
+                   Units = "Centimeters", Apply = "OnDrawDistanceAssigned",
                    Help = "Distance where instances start to fade out. Zero means off.")
     int32 instanceStartCullDistance_ = 0;
+    ROCKS_SETTER(AssignInstanceStartCullDistance, instanceStartCullDistance_)
     ROCKS_PROPERTY(ReadOnly, Name = "instanceEndCullDistance", Edit, Category = "Culling",
-                   Units = "Centimeters",
+                   Units = "Centimeters", Apply = "OnDrawDistanceAssigned",
                    Help = "Distance where instances are fully faded out. Zero means off.")
     int32 instanceEndCullDistance_ = 0;
+    ROCKS_SETTER(AssignInstanceEndCullDistance, instanceEndCullDistance_)
     ROCKS_PROPERTY(ReadOnly, Name = "useGpuLodSelection", Edit, Advanced, Category = "LOD",
                    DisplayName = "Use GPU LOD Selection")
     bool useGpuLodSelection_ = true;
@@ -464,6 +517,13 @@ private:
     ROCKS_NATIVE() Array<InstanceIndexUpdate> updates_;
     // 번호와 안정 id의 테이블이다(43.11절). 저장 데이터를 읽은 뒤 처음 쓸 때 수를 맞춘다.
     ROCKS_NATIVE() mutable InstanceIdTable ids_;
+    // 렌더러에 아직 보내지 않은 변경이다(43.12절).
+    ROCKS_NATIVE() InstancedRenderChanges renderChanges_;
+    // SetInstances에 온, 워커가 미리 합친 컴포넌트 공간 bounds와 그때의 메시 bounds다. 인스턴스가
+    // 바뀌면 버린다.
+    ROCKS_NATIVE() bool hasPreparedBounds_ = false;
+    ROCKS_NATIVE() ComponentBounds preparedMeshBounds_;
+    ROCKS_NATIVE() ComponentBounds preparedLocalBounds_;
     ROCKS_NATIVE() Array<ListenerEntry> listeners_;
     ROCKS_NATIVE() uint32 nextListenerId_ = 1;
     // 알림 깊이다(0이 아니면 인스턴스 변경은 Fatal).
@@ -472,7 +532,7 @@ private:
     ROCKS_NATIVE() bool listenersRemoved_ = false;
     // 인스턴스 body 칸이다(물리 상태가 있으면 길이 = 인스턴스 수, 빈 자리는 null — 43.10절).
     ROCKS_NATIVE() Array<PhysicsBodyHandle> instanceBodies_;
-    // 상태가 있는 동안의 공유 형상·삼각형 재질 표와 장면에 넣은 body 재질이다.
+    // 상태가 있는 동안의 공유 형상·삼각형 재질 테이블과 장면에 넣은 body 재질이다.
     ROCKS_NATIVE() BodyGeometry instanceGeometry_;
     ROCKS_NATIVE() Array<BodyMaterial> instanceTriangleMaterials_;
     ROCKS_NATIVE() BodyMaterial instanceSceneMaterial_;

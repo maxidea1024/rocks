@@ -1,0 +1,155 @@
+#include <Core/Hash/Crc32.h>
+#include <Core/Text/NameComponent.h>
+#include <Core/Text/StringBuilder.h>
+#include <Meta/GeneratedType.h>
+#include <World/Component.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+#include <WorldIntegration/Components/InstancedRenderSource.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
+#include <WorldIntegration/Components/InstancedStaticMeshInstanceData.generated.h>
+#include <WorldIntegration/Components/MeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+
+// 인스턴스 정적 메시가 렌더러에 보낼 값이다(Docs/Design/EngineRuntime 43.12절 CM6a4a).
+namespace rocks {
+
+namespace {
+
+// 해시가 0일 때의 seed다(UE InitializeInstancingRandomSeed와 같은 값).
+constexpr int32 FallbackRandomSeed = 42;
+
+uint32 HashGuid(const Guid& id) noexcept {
+    uint8 bytes[16];
+    for (uint32 at = 0; at < 8; ++at) {
+        bytes[at] = static_cast<uint8>(id.high >> (at * 8));
+        bytes[at + 8] = static_cast<uint8>(id.low >> (at * 8));
+    }
+
+    return Crc32(Span<const uint8>(bytes, sizeof(bytes)));
+}
+
+} // namespace
+
+void InstancedStaticMeshComponent::SetInstancingRandomSeed(int32 seed) noexcept {
+    if (instancingRandomSeed_ != seed) {
+        instancingRandomSeed_ = seed;
+        renderChanges_.NoteRandomSeed();
+    }
+}
+
+void InstancedStaticMeshComponent::OnRandomSeedAssigned() noexcept {
+    renderChanges_.NoteRandomSeed();
+}
+
+void InstancedStaticMeshComponent::SetInstanceMinDrawDistance(int32 distance) noexcept {
+    if (instanceMinDrawDistance_ != distance) {
+        instanceMinDrawDistance_ = distance;
+        renderChanges_.NoteValues();
+    }
+}
+
+void InstancedStaticMeshComponent::OnDrawDistanceAssigned() noexcept {
+    renderChanges_.NoteValues();
+}
+
+int32 InstancedStaticMeshComponent::EffectiveRandomSeed() const noexcept {
+    if (instancingRandomSeed_ != 0 || !HasWorld()) {
+        return instancingRandomSeed_ != 0 ? instancingRandomSeed_ : FallbackRandomSeed;
+    }
+
+    World& world = GetWorld();
+    uint32 hash = HashGuid(world.GetEntityId(GetOwner()));
+    // 이름은 MaxNameComponentBytes를 넘지 않아 할당하지 않는다. 이름 없는 컴포넌트는 Actor의 값만
+    // 쓴다.
+    StringBuilder<MaxNameComponentBytes + 1> name(perInstanceSmData_.GetAllocator());
+    if (world.Objects().GetName(world.Access(), Handle(), name)) {
+        const StringView text = name.View();
+        hash = Crc32(
+            Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()), hash);
+    }
+
+    return hash == 0 ? FallbackRandomSeed : static_cast<int32>(hash);
+}
+
+void InstancedStaticMeshComponent::StartRenderChanges() noexcept {
+    renderChanges_.Start(MatchedIds().SlotCount());
+}
+
+void InstancedStaticMeshComponent::StopRenderChanges() noexcept {
+    renderChanges_.Stop();
+}
+
+Result<bool>
+InstancedStaticMeshComponent::BuildRenderChanges(FrameArena& arena,
+                                                 render::RenderInstanceGroupUpdate& out) noexcept {
+    if (ids_.Count() != GetInstanceCount()) {
+        // setter를 거치지 않고 인스턴스 수가 바뀌었다. 무엇이 바뀌었는지 모른다.
+        renderChanges_.NoteRebuilt(MatchedIds().SlotCount());
+    }
+
+    InstancedRenderSource source{perInstanceSmData_.View(), perInstanceSmCustomData_.View(), ids_,
+                                 EffectiveRandomSeed(), render::RenderInstanceGroupValues{}};
+    source.values.customDataCount = static_cast<uint32>(numCustomDataFloats_);
+    source.values.fadeStartDistance = static_cast<float>(instanceStartCullDistance_);
+    source.values.fadeEndDistance = static_cast<float>(instanceEndCullDistance_);
+    source.values.minDrawDistance = static_cast<float>(instanceMinDrawDistance_);
+    return renderChanges_.Build(arena, source, out);
+}
+
+void InstancedStaticMeshComponent::CommitRenderChanges(bool accepted) noexcept {
+    renderChanges_.Commit(accepted);
+}
+
+Result<void> InstancedStaticMeshComponent::ReserveRenderChanges(usize total) noexcept {
+    const usize count = perInstanceSmData_.Size();
+    const usize added = total > count ? total - count : 0u;
+    return renderChanges_.TryReserve(MatchedIds().SlotCount() + static_cast<uint32>(added));
+}
+
+void InstancedStaticMeshComponent::NoteCustomData(int32 first, int32 count) noexcept {
+    const InstanceIdTable& ids = MatchedIds();
+    for (int32 at = 0; at < count; ++at) {
+        renderChanges_.NoteCustomData(ids.IdAt(first + at).slot);
+    }
+}
+
+void InstancedStaticMeshComponent::SyncRenderChanges(
+    Span<const InstanceIndexUpdate> updates) noexcept {
+    for (const InstanceIndexUpdate& update : updates) {
+        switch (update.type) {
+        case InstanceIndexUpdateType::Added:
+            renderChanges_.NoteAdded(update.instanceId.slot, update.index);
+            break;
+        case InstanceIndexUpdateType::Removed:
+            renderChanges_.NoteRemoved(update.instanceId.slot, supportRemoveAtSwap_
+                                                                   ? InstancedRenderChanges::NoIndex
+                                                                   : update.index);
+            break;
+        case InstanceIndexUpdateType::Relocated:
+            // 당긴 인스턴스는 Removed의 번호부터 끝까지로 적었다.
+            if (supportRemoveAtSwap_) {
+                renderChanges_.NoteRenumbered(update.instanceId.slot);
+            }
+
+            break;
+        case InstanceIndexUpdateType::TransformChanged:
+            renderChanges_.NoteTransform(update.instanceId.slot,
+                                         update.teleport != TeleportMode::None);
+            break;
+        case InstanceIndexUpdateType::Cleared:
+            renderChanges_.NoteRebuilt(0);
+            break;
+        case InstanceIndexUpdateType::Reset:
+            // NotifyRebuilt가 적었다.
+        case InstanceIndexUpdateType::AllTransformsChanged:
+            // 컴포넌트의 이동은 장면 인스턴스의 변환으로 간다.
+        case InstanceIndexUpdateType::Destroyed:
+            break;
+        }
+    }
+}
+
+} // namespace rocks

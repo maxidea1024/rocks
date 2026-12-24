@@ -145,7 +145,8 @@ void InstanceIdTable::Reset(int32 count) noexcept {
     ROCKS_ASSERT(count >= 0);
     // 준 id가 없으면 무효로 만들 것도 없다.
     if (SlotCount() > 0) {
-        // 끝에 닿으면 1부터 다시 센다. 겹치려면 2^32번 앞의 id를 들고 있어야 한다.
+        // 끝에 닿으면 1부터 다시 센다. 그때는 세대 1이던 옛 id가 다시 유효해질 수 있다: slot
+        // 하나를 2^32번 비우거나 전체를 2^32번 다시 만든 뒤에만 생긴다.
         lastGeneration_ = lastGeneration_ == LastInstanceGeneration ? 1 : lastGeneration_ + 1;
         baseGeneration_ = lastGeneration_;
     }
@@ -169,12 +170,20 @@ PrimitiveInstanceId InstanceIdTable::IdAt(int32 index) const noexcept {
     return PrimitiveInstanceId{slot, GenerationOf(slot)};
 }
 
+int32 InstanceIdTable::IndexOfSlot(uint32 slot) const noexcept {
+    if (slot >= SlotCount()) {
+        return InvalidIndex;
+    }
+
+    return hasArrays_ ? indexOfSlot_[slot] : static_cast<int32>(slot);
+}
+
 int32 InstanceIdTable::Find(PrimitiveInstanceId id) const noexcept {
     if (id.IsNull() || id.slot >= SlotCount() || GenerationOf(id.slot) != id.generation) {
         return InvalidIndex;
     }
 
-    return hasArrays_ ? indexOfSlot_[id.slot] : static_cast<int32>(id.slot);
+    return IndexOfSlot(id.slot);
 }
 
 } // namespace rocks

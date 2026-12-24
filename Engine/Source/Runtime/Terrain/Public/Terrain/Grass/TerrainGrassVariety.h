@@ -31,6 +31,8 @@ struct ROCKS_TERRAIN_API TerrainGrassVariety {
 
     // 밀도의 최댓값이다(UE UIMax·ClampMax).
     static constexpr float MaxGrassDensity = 1000.0f;
+    // 거리의 최댓값(cm)이다(UE StartCullDistance·EndCullDistance ClampMax).
+    static constexpr float MaxGrassCullDistance = 1000000.0f;
     // 고를 수 있는 가장 낮은 LOD 번호의 끝이다(UE MinLOD ClampMax).
     static constexpr int32 LastMinLod = 8;
 
@@ -105,13 +107,16 @@ struct ROCKS_TERRAIN_API TerrainGrassVariety {
                    Help = "Range of the Z scale.")
     Interval<float> scaleZ{1.0f, 1.0f};
 
-    // weight가 낮은 가장자리에서 큰 인스턴스가 나오지 않게 한다.
+    // weight가 낮은 가장자리에서 큰 인스턴스가 나오지 않게 한다: 배율을 고르는 난수에
+    // clamp((weight − A) ÷ (1 − A), 0, 1)을 곱한다(A = maxScaleWeightAttenuation, 1이면 0).
     ROCKS_PROPERTY(Edit, Category = "Grass",
                    Help = "Lower the maximum scale where the weight is low.")
     bool weightAttenuatesMaxScale = false;
 
     ROCKS_PROPERTY(Edit, Category = "Grass", EnableIf = "weightAttenuatesMaxScale", Min = 0,
-                   Max = 1, Help = "How much of the scale range is taken away at weight 0.")
+                   Max = 1,
+                   Help = "Weight at or below which instances use the minimum scale. Weights from "
+                          "here to 1 widen the range up to the maximum scale.")
     float maxScaleWeightAttenuation = 0.5f;
 
     // 위쪽 축 둘레로 마음대로 돌린다.
@@ -146,9 +151,9 @@ struct ROCKS_TERRAIN_API TerrainGrassVariety {
     ROCKS_PROPERTY(Edit, Category = "Grass", Help = "Whether the instances cast contact shadows.")
     bool castContactShadow = true;
 
-    // 값이 범위 안인지다: 밀도 [0, MaxGrassDensity], 거리 0 이상, minLod [-1, LastMinLod],
-    // placementJitter·maxScaleWeightAttenuation [0, 1], 구간의 순서와 유한함, 0보다 큰 배율. 고르지
-    // 않은 축의 배율은 보지 않는다. 오류: 하나라도 어긋나면 InvalidArgument.
+    // 값이 범위 안인지다: 밀도 [0, MaxGrassDensity], 거리 [0, MaxGrassCullDistance], minLod [-1,
+    // LastMinLod], placementJitter·maxScaleWeightAttenuation [0, 1], 구간의 순서와 유한함, 0보다 큰
+    // 배율. 고르지 않은 축의 배율은 보지 않는다. 오류: 하나라도 어긋나면 InvalidArgument.
     Result<void> ValidateValues() const noexcept;
 };
 

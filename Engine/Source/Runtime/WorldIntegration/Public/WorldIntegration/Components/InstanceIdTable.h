@@ -60,6 +60,9 @@ public:
 
     PrimitiveInstanceId IdAt(int32 index) const noexcept;
 
+    // slot에 있는 인스턴스의 번호다. 빈 slot과 쓴 적 없는 slot은 InvalidIndex다.
+    int32 IndexOfSlot(uint32 slot) const noexcept;
+
     // id의 지금 번호다. 빈 id와 무효인 id는 InvalidIndex다.
     int32 Find(PrimitiveInstanceId id) const noexcept;
 

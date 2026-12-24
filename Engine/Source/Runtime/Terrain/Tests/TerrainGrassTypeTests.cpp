@@ -61,6 +61,9 @@ constexpr GrassEdit GrassEdits[] = {
         return value.grassMesh.TryAssign(asset_test::FixedId(GrassMeshId), StringView()).IsOk();
     },
     [](TerrainGrassVariety& value) noexcept {
+        return value.grassMesh.TryAssign(asset_test::FixedId(GrassMeshId), "Body").IsOk();
+    },
+    [](TerrainGrassVariety& value) noexcept {
         SoftObjectRef<MaterialBase> material(value.overrideMaterials.GetAllocator());
         return material.TryAssign(asset_test::FixedId(GrassMaterialId), StringView()).IsOk() &&
                value.overrideMaterials.TryPushBack(Move(material)).IsOk();
@@ -312,7 +315,7 @@ TEST(Terrain_GrassTypeValidateBounds) {
     const float densityOutside[] = {-1.0f, 1000.5f, GrassNaN(), GrassInfinity()};
     checkFloat(value.grassDensity.defaultValue, densityInside, densityOutside);
     const float distanceInside[] = {0.0f, 1.0e6f};
-    const float distanceOutside[] = {-1.0f, GrassNaN(), GrassInfinity()};
+    const float distanceOutside[] = {-1.0f, 1.0e6f + 1.0f, GrassNaN(), GrassInfinity()};
     checkFloat(value.startCullDistance.defaultValue, distanceInside, distanceOutside);
     checkFloat(value.endCullDistance.defaultValue, distanceInside, distanceOutside);
     REQUIRE(value.endCullDistance.levels.TryPushBack(TerrainQualityValue{1, 0.0f}));
@@ -331,8 +334,13 @@ TEST(Terrain_GrassTypeValidateBounds) {
     value.minLod = -1;
     value.allowedDensityRange = Interval<float>(0.75f, 0.25f);
     CHECK(rejected());
-    value.allowedDensityRange = Interval<float>(0.0f, GrassInfinity());
-    CHECK(rejected());
+    for (const Interval<float>& bad :
+         {Interval<float>(0.0f, GrassInfinity()), Interval<float>(-0.5f, 1.0f),
+          Interval<float>(0.0f, 1.5f), Interval<float>(GrassNaN(), 1.0f)}) {
+        value.allowedDensityRange = bad;
+        CHECK(rejected());
+    }
+
     value.allowedDensityRange = Interval<float>(0.0f, 1.0f);
 
     const Interval<float> badScales[] = {{0.0f, 1.0f}, {2.0f, 1.0f}, {GrassNaN(), 1.0f}};

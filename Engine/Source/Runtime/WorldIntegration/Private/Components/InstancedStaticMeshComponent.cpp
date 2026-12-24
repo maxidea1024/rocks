@@ -10,12 +10,14 @@
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/InstancedStaticMeshInstanceData.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshInstances.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 
 // 인스턴스 정적 메시 컴포넌트다(Docs/Design/EngineRuntime 43장 CM6a1): 인스턴스 데이터·API·
 // 알림·bounds. 겹침 질의는 InstancedStaticMeshQueries.cpp, 인스턴스 body는
-// InstancedStaticMeshPhysics.cpp다.
+// InstancedStaticMeshPhysics.cpp, 안정 id는 InstancedStaticMeshIds.cpp, 렌더러에 보낼 값은
+// InstancedStaticMeshRender.cpp다.
 namespace rocks {
 
 namespace {
@@ -45,13 +47,18 @@ bool AllFinite(Span<const float> values) noexcept {
     return true;
 }
 
+bool SameBounds(const ComponentBounds& left, const ComponentBounds& right) noexcept {
+    return left.origin == right.origin && left.boxExtent == right.boxExtent &&
+           left.sphereRadius == right.sphereRadius;
+}
+
 } // namespace
 
 InstancedStaticMeshComponent::InstancedStaticMeshComponent(Allocator& allocator) noexcept
     : StaticMeshComponent(allocator), perInstanceSmData_(allocator),
       perInstanceSmCustomData_(allocator), updates_(allocator), ids_(allocator),
-      listeners_(allocator), instanceBodies_(allocator), instanceGeometry_(allocator),
-      instanceTriangleMaterials_(allocator) {
+      renderChanges_(allocator), listeners_(allocator), instanceBodies_(allocator),
+      instanceGeometry_(allocator), instanceTriangleMaterials_(allocator) {
     // UE 생성자(ISM.cpp:2354–2373): Movable(기반 기본값과 같다), 겹침은 인스턴스마다.
     SetMultiBodyOverlap(true);
 }
@@ -82,6 +89,10 @@ Result<int32> InstancedStaticMeshComponent::AddInstance(const Transform& transfo
     }
 
     if (auto reserved = MatchedIds().TryReserveAdd(1); !reserved) {
+        return Result<int32>::Failure(reserved.Error());
+    }
+
+    if (auto reserved = ReserveRenderChanges(count + 1); !reserved) {
         return Result<int32>::Failure(reserved.Error());
     }
 
@@ -143,6 +154,10 @@ Result<void> InstancedStaticMeshComponent::AddInstances(Span<const Transform> tr
 
     if (auto reserved = MatchedIds().TryReserveAdd(static_cast<int32>(transforms.Size()));
         !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = ReserveRenderChanges(total); !reserved) {
         return reserved;
     }
 
@@ -208,11 +223,40 @@ Result<void> InstancedStaticMeshComponent::ReserveInstances(int32 count) noexcep
         }
     }
 
+    if (auto reserved = ReserveRenderChanges(instances); !reserved) {
+        return reserved;
+    }
+
     if (auto reserved = ReserveInstanceBodies(count); !reserved) {
         return reserved;
     }
 
     return ReserveInstanceStates(count);
+}
+
+Result<void>
+InstancedStaticMeshComponent::SetInstances(InstancedStaticMeshInstances&& instances) noexcept {
+    CheckNotNotifying();
+    // 값 검사는 Assign이 했다.
+    if (auto reserved = ReserveInstanceStates(instances.Count()); !reserved) {
+        return reserved;
+    }
+
+    const bool layoutChanged = numCustomDataFloats_ != instances.numCustomDataFloats_;
+    perInstanceSmData_ = Move(instances.instances_);
+    perInstanceSmCustomData_ = Move(instances.customData_);
+    numCustomDataFloats_ = instances.numCustomDataFloats_;
+    ids_.Reset(GetInstanceCount());
+    OnInstanceGeometryChanged();
+    hasPreparedBounds_ = instances.hasBounds_;
+    preparedMeshBounds_ = instances.meshBounds_;
+    preparedLocalBounds_ = instances.localBounds_;
+    const SharedPtr<const render::RenderInstancePayload> prepared = Move(instances.payload_);
+    // 옮기고 남은 것은 빈 묶음이다.
+    instances.numCustomDataFloats_ = 0;
+    instances.hasBounds_ = false;
+    NotifyRebuilt(layoutChanged, prepared, instances.preparedSeed_);
+    return Result<void>::Success();
 }
 
 Result<void> InstancedStaticMeshComponent::RemoveInstance(int32 index) noexcept {
@@ -446,6 +490,7 @@ Result<void> InstancedStaticMeshComponent::SetNumCustomDataFloats(int32 count) n
 
     perInstanceSmCustomData_ = Move(fresh);
     numCustomDataFloats_ = count;
+    renderChanges_.NoteLayout();
     OnInstanceCustomDataLayoutChanged();
     return Result<void>::Success();
 }
@@ -465,6 +510,7 @@ Result<void> InstancedStaticMeshComponent::SetCustomDataValue(int32 instance, in
     const usize at = static_cast<usize>(instance) * static_cast<usize>(numCustomDataFloats_) +
                      static_cast<usize>(dataIndex);
     perInstanceSmCustomData_[at] = value;
+    NoteCustomData(instance, 1);
     OnInstanceCustomDataChanged(instance, 1);
     return Result<void>::Success();
 }
@@ -488,6 +534,7 @@ Result<void> InstancedStaticMeshComponent::SetCustomData(int32 instance,
         perInstanceSmCustomData_[base + at] = values[at];
     }
 
+    NoteCustomData(instance, 1);
     OnInstanceCustomDataChanged(instance, 1);
     return Result<void>::Success();
 }
@@ -513,6 +560,7 @@ Result<void> InstancedStaticMeshComponent::SetCustomDataRange(int32 firstInstanc
         perInstanceSmCustomData_[base + at] = values[at];
     }
 
+    NoteCustomData(firstInstance, static_cast<int32>(instances));
     OnInstanceCustomDataChanged(firstInstance, static_cast<int32>(instances));
     return Result<void>::Success();
 }
@@ -551,8 +599,11 @@ Result<void> InstancedStaticMeshComponent::SetLodDistanceScale(float scale) noex
 }
 
 void InstancedStaticMeshComponent::SetCullDistances(int32 start, int32 end) noexcept {
-    Change(instanceStartCullDistance_, start);
-    Change(instanceEndCullDistance_, end);
+    if (instanceStartCullDistance_ != start || instanceEndCullDistance_ != end) {
+        instanceStartCullDistance_ = start;
+        instanceEndCullDistance_ = end;
+        renderChanges_.NoteValues();
+    }
 }
 
 // --- bounds ---
@@ -568,11 +619,18 @@ ComponentBounds InstancedStaticMeshComponent::CalcBounds(const Transform& world)
     meshBox.sphereRadius = 0.0;
     const Mat4d boundMatrix = world.ToMatrix();
     ComponentBounds result;
-    for (usize index = 0; index < perInstanceSmData_.Size(); ++index) {
-        const ComponentBounds instance = TransformComponentBounds(
-            meshBox, perInstanceSmData_[index].transform.ToMatrix() * boundMatrix,
-            BoundsSphereRule::BoxExtent);
-        result = index == 0 ? instance : UnionBoxSphereBounds(result, instance);
+    if (hasPreparedBounds_ && SameBounds(preparedMeshBounds_, LoadedMeshInfo().bounds)) {
+        // 워커가 컴포넌트 공간에서 합친 상자를 옮긴다(UE HISM이 cluster tree의 상자를 옮기는 것과
+        // 같다). 컴포넌트가 돌아 있으면 인스턴스마다 옮긴 것보다 조금 크다.
+        result = TransformComponentBounds(preparedLocalBounds_, boundMatrix,
+                                          BoundsSphereRule::BoxExtent);
+    } else {
+        for (usize index = 0; index < perInstanceSmData_.Size(); ++index) {
+            const ComponentBounds instance = TransformComponentBounds(
+                meshBox, perInstanceSmData_[index].transform.ToMatrix() * boundMatrix,
+                BoundsSphereRule::BoxExtent);
+            result = index == 0 ? instance : UnionBoxSphereBounds(result, instance);
+        }
     }
 
     const double scale = static_cast<double>(BoundsScale());
@@ -771,6 +829,14 @@ void InstancedStaticMeshComponent::ReconcileInstanceFields(bool warnOnMismatch,
     // 어느 인스턴스가 어디로 갔는지 모르므로 앞의 id는 모두 무효다(43.11절).
     ids_.Reset(GetInstanceCount());
     OnInstanceGeometryChanged();
+    NotifyRebuilt(layoutChanged, SharedPtr<const render::RenderInstancePayload>(), 0);
+}
+
+void InstancedStaticMeshComponent::NotifyRebuilt(
+    bool layoutChanged, const SharedPtr<const render::RenderInstancePayload>& prepared,
+    int32 preparedSeed) noexcept {
+    renderChanges_.NoteRebuilt(ids_.SlotCount());
+    renderChanges_.SetPrepared(prepared, preparedSeed);
     if (layoutChanged) {
         OnInstanceCustomDataLayoutChanged();
     }
@@ -843,9 +909,11 @@ void InstancedStaticMeshComponent::Dispatch() noexcept {
 
 void InstancedStaticMeshComponent::Deliver(Span<const InstanceIndexUpdate> updates) noexcept {
     ++notifyDepth_;
-    // body가 먼저(UE UpdateInstanceBodyTransform·FInstancedMeshComponentBodies — ERD164), 그다음
-    // 내부 hook, 구독자 차례다(UE도 body 갱신 뒤 delegate — 43.5절).
+    // body와 렌더러에 보낼 변경이 먼저(UE UpdateInstanceBodyTransform·
+    // FInstancedMeshComponentBodies — ERD164), 그다음 내부 hook, 구독자 차례다(UE도 body 갱신 뒤
+    // delegate — 43.5절).
     SyncInstanceBodies(updates);
+    SyncRenderChanges(updates);
     OnInstancesChanged(updates);
     // 알림 중 추가된 구독자는 다음 알림부터다(지금 수까지만 부른다). 목록이 바뀌어도 번호로 다시
     // 읽는다(추가가 저장소를 옮길 수 있다).
@@ -891,7 +959,8 @@ Transform InstancedStaticMeshComponent::ToLocal(const Transform& transform,
 }
 
 void InstancedStaticMeshComponent::OnInstanceGeometryChanged() noexcept {
-    // UE InvalidateCachedBounds·MarkRenderStateDirty — 렌더 상태는 CM6a4가 hook으로 받는다.
+    // UE InvalidateCachedBounds·MarkRenderStateDirty — 렌더러에는 바뀐 자리만 간다(43.12절).
+    hasPreparedBounds_ = false;
     InvalidateBounds();
 }
 

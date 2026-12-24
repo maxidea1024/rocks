@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · 뼈대와 UE 사실은 [6.5절·6.6절](06-SplinesGrass.ko.md)
 
-### 6.8 TN11 세부 — grass(개정 226)
+### 6.8 TN11 세부 — grass(개정 227)
 
 지형 머티리얼이 "어디에 무엇이 얼마나"를 내고, 카메라 둘레에 인스턴스를 놓는다. 선행: 인스턴스 id와 렌더 상태([엔진 런타임 43.11절·43.12절](../EngineRuntime/43-InstancedStaticMesh.ko.md)), 인스턴스 묶음과 grass map 그리기([렌더러 55장](../Renderer/55-InstancedMeshDesign.ko.md)).
 
@@ -15,9 +15,9 @@
 | 묶음 | 필드 |
 |---|---|
 | 메시 | `grassMesh`, `overrideMaterials`, `minLod`(−1–8, −1 = 메시 값) |
-| 밀도 | `grassDensity`(품질 수준별, 10 m × 10 m당 수, 0–1000, 기본 400), `allowedDensityRange`(0–1) |
+| 밀도 | `grassDensity`(품질 수준별, 10 m × 10 m당 수, 0–1000, 기본 400), `allowedDensityRange`(0–1 — 벗어나면 검사가 거부한다) |
 | 배치 | `useGrid`(참), `placementJitter`(0–1, 기본 1), `scaling`(Uniform·Free·LockXY), `scaleX`·`scaleY`·`scaleZ`(최소·최대, 1–1), `weightAttenuatesMaxScale`(끔), `maxScaleWeightAttenuation`(0.5), `randomRotation`(참), `alignToSurface`(참), `alignToTriangleNormals`(참) |
-| 거리 | `startCullDistance`·`endCullDistance`(품질 수준별, cm, 기본 10000) |
+| 거리 | `startCullDistance`·`endCullDistance`(품질 수준별, cm, 0–1,000,000, 기본 10000) |
 | 그리기 | `receivesDecals`(참), `affectDistanceFieldLighting`(끔), `castDynamicShadow`(참), `castContactShadow`(참), `lightingChannels` |
 
 - `alignToTriangleNormals`는 `alignToSurface`와 `useGrid`가 모두 켜졌을 때만 뜻이 있다(편집 조건). Halton 배치는 늘 삼각형 법선을 쓴다.
@@ -27,7 +27,7 @@
 - 품질별 값은 지금의 `TerrainPerQualityFloat`를 쓴다. 품질 수준은 CVar 묶음 `quality.terrain`이다.
 - 상태 해시 `StateHash()`는 모든 필드의 해시다. 에셋을 고치면 그 type의 인스턴스만 다시 만든다. grass map은 그대로다.
 
-**이름으로 잇는다.** 머티리얼 `Terrain.GrassOutput` 원소에 필드 `grassType`(`material::MaterialAssetReference`)을 더한다. 지형의 공유 속성 `grassTypeOverrides`(이름 → `TerrainGrassType`, region마다 바꿀 수 있음 — UE `GrassTypesOverrides`)가 같은 이름의 에셋을 바꾼다. grass map과 캐시의 키는 에셋이 아니라 이름이다.
+**이름으로 잇는다.** 머티리얼 `Terrain.GrassOutput` 원소에 필드 `grassType`(`material::MaterialAssetReference`)을 더한다. 지형의 공유 속성 `grassTypeOverrides`(이름 → `TerrainGrassType`, region마다 바꿀 수 있음 — UE `GrassTypesOverrides`)가 같은 이름의 에셋을 바꾼다. grass map과 캐시의 키는 에셋이 아니라 이름이다. 그 지형의 어느 머티리얼에도 없는 이름을 적었으면 지형마다 Warning 한 번이다(UE `ValidateGrassTypeOverrides` — `Landscape.cpp:712–745`). 머티리얼의 이름을 아는 TN11d가 더한다.
 
 원소의 에셋이 비어 있고 바꾸는 값도 없으면 그 이름은 인스턴스를 만들지 않는다. 머티리얼 쿠킹은 `CheckGrassOutput`이 원소마다 "Grass type not set." Warning을 낸다. 지금의 "읽는 곳이 없음" Warning은 grass map이 이 출력을 읽는 TN11d가 지운다. 노드의 참조는 새 역할 `MaterialAssetReferenceRole::Opaque`다: Build 의존이고, 머티리얼 모듈은 이 에셋의 클래스를 모르므로 읽는 쪽이 확인한다. UnrealExchange는 노드의 `GrassType` 참조를 물리 재질과 같은 규칙으로 옮긴다(TN11a). `ULandscapeGrassType` 에셋을 옮기는 것은 UE 쪽 추출이 함께 있어야 하므로 TN11f다.
 
@@ -65,7 +65,7 @@
 3. 격자: 칸 중심에서 ±`clamp(jitter, 0, 0.99)` × 칸 ÷ 2만큼 흔든다. 아니면 Halton(2, 3)이다. 시작 번호는 type마다 1에서 시작해, 앞의 건너뛰지 않은 Halton variety마다 (구역당 수 × S²)만큼, 같은 variety의 앞 구역마다 구역당 수만큼 나아간다. 거리 밖이라 만들지 않은 구역도 센다: 배치가 카메라가 온 길에 따라 달라지지 않는다.
 4. weight는 bilinear로 읽는다. weight > 최소, weight ≤ 최대, weight ≥ 난수이고 제외 상자 밖이면 둔다.
 5. 높이는 지형 삼각형의 무게중심 보간이다. 대각선은 (0, 0)–(1, 1)이고 충돌·렌더와 같다.
-6. scale, 회전, 법선 맞춤을 준다. `weightAttenuatesMaxScale`이면 최대 scale을 weight로 줄인다. 격자는 이웃 격자 점에서 매끈한 법선을 구하고, `alignToTriangleNormals`나 Halton이면 삼각형 법선이다.
+6. scale, 회전, 법선 맞춤을 준다. scale 난수는 최소와 최대 사이의 자리다. `weightAttenuatesMaxScale`이면 그 난수에 clamp((weight − A) ÷ (1 − A), 0, 1)을 곱한다. A는 `maxScaleWeightAttenuation`이고 1 이상이면 0을 곱한다: weight가 A 이하인 곳은 최소 scale이다. 격자는 이웃 격자 점에서 매끈한 법선을 구하고, `alignToTriangleNormals`나 Halton이면 삼각형 법선이다.
 7. 인스턴스 변환은 component 기준 상대 값이고 grass 컴포넌트의 scale은 1이다.
 8. **공간 순서로 낸다.** 구역 상자를 16 bit 격자로 나눈 Morton 순서이고, 같은 칸이면 만든 순서다. 렌더러의 chunk(연속 64개)가 좁은 상자를 갖는다(렌더러 55.3절 — UE는 여기서 cluster tree를 만든다, `LandscapeGrass.cpp:2562`).
 9. 워커가 `InstancedStaticMeshInstances::Prepare`까지 부른다(43.12절).

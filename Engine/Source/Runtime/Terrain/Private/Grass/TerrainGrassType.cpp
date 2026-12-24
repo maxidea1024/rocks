@@ -17,10 +17,10 @@ bool GrassUnitRange(float value) noexcept {
     return math::IsFinite(value) && value >= 0.0f && value <= 1.0f;
 }
 
-// 기본값과 품질 수준의 값이 모두 [0, maximum]인지다. maximum이 0이면 위쪽을 보지 않는다.
+// 기본값과 품질 수준의 값이 모두 [0, maximum]인지다.
 bool GrassQualityRange(const TerrainPerQualityFloat& values, float maximum) noexcept {
     const auto inside = [maximum](float value) noexcept {
-        return math::IsFinite(value) && value >= 0.0f && (maximum == 0.0f || value <= maximum);
+        return math::IsFinite(value) && value >= 0.0f && value <= maximum;
     };
     if (!inside(values.defaultValue)) {
         return false;
@@ -77,6 +77,15 @@ public:
         Add(static_cast<uint32>(id.low >> 32));
     }
 
+    template <class T>
+    void Add(const SoftObjectRef<T>& reference) noexcept {
+        Add(reference.asset.value);
+        const StringView path = reference.objectPath.View();
+        Add(static_cast<uint32>(path.ByteCount()));
+        hasher_.Update(
+            Span<const uint8>(reinterpret_cast<const uint8*>(path.Data()), path.ByteCount()));
+    }
+
     void Add(const TerrainPerQualityFloat& values) noexcept {
         Add(values.defaultValue);
         Add(static_cast<uint32>(values.levels.Size()));
@@ -116,12 +125,13 @@ Result<void> TerrainGrassVariety::ValidateValues() const noexcept {
     const bool usesZ = scaling != TerrainGrassScaling::Uniform;
     const bool scales = knownScaling && GrassScaleRange(scaleX) &&
                         (!usesY || GrassScaleRange(scaleY)) && (!usesZ || GrassScaleRange(scaleZ));
-    const bool distances =
-        GrassQualityRange(startCullDistance, 0.0f) && GrassQualityRange(endCullDistance, 0.0f);
+    const bool distances = GrassQualityRange(startCullDistance, MaxGrassCullDistance) &&
+                           GrassQualityRange(endCullDistance, MaxGrassCullDistance);
     const bool valid =
         scales && distances && GrassQualityRange(grassDensity, MaxGrassDensity) &&
         GrassUnitRange(placementJitter) && GrassUnitRange(maxScaleWeightAttenuation) &&
-        GrassFiniteRange(allowedDensityRange) && minLod >= -1 && minLod <= LastMinLod;
+        GrassUnitRange(allowedDensityRange.min) && GrassUnitRange(allowedDensityRange.max) &&
+        allowedDensityRange.IsValid() && minLod >= -1 && minLod <= LastMinLod;
     return valid ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
@@ -140,10 +150,10 @@ ContentHash TerrainGrassType::StateHash() const noexcept {
     state.Add(enableDensityScaling);
     state.Add(static_cast<uint32>(varieties.Size()));
     for (const TerrainGrassVariety& variety : varieties) {
-        state.Add(variety.grassMesh.asset.value);
+        state.Add(variety.grassMesh);
         state.Add(static_cast<uint32>(variety.overrideMaterials.Size()));
         for (const SoftObjectRef<MaterialBase>& material : variety.overrideMaterials) {
-            state.Add(material.asset.value);
+            state.Add(material);
         }
 
         state.Add(variety.grassDensity);

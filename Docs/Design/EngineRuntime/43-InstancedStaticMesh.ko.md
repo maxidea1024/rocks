@@ -42,7 +42,7 @@
   - `numCustomDataFloats` 쓰기: 새 값으로 불변식이 이미 맞으면(인스턴스 0개, 또는 undo·`AssignDetachedValues`가 custom data를 함께 되돌림 — 개수가 바뀌었는데 길이가 맞는 것은 이 두 경우뿐이다) 데이터를 유지하고, 아니면 `SetNumCustomDataFloats`와 같이 0으로 다시 만든다. 음수가 들어오면 Warning `InstancedStaticMeshCustomDataSize` 뒤 0으로 둔다(`Apply`는 실패를 돌려줄 수 없다 — 편집기는 `Min = 0`으로 막는다).
   - `perInstanceSmCustomData` 직접 쓰기의 길이 어긋남은 아래 맞추기 규칙의 Warning이다(UE `EditFixedSize`).
   - 원소 옮기기(`ElementMoved`)는 아직 내는 명령이 없다. 생기면 CN-D16에 옛·새 번호를 더하고 custom data 묶음을 함께 옮긴다(길이가 그대로라 끝 맞추기로는 어긋남을 알 수 없다). asset-set Erase(도구 편집)는 항목 경로가 원소 경로이고 번호가 없어 번호를 모르는 길이 변경으로 다룬다.
-  - undo는 되돌린 필드마다 `Apply`를 부르므로 맞추기·`Reset`이 필드 수만큼 반복된다(결과는 같다). CM6a3·CM6a4가 전체 재구성 비용을 가지면 undo 중(`IsApplyingUndo`)에는 `Apply`를 미루고 `AfterUndo`(UE `PostEditUndo`)에서 한 번 맞춘다.
+  - undo는 되돌린 필드마다 `Apply`를 부르므로 맞추기·`Reset`이 필드 수만큼 반복된다(결과는 같다). CM6a3과 CM6a4a도 미루지 않는다: 렌더로 보내는 것은 프레임마다 마지막 상태 한 번이라 반복이 겹쳐 쌓이지 않는다.
 - 저장 데이터 읽기(staged 쓰기 — setter를 거치지 않는다): 등록(`OnRegister` — 편입·Spawn 모두 지난다) 때 불변식이 어긋났거나 잘못된 변환(ERD163)이 있을 때만 맞춘다(그렇지 않으면 `Reset`을 보내지 않는다).
 맞추기 규칙:
 - `numCustomDataFloats`만 바뀌었으면 `SetNumCustomDataFloats`와 같이 0으로 다시 만든다.
@@ -259,8 +259,8 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 
 - **수명.** 인스턴스를 더할 때 정하고 지울 때까지 바뀌지 않는다. RemoveAt으로 당겨지거나 RemoveAtSwap으로 옮겨져도 같다. 지운 뒤에는 `StaleHandle`이다. `ClearInstances`, 전체 재구성(43.2절), `SetInstances`는 모든 id를 무효로 만든다.
 - **slot.** 인스턴스가 놓이는 자리 번호이고 렌더 상태(43.12절)의 자리이기도 하다. 자리 수는 "가장 많았을 때의 인스턴스 수"와 세대가 다해 버린 자리 수의 합을 넘지 않는다. 하나씩 지워도 자리 수는 줄지 않는다(비우기와 재구성이 줄인다). 비운 자리는 나중에 비운 것부터 다시 준다(UE는 가장 작은 것부터 — 자리 번호가 조밀하기만 하면 되므로 정렬하지 않는다).
-- **테이블.** 한 번도 지우지 않았으면 slot = 번호, 세대 = 지금 기준 세대이고 배열이 없다(인스턴스 65536개짜리 grass가 메모리를 쓰지 않는다). 첫 지우기가 번호 → slot, slot → 번호, slot 세대, 빈 slot 배열을 만든다. 비우기와 재구성은 배열을 버리고 기준 세대를 지금까지 쓴 가장 큰 세대 + 1로 올린다. 세대가 uint32 끝에 닿은 slot은 다시 주지 않는다. 기준 세대가 끝에 닿은 뒤의 비우기는 1부터 다시 센다(겹치려면 2^32번 앞의 id를 들고 있어야 한다).
-- **undo.** 되돌리기가 배열을 바꾼 뒤 `AfterUndo`까지는 재구성 전이다. 인스턴스 수가 달라졌으면 그 사이의 id 질의가 테이블을 새로 만든다(옛 id는 `StaleHandle`). 수가 같으면 `AfterUndo`의 재구성까지 옛 id가 답을 준다.
+- **테이블.** 한 번도 지우지 않았으면 slot = 번호, 세대 = 지금 기준 세대이고 배열이 없다(인스턴스 65536개짜리 grass가 메모리를 쓰지 않는다). 첫 지우기가 번호 → slot, slot → 번호, slot 세대, 빈 slot 배열을 만든다. 비우기와 재구성은 배열을 버리고 기준 세대를 지금까지 쓴 가장 큰 세대 + 1로 올린다. 세대가 uint32 끝에 닿은 slot은 다시 주지 않는다. 기준 세대가 끝에 닿은 뒤의 비우기는 1부터 다시 센다. 그때는 아주 오래된 id가 다시 맞을 수 있다(비우기나 재구성을 2^32번쯤 한 뒤의 일이다).
+- **undo와 필드 편집.** 따로 기다리는 때가 없다. 되돌리기도 필드를 하나씩 쓰고, 배열 필드의 `Apply`가 곧바로 맞추기를 한다(43.2절). 그때 모든 id가 무효가 된다. 인스턴스 배열과 custom data가 함께 되돌아가면 맞추기가 두 번 돈다.
 - **할당.** 늘리는 API와 지우는 API가 데이터를 바꾸기 전에 테이블 용량을 확보한다. 실패하면 `OutOfMemory`이고 바뀌지 않는다(43.3절 규칙).
 
 | Rocks | UE | 동작 |
@@ -282,12 +282,12 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 
 **보내는 값.** 추가와 함께 인스턴스 전체를, 그 뒤에는 바뀐 자리만 보낸다(`RenderInstanceGroupUpdate` — 렌더러 55.2절). 자리 번호는 43.11절 slot이다. 그래서 RemoveAt으로 뒤 인스턴스가 모두 당겨져도 변환은 다시 보내지 않는다. 지운 자리 하나와, 번호를 따라 바뀌는 random만 보낸다.
 
-- `InstancedRenderChanges`(WorldIntegration `Private/Rendering`)가 바뀐 slot을 모은다: 변환, random, custom data, 비움. 종류마다 목록이 따로이고 같은 slot은 한 번만 넣는다. 바뀐 자리가 절반을 넘으면 모든 자리를 담아 보낸다. 담는 양만 바뀌고 뜻은 같다: 이전 변환은 그대로 이어진다.
+- `InstancedRenderChanges`(`Public/WorldIntegration/Components/`)가 바뀐 slot을 모은다. 목록은 하나이고, 자리마다의 bit가 무엇이 바뀌었는지(변환, custom data, 비움, 표시)를 갖는다. 같은 slot은 한 번만 든다. random은 번호를 따라 바뀌므로 목록 대신 "이 번호부터 다시" 하나를 갖는다. 자리가 1024개 이상이고 바뀐 변환이 그 절반을 넘으면 모든 자리를 담아 보낸다(변환만 센다). 자리나 custom float의 배치가 바뀌었을 때도 그렇다. 담는 양만 바뀌고 뜻은 같다: 이전 변환은 그대로 이어진다.
 - **보내는 것은 마지막 상태다.** 한 packet에서 어떤 자리도 "비움"과 "변환"에 함께 들지 않는다. 지운 자리를 같은 프레임에 다시 주면 변환에 넣고 `Reset` 표시를 단다.
 - **자리마다의 표시.** `Reset`(새로 생겼거나 다른 인스턴스가 받은 자리)과 `Teleport`(API의 `teleport` 인자)는 이전 변환을 지금 값으로 둔다. 표시는 packet이 받아들여질 때까지 지워지지 않는다. 그 사이의 보통 이동이 표시를 덮지 않는다.
 - 컴포넌트가 43.5절 내부 hook(`OnInstancesChanged` 등)보다 먼저 자기 private 처리로 채운다(body와 같은 규칙 — ERD164). hook은 파생 클래스 몫으로 남는다.
 - 연결이 packet을 받아들일 때까지 목록을 지우지 않는다(다른 값과 같은 InFlight 규칙). 받아들이기 전에 더 바뀌면 다음 packet이 합쳐 보낸다.
-- 늘리는 API는 목록 용량도 데이터를 바꾸기 전에 확보한다. undo 중 재구성은 `AfterUndo`까지 미룬다(43.2절).
+- 늘리는 API는 목록 용량도 데이터를 바꾸기 전에 확보한다. 렌더 상태가 없는 컴포넌트는 아무것도 모으지 않는다.
 - 컴포넌트가 움직이면 프리미티브 변환만 보낸다. 인스턴스 월드 행렬은 렌더 lane이 다시 계산한다.
 
 **값.**
@@ -296,14 +296,14 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 |---|---|
 | 인스턴스 행렬 | 컴포넌트 지역 `transform.ToMatrix()`를 float 3×4로 보낸다. 월드 행렬과 shear 제거(43.8절 CM6a4 식)는 렌더 lane이 한다 |
 | `PerInstanceRandom` | UE `FRandomStream`(seed)의 **번호** 번째 `GetFraction()`이다(UE와 같다). 가운데를 지우면 뒤 인스턴스의 값이 바뀐다. slot 순서로 하면 바뀌지 않지만, 저장하고 다시 열면 slot이 새로 조밀해져 그때 바뀐다: 편집하며 본 그림과 쿠킹한 그림이 달라진다. 하나만 필요할 때는 LCG를 건너뛰어 O(log n)으로 구한다 |
-| `instancingRandomSeed` 0 | 컴포넌트마다 정해진 값을 계산한다: 소유 Actor의 영속 id(GUID)와 컴포넌트 이름의 해시, 0이면 42다. UE는 객체 경로의 해시다(`InitializeInstancingRandomSeed` — `ISM.cpp:5846–5883`). 경로는 이름을 바꾸면 달라지므로 GUID를 쓴다. 필드는 0인 채 둔다(저장 값을 몰래 바꾸지 않는다). 런타임에 만든 Actor처럼 GUID가 없으면 Actor와 컴포넌트 이름만 쓴다 |
+| `instancingRandomSeed` 0 | 컴포넌트마다 정해진 값을 계산한다: World가 가진 소유 Actor의 영속 id(GUID)와 컴포넌트 이름의 CRC32, 0이면 42다. UE는 객체 경로의 해시다(`InitializeInstancingRandomSeed` — `ISM.cpp:5846–5883`). 경로는 이름을 바꾸면 달라지므로 GUID를 쓴다. 필드는 0인 채 둔다(저장 값을 몰래 바꾸지 않는다). 런타임에 만든 Actor는 만들 때마다 새 GUID를 받으므로 실행마다 값이 다르다. 같은 값이 필요하면 seed를 정한다 |
 | custom data | 있는 그대로다. 개수가 바뀌면 전체를 다시 보낸다 |
-| `instanceStartCullDistance`·`instanceEndCullDistance`·`instanceMinDrawDistance` | 렌더러 55.5절. 바뀌면 묶음 값만 다시 보낸다(인스턴스는 그대로) |
+| `instanceStartCullDistance`·`instanceEndCullDistance`·`instanceMinDrawDistance` | 렌더러 55.5절. 바뀌면 묶음 값만 다시 보낸다(인스턴스도 프리미티브도 그대로 — `instancingRandomSeed`는 random만 다시 보낸다) |
 | `instanceLodDistanceScale`·`useGpuLodSelection` | Rocks 정적 메시는 아직 화면 크기로 LOD를 고르지 않는다(컴포넌트의 `RenderLod()` 하나). 자동 LOD가 생기는 단계가 읽는다. 그때까지 값만 저장한다 |
 
 **bounds.** 메시의 상자만 보낸다(`RenderInstanceDesc.localBounds`). 묶음 전체의 상자는 렌더러가 그리는 행렬로 구한다(렌더러 55.3절). 43.4절의 합친 bounds는 게임 쪽 질의의 것이다.
 
-**한 번에 넣기.** `Result<void> SetInstances(InstancedStaticMeshInstances&& instances)`를 더한다. `InstancedStaticMeshInstances`는 인스턴스 배열, custom data 배열, custom float 수를 갖고 워커에서 만들 수 있다. `Prepare(seed)`가 검증(변환, 길이, 비유한)과 렌더에 보낼 배열(float 3×4, random)을 만든다. 워커가 미리 부르고, 부르지 않았으면 `SetInstances`가 부른다. 통과하면 배열을 옮겨 담고 전체 재구성(43.2절의 `OnInstancesRebuilt`와 `Reset`)을 한 번 한다. 하나라도 어긋나면 `InvalidArgument`이고 바뀌지 않는다. 렌더 배열은 바뀌지 않는 공유 객체라 프레임 arena로 복사하지 않고 소유권만 렌더 lane에 넘긴다. 그래서 65536개를 넣는 게임 스레드 일은 배열 옮기기와 묶음 bounds뿐이다(bounds도 `Prepare`가 구한다). UE `AcceptPrebuiltTree`(HISM)에 대응한다.
+**한 번에 넣기.** `Result<void> SetInstances(InstancedStaticMeshInstances&& instances)`를 더한다. `InstancedStaticMeshInstances`는 워커에서 만들 수 있다. `Assign(인스턴스, custom data, custom float 수)`가 배열을 받으며 검증한다(변환, 길이, 비유한). 하나라도 어긋나면 `InvalidArgument`이고 바뀌지 않는다. `Prepare(seed, 메시 bounds)`는 렌더에 보낼 배열(float 3×4, random)과 합친 bounds를 만든다. 워커가 미리 부른다. 부르지 않았거나 seed가 다르면 보낼 때 컴포넌트가 만든다. `SetInstances`는 배열을 옮겨 담고 전체 재구성(43.2절의 `OnInstancesRebuilt`와 `Reset`)을 한 번 한다. 렌더 배열은 바뀌지 않는 공유 객체라 프레임 arena로 복사하지 않고 소유권만 렌더 lane에 넘긴다. 그래서 65536개를 넣는 게임 스레드 일은 배열 옮기기뿐이다. `Prepare`의 bounds는 메시 bounds가 같을 때만 쓰고, 컴포넌트 공간의 상자를 돌리는 것이라 컴포넌트가 회전했으면 인스턴스마다 구한 것보다 조금 크다. UE `AcceptPrebuiltTree`(HISM)에 대응한다.
 
 **편집 picking.** 결과의 GPU 행이 인스턴스 자리면 slot과 그림을 그린 때의 세대가 함께 온다. `RenderSceneSubsystem::FindInstance(instance, PrimitiveInstanceId)`가 컴포넌트와 인스턴스 번호를 준다. 그 사이에 자리가 다른 인스턴스로 바뀌었으면 `StaleHandle`이고 아무것도 고르지 않는다(UE `HInstancedStaticMeshInstance`). 지금 에디터는 컴포넌트를 고른다. 인스턴스 하나 고르기는 Strata 인스턴스 편집 몫이다.
 
@@ -315,11 +315,11 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 | ERD201 | seed 0 | 읽을 때 Actor GUID와 컴포넌트 이름에서 계산하고 필드는 그대로 둔다 | UE는 저장할 때 난수를 써 넣는다. 저장 값이 편집 없이 바뀌면 diff와 재쿠킹이 생긴다 |
 | ERD202 | view 위치 | `World::ViewLocations()` — 지난 프레임에 그린 view의 위치를 `RenderSceneSubsystem`이 채운다(지형 6.8.4절) | UE `ViewLocationsRenderedLastFrame`. 거리로 만들고 버리는 시스템이 게임과 에디터에서 같은 값을 쓴다 |
 
-**단계.** CM6a2(43.11절)는 렌더러와 무관해 먼저 한다(2026-12-25 구현 — `InstanceIdTable`, `InstancedStaticMeshIds.cpp`. 시험은 다음 묶음 빌드에서 돈다). CM6a4a는 `RenderData` 형식, 변경 모으기, `SetInstances`, random이다(장치 없이 시험). CM6a4b는 렌더러 55장 RSI1–RSI3과 함께 화면에 나온다.
+**단계.** CM6a2(43.11절)는 렌더러와 무관해 먼저 한다(2026-12-25 구현 — `InstanceIdTable`, `InstancedStaticMeshIds.cpp`. 시험은 다음 묶음 빌드에서 돈다). CM6a4a는 `RenderData` 형식, 변경 모으기, `SetInstances`, random이다(2026-12-25 구현 — 장치 없이 시험, 다음 묶음 빌드에서 돈다). 이 단계까지 `WantsSystemState(Render)`는 거짓이다. CM6a4b는 렌더러 55장 RSI1–RSI3과 함께 화면에 나온다.
 
 **시험.**
 1. id: 더한 뒤 지우기 전 테이블 없음, RemoveAt·RemoveAtSwap 뒤 남은 id 모두 같은 변환을 가리킴, 지운 id `StaleHandle`, 다시 준 slot의 옛 id가 무효, 비우기·재구성 뒤 모두 무효, 무작위 더하기·지우기 1만 번을 단순 참조 모형과 대조, 겹친 id 지우기 거부, 할당 실패 때 무변경.
 2. 통지: 종류마다 `instanceId`, 콜백 안 `FindInstance`.
-3. 변경 모으기: 가운데 하나 지우기가 비움 하나와 뒤 random, 같은 자리 두 번 바꾸기가 한 번, 절반을 넘으면 모든 자리(표시는 그대로), 받아들여지지 않은 packet 뒤 합쳐 다시 보냄, 컴포넌트 이동은 인스턴스 0개. 같은 프레임의 지우기 → 더하기는 `Reset` 변환 하나(비움 없음), 받아들여지지 않은 `Teleport` 뒤의 보통 이동에도 표시가 남음, 한 packet의 teleport와 보통 이동.
+3. 변경 모으기: 가운데 하나 지우기가 비움 하나와 뒤 random, 같은 자리 두 번 바꾸기가 한 번, 1024개 이상에서 변환의 절반을 넘으면 모든 자리(표시는 그대로), 받아들여지지 않은 packet 뒤 합쳐 다시 보냄, 컴포넌트 이동은 인스턴스 0개. 같은 프레임의 지우기 → 더하기는 `Reset` 변환 하나(비움 없음), 받아들여지지 않은 `Teleport` 뒤의 보통 이동에도 표시가 남음, 한 packet의 teleport와 보통 이동.
 4. random: UE `FRandomStream` 값 대조(seed 1·42·−7의 앞 16개), 건너뛰기와 차례 계산이 같음, seed 0이 다시 열어도 같음, 가운데를 지우고 저장해 다시 연 값이 지운 직후와 같음.
 5. `SetInstances`: 워커에서 만든 65536개, 어긋난 길이·비유한 거부와 무변경, `Reset` 한 번.

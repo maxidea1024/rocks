@@ -399,3 +399,8 @@
   - 구현: 에셋 `TerrainGrassType`(`TerrainGrassVariety`, `TerrainGrassScaling`, 값 검사, 상태 해시), 공유 속성 `grassTypeOverrides`, `Terrain.GrassOutput` 원소의 `grassType`과 역할 `MaterialAssetReferenceRole::Opaque`, "Grass type not set." Warning, Unreal 교환의 `GrassType` 참조, Content Browser의 종류.
   - `ULandscapeGrassType` 교환은 UE 쪽 추출과 함께 TN11f로 나눴다.
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 227(2026-12-25): CM6a4a 구현과 CM6a2·TN11a 리뷰 반영.
+  - 엔진 런타임 43.12절의 게임 쪽 절반: 바뀐 자리만 모으는 `InstancedRenderChanges`, 워커에서 만드는 `InstancedStaticMeshInstances`와 `SetInstances`, UE와 같은 `PerInstanceRandom`, 거리와 seed를 바꿔도 프리미티브를 다시 만들지 않는 setter. 렌더러로 보내는 형식은 렌더러 55.2절(개정 732)이다. 렌더러가 읽는 CM6a4b까지 화면에는 나오지 않는다.
+  - TN11a 리뷰: 끝 거리와 밀도 범위의 상한을 검사한다. 상태 해시가 가리키는 객체 경로를 센다. weight로 scale을 줄이는 식을 6.8.3절에 적었다. 모르는 이름의 재정의 Warning은 TN11d가 더한다.
+  - CM6a2 리뷰: 필드를 직접 고치거나 되돌리면 id가 곧바로 무효가 된다는 것을 43.11절에 바로 적고 시험을 더했다. 할당 실패 시험이 실제로 실패를 여러 번 만들게 했다.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
