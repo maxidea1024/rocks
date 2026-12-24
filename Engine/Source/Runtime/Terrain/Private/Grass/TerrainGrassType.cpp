@@ -39,10 +39,6 @@ bool GrassFiniteRange(const Interval<float>& range) noexcept {
     return math::IsFinite(range.min) && math::IsFinite(range.max) && range.IsValid();
 }
 
-bool GrassScaleRange(const Interval<float>& range) noexcept {
-    return GrassFiniteRange(range) && range.min > 0.0f;
-}
-
 // 값을 정해진 너비의 little-endian byte로 해시에 넣는다.
 class GrassStateWriter {
 public:
@@ -123,8 +119,9 @@ Result<void> TerrainGrassVariety::ValidateValues() const noexcept {
         static_cast<uint8>(scaling) <= static_cast<uint8>(TerrainGrassScaling::LockXY);
     const bool usesY = scaling == TerrainGrassScaling::Free;
     const bool usesZ = scaling != TerrainGrassScaling::Uniform;
-    const bool scales = knownScaling && GrassScaleRange(scaleX) &&
-                        (!usesY || GrassScaleRange(scaleY)) && (!usesZ || GrassScaleRange(scaleZ));
+    const bool scales = knownScaling && GrassFiniteRange(scaleX) &&
+                        (!usesY || GrassFiniteRange(scaleY)) &&
+                        (!usesZ || GrassFiniteRange(scaleZ));
     const bool distances = GrassQualityRange(startCullDistance, MaxGrassCullDistance) &&
                            GrassQualityRange(endCullDistance, MaxGrassCullDistance);
     const bool valid =

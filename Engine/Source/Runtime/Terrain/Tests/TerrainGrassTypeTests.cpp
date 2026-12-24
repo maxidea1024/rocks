@@ -343,7 +343,7 @@ TEST(Terrain_GrassTypeValidateBounds) {
 
     value.allowedDensityRange = Interval<float>(0.0f, 1.0f);
 
-    const Interval<float> badScales[] = {{0.0f, 1.0f}, {2.0f, 1.0f}, {GrassNaN(), 1.0f}};
+    const Interval<float> badScales[] = {{0.0f, GrassInfinity()}, {2.0f, 1.0f}, {GrassNaN(), 1.0f}};
     for (const Interval<float>& bad : badScales) {
         value.scaleY = bad;
         value.scaling = TerrainGrassScaling::Free;
@@ -361,6 +361,14 @@ TEST(Terrain_GrassTypeValidateBounds) {
         value.scaleX = Interval<float>(1.0f, 1.0f);
     }
 
+    // UE처럼 0과 음수 배율도 정상이다.
+    for (const Interval<float>& unusual :
+         {Interval<float>(0.0f, 1.0f), Interval<float>(-1.0f, 1.0f), Interval<float>(0.0f, 0.0f)}) {
+        value.scaleX = unusual;
+        CHECK(rig.type->Validate());
+    }
+
+    value.scaleX = Interval<float>(1.0f, 1.0f);
     value.scaling = static_cast<TerrainGrassScaling>(3);
     CHECK(rejected());
 }

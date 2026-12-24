@@ -16,7 +16,7 @@
 |---|---|
 | 메시 | `grassMesh`, `overrideMaterials`, `minLod`(−1–8, −1 = 메시 값) |
 | 밀도 | `grassDensity`(품질 수준별, 10 m × 10 m당 수, 0–1000, 기본 400), `allowedDensityRange`(0–1 — 벗어나면 검사가 거부한다) |
-| 배치 | `useGrid`(참), `placementJitter`(0–1, 기본 1), `scaling`(Uniform·Free·LockXY), `scaleX`·`scaleY`·`scaleZ`(최소·최대, 1–1), `weightAttenuatesMaxScale`(끔), `maxScaleWeightAttenuation`(0.5), `randomRotation`(참), `alignToSurface`(참), `alignToTriangleNormals`(참) |
+| 배치 | `useGrid`(참), `placementJitter`(0–1, 기본 1), `scaling`(Uniform·Free·LockXY), `scaleX`·`scaleY`·`scaleZ`(최소·최대, 1–1. 0과 음수도 받는다), `weightAttenuatesMaxScale`(끔), `maxScaleWeightAttenuation`(0.5), `randomRotation`(참), `alignToSurface`(참), `alignToTriangleNormals`(참) |
 | 거리 | `startCullDistance`·`endCullDistance`(품질 수준별, cm, 0–1,000,000, 기본 10000) |
 | 그리기 | `receivesDecals`(참), `affectDistanceFieldLighting`(끔), `castDynamicShadow`(참), `castContactShadow`(참), `lightingChannels` |
 

@@ -131,7 +131,7 @@ TEST(UnrealExchange_GrassTypeSettingRows) {
                   R"("grassDensity":{"defaultValue":300,"levels":[{"quality":0,"value":50},)"
                   R"({"quality":3,"value":500}]})",
                   StringComparison::CaseSensitive) &&
-              !out.View().Contains("250", StringComparison::CaseSensitive));
+              !out.View().Contains(R"("defaultValue":250})", StringComparison::CaseSensitive));
 
         const JsonEdit dropped[] = {
             {"settings.GrassVarieties.0.bUseLandscapeLightmap", "true"},
@@ -188,10 +188,9 @@ TEST(UnrealExchangeGrassType_ImportCommand) {
         StringBuilder<256> mesh(allocator);
         StringBuilder<256> material(allocator);
         REQUIRE(mesh.TryAppendFormat("varieties[0].grassMesh={}", MeshAsset) &&
-                material.TryAppendFormat("varieties[0].overrideMaterials[1]={}", MaterialAsset));
+                material.TryAppendFormat("varieties[0].overrideMaterials=none,{}", MaterialAsset));
         const StringView fields[] = {mesh.View(),
                                      material.View(),
-                                     "varieties[0].overrideMaterials[0]=none",
                                      "varieties[0].grassDensity.defaultValue=250",
                                      "varieties[0].useGrid=false",
                                      "varieties[0].placementJitter=0.5",
@@ -303,9 +302,9 @@ TEST(UnrealExchangeGrassType_MissingTargets) {
         CHECK(warned);
         const StringView info[] = {GrassAsset, scene.project.View()};
         CHECK(tool.Info(info) == 0);
-        const StringView fields[] = {
-            "varieties[0].grassMesh=none", "varieties[0].overrideMaterials[0]=none",
-            "varieties[0].overrideMaterials[1]=none", "varieties[0].grassDensity.defaultValue=250"};
+        const StringView fields[] = {"varieties[0].grassMesh=none",
+                                     "varieties[0].overrideMaterials=none,none",
+                                     "varieties[0].grassDensity.defaultValue=250"};
         CHECK(OutHasAll(tool, fields));
     }
 
@@ -328,7 +327,7 @@ TEST(UnrealExchangeGrassType_InvalidDumps) {
              {"settings.GrassVarieties.1.GrassDensity.Default", "1000.5"},
              "InvalidSource"},
             {"ux13b-scale",
-             {"settings.GrassVarieties.0.ScaleX", R"({"Min": 0, "Max": 1})"},
+             {"settings.GrassVarieties.0.ScaleX", R"({"Min": 2, "Max": 1})"},
              "InvalidSource"},
             {"ux13b-lod", {"settings.GrassVarieties.0.MinLOD", "9"}, "InvalidSource"},
             {"ux13b-scaling",

@@ -22,7 +22,7 @@ UE `ULandscapeGrassType`(RT/Landscape/Classes/LandscapeGrassType.h)을 Rocks `Te
    - `ReferenceSlots`: 참조 배열인데 없는 대상과 null을 빼지 않고 null로 쓴다. `OverrideMaterials`는 번호가 메시의 재질 칸이라 `ReferenceArray`처럼 빼면 뒤가 밀린다.
    - 플랫폼별 값은 있는 `PerPlatformFloat`이다. 플랫폼 항목이 있으면 `UnsupportedSetting`을 내고 `Default`만 옮긴다.
 4. **Soft 참조.** `TerrainGrassVariety`의 메시와 재질은 `SoftObjectRef`다(grass를 놓을 때 읽는다). 공용 resolver가 앞에서는 Hard만 받았다. Soft면 `references`의 AssetId와 빈 객체 경로를 준다. 대상의 타입은 Hard와 같이 열어서 확인한다: 틀린 타입을 그대로 적으면 게임에서야 드러난다.
-5. **검증.** 번역과 게시 뒤 variety마다 `ValidateValues`를 부른다. 어긋나면 `InvalidSource` / `CorruptData`(detail = variety 번호)다. UE는 이 범위를 편집 창에서만 막으므로 스크립트로 쓴 값(밀도 1000 초과, 0 이하 배율)이 여기서 걸린다.
+5. **검증.** 번역과 게시 뒤 variety마다 `ValidateValues`를 부른다. 어긋나면 `InvalidSource` / `CorruptData`(detail = variety 번호)다. UE는 이 범위를 편집 창에서만 막으므로 스크립트로 쓴 값(밀도 1000 초과, 뒤집힌 구간)이 여기서 걸린다. 배율은 UE가 편집 창에서도 막지 않으므로 0과 음수를 그대로 받는다.
 6. **재임포트.** 번역 전에 `varieties`를 비우고 `enableDensityScaling`을 참으로 되돌린다. 편집한 값과 줄어든 variety가 남지 않는다.
 7. **오류.** `data.usesQualityLevels`가 없거나 bool이 아니면 `CorruptBundle` / `CorruptData`다.
 
