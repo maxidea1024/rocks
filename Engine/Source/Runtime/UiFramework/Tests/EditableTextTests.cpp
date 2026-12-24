@@ -123,9 +123,7 @@ void Type(EditableText& editor, uint32 codePoint) noexcept {
 }
 
 void Press(EditableText& editor, input::Key key, KeyChord chord = {}) noexcept {
-    const auto event = input::InputEvent::KeyDown(key);
-    (void)editor.OnPreviewKeyChord(EditUser, event, chord);
-    (void)editor.SendKey(EditUser, event, chord);
+    (void)editor.SendKey(EditUser, input::InputEvent::KeyDown(key), chord);
 }
 
 } // namespace
@@ -1104,6 +1102,62 @@ TEST(UiFramework_ApplicationFindsTheTreeApplication) {
     CHECK(Application::Find(*bench.root) == &bench.app);
     bench.app.SetRoot({});
     CHECK(Application::Find(bench.box->Editor()) == nullptr);
+}
+
+// UE가 함께 받는 옛 Windows 단축키다.
+TEST(UiFramework_EditableTextAlternativeShortcuts) {
+    SystemAllocator allocator;
+    SetFakeClipboard({});
+    BoxBench bench(allocator);
+    REQUIRE(bench.Make(allocator, false, FakeClipboardPlatform()) && bench.Place());
+    REQUIRE(bench.box->Initialize("one two", EditFontSize));
+    EditableText& editor = bench.box->Editor();
+    bench.app.SetRoot(bench.root);
+    REQUIRE(bench.Layout() && bench.app.SetFocus(EditUser, bench.box));
+    using input::InputEvent;
+    using input::Key;
+    const auto tap = [&](Key key, Span<const Key> held) noexcept {
+        for (const Key modifier : held) {
+            CHECK(bench.app.RouteKey(EditUser, InputEvent::KeyDown(modifier)));
+        }
+
+        CHECK(bench.app.RouteKey(EditUser, InputEvent::KeyDown(key)));
+        CHECK(bench.app.RouteKey(EditUser, InputEvent::KeyUp(key)));
+        for (const Key modifier : held) {
+            CHECK(bench.app.RouteKey(EditUser, InputEvent::KeyUp(modifier)));
+        }
+    };
+    const auto copied = [](StringView expected) noexcept {
+        return StringView(clipboard.data, clipboard.size) == expected;
+    };
+    const Key control[] = {Key::LeftControl};
+    const Key shift[] = {Key::LeftShift};
+    const Key alt[] = {Key::LeftAlt};
+    const Key altShift[] = {Key::LeftAlt, Key::LeftShift};
+
+    editor.SetSelection(0, 3);
+    tap(Key::Insert, control);
+    CHECK(copied("one") && editor.GetText() == "one two");
+    editor.MoveCaret(7, false);
+    tap(Key::Insert, shift);
+    CHECK(editor.GetText() == "one twoone");
+    editor.SetSelection(4, 3);
+    tap(Key::Delete, shift);
+    CHECK(copied("two") && editor.GetText() == "one one");
+    // 고른 글이 없으면 뒤 글자를 지우기만 한다.
+    tap(Key::Delete, shift);
+    CHECK(copied("two") && editor.GetText() == "one ne");
+    tap(Key::Backspace, alt);
+    tap(Key::Backspace, alt);
+    CHECK(editor.GetText() == "one twoone");
+    tap(Key::Backspace, altShift);
+    CHECK(editor.GetText() == "one one");
+    // 비밀번호는 잘라 내지 않는다.
+    REQUIRE(editor.SetPassword(true));
+    editor.SelectAllText();
+    tap(Key::Insert, control);
+    CHECK(copied("two"));
+    SetFakeClipboard({});
 }
 
 TEST(UiFramework_EditableTextContextMenuFollowsUeItemsAndFocus) {

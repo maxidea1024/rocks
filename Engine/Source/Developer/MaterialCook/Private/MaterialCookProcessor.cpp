@@ -24,6 +24,7 @@
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <Material/MaterialReferenceTables.h>
 #include <MaterialCook/MaterialArtifactBuild.h>
+#include <MaterialCook/MaterialCookFormats.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookProcessor.h>
 #include <MaterialCook/MaterialUsageDerivation.h>
@@ -66,17 +67,6 @@ struct MaterialCookTargetSlot {
     // values 번호다.
     usize value = 0;
 };
-
-const shader::ShaderFormatFacts* FindFacts(Span<const shader::ShaderFormatFacts> formats,
-                                           StringView id) noexcept {
-    for (const shader::ShaderFormatFacts& facts : formats) {
-        if (facts.FormatId() == id) {
-            return &facts;
-        }
-    }
-
-    return nullptr;
-}
 
 // 두 값 part가 byte로 같은가(verify 대조).
 bool SameParts(Span<const NuggetValue> left, Span<const NuggetValue> right) noexcept {
@@ -1077,20 +1067,15 @@ Result<void> AddProfileTargets(CookContext& context, Span<const shader::ShaderFo
         }
 
         for (const String& format : list->formats) {
-            const shader::ShaderFormatFacts* facts = FindFacts(formats, format.View());
+            const shader::ShaderFormatFacts* facts = FindMaterialCookFormat(formats, format.View());
             if (facts == nullptr) {
                 Log::Error(LogMaterialCook, "Shader format {Format} has no format definition facts",
                            format.View());
                 return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
             }
 
-            material::MaterialTranslationTarget target =
-                MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, *facts);
-            // 프로젝트 셰이더 설정이다(Renderer 32.4절 RS9a2 — 편집기 재빌드도 이 함수를 지난다).
-            target.clearCoatBottomNormal = profile.shaderSettings.clearCoatBottomNormal;
-            target.irisNormal = profile.shaderSettings.irisNormal;
-            target.forwardScreenSpaceReflections =
-                profile.shaderSettings.forwardScreenSpaceReflections;
+            const material::MaterialTranslationTarget target = MakeMaterialTranslationTarget(
+                material::MaterialQualityLevel::None, *facts, profile);
             if (auto added = run.AddTarget(format.View(), target); !added) {
                 return CookFail(context, AssetDiagnosticCode::None, added.Error());
             }

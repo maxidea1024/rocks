@@ -78,7 +78,8 @@ struct SkeletalMeshSourceLod {
 // lodIndex번 원본 LOD가 생성 LOD인지다(UE USkeletalMesh::IsReductionActive — SkeletalMesh.cpp:623):
 // 원본이 없거나 축소 설정이 원본을 줄인다. inline 축소(reduction.baseLod == lodIndex)면 원본의
 // 정점·삼각형 수로, 아니면 수를 모르는 것(uint32 최댓값 — 비율 기준은 비율만, 절대 기준은 늘
-// 참)으로 판정한다.
+// 참)으로 판정한다. inline 축소라도 baked가 있으면 수를 견주지 않는다: 만든 쪽(UE)은 쪼개진 렌더
+// 정점으로 세어 이미 줄였으므로, 원본 수로 다시 세면 다른 기록을 빌드하게 된다.
 ROCKS_MESH_API bool IsSkeletalMeshLodGenerated(const SkeletalMeshSourceLod& lod,
                                                int32 lodIndex) noexcept;
 

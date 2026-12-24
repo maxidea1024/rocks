@@ -149,7 +149,7 @@ UE 값의 출처는 `Editor/MainFrame/Private/HomeScreen/SHomeScreen.cpp`(아래
    - 최근 목록은 RunWindows와 같은 파일을 읽는다(`<UserData>/RocksStrata/RecentProjects.json`). 사람 없는 실행은 읽지 않고 8의 시험 목록을 쓴다.
    - **판이 다른 프로젝트**(UE `SProjectBrowser::OpenProject` 943–960행): 기술자의 엔진 주.부가 이 빌드보다 새로우면 열지 않는다. Warning과 실패 알림 "Unable to open this project, as it was made with a newer version of Rocks"를 남긴다(UE는 메시지 대화상자 — Rocks는 알림, 11장 차이표). 오래된 판은 그대로 연다(Rocks에는 프로젝트 변환이 없다 — 판 확인과 STD124 다시 빌드는 열린 프로세스가 한다). 기술자를 읽지 못하면("?") 그대로 SwitchTo에 맡긴다(새 프로세스가 원인을 남긴다).
 6. **타일 줄(`Private/Home/HomeTiles` — 타일 `HomeTile`, 행 원본 `HomeTileSource`, STD261).**
-   - `ui::TileView`, 타일 폭 111·높이 162 고정(UE `ProjectTileWidth`+9 · `ProjectTileHeight`+9, `SetTileWidth(111, false)`), 한 줄, 스크롤 없음·휠은 넘김(UE embedded: `AllowScrolling` 거짓), 한 개 고르기, 빈 곳 누르기로 고르기를 지우지 않는다(UE `ClearSelectionOnClick(false)`). 목록 기본 선택 덮개는 끈다(`SetSelectionOverlayEnabled(false)` — 행 스타일 `ProjectBrowser.TableRow`는 바탕이 없다). 줄에 다 들어가지 않는 타일은 보이지 않는다(나머지는 See all projects).
+   - `ui::TileView`, 타일 폭 111·높이 162 고정(UE `ProjectTileWidth`+9 · `ProjectTileHeight`+9, `SetTileWidth(111, false)`), 한 줄, 스크롤 없음·휠은 넘김(UE embedded: `AllowScrolling` 거짓), 한 개 고르기, 빈 곳 누르기로 고르기를 지우지 않는다(UE `ClearSelectionOnClick(false)`). 목록은 행 바탕을 칠하지 않는다(`SetRowPainting(ListRowPainting::TextColor)` — 행 스타일 `ProjectBrowser.TableRow`는 바탕이 없다). 줄에 다 들어가지 않는 타일은 보이지 않는다(나머지는 See all projects).
    - 처음 묶을 때와 다시 읽을 때 앞서 고른 경로를 되살리고, 없으면 0번을 고른다(UE `FindProjects` 900–907행).
    - 타일(UE `SProjectTile`): 행 여백 2, 그 안 오른쪽·아래 5는 그림자 자리(UE `ProjectTile.DropShadow` 그림 — Rocks에는 그림자 그림이 없어 비운다, 11장 차이표).
      - 그림 칸 102×102: 바탕 `#474747` 위쪽 반경 4, 그림은 칸을 채운다.

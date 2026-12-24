@@ -111,6 +111,8 @@ Result<void> CaptureGallery(Allocator& allocator, UiRenderer& renderer,
     // 애니메이션이 실행마다 같은 위상에서 찍히도록 수동 시계를 쓴다(Docs/Design/UiToolkit 20.3절).
     ManualClock clock;
     Application app(allocator);
+    // 실제 창(UiWindow)과 같은 전경색이다.
+    (void)app.SetForegroundColor(ColorRef::FromTheme(ThemeSlot::Foreground));
     app.SetClock(clock.Function());
     // 실제 창처럼 Overlay(팝업 호스트)로 감싼다 — 오류 팝업이 찍힌다(22.6절).
     auto host = SharedPtr<Overlay>::TryMake(allocator, allocator);
@@ -182,6 +184,8 @@ Result<void> CaptureNotifications(Allocator& allocator, UiRenderer& renderer,
     };
     ManualClock clock;
     Application app(allocator);
+    // 실제 창(UiWindow)과 같은 전경색이다.
+    (void)app.SetForegroundColor(ColorRef::FromTheme(ThemeSlot::Foreground));
     app.SetClock(clock.Function());
     auto host = SharedPtr<Overlay>::TryMake(allocator, allocator);
     if (!host || !notifications) {
@@ -241,6 +245,8 @@ Result<void> CaptureElement(Allocator& allocator, UiRenderer& renderer,
 
     ManualClock clock;
     Application app(allocator);
+    // 실제 창(UiWindow)과 같은 전경색이다.
+    (void)app.SetForegroundColor(ColorRef::FromTheme(ThemeSlot::Foreground));
     app.SetClock(clock.Function());
     app.SetRoot(element);
     app.SetVectorImageResolver(&icons);
@@ -353,6 +359,8 @@ Result<void> CaptureTextKeyViewer(Allocator& allocator, UiRenderer& renderer,
     };
     ManualClock clock;
     Application app(allocator);
+    // 실제 창(UiWindow)과 같은 전경색이다.
+    (void)app.SetForegroundColor(ColorRef::FromTheme(ThemeSlot::Foreground));
     app.SetClock(clock.Function());
     auto host = SharedPtr<Overlay>::TryMake(allocator, allocator);
     if (!host) {

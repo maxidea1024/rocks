@@ -316,6 +316,10 @@ AccessibleRole CheckBox::GetAccessibleRole() const noexcept {
     return AccessibleRole::CheckBox;
 }
 
+AccessibleActions CheckBox::GetAccessibleActions() const noexcept {
+    return AccessibleActions(AccessibleAction::Toggle);
+}
+
 AccessibleState CheckBox::GetAccessibleState() const noexcept {
     AccessibleState state;
     state.checked = state_.Get() == CheckState::Checked     ? AccessibleCheck::Checked

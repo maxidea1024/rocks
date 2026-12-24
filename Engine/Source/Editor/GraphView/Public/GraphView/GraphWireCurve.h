@@ -5,6 +5,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Result.h>
 #include <NodeGraph/GraphDocument.h>
+#include <UiCore/CubicSpline.h>
 
 namespace rocks::editor {
 
@@ -21,15 +22,16 @@ inline constexpr Vec2 GraphWireForwardTangentFromVertical{1.0f, 0.0f};
 inline constexpr float GraphWireBackwardDeltaRange = 200.0f;
 inline constexpr Vec2 GraphWireBackwardTangentFromHorizontal{2.0f, 0.0f};
 inline constexpr Vec2 GraphWireBackwardTangentFromVertical{1.5f, 0.0f};
-// 곡선을 나눌 때 선분과 곡선의 허용 거리(패널 px)와 반으로 나누는 깊이 상한이다.
-inline constexpr float WireFlatnessTolerance = 0.25f;
-inline constexpr int32 MaxWireSubdivisionDepth = 8;
+// 곡선을 나눌 때 선분과 곡선의 허용 거리(패널 px)다.
+inline constexpr float WireFlatnessTolerance = ui::SplineFlatnessPixels;
 // hover 판정(UE SplineHoverTolerance·SplineCloseTolerance, 표본 선분 16개)이다.
 inline constexpr float GraphWireHoverTolerance = 2.0f;
 inline constexpr float GraphWireCloseTolerance = 6.0f;
 inline constexpr int32 GraphWireHoverSegments = 16;
 // Hermite 접선이 곡선 bbox를 넘어 미는 최대 비율이다(t = 1/3에서 4/27).
 inline constexpr float GraphWireTangentBoundsFactor = 4.0f / 27.0f;
+// 두 끝의 접선이 같은 쪽으로 밀 때의 비율이다(한쪽 끝만 뒤집힌 재경유 선 — t = 1/2에서 1/4).
+inline constexpr float GraphWireFoldedBoundsFactor = 0.25f;
 
 // 꺾은선의 핀 쪽 꺾임 길이와 꺾임 반경이다(그래프 단위 — 확대 배율을 곱해 패널 px로 쓴다). 기본
 // style 기준으로 끝점은 노드 가장자리에서 14 안쪽(핀 slot 여백 10 + 위젯 안쪽 4)이라 꺾임 길이 32면
@@ -103,13 +105,24 @@ ComputeWirePath(Vec2 start, Vec2 end, const GraphWireForm& form,
 ROCKS_GRAPHVIEW_API Vec2 EvaluateWireCurve(const GraphWireCurve& curve, float t) noexcept;
 
 // 곡선을 감싸는 상자다(두 끝점과 접선 4/27 기여점 — UE 겹침 판정 bbox, Line이면 네 점 상자 — 둥근
-// 꺾임은 그 안이다). 화면 밖 선 거르기와 hover 선 거르기에 쓴다.
+// 꺾임은 그 안이다). 두 끝의 접선이 같은 쪽으로 밀면 1/4까지 넓힌다(UE bbox는 이때 곡선을 다 감싸지
+// 못한다). 화면 밖 선 거르기와 hover 선 거르기에 쓴다.
 ROCKS_GRAPHVIEW_API Box2<float> ComputeWireBounds(const GraphWireCurve& curve) noexcept;
 
+// 끝점이 그래프 좌표 start·end인 연결선을 감싸는 상자(그래프 좌표)다. 어느 배율과 모양에서도
+// 감싼다(11.4.16절 GD-V136 — 연결선 층의 격자가 등록한다, 두께는 뺀 값이다).
+//
+// 사용 예:
+//   const Box2<float> box = ComputeWireGraphBounds(wire.graphStart, wire.graphEnd,
+//                                                  wire.startDirection, wire.endDirection);
+ROCKS_GRAPHVIEW_API Box2<float>
+ComputeWireGraphBounds(Vec2 start, Vec2 end, nodegraph::PinDirection startDirection,
+                       nodegraph::PinDirection endDirection) noexcept;
+
 // 곡선을 선분 점 목록으로 바꾼다(첫 점은 시작, 끝 점은 끝). 제어점이 현에서 WireFlatnessTolerance
-// 안이 될 때까지 반으로 나누고 깊이는 MaxWireSubdivisionDepth까지다. Line이면 꺾임마다 반경(이웃
-// 선분 길이의 절반 이하) 둥근 꺾임을 GraphWireLineCornerSegments 선분으로 나눈다(같은 점이 이어지면
-// 하나만). out은 비우고 채운다.
+// 안이 될 때까지 반으로 나누고 깊이는 MaxSplineSubdivisionDepth까지다(ui::FlattenCubicSpline).
+// Line이면 꺾임마다 반경(이웃 선분 길이의 절반 이하) 둥근 꺾임을 GraphWireLineCornerSegments
+// 선분으로 나눈다(같은 점이 이어지면 하나만). out은 비우고 채운다.
 //
 // 사용 예:
 //   Array<Vec2> points(allocator);

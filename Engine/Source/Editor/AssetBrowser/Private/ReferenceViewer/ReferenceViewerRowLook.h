@@ -11,7 +11,8 @@ namespace rocks::editor {
 struct ReferenceViewerRowLook {
     ui::VectorImageKey icon{};
     ui::ThemeSlot tint = ui::ThemeSlot::Foreground;
-    ui::ColorRef nameColor{.source = ui::ColorSource::Theme, .slot = ui::ThemeSlot::Foreground};
+    // 기본은 목록이 물려준 색이다(고르면 밝아진다).
+    ui::ColorRef nameColor{ui::ColorSource::Foreground};
 };
 
 } // namespace rocks::editor

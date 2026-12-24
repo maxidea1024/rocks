@@ -128,7 +128,7 @@ Optional<float> GraphCanvas::AverageEndpointX(Span<const nodegraph::GraphEdge> e
     float sum = 0.0f;
     usize count = 0;
     for (const nodegraph::GraphEdge& edge : edges) {
-        if (const Optional<Vec2> endpoint = PinEndpoint(EdgeEndPin(edge, side))) {
+        if (const Optional<Vec2> endpoint = PinGraphEndpoint(EdgeEndPin(edge, side))) {
             sum += endpoint->x;
             ++count;
         }
@@ -137,22 +137,25 @@ Optional<float> GraphCanvas::AverageEndpointX(Span<const nodegraph::GraphEdge> e
     return count > 0 ? Optional<float>(sum / static_cast<float>(count)) : Optional<float>();
 }
 
-void GraphCanvas::PlaceReroutes() noexcept {
-    nodes_.ForEach([this](const Guid& id, NodeEntry& entry) noexcept {
-        entry.rerouteReversed = false;
-        const Optional<GraphPinRef> pin = ReroutePin(id, nodegraph::PinDirection::Output);
-        const Optional<Vec2> center = pin ? PinEndpoint(*pin) : Optional<Vec2>();
-        if (!center) {
-            return;
-        }
+bool GraphCanvas::PlaceReroute(Guid node) noexcept {
+    NodeEntry* entry = nodes_.Find(node);
+    if (entry == nullptr) {
+        return false;
+    }
 
+    const bool before = entry->rerouteReversed;
+    entry->rerouteReversed = false;
+    const Optional<GraphPinRef> pin = ReroutePin(node, nodegraph::PinDirection::Output);
+    if (const Optional<Vec2> center = pin ? PinGraphEndpoint(*pin) : Optional<Vec2>()) {
         const Optional<float> left =
-            AverageEndpointX(entry.edgesIn.View(), nodegraph::PinDirection::Output);
+            AverageEndpointX(entry->edgesIn.View(), nodegraph::PinDirection::Output);
         const Optional<float> right =
-            AverageEndpointX(entry.edgesOut.View(), nodegraph::PinDirection::Input);
+            AverageEndpointX(entry->edgesOut.View(), nodegraph::PinDirection::Input);
         // 한쪽만 이어졌으면 없는 쪽을 점의 자리로 본다.
-        entry.rerouteReversed = (right ? *right : center->x) < (left ? *left : center->x);
-    });
+        entry->rerouteReversed = right.ValueOr(center->x) < left.ValueOr(center->x);
+    }
+
+    return entry->rerouteReversed != before;
 }
 
 bool GraphCanvas::RerouteReversed(Guid node) const noexcept {

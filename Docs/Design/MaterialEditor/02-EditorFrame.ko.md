@@ -60,7 +60,7 @@
   - 아이콘은 `Engine/Content/Editor/Icons/GraphView/`에 새로 그린 SVG다.
   - 에셋(부모 공통): Save(Ctrl+S — `Strata.AssetEditor` Save), Browse(Asset Browser에서 이 에셋 보이기).
   - 머티리얼:
-    - Apply(4장 ME5)
+    - Apply(4장 ME6 — 11장 MES12)
     - Search(Ctrl+F — Find Results 탭을 열고 검색 칸에 초점)
     - Home(1.4절 `RecenterEditor` 그대로 — 결과 노드로 건너뛰기, 없으면 원점·배율 유지)
     - Hierarchy 콤보(ME9)

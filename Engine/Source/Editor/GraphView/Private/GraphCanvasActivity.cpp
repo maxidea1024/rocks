@@ -250,14 +250,13 @@ void GraphCanvas::RefreshWireActivity() noexcept {
 }
 
 Result<void> GraphCanvas::CollectVisibleWires(Array<nodegraph::GraphEdge>& edges) const noexcept {
-    const usize count = WireCount();
-    for (usize at = 0; at < count; ++at) {
-        const GraphWireEntry& wire = static_cast<const GraphWireLayer&>(*wireLayer_).WireAt(at);
-        if (!wire.placed || !wire.visible) {
-            continue;
-        }
+    if (!wireLayer_) {
+        return Result<void>::Success();
+    }
 
-        if (auto added = edges.TryPushBack(wire.edge); !added) {
+    const GraphWireLayer& wires = *wireLayer_;
+    for (usize index = 0; index < wires.VisibleWireCount(); ++index) {
+        if (auto added = edges.TryPushBack(wires.VisibleWireAt(index).edge); !added) {
             return added;
         }
     }

@@ -6,7 +6,6 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
-#include <EditorFramework/Style/ListRowColors.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
@@ -64,7 +63,6 @@ Result<void> AudioInspectorTableRow::Initialize(IconHandler&& onIcon) noexcept {
         label.Value()->SetClipToBounds(true);
         label.Value()->SetEllipsisMarker(marker.Value());
         label.Value()->SetOverflow(ui::TextOverflow::End);
-        label.Value()->SetColor(ListRowTextColor(selected_));
         if (auto added = TryAddChild(label.Value()); !added) {
             return added;
         }
@@ -144,12 +142,6 @@ void AudioInspectorTableRow::SetFaded(bool faded) noexcept {
 void AudioInspectorTableRow::SetSelected(bool selected) noexcept {
     if (selected_ != selected) {
         selected_ = selected;
-        for (const Cell& cell : cells_) {
-            if (cell.label) {
-                cell.label->SetColor(ListRowTextColor(selected_));
-            }
-        }
-
         InvalidatePaint();
     }
 }

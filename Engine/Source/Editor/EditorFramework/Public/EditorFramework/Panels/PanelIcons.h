@@ -19,6 +19,7 @@ inline constexpr ui::VectorImageKey Palette = ui::VectorImageKey::FromPath("Tabs
 inline constexpr ui::VectorImageKey ReferenceViewer =
     ui::VectorImageKey::FromPath("Tabs/ReferenceViewer");
 inline constexpr ui::VectorImageKey MessageLog = ui::VectorImageKey::FromPath("Tabs/MessageLog");
+inline constexpr ui::VectorImageKey Stats = ui::VectorImageKey::FromPath("Tabs/Stats");
 inline constexpr ui::VectorImageKey Clothing = ui::VectorImageKey::FromPath("Tabs/Clothing");
 inline constexpr ui::VectorImageKey PreviewScene =
     ui::VectorImageKey::FromPath("Tabs/PreviewScene");

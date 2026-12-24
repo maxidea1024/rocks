@@ -52,6 +52,9 @@ DT2는 UI의 UH6(플레이어 시점 `WorldWidgetPlayerView`) 뒤에 한다. DT3
 - 카메라 뒤의 글자와 화면 밖의 글자는 그리지 않는다. 투영한 자리가 글자의 왼쪽 위이고 픽셀로 올림한다.
 - 포인터 입력을 받지 않는다(`HitTestInvisible`).
 - 게임 화면에서는 플레이어 layer와 화면 공간 월드 위젯 layer보다 아래다. 분할 화면이면 플레이어마다 자기 시점으로 그린다.
+- 화면이 여러 개면 화면마다 Element를 하나 둔다. 시점(행렬과 화면 크기)은 Element마다 따로 넣는다.
+- 호스트는 화면마다 `DrawSources(view)`를 부르고 곧바로 그 화면의 Element에 목록, `SourceBatch()`, 시점을 넣는다. 다음 화면의 `DrawSources`가 `SourceBatch()`를 비우므로 Element는 받은 자리에서 자기 레이블로 옮기고 참조를 남기지 않는다. 모든 화면에 넣은 뒤 `NoteShown()`을 한 번 부른다.
+- 게임 화면의 연결은 UiWorld가 하고, 레벨 viewport의 연결은 Strata가 한다.
 - 호스트에 글꼴 서비스가 없으면 Warning을 한 번 남기고 그리지 않는다.
 
 ### 45.4 공급자(DT3)

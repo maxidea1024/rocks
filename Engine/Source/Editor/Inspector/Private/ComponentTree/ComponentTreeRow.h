@@ -69,8 +69,6 @@ protected:
 private:
     // 편집 칸에 name_을 풀어 보인다(편집 중이면 그대로 둔다).
     Result<void> ShowEditorName() noexcept;
-    // 선택에 맞춰 이름 글자색을 다시 넣는다.
-    void ApplyNameColor() noexcept;
 
     Allocator& allocator_;
     ComponentTreeView& view_;

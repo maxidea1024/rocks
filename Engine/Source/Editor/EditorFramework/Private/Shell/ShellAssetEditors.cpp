@@ -521,6 +521,7 @@ Result<void> ShellAssetEditors::MakeContent(Entry& entry, ObjectHandle object) n
                                                        .window = &entry,
                                                        .reimport = entry.reimport.Get(),
                                                        .assetEvents = assetEvents_,
+                                                       .hostProfile = hostProfile_,
                                                        .preview = preview_});
     if (!made) {
         return Result<void>::Failure(made.Error());

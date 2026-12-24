@@ -361,6 +361,9 @@ void Element::OnMouseEnter(uint32) noexcept {
 void Element::OnMouseLeave(uint32) noexcept {
 }
 
+void Element::OnChildHoverChanged(Element&) noexcept {
+}
+
 input::MouseCursor Element::QueryMouseCursor(Vec2) const noexcept {
     return input::MouseCursor::Arrow;
 }
@@ -370,6 +373,10 @@ PointerReply Element::OnPointerEvent(const PointerEvent&) noexcept {
 }
 
 void Element::OnPointerCaptureLost(PointerSource, uint32, uint32) noexcept {
+}
+
+bool Element::IsInteractable() const noexcept {
+    return false;
 }
 
 bool Element::SupportsKeyboardFocus() const noexcept {
@@ -497,6 +504,9 @@ void Element::OnFocusReceived(uint32) noexcept {
 }
 
 void Element::OnFocusLost(uint32) noexcept {
+}
+
+void Element::OnFocusWithinChanged(uint32, bool) noexcept {
 }
 
 void Element::OnFocusHolderEnabledChanged(uint32, bool) noexcept {
@@ -1248,13 +1258,31 @@ ColorRef Element::GetForegroundColor() const noexcept {
     return foregroundColor_;
 }
 
+Result<void> Element::SetInheritedForeground(ColorRef color) noexcept {
+    if (!color.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (inheritedForeground_ != color) {
+        inheritedForeground_ = color;
+        InvalidatePaint();
+    }
+
+    return Result<void>::Success();
+}
+
+ColorRef Element::GetInheritedForeground() const noexcept {
+    return inheritedForeground_;
+}
+
 ColorRef Element::PaintForegroundColor(bool) const noexcept {
     return GetForegroundColor();
 }
 
 LinearColor Element::ResolveForeground(const ThemeColors& theme, LinearColor inherited,
                                        bool disabled) const noexcept {
-    return PaintForegroundColor(disabled).Resolve(theme, {inherited, inherited});
+    const LinearColor given = inheritedForeground_.Resolve(theme, {inherited, inherited});
+    return PaintForegroundColor(disabled).Resolve(theme, {given, given});
 }
 
 void Element::SetForceVolatile(bool enabled) noexcept {
@@ -1299,7 +1327,14 @@ void Element::ApplyVisibility(Visibility visibility) noexcept {
         (void)parent_->MarkLayoutDirty();
     }
 
-    InvalidateLayout();
+    if (collapsedChanged) {
+        InvalidateLayout();
+    } else {
+        // 숨긴 요소도 보일 때와 같이 잰다. 다시 재지 않고 배치와 그리기만 다시 한다.
+        (void)MarkPaintPlanDirty();
+        InvalidateArrangement();
+    }
+
     NoteInputPathChanged();
 }
 

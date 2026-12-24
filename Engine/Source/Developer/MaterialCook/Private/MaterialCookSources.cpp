@@ -149,7 +149,8 @@ Result<AssetId> AssetOfObject(const MaterialCookGatherContext& context,
 MaterialCookSources::MaterialCookSources(Allocator& allocator) noexcept
     : allocator_(&allocator), graphs_(allocator), curves_(allocator), atlases_(allocator),
       ownedCollections_(allocator), aggregates_(allocator), textures_(allocator),
-      sparseVolumeTextures_(allocator), collections_(allocator), references_(allocator) {
+      sparseVolumeTextures_(allocator), collections_(allocator), references_(allocator),
+      bases_(allocator) {
 }
 
 MaterialCookSources::~MaterialCookSources() = default;
@@ -164,6 +165,7 @@ void MaterialCookSources::Clear() noexcept {
     sparseVolumeTextures_.Clear();
     collections_.Clear();
     references_.Clear();
+    bases_.Clear();
 }
 
 Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& context,
@@ -639,6 +641,10 @@ Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& cont
         if (source.IsNull()) {
             return Result<void>::Success();
         }
+
+        if (auto added = AddBase(context, source); !added) {
+            return added;
+        }
     }
 
     // 사슬이 상한까지 함수 인스턴스면(순환 포함) 기반 함수가 없다(번역이 Unavailable로 진단한다 —
@@ -973,9 +979,55 @@ Result<void> MaterialCookSources::AddSparseVolumeTexture(const MaterialCookGathe
     return sparseVolumeTextures_.TryPushBack(facts);
 }
 
+Result<void> MaterialCookSources::AddBase(const MaterialCookGatherContext& context,
+                                          ObjectHandle object) noexcept {
+#if !ROCKS_WITH_EDITOR_DATA
+    (void)context;
+    (void)object;
+    return Result<void>::Success();
+#else
+    const AssetId base = PackageOf(*context.registry, context.access, object);
+    if (base == AssetId{}) {
+        return Result<void>::Success();
+    }
+
+    for (const AssetId& seen : bases_) {
+        if (seen == base) {
+            return Result<void>::Success();
+        }
+    }
+
+    return bases_.TryPushBack(base);
+#endif
+}
+
+Result<void> MaterialCookSources::AddCollectionBases(const MaterialCookGatherContext& context,
+                                                     ObjectHandle collection) noexcept {
+    ObjectHandle current = collection;
+    for (uint32 depth = 0; depth < MaxReferenceChain; ++depth) {
+        auto borrow = context.registry->Resolve<ParameterCollection>(context.access, current);
+        auto pointer =
+            borrow ? borrow.Value().Get() : Result<ParameterCollection*>::Failure(borrow.Error());
+        if (!pointer || pointer.Value()->base.Handle().IsNull()) {
+            break;
+        }
+
+        current = pointer.Value()->base.Handle();
+        if (auto added = AddBase(context, current); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> MaterialCookSources::AddCollection(const MaterialCookGatherContext& context,
                                                 Guid asset, ObjectHandle object,
                                                 MaterialCookReference& reference) noexcept {
+    if (auto added = AddCollectionBases(context, object); !added) {
+        return added;
+    }
+
     // layout은 에셋 쪽 공용 함수가 펼친다(값은 쓰지 않는다 — semantic hash 밖).
     FlattenedParameterCollection flat(*allocator_);
     auto flattened = FlattenParameterCollection(*context.registry, context.access, object, flat);

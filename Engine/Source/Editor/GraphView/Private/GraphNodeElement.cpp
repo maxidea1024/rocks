@@ -1,3 +1,4 @@
+#include "GraphNodeBoundsSink.h"
 #include "GraphPinValueEditor.h"
 #include "GraphViewIcons.h"
 #include "GraphViewLog.h"
@@ -216,7 +217,9 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
     RemoveLabels();
     InvalidateLayout();
     // 편집기를 먼저 맞춘다(레이블 실패로 일찍 돌아가도 편집기 칸이 새 핀 줄과 맞게).
-    if (auto editors = ReconcileEditors(); !editors) {
+    auto editors = ReconcileEditors();
+    ApplyEditorsShown();
+    if (!editors) {
         ApplyDetail();
         return editors;
     }
@@ -338,6 +341,23 @@ void GraphNodeElement::SetDetail(GraphDetail detail) noexcept {
     InvalidatePaint();
 }
 
+void GraphNodeElement::SetEditorsShown(bool shown) noexcept {
+    if (shown == editorsShown_) {
+        return;
+    }
+
+    editorsShown_ = shown;
+    ApplyEditorsShown();
+}
+
+void GraphNodeElement::ApplyEditorsShown() noexcept {
+    for (const SharedPtr<GraphPinValueEditor>& editor : editors_) {
+        if (editor) {
+            editor->SetVisibility(editorsShown_ ? ui::Visibility::Visible : ui::Visibility::Hidden);
+        }
+    }
+}
+
 void GraphNodeElement::SetSelected(bool selected) noexcept {
     if (selected == selected_) {
         return;
@@ -444,9 +464,18 @@ void GraphNodeElement::SetGraphPosition(Vec2 position) noexcept {
     }
 
     graphPosition_ = position;
+    if (boundsSink_ != nullptr) {
+        boundsSink_->NoteNodeBounds(boundsKey_);
+    }
+
     if (Element* parent = Parent(); parent != nullptr) {
         parent->InvalidateArrangement();
     }
+}
+
+void GraphNodeElement::SetBoundsSink(GraphNodeBoundsSink* sink, uint32 key) noexcept {
+    boundsSink_ = sink;
+    boundsKey_ = key;
 }
 
 void GraphNodeElement::ApplyDetail() noexcept {
@@ -461,15 +490,6 @@ void GraphNodeElement::ApplyDetail() noexcept {
     for (const SharedPtr<ui::TextLabel>& label : pinLabels_) {
         if (label) {
             label->SetVisibility(pinNames ? shown : hidden);
-        }
-    }
-
-    // 값 편집기는 Medium 이상이다(GD-V52 — 크기는 그대로). 숨기기 전 확정은 캔버스가 보기를 바꿀
-    // 때(배치 전) 한다 — 여기는 배치 안에서도 불린다.
-    const bool editors = detail_ >= GraphDetail::Medium;
-    for (const SharedPtr<GraphPinValueEditor>& editor : editors_) {
-        if (editor) {
-            editor->SetVisibility(editors ? ui::Visibility::Visible : hidden);
         }
     }
 
@@ -489,8 +509,12 @@ void GraphNodeElement::ApplyDetail() noexcept {
     }
 }
 
+bool GraphNodeElement::HasBubble() const noexcept {
+    return bubbleLabel_ && content_.bubbleVisible;
+}
+
 bool GraphNodeElement::BubbleShown() const noexcept {
-    return bubbleLabel_ && content_.bubbleVisible && detail_ >= GraphDetail::Medium;
+    return HasBubble() && detail_ >= GraphDetail::Medium;
 }
 
 bool GraphNodeElement::IssueIsWarning() const noexcept {
@@ -500,7 +524,7 @@ bool GraphNodeElement::IssueIsWarning() const noexcept {
 
 GraphMargin GraphNodeElement::PaintOverhang() const noexcept {
     GraphMargin overhang{};
-    if (BubbleShown()) {
+    if (HasBubble()) {
         const Vec2 text = bubbleLabel_->GetDesiredSize();
         const float pad = style_.bubblePadding * 2.0f;
         overhang.top = style_.bubbleGap + pad + text.y;
@@ -521,6 +545,15 @@ Vec2 GraphNodeElement::LabelSize(const SharedPtr<ui::TextLabel>& label) const no
 }
 
 Vec2 GraphNodeElement::ComputeDesiredSize(float) const noexcept {
+    const Vec2 size = MeasureLayout();
+    if (boundsSink_ != nullptr) {
+        boundsSink_->NoteNodeBounds(boundsKey_);
+    }
+
+    return size;
+}
+
+Vec2 GraphNodeElement::MeasureLayout() const noexcept {
     const usize inputCount = content_.inputs.Size();
     const usize outputCount = content_.outputs.Size();
     Array<GraphPinRowInput> inputs(allocator_);

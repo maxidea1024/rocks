@@ -92,10 +92,14 @@ Optional<GraphSliceLine> GraphCanvas::SliceLine() const noexcept {
 }
 
 usize GraphCanvas::SlicedWireCount() const noexcept {
+    if (wireLayer_.Get() == nullptr) {
+        return 0;
+    }
+
     usize count = 0;
-    for (usize index = 0; index < WireCount(); ++index) {
-        const GraphWireLayer& wires = *wireLayer_;
-        count += wires.WireAt(index).sliced ? 1 : 0;
+    const GraphWireLayer& wires = *wireLayer_;
+    for (usize index = 0; index < wires.VisibleWireCount(); ++index) {
+        count += wires.VisibleWireAt(index).sliced ? 1 : 0;
     }
 
     return count;
@@ -103,14 +107,14 @@ usize GraphCanvas::SlicedWireCount() const noexcept {
 
 Result<void> GraphCanvas::CollectSlicedWires(const GraphSliceLine& line,
                                              Array<nodegraph::GraphEdge>& out) const noexcept {
-    Array<Vec2> points(allocator_);
-    for (usize index = 0; index < WireCount(); ++index) {
-        const GraphWireLayer& wires = *wireLayer_;
-        const GraphWireEntry& wire = wires.WireAt(index);
-        if (!wire.placed || !wire.visible) {
-            continue;
-        }
+    if (wireLayer_.Get() == nullptr) {
+        return Result<void>::Success();
+    }
 
+    Array<Vec2> points(allocator_);
+    const GraphWireLayer& wires = *wireLayer_;
+    for (usize index = 0; index < wires.VisibleWireCount(); ++index) {
+        const GraphWireEntry& wire = wires.VisibleWireAt(index);
         auto crossed = SliceCrossesWire(line,
                                         ComputeWirePath(wire.start, wire.end, wires.WireForm(),
                                                         wire.startDirection, wire.endDirection),
@@ -137,10 +141,7 @@ void GraphCanvas::PlaceSlice() noexcept {
         overlayLayer_->SetSlice(line);
     }
 
-    for (usize index = 0; index < WireCount(); ++index) {
-        wireLayer_->WireAt(index).sliced = false;
-    }
-
+    // 지난 표지는 ShowWires가 지웠다.
     if (!line) {
         return;
     }

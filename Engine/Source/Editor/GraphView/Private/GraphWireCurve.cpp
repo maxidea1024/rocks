@@ -6,7 +6,6 @@ namespace rocks::editor {
 namespace {
 
 // 반으로 나누는 점 수 상한이다(깊이 8이면 선분 256개 + 시작점).
-constexpr usize WireMaxFlattenPoints = (usize(1) << MaxWireSubdivisionDepth) + 1;
 // 판정하지 않은 거리다(bbox 밖).
 constexpr float WireFarDistanceSquared = 3.402823466e+38f;
 // hover 표본 점 수 상한이다(곡선 표본 선분 + 1과 꺾은선 점 수 중 큰 쪽).
@@ -71,19 +70,6 @@ usize BuildWireLinePoints(const GraphWireCurve& line, Vec2* out, usize capacity)
     return count;
 }
 
-// 점 point와 선분 from–to 사이 거리²다.
-float SegmentDistanceSquared(Vec2 point, Vec2 from, Vec2 to) noexcept {
-    const Vec2 along = to - from;
-    const float length = LengthSquared(along);
-    if (length <= 0.0f) {
-        return LengthSquared(point - from);
-    }
-
-    const Vec2 offset = point - from;
-    const float t = math::Clamp((offset.x * along.x + offset.y * along.y) / length, 0.0f, 1.0f);
-    return LengthSquared(point - (from + along * t));
-}
-
 // 점 point와 선분 from–to 사이 가장 가까운 점이다.
 Vec2 ClosestOnSegment(Vec2 point, Vec2 from, Vec2 to) noexcept {
     const Vec2 along = to - from;
@@ -95,46 +81,6 @@ Vec2 ClosestOnSegment(Vec2 point, Vec2 from, Vec2 to) noexcept {
     const Vec2 offset = point - from;
     const float t = math::Clamp((offset.x * along.x + offset.y * along.y) / length, 0.0f, 1.0f);
     return from + along * t;
-}
-
-// 제어점 둘이 현에서 허용 거리 안이면 평평하다.
-bool Flat(const GraphWireCurve& curve) noexcept {
-    const float tolerance = WireFlatnessTolerance * WireFlatnessTolerance;
-    return SegmentDistanceSquared(curve.points[1], curve.points[0], curve.points[3]) <= tolerance &&
-           SegmentDistanceSquared(curve.points[2], curve.points[0], curve.points[3]) <= tolerance;
-}
-
-// de Casteljau로 반으로 나눈다.
-void Split(const GraphWireCurve& curve, GraphWireCurve& left, GraphWireCurve& right) noexcept {
-    const Vec2 p01 = (curve.points[0] + curve.points[1]) * 0.5f;
-    const Vec2 p12 = (curve.points[1] + curve.points[2]) * 0.5f;
-    const Vec2 p23 = (curve.points[2] + curve.points[3]) * 0.5f;
-    const Vec2 p012 = (p01 + p12) * 0.5f;
-    const Vec2 p123 = (p12 + p23) * 0.5f;
-    const Vec2 middle = (p012 + p123) * 0.5f;
-    left.points[0] = curve.points[0];
-    left.points[1] = p01;
-    left.points[2] = p012;
-    left.points[3] = middle;
-    right.points[0] = middle;
-    right.points[1] = p123;
-    right.points[2] = p23;
-    right.points[3] = curve.points[3];
-}
-
-Result<void> FlattenInto(const GraphWireCurve& curve, int32 depth, Array<Vec2>& out) noexcept {
-    if (depth >= MaxWireSubdivisionDepth || Flat(curve)) {
-        return out.TryPushBack(curve.points[3]);
-    }
-
-    GraphWireCurve left;
-    GraphWireCurve right;
-    Split(curve, left, right);
-    if (auto flattened = FlattenInto(left, depth + 1, out); !flattened) {
-        return flattened;
-    }
-
-    return FlattenInto(right, depth + 1, out);
 }
 
 } // namespace
@@ -251,7 +197,36 @@ Box2<float> ComputeWireBounds(const GraphWireCurve& curve) noexcept {
         high = {math::Max(high.x, point.x), math::Max(high.y, point.y)};
     }
 
+    // 한쪽 끝만 뒤집히면 두 접선이 같은 쪽으로 밀어 가운데가 더 나온다.
+    if ((startTangent.x > 0.0f) != (endTangent.x > 0.0f)) {
+        const float push = math::Max(math::Abs(startTangent.x), math::Abs(endTangent.x)) *
+                           GraphWireFoldedBoundsFactor;
+        if (startTangent.x > 0.0f) {
+            high.x = math::Max(high.x, math::Max(curve.points[0].x, curve.points[3].x) + push);
+        } else {
+            low.x = math::Min(low.x, math::Min(curve.points[0].x, curve.points[3].x) - push);
+        }
+    }
+
     return Box2<float>(low, high);
+}
+
+Box2<float> ComputeWireGraphBounds(Vec2 start, Vec2 end, nodegraph::PinDirection startDirection,
+                                   nodegraph::PinDirection endDirection) noexcept {
+    // 접선은 패널 거리를 상한까지 자른 값이라 그래프 단위로는 자르지 않은 값을 넘지 않는다.
+    const bool forward = end.x >= start.x;
+    const Vec2 delta{math::Abs(end.x - start.x), math::Abs(end.y - start.y)};
+    const float horizontal = forward ? GraphWireForwardTangentFromHorizontal.x
+                                     : GraphWireBackwardTangentFromHorizontal.x;
+    const float vertical =
+        forward ? GraphWireForwardTangentFromVertical.x : GraphWireBackwardTangentFromVertical.x;
+    // 출력에서 나가 입력으로 드는 선과 두 끝이 다 뒤집힌 선은 접선이 서로 반대쪽으로 민다.
+    const float factor =
+        startDirection != endDirection ? GraphWireTangentBoundsFactor : GraphWireFoldedBoundsFactor;
+    const float push =
+        math::Max((delta.x * horizontal + delta.y * vertical) * factor, GraphWireLineStub);
+    return Box2<float>({math::Min(start.x, end.x) - push, math::Min(start.y, end.y)},
+                       {math::Max(start.x, end.x) + push, math::Max(start.y, end.y)});
 }
 
 Result<void> FlattenWireCurve(const GraphWireCurve& curve, Array<Vec2>& out) noexcept {
@@ -266,12 +241,9 @@ Result<void> FlattenWireCurve(const GraphWireCurve& curve, Array<Vec2>& out) noe
         return out.TryAppend(Span<const Vec2>(points, count));
     }
 
-    if (auto reserved = out.TryReserve(WireMaxFlattenPoints); !reserved) {
-        return reserved;
-    }
-
-    (void)out.TryPushBack(curve.points[0]);
-    return FlattenInto(curve, 0, out);
+    return ui::FlattenCubicSpline(
+        {{curve.points[0], curve.points[1], curve.points[2], curve.points[3]}},
+        WireFlatnessTolerance, out);
 }
 
 GraphWireHover TestWireHover(const GraphWireCurve& curve, Vec2 point, float thickness) noexcept {

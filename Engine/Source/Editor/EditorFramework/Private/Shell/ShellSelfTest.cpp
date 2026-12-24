@@ -50,6 +50,7 @@
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/MessageLog/MessageLogListView.h>
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
@@ -584,7 +585,7 @@ void CheckMessageLog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindo
     view->Refresh();
     usize index = 0;
     expect(logs->Find(MessageLogSelfTestId, index) && view->SelectedListing() == index &&
-               view->VisibleCount() == 3,
+               view->List().VisibleCount() == 3,
            "the Message Log shows the requested listing's three messages");
     ShellImage image(allocator);
     if (CaptureShellWindow(windows, primary, image)) {

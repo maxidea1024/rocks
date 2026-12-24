@@ -21,6 +21,48 @@
     "ToolElements.ChordEditBox.Unbound": {
       "source": "Unbound"
     },
+    "ToolElements.CodeEditor.FindHint": {
+      "source": "Find",
+      "note": "Verb. Hint of an empty text box."
+    },
+    "ToolElements.CodeEditor.GoToLine": {
+      "source": "Go to Line"
+    },
+    "ToolElements.CodeEditor.LineNumberError": {
+      "source": "Enter a line number."
+    },
+    "ToolElements.CodeEditor.MatchCase": {
+      "source": "Match Case (Alt+C)"
+    },
+    "ToolElements.CodeEditor.Replace": {
+      "source": "Replace",
+      "note": "Verb. Button."
+    },
+    "ToolElements.CodeEditor.ReplaceAll": {
+      "source": "Replace All",
+      "note": "Verb. Button."
+    },
+    "ToolElements.CodeEditor.ReplaceAllToolTip": {
+      "source": "Replace every match in the document."
+    },
+    "ToolElements.CodeEditor.ReplaceHint": {
+      "source": "Replace With",
+      "note": "Hint of an empty text box."
+    },
+    "ToolElements.CodeEditor.ReplaceToolTip": {
+      "source": "Replace the selected match and find the next."
+    },
+    "ToolElements.CodeEditor.WholeWord": {
+      "source": "Match Whole Word (Alt+W)"
+    },
+    "ToolElements.CodeView.ApplyChanges": {
+      "source": "Apply Changes",
+      "note": "Verb. Command name."
+    },
+    "ToolElements.CodeView.ToggleComment": {
+      "source": "Toggle Comment",
+      "note": "Verb. Command name."
+    },
     "ToolElements.ColorPalette.Accent": {
       "source": "Accent"
     },
@@ -162,6 +204,324 @@
     "ToolElements.CommandBindingTable.ResetAllQuestion": {
       "source": "Reset all keyboard shortcuts to their defaults?"
     },
+    "ToolElements.CurveCommands.AddKeys": {
+      "source": "Add Key"
+    },
+    "ToolElements.CurveCommands.AddKeysToolTip": {
+      "source": "Add a key to every curve at the current time."
+    },
+    "ToolElements.CurveCommands.Category": {
+      "source": "Curve Editor",
+      "note": "Heading of the curve editor shortcuts in the shortcut list."
+    },
+    "ToolElements.CurveCommands.Delete": {
+      "source": "Delete"
+    },
+    "ToolElements.CurveCommands.DeleteToolTip": {
+      "source": "Delete the selected keys."
+    },
+    "ToolElements.CurveCommands.DeselectAll": {
+      "source": "Deselect All Keys"
+    },
+    "ToolElements.CurveCommands.DeselectAllToolTip": {
+      "source": "Clear the key selection."
+    },
+    "ToolElements.CurveCommands.ExtrapolateAfterConstant": {
+      "source": "Constant"
+    },
+    "ToolElements.CurveCommands.ExtrapolateAfterConstantToolTip": {
+      "source": "Post-Infinity: keep the value of the end key."
+    },
+    "ToolElements.CurveCommands.ExtrapolateAfterCycle": {
+      "source": "Cycle"
+    },
+    "ToolElements.CurveCommands.ExtrapolateAfterCycleToolTip": {
+      "source": "Post-Infinity: repeat the curve."
+    },
+    "ToolElements.CurveCommands.ExtrapolateAfterCycleWithOffset": {
+      "source": "Cycle with Offset"
+    },
+    "ToolElements.CurveCommands.ExtrapolateAfterCycleWithOffsetToolTip": {
+      "source": "Post-Infinity: repeat the curve and add the change of each cycle, so the value does not jump."
+    },
+    "ToolElements.CurveCommands.ExtrapolateAfterLinear": {
+      "source": "Linear"
+    },
+    "ToolElements.CurveCommands.ExtrapolateAfterLinearToolTip": {
+      "source": "Post-Infinity: continue in a straight line."
+    },
+    "ToolElements.CurveCommands.ExtrapolateAfterOscillate": {
+      "source": "Oscillate"
+    },
+    "ToolElements.CurveCommands.ExtrapolateAfterOscillateToolTip": {
+      "source": "Post-Infinity: play the curve back and forth."
+    },
+    "ToolElements.CurveCommands.ExtrapolateBeforeConstant": {
+      "source": "Constant"
+    },
+    "ToolElements.CurveCommands.ExtrapolateBeforeConstantToolTip": {
+      "source": "Pre-Infinity: keep the value of the end key."
+    },
+    "ToolElements.CurveCommands.ExtrapolateBeforeCycle": {
+      "source": "Cycle"
+    },
+    "ToolElements.CurveCommands.ExtrapolateBeforeCycleToolTip": {
+      "source": "Pre-Infinity: repeat the curve."
+    },
+    "ToolElements.CurveCommands.ExtrapolateBeforeCycleWithOffset": {
+      "source": "Cycle with Offset"
+    },
+    "ToolElements.CurveCommands.ExtrapolateBeforeCycleWithOffsetToolTip": {
+      "source": "Pre-Infinity: repeat the curve and add the change of each cycle, so the value does not jump."
+    },
+    "ToolElements.CurveCommands.ExtrapolateBeforeLinear": {
+      "source": "Linear"
+    },
+    "ToolElements.CurveCommands.ExtrapolateBeforeLinearToolTip": {
+      "source": "Pre-Infinity: continue in a straight line."
+    },
+    "ToolElements.CurveCommands.ExtrapolateBeforeOscillate": {
+      "source": "Oscillate"
+    },
+    "ToolElements.CurveCommands.ExtrapolateBeforeOscillateToolTip": {
+      "source": "Pre-Infinity: play the curve back and forth."
+    },
+    "ToolElements.CurveCommands.Fit": {
+      "source": "Fit"
+    },
+    "ToolElements.CurveCommands.FitTime": {
+      "source": "Fit Horizontal"
+    },
+    "ToolElements.CurveCommands.FitTimeToolTip": {
+      "source": "Fit the time range to the selected keys, or to all curves."
+    },
+    "ToolElements.CurveCommands.FitToolTip": {
+      "source": "Fit the view to the selected keys, or to all curves."
+    },
+    "ToolElements.CurveCommands.FitValue": {
+      "source": "Fit Vertical"
+    },
+    "ToolElements.CurveCommands.FitValueToolTip": {
+      "source": "Fit the value range to the selected keys, or to all curves."
+    },
+    "ToolElements.CurveCommands.Flatten": {
+      "source": "Flatten"
+    },
+    "ToolElements.CurveCommands.FlattenToolTip": {
+      "source": "Make the selected tangents horizontal."
+    },
+    "ToolElements.CurveCommands.InterpAuto": {
+      "source": "Auto"
+    },
+    "ToolElements.CurveCommands.InterpAutoToolTip": {
+      "source": "Cubic interpolation with automatic tangents."
+    },
+    "ToolElements.CurveCommands.InterpBreak": {
+      "source": "Break"
+    },
+    "ToolElements.CurveCommands.InterpBreakToolTip": {
+      "source": "Cubic interpolation with separate tangents on each side."
+    },
+    "ToolElements.CurveCommands.InterpConstant": {
+      "source": "Constant"
+    },
+    "ToolElements.CurveCommands.InterpConstantToolTip": {
+      "source": "Keep the value of this key until the next key."
+    },
+    "ToolElements.CurveCommands.InterpLinear": {
+      "source": "Linear"
+    },
+    "ToolElements.CurveCommands.InterpLinearToolTip": {
+      "source": "Linear interpolation to the next key."
+    },
+    "ToolElements.CurveCommands.InterpUser": {
+      "source": "User"
+    },
+    "ToolElements.CurveCommands.InterpUserToolTip": {
+      "source": "Cubic interpolation with tangents you set; both sides stay in line."
+    },
+    "ToolElements.CurveCommands.NudgeLeft": {
+      "source": "Move Keys Left"
+    },
+    "ToolElements.CurveCommands.NudgeLeftToolTip": {
+      "source": "Move the selected keys one time step to the left."
+    },
+    "ToolElements.CurveCommands.NudgeRight": {
+      "source": "Move Keys Right"
+    },
+    "ToolElements.CurveCommands.NudgeRightToolTip": {
+      "source": "Move the selected keys one time step to the right."
+    },
+    "ToolElements.CurveCommands.SelectAll": {
+      "source": "Select All Keys"
+    },
+    "ToolElements.CurveCommands.SelectAllToolTip": {
+      "source": "Select every key of every curve."
+    },
+    "ToolElements.CurveCommands.Straighten": {
+      "source": "Straighten"
+    },
+    "ToolElements.CurveCommands.StraightenToolTip": {
+      "source": "Set both tangents of each selected key to their average."
+    },
+    "ToolElements.CurveCommands.TangentsAll": {
+      "source": "All Tangents"
+    },
+    "ToolElements.CurveCommands.TangentsAllToolTip": {
+      "source": "Show the tangent handles of every key."
+    },
+    "ToolElements.CurveCommands.TangentsNone": {
+      "source": "No Tangents"
+    },
+    "ToolElements.CurveCommands.TangentsNoneToolTip": {
+      "source": "Hide all tangent handles."
+    },
+    "ToolElements.CurveCommands.TangentsSelected": {
+      "source": "Selected Keys"
+    },
+    "ToolElements.CurveCommands.TangentsSelectedToolTip": {
+      "source": "Show the tangent handles of the selected keys."
+    },
+    "ToolElements.CurveCommands.TangentsUser": {
+      "source": "User Tangents"
+    },
+    "ToolElements.CurveCommands.TangentsUserToolTip": {
+      "source": "Show the tangent handles of keys whose tangents you set."
+    },
+    "ToolElements.CurveCommands.ViewAbsolute": {
+      "source": "Absolute View"
+    },
+    "ToolElements.CurveCommands.ViewAbsoluteToolTip": {
+      "source": "Show all curves on the same value axis."
+    },
+    "ToolElements.CurveCommands.ViewNormalized": {
+      "source": "Normalized View"
+    },
+    "ToolElements.CurveCommands.ViewNormalizedToolTip": {
+      "source": "Scale each curve to its own value range."
+    },
+    "ToolElements.CurveCommands.ViewStacked": {
+      "source": "Stacked View"
+    },
+    "ToolElements.CurveCommands.ViewStackedToolTip": {
+      "source": "Show each curve in its own lane."
+    },
+    "ToolElements.CurveCommands.Weighted": {
+      "source": "Weighted Tangents"
+    },
+    "ToolElements.CurveCommands.WeightedToolTip": {
+      "source": "Let the length of a tangent handle change the curve."
+    },
+    "ToolElements.CurveKeyFields.MultipleValues": {
+      "source": "Multiple Values",
+      "note": "Shown in a number field when the selected keys differ."
+    },
+    "ToolElements.CurveKeyFields.Time": {
+      "source": "Time",
+      "note": "Label: time of the selected key."
+    },
+    "ToolElements.CurveKeyFields.Value": {
+      "source": "Value",
+      "note": "Label: value of the selected key."
+    },
+    "ToolElements.CurveMenu.AddKey": {
+      "source": "Add Key"
+    },
+    "ToolElements.CurveMenu.AddKeyToolTip": {
+      "source": "Add a key to this curve at the clicked time."
+    },
+    "ToolElements.CurveMenu.AllCurves": {
+      "source": "All Curves"
+    },
+    "ToolElements.CurveMenu.Curve": {
+      "source": "Curve ''{Name}''",
+      "note": "Heading of the menu opened on a curve."
+    },
+    "ToolElements.CurveMenu.Keys": {
+      "source": "{Keys, plural, one {# Selected Key} other {# Selected Keys}}",
+      "note": "Heading of the curve editor menu opened on a key.",
+      "args": {
+        "Keys": "number"
+      }
+    },
+    "ToolElements.CurveMenu.PostInfinity": {
+      "source": "Post-Infinity",
+      "note": "Submenu: how the curve continues after its last key."
+    },
+    "ToolElements.CurveMenu.PreInfinity": {
+      "source": "Pre-Infinity",
+      "note": "Submenu: how the curve continues before its first key."
+    },
+    "ToolElements.CurveMenu.Tangents": {
+      "source": "Tangents"
+    },
+    "ToolElements.CurveMenu.ViewMode": {
+      "source": "View Mode"
+    },
+    "ToolElements.CurveView.AddKey": {
+      "source": "Add Key",
+      "note": "Undo entry of the curve editor."
+    },
+    "ToolElements.CurveView.AddKeys": {
+      "source": "Add Keys",
+      "note": "Undo entry of the curve editor."
+    },
+    "ToolElements.CurveView.DeleteKeys": {
+      "source": "Delete Keys",
+      "note": "Undo entry of the curve editor."
+    },
+    "ToolElements.CurveView.EditTangents": {
+      "source": "Edit Tangents",
+      "note": "Undo entry of the curve editor: dragging tangent handles."
+    },
+    "ToolElements.CurveView.FlattenTangents": {
+      "source": "Flatten Tangents",
+      "note": "Undo entry of the curve editor."
+    },
+    "ToolElements.CurveView.MoveKeys": {
+      "source": "Move Keys",
+      "note": "Undo entry of the curve editor."
+    },
+    "ToolElements.CurveView.NudgeKeys": {
+      "source": "Nudge Keys",
+      "note": "Undo entry of the curve editor."
+    },
+    "ToolElements.CurveView.SetExtrapolation": {
+      "source": "Set Curve Extrapolation",
+      "note": "Undo entry of the curve editor: how a curve continues outside its keys."
+    },
+    "ToolElements.CurveView.SetInterpolation": {
+      "source": "Set Key Interpolation",
+      "note": "Undo entry of the curve editor."
+    },
+    "ToolElements.CurveView.SetKeyTime": {
+      "source": "Set Key Time",
+      "note": "Undo entry of the curve editor."
+    },
+    "ToolElements.CurveView.SetKeyValue": {
+      "source": "Set Key Value",
+      "note": "Undo entry of the curve editor."
+    },
+    "ToolElements.CurveView.StraightenTangents": {
+      "source": "Straighten Tangents",
+      "note": "Undo entry of the curve editor."
+    },
+    "ToolElements.CurveView.Summary": {
+      "source": "{Curves, plural, one {# curve} other {# curves}}, {Keys, plural, one {# key selected} other {# keys selected}}",
+      "note": "Screen reader summary of a curve editor view.",
+      "args": {
+        "Curves": "number",
+        "Keys": "number"
+      }
+    },
+    "ToolElements.CurveView.ToggleWeights": {
+      "source": "Toggle Weighted Tangents",
+      "note": "Undo entry of the curve editor."
+    },
+    "ToolElements.CurveView.ToolTip": {
+      "source": "{Name}\nTime: {Time}\nValue: {Value}",
+      "note": "Tooltip of the curve or key under the cursor; Name is the curve name."
+    },
     "ToolElements.Dialog.ApplyToAll": {
       "source": "Apply to All"
     },
@@ -182,6 +542,114 @@
     },
     "ToolElements.Dialog.YesAll": {
       "source": "Yes All"
+    },
+    "ToolElements.DistributionMode.ColorConstant": {
+      "source": "Color Constant"
+    },
+    "ToolElements.DistributionMode.ColorConstantToolTip": {
+      "source": "A constant color."
+    },
+    "ToolElements.DistributionMode.ColorGradient": {
+      "source": "Color Gradient"
+    },
+    "ToolElements.DistributionMode.ColorGradientToolTip": {
+      "source": "A color that follows a gradient."
+    },
+    "ToolElements.DistributionMode.ColorRange": {
+      "source": "Color Range"
+    },
+    "ToolElements.DistributionMode.ColorRangeToolTip": {
+      "source": "A minimum and a maximum color."
+    },
+    "ToolElements.DistributionMode.Constant": {
+      "source": "Constant"
+    },
+    "ToolElements.DistributionMode.ConstantToolTip": {
+      "source": "A single constant value."
+    },
+    "ToolElements.DistributionMode.Curve": {
+      "source": "Curve"
+    },
+    "ToolElements.DistributionMode.CurveToolTip": {
+      "source": "A value that follows a curve."
+    },
+    "ToolElements.DistributionMode.PerChannelConstant": {
+      "source": "Per-Channel Constant"
+    },
+    "ToolElements.DistributionMode.PerChannelConstantToolTip": {
+      "source": "A constant value for each channel."
+    },
+    "ToolElements.DistributionMode.PerChannelCurve": {
+      "source": "Per-Channel Curve"
+    },
+    "ToolElements.DistributionMode.PerChannelCurveToolTip": {
+      "source": "Each channel follows its own curve."
+    },
+    "ToolElements.DistributionMode.PerChannelRange": {
+      "source": "Per-Channel Range"
+    },
+    "ToolElements.DistributionMode.PerChannelRangeToolTip": {
+      "source": "A minimum and a maximum value for each channel."
+    },
+    "ToolElements.DistributionMode.Range": {
+      "source": "Range"
+    },
+    "ToolElements.DistributionMode.RangeToolTip": {
+      "source": "A minimum and a maximum value."
+    },
+    "ToolElements.DistributionMode.UniformConstant": {
+      "source": "Uniform Constant"
+    },
+    "ToolElements.DistributionMode.UniformConstantToolTip": {
+      "source": "A constant value applied to all channels."
+    },
+    "ToolElements.DistributionMode.UniformCurve": {
+      "source": "Uniform Curve"
+    },
+    "ToolElements.DistributionMode.UniformCurveToolTip": {
+      "source": "All channels follow the same curve."
+    },
+    "ToolElements.DistributionMode.UniformRange": {
+      "source": "Uniform Range"
+    },
+    "ToolElements.DistributionMode.UniformRangeToolTip": {
+      "source": "A minimum and a maximum value applied to all channels."
+    },
+    "ToolElements.DistributionValueBox.EditChannelCurve": {
+      "source": "Edit Curve: {Channel}",
+      "note": "Tooltip of a small curve preview; Channel is a name such as X or Red."
+    },
+    "ToolElements.DistributionValueBox.EditCurve": {
+      "source": "Edit Curve",
+      "note": "Tooltip of a small curve preview; clicking it opens the curve editor."
+    },
+    "ToolElements.DistributionValueBox.Max": {
+      "source": "Max",
+      "note": "Label: upper end of a value range."
+    },
+    "ToolElements.DistributionValueBox.Min": {
+      "source": "Min",
+      "note": "Label: lower end of a value range."
+    },
+    "ToolElements.DistributionValueBox.ModeToolTip": {
+      "source": "{Name} - {Description}",
+      "note": "Tooltip of the button that picks how a value is made."
+    },
+    "ToolElements.DistributionValueBox.SetMaximum": {
+      "source": "Change Maximum",
+      "note": "Undo entry."
+    },
+    "ToolElements.DistributionValueBox.SetMinimum": {
+      "source": "Change Minimum",
+      "note": "Undo entry."
+    },
+    "ToolElements.DistributionValueBox.SetMode": {
+      "source": "Change Value Mode",
+      "note": "Undo entry."
+    },
+    "ToolElements.DistributionValueBox.SetValue": {
+      "source": "Change Value",
+      "note": "Undo entry."
     },
     "ToolElements.DockTab.Close": {
       "source": "Close Tab"
@@ -314,6 +782,77 @@
         "Events": "number",
         "Tracks": "number"
       }
+    },
+    "ToolElements.GradientEditor.AddStop": {
+      "source": "Add Gradient Stop",
+      "note": "Undo entry."
+    },
+    "ToolElements.GradientEditor.ColorHint": {
+      "source": "Click here to add color stops",
+      "note": "Hint in the empty color row above a gradient bar."
+    },
+    "ToolElements.GradientEditor.MoveStop": {
+      "source": "Move Gradient Stop",
+      "note": "Undo entry."
+    },
+    "ToolElements.GradientEditor.OpacityHint": {
+      "source": "Click here to add opacity stops",
+      "note": "Hint in the empty opacity row below a gradient bar."
+    },
+    "ToolElements.GradientEditor.RemoveStop": {
+      "source": "Delete Gradient Stop",
+      "note": "Undo entry."
+    },
+    "ToolElements.GradientEditor.SetColor": {
+      "source": "Change Gradient Stop Color",
+      "note": "Undo entry."
+    },
+    "ToolElements.GradientEditor.SetOpacity": {
+      "source": "Change Gradient Stop Opacity",
+      "note": "Undo entry."
+    },
+    "ToolElements.GradientEditor.SetTime": {
+      "source": "Change Gradient Stop Time",
+      "note": "Undo entry."
+    },
+    "ToolElements.GradientEditor.Summary": {
+      "source": "Gradient: {Colors, plural, one {# color stop} other {# color stops}}, {Opacities, plural, one {# opacity stop} other {# opacity stops}}",
+      "note": "Screen reader summary of a gradient editor.",
+      "args": {
+        "Colors": "number",
+        "Opacities": "number"
+      }
+    },
+    "ToolElements.GradientEditor.UnpairedKeys": {
+      "source": "Some red, green and blue keys are at different times and are not shown as stops. Add a color stop at that time, or fix the keys in the curve editor.",
+      "note": "Tooltip of the warning icon on a gradient bar."
+    },
+    "ToolElements.GradientMenu.ChooseColor": {
+      "source": "Choose Color..."
+    },
+    "ToolElements.GradientMenu.ChooseColorToolTip": {
+      "source": "Open a color picker to change the color of this stop."
+    },
+    "ToolElements.GradientMenu.Color": {
+      "source": "Color"
+    },
+    "ToolElements.GradientMenu.Opacity": {
+      "source": "Opacity"
+    },
+    "ToolElements.GradientMenu.RemoveStop": {
+      "source": "Remove Stop"
+    },
+    "ToolElements.GradientMenu.RemoveStopToolTip": {
+      "source": "Remove this gradient stop."
+    },
+    "ToolElements.GradientMenu.SeparateOpacity": {
+      "source": "Draw Color and Opacity Separately"
+    },
+    "ToolElements.GradientMenu.SeparateOpacityToolTip": {
+      "source": "Show the opacity as a gray bar below the color."
+    },
+    "ToolElements.GradientMenu.Time": {
+      "source": "Time"
     },
     "ToolElements.InlineEditableText.TooLong": {
       "source": "This text is too long. It uses {Count} characters of {Max} allowed.",
@@ -483,11 +1022,59 @@
       "source": "last {Last}, min {Min}, max {Max}",
       "note": "Screen reader summary of a small line chart; the values are numbers."
     },
+    "ToolElements.TimeRuler.MovePlayRange": {
+      "source": "Change Play Range",
+      "note": "Undo entry of the timeline ruler."
+    },
+    "ToolElements.TimeRuler.MoveSelectionRange": {
+      "source": "Change Selection Range",
+      "note": "Undo entry of the timeline ruler."
+    },
+    "ToolElements.TimeRuler.Summary": {
+      "source": "Time ruler, {Time}",
+      "note": "Screen reader name of the timeline ruler; Time is the current time."
+    },
     "ToolElements.ToolBar.More": {
       "source": "More"
     },
     "ToolElements.ToolBar.ToolTipWithShortcut": {
       "source": "{Description} ({Shortcut})"
+    },
+    "ToolElements.TrackLanes.BarToolTip": {
+      "source": "{Name}\n{Start} – {End}",
+      "note": "Tooltip of a timeline bar: its name, start time and end time."
+    },
+    "ToolElements.TrackLanes.DeleteItems": {
+      "source": "Delete Items",
+      "note": "Undo entry of a timeline."
+    },
+    "ToolElements.TrackLanes.KeyToolTip": {
+      "source": "Time: {Time}",
+      "note": "Tooltip of a timeline key without a name."
+    },
+    "ToolElements.TrackLanes.MoveItems": {
+      "source": "Move Items",
+      "note": "Undo entry of a timeline."
+    },
+    "ToolElements.TrackLanes.NamedKeyToolTip": {
+      "source": "{Name}\nTime: {Time}",
+      "note": "Tooltip of a timeline key."
+    },
+    "ToolElements.TrackLanes.NudgeItems": {
+      "source": "Nudge Items",
+      "note": "Undo entry of a timeline: moving by one frame with the keyboard."
+    },
+    "ToolElements.TrackLanes.Summary": {
+      "source": "{Lanes, plural, one {# track} other {# tracks}}, {Items, plural, one {# item selected} other {# items selected}}",
+      "note": "Screen reader summary of the timeline track area.",
+      "args": {
+        "Items": "number",
+        "Lanes": "number"
+      }
+    },
+    "ToolElements.TrackLanes.TrimItems": {
+      "source": "Trim Items",
+      "note": "Undo entry of a timeline: dragging the end of a bar."
     },
     "ToolElements.TransformInput.Location": {
       "source": "Location"

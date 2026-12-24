@@ -76,6 +76,10 @@ struct MaterialTranslation {
     // 도달 판정 모드(입력 allStaticBranches)에서 결과에 닿는 자리 노드다(5.4절 V12 개정 65 — 값
     // 번호 순, 원본 문서 위치). 보통 번역은 비어 있다.
     Array<MaterialReachedNode> reachedUnknownNodes;
+    // 번역한 텍스처 표본이 쓰는 샘플러 수다(V9 예산과 같은 셈 — 공유 샘플러는 세지 않는다).
+    uint32 samplers = 0;
+    // 정점에서 픽셀로 보내는 scalar 수다. 텍스처 좌표(채널마다 둘)와 사용자 보간을 합친다.
+    uint32 interpolants = 0;
     bool succeeded = false;
 };
 

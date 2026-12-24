@@ -42,7 +42,8 @@ bool DefineMaterialTestCommands(ui::CommandSet& set) noexcept {
         }
     }
 
-    return set.Add(editor::MaterialEditorSearchCommand, Text(Invariant("Search")), {}).IsOk();
+    return set.Add(editor::MaterialEditorSearchCommand, Text(Invariant("Search")), {}) &&
+           set.Add(editor::MaterialEditorStatsCommand, Text(Invariant("Stats")), {});
 }
 
 TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
@@ -186,6 +187,54 @@ TEST(MaterialEditor_SearchOpensFindResults) {
 
     REQUIRE(bench.canvas->SetModel({}));
     CHECK(!list.IsEnabled(editor::MaterialEditorSearchCommand));
+}
+
+// Stats(11.2절 MES9): 열려 있으면 다른 탭 뒤에 있어도 닫고, 닫혀 있으면 연다. 체크는 열림이다.
+// 독 영역이 없으면 꺼진다.
+TEST(MaterialEditor_StatsTogglesTheTab) {
+    constexpr StringView OtherTab = "Test.Other";
+    CanvasBench bench;
+    REQUIRE(bench.Make());
+    Allocator& allocator = bench.env.allocator;
+    auto set = SharedPtr<ui::CommandSet>::TryMake(allocator, allocator);
+    REQUIRE(set && DefineMaterialTestCommands(*set.Value()));
+    auto docks = SharedPtr<ui::DockManager>::TryMake(allocator, allocator);
+    auto stats = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    auto other = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    REQUIRE(docks && stats && other);
+    ui::DockManager& area = *docks.Value();
+    area.SetTextShaper(bench.shaper);
+    constexpr TextLiteral StatsTitle = Invariant("Stats");
+    constexpr TextLiteral OtherTitle = Invariant("Other");
+    auto statsSpawner = ui::MakeDockTabSpawner(allocator, bench.shaper, StatsTitle,
+                                               SharedPtr<ui::Element>(stats.Value()));
+    auto otherSpawner = ui::MakeDockTabSpawner(allocator, bench.shaper, OtherTitle,
+                                               SharedPtr<ui::Element>(other.Value()));
+    REQUIRE(statsSpawner && otherSpawner);
+    REQUIRE(area.RegisterSpawner(editor::MaterialEditorStatsTab, Text(StatsTitle), {},
+                                 ui::DockRole::Panel, true, true, Move(statsSpawner.Value())));
+    REQUIRE(area.RegisterSpawner(OtherTab, Text(OtherTitle), {}, ui::DockRole::Panel, true, true,
+                                 Move(otherSpawner.Value())));
+    REQUIRE(area.OpenTab(OtherTab));
+    auto made = MakeMaterialEditorCommandList(allocator, set.Value(), bench.commands.bindings,
+                                              {.canvas = WeakPtr<GraphCanvas>(bench.canvas),
+                                               .docks = WeakPtr<ui::DockManager>(docks.Value())},
+                                              bench.env.typeToggle);
+    REQUIRE(made);
+    const ui::CommandList& list = *made.Value();
+    constexpr Guid Toggle = editor::MaterialEditorStatsCommand;
+    REQUIRE(list.IsEnabled(Toggle));
+    CHECK(!list.IsChecked(Toggle));
+    REQUIRE(list.Execute(Toggle));
+    CHECK(area.IsActive(editor::MaterialEditorStatsTab) && list.IsChecked(Toggle));
+
+    REQUIRE(area.ActivateTab(OtherTab));
+    CHECK(list.IsChecked(Toggle));
+    REQUIRE(list.Execute(Toggle));
+    CHECK(!area.IsOpen(editor::MaterialEditorStatsTab) && !list.IsChecked(Toggle));
+
+    docks.Value().Reset();
+    CHECK(!list.IsEnabled(Toggle) && !list.IsChecked(Toggle));
 }
 
 } // namespace material_editor_commands_tests_file

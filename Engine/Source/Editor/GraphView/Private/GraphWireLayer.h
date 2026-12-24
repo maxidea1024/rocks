@@ -1,13 +1,18 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/SlotArray.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <GraphView/GraphHit.h>
 #include <GraphView/GraphPreviewWire.h>
+#include <GraphView/GraphViewTransform.h>
 #include <GraphView/GraphWireActivity.h>
 #include <GraphView/GraphWireLook.h>
 #include <GraphView/WirePainter.h>
+#include <SpatialIndex/BoundsGrid2.h>
 #include <UiCore/Element.h>
 
 namespace rocks::ui {
@@ -24,10 +29,15 @@ struct GraphWireEntry {
     }
 
     nodegraph::GraphEdge edge;
-    // 강조 전 모양이다(끝 노드를 다시 채우면 다시 정한다).
+    // 넣은 차례다(그리는 순서 — 11.4.16절 GD-V138).
+    uint64 sequence = 0;
+    // 강조 전 모양이다(끝 노드를 다시 채우면 다시 정한다). SetLook으로 바꾼다.
     GraphWireLook look;
-    // 두 끝점(패널 좌표)이다. placed는 두 끝 핀을 모두 찾았는지, visible은 곡선 상자가 패널과
-    // 겹치는지다.
+    // 두 끝점(그래프 좌표)이다. placed는 두 끝 핀을 모두 찾았는지다.
+    Vec2 graphStart{};
+    Vec2 graphEnd{};
+    // 두 끝점(패널 좌표)이다. visible은 곡선 상자가 패널과 겹치는지고, 그때만 두 값이 지금 보기의
+    // 것이다.
     Vec2 start{};
     Vec2 end{};
     // 두 끝의 휘는 방향이다. 거꾸로 흐르는 재경유에 닿은 끝은 뒤집힌다(11.4.15절 GD-V123).
@@ -37,6 +47,8 @@ struct GraphWireEntry {
     bool visible = false;
     // 끝점을 못 찾은 경고를 이미 남겼는지다(배치마다 되풀이하지 않는다).
     bool loggedMissing = false;
+    // 격자의 자리다(끝점을 모르면 비었다).
+    spatial::BoundsGridHandle bounds;
     // 자르기 선에 걸렸다(절반 투명하게 그린다 — 11.4.15절 GD-V128).
     bool sliced = false;
     // 마지막 그리기의 모양(강조 적용 뒤 — 진단·시험)과 선분 캐시다. paintedOnce는 한 번이라도
@@ -46,6 +58,22 @@ struct GraphWireEntry {
     // 마지막 그리기의 띠에서 가장 센 크기다(띠가 없으면 0 — 시험).
     float paintedSignal = 0.0f;
     GraphWireSegments segments;
+};
+
+// 간선의 양 끝으로 연결선을 찾는 표의 키 규칙이다(순번은 보지 않는다 — SameGraphEdgeEnds).
+struct GraphEdgeEndsHash {
+    uint64 operator()(const nodegraph::GraphEdge& edge) const noexcept {
+        const uint64 from = HashCombine(Hash<Guid>{}(edge.fromNode), Hash<Name>{}(edge.fromPin));
+        const uint64 to = HashCombine(Hash<Guid>{}(edge.toNode), Hash<Name>{}(edge.toPin));
+        return HashCombine(from, to);
+    }
+};
+
+struct GraphEdgeEndsEqual {
+    bool operator()(const nodegraph::GraphEdge& left,
+                    const nodegraph::GraphEdge& right) const noexcept {
+        return SameGraphEdgeEnds(left, right);
+    }
 };
 
 // 자르기 선에 걸린 연결선의 알파 배율이다(UE).
@@ -68,8 +96,10 @@ struct GraphWireEmphasis {
 };
 
 // 캔버스의 연결선 층이다(Docs/Design/NodeGraph 11.4절 NG5b2 GD-V17 — 노드 층 아래). 연결선 표를
-// 쥐고 화면 안 선만 WirePainter로 그린다(패널 좌표 — 확대 변환 없음, GD-V6). 적중은 캔버스가 한다
-// (HitTestGraph — 이 층은 포인터를 받지 않는다). hover 강조 대상이 바뀌면 그 프레임 시각부터 fade를
+// 쥐고 화면 안 선만 WirePainter로 그린다(패널 좌표 — 확대 변환 없음, GD-V6). 화면 안 선은 끝점의
+// 그래프 좌표로 만든 2D 격자에서 찾는다(11.4.16절 GD-V136 — 보기를 옮겨도 격자는 그대로다). 적중은
+// 캔버스가 한다(HitTestGraph — 이 층은 포인터를 받지 않는다). hover 강조 대상이 바뀌면 그 프레임
+// 시각부터 fade를
 // 다시 재고, fade가 끝날 때까지 프레임 타이머로 매 프레임 다시 그린다. 연결 drag 미리보기 선
 // (NG5d GD-V27)은 표의 선 다음에 그린다(강조 없음).
 //
@@ -82,12 +112,11 @@ public:
     ~GraphWireLayer() noexcept override;
 
     void ClearWires() noexcept;
-    // 선 하나를 표 끝에 더한다(이미 있으면 그대로 — O(E) 찾기). 오류: 할당 실패.
+    // 선 하나를 더한다(이미 있으면 그대로). 끝점과 모양은 캔버스가 이어서 정한다. 오류: 할당 실패
+    // (표는 그대로다).
     Result<void> AddWire(const nodegraph::GraphEdge& edge) noexcept;
-    // 전체 재구성용이다. 중복을 찾지 않고 끝에 더한다 — 그래프 간선은 검증이 겹치지 않게 지킨다
-    // (GI5). 오류: 할당 실패.
+    // 선 count개를 담을 자리를 미리 잡는다. 오류: 할당 실패.
     Result<void> ReserveWires(usize count) noexcept;
-    Result<void> AppendWire(const nodegraph::GraphEdge& edge) noexcept;
     void RemoveWire(const nodegraph::GraphEdge& edge) noexcept;
     GraphWireEntry* FindWire(const nodegraph::GraphEdge& edge) noexcept;
     const GraphWireEntry* FindWire(const nodegraph::GraphEdge& edge) const noexcept;
@@ -96,12 +125,30 @@ public:
         return wires_.Size();
     }
 
-    GraphWireEntry& WireAt(usize index) noexcept {
-        return wires_[index];
+    // 선의 강조 전 모양을 바꾼다.
+    void SetLook(GraphWireEntry& wire, const GraphWireLook& look) noexcept;
+    // 선의 끝점(그래프 좌표)과 휘는 방향을 정한다. 화면에는 다음 ShowWires부터 나온다.
+    void PlaceWire(GraphWireEntry& wire, Vec2 start, Vec2 end,
+                   nodegraph::PinDirection startDirection,
+                   nodegraph::PinDirection endDirection) noexcept;
+    // 끝점을 모르는 선으로 둔다(그리지 않는다).
+    void UnplaceWire(GraphWireEntry& wire) noexcept;
+
+    // 보기 view의 panelSize 패널에 걸친 선을 고르고 패널 끝점을 정한다. 자르기 표지는 지운다. 오류:
+    // 할당 실패(보이는 선이 없는 채다).
+    Result<void> ShowWires(const GraphViewTransform& view, Vec2 panelSize) noexcept;
+
+    // 화면에 걸친 선의 수와 그 index번째다(그리는 순서).
+    usize VisibleWireCount() const noexcept {
+        return visible_.Size();
     }
 
-    const GraphWireEntry& WireAt(usize index) const noexcept {
-        return wires_[index];
+    GraphWireEntry& VisibleWireAt(usize index) noexcept {
+        return wires_.ElementAt(visible_[index]);
+    }
+
+    const GraphWireEntry& VisibleWireAt(usize index) const noexcept {
+        return wires_.ElementAt(visible_[index]);
     }
 
     // hover 강조 대상과 약화 섞기 비율(도메인 HoverDeemphasisDarkFraction)을 바꾼다. 핀 목록을 담지
@@ -153,6 +200,9 @@ private:
         return {emphasisPins_.View(), emphasisWire_, emphasisImmediate_};
     }
 
+    // 격자의 상자를 선에 맞춘다. 오류: 할당 실패(격자는 옛 상자 그대로다).
+    Result<void> UpdateBounds(uint32 key, GraphWireEntry& wire) noexcept;
+    void DropBounds(GraphWireEntry& wire) noexcept;
     bool Emphasized(const GraphWireEntry& wire) const noexcept;
     Result<void> PaintSignal(ui::PaintList& list, GraphWireEntry& wire, Span<const float> history,
                              int32 layer) const noexcept;
@@ -160,7 +210,17 @@ private:
     void StepFade() noexcept;
 
     // 그리기가 모양·선분 캐시를 고친다(const OnPaint).
-    mutable Array<GraphWireEntry> wires_;
+    mutable SlotArray<GraphWireEntry> wires_;
+    // 양 끝 → wires_의 번호다.
+    HashMap<nodegraph::GraphEdge, uint32, GraphEdgeEndsHash, GraphEdgeEndsEqual> lookup_;
+    spatial::BoundsGrid2 grid_;
+    // 화면에 걸친 선의 번호다(넣은 차례 순).
+    Array<uint32> visible_;
+    uint64 nextSequence_ = 0;
+    // 선 두께의 상한이다(화면에 걸친 선을 찾을 때 더하는 여유 — 표를 비울 때까지 줄지 않는다).
+    float maxThickness_ = 0.0f;
+    // 격자에 넣지 못한 변경이 있다(다음 ShowWires가 모두 다시 넣는다).
+    bool boundsStale_ = false;
     mutable Array<PreviewEntry> previews_;
     mutable WirePainter painter_;
     mutable GraphWireRibbon ribbon_;

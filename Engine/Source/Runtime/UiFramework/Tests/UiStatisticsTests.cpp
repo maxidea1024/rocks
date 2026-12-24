@@ -151,6 +151,11 @@ TEST(UiFramework_StatisticsCountEachInvalidationCauseOnce) {
                      [&probe]() noexcept { probe.SetClipping(ElementClipping::OnDemand); }));
     CHECK(CountsOnce(host.app, InvalidationReason::Volatility,
                      [&probe]() noexcept { probe.SetVolatile(true); }));
+    // 숨겨도 크기는 그대로라 다시 재지 않는다.
+    CHECK(CountsOnce(host.app, InvalidationReason::Arrangement,
+                     [&probe]() noexcept { probe.SetVisibility(Visibility::Hidden); }));
+    CHECK(CountsOnce(host.app, InvalidationReason::Arrangement,
+                     [&probe]() noexcept { probe.SetVisibility(Visibility::Visible); }));
     // 접으면 부모도 다시 측정하지만 원인은 하나다.
     CHECK(CountsOnce(host.app, InvalidationReason::Layout,
                      [&probe]() noexcept { probe.SetVisibility(Visibility::Collapsed); }));

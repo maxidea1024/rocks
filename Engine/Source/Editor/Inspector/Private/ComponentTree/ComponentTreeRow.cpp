@@ -4,7 +4,6 @@
 #include "ComponentTreeView.h"
 
 #include <Core/Diagnostics/Log.h>
-#include <EditorFramework/Style/ListRowColors.h>
 #include <Localization/TextContext.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/InlineEditableText.h>
@@ -118,15 +117,8 @@ Result<void> ComponentTreeRow::Initialize() noexcept {
     editor_ = editor.Value();
     editor_->SetVisibility(ui::Visibility::Collapsed);
     editor_->SetClipping(ui::ElementClipping::OnDemand);
-    ApplyNameColor();
     initialized_ = true;
     return Result<void>::Success();
-}
-
-void ComponentTreeRow::ApplyNameColor() noexcept {
-    // 이름을 바꿀 수 있는 행과 없는 행은 같은 색이다.
-    label_->SetColor(ListRowTextColor(selected_));
-    editor_->Label()->SetColor(ListRowTextColor(selected_));
 }
 
 Result<void> ComponentTreeRow::Bind(ui::TableItem item) noexcept {
@@ -213,10 +205,6 @@ void ComponentTreeRow::ApplyStyles(const ui::UiHostServices& host) noexcept {
 void ComponentTreeRow::SetSelected(bool selected) noexcept {
     if (selected_ != selected) {
         selected_ = selected;
-        if (initialized_) {
-            ApplyNameColor();
-        }
-
         InvalidatePaint();
     }
 }

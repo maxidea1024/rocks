@@ -292,6 +292,16 @@ Result<void> EditableTextBox::SetError(const Text& message) noexcept {
         marker_ = Move(marker);
     }
 
+    if (marker_) {
+        // 표지는 글자 "!" 대신 오류 문구로 읽힌다.
+        if (auto named = marker_->SetAccessibility(copy, {}, AccessibleBehavior::Custom,
+                                                   AccessibleBehavior::Auto, false);
+            !named) {
+            Log::Warning(LogEditableTextBox, "The error marker name could not be set: {Error}",
+                         ErrorCodeName(named.Error()));
+        }
+    }
+
     errorText_ = Move(copy);
     InvalidateLayout();
     SyncErrorPopup();
@@ -680,6 +690,10 @@ void EditableTextBox::OnMouseLeave(uint32 user) noexcept {
 void EditableTextBox::OnEditorStateChanged() noexcept {
     // 바탕과 물려주는 전경이 바뀐다 — 그리기 무효화가 자식의 물려받은 전경도 다시 계산한다.
     InvalidatePaint();
+}
+
+AccessibleRole EditableTextBox::GetAccessibleRole() const noexcept {
+    return AccessibleRole::TextEdit;
 }
 
 } // namespace rocks::ui
