@@ -9,6 +9,36 @@ ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::AudioWorldSubsystem)
 
 namespace rocks {
 
+namespace {
+
+// 만든 component에 options의 값을 넣고 붙인다. 자리가 없으면 소켓에 그대로 놓는다(UE
+// KeepRelativeOffset·0 위치).
+Result<void> AttachSound(AudioComponent& audio, ObjectHandle attachTo,
+                         const SoundAttachOptions& options) noexcept {
+    if (auto set = audio.SetVolumeMultiplier(options.volume); !set) {
+        return set;
+    }
+
+    if (auto set = audio.SetPitchMultiplier(options.pitch); !set) {
+        return set;
+    }
+
+    AttachmentRules rules;
+    if (options.place.HasValue()) {
+        if (auto placed = audio.SetRelativeTransform(options.place.Value()); !placed) {
+            return placed;
+        }
+
+        // 크기는 소리에 쓰이지 않는다. 월드 값을 지키려 하면 크기가 0인 부모에 붙지 못한다.
+        rules = {AttachmentRule::KeepWorld, AttachmentRule::KeepWorld,
+                 AttachmentRule::KeepRelative};
+    }
+
+    return audio.AttachTo(attachTo, rules, options.socket);
+}
+
+} // namespace
+
 AudioWorldSubsystem::AudioWorldSubsystem(Allocator& allocator) noexcept {
     (void)allocator;
 }
@@ -137,8 +167,9 @@ Result<PlaybackHandle> AudioWorldSubsystem::PlayAttached(AudioEmitterId emitter,
     return engine_->PlayAttachedInScene(scene_, emitter, sound, Move(options));
 }
 
-Result<ObjectHandle> AudioWorldSubsystem::SpawnSoundAttached(ObjectHandle attachTo,
-                                                             const SoundSourceRef& sound) noexcept {
+Result<ObjectHandle>
+AudioWorldSubsystem::SpawnSoundAttached(ObjectHandle attachTo, const SoundSourceRef& sound,
+                                        const SoundAttachOptions& options) noexcept {
     using Spawned = Result<ObjectHandle>;
     if (world_ == nullptr || !sound.IsValid()) {
         return Spawned::Failure(ErrorCode::InvalidArgument);
@@ -155,8 +186,7 @@ Result<ObjectHandle> AudioWorldSubsystem::SpawnSoundAttached(ObjectHandle attach
         return Spawned::Failure(added.Error());
     }
 
-    // UE SpawnSoundAttached: 자동 재생 없이 붙이고(KeepRelativeOffset·0 위치) 파괴 표지를 둔 뒤
-    // 재생한다.
+    // UE SpawnSoundAttached: 자동 재생 없이 붙이고 파괴 마커를 둔 뒤 재생한다.
     const ObjectHandle component = added.Value();
     auto played = world_->With<AudioComponent>(
         component, [&](AudioComponent& audio) noexcept -> Result<void> {
@@ -164,7 +194,7 @@ Result<ObjectHandle> AudioWorldSubsystem::SpawnSoundAttached(ObjectHandle attach
             audio.autoDestroy = true;
             audio.SetSound(sound);
             audio.SetMobility(ComponentMobility::Movable);
-            if (auto attached = audio.AttachTo(attachTo); !attached) {
+            if (auto attached = AttachSound(audio, attachTo, options); !attached) {
                 return attached;
             }
 

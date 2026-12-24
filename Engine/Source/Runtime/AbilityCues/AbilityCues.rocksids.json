@@ -170,6 +170,62 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::CueStrength::maximum",
+      "id": "ec97781b25c04b4fb0b2025c42066501",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueStrength::minimum",
+      "id": "613aeba541a644a18bda4646d6cff32e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectCueElement::magnitudeVariable",
+      "id": "ad8f6e78e26f48249d3e1f1bbea6b7a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectCueElement::system",
+      "id": "e7e0cebbb69b47f08c85bf211ada4bfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundCueElement::fadeOutMs",
+      "id": "0d082cb10f2f44cc9174da8f60a42854",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundCueElement::pitch",
+      "id": "74545372b4624e0f9ee850341e14f19f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundCueElement::sound",
+      "id": "008886ee3e6c429c8333c7fafa01c3b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundCueElement::volume",
+      "id": "0b454e353990443dbd9932e1906b6739",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::AbilityCue",
       "id": "4edb293a931549bd9ac96c03ed4219b2",
@@ -206,6 +262,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::CueStrength",
+      "id": "8843a363413544d48f47127691b3895c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::CueViewer",
       "id": "09208e08eb12405eb6908489d1156ab9",
       "aliases": [],
@@ -220,8 +283,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EffectCueElement",
+      "id": "5287220b77664eac91680f58a09f0555",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::IAbilityCueReceiver",
       "id": "e80129414f044f46b07cb8120da2fad1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundCueElement",
+      "id": "b4f1075508c144b9832b6370c9caf3dc",
       "aliases": [],
       "retired": false
     }

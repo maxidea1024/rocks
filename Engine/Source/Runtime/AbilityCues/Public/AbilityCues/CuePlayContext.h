@@ -3,6 +3,8 @@
 #include <Abilities/AbilityCueEvent.h>
 #include <Abilities/AbilityCueParameters.h>
 #include <AbilityCues/CuePlace.h>
+#include <AssetRuntime/AssetManager.h>
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
 #include <Core/Function.h>
@@ -17,6 +19,7 @@ namespace rocks {
 class World;
 
 namespace detail {
+class AbilityCueLibrary;
 class AbilityCuePlayer;
 struct QueuedAbilityCue;
 } // namespace detail
@@ -62,6 +65,22 @@ public:
         return place_;
     }
 
+    // 신호의 정규화한 크기를 0과 1 사이로 자른 것이다. NaN은 0이다. 예: CueStrength::At.
+    float Magnitude() const noexcept;
+
+    // 연출 에셋을 읽은 곳이다.
+    AssetManager& Assets() const noexcept;
+
+    // 이 항목이 가리키는 에셋(AssetBundles = "Cue" 필드)의 lease다. 낼 때는 이미 메모리에 있다.
+    // 읽은 뒤 언어를 바꿨어도 읽을 때의 판이다. 연출 에셋이 World 끝까지 쥐므로 lease를 놓아도
+    // 된다. 오류: 읽지 못했거나 bundle에 없으면 NotFound, lease를 더 만들지 못함.
+    Result<AssetLease> LoadedAsset(AssetId asset) const noexcept;
+
+    // 항목이 스스로 찾은 잘못이다. 로그가 오류 이름 대신 problem을 적는다. problem은 영어 설명이고
+    // 정적 문자열이어야 한다. 늘 InvalidArgument이므로 그대로 돌려준다.
+    // 예: return context.Refuse("a looping sound must be in the loop list");
+    Result<void> Refuse(const char* problem) noexcept;
+
     // 붙어 있는 동안 켜 두는 목록(loop)인지다. 이때만 StopWith를 쓴다.
     bool IsLoop() const noexcept {
         return stops_ != nullptr;
@@ -95,17 +114,22 @@ public:
 private:
     friend class detail::AbilityCuePlayer;
 
-    CuePlayContext(World& world, const detail::QueuedAbilityCue& cue, AssetId asset,
-                   const CuePlace& place, Array<StopFunction>* stops) noexcept
-        : world_(world), cue_(cue), asset_(asset), place_(place), stops_(stops) {
+    CuePlayContext(World& world, const detail::AbilityCueLibrary& library, usize entry,
+                   const detail::QueuedAbilityCue& cue, const CuePlace& place,
+                   Array<StopFunction>* stops) noexcept
+        : world_(world), library_(library), entry_(entry), cue_(cue), place_(place), stops_(stops) {
     }
 
     World& world_;
+    const detail::AbilityCueLibrary& library_;
+    // library_에서 이 연출 에셋의 번호다.
+    usize entry_;
     const detail::QueuedAbilityCue& cue_;
-    AssetId asset_;
     const CuePlace& place_;
     // 켠 것을 끄는 함수를 맡는 곳이다. loop가 아니면 null이다.
     Array<StopFunction>* stops_;
+    // Refuse가 받은 설명이다. 없으면 null이다.
+    const char* refusal_ = nullptr;
 };
 
 } // namespace rocks

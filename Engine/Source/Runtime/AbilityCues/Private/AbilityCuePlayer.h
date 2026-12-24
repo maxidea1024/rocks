@@ -81,7 +81,7 @@ private:
                    const QueuedAbilityCue& cue) noexcept;
     void PlayChain(World& world, const AbilityCueLibrary& library, usize first,
                    const QueuedAbilityCue& cue) noexcept;
-    void PlayList(World& world, const AbilityCueTemplate& data, usize entry, AbilityCueList list,
+    void PlayList(World& world, const AbilityCueLibrary& library, usize entry, AbilityCueList list,
                   const QueuedAbilityCue& cue, Array<CuePlayContext::StopFunction>* stops) noexcept;
 
     Loop* FindLoop(ObjectHandle component, tags::TagId tag) noexcept;

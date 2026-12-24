@@ -5,6 +5,7 @@
 #include <Core/TypeKey.h>
 #include <EngineAudio/AudioOcclusionQuery.h>
 #include <EngineAudio/AudioPlayback.h>
+#include <EngineAudio/SoundAttachOptions.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <World/World.h>
 
@@ -75,11 +76,14 @@ public:
     // 사용 예:
     //   auto spawned = audio->SpawnSoundAttached(pawnRoot, footstep);
     //
-    // 오류: 빈 사운드·attachTo가 이 World의 살아 있는 SceneComponent가 아님 InvalidArgument,
+    // options로 소켓, 시작할 자리, 음량과 음높이를 정한다.
+    //
+    // 오류: 빈 사운드·attachTo가 이 World의 살아 있는 SceneComponent가 아님·범위를 벗어난 음량과
+    // 음높이·쓸 수 없는 자리 InvalidArgument,
     // AddComponent·붙이기·Play 오류(더한 component는 파괴한다), 엔진 오디오가 없어 재생 handle이
     // 비면 NotReady(component를 파괴한다 — UE는 장치가 없으면 null).
-    Result<ObjectHandle> SpawnSoundAttached(ObjectHandle attachTo,
-                                            const SoundSourceRef& sound) noexcept;
+    Result<ObjectHandle> SpawnSoundAttached(ObjectHandle attachTo, const SoundSourceRef& sound,
+                                            const SoundAttachOptions& options = {}) noexcept;
 
     // 이 World 소유 준비 티켓이다(AudioEngineSubsystem::PreparePlayback — World가 사라지면 해제되고
     // Query는 Cancelled다, 3.46.11절). 엔진 오디오가 없으면 빈 티켓(IsValid() 거짓 — 호출자가 먼저

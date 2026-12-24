@@ -88,7 +88,26 @@ Result<void> FlashRuntime::Play(CuePlayContext& context) const noexcept {
 | `HapticCueElement` | AB6d | 진동 에셋, 되풀이 | 진동을 멈춘다 |
 | `DecalCueElement` | AB6d | 머티리얼, 크기, 사라지기 시작할 때와 걸리는 시간 | 사라지기 시작한다 |
 
-음량, 음높이, 흔들림의 세기는 `CueStrength{minimum, maximum}`이다. 정규화한 크기 0을 `minimum`, 1을 `maximum`으로 잇는다. 둘이 같으면 고정된 값이다. 기본은 둘 다 1이다. UE의 렌즈 효과와 입력 장치 속성은 그 기능이 엔진에 생길 때 항목으로 더한다.
+음량, 음높이, 흔들림의 세기는 `CueStrength{minimum, maximum}`이다. 정규화한 크기 0을 `minimum`, 1을 `maximum`으로 잇는다. 둘이 같으면 고정된 값이다. 기본은 둘 다 1이다. 범위를 벗어난 크기는 0과 1로 자른다. UE의 렌즈 효과와 입력 장치 속성은 그 기능이 엔진에 생길 때 항목으로 더한다.
+
+### 이펙트와 소리
+
+`EffectCueElement`
+
+- 신호에 위치가 있거나 `attach`가 `None`이면 `SpawnEffectAt`, 붙이면 `SpawnEffectAttached`로 만든다. 끝나면 스스로 사라진다.
+- `magnitudeVariable`을 적으면 켜기 전에 그 User 변수(실수)에 정규화한 크기를 넣는다. 그 변수가 없는 시스템이면 Plume이 Warning을 남긴다.
+- 끌 때는 새 입자만 멈춘다. 아직 켜지지 않았으면 만든 것을 바로 없앤다.
+- 끝나지 않는 Plume 시스템을 한 번짜리 목록에 넣은 잘못은 아직 찾지 못한다. Plume에 시스템이 끝나는지 알려 주는 함수가 없다. UE는 `IsLooping`으로 검사한다.
+
+`SoundCueElement`
+
+- 놓아두는 소리는 `AudioWorldSubsystem::PlayAt`, 붙는 소리는 `SpawnSoundAttached`로 낸다. 대상이 사라지면 붙은 소리도 끝난다.
+- `volume`과 `pitch`는 소리 에셋의 값에 곱한다. 음량은 0–4, 음높이는 0.4–2이고 벗어나면 `InvalidAbilityCue`다.
+- `fadeOutMs`는 끌 때 줄어드는 시간이다. 기본 500이고 0–60000이다. 0이어도 딸깍 소리가 나지 않을 만큼(512 mix frame)은 줄인다.
+- 되풀이하는 소리를 한 번짜리 목록에 넣으면 내지 않고 Warning을 남긴다. 소리 에셋을 읽어야 알 수 있어서 쿠킹이 아니라 낼 때 본다. 길이를 모르는 SoundGraph는 거르지 못한다.
+- 오디오 장치가 없는 실행에서는 아무 일도 하지 않는다.
+
+둘 다 참조가 비었거나 하위 객체를 가리키면 `InvalidAbilityCue`다. `Cue` bundle을 읽지 못한 에셋의 이펙트와 소리는 내지 않는다. 항목은 읽은 에셋을 `CuePlayContext::LoadedAsset(asset)`으로 얻는다. 언어를 바꾼 뒤에도 읽을 때의 판을 준다. 항목이 스스로 거절할 때는 `CuePlayContext::Refuse(problem)`을 돌려주면 그 설명이 로그에 남는다.
 
 ### 조건 `CueCondition`
 
@@ -143,7 +162,7 @@ Plume 시스템과 소리는 `Cue` bundle로 처음 쓸 때 읽고, World가 끝
 - 그래도 아직 읽지 못했으면 읽은 뒤에 낸다. 신호를 받은 때부터 `game.abilities.cue_max_delay_ms`(기본 500)가 넘었으면 `Started`, `Executed`, `Removed`의 한 번짜리는 버린다. `Active`의 `loop`는 늦어도 켠다. 그 사이에 `Removed`가 왔으면 켜지 않는다. `callParent`로 함께 낼 에셋이 있으면 모두 읽은 뒤에 한꺼번에 낸다.
 - 태그 테이블을 아직 만드는 중에 온 신호도 같은 규칙으로 기다린다.
 - 기다린 적이 없는 신호는 프레임이 길었어도 버리지 않는다. 버리면 태그마다 한 번 Warning을 남긴다.
-- 이펙트나 소리를 읽지 못했으면 Error를 한 번 남기고, 읽지 못한 것만 빼고 낸다.
+- 이펙트나 소리를 읽지 못했으면 Error를 한 번 남긴다. bundle은 한꺼번에 읽으므로 하나가 깨지면 그 에셋의 이펙트와 소리를 모두 내지 않는다. 읽을 것이 없는 항목은 낸다.
 - 기다리는 시간은 World의 시각으로 잰다. 멈춘 동안에는 늦어지지 않는다.
 
 ## 8.6 재생

@@ -2,6 +2,10 @@
 
 #include <AbilityCues/AbilityCueIssue.h>
 #include <AbilityCues/AbilityCueTemplate.h>
+#include <AbilityCues/EffectCueElement.generated.h>
+#include <AbilityCues/EffectCueElement.h>
+#include <AbilityCues/SoundCueElement.generated.h>
+#include <AbilityCues/SoundCueElement.h>
 #include <Base/InitializerList.h>
 #include <Platform/PlatformMath.h>
 
@@ -22,6 +26,11 @@ struct Made {
     bool Only(Kind kind, Optional<AbilityCueList> list = {}, uint32 element = 0) const noexcept {
         return error == ErrorCode::None && !cue && issues.Size() == 1 && issues[0].kind == kind &&
                issues[0].list == list && issues[0].element == element;
+    }
+
+    // 첫 항목이 problem 하나로 스스로 거절했는지다.
+    bool Rejected(AbilityCueList list, StringView problem) const noexcept {
+        return Only(Kind::ElementRejected, list) && StringView(issues[0].problem) == problem;
     }
 
     SharedPtr<const AbilityCueTemplate> cue;
@@ -240,6 +249,69 @@ TEST(AbilityCueTemplate_ChecksTheElements) {
     CHECK(Make(scene, cue).Only(Kind::BadChance, AbilityCueList::Removed, 1));
     element.overrideCondition = false;
     CHECK(Make(scene, cue).cue);
+}
+
+TEST(AbilityCueTemplate_ChecksTheEffectElement) {
+    CueScene scene;
+    const ObjectHandle cue = scene.Cue("Team");
+    EffectCueElement& element = scene.AddElementOf<EffectCueElement>(cue, AbilityCueList::Loop);
+    CHECK(Make(scene, cue).Rejected(AbilityCueList::Loop, "the effect is not set"));
+    REQUIRE(element.system.TryAssign(asset_test::FixedId(1), "Part"));
+    CHECK(Make(scene, cue)
+              .Rejected(AbilityCueList::Loop, "the effect must be an asset, not an object in it"));
+    REQUIRE(element.system.TryAssign(asset_test::FixedId(1), {}));
+    CHECK(Make(scene, cue).cue);
+}
+
+TEST(AbilityCueTemplate_ChecksTheSoundElement) {
+    CueScene scene;
+    const ObjectHandle cue = scene.Cue("Team");
+    SoundCueElement& element = scene.AddElementOf<SoundCueElement>(cue, AbilityCueList::Executed);
+    const auto isRejected = [&](StringView problem) noexcept {
+        return Make(scene, cue).Rejected(AbilityCueList::Executed, problem);
+    };
+    CHECK(isRejected("the sound is not set"));
+    REQUIRE(element.sound.TryAssign(asset_test::FixedId(1), "Part"));
+    CHECK(isRejected("the sound must be an asset, not an object in it"));
+    REQUIRE(element.sound.TryAssign(asset_test::FixedId(1), {}));
+    CHECK(Make(scene, cue).cue);
+
+    struct Case {
+        float* value;
+        float low;
+        float high;
+        StringView problem;
+    };
+
+    const Case cases[] = {
+        {&element.volume.minimum, 0.0f, 4.0f, "the volume must be between 0 and 4"},
+        {&element.volume.maximum, 0.0f, 4.0f, "the volume must be between 0 and 4"},
+        {&element.pitch.minimum, 0.4f, 2.0f, "the pitch must be between 0.4 and 2"},
+        {&element.pitch.maximum, 0.4f, 2.0f, "the pitch must be between 0.4 and 2"},
+        {&element.fadeOutMs, 0.0f, 60000.0f, "the fade-out time must be between 0 and 60000 ms"}};
+    for (const Case& each : cases) {
+        const float before = *each.value;
+        for (const float good : {each.low, each.high}) {
+            *each.value = good;
+            CHECK(Make(scene, cue).cue);
+        }
+
+        for (const float bad : {each.low - 0.01f, each.high * 1.01f,
+                                PlatformMath::QuietNaN<float>(), PlatformMath::Infinity<float>()}) {
+            *each.value = bad;
+            CHECK(isRejected(each.problem));
+        }
+
+        *each.value = before;
+    }
+}
+
+TEST(CueStrength_GoesFromMinimumToMaximum) {
+    CueStrength strength;
+    CHECK(strength.At(0.0f) == 1.0f && strength.At(1.0f) == 1.0f);
+    strength.minimum = 2.0f;
+    strength.maximum = 0.0f;
+    CHECK(strength.At(0.0f) == 2.0f && strength.At(0.25f) == 1.5f && strength.At(1.0f) == 0.0f);
 }
 
 TEST(AbilityCueTemplate_ElementsMustBeReadable) {

@@ -34,11 +34,17 @@ struct CueScene : EffectScene {
         return *lists[static_cast<usize>(list)];
     }
 
+    // cue의 list 끝에 항목 T를 더한다.
+    template <class T>
+    T& AddElementOf(ObjectHandle cue, AbilityCueList list) noexcept {
+        const ObjectHandle made = Sub<T>(cue);
+        Append<AbilityCue>(cue, ListOf(cue, list), made);
+        return Get<T>(made);
+    }
+
     // cue의 list 끝에 시험 항목을 더한다.
     abilities_fixture::TestCueElement& AddElement(ObjectHandle cue, AbilityCueList list) noexcept {
-        const ObjectHandle made = Sub<abilities_fixture::TestCueElement>(cue);
-        Append<AbilityCue>(cue, ListOf(cue, list), made);
-        return Get<abilities_fixture::TestCueElement>(made);
+        return AddElementOf<abilities_fixture::TestCueElement>(cue, list);
     }
 };
 

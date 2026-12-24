@@ -98,7 +98,7 @@ struct AbilityScene {
     static constexpr uint64 Seed = 20261224;
 
     // 다른 모듈의 시험이 함께 둘 수 있는 World Subsystem의 수다.
-    static constexpr usize MaxExtraSubsystems = 2;
+    static constexpr usize MaxExtraSubsystems = 4;
 
     // outer는 World 바깥의 Subsystem을 찾는 길이다. withPhysics면 충돌과 겹침이 있고, 엔진이 싣는
     // 충돌 profile을 쓰는 World다. extra는 더 만들 World Subsystem이다.

@@ -233,6 +233,22 @@ bool AbilityCueLibrary::PrepareAssets(usize cue) noexcept {
     return entry.assets == AssetsState::Settled;
 }
 
+Result<AssetLease> AbilityCueLibrary::LoadedAsset(usize cue, AssetId asset) const noexcept {
+    for (const AssetLease& lease : entries_[cue].lease.Leases()) {
+        bool isFound = lease.Asset() == asset;
+        if (!isFound) {
+            const auto source = manager_->SourceAssetOf(lease.Asset());
+            isFound = source && source.Value() == asset;
+        }
+
+        if (isFound) {
+            return manager_->DuplicateLease(lease);
+        }
+    }
+
+    return Result<AssetLease>::Failure(ErrorCode::NotFound);
+}
+
 // 읽을 것이 없으면 거짓이다.
 Result<bool> AbilityCueLibrary::RequestAssets(usize index) noexcept {
     const AssetId asset = entries_[index].asset;

@@ -65,8 +65,17 @@ public:
     }
 
     // cue가 쓰는 이펙트와 소리가 메모리에 있는지다. 처음 물으면 읽기 시작한다. 읽지 못하면 Error를
-    // 한 번 남기고 참이다. 없는 것만 빼고 낸다.
+    // 한 번 남기고 참이다. 그 에셋을 쓰는 항목만 빼고 낸다.
     bool PrepareAssets(usize cue) noexcept;
+
+    // PrepareAssets가 읽은 cue의 에셋이다. 언어별 판으로 읽었으면 그 판이다. 오류: 읽지 못했거나
+    // bundle에 없으면 NotFound, lease를 더 만들지 못함.
+    Result<AssetLease> LoadedAsset(usize cue, AssetId asset) const noexcept;
+
+    // 연 동안만 부른다.
+    AssetManager& Manager() const noexcept {
+        return *manager_;
+    }
 
 private:
     // AssetManager의 늦은 답이 사라진 library를 부르지 않게 한다.

@@ -42,7 +42,8 @@ public:
     AiCookedScene(asset_test::AssetEnv& env, uint64 contextHigh) noexcept
         : manifest(env.allocator), io(env.allocator), worker(env.allocator), env_(env),
           contextHigh_(contextHigh), packages_(env.allocator), ids_(env.allocator),
-          bulks_(env.allocator), files_(env.allocator), primaries_(env.allocator) {
+          bulks_(env.allocator), files_(env.allocator), primaries_(env.allocator),
+          variants_(env.allocator) {
     }
 
     AiCookedScene(const AiCookedScene&) = delete;
@@ -60,6 +61,12 @@ public:
     // 살아야 한다.
     bool MakePrimary(uint64 id, StringView bundle = {}, Span<const uint64> members = {}) noexcept {
         return primaries_.TryPushBack(Primary{id, bundle, members}).IsOk();
+    }
+
+    // Add한 패키지 variant를 source의 culture 판으로 한다. culture는 Publish가 끝날 때까지 살아야
+    // 한다.
+    bool MakeVariant(uint64 source, StringView culture, uint64 variant) noexcept {
+        return variants_.TryPushBack(Variant{source, culture, variant}).IsOk();
     }
 
     // 패키지를 쿠킹 byte로 써서 매니페스트·io에 넣고 AssetManager를 띄운다.
@@ -97,6 +104,13 @@ public:
             }
 
             if (!found) {
+                return false;
+            }
+        }
+
+        for (const Variant& variant : variants_) {
+            if (!asset_test::AddLocalizedVariant(manifest, variant.source, variant.culture,
+                                                 variant.variant)) {
                 return false;
             }
         }
@@ -170,6 +184,12 @@ private:
         Span<const uint64> members{};
     };
 
+    struct Variant {
+        uint64 source = 0;
+        StringView culture{};
+        uint64 variant = 0;
+    };
+
     asset_test::AssetEnv& env_;
     uint64 contextHigh_ = 0;
     Array<RootRef<Package>> packages_;
@@ -177,6 +197,7 @@ private:
     Array<PackageBulkSource*> bulks_;
     Array<Array<uint8>> files_;
     Array<Primary> primaries_;
+    Array<Variant> variants_;
 
 public:
     // 마지막 멤버라 가장 먼저 파괴된다(io·files_·매니페스트보다 먼저 — 로더가 그것을 본다).

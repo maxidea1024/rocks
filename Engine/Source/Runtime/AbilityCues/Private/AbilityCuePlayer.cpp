@@ -297,13 +297,14 @@ void AbilityCuePlayer::PlayChain(World& world, const AbilityCueLibrary& library,
     }
 
     for (usize entry = first; entry != IndexNone; entry = library.ParentOf(entry)) {
-        PlayList(world, *library.Cue(entry), entry, ListOf(cue.event), cue, stops);
+        PlayList(world, library, entry, ListOf(cue.event), cue, stops);
     }
 }
 
-void AbilityCuePlayer::PlayList(World& world, const AbilityCueTemplate& data, usize entry,
+void AbilityCuePlayer::PlayList(World& world, const AbilityCueLibrary& library, usize entry,
                                 AbilityCueList list, const QueuedAbilityCue& cue,
                                 Array<CuePlayContext::StopFunction>* stops) noexcept {
+    const AbilityCueTemplate& data = *library.Cue(entry);
     const Array<CueElementTemplate>& elements = data.List(list);
     // 에셋의 조건을 쓰는 항목은 한 번 정한 답을 나눠 쓴다.
     Optional<bool> shared;
@@ -338,12 +339,13 @@ void AbilityCuePlayer::PlayList(World& world, const AbilityCueTemplate& data, us
             continue;
         }
 
-        CuePlayContext context(world, cue, data.asset, found.place.Value(), stops);
+        CuePlayContext context(world, library, entry, cue, found.place.Value(), stops);
         const Result<void> played = element.runtime->Play(context);
         if (!played && Report({entry, list, index, false})) {
-            Log::Warning(LogAbilities,
-                         "Ability cue {Asset} could not play {List} {Element}: {Error}", data.asset,
-                         DescribeAbilityCueList(list), index, ErrorCodeName(played.Error()));
+            Log::Warning(
+                LogAbilities, "Ability cue {Asset} could not play {List} {Element}: {Error}",
+                data.asset, DescribeAbilityCueList(list), index,
+                context.refusal_ != nullptr ? context.refusal_ : ErrorCodeName(played.Error()));
         }
     }
 }
