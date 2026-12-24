@@ -534,6 +534,9 @@ TEST(AnimationSlot_Shares) {
     const AnimationSlotPlayback mixed[] = {play(filled, 0, 0.25f), play(additive, 0, 0.5f)};
     weights = ComputeAnimationSlotWeights(mixed);
     CHECK(weights.source == 0.75f && weights.Of(mixed[0]) == 0.25f && weights.Of(mixed[1]) == 0.5f);
+    // 가산만으로는 바탕을 덮지 않는다.
+    const AnimationSlotPlayback onlyAdditive[] = {play(additive, 0, 1.0f)};
+    CHECK(!ComputeAnimationSlotWeights(onlyAdditive).CoversSource());
 }
 
 } // namespace animation_slot_tests_file

@@ -24,7 +24,12 @@ struct SkinnedMeshShared;
 //
 // 사용 예(pose 평가 한 번):
 //   if (auto ready = layers.Prepare(mesh, component.SlotLayers()); !ready) { return ready; }
-//   if (auto done = layers.Evaluate(mesh, required, player, local, curves); !done) { return done; }
+//   auto covered = layers.SkipCovered(player);
+//   if (!covered) { return ...; }
+//   if (!covered.Value()) { /* local과 curves에 바탕을 계산한다 */ }
+//   if (auto done = layers.Evaluate(mesh, required, player, locksRoot, local, curves); !done) {
+//       // covered였으면 바탕을 계산해 쓴다.
+//   }
 //
 // 수명: 할당기는 이 객체보다 오래 살아야 한다. 스레드: World의 게임 스레드 전용이다.
 class SkeletalMeshSlotLayers {
@@ -38,7 +43,8 @@ public:
     void Invalidate() noexcept;
 
     // mesh와 layers에 맞는 마스크가 있게 한다. 바뀐 것이 없으면 바로 돌아온다. layers가 비어 있으면
-    // 온몸을 덮는 DefaultSlot 하나로 본다. 스켈레톤에 없는 본은 Warning을 내고 건너뛴다.
+    // 온몸을 덮는 DefaultSlot 하나로 본다. 스켈레톤에 없는 본은 Warning을 내고 건너뛴다. 다음
+    // Evaluate는 SkipCovered를 부르기 전까지 모든 레이어를 평가한다.
     // 오류: 할당 실패. 다음 호출이 다시 만든다.
     Result<void> Prepare(const SkinnedMeshShared& mesh,
                          Span<const AnimationSlotLayer> layers) noexcept;
@@ -56,7 +62,8 @@ public:
     // player의 재생을 레이어 순서로 local과 curves에 덮는다. required의 평가 목록 칸만 바꾼다.
     // SkipCovered를 부른 뒤 player를 바꾸지 않고 부른다.
     // locksRoot면 rootMotion.enable을 켠 클립의 root를 고정한다.
-    // 오류: 할당 실패. 그때 local과 curves는 끝난 레이어까지의 결과다.
+    // 오류: 할당 실패. 그때 local과 curves는 끝난 레이어까지의 결과다. SkipCovered가 참이었으면
+    // 정해지지 않으므로 부르는 쪽이 바탕을 계산한다.
     //
     // 계약(ROCKS_ASSERT): 같은 mesh로 Prepare가 성공했고 local의 길이는 메시 본 수다.
     Result<void> Evaluate(const SkinnedMeshShared& mesh, const RequiredBones& required,

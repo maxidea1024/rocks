@@ -108,6 +108,134 @@ TEST(SkeletalMeshSlotLayer_CoveredBase) {
     CHECK(rig.IsPose(2.0f, 30.0f));
 }
 
+// 가지 레이어의 mesh 공간 가산은 가지 밖에 있는 조상의 회전을 읽는다.
+TEST(SkeletalMeshSlotLayer_MeshSpaceAdditive) {
+    constexpr float QuarterTurn = math::HalfPi<float>;
+    SlotRig rig;
+    REQUIRE(rig.ready);
+    // 단일 클립은 root를 Z로 90도 돌린다: X축이 Y축이 된다.
+    auto clip = mesh_fixture::MakeAnimatedClip(rig.fixture.allocator, rig.assets.skeleton, {});
+    SoftObjectRef<AnimationAsset> reference(rig.fixture.allocator);
+    REQUIRE(clip && reference.TryAssign(ClipAsset, {}));
+    // 방금 만든 사본이라 아직 아무도 읽지 않는다.
+    AnimationClipShared& base = const_cast<AnimationClipShared&>(*clip);
+    base.playback.curves.Clear();
+    base.playback.tracks[Root].rotation[0] =
+        Quat::FromUnitAxisAngle(Vec3(0.0f, 0.0f, 1.0f), QuarterTurn);
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        return c.PlayAnimation(reference, true).IsOk() && c.ApplyLoadedClip(ClipAsset, clip).IsOk();
+    }));
+
+    // 가산은 arm을 mesh 공간의 X로 90도 돌린다: Y축이 Z축이 된다.
+    const MutableComposition data = rig.Pose("Upper", "UpperBody", 0.0f, ReferenceArm);
+    REQUIRE(data);
+    AnimationClipData& additive = EditClip(data->clips[0]);
+    additive.additiveType = AdditiveType::MeshSpaceRotation;
+    additive.additiveBasePose = AdditiveBasePose::RefPose;
+    additive.playback.tracks[Arm].rotation[0] =
+        Quat::FromUnitAxisAngle(Vec3(1.0f, 0.0f, 0.0f), QuarterTurn);
+    data->tracks[0].additiveType = AdditiveType::MeshSpaceRotation;
+    REQUIRE(rig.Apply(Wave, data) && rig.SetLayers({{"UpperBody", "arm"}}));
+    REQUIRE(!rig.Play(Wave).IsNull() && rig.Tick(0.5));
+    CHECK(rig.With([](SkeletalMeshComponent& c) noexcept {
+        const Quat turned = c.ComponentSpaceTransforms()[Arm].rotation;
+        const Vec3 axis = turned.RotateVector(Vec3(1.0f, 0.0f, 0.0f));
+        return Near(axis.x, 0.0f, PoseTolerance) && Near(axis.y, 0.0f, PoseTolerance) &&
+               Near(axis.z, 1.0f, PoseTolerance);
+    }));
+}
+
+// 가지 안의 가상 본은 가지 밖의 대상 본에서 계산한다. 가지가 다른 두 레이어는 서로 섞이지 않는다.
+TEST(SkeletalMeshSlotLayer_VirtualBoneAndTwoBranches) {
+    constexpr uint16 Leg = 2;
+    constexpr uint16 Virtual = 3;
+    constexpr float PlayedArm = 30.0f;
+    constexpr float WaveLeg = 30.0f;
+    constexpr float AttackLeg = 50.0f;
+    SlotRig rig;
+    REQUIRE(rig.ready);
+    {
+        auto borrowed = rig.assets.Write();
+        REQUIRE(borrowed);
+        SkeletalMesh* mesh = mesh_fixture::Get(borrowed.Value());
+        REQUIRE(mesh != nullptr && rig.assets.AddBone(*mesh, "leg", 0, Vec3d(0.0, 20.0, 0.0)));
+    }
+
+    VirtualBone bone;
+    bone.sourceBone = rig.N("arm");
+    bone.targetBone = rig.N("leg");
+    bone.name = rig.N("VB leg");
+    REQUIRE(rig.assets.skeleton.virtualBones.TryPushBack(bone) && rig.ApplyMesh(HeroAsset));
+    REQUIRE(rig.With(
+        [&](SkeletalMeshComponent& c) noexcept { return c.BoneIndex(bone.name) == Virtual; }));
+
+    const auto make = [&](StringView group, StringView slot, float arm, float leg) noexcept {
+        MutableComposition made = rig.Pose(group, slot, 0.0f, arm);
+        ClipPlaybackTrack track(rig.fixture.allocator);
+        const bool filled = made && track.translation.TryPushBack(Vec3(0.0f, leg, 0.0f)) &&
+                            track.rotation.TryPushBack(Quat::Identity()) &&
+                            track.scale.TryPushBack(Vec3(1.0f, 1.0f, 1.0f)) &&
+                            EditClip(made->clips[0]).playback.trackToBone.TryPushBack(Leg) &&
+                            EditClip(made->clips[0]).playback.tracks.TryPushBack(Move(track));
+        return filled ? Move(made) : MutableComposition{};
+    };
+    REQUIRE(rig.Apply(Wave, make("Upper", "UpperBody", PlayedArm, WaveLeg)) &&
+            rig.Apply(Attack, make("Lower", "LowerBody", 99.0f, AttackLeg)) &&
+            rig.SetLayers({{"UpperBody", "arm"}, {"LowerBody", "leg"}}));
+    const auto isAt = [&](uint16 index, float x, float y) noexcept {
+        return rig.With([&](SkeletalMeshComponent& c) noexcept {
+            const Vec3 at = c.ComponentSpaceTransforms()[index].translation;
+            return Near(at.x, x, PoseTolerance) && Near(at.y, y, PoseTolerance);
+        });
+    };
+
+    // 가상 본은 Wave의 leg 자리에 있고, leg 자체는 가지 밖이라 기준 pose다.
+    REQUIRE(!rig.Play(Wave).IsNull() && rig.Tick(0.5));
+    CHECK(isAt(Arm, PlayedArm, 0.0f) && isAt(Leg, 0.0f, 20.0f) && isAt(Virtual, 0.0f, WaveLeg));
+    REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(0.5));
+    CHECK(isAt(Arm, PlayedArm, 0.0f) && isAt(Leg, 0.0f, AttackLeg) && isAt(Virtual, 0.0f, WaveLeg));
+}
+
+// 바탕을 건너뛴 프레임에 할당이 실패하면 그 프레임은 단일 클립이다. 앞 프레임의 pose가 남지 않는다.
+TEST(SkeletalMeshSlotLayer_CoveredAllocationFailures) {
+    constexpr uint64 MaxAttempts = 256;
+    constexpr float HeldArm = 25.0f;
+    constexpr float NextMorph = 0.25f;
+    bool finished = false;
+    uint32 fellBack = 0;
+    for (uint64 attempt = 1; attempt <= MaxAttempts && !finished; ++attempt) {
+        SlotRig rig;
+        REQUIRE(rig.ready && rig.HoldClip(0.5f) &&
+                rig.Apply(Attack, rig.Pose("Body", "DefaultSlot", 2.0f, 30.0f)));
+        // 커브가 있는 재생이 블렌드 없이 이어받는다.
+        const MutableComposition next = rig.Pose("Body", "DefaultSlot", 4.0f, 12.0f, NextMorph);
+        REQUIRE(next);
+        next->blendIn.time = 0.0f;
+        REQUIRE(rig.Apply(Wave, next) && !rig.Play(Attack).IsNull() && rig.Tick(0.5));
+        CHECK(rig.IsPose(2.0f, 30.0f));
+        const Handle handle = rig.Play(Wave);
+        REQUIRE(!handle.IsNull());
+        NFailAllocator& allocator = rig.fixture.worldAllocator;
+        allocator.FailOnAttempt(attempt);
+        const bool ticked = rig.Tick(0.25);
+        finished = allocator.Attempts() < attempt;
+        allocator.DisableFailure();
+        REQUIRE(ticked);
+        const bool isPlayed = rig.IsPose(4.0f, 12.0f);
+        CHECK(isPlayed || !finished);
+        // 시간이 흐르지 못한 프레임은 앞의 재생이 남는다.
+        if (!isPlayed && rig.IsAt(handle, "A", 0.25f)) {
+            ++fellBack;
+            CHECK(rig.IsPose(0.0f, HeldArm));
+        }
+
+        REQUIRE(rig.Tick(0.25));
+        CHECK(rig.IsPose(4.0f, 12.0f) && rig.IsMorph(NextMorph));
+    }
+
+    CHECK(finished && fellBack > 0);
+}
+
 // 단일 클립의 pose와 커브 위에 덮고, 끝나면 단일 클립으로 돌아간다.
 TEST(SkeletalMeshSlotLayer_OverSingleClip) {
     SlotRig rig;

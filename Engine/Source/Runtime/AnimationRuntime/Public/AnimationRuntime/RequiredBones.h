@@ -53,8 +53,9 @@ ROCKS_ANIMATIONRUNTIME_API Result<void> BuildBoneChains(const PoseSkeleton& skel
 //   }
 //
 // 오류: 할당 실패. 그때 out은 그대로다.
-// 계약(ROCKS_ASSERT): marks는 메시 본마다 하나이고 표시한 본의 조상도 표시돼 있다. 가상 본이면 그
-// 대상도 표시돼 있다. source와 out은 다른 객체다.
+// 계약(ROCKS_ASSERT): marks는 메시 본마다 하나이고 source와 out은 다른 객체다.
+// 검사하지 않는 전제: 표시한 본의 조상과, 가상 본이면 그 대상도 표시돼 있다(BuildBoneChains가 이런
+// 본을 준다).
 ROCKS_ANIMATIONRUNTIME_API Result<void> FilterRequiredBones(const RequiredBones& source,
                                                             Span<const uint8> marks,
                                                             RequiredBones& out) noexcept;

@@ -48,6 +48,7 @@ void SkeletalMeshSlotLayers::Invalidate() noexcept {
 
 Result<void> SkeletalMeshSlotLayers::Prepare(const SkinnedMeshShared& mesh,
                                              Span<const AnimationSlotLayer> layers) noexcept {
+    firstVisible_ = 0;
     if (meshGeneration_ != mesh.generation) {
         meshGeneration_ = 0;
         if (auto built = Build(mesh, layers); !built) {
@@ -73,7 +74,6 @@ Result<void> SkeletalMeshSlotLayers::Build(const SkinnedMeshShared& mesh,
     layers_.Clear();
     masks_.Clear();
     boneMarks_.Clear();
-    firstVisible_ = 0;
     usesDefault_ = layers.IsEmpty();
     const usize boneCount = mesh.bones.BoneCount();
     if (auto sized = pose_.TryResize(boneCount); !sized) {

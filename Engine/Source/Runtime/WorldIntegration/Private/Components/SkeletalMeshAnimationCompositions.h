@@ -158,7 +158,8 @@ public:
     Result<bool> PrepareLayers(const SkeletalMeshComponent& owner,
                                const SkinnedMeshShared& mesh) noexcept;
     // 진행 중인 재생을 슬롯 레이어 순서로 local과 curves에 덮는다(7.2절). 오류: 할당 실패. 그때
-    // local과 curves는 끝난 레이어까지의 결과다.
+    // local과 curves는 끝난 레이어까지의 결과다. PrepareLayers가 참이었으면 정해지지 않으므로
+    // 부르는 쪽이 바탕을 계산한다.
     //
     // 계약: 바로 앞에서 PrepareLayers가 성공했다. mesh는 지금 메시 사본이고 local의 길이는 그 본
     // 수다.

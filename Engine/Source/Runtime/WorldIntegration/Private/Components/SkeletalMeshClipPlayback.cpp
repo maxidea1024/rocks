@@ -439,7 +439,15 @@ void SkeletalMeshComponent::EvaluateBaseCurves(CurveSet& curves) noexcept {
     }
 
     const AnimationClipShared& clip = *loadedClip_;
-    // 이름 순 묶음으로 둔다. 용량은 binding 때 잡았다.
+    // 이름 순 묶음으로 둔다. 컴포지션과 커브 버퍼를 맞바꾸므로 용량이 모자랄 수 있다.
+    if (auto reserved = curves.TryReserve(static_cast<uint32>(clipCurveValues_.Size()));
+        !reserved) {
+        Log::Warning(LogSkeletalMeshClipPlayback,
+                     "Animation {Asset} curves could not be stored: {Error}", currentClip_.asset,
+                     ErrorCodeName(reserved.Error()));
+        return;
+    }
+
     EvaluateClipCurves(clip.playback, clipTime_, clipCurveValues_.View());
     for (usize curve = 0; curve < clipCurveValues_.Size(); ++curve) {
         if (auto set = curves.TrySet(clip.playback.curves[curve].name, clipCurveValues_[curve]);

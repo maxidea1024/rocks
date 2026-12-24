@@ -515,21 +515,24 @@ TEST(RequiredBones_Filter) {
         mark = 0;
     }
 
-    // 5번은 source에 없으므로 표시해도 들어가지 않는다.
-    for (const uint16 bone : {0, 1, 2, 5}) {
-        marks[bone] = bone < marks.Size() ? 1 : 0;
+    // 5번은 source에 없으므로 표시해도 들어가지 않는다. 4번은 그 부모다.
+    for (const uint16 bone : {0, 1, 2, 4, 5}) {
+        marks[bone] = 1;
     }
 
-    RequiredBones kept(fixture.allocator);
+    NFailAllocator allocator(fixture.allocator);
+    RequiredBones kept(allocator);
     REQUIRE(FilterRequiredBones(source, marks.View(), kept));
-    CHECK(SameList(kept.Evaluate(), {0, 1, 2}) && SameList(kept.Component(), {0, 1, 2}));
-    CHECK(kept.Contains(2) && !kept.Contains(3));
+    CHECK(SameList(kept.Evaluate(), {0, 1, 2, 4}) && SameList(kept.Component(), {0, 1, 2, 4}));
+    CHECK(kept.Contains(4) && !kept.Contains(3) && allocator.Attempts() > 0);
     for (uint8& mark : marks) {
         mark = 0;
     }
 
+    const uint64 before = allocator.Attempts();
     REQUIRE(FilterRequiredBones(source, marks.View(), kept));
     CHECK(kept.Evaluate().IsEmpty() && kept.Component().IsEmpty());
+    CHECK(allocator.Attempts() == before);
 }
 
 // 범위 밖 번호는 네 입력 어디서든 InvalidArgument이고 out은 그대로다.
