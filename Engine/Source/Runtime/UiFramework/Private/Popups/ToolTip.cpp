@@ -118,6 +118,7 @@ Result<SharedPtr<Element>> ToolTip::BuildParts(const Args& args,
                                                  .alignment = StackAlignment::Center});
         }
 
+        chip.Value()->chip_ = true;
         shortcut_ = Move(chip.Value());
     }
 
@@ -250,6 +251,10 @@ Result<void> ToolTip::OnPaint(PaintList& list, int32 layer) const noexcept {
     return list.TryAddBrush(GetGeometry(),
                             style_.background.Resolve(list.Theme(), list.ColorContext()),
                             LinearColor{1, 1, 1, 1}, layer);
+}
+
+AccessibleRole ToolTip::GetAccessibleRole() const noexcept {
+    return chip_ ? AccessibleRole::Group : AccessibleRole::ToolTip;
 }
 
 } // namespace rocks::ui

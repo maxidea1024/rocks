@@ -4,6 +4,7 @@
 #include <UiCore/Styles/CheckBoxStyle.h>
 #include <UiCore/Styles/ComboBoxStyle.h>
 #include <UiCore/Styles/ChartStyle.h>
+#include <UiCore/Styles/CodeEditorStyle.h>
 #include <UiCore/Styles/ColorPickerStyle.h>
 #include <UiCore/Styles/SpinBoxStyle.h>
 #include <UiCore/Styles/DockTabStyle.h>
@@ -216,6 +217,13 @@ ROCKS_UICORE_API const ComboBoxStyle& DefaultSimpleComboBoxStyle() noexcept;
 // 콤보 펼침 목록 행 스타일이다(UE "ComboBox.Row" — 1620–1640행: 바탕 없음·올림 Color(Primary),
 // 선택 행 바탕 없음·올림 Primary, 초점 선택 RB(Transparent, 4, Select, 1), 글자 White).
 ROCKS_UICORE_API const TableRowStyle& DefaultComboBoxRowStyle() noexcept;
+// 목록 행 스타일이다(UE "TableView.Row" — StarshipCoreStyle.cpp 2174–2196행: 바탕 Recessed, 올림
+// SelectHover, 선택 Select, 초점 없는 선택 SelectInactive, 글자 Foreground, 선택 글자
+// ForegroundHover).
+ROCKS_UICORE_API const TableRowStyle& DefaultTableRowStyle() noexcept;
+// 바탕 없는 목록 행 스타일이다(UE "SimpleTableView.Row" — 메뉴나 팝업처럼 바탕을 이미 칠한 곳에
+// 놓는 목록. 선택 글자는 ForegroundInverted).
+ROCKS_UICORE_API const TableRowStyle& DefaultSimpleTableRowStyle() noexcept;
 
 // 숫자 입력 글자 칸 여백과 채움 막대 안쪽 여백이다(UE "SpinBox" TextPadding (7, 2.5)·InsetPadding
 // 1).
@@ -247,6 +255,16 @@ inline constexpr LinearColor ColorPreviewOverlay{0.0f, 0.0f, 0.0f, 0.4f};
 ROCKS_UICORE_API const ColorPickerStyle& DefaultColorPickerStyle() noexcept;
 // 차트 여백 기본값이다(42.7절 UWS4c — 앱 스타일 "Chart", 멤버 기본값과 같다).
 ROCKS_UICORE_API const ChartStyle& DefaultChartStyle() noexcept;
+// 코드 편집기의 색과 여백이다(53.13.7절 — 앱 스타일 "CodeEditor"). 구문 색은 UE
+// SyntaxHighlight.SourceCode.* 값이다.
+ROCKS_UICORE_API const CodeEditorStyle& DefaultCodeEditorStyle() noexcept;
+// 밝은 바탕에 쓰는 구문 색이다(53.13.7절). 밝은 테마를 쓰는 앱이 "CodeEditor" 스타일에 넣는다.
+//
+// 사용 예:
+//   CodeEditorStyle style = DefaultCodeEditorStyle();
+//   style.syntax = LightCodeSyntaxColors();
+//   (void)styles.Set<CodeEditorStyle>(CodeEditorStyleName, style);
+ROCKS_UICORE_API const CodeSyntaxColors& LightCodeSyntaxColors() noexcept;
 
 // 편집 글자 상자의 반경·여백이다(UE "NormalEditableTextBox" — StarshipCoreStyle.cpp 1364–1378행:
 // RB(…, InputFocusRadius 4, …), Padding (8, 3, 8, 4)).

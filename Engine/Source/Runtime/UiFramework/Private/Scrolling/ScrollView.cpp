@@ -512,4 +512,13 @@ float ScrollView::GetMaxScrollOffset() const noexcept {
     return maxOffset_;
 }
 
+bool ScrollView::RevealDescendant(const SharedPtr<Element>& child) noexcept {
+    if (!child || child.Get() == this || !child->IsWithin(*this)) {
+        return false;
+    }
+
+    RequestScrollIntoView(child, ScrollIntoViewAlignment::Nearest);
+    return true;
+}
+
 } // namespace rocks::ui

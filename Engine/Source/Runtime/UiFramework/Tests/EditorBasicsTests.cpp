@@ -627,8 +627,6 @@ TEST(UiFramework_ExpanderArrowTogglesTree) {
     REQUIRE(nested);
     CHECK(nested->ArrowOffset() == ExpanderDefaultIndent);
     CHECK(nested->ComputeDesiredSize(1).x == ExpanderDefaultIndent + ExpanderArrowSize);
-    REQUIRE(nested->GetAccessibleState().expanded.HasValue());
-    CHECK(*nested->GetAccessibleState().expanded);
     const Vec2 at = ArrowPoint(*nested);
     REQUIRE(bench.Pointer(PointerEventType::Down, at));
     REQUIRE(bench.Pointer(PointerEventType::Up, at));

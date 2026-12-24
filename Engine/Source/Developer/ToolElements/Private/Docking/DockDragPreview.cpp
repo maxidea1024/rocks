@@ -11,6 +11,8 @@ namespace {
 Result<void> PaintPreviewPart(const Element& element, Vec2 offset, PaintList& scratch,
                               PaintList& output) noexcept {
     scratch.Clear();
+    // Clear가 흰색으로 돌린 전경색을 창 전경색으로 맞춘다(창 안에서 그린 탭과 색이 같게).
+    scratch.SetRootForeground(output.ForegroundColor());
     scratch.SetRecordSpace(output.RecordSpace().Compose({1, 0, 0, 1, offset.x, offset.y}));
     auto painted = element.Paint(scratch, 1);
     if (!painted) {
