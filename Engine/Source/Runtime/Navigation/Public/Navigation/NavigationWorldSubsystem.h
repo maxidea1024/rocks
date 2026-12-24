@@ -30,6 +30,7 @@ namespace navigation {
 struct NavDynamicState;
 struct NavLevelDataState;
 struct NavAttachedLevel;
+struct NavCellWork;
 struct NavLevelAgentPart;
 struct NavLinkTable;
 struct NavCustomLinkTable;
@@ -70,7 +71,9 @@ class NavCrowdManager;
 //   쌓아 두었다가 위 레벨을 떼면 아래 tile을 되돌린다. BeginPlay에 붙은 데이터가 있으면 형상으로
 //   짓지 않고, 그 뒤 Rebuild()는 Unsupported다. 다른 World·실행 방식은 데이터를 쓰지 않는다.
 //   스트리밍 맵은 주 Level이 원점·경계·tile 좌표 목록을, 셀이 tile을 가져온다(8장 NV9). 아직
-//   올라오지 않은 셀의 tile 자리에 닿는 경로는 미상주 tile로 다룬다.
+//   올라오지 않은 셀의 tile 자리에 닿는 경로는 미상주 tile로 다룬다. 게임 중에 오르내리는 셀의
+//   tile은 Tick마다 설정 maxStreamedTilesPerTick개까지 붙이고 뗀다(8.6.1절 NV9e —
+//   HasPendingLevelTiles).
 // - 진단: 수집 Warning은 대상 컴포넌트마다 한 번이다. 설정 dirtyAreaWarningSizeThreshold가 0보다
 //   크면 Game·Tryout World에서 그보다 큰 dirty 영역을 Warning으로 알린다.
 // - 질의: NavAgentProperties로 agent를 고른다(SelectNavAgent — 모르는 이름·크기 Warning은 World마다
@@ -282,16 +285,21 @@ public:
     // 등록된 smart link 수다(죽은 handle 칸 포함 — 시험).
     usize CustomLinkCount() const noexcept;
     // 레벨 navigation 데이터를 붙인다·뗀다(5.4·5.5절 — World가 부른다).
-    void OnLevelAdopting(ObjectHandle level, Span<const uint8> data) noexcept override;
+    void OnLevelAdopting(ObjectHandle level, LevelNavigationData& data) noexcept override;
     void OnLevelAdopted(ObjectHandle level) noexcept override;
     void OnLevelRemoving(ObjectHandle level) noexcept override;
+    // 나눠 붙이고 떼던 셀 tile을 지금 모두 끝낸다(8.6.1절).
+    void OnStreamingBlocked() noexcept override;
+    // 편입한 셀 가운데 tile을 다 붙이지 않은 것이 있는지다(8.6.1절).
+    bool HasPendingLevelTiles() const noexcept override;
     // level의 경계 volume tile을 레벨 데이터로 쓴다(5.6절 — 편집기 저장). 이 세션에서 짓지 않았으면
     // NotReady다. excludedActors가 닿는 tile은 그 Actor를 빼고 다시 지어 쓴다(8.8절 — Dynamic
     // World만). 성공 값은 대기 중·짓는 중 좌표 수다(다시 지은 좌표는 세지 않는다).
     Result<uint32> ExportLevelData(ObjectHandle level, Span<const ObjectHandle> excludedActors,
                                    Array<uint8>& out) noexcept override;
 
-    // 레벨 navigation 데이터가 붙은 레벨 수다(5.5절 — 쓸 agent 몫이 하나라도 붙은 레벨).
+    // 레벨 navigation 데이터가 붙은 레벨 수다(5.5절 — 쓸 agent 몫이 하나라도 붙은 레벨과 붙이는
+    // 중인 셀). 떼는 중인 셀은 세지 않는다.
     usize AttachedLevelCount() const noexcept;
 
     // agent의 coord가 미상주 좌표인지다(5.2절 ND22 — 레벨과 함께 떨어지고 다른 tile로 채워지지 않은
@@ -421,17 +429,46 @@ private:
     bool MakeLevelTiles(ObjectHandle level, const NavLevelAgent& data, usize agent,
                         Array<NavTileData>& tiles) noexcept;
     // tiles가 들어가게 navmesh의 tile 자리를 키운다. attachable은 상한 안에서 붙일 수 있는 앞
-    // tile의 수다. 키우지 못하면 거짓이다(Warning).
+    // tile의 수다. rest는 tiles 뒤에 남은 tile 수다(상한을 넘으면 함께 버리는 수로 알린다). 키우지
+    // 못하면 거짓이다(Warning).
     bool GrowForLevelTiles(ObjectHandle level, usize agent, Span<const NavTileData> tiles,
-                           usize& attachable) noexcept;
-    // tiles를 좌표마다 쌓고 part에 적는다. 실패하면 거기서 멈춘다(Warning).
-    void StackLevelTiles(ObjectHandle level, usize agent, Span<NavTileData> tiles,
+                           usize rest, usize& attachable) noexcept;
+    // tiles를 좌표마다 part.order 차례로 쌓고 part에 적는다. 나중에 편입한 레벨의 tile이 있으면
+    // 그 아래에 둔다. 실패하면 거기서 멈추고 거짓이다(Warning — total은 그
+    // agent 몫 전체의 tile 수다).
+    bool StackLevelTiles(ObjectHandle level, usize agent, Span<NavTileData> tiles, usize total,
                          navigation::NavLevelAgentPart& part) noexcept;
-    // 스트리밍 셀의 데이터를 주 데이터의 navmesh에 붙인다(8.6절 — NavigationStreamedData.cpp).
-    void AttachCell(ObjectHandle level, Span<const uint8> data) noexcept;
-    // 셀 데이터의 agent 하나를 붙인다. 주 데이터와 맞지 않으면 거짓이다(Warning).
-    bool AttachCellAgent(ObjectHandle level, const NavLevelAgent& data, usize agent,
-                         navigation::NavLevelAgentPart& part) noexcept;
+    // 스트리밍 셀의 데이터를 열어 주 데이터와 맞는 agent 몫의 붙이기를 줄에 넣는다(8.6.1절 —
+    // NavigationStreamedData.cpp). 넣으면 data를 옮겨 가진다.
+    void AttachCell(ObjectHandle level, LevelNavigationData& data) noexcept;
+    // 셀 데이터의 agent 하나가 주 데이터와 맞는지다(아니면 Warning).
+    bool MatchesMainData(const navigation::NavAttachedLevel& record, const NavLevelAgent& data,
+                         usize agent) const noexcept;
+    // 셀 tile 묶음 하나를 붙인 결과다.
+    enum class CellBatch : uint8 {
+        // 모두 붙였다.
+        Attached,
+        // 할당이나 자리 상한 때문에 그 agent의 남은 tile을 버린다(Warning).
+        Stopped,
+        // 데이터가 잘못되어 셀을 모두 버린다(Warning).
+        Invalid,
+    };
+    // 셀 데이터의 agent 하나에서 first부터 count개 tile을 검사하고 붙인다.
+    CellBatch AttachCellBatch(ObjectHandle level, const navigation::NavAttachedLevel& record,
+                              const NavLevelAgent& data, usize first, usize count,
+                              navigation::NavLevelAgentPart& part) noexcept;
+    // 줄 맨 앞의 붙이기를 left개까지 한다(한 만큼 left를 줄인다). 셀을 버려야 하면 거짓이다.
+    bool StepCellAttach(navigation::NavCellWork& work, usize& left) noexcept;
+    // 줄 맨 앞의 떼기를 left개까지 한다(한 만큼 left를 줄인다).
+    void StepCellDetach(navigation::NavCellWork& work, usize& left) noexcept;
+    // 붙이기가 끝난 셀의 기록에서 tile이 하나도 붙지 않은 agent 몫을 뺀다.
+    void FinishCellAttach(ObjectHandle level) noexcept;
+    // 셀의 떼기를 줄에 넣는다(record는 이미 기록에서 뺀 것). 넣지 못하면 바로 뗀다.
+    void QueueCellDetach(ObjectHandle level, navigation::NavAttachedLevel&& record) noexcept;
+    // 줄의 앞에서부터 tile을 limit개까지 붙이고 뗀다(비동기 질의를 멈춘 뒤 부른다).
+    void ProcessCellWork(usize limit) noexcept;
+    // 게임 중이 아니거나 설정이 0이면 줄을 바로 비운다.
+    void FinishCellWorkIfImmediate() noexcept;
     // 새 주 데이터가 오기 전에 앞 맵의 주 데이터와 셀 몫을 모두 뗀다.
     void DropStreamedData() noexcept;
     // 새 주 데이터를 붙인 뒤 앞 맵에서 온 통지를 새 맵의 바뀜으로 세지 않게 한다. 앞 맵의 레벨을
@@ -439,12 +476,18 @@ private:
     void ForgetEarlierMap(ObjectHandle main) noexcept;
     // 기억한 앞 맵의 레벨이 World에 하나도 없으면 기억을 비운다.
     void DropGoneRetiredLevels() noexcept;
-    // 붙은 레벨의 기록을 빼고 뗀다(기록이 없으면 그대로).
+    // 붙은 레벨의 기록을 빼고 뗀다(기록이 없으면 그대로). 셀은 남은 붙이기를 버리고 떼기를 줄에
+    // 넣는다.
     void DetachRecordedLevel(ObjectHandle level) noexcept;
     // agent navmesh에 레벨 데이터도 형상 빌드도 남지 않았는지다(앞 맵이 남긴 빈 navmesh).
     bool IsLeftoverNavMesh(usize agent) const noexcept;
     // coord를 짓는 중인 job의 결과를 버리게 한다(셀 붙이기·떼기).
     void DiscardTileJob(usize agent, NavTileCoord coord) noexcept;
+    // part에서 first부터 count개 tile을 떼고 아래 tile을 되돌린다. 되돌리지 못한 것이 있으면
+    // 거짓이다.
+    bool DetachLevelTiles(ObjectHandle level, bool cell, const navigation::NavLevelAgentPart& part,
+                          usize first, usize count) noexcept;
+    void WarnDetachIncomplete(const navigation::NavAttachedLevel& record, usize agent) noexcept;
     // 기록한 tile을 떼고 아래 tile을 되돌린 뒤 경계를 줄인다(record는 이미 기록에서 뺀 것).
     void DetachLevel(ObjectHandle level, navigation::NavAttachedLevel& record) noexcept;
     // agent navmesh 경계·높이를 base와 붙은 레벨(과 extra)의 합으로 다시 정한다.
@@ -467,8 +510,8 @@ private:
     // level에 데이터가 붙어 있는지다.
     bool LevelHasData(ObjectHandle level) const noexcept;
     // 데이터 모드에서 coord가 다시 지을 좌표인지다(쌓기에 있거나 navmesh 경계 — base와 붙은 레벨
-    // 상자의 합 — 안의 tile, 5.5절 NV5d). 셀이 아직 올라오지 않은 좌표는 거짓이다(8.6절). 데이터
-    // 모드가 아니면 참이다.
+    // 상자의 합 — 안의 tile, 5.5절 NV5d). 셀이 아직 올라오지 않은 좌표와 내려가는 셀이 맨 위인
+    // 좌표는 거짓이다 (8.6·8.6.1절). 데이터 모드가 아니면 참이다.
     bool TileLive(usize agent, NavTileCoord coord) const noexcept;
     // coord 쌓기 맨 위가 level의 tile인지다.
     bool TileTopOwnedBy(usize agent, NavTileCoord coord, ObjectHandle level) const noexcept;
@@ -626,6 +669,10 @@ private:
     double dirtyAreaWarningSize_ = 0.0;
     // worker tile job 동시 상한 설정이다(실제 상한은 worker 수와의 작은 값).
     int32 maxTileJobs_ = NavDefaultMaxSimultaneousTileJobs;
+    // 한 Tick에 붙이고 떼는 셀 tile 수의 상한 설정이다(0이면 한 번에).
+    int32 maxStreamedTiles_ = NavDefaultMaxStreamedTilesPerTick;
+    // BeginPlay 뒤이고 EndPlay 전이다(셀 tile을 나눠 붙이는 동안).
+    bool playing_ = false;
     bool warnedUnknownName_ = false;
     bool warnedUnknownSize_ = false;
     // 등록된 invoker다(actor → 입력 값 — 4.10절 NV4c).
