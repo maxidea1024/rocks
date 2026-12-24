@@ -205,9 +205,10 @@ TEST(TranslatedText_ArgumentKinds) {
     // 날짜·시각 인자는 date·time 자리에만 쓴다({Name}·josa는 제약 없음).
     const TextArgumentDeclaration date[] = {{"When", TextArgumentKind::Date}};
     const TranslatedTextSource saved{"Saved {When}", Span<const TextArgumentDeclaration>(date), 0};
-    REQUIRE(checker.Check(saved, "{When, date, full} {When, time, short}{When, josa, 에} {When}",
+    REQUIRE(checker.Check(saved, "{When, date, full} {When, time, short}{When, josa, 을} {When}",
                           ko, false));
     CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 0);
+    CHECK(checker.ErrorCount() == 0);
     REQUIRE(checker.Check(saved, "{When, number, percent}", ko, false));
     CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 1);
     CHECK(MessageHas(checker, TranslatedTextIssue::ArgumentKind, "date argument 'When'"));

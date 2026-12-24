@@ -12,7 +12,9 @@
 //
 //   message  := ( literal | argument )*
 //   argument := '{' Name '}'
-//             | '{' Name ',' 'number' [ ',' '::group-off' ] '}'
+//             | '{' Name ',' 'number' [ ',' ( '::group-off' | 'percent' ) ] '}'
+//             | '{' Name ',' 'date' [ ',' ( 'short' | 'medium' | 'long' | 'full' ) ] '}'
+//             | '{' Name ',' 'time' [ ',' ( 'short' | 'medium' ) ] '}'
 //             | '{' Name ',' choice ',' ( selector '{' message '}' )+ '}'
 //             | '{' Name ',' 'josa' ',' particle '}'
 //   choice   := 'plural' | 'selectordinal' | 'select'

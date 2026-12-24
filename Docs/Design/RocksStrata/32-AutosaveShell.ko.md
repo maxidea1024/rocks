@@ -57,7 +57,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
   - 알림: 경고·닫기(STD143). 쓰기 실패는 닫기 글 Fail이고 원인은 서비스 Warning 로그다.
 - 셸 `AutosaveRestoreWindow`(`Shell/AutosaveRestoreWindow.h/.cpp` — 모달 창 내용, 다시 빌드 창과 같은 틀).
   - 첫 프레임 뒤(창을 보인 뒤) `LoadRestoreTable`이 참이면 연다.
-  - 목록 행: 고르기 칸(처음 켜짐), 논리 경로, 자동 저장 시각(지역 시각 "yyyy-mm-dd hh:mm" — Projects 패널과 같은 공용 표기 `AppendShellLocalMinute`, 30장 세부), 상태 글("New asset" — 원래 파일 없음).
+  - 목록 행: 고르기 칸(처음 켜짐), 논리 경로, 자동 저장 시각(지역 시각을 UI 언어 표기로 — Projects 패널과 같은 공용 표기 `MakeShellTimeText`, 30장 세부), 상태 글("New asset" — 원래 파일 없음).
   - 창은 행 목록(`AutosaveRestoreRow` — id·경로·시각·새 에셋)만 그린다. 복구·버리기는 `ShellAutosave::ApplyRestore(고른 id)`(고른 항목 `Restore`, 나머지 이어받은 항목 `Discard`, 실패 행·첫 복구 레벨 보고)와 `SkipRestore()`(모두 `Discard`)가 한다(창 없이 EditorTests가 시험한다, 개정 4).
   - 창 X·Escape는 결정 미룸이다: 아무것도 부르지 않는다(항목은 pending으로 남아 다음 실행이 다시 묻는다 — 사본을 잃지 않는 쪽. UE는 창 닫기를 `PR_Declined`로 보고 복구 파일을 지운다 — `PackageRestore.cpp` 660행·`PackageAutoSaver.cpp` 683–694행).
   - 단추 결과로 `Restore`·`Discard`를 부르고 창을 닫는다. 실패 목록은 `MessageDialog`(Ok, Warning) "Failed to restore assets"에 "The following assets could not be restored:" + 경로와 원인 이름이다.

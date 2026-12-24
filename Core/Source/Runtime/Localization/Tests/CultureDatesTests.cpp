@@ -128,6 +128,7 @@ TEST(CultureDates_PercentFollowsTheCulturePattern) {
                                        "%\xC2\xA0"
                                        "25"));
     CHECK(CultureDatesTestPercentShows("de", quarter, "25\xC2\xA0%"));
+    CHECK(CultureDatesTestPercentShows("fr", quarter, "25\xC2\xA0%"));
     // 아랍 숫자와 그 숫자 체계의 백분율 기호(U+066A U+061C)다.
     CHECK(CultureDatesTestPercentShows("ar", quarter, "\xD9\xA2\xD9\xA5\xD9\xAA\xD8\x9C"));
 
@@ -205,7 +206,14 @@ TEST(CultureDates_DateStylesFollowTheCulture) {
     // 요일이 독립형(cccc) 이름이다(fi "torstai" — 문장 안 꼴은 "torstaina").
     CHECK(CultureDatesTestDateShows("fi", day, TextDateStyle::Full, "torstai 24. joulukuuta 2026"));
     // 짧은 요일(EEE)을 쓰는 언어다(ak).
-    CHECK(CultureDatesTestDateShows("ak", day, TextDateStyle::Short, "24/12/26"));
+    CHECK(CultureDatesTestDateShows("ak", day, TextDateStyle::Full,
+                                    "Yaw, 24, \xC6\x86p\xC9\x9Bnimma, 2026"));
+    // "2026/12/24", "2026年12月24日木曜日"
+    CHECK(CultureDatesTestDateShows("ja", day, TextDateStyle::Medium, "2026/12/24"));
+    CHECK(CultureDatesTestDateShows("ja", day, TextDateStyle::Full,
+                                    "2026\xE5\xB9\xB4"
+                                    "12\xE6\x9C\x88"
+                                    "24\xE6\x97\xA5\xE6\x9C\xA8\xE6\x9B\x9C\xE6\x97\xA5"));
     // 아랍 숫자와 방향 표지(U+200F)다.
     CHECK(CultureDatesTestDateShows("ar", day, TextDateStyle::Short,
                                     "\xD9\xA2\xD9\xA4\xE2\x80\x8F/\xD9\xA1\xD9\xA2\xE2\x80\x8F/"
@@ -265,6 +273,8 @@ TEST(CultureDates_TimeStylesFollowTheCulture) {
     CHECK(CultureDatesTestTimeShows("ko", evening, TextTimeStyle::Short,
                                     "\xEC\x98\xA4\xED\x9B\x84 7:07"));
     CHECK(CultureDatesTestTimeShows("fi", evening, TextTimeStyle::Medium, "19.07.05"));
+    // 인용 밖의 글자가 붙는다(th "HH:mm น.").
+    CHECK(CultureDatesTestTimeShows("th", evening, TextTimeStyle::Short, "19:07 \xE0\xB8\x99."));
     CHECK(CultureDatesTestTimeShows("ja", CultureDatesTestTime(2026, 1, 1, 7, 7, 0),
                                     TextTimeStyle::Short, "7:07"));
     // 분·초를 채우지 않는 언어다.

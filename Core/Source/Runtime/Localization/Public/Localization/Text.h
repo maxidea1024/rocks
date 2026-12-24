@@ -240,7 +240,8 @@ public:
     // arguments를 넣은 Text다. pattern과 Text 인자는 공유 보존한다(복사 없음). 이름은 PascalCase
     // [A-Z][A-Za-z0-9]*, MaxTextArgumentNameBytes 이하, 중복 금지다. 인자 이름 집합은 pattern
     // 원문의 인자 이름 집합과 같아야 하고, 숫자 자리(number·plural·selectordinal)에는 숫자를,
-    // select에는 Text를 넘긴다(Docs/Design/Localization 4.6절). 언어가 바뀌면 같은 이력을 다시
+    // date·time에는 DateTime(UTC)이나 TextWallClock을, select에는 Text를 넘긴다
+    // (Docs/Design/Localization 4.6절). 언어가 바뀌면 같은 이력을 다시
     // 푼다. pattern은 원문을 가진 Text여야 한다(Loc·Localized는 늘 서식으로, Invariant·FromValue는
     // pattern으로 쓸 때만 서식으로 읽는다).
     // Fatal(계약 위반 — 모든 구성): pattern이 비어 있거나 원문 Text가 아님, 인자 이름 규칙

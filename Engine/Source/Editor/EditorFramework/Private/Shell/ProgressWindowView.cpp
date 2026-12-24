@@ -34,7 +34,7 @@ constexpr float ProgressWindowSecondaryGap = 24.0f;
 constexpr float ProgressWindowSecondaryMessageGap = 4.0f;
 constexpr float ProgressWindowCancelGap = 7.0f;
 constexpr float ProgressWindowItemGap = 24.0f;
-// 백분율 정수로 내릴 때 쓰는 배수다.
+// 정수 백분율을 서식 인자(비율)로 되돌리는 배수다.
 constexpr double PercentScale = 100.0;
 
 ui::FontStyle MainFont() noexcept {
@@ -334,8 +334,7 @@ void ProgressWindowView::Refresh(ItemParts& parts, const ProgressWindowItem& ite
     const bool showPercent = !item.marquee;
     parts.percent->SetVisibility(showPercent ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     if (showPercent) {
-        // 끝나기 전에 반올림으로 100%가 보이지 않게 정수 백분율로 내린다(UE와 같다).
-        const int32 percent = static_cast<int32>(item.fraction * PercentScale);
+        const int32 percent = WholeProgressPercent(item.fraction);
         BindItemText(*parts.percent, shaper_,
                      ProgressPercentFormatText.Format({{"Fraction", percent / PercentScale}}),
                      MainFont());

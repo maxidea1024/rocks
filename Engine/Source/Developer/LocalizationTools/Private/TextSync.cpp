@@ -17,6 +17,7 @@
 #include <Localization/TextPattern.h>
 #include <Localization/TextPatternOutline.h>
 #include <TextCatalog/CatalogFiles.h>
+#include <TextCatalog/TranslatedTextCheck.h>
 
 #include "TextFileWriting.h"
 
