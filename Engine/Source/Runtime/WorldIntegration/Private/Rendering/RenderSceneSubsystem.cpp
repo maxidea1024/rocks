@@ -21,6 +21,7 @@
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Materials/SceneMaterialInstance.h>
 #include <WorldIntegration/Rendering/RenderClothUpdateBuild.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
@@ -368,17 +369,30 @@ void RenderSceneSubsystem::MarkLodDirty(RenderPrimitiveId id) noexcept {
     }
 }
 
+void RenderSceneSubsystem::ReleaseSectionMaterial(PrimitiveUses& uses, usize section) noexcept {
+    if (uses.materialInstances[section]) {
+        connection_->UnuseMaterialInstance(*uses.materialInstances[section]);
+        uses.materialInstances[section].Reset();
+    } else {
+        connection_->UnuseMaterial(uses.materials[section]);
+    }
+
+    uses.materials[section] = AssetId{};
+    uses.materialIds[section] = render::RenderMaterialId{};
+}
+
 void RenderSceneSubsystem::ReleaseUses(PrimitiveUses& uses) noexcept {
     if (connection_ == nullptr) {
         return;
     }
 
     if (uses.materialsUsed) {
-        for (const AssetId material : uses.materials) {
-            connection_->UnuseMaterial(material);
+        for (usize section = 0; section < uses.materials.Size(); ++section) {
+            ReleaseSectionMaterial(uses, section);
         }
 
         uses.materials.Clear();
+        uses.materialInstances.Clear();
         uses.materialIds.Clear();
         uses.materialsUsed = false;
     }
@@ -565,14 +579,19 @@ bool RenderSceneSubsystem::PrepareUses(const Primitive& primitive, PrimitiveUses
         // section 머티리얼(override 또는 메시 슬롯 — UE GetMaterial 순서)을 정한다.
         if (!uses.materialsUsed) {
             const usize sections = info.sectionMaterialIndices.Size();
-            if (!uses.materials.TryResize(sections) || !uses.materialIds.TryResize(sections)) {
+            if (!uses.materials.TryResize(sections) || !uses.materialIds.TryResize(sections) ||
+                !uses.materialInstances.TryResize(sections)) {
                 return;
             }
 
             for (usize section = 0; section < sections; ++section) {
+                // 동적 머티리얼이 있으면 그것을 쓴다(부모는 연결이 잡는다).
+                const uint32 slot = info.sectionMaterialIndices[section];
+                SharedPtr<SceneMaterialInstance> instance = component.MaterialInstance(slot);
                 const AssetId material =
-                    component.RenderMaterialAsset(info.sectionMaterialIndices[section]);
-                auto used = connection_->UseMaterial(material);
+                    instance ? instance->Parent() : component.RenderMaterialAsset(slot);
+                auto used = instance ? connection_->UseMaterialInstance(instance)
+                                     : connection_->UseMaterial(material);
                 if (!used) {
                     Log::Warning(LogRenderScene,
                                  "Material {Asset} could not be requested for rendering "
@@ -582,6 +601,7 @@ bool RenderSceneSubsystem::PrepareUses(const Primitive& primitive, PrimitiveUses
                 }
 
                 uses.materials[section] = used ? material : AssetId{};
+                uses.materialInstances[section] = used ? Move(instance) : nullptr;
                 uses.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
             }
 
@@ -605,9 +625,7 @@ bool RenderSceneSubsystem::PrepareUses(const Primitive& primitive, PrimitiveUses
                              "Material {Asset} could not be used for rendering; the section "
                              "is drawn with the engine default material",
                              material);
-                connection_->UnuseMaterial(material);
-                uses.materials[section] = AssetId{};
-                uses.materialIds[section] = render::RenderMaterialId{};
+                ReleaseSectionMaterial(uses, section);
                 continue;
             }
 
@@ -737,9 +755,13 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
         // 메시·머티리얼 추가가 렌더러에 갔거나 이번 packet에 실린 인스턴스만 추가한다(방어 — 리뷰).
         bool sendable = connection_ == nullptr || connection_->IsMeshSendable(primitive.mesh);
-        for (const AssetId material : primitive.materials) {
+        for (usize section = 0; section < primitive.materials.Size() && connection_ != nullptr;
+             ++section) {
+            const SceneMaterialInstance* instance = primitive.materialInstances[section].Get();
             sendable =
-                sendable && (connection_ == nullptr || connection_->IsMaterialSendable(material));
+                sendable && (instance != nullptr
+                                 ? connection_->IsMaterialInstanceSendable(*instance)
+                                 : connection_->IsMaterialSendable(primitive.materials[section]));
         }
 
         const bool needsAdd = !primitive.addSent && sendable;

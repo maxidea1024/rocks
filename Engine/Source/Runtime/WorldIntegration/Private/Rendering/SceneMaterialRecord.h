@@ -1,0 +1,162 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/SlotArray.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/FrameArena.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Move.h>
+#include <Core/Result.h>
+#include <MaterialRuntime/DynamicMaterialInstance.h>
+#include <Object/AssetId.h>
+#include <RenderBase/RenderLane.h>
+#include <RenderData/RenderIds.h>
+#include <RenderData/RenderMaterialDesc.h>
+#include <WorldIntegration/Materials/SceneMaterialInstance.h>
+
+namespace rocks {
+
+struct MaterialRenderInfo;
+class RenderSceneConnection;
+
+// 장면 연결이 SceneMaterialInstance 하나마다 갖는 렌더 쪽 상태다(Docs/Design/UiToolkit 53.11.7절
+// UH6e1). 부모의 파라미터 표에서 값의 자리를 찾고, 텍스처 사용자를 잡고, 렌더러에 줄 표를 쓴다.
+//
+// - 렌더러는 파라미터 표를 빌려 쓴다. 보낸 표는 고치지 않고, 바뀌면 다른 표에 쓴다. 앞 표는 그것을
+//   바꾼 packet 뒤의 lane 마커가 도달하면 다시 쓴다.
+// - 렌더러의 갱신은 텍스처 칸 수를 바꿀 수 없다. 그래서 Texture 파라미터마다 런타임 칸 하나를 부모
+//   칸 뒤에 처음부터 잡아 둔다.
+//
+// 사용 순서(연결의 한 프레임): Sync → 보낼 것이 있으면 WriteTable·FillTextures →
+// Commit(받아들여졌는가) → 바꾼 표가 있으면 마커를 AttachMarker로 단다.
+class SceneMaterialRecord {
+public:
+    SceneMaterialRecord(Allocator& allocator, SharedPtr<SceneMaterialInstance> instance,
+                        SlotHandle slot) noexcept;
+    ~SceneMaterialRecord() noexcept = default;
+    SceneMaterialRecord(const SceneMaterialRecord&) = delete;
+    SceneMaterialRecord& operator=(const SceneMaterialRecord&) = delete;
+
+    const SceneMaterialInstance& Instance() const noexcept {
+        return *instance_;
+    }
+
+    SlotHandle Slot() const noexcept {
+        return slot_;
+    }
+
+    // --- 연결이 세는 상태 ---
+    uint32 users = 0;
+    // 렌더러에 추가가 갔다(받아들여짐).
+    bool added = false;
+    // 이번 BuildFrame에 추가·갱신을 실었다.
+    bool addInFlight = false;
+    bool updateInFlight = false;
+
+    // 바뀐 값의 자리를 찾고, 기다리던 텍스처를 보고, 쓰지 않는 텍스처를 놓는다. parent는 Ready인
+    // 부모다. 오류: 부모 표가 손상됐으면 CorruptData, 할당 실패(다음 프레임에 다시 한다).
+    Result<void> Sync(RenderSceneConnection& connection, const MaterialRenderInfo& parent) noexcept;
+    // 마지막으로 보낸 뒤 보일 값이 바뀌었는가다.
+    bool IsDirty() const noexcept {
+        return dirty_;
+    }
+
+    // 지금 값을 새 표에 쓴다(이번 packet의 표). 오류: 할당 실패, 표 만들기 오류.
+    Result<void> WriteTable(const render::RenderLane& lane,
+                            const MaterialRenderInfo& parent) noexcept;
+    // desc의 parameters·textures·textureExtents·referencedTextureCount를 이번 표로 바꾼다(텍스처
+    // 배열은 arena). 오류: arena 할당 실패.
+    Result<void> FillDesc(FrameArena& arena, render::RenderMaterialDesc& desc) const noexcept;
+
+    // 이번 packet이 받아들여졌는지다. 받아들여졌으면 앞 표를 마커 대기로 바꾸고 참을
+    // 돌려준다(마커를 달아야 하는 표가 있다).
+    bool Commit(RenderSceneConnection& connection, bool accepted) noexcept;
+    // 마커 대기 표에 마커를 단다. lane이 멈췄으면(marker가 null) 바로 다시 쓸 수 있다.
+    void AttachMarker(const render::LaneMarker* marker) noexcept;
+
+    // 잡은 텍스처 사용자를 모두 놓는다(마지막 사용자가 놓을 때).
+    void ReleaseTextures(RenderSceneConnection& connection) noexcept;
+
+    // 표 준비 실패를 알렸다(성공하면 지운다 — 실패가 이어져도 한 번만 알린다).
+    bool failureReported = false;
+
+private:
+    static constexpr uint32 NoSlot = 0xFFFFFFFFu;
+    static constexpr usize NoTable = static_cast<usize>(-1);
+
+    enum class TableState : uint8 {
+        Free,
+        // 이번 packet에 실었다.
+        InFlight,
+        // 렌더러가 쓴다.
+        Current,
+        // 렌더러가 다른 표로 바꾸는 packet이 받아들여졌다 — 마커를 기다린다.
+        Retiring
+    };
+
+    struct Table {
+        explicit Table(material::DynamicMaterialInstance&& instance) noexcept
+            : values(Move(instance)) {
+        }
+
+        material::DynamicMaterialInstance values;
+        TableState state = TableState::Free;
+        render::LaneMarker marker;
+        bool markerSet = false;
+    };
+
+    // SceneMaterialInstance::Parameters와 같은 번호의 상태다.
+    struct Value {
+        // 부모 표의 자리다. 찾지 못했거나 종류가 다르면 NoSlot이다.
+        uint32 slot = NoSlot;
+        bool resolved = false;
+        // 반영한 Parameter::revision이다.
+        uint64 seen = 0;
+        // 그릴 값이 정해졌다(거짓이면 부모 값을 그린다 — 아직 준비되지 않은 텍스처).
+        bool bound = false;
+        // --- Texture만 ---
+        // 준비를 기다리는 텍스처 에셋이다.
+        AssetId waiting;
+        // 그리는 텍스처의 에셋이다(렌더 텍스처면 null).
+        AssetId drawing;
+        // 마지막으로 받아들여진 packet의 에셋이다.
+        AssetId sent;
+        render::RenderTextureRef texture;
+        render::RenderTextureExtent extent;
+    };
+
+    // 처음 준비할 때 부모 표로 첫 표를 만들고 런타임 칸을 정한다.
+    Result<void> Resolve(const MaterialRenderInfo& parent) noexcept;
+    // 부모 표로 빈 표를 하나 더한다.
+    Result<void> AddTable(const MaterialRenderInfo& parent) noexcept;
+    void ResolveValue(const MaterialRenderInfo& parent, usize index) noexcept;
+    void BindTexture(RenderSceneConnection& connection, usize index) noexcept;
+    void PollTexture(RenderSceneConnection& connection, Value& value) noexcept;
+    // 값이 쓰는 텍스처의 사용자를 잡는다(이미 잡았으면 무동작). 오류: 자원 요청 오류, 할당 실패.
+    Result<void> HoldTexture(RenderSceneConnection& connection, AssetId texture) noexcept;
+    void TrimTextures(RenderSceneConnection& connection) noexcept;
+    // 이 값을 그리는가다. 자리가 있고, 그릴 값이 정해졌고, 같은 자리를 더 나중에 정한 값이 없어야
+    // 한다(이름과 키로 모두 넣은 파라미터).
+    bool IsDrawn(usize index) const noexcept;
+    void Apply(material::DynamicMaterialInstance& table) const noexcept;
+    // 파라미터 자리의 런타임 텍스처 칸 번호다(Texture 파라미터 순).
+    uint32 RuntimeTexture(uint32 slot) const noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<SceneMaterialInstance> instance_;
+    SlotHandle slot_;
+    Array<Table> tables_;
+    Array<Value> values_;
+    // 부모의 텍스처 칸이다(부모 desc가 Ready인 동안 바뀌지 않지만, 표와 함께 복사해 둔다).
+    Array<render::RenderTextureRef> parentTextures_;
+    Array<render::RenderTextureExtent> parentExtents_;
+    // 사용자를 잡은 텍스처 에셋이다(에셋마다 하나).
+    Array<AssetId> held_;
+    uint32 textureCount_ = 0;
+    uint64 seenRevision_ = 0;
+    usize inFlightTable_ = NoTable;
+    bool prepared_ = false;
+    bool dirty_ = true;
+};
+
+} // namespace rocks

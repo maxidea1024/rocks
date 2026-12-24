@@ -13,6 +13,8 @@
 // MaterialRenderCache).
 namespace rocks {
 
+class NamePool;
+
 enum class MaterialRenderState : uint8 {
     // 에셋을 기다린다.
     Loading,
@@ -33,6 +35,9 @@ struct MaterialRenderInfo {
     MaterialRenderState state = MaterialRenderState::Loading;
     ErrorCode error = ErrorCode::None;
     const render::RenderMaterialDesc* desc = nullptr;
+    // desc->parameters의 이름이 있는 pool이다(부모를 읽은 Registry의 것 — 없으면 null). 이름으로
+    // 파라미터를 찾는 쪽(장면 동적 머티리얼 — Docs/Design/UiToolkit 53.11.7절)이 쓴다.
+    NamePool* names = nullptr;
     // desc.textures 칸마다 텍스처 에셋 id다(null이면 텍스처 없음 — 요청 실패 칸 포함). desc와 같은
     // 수명이다(Ready일 때만). UI 에셋 brush가 칸마다 자기 텍스처 기록을 잇는 데 쓴다(Docs/Design/
     // UiToolkit 41.16절 6항).

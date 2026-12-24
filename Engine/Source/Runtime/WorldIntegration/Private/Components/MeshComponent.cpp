@@ -1,5 +1,6 @@
 #include <Collision/BodySettings.generated.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialPhysicalMaterial.h>
@@ -69,8 +70,100 @@ const SoftObjectRef<MaterialBase>* MeshComponent::OverrideMaterial(int32 index) 
     return &overrideMaterials_[static_cast<usize>(index)];
 }
 
+AssetId MeshComponent::RenderMaterialAsset(uint32 slot) const noexcept {
+    const SoftObjectRef<MaterialBase>* material = OverrideMaterial(static_cast<int32>(slot));
+    return material != nullptr ? material->asset : AssetId{};
+}
+
 Result<void> MeshComponent::SetMaterial(int32 index,
                                         const SoftObjectRef<MaterialBase>& material) noexcept {
+    if (auto assigned = AssignOverrideMaterial(index, material); !assigned) {
+        return assigned;
+    }
+
+    DropMaterialInstance(index);
+    return Result<void>::Success();
+}
+
+void MeshComponent::DropMaterialInstance(int32 index) noexcept {
+    const usize slot = static_cast<usize>(index);
+    if (slot < materialInstances_.Size() && materialInstances_[slot]) {
+        materialInstances_[slot].Reset();
+        MarkRenderStateDirtyIfPresent();
+    }
+}
+
+Result<void>
+MeshComponent::SetMaterialInstance(int32 index,
+                                   SharedPtr<SceneMaterialInstance> instance) noexcept {
+    if (index < 0 || index >= MaxMaterialSlots) {
+        return component_checks::Invalid();
+    }
+
+    if (!instance) {
+        DropMaterialInstance(index);
+        return Result<void>::Success();
+    }
+
+    // 할당할 수 있는 것을 먼저 마친다(실패하면 값이 그대로다).
+    const usize slot = static_cast<usize>(index);
+    if (slot >= materialInstances_.Size()) {
+        if (auto sized = materialInstances_.TryResize(slot + 1); !sized) {
+            return sized;
+        }
+    }
+
+    if (materialInstances_[slot] == instance) {
+        return Result<void>::Success();
+    }
+
+    // override가 이미 부모면 그대로 둔다(하위 경로까지 그대로인 참조를 다시 읽지 않는다).
+    const SoftObjectRef<MaterialBase>* current = OverrideMaterial(index);
+    if (current == nullptr || !(current->asset == instance->Parent())) {
+        SoftObjectRef<MaterialBase> parent(overrideMaterials_.GetAllocator());
+        parent.asset = instance->Parent();
+        if (auto assigned = AssignOverrideMaterial(index, parent); !assigned) {
+            return assigned;
+        }
+    }
+
+    materialInstances_[slot] = Move(instance);
+    MarkRenderStateDirtyIfPresent();
+    return Result<void>::Success();
+}
+
+Result<SharedPtr<SceneMaterialInstance>>
+MeshComponent::CreateMaterialInstance(int32 index) noexcept {
+    using Created = Result<SharedPtr<SceneMaterialInstance>>;
+    if (index < 0 || index >= MaxMaterialSlots) {
+        return Created::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint32 slot = static_cast<uint32>(index);
+    if (SharedPtr<SceneMaterialInstance> existing = MaterialInstance(slot)) {
+        return Created::Success(Move(existing));
+    }
+
+    const AssetId parent = RenderMaterialAsset(slot);
+    if (parent.IsNull()) {
+        return Created::Failure(NumMaterials() == 0 ? ErrorCode::NotReady : ErrorCode::NotFound);
+    }
+
+    auto created = SceneMaterialInstance::TryCreate(parent);
+    if (!created) {
+        return created;
+    }
+
+    if (auto set = SetMaterialInstance(index, created.Value()); !set) {
+        return Created::Failure(set.Error());
+    }
+
+    return created;
+}
+
+Result<void>
+MeshComponent::AssignOverrideMaterial(int32 index,
+                                      const SoftObjectRef<MaterialBase>& material) noexcept {
     if (index < 0 || index >= MaxMaterialSlots) {
         return component_checks::Invalid();
     }

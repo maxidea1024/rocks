@@ -6,6 +6,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <RenderBase/RenderLane.h>
@@ -21,6 +22,8 @@ class EngineShaderHost;
 }
 
 class RenderSceneSubsystem;
+class SceneMaterialInstance;
+class SceneMaterialRecord;
 class World;
 
 // 렌더 장면 연결이 한 프레임에 만든 값이다(프레임 arena 안).
@@ -157,6 +160,22 @@ public:
 
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept;
 
+    // --- 장면 동적 머티리얼(SceneMaterialInstance — Docs/Design/UiToolkit 53.11.7절 UH6e1) ---
+    // instance 사용자를 하나 더하고 렌더 머티리얼 id를 준다. 첫 사용자면 부모 머티리얼의 사용자도
+    // 하나 잡는다. 부모가 준비되면 다음 BuildFrame이 부모의 기술에 바꾼 값을 입혀 추가하고, 그 뒤
+    // 값이 바뀌면 갱신 하나를 싣는다. 사용자가 0이 되면 인스턴스를 먼저, 부모를 나중에 지운다.
+    // 부모가 Failed면 추가하지 않는다(쓰는 쪽이 부모 상태를 본다). 오류: null InvalidArgument, 부모
+    // 요청 오류, id 한도 CapacityExceeded, 할당 실패.
+    Result<render::RenderMaterialId>
+    UseMaterialInstance(const SharedPtr<SceneMaterialInstance>& instance) noexcept;
+    void UnuseMaterialInstance(const SceneMaterialInstance& instance) noexcept;
+    // 인스턴스 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다.
+    bool IsMaterialInstanceSendable(const SceneMaterialInstance& instance) const noexcept;
+
+    uint32 LiveMaterialInstances() const noexcept {
+        return static_cast<uint32>(materialInstances_.Count());
+    }
+
     // --- 텍스처(지정 cube가 쓴다 — 사용자 수, Renderer 30.3절 RS7b5a) ---
     // texture 사용자를 하나 더한다(첫 사용자면 자원을 요청한다). 렌더러 id는 없다(desc가 lane
     // handle을 바로 싣는다). 사용자가 0이 되면 다음 Commit(true)의 lane 마커가 도달한 뒤 놓는다 —
@@ -255,6 +274,12 @@ private:
         }
     };
 
+    struct InstanceHash {
+        uint64 operator()(const SceneMaterialInstance* instance) const noexcept {
+            return MixHash(reinterpret_cast<uint64>(instance));
+        }
+    };
+
     // 전역 자원 하나(메시·머티리얼·profile)다.
     struct Shared {
         SlotHandle slot;
@@ -311,7 +336,9 @@ private:
         SubsurfaceProfile,
         ToonProfile,
         // 메시와 같다(렌더러 제거 → 표지 → 자원 Release).
-        SparseVolumeTexture
+        SparseVolumeTexture,
+        // 렌더러에는 머티리얼 하나다(id 풀도 같다). 표지 뒤 파라미터 표를 놓는다.
+        MaterialInstance
     };
 
     // 사용자가 0이 된 뒤 렌더러 제거·자원 Release를 기다리는 항목이다.
@@ -330,6 +357,8 @@ private:
         bool markerSet = false;
         // 자원을 이미 놓았다(목록에서 지울 항목 — lane이 멈춘 종료 경로).
         bool released = false;
+        // MaterialInstance의 파라미터 표다(렌더러가 빌려 쓴다 — 항목을 지울 때까지 산다).
+        SharedPtr<SceneMaterialRecord> instance;
     };
 
     // index 할당기다(index는 제거가 받아들여진 뒤 다시 쓴다 — generation을 올린다).
@@ -399,6 +428,17 @@ private:
     // 머티리얼 추가 desc 복사본에 기록한 SVT의 연결 id를 채운다(arena — 실을 수 없는 칸은 null).
     Result<void> FillSparseVolumeIds(FrameArena& arena, AssetId material,
                                      render::RenderMaterialDesc& desc) const noexcept;
+    // --- 장면 동적 머티리얼의 프레임(RenderSceneMaterialInstances.cpp) ---
+    // 부모가 준비된 인스턴스의 값을 맞추고, 이번 packet에 실을 추가·갱신을 정해 수를 더한다. 부모
+    // 머티리얼의 이번 추가가 정해진 뒤 부른다.
+    void PrepareMaterialInstances(usize& adds, usize& updates) noexcept;
+    // 정한 추가·갱신을 채운다(칸 수는 PrepareMaterialInstances가 센 수다). 오류: arena 할당 실패.
+    Result<void> FillMaterialInstances(FrameArena& arena, Span<render::RenderMaterialAdd> adds,
+                                       Span<render::RenderMaterialUpdate> updates) const noexcept;
+    // packet이 받아들여졌는지를 알린다. 바뀐 표가 있으면 참이다(마커를 달아야 한다).
+    bool CommitMaterialInstances(bool accepted) noexcept;
+    void MarkMaterialInstanceTables(const render::LaneMarker* marker) noexcept;
+
     // 이번 BuildFrame에 실은 SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
     void NoteSparseVolumeTextureAddsSent() noexcept;
     // 이번 BuildFrame의 추가 마커를 지운다(추가를 실은 월드 packet이 없는 프레임 — Commit(true)가
@@ -411,6 +451,9 @@ private:
     Array<RenderSceneSubsystem*> worlds_;
     HashMap<RenderMeshKey, Shared, RenderMeshKeyHash> meshes_;
     HashMap<AssetId, Shared, AssetIdHash> materials_;
+    // 장면 동적 머티리얼이다(기록이 인스턴스를 쥐므로 주소가 다시 쓰이지 않는다).
+    HashMap<const SceneMaterialInstance*, SharedPtr<SceneMaterialRecord>, InstanceHash>
+        materialInstances_;
     // 텍스처 사용자 수다(Shared::users만 쓴다).
     HashMap<AssetId, Shared, AssetIdHash> textures_;
     SubsurfaceProfileTable subsurfaceProfiles_;

@@ -3,11 +3,13 @@
 #include <Collision/BodyMaterial.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
+#include <Core/Memory/SharedPtr.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <Material/Material.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <World/Primitives/PrimitiveComponent.h>
+#include <WorldIntegration/Materials/SceneMaterialInstance.h>
 
 namespace rocks {
 
@@ -51,7 +53,7 @@ public:
     explicit MeshComponent(Allocator& allocator) noexcept
         : PrimitiveComponent(allocator), overrideMaterials_(allocator), overlayMaterial_(allocator),
           materialSlotsOverlayMaterial_(allocator), overrideSlotMaterials_(allocator),
-          overrideSlotStates_(allocator) {
+          overrideSlotStates_(allocator), materialInstances_(allocator) {
         castShadow_ = true;
         useAsOccluder_ = true;
         // UE MeshComponent.cpp:32 bCanEverAffectNavigation = true.
@@ -83,6 +85,38 @@ public:
     // index ≥ ComponentMaterialSlotCount에 둠(CapacityExceeded — 오류 로그, 값 유지), 할당
     // 실패(값 유지). 같은 값이면 아무것도 하지 않는다.
     Result<void> SetMaterial(int32 index, const SoftObjectRef<MaterialBase>& material) noexcept;
+
+    // 메시 슬롯 slot을 그리는 머티리얼 에셋이다(UE GetMaterial): 비어 있지 않은 override, 아니면
+    // 메시 슬롯 머티리얼, 둘 다 없으면 null(엔진 기본 머티리얼). 동적 머티리얼이 걸린 슬롯이면 그
+    // 부모다. 기반은 override만 본다.
+    virtual AssetId RenderMaterialAsset(uint32 slot) const noexcept;
+
+    // --- 동적 머티리얼(Docs/Design/UiToolkit 53.11.7절 UH6e1) ---
+
+    // 슬롯 index를 instance로 그린다. 그 슬롯의 override 머티리얼도 instance의 부모로 맞춘다(물리
+    // 재질과 저장 값이 화면과 같다). null이면 인스턴스만 빼고 override는 그대로 둔다. SetMaterial을
+    // 부르면 인스턴스가 빠진다. 인스턴스는 저장하지 않는다. 오류: SetMaterial과 같다(값 유지).
+    //
+    // 사용 예:
+    //   auto instance = SceneMaterialInstance::TryCreate(glassMaterial);
+    //   (void)mesh.SetMaterialInstance(0, instance.Value());
+    Result<void> SetMaterialInstance(int32 index,
+                                     SharedPtr<SceneMaterialInstance> instance) noexcept;
+
+    // 슬롯 index에 걸린 동적 머티리얼이다(없으면 null).
+    SharedPtr<SceneMaterialInstance> MaterialInstance(uint32 index) const noexcept {
+        return index < materialInstances_.Size() ? materialInstances_[index] : nullptr;
+    }
+
+    // 슬롯 index가 지금 그리는 머티리얼을 부모로 동적 머티리얼을 만들어 건다(UE
+    // CreateDynamicMaterialInstance). 이미 걸려 있으면 그것을 돌려준다. 오류: index 범위 밖
+    // InvalidArgument, 메시를 아직 읽지 않아 부모를 모르면 NotReady, 머티리얼이 없는 슬롯이면
+    // NotFound, SetMaterialInstance의 오류.
+    //
+    // 사용 예:
+    //   auto body = mesh.CreateMaterialInstance(0);
+    //   if (body) { (void)body.Value()->SetScalar("Damage", 0.4f); }
+    Result<SharedPtr<SceneMaterialInstance>> CreateMaterialInstance(int32 index) noexcept;
 
     // 메시 슬롯 수다(UE GetNumMaterials — 기반은 0, StaticMeshComponent는 로드 정보의 슬롯 수).
     // override 수는 NumOverrideMaterials다.
@@ -206,6 +240,11 @@ protected:
     }
 
 private:
+    // SetMaterial에서 동적 머티리얼을 빼는 일만 뺀 것이다.
+    Result<void> AssignOverrideMaterial(int32 index,
+                                        const SoftObjectRef<MaterialBase>& material) noexcept;
+    // 슬롯의 동적 머티리얼을 빼고, 있었으면 Render를 다시 만들게 표시한다.
+    void DropMaterialInstance(int32 index) noexcept;
     // slots[index]를 material로 정한다(짧으면 null로 늘린다).
     Result<void> AssignSlot(Array<SoftObjectRef<MaterialBase>>& slots, usize index,
                             const SoftObjectRef<MaterialBase>& material) noexcept;
@@ -239,6 +278,8 @@ private:
     // MaterialSlotState).
     ROCKS_NATIVE() Array<BodyMaterial> overrideSlotMaterials_;
     ROCKS_NATIVE() Array<uint8> overrideSlotStates_;
+    // 슬롯마다의 동적 머티리얼이다(실행 상태 — 저장하지 않는다).
+    ROCKS_NATIVE() Array<SharedPtr<SceneMaterialInstance>> materialInstances_;
     // 등록 때 낸 요청을 기다리는 중이다(body를 만들지 않는다).
     ROCKS_NATIVE() bool materialsSettling_ = false;
     // 렌더 장면 프리미티브 id(slot index·generation — 0이면 없음)다.

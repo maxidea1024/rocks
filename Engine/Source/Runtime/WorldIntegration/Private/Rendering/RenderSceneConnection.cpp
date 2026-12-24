@@ -12,6 +12,7 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include "../RenderLodSettings.h"
+#include "SceneMaterialRecord.h"
 
 namespace rocks {
 
@@ -65,10 +66,11 @@ Result<void> CopyPostMaterials(FrameArena& arena, render::ViewDesc& view) noexce
 RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneResources& resources,
                                              render::RenderLane& lane) noexcept
     : allocator_(allocator), resources_(resources), lane_(lane), worlds_(allocator),
-      meshes_(allocator), materials_(allocator), textures_(allocator),
-      subsurfaceProfiles_(allocator), toonProfiles_(allocator), sparseVolumeTextures_(allocator),
-      materialProfiles_(allocator), materialSparseVolumes_(allocator), meshSlots_(allocator),
-      materialSlots_(allocator), subsurfaceProfileSlots_(allocator), toonProfileSlots_(allocator),
+      meshes_(allocator), materials_(allocator), materialInstances_(allocator),
+      textures_(allocator), subsurfaceProfiles_(allocator), toonProfiles_(allocator),
+      sparseVolumeTextures_(allocator), materialProfiles_(allocator),
+      materialSparseVolumes_(allocator), meshSlots_(allocator), materialSlots_(allocator),
+      subsurfaceProfileSlots_(allocator), toonProfileSlots_(allocator),
       sparseVolumeTextureSlots_(allocator), releases_(allocator), removedScenes_(allocator) {
 }
 
@@ -198,6 +200,7 @@ RenderSceneConnection::SlotPool& RenderSceneConnection::PoolOf(RetiringKind kind
                    "Render scene texture retirement has no id slot to free");
         break;
     case RetiringKind::Material:
+    case RetiringKind::MaterialInstance:
         break;
     }
 
@@ -457,6 +460,7 @@ void RenderSceneConnection::ReleaseResource(const Retiring& entry) noexcept {
         break;
     case RetiringKind::SubsurfaceProfile:
     case RetiringKind::ToonProfile:
+    case RetiringKind::MaterialInstance:
         break;
     }
 }
@@ -835,6 +839,7 @@ void RenderSceneConnection::ClearAddsInFlight() noexcept {
     toonProfiles_.ForEach(clearProfile);
     sparseVolumeTextures_.ForEach(
         [](const AssetId&, Shared& shared) noexcept { shared.addInFlight = false; });
+    (void)CommitMaterialInstances(false);
 }
 
 void RenderSceneConnection::Update() noexcept {
@@ -1027,6 +1032,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
 
         materialAdds += shared.addInFlight ? 1u : 0u;
     });
+    // 동적 머티리얼은 부모가 갔거나 이번에 실릴 때 싣는다(부모의 profile·SVT id를 쓴다).
+    usize instanceAdds = 0;
+    usize instanceUpdates = 0;
+    PrepareMaterialInstances(instanceAdds, instanceUpdates);
     const auto countAdds = [](auto& table) noexcept {
         usize count = 0;
         table.ForEach([&count](const AssetId&, auto& entry) noexcept {
@@ -1045,7 +1054,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     for (Retiring& entry : releases_) {
         entry.removeInFlight = entry.removeNeeded && !entry.markerSet;
         meshRemoves += entry.removeInFlight && entry.kind == RetiringKind::Mesh ? 1u : 0u;
-        materialRemoves += entry.removeInFlight && entry.kind == RetiringKind::Material ? 1u : 0u;
+        materialRemoves += entry.removeInFlight && (entry.kind == RetiringKind::Material ||
+                                                    entry.kind == RetiringKind::MaterialInstance)
+                               ? 1u
+                               : 0u;
         profileRemoves +=
             entry.removeInFlight && entry.kind == RetiringKind::SubsurfaceProfile ? 1u : 0u;
         toonRemoves += entry.removeInFlight && entry.kind == RetiringKind::ToonProfile ? 1u : 0u;
@@ -1068,7 +1080,9 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     const usize packetCount = housekeeping ? 1 : worlds_.Size();
     auto packets = arena.TryNewArray<render::RendererFramePacket>(packetCount);
     auto meshAddArray = arena.TryNewArray<render::RenderMeshAdd>(meshAdds);
-    auto materialAddArray = arena.TryNewArray<render::RenderMaterialAdd>(materialAdds);
+    auto materialAddArray =
+        arena.TryNewArray<render::RenderMaterialAdd>(materialAdds + instanceAdds);
+    auto materialUpdateArray = arena.TryNewArray<render::RenderMaterialUpdate>(instanceUpdates);
     auto meshRemoveArray = arena.TryNewArray<render::RenderMeshId>(meshRemoves);
     auto materialRemoveArray = arena.TryNewArray<render::RenderMaterialId>(materialRemoves);
     auto profileAddArray = arena.TryNewArray<render::RenderSubsurfaceProfileAdd>(profileAdds);
@@ -1080,9 +1094,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     auto toonRemoveArray = arena.TryNewArray<render::RenderToonProfileId>(toonRemoves);
     auto svtAddArray = arena.TryNewArray<render::RenderSparseVolumeTextureAdd>(svtAdds);
     auto svtRemoveArray = arena.TryNewArray<render::RenderSparseVolumeTextureId>(svtRemoves);
-    if (!packets || !meshAddArray || !materialAddArray || !meshRemoveArray ||
-        !materialRemoveArray || !profileAddArray || !profileSettingsArray || !profileRemoveArray ||
-        !toonAddArray || !toonRampArray || !toonRemoveArray || !svtAddArray || !svtRemoveArray) {
+    if (!packets || !meshAddArray || !materialAddArray || !materialUpdateArray ||
+        !meshRemoveArray || !materialRemoveArray || !profileAddArray || !profileSettingsArray ||
+        !profileRemoveArray || !toonAddArray || !toonRampArray || !toonRemoveArray ||
+        !svtAddArray || !svtRemoveArray) {
         ClearAddsInFlight();
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -1111,6 +1126,15 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             }
         }
     });
+    if (filled) {
+        filled =
+            FillMaterialInstances(arena,
+                                  Span<render::RenderMaterialAdd>(
+                                      materialAddArray.Value().Data() + materialAdds, instanceAdds),
+                                  Span<render::RenderMaterialUpdate>(
+                                      materialUpdateArray.Value().Data(), instanceUpdates));
+    }
+
     if (!filled) {
         ClearAddsInFlight();
         return filled;
@@ -1168,6 +1192,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             meshRemoveArray.Value()[meshRemove++] = render::RenderMeshId{entry.slot};
             break;
         case RetiringKind::Material:
+        case RetiringKind::MaterialInstance:
             materialRemoveArray.Value()[materialRemove++] = render::RenderMaterialId{entry.slot};
             break;
         case RetiringKind::SubsurfaceProfile:
@@ -1227,7 +1252,9 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             packet.changes.toonProfileAdds =
                 Span<const render::RenderToonProfileAdd>(toonAddArray.Value().Data(), toonAdds);
             packet.changes.materialAdds = Span<const render::RenderMaterialAdd>(
-                materialAddArray.Value().Data(), materialAdds);
+                materialAddArray.Value().Data(), materialAdds + instanceAdds);
+            packet.changes.materialUpdates = Span<const render::RenderMaterialUpdate>(
+                materialUpdateArray.Value().Data(), instanceUpdates);
             packet.changes.meshAdds =
                 Span<const render::RenderMeshAdd>(meshAddArray.Value().Data(), meshAdds);
             packet.changes.sparseVolumeTextureAdds =
@@ -1375,6 +1402,7 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
         shared.added = shared.added || (accepted && shared.addInFlight);
         shared.addInFlight = false;
     });
+    const bool tablesReplaced = CommitMaterialInstances(accepted);
     if (!accepted) {
         for (Retiring& entry : releases_) {
             entry.removeInFlight = false;
@@ -1401,8 +1429,9 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
         }
     }
 
-    if (anyRemoved) {
+    if (anyRemoved || tablesReplaced) {
         auto marker = lane_.PostMarker();
+        MarkMaterialInstanceTables(marker ? &marker.Value() : nullptr);
         for (Retiring& entry : releases_) {
             if (!entry.removeInFlight) {
                 continue;

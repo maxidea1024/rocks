@@ -4,6 +4,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
@@ -29,6 +30,7 @@ struct RenderLightRead;
 struct TextureRenderInfo;
 
 class RenderSceneConnection;
+class SceneMaterialInstance;
 
 // 렌더 프리미티브 id다(월드 안 — 컴포넌트가 Render 상태로 갖는다).
 struct RenderPrimitiveId {
@@ -288,7 +290,7 @@ private:
     // 프리미티브가 잡은 렌더 메시와 section 머티리얼이다.
     struct PrimitiveUses {
         explicit PrimitiveUses(Allocator& allocator) noexcept
-            : materials(allocator), materialIds(allocator) {
+            : materials(allocator), materialInstances(allocator), materialIds(allocator) {
         }
 
         RenderMeshKey mesh{};
@@ -297,6 +299,8 @@ private:
         // section 순 머티리얼 에셋과 렌더 id다(정해지면 채운다).
         bool materialsUsed = false;
         Array<AssetId> materials;
+        // section 순 동적 머티리얼이다(있으면 materials는 그 부모이고 사용자는 이것만 잡는다).
+        Array<SharedPtr<SceneMaterialInstance>> materialInstances;
         Array<render::RenderMaterialId> materialIds;
     };
 
@@ -489,6 +493,8 @@ private:
     // 컴포넌트의 LOD가 잡은 메시와 다르면 새 LOD를 잡고, 준비되면(또는 실패하면) 바꾼다.
     void UpdatePrimitiveLod(Primitive& primitive) noexcept;
     void ReleaseUses(PrimitiveUses& uses) noexcept;
+    // section 하나의 머티리얼 사용자를 놓는다(동적 머티리얼이면 그것).
+    void ReleaseSectionMaterial(PrimitiveUses& uses, usize section) noexcept;
     // 프리미티브의 인스턴스(있으면)를 빼고 대기로 돌린다. 잡은 자원은 놓고 next를 이어받는다(LOD
     // 바뀜 — 38.5d절 RS12d2, MeshEditor 13.3절 MXR17).
     void RestartPrimitive(Primitive& primitive) noexcept;

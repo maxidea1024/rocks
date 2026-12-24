@@ -1,0 +1,431 @@
+#include "SceneMaterialRecord.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <WorldIntegration/Materials/MaterialRenderInfo.h>
+#include <WorldIntegration/Rendering/RenderSceneConnection.h>
+#include <WorldIntegration/Textures/TextureRenderInfo.h>
+
+namespace rocks {
+
+using material::DynamicMaterialInstance;
+using material::MaterialParameterInfo;
+using material::MaterialParameterType;
+
+namespace {
+
+constexpr LogCategory LogSceneMaterial{"WorldIntegration.RenderScene"};
+
+// Log에 적을 파라미터 이름이다(키로 넣은 값은 이름이 없다).
+StringView DisplayName(const SceneMaterialInstance::Parameter& parameter) noexcept {
+    return parameter.name.IsEmpty() ? StringView("(set by key)") : parameter.name.View();
+}
+
+} // namespace
+
+SceneMaterialRecord::SceneMaterialRecord(Allocator& allocator,
+                                         SharedPtr<SceneMaterialInstance> instance,
+                                         SlotHandle slot) noexcept
+    : allocator_(allocator), instance_(Move(instance)), slot_(slot), tables_(allocator),
+      values_(allocator), parentTextures_(allocator), parentExtents_(allocator), held_(allocator) {
+}
+
+Result<void> SceneMaterialRecord::AddTable(const MaterialRenderInfo& parent) noexcept {
+    const render::RenderMaterialDesc& desc = *parent.desc;
+    auto made =
+        DynamicMaterialInstance::TryCreate(desc.parameters, desc.referencedTextureCount,
+                                           desc.referencedSparseVolumeTextureCount, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto counted = made.Value().SetTextureCount(textureCount_); !counted) {
+        return counted;
+    }
+
+    auto added = tables_.TryEmplaceBack(Move(made.Value()));
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+Result<void> SceneMaterialRecord::Resolve(const MaterialRenderInfo& parent) noexcept {
+    const render::RenderMaterialDesc& desc = *parent.desc;
+    parentTextures_.Clear();
+    parentExtents_.Clear();
+    if (auto copied = parentTextures_.TryAppend(desc.textures); !copied) {
+        return copied;
+    }
+
+    if (auto copied = parentExtents_.TryAppend(desc.textureExtents); !copied) {
+        return copied;
+    }
+
+    // Texture 파라미터마다 런타임 칸 하나다.
+    textureCount_ = desc.referencedTextureCount;
+    for (const MaterialParameterInfo& parameter : desc.parameters) {
+        textureCount_ += parameter.type == MaterialParameterType::Texture ? 1u : 0u;
+    }
+
+    if (auto added = AddTable(parent); !added) {
+        return added;
+    }
+
+    prepared_ = true;
+    return Result<void>::Success();
+}
+
+uint32 SceneMaterialRecord::RuntimeTexture(uint32 slot) const noexcept {
+    const DynamicMaterialInstance& table = tables_[0].values;
+    uint32 reference = table.BaseTextureCount();
+    for (uint32 index = 0; index < slot; ++index) {
+        reference += table.Parameters()[index].type == MaterialParameterType::Texture ? 1u : 0u;
+    }
+
+    return reference;
+}
+
+void SceneMaterialRecord::ResolveValue(const MaterialRenderInfo& parent, usize index) noexcept {
+    const SceneMaterialInstance::Parameter& parameter = instance_->Parameters()[index];
+    Value& value = values_[index];
+    value.resolved = true;
+    const DynamicMaterialInstance& table = tables_[0].values;
+    auto slot = Result<uint32>::Failure(ErrorCode::NotFound);
+    if (parameter.name.IsEmpty()) {
+        slot = table.FindSlot(parameter.key);
+    } else if (parent.names != nullptr) {
+        // 부모 표의 이름은 부모를 읽은 Registry의 pool에 있다. 새 이름을 만들지 않고 찾기만 한다.
+        auto name = parent.names->TryFind(parameter.name.View());
+        slot = name ? table.FindSlot(name.Value()) : Result<uint32>::Failure(name.Error());
+    }
+
+    if (!slot) {
+        Log::Warning(LogSceneMaterial,
+                     "Material instance of {Asset} ignores parameter {Name}: the parent has no "
+                     "single parameter with that name ({Error})",
+                     instance_->Parent(), DisplayName(parameter), ErrorCodeName(slot.Error()));
+        return;
+    }
+
+    auto type = table.SlotType(slot.Value());
+    if (!type || type.Value() != parameter.type) {
+        Log::Warning(LogSceneMaterial,
+                     "Material instance of {Asset} ignores parameter {Name}: the value type does "
+                     "not match the parent parameter",
+                     instance_->Parent(), DisplayName(parameter));
+        return;
+    }
+
+    value.slot = slot.Value();
+}
+
+Result<void> SceneMaterialRecord::HoldTexture(RenderSceneConnection& connection,
+                                              AssetId texture) noexcept {
+    for (const AssetId held : held_) {
+        if (held == texture) {
+            return Result<void>::Success();
+        }
+    }
+
+    if (auto reserved = held_.TryReserve(held_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto used = connection.UseTexture(texture); !used) {
+        return used;
+    }
+
+    (void)held_.TryPushBack(texture);
+    return Result<void>::Success();
+}
+
+void SceneMaterialRecord::TrimTextures(RenderSceneConnection& connection) noexcept {
+    usize kept = 0;
+    for (usize index = 0; index < held_.Size(); ++index) {
+        const AssetId texture = held_[index];
+        bool used = false;
+        for (const Value& value : values_) {
+            used = used || value.waiting == texture || value.drawing == texture ||
+                   value.sent == texture;
+        }
+
+        if (used) {
+            held_[kept++] = texture;
+        } else {
+            connection.UnuseTexture(texture);
+        }
+    }
+
+    (void)held_.TryResize(kept);
+}
+
+void SceneMaterialRecord::ReleaseTextures(RenderSceneConnection& connection) noexcept {
+    for (const AssetId texture : held_) {
+        connection.UnuseTexture(texture);
+    }
+
+    held_.Clear();
+}
+
+void SceneMaterialRecord::BindTexture(RenderSceneConnection& connection, usize index) noexcept {
+    const SceneMaterialInstance::Parameter& parameter = instance_->Parameters()[index];
+    Value& value = values_[index];
+    value.waiting = AssetId{};
+    if (!parameter.usesRenderTexture && !parameter.texture.IsNull()) {
+        // 준비될 때까지 앞 값을 그린다.
+        if (auto held = HoldTexture(connection, parameter.texture); !held) {
+            Log::Warning(LogSceneMaterial,
+                         "Material instance of {Asset} keeps the previous texture of parameter "
+                         "{Name}: texture {Texture} could not be requested ({Error})",
+                         instance_->Parent(), DisplayName(parameter), parameter.texture,
+                         ErrorCodeName(held.Error()));
+            return;
+        }
+
+        value.waiting = parameter.texture;
+        return;
+    }
+
+    value.bound = true;
+    value.drawing = AssetId{};
+    value.texture = parameter.renderTexture;
+    value.extent = parameter.renderTextureExtent;
+    dirty_ = true;
+}
+
+void SceneMaterialRecord::PollTexture(RenderSceneConnection& connection, Value& value) noexcept {
+    TextureRenderInfo info;
+    const bool known = connection.FindTexture(value.waiting, info);
+    if (known && info.state == TextureRenderState::Loading) {
+        return;
+    }
+
+    // 부모 머티리얼의 텍스처와 같은 규칙이다(MaterialRenderCache::TexturesSettled): 실패한 텍스처는
+    // null이고 까닭은 텍스처 캐시가 남긴다.
+    value.bound = true;
+    value.drawing = value.waiting;
+    value.waiting = AssetId{};
+    value.texture = render::RenderTextureRef{};
+    value.extent = render::RenderTextureExtent{};
+    if (known && !info.handle.IsNull()) {
+        const bool volume = info.dimension == graphics::TextureDimension::Texture3D;
+        const bool array = info.dimension == graphics::TextureDimension::Texture2DArray;
+        value.texture = render::RenderTextureRef{info.handle.slot};
+        value.extent = {info.width, info.height, volume ? info.depth : array ? info.slices : 1u};
+    }
+
+    dirty_ = true;
+}
+
+Result<void> SceneMaterialRecord::Sync(RenderSceneConnection& connection,
+                                       const MaterialRenderInfo& parent) noexcept {
+    if (!prepared_) {
+        if (auto resolved = Resolve(parent); !resolved) {
+            return resolved;
+        }
+    }
+
+    const Span<const SceneMaterialInstance::Parameter> parameters = instance_->Parameters();
+    if (seenRevision_ != instance_->Revision()) {
+        if (auto sized = values_.TryResize(parameters.Size()); !sized) {
+            return sized;
+        }
+
+        for (usize index = 0; index < parameters.Size(); ++index) {
+            Value& value = values_[index];
+            if (value.seen == parameters[index].revision) {
+                continue;
+            }
+
+            value.seen = parameters[index].revision;
+            if (!value.resolved) {
+                ResolveValue(parent, index);
+            }
+
+            if (value.slot == NoSlot) {
+                continue;
+            }
+
+            if (parameters[index].type == MaterialParameterType::Texture) {
+                BindTexture(connection, index);
+            } else {
+                value.bound = true;
+                dirty_ = true;
+            }
+        }
+
+        seenRevision_ = instance_->Revision();
+    }
+
+    for (Value& value : values_) {
+        if (!value.waiting.IsNull()) {
+            PollTexture(connection, value);
+        }
+    }
+
+    TrimTextures(connection);
+    return Result<void>::Success();
+}
+
+bool SceneMaterialRecord::IsDrawn(usize index) const noexcept {
+    const Value& value = values_[index];
+    if (value.slot == NoSlot || !value.bound) {
+        return false;
+    }
+
+    for (const Value& other : values_) {
+        if (other.slot == value.slot && other.bound && other.seen > value.seen) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void SceneMaterialRecord::Apply(DynamicMaterialInstance& table) const noexcept {
+    // 자리와 종류는 ResolveValue가 확인했다 — 설정은 실패하지 않는다.
+    const Span<const SceneMaterialInstance::Parameter> parameters = instance_->Parameters();
+    for (usize index = 0; index < values_.Size(); ++index) {
+        const Value& value = values_[index];
+        if (!IsDrawn(index)) {
+            continue;
+        }
+
+        const double (&values)[material::MaterialParameterComponents] = parameters[index].values;
+        switch (parameters[index].type) {
+        case MaterialParameterType::Scalar:
+            (void)table.SetScalar(value.slot, static_cast<float>(values[0]));
+            break;
+        case MaterialParameterType::Vector:
+            (void)table.SetVector(value.slot, LinearColor(static_cast<float>(values[0]),
+                                                          static_cast<float>(values[1]),
+                                                          static_cast<float>(values[2]),
+                                                          static_cast<float>(values[3])));
+            break;
+        case MaterialParameterType::DoubleVector:
+            (void)table.SetDoubleVector(value.slot, values);
+            break;
+        case MaterialParameterType::DynamicBool:
+            (void)table.SetBool(value.slot, values[0] != 0.0);
+            break;
+        case MaterialParameterType::Texture:
+            (void)table.SetTexture(value.slot, RuntimeTexture(value.slot));
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+Result<void> SceneMaterialRecord::WriteTable(const render::RenderLane& lane,
+                                             const MaterialRenderInfo& parent) noexcept {
+    usize free = NoTable;
+    for (usize index = 0; index < tables_.Size() && free == NoTable; ++index) {
+        const Table& table = tables_[index];
+        const bool reached =
+            table.state == TableState::Retiring && table.markerSet && lane.IsReached(table.marker);
+        free = table.state == TableState::Free || reached ? index : NoTable;
+    }
+
+    if (free == NoTable) {
+        if (auto added = AddTable(parent); !added) {
+            return added;
+        }
+
+        free = tables_.Size() - 1;
+    }
+
+    Table& table = tables_[free];
+    Apply(table.values);
+    table.state = TableState::InFlight;
+    table.markerSet = false;
+    inFlightTable_ = free;
+    return Result<void>::Success();
+}
+
+Result<void> SceneMaterialRecord::FillDesc(FrameArena& arena,
+                                           render::RenderMaterialDesc& desc) const noexcept {
+    auto textures = arena.TryNewArray<render::RenderTextureRef>(textureCount_);
+    auto extents = arena.TryNewArray<render::RenderTextureExtent>(textureCount_);
+    if (!textures || !extents) {
+        return Result<void>::Failure(!textures ? textures.Error() : extents.Error());
+    }
+
+    // 쓰지 않는 런타임 칸은 null이다(어느 파라미터도 가리키지 않는다).
+    for (usize index = 0; index < textureCount_; ++index) {
+        const bool own = index < parentTextures_.Size();
+        textures.Value()[index] = own ? parentTextures_[index] : render::RenderTextureRef{};
+        extents.Value()[index] = own ? parentExtents_[index] : render::RenderTextureExtent{};
+    }
+
+    const Span<const SceneMaterialInstance::Parameter> parameters = instance_->Parameters();
+    for (usize index = 0; index < values_.Size(); ++index) {
+        const Value& value = values_[index];
+        if (parameters[index].type != MaterialParameterType::Texture || !IsDrawn(index)) {
+            continue;
+        }
+
+        const uint32 reference = RuntimeTexture(value.slot);
+        textures.Value()[reference] = value.texture;
+        extents.Value()[reference] = value.extent;
+    }
+
+    desc.parameters = tables_[inFlightTable_].values.Parameters();
+    desc.textures = Span<const render::RenderTextureRef>(textures.Value().Data(), textureCount_);
+    desc.textureExtents =
+        Span<const render::RenderTextureExtent>(extents.Value().Data(), textureCount_);
+    desc.referencedTextureCount = textureCount_;
+    return Result<void>::Success();
+}
+
+bool SceneMaterialRecord::Commit(RenderSceneConnection& connection, bool accepted) noexcept {
+    const usize written = inFlightTable_;
+    inFlightTable_ = NoTable;
+    addInFlight = false;
+    updateInFlight = false;
+    if (written == NoTable) {
+        return false;
+    }
+
+    if (!accepted) {
+        // 렌더러가 받지 않은 표는 아무도 읽지 않는다. dirty_가 남아 다음 packet에 다시 싣는다.
+        tables_[written].state = TableState::Free;
+        return false;
+    }
+
+    bool replaced = false;
+    for (Table& table : tables_) {
+        if (table.state == TableState::Current) {
+            table.state = TableState::Retiring;
+            table.markerSet = false;
+            replaced = true;
+        }
+    }
+
+    tables_[written].state = TableState::Current;
+    added = true;
+    dirty_ = false;
+    for (Value& value : values_) {
+        value.sent = value.drawing;
+    }
+
+    TrimTextures(connection);
+    return replaced;
+}
+
+void SceneMaterialRecord::AttachMarker(const render::LaneMarker* marker) noexcept {
+    for (Table& table : tables_) {
+        if (table.state != TableState::Retiring || table.markerSet) {
+            continue;
+        }
+
+        if (marker == nullptr) {
+            table.state = TableState::Free;
+            continue;
+        }
+
+        table.marker = *marker;
+        table.markerSet = true;
+    }
+}
+
+} // namespace rocks

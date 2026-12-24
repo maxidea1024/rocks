@@ -1,0 +1,470 @@
+#include "RenderSceneTestSupport.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/NamePool.h>
+#include <Material/MaterialBase.generated.h>
+#include <MaterialSchema/MaterialParameterInfo.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <WorldIntegration/Components/MeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/Materials/SceneMaterialInstance.h>
+
+// 장면 동적 머티리얼 시험이다(Docs/Design/UiToolkit 53.11.7절 UH6e1): 값 담기, 부모보다 먼저 넣은
+// 값, 갱신 묶기, 거절된 packet, 빌려준 표, 텍스처 수명, 공유, 지우는 순서.
+using namespace rocks;
+
+namespace scene_material_instance_tests_file {
+
+using namespace rocks::test::render_scene_test_support;
+using material::MaterialParameterInfo;
+using material::MaterialParameterType;
+
+constexpr AssetId ParentAsset{Guid{0x5343454e454d4900ull, 1}};
+constexpr AssetId FirstTexture{Guid{0x5343454e454d4900ull, 2}};
+constexpr AssetId SecondTexture{Guid{0x5343454e454d4900ull, 3}};
+
+// 시험 부모의 파라미터 자리다.
+constexpr uint32 GlowSlot = 0;
+constexpr uint32 TintSlot = 1;
+constexpr uint32 MaskSlot = 2;
+constexpr uint32 DetailSlot = 3;
+// 부모의 텍스처 칸은 하나(Mask의 기본 텍스처)이고, Texture 파라미터 둘의 런타임 칸이 뒤에 온다.
+constexpr uint32 ParentTextures = 1;
+constexpr uint32 MaskRuntime = 1;
+constexpr uint32 DetailRuntime = 2;
+constexpr uint32 InstanceTextures = 3;
+constexpr render::RenderTextureRef ParentTexture{SlotHandle{90, 1}};
+constexpr float ParentGlow = 0.25f;
+
+// 파라미터 표를 가진 부모 머티리얼이다.
+struct ParentMaterial {
+    ParentMaterial() noexcept : names(allocator), table(allocator) {
+        ready = names.Initialize().IsOk() && Add(MaterialParameterType::Scalar, "Glow") &&
+                Add(MaterialParameterType::Vector, "Tint") &&
+                Add(MaterialParameterType::Texture, "Mask") &&
+                Add(MaterialParameterType::Texture, "Detail");
+        if (!ready) {
+            return;
+        }
+
+        table[GlowSlot].defaults[0] = static_cast<double>(ParentGlow);
+        table[MaskSlot].texture = 0;
+        table[DetailSlot].texture = 0;
+        desc.parameters = table.View();
+        desc.referencedTextureCount = ParentTextures;
+        desc.textures = Span<const render::RenderTextureRef>(&ParentTexture, ParentTextures);
+        desc.textureExtents = Span<const render::RenderTextureExtent>(&extent, ParentTextures);
+        info.state = MaterialRenderState::Ready;
+        info.desc = &desc;
+        info.names = &names;
+    }
+
+    bool Add(MaterialParameterType type, StringView name) noexcept {
+        auto interned = names.TryIntern(name);
+        if (!interned || !table.TryEmplaceBack(allocator)) {
+            return false;
+        }
+
+        MaterialParameterInfo& parameter = table.Last();
+        parameter.key.ownerAssetId = ParentAsset;
+        parameter.key.parameterId = Guid{0x100 + table.Size(), 1};
+        parameter.type = type;
+        parameter.name = interned.Value();
+        return true;
+    }
+
+    SystemAllocator allocator;
+    NamePool names;
+    Array<MaterialParameterInfo> table;
+    render::RenderTextureExtent extent{8, 8, 1};
+    render::RenderMaterialDesc desc;
+    MaterialRenderInfo info;
+    bool ready = false;
+};
+
+// 부모 머티리얼 하나와 메시 컴포넌트 하나인 장면이다.
+struct InstanceScene {
+    bool Begin(bool parentReady) noexcept {
+        if (!parent.ready || !rig.Begin()) {
+            return false;
+        }
+
+        rig.resources.Ensure(ParentAsset).materialInfo = &parent.info;
+        SetParentReady(parentReady);
+        component = rig.AddMesh(actor);
+        auto made = SceneMaterialInstance::TryCreate(ParentAsset);
+        if (component.IsNull() || !made || !Prime(rig)) {
+            return false;
+        }
+
+        instance = Move(made.Value());
+        return true;
+    }
+
+    void SetParentReady(bool ready) noexcept {
+        rig.resources.Ensure(ParentAsset).state =
+            ready ? MaterialRenderState::Ready : MaterialRenderState::Loading;
+    }
+
+    bool Assign(ObjectHandle target, SharedPtr<SceneMaterialInstance> value) noexcept {
+        return IsTrue(rig.world->With<StaticMeshComponent>(
+            target, [&value](StaticMeshComponent& mesh) noexcept {
+                return mesh.SetMaterialInstance(0, Move(value)).IsOk();
+            }));
+    }
+
+    // 한 프레임을 만들고 첫 packet의 변경을 준다(실패하면 null).
+    const render::SceneChangeList* Build() noexcept {
+        return rig.Frame(frame) && frame.packets.Size() == 1 ? &frame.packets[0].changes : nullptr;
+    }
+
+    ParentMaterial parent;
+    SceneRig rig;
+    ObjectHandle actor;
+    ObjectHandle component;
+    SharedPtr<SceneMaterialInstance> instance;
+    RenderSceneFrame frame;
+};
+
+// id의 추가를 찾는다(없으면 null).
+const render::RenderMaterialDesc* FindAdd(const render::SceneChangeList& changes,
+                                          render::RenderMaterialId id) noexcept {
+    for (const render::RenderMaterialAdd& add : changes.materialAdds) {
+        if (add.id == id) {
+            return &add.desc;
+        }
+    }
+
+    return nullptr;
+}
+
+// 값 담기: 이름은 대소문자를 가리지 않고, 같은 값은 Revision을 올리지 않으며, 이름과 키로 번갈아
+// 넣으면 같은 값이어도 새로 넣은 것이다. 이름이 비었거나 None이면 거부한다.
+TEST(WorldIntegration_SceneMaterialInstanceStoresValues) {
+    CHECK(SceneMaterialInstance::TryCreate(AssetId{}).Error() == ErrorCode::InvalidArgument);
+    auto made = SceneMaterialInstance::TryCreate(ParentAsset);
+    REQUIRE(made);
+    SceneMaterialInstance& instance = *made.Value();
+    CHECK(instance.Parent() == ParentAsset && instance.Revision() == 0);
+    CHECK(instance.SetScalar("", 1.0f).Error() == ErrorCode::InvalidArgument);
+    CHECK(instance.SetTexture("None", FirstTexture).Error() == ErrorCode::InvalidArgument);
+    CHECK(instance.Parameters().IsEmpty());
+
+    REQUIRE(instance.SetScalar("Glow", 0.0f));
+    CHECK(instance.Revision() == 1);
+    REQUIRE(instance.SetScalar("glow", 0.0f));
+    CHECK(instance.Revision() == 1 && instance.Parameters().Size() == 1);
+    REQUIRE(instance.SetScalar("GLOW", 2.0f));
+    CHECK(instance.Revision() == 2 && instance.Parameters()[0].values[0] == 2.0);
+
+    ParentMaterial parent;
+    REQUIRE(parent.ready);
+    REQUIRE(instance.SetScalar(parent.table[GlowSlot].key, 3.0f));
+    CHECK(instance.Revision() == 3 && instance.Parameters().Size() == 2);
+    REQUIRE(instance.SetScalar("Glow", 2.0f));
+    CHECK(instance.Revision() == 4);
+
+    REQUIRE(instance.SetTexture("Mask", FirstTexture));
+    REQUIRE(instance.SetRenderTexture("Mask", ParentTexture, {4, 2, 1}));
+    CHECK(instance.Revision() == 6 && instance.Parameters().Size() == 3);
+    const SceneMaterialInstance::Parameter& mask = instance.Parameters()[2];
+    CHECK(mask.usesRenderTexture && mask.texture.IsNull() && mask.renderTexture == ParentTexture);
+}
+
+// 부모보다 먼저 넣은 값이 첫 추가에 실린다. 한 프레임에 여러 번 바꾸면 갱신 하나이고, 거절된
+// packet은 다시 실린다. 보낸 표는 고치지 않는다. 바뀐 것이 없으면 아무것도 싣지 않는다.
+TEST(WorldIntegration_RenderSceneMaterialInstanceSendsValues) {
+    InstanceScene scene;
+    REQUIRE(scene.Begin(false));
+    REQUIRE(scene.instance->SetScalar("Glow", 0.5f));
+    REQUIRE(scene.instance->SetRenderTexture("Detail", {SlotHandle{91, 1}}, {64, 32, 1}));
+    REQUIRE(scene.Assign(scene.component, scene.instance));
+
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialAdds.IsEmpty() && changes->adds.IsEmpty());
+    scene.rig.connection->Commit(true);
+    CHECK(scene.rig.connection->LiveMaterialInstances() == 1);
+
+    scene.SetParentReady(true);
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    // 부모와 인스턴스가 함께 추가되고, 인스턴스 section은 동적 머티리얼을 쓴다.
+    REQUIRE(changes->materialAdds.Size() == 2 && changes->adds.Size() == 1);
+    const render::RenderMaterialId id = changes->adds[0].desc.sectionMaterials[0];
+    const render::RenderMaterialDesc* added = FindAdd(*changes, id);
+    REQUIRE(added != nullptr && added->parameters.Size() == scene.parent.table.Size());
+    CHECK(added->parameters[GlowSlot].defaults[0] == 0.5);
+    CHECK(added->parameters[MaskSlot].texture == 0);
+    CHECK(added->parameters[DetailSlot].texture == DetailRuntime);
+    REQUIRE(added->textures.Size() == InstanceTextures &&
+            added->textureExtents.Size() == InstanceTextures &&
+            added->referencedTextureCount == InstanceTextures);
+    CHECK(added->textures[0] == ParentTexture && added->textures[MaskRuntime].IsNull());
+    CHECK((added->textures[DetailRuntime] == render::RenderTextureRef{SlotHandle{91, 1}}));
+    CHECK(added->textureExtents[DetailRuntime].x == 64);
+    // 부모 자신의 표는 그대로다.
+    CHECK(scene.parent.table[GlowSlot].defaults[0] == static_cast<double>(ParentGlow));
+    const Span<const MaterialParameterInfo> sent = added->parameters;
+    scene.rig.connection->Commit(true);
+
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialUpdates.IsEmpty() && changes->materialAdds.IsEmpty());
+    scene.rig.connection->Commit(true);
+
+    REQUIRE(scene.instance->SetScalar("Glow", 0.75f));
+    REQUIRE(scene.instance->SetScalar("Glow", 1.0f));
+    REQUIRE(scene.instance->SetVector("Tint", LinearColor(1.0f, 0.5f, 0.25f, 1.0f)));
+    for (const bool accepted : {false, true}) {
+        changes = scene.Build();
+        REQUIRE(changes != nullptr);
+        REQUIRE(changes->materialUpdates.Size() == 1);
+        const render::RenderMaterialUpdate& update = changes->materialUpdates[0];
+        CHECK(update.id == id && update.textures.Size() == InstanceTextures);
+        CHECK(update.parameters[GlowSlot].defaults[0] == 1.0);
+        CHECK(update.parameters[TintSlot].defaults[1] == 0.5);
+        CHECK(update.parameters.Data() != sent.Data() && sent[GlowSlot].defaults[0] == 0.5);
+        CHECK(changes->adds.IsEmpty() && changes->removes.IsEmpty());
+        scene.rig.connection->Commit(accepted);
+    }
+
+    // 앞 표는 바꾼 packet 뒤의 표지가 도달하면 다시 쓴다.
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(scene.instance->SetScalar("Glow", 2.0f));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    CHECK(changes->materialUpdates[0].parameters.Data() == sent.Data());
+    CHECK(changes->materialUpdates[0].parameters[GlowSlot].defaults[0] == 2.0);
+    // 다시 쓴 표에도 그 사이에 바뀐 다른 값이 들어 있다.
+    CHECK(changes->materialUpdates[0].parameters[TintSlot].defaults[2] == 0.25);
+    scene.rig.connection->Commit(true);
+}
+
+// 부모에 없는 파라미터와 종류가 다른 값은 그 값만 빼고 Warning을 한 번 남긴다. 이름과 키로 넣은
+// 같은 파라미터는 나중 값이 이긴다.
+TEST(WorldIntegration_RenderSceneMaterialInstanceSkipsUnknownParameters) {
+    // sink는 LogSystem보다 먼저 선언한다(LogSystem이 먼저 소멸해야 한다).
+    RenderSceneWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    InstanceScene scene;
+    REQUIRE(scene.Begin(true));
+    REQUIRE(scene.instance->SetScalar("Missing", 1.0f));
+    REQUIRE(scene.instance->SetScalar("Tint", 1.0f));
+    REQUIRE(scene.instance->SetScalar("Glow", 3.0f));
+    REQUIRE(scene.instance->SetScalar(scene.parent.table[GlowSlot].key, 4.0f));
+    REQUIRE(scene.Assign(scene.component, scene.instance));
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->adds.Size() == 1);
+    const render::RenderMaterialDesc* added =
+        FindAdd(*changes, changes->adds[0].desc.sectionMaterials[0]);
+    REQUIRE(added != nullptr);
+    CHECK(added->parameters[GlowSlot].defaults[0] == 4.0);
+    CHECK(added->parameters[TintSlot].defaults[0] == 0.0);
+    scene.rig.connection->Commit(true);
+    (void)logs.Pump();
+    CHECK(warnings.count == 2);
+
+    REQUIRE(scene.instance->SetScalar("Missing", 2.0f));
+    REQUIRE(scene.instance->SetScalar("Glow", 3.0f));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    CHECK(changes->materialUpdates[0].parameters[GlowSlot].defaults[0] == 3.0);
+    scene.rig.connection->Commit(true);
+    (void)logs.Pump();
+    CHECK(warnings.count == 2);
+}
+
+// 텍스처 에셋은 준비될 때까지 앞 값을 그리고, 옛 텍스처는 바꾼 packet이 받아들여지고 lane 표지가
+// 도달한 뒤에 놓는다. 보내기 전에 다시 바꾼 텍스처도 남지 않는다.
+TEST(WorldIntegration_RenderSceneMaterialInstanceTextureLifetime) {
+    InstanceScene scene;
+    REQUIRE(scene.Begin(true));
+    FakeResources& resources = scene.rig.resources;
+    FakeResources::Entry& first = resources.Ensure(FirstTexture);
+    first.dimension = graphics::TextureDimension::Texture2D;
+    first.textureWidth = 16;
+    first.textureHeight = 8;
+    REQUIRE(scene.instance->SetTexture("Mask", FirstTexture));
+    REQUIRE(scene.Assign(scene.component, scene.instance));
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->adds.Size() == 1);
+    // 아직 읽는 중이라 부모 텍스처로 그린다.
+    const render::RenderMaterialDesc* added =
+        FindAdd(*changes, changes->adds[0].desc.sectionMaterials[0]);
+    REQUIRE(added != nullptr);
+    CHECK(added->parameters[MaskSlot].texture == 0 && first.users == 1);
+    scene.rig.connection->Commit(true);
+
+    first.textureState = TextureRenderState::Ready;
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    CHECK(changes->materialUpdates[0].parameters[MaskSlot].texture == MaskRuntime);
+    CHECK(changes->materialUpdates[0].textures[MaskRuntime].slot ==
+          resources.TextureSlot(FirstTexture));
+    CHECK(changes->materialUpdates[0].textureExtents[MaskRuntime].x == 16);
+    scene.rig.connection->Commit(true);
+
+    // 둘째 텍스처를 기다리는 동안은 갱신이 없고 첫 텍스처를 쥔다.
+    FakeResources::Entry& second = resources.Ensure(SecondTexture);
+    second.dimension = graphics::TextureDimension::Texture2D;
+    REQUIRE(scene.instance->SetTexture("Mask", SecondTexture));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialUpdates.IsEmpty() && first.users == 1 && second.users == 1);
+    REQUIRE(Accept(scene.rig));
+
+    second.textureState = TextureRenderState::Ready;
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    // 거절되면 첫 텍스처를 계속 쥔다.
+    scene.rig.connection->Commit(false);
+    CHECK(first.users == 1);
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    REQUIRE(Accept(scene.rig));
+    CHECK(first.users == 0 && second.users == 1);
+
+    // 첫 텍스처를 다시 넣었다가 보내기 전에 렌더 텍스처로 바꾼다 — 요청하지 않는다.
+    REQUIRE(scene.instance->SetTexture("Mask", FirstTexture));
+    REQUIRE(scene.instance->SetRenderTexture("Mask", {SlotHandle{92, 1}}, {4, 4, 1}));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    CHECK((changes->materialUpdates[0].textures[MaskRuntime] ==
+           render::RenderTextureRef{SlotHandle{92, 1}}));
+    REQUIRE(Accept(scene.rig));
+    CHECK(first.users == 0 && second.users == 0);
+}
+
+// 두 컴포넌트가 한 인스턴스를 나누면 렌더 머티리얼은 하나다. 마지막 사용자가 놓으면 인스턴스를
+// 부모보다 먼저 지우고, 부모 자원은 lane 표지 뒤에 놓는다. SetMaterial은 인스턴스를 뺀다.
+TEST(WorldIntegration_RenderSceneMaterialInstanceSharedAndRemoved) {
+    InstanceScene scene;
+    REQUIRE(scene.Begin(true));
+    ObjectHandle otherActor;
+    const ObjectHandle other = scene.rig.AddMesh(otherActor);
+    REQUIRE(!other.IsNull());
+    REQUIRE(scene.Assign(scene.component, scene.instance));
+    REQUIRE(scene.Assign(other, scene.instance));
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->adds.Size() == 2 && changes->materialAdds.Size() == 2);
+    const render::RenderMaterialId id = changes->adds[0].desc.sectionMaterials[0];
+    CHECK(changes->adds[1].desc.sectionMaterials[0] == id);
+    const render::RenderMaterialId parentId = changes->materialAdds[0].id == id
+                                                  ? changes->materialAdds[1].id
+                                                  : changes->materialAdds[0].id;
+    REQUIRE(Accept(scene.rig));
+
+    // 한 컴포넌트를 부모 머티리얼로 되돌린다. 다른 하나가 아직 쓴다.
+    const auto setParent = [&scene](ObjectHandle target) noexcept {
+        return IsTrue(scene.rig.world->With<StaticMeshComponent>(
+            target, [&scene](StaticMeshComponent& mesh) noexcept {
+                SoftObjectRef<MaterialBase> plain(scene.rig.allocator);
+                plain.asset = ParentAsset;
+                return mesh.SetMaterial(0, plain).IsOk() && !mesh.MaterialInstance(0) &&
+                       mesh.RenderMaterialAsset(0) == ParentAsset;
+            }));
+    };
+    REQUIRE(setParent(scene.component));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->adds.Size() == 1 && changes->removes.Size() == 1);
+    CHECK(changes->adds[0].desc.sectionMaterials[0] == parentId);
+    CHECK(changes->materialRemoves.IsEmpty());
+    REQUIRE(Accept(scene.rig));
+
+    // 남은 둘을 없앤다. 제거는 인스턴스, 부모 순이다.
+    REQUIRE(scene.rig.world->DestroyActor(otherActor));
+    REQUIRE(scene.rig.world->DestroyActor(scene.actor));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    usize instanceAt = changes->materialRemoves.Size();
+    usize parentAt = changes->materialRemoves.Size();
+    for (usize index = 0; index < changes->materialRemoves.Size(); ++index) {
+        instanceAt = changes->materialRemoves[index] == id ? index : instanceAt;
+        parentAt = changes->materialRemoves[index] == parentId ? index : parentAt;
+    }
+
+    REQUIRE(parentAt < changes->materialRemoves.Size());
+    CHECK(instanceAt < parentAt);
+    CHECK(scene.rig.resources.Ensure(ParentAsset).users == 1);
+    REQUIRE(Accept(scene.rig));
+    CHECK(scene.rig.resources.Ensure(ParentAsset).users == 0);
+    CHECK(scene.rig.connection->LiveMaterialInstances() == 0 &&
+          scene.rig.connection->PendingReleases() == 0);
+}
+
+// 부모가 실패하면 그 section은 엔진 기본 머티리얼로 그린다(Warning). 인스턴스는 놓는다.
+TEST(WorldIntegration_RenderSceneMaterialInstanceParentFailed) {
+    RenderSceneWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    InstanceScene scene;
+    REQUIRE(scene.Begin(false));
+    scene.rig.resources.Ensure(ParentAsset).state = MaterialRenderState::Failed;
+    REQUIRE(scene.Assign(scene.component, scene.instance));
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->adds.Size() == 1);
+    CHECK(changes->adds[0].desc.sectionMaterials[0].IsNull());
+    scene.rig.connection->Commit(true);
+    (void)logs.Pump();
+    CHECK(warnings.count == 1 && scene.rig.connection->LiveMaterialInstances() == 0);
+}
+
+// CreateMaterialInstance는 지금 그리는 머티리얼을 부모로 만들고, 이미 걸려 있으면 그것을 준다.
+// 메시를 읽기 전이면 NotReady, 머티리얼이 없는 슬롯이면 NotFound다. null을 걸면 인스턴스만 빠진다.
+TEST(WorldIntegration_MeshComponentCreateMaterialInstance) {
+    InstanceScene scene;
+    REQUIRE(scene.Begin(true));
+    auto bare = scene.rig.world->AddComponent<StaticMeshComponent>(scene.actor);
+    REQUIRE(bare);
+    REQUIRE(scene.rig.world->With<StaticMeshComponent>(
+        bare.Value(), [](StaticMeshComponent& mesh) noexcept {
+            CHECK(mesh.CreateMaterialInstance(-1).Error() == ErrorCode::InvalidArgument);
+            CHECK(mesh.CreateMaterialInstance(0).Error() == ErrorCode::NotReady);
+        }));
+    REQUIRE(scene.rig.world->With<StaticMeshComponent>(
+        scene.component, [&scene](StaticMeshComponent& mesh) noexcept {
+            CHECK(mesh.CreateMaterialInstance(5).Error() == ErrorCode::NotFound);
+            auto made = mesh.CreateMaterialInstance(0);
+            REQUIRE(made);
+            CHECK(made.Value()->Parent() == MaterialAsset);
+            CHECK(mesh.MaterialInstance(0) == made.Value());
+            auto again = mesh.CreateMaterialInstance(0);
+            CHECK(again && again.Value() == made.Value());
+            CHECK(mesh.SetMaterialInstance(-1, scene.instance).Error() ==
+                  ErrorCode::InvalidArgument);
+            CHECK(mesh.MaterialInstance(0) == made.Value());
+            CHECK(mesh.SetMaterialInstance(0, nullptr));
+            CHECK(!mesh.MaterialInstance(0) && mesh.RenderMaterialAsset(0) == MaterialAsset);
+        }));
+}
+
+} // namespace scene_material_instance_tests_file

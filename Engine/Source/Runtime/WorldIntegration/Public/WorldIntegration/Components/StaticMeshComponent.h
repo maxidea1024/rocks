@@ -115,7 +115,7 @@ public:
     // 메시 슬롯 slot을 그리는 머티리얼 에셋이다(Docs/Design/Renderer 23.7절 RS0b4b — UE
     // UStaticMeshComponent::GetMaterial 순서): 비어 있지 않은 override, 아니면 로드 사본의 메시
     // 슬롯 머티리얼, 둘 다 없으면 null(엔진 기본 머티리얼).
-    AssetId RenderMaterialAsset(uint32 slot) const noexcept;
+    AssetId RenderMaterialAsset(uint32 slot) const noexcept override;
 
     // 로드 정보가 있으면 메시 슬롯 수, 없으면 0이다(UE GetNumMaterials — 메시가 없으면 0).
     usize NumMaterials() const noexcept override {
