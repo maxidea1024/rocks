@@ -21,6 +21,8 @@
 
 ### 11.2 컴파일 흐름(에디터)
 
+**개정(2026-12-25):** 아래의 `CompileCoordinator`는 만들지 않는다. 편집 중 그래프는 사본 에셋으로 쿠킹하고(AssetSystem 22.10절), 셰이더는 개발 셰이더 공급자가 컴파일한다. 언제 다시 쿠킹할지는 [MaterialEditor 12장](../MaterialEditor/12-ApplyAndLiveUpdate.ko.md), 결과가 올 때까지 옛 모습을 두는 규칙은 [Strata 49장](../RocksStrata/49-AssetRefresh.ko.md)이다. 아래 순서는 처음 설계의 기록이다.
+
 `CompileCoordinator`(EditorMaterial)가 맡는다. 계획 14.8절의 규칙(transaction revision·debounce·결과 수용 조건·취소 수명)을 구현하는 순서는 다음과 같다.
 1. 편집 transaction이 끝나면 semantic hash를 다시 계산한다. 같으면(화면 편집만) 아무것도 하지 않는다.
 2. debounce 뒤 번역 요청을 만든다. 입력은 그래프·Build 의존의 immutable snapshot과 미리보기 프로필이다.

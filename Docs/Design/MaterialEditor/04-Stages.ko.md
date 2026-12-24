@@ -15,7 +15,7 @@
 | ME3 | [9장](09-Palette.ko.md). 옆줄 탭(UE `SSidebar` — Strata UD4에서 끝), Palette 옆줄 탭(MED7 — 분류 콤보, NodeGraph NG6e를 여기서 한다), 새 노드 초기 배열 원소(MaterialSystem E15), 키 눌러 노드 만들기(1.4절), Paste Here | NG6b | 분류·검색·끌어 놓기·키 누름으로 노드가 생기고 undo 하나. Custom·Operator·Switch 노드의 첫 배열 원소가 UE와 같다 |
 | ME4 | Find Results 탭과 Search(Ctrl+F — MED9), 숫자 키 보기 북마크(NodeGraph NG6d 북마크·찾기를 여기서 한다) | ME3 | 제목·주석·값 검색, 결과를 고르면 그 노드로 건너뜀, 북마크 저장·건너뛰기 |
 | ME5 | [11장](11-Stats.ko.md). 번역과 진단: 편집 중 그래프를 쿠킹과 같은 함수로 번역, Stats 탭(가운데 아래 자리 — MED3)과 Stats 토글, 진단(E4)을 노드 표지와 Stats 탭 목록에, IR 통계(E9)를 Stats 통계 줄로(MED8), 오류 때 Stats 저절로 열기, 셰이더 컴파일 오류 | ME4 | 오류 그래프에서 표지·목록이 보이고 고르면 그 노드로 감, 고치면 사라짐, 통계 값이 IR 시험 기대값과 같음 |
-| ME6 | Viewport 미리보기(MED10 — 3D·UI 미리보기, "Shaders: N", 모양 묶음, Camera·View Modes·Performance and Scalability·Preview Scene), Apply와 Live Update 콤보, 노드 미리보기(E7) | ME5, MS5 PreviewSession, Strata ST9b `EditorViewport` | 미리보기가 Apply 결과를 그린다, 실패는 격자 기본 머티리얼(MaterialSystem 11.3절) |
+| ME6 | [12장](12-ApplyAndLiveUpdate.ko.md)(ME6a–ME6e). Apply와 Live Update 콤보, Viewport의 남은 부분(MED10 — "Shaders: N", 툴바의 빠진 묶음, UI 미리보기), Preview Scene Settings 탭, 노드 미리보기(E7) | ME5 | 12.3절 |
 | ME7 | Parameters·Overview 탭(Overview = 텍스처별 참조 수 표), Hide Unrelated 토글과 옵션 콤보, Clean Graph 콤보(Clean Up·Hide Unconnected Pins·Fixup mismatched samplers), Hide Unrelated로 가린 노드의 선 색(UE `InactivePinColor`), Overview 줄을 누르면 그 노드를 Details에, 노드 변환(Convert to Parameter·Constant·Texture Object·Sample, Promote to Double·Float), Use Current Texture(Asset Browser 선택), Favorites, Named Reroutes 탭 | ME6 | 명령마다 UE와 같은 결과·undo 하나 |
 | ME8 | Platform Stats 탭과 토글, Preview State 콤보, 생성 원문 보기(E8), 형식별 명령 수 | ME7, ShaderCompiler 결과 | 표 값이 컴파일 결과와 같음 |
 | ME9 | Material Function·Material Instance 편집기(같은 모듈), Hierarchy 콤보(이 머티리얼을 쓰는 인스턴스 목록) | ME8 | 함수 열기·편집·저장, 인스턴스 파라미터 override·reset, Hierarchy로 인스턴스 열기 |
@@ -55,7 +55,7 @@ UE 머티리얼 에디터의 탭은 모두 구현한다(사용자 확정, 2026-1
   - `/Engine` 시험 머티리얼 콘텐츠 쿠킹
 - **ME2 선행:** 없다. Inspector struct 값 대상 대신 대리 객체를 쓴다(7장 MED19).
 - **ME3 선행:** 없다. 옆줄 탭은 Strata UD4에서 끝났고, MaterialSystem E15는 ME3a가 한다.
-- **MS5**(PreviewSession)는 MaterialSystem 단계다. ME6 착수 때 MS5 세부를 MaterialSystem 문서에 먼저 쓴다. ME5는 번역만 쓰므로 기다리지 않는다(11.2절).
+- **MS5**의 미리보기(E5–E7)는 이 문서의 11·12장이 채운다. `PreviewSession`·`CompileCoordinator`를 따로 만들지 않는다(MED32).
 - **Strata ST9b**(`EditorViewport` — 장면 그리기)는 렌더 세션 몫이다(SP-RN1·SP-RN3).
   - ME1에서 Viewport 탭 자리를 만들고 렌더 세션에 요청을 남긴다.
   - 그때까지 탭은 막힌 사유를 보인다.
