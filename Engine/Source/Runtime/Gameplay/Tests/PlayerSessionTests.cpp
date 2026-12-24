@@ -151,6 +151,15 @@ public:
         return failOpen ? Result<void>::Failure(ErrorCode::NotReady) : Result<void>::Success();
     }
 
+    void OnWorldEnding(GameInstance& game, World& world) noexcept override {
+        Record(Index == 0 ? "a.end" : "b.end");
+        // World가 아직 살아 있다. 시작을 기다리던 클라이언트의 World면 Initialized다.
+        CHECK(world.State() == WorldState::Playing || world.State() == WorldState::Initialized);
+        MapDesc again;
+        again.name = "Again";
+        CHECK(!game.OpenWorld(again));
+    }
+
     void OnWorldClosing(GameInstance& game, World& world) noexcept override {
         Record(Index == 0 ? "a.close" : "b.close");
         CHECK(world.State() != WorldState::Playing);
@@ -867,7 +876,7 @@ TEST(PlayerSession_WorldHooksPairForEveryWorld) {
     CHECK(TookEvents(opened));
 
     REQUIRE(fixture.Open("Next"));
-    const char* const changed[] = {"b.close", "a.close", "a.open", "b.open"};
+    const char* const changed[] = {"b.end", "a.end", "b.close", "a.close", "a.open", "b.open"};
     CHECK(TookEvents(changed));
 
     // 게임 World가 아니면 부르지 않는다.
@@ -875,8 +884,8 @@ TEST(PlayerSession_WorldHooksPairForEveryWorld) {
     preview.name = "Preview";
     preview.kind = WorldKind::Preview;
     REQUIRE(fixture.With([&](GameInstance& game) noexcept { return game.OpenWorld(preview); }));
-    const char* const closed[] = {"b.close", "a.close"};
-    CHECK(TookEvents(closed));
+    const char* const ended[] = {"b.end", "a.end", "b.close", "a.close"};
+    CHECK(TookEvents(ended));
 
     // 뒤 Subsystem이 거절하면 앞의 것만 닫고 World는 없다.
     HookB::failOpen = true;
@@ -897,7 +906,8 @@ TEST(PlayerSession_WorldHooksPairForEveryWorld) {
     const char* const failed[] = {"a.open", "b.open", "b.close", "a.close"};
     CHECK(TookEvents(failed));
 
-    // 누가 World를 직접 파괴해도 한 번 닫는다.
+    // 누가 World를 직접 파괴해도 한 번 닫는다. 끝내기 전 알림은 없다.
+    const char* const closed[] = {"b.close", "a.close"};
     REQUIRE(fixture.Open("Destroyed"));
     eventCount = 0;
     REQUIRE(fixture.engine->DestroyWorld(fixture.Current(), EndPlayReason::Quit));
@@ -907,7 +917,7 @@ TEST(PlayerSession_WorldHooksPairForEveryWorld) {
     REQUIRE(fixture.Open("Last"));
     eventCount = 0;
     REQUIRE(fixture.engine->Shutdown());
-    CHECK(TookEvents(closed));
+    CHECK(TookEvents(ended));
 }
 
 // OnInstanceTick은 World가 없어도 돌고, 그 안의 OpenWorld는 미루지 않는다.
@@ -954,6 +964,12 @@ TEST(PlayerSession_NetModeSwitchAndMapNames) {
     CHECK(fixture.Gameplay()->HasAuthority());
     REQUIRE(fixture.Open("Arena"));
     CHECK(!fixture.Gameplay()->HasAuthority());
+    // 클라이언트가 스스로 만든 Actor는 이쪽이 맡는다(복제 클래스가 섞이지 않았다 — 44.9절).
+    auto visitor = fixture.Current()->SpawnActor<Actor>();
+    REQUIRE(visitor);
+    auto authority = fixture.Current()->With<Actor>(
+        visitor.Value(), [](const Actor& actor) noexcept { return actor.HasAuthority(); });
+    CHECK(authority && authority.Value());
     CHECK(
         fixture
             .With([](GameInstance& game) noexcept { return game.SetNetMode(NetMode::Standalone); })

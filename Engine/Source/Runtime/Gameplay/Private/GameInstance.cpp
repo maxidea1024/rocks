@@ -603,6 +603,20 @@ Result<void> GameInstance::AttachSubsystems(World& world, const MapDesc& map) no
     return Result<void>::Success();
 }
 
+void GameInstance::NotifyWorldEnding(World& world) noexcept {
+    if (attachedWorld_ != &world) {
+        return;
+    }
+
+    const bool wasOpening = opening_;
+    opening_ = true;
+    for (usize index = services_->subsystems.Count(); index > 0; --index) {
+        services_->subsystems.At(index - 1)->OnWorldEnding(*this, world);
+    }
+
+    opening_ = wasOpening;
+}
+
 void GameInstance::DetachSubsystems(World& world) noexcept {
     if (attachedWorld_ != &world) {
         return;
@@ -929,6 +943,7 @@ void GameInstance::CloseCurrentWorld(EndPlayReason reason) noexcept {
     World* previous = currentWorld_;
     currentWorld_ = nullptr;
     DetachRegenerationListener(*previous);
+    NotifyWorldEnding(*previous);
     // 21.3절 정리 → EndPlay(대기 순서대로 Pawn → PlayerController → 나머지 → OnWorldEndPlay).
     // 파괴는 World Tick 밖이므로 즉시다(Engine::DestroyWorld 규칙).
     CleanupPlayers(*previous);
@@ -984,10 +999,11 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
     // 클라이언트의 게임 World는 서버의 시작을 기다린다(RunReplicatedBeginPlay — 44.6절).
     const bool waitsForServer = netMode_ == NetMode::Client &&
                                 (map.kind == WorldKind::Game || map.kind == WorldKind::Tryout);
-    // 권한(Client가 아니면)을 알린다. GameplayWorldSubsystem은 Preview·Inactive World에는 없다.
+    // 권한 World인지다(44.9절). Subsystem hook과 맵 준비가 보기 전에 정한다.
+    world->SetHasAuthority(netMode_ != NetMode::Client);
+    // GameplayWorldSubsystem은 Preview·Inactive World에는 없다.
     auto* gameplay = world->GetSubsystem<GameplayWorldSubsystem>();
     if (gameplay != nullptr) {
-        gameplay->hasAuthority_ = netMode_ != NetMode::Client;
         gameplay->waitsForServer_ = waitsForServer;
     }
 
@@ -1798,6 +1814,7 @@ void GameInstanceClient::OnEngineShutdown(Engine&) noexcept {
         // 3) LocalPlayer 역순 제거 → 4) GameInstance Subsystem 정리(UE GameEngine.cpp:1374–1381,
         // GameInstance.cpp:147–177).
         if (game.currentWorld_ != nullptr) {
+            game.NotifyWorldEnding(*game.currentWorld_);
             // 21.3절: Logout이 GameDirector가 살아 있을 때 돌도록 EndPlay(Quit) 전에 정리한다.
             game.CleanupPlayers(*game.currentWorld_);
             auto ended = game.currentWorld_->EndPlay(EndPlayReason::Quit);

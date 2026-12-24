@@ -303,8 +303,7 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
 
             if (!group.owner.IsNull() || !group.instigator.IsNull()) {
                 (void)With<Actor>(handle, [&group](Actor& value) noexcept {
-                    value.owner_ = group.owner;
-                    value.instigator_ = group.instigator;
+                    value.LinkOwnership(group.owner, group.instigator);
                 });
             }
         }
