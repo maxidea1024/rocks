@@ -24,8 +24,15 @@ struct TerrainSplinePointValues {
     float leftSideLayerFalloffFactor = 0.5f;
     float rightSideLayerFalloffFactor = 0.5f;
     float endFalloff = 2000.0f;
+    // 목록의 자리가 비었거나 객체가 없어졌다(손상된 자료). 다른 값은 뜻이 없다.
+    bool isMissing = false;
 
-    // 모든 값이 유한한지다. 아니면 그 점과 이은 segment의 모양을 만들지 않는다.
+    // 모양을 만들 수 있는지다. 거짓이면 그 점과 이은 segment를 건너뛴다.
+    bool IsUsable() const noexcept {
+        return !isMissing && IsFinite();
+    }
+
+    // 모든 값이 유한한지다.
     bool IsFinite() const noexcept {
         return location.IsFinite() && rotation.IsFinite() && math::IsFinite(width) &&
                math::IsFinite(layerWidthRatio) && math::IsFinite(sideFalloff) &&

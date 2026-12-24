@@ -19,12 +19,6 @@ Box<double> SplineShapeExpanded(const Box<double>& box,
         .ExpandedToInclude(point.layerFalloffRight);
 }
 
-bool IsFiniteSplineShape(const TerrainSplineCurvePoint& point) noexcept {
-    return point.center.IsFinite() && point.falloffLeft.IsFinite() &&
-           point.falloffRight.IsFinite() && point.layerFalloffLeft.IsFinite() &&
-           point.layerFalloffRight.IsFinite();
-}
-
 } // namespace
 
 TerrainSplineShape::TerrainSplineShape() noexcept
@@ -45,7 +39,7 @@ Result<void> TerrainSplineShape::Build(const TerrainSplineNetwork& network) noex
     for (const TerrainSplinePointValues& values : network.points) {
         PointShape point;
         point.shape = TerrainSplinePointShape(values);
-        point.isValid = values.IsFinite() && IsFiniteSplineShape(point.shape);
+        point.isValid = values.IsUsable() && point.shape.HasFiniteEdges();
         if (point.isValid) {
             bounds_ = SplineShapeExpanded(bounds_, point.shape);
         } else {

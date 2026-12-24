@@ -191,12 +191,27 @@ TEST(Terrain_SplinesComponentRebuildsChangedShape) {
         });
         return found;
     };
+    const auto revision = [&]() noexcept {
+        return scene
+            .With([](TerrainSplinesComponent& value) noexcept { return value.ShapeRevision(); })
+            .Value();
+    };
+    const auto top = [&]() noexcept {
+        return scene
+            .With([](TerrainSplinesComponent& value) noexcept {
+                const ComponentBounds bounds = value.Bounds();
+                return bounds.origin.z + bounds.boxExtent.z;
+            })
+            .Value();
+    };
+    CHECK(top() == 0.0);
     const TerrainSplineCurvePoint* const first = firstSegmentPoint();
     REQUIRE(first != nullptr);
     CHECK(first->center == Vec3d(0.0, 0.0, 0.0));
-    CHECK(firstSegmentPoint() == first);
+    const uint64 built = revision();
+    CHECK(firstSegmentPoint() != nullptr && revision() == built);
 
-    // 점을 옮기면 다음에 물을 때 새 모양이다.
+    // 점을 옮기면 다음에 물을 때 새 모양이고 상자도 새 것이다.
     REQUIRE(
         scene.world.With<TerrainSplinePoint>(scene.start, [](TerrainSplinePoint& point) noexcept {
             point.location = Vec3d(0.0, 0.0, 50.0);
@@ -204,6 +219,7 @@ TEST(Terrain_SplinesComponentRebuildsChangedShape) {
     const TerrainSplineCurvePoint* const moved = firstSegmentPoint();
     REQUIRE(moved != nullptr);
     CHECK(moved->center == Vec3d(0.0, 0.0, 50.0));
+    CHECK(revision() == built + 1 && top() == 50.0);
 
     // 비우면 상자는 원점이고 그릴 것이 없다.
     REQUIRE(scene.With([&](TerrainSplinesComponent& value) noexcept -> Result<void> {
@@ -255,6 +271,45 @@ TEST(Terrain_SplinesComponentWarnsOnceAboutMissingPoints) {
     }
 
     CHECK(logs.Warnings() == 2);
+}
+
+TEST(Terrain_SplinesComponentSkipsGoneObjects) {
+    TerrainTestLogs logs;
+    TerrainTestWorld owner;
+    REQUIRE(owner.Ready());
+    SplineScene scene(owner);
+    REQUIRE(scene.Ready());
+    // 목록에 없는 점에 이은 segment, 빈 자리, 목록에 남은 채 없어진 점과 segment다.
+    const ObjectHandle loose = MakeSplineObject<TerrainSplinePoint>(scene.world, scene.component);
+    REQUIRE(!loose.IsNull());
+    REQUIRE(
+        !AddSplineSegment(scene.world, scene.component, scene.start, loose, 1.0f, -1.0f).IsNull());
+    const ObjectHandle gone =
+        AddSplineSegment(scene.world, scene.component, scene.start, scene.end, 1.0f, -1.0f);
+    REQUIRE(!gone.IsNull());
+    REQUIRE(scene.With([&](TerrainSplinesComponent& value) noexcept {
+        return scene.world.Objects().AddReference(scene.world.Access(), scene.component,
+                                                  value.points, ObjectHandle{});
+    }));
+    REQUIRE(scene.world.Objects().RequestDestroy(scene.world.Access(), scene.end));
+    REQUIRE(scene.world.Objects().RequestDestroy(scene.world.Access(), gone));
+
+    TerrainSplineNetwork network;
+    REQUIRE(scene.With(
+        [&](TerrainSplinesComponent& value) noexcept { return value.CopyNetwork(network); }));
+    REQUIRE(network.points.Size() == 3 && network.segments.Size() == 3);
+    CHECK(!network.points[0].isMissing);
+    CHECK(network.points[1].isMissing && network.points[2].isMissing);
+    CHECK(network.segments[0].endPoint == 1);
+    CHECK(network.segments[1].startPoint == 0);
+    CHECK(network.segments[1].endPoint == TerrainSplineSegmentValues::NoPoint);
+    CHECK(network.segments[2].startPoint == TerrainSplineSegmentValues::NoPoint);
+
+    // 남은 점 하나만 그린다.
+    SplineLineSink sink(owner.allocator);
+    REQUIRE(scene.Draw(sink));
+    CHECK(sink.points.Size() == 1 && sink.lines.Size() == 1);
+    CHECK(logs.Warnings() == 1);
 }
 
 TEST(Terrain_SplinesComponentStaysOutOfGames) {

@@ -295,7 +295,7 @@ Result<void> BuildTerrainSplineSegmentPoints(const TerrainSplineNetwork& network
 
     const TerrainSplinePointValues& start = network.points[values.startPoint];
     const TerrainSplinePointValues& end = network.points[values.endPoint];
-    if (!start.IsFinite() || !end.IsFinite()) {
+    if (!start.IsUsable() || !end.IsUsable()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -338,7 +338,19 @@ Result<void> BuildTerrainSplineSegmentPoints(const TerrainSplineNetwork& network
     const float divisions = math::Ceil(length / TerrainSplineResolution);
     const int32 subdivisions = static_cast<int32>(
         math::Clamp(divisions, 1.0f, static_cast<float>(MaxTerrainSplineSubdivisions)));
-    return SampleTerrainSplineCurve(curve, subdivisions, profile, points);
+    if (auto sampled = SampleTerrainSplineCurve(curve, subdivisions, profile, points); !sampled) {
+        return sampled;
+    }
+
+    // 유한한 값의 합과 곱도 넘칠 수 있다.
+    for (const TerrainSplineCurvePoint& point : points) {
+        if (!point.HasFiniteEdges()) {
+            points.Clear();
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

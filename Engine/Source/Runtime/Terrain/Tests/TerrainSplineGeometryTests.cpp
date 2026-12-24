@@ -261,10 +261,70 @@ TEST(Terrain_SplineSegmentMatchesUnrealBendAndRoll) {
     CheckReference(segment, segment.Subdivisions());
     CHECK(segment.Subdivisions() > 10);
 
-    // 시작은 점의 뒤로 나가고 끝은 앞에서 들어온다: roll의 부호가 둘 다 뒤집힌다.
-    segment.startTangent = -5000.0f;
-    segment.endTangent = 6000.0f;
+    // 시작은 점의 뒤로 나가고 끝은 앞에서 들어온다: 같은 곡선이고 roll의 부호가 둘 다 뒤집힌다.
+    segment.start.rotation = Rotator<double>(-10.0, 180.0, 20.0);
+    segment.end.rotation = Rotator<double>(5.0, -100.0, -35.0);
+    segment.startTangent = -7000.0f;
+    segment.endTangent = 7000.0f;
     CheckReference(segment, segment.Subdivisions());
+}
+
+// 곡률보다 넓은 segment의 옆선 여덟을 모두 고치는지 본다. 첫째는 왼쪽 넷이, 거울에 비친 둘째는
+// 오른쪽 넷이 겹친다.
+TEST(Terrain_SplineSegmentFixesEverySide) {
+    Vec3d TerrainSplineCurvePoint::* const leftSides[] = {
+        &TerrainSplineCurvePoint::left, &TerrainSplineCurvePoint::falloffLeft,
+        &TerrainSplineCurvePoint::layerLeft, &TerrainSplineCurvePoint::layerFalloffLeft};
+    Vec3d TerrainSplineCurvePoint::* const rightSides[] = {
+        &TerrainSplineCurvePoint::right, &TerrainSplineCurvePoint::falloffRight,
+        &TerrainSplineCurvePoint::layerRight, &TerrainSplineCurvePoint::layerFalloffRight};
+    for (const double mirror : {1.0, -1.0}) {
+        ReferenceSegment segment;
+        segment.start = PointAt(Vec3d(0.0, 0.0, 0.0), Rotator<double>(10.0, 0.0, 20.0 * mirror));
+        segment.end = PointAt(Vec3d(6000.0, 4000.0 * mirror, 900.0),
+                              Rotator<double>(-5.0, 80.0 * mirror, -35.0 * mirror));
+        for (TerrainSplinePointValues* const point : {&segment.start, &segment.end}) {
+            point->width = 1500.0f;
+            point->sideFalloff = 500.0f;
+            point->layerWidthRatio = 1.2f;
+        }
+
+        segment.startTangent = -5000.0f;
+        segment.endTangent = 6000.0f;
+
+        SystemAllocator allocator;
+        TerrainSplineNetwork network;
+        REQUIRE(FillNetwork(segment, network));
+        Array<TerrainSplineCurvePoint> points(allocator);
+        REQUIRE(BuildTerrainSplineSegmentPoints(network, 0, points));
+        Array<TerrainSplineCurvePoint> expected(allocator);
+        for (usize index = 0; index < points.Size(); ++index) {
+            const double key = static_cast<double>(index) / static_cast<double>(points.Size() - 1);
+            REQUIRE(expected.TryPushBack(segment.At(key)));
+        }
+
+        for (const auto& sides : {leftSides, rightSides}) {
+            const bool isReversed = (sides == leftSides) == (mirror > 0.0);
+            for (usize side = 0; side < 4; ++side) {
+                Vec3d TerrainSplineCurvePoint::* const place = sides[side];
+                CHECK(FixTerrainSplineSelfIntersection(
+                    Span<TerrainSplineCurvePoint>(expected.Data(), expected.Size()), place));
+                double moved = 0.0;
+                for (usize index = 0; index < points.Size(); ++index) {
+                    const double key =
+                        static_cast<double>(index) / static_cast<double>(points.Size() - 1);
+                    moved =
+                        math::Max(moved, (points[index].*place - segment.At(key).*place).Length());
+                }
+
+                CHECK((moved > 1.0) == isReversed);
+            }
+        }
+
+        for (usize index = 0; index < points.Size(); ++index) {
+            CHECK(IsNearReference(points[index], expected[index]));
+        }
+    }
 }
 
 TEST(Terrain_SplineEndFalloffStopsWhereAnotherSegmentStarts) {
@@ -446,6 +506,17 @@ TEST(Terrain_SplineShapeSkipsBrokenValues) {
           ErrorCode::InvalidArgument);
     CHECK(BuildTerrainSplineSegmentPoints(network, 1, points).Error() ==
           ErrorCode::InvalidArgument);
+
+    // 유한한 폭의 합이 넘치는 segment와 없어진 점도 건너뛴다.
+    network.points[2] = network.points[0];
+    network.points[2].isMissing = true;
+    network.points[1].width = 3.0e38f;
+    network.points[1].layerWidthRatio = 100.0f;
+    REQUIRE(shape.Build(network));
+    CHECK(shape.SkippedCount() == 5);
+    CHECK(shape.Point(1) == nullptr && shape.Point(2) == nullptr);
+    CHECK(shape.SegmentPoints(0).IsEmpty());
+    CHECK(shape.Bounds().min.IsFinite() && shape.Bounds().max.IsFinite());
 
     shape.Clear();
     CHECK(shape.PointCount() == 0 && shape.Bounds().IsEmpty() && shape.SkippedCount() == 0);

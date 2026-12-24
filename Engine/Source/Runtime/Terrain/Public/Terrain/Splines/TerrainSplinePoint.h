@@ -78,7 +78,7 @@ public:
     // InvalidArgument(유한하지 않은 값, 범위 밖 — 아무것도 바꾸지 않는다).
     Result<void> SetValues(const TerrainSplinePointValues& values) noexcept;
 
-    // values가 필드의 범위 안이고 유한한지다.
+    // values가 있는 점의 값이고, 필드의 범위 안이고 유한한지다.
     static bool IsValid(const TerrainSplinePointValues& values) noexcept;
 };
 

@@ -20,8 +20,8 @@ class ROCKS_TERRAIN_API TerrainSplineShape {
 public:
     TerrainSplineShape() noexcept;
 
-    // network에서 다시 만든다. 점이 없거나 유한하지 않은 값이 있는 segment와 점은 비우고 센다
-    // (SkippedCount). 오류: 할당 실패(비운다).
+    // network에서 다시 만든다. 없어진 점, 유한하지 않은 값이 있는 점과 그것에 이은 segment는 비우고
+    // 센다 (SkippedCount). 오류: 할당 실패(비운다).
     Result<void> Build(const TerrainSplineNetwork& network) noexcept;
 
     void Clear() noexcept;
@@ -34,7 +34,7 @@ public:
         return segmentEnds_.Size();
     }
 
-    // 점 하나의 모양이다. 그 점의 값이 유한하지 않으면 null이다. 범위 밖은 Fatal이다.
+    // 점 하나의 모양이다. 그 점이 없어졌거나 값이 유한하지 않으면 null이다. 범위 밖은 Fatal이다.
     const TerrainSplineCurvePoint* Point(usize point) const noexcept;
 
     // segment를 나눈 점들이다. 만들지 못한 segment는 비어 있다. 범위 밖은 Fatal이다.

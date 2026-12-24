@@ -545,8 +545,9 @@ protected:
     }
 
     // 캐시한 bounds를 버린다(다음 Bounds()가 CalcBounds를 다시 부른다 — UE UpdateBounds). 기하
-    // 데이터(Shape 크기 등)가 바뀐 setter가 부른다.
-    void InvalidateBounds() noexcept {
+    // 데이터(Shape 크기 등)가 바뀐 setter가 부른다. 물을 때 기하를 다시 만드는 component가 부를 수
+    // 있게 const다.
+    void InvalidateBounds() const noexcept {
         boundsDirty_ = true;
     }
 

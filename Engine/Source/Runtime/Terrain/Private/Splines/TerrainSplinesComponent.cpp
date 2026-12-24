@@ -10,6 +10,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Move.h>
@@ -40,6 +41,11 @@ struct SplineLineOutput {
     }
 };
 
+// 목록에 남은 객체가 없어진 오류다. 빈 자리와 같게 다룬다.
+bool IsGoneSplineObject(ErrorCode error) noexcept {
+    return error == ErrorCode::Destroyed || error == ErrorCode::StaleHandle;
+}
+
 } // namespace
 
 TerrainSplinesComponent::TerrainSplinesComponent(Allocator& allocator) noexcept
@@ -61,14 +67,15 @@ Result<void> TerrainSplinesComponent::CopyNetwork(TerrainSplineNetwork& out) con
     World& world = GetWorld();
     for (const ObjectHandle handle : points.View()) {
         TerrainSplinePointValues values;
+        values.isMissing = true;
         if (!handle.IsNull()) {
             auto read = world.With<TerrainSplinePoint>(
                 handle, [](TerrainSplinePoint& point) noexcept { return point.Values(); });
-            if (!read) {
+            if (read) {
+                values = read.Value();
+            } else if (!IsGoneSplineObject(read.Error())) {
                 return Result<void>::Failure(read.Error());
             }
-
-            values = read.Value();
         }
 
         if (auto added = out.points.TryPushBack(values); !added) {
@@ -77,9 +84,9 @@ Result<void> TerrainSplinesComponent::CopyNetwork(TerrainSplineNetwork& out) con
     }
 
     const auto indexOf = [this](ObjectHandle point) noexcept {
-        const usize index = point.IsNull() ? IndexNone : points.IndexOf(point);
-        return index == IndexNone ? TerrainSplineSegmentValues::NoPoint
-                                  : static_cast<uint32>(index);
+        const usize index = point.IsNull() ? points.Size() : points.IndexOf(point);
+        return index == points.Size() ? TerrainSplineSegmentValues::NoPoint
+                                      : static_cast<uint32>(index);
     };
     for (const ObjectHandle handle : segments.View()) {
         TerrainSplineSegmentValues values;
@@ -94,7 +101,7 @@ Result<void> TerrainSplinesComponent::CopyNetwork(TerrainSplineNetwork& out) con
                     values.raisesTerrain = segment.raisesTerrain;
                     values.lowersTerrain = segment.lowersTerrain;
                 });
-            if (!read) {
+            if (!read && !IsGoneSplineObject(read.Error())) {
                 return Result<void>::Failure(read.Error());
             }
         }
@@ -119,6 +126,8 @@ Result<const TerrainSplineShape*> TerrainSplinesComponent::Shape() const noexcep
     }
 
     hasShape_ = false;
+    ++shapeRevision_;
+    InvalidateBounds();
     if (auto built = shape_.Build(network); !built) {
         return Out::Failure(built.Error());
     }

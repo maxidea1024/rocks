@@ -48,7 +48,7 @@ Result<void> TerrainSplinePoint::SetValues(const TerrainSplinePointValues& value
 }
 
 bool TerrainSplinePoint::IsValid(const TerrainSplinePointValues& values) noexcept {
-    return values.IsFinite() && values.width >= TerrainSplinePointValues::MinWidth &&
+    return values.IsUsable() && values.width >= TerrainSplinePointValues::MinWidth &&
            values.layerWidthRatio >= TerrainSplinePointValues::MinLayerWidthRatio &&
            values.sideFalloff >= 0.0f && IsSplineFactor(values.leftSideFalloffFactor) &&
            IsSplineFactor(values.rightSideFalloffFactor) &&

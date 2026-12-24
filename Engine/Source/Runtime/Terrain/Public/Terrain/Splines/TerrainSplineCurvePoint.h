@@ -21,6 +21,12 @@ struct TerrainSplineCurvePoint {
     Vec3d layerFalloffRight;
     // 곡선 끝에서의 감쇠 값이다. 0이면 끝이고 1 이상이면 감쇠가 없다.
     float startEndFalloff = 1.0f;
+
+    // 가운데와 감쇠의 끝 네 자리가 유한한지다. 안쪽 자리는 그 사이에 있다.
+    bool HasFiniteEdges() const noexcept {
+        return center.IsFinite() && falloffLeft.IsFinite() && falloffRight.IsFinite() &&
+               layerFalloffLeft.IsFinite() && layerFalloffRight.IsFinite();
+    }
 };
 
 } // namespace rocks
