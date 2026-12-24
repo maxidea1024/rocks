@@ -360,7 +360,25 @@ TEST(UnrealExchangeAnimMontage_Warnings) {
         // 이름이 같은 커브가 있어야 시간을 늘인다. 대소문자는 가리지 않는다.
         const JsonEdit stretched{"settings.TimeStretchCurveName", R"("GLOW")"};
         Attempt found(allocator, env, Span<const JsonEdit>(&stretched, 1));
-        CHECK(found.Built() && found.composition.Spec().timeStretchCurve == "Glow");
+        CHECK(found.Built() && found.composition.Spec().timeStretchCurve == "Glow" &&
+              found.composition.Warnings().IsEmpty());
+        // 굽기 설정이 기본값과 다르면 알린다. 커브를 쓰지 않으면 상관없다.
+        constexpr StringView Bakes[] = {R"({"SamplingRate": 240})",
+                                        R"({"CurveValueMinPrecision": 0.05})"};
+        for (const StringView bake : Bakes) {
+            const JsonEdit edits[] = {stretched, {"settings.TimeStretchCurve", bake}};
+            Attempt custom(allocator, env, edits);
+            CHECK(custom.Built() && custom.composition.Spec().timeStretchCurve == "Glow" &&
+                  custom.OnlyWarns(RowOf("TimeStretchCurve"), 1));
+            Attempt unused(allocator, env, Span<const JsonEdit>(&edits[1], 1));
+            CHECK(unused.Built() && unused.composition.Warnings().IsEmpty());
+        }
+
+        const JsonEdit broken[] = {stretched,
+                                   {"settings.TimeStretchCurve", R"({"SamplingRate": "x"})"}};
+        Attempt corrupt(allocator, env, broken);
+        CHECK(corrupt.Failed(AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData,
+                             RowOf("TimeStretchCurve")));
         Attempt missing(allocator, env, {});
         CHECK(missing.Built() && missing.composition.Spec().timeStretchCurve.IsEmpty());
 

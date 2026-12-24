@@ -77,6 +77,15 @@ TEST(CompositionStretch_Bake) {
                   {{0.0, 1.0f}, {1.5, 0.98f}}));
     // 길이가 1/60초의 배수가 아니면 표본을 고르게 벌린다. 1.01초는 60개이고 31번째가 0.505초다.
     CHECK(BakesTo(allocator, {{0.0f, 0.0f}, {0.5f, 1.0f}}, 1.01f, {{0.0, 0.0f}, {0.505, 1.0f}}));
+    // 0.7은 float에서 조금 작아지지만 표본은 42개 그대로다.
+    CHECK(BakesTo(allocator, {{0.0f, 0.0f}, {0.5f, 1.0f}}, 0.7f, {{0.0, 0.0f}, {0.5, 1.0f}}));
+    // 표본과 같은 시간의 키는 반올림이 있어도 그 표본부터다.
+    for (uint32 index = 1; index < 60; ++index) {
+        const double time = static_cast<double>(index) / 60.0;
+        CHECK(BakesTo(allocator, {{0.0f, 0.0f}, {static_cast<float>(time), 1.0f}}, 1.0f,
+                      {{0.0, 0.0f}, {time, 1.0f}}));
+    }
+
     // 마지막 표본도 쓴다. 0.1초는 표본이 여섯이고 마지막은 0.0833초다.
     CHECK(BakesTo(allocator, {{0.0f, 1.0f}, {0.08f, 0.0f}}, 0.1f,
                   {{0.0, 1.0f}, {0.1 * 5.0 / 6.0, 0.0f}}));

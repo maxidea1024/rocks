@@ -104,9 +104,10 @@ struct AnimationCompositionImportSpec {
 | `BlendProfileIn`, `BlendProfileOut` | `blendIn.boneProfile`, `blendOut.boneProfile` | 코드가 본다(21.8절) |
 | `SyncGroup` | 없음 | 비어 있지 않으면 경고. ACM11 |
 | `TimeStretchCurveName` | `timeStretchCurve` | 그 이름의 커브가 `data.curves`에 있을 때만 옮긴다(이름은 대소문자를 가리지 않고, 커브의 이름을 쓴다). 커브가 없으면 UE도 쓰지 않으므로 비운다 |
+| `TimeStretchCurve` | 없음 | 구운 표식은 버린다. 커브를 옮기는데 `SamplingRate`가 60이 아니거나 `CurveValueMinPrecision`이 0.01이 아니면 경고한다(Rocks는 기본값으로만 굽는다) |
 | `MetaData`, `ParentAsset`, `AssetMappingTable` | 없음 | 비어 있지 않으면 경고 |
 | `bEnableRootMotionTranslation`, `bEnableRootMotionRotation`, `RootMotionRootLock` | 없음 | UE 4.5에서 없어진 설정. 앞의 둘 가운데 하나라도 켜졌으면 경고. UE가 로드할 때 클립에 옮겨 적는다 |
-| `bLoop`, `SyncSlotIndex`, `MarkerData`, `BranchingPointMarkers`, `BranchingPointStateNotifyIndices`, `TimeStretchCurve`(구운 파생 값), `CommonTargetFrameRate`, `SequenceLength`, `PreviewBasePose`, `PreviewPoseAsset`, `PreviewSkeletalMesh`, `AssetUserData`, `ThumbnailInfo` | 버림 | 파생 값이거나 편집기 값, montage가 쓰지 않는 값 |
+| `bLoop`, `SyncSlotIndex`, `MarkerData`, `BranchingPointMarkers`, `BranchingPointStateNotifyIndices`, `CommonTargetFrameRate`, `SequenceLength`, `PreviewBasePose`, `PreviewPoseAsset`, `PreviewSkeletalMesh`, `AssetUserData`, `ThumbnailInfo` | 버림 | 파생 값이거나 편집기 값, montage가 쓰지 않는 값 |
 
 - `BlendOption`이 `Custom`인데 `CustomCurve`가 null이면 UE는 말없이 Linear로 재생한다. Rocks는 그런 에셋을 거부하므로 `Linear`로 옮기고 경고를 낸다. 보이는 결과는 같다. 곡선을 가리키지만 묶음에서 옮겨지지 않았으면 `Custom`으로 두고 21.5절의 검증이 알린다.
 - 버린 이벤트 속성은 클립과 같이 `EventPropertiesDropped`로 센다.

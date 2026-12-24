@@ -603,9 +603,16 @@ TEST(CompositionTimeline_End) {
 
     // 반올림이 있어도 구한 시간에 위치를 구하면 끝에 닿아 있다.
     REQUIRE(fixture.Build({{"A", 0.0f, "C"}, {"B", 0.3f, ""}, {"C", 0.71f, "B"}}, 1.13f));
+    // 시간을 늘여도 같다.
     constexpr float Rates[] = {0.1f, 0.7f, 1.0f, 3.3f};
-    for (const float rate : Rates) {
-        const AnimationCompositionStart from = StartAt(0, 0.1f, rate);
+    constexpr AnimationCompositionStretchMarker Markers[] = {
+        {0.0, 0.2f}, {0.25, 0.0f}, {0.5, 1.0f}};
+    AnimationCompositionStretch stretch(fixture.allocator);
+    for (uint32 index = 0; index < 2 * sizeof(Rates) / sizeof(Rates[0]); ++index) {
+        const float rate = Rates[index / 2];
+        AnimationCompositionStart from = StartAt(0, 0.1f, rate);
+        REQUIRE(stretch.Update(Markers, fixture.timeline.Length(), rate));
+        from.stretch = index % 2 == 0 ? nullptr : &stretch;
         const auto found = FindAnimationCompositionEnd(fixture.timeline, from);
         REQUIRE(found);
         CHECK(fixture.IsEndedAt(from, found->endedAt, 1, 0.71f, found->endedAt));

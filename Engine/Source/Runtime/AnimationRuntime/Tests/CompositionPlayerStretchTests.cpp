@@ -103,6 +103,63 @@ TEST(CompositionPlayerStretch_RateAndPause) {
     CHECK(fixture.IsAt(handle, "B", 1.125f));
 }
 
+// 옮긴 자리에서도 그 구간의 빠르기를 쓴다.
+TEST(CompositionPlayerStretch_Moves) {
+    StretchPlayerFixture fixture;
+    REQUIRE(fixture.ready && fixture.AddEvent(*fixture.data, 1.375f, 0.0f, false));
+    const AnimationCompositionHandle handle = fixture.PlayAt(Faster);
+    REQUIRE(fixture.Frame(0.25) && fixture.player.JumpToSection(handle, fixture.N("B")) &&
+            fixture.Frame(0.125));
+    CHECK(fixture.IsAt(handle, "B", 1.25f));
+    REQUIRE(fixture.player.SetPosition(handle, 0.5f, false) && fixture.Frame(0.25));
+    CHECK(fixture.IsAt(handle, "A", 0.75f) && fixture.EventsAre({}));
+    REQUIRE(fixture.player.SetPosition(handle, 1.5f, true) && fixture.Frame(0.0625));
+    CHECK(fixture.IsAt(handle, "B", 1.625f) &&
+          fixture.EventsAre({{handle.id, Phase::Triggered, 1.375f, false}}));
+}
+
+// 블렌드 아웃을 시작하는 시간은 실제로 흐르는 시간이다. 역재생도 같다.
+TEST(CompositionPlayerStretch_BlendOutTime) {
+    StretchPlayerFixture fixture;
+    REQUIRE(fixture.ready);
+    fixture.data->blendOutTriggerTime = 0.125f;
+    const AnimationCompositionHandle trigger = fixture.PlayAt(Faster);
+    REQUIRE(fixture.Frame(1.3125));
+    CHECK(fixture.IsIn(trigger, BlendPhase::In));
+    REQUIRE(fixture.Frame(0.125));
+    CHECK(fixture.IsAt(trigger, "B", 1.875f) && fixture.IsIn(trigger, BlendPhase::AutoOut) &&
+          fixture.HasWeight(trigger, 0.75f));
+
+    fixture.player.EndAll();
+    fixture.data->blendOutTriggerTime = -1.0f;
+    AnimationCompositionPlaySettings settings;
+    settings.playRate = -Faster;
+    settings.startPosition = 2.0f;
+    const AnimationCompositionHandle reverse = fixture.Play(fixture.data, settings);
+    REQUIRE(fixture.Frame(0.25));
+    CHECK(fixture.IsAt(reverse, "B", 1.5f));
+    REQUIRE(fixture.Frame(0.9375));
+    CHECK(fixture.IsAt(reverse, "A", 0.3125f) && fixture.IsIn(reverse, BlendPhase::In));
+    REQUIRE(fixture.Frame(0.125));
+    CHECK(fixture.IsAt(reverse, "A", 0.1875f) && fixture.IsIn(reverse, BlendPhase::AutoOut) &&
+          fixture.HasWeight(reverse, 0.75f));
+    REQUIRE(fixture.Frame(0.25));
+    CHECK(!fixture.player.Find(reverse));
+}
+
+// 구간만으로 맞출 수 없는 배율이다. 앞 1초가 0.990099초, 뒤가 나머지고 전체는 1초다.
+TEST(CompositionPlayerStretch_BeyondLimits) {
+    StretchPlayerFixture fixture;
+    REQUIRE(fixture.ready);
+    const AnimationCompositionHandle handle = fixture.PlayAt(2.0f);
+    REQUIRE(fixture.Frame(0.5));
+    CHECK(fixture.IsAt(handle, "A", 0.505f));
+    REQUIRE(fixture.Frame(0.495));
+    CHECK(fixture.IsAt(handle, "B", 1.495f));
+    REQUIRE(fixture.Frame(0.0625));
+    CHECK(!fixture.player.Find(handle));
+}
+
 // 반복하는 섹션의 한 바퀴도 늘어난 시간이다.
 TEST(CompositionPlayerStretch_Loop) {
     StretchPlayerFixture fixture;
@@ -137,6 +194,29 @@ TEST(CompositionPlayerStretch_Events) {
     }));
     // 남은 0.25초는 1/3배로 간다.
     CHECK(fixture.IsAt(changed, "B", 1.25f + 0.25f / 3.0f));
+}
+
+// 구간 이벤트도 늘어난 시간에 시작하고 끝난다. 0.5와 1.5는 0.5초와 1.25초에 지난다.
+TEST(CompositionPlayerStretch_StateEvents) {
+    StretchPlayerFixture fixture;
+    REQUIRE(fixture.ready && fixture.AddEvent(*fixture.data, 0.5f, 1.0f, false));
+    REQUIRE(!fixture.PlayAt(Faster).IsNull());
+    const auto count = [&](Phase phase) noexcept {
+        uint32 found = 0;
+        for (const SeenEvent& event : fixture.events) {
+            found += event.phase == phase ? 1 : 0;
+        }
+
+        return found;
+    };
+    REQUIRE(fixture.Frame(0.4375));
+    CHECK(count(Phase::Began) == 0);
+    REQUIRE(fixture.Frame(0.125));
+    CHECK(count(Phase::Began) == 1);
+    REQUIRE(fixture.Frame(0.625));
+    CHECK(count(Phase::Ended) == 0);
+    REQUIRE(fixture.Frame(0.125));
+    CHECK(count(Phase::Began) == 1 && count(Phase::Ended) == 1);
 }
 
 // 프레임을 어떻게 나눠도 이벤트와 통지가 같다.

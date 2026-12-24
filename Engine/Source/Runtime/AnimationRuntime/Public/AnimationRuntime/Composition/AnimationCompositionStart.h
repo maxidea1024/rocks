@@ -17,6 +17,7 @@ struct AnimationCompositionStart {
     float rate = 1.0f;
     // 시간 늘이기다(5.5절). rate로 만든 것이어야 하고 이 값을 쓰는 동안 살아 있어야 한다. 비어
     // 있으면 모든 구간의 빠르기가 같다.
+    // rate가 0이면 읽지 않는다.
     const AnimationCompositionStretch* stretch = nullptr;
 };
 

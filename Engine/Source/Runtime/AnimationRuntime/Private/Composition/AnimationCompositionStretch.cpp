@@ -1,3 +1,4 @@
+#include <Animation/Composition/AnimationCompositionValidation.h>
 #include <AnimationRuntime/Composition/AnimationCompositionStretch.h>
 #include <Base/NumericLimits.h>
 #include <Core/Assert.h>
@@ -99,7 +100,9 @@ BakeAnimationCompositionStretch(const TangentCurve& curve, float length,
     }
 
     const double exactLength = static_cast<double>(length);
-    const double counted = math::Floor(exactLength * SamplesPerSecond);
+    // float로 줄어든 길이가 표본 하나를 잃지 않게 조금 넘는 것을 받는다.
+    const double counted =
+        math::Floor((exactLength + AnimationCompositionTimeTolerance) * SamplesPerSecond);
     if (counted > static_cast<double>(NumericLimits<uint32>::Max())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -109,7 +112,9 @@ BakeAnimationCompositionStretch(const TangentCurve& curve, float length,
         return exactLength * static_cast<double>(index) / static_cast<double>(count);
     };
     const auto valueAt = [&](uint32 index) noexcept {
-        const float value = curve.Evaluate(static_cast<float>(positionAt(index)));
+        // 표본 시간이 반올림 때문에 같은 시간의 키보다 앞서지 않게 조금 뒤를 읽는다.
+        const double time = positionAt(index) + AnimationCompositionTimeTolerance;
+        const float value = curve.Evaluate(math::Min(static_cast<float>(time), length));
         // 비교 방향 덕분에 NaN은 0이다.
         return value > 0.0f ? math::Min(value, NumericLimits<float>::Max()) : 0.0f;
     };

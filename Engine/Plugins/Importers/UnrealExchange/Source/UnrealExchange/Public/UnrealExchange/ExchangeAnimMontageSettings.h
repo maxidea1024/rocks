@@ -23,7 +23,8 @@ enum class ExchangeAnimMontageSettingRow : uint32 {
     BlendModeOut = 8,
     BlendProfileIn = 9,
     BlendProfileOut = 10,
-    CompositeSections = 11
+    CompositeSections = 11,
+    TimeStretchCurve = 12
 };
 
 ROCKS_UNREALEXCHANGE_API Span<const ExchangeSettingRow> ExchangeAnimMontageSettingRows() noexcept;

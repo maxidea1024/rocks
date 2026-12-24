@@ -11,6 +11,10 @@ namespace rocks {
 
 namespace exchange_animation_composition {
 
+// UE FTimeStretchCurve(TimeStretchCurve.h)의 기본값이다.
+constexpr float DefaultStretchSamplingRate = 60.0f;
+constexpr float DefaultStretchValuePrecision = 0.01f;
+
 using namespace exchange_detail;
 using SettingRow = ExchangeAnimMontageSettingRow;
 
@@ -287,6 +291,23 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
         return Result<void>::Success();
     }
 
+    // Rocks는 시간 늘이기 커브를 UE의 기본 설정으로만 굽는다. 다른 설정이면 알린다.
+    Result<void> CheckStretchBake() noexcept {
+        using namespace exchange_animation_composition;
+        const JsonValue bake = Member(input.asset->settings, "TimeStretchCurve");
+        float samplingRate = DefaultStretchSamplingRate;
+        float valuePrecision = DefaultStretchValuePrecision;
+        if (!OptFloat(Member(bake, "SamplingRate"), samplingRate) ||
+            !OptFloat(Member(bake, "CurveValueMinPrecision"), valuePrecision)) {
+            return Corrupt(static_cast<uint64>(SettingRow::TimeStretchCurve));
+        }
+
+        const bool isDefault = samplingRate == DefaultStretchSamplingRate &&
+                               valuePrecision == DefaultStretchValuePrecision;
+        return isDefault ? Result<void>::Success()
+                         : WarnRow(SettingRow::TimeStretchCurve, "TimeStretchCurve");
+    }
+
     Result<void> ReadSettings() noexcept {
         using namespace exchange_animation_composition;
         const JsonValue root = out.translated_.Root();
@@ -342,6 +363,12 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
         for (const ClipImportCurve& curve : out.curves_) {
             if (EqualsIgnoringAsciiCase(curve.name, stretch)) {
                 spec.timeStretchCurve = curve.name;
+            }
+        }
+
+        if (!spec.timeStretchCurve.IsEmpty()) {
+            if (auto checked = CheckStretchBake(); !checked) {
+                return checked;
             }
         }
 

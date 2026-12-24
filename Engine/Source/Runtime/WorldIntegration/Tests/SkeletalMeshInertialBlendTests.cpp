@@ -232,7 +232,7 @@ TEST(SkeletalMeshInertialBlend_AfterLeader) {
     enum class Order : uint8 {
         Unticked,
         Ticked,
-        // 따르는 동안 재생하고 같은 프레임에 푼다.
+        // 재생하고 같은 프레임에 따른다. 요청은 풀 때까지 기다린다.
         PlayedFirst
     };
     for (const Order order : {Order::Unticked, Order::Ticked, Order::PlayedFirst}) {
@@ -245,10 +245,10 @@ TEST(SkeletalMeshInertialBlend_AfterLeader) {
                 return c.SetLeaderPoseComponent(target).IsOk();
             });
         };
-        REQUIRE(!leader.IsNull() && follow(leader));
-        REQUIRE(order != Order::Ticked || rig.Tick(HalfBlend));
         const bool isPlayedFirst = order == Order::PlayedFirst;
         REQUIRE(!isPlayedFirst || !rig.Play(Attack).IsNull());
+        REQUIRE(!leader.IsNull() && follow(leader));
+        REQUIRE(order == Order::Unticked || (rig.Tick(HalfBlend) && rig.Tick(HalfBlend)));
         REQUIRE(follow(ObjectHandle{}));
         CHECK(rig.IsReference());
         REQUIRE((isPlayedFirst || !rig.Play(Attack).IsNull()) && rig.Tick(HalfBlend));

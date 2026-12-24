@@ -71,7 +71,8 @@ TEST(CompositionData_Read) {
     // Heat는 0초의 1에서 1초의 2까지 곧게 오른다. 세기는 0.5에서 1이고, 이웃한 표본은 0.0083 차이라
     // 하나씩 걸러 남는다.
     REQUIRE(data.stretchMarkers.Size() == 31);
-    CHECK(data.stretchMarkers[0].position == 0.0 && data.stretchMarkers[0].strength == 0.5f);
+    CHECK(data.stretchMarkers[0].position == 0.0 &&
+          Near(data.stretchMarkers[0].strength, 0.5f, 1.0e-3f));
     CHECK(Near(data.stretchMarkers[1].position, 2.0 / 60.0, 1.0e-9) &&
           data.stretchMarkers[30].position == 1.0 && data.stretchMarkers[30].strength == 1.0f);
 
