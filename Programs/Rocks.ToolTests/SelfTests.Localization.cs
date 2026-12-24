@@ -21,6 +21,8 @@ internal static partial class SelfTests
             Verify.Equal(CldrTables.Generate(options.Root), CldrTables.Generate(options.Root), "CLDR table generator is not deterministic");
             Verify.Equal(CldrTables.GenerateNames(options.Root), CldrTables.GenerateNames(options.Root),
                 "CLDR name table generator is not deterministic");
+            Verify.Equal(CldrTables.GenerateDates(options.Root), CldrTables.GenerateDates(options.Root),
+                "CLDR date table generator is not deterministic");
         });
 
         suite.Add("Policy.CldrTablesDetectEdits", () =>
@@ -35,7 +37,7 @@ internal static partial class SelfTests
                 File.Copy(file, temporary.FilePath(relative));
             }
 
-            Verify.That(CldrTables.Check(temporary.Root).Count == 4, "missing generated CLDR tables escaped audit");
+            Verify.That(CldrTables.Check(temporary.Root).Count == 5, "missing generated CLDR tables escaped audit");
             Verify.That(CldrTables.Run(temporary.Root, write: true), "generator must write missing CLDR tables");
             NoFailures(CldrTables.Check(temporary.Root));
             Verify.That(!CldrTables.Run(temporary.Root, write: false), "fresh CLDR tables must not be reported stale");
@@ -45,6 +47,8 @@ internal static partial class SelfTests
             Verify.That(CldrTables.Check(temporary.Root).Count == 2, "edited generated CLDR rule tables escaped audit");
             File.AppendAllText(temporary.FilePath(CldrTables.NamesOutputPath), "// edited\n");
             Verify.That(CldrTables.Check(temporary.Root).Count == 3, "edited generated CLDR name tables escaped audit");
+            File.AppendAllText(temporary.FilePath(CldrTables.DatesOutputPath), "// edited\n");
+            Verify.That(CldrTables.Check(temporary.Root).Count == 4, "edited generated CLDR date tables escaped audit");
 
             string likely = Path.Combine(library, "cldr-49.0.0", "cldr-core", "supplemental", "likelySubtags.json");
             File.AppendAllText(temporary.FilePath(likely), " ");
@@ -80,8 +84,35 @@ internal static partial class SelfTests
             Verify.That(CldrTables.ParseDecimalPattern("#,##,##0.###") == (3, 2), "Indian grouping is 3 and 2");
             foreach (string pattern in new[] { "#0.###", "#,##0.00", "#,##0.###;-#,##0.###", "¤#,##0.###", "#,##0", "#,#####0.###" })
             {
-                ExpectCldrFailure(() => CldrTables.ParseDecimalPattern(pattern), "decimal pattern", pattern);
+                ExpectCldrFailure(() => CldrTables.ParseDecimalPattern(pattern), "number pattern", pattern);
             }
+
+            Verify.That(CldrTables.ParsePercentPattern("#,##0%") == ("", "%", 3, 3), "a trailing percent sign is a suffix");
+            Verify.That(CldrTables.ParsePercentPattern("%\u00A0#,##,##0") == ("%\u00A0", "", 3, 2), "a leading percent sign is a prefix");
+            foreach (string pattern in new[] { "#,##0", "%#,##0%", "#,##0 %", "#,##0pct%", "#0%", "#,##0.0%", "%", "" })
+            {
+                ExpectCldrFailure(() => CldrTables.ParsePercentPattern(pattern), "pattern", pattern);
+            }
+
+            Verify.Equal("d|MMMM|y", string.Join('|', CldrTables.DatePatternFields("d 'de' MMMM 'd''y' y")), "quoted letters are not fields");
+            Verify.Equal("EEEE", CldrTables.CheckDatePattern("EEEE, d MMMM y", time: false, full: true), "a full date may name the weekday");
+            Verify.Equal("", CldrTables.CheckDatePattern("h:mm:ss a", time: true, full: false), "a time has no weekday");
+            foreach ((string pattern, bool time, bool full) in new[]
+                     {
+                         ("EEEE d", false, false), ("EEEE EEE d", false, true), ("LLLL y", false, false), ("yyyy", false, false), ("h:mm", false, false),
+                         ("HH:mm z", true, false), ("d H", true, false), ("mmm", true, false),
+                     })
+            {
+                ExpectCldrFailure(() => CldrTables.CheckDatePattern(pattern, time, full), "not supported there", pattern);
+            }
+
+            ExpectCldrFailure(() => CldrTables.CheckDatePattern("d 'de MMMM", time: false, full: false), "open quote", "an open quote");
+            string[] hours = CldrTables.ExpandDayPeriods([("night", "21:00", "06:00"), ("day", "06:00", "21:00")], "test");
+            Verify.That(hours[0] == "night" && hours[5] == "night" && hours[6] == "day" && hours[20] == "day" && hours[23] == "night",
+                "a period may cross midnight");
+            ExpectCldrFailure(() => CldrTables.ExpandDayPeriods([("a", "00:00", "13:00"), ("b", "12:00", "24:00")], "test"), "overlap", "overlap");
+            ExpectCldrFailure(() => CldrTables.ExpandDayPeriods([("a", "00:00", "12:00")], "test"), "without a name", "a gap");
+            ExpectCldrFailure(() => CldrTables.ExpandDayPeriods([("a", "00:30", "24:00")], "test"), "whole hour", "a half hour");
 
             Verify.That(CldrTables.CheckDigits("latn", "0123456789") == 1, "latn digits are one byte");
             Verify.That(CldrTables.CheckDigits("arab", "٠١٢٣٤٥٦٧٨٩") == 2, "arab digits are two bytes");
@@ -127,7 +158,9 @@ internal static partial class SelfTests
             Mutated("cldr-numbers-full/main/sr-Cyrl/numbers.json", "\"minimumGroupingDigits\": \"1\"", "\"minimumGroupingDigits\": \"2\"",
                 "share the key sr-Cyrl");
             Mutated("cldr-numbers-full/main/de/numbers.json", "\"standard\": \"#,##0.###\"", "\"standard\": \"#,##0.##\"",
-                "decimal pattern");
+                "number pattern");
+            Mutated("cldr-numbers-full/main/de/numbers.json", "\"standard\": \"#,##0\u00A0%\"", "\"standard\": \"#,##0\"", "percent pattern");
+            Mutated("cldr-dates-full/main/de/ca-gregorian.json", "\"dd.MM.yy\"", "\"dd.LL.yy\"", "uses field LL");
             Mutated("cldr-core/availableLocales.json", "\"pt-PT\",", "\"pt-PT\", \"pt-XX\",", "missing: cldr-numbers-full/main/pt-XX/numbers.json");
             // 언어 이름 테이블(LZ5e5b1, Docs/Design/Localization 8.4절): 패턴·구분자 자리표시 계약, 빈 이름.
             Mutated("cldr-localenames-full/main/en/localeDisplayNames.json", "\"localePattern\": \"{0} ({1})\"",

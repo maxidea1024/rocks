@@ -18,7 +18,10 @@ enum class TextKind : uint8 {
     Integer,
     // Format에 넘긴 숫자 인자다(정수·실수). 해석이 언어 규칙으로 표기하고 복수형을 고른다. source는
     // locale 독립 10진 표기다(비교·진단용).
-    Number
+    Number,
+    // Format에 넘긴 날짜·시각 인자다(5.7절). signedValue가 tick이고, wallClock이 거짓이면 UTC라
+    // 해석이 지역 시각으로 바꾼다. source는 비어 있다.
+    DateTime
 };
 
 // 숫자 인자의 값 종류다.
@@ -76,6 +79,8 @@ struct TextNode {
     int64 signedValue = 0;
     uint64 unsignedValue = 0;
     double realValue = 0.0;
+    // 날짜·시각 인자(DateTime)가 이미 벽시계 시각이다(TextWallClock).
+    bool wallClock = false;
     // intern한 Localized 노드의 서식 인자 목록이다(Format 대조가 원문을 다시 읽지 않게).
     Array<TextPatternArgument> patternArguments;
 };
@@ -219,13 +224,15 @@ Result<TextNode*> NewSignedTextNode(int64 value, TextKind kind) noexcept;
 // 부호 없는 정수·실수의 서식 숫자 인자(Number)다.
 Result<TextNode*> NewUnsignedTextNode(uint64 value) noexcept;
 Result<TextNode*> NewRealTextNode(double value) noexcept;
+// 날짜·시각 인자(DateTime)다. ticks는 DateTime 범위 안이다.
+Result<TextNode*> NewDateTimeTextNode(int64 ticks, bool wallClock) noexcept;
 
 Result<void> RetainText(TextNode*) noexcept;
 void ReleaseText(TextNode*) noexcept;
 Result<void> RetainCatalog(CatalogData*) noexcept;
 void ReleaseCatalog(CatalogData*) noexcept;
 // Format의 pattern과 인자를 대조한다(Docs/Design/Localization 4.6절). provided는 인자마다 넘긴 값의
-// 종류(Text 또는 Number)다. pattern이 원문 Text가 아니면 Fatal이다. 문법 오류·인자 불일치는
+// 종류(Text·Number·DateTime)다. pattern이 원문 Text가 아니면 Fatal이다. 문법 오류·인자 불일치는
 // pattern이 코드 문구(intern 노드·Invariant·FromValue)면 Error 로그 뒤 Fatal, 데이터(에셋
 // Localized)면 Error 로그와 false(호출자가 pattern 그대로를 돌려준다)다.
 bool FormatArgumentsMatchPattern(const TextNode& pattern, Span<const TextArgument> arguments,
