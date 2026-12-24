@@ -22,7 +22,11 @@
 #include <Tags/TagIdSet.h>
 #include <World/WorldTypes.h>
 
-namespace rocks::detail {
+namespace rocks {
+
+struct AbilityEffectQuery;
+
+namespace detail {
 
 class AbilitySystemState;
 struct AbilityWorldState;
@@ -62,6 +66,13 @@ public:
     // stacks만큼 뺀다. 남은 것이 없으면 지운다. 오류: 없는 효과면 NotFound, 0이면 InvalidArgument,
     // 수치를 세는 가운데면 Busy.
     Result<void> Remove(uint64 serial, uint32 stacks) noexcept;
+
+    // query에 맞는 효과마다 stacks만큼 뺀다. 고른 뒤에 뺀다. 반환: 뺀 효과의 수다. 오류(그대로):
+    // 0이면 InvalidArgument, 수치를 세는 가운데면 Busy, 고르지 못하면 MatchesQuery와 같다.
+    Result<uint32> RemoveMatching(const AbilityEffectQuery& query, uint32 stacks) noexcept;
+
+    // 자신의 태그나 주는 태그가 tags에 드는 효과를 모두 지운다. 반환과 오류는 위와 같다.
+    Result<uint32> RemoveWithTags(const tags::TagIdSet& tags) noexcept;
 
     // --- 붙은 효과 고치기 ---
 
@@ -105,6 +116,9 @@ public:
 
         return Result<void>::Success();
     }
+
+    // query에 맞는 효과의 번호를 붙은 순서로 out 끝에 더한다. 오류: MatchesQuery와 같다.
+    Result<void> Select(const AbilityEffectQuery& query, Array<uint64>& out) const noexcept;
 
     // 능력 체계의 지금(초)이다. 일정의 일을 하는 동안에는 그 일의 시각이다.
     double Now() const noexcept;
@@ -186,6 +200,8 @@ private:
 
     // spec은 이 적용만 쓴다.
     Result<AbilityEffectApplied> ApplyChecked(const SharedPtr<EffectSpecState>& spec) noexcept;
+    // 이 적용을 막는 면역이 있는 효과다. 없으면 null이다. 오류: 할당 실패.
+    Result<const ActiveEffect*> FindImmunity(const EffectSpecState& spec) const noexcept;
     // 규칙이 이 적용을 받는지다(5.2절). 게임 코드를 부른다.
     bool AllowsApplication(const SharedPtr<EffectSpecState>& spec) noexcept;
     Result<AbilityEffectApplied> ApplyOwned(const SharedPtr<EffectSpecState>& spec) noexcept;
@@ -195,6 +211,18 @@ private:
     Result<AbilityEffectApplied> AttachStacks(const SharedPtr<EffectSpecState>& spec,
                                               ActiveEffect* found) noexcept;
     void ApplyOverflow(const EffectSpecState& spec) noexcept;
+    // 적용 값 spec의 EffectRemoveOther 규칙을 한다.
+    void RemoveOthers(const EffectSpecState& spec) noexcept;
+    // 적용할 때 이어지는 효과를 건다(5.8절). effect는 spec이 붙은 효과다. 즉시 효과면 null이다.
+    void ApplyLinks(const EffectSpecState& spec, ActiveEffect* effect) noexcept;
+    // 떨어진 효과에 이어지는 효과를 건다.
+    void ApplyCompletion(const ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
+    // 함께 떨어질 효과를 뺀다.
+    void RemoveLinked(const ActiveEffect& effect) noexcept;
+    // spec이 이어서 부르는 효과 하나를 건다. 오류면 Error를 남긴다. 반환: 붙은 효과다. 붙지
+    // 않았으면 비었다.
+    AbilityEffectHandle ApplyLinked(const EffectSpecState& spec, uint32 index,
+                                    EffectSpecState::LinkedData data) noexcept;
     // 같은 효과가 붙어 있어 쌓을 자리다. 없으면 null이다.
     ActiveEffect* FindStack(const EffectSpecState& spec) noexcept;
     // 기간과 주기를 셈한다. 오류: InvalidArgument(까닭은 로그에 있다).
@@ -215,6 +243,10 @@ private:
     void RestartDuration(ActiveEffect& effect) noexcept;
     void RestartPeriod(ActiveEffect& effect) noexcept;
     void RemoveAll(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
+    // stacks만큼 뺀다. 남은 것이 없으면 이유 Removed로 지운다.
+    void RemoveStacks(ActiveEffect& effect, uint32 stacks) noexcept;
+    // 아직 붙어 있는 효과마다 stacks만큼 뺀다. 반환: 뺀 효과의 수다.
+    uint32 RemoveSelected(const Array<uint64>& serials, uint32 stacks) noexcept;
 
     // effect의 지금 규칙을 부르는 데 쓰는 것이다.
     EffectRuleCalls RulesOf(const ActiveEffect& effect) noexcept;
@@ -268,4 +300,6 @@ private:
     bool closing_ = false;
 };
 
-} // namespace rocks::detail
+} // namespace detail
+
+} // namespace rocks

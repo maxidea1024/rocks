@@ -77,7 +77,7 @@ AB3의 범위다. AB3a부터 AB3d까지 넷으로 나눈다(1.4절). 능력을 �
 - 적용 값에만 더한 태그(`AddAssetTag`·`AddGrantedTag`)도 본다. UE와 같다.
 - UE의 `SourceTagQuery`는 적용 값의 원본 태그만 본다. 그것은 효과 자신의 태그라 `assetTags`로 갈음한다. UE의 `CustomMatchDelegate`에 해당하는 칸은 없다. `ActiveEffects(query, out)`로 고르고 `EffectData`·`EffectContext`로 마저 가른 뒤 `RemoveEffect`를 부른다.
 - 에셋의 빈 질의는 데이터 오류다(`EmptyQuery`). UE는 말없이 넘긴다.
-- 태그 조건이 있는 질의의 사전이 효과의 사전과 다르면 `InvalidArgument`다.
+- 태그 조건이 있는 질의의 사전이 World의 사전과 다르면 `InvalidArgument`다. 붙은 효과가 없어도 같다.
 
 ## 5.5 크기 계산 — `MagnitudeCalculation`
 

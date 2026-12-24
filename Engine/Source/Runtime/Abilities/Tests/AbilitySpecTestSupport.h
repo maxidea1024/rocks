@@ -118,14 +118,7 @@ struct SpecScene {
         return SharedPtr<const detail::EffectContributionSource>(Move(made.Value()));
     }
 
-    AbilityScene world;
-    EffectScene assets;
-    ObjectHandle source;
-    ObjectHandle target;
-    ObjectHandle effect;
-    VitalKeys keys;
-
-private:
+    // out을 태그 tag가 있어야 하는 조건으로 바꾼다. 빈 이름이면 조건이 없다.
     void Require(tags::ResolvedTagRequirements& out, StringView tag) noexcept {
         tags::TagRequirements requirements(world.system);
         if (!tag.IsEmpty()) {
@@ -136,6 +129,13 @@ private:
             platform::Fatal("Test tag condition could not be read");
         }
     }
+
+    AbilityScene world;
+    EffectScene assets;
+    ObjectHandle source;
+    ObjectHandle target;
+    ObjectHandle effect;
+    VitalKeys keys;
 };
 
 } // namespace rocks::ability_test

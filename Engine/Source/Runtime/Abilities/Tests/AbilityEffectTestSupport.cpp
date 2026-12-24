@@ -157,4 +157,21 @@ void EffectScene::Discard(ObjectHandle handle) noexcept {
     }
 }
 
+EffectQuery& EffectScene::AddQuery(Array<EffectQuery>& queries) noexcept {
+    auto added = queries.TryEmplaceBack(env.allocator);
+    if (!added) {
+        platform::Fatal("Test effect query could not be added");
+    }
+
+    return *added.Value();
+}
+
+EffectLink& EffectScene::AddLink(EffectAdditional& rule, ObjectHandle effect) noexcept {
+    const ObjectHandle made = Sub<EffectLink>(rule.Handle());
+    EffectLink& link = Get<EffectLink>(made);
+    Link<EffectLink>(made, link.effect, effect);
+    Append<EffectAdditional>(rule.Handle(), rule.onApplied, made);
+    return link;
+}
+
 } // namespace rocks::ability_test

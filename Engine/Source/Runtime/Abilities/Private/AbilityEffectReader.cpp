@@ -9,6 +9,8 @@
 #include <Abilities/AttributeSet.generated.h>
 #include <Abilities/CallerMagnitude.generated.h>
 #include <Abilities/CallerMagnitude.h>
+#include <Abilities/EffectAdditional.generated.h>
+#include <Abilities/EffectAdditional.h>
 #include <Abilities/EffectAssetTags.generated.h>
 #include <Abilities/EffectAssetTags.h>
 #include <Abilities/EffectChance.generated.h>
@@ -20,8 +22,14 @@
 #include <Abilities/EffectDataReader.h>
 #include <Abilities/EffectGrantedTags.generated.h>
 #include <Abilities/EffectGrantedTags.h>
+#include <Abilities/EffectImmunity.generated.h>
+#include <Abilities/EffectImmunity.h>
+#include <Abilities/EffectLink.generated.h>
+#include <Abilities/EffectLink.h>
 #include <Abilities/EffectMagnitude.generated.h>
 #include <Abilities/EffectModifier.generated.h>
+#include <Abilities/EffectRemoveOther.generated.h>
+#include <Abilities/EffectRemoveOther.h>
 #include <Abilities/EffectRule.generated.h>
 #include <Abilities/EffectTagConditions.generated.h>
 #include <Abilities/EffectTagConditions.h>
@@ -52,6 +60,20 @@ bool BreaksItself(const AbilityEffectTemplate& effect) noexcept {
     return effect.grantedTags.HasAny(effect.ongoingTags.Ignored()) ||
            (!removal.Required().IsEmpty() && removal.Ignored().IsEmpty() &&
             removal.Query().IsEmpty() && effect.grantedTags.HasAll(removal.Required()));
+}
+
+Result<void> JoinOwningTags(AbilityEffectTemplate& effect) noexcept {
+    if (auto copied = effect.owningTags.TryCopyFrom(effect.assetTags); !copied) {
+        return copied;
+    }
+
+    for (const tags::TagId tag : effect.grantedTags.Tags()) {
+        if (auto added = effect.owningTags.TryAdd(tag); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -103,21 +125,19 @@ Result<void> AbilityEffectReader::ReadType(ObjectHandle handle, TypeId& out) noe
     });
 }
 
-Result<void> AbilityEffectReader::Read(ObjectHandle effect, AbilityEffectTemplate& out,
-                                       Array<ObjectHandle>& overflow) noexcept {
+Result<void> AbilityEffectReader::Read(ObjectHandle effect, AbilityEffectTemplate& out) noexcept {
+    self_ = effect;
     auto borrowed = assets_.Resolve<AbilityEffect>(access_, effect);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());
     }
 
     auto data = borrowed.Value().Get();
-    return data ? ReadValues(*data.Value(), effect, out, overflow)
-                : Result<void>::Failure(data.Error());
+    return data ? ReadValues(*data.Value(), out) : Result<void>::Failure(data.Error());
 }
 
-Result<void> AbilityEffectReader::ReadValues(const AbilityEffect& effect, ObjectHandle self,
-                                             AbilityEffectTemplate& out,
-                                             Array<ObjectHandle>& overflow) noexcept {
+Result<void> AbilityEffectReader::ReadValues(const AbilityEffect& effect,
+                                             AbilityEffectTemplate& out) noexcept {
     out.asset = effect.Id();
     MoveTo(Part::Effect);
     if (out.asset == AssetId{}) {
@@ -134,7 +154,7 @@ Result<void> AbilityEffectReader::ReadValues(const AbilityEffect& effect, Object
         return read;
     }
 
-    if (auto read = ReadStacking(effect, self, out, overflow); !read) {
+    if (auto read = ReadStacking(effect, out); !read) {
         return read;
     }
 
@@ -231,9 +251,8 @@ Result<void> AbilityEffectReader::ReadPeriod(const AbilityEffect& effect,
     return IsAlwaysTooShort(out.period) ? Add(Kind::TooShort) : Result<void>::Success();
 }
 
-Result<void> AbilityEffectReader::ReadStacking(const AbilityEffect& effect, ObjectHandle self,
-                                               AbilityEffectTemplate& out,
-                                               Array<ObjectHandle>& overflow) noexcept {
+Result<void> AbilityEffectReader::ReadStacking(const AbilityEffect& effect,
+                                               AbilityEffectTemplate& out) noexcept {
     out.stacking = effect.stacking;
     // 쌓지 않는 효과도 한 번에 여럿을 적용할 수 있다(AbilityEffectSpec::SetStackCount).
     out.scaleByStacks = effect.scaleByStacks;
@@ -272,21 +291,8 @@ Result<void> AbilityEffectReader::ReadStacking(const AbilityEffect& effect, Obje
 
     for (usize item = 0; item < effects.Size(); ++item) {
         MoveTo(Part::OverflowEffect, item);
-        const ObjectHandle next = effects[item];
-        if (next == self) {
-            if (auto added = Add(Kind::OverflowIntoItself); !added) {
-                return added;
-            }
-
-            continue;
-        }
-
-        if (auto read = ReadPart<AbilityEffect>(next,
-                                                [&](const AbilityEffect& other) noexcept {
-                                                    return other.Id() == AssetId{}
-                                                               ? Add(Kind::NotMainAsset)
-                                                               : overflow.TryPushBack(next);
-                                                });
+        if (auto read = effects[item] == self_ ? Add(Kind::OverflowIntoItself)
+                                               : ReadLinked(effects[item], out.overflowEffects);
             !read) {
             return read;
         }
@@ -407,6 +413,10 @@ Result<void> AbilityEffectReader::ReadRules(const AbilityEffect& effect,
         }
     }
 
+    if (auto joined = JoinOwningTags(out); !joined) {
+        return joined;
+    }
+
     if (issues_.Size() != before || !BreaksItself(out)) {
         return Result<void>::Success();
     }
@@ -461,6 +471,24 @@ Result<void> AbilityEffectReader::ReadRule(ObjectHandle handle, TypeId type,
             });
     }
 
+    if (type == ObjectTypeIdOf<EffectImmunity>()) {
+        return ReadPart<EffectImmunity>(handle, [&](const EffectImmunity& source) noexcept {
+            return ReadImmunity(source, out);
+        });
+    }
+
+    if (type == ObjectTypeIdOf<EffectRemoveOther>()) {
+        return ReadPart<EffectRemoveOther>(handle, [&](const EffectRemoveOther& source) noexcept {
+            return ReadRemoveOther(source, out);
+        });
+    }
+
+    if (type == ObjectTypeIdOf<EffectAdditional>()) {
+        return ReadPart<EffectAdditional>(handle, [&](const EffectAdditional& source) noexcept {
+            return ReadAdditional(source, out);
+        });
+    }
+
     return ReadPart<EffectRule>(
         handle, [&](const EffectRule& source) noexcept { return ReadGameRule(source, out); });
 }
@@ -482,6 +510,180 @@ Result<void> AbilityEffectReader::ReadTagConditions(const EffectTagConditions& s
     }
 
     return ReadRequirements(source.removal, out.removalTags);
+}
+
+Result<void> AbilityEffectReader::ReadImmunity(const EffectImmunity& source,
+                                               AbilityEffectTemplate& out) noexcept {
+    if (out.IsInstant() && !source.queries.IsEmpty()) {
+        if (auto added = Add(Kind::InstantRule); !added) {
+            return added;
+        }
+    }
+
+    return ReadQueries(source.queries, out.immunity);
+}
+
+Result<void> AbilityEffectReader::ReadRemoveOther(const EffectRemoveOther& source,
+                                                  AbilityEffectTemplate& out) noexcept {
+    if (out.HasPeriod() && !source.queries.IsEmpty()) {
+        if (auto added = Add(Kind::PeriodicRemoveOther); !added) {
+            return added;
+        }
+    }
+
+    return ReadQueries(source.queries, out.removeOther);
+}
+
+Result<void> AbilityEffectReader::ReadAdditional(const EffectAdditional& source,
+                                                 AbilityEffectTemplate& out) noexcept {
+    out.copyCallerData = source.copyCallerData;
+    for (const ObjectHandle link : source.onApplied.View()) {
+        if (auto read = ReadPart<EffectLink>(
+                link, [&](const EffectLink& value) noexcept { return ReadLink(value, out); });
+            !read) {
+            return read;
+        }
+    }
+
+    const bool completes = !source.onCompleteAlways.View().IsEmpty() ||
+                           !source.onExpired.View().IsEmpty() ||
+                           !source.onRemovedEarly.View().IsEmpty();
+    if (out.IsInstant() && completes) {
+        if (auto added = Add(Kind::InstantRule); !added) {
+            return added;
+        }
+    }
+
+    if (auto read = ReadLinkedList(source.onCompleteAlways, out.onCompleteAlways); !read) {
+        return read;
+    }
+
+    if (auto read = ReadLinkedList(source.onExpired, out.onExpired); !read) {
+        return read;
+    }
+
+    return ReadLinkedList(source.onRemovedEarly, out.onRemovedEarly);
+}
+
+Result<void> AbilityEffectReader::ReadLink(const EffectLink& source,
+                                           AbilityEffectTemplate& out) noexcept {
+    const ObjectHandle effect = source.effect.Handle();
+    EffectLinkTemplate link(dictionary_, allocator_);
+    link.endWithOwner = source.endWithOwner;
+    link.stacksToRemove =
+        source.stacksToRemove == 0 ? EffectLinkTemplate::AllStacks : source.stacksToRemove;
+    if (auto read = ReadTags(source.requiredSourceTags, link.requiredSourceTags); !read) {
+        return read;
+    }
+
+    if (effect == self_ && source.requiredSourceTags.tags.IsEmpty()) {
+        if (auto added = Add(Kind::LinkIntoItself); !added) {
+            return added;
+        }
+    }
+
+    if (source.endWithOwner) {
+        bool instant = out.IsInstant();
+        if (!effect.IsNull()) {
+            if (auto read = ReadPart<AbilityEffect>(effect,
+                                                    [&](const AbilityEffect& other) noexcept {
+                                                        instant = instant ||
+                                                                  other.durationPolicy ==
+                                                                      EffectDurationPolicy::Instant;
+                                                        return Result<void>::Success();
+                                                    });
+                !read) {
+                return read;
+            }
+        }
+
+        if (instant) {
+            if (auto added = Add(Kind::InstantLink); !added) {
+                return added;
+            }
+        }
+    }
+
+    Array<uint32> place(allocator_);
+    if (auto read = ReadLinked(effect, place); !read || place.IsEmpty()) {
+        return read;
+    }
+
+    link.effect = place[0];
+    return out.onApplied.TryPushBack(Move(link));
+}
+
+Result<void> AbilityEffectReader::ReadLinked(ObjectHandle effect, Array<uint32>& out) noexcept {
+    return ReadPart<AbilityEffect>(effect, [&](const AbilityEffect& other) noexcept {
+        if (other.Id() == AssetId{}) {
+            return Add(Kind::NotMainAsset);
+        }
+
+        const uint32 place = static_cast<uint32>(linked_.Size());
+        if (auto added = linked_.TryPushBack(effect); !added) {
+            return added;
+        }
+
+        return out.TryPushBack(place);
+    });
+}
+
+Result<void> AbilityEffectReader::ReadLinkedList(const ObjectRefArray<AbilityEffect>& source,
+                                                 Array<uint32>& out) noexcept {
+    for (const ObjectHandle effect : source.View()) {
+        if (auto read = ReadLinked(effect, out); !read) {
+            return read;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AbilityEffectReader::ReadQueries(const Array<EffectQuery>& source,
+                                              Array<AbilityEffectQuery>& out) noexcept {
+    for (const EffectQuery& query : source) {
+        auto added = out.TryEmplaceBack(dictionary_, allocator_);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (auto read = ReadQuery(query, *added.Value()); !read) {
+            return read;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AbilityEffectReader::ReadQuery(const EffectQuery& source,
+                                            AbilityEffectQuery& out) noexcept {
+    const bool readsAttribute = !source.attribute.IsNull() || !source.attribute.attribute.IsNone();
+    if (source.owningTags.IsEmpty() && source.assetTags.IsEmpty() && source.sourceTags.IsEmpty() &&
+        !readsAttribute && source.effect.IsNull()) {
+        return Add(Kind::EmptyQuery);
+    }
+
+    if (auto read = ReadRequirements(source.owningTags, out.owningTags); !read) {
+        return read;
+    }
+
+    if (auto read = ReadRequirements(source.assetTags, out.assetTags); !read) {
+        return read;
+    }
+
+    if (auto read = ReadRequirements(source.sourceTags, out.sourceTags); !read) {
+        return read;
+    }
+
+    if (readsAttribute) {
+        if (auto read = ReadAttribute(source.attribute, out.attribute); !read) {
+            return read;
+        }
+    }
+
+    out.effect = source.effect.asset;
+    // 효과는 패키지의 대표 에셋이다.
+    return source.effect.objectPath.IsEmpty() ? Result<void>::Success() : Add(Kind::NotMainAsset);
 }
 
 Result<void> AbilityEffectReader::ReadCondition(ObjectHandle handle,
@@ -646,8 +848,8 @@ Result<void> AbilityEffectReader::ReadAttribute(const AttributeRef& source,
         return Add(Kind::MissingAttribute);
     }
 
-    // 모르는 묶음과 모르는 수치를 가른다. 둘 다 NotFound라 묶음부터 본다. 쿠킹은 모르는 묶음만
-    // 넘기므로, 등록되어 있지만 묶음이 아닌 타입도 가른다.
+    // 모르는 묶음, 묶음이 아닌 타입, 모르는 수치를 가른다. 앞과 뒤가 모두 NotFound라 묶음부터
+    // 본다.
     if (auto set = source.set.Resolve(assets_.Types()); !set) {
         switch (set.Error()) {
         case ErrorCode::NotFound:

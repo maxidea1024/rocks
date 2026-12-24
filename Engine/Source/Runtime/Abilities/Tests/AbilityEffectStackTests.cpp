@@ -283,6 +283,8 @@ TEST(AbilityEffectStack_OverflowEffectKeepsTheSource) {
     EffectModifier& modifier = scene.assets.Get<EffectModifier>(
         scene.assets.Modifier(burst, "mana", AttributeOp::Add, amount));
     scene.assets.AddTag(modifier.sourceTags.required, "Team");
+    // 쓰는 쪽이 이번만 더한 태그도 넘침 효과에서는 원본의 태그다.
+    scene.assets.AddTag(modifier.sourceTags.required, "State.Rooted");
     (void)scene.assets.Modifier(
         burst, "health", AttributeOp::Add,
         scene.assets.FromAttribute(burst, "mana", AttributeCaptureSide::Source, true));
@@ -293,6 +295,7 @@ TEST(AbilityEffectStack_OverflowEffectKeepsTheSource) {
     REQUIRE(scene.Target().SetAttributeBase(scene.keys.health, 20.0f));
     AbilityEffectSpec spec = scene.Spec();
     REQUIRE(spec.SetCallerValue(scene.assets.Text("Damage"), -4.0f));
+    REQUIRE(spec.AddAssetTag(scene.world.Tag("State.Rooted")));
     (void)scene.Apply(spec);
     // 원본의 태그는 처음 쏜 때의 것이다.
     REQUIRE(scene.Source().RemoveLooseTag(scene.world.Tag("Team")));

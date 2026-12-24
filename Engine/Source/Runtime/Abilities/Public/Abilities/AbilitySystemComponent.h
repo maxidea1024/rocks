@@ -6,6 +6,7 @@
 #include <Abilities/AbilityEffectContext.h>
 #include <Abilities/AbilityEffectEvent.h>
 #include <Abilities/AbilityEffectHandle.h>
+#include <Abilities/AbilityEffectQuery.h>
 #include <Abilities/AbilityEffectSpec.h>
 #include <Abilities/AbilityTemplateLease.h>
 #include <Abilities/AbilityTemplateSet.h>
@@ -258,11 +259,39 @@ public:
     Result<void> RemoveEffect(const AbilityEffectHandle& effect,
                               uint32 stacks = AllStacks) noexcept;
 
+    // query에 맞는 효과마다 stacks개를 뺀다(UE RemoveActiveEffects). 모두 고른 뒤에 뺀다. 반환: 뺀
+    // 효과의 수다. 오류(그대로): NotReady, stacks가 0이거나 태그 조건이 있는 질의의 사전이 World와
+    // 다르면 InvalidArgument, ClampCurrent 안이면 Busy, 할당 실패.
+    //
+    // 사용 예: AbilityEffectQuery를 본다.
+    Result<uint32> RemoveEffects(const AbilityEffectQuery& query,
+                                 uint32 stacks = AllStacks) noexcept;
+
+    // 효과 자신의 태그나 대상에 주는 태그 가운데 하나라도 tags에 들면 지운다(UE
+    // RemoveActiveEffectsWithTags). 하위 태그도 든 것이다. 태그 사전이 없는 World면 Unsupported,
+    // 나머지는 위와 같다.
+    Result<uint32> RemoveEffectsWithTags(const tags::TagIdSet& tags) noexcept;
+
+    // 이 World의 태그 사전을 쓰는 빈 질의다. 칸을 채워 쓴다. 오류: NotReady, 태그 사전이 없는
+    // World면 Unsupported.
+    Result<AbilityEffectQuery> MakeEffectQuery() const noexcept;
+
     // 이 컴포넌트에 붙어 있는 효과인지다.
     bool HasEffect(const AbilityEffectHandle& effect) const noexcept;
 
     // 쌓인 수다. 없는 효과면 0이다.
     uint32 EffectStackCount(const AbilityEffectHandle& effect) const noexcept;
+
+    // 붙은 효과의 실행 사본과 적용 문맥이다. 없는 효과면 null이다. 이 컴포넌트의 효과가 다음에
+    // 바뀔 때까지 읽는다.
+    const AbilityEffectTemplate* EffectData(const AbilityEffectHandle& effect) const noexcept;
+    const AbilityEffectContext* EffectContext(const AbilityEffectHandle& effect) const noexcept;
+
+    // 붙은 효과의 레벨이다. 없는 효과면 비었다.
+    Optional<float> EffectLevel(const AbilityEffectHandle& effect) const noexcept;
+
+    // 규칙이나 태그 조건이 효과가 준 것을 거두어 두었는지다(5.3절). 없는 효과면 거짓이다.
+    bool IsEffectInhibited(const AbilityEffectHandle& effect) const noexcept;
 
     // 남은 시간(초)이다. 끝이 없거나 없는 효과면 비었다.
     Optional<float> EffectRemaining(const AbilityEffectHandle& effect) const noexcept;
@@ -272,6 +301,11 @@ public:
 
     // 붙어 있는 효과를 붙은 순서로 out 뒤에 더한다. 오류: NotReady, 할당 실패.
     Result<void> ActiveEffects(Array<AbilityEffectHandle>& out) const noexcept;
+
+    // query에 맞는 것만 더한다. 오류(out 그대로): NotReady, 태그 조건이 있는 질의의 사전이 World와
+    // 다르면 InvalidArgument, 할당 실패.
+    Result<void> ActiveEffects(const AbilityEffectQuery& query,
+                               Array<AbilityEffectHandle>& out) const noexcept;
 
     // 시작부터 끝까지의 기간(초)을 정한다. 이미 그만큼 지났으면 다음 처리에서 끝난다. 끝이 그대로면
     // 알리지 않는다. 쌓기나 끝남이 기간을 다시 셀 때는 효과의 원래 기간을 쓴다. 오류: NotReady,

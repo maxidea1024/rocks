@@ -56,14 +56,20 @@ public:
 
     Result<SharedPtr<EffectSpecState>> TryClone(Allocator& allocator) const noexcept;
 
-    // original이 이어서 부르는 효과의 적용 값이다. 레벨, 문맥, 쓰는 쪽이 넣은 크기, 잡은 원본
-    // Actor의 태그를 잇는다. index는 original의 Effects() 안의 번호다. 원본의 수치는 source에서
-    // 새로 잡는다. source가 null이면 원본이 사라진 것이고 잡지 못한다. 오류: 할당 실패, 문맥을 베낄
-    // 수 없으면 Unsupported.
-    static Result<SharedPtr<EffectSpecState>> TryMakeLinked(const EffectSpecState& original,
-                                                            uint32 index,
-                                                            AbilitySystemState* source,
-                                                            Allocator& allocator) noexcept;
+    // 이어지는 효과에 넘길 것이다(5.8절).
+    enum class LinkedData : uint8 {
+        // 레벨과 문맥만 넘긴다. 원본의 태그는 지금 다시 잡는다.
+        Fresh,
+        // 쓰는 쪽이 넣은 크기, 잡은 원본 Actor의 태그, 이번 적용에만 더한 효과의 태그도 넘긴다.
+        Copied,
+    };
+
+    // original이 이어서 부르는 효과의 적용 값이다. index는 original의 Effects() 안의 번호다. 원본의
+    // 수치는 source에서 새로 잡는다. source가 null이면 원본이 사라진 것이라 수치를 잡지 못하고,
+    // 태그는 original의 것을 쓴다. 오류: 할당 실패, 문맥을 베낄 수 없으면 Unsupported.
+    static Result<SharedPtr<EffectSpecState>>
+    TryMakeLinked(const EffectSpecState& original, uint32 index, AbilitySystemState* source,
+                  LinkedData data, Allocator& allocator) noexcept;
 
     // --- 잡기 ---
 
@@ -171,7 +177,7 @@ public:
     }
 
     // 태그 조건이 보는 원본의 태그다. 원본 Actor, 효과 자신(EffectAssetTags), 이번 적용에만 더한
-    // 효과의 태그를 합친 것이다.
+    // 효과의 태그, 이 효과를 이어서 부른 적용에서 물려받은 태그를 합친 것이다.
     const tags::TagIdSet& SourceTags() const noexcept {
         return sourceTags_;
     }
@@ -200,6 +206,7 @@ private:
 
     static const char* DescribeProblem(MagnitudeProblem problem) noexcept;
 
+    Result<void> CopyCallerData(const EffectSpecState& original) noexcept;
     // 태그 조건이 보는 원본의 태그를 다시 모은다.
     Result<void> UpdateSourceTags() noexcept;
     Result<void> CaptureSide(AbilitySystemState& state, AttributeCaptureSide side) noexcept;
@@ -221,7 +228,9 @@ private:
 
     tags::TagIdSet sourceActorTags_;
     tags::TagIdSet addedAssetTags_;
-    // 위의 둘과 효과 자신의 태그를 합친 것이다. 태그 조건은 이것으로 본다.
+    // 이 효과를 이어서 부른 적용에만 더해 있던 태그다. 이 효과 자신의 태그는 아니다.
+    tags::TagIdSet inheritedTags_;
+    // 위의 셋과 효과 자신의 태그를 합친 것이다. 태그 조건은 이것으로 본다.
     tags::TagIdSet sourceTags_;
     tags::TagIdSet targetTags_;
     // Effect().captures와 짝이 맞는다.

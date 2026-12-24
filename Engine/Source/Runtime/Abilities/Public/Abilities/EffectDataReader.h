@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Abilities/AbilityEffectQuery.h>
 #include <Abilities/AttributeKey.h>
 #include <Abilities/EffectRuntimeCondition.h>
 #include <Abilities/EffectRuntimeRule.h>
@@ -17,6 +18,7 @@ namespace rocks {
 class AbilityEffectReader;
 class ObjectRegistry;
 struct AttributeRef;
+struct EffectQuery;
 struct LeveledValue;
 
 namespace tags {
@@ -66,6 +68,8 @@ public:
     Result<void> ReadLeveled(const LeveledValue& source, LeveledValueTemplate& out) const noexcept;
     // 잘못: 빈 수치, 없는 묶음이나 수치.
     Result<void> ReadAttribute(const AttributeRef& source, AttributeKey& out) const noexcept;
+    // 잘못: 빈 질의, 태그와 수치의 잘못.
+    Result<void> ReadQuery(const EffectQuery& source, AbilityEffectQuery& out) const noexcept;
     Result<void> CheckFinite(float value) const noexcept;
 
     // 규칙이 스스로 찾은 잘못이다. problem은 영어 설명이고 정적 문자열이어야 한다. 예: "the radius

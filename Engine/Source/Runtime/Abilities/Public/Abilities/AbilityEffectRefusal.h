@@ -18,6 +18,8 @@ enum class AbilityEffectRefusal : uint8 {
     TooDeep,
     // 효과의 규칙이 받지 않았다: 태그 조건, 확률, 직접 짠 조건, 게임 규칙(5.2절).
     Rule,
+    // 대상에 붙어 있는 효과의 면역이 막았다.
+    Immune,
 };
 
 // 로그에 쓰는 이름이다(정적 문자열). 예: "StackOverflow".

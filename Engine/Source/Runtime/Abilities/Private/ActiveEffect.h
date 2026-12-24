@@ -5,6 +5,8 @@
 #include "EffectSchedule.h"
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
@@ -27,6 +29,15 @@ struct ActiveEffect {
         // 붙는 가운데다. 규칙의 OnAttached를 모두 부르면 풀린다.
         Attaching = 4,
     };
+
+    // 이 효과와 함께 떨어질 효과다(5.8절).
+    struct LinkedEffect {
+        uint64 serial = 0;
+        uint32 stacksToRemove = 0;
+    };
+
+    explicit ActiveEffect(Allocator& allocator) noexcept : linked(allocator) {
+    }
 
     bool IsInhibited() const noexcept {
         return inhibitedBy != 0;
@@ -88,6 +99,8 @@ struct ActiveEffect {
 
     // 게임 규칙 없이 붙었으면 null이다.
     SharedPtr<AttachedRules> rules;
+    // 효과마다 하나다.
+    Array<LinkedEffect> linked;
 
     // Inhibition을 모은 것이다. 0이 아니면 준 것을 거두어 두었다. 기간은 흐른다.
     uint8 inhibitedBy = 0;

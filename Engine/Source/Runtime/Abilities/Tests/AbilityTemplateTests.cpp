@@ -1,5 +1,7 @@
 #include "AbilityEffectTestSupport.h"
 
+#include <Abilities/EffectAdditional.generated.h>
+#include <Abilities/EffectAdditional.h>
 #include <Abilities/EffectAssetTags.generated.h>
 #include <Abilities/EffectAssetTags.h>
 #include <Abilities/EffectChance.generated.h>
@@ -9,6 +11,10 @@
 #include <Abilities/EffectCustomCondition.h>
 #include <Abilities/EffectGrantedTags.generated.h>
 #include <Abilities/EffectGrantedTags.h>
+#include <Abilities/EffectImmunity.generated.h>
+#include <Abilities/EffectImmunity.h>
+#include <Abilities/EffectRemoveOther.generated.h>
+#include <Abilities/EffectRemoveOther.h>
 #include <Abilities/EffectTagConditions.generated.h>
 #include <Abilities/EffectTagConditions.h>
 #include <AbilitiesTestFixtures/TestEffectCondition.generated.h>
@@ -18,6 +24,7 @@
 #include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/AbilityEffectTemplate.h>
 #include <Abilities/AbilityTemplateSet.h>
+#include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Core/Text/StringView.h>
 
@@ -160,6 +167,31 @@ void AddEveryRule(EffectScene& scene, ObjectHandle asset) noexcept {
     TestEffectRule& game = scene.AddRule<TestEffectRule>(asset);
     scene.AddTag(game.tags, "Team");
     scene.AddTag(game.requirements.required, "Team");
+
+    EffectQuery& query = scene.AddQuery(scene.AddRule<EffectImmunity>(asset).queries);
+    scene.AddTag(query.owningTags.required, "State.Stunned");
+    scene.AddTag(query.assetTags.required, "State.Rooted");
+    scene.AddTag(query.sourceTags.ignored, "Team");
+    query.attribute = scene.Vital("mana");
+    query.effect.asset = asset_test::FixedId(7);
+    EffectRemoveOther& removes = scene.AddRule<EffectRemoveOther>(asset);
+    for (const StringView tag : {StringView("Team"), StringView("State")}) {
+        scene.AddTag(scene.AddQuery(removes.queries).assetTags.required, tag);
+    }
+
+    EffectAdditional& additional = scene.AddRule<EffectAdditional>(asset);
+    additional.copyCallerData = true;
+    const ObjectHandle linked = scene.Effect();
+    scene.Edit(linked).durationPolicy = EffectDurationPolicy::Infinite;
+    EffectLink& link = scene.AddLink(additional, linked);
+    link.endWithOwner = true;
+    link.stacksToRemove = 2;
+    scene.AddTag(link.requiredSourceTags, "Team");
+    (void)scene.AddLink(additional, linked);
+    scene.Append<EffectAdditional>(additional.Handle(), additional.onCompleteAlways,
+                                   scene.Effect());
+    scene.Append<EffectAdditional>(additional.Handle(), additional.onExpired, linked);
+    scene.Append<EffectAdditional>(additional.Handle(), additional.onRemovedEarly, asset);
 }
 
 TEST(AbilityTemplate_CopiesTheRules) {
@@ -173,6 +205,10 @@ TEST(AbilityTemplate_CopiesTheRules) {
         CHECK(effect.applicationTags.IsEmpty() && effect.ongoingTags.IsEmpty());
         CHECK(effect.removalTags.IsEmpty() && !effect.chance.HasValue());
         CHECK(effect.conditions.IsEmpty() && effect.rules.IsEmpty());
+        CHECK(effect.owningTags.IsEmpty() && !effect.copyCallerData);
+        CHECK(effect.immunity.IsEmpty() && effect.removeOther.IsEmpty());
+        CHECK(effect.onApplied.IsEmpty() && effect.onCompleteAlways.IsEmpty());
+        CHECK(effect.onExpired.IsEmpty() && effect.onRemovedEarly.IsEmpty());
     }
 
     AddEveryRule(scene, asset);
@@ -187,6 +223,43 @@ TEST(AbilityTemplate_CopiesTheRules) {
     REQUIRE(effect.chance.HasValue());
     CHECK(effect.chance.Value().At(3.0f) == 0.5f && effect.chance.Value().At(1.0f) == 0.0f);
     CHECK(effect.conditions.Size() == 2 && effect.rules.Size() == 1);
+    CHECK(effect.owningTags.Count() == 2 && effect.owningTags.HasExact(tag("Team")) &&
+          effect.owningTags.HasExact(tag("State.Stunned")));
+
+    REQUIRE(effect.immunity.Size() == 1 && effect.removeOther.Size() == 2);
+    const AbilityEffectQuery& query = effect.immunity[0];
+    CHECK(query.owningTags.Required().HasExact(tag("State.Stunned")));
+    CHECK(query.assetTags.Required().HasExact(tag("State.Rooted")));
+    CHECK(query.sourceTags.Ignored().HasExact(tag("Team")));
+    CHECK(query.attribute == VitalKeys{}.mana && query.effect == asset_test::FixedId(7));
+    CHECK(effect.removeOther[0].assetTags.Required().HasExact(tag("Team")));
+    CHECK(effect.removeOther[1].assetTags.Required().HasExact(tag("State")));
+}
+
+// 이어지는 효과도 같은 묶음에 들고, 여러 번 가리켜도 하나다.
+TEST(AbilityTemplate_CopiesTheLinkedEffects) {
+    EffectScene scene;
+    const ObjectHandle asset = scene.Effect();
+    scene.Edit(asset).durationPolicy = EffectDurationPolicy::Infinite;
+    AddEveryRule(scene, asset);
+    const auto set = scene.Built(asset);
+    CHECK(set->Effects().Size() == 3);
+    const AbilityEffectTemplate& effect = set->Effect(AbilityTemplateSet::Root);
+    CHECK(effect.copyCallerData);
+    REQUIRE(effect.onApplied.Size() == 2);
+    const EffectLinkTemplate& first = effect.onApplied[0];
+    CHECK(first.endWithOwner && first.stacksToRemove == 2);
+    CHECK(first.requiredSourceTags.HasExact(scene.dictionary.Find("Team")));
+    CHECK(set->Effect(first.effect).durationPolicy == EffectDurationPolicy::Infinite);
+    const EffectLinkTemplate& second = effect.onApplied[1];
+    // 수를 적지 않으면 모두 뺀다.
+    CHECK(!second.endWithOwner && second.stacksToRemove == EffectLinkTemplate::AllStacks);
+    CHECK(second.requiredSourceTags.IsEmpty() && second.effect == first.effect);
+    REQUIRE(effect.onCompleteAlways.Size() == 1 && effect.onExpired.Size() == 1 &&
+            effect.onRemovedEarly.Size() == 1);
+    CHECK(set->Effect(effect.onCompleteAlways[0]).IsInstant());
+    CHECK(effect.onExpired[0] == first.effect);
+    CHECK(effect.onRemovedEarly[0] == AbilityTemplateSet::Root);
 }
 
 TEST(AbilityTemplate_CueLevelIsClamped) {

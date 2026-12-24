@@ -51,6 +51,14 @@ const char* DescribeAbilityEffectIssue(AbilityEffectIssue::Kind kind) noexcept {
         return "the effect already has a rule of this class";
     case Kind::InstantRule:
         return "an instant effect can't have a rule that needs a lasting effect";
+    case Kind::EmptyQuery:
+        return "the query is empty and selects no effect";
+    case Kind::PeriodicRemoveOther:
+        return "a periodic effect can't remove other effects; use ongoing tag conditions";
+    case Kind::InstantLink:
+        return "an effect can't end together with an instant effect";
+    case Kind::LinkIntoItself:
+        return "the effect applies itself without a source tag condition";
     case Kind::RuleBreaksItself:
         return "the tags the effect grants break its own tag conditions";
     case Kind::RuleRejected:

@@ -40,6 +40,11 @@ Result<void> EffectDataReader::ReadAttribute(const AttributeRef& source,
     return reader_.ReadAttribute(source, out);
 }
 
+Result<void> EffectDataReader::ReadQuery(const EffectQuery& source,
+                                         AbilityEffectQuery& out) const noexcept {
+    return reader_.ReadQuery(source, out);
+}
+
 Result<void> EffectDataReader::CheckFinite(float value) const noexcept {
     return reader_.CheckFinite(value);
 }

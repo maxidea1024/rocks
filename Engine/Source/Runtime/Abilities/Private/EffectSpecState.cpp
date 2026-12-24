@@ -41,6 +41,7 @@ EffectSpecState::EffectSpecState(SharedPtr<const AbilityTemplateSet> effects, ui
       allocator_(&allocator), effects_(Move(effects)), index_(index),
       sourceActorTags_(effects_->Dictionary(), allocator),
       addedAssetTags_(effects_->Dictionary(), allocator),
+      inheritedTags_(effects_->Dictionary(), allocator),
       sourceTags_(effects_->Dictionary(), allocator),
       targetTags_(effects_->Dictionary(), allocator), captured_(allocator),
       callerValues_(allocator), modifiers_(allocator), nextModifiers_(allocator) {
@@ -71,6 +72,10 @@ Result<SharedPtr<EffectSpecState>> EffectSpecState::TryClone(Allocator& allocato
     }
 
     if (auto copied = copy.addedAssetTags_.TryCopyFrom(addedAssetTags_); !copied) {
+        return Cloned::Failure(copied.Error());
+    }
+
+    if (auto copied = copy.inheritedTags_.TryCopyFrom(inheritedTags_); !copied) {
         return Cloned::Failure(copied.Error());
     }
 
@@ -117,6 +122,7 @@ Result<SharedPtr<EffectSpecState>> EffectSpecState::TryClone(Allocator& allocato
 Result<SharedPtr<EffectSpecState>> EffectSpecState::TryMakeLinked(const EffectSpecState& original,
                                                                   uint32 index,
                                                                   AbilitySystemState* source,
+                                                                  LinkedData data,
                                                                   Allocator& allocator) noexcept {
     using Linked = Result<SharedPtr<EffectSpecState>>;
     auto newContext = original.context.TryClone(allocator);
@@ -131,19 +137,23 @@ Result<SharedPtr<EffectSpecState>> EffectSpecState::TryMakeLinked(const EffectSp
     }
 
     EffectSpecState& linked = *made.Value();
-    if (auto copied = linked.callerValues_.TryAppend(original.callerValues_.View()); !copied) {
-        return Linked::Failure(copied.Error());
-    }
-
     if (source != nullptr) {
         if (auto captured = linked.CaptureSource(*source); !captured) {
             return Linked::Failure(captured.Error());
         }
     }
 
-    // 원본의 태그는 처음 쏜 때의 것이다. 그 적용에만 더한 효과의 태그는 잇지 않는다.
-    if (auto copied = linked.sourceActorTags_.TryCopyFrom(original.sourceActorTags_); !copied) {
-        return Linked::Failure(copied.Error());
+    if (data == LinkedData::Copied) {
+        if (auto copied = linked.CopyCallerData(original); !copied) {
+            return Linked::Failure(copied.Error());
+        }
+    }
+
+    // 원본의 태그는 처음 쏜 때의 것이다.
+    if (data == LinkedData::Copied || source == nullptr) {
+        if (auto copied = linked.sourceActorTags_.TryCopyFrom(original.sourceActorTags_); !copied) {
+            return Linked::Failure(copied.Error());
+        }
     }
 
     if (auto updated = linked.UpdateSourceTags(); !updated) {
@@ -153,6 +163,25 @@ Result<SharedPtr<EffectSpecState>> EffectSpecState::TryMakeLinked(const EffectSp
     return made;
 }
 
+Result<void> EffectSpecState::CopyCallerData(const EffectSpecState& original) noexcept {
+    if (auto copied = callerValues_.TryAppend(original.callerValues_.View()); !copied) {
+        return copied;
+    }
+
+    // 능력의 태그처럼 쓰는 쪽이 더한 것은 이어지는 효과에서도 원본의 태그로 친다.
+    if (auto copied = inheritedTags_.TryCopyFrom(original.inheritedTags_); !copied) {
+        return copied;
+    }
+
+    for (const tags::TagId tag : original.addedAssetTags_.Tags()) {
+        if (auto added = inheritedTags_.TryAdd(tag); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // --- 잡기 ---
 
 Result<void> EffectSpecState::UpdateSourceTags() noexcept {
@@ -160,7 +189,7 @@ Result<void> EffectSpecState::UpdateSourceTags() noexcept {
         return copied;
     }
 
-    const tags::TagIdSet* const own[] = {&Effect().assetTags, &addedAssetTags_};
+    const tags::TagIdSet* const own[] = {&Effect().assetTags, &addedAssetTags_, &inheritedTags_};
     for (const tags::TagIdSet* const set : own) {
         for (const tags::TagId tag : set->Tags()) {
             if (auto added = sourceTags_.TryAdd(tag); !added) {

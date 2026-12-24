@@ -3,6 +3,12 @@
 #include <Abilities/AbilitiesModule.h>
 #include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/AttributeKey.h>
+#include <Abilities/EffectAdditional.generated.h>
+#include <Abilities/EffectAdditional.h>
+#include <Abilities/EffectImmunity.generated.h>
+#include <Abilities/EffectImmunity.h>
+#include <Abilities/EffectRemoveOther.generated.h>
+#include <Abilities/EffectRemoveOther.h>
 #include <AbilitiesCook/AbilityEffectCook.h>
 #include <AbilitiesTestFixtures/TestEffectRule.generated.h>
 #include <AbilitiesTestFixtures/TestEffectRule.h>
@@ -125,6 +131,28 @@ TEST(AbilityEffectCook_AsksTheGameRules) {
     EffectCookRig rig(scene);
     REQUIRE(rig.ready);
     CHECK(rig.Cook() && rig.Wrote() && logs.Took(0));
+}
+
+// 하위 객체 안의 질의와 이어지는 효과도 쓴다. 다른 패키지의 효과는 그대로 가리킨다.
+TEST(AbilityEffectCook_WritesQueriesAndLinks) {
+    EffectScene scene;
+    AbilityLogs logs;
+    const ObjectHandle effect = scene.Effect();
+    scene.Edit(effect).durationPolicy = EffectDurationPolicy::Infinite;
+    scene.AddTag(scene.AddQuery(scene.AddRule<EffectImmunity>(effect).queries).assetTags.required,
+                 "Team");
+    EffectAdditional& rule = scene.AddRule<EffectAdditional>(effect);
+    (void)scene.AddLink(rule, scene.Effect());
+    scene.Append<EffectAdditional>(rule.Handle(), rule.onExpired, scene.Effect());
+    EffectCookRig rig(scene);
+    REQUIRE(rig.ready);
+    CHECK(rig.Cook() && rig.Wrote() && logs.Took(0));
+
+    (void)scene.AddRule<EffectRemoveOther>(effect).queries.TryEmplaceBack(scene.env.allocator);
+    EffectCookRig wrong(scene);
+    REQUIRE(wrong.ready);
+    CHECK(!wrong.Cook() && !wrong.Wrote());
+    CHECK(logs.Took(1, 0, "the query is empty"));
 }
 
 // 사전에서 지워진 태그를 쓰는 효과는 그 사전으로 쿠킹하지 못한다.

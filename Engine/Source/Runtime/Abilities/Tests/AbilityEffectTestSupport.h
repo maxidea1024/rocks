@@ -13,11 +13,16 @@
 #include <Abilities/AttributeRef.h>
 #include <Abilities/CallerMagnitude.generated.h>
 #include <Abilities/CallerMagnitude.h>
+#include <Abilities/EffectAdditional.generated.h>
+#include <Abilities/EffectAdditional.h>
 #include <Abilities/EffectCue.generated.h>
 #include <Abilities/EffectCue.h>
+#include <Abilities/EffectLink.generated.h>
+#include <Abilities/EffectLink.h>
 #include <Abilities/EffectMagnitude.generated.h>
 #include <Abilities/EffectModifier.generated.h>
 #include <Abilities/EffectModifier.h>
+#include <Abilities/EffectQuery.h>
 #include <Abilities/EffectRule.generated.h>
 #include <Abilities/LeveledMagnitude.generated.h>
 #include <Abilities/LeveledMagnitude.h>
@@ -133,6 +138,12 @@ struct EffectScene {
 
     // effect를 seconds 동안 붙는 효과로 바꾼다.
     void SetDuration(ObjectHandle effect, float seconds) noexcept;
+
+    // 규칙의 질의 목록에 빈 질의를 더한다. 목록에 또 더하면 앞의 참조는 쓰지 못한다.
+    EffectQuery& AddQuery(Array<EffectQuery>& queries) noexcept;
+
+    // rule의 onApplied에 effect를 잇는 항목을 더한다.
+    EffectLink& AddLink(EffectAdditional& rule, ObjectHandle effect) noexcept;
 
     void AddTag(tags::TagSet& out, StringView name) noexcept;
 

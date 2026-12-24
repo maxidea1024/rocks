@@ -14,7 +14,7 @@ struct AbilityEffectTemplate;
 // 효과의 알림이다(Docs/Design/Abilities 4.7절). 참조는 부르는 동안만 유효하다.
 struct AbilityEffectEvent {
     AbilityEffectEventKind kind = AbilityEffectEventKind::Applied;
-    // 즉시 효과면 비었다.
+    // 즉시 효과면 비었다. Blocked면 막은 효과다.
     AbilityEffectHandle effect{};
     // 효과가 적용된 AbilitySystemComponent다.
     ObjectHandle target{};

@@ -16,6 +16,8 @@ const char* AbilityEffectRefusalName(AbilityEffectRefusal refusal) noexcept {
         return "TooDeep";
     case AbilityEffectRefusal::Rule:
         return "Rule";
+    case AbilityEffectRefusal::Immune:
+        return "Immune";
     }
 
     return "Unknown";

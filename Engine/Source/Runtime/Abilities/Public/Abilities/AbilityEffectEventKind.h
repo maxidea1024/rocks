@@ -21,6 +21,9 @@ enum class AbilityEffectEventKind : uint8 {
     DurationEnded,
     // 억제되었거나 풀렸다.
     InhibitionChanged,
+    // 붙어 있는 효과의 면역이 다른 적용을 막았다. effect는 막은 효과의 것이고 나머지는 막힌 적용의
+    // 값이다.
+    Blocked,
     Removed,
 };
 

@@ -1,8 +1,10 @@
 #pragma once
 
+#include <Abilities/AbilityEffectQuery.h>
 #include <Abilities/AttributeCapture.h>
 #include <Abilities/EffectCueTemplate.h>
 #include <Abilities/EffectDurationPolicy.h>
+#include <Abilities/EffectLinkTemplate.h>
 #include <Abilities/EffectMagnitudeTemplate.h>
 #include <Abilities/EffectModifierTemplate.h>
 #include <Abilities/EffectPeriodInhibition.h>
@@ -31,9 +33,11 @@ struct AbilityEffectTemplate {
     AbilityEffectTemplate(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
         : name(allocator), modifiers(allocator), captures(allocator), overflowEffects(allocator),
           assetTags(dictionary, allocator), grantedTags(dictionary, allocator),
-          applicationTags(dictionary, allocator), ongoingTags(dictionary, allocator),
-          removalTags(dictionary, allocator), conditions(allocator), rules(allocator),
-          cues(allocator) {
+          owningTags(dictionary, allocator), applicationTags(dictionary, allocator),
+          ongoingTags(dictionary, allocator), removalTags(dictionary, allocator),
+          conditions(allocator), immunity(allocator), removeOther(allocator), onApplied(allocator),
+          onCompleteAlways(allocator), onExpired(allocator), onRemovedEarly(allocator),
+          rules(allocator), cues(allocator) {
     }
 
     bool IsInstant() const noexcept {
@@ -76,12 +80,24 @@ struct AbilityEffectTemplate {
     // 엔진이 주는 규칙의 값이다(5.2절). 그 규칙이 없으면 빈 값이다.
     tags::TagIdSet assetTags;
     tags::TagIdSet grantedTags;
+    // 위의 둘을 합친 것이다. 질의가 본다.
+    tags::TagIdSet owningTags;
     tags::ResolvedTagRequirements applicationTags;
     tags::ResolvedTagRequirements ongoingTags;
     tags::ResolvedTagRequirements removalTags;
     Optional<LeveledValueTemplate> chance;
     // 직접 짠 조건이다. 빈 포인터는 없다.
     Array<UniquePtr<EffectRuntimeCondition>> conditions;
+    // 이것에 맞는 적용을 막는다.
+    Array<AbilityEffectQuery> immunity;
+    // 적용할 때 이것에 맞는 다른 효과를 지운다.
+    Array<AbilityEffectQuery> removeOther;
+    // 이어지는 효과다(5.8절). 번호는 같은 AbilityTemplateSet 안의 것이다.
+    Array<EffectLinkTemplate> onApplied;
+    bool copyCallerData = false;
+    Array<uint32> onCompleteAlways;
+    Array<uint32> onExpired;
+    Array<uint32> onRemovedEarly;
     // 게임이 만든 규칙이다. 빈 포인터는 없다.
     Array<UniquePtr<EffectRuntimeRule>> rules;
 

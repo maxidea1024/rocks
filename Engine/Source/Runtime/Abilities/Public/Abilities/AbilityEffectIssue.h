@@ -67,6 +67,14 @@ struct AbilityEffectIssue {
         DuplicateRule,
         // Instant인데 붙어 있는 동안에만 듣는 규칙이 있다.
         InstantRule,
+        // 칸을 하나도 채우지 않은 질의다. 아무것도 고르지 않는다.
+        EmptyQuery,
+        // 주기 효과가 다른 효과를 지우려 한다.
+        PeriodicRemoveOther,
+        // 함께 떨어져야 하는 두 효과 가운데 하나가 즉시 효과다.
+        InstantLink,
+        // 태그 조건 없이 자기 자신을 이어서 적용한다.
+        LinkIntoItself,
         // 효과가 주는 태그가 자기 태그 조건을 깬다.
         RuleBreaksItself,
         // 규칙이 스스로 찾은 잘못이다. problem에 설명이 있다.

@@ -1,6 +1,8 @@
 #include "AbilityEffectTestSupport.h"
 
 #include <Abilities/AbilityEffectIssue.h>
+#include <Abilities/EffectAdditional.generated.h>
+#include <Abilities/EffectAdditional.h>
 #include <Abilities/EffectAssetTags.generated.h>
 #include <Abilities/EffectAssetTags.h>
 #include <Abilities/EffectChance.generated.h>
@@ -10,6 +12,10 @@
 #include <Abilities/EffectCustomCondition.h>
 #include <Abilities/EffectGrantedTags.generated.h>
 #include <Abilities/EffectGrantedTags.h>
+#include <Abilities/EffectImmunity.generated.h>
+#include <Abilities/EffectImmunity.h>
+#include <Abilities/EffectRemoveOther.generated.h>
+#include <Abilities/EffectRemoveOther.h>
 #include <Abilities/EffectTagConditions.generated.h>
 #include <Abilities/EffectTagConditions.h>
 #include <AbilitiesTestFixtures/TestEffectCondition.generated.h>
@@ -610,6 +616,114 @@ TEST(AbilityEffectIssue_CustomConditionsAreChecked) {
     scene.Get<TestEffectCondition>(condition).makesNothing = false;
     scene.Append<EffectCustomCondition>(rule, conditions.conditions, ObjectHandle{});
     CHECK(Only(scene, effect, Kind::Unreadable, Part::Rule, 1));
+}
+
+TEST(AbilityEffectIssue_QueriesAreChecked) {
+    EffectScene scene;
+    const ObjectHandle effect = Lasting(scene);
+    (void)scene.AddRule<EffectChance>(effect);
+    EffectQuery& query = scene.AddQuery(scene.AddRule<EffectImmunity>(effect).queries);
+    CHECK(Only(scene, effect, Kind::EmptyQuery, Part::Rule, 1));
+    // 칸 하나면 된다.
+    for (tags::TagRequirements* const field :
+         {&query.owningTags, &query.assetTags, &query.sourceTags}) {
+        scene.AddTag(field->required, "Team");
+        CHECK(scene.Issues(effect).IsEmpty());
+        REQUIRE(field->ignored.tags.TryPushBack(tags::Tag{Guid{3, 4}}));
+        CHECK(Only(scene, effect, Kind::UnknownTag, Part::Rule, 1));
+        field->required.tags.Clear();
+        field->ignored.tags.Clear();
+    }
+
+    query.attribute = scene.Vital("health");
+    CHECK(scene.Issues(effect).IsEmpty());
+    // 묶음이나 이름만 적은 것은 빈 칸이 아니다.
+    query.attribute.attribute = {};
+    CHECK(Only(scene, effect, Kind::MissingAttribute, Part::Rule, 1));
+    query.attribute = scene.Vital("noSuchAttribute");
+    CHECK(Only(scene, effect, Kind::UnknownAttribute, Part::Rule, 1));
+    query.attribute = {};
+    query.effect.asset = asset_test::FixedId(7);
+    CHECK(scene.Issues(effect).IsEmpty());
+    REQUIRE(query.effect.objectPath.TryAssign("Inner"));
+    CHECK(Only(scene, effect, Kind::NotMainAsset, Part::Rule, 1));
+}
+
+TEST(AbilityEffectIssue_ImmunityAndRemovingFitTheDuration) {
+    EffectScene scene;
+    const ObjectHandle effect = scene.Effect();
+    AbilityEffect& data = scene.Edit(effect);
+    EffectImmunity& immunity = scene.AddRule<EffectImmunity>(effect);
+    EffectRemoveOther& removes = scene.AddRule<EffectRemoveOther>(effect);
+    // 빈 규칙은 아무 일도 하지 않으므로 잘못이 아니다.
+    CHECK(scene.Issues(effect).IsEmpty());
+    scene.AddTag(scene.AddQuery(immunity.queries).assetTags.required, "Team");
+    CHECK(Only(scene, effect, Kind::InstantRule, Part::Rule, 0));
+    immunity.queries.Clear();
+    scene.AddTag(scene.AddQuery(removes.queries).assetTags.required, "Team");
+    CHECK(scene.Issues(effect).IsEmpty());
+    data.durationPolicy = EffectDurationPolicy::Infinite;
+    CHECK(scene.Issues(effect).IsEmpty());
+    data.period.value = 1.0f;
+    CHECK(Only(scene, effect, Kind::PeriodicRemoveOther, Part::Rule, 1));
+    removes.queries.Clear();
+    CHECK(scene.Issues(effect).IsEmpty());
+}
+
+TEST(AbilityEffectIssue_LinksAreChecked) {
+    EffectScene scene;
+    const ObjectHandle effect = Lasting(scene);
+    const ObjectHandle lasting = Lasting(scene);
+    const ObjectHandle instant = scene.Effect();
+    EffectAdditional& rule = scene.AddRule<EffectAdditional>(effect);
+    EffectLink& link = scene.AddLink(rule, lasting);
+    const auto linkTo = [&](ObjectHandle target) noexcept {
+        scene.Link<EffectLink>(link.Handle(), link.effect, target);
+    };
+    link.endWithOwner = true;
+    CHECK(scene.Issues(effect).IsEmpty());
+    linkTo(instant);
+    CHECK(Only(scene, effect, Kind::InstantLink, Part::Rule));
+    link.endWithOwner = false;
+    CHECK(scene.Issues(effect).IsEmpty());
+    linkTo({});
+    CHECK(Only(scene, effect, Kind::Unreadable, Part::Rule));
+    // 하위 효과는 이어서 걸 수 없다. 대표 에셋이어야 한다.
+    linkTo(scene.Sub<AbilityEffect>(effect));
+    CHECK(Only(scene, effect, Kind::NotMainAsset, Part::Rule));
+
+    // 자기 자신은 원본의 태그로 끊을 수 있어야 한다.
+    linkTo(effect);
+    CHECK(Only(scene, effect, Kind::LinkIntoItself, Part::Rule));
+    scene.AddTag(link.requiredSourceTags, "Team");
+    CHECK(scene.Issues(effect).IsEmpty());
+    REQUIRE(link.requiredSourceTags.tags.TryPushBack(tags::Tag{Guid{3, 4}}));
+    CHECK(Only(scene, effect, Kind::UnknownTag, Part::Rule));
+    link.requiredSourceTags.tags.Clear();
+    linkTo(lasting);
+
+    // 즉시 효과는 떨어질 때가 없다. 함께 떨어지지도 못한다.
+    scene.Edit(effect).durationPolicy = EffectDurationPolicy::Instant;
+    CHECK(scene.Issues(effect).IsEmpty());
+    link.endWithOwner = true;
+    CHECK(Only(scene, effect, Kind::InstantLink, Part::Rule));
+    link.endWithOwner = false;
+    for (ObjectRefArray<AbilityEffect> EffectAdditional::* const field :
+         {&EffectAdditional::onCompleteAlways, &EffectAdditional::onExpired,
+          &EffectAdditional::onRemovedEarly}) {
+        const ObjectHandle asset = Lasting(scene);
+        EffectAdditional& completes = scene.AddRule<EffectAdditional>(asset);
+        scene.Append<EffectAdditional>(completes.Handle(), completes.*field, instant);
+        CHECK(scene.Issues(asset).IsEmpty());
+        scene.Edit(asset).durationPolicy = EffectDurationPolicy::Instant;
+        CHECK(Only(scene, asset, Kind::InstantRule, Part::Rule));
+        scene.Edit(asset).durationPolicy = EffectDurationPolicy::Infinite;
+        scene.Append<EffectAdditional>(completes.Handle(), completes.*field, ObjectHandle{});
+        CHECK(Only(scene, asset, Kind::Unreadable, Part::Rule));
+    }
+
+    scene.Append<EffectAdditional>(rule.Handle(), rule.onApplied, ObjectHandle{});
+    CHECK(Only(scene, effect, Kind::Unreadable, Part::Rule));
 }
 
 TEST(AbilityEffectIssue_EveryProblemHasText) {

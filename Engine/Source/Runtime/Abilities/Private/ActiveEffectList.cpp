@@ -246,6 +246,19 @@ Applied ActiveEffectList::ApplyChecked(const SharedPtr<EffectSpecState>& spec) n
         return Applied::Failure(captured.Error());
     }
 
+    const auto immune = FindImmunity(*spec);
+    if (!immune) {
+        return Applied::Failure(immune.Error());
+    }
+
+    if (immune.Value() != nullptr) {
+        AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::Blocked, *spec, nullptr);
+        event.effect = HandleOf(*immune.Value());
+        owner_.NotifyEffect(event);
+        return closing_ ? Applied::Failure(ErrorCode::NotReady)
+                        : Refuse(AbilityEffectRefusal::Immune);
+    }
+
     const bool allowed = AllowsApplication(spec);
     // 규칙이 부른 게임 코드가 컴포넌트를 World에서 뺐을 수 있다.
     if (closing_) {
@@ -276,6 +289,7 @@ Applied ActiveEffectList::ApplyInstant(const SharedPtr<EffectSpecState>& spec) n
         return Applied::Failure(executed.Error());
     }
 
+    RemoveOthers(*spec);
     rules.ForEach([this](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
         if (!closing_) {
             rule.OnApplied(context);
@@ -283,28 +297,14 @@ Applied ActiveEffectList::ApplyInstant(const SharedPtr<EffectSpecState>& spec) n
 
         return !closing_;
     });
+    ApplyLinks(*spec, nullptr);
     RaiseApplied(spec, nullptr);
     return Applied::Success(applied);
 }
 
 void ActiveEffectList::ApplyOverflow(const EffectSpecState& spec) noexcept {
-    const Array<uint32>& effects = spec.Effect().overflowEffects;
-    if (effects.IsEmpty()) {
-        return;
-    }
-
-    const SharedPtr<AbilitySystemState> source =
-        AbilitySystemAccess::StateOf(owner_.Component().GetWorld(), spec.context.sourceComponent);
-    for (const uint32 index : effects) {
-        auto linked = EffectSpecState::TryMakeLinked(spec, index, source.Get(), *allocator_);
-        const auto applied = linked ? ApplyOwned(linked.Value()) : Applied::Failure(linked.Error());
-        if (!applied) {
-            Log::Error(LogAbilities,
-                       "Overflow effect ({Asset}) of Ability Effect ({Owner}) could not be "
-                       "applied: {Error}",
-                       spec.Effects()->Effect(index).name, spec.Effect().name,
-                       ErrorCodeName(applied.Error()));
-        }
+    for (const uint32 index : spec.Effect().overflowEffects) {
+        (void)ApplyLinked(spec, index, EffectSpecState::LinkedData::Copied);
     }
 }
 
@@ -417,7 +417,7 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
             return Applied::Failure(rules.Error());
         }
 
-        auto made = UniquePtr<ActiveEffect>::TryMake(*allocator_);
+        auto made = UniquePtr<ActiveEffect>::TryMake(*allocator_, *allocator_);
         if (!made) {
             return Applied::Failure(made.Error());
         }
@@ -491,6 +491,10 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
         }
     }
 
+    if (!effect.removed) {
+        RemoveOthers(*spec);
+    }
+
     const EffectRuleCalls rules{owner_, spec, effect.rules, applied.effect};
     rules.ForEach([&](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
         if (!effect.removed) {
@@ -499,6 +503,7 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
 
         return !effect.removed;
     });
+    ApplyLinks(*spec, &effect);
     if (!effect.removed) {
         // 붙는 가운데 쌓여 미룬 실행도 여기서 한 번에 한다.
         const bool starts =
@@ -718,6 +723,8 @@ void ActiveEffectList::RemoveAll(ActiveEffect& effect, AbilityEffectRemoval reas
             rule.OnRemoved(context, reason);
             return true;
         });
+    ApplyCompletion(effect, reason);
+    RemoveLinked(effect);
     AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::Removed, effect.Spec(), &effect);
     event.removal = reason;
     owner_.NotifyEffect(event);
@@ -739,14 +746,17 @@ Result<void> ActiveEffectList::Remove(uint64 serial, uint32 stacks) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    const uint32 count = effect->Spec().stackCount;
-    if (stacks < count) {
-        ChangeStacks(*effect, count - stacks);
-    } else {
-        RemoveAll(*effect, AbilityEffectRemoval::Removed);
-    }
-
+    RemoveStacks(*effect, stacks);
     return Result<void>::Success();
+}
+
+void ActiveEffectList::RemoveStacks(ActiveEffect& effect, uint32 stacks) noexcept {
+    const uint32 count = effect.Spec().stackCount;
+    if (stacks < count) {
+        ChangeStacks(effect, count - stacks);
+    } else {
+        RemoveAll(effect, AbilityEffectRemoval::Removed);
+    }
 }
 
 Result<void> ActiveEffectList::SetDuration(uint64 serial, double seconds) noexcept {

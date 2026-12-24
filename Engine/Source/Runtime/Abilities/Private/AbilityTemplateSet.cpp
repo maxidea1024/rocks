@@ -78,9 +78,8 @@ private:
 
     Result<void> ReadEffect(ObjectHandle handle, AbilityEffectTemplate& out) noexcept {
         Array<AbilityEffectIssue> issues(allocator_);
-        Array<ObjectHandle> overflow(allocator_);
         AbilityEffectReader reader(assets_, access_, dictionary_, allocator_, issues);
-        if (auto read = reader.Read(handle, out, overflow); !read) {
+        if (auto read = reader.Read(handle, out); !read) {
             return read;
         }
 
@@ -95,19 +94,35 @@ private:
                        AbilityEffectPartName(issue.part), issue.item);
         }
 
-        if (auto reserved = out.overflowEffects.TryReserve(overflow.Size()); !reserved) {
+        return NumberLinks(reader.Linked(), out);
+    }
+
+    // linked 안의 자리로 적힌 효과를 이 묶음의 번호로 바꾼다.
+    Result<void> NumberLinks(Span<const ObjectHandle> linked, AbilityEffectTemplate& out) noexcept {
+        Array<uint32> numbers(allocator_);
+        if (auto reserved = numbers.TryReserve(linked.Size()); !reserved) {
             return reserved;
         }
 
-        for (const ObjectHandle next : overflow) {
-            auto number = NumberOf(next);
+        for (const ObjectHandle effect : linked) {
+            auto number = NumberOf(effect);
             if (!number) {
                 return Result<void>::Failure(number.Error());
             }
 
-            if (auto added = out.overflowEffects.TryPushBack(number.Value()); !added) {
-                return added;
+            (void)numbers.TryPushBack(number.Value());
+        }
+
+        Array<uint32>* const lists[] = {&out.overflowEffects, &out.onCompleteAlways, &out.onExpired,
+                                        &out.onRemovedEarly};
+        for (Array<uint32>* const list : lists) {
+            for (uint32& effect : *list) {
+                effect = numbers[effect];
             }
+        }
+
+        for (EffectLinkTemplate& link : out.onApplied) {
+            link.effect = numbers[link.effect];
         }
 
         return Result<void>::Success();
@@ -153,9 +168,7 @@ Result<void> ValidateAbilityEffect(ObjectRegistry& assets, const ObjectAccessCon
                                    Array<AbilityEffectIssue>& out) noexcept {
     Allocator& allocator = out.GetAllocator();
     AbilityEffectTemplate discarded(dictionary, allocator);
-    Array<ObjectHandle> overflow(allocator);
-    return AbilityEffectReader(assets, access, dictionary, allocator, out)
-        .Read(effect, discarded, overflow);
+    return AbilityEffectReader(assets, access, dictionary, allocator, out).Read(effect, discarded);
 }
 
 } // namespace rocks
