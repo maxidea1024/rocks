@@ -15,7 +15,7 @@ struct AnimationSlotScratch {
     explicit AnimationSlotScratch(Allocator& allocator) noexcept
         : poses(allocator), component(allocator), baseLocal(allocator), curves(allocator),
           baseCurves(allocator), blendPoses(allocator), blendCurves(allocator),
-          blendWeights(allocator) {
+          blendWeights(allocator), boneWeights(allocator), boneWeightRows(allocator) {
     }
 
     // 재생마다 본 수만큼 이어 둔 local pose다.
@@ -30,6 +30,9 @@ struct AnimationSlotScratch {
     Array<Span<const Transform3f>> blendPoses;
     Array<const CurveSet*> blendCurves;
     Array<float> blendWeights;
+    // 본별 블렌드에서 pose마다 본 수만큼 이어 둔 가중이다. boneWeightRows는 그 목록이다.
+    Array<float> boneWeights;
+    Array<Span<const float>> boneWeightRows;
 };
 
 } // namespace rocks

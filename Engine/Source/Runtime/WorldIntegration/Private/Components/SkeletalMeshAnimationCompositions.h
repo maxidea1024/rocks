@@ -288,6 +288,10 @@ private:
     Result<Optional<AnimationCompositionPlayBlend>>
     ResolveBlend(SkeletalMeshComponent& owner,
                  const Optional<AnimationCompositionBlendOverride>& blend) noexcept;
+    // 지금 재생 중인 것에 쓸 블렌드 아웃이다. 메시에 없는 프로필이면 InvalidArgument다.
+    Result<Optional<AnimationCompositionPlayBlend>>
+    ResolveBlendOut(SkeletalMeshComponent& owner,
+                    const Optional<AnimationCompositionBlendOverride>& blend) noexcept;
     Result<AnimationCompositionPlaySettings>
     ResolveSettings(SkeletalMeshComponent& owner,
                     const AnimationCompositionPlayOptions& options) noexcept;

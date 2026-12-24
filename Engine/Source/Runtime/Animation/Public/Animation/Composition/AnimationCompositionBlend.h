@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Animation/Composition/BlendEasing.h>
+#include <Core/Text/Name.h>
 #include <CurveAssets/FloatCurveAsset.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectRefs.h>
@@ -24,6 +25,11 @@ struct AnimationCompositionBlend {
     // easing이 Custom일 때 쓰는 커브(시간 0~1 → 가중 0~1)다. 그때는 비어 있으면 안 된다.
     ROCKS_PROPERTY(Edit, Category = "Blend", ShowIf = "easing == BlendEasing::Custom")
     ObjectRef<FloatCurveAsset> customCurve;
+    // 스켈레톤의 본별 블렌드 프로필(Skeleton::blendProfiles)이다. 비어 있으면 모든 본이 같은
+    // 가중이다(7.3절).
+    ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Blend Profile",
+                   Help = "Name of a blend profile on the skeleton that scales the blend per bone.")
+    Name boneProfile;
 };
 
 } // namespace rocks

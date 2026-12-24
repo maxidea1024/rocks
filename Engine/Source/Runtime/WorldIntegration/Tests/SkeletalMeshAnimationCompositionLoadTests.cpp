@@ -212,6 +212,15 @@ TEST(SkeletalMeshCompositionLoad_Failures) {
     REQUIRE(!unknown.IsNull() && rig.Settle());
     CHECK(rig.recorder.Are({NotStarted(unknown, Reason::InvalidOptions)}));
 
+    // 스켈레톤에 없는 본별 블렌드 프로필도 시작할 때 알린다.
+    rig.recorder.Clear();
+    AnimationCompositionPlayOptions profiled;
+    profiled.blendIn = AnimationCompositionBlendOverride{};
+    profiled.blendIn->boneProfile = rig.N("Missing");
+    const Handle unprofiled = rig.Play(Combo, profiled);
+    REQUIRE(!unprofiled.IsNull() && rig.Settle());
+    CHECK(rig.recorder.Are({NotStarted(unprofiled, Reason::InvalidOptions)}));
+
     // 컴포지션이 아닌 에셋이다.
     rig.recorder.Clear();
     const Handle wrong = rig.Play(BlendCurve);

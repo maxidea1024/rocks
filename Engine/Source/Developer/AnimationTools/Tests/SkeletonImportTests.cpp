@@ -216,7 +216,10 @@ TEST(SkeletonImport_NewImportFillsFields) {
         REQUIRE(borrowed);
         AnimationSlotGroup group(scene.allocator);
         group.name = scene.Intern("Upper");
-        REQUIRE(Get(borrowed.Value())->slotGroups.TryPushBack(Move(group)));
+        BoneBlendProfile profile(scene.allocator);
+        profile.name = scene.Intern("Fast");
+        REQUIRE(Get(borrowed.Value())->slotGroups.TryPushBack(Move(group)) &&
+                Get(borrowed.Value())->blendProfiles.TryPushBack(Move(profile)));
         Get(borrowed.Value())->useRetargetModesFromCompatibleSkeleton = true;
     }
 
@@ -243,7 +246,8 @@ TEST(SkeletonImport_NewImportFillsFields) {
           skeleton->sockets[0].relativeLocation.z == 5.0);
     CHECK(skeleton->curves[0].isMorphTarget && skeleton->curves[0].linkedBones.Size() == 1);
     CHECK(skeleton->virtualBones[0].name == scene.Intern("VB root_head"));
-    CHECK(skeleton->slotGroups.IsEmpty() && !skeleton->useRetargetModesFromCompatibleSkeleton);
+    CHECK(skeleton->slotGroups.IsEmpty() && skeleton->blendProfiles.IsEmpty() &&
+          !skeleton->useRetargetModesFromCompatibleSkeleton);
 }
 
 // 실패의 코드·detail: 리타깃 방식 길이, 잘못된 이름, 계층 위반(두 번째 루트), 소켓 본 없음, 출력
@@ -297,7 +301,7 @@ TEST(SkeletonImport_ReimportMergesAndPreserves) {
     REQUIRE(scene.ready);
     REQUIRE(ImportBase(scene));
     {
-        // 사용자 편집: spine 리타깃 방식, 소켓 위치, 슬롯 그룹.
+        // 사용자 편집: spine 리타깃 방식, 소켓 위치, 슬롯 그룹, 본별 블렌드 프로필.
         auto borrowed = scene.Write();
         REQUIRE(borrowed);
         Skeleton* skeleton = Get(borrowed.Value());
@@ -305,7 +309,10 @@ TEST(SkeletonImport_ReimportMergesAndPreserves) {
         skeleton->sockets[0].relativeLocation = Vec3d(1.0, 2.0, 3.0);
         AnimationSlotGroup group(scene.allocator);
         group.name = scene.Intern("Upper");
-        REQUIRE(skeleton->slotGroups.TryPushBack(Move(group)));
+        BoneBlendProfile profile(scene.allocator);
+        profile.name = scene.Intern("Fast");
+        REQUIRE(skeleton->slotGroups.TryPushBack(Move(group)) &&
+                skeleton->blendProfiles.TryPushBack(Move(profile)));
     }
 
     const SkeletonImportBone bones[] = {
@@ -345,7 +352,7 @@ TEST(SkeletonImport_ReimportMergesAndPreserves) {
         CHECK(skeleton->sockets[0].relativeLocation.x == 1.0 &&
               skeleton->sockets[1].name == scene.Intern("Hand"));
         CHECK(skeleton->curves.Size() == 1 && skeleton->virtualBones.Size() == 1 &&
-              skeleton->slotGroups.Size() == 1);
+              skeleton->slotGroups.Size() == 1 && skeleton->blendProfiles.Size() == 1);
     }
 
     // replaceOnReimport: 소켓·커브·가상 본은 명세 값, 명세 본의 리타깃 방식도 명세 값, 본은 남는다.
@@ -363,7 +370,7 @@ TEST(SkeletonImport_ReimportMergesAndPreserves) {
     REQUIRE(skeleton->sockets.Size() == 2);
     CHECK(skeleton->sockets[0].relativeLocation.x == 9.0);
     CHECK(skeleton->curves.IsEmpty() && skeleton->virtualBones.IsEmpty() &&
-          skeleton->slotGroups.Size() == 1);
+          skeleton->slotGroups.Size() == 1 && skeleton->blendProfiles.Size() == 1);
 }
 
 // 슬롯 그룹: 새 임포트는 명세 값이다. replaceOnReimport 재임포트는 더하고 옮기되 지우지 않고,

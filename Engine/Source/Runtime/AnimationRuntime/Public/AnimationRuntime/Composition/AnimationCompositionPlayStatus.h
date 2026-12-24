@@ -27,6 +27,7 @@ struct AnimationCompositionPlayStatus {
     float blendTime = 0.0f;
     double blendElapsed = 0.0;
     BlendEasing blendEasing = BlendEasing::Hermite;
+    Name blendBoneProfile;
 };
 
 } // namespace rocks

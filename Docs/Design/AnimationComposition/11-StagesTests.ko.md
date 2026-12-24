@@ -24,7 +24,7 @@
 | ACM10 | Strata 편집기 | ACM6b, 레벨 밖 미리 보기 화면 |
 | ACM11a1 | 본별 블렌드(7.3절): 스켈레톤의 `blendProfiles`, 블렌드의 `boneProfile`, 본별 슬롯 블렌드 | ACM6b |
 | ACM11a2 | 관성 블렌드(7.4절): `PoseInertializer`, 블렌드의 `mode`, 컴포넌트 연결 | ACM11a1 |
-| ACM11a3 | UE의 Blend Profile과 `BlendModeIn`·`BlendModeOut`·`BlendProfileIn`·`BlendProfileOut` 임포트 | ACM11a1, ACM11a2, ACM9d |
+| ACM11a3 | UE의 Blend Profile과 `BlendModeIn`·`BlendModeOut`·`BlendProfileIn`·`BlendProfileOut` 임포트. 그전까지 재임포트는 편집기에서 정한 `boneProfile`을 그대로 둔다 | ACM11a1, ACM11a2, ACM9d |
 | ACM11b | 시간 늘이기(Time Stretch Curve) | ACM2b |
 | ACM11c | 동기 그룹과 마커, 컴포지션끼리 맞추기 | 애니메이션 그래프의 동기 그룹 |
 | ACM11d | 파생 컴포지션: 부모의 구성을 쓰고 클립만 바꾸기(UE Child Montage) | ACM10 |

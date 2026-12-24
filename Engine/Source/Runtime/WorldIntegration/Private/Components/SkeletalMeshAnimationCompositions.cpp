@@ -175,6 +175,21 @@ bool StartsActive(const AnimationCompositionPlaySettings& settings) noexcept {
     return !settings.resume || settings.resume->phase == AnimationCompositionBlendPhase::In;
 }
 
+// 메시에 본별 블렌드 프로필 name이 있는지다. 빈 이름은 프로필을 쓰지 않는 것이라 참이다.
+bool HasBoneProfile(const SkinnedMeshShared& mesh, Name name) noexcept {
+    return name.IsNone() || mesh.bones.FindBlendProfile(name) != nullptr;
+}
+
+// 재생이 쓰는 프로필이 모두 메시에 있는지다. 에셋의 프로필은 로드할 때 검증했지만 클립 재생의
+// 블렌드는 설정에서 온다.
+bool HasBoneProfiles(const SkinnedMeshShared& mesh, const AnimationCompositionData& data,
+                     const AnimationCompositionPlaySettings& settings) noexcept {
+    return HasBoneProfile(mesh, data.blendIn.boneProfile) &&
+           HasBoneProfile(mesh, data.blendOut.boneProfile) &&
+           (!settings.blendIn || HasBoneProfile(mesh, settings.blendIn->boneProfile)) &&
+           (!settings.resume || HasBoneProfile(mesh, settings.resume->blend.boneProfile));
+}
+
 } // namespace skeletal_mesh_animation_compositions
 
 SkeletalMeshAnimationCompositions::SkeletalMeshAnimationCompositions(Allocator& allocator) noexcept
@@ -644,6 +659,7 @@ Result<AnimationCompositionPlayBlend> SkeletalMeshAnimationCompositions::Resolve
     AnimationCompositionPlayBlend resolved;
     resolved.time = blend.time;
     resolved.easing = blend.easing;
+    resolved.boneProfile = blend.boneProfile;
     if (blend.easing != BlendEasing::Custom || blend.customCurve.IsNull()) {
         return BlendResult::Success(Move(resolved));
     }
@@ -690,6 +706,19 @@ Result<Optional<AnimationCompositionPlayBlend>> SkeletalMeshAnimationComposition
     }
 
     return BlendResult::Success(Move(resolved.Value()));
+}
+
+Result<Optional<AnimationCompositionPlayBlend>> SkeletalMeshAnimationCompositions::ResolveBlendOut(
+    SkeletalMeshComponent& owner,
+    const Optional<AnimationCompositionBlendOverride>& blend) noexcept {
+    // 메시가 없으면 재생 중인 것도 없어 이름을 볼 필요가 없다.
+    const SkinnedMeshShared* mesh = owner.LoadedSkinnedMesh();
+    if (blend && mesh != nullptr &&
+        !skeletal_mesh_animation_compositions::HasBoneProfile(*mesh, blend->boneProfile)) {
+        return Result<Optional<AnimationCompositionPlayBlend>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return ResolveBlend(owner, blend);
 }
 
 Result<AnimationCompositionPlaySettings> SkeletalMeshAnimationCompositions::ResolveSettings(
@@ -851,6 +880,11 @@ Result<void> SkeletalMeshAnimationCompositions::Start(
     bool paused) noexcept {
     if (auto bound = EnsureBinding(owner, entry, *data); !bound) {
         return bound;
+    }
+
+    if (!skeletal_mesh_animation_compositions::HasBoneProfiles(*owner.LoadedSkinnedMesh(), *data,
+                                                               settings)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const bool startsActive = skeletal_mesh_animation_compositions::StartsActive(settings);
@@ -1116,7 +1150,7 @@ Result<void> SkeletalMeshAnimationCompositions::Stop(
         return Result<void>::Success();
     }
 
-    auto blend = ResolveBlend(owner, blendOut);
+    auto blend = ResolveBlendOut(owner, blendOut);
     if (!blend) {
         return Result<void>::Failure(blend.Error());
     }
@@ -1129,7 +1163,7 @@ Result<void> SkeletalMeshAnimationCompositions::Stop(
 Result<void> SkeletalMeshAnimationCompositions::StopGroup(
     SkeletalMeshComponent& owner, Name slotGroup,
     const Optional<AnimationCompositionBlendOverride>& blendOut) noexcept {
-    auto blend = ResolveBlend(owner, blendOut);
+    auto blend = ResolveBlendOut(owner, blendOut);
     if (!blend) {
         return Result<void>::Failure(blend.Error());
     }
@@ -1163,7 +1197,7 @@ Result<void> SkeletalMeshAnimationCompositions::StopGroup(
 Result<void> SkeletalMeshAnimationCompositions::StopAll(
     SkeletalMeshComponent& owner,
     const Optional<AnimationCompositionBlendOverride>& blendOut) noexcept {
-    auto blend = ResolveBlend(owner, blendOut);
+    auto blend = ResolveBlendOut(owner, blendOut);
     if (!blend) {
         return Result<void>::Failure(blend.Error());
     }

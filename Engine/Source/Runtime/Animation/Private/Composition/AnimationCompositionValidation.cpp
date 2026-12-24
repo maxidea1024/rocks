@@ -264,15 +264,29 @@ Result<void> FailFromClip(AnimationCompositionDiagnostic* failure, Issue issue,
                       clip.index, clip.related, clip.issue);
 }
 
+bool HasBlendProfile(const Skeleton& skeleton, Name name) noexcept {
+    for (const BoneBlendProfile& profile : skeleton.blendProfiles) {
+        if (profile.name == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> CheckBlend(ObjectRegistry& registry, const ObjectAccessContext& access,
-                        const AnimationCompositionBlend& blend, uint32 index,
-                        AnimationCompositionDiagnostic* failure) noexcept {
+                        const Skeleton& skeleton, const AnimationCompositionBlend& blend,
+                        uint32 index, AnimationCompositionDiagnostic* failure) noexcept {
     if (!math::IsFinite(blend.time) || blend.time < 0.0f) {
         return Invalid(failure, Issue::BlendTime, index);
     }
 
     if (static_cast<uint32>(blend.easing) >= BlendEasingCount) {
         return Invalid(failure, Issue::BlendEasingRange, index);
+    }
+
+    if (!blend.boneProfile.IsNone() && !HasBlendProfile(skeleton, blend.boneProfile)) {
+        return Invalid(failure, Issue::BlendProfile, index);
     }
 
     if (blend.easing != BlendEasing::Custom) {
@@ -380,11 +394,15 @@ Result<void> ValidateAnimationComposition(ObjectRegistry& registry,
     }
 
     // 4. 블렌드와 배율.
-    if (auto checked = CheckBlend(registry, access, composition.blendIn, 0, failure); !checked) {
+    if (auto checked =
+            CheckBlend(registry, access, *skeleton.Value(), composition.blendIn, 0, failure);
+        !checked) {
         return checked;
     }
 
-    if (auto checked = CheckBlend(registry, access, composition.blendOut, 1, failure); !checked) {
+    if (auto checked =
+            CheckBlend(registry, access, *skeleton.Value(), composition.blendOut, 1, failure);
+        !checked) {
         return checked;
     }
 
@@ -455,6 +473,8 @@ const char* AnimationCompositionIssueName(AnimationCompositionIssue issue) noexc
         return "BlendEasingRange";
     case AnimationCompositionIssue::BlendCurve:
         return "BlendCurve";
+    case AnimationCompositionIssue::BlendProfile:
+        return "BlendProfile";
     case AnimationCompositionIssue::BlendOutTriggerTime:
         return "BlendOutTriggerTime";
     case AnimationCompositionIssue::RateScale:

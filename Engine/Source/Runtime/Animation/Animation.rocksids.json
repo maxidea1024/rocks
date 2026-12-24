@@ -199,6 +199,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationCompositionBlend::boneProfile",
+      "id": "11076da4748440469ef7eb550b499dc8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationCompositionBlend::customCurve",
       "id": "7cb7ebd33cc947e9919d3fe48a3603f5",
       "aliases": [],
@@ -311,6 +318,41 @@
       "aliases": [
         "rocks::AnimSlotGroup::slots"
       ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoneBlendProfile::bones",
+      "id": "5da7af0e919140e6837d2ecc00ad7803",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoneBlendProfile::mode",
+      "id": "752696ea4a994e6e9269925f52832dd3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoneBlendProfile::name",
+      "id": "e29ea802b9354f1da166cc555e188542",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoneBlendScale::boneName",
+      "id": "53b5da6a90af4454b6a55575c56a2433",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoneBlendScale::scale",
+      "id": "5e8e38d36d034e71861ad21e0486a068",
+      "aliases": [],
       "retired": false
     },
     {
@@ -735,6 +777,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Skeleton::blendProfiles",
+      "id": "ca3c965826984f0c9df06710a4c49c92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Skeleton::bones",
       "id": "459ee0c1a99a46758dfeb883c7f970d6",
       "aliases": [],
@@ -942,6 +991,27 @@
       "kind": "type",
       "name": "rocks::BlendEasing",
       "id": "542e731241ad426ca0d35e7a008a9ed9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BoneBlendProfile",
+      "id": "9ec5c2650c7d44c7924b503d41e1042d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BoneBlendProfileMode",
+      "id": "8478f4fb88924171a3dfe58cb2c440f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BoneBlendScale",
+      "id": "50eb59af99134147a3b21d6e11cf02b0",
       "aliases": [],
       "retired": false
     },

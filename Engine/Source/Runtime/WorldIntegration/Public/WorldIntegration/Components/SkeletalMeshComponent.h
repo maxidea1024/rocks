@@ -849,7 +849,8 @@ public:
                                      SharedPtr<const AnimationSlotClipShared> shared) noexcept;
 
     // 재생을 블렌드 아웃해 끝낸다. blendOut이 없으면 에셋의 블렌드 아웃이다. 로드를 기다리던
-    // 재생이면 시작하지 않는다. 오류는 위 공통 오류와 Custom 커브가 로드돼 있지 않으면 NotReady다.
+    // 재생이면 시작하지 않는다. 오류는 위 공통 오류와, Custom 커브가 로드돼 있지 않으면 NotReady,
+    // 스켈레톤에 없는 본별 블렌드 프로필이면 InvalidArgument다.
     Result<void> StopAnimationComposition(
         AnimationCompositionHandle handle,
         const Optional<AnimationCompositionBlendOverride>& blendOut = {}) noexcept;

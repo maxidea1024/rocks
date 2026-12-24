@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Animation/BoneBlendProfile.h>
 #include <Animation/BoneHierarchy.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Math/Rotator.h>
@@ -107,7 +108,8 @@ struct NamedReferencePose {
 };
 
 // 스켈레톤 에셋이다(6.2절). 메시·클립이 본 이름으로 맞추는 공통 본 계층과 본별 리타깃 방식, 가상
-// 본, 소켓, 커브 정보, 보존 필드(슬롯 그룹·리타깃 원본·호환 스켈레톤)를 담는다.
+// 본, 소켓, 커브 정보, 슬롯 그룹, 본별 블렌드 프로필, 보존 필드(리타깃 원본·호환 스켈레톤)를
+// 담는다.
 //
 // 사용 예(검증):
 //   SkeletonDiagnostic failure;
@@ -123,8 +125,8 @@ class Skeleton final : public Asset {
 public:
     explicit Skeleton(Allocator& allocator) noexcept
         : bones(allocator), retargetModes(allocator), virtualBones(allocator), sockets(allocator),
-          curves(allocator), slotGroups(allocator), retargetSources(allocator),
-          compatibleSkeletons(allocator) {
+          curves(allocator), slotGroups(allocator), blendProfiles(allocator),
+          retargetSources(allocator), compatibleSkeletons(allocator) {
     }
 
     ROCKS_PROPERTY() BoneHierarchy bones;
@@ -138,6 +140,8 @@ public:
     ROCKS_PROPERTY() Array<SkeletonCurveInfo> curves;
     // 슬롯 그룹이다. DefaultGroup의 DefaultSlot은 여기 없어도 항상 있다(FindAnimationSlotGroup).
     ROCKS_PROPERTY() Array<AnimationSlotGroup> slotGroups;
+    // 본별 블렌드 프로필이다. 이름은 서로 다르다.
+    ROCKS_PROPERTY(Edit, Category = "Blend Profiles") Array<BoneBlendProfile> blendProfiles;
     ROCKS_PROPERTY() Array<NamedReferencePose> retargetSources;
     ROCKS_PROPERTY(Edit, Category = "Compatible Skeletons")
     Array<SoftObjectRef<Skeleton>> compatibleSkeletons;
@@ -148,7 +152,8 @@ public:
 // skeleton이 6.2·6.4절 불변식을 지키는지 본다. 차례: 본 계층(ValidateBoneHierarchy), retargetModes
 // 길이·값, 가상 본(이름 접두사·유일·쌍 유일·원본과 대상이 본 또는 앞 가상 본), 소켓(이름 유일·본
 // 또는 가상 본·유한 변환), 커브(이름 유일·연결 본), 슬롯 그룹(이름 유일, 슬롯은 모든 그룹에서
-// 유일), 리타깃 원본(이름 유일·유한 pose). compatibleSkeletons는 보지 않는다.
+// 유일), 본별 블렌드 프로필(이름 유일·방식 값·본 이름 유일·유한하고 0 이상인 scale), 리타깃
+// 원본(이름 유일·유한 pose). compatibleSkeletons와 프로필의 본이 스켈레톤에 있는지는 보지 않는다.
 //
 // 인자: names는 skeleton의 Name을 발급한 pool이다(가상 본 접두사를 원문으로 본다). scratch는 이름
 // 정렬 표의 할당기다.

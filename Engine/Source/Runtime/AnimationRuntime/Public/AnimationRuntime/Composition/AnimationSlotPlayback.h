@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Animation/Composition/AnimationCompositionHandle.h>
+#include <AnimationRuntime/Composition/AnimationCompositionBlendStep.h>
 #include <Base/Types.h>
 
 namespace rocks {
@@ -22,6 +23,10 @@ struct AnimationSlotPlayback {
     bool atSectionEnd = false;
     // 재생 가중이다(0 이상, 유한).
     float weight = 0.0f;
+    // 본마다의 가중을 구할 블렌드 단계다(7.3절). 비어 있거나 메시에 있는 프로필(
+    // PoseSkeleton::FindBlendProfile)을 쓰는 단계가 없으면 모든 본이 weight를 쓴다. 커브는 재생이
+    // 소유하므로 재생기를 바꾸기 전까지만 쓴다.
+    AnimationCompositionBlendSteps blendSteps;
     // 재생기의 재생이다. AnimationCompositionPlayer::RootMotion으로 움직임을 찾을 때 쓴다. 평가는
     // 쓰지 않는다.
     AnimationCompositionHandle handle;

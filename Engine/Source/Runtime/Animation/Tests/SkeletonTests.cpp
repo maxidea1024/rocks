@@ -373,6 +373,65 @@ TEST(Skeleton_ValidateRejectsEachField) {
     CHECK(stale.index == 1);
 }
 
+// 본별 블렌드 프로필의 규칙을 하나씩 어긴다. 규칙마다 위치를 알린다.
+TEST(Skeleton_ValidateBlendProfiles) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterAnimationTypes(env.modules));
+    struct Case {
+        void (*apply)(asset_test::AssetEnv&, Skeleton&) noexcept;
+        SkeletonIssue issue;
+        uint32 index;
+        uint32 related;
+    };
+    constexpr Case Cases[] = {
+        {[](asset_test::AssetEnv&, Skeleton& s) noexcept { s.blendProfiles[1].name = Name{}; },
+         SkeletonIssue::InvalidBlendProfile, 1, SkeletonNoIndex},
+        {[](asset_test::AssetEnv& e, Skeleton& s) noexcept {
+             s.blendProfiles[1].name = Intern(e.names, "FASTHEAD");
+         },
+         SkeletonIssue::InvalidBlendProfile, 1, 0},
+        {[](asset_test::AssetEnv&, Skeleton& s) noexcept {
+             s.blendProfiles[1].mode = static_cast<BoneBlendProfileMode>(BoneBlendProfileModeCount);
+         },
+         SkeletonIssue::BlendProfileMode, 1, SkeletonNoIndex},
+        {[](asset_test::AssetEnv&, Skeleton& s) noexcept {
+             s.blendProfiles[0].bones[1].boneName = Name{};
+         },
+         SkeletonIssue::BlendProfileBone, 0, 1},
+        {[](asset_test::AssetEnv& e, Skeleton& s) noexcept {
+             s.blendProfiles[0].bones[1].boneName = Intern(e.names, "HEAD");
+         },
+         SkeletonIssue::BlendProfileBone, 0, 1},
+        {[](asset_test::AssetEnv&, Skeleton& s) noexcept {
+             s.blendProfiles[0].bones[1].scale = -0.5f;
+         },
+         SkeletonIssue::BlendProfileScale, 0, 1},
+        {[](asset_test::AssetEnv&, Skeleton& s) noexcept {
+             s.blendProfiles[1].bones[0].scale = platform::BitCast<float>(0x7fc00000u);
+         },
+         SkeletonIssue::BlendProfileScale, 1, 0},
+        {[](asset_test::AssetEnv&, Skeleton& s) noexcept {
+             s.blendProfiles[1].bones[0].scale = platform::BitCast<float>(0x7f800000u);
+         },
+         SkeletonIssue::BlendProfileScale, 1, 0},
+    };
+    uint64 package = 0x400;
+    for (const Case& item : Cases) {
+        Skeleton* skeleton =
+            asset_test::Pointer<Skeleton>(*env.source, MakeSkeleton(env, package++));
+        REQUIRE(skeleton != nullptr && FillSkeleton(env.names, *skeleton));
+        REQUIRE(ValidateSkeleton(*skeleton, env.names, env.allocator));
+        item.apply(env, *skeleton);
+        SkeletonDiagnostic failure;
+        const auto valid = ValidateSkeleton(*skeleton, env.names, env.allocator, &failure);
+        CHECK(!valid && valid.Error() == ErrorCode::InvalidArgument);
+        CHECK(failure.code == AssetDiagnosticCode::InvalidSkeletonData);
+        CHECK(failure.issue == item.issue && failure.index == item.index &&
+              failure.related == item.related);
+    }
+}
+
 // 스켈레톤 검증·계층 검증의 할당 실패: n번째 할당을 실패시키면 그 오류(OutOfMemory)이고 진단 코드는
 // None이다. 실패 없이 끝나는 시도가 나올 때까지 모든 지점을 지난다.
 TEST(Skeleton_ValidateAllocationFailures) {
@@ -444,6 +503,12 @@ TEST(Skeleton_PackageRoundTripResaveIdentical) {
     REQUIRE(loaded->curves.Size() == 2 && loaded->curves[0].linkedBones.Size() == 2);
     CHECK(loaded->curves[0].maxLod == 2 && loaded->curves[1].isMaterial);
     REQUIRE(loaded->slotGroups.Size() == 2 && loaded->slotGroups[0].slots.Size() == 2);
+    REQUIRE(loaded->blendProfiles.Size() == 2 && loaded->blendProfiles[0].bones.Size() == 2);
+    CHECK(loaded->blendProfiles[0].name == Intern(env.names, "FastHead") &&
+          loaded->blendProfiles[0].mode == BoneBlendProfileMode::TimeFactor);
+    CHECK(loaded->blendProfiles[0].bones[0].boneName == Intern(env.names, "head") &&
+          loaded->blendProfiles[0].bones[0].scale == 0.5f);
+    CHECK(loaded->blendProfiles[1].mode == BoneBlendProfileMode::WeightFactor);
     REQUIRE(loaded->retargetSources.Size() == 1 && loaded->retargetSources[0].pose.Size() == 3);
     CHECK(SameTransform(loaded->retargetSources[0].pose[2], PoseFor(12)));
     REQUIRE(loaded->compatibleSkeletons.Size() == 1);

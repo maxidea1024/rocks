@@ -185,6 +185,22 @@ inline bool FillSkeleton(NamePool& names, Skeleton& skeleton) noexcept {
         return false;
     }
 
+    BoneBlendProfile fast(allocator);
+    fast.name = Intern(names, "FastHead");
+    fast.mode = BoneBlendProfileMode::TimeFactor;
+    const BoneBlendScale fastBones[] = {{Intern(names, "head"), 0.5f},
+                                        {Intern(names, "spine"), 0.0f}};
+    BoneBlendProfile soft(allocator);
+    soft.name = Intern(names, "SoftSpine");
+    // 스켈레톤에 없는 본도 적을 수 있다.
+    const BoneBlendScale softBones[] = {{Intern(names, "other_rig_bone"), 1.5f}};
+    if (!fast.bones.TryAppend(Span<const BoneBlendScale>(fastBones)) ||
+        !soft.bones.TryAppend(Span<const BoneBlendScale>(softBones)) ||
+        !skeleton.blendProfiles.TryPushBack(Move(fast)) ||
+        !skeleton.blendProfiles.TryPushBack(Move(soft))) {
+        return false;
+    }
+
     NamedReferencePose pose(allocator);
     pose.name = Intern(names, "TPose");
     for (uint32 bone = 0; bone < 3; ++bone) {

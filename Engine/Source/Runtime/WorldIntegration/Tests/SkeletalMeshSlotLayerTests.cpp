@@ -665,5 +665,118 @@ TEST(SkeletalMeshSlotLayer_SaveRoundTrip) {
     CHECK(modules.Unregister());
 }
 
+// 스켈레톤에 본별 블렌드 프로필 FastArm(TimeFactor, arm 0.5)이 있는 컴포넌트다.
+struct ProfileRig : SlotRig {
+    ProfileRig() noexcept {
+        BoneBlendProfile profile(fixture.allocator);
+        profile.name = N("FastArm");
+        profile.mode = BoneBlendProfileMode::TimeFactor;
+        BoneBlendScale bone;
+        bone.boneName = N("arm");
+        bone.scale = 0.5f;
+        ready = ready && profile.bones.TryPushBack(bone) &&
+                assets.skeleton.blendProfiles.TryPushBack(Move(profile)) && ApplyMesh(HeroAsset);
+    }
+
+    AnimationCompositionBlendOverride Blend(StringView profile) noexcept {
+        AnimationCompositionBlendOverride blend;
+        blend.time = BlendTime;
+        blend.easing = BlendEasing::Linear;
+        blend.boneProfile = N(profile);
+        return blend;
+    }
+
+    // 정지의 오류다.
+    template <typename Body>
+    ErrorCode StopError(Body&& body) noexcept {
+        ErrorCode error = ErrorCode::None;
+        (void)With([&](SkeletalMeshComponent& c) noexcept {
+            error = ErrorOf(body(c));
+            return true;
+        });
+        return error;
+    }
+};
+
+// 프로필에 적은 본은 절반의 시간에 섞인다. 재생 설정과 정지의 프로필도 같다(7.3절).
+TEST(SkeletalMeshSlotLayer_BlendProfile) {
+    constexpr double QuarterBlend = 0.0625;
+    ProfileRig rig;
+    REQUIRE(rig.ready);
+    const MutableComposition data = rig.Pose("Body", "DefaultSlot", 2.0f, 30.0f);
+    REQUIRE(data);
+    data->blendIn.boneProfile = rig.N("FastArm");
+    REQUIRE(rig.Apply(Attack, data) &&
+            rig.Apply(Wave, rig.Pose("Body", "DefaultSlot", 2.0f, 30.0f)));
+    const Handle handle = rig.Play(Attack);
+    REQUIRE(!handle.IsNull() && rig.Tick(QuarterBlend));
+    CHECK(rig.IsPose(0.5f, 20.0f));
+    REQUIRE(rig.Tick(HalfBlend));
+    CHECK(rig.IsPose(1.5f, 30.0f));
+    REQUIRE(rig.Tick(HalfBlend));
+    CHECK(rig.IsPose(2.0f, 30.0f));
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        return c.StopAnimationComposition(handle, rig.Blend("FastArm")).IsOk();
+    }));
+    REQUIRE(rig.Tick(QuarterBlend));
+    CHECK(rig.IsPose(1.5f, 20.0f));
+    REQUIRE(rig.Tick(HalfBlend));
+    // 가중이 0인 본도 0.00001은 남는다.
+    CHECK(rig.IsPose(0.5f, 10.0f + 20.0f * 1.0e-5f));
+
+    // 가지 레이어 위에서도 같다. 에셋에 프로필이 없으면 재생 설정의 것을 쓴다.
+    REQUIRE(rig.Tick(0.5) && rig.IsReference() && rig.SetLayers({{"DefaultSlot", "arm"}}));
+    AnimationCompositionPlayOptions options;
+    options.blendIn = rig.Blend("fastarm");
+    REQUIRE(!rig.Play(Wave, options).IsNull() && rig.Tick(QuarterBlend));
+    CHECK(rig.IsPose(0.0f, 20.0f));
+}
+
+// 두 재생이 바탕을 모두 가려 단일 클립을 평가하지 않는 동안에도 본마다 따로 섞는다.
+TEST(SkeletalMeshSlotLayer_BlendProfileCovered) {
+    constexpr double QuarterBlend = 0.0625;
+    ProfileRig rig;
+    REQUIRE(rig.ready && rig.HoldClip());
+    REQUIRE(rig.Apply(Attack, rig.Pose("Body", "DefaultSlot", 2.0f, 30.0f)) &&
+            rig.Apply(Wave, rig.Pose("Body", "DefaultSlot", 6.0f, 50.0f)));
+    REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(0.5));
+    AnimationCompositionPlayOptions options;
+    options.blendIn = rig.Blend("FastArm");
+    REQUIRE(!rig.Play(Wave, options).IsNull() && rig.Tick(QuarterBlend));
+    CHECK(rig.IsPose(3.0f, 40.0f));
+    REQUIRE(rig.Tick(HalfBlend));
+    // 가중이 0인 본도 0.00001은 남는다.
+    CHECK(rig.IsPose(5.0f, 50.0f - 20.0f * 1.0e-5f));
+}
+
+// 스켈레톤에 없는 프로필은 재생과 정지를 거부하고, 진행 중이던 재생은 그대로다.
+TEST(SkeletalMeshSlotLayer_BlendProfileMissing) {
+    ProfileRig rig;
+    REQUIRE(rig.ready && rig.Apply(Attack, rig.Pose("Body", "DefaultSlot", 2.0f, 30.0f)));
+    const Handle handle = rig.Play(Attack);
+    REQUIRE(!handle.IsNull() && rig.Tick(0.5));
+    rig.recorder.Clear();
+    AnimationCompositionPlayOptions options;
+    options.blendIn = rig.Blend("Missing");
+    CHECK(rig.PlayError(Attack, options) == ErrorCode::InvalidArgument);
+    options.blendIn = {};
+    options.resume = AnimationCompositionResume{};
+    options.resume->blend = rig.Blend("Missing");
+    CHECK(rig.PlayError(Attack, options) == ErrorCode::InvalidArgument);
+
+    const auto missing = rig.Blend("Missing");
+    CHECK(rig.StopError([&](SkeletalMeshComponent& c) noexcept {
+        return c.StopAnimationComposition(handle, missing);
+    }) == ErrorCode::InvalidArgument);
+    CHECK(rig.StopError([&](SkeletalMeshComponent& c) noexcept {
+        return c.StopAnimationCompositionsInGroup(rig.N("Body"), missing);
+    }) == ErrorCode::InvalidArgument);
+    CHECK(rig.StopError([&](SkeletalMeshComponent& c) noexcept {
+        return c.StopAllAnimationCompositions(missing);
+    }) == ErrorCode::InvalidArgument);
+    CHECK(rig.recorder.seen.IsEmpty() && rig.IsPose(2.0f, 30.0f));
+    CHECK(rig.Status(handle) && rig.Status(handle)->phase == AnimationCompositionBlendPhase::In);
+}
+
 } // namespace skeletal_mesh_slot_layer_tests_file
 } // namespace rocks::test

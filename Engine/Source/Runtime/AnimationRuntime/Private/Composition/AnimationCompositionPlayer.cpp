@@ -411,7 +411,7 @@ AnimationCompositionPlayer::CollectSlot(Name slot,
             entry.track = track;
             entry.position = position.position;
             entry.atSectionEnd = instance->IsAtSectionEnd(position);
-            entry.weight = instance->WeightAt(now_);
+            instance->WriteBlend(now_, entry);
             entry.handle = instance->Handle();
             if (auto added = out.TryPushBack(entry); !added) {
                 return added;

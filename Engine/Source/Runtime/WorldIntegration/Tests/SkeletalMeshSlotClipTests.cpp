@@ -147,6 +147,12 @@ TEST(SkeletalMeshSlotClip_Rejections) {
     CHECK(errorWith([](ClipInSlotOptions& o) noexcept {
               o.blendIn.easing = BlendEasing::Custom;
           }) == ErrorCode::InvalidArgument);
+    // 스켈레톤에 없는 본별 블렌드 프로필이다.
+    const Name missing = rig.N("Missing");
+    CHECK(errorWith([&](ClipInSlotOptions& o) noexcept { o.blendIn.boneProfile = missing; }) ==
+          ErrorCode::InvalidArgument);
+    CHECK(errorWith([&](ClipInSlotOptions& o) noexcept { o.blendOut.boneProfile = missing; }) ==
+          ErrorCode::InvalidArgument);
 
     // 같은 id를 컴포지션과 클립으로 함께 쓰지 못한다.
     CHECK(rig.PlayError(Point) == ErrorCode::TypeMismatch);

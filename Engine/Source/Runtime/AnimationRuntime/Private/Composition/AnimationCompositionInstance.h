@@ -4,6 +4,7 @@
 #include <AnimationRuntime/ClipEventFilterContext.h>
 #include <AnimationRuntime/ClipEventHit.h>
 #include <AnimationRuntime/ClipEventStateTracker.h>
+#include <AnimationRuntime/Composition/AnimationCompositionBlendStep.h>
 #include <AnimationRuntime/Composition/AnimationCompositionEvent.h>
 #include <AnimationRuntime/Composition/AnimationCompositionEventHit.h>
 #include <AnimationRuntime/Composition/AnimationCompositionNoticeQueue.h>
@@ -16,10 +17,12 @@
 #include <AnimationRuntime/Composition/AnimationCompositionStart.h>
 #include <AnimationRuntime/Composition/AnimationCompositionTimeline.h>
 #include <AnimationRuntime/Composition/AnimationCompositionWeightSpan.h>
+#include <AnimationRuntime/Composition/AnimationSlotPlayback.h>
 #include <AnimationRuntime/QueuedClipEvent.h>
 #include <AnimationRuntime/RootMotionAccumulator.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/InlineArray.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 
@@ -91,6 +94,8 @@ public:
     }
 
     float WeightAt(double time) const noexcept;
+    // 재생이 slot의 평가에 넘기는 값 가운데 가중과 블렌드다.
+    void WriteBlend(double now, AnimationSlotPlayback& out) const noexcept;
     AnimationCompositionPosition Position() const noexcept;
     // 위치가 지금 섹션의 끝과 같은지다(7.1절 atSectionEnd).
     bool IsAtSectionEnd(const AnimationCompositionPosition& position) const noexcept;
@@ -211,6 +216,12 @@ private:
         bool reachedEnd = false;
     };
 
+    // 바뀐 블렌드 하나다. step의 커브는 curve가 쥔다.
+    struct PastStep {
+        AnimationCompositionBlendStep step;
+        SharedPtr<const TangentCurve> curve;
+    };
+
     // 시작
     Result<void> ReadBlend(const AnimationCompositionPlaySettings& settings, double now) noexcept;
     Result<void> ReadStart(const AnimationCompositionPlaySettings& settings) noexcept;
@@ -244,6 +255,12 @@ private:
     // 블렌드
     void SetSpan(const AnimationCompositionPlayBlend& blend, float from, float to,
                  double startTime) noexcept;
+    // time까지 진행한 지금 블렌드다.
+    AnimationCompositionBlendStep StepAt(double time) const noexcept;
+    // 지금 블렌드의 본별 블렌드 프로필을 time에도 쓰는지다.
+    bool UsesProfilesAt(double time) const noexcept;
+    // 시각 time에 지금 블렌드를 바꾸기 전에, 본별 블렌드에 필요하면 앞 단계로 기억한다.
+    void RememberStep(double time) noexcept;
     double BlendEndTime() const noexcept;
     void ReportBlendedIn(double time) noexcept;
     void BeginAutoBlendOut() noexcept;
@@ -303,6 +320,9 @@ private:
     // 마지막으로 시작한 블렌드와 그 가중 변화다. span_의 커브는 blend_가 쥔다.
     AnimationCompositionPlayBlend blend_;
     AnimationCompositionWeightSpan span_;
+    // 끝나기 전에 바뀐 앞 블렌드들이다. 오래된 것부터 놓는다(7.3절). 프로필을 쓰는 블렌드가 없으면
+    // 비어 있다.
+    InlineArray<PastStep, MaxAnimationCompositionBlendSteps - 1> pastSteps_;
     bool blendedInReported_ = false;
     // 자동 블렌드 아웃을 시작하는 시각과 걸리는 시간이다. 없으면 AnimationCompositionNever다.
     double blendOutAt_ = 0.0;

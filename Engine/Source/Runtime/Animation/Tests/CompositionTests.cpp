@@ -303,6 +303,17 @@ constexpr BrokenRule BrokenRules[] = {
      },
      Issue::BlendCurve, 1},
     {[](CompositionScene& s) noexcept {
+         s.Value()->blendIn.boneProfile = s.N("Missing");
+         return true;
+     },
+     Issue::BlendProfile, 0},
+    {[](CompositionScene& s) noexcept {
+         s.Value()->blendIn.boneProfile = s.N("FastHead");
+         s.Value()->blendOut.boneProfile = s.N("DefaultGroup"); // 프로필이 아닌 이름
+         return true;
+     },
+     Issue::BlendProfile, 1},
+    {[](CompositionScene& s) noexcept {
          s.Value()->blendOutTriggerTime = ClipNaN();
          return true;
      },
@@ -480,6 +491,9 @@ TEST(AnimationComposition_ValidateAccepts) {
     CHECK(scene.Validate());
     value.blendIn.time = 0.0f;
     value.rateScale = -1.0f;
+    CHECK(scene.Validate());
+    value.blendIn.boneProfile = scene.N("fasthead");
+    value.blendOut.boneProfile = scene.N("SoftSpine");
     CHECK(scene.Validate());
     // 가산 종류가 모두 같은 클립은 한 트랙에 함께 놓을 수 있다.
     scene.Clip(scene.swing)->additive.type = AdditiveType::LocalSpace;

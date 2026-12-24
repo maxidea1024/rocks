@@ -217,6 +217,67 @@ Result<void> ValidateSlotGroups(const Skeleton& skeleton, Allocator& scratch,
     return Result<void>::Success();
 }
 
+// 프로필 하나의 본 목록이다. table은 이름 표의 작업 버퍼다.
+Result<void> ValidateBlendProfileBones(const BoneBlendProfile& profile, uint32 index,
+                                       Array<NamedItem>& table,
+                                       SkeletonDiagnostic* failure) noexcept {
+    const Span<const BoneBlendScale> bones = profile.bones.View();
+    for (uint32 at = 0; at < bones.Size(); ++at) {
+        if (!IsUsableName(bones[at].boneName)) {
+            return Invalid(failure, SkeletonIssue::BlendProfileBone, index, at);
+        }
+
+        // 비교 방향 덕분에 NaN도 걸린다.
+        if (!math::IsFinite(bones[at].scale) || !(bones[at].scale >= 0.0f)) {
+            return Invalid(failure, SkeletonIssue::BlendProfileScale, index, at);
+        }
+    }
+
+    if (auto built = BuildTable(bones, table,
+                                [](const BoneBlendScale& item) noexcept { return item.boneName; });
+        !built) {
+        return built;
+    }
+
+    uint32 later = 0;
+    uint32 earlier = 0;
+    return FindFirstDuplicate(table.View(), later, earlier)
+               ? Invalid(failure, SkeletonIssue::BlendProfileBone, index, later)
+               : Result<void>::Success();
+}
+
+Result<void> ValidateBlendProfiles(const Skeleton& skeleton, Allocator& scratch,
+                                   SkeletonDiagnostic* failure) noexcept {
+    Array<NamedItem> table(scratch);
+    const Span<const BoneBlendProfile> profiles = skeleton.blendProfiles.View();
+    for (uint32 index = 0; index < profiles.Size(); ++index) {
+        if (!IsUsableName(profiles[index].name)) {
+            return Invalid(failure, SkeletonIssue::InvalidBlendProfile, index);
+        }
+
+        if (static_cast<uint32>(profiles[index].mode) >= BoneBlendProfileModeCount) {
+            return Invalid(failure, SkeletonIssue::BlendProfileMode, index);
+        }
+
+        if (auto valid = ValidateBlendProfileBones(profiles[index], index, table, failure);
+            !valid) {
+            return valid;
+        }
+    }
+
+    if (auto built = BuildTable(profiles, table,
+                                [](const BoneBlendProfile& item) noexcept { return item.name; });
+        !built) {
+        return built;
+    }
+
+    uint32 later = 0;
+    uint32 earlier = 0;
+    return FindFirstDuplicate(table.View(), later, earlier)
+               ? Invalid(failure, SkeletonIssue::InvalidBlendProfile, later, earlier)
+               : Result<void>::Success();
+}
+
 Result<void> ValidateRetargetSources(const Skeleton& skeleton, Allocator& scratch,
                                      SkeletonDiagnostic* failure) noexcept {
     Array<NamedItem> table(scratch);
@@ -284,6 +345,10 @@ Result<void> ValidateSkeleton(const Skeleton& skeleton, NamePool& names, Allocat
     }
 
     if (auto valid = ValidateSlotGroups(skeleton, scratch, failure); !valid) {
+        return valid;
+    }
+
+    if (auto valid = ValidateBlendProfiles(skeleton, scratch, failure); !valid) {
         return valid;
     }
 
@@ -375,6 +440,14 @@ const char* SkeletonIssueName(SkeletonIssue issue) noexcept {
         return "InvalidSlotGroup";
     case SkeletonIssue::InvalidSlot:
         return "InvalidSlot";
+    case SkeletonIssue::InvalidBlendProfile:
+        return "InvalidBlendProfile";
+    case SkeletonIssue::BlendProfileMode:
+        return "BlendProfileMode";
+    case SkeletonIssue::BlendProfileBone:
+        return "BlendProfileBone";
+    case SkeletonIssue::BlendProfileScale:
+        return "BlendProfileScale";
     case SkeletonIssue::InvalidRetargetSource:
         return "InvalidRetargetSource";
     case SkeletonIssue::NonFiniteRetargetPose:

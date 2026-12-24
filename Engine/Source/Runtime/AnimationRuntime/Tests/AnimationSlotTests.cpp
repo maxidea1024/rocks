@@ -4,6 +4,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionBinding.h>
 #include <AnimationRuntime/Composition/AnimationCompositionClipPosition.h>
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
+#include <AnimationRuntime/Composition/AnimationCompositionWeight.h>
 #include <AnimationRuntime/Composition/AnimationSlotEvaluation.h>
 #include <AnimationRuntime/Composition/AnimationSlotWeights.h>
 #include <AnimationRuntime/PoseSkeleton.h>
@@ -537,6 +538,196 @@ TEST(AnimationSlot_Shares) {
     // 가산만으로는 바탕을 덮지 않는다.
     const AnimationSlotPlayback onlyAdditive[] = {play(additive, 0, 1.0f)};
     CHECK(!ComputeAnimationSlotWeights(onlyAdditive).CoversSource());
+}
+
+// child의 scale만 다른 프로필을 스켈레톤에 넣고 본을 다시 연결한다.
+struct ProfileFixture : SlotFixture {
+    ProfileFixture() noexcept {
+        ready = ready && AddProfile("Fast", BoneBlendProfileMode::TimeFactor, 0.5f) &&
+                AddProfile("Instant", BoneBlendProfileMode::TimeFactor, 0.0f) &&
+                AddProfile("Half", BoneBlendProfileMode::WeightFactor, 0.5f) &&
+                AddProfile("Never", BoneBlendProfileMode::WeightFactor, 0.0f) && BuildBones();
+    }
+
+    bool AddProfile(StringView name, BoneBlendProfileMode mode, float scale) noexcept {
+        BoneBlendProfile profile(allocator);
+        profile.name = N(name);
+        profile.mode = mode;
+        BoneBlendScale bone;
+        bone.boneName = N("child");
+        bone.scale = scale;
+        return profile.bones.TryPushBack(bone) &&
+               skeleton.blendProfiles.TryPushBack(Move(profile)).IsOk();
+    }
+
+    // 1초 Linear 블렌드 인이 time초 지난 재생이다.
+    AnimationSlotPlayback In(const SlotComposition& composition, StringView profile,
+                             double time) noexcept {
+        return Blending(composition, profile, 0.0f, 1.0f, time);
+    }
+
+    // 다 끝난 블렌드 인 뒤에 정지한 재생이다.
+    AnimationSlotPlayback Out(const SlotComposition& composition, StringView profile,
+                              double time) noexcept {
+        return Blending(composition, profile, 1.0f, 0.0f, time);
+    }
+
+    AnimationSlotPlayback Blending(const SlotComposition& composition, StringView profile,
+                                   float from, float to, double time) noexcept {
+        AnimationCompositionBlendStep step;
+        step.boneProfile = N(profile);
+        step.from = from;
+        step.to = to;
+        step.alpha = static_cast<float>(time);
+        step.easing = BlendEasing::Linear;
+        AnimationSlotPlayback playback = composition.Play(0.5f, from + (to - from) * step.alpha);
+        playback.blendSteps.PushBack(step);
+        return playback;
+    }
+
+    bool RootIs(float x) const noexcept {
+        return NearVector(out[Root].translation, Vec3(x, 0.0f, 0.0f));
+    }
+};
+
+// 바탕 S = (4, 0, 0), hold H = (0, 20, 0), move의 child M = (0, 10, 0)과 root (4, 0, 0)이다.
+TEST(AnimationSlot_BlendProfile) {
+    ProfileFixture fixture;
+    REQUIRE(fixture.ready);
+    // child는 절반의 시간에 끝난다. root는 재생 가중 그대로다.
+    CHECK(fixture.ChildIs({fixture.In(fixture.move, "Fast", 0.25)}, Vec3(2.0f, 5.0f, 0.0f)));
+    CHECK(fixture.RootIs(1.0f));
+    CHECK(fixture.ChildIs({fixture.In(fixture.move, "Fast", 0.75)}, Vec3(0.0f, 10.0f, 0.0f)));
+    CHECK(fixture.RootIs(3.0f));
+    CHECK(fixture.ChildIs({fixture.In(fixture.move, "Half", 0.5)}, Vec3(3.0f, 2.5f, 0.0f)));
+    CHECK(fixture.RootIs(2.0f));
+
+    // 두 재생이 이어지면 앞의 것도 본마다 따로 내려간다. 합이 1이라 바탕은 없다.
+    CHECK(fixture.ChildIs(
+        {fixture.Out(fixture.hold, "Fast", 0.25), fixture.In(fixture.move, "Fast", 0.25)},
+        Vec3(0.0f, 15.0f, 0.0f)));
+    CHECK(fixture.RootIs(1.0f));
+
+    // 프로필이 없는 재생과 섞는다: child는 H 0.25, M 0.5, S 0.25다.
+    CHECK(fixture.ChildIs({fixture.hold.Play(0.5f, 0.25f), fixture.In(fixture.move, "Fast", 0.25)},
+                          Vec3(1.0f, 10.0f, 0.0f)));
+    // child의 합이 1.5라 나눈다. root의 합은 1이다.
+    CHECK(fixture.ChildIs({fixture.hold.Play(0.5f, 0.5f), fixture.In(fixture.move, "Fast", 0.5)},
+                          Vec3(0.0f, 40.0f / 3.0f, 0.0f)));
+    CHECK(fixture.RootIs(2.0f));
+
+    // 도중에 프로필 없이 정지했다: child는 앞 블렌드에서 온 0.5에서 0.25로, root는 0.25에서
+    // 0.125로 간다.
+    AnimationSlotPlayback stopped = fixture.In(fixture.move, "Fast", 0.25);
+    AnimationCompositionBlendStep stop;
+    stop.from = 0.25f;
+    stop.to = 0.0f;
+    stop.alpha = 0.5f;
+    stop.easing = BlendEasing::Linear;
+    stopped.blendSteps.PushBack(stop);
+    stopped.weight = 0.125f;
+    CHECK(fixture.ChildIs({stopped}, Vec3(3.0f, 2.5f, 0.0f)));
+    CHECK(fixture.RootIs(0.5f));
+    // root motion과 이벤트가 쓰는 재생 가중에는 프로필이 없다.
+    CHECK(ComputeAnimationSlotWeights({&stopped, 1}).Of(stopped) == 0.125f);
+}
+
+// 바로 끝나는 본은 재생 가중이 0일 때도 바뀐다. 모든 가중이 0이면 바탕이다.
+TEST(AnimationSlot_BlendProfileExtremes) {
+    ProfileFixture fixture;
+    REQUIRE(fixture.ready);
+    const AnimationSlotPlayback starting = fixture.In(fixture.move, "Instant", 0.0);
+    REQUIRE(starting.weight == 0.0f);
+    CHECK(fixture.ChildIs({starting}, Vec3(4.0f, 0.0f, 0.0f)));
+    CHECK(fixture.ChildIs({fixture.hold.Play(0.5f, 1.0f), starting}, Vec3(0.0f, 15.0f, 0.0f)));
+    CHECK(fixture.RootIs(0.0f));
+    CHECK(
+        fixture.ChildIs({fixture.hold.Play(0.5f, 0.5f), starting}, Vec3(0.0f, 40.0f / 3.0f, 0.0f)));
+
+    // 바탕이 없으면 가중이 거의 0인 본도 그 재생의 pose다.
+    CHECK(fixture.ChildIs({fixture.In(fixture.hold, "Never", 1.0)}, Vec3(0.0f, 20.0f, 0.0f)));
+    // 바탕이 있으면 바탕에 가깝다.
+    CHECK(fixture.ChildIs({fixture.In(fixture.hold, "Never", 0.5)}, Vec3(4.0f, 0.0002f, 0.0f)));
+
+    // 메시에 없는 프로필과 세그먼트가 없는 트랙의 프로필은 쓰지 않는다.
+    CHECK(fixture.ChildIs({fixture.In(fixture.hold, "Missing", 0.25)}, Vec3(3.0f, 5.0f, 0.0f)));
+    SlotComposition empty(fixture.allocator);
+    REQUIRE(empty.data.tracks.TryPushBack(AnimationCompositionTrack(fixture.allocator)));
+    CHECK(fixture.ChildIs({fixture.hold.Play(0.5f, 1.0f), fixture.raise.Play(0.5f, 1.0f),
+                           fixture.In(empty, "Fast", 0.5)},
+                          Vec3(2.0f, 11.5f, 0.0f)));
+}
+
+// 프로필을 쓰면 가산의 가중을 나누지 않고, 커브에는 프로필을 적용하지 않는다.
+TEST(AnimationSlot_BlendProfileAdditiveAndCurves) {
+    ProfileFixture fixture;
+    REQUIRE(fixture.ready);
+    CHECK(fixture.ChildIs({fixture.hold.Play(0.5f, 1.0f), fixture.In(fixture.raise, "Half", 1.0)},
+                          Vec3(0.0f, 21.5f, 0.0f)));
+    // hold 2, 바탕 없음, raise 1
+    CHECK(fixture.CurveIs("Glow", 3.0f) && fixture.CurveIs("Heat", 4.0f));
+    // 프로필이 있는 쪽이 가산이 아니어도 같다.
+    CHECK(fixture.ChildIs({fixture.In(fixture.hold, "Fast", 0.25), fixture.raise.Play(0.5f, 1.0f)},
+                          Vec3(2.0f, 13.0f, 0.0f)));
+    CHECK(fixture.CurveIs("Glow", 0.25f * 2.0f + 0.75f * 6.0f + 1.0f) &&
+          fixture.CurveIs("Base", 0.75f));
+    // 가산만 있으면 바탕에 더한다.
+    CHECK(fixture.ChildIs({fixture.In(fixture.raise, "Fast", 0.25)}, Vec3(4.0f, 1.5f, 0.0f)));
+    CHECK(fixture.CurveIs("Glow", 6.25f));
+    // mesh 공간 가산도 같은 가중으로 더한다.
+    fixture.raise.data.tracks[0].additiveType = AdditiveType::MeshSpaceRotation;
+    EditClip(fixture.raise.data.clips[0]).additiveType = AdditiveType::MeshSpaceRotation;
+    REQUIRE(fixture.Bind(fixture.raise));
+    CHECK(fixture.ChildIs({fixture.In(fixture.raise, "Fast", 0.25)}, Vec3(4.0f, 1.5f, 0.0f)));
+    // 커브의 합이 1을 넘으면 나눈다.
+    CHECK(fixture.ChildIs({fixture.hold.Play(0.5f, 1.0f), fixture.In(fixture.move, "Fast", 0.5)},
+                          Vec3(0.0f, 15.0f, 0.0f)));
+    CHECK(fixture.CurveIs("Glow", 2.0f / 1.5f) &&
+          (!fixture.outCurves.Contains(fixture.N("Base")) || fixture.CurveIs("Base", 0.0f)));
+}
+
+// 본별 블렌드도 필요한 본만 쓰고, 작업 버퍼를 다시 쓰면 할당하지 않고, 할당 실패를 돌려준다.
+TEST(AnimationSlot_BlendProfileBuffers) {
+    constexpr uint32 MaxAttempts = 200;
+    ProfileFixture fixture;
+    REQUIRE(fixture.ready);
+    const std::initializer_list<AnimationSlotPlayback> playbacks = {
+        fixture.hold.Play(0.5f, 0.25f), fixture.In(fixture.move, "Fast", 0.25),
+        fixture.In(fixture.raise, "Half", 0.5)};
+    // 0.25 H + 0.5 M + 0.25 S + 0.25 D이다.
+    const Vec3 expected(1.0f, 10.75f, 0.0f);
+    NFailAllocator failing(fixture.allocator);
+    uint32 failures = 0;
+    for (uint32 attempt = 1; attempt <= MaxAttempts; ++attempt) {
+        AnimationSlotScratch fresh(failing);
+        CurveSet curves(failing);
+        failing.FailOnAttempt(attempt);
+        const auto evaluated = fixture.EvaluateInto(playbacks, fresh, false, curves);
+        failing.DisableFailure();
+        if (evaluated) {
+            break;
+        }
+
+        CHECK(evaluated.Error() == ErrorCode::OutOfMemory);
+        REQUIRE(fixture.EvaluateInto(playbacks, fresh, false, curves));
+        CHECK(NearVector(fixture.out[Child].translation, expected));
+        ++failures;
+    }
+
+    CHECK(failures > 0 && failures < MaxAttempts);
+    AnimationSlotScratch scratch(failing);
+    REQUIRE(fixture.Evaluate(playbacks, scratch));
+    const uint64 before = failing.Attempts();
+    REQUIRE(fixture.Evaluate({fixture.In(fixture.raise, "Fast", 0.5)}, scratch) &&
+            fixture.Evaluate(playbacks, scratch));
+    CHECK(failing.Attempts() == before);
+    CHECK(NearVector(fixture.out[Child].translation, expected));
+
+    REQUIRE(fixture.Require({Root}));
+    const Vec3 marker(-7.0f, -7.0f, -7.0f);
+    fixture.out[Child].translation = marker;
+    REQUIRE(fixture.Evaluate(playbacks, scratch));
+    CHECK(fixture.out[Child].translation == marker && fixture.RootIs(1.0f));
 }
 
 } // namespace animation_slot_tests_file

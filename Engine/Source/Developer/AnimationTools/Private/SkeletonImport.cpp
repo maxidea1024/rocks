@@ -464,6 +464,7 @@ Result<void> ImportSkeleton(AssetImportContext& context, ObjectHandle output,
         skeleton.slotGroups = Move(interned.slotGroups);
         skeleton.retargetSources.Clear();
         skeleton.compatibleSkeletons.Clear();
+        skeleton.blendProfiles.Clear();
         skeleton.useRetargetModesFromCompatibleSkeleton = false;
     } else {
         // 재임포트: 본은 병합(지우지 않는다), 나머지는 편집 보존 또는 명세 값(6.6절 4).

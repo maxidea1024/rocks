@@ -141,6 +141,19 @@ struct HumanAssets {
         return skeleton.virtualBones.TryPushBack(bone).IsOk();
     }
 
+    // 본 하나를 적은 본별 블렌드 프로필이다.
+    bool AddProfile(Fixture& fixture, StringView name, BoneBlendProfileMode mode, StringView bone,
+                    float scale) noexcept {
+        BoneBlendProfile profile(fixture.allocator);
+        profile.name = fixture.Intern(name);
+        profile.mode = mode;
+        BoneBlendScale entry;
+        entry.boneName = fixture.Intern(bone);
+        entry.scale = scale;
+        return profile.bones.TryPushBack(entry) &&
+               skeleton.blendProfiles.TryPushBack(Move(profile)).IsOk();
+    }
+
     SkeletalMesh mesh;
     Skeleton skeleton;
     bool ready = false;
@@ -343,6 +356,42 @@ TEST(PoseSkeleton_TooManyBones) {
     CHECK(bones.BoneCount() == MeshMaxBones);
 }
 
+// 본별 블렌드 프로필은 메시의 본 번호 순서다. 적지 않은 본은 1이고, 가상 본도 적을 수 있고, 메시에
+// 없는 본은 건너뛴다.
+TEST(PoseSkeleton_BlendProfiles) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    HumanAssets assets(fixture);
+    REQUIRE(assets.ready && assets.AddVirtual(fixture, "spine", "hand", "VB hand"));
+    REQUIRE(assets.AddProfile(fixture, "Fast", BoneBlendProfileMode::TimeFactor, "ARM", 0.5f));
+    REQUIRE(
+        assets.AddProfile(fixture, "Soft", BoneBlendProfileMode::WeightFactor, "VB hand", 2.0f));
+    REQUIRE(assets.AddProfile(fixture, "Tail", BoneBlendProfileMode::WeightFactor, "tail", 0.0f));
+    PoseSkeleton bones(fixture.allocator);
+    PoseSkeletonReport report(fixture.allocator);
+    REQUIRE(BuildPoseSkeleton(assets.mesh, assets.skeleton, bones, report));
+    CHECK(report.warnings.IsEmpty() && bones.BoneCount() == 7);
+    const auto scaleIs = [&](StringView name, usize bone, float expected) noexcept {
+        const PoseBlendProfile* profile = bones.FindBlendProfile(fixture.Intern(name));
+        if (profile == nullptr || profile->scales.Size() != bones.BoneCount()) {
+            return false;
+        }
+
+        for (usize index = 0; index < profile->scales.Size(); ++index) {
+            if (profile->scales[index] != (index == bone ? expected : 1.0f)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+
+    CHECK(scaleIs("fast", 4, 0.5f) && scaleIs("Soft", 6, 2.0f) && scaleIs("Tail", 0, 1.0f));
+    CHECK(bones.FindBlendProfile(fixture.Intern("Fast"))->mode == BoneBlendProfileMode::TimeFactor);
+    CHECK(bones.FindBlendProfile(Name{}) == nullptr &&
+          bones.FindBlendProfile(fixture.Intern("arm")) == nullptr);
+}
+
 // 할당 실패는 그 오류이고 out은 그대로다.
 TEST(PoseSkeleton_AllocationFailure) {
     Fixture fixture;
@@ -351,6 +400,7 @@ TEST(PoseSkeleton_AllocationFailure) {
     REQUIRE(assets.ready);
     REQUIRE(assets.AddVirtual(fixture, "spine", "hand", "VB spine_hand"));
     REQUIRE(assets.mesh.sockets.TryPushBack(MakeSocket(fixture, "lost", "nobone", true)));
+    REQUIRE(assets.AddProfile(fixture, "Fast", BoneBlendProfileMode::TimeFactor, "arm", 0.5f));
     uint32 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
         test::NFailAllocator failing(fixture.allocator);
@@ -368,7 +418,7 @@ TEST(PoseSkeleton_AllocationFailure) {
         ++failures;
     }
 
-    CHECK(failures >= 8);
+    CHECK(failures >= 10);
 }
 
 // 필요 본 시험 메시: root → a → b, root → c → d → e(늘 애니메이션 소켓), root → f(component 소켓).
