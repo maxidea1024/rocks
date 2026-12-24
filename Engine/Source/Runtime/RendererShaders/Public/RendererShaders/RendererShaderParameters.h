@@ -633,7 +633,8 @@ struct alignas(16) HeightFogConstants {
     shader::ShaderFloat4 volumetricFogEmissive;
     // (적용 1·0, 시작 거리 cm, 근접 fade 역수, sky 산란 배율)이다.
     shader::ShaderFloat4 volumetricFogControls;
-    // (역제곱 거리 bias 배율, 광원 색을 안개 inscattering 색으로 바꿈 1·0, 0, 0)이다.
+    // (역제곱 거리 bias 배율, 광원 색을 안개 inscattering 색으로 바꿈 1·0, 볼륨 라이트맵 산란 배율,
+    // 볼륨 라이트맵의 하늘 가림을 곱함 1·0)이다. 뒤의 둘은 볼륨이 없으면 0이다(30.7.3절 RS7e5a).
     shader::ShaderFloat4 volumetricFogLighting;
     // 볼륨 안개 시간 재투영(40.5c절 VF3 — UE UnjitteredClipToTranslatedWorld)이다: jitter 없는 현재
     // clip → translated world다. 이전 프레임 clip은 View 상수의 이전 jitter 없는 행렬에 카메라
@@ -2109,9 +2110,9 @@ struct alignas(16) VolumetricCloudSkyAoFilterConstants {
 
 // 볼륨 안개 CS 셋의 자원이다(Renderer 40.5b절 VF2 — 엔진 타입 VolumetricFogMaterialSetupCompute·
 // VolumetricFogLightScatteringCompute·VolumetricFogFinalIntegrationCompute). 모두 3D
-// RGBA16Float이다: VBufferA(산란, 소멸)·VBufferB(발광)를 MaterialSetup이 쓰고 LightScattering이
-// 읽으며, LightScattering이 쓴 산란을 FinalIntegration이 읽어 적분 볼륨을 쓴다. 광원 자원은
-// Deferred 조명과 같은 구조체다.
+// RGBA16Float이다: VBufferA(산란, 소멸)·VBufferB(노출을 곱한 발광과 구운 산란광, 묶은 가림 둘)를
+// MaterialSetup이 쓰고 LightScattering이 읽으며, LightScattering이 쓴 산란을 FinalIntegration이
+// 읽어 적분 볼륨을 쓴다. 광원 자원은 Deferred 조명과 같은 구조체다.
 ROCKS_SHADER_PARAMETERS(Name = "VolumetricFog")
 struct alignas(16) VolumetricFogParameters {
     GraphTextureUavParameter<
@@ -2148,6 +2149,11 @@ struct alignas(16) VolumetricFogParameters {
     // 검정)이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> voxelScattering;
     GraphTextureParameter<shader::ShaderTexture2D<>> voxelEmissive;
+    // 볼륨 라이트맵(30.7.3절 RS7e5a — MaterialSetup만 읽는다)이다: 볼륨 행 float4 12칸(GPU Scene의
+    // 볼륨 행과 같은 값), 층을 쌓은 텍스처, ambient. 볼륨이 없으면 0과 빈 볼륨이고 읽지 않는다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> volumeLightmapConstants;
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumeLightmapStack;
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumeLightmapAmbient;
     ForwardLightResources forwardLight;
     // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b4 — LightScattering이 대표 directional에 곱한다,
     // 없으면 1×1 검정)과 표본 값이다. 표본 값은 CloudShadowSamplingConstants·

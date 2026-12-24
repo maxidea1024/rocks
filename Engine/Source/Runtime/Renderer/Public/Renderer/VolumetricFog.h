@@ -46,6 +46,13 @@ ROCKS_RENDERER_API void ApplyVolumetricFogConstants(const RenderHeightFogDesc& f
                                                     float skyVolumetricScatteringIntensity,
                                                     HeightFogConstants& constants) noexcept;
 
+// 볼륨 라이트맵 칸을 view에 맞춘다(30.7.3절 RS7e5a — ApplyVolumetricFogConstants 뒤에 부른다).
+// 켜진 볼륨이 없으면 배율을 0으로 두어 셰이더가 읽지 않는다. appliesSkyOcclusion은 Stationary sky
+// light가 구운 가림을 쓰는가다.
+ROCKS_RENDERER_API void ApplyVolumetricFogVolumeLightmap(bool hasVolumeLightmap,
+                                                         bool appliesSkyOcclusion,
+                                                         HeightFogConstants& constants) noexcept;
+
 // 시간 재투영 상수(40.5c절 VF3)다: jitter frame 순환(UE FrameNumber & 1023), Halton 밑이다. 깊이
 // 제약 offset·문턱은 설정(VolumetricFogSettings — 43.5g절 BW6a)이다.
 inline constexpr uint32 VolumetricFogJitterFrameMask = 1023;
@@ -104,6 +111,21 @@ ROCKS_RENDERER_API Vec4d SampleVolumetricFogFilteredReference(Span<const Vec4d> 
 // Henyey–Greenstein 위상이다(UE HenyeyGreensteinPhase: (1 − g²)/(4π(1 + g² + 2g·cosθ)^1.5)).
 ROCKS_RENDERER_API double VolumetricFogPhase(double g, double cosTheta) noexcept;
 
+// 구운 산란광이 쓰는 SH 계수의 수(두 band)다.
+inline constexpr uint32 VolumetricFogBakedCoefficientCount = 4;
+
+// HG 위상을 SH 두 band로 자른 계수다(30.7.3절 RL16). SH 기저의 순서와 부호이고 direction은
+// 카메라에서 셀 쪽 단위 벡터다. g가 양이면 바라보는 쪽에서 오는 빛이 더 밝다.
+ROCKS_RENDERER_API Vec4d VolumetricFogBakedPhase(double g, const Vec3d& direction) noexcept;
+
+// 볼륨 라이트맵의 SH 계수(VolumeLightmapSample::shCoefficients — 앞의 넷만 쓴다)가 눈 쪽으로 보내는
+// 빛이다. 산란 계수를 곱하기 전이다(셰이더 VolumetricFogBakedLighting). 계수가 넷보다 적으면
+// Fatal이다.
+// 예: EvaluateVolumetricFogBakedLight(sample.shCoefficients, 0.2, ray, 1.0).
+ROCKS_RENDERER_API Vec3d EvaluateVolumetricFogBakedLight(Span<const Vec3> shCoefficients, double g,
+                                                         const Vec3d& direction,
+                                                         double intensity) noexcept;
+
 // height fog 매질의 소멸 계수(1/cm)다(UE MaterialSetupCS: Σ 밀도ᵢ·2^(−falloffᵢ·(z − 높이ᵢ)) × 0.5 ×
 // 소멸 배율).
 ROCKS_RENDERER_API double VolumetricFogExtinction(const RenderHeightFogDesc& fog,
@@ -123,6 +145,14 @@ struct VolumetricFogVolumeBox {
     Vec3d emissive;
 };
 
+// 셀 하나가 볼륨 라이트맵에서 받는 값이다: EvaluateVolumetricFogBakedLight 결과와 보이는 하늘의
+// 비율(sky 산란광에 곱한다), directional의 정적 그림자(광원 색에 곱한다)다.
+struct VolumetricFogBakedCell {
+    Vec3d light;
+    double skyVisibility = 1.0;
+    double sunVisibility = 1.0;
+};
+
 struct VolumetricFogColumnInputs {
     Vec3d cameraLocation;
     Vec3d rayDirection;
@@ -136,6 +166,10 @@ struct VolumetricFogColumnInputs {
     const LocalFogVolumeView* localFogVolumes = nullptr;
     // 볼륨 머티리얼 상자(40.5i절 VF5 — 없으면 빈 목록, 발광은 emissive를 따른다)다.
     Span<const VolumetricFogVolumeBox> volumeBoxes;
+    // 볼륨 라이트맵(30.7.3절 RS7e5a)의 셀 값이다. 첫 slice부터이고 모자란 slice는 기본값이다. 셀
+    // 자리는 cameraLocation + rayDirection × VolumetricFogDepthFromZSlice(slice + 0.5, zParams) ÷
+    // cosToForward다.
+    Span<const VolumetricFogBakedCell> bakedCells;
 };
 
 // 한 열의 (내산란 rgb, 투과율)을 원평면까지 적분한다(UE FinalIntegrationCS — froxel 중심 표본, 노출

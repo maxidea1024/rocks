@@ -7,11 +7,9 @@
 #pragma once
 
 #include "/Engine/Generated/RendererShaders/SceneConstants.rsh"
-#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Private/Scene/GpuSceneRead.rsh"
 #include "/Engine/Private/StaticLighting/LightmapDecode.rsh"
 #include "/Engine/Private/StaticLighting/OccludedSkyLight.rsh"
-#include "/Engine/Private/StaticLighting/VolumeLightmapDecode.rsh"
 
 // 층 일곱과 합친 색인을 z로 쌓은 텍스처와 ambient다(배치는 VolumeLightmapTargets.rsh와 같다).
 Texture3D<float4> VolumeLightmapStack;
@@ -19,64 +17,38 @@ SamplerState VolumeLightmapStackSampler;
 Texture3D<float4> VolumeLightmapAmbient;
 SamplerState VolumeLightmapAmbientSampler;
 
-// 범위 안 비율의 위쪽 끝이다(UE .99f — 1이면 마지막 칸을 넘어간다).
-static const float VolumeLightmapMaximumRatio = 0.99;
-// bent normal과 directional 그림자의 층이다. 앞의 여섯은 색 채널마다 SH 층 둘이다.
-static const uint VolumeLightmapSkyLayer = 6u;
+#define VOLUME_LIGHTMAP_CONSTANT(index)                                                                                \
+    sceneResources_instanceData[(volumeLightmapRow - 1u) * GpuSceneInstanceFloat4Count + (index)]
+#define VOLUME_LIGHTMAP_STACK VolumeLightmapStack
+#define VOLUME_LIGHTMAP_STACK_SAMPLER VolumeLightmapStackSampler
+#define VOLUME_LIGHTMAP_AMBIENT VolumeLightmapAmbient
+#define VOLUME_LIGHTMAP_AMBIENT_SAMPLER VolumeLightmapAmbientSampler
+#include "/Engine/Private/StaticLighting/VolumeLightmapLookup.rsh"
 
 // 화소 하나의 표본 입력이다.
 struct StaticLightingSource {
-    // 첫 층의 정규화 좌표다. 층 L은 z에 L × layerStep을 더한다.
-    float3 stackUv;
-    float layerStep;
-    float3 ambientUv;
+    VolumeLightmapLocation location;
     bool hasSingleSampleShadow;
 };
 
-// 카메라 기준 위치를 벽돌 좌표로 바꾼다. 볼륨 밖은 가장자리 값이다. instanceFlags는 GPU Scene 인스턴스의 표시 비트다.
+// instanceFlags는 GPU Scene 인스턴스의 표시 비트다.
 StaticLightingSource VolumeLightmapSource(float3 translatedWorldPosition, uint instanceFlags) {
-    const uint base = (volumeLightmapRow - 1u) * GpuSceneInstanceFloat4Count;
-    const float3 originHigh = sceneResources_instanceData[base + GpuSceneVolumeLightmapOriginHighFloat4].xyz;
-    const float4 originLow = sceneResources_instanceData[base + GpuSceneVolumeLightmapOriginLowFloat4];
-    const float4 cells = sceneResources_instanceData[base + GpuSceneVolumeLightmapCellsFloat4];
-    const float4 indirection = sceneResources_instanceData[base + GpuSceneVolumeLightmapIndirectionFloat4];
-    const float4 texel = sceneResources_instanceData[base + GpuSceneVolumeLightmapTexelFloat4];
-    const uint2 stackSize = (uint2)sceneResources_instanceData[base + GpuSceneVolumeLightmapStackFloat4].xy;
-    // 상위끼리 먼저 빼야 원점에서 먼 곳에서도 정밀하다.
-    const float3 offset =
-        (cameraPositionHigh - originHigh) + (cameraPositionLow - originLow.xyz) + translatedWorldPosition;
-    const float3 cell = clamp(offset * cells.xyz, float3(0.0, 0.0, 0.0), indirection.xyz * VolumeLightmapMaximumRatio);
-    const uint3 cellIndex = (uint3)cell;
-    const uint2 dimensions = (uint2)indirection.xy;
-    const uint linearCell = (cellIndex.z * dimensions.y + cellIndex.y) * dimensions.x + cellIndex.x;
-    const uint row = linearCell / stackSize.x;
-    const int4 entryTexel =
-        int4(linearCell % stackSize.x, row % stackSize.y, (uint)cells.w + row / stackSize.y, 0);
-    const float4 entry = round(VolumeLightmapStack.Load(entryTexel) * 255.0);
-    const float brickSize = originLow.w;
-    const float3 brickTexel = entry.xyz * (brickSize + 1.0) + frac(cell / max(entry.w, 1.0)) * brickSize + 0.5;
     StaticLightingSource source;
-    source.stackUv = brickTexel * texel.xyz;
-    source.layerStep = indirection.w * texel.z;
-    source.ambientUv = brickTexel * float3(texel.xy, texel.w);
+    source.location = LocateVolumeLightmap(translatedWorldPosition);
     source.hasSingleSampleShadow = (instanceFlags & GpuSceneInstanceFlagSingleSampleShadow) != 0u;
     return source;
 }
 
-float4 SampleVolumeLightmapLayer(StaticLightingSource source, uint layer) {
-    const float3 uv = source.stackUv + float3(0.0, 0.0, (float)layer * source.layerStep);
-    return VolumeLightmapStack.SampleLevel(VolumeLightmapStackSampler, uv, 0.0);
-}
-
 // 앞뒤 면이 받는 구운 간접광의 조도 ÷ π다.
 LightmapLighting SampleStaticIrradiance(StaticLightingSource source, float3 worldNormal) {
-    const float3 ambient = VolumeLightmapAmbient.SampleLevel(VolumeLightmapAmbientSampler, source.ambientUv, 0.0).rgb;
+    const VolumeLightmapLocation location = source.location;
+    const float3 ambient = SampleVolumeLightmapAmbient(location);
     const VolumeSh3 red =
-        DecodeVolumeSh3(ambient.r, SampleVolumeLightmapLayer(source, 0u), SampleVolumeLightmapLayer(source, 1u));
+        DecodeVolumeSh3(ambient.r, SampleVolumeLightmapLayer(location, 0u), SampleVolumeLightmapLayer(location, 1u));
     const VolumeSh3 green =
-        DecodeVolumeSh3(ambient.g, SampleVolumeLightmapLayer(source, 2u), SampleVolumeLightmapLayer(source, 3u));
+        DecodeVolumeSh3(ambient.g, SampleVolumeLightmapLayer(location, 2u), SampleVolumeLightmapLayer(location, 3u));
     const VolumeSh3 blue =
-        DecodeVolumeSh3(ambient.b, SampleVolumeLightmapLayer(source, 4u), SampleVolumeLightmapLayer(source, 5u));
+        DecodeVolumeSh3(ambient.b, SampleVolumeLightmapLayer(location, 4u), SampleVolumeLightmapLayer(location, 5u));
     const VolumeSh3 front = VolumeDiffuseTransferSh3(worldNormal);
     const VolumeSh3 back = VolumeDiffuseTransferSh3(-worldNormal);
     LightmapLighting lighting;
@@ -92,7 +64,7 @@ LightmapLighting SampleStaticIrradiance(StaticLightingSource source, float3 worl
 float4 SampleStaticShadows(StaticLightingSource source) {
     float4 shadows = float4(1.0, 1.0, 1.0, 1.0);
     if (source.hasSingleSampleShadow) {
-        shadows.x = SampleVolumeLightmapLayer(source, VolumeLightmapSkyLayer).w;
+        shadows.x = SampleVolumeLightmapLayer(source.location, VolumeLightmapSkyLayer).w;
     }
 
     return shadows;
@@ -107,7 +79,7 @@ LightmapLighting SampleStaticSkyLight(StaticLightingSource source, float3 worldN
         float3 bentNormal = worldNormal;
         float visibility = 1.0;
         if (SkyLightingAppliesOcclusion()) {
-            bentNormal = SampleVolumeLightmapLayer(source, VolumeLightmapSkyLayer).xyz * 2.0 - 1.0;
+            bentNormal = SampleVolumeLightmapSkyBentNormal(source.location);
             visibility = length(bentNormal);
         }
 

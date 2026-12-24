@@ -12896,6 +12896,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (view.reflectionCapture || view.skyLightCapture) {
                     fogConstants.volumetricFogTemporal.w = 0;
                 }
+
+                // 구운 산란광과 하늘 가림(30.7.3절 RS7e5a)이다.
+                ApplyVolumetricFogVolumeLightmap(
+                    hasVolumeLightmap, sky.values.skyLightParameters.z > 0.0f, fogConstants);
             }
 
             if (auto set = fogBlock.Value()->SetStruct(fogConstants); !set) {
@@ -12995,6 +12999,31 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.voxels = voxels.Value();
             volumeInputs.localFogVolumeData = localFogVolumeData;
             volumeInputs.localFogVolumeTiles = localFogVolumeTiles;
+            // 볼륨 라이트맵(30.7.3절 RS7e5a)이다. 매질 CS는 GPU Scene 상수를 묶지 않아 볼륨 행을
+            // 작은 buffer로 넘긴다.
+            shader::ShaderFloat4 volumeLightmapRow[GpuSceneInstanceFloat4Count] = {};
+            if (hasVolumeLightmap) {
+                PackGpuSceneVolumeLightmapRow(volumeLightmaps->Bounds(), volumeLightmaps->Layout(),
+                                              volumeLightmapRow);
+                volumeInputs.volumeLightmapStack = buffers.volumeLightmap.GraphStack();
+                volumeInputs.volumeLightmapAmbient = buffers.volumeLightmap.GraphAmbient();
+            } else {
+                auto noVolume = AddSkyAtmosphereEmptyVolume(graph);
+                if (!noVolume) {
+                    return Result<void>::Failure(noVolume.Error());
+                }
+
+                volumeInputs.volumeLightmapStack = noVolume.Value();
+                volumeInputs.volumeLightmapAmbient = noVolume.Value();
+            }
+
+            auto volumeLightmapConstants =
+                UploadFloat4Buffer(graph, volumeLightmapRow, "VolumetricFogVolumeLightmap");
+            if (!volumeLightmapConstants) {
+                return Result<void>::Failure(volumeLightmapConstants.Error());
+            }
+
+            volumeInputs.volumeLightmapConstants = volumeLightmapConstants.Value();
             if (volumetricFogHistoryUsable) {
                 auto history = graph.ImportTexture(volumetricFogHistoryEntry->scattering,
                                                    "VolumetricFogScatteringHistory");

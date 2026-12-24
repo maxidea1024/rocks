@@ -34,6 +34,11 @@ VolumeSh3 DecodeVolumeSh3(float ambient, float4 texel0, float4 texel1) {
     return sh;
 }
 
+// 2차까지만 쓰는 복원이다. 계수 0–3이고 texel은 그 채널의 첫 SH 층이다.
+float4 DecodeVolumeSh2(float ambient, float4 texel) {
+    return float4(ambient, (texel.xyz * 2.0 - 1.0) * ambient * VolumeShDenormalization0.xyz);
+}
+
 // 법선 쪽 반구의 cos 무게를 SH에 접은 값이다(UE CalcDiffuseTransferSH3, 지수 1). direction은 단위 벡터다.
 VolumeSh3 VolumeDiffuseTransferSh3(float3 direction) {
     const float transfer0 = Pi;

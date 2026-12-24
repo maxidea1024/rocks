@@ -8,6 +8,8 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderVolumeLightmapDesc.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/VolumetricFog.h>
+#include <Renderer/VolumetricFogGrid.h>
 #include <StaticLighting/Volume/VolumeLightmapView.h>
 
 #include "MaterialSceneDecals.h"
@@ -46,10 +48,20 @@ enum class VolumeLightmapSceneFrame : rocks::uint8 {
     // 그림자 없는 spot과 구운 상자에 막힌 Stationary spot이다.
     SpotFull,
     SpotBlocked,
+    // 광원 없이 볼륨 안개만 켠다(30.7.3절 RS7e5a). 등방과 앞쪽 산란, 앞쪽 산란에 다른 노출이다.
+    Fog,
+    FogForward,
+    FogExposed,
+    // SkyDynamic, SkyHighQuality, SunMasked, SunOtherChannel에 안개를 켠다.
+    FogSkyDynamic,
+    FogSkyOccluded,
+    FogSunMasked,
+    FogSunOtherChannel,
     // 표지 없는 판만 남고 SunMasked의 태양이 있다.
     UnmarkedOnly,
-    // 바탕을 끈다.
+    // 바탕을 끈다. 뒤의 것은 안개를 켠다.
     Disabled,
+    FogDisabled,
     Count
 };
 
@@ -105,7 +117,12 @@ private:
 };
 
 rocks::render::ViewDesc MakeVolumeLightmapSceneView(rocks::render::RenderPath path,
+                                                    VolumeLightmapSceneFrame frame,
                                                     const rocks::Vec3d& origin) noexcept;
+// 볼륨 안개 설정이다. jitter와 history가 없어 froxel 중심을 읽는다.
+rocks::render::VolumetricFogSettings VolumeLightmapSceneFogSettings() noexcept;
+// 안개 프레임이 아니면 안개가 없다.
+rocks::render::RenderHeightFogDesc VolumeLightmapSceneFog(VolumeLightmapSceneFrame frame) noexcept;
 // 판과 막는 상자(cube 메시)다.
 rocks::Mat4d VolumeLightmapScenePlateTransform(VolumeLightmapScenePlate plate,
                                                const rocks::Vec3d& origin) noexcept;
@@ -121,5 +138,12 @@ void CheckVolumeLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& fr
                               const VolumeLightmapSceneVolume& base,
                               const VolumeLightmapSceneVolume& part, const rocks::Vec3d& origin,
                               bool readsMasks, DecalCheck check) noexcept;
+
+// 안개 프레임의 화소를 CPU 열 적분과 대조한다. volume은 안개 프레임 view의 격자다.
+void CheckVolumeLightmapSceneFog(const rocks::Array<rocks::Array<rocks::uint8>>& frames,
+                                 const VolumeLightmapSceneVolume& base,
+                                 const rocks::render::VolumetricFogView& volume,
+                                 const rocks::Vec3d& origin, bool readsMasks,
+                                 DecalCheck check) noexcept;
 
 } // namespace sandbox

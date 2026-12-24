@@ -13313,6 +13313,7 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
+    desc.volumetricFog = VolumeLightmapSceneFogSettings();
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
@@ -13385,16 +13386,17 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
                                                   base.Desc()};
     const render::RenderVolumeLightmapAdd partAdd{render::RenderVolumeLightmapId{SlotHandle{1, 1}},
                                                   part.Desc()};
-    const render::ViewDesc view = MakeVolumeLightmapSceneView(path, origin);
     const render::RenderLightId lightId{SlotHandle{0, 1}};
     const render::RenderLightAdd lightAdd{
         lightId, VolumeLightmapSceneLight(VolumeLightmapSceneFrame::Off, origin)};
     Array<Array<uint8>> images(allocator);
     bool readsMasks = false;
+    render::VolumetricFogView fogVolume;
     for (uint32 step = 0; complete && step < VolumeLightmapSceneFrameCount; ++step) {
         const VolumeLightmapSceneFrame sceneFrame = static_cast<VolumeLightmapSceneFrame>(step);
         const render::RenderLightUpdate lightUpdate{lightId,
                                                     VolumeLightmapSceneLight(sceneFrame, origin)};
+        const render::ViewDesc view = MakeVolumeLightmapSceneView(path, sceneFrame, origin);
         const uint64 frame = FirstFrame + 1 + step;
         render::RenderVolumeLightmapUse use;
         render::RendererFramePacket packet;
@@ -13416,6 +13418,8 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
             packet.changes.lightUpdates = Span<const render::RenderLightUpdate>(&lightUpdate, 1);
             packet.changes.skyLightChanged = true;
             packet.changes.skyLight = VolumeLightmapSceneSky(sceneFrame);
+            packet.changes.fogChanged = true;
+            packet.changes.fog = VolumeLightmapSceneFog(sceneFrame);
         }
 
         const auto useVolume = [&packet, &use](render::RenderVolumeLightmapId id,
@@ -13468,6 +13472,8 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
             Check(ok, "scene VL applies, uploads and adds the scene passes");
             if (sceneFrame == VolumeLightmapSceneFrame::SunMasked) {
                 readsMasks = ok && renderer.Views()[0].readsStaticShadows;
+            } else if (ok && sceneFrame == VolumeLightmapSceneFrame::Fog) {
+                fogVolume = renderer.Views()[0].volumetricFog;
             }
 
             if (ok) {
@@ -13517,6 +13523,7 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
                path == render::RenderPath::Deferred ? "Deferred" : "Forward+", origin.x, origin.y,
                origin.z);
         CheckVolumeLightmapScene(images, base, part, origin, readsMasks, &Check);
+        CheckVolumeLightmapSceneFog(images, base, fogVolume, origin, readsMasks, &Check);
     }
 
     for (const render::RenderHandle handle : textures) {

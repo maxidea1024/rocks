@@ -1403,6 +1403,23 @@ bool HasForwardStaticShadowMask(ForwardLight light, ShadingParameters shading) {
     return shading.hasStaticShadowMask || isSingleSample;
 }
 
+// view 깊이에서 동적 그림자가 구운 값으로 넘어간 비율이다(UE DistanceFromCameraFade).
+float ForwardStaticShadowFade(ForwardLight light, float viewDepth) {
+    return Pow2(saturate(viewDepth * light.distanceFade.x + light.distanceFade.y));
+}
+
+// 표면이 아닌 자리(볼륨 안개, 반투명 조명 볼륨)의 정적 그림자다(30.7.3절 RL22). sunVisibility는 볼륨 라이트맵의
+// directional 가림이고 채널 0인 광원만 쓴다. 볼륨이 없으면 1을 준다.
+ForwardStaticShadow VolumeForwardStaticShadow(ForwardLight light, float viewDepth, float sunVisibility) {
+    ForwardStaticShadow result = NoForwardStaticShadow();
+    if (light.usesStaticShadow && light.kind == ForwardLightKindDirectional && light.staticShadowChannel.x > 0.0) {
+        result.shadow = sunVisibility;
+        result.fade = ForwardStaticShadowFade(light, viewDepth);
+    }
+
+    return result;
+}
+
 ForwardStaticShadow EvaluateForwardStaticShadow(ForwardLight light, ShadingParameters shading, float viewDepth) {
     ForwardStaticShadow result = NoForwardStaticShadow();
     if (light.usesStaticShadow) {
@@ -1411,8 +1428,7 @@ ForwardStaticShadow EvaluateForwardStaticShadow(ForwardLight light, ShadingParam
             result.isMasked = true;
         }
 
-        // UE DistanceFromCameraFade다.
-        result.fade = Pow2(saturate(viewDepth * light.distanceFade.x + light.distanceFade.y));
+        result.fade = ForwardStaticShadowFade(light, viewDepth);
     }
 
     return result;

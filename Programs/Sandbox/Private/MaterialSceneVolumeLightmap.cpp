@@ -83,6 +83,23 @@ constexpr double BlockedTolerance = 0.01;
 // 막히지 않은 spot이 적어도 이만큼은 더해야 대조에 뜻이 있다.
 constexpr double MinimumSpot = 0.05;
 
+// 안개다. 판까지의 투과율이 절반쯤이다. 격자 칸 하나가 화면 8화소다.
+constexpr float FogDensity = 4.0e-3f;
+constexpr float FogDistance = 1000.0f;
+constexpr float FogForwardDistribution = 0.6f;
+constexpr float FogExposure = 0.25f;
+constexpr uint32 FogGridPixels = 8;
+constexpr int32 FogGridSide = 8;
+constexpr uint32 FogGridDepth = 64;
+constexpr int32 FogGridCells = FogGridSide * FogGridSide;
+static_assert(static_cast<int32>(FogGridPixels) * FogGridSide == SpecifiedCaptureSceneSize.x);
+// 가림 둘은 6 bit이고 장면 색과 froxel은 half다.
+constexpr double FogTolerance = 0.02;
+constexpr double FogExposureTolerance = 0.005;
+// 안개가 이만큼은 더해야 대조에 뜻이 있다.
+constexpr double MinimumFogShare = 0.1;
+constexpr double MinimumFogDifference = 0.05;
+
 usize CellIndex(const IntVec3& cell) noexcept {
     return static_cast<usize>((cell.z * Cells.y + cell.y) * Cells.x + cell.x);
 }
@@ -181,6 +198,111 @@ double RatioError(const Vec3d& value, const Vec3d& base, double expected) noexce
     return math::Max(
         math::Abs(value.x / base.x - expected),
         math::Max(math::Abs(value.y / base.y - expected), math::Abs(value.z / base.z - expected)));
+}
+
+bool IsForwardFog(Frame frame) noexcept {
+    return frame == Frame::FogForward || frame == Frame::FogExposed;
+}
+
+// 안개 프레임에서 안개만 뺀 프레임이다. 안개 프레임이 아니면 그대로다.
+Frame FogReference(Frame frame) noexcept {
+    switch (frame) {
+    case Frame::Fog:
+    case Frame::FogForward:
+    case Frame::FogExposed:
+        return Frame::On;
+    case Frame::FogSkyDynamic:
+        return Frame::SkyDynamic;
+    case Frame::FogSkyOccluded:
+        return Frame::SkyHighQuality;
+    case Frame::FogSunMasked:
+        return Frame::SunMasked;
+    case Frame::FogSunOtherChannel:
+        return Frame::SunOtherChannel;
+    case Frame::FogDisabled:
+        return Frame::Disabled;
+    default:
+        return frame;
+    }
+}
+
+bool IsFogFrame(Frame frame) noexcept {
+    return FogReference(frame) != frame;
+}
+
+// 격자 열마다 거리 depth의 판까지 적분한 (내산란, 투과율)이다.
+struct FogColumns {
+    Vec4d values[FogGridCells];
+
+    // 화소의 값이다. 적용 셰이더처럼 이웃 네 열을 선형으로 섞는다.
+    Vec4d At(int32 x, int32 y) const noexcept {
+        const double u = (static_cast<double>(x) + 0.5) / FogGridPixels - 0.5;
+        const double v = (static_cast<double>(y) + 0.5) / FogGridPixels - 0.5;
+        const double left = math::Floor(u);
+        const double top = math::Floor(v);
+        const auto column = [this](double column, double row) noexcept {
+            const int32 cellX = math::Clamp(static_cast<int32>(column), 0, FogGridSide - 1);
+            const int32 cellY = math::Clamp(static_cast<int32>(row), 0, FogGridSide - 1);
+            return values[cellY * FogGridSide + cellX];
+        };
+        const Vec4d upper =
+            column(left, top) + (column(left + 1.0, top) - column(left, top)) * (u - left);
+        const Vec4d lower = column(left, top + 1.0) +
+                            (column(left + 1.0, top + 1.0) - column(left, top + 1.0)) * (u - left);
+        return upper + (lower - upper) * (v - top);
+    }
+};
+
+FogColumns IntegrateFog(Frame frame, const render::VolumetricFogView& volume, double depth,
+                        const VolumeLightmapView& baked, const Vec3d& origin,
+                        bool readsMasks) noexcept {
+    const render::RenderHeightFogDesc fog = VolumeLightmapSceneFog(frame);
+    const render::RenderLightDesc sun = VolumeLightmapSceneLight(Frame::SunMasked, origin);
+    const bool hasSun = frame == Frame::FogSunMasked || frame == Frame::FogSunOtherChannel;
+    FogColumns columns;
+    for (int32 index = 0; index < FogGridCells; ++index) {
+        const auto view = [](int32 cell) noexcept {
+            return ScreenToView(static_cast<double>(cell) + 0.5, FogGridSide);
+        };
+        const Vec3d ray(1.0, view(index % FogGridSide), -view(index / FogGridSide));
+        render::VolumetricFogColumnInputs inputs;
+        inputs.cameraLocation = origin;
+        inputs.cosToForward = 1.0 / ray.Length();
+        inputs.rayDirection = ray * inputs.cosToForward;
+        inputs.toLight = sun.direction;
+        inputs.lightColor = hasSun ? sun.color : Vec3d();
+        if (frame == Frame::FogSkyDynamic || frame == Frame::FogSkyOccluded) {
+            // 등방이라 하늘 전체의 평균이다. 아래 반구만 빛난다.
+            inputs.skyLighting = Vec3d(SkyColor.x * SkyLowerColor.x, SkyColor.y * SkyLowerColor.y,
+                                       SkyColor.z * SkyLowerColor.z) *
+                                 0.5;
+        }
+
+        render::VolumetricFogBakedCell cells[FogGridDepth];
+        for (uint32 slice = 0; frame != Frame::FogDisabled && slice < FogGridDepth; ++slice) {
+            const double cellDepth = render::VolumetricFogDepthFromZSlice(
+                static_cast<double>(slice) + 0.5, volume.zParams);
+            const VolumeLightmapSample sample =
+                SampleVolumeLightmap(baked, origin + ray * cellDepth);
+            render::VolumetricFogBakedCell& cell = cells[slice];
+            cell.light = render::EvaluateVolumetricFogBakedLight(
+                sample.shCoefficients, fog.volumetricFogScatteringDistribution, inputs.rayDirection,
+                fog.volumetricFogStaticLightingScatteringIntensity);
+            if (frame == Frame::FogSkyOccluded) {
+                cell.skyVisibility = static_cast<double>(sample.skyBentNormal.Length());
+            }
+
+            if (frame == Frame::FogSunMasked && readsMasks) {
+                cell.sunVisibility = static_cast<double>(sample.directionalLightShadowing);
+            }
+        }
+
+        inputs.bakedCells = cells;
+        columns.values[index] =
+            render::EvaluateVolumetricFogColumnAtDepth(fog, volume, inputs, depth);
+    }
+
+    return columns;
 }
 
 } // namespace material_scene_volume_lightmap_cpp
@@ -341,12 +463,42 @@ bool VolumeLightmapSceneVolume::Covers(const Vec3d& position) const noexcept {
 }
 
 render::ViewDesc MakeVolumeLightmapSceneView(render::RenderPath path,
+                                             VolumeLightmapSceneFrame frame,
                                              const Vec3d& origin) noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
     render::ViewDesc desc = MakeSpecifiedCaptureView(path);
     desc.cameraLocation = origin;
     // 반사를 섞지 않아야 확산만 견줄 수 있다(섞기는 장면 LM이 본다).
     desc.reflectionMixingSettings.enabled = false;
+    desc.preExposure = frame == Frame::FogExposed ? FogExposure : 1.0f;
     return desc;
+}
+
+render::VolumetricFogSettings VolumeLightmapSceneFogSettings() noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
+    render::VolumetricFogSettings settings;
+    settings.gridPixelSize = FogGridPixels;
+    settings.gridSizeZ = FogGridDepth;
+    settings.temporalReprojection = false;
+    settings.jitter = false;
+    settings.conservativeDepth = false;
+    // 음수면 표본을 장면 깊이 앞으로 당기지 않는다.
+    settings.gridCenterOffsetFromDepth = -1.0f;
+    return settings;
+}
+
+render::RenderHeightFogDesc VolumeLightmapSceneFog(VolumeLightmapSceneFrame frame) noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
+    render::RenderHeightFogDesc fog;
+    fog.present = IsFogFrame(frame);
+    fog.density[0] = FogDensity;
+    fog.volumetricFog = true;
+    fog.volumetricFogDistance = FogDistance;
+    fog.volumetricFogScatteringDistribution = IsForwardFog(frame) ? FogForwardDistribution : 0.0f;
+    // 하늘과 capture에 안개가 들어가면 견줄 하늘빛이 바뀐다.
+    fog.visibleInReflectionCaptures = false;
+    fog.visibleInRealTimeSkyCaptures = false;
+    return fog;
 }
 
 Mat4d VolumeLightmapScenePlateTransform(VolumeLightmapScenePlate plate,
@@ -379,6 +531,7 @@ render::RenderLightDesc VolumeLightmapSceneLight(VolumeLightmapSceneFrame frame,
     desc.direction = Vec3d(-0.8, 0.0, 0.6);
     desc.tangent = Vec3d(0.0, 1.0, 0.0);
     desc.color = SunColor;
+    desc.castVolumetricShadow = true;
     const auto makeStationary = [&desc](int32 channel) noexcept {
         desc.mobility = render::RenderLightMobility::Stationary;
         desc.castShadows = true;
@@ -386,7 +539,7 @@ render::RenderLightDesc VolumeLightmapSceneLight(VolumeLightmapSceneFrame frame,
         desc.precomputedValid = true;
         desc.shadowMapChannel = channel;
     };
-    switch (frame) {
+    switch (FogReference(frame)) {
     case Frame::SunFull:
         break;
     case Frame::SunMasked:
@@ -430,7 +583,7 @@ render::RenderSkyLightDesc VolumeLightmapSceneSky(VolumeLightmapSceneFrame frame
     desc.lowerHemisphereColor = SkyLowerColor;
     desc.lowerHemisphereCoverage = 1.0;
     desc.cubemapResolution = SkyResolution;
-    switch (frame) {
+    switch (FogReference(frame)) {
     case Frame::SkyBaked:
         desc.diffuse = render::RenderSkyLightDiffuse::Baked;
         break;
@@ -595,6 +748,98 @@ void CheckVolumeLightmapScene(const Array<Array<uint8>>& frames,
           "scene VL views with only unmarked objects draw the same image");
     check(weakestSpot >= MinimumSpot && blocked <= BlockedTolerance,
           "scene VL static objects block stationary local lights from marked objects");
+}
+
+void CheckVolumeLightmapSceneFog(const Array<Array<uint8>>& frames,
+                                 const VolumeLightmapSceneVolume& base,
+                                 const render::VolumetricFogView& volume, const Vec3d& origin,
+                                 bool readsMasks, DecalCheck check) noexcept {
+    using namespace material_scene_volume_lightmap_cpp;
+    check(volume.enabled && volume.grid.x == FogGridSide && volume.grid.y == FogGridSide &&
+              volume.grid.z == static_cast<int32>(FogGridDepth),
+          "scene VL builds the volumetric fog grid");
+    if (!volume.enabled) {
+        return;
+    }
+
+    constexpr Frame FogFrames[] = {
+        Frame::Fog,          Frame::FogForward,         Frame::FogSkyDynamic, Frame::FogSkyOccluded,
+        Frame::FogSunMasked, Frame::FogSunOtherChannel, Frame::FogDisabled};
+    constexpr usize FogFrameCount = sizeof(FogFrames) / sizeof(FogFrames[0]);
+    const auto at = [&frames](Frame frame, usize pixel) noexcept {
+        return PixelAt(frames[static_cast<usize>(frame)], pixel);
+    };
+    const VolumeLightmapView baked = base.View();
+    double errors[FogFrameCount] = {};
+    double exposed = 0.0;
+    double weakestShare = 1.0;
+    double forwardDifference = 0.0;
+    double skyDifference = 0.0;
+    double sunDifference = 0.0;
+    for (uint32 plate = 0; plate < VolumeLightmapScenePlateCount; ++plate) {
+        const PlateShape& shape = Plates[plate];
+        for (usize index = 0; index < FogFrameCount; ++index) {
+            const Frame frame = FogFrames[index];
+            // 바탕을 끌 때는 표지 없는 판만 남아 있다.
+            if (frame == Frame::FogDisabled && static_cast<Plate>(plate) != Plate::Unmarked) {
+                continue;
+            }
+
+            const FogColumns columns =
+                IntegrateFog(frame, volume, shape.distance, baked, origin, readsMasks);
+            for (int32 y = shape.first.y + PlateMargin; y < shape.last.y - PlateMargin; ++y) {
+                for (int32 x = shape.first.x + PlateMargin; x < shape.last.x - PlateMargin; ++x) {
+                    const usize pixel =
+                        static_cast<usize>(y) * static_cast<usize>(SpecifiedCaptureSceneSize.x) +
+                        static_cast<usize>(x);
+                    const Vec4d column = columns.At(x, y);
+                    const Vec3d scattered(column.x, column.y, column.z);
+                    const Vec3d expected = at(FogReference(frame), pixel) * column.w + scattered;
+                    const Vec3d value = at(frame, pixel);
+                    errors[index] = math::Max(errors[index], RelativeError(value, expected));
+                    if (frame == Frame::Fog) {
+                        weakestShare =
+                            math::Min(weakestShare, math::Min(scattered.x / expected.x,
+                                                              math::Min(scattered.y / expected.y,
+                                                                        scattered.z / expected.z)));
+                    } else if (frame == Frame::FogForward) {
+                        forwardDifference = math::Max(forwardDifference,
+                                                      RelativeError(value, at(Frame::Fog, pixel)));
+                        exposed = math::Max(
+                            exposed, RelativeError(at(Frame::FogExposed, pixel),
+                                                   value * static_cast<double>(FogExposure)));
+                    } else if (frame == Frame::FogSkyOccluded) {
+                        skyDifference = math::Max(
+                            skyDifference, RelativeError(value, at(Frame::FogSkyDynamic, pixel)));
+                    } else if (frame == Frame::FogSunOtherChannel) {
+                        sunDifference = math::Max(
+                            sunDifference, RelativeError(at(Frame::FogSunMasked, pixel), value));
+                    }
+                }
+            }
+        }
+    }
+
+    printf("    scene VL fog: isotropic %.5f, forward %.5f, exposed %.5f, sky %.5f, occluded sky "
+           "%.5f, sun %.5f, other channel %.5f, disabled %.5f\n",
+           errors[0], errors[1], exposed, errors[2], errors[3], errors[4], errors[5], errors[6]);
+    printf("    scene VL fog share at least %.4f; forward changes %.4f, sky occlusion %.4f, sun "
+           "shadow %.4f\n",
+           weakestShare, forwardDifference, skyDifference, sunDifference);
+    check(errors[0] <= FogTolerance && errors[1] <= FogTolerance,
+          "scene VL volumetric fog scatters the baked light of the volume lightmap");
+    check(weakestShare >= MinimumFogShare && forwardDifference >= MinimumFogDifference,
+          "scene VL volumetric fog follows the scattering distribution");
+    check(exposed <= FogExposureTolerance,
+          "scene VL volumetric fog is scaled by the view exposure once");
+    check(errors[2] <= FogTolerance && errors[3] <= FogTolerance &&
+              skyDifference >= MinimumFogDifference,
+          "scene VL volumetric fog multiplies the stationary sky light by its occlusion");
+    check(errors[4] <= FogTolerance && errors[5] <= FogTolerance &&
+              (!readsMasks || sunDifference >= MinimumFogDifference),
+          "scene VL volumetric fog reads the sun shadow of channel 0 from the volume lightmap");
+    check(errors[6] <= FogTolerance,
+          "scene VL volumetric fog adds no baked light without a volume lightmap");
 }
 
 } // namespace sandbox
