@@ -115,4 +115,6 @@ class Progress : WorldService {
 - `LoadOrNew`는 저장이 없을 때만 새 객체를 만든다. 깨진 저장은 오류이므로 새 저장으로 덮이지 않는다.
 - 저장 객체는 스크립트의 어느 필드·지역 변수·컨테이너가 가리키는 동안 산다. 그 밖의 수명 규칙(§4.3)은 같다. World가 끝나면 사라지므로 새 World에서 다시 읽는다.
 - 오류: `NotFound`(저장이 없음), `InvalidArgument`(슬롯 이름 규칙 — 영문자·숫자·`_`·`-` 1–64자), `Unsupported`(더 새로운 게임의 저장), `LoadFailed`(깨짐·읽기 실패), `Failed`(쓰기·지우기·목록 실패).
+- **World 상태:** `CaptureWorld`는 지금 World의 상태(레벨 Actor의 바뀐 `@save` 값과 위치, 파괴한 Actor, `SavesWithWorld`를 켠 만든 Actor)를 저장 객체에 담고 바로 `Result<void>`를 준다. 파일에 쓰는 것은 그 뒤의 `Save`다. `RestoreWorld`는 저장 객체의 상태를 **다음에 여는 World**에 맡긴다. 기다린 뒤 맵을 연다. 지금 World는 바뀌지 않는다. 되돌린 값은 `on Awake`부터 보인다.
+- World가 끝나기 시작하면(`on Disable`·`on Destroy`가 그 때문에 돌 때) `CaptureWorld`는 `Failed`다. Actor가 이미 정리되는 중이기 때문이다. 맵을 옮기기 전에 담는다. 맵이 레벨 에셋이 아니면 `Unsupported`다.
 - 엔진 쪽 계약과 파일 형식은 [SaveGame](../SaveGame.ko.md)에 있다.

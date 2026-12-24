@@ -4,9 +4,9 @@ using Rocks.Build;
 using Rocks.Tooling.Common;
 
 /// <summary>
-/// Android APK 패키징이다(Docs/Design/AndroidPlatform.ko.md 7절, AD11). Gradle 없이 SDK 도구로 만든다: manifest 생성 → aapt2 link →
-/// <c>lib/&lt;abi&gt;/lib&lt;Program&gt;.so</c>를 비압축으로 추가 → zipalign(16 KB 페이지) → apksigner(Debug keystore). Java 코드가 없으므로 dex
-/// 단계가 없다. 출력은 <c>bin/&lt;Program&gt;.apk</c>다.
+/// Android APK 패키징이다(Docs/Design/AndroidPlatform.ko.md 7절, AD11). Gradle 없이 SDK 도구로 만든다: 모듈의 Java 소스를 javac와 d8로
+/// <c>classes.dex</c>로(있을 때만) → manifest 생성 → aapt2 link → <c>lib/&lt;abi&gt;/lib&lt;Program&gt;.so</c>와 dex를 비압축으로 추가 →
+/// zipalign(16 KB 페이지) → apksigner(Debug keystore). 출력은 <c>bin/&lt;Program&gt;.apk</c>다.
 /// </summary>
 internal static class AndroidPackager
 {
@@ -21,28 +21,29 @@ internal static class AndroidPackager
     private const string DebugKeyValidityDays = "10000";
     private const string DebugKeySizeBits = "2048";
 
+    // 모듈 Java 소스의 언어 수준과 class 파일 버전이다(d8이 모든 minSdk에서 받는다).
+    private const string JavaLanguageLevel = "11";
+
     // 도구 실행 상한이다(멈춘 도구를 끊는 장치다).
     private static readonly TimeSpan ToolTimeout = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// 링크된 <paramref name="library"/>를 APK로 묶어 <c>bin/&lt;module&gt;.apk</c>를 쓰고 그 경로를 돌려준다. <paramref name="abi"/>는 Rocks ABI
-    /// 이름(arm64·x86_64), <paramref name="minimumApi"/>는 Toolchain의 Android API다. SDK·JDK가 없으면 <see cref="FileNotFoundException"/>이다.
+    /// 이름(arm64·x86_64), <paramref name="minimumApi"/>는 Toolchain의 Android API다. <paramref name="javaDirectories"/>는 이 프로그램이
+    /// 링크하는 모듈의 <see cref="NativeModuleInput.AndroidJavaDirectory"/>다. SDK·JDK가 없으면 <see cref="FileNotFoundException"/>이다.
     /// </summary>
-    public static async Task<string> PackageAsync(NativeModuleInput module, string library, string output, string abi, int minimumApi,
-        NativeConfiguration configuration, CancellationToken cancellationToken)
+    public static async Task<string> PackageAsync(NativeModuleInput module, string library, IReadOnlyList<string> javaDirectories, string output,
+        string abi, int minimumApi, NativeConfiguration configuration, CancellationToken cancellationToken)
     {
         AndroidPackage package = module.AndroidPackage ?? throw new ArgumentException($"Module {module.Name} has no AndroidPackage.");
-        string sdk = FindSdk() ?? throw new FileNotFoundException("Android SDK not found. Set ANDROID_HOME or ANDROID_SDK_ROOT.");
-        string buildTools = LatestVersionDirectory(Path.Combine(sdk, "build-tools"), directory => File.Exists(Path.Combine(directory, Tool("aapt2"))))
-            ?? throw new FileNotFoundException("Android SDK build-tools with aapt2 not found under " + sdk);
-        (string platform, int targetApi) = LatestPlatform(Path.Combine(sdk, "platforms"))
-            ?? throw new FileNotFoundException("Android SDK platform (android-<N>/android.jar) not found under " + sdk);
-        string java = FindJava() ?? throw new FileNotFoundException("Java not found (apksigner and keytool need a JDK). Set JAVA_HOME.");
+        AndroidTools tools = FindTools();
+        (string buildTools, string platform, int targetApi, string java) = tools;
 
         string work = Directory.CreateDirectory(Path.Combine(output, "android", module.Name)).FullName;
         string manifest = Path.Combine(work, "AndroidManifest.xml");
         bool debuggable = configuration != NativeConfiguration.Release;
-        AtomicFile.WriteIfChanged(manifest, Manifest(package, module.Name, minimumApi, targetApi));
+        IReadOnlyList<string> dexFiles = await CompileJavaAsync(tools, javaDirectories, work, minimumApi, debuggable, cancellationToken);
+        AtomicFile.WriteIfChanged(manifest, Manifest(package, module.Name, minimumApi, targetApi, dexFiles.Count != 0));
 
         string unaligned = Path.Combine(work, module.Name + ".unaligned.apk");
         string aligned = Path.Combine(work, module.Name + ".aligned.apk");
@@ -64,6 +65,11 @@ internal static class AndroidPackager
         {
             archive.CreateEntryFromFile(library, "lib/" + AndroidAbiDirectory(abi) + "/" + AndroidPackage.LibraryFileName(module.Name),
                 CompressionLevel.NoCompression);
+            foreach (string dex in dexFiles)
+            {
+                archive.CreateEntryFromFile(dex, Path.GetFileName(dex), CompressionLevel.NoCompression);
+            }
+
             if (package.AssetsDirectory is string assets && Directory.Exists(assets))
             {
                 foreach (string file in Directory.GetFiles(assets, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
@@ -86,6 +92,64 @@ internal static class AndroidPackager
         return apk;
     }
 
+    /// <summary>APK를 만드는 도구다: build-tools 폴더, 가장 높은 platform 폴더와 그 API, java 실행 파일.</summary>
+    internal sealed record AndroidTools(string BuildTools, string Platform, int TargetApi, string Java);
+
+    /// <summary>설치된 SDK와 JDK에서 도구를 찾는다. 하나라도 없으면 <see cref="FileNotFoundException"/>이다.</summary>
+    internal static AndroidTools FindTools()
+    {
+        string sdk = FindSdk() ?? throw new FileNotFoundException("Android SDK not found. Set ANDROID_HOME or ANDROID_SDK_ROOT.");
+        string buildTools = LatestVersionDirectory(Path.Combine(sdk, "build-tools"), directory => File.Exists(Path.Combine(directory, Tool("aapt2"))))
+            ?? throw new FileNotFoundException("Android SDK build-tools with aapt2 not found under " + sdk);
+        (string platform, int targetApi) = LatestPlatform(Path.Combine(sdk, "platforms"))
+            ?? throw new FileNotFoundException("Android SDK platform (android-<N>/android.jar) not found under " + sdk);
+        string java = FindJava() ?? throw new FileNotFoundException("Java not found (javac, apksigner and keytool need a JDK). Set JAVA_HOME.");
+        return new AndroidTools(buildTools, platform, targetApi, java);
+    }
+
+    /// <summary>
+    /// <paramref name="javaDirectories"/> 아래의 .java를 모두 <paramref name="work"/>의 <c>classes.dex</c>로 묶고 만든 dex 파일들을 돌려준다.
+    /// Java 소스가 없으면 도구를 부르지 않고 빈 목록이다. 앞 실행의 class와 dex는 지우고 시작한다(지운 소스의 class가 남지 않게).
+    /// </summary>
+    internal static async Task<IReadOnlyList<string>> CompileJavaAsync(AndroidTools tools, IReadOnlyList<string> javaDirectories, string work,
+        int minimumApi, bool debuggable, CancellationToken cancellationToken)
+    {
+        string classes = Path.Combine(work, "classes");
+        string dex = Path.Combine(work, "dex");
+        foreach (string stale in new[] { classes, dex })
+        {
+            if (Directory.Exists(stale))
+            {
+                Directory.Delete(stale, recursive: true);
+            }
+        }
+
+        string[] sources = [.. javaDirectories.Distinct(StringComparer.OrdinalIgnoreCase)
+            .SelectMany(directory => Directory.GetFiles(directory, "*.java", SearchOption.AllDirectories)).Order(StringComparer.Ordinal)];
+        if (sources.Length == 0)
+        {
+            return [];
+        }
+
+        Directory.CreateDirectory(classes);
+        Directory.CreateDirectory(dex);
+        string androidJar = Path.Combine(tools.Platform, "android.jar");
+        string javac = Path.Combine(Path.GetDirectoryName(tools.Java)!, Tool("javac"));
+        if (!File.Exists(javac))
+        {
+            throw new FileNotFoundException($"javac not found next to {tools.Java}. Set JAVA_HOME to a JDK.");
+        }
+
+        // -options는 -source만 주고 JDK 모듈 경로를 주지 않았다는 경고다. Android 클래스는 -classpath로 찾는다.
+        await RunAsync(javac, ["-source", JavaLanguageLevel, "-target", JavaLanguageLevel, "-encoding", "UTF-8", "-Xlint:all,-options", "-Werror",
+            "-g", "-classpath", androidJar, "-d", classes, .. sources], work, null, cancellationToken);
+        await RunAsync(tools.Java, ["-cp", Path.Combine(tools.BuildTools, "lib", "d8.jar"), "com.android.tools.r8.D8",
+            debuggable ? "--debug" : "--release", "--lib", androidJar, "--min-api",
+            minimumApi.ToString(System.Globalization.CultureInfo.InvariantCulture), "--output", dex,
+            .. Directory.GetFiles(classes, "*.class", SearchOption.AllDirectories).Order(StringComparer.Ordinal)], work, null, cancellationToken);
+        return [.. Directory.GetFiles(dex, "*.dex").Order(StringComparer.Ordinal)];
+    }
+
     // Android ABI 폴더 이름이다.
     internal static string AndroidAbiDirectory(string abi) => abi switch
     {
@@ -97,15 +161,15 @@ internal static class AndroidPackager
     // manifest다. 플랫폼 NativeActivity가 lib<module>.so를 싣는다. 회전·크기 변경에 액티비티를 다시 만들지 않는다(configChanges — UE
     // UEDeployAndroid.cs:2833). debuggable은 aapt2 --debug-mode가 넣는다. VIBRATE는 게임패드 진동이다(UE UEDeployAndroid.cs:3080의 기본
     // manifest처럼 늘 넣는다 — Docs/Design/InputActions 6.4절). 마이크 권한·선택 기능은 AndroidPackage.Microphone일 때만이다
-    // (Docs/Design/AudioSystem 3.57.45.7절).
-    internal static string Manifest(AndroidPackage package, string module, int minimumApi, int targetApi) => $"""
+    // (Docs/Design/AudioSystem 3.57.45.7절). hasCode는 classes.dex가 있을 때만 true다(없는데 true면 설치나 실행이 실패한다).
+    internal static string Manifest(AndroidPackage package, string module, int minimumApi, int targetApi, bool hasCode = false) => $"""
         <?xml version="1.0" encoding="utf-8"?>
         <manifest xmlns:android="http://schemas.android.com/apk/res/android"
             package="{SecurityElement.Escape(package.PackageName)}" android:versionCode="1" android:versionName="1.0">
             <uses-sdk android:minSdkVersion="{minimumApi}" android:targetSdkVersion="{targetApi}" />
             <uses-feature android:glEsVersion="0x00030001" android:required="true" />
             <uses-permission android:name="android.permission.VIBRATE" />{MicrophoneEntries(package)}
-            <application android:label="{SecurityElement.Escape(module)}" android:hasCode="false" android:extractNativeLibs="false">
+            <application android:label="{SecurityElement.Escape(module)}" android:hasCode="{(hasCode ? "true" : "false")}" android:extractNativeLibs="false">
                 <activity android:name="android.app.NativeActivity" android:exported="true" android:launchMode="singleTask"
                     android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
                     android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density">

@@ -565,6 +565,10 @@ void WakeMessageWait() noexcept {
     SignalMessages();
 }
 
+bool IsApplicationForeground() noexcept {
+    return true;
+}
+
 DesktopSessionState QueryDesktopSessionState() noexcept {
     return DesktopSessionState::Unknown;
 }

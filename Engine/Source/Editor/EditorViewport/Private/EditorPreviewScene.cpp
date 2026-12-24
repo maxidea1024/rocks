@@ -2,10 +2,12 @@
 
 #include "EditorViewportLog.h"
 
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
 #include <EditorFramework/Rendering/PreviewWorldHost.h>
+#include <EditorViewport/AssetPreviewSettings.generated.h>
 #include <EditorViewport/AssetPreviewSettings.h>
 #include <EditorViewport/EditorPreviewAssets.h>
 #include <Object/SoftObjectRef.h>
@@ -105,6 +107,10 @@ EditorPreviewScene::EditorPreviewScene(Allocator& allocator, PreviewWorldHost& h
 }
 
 EditorPreviewScene::~EditorPreviewScene() noexcept {
+    if (settings_ != nullptr) {
+        (void)settings_->OnSynced().Remove(settingsSynced_);
+    }
+
     host_.RemoveFrameClient(*this);
 }
 
@@ -278,6 +284,44 @@ Result<void> EditorPreviewScene::ApplyProfile(const AssetPreviewProfile& profile
     }
 
     return set;
+}
+
+Result<void> EditorPreviewScene::FollowSettings(config::ConfigContext& settings) noexcept {
+    if (settings_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto handle = settings.OnSynced().TryAddLambda(
+        [this](const config::SyncChanges& changes) noexcept { OnSettingsSynced(changes); });
+    if (!handle) {
+        return Result<void>::Failure(handle.Error());
+    }
+
+    settings_ = &settings;
+    settingsSynced_ = handle.Value();
+    return ApplySettings();
+}
+
+Result<void> EditorPreviewScene::ApplySettings() noexcept {
+    const AssetPreviewProfile fallback(allocator_);
+    const AssetPreviewProfile* profile = ConfiguredPreviewProfile(settings_);
+    return ApplyProfile(profile != nullptr ? *profile : fallback);
+}
+
+void EditorPreviewScene::OnSettingsSynced(const config::SyncChanges& changes) noexcept {
+    for (const TypeId type : changes.settings) {
+        if (type != GeneratedType<AssetPreviewSettings>::Id()) {
+            continue;
+        }
+
+        if (auto applied = ApplySettings(); !applied) {
+            Log::Warning(LogEditorViewport,
+                         "The preview World {Name} could not apply its settings ({Error})",
+                         world_->Name(), ErrorCodeName(applied.Error()));
+        }
+
+        return;
+    }
 }
 
 Result<void> EditorPreviewScene::SetSkyRotation(double degrees) noexcept {

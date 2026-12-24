@@ -5,6 +5,7 @@
 #include <Core/Function.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/TypeKey.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelAsset.h>
 #include <World/World.h>
@@ -86,9 +87,9 @@ struct LevelLoadOptions {
     // 주면 RequestLevel·PrepareLevelNow가 InvalidArgument다.
     Transform levelTransform{};
     // 스트리밍 셀 번호다(LevelAsset::streamingCells의 자리 — Docs/Design/WorldStreaming 4.3.1절).
-    // 주면 주 본문 대신 그 셀의 본문을 읽고, 조명·navigation 자료는 읽지 않는다. main·
-    // levelInstanceGuid·항등이 아닌 levelTransform과 함께 주면 요청이 InvalidArgument이고, 셀 표
-    // 밖의 번호면 결과가 InvalidArgument다.
+    // 주면 주 본문 대신 그 셀의 본문·navigation 자료·구운 조명 몫(Docs/Design/Ignis 14.17.6절)을
+    // 읽는다. main·levelInstanceGuid·항등이 아닌 levelTransform과 함께 주면 요청이
+    // InvalidArgument이고, 셀 표 밖의 번호면 결과가 InvalidArgument다.
     int32 streamingCell = NoStreamingCell;
 };
 
@@ -334,6 +335,20 @@ public:
     //   loader->SetPrepareBudget(LevelPrepareBudget{5'000'000});
     void SetPrepareBudget(const LevelPrepareBudget& budget) noexcept;
 
+    // 레벨의 구운 조명을 읽을지다(Docs/Design/Ignis 14.17.6절 — 기본은 읽는다). 거짓이면 조명
+    // 자료와 셀 몫, 그 텍스처를 읽지 않고, 편입한 Level에는 조명 자료가 없다. 화면을 그리지 않는
+    // 전용 서버가 끈다(GameInstance가 맵을 열 때 정한다). 본문을 아직 열지 않은 요청부터 듣는다.
+    //
+    // 사용 예:
+    //   loader->SetLoadLighting(false);
+    void SetLoadLighting(bool load) noexcept {
+        loadLighting_ = load;
+    }
+
+    bool LoadsLighting() const noexcept {
+        return loadLighting_;
+    }
+
     // LevelStreaming 엔진 단계에서 Advance 앞뒤에 부를 정책을 단다(하나 — World 스트리밍
     // Subsystem). null이면 뗀다. driver는 뗄 때까지 산다. 오류: 다른 driver가 있으면
     // AlreadyExists, World 종료 뒤 ShuttingDown.
@@ -410,6 +425,10 @@ private:
     void OnCellAssetReady(uint64 serial, usize index, Result<AssetLease> lease) noexcept;
     // 레벨 조명 자료 준비 callback이다(Docs/Design/Ignis 14.6.7절 — 실패는 Warning 뒤 자료 없음).
     void OnLightingReady(uint64 serial, Result<AssetLease> lease) noexcept;
+    // 조명 몫 텍스처 하나의 준비 callback이다(Docs/Design/Ignis 14.17.6절).
+    void OnLightingTextureReady(uint64 serial, usize index, Result<AssetLease> lease) noexcept;
+    // 조명 몫이 쓰는 텍스처를 모두 요청한다. 편입 전에 기다린다.
+    void StartLightingTextures(Request& request) noexcept;
     // 레벨 조명 자료를 요청한다(비동기는 준비 callback, 동기는 바로 읽는다).
     void StartLightingRequest(Request& request) noexcept;
     // 레벨 조명 자료를 쓰지 못한다는 Warning을 남기고 id를 비운다.
@@ -421,7 +440,7 @@ private:
     void OpenBody(Request& request) noexcept;
     ErrorCode CopyMainBody(Request& request, const LevelAsset& level,
                            ObjectRegistry& registry) const noexcept;
-    static ErrorCode CopyCellBody(Request& request, const LevelAsset& level) noexcept;
+    ErrorCode CopyCellBody(Request& request, const LevelAsset& level) const noexcept;
     // 셀이 쓰는 에셋을 모두 요청한다(WaitingCellAssets가 된다).
     void StartCellAssets(Request& request) noexcept;
     // 셀 에셋 하나의 결과를 받는다(실패면 Error 로그 뒤 cellError).
@@ -442,6 +461,9 @@ private:
     ErrorCode StartRowReads(Request& request, ObjectHandle package) noexcept;
     // 끝난 행 읽기의 결과를 받는다(읽기 오류는 Error 로그 뒤 그 오류).
     ErrorCode FinishRowReads(Request& request) noexcept;
+    // navigation 데이터를 버리고 편입함을 알린다. step은 실패한 단계("read", "decoded")다.
+    static void WarnNavigationDropped(const Request& request, const char* step,
+                                      ErrorCode error) noexcept;
     // 끝난 읽기의 결과를 받아 본문 해석을 시작한다(실패면 Fail).
     void FinishReads(Request& request) noexcept;
     // 걸린 읽기(본문·navigation·행)를 취소하고 완료 callback까지, 검증 작업은 끝까지 기다린다
@@ -479,9 +501,14 @@ private:
     bool advancing_ = false;
     // PrepareValidated 안인지다(그 안의 hook이 FinishRequest·Advance로 다시 들어오지 못한다).
     bool preparing_ = false;
+    bool loadLighting_ = true;
     LevelPrepareBudget budget_{};
     LevelStreamingDriver* driver_ = nullptr;
     LevelLoaderStats stats_{};
 };
 
 } // namespace rocks
+
+// WorldStreaming이 필수 의존으로 적으므로 모듈 사이에 같은 키를 export한다(World/Subsystem.h
+// SubsystemKeyOf). 키가 다르면 의존을 찾지 못해 World 초기화가 실패한다.
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::LevelLoader, ROCKS_LEVELASSETS_API)

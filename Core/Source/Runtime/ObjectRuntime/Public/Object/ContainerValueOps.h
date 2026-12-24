@@ -7,12 +7,13 @@
 #include <Core/Optional.h>
 #include <Object/GeneratedFieldAccess.h>
 #include <Object/NetContainersForward.h>
+#include <Object/OwnedReference.h>
 
 namespace rocks {
 
-// 원소 형식을 모르는 호출자가 컨테이너 값(Array·OrderedSet·OrderedMap·Optional·정적 배열)을 읽고
-// 통째로 바꾸는 연산이다(Docs/Design/GameNetworking 6.16절 — 복제 직렬화기가 쓴다). C++ 형식마다
-// detail::ContainerOpsOf<T>()가 정적 표를 준다.
+// 원소 형식을 모르는 호출자가 컨테이너 값(Array·OrderedSet·OrderedMap·Optional·정적 배열·Registry
+// 컨테이너)을 읽고 통째로 바꾸는 연산이다(Docs/Design/GameNetworking 6.16절 — 복제 직렬화기가
+// 쓴다). C++ 형식마다 detail::ContainerOpsOf<T>()가 정적 표를 준다.
 //
 // key와 value는 원소 주소다. key는 Map과 identity가 ElementId인 컨테이너만 있고 나머지는 null이다.
 namespace detail {
@@ -56,6 +57,32 @@ struct RuntimeContainerOps {
     // identity가 있는 컨테이너에 변경을 표시할 필드를 알려 준다(ObjectRegistry::WatchNetDirty).
     // 보통 컨테이너면 null이다.
     void (*bind)(void* container, const detail::NetFieldBinding& binding) noexcept = nullptr;
+
+    // 강한 참조가 있어 Registry를 거쳐야 하는 컨테이너의 바꾸기다: ObjectRefArray·ObjectRefMap·
+    // StructRefArray와, 옮길 수 없는 원소의 정적 배열. 그 밖은 null이고 이것이 있으면 replace가
+    // null이다. 호출자는 owner.object의 Borrow를 쥔다.
+    //
+    // ObjectRefArray·ObjectRefMap의 value는 ObjectHandle의 주소다. 나머지는 컨테이너 안 원소의
+    // 주소이고, 그 안의 ObjectRef는 받은 owner로 assignElement나 멤버의 assignReference를 불러
+    // 쓴다. fill이 도는 동안만 owner.element가 그 원소를 가리킨다.
+    //
+    // 실패하면 ObjectRefArray는 이전 내용이 남고, 나머지는 앞의 원소가 바뀌어 있을 수 있다. 다시
+    // 부르면 이어서 맞춘다. StructRefArray의 원소는 다시 쓰므로 주소가 유지된다. 오류: replace의
+    // 오류, ObjectRegistry의 참조 쓰기 오류, 통지를 받은 코드가 같은 컨테이너를 바꾸면 Busy.
+    //
+    // 사용 예:
+    //   ops.replaceOwned(&mesh.children, owner, 2, allocator, &handles,
+    //                    [](void* user, usize index, void*, void* value) noexcept {
+    //                        *static_cast<ObjectHandle*>(value) =
+    //                            static_cast<const ObjectHandle*>(user)[index];
+    //                        return Result<void>::Success();
+    //                    });
+    Result<void> (*replaceOwned)(void* container, RuntimeReferenceOwner& owner, usize count,
+                                 Allocator& allocator, void* user,
+                                 FillFunction fill) noexcept = nullptr;
+
+    // 원소가 ObjectRef인 정적 배열의 원소를 쓴다. 그 밖은 null이다.
+    RuntimeReferenceAssignFunction assignElement = nullptr;
 };
 
 namespace detail {
@@ -68,6 +95,9 @@ struct ContainerValueAccess {
 
 struct PlainContainerAccess {
     static constexpr RuntimeElementIdentity Identity = RuntimeElementIdentity::None;
+    // 바꾸기가 Replace가 아니라 ReplaceOwned다.
+    static constexpr bool Owned = false;
+    static constexpr RuntimeReferenceAssignFunction AssignElement = nullptr;
 };
 
 template <class E>
@@ -245,9 +275,10 @@ struct ContainerValueAccess<Optional<E>> : PlainContainerAccess {
 
 template <class E, usize N>
 struct ContainerValueAccess<E[N]> : PlainContainerAccess {
-    // 바꾸기는 새 원소를 옮겨 넣는다. 옮길 수 없는 원소(ObjectRef를 담은 것)는 Registry를 거쳐 써야
-    // 하므로 표를 주지 않는다.
-    static constexpr bool Supported = IsNothrowMoveConstructibleV<E> && IsNothrowMoveAssignableV<E>;
+    static constexpr bool Supported = !IsArrayV<E>;
+    // 바꾸기는 새 원소를 옮겨 넣는다. 옮길 수 없는 원소(ObjectRef를 담은 것)는 제자리에 쓴다.
+    static constexpr bool Owned = !(IsNothrowMoveConstructibleV<E> && IsNothrowMoveAssignableV<E>);
+    static constexpr RuntimeReferenceAssignFunction AssignElement = ReferenceAssignOf<E>();
 
     static usize Count(const E (&)[N]) noexcept {
         return N;
@@ -283,12 +314,205 @@ struct ContainerValueAccess<E[N]> : PlainContainerAccess {
 
         return Result<void>::Success();
     }
+
+    static Result<void> ReplaceOwned(E (&container)[N], RuntimeReferenceOwner&, usize count,
+                                     Allocator&, void* user,
+                                     RuntimeContainerOps::FillFunction fill) noexcept {
+        if (count != N) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (usize index = 0; index < N; ++index) {
+            if (auto filled = fill(user, index, nullptr, &container[index]); !filled) {
+                return filled;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+};
+
+struct OwnedContainerAccess : PlainContainerAccess {
+    static constexpr bool Supported = true;
+    static constexpr bool Owned = true;
+};
+
+template <class T>
+struct ContainerValueAccess<ObjectRefArray<T>> : OwnedContainerAccess {
+    static usize Count(const ObjectRefArray<T>& container) noexcept {
+        return container.Size();
+    }
+
+    template <class Visitor>
+    static bool Visit(const ObjectRefArray<T>& container, Visitor&& visitor) noexcept {
+        for (const ObjectHandle& element : container.View()) {
+            if (!visitor(nullptr, &element)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    static Result<void> ReplaceOwned(ObjectRefArray<T>& container, RuntimeReferenceOwner& owner,
+                                     usize count, Allocator&, void* user,
+                                     RuntimeContainerOps::FillFunction fill) noexcept {
+        Array<ObjectHandle> targets(container.GetAllocator());
+        if (auto sized = targets.TryResize(count); !sized) {
+            return sized;
+        }
+
+        bool same = container.Size() == count;
+        for (usize index = 0; index < count; ++index) {
+            if (auto filled = fill(user, index, nullptr, &targets[index]); !filled) {
+                return filled;
+            }
+
+            same = same && container[index] == targets[index];
+        }
+
+        return same ? Result<void>::Success()
+                    : owner.registry->AssignReferences(*owner.access, owner.object, container,
+                                                       targets.View());
+    }
+};
+
+template <class K, class T>
+struct ContainerValueAccess<ObjectRefMap<K, T>> : OwnedContainerAccess {
+    using Container = ObjectRefMap<K, T>;
+    using Values = typename Container::MapType;
+
+    static usize Count(const Container& container) noexcept {
+        return container.Count();
+    }
+
+    template <class Visitor>
+    static bool Visit(const Container& container, Visitor&& visitor) noexcept {
+        return ContainerValueAccess<Values>::Visit(container.View(),
+                                                   static_cast<Visitor&&>(visitor));
+    }
+
+    static Result<void> ReplaceOwned(Container& container, RuntimeReferenceOwner& owner,
+                                     usize count, Allocator& allocator, void* user,
+                                     RuntimeContainerOps::FillFunction fill) noexcept {
+        Values wanted(container.GetAllocator());
+        if (auto made = ContainerValueAccess<Values>::Replace(wanted, count, allocator, user, fill);
+            !made) {
+            return made;
+        }
+
+        // 지울 키는 바꾸기 전에 모은다. 지우는 데에는 메모리가 들지 않는다.
+        Array<K> removed(container.GetAllocator());
+        for (const auto& entry : container.View()) {
+            if (wanted.Contains(entry.key)) {
+                continue;
+            }
+
+            auto key = ObjectRefMapKey<K>::Make(container.GetAllocator(), entry.key);
+            if (!key) {
+                return Result<void>::Failure(key.Error());
+            }
+
+            if (auto pushed = removed.TryPushBack(Move(key.Value())); !pushed) {
+                return pushed;
+            }
+        }
+
+        for (const auto& entry : wanted) {
+            const ObjectHandle* existing = container.Find(entry.key);
+            if (existing != nullptr && *existing == entry.value) {
+                continue;
+            }
+
+            if (auto set = owner.registry->SetMapReference(*owner.access, owner.object, container,
+                                                           entry.key, entry.value);
+                !set) {
+                return set;
+            }
+        }
+
+        for (const K& key : removed) {
+            auto erased =
+                owner.registry->EraseMapReference(*owner.access, owner.object, container, key);
+            if (!erased && erased.Error() != ErrorCode::NotFound) {
+                return erased;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+};
+
+template <class S>
+struct ContainerValueAccess<StructRefArray<S>> : OwnedContainerAccess {
+    using Container = StructRefArray<S>;
+
+    static usize Count(const Container& container) noexcept {
+        return container.Size();
+    }
+
+    template <class Visitor>
+    static bool Visit(const Container& container, Visitor&& visitor) noexcept {
+        for (usize index = 0; index < container.Size(); ++index) {
+            if (!visitor(nullptr, &container[index])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    static Result<void> ReplaceOwned(Container& container, RuntimeReferenceOwner& owner,
+                                     usize count, Allocator&, void* user,
+                                     RuntimeContainerOps::FillFunction fill) noexcept {
+        const usize before = container.Size();
+        for (usize added = before; added < count; ++added) {
+            if (auto made = owner.registry->AddElement(*owner.access, owner.object, container);
+                !made) {
+                (void)Truncate(container, owner, before);
+                return Result<void>::Failure(made.Error());
+            }
+        }
+
+        for (usize index = 0; index < count; ++index) {
+            // 통지를 받은 코드가 줄였을 수 있다.
+            if (index >= container.Size()) {
+                return Result<void>::Failure(ErrorCode::Busy);
+            }
+
+            const StructElementLocation location = StructRefArrayAccess::Location(container, index);
+            owner.element = &location;
+            auto filled = fill(user, index, nullptr, &container[index]);
+            owner.element = nullptr;
+            if (!filled) {
+                return filled;
+            }
+        }
+
+        return Truncate(container, owner, count);
+    }
+
+private:
+    static Result<void> Truncate(Container& container, const RuntimeReferenceOwner& owner,
+                                 usize count) noexcept {
+        for (usize size = container.Size(); size > count; --size) {
+            if (auto removed = owner.registry->RemoveElementAt(*owner.access, owner.object,
+                                                               container, size - 1);
+                !removed) {
+                return removed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
 };
 
 // 저장된 ID와 함께 원소를 넘긴다. 바꿀 때는 받은 ID를 그대로 갖는다.
 template <class Container, class E>
 struct NetSequenceAccess {
     static constexpr bool Supported = true;
+    static constexpr bool Owned = false;
+    static constexpr RuntimeReferenceAssignFunction AssignElement = nullptr;
     static constexpr RuntimeElementIdentity Identity = RuntimeElementIdentity::ElementId;
 
     static usize Count(const Container& container) noexcept {
@@ -411,6 +635,36 @@ constexpr auto ContainerBindFunction() noexcept
     }
 }
 
+template <class T>
+constexpr auto ContainerReplaceFunction() noexcept
+    -> Result<void> (*)(void*, usize, Allocator&, void*,
+                        RuntimeContainerOps::FillFunction) noexcept {
+    if constexpr (ContainerValueAccess<T>::Owned) {
+        return nullptr;
+    } else {
+        return [](void* container, usize count, Allocator& allocator, void* user,
+                  RuntimeContainerOps::FillFunction fill) noexcept -> Result<void> {
+            return ContainerValueAccess<T>::Replace(*static_cast<T*>(container), count, allocator,
+                                                    user, fill);
+        };
+    }
+}
+
+template <class T>
+constexpr auto ContainerReplaceOwnedFunction() noexcept
+    -> Result<void> (*)(void*, RuntimeReferenceOwner&, usize, Allocator&, void*,
+                        RuntimeContainerOps::FillFunction) noexcept {
+    if constexpr (!ContainerValueAccess<T>::Owned) {
+        return nullptr;
+    } else {
+        return [](void* container, RuntimeReferenceOwner& owner, usize count, Allocator& allocator,
+                  void* user, RuntimeContainerOps::FillFunction fill) noexcept -> Result<void> {
+            return ContainerValueAccess<T>::ReplaceOwned(*static_cast<T*>(container), owner, count,
+                                                         allocator, user, fill);
+        };
+    }
+}
+
 // T의 컨테이너 연산 표다(정적 수명). 컨테이너가 아니면 null이다.
 //
 // 사용 예:
@@ -430,11 +684,11 @@ const RuntimeContainerOps* ContainerOpsOf() noexcept {
                                          return visitor(user, key, value);
                                      });
             },
-            [](void* container, usize count, Allocator& allocator, void* user,
-               RuntimeContainerOps::FillFunction fill) noexcept -> Result<void> {
-                return Access::Replace(*static_cast<T*>(container), count, allocator, user, fill);
-            },
-            Access::Identity, ContainerBindFunction<T>()};
+            ContainerReplaceFunction<T>(),
+            Access::Identity,
+            ContainerBindFunction<T>(),
+            ContainerReplaceOwnedFunction<T>(),
+            Access::AssignElement};
         return &Ops;
     } else {
         return nullptr;

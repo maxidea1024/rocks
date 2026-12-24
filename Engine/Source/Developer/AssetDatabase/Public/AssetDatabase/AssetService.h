@@ -34,6 +34,9 @@
 //                          &failure);
 namespace rocks {
 
+struct AssetImportFile;
+struct AssetSourceLocation;
+
 struct AssetServiceConfig {
     // 에디터 패키지 집합 설정이다. layout·index는 서비스가 채운다(넘긴 값은 쓰지 않는다).
     // registryOptions.names는 Name 필드 대입·출력의 pool이다(없으면 Name 값 대입은 진단
@@ -169,13 +172,15 @@ struct ImportGroupMember {
 // 임포트 원본 하나의 상태다(7.1절 18 A2f2b — ImportStatus).
 struct AssetImportSourceStatus {
     explicit AssetImportSourceStatus(Allocator& allocator) noexcept
-        : role(allocator), root(allocator), relative(allocator) {
+        : role(allocator), root(allocator), relative(allocator), path(allocator) {
     }
 
     // 기록의 역할·루트(빈 문자열 = 절대 경로)·상대 경로다.
     String role;
     String root;
     String relative;
+    // 지금 루트로 푼 절대 경로다(모르는 루트처럼 풀지 못했으면 빈 문자열).
+    String path;
     // None(current — 크기·SHA-256이 기록과 같다), SourceChanged, MissingSource(파일 없음·모르는
     // 루트), InvalidSource(위치 규칙 위반·읽기 IO 오류 — error에 그 오류)다.
     AssetDiagnosticCode state = AssetDiagnosticCode::None;
@@ -640,6 +645,42 @@ public:
     //   const AssetImporter* importer = service.FindImporter("C:/Art/Hero.glb");
     //   if (importer != nullptr && importer->Info().outputType == TypeIdOf<SkeletalMesh>()) { ... }
     AssetImporter* FindImporter(StringView sourceFile) noexcept;
+
+    // 임포트할 수 있는 파일 path(절대 OS 경로)와 그 파일이 꼭 필요로 하는 옆 파일들을 임포트와 같은
+    // 규칙으로 읽는다(Docs/Design/MeshEditor 10.14절 1 — 메시 편집기의 LOD 임포트). 에셋을 만들지
+    // 않고 잠금도 필요 없다. 없어도 되는 파일(그림)은 읽지 않는다. 실패하면 out은 그대로다.
+    //
+    // 사용 예:
+    //   AssetImportFile file(allocator);
+    //   if (auto read = service.ReadImportFile("D:/Art/Rock_LOD1.gltf", file, &failure); read) {
+    //       auto parsed = reader.read(file.sources.View(), mesh);
+    //   }
+    //
+    // 오류(failure 진단 — detail = 읽은 차례): 맞는 확장자 없음 UnsupportedSourceFormat /
+    // Unsupported, 원본 루트 표의 오류, 파일 없음 MissingSource / NotFound, 상한 초과 InvalidSource
+    // / CapacityExceeded, 미리 보기 실패 InvalidSource, 할당 실패.
+    Result<void> ReadImportFile(StringView path, AssetImportFile& out,
+                                AssetDiagnostic* failure = nullptr) noexcept;
+
+    // 원본 파일 path(절대 OS 경로)의 기록 위치를 out에 쓴다(AssetSourceRoots::Locate — 루트 표는
+    // 부를 때마다 읽는다). 파일은 보지 않는다. 오류: 열지 않은 서비스 NotReady, 루트 표의 오류,
+    // Locate의 오류. 실패하면 out은 쓸 수 없다.
+    Result<void> LocateImportFile(StringView path, AssetSourceLocation& out) noexcept;
+
+    // 기록 위치(root·relative)를 지금 루트로 풀어 out에 절대 경로를 쓴다(Docs/Design/MeshEditor
+    // 10.14절 5). exists를 주면 그 파일이 있는지도 본다. 확인할 수 없는 파일(끊긴 서버 등)은 없는
+    // 것이고, 그 확인은 오래 걸릴 수 있다. 화면을 지을 때는 exists를 주지 않는다.
+    //
+    // 사용 예:
+    //   String path(allocator);
+    //   bool exists = false;
+    //   auto found = service.ResolveImportFile(lod.importFile.root.View(),
+    //                                          lod.importFile.path.View(), path, &exists);
+    //
+    // 오류: 열지 않은 서비스 NotReady, 루트 표의 오류, 모르는 root NotFound, 기록 규칙 위반
+    // InvalidArgument, 할당 실패. 실패하면 out은 빈 글이고 exists는 거짓이다.
+    Result<void> ResolveImportFile(StringView root, StringView relative, String& out,
+                                   bool* exists = nullptr) noexcept;
 
     // asset-info <path|AssetId> --import(7.1절 18 A2f2b): 대상의 ImportRecord를 디스크에서 읽어
     // 임포트 상태를 out에 쓴다. 패키지를 열지 않는다(파일의 ImportRecord 칸만 부분 읽기 — 상태는

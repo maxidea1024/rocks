@@ -173,30 +173,14 @@ bool SoundGraphEditorChecker::CanRefreshPatches() const noexcept {
     return started_ && !args_.model->IsClosed() && !args_.model->IsReadOnly();
 }
 
-SoundGraphEditorChecker::PatchStamp SoundGraphEditorChecker::StampOf(AssetId patch) const noexcept {
-    PatchStamp stamp{.id = patch};
-    if (const EditorPackageInfo* info = args_.packages->Find(patch)) {
-        stamp.generation = info->generation;
-        stamp.edited = info->dirty;
-    }
-
-    if (const AssetIndex* index = args_.packages->Index()) {
-        if (auto entry = index->FindById(patch)) {
-            stamp.saved = entry.Value()->fingerprint;
-        }
-    }
-
-    return stamp;
-}
-
 bool SoundGraphEditorChecker::HasChanges() const noexcept {
     const AssetIndex* index = args_.packages->Index();
     if (index != nullptr && index->Revision() != indexRevision_) {
         return true;
     }
 
-    for (const PatchStamp& seen : stamps_) {
-        const PatchStamp now = StampOf(seen.id);
+    for (const EditorPackageStamp& seen : stamps_) {
+        const EditorPackageStamp now = StampEditorPackage(*args_.packages, seen.id);
         if (now.generation != seen.generation || !(now.saved == seen.saved) ||
             now.edited != seen.edited) {
             return true;
@@ -215,8 +199,8 @@ void SoundGraphEditorChecker::NoticeChanges() noexcept {
         gatherPending_ = true;
     }
 
-    for (PatchStamp& seen : stamps_) {
-        const PatchStamp now = StampOf(seen.id);
+    for (EditorPackageStamp& seen : stamps_) {
+        const EditorPackageStamp now = StampEditorPackage(*args_.packages, seen.id);
         if (now.generation != seen.generation) {
             checkPending_ = true;
             gatherPending_ = true;
@@ -306,6 +290,7 @@ Result<void> SoundGraphEditorChecker::GatherPatches(AssetId& failed) noexcept {
 
     // 실패하면 다음 검사가 처음부터 다시 모은다.
     patches_.Reset();
+    ++patchRevision_;
     gatherPending_ = false;
     auto patches = UniquePtr<soundgraph::SoundGraphPatchSources>::TryMake(allocator_, allocator_);
     if (!patches) {
@@ -319,7 +304,8 @@ Result<void> SoundGraphEditorChecker::GatherPatches(AssetId& failed) noexcept {
     // 닫은 뒤의 상태를 적는다. 실패해도 읽은 데까지는 적어 그 Patch가 고쳐지면 다시 모은다.
     stamps_.Clear();
     for (usize at = 0; at < patches.Value()->Size(); ++at) {
-        if (auto stamped = stamps_.TryPushBack(StampOf(AssetId{patches.Value()->AssetAt(at)}));
+        if (auto stamped = stamps_.TryPushBack(
+                StampEditorPackage(*args_.packages, AssetId{patches.Value()->AssetAt(at)}));
             !stamped) {
             return stamped;
         }
@@ -328,7 +314,7 @@ Result<void> SoundGraphEditorChecker::GatherPatches(AssetId& failed) noexcept {
     if (!gathered) {
         if (!failure.asset.IsNull()) {
             failed = failure.asset;
-            (void)stamps_.TryPushBack(StampOf(failed));
+            (void)stamps_.TryPushBack(StampEditorPackage(*args_.packages, failed));
         }
 
         return gathered;

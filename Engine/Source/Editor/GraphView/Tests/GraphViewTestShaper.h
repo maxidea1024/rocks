@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -13,7 +14,18 @@ inline constexpr float GraphViewTestGlyphAdvance = 6.0f;
 
 class GraphViewTestShaper final : public ui::TextShaper {
 public:
-    explicit GraphViewTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
+    explicit GraphViewTestShaper(Allocator& allocator) noexcept
+        : allocator_(allocator), last_(allocator) {
+    }
+
+    // 글을 나눈 횟수다.
+    uint32 ShapeCount() const noexcept {
+        return shapes_;
+    }
+
+    // 마지막으로 나눈 글이다.
+    StringView LastText() const noexcept {
+        return last_.View();
     }
 
     Result<void> ShapeStyled(ui::TextLabel& label, StringView resolved,
@@ -22,10 +34,15 @@ public:
     }
 
     Result<void> Shape(ui::TextLabel& label, const Text& text, float size) noexcept override {
+        ++shapes_;
         TextPersistentView view;
         auto got = text.TryGetPersistentForm(view);
         if (!got) {
             return got;
+        }
+
+        if (auto kept = last_.TryAssign(view.source); !kept) {
+            return kept;
         }
 
         Array<text::TextCluster> clusters(allocator_);
@@ -52,6 +69,8 @@ public:
 
 private:
     Allocator& allocator_;
+    String last_;
+    uint32 shapes_ = 0;
 };
 
 } // namespace rocks::editor::test

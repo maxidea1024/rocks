@@ -1,10 +1,10 @@
 #include "MiniaudioCapturePermission.h"
 #include "MiniaudioContext.h"
+#include "MiniaudioSession.h"
 #include "MiniaudioSupport.h"
 
 #include <AudioMiniaudio/MiniaudioCapture.h>
 
-#include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
 #include <Platform/Memory.h>
@@ -55,21 +55,30 @@ public:
             return Made::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (MobileSessionMissing()) {
-            return Made::Failure(ErrorCode::UnsupportedCapability);
-        }
-
         if (auto context = OpenContext(); !context) {
             return Made::Failure(context.Error());
+        }
+
+        if (choice_ == BackendChoice::Device) {
+            if (auto acquired = miniaudio_support::AcquireAudioSession(SessionUse); !acquired) {
+                CloseContext();
+                native_ = 0;
+                return Made::Failure(acquired.Error());
+            }
+
+            sessionHeld_ = true;
+            sessionEpoch_ = miniaudio_support::AudioSessionEpoch();
         }
 
         // 장치 없음은 목록으로 판정한다(miniaudio가 Windows E_NOTFOUND를 MA_ERROR로 뭉갠다).
         // AAudio·OpenSL ES는 목록이 시험 stream을 열어 장치를 보므로(마이크 표시등이 깜빡이고
         // 일시적 점유가 장치 없음으로 보인다) 기본 장치 사전 확인을 건너뛰고 열기 결과를 쓴다.
+        // iOS는 세션이 이미 확인했다.
         ma_device_id selected;
         const ma_device_id* deviceId = nullptr;
-        const bool listProbesStream =
-            context_.backend == ma_backend_aaudio || context_.backend == ma_backend_opensl;
+        const bool skipsList = context_.backend == ma_backend_aaudio ||
+                               context_.backend == ma_backend_opensl ||
+                               miniaudio_support::AudioSessionOwnsInput();
         if (!request.device.IsDefault()) {
             const ma_result found = miniaudio_support::FindMiniaudioDevice(
                 context_, ma_device_type_capture, request.device, selected);
@@ -80,7 +89,7 @@ public:
             }
 
             deviceId = &selected;
-        } else if (!listProbesStream) {
+        } else if (!skipsList) {
             auto present = CaptureDeviceCount();
             if (!present || present.Value() == 0) {
                 CloseContext();
@@ -142,6 +151,19 @@ public:
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        if (SessionLost()) {
+            // OS가 끊은 장치다. 새로 열어야 한다.
+            native_ = 0;
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (sessionHeld_) {
+            if (auto active = miniaudio_support::ActivateAudioSession(); !active) {
+                native_ = 0;
+                return active;
+            }
+        }
+
         accepting_.Store<MemoryOrder::SequentiallyConsistent>(1);
         intentionalStop_.Store<MemoryOrder::Release>(0);
         started_ = true;
@@ -169,7 +191,7 @@ public:
         intentionalStop_.Store<MemoryOrder::Release>(1);
         started_ = false;
         ma_result stopped = MA_SUCCESS;
-        if (ma_device_get_state(&device_) != ma_device_state_stopped) {
+        if (!SessionLost() && ma_device_get_state(&device_) != ma_device_state_stopped) {
             stopped = ma_device_stop(&device_);
         }
 
@@ -195,10 +217,6 @@ public:
     }
 
     Result<uint32> EnumerateDevices(Span<AudioDeviceInfo> out) noexcept override {
-        if (MobileSessionMissing()) {
-            return Result<uint32>::Failure(ErrorCode::UnsupportedCapability);
-        }
-
         const bool temporary = !contextOpen_;
         if (temporary) {
             if (auto context = OpenContext(); !context) {
@@ -263,10 +281,22 @@ public:
             events |= AudioDeviceEventLost;
         }
 
+        if (deviceOpen_ && SessionLost()) {
+            events |= AudioDeviceEventLost;
+        }
+
         return events;
     }
 
 private:
+    static constexpr miniaudio_support::AudioSessionUse SessionUse =
+        miniaudio_support::AudioSessionUse::Capture;
+
+    // 연 뒤에 OS가 세션의 장치를 끊었는지다(iOS).
+    bool SessionLost() const noexcept {
+        return sessionHeld_ && miniaudio_support::AudioSessionEpoch() != sessionEpoch_;
+    }
+
     static void* Malloc(size_t bytes, void* userData) noexcept {
         return miniaudio_support::AllocateForMiniaudio(bytes, userData);
     }
@@ -318,19 +348,6 @@ private:
         }
     }
 
-    // iOS 장치 capture는 모바일 세션(AU9e) 전까지 막는다. context를 만들기 전에 판정한다(context
-    // 초기화가 세션 범주를 바꾼다). null backend는 막지 않는다.
-    bool MobileSessionMissing() const noexcept {
-        if (!ROCKS_PLATFORM_IOS || choice_ == BackendChoice::Null) {
-            return false;
-        }
-
-        Log::Warning(miniaudio_support::LogMiniaudioCapture,
-                     "Microphone capture is not available on iOS until the mobile audio session "
-                     "(PlayAndRecord) is supported");
-        return true;
-    }
-
     // 장치 열기 결과를 권한 상태에 반영한다(Windows 낙관 상태). null backend는 반영하지 않는다.
     void NoteOpen(ErrorCode result) const noexcept {
         if (choice_ == BackendChoice::Device) {
@@ -358,8 +375,8 @@ private:
 
         ma_context_config config = ma_context_config_init();
         config.allocationCallbacks = callbacks_;
-        // iOS 장치 capture는 위에서 막으므로 세션 범주는 출력과 같은 Ambient로 둔다(바꾸지 않는다).
-        config.coreaudio.sessionCategory = ma_ios_session_category_ambient;
+        // 세션 범주는 Open이 MiniaudioSession.h로 바꾼다.
+        miniaudio_support::LeaveAudioSessionAlone(config);
         const ma_result initialized =
             miniaudio_support::InitMiniaudioContext(context_, config, choice_);
         if (initialized != MA_SUCCESS) {
@@ -377,6 +394,11 @@ private:
             (void)ma_context_uninit(&context_);
             contextOpen_ = false;
         }
+
+        if (sessionHeld_) {
+            sessionHeld_ = false;
+            miniaudio_support::ReleaseAudioSession(SessionUse);
+        }
     }
 
     Allocator& allocator_;
@@ -392,6 +414,9 @@ private:
     int32 native_ = 0;
     bool contextOpen_ = false;
     bool deviceOpen_ = false;
+    // Open이 얻은 iOS 오디오 세션과 그때의 epoch다.
+    bool sessionHeld_ = false;
+    uint32 sessionEpoch_ = 0;
     // 장치 사건 표지, 의도한 정지, Rocks가 시작한 상태다.
     platform::Atomic<uint32> events_;
     platform::Atomic<uint32> intentionalStop_;

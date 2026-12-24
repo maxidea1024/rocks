@@ -52,12 +52,17 @@ private:
     friend class SubtitleDisplaySubsystem;
 
     Result<void> BuildDefaultTree(ObjectRegistry& objects, ui::WidgetTree& widgets) noexcept;
+    // 기본 트리의 긴 줄을 나누는 너비를 화면 너비(UI 좌표)에 맞춘다. 게임이 준 트리는 제 배치를
+    // 따르므로 손대지 않는다.
+    Result<void> FitToScreen(ObjectRegistry& objects, float screenWidth) noexcept;
     // 하위 Widget을 찾아 모두 접는다(에셋에 적힌 예시 글자가 보이지 않게).
     Result<void> BindParts(ObjectRegistry& objects, const ui::WidgetTree& widgets) noexcept;
 
     ROCKS_NATIVE() ObjectHandle texts_[SubtitleTypeCount];
     ROCKS_NATIVE() ObjectHandle borders_[SubtitleTypeCount];
     ROCKS_NATIVE() bool shown_[SubtitleTypeCount] = {};
+    // 기본 트리를 코드로 지었는지다.
+    ROCKS_NATIVE() bool builtIn_ = false;
     // 이 화면을 쥔 SubtitleDisplaySubsystem의 표식이다(비교에만 쓴다). viewport에 붙지 않은
     // 동안에도 두 World가 한 화면을 함께 쥐지 못하게 한다.
     ROCKS_NATIVE() const void* display_ = nullptr;

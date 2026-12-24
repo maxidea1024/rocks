@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
@@ -16,6 +17,7 @@
 namespace rocks {
 
 class ScriptRuntime;
+class WorldSaveEngineSubsystem;
 
 // 스크립트가 더 쥐지 않는 저장 객체를 프레임 끝 몇 번마다 놓는지다(SV-D19).
 inline constexpr uint32 ScriptSaveCollectInterval = 60;
@@ -30,12 +32,17 @@ inline constexpr uint32 ScriptSaveCollectInterval = 60;
 //   `Unsupported`, 그 밖의 읽기 실패는 `LoadFailed`, 쓰기·지우기·목록 실패는 `Failed`다. 원인은
 //   Warning 로그에 남긴다(SV-D18). 읽은 객체의 `OnLoaded` 재정의가 fault로 끝나면 `LoadFailed`,
 //   저장할 객체의 `DataVersion` 재정의가 fault로 끝나면 `Failed`다(SV-D21).
+// - World 상태(SV-D38): `CaptureWorld`는 묶인 World의 상태를 저장 객체에 담고 결과를 바로 준다.
+//   `RestoreWorld`는 저장 객체의 상태를 다음에 여는 World에 맡긴다. 요청 handle을 놓거나 World를
+//   옮겨도 맡긴 것은 남는다.
 //
 // 사용 예:
-//   ScriptSaveBridge saves(engine.GetSubsystem<SaveGameSubsystem>());
+//   ScriptSaveBridge saves(engine.GetSubsystem<SaveGameSubsystem>(),
+//                          engine.GetSubsystem<WorldSaveEngineSubsystem>());
 //   (void)session.AddExtension(saves.Extension());   // session BindWorld 전에
 //
 // subsystem이 null이면(쿠킹·레벨 편집) 모듈은 링크되고 요청은 `Failed`로 바로 끝난다. `New`는 된다.
+// `CaptureWorld`는 World에 WorldSaveSubsystem이 있으면 엔진 subsystem 없이도 된다.
 //
 // 수명: subsystem은 bridge보다, bridge는 session보다 오래 산다. 한 bridge는 session 하나 전용이다.
 // 스레드: 게임 스레드 전용이다.
@@ -44,7 +51,9 @@ public:
     // session 확장 이름이다(ScriptSessionExtension::name).
     static constexpr StringView ExtensionName = "ScriptSave";
 
-    explicit ScriptSaveBridge(SaveGameSubsystem* saves) noexcept;
+    // worldSaves는 `RestoreWorld`만 쓴다. null이면 그 요청이 `Failed`다.
+    explicit ScriptSaveBridge(SaveGameSubsystem* saves,
+                              WorldSaveEngineSubsystem* worldSaves = nullptr) noexcept;
     ~ScriptSaveBridge();
     ScriptSaveBridge(const ScriptSaveBridge&) = delete;
     ScriptSaveBridge& operator=(const ScriptSaveBridge&) = delete;
@@ -79,7 +88,14 @@ private:
         Save,
         Exists,
         Delete,
-        List
+        List,
+        RestoreWorld
+    };
+
+    // WorldSaveEngineSubsystem의 콜백이 쥐는 자리다. 그 콜백은 티켓이 없어 거둘 수 없으므로
+    // bridge가 끝날 때 여기를 비운다.
+    struct RestoreLink {
+        ScriptSaveBridge* bridge = nullptr;
     };
 
     // 요청 테이블 칸이다. ticket을 놓으면 콜백이 오지 않으므로 콜백은 칸 번호만 쥔다.
@@ -127,11 +143,15 @@ private:
 
     sparks::VmFaultKind CallNew(TypeId type, sparks::VmHostCall& call) noexcept;
     sparks::VmFaultKind CallSaveAndForget(ObjectHandle data, StringView slot) noexcept;
-    // 요청을 만들고 handle을 call의 Ref 0번에 둔다. data는 Save만 쓴다.
+    // 묶인 World의 상태를 data에 담고 `Result<void>`를 call의 Scalar 0번에 쓴다.
+    sparks::VmFaultKind CallCaptureWorld(ObjectHandle data, sparks::VmHostCall& call) noexcept;
+    // 요청을 만들고 handle을 call의 Ref 0번에 둔다. data는 Save와 RestoreWorld만 쓴다.
     sparks::VmFaultKind CallRequest(Operation operation, TypeId type, ObjectHandle data,
                                     StringView slot, sparks::VmHostCall& call) noexcept;
     // subsystem에 요청을 낸다. 받지 않으면 그 오류다.
     Result<SaveTicket> Submit(uint32 index, ObjectHandle data) noexcept;
+    // data의 World 상태를 맡긴다. 끝나면 요청 index가 끝난다. 맡지 못하면 그 오류다.
+    Result<void> SubmitRestore(uint32 index, ObjectHandle data) noexcept;
 
     // 새 저장 객체를 만들고 VM handle을 준다. VM 실행 중이면 spawn 범위에서 만든다.
     Result<uint64> CreateObject(TypeId type) noexcept;
@@ -157,6 +177,8 @@ private:
     void NotifyDone(uint32 index) noexcept;
     // subsystem이 없다고 한 번 알린다.
     void ReportMissing() noexcept;
+    // World 상태를 다룰 subsystem이 없다고 한 번 알린다.
+    void ReportMissingWorldSave() noexcept;
 
     void MarkObject(uint64 value) noexcept;
     // 마지막 칸을 이 자리로 옮긴다.
@@ -169,6 +191,9 @@ private:
     void ReleaseAll() noexcept;
 
     SaveGameSubsystem* saves_ = nullptr;
+    WorldSaveEngineSubsystem* worldSaves_ = nullptr;
+    // 끝나지 않은 RestoreWorld의 콜백과 나눠 쥔다. 처음 쓸 때 만든다.
+    SharedPtr<RestoreLink> restoreLink_;
     ScriptSession* session_ = nullptr;
     ScriptRuntime* runtime_ = nullptr;
     Array<RequestSlot> requests_;
@@ -183,6 +208,7 @@ private:
     // BeforeLoaded가 적은 그 객체의 재정의 실패 수다(AfterLoaded가 견준다).
     uint32 failuresBeforeLoaded_ = 0;
     bool missingReported_ = false;
+    bool missingWorldSaveReported_ = false;
 };
 
 } // namespace rocks

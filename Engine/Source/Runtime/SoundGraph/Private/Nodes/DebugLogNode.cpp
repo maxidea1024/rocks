@@ -43,7 +43,8 @@ void InitDebugLog(void* state, const SoundNodeSettings&,
 
 void ExecuteDebugLog(void* state, const SoundNodeContext& context) noexcept {
     SoundGraphServices* services = context.environment->services;
-    if (services == nullptr || !context.TriggerIn(0).IsTriggered()) {
+    // 교체 페이드 동안에는 새 인스턴스만 적는다(3.60b절).
+    if (services == nullptr || context.fade.IsRetiring() || !context.TriggerIn(0).IsTriggered()) {
         return;
     }
 
@@ -73,9 +74,14 @@ void ExecuteDebugLog(void* state, const SoundNodeContext& context) noexcept {
     (void)TryPushSoundGraphLog(*services, record);
 }
 
+// 노드 번호는 새 프로그램 것을 둔다(제어 쪽이 새 프로그램의 노드로 찾는다).
+void CarryDebugLog(SoundNodeCarry&) noexcept {
+}
+
 } // namespace
 
 const SoundNodeType DebugLogNode{
-    "Sound.DebugLog", 1, &DescribeDebugLog, &DebugLogStateBytes, &InitDebugLog, &ExecuteDebugLog};
+    "Sound.DebugLog", 1, &DescribeDebugLog, &DebugLogStateBytes, &InitDebugLog, &ExecuteDebugLog,
+    &CarryDebugLog};
 
 } // namespace rocks::soundgraph::nodes

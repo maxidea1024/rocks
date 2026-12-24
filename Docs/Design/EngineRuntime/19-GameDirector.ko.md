@@ -78,7 +78,7 @@ S11은 Controller·Pawn 없이 되는 범위다. Login·RestartPlayer·Logout·`
 | `GameDirector : Actor` | `gameStateType`·`playerStateType`(protected, 파생 생성자가 정한다). `virtual InitGame(mapName, options)`(FinishSpawning 전, options는 엔진이 먼저 보관 — `Options()`), `virtual StartPlay()`(기본: GameState `HandleBeginPlay`), `virtual FindPlayerStart(controller, incomingName)`(19.2절 규칙, incomingName이 비면 options `?start=`), `AllocatePlayerId()`(1부터). 프레임워크 hook: PreAwake = GameState spawn → `InitGameState`(directorType 기록), PostAwake = Subsystem 등록, EndPlay = 해제 |
 | `GameState : Actor` | `DirectorType`·`PlayerStates`(추가 순서)·`HasBegunPlay`·`HasMatchStarted`, `AddPlayerState`·`RemovePlayerState`(중복·없음 무시), `virtual HandleBeginPlay()`(hasBegunPlay → `DispatchBeginPlay` → matchStarted, 실패하면 hasBegunPlay를 되돌린다). PostAwake = Subsystem 등록 + 이미 있는 PlayerState를 Spawn 순번으로 모음 |
 | `PlayerState : Actor` | `PlayerId`·`PlayerName`·`IsSpectator`·`IsBot`·`PawnHandle`(S12가 고친다). PostAwake = Director가 있으면 `AllocatePlayerId`, GameState가 있으면 추가. EndPlay = 제거 |
-| `PlayerStart : Actor` | `PlayerStartTag`(UE `PlayerStartTag`). PreAwake에서 root SceneComponent를 만든다(Spawn Transform이 root에 붙는다 — 17.3절) |
+| `PlayerStart : Actor` | `PlayerStartTag`(UE `PlayerStartTag`). root SceneComponent는 선언 subobject다(Spawn Transform이 등록 전에 붙는다 — 17.3절) |
 | `MapDesc` | `directorType`·`options` 추가(미룬 요청은 options도 복사) |
 | `GameInstanceConfig`·`GameInstance` | `defaultDirectorType`, `virtual TypeId OverrideDirectorType(TypeId)`(UE `OverrideGameModeClass`) |
 | World(World 모듈) | `GetSpawnOrder(actor)` — Spawn마다 1씩 커지는 번호(FindPlayerStart·PlayerState 모으기) |

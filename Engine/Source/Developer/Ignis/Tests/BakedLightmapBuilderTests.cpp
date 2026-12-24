@@ -319,6 +319,36 @@ TEST(BakedLightmapBuilder_BuildsAtlasesPerLevel) {
     }
 }
 
+// 스트리밍 셀(묶음)이 다르면 atlas를 나눠 쓰지 않는다. 묶음 수가 할당 수와 다르면 거부한다.
+TEST(BakedLightmapBuilder_SeparatesGroups) {
+    constexpr uint32 Groups[] = {1, 0, 2, 1, 0};
+    BuildScene scene;
+    for (usize index = 0; index < sizeof(Groups) / sizeof(Groups[0]); ++index) {
+        REQUIRE(scene.Add(BakeTargetLevel{MainLevel, Guid{}}, LitLayers));
+    }
+
+    Built together(scene.allocator);
+    REQUIRE(together.Build(scene.Desc(), scene.allocator));
+    CHECK(together.builder.Atlases().Size() == 3);
+
+    REQUIRE(scene.extracted.allocationGroups.TryAppend(Span<const uint32>(Groups)));
+    Built apart(scene.allocator);
+    REQUIRE(apart.Build(scene.Desc(), scene.allocator));
+    const Span<const BakedLightmapAtlas> atlases = apart.builder.Atlases();
+    const Span<const BakedLightmapEntry> entries = apart.builder.Entries();
+    REQUIRE((atlases.Size() == 3 && entries.Size() == 5));
+    for (uint32 index = 0; index < entries.Size(); ++index) {
+        CHECK(atlases[entries[index].atlas].size.group == Groups[index]);
+        CHECK(HasValuesAtEntry(apart, index));
+    }
+
+    CHECK((entries[0].atlas == entries[3].atlas && entries[1].atlas == entries[4].atlas));
+
+    REQUIRE(scene.extracted.allocationGroups.TryPopBack());
+    Built wrong(scene.allocator);
+    CHECK(!wrong.Build(scene.Desc(), scene.allocator));
+}
+
 // 할당이 없거나 라이트맵이 하나도 없으면 atlas가 없다. 광원 목록은 그래도 읽는다.
 TEST(BakedLightmapBuilder_HandlesNoLightmaps) {
     BuildScene empty;

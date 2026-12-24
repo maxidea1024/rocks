@@ -11,8 +11,254 @@
     "AssetKind.StaticMesh": {
       "source": "Static Mesh"
     },
+    "MeshEditor.Cloth.EditFailed": {
+      "source": "The clothing data could not be changed."
+    },
+    "MeshEditor.Cloth.LodMapped": {
+      "source": "Failed to bind clothing asset {Name} LOD{ClothLod} as LOD{ClothLod} is already mapped to mesh LOD{MeshLod}."
+    },
+    "MeshEditor.Cloth.LodMissing": {
+      "source": "Failed to bind clothing asset {Name} LOD{ClothLod} as LOD{ClothLod} does not exist."
+    },
+    "MeshEditor.ClothPaint.Category": {
+      "source": "Cloth Painting"
+    },
+    "MeshEditor.ClothPaint.SmoothMesh": {
+      "source": "Smooth Mesh"
+    },
+    "MeshEditor.ClothPaint.SmoothMeshToolTip": {
+      "source": "Applies the smooth operation to the whole mesh at once."
+    },
+    "MeshEditor.ClothPaint.Tool": {
+      "source": "Tool"
+    },
+    "MeshEditor.ClothPaint.Tool.Brush": {
+      "source": "Brush"
+    },
+    "MeshEditor.ClothPaint.Tool.Fill": {
+      "source": "Fill"
+    },
+    "MeshEditor.ClothPaint.Tool.Gradient": {
+      "source": "Gradient"
+    },
+    "MeshEditor.ClothPaint.Tool.Smooth": {
+      "source": "Smooth"
+    },
+    "MeshEditor.ClothPaint.Unavailable": {
+      "source": "Cloth paint settings are not available in this run"
+    },
+    "MeshEditor.Clothing.Data": {
+      "source": "Clothing Data"
+    },
+    "MeshEditor.Clothing.Data.DeleteLod": {
+      "source": "Delete LOD{ClothLod}"
+    },
+    "MeshEditor.Clothing.Data.Empty": {
+      "source": "No Assets Available"
+    },
+    "MeshEditor.Clothing.Data.NameEmpty": {
+      "source": "Clothing data must have a name."
+    },
+    "MeshEditor.Clothing.Data.NameNone": {
+      "source": "\"None\" cannot be used as a name."
+    },
+    "MeshEditor.Clothing.Deformer": {
+      "source": "Mesh Proxy Deformer"
+    },
+    "MeshEditor.Clothing.Deformer.MultipleInfluences": {
+      "source": "Use Multiple Influences"
+    },
+    "MeshEditor.Clothing.Deformer.MultipleInfluencesToolTip": {
+      "source": "When enabled, use multiple triangles from the simulation mesh to deform the render section, instead of a single one."
+    },
+    "MeshEditor.Clothing.Deformer.SearchRadius": {
+      "source": "Search Radius"
+    },
+    "MeshEditor.Clothing.Deformer.SearchRadiusToolTip": {
+      "source": "The search radius around the render section vertices to look for all the influencing simulation triangles."
+    },
+    "MeshEditor.Clothing.Deformer.SmoothTransition": {
+      "source": "Smooth Transition"
+    },
+    "MeshEditor.Clothing.Deformer.SmoothTransitionToolTip": {
+      "source": "Whether to enable smooth transitions between kinematic and dynamic simulation triangles deforming the render section."
+    },
+    "MeshEditor.Clothing.Lod": {
+      "source": "LOD{ClothLod}"
+    },
+    "MeshEditor.Clothing.Masks": {
+      "source": "Masks"
+    },
+    "MeshEditor.Clothing.Masks.Add": {
+      "source": "Add a Mask"
+    },
+    "MeshEditor.Clothing.Masks.CopyFrom": {
+      "source": "Copy From Mask"
+    },
+    "MeshEditor.Clothing.Masks.CopyFromToolTip": {
+      "source": "Replace this mask with values from another mask on this cloth"
+    },
+    "MeshEditor.Clothing.Masks.Empty": {
+      "source": "No masks available"
+    },
+    "MeshEditor.Clothing.Masks.EnabledToolTip": {
+      "source": "Sets whether this mask is enabled and can affect final parameters for its target parameter."
+    },
+    "MeshEditor.Clothing.Masks.Name": {
+      "source": "Name"
+    },
+    "MeshEditor.Clothing.Masks.NameEmpty": {
+      "source": "A mask must have a name."
+    },
+    "MeshEditor.Clothing.Masks.NameNone": {
+      "source": "\"None\" cannot be used as a name."
+    },
+    "MeshEditor.Clothing.Masks.SetTarget": {
+      "source": "Set Target"
+    },
+    "MeshEditor.Clothing.Masks.SetTargetToolTip": {
+      "source": "Choose the target for this mask"
+    },
+    "MeshEditor.Clothing.Masks.Sources": {
+      "source": "Masks"
+    },
+    "MeshEditor.Clothing.Masks.Target": {
+      "source": "Target"
+    },
+    "MeshEditor.Clothing.Masks.Targets": {
+      "source": "Targets"
+    },
+    "MeshEditor.Clothing.Menu.Actions": {
+      "source": "Actions"
+    },
+    "MeshEditor.Clothing.Menu.Delete": {
+      "source": "Delete"
+    },
+    "MeshEditor.Clothing.Menu.Rename": {
+      "source": "Rename"
+    },
+    "MeshEditor.Clothing.NoSelection": {
+      "source": "Select clothing data to edit its settings."
+    },
+    "MeshEditor.Clothing.SelectLod": {
+      "source": "Select LOD{ClothLod}"
+    },
+    "MeshEditor.Commands.ReimportLods": {
+      "source": "Reimport Mesh + LODs"
+    },
+    "MeshEditor.Commands.ReimportLodsNewFile": {
+      "source": "Reimport Mesh + LODs With New File"
+    },
+    "MeshEditor.Commands.ReimportLodsToolTip": {
+      "source": "Reimport the base mesh and all the custom LODs."
+    },
+    "MeshEditor.Commands.ReimportMesh": {
+      "source": "Reimport Mesh"
+    },
+    "MeshEditor.Commands.ReimportMeshNewFile": {
+      "source": "Reimport Mesh With New File"
+    },
+    "MeshEditor.Commands.ReimportMeshNewFileToolTip": {
+      "source": "Reimport the base mesh using a new source file."
+    },
+    "MeshEditor.Commands.ReimportMeshToolTip": {
+      "source": "Reimport the base mesh."
+    },
+    "MeshEditor.ContentImport.ChooseGeometry": {
+      "source": "Choose a file to import geometry"
+    },
+    "MeshEditor.ContentImport.ChooseSkin": {
+      "source": "Choose a file to import skinning weights"
+    },
+    "MeshEditor.ContentImport.ClothBone": {
+      "source": "the file has no bone ''{Bone}'', which the clothing ''{Owner}'' uses"
+    },
+    "MeshEditor.ContentImport.FailedTitle": {
+      "source": "Reimport Content"
+    },
+    "MeshEditor.ContentImport.GeometryFailed": {
+      "source": "Failed to import the geometry: {Reason}."
+    },
+    "MeshEditor.ContentImport.GeometrySucceeded": {
+      "source": "Geometry imported successfully!"
+    },
+    "MeshEditor.ContentImport.HierarchyMismatch": {
+      "source": "the bones of the file do not match the skeleton of the mesh"
+    },
+    "MeshEditor.ContentImport.InvalidBones": {
+      "source": "the bones of the file are not valid (''{Bone}'')"
+    },
+    "MeshEditor.ContentImport.InvalidHierarchy": {
+      "source": "the bones of the file are not valid"
+    },
+    "MeshEditor.ContentImport.LodBone": {
+      "source": "the file has no bone ''{Bone}'', which LOD{Lod} of the mesh uses"
+    },
+    "MeshEditor.ContentImport.NoBones": {
+      "source": "the file has no bones"
+    },
+    "MeshEditor.ContentImport.NoGeometryToKeep": {
+      "source": "LOD0 of the mesh has no geometry to keep"
+    },
+    "MeshEditor.ContentImport.NoSkinToKeep": {
+      "source": "LOD0 of the mesh has no skin weights to keep"
+    },
+    "MeshEditor.ContentImport.NoTriangles": {
+      "source": "the file has no triangles"
+    },
+    "MeshEditor.ContentImport.NoWeights": {
+      "source": "the file has no skin weights"
+    },
+    "MeshEditor.ContentImport.SkeletonMismatch": {
+      "source": "the bone ''{Bone}'' of the file does not match the skeleton of the mesh"
+    },
+    "MeshEditor.ContentImport.SkinFailed": {
+      "source": "Failed to import the skinning weights: {Reason}."
+    },
+    "MeshEditor.ContentImport.SkinSucceeded": {
+      "source": "Skinning weights imported successfully!"
+    },
+    "MeshEditor.ContentImport.SocketBone": {
+      "source": "the file has no bone ''{Bone}'', which the socket ''{Owner}'' uses"
+    },
+    "MeshEditor.ContentImport.VirtualBoneName": {
+      "source": "the skeleton already has a virtual bone named ''{Bone}''"
+    },
     "MeshEditor.Details.ApplyBeforeClose": {
       "source": "Would you like to apply level of detail changes to {Name}?\n\n(No will lose all changes!)"
+    },
+    "MeshEditor.Details.Cloth.BoneWeights": {
+      "source": "Bone Weights"
+    },
+    "MeshEditor.Details.Cloth.Category": {
+      "source": "Clothing"
+    },
+    "MeshEditor.Details.Cloth.Entry": {
+      "source": "{Name} - LOD{ClothLod}"
+    },
+    "MeshEditor.Details.Cloth.FixedVertices": {
+      "source": "Fixed Verts"
+    },
+    "MeshEditor.Details.Cloth.Index": {
+      "source": "Index [ {Cloth} ]"
+    },
+    "MeshEditor.Details.Cloth.Lod": {
+      "source": "LOD {ClothLod}"
+    },
+    "MeshEditor.Details.Cloth.None": {
+      "source": "None"
+    },
+    "MeshEditor.Details.Cloth.SimulatedVertices": {
+      "source": "Simul Verts"
+    },
+    "MeshEditor.Details.Cloth.Stats": {
+      "source": "Statistics"
+    },
+    "MeshEditor.Details.Cloth.TooMany": {
+      "source": "Too much clothing data to show ({Count})"
+    },
+    "MeshEditor.Details.Cloth.Triangles": {
+      "source": "Sim Triangles"
     },
     "MeshEditor.Details.Lod.Build": {
       "source": "Build Settings"
@@ -34,6 +280,48 @@
     },
     "MeshEditor.Details.Lod.Triangles": {
       "source": "Triangles: {Count}"
+    },
+    "MeshEditor.Details.LodImport.Browse": {
+      "source": "..."
+    },
+    "MeshEditor.Details.LodImport.BrowseToolTip": {
+      "source": "Choose a source import file"
+    },
+    "MeshEditor.Details.LodImport.Buttons": {
+      "source": "Reimport LOD"
+    },
+    "MeshEditor.Details.LodImport.Import": {
+      "source": "Import LOD Level {Lod}"
+    },
+    "MeshEditor.Details.LodImport.Name": {
+      "source": "LOD Import"
+    },
+    "MeshEditor.Details.LodImport.NoSourceFile": {
+      "source": "No source file available for reimport"
+    },
+    "MeshEditor.Details.LodImport.Reimport": {
+      "source": "Reimport LOD Level {Lod}"
+    },
+    "MeshEditor.Details.LodImport.ReimportButton": {
+      "source": "Reimport"
+    },
+    "MeshEditor.Details.LodImport.ReimportNewButton": {
+      "source": "Reimport (New File)"
+    },
+    "MeshEditor.Details.LodImport.ReimportNewToolTip": {
+      "source": "Choose a new file to reimport over LOD {Lod}"
+    },
+    "MeshEditor.Details.LodImport.ReimportToolTip": {
+      "source": "Re-import LOD {Lod} using the current source file ({File})"
+    },
+    "MeshEditor.Details.LodImport.SkeletalBase": {
+      "source": "Base LOD"
+    },
+    "MeshEditor.Details.LodImport.SourceFile": {
+      "source": "Source Import Filename"
+    },
+    "MeshEditor.Details.LodImport.StaticBase": {
+      "source": "LOD 0"
     },
     "MeshEditor.Details.LodPicker.Auto": {
       "source": "Auto (LOD 0)"
@@ -188,6 +476,9 @@
     "MeshEditor.Details.Sections.CastShadows": {
       "source": "Cast Shadows"
     },
+    "MeshEditor.Details.Sections.Clothing": {
+      "source": "Clothing"
+    },
     "MeshEditor.Details.Sections.CollisionOffToolTip": {
       "source": "This LOD is not used for collision, see the LODForCollision setting."
     },
@@ -278,20 +569,155 @@
     "MeshEditor.Details.Sections.TooMany": {
       "source": "Too many sections to show ({Count})"
     },
+    "MeshEditor.LodImport.BoneParent": {
+      "source": "the parent of the bone ''{Bone}'' is ''{Found}'' in the file but ''{Expected}'' in the mesh"
+    },
+    "MeshEditor.LodImport.ChooseFile": {
+      "source": "Choose a file to import a custom LOD for LOD{Lod}"
+    },
+    "MeshEditor.LodImport.Failed": {
+      "source": "Failed to import LOD{Lod}: {Reason}."
+    },
+    "MeshEditor.LodImport.FailedTitle": {
+      "source": "LOD Import"
+    },
+    "MeshEditor.LodImport.FileFilter": {
+      "source": "All model files"
+    },
+    "MeshEditor.LodImport.LodsChanged": {
+      "source": "the LODs of the mesh changed while choosing the file"
+    },
+    "MeshEditor.LodImport.ManyFailed": {
+      "source": "Failed to reimport the custom LODs: {Reason}."
+    },
+    "MeshEditor.LodImport.ManySucceeded": {
+      "source": "Meshes for {Count} LODs imported successfully!"
+    },
+    "MeshEditor.LodImport.MissingBone": {
+      "source": "the mesh has no bone named ''{Bone}''"
+    },
+    "MeshEditor.LodImport.NoBones": {
+      "source": "the file has no bones"
+    },
+    "MeshEditor.LodImport.NoMesh": {
+      "source": "the file has no triangles"
+    },
+    "MeshEditor.LodImport.NoName": {
+      "source": "None"
+    },
+    "MeshEditor.LodImport.RecordFailed": {
+      "source": "Failed to set the source file of LOD{Lod}: {Reason}."
+    },
+    "MeshEditor.LodImport.RecordFile": {
+      "source": "Source import file picker..."
+    },
+    "MeshEditor.LodImport.RootBone": {
+      "source": "the root bone is ''{Bone}'' in the file but ''{Expected}'' in the mesh"
+    },
+    "MeshEditor.LodImport.SocketBone": {
+      "source": "the file has no bone ''{Bone}'', which the socket ''{Socket}'' uses"
+    },
+    "MeshEditor.LodImport.Succeeded": {
+      "source": "Mesh for LOD {Lod} imported successfully!"
+    },
     "MeshEditor.Preview.LoadFailed": {
       "source": "The mesh could not be shown. See the Output Log for details."
     },
-    "MeshEditor.Viewport.Hint": {
-      "source": "The preview viewport will appear here."
+    "MeshEditor.Preview.Lod.Auto": {
+      "source": "LOD Auto"
+    },
+    "MeshEditor.Preview.Lod.AutoToolTip": {
+      "source": "Automatically select the Level of Detail."
+    },
+    "MeshEditor.Preview.Lod.Heading": {
+      "source": "Preview LODs"
+    },
+    "MeshEditor.Preview.Lod.Number": {
+      "source": "LOD {Lod}"
+    },
+    "MeshEditor.Preview.Lod.NumberToolTip": {
+      "source": "Sets the Level of Detail to {Lod}"
+    },
+    "MeshEditor.Preview.Lod.ToolTip": {
+      "source": "Set the Level of Detail of the viewport."
+    },
+    "MeshEditor.Tab.PreviewScene": {
+      "source": "Preview Scene Settings"
+    },
+    "MeshEditor.ToolBar.ReimportOptions": {
+      "source": "Reimport Options"
+    },
+    "SkeletalMeshEditor.ClothPaint.Activate": {
+      "source": "Activate Cloth Paint"
+    },
+    "SkeletalMeshEditor.ClothPaint.ActivateToolTip": {
+      "source": "Activate the cloth paint tool, and open the Clothing window to allow selection of the clothing assets and of their paint targets."
+    },
+    "SkeletalMeshEditor.ClothPaint.Deactivate": {
+      "source": "Deactivate Cloth Paint"
+    },
+    "SkeletalMeshEditor.ClothPaint.DeactivateToolTip": {
+      "source": "Deactivate the cloth paint tool, and go back to the current selection mode."
+    },
+    "SkeletalMeshEditor.Commands.Category": {
+      "source": "Skeletal Mesh Editor"
+    },
+    "SkeletalMeshEditor.Commands.ClothPaint": {
+      "source": "Enable Cloth Paint"
+    },
+    "SkeletalMeshEditor.Commands.ClothPaintToolTip": {
+      "source": "Toggles between selection and clothing paint modes."
+    },
+    "SkeletalMeshEditor.Commands.ReimportLodsNewFileToolTip": {
+      "source": "Reimport the base mesh using a new source file and all the custom LODs (No new source file for LODs)."
     },
     "SkeletalMeshEditor.Name": {
       "source": "SkeletalMeshEditor"
     },
+    "SkeletalMeshEditor.Reimport.AllSource": {
+      "source": "Geometry and Skinning Weights"
+    },
+    "SkeletalMeshEditor.Reimport.Content": {
+      "source": "Reimport Content"
+    },
+    "SkeletalMeshEditor.Reimport.ContentToolTip": {
+      "source": "Reimport Geometry or Skinning Weights content, this will create multi import source file."
+    },
+    "SkeletalMeshEditor.Reimport.GeometryOnly": {
+      "source": "Geometry"
+    },
+    "SkeletalMeshEditor.Reimport.GeometryOnlyToolTip": {
+      "source": "Reimport Geometry Only"
+    },
+    "SkeletalMeshEditor.Reimport.GeometrySource": {
+      "source": "Geometry"
+    },
+    "SkeletalMeshEditor.Reimport.SkinOnly": {
+      "source": "Skinning And Weights"
+    },
+    "SkeletalMeshEditor.Reimport.SkinOnlyToolTip": {
+      "source": "Reimport Skinning And Weights Only"
+    },
+    "SkeletalMeshEditor.Reimport.SkinSource": {
+      "source": "Skinning Weights"
+    },
+    "SkeletalMeshEditor.Reimport.SourceToolTip": {
+      "source": "Reimport {Name} File: {Path}"
+    },
     "SkeletalMeshEditor.Tab.AssetDetails": {
       "source": "Asset Details"
     },
+    "SkeletalMeshEditor.Tab.Clothing": {
+      "source": "Clothing"
+    },
     "SkeletalMeshEditor.Tab.Viewport": {
       "source": "Viewport 1"
+    },
+    "StaticMeshEditor.Commands.Category": {
+      "source": "StaticMesh Editor"
+    },
+    "StaticMeshEditor.Commands.ReimportLodsNewFileToolTip": {
+      "source": "Reimport the base mesh using a new source file and all the custom LODs (No new source file for the custom LODs)."
     },
     "StaticMeshEditor.Name": {
       "source": "StaticMesh Editor"

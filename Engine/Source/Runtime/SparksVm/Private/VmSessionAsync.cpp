@@ -512,7 +512,6 @@ VmFaultKind VmSession::Suspend(uint64 wait, uint32 resultRegister, uint32 result
     entry.hookModule = currentHookModule_;
     entry.hookFunction = currentHookFunction_;
     entry.order = waits_[index].order;
-    entry.random = execution_.random_;
     // 재개 중인 하위 실행이 다시 정지하면 부모 묶음의 하위 대기를 이 자리로 잇는다.
     entry.childWait = currentChildWait_;
     // Start 실행: Start hook 조각이나 그 재개가 루트 실행으로 정지했다(하위 실행 제외).
@@ -631,7 +630,6 @@ VmFaultKind VmSession::SuspendChild(usize boundary, uint64 wait, uint32 resultRe
     entry.hookModule = nullptr;
     entry.hookFunction = NoBytecodeIndex;
     entry.order = waits_[index].order;
-    entry.random = execution_.random_;
     entry.childWait = handle;
     entry.start = false; // 하위 실행은 Start 실행이 아니다
     entry.depthOffset = execution_.depthBase_ + static_cast<uint32>(boundary);
@@ -1077,7 +1075,6 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
         FreeWaitTree(WaitRoot(waitIndex)); // 기다린 대기는 끝났다
     }
 
-    execution_.random_ = entry.random;
     const uint32 outerInstance = currentInstance_;
     const uint64 outerPublisher = currentPublisher_;
     currentPublisher_ = entry.publisher;

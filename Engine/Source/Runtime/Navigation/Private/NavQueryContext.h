@@ -45,13 +45,6 @@ struct NavQueryContext {
                straightFlags.TryResize(straightSize) && straightRefs.TryResize(straightSize);
     }
 
-    // 같은 node 수로 다른 mesh에 다시 묶는다(자리 키우기 — Detour는 node pool이 이미 그 크기면
-    // 할당하지 않는다). 실패하면 false다.
-    bool Rebind(const dtNavMesh* mesh, uint32 maxSearchNodes) noexcept {
-        return query != nullptr &&
-               dtStatusSucceed(query->init(mesh, static_cast<int>(maxSearchNodes)));
-    }
-
     dtNavMeshQuery* query = nullptr;
     // 덮어쓰기가 있는 질의 filter를 적용하는 자리다(질의마다 기본 비용을 복사한다 — 할당 없음).
     NavFilterCosts queryCosts;

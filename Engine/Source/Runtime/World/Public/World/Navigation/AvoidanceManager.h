@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector3.h>
+#include <Core/TypeKey.h>
 #include <Object/ObjectHandle.h>
 #include <World/Navigation/AvoidanceSettings.h>
 #include <World/Navigation/NavAvoidanceData.h>
@@ -164,3 +165,7 @@ private:
 };
 
 } // namespace rocks
+
+// Gameplay의 캐릭터 이동이 GetSubsystem<AvoidanceManager>()로 찾으므로 모듈 사이에 같은 키를
+// export한다(World/Subsystem.h SubsystemKeyOf).
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::AvoidanceManager, ROCKS_WORLD_API)

@@ -736,6 +736,19 @@ TEST(NetGame_ServerExitClosesWithShutdown) {
     CHECK(peer.closed == 1 && peer.reason == NetCloseReason::ServerShutdown);
 }
 
+// 소켓을 잃은 서버는 아무도 받을 수 없으므로 끝난다.
+TEST(NetGame_ServerExitsWhenItsSocketFails) {
+    Table table(NetMode::DedicatedServer);
+    REQUIRE(table.Start());
+    PeerClient& peer = table.Join(0);
+    REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
+    CHECK(!table.engine->IsExitRequested());
+    REQUIRE(table.network.BreakSocket(table.Host().ServerSession()->Endpoint().LocalAddress()));
+    table.Step();
+    CHECK(table.engine->IsExitRequested());
+    CHECK(table.Host().State() != NetHostState::Listening);
+}
+
 // pause한 서버도 사람을 받고 연결을 지킨다. tick 번호는 서 있다.
 TEST(NetGame_PausedServerKeepsServing) {
     Table table(NetMode::DedicatedServer);
@@ -897,6 +910,26 @@ TEST(NetGame_ClientReturnsToTheMenuAndReconnects) {
     CHECK(table.Current()->Name() == StringView("Menu"));
     REQUIRE(table.RunUntilState(NetHostState::Playing));
     CHECK(table.Current()->Name() == StringView("Arena") && table.server.ready == 2);
+}
+
+// 소켓을 잃은 클라이언트는 그 오류와 함께 기본 맵으로 돌아오고, 다시 접속할 수 있다.
+TEST(NetGame_ClientReportsALostSocket) {
+    Table table(NetMode::Standalone);
+    REQUIRE(table.Start());
+    table.Serve("Arena");
+    NetHost& host = table.Host();
+    REQUIRE(host.TryConnect(table.connect));
+    REQUIRE(table.RunUntilState(NetHostState::Playing));
+    const NetSessionPlayer* seen = nullptr;
+    table.server.session.ForEachPlayer([&](NetSessionPlayer& player) noexcept { seen = &player; });
+    REQUIRE(seen != nullptr);
+    REQUIRE(table.network.BreakSocket(seen->Connection().RemoteAddress()));
+    REQUIRE(table.RunUntilState(NetHostState::Offline));
+    CHECK((host.LastEnd().error == ErrorCode::IoError && !host.LastEnd().byServer));
+    CHECK((!host.LastEnd().beforeJoin && !host.LastEnd().text.IsEmpty()));
+    CHECK(table.Current()->Name() == StringView("Menu"));
+    REQUIRE(host.TryConnect(table.connect));
+    REQUIRE(table.RunUntilState(NetHostState::Playing));
 }
 
 // 세션 중에 게임이 다른 World를 열면 떠난 것이다.

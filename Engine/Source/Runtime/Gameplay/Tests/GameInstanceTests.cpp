@@ -5,6 +5,7 @@
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/LocalPlayer.generated.h>
+#include <LevelAssets/LevelLoader.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <Platform/File.h>
@@ -96,6 +97,11 @@ public:
     void Deinitialize(GameInstance&) noexcept override {
         Record("gis.deinit");
     }
+
+    void OnAppLifecycleEvent(GameInstance&, platform::AppLifecycleEvent event) noexcept override {
+        Record(event == platform::AppLifecycleEvent::EnteredBackground ? "gis.background"
+                                                                       : "gis.lifecycle");
+    }
 };
 
 class RecordingPlayerSubsystem final : public LocalPlayerSubsystem {
@@ -153,6 +159,11 @@ protected:
         // 현재 World는 이미 끝났고 Subsystem·LocalPlayer는 아직 있다.
         CHECK(CurrentWorld() == nullptr);
         CHECK(GetSubsystem<RecordingGameSubsystem>() != nullptr);
+    }
+
+    void OnAppLifecycleEvent(platform::AppLifecycleEvent event) noexcept override {
+        Record(event == platform::AppLifecycleEvent::EnteredBackground ? "gi.background"
+                                                                       : "gi.lifecycle");
     }
 };
 
@@ -482,6 +493,18 @@ TEST(GameInstance_StartFailuresRollBackInReverse) {
     }
 }
 
+// 앱 수명 이벤트는 GameInstance Subsystem 다음에 GameInstance가 받는다.
+TEST(GameInstance_AppLifecycleReachesSubsystemsAndGame) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    ResetEvents();
+    fixture.engine->DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredBackground);
+    fixture.engine->DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredForeground);
+    const char* const expected[] = {"gis.background", "gi.background", "gis.lifecycle",
+                                    "gi.lifecycle"};
+    CHECK(EventsAre(expected));
+}
+
 // 서버는 셀을 거리로 고르지 않는다(Docs/Design/WorldStreaming 4.9절).
 TEST(GameInstance_SetsStreamingModeForNetMode) {
     const struct {
@@ -521,6 +544,25 @@ TEST(GameInstance_DedicatedServerHasNoLocalPlayers) {
     });
     CHECK(checked.Value());
     CHECK(strcmp(NetModeName(NetMode::DedicatedServer), "DedicatedServer") == 0);
+}
+
+// 전용 서버는 그리지 않으므로 구운 조명을 읽지 않는다. 나머지는
+// 읽는다(Docs/Design/Ignis 14.17.6절).
+TEST(GameInstance_OnlyDedicatedServerSkipsLighting) {
+    static const WorldSubsystemType loaderSubsystems[] = {
+        MakeSubsystemType<WorldSubsystem, LookupWorldSubsystem>("LookupWorld"),
+        LevelLoader::Type()};
+    for (const NetMode mode : {NetMode::Standalone, NetMode::DedicatedServer}) {
+        Fixture fixture;
+        fixture.game.netMode = mode;
+        fixture.game.worldSubsystems = loaderSubsystems;
+        REQUIRE(fixture.Start());
+        auto checked = fixture.With([&](TestGameInstance& game) noexcept {
+            const LevelLoader* loader = game.CurrentWorld()->GetSubsystem<LevelLoader>();
+            return loader != nullptr && loader->LoadsLighting() == (mode == NetMode::Standalone);
+        });
+        CHECK((checked && checked.Value()));
+    }
 }
 
 // 18.4절: 추가는 Subsystem 초기화, 제거는 정리 뒤 목록에서 빼고 뒤 번호를 앞당긴다. 같은

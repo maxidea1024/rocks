@@ -221,6 +221,57 @@ TEST(Audio_SignalBusFollower) {
     CHECK(rig.Mixer().SignalFollowerValue(follower.Value()) == 0.0f);
 }
 
+// 도는 follower의 설정을 바꾸면 envelope을 이은 채 새 gain·버스로 옮겨 간다(0으로 떨어지지 않는다).
+// 잘못된 설정은 거절하고 설정을 두며, 놓은 follower와 놓은 버스는 StaleHandle이다.
+TEST(Audio_SignalBusFollowerUpdate) {
+    SystemAllocator allocator;
+    const Ones ones;
+    OfflineAudioRender rig = MakeRig(allocator);
+    const AudioSignalBusHandle bus = Bus(rig.Mixer());
+    const AudioSignalBusHandle silent = Bus(rig.Mixer());
+    AudioSignalFollowerSettings settings;
+    settings.bus = bus;
+    auto follower = rig.Mixer().AcquireSignalFollower(settings);
+    REQUIRE(follower);
+    (void)Play(rig, RegisterOnes(rig.Mixer(), ones), true, RouteOf(0.0f, bus));
+    (void)Render(rig, 20, allocator);
+    const float risen = rig.Mixer().SignalFollowerValue(follower.Value());
+    REQUIRE(risen > 0.95f);
+
+    // gain 0.5: release를 따라 내려가 0.5에 닿는다.
+    settings.gain = 0.5f;
+    REQUIRE(rig.Mixer().UpdateSignalFollower(follower.Value(), settings));
+    (void)Render(rig, 1, allocator);
+    const float falling = rig.Mixer().SignalFollowerValue(follower.Value());
+    CHECK(falling < risen && falling > 0.5f);
+    (void)Render(rig, 100, allocator);
+    CHECK(math::Abs(rig.Mixer().SignalFollowerValue(follower.Value()) - 0.5f) < 0.02f);
+
+    AudioSignalFollowerSettings invalid = settings;
+    invalid.attackSeconds = 0.0f;
+    invalid.gain = 1.0f;
+    CHECK(rig.Mixer().UpdateSignalFollower(follower.Value(), invalid).Error() ==
+          ErrorCode::InvalidArgument);
+    (void)Render(rig, 1, allocator);
+    CHECK(math::Abs(rig.Mixer().SignalFollowerValue(follower.Value()) - 0.5f) < 0.02f);
+
+    // 소리 없는 버스로 옮기면 이어서 내려간다. 앞 버스는 놓을 수 있다.
+    settings.bus = silent;
+    REQUIRE(rig.Mixer().UpdateSignalFollower(follower.Value(), settings));
+    (void)Render(rig, 1, allocator);
+    const float leaving = rig.Mixer().SignalFollowerValue(follower.Value());
+    CHECK(leaving > 0.0f && leaving < 0.5f);
+    CHECK(rig.Mixer().ReleaseSignalBus(silent).Error() == ErrorCode::Busy);
+    REQUIRE(rig.Mixer().ReleaseSignalBus(bus));
+    settings.bus = bus;
+    CHECK(rig.Mixer().UpdateSignalFollower(follower.Value(), settings).Error() ==
+          ErrorCode::StaleHandle);
+    settings.bus = silent;
+    REQUIRE(rig.Mixer().ReleaseSignalFollower(follower.Value()));
+    CHECK(rig.Mixer().UpdateSignalFollower(follower.Value(), settings).Error() ==
+          ErrorCode::StaleHandle);
+}
+
 // 칸·검사: 채널 3 InvalidArgument, 칸 64개 뒤 CapacityExceeded, 묶인 clip이 있으면 Busy, 같은 버스·
 // 지점 send 둘 InvalidArgument, 놓은 버스는 StaleHandle.
 TEST(Audio_SignalBusErrors) {

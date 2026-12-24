@@ -55,7 +55,8 @@ struct LayerWarnings {
     class Sink final : public RuntimeLogSink {
     public:
         Result<void> Write(const LogEvent& event) noexcept override {
-            if (event.level >= LogLevel::Warning && event.category == "UiFramework.OffscreenLayer") {
+            if (event.level >= LogLevel::Warning &&
+                event.category == "UiFramework.OffscreenLayer") {
                 ++layer;
             }
 
@@ -98,9 +99,8 @@ struct Bench {
         material::MaterialParameterInfo& parameter = parameters.Last();
         parameter.key.parameterId = Guid{0x20 + parameters.Size(), 1};
         parameter.type = type;
-        parameter.texture = type == material::MaterialParameterType::Texture
-                                ? 0
-                                : material::NoMaterialReference;
+        parameter.texture =
+            type == material::MaterialParameterType::Texture ? 0 : material::NoMaterialReference;
         auto interned = names.TryIntern(text);
         if (!interned) {
             return false;
@@ -123,8 +123,8 @@ struct Bench {
             material::WriteMaterialShaderTraits(traits, artifacts.Last().traits));
     }
 
-    // parameterCount개 앞 파라미터(1이면 Glow만, 2면 Surface까지, 3이면 Noise까지)와 지금 artifact로
-    // brush를 만든다.
+    // parameterCount개 앞 파라미터(1이면 Glow만, 2면 Surface까지, 3이면 Noise까지)와 지금
+    // artifact로 brush를 만든다.
     Result<SharedPtr<MaterialBrush>> MakeBrush(usize parameterCount = 2) noexcept {
         UiMaterialDesc desc;
         desc.parameters = parameters.View().Slice(0, parameterCount);
@@ -207,6 +207,39 @@ TEST(UiFramework_OffscreenLayerEffectBindsSurface) {
     painted.Clear();
     REQUIRE(layer.Paint(painted, 0));
     CHECK(painted.Boxes().IsEmpty());
+    CHECK(warnings.Count() == 0);
+}
+
+// 보관을 끄면 자식을 바로 그리므로 effect 머티리얼도 쓰지 않는다. 다시 켜면 새 표면으로 이어
+// 그린다(53.10.3절).
+TEST(UiFramework_OffscreenLayerWithoutRetainingDropsEffect) {
+    LayerWarnings warnings;
+    REQUIRE(warnings.started);
+    Bench bench;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.AddArtifact(BlendMode::AlphaComposite));
+    auto brush = bench.MakeBrush();
+    REQUIRE(brush);
+    OffscreenLayer layer(bench.allocator);
+    REQUIRE(layer.Arrange(Geometry::Root({30, 10}, {})));
+    layer.SetEffectMaterial(brush.Value());
+    layer.SetRetainedTexture(FirstSurface);
+    PaintList painted(bench.allocator);
+    REQUIRE(layer.Paint(painted, 0));
+    REQUIRE(painted.Boxes().Size() == 1);
+
+    layer.SetRetainRendering(false);
+    painted.Clear();
+    REQUIRE(layer.Paint(painted, 0));
+    CHECK(painted.Boxes().IsEmpty());
+
+    layer.SetRetainRendering(true);
+    layer.SetRetainedTexture(SecondSurface);
+    painted.Clear();
+    REQUIRE(layer.Paint(painted, 0));
+    REQUIRE(painted.Boxes().Size() == 1);
+    CHECK(painted.Boxes()[0].material == brush.Value()->Id());
+    CHECK(SlotTexture(*brush.Value(), SurfaceSlot) == SecondSurface);
     CHECK(warnings.Count() == 0);
 }
 

@@ -3,6 +3,7 @@
 #include <AudioAssets/Modulation/ControlModulatorData.h>
 #include <AudioAssets/SignalBus/SignalBusData.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
 #include <TestSupport/Test.h>
 
 // AU10c3 엔진 신호 버스 시험이다(Docs/Design/AudioSystem 3.54.4절): 재생 send가 신호 버스 원본
@@ -85,7 +86,8 @@ SoundSourceRef SourceWithSend(AudioEngine& fixture, float level, bool enable) no
     return made ? made.Value() : SoundSourceRef{};
 }
 
-ControlModulatorRef Follower(Allocator& allocator, uint64 key, bool invert) noexcept {
+ControlModulatorRef Follower(Allocator& allocator, uint64 key, bool invert,
+                             uint64 busKey = SignalKey) noexcept {
     auto made = SharedPtr<ControlModulatorData>::TryMake(allocator);
     if (!made) {
         return {};
@@ -95,7 +97,7 @@ ControlModulatorRef Follower(Allocator& allocator, uint64 key, bool invert) noex
     data.key = key;
     data.serial = NextControlModulationSerial();
     data.kind = ControlModulatorKind::EnvelopeFollower;
-    data.follower.bus = Target();
+    data.follower.bus = SignalBusTarget{busKey, 1};
     data.follower.invert = invert;
     return ControlModulatorRef(Move(made.Value()));
 }
@@ -303,6 +305,66 @@ TEST(EngineAudio_SignalBusFollowerTracksBus) {
     CHECK(fixture.audio->ControlStats().signalBuses == 0);
 }
 
+// 도는 envelope follower를 고치면 envelope을 이은 채 새 설정으로 간다(3.60c.4절): invert는 바로
+// 1 − 값이고 0으로 떨어졌다 오르는 묶음이 없다. 버스를 바꾸면 값이 이어서 내려가고 앞 버스 칸은
+// 그것을 쓰는 재생이 끝날 때 빠진다.
+TEST(EngineAudio_SignalBusFollowerUpdate) {
+    constexpr uint64 QuietSignalKey = 0x5349474e414c3032ull;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    REQUIRE(fixture.audio->RetainControlModulator(Follower(fixture.allocator, FollowerKey, false)));
+    auto source = fixture.audio->Play2D(Source(fixture), SendOptions());
+    REQUIRE(source);
+    REQUIRE(fixture.Frames(SettleFrames));
+    REQUIRE(Near(ValueOr(fixture, FollowerKey), SourceLevel, FollowerTolerance));
+
+    REQUIRE(fixture.audio->UpdateControlModulator(Follower(fixture.allocator, FollowerKey, true)));
+    for (uint32 frame = 0; frame < SettleFrames; ++frame) {
+        REQUIRE(fixture.Frame());
+        const float value = ValueOr(fixture, FollowerKey);
+        CHECK(Near(value, SourceLevel, FollowerTolerance) ||
+              Near(value, 1.0f - SourceLevel, FollowerTolerance));
+    }
+
+    CHECK(Near(ValueOr(fixture, FollowerKey), 1.0f - SourceLevel, FollowerTolerance));
+    CHECK(fixture.audio->ControlStats().signalBuses == 1);
+    CHECK(fixture.audio->ControlStats().signalBusFollowers == 1);
+
+    // 바꿔 두기도 같은 칸을 이어서 고친다.
+    REQUIRE(
+        fixture.audio->OverrideControlModulator(Follower(fixture.allocator, FollowerKey, false)));
+    for (uint32 frame = 0; frame < SettleFrames; ++frame) {
+        REQUIRE(fixture.Frame());
+        CHECK(ValueOr(fixture, FollowerKey) > SourceLevel - FollowerTolerance);
+    }
+
+    CHECK(Near(ValueOr(fixture, FollowerKey), SourceLevel, FollowerTolerance));
+    CHECK(fixture.audio->ControlStats().signalBusFollowers == 1);
+    REQUIRE(fixture.audio->ClearControlModulatorOverride(FollowerKey));
+
+    // 소리 없는 버스로: release를 따라 단조로 내려간다.
+    REQUIRE(fixture.audio->UpdateControlModulator(
+        Follower(fixture.allocator, FollowerKey, false, QuietSignalKey)));
+    REQUIRE(fixture.Frames(2));
+    float previous = ValueOr(fixture, FollowerKey);
+    CHECK(previous > 0.0f && previous < SourceLevel + FollowerTolerance);
+    for (uint32 frame = 0; frame < SettleFrames; ++frame) {
+        REQUIRE(fixture.Frame());
+        const float value = ValueOr(fixture, FollowerKey);
+        CHECK(value <= previous);
+        previous = value;
+    }
+
+    // 옛 버스를 계속 들으면 SourceLevel에 머문다.
+    CHECK(previous < 0.7f * SourceLevel);
+    CHECK(fixture.audio->ControlStats().signalBuses == 2);
+    REQUIRE(fixture.audio->Stop(source.Value(), 0));
+    REQUIRE(fixture.RunUntilIdle());
+    REQUIRE(fixture.Frames(2));
+    CHECK(fixture.audio->ControlStats().signalBuses == 1);
+    CHECK(fixture.audio->ControlStats().signalBusFollowers == 1);
+}
+
 // 입력 오류: 잘못된 대상(키 0·채널 9)·음수 level·지점 밖·send 수 초과.
 TEST(EngineAudio_SignalBusInvalidInputs) {
     AudioEngine fixture(DeterministicOptions(true));
@@ -408,6 +470,62 @@ TEST(EngineAudio_SignalBusSoundIgnoresPitch) {
     REQUIRE(fixture.audio->Stop(source.Value(), 0));
     REQUIRE(fixture.audio->Stop(reader.Value(), 0));
     REQUIRE(fixture.RunUntilIdle());
+}
+
+// 버스 meter: RequestBusMetering이 켜면 신호 버스마다 크기, 채널, 에셋, 켠 방법, 읽는 수를 싣는다.
+// SetBusMetering과 따로 켜고 둘 다 꺼야 멈춘다.
+TEST(EngineAudio_SignalBusMeters) {
+    constexpr uint64 ManualKey = SignalKey + 1;
+    AssetId asset;
+    asset.value = {0x5349474d45544552ull, 1};
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    AudioEngineSubsystem& audio = *fixture.audio;
+    REQUIRE(audio.Play2D(Source(fixture), SendOptions()));
+    REQUIRE(audio.Play2D(SignalSound(fixture.allocator)));
+    auto listener = audio.ListenSignalBus(Target(), TestRate);
+    REQUIRE(listener);
+    const ControlModulatorRef follower = Follower(fixture.allocator, FollowerKey, false);
+    REQUIRE(follower);
+    REQUIRE(audio.RetainControlModulator(follower));
+    REQUIRE(audio.StartSignalBus(SignalBusTarget{ManualKey, 2, asset}));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(!audio.IsBusMetering() && audio.SignalBusMeters().Size() == 0);
+
+    audio.RequestBusMetering(true);
+    CHECK(audio.IsBusMetering());
+    REQUIRE(fixture.Frames(SettleFrames));
+    const auto find = [&audio](uint64 key) noexcept {
+        for (const AudioSignalBusMeterSample& meter : audio.SignalBusMeters()) {
+            if (meter.key == key) {
+                return meter;
+            }
+        }
+
+        return AudioSignalBusMeterSample{};
+    };
+    const AudioSignalBusMeterSample heard = find(SignalKey);
+    CHECK(audio.SignalBusMeters().Size() == 2);
+    CHECK(Near(heard.peak, SourceLevel) && Near(heard.rms, SourceLevel));
+    CHECK(heard.channels == 1 && !heard.manual && heard.asset.IsNull());
+    // 신호 버스 원본 재생, follower, 듣기다.
+    CHECK(heard.readers == 3);
+    const AudioSignalBusMeterSample manual = find(ManualKey);
+    CHECK(manual.key == ManualKey && manual.peak == 0.0f && manual.rms == 0.0f);
+    CHECK(manual.channels == 2 && manual.manual && manual.asset == asset && manual.readers == 0);
+
+    StringBuilder<> text(fixture.allocator);
+    REQUIRE(audio.DescribeBuses(text));
+    CHECK(text.View().Find(StringView("2 signal buses"), StringComparison::CaseSensitive) !=
+          IndexNone);
+
+    audio.SetBusMetering(true);
+    audio.RequestBusMetering(false);
+    REQUIRE(fixture.Frames(2));
+    CHECK(audio.IsBusMetering() && audio.SignalBusMeters().Size() == 2);
+    audio.SetBusMetering(false);
+    REQUIRE(fixture.Frames(2));
+    CHECK(!audio.IsBusMetering() && audio.SignalBusMeters().Size() == 0);
 }
 
 } // namespace audio_signal_bus_engine_tests_file

@@ -41,7 +41,7 @@
 
 ### 6.3 구조
 
-1. **`MaterialPreview`**(EditorMaterial `Private/Preview`). 정적 메시 편집기의 `StaticMeshPreview`와 같은 자리다. 장면 하나, `StaticMeshActor` 하나, viewport를 갖는다. `SharedPtr`로 창이 쥐고 툴바 메뉴는 약하게 잡는다.
+1. **`MaterialPreview`**(EditorMaterial `Private/Preview`). 메시 편집기의 `MeshPreview`와 같은 자리다. 장면 하나, `StaticMeshActor` 하나, viewport를 갖는다. `SharedPtr`로 창이 쥐고 툴바 메뉴는 약하게 잡는다.
    - `Build(args, asset)`: 렌더 재료가 없거나 장면을 만들 수 없으면 viewport만 두고 성공이다(까닭은 안내 글과 로그). 그래프 편집은 미리보기 없이도 된다.
    - `Choose(choice)`: 툴바에서 고른 도형이다. 보이고 사용자 설정에 저장한다. 처음 도형과 `preview.mesh`를 따라가는 것은 저장하지 않는다.
    - 메시를 바꾸면 카메라를 다시 맞춘다. Plane만 돌린다: UE의 `EditorPlane`은 서 있어 yaw 180°면 되지만 우리 Plane은 바닥에 누워 있다. 앞면이 처음 카메라 쪽(+X)을 보고 텍스처 위가 화면 위로 가게 세운다(`Rotator(0, -90, 90)`).

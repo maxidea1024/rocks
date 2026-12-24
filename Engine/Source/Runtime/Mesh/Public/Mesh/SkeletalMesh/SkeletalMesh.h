@@ -10,6 +10,7 @@
 #include <Mesh/Common/MeshSectionInfoEntry.h>
 #include <Mesh/Common/VirtualGeometrySettings.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshContentSources.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshRenderData.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <Mesh/SkeletalMesh/SkinWeightProfileInfo.h>
@@ -48,7 +49,7 @@ public:
     explicit SkeletalMesh(Allocator& allocator) noexcept
         : bones(allocator), clothing(allocator),
 #if ROCKS_WITH_EDITOR_DATA
-          sourceLods(allocator), sectionInfo(allocator),
+          contentSources(allocator), sourceLods(allocator), sectionInfo(allocator),
 #endif
           materialSlots(allocator), sockets(allocator), skinWeightProfiles(allocator),
           minLod(allocator), renderData(allocator) {
@@ -80,11 +81,13 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Physics") bool enablePerPolyCollision = false;
     // 천 데이터다(UE MeshClothingAssets — Docs/Design/ClothSimulation 2.2절·7.3절). 참조 struct라
     // StructRefArray다(천마다 physicsAsset). 이름은 메시 안에서 유일하고 공유 설정은 모두 같다
-    // (ValidateSkeletalMeshClothing).
-    ROCKS_PROPERTY() StructRefArray<ClothingData> clothing;
+    // (ValidateSkeletalMeshClothing). 편집 명령이 쓰므로 노출한다(LOD를 바꾸면 lodMap이 바뀐다).
+    ROCKS_PROPERTY(Edit, Category = "Clothing", FixedSize) StructRefArray<ClothingData> clothing;
 
     // ---- 에디터 데이터 ----
 #if ROCKS_WITH_EDITOR_DATA
+    // 형상과 스킨 가중치를 따로 읽은 파일이다(Docs/Design/MeshEditor 11장 — 쿠킹 키에 넣지 않는다).
+    ROCKS_PROPERTY(EditorOnly) SkeletalMeshContentSources contentSources;
     // 원본 LOD다(UE SourceModels·LODInfo는 쿠킹에 남지만 Rocks는 런타임 값을 쿠킹 LOD로 굽는다
     // — 6.7.1절 3).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LODs", FixedSize)

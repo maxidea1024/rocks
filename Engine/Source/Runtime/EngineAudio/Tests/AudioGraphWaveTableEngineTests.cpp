@@ -9,6 +9,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <SoundGraph/SoundGraphGeneratorFactory.h>
+#include <SoundGraph/SoundGraphProbes.h>
 #include <SoundGraph/SoundGraphProgram.h>
 #include <TestSupport/Test.h>
 
@@ -73,6 +74,10 @@ public:
 enum class WaveTableGraph : uint8 {
     // OnPlay → Player(bank 칸 0, Loop) → 출력.
     Player,
+    // OnPlay → Player → Gain(그래프 입력 "Level") → 출력. "Level"이 첫 입력이고 "Spare"가 다음이다.
+    LevelFirst,
+    // LevelFirst와 같고 두 입력의 순서만 바뀐다.
+    LevelSecond,
     // OnPlay → Oscillator(Get(bank 칸 0, 색인 0)) → 출력.
     GetOscillator,
     // OnPlay → Oscillator(Get(그래프 입력 "Bank", 색인 0.5)) → 출력(bank 칸 없음).
@@ -141,9 +146,20 @@ SharedPtr<const SoundGeneratorWaveTableBanks> SnapshotOf(Allocator& allocator,
     return SharedPtr<const SoundGeneratorWaveTableBanks>(Move(made.Value()));
 }
 
-// kind 그래프(bank 칸 slots개)와 재생 스냅숏 banks의 재생 원본이다.
+// 값 출력 name을 더한다. 값은 input이 있으면 그 입력이고 없으면 0이다.
+bool AddFloatOutput(SoundGraphBuilder& builder, StringView name, Result<uint32>* input) noexcept {
+    auto add = builder.AddNode("Sound.Add.Float", {});
+    auto output = builder.AddValueOutput(name, SoundPinType::Float);
+    return add && output &&
+           (input == nullptr || builder.ConnectInput(input->Value(), add.Value(), 0).IsOk()) &&
+           builder.ConnectValueOutput(output.Value(), add.Value(), 0).IsOk();
+}
+
+// kind 그래프(bank 칸 slots개)와 재생 스냅숏 banks의 재생 소스다. watched면 Level 그래프에 값 출력
+// "Shown"(Level의 값)을 둔다. LevelSecond는 그 앞에 "Extra"가 있어 번호가 다르다.
 SoundSourceRef WaveTableGraphSound(Allocator& allocator, WaveTableGraph kind, uint32 slots,
-                                   SharedPtr<const SoundGeneratorWaveTableBanks> banks) noexcept {
+                                   SharedPtr<const SoundGeneratorWaveTableBanks> banks,
+                                   bool watched = false) noexcept {
     SoundGraphBuilder builder(allocator);
     bool ok = true;
     for (uint32 slot = 0; slot < slots; ++slot) {
@@ -151,13 +167,29 @@ SoundSourceRef WaveTableGraphSound(Allocator& allocator, WaveTableGraph kind, ui
     }
 
     uint32 source = 0;
-    if (kind == WaveTableGraph::Player) {
+    if (kind == WaveTableGraph::Player || kind == WaveTableGraph::LevelFirst ||
+        kind == WaveTableGraph::LevelSecond) {
         auto player = builder.AddNode("Sound.WaveTablePlayer", {});
         ok = ok && player &&
              builder.ConnectInput(SoundGraphOnPlayInput, player.Value(), PlayerPlayPin).IsOk() &&
              builder.SetDefault(player.Value(), PlayerBankPin, BankSlotValue(0)).IsOk() &&
              builder.SetDefault(player.Value(), PlayerLoopPin, SoundValue::Bool(true)).IsOk();
         source = player ? player.Value() : 0;
+        if (ok && kind != WaveTableGraph::Player) {
+            const bool first = kind == WaveTableGraph::LevelFirst;
+            auto gain = builder.AddNode("Sound.Gain", {});
+            auto one = builder.AddInput(first ? "Level" : "Spare", SoundPinType::Float,
+                                        SoundValue::Float(1.0f));
+            auto two = builder.AddInput(first ? "Spare" : "Level", SoundPinType::Float,
+                                        SoundValue::Float(1.0f));
+            ok = gain && one && two && builder.Connect(source, 0, gain.Value(), 0).IsOk() &&
+                 builder.ConnectInput(first ? one.Value() : two.Value(), gain.Value(), 1).IsOk();
+            source = gain ? gain.Value() : 0;
+            if (ok && watched) {
+                ok = (first || AddFloatOutput(builder, "Extra", nullptr)) &&
+                     AddFloatOutput(builder, "Shown", first ? &one : &two);
+            }
+        }
     } else {
         auto get = builder.AddNode("Sound.WaveTableGet", {});
         auto oscillator = builder.AddNode("Sound.WaveTableOscillator", {});
@@ -251,10 +283,174 @@ TEST(EngineAudio_GraphWaveTableReplace) {
     REQUIRE(fixture.Frames(WaveTableSettleFrames * 4));
     CHECK(fixture.audio->ControlStats().graphReplaceFailures == 1);
     CHECK(fixture.audio->ControlStats().graphInstances == 1);
+    // 실패도 교체의 끝이다(3.60b.3절).
+    CHECK(!fixture.audio->IsReplacingGraph(handle));
     CHECK(WaveTableNear(WaveTablePeak(fixture), SecondBankLevel * WaveTableDirectGain));
     REQUIRE(fixture.audio->Stop(handle, 0));
     REQUIRE(fixture.RunUntilIdle());
     CHECK(fixture.audio->ControlStats().graphInstances == 0);
+}
+
+// 교체가 실패하면 앞 그래프의 입력에 그대로 닿는다: 결과를 알기 전에 보낸 파라미터는 거절한
+// 그래프의 번호지만 이름으로 다시 찾고, 그 값은 다음 교체에도 이어진다(3.60b.3절).
+TEST(EngineAudio_SoundGraphReplaceFailedParameters) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const auto make = [&](WaveTableGraph kind, uint32 slots) noexcept {
+        return WaveTableGraphSound(
+            fixture.allocator, kind, slots,
+            SnapshotOf(fixture.allocator,
+                       ConstantBankData(fixture.allocator, SecondBankLevel, 1, BankEntrySamples)));
+    };
+    const SoundSourceRef first = make(WaveTableGraph::LevelFirst, 1);
+    // bank 칸 수가 스냅숏과 달라 인스턴스를 만들지 못한다.
+    const SoundSourceRef rejected = make(WaveTableGraph::LevelSecond, 2);
+    const SoundSourceRef second = make(WaveTableGraph::LevelSecond, 1);
+    REQUIRE(first.IsValid() && rejected.IsValid() && second.IsValid());
+    AudioEngineSubsystem& audio = *fixture.audio;
+    const PlaybackHandle handle = audio.Play2D(first).Value();
+    REQUIRE(fixture.Frames(WaveTableSettleFrames));
+    constexpr float Full = SecondBankLevel * WaveTableDirectGain;
+    CHECK(WaveTableNear(WaveTablePeak(fixture), Full));
+    CHECK(!audio.HasGraphReplaceFailed(handle));
+
+    REQUIRE(audio.ReplaceGraph(handle, rejected, WaveTableReplaceFade));
+    REQUIRE(audio.IsReplacingGraph(handle) && !audio.HasGraphReplaceFailed(handle));
+    REQUIRE(audio.SetFloatParameter(handle, "Spare", 0.0f));
+    REQUIRE(audio.SetFloatParameter(handle, "Level", 0.5f));
+    REQUIRE(fixture.Frames(WaveTableSettleFrames * 4));
+    CHECK(!audio.IsReplacingGraph(handle) && audio.HasGraphReplaceFailed(handle));
+    CHECK(audio.ControlStats().graphReplaceFailures == 1);
+    CHECK(audio.ControlStats().graphParameterUnknown == 0);
+    CHECK(WaveTableNear(WaveTablePeak(fixture), Full * 0.5f));
+    // 결과를 안 뒤에는 도는 그래프의 번호로 보낸다.
+    REQUIRE(audio.SetFloatParameter(handle, "Level", 0.25f));
+    REQUIRE(fixture.Frames(WaveTableSettleFrames));
+    CHECK(WaveTableNear(WaveTablePeak(fixture), Full * 0.25f));
+
+    REQUIRE(audio.ReplaceGraph(handle, second, WaveTableReplaceFade));
+    CHECK(!audio.HasGraphReplaceFailed(handle));
+    REQUIRE(fixture.Frames(WaveTableSettleFrames * 4));
+    CHECK(audio.ControlStats().graphReplacements == 1);
+    CHECK(!audio.HasGraphReplaceFailed(handle));
+    CHECK(WaveTableNear(WaveTablePeak(fixture), Full * 0.25f));
+    REQUIRE(audio.Stop(handle, 0));
+    REQUIRE(fixture.RunUntilIdle());
+    CHECK(!audio.HasGraphReplaceFailed(handle));
+}
+
+// 실패를 알기 전에 새 프로그램의 번호로 건 출력 감시는 도는 그래프의 같은 이름을 본다. 도는
+// 그래프에 없는 이름이면 끝난다(3.60b.3절).
+TEST(EngineAudio_SoundGraphReplaceFailedWatches) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const auto make = [&](WaveTableGraph kind, uint32 slots) noexcept {
+        return WaveTableGraphSound(
+            fixture.allocator, kind, slots,
+            SnapshotOf(fixture.allocator,
+                       ConstantBankData(fixture.allocator, SecondBankLevel, 1, BankEntrySamples)),
+            true);
+    };
+    const SoundSourceRef first = make(WaveTableGraph::LevelFirst, 1);
+    const SoundSourceRef rejected = make(WaveTableGraph::LevelSecond, 2);
+    REQUIRE(first.IsValid() && rejected.IsValid());
+    AudioEngineSubsystem& audio = *fixture.audio;
+    const PlaybackHandle handle = audio.Play2D(first).Value();
+    REQUIRE(audio.SetFloatParameter(handle, "Level", 0.5f));
+    REQUIRE(fixture.Frames(WaveTableSettleFrames));
+
+    REQUIRE(audio.ReplaceGraph(handle, rejected, WaveTableReplaceFade));
+    auto shown = audio.WatchGraphOutput(handle, "Shown");
+    auto extra = audio.WatchGraphOutput(handle, "Extra");
+    REQUIRE(shown && extra);
+    REQUIRE(fixture.Frames(WaveTableSettleFrames * 4));
+    REQUIRE(audio.HasGraphReplaceFailed(handle));
+    const auto read = [&](GraphOutputWatch watch) noexcept {
+        auto reading = audio.GraphOutputWatchValue(watch);
+        return reading ? reading.Value() : GraphOutputReading{};
+    };
+    CHECK(read(shown.Value()).active && read(shown.Value()).hasValue);
+    CHECK(read(shown.Value()).value.floatValue == 0.5f);
+    CHECK(!read(extra.Value()).active && !read(extra.Value()).hasValue);
+    // 결과를 안 뒤에는 도는 그래프의 이름만 있다.
+    CHECK(audio.WatchGraphOutput(handle, "Extra").Error() == ErrorCode::NotFound);
+    REQUIRE(audio.SetFloatParameter(handle, "Level", 0.25f));
+    REQUIRE(fixture.Frames(WaveTableSettleFrames));
+    CHECK(read(shown.Value()).value.floatValue == 0.25f);
+    REQUIRE(audio.Stop(handle, 0));
+    REQUIRE(fixture.RunUntilIdle());
+}
+
+// 중간 출력 감시: 걸고 읽기, 다른 프로그램 거부, 교체가 앞 묶음을 놓음, 실패한 교체 뒤, 끄기, 끝난
+// 재생(3.60b.4절).
+TEST(EngineAudio_SoundGraphProbes) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const auto make = [&](WaveTableGraph kind, uint32 slots) noexcept {
+        return WaveTableGraphSound(
+            fixture.allocator, kind, slots,
+            SnapshotOf(fixture.allocator,
+                       ConstantBankData(fixture.allocator, SecondBankLevel, 1, BankEntrySamples)));
+    };
+    const SoundSourceRef sounds[] = {make(WaveTableGraph::LevelFirst, 1),
+                                     make(WaveTableGraph::LevelSecond, 1),
+                                     make(WaveTableGraph::LevelSecond, 2)};
+    REQUIRE(sounds[0].IsValid() && sounds[1].IsValid() && sounds[2].IsValid());
+    const auto watch = [&](const SoundSourceRef& sound) noexcept {
+        const SharedPtr<const SoundGraphProgram> program =
+            sound.Get()->generator.Get()->AsSoundGraph()->Program();
+        const SoundGraphProbe probes[] = {
+            {SoundGraphProbeKind::GraphInput, 0, program->FindInput("Level")},
+            {SoundGraphProbeKind::NodeOutput, 0, 0}};
+        auto made = SoundGraphProbeSet::TryCreate(fixture.allocator, program, probes);
+        return made ? made.Value() : SharedPtr<SoundGraphProbeSet>();
+    };
+    const SharedPtr<SoundGraphProbeSet> sets[] = {watch(sounds[0]), watch(sounds[1]),
+                                                  watch(sounds[2])};
+    REQUIRE(sets[0] && sets[1] && sets[2]);
+    AudioEngineSubsystem& audio = *fixture.audio;
+    const PlaybackHandle handle = audio.Play2D(sounds[0]).Value();
+    // 첫 프레임 전에 걸어도 voice를 받을 때 이어진다.
+    REQUIRE(audio.SetGraphProbes(handle, sets[0]));
+    auto wrong = audio.SetGraphProbes(handle, sets[1]);
+    CHECK(!wrong && wrong.Error() == ErrorCode::InvalidArgument);
+    REQUIRE(fixture.Frames(WaveTableSettleFrames));
+    CHECK(sets[0]->Read(0).number == 1.0);
+    CHECK(WaveTableNear(static_cast<float>(sets[0]->Read(1).number), SecondBankLevel));
+    REQUIRE(audio.SetFloatParameter(handle, "Level", 0.5f));
+    REQUIRE(fixture.Frames(WaveTableSettleFrames));
+    CHECK(sets[0]->Read(0).number == 0.5);
+
+    REQUIRE(audio.ReplaceGraph(handle, sounds[1], WaveTableReplaceFade));
+    REQUIRE(audio.SetGraphProbes(handle, sets[1]));
+    REQUIRE(fixture.Frames(WaveTableSettleFrames * 4));
+    CHECK(sets[1]->Read(0).number == 0.5 && sets[1]->Read(1).number > 0.0);
+    (void)sets[0]->Read(1);
+    REQUIRE(fixture.Frames(WaveTableSettleFrames));
+    CHECK(sets[0]->Read(1).number == 0.0);
+
+    // 실패한 교체의 묶음은 걸리지 않고, 걸려 있던 묶음이 남는다.
+    REQUIRE(audio.ReplaceGraph(handle, sounds[2], WaveTableReplaceFade));
+    REQUIRE(audio.SetGraphProbes(handle, sets[2]));
+    REQUIRE(fixture.Frames(WaveTableSettleFrames * 4));
+    CHECK(audio.HasGraphReplaceFailed(handle) && !sets[2]->Read(0).hasValue);
+    (void)sets[1]->Read(1);
+    REQUIRE(fixture.Frames(WaveTableSettleFrames));
+    CHECK(sets[1]->Read(1).number > 0.0);
+    REQUIRE(audio.SetGraphProbes(handle, sets[1]));
+    (void)sets[1]->Read(1);
+    REQUIRE(fixture.Frames(WaveTableSettleFrames));
+    CHECK(sets[1]->Read(1).number > 0.0);
+
+    REQUIRE(audio.SetGraphProbes(handle, SharedPtr<SoundGraphProbeSet>()));
+    REQUIRE(fixture.Frames(WaveTableSettleFrames));
+    (void)sets[1]->Read(1);
+    REQUIRE(fixture.Frames(WaveTableSettleFrames));
+    CHECK(sets[1]->Read(1).number == 0.0);
+    REQUIRE(audio.Stop(handle, 0));
+    REQUIRE(fixture.RunUntilIdle());
+    CHECK(audio.SetGraphProbes(handle, sets[1]));
+    CHECK(!audio.SetGraphProbes(PlaybackHandle{}, sets[1]));
 }
 
 // 파라미터 bank(스냅숏 밖)의 entry가 Get 버퍼(4096)보다 크면 섞지 못하고 floor entry를 쓰며

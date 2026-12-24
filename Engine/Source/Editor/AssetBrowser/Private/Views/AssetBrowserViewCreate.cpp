@@ -3,6 +3,7 @@
 #include "../Actions/AssetBrowserActions.h"
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserAssetRow.h"
+#include "AssetBrowserCreateMenu.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
@@ -251,10 +252,7 @@ void AssetBrowserView::FillNewAssetEntries(ui::MenuBuilder& menu, bool basic,
 
         bool any = false;
         for (usize index = 0; !any && index < kinds_->Count(); ++index) {
-            const AssetKindDesc& kind = kinds_->At(index);
-            const uint32 categories =
-                kind.categories != 0 ? kind.categories : AssetCategoryBit(AssetCategory::Misc);
-            any = kind.create.IsBound() && (categories & bit) != 0;
+            any = IsCreatableIn(kinds_->At(index), bit);
         }
 
         if (!any) {
@@ -263,17 +261,7 @@ void AssetBrowserView::FillNewAssetEntries(ui::MenuBuilder& menu, bool basic,
 
         auto fill = ui::MenuFill::TryCreateLambda(
             allocator_, [self, bit, entry](ui::MenuBuilder& sub) noexcept -> Result<void> {
-                for (usize index = 0; index < self->kinds_->Count(); ++index) {
-                    const AssetKindDesc& kind = self->kinds_->At(index);
-                    const uint32 categories = kind.categories != 0
-                                                  ? kind.categories
-                                                  : AssetCategoryBit(AssetCategory::Misc);
-                    if (kind.create.IsBound() && (categories & bit) != 0) {
-                        entry(sub, kind);
-                    }
-                }
-
-                return Result<void>::Success();
+                return FillCreatableKinds(self->allocator_, sub, *self->kinds_, bit, entry);
             });
         if (!fill) {
             Log::Warning(LogAssetBrowser,

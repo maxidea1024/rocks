@@ -9,6 +9,7 @@
 #include <Object/ObjectRegistry.h>
 
 #include "MeshImportCommon.h"
+#include "SkeletalBoneRemap.h"
 
 // 스킨 메시 재임포트가 남길 LOD의 본 번호 맞추기다(Docs/Design/MeshEditor 10장 MXD19).
 namespace rocks::skeletal_mesh_import {
@@ -25,54 +26,6 @@ struct LoadedLod {
     MeshSource source;
     MeshSource bakedSource;
 };
-
-// 옛 본 번호 → 새 본 번호 표를 만든다(없는 본은 NoParentBone). 번호가 하나라도 바뀌면 참이다.
-Result<bool> MapBones(const BoneHierarchy& old, const BoneHierarchy& bones,
-                      Array<int32>& out) noexcept {
-    bool changed = false;
-    for (usize index = 0; index < old.bones.Size(); ++index) {
-        const int32 bone = FindBoneIndex(bones, old.bones[index].name);
-        changed = changed || bone != static_cast<int32>(index);
-        if (auto pushed = out.TryPushBack(bone); !pushed) {
-            return Result<bool>::Failure(pushed.Error());
-        }
-    }
-
-    return Result<bool>::Success(changed);
-}
-
-// mesh의 영향(기본 가중치와 가중치 프로필) 본 번호를 map으로 바꾼다. 쓰는 본이 없으면 거짓이다.
-Result<bool> RemapInfluences(MeshSource& mesh, Span<const int32> map) noexcept {
-    const uint32 vertices = mesh.Count(MeshElement::Vertex);
-    for (uint32 attribute = 0; attribute < mesh.AttributeCount(); ++attribute) {
-        if (mesh.AttributeInfo(attribute).type != MeshValueType::BoneInfluences) {
-            continue;
-        }
-
-        for (uint32 vertex = 0; vertex < vertices; ++vertex) {
-            // Load가 개수 상한을 검증했다.
-            BoneInfluence influences[MeshMaxSourceInfluences];
-            const Span<const BoneInfluence> old = mesh.Influences(attribute, vertex);
-            for (usize index = 0; index < old.Size(); ++index) {
-                const uint32 bone = old[index].boneIndex;
-                if (bone >= map.Size() || map[bone] == NoParentBone) {
-                    return Result<bool>::Success(false);
-                }
-
-                influences[index] = old[index];
-                influences[index].boneIndex = static_cast<uint16>(map[bone]);
-            }
-
-            if (auto set = mesh.SetInfluences(attribute, vertex,
-                                              Span<const BoneInfluence>(influences, old.Size()));
-                !set) {
-                return Result<bool>::Failure(set.Error());
-            }
-        }
-    }
-
-    return Result<bool>::Success(true);
-}
 
 // 옛 메시에서 남길 LOD를 고르고, 본 번호가 바뀌었으면 그 LOD의 원본을 읽는다. 원본을 읽다
 // 실패하면 failedLod가 그 LOD의 옛 번호다.

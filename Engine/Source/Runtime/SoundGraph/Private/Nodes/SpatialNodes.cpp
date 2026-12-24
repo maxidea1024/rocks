@@ -239,14 +239,17 @@ void ExecuteMidSideDecode(void* state, const SoundNodeContext& context) noexcept
 } // namespace
 
 const SoundNodeType ItdPannerNode{
-    "Sound.ItdPanner", 1, &DescribeItdPanner, &ItdStateBytes, &InitItdPanner, &ExecuteItdPanner};
+    "Sound.ItdPanner",  1, &DescribeItdPanner, &ItdStateBytes, &InitItdPanner, &ExecuteItdPanner,
+    &CopySoundNodeState};
 
 const SoundNodeType MidSideEncodeNode{"Sound.MidSideEncode",  1,
                                       &DescribeMidSideEncode, &MidSideStateBytes,
-                                      &InitMidSide,           &ExecuteMidSideEncode};
+                                      &InitMidSide,           &ExecuteMidSideEncode,
+                                      &CopySoundNodeState};
 
 const SoundNodeType MidSideDecodeNode{"Sound.MidSideDecode",  1,
                                       &DescribeMidSideDecode, &MidSideStateBytes,
-                                      &InitMidSide,           &ExecuteMidSideDecode};
+                                      &InitMidSide,           &ExecuteMidSideDecode,
+                                      &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

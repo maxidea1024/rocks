@@ -1,5 +1,19 @@
 ## 10. 개정 이력
 
+- 개정 212(2026-12-24): 묶음 시험과 화면 확인에서 나온 것을 고친다. 3.60c.5절 — 생성기 곡선은 점을 화소로 반올림하지 않고, 시간 눈금은 좋은 수에 둔다. 3.61.5절 — AudioInspector 테이블의 좁은 칸은 값 끝을 "…"로 줄이고, 보이는 열의 기본 폭을 고르게 나눈다. 3.60b.3절 — 재생 중이 아닐 때의 편집은 반영을 기다리게 하지 않는다.
+- 개정 211(2026-12-24): 3.35.9절 종료 — 장치를 닫아도 믹서는 장치 객체가 사라질 때까지 산다. 버스 send가 있는 재생이 남은 채 종료하면 이미 사라진 믹서에서 버스를 놓으려다 멈추던 것을 고친다. `IsReplacingGraph`는 끝난 재생에 거짓이다(3.60b.3절).
+- 개정 210(2026-12-23): 3.62.7절 AU9e3 구현 — iOS 오디오 세션(범주, 인터럽션, 미디어 서버 재시작)과 iOS 마이크. 교체 사유 `SessionChanged`와 `Interrupted`는 두지 않고 있는 길(`Rerouted`, `DeviceLost`, `Retry`)을 쓴다. `AudioFocusGained`가 장치 재시도를 앞당긴다. OS 알림은 Rocks만 듣고 miniaudio의 iOS 알림 처리는 패치로 끈다(닫는 장치와의 경쟁).
+- 개정 209(2026-12-23): 3.62.6절 AU9e2 구현 — Android 오디오 포커스(`audio.otherapps.interrupt`, `AudioFocusApi`), 모듈의 Java 소스를 APK의 `classes.dex`로 묶는 `AndroidJavaDirectory`. 설정을 enum에서 CVar로 바꿈.
+- 개정 208(2026-12-23): 3.62절 AU9e 설계(e1 앱 수명, e2 Android 오디오 포커스, e3 iOS 오디오 세션)와 AU9e1 구현 — 앱 수명 큐(`<Platform/AppLifecycle.h>`, PR9), 뒤로 간 동안 게임 루프를 세우는 `AppLifecyclePump`, 프레임 시간에서 빼는 `Engine::ExcludeElapsedTime`, 출력 장치와 마이크의 멈춤과 재개, GameInstance와 그 Subsystem의 `OnAppLifecycleEvent`. 7장 차이 셋.
+- 개정 207(2026-12-23): 3.61.5절 AU8b4 — `AudioInspector`의 Buses, Modulation, Device, Output 탭. 최종 출력 듣기(`ListenOutput`), 신호 버스 meter(`SignalBusMeters`)와 에디터에서 켜는 버스 meter(`RequestBusMetering`), 모듈레이터와 켠 믹스 읽기(`ModulatorAt`, `ControlMixSnapshots`), 버스와 모듈레이터 스냅숏에 에셋 id를 더함. 7장 차이 하나.
+- 개정 206(2026-12-23): 3.61.5절 AU8b3 — `AudioInspector` 패널의 Playbacks와 Events 탭. 재생을 낸 컴포넌트(`PlayOptions::component`), 에디터에서 켜는 월드 표시(`RequestVisualization`), 켠 뒤 첫 스냅숏이 왔는지(`HasPlaybackSnapshots`), 사용자 설정 `Editor.AudioInspector`를 더함.
+- 개정 205(2026-12-23): 3.61.4절 AU8b2 — 재생, 가상 재생, 듣는 자리, 감쇠 모양, 리버브 영역을 월드에 그림(`audio.visualize.*`, 치트). 색을 선형과 dB로 나눔.
+- 개정 204(2026-12-23): 3.61절 AU8b 설계 — 재생 스냅숏(`BeginInspection`), 끄기와 하나만 듣기, 월드 표시(`audio.visualize.*`), `AudioInspector`(재생, 이벤트, 버스, 출력, 모듈레이션, 장치). AU8b1–b4로 나눔. 7장 차이 넷.
+- 개정 203(2026-12-23): 3.60c.6절 AU10h5e 구현 — SoundGraph 분석기 Loudness(ITU-R BS.1770-4, EBU Tech 3341·3342, 표본 사이 최대), Vectorscope, Spectrogram(`AssetEditorPreviewArgs::renderer`의 갱신 텍스처). 7장 차이 다섯. AU10h5 끝.
+- 개정 202(2026-12-23): 3.60c.6절 AU10h5d 구현 — 게임 스레드가 신호 버스를 듣는 `ListenSignalBus`·`SignalBusListener`(재생마다의 복사 링을 두려던 설계를 바꿈), SoundGraph 창 Analyzers 탭의 Meter·Oscilloscope·Spectrum. 7장 차이 다섯.
+- 개정 201(2026-12-23): 3.60c.5절 AU10h5c 구현 — ControlLfo와 ControlAdEnvelope 편집기의 출력 곡선(`BuildControlCurve`, 공용 차트 `XYChart`). 차트의 고정 세로 범위 결함 수정은 UiToolkit 30.9절.
+- 개정 200(2026-12-23): 3.60c.4절 AU10h5b2 구현 — 모듈레이션 키를 에셋 id로, 믹스가 다 움직였는지 묻는 `AreControlMixesSettled`, 컨트롤 믹스 편집기와 `EditorControlMixes`, 모듈레이션 에셋 종류 15개와 만들기 메뉴의 Modulation 하위 메뉴. 7장 차이 일곱(h5a 포함).
+- 개정 199(2026-12-23): 3.60c절 AU10h5 설계 — Tryout 세션 엔진에 오디오를 넣는 확장(`RegisterTryoutExtension`), 모듈레이터 편집을 도는 엔진에 반영하는 명령 셋, 모듈레이션 키를 에셋 id에서 만들기, 믹스 창의 활성·비활성 단추, 생성기 곡선, SoundGraph 창 Analyzers 탭. h5a와 h5b1은 구현과 리뷰 반영
 - 개정 198(2026-12-23): 3.60b절 AU10h4 — 재생 중 그래프를 고치면 바뀌지 않은 노드의 상태를 이어 교체(`GraphReplaceMode::KeepState`, 노드 키, 프로그램 형식 10), 미리듣기 재생에 편집 반영, 노드 출력 감시(`SoundGraphProbeSet`), 핀 툴팁의 값과 연결선 세기(Animate Wires). 7장 차이 넷.
 - 개정 197(2026-12-23): 3.60a.5절 AU10h3c 구현과 리뷰 반영 — 저장하지 않은 Patch는 핀 갱신을 건너뜀, 끝내지 못한 검사는 Play를 막지 않음. 3.60a.6절 AU10h3d1 — 속성 있는 노드를 메뉴로 만들기, 핀 값 칸, 노드 제목, Patch 핀 기본값 사본. 3.60a.7절 AU10h3d2 — 같은 입력을 여러 노드로, Members 탭(목록·이름·끌어 놓기·붙여넣기 이름), 노드 메뉴 거르기. 3.60a.8절 AU10h3e 설계와 구현 — 핀 올리기, clip·WaveTable bank 핀의 에셋 칸, Asset Browser의 에셋을 그래프와 핀에 끌어 놓기. 3.60절 — 자체 검사가 예시 에셋을 만든 뒤 Asset Browser 미리듣기를 확인하고, 에셋 칸의 긴 이름은 가운데를 줄임. 3.57.44절 — 그래프 입력과 고정 값도 값 출력에 이을 수 있음(`UnsupportedSource` 없앰). 3.57.46절 — Patch interface의 핀 이름이 없어진 사본을 가리키던 결함 수정. 7장 차이 열둘.
 - 개정 196(2026-12-23): 3.60a.5절 AU10h3c 설계 — 문서 id로 컴파일하는 검사 함수(에셋을 바꾸지 않음), 프레임마다 한 번 자동 검사와 노드 마커, 오류면 Play 끔과 상태 툴팁, 열기·Patch 저장·명령 때 Patch 노드 핀 갱신, Patch 노드 두 번 누르면 에셋 열기.

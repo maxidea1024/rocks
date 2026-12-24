@@ -22,14 +22,20 @@ enum class StreamingPartitionIssueKind : uint8 {
     // 오류: 같은 (kind, entity) 행이 둘 이상이다.
     DuplicateRow,
     // 오류: 묶음을 셀에 놓을 수 없다(단계 상한이나 좌표 범위를 넘는다).
-    ClusterOutOfRange
+    ClusterOutOfRange,
+    // 오류: 공간 자료의 상자가 유효하지 않다(region이 그 자료 — 아래도 같다).
+    InvalidRegion,
+    // 오류: 공간 자료를 셀에 놓을 수 없다(단계 상한이나 좌표 범위를 넘는다).
+    RegionOutOfRange
 };
 
-// 셀 나누기가 알리는 일 하나다. row는 입력 descriptors의 번호다.
+// 셀 나누기가 알리는 일 하나다. row는 입력 descriptors의 번호다. InvalidRegion·RegionOutOfRange는
+// 행이 없으므로 row가 아니라 region(입력 regions의 번호)을 읽는다.
 struct StreamingPartitionIssue {
     StreamingPartitionIssueKind kind = StreamingPartitionIssueKind::UnknownGrid;
     uint32 row = 0;
     AssetId layer{};
+    uint32 region = 0;
 };
 
 } // namespace rocks

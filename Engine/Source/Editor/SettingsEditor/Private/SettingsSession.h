@@ -172,8 +172,9 @@ private:
     // 쓰지 못한 편집을 버린다(31.4 세부 3): 대리 값을 다시 읽기 대기에 두고 실패를 보고한다
     // (FinishWrite — Fail 알림). 원인은 부른 쪽이 기록했다.
     void AbandonWrite(const SettingsDocument::Proxy& proxy, ErrorCode error) noexcept;
-    // 자기 쓰기의 Sync에 같은 절의 바깥 변경이 함께 들어왔는지 본다: 쓰지 않은 멤버의 config 값이
-    // 쓰기 전(configBefore)과 달라졌으면 그 절을 다시 읽기 대기에 둔다(31.4 세부 10).
+    // 자기 쓰기의 Sync에 같은 절의 바깥 변경이 함께 들어왔는지 본다: 이 편집이 고치지 않은 멤버의
+    // config 값이 쓰기 전(configBefore)과 달라졌으면 그 절을 다시 읽기 대기에 둔다(31.4 세부 10).
+    // written은 편집이 쓰거나 지우는 멤버 모두다(쓰기와 지우기가 나뉘어도 같다).
     void CheckOutsideChanges(const SettingsDocument::Proxy& proxy, const JsonDocument& configBefore,
                              Span<const StringView> written) noexcept;
     // proxy의 멤버 하나(tool 이름)를 대상 층에서 지우고 다시 읽기 대기에 둔다.

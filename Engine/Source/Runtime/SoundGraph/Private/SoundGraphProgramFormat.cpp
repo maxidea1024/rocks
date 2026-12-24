@@ -1,6 +1,7 @@
 #include <SoundGraph/SoundGraphProgramFormat.h>
 
 #include "SoundGraphBankSlots.h"
+#include "SoundGraphNodeKeys.h"
 
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
@@ -26,6 +27,10 @@ struct SoundGraphProgramAccess {
 
     static Array<SoundGraphSlot>& Slots(SoundGraphProgram& program) noexcept {
         return program.slots_;
+    }
+
+    static Array<Guid>& NodeKeys(SoundGraphProgram& program) noexcept {
+        return program.nodeKeys_;
     }
 
     static Array<SoundGraphConstant>& Constants(SoundGraphProgram& program) noexcept {
@@ -413,6 +418,7 @@ Result<void> WriteSoundGraphProgram(const SoundGraphProgram& program, Array<uint
     writer.WriteU32LE(program.SignalBusSlots());
     writer.WriteU32LE(static_cast<uint32>(program.BeatClocks().Size()));
     writer.WriteU32LE(program.WaveTableBankSlots());
+    writer.WriteU32LE(static_cast<uint32>(program.NodeKeys().Size()));
     for (uint32 channel = 0; channel < program.OutputChannels(); ++channel) {
         writer.WriteU32LE(program.OutputSlot(channel));
     }
@@ -457,6 +463,11 @@ Result<void> WriteSoundGraphProgram(const SoundGraphProgram& program, Array<uint
         writer.WriteU32LE(node.outputCount);
         writer.WriteU32LE(node.sourceNode);
         writer.WriteU32LE(node.sharedGroup);
+    }
+
+    for (const Guid& key : program.NodeKeys()) {
+        writer.WriteU64LE(key.high);
+        writer.WriteU64LE(key.low);
     }
 
     for (const SoundGraphConstant& constant : program.Constants()) {
@@ -560,7 +571,9 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
     const uint32 signalBusSlots = reader.ReadU32LE();
     const uint32 beatClockCount = reader.ReadU32LE();
     const uint32 waveTableBankSlots = reader.ReadU32LE();
+    const uint32 nodeKeyCount = reader.ReadU32LE();
     if (reader.Failed() || format > LastProgramLayout || nodeCount > MaxSoundGraphNodes ||
+        (nodeKeyCount != 0 && nodeKeyCount != nodeCount) ||
         waveTableBankSlots > MaxSoundGraphWaveTableBanks ||
         beatClockCount > MaxSoundGraphBeatClocks || valueOutputCount > MaxSoundGraphValueOutputs ||
         addressCount > MaxSoundGraphAddresses || modulatorSlots > MaxSoundGraphModulators ||
@@ -737,6 +750,25 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
     }
 
     SoundGraphProgramAccess::SharedGroupCount(program) = static_cast<uint32>(sharedFirsts.Size());
+
+    Array<Guid>& nodeKeys = SoundGraphProgramAccess::NodeKeys(program);
+    if (!nodeKeys.TryResize(nodeKeyCount)) {
+        return Read::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (Guid& key : nodeKeys) {
+        key.high = reader.ReadU64LE();
+        key.low = reader.ReadU64LE();
+    }
+
+    if (reader.Failed()) {
+        return Read::Failure(ErrorCode::CorruptData);
+    }
+
+    auto duplicate = FindDuplicateNodeKey(nodeKeys.View(), allocator);
+    if (!duplicate || duplicate.Value() != NoSoundSlot) {
+        return Read::Failure(duplicate ? ErrorCode::CorruptData : duplicate.Error());
+    }
 
     for (SoundGraphConstant& constant : constants) {
         constant.slot = reader.ReadU32LE();

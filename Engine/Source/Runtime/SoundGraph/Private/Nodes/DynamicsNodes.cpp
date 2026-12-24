@@ -350,6 +350,23 @@ void ExecuteLimiter(void* state, const SoundNodeContext& context) noexcept {
     processor.Process(view);
 }
 
+// 처리기는 새 노드 것이고 이력만 옮긴다(3.60b절).
+void CarryCompressor(SoundNodeCarry& carry) noexcept {
+    audio::DynamicsProcessor* processor = carry.To<CompressorState>().processor;
+    carry.CopyState();
+    carry.To<CompressorState>().processor = processor;
+    if (processor != nullptr && carry.From<CompressorState>().processor != nullptr) {
+        processor->CopyStateFrom(*carry.From<CompressorState>().processor);
+    }
+}
+
+void CarryLimiter(SoundNodeCarry& carry) noexcept {
+    audio::DynamicsProcessor* processor = carry.To<LimiterState>().processor;
+    if (processor != nullptr && carry.From<LimiterState>().processor != nullptr) {
+        processor->CopyStateFrom(*carry.From<LimiterState>().processor);
+    }
+}
+
 } // namespace
 
 const SoundNodeType CompressorNode{"Sound.Compressor",
@@ -358,6 +375,7 @@ const SoundNodeType CompressorNode{"Sound.Compressor",
                                    &CompressorStateBytes,
                                    &InitCompressor,
                                    &ExecuteCompressor,
+                                   &CarryCompressor,
                                    nullptr,
                                    nullptr,
                                    &DynamicsNodeResourceBytes,
@@ -370,6 +388,7 @@ const SoundNodeType LimiterNode{"Sound.Limiter",
                                 &LimiterStateBytes,
                                 &InitLimiter,
                                 &ExecuteLimiter,
+                                &CarryLimiter,
                                 nullptr,
                                 nullptr,
                                 &DynamicsNodeResourceBytes,

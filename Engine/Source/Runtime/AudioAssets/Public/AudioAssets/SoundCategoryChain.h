@@ -8,6 +8,7 @@
 #include <AudioAssets/SoundClipData.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Object/AssetId.h>
 
 // 분류 사슬 스냅숏이다(Docs/Design/AudioSystem 3.43.1·3.43.2절). 재생 분류(잎)부터 루트까지 각
 // 분류의 키와 속성 사본을 담는다. 재생은 수락 때의 사슬로 계층·믹스를 계산하므로, 에셋을 고치면 새
@@ -45,6 +46,8 @@ struct SoundCategoryPassiveMixValue {
 struct SoundCategoryLink {
     // 분류 객체의 AudioObjectKey다.
     uint64 key = 0;
+    // 분류 에셋이다(진단이 이름을 찾는다 — 저장하지 않은 분류면 null).
+    AssetId asset;
     SoundCategoryProperties properties;
     uint32 passiveCount = 0;
     SoundCategoryPassiveMixValue passive[MaxCategoryPassiveMixes];

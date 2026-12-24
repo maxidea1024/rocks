@@ -1,5 +1,7 @@
 #pragma once
 
+#include "EditorPackageStamp.h"
+
 #include <AssetDatabase/AssetIndex.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <Base/Types.h>
@@ -9,6 +11,7 @@
 #include <Core/Text/String.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <SoundGraphTools/SoundGraphProbeTable.h>
 
 namespace rocks {
 
@@ -20,6 +23,8 @@ class NamePool;
 namespace rocks::soundgraph {
 
 class SoundGraphNodeRegistry;
+class SoundGraphPatchSources;
+struct SoundGraphReferenceIds;
 
 } // namespace rocks::soundgraph
 
@@ -49,6 +54,17 @@ struct EditorSoundFailure {
     ErrorCode error = ErrorCode::None;
     AssetId asset{};
     String message;
+};
+
+// Rebuild의 결과다.
+enum class EditorGraphRebuild : uint8 {
+    // 컴파일한 프로그램이 앞과 같다.
+    Unchanged,
+    Rebuilt,
+    // 문서에 오류가 있다.
+    Errors,
+    // 쥔 스냅숏으로 만들 수 없다. 새 에셋을 쓰거나 쓰던 에셋이 바뀌었다. Prepare를 부른다.
+    NeedsPrepare
 };
 
 // 에디터 패키지에서 재생 스냅숏을 만든다(Docs/Design/AudioSystem 3.60.5절). 저장하지 않은 편집까지
@@ -81,8 +97,31 @@ public:
     Result<SoundSourceRef> Prepare(EditorPackageSet& packages, AssetId sound,
                                    EditorSoundFailure& failure) noexcept;
 
+    // 마지막 Prepare가 만든 sound(SoundGraph)의 스냅숏을 지금 문서로 다시 만든다(3.60b.3절). clip,
+    // bank, 모듈레이터, 신호 버스는 쥔 것을 쓰므로 패키지를 열거나 clip을 다시 풀지 않는다.
+    // Rebuilt면 out에 새 스냅숏을 두고, 다음 비교는 그것과 한다. 볼륨 같은 그래프 밖의 값은 앞
+    // 스냅숏 그대로다. patches는 문서가 부르는 Patch의 사본이다. 오류: 에셋 조회, 컴파일의 문서
+    // 오류 밖 오류, 할당 실패.
+    Result<EditorGraphRebuild> Rebuild(EditorPackageSet& packages, AssetId sound,
+                                       const soundgraph::SoundGraphPatchSources& patches,
+                                       SoundSourceRef& out) noexcept;
+
     // 쥔 스냅숏과 노드 목록을 놓는다.
     void Release() noexcept;
+
+    // program을 컴파일할 때 만든 문서 출력 핀 출처다(3.60b.4절). 쥔 스냅숏의 프로그램이 아니면
+    // null이다(다른 컴파일의 번호로 엉뚱한 노드를 보지 않게 한다).
+    const soundgraph::SoundGraphProbeTable*
+    ProbesFor(const soundgraph::SoundGraphProgram* program) const noexcept;
+
+    // 출처가 바뀔 때마다 다르다. 프로그램 byte가 같아도(Reroute 추가 등) 바뀔 수 있다.
+    uint64 ProbeRevision() const noexcept {
+        return probeRevision_;
+    }
+
+    // 쥔 그래프 스냅숏의 clip·bank 테이블 번호를 에셋 id로 바꾼다. 번호가 테이블 밖이면 null id다.
+    AssetId GraphClip(int64 index) const noexcept;
+    AssetId GraphWaveTableBank(int64 index) const noexcept;
 
 private:
     // 스냅숏을 만들 때 잠깐 열어 읽은 패키지 하나와 그 파일의 지문이다.
@@ -90,6 +129,13 @@ private:
         AssetId id{};
         PackageFingerprint fingerprint{};
     };
+
+    // 다시 만들기의 재료를 비운다.
+    void ForgetGraph() noexcept;
+    // sound가 SoundGraph면 다시 만들기의 재료를 적는다: 참조 배열의 id, 프로그램 byte, 쓰는 에셋의
+    // 상태(hard — 하드 참조로 닿은 패키지, 첫 원소는 sound 자신).
+    Result<void> KeepGraph(EditorPackageSet& packages, AssetId sound,
+                           Span<const AssetId> hard) noexcept;
 
     // 배열을 잠깐 바꾼 열린 그래프 하나와 앞 배열이다.
     struct BorrowedGraph;
@@ -116,6 +162,12 @@ private:
     AssetId sound_{};
     SoundSourceRef playable_;
     Array<Stamp> stamps_;
+    // 다시 만들기의 재료다(그래프가 아니면 graphIds_가 null).
+    UniquePtr<soundgraph::SoundGraphReferenceIds> graphIds_;
+    Array<uint8> graphBytes_;
+    Array<EditorPackageStamp> graphAssets_;
+    soundgraph::SoundGraphProbeTable graphProbes_;
+    uint64 probeRevision_ = 0;
     // 준비하는 동안만 찬다.
     Array<UniquePtr<BorrowedGraph>> borrowed_;
     UniquePtr<soundgraph::SoundGraphNodeRegistry> nodes_;

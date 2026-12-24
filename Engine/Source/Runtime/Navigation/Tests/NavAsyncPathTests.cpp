@@ -664,7 +664,7 @@ TEST(NavAsyncPath_EarlyReturnTickSubmits) {
 }
 
 TEST(NavAsyncPath_ContextSurvivesPoolResize) {
-    // 비동기 문맥이 있는 navmesh의 자리를 키워도 두 문맥이 새 Detour navmesh로 같은 결과를 낸다.
+    // 비동기 문맥이 있는 navmesh의 자리를 키워도 두 문맥이 그대로 같은 결과를 낸다(8.6.2절).
     NavGeometry geometry;
     REQUIRE(AddFloor(geometry, -1000.0, -900.0, 1000.0, -100.0, 0.0));
     NavMesh navMesh =

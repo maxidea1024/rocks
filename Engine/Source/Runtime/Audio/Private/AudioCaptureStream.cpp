@@ -289,15 +289,7 @@ Result<void> AudioCaptureStream::Start() noexcept {
 
     // 콜백이 Running을 보기 전에 상태를 바꾼다(첫 콜백이 Start 안에서 올 수 있다).
     SetState(AudioCaptureState::Running);
-    if (auto started = backend_->Start(); !started) {
-        SetState(AudioCaptureState::Stopped);
-        Log::Warning(LogAudio,
-                     "Audio capture could not start ({Backend}: {Error}, native {Native})",
-                     backendName_, ErrorCodeName(started.Error()), backend_->LastNativeError());
-        return started;
-    }
-
-    return Result<void>::Success();
+    return suspended_ ? Result<void>::Success() : StartBackend();
 }
 
 Result<void> AudioCaptureStream::Stop() noexcept {
@@ -307,8 +299,43 @@ Result<void> AudioCaptureStream::Stop() noexcept {
 
     // backend 계약상 Stop은 실패해도 돌아오면 콜백이 없다(OS 스트림이 돌아도 gate가 막는다). 그래서
     // 상태는 Stopped로 두고 실패만 알린다.
-    auto stopped = backend_->Stop();
+    auto stopped = suspended_ ? Result<void>::Success() : StopBackend();
     SetState(AudioCaptureState::Stopped);
+    return stopped;
+}
+
+void AudioCaptureStream::SetSuspended(bool suspended) noexcept {
+    if (suspended_ == suspended) {
+        return;
+    }
+
+    suspended_ = suspended;
+    if (State() != AudioCaptureState::Running) {
+        return;
+    }
+
+    // 실패는 아래 함수가 알렸다.
+    if (suspended) {
+        (void)StopBackend();
+    } else {
+        (void)StartBackend();
+    }
+}
+
+Result<void> AudioCaptureStream::StartBackend() noexcept {
+    auto started = backend_->Start();
+    if (!started) {
+        SetState(AudioCaptureState::Stopped);
+        Log::Warning(LogAudio,
+                     "Audio capture could not start ({Backend}: {Error}, native {Native})",
+                     backendName_, ErrorCodeName(started.Error()), backend_->LastNativeError());
+    }
+
+    return started;
+}
+
+Result<void> AudioCaptureStream::StopBackend() noexcept {
+    auto stopped = backend_->Stop();
     if (!stopped) {
         Log::Warning(LogAudio,
                      "Audio capture did not stop cleanly ({Backend}: {Error}, native {Native})",

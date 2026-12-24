@@ -108,3 +108,48 @@ class Versioned : SaveData {
         Saves.SaveAndForget(Saves.New<HeroSave>(), "Copy");
     }
 }
+
+class Snapshots : ScriptableComponent {
+    var Data: HeroSave?;
+
+    async fn Good() {
+        let hero = Data ?? return;
+        try Saves.CaptureWorld(hero);
+        let request = Saves.RestoreWorld(hero);
+        try await request;
+    }
+
+    on Disable() {
+        if (let hero = Data) {
+            _ = Saves.CaptureWorld(hero);
+        }
+    }
+
+    on Tick(_: float) {
+        if (let hero = Data) {
+            _ = Saves.CaptureWorld(hero);
+        }
+    }
+
+    fn Dropped() {
+        if (let hero = Data) {
+            Saves.CaptureWorld(hero);
+            Saves.RestoreWorld(hero);
+            _ = Saves.RestoreWorld(hero);
+        }
+    }
+
+    on Start() {
+        if (let hero = Data) {
+            try await Saves.RestoreWorld(hero);
+        }
+    }
+
+    @pure fn Look(): bool {
+        if (let hero = Data) {
+            _ = Saves.CaptureWorld(hero);
+        }
+
+        return true;
+    }
+}

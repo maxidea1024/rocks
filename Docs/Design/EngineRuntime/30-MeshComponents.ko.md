@@ -98,6 +98,7 @@ bounds(UE `CalcBounds` — `:662`):
 한계:
 - 머티리얼 해석과 슬롯 overlay 정리(UE `CleanUpMaterialSlotsOverlayMaterial` — 메시 슬롯 수보다 긴 배열 자르기)는 메시 슬롯 정보가 있는 렌더 proxy 단계에서 한다. 로드 정보가 없을 때 받은 긴 슬롯 overlay 배열은 그때 잘린다.
 - `forcedLodModel`·`minLod`는 범위를 메시 LOD 수로 자르지 않는다(UE도 쓰는 쪽이 자른다).
+- 렌더 장면은 정적 메시를 `RenderLod()`로 그린다. 고정 값이 있으면 그 LOD(메시 LOD 수로 자름), 자동이면 LOD 0이다([MeshEditor 13.3절](../MeshEditor/13-MX5SkeletalPreview.ko.md) MXR17). 화면 크기로 고르는 자동 선택과 `minLod`는 RS1 후속이다.
 
 ### 30.6 시스템 연결
 

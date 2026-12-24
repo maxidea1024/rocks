@@ -1,17 +1,17 @@
 #include "../MiniaudioCapturePermission.h"
 #include "../MiniaudioSupport.h"
+#include "MiniaudioJni.h"
 
 #include <Launch/AndroidActivity.h>
 #include <Platform/Atomics.h>
 
 #include <android/native_activity.h>
 #include <jni.h>
-#include <pthread.h>
 #include <string.h>
 
-// Android 마이크 권한이다(Docs/Design/AudioSystem 3.57.45.7절). NativeActivity(hasCode="false")라
-// onRequestPermissionsResult를 받을 수 없다. 그래서 권한 창이 액티비티를 pause시키고 닫히면
-// resume하는 것으로 답을 판정한다(DecideAndroidMicrophone).
+// Android 마이크 권한이다(Docs/Design/AudioSystem 3.57.45.7절). 액티비티가 플랫폼의
+// NativeActivity라 onRequestPermissionsResult를 받을 수 없다. 그래서 권한 창이 액티비티를
+// pause시키고 닫히면 resume하는 것으로 답을 판정한다(DecideAndroidMicrophone).
 // - query: checkSelfPermission(RECORD_AUDIO)이 GRANTED면 Granted다. 요청 뒤(Pending) pause 계수가
 //   요청 때보다 크고 지금 resumed면 Denied다. 그 전에는 Pending이다.
 // - request: Pending이면 아무것도 하지 않는다. 액티비티가 resumed가 아니면 NotReady(Android 10+
@@ -29,27 +29,12 @@ constexpr jint PermissionGranted = 0;
 constexpr jint GetPermissionsFlag = 0x00001000;
 // requestPermissions 요청 코드다(답을 받지 않으므로 표지일 뿐이다).
 constexpr jint MicrophoneRequestCode = 0x524F;
-// JNI 지역 참조 칸이다(한 호출에서 만드는 지역 참조 상한).
-constexpr jint LocalFrameCapacity = 16;
 
 platform::Atomic<uint32> mark{static_cast<uint32>(AndroidMicrophoneMark::None)};
 // 요청 때의 pause 계수다(UI 스레드가 창을 띄우기 직전에 적는다 — 그 전에는 AndroidUnarmedPauses).
 platform::Atomic<uint64> pausesAtRequest{AndroidUnarmedPauses};
 // JNI 실패 Warning은 한 번만 남긴다(query는 자주 불린다).
 platform::Atomic<uint32> jniFailureReported;
-
-// 이 모듈이 JVM에 붙인 스레드가 끝날 때 떼는 pthread key다(붙인 채 끝나면 JVM이 프로세스를
-// 끝낸다). 값은 JavaVM*다.
-pthread_key_t attachKey;
-pthread_once_t attachKeyOnce = PTHREAD_ONCE_INIT;
-
-void DetachAtThreadExit(void* vm) noexcept {
-    (void)static_cast<JavaVM*>(vm)->DetachCurrentThread();
-}
-
-void CreateAttachKey() noexcept {
-    (void)pthread_key_create(&attachKey, &DetachAtThreadExit);
-}
 
 AndroidMicrophoneMark LoadMark() noexcept {
     return static_cast<AndroidMicrophoneMark>(mark.Load<platform::MemoryOrder::Acquire>());
@@ -66,67 +51,6 @@ void ReportJniFailureOnce(const char* what) noexcept {
                      "undetermined",
                      what);
     }
-}
-
-// 지금 스레드의 JNIEnv다. 붙어 있지 않으면 붙이고 스레드가 끝날 때 뗀다(매 호출 붙였다 떼면 Java
-// Thread 객체가 매번 생긴다). 지역 참조는 한 칸(PushLocalFrame)에 모아 소멸 때 놓는다.
-class JniScope final {
-public:
-    explicit JniScope(ANativeActivity* activity) noexcept {
-        if (activity == nullptr || activity->vm == nullptr) {
-            return;
-        }
-
-        JavaVM* vm = activity->vm;
-        void* env = nullptr;
-        const jint got = vm->GetEnv(&env, JNI_VERSION_1_6);
-        if (got == JNI_EDETACHED) {
-            JNIEnv* attachedEnv = nullptr;
-            if (vm->AttachCurrentThread(&attachedEnv, nullptr) != JNI_OK) {
-                return;
-            }
-
-            (void)pthread_once(&attachKeyOnce, &CreateAttachKey);
-            (void)pthread_setspecific(attachKey, vm);
-            env = attachedEnv;
-        } else if (got != JNI_OK) {
-            return;
-        }
-
-        JNIEnv* candidate = static_cast<JNIEnv*>(env);
-        if (candidate->PushLocalFrame(LocalFrameCapacity) != 0) {
-            candidate->ExceptionClear();
-            return;
-        }
-
-        env_ = candidate;
-    }
-
-    ~JniScope() noexcept {
-        if (env_ != nullptr) {
-            (void)env_->PopLocalFrame(nullptr);
-        }
-    }
-
-    JniScope(const JniScope&) = delete;
-    JniScope& operator=(const JniScope&) = delete;
-
-    JNIEnv* Env() const noexcept {
-        return env_;
-    }
-
-private:
-    JNIEnv* env_ = nullptr;
-};
-
-// JNI 호출 뒤 Java 예외가 있으면 지우고 false다.
-bool NoException(JNIEnv* env) noexcept {
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        return false;
-    }
-
-    return true;
 }
 
 // checkSelfPermission 결과다.

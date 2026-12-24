@@ -47,6 +47,13 @@ Result<void> WidgetCookFail(const CookContext& context, ErrorCode error, uint64 
 
 } // namespace
 
+CookDependencyRule WidgetAssetCookProcessor::ClassifyCookDependency(
+    const AssetIndexEntry&, const TargetProfile&,
+    const PackageDependencyEntry& dependency) const noexcept {
+    return dependency.kind == PackageDependencyKind::Soft ? CookDependencyRule::Follow
+                                                          : CookDependencyRule::Default;
+}
+
 Result<void> WidgetAssetCookProcessor::Cook(CookContext& context) const noexcept {
     ObjectRegistry& objects = *context.registry;
     Allocator& allocator = *context.allocator;

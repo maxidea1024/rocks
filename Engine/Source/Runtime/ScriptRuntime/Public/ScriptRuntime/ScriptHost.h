@@ -505,6 +505,22 @@ public:
         bundleContext_ = context;
     }
 
+    // 객체의 Random stream seed를 묻는 함수다(SL 6.3절 — null handle은 instance 없는 실행의
+    // stream). 객체마다 처음 Random을 쓸 때 한 번 불린다. 사용자 코드를 부르지 않아야 한다.
+    // null(기본)이면 handle 값에서 만든다(World가 없는 host).
+    //
+    // 사용 예:
+    //   host.SetRandomSeedQuery(
+    //       [](void* world, ObjectHandle object) noexcept {
+    //           return static_cast<World*>(world)->RandomSeedOf(object);
+    //       },
+    //       &world);
+    using RandomSeedQuery = uint64 (*)(void* context, ObjectHandle object) noexcept;
+    void SetRandomSeedQuery(RandomSeedQuery query, void* context) noexcept {
+        seedQuery_ = query;
+        seedContext_ = context;
+    }
+
     // VM이 Sparks 클래스 필드의 값을 바꿨을 때(OnFieldWritten — handle은 VM Ref 값, fieldId는 그
     // 필드의 FieldId) 부를 함수다(ScriptRuntime 10절 — runtime이 마커만 켜고 FlushFieldWrites가
     // 통지한다). 할당하지 않고 VM을 다시 부르지 않아야 한다. null이면 버린다.
@@ -876,6 +892,7 @@ public:
                                        StringBuilderBase& reason) noexcept override;
     bool IsAlive(uint64 handle) noexcept override;
     bool IsPendingDestroy(uint64 handle) noexcept override;
+    uint64 RandomSeed(uint64 handle) noexcept override;
     bool IsVisible(uint64 handle, uint64 viewer) noexcept override;
     void ReleaseHeld(uint64 handle) noexcept override;
     LoadState WatchLoad(uint64 request, bool take, sparks::VmLoadOutcome& out) noexcept override;
@@ -1526,6 +1543,8 @@ private:
     void* pendingContext_ = nullptr;
     LifetimeBundleQuery bundleQuery_ = nullptr;
     void* bundleContext_ = nullptr;
+    RandomSeedQuery seedQuery_ = nullptr;
+    void* seedContext_ = nullptr;
     uint64 observeViewer_ = 0;
     FieldWriteSink writeSink_ = nullptr;
     void* writeContext_ = nullptr;

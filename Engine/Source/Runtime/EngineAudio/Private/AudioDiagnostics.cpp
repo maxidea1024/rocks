@@ -250,6 +250,52 @@ Result<void> RunStopCapture(cvar::CommandContext& context) noexcept {
     return Report(context, text);
 }
 
+// 소리 하나의 끄기나 solo를 뒤집는다(3.61.3절).
+Result<void> ToggleAudition(cvar::CommandContext& context, StringView sound, bool solo) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto resolved = audio->ResolveSoundAsset(sound);
+    if (!resolved) {
+        return Result<void>::Failure(resolved.Error());
+    }
+
+    const AssetId asset = resolved.Value();
+    const bool enable = solo ? !audio->Audition().IsSolo(asset) : !audio->Audition().IsMuted(asset);
+    if (auto changed =
+            solo ? audio->SetSoundSolo(asset, enable) : audio->SetSoundMuted(asset, enable);
+        !changed) {
+        return changed;
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    (void)text.TryAppendFormat("{} {} for sound {}\n", solo ? "Solo" : "Mute",
+                               enable ? "on" : "off", asset);
+    return Report(context, text);
+}
+
+Result<void> RunMute(cvar::CommandContext& context, StringView sound) noexcept {
+    return ToggleAudition(context, sound, false);
+}
+
+Result<void> RunSolo(cvar::CommandContext& context, StringView sound) noexcept {
+    return ToggleAudition(context, sound, true);
+}
+
+Result<void> RunClearMutes(cvar::CommandContext& context) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    audio->ClearMutesAndSolos();
+    StringBuilder<> text(context.GetAllocator());
+    (void)text.TryAppend("Cleared sound mutes and solos\n");
+    return Report(context, text);
+}
+
 // 장치 목록 줄 수 상한이다(콘솔 audio.devices).
 constexpr usize ConsoleDeviceListLimit = 32;
 
@@ -359,13 +405,27 @@ constinit cvar::ConsoleCommand AudioDeviceCommand =
     cvar::Command<&RunDevice>("audio.device")
         .Help("Swap the audio output device: audio.device 2, or -1 for the default device");
 
+constinit cvar::ConsoleCommand AudioMuteCommand =
+    cvar::Command<&RunMute>("audio.mute")
+        .Help("Toggle mute for one sound asset: audio.mute /Game/Sounds/Step, or its asset id")
+        .Cheat();
+constinit cvar::ConsoleCommand AudioSoloCommand =
+    cvar::Command<&RunSolo>("audio.solo")
+        .Help("Toggle solo for one sound asset: audio.solo /Game/Sounds/Step, or its asset id")
+        .Cheat();
+constinit cvar::ConsoleCommand AudioClearMutesCommand =
+    cvar::Command<&RunClearMutes>("audio.clearmutes")
+        .Help("Clear every sound mute and solo")
+        .Cheat();
+
 Span<cvar::ConsoleCommand* const> AudioDiagnosticCommands() noexcept {
     static cvar::ConsoleCommand* const Commands[] = {
         &AudioStatsCommand,      &AudioPlaybacksCommand,   &AudioPlaybackCommand,
         &AudioBusesCommand,      &AudioCaptureCommand,     &AudioStopCaptureCommand,
         &AudioDevicesCommand,    &AudioDeviceCommand,      &AudioBeatClocksCommand,
         &AudioModulationCommand, &AudioSignalBusesCommand, &AudioGraphsCommand,
-        &AudioInputsCommand};
+        &AudioInputsCommand,     &AudioMuteCommand,        &AudioSoloCommand,
+        &AudioClearMutesCommand};
     return Span<cvar::ConsoleCommand* const>(Commands, sizeof(Commands) / sizeof(Commands[0]));
 }
 
@@ -406,10 +466,11 @@ Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const n
         mixer.clippedSamples, mixer.nonFiniteSamples, mixer.streamStarvedFrames, mixer.lateCommands,
         mixer.activeBuses);
     const audio::AudioOutputDeviceInfo& device = device_->Info();
-    (void)out.TryAppendFormat("audio device {} null={} swaps={} swapFailures={} lastSwap={}\n",
-                              StringView(device.backendName != nullptr ? device.backendName : ""),
-                              device.usingNull, device.swaps, device.swapFailures,
-                              audio::AudioDeviceSwapReasonName(device.lastSwapReason));
+    (void)out.TryAppendFormat(
+        "audio device {} null={} suspended={} swaps={} swapFailures={} lastSwap={}\n",
+        StringView(device.backendName != nullptr ? device.backendName : ""), device.usingNull,
+        device_->IsSuspended(), device.swaps, device.swapFailures,
+        audio::AudioDeviceSwapReasonName(device.lastSwapReason));
     // 렌더 시간·깨움 지연(3.50.10절): 분위수는 칸 위 끝(%), 넘침 칸은 ">200"이다.
     const audio::AudioRenderTiming timing = device_->RenderTimingSnapshot();
     const auto percent = [&out](uint32 value) noexcept {
@@ -431,9 +492,10 @@ Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const n
         "audio beat clocks={} pending={} pendingPlays={} reschedules={} deferred={} dropped={}\n",
         stats.beatClocks, stats.beatCommandsPending, stats.beatPendingPlays, stats.beatReschedules,
         stats.beatEventsDeferred, stats.beatEventsDropped);
-    (void)out.TryAppendFormat("audio modulation modulators={} mixes={} dropped={} nonFinite={}\n",
-                              stats.controlModulators, stats.controlMixes, stats.modulationDropped,
-                              stats.modulationNonFinite);
+    (void)out.TryAppendFormat(
+        "audio modulation modulators={} mixes={} moving={} dropped={} nonFinite={}\n",
+        stats.controlModulators, stats.controlMixes, stats.movingControlMixes,
+        stats.modulationDropped, stats.modulationNonFinite);
     (void)out.TryAppendFormat(
         "audio signalbus buses={} voices={} followers={} dropped={} channelMismatches={}\n",
         stats.signalBuses, stats.signalBusVoices, stats.signalBusFollowers, stats.signalBusDropped,
@@ -548,7 +610,15 @@ Result<void> AudioEngineSubsystem::DescribeBuses(StringBuilderBase& out) const n
         }
     }
 
-    return out.TryAppendFormat("{} buses\n", busMeters_.Size());
+    for (const AudioSignalBusMeterSample& meter : signalBusMeters_) {
+        (void)out.TryAppendFormat(
+            "signal bus {} channels={} readers={} manual={} peak={} dBFS rms={} dBFS\n", meter.key,
+            meter.channels, meter.readers, meter.manual ? 1 : 0, MeterDb(meter.peak),
+            MeterDb(meter.rms));
+    }
+
+    return out.TryAppendFormat("{} buses, {} signal buses\n", busMeters_.Size(),
+                               signalBusMeters_.Size());
 }
 
 Result<void> AudioEngineSubsystem::StartOutputCapture(float seconds, StringView path) noexcept {
@@ -639,6 +709,11 @@ void AudioEngineSubsystem::CollectDiagnostics(const ControlBatch& batch) noexcep
         (void)busMeters_.TryPushBack(meter);
     }
 
+    signalBusMeters_.Clear();
+    for (const AudioSignalBusMeterSample& meter : batch.signalBusMeters) {
+        (void)signalBusMeters_.TryPushBack(meter);
+    }
+
     if (!capture_ || !(batch.captureCompleted || batch.captureRejected)) {
         return;
     }
@@ -724,14 +799,46 @@ void AudioDeviceContext::DescribeConvolutionOf(const BusEffectState& state,
     }
 }
 
+uint32 AudioDeviceContext::CountEffects(const BusEffectState& state) noexcept {
+    uint32 count = 0;
+    for (uint32 chain = 0; chain < state.chainCount; ++chain) {
+        count += state.chains[chain].count;
+    }
+
+    return count;
+}
+
+uint32 AudioDeviceContext::CountSignalBusReaders(uint32 bus) const noexcept {
+    uint32 count = 0;
+    for (const ClipEntry& entry : clips_) {
+        count += entry.registered && entry.users != 0 && entry.signalBus == bus ? 1u : 0u;
+    }
+
+    for (const SignalFollowerEntry& entry : signalFollowers_) {
+        count += entry.used && entry.bus == bus ? 1u : 0u;
+    }
+
+    for (const SignalListenerEntry& entry : signalListeners_) {
+        count += entry.patch.IsOpen() && entry.patch.bus == bus ? 1u : 0u;
+    }
+
+    for (const GraphPatchEntry& entry : graphPatches_) {
+        count += entry.live && entry.reads && entry.patch.bus == bus ? 1u : 0u;
+    }
+
+    return count;
+}
+
 void AudioDeviceContext::FillDiagnostics(ControlBatch& batch) noexcept {
     // 버스 meter(켰을 때만 — Master 먼저, 키 0, 그 뒤 plan에 든 버스). 읽은 뒤 누적을 새로
     // 시작한다.
     batch.busMeters.Clear();
+    batch.signalBusMeters.Clear();
     if (batch.busMetering) {
         const audio::AudioBusMeter master = mixer_.BusMeter(audio::AudioMixer::MasterBus());
         AudioBusMeterSample masterSample{0, master.peak, master.rms};
         DescribeConvolutionOf(masterEffects_, masterSample);
+        masterSample.effects = CountEffects(masterEffects_);
         (void)batch.busMeters.TryPushBack(masterSample);
         for (const BusEntry& entry : busEntries_) {
             if (entry.key == 0 || !entry.inPlan) {
@@ -741,7 +848,25 @@ void AudioDeviceContext::FillDiagnostics(ControlBatch& batch) noexcept {
             const audio::AudioBusMeter meter = mixer_.BusMeter(entry.handle);
             AudioBusMeterSample sample{entry.key, meter.peak, meter.rms};
             DescribeConvolutionOf(entry.effects, sample);
+            sample.asset = entry.value.asset;
+            sample.effects = CountEffects(entry.effects);
             (void)batch.busMeters.TryPushBack(sample);
+        }
+
+        for (uint32 index = 0; index < signalBuses_.Size(); ++index) {
+            const SignalBusEntry& entry = signalBuses_[index];
+            if (entry.refs == 0) {
+                continue;
+            }
+
+            const audio::AudioBusMeter meter = mixer_.SignalBusMeter(entry.handle);
+            (void)batch.signalBusMeters.TryPushBack({.key = entry.key,
+                                                     .asset = entry.asset,
+                                                     .channels = entry.channels,
+                                                     .manual = entry.manual,
+                                                     .readers = CountSignalBusReaders(index),
+                                                     .peak = meter.peak,
+                                                     .rms = meter.rms});
         }
 
         mixer_.ResetBusMeters();
@@ -791,11 +916,12 @@ const audio::AudioOutputDeviceInfo* AudioEngineSubsystem::OutputDeviceInfo() con
 }
 
 void AudioEngineSubsystem::UpdateDeviceSwap(Engine& engine) noexcept {
-    if (device_ == nullptr || drained_ || !device_->HasBackend()) {
+    if (device_ == nullptr || drained_ || device_->IsSuspended()) {
         return;
     }
 
-    // 끝난 교체를 거둔다(장치 정보 갱신 — 로그는 장치가 남겼다). Null 재시도가 실패하면 간격을
+    // 끝난 교체를 거둔다(장치 정보 갱신 — 로그는 장치가 남겼다). Null로만 연 장치도 멈췄다가 다시
+    // 시작한 결과(3.62.5절)가 온다. Null 재시도가 실패하면 간격을
     // 두 배로(상한 1분), 실 장치로 돌아가면 처음 간격으로 되돌린다(장치 없는 기계에서 열기를
     // 되풀이하는 비용 — 3.50.8절).
     constexpr uint32 MaxDeviceRetryMs = 60000;
@@ -804,11 +930,13 @@ void AudioEngineSubsystem::UpdateDeviceSwap(Engine& engine) noexcept {
         device_->Info().lastSwapReason == audio::AudioDeviceSwapReason::Retry) {
         deviceRetryMs_ =
             deviceRetryMs_ * 2 < MaxDeviceRetryMs ? deviceRetryMs_ * 2 : MaxDeviceRetryMs;
-    } else if (finished == audio::AudioDeviceSwapStatus::Succeeded) {
+    } else if (finished == audio::AudioDeviceSwapStatus::Succeeded && !device_->Info().usingNull) {
+        // 멈췄던 Null을 다시 시작한 것은 실 장치로 돌아간 것이 아니다.
         deviceRetryMs_ = 0;
     }
 
-    if (finished != audio::AudioDeviceSwapStatus::Idle || device_->IsSwapping()) {
+    if (finished != audio::AudioDeviceSwapStatus::Idle || device_->IsSwapping() ||
+        !device_->HasBackend()) {
         return;
     }
 
@@ -832,8 +960,9 @@ void AudioEngineSubsystem::UpdateDeviceSwap(Engine& engine) noexcept {
             deviceRetryMs_ = static_cast<uint32>(retryMs);
         }
 
-        if (now - deviceRetryNanoseconds_ >=
-            static_cast<uint64>(deviceRetryMs_) * NanosecondsPerMillisecondSwap) {
+        if (retryDeviceNow_ ||
+            now - deviceRetryNanoseconds_ >=
+                static_cast<uint64>(deviceRetryMs_) * NanosecondsPerMillisecondSwap) {
             deviceRetryNanoseconds_ = now;
             reason = audio::AudioDeviceSwapReason::Retry;
         }
@@ -855,6 +984,7 @@ void AudioEngineSubsystem::UpdateDeviceSwap(Engine& engine) noexcept {
         }
     }
 
+    retryDeviceNow_ = false;
     if (reason == audio::AudioDeviceSwapReason::None) {
         return;
     }

@@ -26,6 +26,9 @@ public:
     // 버스·patch 값을 [0, 1]로 자를지다(UE bClampToNormalizedRange).
     ROCKS_PROPERTY(Edit, Category = "General") bool clampToNormalizedRange = true;
 
+    // 믹스 필터(ControlMixFilter::parameterKey)가 견주는 키다. 에셋 id에서 나온다(3.60c.4절).
+    uint64 Key() const noexcept;
+
     // 스냅숏 값이다(검사는 ValidateControlParameter — 호출자가 한다).
     virtual audio::ControlParameterValues Values() const noexcept;
 

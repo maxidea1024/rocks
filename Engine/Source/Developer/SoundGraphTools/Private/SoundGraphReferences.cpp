@@ -47,6 +47,53 @@ Result<void> CollectSoundGraphReferenceIds(const nodegraph::GraphDocument& docum
     return CollectSoundGraphSignalBusIds(document, allocator, out.signalBuses, patches);
 }
 
+namespace {
+
+bool ContainsAll(const Array<Guid>& held, const Array<Guid>& ids) noexcept {
+    for (const Guid& id : ids) {
+        bool found = false;
+        for (const Guid& each : held) {
+            found = found || each == id;
+        }
+
+        if (!found) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+bool SoundGraphReferenceIds::Contains(const SoundGraphReferenceIds& other) const noexcept {
+    return ContainsAll(clips, other.clips) && ContainsAll(waveTableBanks, other.waveTableBanks) &&
+           ContainsAll(modulators, other.modulators) &&
+           ContainsAll(modulationParameters, other.modulationParameters) &&
+           ContainsAll(signalBuses, other.signalBuses);
+}
+
+Result<void> SoundGraphTableIds(const SoundGraph& graph, ObjectRegistry& registry,
+                                const ObjectAccessContext& access,
+                                SoundGraphReferenceIds& out) noexcept {
+    if (auto listed = SoundGraphClipTableIds(graph, registry, access, out.clips); !listed) {
+        return listed;
+    }
+
+    if (auto listed = SoundGraphWaveTableBankTableIds(graph, registry, access, out.waveTableBanks);
+        !listed) {
+        return listed;
+    }
+
+    if (auto listed = SoundGraphModulationTableIds(graph, registry, access, out.modulators,
+                                                   out.modulationParameters);
+        !listed) {
+        return listed;
+    }
+
+    return SoundGraphSignalBusTableIds(graph, registry, access, out.signalBuses);
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace {

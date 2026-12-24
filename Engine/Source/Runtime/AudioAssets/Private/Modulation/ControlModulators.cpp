@@ -65,12 +65,21 @@ Result<void> ResolveControlParameter(const ObjectRef<ControlParameter>& ref,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    out = resolved.Value().Get().Value()->Values();
-    key = AudioObjectKey(ref.Handle());
+    const ControlParameter& parameter = *resolved.Value().Get().Value();
+    out = parameter.Values();
+    key = parameter.Key();
     return audio::ValidateControlParameter(out);
 }
 
 } // namespace
+
+uint64 ControlModulator::Key() const noexcept {
+    return AudioObjectKey(*this);
+}
+
+uint64 ControlParameter::Key() const noexcept {
+    return AudioObjectKey(*this);
+}
 
 Result<ControlModulatorRef>
 ControlModulator::MakeRef(Allocator& allocator, ObjectRegistry& registry,
@@ -82,7 +91,8 @@ ControlModulator::MakeRef(Allocator& allocator, ObjectRegistry& registry,
     }
 
     ControlModulatorData& data = *made.Value().Get();
-    data.key = AudioObjectKey(Handle());
+    data.key = Key();
+    data.asset = Id();
     data.serial = NextControlModulationSerial();
     CopyModulationName(registry, access, Handle(), allocator, data.name, MaxControlNameBytes,
                        data.nameBytes);
@@ -171,6 +181,17 @@ Result<void> ControlBus::FillModulator(ControlModulatorData& out, Allocator& all
     return Result<void>::Success();
 }
 
+audio::ControlLfoSettings ControlLfo::Values() const noexcept {
+    return {.shape = static_cast<audio::ControlLfoShape>(shape),
+            .exponentialFactor = exponentialFactor,
+            .width = width,
+            .amplitude = amplitude,
+            .frequency = frequency,
+            .offset = offset,
+            .phase = phase,
+            .looping = looping};
+}
+
 Result<void> ControlLfo::FillModulator(ControlModulatorData& out, Allocator& allocator,
                                        ObjectRegistry& registry,
                                        const ObjectAccessContext& access) const noexcept {
@@ -179,19 +200,17 @@ Result<void> ControlLfo::FillModulator(ControlModulatorData& out, Allocator& all
     (void)access;
     out.kind = ControlModulatorKind::Lfo;
     out.bypass = bypass;
-    if (static_cast<uint32>(shape) > static_cast<uint32>(LfoShape::RandomSampleHold)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    out.lfo.shape = static_cast<audio::ControlLfoShape>(shape);
-    out.lfo.exponentialFactor = exponentialFactor;
-    out.lfo.width = width;
-    out.lfo.amplitude = amplitude;
-    out.lfo.frequency = frequency;
-    out.lfo.offset = offset;
-    out.lfo.phase = phase;
-    out.lfo.looping = looping;
+    // 값의 범위는 MakeRef가 검사한다.
+    out.lfo = Values();
     return Result<void>::Success();
+}
+
+audio::ControlAdSettings ControlAdEnvelope::Values() const noexcept {
+    return {.attackSeconds = attackTime,
+            .decaySeconds = decayTime,
+            .attackCurve = attackCurve,
+            .decayCurve = decayCurve,
+            .looping = looping};
 }
 
 Result<void> ControlAdEnvelope::FillModulator(ControlModulatorData& out, Allocator& allocator,
@@ -202,11 +221,7 @@ Result<void> ControlAdEnvelope::FillModulator(ControlModulatorData& out, Allocat
     (void)access;
     out.kind = ControlModulatorKind::AdEnvelope;
     out.bypass = bypass;
-    out.ad.attackSeconds = attackTime;
-    out.ad.decaySeconds = decayTime;
-    out.ad.attackCurve = attackCurve;
-    out.ad.decayCurve = decayCurve;
-    out.ad.looping = looping;
+    out.ad = Values();
     return Result<void>::Success();
 }
 

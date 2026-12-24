@@ -80,6 +80,11 @@ public:
     // 스레드 방식: 멈추고 Join한다. 시작하지 않았으면 아무 일도 하지 않는다.
     void Stop() noexcept;
 
+    // 출력 장치를 일부러 멈춰 둔 동안이다(앱이 뒤로 감 — 3.62.5절). 켜 두면 링이 찬 AudioRT가
+    // 깨우기를 끝없이 기다리고 stalledWaits를 세지 않는다. 장치를 다시 시작하기 전에 끈다. 어느
+    // 스레드에서든 부른다.
+    void SetOutputPaused(bool paused) noexcept;
+
     // 수동 방식(그리고 AudioRT 루프): 명령을 꺼내 넣고 링에 빈 칸이 있는 동안 렌더한다. 실시간 FP
     // 환경 안에서 부른다(스레드 방식은 루프가 그렇게 한다).
     void RenderAvailable() noexcept;
@@ -121,6 +126,7 @@ private:
     platform::Thread thread_;
     platform::ManualResetEvent started_;
     platform::Atomic<uint32> stopRequested_;
+    platform::Atomic<uint32> outputPaused_;
     platform::Atomic<uint32> running_;
     platform::Atomic<uint32> priorityKnown_;
     platform::Atomic<uint32> appliedPriority_;

@@ -9,7 +9,7 @@
 | 이번(PH11) | 나중 |
 |---|---|
 | float·double 위치 build의 비용·정밀도 측정 도구와 결과(PH11a) | 서버 다중 physics system·region 사이 body 이관·band 질의 병합(16.5절 — 전용 서버, 네트워크 단계) |
-| 판정과 그에 따른 전환(PH11b): double이면 build 정의·어댑터·시험을 바꾸고, float이면 client region 원점 이동 설계로 넘어간다 | World Partition cell 크기에 묶인 region grid(16.5절 — World Partition이 아직 없다) |
+| 판정과 그에 따른 전환(PH11b): double이면 build 정의·어댑터·시험을 바꾸고, float이면 client region 원점 이동 설계로 넘어간다 | World Partition cell 크기에 묶인 region grid(16.5절). 서버 다중 system 단계에서 만들고, cell 크기는 `World::WithWorldSettings<WorldSettings>`로 `streaming.mainGrid`·`additionalGrids`에서 읽는다([WorldStreaming 2.2절](../WorldStreaming/02-DataModel.ko.md)) |
 | | PC07의 epoch 위반·handoff 접촉 누락 시험(서버 다중 system이 있어야 한다) |
 
 ## 10.2 UE 5.8

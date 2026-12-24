@@ -2,8 +2,9 @@
 
 namespace rocks::ui {
 
-ScreenSwitcher::ScreenSwitcher(ObjectRegistry& objects, uint32 user) noexcept
-    : ScreenContainer(objects, user, Order::Switcher) {
+ScreenSwitcher::ScreenSwitcher(ObjectRegistry& objects, uint32 user,
+                               ObjectHandle owningWidget) noexcept
+    : ScreenContainer(objects, user, Order::Switcher, owningWidget) {
 }
 
 Result<void> ScreenSwitcher::SetActivePage(usize index) noexcept {

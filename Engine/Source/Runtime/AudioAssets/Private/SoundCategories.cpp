@@ -68,6 +68,7 @@ SoundCategoryProperties PropertiesOf(const SoundCategory& category) noexcept {
 Result<void> FillLink(const SoundCategory& category, Allocator& allocator, ObjectRegistry& registry,
                       const ObjectAccessContext& access, SoundCategoryLink& link) noexcept {
     link.key = AudioObjectKey(category.Handle());
+    link.asset = category.Id();
     link.properties = PropertiesOf(category);
     if (auto valid = ValidateProperties(link.properties); !valid) {
         return valid;

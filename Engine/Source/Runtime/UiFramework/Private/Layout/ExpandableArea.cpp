@@ -100,8 +100,11 @@ Result<void> ExpandableArea::Initialize(Args&& args) noexcept {
             {.content = bodySlot.Value(), .padding = style_.bodyPadding});
     }
 
-    if (built && args.bodyBrush) {
-        built = bodyFrame.Value()->SetStyleBrush(*args.bodyBrush);
+    // 본문 brush가 없으면 본문 틀은 칠하지 않는다(UE BodyBorderImage의 기본은 null이다). 비워 두면
+    // Frame의 기본 brush가 흰 사각형을 그려 전체 테두리를 덮는다.
+    if (built) {
+        built =
+            bodyFrame.Value()->SetStyleBrush(args.bodyBrush ? *args.bodyBrush : StyleBrush::None());
     }
 
     if (built) {

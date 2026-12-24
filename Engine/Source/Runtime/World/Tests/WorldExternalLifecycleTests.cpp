@@ -12,6 +12,7 @@
 #include <World/World.h>
 #include <World/WorldCreationPermit.h>
 #include <World/WorldLog.h>
+#include <World/WorldSaveSource.h>
 #include <World/WorldTypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -407,6 +408,45 @@ constexpr ExternalTickDefaults PriorityTickDefaults{ExternalTickPrioritySet,
 constexpr ExternalTickDefaults ComponentTickDefaults{ExternalTickPhaseSet | ExternalTickPrioritySet,
                                                      ExternalTickPhase::PreRender, 0.0, -2};
 
+// 게임이 파괴했다는 알림만 센다.
+class DestroyCounter final : public WorldSaveSource {
+public:
+    Result<void> OnMainLevelPreparing(World&, AssetId) noexcept override {
+        return Result<void>::Success();
+    }
+
+    bool HasSavedValues() const noexcept override {
+        return false;
+    }
+
+    bool IsRespawning() const noexcept override {
+        return false;
+    }
+
+    Result<void> ApplySavedValues(ConstructionContext&,
+                                  Span<const StagedSavedActor>) noexcept override {
+        return Result<void>::Success();
+    }
+
+    SavedActorArrival OnActorArriving(World&, ObjectHandle, const Guid&) noexcept override {
+        return {};
+    }
+
+    void OnLevelReady(World&, ObjectHandle) noexcept override {
+    }
+
+    void OnPrefabSpawned(World&, const SpawnedPrefabInstance&) noexcept override {
+    }
+
+    void OnActorDestroyed(World&, ObjectHandle, const Guid& entity) noexcept override {
+        ++count;
+        last = entity;
+    }
+
+    uint32 count = 0;
+    Guid last;
+};
+
 struct Fixture {
     explicit Fixture(WorldKind kind = WorldKind::Game) noexcept
         : types(allocator), modules(types, allocator) {
@@ -556,6 +596,30 @@ struct Fixture {
 
     bool Start() noexcept {
         return world->Initialize().IsOk() && world->BeginPlay().IsOk();
+    }
+
+    // AdoptActors로 넣을 Actor를 만든다.
+    bool Build(char tag, RootRef<Object>& out) noexcept {
+        auto permit = world->BeginExternalCreation();
+        if (!permit) {
+            return false;
+        }
+
+        auto context = permit.Value().CreateContext(allocator);
+        if (!context) {
+            return false;
+        }
+
+        nextTag = tag;
+        auto actor = context.Value()->Create<Actor>(KindId(Kind::ActorSetup));
+        if (!actor) {
+            return false;
+        }
+
+        const ObjectHandle roots[] = {actor.Value()};
+        return context.Value()
+            ->Commit(Span<const ObjectHandle>(roots, 1), Span<RootRef<Object>>(&out, 1))
+            .IsOk();
     }
 
     bool Tick() noexcept {
@@ -1056,31 +1120,8 @@ TEST(ExternalLifecycle_AdoptActors) {
     REQUIRE(fixture.registered && fixture.world);
     World& world = *fixture.world;
     REQUIRE(fixture.Start());
-    auto build = [&](char tag, RootRef<Object>& out) noexcept {
-        auto permit = world.BeginExternalCreation();
-        if (!permit) {
-            return false;
-        }
-
-        auto context = permit.Value().CreateContext(fixture.allocator);
-        if (!context) {
-            return false;
-        }
-
-        nextTag = tag;
-        auto actor = context.Value()->Create<Actor>(KindId(Kind::ActorSetup));
-        if (!actor) {
-            return false;
-        }
-
-        const ObjectHandle roots[] = {actor.Value()};
-        return context.Value()
-            ->Commit(Span<const ObjectHandle>(roots, 1), Span<RootRef<Object>>(&out, 1))
-            .IsOk();
-    };
-
     RootRef<Object> held[1];
-    REQUIRE(build('a', held[0]));
+    REQUIRE(fixture.Build('a', held[0]));
     const Guid ids[] = {Guid{0xE1, 1}};
     ActorAdoptGroup group;
     group.actorCount = 1;
@@ -1097,7 +1138,7 @@ TEST(ExternalLifecycle_AdoptActors) {
     REQUIRE(fixture.Tick());
 
     RootRef<Object> failing[1];
-    REQUIRE(build('b', failing[0]));
+    REQUIRE(fixture.Build('b', failing[0]));
     const Guid failingIds[] = {Guid{0xE1, 2}};
     options.entityIds = failingIds;
     control.faultEnable = 'b';
@@ -1108,6 +1149,43 @@ TEST(ExternalLifecycle_AdoptActors) {
     REQUIRE(fixture.Tick());
     CHECK(LogIs("babAbebEbxbDbd"));
     REQUIRE(world.Shutdown());
+}
+
+// 켜다가 실패한 묶음의 Actor는 게임이 지운 것이 아니다. 먼저 켜진 형제도 그렇다. 그래야 레벨이 다시
+// 올라올 때 새로 만든다(Docs/Design/SaveGame.ko.md 7.1절 SV-D28).
+TEST(ExternalLifecycle_EnableFaultIsNotAGameDestroy) {
+    DestroyCounter source;
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize() && world.SetSaveSource(&source) && world.BeginPlay());
+    RootRef<Object> held[2];
+    REQUIRE(fixture.Build('a', held[0]) && fixture.Build('b', held[1]));
+    const Guid ids[] = {Guid{0xE2, 1}, Guid{0xE2, 2}};
+    ActorAdoptGroup group;
+    group.actorCount = 2;
+    ActorAdoptOptions options;
+    options.entityIds = ids;
+    options.groups = Span<const ActorAdoptGroup>(&group, 1);
+    options.fromLevel = true;
+    control.faultEnable = 'b';
+    auto failed = world.AdoptActors(held, options);
+    REQUIRE(failed && failed.Value().failedGroups == 1);
+    CHECK(Logged('a', 'E'));
+    REQUIRE(fixture.Tick());
+    CHECK(source.count == 0);
+
+    control.faultEnable = 0;
+    RootRef<Object> kept[1];
+    REQUIRE(fixture.Build('c', kept[0]));
+    const Guid keptIds[] = {Guid{0xE2, 3}};
+    group.actorCount = 1;
+    options.entityIds = keptIds;
+    REQUIRE(world.AdoptActors(kept, options));
+    REQUIRE(world.DestroyActor(world.FindActorByEntityId(keptIds[0])));
+    CHECK(source.count == 1 && source.last == keptIds[0]);
+    REQUIRE(fixture.Tick() && world.Shutdown());
+    CHECK(source.count == 1);
 }
 
 // 편집 World는 C++ 게임 hook과 같이 통로도 부르지 않는다.

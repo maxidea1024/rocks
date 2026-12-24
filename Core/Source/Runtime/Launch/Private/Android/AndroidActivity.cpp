@@ -3,6 +3,7 @@
 #include <Launch/AndroidActivity.h>
 #include <Launch/Application.h>
 #include <Platform/ApkFile.h>
+#include <Platform/AppLifecycle.h>
 #include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
 #include <Platform/Path.h>
@@ -273,8 +274,10 @@ void RunGameThread(void*) noexcept {
 
 void OnDestroy(ANativeActivity*) noexcept {
     // 본문이 아직 돌면 종료 요청 다리로 끝내고 기다린다. 같은 프로세스에서 onCreate가 다시 불릴 수
-    // 있는데 정적 상태는 재진입을 전제로 하지 않으므로 프로세스를 끝낸다(AD8).
+    // 있는데 정적 상태는 재진입을 전제로 하지 않으므로 프로세스를 끝낸다(AD8). 뒤로 가 자고 있는
+    // 게임 루프는 이벤트가 깨운다.
     launch::RequestTermination();
+    platform::PostAppLifecycleEvent(platform::AppLifecycleEvent::WillTerminate);
     if (state->gameThread.IsJoinable() && state->gameThread.Join() != ThreadStatus::Success) {
         platform::Fatal("Rocks Android: the game thread could not be joined");
     }
@@ -307,6 +310,8 @@ void OnNativeWindowResized(ANativeActivity*, ANativeWindow* window) noexcept {
 }
 
 void OnWindowFocusChanged(ANativeActivity*, int hasFocus) noexcept {
+    platform::PostAppLifecycleEvent(hasFocus != 0 ? platform::AppLifecycleEvent::Activated
+                                                  : platform::AppLifecycleEvent::Deactivated);
     LockGuard guard(state->mutex);
     state->focused = hasFocus != 0;
     if (state->listener != nullptr) {
@@ -331,7 +336,7 @@ void OnInputQueueDestroyed(ANativeActivity*, AInputQueue* queue) noexcept {
     state->inputQueue = nullptr;
 }
 
-// 수명 콜백이다. 앱 수명 큐(PlatformLayer)는 오디오 AU9에서 연결하고, 지금은 기록만 한다.
+// 수명 콜백이다. 앱 수명 큐(<Platform/AppLifecycle.h>)에 넣으면 호스트가 게임 스레드에서 꺼낸다.
 void OnStart(ANativeActivity*) noexcept {
     Log::Info(LogAndroidActivity, "Activity started");
 }
@@ -339,6 +344,7 @@ void OnStart(ANativeActivity*) noexcept {
 void OnResume(ANativeActivity*) noexcept {
     (void)state->resumes.FetchAdd<platform::MemoryOrder::Release>(1);
     state->resumed.Store<platform::MemoryOrder::Release>(1);
+    platform::PostAppLifecycleEvent(platform::AppLifecycleEvent::EnteredForeground);
     Log::Info(LogAndroidActivity, "Activity resumed");
 }
 
@@ -347,6 +353,7 @@ void OnPause(ANativeActivity*) noexcept {
     // 뒤다).
     (void)state->pauses.FetchAdd<platform::MemoryOrder::Release>(1);
     state->resumed.Store<platform::MemoryOrder::Release>(0);
+    platform::PostAppLifecycleEvent(platform::AppLifecycleEvent::EnteredBackground);
     Log::Info(LogAndroidActivity, "Activity paused");
 }
 
@@ -397,6 +404,7 @@ void OnStop(ANativeActivity*) noexcept {
 }
 
 void OnLowMemory(ANativeActivity*) noexcept {
+    platform::PostAppLifecycleEvent(platform::AppLifecycleEvent::LowMemory);
     Log::Warning(LogAndroidActivity, "The system reported low memory");
 }
 

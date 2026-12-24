@@ -41,12 +41,21 @@ public:
         lastDestruct = ++sequence;
     }
 
+    void OnHostAttached() noexcept override {
+        ++attaches;
+        lastAttach = ++sequence;
+        attachedToApplication = Application::Find(*CachedElement()) != nullptr;
+    }
+
     uint32 constructs = 0;
     uint32 destructs = 0;
+    uint32 attaches = 0;
+    bool attachedToApplication = false;
     // hook 순서를 보려는 순번이다(마지막 Construct·Destruct가 몇 번째 hook이었는지).
     uint32 sequence = 0;
     uint32 lastConstruct = 0;
     uint32 lastDestruct = 0;
+    uint32 lastAttach = 0;
 };
 
 struct LifecycleBench {
@@ -186,6 +195,56 @@ TEST(UiWidget_RebuildBeforeTheNextFrameFinishesThePendingDestructFirst) {
     widget.ReleaseElements();
     CHECK(widget.constructs == 2 && widget.destructs == 2);
     app.Shutdown();
+}
+
+// OnHostAttached는 앱이 있는 트리에 붙을 때마다 배치 전에 한 번 돌고, Construct만 된 동안이나
+// 해제된 뒤에는 돌지 않는다(Docs/Design/UiToolkit/53-Ut6Completion/53.09-Uh4Design.ko.md 53.9.5절
+// 4항).
+TEST(UiWidget_HostAttachedRunsOncePerAttachBeforeLayout) {
+    SystemAllocator allocator;
+    LifecycleBench bench(allocator);
+    REQUIRE(RegisterWidgetTypes(bench.modules));
+    auto token = RegisterNativeClass<LifecycleProbe>(bench.types);
+    REQUIRE(token);
+    const auto access = bench.objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    Application first(allocator);
+    Application second(allocator);
+    auto made = bench.objects.NewObject<LifecycleProbe>(access, ObjectTypeIdOf<LifecycleProbe>());
+    REQUIRE(made);
+    auto probe = bench.objects.ResolveForWrite<LifecycleProbe>(access, made.Value().Handle());
+    REQUIRE(probe);
+    auto& widget = *probe.Value().Get().Value();
+    auto live = widget.TakeElement(bench.objects);
+    REQUIRE(live);
+    CHECK(widget.constructs == 1 && widget.attaches == 0);
+
+    // 붙는 통지 안이 아니라 다음 배치 전에 돈다.
+    first.SetRoot(live.Value());
+    CHECK(widget.attaches == 0);
+    REQUIRE(first.PrepareLayout(LifecycleViewport, 1));
+    CHECK(widget.attaches == 1);
+    CHECK(widget.attachedToApplication);
+    CHECK(widget.lastConstruct < widget.lastAttach);
+    REQUIRE(first.PrepareLayout(LifecycleViewport, 1));
+    CHECK(widget.attaches == 1);
+
+    // 다른 앱으로 옮기면 다시 돈다.
+    first.SetRoot({});
+    second.SetRoot(live.Value());
+    REQUIRE(second.PrepareLayout(LifecycleViewport, 1));
+    CHECK(widget.attaches == 2);
+    CHECK(widget.constructs == 1 && widget.destructs == 0);
+
+    // 붙은 뒤 배치 전에 해제한 위젯에는 알리지 않는다.
+    second.SetRoot({});
+    first.SetRoot(live.Value());
+    widget.ReleaseElements();
+    REQUIRE(first.PrepareLayout(LifecycleViewport, 1));
+    CHECK(widget.attaches == 2);
+    CHECK(widget.destructs == 1);
+    first.Shutdown();
+    second.Shutdown();
 }
 
 TEST(UiWidget_ElementDroppedBeforeAnyApplicationSkipsDestruct) {

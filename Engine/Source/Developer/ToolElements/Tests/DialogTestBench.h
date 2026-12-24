@@ -1,9 +1,10 @@
 #pragma once
 
+#include "../../../Runtime/UiFramework/Tests/BasicsBench.h"
+
 #include <Input/InputTypes.h>
 #include <UiCore/ModalWindowService.h>
 #include <UiFramework/Layout/SizeBox.h>
-#include <UiFramework/Tests/BasicsBench.h>
 
 // 대화상자 시험 공용 틀이다(Docs/Design/UiToolkit 41.3절 a3b). 모달 서비스는 가짜다 — 연 내용을
 // 두 번째 Application(대화상자 창)의 루트로 두고 열림·닫힘을 센다.

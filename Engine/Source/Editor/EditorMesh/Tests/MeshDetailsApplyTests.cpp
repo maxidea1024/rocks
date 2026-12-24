@@ -268,10 +268,10 @@ TEST(MeshDetailsApply_LodSettingsRows) {
     REQUIRE(details.ready);
     const uint64 category = details.CategoryOf("LOD Settings");
     REQUIRE(category != 0u);
-    const StringView tags[] = {"LODGroup",     "MinLOD",         "NumStreamedLODs",
+    const StringView tags[] = {"LODGroup",     "LODImport",      "MinLOD",      "NumStreamedLODs",
                                "NumberOfLODs", "AutoComputeLOD", "ApplyChanges"};
-    REQUIRE(details.Source().ChildCount(category) == 6u);
-    for (uint32 index = 0; index < 6; ++index) {
+    REQUIRE(details.Source().ChildCount(category) == 7u);
+    for (uint32 index = 0; index < 7; ++index) {
         const uint64 row = details.SettingsKey(tags[index]);
         CHECK(row != 0u);
         CHECK(details.Source().ChildKey(category, index) == row);
@@ -281,6 +281,8 @@ TEST(MeshDetailsApply_LodSettingsRows) {
     CHECK(details.SettingsKey("minLod") == 0u);
     CHECK(details.SettingsKey("autoComputeLodScreenSize") == 0u);
     CHECK(details.RowEnabled(details.SettingsKey("LODGroup")));
+    // LOD 임포트가 없는 창이면 콤보가 꺼진다.
+    CHECK(!details.RowEnabled(details.SettingsKey("LODImport")));
     CHECK(!details.RowEnabled(details.SettingsKey("MinLOD")));
     CHECK(!details.RowEnabled(details.SettingsKey("NumStreamedLODs")));
     CHECK(!details.RowEnabled(details.SettingsKey("NumberOfLODs")));

@@ -19,7 +19,7 @@ class HeroSave : public SaveData {
 
 public:
     explicit HeroSave(Allocator& allocator) noexcept
-        : title(allocator), chests(allocator), unlocked(allocator) {
+        : SaveData(allocator), title(allocator), chests(allocator), unlocked(allocator) {
     }
 
     // OnLoaded를 부르지 않았음을 뜻한다.

@@ -53,6 +53,9 @@ public:
     // 거짓이면 한 주기 뒤 마지막 값을 유지한다.
     ROCKS_PROPERTY(Edit, Category = "Modulation", EnableIf = "!bypass") bool looping = true;
 
+    // 엔진이 쓰는 설정 값이다(bypass 제외). 검사하지 않는다(audio::ValidateControlLfo).
+    audio::ControlLfoSettings Values() const noexcept;
+
 protected:
     Result<void> FillModulator(ControlModulatorData& out, Allocator& allocator,
                                ObjectRegistry& registry,

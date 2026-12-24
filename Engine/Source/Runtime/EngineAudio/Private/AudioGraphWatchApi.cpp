@@ -95,6 +95,7 @@ Result<GraphOutputWatch> AudioEngineSubsystem::WatchGraphOutput(PlaybackHandle h
     command.type = ControlCommandType::WatchGraphOutput;
     command.handle = handle;
     command.graphInput = output;
+    command.graphProgram = playback->graph.Get();
     command.graphWatch = watch;
     if (!current_->commands.TryPushBack(Move(command))) {
         return Watched::Failure(ErrorCode::OutOfMemory);

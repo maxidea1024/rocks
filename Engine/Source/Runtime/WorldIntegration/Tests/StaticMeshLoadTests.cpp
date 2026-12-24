@@ -1783,6 +1783,7 @@ TEST(MeshCollision_ReadConvertsSimpleShapes) {
 
     StaticMesh empty(allocator);
     REQUIRE(ReadStaticMeshLoadInfo(empty, nullptr, info));
+    CHECK(info.renderLodCount == 0);
     CHECK(info.collisionElements.IsEmpty() && info.deferredConvexes == 0);
     CHECK(info.complexity == CollisionComplexity::Default);
     REQUIRE(info.clothEnvironment);

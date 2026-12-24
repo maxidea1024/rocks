@@ -80,7 +80,8 @@ AudioVoiceRoute RouteTo(AudioBusHandle bus) noexcept {
     return route;
 }
 
-void Play(OfflineAudioRender& rig, AudioClipId clip, const AudioVoiceRoute& route) noexcept {
+AudioVoiceHandle Play(OfflineAudioRender& rig, AudioClipId clip,
+                      const AudioVoiceRoute& route) noexcept {
     auto voice = rig.Mixer().AcquireVoice();
     if (!voice) {
         platform::Fatal("Audio diagnostics test voice was not acquired");
@@ -90,6 +91,8 @@ void Play(OfflineAudioRender& rig, AudioClipId clip, const AudioVoiceRoute& rout
     if (!play || !rig.Submit(play.Value())) {
         platform::Fatal("Audio diagnostics test play was rejected");
     }
+
+    return voice.Value();
 }
 
 Array<float> Render(OfflineAudioRender& rig, uint32 blocks, Allocator& allocator) noexcept {
@@ -198,6 +201,36 @@ TEST(Audio_MixerDiagnostics_MeterRmsOfRamp) {
     const AudioBusMeter master = mixer.BusMeter(AudioMixer::MasterBus());
     CHECK(master.peak == peak);
     CHECK(Near(master.rms, expected));
+}
+
+// voice 크기: 기본 꺼짐이고, 켜면 앞서 읽은 뒤의 최대 표본이다. 읽으면 0부터 다시 잰다. 옛
+// generation·범위 밖은 0이다.
+TEST(Audio_MixerDiagnostics_VoicePeak) {
+    SystemAllocator allocator;
+    const Signals signals;
+    OfflineAudioRender rig = MakeRig(allocator);
+    AudioMixer& mixer = rig.Mixer();
+    const AudioVoiceHandle voice =
+        Play(rig, RegisterMono(mixer, signals.ones), AudioMixer::MasterRoute());
+    (void)Render(rig, 1, allocator);
+    CHECK(mixer.TakeVoicePeak(voice) == 0.0f);
+
+    mixer.SetVoiceMetering(true);
+    (void)Render(rig, 1, allocator);
+    CHECK(Near(mixer.TakeVoicePeak(voice), 1.0f));
+    CHECK(mixer.TakeVoicePeak(voice) == 0.0f);
+    (void)Render(rig, 1, allocator);
+    AudioVoiceHandle stale = voice;
+    ++stale.generation;
+    CHECK(mixer.TakeVoicePeak(stale) == 0.0f);
+    AudioVoiceHandle outside = voice;
+    outside.index = MaxMixerVoices;
+    CHECK(mixer.TakeVoicePeak(outside) == 0.0f);
+    CHECK(Near(mixer.TakeVoicePeak(voice), 1.0f));
+
+    mixer.SetVoiceMetering(false);
+    (void)Render(rig, 1, allocator);
+    CHECK(mixer.TakeVoicePeak(voice) == 0.0f);
 }
 
 // 캡처는 최종 출력(교차)과 bit까지 같고 블록 중간에서 끝나며, 다 차면 더 쓰지 않는다. 진행 중에는

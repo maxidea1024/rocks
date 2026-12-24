@@ -588,6 +588,43 @@ TEST(NavLevelData_TakeTileAndRestore) {
     CHECK(copy.Value().TileCount() == tiles);
 }
 
+// 틀만 열기는 tile 내용을 보지 않는다(8.6.1절). 내용은 tile마다 따로 가린다. 틀의 손상은 둘 다
+// 거부한다.
+TEST(NavLevelData_FrameLeavesTileContents) {
+    Result<NavMesh> built = BuildLevel();
+    REQUIRE(built);
+    Result<Array<uint8>> bytes = Write(built.Value(), LevelBounds);
+    REQUIRE(bytes);
+    Array<uint8>& data = bytes.Value();
+    Result<NavLevelData> whole = NavLevelData::Open(data.View());
+    Result<NavLevelData> frame = NavLevelData::OpenFrame(data.View());
+    REQUIRE(whole);
+    REQUIRE(frame);
+    CHECK(frame.Value().Kind() == whole.Value().Kind());
+    REQUIRE(frame.Value().Agents().Size() == whole.Value().Agents().Size());
+    const NavLevelAgent& agent = frame.Value().Agents()[0];
+    REQUIRE(agent.tiles.Size() == whole.Value().Agents()[0].tiles.Size());
+    REQUIRE(agent.tiles.Size() >= 2u);
+    for (const NavLevelTile& tile : agent.tiles) {
+        CHECK(NavLevelData::IsTileValid(tile));
+    }
+
+    // 둘째 tile의 첫 byte(Detour 표지)를 깬다.
+    const usize at = static_cast<usize>(agent.tiles[1].bytes.Data() - data.Data());
+    data[at] = static_cast<uint8>(data[at] ^ 0xffu);
+    CHECK(NavLevelData::Open(data.View()).Error() == ErrorCode::CorruptData);
+    Result<NavLevelData> damaged = NavLevelData::OpenFrame(data.View());
+    REQUIRE(damaged);
+    CHECK(NavLevelData::IsTileValid(damaged.Value().Agents()[0].tiles[0]));
+    CHECK(!NavLevelData::IsTileValid(damaged.Value().Agents()[0].tiles[1]));
+
+    data[0] = static_cast<uint8>(data[0] ^ 0xffu);
+    CHECK(!NavLevelData::OpenFrame(data.View()));
+    const Span<const uint8> cut(data.Data(), data.Size() - 1);
+    data[0] = static_cast<uint8>(data[0] ^ 0xffu);
+    CHECK(NavLevelData::OpenFrame(cut).Error() == ErrorCode::CorruptData);
+}
+
 TEST(NavLevelData_ResizeTilePoolKeepsTiles) {
     Result<NavMesh> built = BuildLevel();
     REQUIRE(built);

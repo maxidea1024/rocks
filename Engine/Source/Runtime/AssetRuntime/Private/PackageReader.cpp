@@ -1263,6 +1263,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "RecordedSourceUsed";
     case AssetDiagnosticCode::SoundGraphReferencesOutOfSync:
         return "SoundGraphReferencesOutOfSync";
+    case AssetDiagnosticCode::PlumeSystemCompileFailed:
+        return "PlumeSystemCompileFailed";
+    case AssetDiagnosticCode::PlumeSystemCompileWarning:
+        return "PlumeSystemCompileWarning";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1430,6 +1434,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::MaterialResultChanged:
     case AssetDiagnosticCode::UnresolvedEntityReference:
     case AssetDiagnosticCode::SoundGraphNoFinish:
+    case AssetDiagnosticCode::PlumeSystemCompileWarning:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

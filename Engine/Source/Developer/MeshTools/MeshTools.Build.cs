@@ -27,5 +27,7 @@ public sealed class MeshTools : EngineModuleRules
 
     // Cloth: the UE math formulas shared with the cloth solver (Cloth/ClothMath.h — Docs/Design/ClothSimulation section 9).
     // ContentHashing: lightmap UV layout raster cache keys; Task: parallel lightmap UV scale candidates.
-    protected override string[] PrivateDependencies => ["DeterministicMath", "MikkTSpace", "MaterialSchema", "Config", "Cloth", "ContentHashing", "Task"];
+    // SpatialIndex: nearest rig vertices of the skin weight transfer (Docs/Design/MeshEditor section 11.3).
+    // ModuleLoader: the mesh file reader registry is offered as a host service (Docs/Design/MeshEditor section 10.14).
+    protected override string[] PrivateDependencies => ["ModuleLoader", "DeterministicMath", "MikkTSpace", "MaterialSchema", "Config", "Cloth", "ContentHashing", "Task", "SpatialIndex"];
 }

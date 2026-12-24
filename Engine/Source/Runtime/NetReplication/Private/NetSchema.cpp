@@ -142,6 +142,14 @@ Result<bool> NetSchema::Quantize(usize field, const void* value, Span<uint8> sta
                                   : Result<bool>::Success(Adopt(node, target, cell.Value()));
 }
 
+bool NetSchema::DropObjects(usize field, Span<uint8> state,
+                            const NetValueContext& context) const noexcept {
+    ROCKS_ASSERT(state.Size() >= stateSize_);
+    const NetValueNode& node = FieldNode(field);
+    return NetValueOps(nodes_.View(), *allocator_, context)
+        .DropObjects(node, state.Data() + node.stateOffset);
+}
+
 Result<void> NetSchema::Dequantize(usize field, Span<const uint8> state, void* value,
                                    const NetValueContext& context) const noexcept {
     ROCKS_ASSERT(state.Size() >= stateSize_);
@@ -170,6 +178,14 @@ void NetSchema::WriteSince(usize field, Span<const uint8> state, uint32 since, N
         ops.WriteKeyed(node, cell, since, writer, audience);
     } else {
         ops.Write(node, cell, writer, audience);
+    }
+}
+
+void NetSchema::ResendWhole(usize field, Span<uint8> state, uint32 revision) const noexcept {
+    ROCKS_ASSERT(state.Size() >= stateSize_);
+    const NetValueNode& node = FieldNode(field);
+    if (IsKeyedForm(node.form)) {
+        NetValueOps::RaiseFloor(state.Data() + node.stateOffset, revision);
     }
 }
 

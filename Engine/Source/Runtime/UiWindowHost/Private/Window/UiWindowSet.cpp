@@ -881,6 +881,13 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     SyncFontCulture();
     SyncFontRasterPolicy();
     SyncHangulWrapping();
+    // 묶음까지 갱신하지 못한 프레임(최소화·실패)은 한 일이 없는 것으로 낸다(53.10.4절 7항).
+    bool published = false;
+    ROCKS_ON_SCOPE_EXIT {
+        if (!published) {
+            host.statistics_.PublishIdle();
+        }
+    };
     uint32 width = 0, height = 0;
     // 값만 바뀐 머티리얼 갱신도 그린다(batch가 같아도 — Docs/Design/UiToolkit 41.12절 5항). 어느
     // 창이 그 머티리얼을 쓰는지는 렌더 lane만 알아 모든 창을 다시 그린다.
@@ -938,10 +945,25 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
 
     host.stats_.Mark(FrameStage::Layout);
 
+    // 보관 표면은 자식 기록이 바뀌어야 다시 그리므로, 기록이 그대로인 변화는 여기서 알린다
+    // (Docs/Design/UiToolkit 53.10.3절 8항): 거리장으로 바뀐 글리프, UI 밖에서 다시 그려진 텍스처,
+    // 값이 바뀐 머티리얼.
+    if (host.fontSerialPainted_ != fontCommitSerial_) {
+        host.surfaces_.InvalidateCaptures();
+    }
+
+    // 같은 버퍼에 다른 화면(창 안 게임 화면 등)의 pass가 먼저 있을 수 있어 이 창이 쌓은 것만
+    // 버린다(53.10.8절 3항).
+    const usize pendingBefore = buffer.PendingPassCount();
+    if (host.surfaces_.CaptureChangedContent(renderer_.HasPendingMaterialUpdates())) {
+        // 버려진 것이 창 대상일 수도 있다. 이 창을 다시 낼 때까지 내지 않은 창으로 친다.
+        host.presented_ = false;
+    }
+
     auto prepared = host.surfaces_.Record(host.content_, host.frameNumber_++, host.window_->Width(),
                                           host.window_->Height(), buffer);
     if (!prepared) {
-        buffer.DiscardPending();
+        buffer.DiscardPending(pendingBefore);
         return Result<bool>::Failure(prepared.Error());
     }
 
@@ -951,7 +973,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     host.stats_.Mark(FrameStage::Record);
     auto cache = host.app_.UpdateArrangedPaintCache();
     if (!cache) {
-        buffer.DiscardPending();
+        buffer.DiscardPending(pendingBefore);
         host.surfaces_.InvalidateCaptures();
         return Result<bool>::Failure(cache.Error());
     }
@@ -983,7 +1005,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     if (changed) {
         auto batched = host.batch_.Update(*cache.Value());
         if (!batched) {
-            buffer.DiscardPending();
+            buffer.DiscardPending(pendingBefore);
             host.surfaces_.InvalidateCaptures();
             return Result<bool>::Failure(batched.Error());
         }
@@ -999,6 +1021,8 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     // 창 전체 색을 바꾸는 설정(색각 보정)이 바뀌면 목록이 같아도 다시 제출한다.
     const uint64 outputRevision = renderer_.OutputRevision();
     repaint = repaint || outputRevision != host.outputRevisionSeen_;
+    host.statistics_.PublishFrame(host.app_, &host.surfaces_, host.batch_);
+    published = true;
     host.stats_.Mark(FrameStage::Batch);
     host.stats_.EndFrame(host.statsIndex_);
     if (frameSamples_) {
@@ -1022,7 +1046,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     auto added = buffer.AddWindow(host.surface_, host.window_->Width(), host.window_->Height(),
                                   background, host.batch_);
     if (!added) {
-        buffer.DiscardPending();
+        buffer.DiscardPending(pendingBefore);
         host.surfaces_.InvalidateCaptures();
         return Result<bool>::Failure(added.Error());
     }
@@ -1045,9 +1069,15 @@ void UiWindowSet::AdvanceTextureContentSeen(uint64 beforeUpload) noexcept {
 
     for (usize i = 0; i < windows_.SlotCount(); ++i) {
         const SlotHandle handle = windows_.HandleAt(i);
-        if (!handle.IsNull() && windows_[handle]->textureContentSeen_ >= beforeUpload) {
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        if (windows_[handle]->textureContentSeen_ >= beforeUpload) {
             windows_[handle]->textureContentSeen_ = now;
         }
+
+        windows_[handle]->surfaces_.AdvanceTextureContentSeen(beforeUpload);
     }
 }
 

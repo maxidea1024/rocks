@@ -357,6 +357,14 @@ public:
 	///  @see dtCreateNavMeshData
 	dtStatus init(unsigned char* data, const int dataSize, const int flags);
 	
+	/// ROCKS: Grows the tile pool in place (Rocks.patch, Docs/Design/Navigation 8.6.2). Every tile keeps its slot,
+	/// salt, data and links, so tile and polygon references stay valid and queries attached to this mesh go on.
+	/// Pointers to #dtMeshTile from before the call are invalid. New slots join the end of the free list in index
+	/// order. Nothing changes on failure.
+	///  @param[in]	maxTiles	The new maximum number of tiles. [Limit: >= #getMaxTiles()]
+	/// @return The status flags for the operation.
+	dtStatus growTiles(const int maxTiles);
+
 	/// The navigation mesh initialization params.
 	const dtNavMeshParams* getParams() const;
 

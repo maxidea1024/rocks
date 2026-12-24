@@ -2,6 +2,7 @@
 
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 
 // plate 리버브다(Docs/Design/AudioSystem 3.47.5절 — UE ReverbFast·EarlyReflectionsFast·
@@ -438,6 +439,59 @@ void PlateReverb::FlushLate() noexcept {
         plate.modulated.position = 0;
         plate.lowPass.z1 = 0.0f;
     }
+}
+
+void PlateReverb::RebaseLines(const float* fromMemory) noexcept {
+    const auto rebase = [&](float*& data) noexcept { data = memory_ + (data - fromMemory); };
+    for (EarlySide& side : early_) {
+        rebase(side.preDelay.data);
+        for (FixedDelay& line : side.network.lines) {
+            rebase(line.data);
+        }
+    }
+
+    rebase(latePreDelay_.data);
+    for (LongAllPass& allPass : lateAllPass_) {
+        rebase(allPass.line.data);
+    }
+
+    for (Plate& plate : plates_) {
+        rebase(plate.modulated.data);
+        FixedDelay* lines[] = {&plate.a, &plate.b, &plate.c, &plate.d, &plate.allPass.line,
+                               &plate.e, &plate.f, &plate.g, &plate.h, &plate.i};
+        for (FixedDelay* line : lines) {
+            rebase(line->data);
+        }
+    }
+}
+
+void PlateReverb::CopyStateFrom(const PlateReverb& other) noexcept {
+    ROCKS_ASSERT(total_ == other.total_ && sampleRate_ == other.sampleRate_);
+    if (this == &other) {
+        return;
+    }
+
+    // 같은 rate·한계면 지연선 배치가 같다. 내용을 통째로 옮기고 주소만 이 메모리로 바꾼다.
+    platform::MemoryCopy(memory_, other.memory_, total_ * sizeof(float));
+    limits_ = other.limits_;
+    settings_ = other.settings_;
+    for (uint32 side = 0; side < 2; ++side) {
+        early_[side] = other.early_[side];
+        plates_[side] = other.plates_[side];
+    }
+
+    earlyGain_ = other.earlyGain_;
+    latePreDelay_ = other.latePreDelay_;
+    lateLowPass_ = other.lateLowPass_;
+    for (uint32 index = 0; index < LateInputAllPassCount; ++index) {
+        lateAllPass_[index] = other.lateAllPass_[index];
+    }
+
+    lateGain_ = other.lateGain_;
+    phase_ = other.phase_;
+    quadPhase_ = other.quadPhase_;
+    phaseIncrement_ = other.phaseIncrement_;
+    RebaseLines(other.memory_);
 }
 
 void PlateReverb::Flush() noexcept {

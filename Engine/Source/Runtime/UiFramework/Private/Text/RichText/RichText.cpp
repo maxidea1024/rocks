@@ -117,12 +117,39 @@ Result<void> RichText::SetTextStyle(const TextStyle& style) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 말줄임 표지는 기본 글꼴 크기로 만든다 — 크기가 바뀌면 표지도 새로 만든다.
+    SharedPtr<TextLabel> marker;
+    if (label_ && shaper_ && overflow_ != TextOverflow::Clip &&
+        style.font.size != style_.font.size) {
+        auto shaped = MakeEllipsisMarker(allocator_, shaper_, style.font.size);
+        if (!shaped) {
+            return Result<void>::Failure(shaped.Error());
+        }
+
+        marker = Move(shaped.Value());
+    }
+
+    const TextStyle previous = style_;
     style_ = style;
     if (label_) {
         label_->SetColor(style.color);
     }
 
-    return Refresh();
+    auto refreshed = Refresh();
+    if (!refreshed) {
+        style_ = previous;
+        if (label_) {
+            label_->SetColor(previous.color);
+        }
+    } else if (marker) {
+        label_->SetEllipsisMarker(Move(marker));
+    }
+
+    return refreshed;
+}
+
+void RichText::SetBaseRun(const RichTextRunStyle& style) noexcept {
+    baseRun_ = style;
 }
 
 RichTextStyleSet& RichText::Styles() noexcept {
@@ -180,6 +207,61 @@ Result<void> RichText::SetOverflow(TextOverflow overflow) noexcept {
 
 TextLabel* RichText::Label() const noexcept {
     return label_.Get();
+}
+
+Result<void> RichText::SetRevealedClusters(Optional<usize> count) noexcept {
+    if (!label_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const usize total = ClusterCount();
+    const auto shown = [total](Optional<usize> value) noexcept {
+        return value ? math::Min(*value, total) : total;
+    };
+    const usize before = shown(label_->RevealedClusters());
+    const usize after = shown(count);
+    label_->SetRevealedClusters(count);
+    if (before == after) {
+        return Result<void>::Success();
+    }
+
+    // 인라인 Element의 보이기와 링크 초점 자식의 자리는 배치에서 정한다. 바뀐 범위에 객체나 링크가
+    // 있을 때만 다시 배치한다(보통 글자는 레이블만 다시 그린다).
+    const usize begin = math::Min(before, after);
+    const usize end = math::Max(before, after);
+    bool affected = false;
+    for (usize i = 0; i < objects_.Size() && !affected; ++i) {
+        affected = objects_[i].cluster >= begin && objects_[i].cluster < end;
+    }
+
+    if (!links_.IsEmpty()) {
+        for (usize c = begin; c < end && c < clusterLinks_.Size() && !affected; ++c) {
+            affected = clusterLinks_[c] != MaxSize;
+        }
+    }
+
+    if (affected) {
+        InvalidateArrangement();
+    }
+
+    // 다시 숨은 링크에 hover·누름이 남지 않게 한다(툴팁도 닫힌다).
+    if (hoveredLink_ != MaxSize && !LinkBounds(hoveredLink_)) {
+        SetHoveredLink(MaxSize);
+    }
+
+    if (pressedLink_ != MaxSize && !LinkBounds(pressedLink_)) {
+        pressedLink_ = MaxSize;
+    }
+
+    return Result<void>::Success();
+}
+
+Optional<usize> RichText::RevealedClusters() const noexcept {
+    return label_ ? label_->RevealedClusters() : Optional<usize>{};
+}
+
+usize RichText::ClusterCount() const noexcept {
+    return label_ ? label_->ShapedClusters().Size() : 0;
 }
 
 usize RichText::ObjectCount() const noexcept {
@@ -338,14 +420,121 @@ Result<void> RichText::RebuildFrom(StringView source) noexcept {
         return built;
     }
 
-    // 레이블만 새 글자이고 나머지(평문·구간·링크)는 앞 값이다 — 마지막으로 보인 글자로 맞춘다.
-    bool restoredTouched = false;
-    if (auto restored = BuildFrom(shownSource_.View(), restoredTouched); !restored) {
+    // 레이블만 새 글자이고 나머지(평문·구간·인라인 객체·링크)는 앞 값이다 — 레이블만 앞 값으로 다시
+    // 만든다(데코레이터를 다시 부르지 않으므로 앞 인라인 Element와 그 상태가 그대로다).
+    if (auto restored = RestoreLabel(); !restored) {
         Log::Error(LogRichText, "The rich text could not restore its previous text: {Error}",
                    ErrorCodeName(restored.Error()));
     }
 
     return built;
+}
+
+Result<void> RichText::BuildRuns(Span<const Segment> segments, Span<const ResolvedStyle> resolved,
+                                 Span<const ObjectRecord> objects,
+                                 Array<TextShapeRun>& runs) noexcept {
+    // 셰이핑 run: 글꼴이 같은 이웃 글자 구간을 묶고, 객체는 따로다(중앙 정렬 객체는 우선 높이만큼
+    // 기준선 위 — 셰이핑 뒤 문단 값으로 고친다).
+    for (const Segment& segment : segments) {
+        TextShapeRun run;
+        run.byteEnd = segment.end;
+        if (segment.object) {
+            const ObjectRecord& object = objects[segment.index];
+            run.object = true;
+            run.objectAdvance = object.size.x;
+            run.objectAscent =
+                object.baselineOffset ? object.size.y - *object.baselineOffset : object.size.y;
+            run.objectDescent = object.baselineOffset ? *object.baselineOffset : 0.0f;
+        } else {
+            run.font = resolved[segment.index].font;
+            if (!runs.IsEmpty() && !runs[runs.Size() - 1].object &&
+                runs[runs.Size() - 1].font == run.font) {
+                runs[runs.Size() - 1].byteEnd = run.byteEnd;
+                continue;
+            }
+        }
+
+        if (auto added = runs.TryPushBack(run); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RichText::ShapeLabel(StringView plain, Span<const TextShapeRun> runs,
+                                  const FontStyle& defaultFont,
+                                  Span<ObjectRecord> objects) noexcept {
+    Result<void> shaped = Result<void>::Success();
+    if (plain.IsEmpty()) {
+        auto height = shaper_->MeasureLineHeight(allocator_, defaultFont.size);
+        shaped = height ? label_->SetShapedText({}, {}, {}, height.Value(), false)
+                        : Result<void>::Failure(height.Error());
+    } else {
+        shaped = shaper_->ShapeRuns(allocator_, *label_, plain, runs, {.defaultFont = defaultFont});
+    }
+
+    if (!shaped) {
+        Log::Warning(LogRichText, "Rich text could not be shaped: {Error}",
+                     ErrorCodeName(shaped.Error()));
+        return shaped;
+    }
+
+    // 객체 클러스터를 찾고(그 원문 위치에서 시작하는 클러스터), 가운데 정렬 객체를 문단 값으로
+    // 고친다.
+    const auto clusters = label_->ShapedClusters();
+    for (ObjectRecord& object : objects) {
+        usize start = 0;
+        object.cluster = MaxSize;
+        for (usize c = 0; c < clusters.Size(); ++c) {
+            if (start == object.byte) {
+                object.cluster = c;
+                break;
+            }
+
+            start = clusters[c].byteEnd;
+        }
+
+        if (object.cluster == MaxSize) {
+            Log::Warning(LogRichText, "A rich text inline object has no cluster at byte {Byte}",
+                         object.byte);
+            continue;
+        }
+
+        if (!object.baselineOffset) {
+            float ascent = 0;
+            float descent = 0;
+            ObjectExtent(object, object.size, ascent, descent);
+            if (auto set = label_->SetObjectMetrics(object.cluster, object.size.x, ascent, descent);
+                !set) {
+                Log::Warning(LogRichText, "A rich text inline object could not be placed: {Error}",
+                             ErrorCodeName(set.Error()));
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RichText::RestoreLabel() noexcept {
+    Array<TextShapeRun> runs(allocator_);
+    auto restored = BuildRuns(segments_.View(), resolved_.View(), objects_.View(), runs);
+    if (restored) {
+        restored = ShapeLabel(plain_.View(), runs.View(), shownFont_, objects_.View());
+    }
+
+    if (restored) {
+        restored = label_->SetDecorations(baseDecorations_.View());
+    }
+
+    if (restored) {
+        // hover·초점 링크의 실선과 선택 바탕을 다시 입힌다(레이블이 셰이핑 때 지웠다).
+        UpdateLinkDecorations();
+        UpdateSelectionPaint();
+        InvalidateLayout();
+    }
+
+    return restored;
 }
 
 Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept {
@@ -369,7 +558,7 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
     for (usize i = 0; i < tags.Size(); ++i) {
         const RichTextMarkup::Tag& tag = tags[i];
         const bool hasParent = tag.parent != RichTextMarkup::NoParent;
-        const RichTextRunStyle parent = hasParent ? composed[tag.parent] : RichTextRunStyle{};
+        const RichTextRunStyle parent = hasParent ? composed[tag.parent] : baseRun_;
         const bool hidden =
             hasParent && (modes[tag.parent] == RichTagMode::Object || insideObject[tag.parent]);
         RichTagMode mode = RichTagMode::Unknown;
@@ -436,6 +625,16 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
                                  view.Name());
                 } else {
                     const RichTextDecoration& value = decoration.Value();
+                    if (value.kind == RichTextObjectKind::Element) {
+                        // 첫 배치의 줄 폭에 들어가도록 먼저 잰다(UE FSlateWidgetRun의
+                        // SlatePrepass). 붙은 뒤 크기가 달라지면 Arrange가 고친다.
+                        const float scale =
+                            MeasuredLayoutScale() > 0 ? MeasuredLayoutScale() : 1.0f;
+                        if (auto measured = value.element->Prepass(scale); !measured) {
+                            return measured;
+                        }
+                    }
+
                     ObjectRecord object;
                     object.kind = value.kind;
                     object.element = value.element;
@@ -557,8 +756,8 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
     // 태그 번호(없으면 tags.Size() — 바깥)의 해석 스타일 번호다.
     const auto styleIndex = [&](usize tag) noexcept -> Result<usize> {
         if (tagResolved[tag] == MaxSize) {
-            auto added = resolved.TryPushBack(
-                Resolve(tag == tags.Size() ? RichTextRunStyle{} : composed[tag]));
+            auto added =
+                resolved.TryPushBack(Resolve(tag == tags.Size() ? baseRun_ : composed[tag]));
             if (!added) {
                 return Result<usize>::Failure(added.Error());
             }
@@ -634,31 +833,9 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
         }
     }
 
-    // 셰이핑 run: 글꼴이 같은 이웃 글자 구간을 묶고, 객체는 따로다(중앙 정렬 객체는 우선 높이만큼
-    // 기준선 위 — 셰이핑 뒤 문단 값으로 고친다).
     Array<TextShapeRun> runs(allocator_);
-    for (const Segment& segment : segments) {
-        TextShapeRun run;
-        run.byteEnd = segment.end;
-        if (segment.object) {
-            const ObjectRecord& object = objects[segment.index];
-            run.object = true;
-            run.objectAdvance = object.size.x;
-            run.objectAscent =
-                object.baselineOffset ? object.size.y - *object.baselineOffset : object.size.y;
-            run.objectDescent = object.baselineOffset ? *object.baselineOffset : 0.0f;
-        } else {
-            run.font = resolved[segment.index].font;
-            if (!runs.IsEmpty() && !runs[runs.Size() - 1].object &&
-                runs[runs.Size() - 1].font == run.font) {
-                runs[runs.Size() - 1].byteEnd = run.byteEnd;
-                continue;
-            }
-        }
-
-        if (auto added = runs.TryPushBack(run); !added) {
-            return added;
-        }
+    if (auto made = BuildRuns(segments.View(), resolved.View(), objects.View(), runs); !made) {
+        return made;
     }
 
     // 접근 글자: 객체 자리를 alt로 바꾼 원문이다. 레이블을 바꾸기 전에 만든다(할당 실패면 레이블·
@@ -702,55 +879,11 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
     }
 
     labelTouched = true;
-    Result<void> shaped = Result<void>::Success();
-    if (plain.View().IsEmpty()) {
-        auto height = shaper_->MeasureLineHeight(allocator_, style_.font.size);
-        shaped = height ? label_->SetShapedText({}, {}, {}, height.Value(), false)
-                        : Result<void>::Failure(height.Error());
-    } else {
-        shaped = shaper_->ShapeRuns(allocator_, *label_, plain.View(), runs.View(),
-                                    {.defaultFont = style_.font});
-    }
-
-    if (!shaped) {
-        Log::Warning(LogRichText, "Rich text could not be shaped: {Error}",
-                     ErrorCodeName(shaped.Error()));
+    if (auto shaped = ShapeLabel(plain.View(), runs.View(), style_.font, objects.View()); !shaped) {
         return shaped;
     }
 
-    // 객체 클러스터를 찾고(그 원문 위치에서 시작하는 클러스터), 가운데 정렬 객체를 문단 값으로
-    // 고친다.
     const auto clusters = label_->ShapedClusters();
-    for (ObjectRecord& object : objects) {
-        usize start = 0;
-        object.cluster = MaxSize;
-        for (usize c = 0; c < clusters.Size(); ++c) {
-            if (start == object.byte) {
-                object.cluster = c;
-                break;
-            }
-
-            start = clusters[c].byteEnd;
-        }
-
-        if (object.cluster == MaxSize) {
-            Log::Warning(LogRichText, "A rich text inline object has no cluster at byte {Byte}",
-                         object.byte);
-            continue;
-        }
-
-        if (!object.baselineOffset) {
-            float ascent = 0;
-            float descent = 0;
-            ObjectExtent(object, object.size, ascent, descent);
-            if (auto set = label_->SetObjectMetrics(object.cluster, object.size.x, ascent, descent);
-                !set) {
-                Log::Warning(LogRichText, "A rich text inline object could not be placed: {Error}",
-                             ErrorCodeName(set.Error()));
-            }
-        }
-    }
-
     // 클러스터 장식: 셰이퍼가 채운 밑줄 자리 위에 구간 스타일의 색·바탕·밑줄·취소선을 입힌다.
     Array<LabelDecoration> decorations(allocator_);
     if (auto copied = decorations.TryAppend(label_->Decorations()); !copied) {
@@ -855,6 +988,7 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
     links_ = Move(links);
     clusterLinks_ = Move(clusterLinks);
     baseDecorations_ = Move(baseDecorations);
+    shownFont_ = style_.font;
     // 마크업을 바꾸면 hover·누름을 지운다(툴팁도 다시 단다 — 앞 링크의 툴팁이 남지 않게).
     hoveredLink_ = MaxSize;
     pressedLink_ = MaxSize;
@@ -889,7 +1023,7 @@ Optional<Box2<float>> RichText::ObjectBounds(usize index) const noexcept {
 
     const ObjectRecord& object = objects_[index];
     const auto clusters = label_->ShapedClusters();
-    if (object.cluster >= clusters.Size()) {
+    if (object.cluster >= clusters.Size() || !label_->IsClusterRevealed(object.cluster)) {
         return {};
     }
 
@@ -986,12 +1120,13 @@ Result<void> RichText::Arrange(const Geometry& geometry) noexcept {
             continue;
         }
 
-        // 숨은 객체(말줄임)는 크기 0으로 놓고 HitTestInvisible로 둔다 — 그리지도 누르지도 않고
-        // Tab 수집에서도 빠진다(27.9절). 다시 보이면 원래 보이기 값으로 되돌린다.
+        // 숨은 객체(말줄임·아직 드러나지 않음)는 크기 0으로 놓고 Hidden으로 둔다 — 그리지도
+        // 누르지도 않고 Tab 수집에서도 빠진다(27.9절). 크기만 0이면 안쪽 글자가 원점에 그려진다.
+        // 다시 보이면 원래 보이기 값으로 되돌린다.
         const Optional<Box2<float>> bounds = ObjectBounds(i);
         if (!bounds && !object.hiddenVisibility) {
             object.hiddenVisibility = object.element->GetVisibility();
-            object.element->SetVisibility(Visibility::HitTestInvisible);
+            object.element->SetVisibility(Visibility::Hidden);
         } else if (bounds && object.hiddenVisibility) {
             object.element->SetVisibility(*object.hiddenVisibility);
             object.hiddenVisibility = Optional<Visibility>{};

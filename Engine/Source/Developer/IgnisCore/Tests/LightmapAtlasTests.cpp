@@ -50,7 +50,7 @@ bool IsValidLayout(Span<const LightmapAtlasRequest> requests,
         if (placement.x % 4 != 0 || placement.y % 4 != 0 ||
             placement.x + request.width > atlas.width ||
             placement.y + request.height > atlas.height || atlas.level != request.level ||
-            (atlas.layers & request.layers) != request.layers) {
+            atlas.group != request.group || (atlas.layers & request.layers) != request.layers) {
             return false;
         }
 
@@ -224,6 +224,48 @@ TEST(LightmapAtlas_MakesRoomForLargeAllocation) {
     CHECK(layout.placements[1].atlas == 0);
     CHECK(layout.atlases[layout.placements[2].atlas].level == 1);
     CHECK(IsValidLayout(requests, layout));
+}
+
+// 묶음이 다르면 자리가 남아도 atlas를 나누지 않는다. 묶음 0뿐이면 묶음이 없을 때와 같다.
+TEST(LightmapAtlas_KeepsGroupsApart) {
+    SystemAllocator allocator;
+    constexpr uint32 Count = 60;
+    constexpr uint32 GroupCount = 4;
+    RandomStream random(5);
+    Array<LightmapAtlasRequest> requests(allocator);
+    Array<LightmapAtlasRequest> single(allocator);
+    for (uint32 index = 0; index < Count; ++index) {
+        LightmapAtlasRequest request =
+            RequestOf(1 + random.NextUInt32() % 20, 1 + random.NextUInt32() % 20, index % 2);
+        REQUIRE(single.TryPushBack(request));
+        request.group = random.NextUInt32() % GroupCount;
+        REQUIRE(requests.TryPushBack(request));
+    }
+
+    LightmapAtlasLayout layout(allocator);
+    REQUIRE(Pack(requests.View(), layout) == ErrorCode::None);
+    CHECK(IsValidLayout(requests.View(), layout));
+
+    LightmapAtlasLayout alone(allocator);
+    REQUIRE(Pack(single.View(), alone) == ErrorCode::None);
+    CHECK(alone.atlases.Size() < layout.atlases.Size());
+    for (const LightmapAtlasSize& atlas : alone.atlases) {
+        CHECK(atlas.group == 0);
+    }
+
+    // 묶음 번호 자체는 배치를 바꾸지 않는다.
+    for (LightmapAtlasRequest& request : single) {
+        request.group = GroupCount;
+    }
+
+    LightmapAtlasLayout renumbered(allocator);
+    REQUIRE(Pack(single.View(), renumbered) == ErrorCode::None);
+    REQUIRE(renumbered.atlases.Size() == alone.atlases.Size());
+    for (usize index = 0; index < Count; ++index) {
+        CHECK((renumbered.placements[index].atlas == alone.placements[index].atlas &&
+               renumbered.placements[index].x == alone.placements[index].x &&
+               renumbered.placements[index].y == alone.placements[index].y));
+    }
 }
 
 TEST(LightmapAtlas_RejectsBadInput) {

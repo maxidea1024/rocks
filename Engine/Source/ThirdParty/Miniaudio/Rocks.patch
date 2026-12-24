@@ -1,7 +1,16 @@
 diff --git a/miniaudio.h b/miniaudio.h
-index b8f6137..ebb70c0 100644
+index b8f6137..20efbdd 100644
 --- a/miniaudio.h
 +++ b/miniaudio.h
+@@ -36542,7 +36542,7 @@ static ma_result ma_device_init__coreaudio(ma_device* pDevice, const ma_device_c
+     differently on non-Desktop Apple platforms.
+     */
+ #if defined(MA_APPLE_MOBILE)
+-    pDevice->coreaudio.pNotificationHandler = (MA_BRIDGE_RETAINED void*)[[ma_ios_notification_handler alloc] init:pDevice];
++    pDevice->coreaudio.pNotificationHandler = NULL; /* Rocks: AudioMiniaudio observes the audio session itself. */
+ #endif
+ 
+     return MA_SUCCESS;
 @@ -69662,7 +69662,7 @@ static ma_uint32 ma_hash_32(const void* key, int len, ma_uint32 seed)
  }
  

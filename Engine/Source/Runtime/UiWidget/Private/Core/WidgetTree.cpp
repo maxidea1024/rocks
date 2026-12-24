@@ -294,9 +294,11 @@ void WidgetTree::DetachHost(ObjectRegistry& objects, Element& host) noexcept {
         return;
     }
 
-    const bool attached = host.ChildCount() > 0;
+    // 루트 Element를 루트 Widget 해제가 끝날 때까지 쥔다. 먼저 놓으면 안쪽 화면 컨테이너·목록이
+    // 소멸자 길로 빠져 해체 통지가 다음 프레임으로 미뤄진다(Docs/Design/UiToolkit 21.4절).
+    const SharedPtr<Element> child = host.ChildRefAt(0);
     DetachHostElements(host);
-    if (attached) {
+    if (child) {
         ReleaseRootWidget(objects);
     }
 }

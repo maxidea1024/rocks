@@ -37,5 +37,5 @@
 | `FDerivedAudioDataCompressor`(DDC) | 오디오 쿠킹 처리기(AssetNugget) | |
 | `USoundFactory` | `SoundClipImporter` | A2f `AssetImporter` 구현 |
 | PIE | Tryout | |
-| Audio Insights | `AudioInspector` | 화면 마일스톤 뒤 |
+| Audio Insights | `AudioInspector` | 3.61절 |
 | `FApp::CanEverRenderAudio`·`IsAudioMuted` | `RunTraits::audioOutput`·`audioMuted` | 3.8.4절 |

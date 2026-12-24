@@ -14,6 +14,7 @@
 #include <EngineAudio/AudioComponent.generated.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
+#include <EngineAudio/SubtitleWorldSubsystem.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>

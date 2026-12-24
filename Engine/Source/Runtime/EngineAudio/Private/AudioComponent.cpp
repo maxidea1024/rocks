@@ -104,6 +104,8 @@ Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
         options.owner = AudioObjectKey(GetOwner());
     }
 
+    options.component = Handle();
+
     if (concurrencyCount_ != 0) {
         options.overrideConcurrency = true;
         options.concurrencyCount = concurrencyCount_;

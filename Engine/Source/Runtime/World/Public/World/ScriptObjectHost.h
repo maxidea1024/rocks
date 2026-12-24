@@ -37,6 +37,10 @@ public:
     // 스크립트 조각은 취소하지 않는다. 실패는 Warning 로그다.
     virtual void CancelPendingScriptCalls(ObjectHandle object) noexcept = 0;
 
+    // object에 저장된 값을 되돌렸다(Docs/Design/SaveGame.ko.md SV-D37). 수명 hook보다 먼저 온다.
+    // 스크립트 필드의 값을 `@edit` 범위 안으로 고치는 자리다. 스크립트 객체가 아니면 할 일이 없다.
+    virtual void OnSavedValuesRestored(ObjectHandle object) noexcept = 0;
+
 protected:
     ScriptObjectHost() noexcept = default;
     ~ScriptObjectHost() = default;

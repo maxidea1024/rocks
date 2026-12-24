@@ -1021,6 +1021,18 @@ Result<const CacheRoot*> Application::UpdateArrangedPaintCache() noexcept {
     return Result<const CacheRoot*>::Success(&cache_);
 }
 
+const PaintCacheStats& Application::LastPaintUpdate() const noexcept {
+    return cache_.LastUpdate();
+}
+
+InvalidationCounts Application::Invalidations() const noexcept {
+    return host_ ? host_->Invalidations() : InvalidationCounts{};
+}
+
+usize Application::AttachedListRows() const noexcept {
+    return root_ ? root_->SubtreeListRows() : 0;
+}
+
 Result<void> Application::PrepareLayout(const Geometry& geometry, float layoutScale) noexcept {
     // 사라진 진단 강조는 배치 전에 뗀다(44.3절 — 떼면 배치가 바뀐다).
     PruneDebugHighlight();

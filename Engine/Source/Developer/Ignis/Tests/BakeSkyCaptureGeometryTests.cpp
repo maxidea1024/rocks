@@ -300,6 +300,7 @@ TEST(BakeSkyGeometry_SkyOnlyRemoved) {
     CHECK(results[1].scene.materialCombos.Size() == 1);
     CHECK(results[1].scene.lights.IsEmpty());
     CHECK(results[1].instanceFingerprints.Size() == results[1].scene.instances.Size());
+    CHECK(results[1].instanceOwners.Size() == results[1].scene.instances.Size());
     CHECK(results[0].diagnostics.Size() == results[1].diagnostics.Size());
     for (const BakeInstance& instance : results[1].scene.instances) {
         CHECK(!HasFlag(instance, BakeInstanceFlags::SkyCapture));

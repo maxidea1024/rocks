@@ -195,4 +195,33 @@ TEST(UiFramework_ListViewReleasesRowsOnlyOnTheExplicitPath) {
     CHECK(source.released == 3);
 }
 
+// Element가 묶음을 쥐어 앱보다 오래 살아도, 부서진 앱의 대기열은 통지를 받지 않는다. 받으면 다시
+// 돌 일이 없어 조용히 잃는다(21.4절 — 넣는 쪽이 경고를 남긴다).
+TEST(UiFramework_DeadApplicationRefusesDeferredTeardown) {
+    SystemAllocator allocator;
+    uint32 delivered = 0;
+    uint32 hostChanges = 0;
+    SharedPtr<UiHostServices> host;
+    {
+        Application app(allocator);
+        auto probe =
+            SharedPtr<TeardownProbe>::TryMake(allocator, allocator, delivered, hostChanges);
+        REQUIRE(probe);
+        app.SetRoot(probe.Value());
+        REQUIRE(app.PrepareLayout(TeardownViewport, 1));
+        host = probe.Value()->FindUiHostServicesRef();
+        REQUIRE(host);
+        app.SetRoot({});
+        probe.Value() = {};
+        app.Shutdown();
+        CHECK(delivered == 1);
+    }
+
+    auto refused = host->DeferTeardown(
+        Delegate<void()>::CreateLambda([&delivered]() noexcept { ++delivered; }));
+    CHECK(!refused && refused.Error() == ErrorCode::Destroyed);
+    CHECK(host->PendingTeardownCount() == 0);
+    CHECK(delivered == 1);
+}
+
 } // namespace rocks::ui

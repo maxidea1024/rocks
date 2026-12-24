@@ -24,10 +24,10 @@ namespace rocks::navigation {
 
 namespace {
 
-// 점을 length만큼 아래로 WorldStatic trace해 맞힌 높이로 내린다(ND27 — complex 형상, 주인 Actor
-// 무시). 0이면 그대로다.
-Vec3d ProjectLinkPoint(World& world, const Vec3d& point, double length, ObjectHandle ownerActor,
-                       NavLinkTable& table) noexcept {
+// 점을 length만큼 아래로 WorldStatic trace해 맞힌 높이로 내린다(ND27 — complex 형상, ignored의
+// Actor 무시). 0이면 그대로다.
+Vec3d ProjectLinkPoint(World& world, const Vec3d& point, double length,
+                       Span<const ObjectHandle> ignored, NavLinkTable& table) noexcept {
     if (length <= 0.0) {
         return point;
     }
@@ -43,14 +43,10 @@ Vec3d ProjectLinkPoint(World& world, const Vec3d& point, double length, ObjectHa
         return point;
     }
 
-    const ObjectHandle ignored[] = {ownerActor};
     QueryParams params;
     params.traceTag = StringView("NavLinkProjection");
     params.traceComplex = true;
-    if (!ownerActor.IsNull()) {
-        params.ignoreActors = Span<const ObjectHandle>(ignored, 1);
-    }
-
+    params.ignoreActors = ignored;
     HitResult hit;
     if (!LineTraceFirst(world, point, point - Vec3d(0.0, 0.0, length),
                         QueryFilter::ByChannel(CollisionChannel::WorldStatic), params, hit)) {
@@ -178,15 +174,15 @@ const NavLinkEntry* FindLinkEntryIn(Span<const NavLinkEntry> entries,
 }
 
 Result<void> QueueLinkProjection(NavLinkTable& table, ObjectHandle component,
-                                 ObjectHandle dataLevel) noexcept {
+                                 const NavNoticeOrigin& origin) noexcept {
     for (NavPendingLink& pending : table.pending) {
         if (pending.component == component) {
-            pending.dataLevel = dataLevel;
+            pending.origin = MergeNoticeOrigins(pending.origin, origin);
             return Result<void>::Success();
         }
     }
 
-    if (!table.pending.TryPushBack(NavPendingLink{component, dataLevel})) {
+    if (!table.pending.TryPushBack(NavPendingLink{component, origin})) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -195,6 +191,7 @@ Result<void> QueueLinkProjection(NavLinkTable& table, ObjectHandle component,
 
 Result<void> ProjectLinkComponent(World& world, const NavAreaTable& areas, double boundsHeight,
                                   const NavLinkSourceComponent& component,
+                                  Span<const ObjectHandle> ignoredActors,
                                   const NavLinkEntry* previous, NavLinkTable& table,
                                   NavLinkEntry& out) noexcept {
     const ObjectHandle self = component.Handle();
@@ -242,6 +239,12 @@ Result<void> ProjectLinkComponent(World& world, const NavAreaTable& areas, doubl
     const Transform toWorld(component.WorldQuaternion(), component.WorldLocation(),
                             component.WorldScale3D());
     const ObjectHandle ownerActor = component.GetOwner();
+    Array<ObjectHandle> ignored(NavigationAllocator());
+    if (!ignored.TryAppend(ignoredActors) ||
+        (!ownerActor.IsNull() && !ignored.TryPushBack(ownerActor))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     for (usize i = 0; i < links.Size(); ++i) {
         const NavLink& link = links[i];
         if (!LinkValuesValid(link)) {
@@ -262,8 +265,9 @@ Result<void> ProjectLinkComponent(World& world, const NavAreaTable& areas, doubl
         const Vec3d start = toWorld.TransformPoint(reversed ? link.right : link.left);
         const Vec3d end = toWorld.TransformPoint(reversed ? link.left : link.right);
         NavOffMeshLink projected;
-        projected.start = ProjectLinkPoint(world, start, link.leftProjectHeight, ownerActor, table);
-        projected.end = ProjectLinkPoint(world, end, link.maxFallDownLength, ownerActor, table);
+        projected.start =
+            ProjectLinkPoint(world, start, link.leftProjectHeight, ignored.View(), table);
+        projected.end = ProjectLinkPoint(world, end, link.maxFallDownLength, ignored.View(), table);
         projected.radius = link.snapRadius;
         projected.bidirectional = link.direction == NavLinkDirection::BothWays;
         projected.agentMask = link.supportedAgents;
@@ -331,9 +335,31 @@ Result<void> ProjectLinkComponent(World& world, const NavAreaTable& areas, doubl
     return Result<void>::Success();
 }
 
+bool SameProjectedLinks(const NavLinkEntry& a, const NavLinkEntry& b) noexcept {
+    if (a.links.Size() != b.links.Size()) {
+        return false;
+    }
+
+    for (usize i = 0; i < a.links.Size(); ++i) {
+        if (!SameLinkPoint(a.links[i].start, b.links[i].start) ||
+            !SameLinkPoint(a.links[i].end, b.links[i].end)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 Result<void> AppendTableLinks(const NavLinkTable& table, const Box<double>* range,
-                              NavGeometry& geometry) noexcept {
-    for (const NavLinkEntry& entry : table.entries) {
+                              const NavLinkOverrides* overrides, NavGeometry& geometry) noexcept {
+    for (const NavLinkEntry& stored : table.entries) {
+        if (overrides != nullptr && overrides->excluded.Contains(stored.component)) {
+            continue;
+        }
+
+        const NavLinkEntry* replaced =
+            overrides != nullptr ? FindLinkEntryIn(overrides->replaced, stored.component) : nullptr;
+        const NavLinkEntry& entry = replaced != nullptr ? *replaced : stored;
         if ((entry.links.IsEmpty() && !entry.hasObstacle) ||
             (range != nullptr && !LinkBoundsTouch(entry.bounds, *range))) {
             continue;

@@ -1681,6 +1681,7 @@ RenderBlockResult AudioMixer::RenderBlock(Span<const AudioRtCommand> commands,
     ProcessSignalFollowers();
     // 그래프 patch 링(3.57.44절 f7d)도 이번 블록 버퍼를 본다.
     ProcessSignalPatches();
+    MeterSignalBuses();
     // plugin 블록 끝 hook(3.55.2절 — 모든 voice와 신호 버스 뒤, 믹스 버스 앞).
     if (spatializer_ != nullptr) {
         spatializer_->OnAllVoicesProcessed();
@@ -2080,6 +2081,7 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
                 slot.lowPass.Process(voice);
                 slot.highPass.Process(voice);
                 slot.attenuation.Apply(voice);
+                MeterVoice(index, slot.generation, voice);
                 // plugin voice(3.55.2절): 필터·감쇠 뒤 소스를 plugin에 넘긴다. external이면 출력을
                 // 쓰지 않는다(send 소스는 2D 맵 — ApplyParams).
                 const bool pluginOutput = slot.spatialized && !spatializerExternal_;
@@ -2273,7 +2275,9 @@ void AudioMixer::FinishMaster(Span<float> interleavedOut) noexcept {
         }
     }
 
-    WriteCapture(Span<const float>(interleavedOut.Data(), interleavedOut.Size()));
+    const Span<const float> output(interleavedOut.Data(), interleavedOut.Size());
+    WriteCapture(output);
+    WriteOutputPatches(output);
 }
 
 void AudioMixer::WriteCapture(Span<const float> interleaved) noexcept {
@@ -2370,6 +2374,51 @@ void AudioMixer::SetBusMetering(bool enabled) noexcept {
 void AudioMixer::ResetBusMeters() noexcept {
     platform::AtomicStore<platform::MemoryOrder::Relaxed>(
         &busMeterEpoch_, platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&busMeterEpoch_) + 1);
+}
+
+void AudioMixer::SetVoiceMetering(bool enabled) noexcept {
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(&voiceMetering_, enabled ? 1u : 0u);
+}
+
+void AudioMixer::MeterVoice(uint32 index, uint32 generation, const PlanarView& voice) noexcept {
+    if (platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&voiceMetering_) == 0) {
+        return;
+    }
+
+    float peak = 0.0f;
+    for (uint32 channel = 0; channel < voice.channelCount; ++channel) {
+        const float* samples = voice.channels[channel];
+        for (uint32 frame = 0; frame < voice.frameCount; ++frame) {
+            const float value = math::Abs(samples[frame]);
+            peak = value > peak ? value : peak;
+        }
+    }
+
+    // 읽고 쓰는 사이에 제어가 0으로 바꾸면 이미 준 값을 한 번 더 준다(진단용이라 괜찮다).
+    uint64& word = sharedVoices_[index].peak;
+    const uint64 previous = platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&word);
+    if (static_cast<uint32>(previous >> 32) == generation) {
+        const float before = platform::BitCast<float>(static_cast<uint32>(previous));
+        peak = before > peak ? before : peak;
+    }
+
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(
+        &word, (static_cast<uint64>(generation) << 32) | platform::BitCast<uint32>(peak));
+}
+
+float AudioMixer::TakeVoicePeak(AudioVoiceHandle voice) noexcept {
+    if (voice.generation == 0 || voice.index >= sharedVoices_.Size()) {
+        return 0.0f;
+    }
+
+    uint64& word = sharedVoices_[voice.index].peak;
+    const uint64 value = platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&word);
+    if (static_cast<uint32>(value >> 32) != voice.generation) {
+        return 0.0f;
+    }
+
+    return platform::BitCast<float>(static_cast<uint32>(
+        platform::AtomicExchange<platform::MemoryOrder::Relaxed>(&word, uint64{0})));
 }
 
 AudioBusMeter AudioMixer::BusMeter(AudioBusHandle bus) const noexcept {

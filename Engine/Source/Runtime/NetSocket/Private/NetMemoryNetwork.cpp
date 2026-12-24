@@ -21,6 +21,7 @@ struct MemoryNode {
     usize queuedBytes = 0;
     uint64 overflowed = 0;
     bool woken = false;
+    bool broken = false;
     platform::ConditionVariable changed;
 };
 
@@ -106,6 +107,10 @@ public:
         uint64 overflowed = 0;
         {
             platform::LockGuard guard(network_.mutex);
+            if (node_.broken) {
+                return Result<uint32>::Failure(ErrorCode::IoError);
+            }
+
             overflowed = node_.overflowed;
             node_.overflowed = 0;
             while (count < slots.Size() && node_.first != nullptr) {
@@ -146,6 +151,10 @@ public:
 
     Result<uint32> Send(Span<const NetSendDatagram> datagrams,
                         NetStatBlock& stats) noexcept override {
+        if (IsBroken()) {
+            return Result<uint32>::Failure(ErrorCode::IoError);
+        }
+
         uint64 sent = 0;
         uint64 bytes = 0;
         for (const NetSendDatagram& datagram : datagrams) {
@@ -206,6 +215,7 @@ public:
 
         network_.nodes.Erase(number_);
         network_.DropQueue(node_);
+        node_.broken = false;
         number_ = number.Value();
         return Result<void>::Success();
     }
@@ -219,6 +229,11 @@ public:
     }
 
 private:
+    bool IsBroken() noexcept {
+        platform::LockGuard guard(network_.mutex);
+        return node_.broken;
+    }
+
     void Deliver(const NetSendDatagram& datagram) noexcept {
         platform::LockGuard guard(network_.mutex);
         MemoryNode* const* found = network_.nodes.Find(datagram.address.Number());
@@ -296,6 +311,22 @@ void NetMemoryNetwork::SetTime(uint64 nowNs) noexcept {
 
 void NetMemoryNetwork::Advance(uint64 elapsedNs) noexcept {
     SetTime(NowNs() + elapsedNs);
+}
+
+bool NetMemoryNetwork::BreakSocket(const NetAddress& address) noexcept {
+    if (!state_ || address.Kind() != NetAddressKind::Memory) {
+        return false;
+    }
+
+    platform::LockGuard guard(state_->mutex);
+    MemoryNode* const* found = state_->nodes.Find(address.Number());
+    if (found == nullptr) {
+        return false;
+    }
+
+    (*found)->broken = true;
+    (*found)->changed.NotifyAll();
+    return true;
 }
 
 Result<UniquePtr<NetSocketBackend>> TryOpenMemorySocket(NetMemoryNetwork& network,

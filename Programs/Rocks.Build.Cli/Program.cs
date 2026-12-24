@@ -607,8 +607,10 @@ namespace Rocks.Build.Cli
                     foreach (NativeModuleInput apkModule in modules.Where(module => module.AndroidPackage is not null &&
                                  result.ModuleOutputs.ContainsKey(module.Name)))
                     {
-                        string apk = await AndroidPackager.PackageAsync(apkModule, result.ModuleOutputs[apkModule.Name], output, androidAbi,
-                            androidApi, configuration, cancellationToken);
+                        string[] javaDirectories = [.. InstalledSdk.Reachable(plan.Modules, [apkModule.Name])
+                            .Select(module => module.AndroidJavaDirectory).OfType<string>()];
+                        string apk = await AndroidPackager.PackageAsync(apkModule, result.ModuleOutputs[apkModule.Name], javaDirectories, output,
+                            androidAbi, androidApi, configuration, cancellationToken);
                         Console.WriteLine($"Android package: {apk}");
                     }
                 }

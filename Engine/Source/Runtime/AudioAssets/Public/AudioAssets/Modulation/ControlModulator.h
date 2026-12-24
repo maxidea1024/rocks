@@ -27,10 +27,14 @@ public:
         (void)allocator;
     }
 
-    // 값 스냅숏이다(key = 이 객체의 AudioObjectKey, serial = 새 생성 번호, 하위 참조도 스냅숏으로
-    // 평탄화한다). allocator는 스레드 안전하고 엔진(제어 쪽)보다 오래 살아야 한다(제어 쪽이 마지막
-    // 참조를 놓는다 — 프레임·스택 allocator 금지). 오류: 범위 밖
-    // 값·참조 대상을 찾지 못함 InvalidArgument, 개수 초과 CapacityExceeded, 할당 실패.
+    // 스냅숏과 엔진 명령(ReleaseControlModulator 등)이 쓰는 키다. 에셋 id에서 나오므로 같은
+    // 에셋이면 다시 읽어도 같다(3.60c.4절).
+    uint64 Key() const noexcept;
+
+    // 값 스냅숏이다(serial = 새 생성 번호, 하위 참조도 스냅숏으로 평탄화한다). allocator는 스레드
+    // 안전하고 엔진(제어 쪽)보다 오래 살아야 한다(제어 쪽이 마지막 참조를 놓는다 — 프레임·스택
+    // allocator 금지). 오류: 범위 밖 값·참조 대상을 찾지 못함 InvalidArgument, 개수 초과
+    // CapacityExceeded, 할당 실패.
     Result<ControlModulatorRef> MakeRef(Allocator& allocator, ObjectRegistry& registry,
                                         const ObjectAccessContext& access) const noexcept;
 

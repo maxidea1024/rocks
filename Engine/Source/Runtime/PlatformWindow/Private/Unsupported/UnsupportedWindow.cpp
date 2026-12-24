@@ -54,6 +54,10 @@ bool HasPendingWindowEvents() noexcept {
 void WakeMessageWait() noexcept {
 }
 
+bool IsApplicationForeground() noexcept {
+    return true;
+}
+
 DesktopSessionState QueryDesktopSessionState() noexcept {
     return DesktopSessionState::Unknown;
 }

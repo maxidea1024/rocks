@@ -79,6 +79,15 @@ public:
     // handle의 요소다(없으면 nullptr). 다음 변경까지 유효하다.
     const NavIndexedElement* Find(ObjectHandle handle) const noexcept;
 
+    // 요소마다 visit(ObjectHandle, const NavIndexedElement&)다. 순서는 정해지지 않는다. 도는 동안
+    // 색인을 바꾸지 않는다.
+    template <class Visit>
+    void ForEach(Visit&& visit) const noexcept {
+        lookup_.ForEach([&](const ObjectHandle& handle, const uint32& slot) noexcept {
+            visit(handle, slots_[slot].element);
+        });
+    }
+
     // 요소를 넣거나 고친다(질의는 element.bounds). 오류(색인 그대로): NotReady(꺼짐),
     // InvalidArgument(유효하지 않은 bounds, kind None), CapacityExceeded·Overflow·OutOfMemory
     // (LooseOctree·배열).

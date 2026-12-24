@@ -15,6 +15,7 @@
 #include <World/Streaming/IStreamingSourceProvider.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
+#include <WorldSave/WorldSaveSubsystem.h>
 #include <WorldStreaming/WorldStreamingSubsystem.h>
 
 // 쿠킹한 스트리밍 레벨과 prefab을 올린 게임 World 시험 장면이다(PrefabStreamingRuntimeTests·
@@ -42,11 +43,13 @@ public:
     Vec3d location{};
 };
 
-// 쿠킹한 레벨과 prefab을 올린 게임 World다. extraLevels는 함께 쿠킹해 배포할 다른 레벨이다.
+// 쿠킹한 레벨과 prefab을 올린 게임 World다. extraLevels는 함께 쿠킹해 배포할 다른 레벨이다. plays가
+// 참이면 맵을 연 뒤 Play를 시작한다.
 struct StreamedPrefabGame {
-    StreamedPrefabGame(PlacementScene& owner, Span<const uint64> extraLevels) noexcept
+    StreamedPrefabGame(PlacementScene& owner, Span<const uint64> extraLevels,
+                       bool plays = false) noexcept
         : scene(owner), level(owner.env.allocator), prefab(owner.env.allocator),
-          extras(owner.env.allocator), rig(owner.env), io(owner.env.allocator) {
+          extras(owner.env.allocator), rig(owner.env), io(owner.env.allocator), beginsPlay(plays) {
         ready = Start(extraLevels);
     }
 
@@ -106,13 +109,15 @@ struct StreamedPrefabGame {
         subsystems[1] = PrefabSubsystem::Type();
         subsystems[2] = WorldStreamingSubsystem::Type();
         subsystems[3] = LevelInstanceSubsystem::Type();
+        subsystems[4] = WorldSaveSubsystem::Type();
         WorldDesc desc;
         desc.name = "PrefabStreamingGame";
         desc.kind = WorldKind::Game;
         desc.context = {0x50535447ull, 1};
         desc.objects.names = &scene.names;
         desc.timeStep = {FrameSeconds, 0.25, 8};
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 4);
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 5);
+        desc.outerSubsystems = outer;
         auto made = UniquePtr<World>::TryMake(scene.env.allocator, scene.env.allocator,
                                               scene.env.types, desc);
         if (!made || !made.Value()->Initialize()) {
@@ -124,9 +129,36 @@ struct StreamedPrefabGame {
         prefabs = world->GetSubsystem<PrefabSubsystem>();
         streaming = world->GetSubsystem<WorldStreamingSubsystem>();
         instances = world->GetSubsystem<LevelInstanceSubsystem>();
+        save = world->GetSubsystem<WorldSaveSubsystem>();
         return loader != nullptr && prefabs != nullptr && streaming != nullptr &&
-               instances != nullptr && loader->BindManager(*rig.manager) &&
+               instances != nullptr && save != nullptr && loader->BindManager(*rig.manager) &&
                prefabs->BindManager(*rig.manager) && world->AddStreamingSourceProvider(source);
+    }
+
+    // World를 끝내고 같은 맵을 새 World에서 연다.
+    bool Restart() noexcept {
+        if (!world->Shutdown()) {
+            return false;
+        }
+
+        world.Reset();
+        return StartWorld() && OpenMap();
+    }
+
+    // 게임이 prefab을 level에 만든다. lease는 남기지 않는다.
+    ObjectHandle SpawnInto(ObjectHandle target, const Guid& instance, const Vec3d& at) noexcept {
+        auto lease = rig.manager->AcquireResidentLease(FixedId(PrefabId));
+        if (!lease) {
+            return {};
+        }
+
+        SpawnPrefabParams params;
+        params.level = target;
+        params.transform = At(at.x, at.y, at.z);
+        params.instanceGuid = instance;
+        auto spawned = SpawnPrefab(*prefabs->Prefabs(), lease.Value(), params);
+        return spawned && spawned.Value().actors.Size() == 1 ? spawned.Value().actors[0]
+                                                             : ObjectHandle{};
     }
 
     bool OpenMap() noexcept {
@@ -138,7 +170,8 @@ struct StreamedPrefabGame {
         LevelLoadOptions options;
         options.main = true;
         auto prepared = loader->PrepareLevelNow(map, options);
-        return prepared && AdoptPreparedLevel(*world, Move(prepared.Value())).IsOk();
+        return prepared && AdoptPreparedLevel(*world, Move(prepared.Value())).IsOk() &&
+               (!beginsPlay || world->BeginPlay().IsOk());
     }
 
     // done이 참이 될 때까지 프레임을 진행한다.
@@ -166,6 +199,16 @@ struct StreamedPrefabGame {
         return record != nullptr && record->actors.Size() == 1 ? record->actors[0] : ObjectHandle{};
     }
 
+    // World에 있는 스트리밍 셀 Level 수다.
+    uint32 CellCount() const noexcept {
+        uint32 count = 0;
+        world->ForEachLevel([&](ObjectHandle level) noexcept {
+            auto cell = world->GetLevelStreamingCell(level);
+            count += cell && cell.Value() != NoStreamingCell ? 1 : 0;
+        });
+        return count;
+    }
+
     PlacementScene& scene;
     CookOutput level;
     CookOutput prefab;
@@ -173,12 +216,15 @@ struct StreamedPrefabGame {
     asset_test::ManagerRig rig;
     asset_test::GateStreamedIo io;
     PointSource source;
-    WorldSubsystemType subsystems[4];
+    WorldSubsystemType subsystems[5];
+    OuterSubsystemLookup outer;
     UniquePtr<World> world;
     LevelLoader* loader = nullptr;
     PrefabSubsystem* prefabs = nullptr;
     WorldStreamingSubsystem* streaming = nullptr;
     LevelInstanceSubsystem* instances = nullptr;
+    WorldSaveSubsystem* save = nullptr;
+    bool beginsPlay = false;
     bool ready = false;
 };
 

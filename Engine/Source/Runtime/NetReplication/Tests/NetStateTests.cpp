@@ -15,7 +15,7 @@ namespace net_state_tests_file {
 
 using reflection_fixture::ReplicatedHit;
 using reflection_fixture::ReplicatedInventory;
-using reflection_fixture::ReplicatedLinks;
+using reflection_fixture::ReplicatedSwitch;
 using reflection_fixture::ReplicatedWriter;
 using reflection_fixture::ReplicatedWriterChild;
 
@@ -30,8 +30,8 @@ struct Scene {
         auto child = GeneratedType<ReplicatedWriterChild>::Register(types);
         REQUIRE(child);
         childToken = child.Value();
-        REQUIRE(GeneratedType<reflection_fixture::ReplicatedSlot>::Register(types));
-        REQUIRE(GeneratedType<ReplicatedLinks>::Register(types));
+        REQUIRE(GeneratedType<reflection_fixture::ReplicatedBits>::Register(types));
+        REQUIRE(GeneratedType<ReplicatedSwitch>::Register(types));
         auto inventory = GeneratedType<ReplicatedInventory>::Register(types);
         REQUIRE(inventory);
         inventoryToken = inventory.Value();
@@ -395,9 +395,9 @@ TEST(NetStateCapture_FollowsTheObjectLife) {
     REQUIRE(capture.TryAttach());
     CHECK(capture.Add(ObjectHandle{}, NetStateOrigin::Spawned, context).Error() ==
           ErrorCode::StaleHandle);
-    auto links = scene.Make<ReplicatedLinks>();
+    auto bits = scene.Make<ReplicatedSwitch>();
     // 만들 수 없는 schema는 아무것도 남기지 않는다.
-    CHECK(capture.Add(links.Handle(), NetStateOrigin::Spawned, context).Error() ==
+    CHECK(capture.Add(bits.Handle(), NetStateOrigin::Spawned, context).Error() ==
           ErrorCode::Unsupported);
     CHECK(store.Count() == 0 && scene.registry.Stats().netWatchedObjects == 0);
 

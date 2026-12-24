@@ -22,8 +22,9 @@ namespace rocks {
 
 // LevelLightingData 형식 판이다(필드 뜻을 바꾸면 올린다 — Docs/Design/Ignis 14.6.4절). 판 2는
 // 굽기 설정 snapshot 칸(bakedBackend·bakedQuality·bakedSettings)을 더했다(14.8.1절). 판 3은
-// fingerprintVersion·bakedLevels·bakedLevelInstances를 더했다(14.9.10절).
-inline constexpr uint32 LevelLightingDataFormatVersion = 3;
+// fingerprintVersion·bakedLevels·bakedLevelInstances를 더했다(14.9.10절). 판 4는 인스턴스 항목의
+// owner·ownerIsPlacement를 더했다(14.17.3절).
+inline constexpr uint32 LevelLightingDataFormatVersion = 4;
 
 // 레벨 하나의 굽기 결과 에셋이다(Docs/Design/Ignis 9.6·14.6.4절 — UE UMapBuildDataRegistry,
 // `<레벨>_BuiltData`). 레벨 패키지와 따로 저장되고 LevelAsset.lightingData가 Soft로 가리킨다(결정

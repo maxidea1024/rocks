@@ -296,7 +296,7 @@ TEST(LevelPackage_WorldSettingsPrepareThenAdopt) {
 
         CHECK(AdoptPreparedLevel(*other, Move(value)).Error() == ErrorCode::InvalidArgument);
         CHECK(value.IsValid());
-        PreparedLevel empty(allocator);
+        PreparedLevel empty;
         CHECK(AdoptPreparedLevel(*world, Move(empty)).Error() == ErrorCode::InvalidArgument);
 
         auto adopted = AdoptPreparedLevel(*world, Move(value));
@@ -401,7 +401,7 @@ TEST(LevelPackage_WorldSettingsPreparedDropReleasesReservation) {
         CHECK(first.Value().Level() == secondLevel && !second.Value().IsValid());
         REQUIRE(world->ReserveMainLevel(secondLevel));
         // 빈 값의 소멸은 예약을 건드리지 않는다.
-        second.Value() = PreparedLevel(allocator);
+        second.Value() = PreparedLevel();
         CHECK(world->ReservedMainLevel() == secondLevel);
     }
 

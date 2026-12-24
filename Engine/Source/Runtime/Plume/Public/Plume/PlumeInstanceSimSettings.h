@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Math/Transform.h>
 #include <Plume/PlumeSimUserParameter.h>
 
@@ -17,6 +18,9 @@ namespace rocks {
 //   컴포넌트 값을 묶은 뒤 Reset(ReInit)하는 것과 같다. 첫 warmup이 이 값으로 돈다). transform은
 //   유한해야 하고, userValues의 이름은 시스템 User 선언에 있고 형식·크기가 같아야 한다(아니면
 //   InvalidArgument). position User 값은 Vec3d byte다.
+// - ownerVelocity: 처음 소유자 속도(cm/s). 시스템 initialOwnerVelocityFromActor면 이전 위치가 없는
+//   첫 tick(첫 warmup tick 포함)이 Engine.Owner.Velocity로 쓴다(UE 첫 tick이 OwnerActor->
+//   GetVelocity를 읽는 것과 같다 — 8.19.1절). 유한해야 한다(아니면 InvalidArgument).
 //
 // 사용 예:
 //   PlumeInstanceSimSettings instanceSettings;
@@ -32,6 +36,7 @@ struct PlumeInstanceSimSettings {
     float warmupTickDelta = 0.0f;
     Transform transform;
     Span<const PlumeSimUserParameter> userValues;
+    Vec3d ownerVelocity = Vec3d::Zero();
 };
 
 } // namespace rocks

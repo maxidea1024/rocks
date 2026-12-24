@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <EngineAudio/AudioBeatClock.h>
+#include <Platform/Clock.h>
 #include <TestSupport/Test.h>
 
 // AU10a2 엔진 박자 시계 시험이다(Docs/Design/AudioSystem 3.52.3·3.52.4절): Inline 제어 + Manual
@@ -99,6 +100,39 @@ TEST(EngineAudio_BeatClockNotifyAtBar) {
     auto phase = fixture.audio->BeatPhase(clock.Value(), audio::BeatQuantization::Beat);
     REQUIRE(phase);
     CHECK(phase.Value() >= 0.0f && phase.Value() < 1.0f);
+}
+
+// 앱이 뒤로 간 동안에는 소리가 멈추므로 박자 위상도 멈춘다.
+TEST(EngineAudio_BeatPhaseStopsInBackground) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    auto clock = fixture.audio->CreateBeatClock(AudioSceneId{}, FastSettings());
+    REQUIRE(clock);
+    REQUIRE(fixture.audio->StartBeatClock(clock.Value()));
+    bool running = false;
+    for (uint32 frame = 0; frame < MaxTestFrames && !running; ++frame) {
+        REQUIRE(fixture.Frame());
+        auto info = fixture.audio->BeatClockInfoOf(clock.Value());
+        running = info && info.Value().state == BeatClockRunState::Running;
+    }
+
+    REQUIRE(running);
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredBackground);
+    const auto phase = [&fixture, &clock]() noexcept {
+        auto read = fixture.audio->BeatPhase(clock.Value(), audio::BeatQuantization::Beat);
+        return read ? read.Value() : -1.0f;
+    };
+    const float first = phase();
+    CHECK(first >= 0.0f);
+    // 위상이 시계를 따라가면 두 값이 다르다.
+    constexpr uint64 OneMillisecond = 1000000;
+    const uint64 start = platform::MonotonicNanoseconds();
+    while (platform::MonotonicNanoseconds() - start < OneMillisecond) {
+    }
+
+    CHECK(phase() == first);
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredForeground);
+    CHECK(phase() >= 0.0f);
 }
 
 // 이름 찾기·같은 이름 AlreadyExists, 오류 규칙(무효 id InvalidArgument, 낡은 id 명령은 무시·조회는

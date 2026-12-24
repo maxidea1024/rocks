@@ -10,9 +10,6 @@ namespace rocks::ui {
 
 namespace {
 
-// 내용 표면 cache의 픽셀 맞춤 시작 값이다(UE FWidgetRenderer — 52.2절 5).
-constexpr bool OffscreenSurfacePixelSnapped = true;
-
 constexpr LogCategory LogOffscreenLayer{"UiFramework.OffscreenLayer"};
 
 const char* BlendModeLabel(BlendMode blend) noexcept {
@@ -46,6 +43,8 @@ Result<void> OffscreenLayer::Construct(Args&& args) noexcept {
         return phase;
     }
 
+    SetRetainRendering(args.retainRendering);
+    SetRenderRules(args.renderOnPhase, args.renderOnInvalidation);
     auto tinted = SetEffectTint(args.effectTint);
     if (!tinted) {
         return tinted;
@@ -66,7 +65,11 @@ WidgetSurfaceKind OffscreenLayer::SurfaceKind() const noexcept {
 }
 
 bool OffscreenLayer::WantsManagedSurface() const noexcept {
-    return true;
+    return retainRendering_;
+}
+
+bool OffscreenLayer::FollowsInnerSurfaces() const noexcept {
+    return retainRendering_ && renderOnInvalidation_;
 }
 
 SlotHandle OffscreenLayer::ManagedSurface() const noexcept {
@@ -78,13 +81,10 @@ void OffscreenLayer::SetManagedSurface(SlotHandle texture) noexcept {
 }
 
 OffscreenLayer::OffscreenLayer(Allocator& allocator) noexcept
-    : SizeBox(allocator), contentCache_(allocator) {
+    : SizeBox(allocator), capture_(allocator) {
     // 자식은 표면에 그려지고 표면 밖은 없다 — 자손 clip의 장벽이다(48.2.3절). 표면이 없어 창에
     // 바로 그리는 경로와 hit도 같은 경계를 따른다.
     SetClipBarrier(true);
-    // 내용의 지연 그리기는 표면이 아니라 창이 그린다(48.3절 — UE retainer). 합성을 그릴 때 받는
-    // 목록에 넣는다.
-    contentCache_.SetResolvesDeferred(false);
 }
 
 OffscreenLayer::~OffscreenLayer() noexcept {
@@ -97,7 +97,7 @@ OffscreenLayer::~OffscreenLayer() noexcept {
 Result<void> OffscreenLayer::TryAddChild(const SharedPtr<Element>& child) noexcept {
     auto added = SizeBox::TryAddChild(child);
     if (added) {
-        contentCache_.Reset();
+        capture_.Reset();
         RequestRender();
     }
 
@@ -109,7 +109,7 @@ bool OffscreenLayer::RemoveChild(Element& child) noexcept {
         return false;
     }
 
-    contentCache_.Reset();
+    capture_.Reset();
     RequestRender();
     return true;
 }
@@ -124,10 +124,95 @@ Result<void> OffscreenLayer::SetPhase(uint32 phase, uint32 count) noexcept {
     return Result<void>::Success();
 }
 
+void OffscreenLayer::SetRetainRendering(bool retain) noexcept {
+    if (retainRendering_ == retain) {
+        return;
+    }
+
+    retainRendering_ = retain;
+    // 자식을 바로 그리는 동안에는 표면 경계가 없다(UE는 SCompoundWidget::OnPaint로 그린다).
+    SetClipBarrier(retain);
+    capture_.Reset();
+    RequestRender();
+    // recorder는 계획 revision이 바뀔 때만 표면 묶음을 다시 찾는다.
+    InvalidatePaintPlan();
+}
+
+bool OffscreenLayer::IsRetainRendering() const noexcept {
+    return retainRendering_;
+}
+
+void OffscreenLayer::SetRenderRules(bool onPhase, bool onInvalidation) noexcept {
+    if (renderOnPhase_ == onPhase && renderOnInvalidation_ == onInvalidation) {
+        return;
+    }
+
+    renderOnPhase_ = onPhase;
+    renderOnInvalidation_ = onInvalidation;
+    RequestRender();
+}
+
+bool OffscreenLayer::RendersOnPhase() const noexcept {
+    return renderOnPhase_;
+}
+
+bool OffscreenLayer::RendersOnInvalidation() const noexcept {
+    return renderOnInvalidation_;
+}
+
+bool OffscreenLayer::ComposesSurface() const noexcept {
+    return retainRendering_ && !retained_.IsNull();
+}
+
+bool OffscreenLayer::ContentChanged() const noexcept {
+    // 자식이 들어오고 나가면 RequestRender가 따로 요청한다.
+    const auto* child = ChildAt(0);
+    if (!child) {
+        return false;
+    }
+
+    if (capture_.HasEveryFrameContent()) {
+        return true;
+    }
+
+    const uint64 plan = child->PaintPlanRevision();
+    const uint64 paint = child->SubtreePaintRevision();
+    if (plan == checkedPlan_ && paint == checkedPaint_) {
+        return false;
+    }
+
+    // revision은 레이어가 옮겨지기만 해도 오른다. 표면 좌표 기록이 마지막 캡처와 같으면 다시 그리지
+    // 않는다(UE retainer도 자기 창 원점으로 그려 이동에는 다시 그리지 않는다).
+    if (capture_.Differs(ContentState()) || capture_.HasEveryFrameContent()) {
+        return true;
+    }
+
+    checkedPlan_ = plan;
+    checkedPaint_ = paint;
+    return false;
+}
+
+SurfaceContentState OffscreenLayer::ContentState() const noexcept {
+    SurfaceContentState state;
+    state.content = ChildAt(0);
+    state.render = GetGeometry().render;
+    state.bounds = SurfaceBounds(GetGeometry().size);
+    state.scale = SurfaceScale();
+    state.foreground = paintForeground_;
+    state.disabled = paintDisabled_;
+    state.theme = &FindTheme(state.themeRevision);
+    return state;
+}
+
 bool OffscreenLayer::NeedsCapture(uint64 frame) const noexcept {
+    if (!retainRendering_) {
+        return false;
+    }
+
     // 크기·배율·물려받은 상태·테마가 바뀌면 위상을 기다리지 않는다(45.7절 SH-F1 5항).
-    return requested_ || frame % phaseCount_ == phase_ || !capturedValid_ ||
-           !(CurrentKey() == capturedKey_);
+    return requested_ || !capture_.HasCapture() || !(CurrentKey() == capturedKey_) ||
+           (renderOnPhase_ && frame % phaseCount_ == phase_) ||
+           (renderOnInvalidation_ && ContentChanged());
 }
 
 OffscreenLayer::CaptureKey OffscreenLayer::CurrentKey() const noexcept {
@@ -345,7 +430,7 @@ void OffscreenLayer::ReportBlend() noexcept {
 }
 
 Span<const SharedPtr<Element>> OffscreenLayer::PaintChildren() const noexcept {
-    return retained_.IsNull() ? ActiveChildren() : Span<const SharedPtr<Element>>{};
+    return ComposesSurface() ? Span<const SharedPtr<Element>>{} : ActiveChildren();
 }
 
 Span<const SharedPtr<Element>> OffscreenLayer::HitTestChildren() const noexcept {
@@ -357,67 +442,19 @@ Span<const SharedPtr<Element>> OffscreenLayer::DeferredPaintChildren() const noe
 }
 
 Result<void> OffscreenLayer::RecordContent(PaintList& output) const noexcept {
+    // 기록하는 동안 자식이 스스로를 무효화하면 다음 프레임에 다시 보도록 기록 전 값을 든다.
     const CaptureKey key = CurrentKey();
     const auto* child = ChildAt(0);
-    if (!child) {
-        capturedKey_ = key;
-        capturedValid_ = true;
-        return Result<void>::Success();
-    }
-
-    // 자식 기록도 창과 같은 테마·벡터 brush·프레임 시각으로 한다(Element 지역 캐시와 같은 규칙 —
-    // 45.7절 SH-F1 4항). 바뀐 테마·resolver는 자식 기록을 모두 다시 만든다.
-    // 테마는 지금 창에서 찾은 것이다(오래 든 주소를 읽지 않는다 — 창이 바뀌어도 안전하다).
-    if (recordTheme_ != key.theme || recordThemeRevision_ != key.themeRevision) {
-        contentCache_.SetTheme(key.theme, key.themeRevision);
-        recordTheme_ = key.theme;
-        recordThemeRevision_ = key.themeRevision;
-    }
-
-    if (recordVectorImages_ != output.GetVectorImageResolver()) {
-        recordVectorImages_ = output.GetVectorImageResolver();
-        contentCache_.SetVectorImageResolver(recordVectorImages_);
-    }
-
-    contentCache_.SetFrameTime(output.GetFrameTime());
-
-    // 표면 좌표 = 로컬 × 배율이다. 로컬은 요소 render 변환의 역으로 구한다. 자식은 표면 좌표로
-    // 바로 기록한다(45.7절 SH-F2 — clip 축 판정·글리프 화소 맞춤이 표면 화소 기준이다). 요소가
-    // 회전해 있어도 표면 공간에서는 축 정렬이라 자르는 자식이 기록된다.
-    AffineTransform2D inverse;
-    if (!GetGeometry().render.TryInverse(inverse)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    contentCache_.SetRecordSpace(
-        AffineTransform2D{key.scale, 0, 0, key.scale, 0, 0}.Compose(inverse));
-    // 텍스처 표면은 픽셀 맞춤 켬으로 시작한다(UE FWidgetRenderer — 52.2절 5). 부모 값을 물려받지
-    // 않는다.
-    auto painted = contentCache_.Update(*child, 0, paintForeground_, paintDisabled_,
-                                        OffscreenSurfacePixelSnapped);
-    if (!painted) {
-        return painted;
-    }
-
-    // 표면 전체가 장벽이다(48.2.3절 — 안의 교차 없는 clip도 표면 밖으로 나가지 않는다).
-    PaintList::ClipOptions barrier;
-    barrier.always = true;
-    auto pushed =
-        output.PushClip(SurfaceClipGeometry(SurfaceBounds(GetGeometry().size), key.scale), barrier);
-    if (!pushed) {
-        return pushed;
-    }
-
-    auto appended =
-        output.TryAppendRecorded(contentCache_.List().Boxes(), contentCache_.List().Pools());
-    output.PopClip();
-    if (!appended) {
-        return appended;
+    const uint64 plan = child ? child->PaintPlanRevision() : 0;
+    const uint64 paint = child ? child->SubtreePaintRevision() : 0;
+    if (auto recorded = capture_.Record(ContentState(), output); !recorded) {
+        return recorded;
     }
 
     // 성공한 캡처의 열쇠만 기억한다(실패하면 다음 Record가 다시 캡처한다).
     capturedKey_ = key;
-    capturedValid_ = true;
+    checkedPlan_ = plan;
+    checkedPaint_ = paint;
     return Result<void>::Success();
 }
 
@@ -426,7 +463,7 @@ Result<void> OffscreenLayer::OnPaint(PaintList& list, int32 layer) const noexcep
     // 쓴다 — PaintSubtree가 이 요소의 값으로 바꾼 뒤 부른다).
     paintForeground_ = list.ForegroundColor();
     paintDisabled_ = list.IsDisabledEffect();
-    if (retained_.IsNull()) {
+    if (!ComposesSurface()) {
         return Result<void>::Success();
     }
 

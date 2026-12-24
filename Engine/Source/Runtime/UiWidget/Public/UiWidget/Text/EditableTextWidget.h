@@ -38,6 +38,11 @@ public:
     StringView SelectedText() const noexcept;
     void SetReadOnly(bool readOnly) noexcept;
     bool IsReadOnly() const noexcept;
+    // IME가 글자를 조합하는 중인지다. 조합 중인 글자는 GetText에 없다. Element가 없으면 거짓이다.
+    //
+    // 사용 예(조합 중인 글자를 빼고 보내지 않는다):
+    //   if (!input.IsComposing()) { Send(input.GetText()); }
+    bool IsComposing() const noexcept;
     // 비밀번호는 화면에 가림 문자로 표시하고 복사·잘라내기와 편집 이력을 차단한다.
     Result<void> SetPassword(bool password) noexcept;
     bool IsPassword() const noexcept;

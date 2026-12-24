@@ -392,11 +392,16 @@ Result<bool> SoundGraphCompilation::ReadPinDefaultAs(uint32 index, Name key, Sou
         entry = value.pin == key ? &value : entry;
     }
 
-    if (entry == nullptr) {
-        return Result<bool>::Success(false);
-    }
+    return entry != nullptr ? ReadPinValue(*entry, type, index, out, code, message)
+                            : Result<bool>::Success(false);
+}
 
-    auto reader = nodegraph::NodePropertyReader::Open(allocator_, entry->value.bytes.View(),
+Result<bool> SoundGraphCompilation::ReadPinValue(const nodegraph::PinValueEntry& entry,
+                                                 SoundPinType type, uint32 index, SoundValue& out,
+                                                 SoundGraphDiagnosticCode code,
+                                                 StringView message) noexcept {
+    const Name key = entry.pin;
+    auto reader = nodegraph::NodePropertyReader::Open(allocator_, entry.value.bytes.View(),
                                                       GeneratedType<SoundPinValue>::Schema());
     if (!reader && reader.Error() == ErrorCode::OutOfMemory) {
         return Result<bool>::Failure(ErrorCode::OutOfMemory);

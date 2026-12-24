@@ -725,6 +725,10 @@ struct LevelEvents {
             ++events->adopted;
         } else if (change == LevelChange::Removing) {
             ++events->removing;
+        } else if (change == LevelChange::AdoptionFinished) {
+            ++events->finished;
+            const auto nested = world.NotifyLevelAdoptionFinished(level);
+            events->finishBusy = !nested && nested.Error() == ErrorCode::Busy;
         } else {
             ++events->lightingChanged;
             const auto nested = world.SetLevelLightingData(level, AssetId{});
@@ -749,7 +753,9 @@ struct LevelEvents {
     uint32 adopted = 0;
     uint32 removing = 0;
     uint32 lightingChanged = 0;
+    uint32 finished = 0;
     bool setBusy = false;
+    bool finishBusy = false;
     ObjectHandle level;
     ObjectHandle watched;
     ActorState watchedState = ActorState::PendingDestroy;
@@ -890,6 +896,45 @@ TEST(LevelAdoption_SetLevelLightingData) {
     REQUIRE(world.DestroyLevel(graph.level));
     CHECK(world.SetLevelLightingData(graph.level, Rebaked).Error() == ErrorCode::Destroyed);
     CHECK((events.lightingChanged == 3 && events.removing == 1));
+    REQUIRE(world.Shutdown());
+    REQUIRE(world.RemoveLevelListener(&LevelEvents::Record, &events));
+}
+
+// 편입이 끝났다는 알림은 부른 쪽이 정한 때에 Level마다 한 번 온다(Docs/Design/WorldStreaming
+// 4.10절). AdoptLevel은 스스로 알리지 않는다. 파괴를 요청한 Level과 Adopted를 받지 않은 Level은
+// 거부하고 알리지 않는다.
+TEST(LevelAdoption_NotifiesAdoptionFinishedOnce) {
+    AdoptionFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    LevelEvents events;
+    REQUIRE(world.AddLevelListener(&LevelEvents::Record, &events));
+    LoadedGraph kept;
+    LoadedGraph removed;
+    REQUIRE(BuildLoadedGraph(fixture, kept));
+    REQUIRE(BuildLoadedGraph(fixture, removed));
+    REQUIRE(world.AdoptLevel(Move(kept.root), InstanceOptions(fixture.Instance())));
+    REQUIRE(world.AdoptLevel(Move(removed.root), InstanceOptions(fixture.Instance())));
+    CHECK((events.adopted == 2 && events.finished == 0));
+
+    events.watched = kept.actorA;
+    REQUIRE(world.NotifyLevelAdoptionFinished(kept.level));
+    CHECK((events.finished == 1 && events.level == kept.level));
+    CHECK(events.watchedState == ActorState::Initialized);
+    CHECK((events.finishBusy && events.destroyBusy && events.addBusy && events.removeBusy));
+    CHECK(world.NotifyLevelAdoptionFinished(kept.level).Error() == ErrorCode::AlreadyExists);
+
+    REQUIRE(world.DestroyLevel(removed.level));
+    CHECK(world.NotifyLevelAdoptionFinished(removed.level).Error() == ErrorCode::Destroyed);
+    REQUIRE(world.Settle());
+    CHECK(world.NotifyLevelAdoptionFinished(removed.level).Error() == ErrorCode::StaleHandle);
+
+    auto plain = world.CreateLevel("Plain");
+    REQUIRE(plain);
+    CHECK(world.NotifyLevelAdoptionFinished(plain.Value()).Error() == ErrorCode::InvalidArgument);
+    CHECK(world.NotifyLevelAdoptionFinished(ObjectHandle{}).Error() == ErrorCode::StaleHandle);
+    CHECK((events.finished == 1 && events.lightingChanged == 0));
     REQUIRE(world.Shutdown());
     REQUIRE(world.RemoveLevelListener(&LevelEvents::Record, &events));
 }

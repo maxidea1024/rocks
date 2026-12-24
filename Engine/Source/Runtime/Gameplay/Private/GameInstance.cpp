@@ -26,6 +26,7 @@
 #include <Gameplay/LocalPlayerSubsystemCatalog.h>
 #include <InputActions/ActionNameDictionaryBuilder.h>
 #include <LevelAssets/LevelAdopt.h>
+#include <LevelAssets/LevelLoader.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Object/ClassRef.h>
@@ -992,6 +993,10 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
 
     // Subsystem hook과 맵 준비가 보기 전에 정한다(44.12절 순서 1).
     world->SetStreamingMode(StreamingModeOf(netMode_));
+    // 전용 서버는 화면을 그리지 않아 구운 조명을 읽지 않는다(Docs/Design/Ignis 14.17.6절).
+    if (auto* loader = world->GetSubsystem<LevelLoader>()) {
+        loader->SetLoadLighting(!IsDedicatedServer());
+    }
 
     // Subsystem이 World에 붙는다(네트워크 — 44.4절).
     if (auto attached = AttachSubsystems(*world, map); !attached) {
@@ -1571,6 +1576,21 @@ void GameInstanceClient::OnWorldDestroyed(Engine&, World& world) noexcept {
         game.DetachSubsystems(world);
     });
     (void)cleared;
+}
+
+void GameInstanceClient::OnAppLifecycleEvent(Engine&, platform::AppLifecycleEvent event) noexcept {
+    if (!instance_.IsValid()) {
+        return;
+    }
+
+    auto notified = WithInstance([event](GameInstance& game) noexcept {
+        for (usize index = 0; index < game.services_->subsystems.Count(); ++index) {
+            game.services_->subsystems.At(index)->OnAppLifecycleEvent(game, event);
+        }
+
+        game.OnAppLifecycleEvent(event);
+    });
+    (void)notified;
 }
 
 void GameInstanceClient::BindConsoleCommands(Engine& engine) noexcept {

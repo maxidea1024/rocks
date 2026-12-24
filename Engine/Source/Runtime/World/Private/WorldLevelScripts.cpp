@@ -346,7 +346,8 @@ Result<void> World::FinishLevelScript(ObjectHandle level) noexcept {
                                                                    : ErrorCode::ShuttingDown);
     }
 
-    if (hookDepth_ != 0) {
+    // 편입할 수 있는 자리면 그 편입을 끝낼 수도 있어야 한다(Tick 안 LevelStreaming 단계).
+    if (!CanAdoptLevelNow()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 

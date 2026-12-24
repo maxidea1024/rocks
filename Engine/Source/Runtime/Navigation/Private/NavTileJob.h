@@ -26,6 +26,9 @@ struct NavTileJob {
     WorkerTaskHandle handle;
     // 낼 때의 붙이기 세대다(Docs/Design/Navigation 5.5절 NV5d — 다르면 결과를 버린다).
     uint64 attachStamp = 0;
+    // 낸 뒤 스트리밍 셀이 이 좌표의 tile을 붙이거나 뗐다(8.6절 — 결과를 버린다). 게임 스레드만 쓰고
+    // 읽는다.
+    bool stale = false;
     // 낼 때 잡은 시험 접점이다(없으면 nullptr — 몸체가 읽는다).
     const NavTileJobTestHooks* hooks = nullptr;
 };

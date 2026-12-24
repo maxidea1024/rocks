@@ -63,4 +63,16 @@ class Progress : ScriptableComponent {
             Saves.SaveAndForget(hero, "Auto");
         }
     }
+
+    async fn Snapshot() {
+        let hero = Data ?? return;
+        try Saves.CaptureWorld(hero);
+        Log.Info("captured");
+        let restored = await Saves.RestoreWorld(hero);
+        if (let error = restored.Error) {
+            Log.Warning("restore failed ${error}");
+        } else {
+            Log.Info("restored");
+        }
+    }
 }

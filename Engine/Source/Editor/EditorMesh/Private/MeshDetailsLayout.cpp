@@ -7,23 +7,21 @@
 #include "EditorMeshLog.h"
 #include "MeshEditorCVars.h"
 
-#include <EditorBackend/AssetEditing/AssetDocument.h>
-#include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Inspector/InspectorObjectEntryBox.h>
 #include <MeshTools/MeshSectionEditing.h>
 
-#include <AssetRuntime/Package.generated.h>
-#include <AssetRuntime/Package.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <Mesh/Common/MeshMaterialSlot.generated.h>
 #include <Mesh/Common/MeshMaterialSlot.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshClothBinding.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
@@ -31,7 +29,6 @@
 #include <MeshSource/MeshSource.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <Object/ObjectRegistry.h>
-#include <Object/PropertyPath.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -42,17 +39,15 @@ namespace rocks::editor {
 
 namespace {
 
-// 메시 하나의 EditFields 필드 수 상한이다(materialSlots·sectionInfo·sourceLods).
-constexpr usize MeshDetailsMaxFields = 3;
-
-bool ContainsSection(const Array<uint32>& sections, uint32 section) noexcept {
-    for (const uint32 one : sections) {
-        if (one == section) {
-            return true;
+const SkeletalMeshClothBinding* FindBinding(const Array<SkeletalMeshClothBinding>& bindings,
+                                            uint32 section) noexcept {
+    for (const SkeletalMeshClothBinding& one : bindings) {
+        if (one.section == section) {
+            return &one;
         }
     }
 
-    return false;
+    return nullptr;
 }
 
 // 생성 LOD인지다(정적·스킨 메시 공용 이름).
@@ -68,8 +63,23 @@ bool IsLodGenerated(const SkeletalMesh& mesh, uint32 lod) noexcept {
 
 bool MeshDetailsLayout::Shape::SameRows(const Shape& other) const noexcept {
     if (slots != other.slots || overlay.Size() != other.overlay.Size() ||
-        lods.Size() != other.lods.Size()) {
+        lods.Size() != other.lods.Size() || cloths.Size() != other.cloths.Size()) {
         return false;
+    }
+
+    // 천 이름과 통계는 Clothing 범주의 행과 콤보 글이다.
+    for (usize index = 0; index < cloths.Size(); ++index) {
+        const ClothState& left = cloths[index];
+        const ClothState& right = other.cloths[index];
+        if (left.name != right.name || left.lods.Size() != right.lods.Size()) {
+            return false;
+        }
+
+        for (usize lod = 0; lod < left.lods.Size(); ++lod) {
+            if (!(left.lods[lod] == right.lods[lod])) {
+                return false;
+            }
+        }
     }
 
     for (usize index = 0; index < overlay.Size(); ++index) {
@@ -84,6 +94,8 @@ bool MeshDetailsLayout::Shape::SameRows(const Shape& other) const noexcept {
         if (left.generated != right.generated || left.hasSource != right.hasSource ||
             left.hasData != right.hasData || left.triangles != right.triangles ||
             left.showsReduction != right.showsReduction || left.showsBuild != right.showsBuild ||
+            left.importRoot.View() != right.importRoot.View() ||
+            left.importPath.View() != right.importPath.View() ||
             left.sections.Size() != right.sections.Size()) {
             return false;
         }
@@ -110,7 +122,8 @@ MeshDetailsLayout::~MeshDetailsLayout() noexcept {
 }
 
 Result<void> MeshDetailsLayout::Start(const StartArgs& args) noexcept {
-    if (args.document == nullptr || args.commands == nullptr || args.mesh.IsNull()) {
+    if (args.document == nullptr || args.commands == nullptr || args.mesh.IsNull() ||
+        args.preview == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -118,15 +131,26 @@ Result<void> MeshDetailsLayout::Start(const StartArgs& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
+    auto heard = args.preview->OnChanged().TryAddRaw(this, &MeshDetailsLayout::OnPreviewChanged);
+    if (!heard) {
+        return Result<void>::Failure(heard.Error());
+    }
+
     if (auto added = args.document->AddListener(*this); !added) {
+        (void)args.preview->OnChanged().Remove(heard.Value());
         return added;
     }
 
+    preview_ = args.preview;
+    previewChanged_ = heard.Value();
+
     kind_ = args.kind;
     document_ = args.document;
-    commands_ = args.commands;
     mesh_ = args.mesh;
+    target_.Set(args.kind, *args.document, *args.commands, args.mesh);
     reductionAvailable_ = args.reductionAvailable;
+    lodImport_ = args.lodImport;
+    window_ = args.window;
     started_ = true;
     return Result<void>::Success();
 }
@@ -139,7 +163,11 @@ void MeshDetailsLayout::Release() noexcept {
     started_ = false;
     document_->RemoveListener(*this);
     document_ = nullptr;
-    commands_ = nullptr;
+    (void)preview_->OnChanged().Remove(previewChanged_);
+    preview_ = nullptr;
+    lodImport_ = nullptr;
+    window_ = nullptr;
+    target_.Reset();
     refresh_ = InspectorRefreshRequest();
     slotWidgets_.Clear();
     sectionWidgets_.Clear();
@@ -175,6 +203,7 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
 
     DropStaleBuilds(next);
     shape_ = Move(next);
+    ++rowGeneration_;
     DropMissingLod();
     slotWidgets_.Clear();
     if (!slotWidgets_.TryResize(shape_.slots)) {
@@ -208,8 +237,11 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
     // 스킨 메시 LOD 설정은 LOD 범주의 경로 행이 보인다(UE HideProperty(LODInfoProperty)). 정적
     // 메시는 AddLodSettingsCategory가 숨긴다.
     if (kind_ == MeshEditorKind::Skeletal) {
-        if (auto hidden = layout.HideField("sourceLods"); !hidden) {
-            return hidden;
+        // 천은 Clothing 범주의 묶음이 보인다(12.4절 2 — 설정은 Clothing 탭 몫이다).
+        for (const StringView field : {StringView("sourceLods"), StringView("clothing")}) {
+            if (auto hidden = layout.HideField(field); !hidden) {
+                return hidden;
+            }
         }
     }
 
@@ -273,6 +305,14 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
         if (auto added = AddLodSettingsCategory(layout, rowsLeft); !added) {
             return added;
         }
+    } else {
+        if (auto added = AddSkeletalLodImport(layout, rowsLeft); !added) {
+            return added;
+        }
+
+        if (auto added = AddClothing(layout, rowsLeft); !added) {
+            return added;
+        }
     }
 
     // 보이는 LOD마다 섹션 자리(적어도 알림 행 하나)와 설정 행을 남겨 둔다.
@@ -332,6 +372,7 @@ void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 r
     shape_ = Move(next);
     DropMissingLod();
     if (!sameRows) {
+        ++rowGeneration_;
         // 다시 짓기는 다음 프레임일 수 있다. 그동안 초점을 잃은 옛 칸이 다른 LOD에 모으지 않게
         // 살아 있는 칸 목록을 비운다.
         for (BuildWidgets& widgets : buildWidgets_) {
@@ -346,44 +387,7 @@ void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 r
 }
 
 Result<bool> MeshDetailsLayout::VisitMesh(bool write, const MeshVisitor& visit) const noexcept {
-    if (!started_) {
-        return Result<bool>::Failure(ErrorCode::NotReady);
-    }
-
-    ObjectRegistry& registry = document_->History().Registry();
-    const ObjectAccessContext& access = document_->History().Access();
-    MeshView view;
-    if (kind_ == MeshEditorKind::Skeletal) {
-        auto borrowed = write ? registry.ResolveForWrite<SkeletalMesh>(access, mesh_)
-                              : registry.Resolve<SkeletalMesh>(access, mesh_);
-        if (!borrowed) {
-            return Result<bool>::Failure(borrowed.Error());
-        }
-
-        auto pointer = borrowed.Value().Get();
-        if (!pointer) {
-            return Result<bool>::Failure(pointer.Error());
-        }
-
-        view.skeletalMesh = pointer.Value();
-        view.slots = &pointer.Value()->materialSlots;
-        return visit.Execute(view);
-    }
-
-    auto borrowed = write ? registry.ResolveForWrite<StaticMesh>(access, mesh_)
-                          : registry.Resolve<StaticMesh>(access, mesh_);
-    if (!borrowed) {
-        return Result<bool>::Failure(borrowed.Error());
-    }
-
-    auto pointer = borrowed.Value().Get();
-    if (!pointer) {
-        return Result<bool>::Failure(pointer.Error());
-    }
-
-    view.staticMesh = pointer.Value();
-    view.slots = &pointer.Value()->materialSlots;
-    return visit.Execute(view);
+    return target_.Visit(write, visit);
 }
 
 Result<MeshDetailsLayout::SourceKey>
@@ -434,27 +438,9 @@ MeshDetailsLayout::GroupNames(uint32 lod, const MeshSourceData& data) noexcept {
         return NamesResult::Success(&names);
     }
 
-    ObjectRegistry& registry = document_->History().Registry();
-    const ObjectAccessContext& access = document_->History().Access();
-    AssetDocument* asset = document_->AsAssetDocument();
-    NamePool* pool = registry.Names();
-    if (asset == nullptr || pool == nullptr) {
-        return NamesResult::Failure(ErrorCode::NotReady);
-    }
-
-    auto package = registry.Resolve<Package>(access, asset->Package());
-    if (!package) {
-        return NamesResult::Failure(package.Error());
-    }
-
-    auto packagePointer = package.Value().Get();
-    if (!packagePointer) {
-        return NamesResult::Failure(packagePointer.Error());
-    }
-
     MeshSource source(allocator_);
-    if (auto loaded = source.Load(data, *packagePointer.Value(), *pool); !loaded) {
-        if (loaded.Error() == ErrorCode::OutOfMemory) {
+    if (auto loaded = target_.LoadSource(data, source); !loaded) {
+        if (loaded.Error() == ErrorCode::OutOfMemory || loaded.Error() == ErrorCode::NotReady) {
             return NamesResult::Failure(loaded.Error());
         }
 
@@ -497,12 +483,14 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     struct SourceLod {
         const MeshSourceData* data = nullptr;
         Array<int32> map;
-        Array<uint32> clothSections;
+        Array<SkeletalMeshClothBinding> clothBindings;
         bool generated = false;
         bool hasSource = false;
         bool showsReduction = false;
         bool showsBuild = false;
         MeshBuildSettings build{};
+        String importRoot;
+        String importPath;
     };
 
     struct SourceSlot {
@@ -511,8 +499,14 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
         bool overlay = false;
     };
 
-    int32 collisionLod = 0;
-    bool autoScreenSize = false;
+    // 메시 전체의 값이다.
+    struct SourceMesh {
+        int32 collisionLod = 0;
+        bool autoScreenSize = false;
+        Array<ClothState> cloths;
+    };
+
+    SourceMesh whole{.cloths = Array<ClothState>(allocator_)};
     Array<SourceLod> lods(allocator_);
     Array<MeshSectionInfoEntry> table(allocator_);
     Array<SourceSlot> sourceSlots(allocator_);
@@ -535,16 +529,50 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                 }
 
                 if constexpr (requires { mesh.lodForCollision; }) {
-                    collisionLod = mesh.lodForCollision;
-                    autoScreenSize = mesh.autoComputeLodScreenSize;
+                    whole.collisionLod = mesh.lodForCollision;
+                    whole.autoScreenSize = mesh.autoComputeLodScreenSize;
+                }
+
+                if constexpr (requires { mesh.clothing; }) {
+                    for (usize index = 0; index < mesh.clothing.Size(); ++index) {
+                        const ClothingData& data = mesh.clothing[index];
+                        ClothState cloth(allocator_);
+                        cloth.name = data.name;
+                        for (const ClothingLod& lod : data.lods) {
+                            const ClothSimMesh& sim = lod.simMesh;
+                            // 고정 정점 수는 천 편집 함수가 마스크를 바꿀 때마다 다시 센다(MXC3).
+                            const uint32 vertices = static_cast<uint32>(sim.positions.Size());
+                            const uint32 fixed =
+                                math::Clamp(sim.fixedVertexCount, 0, static_cast<int32>(vertices));
+                            if (!cloth.lods.TryPushBack(
+                                    {.simulatedVertices = vertices - fixed,
+                                     .fixedVertices = fixed,
+                                     .triangles = static_cast<uint32>(sim.indices.Size() / 3),
+                                     .boneWeights = static_cast<uint32>(sim.maxBoneWeights)})) {
+                                return Result<bool>::Failure(ErrorCode::OutOfMemory);
+                            }
+                        }
+
+                        if (!whole.cloths.TryPushBack(Move(cloth))) {
+                            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+                        }
+                    }
                 }
 
                 for (uint32 lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
                     SourceLod entry{.data = SectionSourceOf(mesh, lod),
                                     .map = Array<int32>(allocator_),
-                                    .clothSections = Array<uint32>(allocator_),
+                                    .clothBindings = Array<SkeletalMeshClothBinding>(allocator_),
                                     .generated = IsLodGenerated(mesh, lod),
-                                    .hasSource = mesh.sourceLods[lod].hasSource};
+                                    .hasSource = mesh.sourceLods[lod].hasSource,
+                                    .importRoot = String(allocator_),
+                                    .importPath = String(allocator_)};
+                    const MeshLodImportFile& file = mesh.sourceLods[lod].importFile;
+                    if (!entry.importRoot.TryAssign(file.root.View()) ||
+                        !entry.importPath.TryAssign(file.path.View())) {
+                        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+                    }
+
                     if constexpr (requires { mesh.sourceLods[lod].lodMaterialMap; }) {
                         // 원본 없이 자기 자신을 줄이는 LOD는 다시 만들 수 없다(UE
                         // LodCannotRegenerate). 빌드 설정은 원본을 그대로 쓰거나 자기 원본을 줄이는
@@ -558,10 +586,9 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                             return Result<bool>::Failure(ErrorCode::OutOfMemory);
                         }
 
-                        for (const auto& binding : mesh.sourceLods[lod].clothBindings) {
-                            if (!entry.clothSections.TryPushBack(binding.section)) {
-                                return Result<bool>::Failure(ErrorCode::OutOfMemory);
-                            }
+                        if (!entry.clothBindings.TryAppend(
+                                mesh.sourceLods[lod].clothBindings.View())) {
+                            return Result<bool>::Failure(ErrorCode::OutOfMemory);
                         }
                     } else {
                         // UE는 원본(mesh description)이 있는 LOD에만 빌드 묶음을 둔다(S 3968행).
@@ -605,8 +632,9 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
     const uint32 slotCount = static_cast<uint32>(sourceSlots.Size());
     out.slots = slotCount;
     out.usageKnown = true;
-    out.collisionLod = collisionLod;
-    out.autoScreenSize = autoScreenSize;
+    out.collisionLod = whole.collisionLod;
+    out.autoScreenSize = whole.autoScreenSize;
+    out.cloths = Move(whole.cloths);
     out.used.Clear();
     out.overlay.Clear();
     out.lods.Clear();
@@ -640,6 +668,8 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
         state.showsReduction = lods[lod].showsReduction;
         state.showsBuild = lods[lod].showsBuild;
         state.build = lods[lod].build;
+        state.importRoot = Move(lods[lod].importRoot);
+        state.importPath = Move(lods[lod].importPath);
         if (lods[lod].data != nullptr) {
             auto names = GroupNames(lod, *lods[lod].data);
             if (!names) {
@@ -700,7 +730,12 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                 SectionState value;
                 value.slot = slotOf(shown[section]);
                 value.defaultSlot = slotOf(defaults[section]);
-                value.cloth = ContainsSection(lods[lod].clothSections, section);
+                if (const SkeletalMeshClothBinding* bound =
+                        FindBinding(lods[lod].clothBindings, section)) {
+                    value.cloth = bound->dataIndex;
+                    value.clothLod = bound->clothLod;
+                }
+
                 if (value.slot < sourceSlots.Size()) {
                     value.material = sourceSlots[value.slot].material;
                 }
@@ -725,43 +760,7 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
 
 bool MeshDetailsLayout::Edit(Span<const StringView> fields, StringView title,
                              const MeshVisitor& apply) noexcept {
-    if (!started_) {
-        return false;
-    }
-
-    ObjectRegistry& registry = document_->History().Registry();
-    const ObjectAccessContext& access = document_->History().Access();
-    Guid ids[MeshDetailsMaxFields] = {};
-    if (fields.Size() > MeshDetailsMaxFields) {
-        Warn(title, ErrorCode::InvalidArgument);
-        return false;
-    }
-
-    for (usize index = 0; index < fields.Size(); ++index) {
-        PropertyPathBuffer path;
-        if (auto parsed = ParsePropertyPath(registry, access, mesh_, fields[index], path);
-            !parsed) {
-            Warn(title, parsed.Error());
-            return false;
-        }
-
-        ids[index] = path.View().steps[0].fieldId;
-    }
-
-    CommandHeader header;
-    header.requestId = ++requests_;
-    header.document = document_->Id();
-    const auto body = Delegate<Result<bool>(ObjectHandle, uint32)>::CreateLambda(
-        [this, &apply](ObjectHandle, uint32) noexcept { return VisitMesh(true, apply); });
-    const CommandResult result =
-        commands_->EditFields(header, Span<const ObjectHandle>(&mesh_, 1),
-                              Span<const Guid>(ids, fields.Size()), body, title);
-    if (!result.IsSuccess()) {
-        Log::Warning(LogEditorMesh, "The mesh edit \"{Title}\" did not apply: {Status} ({Error})",
-                     title, CommandStatusName(result.status), ErrorCodeName(result.error));
-    }
-
-    return result.IsSuccess();
+    return started_ && target_.Edit(fields, title, apply).IsOk();
 }
 
 StringView MeshDetailsLayout::Title(StringView skeletal, StringView staticMesh) const noexcept {

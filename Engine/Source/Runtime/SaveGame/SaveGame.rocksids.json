@@ -2,6 +2,27 @@
   "schema": 1,
   "entries": [
     {
+      "kind": "field",
+      "name": "rocks::SaveData::worldStates_",
+      "id": "eeb6f1a5833d40979aa192bffe06586c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SavedWorldState::bytes",
+      "id": "4949e23db4ea498a9429fa489fe1ee34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SavedWorldState::level",
+      "id": "7a376e549dfd401a96bc2259753248b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "function",
       "name": "rocks::SaveData::DataVersion",
       "id": "0cafad9eae4e430087cd96b6a46e2424",
@@ -19,6 +40,13 @@
       "kind": "type",
       "name": "rocks::SaveData",
       "id": "f09bf7077f6d4079b391104edf526883",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SavedWorldState",
+      "id": "1e4b0c754b5540708e873862995cba80",
       "aliases": [],
       "retired": false
     }

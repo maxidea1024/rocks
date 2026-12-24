@@ -180,6 +180,10 @@
       "source": "Lightmap Atlas",
       "context": "rocks::LightmapAtlas DisplayName"
     },
+    "909758ed-2186-b478-e7cd-4b4cf86d4765": {
+      "source": "Bake Fingerprint",
+      "context": "rocks::LevelLightingData::bakeFingerprint DisplayName"
+    },
     "91503efc-219c-4e7d-00a4-7affffd95d9e": {
       "source": "Ambient Vector",
       "context": "rocks::VolumeLightmapData::ambientVector DisplayName"

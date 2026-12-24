@@ -282,6 +282,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
     // 컴포넌트마다 out.bakedObjects 번호다.
     Array<uint32> componentObjects(state.allocator);
     if (!scene.instances.TryReserve(order.Size()) || !out.instanceLevels.TryReserve(order.Size()) ||
+        !out.instanceOwners.TryReserve(order.Size()) ||
         !out.instanceFingerprints.TryReserve(order.Size()) ||
         !componentObjects.TryResize(state.meshComponents.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -341,6 +342,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
 
         (void)scene.instances.TryPushBack(instance);
         (void)out.instanceLevels.TryPushBack(component.level);
+        (void)out.instanceOwners.TryPushBack(component.owner);
         (void)out.instanceFingerprints.TryPushBack(fingerprint);
     }
 

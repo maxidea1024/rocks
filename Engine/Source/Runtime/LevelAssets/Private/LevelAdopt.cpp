@@ -15,17 +15,19 @@ namespace {
 
 constexpr LogCategory LogLevelAdopt{"LevelAssets"};
 
-// Commit 전 클러스터 가입 상태다(06-World 6.9절).
+// Commit 전 클러스터 가입(06-World 6.9절)과 저장 상태 적용(Docs/Design/SaveGame.ko.md 7.1절
+// SV-D27)의 상태다.
 struct ClusterJoin {
     Allocator& allocator;
-    const World& world;
+    World& world;
+    Guid levelInstanceGuid;
     bool clustered = false;
 };
 
-// nodes의 건너뛴 노드(null) 자리를 빼고 World::JoinLevelCluster에 넘긴다(Outer가 앞인 순서는
-// 그대로다).
-Result<void> JoinCluster(ConstructionContext& transaction, Span<const ObjectHandle> nodes,
-                         void* user) noexcept {
+// nodes의 건너뛴 노드(null) 자리를 빼고 World::JoinLevelCluster에 넘긴 뒤(Outer가 앞인 순서는
+// 그대로다) 저장된 값을 쓴다.
+Result<void> PrepareNodes(ConstructionContext& transaction, Span<const ObjectHandle> nodes,
+                          void* user) noexcept {
     auto& join = *static_cast<ClusterJoin*>(user);
     Array<ObjectHandle> present(join.allocator);
     if (auto reserved = present.TryReserve(nodes.Size()); !reserved) {
@@ -44,7 +46,7 @@ Result<void> JoinCluster(ConstructionContext& transaction, Span<const ObjectHand
     }
 
     join.clustered = joined.Value();
-    return Result<void>::Success();
+    return join.world.ApplySavedActorValues(transaction, join.levelInstanceGuid, present.View());
 }
 
 } // namespace
@@ -58,6 +60,13 @@ Result<PreparedLevel> PrepareLevelBody(Allocator& allocator, World& world, World
         return Out::Failure(permit.Error());
     }
 
+    // 불러온 저장에서 이 주 레벨의 상태를 고른다(Docs/Design/SaveGame.ko.md 7.1절 SV-D32).
+    if (options.main) {
+        if (auto selected = world.PrepareSavedState(options.levelAsset); !selected) {
+            return Out::Failure(selected.Error());
+        }
+    }
+
     RootRef<Object> root;
     bool clustered = false;
     {
@@ -66,9 +75,9 @@ Result<PreparedLevel> PrepareLevelBody(Allocator& allocator, World& world, World
             return Out::Failure(context.Error());
         }
 
-        ClusterJoin join{allocator, world};
+        ClusterJoin join{allocator, world, options.levelInstanceGuid};
         WorldBodyPrepare prepare;
-        prepare.prepare = &JoinCluster;
+        prepare.prepare = &PrepareNodes;
         prepare.user = &join;
         auto committed = CommitLevelBody(stage, *context.Value(), prepare);
         if (!committed) {
@@ -120,7 +129,7 @@ Result<PreparedLevel> PrepareLevelBody(Allocator& allocator, World& world, World
         }
     }
 
-    PreparedLevel prepared(allocator);
+    PreparedLevel prepared;
     prepared.world_ = &world;
     prepared.root_ = Move(root);
     prepared.options_ = Move(options);
@@ -141,7 +150,6 @@ PreparedLevel& PreparedLevel::operator=(PreparedLevel&& other) noexcept {
     options_ = Move(other.options_);
     checks_ = other.checks_;
     repair_ = other.repair_;
-    navigation_ = Move(other.navigation_);
     other.world_ = nullptr;
     return *this;
 }
@@ -210,6 +218,10 @@ Result<LevelAdoption> AdoptPreparedLevel(World& world, PreparedLevel&& prepared)
         result.orphanedReferences = static_cast<uint32>(count);
     }
 
+    // 게임이 만들었던 Actor를 되살린다(Docs/Design/SaveGame.ko.md 7.1절 SV-D30). 레벨 스크립트가 볼
+    // 수 있게 그보다 먼저 한다.
+    world.RestoreSpawnedActors(result.level);
+
     // 마지막으로 레벨 스크립트를 깨우고 켠다. 깨울 것이 있었는데 실패하면 까닭(hook의 파괴 요청으로
     // FinishSpawning이 Destroyed를 낸 경우 포함)과 상관없이 Actor 실패로 센다(정리는
     // FinishSpawning이 했다 — 비지연 편입과 같은 수). 앞 hook이 그 Level을 지웠으면 깨울 것이 없다.
@@ -222,6 +234,10 @@ Result<LevelAdoption> AdoptPreparedLevel(World& world, PreparedLevel&& prepared)
     if (NavigationSystem* navigation = world.GetNavigationSystem(); navigation != nullptr) {
         navigation->OnLevelAdopted(result.level);
     }
+
+    // 레벨 listener에도 알린다(Docs/Design/WorldStreaming 4.10절). 앞 hook이 그 Level을 지웠으면
+    // 알릴 것이 없다.
+    (void)world.NotifyLevelAdoptionFinished(result.level);
 
     return Result<LevelAdoption>::Success(result);
 }

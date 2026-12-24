@@ -360,6 +360,14 @@ Text PublishText(const BakeDiagnostic& diagnostic) noexcept {
     return Text::Format(pattern, {{"Count", diagnostic.values[0]}});
 }
 
+Text StreamingCellsText(const BakeDiagnostic& diagnostic) noexcept {
+    const Text pattern = Loc("Ignis.Diagnostic.StreamingCellsUnavailable",
+                             "The level could not be split into streaming cells ({Error}), so its "
+                             "cells share lightmap textures and use more memory. Fix the errors in "
+                             "the log and build lighting again.");
+    return Text::Format(pattern, {{"Error", ErrorText(diagnostic.detail)}});
+}
+
 Text SamplesText(const BakeDiagnostic& diagnostic) noexcept {
     // 하늘 capture의 진단은 끝낸 표본 수를 담지 않는다.
     if (diagnostic.values[0] == 0) {
@@ -550,6 +558,8 @@ Text FormatBakeDiagnostic(const BakeDiagnostic& diagnostic) noexcept {
         return RefusedText(diagnostic);
     case IgnisDiagnosticCode::PublishFailed:
         return PublishText(diagnostic);
+    case IgnisDiagnosticCode::StreamingCellsUnavailable:
+        return StreamingCellsText(diagnostic);
     }
 
     const Text pattern = Loc("Ignis.Diagnostic.Unknown", "Unknown light bake diagnostic {Code}.");

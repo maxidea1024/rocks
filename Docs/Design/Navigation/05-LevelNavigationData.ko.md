@@ -52,7 +52,7 @@ byte는 little endian이다. 쓰고 여는 함수는 Navigation 공개 헤더 `N
 | 칸 | 형식 | 내용 |
 |---|---|---|
 | magic | 4 byte | `RNLD` |
-| formatVersion | uint32 | `NavLevelDataVersion`(1). 다르면 `Unsupported` |
+| formatVersion | uint32 | `NavLevelDataVersion`(2). 다르면 `Unsupported`. 판 2가 더한 `kind`·`streamed` 칸은 8.3절이다 |
 | detourVersion | uint32 | `DT_NAVMESH_VERSION`. 다르면 `Unsupported` |
 | layoutKey | uint32 | Detour 배치 표지. `sizeof(dtPolyRef)`, `DT_VERTS_PER_POLYGON`, `DT_POLY_BITS`, `sizeof`(`dtMeshHeader`·`dtPoly`·`dtLink`·`dtPolyDetail`·`dtBVNode`·`dtOffMeshConnection`)를 FNV 같은 결정적 섞기로 묶은 값이다. 다르면 `Unsupported` |
 | agentCount | uint32 | ≤ `NavMaxSupportedAgents`(32) |
@@ -117,12 +117,12 @@ Result<ContentHash> NavBuildFingerprint(const NavAgentSettings&, const NavMeshGe
 
 World는 형식을 모르고 byte만 넘긴다.
 
-- `LevelAdoptOptions::navigationData`(`Span<const uint8>` — 비면 데이터 없음). 레벨 로더가 채우고 byte는 `AdoptLevel` 호출 동안만 살아 있으면 된다(호출자 소유 — 기본 생성 옵션이라 할당기가 필요한 `Array`를 두지 않는다).
+- `LevelAdoptOptions::navigationData`(`LevelNavigationData` — 비면 데이터 없음). 레벨 로더가 채운다. byte를 스스로 쥐거나 Level의 `keepAlive`가 쥔 byte를 가리킨다. 받는 쪽은 `OnLevelAdopting`에서 옮겨 가질 수 있고, 옮긴 값은 Level이 World에서 내려갈 때까지 유효하다(8.6.1절).
 - `NavigationSystem`에 가상 함수를 더한다. 기본 구현은 아무것도 하지 않는다.
-  - `OnLevelAdopting(ObjectHandle level, Span<const uint8> data)`
+  - `OnLevelAdopting(ObjectHandle level, LevelNavigationData& data)`
     - `World::AdoptLevel`이 `RecordActorBatch`에 성공한 직후, `FinishActorBatch` 앞에서 부른다. 이 뒤에는 편입이 되돌려지지 않는다(`WorldLevelAdoption.cpp:117–122`).
     - data가 비어도 부른다(ND20 Warning 판정에 쓴다).
-    - 받는 쪽은 byte를 들고 있지 않는다(붙인 tile은 사본이다). 붙이지 못하면(OutOfMemory 포함) 그 레벨은 Warning을 남기고 데이터 없이 간다(다시 시도하지 않는다).
+    - 붙인 tile은 사본이다. `Whole`과 `Main`은 이 호출 안에서 다 붙이므로 byte를 갖지 않고, `Cell`은 옮겨 가져 다 붙을 때까지 쥔다(8.6.1절). 붙이지 못하면(OutOfMemory 포함) 그 레벨은 Warning을 남기고 데이터 없이 간다(다시 시도하지 않는다).
   - `OnLevelRemoving(ObjectHandle level)`
     - `DestroyLevel`의 첫 요청에서 Actor 파괴를 큐에 넣기 전에 한 번 부른다. 이미 `pendingDestroy`면 부르지 않는다.
     - 우회 파괴 복구(`WorldGarbageCollection.cpp:189`)도 이 경로로 오므로 GC 단계 안에서 불릴 수 있다. 받는 쪽은 World를 바꾸지 않는다(navmesh만 고친다).
@@ -158,9 +158,9 @@ World는 형식을 모르고 byte만 넘긴다.
   - 좌표마다 쌓기를 둔다. 맨 위가 navmesh에 있는 tile이고, 아래 항목은 떼어 둔 tile byte와 그 주인(레벨 또는 형상 빌드)이다.
   - 자리 상한을 넘어 버린 tile은 기록하지 않는다(떼기가 남의 tile을 지우지 않게).
 - **자리 키우기**:
-  - 자리가 모자라면 두 배 자리의 새 navmesh를 만들어 지금 tile의 byte 사본을 모두 붙이고, 끝나면 바꿔 끼운다. 실패하면 새것만 버리고 지금 navmesh는 그대로 둔다(원자적).
-  - 원점·계획·경계·빌드 번호는 그대로 옮긴다. 빌드 번호를 새로 주면 NV5d의 짓는 중 job 결과를 세대 검사가 버린다.
-  - poly ref가 바뀌므로 navmesh 판을 올린다.
+  - 자리가 모자라면 자리 배열을 두 배로 새로 잡는다(8.6.2절). tile은 옮기지 않는다. 실패하면 지금 navmesh 그대로다(원자적).
+  - 원점·계획·경계·빌드 번호와 poly ref가 그대로다. 짓는 중 job의 결과도 그대로 쓴다.
+  - navmesh 판은 올린다.
   - 상한 `NavMaxTiles`를 넘으면 Warning을 내고 남은 tile을 버린다.
   - UE는 키우지 않고 건너뛴다(차이 31).
 - **떼기**(`OnLevelRemoving`):
@@ -330,8 +330,8 @@ World는 형식을 모르고 byte만 넘긴다.
     - `NavLevelDataWriter::AddAgent`·`Finish`
     - `NavBuildFingerprint(agent, generation, areas, NamePool*)` — area 이름 글자를 읽으려고 이름 pool을 받는다.
     - 상수 `NavLevelDataVersion`·`NavTileBuildVersion`·`NavMaxLevelDataBytes`·`NavMaxTileBytes`(64 MiB)·`NavMaxLevelBoxes`(65536)
-  - NavMesh 수준 함수는 `NavMeshBuilder`에 둔다: `CreateForLevelData`·`CheckLevelOrigin`·`LevelTile`(재배치 사본)·`TakeTile`(사본을 뜬 뒤 떼기 — FREE_DATA tile은 `removeTile`이 byte를 풀기 때문)·`ResizeTilePool`(새 Detour navmesh·질의에 사본을 붙인 뒤 바꿔 끼움)·`SetLevelBounds`. 붙이기는 `LevelTile` + 기존 `CommitTiles`다.
-  - Detour navmesh·질의 초기화는 `Build`와 `CreateForLevelData`·`ResizeTilePool`이 같은 함수(`InitDetour`)를 쓴다.
+  - NavMesh 수준 함수는 `NavMeshBuilder`에 둔다: `CreateForLevelData`·`CheckLevelOrigin`·`LevelTile`(재배치 사본)·`TakeTile`(사본을 뜬 뒤 떼기 — FREE_DATA tile은 `removeTile`이 byte를 풀기 때문)·`ResizeTilePool`(자리 배열 키우기 — 8.6.2절)·`SetLevelBounds`. 붙이기는 `LevelTile` + 기존 `CommitTiles`다.
+  - Detour navmesh·질의 초기화는 `Build`와 `CreateForLevelData`가 같은 함수(`InitDetour`)를 쓴다.
   - 지문은 tile을 바꾸는 값만 넣는다(agent 반경·높이·단·경사, tile·cell 크기, region·단순화, 분할 방식, area 번호마다 정의 여부·이름·flag). 질의 범위·node 수·heuristic·비용은 넣지 않는다.
   - 시험(`NavLevelDataTests.cpp`):
     - 왕복: 데이터만 있는 navmesh의 tile byte·경로가 원래와 같고, 경계 tile·문맥 잡기가 된다.
@@ -347,10 +347,10 @@ World는 형식을 모르고 byte만 넘긴다.
   - `CheckLevelOrigin`은 축마다 원점 차이가 2 × 2²² cm를 넘으면 거부한다. `LevelTile`은 tile 번호를 int64로 옮긴 뒤 한도를 본다(int 넘침 없음, 로그 없음).
   - `SetLevelBounds`는 빌드 계획을 바꾸고 빌드 번호는 그대로다. tile 빌드 문맥을 쥔 쪽은 다시 잡는다. 재배치한 데이터의 높이는 붙이는 쪽이 od.z − on.z만큼 옮긴다.
   - 시험: 전 byte 변이가 함께 맞추지 못하는 칸을 골라 바꾼다(link 영역 없는 tile, `bvQuantFactor` 0·1e30, 방향 8 바깥 변, 다각형 수 + 1 이웃, 퇴화 변, detail 삼각형 색인, BV escape·leaf). 같은 상자 둘 왕복, 이름 pool 없는 지문, 아주 먼 원점도 본다.
-  - 할당 실패 주입(`ResizeTilePool` 중간·`TakeTile` 사본)은 두지 않았다. Detour 할당은 프로세스 힙 hook(`RecastRuntime`)이라 실패를 주입할 장치가 없다. 두 함수는 사본을 끝까지 만든 뒤에만 바꿔 끼운다(코드로 확인).
+  - 할당 실패 주입(`ResizeTilePool`의 배열·`TakeTile` 사본)은 두지 않았다. Detour 할당은 프로세스 힙 hook(`RecastRuntime`)이라 실패를 주입할 장치가 없다. 두 함수는 할당을 모두 마친 뒤에만 navmesh를 바꾼다(코드로 확인).
   - 정점이 header 범위 안인지는 보지 않는다(밖 접근이 아니라 질의 품질 문제다).
 - NV5a2(개정 39):
-  - World: `LevelAdoptOptions::navigationData`는 `Span<const uint8>`이다(5.4절). `AdoptLevel`은 `FinishActorBatch` 앞, `DestroyLevel`은 `pendingDestroy`를 켠 직후 Actor 파괴 큐 앞에서 부른다. `ExportLevelData`는 NV5b에서 구현한다(지금은 기본 `Unsupported`).
+  - World: `LevelAdoptOptions::navigationData`를 넘긴다(5.4절). `AdoptLevel`은 `FinishActorBatch` 앞, `DestroyLevel`은 `pendingDestroy`를 켠 직후 Actor 파괴 큐 앞에서 부른다. `ExportLevelData`는 NV5b에서 구현한다(지금은 기본 `Unsupported`).
   - subsystem(`NavigationLevelData.cpp`, 상태는 비공개 `NavLevelDataState.h`):
     - 상태는 Static Game·Tryout World만 Initialize가 만든다. 다른 World의 데이터는 Debug 로그, ModifiersOnly는 World마다 Warning 한 번이다.
     - agent 이름은 설정 문맥 이름 pool(없으면 World pool)의 글자로 맞춘다. 지문은 World registry 이름 pool로 셈한다(area 표와 같은 pool).

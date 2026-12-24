@@ -62,6 +62,15 @@ public:
     Result<void> SetScrollOffset(double offset) noexcept;
     double ScrollOffset() const noexcept;
     double MaxScrollOffset() const noexcept;
+    // 마지막 배치에서 아래로 더 넘길 수 있는 거리다(UE STableViewBase::GetScrollDistanceRemaining).
+    // 배치 전이면 0이다. 항목을 더한 뒤에도 다음 배치까지는 앞 배치의 값이다.
+    //
+    // 사용 예(맨 아래를 보고 있을 때만 새 줄을 따라간다):
+    //   const bool following = view.ScrollDistanceRemaining() <= 1.0;
+    //   AppendLines();
+    //   view.RefreshItems();
+    //   if (following) { (void)view.ScrollToEnd(); }
+    double ScrollDistanceRemaining() const noexcept;
     void SetPointerScrolling(bool enabled) noexcept;
     void SetSelectOnNavigation(bool enabled) noexcept;
     // 여러 열(타일) 배치에서 줄 끝의 좌우 이동이 앞뒤 줄로 넘어가는지다(UE UTileView

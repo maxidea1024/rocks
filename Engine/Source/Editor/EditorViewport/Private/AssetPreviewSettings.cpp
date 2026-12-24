@@ -1,9 +1,17 @@
 #include <EditorViewport/AssetPreviewSettings.h>
 
 #include <Config/ConfigContext.h>
+#include <Core/Move.h>
 #include <EditorViewport/AssetPreviewSettings.generated.h>
 
 namespace rocks::editor {
+
+AssetPreviewSettings::AssetPreviewSettings(Allocator& allocator) noexcept : profiles(allocator) {
+    AssetPreviewProfile standard(allocator);
+    if (standard.name.TryAssign(DefaultPreviewProfileName)) {
+        (void)profiles.TryPushBack(Move(standard));
+    }
+}
 
 const AssetPreviewProfile* SelectedPreviewProfile(const AssetPreviewSettings* settings) noexcept {
     if (settings == nullptr || settings->profiles.IsEmpty()) {

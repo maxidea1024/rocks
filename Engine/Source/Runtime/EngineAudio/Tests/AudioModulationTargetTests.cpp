@@ -5,6 +5,7 @@
 #include <AudioAssets/Modulation/ControlModulatorData.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 #include <TestSupport/Test.h>
 
 // AU10b4 모듈레이션 대상 시험이다(Docs/Design/AudioSystem 3.53.4·3.53.5절): routing 표 열 줄(순수
@@ -181,6 +182,44 @@ TEST(EngineAudio_ModulationVolumeDestination) {
     REQUIRE(fixture.Frames(6));
     written += 6 * PumpFrames;
     CHECK(math::Abs(LastLevel(capture, written) - full) < Tolerance);
+    REQUIRE(fixture.audio->Stop(handle.Value()));
+}
+
+// 도는 버스를 bypass로 고치면 버스 값은 그대로여도 볼륨 대상이 바로 다시 계산된다(3.60c.4절).
+TEST(EngineAudio_ModulationUpdateReachesDestination) {
+    SystemAllocator allocator;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    Array<float> capture(fixture.allocator);
+    REQUIRE(capture.TryResize(static_cast<usize>(CaptureBlocks) * PumpFrames * 2));
+    fixture.audio->Device()->NullOutput()->CaptureTo(Span<float>(capture.Data(), capture.Size()));
+    const ControlModulatorRef bus = MakeBus(allocator, 51);
+    REQUIRE(bus);
+    SoundPlayable playable;
+    playable.pcm = MakeConstantPcm(fixture.allocator, 0.25f, TestRate);
+    playable.looping = true;
+    playable.modulation[audio::ControlDestination::Volume] =
+        Layer(0.0f, ModulationRouting::Override, bus);
+    auto sound = SoundSourceRef::TryCreate(fixture.allocator, playable);
+    REQUIRE(sound);
+    auto handle = fixture.audio->Play2D(sound.Value());
+    REQUIRE(handle);
+    REQUIRE(fixture.audio->SetGlobalControlBusValue(bus, 0.5f, 0.0f));
+    REQUIRE(fixture.Frames(6));
+    usize written = 6 * PumpFrames;
+    const float half = LastLevel(capture, written);
+    REQUIRE(half > 0.01f);
+
+    auto bypassed = SharedPtr<ControlModulatorData>::TryMake(allocator, *bus);
+    REQUIRE(bypassed);
+    bypassed.Value()->serial = NextControlModulationSerial();
+    bypassed.Value()->bypass = true;
+    REQUIRE(fixture.audio->UpdateControlModulator(ControlModulatorRef(Move(bypassed.Value()))));
+    REQUIRE(fixture.Frames(6));
+    written += 6 * PumpFrames;
+    CHECK(math::Abs(LastLevel(capture, written) / half - 2.0f) < 2.0f * Tolerance);
+    const Optional<float> value = fixture.audio->ControlValue(51);
+    CHECK(value && value.Value() == 0.5f);
     REQUIRE(fixture.audio->Stop(handle.Value()));
 }
 

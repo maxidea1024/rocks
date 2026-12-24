@@ -405,7 +405,13 @@ enum class AssetDiagnosticCode : uint16 {
     // 부르는 Patch가 쓰는 에셋이 빠져 컴파일하지 못했다(related = 빠진 에셋, detail = 컴파일 진단
     // 코드). Patch를 고친 뒤 그래프를 다시
     // 저장하지 않은 경우다. 그래프를 열어 다시 저장하면 된다.
-    SoundGraphReferencesOutOfSync
+    SoundGraphReferencesOutOfSync,
+    // Plume 시스템 쿠킹(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md 8.22.12절
+    // PU5h3b2): 컴파일이 Error를 냈다(PlumeSystemCompileFailed — 오류, detail = 첫 Error 메시지의
+    // PlumeCompileMessageCode 번호, 문구는 로그), 컴파일 Warning(PlumeSystemCompileWarning — 경고,
+    // 쿠킹 진단 setting = 메시지 code 번호).
+    PlumeSystemCompileFailed,
+    PlumeSystemCompileWarning
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

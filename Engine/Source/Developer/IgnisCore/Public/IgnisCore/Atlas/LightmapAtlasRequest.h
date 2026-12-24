@@ -13,6 +13,9 @@ struct LightmapAtlasRequest {
     uint32 layers = 0;
     // 결과를 게시할 Level의 번호다. 번호가 다른 할당은 같은 atlas에 들어가지 않는다.
     uint32 level = 0;
+    // Level 안의 묶음이다. 묶음이 다른 할당도 같은 atlas에 들어가지 않는다(스트리밍 셀 —
+    // Docs/Design/Ignis 14.17.3절).
+    uint32 group = 0;
 };
 
 } // namespace rocks::ignis

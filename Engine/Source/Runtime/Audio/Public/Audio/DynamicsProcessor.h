@@ -134,6 +134,10 @@ public:
     // 엔벌로프·평균 제곱·지연 링을 0으로 지운다.
     void Reset() noexcept;
 
+    // other의 설정·엔벌로프·지연 이력을 옮긴다(할당 없음 — 3.60b절, 재생 중 그래프 교체). rate와
+    // 채널 수가 같아야 한다(다르면 assert). 뒤이은 같은 입력에 두 처리기의 출력이 같다.
+    void CopyStateFrom(const DynamicsProcessor& other) noexcept;
+
     // 엔벌로프 level(dB)에 대한 정적 곡선 이득(선형)이다. 시험·진단용이다.
     float GainForLevelDb(float levelDb) const noexcept;
 
@@ -155,6 +159,9 @@ public:
 
 private:
     void Release() noexcept;
+
+    // 메모리 주소를 뺀 모든 멤버를 복사한다.
+    void CopyMembers(const DynamicsProcessor& other) noexcept;
 
     void ProcessBlock(const PlanarView& view, const PlanarConstView* key,
                       const PlanarView* appliedGains) noexcept;

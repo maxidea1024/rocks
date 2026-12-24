@@ -38,6 +38,10 @@ public:
     // bRetriggerOnActivation).
     ROCKS_PROPERTY(Edit, Category = "Config") bool retriggerOnActivation = false;
 
+    // 스냅숏과 엔진 명령(DeactivateControlMix 등)이 쓰는 키다. 에셋 id에서 나오므로 같은 에셋이면
+    // 다시 읽어도 같다(3.60c.4절).
+    uint64 Key() const noexcept;
+
     // 값 스냅숏이다(단계 버스는 MakeRef로 평탄화, 빈 버스 단계는 Warning과 함께 건너뛴다 — UE).
     // allocator는 스레드 안전하고 엔진(제어 쪽)보다 오래 살아야 한다(스냅숏은 제어 표가 쥔다).
     // 오류: 같은 버스 둘·범위 밖 InvalidArgument, 단계 수 초과 CapacityExceeded, 할당 실패.

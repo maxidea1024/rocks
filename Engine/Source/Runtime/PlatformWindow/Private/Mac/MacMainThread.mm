@@ -1,6 +1,7 @@
 #include "MacMainThread.h"
 
 #include <Launch/Application.h>
+#include <Platform/AppLifecycle.h>
 #include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
 #include <Platform/Thread.h>
@@ -42,6 +43,8 @@ struct HostState {
     // 게임 스레드의 본문이 돌아온 뒤 1이다. 그 뒤 RunOnMainThread는 Fatal이다(메인 스레드가 join
     // 중).
     uint32 closed = 0;
+    // 이 앱이 활성(앞 앱)인 동안 1이다(메인 스레드의 delegate가 쓰고 아무 스레드나 읽는다).
+    uint32 foreground = 0;
     // 게임 스레드의 프레임 autorelease pool이다(게임 스레드만 만진다). pool은 LIFO라 창마다 두지
     // 않고 스레드에 하나만 둔다.
     void* framePool = nullptr;
@@ -145,9 +148,22 @@ void RunMainThreadCall(void* raw) noexcept {
     (void)sender;
     rocks::platform::hostState.terminatePending = true;
     rocks::launch::RequestTermination();
+    rocks::platform::PostAppLifecycleEvent(rocks::platform::AppLifecycleEvent::WillTerminate);
     rocks::platform::mac::RequestCloseAllWindows();
     // 본문이 이미 끝나 정지가 메인 큐에 들어가 있으면 그 정지가 곧 응답한다.
     return NSTerminateLater;
+}
+
+- (void)applicationDidBecomeActive:(NSNotification*)notification {
+    (void)notification;
+    rocks::platform::AtomicStore(&rocks::platform::hostState.foreground, rocks::uint32{1});
+    rocks::platform::PostAppLifecycleEvent(rocks::platform::AppLifecycleEvent::Activated);
+}
+
+- (void)applicationDidResignActive:(NSNotification*)notification {
+    (void)notification;
+    rocks::platform::AtomicStore(&rocks::platform::hostState.foreground, rocks::uint32{0});
+    rocks::platform::PostAppLifecycleEvent(rocks::platform::AppLifecycleEvent::Deactivated);
 }
 
 - (void)applicationWillTerminate:(NSNotification*)notification {
@@ -224,6 +240,8 @@ int RunMainThreadHost(int (*body)(void*) noexcept, void* context, void (*)(int) 
         [NSApp setDelegate:delegate];
         InstallApplicationMenu(delegate);
         [NSApp finishLaunching];
+        // delegate를 달기 전에 이미 활성이었으면 알림이 오지 않는다.
+        AtomicStore(&hostState.foreground, uint32{[NSApp isActive] ? 1u : 0u});
     }
 
     Thread gameThread;
@@ -252,6 +270,11 @@ int RunMainThreadHost(int (*body)(void*) noexcept, void* context, void (*)(int) 
     [NSApp setDelegate:nil];
     [delegate release];
     return hostState.exitCode;
+}
+
+bool IsApplicationForeground() noexcept {
+    // NSApp의 isActive는 메인 스레드 것이라 delegate가 적은 값을 읽는다.
+    return AtomicLoad(&hostState.running) == 0 || AtomicLoad(&hostState.foreground) != 0;
 }
 
 void RunOnMainThread(void (*function)(void*) noexcept, void* context) noexcept {

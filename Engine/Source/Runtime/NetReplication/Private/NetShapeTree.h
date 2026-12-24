@@ -31,6 +31,7 @@ private:
     struct Source {
         const FieldSchema& schema;
         const RuntimeContainerOps* container;
+        RuntimeReferenceAssignFunction assignReference;
         const EnumSchema* enumeration;
         const EnumSchema* keyEnumeration;
         StructView structure;
