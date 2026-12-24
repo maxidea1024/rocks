@@ -1,6 +1,7 @@
 #include <Renderer/RendererGpu.h>
 
 #include "OwnedBuffer.h"
+#include "PostPassHelpers.h"
 #include "PowerOfTwo.h"
 #include "RendererMaterialDraw.h"
 #include "RendererParticleGeometry.h"
@@ -648,7 +649,7 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       distanceFields_(allocator), globalDistanceFields_(allocator), radiaScenes_(allocator),
       radiaSurfaces_(allocator), radiaLighting_(allocator), radiaWorldProbes_(allocator),
-      radiaPlacementCards_(allocator) {
+      radiaTranslucencyProbes_(allocator), radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
     // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
@@ -1543,6 +1544,20 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 반투명 간접광 볼륨(37.5p절)과, 그 볼륨만의 world probe다. 없으면 Radia view에서 Error 한
+    // 번이다.
+    RadiaTranslucencyShaders radiaTranslucency;
+    if (auto opened = OpenRadiaTranslucency(*allocator_, shaders, slots, radiaTranslucency);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    RadiaWorldProbeShaders radiaTranslucencyProbes;
+    if (auto opened = OpenRadiaWorldProbes(*allocator_, shaders, slots, radiaTranslucencyProbes);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 반투명 조명 볼륨 CS(52.5절 TLV1·52.6절 TLV2 — Deferred만)다. Deferred를 쿠킹하지 않은
     // 집합이면 없다(볼륨을 쓰려는 view에서 Error 한 번).
     TranslucencyLightingVolumeShaders translucencyLightingVolume;
@@ -1755,6 +1770,9 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     radiaReflections_ = Move(radiaReflections);
     radiaReflectionsReported_ = false;
     radiaWorldProbes_.SetShaders(Move(radiaWorldProbes));
+    radiaTranslucency_ = Move(radiaTranslucency);
+    radiaTranslucencyReported_ = false;
+    radiaTranslucencyProbes_.SetShaders(Move(radiaTranslucencyProbes));
     radiaGatherReported_ = false;
     translucencyLightingVolume_ = Move(translucencyLightingVolume);
     translucencyLightingVolumeMissingReported_ = false;
@@ -3076,6 +3094,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     radiaSurfaces_.Release(retired);
     radiaLighting_.Release(retired);
     radiaWorldProbes_.Release(retired);
+    radiaTranslucencyProbes_.Release(retired);
     sparseVolumeTextureBlack_ = GraphTexture{};
     sparseVolumeTextureBlackUint_ = GraphTexture{};
     sparseVolumeTextureZeroUniforms_ = GraphConstantBuffer{};
@@ -3202,6 +3221,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     radiaProbes_ = RadiaProbeShaders{};
     radiaReflections_ = RadiaReflectionShaders{};
     radiaWorldProbes_.SetShaders(RadiaWorldProbeShaders{});
+    radiaTranslucency_ = RadiaTranslucencyShaders{};
+    radiaTranslucencyProbes_.SetShaders(RadiaWorldProbeShaders{});
     translucencyLightingVolume_ = TranslucencyLightingVolumeShaders{};
     translucencyLightingVolumeVisualize_ = TranslucencyLightingVolumeVisualizeShaders{};
     translucencyLightingVolumeDebug_ = TranslucencyLightingVolumeDebugShaders{};
@@ -3263,6 +3284,7 @@ void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
     radiaSurfaces_.RemoveScene(scene, retired);
     radiaLighting_.RemoveScene(scene, retired);
     radiaWorldProbes_.RemoveScene(scene, retired);
+    radiaTranslucencyProbes_.RemoveScene(scene, retired);
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->scene == scene) {
             ReleaseScene(device, *scenes_[index], retired);
@@ -9255,6 +9277,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     GraphTexture aoWhite{};
     // 화면 확산 irradiance 자리의 1×1 검은 텍스처(36.4b절 VC4c — 그래프마다 한 번)다.
     GraphTexture irradianceBlack{};
+    // 간접광 볼륨(37.5p절)이 없는 view의 반투명과 볼륨 안개가 묶는 빈 배치(그래프마다 한 번)다.
+    RadiaTranslucencyBinding radiaTranslucencyEmpty{};
     GraphTexture aoRandom{};
     // DBuffer decal이 없는 Forward+ view의 DBuffer 기본 셋(30.5절 RS7d3 — 처음 쓰는 view가
     // 만든다)이다.
@@ -10443,6 +10467,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             irradianceBlack = black.Value();
+            auto noVolume = MakeEmptyRadiaTranslucency(graph);
+            if (!noVolume) {
+                return Result<void>::Failure(noVolume.Error());
+            }
+
+            radiaTranslucencyEmpty = noVolume.Value();
         }
 
         // Forward+ base pass가 읽는 화면 AO다(AO가 없으면 흰 1×1 — UE SystemTextures.White).
@@ -10456,6 +10486,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 반투명 GI 볼륨(36.4e절 VC7a — 모드 ≥ 1·볼륨 켬 view만, 아니면 검은 1×1 — 반투명 pass가
         // indirectIrradiance 칸으로 읽는다)이다.
         GraphTexture viewTranslucencyVolume = irradianceBlack;
+        // Radia view의 간접광 볼륨(37.5p절)이다. 볼륨이 있으면 위의 것 대신 이것을 읽는다.
+        RadiaTranslucencyBinding viewRadiaTranslucency = radiaTranslucencyEmpty;
         // 화면 AO pass 사슬이다(30.4절 RS7c1·RS7c2). 꺼졌거나(capture face view 포함) 그리지 못하면
         // screen을 건드리지 않는다(호출자가 흰 1×1로 둔다). gbufferA는 Deferred만(Forward+는 깊이
         // 재구성 법선)이다.
@@ -12101,7 +12133,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             gatherInputs.clearCoatBottomNormal = desc_.clearCoatBottomNormal;
             gatherInputs.velocity = output.velocity;
             return AddRadiaGather(sceneFrame, buffers, view, gatherInputs, importedTemporalHistory,
-                                  viewIrradiance, viewRadiaReflection);
+                                  viewIrradiance, viewRadiaReflection, viewRadiaTranslucency);
         };
 
         // Forward+ 화면 AO(30.4절 RS7c2 — HZB 뒤·base pass 앞, prepass 끔이면 없음)다.
@@ -13570,7 +13602,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (volumetricFogDrawn) {
             DeferredLightingInputs fogLighting;
             fogLighting.screenAmbientOcclusion = aoWhite;
-            fogLighting.screenIndirectIrradiance = viewTranslucencyVolume;
+            fogLighting.screenIndirectIrradiance = viewRadiaTranslucency.volume.IsNull()
+                                                       ? viewTranslucencyVolume
+                                                       : viewRadiaTranslucency.volume;
+            fogLighting.radiaTranslucency = viewRadiaTranslucency.grid;
+            fogLighting.radiaWorldProbeTable = viewRadiaTranslucency.probeTable;
+            fogLighting.radiaWorldProbeCells = viewRadiaTranslucency.probeCells;
             fogLighting.lightData = lightGridOutput.lightDataView;
             fogLighting.lightGrid = lightGridOutput.gridView;
             fogLighting.shadowAtlas = sampledAtlas;
@@ -14973,9 +15010,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 투명은 화면 AO를 곱하지 않는다(30.4절 RS7c2 — 흰 자리).
             translucentParameters->forwardLight.indirectOcclusion.texture = aoWhite;
             // 반투명 GI 볼륨(36.4e절 VC7a — 없으면 검은 1×1)을 irradiance 칸으로 읽는다.
-            translucentParameters->forwardLight.indirectIrradiance.texture = viewTranslucencyVolume;
-            translucentAccesses.Texture(viewTranslucencyVolume,
-                                        graphics::ResourceAccess::SrvGraphics);
+            // Radia의 간접광 볼륨(37.5p절)이 있으면 그것과 그 배치다.
+            const GraphTexture translucentIndirect = viewRadiaTranslucency.lighting.IsNull()
+                                                         ? viewTranslucencyVolume
+                                                         : viewRadiaTranslucency.lighting;
+            translucentParameters->forwardLight.indirectIrradiance.texture = translucentIndirect;
+            translucentParameters->forwardLight.indirectIrradiance.sampler =
+                post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+            translucentParameters->forwardLight.radiaTranslucency.view = viewRadiaTranslucency.grid;
+            translucentParameters->forwardLight.radiaWorldProbeTable.view =
+                viewRadiaTranslucency.probeTable;
+            translucentParameters->forwardLight.radiaWorldProbeCells.view =
+                viewRadiaTranslucency.probeCells;
+            translucentAccesses.Texture(translucentIndirect, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(viewRadiaTranslucency.grid, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(viewRadiaTranslucency.probeTable, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(viewRadiaTranslucency.probeCells,
+                            graphics::ResourceAccess::SrvGraphics);
             translucentParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             translucentParameters->forwardLight.toonProfileAtlas.texture = toonProfileAtlas;
             translucentParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;

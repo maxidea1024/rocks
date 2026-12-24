@@ -7,6 +7,7 @@
 #include "RadiaOcclusionCVars.h"
 #include "RadiaProbeCVars.h"
 #include "RadiaReflectionCVars.h"
+#include "RadiaTranslucencyCVars.h"
 #include "RadiaWorldProbeCVars.h"
 
 // Radia 장면 설정이다(Docs/Design/Renderer 37.5f절 3.5 — UE r.LumenScene.*). 범위 밖 대입은
@@ -364,6 +365,10 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         return reflection;
     }
 
+    if (auto translucency = RegisterRadiaTranslucencyCVars(context); !translucency) {
+        return translucency;
+    }
+
     return context.Register(
         cvars::KeepSceneVar, cvars::FastCameraVar, cvars::MinSizeVar, cvars::AtlasSizeVar,
         cvars::CapturesPerFrameVar, cvars::CaptureFactorVar, cvars::CaptureMarginVar,
@@ -450,6 +455,7 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.worldProbe = RadiaWorldProbeSettingsFromCVars();
     settings.occlusion = RadiaOcclusionSettingsFromCVars();
     settings.reflection = RadiaReflectionSettingsFromCVars();
+    settings.translucency = RadiaTranslucencySettingsFromCVars();
     return settings;
 }
 

@@ -37,6 +37,18 @@
 #include "/Engine/Private/Lighting/ScreenIndirectSpecular.rsh"
 #endif
 
+// 1이면 Radia view에서 하늘 확산과 반사 환경을 간접광 볼륨과 그 world probe로 바꾼다(37.5p절 4.1·5). 볼륨을 묶는 반투명
+// pass만 1이다. SKY_LIGHTING_RADIA_TRANSLUCENCY_DIRECTIONAL이 0이면 확산이 법선을 보지 않는다.
+#ifndef SKY_LIGHTING_RADIA_TRANSLUCENCY
+#define SKY_LIGHTING_RADIA_TRANSLUCENCY 0
+#endif
+#ifndef SKY_LIGHTING_RADIA_TRANSLUCENCY_DIRECTIONAL
+#define SKY_LIGHTING_RADIA_TRANSLUCENCY_DIRECTIONAL 1
+#endif
+#if SKY_LIGHTING_RADIA_TRANSLUCENCY
+#include "/Engine/Private/Lighting/RadiaTranslucencyLight.rsh"
+#endif
+
 bool SkyLightingDiffusePresent() {
     bool present = SkyLightingPresent();
 #if SKY_LIGHTING_DIFFUSE_FROM_SCREEN
@@ -184,6 +196,35 @@ float SkyLightingSpecularScale(ShadingParameters shading) {
     return scale;
 }
 
+#if SKY_LIGHTING_RADIA_TRANSLUCENCY
+// 간접광 볼륨의 조도 ÷ π다.
+float3 ForwardRadiaTranslucencyDiffuse(ForwardRadiaTranslucency volume, float3 normal) {
+#if SKY_LIGHTING_RADIA_TRANSLUCENCY_DIRECTIONAL
+    return RadiaTranslucencyDiffuse(volume.light, normal);
+#else
+    return volume.light.average;
+#endif
+}
+#endif
+
+// Forward의 반사 환경이다: 반사 capture 합성 + 남은 알파 × sky 반사(없으면 0). Radia 간접광 볼륨이 있으면 그 world
+// probe가 앞선다.
+float3 ForwardReflectionEnvironment(float3 P, float3 reflection, float roughness, float startAlpha, float4 svPosition,
+                                    float viewDepth) {
+    float3 environment = float3(0.0, 0.0, 0.0);
+    bool found = false;
+#if SKY_LIGHTING_RADIA_TRANSLUCENCY
+    environment = ForwardRadiaProbeReflection(P, reflection, found) * startAlpha;
+#endif
+    if (!found) {
+        const float3 sky =
+            SkyLightingPresent() ? SkyLightingReflection(reflection, roughness) : float3(0.0, 0.0, 0.0);
+        environment = ReflectionCaptureComposite(P, reflection, roughness, startAlpha, sky, svPosition, viewDepth);
+    }
+
+    return environment;
+}
+
 // Forward(불투명·투명 — UE forward base pass) 간접광의 확산·반사 몫이다: sky diffuse + (반사 capture 합성 + 남은 알파 × sky
 // 반사) × EnvBRDFApprox × AOMultiBounce(30.3절 RS7b3 — UE GetImageBasedReflectionLighting, 시작 알파 1). ao는 재질
 // AO, roughness는 바닥층 roughness, P는 translated world 셰이딩 위치, svPosition·viewDepth는 grid 셀이다. sky light도
@@ -195,26 +236,35 @@ float SkyLightingSpecularScale(ShadingParameters shading) {
 LightingSplit ForwardSkyLightingSurface(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness,
                                         float ao, float indirectOcclusion, float3 P, float4 svPosition, float viewDepth,
                                         bool clearCoatLayers, float4 ssr) {
-    const bool sky = SkyLightingPresent();
-
     const float noV = saturate(dot(normal, cameraVector));
     const SkyLightingColors colors = SkyLightingSurfaceColors(shading, roughness, noV, clearCoatLayers);
     const float3 diffuseColor = SkyLightingIndirectDiffuseColor(shading, colors.diffuse);
     const float3 bottomNormal = SkyLightingBottomNormal(shading, normal);
     float3 diffuse = float3(0.0, 0.0, 0.0);
     if (SkyLightingDiffusePresent()) {
-        diffuse = (SkyLightingShDiffuse(bottomNormal) * skyLightColor.rgb * diffuseColor +
-                   SkyLightingBackfaceDiffuse(shading, normal)) *
-                  indirectOcclusion * AmbientOcclusionMultiBounce(shading.baseColor, ao);
+        diffuse = SkyLightingShDiffuse(bottomNormal) * skyLightColor.rgb * diffuseColor +
+                  SkyLightingBackfaceDiffuse(shading, normal);
     }
+
+#if SKY_LIGHTING_RADIA_TRANSLUCENCY
+    const ForwardRadiaTranslucency volume = LoadForwardRadiaTranslucency(svPosition.xy - viewRectMin, viewDepth);
+    if (volume.weight > 0.0) {
+        float3 indirect = ForwardRadiaTranslucencyDiffuse(volume, bottomNormal) * diffuseColor;
+        if (shading.shadingModel == ShadingModelTwoSidedFoliage) {
+            indirect += ForwardRadiaTranslucencyDiffuse(volume, -normal) * shading.subsurfaceColor;
+        }
+
+        diffuse = lerp(diffuse, indirect, volume.weight);
+    }
+#endif
+    diffuse *= indirectOcclusion * AmbientOcclusionMultiBounce(shading.baseColor, ao);
 
     const float3 reflection = 2.0 * dot(cameraVector, normal) * normal - cameraVector;
     const float3 bottomReflection =
         clearCoatLayers ? 2.0 * dot(cameraVector, bottomNormal) * bottomNormal - cameraVector : reflection;
-    const float3 skyReflection = sky ? SkyLightingReflection(bottomReflection, roughness) : float3(0.0, 0.0, 0.0);
     const float3 occlusion = indirectOcclusion * AmbientOcclusionMultiBounce(colors.specular, ao);
     const float3 bottom =
-        ReflectionCaptureComposite(P, bottomReflection, roughness, 1.0, skyReflection, svPosition, viewDepth) *
+        ForwardReflectionEnvironment(P, bottomReflection, roughness, 1.0, svPosition, viewDepth) *
             ((1.0 - ssr.a) * occlusion) +
         ssr.rgb;
     float3 specular;
@@ -227,14 +277,12 @@ LightingSplit ForwardSkyLightingSurface(ShadingParameters shading, float3 normal
                                           clearCoatRoughness)
                 .x *
             clearCoat;
-        const float3 topReflection = sky ? SkyLightingReflection(reflection, clearCoatRoughness) : float3(0.0, 0.0, 0.0);
         specular = bottom *
                        EnvironmentBrdfApproxSpecular(colors.specular,
                                                      saturate(EnvironmentBrdfF90Scale * colors.specular.g) * (1.0 - clearCoat),
                                                      noV, roughness) *
                        (1.0 - fresnel) +
-                   ReflectionCaptureComposite(P, reflection, clearCoatRoughness, fresnel, topReflection, svPosition,
-                                              viewDepth) *
+                   ForwardReflectionEnvironment(P, reflection, clearCoatRoughness, fresnel, svPosition, viewDepth) *
                        occlusion;
     } else {
         specular = bottom * SkyLightingEnvBrdfApprox(colors.specular, roughness, noV) * SkyLightingSpecularScale(shading);
@@ -252,10 +300,17 @@ LightingSplit ForwardSkyLighting(ShadingParameters shading, float3 normal, float
     if (shading.shadingModel == ShadingModelHair) {
         float3 lookup;
         const float3 hairColor = HairEnvDiffuseColor(shading, cameraVector, normal, lookup);
+        float3 indirect = float3(0.0, 0.0, 0.0);
         if (SkyLightingDiffusePresent()) {
-            result.diffuse = SkyLightingShDiffuse(lookup) * skyLightColor.rgb * hairColor * indirectOcclusion *
-                             AmbientOcclusionMultiBounce(shading.baseColor, ao);
+            indirect = SkyLightingShDiffuse(lookup) * skyLightColor.rgb;
         }
+
+#if SKY_LIGHTING_RADIA_TRANSLUCENCY
+        const ForwardRadiaTranslucency volume = LoadForwardRadiaTranslucency(svPosition.xy - viewRectMin, viewDepth);
+        indirect = lerp(indirect, ForwardRadiaTranslucencyDiffuse(volume, lookup), volume.weight);
+#endif
+        result.diffuse =
+            indirect * hairColor * indirectOcclusion * AmbientOcclusionMultiBounce(shading.baseColor, ao);
     } else {
         result = ForwardSkyLightingSurface(shading, normal, cameraVector, roughness, ao, indirectOcclusion, P, svPosition,
                                            viewDepth, clearCoatLayers, ssr);

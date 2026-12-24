@@ -21,6 +21,7 @@
 #include "/Engine/Private/Lighting/RadiaSpecularOcclusion.rsh"
 #include "/Engine/Private/Radia/RadiaReflectionMath.rsh"
 #include "/Engine/Private/Radia/RadiaShortRangeOcclusion.rsh"
+#include "/Engine/Private/Radia/RadiaTranslucencyMath.rsh"
 #include "/Engine/Private/Radia/RadiaWorldProbeMath.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
 
@@ -544,6 +545,36 @@ float4 ProbeRadiaReflectionFloat(uint c) {
                   float(visited));
 }
 
+// 간접광 볼륨의 식이다. selector 0은 한쪽으로 치우친 빛과 고른 빛의 확산과 산란, 1은 칸의 배치와 slice의 왕복이다.
+float4 ProbeRadiaTranslucencyFloat(uint s, uint c) {
+    float4 result = float4(0.0, 0.0, 0.0, 0.0);
+    if (s == 0u) {
+        const float3 color = float3(ProbeUnit(c, 0u), ProbeUnit(c, 1u), ProbeUnit(c, 2u)) + 0.05;
+        const float phaseG = ProbeUnit(c, 3u) * 1.8 - 0.9;
+        const float3 toward = ProbeDirection(c, 7u);
+        RadiaTranslucencyLight light;
+        light.average = color;
+        light.moment = ProbeDirection(c, 4u) * (Luminance(color) * ProbeUnit(c, 10u));
+        light.valid = 1.0;
+        RadiaTranslucencyLight even = light;
+        even.moment = float3(0.0, 0.0, 0.0);
+        result = float4(RadiaTranslucencyDiffuse(light, toward).r, RadiaTranslucencyScattering(light, toward, phaseG).g,
+                        RadiaTranslucencyDiffuse(even, toward).b / color.b,
+                        RadiaTranslucencyScattering(even, toward, phaseG).r / color.r);
+    } else {
+        const uint3 cells = uint3(ProbeBits(c, 0u) & 63u, ProbeBits(c, 1u) & 63u, ProbeBits(c, 2u) & 31u) + 1u;
+        const uint3 cell = uint3(ProbeBits(c, 3u) % cells.x, ProbeBits(c, 4u) % cells.y, ProbeBits(c, 5u) % cells.z);
+        const uint2 texel = RadiaTranslucencyTexelOf(cell, cells);
+        const RadiaTranslucencySpot spot = FindRadiaTranslucencySpot(float3(cell) + 0.5, cells);
+        const float2 apart = abs(spot.lower - (float2(texel) + 0.5));
+        const float slice = ProbeUnit(c, 6u) * 32.0;
+        result = float4(all(RadiaTranslucencyCellOf(texel, cells) == cell) ? 1.0 : 0.0, apart.x + apart.y, spot.between,
+                        RadiaTranslucencySliceOf(RadiaTranslucencyDepthOf(slice)) - slice);
+    }
+
+    return result;
+}
+
 float4 MathFloatProbePixel(float4 position : SV_Position) : SV_Target0 {
     const uint f = ProbeFunction();
     const uint s = ProbeSelector();
@@ -578,6 +609,10 @@ float4 MathFloatProbePixel(float4 position : SV_Position) : SV_Target0 {
 
     if (f < ProbeSampleWarping) {
         return ProbeRandomFloat(f, s, c);
+    }
+
+    if (f == ProbeRadiaTranslucency) {
+        return ProbeRadiaTranslucencyFloat(s, c);
     }
 
     if (f < ProbeRayIntersection) {

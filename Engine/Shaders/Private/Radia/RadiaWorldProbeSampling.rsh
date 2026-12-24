@@ -6,6 +6,9 @@
 //   ByteAddressBuffer radiaWorldProbeCells;
 //   Texture2D<float4> radiaWorldProbeRadiance;
 //   Texture2D<float> radiaWorldProbeHitDistance;
+// 빛을 다른 텍스처에 옮겨 담은 쪽은 아래 둘을 먼저 정의한다. 거리가 없으면 distanceAlong은 0이다.
+//   RADIA_WORLD_PROBE_RADIANCE_AT(texel, invSize) — 빛 atlas의 자리 texel(테두리 포함)을 bilinear로 읽은 rgb
+//   RADIA_WORLD_PROBE_HIT_DISTANCE 0
 //
 // 사용 예:
 //   const RadiaWorldProbeCoverage coverage = RadiaWorldProbeCoverageAt(position);
@@ -18,6 +21,14 @@
 #include "/Engine/Private/Math/UnitVectorEncoding.rsh"
 #include "/Engine/Private/Radia/RadiaWorldProbePlacement.rsh"
 #include "/Engine/Private/Radia/RadiaWorldProbeRays.rsh"
+
+#ifndef RADIA_WORLD_PROBE_RADIANCE_AT
+#define RADIA_WORLD_PROBE_RADIANCE_AT(texel, invSize)                                                                  \
+    radiaWorldProbeRadiance.SampleLevel(radiaWorldProbeRadianceSampler, (texel) * (invSize), 0.0).rgb
+#endif
+#ifndef RADIA_WORLD_PROBE_HIT_DISTANCE
+#define RADIA_WORLD_PROBE_HIT_DISTANCE 1
+#endif
 
 struct RadiaWorldProbeCoverage {
     // 여덟 probe를 모두 읽을 수 있다.
@@ -81,14 +92,15 @@ RadiaWorldProbeSample SampleRadiaWorldProbes(RadiaWorldProbeCoverage coverage, f
         const float2 at = EncodeEqualAreaOctahedral(ray.direction) * counts.w;
         const uint2 slot = uint2(probe % probesPerRow, probe / probesPerRow);
         // 빛의 atlas에는 테두리가 한 texel씩 있다.
-        const float2 uv = (float2(slot * (rays + 2u)) + 1.0 + at) * reading.z;
+        const float2 bordered = float2(slot * (rays + 2u)) + 1.0 + at;
         const float3 share =
             lerp(1.0 - coverage.spot.between, coverage.spot.between, float3(place.cell - coverage.spot.first));
         const float weight = share.x * share.y * share.z;
-        light.radiance +=
-            radiaWorldProbeRadiance.SampleLevel(radiaWorldProbeRadianceSampler, uv, 0.0).rgb * (ray.scale * weight);
+        light.radiance += RADIA_WORLD_PROBE_RADIANCE_AT(bordered, reading.z) * (ray.scale * weight);
+#if RADIA_WORLD_PROBE_HIT_DISTANCE
         const uint2 texel = slot * rays + min(uint2(at), rays - 1u);
         light.distanceAlong += radiaWorldProbeHitDistance.Load(int3(int2(texel), 0)) * weight;
+#endif
     }
 
     light.radiance *= reading.y;

@@ -212,8 +212,12 @@ struct RadiaWorldProbeGpu::Work {
         }
 
         radia_lighting::GraphViews views(graph);
-        parameters->radiaProbePosition.view = views.Read(targets.position);
-        parameters->radiaProbeCounts.view = views.Read(targets.counts);
+        // 화면 probe가 없으면 그것을 읽는 CS도 부르지 않는다.
+        if (!targets.position.IsNull()) {
+            parameters->radiaProbePosition.view = views.Read(targets.position);
+            parameters->radiaProbeCounts.view = views.Read(targets.counts);
+        }
+
         parameters->radiaWorldProbeTable.view = table;
         parameters->radiaWorldProbeCells.view = views.Read(cells);
         parameters->radiaWorldProbePreviousCells.view = views.Read(previousCells);
@@ -465,9 +469,27 @@ Result<RadiaWorldProbeBinding>
 RadiaWorldProbeGpu::Record(const SceneGpuFrame& frame, const RadiaLightingShaders& lighting,
                            const RadiaProbeInputs& inputs,
                            const RadiaProbeTargets& targets) noexcept {
+    if (targets.position.IsNull() || targets.arguments.IsNull()) {
+        return Result<RadiaWorldProbeBinding>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Update(frame, lighting, inputs, targets, nullptr);
+}
+
+Result<RadiaWorldProbeBinding> RadiaWorldProbeGpu::Record(const SceneGpuFrame& frame,
+                                                          const RadiaLightingShaders& lighting,
+                                                          const RadiaProbeInputs& inputs,
+                                                          RadiaWorldProbeMarker& marker) noexcept {
+    return Update(frame, lighting, inputs, RadiaProbeTargets{}, &marker);
+}
+
+Result<RadiaWorldProbeBinding> RadiaWorldProbeGpu::Update(const SceneGpuFrame& frame,
+                                                          const RadiaLightingShaders& lighting,
+                                                          const RadiaProbeInputs& inputs,
+                                                          const RadiaProbeTargets& targets,
+                                                          RadiaWorldProbeMarker* marker) noexcept {
     using Out = Result<RadiaWorldProbeBinding>;
-    if (!shaders_.IsOpen() || !lighting.IsOpen() || inputs.bindings == nullptr ||
-        targets.position.IsNull() || targets.arguments.IsNull()) {
+    if (!shaders_.IsOpen() || !lighting.IsOpen() || inputs.bindings == nullptr) {
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -486,7 +508,7 @@ RadiaWorldProbeGpu::Record(const SceneGpuFrame& frame, const RadiaLightingShader
     }
 
     entry->lastFrame = frame.number;
-    auto updated = UpdateView(frame, lighting, inputs, targets, *entry);
+    auto updated = UpdateView(frame, lighting, inputs, targets, marker, *entry);
     if (!updated) {
         // 일부만 갱신한 상태를 잇지 않는다.
         entry->placement.Invalidate();
@@ -495,11 +517,10 @@ RadiaWorldProbeGpu::Record(const SceneGpuFrame& frame, const RadiaLightingShader
     return updated;
 }
 
-Result<RadiaWorldProbeBinding> RadiaWorldProbeGpu::UpdateView(const SceneGpuFrame& frame,
-                                                              const RadiaLightingShaders& lighting,
-                                                              const RadiaProbeInputs& inputs,
-                                                              const RadiaProbeTargets& targets,
-                                                              ViewEntry& entry) noexcept {
+Result<RadiaWorldProbeBinding>
+RadiaWorldProbeGpu::UpdateView(const SceneGpuFrame& frame, const RadiaLightingShaders& lighting,
+                               const RadiaProbeInputs& inputs, const RadiaProbeTargets& targets,
+                               RadiaWorldProbeMarker* marker, ViewEntry& entry) noexcept {
     using Out = Result<RadiaWorldProbeBinding>;
     const RadiaWorldProbeLayout layout =
         MakeRadiaWorldProbeLayout(inputs.settings, inputs.layout.rays);
@@ -548,8 +569,21 @@ Result<RadiaWorldProbeBinding> RadiaWorldProbeGpu::UpdateView(const SceneGpuFram
         WrapGroupCount(GroupsFor(layout.CellCount(), WorldProbeCellGroup));
     const ComputeGroupCount one{1, 1, 1};
     WorldProbeRecorder recorder(frame, parameters.Value(), constants, *inputs.bindings);
-    recorder.Add(shaders_.mark, names, WorldProbeMarkPassName, ComputeGroupCount{},
-                 engine_compute::IndirectGroups{targets.arguments, RadiaProbeGroupArguments});
+    if (marker == nullptr) {
+        recorder.Add(shaders_.mark, names, WorldProbeMarkPassName, ComputeGroupCount{},
+                     engine_compute::IndirectGroups{targets.arguments, RadiaProbeGroupArguments});
+    } else {
+        auto written =
+            radia_lighting::RawView(frame.graph, work.cells, graphics::ViewAccess::ReadWrite);
+        if (!written) {
+            return Out::Failure(written.Error());
+        }
+
+        if (auto marked = marker->Mark(frame, work.table, written.Value()); !marked) {
+            return Out::Failure(marked.Error());
+        }
+    }
+
     if (!resets) {
         recorder.Add(shaders_.reuse, names, WorldProbeReusePassName, cells);
     }

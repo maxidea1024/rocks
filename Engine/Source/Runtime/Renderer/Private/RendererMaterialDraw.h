@@ -38,6 +38,11 @@ inline constexpr uint32 HeterogeneousVolumeShadowAvsmSlot = 7;
 inline constexpr uint32 TerrainDataSlot = 8;
 // 입자 자료(SceneResources::particleData — 레코드 + 값 + 색인, 53.13절 FU13)다.
 inline constexpr uint32 ParticleDataSlot = 9;
+// 간접광 볼륨의 배치와 그 world probe의 표, 칸(ForwardLightResources — 37.5p절)이다. 투명 pass만
+// 읽는다.
+inline constexpr uint32 RadiaTranslucencySlot = 10;
+inline constexpr uint32 RadiaTranslucencyProbeTableSlot = 11;
+inline constexpr uint32 RadiaTranslucencyProbeCellsSlot = 12;
 // 지형 정점 입력의 heightmap 텍스처·샘플러 이름이다(TerrainVertexFetch.rsh — 그리기마다 묶는다).
 inline constexpr StringView TerrainHeightmapName("TerrainHeightmap");
 inline constexpr StringView TerrainHeightmapSamplerName("TerrainHeightmapSampler");

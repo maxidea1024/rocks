@@ -3,7 +3,8 @@
 #include <Renderer/Renderer.h>
 #include <TestSupport/Test.h>
 
-// 화면 probe와 확산 간접광의 이력(Docs/Design/Renderer 37.5m절 6)의 시험이다.
+// 화면 probe와 확산 간접광, 반사, 반투명 볼륨의 이력(Docs/Design/Renderer 37.5m절 6·37.5p절
+// 3)의 시험이다.
 using namespace rocks;
 
 namespace radia_gather_history_tests_file {
@@ -134,6 +135,31 @@ TEST(RadiaGatherHistory_CarriesReflections) {
     CHECK(untraced->reflection.IsNull() && untraced->reflectionFrames.IsNull());
     CHECK(bench.list.Previous(ViewOf(2)) == nullptr);
     CHECK(bench.retired.Size() == 3 * HistoryTextures + 2 * 2);
+}
+
+TEST(RadiaGatherHistory_CarriesTheTranslucencyVolume) {
+    HistoryBench bench;
+    RadiaGatherHistory history;
+    for (uint32 view = 0; view < 2; ++view) {
+        history.view = ViewOf(view);
+        history.probePosition = bench.Texture();
+        history.probeRadiance = bench.Texture();
+        history.gather = bench.Texture();
+        history.sceneDepth = bench.Texture();
+        // 둘째 view의 볼륨은 아직 준비되지 않았다.
+        history.translucency = bench.Texture(view == 0);
+        history.translucencyLayout.cells = IntVec3{8, 6, 20};
+        history.translucencyLayout.pixelSize = 32;
+        REQUIRE(bench.list.Record(history).IsOk() && bench.AddView(view, false));
+    }
+
+    REQUIRE(bench.list.BeginFrame(bench.handles, bench.views.View(), bench.retired).IsOk());
+    const RadiaGatherHistory* carried = bench.list.Previous(ViewOf(0));
+    REQUIRE(carried != nullptr);
+    CHECK(!carried->translucency.IsNull());
+    CHECK(carried->translucencyLayout == history.translucencyLayout);
+    CHECK(bench.list.Previous(ViewOf(1)) == nullptr);
+    CHECK(bench.retired.Size() == 2 * HistoryTextures + 2);
 }
 
 TEST(RadiaGatherHistory_ReleaseHandsBackOnce) {

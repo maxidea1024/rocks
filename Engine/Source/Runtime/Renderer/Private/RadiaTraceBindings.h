@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <Graphics/PipelineState.h>
 #include <RenderGraph/GraphTypes.h>
@@ -26,6 +27,15 @@ Result<RadiaWorldProbeBinding> MakeEmptyWorldProbes(RenderGraph& graph) noexcept
 void FillInputs(const RadiaProbeInputs& inputs, const RadiaWorldProbeBinding& worldProbes,
                 GraphTexture missing, radia_lighting::GraphViews& views,
                 RadiaProbeParameters& out) noexcept;
+
+// 막힌 광선에 더하는 하늘이다(PostRadiaSettings::skylightLeaking). amount는 비율이고, 이
+// 거리(cm)에서 다 더한다.
+struct SkyLeak {
+    Vec3 amount;
+    float fullDistance = 0.0f;
+};
+
+SkyLeak SkyLeakOf(const RadiaProbeInputs& inputs) noexcept;
 
 // probeControl.y의 표지 가운데 화면의 표면과 지난 장면의 것이다.
 uint32 FlagsOf(const RadiaProbeInputs& inputs) noexcept;

@@ -256,6 +256,13 @@ struct alignas(16) ForwardLightResources {
     // toon profile atlas(Docs/Design/ToonShading 5절 — RGBA16Float 2D 배열, 정수 Load)다. Toon
     // 머티리얼의 base pass·투명 pass와 Deferred Toon 조명 pass만 읽는다.
     GraphTextureParameter<shader::ShaderTexture2DArray<>> toonProfileAtlas;
+    // Radia view의 반투명과 볼륨 안개가 읽는 간접광 볼륨의 배치(Shared/RadiaTranslucencyLayout.h —
+    // 볼륨은 indirectIrradiance다)와, 그 world probe의 표와 칸(Shared/RadiaWorldProbeLayout.h)이다
+    // (37.5p절). 그 두 pass만 읽고, 볼륨이 없으면 모두 0이다. 이때 indirectIrradiance의 짝
+    // 샘플러는 bilinear clamp다. GLES 형식은 읽지 않는다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> radiaTranslucency;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> radiaWorldProbeTable;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaWorldProbeCells;
 };
 
 // rect light atlas 채우기·필터 PS의 draw 상수다(64 byte, Renderer 32.14.5절 RS9e2c — 셰이더는

@@ -5,9 +5,6 @@
 #include "/Engine/Private/Radia/RadiaProbeCommon.rsh"
 #include "/Engine/Private/Radia/RadiaSkyRadiance.rsh"
 
-// 맞은 광선에 더하는 하늘의 거칠기다. 새는 빛은 방향이 뚜렷하지 않아야 한다.
-static const float RadiaProbeLeakRoughness = 0.3;
-
 float3 RadiaProbeSky(float3 direction, float roughness) {
     return RadiaSkyRadiance(direction, roughness) * preExposure;
 }
@@ -16,11 +13,5 @@ float3 RadiaProbeSky(float3 direction, float roughness) {
 float3 RadiaProbeSkyLeak(float3 direction, float distanceAlong) {
     const uint3 packed = uint3(RadiaProbeRoot.probeFeedback.z & 65535u, RadiaProbeRoot.probeFeedback.z >> 16u,
                                RadiaProbeRoot.probeFeedback.w);
-    const float3 amount = f16tof32(packed) * saturate(distanceAlong / RadiaProbeRoot.probeScale.z);
-    float3 sky = float3(0.0, 0.0, 0.0);
-    if (any(amount > 0.0)) {
-        sky = RadiaProbeSky(direction, RadiaProbeLeakRoughness) * amount;
-    }
-
-    return sky;
+    return RadiaSkyLeak(direction, distanceAlong, f16tof32(packed), RadiaProbeRoot.probeScale.z) * preExposure;
 }

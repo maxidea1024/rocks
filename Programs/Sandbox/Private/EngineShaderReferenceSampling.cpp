@@ -719,6 +719,34 @@ void RunRadiaReflectionProbes(ProbeContext& context) noexcept {
                     });
 }
 
+// 간접광 볼륨의 식(37.5p절 4.1)이다.
+void RunRadiaTranslucencyProbes(ProbeContext& context) noexcept {
+    CheckFloatProbe(context, "RadiaTranslucency.Lighting",
+                    MakeProbeRequest(ProbeRadiaTranslucency, 0, Width, Height),
+                    UniformTolerance(2.0e-3, 0.0), [](uint32 c, const float*, ProbeExpectation& e) {
+                        const double phaseG = static_cast<double>(ProbeUnit(c, 3, 0)) * 1.8 - 0.9;
+                        const double along = Dot(ProbeDirection(c, 4, 0), ProbeDirection(c, 7, 0)) *
+                                             static_cast<double>(ProbeUnit(c, 10, 0));
+                        const double red = static_cast<double>(ProbeUnit(c, 0, 0)) + 0.05;
+                        const double green = static_cast<double>(ProbeUnit(c, 1, 0)) + 0.05;
+                        // L(ω) = A + 3M·ω의 조도 ÷ π와, 위상 함수(cos의 평균이 g)로 산란한 빛이다.
+                        // 고른 빛은 어느 쪽이든 그 밝기다.
+                        e.value[0] = red * fmax(1.0 + 2.0 * along, 0.0);
+                        e.value[1] = green * fmax(1.0 + 3.0 * phaseG * along, 0.0);
+                        e.value[2] = 1.0;
+                        e.value[3] = 1.0;
+                    });
+    CheckFloatProbe(context, "RadiaTranslucency.Layout",
+                    MakeProbeRequest(ProbeRadiaTranslucency, 1, Width, Height),
+                    UniformTolerance(1.0e-3, 0.0), [](uint32, const float*, ProbeExpectation& e) {
+                        // 칸의 가운데는 그 texel의 가운데 하나만 읽는다.
+                        e.value[0] = 1.0;
+                        e.value[1] = 0.0;
+                        e.value[2] = 0.0;
+                        e.value[3] = 0.0;
+                    });
+}
+
 void RunRayProbes(ProbeContext& context) noexcept {
     const char* names[6] = {"RayIntersection.Plane",    "RayIntersection.Sphere",
                             "RayIntersection.Aabb",     "RayIntersection.Cone",
@@ -973,6 +1001,7 @@ void RunRandomSamplingProbes(ProbeContext& context) noexcept {
     RunRadiaOcclusionProbes(context);
     RunRadiaSpecularConeProbes(context);
     RunRadiaReflectionProbes(context);
+    RunRadiaTranslucencyProbes(context);
 }
 
 } // namespace sandbox::engine_shaders

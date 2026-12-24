@@ -54,6 +54,7 @@
 #include <Renderer/RadiaLightingGpu.h>
 #include <Renderer/RadiaProbeGpu.h>
 #include <Renderer/RadiaReflectionGpu.h>
+#include <Renderer/RadiaTranslucencyGpu.h>
 #include <Renderer/RadiaWorldProbeGpu.h>
 #include <Renderer/RadiaSceneGpu.h>
 #include <Renderer/RadiaSurfaceGpu.h>
@@ -1068,6 +1069,21 @@ public:
 
     RadiaReflectionHistoryInfo LatestRadiaReflection(RenderSceneId scene,
                                                      ViewId view) const noexcept;
+
+    // 같은 view의 누적한 간접광 볼륨(RadiaTranslucencyTargets::accumulated)과 그 배치다. 만들지
+    // 않은 view는 null이다. 용도와 수명은 위와 같다.
+    struct RadiaTranslucencyHistoryInfo {
+        RenderHandle volume;
+        RadiaTranslucencyLayout layout;
+    };
+
+    RadiaTranslucencyHistoryInfo LatestRadiaTranslucency(RenderSceneId scene,
+                                                         ViewId view) const noexcept;
+
+    // 간접광 볼륨이 읽는, view마다의 world probe다(37.5p절 — 시험·진단의 되읽기).
+    const RadiaWorldProbeGpu& RadiaTranslucencyProbes() const noexcept {
+        return radiaTranslucencyProbes_;
+    }
 
     // 마지막 AddScenePasses의 view VoxelConeTracing 상태다(36.5절 VC2b — 시험·진단 readback).
     // atlas(RGBA8 3D, r = opacity)·페이지 테이블(R32Uint 3D) export handle, clipmap, 이번 프레임에
@@ -2775,18 +2791,25 @@ private:
     // 상수와 view의 텍스처(sky cube, 파란 잡음, 깊이, HZB, GBuffer, velocity)를 채워 넘긴다.
     // importedHistory는 이 그래프가 이미 import한 TAA history이고, 여기서 import하면 채운다.
     // 셰이더나 Radia 장면이 없으면 한 번 알리고, 자원이 아직 없는 프레임은 그냥 넘긴다(irradiance와
-    // reflection은 그대로다). 반사 방식이 Radia인 view는 추적한 반사 층(37.5o절)을 reflection에
-    // 둔다.
+    // reflection, translucency는 그대로다). 반사 방식이 Radia인 view는 추적한 반사 층(37.5o절)을
+    // reflection에 둔다. 간접광 볼륨(37.5p절)을 만들면 translucency에 둔다.
     Result<void> AddRadiaGather(const SceneGpuFrame& frame, SceneBuffers& buffers,
                                 const RenderViewResult& view, RadiaProbeInputs& inputs,
                                 GraphTexture& importedHistory, GraphTexture& irradiance,
-                                GraphTexture& reflection) noexcept;
+                                GraphTexture& reflection,
+                                RadiaTranslucencyBinding& translucency) noexcept;
     // 반사 방식이 Radia인 Deferred view의 반사를 추적한다(37.5o절 5·6). trace는 화면 probe에 넘긴
     // 입력이다. 아닌 view와, 셰이더가 없는 view(한 번 알린다)는 빈 결과다.
     Result<RadiaReflectionTargets> AddRadiaReflections(const SceneGpuFrame& frame,
                                                        const SceneBuffers& buffers,
                                                        const RenderView& view,
                                                        const RadiaProbeInputs& trace) noexcept;
+    // 반투명과 볼륨 안개가 읽는 간접광 볼륨(37.5p절)을 만든다. trace는 위와 같다. 설정에서 껐거나
+    // 셰이더가 없으면(한 번 알린다) 빈 결과다.
+    Result<RadiaTranslucencyTargets> AddRadiaTranslucency(const SceneGpuFrame& frame,
+                                                          const SceneBuffers& buffers,
+                                                          const RenderView& view,
+                                                          const RadiaProbeInputs& trace) noexcept;
     // 지난 프레임의 장면 색과 probe, 간접광을 inputs.previous에 잇는다.
     Result<void> ImportRadiaGatherHistory(const SceneGpuFrame& frame, const SceneBuffers& buffers,
                                           const RenderViewResult& view, RadiaProbeInputs& inputs,
@@ -3124,6 +3147,9 @@ private:
     // 추적하는 반사의 셰이더(37.5o절)와, 추적하지 못함을 알렸는가(한 번)다.
     RadiaReflectionShaders radiaReflections_;
     bool radiaReflectionsReported_ = false;
+    // 간접광 볼륨의 셰이더(37.5p절)와, 만들지 못함을 알렸는가(한 번)다.
+    RadiaTranslucencyShaders radiaTranslucency_;
+    bool radiaTranslucencyReported_ = false;
     // debug 출력 CS 둘(52.12절 TLV7b2)과 셰이더 print 셰이더 일곱(TLV7b1)이다. 옛 쿠킹이면 열리지
     // 않고, 쓰려는 view에서 Error 한 번이다.
     TranslucencyLightingVolumeDebugShaders translucencyLightingVolumeDebug_;
@@ -3351,6 +3377,8 @@ private:
     RadiaLightingGpu radiaLighting_;
     // view마다의 world probe다(37.5n절).
     RadiaWorldProbeGpu radiaWorldProbes_;
+    // 간접광 볼륨이 읽는, view마다의 다른 world probe다(37.5p절 RDD140).
+    RadiaWorldProbeGpu radiaTranslucencyProbes_;
     bool radiaBatchLimitReported_ = false;
     // 카드 배치 시각화가 view마다 다시 채우는 카드 목록이다.
     Array<uint32> radiaPlacementCards_;

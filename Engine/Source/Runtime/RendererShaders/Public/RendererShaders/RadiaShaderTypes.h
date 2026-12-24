@@ -103,6 +103,13 @@ ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeBudgetComputeType, "RadiaWorldProbeBudgetC
 ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeSelectComputeType, "RadiaWorldProbeSelectCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeTraceComputeType, "RadiaWorldProbeTraceCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeFilterComputeType, "RadiaWorldProbeFilterCompute");
+// 반투명과 안개가 받는 간접광 볼륨이다(37.5p절 4): world probe에 표시하고, 추적하고, 이웃 칸과
+// 섞고, 지난 프레임과 섞고, probe의 빛과 한 텍스처에 담는다.
+ROCKS_SHADER_TYPE_NAME(RadiaTranslucencyMarkComputeType, "RadiaTranslucencyMarkCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaTranslucencyTraceComputeType, "RadiaTranslucencyTraceCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaTranslucencyFilterComputeType, "RadiaTranslucencyFilterCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaTranslucencyTemporalComputeType, "RadiaTranslucencyTemporalCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaTranslucencyPackComputeType, "RadiaTranslucencyPackCompute");
 // RadiaProbePlaceCompute가 더 놓은 probe를 적는가다(0·1).
 inline constexpr char RadiaProbeExtraDimension[] = "RADIA_PROBE_EXTRA";
 
@@ -201,5 +208,6 @@ inline constexpr char RadiaWorldProbeTracedRadianceTargetName[] =
     "radiaWorldProbeTracedRadianceTarget";
 inline constexpr char RadiaWorldProbeHitDistanceTargetName[] = "radiaWorldProbeHitDistanceTarget";
 inline constexpr char RadiaWorldProbeRadianceTargetName[] = "radiaWorldProbeRadianceTarget";
+inline constexpr char RadiaTranslucencyTargetName[] = "radiaTranslucencyTarget";
 
 } // namespace rocks::render

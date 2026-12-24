@@ -1,0 +1,24 @@
+// 간접광 볼륨과 world probe의 빛을 한 텍스처에 담는다(엔진 셰이더 타입 RadiaTranslucencyPackCompute —
+// Docs/Design/Renderer 37.5p절 RDD139·4). 반투명 pass가 텍스처 하나로 둘을 읽는다. 볼륨이 위, 테두리가 있는 probe의 빛이
+// 아래다.
+#include "/Engine/Private/Radia/RadiaTranslucencyCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void RadiaTranslucencyPackCompute(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    const uint3 cells = RadiaTranslucencyCells();
+    const uint2 volume = uint2(cells.x * cells.z, 2u * cells.y);
+    const uint2 texel = dispatchThreadId.xy;
+    uint width = 0u;
+    uint height = 0u;
+    radiaWorldProbeRadiance.GetDimensions(width, height);
+    float4 value = float4(0.0, 0.0, 0.0, 0.0);
+    if (texel.y < volume.y) {
+        if (texel.x < volume.x) {
+            value = radiaTranslucencyVolume.Load(int3(int2(texel), 0));
+        }
+    } else if (texel.x < width && texel.y - volume.y < height) {
+        value = float4(radiaWorldProbeRadiance.Load(int3(int(texel.x), int(texel.y - volume.y), 0)).rgb, 1.0);
+    }
+
+    radiaTranslucencyTarget[texel] = value;
+}

@@ -4,6 +4,7 @@
 #include <Renderer/RadiaOcclusionSettings.h>
 #include <Renderer/RadiaProbeSettings.h>
 #include <Renderer/RadiaReflectionSettings.h>
+#include <Renderer/RadiaTranslucencySettings.h>
 #include <Renderer/RadiaWorldProbeSettings.h>
 
 namespace rocks::render {
@@ -176,6 +177,7 @@ struct RadiaSettings {
     RadiaWorldProbeSettings worldProbe{};
     RadiaOcclusionSettings occlusion{};
     RadiaReflectionSettings reflection{};
+    RadiaTranslucencySettings translucency{};
 
     bool operator==(const RadiaSettings&) const noexcept = default;
 };

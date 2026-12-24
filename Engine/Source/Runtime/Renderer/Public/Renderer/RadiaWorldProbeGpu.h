@@ -60,6 +60,18 @@ struct RadiaWorldProbeHandles {
     uint32 number = 0;
 };
 
+// 화면 probe가 아닌 것이 읽을 probe를 고른다(37.5p절 RDD140).
+class RadiaWorldProbeMarker {
+public:
+    // 읽을 칸에 RadiaWorldProbeMarked를 쓰는 pass를 넣는다. table은 격자의 자리, cells는 쓰는 칸
+    // 표다(RadiaWorldProbePlacement.rsh). 부르기 전에 모든 칸이 "없음"이다.
+    virtual Result<void> Mark(const SceneGpuFrame& frame, GraphBufferView table,
+                              GraphBufferView cells) noexcept = 0;
+
+protected:
+    ~RadiaWorldProbeMarker() = default;
+};
+
 class ROCKS_RENDERER_API RadiaWorldProbeGpu {
 public:
     explicit RadiaWorldProbeGpu(Allocator& allocator) noexcept : views_(allocator) {
@@ -84,6 +96,13 @@ public:
                                           const RadiaLightingShaders& lighting,
                                           const RadiaProbeInputs& inputs,
                                           const RadiaProbeTargets& targets) noexcept;
+
+    // 위와 같되 화면 probe가 읽을 칸 대신 marker가 고른 칸을 갱신한다. inputs의 화면 자원과
+    // layout은 읽지 않는다.
+    Result<RadiaWorldProbeBinding> Record(const SceneGpuFrame& frame,
+                                          const RadiaLightingShaders& lighting,
+                                          const RadiaProbeInputs& inputs,
+                                          RadiaWorldProbeMarker& marker) noexcept;
 
     RadiaWorldProbeHandles Handles(RenderSceneId scene, ViewId view) const noexcept;
 
@@ -116,11 +135,16 @@ private:
                                         Work& work) noexcept;
     static Result<void> ImportResources(const SceneGpuFrame& frame, const ViewEntry& entry,
                                         Work& work) noexcept;
-    Result<RadiaWorldProbeBinding> UpdateView(const SceneGpuFrame& frame,
-                                              const RadiaLightingShaders& lighting,
-                                              const RadiaProbeInputs& inputs,
-                                              const RadiaProbeTargets& targets,
-                                              ViewEntry& entry) noexcept;
+    // marker가 null이면 targets의 화면 probe가 읽을 칸을 표시한다.
+    Result<RadiaWorldProbeBinding> Update(const SceneGpuFrame& frame,
+                                          const RadiaLightingShaders& lighting,
+                                          const RadiaProbeInputs& inputs,
+                                          const RadiaProbeTargets& targets,
+                                          RadiaWorldProbeMarker* marker) noexcept;
+    Result<RadiaWorldProbeBinding>
+    UpdateView(const SceneGpuFrame& frame, const RadiaLightingShaders& lighting,
+               const RadiaProbeInputs& inputs, const RadiaProbeTargets& targets,
+               RadiaWorldProbeMarker* marker, ViewEntry& entry) noexcept;
 
     RadiaWorldProbeShaders shaders_;
     Array<ViewEntry> views_;

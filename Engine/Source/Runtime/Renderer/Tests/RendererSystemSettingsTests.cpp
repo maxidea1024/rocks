@@ -319,6 +319,29 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.reflection.spatial_filter.radius", "6"));
     REQUIRE(Assign(context, "render.radia.reflection.spatial_filter.samples", "7"));
     REQUIRE(Assign(context, "render.radia.reflection.feedback", "0"));
+    REQUIRE(Assign(context, "render.radia.translucency.enabled", "0"));
+    REQUIRE(Assign(context, "render.radia.translucency.reflections", "0"));
+    REQUIRE(Assign(context, "render.radia.translucency.grid_pixel_size", "16"));
+    REQUIRE(Assign(context, "render.radia.translucency.end_distance", "4000"));
+    REQUIRE(Assign(context, "render.radia.translucency.rays", "2"));
+    REQUIRE(Assign(context, "render.radia.translucency.ray_directions", "4"));
+    REQUIRE(Assign(context, "render.radia.translucency.max_ray_intensity", "10"));
+    REQUIRE(Assign(context, "render.radia.translucency.depth_offset", "-1"));
+    REQUIRE(Assign(context, "render.radia.translucency.depth_offset_threshold", "2"));
+    REQUIRE(Assign(context, "render.radia.translucency.spatial_filter", "0"));
+    REQUIRE(Assign(context, "render.radia.translucency.spatial_filter.samples", "2"));
+    REQUIRE(Assign(context, "render.radia.translucency.spatial_filter.deviation", "3"));
+    REQUIRE(Assign(context, "render.radia.translucency.temporal", "0"));
+    REQUIRE(Assign(context, "render.radia.translucency.temporal.jitter", "0"));
+    REQUIRE(Assign(context, "render.radia.translucency.temporal.history_weight", "0.5"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe", "0"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe.clipmap_extent", "1500"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe.clipmap_scale", "1.5"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe.grid_resolution", "32"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe.probe_resolution", "16"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe.atlas_resolution", "64"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe.trace_budget", "50"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe.reprojection_radius", "5"));
     REQUIRE(Assign(context, "render.radia.visualize.card_distance", "750"));
     REQUIRE(Assign(context, "render.radia.visualize.card_index", "4"));
     REQUIRE(Assign(context, "render.radia.visualize.card_direction", "2"));
@@ -422,6 +445,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.reflection = render::RadiaReflectionSettings{
         false,   2,     0.3f, 0.2f, 0.2f,  0.3f, 20.0f, false, 30,    0.01f, 0.02f, false, false,
         1000.0f, false, 6,    4.0f, false, 8,    2.0f,  0.05f, false, 6.0f,  7,     false};
+    radia.translucency = render::RadiaTranslucencySettings{
+        false, false, 16,   4000.0f, 2,       4,    10.0f, -1.0f, 2.0f, false, 2,   3.0f,
+        false, false, 0.5f, false,   1500.0f, 1.5f, 32,    16,    64,   50,    5.0f};
     CHECK(system.radia == radia);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 

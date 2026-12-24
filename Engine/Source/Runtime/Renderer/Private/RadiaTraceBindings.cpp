@@ -138,16 +138,29 @@ uint32 FlagsOf(const RadiaProbeInputs& inputs) noexcept {
     return flags;
 }
 
+SkyLeak SkyLeakOf(const RadiaProbeInputs& inputs) noexcept {
+    const PostRadiaSettings& quality = inputs.quality;
+    const auto amountOf = [&](uint32 channel) noexcept {
+        return math::Min(math::Max(quality.skylightLeaking, 0.0f) *
+                             math::Max(quality.skylightLeakingTint[channel], 0.0f),
+                         RadiaProbeMaxLeak);
+    };
+    const float maxTraceDistance = RadiaMaxTraceDistanceOf(inputs.settings, quality);
+    SkyLeak leak;
+    leak.amount = Vec3(amountOf(0), amountOf(1), amountOf(2));
+    leak.fullDistance =
+        math::Clamp(quality.fullSkylightLeakingDistance, RadiaProbeMinFullLeakDistance,
+                    math::Max(maxTraceDistance, RadiaProbeMinFullLeakDistance));
+    return leak;
+}
+
 RadiaProbeConstants MakeConstants(const RadiaProbeInputs& inputs) noexcept {
     const RadiaProbeSettings& probe = inputs.settings.probe;
-    const float maxTraceDistance = RadiaMaxTraceDistanceOf(inputs.settings, inputs.quality);
-    // 막힌 광선에 더하는 하늘의 비율이다(채널마다 half).
-    uint32 leak[3];
-    for (uint32 channel = 0; channel < 3; ++channel) {
-        const float amount = math::Max(inputs.quality.skylightLeaking, 0.0f) *
-                             math::Max(inputs.quality.skylightLeakingTint[channel], 0.0f);
-        leak[channel] = platform::PlatformMath::FloatToHalf(math::Min(amount, RadiaProbeMaxLeak));
-    }
+    const SkyLeak sky = SkyLeakOf(inputs);
+    // 비율은 채널마다 half로 담는다.
+    const uint32 leak[3] = {platform::PlatformMath::FloatToHalf(sky.amount.x),
+                            platform::PlatformMath::FloatToHalf(sky.amount.y),
+                            platform::PlatformMath::FloatToHalf(sky.amount.z)};
 
     RadiaProbeConstants constants{};
     constants.probePreviousColor = shader::ShaderFloat4{
@@ -161,9 +174,7 @@ RadiaProbeConstants MakeConstants(const RadiaProbeInputs& inputs) noexcept {
             (static_cast<uint32>(inputs.feedback.jitter.y) << 16u),
         inputs.feedback.firstRow, leak[0] | (leak[1] << 16u), leak[2]};
     constants.probeScale = shader::ShaderFloat4{
-        inputs.settings.feedback.levelBias, inputs.previous.sceneColorScale,
-        math::Clamp(inputs.quality.fullSkylightLeakingDistance, RadiaProbeMinFullLeakDistance,
-                    math::Max(maxTraceDistance, RadiaProbeMinFullLeakDistance)),
+        inputs.settings.feedback.levelBias, inputs.previous.sceneColorScale, sky.fullDistance,
         math::Max(RadiaProbeMeshTraceEnd, probe.meshTraceDistance)};
     return constants;
 }

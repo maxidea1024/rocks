@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/RadiaSceneQuality.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 #include <Shared/RadiaLightingLayout.h>
@@ -15,11 +16,12 @@ namespace {
 
 constexpr char RadiaGatherLabel[] = "RadiaGather";
 
-// 이력으로 넘길 텍스처를 export해 담는다. 추적하지 않은 view의 reflections는 비어 있다. 실패하면
-// 이미 export한 것을 놓는다.
+// 이력으로 넘길 텍스처를 export해 담는다. 추적하지 않은 view의 reflections와 볼륨을 누적하지 않은
+// view의 translucency는 비어 있다. 실패하면 이미 export한 것을 놓는다.
 Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, const RenderView& view,
                                       const RadiaProbeTargets& targets,
                                       const RadiaReflectionTargets& reflections,
+                                      const RadiaTranslucencyTargets& translucency,
                                       RadiaGatherHistoryList& list) noexcept {
     RadiaGatherHistory history;
     history.view = view.id;
@@ -27,6 +29,7 @@ Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, const RenderVi
     history.layout = targets.layout;
     history.occlusion = targets.occlusion;
     history.roughReflection = targets.roughReflection;
+    history.translucencyLayout = translucency.layout;
     struct Request {
         GraphTexture source;
         RenderHandle* target;
@@ -37,7 +40,8 @@ Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, const RenderVi
                                 {targets.gather, &history.gather},
                                 {targets.sceneDepth, &history.sceneDepth},
                                 {reflections.accumulated, &history.reflection},
-                                {reflections.frames, &history.reflectionFrames}};
+                                {reflections.frames, &history.reflectionFrames},
+                                {translucency.accumulated, &history.translucency}};
     Result<void> status = Result<void>::Success();
     for (const Request& request : requests) {
         if (request.source.IsNull()) {
@@ -73,10 +77,12 @@ Result<void> RendererGpu::PrepareRadiaLighting(const SceneGpuFrame& frame,
     if (!renderer_->Radia().IsActive()) {
         radiaLighting_.Release(frame.retired);
         radiaWorldProbes_.Release(frame.retired);
+        radiaTranslucencyProbes_.Release(frame.retired);
         return Result<void>::Success();
     }
 
     radiaWorldProbes_.Collect(frame);
+    radiaTranslucencyProbes_.Collect(frame);
 
     RadiaSceneBinding tables;
     RadiaSurfaceBinding surface;
@@ -255,7 +261,8 @@ Result<void> RendererGpu::ImportRadiaGatherHistory(const SceneGpuFrame& frame,
 Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffers& buffers,
                                          const RenderViewResult& view, RadiaProbeInputs& inputs,
                                          GraphTexture& importedHistory, GraphTexture& irradiance,
-                                         GraphTexture& reflection) noexcept {
+                                         GraphTexture& reflection,
+                                         RadiaTranslucencyBinding& translucency) noexcept {
     const RendererRadia& radia = renderer_->Radia();
     const RenderSceneId scene = buffers.scene;
     const bool open =
@@ -330,8 +337,72 @@ Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffer
     }
 
     reflection = traced.Value().layer;
+    auto volume = AddRadiaTranslucency(frame, buffers, view.view, inputs);
+    if (!volume) {
+        return Result<void>::Failure(volume.Error());
+    }
+
+    if (!volume.Value().binding.volume.IsNull()) {
+        translucency = volume.Value().binding;
+    }
+
     return RecordRadiaGatherHistory(frame, view.view, gathered.Value(), traced.Value(),
-                                    buffers.radiaGather);
+                                    volume.Value(), buffers.radiaGather);
+}
+
+Result<RadiaTranslucencyTargets>
+RendererGpu::AddRadiaTranslucency(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                                  const RenderView& view, const RadiaProbeInputs& trace) noexcept {
+    using Out = Result<RadiaTranslucencyTargets>;
+    const RadiaTranslucencySettings& settings = trace.settings.translucency;
+    if (!settings.enabled) {
+        return Out::Success(RadiaTranslucencyTargets{});
+    }
+
+    if (!radiaTranslucency_.IsOpen()) {
+        if (!radiaTranslucencyReported_) {
+            radiaTranslucencyReported_ = true;
+            Log::Error(LogRenderer,
+                       "Renderer cannot build the Radia indirect lighting volume: the engine "
+                       "shader set has no Radia translucency shaders (recook the engine shaders); "
+                       "translucency and volumetric fog receive the unoccluded sky (reported "
+                       "once)");
+        }
+
+        return Out::Success(RadiaTranslucencyTargets{});
+    }
+
+    RadiaTranslucencyInputs inputs;
+    inputs.trace = &trace;
+    inputs.worldProbes = &radiaTranslucencyProbes_;
+    inputs.layout = MakeRadiaTranslucencyLayout(
+        settings,
+        RadiaTranslucencyEndDistanceOf(settings,
+                                       RadiaMaxTraceDistanceOf(trace.settings, trace.quality)),
+        trace.renderSize);
+    const RadiaGatherHistory* history = buffers.radiaGather.Previous(view.id);
+    if (settings.temporal && history != nullptr && !history->translucency.IsNull() &&
+        history->translucencyLayout == inputs.layout) {
+        auto imported =
+            frame.graph.ImportTexture(history->translucency, "RadiaPreviousTranslucency");
+        if (!imported) {
+            return Out::Failure(imported.Error());
+        }
+
+        inputs.previous = imported.Value();
+    }
+
+    return AddRadiaTranslucencyPasses(frame, radiaTranslucency_, radiaLighting_.Shaders(), inputs);
+}
+
+RendererGpu::RadiaTranslucencyHistoryInfo
+RendererGpu::LatestRadiaTranslucency(RenderSceneId scene, ViewId view) const noexcept {
+    const SceneBuffers* buffers = FindScene(scene);
+    const RadiaGatherHistory* latest =
+        buffers != nullptr ? buffers->radiaGather.Latest(view) : nullptr;
+    return latest != nullptr
+               ? RadiaTranslucencyHistoryInfo{latest->translucency, latest->translucencyLayout}
+               : RadiaTranslucencyHistoryInfo{};
 }
 
 Result<RadiaReflectionTargets>
