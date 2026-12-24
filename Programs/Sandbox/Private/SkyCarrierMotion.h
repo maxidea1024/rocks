@@ -1,5 +1,10 @@
 #pragma once
 
+#include "SkyCarrierBoost.h"
+#include "SkyCarrierPanel.h"
+#include "SkyCarrierRig.h"
+#include "SkyCarrierSpline.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector3.h>
 #include <World/Actor.h>
@@ -31,12 +36,6 @@ inline constexpr double SkyCarrierSettledSeconds = 88.0;
 // 부상을 시작하고 seconds 뒤에 항모가 제자리보다 얼마나 아래(음수 cm)에 있는가다. 구름 바다 바로
 // 아래에서 떠올라 구름 위로 나온다. 끊김 없이 이어지며 SkyCarrierSettledSeconds부터는 0이다.
 double SkyCarrierRiseAt(double seconds) noexcept;
-
-// 경로의 한 시점 자세다.
-struct SkyCarrierPose {
-    rocks::Vec3d location;
-    rocks::Quatd rotation;
-};
 
 // seconds에서 path 위의 자세다. 옆 가속만큼 안쪽으로 기울인다(정지 비행은 움직이는 쪽으로).
 SkyCarrierPose SkyCarrierPoseAt(const SkyCarrierPath& path, double seconds) noexcept;
@@ -71,40 +70,58 @@ public:
         tourDriven_ = true;
     }
 
-    // 카메라 앞을 가로지르는 기체의 root를 더한다. 더한 순서가 wing
-    // 번호다(SkyCarrierFlybyWings까지). 오류: 목록 할당 실패 OutOfMemory.
-    rocks::Result<void> AddFlyby(rocks::ObjectHandle root) noexcept;
+    // 기체는 움직이는 부품까지 rig로 받아 자세에 맞는 조종면·바퀴·화염을 함께 움직인다.
+    //
+    // 카메라 앞을 가로지르는 기체를 더한다. 더한 순서가 wing 번호다(SkyCarrierFlybyWings까지).
+    // 오류: 목록 할당 실패 OutOfMemory.
+    rocks::Result<void> AddFlyby(const SkyCarrierRig& rig) noexcept;
 
-    // 출격하는 기체의 root를 더한다. 더한 순서가 SkyCarrierSortieAt의
-    // 번호다(SkyCarrierSortieAircraft까지). 메시가 없는 자리는 빈 핸들을 더해 번호를 지킨다.
-    // 켜진 투어가 시각을 정하는 프레임에만 보인다. 오류: 목록 할당 실패 OutOfMemory.
-    rocks::Result<void> AddSortie(rocks::ObjectHandle root) noexcept;
+    // 출격하는 기체를 더한다. 더한 순서가 SkyCarrierSortieAt의
+    // 번호다(SkyCarrierSortieAircraft까지). 메시가 없는 자리는 root가 빈 rig를 더해 번호를 지킨다.
+    // 켜진 투어가 시각을 정하는 프레임에만 보인다. 0번의 조종석 계기도 그 비행을 따른다. 오류: 목록
+    // 할당 실패 OutOfMemory, 계기를 만들지 못하면 그 오류.
+    rocks::Result<void> AddSortie(const SkyCarrierRig& rig) noexcept;
+
+    // 갑판에 서서 뒷문을 여닫는 강습기를 더한다. root는 항모에 붙어 있어야 한다. 오류: 목록 할당
+    // 실패 OutOfMemory.
+    rocks::Result<void> AddParked(const SkyCarrierRig& rig) noexcept;
 
     // 포탑의 몸통과 포신의 root를 더한다. 더한 순서가 SkyCarrierTurrets의 번호다. 몸통은 항모에,
     // 포신은 몸통에 붙어 있어야 한다. 오류: 목록 할당 실패 OutOfMemory.
     rocks::Result<void> AddTurret(rocks::ObjectHandle house, rocks::ObjectHandle guns) noexcept;
 
-    // 링 코스의 고리를 더한다. 처음 SkyCarrierCourseRings개가 기다리는 고리이고, 그 뒤 하나가
-    // 다음에 지날 고리, 마지막 하나가 방금 지나 퍼지는 고리다. 투어의 링 코스에서만 보인다. 오류:
-    // 목록 할당 실패 OutOfMemory.
+    // 링 코스의 고리를 더한다. 처음 SkyCarrierCourseRings개가 기다리는 고리이고, 그 뒤로 둘씩
+    // 다음에 지날 고리, 박자를 세며 거기로 조여드는 고리, 방금 지나 퍼지는 고리다
+    // (SkyCarrierRingSlots개). 투어의 링 코스에서만 보인다. 오류: 목록 할당 실패 OutOfMemory.
     rocks::Result<void> AddRing(rocks::ObjectHandle root) noexcept;
 
+    // 도약의 파동 고리(SkyCarrierBoost::Waves개까지)와 수증기 원뿔을 더한다. 오류는
+    // SkyCarrierBoost와 같다.
+    rocks::Result<void> AddBoostWave(rocks::ObjectHandle mesh) noexcept;
+    rocks::Result<void> SetBoostVapor(rocks::ObjectHandle mesh) noexcept;
+
     // 오류: 목록 할당 실패 OutOfMemory.
-    rocks::Result<void> AddAircraft(rocks::ObjectHandle root, const SkyCarrierPath& path) noexcept;
+    rocks::Result<void> AddAircraft(const SkyCarrierRig& rig, const SkyCarrierPath& path) noexcept;
 
     void OnTick(const rocks::TickContext& context) noexcept override;
 
 private:
     struct Aircraft {
-        rocks::ObjectHandle root;
+        SkyCarrierRig rig;
         SkyCarrierPath path;
     };
 
-    // 정해진 시각에만 보이는 기체다.
+    // 정해진 시각에만 보이는 기체나 고리다.
     struct Visitor {
-        rocks::ObjectHandle root;
+        SkyCarrierRig rig;
         bool shown = true;
     };
+
+    // 항모의 이번 프레임 자세를 놓고 돌려준다.
+    SkyCarrierPose PlaceShip() noexcept;
+    void UpdateFlybys() noexcept;
+    // 출격 장면의 기체들이다. ship은 항모의 자세다.
+    void UpdateSortie(bool touring, const SkyCarrierPose& ship) noexcept;
 
     struct Turret {
         rocks::ObjectHandle house;
@@ -133,6 +150,9 @@ private:
     rocks::Array<Aircraft> aircraft_;
     rocks::Array<Visitor> flybys_;
     rocks::Array<Visitor> sortie_;
+    rocks::Array<SkyCarrierRig> parked_;
+    SkyCarrierPanel panel_;
+    SkyCarrierBoost boost_;
     rocks::Array<Visitor> rings_;
     rocks::Array<Turret> turrets_;
     double seconds_ = 0.0;

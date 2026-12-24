@@ -3,6 +3,7 @@
 #include "SkyCarrierCourse.h"
 #include "SkyCarrierLayout.h"
 #include "SkyCarrierSpline.h"
+#include "SkyCarrierTunnel.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
@@ -14,20 +15,24 @@ namespace {
 
 constexpr double MaxBankDegrees = 62.0;
 
-// 이함: 항모 원점 기준의 강습기 자리다.
+// 이함: 항모 원점 기준의 강습기 자리다. 바퀴는 하중으로 1.5 cm 눌려 갑판에 닿아 있다. 옆에 선
+// 강습기와 날개 끝이 3 m 가까이 떨어지는 자리다.
 constexpr SkyCarrierKnot LaunchPath[] = {
-    {-20.0, 0.0, 3.5},       {-20.0, 0.0, 4.0},      {-18.0, 0.0, 8.0},
-    {-8.0, 0.0, 12.0},       {22.0, 0.0, 13.0},      {84.0, 0.0, 11.0},
-    {186.0, 4.0, 3.0},       {330.0, 30.0, -32.0},   {510.0, 100.0, -130.0},
-    {710.0, 230.0, -310.0},  {920.0, 420.0, -560.0}, {1140.0, 660.0, -860.0},
-    {1370.0, 940.0, -1180.0}};
+    {-20.0, 0.0, -0.015},    {-20.0, 0.0, -0.015},     {-20.0, 0.0, -0.015},
+    {-20.0, 0.0, -0.015},    {-20.0, 0.0, -0.015},     {-20.0, 0.0, -0.015},
+    {-20.0, 0.0, 1.3},       {-18.0, 0.0, 6.0},        {-8.0, 0.0, 11.0},
+    {22.0, 0.0, 13.0},       {84.0, 0.0, 11.0},        {186.0, 4.0, 3.0},
+    {330.0, 30.0, -32.0},    {530.0, 110.0, -150.0},   {760.0, 260.0, -380.0},
+    {1010.0, 490.0, -700.0}, {1290.0, 800.0, -1080.0}, {1590.0, 1180.0, -1480.0}};
 
-// 이함을 보는 카메라의 강습기에 대한 자리다. 갑판 앞쪽에서 기다리다 머리 위로 보내고 뒤를 따른다.
+// 이함을 보는 카메라의 강습기에 대한 자리다. 열린 뒷문 뒤에서 시작해 펴지는 날개 끝을 돌아 앞으로
+// 가고, 접히는 바퀴를 낮은 옆에서 올려다본 뒤 지나보내고 뒤를 따른다.
 constexpr SkyCarrierKnot LaunchCamera[] = {
-    {44.0, 4.0, -1.0},    {44.0, 4.0, -1.5},    {43.0, 5.0, -4.5},    {37.0, 12.0, -7.0},
-    {13.0, 18.0, -5.0},   {-15.0, 17.0, 1.0},   {-33.0, 8.0, 8.0},    {-38.0, -2.0, 11.0},
-    {-36.0, -12.0, 15.0}, {-30.0, -20.0, 20.0}, {-26.0, -24.0, 22.0}, {-24.0, -26.0, 23.0},
-    {-24.0, -26.0, 23.0}};
+    {-15.5, 5.5, -1.2},   {-15.0, 6.0, -1.0},   {-14.0, 8.0, 0.5},    {-9.0, 12.0, 5.0},
+    {3.0, 14.0, 6.5},     {14.0, 11.0, 3.0},    {20.0, 4.0, -1.5},    {20.0, 4.0, -4.5},
+    {13.0, 8.0, -6.5},    {-4.0, 14.0, -4.0},   {-20.0, 13.0, 2.0},   {-31.0, 6.0, 8.0},
+    {-36.0, -3.0, 12.0},  {-35.0, -12.0, 16.0}, {-30.0, -20.0, 20.0}, {-26.0, -24.0, 22.0},
+    {-24.0, -26.0, 23.0}, {-24.0, -26.0, 23.0}};
 
 // 복귀: x는 갑판 위를 지나는 자리까지 남은 거리(항로 방향), y는 항로의 오른쪽, z는 높이다.
 // 구름 윗면은 배 근처에서 -850쯤이고 멀리서는 -1370에서 -750 사이다.
@@ -131,6 +136,15 @@ bool SkyCarrierSortieAt(const rocks::Vec3d& origin, rocks::uint32 index, SkyCarr
         return true;
     }
 
+    if (leg == SkyCarrierSortieLeg::Tunnel) {
+        if (index == 0 || index > SkyCarrierTunnelAircraft) {
+            return false;
+        }
+
+        pose = SkyCarrierTunnelPoseAt(origin, index - 1, seconds);
+        return true;
+    }
+
     const double length =
         leg == SkyCarrierSortieLeg::Launch ? SkyCarrierLaunchSeconds : SkyCarrierReturnSeconds;
     if (index >= SkyCarrierSortieAircraft || seconds < 0.0 || seconds > length) {
@@ -170,6 +184,10 @@ ShowcaseTourPose SkyCarrierSortieCameraAt(const rocks::Vec3d& origin, SkyCarrier
                                           double seconds) noexcept {
     if (leg == SkyCarrierSortieLeg::Course) {
         return SkyCarrierCourseCameraAt(origin, seconds);
+    }
+
+    if (leg == SkyCarrierSortieLeg::Tunnel) {
+        return SkyCarrierTunnelCameraAt(origin, seconds);
     }
 
     ShowcaseTourPose camera;

@@ -9,7 +9,7 @@ import bpy
 
 OUT = pathlib.Path(__file__).resolve().parent / "Export"
 # Aircraft in flight have their landing gear up: every loose part that reaches below this height (metres) is gear.
-GEAR_BELOW = {"SM_CarrierFighter": 1.01, "SM_ReconDrone": .60}
+GEAR_BELOW = {"SM_CarrierFighter_Flight": 1.01, "SM_ReconDrone_Flight": .60}
 
 
 def clean(mesh):
@@ -69,6 +69,7 @@ def write(name, objects, gear_below=None):
             bsdf = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
             m.node_tree.links.new(sockets[0].links[0].from_socket, bsdf.inputs["Base Color"])
             plain.append((m, worn, bsdf))
+    bpy.context.view_layer.update()                      # or the copies cannot be selected yet
     for o in bpy.context.view_layer.objects:
         o.select_set(o == ob)
     bpy.context.view_layer.objects.active = ob
@@ -79,6 +80,8 @@ def write(name, objects, gear_below=None):
                               export_yup=True, export_animations=False, export_cameras=False, export_lights=False)
     for m, worn, bsdf in plain:
         m.node_tree.links.new(next(s for s in worn.outputs if s.type == "RGBA"), bsdf.inputs["Base Color"])
+    if path.stat().st_size < 1000:
+        raise RuntimeError(f"{name} was exported without a mesh")
     mesh = ob.data
     bpy.data.objects.remove(ob)
     bpy.data.meshes.remove(mesh)
@@ -89,14 +92,19 @@ def steps():
     write("SM_SkyCarrier", list(bpy.data.collections["SkyCarrier"].objects)); yield
     for name in ("SM_LiftFan_Upper", "SM_LiftFan_Lower", "SM_CarrierTurret", "SM_CarrierTurret_Guns"):
         write(name, [bpy.data.objects[name]]); yield
-    write("SM_CarrierFighter", [bpy.data.objects["SM_CarrierFighter"]]); yield
+    yield from aircraft_steps()
+    yield from tunnel_steps()
+
+
+def aircraft_steps():
     import stage_drones
+    import stage_fighter
     import stage_lifter
-    for name in stage_drones.ASSETS + stage_lifter.ASSETS:
-        write(name, [bpy.data.objects[name]]); yield
-    yield from flight_steps()
+    for name in [*stage_fighter.assets(), *stage_drones.ASSETS, *stage_lifter.assets()]:
+        write(name, [bpy.data.objects[name]], GEAR_BELOW.get(name)); yield
+    write("SM_ReconDrone_Flight", [bpy.data.objects["SM_ReconDrone"]], GEAR_BELOW["SM_ReconDrone_Flight"]); yield
 
 
-def flight_steps():
-    for name, height in GEAR_BELOW.items():
-        write(name + "_Flight", [bpy.data.objects[name]], height); yield
+def tunnel_steps():
+    for part in list(bpy.data.collections["Tunnel"].objects):
+        write(part.name, [part]); yield

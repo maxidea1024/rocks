@@ -13,6 +13,7 @@
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
+#include <Platform/Clock.h>
 #include <Platform/PlatformMath.h>
 #include <World/World.h>
 
@@ -26,13 +27,17 @@ inline constexpr rocks::LogCategory LogSkyCarrierMusic{"Sandbox.SkyCarrierMusic"
 constexpr const char MusicLoadSite[] = "Sky carrier music";
 // 기관 소리와 종소리가 묻히지 않는 음량이다.
 constexpr float MusicVolume = 0.5f;
-// 링을 뚫는 순간 줄이는 몫과 되돌아오는 빠르기(초)다. 굉음이 앞으로 나온다.
-constexpr double RingDuck = 0.55;
-constexpr double RingDuckDecay = 0.45;
+// 링을 뚫는 순간 줄이는 몫과 되돌아오는 빠르기(초)다. 굉음이 앞으로 나오되 곡의 박자는 끊기지
+// 않는다.
+constexpr double RingDuck = 0.28;
+constexpr double RingDuckDecay = 0.18;
 constexpr float VolumeTolerance = 0.002f;
 constexpr double FadeInSeconds = 0.05;
-// 투어 시각이 이보다 많이 뒤로 가면 새 바퀴다.
-constexpr double LapJump = 1.0;
+// 곡의 위치가 이보다 많이 뒤로 가면 다시 튼다(초).
+constexpr double JumpBack = 1.0;
+// 투어와 곡이 이만큼 어긋나면 다시 맞추되(초), 이 간격(초)보다 자주 하지 않는다.
+constexpr double DriftLimit = 0.15;
+constexpr double RealignInterval = 5.0;
 
 // 스트림이 제때 오지 않아 무음으로 낸 frame 수(누계)다.
 rocks::uint64 StarvedFrames(rocks::AudioEngineSubsystem& engine) noexcept {
@@ -86,20 +91,21 @@ void SkyCarrierMusic::OnTick(const rocks::TickContext&) noexcept {
         return;
     }
 
-    const double seconds = TourSeconds();
-    // 새 바퀴이거나 투어를 방금 켰으면 곡을 투어 시각에 다시 맞춘다.
-    const bool lapped = seconds >= 0.0 && seconds < seconds_ - LapJump;
+    const double tour = TourSeconds();
+    const double seconds = tour < 0.0 ? tour : SkyCarrierMusicSecondsAt(tour);
+    // 새 바퀴나 터널 장면이거나 투어를 방금 켰으면 곡을 투어 시각에 다시 맞춘다.
+    const bool jumped = seconds >= 0.0 && seconds < seconds_ - JumpBack;
     const bool entered = seconds >= 0.0 && seconds_ < 0.0;
     const bool started = playback_.IsValid();
     const auto* audio = GetWorld().GetSubsystem<rocks::AudioWorldSubsystem>();
     const bool ended = started && audio->Status(playback_) == rocks::PlaybackStatus::Finished;
-    if (!started || lapped || entered) {
+    if (!started || jumped || entered || (!ended && Drifted(seconds))) {
         Play(rocks::math::Max(seconds, 0.0));
     } else if (ended && seconds < 0.0) {
         Play(0.0);
     }
 
-    Duck(seconds);
+    Duck(tour);
     seconds_ = seconds;
 }
 
@@ -132,8 +138,14 @@ double SkyCarrierMusic::TourSeconds() noexcept {
         tour_, [&seconds](SkyCarrierTourCamera& tour) noexcept {
             seconds = tour.IsActive() ? tour.TourSeconds() : -1.0;
         });
-    // 카메라의 시각은 바퀴가 돌아도 계속 커진다.
-    return seconds < 0.0 ? seconds : rocks::math::Fmod(seconds, SkyCarrierTourLapSeconds());
+    return seconds;
+}
+
+bool SkyCarrierMusic::Drifted(double seconds) const noexcept {
+    const double played =
+        static_cast<double>(rocks::platform::MonotonicNanoseconds() - playedAt_) * 1.0e-9;
+    return seconds >= 0.0 && played > RealignInterval &&
+           rocks::math::Abs(playedFrom_ + played - seconds) > DriftLimit;
 }
 
 void SkyCarrierMusic::Play(double seconds) noexcept {
@@ -160,6 +172,8 @@ void SkyCarrierMusic::Play(double seconds) noexcept {
     }
 
     playback_ = played.Value();
+    playedFrom_ = seconds;
+    playedAt_ = rocks::platform::MonotonicNanoseconds();
     volume_ = MusicVolume;
 }
 

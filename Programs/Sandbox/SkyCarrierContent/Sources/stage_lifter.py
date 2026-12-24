@@ -3,8 +3,9 @@
 A helicopter-like head with a beak and framed windows, a domed hold behind it with a second row of windows and an arch band
 over the back, thick drooping wings with a lift fan each, and two engines riding high on the back with canted fins.
 
-SM_AssaultLifter         parked: the outer panels folded down, landing gear down
-SM_AssaultLifter_Flight  panels spread, gear up
+SM_AssaultLifter          parked, in one piece: the outer panels folded down, landing gear down, ramp shut
+SM_AssaultLifter_Body     the airframe without the parts that move
+SM_AssaultLifter_<part>   the moving parts, each with its hinge at the origin (stage_lifter_rig.py)
 The lift fans are the carrier's own rotor meshes, scaled down and placed by the scene (FANS). The cockpit is a real room
 behind real window openings, because the tour looks out of it (EYE).
 """
@@ -22,6 +23,8 @@ SHIFT = Vector((-.30, 0, -.24))                          # the cockpit furniture
 EYE = (4.86, .46, 3.23)                                  # left pilot
 NOSE_WHEEL, MAIN_WHEEL = (5.35, .33), (-2.35, .42)       # x, tyre radius
 FLOOR = 1.92
+NOSE_BAY = (3.72, 5.46)                                  # stations of the opening for the nose wheel, two columns to each side
+RAMP = (-6.55, -3.10)                                    # stations of the ramp, four columns to each side
 NARROW = .89                                             # the hull tables are drawn a little too wide
 
 
@@ -48,11 +51,12 @@ def spline(xs, ys, x):
 class Hull:
     """Skin lofted through stations. A station lists the port half from the keel to the roof as (x, y, z) character points;
     cells: columns between neighbouring points, crown: outward swell of each of those plates in metres.
-    windows: (station range, column range on the port half, material), mirrored to starboard. room: stations with an inner wall."""
+    windows: (station range, column range on the port half, material), mirrored to starboard. room: stations with an inner wall.
+    holes: (station range, columns to each side of the keel) without skin."""
 
-    def __init__(self, stations, cells, crown, windows=(), room=None):
+    def __init__(self, stations, cells, crown, windows=(), room=None, holes=()):
         self.along, self.rows, self.cells, self.crown, self.windows, self.room = [q[0] for q in stations], [[(x, y * NARROW, z) for x, y, z in q[1:]] for q in stations], cells, crown, windows, room
-        self.half, self.cache = sum(cells), {}
+        self.half, self.cache, self.holes = sum(cells), {}, holes
 
     def points(self, s):
         if s not in self.cache:
@@ -100,7 +104,7 @@ class Hull:
         return next((mat for (a, b), (lo, hi), mat in self.windows if a < m < b and lo <= j < hi), None)
 
     def build(self, p, step):
-        marks = sorted({self.along[0], self.along[-1], *(self.room or ()), *(s for w in self.windows for s in w[0])})
+        marks = sorted({self.along[0], self.along[-1], *(self.room or ()), *(s for w in (*self.windows, *self.holes) for s in w[0])})
         stations = [s for a, b in zip(marks, marks[1:]) for s in lib.spaced(a, b, step)[:-1]] + [self.along[-1]]
         n = 2 * self.half
         grid = [[p.bm.verts.new(self.at(s, j)) for j in range(n)] for s in stations]
@@ -109,6 +113,8 @@ class Hull:
             inside = self.room and self.room[0] - .01 < s0 and s1 < self.room[1] + .01
             for j in range(n):
                 k, glass = (j + 1) % n, self.pane(s0, s1, j)
+                if any(a < (s0 + s1) / 2 < b and min(j, n - 1 - j) < wide for (a, b), wide in self.holes):
+                    continue
                 f = p.bm.faces.new((grid[i][j], grid[i][k], grid[i + 1][k], grid[i + 1][j]))
                 f.normal_update(); f.material_index = p.slot(glass or "LifterSkin")
                 c = f.calc_center_median()
@@ -119,7 +125,7 @@ class Hull:
                 q = [self.at(s0, j, -.07), self.at(s1, j, -.07), self.at(s1, k, -.07), self.at(s0, k, -.07)]
                 middle = sum(q, Vector()) / 4
                 if not glass and middle.z > FLOOR - .2:
-                    quad(p, q, "Cockpit", centre)
+                    quad(p, q, "Carbon", centre)
                 if glass:                                # the reveal between the outer and the inner opening
                     outer = [self.at(s0, j), self.at(s1, j), self.at(s1, k), self.at(s0, k)]
                     sides = ((0, 1, self.pane(s0, s1, j - 1)), (2, 3, self.pane(s0, s1, j + 1)), (1, 2, i + 2 < len(stations) and self.pane(s1, stations[i + 2], j)), (3, 0, self.pane(stations[i - 1], s0, j)))
@@ -179,7 +185,7 @@ HEAD = Hull([
     (7.46, (7.03, 0, 2.11), (7.03, .09, 2.12), (7.16, .16, 2.15), (7.40, .19, 2.18), (7.42, .18, 2.22), (7.41, .14, 2.25), (7.46, 0, 2.26))],
     (4, 4, 4, 5, 9, 20), (.0, .05, .03, .03, .05, .09),
     [((4.62, 5.80), (18, 25), "SmokedGlass"), ((4.95, 5.80), (14, 16), "SmokedGlass"),       # side windows
-     ((4.95, 6.40), (26, 31), "SmokedGlass"), ((4.95, 6.56), (32, 46), "SmokedGlass")], (3.5, 6.72))      # windscreen: corner and centre panes
+     ((4.95, 6.40), (26, 31), "SmokedGlass"), ((4.95, 6.56), (32, 46), "SmokedGlass")], (3.5, 6.72), [(NOSE_BAY, 2)])      # windscreen: corner and centre panes
 # keel, belly edge, lower side, side, shoulder, dome side, arch edge, roof
 TORSO = Hull([
     (-7.0, (-6.75, 0, 2.62), (-6.75, .62, 2.64), (-6.78, .84, 2.76), (-6.8, .94, 3.02), (-6.8, .94, 3.24), (-6.75, .84, 3.44), (-6.7, .46, 3.56), (-6.7, 0, 3.58)),
@@ -192,7 +198,7 @@ TORSO = Hull([
     (3.4, (3.2, 0, 1.06), (3.2, .93, 1.10), (3.2, 1.35, 1.58), (3.25, 1.47, 2.30), (3.3, 1.44, 3.02), (3.42, 1.25, 3.76), (3.35, .66, 4.38), (3.52, 0, 4.54)),
     (4.3, (3.6, 0, 1.05), (3.6, .88, 1.09), (3.6, 1.32, 1.58), (3.7, 1.455, 2.27), (3.9, 1.42, 2.90), (4.25, 1.10, 3.72), (4.62, .62, 3.94), (4.80, 0, 4.06))],
     (4, 4, 6, 5, 5, 8, 6), (.0, .06, .03, .03, .04, .10, .03),
-    [((2.55, 4.00), (25, 31), "Glass"), ((2.55, 4.08), (32, 38), "Glass")])
+    [((2.55, 4.00), (25, 31), "Glass"), ((2.55, 4.08), (32, 38), "Glass")], None, [(RAMP, 4)])
 
 
 def roof(x, y):
@@ -226,7 +232,7 @@ def fuselage(p):
     for s in HEAD.room:                                  # rear and front bulkhead of the cockpit
         ring, middle = [HEAD.at(s, j, -.07) for j in range(2 * HEAD.half)], HEAD.centre(s)
         for a, b in zip(ring, ring[1:] + ring[:1]):
-            quad(p, [a, b, (b + middle) / 2, (a + middle) / 2], "Cockpit", (5, 0, 2.6))
+            quad(p, [a, b, (b + middle) / 2, (a + middle) / 2], "Carbon", (5, 0, 2.6))
     grid = TORSO.build(p, .16)
     middle = p.bm.verts.new((-6.72, 0, 3.1))
     for a, b in zip(grid[0], grid[0][1:] + grid[0][:1]):
@@ -247,7 +253,7 @@ def fuselage(p):
 def seat(p, y, eyes):
     """Ejection seat with its pilot. eyes: the camera sits in this helmet, so it carries nothing in front of the face."""
     lean = Matrix.Rotation(-.20, 3, "Y")
-    p.box((4.82, y, 3.02), (.16, .54, 1.12), "Cockpit", .05, lean); p.box((5.08, y, 2.56), (.60, .54, .16), "Cockpit", .05)
+    p.box((4.82, y, 3.02), (.16, .54, 1.12), "Carbon", .05, lean); p.box((5.08, y, 2.56), (.60, .54, .16), "Carbon", .05)
     p.box((4.74, y, 3.52), (.15, .36, .28), "JetDark", .05, lean); p.box((5.02, y, 2.33), (.46, .40, .34), "JetDark", .03)
     for s in (-.23, .23):
         p.box((5.06, y + s * 1.28, 2.66), (.56, .05, .10), "BareMetal", .015); p.cylinder((4.72, y + s, 2.2), (4.60, y + s, 3.7), .025, "BareMetal", sides=10)
@@ -262,19 +268,22 @@ def seat(p, y, eyes):
         p.lathe((x + .030, y, z + .012), [(.140 * math.sin(t), .140 * math.cos(t)) for t in (math.pi * k / 16 for k in range(5, 11))], "Glass", 32)
         p.box((x + .125, y, z - .095), (.10, .11, .11), "Rubber", .035); p.cylinder((x + .16, y + .02, z - .12), (5.20, y + .13, 3.05), .020, "Rubber", sides=10)
     for s in (-1, 1):                                    # arms on stick and throttle, legs to the pedals
+        flying = eyes and s < 0                          # this hand and its stick move (stage_lifter_rig.py)
         shoulder, elbow, hand = Vector((4.99, y + s * .235, 3.17)), Vector((5.16, y + s * .33, 2.87)), Vector((5.52, y + s * .24, 2.80))
-        p.cylinder(shoulder, elbow, .070, "FlightSuit", .056, 16); p.cylinder(elbow, hand, .055, "FlightSuit", .038, 16)
+        p.cylinder(shoulder, elbow, .070, "FlightSuit", .056, 16)
         p.lathe(shoulder, [(.01, .085), (.06, .06), (.082, 0), (.06, -.06), (.01, -.085)], "FlightSuit", 16); p.lathe(elbow, [(.01, .06), (.043, .043), (.058, 0), (.043, -.043), (.01, -.06)], "FlightSuit", 14)
-        p.box(hand + Vector((.05, 0, 0)), (.10, .075, .055), "Rubber", .02)
-        for k in range(4):
-            q = hand + Vector((.10, (-1.5 + k) * .019, .004)); p.cylinder(q, q + Vector((.040, 0, -.030)), .011, "Rubber", .009, 8)
+        if not flying:
+            p.cylinder(elbow, hand, .055, "FlightSuit", .038, 16); p.box(hand + Vector((.05, 0, 0)), (.10, .075, .055), "Rubber", .02)
+            for k in range(4):
+                q = hand + Vector((.10, (-1.5 + k) * .019, .004)); p.cylinder(q, q + Vector((.040, 0, -.030)), .011, "Rubber", .009, 8)
+            p.cylinder((hand.x + .07, hand.y, 2.42), (hand.x + .07, hand.y, 2.84), .016, "JetDark", sides=10)
         knee, foot = Vector((5.52, y + s * .15, 2.72)), Vector((5.86, y + s * .15, 2.30))
         p.cylinder((5.06, y + s * .11, 2.68), knee, .088, "FlightSuit", .070, 16); p.cylinder(knee, foot, .068, "FlightSuit", .050, 14)
         p.box(foot + Vector((.05, 0, -.03)), (.26, .10, .10), "Rubber", .03); p.box(foot + Vector((.16, 0, .06)), (.03, .12, .20), "BareMetal", .01, Matrix.Rotation(-.3, 3, "Y"))
-        p.cylinder((hand.x + .07, hand.y, 2.42), (hand.x + .07, hand.y, 2.84), .016, "JetDark", sides=10); p.box((hand.x + .07, hand.y, 2.46), (.20, .13, .10), "JetDark", .02)
+        p.box((hand.x + .07, hand.y, 2.46), (.20, .13, .10), "JetDark", .02)
 
 
-# Screens of the instrument panel: centre, width, height, cell of T_CockpitDisplay (4 x 2)
+# Screens of the instrument panel: centre, width, height, first cell and number of cells of the picture (4 x 2, cockpit_displays.py)
 TILT = -.30                                              # the board leans away from the pilots
 SCREENS = []
 
@@ -283,6 +292,26 @@ def board(y, z, out=0.0):
     """Point on the instrument board; out: towards the pilots."""
     turn = Matrix.Rotation(TILT, 3, "Y")
     return Vector((6.02, y, 2.84)) + turn @ Vector((-out, 0, z))
+
+
+def combiner(p):
+    """One head-up display for both seats: a sheet of glass on the cowl, drawn by its material (UV: across, up; 0..1)."""
+    low, high, n, m = 3.135, 3.60, 24, 8
+    lean = lambda z: 5.935 - (z - low) * .235
+    half = lambda z: min(.76, flank(lean(z) + SHIFT.x, z + SHIFT.z) - .055) - .06 * max(0, (z - high + .10) / .10) ** 2
+    at = lambda i, k: Vector((lean(low + (high - low) * k / m) + .05 * (1 - (2 * i / n - 1) ** 2), half(low + (high - low) * k / m) * (2 * i / n - 1), low + (high - low) * k / m))
+    for i in range(n):
+        for k in range(m):
+            f = quad(p, [at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)], "HudGlass", (4.6, 0, 3.4))
+            p.unwrapped[f] = {v: (.5 - v.co.y / 1.52, (v.co.z - low) / (high - low)) for v in f.verts}
+    rim = [at(0, k) for k in range(m + 1)] + [at(i, m) for i in range(1, n + 1)] + [at(n, k) for k in range(m - 1, -1, -1)]
+    for a, b in zip(rim, rim[1:]):
+        p.cylinder(a, b, .0045, "JetDark", sides=8, caps=False)
+    foot = [at(i, 0) for i in range(n + 1)]
+    for a, b in zip(foot, foot[1:]):
+        p.cylinder(a, b, .013, "Carbon", sides=10, caps=False)
+    for y in (EYE[1], 0, -EYE[1]):                       # projectors in the cowl
+        p.box((5.99, y, 3.115), (.16, .26 if y else .20, .045), "JetDark", .012); p.box((5.975, y, 3.139), (.10, .20 if y else .14, .006), "Glass", .002)
 
 
 def cockpit(p):
@@ -297,57 +326,36 @@ def cockpit(p):
     p.box((3.88, 0, 2.90), (.05, .74, 1.45), "JetDark", .02)
     for y in (EYE[1], -EYE[1]):
         seat(p, y, y > 0)
-    p.box(board(0, -.03, -.07), (.12, 1.76, .46), "Cockpit", .03, turn)                       # board, cowl and its padded lip
-    p.box((6.19, 0, 3.085), (.56, 1.50, .055), "Cockpit", .02, Matrix.Rotation(.10, 3, "Y"))
-    p.box((6.56, 0, 3.02), (.36, .86, .05), "Cockpit", .02, Matrix.Rotation(.10, 3, "Y"))           # cowl under the windscreen
+    p.box(board(0, -.03, -.07), (.12, 1.76, .46), "Carbon", .03, turn)                       # board, cowl and its padded lip
+    p.box((6.19, 0, 3.085), (.56, 1.50, .055), "Carbon", .02, Matrix.Rotation(.10, 3, "Y"))
+    p.box((6.56, 0, 3.02), (.36, .86, .05), "Carbon", .02, Matrix.Rotation(.10, 3, "Y"))           # cowl under the windscreen
     p.cylinder((5.915, -.82, 3.105), (5.915, .82, 3.105), .030, "Rubber", sides=12)
-    cells = [(EYE[1] + .27, 1), (EYE[1] + .005, 0), (EYE[1] - .26, 2), (.0, 4), (-EYE[1] + .26, 3), (-EYE[1] - .005, 0), (-EYE[1] - .27, 5)]
+    cells = [(EYE[1] + .27, 1), (EYE[1] + .005, 0), (.0, 4), (-EYE[1] - .005, 0), (-EYE[1] - .27, 3)]
     for y, cell in cells:
-        wide, high = (.215, .235) if cell != 4 else (.19, .235)
+        wide, high, span = (.215, .235, 1) if cell != 4 else (.56, .235, 2)
         p.box(board(y, .05, .012), (.035, wide + .045, high + .050), "JetDark", .008, turn)
-        SCREENS.append((board(y, .05, .0315) + SHIFT, wide, high, cell))
+        SCREENS.append((board(y, .05, .0315) + SHIFT, wide, high, cell, span))
         a = [board(y + e * wide / 2, .05 + h * high / 2, .0315) for e, h in ((1, -1), (-1, -1), (-1, 1), (1, 1))]
         quad(p, a, "CockpitDisplay", (5.0, y, 3.3))
         for k in range(5):                               # bezel keys
             for e in (-1, 1):
-                p.box(board(y + e * (wide / 2 + .013), .05 + (k - 2) * .042, .033), (.008, .013, .020), "Cockpit", .002, turn)
-            p.box(board(y + (k - 2) * .038, .05 - high / 2 - .014, .033), (.008, .020, .012), "Cockpit", .002, turn)
+                p.box(board(y + e * (wide / 2 + .013), .05 + (k - 2) * .042, .033), (.008, .013, .020), "Carbon", .002, turn)
+            p.box(board(y + (k - 2) * .038 * wide / .215, .05 - high / 2 - .014, .033), (.008, .020, .012), "Carbon", .002, turn)
     for y in (EYE[1], -EYE[1]):                          # control strip, standby dials
         for k in range(9):
             p.cylinder(board(y - .24 + k * .06, -.155, -.005), board(y - .24 + k * .06, -.155, .030), .012, "BareMetal" if k % 3 else "PaintAmber", .010, 10)
-            p.box(board(y - .24 + k * .06, -.205, .006), (.02, .032, .020), "ScreenGreen" if k in (1, 6) else "LightWarm" if k == 4 else "Cockpit", .003, turn)
-        # head-up display: the frame, and symbols as hairline bars
-        base = Vector((5.93, y, 3.12))
-        p.box(base + Vector((.03, 0, .02)), (.20, .20, .07), "JetDark", .015)
-        for e in (-.115, .115):
-            p.cylinder(base + Vector((-.02, e, .03)), base + Vector((-.11, e, .47)), .0055, "JetDark", sides=8)
-        p.cylinder(base + Vector((-.11, -.115, .47)), base + Vector((-.11, .115, .47)), .0045, "JetDark", sides=8)
-        def bar(y0, z0, y1, z1, wide=.0016):
-            hud = lambda a, b: base + Vector((-.075 - (b - .20) * .206, a, b + .10))      # the cross sits level with the eyes
-            a, b = hud(y0, z0), hud(y1, z1)
-            n = (b - a).cross(Vector((1, 0, 0))).normalized() * wide / 2
-            quad(p, [a - n, b - n, b + n, a + n], "HudGreen", (5.0, y, 3.4))
-        for z, half in ((.27, .040), (.31, .030), (.19, .030), (.15, .026)):
-            for e in (-1, 1):
-                bar(e * .016, z, e * (.016 + half), z); bar(e * (.016 + half), z, e * (.016 + half), z - .006 if z > .23 else z + .006)
-        for e in (-1, 1):
-            bar(e * .012, .23, e * .032, .23, .0022); bar(e * .012, .23, 0, .222, .0022)
-            bar(e * .086, .14, e * .086, .32); bar(e * .086, .23, e * .094, .235); bar(e * .086, .23, e * .094, .225)
-            for k in range(10):
-                bar(e * .086, .14 + k * .02, e * (.079 if k % 2 else .074), .14 + k * .02)
-        for k in range(-4, 5):
-            a, b = k * .11, .125
-            bar(b * math.sin(a), .215 + b * math.cos(a), (b - (.010 if k % 2 == 0 else .006)) * math.sin(a), .215 + (b - (.010 if k % 2 == 0 else .006)) * math.cos(a))
-    p.box((5.42, 0, 2.48), (.86, .30, .66), "Cockpit", .04); p.box((5.36, 0, 2.825), (.60, .25, .02), "JetDark", .006)   # centre pedestal
+            p.box(board(y - .24 + k * .06, -.205, .006), (.02, .032, .020), "ScreenGreen" if k in (1, 6) else "LightWarm" if k == 4 else "Carbon", .003, turn)
+    combiner(p)
+    p.box((5.42, 0, 2.48), (.86, .30, .66), "Carbon", .04); p.box((5.36, 0, 2.825), (.60, .25, .02), "JetDark", .006)   # centre pedestal
     for y in (-.06, .06):
         p.cylinder((5.40, y, 2.82), (5.50, y, 2.98), .012, "BareMetal", sides=10); p.box((5.505, y, 2.99), (.05, .08, .04), "Rubber", .015)
     for k in range(14):
-        p.box((5.12 + .04 * (k // 2), (-.09 if k % 2 else .09), 2.842), (.022, .040, .018), ("Cockpit", "BareMetal", "PaintAmber", "Cockpit", "PaintRed")[k % 5], .004)
+        p.box((5.12 + .04 * (k // 2), (-.09 if k % 2 else .09), 2.842), (.022, .040, .018), ("Carbon", "BareMetal", "PaintAmber", "Carbon", "PaintRed")[k % 5], .004)
     for s in (-1, 1):                                    # side consoles, grab handles, frame padding
-        p.box((5.0, s * .98, 2.55), (1.4, .24, .34), "Cockpit", .04)
+        p.box((5.0, s * .98, 2.55), (1.4, .24, .34), "Carbon", .04)
         for k in range(16):
             p.box((4.66 + .07 * (k // 2), s * (.93 + .10 * (k % 2)), 2.735), (.035, .050, .028), ("JetDark", "BareMetal", "JetDark", "PaintAmber")[k % 4], .005)
-    p.box((4.45, 0, 3.98), (.62, .40, .10), "Cockpit", .03)                                  # overhead panel
+    p.box((4.45, 0, 3.98), (.62, .40, .10), "Carbon", .03)                                  # overhead panel
     for k in range(24):
         p.box((4.26 + .075 * (k // 4), -.14 + .093 * (k % 4), 3.915), (.022, .045, .035), ("JetDark", "BareMetal", "JetDark", "PaintRed", "JetDark", "ScreenGreen")[k % 6], .004)
     p.bm.verts.ensure_lookup_table()
@@ -428,8 +436,9 @@ def wing_z(x, y, top=True):
 
 
 def inner_wing():
+    import stage_lifter_rig as rig
     p = lib.Part("LifterWing")
-    surface(p, WING, .15, tip="JetDark", reach=(WING[0][0], FOLD_Y))
+    rig.foils()[0].fixed(p, WING[0][0], FOLD_Y, .15, rig.FLAPS, "LifterSkin", "JetDark")
     p.mirror_y()
     return p
 
@@ -475,10 +484,10 @@ def fan_duct(p, x, y, r):
 
 def tail(p):
     """A canted fin and a level one on each engine."""
-    lean = Matrix.Translation((0, NACELLE_Y + .18, NACELLE_Z + .50)) @ Matrix.Rotation(math.radians(66), 4, "X")
-    surface(p, [(-.10, -4.55, -6.45, 0, .24), (.40, -4.95, -6.60, 0, .19), (1.6, -5.90, -7.00, 0, .12), (2.65, -6.75, -7.40, 0, .06)], .14, lean)
-    level = Matrix.Translation((0, NACELLE_Y + .50, NACELLE_Z + .02)) @ Matrix.Rotation(math.radians(-6), 4, "X")
-    surface(p, [(0, -4.70, -6.30, 0, .20), (.40, -5.00, -6.40, 0, .16), (1.5, -5.80, -6.70, 0, .10), (2.35, -6.40, -6.95, 0, .05)], .14, level)
+    import stage_lifter_rig as rig
+    _, fin, level = rig.foils(); lean = fin.place
+    fin.fixed(p, rig.FIN[0][0], rig.FIN[-1][0], .14, [rig.RUDDER], "LifterSkin", "LifterSkin")
+    level.fixed(p, rig.LEVEL[0][0], rig.LEVEL[-1][0], .14, [rig.ELEVATOR], "LifterSkin", "LifterSkin")
     p.box(lean @ Vector((-7.05, 2.66, 0)), (.16, .05, .05), "LightRed", .01)
 
 
@@ -500,7 +509,8 @@ def shoulder(p):
 
 def armour(p):
     """Parts of the port half below and behind the wing."""
-    p.box((-2.35, 1.62, 1.46), (2.30, .86, .74), "LifterSkin", .16, taper=(1.25, 1.0)); p.box((2.15, 1.58, 1.78), (1.25, .46, .62), "LifterSkin", .12, taper=(1.2, 1.0))            # wheel and forward pods
+    import stage_lifter_rig as rig
+    rig.pod(p); p.box((2.15, 1.58, 1.78), (1.25, .46, .62), "LifterSkin", .12, taper=(1.2, 1.0))            # forward pod
     for y in (2.75, 5.35):                               # flap tracks
         te = rib(WING, y)[1]; p.box((te + .55, y, wing_z(te + .55, y, False) - .05), (1.25, .10, .15), "LifterSkin", .04, taper=(1.12, 1))
     q = HEAD.at(6.6, 12); p.cylinder(q, q + Vector((.75, .10, -.02)), .016, "BareMetal", .008, 10)               # air data probe
@@ -524,10 +534,6 @@ def middle(p):
         p.cylinder((6.8, y, 1.85), (7.22, y, 1.84), .024, "JetDark", .020, 14); p.cylinder((7.16, y, 1.84), (7.28, y, 1.84), .032, "BareMetal", .030, 14); p.cylinder((7.278, y, 1.84), (7.283, y, 1.84), .016, "Rubber", sides=10)
     x = 6.0; p.lathe((x, 0, belly(x, 0) - .03), [(.01, .15)] + [(.145 * math.sin(t), .15 * math.cos(t)) for t in (math.pi * k / 10 for k in range(1, 10))] + [(.01, -.15)], "Glass", 28)
     p.cylinder((1.4, 0, belly(1.4, 0) + .02), (1.4, 0, belly(1.4, 0) - .06), .05, "LightRed", .03, 16)
-    for y in (-.98, .98):                                # ramp edges
-        q = [Vector((x, y * (1 - .02 * k), belly(x, 1) - .002)) for k, x in enumerate(lib.spaced(-3.1, -6.5, .5))]
-        for c, d in zip(q, q[1:]):
-            p.cylinder(c, d, .014, "Rubber", sides=6, caps=False)
 
 
 def body():
@@ -536,45 +542,19 @@ def body():
         fan_duct(p, *fan)
     nacelle(p); tail(p); shoulder(p); armour(p)
     p.mirror_y()
-    fuselage(p); middle(p); cockpit(p)
+    import stage_lifter_rig as rig
+    fuselage(p); middle(p); cockpit(p); rig.nose_bay(p)
     return p
 
 
-def tips():
-    """The blades, spread. The parked aircraft folds them (fold())."""
-    p = lib.Part("LifterTips")
-    surface(p, WING, .12, tip="JetDark", reach=(FOLD_Y + .03, WING[-1][0]))
+def tip():
+    """The port outer panel, spread."""
+    import stage_lifter_rig as rig
+    p = lib.Part("LifterTip")
+    rig.foils()[0].fixed(p, FOLD_Y + .03, WING[-1][0], .12, [rig.AILERON], "LifterSkin", "JetDark")
     p.box((-4.2, 9.39, 2.50), (.14, .06, .06), "LightRed", .015)
     for x in (-.75, -1.55, -2.35, -3.1):                  # hinge lugs, seen when folded
         p.box((x, FOLD_Y + .05, wing_z(x, FOLD_Y, False) + .05), (.16, .16, .09), "BareMetal", .02)
-    p.mirror_y()
-    return p
-
-
-def gear():
-    p = lib.Part("LifterGear")
-    x, r = MAIN_WHEEL
-    p.cylinder((x + .10, 1.52, 1.62), (x, 1.62, .92), .115, "BareMetal", sides=20); p.cylinder((x, 1.62, .98), (x, 1.62, r), .082, "WheelHub", sides=20)
-    p.box((x, 1.62, r + .02), (1.10, .13, .15), "BareMetal", .04)
-    for a in (-.46, .46):
-        p.cylinder((x + a, 1.26, r), (x + a, 1.98, r), .055, "BareMetal", sides=16)
-    p.cylinder((x + 1.0, 1.45, 1.50), (x + .05, 1.60, .78), .048, "BareMetal", sides=12)
-    for z in (.72, .86, 1.0):
-        p.cylinder((x + .13, 1.64, z), (x + .13, 1.67, z + .10), .014, "Rubber", sides=8)
-    for s in (-1, 1):
-        y = 1.62 + s * .25
-        for a in (-.46, .46):
-            tyre(p, x + a, y, r, .24)
-    p.box((x + .1, 1.22, .98), (1.55, .035, .56), "LifterSkin", .01, Matrix.Rotation(-.12, 3, "X")); p.box((x + .1, 2.10, 1.02), (1.55, .035, .52), "LifterSkin", .01, Matrix.Rotation(.30, 3, "X"))
-    p.mirror_y()
-    x, r = NOSE_WHEEL
-    p.cylinder((x - .12, 0, 1.45), (x - .02, 0, .78), .095, "BareMetal", sides=20); p.cylinder((x - .02, 0, .86), (x, 0, r), .066, "WheelHub", sides=18)
-    p.cylinder((x, -.28, r), (x, .28, r), .045, "BareMetal", sides=14); p.cylinder((x - .95, 0, 1.36), (x - .05, 0, .82), .040, "BareMetal", sides=12)
-    p.box((x + .13, 0, .98), (.10, .20, .16), "JetDark", .03); p.cylinder((x + .17, 0, .98), (x + .20, 0, .98), .075, "LightCool", sides=20)
-    p.box((x + .02, 0, .62), (.16, .26, .07), "BareMetal", .02)
-    for y in (-.19, .19):
-        tyre(p, x, y, r, .19)
-        p.box((x - .30, math.copysign(.40, y), 1.13), (1.25, .030, .46), "LifterSkin", .01, Matrix.Rotation(math.copysign(.16, -y), 3, "X"))
     return p
 
 
@@ -593,18 +573,9 @@ def tyre(p, x, y, r, w):
             p.cylinder((c[0], y + s * w * .43, c[1]), (c[0], y + s * w * .47, c[1]), .017, "BareMetal", sides=6)
 
 
-def fold(mesh):
-    """Turns the spread outer wings up about their hinges."""
-    for v in mesh.vertices:
-        s = 1 if v.co.y > 0 else -1
-        turn = Matrix.Rotation(math.radians(s * FOLD_DEG), 3, "X"); hinge = Vector((0, s * FOLD_Y, FOLD_Z))
-        v.co = hinge + turn @ (v.co - hinge)
-    mesh.update()
-
-
 def project(ob, plan=False):
     """plan: only the views from above and below.
-    Skin faces take the view they face in the sheet painted by make_lifter_textures.py; each screen shows one cell of its sheet."""
+    Skin faces take the view they face in the sheet painted by make_lifter_textures.py; each screen shows its cells of the picture."""
     import make_lifter_textures as sheet
     me, layer = ob.data, ob.data.uv_layers[0].data
     names = [m.name for m in me.materials]
@@ -616,54 +587,60 @@ def project(ob, plan=False):
             for li in f.loop_indices:
                 layer[li].uv = sheet.uv(view, *me.vertices[me.loops[li].vertex_index].co)
         elif name == "CockpitDisplay":
-            at, wide, high, cell = min(SCREENS, key=lambda q: (q[0] - f.center).length)
+            at, wide, high, cell, span = min(SCREENS, key=lambda q: (q[0] - f.center).length)
             for li in f.loop_indices:
                 q = me.vertices[me.loops[li].vertex_index].co - at
                 u, v = .5 - q.y / wide, .5 + q.z / (high * math.cos(TILT))     # the pilots look towards +x: port is on their left
-                layer[li].uv = ((cell % 4 + min(1, max(0, u))) / 4, 1 - (cell // 4 + 1 - min(1, max(0, v))) / 2)
+                layer[li].uv = ((cell % 4 + min(1, max(0, u)) * span) / 4, 1 - (cell // 4 + 1 - min(1, max(0, v))) / 2)
 
 
 # preview and layout: x, y, heading in degrees
-PARKED = [(-22.5, 16.8, -38), (-39.5, 16.2, -38), (-22.5, -16.8, 38), (-39.5, -16.2, 38)]
-ASSETS = ("SM_AssaultLifter", "SM_AssaultLifter_Flight")
+PARKED = [(-22.5, 16.8, -38), (-39.5, 16.2, -38), (-22.5, -16.8, 38), (-41.0, -16.4, -142)]
+# channels of the pose the parked aircraft stands in
+STANDING = {"Fold": 1, "MainDoors": 1, "NoseDoors": 1}
+PLAN = ("Wing", "Aileron", "Flap")                       # parts painted from above and below only
 
 
-def join(name, parts):
-    """One object from copies of parts; parts maps an object to a function that changes its mesh, or None."""
-    import bpy
-    copies = []
-    for source, change in parts:
-        c = bpy.data.objects.new(name, source.data.copy()); bpy.data.collections["Lifter"].objects.link(c)
-        if change:
-            change(c.data)
-        copies.append(c)
-    with bpy.context.temp_override(active_object=copies[0], object=copies[0], selected_objects=copies, selected_editable_objects=copies):
-        bpy.ops.object.join()
-    copies[0].name = copies[0].data.name = name
-    return copies[0]
+def assets():
+    return [o.name for o in __import__("bpy").data.collections["Lifter"].objects]
 
 
 def steps():
     import bpy
+    import stage_lifter_rig as rig
+    import stage_rig
     from stage_drones import weather
     old = bpy.data.collections.get("Lifter")
     for o in list(old.objects) if old else []:
         bpy.data.meshes.remove(o.data)
     made = {}
-    for make in (body, inner_wing, tips, gear):
-        wing = make in (inner_wing, tips); ob = make().build("Lifter", smooth_deg=48 if wing else 30)
-        if make is inner_wing:
+    def make(name, part, wing=False):
+        ob = part.build("Lifter", smooth_deg=48 if wing else 30)
+        if name == "InnerWing":
             cut_fans(ob)
-        project(ob, wing); made[make.__name__] = ob
-        yield
-    whole = [(made["body"], None), (made["inner_wing"], None)]
-    for name, more in (("SM_AssaultLifter", [(made["tips"], fold), (made["gear"], None)]), ("SM_AssaultLifter_Flight", [(made["tips"], None)])):
-        ob = join(name, whole + more); weather(ob, .75)
+        project(ob, wing); ob.name = ob.data.name = "Lifter" + name; made[name] = ob
+    make("Airframe", body()); make("InnerWing", inner_wing(), True)
+    yield
+    room = lib.Part("LifterHold"); rig.hold(room); make("Hold", room)
+    joints, rams, parts = rig.table()
+    for name, part in parts.items():
+        make(name, part, name.startswith(PLAN))
+    yield
+    standing = [(made["Airframe"], None), (made["InnerWing"], None)] + [(made[name], m) for name, m in stage_rig.place(joints, rams, STANDING)]
+    done = [(stage_rig.join("SM_AssaultLifter", standing), .75), (stage_rig.join("SM_AssaultLifter_Body", [(made[k], None) for k in ("Airframe", "InnerWing", "Hold")]), .75)]
+    pivots = {j.name: j.pivot for j in joints}
+    for name in parts:
+        ob = stage_rig.join("SM_AssaultLifter_" + name, [(made[name], None)]); done.append((ob, .25))
+    for ob, reach in done:
+        weather(ob, reach)
+        part = ob.name.removeprefix("SM_AssaultLifter_")
+        if part in pivots:
+            stage_rig.rebase(ob, pivots[part])
         ob.location = (0, 0, 440)
-        print(name, len(ob.data.polygons), "faces", sum(len(f.vertices) - 2 for f in ob.data.polygons), "triangles", [round(v, 2) for v in ob.dimensions])
-        yield
+        print(ob.name, sum(len(f.vertices) - 2 for f in ob.data.polygons), "triangles", [round(v, 2) for v in ob.dimensions])
     for ob in made.values():
         bpy.data.meshes.remove(ob.data)
+    yield
     group = bpy.data.collections.get("PreviewLifter") or bpy.data.collections.new("PreviewLifter")
     if group.name not in bpy.context.scene.collection.children:
         bpy.context.scene.collection.children.link(group)

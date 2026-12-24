@@ -6,6 +6,7 @@
 #include "SkyCarrierTour.h"
 #include "SkyCarrierTurrets.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
@@ -42,9 +43,38 @@ constexpr double MaxBankDegrees = 62.0;
 // 지난 고리가 퍼지며 사라지는 시간(초)과 끝의 배율이다.
 constexpr double BurstSeconds = 0.5;
 constexpr double BurstGrowth = 1.1;
+// 박자마다 고리가 부푸는 비율이다.
+constexpr double RingPulse = 0.05;
+// 조여드는 고리는 지나기 이만큼의 박 전에 나타나고, 박마다 이만큼 작아져 지나는 순간 고리에
+// 겹친다.
+constexpr double ApproachBeats = 4.0;
+constexpr double ApproachGrowth = 0.45;
+
+// 이함하는 강습기가 항모의 흔들림을 온전히 타는 끝과 다 벗어나는 시각(초)이다.
+constexpr double SwayHeld = 7.5;
+constexpr double SwayGone = 12.0;
 
 double Wave(double seconds, double period) noexcept {
     return rocks::math::Sin(seconds * Tau / period);
+}
+
+// 조종면과 계기를 정할 앞뒤 자세다. poseAt(시각, 자세)는 그 시각에 날고 있지 않으면 거짓이다.
+// 장면의 양 끝에서는 세 시각을 안쪽으로 밀어 간격을 지킨다: 빈 자리를 지금 자세로 채우면 속력이
+// 절반으로, 가속이 수십 g로 나온다.
+template <class PoseAt>
+void SampleAround(const PoseAt& poseAt, double seconds, const SkyCarrierPose& middle,
+                  SkyCarrierPose (&around)[3]) noexcept {
+    for (const double shift : {0.0, SkyCarrierSteerStep, -SkyCarrierSteerStep}) {
+        const double centre = seconds + shift;
+        if (poseAt(centre - SkyCarrierSteerStep, around[0]) && poseAt(centre, around[1]) &&
+            poseAt(centre + SkyCarrierSteerStep, around[2])) {
+            return;
+        }
+    }
+
+    around[0] = middle;
+    around[1] = middle;
+    around[2] = middle;
 }
 
 } // namespace
@@ -105,25 +135,49 @@ SkyCarrierPose SkyCarrierPoseAt(const SkyCarrierPath& path, double seconds) noex
 
 SkyCarrierMotion::SkyCarrierMotion(rocks::Allocator& allocator) noexcept
     : Actor(allocator), aircraft_(allocator), flybys_(allocator), sortie_(allocator),
-      rings_(allocator), turrets_(allocator) {
+      parked_(allocator), rings_(allocator), turrets_(allocator) {
     PrimaryTick().tick = true;
 }
 
-rocks::Result<void> SkyCarrierMotion::AddAircraft(rocks::ObjectHandle root,
+rocks::Result<void> SkyCarrierMotion::AddAircraft(const SkyCarrierRig& rig,
                                                   const SkyCarrierPath& path) noexcept {
-    return aircraft_.TryEmplaceBack(Aircraft{root, path})
+    return aircraft_.TryEmplaceBack(Aircraft{rig, path})
                ? rocks::Result<void>::Success()
                : rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
 }
 
-rocks::Result<void> SkyCarrierMotion::AddFlyby(rocks::ObjectHandle root) noexcept {
-    return flybys_.TryEmplaceBack(Visitor{root, true})
+rocks::Result<void> SkyCarrierMotion::AddFlyby(const SkyCarrierRig& rig) noexcept {
+    return flybys_.TryEmplaceBack(Visitor{rig, true})
                ? rocks::Result<void>::Success()
                : rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
 }
 
-rocks::Result<void> SkyCarrierMotion::AddSortie(rocks::ObjectHandle root) noexcept {
-    return sortie_.TryEmplaceBack(Visitor{root, true})
+rocks::Result<void> SkyCarrierMotion::AddSortie(const SkyCarrierRig& rig) noexcept {
+    const rocks::usize index = sortie_.Size();
+    if (!sortie_.TryEmplaceBack(Visitor{rig, true})) {
+        return rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
+    }
+
+    if (rig.root.IsNull()) {
+        return rocks::Result<void>::Success();
+    }
+
+    // 0번은 조종석을 보여 주고 1번은 링 코스 끝에서 도약한다.
+    return index == 0   ? panel_.Create(GetWorld(), rig.root)
+           : index == 1 ? boost_.SetJet(GetWorld(), rig)
+                        : rocks::Result<void>::Success();
+}
+
+rocks::Result<void> SkyCarrierMotion::AddBoostWave(rocks::ObjectHandle mesh) noexcept {
+    return boost_.AddWave(GetWorld(), mesh);
+}
+
+rocks::Result<void> SkyCarrierMotion::SetBoostVapor(rocks::ObjectHandle mesh) noexcept {
+    return boost_.SetVapor(GetWorld(), mesh);
+}
+
+rocks::Result<void> SkyCarrierMotion::AddParked(const SkyCarrierRig& rig) noexcept {
+    return parked_.TryEmplaceBack(rig)
                ? rocks::Result<void>::Success()
                : rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
 }
@@ -136,7 +190,9 @@ rocks::Result<void> SkyCarrierMotion::AddTurret(rocks::ObjectHandle house,
 }
 
 rocks::Result<void> SkyCarrierMotion::AddRing(rocks::ObjectHandle root) noexcept {
-    return rings_.TryEmplaceBack(Visitor{root, true})
+    SkyCarrierRig rig;
+    rig.root = root;
+    return rings_.TryEmplaceBack(Visitor{rig, true})
                ? rocks::Result<void>::Success()
                : rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
 }
@@ -151,98 +207,205 @@ void SkyCarrierMotion::OnTick(const rocks::TickContext& context) noexcept {
 
     const bool touring = tourDriven_;
     tourDriven_ = false;
-    const double rise = SkyCarrierRiseAt(riseSeconds_);
-    if (!ship_.IsNull()) {
-        const rocks::Rotator<double> sway(PitchDegrees * Wave(seconds_, PitchPeriod), 0.0,
-                                          RollDegrees * Wave(seconds_, RollPeriod));
-        const rocks::Vec3d heave(0.0, 0.0, rise + HeaveCentimeters * Wave(seconds_, HeavePeriod));
-        Place(ship_, shipLocation_ + heave, sway.ToQuaternion());
-    }
+    const SkyCarrierPose ship = PlaceShip();
+    for (rocks::uint32 index = 0; index < aircraft_.Size(); ++index) {
+        Aircraft& aircraft = aircraft_[index];
+        const auto poseAt = [&aircraft, this](double seconds, SkyCarrierPose& pose) noexcept {
+            pose = SkyCarrierPoseAt(aircraft.path, seconds);
+            if (aircraft.path.risesWithShip) {
+                pose.location.z += SkyCarrierRiseAt(riseSeconds_ + aircraft.path.riseLead);
+            }
 
-    for (const Aircraft& aircraft : aircraft_) {
-        SkyCarrierPose pose = SkyCarrierPoseAt(aircraft.path, seconds_);
-        if (aircraft.path.risesWithShip) {
-            pose.location.z += SkyCarrierRiseAt(riseSeconds_ + aircraft.path.riseLead);
-        }
-
-        Place(aircraft.root, pose.location, pose.rotation);
-    }
-
-    for (rocks::uint32 wing = 0; wing < flybys_.Size(); ++wing) {
+            return true;
+        };
+        SkyCarrierPose around[3];
         SkyCarrierPose pose;
-        const bool shown = SkyCarrierFlybyAt(shipLocation_, wing, lapSeconds_, pose);
+        (void)poseAt(seconds_, pose);
+        SampleAround(poseAt, seconds_, pose, around);
+        Place(aircraft.rig.root, pose.location, pose.rotation);
+        Check(aircraft.rig.Apply(GetWorld(),
+                                 SkyCarrierSteer(aircraft.rig.airframe, around, seconds_, index)));
+    }
+
+    for (SkyCarrierRig& rig : parked_) {
+        Check(rig.Apply(GetWorld(), SkyCarrierParkedControls(lapSeconds_)));
+    }
+
+    UpdateFlybys();
+    UpdateSortie(touring, ship);
+}
+
+SkyCarrierPose SkyCarrierMotion::PlaceShip() noexcept {
+    const rocks::Rotator<double> sway(PitchDegrees * Wave(seconds_, PitchPeriod), 0.0,
+                                      RollDegrees * Wave(seconds_, RollPeriod));
+    const rocks::Vec3d heave(
+        0.0, 0.0, SkyCarrierRiseAt(riseSeconds_) + HeaveCentimeters * Wave(seconds_, HeavePeriod));
+    SkyCarrierPose ship;
+    ship.location = shipLocation_ + heave;
+    ship.rotation = sway.ToQuaternion();
+    if (!ship_.IsNull()) {
+        Place(ship_, ship.location, ship.rotation);
+    }
+
+    return ship;
+}
+
+void SkyCarrierMotion::UpdateFlybys() noexcept {
+    for (rocks::uint32 wing = 0; wing < flybys_.Size(); ++wing) {
+        Visitor& visitor = flybys_[wing];
+        const auto poseAt = [this, wing](double seconds, SkyCarrierPose& pose) noexcept {
+            return SkyCarrierFlybyAt(shipLocation_, wing, seconds, pose);
+        };
+        SkyCarrierPose pose;
+        const bool shown = poseAt(lapSeconds_, pose);
         // 보이기 전에 옮긴다: 지난 자리에서 한 프레임 보이지 않는다.
         if (shown) {
-            Place(flybys_[wing].root, pose.location, pose.rotation);
+            SkyCarrierPose around[3];
+            SampleAround(poseAt, lapSeconds_, pose, around);
+            Place(visitor.rig.root, pose.location, pose.rotation);
+            Check(visitor.rig.Apply(
+                GetWorld(), SkyCarrierSteer(visitor.rig.airframe, around, lapSeconds_, wing)));
         }
 
-        Show(flybys_[wing], shown);
+        Show(visitor, shown);
     }
+}
 
+void SkyCarrierMotion::UpdateSortie(bool touring, const SkyCarrierPose& ship) noexcept {
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
     double legSeconds = 0.0;
     const bool flying = touring && SkyCarrierTourSortieAt(lapSeconds_, leg, legSeconds);
-    rocks::Vec3d visitor;
-    bool visited = false;
+    rocks::Vec3d target;
+    bool targeted = false;
     for (rocks::uint32 index = 0; index < sortie_.Size(); ++index) {
-        if (sortie_[index].root.IsNull()) {
+        Visitor& visitor = sortie_[index];
+        if (visitor.rig.root.IsNull()) {
             continue;
         }
 
+        const auto poseAt = [this, index, leg](double seconds, SkyCarrierPose& pose) noexcept {
+            return SkyCarrierSortieAt(shipLocation_, index, leg, seconds, pose);
+        };
         SkyCarrierPose pose;
-        const bool shown =
-            flying && SkyCarrierSortieAt(shipLocation_, index, leg, legSeconds, pose);
+        const bool shown = flying && poseAt(legSeconds, pose);
         if (shown) {
-            Place(sortie_[index].root, pose.location, pose.rotation);
+            SkyCarrierPose around[3];
+            SampleAround(poseAt, legSeconds, pose, around);
+            SkyCarrierControls controls =
+                SkyCarrierSteer(visitor.rig.airframe, around, legSeconds, index);
+            if (leg == SkyCarrierSortieLeg::Launch) {
+                SkyCarrierLaunchControls(legSeconds, pose.location.z - shipLocation_.z, controls);
+                // 갑판에 있는 동안 항모와 함께 흔들리고, 떠오르며 서서히 벗어난다.
+                const double held = 1.0 - rocks::math::SmoothStep(SwayHeld, SwayGone, legSeconds);
+                const rocks::Vec3d local = pose.location - shipLocation_;
+                const rocks::Vec3d carried = ship.location + ship.rotation.RotateVector(local);
+                pose.location = pose.location + (carried - pose.location) * held;
+                pose.rotation =
+                    rocks::Slerp(rocks::Quatd::Identity(), ship.rotation, held) * pose.rotation;
+            }
+
+            if (leg == SkyCarrierSortieLeg::Course && index == 1) {
+                const double burner = SkyCarrierBurnerAt(legSeconds);
+                controls.burner = static_cast<float>(burner);
+                controls.throttle =
+                    burner > 0.0 ? 1.0f
+                                 : controls.throttle *
+                                       static_cast<float>(1.0 - SkyCarrierGatherAt(legSeconds));
+            }
+
+            Place(visitor.rig.root, pose.location, pose.rotation);
+            Check(visitor.rig.Apply(GetWorld(), controls));
+            if (index == 0) {
+                Check(panel_.Update(GetWorld(), pose, around, ship.location, controls));
+            }
         }
 
         // 포탑은 링 코스를 도는 전투기(1번)를 겨눈다.
         if (shown && index == 1 && leg == SkyCarrierSortieLeg::Course) {
-            visitor = pose.location - shipLocation_;
-            visited = true;
+            target = pose.location - shipLocation_;
+            targeted = true;
         }
 
-        Show(sortie_[index], shown);
+        Show(visitor, shown);
     }
 
-    UpdateRings(flying && leg == SkyCarrierSortieLeg::Course ? legSeconds : -1.0);
-    AimTurrets(visited ? &visitor : nullptr);
+    const double course = flying && leg == SkyCarrierSortieLeg::Course ? legSeconds : -1.0;
+    UpdateRings(course);
+    Check(boost_.Update(GetWorld(), shipLocation_, course));
+    AimTurrets(targeted ? &target : nullptr);
 }
 
 void SkyCarrierMotion::UpdateRings(double seconds) noexcept {
-    if (rings_.Size() != SkyCarrierCourseRings + 2) {
+    if (rings_.Size() != SkyCarrierRingSlots) {
         return;
     }
 
-    const bool racing = seconds >= 0.0;
-    const rocks::uint32 passed = racing ? SkyCarrierRingsPassed(seconds) : 0;
-    for (rocks::uint32 index = 0; index < SkyCarrierCourseRings; ++index) {
-        const SkyCarrierRing ring = SkyCarrierRingAt(shipLocation_, index);
-        PlaceRing(index, racing && index > passed, ring.pose, ring.radius);
+    if (seconds < 0.0) {
+        for (Visitor& ring : rings_) {
+            Show(ring, false);
+        }
+
+        return;
     }
 
-    const SkyCarrierRing next =
-        SkyCarrierRingAt(shipLocation_, rocks::math::Min(passed, SkyCarrierCourseRings - 1));
-    PlaceRing(SkyCarrierCourseRings, racing && passed < SkyCarrierCourseRings, next.pose,
-              next.radius);
-    const SkyCarrierRing last = SkyCarrierRingAt(shipLocation_, passed == 0 ? 0 : passed - 1);
-    const double spread = (seconds - last.seconds) / BurstSeconds;
-    PlaceRing(SkyCarrierCourseRings + 1, passed > 0 && spread < 1.0, last.pose,
-              last.radius * (1.0 + BurstGrowth * spread));
+    const rocks::uint32 passed = SkyCarrierRingsPassed(seconds);
+    const double pulse = 1.0 + RingPulse * SkyCarrierBeatPulse(seconds);
+    for (rocks::uint32 index = 0; index < SkyCarrierCourseRings; ++index) {
+        const bool shown = index > passed;
+        // 숨은 고리의 자리는 구하지 않는다(경로를 여러 번 훑는다).
+        const SkyCarrierRing ring =
+            shown ? SkyCarrierRingAt(shipLocation_, index) : SkyCarrierRing{};
+        PlaceRing(index, shown, ring.pose, ring.radius * pulse);
+    }
+
+    // 다음 고리, 조여드는 고리, 지난 고리는 각각 둘을 번갈아 쓴다. 쉬는 쪽을 다음 자리에 숨긴 채
+    // 미리 옮겨 두므로, 자리를 건너뛴 이동이 모션 블러로 번져 보이지 않는다.
+    const auto place = [this, seconds, pulse, passed](rocks::uint32 index) noexcept {
+        const rocks::uint32 slot = SkyCarrierCourseRings + index % 2;
+        if (index >= SkyCarrierCourseRings) {
+            PlaceRing(slot, false, SkyCarrierPose{}, 1.0);
+            PlaceRing(slot + 2, false, SkyCarrierPose{}, 1.0);
+            return;
+        }
+
+        const SkyCarrierRing ring = SkyCarrierRingAt(shipLocation_, index);
+        const bool next = index == passed;
+        const double beats = (ring.seconds - seconds) / SkyCarrierBeatSeconds;
+        PlaceRing(slot, next, ring.pose, ring.radius * pulse);
+        PlaceRing(slot + 2, next && beats <= ApproachBeats, ring.pose,
+                  ring.radius * (1.0 + ApproachGrowth * rocks::math::Max(beats, 0.0)));
+    };
+    place(passed);
+    place(passed + 1);
+
+    const auto burst = [this, seconds, passed](rocks::uint32 index) noexcept {
+        const SkyCarrierRing ring = SkyCarrierRingAt(shipLocation_, index);
+        const double spread = rocks::math::Max((seconds - ring.seconds) / BurstSeconds, 0.0);
+        PlaceRing(SkyCarrierCourseRings + 4 + index % 2, index < passed && spread < 1.0, ring.pose,
+                  ring.radius * (1.0 + BurstGrowth * spread));
+    };
+    if (passed > 0) {
+        burst(passed - 1);
+    }
+
+    if (passed < SkyCarrierCourseRings) {
+        burst(passed);
+    }
 }
 
 void SkyCarrierMotion::PlaceRing(rocks::usize index, bool shown, const SkyCarrierPose& pose,
                                  double radius) noexcept {
     Visitor& ring = rings_[index];
-    if (ring.root.IsNull()) {
+    if (ring.rig.root.IsNull()) {
         return;
     }
 
-    if (shown) {
+    // 숨은 채로도 옮긴다: 보이기 시작할 때 이미 그 자리에 있어야 한다.
+    if (shown || index >= SkyCarrierCourseRings) {
         // 고리 메시의 반지름은 1 m다.
-        Place(ring.root, pose.location, pose.rotation);
+        Place(ring.rig.root, pose.location, pose.rotation);
         Check(GetWorld().With<rocks::SceneComponent>(
-            ring.root, [radius](rocks::SceneComponent& component) noexcept {
+            ring.rig.root, [radius](rocks::SceneComponent& component) noexcept {
                 return component.SetRelativeScale(rocks::Vec3d(radius, radius, radius));
             }));
     }
@@ -272,7 +435,7 @@ void SkyCarrierMotion::Show(Visitor& visitor, bool shown) noexcept {
 
     visitor.shown = shown;
     Check(GetWorld().With<rocks::SceneComponent>(
-        visitor.root, [shown](rocks::SceneComponent& component) noexcept {
+        visitor.rig.root, [shown](rocks::SceneComponent& component) noexcept {
             component.SetVisibility(shown, true);
         }));
 }

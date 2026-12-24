@@ -5,13 +5,18 @@
 #include "SkyCarrierFlyby.h"
 #include "SkyCarrierMotion.h"
 #include "SkyCarrierMusic.h"
+#include "SkyCarrierRig.h"
 #include "SkyCarrierSound.h"
+#include "SkyCarrierSpawn.h"
 #include "SkyCarrierTour.h"
+#include "SkyCarrierTunnelScene.h"
 #include "SandboxSpawn.h"
 
 #include <AssetRuntime/AssetManager.h>
+#include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
@@ -36,9 +41,6 @@
 #include <World/Lights/SkyLight.h>
 #include <World/Lights/SkyLightComponent.generated.h>
 #include <World/Lights/SkyLightComponent.h>
-#include <World/Movement/MovementComponent.generated.h>
-#include <World/Movement/RotatingMovementComponent.generated.h>
-#include <World/Movement/RotatingMovementComponent.h>
 #include <World/PostProcess/PostProcessComponent.generated.h>
 #include <World/PostProcess/PostProcessComponent.h>
 #include <World/SceneComponent.generated.h>
@@ -50,6 +52,8 @@
 namespace sandbox {
 
 namespace {
+
+using namespace sky_carrier;
 
 inline constexpr rocks::LogCategory LogSkyCarrier{"Sandbox.SkyCarrier"};
 
@@ -93,6 +97,11 @@ constexpr float LensFlareThreshold = 8.0f;
 // 위아래 팬은 반대로 돈다.
 constexpr double LiftFanRate = 340.0;
 constexpr double LifterFanRate = 480.0;
+
+// 강습기 조종석의 실내등이다: 두 자리 사이 천장에서 계기판과 카본 벽을 비춘다. 동체 안에 있어
+// 바깥 면은 빛을 등진다(그림자가 없어도 새지 않는다).
+constexpr rocks::Vec3d CockpitLampAt(475.0, 0.0, 345.0);
+constexpr Lamp CockpitLamp{{0.80f, 0.91f, 1.0f, 1.0f}, 2.5f, 230.0f, 12.0f};
 constexpr double DroneRotorRate = 700.0;
 constexpr double PropellerRate = 1100.0;
 // 1 m짜리 화염 메시를 늘리는 배율(길이, 너비, 높이 — m)이다.
@@ -103,7 +112,6 @@ constexpr rocks::Vec3d LifterFlameScale(3.6, 0.92, 0.92);
 constexpr rocks::Vec3d ShipHazeScale(80.0, 6.0, 5.2);
 constexpr rocks::Vec3d FighterHazeScale(17.0, 1.35, 0.95);
 constexpr rocks::Vec3d LifterHazeScale(16.0, 1.5, 1.5);
-constexpr rocks::StringView NoCollisionProfile = "NoCollision";
 
 constexpr const char* ShipPath = "/Game/SkyCarrier/Meshes/SM_SkyCarrier";
 constexpr const char* UpperFanPath = "/Game/SkyCarrier/Meshes/SM_LiftFan_Upper";
@@ -117,7 +125,11 @@ constexpr const char* ReconPath = "/Game/SkyCarrier/Meshes/SM_ReconDrone";
 constexpr const char* FighterFlightPath = "/Game/SkyCarrier/Meshes/SM_CarrierFighter_Flight";
 constexpr const char* ReconFlightPath = "/Game/SkyCarrier/Meshes/SM_ReconDrone_Flight";
 constexpr const char* LifterPath = "/Game/SkyCarrier/Meshes/SM_AssaultLifter";
-constexpr const char* LifterFlightPath = "/Game/SkyCarrier/Meshes/SM_AssaultLifter_Flight";
+// 움직이는 부품을 뗀 강습기 동체다.
+constexpr const char* LifterBodyPath = "/Game/SkyCarrier/Meshes/SM_AssaultLifter_Body";
+constexpr rocks::StringView MeshFolder = "/Game/SkyCarrier/Meshes/";
+// 갑판에서 뒷문을 여닫는 강습기다(SkyCarrierParkedLifters의 번호 — 뒷문이 카메라를 보게 세웠다).
+constexpr rocks::usize RampLifter = 3;
 constexpr const char* PropellerPath = "/Game/SkyCarrier/Meshes/SM_ReconDrone_Propeller";
 constexpr const char* StrikePath = "/Game/SkyCarrier/Meshes/SM_StrikeDrone";
 constexpr const char* RotorPath = "/Game/SkyCarrier/Meshes/SM_StrikeDrone_Rotor";
@@ -130,6 +142,8 @@ constexpr const char* TurretGunsPath = "/Game/SkyCarrier/Meshes/SM_CarrierTurret
 constexpr const char* RingAheadPath = "/Game/SkyCarrier/Meshes/SM_CourseRing_Ahead";
 constexpr const char* RingNextPath = "/Game/SkyCarrier/Meshes/SM_CourseRing_Next";
 constexpr const char* RingPassedPath = "/Game/SkyCarrier/Meshes/SM_CourseRing_Passed";
+constexpr const char* ShockWavePath = "/Game/SkyCarrier/Meshes/SM_ShockWave_Boost";
+constexpr const char* VaporConePath = "/Game/SkyCarrier/Meshes/SM_VaporCone_Boost";
 constexpr const char* HudLettersPath = "/Game/SkyCarrier/Textures/T_CourseHud";
 constexpr const char* MusicPath = "/Game/SkyCarrier/Sounds/S_CarrierTheme";
 constexpr const char* EmblemPath = "/Game/SkyCarrier/Materials/M_CarrierEmblem";
@@ -231,110 +245,6 @@ rocks::Vec3d Offset(const double (&value)[3]) noexcept {
     return rocks::Vec3d(value[0], value[1], value[2]);
 }
 
-rocks::Result<void> Fail(rocks::ErrorCode code) noexcept {
-    return rocks::Result<void>::Failure(code);
-}
-
-// 로직 경로의 에셋이다. 없으면 Error 로그를 남기고 null id다(그 자리를 비운다).
-rocks::AssetId FindAsset(const rocks::AssetManager& manager, const char* path) noexcept {
-    auto found = manager.FindByPath(rocks::StringView(path));
-    if (!found) {
-        rocks::Log::Error(LogSkyCarrier,
-                          "Sky carrier asset {Path} was not found ({Error}); its place stays empty "
-                          "(cook Programs/Sandbox/SkyCarrierContent)",
-                          path, rocks::ErrorCodeName(found.Error()));
-        return rocks::AssetId{};
-    }
-
-    return found.Value();
-}
-
-rocks::Transform Placed(const rocks::Vec3d& location,
-                        const rocks::Rotator<double>& rotation = rocks::Rotator<double>(),
-                        double scale = 1.0) noexcept {
-    rocks::Transform at = rocks::Transform::Identity();
-    at.translation = location;
-    at.rotation = rotation.ToQuaternion();
-    at.scale = rocks::Vec3d(scale, scale, scale);
-    return at;
-}
-
-rocks::Result<rocks::ObjectHandle> RootOf(rocks::World& world, rocks::ObjectHandle actor) noexcept {
-    return world.With<rocks::Actor>(
-        actor, [](rocks::Actor& value) noexcept { return value.RootComponent(); });
-}
-
-// 움직이는 부품 하나를 둔다. parent가 있으면 at은 부모 기준이고 거기에 붙인다. 충돌은 끈다(게임
-// 판정이 없는 장면이고 선체 메시가 크다). 메시가 없으면(null) 아무것도 두지 않고 null root다.
-// rate가 0이 아니면 RotatingMovementComponent로 돌린다.
-rocks::Result<rocks::ObjectHandle>
-SpawnPart(rocks::World& world, rocks::AssetId mesh, const rocks::Transform& at,
-          rocks::ObjectHandle parent = {},
-          const rocks::Rotator<double>& rate = rocks::Rotator<double>()) noexcept {
-    using Root = rocks::Result<rocks::ObjectHandle>;
-    if (mesh.IsNull()) {
-        return Root::Success(rocks::ObjectHandle{});
-    }
-
-    auto actor = world.SpawnActorDeferred<rocks::StaticMeshActor>(rocks::SpawnParams::At(at));
-    if (!actor) {
-        return Root::Failure(actor.Error());
-    }
-
-    auto root = RootOf(world, actor.Value());
-    if (!root) {
-        return root;
-    }
-
-    rocks::SystemAllocator allocator;
-    rocks::SoftObjectRef<rocks::StaticMesh> reference(allocator);
-    reference.asset = mesh;
-    rocks::Result<void> set = world.With<rocks::StaticMeshComponent>(
-        root.Value(), [&reference](rocks::StaticMeshComponent& component) noexcept {
-            component.SetMobility(rocks::ComponentMobility::Movable);
-            if (auto quiet = component.SetCollisionProfileName(NoCollisionProfile); !quiet) {
-                return quiet;
-            }
-
-            return component.SetStaticMesh(reference);
-        });
-    if (!set) {
-        (void)world.DestroyActor(actor.Value());
-        return Root::Failure(set.Error());
-    }
-
-    if (auto finished = world.FinishSpawning(actor.Value()); !finished) {
-        return Root::Failure(finished.Error());
-    }
-
-    if (!parent.IsNull()) {
-        rocks::Result<void> attached = world.With<rocks::SceneComponent>(
-            root.Value(), [parent](rocks::SceneComponent& component) noexcept {
-                return component.AttachTo(parent);
-            });
-        if (!attached) {
-            return Root::Failure(attached.Error());
-        }
-    }
-
-    if (rate.pitch != 0.0 || rate.yaw != 0.0 || rate.roll != 0.0) {
-        auto spin = world.AddComponent<rocks::RotatingMovementComponent>(actor.Value());
-        if (!spin) {
-            return Root::Failure(spin.Error());
-        }
-
-        rocks::Result<void> turning = world.With<rocks::RotatingMovementComponent>(
-            spin.Value(), [&rate](rocks::RotatingMovementComponent& movement) noexcept {
-                return movement.SetRotationRate(rate);
-            });
-        if (!turning) {
-            return Root::Failure(turning.Error());
-        }
-    }
-
-    return root;
-}
-
 // 선체 판에 찍는 비행대 문양 데칼이다. 배에 붙어 함께 움직인다.
 rocks::Result<void> SpawnEmblems(rocks::World& world, const rocks::AssetManager& manager,
                                  rocks::ObjectHandle ship) noexcept {
@@ -409,24 +319,100 @@ struct Fleet {
     rocks::AssetId strike;
     rocks::AssetId rotor;
     rocks::AssetId lifter;
-    rocks::AssetId lifterFlight;
+    rocks::AssetId lifterBody;
     rocks::AssetId upperFan;
     rocks::AssetId lowerFan;
     rocks::AssetId upperFanSpin;
     rocks::AssetId lowerFanSpin;
+    // 움직이는 부품이다(SkyCarrierLayout.h의 표와 같은 순서).
+    rocks::AssetId fighterJoints[SkyCarrierRig::MaxJoints];
+    rocks::AssetId lifterJoints[SkyCarrierRig::MaxJoints];
+    rocks::AssetId sleeves[SkyCarrierRig::MaxRams];
+    rocks::AssetId rods[SkyCarrierRig::MaxRams];
 };
 
-// 노즐마다 화염이나 아지랑이 메시를 둔다. 그림자는 만들지 않는 반투명 재질이다.
+// 기체를 두는 상태다.
+enum class AircraftState : rocks::uint8 {
+    // 한 덩어리로 갑판에 서 있다.
+    Parked,
+    // 갑판에 서 있지만 부품이 움직인다(강습기).
+    Posable,
+    // 난다: 부품이 움직이고 로터가 돌고 화염이 난다.
+    Flying
+};
+
+// 부품 메시(이름만)를 찾는다. 이름이 없으면(null) null id다.
+rocks::AssetId FindPart(const rocks::AssetManager& manager, const char* name) noexcept {
+    if (name == nullptr) {
+        return rocks::AssetId{};
+    }
+
+    char storage[128];
+    rocks::FixedStringBuilder path{rocks::Span<char>(storage)};
+    // 생성 헤더의 이름은 이보다 훨씬 짧다. 잘리면 아래에서 찾지 못해 Error 로그가 남는다.
+    (void)path.TryAppendFormat("{}{}", MeshFolder, rocks::StringView(name));
+    return FindAsset(manager, path.View());
+}
+
+// 표의 부품을 부모에 붙여 두고 rig를 채운다. 자리와 회전은 SkyCarrierRig::Apply가 정한다.
+rocks::Result<void> SpawnJoints(rocks::World& world, rocks::Span<const SkyCarrierJoint> table,
+                                const rocks::AssetId (&meshes)[SkyCarrierRig::MaxJoints],
+                                SkyCarrierRig& rig) noexcept {
+    for (rocks::usize index = 0; index < table.Size(); ++index) {
+        const SkyCarrierJoint& joint = table[index];
+        const rocks::ObjectHandle parent = joint.parent < 0 ? rig.root : rig.joints[joint.parent];
+        auto part = SpawnPart(world, meshes[index],
+                              Placed(rocks::Vec3d(joint.pivot.x, joint.pivot.y, joint.pivot.z)),
+                              parent.IsNull() ? rig.root : parent);
+        if (!part) {
+            return Fail(part.Error());
+        }
+
+        rig.joints[index] = part.Value();
+    }
+
+    return rocks::Result<void>::Success();
+}
+
+// 강습기의 유압 실린더다: 두 토막 모두 동체에 붙고 서로를 겨눈다.
+rocks::Result<void> SpawnRams(rocks::World& world, const Fleet& fleet,
+                              SkyCarrierRig& rig) noexcept {
+    for (rocks::usize index = 0;
+         index < sizeof(SkyCarrierLifterRams) / sizeof(SkyCarrierLifterRams[0]); ++index) {
+        const SkyCarrierOffset& anchor = SkyCarrierLifterRams[index].anchor;
+        const rocks::Transform at = Placed(rocks::Vec3d(anchor.x, anchor.y, anchor.z));
+        auto sleeve = SpawnPart(world, fleet.sleeves[index], at, rig.root);
+        auto rod = SpawnPart(world, fleet.rods[index], at, rig.root);
+        if (!sleeve || !rod) {
+            return Fail(!sleeve ? sleeve.Error() : rod.Error());
+        }
+
+        rig.sleeves[index] = sleeve.Value();
+        rig.rods[index] = rod.Value();
+    }
+
+    return rocks::Result<void>::Success();
+}
+
+// 노즐마다 화염이나 아지랑이 메시를 둔다. 그림자는 만들지 않는 반투명 재질이다. rig가 있으면
+// 추력에 따라 길이를 바꾸도록 거기에 더한다.
 template <rocks::usize Count>
 rocks::Result<void> SpawnFlames(rocks::World& world, rocks::AssetId mesh,
                                 const SkyCarrierOffset (&nozzles)[Count], const rocks::Vec3d& scale,
-                                rocks::ObjectHandle parent) noexcept {
+                                rocks::ObjectHandle parent, SkyCarrierRig* rig = nullptr) noexcept {
     for (const SkyCarrierOffset& nozzle : nozzles) {
         rocks::Transform at = Placed(rocks::Vec3d(nozzle.x, nozzle.y, nozzle.z));
         at.scale = scale;
         auto flame = SpawnPart(world, mesh, at, parent);
         if (!flame) {
             return Fail(flame.Error());
+        }
+
+        if (rig != nullptr && rig->exhaustCount < SkyCarrierRig::MaxExhausts &&
+            !flame.Value().IsNull()) {
+            rig->exhausts[rig->exhaustCount] = flame.Value();
+            rig->exhaustScales[rig->exhaustCount] = scale;
+            ++rig->exhaustCount;
         }
     }
 
@@ -462,91 +448,117 @@ template <rocks::usize Count>
 rocks::Result<void> SpawnExhaust(rocks::World& world, const Fleet& fleet,
                                  const SkyCarrierOffset (&nozzles)[Count],
                                  const rocks::Vec3d& flameScale, const rocks::Vec3d& hazeScale,
-                                 rocks::ObjectHandle parent) noexcept {
-    if (auto burning = SpawnFlames(world, fleet.flame, nozzles, flameScale, parent); !burning) {
+                                 SkyCarrierRig& rig) noexcept {
+    if (auto burning = SpawnFlames(world, fleet.flame, nozzles, flameScale, rig.root, &rig);
+        !burning) {
         return burning;
     }
 
-    return SpawnFlames(world, fleet.haze, nozzles, hazeScale, parent);
+    return SpawnFlames(world, fleet.haze, nozzles, hazeScale, rig.root, &rig);
 }
 
-// 기체 하나와 그 프로펠러·로터·리프트 팬을 둔다. flying이면 로터가 돈다. 돌려주는 값은 기체 root다.
-rocks::Result<rocks::ObjectHandle> SpawnAircraft(rocks::World& world, const Fleet& fleet,
-                                                 AircraftKind kind, const rocks::Transform& at,
-                                                 rocks::ObjectHandle parent, bool flying) noexcept {
+// 기체 하나와 그 부품·프로펠러·로터·리프트 팬을 둔다. 메시가 없으면 root가 빈 rig다.
+rocks::Result<SkyCarrierRig> SpawnAircraft(rocks::World& world, const Fleet& fleet,
+                                           AircraftKind kind, const rocks::Transform& at,
+                                           rocks::ObjectHandle parent,
+                                           AircraftState state) noexcept {
+    using Made = rocks::Result<SkyCarrierRig>;
+    const bool flying = state == AircraftState::Flying;
     const rocks::AssetId body =
-        kind == AircraftKind::Fighter  ? (flying ? fleet.fighterFlight : fleet.fighter)
-        : kind == AircraftKind::Recon  ? (flying ? fleet.reconFlight : fleet.recon)
-        : kind == AircraftKind::Strike ? fleet.strike
-                                       : (flying ? fleet.lifterFlight : fleet.lifter);
+        kind == AircraftKind::Fighter    ? (flying ? fleet.fighterFlight : fleet.fighter)
+        : kind == AircraftKind::Recon    ? (flying ? fleet.reconFlight : fleet.recon)
+        : kind == AircraftKind::Strike   ? fleet.strike
+        : state == AircraftState::Parked ? fleet.lifter
+                                         : fleet.lifterBody;
     auto root = SpawnPart(world, body, at, parent);
-    if (!root || root.Value().IsNull()) {
-        return root;
+    if (!root) {
+        return Made::Failure(root.Error());
     }
 
+    SkyCarrierRig rig;
+    rig.root = root.Value();
+    if (rig.root.IsNull()) {
+        return Made::Success(rig);
+    }
+
+    rocks::Result<void> fitted = rocks::Result<void>::Success();
     if (kind == AircraftKind::Fighter && flying) {
-        if (auto burning = SpawnExhaust(world, fleet, SkyCarrierFighterNozzles, FighterFlameScale,
-                                        FighterHazeScale, root.Value());
-            !burning) {
-            return rocks::Result<rocks::ObjectHandle>::Failure(burning.Error());
+        rig.airframe = SkyCarrierAirframe::Fighter;
+        fitted = SpawnJoints(world, SkyCarrierFighterJoints, fleet.fighterJoints, rig);
+        if (fitted) {
+            fitted = SpawnExhaust(world, fleet, SkyCarrierFighterNozzles, FighterFlameScale,
+                                  FighterHazeScale, rig);
         }
-    }
+    } else if (kind == AircraftKind::Lifter) {
+        fitted = SpawnFans(world, flying ? fleet.upperFanSpin : fleet.upperFan,
+                           flying ? fleet.lowerFanSpin : fleet.lowerFan, SkyCarrierLifterFans,
+                           rig.root, flying ? LifterFanRate : 0.0);
+        if (fitted && state != AircraftState::Parked) {
+            rig.airframe = SkyCarrierAirframe::Lifter;
+            fitted = SpawnJoints(world, SkyCarrierLifterJoints, fleet.lifterJoints, rig);
+            if (fitted) {
+                fitted = SpawnRams(world, fleet, rig);
+            }
+        }
 
-    if (kind == AircraftKind::Lifter) {
-        auto fitted = SpawnFans(world, flying ? fleet.upperFanSpin : fleet.upperFan,
-                                flying ? fleet.lowerFanSpin : fleet.lowerFan, SkyCarrierLifterFans,
-                                root.Value(), flying ? LifterFanRate : 0.0);
         if (fitted && flying) {
             fitted = SpawnExhaust(world, fleet, SkyCarrierLifterNozzles, LifterFlameScale,
-                                  LifterHazeScale, root.Value());
+                                  LifterHazeScale, rig);
         }
-
-        if (!fitted) {
-            return rocks::Result<rocks::ObjectHandle>::Failure(fitted.Error());
-        }
-    }
-
-    if (kind == AircraftKind::Recon) {
+    } else if (kind == AircraftKind::Recon) {
         const SkyCarrierOffset& shaft = SkyCarrierReconPropeller;
         auto propeller =
             SpawnPart(world, fleet.propeller, Placed(rocks::Vec3d(shaft.x, shaft.y, shaft.z)),
-                      root.Value(), rocks::Rotator<double>(0.0, 0.0, flying ? PropellerRate : 0.0));
+                      rig.root, rocks::Rotator<double>(0.0, 0.0, flying ? PropellerRate : 0.0));
         if (!propeller) {
-            return propeller;
+            fitted = Fail(propeller.Error());
         }
-
-        return root;
-    }
-
-    if (kind == AircraftKind::Strike) {
+    } else if (kind == AircraftKind::Strike) {
         // 네 로터는 이웃끼리 반대로 돈다.
         double turn = 1.0;
         for (const SkyCarrierOffset& hub : SkyCarrierStrikeRotors) {
-            auto rotor = SpawnPart(
-                world, fleet.rotor, Placed(rocks::Vec3d(hub.x, hub.y, hub.z)), root.Value(),
-                rocks::Rotator<double>(0.0, flying ? DroneRotorRate * turn : 0.0, 0.0));
+            auto rotor =
+                SpawnPart(world, fleet.rotor, Placed(rocks::Vec3d(hub.x, hub.y, hub.z)), rig.root,
+                          rocks::Rotator<double>(0.0, flying ? DroneRotorRate * turn : 0.0, 0.0));
             if (!rotor) {
-                return rotor;
+                return Made::Failure(rotor.Error());
             }
 
             turn = hub.y > 0.0f ? turn : -turn;
         }
     }
 
-    return root;
+    return fitted ? Made::Success(rig) : Made::Failure(fitted.Error());
 }
 
+// 갑판에 세운다. posable번 기체는 부품이 움직이고 motion이 다룬다.
 template <rocks::usize Count>
 rocks::Result<void> SpawnParked(rocks::World& world, const Fleet& fleet, AircraftKind kind,
-                                const SkyCarrierSpot (&spots)[Count],
-                                rocks::ObjectHandle ship) noexcept {
-    for (const SkyCarrierSpot& spot : spots) {
-        auto parked = SpawnAircraft(world, fleet, kind,
-                                    Placed(rocks::Vec3d(spot.x, spot.y, spot.z),
-                                           rocks::Rotator<double>(spot.pitch, spot.yaw, 0.0)),
-                                    ship, false);
+                                const SkyCarrierSpot (&spots)[Count], rocks::ObjectHandle ship,
+                                rocks::ObjectHandle motion = {},
+                                rocks::usize posable = Count) noexcept {
+    static_assert(Count > 0);
+    for (rocks::usize index = 0; index < Count; ++index) {
+        const SkyCarrierSpot& spot = spots[index];
+        auto parked =
+            SpawnAircraft(world, fleet, kind,
+                          Placed(rocks::Vec3d(spot.x, spot.y, spot.z),
+                                 rocks::Rotator<double>(spot.pitch, spot.yaw, 0.0)),
+                          ship, index == posable ? AircraftState::Posable : AircraftState::Parked);
         if (!parked) {
             return Fail(parked.Error());
+        }
+
+        if (index != posable || parked.Value().root.IsNull()) {
+            continue;
+        }
+
+        rocks::Result<void> added =
+            world.With<SkyCarrierMotion>(motion, [&parked](SkyCarrierMotion& value) noexcept {
+                return value.AddParked(parked.Value());
+            });
+        if (!added) {
+            return added;
         }
     }
 
@@ -601,14 +613,16 @@ rocks::Result<void> AddShipSounds(rocks::World& world, rocks::ObjectHandle sound
     return rocks::Result<void>::Success();
 }
 
-// 나는 기체 하나의 소리다. ownAircraft는 투어에서 조종석이 실리는 강습기다.
+// 나는 기체 하나의 소리다. ownAircraft는 투어에서 조종석이 실리는 강습기, leaps는 링 코스의 끝에서
+// 도약하는 전투기다.
 rocks::Result<void> AddAircraftSound(rocks::World& world, rocks::ObjectHandle sound,
                                      AircraftKind kind, rocks::ObjectHandle root, float volume,
-                                     bool ownAircraft = false) noexcept {
+                                     bool ownAircraft = false, bool leaps = false) noexcept {
     SkyCarrierSoundSource source;
     source.root = root;
     source.volume = volume;
     source.ownAircraft = ownAircraft;
+    source.leaps = leaps;
     if (kind == AircraftKind::Recon) {
         const SkyCarrierOffset& shaft = SkyCarrierReconPropeller;
         source.kind = SkyCarrierSoundKind::Rotor;
@@ -687,10 +701,10 @@ rocks::Result<void> SpawnRings(rocks::World& world, const rocks::AssetManager& m
     const rocks::AssetId ahead = FindAsset(manager, RingAheadPath);
     const rocks::AssetId next = FindAsset(manager, RingNextPath);
     const rocks::AssetId passed = FindAsset(manager, RingPassedPath);
-    for (rocks::uint32 index = 0; index < SkyCarrierCourseRings + 2; ++index) {
-        const rocks::AssetId mesh = index < SkyCarrierCourseRings    ? ahead
-                                    : index == SkyCarrierCourseRings ? next
-                                                                     : passed;
+    for (rocks::uint32 index = 0; index < SkyCarrierRingSlots; ++index) {
+        const rocks::AssetId mesh = index < SkyCarrierCourseRings     ? ahead
+                                    : index + 2 < SkyCarrierRingSlots ? next
+                                                                      : passed;
         auto root = SpawnPart(world, mesh, Placed(ShipOrigin));
         if (!root) {
             return Fail(root.Error());
@@ -699,6 +713,34 @@ rocks::Result<void> SpawnRings(rocks::World& world, const rocks::AssetManager& m
         rocks::Result<void> added =
             world.With<SkyCarrierMotion>(motion, [&root](SkyCarrierMotion& value) noexcept {
                 return value.AddRing(root.Value());
+            });
+        if (!added) {
+            return added;
+        }
+    }
+
+    return rocks::Result<void>::Success();
+}
+
+// 도약의 파동 고리와 수증기 원뿔을 둔다. 메시가 없으면 그것만 뺀다.
+rocks::Result<void> SpawnBoost(rocks::World& world, const rocks::AssetManager& manager,
+                               rocks::ObjectHandle motion) noexcept {
+    const rocks::AssetId wave = FindAsset(manager, ShockWavePath);
+    const rocks::AssetId vapor = FindAsset(manager, VaporConePath);
+    for (rocks::usize index = 0; index <= SkyCarrierBoost::Waves; ++index) {
+        const bool last = index == SkyCarrierBoost::Waves;
+        auto mesh = SpawnPart(world, last ? vapor : wave, Placed(ShipOrigin));
+        if (!mesh) {
+            return Fail(mesh.Error());
+        }
+
+        if (mesh.Value().IsNull()) {
+            continue;
+        }
+
+        auto added =
+            world.With<SkyCarrierMotion>(motion, [&mesh, last](SkyCarrierMotion& value) noexcept {
+                return last ? value.SetBoostVapor(mesh.Value()) : value.AddBoostWave(mesh.Value());
             });
         if (!added) {
             return added;
@@ -746,29 +788,61 @@ rocks::Result<rocks::ObjectHandle> SpawnShipAndAircraft(rocks::World& world,
         return Made::Failure(sounding.Error());
     }
 
-    const Fleet fleet{FindAsset(manager, FighterFlamePath),
-                      FindAsset(manager, FighterHazePath),
-                      FindAsset(manager, FighterPath),
-                      FindAsset(manager, FighterFlightPath),
-                      FindAsset(manager, ReconPath),
-                      FindAsset(manager, ReconFlightPath),
-                      FindAsset(manager, PropellerPath),
-                      FindAsset(manager, StrikePath),
-                      FindAsset(manager, RotorPath),
-                      FindAsset(manager, LifterPath),
-                      FindAsset(manager, LifterFlightPath),
-                      FindAsset(manager, UpperFanPath),
-                      FindAsset(manager, LowerFanPath),
-                      upper,
-                      lower};
+    Fleet fleet{FindAsset(manager, FighterFlamePath),
+                FindAsset(manager, FighterHazePath),
+                FindAsset(manager, FighterPath),
+                FindAsset(manager, FighterFlightPath),
+                FindAsset(manager, ReconPath),
+                FindAsset(manager, ReconFlightPath),
+                FindAsset(manager, PropellerPath),
+                FindAsset(manager, StrikePath),
+                FindAsset(manager, RotorPath),
+                FindAsset(manager, LifterPath),
+                FindAsset(manager, LifterBodyPath),
+                FindAsset(manager, UpperFanPath),
+                FindAsset(manager, LowerFanPath),
+                upper,
+                lower,
+                {},
+                {},
+                {},
+                {}};
+    for (rocks::usize index = 0;
+         index < sizeof(SkyCarrierFighterJoints) / sizeof(SkyCarrierFighterJoints[0]); ++index) {
+        fleet.fighterJoints[index] = FindPart(manager, SkyCarrierFighterJoints[index].mesh);
+    }
+
+    for (rocks::usize index = 0;
+         index < sizeof(SkyCarrierLifterJoints) / sizeof(SkyCarrierLifterJoints[0]); ++index) {
+        fleet.lifterJoints[index] = FindPart(manager, SkyCarrierLifterJoints[index].mesh);
+    }
+
+    for (rocks::usize index = 0;
+         index < sizeof(SkyCarrierLifterRams) / sizeof(SkyCarrierLifterRams[0]); ++index) {
+        fleet.sleeves[index] = FindPart(manager, SkyCarrierLifterRams[index].sleeve);
+        fleet.rods[index] = FindPart(manager, SkyCarrierLifterRams[index].rod);
+    }
+
+    auto motion = world.SpawnActorDeferred<SkyCarrierMotion>();
+    if (!motion) {
+        return Made::Failure(motion.Error());
+    }
+
+    if (auto set = world.With<SkyCarrierMotion>(
+            motion.Value(),
+            [&ship](SkyCarrierMotion& value) noexcept { value.SetShip(ship.Value(), ShipOrigin); });
+        !set) {
+        return Made::Failure(set.Error());
+    }
+
     if (auto parked = SpawnParked(world, fleet, AircraftKind::Fighter, SkyCarrierParkedFighters,
                                   ship.Value());
         !parked) {
         return Made::Failure(parked.Error());
     }
 
-    if (auto parked =
-            SpawnParked(world, fleet, AircraftKind::Lifter, SkyCarrierParkedLifters, ship.Value());
+    if (auto parked = SpawnParked(world, fleet, AircraftKind::Lifter, SkyCarrierParkedLifters,
+                                  ship.Value(), motion.Value(), RampLifter);
         !parked) {
         return Made::Failure(parked.Error());
     }
@@ -789,18 +863,6 @@ rocks::Result<rocks::ObjectHandle> SpawnShipAndAircraft(rocks::World& world,
         return Made::Failure(emblems.Error());
     }
 
-    auto motion = world.SpawnActorDeferred<SkyCarrierMotion>();
-    if (!motion) {
-        return Made::Failure(motion.Error());
-    }
-
-    if (auto set = world.With<SkyCarrierMotion>(
-            motion.Value(),
-            [&ship](SkyCarrierMotion& value) noexcept { value.SetShip(ship.Value(), ShipOrigin); });
-        !set) {
-        return Made::Failure(set.Error());
-    }
-
     for (const FlyingAircraft& flying : FlyingAircrafts) {
         SkyCarrierPath path;
         path.center = ShipOrigin + Offset(flying.center);
@@ -813,24 +875,25 @@ rocks::Result<rocks::ObjectHandle> SpawnShipAndAircraft(rocks::World& world,
         const SkyCarrierPose start = SkyCarrierPoseAt(path, 0.0);
         rocks::Transform at = Placed(start.location);
         at.rotation = start.rotation;
-        auto root = SpawnAircraft(world, fleet, flying.kind, at, rocks::ObjectHandle{}, true);
-        if (!root) {
-            return Made::Failure(root.Error());
+        auto rig = SpawnAircraft(world, fleet, flying.kind, at, rocks::ObjectHandle{},
+                                 AircraftState::Flying);
+        if (!rig) {
+            return Made::Failure(rig.Error());
         }
 
-        if (root.Value().IsNull()) {
+        if (rig.Value().root.IsNull()) {
             continue;
         }
 
         rocks::Result<void> added = world.With<SkyCarrierMotion>(
-            motion.Value(), [&root, &path](SkyCarrierMotion& value) noexcept {
-                return value.AddAircraft(root.Value(), path);
+            motion.Value(), [&rig, &path](SkyCarrierMotion& value) noexcept {
+                return value.AddAircraft(rig.Value(), path);
             });
         if (added) {
             const float volume = flying.kind == AircraftKind::Fighter ? FighterVolume
                                  : flying.kind == AircraftKind::Recon ? ReconVolume
                                                                       : StrikeVolume;
-            added = AddAircraftSound(world, sound, flying.kind, root.Value(), volume);
+            added = AddAircraftSound(world, sound, flying.kind, rig.Value().root, volume);
         }
 
         if (!added) {
@@ -839,23 +902,23 @@ rocks::Result<rocks::ObjectHandle> SpawnShipAndAircraft(rocks::World& world,
     }
 
     for (rocks::uint32 wing = 0; wing < SkyCarrierFlybyWings; ++wing) {
-        auto root = SpawnAircraft(world, fleet, AircraftKind::Fighter, Placed(ShipOrigin),
-                                  rocks::ObjectHandle{}, true);
-        if (!root) {
-            return Made::Failure(root.Error());
+        auto rig = SpawnAircraft(world, fleet, AircraftKind::Fighter, Placed(ShipOrigin),
+                                 rocks::ObjectHandle{}, AircraftState::Flying);
+        if (!rig) {
+            return Made::Failure(rig.Error());
         }
 
-        if (root.Value().IsNull()) {
+        if (rig.Value().root.IsNull()) {
             break;
         }
 
         rocks::Result<void> added =
-            world.With<SkyCarrierMotion>(motion.Value(), [&root](SkyCarrierMotion& value) noexcept {
-                return value.AddFlyby(root.Value());
+            world.With<SkyCarrierMotion>(motion.Value(), [&rig](SkyCarrierMotion& value) noexcept {
+                return value.AddFlyby(rig.Value());
             });
         if (added) {
-            added =
-                AddAircraftSound(world, sound, AircraftKind::Fighter, root.Value(), FlybyVolume);
+            added = AddAircraftSound(world, sound, AircraftKind::Fighter, rig.Value().root,
+                                     FlybyVolume);
         }
 
         if (!added) {
@@ -866,23 +929,31 @@ rocks::Result<rocks::ObjectHandle> SpawnShipAndAircraft(rocks::World& world,
     // 출격 장면의 기체다: 강습기와 앞서 나는 전투기들(SkyCarrierSortieAt의 번호 순서).
     for (rocks::uint32 index = 0; index < SkyCarrierSortieAircraft; ++index) {
         const AircraftKind kind = index == 0 ? AircraftKind::Lifter : AircraftKind::Fighter;
-        auto root =
-            SpawnAircraft(world, fleet, kind, Placed(ShipOrigin), rocks::ObjectHandle{}, true);
-        if (!root) {
-            return Made::Failure(root.Error());
+        auto rig = SpawnAircraft(world, fleet, kind, Placed(ShipOrigin), rocks::ObjectHandle{},
+                                 AircraftState::Flying);
+        if (!rig) {
+            return Made::Failure(rig.Error());
         }
 
         rocks::Result<void> added =
-            world.With<SkyCarrierMotion>(motion.Value(), [&root](SkyCarrierMotion& value) noexcept {
-                return value.AddSortie(root.Value());
+            world.With<SkyCarrierMotion>(motion.Value(), [&rig](SkyCarrierMotion& value) noexcept {
+                return value.AddSortie(rig.Value());
             });
-        if (added && !root.Value().IsNull()) {
-            added = AddAircraftSound(world, sound, kind, root.Value(),
-                                     index == 0 ? LifterVolume : FlybyVolume, index == 0);
+        if (added && !rig.Value().root.IsNull()) {
+            added =
+                AddAircraftSound(world, sound, kind, rig.Value().root,
+                                 index == 0 ? LifterVolume : FlybyVolume, index == 0, index == 1);
         }
 
         if (!added) {
             return Made::Failure(added.Error());
+        }
+
+        if (index == 0 && !rig.Value().root.IsNull()) {
+            auto lamp = SpawnLamp(world, CockpitLamp, CockpitLampAt, rig.Value().root);
+            if (!lamp) {
+                return Made::Failure(lamp.Error());
+            }
         }
     }
 
@@ -892,6 +963,10 @@ rocks::Result<rocks::ObjectHandle> SpawnShipAndAircraft(rocks::World& world,
 
     if (auto course = SpawnRings(world, manager, motion.Value()); !course) {
         return Made::Failure(course.Error());
+    }
+
+    if (auto boost = SpawnBoost(world, manager, motion.Value()); !boost) {
+        return Made::Failure(boost.Error());
     }
 
     if (auto finished = world.FinishSpawning(motion.Value()); !finished) {
@@ -961,8 +1036,14 @@ rocks::Result<void> SpawnClouds(rocks::World& world, const rocks::AssetManager& 
     return world.FinishSpawning(clouds.Value());
 }
 
+// 장면을 비추는 것 가운데 다른 액터가 바꾸는 컴포넌트다.
+struct Lighting {
+    rocks::ObjectHandle skyLight;
+    rocks::ObjectHandle effects;
+};
+
 // 대기, 해, 하늘빛, 화면 효과다.
-rocks::Result<void> SpawnLighting(rocks::World& world) noexcept {
+rocks::Result<void> SpawnLighting(rocks::World& world, Lighting& made) noexcept {
     if (auto sky = world.SpawnActor<rocks::SkyAtmosphere>(
             rocks::SpawnParams::At(rocks::Transform::Identity()));
         !sky) {
@@ -1035,6 +1116,7 @@ rocks::Result<void> SpawnLighting(rocks::World& world) noexcept {
         return Fail(skyRoot.Error());
     }
 
+    made.skyLight = skyRoot.Value();
     rocks::Result<void> captured = world.With<rocks::SkyLightComponent>(
         skyRoot.Value(), [](rocks::SkyLightComponent& light) noexcept {
             if (auto real = light.SetRealTimeCapture(true); !real) {
@@ -1061,6 +1143,7 @@ rocks::Result<void> SpawnLighting(rocks::World& world) noexcept {
         return Fail(post.Error());
     }
 
+    made.effects = post.Value();
     rocks::PostProcessSettings settings;
     settings.overrideAutoExposureBias = true;
     settings.autoExposureBias = 0.6f;
@@ -1128,8 +1211,9 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
         return Fail(spawned.Error());
     }
 
-    if (auto lighting = SpawnLighting(world); !lighting) {
-        return lighting;
+    Lighting lighting;
+    if (auto lit = SpawnLighting(world, lighting); !lit) {
+        return lit;
     }
 
     if (auto clouds = SpawnClouds(world, *manager); !clouds) {
@@ -1170,6 +1254,12 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
     // 장면의 높이로 보이지 않는다.
     if (auto ordered = world.AddTickPrerequisite({ship.Value()}, {camera.Value()}); !ordered) {
         return ordered;
+    }
+
+    if (auto tunnel = SpawnSkyCarrierTunnel(world, *manager, ShipOrigin, camera.Value(),
+                                            lighting.effects, lighting.skyLight);
+        !tunnel) {
+        return tunnel;
     }
 
     if (auto set = world.With<SkyCarrierSound>(sound.Value(),

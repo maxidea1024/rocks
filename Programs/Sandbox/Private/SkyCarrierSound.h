@@ -28,6 +28,8 @@ struct SkyCarrierSoundSource {
     // 투어의 출격 장면에서 조종석이 실린 기체(강습기)인가다: 이함 때 추력이 서서히 오르고, 조종사
     // 시점에서는 기체를 타고 들린다.
     bool ownAircraft = false;
+    // 링 코스의 끝에서 도약하는 기체(0번)인가다: 점화에 맞춰 추력이 잦아들었다 솟는다.
+    bool leaps = false;
 };
 
 // 공중 항모 데모의 소리를 내는 Actor다(Docs/Design/SkyCarrierDemo.ko.md "소리"). 프레임마다 음원을
@@ -61,15 +63,18 @@ public:
     void OnDestroy(rocks::EndPlayReason reason) noexcept override;
 
 private:
+    // 아직 보내지 않은 값이다. 어떤 파라미터도 이만큼 작지 않다.
+    static constexpr float Unsent = -1.0e6f;
+
     // 재생 하나와 마지막에 보낸 값이다(같은 값은 다시 보내지 않는다).
     struct Voice {
         rocks::PlaybackHandle playback;
-        float volume = -1.0f;
-        float pitch = -1.0f;
-        float cutoff = -1.0f;
+        float volume = Unsent;
+        float pitch = Unsent;
+        float cutoff = Unsent;
         // 그래프 파라미터 둘이다(Power·Behind 또는 Strength·Cloud).
-        float first = -1.0f;
-        float second = -1.0f;
+        float first = Unsent;
+        float second = Unsent;
     };
 
     struct Emitter {
@@ -88,6 +93,8 @@ private:
         double launchSeconds = -1.0;
         // 링 코스면 그 구간의 시각(초), 아니면 음수다.
         double courseSeconds = -1.0;
+        // 터널 장면이면 그 구간의 시각(초), 아니면 음수다.
+        double tunnelSeconds = -1.0;
     };
 
     void Start(const SkyCarrierSounds& sounds) noexcept;
@@ -107,6 +114,11 @@ private:
     Voice wind_;
     Voice cockpit_;
     Voice blast_;
+    // 링 굉음의 화음과 가락으로 마지막에 보낸 음이다.
+    float blastChord_ = Unsent;
+    float blastNote_ = Unsent;
+    // 소리를 틀기 시작했다. 오디오 장치가 없으면 거짓으로 남는다.
+    bool started_ = false;
     rocks::Vec3d origin_;
     rocks::ObjectHandle tour_;
     bool failed_ = false;

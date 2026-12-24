@@ -6,7 +6,7 @@ and the exported meshes. Every texture is imported once; the mesh slots get inst
 ids come from the names, so a rebuild gives the same assets.
 
 Usage:   python make_carrier_content.py [--skip-import] [--only=<text>]   (--only reruns the steps whose path has the text)
-Needs:   numpy, Pillow, Textures/ (make_textures.py, make_fighter_textures.py), Export/ (Blender: stage_export.py),
+Needs:   numpy, Pillow, Textures/ (make_textures.py, make_fighter_textures.py, make_hud_letters.py), Export/ (Blender: stage_export.py),
          RocksCommandlet (ROCKS_COMMANDLET, or the Debug build of this repository).
 """
 import ast
@@ -27,20 +27,27 @@ PROJECT = HERE.parent
 REPO = HERE.parents[3]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(REPO / "Programs/Sandbox/TestContent/Sources/Showcase"))
-from make_showcase import Graph, asset_id, param_id, write_glb  # noqa: E402  (the shared material graph writer)
+import cockpit_displays  # noqa: E402
+import tunnel_path  # noqa: E402
+from make_showcase import (Graph, ABS_SINE_MEAN, CARBON_WEAVE_DETAIL, asset_id, band_limit, param_id,  # noqa: E402  (the shared material
+                           pattern_fade, write_glb)                                                            # graph writer)
 
 ROOT = "/Game/SkyCarrier"
 TOOL = os.environ.get("ROCKS_COMMANDLET", str(REPO / "out/dotnet-windows-commandlet-debug/bin/RocksCommandlet.exe"))
 SETS = ("Hull", "Deck", "Mech", "Rim", "Fighter", "Skin", "Drone", "Lifter")
-MESHES = ("SM_SkyCarrier", "SM_LiftFan_Upper", "SM_LiftFan_Lower", "SM_CarrierTurret", "SM_CarrierTurret_Guns", "SM_CarrierFighter", "SM_CarrierFighter_Flight",
-          "SM_ReconDrone", "SM_ReconDrone_Flight",
-          "SM_ReconDrone_Propeller", "SM_StrikeDrone", "SM_StrikeDrone_Rotor", "SM_AssaultLifter", "SM_AssaultLifter_Flight")
+# The aircraft come in one piece for the deck and in parts for flight: every exported file of these names is a mesh.
+AIRCRAFT = ("SM_CarrierFighter", "SM_ReconDrone", "SM_StrikeDrone", "SM_AssaultLifter")
+MESHES = ("SM_SkyCarrier", "SM_LiftFan_Upper", "SM_LiftFan_Lower", "SM_CarrierTurret", "SM_CarrierTurret_Guns",
+          *(p.stem for p in sorted((HERE / "Export").glob("SM_Tunnel_*.glb"))),
+          *(p.stem for a in AIRCRAFT for p in sorted((HERE / "Export").glob(a + "*.glb"))))
 # Jet flames: one generated mesh, imported once per look. core and edge colour, brightness, shock diamonds per length.
 FLAMES = {"Ship": ((0.55, 0.85, 1.0), (0.05, 0.24, 1.0), 9.0, 5.0), "Fighter": ((1.0, 0.86, 0.66), (0.95, 0.26, 0.05), 11.0, 7.0)}
 # Heat haze behind each nozzle: how far (metres) the strongest eddies shift what is behind them.
 HAZE = {"Ship": 4.0, "Fighter": 0.8}
 # Turning lift fans: the blades are smeared into a disc. pitch hand of each rotor, as in stage_airframe.py rotor().
 SPINS = {"Upper": 1, "Lower": -1}
+# The letters of the cockpit instruments.
+CONDENSED_FONT = REPO / "Engine/Source/ThirdParty/TestFontRoboto/roboto-3-classic-v3.016/hinted/static/RobotoCondensed-Bold.ttf"
 ROTOR_RADIUS, ROTOR_HUB = 7.0, 7.0 * .28
 # Rings of the flight course: colour and brightness of each state.
 RINGS = {"Ahead": ((0.03, 0.42, 1.0), 5.0), "Next": ((1.0, 0.36, 0.02), 9.0), "Passed": ((0.05, 1.0, 0.22), 14.0)}
@@ -111,6 +118,7 @@ def cloud_textures():
     heads = stretch(.6 * worley(rng, WEATHER, 12, 2) + .4 * worley(rng, WEATHER, 25, 2))
     Image.fromarray((np.stack([smooth_noise(rng, WEATHER, 1, 14, 2, 1.0), towers, heads], -1).clip(0, 1) * 255 + .5).astype(np.uint8)
                     ).save(HERE / "Textures/T_CloudWeather.png")
+    Image.fromarray(np.dstack([(tunnel_path.cloud_mask() * 255 + .5).astype(np.uint8)] * 3)).save(HERE / "Textures/T_CloudTunnel.png")
 
 
 # --- generated meshes -------------------------------------------------------------------------------------------------
@@ -162,6 +170,27 @@ def haze_mesh():
             a = i * (around + 1) + j
             indices += [a, a + 1, a + around + 1, a + 1, a + around + 2, a + around + 1]
     write_glb(HERE / "Export/SM_JetHaze.glb", "SM_JetHaze", positions, normals, uvs, indices)
+
+
+def boost_meshes():
+    """The leap at the end of the course: a square that carries the pressure wave (one metre in radius, it looks at the viewer)
+    and the cone of vapour round the aircraft, one metre long and wide, open towards the stern."""
+    corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    write_glb(HERE / "Export/SM_ShockWave.glb", "SM_ShockWave", [(x, y, 0.0) for x, y in corners], [(0.0, 0.0, 1.0)] * 4,
+              [(.5 + .5 * x, .5 + .5 * y) for x, y in corners], [0, 1, 2, 0, 2, 3])
+    around, along = 64, 20
+    positions, normals, uvs, indices = [], [], [], []
+    for i in range(along + 1):
+        t = i / along
+        r, slope = .12 + .88 * t ** .7, math.atan(.88 * .7 * max(t, .05) ** -.3)
+        for j in range(around + 1):
+            c, d = math.cos(math.tau * j / around), math.sin(math.tau * j / around)
+            positions.append((r * c, r * d, t)); normals.append((c * math.cos(slope), d * math.cos(slope), -math.sin(slope))); uvs.append((t, j / around))
+    for i in range(along):
+        for j in range(around):
+            a = i * (around + 1) + j
+            indices += [a, a + 1, a + around + 1, a + 1, a + around + 2, a + around + 1]
+    write_glb(HERE / "Export/SM_VaporCone.glb", "SM_VaporCone", positions, normals, uvs, indices)
 
 
 def facing(positions, normals, triangle):
@@ -272,29 +301,6 @@ def ring_mesh():
     write_glb(HERE / "Export/SM_CourseRing.glb", "SM_CourseRing", positions, normals, uvs, indices)
 
 
-# Pictures of the course display: name, text, height of the letters. One atlas, white on clear, tinted where it is drawn.
-HUD_FONT = REPO / "Engine/Source/ThirdParty/TestFontRoboto/roboto-3-classic-v3.016/hinted/static"
-HUD_ATLAS = (1024, 512)
-
-
-def hud_texture():
-    """T_CourseHud: a row of digits in cells of 64 x 88, then the words. SkyCarrierCourseHud.cpp holds the same places."""
-    from PIL import ImageDraw, ImageFont
-    sheet = Image.new("L", HUD_ATLAS, 0)
-    draw = ImageDraw.Draw(sheet)
-    digits = ImageFont.truetype(str(HUD_FONT / "Roboto-BoldItalic.ttf"), 84)
-    small, large = (ImageFont.truetype(str(HUD_FONT / "Roboto-BoldItalic.ttf"), size) for size in (44, 116))
-    for i, letter in enumerate("0123456789:./+-"):
-        draw.text((i * 64 + 32, 44), letter, fill=255, font=digits, anchor="mm")
-    for (x, y), text in (((0, 96), "RING"), ((160, 96), "TIME"), ((320, 96), "SCORE"), ((512, 96), "KM/H"), ((672, 96), "SKY COURSE")):
-        draw.text((x + 4, y + 28), text, fill=255, font=small, anchor="lm")
-    draw.text((8, 160 + 64), "COURSE CLEAR", fill=255, font=large, anchor="lm")
-    draw.text((8, 296 + 64), "GO!", fill=255, font=large, anchor="lm")
-    draw.text((264, 296 + 64), "PERFECT", fill=255, font=large, anchor="lm")
-    white = Image.new("L", HUD_ATLAS, 255)
-    Image.merge("RGBA", (white, white, white, sheet)).save(HERE / "Textures/T_CourseHud.png")
-
-
 # --- materials ------------------------------------------------------------------------------------------------------
 
 def texture_param(g, name, default, coordinates, sampler):
@@ -340,7 +346,7 @@ def m_surface(g):
     g.surface("DefaultLit", BaseColor=base, Metallic=metallic,
               Roughness=g.op("Material.Clamp", "ClampProperties", {}, Input=rough, Min=0.08, Max=1.0), Specular=0.5,
               Normal=texture_param(g, "Normal", "T_Hull_Normal", uv, "Normal")["RGB"])
-    g.out(AmbientOcclusion=orm["R"])
+    g.out(AmbientOcclusion=g.mul(orm["R"], g.scalar_param("Occlusion", 1.0)))
     return "textured armour, deck and skin: tinted base colour, ORM, normal map, painted grime, large scale ageing, worn edges and rust", {}
 
 
@@ -350,6 +356,7 @@ def m_plain(g):
                                  g.add_(g.scalar_param("Roughness", 0.5), g.mul(dirt, 0.2)), dirt, g.uv())
     g.surface("DefaultLit", BaseColor=base, Metallic=metallic, Roughness=g.saturate(rough), Specular=0.5,
               EmissiveColor=g.mul(g.vector_param("Emissive", (0.0, 0.0, 0.0)), g.scalar_param("EmissiveStrength", 0.0)))
+    g.out(AmbientOcclusion=g.scalar_param("Occlusion", 1.0))
     return "one colour parts: paint, bare metal, rubber, lamps", {}
 
 
@@ -369,10 +376,24 @@ def m_emblem(g):
 
 
 def m_display(g):
-    picture = g.texture("T_CockpitDisplay", g.uv(), "Color")["RGB"]
-    g.surface("DefaultLit", BaseColor=(0.01, 0.012, 0.014), Metallic=0.0, Roughness=0.18, Specular=0.5,
-              EmissiveColor=g.mul(picture, g.scalar_param("Strength", 3.0)))
-    return "cockpit screens", {}
+    return cockpit_displays.display(g, asset_id)
+
+
+def m_hud(g):
+    return cockpit_displays.hud(g, asset_id)
+
+
+def m_carbon(g):
+    """Woven carbon under clear lacquer, as M_CarbonFiber of the showcase. The texture coordinate is in metres: one strand is 1 cm."""
+    uv = g.uv(100.0, 100.0)
+    cell, f = g.floor(uv), g.frac(uv)
+    parity = g.mul(g.frac(g.mul(g.add_(g.mask(cell, "r"), g.mask(cell, "g")), 0.5)), 2.0)
+    weave = g.lerp(g.abs_(g.sin(g.mul(g.mask(f, "g"), 3.0))), g.abs_(g.sin(g.mul(g.mask(f, "r"), 3.0))), parity)
+    weave = band_limit(g, weave, ABS_SINE_MEAN, pattern_fade(g, uv, CARBON_WEAVE_DETAIL, "rg"))
+    tint, dirt = grime(g)
+    g.surface("ClearCoat", BaseColor=g.mul(g.lerp((0.008, 0.008, 0.010), (0.080, 0.085, 0.090), weave), tint), Metallic=0.4,
+              Roughness=g.lerp(0.55, 0.3, weave), ClearCoat=1.0, ClearCoatRoughness=g.add_(0.04, g.mul(dirt, 0.25)))
+    return "carbon fibre of the cockpit and the hold", {}
 
 
 def m_clouds(g):
@@ -410,6 +431,19 @@ def m_clouds(g):
     puffs = g.mul(puffs, g.lerp(1.6, 1.0, beyond))
     surface = g.add_(depth, g.add_(lumps, g.add_(heads, puffs)))
     density = g.mul(g.saturate(g.div(surface, g.scalar_param("EdgeSoftness", 70.0))), g.smoothstep(0.0, 220.0, z))
+    # Small clouds on their own round the flight through the tunnel, flat below and round above. The map keeps them off the tubes.
+    # They stay where the tunnel is: in the wind they would form and dissolve at the edges of the map within seconds.
+    still = g.mul(world, 0.01)
+    at = g.div(g.sub(g.mul(g.mask(world, "rg"), 0.01), tunnel_path.CLOUDS_CORNER), tunnel_path.CLOUDS_SIZE)
+    aside = g.abs_(g.sub(at, 0.5))
+    allowed = g.mul(sample("T_CloudTunnel", at, "Texture2D")["R"], g.step(g.max_(g.mask(aside, "r"), g.mask(aside, "g")), 0.5))
+    height = g.sub(z, g.scalar_param("SmallCloudBase", 1830.0))
+    share = g.div(height, g.scalar_param("SmallCloudHeight", 230.0))
+    clump = g.add_(sample("TV_CloudErosion", g.mul(still, 1 / 1150))["R"], g.mul(g.sub(sample("TV_CloudErosion", g.mul(g.add_(still, 97.0), 1 / 260))["R"], 0.5), 0.30))
+    bar = g.add_(g.lerp(1.5, g.scalar_param("SmallCloudCover", 0.60), allowed), g.mul(g.power(g.saturate(share), 2.0), 0.45))
+    small = g.mul(g.saturate(g.mul(g.sub(clump, bar), 5.0)), g.smoothstep(0.0, 45.0, height))
+    density = g.max_(density, small)
+    coarse = g.max_(coarse, g.mul(g.step(0.004, allowed), g.mul(g.step(0.0, share), g.step(share, 1.0))))
     extinction = g.mul(density, g.scalar_param("Extinction", 0.022))
 
     fog = g.add("Material.SurfaceVolumetricFogCloud", "SurfaceVolumetricFogCloudProperties", {"emissiveOnly": False})
@@ -469,7 +503,7 @@ def m_haze(g):
     # The offset pin counts in 0.00023 screen widths per output pixel (UE), and the same air bends the picture less from farther
     # away. 2174 / output width turns metres at one metre distance into that unit at every resolution.
     metres = g.max_(g.mul(g.op("Material.PixelDepth"), 0.01), 1.0)
-    shift = g.scalar_param("Shift", 0.9)
+    shift = g.scalar_param("Shift", 0.45)
     unit = g.div(g.mul(view("ResolutionFraction"), 2174.0), g.mask(view("ViewSize"), "r"))
     reach = g.div(g.mul(shift, unit), metres)
     g.surface("Unlit", EmissiveColor=(0.0, 0.0, 0.0), Opacity=0.0)
@@ -487,6 +521,47 @@ def m_haze(g):
     g.out(Refraction=g.append(g.mul(push, g.mul(g.mul(amount, behind), reach)), 0.0))
     return "heat haze behind a jet nozzle", {"traits.blendMode": "Translucent", "traits.twoSided": True, "traits.usesDistortion": True, "traits.refractionMethod": "Offset2D",
             "traits.refractionDepthBias": 80.0}  # a pixel is never pushed onto something nearer than 80 * 80 / 2 cm behind the air
+
+
+def m_wave(g):
+    """A pressure wave seen face on: a ring that bends the picture outwards, with a weaker trough behind it. Shift is in metres.
+    Clouds have little to bend, so the squeezed air of the front also carries a thin band of mist."""
+    at = g.sub(g.mul(g.uv(), 2.0), 1.0)
+    radius = g.max_(g.length(at), 0.001)
+    def bell(middle, width):
+        x = g.div(g.sub(radius, middle), width)
+        return g.power(g.saturate(g.one_minus(g.mul(x, x))), 2.0)
+    push = g.sub(bell(0.74, 0.26), g.mul(bell(0.36, 0.22), 0.35))
+    # A pixel pushed off the screen is not bent at all, which shows as a cut: the push fades towards the edges of the picture.
+    screen = g.add("Material.ScreenPosition")["ViewportUV"]
+    edges = g.smoothstep(0.0, 0.12, g.min_(screen, g.one_minus(screen)))
+    inside = g.mul(g.mask(edges, "r"), g.mask(edges, "g"))
+    view = lambda name: g.add("Material.ViewProperty", "ViewPropertyProperties", {"property": name})["Property"]
+    metres = g.max_(g.mul(g.op("Material.PixelDepth"), 0.01), 1.0)
+    unit = g.div(g.mul(view("ResolutionFraction"), 2174.0), g.mask(view("ViewSize"), "r"))       # as in m_haze
+    # What flies in front of the wave or just behind it stays whole.
+    behind = g.saturate(g.div(g.sub(g.op("Material.SceneDepth", "SceneDepthProperties", {}), g.op("Material.PixelDepth")), 2500.0))
+    shred = g.texture("T_CloudWeather", g.add_(g.mul(at, 0.45), g.mul(g.time(), (0.11, 0.07))), "Masks")["R"]
+    front = g.mul(g.smoothstep(0.62, 0.84, radius), g.one_minus(g.smoothstep(0.84, 0.94, radius)))
+    g.surface("DefaultLit", BaseColor=(0.92, 0.94, 0.97), Metallic=0.0, Roughness=1.0, Specular=0.0,
+              Opacity=g.saturate(g.mul(g.mul(front, g.mul(behind, g.add_(g.mul(g.smoothstep(0.25, 0.75, shred), 0.4), 0.6))), g.scalar_param("Mist", 0.0))))
+    # The picture moves outwards when a pixel reads what lies further in.
+    offset = g.mul(g.mul(g.div(g.sub((0.0, 0.0), at), radius), g.mul(push, g.mul(behind, inside))), g.div(g.mul(g.scalar_param("Shift", 1.0), unit), metres))
+    g.out(Refraction=g.append(offset, 0.0))
+    return "pressure wave of the leap", {"traits.translucency.lightingMode": "VolumetricNonDirectional", "traits.blendMode": "Translucent", "traits.twoSided": True, "traits.usesDistortion": True, "traits.refractionMethod": "Offset2D",
+            "traits.refractionDepthBias": 80.0}
+
+
+def m_vapor(g):
+    """Vapour that the shock squeezes out of the air round the aircraft: densest in the middle of the cone, torn at its open end."""
+    u = g.mask(g.uv(), "r")
+    noise = g.texture("T_CloudWeather", g.add_(g.mul(g.uv(), (0.35, 2.0)), g.mul(g.time(), (-1.6, 0.0))), "Masks")["R"]
+    body = g.mul(g.smoothstep(0.0, 0.35, u), g.one_minus(g.smoothstep(0.45, 1.0, g.add_(u, g.mul(g.sub(noise, 0.5), 0.5)))))
+    soft = g.saturate(g.mul(g.one_minus(g.fresnel(1.0, 0.0)), 2.0))
+    g.surface("DefaultLit", BaseColor=(0.92, 0.94, 0.97), Metallic=0.0, Roughness=1.0, Specular=0.0,
+              Opacity=g.saturate(g.mul(g.mul(body, soft), g.scalar_param("Amount", 0.5))))
+    return "cone of vapour round the leaping aircraft", {"traits.blendMode": "Translucent", "traits.twoSided": True, "traits.applyCloudFogging": True,
+                                                         "traits.translucency.lightingMode": "VolumetricNonDirectional"}
 
 
 def m_rotor(g):
@@ -510,11 +585,11 @@ def m_course_ring(g):
     return "ring of the flight course", {}
 
 
-PARENTS = {"M_CarrierRotor": m_rotor, "M_CourseRing": m_course_ring, "M_JetFlame": m_flame, "M_JetHaze": m_haze, "M_CarrierSurface": m_surface, "M_CarrierPlain": m_plain, "M_CarrierCanopy": m_canopy, "M_CarrierEmblem": m_emblem, "M_CarrierDisplay": m_display, "M_CarrierClouds": m_clouds}
+PARENTS = {"M_CarrierRotor": m_rotor, "M_CourseRing": m_course_ring, "M_JetFlame": m_flame, "M_JetHaze": m_haze, "M_ShockWave": m_wave, "M_VaporCone": m_vapor, "M_CarrierSurface": m_surface, "M_CarrierPlain": m_plain, "M_CarrierCanopy": m_canopy, "M_CarrierEmblem": m_emblem, "M_CarrierDisplay": m_display, "M_CarrierHud": m_hud, "M_CarrierCarbon": m_carbon, "M_CarrierClouds": m_clouds}
 
 
 # slots that take a parent material as it is
-WHOLE = {"CanopyGlass": "M_CarrierCanopy", "CockpitDisplay": "M_CarrierDisplay"}
+WHOLE = {"CanopyGlass": "M_CarrierCanopy", "CockpitDisplay": "M_CarrierDisplay", "HudGlass": "M_CarrierHud", "Carbon": "M_CarrierCarbon"}
 
 
 def material_sources():
@@ -575,11 +650,12 @@ def imports(only):
         ("BaseColor", []), ("ORM", ["--compressionSettings=Masks", "--srgb=false"]),
         ("Normal", ["--compressionSettings=Normalmap", "--flipGreenChannel=true"]))]
     mask = ["--compressionSettings=Masks", "--srgb=false"]
-    textures += [("T_CloudWeather", mask), ("TV_CloudShape", mask + [f"--volume-tile={SHAPE}x{SHAPE}"]),
+    textures += [("T_CloudWeather", mask), ("T_CloudTunnel", mask + ["--mipGenSettings=NoMipmaps"]), ("TV_CloudShape", mask + [f"--volume-tile={SHAPE}x{SHAPE}"]),
                  ("TV_CloudErosion", mask + [f"--volume-tile={EROSION}x{EROSION}"])]
     textures += [("T_Wear_ORM", mask), ("T_RotorSpin_BaseColor", []), ("T_RotorSpin_ORM", mask),
                  ("T_CourseHud", ["--compressionSettings=EditorIcon", "--lodGroup=UI", "--mipGenSettings=NoMipmaps"])]
-    textures += [("T_Emblem_BaseColor", []), ("T_Emblem_ORM", mask), ("T_CockpitDisplay", [])]
+    textures += [("T_Emblem_BaseColor", []), ("T_Emblem_ORM", mask),
+                 ("T_CockpitGlyphs", ["--compressionSettings=Grayscale", "--srgb=false", "--mipGenSettings=NoMipmaps"])]
     for name, options in textures:
         path = f"{ROOT}/Textures/{name}"
         if wanted(path):
@@ -598,6 +674,8 @@ def imports(only):
         if slot in WHOLE or not wanted(f"{ROOT}/Materials/{name}"):
             continue
         fresh(f"{ROOT}/Materials/{name}")
+        # The sky light knows no walls: what stands inside the tunnel says itself that it does not see the sky.
+        shade = {"Occlusion": 0.04} if slot.startswith("Tunnel") else {}
         if slot == "SmokedGlass":
             run(instance(name, "M_CarrierCanopy", {"Opacity": 0.28}, {"Tint": tint}, {}))
         elif texture_set:
@@ -605,13 +683,13 @@ def imports(only):
             broad = 0 if texture_set in ("Fighter", "Lifter", "Rim") else 0.8          # one unwrapped sheet, not a tile
             mean = float(np.asarray(Image.open(HERE / f"Textures/T_{texture_set}_ORM.png"))[..., 1].mean() / 255)
             run(instance(name, "M_CarrierSurface", {"BroadStrength": broad, "BroadMean": round(mean, 4), "TileMetres": tile or 6.4,
-                                                       "EdgeWear": chips, "Rust": rust}, {"Tint": tint},
+                                                       "EdgeWear": chips, "Rust": rust, **shade}, {"Tint": tint},
                          {"BaseColor": f"T_{texture_set}_BaseColor", "Orm": f"T_{texture_set}_ORM", "OrmBroad": f"T_{texture_set}_ORM",
                           "Normal": f"T_{texture_set}_Normal"}))
         else:
             chips, rust = (0.0, 0.0) if emissive or slot in ("Glass", "Rubber") else WEAR[""]
             run(instance(name, "M_CarrierPlain", {"Metallic": metallic, "Roughness": roughness, "EmissiveStrength": strength,
-                                                  "EdgeWear": chips, "Rust": rust},
+                                                  "EdgeWear": chips, "Rust": rust, **shade},
                          {"Tint": tint, "Emissive": emissive or (0, 0, 0)}, {}))
     for name in MESHES:
         path = f"{ROOT}/Meshes/{name}"
@@ -629,6 +707,7 @@ def imports(only):
             for look, (core, edge, strength, diamonds) in FLAMES.items()}
     jets |= {f"JetHaze_{look}": ("M_JetHaze", {"Shift": shift}, {}) for look, shift in HAZE.items()}
     jets |= {f"CourseRing_{state}": ("M_CourseRing", {"Strength": strength}, {"Colour": colour}) for state, (colour, strength) in RINGS.items()}
+    jets |= {"ShockWave_Boost": ("M_ShockWave", {"Shift": 1.0, "Mist": 0.0}, {}), "VaporCone_Boost": ("M_VaporCone", {"Amount": 0.5}, {})}
     path = f"{ROOT}/Sounds/S_CarrierTheme"
     if wanted(path):
         # Three minutes of music: the cook compresses it to Opus and the game reads it in chunks while it plays. Late
@@ -657,16 +736,19 @@ def imports(only):
 
 
 def main():
+    if unknown := [a for a in sys.argv[1:] if a != "--skip-import" and not a.startswith("--only=")]:
+        sys.exit(f"make_carrier_content.py: unknown option {unknown[0]}\n{__doc__}")
     only = next((a.removeprefix("--only=") for a in sys.argv[1:] if a.startswith("--only=")), "")
     if not only or "Cloud" in only:
         cloud_textures()
     flame_mesh()
     haze_mesh()
+    boost_meshes()
     for name, hand in SPINS.items():
         spin_mesh(name, hand)
     spin_textures()
     ring_mesh()
-    hud_texture()
+    cockpit_displays.glyph_sheet(CONDENSED_FONT, HERE / "Textures/T_CockpitGlyphs.png")
     material_sources()
     if "--skip-import" in sys.argv:
         return
@@ -674,7 +756,7 @@ def main():
         inputs = [HERE / "Export" / f"{m}.glb" for m in MESHES]
         inputs += [HERE / f"Textures/T_{s}_{kind}.png" for s in SETS for kind in ("BaseColor", "ORM", "Normal")]
         inputs += [HERE / MUSIC]
-        inputs += [HERE / f"Textures/{t}.png" for t in ("T_Wear_ORM", "T_Emblem_BaseColor", "T_Emblem_ORM", "T_CockpitDisplay")]
+        inputs += [HERE / f"Textures/{t}.png" for t in ("T_Wear_ORM", "T_Emblem_BaseColor", "T_Emblem_ORM", "T_CourseHud")]
         if missing := [p.relative_to(HERE).as_posix() for p in inputs if not p.exists()]:
             sys.exit(f"make_carrier_content.py: run the Blender stages and texture scripts first, missing {', '.join(missing)}")
         shutil.rmtree(PROJECT / "Content/SkyCarrier", ignore_errors=True)

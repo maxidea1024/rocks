@@ -5,12 +5,16 @@
 
 namespace sandbox {
 
-// 공중 항모 데모의 카메라 투어 경로다(Docs/Design/SkyCarrierDemo.ko.md "카메라 투어"). 장면 여덟을
-// 차례로 돌고 장면이 바뀔 때 화면을 자른다. 마지막 셋은 출격이다(SkyCarrierSortie.h). 좌표는 항모
+// 공중 항모 데모의 카메라 투어 경로다(Docs/Design/SkyCarrierDemo.ko.md "카메라 투어"). 장면 아홉을
+// 차례로 돌고 장면이 바뀔 때 화면을 자른다. 마지막 넷은 출격이다(SkyCarrierSortie.h). 좌표는 항모
 // 원점 기준 cm다(+X 함수, +Y 우현).
 
 // 한 바퀴의 길이(초)다.
 double SkyCarrierTourLapSeconds() noexcept;
+
+// 투어 시작에서 seconds 뒤에 배경음악이 있어야 할 곡의 위치(초)다. 터널 장면부터는 터널의 길이만큼
+// 되돌아가 같은 마디를 다시 친다(SkyCarrierTunnel.h).
+double SkyCarrierMusicSecondsAt(double seconds) noexcept;
 
 // 투어 시작에서 seconds 뒤가 몇 번째 장면인지다(한 바퀴마다 되풀이한다).
 rocks::uint32 SkyCarrierTourShotAt(double seconds) noexcept;

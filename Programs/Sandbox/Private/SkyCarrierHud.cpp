@@ -5,9 +5,11 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Engine/Engine.h>
+#include <Platform/PlatformMath.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 #include <World/World.h>
@@ -20,97 +22,153 @@ using namespace rocks;
 
 inline constexpr LogCategory LogSkyCarrierHud{"Sandbox.SkyCarrierHud"};
 
-// 글자 그림(T_CourseHud)이다: 크기와, 숫자 한 칸의 크기(픽셀)다.
-constexpr float SheetWidth = 1024.0f;
-constexpr float SheetHeight = 512.0f;
-constexpr float CellWidth = 64.0f;
-constexpr float CellHeight = 88.0f;
-constexpr char HudDigits[] = "0123456789:./+-";
-constexpr int32 DigitPieces = static_cast<int32>(sizeof(HudDigits)) - 1;
-
-// 숫자 다음의 조각(낱말)이 그림에서 차지하는 자리(픽셀)다.
-struct Piece {
-    float x;
-    float y;
-    float width;
-    float height;
-};
-
-enum HudWord : int32 {
-    RingWord = DigitPieces,
-    TimeWord,
-    ScoreWord,
-    SpeedWord,
-    TitleWord,
-    ClearWord,
-    GoWord
-};
-
-constexpr Piece Words[] = {{0.0f, 96.0f, 112.0f, 56.0f},   {160.0f, 96.0f, 112.0f, 56.0f},
-                           {320.0f, 96.0f, 144.0f, 56.0f}, {512.0f, 96.0f, 120.0f, 56.0f},
-                           {672.0f, 96.0f, 264.0f, 56.0f}, {0.0f, 160.0f, 824.0f, 128.0f},
-                           {0.0f, 296.0f, 212.0f, 128.0f}};
-
-Piece PieceAt(int32 index) noexcept {
-    if (index < DigitPieces) {
-        return Piece{static_cast<float>(index) * CellWidth, 0.0f, CellWidth, CellHeight};
-    }
-
-    return Words[index - DigitPieces];
-}
+// 색이다. 흰 글자가 바탕이고, 이름표는 흐리다.
+constexpr LinearColor White{1.0f, 1.0f, 1.0f, 1.0f};
+constexpr LinearColor Quiet{0.86f, 0.93f, 1.0f, 0.66f};
+constexpr LinearColor Gold{1.0f, 0.80f, 0.42f, 1.0f};
+constexpr LinearColor Sky{0.25f, 0.68f, 1.0f, 1.0f};
+constexpr LinearColor Hairline{1.0f, 1.0f, 1.0f, 0.20f};
+constexpr float Dimmed = 0.55f;
 
 // 화면 배치다(세로 1080 기준 UI 단위).
-constexpr float Margin = 64.0f;
-constexpr float DigitHeight = 60.0f;
-constexpr float DigitWidth = DigitHeight * CellWidth / CellHeight;
-constexpr float DigitStep = DigitWidth * 0.74f;
-constexpr float LabelHeight = 34.0f;
-constexpr float LabelRatio = LabelHeight / 56.0f;
-constexpr float PlateHeight = 118.0f;
-constexpr float PlatePadding = 22.0f;
-constexpr LinearColor Ink{0.62f, 0.95f, 1.0f, 1.0f};
-constexpr LinearColor PlateColor{0.004f, 0.012f, 0.020f, 0.58f};
-constexpr LinearColor PlateLine{0.10f, 0.55f, 0.75f, 0.55f};
-constexpr float PlateRadius = 6.0f;
+constexpr float StripWidth = 612.0f;
+constexpr float StripHeight = 92.0f;
+constexpr float StripTop = 36.0f;
+constexpr float StripRadius = 30.0f;
+constexpr float ColumnStep = 200.0f;
+constexpr float StripLabelY = 25.0f;
+constexpr float StripValueY = 54.0f;
+constexpr float ProgressY = 79.0f;
+constexpr float ProgressWidth = 540.0f;
+constexpr float RuleThickness = 1.5f;
+constexpr float ProgressThickness = 3.0f;
 
-// 큰 글자와 덤 점수가 보이는 시간(초)이다.
-constexpr double GoSeconds = 1.5;
-constexpr double BonusSeconds = 0.9;
-constexpr double ClearSeconds = 6.5;
+constexpr float CardWidth = 520.0f;
+constexpr float CardHeight = 318.0f;
+constexpr float CardRadius = 44.0f;
+constexpr float CardAnchorY = 0.40f;
+// 가운데에서 왼쪽으로 비킨다: 화면 가운데로 떠나는 기체를 가리지 않는다.
+constexpr float CardLeft = -590.0f;
+constexpr float CardTitleY = 60.0f;
+constexpr float CardRuleY = 104.0f;
+constexpr float CardRowY = 148.0f;
+constexpr float CardRowStep = 54.0f;
+constexpr float CardHalf = 204.0f;
+
+constexpr float ComboWidth = 180.0f;
+constexpr float ComboHeight = 48.0f;
+constexpr float ComboGap = 24.0f;
+constexpr float SpeedWidth = 216.0f;
+constexpr float SpeedHeight = 60.0f;
+constexpr float SpeedMargin = 44.0f;
+
+// 판정이 뜨는 높이(화면 비율)다. 쫓는 기체는 화면 가운데 아래에 있다.
+constexpr float JudgementY = 0.275f;
+constexpr float PointsBelow = 56.0f;
+constexpr float JudgementRise = 14.0f;
+
+// 시간(초)이다: 출발 글자, 판정, 판이 들어오는 시간, 이어서 지난 수가 떨어져 나오는 시간이다.
+constexpr double GoSeconds = 1.4;
+constexpr double JudgementSeconds = 0.68;
+constexpr double EnterSeconds = 0.8;
+constexpr double DropSeconds = 0.5;
+// 마지막 링을 지난 뒤 이어서 지난 수가 띠로 돌아가고, 띠가 카드가 되고, 카드의 글자가 나온다.
+constexpr double DropBack = 0.35;
+constexpr double CardDelay = 1.0;
+constexpr double CardSeconds = 0.8;
+constexpr double CardTextDelay = 0.45;
+constexpr double CardTextSeconds = 0.4;
+// 판정이 튀어나오며 줄어드는 몫과 시간, 점수가 올라가는 시간이다.
+constexpr double PopGrowth = 0.12;
+constexpr double PopSeconds = 0.07;
+constexpr double ScoreSeconds = 0.35;
 constexpr double KilometersPerHour = 0.036;
 
-// 화면 모서리 하나에 두는 판이다. anchor는 0이 왼쪽·위, 1이 오른쪽·아래다.
-struct Corner {
-    float x;
-    float y;
-};
+constexpr const char* ResultNames[] = {"RINGS", "TIME", "SCORE"};
 
-// anchor에 맞춘 판의 왼쪽 위에서 (x, y)만큼 떨어진 자리다.
-ui::CanvasSlot InPlate(const Corner& corner, float plateWidth, float x, float y, float width,
-                       float height) noexcept {
+// 유리다. 밝은 구름 위에서도 흰 글자가 읽히게 어둡게 물들인다.
+ui::GlassStyle GlassLook() noexcept {
+    ui::GlassStyle style;
+    style.blurStrength = 12.0f;
+    style.bezelWidth = 16.0f;
+    style.thickness = 26.0f;
+    style.dispersion = 0.04f;
+    style.saturation = 1.3f;
+    style.brightness = 0.82f;
+    style.tint = LinearColor{0.015f, 0.045f, 0.085f, 0.34f};
+    style.rimIntensity = 0.7f;
+    style.rimBackIntensity = 0.35f;
+    style.mergeDistance = 20.0f;
+    return style;
+}
+
+ui::BoxShadow PlateShadow() noexcept {
+    ui::BoxShadow shadow;
+    shadow.offset = Vec2(0.0f, 10.0f);
+    shadow.blur = 34.0f;
+    shadow.color = ui::ColorRef::Specified(LinearColor{0.0f, 0.01f, 0.03f, 0.42f});
+    return shadow;
+}
+
+// 위 가운데(anchorY 0)나 아래 가운데(1)를 기준으로 한 자리다. alignY는 anchorY와 같은 쪽이다.
+ui::CanvasSlot Middle(float anchorY, float alignY, float x, float y, float width,
+                      float height) noexcept {
     ui::CanvasSlot slot;
-    slot.anchorMin = Vec2(corner.x, corner.y);
+    slot.anchorMin = Vec2(0.5f, anchorY);
     slot.anchorMax = slot.anchorMin;
-    slot.alignment = Vec2(0.0f, 0.0f);
-    const float left = corner.x > 0.5f ? -Margin - plateWidth : Margin;
-    const float top = corner.y > 0.5f ? -Margin - PlateHeight : Margin;
-    slot.offset = Vec4(left + x, top + y, width, height);
+    slot.alignment = Vec2(0.5f, alignY);
+    slot.offset = Vec4(x, y, width, height);
     return slot;
 }
 
-ui::CanvasSlot Centered(float y, float width, float height) noexcept {
+// 부모를 다 채우는 자리다.
+ui::CanvasSlot Whole() noexcept {
     ui::CanvasSlot slot;
-    slot.anchorMin = Vec2(0.5f, y);
-    slot.anchorMax = slot.anchorMin;
-    slot.alignment = Vec2(0.5f, 0.5f);
-    slot.offset = Vec4(0.0f, 0.0f, width, height);
+    slot.anchorMax = Vec2(1.0f, 1.0f);
+    slot.offset = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+    slot.alignment = Vec2(0.0f, 0.0f);
     return slot;
+}
+
+ui::CanvasSlot Mix(const ui::CanvasSlot& from, const ui::CanvasSlot& to, float amount) noexcept {
+    ui::CanvasSlot slot = from;
+    slot.anchorMin = from.anchorMin + (to.anchorMin - from.anchorMin) * amount;
+    slot.anchorMax = slot.anchorMin;
+    slot.alignment = from.alignment + (to.alignment - from.alignment) * amount;
+    slot.offset = from.offset + (to.offset - from.offset) * amount;
+    return slot;
+}
+
+float Ramp(double since, double length) noexcept {
+    return static_cast<float>(math::SmoothStep(0.0, length, since));
+}
+
+// 빠르게 나와 천천히 멈춘다(0–1).
+float EaseOut(double since, double length) noexcept {
+    const double left = 1.0 - math::Clamp(since / length, 0.0, 1.0);
+    return static_cast<float>(1.0 - left * left * left);
 }
 
 float FadeOut(double since, double length) noexcept {
     return since < 0.0 || since > length
                ? 0.0f
                : static_cast<float>(1.0 - math::SmoothStep(0.6 * length, length, since));
+}
+
+LinearColor WithAlpha(LinearColor color, float alpha) noexcept {
+    color.a *= alpha;
+    return color;
+}
+
+template <class T>
+Result<void> Make(Allocator& allocator, SharedPtr<T>& made) noexcept {
+    auto element = SharedPtr<T>::TryMake(allocator, allocator);
+    if (!element) {
+        return Result<void>::Failure(element.Error());
+    }
+
+    made = Move(element.Value());
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -162,12 +220,20 @@ void SkyCarrierHud::Detach() noexcept {
         (void)viewport->FullScreenLayer()->RemoveChild(*canvas_);
     }
 
-    Digits* const lines[] = {&rings_, &time_, &score_, &speed_, &bonus_};
-    for (Digits* digits : lines) {
-        *digits = Digits{};
+    Line* const lines[] = {&stripValues_[0], &stripValues_[1], &stripValues_[2], &cardValues_[0],
+                           &cardValues_[1],  &cardValues_[2],  &combo_,          &speed_,
+                           &judgement_,      &points_};
+    for (Line* line : lines) {
+        *line = Line{};
     }
 
-    banner_ = Picture{};
+    main_ = Plate{};
+    comboPlate_ = Plate{};
+    speedPlate_ = Plate{};
+    card_.Reset();
+    progress_.Reset();
+    glasses_.Reset();
+    group_.Reset();
     canvas_.Reset();
 }
 
@@ -180,46 +246,29 @@ Result<void> SkyCarrierHud::Build() noexcept {
         return Result<void>::Success();
     }
 
-    auto canvas = SharedPtr<ui::AnchorCanvas>::TryMake(allocator_, allocator_);
-    if (!canvas) {
-        return Result<void>::Failure(canvas.Error());
+    auto made = Make(allocator_, canvas_);
+    if (made) {
+        made = BuildPlates();
     }
 
-    canvas_ = Move(canvas.Value());
-    struct Panel {
-        Corner corner;
-        float width;
-        int32 label;
-        usize digits;
-        Digits* target;
-        // 낱말이 숫자 뒤에 오는가다(속력의 단위).
-        bool labelAfter;
-    };
+    if (made) {
+        made = BuildLines();
+    }
 
-    const Panel panels[] = {{{0.0f, 0.0f}, 250.0f, RingWord, 5, &rings_, false},
-                            {{1.0f, 0.0f}, 330.0f, TimeWord, 8, &time_, false},
-                            {{1.0f, 1.0f}, 250.0f, ScoreWord, 5, &score_, false},
-                            {{0.0f, 1.0f}, 250.0f, SpeedWord, 4, &speed_, true}};
-    for (const Panel& panel : panels) {
-        const Piece word = PieceAt(panel.label);
-        const float labelWidth = word.width * LabelRatio;
-        const float labelX =
-            panel.labelAfter ? panel.width - PlatePadding - labelWidth : PlatePadding - 4.0f;
-        const float labelY = panel.labelAfter ? PlateHeight - LabelHeight - 14.0f : 8.0f;
-        const float digitsY = panel.labelAfter ? 30.0f : 46.0f;
-        auto made =
-            AddPlate(InPlate(panel.corner, panel.width, 0.0f, 0.0f, panel.width, PlateHeight));
-        Picture label;
+    return made ? viewport->FullScreenLayer()->TryAddSlot(canvas_, Whole()) : Move(made);
+}
+
+Result<void> SkyCarrierHud::BuildPlates() noexcept {
+    Plate* const plates[] = {&main_, &comboPlate_, &speedPlate_};
+    // 그림자가 맨 아래, 그 위에 유리, 맨 위가 글자다.
+    for (Plate* plate : plates) {
+        auto made = Make(allocator_, plate->shadow);
         if (made) {
-            made = AddPicture(
-                InPlate(panel.corner, panel.width, labelX, labelY, labelWidth, LabelHeight), label);
+            made = plate->shadow->SetShadow(PlateShadow());
         }
 
         if (made) {
-            Set(label, panel.label, 0.8f);
-            made = AddDigits(InPlate(panel.corner, panel.width, PlatePadding - 8.0f, digitsY,
-                                     DigitWidth, DigitHeight),
-                             panel.digits, *panel.target);
+            made = canvas_->TryAddSlot(plate->shadow, ui::CanvasSlot{});
         }
 
         if (!made) {
@@ -227,135 +276,360 @@ Result<void> SkyCarrierHud::Build() noexcept {
         }
     }
 
-    Picture title;
-    const Piece titlePiece = PieceAt(TitleWord);
-    auto made =
-        AddPicture(Centered(0.075f, titlePiece.width * 0.8f, titlePiece.height * 0.8f), title);
+    auto made = Make(allocator_, group_);
     if (made) {
-        Set(title, TitleWord, 0.85f);
-        const Piece banner = PieceAt(ClearWord);
-        made = AddPicture(Centered(0.30f, banner.width, banner.height), banner_);
+        made = Make(allocator_, glasses_);
     }
 
     if (made) {
-        ui::CanvasSlot first = Centered(0.50f, DigitWidth, DigitHeight);
-        first.offset.x = -DigitStep * 1.5f;
-        made = AddDigits(first, 4, bonus_);
+        made = group_->Construct({.content = glasses_, .style = GlassLook()});
     }
 
-    if (!made) {
-        return made;
+    if (made) {
+        made = canvas_->TryAddSlot(group_, Whole());
     }
 
-    ui::CanvasSlot whole;
-    whole.anchorMax = Vec2(1.0f, 1.0f);
-    whole.offset = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
-    whole.alignment = Vec2(0.0f, 0.0f);
-    return viewport->FullScreenLayer()->TryAddSlot(canvas_, whole);
-}
-
-Result<void> SkyCarrierHud::AddPlate(const ui::CanvasSlot& slot) noexcept {
-    auto plate = SharedPtr<ui::Image>::TryMake(allocator_, allocator_);
-    if (!plate) {
-        return Result<void>::Failure(plate.Error());
-    }
-
-    auto painted =
-        plate.Value()->SetBrush(ui::Brush::RoundedBox(PlateColor, PlateRadius, PlateLine, 1.5f));
-    if (!painted) {
-        return painted;
-    }
-
-    return canvas_->TryAddSlot(plate.Value(), slot);
-}
-
-Result<void> SkyCarrierHud::AddPicture(const ui::CanvasSlot& slot, Picture& picture) noexcept {
-    auto image = SharedPtr<ui::Image>::TryMake(allocator_, allocator_);
-    if (!image) {
-        return Result<void>::Failure(image.Error());
-    }
-
-    picture.image = Move(image.Value());
-    picture.image->SetAssetBrush(ui::UiAssetKey{letters_.value});
-    return canvas_->TryAddSlot(picture.image, slot);
-}
-
-Result<void> SkyCarrierHud::AddDigits(const ui::CanvasSlot& first, usize count,
-                                      Digits& digits) noexcept {
-    ui::CanvasSlot slot = first;
-    digits.count = count;
-    for (usize index = 0; index < count; ++index) {
-        if (auto added = AddPicture(slot, digits.cells[index]); !added) {
-            return added;
+    for (Plate* plate : plates) {
+        if (made) {
+            made = Make(allocator_, plate->glass);
         }
 
-        slot.offset.x += DigitStep;
+        if (made) {
+            made = glasses_->TryAddSlot(plate->glass, ui::CanvasSlot{});
+        }
+
+        if (made) {
+            made = Make(allocator_, plate->content);
+        }
+
+        if (made) {
+            made = canvas_->TryAddSlot(plate->content, ui::CanvasSlot{});
+        }
+    }
+
+    if (made) {
+        made = Make(allocator_, card_);
+    }
+
+    return made ? canvas_->TryAddSlot(card_, ui::CanvasSlot{}) : Move(made);
+}
+
+Result<void> SkyCarrierHud::BuildLines() noexcept {
+    const Look label{&SkyCarrierSmallFace, 0.44f, Quiet, 1.6f};
+    const Look rowLabel{&SkyCarrierSmallFace, 0.60f, Quiet, 2.0f};
+    ui::AnchorCanvas& strip = *main_.content;
+    const Vec2 top(0.5f, 0.0f);
+    SharedPtr<ui::Image> rule;
+    Line fixed;
+    Result<void> made = Result<void>::Success();
+    for (int32 index = 0; made && index < 3; ++index) {
+        const float x = static_cast<float>(index - 1) * ColumnStep;
+        const float row = CardRowY + static_cast<float>(index) * CardRowStep;
+        made = AddLine(strip, 5, top, 0.5f, fixed);
+        if (made) {
+            Write(fixed, ResultNames[index], Vec2(x, StripLabelY), label);
+            made = AddLine(strip, 8, top, 0.5f, stripValues_[index]);
+        }
+
+        if (made) {
+            made = AddLine(*card_, 5, top, 0.0f, fixed);
+        }
+
+        if (made) {
+            Write(fixed, ResultNames[index], Vec2(-CardHalf, row), rowLabel);
+            made = AddLine(*card_, 8, top, 1.0f, cardValues_[index]);
+        }
+
+        if (made && index > 0) {
+            made = AddRule(strip,
+                           Middle(0.0f, 0.5f, x - 0.5f * ColumnStep, 0.5f * StripHeight - 6.0f,
+                                  RuleThickness, 34.0f),
+                           Hairline, rule);
+        }
+    }
+
+    if (made) {
+        made = AddRule(strip, Middle(0.0f, 0.5f, 0.0f, ProgressY, ProgressWidth, ProgressThickness),
+                       Hairline, rule);
+    }
+
+    if (made) {
+        made = AddRule(strip, Middle(0.0f, 0.5f, 0.0f, ProgressY, 0.0f, ProgressThickness), Sky,
+                       progress_);
+    }
+
+    if (made) {
+        made = AddLine(*card_, 12, top, 0.5f, fixed);
+    }
+
+    if (made) {
+        Write(fixed, "COURSE CLEAR", Vec2(0.0f, CardTitleY),
+              Look{&SkyCarrierLargeFace, 0.54f, White, 5.0f});
+        made = AddRule(*card_, Middle(0.0f, 0.5f, 0.0f, CardRuleY, 2.0f * CardHalf, RuleThickness),
+                       Hairline, rule);
+    }
+
+    const Vec2 center(0.5f, 0.5f);
+    if (made) {
+        made = AddLine(*comboPlate_.content, 5, center, 0.0f, fixed);
+    }
+
+    if (made) {
+        Write(fixed, "COMBO", Vec2(-62.0f, 0.0f), Look{&SkyCarrierSmallFace, 0.50f, Quiet, 1.4f});
+        made = AddLine(*comboPlate_.content, 2, center, 0.5f, combo_);
+    }
+
+    if (made) {
+        made = AddLine(*speedPlate_.content, 4, center, 0.0f, fixed);
+    }
+
+    if (made) {
+        Write(fixed, "KM/H", Vec2(10.0f, 2.0f), Look{&SkyCarrierSmallFace, 0.52f, Quiet, 1.2f});
+        made = AddLine(*speedPlate_.content, 4, center, 1.0f, speed_);
+    }
+
+    const Vec2 word(0.5f, JudgementY);
+    if (made) {
+        made = AddLine(*canvas_, 7, word, 0.5f, judgement_);
+    }
+
+    return made ? AddLine(*canvas_, 4, word, 0.5f, points_) : Move(made);
+}
+
+Result<void> SkyCarrierHud::AddLine(ui::AnchorCanvas& canvas, usize count, const Vec2& anchor,
+                                    float align, Line& line) noexcept {
+    line = Line{};
+    line.canvas = &canvas;
+    line.count = count;
+    line.anchor = anchor;
+    line.align = align;
+    for (usize index = 0; index < count; ++index) {
+        Letter& letter = line.letters[index];
+        auto made = Make(allocator_, letter.image);
+        if (made) {
+            letter.image->SetAssetBrush(ui::UiAssetKey{letters_.value});
+            letter.image->SetVisibility(ui::Visibility::Hidden);
+            made = canvas.TryAddSlot(letter.image, letter.slot);
+        }
+
+        if (!made) {
+            return made;
+        }
     }
 
     return Result<void>::Success();
 }
 
-void SkyCarrierHud::Set(Picture& picture, int32 piece, float opacity) noexcept {
-    if (picture.piece == piece && picture.opacity == opacity) {
-        return;
+Result<void> SkyCarrierHud::AddRule(ui::AnchorCanvas& canvas, const ui::CanvasSlot& slot,
+                                    const LinearColor& color, SharedPtr<ui::Image>& rule) noexcept {
+    auto made = Make(allocator_, rule);
+    if (made) {
+        const float radius = 0.5f * math::Min(slot.offset.w, ProgressThickness);
+        made = rule->SetBrush(ui::Brush::RoundedBox(color, radius, LinearColor{}, 0.0f));
     }
 
-    picture.piece = piece;
-    picture.opacity = opacity;
-    const Piece at = PieceAt(piece);
-    ui::Brush brush;
-    brush.imageSize = Vec2(at.width, at.height);
-    brush.uv = Box2<float>{{at.x / SheetWidth, at.y / SheetHeight},
-                           {(at.x + at.width) / SheetWidth, (at.y + at.height) / SheetHeight}};
-    brush.tint = Ink;
-    brush.tint.a = opacity;
-    // 상수 조각이라 실패하지 않는다.
-    (void)picture.image->SetBrush(brush);
+    return made ? canvas.TryAddSlot(rule, slot) : Move(made);
 }
 
-void SkyCarrierHud::Write(Digits& digits, StringView text, float opacity) noexcept {
-    for (usize index = 0; index < math::Min(digits.count, text.ByteCount()); ++index) {
-        int32 piece = 0;
-        while (piece < DigitPieces && HudDigits[piece] != text.Data()[index]) {
-            ++piece;
+void SkyCarrierHud::Write(Line& line, StringView text, const Vec2& at, const Look& look,
+                          usize dimFrom) noexcept {
+    const usize count = math::Min(line.count, text.ByteCount());
+    const auto pieceOf = [&look, text](usize index) noexcept {
+        const char letter = text.Data()[index];
+        const bool known = letter >= SkyCarrierFirstLetter && letter <= SkyCarrierLastLetter;
+        return look.face->letters + (known ? letter - SkyCarrierFirstLetter : 0);
+    };
+    float width = -look.spacing;
+    for (usize index = 0; index < count; ++index) {
+        width += pieceOf(index)->advance * look.scale + look.spacing;
+    }
+
+    float pen = at.x - width * line.align;
+    for (usize index = 0; index < line.count; ++index) {
+        Letter& letter = line.letters[index];
+        const SkyCarrierLetter* piece = index < count ? pieceOf(index) : nullptr;
+        // 빈칸은 그릴 것이 없다.
+        const bool shown = piece != nullptr && piece->width > 0.0f && look.color.a > 0.0f;
+        letter.image->SetVisibility(shown ? ui::Visibility::HitTestInvisible
+                                          : ui::Visibility::Hidden);
+        if (shown) {
+            ui::CanvasSlot slot;
+            slot.anchorMin = line.anchor;
+            slot.anchorMax = line.anchor;
+            slot.alignment = Vec2(0.0f, 0.5f);
+            slot.offset = Vec4(pen + piece->left * look.scale, at.y, piece->width * look.scale,
+                               look.face->height * look.scale);
+            if (!(slot == letter.slot)) {
+                letter.slot = slot;
+                // 붙어 있는 요소라 실패하지 않는다.
+                (void)line.canvas->SetSlot(*letter.image, slot);
+            }
+
+            const LinearColor color = WithAlpha(look.color, index < dimFrom ? 1.0f : Dimmed);
+            if (letter.piece != piece || !(letter.color == color)) {
+                letter.piece = piece;
+                letter.color = color;
+                ui::Brush brush;
+                brush.imageSize = Vec2(piece->width, look.face->height);
+                brush.uv =
+                    Box2<float>{{piece->x / SkyCarrierSheetWidth, piece->y / SkyCarrierSheetHeight},
+                                {(piece->x + piece->width) / SkyCarrierSheetWidth,
+                                 (piece->y + look.face->height) / SkyCarrierSheetHeight}};
+                brush.tint = color;
+                // 상수 조각이라 실패하지 않는다.
+                (void)letter.image->SetBrush(brush);
+            }
         }
 
-        // 표에 없는 글자(빈칸)는 숨긴다.
-        const bool known = piece < DigitPieces;
-        Set(digits.cells[index], known ? piece : 0, known ? opacity : 0.0f);
+        if (piece != nullptr) {
+            pen += piece->advance * look.scale + look.spacing;
+        }
     }
+}
+
+void SkyCarrierHud::Place(const Plate& plate, const ui::CanvasSlot& slot, float radius) noexcept {
+    const Vec4 corners(radius, radius, radius, radius);
+    // 붙어 있는 요소와 정해진 값이라 실패하지 않는다.
+    (void)canvas_->SetSlot(*plate.shadow, slot);
+    (void)plate.shadow->SetCornerRadius(corners);
+    (void)glasses_->SetSlot(*plate.glass, slot);
+    (void)plate.glass->SetCornerRadius(corners);
+    (void)canvas_->SetSlot(*plate.content, slot);
 }
 
 void SkyCarrierHud::Update(double seconds) noexcept {
     const uint32 passed = SkyCarrierRingsPassed(seconds);
     const double finish = SkyCarrierRingAt(Vec3d(), SkyCarrierCourseRings - 1).seconds;
-    char storage[MaxDigits + 8];
+    UpdatePlates(seconds, finish);
+    UpdateResults(seconds, finish, passed);
+    UpdateWords(seconds, passed);
+
+    char storage[8];
     FixedStringBuilder text{Span<char>(storage)};
     // 상수 서식과 자리수가 정해진 값이라 실패하지 않는다.
-    const auto write = [this, &text](Digits& digits, StringView format,
-                                     const auto&... values) noexcept {
-        text.RewindTo(0, false);
-        (void)text.TryAppendFormat(format, values...);
-        Write(digits, text.View());
-    };
-    write(rings_, "{:02}/{:02}", passed, SkyCarrierCourseRings);
-    const auto hundredths = static_cast<uint32>(math::Min(seconds, finish) * 100.0);
-    write(time_, "{:02}:{:02}.{:02}", hundredths / 6000 % 100, hundredths / 100 % 60,
-          hundredths % 100);
-    write(score_, "{:05}", passed * SkyCarrierRingScore % 100000);
-    write(speed_, "{:4}",
-          static_cast<uint32>(SkyCarrierCourseSpeedAt(seconds) * KilometersPerHour) % 10000);
+    (void)text.TryAppendFormat(
+        "{}", static_cast<uint32>(SkyCarrierCourseSpeedAt(seconds) * KilometersPerHour) % 10000);
+    Write(speed_, text.View(), Vec2(0.0f, 0.0f), Look{&SkyCarrierLargeFace, 0.46f, White});
+}
 
-    Write(bonus_, "+500", FadeOut(SkyCarrierSinceRing(seconds), BonusSeconds));
-    if (seconds >= finish) {
-        Set(banner_, ClearWord, FadeOut(seconds - finish, ClearSeconds));
-    } else {
-        // 짧은 글자는 그림의 비율이 달라 자리도 바꾼다.
-        Set(banner_, GoWord, FadeOut(seconds, GoSeconds));
+void SkyCarrierHud::UpdatePlates(double seconds, double finish) noexcept {
+    const float enter = EaseOut(seconds, EnterSeconds);
+    const float carded = Ramp(seconds - finish - CardDelay, CardSeconds);
+    const ui::CanvasSlot strip =
+        Middle(0.0f, 0.0f, 0.0f, math::Lerp(-StripHeight - StripTop, StripTop, enter), StripWidth,
+               StripHeight);
+    const ui::CanvasSlot card = Middle(CardAnchorY, 0.5f, CardLeft, 0.0f, CardWidth, CardHeight);
+    const ui::CanvasSlot main = Mix(strip, card, carded);
+    Place(main_, main, math::Lerp(StripRadius, CardRadius, carded));
+    (void)canvas_->SetSlot(*card_, main);
+    (void)main_.content->SetRenderOpacity(1.0f - Ramp(seconds - finish - CardDelay, 0.25));
+    const float written = Ramp(seconds - finish - CardDelay - CardTextDelay, CardTextSeconds);
+    (void)card_->SetRenderOpacity(written);
+    card_->SetVisibility(written > 0.0f ? ui::Visibility::HitTestInvisible
+                                        : ui::Visibility::Collapsed);
+
+    // 둘째 링부터 띠에서 떨어져 나오고, 끝나면 돌아간다. 다 들어가면 띠에 가려 보이지 않는다.
+    const double second = SkyCarrierRingAt(Vec3d(), 1).seconds;
+    const float drop = EaseOut(seconds - second, DropSeconds) *
+                       (1.0f - Ramp(seconds - finish - DropBack, DropSeconds));
+    const auto dropped = drop > 0.0f ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed;
+    comboPlate_.shadow->SetVisibility(dropped);
+    comboPlate_.glass->SetVisibility(dropped);
+    comboPlate_.content->SetVisibility(dropped);
+    const float inside = StripTop + 0.5f * StripHeight;
+    const float outside = StripTop + StripHeight + ComboGap + 0.5f * ComboHeight;
+    const float width = math::Lerp(0.6f, 1.0f, drop);
+    Place(comboPlate_,
+          Middle(0.0f, 0.5f, 0.0f, math::Lerp(inside, outside, drop), ComboWidth * width,
+                 ComboHeight),
+          0.5f * ComboHeight);
+    // 띠에 겹친 동안에는 그림자와 글자가 비치지 않는다.
+    const float apart = static_cast<float>(math::SmoothStep(0.75, 1.0, static_cast<double>(drop)));
+    (void)comboPlate_.shadow->SetRenderOpacity(apart);
+    (void)comboPlate_.content->SetRenderOpacity(apart);
+
+    const float leave = Ramp(seconds - finish - DropBack, EnterSeconds);
+    const float hidden = SpeedHeight + 2.0f * SpeedMargin;
+    Place(speedPlate_,
+          Middle(1.0f, 1.0f, 0.0f, -SpeedMargin + hidden * (1.0f - enter + leave), SpeedWidth,
+                 SpeedHeight),
+          0.5f * SpeedHeight);
+}
+
+void SkyCarrierHud::UpdateResults(double seconds, double finish, uint32 passed) noexcept {
+    uint32 score = 0;
+    for (uint32 index = 0; index < passed; ++index) {
+        score += SkyCarrierRingPoints(index);
     }
 
-    const Piece shown = PieceAt(banner_.piece);
-    (void)canvas_->SetSlot(*banner_.image, Centered(0.30f, shown.width, shown.height));
+    // 방금 얻은 점수는 빠르게 올라간다.
+    const double since = SkyCarrierSinceRing(seconds);
+    if (passed > 0 && since < ScoreSeconds) {
+        const auto points = static_cast<float>(SkyCarrierRingPoints(passed - 1));
+        score -= static_cast<uint32>(points * (1.0f - EaseOut(since, ScoreSeconds)));
+    }
+
+    const Look strip{&SkyCarrierLargeFace, 0.46f, White};
+    const Look card{&SkyCarrierLargeFace, 0.54f, White};
+    char storage[24];
+    FixedStringBuilder text{Span<char>(storage)};
+    // 상수 서식과 자리수가 정해진 값이라 실패하지 않는다.
+    const auto write = [&](usize index, usize dimFrom, StringView format,
+                           const auto&... values) noexcept {
+        text.RewindTo(0, false);
+        (void)text.TryAppendFormat(format, values...);
+        const auto column = static_cast<float>(static_cast<int32>(index) - 1);
+        Write(stripValues_[index], text.View(), Vec2(column * ColumnStep, StripValueY), strip,
+              dimFrom);
+        Write(cardValues_[index], text.View(),
+              Vec2(CardHalf, CardRowY + static_cast<float>(index) * CardRowStep), card, dimFrom);
+    };
+    write(0, 2, "{:02}/{:02}", passed, SkyCarrierCourseRings);
+    const auto hundredths = static_cast<uint32>(math::Min(seconds, finish) * 100.0);
+    write(1, MaxLetters, "{:02}:{:02}.{:02}", hundredths / 6000 % 100, hundredths / 100 % 60,
+          hundredths % 100);
+    if (score >= 1000) {
+        write(2, MaxLetters, "{},{:03}", score / 1000 % 1000, score % 1000);
+    } else {
+        write(2, MaxLetters, "{}", score);
+    }
+
+    const auto done = static_cast<float>(math::Clamp(seconds / finish, 0.0, 1.0));
+    const float length = ProgressWidth * done;
+    (void)main_.content->SetSlot(*progress_, Middle(0.0f, 0.5f, 0.5f * (length - ProgressWidth),
+                                                    ProgressY, length, ProgressThickness));
+}
+
+void SkyCarrierHud::UpdateWords(double seconds, uint32 passed) noexcept {
+    if (passed == 0) {
+        const float shown = FadeOut(seconds, GoSeconds);
+        const auto pop = static_cast<float>(
+            1.0 + PopGrowth * platform::PlatformMath::Exp(-seconds / PopSeconds));
+        Write(judgement_, "GO", Vec2(0.0f, 0.0f),
+              Look{&SkyCarrierLargeFace, 1.3f * pop, WithAlpha(White, shown), 6.0f});
+        Write(points_, {}, Vec2(), Look{&SkyCarrierSmallFace, 1.0f, White});
+        return;
+    }
+
+    const uint32 last = passed - 1;
+    const bool perfect = SkyCarrierRingAt(Vec3d(), last).perfect;
+    const double since = SkyCarrierSinceRing(seconds);
+    const float shown = FadeOut(since, JudgementSeconds);
+    const auto pop =
+        static_cast<float>(1.0 + PopGrowth * platform::PlatformMath::Exp(-since / PopSeconds));
+    const float rise = -JudgementRise * EaseOut(since, JudgementSeconds);
+    Write(judgement_, perfect ? "PERFECT" : "GREAT", Vec2(0.0f, rise),
+          Look{&SkyCarrierLargeFace, 0.92f * pop, WithAlpha(perfect ? Gold : White, shown), 5.0f});
+    char storage[8];
+    FixedStringBuilder text{Span<char>(storage)};
+    (void)text.TryAppendFormat("+{:03}", SkyCarrierRingPoints(last) % 1000);
+    Write(points_, text.View(), Vec2(0.0f, PointsBelow + rise),
+          Look{&SkyCarrierSmallFace, 0.95f, WithAlpha(White, shown), 1.5f});
+    text.RewindTo(0, false);
+    (void)text.TryAppendFormat("{}", passed % 100);
+    // 지날 때마다 숫자가 살짝 튄다.
+    const float bump = 1.0f + 2.0f * (pop - 1.0f);
+    Write(combo_, text.View(), Vec2(42.0f, 0.0f), Look{&SkyCarrierLargeFace, 0.42f * bump, White});
 }
 
 } // namespace sandbox

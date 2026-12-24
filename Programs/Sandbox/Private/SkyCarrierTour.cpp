@@ -2,6 +2,7 @@
 
 #include "SkyCarrierCourse.h"
 #include "SkyCarrierMotion.h"
+#include "SkyCarrierTunnel.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
@@ -14,10 +15,10 @@ namespace {
 
 constexpr rocks::LogCategory LogSkyCarrierTour{"Sandbox.Showcase"};
 
-// 조종석 장면의 구름 표본 간격이다(Docs/Design/SkyCarrierDemo.ko.md "구름 속 조종석"). 표본 768개가
-// 되는 거리(km)를 기본 15에서 줄여 간격을 20 m에서 4 m로 좁힌다. 옅은 구름을 뚫고 나올 때 표본이
-// 뜸하면 첫 표본을 흔드는 잡음이 알갱이로 보인다. 다른 장면은 구름이 멀어 필요 없고, 거기까지 켜면
-// 구름 추적이 두 배로 느리다.
+// 구름 속을 나는 장면(조종석, 터널)의 구름 표본 간격이다(Docs/Design/SkyCarrierDemo.ko.md "구름 속
+// 조종석"). 표본 768개가 되는 거리(km)를 기본 15에서 줄여 간격을 20 m에서 4 m로 좁힌다. 옅은 구름을
+// 뚫고 나올 때 표본이 뜸하면 첫 표본을 흔드는 잡음이 알갱이로 보인다. 다른 장면은 구름이 멀어 필요
+// 없고, 거기까지 켜면 구름 추적이 두 배로 느리다.
 constexpr rocks::StringView CloudSampleSetting =
     "render.volumetric_cloud.distance_to_sample_max_count";
 constexpr rocks::StringView CloudSampleKilometers = "3";
@@ -96,7 +97,7 @@ constexpr TourShot Shots[] = {
       {7300.0, -50.0, 300.0}}},
     // 편대 뒤에서 물러나며 분사구와 배 전체, 구름 바다를 한 화면에 담는다. 해가 옆에 있어야 구름의
     // 명암이 산다(해를 등지면 하얗게 뭉갠다).
-    {26.0,
+    {16.0,
      60.0,
      {{-8200.0, 11800.0, 2900.0},
       {-11500.0, 11600.0, 3300.0},
@@ -113,13 +114,31 @@ constexpr TourShot Shots[] = {
 // 곡선으로 적은 장면 뒤에 출격 장면이 SkyCarrierSortieLeg의 순서로 온다.
 constexpr rocks::uint32 PathShotCount = sizeof(Shots) / sizeof(Shots[0]);
 constexpr double SortieSeconds[] = {SkyCarrierLaunchSeconds, SkyCarrierReturnSeconds,
-                                    SkyCarrierCourseSeconds};
+                                    SkyCarrierTunnelSeconds, SkyCarrierCourseSeconds};
 constexpr rocks::uint32 ShotCount =
     PathShotCount + sizeof(SortieSeconds) / sizeof(SortieSeconds[0]);
 
-double SecondsOf(rocks::uint32 shot) noexcept {
+constexpr double SecondsOf(rocks::uint32 shot) noexcept {
     return shot < PathShotCount ? Shots[shot].seconds : SortieSeconds[shot - PathShotCount];
 }
+
+// shot이 시작하는 투어 시각(초)이다.
+constexpr double StartOf(rocks::uint32 shot) noexcept {
+    double seconds = 0.0;
+    for (rocks::uint32 index = 0; index < shot; ++index) {
+        seconds += SecondsOf(index);
+    }
+
+    return seconds;
+}
+
+constexpr double StartOf(SkyCarrierSortieLeg leg) noexcept {
+    return StartOf(PathShotCount + static_cast<rocks::uint32>(leg));
+}
+
+// 링과 터널의 등은 곡의 박자에 놓여 있다: 앞 장면의 길이를 바꾸면 박자에서 어긋난다. 터널은 곡을
+// 자기 길이만큼 되돌리므로 링 코스는 터널이 시작할 때와 같은 곡의 위치에서 시작한다.
+static_assert(StartOf(SkyCarrierSortieLeg::Tunnel) == SkyCarrierCourseMusicStart);
 
 rocks::Vec3d At(const TourKey& key) noexcept {
     return rocks::Vec3d(key.x, key.y, key.z);
@@ -156,12 +175,13 @@ rocks::uint32 ShotOf(double& seconds) noexcept {
 } // namespace
 
 double SkyCarrierTourLapSeconds() noexcept {
-    double total = 0.0;
-    for (rocks::uint32 index = 0; index < ShotCount; ++index) {
-        total += SecondsOf(index);
-    }
+    return StartOf(ShotCount);
+}
 
-    return total;
+double SkyCarrierMusicSecondsAt(double seconds) noexcept {
+    const double lap =
+        rocks::math::Fmod(rocks::math::Max(seconds, 0.0), SkyCarrierTourLapSeconds());
+    return lap < StartOf(SkyCarrierSortieLeg::Tunnel) ? lap : lap - SkyCarrierTunnelSeconds;
 }
 
 rocks::uint32 SkyCarrierTourShotAt(double seconds) noexcept {
@@ -205,7 +225,8 @@ rocks::Result<ShowcaseTourPose> SkyCarrierTourCamera::PoseAt(double seconds) noe
         const double rise = ShotOf(local) == 0 ? local : SkyCarrierSettledSeconds;
         const rocks::Result<void> told = GetWorld().With<SkyCarrierMotion>(
             motion_, [rise, seconds](SkyCarrierMotion& motion) noexcept {
-                motion.SetTourSeconds(rise, seconds);
+                // 투어 시각은 바퀴가 돌아도 계속 커지지만 장면은 한 바퀴 안의 시각으로 정한다.
+                motion.SetTourSeconds(rise, rocks::math::Fmod(seconds, SkyCarrierTourLapSeconds()));
             });
         if (!told) {
             return rocks::Result<ShowcaseTourPose>::Failure(told.Error());
@@ -220,7 +241,7 @@ void SkyCarrierTourCamera::OnTick(const rocks::TickContext& context) noexcept {
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
     double legSeconds = 0.0;
     SetFineClouds(IsActive() && SkyCarrierTourSortieAt(TourSeconds(), leg, legSeconds) &&
-                  leg == SkyCarrierSortieLeg::Return);
+                  (leg == SkyCarrierSortieLeg::Return || leg == SkyCarrierSortieLeg::Tunnel));
 }
 
 void SkyCarrierTourCamera::OnDestroy(rocks::EndPlayReason) noexcept {

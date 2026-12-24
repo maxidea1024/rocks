@@ -3,9 +3,11 @@
 The Blender stages own the numbers. Set ROCKS_CLANG_FORMAT to the project's clang-format, then run it with Blender's Python, no window needed:
     blender --background --factory-startup --python make_carrier_layout.py
 """
+import json
 import math
 import os
 import pathlib
+import struct
 import subprocess
 import sys
 
@@ -18,6 +20,7 @@ import stage_drones as drones
 import stage_emblem as emblem
 import stage_fighter as fighter
 import stage_lifter as lifter
+import stage_lifter_rig as lifter_rig
 
 # Wheels carry weight: the tyres sink this far into the deck, which hides the line of light under a round tyre.
 SETTLE = .015
@@ -33,6 +36,13 @@ def number(v):
 def point(x, y, z):
     """Blender metres (right-handed, Z up) to engine centimetres: glTF export and import together mirror Y."""
     return ", ".join(number(v * 100) for v in (x, -y, z))
+
+
+def slot_of(mesh, material):
+    """Slot of a material in an exported mesh: the importer keeps the order of the materials in the file."""
+    data = (HERE / "Export" / f"{mesh}.glb").read_bytes()
+    size = struct.unpack("<I", data[12:16])[0]
+    return [m["name"] for m in json.loads(data[20:20 + size])["materials"]].index(material)
 
 
 def table(kind, name, rows):
@@ -60,7 +70,25 @@ def emblem_row(middle, size, depth, along, up):
     return ", ".join([point(*middle)] + [number(math.degrees(a)) for a in angles] + [number(size * 50), number(depth * 100)])
 
 
+def joint_tables(joints, rams, stem, channels):
+    """Rows of the moving parts, each after its parent. The mirror of Y turns an axis of rotation into its opposite, except along Y."""
+    index, rows = {j.name: i for i, j in enumerate(joints)}, []
+    for j in joints:
+        assert j.parent is None or index[j.parent] < index[j.name], j.name
+        channels.setdefault(j.channel, len(channels))
+        at = j.pivot - (joints[index[j.parent]].pivot if j.parent else j.pivot * 0)
+        rows.append(f'"{stem}_{j.name}", {index[j.parent] if j.parent else -1}, {{{point(*at)}}}, {{{-j.axis.x:.5f}f, {j.axis.y:.5f}f, {-j.axis.z:.5f}f}}, {number(j.turn)}, {{{point(*j.slide)}}}, SkyCarrierChannel::{j.channel}')
+    ram_rows = []
+    for r in rams:
+        rod = f'"{stem}_{r.rod}"' if r.rod else "nullptr"
+        ram_rows.append(f'"{stem}_{r.sleeve}", {rod}, {{{point(*r.a)}}}, {index[r.joint]}, {{{point(*(r.b - joints[index[r.joint]].pivot))}}}')
+    return rows, ram_rows
+
+
 def main():
+    channels = {}
+    lifter_joints, lifter_rams = joint_tables(*lifter_rig.table()[:2], "SM_AssaultLifter", channels)
+    fighter_joints, _ = joint_tables(fighter.table()[0], [], "SM_CarrierFighter", channels)
     fans = []
     for x, y, r in ship.FANS:
         upper, lower, size, lower_size = ship.rotor_levels(x, y, r)
@@ -130,6 +158,33 @@ struct SkyCarrierOffset {{
     float z;
 }};
 
+// What moves a joint. Control surfaces are 1 at full travel with the trailing edge down, rudders with it to port.
+enum class SkyCarrierChannel {{
+    {(chr(10) + "    ").join(c + "," for c in channels)}
+    Count
+}};
+
+// Moving part of an aircraft: its mesh, the row of its parent (-1: the airframe), its pivot from the pivot of the parent, and
+// how it turns (degrees about the axis) and slides at the full value of its channel.
+struct SkyCarrierJoint {{
+    const char* mesh;
+    int parent;
+    SkyCarrierOffset pivot;
+    SkyCarrierOffset axis;
+    float turn;
+    SkyCarrierOffset slide;
+    SkyCarrierChannel channel;
+}};
+
+// Hydraulic ram: a sleeve on the airframe and a rod on a joint that point at each other along +X. No rod: only the sleeve.
+struct SkyCarrierRam {{
+    const char* sleeve;
+    const char* rod;
+    SkyCarrierOffset anchor;
+    int joint;
+    SkyCarrierOffset end;
+}};
+
 {table("SkyCarrierFan", "SkyCarrierFans", fans)}
 {table("SkyCarrierSpot", "SkyCarrierParkedFighters", parked)}
 {table("SkyCarrierSpot", "SkyCarrierParkedLifters", lifters)}
@@ -146,7 +201,13 @@ inline constexpr SkyCarrierOffset SkyCarrierTurretTrunnion = {{{point(*ship.TRUN
 // Lift fans and nozzles of an assault lifter, and the eyes of its left pilot, in its own space.
 {table("SkyCarrierFan", "SkyCarrierLifterFans", lifter_fans)}
 {table("SkyCarrierOffset", "SkyCarrierLifterNozzles", [point(lifter.NOZZLE_X, side * lifter.NACELLE_Y, lifter.NACELLE_Z) for side in (1, -1)])}
+{table("SkyCarrierJoint", "SkyCarrierLifterJoints", lifter_joints)}
+{table("SkyCarrierRam", "SkyCarrierLifterRams", lifter_rams)}
+{table("SkyCarrierJoint", "SkyCarrierFighterJoints", fighter_joints)}
 inline constexpr SkyCarrierOffset SkyCarrierLifterEye = {{{point(*lifter.EYE)}}};
+// Material slots of SM_AssaultLifter_Body: the head-up display glass and the instrument screens.
+inline constexpr int SkyCarrierLifterHudSlot = {slot_of("SM_AssaultLifter_Body", "HudGlass")};
+inline constexpr int SkyCarrierLifterScreenSlot = {slot_of("SM_AssaultLifter_Body", "CockpitDisplay")};
 
 // Shaft of the pusher propeller (turns about X) in reconnaissance drone space.
 inline constexpr SkyCarrierOffset SkyCarrierReconPropeller = {{{point(*drones.RECON_PROPELLER)}}};

@@ -11,6 +11,7 @@
 #include "SkyCarrierShowcase.h"
 #include "SkyCarrierSound.h"
 #include "SkyCarrierTour.h"
+#include "SkyCarrierTunnelScene.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -574,6 +575,11 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
     auto carrierMusic = RegisterNativeClass<SkyCarrierMusic>(types);
     if (!carrierMusic) {
         return Result<void>::Failure(carrierMusic.Error());
+    }
+
+    auto carrierTunnel = RegisterNativeClass<SkyCarrierTunnel>(types);
+    if (!carrierTunnel) {
+        return Result<void>::Failure(carrierTunnel.Error());
     }
 
     auto carrierTour = RegisterNativeClass<SkyCarrierTourCamera>(types);

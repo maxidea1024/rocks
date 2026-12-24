@@ -1,8 +1,10 @@
 #include "SkyCarrierSound.h"
 
 #include "SkyCarrierCourse.h"
+#include "SkyCarrierRig.h"
 #include "SkyCarrierSortie.h"
 #include "SkyCarrierTour.h"
+#include "SkyCarrierTunnel.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -40,24 +42,23 @@ constexpr double CockpitOutside = 0.45;
 constexpr double CockpitEngine = 0.55;
 // 음원이 구름 속이면 소리도 줄어든다.
 constexpr double CloudLoss = 0.45;
-// 떠 있는 동안의 추력과, 이함 장면에서 추력이 오르는 구간(초)이다.
-constexpr double HoverPower = 0.3;
-constexpr double ThrottleStart = 3.0;
-constexpr double ThrottleEnd = 8.0;
+// 이함하는 기체의 기관이 갑판에서 도는 세기다. 여기서 추력(SkyCarrierLaunchControls)을 따라 오른다.
+constexpr double IdlePower = 0.2;
 constexpr double CruisePower = 0.85;
 // 바람과 조종석의 음량이다.
 constexpr double WindVolume = 1.9;
 constexpr double WindInCockpit = 0.15;
+// 터널에서 고리를 지나는 순간 바람이 커지는 몫이다.
+constexpr double LampGust = 0.9;
 constexpr double CockpitVolume = 0.9;
-// 링 코스에서 카메라가 바짝 쫓는 기체는 이만큼 줄여 종소리와 바람을 남긴다(거리는 cm).
+// 링 코스와 터널에서 카메라가 바짝 쫓는 기체는 이만큼 줄여 종소리와 바람을 남긴다(거리는 cm).
 constexpr double ChaseLevel = 0.42;
 constexpr double ChaseDistance = 6000.0;
-// 링을 뚫는 굉음이다: 음량, 충격과 여운이 사라지는 빠르기(초), 링마다 오르는 화음(반음, D 단조).
+// 링을 뚫는 굉음이다: 음량, 충격과 여운이 사라지는 빠르기(초), 마지막 링의 긴 여운이다.
 constexpr double BlastVolume = 1.0;
-constexpr double BlastHitDecay = 0.10;
-constexpr double BlastTailDecay = 0.62;
-constexpr float BlastSteps[SkyCarrierCourseRings] = {0.0f, 3.0f,  5.0f,  7.0f, 0.0f,
-                                                     7.0f, 10.0f, 12.0f, 7.0f, 12.0f};
+constexpr double BlastHitDecay = 0.09;
+constexpr double BlastTailDecay = 0.45;
+constexpr double FinaleTailDecay = 1.6;
 // 이보다 작은 변화는 보내지 않는다.
 constexpr float SendTolerance = 0.002f;
 
@@ -128,23 +129,23 @@ void SkyCarrierSound::Start(const SkyCarrierSounds& sounds) noexcept {
         emitter.voice.playback = played.Value();
     }
 
-    rocks::PlayOptions windOptions;
-    windOptions.volume = 0.0f;
-    rocks::PlayOptions cockpitOptions;
-    cockpitOptions.volume = 0.0f;
-    rocks::PlayOptions blastOptions;
-    blastOptions.volume = 0.0f;
-    auto wind = audio.Play2D(sounds.wind, rocks::Move(windOptions));
-    auto cockpit = audio.Play2D(sounds.cockpit, rocks::Move(cockpitOptions));
-    auto blast = audio.Play2D(sounds.blast, rocks::Move(blastOptions));
-    if (!wind || !cockpit || !blast) {
-        Report("play the wind", !wind ? wind.Error() : !cockpit ? cockpit.Error() : blast.Error());
-        return;
-    }
+    // 하나가 시작하지 못해도 나머지는 울린다.
+    const auto startBed = [this, &audio](const auto& sound, Voice& voice,
+                                         const char* action) noexcept {
+        rocks::PlayOptions options;
+        options.volume = 0.0f;
+        auto played = audio.Play2D(sound, rocks::Move(options));
+        if (!played) {
+            Report(action, played.Error());
+            return;
+        }
 
-    wind_.playback = wind.Value();
-    cockpit_.playback = cockpit.Value();
-    blast_.playback = blast.Value();
+        voice.playback = played.Value();
+    };
+    startBed(sounds.wind, wind_, "play the wind");
+    startBed(sounds.cockpit, cockpit_, "play the cockpit");
+    startBed(sounds.blast, blast_, "play the ring blast");
+    started_ = true;
     rocks::Log::Info(LogSkyCarrierSound,
                      "Sky carrier demo sound: {Count} sources, two beds and a ring blast",
                      emitters_.Size());
@@ -162,16 +163,17 @@ void SkyCarrierSound::OnDestroy(rocks::EndPlayReason) noexcept {
             }
         }
 
-        if (wind_.playback.IsValid()) {
-            (void)audio->Stop(wind_.playback);
-            (void)audio->Stop(cockpit_.playback);
-            (void)audio->Stop(blast_.playback);
+        const Voice* const beds[] = {&wind_, &cockpit_, &blast_};
+        for (const Voice* bed : beds) {
+            if (bed->playback.IsValid()) {
+                (void)audio->Stop(bed->playback);
+            }
         }
     }
 }
 
 void SkyCarrierSound::OnTick(const rocks::TickContext& context) noexcept {
-    if (!wind_.playback.IsValid()) {
+    if (!started_) {
         return;
     }
 
@@ -205,6 +207,7 @@ SkyCarrierSound::Hearing SkyCarrierSound::Listen() noexcept {
         hearing.cockpit = leg == SkyCarrierSortieLeg::Return;
         hearing.launchSeconds = leg == SkyCarrierSortieLeg::Launch ? legSeconds : -1.0;
         hearing.courseSeconds = leg == SkyCarrierSortieLeg::Course ? legSeconds : -1.0;
+        hearing.tunnelSeconds = leg == SkyCarrierSortieLeg::Tunnel ? legSeconds : -1.0;
     }
 
     return hearing;
@@ -239,7 +242,8 @@ void SkyCarrierSound::UpdateEmitter(const Hearing& hearing, double deltaSeconds,
     if (emitter.distance >= 0.0 && deltaSeconds > 0.0 && !hearing.view.camera.cameraCut &&
         !hearing.view.blending) {
         const double approach = (emitter.distance - distance) / deltaSeconds;
-        if (rocks::math::Abs(approach) < SoundSpeed) {
+        // 소리보다 빨리 다가오는 것은 순간이동이다. 빨리 멀어지는 것(도약)은 가장 낮은 음에 머문다.
+        if (approach < SoundSpeed) {
             doppler = rocks::math::Clamp(
                 SoundSpeed / rocks::math::Max(SoundSpeed - approach, SoundSpeed / MaxDoppler),
                 MinDoppler, MaxDoppler);
@@ -255,7 +259,7 @@ void SkyCarrierSound::UpdateEmitter(const Hearing& hearing, double deltaSeconds,
         cutoff = rocks::math::Min(cutoff, source.ownAircraft ? HullCutoff : CockpitCutoff);
     }
 
-    if (hearing.courseSeconds >= 0.0) {
+    if (hearing.courseSeconds >= 0.0 || hearing.tunnelSeconds >= 0.0) {
         volume *= rocks::math::Lerp(
             ChaseLevel, 1.0, rocks::math::SmoothStep(ChaseDistance, 3.0 * ChaseDistance, distance));
     }
@@ -274,9 +278,16 @@ void SkyCarrierSound::UpdateEmitter(const Hearing& hearing, double deltaSeconds,
 
     double power = CruisePower;
     if (source.ownAircraft && hearing.launchSeconds >= 0.0) {
-        power = rocks::math::Lerp(
-            HoverPower, 1.0,
-            rocks::math::SmoothStep(ThrottleStart, ThrottleEnd, hearing.launchSeconds));
+        SkyCarrierControls controls;
+        SkyCarrierLaunchControls(hearing.launchSeconds, 0.0, controls);
+        power = rocks::math::Lerp(IdlePower, 1.0, static_cast<double>(controls.throttle));
+    }
+
+    if (source.leaps && hearing.courseSeconds >= 0.0) {
+        // 도약: 힘을 모으는 동안 소리가 잦아들었다가 끝까지 솟는다.
+        power = rocks::math::Lerp(power, IdlePower, SkyCarrierGatherAt(hearing.courseSeconds));
+        power = rocks::math::Lerp(power, 1.0,
+                                  rocks::math::Min(SkyCarrierBurnerAt(hearing.courseSeconds), 1.0));
     }
 
     const double facing =
@@ -290,22 +301,31 @@ void SkyCarrierSound::UpdateEmitter(const Hearing& hearing, double deltaSeconds,
 }
 
 void SkyCarrierSound::UpdateAmbience(const Hearing& hearing) noexcept {
+    // 터널의 고리가 곁을 지날 때마다 바람이 부딪친다.
+    const double gust =
+        hearing.tunnelSeconds >= 0.0 ? LampGust * SkyCarrierLampPulse(hearing.tunnelSeconds) : 0.0;
     Send(wind_.playback, rocks::PlaybackParameter::Volume, wind_.volume,
-         static_cast<float>(WindVolume));
+         static_cast<float>(WindVolume * (1.0 + gust)));
     SendGraph(wind_.playback, SkyCarrierWindStrength, wind_.first,
               static_cast<float>(hearing.cockpit ? WindInCockpit : 1.0));
     SendGraph(wind_.playback, SkyCarrierWindCloud, wind_.second, static_cast<float>(hearing.cloud));
     Send(cockpit_.playback, rocks::PlaybackParameter::Volume, cockpit_.volume,
          static_cast<float>(hearing.cockpit ? CockpitVolume : 0.0));
-    const double since =
-        hearing.courseSeconds >= 0.0 ? SkyCarrierSinceRing(hearing.courseSeconds) : -1.0;
+    const bool boosted = hearing.courseSeconds >= SkyCarrierBoostSeconds;
+    const double since = boosted ? hearing.courseSeconds - SkyCarrierBoostSeconds
+                         : hearing.courseSeconds >= 0.0 ? SkyCarrierSinceRing(hearing.courseSeconds)
+                                                        : -1.0;
     double hit = 0.0;
     double tail = 0.0;
     if (since >= 0.0) {
+        const rocks::uint32 last = SkyCarrierRingsPassed(hearing.courseSeconds) - 1;
+        const SkyCarrierRing ring = SkyCarrierRingAt(origin_, last);
+        const double decay = last + 1 == SkyCarrierCourseRings ? FinaleTailDecay : BlastTailDecay;
         hit = rocks::platform::PlatformMath::Exp(-since / BlastHitDecay);
-        tail = rocks::platform::PlatformMath::Exp(-since / BlastTailDecay);
-        SendGraph(blast_.playback, SkyCarrierBlastStep, blast_.pitch,
-                  BlastSteps[SkyCarrierRingsPassed(hearing.courseSeconds) - 1]);
+        tail = rocks::platform::PlatformMath::Exp(-since / decay);
+        // 도약의 굉음은 으뜸음만 울린다.
+        SendGraph(blast_.playback, SkyCarrierBlastStep, blastChord_, boosted ? 0.0f : ring.chord);
+        SendGraph(blast_.playback, SkyCarrierBlastNote, blastNote_, boosted ? 0.0f : ring.melody);
     }
 
     Send(blast_.playback, rocks::PlaybackParameter::Volume, blast_.volume,
@@ -320,8 +340,13 @@ double SkyCarrierSound::CloudAt(double worldZ) const noexcept {
 
 void SkyCarrierSound::Send(rocks::PlaybackHandle playback, rocks::PlaybackParameter parameter,
                            float& sent, float value) noexcept {
+    if (!playback.IsValid()) {
+        return;
+    }
+
     const float change = rocks::math::Abs(value - sent);
-    if (sent >= 0.0f && change <= SendTolerance * rocks::math::Max(rocks::math::Abs(sent), 1.0f)) {
+    if (sent != Unsent &&
+        change <= SendTolerance * rocks::math::Max(rocks::math::Abs(sent), 1.0f)) {
         return;
     }
 
@@ -337,7 +362,8 @@ void SkyCarrierSound::Send(rocks::PlaybackHandle playback, rocks::PlaybackParame
 
 void SkyCarrierSound::SendGraph(rocks::PlaybackHandle playback, rocks::StringView name, float& sent,
                                 float value) noexcept {
-    if (sent >= 0.0f && rocks::math::Abs(value - sent) <= SendTolerance) {
+    if (!playback.IsValid() ||
+        (sent != Unsent && rocks::math::Abs(value - sent) <= SendTolerance)) {
         return;
     }
 

@@ -7,7 +7,6 @@ T_<Set>_Normal (+Y up, the glTF convention). Base colours are near neutral: mate
 import pathlib, struct, sys, zlib
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
 
 OUT = pathlib.Path(__file__).resolve().parent / "Textures"
 N = int(sys.argv[1]) if len(sys.argv) > 1 and __name__ == "__main__" else 2048
@@ -286,6 +285,7 @@ def rim():
     wear = np.clip((fine * 0.8 + blot * 0.9 + 0.35 * np.exp(-dist / 0.05) - 1.08) * 6, 0, 1)
     band = (yy > 0.95) & (yy < 1.03) | (yy > 1.40) & (yy < 1.47)
     stripes = (yy > 0.665) & (yy < 0.855) & (((xx + yy * 1.0) / 0.32) % 1 < 0.5) & (((xx / RIM_LENGTH * 4) % 1) < 0.55)
+    from PIL import Image, ImageDraw, ImageFont          # absent in Blender, which imports this module through uv()
     marks = Image.new("L", (N, rows), 0); draw = ImageDraw.Draw(marks)
     def stencil(text, x, y, size):
         font = ImageFont.truetype(str(STENCIL_FONT), int(size * px * 1.1))

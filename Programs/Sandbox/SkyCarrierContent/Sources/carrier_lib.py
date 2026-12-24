@@ -18,6 +18,9 @@ MATERIALS = {
     "Glass":        (None, 1, (0.020, 0.020, 0.014), 0, 0.04, None, 0),
     "PaintRed":     (None, 1, (0.42, 0.030, 0.020), 0, 0.50, None, 0),
     "Cockpit":      (None, 1, (0.120, 0.125, 0.130), 0, 0.62, None, 0),
+    "Carbon":       (None, 1, (0.022, 0.023, 0.026), 0.3, 0.30, None, 0),
+    "Chrome":       (None, 1, (0.62, 0.62, 0.64), 1, 0.12, None, 0),
+    "HudGlass":     (None, 1, (0.02, 0.05, 0.03), 0, 0.05, None, 0),
     "Helmet":       (None, 1, (0.105, 0.110, 0.105), 0, 0.42, None, 0),
     "StoreGrey":    (None, 1, (0.300, 0.310, 0.315), 0, 0.50, None, 0),
     "WheelHub":     (None, 1, (0.36, 0.36, 0.35), 1, 0.42, None, 0),
@@ -37,11 +40,20 @@ MATERIALS = {
     "JetBurner":    (None, 1, (0.03, 0.025, 0.022), 1, 0.5, None, 0),
     "JetSkin":      ("Fighter", None, (1.0, 1.0, 1.0), 1, 1, None, 0),
     "LifterSkin":   ("Lifter", None, (1.0, 1.0, 1.0), 1, 1, None, 0),
-    "HudGreen":     (None, 1, (0.0, 0.0, 0.0), 0, 0.5, (0.16, 1.0, 0.36), 5),
     "CockpitDisplay": (None, 1, (0.01, 0.012, 0.014), 0, 0.18, (0.10, 0.55, 0.45), 1.2),
     "DroneSkin":    ("Drone", 3, (0.225, 0.235, 0.235), 1, 1, None, 0),
     "DroneOlive":   ("Drone", 3, (0.150, 0.152, 0.120), 1, 1, None, 0),
     "DroneDark":    ("Drone", 3, (0.070, 0.074, 0.077), 1, 1, None, 0),
+    "TunnelWall":   ("Hull", 16, (0.200, 0.215, 0.230), 1, 1, None, 0),          # Tunnel*: inside, out of reach of the sky
+    "TunnelPanel":  ("Hull", 16, (0.360, 0.375, 0.390), 1, 1, None, 0),
+    "TunnelRib":    ("Mech", 8, (0.220, 0.230, 0.250), 1, 1, None, 0),
+    "TunnelDeck":   ("Deck", 12, (0.340, 0.360, 0.380), 1, 1, None, 0),
+    "TunnelRim":    ("Rim", None, (0.80, 0.80, 0.80), 1, 1, None, 0),
+    "TunnelPipe":   (None, 1, (0.46, 0.45, 0.43), 1, 0.36, None, 0),
+    "TunnelAmber":  (None, 1, (0.80, 0.33, 0.02), 0, 0.58, None, 0),
+    "LampAmber":    (None, 1, (0.1, 0.1, 0.1), 0, 0.5, (1.0, 0.48, 0.13), 8),
+    "LampWhite":    (None, 1, (0.1, 0.1, 0.1), 0, 0.5, (0.70, 0.88, 1.0), 8),
+    "LampRed":      (None, 1, (0.1, 0.1, 0.1), 0, 0.5, (1.0, 0.055, 0.03), 8),
     "JetDark":      ("Skin", 4, (0.09, 0.10, 0.115), 1, 1, None, 0),
 }
 
@@ -72,8 +84,8 @@ def material(name):
     bsdf.inputs["Metallic"].default_value = metallic
     bsdf.inputs["Roughness"].default_value = roughness
     m.diffuse_color = (*tint, 1)
-    if name in ("CanopyGlass", "SmokedGlass"):                           # tinted, see-through; exported as alpha BLEND
-        bsdf.inputs["Alpha"].default_value = 0.56
+    if name in ("CanopyGlass", "SmokedGlass", "HudGlass"):                           # tinted, see-through; exported as alpha BLEND
+        bsdf.inputs["Alpha"].default_value = 0.15 if name == "HudGlass" else 0.56
         m.surface_render_method = "BLENDED"
     if emissive:
         bsdf.inputs["Emission Color"].default_value = (*emissive, 1)
@@ -308,7 +320,7 @@ class Part:
         old = bpy.data.objects.get(self.name)
         if old:
             bpy.data.meshes.remove(old.data)
-        aged = collection in ("SkyCarrier", "Turrets")   # the ship keeps the edge wear of every corner in the grime's alpha
+        aged = collection in ("SkyCarrier", "Turrets", "Tunnel")   # the ship keeps the edge wear of every corner in the grime's alpha
         if aged:
             layer = bm.loops.layers.float_color.new("Grime")
             for f in bm.faces:

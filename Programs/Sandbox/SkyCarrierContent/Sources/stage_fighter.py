@@ -5,6 +5,7 @@ import bmesh
 
 import carrier_lib as lib
 from mathutils import Matrix, Vector
+from stage_rig import Foil, Joint, flip, join, mirrored, place, rebase, sides
 
 # x, half width at the chine, chine z, top z, bottom z
 BODY = [(8.4, .04, 1.95, 1.98, 1.92), (7.4, .42, 1.95, 2.22, 1.72), (6.0, .78, 1.98, 2.52, 1.50), (4.4, 1.02, 2.02, 2.78, 1.36),
@@ -69,15 +70,15 @@ def cockpit(p):
     xs = lib.spaced(2.7, 5.9, .2)
     left, right, floor = [rim(x, None)[0] for x in xs], [rim(x, None)[1] for x in xs], 1.72
     for a, b in zip(left, left[1:]):                                 # tub walls face the pilot
-        p.poly([a, b, (b[0], b[1] * .85, floor), (a[0], a[1] * .85, floor)], "Cockpit")
+        p.poly([a, b, (b[0], b[1] * .85, floor), (a[0], a[1] * .85, floor)], "Carbon")
     for a, b in zip(right, right[1:]):
-        p.poly([b, a, (a[0], a[1] * .85, floor), (b[0], b[1] * .85, floor)], "Cockpit")
-    p.poly([(xs[0], -.4, floor), (xs[-1], -.4, floor), (xs[-1], .4, floor), (xs[0], .4, floor)], "Cockpit")
+        p.poly([b, a, (a[0], a[1] * .85, floor), (b[0], b[1] * .85, floor)], "Carbon")
+    p.poly([(xs[0], -.4, floor), (xs[-1], -.4, floor), (xs[-1], .4, floor), (xs[0], .4, floor)], "Carbon")
     for e, x in ((1, xs[0]), (-1, xs[-1])):
         q = [(x, -shape(x)[0] * .93, floor), (x, shape(x)[0] * .93, floor), (x, shape(x)[0] * .93, skin_z(x, .3)), (x, -shape(x)[0] * .93, skin_z(x, .3))]
-        p.poly(q if e > 0 else q[::-1], "Cockpit")
+        p.poly(q if e > 0 else q[::-1], "Carbon")
     lean = Matrix.Rotation(-.34, 3, "Y")                              # ejection seat, reclined
-    p.box((3.92, 0, 2.42), (.20, .52, 1.10), "Cockpit", .05, lean); p.box((4.22, 0, 1.98), (.62, .52, .18), "Cockpit", .05)
+    p.box((3.92, 0, 2.42), (.20, .52, 1.10), "Carbon", .05, lean); p.box((4.22, 0, 1.98), (.62, .52, .18), "Carbon", .05)
     p.box((3.70, 0, 2.94), (.20, .34, .26), "JetDark", .05, lean)
     for y in (-.20, .20):
         p.box((4.05, y, 2.45), (.05, .07, .80), "PaintAmber", .01, lean)
@@ -89,7 +90,7 @@ def cockpit(p):
     for y in (-.25, .25):
         p.cylinder((4.12, y, 2.54), (4.52, y * 1.15, 2.22), .065, "FlightSuit", .05, 12)
         p.cylinder((4.30, y * .5, 2.06), (4.86, y * .6, 2.10), .09, "FlightSuit", .07, 12)
-    p.box((5.18, 0, 2.36), (.42, .74, .34), "Cockpit", .06); p.box((5.06, 0, 2.60), (.62, .62, .10), "Cockpit", .04, Matrix.Rotation(.12, 3, "Y"))
+    p.box((5.18, 0, 2.36), (.42, .74, .34), "Carbon", .06); p.box((5.06, 0, 2.60), (.62, .62, .10), "Carbon", .04, Matrix.Rotation(.12, 3, "Y"))
     for y in (-.22, 0, .22):
         p.box((4.965, y, 2.38), (.02, .17, .17), "ScreenGreen" if y == 0 else "Glass", .004)
     p.box((4.98, 0, 2.74), (.02, .20, .18), "CanopyGlass", 0, Matrix.Rotation(-.5, 3, "Y"))
@@ -118,26 +119,56 @@ def cockpit(p):
     tube(arc(5.32, .005), .034); tube(arc(3.35, .005), .030)
 
 
+# --- lifting surfaces: span y, leading edge x, trailing edge x, height
+WING = [(1.2, 3.55, -5.15, 2.05), (1.5, 3.0, -5.0, 2.05), (4.0, -1.2, -3.7, 2.03), (5.8, -2.9, -4.1, 2.0)]
+TAIL = [(1.1, -4.4, -7.5, 1.99), (1.3, -4.7, -7.4, 1.99), (3.0, -6.6, -7.7, 1.96)]
+FIN = [(0, -3.6, -6.5, 0), (2.5, -5.6, -6.7, 0)]
+# moving parts: span from and to, chord at both ends. The whole tailplane outside its root turns about its shaft.
+FLAP, AILERON, RUDDER = (2.30, 3.95, .75, .62), (4.10, 5.50, .46, .36), (.35, 2.20, .74, .46)
+TAIL_ROOT, TAIL_SHAFT = 1.78, (-6.25, 2.4, 1.975)
+OUTLINE = smooth([(0, 0), (.015, .34), (.06, .64), (.16, .90), (.32, 1), (.52, .82), (.76, .42), (1, .02)], 3)
+
+
+def foils():
+    """Wing, tailplane and canted fin, each an aerofoil with a rounded nose that thins out towards the tip."""
+    def foil(rows, thick, place=None):
+        def rib(y):
+            i = min(sum(r[0] <= y for r in rows[1:-1]), len(rows) - 2); a, b = rows[i], rows[i + 1]
+            k = (y - a[0]) / (b[0] - a[0]); _, le, te, z = (p + (q - p) * k for p, q in zip(a, b))
+            return le, te, z, thick * (1 - .74 * (y - rows[0][0]) / (rows[-1][0] - rows[0][0]))
+        def height(u):
+            v = lib.lerp_table(OUTLINE, u)[0]
+            return v, -.62 * v
+        return Foil(rib, height, [q[0] for q in OUTLINE], place)
+    return foil(WING, .52), foil(TAIL, .22), foil(FIN, .24, Matrix.Translation((0, 1.35, 2.22)) @ Matrix.Rotation(1.10, 4, "X"))
+
+
+def table():
+    """Joints of the control surfaces and their parts: name -> Part. Every channel is positive with the trailing edge down, the
+    rudders with it to port."""
+    wing, tail, fin = foils(); joints, parts = [], {}
+    def panel(foil, flap):
+        def make():
+            p = lib.Part("FighterPanel"); foil.moving(p, flap, .12, "JetSkin", "JetDark", .010); return p
+        return make
+    def tailplane():
+        p = lib.Part("FighterPanel"); tail.fixed(p, TAIL_ROOT + .015, TAIL[-1][0], .14, (), "JetSkin", "JetDark"); return p
+    for name, make, (pivot, axis), turn in (("Flap", panel(wing, FLAP), wing.hinge(FLAP), -28), ("Aileron", panel(wing, AILERON), wing.hinge(AILERON), -24),
+                                            ("Tailplane", tailplane, (Vector(TAIL_SHAFT), Vector((0, 1, 0))), -20), ("Rudder", panel(fin, RUDDER), fin.hinge(RUDDER), 26)):
+        for side, p in sides(make):
+            s = 1 if side == "L" else -1
+            joints.append(Joint(name + side, None, (pivot.x, s * pivot.y, pivot.z), axis if s > 0 else mirrored(axis), ("Elevator" if name == "Tailplane" else name) + side, -s * turn if name == "Rudder" else turn)); parts[name + side] = p
+    return joints, parts
+
+
 def fighter():
     p = lib.Part("SM_CarrierFighter")
     xs = lib.spaced(-6.9, 8.4, 0.17)
     p.loft([ring(x) for x in xs], lambda c, n, i: "JetSkin")
-    def surface(rows, thick, place=None):
-        """An aerofoil surface through (span y, leading edge x, trailing edge x, z), with a rounded nose."""
-        shape = smooth([(0, 0), (.015, .34), (.06, .64), (.16, .90), (.32, 1), (.52, .82), (.76, .42), (1, .02)], 3)
-        shape += [(u, -v * .62) for u, v in shape[-2:0:-1]]
-        rings = []
-        for i in range(len(rows) - 1):
-            n = max(2, round(abs(rows[i + 1][0] - rows[i][0]) / .16))
-            for k in range(n + (i == len(rows) - 2)):
-                y, le, te, z = (a + (b - a) * k / n for a, b in zip(rows[i], rows[i + 1]))
-                h = thick * (1 - .74 * (y - rows[0][0]) / (rows[-1][0] - rows[0][0]))
-                ring = [Vector((le + (te - le) * u, y, z + v * h / 2)) for u, v in shape]
-                rings.append([place @ q for q in ring] if place else ring)
-        p.loft(rings, lambda c, n, i: "JetSkin")
-    surface([(1.2, 3.55, -5.15, 2.05), (1.5, 3.0, -5.0, 2.05), (4.0, -1.2, -3.7, 2.03), (5.8, -2.9, -4.1, 2.0)], .52)
-    surface([(1.1, -4.4, -7.5, 1.99), (1.3, -4.7, -7.4, 1.99), (3.0, -6.6, -7.7, 1.96)], .22)
-    surface([(0, -3.6, -6.5, 0), (2.5, -5.6, -6.7, 0)], .24, Matrix.Translation((0, 1.35, 2.22)) @ Matrix.Rotation(1.10, 4, "X"))
+    wing, tail, fin = foils()
+    wing.fixed(p, 1.2, 5.8, .16, (FLAP, AILERON), "JetSkin", "JetDark")
+    tail.fixed(p, TAIL[0][0], TAIL_ROOT, .16, (), "JetSkin", "JetDark")   # the stub the tailplane turns on
+    fin.fixed(p, 0, 2.5, .16, (RUDDER,), "JetSkin", "JetDark")
     p.box((-5.05, 1.36, 2.30), (2.9, .30, .22), "JetSkin", .09, Matrix.Rotation(1.10 - math.pi / 2, 3, "X"))   # fin root fairing
     # engine nacelles rise out of the aft back and run into the nozzles
     rings = []
@@ -187,8 +218,6 @@ def fighter():
             turn = Matrix.Rotation(math.pi / 4 + k * math.pi / 2, 3, "X")
             for q, c, h in ((-1.12, .34, .22), (.12, .30, .15)):
                 p.box(Vector((x + q, y, 1.41)) + turn @ Vector((0, 0, .09 + h / 2)), (c, .012, h), "JetDark", 0, turn, (.5, 1), (-c * .22, 0))
-    for k in range(5):                                   # static wicks
-        p.cylinder((-4.05 + k * .02, 4.3 + k * .32, 2.01), (-4.30 + k * .02, 4.3 + k * .32, 2.01), .007, "Rubber", sides=5)
     for k in range(7):                                   # cooling gills
         x = -3.9 - k * .16
         p.box((x, .62, skin_z(x, .62) + .012), (.085, .52, .035), "JetDark", .01, Matrix.Rotation(.45, 3, "Y"))
@@ -232,13 +261,36 @@ def project(ob):
                 layer[li].uv = sheet.uv(view, *me.vertices[me.loops[li].vertex_index].co)
 
 
+# the pose of the parked aircraft: the surfaces droop while the hydraulics are off
+STANDING = {"FlapL": .55, "FlapR": .55, "AileronL": .3, "AileronR": .3, "ElevatorL": -.35, "ElevatorR": -.35}
+
+
+def assets():
+    return [o.name for o in __import__("bpy").data.collections["CarrierFighter"].objects]
+
+
 def steps():
     import math, bpy
-    ob = fighter().build("CarrierFighter", smooth_deg=38)
-    project(ob)
     from stage_drones import weather
-    weather(ob, .85, -5.4)
-    ob.location = (0, 0, 400)
+    old = bpy.data.collections.get("CarrierFighter")
+    for o in list(old.objects) if old else []:
+        bpy.data.meshes.remove(o.data)
+    joints, parts = table(); parts = {"Airframe": fighter(), **parts}; made = {}
+    for name, part in parts.items():
+        ob = part.build("CarrierFighter", smooth_deg=38); project(ob); ob.name = ob.data.name = "Fighter" + name; made[name] = ob
+    standing = [(made["Airframe"], None)] + [(made[name], m) for name, m in place(joints, [], STANDING)]
+    done = [join("SM_CarrierFighter", standing), join("SM_CarrierFighter_Flight", [(made["Airframe"], None)])]
+    pivots = {j.name: j.pivot for j in joints}
+    done += [join("SM_CarrierFighter_" + name, [(made[name], None)]) for name in pivots]
+    for ob in done:
+        weather(ob, .85, -5.4)
+        part = ob.name.removeprefix("SM_CarrierFighter_")
+        if part in pivots:
+            rebase(ob, pivots[part])
+        ob.location = (0, 0, 400)
+        print(ob.name, sum(len(f.vertices) - 2 for f in ob.data.polygons), "triangles", [round(v, 2) for v in ob.dimensions])
+    for ob in made.values():
+        bpy.data.meshes.remove(ob.data)
     yield
     group = bpy.data.collections.get("Preview") or bpy.data.collections.new("Preview")
     if group.name not in bpy.context.scene.collection.children:
@@ -246,7 +298,7 @@ def steps():
     for o in list(group.objects):
         bpy.data.objects.remove(o)
     for x, y, a in PARKED:
-        o = bpy.data.objects.new("ParkedFighter", ob.data)
+        o = bpy.data.objects.new("ParkedFighter", bpy.data.objects["SM_CarrierFighter"].data)
         o.location, o.rotation_euler = (x, y, 0.0), (0, 0, math.radians(a))
         group.objects.link(o)
         yield

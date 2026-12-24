@@ -397,6 +397,15 @@ Result<SoundSourceRef> MakeBlast(Allocator& allocator) noexcept {
     const Pin boom =
         graph.Gain(graph.Tone(SineShape, graph.Map(hit, 41.0f, 170.0f)), graph.Scale(tail, tail));
     const Pin snap = graph.Scale(hit, hit);
+    // 가락은 화음보다 한 옥타브 위다. 두드린 종처럼 어긋난 배음은 먼저 사라지고 기음이 남는다.
+    const Pin note =
+        graph.Scale(graph.SemitoneRatio(graph.Parameter(SkyCarrierBlastNote, 0.0f)), 2.0f * Root);
+    const Pin strike = graph.Mix({{graph.Tone(SineShape, graph.Scale(note, 2.756f)), 0.50f},
+                                  {graph.Tone(SineShape, graph.Scale(note, 5.404f)), 0.22f}});
+    const Pin ring = graph.Mix({{graph.Tone(SineShape, note), 1.0f},
+                                {graph.Tone(SineShape, graph.Scale(note, 2.0f)), 0.45f},
+                                {graph.Tone(SineShape, graph.Scale(note, 3.0f)), 0.16f}});
+    const Pin bell = graph.Mix({{graph.Gain(ring, tail), 1.0f}, {graph.Gain(strike, snap), 1.0f}});
     Pin out[2];
     for (usize side = 0; side < 2; ++side) {
         const Pin crack = graph.Gain(
@@ -412,7 +421,8 @@ Result<SoundSourceRef> MakeBlast(Allocator& allocator) noexcept {
         const Pin chord = graph.Gain(graph.Filter(graph.Distort(strings, 5.0f), BiquadType::Lowpass,
                                                   graph.Map(tail, 420.0f, 6500.0f), 1.3f),
                                      tail);
-        out[side] = graph.Mix({{boom, 0.95f}, {crack, 0.45f}, {tear, 0.85f}, {chord, 0.40f}});
+        out[side] = graph.Mix(
+            {{boom, 0.85f}, {crack, 0.35f}, {tear, 0.45f}, {chord, 0.34f}, {bell, 0.34f}});
     }
 
     return graph.Finish("ring blast", Span<const Pin>(out), SoundPlayable{});
