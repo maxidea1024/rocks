@@ -145,14 +145,15 @@ TEST(AttributeValue_NotFiniteResults) {
     const AttributeKey mana = scene.keys.mana;
     scene.Set().breaksBase = true;
     CHECK(abilities.SetAttributeBase(mana, 20.0f).Error() == ErrorCode::InvalidArgument);
-    CHECK(logs.Took(1, 0, "ClampBase of TestVitalsSet.mana"));
+    CHECK(logs.Took(1, 0, "ClampBase of rocks::abilities_fixture::TestVitalsSet.mana"));
     CHECK(scene.Now(mana) == 50.0f && scene.Base(scene.component, mana) == 50.0f);
     scene.Set().breaksBase = false;
 
     // 지금 값을 자르지 못하면 앞의 지금 값이 남는다. 바탕값은 바뀐다.
     scene.Set().breaksCurrent = true;
     CHECK(abilities.SetAttributeBase(mana, 20.0f));
-    CHECK(logs.Took(1, 0, "The value of TestVitalsSet.mana is not a finite number"));
+    CHECK(logs.Took(
+        1, 0, "The value of rocks::abilities_fixture::TestVitalsSet.mana is not a finite number"));
     CHECK(scene.Now(mana) == 50.0f && scene.Base(scene.component, mana) == 20.0f);
     scene.Set().breaksCurrent = false;
     CHECK(abilities.SetAttributeBase(mana, 30.0f) && scene.Now(mana) == 30.0f);
@@ -173,7 +174,8 @@ TEST(AttributeValue_DivideByZeroWarnsOnce) {
     REQUIRE(scene.Ready());
     const AttributeKey mana = scene.keys.mana;
     const uint64 zero = scene.Put(mana, AttributeOp::Divide, 0.0f);
-    CHECK(scene.Now(mana) == 50.0f && logs.Took(0, 1, "Divide modifiers of TestVitalsSet.mana"));
+    CHECK(scene.Now(mana) == 50.0f &&
+          logs.Took(0, 1, "Divide modifiers of rocks::abilities_fixture::TestVitalsSet.mana"));
     CHECK(scene.Owner().SetAttributeBase(mana, 40.0f) && scene.Now(mana) == 40.0f);
     CHECK(logs.Took(0));
     scene.Take(mana, zero);
@@ -351,28 +353,18 @@ TEST(AttributeValue_OthersAreBusyWhileSolving) {
     CHECK(scene.Now(mana) == 20.0f && scene.Current(probe.other, mana) == 3.0f);
 }
 
-// 할당이 실패하면 바탕값도 지금 값도 그대로다.
-TEST(AttributeValue_SetSurvivesAllocationFailure) {
+// 바탕값을 정하는 일은 할당하지 않는다. 그래서 메모리가 모자라도 실패하지 않는다.
+TEST(AttributeValue_SetDoesNotAllocate) {
     VitalScene scene;
     REQUIRE(scene.Ready());
-    constexpr uint64 MaxAttempts = 64;
-    bool finished = false;
-    uint32 failures = 0;
-    float expected = 50.0f;
-    for (uint64 attempt = 1; !finished && attempt < MaxAttempts; ++attempt) {
-        const float next = expected - 1.0f;
-        scene.memory.FailOnAttempt(attempt);
-        const auto changed = scene.Owner().SetAttributeBase(scene.keys.mana, next);
-        finished = scene.memory.Attempts() < attempt;
-        scene.memory.DisableFailure();
-        failures += changed ? 0u : 1u;
-        expected = changed ? next : expected;
-        CHECK(scene.Now(scene.keys.mana) == expected);
-        CHECK(scene.Base(scene.component, scene.keys.mana) == expected);
-        CHECK(scene.Set().mana.baseValue == expected);
-    }
-
-    CHECK(finished && failures > 0);
+    scene.memory.FailFromAttempt(1);
+    const auto changed = scene.Owner().SetAttributeBase(scene.keys.mana, 40.0f);
+    CHECK(scene.memory.Attempts() == 0);
+    scene.memory.DisableFailure();
+    CHECK(changed);
+    CHECK(scene.Now(scene.keys.mana) == 40.0f);
+    CHECK(scene.Base(scene.component, scene.keys.mana) == 40.0f);
+    CHECK(scene.Set().mana.baseValue == 40.0f);
 }
 
 } // namespace attribute_value_tests_file

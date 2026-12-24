@@ -58,7 +58,8 @@ private:
 };
 
 // 효과 에셋 effect의 실행 사본을 만든다. 닿는 효과의 잘못까지 모두 Error로 알린 뒤
-// InvalidArgument다. 틀린 줄만 빼고 만들지 않는다. dictionary는 사본보다 오래 살아야 한다. 오류:
+// InvalidArgument다. 틀린 줄만 빼고 만들지 않는다. dictionary와 allocator는 사본보다 오래 살아야
+// 한다. 붙은 효과가 사본을 쥐므로 World가 끝날 때까지라고 보면 된다. 오류:
 // 위와 에셋을 읽지 못함, 할당 실패.
 //
 // 사용 예:

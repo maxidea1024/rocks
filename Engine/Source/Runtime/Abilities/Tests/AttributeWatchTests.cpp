@@ -265,11 +265,11 @@ TEST(AttributeWatch_ExactLimitIsFine) {
 
 // 컴포넌트가 사라지면 등록도 끝난다. handle은 그보다 오래 살아도 된다.
 TEST(AttributeWatch_EndsWithTheComponent) {
+    AbilityScene scene;
+    REQUIRE(scene.Ready());
     AbilityWatchHandle watch;
     AbilityWatchHandle destroyedInside;
     {
-        AbilityScene scene;
-        REQUIRE(scene.Ready());
         const AttributeKey mana = VitalKeys{}.mana;
         const ObjectHandle component = scene.MakeWith<TestVitalsSet>();
         ChangeLog log;
@@ -291,6 +291,7 @@ TEST(AttributeWatch_EndsWithTheComponent) {
         const ObjectHandle last = scene.MakeWith<TestVitalsSet>();
         watch = Record(scene, last, mana, log);
         CHECK(watch.IsValid());
+        scene.End();
     }
 
     CHECK(!watch.IsValid());

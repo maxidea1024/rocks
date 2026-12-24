@@ -4,6 +4,7 @@
 #include "AttributeFields.h"
 
 #include <Abilities/AbilitiesLog.h>
+#include <Abilities/AbilitySystemComponent.generated.h>
 #include <Abilities/AbilitySystemComponent.h>
 #include <Abilities/AttributeSet.generated.h>
 #include <Core/Diagnostics/Log.h>
@@ -91,9 +92,13 @@ Result<ObjectHandle> AttributeTable::AddSet(TypeId type,
     }
 
     AttributeSetRecord& set = *record.Value();
-    if (auto held = registry.AddReference(world.Access(), component_.Handle(),
-                                          component_.attributeSetObjects_, object);
-        !held) {
+    // 참조 배열은 그 주인을 쥔 동안에만 바꿀 수 있다.
+    auto held = world.With<AbilitySystemComponent>(
+        component_.Handle(), [&](AbilitySystemComponent& owner) noexcept {
+            return registry.AddReference(world.Access(), owner.Handle(), owner.attributeSetObjects_,
+                                         object);
+        });
+    if (!held) {
         return Added::Failure(held.Error());
     }
 
@@ -343,9 +348,12 @@ void AttributeTable::DetachFields(const AttributeSetRecord& set) noexcept {
 
 void AttributeTable::ReleaseObject(const AttributeSetRecord& set) noexcept {
     World& world = component_.GetWorld();
-    if (auto released = world.Objects().RemoveReference(
-            world.Access(), component_.Handle(), component_.attributeSetObjects_, set.object);
-        !released) {
+    auto released = world.With<AbilitySystemComponent>(
+        component_.Handle(), [&](AbilitySystemComponent& owner) noexcept {
+            return world.Objects().RemoveReference(world.Access(), owner.Handle(),
+                                                   owner.attributeSetObjects_, set.object);
+        });
+    if (!released) {
         Log::Warning(LogAbilities, "Could not release attribute set {Set}: {Error}",
                      set.type.Name(), ErrorCodeName(released.Error()));
     }

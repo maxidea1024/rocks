@@ -28,6 +28,14 @@ struct SpecScene {
           target(world.MakeWith<TestVitalsSet>()), effect(assets.Effect()) {
     }
 
+    // 붙은 효과가 assets의 메모리로 만든 사본을 쥐고 있으므로 World를 먼저 끝낸다.
+    ~SpecScene() {
+        world.End();
+    }
+
+    SpecScene(const SpecScene&) = delete;
+    SpecScene& operator=(const SpecScene&) = delete;
+
     AbilitySystemComponent& Source() noexcept {
         return world.Abilities(source);
     }

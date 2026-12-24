@@ -98,6 +98,9 @@ struct AbilityScene {
         return world.Get() != nullptr;
     }
 
+    // World를 지금 끝낸다. 다시 불러도 된다.
+    void End() noexcept;
+
     bool Frame(double seconds = FrameSeconds) noexcept {
         return world->Tick(seconds).IsOk();
     }

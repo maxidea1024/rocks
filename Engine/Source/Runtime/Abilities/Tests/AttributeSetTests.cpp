@@ -109,7 +109,7 @@ TEST(AttributeSet_WrongInitialValuesAreReported) {
                                    {"mana", 7.0f}};
     const ObjectHandle last = make(broken);
     CHECK(scene.Current(last, keys.health) == 100.0f && scene.Current(last, keys.mana) == 7.0f);
-    CHECK(logs.Took(1, 0, "TestVitalsSet.health is not a finite number"));
+    CHECK(logs.Took(1, 0, "rocks::abilities_fixture::TestVitalsSet.health is not a finite number"));
 }
 
 // 잘못 적은 묶음은 알리고 나머지를 쓴다.
@@ -283,7 +283,7 @@ TEST(AttributeSet_BrokenClampIsReportedWhenAttaching) {
     const SetSpec set{TypeIdOf<TestVitalsSet>(), broken};
     const ObjectHandle component = scene.Make(Span<const SetSpec>(&set, 1));
     CHECK(scene.Current(component, VitalKeys{}.mana) == TestVitalsSet::BrokenMana);
-    CHECK(logs.Took(1, 0, "ClampBase of TestVitalsSet.mana"));
+    CHECK(logs.Took(1, 0, "ClampBase of rocks::abilities_fixture::TestVitalsSet.mana"));
 }
 
 // 할당이 어디서 실패해도 묶음은 통째로 붙거나 붙지 않는다.
