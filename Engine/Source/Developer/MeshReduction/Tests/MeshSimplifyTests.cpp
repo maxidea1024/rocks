@@ -254,7 +254,7 @@ TEST(MeshSimplify_AttributeWeightsFollowTheSize) {
         REQUIRE(attributes.TryResize(mesh.positions.Size()));
         for (usize vertex = 0; vertex < attributes.Size(); ++vertex) {
             const float x = mesh.positions[vertex].x - 8.0f;
-            attributes[vertex] = x * x * 0.02f;
+            attributes[vertex] = x * x * 0.2f;
             mesh.positions[vertex] *= Scales[index];
         }
 
