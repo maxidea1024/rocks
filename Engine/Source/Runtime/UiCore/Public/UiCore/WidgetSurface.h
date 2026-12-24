@@ -75,6 +75,10 @@ public:
     // 표면)을 이 표면에 묶는다. 거짓이면(모양 그림자 마스크 — 자손은 창에 직접 그려진다) 자손
     // 표면은 이 표면과 무관하게 남는다.
     virtual bool ReplacesContent() const noexcept;
+    // 안쪽 표면(보관 표면·viewport)이 다시 그려지면 이 표면도 같은 프레임에 다시 캡처하는지다(기본
+    // 거짓 — 자기 NeedsCapture만 따른다). 안쪽 표면은 같은 텍스처에 다시 그려지므로 내용 기록만
+    // 보는 표면은 그 변화를 알 수 없다(Docs/Design/UiToolkit 53.10.3절 4항).
+    virtual bool FollowsInnerSurfaces() const noexcept;
     // 표면이 덮는 로컬 사각형이다. elementSize는 요소 크기이고 기본은 {0, elementSize}다.
     // RecordContent는 이 사각형 최소를 원점으로, SurfaceScale을 곱해 기록한다.
     virtual Box2<float> SurfaceBounds(Vec2 elementSize) const noexcept;

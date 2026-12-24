@@ -12,6 +12,7 @@
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
+#include <EngineAudio/SubtitleWorldSubsystem.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
@@ -21,6 +22,7 @@
 #include <Gameplay/PlayerController.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsWorldSubsystem.h>
+#include <SubtitleUi/SubtitleDisplaySubsystem.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
@@ -510,6 +512,10 @@ SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowca
     worldSubsystems[5] = rocks::NavigationWorldSubsystem::Type();
     // World 디버그 그리기(Docs/Design/Renderer 39.5d절 RS13d1 — DrawDebug*)다.
     worldSubsystems[6] = rocks::LineBatchSubsystem::Type();
+    // World 자막 목록과 그것을 게임 화면에 그리는
+    // 화면(Docs/Design/AudioSystem 3.59.3·3.59.4절)이다. 둘 다 있어야 자막이 보인다.
+    worldSubsystems[7] = rocks::SubtitleWorldSubsystem::Type();
+    worldSubsystems[8] = rocks::SubtitleDisplaySubsystem::Type();
     config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";

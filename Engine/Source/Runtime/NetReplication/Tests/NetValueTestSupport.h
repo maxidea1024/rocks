@@ -9,28 +9,65 @@
 // NetReplication 시험이 함께 쓰는 값 모양과 참조 변환이다.
 namespace rocks::net::test {
 
-// 두 프로세스가 같은 표를 쓴다고 보고 참조를 그대로 싣는다. missingAssets면 받는 쪽에 에셋이 없는
-// 것처럼 읽는다.
+// 두 프로세스가 같은 표를 쓴다고 보고 참조를 그대로 싣는다. 객체의 번호는 핸들에서 바로 만든다.
 class PlainReferences final : public NetReferenceCodec {
 public:
     explicit PlainReferences(NamePool* names = nullptr) noexcept : names_(names) {
     }
 
-    bool missingAssets = false;
-    uint32 storedObjects = 0;
+    // 객체가 아직 등록되지 않은 것처럼(FindObject) 또는 만들어지지 않은 것처럼(ObjectOf) 군다.
+    bool missingObjects = false;
+    // CheckName의 답이다.
+    ErrorCode nameError = ErrorCode::None;
+    // CheckClass의 답이다.
+    ErrorCode classError = ErrorCode::None;
+    // high가 이것인 클래스는 이쪽에 없다.
+    uint64 unknownClasses = 0;
+    // ObjectOf의 답이다.
+    ErrorCode objectError = ErrorCode::None;
+    // TextOf를 부른 횟수다.
+    usize textReads = 0;
+    // Read…가 이 오류로 실패한다.
+    ErrorCode readError = ErrorCode::None;
 
-    void WriteObject(NetBitWriter& writer, ObjectHandle object) noexcept override {
-        writer.WriteBits(object.registry, 64);
-        writer.WriteBits(object.slot, 32);
-        writer.WriteBits(object.generation, 32);
+    NetObjectReference FindObject(ObjectHandle object) noexcept override {
+        registry_ = object.registry;
+        return missingObjects ? NetObjectReference{}
+                              : NetObjectReference{.object = NetObjectId(object.slot + 1, 0),
+                                                   .part = object.generation};
     }
 
-    ObjectHandle ReadObject(NetBitReader& reader) noexcept override {
-        ObjectHandle object;
-        object.registry = reader.ReadBits(64);
-        object.slot = static_cast<uint32>(reader.ReadBits(32));
-        object.generation = static_cast<uint32>(reader.ReadBits(32));
-        return object;
+    Result<ObjectHandle> ObjectOf(const NetObjectReference& reference, TypeId) noexcept override {
+        if (objectError != ErrorCode::None) {
+            return Result<ObjectHandle>::Failure(objectError);
+        }
+
+        return Result<ObjectHandle>::Success(
+            missingObjects ? ObjectHandle{}
+                           : ObjectHandle{.registry = registry_,
+                                          .slot = reference.object.Index() - 1,
+                                          .generation = reference.part});
+    }
+
+    bool HasObject(const NetObjectReference&) noexcept override {
+        return !missingObjects;
+    }
+
+    void WriteObject(NetBitWriter& writer, const NetObjectReference& reference) noexcept override {
+        writer.WriteBits(reference.object.value, 32);
+        writer.WriteBits(reference.part, 32);
+    }
+
+    NetObjectReference ReadObject(NetBitReader& reader) noexcept override {
+        NetObjectReference reference;
+        reference.object.value = static_cast<uint32>(reader.ReadBits(32));
+        reference.part = static_cast<uint32>(reader.ReadBits(32));
+        return reference;
+    }
+
+    Result<void> CheckName(Name) noexcept override {
+        return nameError == ErrorCode::None ? Result<void>::Success()
+                                            : Result<void>::Failure(nameError);
     }
 
     void WriteName(NetBitWriter& writer, Name name) noexcept override {
@@ -41,54 +78,55 @@ public:
         writer.WriteBits(static_cast<uint8>(name.kind), 8);
     }
 
-    Name ReadName(NetBitReader& reader) noexcept override {
+    Result<Name> ReadName(NetBitReader& reader) noexcept override {
         Name name;
         name.domain = reader.ReadBits(64);
         name.id = reader.ReadBits(64);
         name.displayId = reader.ReadBits(64);
         name.number = static_cast<uint32>(reader.ReadBits(32));
         name.kind = static_cast<NameKind>(reader.ReadBits(8));
-        return name;
+        return Answer(name);
     }
 
     void WriteAsset(NetBitWriter& writer, AssetId asset) noexcept override {
         WriteId(writer, asset.value);
     }
 
-    AssetId ReadAsset(NetBitReader& reader) noexcept override {
-        const AssetId asset{ReadId(reader)};
-        return missingAssets ? AssetId{} : asset;
+    Result<AssetId> ReadAsset(NetBitReader& reader) noexcept override {
+        return Answer(AssetId{ReadId(reader)});
     }
 
     void WriteClass(NetBitWriter& writer, TypeId type) noexcept override {
         WriteId(writer, type);
     }
 
-    TypeId ReadClass(NetBitReader& reader) noexcept override {
-        return ReadId(reader);
+    Result<TypeId> ReadClass(NetBitReader& reader) noexcept override {
+        return Answer(ReadId(reader));
     }
 
-    int CompareNames(Name left, Name right) noexcept override {
-        if (left == right) {
-            return 0;
+    Result<void> CheckClass(TypeId type, TypeId) noexcept override {
+        if (unknownClasses != 0 && type.high == unknownClasses) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
-        auto leftText = names_->Acquire(left);
-        auto rightText = names_->Acquire(right);
-        return CompareIgnoringAsciiCase(leftText.Value().View(), rightText.Value().View());
+        return classError == ErrorCode::None ? Result<void>::Success()
+                                             : Result<void>::Failure(classError);
     }
 
-    Result<void> StoreObject(void* member, ValueKind kind, ObjectHandle object) noexcept override {
-        ++storedObjects;
-        if (kind != ValueKind::WeakObjectReference) {
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-
-        *static_cast<WeakObjectRef<Object>*>(member) = WeakObjectRef<Object>(object);
-        return Result<void>::Success();
+    NameLease TextOf(Name name) noexcept override {
+        ++textReads;
+        auto text = names_->Acquire(name);
+        CHECK(text);
+        return Move(text.Value());
     }
 
 private:
+    template <class T>
+    Result<T> Answer(const T& value) const noexcept {
+        return readError == ErrorCode::None ? Result<T>::Success(value)
+                                            : Result<T>::Failure(readError);
+    }
+
     static void WriteId(NetBitWriter& writer, const Guid& id) noexcept {
         writer.WriteBits(id.high, 64);
         writer.WriteBits(id.low, 64);
@@ -102,6 +140,7 @@ private:
     }
 
     NamePool* names_;
+    uint64 registry_ = 0;
 };
 
 // 멤버 주소 함수다. 사용 예: .address = MemberAddress<&Item::count>

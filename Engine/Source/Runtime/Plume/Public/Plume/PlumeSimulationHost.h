@@ -169,8 +169,10 @@ public:
 
 private:
     friend class PlumeSystemBatch;
-    friend Result<void> PlumeTickAgeDriver(PlumeSimulationHost& host, PlumeSystemInstance& instance,
-                                           PlumeAgeDriver& driver, float deltaTime) noexcept;
+    friend ROCKS_PLUME_API Result<void> PlumeTickAgeDriver(PlumeSimulationHost& host,
+                                                           PlumeSystemInstance& instance,
+                                                           PlumeAgeDriver& driver,
+                                                           float deltaTime) noexcept;
 
     // PlumeTickAgeDriver 본체다(PlumeAgeDriver.cpp — 8.20.4절).
     Result<void> TickAgeDriver(PlumeSystemInstance& instance, PlumeAgeDriver& driver,

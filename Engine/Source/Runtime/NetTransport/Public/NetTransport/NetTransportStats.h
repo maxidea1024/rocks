@@ -54,6 +54,8 @@ extern ROCKS_NETTRANSPORT_API constinit NetStat StatConnViolations;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatConnOpenFailed;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatConnRecvLimitDropped;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatConnRecvQueueFull;
+// 메모리가 없는 등으로 지금 받을 수 없어 ACK하지 않은 패킷의 수다. 상대는 손실로 본다.
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatConnRecvRetried;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatConnUnstableSeconds;
 
 // 신뢰 메시지, 송신 속도와 예산, 주소 이동이다. 연결 범위다.

@@ -1,8 +1,10 @@
 #pragma once
 
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/StringView.h>
 #include <UiBudgetAnalysis/BudgetGpuFrames.h>
 #include <UiFramework/Lists/ListViewStats.h>
+#include <UiFramework/Statistics/UiFrameStatistics.h>
 #include <UiWindowHost/Window/FramePercentiles.h>
 #include <UiWindowHost/Window/FrameStats.h>
 
@@ -25,6 +27,26 @@ inline constexpr usize BudgetMaxGpuPasses = 16;
 struct BudgetGpuPass {
     StringView name;
     double p95 = 0.0;
+};
+
+// 측정 프레임의 UI 통계를 모은 것이다(Docs/Design/UiToolkit 53.10.4절 9항 — 참고 값, 판정에는 쓰지
+// 않는다).
+struct BudgetUiStatistics {
+    uint64 frames = 0;
+    uint64 totals[UiStatisticCount]{};
+    uint64 maximums[UiStatisticCount]{};
+
+    void Add(const UiFrameStatistics& frame) noexcept {
+        ++frames;
+        for (usize index = 0; index < UiStatisticCount; ++index) {
+            totals[index] += frame.values[index];
+            maximums[index] = math::Max(maximums[index], frame.values[index]);
+        }
+    }
+
+    double Average(usize index) const noexcept {
+        return frames == 0 ? 0.0 : static_cast<double>(totals[index]) / static_cast<double>(frames);
+    }
 };
 
 // 경우 하나의 측정 결과다.
@@ -66,6 +88,7 @@ struct BudgetCaseResult {
     double otherCpuLoadPeak = 0.0;
     uint32 otherCpuLoadIntervals = 0;
     double otherCpuLoadWindowMilliseconds = 0.0;
+    BudgetUiStatistics ui{};
     // VirtualList 경우만 참이다 — 아래 둘이 측정 범위의 횟수다.
     bool counted = false;
     ListViewStats listStats{};

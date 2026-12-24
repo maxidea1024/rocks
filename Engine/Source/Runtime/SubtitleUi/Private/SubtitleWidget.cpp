@@ -33,8 +33,10 @@ constexpr Vec4 SubtitleTextPadding{16.0f, 6.0f, 16.0f, 6.0f};
 constexpr Vec4 SubtitleScreenPadding{48.0f, 48.0f, 48.0f, 48.0f};
 constexpr float SubtitleFontSize = 24.0f;
 constexpr float SubtitleLineGap = 6.0f;
-// 긴 줄을 나누는 너비다. 화면이 더 좁으면 화면 너비를 따른다.
+// 긴 줄을 나누는 너비다. 화면이 더 좁으면 화면 너비를 따른다(FitToScreen).
 constexpr float SubtitleWrapWidth = 960.0f;
+// 아주 좁은 화면에서도 남기는 너비다(0은 나누지 않는다는 뜻이라 쓸 수 없다).
+constexpr float SubtitleMinimumWrapWidth = 1.0f;
 
 } // namespace
 
@@ -97,7 +99,8 @@ Result<void> SubtitleWidget::BuildDefaultTree(ObjectRegistry& objects,
         ui::BorderWidget& frame = *background.Value().Get().Value();
         const Result<void> steps[] = {
             line.SetFontSize(SubtitleFontSize),
-            line.SetAutoWrapText(true),
+            // 자동 줄바꿈은 앞 배치에서 받은 너비를 쓴다. 이 칸은 글자에 맞춰 줄어들므로 짧은 줄
+            // 다음의 긴 줄이 그 좁은 너비에 갇힌다. 그래서 너비를 직접 정한다.
             line.SetWrapWidth(SubtitleWrapWidth),
             line.SetJustification(text::TextAlignment::Center),
             frame.SetTint(SubtitleBackground),
@@ -143,7 +146,40 @@ Result<void> SubtitleWidget::BuildDefaultTree(ObjectRegistry& objects,
         return Result<void>::Failure(added.Error());
     }
 
-    return widgets.SetRoot(objects, safe.Value().Handle());
+    if (auto rooted = widgets.SetRoot(objects, safe.Value().Handle()); !rooted) {
+        return rooted;
+    }
+
+    builtIn_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> SubtitleWidget::FitToScreen(ObjectRegistry& objects, float screenWidth) noexcept {
+    if (!builtIn_) {
+        return Result<void>::Success();
+    }
+
+    const float margins = SubtitleScreenPadding.x + SubtitleScreenPadding.z +
+                          SubtitleTextPadding.x + SubtitleTextPadding.z;
+    const float width =
+        math::Clamp(screenWidth - margins, SubtitleMinimumWrapWidth, SubtitleWrapWidth);
+    const auto access = objects.OwnerAccess();
+    for (const ObjectHandle text : texts_) {
+        if (text.IsNull()) {
+            continue;
+        }
+
+        auto label = objects.ResolveForWrite<ui::TextLabelWidget>(access, text);
+        if (!label) {
+            return Result<void>::Failure(label.Error());
+        }
+
+        if (auto set = label.Value().Get().Value()->SetWrapWidth(width); !set) {
+            return set;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> SubtitleWidget::BindParts(ObjectRegistry& objects,

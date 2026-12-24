@@ -600,13 +600,13 @@
       "source": "Shape Component",
       "context": "rocks::ShapeComponent DisplayName"
     },
-    "14f81daa-2230-5809-f0f5-48c328529ef3": {
-      "source": "Override Depth Of Field Barrel Radius",
-      "context": "rocks::PostProcessSettings::overrideDepthOfFieldBarrelRadius DisplayName"
-    },
     "14f616e5-185b-e5f7-03bd-100bc84e7344": {
       "source": "The game waits for cells of this grid when streaming falls behind.",
       "context": "rocks::StreamingGrid::blockOnSlowStreaming Help"
+    },
+    "14f81daa-2230-5809-f0f5-48c328529ef3": {
+      "source": "Override Depth Of Field Barrel Radius",
+      "context": "rocks::PostProcessSettings::overrideDepthOfFieldBarrelRadius DisplayName"
     },
     "1501d23c-294b-bd60-1813-259e1e6d3390": {
       "source": "Is Spatially Loaded",
@@ -1236,6 +1236,10 @@
       "source": "Blue Correction",
       "context": "rocks::PostProcessSettings::blueCorrection DisplayName"
     },
+    "2833bba7-e6c7-b56d-a24b-b94862af8456": {
+      "source": "Edge length of the navmesh pieces that stream with the cells.",
+      "context": "rocks::WorldStreamingSettings::navigationChunkSize Help"
+    },
     "2836c50e-e312-a519-6b50-8953518c84c1": {
       "source": "Aerial Perspective Rayleigh Scattering Fade Distance",
       "context": "rocks::VolumetricCloudComponent::aerialPerspectiveRayleighScatteringFadeDistance_ DisplayName"
@@ -1248,13 +1252,13 @@
       "source": "Max Simulation Time Step",
       "context": "rocks::ProjectileMovementComponent::maxSimulationTimeStep_ DisplayName"
     },
-    "28ed66d5-ccbc-4a30-95ae-3c89959c09dd": {
-      "source": "Override Depth Of Field Far Transition Region",
-      "context": "rocks::PostProcessSettings::overrideDepthOfFieldFarTransitionRegion DisplayName"
-    },
     "28b6089a-4232-64a8-abe1-d6cb4785b150": {
       "source": "Splits the map into cells that load around the players.",
       "context": "rocks::WorldSettings::streaming Help"
+    },
+    "28ed66d5-ccbc-4a30-95ae-3c89959c09dd": {
+      "source": "Override Depth Of Field Far Transition Region",
+      "context": "rocks::PostProcessSettings::overrideDepthOfFieldFarTransitionRegion DisplayName"
     },
     "293fe8d8-e7df-6188-370f-e5d16aa0e074": {
       "source": "Group 21",
@@ -1268,13 +1272,13 @@
       "source": "Tick Phase",
       "context": "rocks::TickSettings::phase DisplayName"
     },
-    "2973ca86-7af8-23e4-e47f-3287d08afb9e": {
-      "source": "Gain",
-      "context": "rocks::PostProcessSettings::colorGainHighlights DisplayName"
-    },
     "2962dfd5-4c96-f24f-f87e-a2fb24f9541e": {
       "source": "World Layers",
       "context": "rocks::Actor::worldLayers_ DisplayName"
+    },
+    "2973ca86-7af8-23e4-e47f-3287d08afb9e": {
+      "source": "Gain",
+      "context": "rocks::PostProcessSettings::colorGainHighlights DisplayName"
     },
     "29b7c308-32bc-ec32-1759-d47e40701b43": {
       "source": "Last frame of the animation.",
@@ -1668,13 +1672,13 @@
       "source": "Scale applied to world gravity.",
       "context": "rocks::ProjectileMovementComponent::projectileGravityScale_ Help"
     },
-    "376764d1-11d8-81d1-32b3-ae0997fb03d1": {
-      "source": "Override Bloom Convolution Pre Filter Multiplier",
-      "context": "rocks::PostProcessSettings::overrideBloomConvolutionPreFilterMultiplier DisplayName"
-    },
     "3759064c-fa76-d6e7-0cf3-8886afd3ce16": {
       "source": "Shapes",
       "context": "rocks::StreamingSource::shapes DisplayName"
+    },
+    "376764d1-11d8-81d1-32b3-ae0997fb03d1": {
+      "source": "Override Bloom Convolution Pre Filter Multiplier",
+      "context": "rocks::PostProcessSettings::overrideBloomConvolutionPreFilterMultiplier DisplayName"
     },
     "3767df29-c4d5-00f4-d197-d68d5d76f9f9": {
       "source": "Voxel resolution of the volume; one voxel is one unit.",
@@ -2008,6 +2012,10 @@
       "source": "Spawned Actors",
       "context": "rocks::Level::spawnedActors_ DisplayName"
     },
+    "4174e37a-745d-a89a-4489-d32f26cdc2f6": {
+      "source": "Saves the actor with the world state when it was spawned during play. Actors placed in a level are saved by their save fields instead.",
+      "context": "rocks::Actor::savesWithWorld_ Help"
+    },
     "419f9a23-95c9-5954-0e92-597e01896126": {
       "source": "Sensor Height",
       "context": "rocks::CameraFilmbackSettings::sensorHeight DisplayName"
@@ -2192,10 +2200,6 @@
       "source": "Can Character Step Up On",
       "context": "rocks::PrimitiveComponent::canCharacterStepUpOn_ DisplayName"
     },
-    "4874eb09-84a1-a9f1-ffc3-8ca378ee2509": {
-      "source": "Override Depth Of Field Enabled",
-      "context": "rocks::PostProcessSettings::overrideDepthOfFieldEnabled DisplayName"
-    },
     "4832883e-d97f-12b6-9f40-fede32f618c6": {
       "source": "Name",
       "context": "rocks::StreamingSource::name DisplayName"
@@ -2203,6 +2207,10 @@
     "48510fe6-c456-c6a4-c771-272bece97ca5": {
       "source": "Activated",
       "context": "rocks::WorldLayerState::Activated DisplayName"
+    },
+    "4874eb09-84a1-a9f1-ffc3-8ca378ee2509": {
+      "source": "Override Depth Of Field Enabled",
+      "context": "rocks::PostProcessSettings::overrideDepthOfFieldEnabled DisplayName"
     },
     "48b1759e-01ed-195d-9ffd-c88d43fd77ea": {
       "source": "Radius of the area the capture affects.",
@@ -2240,13 +2248,13 @@
       "source": "Fog Density",
       "context": "rocks::HeightFogSettings::fogDensity DisplayName"
     },
-    "4a7bbde4-5b03-7ba4-a4ec-70bb2f47aa2e": {
-      "source": "Scales the highlight contrast by the average scene brightness in EV100.",
-      "context": "rocks::PostProcessAssets::localExposureHighlightContrastCurve Help"
-    },
     "4a7a2c3f-9b22-693e-a108-26d16c3ef900": {
       "source": "Direction of the sector relative to the streaming source.",
       "context": "rocks::StreamingSourceShape::rotation Help"
+    },
+    "4a7bbde4-5b03-7ba4-a4ec-70bb2f47aa2e": {
+      "source": "Scales the highlight contrast by the average scene brightness in EV100.",
+      "context": "rocks::PostProcessAssets::localExposureHighlightContrastCurve Help"
     },
     "4ad46e94-8b53-47b3-4b9f-f19b45a83ff6": {
       "source": "Plane Reflection Capture",
@@ -2744,6 +2752,10 @@
       "source": "Ignore Radial Impulse",
       "context": "rocks::PrimitiveComponent::ignoreRadialImpulse_ DisplayName"
     },
+    "5badbd1f-551d-6be0-ed28-9e417751f8d4": {
+      "source": "Navigation Chunk Size",
+      "context": "rocks::WorldStreamingSettings::navigationChunkSize DisplayName"
+    },
     "5c21cbfc-4749-7ea5-d1a4-9fdad38f7ba3": {
       "source": "Ignore Radial Force",
       "context": "rocks::PrimitiveComponent::ignoreRadialForce_ DisplayName"
@@ -2967,6 +2979,10 @@
     "62db7b9d-1a90-031f-0c9a-c5610b90a8ff": {
       "source": "Cropped Aspect Ratio",
       "context": "rocks::PlateCropSettings::aspectRatio DisplayName"
+    },
+    "62fe7de8-b996-5f98-6ea2-110aa736a335": {
+      "source": "World layers whose actors are part of the saved navmesh. Actors in other layers are left out of it.",
+      "context": "rocks::WorldStreamingSettings::baseNavigationLayers Help"
     },
     "6303dd0e-b7f9-1fca-93f8-23be2f7586a0": {
       "source": "Blurred Luminance Blend",
@@ -3635,6 +3651,10 @@
     "79be7249-69e5-d792-f61e-ad9a6bc759cd": {
       "source": "Extinction Scale",
       "context": "rocks::HeightFogSettings::volumetricFogExtinctionScale DisplayName"
+    },
+    "79e4ee3c-fb34-6926-f707-1f7ece945a32": {
+      "source": "Saves with World",
+      "context": "rocks::Actor::savesWithWorld_ DisplayName"
     },
     "7a5745c9-d627-ab59-d932-0df09ff057c8": {
       "source": "Override Bloom 2Tint",
@@ -5944,13 +5964,13 @@
       "source": "Fade Out Distance",
       "context": "rocks::PostProcessSettings::ambientOcclusionFadeDistance DisplayName"
     },
-    "c588b186-7e56-da11-8eb2-e8619222de88": {
-      "source": "Override Color Contrast Highlights",
-      "context": "rocks::PostProcessSettings::overrideColorContrastHighlights DisplayName"
-    },
     "c573e4ef-51f7-6700-11a0-1389914d79b1": {
       "source": "Or",
       "context": "rocks::WorldLayerOperator::Or DisplayName"
+    },
+    "c588b186-7e56-da11-8eb2-e8619222de88": {
+      "source": "Override Color Contrast Highlights",
+      "context": "rocks::PostProcessSettings::overrideColorContrastHighlights DisplayName"
     },
     "c5a62bf1-651a-8b8c-dde2-3591dd3ce359": {
       "source": "Generate overlap events with other primitives.",
@@ -6200,13 +6220,13 @@
       "source": "EV",
       "context": "rocks::LightUnits::EV DisplayName"
     },
-    "ce499973-4d16-cc2c-ad22-1a89d12a3292": {
-      "source": "Override Chromatic Aberration Start Offset",
-      "context": "rocks::PostProcessSettings::overrideChromaticAberrationStartOffset DisplayName"
-    },
     "ce3a7a5f-10c5-d6b3-8f68-cada65f1dbb5": {
       "source": "Offset from the streaming source.",
       "context": "rocks::StreamingSourceShape::location Help"
+    },
+    "ce499973-4d16-cc2c-ad22-1a89d12a3292": {
+      "source": "Override Chromatic Aberration Start Offset",
+      "context": "rocks::PostProcessSettings::overrideChromaticAberrationStartOffset DisplayName"
     },
     "ce60c82f-bf9b-c953-5e9d-bc407f3cf34b": {
       "source": "Visible only in scene captures.",
@@ -6364,13 +6384,13 @@
       "source": "Angular Damping",
       "context": "rocks::PhysicsHandleComponent::angularDamping_ DisplayName"
     },
-    "d18a0370-bffa-82cf-3eaf-bc21154067dd": {
-      "source": "Vignette Softness",
-      "context": "rocks::PostProcessSettings::vignetteSoftness DisplayName"
-    },
     "d17d3a58-bd24-4120-c67b-265a77950e2a": {
       "source": "Edge length of the smallest streaming cell.",
       "context": "rocks::StreamingGrid::cellSize Help"
+    },
+    "d18a0370-bffa-82cf-3eaf-bc21154067dd": {
+      "source": "Vignette Softness",
+      "context": "rocks::PostProcessSettings::vignetteSoftness DisplayName"
     },
     "d1a0c495-cb98-5d5f-3828-fff5578d2650": {
       "source": "Projectile Movement",
@@ -6419,6 +6439,10 @@
     "d2f9d19a-dab6-bc80-b60c-b9c9ab265e1b": {
       "source": "Cloud Shadow on Surface Strength",
       "context": "rocks::DirectionalLightComponent::cloudShadowOnSurfaceStrength_ DisplayName"
+    },
+    "d30df0b4-bbaf-fdb7-9c0b-44c4db611217": {
+      "source": "Base Navigation Layers",
+      "context": "rocks::WorldStreamingSettings::baseNavigationLayers DisplayName"
     },
     "d32a62ef-f325-9c7f-9a96-e3e36da0a977": {
       "source": "Shadow Threshold Strength",
@@ -6640,6 +6664,10 @@
       "source": "Override Tonemapping Method",
       "context": "rocks::PostProcessSettings::overrideTonemappingMethod DisplayName"
     },
+    "db08784f-7bc3-0bc4-173f-97e7f9ffef2b": {
+      "source": "Lights",
+      "context": "Category Lights"
+    },
     "db2fdb38-5972-6245-a69f-0fb2d655c368": {
       "source": "Override Bloom 3Size",
       "context": "rocks::PostProcessSettings::overrideBloom3Size DisplayName"
@@ -6647,10 +6675,6 @@
     "db876c2c-52f3-8e08-941b-d2dd50ac67b4": {
       "source": "Reflections",
       "context": "Category Reflections"
-    },
-    "db08784f-7bc3-0bc4-173f-97e7f9ffef2b": {
-      "source": "Lights",
-      "context": "Category Lights"
     },
     "db96aef3-5de0-7c80-bf58-a5dee970332c": {
       "source": "Rotating Movement",
@@ -6760,6 +6784,10 @@
       "source": "Apply Physical Camera Exposure",
       "context": "rocks::PostProcessSettings::autoExposureApplyPhysicalCameraExposure DisplayName"
     },
+    "df205a56-0613-6e4c-68f0-764b372dcda8": {
+      "source": "Saving",
+      "context": "Category Saving"
+    },
     "df92517b-a03b-f781-1200-3e51aedc56a0": {
       "source": "Stiffness of the linear drive.",
       "context": "rocks::PhysicsHandleComponent::linearStiffness_ Help"
@@ -6840,6 +6868,10 @@
       "source": "Where the capture gets its reflection.",
       "context": "rocks::ReflectionCaptureComponent::sourceType_ Help"
     },
+    "e1d1c964-e684-ac9b-120b-05d968629408": {
+      "source": "Runtime Grid",
+      "context": "rocks::Actor::runtimeGrid_ DisplayName"
+    },
     "e1d214d7-7d4a-5f76-ab66-491b9945a977": {
       "source": "Highlight Contrast",
       "context": "rocks::PostProcessSettings::localExposureHighlightContrastScale DisplayName"
@@ -6847,10 +6879,6 @@
     "e1f6a0e7-3238-8efb-389e-273915b6477a": {
       "source": "Quality",
       "context": "rocks::PostProcessSettings::screenSpaceReflectionQuality DisplayName"
-    },
-    "e1d1c964-e684-ac9b-120b-05d968629408": {
-      "source": "Runtime Grid",
-      "context": "rocks::Actor::runtimeGrid_ DisplayName"
     },
     "e1fc3fbe-8f5e-fe1d-d5aa-54cde55185e8": {
       "source": "Enabled",
@@ -6860,13 +6888,13 @@
       "source": "Light Bake Settings",
       "context": "rocks::PrimitiveComponent::lightBakeSettings_ DisplayName"
     },
-    "e240b870-f265-d376-e54a-acce0cb53e81": {
-      "source": "Override Film Grain Intensity Midtones",
-      "context": "rocks::PostProcessSettings::overrideFilmGrainIntensityMidtones DisplayName"
-    },
     "e23cb5da-23e9-7b96-822d-7095c76b52be": {
       "source": "Parent",
       "context": "rocks::WorldLayerEntry::parent DisplayName"
+    },
+    "e240b870-f265-d376-e54a-acce0cb53e81": {
+      "source": "Override Film Grain Intensity Midtones",
+      "context": "rocks::PostProcessSettings::overrideFilmGrainIntensityMidtones DisplayName"
     },
     "e2718176-c786-66d9-2a75-0077a55c86db": {
       "source": "Spring stiffness per unit mass of the attach parent.",
@@ -7040,13 +7068,13 @@
       "source": "Group 1",
       "context": "rocks::NavAvoidanceMask::Group1 DisplayName"
     },
-    "e7a93a07-794b-7d39-9913-61aa877c8e50": {
-      "source": "Override Screen Space Reflection Intensity",
-      "context": "rocks::PostProcessSettings::overrideScreenSpaceReflectionIntensity DisplayName"
-    },
     "e7a38342-f5ae-bb7a-a0eb-7838fd3ab0b5": {
       "source": "Component",
       "context": "Category Component"
+    },
+    "e7a93a07-794b-7d39-9913-61aa877c8e50": {
+      "source": "Override Screen Space Reflection Intensity",
+      "context": "rocks::PostProcessSettings::overrideScreenSpaceReflectionIntensity DisplayName"
     },
     "e82c9e1d-8ad9-f0dd-4308-d5cf0970f497": {
       "source": "Fog Cutoff Distance",
@@ -7396,13 +7424,13 @@
       "source": "Volume material that defines the cloud medium.",
       "context": "rocks::VolumetricCloudComponent::material_ Help"
     },
-    "f3860f57-480c-f52c-6ca4-2d9632269dd0": {
-      "source": "Detail Strength",
-      "context": "rocks::PostProcessSettings::localExposureDetailStrength DisplayName"
-    },
     "f368ed51-9a90-a24f-d212-14da8ce4d20d": {
       "source": "Force 2D",
       "context": "rocks::StreamingSource::force2D DisplayName"
+    },
+    "f3860f57-480c-f52c-6ca4-2d9632269dd0": {
+      "source": "Detail Strength",
+      "context": "rocks::PostProcessSettings::localExposureDetailStrength DisplayName"
     },
     "f3861786-20fc-7049-9727-0b94f2a5b021": {
       "source": "Importance Volume",
@@ -7780,13 +7808,13 @@
       "source": "Normal of the plane when the axis setting is Custom.",
       "context": "rocks::MovementComponent::planeConstraintNormal_ Help"
     },
-    "ff11f3fc-71b7-56e5-0856-0e2f840dd765": {
-      "source": "Override Screen Space Reflection Quality",
-      "context": "rocks::PostProcessSettings::overrideScreenSpaceReflectionQuality DisplayName"
-    },
     "feed380c-5fc4-435f-728a-c02292045acc": {
       "source": "Uses the loading range of each grid as the radius.",
       "context": "rocks::StreamingSourceShape::useGridLoadingRange Help"
+    },
+    "ff11f3fc-71b7-56e5-0856-0e2f840dd765": {
+      "source": "Override Screen Space Reflection Quality",
+      "context": "rocks::PostProcessSettings::overrideScreenSpaceReflectionQuality DisplayName"
     },
     "ff1c4b37-19c9-8234-c649-254083b1879e": {
       "source": "Cloud Ambient Occlusion Strength",

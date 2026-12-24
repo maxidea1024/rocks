@@ -31,7 +31,7 @@
   - 개정 7(4dd773100 리뷰 반영과 구현 중 발견 — 51.5절):
     - UiWorld 모듈 Startup은 `PlayerScreenUi`를 catalog에 등록하지 않는다. `moduleSubsystems`로 시작하는 Strata Tryout이 Engine Subsystem 없이 `PlayerScreenUi`만 받아 시작에 실패하기 때문이다. 두 Subsystem 모두 호스트가 넣는다.
     - 입력 무시를 켜는 모든 적용(UG2 라우터 포함)이 capture를 푼다.
-    - 조상은 outer 사슬로 찾는다. 목록 엔트리 풀은 outer가 없어 풀이 소유 Widget을 받는다(UE `FUserWidgetPool`).
+    - 조상은 outer 사슬로 찾는다. `WidgetPool`은 소유 Widget을 받아 엔트리에 값을 준다(UE `FUserWidgetPool` — 53장 개정 42부터 엔트리의 outer도 소유 Widget이다).
   - 개정 8(구현 중 발견): LocalPlayer Subsystem은 Registry 없이 `OwnerHandle`로 GameInstance를 읽을 수 없다. LocalPlayer에 `GetEngine()`을 더한다(Gameplay 공용 파일 — 알림).
   - 개정 9(Strata Tryout 연결 점검 — 51.5절 "창 안 viewport"):
     - Tryout은 레벨 편집 viewport 패널 안에서 돈다(Strata 35장 ST10e — UE Selected Viewport). `GameViewportUi`는 창 전체만이 아니라 창 안 영역에도 놓인다. 좌표는 모두 viewport 지역 좌표이고 호스트가 바꾼다.

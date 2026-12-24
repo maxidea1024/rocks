@@ -40,6 +40,10 @@
       "source": "Kill and Clear",
       "context": "rocks::PlumeCullReaction::KillAndClear DisplayName"
     },
+    "0be4c6a6-d135-87ac-58c0-c42bdc2d5633": {
+      "source": "Desired Age No Seek",
+      "context": "rocks::PlumeAgeUpdateMode::DesiredAgeNoSeek DisplayName"
+    },
     "0c1ab6f7-6773-629c-9756-198f69db6ea8": {
       "source": "Plume Recording Capture Mode",
       "context": "rocks::PlumeRecordingCaptureMode DisplayName"
@@ -72,6 +76,10 @@
       "source": "Numeric Output Type Selection",
       "context": "rocks::PlumeScriptVersion::numericOutputTypeSelection DisplayName"
     },
+    "10c806b1-c726-7283-e33e-3bbd2231d32b": {
+      "source": "Single Particle",
+      "context": "rocks::PlumeScriptExecutionMode::SingleParticle DisplayName"
+    },
     "123fe3a7-aacd-cb7b-2ed0-a08035a68535": {
       "source": "Plume Sim Target",
       "context": "rocks::PlumeSimTarget DisplayName"
@@ -88,6 +96,10 @@
       "source": "Emitter Spawn",
       "context": "rocks::PlumeScriptRole::EmitterSpawn DisplayName"
     },
+    "13ac1743-17ef-f39d-f097-22cc3c01d6b4": {
+      "source": "Id",
+      "context": "rocks::PlumeEventHandler::id DisplayName"
+    },
     "141cb69e-701d-702f-3efd-baf9f75efac9": {
       "source": "Particle Spawn Interpolated",
       "context": "rocks::PlumeScriptRole::ParticleSpawnInterpolated DisplayName"
@@ -95,6 +107,10 @@
     "142266bd-e87f-17f1-9769-7e904b030df1": {
       "source": "Summary View",
       "context": "rocks::PlumeEmitterVersion::summaryView DisplayName"
+    },
+    "142cffa9-2ffe-c6d8-b8dc-85b5f1b8d189": {
+      "source": "Plume Script Execution Mode",
+      "context": "rocks::PlumeScriptExecutionMode DisplayName"
     },
     "14c6fe7f-c1e5-df41-37c4-b2c75f487eb1": {
       "source": "Plume Script Role",
@@ -228,6 +244,10 @@
       "source": "Bake Live Constants",
       "context": "rocks::PlumeCookOptions::bakeLiveConstants DisplayName"
     },
+    "381512a6-49ab-6f24-6e0a-ee42ba31eb9e": {
+      "source": "Source Event Name",
+      "context": "rocks::PlumeEventHandler::sourceEventName DisplayName"
+    },
     "3826054c-216d-892f-dc4f-0d2b0a242944": {
       "source": "Plume Bounds Mode",
       "context": "rocks::PlumeBoundsMode DisplayName"
@@ -356,9 +376,17 @@
       "source": "Parameters",
       "context": "rocks::PlumeParameterLibrary::parameters DisplayName"
     },
+    "50a4e160-c699-507a-3254-e9ef4b29967b": {
+      "source": "Plume Event Handler",
+      "context": "rocks::PlumeEventHandler DisplayName"
+    },
     "5274b1f3-f6f4-1468-bfaf-a1ef9ddb88bc": {
       "source": "Version",
       "context": "rocks::PlumeScriptVersion::version DisplayName"
+    },
+    "52b1374d-6c43-1945-0461-8f4e759b0f00": {
+      "source": "Spawned Particles",
+      "context": "rocks::PlumeScriptExecutionMode::SpawnedParticles DisplayName"
     },
     "52cb20c8-f38a-d0b0-6453-ece725342ad8": {
       "source": "Largest",
@@ -436,6 +464,14 @@
       "source": "Default Instance",
       "context": "rocks::PlumeParameterCollection::defaultInstance DisplayName"
     },
+    "6438e367-9ef5-78a2-de2e-a1a74b73ec6c": {
+      "source": "Tick Delta Time",
+      "context": "rocks::PlumeAgeUpdateMode::TickDeltaTime DisplayName"
+    },
+    "650d9c49-7531-1e73-b4b2-e83a490a34c0": {
+      "source": "Random Spawn Number",
+      "context": "rocks::PlumeEventHandler::randomSpawnNumber DisplayName"
+    },
     "651adfdc-aeee-bfec-e40f-8c68c9813c3f": {
       "source": "Initial Streaming Bounds",
       "context": "rocks::PlumeSystem::initialStreamingBounds DisplayName"
@@ -508,6 +544,10 @@
       "source": "Parameters",
       "context": "rocks::PlumeParameterCollection::parameters DisplayName"
     },
+    "703bdefb-2de2-68cf-799c-ee18dc2adc79": {
+      "source": "Mode",
+      "context": "rocks::PlumeEventHandler::mode DisplayName"
+    },
     "717f79ce-86a3-3e8c-0f4a-2df8c9b31da2": {
       "source": "Provided Dependencies",
       "context": "rocks::PlumeScriptVersion::providedDependencies DisplayName"
@@ -527,6 +567,10 @@
     "73375964-462d-65f4-bd97-37e24c42a6a4": {
       "source": "Plume Module Dependency Usage",
       "context": "rocks::PlumeModuleDependencyUsage DisplayName"
+    },
+    "733ea40e-f8f8-0cfd-5c11-003c31c551da": {
+      "source": "Min Spawn Number",
+      "context": "rocks::PlumeEventHandler::minSpawnNumber DisplayName"
     },
     "741154af-4180-7741-2d4c-b55677c2bdf5": {
       "source": "Plume Validation Rule Set",
@@ -555,6 +599,10 @@
     "7b0e52b7-3389-7efe-27b4-1bb2dddffeec": {
       "source": "Default Value",
       "context": "rocks::PlumeLibraryParameter::defaultValue DisplayName"
+    },
+    "7b6ad308-54ec-aa68-c865-ea6fa1607e4b": {
+      "source": "Event Handlers",
+      "context": "rocks::PlumeEmitterVersion::eventHandlers DisplayName"
     },
     "7cf2fdab-f34b-7ebb-60aa-95ae355723d3": {
       "source": "Enforce Tick Group Read Write Order",
@@ -616,6 +664,10 @@
       "source": "Attribute Capture Mode",
       "context": "rocks::PlumeRecording::attributeCaptureMode DisplayName"
     },
+    "8edcbb65-1e57-cd1b-8808-7c6f03710f43": {
+      "source": "Initial Owner Velocity from Actor",
+      "context": "rocks::PlumeSystem::initialOwnerVelocityFromActor DisplayName"
+    },
     "8f792644-2850-f05b-7df2-d4589cebe954": {
       "source": "Bit 128",
       "context": "rocks::PlumeStencilWriteMask::Bit128 DisplayName"
@@ -647,6 +699,10 @@
     "93f2498b-8baf-c912-deef-325a1c3c4db1": {
       "source": "Rules",
       "context": "rocks::PlumeValidationRuleSet::rules DisplayName"
+    },
+    "9528e6df-f1f1-9186-da9b-83c7ce987a26": {
+      "source": "Max Events Per Frame",
+      "context": "rocks::PlumeEventHandler::maxEventsPerFrame DisplayName"
     },
     "9638ba9b-e3c9-ff4b-7c3b-ec1de5880879": {
       "source": "Reset Simulation",
@@ -703,6 +759,10 @@
     "a11b4ecc-020d-f823-96a3-ecb77c553f18": {
       "source": "Pre Allocation Count",
       "context": "rocks::PlumeEmitterVersion::preAllocationCount DisplayName"
+    },
+    "a2d1f113-5f12-14e5-5220-83bd3fe719fe": {
+      "source": "Plume Age Update Mode",
+      "context": "rocks::PlumeAgeUpdateMode DisplayName"
     },
     "a38c2f8c-06a6-eeb8-ee61-38f4e0b48d67": {
       "source": "Plume Module Dependency Constraint",
@@ -772,6 +832,10 @@
       "source": "Description",
       "context": "rocks::PlumeEmitter::description DisplayName"
     },
+    "b1a8d098-40c3-7ced-94eb-426760273a7c": {
+      "source": "Update Initial Values",
+      "context": "rocks::PlumeEventHandler::updateInitialValues DisplayName"
+    },
     "b1eb04fd-656e-26ee-572b-e080b976ab80": {
       "source": "Interpolation",
       "context": "rocks::PlumeInterpolatedSpawnMode::Interpolation DisplayName"
@@ -807,6 +871,10 @@
     "b6c0db5a-b5cc-eeda-93fd-111fd70e7499": {
       "source": "Parent at Last Merge",
       "context": "rocks::PlumeEmitterVersion::parentAtLastMerge DisplayName"
+    },
+    "b89aa6ee-4b07-c9cd-66f4-ba377c974fa9": {
+      "source": "Desired Age",
+      "context": "rocks::PlumeAgeUpdateMode::DesiredAge DisplayName"
     },
     "b9babd5b-d16c-1ebb-4807-749a1e75a687": {
       "source": "Graph Layout",
@@ -855,6 +923,10 @@
     "c35f5363-528f-e845-1dd2-eafc70eb5868": {
       "source": "All Scripts",
       "context": "rocks::PlumeModuleDependencyConstraint::AllScripts DisplayName"
+    },
+    "c3670636-63da-8ba1-e8a4-82d515f2fce1": {
+      "source": "Spawn Number",
+      "context": "rocks::PlumeEventHandler::spawnNumber DisplayName"
     },
     "c4224608-5afd-0937-8967-c419d6ad4b8c": {
       "source": "Interpolated Spawn",
@@ -1040,6 +1112,10 @@
       "source": "Custom",
       "context": "rocks::PlumeNumericOutputTypeSelection::Custom DisplayName"
     },
+    "e99c9a69-eebb-72bb-9d04-a33049daa123": {
+      "source": "Source Emitter Id",
+      "context": "rocks::PlumeEventHandler::sourceEmitterId DisplayName"
+    },
     "e9b15fa6-0ae1-8479-0b94-12e2c29bcb03": {
       "source": "Disable Debug Switches on Cook",
       "context": "rocks::PlumeCookOptions::disableDebugSwitchesOnCook DisplayName"
@@ -1051,6 +1127,10 @@
     "ea3c60f3-ed92-8372-c51a-0761a6900120": {
       "source": "Bit 64",
       "context": "rocks::PlumeStencilWriteMask::Bit64 DisplayName"
+    },
+    "ea4e4c2e-56d7-ecfc-8050-043a9221ebac": {
+      "source": "Every Particle",
+      "context": "rocks::PlumeScriptExecutionMode::EveryParticle DisplayName"
     },
     "eab31393-e98c-517f-f5e9-6cc0bf322ddb": {
       "source": "Plume Emitter",
