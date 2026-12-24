@@ -8,9 +8,11 @@
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/AbilitySystemComponent.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Tags/TagDictionary.h>
 #include <World/World.h>
 
 namespace rocks::detail {
@@ -197,6 +199,26 @@ ActiveEffect* ActiveEffectList::FindStack(const EffectSpecState& spec) noexcept 
     }
 
     return nullptr;
+}
+
+uint64 ActiveEffectList::ExtraStacks(tags::TagId tag) const noexcept {
+    uint64 extra = 0;
+    for (const UniquePtr<ActiveEffect>& effect : effects_) {
+        const EffectSpecState& spec = effect->Spec();
+        if (effect->removed || effect->IsInhibited() || spec.stackCount <= 1) {
+            continue;
+        }
+
+        const tags::TagDictionary& dictionary = spec.grantedTags.Dictionary();
+        for (const tags::TagIdSet* const granted :
+             {&spec.Effect().grantedTags, &spec.grantedTags}) {
+            for (const tags::TagId given : granted->Tags()) {
+                extra += dictionary.Matches(given, tag) ? spec.stackCount - 1 : 0;
+            }
+        }
+    }
+
+    return extra;
 }
 
 AbilityEffectHandle ActiveEffectList::HandleOf(const ActiveEffect& effect) const noexcept {
@@ -468,6 +490,7 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
     }
 
     // 여기부터는 실패하지 않는다.
+    ++stackRevision_;
     const SharedPtr<EffectSpecState> before =
         isNew ? SharedPtr<EffectSpecState>{} : effect.attachment->Spec();
     effect.attachment = Move(attachment.Value());
@@ -732,6 +755,7 @@ void ActiveEffectList::OnDependencyChanged(uint64 serial) noexcept {
 
 void ActiveEffectList::ChangeStacks(ActiveEffect& effect, uint32 stacks) noexcept {
     effect.Spec().stackCount = stacks;
+    ++stackRevision_;
     // 셈하지 못한 까닭은 로그에 있다.
     (void)ApplyChange(effect);
     RaiseStacks(effect);

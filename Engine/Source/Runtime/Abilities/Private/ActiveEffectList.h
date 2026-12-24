@@ -128,6 +128,15 @@ public:
     // query에 맞는 효과의 번호를 붙은 순서로 out 끝에 더한다. 오류: MatchesQuery와 같다.
     Result<void> Select(const AbilityEffectQuery& query, Array<uint64>& out) const noexcept;
 
+    // 붙은 효과의 쌓인 수가 바뀔 때마다 오른다.
+    uint64 StackRevision() const noexcept {
+        return stackRevision_;
+    }
+
+    // tag나 그 하위 태그를 주는 효과가 둘째부터 쌓인 수의 합이다. TagCountMap은 쌓인 수와 상관없이
+    // 하나로 센다. 억제된 효과는 세지 않는다.
+    uint64 ExtraStacks(tags::TagId tag) const noexcept;
+
     // 능력 체계의 지금(초)이다. 일정의 일을 하는 동안에는 그 일의 시각이다.
     double Now() const noexcept;
 
@@ -343,6 +352,7 @@ private:
     // 붙은 순서다.
     Array<UniquePtr<ActiveEffect>> effects_;
     uint64 nextSerial_ = 1;
+    uint64 stackRevision_ = 0;
     // 태그 조건을 마지막으로 본 때의 TagCountMap::Revision이다.
     uint64 reviewedRevision_ = 0;
     // 태그가 그대로여도 다시 본다. 태그 조건이 있는 효과가 붙었거나 쌓으면서 조건이 바뀌었다.

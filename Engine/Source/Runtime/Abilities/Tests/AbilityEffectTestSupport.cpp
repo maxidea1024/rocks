@@ -76,6 +76,38 @@ ObjectHandle EffectScene::TangentTable(StringView row, float low, float high) no
     return table;
 }
 
+TagEffectEntry& EffectScene::AddTagEntry(ObjectHandle table, StringView tag, ObjectHandle effect,
+                                         StringView opposingTag,
+                                         ObjectHandle opposingEffect) noexcept {
+    const ObjectHandle made = Sub<TagEffectEntry>(table);
+    TagEffectEntry& entry = Get<TagEffectEntry>(made);
+    entry.tag = Tag(tag);
+    entry.opposingTag = Tag(opposingTag);
+    if (!effect.IsNull()) {
+        Append<TagEffectEntry>(made, entry.effects, effect);
+    }
+
+    if (!opposingEffect.IsNull()) {
+        Append<TagEffectEntry>(made, entry.opposingEffects, opposingEffect);
+    }
+
+    Append<TagEffectTable>(table, Get<TagEffectTable>(table).entries, made);
+    return entry;
+}
+
+tags::Tag EffectScene::Tag(StringView name) const noexcept {
+    return name.IsEmpty() ? tags::Tag{} : tags::Tag{dictionary.IdOf(dictionary.Find(name))};
+}
+
+Array<TagEffectIssue> EffectScene::TableIssues(ObjectHandle table) noexcept {
+    Array<TagEffectIssue> issues(env.allocator);
+    if (!ValidateTagEffectTable(assets, access, table, dictionary, issues)) {
+        platform::Fatal("Test tag effect table could not be checked");
+    }
+
+    return issues;
+}
+
 Name EffectScene::Text(StringView text) noexcept {
     auto name = env.names.TryIntern(text);
     if (!name) {

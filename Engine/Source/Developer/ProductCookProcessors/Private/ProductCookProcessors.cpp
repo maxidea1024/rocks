@@ -106,7 +106,8 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
-    // 배치가 없는 호스트에서는 능력 효과를 쿠킹하려 할 때 처리기가 이유를 남긴다.
+    // 배치가 없는 호스트에서는 능력 효과나 태그 효과 테이블을 쿠킹하려 할 때 처리기가 이유를
+    // 남긴다.
     if (processors.layout != nullptr) {
         auto built = BuildCookTagDictionary(processors.formats.GetAllocator(), *processors.layout,
                                             processors.tags);
@@ -114,10 +115,17 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
             return Result<void>::Failure(built.Error());
         }
 
-        processors.abilityEffect.SetTags(built.Value() ? &processors.tags : nullptr);
+        const tags::TagDictionary* const dictionary = built.Value() ? &processors.tags : nullptr;
+        processors.abilityEffect.SetTags(dictionary);
+        processors.tagEffectTable.SetTags(dictionary);
     }
 
     if (auto registered = RegisterAbilityEffectCookProcessor(&processors.abilityEffect, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterTagEffectTableCookProcessor(&processors.tagEffectTable, table);
         !registered) {
         return registered;
     }

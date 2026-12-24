@@ -171,6 +171,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilitySystemComponent::tagEffects_",
+      "id": "4cc270280b2b4d4a92f87b6c665b3e35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AttributeInitial::attribute",
       "id": "a999f832066a49bea7f806422ea87810",
       "aliases": [],
@@ -723,6 +730,55 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::TagEffectEntry::countLimit",
+      "id": "27924e7b68cc4ee9931dcbc92c2bba38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TagEffectEntry::effects",
+      "id": "e9a6c7bf9f8645e2b948d36f776d96d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TagEffectEntry::opposingCountLimit",
+      "id": "7d00fa598b704758aa3220538389c1e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TagEffectEntry::opposingEffects",
+      "id": "0733b9430fd74bb3b93875cd5b05bb39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TagEffectEntry::opposingTag",
+      "id": "ff5ffdaafc1f40eebcf7a12268bf551c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TagEffectEntry::tag",
+      "id": "e17bfa410eb74a3e87bd28b412db0e4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TagEffectTable::entries",
+      "id": "4bf8ab1a6ba04ca98a7fbdb594643f22",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::AbilityEffect",
       "id": "110c17704f7f45fb964c13534c87b143",
@@ -1020,6 +1076,20 @@
       "kind": "type",
       "name": "rocks::StartingEffect",
       "id": "b878a9c4679649bc80c0ee988f1a9643",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TagEffectEntry",
+      "id": "5c77ffa0753548f393bddeb96191fcec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TagEffectTable",
+      "id": "534e0ac8fef64fd69531d95a936bd62e",
       "aliases": [],
       "retired": false
     }

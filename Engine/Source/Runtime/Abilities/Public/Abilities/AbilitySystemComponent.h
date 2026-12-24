@@ -20,6 +20,7 @@
 #include <Abilities/IAbilitySystemOwner.h>
 #include <Abilities/StartingEffect.h>
 #include <Abilities/TagCountChange.h>
+#include <Abilities/TagEffectTable.h>
 #include <Abilities/TagWatchKind.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
@@ -208,7 +209,13 @@ public:
         return startingEffects_;
     }
 
-    // 처음 효과를 모두 읽을 때까지 거짓이다.
+    // 태그의 수에 따라 자신에게 효과를 거는 테이블이다(5.7절). 비었으면 없다. 게임 규칙을 정하는
+    // 쪽만 쓰고, 처음 효과를 건 뒤부터 센다. 바꾸면 다음에 등록될 때부터 듣는다.
+    const SoftObjectRef<TagEffectTable>& TagEffects() const noexcept {
+        return tagEffects_;
+    }
+
+    // 처음 효과와 태그 효과 테이블을 모두 읽을 때까지 거짓이다.
     bool IsReadyToStart() const noexcept override;
 
     // --- 효과 ---
@@ -415,6 +422,12 @@ private:
                    Help = "Effects this component applies to itself when it starts.")
     Array<StartingEffect> startingEffects_;
     ROCKS_SETTER(AssignStartingEffects, startingEffects_)
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "tagEffects", Edit, Category = "Abilities",
+                   Help = "Table that applies effects to this component by how many times it has "
+                          "each tag.")
+    SoftObjectRef<TagEffectTable> tagEffects_;
+    ROCKS_SETTER(AssignTagEffects, tagEffects_)
 
     // 붙은 묶음 객체다. 저장하지 않는다.
     ROCKS_PROPERTY(Transient, ReadOnly, Name = "attributeSetObjects")

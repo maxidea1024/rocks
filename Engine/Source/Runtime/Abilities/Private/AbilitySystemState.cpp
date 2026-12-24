@@ -13,7 +13,8 @@ AbilitySystemState::AbilitySystemState(AbilitySystemComponent& component,
                                        Allocator& allocator) noexcept
     : component_(component), attributes_(*this, component, allocator), attributeWatches_(allocator),
       tagWatches_(allocator), effectWatches_(allocator), cues_(*this, world, allocator),
-      effects_(*this, world, allocator), startingEffects_(allocator) {
+      effects_(*this, world, allocator), startingEffects_(allocator),
+      tagEffects_(*this, allocator) {
     if (dictionary != nullptr) {
         tags_.Emplace(*dictionary, allocator);
     }
@@ -139,7 +140,10 @@ void AbilitySystemState::Flush() noexcept {
     uint32 reviews = MaxReviews;
     // 감시자가 받을 때는 효과가 새 태그에 맞게 정리되어 있다(5.3절).
     const auto review = [&]() noexcept {
-        effects_.ReviewConditions(reviews);
+        do {
+            effects_.ReviewConditions(reviews);
+        } while (tagEffects_.Review(reviews));
+
         SettleConditions();
     };
     review();
@@ -151,7 +155,7 @@ void AbilitySystemState::Flush() noexcept {
     if (reviews == 0) {
         Log::Error(LogAbilities,
                    "The effects of actor {Owner} removed and applied each other more than {Limit} "
-                   "times in a row; their tag conditions wait for the next tag change",
+                   "times in a row; tag conditions and tag effects wait for the next tag change",
                    owner, MaxReviews);
     }
 
@@ -169,6 +173,8 @@ void AbilitySystemState::Close() noexcept {
     closed_ = true;
     // 신호가 게임 코드의 알림보다 먼저다(8.3절).
     cues_.Close();
+    // 떠나며 부르는 게임 코드가 태그를 바꿔도 효과를 새로 걸지 않는다.
+    tagEffects_.Close();
     effects_.Close();
     effectWatches_.Clear();
     attributeWatches_.Clear();

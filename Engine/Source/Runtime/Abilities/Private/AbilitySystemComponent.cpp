@@ -9,6 +9,7 @@
 #include <Abilities/AbilitySystemComponent.generated.h>
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/AttributeSet.generated.h>
+#include <Abilities/TagEffectTable.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
@@ -31,7 +32,7 @@ detail::AbilitySystemAccess::StateOf(World& world, ObjectHandle component) noexc
 
 AbilitySystemComponent::AbilitySystemComponent(Allocator& allocator) noexcept
     : GameplayTasksComponent(allocator), attributeSets_(allocator), startingEffects_(allocator),
-      attributeSetObjects_(allocator), allocator_(&allocator) {
+      tagEffects_(allocator), attributeSetObjects_(allocator), allocator_(&allocator) {
 }
 
 AbilitySystemComponent::~AbilitySystemComponent() noexcept = default;
@@ -58,6 +59,7 @@ Result<void> AbilitySystemComponent::OnRegister() noexcept {
     const auto* const gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>();
     if (subsystem != nullptr && (gameplay == nullptr || gameplay->HasAuthority())) {
         state_->StartingEffects().Load(*this, *subsystem, startingEffects_);
+        state_->TagEffects().Load(*this, *subsystem, tagEffects_);
     }
 
     return Result<void>::Success();
@@ -65,7 +67,8 @@ Result<void> AbilitySystemComponent::OnRegister() noexcept {
 
 bool AbilitySystemComponent::IsReadyToStart() const noexcept {
     return GameplayTasksComponent::IsReadyToStart() &&
-           (!state_ || state_->StartingEffects().IsFinished());
+           (!state_ ||
+            (state_->StartingEffects().IsFinished() && state_->TagEffects().IsFinished()));
 }
 
 void AbilitySystemComponent::OnStart() noexcept {
@@ -73,6 +76,9 @@ void AbilitySystemComponent::OnStart() noexcept {
     if (state_) {
         const SharedPtr<detail::AbilitySystemState> state = state_;
         state->StartingEffects().Apply(*this);
+        // 처음 효과가 부른 게임 코드가 컴포넌트를 World에서 뺐으면 아무 일도 하지 않는다.
+        state->TagEffects().Start(*this);
+        state->Flush();
     }
 }
 

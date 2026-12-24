@@ -412,7 +412,10 @@ enum class AssetDiagnosticCode : uint16 {
     InvalidGameFeatureData,
     // AbilityEffect 쿠킹 검증(Docs/Design/Abilities 3.6절 — 오류): 없는 수치·태그·커브 행, 서로
     // 맞지 않는 칸처럼 적용할 수 없는 효과다(이유는 로그). 게임도 그 효과를 읽지 않는다.
-    InvalidAbilityEffect
+    InvalidAbilityEffect,
+    // TagEffectTable 쿠킹 검증(Docs/Design/Abilities 5.7절 — 오류): 빈 항목, 없는 태그, 뗄 수 없는
+    // 효과처럼 쓸 수 없는 테이블이다(이유는 로그). 게임도 그 테이블을 읽지 않는다.
+    InvalidTagEffectTable
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

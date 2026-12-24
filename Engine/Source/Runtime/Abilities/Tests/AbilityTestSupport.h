@@ -76,9 +76,10 @@ struct StartingSpec {
     float level = 1.0f;
 };
 
-// world의 actor에 sets와 effects를 적은 능력 컴포넌트를 붙인다. 실패하면 Fatal이다.
+// world의 actor에 sets와 effects를 적고 태그 효과 테이블 tagEffects를 고른 능력 컴포넌트를 붙인다.
+// 실패하면 Fatal이다.
 ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> sets,
-                          Span<const StartingSpec> effects = {}) noexcept;
+                          Span<const StartingSpec> effects = {}, AssetId tagEffects = {}) noexcept;
 
 // 시작한 World 하나다. 태그는 State, State.Stunned, State.Stunned.Long, State.Rooted, Team이다.
 struct AbilityScene {

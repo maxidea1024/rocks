@@ -26,6 +26,11 @@
 #include <Abilities/EffectRule.generated.h>
 #include <Abilities/LeveledMagnitude.generated.h>
 #include <Abilities/LeveledMagnitude.h>
+#include <Abilities/TagEffectEntry.generated.h>
+#include <Abilities/TagEffectEntry.h>
+#include <Abilities/TagEffectIssue.h>
+#include <Abilities/TagEffectTable.generated.h>
+#include <Abilities/TagEffectTable.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringBuilder.h>
@@ -54,6 +59,16 @@ struct EffectScene {
     ObjectHandle Effect() noexcept {
         return Representative(TypeIdOf<AbilityEffect>());
     }
+
+    // 새 패키지의 대표 에셋인 빈 태그 효과 테이블이다.
+    ObjectHandle TagTable() noexcept {
+        return Representative(TypeIdOf<TagEffectTable>());
+    }
+
+    // table에 항목을 더한다. 빈 태그와 빈 효과는 채우지 않는다.
+    TagEffectEntry& AddTagEntry(ObjectHandle table, StringView tag, ObjectHandle effect = {},
+                                StringView opposingTag = {},
+                                ObjectHandle opposingEffect = {}) noexcept;
 
     // 새 패키지의 커브 테이블이다. 행 row는 레벨 1에서 low, 레벨 3에서 high다.
     ObjectHandle Table(StringView row, float low, float high) noexcept;
@@ -147,10 +162,19 @@ struct EffectScene {
 
     void AddTag(tags::TagSet& out, StringView name) noexcept;
 
+    // 이름이 name인 태그다. 빈 이름이면 빈 태그다.
+    tags::Tag Tag(StringView name) const noexcept;
+
     Name Text(StringView text) noexcept;
 
     // 효과의 잘못들이다. 검사 자체가 실패하면 Fatal이다.
     Array<AbilityEffectIssue> Issues(ObjectHandle effect) noexcept;
+
+    Array<TagEffectIssue> TableIssues(ObjectHandle table) noexcept;
+
+    Result<SharedPtr<const AbilityTemplateSet>> BuildTable(ObjectHandle table) noexcept {
+        return BuildTagEffectTemplateSet(assets, access, table, dictionary, memory);
+    }
 
     Result<SharedPtr<const AbilityTemplateSet>> Build(ObjectHandle effect) noexcept {
         return BuildAbilityTemplateSet(assets, access, effect, dictionary, memory);

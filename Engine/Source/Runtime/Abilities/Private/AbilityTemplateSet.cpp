@@ -1,11 +1,14 @@
 #include "AbilityEffectReader.h"
+#include "TagEffectTableReader.h"
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityEffect.h>
 #include <Abilities/AbilityTemplateSet.h>
+#include <Base/InitializerList.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/ObjectRegistry.h>
 #include <Tags/TagDictionary.h>
@@ -13,6 +16,8 @@
 namespace rocks {
 
 namespace {
+
+using Built = Result<SharedPtr<const AbilityTemplateSet>>;
 
 // 에셋 id의 글자가 넉넉히 들어가는 크기다.
 constexpr usize EffectIdTextBytes = 64;
@@ -28,18 +33,32 @@ public:
           found_(allocator), numbers_(allocator) {
     }
 
-    Result<SharedPtr<const AbilityTemplateSet>> Run(ObjectHandle root) noexcept {
-        using Built = Result<SharedPtr<const AbilityTemplateSet>>;
+    // 뿌리 효과가 effect인 사본이다.
+    Built RunEffect(ObjectHandle effect) noexcept {
         auto made = SharedPtr<AbilityTemplateSet>::TryMake(allocator_, dictionary_, allocator_);
         if (!made) {
             return Built::Failure(made.Error());
         }
 
-        if (auto number = NumberOf(root); !number) {
-            return Built::Failure(number.Error());
+        auto number = NumberOf(effect);
+        return number ? ReadEffects(Move(made.Value())) : Built::Failure(number.Error());
+    }
+
+    // 태그 효과 테이블 table의 사본이다.
+    Built RunTable(ObjectHandle table) noexcept {
+        auto made = SharedPtr<AbilityTemplateSet>::TryMake(allocator_, dictionary_, allocator_);
+        if (!made) {
+            return Built::Failure(made.Error());
         }
 
-        Array<AbilityEffectTemplate>& effects = made.Value()->effects_;
+        auto read = ReadTable(table, made.Value()->tagEffects_);
+        return read ? ReadEffects(Move(made.Value())) : Built::Failure(read.Error());
+    }
+
+private:
+    // 번호를 준 효과와 거기서 닿는 효과를 모두 읽는다.
+    Built ReadEffects(SharedPtr<AbilityTemplateSet> made) noexcept {
+        Array<AbilityEffectTemplate>& effects = made->effects_;
         for (usize index = 0; index < found_.Size(); ++index) {
             auto effect = effects.TryEmplaceBack(dictionary_, allocator_);
             if (!effect) {
@@ -55,10 +74,45 @@ public:
             return Built::Failure(ErrorCode::InvalidArgument);
         }
 
-        return Built::Success(SharedPtr<const AbilityTemplateSet>(Move(made.Value())));
+        return Built::Success(SharedPtr<const AbilityTemplateSet>(Move(made)));
     }
 
-private:
+    Result<void> ReadTable(ObjectHandle table, Array<TagEffectTemplate>& out) noexcept {
+        Array<TagEffectIssue> issues(allocator_);
+        TagEffectTableReader reader(assets_, access_, dictionary_, allocator_, issues);
+        if (auto read = reader.Read(table, out); !read) {
+            return read;
+        }
+
+        if (!issues.IsEmpty()) {
+            String name(allocator_);
+            if (auto named = ReadName(table, reader.Asset(), name); !named) {
+                return named;
+            }
+
+            for (const TagEffectIssue& issue : issues) {
+                broken_ = true;
+                Log::Error(LogAbilities, "Tag Effect Table ({Asset}): {Problem} (entry {Entry})",
+                           name, DescribeTagEffectIssue(issue.kind), issue.entry);
+            }
+        }
+
+        Array<uint32> numbers(allocator_);
+        if (auto numbered = NumberAll(reader.Linked(), numbers); !numbered) {
+            return numbered;
+        }
+
+        for (TagEffectTemplate& entry : out) {
+            for (Array<uint32>* const list : {&entry.positive.effects, &entry.opposing.effects}) {
+                for (uint32& effect : *list) {
+                    effect = numbers[effect];
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     Result<uint32> NumberOf(ObjectHandle effect) noexcept {
         if (const uint32* const known = numbers_.Find(effect); known != nullptr) {
             return Result<uint32>::Success(*known);
@@ -83,7 +137,7 @@ private:
             return read;
         }
 
-        if (auto named = NameEffect(handle, out); !named) {
+        if (auto named = ReadName(handle, out.asset, out.name); !named) {
             return named;
         }
 
@@ -97,10 +151,9 @@ private:
         return NumberLinks(reader.Linked(), out);
     }
 
-    // linked 안의 자리로 적힌 효과를 이 묶음의 번호로 바꾼다.
-    Result<void> NumberLinks(Span<const ObjectHandle> linked, AbilityEffectTemplate& out) noexcept {
-        Array<uint32> numbers(allocator_);
-        if (auto reserved = numbers.TryReserve(linked.Size()); !reserved) {
+    // linked의 효과마다 이 묶음의 번호를 out 끝에 더한다.
+    Result<void> NumberAll(Span<const ObjectHandle> linked, Array<uint32>& out) noexcept {
+        if (auto reserved = out.TryReserve(linked.Size()); !reserved) {
             return reserved;
         }
 
@@ -110,7 +163,17 @@ private:
                 return Result<void>::Failure(number.Error());
             }
 
-            (void)numbers.TryPushBack(number.Value());
+            (void)out.TryPushBack(number.Value());
+        }
+
+        return Result<void>::Success();
+    }
+
+    // linked 안의 자리로 적힌 효과를 이 묶음의 번호로 바꾼다.
+    Result<void> NumberLinks(Span<const ObjectHandle> linked, AbilityEffectTemplate& out) noexcept {
+        Array<uint32> numbers(allocator_);
+        if (auto numbered = NumberAll(linked, numbers); !numbered) {
+            return numbered;
         }
 
         Array<uint32>* const lists[] = {&out.overflowEffects, &out.onCompleteAlways, &out.onExpired,
@@ -135,21 +198,21 @@ private:
     }
 
     // 패키지의 대표 에셋은 이름이 비어 있으므로 에셋 id로 부른다.
-    Result<void> NameEffect(ObjectHandle handle, AbilityEffectTemplate& out) noexcept {
-        if (auto named = assets_.GetName(access_, handle, out.name); !named) {
+    Result<void> ReadName(ObjectHandle handle, AssetId asset, String& out) noexcept {
+        if (auto named = assets_.GetName(access_, handle, out); !named) {
             return named;
         }
 
-        if (!out.name.IsEmpty()) {
+        if (!out.IsEmpty()) {
             return Result<void>::Success();
         }
 
         StringBuilder<EffectIdTextBytes> text(allocator_);
-        if (auto formatted = text.TryAppendFormat("{}", out.asset); !formatted) {
+        if (auto formatted = text.TryAppendFormat("{}", asset); !formatted) {
             return formatted;
         }
 
-        return out.name.TryAssign(text.View());
+        return out.TryAssign(text.View());
     }
 
     ObjectRegistry& assets_;
@@ -162,11 +225,16 @@ private:
     bool broken_ = false;
 };
 
-Result<SharedPtr<const AbilityTemplateSet>>
-BuildAbilityTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
-                        ObjectHandle effect, const tags::TagDictionary& dictionary,
-                        Allocator& allocator) noexcept {
-    return AbilityTemplateBuilder(assets, access, dictionary, allocator).Run(effect);
+Built BuildAbilityTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
+                              ObjectHandle effect, const tags::TagDictionary& dictionary,
+                              Allocator& allocator) noexcept {
+    return AbilityTemplateBuilder(assets, access, dictionary, allocator).RunEffect(effect);
+}
+
+Built BuildTagEffectTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                ObjectHandle table, const tags::TagDictionary& dictionary,
+                                Allocator& allocator) noexcept {
+    return AbilityTemplateBuilder(assets, access, dictionary, allocator).RunTable(table);
 }
 
 Result<void> ValidateAbilityEffect(ObjectRegistry& assets, const ObjectAccessContext& access,
@@ -175,6 +243,14 @@ Result<void> ValidateAbilityEffect(ObjectRegistry& assets, const ObjectAccessCon
     Allocator& allocator = out.GetAllocator();
     AbilityEffectTemplate discarded(dictionary, allocator);
     return AbilityEffectReader(assets, access, dictionary, allocator, out).Read(effect, discarded);
+}
+
+Result<void> ValidateTagEffectTable(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                    ObjectHandle table, const tags::TagDictionary& dictionary,
+                                    Array<TagEffectIssue>& out) noexcept {
+    Allocator& allocator = out.GetAllocator();
+    Array<TagEffectTemplate> discarded(allocator);
+    return TagEffectTableReader(assets, access, dictionary, allocator, out).Read(table, discarded);
 }
 
 } // namespace rocks
