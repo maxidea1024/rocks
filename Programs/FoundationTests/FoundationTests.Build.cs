@@ -250,7 +250,8 @@ public abstract class TestsModule : ModuleRules
         // (Docs/Design/EngineRuntime section 35.11) put the PhysicsWorldSubsystem in the game world and the path following tests (section 39.7)
         // put the NavigationWorldSubsystem there (Gameplay itself depends on neither). The game start tests (Docs/Design/EngineRuntime
         // chapter 40 GM1a) boot HostSettings and read the LevelAssets MapsSettings section.
-        ["Gameplay"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics", "Navigation", "HostConfig", "LevelAssets"],
+        // The character root motion tests (Docs/Design/AnimationComposition) put the root motion provider fixture component on a character.
+        ["Gameplay"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics", "Navigation", "HostConfig", "LevelAssets", "WorldTestFixtures"],
         ["EngineAssets"] = ["AssetTestFixtures", "ConfigTestFixtures", "Curves", "ContentHashing"],
         // The EngineAudio settings test builds an engine on the Config test fixture context (audio.* CVars); the sidecar tests (AudioSystem 3.46 AU6b)
         // open a streamed bulk of an AssetManager test scene (AssetRuntime ManagerTestSupport.h uses the asset fixture types); the diagnostics
@@ -526,7 +527,9 @@ public abstract class TestsModule : ModuleRules
         ["WorldStreaming"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The texture render cache tests load cooked texture packages through the AssetRuntime loader test rig (Docs/Design/RenderBase section
         // 18.5 item 8). The static mesh collision tests load meshes into a world with a physics scene (Docs/Design/PhysicsModule section 7.1.26).
-        ["WorldIntegration"] = ["AssetTestFixtures", "Physics"]
+        // The composition script session tests (Docs/Design/AnimationComposition section 6.11) compile Sparks sources (test only, SR-D1) and run
+        // them in a world with the script runtime and script world test support.
+        ["WorldIntegration"] = ["AssetTestFixtures", "Physics", "ScriptRuntime", "ScriptWorld", "SparksCompiler"]
     };
 
     // Modules whose private headers (test access headers) the tests of a module include (Docs/Design/BuildTargets section 3.5 BS1b). Each entry is
