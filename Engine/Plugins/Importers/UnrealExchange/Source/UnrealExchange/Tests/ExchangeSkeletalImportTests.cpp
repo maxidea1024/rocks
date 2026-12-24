@@ -3,9 +3,10 @@
 #include <Core/Memory/SystemAllocator.h>
 
 // 교환 스켈레톤·스킨 메시 임포트 시험이다(Docs/Design/UnrealExchange 6.4절 10번 — UX7b2): golden
-// 묶음의 SK_Column(스킨 메시 — Hard 닫힘에 스켈레톤)을 asset-import-unreal로 들이고(스켈레톤 참조가
-// 묶음 안 스켈레톤 — 보조 스켈레톤 출력 없음, 슬롯·LOD 설정·태그), 다시 실행하면 재임포트(편집한
-// 설정이 UE 값으로), 일반 asset-reimport, 그리고 asset-import로 A2f 임포터 둘의 클래스 거부.
+// 묶음의 SK_Column(스킨 메시 — Hard 닫힘에 스켈레톤과 물리 에셋)을 asset-import-unreal로
+// 들이고(스켈레톤 참조가 묶음 안 스켈레톤 — 보조 스켈레톤 출력 없음, 슬롯·LOD 설정·태그), 다시
+// 실행하면 재임포트(편집한 설정이 UE 값으로), 일반 asset-reimport, 그리고 asset-import로 A2f 임포터
+// 둘의 클래스 거부.
 using namespace rocks;
 using namespace rocks::exchange_test;
 namespace exchange_skeletal_import_tests_file {
@@ -18,12 +19,15 @@ constexpr StringView ColumnSkeletonPath =
 constexpr StringView ColumnAsset = "/Game/Unreal/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column";
 constexpr StringView ColumnSkeletonAsset =
     "/Game/Unreal/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Skeleton";
+constexpr StringView ColumnPhysicsAsset =
+    "/Game/Unreal/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_PhysicsAsset";
 constexpr StringView ColumnPackage =
     "Content/Unreal/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column.rasset";
 
 } // namespace
 
-// asset-import-unreal: 스킨 메시와 그 스켈레톤(Hard 닫힘)의 새 임포트, 재임포트, 일반 재임포트.
+// asset-import-unreal: 스킨 메시와 그 스켈레톤·물리 에셋(Hard 닫힘)의 새 임포트, 재임포트, 일반
+// 재임포트.
 TEST(UnrealExchangeSkeletal_ImportCommand) {
     SystemAllocator allocator;
     {
@@ -35,13 +39,12 @@ TEST(UnrealExchangeSkeletal_ImportCommand) {
         REQUIRE(only.TryAppendFormat("--only={}", ColumnPath));
         const StringView run[] = {scene.bundle.View(), only.View(), scene.project.View()};
         CHECK(tool.Unreal(run) == 0);
-        CHECK(tool.Out("asset-import-unreal: 2 created, 0 reimported, 0 failed"));
-        // 물리 에셋(범위 밖) 참조는 Rocks 필드가 없다.
-        CHECK(tool.Error("UnsupportedSetting"));
+        CHECK(tool.Out("asset-import-unreal: 3 created, 0 reimported, 0 failed"));
+        CHECK(!tool.Error("UnsupportedSetting"));
 
         const StringView meshInfo[] = {ColumnAsset, scene.project.View()};
         CHECK(tool.Info(meshInfo) == 0);
-        CHECK(tool.Out(ColumnSkeletonAsset) &&
+        CHECK(tool.Out(ColumnSkeletonAsset) && tool.Out(ColumnPhysicsAsset) &&
               tool.Out("sourceLods[0].build.recomputeTangents=true") &&
               tool.Out("sourceLods[0].reduction.maxTriangles=4") && !tool.Out("sourceLods[1]") &&
               tool.Out("materialSlots[0].slotName=-1") &&
@@ -62,7 +65,7 @@ TEST(UnrealExchangeSkeletal_ImportCommand) {
         const StringView edit[] = {ColumnAsset, "minLod.defaultValue=1", scene.project.View()};
         CHECK(tool.Set(edit) == 0);
         CHECK(tool.Unreal(run) == 0);
-        CHECK(tool.Out("asset-import-unreal: 0 created, 2 reimported, 0 failed"));
+        CHECK(tool.Out("asset-import-unreal: 0 created, 3 reimported, 0 failed"));
         CHECK(tool.Info(meshInfo) == 0);
         CHECK(StringView(tool.captured.out.View()) == before.View());
 

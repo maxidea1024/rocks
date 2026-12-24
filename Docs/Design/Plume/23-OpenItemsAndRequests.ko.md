@@ -2,13 +2,13 @@
 
 ## 23.1 다른 문서 개정 요청
 
-PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전체 공지 — 메모리 "Broadcast when session unknown"). 요청은 그 문서가 받아 적을 때 닫는다. 렌더링 세션 몫(PUR3·PUR4·PUR5·PUR11·PUR12, PUR13의 ShaderSystem 부분)은 급한 요청만 받는 규칙에 따라 필요한 단계 직전에 보낸다.
+PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전체 공지 — 메모리 "Broadcast when session unknown"). 요청은 그 문서가 받아 적을 때 닫는다. 렌더링 세션 몫(PUR3·PUR4·PUR5·PUR11·PUR12·PUR16, PUR13의 ShaderSystem 부분)은 급한 요청만 받는 규칙에 따라 필요한 단계 직전에 보낸다.
 
 | ID | 상태(2026-12-14) |
 |---|---|
 | PUR1 | **닫힘** — ComponentCatalog 개정 11(d2aaf80ed): 8.4·8.5·8.7절, 9장 Niagara 행 |
 | PUR2 | **닫힘** — MaterialSystem 개정 127(d7c8dfc7b): 10.8절 값 모두 6.9절에 있음, 사용 대상 셋(8.4절). 받은 수정 요청 둘(쿠킹 태그 `VertexInputType`, 편집기 자동 켜기 대신 진단·명령 — MD6)은 10.8절에 반영 |
-| PUR3·PUR4·PUR5·PUR11·PUR12 | PU6·PU9 직전에 렌더링 세션에 보냄 |
+| PUR3·PUR4·PUR5·PUR11·PUR12·PUR16 | PU6·PU7e·PU9 직전에 렌더링 세션에 보냄 |
 | PUR6 | **닫힘** — UiToolkit 15장 4절 G16·1.8절 `SColorGradientEditor`(UT6과 함께), RocksStrata 9.3절 `EditorCurve` 줄(3791a9f9a) |
 | PUR7 | **닫힘** — SparksTools 개정 21, 13절(ef782beea). 엔진이 User 매개변수 테이블을 사전으로 내보낸다(EI5h 틀). 스크립트 쪽 효과 API는 PU15 전에 Sparks 세션에 알린다 |
 | PUR8·PUR9·PUR10·PUR15 | 담당 세션 미상 — 엔진 런타임 계획 세션·로컬라이징 세션에 공지 |
@@ -32,6 +32,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR13 | ShaderSystem(또는 MaterialSystem) | 셰이더 산술 의미 공용 테이블 `ShaderMathSemantics`(정밀도·NaN·정수 나눗셈 0·초월 함수 허용 오차)의 소유 문서 정하기. 머티리얼·Plume HLSL 백엔드·PlumeVm이 같이 따른다(6.7절) | PU4 |
 | PUR14 | RocksStrata 9장(9.3절 묶음 F 테이블) | 편집기 줄 `EditorPlume` 추가: 선행 `GraphView`·NodeGraph NG7·미리보기 viewport(ST9b)·`EditorCurve`, 이 문서 PU16–PU23 | PU16 |
 | PUR15 | BuildTargets | `PlumeRender` ClientOnly 배치와 Server 타깃 링크 검사에 Plume 모듈을 넣는 확인(3.3절) | PU6 |
+| PUR16 | Renderer(광원) | 입자 광원 입력(UE `FSimpleLightArray` — 광원마다 색·반경·지수·노출 역보정 혼합·산란·diffuse·specular, view마다 위치·이전 위치): light grid 단순 광원 목록(그림자 없음)·반투명 볼륨 주입(52장 TLV2 범위 정리가 이름 붙인 의존)·상한과 버린 수 통계(10.6절). Light 렌더러(10.14절 PU7e)가 쓴다 | PU7e 직전 |
 
 ## 23.2 열린 항목
 
