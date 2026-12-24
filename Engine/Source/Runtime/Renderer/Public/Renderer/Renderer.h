@@ -858,9 +858,10 @@ public:
         return pathTracingInvalidation_;
     }
 
-    // 머티리얼 revision이다(43.5c절 BW3a): 머티리얼 추가·갱신이나 판정 문맥 변경을 적용한
-    // packet마다 하나 오른다. 머티리얼 내용 변경은 행 변경 프레임을 바꾸지 않아 그림자 캐시가 함께
-    // 비교한다.
+    // 머티리얼 revision이다(43.5c절 BW3a): 그림자 깊이를 바꿀 수 있는 머티리얼 변경(추가, 판정·
+    // 렌더 상태·문맥 변경, 깊이를 머티리얼이 정하는 머티리얼의 값 — RenderMaterialTable::
+    // ShadowDepthChanged)을 적용한 packet마다 하나 오른다. 머티리얼 내용 변경은 행 변경 프레임을
+    // 바꾸지 않아 그림자 캐시가 함께 비교한다.
     uint64 MaterialRevision() const noexcept {
         return materialRevision_;
     }

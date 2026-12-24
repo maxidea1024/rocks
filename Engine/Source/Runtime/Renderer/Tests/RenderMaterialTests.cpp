@@ -886,6 +886,56 @@ TEST(RenderMaterial_TextureSwapBumpsRevision) {
     CHECK(row->verdict == RenderMaterialVerdict::Draw);
 }
 
+// 불투명 머티리얼의 상수만 바뀌면 그림자 캐시가 보는 revision은 그대로다(매 프레임 값이 바뀌는
+// 동적 머티리얼이 모든 그림자를 다시 그리게 하지 않는다). 깊이를 머티리얼이 정하는 마스크
+// 머티리얼은 오른다.
+TEST(RenderMaterial_ConstantChangeKeepsShadowRevision) {
+    const auto revisionStep = [](renderer_test::TestMaterialOptions options,
+                                 bool shadowReadsMaterial) noexcept {
+        SystemAllocator allocator;
+        WorkerScheduler scheduler(allocator);
+        render::Renderer renderer(allocator, {&scheduler, FrameSlots});
+        renderer_test::TestMaterialContext context;
+        renderer.SetMaterialContext(&context.context);
+        options.usesParameter = true;
+        renderer_test::TestMaterial material(allocator, options);
+        REQUIRE(material.ready);
+        const render::RenderMaterialAdd adds[] = {{Material(0), material.Desc()}};
+        render::RendererFramePacket packet;
+        packet.scene = Scene;
+        packet.changes.materialAdds = adds;
+        REQUIRE(renderer.ApplyFrame(packet, 1));
+        const uint64 shadow = renderer.MaterialRevision();
+        const uint64 content = renderer.Materials().Find(Material(0))->revision;
+
+        material.parameters[0].defaults[0] += 1.0;
+        render::RenderMaterialUpdate update;
+        update.id = Material(0);
+        update.parameters = material.parameters.View();
+        const render::RenderMaterialUpdate updates[] = {update};
+        render::RendererFramePacket next;
+        next.scene = Scene;
+        next.changes.materialUpdates = updates;
+        REQUIRE(renderer.ApplyFrame(next, 2));
+        CHECK(renderer.Materials().Find(Material(0))->revision > content);
+        CHECK(renderer.MaterialRevision() == shadow + (shadowReadsMaterial ? 1u : 0u));
+    };
+    revisionStep({}, false);
+
+    renderer_test::TestMaterialOptions masked;
+    masked.blendMode = BlendMode::Masked;
+    masked.usesOpacityMask = true;
+    revisionStep(masked, true);
+
+    renderer_test::TestMaterialOptions wpo;
+    wpo.usesWpo = true;
+    revisionStep(wpo, true);
+
+    renderer_test::TestMaterialOptions pdo;
+    pdo.usesPdo = true;
+    revisionStep(pdo, true);
+}
+
 // 시험 13: 판정 문맥을 붙이면 머티리얼 없는 section이 Wait에서 MissingDefault로 바뀌고(리뷰 —
 // 문맥 변경은 모든 행을 다시 만든다), 기본 머티리얼의 판정이 Skip으로 바뀌면 대체 section도
 // MissingDefault가 되며, own이 Draw로 돌아오면 Own이다. 행을 지우면 0이다.

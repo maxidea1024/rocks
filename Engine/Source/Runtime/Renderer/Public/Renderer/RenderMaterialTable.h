@@ -280,9 +280,18 @@ public:
         return contextChanged_;
     }
 
+    // 마지막 ClearChanged 뒤 그림자 깊이를 바꿀 수 있는 변경이 있었는가다: 추가, 판정·렌더 상태·
+    // 엔진 기본 머티리얼·문맥 변경, 그리고 깊이를 머티리얼이 정하는(마스크·반투명·WPO·PDO)
+    // 머티리얼의 값 변경이다. 불투명 머티리얼의 색만 바뀌면 거짓이라, 매 프레임 바뀌는 화면이
+    // 그림자 캐시를 깨지 않는다.
+    bool ShadowDepthChanged() const noexcept {
+        return shadowDepthChanged_ || contextChanged_;
+    }
+
     void ClearChanged() noexcept {
         changed_.Clear();
         contextChanged_ = false;
+        shadowDepthChanged_ = false;
     }
 
 private:
@@ -336,6 +345,7 @@ private:
     uint32 liveCount_ = 0;
     RenderMaterialId engineDefault_;
     bool contextChanged_ = false;
+    bool shadowDepthChanged_ = false;
 };
 
 } // namespace rocks::render

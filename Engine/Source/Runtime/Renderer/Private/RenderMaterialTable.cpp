@@ -30,6 +30,12 @@ bool SameState(const material::MaterialRenderState& left,
            left.floatVectors == right.floatVectors && left.textureSlots == right.textureSlots;
 }
 
+// 그림자 깊이가 머티리얼의 상수·텍스처에 달렸는가다.
+bool ShadowDepthReadsMaterial(const material::MaterialRenderState& state) noexcept {
+    return state.castsShadow && (state.blendMode != BlendMode::Opaque || state.usesOpacityMask ||
+                                 state.usesWpo || state.usesPdo);
+}
+
 bool SamePostProcess(const material::MaterialPostProcessTraits& left,
                      const material::MaterialPostProcessTraits& right) noexcept {
     return left.location == right.location && left.priority == right.priority &&
@@ -286,6 +292,7 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
     users_[row] = 0;
     ++liveCount_;
     Evaluate(row);
+    shadowDepthChanged_ = true;
     // 추가는 판정이 처음 상태(Wait·NoContext)와 같아도 바뀐 목록에 넣는다(장면이 처음 판정을
     // 받는다).
     bool listed = false;
@@ -434,6 +441,7 @@ Result<void> RenderMaterialTable::SetEngineDefault(RenderMaterialId id) noexcept
     }
 
     engineDefault_ = id;
+    shadowDepthChanged_ = true;
     bool listed = false;
     for (const RenderMaterialId changed : changed_) {
         listed = listed || changed == id;
@@ -692,13 +700,16 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
     const bool keptOld = static_cast<bool>(oldConstants.TryAppend(material.constants.View()));
 
     const auto finish = [&]() noexcept {
-        const bool changed = texturesChanged || material.verdict != oldVerdict ||
-                             material.reason != oldReason || !SameState(material.state, oldState) ||
-                             !keptOld ||
+        const bool redrawn = material.verdict != oldVerdict || material.reason != oldReason ||
+                             !SameState(material.state, oldState);
+        const bool changed = redrawn || texturesChanged || !keptOld ||
                              !SameFloats(material.constants.View(), oldConstants.View());
         if (!changed) {
             return;
         }
+
+        shadowDepthChanged_ =
+            shadowDepthChanged_ || redrawn || ShadowDepthReadsMaterial(material.state);
 
         ++material.revision;
         bool listed = false;
