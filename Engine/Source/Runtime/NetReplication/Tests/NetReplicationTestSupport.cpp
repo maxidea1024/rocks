@@ -53,10 +53,12 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(GeneratedType<ReplicatedReferences>::Register(types));
     REQUIRE(GeneratedType<ReplicatedSlot>::Register(types));
     REQUIRE(GeneratedType<ReplicatedLinks>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedSpark>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedListener>::Register(types));
     const TypeId ids[] = {TypeIdOf<ReplicatedModel>(),       TypeIdOf<ReplicatedWriter>(),
                           TypeIdOf<ReplicatedWriterChild>(), TypeIdOf<ReplicatedInventory>(),
                           TypeIdOf<ReplicatedModelChild>(),  TypeIdOf<ReplicatedReferences>(),
-                          TypeIdOf<ReplicatedLinks>()};
+                          TypeIdOf<ReplicatedLinks>(),       TypeIdOf<ReplicatedListener>()};
     constexpr usize Count = sizeof(ids) / sizeof(ids[0]);
     SharedPtr<const NetTypeSchema> found[Count];
     for (usize index = 0; index < Count; ++index) {
@@ -100,14 +102,18 @@ Result<void> RegistryHost::Spawn(const NetSpawnRequest& request,
     made.root = parts[0];
     made.role = request.role;
     made.owned = request.owned;
+    lastMade = made.root;
     lastOwned = request.owned;
     lastRole = request.role;
     ++spawned;
-    return made_.TryPushBack(Move(made));
+    auto pushed = made_.TryPushBack(Move(made));
+    Tell(HostCall::Spawn, request.id);
+    return pushed;
 }
 
-void RegistryHost::FinishSpawn(NetObjectId id, ObjectHandle root) noexcept {
+Result<NetFinishResult> RegistryHost::FinishSpawn(NetObjectId id, ObjectHandle root) noexcept {
     ++finished;
+    lastFinished = root;
     Made* made = FindMade(root);
     CHECK(made != nullptr && !made->finished);
     if (made != nullptr) {
@@ -115,6 +121,19 @@ void RegistryHost::FinishSpawn(NetObjectId id, ObjectHandle root) noexcept {
     }
 
     Tell(HostCall::Finish, id);
+    if (finishError != ErrorCode::None) {
+        Lose(root);
+        return Result<NetFinishResult>::Failure(finishError);
+    }
+
+    made = FindMade(root);
+    for (usize part = made != nullptr ? made->parts.Size() : 0; part > 1; --part) {
+        if (lost.Test(part - 1)) {
+            LosePart(root, made->parts[part - 1].Handle());
+        }
+    }
+
+    return Result<NetFinishResult>::Success(NetFinishResult{lost});
 }
 
 void RegistryHost::Tell(HostCall call, NetObjectId id) noexcept {
@@ -123,8 +142,8 @@ void RegistryHost::Tell(HostCall call, NetObjectId id) noexcept {
     }
 }
 
-RegistryHost::Made* RegistryHost::FindMade(ObjectHandle root) noexcept {
-    for (Made& made : made_) {
+const RegistryHost::Made* RegistryHost::FindMade(ObjectHandle root) const noexcept {
+    for (const Made& made : made_) {
         if (made.root == root) {
             return &made;
         }
@@ -133,7 +152,11 @@ RegistryHost::Made* RegistryHost::FindMade(ObjectHandle root) noexcept {
     return nullptr;
 }
 
-Result<ObjectHandle> RegistryHost::SpawnSubobject(NetObjectId, ObjectHandle root,
+RegistryHost::Made* RegistryHost::FindMade(ObjectHandle root) noexcept {
+    return const_cast<Made*>(static_cast<const RegistryHost*>(this)->FindMade(root));
+}
+
+Result<ObjectHandle> RegistryHost::SpawnSubobject(NetObjectId id, ObjectHandle root,
                                                   TypeId type) noexcept {
     if (subobjectError != ErrorCode::None) {
         return Result<ObjectHandle>::Failure(subobjectError);
@@ -155,17 +178,34 @@ Result<ObjectHandle> RegistryHost::SpawnSubobject(NetObjectId, ObjectHandle root
     }
 
     ++subobjectsMade;
+    lastMade = handle;
+    Tell(HostCall::SpawnSubobject, id);
     return Result<ObjectHandle>::Success(handle);
 }
 
-void RegistryHost::FinishSubobject(NetObjectId, ObjectHandle root, ObjectHandle object) noexcept {
+Result<void> RegistryHost::FinishSubobject(NetObjectId id, ObjectHandle root,
+                                           ObjectHandle object) noexcept {
     ++subobjectsFinished;
+    lastFinished = object;
     const Made* made = FindMade(root);
     CHECK((made != nullptr && made->finished && !object.IsNull()));
+    Tell(HostCall::FinishSubobject, id);
+    if (finishSubobjectError != ErrorCode::None) {
+        LosePart(root, object);
+        return Result<void>::Failure(finishSubobjectError);
+    }
+
+    return Result<void>::Success();
 }
 
-void RegistryHost::DestroySubobject(NetObjectId, ObjectHandle root, ObjectHandle object) noexcept {
+void RegistryHost::DestroySubobject(NetObjectId id, ObjectHandle root,
+                                    ObjectHandle object) noexcept {
     ++subobjectsDestroyed;
+    LosePart(root, object);
+    Tell(HostCall::DestroySubobject, id);
+}
+
+void RegistryHost::LosePart(ObjectHandle root, ObjectHandle object) noexcept {
     Made* made = FindMade(root);
     for (usize part = 1; made != nullptr && part < made->parts.Size(); ++part) {
         if (made->parts[part].Handle() == object) {
@@ -201,14 +241,42 @@ bool RegistryHost::IsDetached(ObjectHandle object) const noexcept {
     return false;
 }
 
-void RegistryHost::OnRoleChanged(NetObjectId, ObjectHandle root, NetRole role,
-                                 bool owned) noexcept {
-    ++roleChanges;
+void RegistryHost::SetRole(NetObjectId id, ObjectHandle root, NetRole role, bool owned) noexcept {
+    ++rolesStored;
     if (Made* made = FindMade(root); made != nullptr) {
         CHECK((made->role != role || made->owned != owned));
         made->role = role;
         made->owned = owned;
     }
+
+    Tell(HostCall::SetRole, id);
+}
+
+void RegistryHost::OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
+                                 bool owned) noexcept {
+    ++roleChanges;
+    const Made* made = FindMade(root);
+    CHECK((made != nullptr && made->finished && made->role == role && made->owned == owned));
+    Tell(HostCall::RoleChanged, id);
+}
+
+NetObjectPhase RegistryHost::PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept {
+    const auto lives = [&](ObjectHandle object) noexcept {
+        const auto state = registry.InspectLifecycle(access, object);
+        return state && state.Value() == ObjectLifecycle::Alive;
+    };
+    const Made* made = FindMade(root);
+    if (made == nullptr || !lives(root)) {
+        return NetObjectPhase::Ending;
+    }
+
+    for (const RootRef<Object>& held : made->parts) {
+        if (held.Handle() == part && lives(part)) {
+            return playing ? NetObjectPhase::Playing : NetObjectPhase::BeforePlay;
+        }
+    }
+
+    return NetObjectPhase::Ending;
 }
 
 bool RegistryHost::Knows(ObjectHandle root, NetRole role, bool owned, usize parts) const noexcept {
@@ -229,10 +297,11 @@ void RegistryHost::Destroy(NetObjectId id, ObjectHandle root, NetDestroyReason r
     Tell(HostCall::Destroy, id);
 }
 
-// 받는 쪽 메모리가 모자라면 다음 회수까지 남는다.
+// 받는 쪽 메모리가 모자라거나 통지 중이라 객체를 빌리고 있으면 다음 회수까지 남는다.
 void RegistryHost::CollectNow() noexcept {
     const auto collected = registry.Collect(access);
-    CHECK((collected || collected.Error() == ErrorCode::OutOfMemory));
+    CHECK((collected || collected.Error() == ErrorCode::OutOfMemory ||
+           collected.Error() == ErrorCode::Busy));
 }
 
 void RegistryHost::Lose(ObjectHandle root) noexcept {

@@ -8,6 +8,7 @@
 #include <Object/GeneratedFieldAccess.h>
 #include <Object/NetContainersForward.h>
 #include <Object/OwnedReference.h>
+#include <Object/ValueCopy.h>
 
 namespace rocks {
 
@@ -88,6 +89,10 @@ struct RuntimeContainerOps {
     // 더 없으면 끝 번호다. 자리는 visit가 넘기는 순서로 커진다. 다른 컨테이너는 순서가 곧 자리이고
     // null이다.
     usize (*nextPosition)(const void* container, usize from) noexcept = nullptr;
+
+    // identity가 있는 컨테이너의 사본을 만드는 연산이다. 받은 값을 쓰기 전의 원소를 남길 때 쓴다.
+    // 복사할 수 없는 원소면 그 표의 copy가 null이다. 보통 컨테이너면 null이다.
+    const RuntimeValueOps& (*values)() noexcept = nullptr;
 };
 
 namespace detail {
@@ -657,6 +662,15 @@ constexpr auto ContainerPositionFunction() noexcept -> usize (*)(const void*, us
 }
 
 template <class T>
+constexpr auto ContainerValuesFunction() noexcept -> const RuntimeValueOps& (*)() noexcept {
+    if constexpr (ContainerValueAccess<T>::Identity == RuntimeElementIdentity::None) {
+        return nullptr;
+    } else {
+        return &ValueOpsOf<T>;
+    }
+}
+
+template <class T>
 constexpr auto ContainerReplaceFunction() noexcept
     -> Result<void> (*)(void*, usize, Allocator&, void*,
                         RuntimeContainerOps::FillFunction) noexcept {
@@ -710,7 +724,8 @@ const RuntimeContainerOps* ContainerOpsOf() noexcept {
             ContainerBindFunction<T>(),
             ContainerReplaceOwnedFunction<T>(),
             Access::AssignElement,
-            ContainerPositionFunction<T>()};
+            ContainerPositionFunction<T>(),
+            ContainerValuesFunction<T>()};
         return &Ops;
     } else {
         return nullptr;

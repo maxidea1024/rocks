@@ -263,6 +263,38 @@ TEST(NetContainers_CopyKeepsElementIds) {
 }
 
 // 복제 중인 필드에 복사해 넣으면 표시한다.
+// 형식을 모르는 쪽도 사본을 만들 수 있다. 원소 ID가 없는 컨테이너는 이 표를 두지 않는다.
+TEST(NetContainers_OpsCopyTheWholeContainer) {
+    SystemAllocator allocator;
+    const auto copies = [&](auto& source, auto&& check) noexcept {
+        using Container = RemoveReferenceT<decltype(source)>;
+        const RuntimeContainerOps& container = *detail::ContainerOpsOf<Container>();
+        REQUIRE(container.values != nullptr);
+        const RuntimeValueOps& values = container.values();
+        REQUIRE((values.copy != nullptr && values.size == sizeof(Container)));
+        alignas(Container) uint8 storage[sizeof(Container)];
+        REQUIRE(detail::ConstructValue(values, storage, allocator));
+        CHECK(values.copy(storage, &source, allocator));
+        check(*reinterpret_cast<const Container*>(storage));
+        values.destroy(storage);
+    };
+    NetList<int32> list(allocator);
+    REQUIRE((list.TryPushBack(4) && list.TryPushBack(5)));
+    REQUIRE(list.TryRemoveAt(0));
+    copies(list, [&](const NetList<int32>& copy) noexcept {
+        CHECK((copy.Size() == 1 && copy[0] == 5 && copy.IdAt(0) == list.IdAt(0)));
+    });
+    NetMap<int32, String> map(allocator);
+    String text(allocator);
+    REQUIRE(text.TryAssign("seven"));
+    REQUIRE(map.InsertOrAssign(7, Move(text)));
+    copies(map, [&](const NetMap<int32, String>& copy) noexcept {
+        const String* found = copy.Find(7);
+        CHECK((copy.Count() == 1 && found != nullptr && found->View() == StringView("seven")));
+    });
+    CHECK(detail::ContainerOpsOf<Array<int32>>()->values == nullptr);
+}
+
 TEST(NetContainers_CopyingIntoAFieldMarks) {
     SystemAllocator allocator;
     Watched scene(allocator);

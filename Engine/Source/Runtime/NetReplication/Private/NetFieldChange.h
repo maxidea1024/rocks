@@ -1,0 +1,84 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <NetReplication/NetComparedValue.h>
+#include <NetReplication/NetStateStore.h>
+#include <Object/NetApplyContext.h>
+
+namespace rocks {
+struct RuntimeValueOps;
+} // namespace rocks
+
+namespace rocks::net {
+
+// 형식을 모르는 값 하나의 사본이다. 받은 값을 쓰기 전의 값을 OnReplicated 함수와 구독자에게 줄 때
+// 쓴다.
+class NetValueCopy {
+public:
+    NetValueCopy() noexcept = default;
+    ~NetValueCopy() {
+        Reset();
+    }
+
+    NetValueCopy(NetValueCopy&& other) noexcept;
+    NetValueCopy& operator=(NetValueCopy&& other) noexcept;
+    NetValueCopy(const NetValueCopy&) = delete;
+    NetValueCopy& operator=(const NetValueCopy&) = delete;
+
+    // ops.copy가 있어야 한다. 실패하면 비어 있다. ops는 이것보다 오래 살아야 한다. 오류:
+    // OutOfMemory, 값의 복사 오류.
+    Result<void> TryAssign(const RuntimeValueOps& ops, const void* source) noexcept;
+    void Reset() noexcept;
+
+    // 비었으면 null이다.
+    const void* Get() const noexcept {
+        return value_;
+    }
+
+private:
+    const RuntimeValueOps* ops_ = nullptr;
+    Allocator* allocator_ = nullptr;
+    void* value_ = nullptr;
+};
+
+// 받은 값을 썼거나 쓰는 중이고 아직 알리지 않은 필드 하나다(Docs/Design/GameNetworking 6.19절).
+// 필드는 복제 번호로 센다. NetSplit 필드도 하나다.
+struct NetFieldChange {
+    NetFieldChange() noexcept;
+
+    // 부분을 가리킨다. 구성이 바뀌어도 그 부분의 상태는 같은 자리에 있다.
+    NetStateRef state{};
+    uint32 number = 0; // 복제 번호
+    // 알리는 순서다: 부분, 필드. 알리기 직전에 정한다.
+    uint64 order = 0;
+    // Initial이나 Update다. 끝내기 전의 부분에 처음 쓴 값이 Initial이다.
+    NetApplyKind kind = NetApplyKind::Update;
+    // 받은 값을 다 썼고 changed가 맞다. 거짓이면 메모리나 Busy 때문에 중간에 멈춘 것이고, 다 쓸
+    // 때까지 before와 previous를 쥔다.
+    bool ready = false;
+    bool changed = false;
+    // Initial이고, 끝내는 동안 게임 코드가 덮었는지 아직 보지 않았다.
+    bool unchecked = false;
+    // 덮은 값을 되돌렸다. Initial이라도 Apply와 변경 통지를 낸다.
+    bool restored = false;
+    bool told = false; // 알렸다. 곧 지운다
+    // 처음 쓰기 전과 다 쓴 뒤의 값이다. schema 필드마다 하나다. after는 unchecked인 동안만 있다. 빈
+    // 칸은 견줄 수 없었다는 뜻이다.
+    Array<NetComparedValue> before;
+    Array<NetComparedValue> after;
+    NetValueCopy previous;
+};
+
+// 객체 하나의 것이다.
+struct NetFieldChanges {
+    NetFieldChanges() noexcept;
+
+    NetFieldChange* Find(NetStateRef state, uint32 number) noexcept;
+    bool HasAny(NetStateRef state) const noexcept;
+    void RemoveState(NetStateRef state) noexcept;
+    void RemoveTold() noexcept;
+
+    Array<NetFieldChange> entries;
+};
+
+} // namespace rocks::net
