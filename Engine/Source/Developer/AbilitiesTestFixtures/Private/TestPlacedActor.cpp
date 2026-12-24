@@ -38,6 +38,8 @@ Result<void> TestPlacedActor::InitSubobjectDefaults(SubobjectDefaultsContext& co
     // 클래스 기본의 크기는 놓을 때도 남는다.
     if (auto set = context.With(&TestPlacedActor::body,
                                 [](BoxComponent& box) noexcept {
+                                    // 움직이지 않는 tower가 붙는다.
+                                    box.SetMobility(ComponentMobility::Static);
                                     return box.SetRelativeScale(Vec3d(Scale, Scale, Scale));
                                 });
         !set) {

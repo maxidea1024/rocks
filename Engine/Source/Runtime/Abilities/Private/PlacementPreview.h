@@ -22,8 +22,9 @@ Result<ObjectHandle> SpawnPlacementPreview(World& world, TypeId placed,
                                            ObjectHandle owner) noexcept;
 
 // preview의 모든 메시의 모든 슬롯에 material을 쓴다. 슬롯의 수는 메시를 읽은 뒤에 알 수 있으므로
-// 프레임마다 부른다. 이미 그 머티리얼이면 아무 일도 없다.
-void PaintPlacementPreview(World& world, ObjectHandle preview,
-                           const SoftObjectRef<Object>& material) noexcept;
+// 프레임마다 부른다. 이미 그 머티리얼이면 아무 일도 없다. 오류: 할당 실패와 머티리얼을 정하는
+// 오류.
+Result<void> PaintPlacementPreview(World& world, ObjectHandle preview,
+                                   const SoftObjectRef<Object>& material) noexcept;
 
 } // namespace rocks::detail

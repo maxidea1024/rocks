@@ -68,6 +68,7 @@ TEST(TargetReticle_FollowsTheAim) {
     const Vec3d face = Ahead - Vec3d(10.0, 0.0, 0.0);
     CHECK(scene.ReticleNear(face) && reticle.Owner() == scene.aim && reticle.changes == 1);
     CHECK(reticle.CanChoose() && reticle.TargetActor() == wall);
+    CHECK((reticle.awakenedAt - face).Length() <= Tolerance);
     CHECK((scene.ReticleRoot().RelativeTransform().scale - scale).Length() <= Tolerance);
     // 가늠쇠의 막는 상자에 맞지 않는다. 같은 것을 겨누면 알리지 않는다.
     scene.Frame();

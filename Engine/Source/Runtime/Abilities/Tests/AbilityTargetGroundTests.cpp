@@ -62,6 +62,16 @@ TEST(TargetGroundActor_PicksTheFloorBelowTheAim) {
     CHECK(scene.ChosenHit() != nullptr && scene.ChosenHit()->actor == floor);
 }
 
+// 구로 겨누는 몸이 벽에 붙어 있으면 벽 앞의 바닥이다. 벽 뒤로 가지 않는다.
+TEST(TargetGroundActor_StaysBeforeATouchingWall) {
+    GroundScene scene;
+    const ObjectHandle floor = scene.Floor();
+    (void)scene.Blocker(Vec3d(30.0, 0.0, 0.0), WallHalf);
+    REQUIRE(scene.Ground([](TargetGroundActor& actor) noexcept { actor.radius = Radius; }) ==
+            ErrorCode::None);
+    CHECK(scene.Stands(floor, -Gap - SweepTolerance, 0.0));
+}
+
 // 위에서 Pawn을 겨누면 그 발밑이다.
 TEST(TargetGroundActor_LooksThroughPawns) {
     GroundScene scene;
@@ -83,7 +93,6 @@ TEST(TargetGroundActor_LooksThroughPawns) {
 
 TEST(TargetGroundActor_RefusesSteepGround) {
     GroundScene scene;
-    (void)scene.Floor();
     const ObjectHandle ramp = scene.Blocker(Ahead, Vec3d(200.0, 200.0, 10.0));
     scene.Turn(ramp, Rotator<double>(30.0, 0.0, 0.0));
     const ObjectHandle lookout = scene.Lookout(Vec3d(0.0, 0.0, 500.0), Ahead);

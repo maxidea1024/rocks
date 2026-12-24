@@ -1,10 +1,13 @@
 #include "AbilityGrantPreloadTestSupport.h"
 
+#include <AbilitiesTestFixtures/TestTargetActor.generated.h>
+#include <AbilitiesTestFixtures/TestTargetActor.h>
 #include <Abilities/AbilityInputIssue.h>
 #include <Abilities/AbilityInputTemplate.h>
 #include <Abilities/AbilityInputUse.h>
 #include <Abilities/ConfirmAnswer.h>
 #include <Abilities/Tasks/WaitConfirmTask.h>
+#include <Abilities/Tasks/WaitTargetsTask.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
@@ -31,6 +34,7 @@ namespace ability_input_map_tests_file {
 
 namespace {
 
+using abilities_fixture::TestTargetActor;
 using ability_test::AbilityLogs;
 using ability_test::AddAbilities;
 using ability_test::EffectScene;
@@ -452,6 +456,54 @@ TEST(AbilityInputBinding_UnbindsInsideAnAnswer) {
     REQUIRE(task);
     scene.Step({InputEvent::KeyDown(Key::Space)});
     CHECK(scene.journal.Took("") && scene.BindingCount() == 0);
+}
+
+// 조준이 거절한 확인도 들은 것이다. 확인을 듣지 않는 조준만 있으면 능력의 입력이다.
+TEST(AbilityInputBinding_RefusedAnswersAreHeard) {
+    BindingScene scene(GrantPreloadScene::Id(3), 0.0f, MapLayout::Answers);
+    REQUIRE(scene.Abilities().SetActors({}, scene.pawn));
+    const AbilityHandle ability = scene.Listen(PrimaryTag);
+    REQUIRE(scene.Abilities().TryActivate(ability));
+    REQUIRE(scene.Bind());
+    scene.Settle();
+    for (const TargetConfirm confirm : {TargetConfirm::Ask, TargetConfirm::Never}) {
+        scene.journal.Clear();
+        const auto task = WaitTargetsTask::Start(
+            scene.world.Get<ability_test::TestAbility>(scene.Abilities().AbilityObject(ability)),
+            {.type = ClassRef<AbilityTargetActor>::Of<TestTargetActor>(), .confirm = confirm},
+            [&](ObjectHandle actor) noexcept {
+                return scene.world.world->With<TestTargetActor>(
+                    actor, [](TestTargetActor& value) noexcept { value.confirms = false; });
+            },
+            [](TargetAnswer, const AbilityTargetData&) noexcept { CHECK(false); });
+        REQUIRE(task);
+        scene.Step({InputEvent::KeyDown(Key::Space)});
+        CHECK(scene.journal.Took(confirm == TargetConfirm::Ask ? "" : "press1"));
+        scene.Step({InputEvent::KeyUp(Key::Space)});
+        CHECK(scene.journal.Took(confirm == TargetConfirm::Ask ? "" : "release1"));
+        task.Value()->ExternalCancel();
+    }
+}
+
+// 한 액션의 첫 항목을 누르는 가운데 이음을 풀면 나머지는 누르지 않는다.
+TEST(AbilityInputBinding_UnbindsBetweenEntries) {
+    BindingScene scene(GrantPreloadScene::Id(3), 0.0f, MapLayout::Shared);
+    (void)scene.Listen(PrimaryTag);
+    (void)scene.Listen(DashTag);
+    REQUIRE(scene.Bind());
+    scene.Settle();
+    auto hook = decltype(scene.probe.hook)::TryCreate(
+        scene.world.system,
+        [&](ability_test::TestAbilityCall call, ability_test::TestAbility&) noexcept {
+            if (call == ability_test::TestAbilityCall::Activate) {
+                CHECK(scene.Abilities().UnbindInput());
+            }
+        });
+    REQUIRE(hook);
+    scene.probe.hook = Move(hook.Value());
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    CHECK(scene.journal.Took("can1 Activated1 activate1 release1") && scene.BindingCount() == 0);
+    scene.probe.hook.Reset();
 }
 
 // 한 액션이 태그 둘을 누르면 표의 순서로 누르고 뗀다.

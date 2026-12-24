@@ -28,6 +28,11 @@ Result<void> TestTargetReticle::InitSubobjectDefaults(SubobjectDefaultsContext& 
     });
 }
 
+Result<void> TestTargetReticle::OnAwake() noexcept {
+    awakenedAt = ActorLocation();
+    return TargetReticle::OnAwake();
+}
+
 void TestTargetReticle::OnAimChanged() noexcept {
     ++changes;
     if (hook) {

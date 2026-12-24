@@ -67,6 +67,8 @@ protected:
 
 private:
     ROCKS_NATIVE() ObjectHandle preview_ {};
+    // 칠하지 못한 것을 알렸다.
+    ROCKS_NATIVE() bool paintReported_ = false;
 };
 
 } // namespace rocks

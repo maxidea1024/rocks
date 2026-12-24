@@ -154,6 +154,8 @@ private:
     // OnAim을 부르고 가늠쇠를 옮긴다. 부른 뒤에는 조준이 끝났을 수 있다.
     void UpdateAim() noexcept;
     void SpawnReticle() noexcept;
+    // 가늠쇠를 겨눈 자리로 옮긴다. 조준이 끝났거나 가늠쇠가 없으면 아무 일도 없다.
+    void PlaceReticle() noexcept;
 
     // 조준하는 task다. 끝나며 지운다.
     ROCKS_NATIVE() WaitTargetsTask* task_ = nullptr;

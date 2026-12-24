@@ -1,9 +1,7 @@
 #include "PlacementPreview.h"
 
-#include <Abilities/AbilitiesLog.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
-#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
@@ -275,8 +273,8 @@ Result<ObjectHandle> SpawnPlacementPreview(World& world, TypeId placed,
     return Made::Success(preview.Value());
 }
 
-void PaintPlacementPreview(World& world, ObjectHandle preview,
-                           const SoftObjectRef<Object>& material) noexcept {
+Result<void> PaintPlacementPreview(World& world, ObjectHandle preview,
+                                   const SoftObjectRef<Object>& material) noexcept {
     Allocator& allocator = world.Objects().ObjectAllocator();
     SoftObjectRef<MaterialBase> wanted(allocator);
     Array<ObjectHandle> components(allocator);
@@ -315,10 +313,7 @@ void PaintPlacementPreview(World& world, ObjectHandle preview,
         });
     }
 
-    if (!prepared) {
-        Log::Warning(LogAbilities, "A placement preview could not use material {Material}: {Error}",
-                     material.asset, ErrorCodeName(prepared.Error()));
-    }
+    return prepared;
 }
 
 } // namespace rocks::detail
