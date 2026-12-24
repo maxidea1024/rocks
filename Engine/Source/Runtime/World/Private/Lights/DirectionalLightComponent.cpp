@@ -260,6 +260,16 @@ Result<void> DirectionalLightComponent::SetCastShadowsOnClouds(bool cast) noexce
                            "castShadowsOnClouds");
 }
 
+Result<void> DirectionalLightComponent::SetCastShadowsOnAtmosphere(bool cast) noexcept {
+    return ChangeLightData(&DirectionalLightComponent::AssignCastShadowsOnAtmosphere, cast,
+                           "castShadowsOnAtmosphere");
+}
+
+Result<void> DirectionalLightComponent::SetPerPixelAtmosphereTransmittance(bool enable) noexcept {
+    return ChangeLightData(&DirectionalLightComponent::AssignPerPixelAtmosphereTransmittance,
+                           enable, "perPixelAtmosphereTransmittance");
+}
+
 Result<void> DirectionalLightComponent::SetOcclusionDepthRange(float range) noexcept {
     if (!math::IsFinite(range) || !(range > 0.0f)) {
         return component_checks::Invalid();

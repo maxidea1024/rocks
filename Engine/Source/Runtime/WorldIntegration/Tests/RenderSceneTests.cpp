@@ -1,5 +1,6 @@
 #include "RenderSceneTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/FrameArena.h>
@@ -114,6 +115,7 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
     REQUIRE(moved.transforms.Size() == 1);
     CHECK(moved.transforms[0].id == instance);
     CHECK(moved.transforms[0].localToWorld.GetTranslation().x == 20.0);
+    CHECK(!moved.transforms[0].teleport);
     // 받아들여지지 않으면 다음 packet에 다시 실린다.
     rig.connection->Commit(false);
     REQUIRE(rig.Frame(frame));
@@ -121,6 +123,24 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
     rig.connection->Commit(true);
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.transforms.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 텔레포트(Renderer 53.4절 FU4): velocity 지우기는 변환 항목에 실리고, 거부되면 다시,
+    // 받아들여지면 한 번뿐이다. 이동만으로는 서지 않는다.
+    REQUIRE(move(5000.0));
+    REQUIRE(rig.world->With<StaticMeshComponent>(
+        component, [](StaticMeshComponent& value) noexcept { value.ResetSceneVelocity(); }));
+    for (const bool accepted : {false, true}) {
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets[0].changes.transforms.Size() == 1);
+        CHECK(frame.packets[0].changes.transforms[0].teleport);
+        rig.connection->Commit(accepted);
+    }
+
+    REQUIRE(move(5010.0));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.transforms.Size() == 1);
+    CHECK(!frame.packets[0].changes.transforms[0].teleport);
     rig.connection->Commit(true);
 
     // 지우면 인스턴스·메시·머티리얼 제거가 한 packet에 실리고 자원은 표지 뒤에 놓인다.
@@ -386,6 +406,40 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     REQUIRE(addedFlags(flags));
     CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow));
 
+    // 주 pass·capture 표시 셋(Renderer 53.2절 FU2)은 끌 때만 플래그가 켜진다.
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetRenderInMainPass(false);
+        value.SetVisibleInReflectionCaptures(false);
+        value.SetVisibleInRealTimeSkyCaptures(false);
+    }));
+    REQUIRE(addedFlags(flags));
+    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+                    render::RenderInstanceNoMainPass | render::RenderInstanceNoReflectionCapture |
+                    render::RenderInstanceNoRealTimeSkyCapture));
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetRenderInMainPass(true);
+        value.SetVisibleInReflectionCaptures(true);
+        value.SetVisibleInRealTimeSkyCaptures(true);
+    }));
+    REQUIRE(addedFlags(flags));
+
+    // 그림자 시전 방식 셋(Renderer 53.3절 FU3)이다.
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetCastShadowAsTwoSided(true);
+        value.SetCastInsetShadow(true);
+        value.SetSelfShadowOnly(true);
+    }));
+    REQUIRE(addedFlags(flags));
+    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+                    render::RenderInstanceCastShadowTwoSided |
+                    render::RenderInstanceCastInsetShadow | render::RenderInstanceSelfShadowOnly));
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetCastShadowAsTwoSided(false);
+        value.SetCastInsetShadow(false);
+        value.SetSelfShadowOnly(false);
+    }));
+    REQUIRE(addedFlags(flags));
+
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetVisibility(false); }));
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
@@ -399,6 +453,45 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.adds.IsEmpty() && frame.packets[0].changes.removes.Size() == 1);
     rig.connection->Commit(true);
+}
+
+// 그리기 거리와 WPO 값(Renderer 53.5절 FU5)이 추가에 실리고, 바꾸면 인스턴스를 다시 추가한다.
+TEST(WorldIntegration_RenderSceneSendsDrawDistanceAndWorldOffset) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.meshReady = true;
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    render::RenderInstanceDesc desc;
+    const auto added = [&]() noexcept {
+        RenderSceneFrame frame;
+        if (!rig.Frame(frame) || frame.packets.Size() != 1 ||
+            frame.packets[0].changes.adds.Size() != 1) {
+            return false;
+        }
+
+        desc = frame.packets[0].changes.adds[0].desc;
+        rig.connection->Commit(true);
+        return true;
+    };
+    REQUIRE(added());
+    CHECK(desc.minDrawDistance == 0.0 && desc.maxDrawDistance == 0.0);
+    CHECK(desc.evaluateWorldPositionOffset && desc.worldPositionOffsetWritesVelocity &&
+          desc.worldPositionOffsetDisableDistance == 0.0);
+
+    REQUIRE(
+        rig.world->With<StaticMeshComponent>(component, [](StaticMeshComponent& value) noexcept {
+            CHECK(value.SetMinDrawDistance(50.0f) && value.SetDesiredMaxDrawDistance(4000.0f) &&
+                  value.SetWorldPositionOffsetDisableDistance(2500));
+            value.SetEvaluateWorldPositionOffset(false);
+            value.SetWorldPositionOffsetWritesVelocity(false);
+        }));
+    REQUIRE(added());
+    CHECK(desc.minDrawDistance == 50.0 && desc.maxDrawDistance == 4000.0);
+    CHECK(!desc.evaluateWorldPositionOffset && !desc.worldPositionOffsetWritesVelocity &&
+          desc.worldPositionOffsetDisableDistance == 2500.0);
 }
 
 // custom depth 값(Renderer 51.9.5절 PP6b)이 추가에 실리고, 바꾸면 인스턴스를 다시 추가한다.
@@ -732,6 +825,7 @@ TEST(WorldIntegration_RenderSceneSendsPointLight) {
     CHECK(desc.falloffExponent == 0.0f);
     CHECK(desc.cosOuterCone == render::RenderPointLightCosOuterCone);
     CHECK(desc.attenuationRadius == LocalLightComponent::DefaultAttenuationRadius);
+    CHECK(desc.maxDrawDistance == 0.0f && desc.maxDistanceFadeRange == 0.0f);
     CHECK(desc.lightingChannels == 1u);
     CHECK(desc.direction.x == -1.0);
     CHECK(desc.tangent.z == 1.0);
@@ -760,6 +854,18 @@ TEST(WorldIntegration_RenderSceneSendsPointLight) {
     REQUIRE(brighter.lightUpdates.Size() == 1);
     CHECK(brighter.lightUpdates[0].id == id);
     CHECK(Near(brighter.lightUpdates[0].desc.color.y, 10.0 * LegacyUnitlessScale));
+    rig.connection->Commit(true);
+
+    // 최대 거리와 fade 구간(Renderer 53.4절 FU4)도 값 교체다.
+    REQUIRE(
+        IsTrue(rig.world->With<PointLightComponent>(light, [](PointLightComponent& value) noexcept {
+            return value.SetMaxDrawDistance(3000.0f).IsOk() &&
+                   value.SetMaxDistanceFadeRange(500.0f).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.maxDrawDistance == 3000.0f);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.maxDistanceFadeRange == 500.0f);
     rig.connection->Commit(true);
 
     // 두 번 이동 → 변환 하나(마지막 위치). 거부되면 다시 실린다.
@@ -842,6 +948,8 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
             (void)value.SetCloudShadowMapResolutionScale(2.0f);
             (void)value.SetCloudShadowRaySampleCountScale(0.5f);
             (void)value.SetCastShadowsOnClouds(true);
+            (void)value.SetCastShadowsOnAtmosphere(true);
+            (void)value.SetPerPixelAtmosphereTransmittance(true);
             (void)value.SetShadowDistanceFadeoutFraction(0.3f);
             (void)value.SetAffectTranslucentLighting(false);
         }));
@@ -895,6 +1003,7 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
     CHECK(spotDesc->lightShaftOverrideToLight == Vec3d() && !spotDesc->lightShaftBloom);
     // 구름 그림자(Renderer 44.5d절 VC4)는 값 그대로다(km). 다른 광원은 기본값이다.
     CHECK(sunDesc->castCloudShadows && sunDesc->castShadowsOnClouds);
+    CHECK(sunDesc->castShadowsOnAtmosphere && sunDesc->perPixelAtmosphereTransmittance);
     CHECK(sunDesc->cloudShadowStrength == 0.75f &&
           sunDesc->cloudShadowOnAtmosphereStrength == 0.5f);
     CHECK(sunDesc->cloudShadowOnSurfaceStrength == 0.25f && sunDesc->cloudShadowDepthBias == -0.5f);
@@ -1395,8 +1504,8 @@ TEST(WorldIntegration_RenderSceneLightClampsToTheRendererRange) {
 
 // 반사 capture(Renderer 30.3절 RS7b1): Sphere·Box는 광원 목록이 아니라 capture 목록으로 UE
 // FReflectionCaptureProxy 값(위치·offset·영향 반경·밝기, Box는 이동 없는 변환의 역·scale·전환
-// 거리)을 보내고, 움직이면 값 교체(받아들여지지 않으면 다음 packet에 다시), 빼면 제거다. Plane은
-// 보내지 않는다(RS-T18).
+// 거리)과 실행 중 capture 값을 보내고, 움직이거나 값이 바뀌면 값 교체(받아들여지지 않으면 다음
+// packet에 다시), 빼면 제거다. 다시 찍기 요청은 따로 간다(53.9절). Plane은 보내지 않는다.
 TEST(WorldIntegration_RenderSceneReflectionCaptures) {
     SceneRig rig;
     REQUIRE(rig.Begin());
@@ -1410,6 +1519,12 @@ TEST(WorldIntegration_RenderSceneReflectionCaptures) {
                    value.SetCaptureOffset(Vec3d(0.0, 0.0, 50.0)).IsOk() &&
                    value.SetBrightness(2.0f).IsOk();
         }));
+    // 렌더러가 아직 모르는 capture의 다시 찍기 요청은 버린다(들어가면 어차피 찍는다).
+    REQUIRE(rig.world->With<SphereReflectionCaptureComponent>(
+        sphere, [](SphereReflectionCaptureComponent& value) noexcept {
+            value.RefreshCapture();
+            return true;
+        }));
     REQUIRE(rig.world->With<BoxReflectionCaptureComponent>(
         box, [](BoxReflectionCaptureComponent& value) noexcept {
             return value.SetRelativeScale(Vec3d(300.0, 100.0, 50.0)).IsOk() &&
@@ -1420,6 +1535,7 @@ TEST(WorldIntegration_RenderSceneReflectionCaptures) {
     const render::SceneChangeList& added = frame.packets[0].changes;
     CHECK(added.lightAdds.IsEmpty());
     REQUIRE(added.reflectionCaptureAdds.Size() == 2);
+    CHECK(added.reflectionCaptureRefreshes.IsEmpty());
     const render::RenderReflectionCaptureDesc* sphereDesc = nullptr;
     const render::RenderReflectionCaptureDesc* boxDesc = nullptr;
     for (const render::RenderReflectionCaptureAdd& entry : added.reflectionCaptureAdds) {
@@ -1459,6 +1575,47 @@ TEST(WorldIntegration_RenderSceneReflectionCaptures) {
     rig.connection->Commit(false);
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.reflectionCaptureUpdates.Size() == 1);
+    rig.connection->Commit(true);
+
+    // 값 setter도 값 교체다. 항목을 지우고 다시 넣으면 반사가 잠깐 사라진다.
+    REQUIRE(rig.world->With<SphereReflectionCaptureComponent>(
+        sphere, [](SphereReflectionCaptureComponent& value) noexcept {
+            return value.SetBrightness(3.0f).IsOk();
+        }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.reflectionCaptureAdds.IsEmpty() &&
+          frame.packets[0].changes.reflectionCaptureRemoves.IsEmpty() &&
+          frame.packets[0].changes.reflectionCaptureRefreshes.IsEmpty());
+    REQUIRE(frame.packets[0].changes.reflectionCaptureUpdates.Size() == 1);
+    CHECK(Near(frame.packets[0].changes.reflectionCaptureUpdates[0].desc.brightness, 3.0));
+    rig.connection->Commit(true);
+
+    // 다시 찍기 요청은 한 번 가고, 거부되면 다음 packet에 다시 간다. 그 사이의 요청은 합친다.
+    REQUIRE(rig.world->With<SphereReflectionCaptureComponent>(
+        sphere, [](SphereReflectionCaptureComponent& value) noexcept {
+            value.RefreshCapture(false, true);
+            return true;
+        }));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.reflectionCaptureRefreshes.Size() == 1);
+    CHECK(frame.packets[0].changes.reflectionCaptureRefreshes[0].smoothBlend &&
+          !frame.packets[0].changes.reflectionCaptureRefreshes[0].immediate);
+    CHECK(frame.packets[0].changes.reflectionCaptureUpdates.IsEmpty());
+    rig.connection->Commit(false);
+    rig.scene->RefreshReflectionCaptures(true);
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.reflectionCaptureRefreshes.Size() == 2);
+    uint32 smooth = 0;
+    for (const render::RenderReflectionCaptureRefresh& refresh :
+         frame.packets[0].changes.reflectionCaptureRefreshes) {
+        CHECK(refresh.immediate);
+        smooth += refresh.smoothBlend ? 1u : 0u;
+    }
+
+    CHECK(smooth == 1);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.reflectionCaptureRefreshes.IsEmpty());
     rig.connection->Commit(true);
 
     // 빼면 capture 제거다(광원 제거 목록이 아니다).
@@ -1986,6 +2143,121 @@ TEST(WorldIntegration_RenderSceneReflectionCaptureCubemap) {
     REQUIRE(rig.Frame(frame));
     CHECK(rig.resources.Find(CubeAsset)->users == 0 &&
           rig.resources.Find(CubeAsset)->releases == 1);
+    rig.connection->Commit(true);
+}
+
+// 쓸 수 없는 지정 cube 반사 capture(Renderer 53.12절): cube가 비었거나 cube가 아닌 텍스처면 Warning
+// 한 번 뒤 null cube로 추가한다(렌더러가 기여 없이 센다). Ready cube로 바꾸면 갱신으로 싣는다.
+TEST(WorldIntegration_RenderSceneReflectionCaptureUnusableCubemap) {
+    // sink는 LogSystem보다 먼저 선언한다(LogSystem이 먼저 소멸해야 한다).
+    RenderSceneWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle capture = rig.AddLight<SphereReflectionCaptureComponent>();
+    REQUIRE(!capture.IsNull());
+    REQUIRE(IsTrue(rig.world->With<SphereReflectionCaptureComponent>(
+        capture, [](SphereReflectionCaptureComponent& value) noexcept {
+            return value.SetSourceType(ReflectionSourceType::SpecifiedCubemap).IsOk();
+        })));
+    const auto setCubemap = [&rig, capture](AssetId asset) noexcept {
+        return IsTrue(rig.world->With<SphereReflectionCaptureComponent>(
+            capture, [&rig, asset](SphereReflectionCaptureComponent& value) noexcept {
+                SoftObjectRef<Object> cubemap(rig.allocator);
+                return cubemap.TryAssign(asset, {}).IsOk() && value.SetCubemap(cubemap).IsOk();
+            }));
+    };
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    (void)logs.Pump();
+    REQUIRE(frame.packets[0].changes.reflectionCaptureAdds.Size() == 1);
+    CHECK(frame.packets[0].changes.reflectionCaptureAdds[0].desc.cubemap.IsNull());
+    CHECK(frame.packets[0].changes.reflectionCaptureAdds[0].desc.cubemapMips == 0);
+    CHECK(warnings.count == 1 && frame.packets[0].changes.pendingLoads == 0);
+    rig.connection->Commit(true);
+
+    FakeResources::Entry& flat = rig.resources.Ensure(FlatAsset);
+    flat.textureState = TextureRenderState::Ready;
+    flat.dimension = graphics::TextureDimension::Texture2D;
+    REQUIRE(setCubemap(FlatAsset));
+    REQUIRE(rig.Frame(frame));
+    (void)logs.Pump();
+    CHECK(warnings.count == 2);
+    for (const render::RenderReflectionCaptureUpdate& update :
+         frame.packets[0].changes.reflectionCaptureUpdates) {
+        CHECK(update.desc.cubemap.IsNull());
+    }
+
+    rig.connection->Commit(true);
+
+    rig.resources.Ensure(CubeAsset).textureState = TextureRenderState::Ready;
+    REQUIRE(setCubemap(CubeAsset));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.reflectionCaptureUpdates.Size() == 1);
+    const render::RenderReflectionCaptureDesc& ready =
+        frame.packets[0].changes.reflectionCaptureUpdates[0].desc;
+    CHECK(ready.cubemap.slot == rig.resources.TextureSlot(CubeAsset) && ready.cubemapMips == 2);
+    rig.connection->Commit(true);
+    (void)logs.Pump();
+    CHECK(warnings.count == 2);
+}
+
+// Ready cube를 쥔 활성 sky light를 빼고 남은 sky light로 바꾸는 경로와, 놓기를 기다리는 cube를 다시
+// 고르는 경로(Renderer 53.12절)다. 렌더러가 쥔 cube는 새 packet이 받아들여지고 표지가 도달해야
+// 놓는다. 다시 고른 cube는 새 사용자로 다시 얻으므로 앞 사용자를 놓아도 남는다.
+TEST(WorldIntegration_RenderSceneSkyLightCubemapSwitch) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const auto setCubemap = [&rig](ObjectHandle sky, AssetId asset) noexcept {
+        return IsTrue(rig.world->With<SkyLightComponent>(
+            sky, [&rig, asset](SkyLightComponent& value) noexcept {
+                SoftObjectRef<Object> cubemap(rig.allocator);
+                return value.SetSourceType(SkyLightSourceType::SpecifiedCubemap).IsOk() &&
+                       cubemap.TryAssign(asset, {}).IsOk() && value.SetCubemap(cubemap).IsOk();
+            }));
+    };
+    // 두 번째 cube다(이 시험에서는 mip이 있는 Ready cube로 쓴다).
+    rig.resources.Ensure(CubeAsset).textureState = TextureRenderState::Ready;
+    rig.resources.Ensure(NoMipCubeAsset).textureState = TextureRenderState::Ready;
+    const ObjectHandle first = rig.AddLight<SkyLightComponent>();
+    REQUIRE(!first.IsNull() && setCubemap(first, NoMipCubeAsset));
+    const ObjectHandle second = rig.AddLight<SkyLightComponent>();
+    REQUIRE(!second.IsNull() && setCubemap(second, CubeAsset));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLight.cubemap.slot == rig.resources.TextureSlot(CubeAsset));
+    rig.connection->Commit(true);
+
+    // 활성 sky light를 빼면 남은 것의 cube로 바뀐다. 거부된 packet은 옛 cube를 놓지 않는다.
+    REQUIRE(rig.world->DestroyComponent(second));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLightChanged &&
+          frame.packets[0].changes.skyLight.cubemap.slot ==
+              rig.resources.TextureSlot(NoMipCubeAsset));
+    rig.connection->Commit(false);
+    CHECK(rig.connection->PendingReleases() == 0 && rig.resources.Find(CubeAsset)->releases == 0);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLightChanged);
+    rig.connection->Commit(true);
+    CHECK(rig.connection->PendingReleases() == 1 && rig.resources.Find(CubeAsset)->users == 1);
+
+    // 앞 사용자가 놓기를 기다리는 동안 같은 cube를 다시 고른다.
+    REQUIRE(setCubemap(first, CubeAsset));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLight.cubemap.slot == rig.resources.TextureSlot(CubeAsset));
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.Find(CubeAsset)->users == 1 &&
+          rig.resources.Find(CubeAsset)->releases == 1);
+    CHECK(rig.resources.Find(NoMipCubeAsset)->users == 0);
+    CHECK(rig.connection->LiveTextures() == 1 && !frame.packets[0].changes.skyLightChanged);
     rig.connection->Commit(true);
 }
 

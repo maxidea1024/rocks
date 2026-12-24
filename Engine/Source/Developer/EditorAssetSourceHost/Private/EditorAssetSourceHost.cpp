@@ -112,6 +112,8 @@ StringView HostConfigFieldName(CookConfigField field) noexcept {
         return "previewGraphicsBackends";
     case CookConfigField::Cultures:
         return "cultures";
+    case CookConfigField::LayeredBudget:
+        return "shaderSettings layered budget";
     }
 
     return "unknown";
@@ -413,6 +415,8 @@ Result<void> HostOpenNuggets(EditorAssetSourceHost::Impl& impl) noexcept {
 
 Result<void> HostRegisterProcessors(EditorAssetSourceHost::Impl& impl) noexcept {
     const EditorAssetSourceProcessorSetup& setup = impl.desc.cookProcessors;
+    // 원천은 다층 저장을 프로젝트가 쿠킹할 때만 함께 쿠킹한다(MakeEditorSourceProfile).
+    impl.processors.SetSettings(&impl.cookSettings);
     if (setup.registerProcessors != nullptr) {
         if (auto registered = setup.registerProcessors(setup.state, impl.processors); !registered) {
             return registered;

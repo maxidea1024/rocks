@@ -37,7 +37,7 @@ public:
     double InfluenceBoundingRadius() const noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkCaptureValuesDirty",
                    Name = "influenceRadiusScale", Edit, Category = "Reflection Capture",
                    SliderMin = 8, SliderMax = 16384, Help = "Scale of the plane influence radius.")
     float influenceRadiusScale_ = DefaultInfluenceRadiusScale;

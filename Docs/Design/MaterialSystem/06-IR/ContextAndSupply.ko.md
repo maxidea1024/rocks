@@ -204,9 +204,9 @@ MS2b는 네 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 | SkyAtmosphereLightIlluminance | (위치 기본값, lightIndex) | HT:12340–12345 |
 | SkyAtmosphereLightDiskLuminance | (lightIndex, 원판 지름 각: 연결되면 cos(0.5·π/180 × 입력), 없으면 −1) | ME:20587–20593, HT:12363 |
 | SkyAtmosphereAerialPerspective | (위치 기본값), 공급하지 않으면 (0, 0, 0, 1) | HT:12382–12387, MT:2422–2462 |
-| SkyAtmosphereDistantLightScatteredLuminance | 인자 없는 값 | HT:12389 |
+| SkyAtmosphereDistantLightScatteredLuminance | 인자 없는 값. 픽셀에서만(Renderer 53.6절) | HT:12389 |
 | SkyAtmosphereViewLuminance | (WorldDirection, 연결 없으면 (−1, −1, −1) × CameraVector) | HT:12366–12380 |
-| SkyLightEnvironmentSample | (Direction 기본 (0, 0, 1), Roughness 기본 0), 영역 Surface(표) | ME:21911–21920, HT:12395–12412 |
+| SkyLightEnvironmentSample | (Direction 기본 (0, 0, 1), Roughness 기본 0), 영역 Surface(표). 픽셀에서만(Renderer 53.6절) | ME:21911–21920, HT:12395–12412 |
 | EyeAdaptationInverse | LightValue(기본 (1, 1, 1)) × EyeAdaptationInverse(Alpha, 기본 1). LightValue가 float이 아니면 V1("EyeAdaptationInverse expects a float numeric type for LightValue"), Alpha가 Float1이 아니면 V1("… expects a float type for Alpha"). 결과는 LightValue 타입 | HT:14731–14764 |
 | DepthOfFieldFunction | (Depth, 연결 없으면 PixelDepth 값, functionValue UInt). 공급 기능은 `view`다(View 상수만 읽는다 — Renderer 51.5.9절 PP2d) | HT:11922–11932 |
 | PostProcessVolumeFlagTest | (BitIndex, 연결 없으면 핀 기본 0) | HT:11934–11944 |

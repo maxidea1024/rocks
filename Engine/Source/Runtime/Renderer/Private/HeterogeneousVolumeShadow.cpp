@@ -762,6 +762,7 @@ Result<void> BuildHeterogeneousVolumeShadowView(
         for (const ShadowViewSetup& setup : shadowViews) {
             const bool mine =
                 setup.lightRow == row && setup.kind != ShadowViewKind::VoxelSun &&
+                setup.kind != ShadowViewKind::Object &&
                 (setup.kind != ShadowViewKind::Cascade || setup.viewIndex == viewIndex);
             if (!mine || lightViewCount == HeterogeneousVolumeShadowMaxFaces) {
                 continue;

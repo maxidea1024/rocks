@@ -395,6 +395,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MaterialInstance::layerToonProfiles",
+      "id": "bdb3f0f1b8dd49e7874ae33f0053f19d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MaterialInstance::lightBakeOverrides",
       "id": "7a17250404884287addb3d7c23524a28",
       "aliases": [],
@@ -411,6 +418,13 @@
       "kind": "field",
       "name": "rocks::MaterialInstance::overrideSubsurfaceProfile",
       "id": "20d50489353748a895d0d9a440ac889d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialInstance::overrideToonProfile",
+      "id": "c52dc978d50b49ae9ef006d842e63d20",
       "aliases": [],
       "retired": false
     },
@@ -808,6 +822,132 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ToonProfile::diffuseIndirectScale",
+      "id": "32f9c71ea66d495d828cb1390f9f7b5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::diffuseRamp",
+      "id": "68267841d1194d399a4e980af98d2689",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::diffuseRampIncludesShadow",
+      "id": "130c400877864251a563fff79f6d8f2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::diffuseRampOffsetSize",
+      "id": "b93a112068c648a3acdc13498c4a7057",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::diffuseRampOffsetStrength",
+      "id": "d5e98ba966184fd0b3f44197324dd567",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::diffuseRampOffsetTexture",
+      "id": "32bcc5376ecf472a87a6dbb82073ca8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::hatchingDistributionRamp",
+      "id": "092d898be7cc4ecdaa7cd7148f353716",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::hatchingSize",
+      "id": "e365595ce870417384a7793a3dea5f8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::hatchingStrength",
+      "id": "d0066d16cb844be4b965dec1b4f0b859",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::hatchingTexture",
+      "id": "a65a37b08ca64b869746395d1dc80a56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::shadowExtinction",
+      "id": "f82e9c5b759446578046341275f045a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::specularIndirectRamp",
+      "id": "3f3de5290a194dfdb195cc974e7c05e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::specularIndirectRampRepetition",
+      "id": "94f71648039c4c85a26c9419eea9926d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::specularIndirectScale",
+      "id": "8d6059e503af4cc98bc22e0bf2ea1689",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::specularRamp",
+      "id": "3c425735fb31465a87d64ce9f5014a11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::specularRampOffsetSize",
+      "id": "86d5e8c2af6842929e57a2f493371aa8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::specularRampOffsetStrength",
+      "id": "c8d1991a8ad7446db84d5a9170bbfe4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ToonProfile::specularRampOffsetTexture",
+      "id": "582abf2b91e749a6ab0365cff96f5ba3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::UserSceneTextureOverride::key",
       "id": "be830e0a0391419faa8a79cee83123e5",
       "aliases": [],
@@ -950,6 +1090,13 @@
       "kind": "type",
       "name": "rocks::TextureParameterOverride",
       "id": "e765e60ca87244d38dde10d9ad1f759f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ToonProfile",
+      "id": "e397a66455c94656bfc47c1d4a93c13a",
       "aliases": [],
       "retired": false
     },

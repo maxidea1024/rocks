@@ -157,6 +157,11 @@ public:
         return viewCached_;
     }
 
+    // 거리로 고르는 그리기(광원 fade — Docs/Design/Renderer 53.4절)의 거리 배율이다: 지금 화각 ÷
+    // DefaultFov()(UE LocalPlayerCachedLODDistanceFactor). 확대하면 1보다 작아 먼 것이 더 남는다.
+    // render::ViewDesc::lodDistanceFactor에 넣는다.
+    double LodDistanceFactor() const noexcept;
+
     // 그 앞 프레임의 결과다(같은 프레임에 두 번 갱신해도 앞 프레임 값을 지킨다).
     const CameraView& LastFrameView() const noexcept {
         return lastFrameView_;

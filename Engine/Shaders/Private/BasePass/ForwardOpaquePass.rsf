@@ -20,11 +20,18 @@
 #else
 #define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 1
 #endif
+// 대기 광원의 화소별 대기 투과율(53.6절 — Deferred 조명과 같다)이다.
+#define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 1
+// 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
+#define MESH_PASS_SKY_VALUES 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/BasePass/BasePassDecals.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
+// 물체별 그림자(53.3절)를 받는다. 자기 전용 그림자는 그 물체의 그리기만 받는다.
+#define FORWARD_OBJECT_SHADOW_RECEIVER                                                                                \
+    ((MeshDraw.drawFlags & MESH_DRAW_FLAG_SELF_SHADOW_ONLY) != 0u ? ObjectShadowReceiverSelf                          \
+                                                                  : ObjectShadowReceiverInset)
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
-#include "/Engine/Shared/DecalDefinitions.h"
-#include "/Engine/Private/Decal/DBufferDecodeShared.rsh"
 // Forward+ screen-space 반사 설정(34.2절 RS10d — 생성 머티리얼 원문이 설정을 읽은 머티리얼만 정의, 기본 0)이다.
 #ifndef FORWARD_SCREEN_SPACE_REFLECTIONS
 #define FORWARD_SCREEN_SPACE_REFLECTIONS 0
@@ -42,31 +49,6 @@
 
 VertexInputVaryings ForwardOpaqueVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     return MeshPassMaterialVertex(input, instanceId);
-}
-
-// DBuffer decal을 표면에 적용한다(UE BasePassPixelShader.usf:1109–1135 — 수신 인스턴스 ∧ 머티리얼 decal
-// 응답 ∧ SingleLayerWater 아님, 이 pass는 불투명·마스크만). 법선은 조명이 읽는 pixelNormal(UE
-// MaterialParameters.WorldNormal)에 적용하고 반사 벡터를 다시 계산한다. DBuffer는 화면 AO처럼 텍스처 크기
-// 배율로 Load한다(decal이 없는 view는 clear 값 1×1).
-void ForwardApplyDBuffer(inout MaterialInputs inputs, inout SurfaceAttributes surface) {
-#if MATERIAL_DECAL_RESPONSE_COLOR || MATERIAL_DECAL_RESPONSE_NORMAL || MATERIAL_DECAL_RESPONSE_ROUGHNESS
-    const bool singleLayerWater = (MATERIAL_SHADING_MODELS & (1u << ShadingModelSingleLayerWater)) != 0u;
-    if (singleLayerWater || (MeshDraw.drawFlags & MESH_DRAW_FLAG_RECEIVES_DECALS) == 0u) {
-        return;
-    }
-
-    uint width = 0u;
-    uint height = 0u;
-    dbufferA.GetDimensions(width, height);
-    const int3 texel = MaterialPassScenePointTexel(inputs.svPosition.xy * invBufferSize, width, height);
-    const DBufferData data = DecodeDBufferData(dbufferA.Load(texel), dbufferB.Load(texel), dbufferC.Load(texel));
-    ApplyDBufferData(data, inputs.pixelNormal, surface.subsurfaceColor, surface.roughness, surface.baseColor,
-                     surface.metallic, surface.specular);
-#if MATERIAL_DECAL_RESPONSE_NORMAL
-    inputs.reflectionVector =
-        -inputs.cameraVector + inputs.pixelNormal * dot(inputs.pixelNormal, inputs.cameraVector) * 2.0;
-#endif
-#endif
 }
 
 void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
@@ -93,7 +75,7 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
     depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif
-    ForwardApplyDBuffer(inputs, surface);
+    BasePassApplyDecals(inputs, surface);
     // shading model별 범위 규칙(UE SetGBufferForShadingModel — DBuffer 적용 뒤, GBuffer pass와 같은 값)이다.
     surface = ApplyShadingModelSurfaceRules(surface);
     // 보기 모드 거칠기 재정의(42.5b절 RN6b)다.
@@ -118,7 +100,8 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     // VoxelConeTracing 확산 GI(36.4b절 VC4c — sky 확산과 같은 조건)다.
     const ShadingParameters giShading = ForwardShadingParameters(inputs, surface);
     const float3 voxelDiffuse = giShading.shadingModel != ShadingModelUnlit && giShading.supported
-                                    ? ForwardVoxelIndirectDiffuse(giShading.diffuseColor, inputs.svPosition)
+                                    ? ForwardVoxelIndirectDiffuse(giShading.diffuseColor * SkyLightingDiffuseScale(giShading),
+                                                                  inputs.svPosition)
                                     : float3(0.0, 0.0, 0.0);
     sceneColor = float4((surface.emissive + direct + sky + voxelDiffuse) * preExposure, 0.0);
     // Unlit 보기 모드(42.5a절 RN6a)는 조명 대신 확산 + 0.45·F0다.

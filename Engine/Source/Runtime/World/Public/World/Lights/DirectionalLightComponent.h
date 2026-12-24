@@ -292,6 +292,23 @@ public:
     // 오류: Mobility.
     Result<void> SetCastShadowsOnClouds(bool cast) noexcept;
 
+    // 불투명 물체 그림자를 대기에 드리운다(UE bCastShadowsOnAtmosphere — 기본 끔, 대기 광원만).
+    bool CastsShadowsOnAtmosphere() const noexcept {
+        return castShadowsOnAtmosphere_;
+    }
+
+    // 오류: Mobility.
+    Result<void> SetCastShadowsOnAtmosphere(bool cast) noexcept;
+
+    // 불투명 표면이 대기 투과율을 픽셀마다 구한다(UE bPerPixelAtmosphereTransmittance — 기본 끔,
+    // 대기 광원만). 끄면 지면 투과율 하나를 쓴다.
+    bool UsesPerPixelAtmosphereTransmittance() const noexcept {
+        return perPixelAtmosphereTransmittance_;
+    }
+
+    // 오류: Mobility.
+    Result<void> SetPerPixelAtmosphereTransmittance(bool enable) noexcept;
+
 protected:
 #if ROCKS_WITH_EDITOR_DATA
     Result<void> SettleEditedField(Guid field) noexcept override;
@@ -445,6 +462,20 @@ private:
                    Help = "Cast shadows from opaque meshes onto the volumetric clouds.")
     bool castShadowsOnClouds_ = false;
     ROCKS_SETTER(AssignCastShadowsOnClouds, castShadowsOnClouds_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "castShadowsOnAtmosphere", Edit, Category = "Atmosphere And Cloud",
+                   EnableIf = "atmosphereSunLight",
+                   Help = "Cast shadows from opaque meshes onto the atmosphere.")
+    bool castShadowsOnAtmosphere_ = false;
+    ROCKS_SETTER(AssignCastShadowsOnAtmosphere, castShadowsOnAtmosphere_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "perPixelAtmosphereTransmittance", Edit,
+                   Category = "Atmosphere And Cloud", EnableIf = "atmosphereSunLight",
+                   Help = "Compute the atmosphere transmittance of this light on each pixel of "
+                          "opaque meshes instead of once at the ground. Slower, but correct for "
+                          "large worlds and views from space.")
+    bool perPixelAtmosphereTransmittance_ = false;
+    ROCKS_SETTER(AssignPerPixelAtmosphereTransmittance, perPixelAtmosphereTransmittance_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "castCloudShadows",
                    Edit, Category = "Atmosphere And Cloud", EnableIf = "atmosphereSunLight",
                    Help = "Cast cloud shadows onto the atmosphere and other scene elements.")

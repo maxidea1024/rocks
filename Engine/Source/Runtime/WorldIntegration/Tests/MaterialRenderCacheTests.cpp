@@ -15,6 +15,8 @@
 #include <Material/MaterialModule.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
+#include <Material/ToonProfile.generated.h>
+#include <Material/ToonProfile.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -39,6 +41,8 @@ namespace material_render_cache_tests_file {
 // 에셋 id다(매니페스트는 AssetId 오름차순 — 더하는 순서도 이 순서다).
 constexpr uint64 ProfileA = 0x51;
 constexpr uint64 ProfileB = 0x52;
+constexpr uint64 ToonA = 0x53;
+constexpr uint64 ToonB = 0x54;
 constexpr uint64 RootMaterial = 0x61;
 constexpr uint64 BrokenMaterial = 0x62;
 constexpr uint64 OverrideInstance = 0x63;
@@ -53,6 +57,9 @@ constexpr Guid VolumeParameterId{0x83, 1};
 // profile마다 다른 평균 자유 경로 거리다(값 복사 확인).
 constexpr float DistanceA = 0.25f;
 constexpr float DistanceB = 0.75f;
+// toon profile마다 다른 그림자 소멸 계수다.
+constexpr float ExtinctionA = 3.0f;
+constexpr float ExtinctionB = 7.0f;
 // Update 돌기 상한이다(읽기·풀기가 몇 바퀴 안에 끝난다).
 constexpr uint32 MaxRounds = 16;
 
@@ -141,8 +148,37 @@ struct MaterialCacheRig {
         return filled && Publish(id, Move(package.Value()), profile);
     }
 
+    bool AddToonProfile(uint64 id, float extinction) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle profile = Make<ToonProfile>(registry, GeneratedType<ToonProfile>::Id(),
+                                                       package.Value().Handle(), "");
+        const bool filled = WithBorrow<ToonProfile>(registry, profile, [&](ToonProfile& value) {
+            value.shadowExtinction = extinction;
+            return value.TrySetDefaultRamps().IsOk();
+        });
+        return filled && Publish(id, Move(package.Value()), profile);
+    }
+
+    // toon profile 칸 slots(0이면 null 칸)를 가진 머티리얼 패키지다.
+    bool AddToonMaterial(uint64 id, const uint64 (&slots)[2]) noexcept {
+        return AddProfileMaterial(
+            id, slots, [](Material& value) noexcept -> auto& { return value.toonProfiles; });
+    }
+
     // profile 칸 slots(0이면 null 칸)를 가진 머티리얼 패키지다.
     bool AddMaterial(uint64 id, const uint64 (&slots)[2]) noexcept {
+        return AddProfileMaterial(
+            id, slots, [](Material& value) noexcept -> auto& { return value.subsurfaceProfiles; });
+    }
+
+    template <class Slots>
+    bool AddProfileMaterial(uint64 id, const uint64 (&slots)[2], Slots&& slotsOf) noexcept {
         ObjectRegistry& registry = *source;
         const ObjectAccessContext access = registry.OwnerAccess();
         auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
@@ -155,7 +191,7 @@ struct MaterialCacheRig {
         const bool linked = WithBorrow<Material>(registry, material, [&](Material& value) {
             for (const uint64 slot : slots) {
                 const ObjectHandle target = slot == 0 ? ObjectHandle{} : HandleOf(slot);
-                if (!registry.AddReference(access, material, value.subsurfaceProfiles, target)) {
+                if (!registry.AddReference(access, material, slotsOf(value), target)) {
                     return false;
                 }
             }
@@ -183,6 +219,30 @@ struct MaterialCacheRig {
                            .IsOk() &&
                        registry
                            .SetReference(access, instance, value.subsurfaceProfileOverride,
+                                         HandleOf(profile))
+                           .IsOk();
+            });
+        return linked && Publish(id, Move(package.Value()), instance);
+    }
+
+    // parent의 인스턴스 패키지다(toon profile override = profile).
+    bool AddToonOverrideInstance(uint64 id, uint64 parent, uint64 profile) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle instance = Make<MaterialInstance>(
+            registry, GeneratedType<MaterialInstance>::Id(), package.Value().Handle(), "");
+        const bool linked =
+            WithBorrow<MaterialInstance>(registry, instance, [&](MaterialInstance& value) {
+                value.overrideToonProfile = true;
+                return registry.SetReference(access, instance, value.parent, HandleOf(parent))
+                           .IsOk() &&
+                       registry
+                           .SetReference(access, instance, value.toonProfileOverride,
                                          HandleOf(profile))
                            .IsOk();
             });
@@ -500,6 +560,59 @@ TEST(WorldIntegration_MaterialRenderCacheSubsurfaceProfiles) {
     CHECK(broken.desc == nullptr);
     CHECK(broken.subsurfaceProfileAssets.IsEmpty() && broken.subsurfaceProfileSettings.IsEmpty());
     CHECK(broken.subsurfaceProfileOverride.IsNull());
+
+    CHECK(rig.materials->Release(FixedId(RootMaterial)));
+    CHECK(rig.materials->Release(FixedId(OverrideInstance)));
+    CHECK(rig.materials->Release(FixedId(BrokenMaterial)));
+}
+
+// toon profile 머티리얼도 같은 규칙이다(Docs/Design/ToonShading 5절): 정보에 칸 에셋과 값이 실리고
+// desc는 칸 수만 갖는다. null 칸 머티리얼은 Failed다.
+TEST(WorldIntegration_MaterialRenderCacheToonProfiles) {
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddToonProfile(ToonA, ExtinctionA));
+    REQUIRE(rig.AddToonProfile(ToonB, ExtinctionB));
+    const uint64 rootSlots[2] = {ToonA, ToonB};
+    const uint64 brokenSlots[2] = {ToonA, 0};
+    REQUIRE(rig.AddToonMaterial(RootMaterial, rootSlots));
+    REQUIRE(rig.AddToonMaterial(BrokenMaterial, brokenSlots));
+    REQUIRE(rig.AddToonOverrideInstance(OverrideInstance, RootMaterial, ToonB));
+    REQUIRE(rig.Start());
+
+    REQUIRE(rig.materials->Acquire(FixedId(RootMaterial)));
+    MaterialRenderInfo root;
+    REQUIRE(rig.Run(FixedId(RootMaterial), root));
+    REQUIRE(root.state == MaterialRenderState::Ready);
+    REQUIRE(root.desc != nullptr);
+    CHECK(root.desc->toonProfileCount == 2);
+    CHECK(root.desc->toonProfiles.IsEmpty());
+    CHECK(root.desc->subsurfaceProfileCount == 0);
+    REQUIRE(root.toonProfileAssets.Size() == 2 && root.toonProfiles.Size() == 2);
+    CHECK(root.toonProfileAssets[0] == FixedId(ToonA));
+    CHECK(root.toonProfileAssets[1] == FixedId(ToonB));
+    REQUIRE(root.toonProfiles[0] && root.toonProfiles[1]);
+    CHECK(root.toonProfiles[0]->settings.shadowExtinction == ExtinctionA);
+    CHECK(root.toonProfiles[1]->settings.shadowExtinction == ExtinctionB);
+    CHECK(root.toonProfiles[0]->Desc().ramp.Size() == render::RenderToonRampSamples);
+    CHECK(root.toonProfileOverride.IsNull());
+    CHECK(root.toonProfileOverrideData == nullptr);
+
+    REQUIRE(rig.materials->Acquire(FixedId(OverrideInstance)));
+    MaterialRenderInfo instance;
+    REQUIRE(rig.Run(FixedId(OverrideInstance), instance));
+    REQUIRE(instance.state == MaterialRenderState::Ready);
+    CHECK(instance.desc->toonProfileCount == 2);
+    CHECK(instance.toonProfileOverride == FixedId(ToonB));
+    REQUIRE(instance.toonProfileOverrideData != nullptr && *instance.toonProfileOverrideData);
+    CHECK((*instance.toonProfileOverrideData)->settings.shadowExtinction == ExtinctionB);
+
+    REQUIRE(rig.materials->Acquire(FixedId(BrokenMaterial)));
+    MaterialRenderInfo broken;
+    REQUIRE(rig.Run(FixedId(BrokenMaterial), broken));
+    CHECK(broken.state == MaterialRenderState::Failed);
+    CHECK(broken.error == ErrorCode::NotFound);
+    CHECK(broken.toonProfileAssets.IsEmpty() && broken.toonProfiles.IsEmpty());
 
     CHECK(rig.materials->Release(FixedId(RootMaterial)));
     CHECK(rig.materials->Release(FixedId(OverrideInstance)));

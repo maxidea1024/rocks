@@ -1,0 +1,121 @@
+// 여러 겹 화소의 GBuffer 근사와 closure 조명 항 probe다(Docs/Design/LayeredSurface 8.7절 LS2f). CPU(Sandbox
+// LayeredTableSelfTest.cpp)가 따로 적분하거나 손으로 푼 값과 대조한다.
+//
+// 기록:
+// 0: fuzz 방향 알베도(거칠기 · NoV = 0.3 · 0.5, 0.6 · 0.8, 1 · 0.3, 0.2 · 0.15)
+// 1: 흰 얇은 부피의 환경광 반사율(MFP 0.05, 0.3, 1, 5 m)
+// 2: fuzz lobe(거칠기 0.5 · NoH 0.8 · NoV 0.6 · NoL 0.7), fuzz 양 0.5가 남기는 비율과 반사하는 비율의
+//    합(거칠기 1 · NoV 1), 0, 0
+// 3–5: 화소 셋의 shading model, closure 조명 표지, 거칠기, metallic
+// 6–8: 화소 셋의 확산 색, AO
+// 9–11: 화소 셋의 F0, 산란 profile 값
+// 화소 0은 두 closure(무게 0.25·0.75), 1은 아래 closure가 산란 profile, 2는 F90이 있는 한 겹이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+#define ROCKS_LAYERED_SURFACE_WORDS 12
+
+#include "/Engine/Private/Layered/LayeredSurfacePack.rsh"
+
+static uint ProbeWords[ROCKS_LAYERED_SURFACE_WORDS];
+
+uint LoadLayeredWord(uint2 pixel, uint index) {
+    return ProbeWords[min(index + pixel.x, ROCKS_LAYERED_SURFACE_WORDS - 1u)];
+}
+
+#include "/Engine/Private/Layered/LayeredFuzz.rsh"
+#include "/Engine/Private/Layered/LayeredGBufferFromPixel.rsh"
+#include "/Engine/Private/Layered/LayeredVolumeAlbedo.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+static const uint ClosurePixelCount = 3u;
+static const uint ClosureTermRecords = 3u;
+
+LayeredSlab ClosureSlab(uint testCase, bool top, float one) {
+    LayeredSlab slab = DefaultLayeredSlab();
+    slab.diffuseAlbedo = (top ? float3(0.8, 0.0, 0.4) : float3(0.4, 0.4, 0.0)) * one;
+    slab.f0 = float3(0.04, 0.04, 0.04);
+    slab.roughness = top ? 0.2 : 0.6;
+    if (testCase < 2u) {
+        const float weight = top ? 0.25 : 0.75;
+        slab.weight = float3(weight, weight, weight);
+        slab.state = top ? LayeredStateTopLayer : 0u;
+        if (testCase == 1u && !top) {
+            slab.state = WithLayeredScatterKind(slab.state, LayeredScatterProfile) | LayeredStateMeanFreePath;
+            slab.scatterProfile = 51u;
+            slab.scatterRadius = 1.0;
+        }
+    } else {
+        slab.state |= LayeredStateF90;
+        slab.f90 = float3(1.0, 0.5, 0.25);
+    }
+
+    return slab;
+}
+
+[numthreads(3, 1, 1)]
+void LayeredClosureProbe(uint3 thread : SV_DispatchThreadID) {
+    const uint testCase = thread.x;
+    const float one = Probe.parameters.x;
+    LayeredWords words = BeginLayeredWords();
+    LayeredHeader header;
+    header.kind = testCase < 2u ? LayeredKindComplex : LayeredKindSingle;
+    header.flags = 0u;
+    header.ambientOcclusion = 0.6;
+    header.closureCount = testCase < 2u ? 2u : 1u;
+    header.basisCount = 1u;
+    header.basisTypes = 0u;
+    header.complexPath = LayeredComplexPathSlab;
+    if (testCase < 2u) {
+        LayeredBases bases;
+        [unroll]
+        for (uint basisIndex = 0u; basisIndex < LayeredMaxBases; ++basisIndex) {
+            bases.normals[basisIndex] = float3(0.0, 0.0, 1.0);
+            bases.tangents[basisIndex] = float3(1.0, 0.0, 0.0);
+        }
+
+        PackLayeredComplexHeader(words, header, bases);
+        PackLayeredComplexSlab(words, ClosureSlab(testCase, true, one), 0.5);
+        PackLayeredComplexSlab(words, ClosureSlab(testCase, false, one), 0.5);
+    } else {
+        PackLayeredSingle(words, header, ClosureSlab(testCase, true, one), 0.5);
+    }
+
+    [unroll]
+    for (uint slot = 0u; slot < ROCKS_LAYERED_SURFACE_WORDS; ++slot) {
+        ProbeWords[slot] = words.values[slot];
+    }
+
+    LayeredTopLayer topLayer;
+    topLayer.kind = LayeredTopSurface;
+    topLayer.normal = float3(0.0, 0.0, 1.0);
+    topLayer.roughness = testCase < 2u ? 0.5 : 0.2;
+    const GBufferTargets targets = LayeredGBufferFromPixel(uint2(0u, 0u), topLayer, uint2(0u, 0u));
+    const GBufferData gbuffer = DecodeGBuffer(targets.a, targets.b, targets.c, targets.d);
+    const SurfaceAttributes surface = GBufferSurfaceAttributes(gbuffer);
+    const ShadingParameters shading = MakeShadingParameters(surface);
+    ProbeRecords[ClosureTermRecords + testCase] =
+        asuint(float4(float(gbuffer.shadingModel), IsGBufferLayeredPixel(targets.b.w) ? 1.0 : 0.0, gbuffer.roughness,
+                      gbuffer.metallic));
+    ProbeRecords[ClosureTermRecords + ClosurePixelCount + testCase] =
+        asuint(float4(shading.diffuseColor, gbuffer.ambientOcclusion));
+    ProbeRecords[ClosureTermRecords + 2u * ClosurePixelCount + testCase] =
+        asuint(float4(shading.f0, surface.subsurfaceProfile));
+
+    float4 terms = float4(0.0, 0.0, 0.0, 0.0);
+    if (testCase == 0u) {
+        terms = float4(LayeredFuzzAlbedo(0.3 * one, 0.5), LayeredFuzzAlbedo(0.6 * one, 0.8),
+                       LayeredFuzzAlbedo(1.0 * one, 0.3), LayeredFuzzAlbedo(0.2 * one, 0.15));
+    } else if (testCase == 1u) {
+        const float3 white = float3(1.0, 1.0, 1.0);
+        terms = float4(LayeredVolumeEnvironmentAlbedo(white, float3(0.05, 0.3, 1.0) * one),
+                       LayeredVolumeEnvironmentAlbedo(white, float3(5.0, 5.0, 5.0) * one).x);
+    } else {
+        const float kept = LayeredFuzzTransmission(1.0 * one, 0.5, 1.0);
+        const float reflected = 0.5 * LayeredFuzzAlbedo(1.0 * one, 1.0);
+        terms = float4(LayeredFuzzLobe(0.5 * one, 0.8, 0.6, 0.7), kept + reflected, 0.0, 0.0);
+    }
+
+    ProbeRecords[testCase] = asuint(terms);
+}

@@ -112,10 +112,24 @@ void ReflectionCaptureComponent::DestroySystemState(SystemStateKind kind) noexce
 
 void ReflectionCaptureComponent::OnTransformUpdated() noexcept {
     SceneComponent::OnTransformUpdated();
-    // 위치·상자 변환이 셰이딩 값과 capture 시점이라 값 교체로 보낸다(렌더러가 다시 찍는다).
+    // 위치·상자 변환이 셰이딩 값과 capture 시점이라 값 교체로 보낸다(위치가 바뀌면 렌더러가 다시
+    // 찍는다).
+    MarkCaptureValuesDirty();
+}
+
+void ReflectionCaptureComponent::MarkCaptureValuesDirty() noexcept {
     if (renderCaptureGeneration_ != 0 && HasWorld()) {
         if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
             scene->MarkLightValuesDirty(SlotHandle{renderCaptureIndex_, renderCaptureGeneration_});
+        }
+    }
+}
+
+void ReflectionCaptureComponent::RefreshCapture(bool immediate, bool smoothBlend) noexcept {
+    if (renderCaptureGeneration_ != 0 && HasWorld()) {
+        if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
+            scene->RefreshReflectionCapture(
+                SlotHandle{renderCaptureIndex_, renderCaptureGeneration_}, immediate, smoothBlend);
         }
     }
 }

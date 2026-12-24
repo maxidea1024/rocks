@@ -148,6 +148,8 @@ CookConfigField ToCookConfigField(TargetProfileField field) noexcept {
         return CookConfigField::AudioCook;
     case TargetProfileField::PreviewGraphicsBackends:
         return CookConfigField::PreviewGraphicsBackends;
+    case TargetProfileField::LayeredBudget:
+        return CookConfigField::LayeredBudget;
     }
 
     return CookConfigField::None;
@@ -323,7 +325,8 @@ bool CookRenderPathBits(const CookSettings& settings, uint32& bits, uint32& fail
         uint32 bit;
     };
     const NamedPath paths[] = {{"ForwardPlus", shader::ShaderRenderPathForwardPlus},
-                               {"Deferred", shader::ShaderRenderPathDeferred}};
+                               {"Deferred", shader::ShaderRenderPathDeferred},
+                               {"DeferredLayered", shader::ShaderRenderPathDeferredLayered}};
     bits = 0;
     for (usize index = 0; index < settings.renderPaths.Size(); ++index) {
         uint32 bit = 0;

@@ -58,7 +58,14 @@ void HeterogeneousVolumeComponent::OnFrameAssigned() noexcept {
     }
 
     sentFrameIndex_ = index;
-    // 프레임은 desc 값이라 값 다시 보내기다(47.5g절 2).
+    ResendRenderValues();
+}
+
+void HeterogeneousVolumeComponent::ResendRenderValues() noexcept {
+    if (renderVolumeGeneration_ == 0 || !HasWorld()) {
+        return;
+    }
+
     if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
         scene->MarkLightValuesDirty(SlotHandle{renderVolumeIndex_, renderVolumeGeneration_});
     }
@@ -242,7 +249,7 @@ Result<void> HeterogeneousVolumeComponent::ApplySparseVolumeTexture(
     if (!(volumeResolution_ == info->volumeResolution)) {
         volumeResolution_ = info->volumeResolution;
         InvalidateBounds();
-        MarkRenderStateDirtyIfPresent();
+        ResendRenderValues();
     }
 
     (void)SetTickEnabled(true);
@@ -270,7 +277,7 @@ HeterogeneousVolumeComponent::ApplySparseVolumeTextureFrame(const IntVec3& resol
     volumeResolution_ = resolution;
     frameTransform_ = transform;
     InvalidateBounds();
-    MarkRenderStateDirtyIfPresent();
+    ResendRenderValues();
     return Result<void>::Success();
 }
 

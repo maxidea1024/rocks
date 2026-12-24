@@ -134,7 +134,7 @@ Surface·Attributes·CustomizedUv0–7·Displacement 핀은 MS2a에서 번역하
 
 - Unlit 판정은 UE `IsUnlit`(`EngineTypes.h:761`)처럼 집합에 Unlit이 **들어 있는지**다. 동적 shading model이 Unlit과 lit을 함께 내면 통과한다.
 - 넣지 않는 것: LightFunction·PostProcess의 Unlit 규칙(Rocks는 영역이 Unlit을 정한다), Modulate의 lit 금지(UE도 Substrate에서는 걸지 않는다), Volume의 skeletal mesh 사용 금지(정점 입력 목록은 번역 입력이 아니다 — 8.4절. 넣는다면 그 목록을 아는 쿠킹 처리기의 몫이다), Modulate의 AfterDOF 제한(모든 데스크톱 백엔드가 dual-source blending을 준다).
-- 규칙이 늘면 성공으로 캐시된 번역도 다시 검사해야 한다. `MaterialTranslationRuleVersion`(MaterialCompiler, 지금 1)을 번역 키와 쿠킹 설정 키에 쓰고, 규칙을 더하거나 조일 때 올린다.
+- 규칙이 늘면 성공으로 캐시된 번역도 다시 검사해야 한다. `MaterialTranslationRuleVersion`(MaterialCompiler, 지금 2)을 번역 키와 쿠킹 설정 키에 쓰고, 규칙을 더하거나 조일 때 올린다.
 
 - **상수 접기 편차.** Round 상수는 짝수 쪽으로 접는다(GPU `round`와 같다). UE preshader는 0.5에서 올리는 `RoundToFloat`(`ShaderValue.cpp:971`)라 uniform 식에서만 다를 수 있다.
 - **원문 위치.** 같은 값을 여러 노드가 만들면 원인 위치는 NodeId가 가장 작은 노드다(빌더가 다시 만날 때 고친다). 그래서 위치 지도도 노드·간선 저장 순서와 무관하다. 원인 위치는 hash-consing 키·IR hash에 들지 않는다.
