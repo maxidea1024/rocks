@@ -1,4 +1,6 @@
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/FrameArena.h>
@@ -7,6 +9,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Meta/GeneratedType.h>
 #include <Meta/TypeSchema.h>
+#include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
 #include <Platform/PlatformMath.h>
 #include <Platform/Thread.h>
@@ -99,6 +102,22 @@ struct RenderFixture {
         }
 
         return PathWrite(world->Objects(), world->Access(), component, path.View(), value);
+    }
+
+    // setter를 거치지 않고 맨 앞에 인스턴스 하나를 넣는다(저장 데이터를 읽은 것과 같다).
+    Result<void> RawPrepend(InstancedStaticMeshComponent& component) noexcept {
+        auto lease = types.Acquire(ObjectTypeIdOf<InstancedStaticMeshComponent>());
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        PropertyPathBuffer path;
+        if (auto parsed = ParsePropertyPath(lease.Value(), "perInstanceSmData[0]", path); !parsed) {
+            return parsed;
+        }
+
+        return PathInsertElement(world->Objects(), world->Access(),
+                                 PathTarget::Raw(component, lease.Value()), path.View(), nullptr);
     }
 
     SystemAllocator allocator;
@@ -649,63 +668,251 @@ TEST(InstancedStaticMesh_LayoutKeepsHistory) {
     REQUIRE(fixture.world->Shutdown());
 }
 
-// 마음대로 섞은 변경과 거부된 packet 뒤에도 장면은 늘 컴포넌트와 같다.
+// 마음대로 섞은 변경 하나를 한다.
+bool EditAtRandom(RenderFixture& fixture, InstancedStaticMeshComponent& ism,
+                  RandomStream& random) noexcept {
+    const uint32 count = static_cast<uint32>(ism.GetInstanceCount());
+    const uint32 action = count == 0 ? 0u : random.NextUInt32Below(18);
+    const int32 at = count == 0 ? 0 : static_cast<int32>(random.NextUInt32Below(count));
+    const Transform moved = RenderAt(random.NextFloat01() * 1000.0f);
+    const bool rare = random.NextUInt32Below(8) == 0;
+    if (action < 4) {
+        return ism.AddInstance(moved).IsOk();
+    }
+
+    if (action < 7) {
+        ism.SetSupportRemoveAtSwap(random.NextUInt32Below(2) == 0);
+        return ism.RemoveInstance(at).IsOk();
+    }
+
+    if (action < 10) {
+        return ism.UpdateInstanceTransform(at, moved).IsOk();
+    }
+
+    if (action == 10) {
+        return ism.UpdateInstanceTransform(at, moved, false, TeleportMode::TeleportPhysics).IsOk();
+    }
+
+    if (action < 13) {
+        return ism.SetCustomDataValue(at, 0, random.NextFloat01()).IsOk();
+    }
+
+    if (action == 13) {
+        // 절반 넘게 움직이면 모든 자리를 담는 길로 간다(큰 묶음일 때).
+        return ism.BatchUpdateInstancesTransform(0, static_cast<int32>(count), moved).IsOk();
+    }
+
+    if (action == 14) {
+        ism.SetInstancingRandomSeed(static_cast<int32>(random.NextUInt32Below(5)));
+        return true;
+    }
+
+    if (action == 15 && rare) {
+        return ism.SetNumCustomDataFloats(1 + static_cast<int32>(random.NextUInt32Below(4))).IsOk();
+    }
+
+    if (action == 16 && rare) {
+        constexpr usize NextCount = 30;
+        InstancedStaticMeshInstances next(fixture.allocator);
+        Array<float> custom(fixture.allocator);
+        return custom.TryResize(NextCount * 2).IsOk() &&
+               next.Assign(MakeInstances(fixture.allocator, NextCount), Move(custom), 2).IsOk() &&
+               next.Prepare(ism.EffectiveRandomSeed()).IsOk() &&
+               ism.SetInstances(Move(next)).IsOk();
+    }
+
+    return action != 17 || !rare || random.NextUInt32Below(4) != 0 || ism.ClearInstances().IsOk();
+}
+
+// 마음대로 바꾸며 packet을 보낸다: 받아들인 것, 거부한 것, 만드는 데 실패한 것, 만든 뒤 더 바뀐
+// 것이 섞인다. 보낸 뒤의 장면은 늘 컴포넌트와 같아야 한다.
+void FollowRandomEdits(uint64 seed, int32 startCount, uint32 packets) {
+    RenderFixture fixture;
+    const ObjectHandle handle = fixture.Start();
+    REQUIRE(!handle.IsNull());
+    SceneCopy scene(fixture.allocator);
+    bool same = true;
+    CHECK(fixture.world->With<InstancedStaticMeshComponent>(
+        handle, [&](InstancedStaticMeshComponent& ism) noexcept {
+            same = StartWith(fixture, ism, scene, startCount) && ism.SetNumCustomDataFloats(2);
+        }));
+    RandomStream random(seed);
+    FieldValue number(fixture.allocator);
+    number.kind = ValueKind::Float64;
+    bool wholeSent = false;
+    for (uint32 packet = 0; packet < packets && same; ++packet) {
+        if (random.NextUInt32Below(16) == 0) {
+            // 편집기의 필드 쓰기는 전체를 다시 만든다. 인스턴스가 없으면 경로가 없어 거부된다.
+            number.float64 = random.NextFloat01() * 1000.0f;
+            (void)fixture.WritePath(handle, "perInstanceSmData[0].transform.translation.x", number);
+        }
+
+        const bool ran =
+            fixture.world
+                ->With<InstancedStaticMeshComponent>(
+                    handle,
+                    [&](InstancedStaticMeshComponent& ism) noexcept {
+                        for (uint32 step = random.NextUInt32Below(6); step > 0; --step) {
+                            same = same && EditAtRandom(fixture, ism, random);
+                        }
+
+                        render::RenderInstanceGroupUpdate update;
+                        const uint32 end = random.NextUInt32Below(8);
+                        if (end == 0) {
+                            same = same && ism.BuildRenderChanges(fixture.arena, update).IsOk();
+                            ism.CommitRenderChanges(false);
+                        } else if (end == 1) {
+                            // 공유 객체를 만들지 못하면 실패한다. 목록만 보내면 실패하지 않는다.
+                            fixture.gate.FailFromAttempt(1);
+                            auto built = ism.BuildRenderChanges(fixture.arena, update);
+                            fixture.gate.DisableFailure();
+                            same = same && (built || built.Error() == ErrorCode::OutOfMemory);
+                            ism.CommitRenderChanges(!built);
+                        } else if (end == 2) {
+                            // 장면은 받았지만 그 사이에 더 바뀌었다. 다음 packet이 겹쳐 보낸다.
+                            auto built = ism.BuildRenderChanges(fixture.arena, update);
+                            same = same && built && (!built.Value() || scene.Apply(update));
+                            same = same && EditAtRandom(fixture, ism, random);
+                            ism.CommitRenderChanges(true);
+                        } else {
+                            const bool sent = Send(fixture, ism, scene, update);
+                            wholeSent =
+                                wholeSent || (sent && update.all && !update.all->flags.IsEmpty());
+                            same = same && SameAsComponent(scene, ism);
+                        }
+                    })
+                .IsOk();
+        same = same && ran;
+        REQUIRE(fixture.arena.Reset());
+    }
+
+    CHECK(same);
+    // 큰 묶음에서는 빈 자리가 있는 채로 모두 담아 보내는 길도 지났어야 한다.
+    CHECK(startCount < static_cast<int32>(InstancedRenderChanges::MinPayloadSlots) || wholeSent);
+    REQUIRE(fixture.world->Shutdown());
+}
+
 TEST(InstancedStaticMesh_SceneFollowsRandomEdits) {
+    FollowRandomEdits(20261225, 40, 800);
+    FollowRandomEdits(7, 0, 300);
+}
+
+TEST(InstancedStaticMesh_LargeSceneFollowsRandomEdits) {
+    FollowRandomEdits(11, 1500, 120);
+}
+
+// setter를 거치지 않고 인스턴스 수가 바뀌면, id를 먼저 물었더라도 렌더러에는 모두 다시 간다.
+TEST(InstancedStaticMesh_RawCountChangeResends) {
     RenderFixture fixture;
     const ObjectHandle handle = fixture.Start();
     REQUIRE(!handle.IsNull());
     CHECK(fixture.world->With<InstancedStaticMeshComponent>(
         handle, [&](InstancedStaticMeshComponent& ism) noexcept {
             SceneCopy scene(fixture.allocator);
-            REQUIRE(StartWith(fixture, ism, scene, 40));
-            REQUIRE(ism.SetNumCustomDataFloats(2));
-            RandomStream random(20261225);
-            bool same = true;
-            for (uint32 packet = 0; packet < 600 && same; ++packet) {
-                for (uint32 step = random.NextUInt32Below(6); step > 0; --step) {
-                    const uint32 count = static_cast<uint32>(ism.GetInstanceCount());
-                    const uint32 action = count == 0 ? 0u : random.NextUInt32Below(14);
-                    const int32 at =
-                        count == 0 ? 0 : static_cast<int32>(random.NextUInt32Below(count));
-                    const Transform moved = RenderAt(random.NextFloat01() * 1000.0f);
-                    if (action < 4) {
-                        same = same && ism.AddInstance(moved).IsOk();
-                    } else if (action < 7) {
-                        ism.SetSupportRemoveAtSwap(random.NextUInt32Below(2) == 0);
-                        same = same && ism.RemoveInstance(at).IsOk();
-                    } else if (action < 10) {
-                        same = same && ism.UpdateInstanceTransform(at, moved).IsOk();
-                    } else if (action < 12) {
-                        same = same && ism.SetCustomDataValue(at, 1, random.NextFloat01()).IsOk();
-                    } else if (action == 12 && random.NextUInt32Below(8) == 0) {
-                        InstancedStaticMeshInstances next(fixture.allocator);
-                        Array<float> custom(fixture.allocator);
-                        same = same && custom.TryResize(60).IsOk() &&
-                               next.Assign(MakeInstances(fixture.allocator, 30), Move(custom), 2)
-                                   .IsOk() &&
-                               next.Prepare(ism.EffectiveRandomSeed()).IsOk() &&
-                               ism.SetInstances(Move(next)).IsOk();
-                    } else if (random.NextUInt32Below(20) == 0) {
-                        same = same && ism.ClearInstances().IsOk();
-                    }
-                }
+            REQUIRE(StartWith(fixture, ism, scene, 5));
+            REQUIRE(fixture.RawPrepend(ism));
+            // id 테이블을 새로 만드는 첫 질의다.
+            REQUIRE(ism.GetInstanceId(0));
+            render::RenderInstanceGroupUpdate update;
+            REQUIRE(Send(fixture, ism, scene, update));
+            CHECK(update.all && update.allFlags == render::RenderInstanceSlotReset);
+            CHECK(update.values.slotCount == 6 && SameAsComponent(scene, ism));
 
-                render::RenderInstanceGroupUpdate update;
-                if (random.NextUInt32Below(4) == 0) {
-                    same = same && ism.BuildRenderChanges(fixture.arena, update).IsOk();
-                    ism.CommitRenderChanges(false);
-                } else {
-                    (void)Send(fixture, ism, scene, update);
-                    same = same && SameAsComponent(scene, ism);
-                }
-
-                update = render::RenderInstanceGroupUpdate{};
-                REQUIRE(fixture.arena.Reset());
-            }
-
-            CHECK(same);
+            // 묻지 않아도 간다.
+            REQUIRE(fixture.RawPrepend(ism));
+            REQUIRE(Send(fixture, ism, scene, update));
+            CHECK(update.values.slotCount == 7 && SameAsComponent(scene, ism));
         }));
     REQUIRE(fixture.world->Shutdown());
+}
+
+// custom float이 없는 컴포넌트에 쓰면 보낼 것이 생기지 않는다.
+TEST(InstancedStaticMesh_NoCustomFloatsSendNothing) {
+    RenderFixture fixture;
+    const ObjectHandle handle = fixture.Start();
+    REQUIRE(!handle.IsNull());
+    CHECK(fixture.world->With<InstancedStaticMeshComponent>(
+        handle, [&](InstancedStaticMeshComponent& ism) noexcept {
+            SceneCopy scene(fixture.allocator);
+            REQUIRE(StartWith(fixture, ism, scene, 3));
+            const float value = 1.0f;
+            CHECK(ism.SetCustomData(1, Span<const float>(&value, 1)));
+            render::RenderInstanceGroupUpdate update;
+            CHECK(!Send(fixture, ism, scene, update));
+        }));
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// float으로 담지 못하는 위치도 유한한 값으로 간다.
+TEST(InstancedStaticMesh_HugeTransformsStayFinite) {
+    RenderFixture fixture;
+    const ObjectHandle handle = fixture.Start();
+    REQUIRE(!handle.IsNull());
+    CHECK(fixture.world->With<InstancedStaticMeshComponent>(
+        handle, [&](InstancedStaticMeshComponent& ism) noexcept {
+            REQUIRE(ism.AddInstance(RenderAt(1.0e300)));
+            REQUIRE(ism.AddInstance(RenderAt(-1.0e300)));
+            ism.StartRenderChanges();
+            render::RenderInstanceGroupUpdate update;
+            REQUIRE(ism.BuildRenderChanges(fixture.arena, update).Value());
+            REQUIRE(update.all && update.all->transforms.Size() == 2);
+            float largest = 0.0f;
+            for (const render::RenderInstanceMatrix& matrix : update.all->transforms) {
+                for (int column = 0; column < 3; ++column) {
+                    for (int row = 0; row < 4; ++row) {
+                        const float value = matrix.columns[column][row];
+                        CHECK(math::IsFinite(value));
+                        largest = value > largest ? value : largest;
+                    }
+                }
+            }
+
+            CHECK(largest == NumericLimits<float>::Max());
+        }));
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// 가운데를 지운 직후의 random은 저장하고 다시 연 컴포넌트의 것과 같다: 번호를 따르기 때문이다.
+TEST(InstancedStaticMesh_RandomSurvivesReopen) {
+    constexpr usize Kept = 9;
+    float before[Kept] = {};
+    float after[Kept] = {};
+    const auto read = [](const SceneCopy& scene, const InstancedStaticMeshComponent& ism,
+                         float (&out)[Kept]) noexcept {
+        for (usize index = 0; index < Kept; ++index) {
+            const PrimitiveInstanceId id = ism.GetInstanceId(static_cast<int32>(index)).Value();
+            out[index] = scene.slots[id.slot].random;
+        }
+    };
+
+    RenderFixture edited;
+    const ObjectHandle editedHandle = edited.Start(FirstActor);
+    REQUIRE(!editedHandle.IsNull());
+    CHECK(edited.world->With<InstancedStaticMeshComponent>(
+        editedHandle, [&](InstancedStaticMeshComponent& ism) noexcept {
+            SceneCopy scene(edited.allocator);
+            REQUIRE(StartWith(edited, ism, scene, static_cast<int32>(Kept) + 1));
+            REQUIRE(ism.RemoveInstance(4));
+            render::RenderInstanceGroupUpdate update;
+            REQUIRE(Send(edited, ism, scene, update));
+            REQUIRE(!update.all);
+            read(scene, ism, before);
+        }));
+    REQUIRE(edited.world->Shutdown());
+
+    RenderFixture reopened;
+    const ObjectHandle reopenedHandle = reopened.Start(FirstActor);
+    REQUIRE(!reopenedHandle.IsNull());
+    CHECK(reopened.world->With<InstancedStaticMeshComponent>(
+        reopenedHandle, [&](InstancedStaticMeshComponent& ism) noexcept {
+            SceneCopy scene(reopened.allocator);
+            REQUIRE(StartWith(reopened, ism, scene, static_cast<int32>(Kept)));
+            read(scene, ism, after);
+        }));
+    REQUIRE(reopened.world->Shutdown());
+    for (usize index = 0; index < Kept; ++index) {
+        CHECK(before[index] == after[index]);
+    }
 }
 
 // seed 0은 Actor의 영속 id에서 나온다. 필드는 그대로다.
@@ -784,12 +991,16 @@ TEST(InstancedStaticMesh_SetInstancesDropsStalePayload) {
         handle, [&](InstancedStaticMeshComponent& ism) noexcept {
             SceneCopy scene(fixture.allocator);
             ism.SetInstancingRandomSeed(5);
+            // 만든 객체의 주소만 견준다(버렸으면 읽지 않는다).
+            const render::RenderInstancePayload* made = nullptr;
             const auto set = [&](int32 seed) noexcept {
                 InstancedStaticMeshInstances next(fixture.allocator);
-                return next.Assign(MakeInstances(fixture.allocator, 20),
-                                   Array<float>(fixture.allocator), 0)
-                           .IsOk() &&
-                       next.Prepare(seed).IsOk() && ism.SetInstances(Move(next)).IsOk();
+                const bool prepared = next.Assign(MakeInstances(fixture.allocator, 20),
+                                                  Array<float>(fixture.allocator), 0)
+                                          .IsOk() &&
+                                      next.Prepare(seed).IsOk();
+                made = next.Payload().Get();
+                return prepared && ism.SetInstances(Move(next)).IsOk();
             };
 
             // 렌더 상태가 생기기 전에 넣은 것도 그대로 쓴다.
@@ -797,18 +1008,18 @@ TEST(InstancedStaticMesh_SetInstancesDropsStalePayload) {
             ism.StartRenderChanges();
             render::RenderInstanceGroupUpdate update;
             REQUIRE(Send(fixture, ism, scene, update));
-            CHECK(update.all && SameAsComponent(scene, ism));
+            CHECK(update.all.Get() == made && SameAsComponent(scene, ism));
 
             REQUIRE(set(6));
             REQUIRE(Send(fixture, ism, scene, update));
-            CHECK(SameAsComponent(scene, ism));
+            CHECK(update.all.Get() != made && SameAsComponent(scene, ism));
 
             REQUIRE(set(5));
             REQUIRE(ism.UpdateInstanceTransform(4, RenderAt(-1.0)));
             REQUIRE(ism.RemoveInstance(9));
             REQUIRE(Send(fixture, ism, scene, update));
             CHECK(update.allFlags == render::RenderInstanceSlotReset);
-            CHECK(SameAsComponent(scene, ism));
+            CHECK(!update.all->generations.IsEmpty() && SameAsComponent(scene, ism));
 
             // 준비하지 않아도 된다.
             InstancedStaticMeshInstances plain(fixture.allocator);
@@ -911,13 +1122,17 @@ TEST(InstancedStaticMesh_RenderChangesSurviveAllocationFailure) {
     changes.Start(4);
     FrameArena arena(system);
     InstanceIdTable ids(system);
-    ids.Reset(5);
-    Array<InstancedStaticMeshInstanceData> data = MakeInstances(system, 5);
+    constexpr int32 Count = 100;
+    ids.Reset(Count);
+    Array<InstancedStaticMeshInstanceData> data = MakeInstances(system, Count);
     const InstancedRenderSource source{data.View(), Span<const float>(), ids, 1,
                                        render::RenderInstanceGroupValues{}};
     SceneCopy scene(system);
     render::RenderInstanceGroupUpdate update;
+    // 자리 100개의 배열은 잡지 못했지만 보내기는 된다.
+    gate.FailOnAttempt(1);
     REQUIRE(changes.Build(arena, source, update).Value());
+    gate.DisableFailure();
     REQUIRE(scene.Apply(update));
     changes.Commit(true);
 
@@ -928,9 +1143,8 @@ TEST(InstancedStaticMesh_RenderChangesSurviveAllocationFailure) {
         CHECK(!changes.HasChanges());
     }
 
-    // 배열이 4칸뿐인 채 번호 4가 움직였다: 자리의 표시를 둘 곳이 없다.
-    changes.NoteTransform(4, false);
-    update = render::RenderInstanceGroupUpdate{};
+    // 배열이 4칸뿐인 채 끝 번호가 움직였다: 자리의 표시를 둘 곳이 없다.
+    changes.NoteTransform(Count - 1, false);
     REQUIRE(changes.Build(arena, source, update).Value());
     CHECK(update.all && update.allFlags == render::RenderInstanceSlotReset);
     CHECK(scene.Apply(update));
@@ -938,7 +1152,6 @@ TEST(InstancedStaticMesh_RenderChangesSurviveAllocationFailure) {
     // 모든 자리를 담는 객체를 만들지 못하면 적은 것이 남는다.
     changes.Commit(false);
     gate.FailOnAttempt(1);
-    update = render::RenderInstanceGroupUpdate{};
     CHECK(changes.Build(arena, source, update).Error() == ErrorCode::OutOfMemory);
     gate.DisableFailure();
     changes.Commit(true);
@@ -946,6 +1159,39 @@ TEST(InstancedStaticMesh_RenderChangesSurviveAllocationFailure) {
     REQUIRE(changes.Build(arena, source, update).Value());
     changes.Commit(true);
     CHECK(!changes.HasChanges());
+
+    // Build가 배열을 다시 잡았으므로 이제는 바뀐 자리만 간다.
+    changes.NoteTransform(Count - 1, false);
+    REQUIRE(changes.Build(arena, source, update).Value());
+    CHECK(!update.all && update.transformSlots.Size() == 1 && update.transformFlags[0] == 0);
+    CHECK(scene.Apply(update));
+}
+
+// 다른 allocator의 배열은 복사한다. 렌더 lane까지 가는 배열이 작업의 임시 allocator를 쓰지 않게
+// 한다.
+TEST(InstancedStaticMesh_InstancesKeepTheirAllocator) {
+    SystemAllocator system;
+    test::NFailAllocator gate(system);
+    InstancedStaticMeshInstances instances(gate);
+    {
+        SystemAllocator temporary;
+        Array<float> custom(temporary);
+        REQUIRE(custom.TryResize(6));
+        custom[5] = 4.0f;
+        gate.FailOnAttempt(1);
+        auto refused = instances.Assign(MakeInstances(temporary, 3), Array<float>(temporary), 0);
+        CHECK(!refused && refused.Error() == ErrorCode::OutOfMemory && instances.Count() == 0);
+        gate.DisableFailure();
+        REQUIRE(instances.Assign(MakeInstances(temporary, 3), Move(custom), 2));
+        CHECK(gate.Attempts() >= 2);
+    }
+
+    CHECK(instances.Count() == 3 && instances.CustomData()[5] == 4.0f);
+    // 자기 allocator의 배열은 옮겨 담는다.
+    Array<InstancedStaticMeshInstanceData> own = MakeInstances(gate, 8);
+    const InstancedStaticMeshInstanceData* data = own.View().Data();
+    REQUIRE(instances.Assign(Move(own), Array<float>(gate), 0));
+    CHECK(instances.Instances().Data() == data);
 }
 
 // 추적하지 않으면 아무것도 적지 않는다.

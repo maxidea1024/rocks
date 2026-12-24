@@ -19,7 +19,10 @@ namespace rocks::render {
 // 계약(어기면 장면이 세고 그 갱신을 버린다):
 // - id는 종류가 InstancedStaticMesh인 장면 인스턴스다.
 // - 모든 자리 번호는 values.slotCount보다 작다. 한 배열 안에서 겹치지 않는다.
-// - emptied와 transformSlots는 겹치지 않는다.
+// - emptied와 transformSlots는 겹치지 않는다. 장면이 아직 모르는 자리를 비우는 것은 된다(한 packet
+//   안에서 생겼다 지워진 자리다).
+// - 비어 있던 자리에 온 인스턴스에는 늘 Reset 표시가 있다.
+// - 변환은 모두 유한하다. float 범위를 벗어난 값은 float의 가장 큰 값이다.
 struct RenderInstanceGroupUpdate {
     RenderInstanceId id;
     RenderInstanceGroupValues values;

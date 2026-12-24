@@ -195,7 +195,7 @@ bool BuildFullEditData(int32 componentSizeQuads, TerrainComponentEditData& out) 
            FillPlane16(out.neighborEdges.directions[7].heights, 1, 47);
 }
 
-// BuildFullEditData(7)의 판 3 byte 배치(스펙 2.3절)를 손으로 셈한 구간 시작이다.
+// BuildFullEditData(7)의 판 4 byte 배치(스펙 2.3절)를 손으로 셈한 구간 시작이다.
 constexpr usize Plane16Size = 2 * SmallVertexCount;
 constexpr usize Plane8Size = SmallVertexCount;
 constexpr usize EdgeSize = 2 * (SmallComponentQuads + 1);
@@ -214,7 +214,8 @@ constexpr usize NeighborMaskOffset = MergedSecondOffset + GuidSize + Plane8Size;
 constexpr usize FirstEdgeOffset = NeighborMaskOffset + 1; // GUID (20, 1)
 constexpr usize SecondEdgeOffset = FirstEdgeOffset + GuidSize + EdgeSize;
 constexpr usize CornerEdgeOffset = SecondEdgeOffset + GuidSize + EdgeSize;
-constexpr usize FullSize = CornerEdgeOffset + GuidSize + 2;
+constexpr usize GrassFlagOffset = CornerEdgeOffset + GuidSize + 2;
+constexpr usize FullSize = GrassFlagOffset + 1;
 
 uint32 ReadU32At(const Array<uint8>& bytes, usize offset) noexcept {
     return static_cast<uint32>(bytes[offset]) | (static_cast<uint32>(bytes[offset + 1]) << 8) |
@@ -455,7 +456,7 @@ TEST(Terrain_EditDataFormatRoundTrip) {
     }
 }
 
-// 판 3의 byte 배치: 헤더·빈 layer 목록·병합 평면·칠 layer 수·이웃 마커.
+// 판 4의 byte 배치: 헤더·빈 layer 목록·병합 평면·칠 layer 수·이웃 마커.
 TEST(Terrain_EditDataFormatLayout) {
     SystemAllocator allocator;
     auto created = TerrainComponentEditData::TryCreate(SmallComponentQuads);
@@ -463,15 +464,16 @@ TEST(Terrain_EditDataFormatLayout) {
     Array<uint8> bytes(allocator);
     REQUIRE(WriteBytes(created.Value(), bytes));
     constexpr usize MergedSize = 2 * SmallVertexCount + SmallVertexCount + SmallVertexCount;
-    REQUIRE(bytes.Size() == HeaderSize + 4 + MergedSize + 4 + 1);
+    REQUIRE(bytes.Size() == HeaderSize + 4 + MergedSize + 4 + 1 + 1);
     CHECK(bytes[0] == 'T' && bytes[1] == 'N' && bytes[2] == 'E' && bytes[3] == 'D');
-    CHECK(bytes[VersionOffset] == 3 && bytes[VersionOffset + 1] == 0);
+    CHECK(bytes[VersionOffset] == 4 && bytes[VersionOffset + 1] == 0);
     CHECK(bytes[PendingOffset] == 0 && bytes[PendingOffset + 1] == 0);
     CHECK(bytes[ComponentQuadsOffset] == SmallComponentQuads &&
           bytes[ComponentQuadsOffset + 1] == 0);
     // 병합 높이 32768 = 0x8000 little-endian.
     CHECK(bytes[FirstLayerOffset] == 0x00 && bytes[FirstLayerOffset + 1] == 0x80);
-    CHECK(bytes[bytes.Size() - 1] == 0);
+    // 이웃 마커와 grass map 있음 마커다.
+    CHECK(bytes[bytes.Size() - 2] == 0 && bytes[bytes.Size() - 1] == 0);
 
     // 이웃 마커는 있는 방향의 bit다.
     TerrainComponentEditData full;
@@ -479,7 +481,7 @@ TEST(Terrain_EditDataFormatLayout) {
     Array<uint8> fullBytes(allocator);
     REQUIRE(WriteBytes(full, fullBytes));
     constexpr usize NeighborBytes = 3 * GuidSize + 2 * (SmallComponentQuads + 1) * 2 + 2;
-    const uint8 mask = fullBytes[fullBytes.Size() - NeighborBytes - 1];
+    const uint8 mask = fullBytes[fullBytes.Size() - NeighborBytes - 2];
     CHECK(mask == ((1u << 1) | (1u << 4) | (1u << 7)));
 }
 
@@ -532,6 +534,7 @@ TEST(Terrain_EditDataFormatFullLayout) {
     CHECK(Plane16At(bytes, SecondEdgeOffset + GuidSize, SmallComponentQuads + 1, 43));
     CHECK(GuidAt(bytes, CornerEdgeOffset, 20, 3));
     CHECK(Plane16At(bytes, CornerEdgeOffset + GuidSize, 1, 47));
+    CHECK(bytes[GrassFlagOffset] == 0);
 }
 
 // 판 2에는 줄의 소스 지형이 없다. 줄은 읽고 소스는 모름(null)으로 둔다.
@@ -625,13 +628,14 @@ TEST(Terrain_EditDataFormatRejectsHeader) {
     CHECK(mutated(0, 'X') == ErrorCode::CorruptData);
     CHECK(mutated(3, 'd') == ErrorCode::CorruptData);
     CHECK(mutated(VersionOffset, 0) == ErrorCode::CorruptData);
-    CHECK(mutated(VersionOffset, 4) == ErrorCode::Unsupported);
+    CHECK(mutated(VersionOffset, 5) == ErrorCode::Unsupported);
     CHECK(mutated(PendingOffset, 8) == ErrorCode::CorruptData);
     CHECK(mutated(PendingOffset + 1, 1) == ErrorCode::CorruptData);
     CHECK(mutated(ComponentQuadsOffset + 3, 0x80) == ErrorCode::CorruptData);
     // 첫 layer의 마커 byte, 칠 layer(grass)의 마커 byte에 알 수 없는 bit.
     CHECK(mutated(FirstLayerOffset + GuidSize, 0x02) == ErrorCode::CorruptData);
     CHECK(mutated(GrassOffset + GuidSize, 0x02) == ErrorCode::CorruptData);
+    CHECK(mutated(GrassFlagOffset, 2) == ErrorCode::CorruptData);
 }
 
 // 남은 병합은 값과 인자를 합쳐 적고 그대로 읽는다. 모르는 마커는 쓰기도 거부한다.

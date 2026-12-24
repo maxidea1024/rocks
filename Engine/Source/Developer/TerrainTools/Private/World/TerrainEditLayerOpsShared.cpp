@@ -458,6 +458,10 @@ usize TerrainLayerOpsDataBytes(const TerrainComponentEditData& data) noexcept {
         bytes += TerrainLayerOpsEntryBytes(layer);
     }
 
+    if (data.grass.map) {
+        bytes += data.grass.map->MemoryBytes();
+    }
+
     return bytes;
 }
 

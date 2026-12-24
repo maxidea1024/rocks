@@ -287,6 +287,8 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 - **자리마다의 표시.** `Reset`(새로 생겼거나 다른 인스턴스가 받은 자리)과 `Teleport`(API의 `teleport` 인자)는 이전 변환을 지금 값으로 둔다. 표시는 packet이 받아들여질 때까지 지워지지 않는다. 그 사이의 보통 이동이 표시를 덮지 않는다.
 - 컴포넌트가 43.5절 내부 hook(`OnInstancesChanged` 등)보다 먼저 자기 private 처리로 채운다(body와 같은 규칙 — ERD164). hook은 파생 클래스 몫으로 남는다.
 - 연결이 packet을 받아들일 때까지 목록을 지우지 않는다(다른 값과 같은 InFlight 규칙). 받아들이기 전에 더 바뀌면 다음 packet이 합쳐 보낸다.
+- 다시 만들 때 목록 용량을 잡지 못했으면 다음 변경에서 모두 새 자리로 보낸다. 보낼 때마다 용량을 다시 잡아 보므로 메모리가 돌아오면 바뀐 자리만 보내는 길로 돌아온다.
+- setter를 거치지 않고 인스턴스 수가 바뀐 것을 알게 되면(`MatchedIds`) id와 함께 렌더 변경도 다시 만든 것으로 적는다.
 - 늘리는 API는 목록 용량도 데이터를 바꾸기 전에 확보한다. 렌더 상태가 없는 컴포넌트는 아무것도 모으지 않는다.
 - 컴포넌트가 움직이면 프리미티브 변환만 보낸다. 인스턴스 월드 행렬은 렌더 lane이 다시 계산한다.
 
@@ -294,16 +296,16 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 
 | 값 | 규칙 |
 |---|---|
-| 인스턴스 행렬 | 컴포넌트 지역 `transform.ToMatrix()`를 float 3×4로 보낸다. 월드 행렬과 shear 제거(43.8절 CM6a4 식)는 렌더 lane이 한다 |
+| 인스턴스 행렬 | 컴포넌트 지역 `transform.ToMatrix()`를 float 3×4로 보낸다. float 범위를 벗어난 값은 float의 가장 큰 값으로 자른다(Inf를 보내지 않는다). 월드 행렬과 shear 제거(43.8절 CM6a4 식)는 렌더 lane이 한다 |
 | `PerInstanceRandom` | UE `FRandomStream`(seed)의 **번호** 번째 `GetFraction()`이다(UE와 같다). 가운데를 지우면 뒤 인스턴스의 값이 바뀐다. slot 순서로 하면 바뀌지 않지만, 저장하고 다시 열면 slot이 새로 조밀해져 그때 바뀐다: 편집하며 본 그림과 쿠킹한 그림이 달라진다. 하나만 필요할 때는 LCG를 건너뛰어 O(log n)으로 구한다 |
-| `instancingRandomSeed` 0 | 컴포넌트마다 정해진 값을 계산한다: World가 가진 소유 Actor의 영속 id(GUID)와 컴포넌트 이름의 CRC32, 0이면 42다. UE는 객체 경로의 해시다(`InitializeInstancingRandomSeed` — `ISM.cpp:5846–5883`). 경로는 이름을 바꾸면 달라지므로 GUID를 쓴다. 필드는 0인 채 둔다(저장 값을 몰래 바꾸지 않는다). 런타임에 만든 Actor는 만들 때마다 새 GUID를 받으므로 실행마다 값이 다르다. 같은 값이 필요하면 seed를 정한다 |
+| `instancingRandomSeed` 0 | 컴포넌트마다 정해진 값을 계산한다: World가 가진 소유 Actor의 영속 id(GUID)와 컴포넌트 이름의 CRC32, 0이면 42다. UE는 객체 경로의 해시다(`InitializeInstancingRandomSeed` — `ISM.cpp:5846–5883`). 경로는 이름을 바꾸면 달라지므로 GUID를 쓴다. 필드는 0인 채 둔다(저장 값을 몰래 바꾸지 않는다). 런타임에 만든 Actor는 만들 때마다 새 GUID를 받으므로 실행마다 값이 다르다. 같은 값이 필요하면 seed를 정한다. 컴포넌트의 이름을 바꾸면 값도 바뀌는데, 렌더러에는 그 컴포넌트의 다음 변경 때 모든 random이 함께 간다 |
 | custom data | 있는 그대로다. 개수가 바뀌면 전체를 다시 보낸다 |
 | `instanceStartCullDistance`·`instanceEndCullDistance`·`instanceMinDrawDistance` | 렌더러 55.5절. 바뀌면 묶음 값만 다시 보낸다(인스턴스도 프리미티브도 그대로 — `instancingRandomSeed`는 random만 다시 보낸다) |
 | `instanceLodDistanceScale`·`useGpuLodSelection` | Rocks 정적 메시는 아직 화면 크기로 LOD를 고르지 않는다(컴포넌트의 `RenderLod()` 하나). 자동 LOD가 생기는 단계가 읽는다. 그때까지 값만 저장한다 |
 
 **bounds.** 메시의 상자만 보낸다(`RenderInstanceDesc.localBounds`). 묶음 전체의 상자는 렌더러가 그리는 행렬로 구한다(렌더러 55.3절). 43.4절의 합친 bounds는 게임 쪽 질의의 것이다.
 
-**한 번에 넣기.** `Result<void> SetInstances(InstancedStaticMeshInstances&& instances)`를 더한다. `InstancedStaticMeshInstances`는 워커에서 만들 수 있다. `Assign(인스턴스, custom data, custom float 수)`가 배열을 받으며 검증한다(변환, 길이, 비유한). 하나라도 어긋나면 `InvalidArgument`이고 바뀌지 않는다. `Prepare(seed, 메시 bounds)`는 렌더에 보낼 배열(float 3×4, random)과 합친 bounds를 만든다. 워커가 미리 부른다. 부르지 않았거나 seed가 다르면 보낼 때 컴포넌트가 만든다. `SetInstances`는 배열을 옮겨 담고 전체 재구성(43.2절의 `OnInstancesRebuilt`와 `Reset`)을 한 번 한다. 렌더 배열은 바뀌지 않는 공유 객체라 프레임 arena로 복사하지 않고 소유권만 렌더 lane에 넘긴다. 그래서 65536개를 넣는 게임 스레드 일은 배열 옮기기뿐이다. `Prepare`의 bounds는 메시 bounds가 같을 때만 쓰고, 컴포넌트 공간의 상자를 돌리는 것이라 컴포넌트가 회전했으면 인스턴스마다 구한 것보다 조금 크다. UE `AcceptPrebuiltTree`(HISM)에 대응한다.
+**한 번에 넣기.** `Result<void> SetInstances(InstancedStaticMeshInstances&& instances)`를 더한다. `InstancedStaticMeshInstances`는 워커에서 만들 수 있다. `Assign(인스턴스, custom data, custom float 수)`가 배열을 받으며 검증한다(변환, 길이, 비유한). 하나라도 어긋나면 `InvalidArgument`이고 바뀌지 않는다. `Prepare(seed, 메시 bounds)`는 렌더에 보낼 배열(float 3×4, random)과 합친 bounds를 만든다. 워커가 미리 부른다. 부르지 않았거나 seed가 다르면 보낼 때 컴포넌트가 만든다. `SetInstances`는 배열을 옮겨 담고 전체 재구성(43.2절의 `OnInstancesRebuilt`와 `Reset`)을 한 번 한다. 렌더 배열은 바뀌지 않는 공유 객체라 프레임 arena로 복사하지 않고 소유권만 렌더 lane에 넘긴다. 그래서 65536개를 넣는 게임 스레드 일은 배열 옮기기뿐이다. 조건은 셋이다: 충돌이 꺼져 있고, `Prepare`의 seed가 `EffectiveRandomSeed`와 같고, bounds가 지금 메시의 것이다. `InstancedStaticMeshInstances`의 allocator는 그 뒤로 컴포넌트와 렌더 lane이 쓰므로 여러 스레드에서 쓸 수 있고 둘보다 오래 살아야 한다. 다른 allocator의 배열은 `Assign`이 복사한다. 보이지 않는 컴포넌트는 준비한 렌더 배열을 보일 때까지 쥐고 있는다. `Prepare`의 bounds는 메시 bounds가 같을 때만 쓰고, 컴포넌트 공간의 상자를 돌리는 것이라 컴포넌트가 회전했으면 인스턴스마다 구한 것보다 조금 크다. UE `AcceptPrebuiltTree`(HISM)에 대응한다.
 
 **편집 picking.** 결과의 GPU 행이 인스턴스 자리면 slot과 그림을 그린 때의 세대가 함께 온다. `RenderSceneSubsystem::FindInstance(instance, PrimitiveInstanceId)`가 컴포넌트와 인스턴스 번호를 준다. 그 사이에 자리가 다른 인스턴스로 바뀌었으면 `StaleHandle`이고 아무것도 고르지 않는다(UE `HInstancedStaticMeshInstance`). 지금 에디터는 컴포넌트를 고른다. 인스턴스 하나 고르기는 Strata 인스턴스 편집 몫이다.
 

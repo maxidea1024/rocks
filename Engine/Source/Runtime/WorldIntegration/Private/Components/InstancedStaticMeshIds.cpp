@@ -13,7 +13,9 @@ namespace rocks {
 
 InstanceIdTable& InstancedStaticMeshComponent::MatchedIds() const noexcept {
     if (ids_.Count() != GetInstanceCount()) {
+        // 무엇이 바뀌었는지 모르므로 렌더러에도 모두 새 인스턴스로 보낸다.
         ids_.Reset(GetInstanceCount());
+        renderChanges_.NoteRebuilt(ids_.SlotCount());
     }
 
     return ids_;

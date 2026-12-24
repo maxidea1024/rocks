@@ -181,11 +181,18 @@ Result<bool> InstancedRenderChanges::Build(FrameArena& arena, const InstancedRen
                                            render::RenderInstanceGroupUpdate& out) noexcept {
     // 실패한 Build 뒤의 Commit이 앞의 것으로 보고 지우지 않게 한다.
     builtSerial_ = NotBuilt;
+    out = render::RenderInstanceGroupUpdate{};
     if (!HasChanges()) {
         return Result<bool>::Success(false);
     }
 
     const uint32 slotCount = source.ids.SlotCount();
+    // 앞에서 잡지 못한 배열을 다시 잡아 본다. 또 실패해도 이번에 보낼 것은 바뀌지 않는다.
+    (void)TryReserve(slotCount);
+    if (source.randomSeed != sentSeed_) {
+        randomFrom_ = 0;
+    }
+
     ROCKS_ASSERT(static_cast<usize>(source.ids.Count()) == source.instances.Size());
     ROCKS_ASSERT(source.customData.Size() ==
                  source.instances.Size() * static_cast<usize>(source.values.customDataCount));
@@ -204,6 +211,7 @@ Result<bool> InstancedRenderChanges::Build(FrameArena& arena, const InstancedRen
     }
 
     builtSerial_ = serial_;
+    builtSeed_ = source.randomSeed;
     return Result<bool>::Success(true);
 }
 
@@ -215,6 +223,7 @@ void InstancedRenderChanges::Commit(bool accepted) noexcept {
     }
 
     ClearPending();
+    sentSeed_ = builtSeed_;
     prepared_ = SharedPtr<const render::RenderInstancePayload>();
 }
 

@@ -108,9 +108,11 @@ public:
     Result<void> ClearInstances() noexcept;
 
     // 인스턴스 전체를 바꾼다(UE AcceptPrebuiltTree에 대응 — 43.12절). instances의 배열을 옮겨
-    // 담으므로 게임 스레드의 일이 인스턴스 수에 비례하지 않는다(워커가 Prepare를 불렀을 때). 앞의
-    // id는 모두 무효다. 통지는 Reset 하나다. 오류: 파생 상태의 할당 실패(바뀌지 않고 instances도
-    // 그대로다).
+    // 담는다(그 뒤로 이 컴포넌트의 배열은 instances의 allocator를 쓴다 —
+    // InstancedStaticMeshInstances 참고). 게임 스레드의 일이 인스턴스 수에 비례하지 않으려면
+    // 충돌이 꺼져 있고, 워커가 EffectiveRandomSeed와 지금 메시의 bounds로 Prepare를 불렀어야 한다.
+    // 앞의 id는 모두 무효다. 통지는 Reset 하나다. 오류: 파생 상태의 할당 실패(바뀌지 않고
+    // instances도 그대로다).
     //
     // 사용 예는 InstancedStaticMeshInstances를 본다.
     Result<void> SetInstances(InstancedStaticMeshInstances&& instances) noexcept;
@@ -182,7 +184,8 @@ public:
     // 값 하나를 쓴다(UE SetCustomDataValue — :3902). 오류: 번호 범위 밖, 비유한 값(ERD159).
     Result<void> SetCustomDataValue(int32 instance, int32 dataIndex, float value) noexcept;
 
-    // 앞 min(n, NumCustomDataFloats)개를 쓴다(UE SetCustomData — :3922). 오류: 빈 입력, 번호 범위
+    // 앞 min(n, NumCustomDataFloats)개를 쓴다(UE SetCustomData — :3922). custom float이 없으면 쓸
+    // 것이 없어 통지 없이 성공이다. 오류: 빈 입력, 번호 범위
     // 밖, 비유한 값.
     Result<void> SetCustomData(int32 instance, Span<const float> values) noexcept;
 
@@ -402,7 +405,8 @@ private:
 
     // 알림 중 변경을 막는다(Fatal — ERD153).
     void CheckNotNotifying() const noexcept;
-    // 저장 데이터가 setter를 거치지 않고 들어와 인스턴스 수가 다르면 id 테이블을 새로 만든다.
+    // 저장 데이터가 setter를 거치지 않고 들어와 인스턴스 수가 다르면 id 테이블을 새로 만들고, 렌더
+    // 변경에도 모두 다시 만든 것으로 적는다.
     InstanceIdTable& MatchedIds() const noexcept;
 
     // 모든 변경 API의 공통 검사·확보다: 알림 중 Fatal, 통지 버퍼 updates개 확보.
@@ -517,8 +521,8 @@ private:
     ROCKS_NATIVE() Array<InstanceIndexUpdate> updates_;
     // 번호와 안정 id의 테이블이다(43.11절). 저장 데이터를 읽은 뒤 처음 쓸 때 수를 맞춘다.
     ROCKS_NATIVE() mutable InstanceIdTable ids_;
-    // 렌더러에 아직 보내지 않은 변경이다(43.12절).
-    ROCKS_NATIVE() InstancedRenderChanges renderChanges_;
+    // 렌더러에 아직 보내지 않은 변경이다(43.12절). mutable인 까닭은 ids_와 같다(MatchedIds).
+    ROCKS_NATIVE() mutable InstancedRenderChanges renderChanges_;
     // SetInstances에 온, 워커가 미리 합친 컴포넌트 공간 bounds와 그때의 메시 bounds다. 인스턴스가
     // 바뀌면 버린다.
     ROCKS_NATIVE() bool hasPreparedBounds_ = false;

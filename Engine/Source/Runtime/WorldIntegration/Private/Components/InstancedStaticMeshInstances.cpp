@@ -8,8 +8,24 @@
 // 한 번에 넣을 인스턴스 묶음이다(Docs/Design/EngineRuntime 43.12절).
 namespace rocks {
 
+namespace {
+
+// source의 배열을 allocator의 것으로 만든다. 배열을 옮기면 그 allocator까지 따라오므로 다르면
+// 복사한다.
+template <typename T>
+Result<void> TakeInstanceArray(Allocator& allocator, Array<T>&& source, Array<T>& out) noexcept {
+    if (&source.GetAllocator() == &allocator) {
+        out = Move(source);
+        return Result<void>::Success();
+    }
+
+    return out.TryAppend(source.View());
+}
+
+} // namespace
+
 InstancedStaticMeshInstances::InstancedStaticMeshInstances(Allocator& allocator) noexcept
-    : instances_(allocator), customData_(allocator) {
+    : allocator_(&allocator), instances_(allocator), customData_(allocator) {
 }
 
 Result<void>
@@ -34,8 +50,18 @@ InstancedStaticMeshInstances::Assign(Array<InstancedStaticMeshInstanceData>&& in
         }
     }
 
-    instances_ = Move(instances);
-    customData_ = Move(customData);
+    Array<InstancedStaticMeshInstanceData> ownInstances(*allocator_);
+    if (auto taken = TakeInstanceArray(*allocator_, Move(instances), ownInstances); !taken) {
+        return taken;
+    }
+
+    Array<float> ownCustomData(*allocator_);
+    if (auto taken = TakeInstanceArray(*allocator_, Move(customData), ownCustomData); !taken) {
+        return taken;
+    }
+
+    instances_ = Move(ownInstances);
+    customData_ = Move(ownCustomData);
     numCustomDataFloats_ = numCustomDataFloats;
     payload_ = SharedPtr<const render::RenderInstancePayload>();
     hasBounds_ = false;
@@ -44,8 +70,7 @@ InstancedStaticMeshInstances::Assign(Array<InstancedStaticMeshInstanceData>&& in
 
 Result<void> InstancedStaticMeshInstances::Prepare(int32 randomSeed,
                                                    const ComponentBounds* meshBounds) noexcept {
-    Allocator& allocator = instances_.GetAllocator();
-    auto made = SharedPtr<render::RenderInstancePayload>::TryMake(allocator, allocator);
+    auto made = SharedPtr<render::RenderInstancePayload>::TryMake(*allocator_, *allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }

@@ -206,6 +206,7 @@ Result<TerrainComponentEditData> TerrainComponentEditData::TryClone() const noex
         }
     }
 
+    copy.grass = grass;
     return CloneResult::Success(Move(copy));
 }
 
@@ -345,6 +346,10 @@ Result<void> TerrainComponentEditData::Validate() const noexcept {
             (edge.IsEmpty() && edge.terrainGuid != Guid{})) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+    }
+
+    if (grass.map && grass.map->ComponentSizeQuads() != componentSizeQuads) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     return Result<void>::Success();

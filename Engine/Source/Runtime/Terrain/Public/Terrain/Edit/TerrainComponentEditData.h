@@ -10,6 +10,7 @@
 #include <Terrain/Edit/TerrainEditLayerData.h>
 #include <Terrain/Edit/TerrainMergedData.h>
 #include <Terrain/Edit/TerrainNeighborEdges.h>
+#include <Terrain/Edit/TerrainStoredGrassMap.h>
 #include <Terrain/TerrainAllocator.h>
 
 namespace rocks {
@@ -26,6 +27,7 @@ namespace rocks {
 // 찾는다).
 // - merged: 병합 결과(5.3절).
 // - neighborEdges: 이웃 경계 바깥 한 줄(9.3절).
+// - grass: 병합 결과와 머티리얼에서 만든 grass map과 그 생성 키(6.8.2절).
 //
 // 사용 예:
 //   auto created = TerrainComponentEditData::TryCreate(63);   // 64² 정점, 병합 높이 32768
@@ -39,6 +41,7 @@ struct ROCKS_TERRAIN_API TerrainComponentEditData {
     Array<TerrainEditLayerData> layers{TerrainAllocator()};
     TerrainMergedData merged;
     TerrainNeighborEdges neighborEdges;
+    TerrainStoredGrassMap grass;
 
     // 정점 수 V = (componentSizeQuads + 1)²다.
     usize VertexCount() const noexcept;
@@ -48,8 +51,9 @@ struct ROCKS_TERRAIN_API TerrainComponentEditData {
     // IsValidComponentSizeQuads)는 InvalidArgument, 할당 실패는 OutOfMemory.
     static Result<TerrainComponentEditData> TryCreate(int32 componentSizeQuads) noexcept;
 
-    // 모든 값의 사본이다(병합 결과와 이웃 줄도 함께). component를 다른 region으로 옮길 때 쓴다
-    // (Docs/Design/Terrain 9.8.3절). 할당 실패는 OutOfMemory다.
+    // 모든 값의 사본이다(병합 결과, 이웃 줄, grass map도 함께 — grass map은 같은 객체를 함께 쥔다).
+    // component를 다른 region으로 옮길 때 쓴다 (Docs/Design/Terrain 9.8.3절). 할당 실패는
+    // OutOfMemory다.
     //
     // 사용 예:
     //   auto copy = component.EditData()->TryClone();
@@ -86,9 +90,9 @@ struct ROCKS_TERRAIN_API TerrainComponentEditData {
 
     // 구조 규칙을 검사한다: 허용 component 크기, 모든 평면 길이 V(선택 평면은 0 또는 V), null이
     // 아니고 겹치지 않는 layerGuid, layer 안·병합 결과 안에서 null이 아니고 겹치지 않는 layerInfo
-    // (다른 layer끼리는 같아도 된다), 이웃 방향마다 0 또는 변 CSQ + 1·모서리 1. 어기면
-    // InvalidArgument, 겹침 검사용 정렬 사본의 할당 실패는 OutOfMemory다. 비용은 항목 수 n에
-    // 대해 n log n이다.
+    // (다른 layer끼리는 같아도 된다), 이웃 방향마다 0 또는 변 CSQ + 1·모서리 1, 있으면 같은 크기의
+    // grass map. 어기면 InvalidArgument, 겹침 검사용 정렬 사본의 할당 실패는 OutOfMemory다. 비용은
+    // 항목 수 n에 대해 n log n이다.
     Result<void> Validate() const noexcept;
 };
 

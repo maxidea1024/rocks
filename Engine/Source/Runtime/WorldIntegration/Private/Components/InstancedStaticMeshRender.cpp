@@ -85,12 +85,14 @@ void InstancedStaticMeshComponent::StopRenderChanges() noexcept {
 Result<bool>
 InstancedStaticMeshComponent::BuildRenderChanges(FrameArena& arena,
                                                  render::RenderInstanceGroupUpdate& out) noexcept {
-    if (ids_.Count() != GetInstanceCount()) {
-        // setter를 거치지 않고 인스턴스 수가 바뀌었다. 무엇이 바뀌었는지 모른다.
-        renderChanges_.NoteRebuilt(MatchedIds().SlotCount());
+    const InstanceIdTable& ids = MatchedIds();
+    if (!renderChanges_.HasChanges()) {
+        // 바뀌지 않은 컴포넌트에서 seed(이름과 id의 해시)를 구하지 않는다.
+        out = render::RenderInstanceGroupUpdate{};
+        return Result<bool>::Success(false);
     }
 
-    InstancedRenderSource source{perInstanceSmData_.View(), perInstanceSmCustomData_.View(), ids_,
+    InstancedRenderSource source{perInstanceSmData_.View(), perInstanceSmCustomData_.View(), ids,
                                  EffectiveRandomSeed(), render::RenderInstanceGroupValues{}};
     source.values.customDataCount = static_cast<uint32>(numCustomDataFloats_);
     source.values.fadeStartDistance = static_cast<float>(instanceStartCullDistance_);

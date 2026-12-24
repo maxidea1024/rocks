@@ -529,6 +529,10 @@ Result<void> InstancedStaticMeshComponent::SetCustomData(int32 instance,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (written == 0) {
+        return Result<void>::Success();
+    }
+
     const usize base = static_cast<usize>(instance) * floats;
     for (usize at = 0; at < written; ++at) {
         perInstanceSmCustomData_[base + at] = values[at];

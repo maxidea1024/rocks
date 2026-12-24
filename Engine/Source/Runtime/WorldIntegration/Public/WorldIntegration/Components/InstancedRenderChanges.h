@@ -26,9 +26,11 @@ namespace rocks {
 //   changes.Commit(accepted);                       // 받아들여졌을 때만 지운다
 //
 // 추적하지 않는 동안(Start 전, Stop 뒤)의 Note는 아무것도 적지 않는다. Note는 실패하지 않는다:
-// 자리 배열은 TryReserve가 미리 잡는다. 잡지 못한 채 바뀌면 모든 자리를 새 자리로 다시 보낸다.
+// 자리 배열은 TryReserve가 미리 잡는다. 잡지 못한 채 바뀌면 모든 자리를 새 자리로 다시 보내고,
+// Build가 배열을 다시 잡아 본다.
 //
-// 스레드: 한 스레드 전용이다.
+// 스레드: 한 스레드 전용이다. allocator는 여러 스레드에서 쓸 수 있고 렌더러보다 오래 살아야 한다:
+// 모든 자리를 담은 배열은 렌더 lane이 돌려준다.
 class ROCKS_WORLDINTEGRATION_API InstancedRenderChanges {
 public:
     explicit InstancedRenderChanges(Allocator& allocator) noexcept;
@@ -64,15 +66,18 @@ public:
     // 인스턴스 전체를 다시 만들었다. 모두 새 자리로 보낸다. 할당에 실패해도 된다.
     void NoteRebuilt(uint32 slotCount) noexcept;
     // 방금 다시 만든 인스턴스의 배열을 워커가 미리 만들었다(NoteRebuilt 바로 뒤에 부른다). 다음
-    // 변경이 오면 버린다.
+    // 변경이 오면 버린다. 추적하지 않는 동안(보이지 않는 컴포넌트)에는 추적을 시작할 때 쓰려고 쥐고
+    // 있는다.
     void SetPrepared(const SharedPtr<const render::RenderInstancePayload>& payload,
                      int32 randomSeed) noexcept;
 
     // 보낼 것이 있는지다.
     bool HasChanges() const noexcept;
 
-    // 적은 변경을 out에 싣는다(out.id는 부른 쪽이 채운다). 보낼 것이 없으면 거짓이다. 오류: 할당
-    // 실패(적은 것은 그대로다).
+    // 적은 변경을 out에 싣는다. 앞의 내용은 지운다(out.id는 부른 쪽이 뒤에 채운다). 보낼 것이
+    // 없으면 거짓이다. source.randomSeed가 마지막으로 받아들여진 것과 다르면 모든 random도 싣는다
+    // (seed는 컴포넌트 이름에서 나오기도 해서 알림 없이 바뀔 수 있다). 오류: 할당 실패(적은 것은
+    // 그대로다).
     Result<bool> Build(FrameArena& arena, const InstancedRenderSource& source,
                        render::RenderInstanceGroupUpdate& out) noexcept;
 
@@ -112,6 +117,9 @@ private:
     Array<uint32> touched_;
     SharedPtr<const render::RenderInstancePayload> prepared_;
     int32 preparedSeed_ = 0;
+    // 렌더러가 가진 random의 seed와, 마지막 Build의 seed다.
+    int32 sentSeed_ = 0;
+    int32 builtSeed_ = 0;
 };
 
 } // namespace rocks

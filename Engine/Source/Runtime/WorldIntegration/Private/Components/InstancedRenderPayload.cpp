@@ -1,15 +1,19 @@
 #include "InstancedRenderPayload.h"
 
+#include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
 #include <RenderBase/LcgFractionStream.h>
 
 namespace rocks::instanced_render {
 
 render::RenderInstanceMatrix ToMatrix(const Transform& transform) noexcept {
+    constexpr double Largest = static_cast<double>(NumericLimits<float>::Max());
     const Mat4d matrix = transform.ToMatrix();
     render::RenderInstanceMatrix result;
     for (int column = 0; column < 3; ++column) {
         for (int row = 0; row < 4; ++row) {
-            result.columns[column][row] = static_cast<float>(matrix.At(row, column));
+            result.columns[column][row] =
+                static_cast<float>(math::Clamp(matrix.At(row, column), -Largest, Largest));
         }
     }
 

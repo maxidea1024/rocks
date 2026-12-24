@@ -1,4 +1,4 @@
-// component 편집 소스의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 3)").
+// component 편집 소스의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 4)").
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -8,6 +8,7 @@
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Move.h>
 #include <Terrain/Edit/TerrainEditDataFormat.h>
+#include <Terrain/Grass/TerrainGrassMapFormat.h>
 #include <Terrain/TerrainSizing.h>
 
 namespace rocks {
@@ -23,6 +24,9 @@ constexpr uint8 EditPlaneKnownFlags = EditPlaneHasAlpha;
 
 // 이웃 줄마다 소스 지형 GUID를 적기 시작한 판이다.
 constexpr uint16 EditNeighborGuidVersion = 3;
+
+// 끝에 grass map을 적기 시작한 판이다.
+constexpr uint16 EditGrassMapVersion = 4;
 
 bool EditDataCountFits(usize count) noexcept {
     return count <= static_cast<usize>(NumericLimits<uint32>::Max());
@@ -204,6 +208,49 @@ Result<void> ReadEditNeighbors(ByteReader& reader, uint16 version, int32 compone
     return Result<void>::Success();
 }
 
+// grass map이 없으면 0 한 byte, 있으면 1과 생성 키, map의 byte 수, map이다.
+Result<void> WriteEditGrass(ByteWriter& writer, const TerrainStoredGrassMap& grass,
+                            const Array<uint8>& mapBytes) noexcept {
+    writer.WriteU8(grass.map ? uint8{1} : uint8{0});
+    if (grass.map) {
+        writer.WriteBytes(Span<const uint8>(grass.key.bytes));
+        writer.WriteU32LE(static_cast<uint32>(mapBytes.Size()));
+        writer.WriteBytes(mapBytes.View());
+    }
+
+    return writer.Status();
+}
+
+Result<void> ReadEditGrass(ByteReader& reader, TerrainStoredGrassMap& grass) noexcept {
+    const uint8 present = reader.ReadU8();
+    if (reader.Failed() || present > 1) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (present == 0) {
+        return Result<void>::Success();
+    }
+
+    const Span<const uint8> key = reader.Take(ContentHash::Bytes);
+    const uint32 size = reader.ReadU32LE();
+    const Span<const uint8> mapBytes = reader.Take(size);
+    if (reader.Failed()) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    auto map = TerrainGrassMapFormat::TryRead(mapBytes);
+    if (!map) {
+        return Result<void>::Failure(map.Error());
+    }
+
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
+        grass.key.bytes[index] = key[index];
+    }
+
+    grass.map = Move(map.Value());
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& data,
@@ -225,6 +272,17 @@ Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& dat
 
     for (const TerrainEditLayerData& layer : data.layers) {
         if (!EditDataCountFits(layer.weights.Size())) {
+            return Result<void>::Failure(ErrorCode::Overflow);
+        }
+    }
+
+    Array<uint8> grassBytes(TerrainAllocator());
+    if (data.grass.map) {
+        if (auto written = TerrainGrassMapFormat::TryWrite(*data.grass.map, grassBytes); !written) {
+            return written;
+        }
+
+        if (!EditDataCountFits(grassBytes.Size())) {
             return Result<void>::Failure(ErrorCode::Overflow);
         }
     }
@@ -280,7 +338,7 @@ Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& dat
         }
     }
 
-    return writer.Status();
+    return WriteEditGrass(writer, data.grass, grassBytes);
 }
 
 Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8> bytes) noexcept {
@@ -327,6 +385,12 @@ Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8
     if (auto read = ReadEditNeighbors(reader, version, componentSizeQuads, data.neighborEdges);
         !read) {
         return ReadResult::Failure(read.Error());
+    }
+
+    if (version >= EditGrassMapVersion) {
+        if (auto read = ReadEditGrass(reader, data.grass); !read) {
+            return ReadResult::Failure(read.Error());
+        }
     }
 
     if (reader.Failed() || !reader.AtEnd()) {

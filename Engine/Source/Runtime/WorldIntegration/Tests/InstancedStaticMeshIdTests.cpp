@@ -447,28 +447,30 @@ TEST(InstancedStaticMesh_FieldEditsInvalidateIds) {
     // edit 앞의 id 하나를 쥐고 고친 뒤, 옛 id가 무효이고 새 id가 모두 답하는지 본다.
     const auto invalidates = [&](auto&& edit, int32 countAfter) noexcept {
         PrimitiveInstanceId old;
-        bool good = world
-                        .With<InstancedStaticMeshComponent>(
-                            handle,
-                            [&](InstancedStaticMeshComponent& ism) noexcept {
-                                old = ism.GetInstanceId(1).Value();
-                            })
-                        .IsOk() &&
-                    edit().IsOk();
-        good = good && world
-                           .With<InstancedStaticMeshComponent>(
-                               handle,
-                               [&](InstancedStaticMeshComponent& ism) noexcept {
-                                   auto stale = ism.FindInstance(old);
-                                   good = !stale && stale.Error() == ErrorCode::StaleHandle &&
-                                          ism.GetInstanceCount() == countAfter;
-                                   for (int32 at = 0; at < ism.GetInstanceCount(); ++at) {
-                                       auto now = ism.FindInstance(ism.GetInstanceId(at).Value());
-                                       good = good && now && now.Value() == at;
-                                   }
-                               })
-                           .IsOk();
-        return good;
+        const bool edited = world
+                                .With<InstancedStaticMeshComponent>(
+                                    handle,
+                                    [&](InstancedStaticMeshComponent& ism) noexcept {
+                                        old = ism.GetInstanceId(1).Value();
+                                    })
+                                .IsOk() &&
+                            edit().IsOk();
+        bool good = false;
+        const bool looked = world
+                                .With<InstancedStaticMeshComponent>(
+                                    handle,
+                                    [&](InstancedStaticMeshComponent& ism) noexcept {
+                                        auto stale = ism.FindInstance(old);
+                                        good = !stale && stale.Error() == ErrorCode::StaleHandle &&
+                                               ism.GetInstanceCount() == countAfter;
+                                        for (int32 at = 0; at < ism.GetInstanceCount(); ++at) {
+                                            auto now =
+                                                ism.FindInstance(ism.GetInstanceId(at).Value());
+                                            good = good && now && now.Value() == at;
+                                        }
+                                    })
+                                .IsOk();
+        return edited && looked && good;
     };
 
     FieldValue number(fixture.allocator);

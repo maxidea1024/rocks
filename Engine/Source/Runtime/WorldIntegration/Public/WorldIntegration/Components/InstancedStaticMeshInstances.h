@@ -22,15 +22,19 @@ namespace rocks {
 //   ...
 //   auto set = component.SetInstances(Move(grass));   // 게임 스레드
 //
-// 스레드: 한 스레드가 하나를 쓴다(다른 스레드로 넘길 수 있다). allocator는 렌더 lane도 돌려주므로
-// 여러 스레드에서 쓸 수 있어야 한다.
+// 스레드: 한 스레드가 하나를 쓴다(다른 스레드로 넘길 수 있다).
+//
+// allocator: SetInstances 뒤에는 컴포넌트와 렌더 lane이 배열을 갖고 있다가 여기에 돌려준다. 그래서
+// 여러 스레드에서 쓸 수 있고 컴포넌트와 렌더러보다 오래 사는 것이어야 한다(모듈의 기본 allocator).
+// 작업의 임시 allocator를 주지 않는다.
 class ROCKS_WORLDINTEGRATION_API InstancedStaticMeshInstances {
 public:
     explicit InstancedStaticMeshInstances(Allocator& allocator) noexcept;
 
     // 인스턴스와 custom data(인스턴스마다 numCustomDataFloats개를 이어 붙인 것)를 담는다. 앞에
-    // 준비한 값은 버린다. 오류(바뀌지 않는다): 무효 변환, 음수 개수, 어긋난 길이, 비유한 custom
-    // data는 InvalidArgument다.
+    // 준비한 값은 버린다. 배열의 allocator가 이 객체의 것이면 옮겨 담고, 다르면 복사한다.
+    // 오류(바뀌지 않는다): 무효 변환, 음수 개수, 어긋난 길이, 비유한 custom data는
+    // InvalidArgument, 복사의 할당 실패는 OutOfMemory다.
     Result<void> Assign(Array<InstancedStaticMeshInstanceData>&& instances,
                         Array<float>&& customData, int32 numCustomDataFloats) noexcept;
 
@@ -68,6 +72,7 @@ public:
 private:
     friend class InstancedStaticMeshComponent;
 
+    Allocator* allocator_;
     Array<InstancedStaticMeshInstanceData> instances_;
     Array<float> customData_;
     int32 numCustomDataFloats_ = 0;

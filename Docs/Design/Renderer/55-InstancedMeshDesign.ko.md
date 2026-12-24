@@ -2,9 +2,9 @@
 
 [목차](README.ko.md)
 
-## 55. 인스턴스 묶음 설계(2026-12-25, 개정 732)
+## 55. 인스턴스 묶음 설계(2026-12-25, 개정 733)
 
-`InstancedStaticMeshComponent`([엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다(렌더 세션 동의). `render-fu13`이 본선에 들어온 뒤에 코드를 고친다. 53장과 54장은 렌더 세션 브랜치가 쓴다. 개정 731은 설계 리뷰를 반영했다: 자리마다의 표시, 그림자 캐시, 음수 scale, chunk 상자, 늘리기 순서, 소비자 테이블. 개정 732는 `RenderData` 형식을 구현한 그대로 적었다(55.2절).
+`InstancedStaticMeshComponent`([엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다(렌더 세션 동의). `render-fu13`이 본선에 들어온 뒤에 코드를 고친다. 53장과 54장은 렌더 세션 브랜치가 쓴다. 개정 731은 설계 리뷰를 반영했다: 자리마다의 표시, 그림자 캐시, 음수 scale, chunk 상자, 늘리기 순서, 소비자 테이블. 개정 732는 `RenderData` 형식을 구현한 그대로 적었다(55.2절). 개정 733은 55.2절의 계약 둘을 더했다.
 
 ### 55.1 근거(UE 5.8)와 목표
 
@@ -36,7 +36,8 @@
 | `allFlags`, `allGeneration` | `all`의 표시나 세대 배열이 비었을 때 모든 자리에 쓰는 값 |
 
 - 표시는 자리마다다(`RenderInstanceSlotFlag`): `Reset`은 새 인스턴스, `Teleport`는 이어지지 않는 이동이다. 둘 다 이전 변환을 지금 값으로 둔다. **양과 뜻은 따로다**: `all`로 보내도 표시가 없는 자리는 이전 변환이 이어진다. 모두 움직이는 묶음의 속도가 0이 되지 않게 한다.
-- 한 갱신은 마지막 상태다. `emptied`와 `transformSlots`는 겹치지 않는다. 겹치면 계약 위반으로 세고 그 갱신을 버린다. 장면이 아직 모르는 자리를 비우는 것은 위반이 아니다(한 packet 안에서 생겼다 지워진 자리다).
+- 한 갱신은 마지막 상태다. `emptied`와 `transformSlots`는 겹치지 않는다. 겹치면 계약 위반으로 세고 그 갱신을 버린다. 장면이 아직 모르는 자리를 비우는 것은 위반이 아니다(한 packet 안에서 생겼다 지워진 자리다). 비어 있던 자리에 오는 인스턴스에는 늘 `Reset`이 있다.
+- 행렬은 모두 유한하다. float 범위를 벗어난 값은 보내는 쪽이 float의 가장 큰 값으로 자른다.
 - `RenderInstancePayload`는 자리 순서의 변환, random, custom data, 점유, 세대, 표시를 갖고 만든 뒤 바뀌지 않는다. 점유 배열이 비면 모든 자리가 찼고, 세대나 표시 배열이 비면 갱신의 `allGeneration`·`allFlags`다. 워커가 만든 객체는 컴포넌트의 세대를 모르므로 그렇게 비워 둔다. 워커가 만들고 `SharedPtr`로 넘긴다(arena 복사 없음 — 65536개면 3.4 MB다). 나머지 배열은 프레임 arena에 있고 장면이 복사한다.
 - `RenderInstanceDesc.localBounds`는 **메시** 상자다. 묶음 상자는 장면이 구한다(55.3절). 추가한 packet에 갱신이 없으면 자리가 0개인 묶음이다. 상자가 없으므로 보이지 않고, 오류가 아니다.
 - `SceneChangeList`의 `HasSceneChanges`가 `instanceGroupUpdates`를 센다(path tracing 누적과 캐시가 다시 시작한다).

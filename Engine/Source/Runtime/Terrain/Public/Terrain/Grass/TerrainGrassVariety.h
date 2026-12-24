@@ -152,8 +152,9 @@ struct ROCKS_TERRAIN_API TerrainGrassVariety {
     bool castContactShadow = true;
 
     // 값이 범위 안인지다: 밀도 [0, MaxGrassDensity], 거리 [0, MaxGrassCullDistance], minLod [-1,
-    // LastMinLod], placementJitter·maxScaleWeightAttenuation [0, 1], 구간의 순서와 유한함, 0보다 큰
-    // 배율. 고르지 않은 축의 배율은 보지 않는다. 오류: 하나라도 어긋나면 InvalidArgument.
+    // LastMinLod], placementJitter·maxScaleWeightAttenuation·allowedDensityRange [0, 1], 구간의
+    // 순서와 유한함, 0보다 큰 배율. 고르지 않은 축의 배율은 보지 않는다. 오류: 하나라도 어긋나면
+    // InvalidArgument.
     Result<void> ValidateValues() const noexcept;
 };
 
