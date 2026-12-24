@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-24, 개정 37. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-24, 개정 38. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -82,3 +82,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 35 | 2026-12-24 | MED2: 에셋 편집기 창의 첫 크기를 1000×600에서 작업 영역의 65%로 바로잡음(UE 주 배치의 창 크기) |
 | 36 | 2026-12-24 | 핀 세부를 UE와 대조해 맞춤(8장 MEP5·MEP10·MEP11): 다른 노드의 입력 이름을 UE처럼 짧게, 이름 없는 핀은 빈칸, 색 핀의 값 상자는 색 칸 |
 | 37 | 2026-12-24 | ME3 설계(9장 — ME3a–ME3c) |
+| 38 | 2026-12-24 | ME3a1 리뷰 반영: 함수 호출 입력은 이름 뒤에 타입(MEP10), 모르는 속성의 핀은 키를 보임, DynamicParameter가 여럿일 때와 이름을 덜 적었을 때의 규칙(MEN6) |

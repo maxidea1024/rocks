@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Guid.h>
+#include <Base/TypeTraits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -58,7 +59,7 @@ public:
     //   writer.WriteEnum("transformType", PositionTransformSpace::World);
     template <typename T>
     Result<void> WriteEnum(StringView field, T value) noexcept {
-        static_assert(__is_enum(T), "WriteEnum takes an enum value");
+        static_assert(IsEnumV<T>, "WriteEnum takes an enum value");
         return WriteEnumValue(field, GeneratedType<T>::Id(), static_cast<int64>(value));
     }
 

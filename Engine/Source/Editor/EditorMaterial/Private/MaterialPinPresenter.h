@@ -99,6 +99,9 @@ private:
     Name makeType_{};
     Name breakType_{};
     Name shadingModelType_{};
+    Name functionCallType_{};
+    Name getAttributesType_{};
+    Name setAttributesType_{};
     // 결과 노드 핀 키다(MaterialOutputPin 순서).
     Name outputKeys_[material::MaterialOutputPinCount]{};
     // 묶기 노드 입력·풀기 노드 출력의 핀 키다(그 노드에 없는 핀은 빈 Name).
@@ -108,8 +111,9 @@ private:
     bool failureLogged_ = false;
 };
 
-// 결과 노드가 아닌 노드의 핀 이름을 정한다(MEP10 — UE UMaterialGraphNode): 서술 이름이 없으면
-// 이름을 보이지 않고, 입력의 긴 이름은 줄여 쓴다(Coordinates → UVs). 그 밖은 서술 이름 그대로다.
+// 결과 노드·함수 호출이 아닌 노드의 핀 이름을 정한다(MEP10 — UE UMaterialGraphNode): 서술 이름이
+// 없으면 이름을 보이지 않고, 입력의 긴 이름은 줄여 쓴다(Coordinates → UVs). 그 밖은 서술 이름
+// 그대로다.
 void PresentMaterialPinName(const nodegraph::PinDescriptor& pin,
                             GraphPinPresentation& out) noexcept;
 

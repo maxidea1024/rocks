@@ -365,10 +365,15 @@ bool MeshPreview::SelfCheck(const PanelSelfCheckContext& context) const noexcept
     EditorViewportView& view = viewport_->View();
     const bool grid = view.IsGridVisible();
     view.SetViewportType(EditorViewportType::Top);
+    // 격자를 끈 프레임을 먼저 그려, 뒤의 선 수가 앞 프레임의 것이 아님을 확실히 한다.
+    view.SetGridVisible(false);
+    viewport_->RequestFrame();
+    const bool cleared = context.drawFrames.Execute() && context.drawFrames.Execute() &&
+                         viewport_->LastGridLines() == 0;
     view.SetGridVisible(true);
     viewport_->RequestFrame();
     const bool framed = context.drawFrames.Execute() && context.drawFrames.Execute();
-    const bool lines = viewport_->LastGridLines() > 0;
+    const bool lines = cleared && viewport_->LastGridLines() > 0;
     const bool captured =
         framed && context.capture.Execute(skeletal ? SkeletalMeshPreviewTopCaptureName
                                                    : StaticMeshPreviewTopCaptureName);
@@ -376,7 +381,7 @@ bool MeshPreview::SelfCheck(const PanelSelfCheckContext& context) const noexcept
     view.SetViewportType(EditorViewportType::Perspective);
     viewport_->RequestFrame();
     if (!lines) {
-        Log::Error(LogEditorMesh, "The {Kind} mesh preview drew no grid lines",
+        Log::Error(LogEditorMesh, "The {Kind} mesh preview did not follow its grid setting",
                    MeshPreviewKindName(kind_));
     }
 

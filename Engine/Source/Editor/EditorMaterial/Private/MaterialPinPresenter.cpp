@@ -7,6 +7,7 @@
 #include "EditorMaterialLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <GraphView/GraphCanvas.h>
@@ -14,6 +15,7 @@
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
+#include <MaterialSchema/MaterialPinType.h>
 #include <NodeGraph/GraphDocument.h>
 #include <Object/ObjectRegistry.h>
 
@@ -27,6 +29,9 @@ using material::MaterialOutputPinCount;
 constexpr StringView MaterialMakeAttributesTypeName = "Material.MakeAttributes";
 constexpr StringView MaterialBreakAttributesTypeName = "Material.BreakAttributes";
 constexpr StringView MaterialShadingModelTypeName = "Material.ShadingModel";
+constexpr StringView MaterialFunctionCallTypeName = "Material.FunctionCall";
+constexpr StringView MaterialGetAttributesTypeName = "Material.GetAttributes";
+constexpr StringView MaterialSetAttributesTypeName = "Material.SetAttributes";
 
 // 결과 노드와 키가 다른 묶기·풀기 노드 핀이다(그 밖은 결과 노드와 같은 키).
 struct MaterialAttributePinKeys {
@@ -64,6 +69,48 @@ constexpr MaterialShortPinName MaterialShortInputNames[] = {
     {"Exponent", "Exp"},     {"AGreaterThanB", "A > B"}, {"AEqualsB", "A == B"},
     {"ALessThanB", "A < B"}, {"MipLevel", "Level"},      {"MipBias", "Bias"},
 };
+
+struct FunctionInputSuffix {
+    material::MaterialPinType type;
+    StringView suffix;
+};
+
+// UE GetInputTypeName(MaterialExpressions.cpp)의 이름이다(함수 입력 종류마다 핀 타입이 하나다).
+constexpr FunctionInputSuffix FunctionInputSuffixes[] = {
+    {material::MaterialPinType::Float1, "S"},
+    {material::MaterialPinType::Float2, "V2"},
+    {material::MaterialPinType::Float3, "V3"},
+    {material::MaterialPinType::Float4, "V4"},
+    {material::MaterialPinType::Texture2D, "T2d"},
+    {material::MaterialPinType::TextureCube, "TCube"},
+    {material::MaterialPinType::Texture2DArray, "T2dArr"},
+    {material::MaterialPinType::Texture3D, "TVol"},
+    {material::MaterialPinType::StaticBool, "SB"},
+    {material::MaterialPinType::MaterialAttributes, "MA"},
+    {material::MaterialPinType::TextureExternal, "TExt"},
+    {material::MaterialPinType::Bool, "B"},
+    {material::MaterialPinType::Surface, "Stra"},
+};
+
+// 함수 호출 입력의 이름이다: 함수가 정한 원문 뒤에 타입(UE GetInputNameWithType). 긴 이름을 줄이지
+// 않는다.
+void PresentFunctionInputName(const nodegraph::PinDescriptor& pin, Allocator& allocator,
+                              GraphPinPresentation& out) noexcept {
+    for (const FunctionInputSuffix& entry : FunctionInputSuffixes) {
+        if (!(material::ToPinTypeId(entry.type) == pin.type)) {
+            continue;
+        }
+
+        StringBuilder<> name(allocator);
+        name << pin.displayName << " (" << entry.suffix << ")";
+        // 메모리가 모자라면 서술 이름 그대로 보인다.
+        if (name.Status()) {
+            out.name = Text::FromValue(name.View());
+        }
+
+        return;
+    }
+}
 
 bool SameMaterialPinLook(const MaterialPinLook& left, const MaterialPinLook& right) noexcept {
     return left.visible == right.visible && left.visibleInAttributes == right.visibleInAttributes &&
@@ -115,7 +162,10 @@ Result<void> MaterialPinPresenter::Initialize(NamePool& names) noexcept {
     const Wanted types[] = {{material::MaterialOutputNodeTypeName, outputType_},
                             {MaterialMakeAttributesTypeName, makeType_},
                             {MaterialBreakAttributesTypeName, breakType_},
-                            {MaterialShadingModelTypeName, shadingModelType_}};
+                            {MaterialShadingModelTypeName, shadingModelType_},
+                            {MaterialFunctionCallTypeName, functionCallType_},
+                            {MaterialGetAttributesTypeName, getAttributesType_},
+                            {MaterialSetAttributesTypeName, setAttributesType_}};
     for (const Wanted& type : types) {
         if (auto found = FindMaterialPinName(names, type.text, type.name); !found) {
             return found;
@@ -299,7 +349,14 @@ void MaterialPinPresenter::Present(const GraphPinPresentationQuery& query,
     const bool isOutputNode = query.node.type == outputType_ && isInput;
     const bool isMake = query.node.type == makeType_ && isInput;
     const bool isBreak = query.node.type == breakType_ && !isInput;
-    if (!isOutputNode) {
+    // 속성 표에 없는 속성의 핀은 이름을 모르는 것이지 이름이 없는 것이 아니다. 비워 두면 핀을
+    // 구별할 수 없으므로 키를 보인다.
+    const bool isUnknownAttribute =
+        query.pin.displayName.IsEmpty() && ((query.node.type == getAttributesType_ && !isInput) ||
+                                            (query.node.type == setAttributesType_ && isInput));
+    if (query.node.type == functionCallType_ && isInput) {
+        PresentFunctionInputName(query.pin, allocator_, out);
+    } else if (!isOutputNode && !isUnknownAttribute) {
         PresentMaterialPinName(query.pin, out);
     }
 

@@ -36,7 +36,9 @@
 - **MEP9 읽지 못할 때.** 머티리얼이나 Shading Model 노드 속성을 읽지 못하면 모든 핀을 보통 모양으로 보이고 Warning을 한 번 남긴다. 숨기면 연결을 볼 수 없기 때문이다.
 - **MEP10 다른 노드의 핀 이름.** UE 이름을 그대로 보인다(`UMaterialGraphNode::GetShortenPinName`·`CreateOutputPins`).
   - 입력은 짧게 쓴다: Coordinates → UVs, TextureObject → Tex, Exponent → Exp, MipLevel → Level, MipBias → Bias, AGreaterThanB → A > B, AEqualsB → A == B, ALessThanB → A < B. Input은 이름을 보이지 않는다.
-  - 서술 이름이 없는 핀(Multiply의 결과 등)은 이름 자리가 비어 있다.
+  - 함수 호출의 입력은 줄이지 않고 이름 뒤에 타입을 붙인다(`GetInputNameWithType`): `Coordinates (V2)`, `Base Color (V3)`. 타입 이름은 UE의 S, V2, V3, V4, T2d, TCube, T2dArr, TVol, SB, MA, TExt, B, Stra다.
+  - 서술 이름이 없는 핀(Multiply의 결과, Convert의 입력과 출력 등)은 이름 자리가 비어 있다.
+  - Get·Set Attributes에서 속성 표에 없는 속성의 핀은 이름을 모르는 것이므로 비우지 않고 키를 보인다.
   - 낱말 사이를 띄우지 않는다. UE 머티리얼 그래프도 HeightRatioInput처럼 원문을 보인다.
 - **MEP11 색 핀의 값 상자.** Base Color, Emissive Color, Subsurface Color와 PerInstanceCustomData3의 기본값은 색 칸이다(NodeGraph GD-V57).
   - UE와 다른 것: Refraction은 UE에서 숫자 칸 하나, 우리는 셋이다.

@@ -1,6 +1,7 @@
 #include "GraphCommentTestBench.h"
 #include "GraphViewTestLogs.h"
 
+#include <Base/InitializerList.h>
 #include <NodeGraphTools/GraphText.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>

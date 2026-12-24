@@ -70,7 +70,9 @@ constexpr StringView DynamicParameterType = "Material.DynamicParameter";
 constexpr StringView DynamicParameterIndexField = "parameterIndex";
 constexpr StringView DynamicParameterNamesField = "paramNames";
 constexpr StringView DynamicParameterValueField = "defaultValue";
-constexpr StringView DynamicParameterNames[] = {"Param1", "Param2", "Param3", "Param4"};
+constexpr usize DynamicParameterNameCount = 4;
+constexpr StringView DynamicParameterNames[DynamicParameterNameCount] = {"Param1", "Param2",
+                                                                         "Param3", "Param4"};
 // 새 노드의 번호다(속성 기본값).
 constexpr int64 NewDynamicParameterIndex = 0;
 
@@ -182,10 +184,12 @@ Result<void> WriteNewNodeElements(StringView type, Allocator& allocator,
 }
 
 // 번호가 새 노드와 같은 DynamicParameter가 문서에 있으면 그 이름과 기본값을 옮긴다(UE
-// UpdateDynamicParameterProperties — 첫 노드의 것). 이름을 옮겼으면 참이다.
-Result<bool> CopyDynamicParameter(const nodegraph::GraphReadView& view,
-                                  const MaterialNodeCatalog& catalog, Allocator& allocator,
-                                  nodegraph::NodePropertyWriter& writer) noexcept {
+// UpdateDynamicParameterProperties). 노드는 그래프에 id 순서로 놓이므로 여럿이면 id가 가장 앞선
+// 것이다(UE는 먼저 만든 것 — 같은 번호의 노드는 값이 같아야 하므로 정상 문서에서는 같다). 적지 않은
+// 이름은 기본 이름이다.
+Result<void> WriteDynamicParameter(const nodegraph::GraphReadView& view,
+                                   const MaterialNodeCatalog& catalog, Allocator& allocator,
+                                   nodegraph::NodePropertyWriter& writer) noexcept {
     for (const nodegraph::Graph& graph : view.Document().graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
             const MaterialNodeDefinition* existing = catalog.Find(node.type);
@@ -196,13 +200,13 @@ Result<bool> CopyDynamicParameter(const nodegraph::GraphReadView& view,
             auto reader = nodegraph::NodePropertyReader::Open(
                 allocator, node.properties.bytes.View(), existing->propertiesSchema());
             if (!reader) {
-                return Result<bool>::Failure(reader.Error());
+                return Result<void>::Failure(reader.Error());
             }
 
             auto index =
                 reader.Value().ReadInteger(DynamicParameterIndexField, NewDynamicParameterIndex);
             if (!index) {
-                return Result<bool>::Failure(index.Error());
+                return Result<void>::Failure(index.Error());
             }
 
             if (index.Value() != NewDynamicParameterIndex) {
@@ -211,21 +215,25 @@ Result<bool> CopyDynamicParameter(const nodegraph::GraphReadView& view,
 
             if (auto copied = writer.CopyField(DynamicParameterValueField, reader.Value());
                 !copied) {
-                return Result<bool>::Failure(copied.Error());
+                return copied;
             }
 
-            // 이름을 적지 않은 노드면 새 이름을 쓴다.
-            auto names = reader.Value().Find(DynamicParameterNamesField);
-            if (!names || !names.Value()) {
-                return names ? Result<bool>::Success(false) : Result<bool>::Failure(names.Error());
+            Array<StringView> recorded(allocator);
+            if (auto read = reader.Value().ReadTextArray(DynamicParameterNamesField, recorded);
+                !read) {
+                return read;
             }
 
-            auto copied = writer.CopyField(DynamicParameterNamesField, reader.Value());
-            return copied ? Result<bool>::Success(true) : Result<bool>::Failure(copied.Error());
+            StringView names[DynamicParameterNameCount];
+            for (usize slot = 0; slot < DynamicParameterNameCount; ++slot) {
+                names[slot] = slot < recorded.Size() ? recorded[slot] : DynamicParameterNames[slot];
+            }
+
+            return writer.WriteTextArray(DynamicParameterNamesField, names);
         }
     }
 
-    return Result<bool>::Success(false);
+    return writer.WriteTextArray(DynamicParameterNamesField, DynamicParameterNames);
 }
 
 } // namespace
@@ -324,18 +332,11 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
 
     if (definition->type == DynamicParameterType) {
         // 시험 노드와 되돌리기 기준(ids null)은 문서를 보지 않는다.
-        auto copied = ids != nullptr ? CopyDynamicParameter(view, catalog_, allocator, writer)
-                                     : Result<bool>::Success(false);
-        if (!copied) {
-            return Result<void>::Failure(copied.Error());
-        }
-
-        if (!copied.Value()) {
-            if (auto written =
-                    writer.WriteTextArray(DynamicParameterNamesField, DynamicParameterNames);
-                !written) {
-                return written;
-            }
+        auto written = ids != nullptr ? WriteDynamicParameter(view, catalog_, allocator, writer)
+                                      : writer.WriteTextArray(DynamicParameterNamesField,
+                                                              DynamicParameterNames);
+        if (!written) {
+            return written;
         }
     }
 

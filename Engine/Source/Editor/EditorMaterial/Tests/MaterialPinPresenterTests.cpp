@@ -6,6 +6,12 @@
 #include "../Private/MaterialPinPresenter.h"
 
 #include <Localization/Text.h>
+#include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionCallProperties.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/GetAttributesProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/GetAttributesProperties.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/SetAttributesProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/SetAttributesProperties.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.h>
 #include <NodeGraph/GraphReadView.h>
@@ -376,6 +382,106 @@ TEST(MaterialPins_NodePinNames) {
     plain.direction = PinDirection::Output;
     editor::PresentMaterialPinName(plain, kept);
     CHECK(!kept.unnamed && kept.name.IsEmpty());
+}
+
+// 함수 호출 입력은 함수가 정한 이름에 타입을 붙이고 줄이지 않는다(UE GetInputNameWithType). 출력은
+// 이름 그대로다.
+TEST(MaterialPins_FunctionCallNames) {
+    PinBench bench;
+    REQUIRE(bench.ready);
+    struct Case {
+        StringView name;
+        FunctionInputType type;
+        StringView shown;
+    };
+
+    constexpr Case Cases[] = {
+        {"Coordinates", FunctionInputType::Vector2, "Coordinates (V2)"},
+        {"Input", FunctionInputType::Scalar, "Input (S)"},
+        {"Base Color", FunctionInputType::Vector3, "Base Color (V3)"},
+        {"Tint", FunctionInputType::Vector4, "Tint (V4)"},
+        {"Albedo", FunctionInputType::Texture2D, "Albedo (T2d)"},
+        {"Sky", FunctionInputType::TextureCube, "Sky (TCube)"},
+        {"Layers", FunctionInputType::Texture2DArray, "Layers (T2dArr)"},
+        {"Noise", FunctionInputType::Texture3D, "Noise (TVol)"},
+        {"Use", FunctionInputType::StaticBool, "Use (SB)"},
+        {"Attributes", FunctionInputType::MaterialAttributes, "Attributes (MA)"},
+        {"Video", FunctionInputType::TextureExternal, "Video (TExt)"},
+        {"On", FunctionInputType::Bool, "On (B)"},
+        {"Surface", FunctionInputType::Surface, "Surface (Stra)"},
+    };
+    constexpr uint64 InputIdHigh = 0x4d455031ull;
+    FunctionCallProperties properties(bench.env.allocator);
+    uint64 next = 0;
+    for (const Case& one : Cases) {
+        FunctionCallInput input;
+        input.id = Guid{InputIdHigh, ++next};
+        input.inputName = bench.env.Intern(one.name);
+        input.inputType = one.type;
+        REQUIRE(properties.inputs.TryPushBack(input));
+    }
+
+    FunctionCallOutput output;
+    output.id = Guid{InputIdHigh, ++next};
+    output.outputName = bench.env.Intern("Input");
+    REQUIRE(properties.outputs.TryPushBack(output));
+    const Guid id = bench.fixture.Add("Material.FunctionCall", bench.env.Save(properties));
+    const nodegraph::GraphNode* node = bench.fixture.Find(id);
+    REQUIRE(node != nullptr);
+    const nodegraph::GraphReadView view(bench.fixture.document, bench.env.registry);
+    nodegraph::PinList pins(bench.env.allocator);
+    REQUIRE(view.CollectPins(bench.fixture.Main(), *node, pins));
+    usize inputs = 0;
+    for (const PinDescriptor& pin : pins.View()) {
+        GraphPinPresentation out;
+        bench.pins.Present({*node, pin}, out);
+        CHECK(!out.unnamed);
+        if (pin.direction == PinDirection::Output) {
+            CHECK(out.name.IsEmpty() && pin.displayName == StringView("Input"));
+            continue;
+        }
+
+        REQUIRE(inputs < sizeof(Cases) / sizeof(Cases[0]));
+        CHECK(TextIs(out.name, Cases[inputs].shown));
+        ++inputs;
+    }
+
+    CHECK(inputs == sizeof(Cases) / sizeof(Cases[0]));
+}
+
+// 속성 표에 없는 속성의 핀은 빈칸이 되지 않는다(화면이 키를 보인다). 같은 노드의 이름 없는 결과
+// 핀은 빈칸이다.
+TEST(MaterialPins_UnknownAttributeKeepsKey) {
+    PinBench bench;
+    REQUIRE(bench.ready);
+    constexpr Guid UnknownAttribute{0x4d455032ull, 1};
+    GetAttributesProperties get(bench.env.allocator);
+    SetAttributesProperties set(bench.env.allocator);
+    REQUIRE(get.attributeGetTypes.TryPushBack(UnknownAttribute));
+    REQUIRE(set.attributeSetTypes.TryPushBack(UnknownAttribute));
+    const Guid nodes[] = {
+        bench.fixture.Add("Material.GetAttributes", bench.env.Save(get)),
+        bench.fixture.Add("Material.SetAttributes", bench.env.Save(set)),
+    };
+    const nodegraph::GraphReadView view(bench.fixture.document, bench.env.registry);
+    usize unknown = 0;
+    usize blank = 0;
+    for (const Guid& id : nodes) {
+        const nodegraph::GraphNode* node = bench.fixture.Find(id);
+        REQUIRE(node != nullptr);
+        nodegraph::PinList pins(bench.env.allocator);
+        REQUIRE(view.CollectPins(bench.fixture.Main(), *node, pins));
+        for (const PinDescriptor& pin : pins.View()) {
+            GraphPinPresentation out;
+            bench.pins.Present({*node, pin}, out);
+            const bool isResult = pin.key == bench.env.Intern("Result");
+            CHECK(out.unnamed == isResult);
+            blank += isResult ? 1 : 0;
+            unknown += pin.displayName.IsEmpty() && !isResult ? 1 : 0;
+        }
+    }
+
+    CHECK(unknown == 2 && blank == 1);
 }
 
 } // namespace material_pin_presenter_tests_file

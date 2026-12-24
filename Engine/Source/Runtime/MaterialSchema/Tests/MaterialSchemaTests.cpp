@@ -11,6 +11,8 @@
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <MaterialSchema/Nodes/Custom/CustomInput.generated.h>
 #include <MaterialSchema/Nodes/Math/OperatorInput.generated.h>
+#include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.h>
 #include <MaterialSchema/Nodes/Switches/SwitchInput.generated.h>
 #include <MaterialSchema/Nodes/Vectors/VectorsNodeEnums.h>
 #include <NodeGraph/NodePropertyReader.h>
@@ -21,6 +23,9 @@
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/GraphSemantic.h>
 #include <NodeGraph/NodeTypeRegistry.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/ObjectRegistry.h>
+#include <ObjectSerialization/StructRecord.h>
 #include <Serialization/Archive.h>
 #include <Serialization/Record.h>
 #include <TestSupport/Test.h>
@@ -1494,17 +1499,27 @@ TEST(MaterialNewNodeProperties_DynamicParameterNames) {
     nodegraph::SeededGraphIdSource ids(0x4e4e5035ull, Guid{0x4e4e50, 5});
     Allocator& allocator = node.env.allocator;
     const TypeSchema& schema = node.PropertiesOf(Type);
-    const auto first = [&](nodegraph::GraphIdSource* source) noexcept {
+    // 새 노드의 이름 넷이 expected와 같은지다.
+    const auto names = [&](nodegraph::GraphIdSource* source,
+                           const StringView(&expected)[4]) noexcept {
         bool written = false;
         const Array<uint8> bytes = node.Write(node.env.material, Type, source, written);
-        CHECK(written);
         auto reader = nodegraph::NodePropertyReader::Open(allocator, bytes.View(), schema);
-        Array<StringView> names(allocator);
-        String text(allocator);
-        CHECK(reader && reader.Value().ReadTextArray("paramNames", names) && names.Size() == 4 &&
-              text.TryAppend(names[0]));
-        return text;
+        Array<StringView> found(allocator);
+        if (!written || !reader || !reader.Value().ReadTextArray("paramNames", found) ||
+            found.Size() != 4) {
+            return false;
+        }
+
+        for (usize index = 0; index < 4; ++index) {
+            if (found[index] != expected[index]) {
+                return false;
+            }
+        }
+
+        return true;
     };
+    constexpr StringView Defaults[4] = {"Param1", "Param2", "Param3", "Param4"};
     const auto add = [&](Guid id, int64 index, StringView name) noexcept {
         const StringView names[] = {name, "G", "B", "A"};
         nodegraph::NodePropertyWriter writer(allocator, schema);
@@ -1514,16 +1529,70 @@ TEST(MaterialNewNodeProperties_DynamicParameterNames) {
         REQUIRE(bytes);
         REQUIRE(node.AddNode(id, Type, bytes.Value()));
     };
-    CHECK(first(&ids).View() == StringView("Param1"));
+    CHECK(names(&ids, Defaults));
 
-    // 번호가 다른 노드는 보지 않는다. 같은 번호가 여럿이면 앞의 것이다.
+    // 번호가 다른 노드는 보지 않는다. 같은 번호가 여럿이면 id가 앞선 것이다.
     add(Guid{2, 1}, 1, "Other");
-    CHECK(first(&ids).View() == StringView("Param1"));
+    CHECK(names(&ids, Defaults));
     add(Guid{2, 2}, 0, "Fade");
     add(Guid{2, 3}, 0, "Late");
-    CHECK(first(&ids).View() == StringView("Fade"));
+    constexpr StringView Copied[4] = {"Fade", "G", "B", "A"};
+    CHECK(names(&ids, Copied));
     // 시험 노드는 문서를 보지 않는다.
-    CHECK(first(nullptr).View() == StringView("Param1"));
+    CHECK(names(nullptr, Defaults));
+}
+
+// 옮겨 오는 노드의 기본값이 새 노드로 온다. 이름을 덜 적은 노드면 적은 것만 옮기고 나머지는 기본
+// 이름이다(빈 배열이면 모두 기본 이름).
+TEST(MaterialNewNodeProperties_DynamicParameterValueAndShortNames) {
+    constexpr StringView Type = "Material.DynamicParameter";
+    constexpr ContextId SavingContext{0x4e4e5037ull, 1};
+    constexpr LinearColor Value(0.25f, 0.5f, 0.75f, 2.0f);
+    constexpr usize RecordedCounts[] = {0, 1};
+    for (const usize recorded : RecordedCounts) {
+        NewNodeEnv node;
+        REQUIRE(node.ready);
+        nodegraph::SeededGraphIdSource ids(0x4e4e5036ull, Guid{0x4e4e50, 6});
+        Allocator& allocator = node.env.allocator;
+        TypeRegistry types(allocator);
+        ModuleRegistration modules(types, allocator);
+        REQUIRE(RegisterMaterialSchemaTypes(modules));
+        RegistryOptions options;
+        options.names = &node.env.names;
+        ObjectRegistry objects(allocator, types, SavingContext, options);
+        DynamicParameterProperties properties(allocator);
+        properties.defaultValue = Value;
+        for (usize index = 0; index < recorded; ++index) {
+            String name(allocator);
+            REQUIRE(name.TryAssign("Fade"));
+            REQUIRE(properties.paramNames.TryPushBack(Move(name)));
+        }
+
+        {
+            auto lease = types.AcquireValueType(GeneratedType<DynamicParameterProperties>::Id(),
+                                                TypeKind::Struct);
+            REQUIRE(lease);
+            auto saved = SaveStructRecord(allocator, objects, objects.OwnerAccess(), lease.Value(),
+                                          &properties);
+            REQUIRE(saved);
+            REQUIRE(node.AddNode(Guid{3, 1}, Type, saved.Value()));
+            bool written = false;
+            const Array<uint8> made = node.Write(node.env.material, Type, &ids, written);
+            REQUIRE(written);
+            DynamicParameterProperties loaded(allocator);
+            REQUIRE(LoadStructRecord(allocator, objects, objects.OwnerAccess(), made.View(),
+                                     lease.Value(), &loaded));
+            CHECK(loaded.defaultValue == Value);
+            REQUIRE(loaded.paramNames.Size() == 4);
+            CHECK(loaded.paramNames[0].View() ==
+                  (recorded == 0 ? StringView("Param1") : StringView("Fade")));
+            CHECK(loaded.paramNames[1].View() == StringView("Param2"));
+            CHECK(loaded.paramNames[3].View() == StringView("Param4"));
+        }
+
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+        CHECK(modules.Unregister());
+    }
 }
 
 // 식별 필드(Docs/Design/MaterialEditor MED23)는 엔진 노드 전부에서 맞는다: 식별자를 받아 쓴 새
