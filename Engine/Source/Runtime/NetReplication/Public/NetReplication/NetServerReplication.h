@@ -151,9 +151,10 @@ public:
     TryInitialize(const NetServerReplicationDesc& desc) noexcept;
 
     // 복제를 시작한다. 다음 BeginPass가 처음 상태를 읽는다. 실패하면 아무것도 바뀌지 않는다. 오류:
-    // 이미 등록한 객체가 있으면 AlreadyExists, 타입이 table에 없으면 NotFound, 없는 연결·그룹이나
-    // 너무 많은 subobject, 타입이 없거나 어긋난 subobject면 InvalidArgument, 자리가 없으면
-    // CapacityExceeded, NetStateCapture::Add의 오류.
+    // 이미 등록한 객체가 있으면 AlreadyExists, 객체나 빈 자리의 타입이 table에 없으면 NotFound,
+    // 없는 연결·그룹이나 너무 많은 subobject, 빈 자리에 타입이 없거나 NetBasePart::type이 객체의
+    // 타입과 다르면(table에 없는 것도) InvalidArgument, 자리가 없으면 CapacityExceeded,
+    // NetStateCapture::Add의 오류.
     //
     // 등록을 풀지 않은 채 회수된 다른 객체는 여기서 등록이 풀린다. 실패해도 그렇다. AddSubobject와
     // StopReplication도 같다.
@@ -213,6 +214,12 @@ public:
     // 조종하는 연결을 바꾼다. 그 연결에서 객체의 역할이 Controlling이 되고 Predicted 필드가 예측
     // 정밀도로 간다. 범위와 소유는 바뀌지 않는다. 0이면 없앤다. 오류는 SetOwner와 같다.
     ROCKS_NETREPLICATION_API Result<void> SetController(NetObjectId id, uint32 connection) noexcept;
+
+    // 등록할 때 정한 filter와 keepWhenOutOfScope를 바꾼다. 범위에서 나간 연결의 객체는
+    // keepWhenOutOfScope면 멈추고 아니면 없어진다. 멈춰 있던 것도 keepWhenOutOfScope를 끄면
+    // 없어진다. 오류: 옛 번호면 InvalidArgument.
+    ROCKS_NETREPLICATION_API Result<void> SetFilter(NetObjectId id, NetObjectFilter filter,
+                                                    bool keepWhenOutOfScope) noexcept;
 
     // 복제 그룹을 만든다. 오류는 NetGroupSet::TryAdd와 같다.
     //

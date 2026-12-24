@@ -396,6 +396,42 @@ TEST(NetReplication_KeptObjectsPauseOutOfScope) {
     CHECK((client.replication.ObjectCount() == 0 && server.replication.AwaitingReuse() == 0));
 }
 
+TEST(NetReplication_FilterChangesLimitTheScope) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide owner(types);
+    ClientSide other(types);
+    const uint32 mine = Connect(server);
+    const uint32 theirs = Connect(server);
+    auto root = server.Make<ReplicatedWriter>();
+    const NetObjectId id = Register(server, {.root = root.Handle(), .owner = mine});
+    server.Pass();
+    CHECK((Deliver(server, owner, mine) == 1 && Deliver(server, other, theirs) == 1));
+
+    // 소유자만 남는다. 같은 값은 아무것도 보내지 않는다.
+    REQUIRE(server.replication.SetFilter(id, NetObjectFilter::OwnerOnly, false));
+    REQUIRE(server.replication.SetFilter(id, NetObjectFilter::OwnerOnly, false));
+    CHECK(server.replication.RecordState(theirs, id) == NetRecordState::Destroying);
+    CHECK((Deliver(server, owner, mine) == 0 && Deliver(server, other, theirs) == 1));
+    CHECK((owner.host.destroyed == 0 && other.host.destroyed == 1));
+
+    // 다시 모두에게 가고, 남기기로 하면 나가도 멈추기만 한다.
+    REQUIRE(server.replication.SetFilter(id, NetObjectFilter::Always, true));
+    CHECK((Deliver(server, other, theirs) == 1 && other.host.spawned == 2));
+    REQUIRE(server.replication.SetFilter(id, NetObjectFilter::OwnerOnly, true));
+    CHECK(server.replication.RecordState(theirs, id) == NetRecordState::Paused);
+    CHECK((Deliver(server, other, theirs) == 0 && other.host.destroyed == 1));
+
+    // 멈춘 채로 남기기를 끄면 없어진다.
+    REQUIRE(server.replication.SetFilter(id, NetObjectFilter::OwnerOnly, false));
+    CHECK((Deliver(server, other, theirs) == 1 && other.host.destroyed == 2));
+    CHECK((server.replication.IsSettled(mine) && server.replication.IsSettled(theirs)));
+
+    server.replication.Unregister(id);
+    CHECK(ErrorOf(server.replication.SetFilter(id, NetObjectFilter::Always, false)) ==
+          ErrorCode::InvalidArgument);
+}
+
 TEST(NetReplication_StoppedObjectsStayOnClients) {
     ReplicationTypes types;
     ServerSide server(types);
@@ -792,6 +828,15 @@ TEST(NetReplication_EmptyBasePartsKeepTheOrder) {
         CHECK(Deliver(server, client, connection) == 1);
         CHECK(client.host.detached == 1 && client.host.destroyed == 0);
         CHECK(server.replication.IsSettled(connection) && server.replication.AwaitingReuse() == 0);
+
+        // 첫 패스 앞에 끝내도 빈 자리와 상관없이 남긴다. 아직 만들지 않은 연결에는 가지 않는다.
+        auto brief = server.Make<ReplicatedInventory>();
+        const NetObjectId early = Register(
+            server, {.root = brief.Handle(), .subobjects = Span<const NetBasePart>(subobjects, 1)});
+        server.replication.StopReplication(early, server.context);
+        server.Pass();
+        CHECK(Deliver(server, client, connection) == 0);
+        CHECK(client.host.spawned == 1 && server.replication.AwaitingReuse() == 0);
     }
 }
 

@@ -828,6 +828,29 @@ Result<void> NetServerReplication::SetGroupMember(NetGroupId group, uint32 conne
     return Result<void>::Success();
 }
 
+Result<void> NetServerReplication::SetFilter(NetObjectId id, NetObjectFilter filter,
+                                             bool keepWhenOutOfScope) noexcept {
+    RequireNotSending();
+    Slot* slot = SlotOf(id);
+    if (slot == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (slot->filter == filter && slot->keepWhenOutOfScope == keepWhenOutOfScope) {
+        return Result<void>::Success();
+    }
+
+    slot->filter = filter;
+    slot->keepWhenOutOfScope = keepWhenOutOfScope;
+    for (uint32 number = 1; number <= connections_.Size(); ++number) {
+        if (connections_[number - 1]) {
+            Rescope(number, id.Index(), false);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> NetServerReplication::SetObjectGroup(NetObjectId id, NetGroupId group) noexcept {
     RequireNotSending();
     Slot* slot = SlotOf(id);
