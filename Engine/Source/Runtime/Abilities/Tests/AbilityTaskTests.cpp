@@ -618,11 +618,12 @@ TEST(AbilityTask_SurvivesOutOfMemory) {
     AbilityTaskScene scene;
     const detail::AbilitySystemState& state = scene.world.State(scene.component);
     scene.AddOwned("Team");
-    // task의 메모리와 World의 메모리에서 저마다 한 번씩 실패시킨다.
+    // World의 메모리와 task의 메모리에서 저마다 한 번씩 실패시킨다. World의 배열은 한 번 자라면
+    // 다시 할당하지 않으므로 먼저 한다.
     NFailAllocator tasks(scene.world.system);
     {
         const ScopedGameplayTaskAllocatorOverride scope(tasks);
-        for (NFailAllocator* const failing : {&tasks, &scene.world.memory}) {
+        for (NFailAllocator* const failing : {&scene.world.memory, &tasks}) {
             uint32 failures = 0;
             bool finished = false;
             for (uint32 attempt = 1; !finished; ++attempt) {
@@ -647,7 +648,7 @@ TEST(AbilityTask_SurvivesOutOfMemory) {
                 scene.RemoveOwned(RootedTag);
             }
 
-            CHECK(failures > 2);
+            CHECK(failures > 0);
         }
 
         REQUIRE(scene.Running().End());

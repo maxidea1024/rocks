@@ -395,7 +395,7 @@ public abstract class TestsModule : ModuleRules
         // a tag dictionary and look for the abilities of a pawn in its player state. The preload tests load cooked effects with the cooked scene
         // support of the AI tests.
         ["Abilities"] = ["AbilitiesTestFixtures", "Ai", "AssetTestFixtures", "Collision", "Config", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "Input",
-            "InputActions", "WorldIntegration"],
+            "InputActions", "Physics", "WorldIntegration"],
         // The cue asset tests (AB6a) make cues with the effect test support and the elements of the fixture module.
         // The play tests (AB6b) read cooked cues with the cooked scene support of the AI tests. The element tests (AB6c) play cooked clips on the
         // deterministic audio engine and hand made Plume systems.
