@@ -106,6 +106,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::enableGameSound",
+      "id": "1cb6cddd6381467a803e75ccfadc6cb9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::TryoutPlaySettings::worldStreaming",
       "id": "98462da1dca041d38f956880d450538f",
       "aliases": [],
@@ -116,7 +123,7 @@
       "name": "rocks::editor::TryoutPreferences::enableGameSound",
       "id": "86bc7174e48e420fb1075b82f1ed527b",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "function",
@@ -209,7 +216,7 @@
       "name": "rocks::editor::TryoutPreferences",
       "id": "883dbc9f69294740962b501ee593ab37",
       "aliases": [],
-      "retired": false
+      "retired": true
     }
   ]
 }

@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Text/NamePool.h>
 #include <Engine/PendingWorkRegistry.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -250,6 +251,10 @@ inline constexpr char EngineStageStopped[] = "Engine.Stopped";
 struct EngineConfig {
     // 엔진 Registry(World보다 오래 사는 객체, 예: GameInstance)의 실행 문맥이다.
     ContextId context = {0x524f434b53454e47ull, 1};
+    // seed를 주지 않고 만든 World가 쓸 고정 난수 seed다(되풀이 실행 — 시험·replay). 맵을 옮겨 새로
+    // 만드는 World도 모두 같은 값으로 시작한다. World마다 다르게 하려면 WorldCreateDesc::seed를
+    // 준다. 비우면 World마다 OS 난수다.
+    Optional<uint64> worldSeed;
     // 엔진 이름 pool 한도다(Docs/Design/EngineRuntime 31.2절 — 엔진 Registry·모든 World가 함께 쓰고
     // entry는 엔진 종료까지 회수하지 않는다. 한도에 닿으면 새 이름 intern이 CapacityExceeded다).
     NamePoolConfig names;
@@ -337,6 +342,9 @@ struct EngineConfig {
 // 새 World 설정이다(WorldDesc에서 엔진이 정하는 실행 문맥을 뺀 것).
 struct WorldCreateDesc {
     StringView name;
+    // World 난수 seed다(WorldDesc::seed). 비우면 EngineConfig::worldSeed, 그것도 없으면 OS
+    // 난수다.
+    Optional<uint64> seed;
     TimeStepPolicy timeStep;
     // World 객체 Registry 설정이다. names가 null이면 엔진 이름 pool을 쓴다(31.2절).
     RegistryOptions objects;

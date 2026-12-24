@@ -255,6 +255,11 @@ public:
     // 시점). VM이 스스로 고르는 진입(재개·전달·대기 일치·reload 재시작)의 admission이 instance
     // 마커와 함께 본다. 기본 구현은 거짓이다(파괴 지연이 없는 host).
     virtual bool IsPendingDestroy(uint64 handle) noexcept;
+    // handle 객체의 Random stream seed다(SL 6.3절). 0은 instance 없이 도는 실행(최상위 함수)의
+    // session stream이다. 객체마다 처음 Random을 쓸 때 한 번 묻는다. 같은 실행을 되풀이하면 같은
+    // 값을 돌려줘야 한다(주소·시각에서 만들지 않는다). 사용자 코드를 부르지 않는다. 기본 구현은
+    // handle 값이다.
+    virtual uint64 RandomSeed(uint64 handle) noexcept;
     // 스크립트가 handle(0이 아님)을 있음으로 읽는지다(ScriptRuntime 12장 15절 b2-D7): 살아 있고,
     // 파괴 대기가 아니거나 파괴 대기인 viewer(실행 조각의 instance handle — 없으면 0)와 같은 수명
     // 묶음(host가 정한다)이다. 기본 구현은 IsAlive다(파괴 지연이 없는 host). lease를 쥐지 않는
