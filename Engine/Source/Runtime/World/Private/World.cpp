@@ -41,6 +41,27 @@ RegistryOptions WorldRegistryOptions(const WorldDesc& desc, const void* creation
     return options;
 }
 
+// 목록에 없는 필수 의존을 하나씩 알린다. 다른 모듈의 Subsystem인데 export 키를 선언하지 않으면
+// Modular에서 키가 달라 목록에 있어도 찾지 못한다(Docs/Design/BuildTargets 3.8절 BS8e).
+void LogUnlistedDependencies(StringView world, Span<const WorldSubsystemType> types) noexcept {
+    for (const WorldSubsystemType& type : types) {
+        for (const SubsystemKey dependency : type.dependencies) {
+            bool listed = false;
+            for (const WorldSubsystemType& candidate : types) {
+                listed = listed || candidate.key == dependency;
+            }
+
+            if (!listed) {
+                Log::Error(LogWorld,
+                           "World {World} cannot start: subsystem {Subsystem} requires a subsystem "
+                           "that is not in the list. If another module offers it, its header must "
+                           "declare ROCKS_DECLARE_NATIVE_TYPE_KEY",
+                           world, type.name);
+            }
+        }
+    }
+}
+
 } // namespace
 
 Result<void> TickSettings::Validate(const TickSettings& settings) noexcept {
@@ -535,6 +556,7 @@ Result<void> World::Initialize() noexcept {
     }
 
     if (!initialized) {
+        LogUnlistedDependencies(name_.View(), subsystemTypes_);
         // 그동안 Spawn된 Actor와 Level을 정리하고 Created로 되돌린다. Subsystem Tick 함수는
         // 초기화 중 등록할 수 없지만 표를 함께 비운다(16.8절 ERD195).
         UnregisterSubsystemTickFunctions();

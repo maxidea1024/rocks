@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/TypeKey.h>
 #include <World/Debug/LineBatcher.h>
 #include <World/World.h>
 
@@ -79,4 +80,6 @@ private:
 
 } // namespace rocks
 
+// WorldIntegration의 장면 그리기가 GetSubsystem<LineBatchSubsystem>()로 찾으므로 모듈 사이에 같은
+// 키를 export한다(World/Subsystem.h SubsystemKeyOf).
 ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::LineBatchSubsystem, ROCKS_WORLD_API)
