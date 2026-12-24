@@ -1,5 +1,6 @@
 #include "AbilityGrantPreloadTestSupport.h"
 
+#include <Abilities/AbilityInputStart.h>
 #include <Abilities/EffectGrantedTags.generated.h>
 #include <Abilities/EffectGrantedTags.h>
 #include <Base/InitializerList.h>
@@ -55,6 +56,27 @@ TEST(AbilityGrantPreload_WaitsForTheAsset) {
     REQUIRE(second);
     CHECK(scene.journal.Took("can1 Activated1 activate1 granted2 Granted2"));
     CHECK(abilities.AbilityData(second.Value()) == abilities.AbilityData(ability));
+}
+
+// 읽는 동안 누르고 있으면 다 읽은 뒤에 시작한다.
+TEST(AbilityGrantPreload_HeldInputStartsWhenRead) {
+    GrantPreloadScene scene;
+    scene.assets.EditDefinition(scene.assets.Definition()).inputStart =
+        AbilityInputStart::WhileHeld;
+    scene.Publish();
+    const ObjectHandle component = scene.world.MakeWith<TestVitalsSet>();
+    AbilitySystemComponent& abilities = scene.world.Abilities(component);
+    scene.Record(component);
+    const tags::TagId tag = scene.world.Tag("Input.Dash");
+    REQUIRE(abilities.GiveAbility(scene.Ability(PreloadScene::Id(1)), 1.0f, {.inputTag = tag}));
+    REQUIRE(abilities.PressInput(tag));
+    CHECK(scene.journal.Took("Failed1NotReady"));
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.journal.Took(""));
+    scene.Settle();
+    CHECK(scene.journal.Took("granted1 Granted1"));
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.journal.Took("can1 can1 Activated1 activate1"));
 }
 
 TEST(AbilityGrantPreload_RefusesWrongReferences) {

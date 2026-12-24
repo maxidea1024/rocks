@@ -61,9 +61,11 @@ Result<void> AbilitySystemState::ListForInput() noexcept {
     return listed;
 }
 
-void AbilitySystemState::TickInput() noexcept {
+void AbilitySystemState::TickInput(bool paused) noexcept {
     input_.ReleaseSilent();
-    abilities_.RetryHeldInputs();
+    if (!paused) {
+        abilities_.RetryHeldInputs();
+    }
 }
 
 bool AbilitySystemState::KeepsInputTick() noexcept {

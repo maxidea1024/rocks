@@ -1,6 +1,7 @@
 #include "AbilityInputBinder.h"
 
 #include "AbilitySystemState.h"
+#include "AbilityWorldState.h"
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilitySystemComponent.h>
@@ -42,6 +43,8 @@ Result<void> AbilityInputBinder::Bind(ObjectHandle input, AssetId map,
                                       AbilityTemplateLease&& lease) noexcept {
     // 앞의 것을 풀며 부른 게임 코드가 컴포넌트를 World에서 뺄 수 있다.
     const SharedPtr<AbilitySystemState> hold = owner_.SharedFromThis();
+    Unbind();
+    // 그 게임 코드가 새로 이었으면 나중에 끝나는 이쪽이 이긴다. 새것은 아직 누른 것이 없다.
     Unbind();
     if (closed_) {
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -91,61 +94,79 @@ void AbilityInputBinder::OnRead(const SharedPtr<Link>& link, ErrorCode error) no
         return;
     }
 
-    const SharedPtr<const AbilityTemplateSet> map = link->lease.Templates();
-    World& world = owner_.Component().GetWorld();
-    if (!world.Resolve<InputComponent>(link->input)) {
+    if (!owner_.Component().GetWorld().Resolve<InputComponent>(link->input)) {
         // 읽는 동안 플레이어가 Pawn을 떠났다.
         link_.Reset();
         return;
     }
 
-    auto bound = world.With<InputComponent>(link->input, [&](InputComponent& input) noexcept {
-        return BindEntries(link, *map, input);
-    });
+    const SharedPtr<const AbilityTemplateSet> map = link->lease.Templates();
+    const Span<const AbilityInputTemplate> inputs = map->Inputs();
+    auto bound = link->entries.TryReserve(inputs.Size());
+    if (bound) {
+        for (const AbilityInputTemplate& input : inputs) {
+            // 자리는 위에서 잡았다.
+            (void)link->entries.TryPushBack(Entry{.tag = input.tag});
+        }
+
+        bound = BindEntries(link);
+    }
+
     if (!bound) {
         link_.Reset();
-        RemoveBindings(*link);
         Report("can't bind", link->map, bound.Error());
     }
 }
 
-Result<void> AbilityInputBinder::BindEntries(const SharedPtr<Link>& link,
-                                             const AbilityTemplateSet& map,
-                                             InputComponent& input) noexcept {
-    const Span<const AbilityInputTemplate> entries = map.Inputs();
-    if (auto reserved = link->entries.TryReserve(entries.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (usize index = 0; index < entries.Size(); ++index) {
-        auto callback = input::InputActionBindings::Callback::TryCreate(
-            *allocator_,
-            [weakState = WeakPtr<AbilitySystemState>(owner_.SharedFromThis()),
-             weakLink = WeakPtr<Link>(link), index](const input::ActionEventData& data) noexcept {
-                const SharedPtr<AbilitySystemState> state = weakState.Lock();
-                const SharedPtr<Link> live = weakLink.Lock();
-                if (state && live) {
-                    state->Input().OnAction(live, index, data);
+Result<void> AbilityInputBinder::BindEntries(const SharedPtr<Link>& link) noexcept {
+    auto bound = owner_.Component().GetWorld().With<InputComponent>(
+        link->input, [&](InputComponent& input) noexcept -> Result<void> {
+            for (usize index = 0; index < link->entries.Size(); ++index) {
+                const auto binding = BindEntry(link, index, input);
+                if (!binding) {
+                    return Result<void>::Failure(binding.Error());
                 }
-            });
-        if (!callback) {
-            return Result<void>::Failure(callback.Error());
-        }
 
-        const auto binding =
-            input.Bindings().BindAction(entries[index].action, AllEvents, Move(callback.Value()));
-        if (!binding) {
-            return Result<void>::Failure(binding.Error());
-        }
+                link->entries[index].binding = binding.Value();
+            }
 
-        // 자리는 위에서 잡았다.
-        (void)link->entries.TryPushBack(Entry{binding.Value(), entries[index].tag});
+            return Result<void>::Success();
+        });
+    if (!bound) {
+        RemoveBindings(*link);
     }
 
-    return Result<void>::Success();
+    return bound;
 }
 
-void AbilityInputBinder::RemoveBindings(const Link& link) noexcept {
+Result<input::ActionBindingHandle> AbilityInputBinder::BindEntry(const SharedPtr<Link>& link,
+                                                                 usize index,
+                                                                 InputComponent& input) noexcept {
+    auto callback = input::InputActionBindings::Callback::TryCreate(
+        *allocator_,
+        [weakState = WeakPtr<AbilitySystemState>(owner_.SharedFromThis()),
+         weakLink = WeakPtr<Link>(link), index](const input::ActionEventData& data) noexcept {
+            const SharedPtr<AbilitySystemState> state = weakState.Lock();
+            const SharedPtr<Link> live = weakLink.Lock();
+            if (state && live) {
+                state->Input().OnAction(live, index, data);
+            }
+        });
+    if (!callback) {
+        return Result<input::ActionBindingHandle>::Failure(callback.Error());
+    }
+
+    return input.Bindings().BindAction(link->lease.Templates()->Inputs()[index].action, AllEvents,
+                                       Move(callback.Value()));
+}
+
+void AbilityInputBinder::ForgetBindings(Link& link) noexcept {
+    for (Entry& entry : link.entries) {
+        entry.binding = {};
+    }
+}
+
+void AbilityInputBinder::RemoveBindings(Link& link) noexcept {
     if (link.entries.IsEmpty()) {
         return;
     }
@@ -157,6 +178,7 @@ void AbilityInputBinder::RemoveBindings(const Link& link) noexcept {
                 input.Bindings().RemoveBinding(entry.binding);
             }
         });
+    ForgetBindings(link);
 }
 
 void AbilityInputBinder::Unbind() noexcept {
@@ -182,7 +204,24 @@ void AbilityInputBinder::Close() noexcept {
 }
 
 uint32 AbilityInputBinder::RemapHandles(ActorRegenerationRemap remap, void* user) noexcept {
-    return link_ ? RemapRegenerationHandle(link_->input, remap, user) : 0;
+    const SharedPtr<Link> link = link_;
+    if (!link) {
+        return 0;
+    }
+
+    const uint32 changed = RemapRegenerationHandle(link->input, remap, user);
+    // 아직 읽고 있으면 다 읽은 뒤에 새것에 건다.
+    if (changed == 0 || link->entries.IsEmpty()) {
+        return changed;
+    }
+
+    // 앞의 바인딩은 옛 컴포넌트와 함께 사라졌다. 그 번호를 새 컴포넌트에 쓰면 남의 것을 푼다.
+    ForgetBindings(*link);
+    if (auto bound = BindEntries(link); !bound) {
+        Report("can't bind again", link->map, bound.Error());
+    }
+
+    return changed;
 }
 
 // --- 이벤트 ---
@@ -196,13 +235,25 @@ void AbilityInputBinder::OnAction(const SharedPtr<Link>& link, usize index,
 
     Entry& entry = link->entries[index];
     entry.heard = true;
+    const bool starts = input::HasAnyEvent(data.events, ActionEvent::Started);
+    if (starts && entry.held) {
+        // 듣지 못한 사이에 끝났던 것이다.
+        entry.started = false;
+        Release(entry);
+        if (link_.Get() != link.Get()) {
+            return;
+        }
+    }
+
     if (input::HasAnyEvent(data.events, EndingEvents)) {
         entry.started = false;
         Release(entry);
         return;
     }
 
-    if (input::HasAnyEvent(data.events, ActionEvent::Started)) {
+    if (starts && IsAroundPause()) {
+        entry.started = false;
+    } else if (starts) {
         const auto listed = owner_.ListForInput();
         if (!listed) {
             Report("can't follow an action of", link->map, listed.Error());
@@ -222,6 +273,11 @@ void AbilityInputBinder::OnAction(const SharedPtr<Link>& link, usize index,
         entry.started = false;
         Report("can't press an input of", link->map, pressed.Error());
     }
+}
+
+bool AbilityInputBinder::IsAroundPause() const noexcept {
+    const AbilityWorldState* const world = owner_.WorldState();
+    return owner_.Component().GetWorld().IsFramePaused() || (world != nullptr && world->wasPaused);
 }
 
 void AbilityInputBinder::Release(Entry& entry) noexcept {

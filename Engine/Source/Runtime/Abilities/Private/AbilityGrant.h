@@ -114,6 +114,8 @@ struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
     bool inputPressed = false;
     // inputPressed가 바뀌었는데 아직 시작하거나 알리지 않았다.
     bool inputChanged = false;
+    // 마지막 시작이 오류로 끝났고 그것을 이미 남겼다.
+    bool startFailed = false;
     // 목록에서 빠졌다.
     bool gone = false;
 };

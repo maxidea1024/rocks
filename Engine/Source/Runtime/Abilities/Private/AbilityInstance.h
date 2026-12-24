@@ -44,6 +44,8 @@ struct AbilityInstance : EnableSharedFromThis<AbilityInstance> {
     bool announced = false;
     bool cancelled = false;
     bool cancelable = true;
+    // 능력이 마지막에 들은 입력이다. 시작할 때는 그때 눌려 있는지다(6.7절).
+    bool heardPress = false;
     // ownedTags와 blockAbilities를 걸어 두었다.
     bool holdsTags = false;
     bool holdsBlocks = false;

@@ -40,13 +40,13 @@ AssetManager* FindAbilityAssets(World& world) noexcept {
 }
 
 // 입력이 눌려 있는 컴포넌트마다 한 번씩 처리한다.
-void TickAbilityInputs(detail::AbilityWorldState& state) noexcept {
+void TickAbilityInputs(detail::AbilityWorldState& state, bool paused) noexcept {
     // 하는 동안 새로 눌린 것은 다음 프레임부터 본다.
     Array<WeakPtr<detail::AbilitySystemState>>& users = state.inputUsers;
     const usize count = users.Size();
     for (usize index = 0; index < count; ++index) {
         if (const SharedPtr<detail::AbilitySystemState> user = users[index].Lock()) {
-            user->TickInput();
+            user->TickInput(paused);
         }
     }
 
@@ -164,7 +164,12 @@ void AbilityWorldSubsystem::ClearCueSink(const IAbilityCueSink& sink) noexcept {
 }
 
 void AbilityWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {
-    (void)context;
+    state_->wasPaused = context.paused;
+    if (context.paused) {
+        TickAbilityInputs(*state_, true);
+        return;
+    }
+
     const double limit = world.Clock().GameTimeSeconds();
     detail::EffectSchedule::Item item;
     // 일을 하는 동안 새로 생긴 일도 지난 시각이면 이번에 한다. 그런 일은 언제나 1ms 넘게 뒤라
@@ -178,7 +183,7 @@ void AbilityWorldSubsystem::OnTick(World& world, const TickContext& context) noe
 
     state_->itemTime.Reset();
     // 이번 프레임에 끝난 재사용 대기가 이미 풀렸다.
-    TickAbilityInputs(*state_);
+    TickAbilityInputs(*state_, false);
 }
 
 } // namespace rocks

@@ -280,6 +280,135 @@ TEST(AbilityInput_ReleaseInsideAPress) {
     scene.probe.hook.Reset();
 }
 
+// 앞의 능력이 신호를 받고 입력을 되돌리면 뒤의 능력은 아무것도 듣지 않는다. 누름을 듣지 못한
+// 능력이 뗌만 듣지 않는다.
+TEST(AbilityInput_SignalsStayPaired) {
+    InputScene scene;
+    const AbilityHandle first = scene.Listen(PrimaryTag);
+    const AbilityHandle second = scene.Listen(PrimaryTag);
+    REQUIRE(scene.Started(first) && scene.Started(second));
+    scene.journal.Clear();
+    TestAbilityCall undone = TestAbilityCall::InputPressed;
+    scene.OnCall([&](TestAbilityCall call, TestAbility& ability) noexcept {
+        if (call == undone && ability.GrantHandle() == first) {
+            CHECK(call == TestAbilityCall::InputPressed ? scene.Release(PrimaryTag)
+                                                        : scene.Press(PrimaryTag));
+        }
+    });
+    REQUIRE(scene.Press(PrimaryTag));
+    CHECK(scene.journal.Took("press1 release1"));
+    undone = TestAbilityCall::End;
+    REQUIRE(scene.Press(PrimaryTag));
+    CHECK(scene.journal.Took("press1 press2"));
+    undone = TestAbilityCall::InputReleased;
+    REQUIRE(scene.Release(PrimaryTag));
+    CHECK(scene.journal.Took("release1 press1") && scene.Object(second).IsInputHeld());
+    scene.probe.hook.Reset();
+}
+
+// 함께 도는 것 하나가 신호 안에서 뗐다 다시 눌러도 나머지는 한 번만 듣는다.
+TEST(AbilityInput_ExecutionsStayPaired) {
+    InputScene scene;
+    const ObjectHandle definition = scene.Definition();
+    scene.Edit(definition).instancing = AbilityInstancing::PerExecution;
+    const AbilityHandle ability = scene.GiveListening(definition, PrimaryTag);
+    REQUIRE(scene.Started(ability) && scene.Started(ability));
+    scene.journal.Clear();
+    bool again = true;
+    scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+        if (call == TestAbilityCall::InputPressed && again) {
+            again = false;
+            CHECK(scene.Release(PrimaryTag) && scene.Press(PrimaryTag));
+        }
+    });
+    REQUIRE(scene.Press(PrimaryTag));
+    CHECK(scene.journal.Took("press1 release1 press1 press1"));
+    REQUIRE(scene.Release(PrimaryTag));
+    CHECK(scene.journal.Took("release1 release1"));
+    scene.probe.hook.Reset();
+}
+
+// 누른 채 시작한 능력은 누름을 들은 것이다.
+TEST(AbilityInput_StartedWhileHeldHearsOnlyTheRelease) {
+    InputScene scene;
+    const AbilityHandle ability = scene.Listen(PrimaryTag, AbilityInputStart::Never);
+    REQUIRE(scene.Press(PrimaryTag) && scene.Started(ability));
+    CHECK(scene.Object(ability).IsInputHeld());
+    scene.journal.Clear();
+    REQUIRE(scene.Release(PrimaryTag) && scene.Press(PrimaryTag));
+    CHECK(scene.journal.Took("release1 press1"));
+}
+
+// 한 번만 해 보는 능력은 미룬 시작을 할 때 이미 뗐어도 시작한다.
+TEST(AbilityInput_WaitingPressStartsAfterTheRelease) {
+    InputScene scene;
+    const AbilityHandle ability = scene.Listen(PrimaryTag);
+    bool taps = true;
+    scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+        if (call == TestAbilityCall::End && taps) {
+            taps = false;
+            CHECK(scene.Press(PrimaryTag) && scene.Release(PrimaryTag));
+        }
+    });
+    REQUIRE(scene.Started(ability));
+    scene.journal.Clear();
+    REQUIRE(scene.Object(ability).End());
+    CHECK(scene.journal.Took("end1 Ended1 can1 Activated1 activate1"));
+    CHECK(!scene.Object(ability).IsInputHeld());
+    REQUIRE(scene.Press(PrimaryTag));
+    CHECK(scene.journal.Took("press1"));
+    scene.probe.hook.Reset();
+}
+
+// 비용을 셈할 메모리가 없다. 프레임마다 Error를 쏟지 않고, 되면 시작한다.
+TEST(AbilityInput_FailedRetryIsReportedOnce) {
+    InputScene scene;
+    AbilityLogs logs;
+    const ObjectHandle definition = scene.Definition();
+    scene.Edit(definition).inputStart = AbilityInputStart::WhileHeld;
+    const ObjectHandle cost = scene.assets.Effect();
+    (void)scene.assets.Modifier(cost, "mana", AttributeOp::Add, scene.assets.Leveled(cost, -1.0f));
+    scene.assets.SetCost(definition, cost);
+    const AbilityHandle ability = scene.GiveListening(definition, PrimaryTag);
+    scene.probe.allows = false;
+    REQUIRE(scene.Press(PrimaryTag));
+    scene.probe.allows = true;
+    scene.journal.Clear();
+    scene.world.memory.FailFromAttempt(1);
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        CHECK(scene.world.Frame());
+        CHECK(!scene.IsActive(ability) && logs.Took(frame == 0 ? 1 : 0));
+    }
+
+    scene.world.memory.DisableFailure();
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.IsActive(ability) && logs.Took(0));
+}
+
+// 여럿이 함께 누르고 있어도 저마다 되풀이하고, 하나가 떠나도 나머지는 이어진다.
+TEST(AbilityInput_ComponentsRepeatIndependently) {
+    InputScene scene;
+    const ObjectHandle definition = scene.Definition();
+    scene.Edit(definition).inputStart = AbilityInputStart::WhileHeld;
+    REQUIRE(scene.assets.AddParameter(definition, "endsAtOnce", PropertyBagPropertyType::Bool)
+                .SetBool("endsAtOnce", true));
+    (void)scene.GiveListening(definition, PrimaryTag);
+    const ObjectHandle other = scene.world.Give(scene.world.Spawn());
+    REQUIRE(scene.world.Frame());
+    const tags::TagId tag = scene.world.Tag(PrimaryTag);
+    REQUIRE(
+        scene.world.Abilities(other).GiveAbility(scene.Built(definition), 1.0f, {.inputTag = tag}));
+    REQUIRE(scene.world.Abilities(other).PressInput(tag) && scene.Press(PrimaryTag));
+    scene.journal.Clear();
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.journal.Took("can1 can1 activate1 end1 can1 can1 Activated1 activate1 end1 "
+                             "Ended1"));
+    REQUIRE(scene.world.world->DestroyComponent(other) && scene.world.world->Settle());
+    scene.journal.Clear();
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.journal.Took("can1 can1 Activated1 activate1 end1 Ended1"));
+}
+
 // 미룬 시작을 할 때 이미 뗐으면 WhileHeld는 시작하지 않는다.
 TEST(AbilityInput_WaitingStartNeedsTheInput) {
     InputScene scene;

@@ -91,6 +91,11 @@ public:
     }
 
     // 플레이어의 입력에 이은 것이다(6.7절).
+    // World를 떠났으면 null이다.
+    const AbilityWorldState* WorldState() const noexcept {
+        return world_.Get();
+    }
+
     AbilityInputBinder& Input() noexcept {
         return input_;
     }
@@ -135,9 +140,9 @@ public:
     // 않는다. 오류: 능력을 쓰지 못하는 World면 NotReady, 할당 실패.
     Result<void> ListForInput() noexcept;
 
-    // 이벤트가 끊긴 입력을 떼고, 누르고 있는 동안 되풀이하는 능력을 다시 시작해 본다. 게임 코드를
-    // 부른다.
-    void TickInput() noexcept;
+    // 이벤트가 끊긴 입력을 떼고, World가 멈추지 않았으면 누르고 있는 동안 되풀이하는 능력을 다시
+    // 시작해 본다. 게임 코드를 부른다.
+    void TickInput(bool paused) noexcept;
 
     // TickInput을 계속 불러야 하는지다. 거짓이면 ListForInput을 다시 부를 때까지 부르지 않는다.
     bool KeepsInputTick() noexcept;

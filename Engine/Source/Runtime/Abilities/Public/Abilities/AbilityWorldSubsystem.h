@@ -52,6 +52,11 @@ public:
         return true;
     }
 
+    // 멈춘 동안에는 끊긴 입력만 뗀다(6.7절).
+    bool TickWhenPaused() const noexcept override {
+        return true;
+    }
+
     void OnTick(World& world, const TickContext& context) noexcept override;
 
     // --- 효과 사본 ---

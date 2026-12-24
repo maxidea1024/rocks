@@ -116,6 +116,7 @@ Result<uint32> AbilityList::ActivateByTags(const tags::TagIdSet& tags) noexcept 
 bool AbilityList::StartAndReport(const SharedPtr<AbilityGrant>& grant,
                                  const StartRequest& request) noexcept {
     const auto activated = Start(grant, request);
+    grant->startFailed = !activated;
     if (!activated && !grant->gone && !grant->IsLeaving()) {
         ReportGrant(*grant, ErrorCodeName(activated.Error()));
     }
@@ -446,6 +447,7 @@ Result<AbilityActivation> AbilityList::Run(const SharedPtr<AbilityGrant>& grant,
 
     instance->phase = Phase::Running;
     instance->commits = true;
+    instance->heardPress = grant->inputPressed;
     const AbilityActivationContext context{HandleOf(*grant), request.event};
     if (!Call(*instance, [&](Ability& ability) noexcept { ability.OnActivate(context); })) {
         EndNow(instance, true);

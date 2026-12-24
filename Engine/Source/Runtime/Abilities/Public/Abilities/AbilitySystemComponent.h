@@ -580,8 +580,9 @@ public:
 
     // inputMap의 액션을 input에 잇는다(UE BindAbilityActivationToInputComponent). 표를 다 읽은 뒤에
     // 잇는다. 읽거나 잇지 못하면 Error를 남긴다. 이을 때 이미 누르고 있던 액션은 다시 눌러야
-    // 듣는다. 한 번에 하나만 이으므로 앞의 이음은 푼다. 위의 층이 막거나 input이 사라져 이벤트가
-    // 끊기면 뗀 것으로 한다. 오류: NotReady, inputMap을 고르지 않았으면 NotFound, 다른 World의
+    // 듣는다. 멈춤을 풀 때 누르고 있던 것도 그렇다. 한 번에 하나만 이으므로 앞의 이음은 푼다. 뒤에
+    // 실패해도 그렇다. 위의 층이 막거나 input이 사라져 World의 프레임 하나 동안 이벤트가 끊기면 뗀
+    // 것으로 한다. 오류: NotReady, inputMap을 고르지 않았으면 NotFound, 다른 World의
     // 것이면 InvalidArgument, 계산 안이면 Busy, AbilityWorldSubsystem::Preload의 오류, 할당 실패.
     //
     // 사용 예:

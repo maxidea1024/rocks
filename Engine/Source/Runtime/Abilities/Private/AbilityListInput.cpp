@@ -11,6 +11,7 @@
 //
 // 눌림이 바뀌면 관계된 능력에 할 일을 모두 적은 뒤 받은 순서로 한다. 하는 가운데 게임 코드가 또
 // 누르거나 떼면 안쪽이 그때까지 남은 일을 새 상태로 마저 하고, 바깥은 할 일이 없음을 보고 그만둔다.
+// 도는 능력은 마지막에 들은 것과 지금이 다를 때만 듣는다. 그래서 누름과 뗌은 언제나 번갈아 온다.
 namespace rocks::detail {
 
 Result<void> AbilityList::CheckInputTag(tags::TagId tag) const noexcept {
@@ -94,13 +95,13 @@ bool AbilityList::StartsOnPress(const AbilityGrant& grant) noexcept {
 }
 
 void AbilityList::SignalInput(const SharedPtr<AbilityGrant>& grant) noexcept {
-    const bool pressed = grant->inputPressed;
     const auto tell = [&](const SharedPtr<AbilityInstance>& instance) noexcept {
-        // 앞의 객체가 입력을 또 바꿨으면 안쪽이 모두에게 알렸다.
-        if (instance->phase != Phase::Running || grant->inputPressed != pressed) {
+        const bool pressed = grant->inputPressed;
+        if (instance->phase != Phase::Running || instance->heardPress == pressed) {
             return;
         }
 
+        instance->heardPress = pressed;
         const Using use(instance);
         (void)Call(*instance, [pressed](Ability& ability) noexcept {
             if (pressed) {
@@ -145,7 +146,8 @@ void AbilityList::RetryHeldInputs() noexcept {
             AbilityActivationReasons reasons(*allocator_);
             const auto checked =
                 CheckConditions(*grant, {AbilityStartCause::Input}, reasons, false);
-            if (checked && checked.Value() != AbilityFailure::None) {
+            // 오류는 아래의 시작이 한 번 남긴다.
+            if (checked ? checked.Value() != AbilityFailure::None : grant->startFailed) {
                 continue;
             }
         }

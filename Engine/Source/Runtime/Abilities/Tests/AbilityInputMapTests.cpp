@@ -11,11 +11,15 @@
 #include <Input/InputState.h>
 #include <Input/InputTypes.h>
 #include <InputActions/ActionEvalContext.h>
+#include <InputActions/ActionEvent.h>
+#include <InputActions/ActionEventData.h>
+#include <InputActions/InputActionBindings.h>
 #include <InputActions/InputActionData.h>
 #include <InputActions/InputBinding.h>
 #include <InputActions/InputContextBundle.h>
 #include <InputActions/InputTrigger.h>
 #include <InputActions/PlayerActionInput.h>
+#include <Object/SoftObjectRef.h>
 
 // 능력 입력 표와, 그 표로 플레이어의 입력을 잇는 일이다(Docs/Design/Abilities 6.7절).
 namespace rocks::test {
@@ -38,6 +42,19 @@ constexpr StringView DashTag = "Input.Dash";
 // 매니페스트에 없는 에셋이다.
 constexpr uint64 MissingPackage = 0x3f;
 constexpr uint64 ContextIdHigh = 0x4142494e;
+// 표의 항목 수다.
+constexpr usize EntryCount = 2;
+
+// 다시 만들어진 객체 하나다.
+struct Regenerated {
+    static ObjectHandle Find(void* user, ObjectHandle old) noexcept {
+        const Regenerated& moved = *static_cast<const Regenerated*>(user);
+        return old == moved.from ? moved.to : old;
+    }
+
+    ObjectHandle from;
+    ObjectHandle to;
+};
 
 // 플레이어 하나의 입력이다. Space가 첫 액션, F가 둘째 액션이다.
 struct PlayerRig {
@@ -75,8 +92,8 @@ struct PlayerRig {
     // 한 프레임의 입력을 bindings에 전달한다. null이면 위의 층이 막은 것이다.
     void Frame(input::InputActionBindings* bindings, Span<const InputEvent> events = {}) noexcept {
         state.BeginFrame(events);
-        CHECK(actions.Evaluate(state,
-                               input::ActionEvalContext{FrameSeconds, 1.0, false, 0.0f, false, 0}));
+        CHECK(actions.Evaluate(
+            state, input::ActionEvalContext{.deltaSeconds = FrameSeconds, .paused = paused}));
         if (bindings != nullptr) {
             bindings->Dispatch(actions);
         }
@@ -90,6 +107,8 @@ struct PlayerRig {
     input::InputState state;
     input::PlayerActionInput actions;
     input::InputContextBundle bundle;
+    // World와 함께 멈춘다. 액션은 멈춘 동안 평가되지 않는다.
+    bool paused = false;
 };
 
 // 액션 둘(패키지 1, 2)을 PrimaryTag와 DashTag에 잇는 표(패키지 3)가 있는 Pawn이다.
@@ -150,6 +169,16 @@ struct BindingScene : GrantPreloadScene {
         player.Frame(reachesLayer ? &world.Get<InputComponent>(layer).Bindings() : nullptr,
                      Span<const InputEvent>(events.begin(), events.size()));
         CHECK(world.Frame());
+    }
+
+    void SetPaused(bool paused) noexcept {
+        world.world->SetPaused(paused);
+        player.paused = paused;
+    }
+
+    // layer에 걸린 바인딩의 수다.
+    usize BindingCount() noexcept {
+        return world.Get<InputComponent>(layer).Bindings().BindingCount();
     }
 
     PlayerRig player;
@@ -245,8 +274,9 @@ TEST(AbilityInputBinding_PressesFromActions) {
     CHECK(scene.journal.Took("release1") && scene.Abilities().IsAbilityActive(second));
 
     // 풀면 눌린 것을 떼고 더 듣지 않는다. 다시 풀어도 된다.
+    CHECK(scene.BindingCount() == EntryCount);
     REQUIRE(scene.Abilities().UnbindInput());
-    CHECK(scene.journal.Took("release2"));
+    CHECK(scene.journal.Took("release2") && scene.BindingCount() == 0);
     scene.Step({InputEvent::KeyDown(Key::Space)});
     CHECK(scene.journal.Took("") && scene.Abilities().UnbindInput() && logs.Took(0));
 }
@@ -291,6 +321,164 @@ TEST(AbilityInputBinding_SilenceReleases) {
     CHECK(scene.journal.Took("release1") && scene.Abilities().UnbindInput());
 }
 
+// 누른 채 멈췄다 풀면 액션이 다시 시작한다. 그래도 다시 눌러야 듣는다.
+TEST(AbilityInputBinding_PauseNeedsANewPress) {
+    BindingScene scene;
+    (void)scene.Listen(PrimaryTag);
+    REQUIRE(scene.Bind());
+    scene.Settle();
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    CHECK(scene.journal.Took("can1 Activated1 activate1"));
+    scene.SetPaused(true);
+    scene.Step();
+    CHECK(scene.journal.Took("release1"));
+    scene.Step();
+    scene.SetPaused(false);
+    scene.Step();
+    scene.Step();
+    CHECK(scene.journal.Took(""));
+    scene.Step({InputEvent::KeyUp(Key::Space)});
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    CHECK(scene.journal.Took("press1"));
+
+    // 멈춘 동안 새로 누른 것도 그렇다.
+    scene.Step({InputEvent::KeyUp(Key::Space)});
+    scene.SetPaused(true);
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    scene.SetPaused(false);
+    scene.Step();
+    CHECK(scene.journal.Took("release1"));
+}
+
+// 메뉴가 입력을 막으며 멈춘다. 끝났다는 이벤트가 오지 않아도 멈춘 동안 뗀다.
+TEST(AbilityInputBinding_BlockedPauseReleases) {
+    BindingScene scene;
+    (void)scene.Listen(PrimaryTag);
+    REQUIRE(scene.Bind());
+    scene.Settle();
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    scene.journal.Clear();
+    scene.SetPaused(true);
+    scene.Step({}, false);
+    CHECK(scene.journal.Took("release1"));
+    scene.Step({InputEvent::KeyUp(Key::Space)}, false);
+    scene.Step({InputEvent::KeyDown(Key::Space)}, false);
+    scene.SetPaused(false);
+    scene.Step();
+    scene.Step();
+    CHECK(scene.journal.Took(""));
+    scene.Step({InputEvent::KeyUp(Key::Space)});
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    CHECK(scene.journal.Took("press1"));
+}
+
+// 한 프레임에 두 번 전달되는 사이에 뗀 것을 놓쳐도 새로 누른 것은 새 누름이다.
+TEST(AbilityInputBinding_MissedEndIsRepaired) {
+    BindingScene scene;
+    (void)scene.Listen(PrimaryTag);
+    REQUIRE(scene.Bind());
+    scene.Settle();
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    scene.journal.Clear();
+    const InputEvent end = InputEvent::KeyUp(Key::Space);
+    scene.player.Frame(nullptr, Span<const InputEvent>(&end, 1));
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    CHECK(scene.journal.Took("release1 press1"));
+}
+
+// Pawn이 다시 만들어지면 새 입력 컴포넌트에 다시 건다. 거기 있던 남의 바인딩은 건드리지 않는다.
+TEST(AbilityInputBinding_FollowsARegeneratedLayer) {
+    AbilityLogs logs;
+    BindingScene scene;
+    (void)scene.Listen(PrimaryTag);
+    REQUIRE(scene.Bind());
+    scene.Settle();
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    scene.journal.Clear();
+    Regenerated moved{scene.layer, scene.NewLayer()};
+    scene.layer = moved.to;
+    uint32 others = 0;
+    for (usize index = 0; index < EntryCount; ++index) {
+        auto other = input::InputActionBindings::Callback::TryCreate(
+            scene.world.system, [&others](const input::ActionEventData&) noexcept { ++others; });
+        REQUIRE(other);
+        REQUIRE(scene.world.Get<InputComponent>(scene.layer)
+                    .Bindings()
+                    .BindAction(GrantPreloadScene::Id(1).value, input::ActionEvent::Completed,
+                                Move(other.Value())));
+    }
+
+    const auto changed = scene.world.world->RemapRegeneratedHandles(&Regenerated::Find, &moved);
+    REQUIRE(changed && changed.Value() != 0);
+    CHECK(scene.BindingCount() == EntryCount * 2);
+    REQUIRE(scene.world.world->DestroyComponent(moved.from) && scene.world.world->Settle());
+    // 이벤트가 이어지므로 눌린 채다.
+    scene.Step();
+    CHECK(scene.journal.Took(""));
+    scene.Step({InputEvent::KeyUp(Key::Space)});
+    CHECK(scene.journal.Took("release1") && others == EntryCount);
+    REQUIRE(scene.Abilities().UnbindInput());
+    CHECK(scene.BindingCount() == EntryCount && logs.Took(0));
+}
+
+// 푸는 가운데 게임 코드가 또 이어도 바인딩이 겹치지 않는다.
+TEST(AbilityInputBinding_RebindsInsideARelease) {
+    BindingScene scene;
+    (void)scene.Listen(PrimaryTag);
+    REQUIRE(scene.Bind());
+    scene.Settle();
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    scene.journal.Clear();
+    uint32 rebinds = 0;
+    auto hook = decltype(scene.probe.hook)::TryCreate(
+        scene.world.system,
+        [&](ability_test::TestAbilityCall call, ability_test::TestAbility&) noexcept {
+            if (call == ability_test::TestAbilityCall::InputReleased) {
+                ++rebinds;
+                CHECK(scene.Bind());
+            }
+        });
+    REQUIRE(hook);
+    scene.probe.hook = Move(hook.Value());
+    REQUIRE(scene.Bind());
+    CHECK(rebinds == 1 && scene.BindingCount() == EntryCount && scene.journal.Took("release1"));
+    scene.probe.hook.Reset();
+    scene.Step({InputEvent::KeyUp(Key::Space)});
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    CHECK(scene.journal.Took("press1"));
+}
+
+// 잇다가 메모리가 모자라면 하나도 걸지 않고 알린다.
+TEST(AbilityInputBinding_FailedBindLeavesNothing) {
+    BindingScene scene;
+    AbilityLogs logs;
+    SoftObjectRef<AbilityInputMap> map(scene.world.system);
+    REQUIRE(map.TryAssign(GrantPreloadScene::Id(3), {}));
+    // 표를 읽어 둔다.
+    const auto lease = scene.Subsystem().Preload(map);
+    REQUIRE(lease);
+    scene.Settle();
+    uint32 failures = 0;
+    bool finished = false;
+    for (uint64 attempt = 1; !finished; ++attempt) {
+        scene.world.memory.FailOnAttempt(attempt);
+        const auto bound = scene.Bind();
+        finished = scene.world.memory.Attempts() < attempt;
+        scene.world.memory.DisableFailure();
+        if (finished) {
+            CHECK(bound && scene.BindingCount() == EntryCount && logs.Took(0));
+            break;
+        }
+
+        ++failures;
+        CHECK(scene.BindingCount() == 0);
+        CHECK(bound ? logs.Took(1, 0, "can't bind")
+                    : bound.Error() == ErrorCode::OutOfMemory && logs.Took(0));
+    }
+
+    CHECK(failures > 3);
+}
+
 // 오래 눌러야 하는 액션이다. 시작한 뒤 Triggered가 와야 누른 것이다.
 TEST(AbilityInputBinding_WaitsForTriggered) {
     BindingScene scene(GrantPreloadScene::Id(3), 0.35f);
@@ -326,7 +514,8 @@ TEST(AbilityInputBinding_RebindsToAnotherLayer) {
     scene.layer = scene.NewLayer();
     // 이미 읽은 표라 바로 잇는다.
     REQUIRE(scene.Bind());
-    CHECK(scene.journal.Took("release1"));
+    CHECK(scene.journal.Took("release1") && scene.BindingCount() == EntryCount);
+    CHECK(scene.world.Get<InputComponent>(before).Bindings().BindingCount() == 0);
     scene.Step();
     CHECK(scene.journal.Took(""));
     scene.Step({InputEvent::KeyUp(Key::Space)});
@@ -355,7 +544,7 @@ TEST(AbilityInputBinding_UnbindsInsideAPress) {
     REQUIRE(hook);
     scene.probe.hook = Move(hook.Value());
     scene.Step({InputEvent::KeyDown(Key::Space)});
-    CHECK(scene.journal.Took("can1 Activated1 activate1 release1"));
+    CHECK(scene.journal.Took("can1 Activated1 activate1 release1") && scene.BindingCount() == 0);
     scene.Step();
     CHECK(scene.journal.Took(""));
     scene.probe.hook.Reset();
@@ -433,6 +622,7 @@ TEST(AbilityInputBinding_LeavesWithTheComponent) {
     scene.Step({InputEvent::KeyDown(Key::Space)});
     scene.recording.Reset();
     REQUIRE(scene.world.world->DestroyComponent(scene.component) && scene.world.world->Settle());
+    CHECK(scene.BindingCount() == 0);
     scene.journal.Clear();
     scene.Step();
     scene.Step({InputEvent::KeyUp(Key::Space)});
