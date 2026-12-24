@@ -719,6 +719,7 @@ private:
     void OnSkinnedAssetAssigned() noexcept;
     void OnPhysicsAssetOverrideAssigned() noexcept;
     void OnLodFieldAssigned() noexcept;
+    void OnForcedLodAssigned() noexcept;
     void OnBoundsFieldAssigned() noexcept;
     // leader가 있으면 leader의 LOD로, 없으면 스스로 고른다.
     void UpdateLodAfterEdit() noexcept;
@@ -801,7 +802,7 @@ private:
                    Help = "GPU skin cache use per LOD. Missing entries mean Auto.")
     Array<rocks::SkinCacheUsage> skinCacheUsage_;
     ROCKS_SETTER(AssignSkinCacheUsage, skinCacheUsage_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLodFieldAssigned", Name = "forcedLodModel", Edit,
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnForcedLodAssigned", Name = "forcedLodModel", Edit,
                    Advanced, Category = "LOD", Min = 0,
                    Help = "LOD to draw plus one. Zero picks the LOD by screen size.")
     int32 forcedLodModel_ = 0;

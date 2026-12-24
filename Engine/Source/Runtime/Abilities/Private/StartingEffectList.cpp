@@ -61,12 +61,12 @@ bool StartingEffectList::IsFinished() const noexcept {
     return true;
 }
 
-void StartingEffectList::Apply(AbilitySystemComponent& component) noexcept {
+bool StartingEffectList::Apply(AbilitySystemComponent& component) noexcept {
     // 효과가 부른 게임 코드가 이 목록을 가진 상태를 없앨 수 있다.
     const Array<Item> items = Move(items_);
     for (const Item& item : items) {
         if (IsLeaving(component)) {
-            return;
+            return false;
         }
 
         if (item.lease.Error() != ErrorCode::None) {
@@ -85,6 +85,8 @@ void StartingEffectList::Apply(AbilitySystemComponent& component) noexcept {
                                  AbilityEffectRefusalName(applied.Value().refusal));
         }
     }
+
+    return !IsLeaving(component);
 }
 
 } // namespace rocks::detail

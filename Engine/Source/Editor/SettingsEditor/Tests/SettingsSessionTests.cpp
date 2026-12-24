@@ -480,6 +480,58 @@ TEST(SettingsSession_SelfWriteNoticesOutsideChange) {
     });
 }
 
+// Transaction 하나가 멤버 하나는 쓰고 다른 하나는 아래 층 값으로 되돌려도 바깥 변경이 아니다.
+// 실행 취소 기록이 남는다(31.4 세부 10).
+TEST(SettingsSession_MixedWriteKeepsHistory) {
+    SessionFolder folder("mixed");
+    SessionScene scene(folder.Options());
+    REQUIRE(scene.session.Start());
+    auto opened = scene.session.Open(EditorType());
+    REQUIRE(opened);
+    const MemberPath grid(GeneratedType<SettingsProbeEditor>::Schema(), "gridSize");
+    const MemberPath workers(GeneratedType<SettingsProbeEditor>::Schema(), "workers");
+    const ObjectHandle targets[] = {opened.Value()};
+    const auto write = [&](int32 gridSize, int32 workerCount) noexcept {
+        const CommandResult begun =
+            scene.session.Commands().BeginTransaction(scene.Header(), "Mix");
+        REQUIRE(begun.IsSuccess());
+        REQUIRE(scene.session.Commands()
+                    .SetProperty(scene.Header(begun.transactionId), targets, grid.View(),
+                                 Int32Value(scene.fixture.allocator, gridSize))
+                    .IsSuccess());
+        REQUIRE(scene.session.Commands()
+                    .SetProperty(scene.Header(begun.transactionId), targets, workers.View(),
+                                 Int32Value(scene.fixture.allocator, workerCount))
+                    .IsSuccess());
+        REQUIRE(
+            scene.session.Commands().EndTransaction(scene.Header(begun.transactionId)).IsSuccess());
+    };
+
+    // 쓰기 뒤 섞인 편집: gridSize는 새 값, workers는 기본값(2)으로 돌아온다.
+    write(16, 6);
+    CHECK(!scene.session.HasPending());
+    write(24, 2);
+    CHECK(scene.Editor().gridSize == 24);
+    CHECK(scene.session.Differs(opened.Value(), grid.View()));
+    CHECK(!scene.session.Differs(opened.Value(), workers.View()));
+    CHECK(!scene.session.HasPending());
+    scene.session.Flush();
+    CHECK(scene.session.Document().History().UndoCount() == 2);
+
+    // 실행 취소·다시 실행도 기록을 지우지 않는다(다시 실행이 섞인 쓰기를 한 번 더 한다).
+    REQUIRE(scene.session.Commands().Undo(scene.Header()).IsSuccess());
+    CHECK(!scene.session.HasPending());
+    CHECK(scene.Editor().gridSize == 16);
+    CHECK(scene.session.Differs(opened.Value(), workers.View()));
+    REQUIRE(scene.session.Commands().Redo(scene.Header()).IsSuccess());
+    CHECK(!scene.session.HasPending());
+    REQUIRE(scene.session.Commands().Undo(scene.Header()).IsSuccess());
+    REQUIRE(scene.session.Commands().Undo(scene.Header()).IsSuccess());
+    CHECK(!scene.session.HasPending());
+    CHECK(scene.Editor().gridSize == 10);
+    CHECK(!scene.session.Differs(opened.Value(), grid.View()));
+}
+
 TEST(SettingsSession_ShadowedWriteIsCounted) {
     SessionFolder folder("shadow");
     SessionScene scene(folder.Options());

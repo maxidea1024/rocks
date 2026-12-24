@@ -3,7 +3,10 @@
 #include "AbilityWorldState.h"
 #include "ActiveEffectList.h"
 
+#include <Abilities/AbilityEffect.generated.h>
 #include <Abilities/AbilityWorldSubsystem.h>
+#include <Abilities/TagEffectTable.generated.h>
+#include <Abilities/TagEffectTable.h>
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -85,13 +88,20 @@ void AbilityWorldSubsystem::Deinitialize(World& world) noexcept {
 Result<AbilityTemplateLease>
 AbilityWorldSubsystem::Preload(const SoftObjectRef<AbilityEffect>& effect) noexcept {
     return effect.objectPath.IsEmpty()
-               ? templates_->Load(effect.asset)
+               ? templates_->Load(effect.asset, TypeIdOf<AbilityEffect>())
+               : Result<AbilityTemplateLease>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<AbilityTemplateLease>
+AbilityWorldSubsystem::Preload(const SoftObjectRef<TagEffectTable>& table) noexcept {
+    return table.objectPath.IsEmpty()
+               ? templates_->Load(table.asset, TypeIdOf<TagEffectTable>())
                : Result<AbilityTemplateLease>::Failure(ErrorCode::InvalidArgument);
 }
 
 SharedPtr<const AbilityTemplateSet>
 AbilityWorldSubsystem::FindTemplates(AssetId effect) const noexcept {
-    return templates_->Find(effect);
+    return templates_->Find(effect, TypeIdOf<AbilityEffect>());
 }
 
 Result<void> AbilityWorldSubsystem::BindManager(AssetManager& manager) noexcept {

@@ -448,6 +448,12 @@ void SkinnedMeshComponent::OnLodFieldAssigned() noexcept {
     DeferEditEffect(EditEffect::Rebuild);
 }
 
+void SkinnedMeshComponent::OnForcedLodAssigned() noexcept {
+    // 렌더 장면이 프레임마다 RenderLod를 본다. 렌더 상태를 다시 만들면 새 LOD가 준비될 때까지
+    // 메시가 사라진다.
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
 void SkinnedMeshComponent::OnBoundsFieldAssigned() noexcept {
     InvalidateBounds();
     MarkRenderStateDirtyIfPresent();

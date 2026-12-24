@@ -1,8 +1,30 @@
-#include "AbilityEffectTestSupport.h"
+#include "AbilityCalculationTestSupport.h"
 
+#include <Abilities/EffectAdditional.generated.h>
+#include <Abilities/EffectAdditional.h>
+#include <Abilities/EffectAssetTags.generated.h>
+#include <Abilities/EffectAssetTags.h>
+#include <Abilities/EffectChance.generated.h>
+#include <Abilities/EffectChance.h>
+#include <Abilities/EffectCondition.generated.h>
+#include <Abilities/EffectCustomCondition.generated.h>
+#include <Abilities/EffectCustomCondition.h>
+#include <Abilities/EffectGrantedTags.generated.h>
+#include <Abilities/EffectGrantedTags.h>
+#include <Abilities/EffectImmunity.generated.h>
+#include <Abilities/EffectImmunity.h>
+#include <Abilities/EffectRemoveOther.generated.h>
+#include <Abilities/EffectRemoveOther.h>
+#include <Abilities/EffectTagConditions.generated.h>
+#include <Abilities/EffectTagConditions.h>
+#include <AbilitiesTestFixtures/TestEffectCondition.generated.h>
+#include <AbilitiesTestFixtures/TestEffectCondition.h>
+#include <AbilitiesTestFixtures/TestEffectRule.generated.h>
+#include <AbilitiesTestFixtures/TestEffectRule.h>
 #include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/AbilityEffectTemplate.h>
 #include <Abilities/AbilityTemplateSet.h>
+#include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Core/Text/StringView.h>
 
@@ -11,6 +33,7 @@ namespace rocks::test {
 namespace {
 namespace ability_template_tests_file {
 
+using abilities_fixture::TestEffectRule;
 using ability_test::AbilityLogs;
 using ability_test::EffectScene;
 using ability_test::VitalKeys;
@@ -119,6 +142,200 @@ TEST(AbilityTemplate_CopiesEveryField) {
     REQUIRE(effect.overflowEffects.Size() == 1);
     CHECK(set->Effect(effect.overflowEffects[0]).asset ==
           asset_test::FixedId(EffectScene::FirstPackage + 2));
+}
+
+// 규칙 하나하나가 실행 사본의 자기 칸으로 간다.
+void AddEveryRule(EffectScene& scene, ObjectHandle asset) noexcept {
+    scene.AddTag(scene.AddRule<EffectAssetTags>(asset).tags, "Team");
+    scene.AddTag(scene.AddRule<EffectGrantedTags>(asset).tags, "State.Stunned");
+    EffectTagConditions& conditions = scene.AddRule<EffectTagConditions>(asset);
+    scene.AddTag(conditions.application.required, "State.Rooted");
+    scene.AddTag(conditions.ongoing.required, "State");
+    scene.AddTag(conditions.removal.ignored, "Team");
+    EffectChance& chance = scene.AddRule<EffectChance>(asset);
+    const ObjectHandle table = scene.Table("Chance", 0.0f, 1.0f);
+    scene.Link<EffectChance>(chance.Handle(), chance.chance.table, table);
+    chance.chance.row = scene.Text("Chance");
+    chance.chance.value = 0.5f;
+    EffectCustomCondition& custom = scene.AddRule<EffectCustomCondition>(asset);
+    for (uint32 count = 0; count < 2; ++count) {
+        scene.Append<EffectCustomCondition>(
+            custom.Handle(), custom.conditions,
+            scene.Sub<abilities_fixture::TestEffectCondition>(custom.Handle()));
+    }
+
+    TestEffectRule& game = scene.AddRule<TestEffectRule>(asset);
+    scene.AddTag(game.tags, "Team");
+    scene.AddTag(game.requirements.required, "Team");
+
+    EffectQuery& query = scene.AddQuery(scene.AddRule<EffectImmunity>(asset).queries);
+    scene.AddTag(query.owningTags.required, "State.Stunned");
+    scene.AddTag(query.assetTags.required, "State.Rooted");
+    scene.AddTag(query.sourceTags.ignored, "Team");
+    query.attribute = scene.Vital("mana");
+    query.effect.asset = asset_test::FixedId(7);
+    EffectRemoveOther& removes = scene.AddRule<EffectRemoveOther>(asset);
+    for (const StringView tag : {StringView("Team"), StringView("State")}) {
+        scene.AddTag(scene.AddQuery(removes.queries).assetTags.required, tag);
+    }
+
+    EffectAdditional& additional = scene.AddRule<EffectAdditional>(asset);
+    additional.copyCallerData = true;
+    const ObjectHandle linked = scene.Effect();
+    scene.Edit(linked).durationPolicy = EffectDurationPolicy::Infinite;
+    EffectLink& link = scene.AddLink(additional, linked);
+    link.endWithOwner = true;
+    link.stacksToRemove = 2;
+    scene.AddTag(link.requiredSourceTags, "Team");
+    (void)scene.AddLink(additional, linked);
+    scene.Append<EffectAdditional>(additional.Handle(), additional.onCompleteAlways,
+                                   scene.Effect());
+    scene.Append<EffectAdditional>(additional.Handle(), additional.onExpired, linked);
+    scene.Append<EffectAdditional>(additional.Handle(), additional.onRemovedEarly, asset);
+}
+
+TEST(AbilityTemplate_CopiesTheRules) {
+    EffectScene scene;
+    const ObjectHandle asset = scene.Effect();
+    scene.Edit(asset).durationPolicy = EffectDurationPolicy::Infinite;
+    {
+        const auto plain = scene.Built(asset);
+        const AbilityEffectTemplate& effect = plain->Effect(AbilityTemplateSet::Root);
+        CHECK(effect.assetTags.IsEmpty() && effect.grantedTags.IsEmpty());
+        CHECK(effect.applicationTags.IsEmpty() && effect.ongoingTags.IsEmpty());
+        CHECK(effect.removalTags.IsEmpty() && !effect.chance.HasValue());
+        CHECK(effect.conditions.IsEmpty() && effect.rules.IsEmpty());
+        CHECK(effect.executions.IsEmpty());
+        CHECK(effect.owningTags.IsEmpty() && !effect.copyCallerData);
+        CHECK(effect.immunity.IsEmpty() && effect.removeOther.IsEmpty());
+        CHECK(effect.onApplied.IsEmpty() && effect.onCompleteAlways.IsEmpty());
+        CHECK(effect.onExpired.IsEmpty() && effect.onRemovedEarly.IsEmpty());
+    }
+
+    AddEveryRule(scene, asset);
+    const auto set = scene.Built(asset);
+    const AbilityEffectTemplate& effect = set->Effect(AbilityTemplateSet::Root);
+    const auto tag = [&](StringView name) noexcept { return scene.dictionary.Find(name); };
+    CHECK(effect.assetTags.Count() == 1 && effect.assetTags.HasExact(tag("Team")));
+    CHECK(effect.grantedTags.Count() == 1 && effect.grantedTags.HasExact(tag("State.Stunned")));
+    CHECK(effect.applicationTags.Required().HasExact(tag("State.Rooted")));
+    CHECK(effect.ongoingTags.Required().HasExact(tag("State")));
+    CHECK(effect.removalTags.Ignored().HasExact(tag("Team")));
+    REQUIRE(effect.chance.HasValue());
+    CHECK(effect.chance.Value().At(3.0f) == 0.5f && effect.chance.Value().At(1.0f) == 0.0f);
+    CHECK(effect.conditions.Size() == 2 && effect.rules.Size() == 1);
+    CHECK(effect.owningTags.Count() == 2 && effect.owningTags.HasExact(tag("Team")) &&
+          effect.owningTags.HasExact(tag("State.Stunned")));
+
+    REQUIRE(effect.immunity.Size() == 1 && effect.removeOther.Size() == 2);
+    const AbilityEffectQuery& query = effect.immunity[0];
+    CHECK(query.owningTags.Required().HasExact(tag("State.Stunned")));
+    CHECK(query.assetTags.Required().HasExact(tag("State.Rooted")));
+    CHECK(query.sourceTags.Ignored().HasExact(tag("Team")));
+    CHECK(query.attribute == VitalKeys{}.mana && query.effect == asset_test::FixedId(7));
+    CHECK(effect.removeOther[0].assetTags.Required().HasExact(tag("Team")));
+    CHECK(effect.removeOther[1].assetTags.Required().HasExact(tag("State")));
+}
+
+// 원본의 마나로 크기를 셈하고, 이어지는 효과가 둘인 실행 계산을 하는 즉시 효과로 만든다.
+void AddCalculations(EffectScene& scene, ObjectHandle asset) noexcept {
+    const ObjectHandle made = ability_test::Calculated(scene, asset, nullptr, "mana");
+    CalculatedMagnitude& magnitude = scene.Get<CalculatedMagnitude>(made);
+    magnitude.coefficient.value = 2.0f;
+    magnitude.preAdd.value = 3.0f;
+    magnitude.postAdd.value = 4.0f;
+    scene.Link<CalculatedMagnitude>(made, magnitude.finalCurve.table,
+                                    scene.Table("Final", 0.0f, 1.0f));
+    magnitude.finalCurve.row = scene.Text("Final");
+    (void)scene.Modifier(asset, "health", AttributeOp::Add, made);
+
+    const ObjectHandle entry = ability_test::AddExecution(scene, asset, nullptr, "mana", "health");
+    EffectCaptureModifier& change =
+        ability_test::AddCaptureModifier(scene, entry, "health", AttributeCaptureSide::Target,
+                                         AttributeOp::Multiply, scene.Leveled(entry, 0.5f));
+    change.channel = 3;
+    scene.AddTag(change.sourceTags.required, "Team");
+    scene.AddTag(change.targetTags.ignored, "State");
+    const ObjectHandle linked = scene.Effect();
+    scene.AddTag(ability_test::AddEntryLink(scene, entry, linked).requiredSourceTags, "Team");
+    (void)ability_test::AddEntryLink(scene, entry, linked);
+    (void)ability_test::AddEntryLink(scene, ability_test::AddEntry(scene, asset), linked);
+}
+
+TEST(AbilityTemplate_CopiesTheCalculations) {
+    EffectScene scene;
+    const ObjectHandle asset = scene.Effect();
+    AddCalculations(scene, asset);
+    EffectAdditional& additional = scene.AddRule<EffectAdditional>(asset);
+    (void)scene.AddLink(additional, scene.Effect());
+    const auto set = scene.Built(asset);
+    CHECK(set->Effects().Size() == 3);
+    const AbilityEffectTemplate& effect = set->Effect(AbilityTemplateSet::Root);
+    const VitalKeys keys;
+    REQUIRE(effect.modifiers.Size() == 1 && effect.captures.Size() == 3);
+    CHECK((effect.captures[0] == AttributeCapture{keys.mana, AttributeCaptureSide::Source, false}));
+    CHECK((effect.captures[1] == AttributeCapture{keys.mana, AttributeCaptureSide::Source, true}));
+    CHECK(
+        (effect.captures[2] == AttributeCapture{keys.health, AttributeCaptureSide::Target, false}));
+    const auto& magnitude = effect.modifiers[0].magnitude.Get<CalculatedMagnitudeTemplate>();
+    CHECK(magnitude.calculation && magnitude.finalCurve);
+    CHECK(magnitude.captures.Size() == 1 && magnitude.captures[0] == 0);
+    CHECK(magnitude.coefficient.value == 2.0f && magnitude.preAdd.value == 3.0f);
+    CHECK(magnitude.postAdd.value == 4.0f && magnitude.finalCurve->Evaluate(2.0f) == 0.5f);
+
+    REQUIRE(effect.executions.Size() == 2);
+    const EffectExecutionTemplate& first = effect.executions[0];
+    CHECK(first.execution);
+    REQUIRE(first.captureModifiers.Size() == 1 && first.links.Size() == 2);
+    const EffectCaptureModifierTemplate& change = first.captureModifiers[0];
+    CHECK(change.side == AttributeCaptureSide::Target && change.modifier.channel == 3);
+    CHECK(change.modifier.attribute == keys.health);
+    CHECK(change.modifier.op == AttributeOp::Multiply);
+    CHECK(change.modifier.magnitude.Get<LeveledMagnitudeTemplate>().magnitude.value == 0.5f);
+    CHECK(change.modifier.sourceTags.Required().HasExact(scene.dictionary.Find("Team")));
+    CHECK(change.modifier.targetTags.Ignored().HasExact(scene.dictionary.Find("State")));
+    CHECK(first.links[0].requiredSourceTags.HasExact(scene.dictionary.Find("Team")));
+    const EffectExecutionTemplate& second = effect.executions[1];
+    CHECK(!second.execution && second.captureModifiers.IsEmpty());
+    REQUIRE(second.links.Size() == 1 && effect.onApplied.Size() == 1);
+
+    // 가리키는 효과는 하나고, 항목의 번호는 모두 다르다.
+    CHECK(first.links[0].effect == first.links[1].effect);
+    CHECK(first.links[0].effect == second.links[0].effect);
+    CHECK(first.links[0].effect != effect.onApplied[0].effect);
+    const uint32 numbers[] = {effect.onApplied[0].number, first.links[0].number,
+                              first.links[1].number, second.links[0].number};
+    for (usize one = 0; one < 4; ++one) {
+        for (usize other = 0; other < one; ++other) {
+            CHECK(numbers[one] != numbers[other]);
+        }
+    }
+}
+
+// 이어지는 효과도 같은 묶음에 들고, 여러 번 가리켜도 하나다.
+TEST(AbilityTemplate_CopiesTheLinkedEffects) {
+    EffectScene scene;
+    const ObjectHandle asset = scene.Effect();
+    scene.Edit(asset).durationPolicy = EffectDurationPolicy::Infinite;
+    AddEveryRule(scene, asset);
+    const auto set = scene.Built(asset);
+    CHECK(set->Effects().Size() == 3);
+    const AbilityEffectTemplate& effect = set->Effect(AbilityTemplateSet::Root);
+    CHECK(effect.copyCallerData);
+    REQUIRE(effect.onApplied.Size() == 2);
+    const EffectLinkTemplate& first = effect.onApplied[0];
+    CHECK(first.endWithOwner && first.stacksToRemove == 2);
+    CHECK(first.requiredSourceTags.HasExact(scene.dictionary.Find("Team")));
+    CHECK(set->Effect(first.effect).durationPolicy == EffectDurationPolicy::Infinite);
+    const EffectLinkTemplate& second = effect.onApplied[1];
+    // 수를 적지 않으면 모두 뺀다.
+    CHECK(!second.endWithOwner && second.stacksToRemove == EffectLinkTemplate::AllStacks);
+    CHECK(second.requiredSourceTags.IsEmpty() && second.effect == first.effect);
+    REQUIRE(effect.onCompleteAlways.Size() == 1 && effect.onExpired.Size() == 1 &&
+            effect.onRemovedEarly.Size() == 1);
+    CHECK(set->Effect(effect.onCompleteAlways[0]).IsInstant());
+    CHECK(effect.onExpired[0] == first.effect);
+    CHECK(effect.onRemovedEarly[0] == AbilityTemplateSet::Root);
 }
 
 TEST(AbilityTemplate_CueLevelIsClamped) {
@@ -371,14 +588,17 @@ TEST(AbilityTemplate_ReportsAllocationFailure) {
     const ObjectHandle cue = scene.Sub<EffectCue>(asset);
     scene.AddTag(scene.Get<EffectCue>(cue).tags, "Team");
     scene.Append<AbilityEffect>(asset, data.cues, cue);
+    AddEveryRule(scene, asset);
+    // 다른 효과를 지우는 효과는 주기를 갖지 못하므로, 즉시 효과인 넘침 효과에 더한다.
+    AddCalculations(scene, other);
 
     bool finished = false;
     for (usize attempt = 1; !finished; ++attempt) {
         scene.memory.FailOnAttempt(attempt);
         const auto made = scene.Build(asset);
         scene.memory.DisableFailure();
-        finished = made.IsOk();
-        CHECK(finished ? attempt > 1 : made.Error() == ErrorCode::OutOfMemory);
+        finished = made.Error() != ErrorCode::OutOfMemory;
+        CHECK(!finished || (made.IsOk() && attempt > 1));
     }
 
     // 메모리가 없는 것은 에셋의 잘못이 아니다.

@@ -13,13 +13,24 @@
 #include <Abilities/AttributeRef.h>
 #include <Abilities/CallerMagnitude.generated.h>
 #include <Abilities/CallerMagnitude.h>
+#include <Abilities/EffectAdditional.generated.h>
+#include <Abilities/EffectAdditional.h>
 #include <Abilities/EffectCue.generated.h>
 #include <Abilities/EffectCue.h>
+#include <Abilities/EffectLink.generated.h>
+#include <Abilities/EffectLink.h>
 #include <Abilities/EffectMagnitude.generated.h>
 #include <Abilities/EffectModifier.generated.h>
 #include <Abilities/EffectModifier.h>
+#include <Abilities/EffectQuery.h>
+#include <Abilities/EffectRule.generated.h>
 #include <Abilities/LeveledMagnitude.generated.h>
 #include <Abilities/LeveledMagnitude.h>
+#include <Abilities/TagEffectEntry.generated.h>
+#include <Abilities/TagEffectEntry.h>
+#include <Abilities/TagEffectIssue.h>
+#include <Abilities/TagEffectTable.generated.h>
+#include <Abilities/TagEffectTable.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringBuilder.h>
@@ -48,6 +59,16 @@ struct EffectScene {
     ObjectHandle Effect() noexcept {
         return Representative(TypeIdOf<AbilityEffect>());
     }
+
+    // 새 패키지의 대표 에셋인 빈 태그 효과 테이블이다.
+    ObjectHandle TagTable() noexcept {
+        return Representative(TypeIdOf<TagEffectTable>());
+    }
+
+    // table에 항목을 더한다. 빈 태그와 빈 효과는 채우지 않는다.
+    TagEffectEntry& AddTagEntry(ObjectHandle table, StringView tag, ObjectHandle effect = {},
+                                StringView opposingTag = {},
+                                ObjectHandle opposingEffect = {}) noexcept;
 
     // 새 패키지의 커브 테이블이다. 행 row는 레벨 1에서 low, 레벨 3에서 high다.
     ObjectHandle Table(StringView row, float low, float high) noexcept;
@@ -111,6 +132,14 @@ struct EffectScene {
     // TestVitalsSet의 수치 attribute다.
     AttributeRef Vital(StringView attribute) noexcept;
 
+    // effect에 규칙 T를 더한다.
+    template <class T>
+    T& AddRule(ObjectHandle effect) noexcept {
+        const ObjectHandle made = Sub<T>(effect);
+        Append<AbilityEffect>(effect, Edit(effect).rules, made);
+        return Get<T>(made);
+    }
+
     // 레벨과 상관없는 크기다.
     ObjectHandle Leveled(ObjectHandle effect, float value) noexcept;
 
@@ -125,12 +154,27 @@ struct EffectScene {
     // effect를 seconds 동안 붙는 효과로 바꾼다.
     void SetDuration(ObjectHandle effect, float seconds) noexcept;
 
+    // 규칙의 질의 목록에 빈 질의를 더한다. 목록에 또 더하면 앞의 참조는 쓰지 못한다.
+    EffectQuery& AddQuery(Array<EffectQuery>& queries) noexcept;
+
+    // rule의 onApplied에 effect를 잇는 항목을 더한다.
+    EffectLink& AddLink(EffectAdditional& rule, ObjectHandle effect) noexcept;
+
     void AddTag(tags::TagSet& out, StringView name) noexcept;
+
+    // 이름이 name인 태그다. 빈 이름이면 빈 태그다.
+    tags::Tag Tag(StringView name) const noexcept;
 
     Name Text(StringView text) noexcept;
 
     // 효과의 잘못들이다. 검사 자체가 실패하면 Fatal이다.
     Array<AbilityEffectIssue> Issues(ObjectHandle effect) noexcept;
+
+    Array<TagEffectIssue> TableIssues(ObjectHandle table) noexcept;
+
+    Result<SharedPtr<const AbilityTemplateSet>> BuildTable(ObjectHandle table) noexcept {
+        return BuildTagEffectTemplateSet(assets, access, table, dictionary, memory);
+    }
 
     Result<SharedPtr<const AbilityTemplateSet>> Build(ObjectHandle effect) noexcept {
         return BuildAbilityTemplateSet(assets, access, effect, dictionary, memory);

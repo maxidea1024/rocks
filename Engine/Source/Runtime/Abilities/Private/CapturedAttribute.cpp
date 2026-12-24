@@ -25,13 +25,31 @@ Result<void> CapturedAttribute::Take(const SharedPtr<AttributeNode>& node, bool 
     return Result<void>::Success();
 }
 
-float CapturedAttribute::Read(AttributeCaptureValue value,
-                              const AttributeQuery& query) const noexcept {
+Result<void> CapturedAttribute::Adjust(const AttributeAggregate::Contribution& contribution,
+                                       Allocator& allocator) noexcept {
+    if (IsMissing()) {
+        return Result<void>::Success();
+    }
+
+    if (live_) {
+        const SharedPtr<AttributeNode> node = live_;
+        if (auto frozen = Take(node, true, allocator); !frozen) {
+            return frozen;
+        }
+    }
+
+    auto added = frozen_.Value().aggregate.Add(contribution);
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+float CapturedAttribute::Read(AttributeCaptureValue value, const AttributeQuery& query,
+                              const Optional<float>& replacement) const noexcept {
     if (IsMissing()) {
         platform::Fatal("A captured attribute that does not exist was read");
     }
 
-    const float base = live_ ? live_->value.baseValue : frozen_.Value().base;
+    const float own = live_ ? live_->value.baseValue : frozen_.Value().base;
+    const float base = replacement.ValueOr(own);
     if (value == AttributeCaptureValue::Base) {
         return base;
     }

@@ -79,6 +79,31 @@ TEST(TagCountMap_CountsParentsAndGrants) {
     CHECK(map.Count(state) == 0 && map.Count(longStun) == 0);
 }
 
+// 집합이 그대로여도 수가 바뀌면 CountRevision이 오른다.
+TEST(TagCountMap_RevisionsFollowTheSetAndTheCounts) {
+    CountScene scene;
+    REQUIRE(scene.ready);
+    TagCountMap map(scene.dictionary, scene.system);
+    const tags::TagId rooted = scene.Tag("State.Rooted");
+    auto moved = [&, tags = map.Revision(),
+                  counts = map.CountRevision()](bool set, bool count) mutable noexcept {
+        const bool matches =
+            (map.Revision() != tags) == set && (map.CountRevision() != counts) == count;
+        tags = map.Revision();
+        counts = map.CountRevision();
+        return matches;
+    };
+    REQUIRE(map.TryAdd(rooted, TagGrant::Loose));
+    CHECK(moved(true, true));
+    REQUIRE(map.TryAdd(rooted, TagGrant::Effect, 2));
+    CHECK(moved(false, true));
+    REQUIRE(map.TryAdd(rooted, TagGrant::Effect, 0));
+    CHECK(map.Remove(rooted, TagGrant::Loose, 0) == 0 && moved(false, false));
+    CHECK(map.Remove(rooted, TagGrant::Loose) == 1 && moved(false, true));
+    CHECK(map.Remove(rooted, TagGrant::Loose) == 0 && moved(false, false));
+    CHECK(map.Remove(rooted, TagGrant::Effect, 5) == 2 && moved(true, true));
+}
+
 // 알림은 바뀐 순서대로 태그마다 하나다. 원래 수로 돌아온 태그는 빠진다.
 TEST(TagCountMap_Changes) {
     CountScene scene;

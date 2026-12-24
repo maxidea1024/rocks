@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AbilitiesCook/AbilityEffectCook.h>
+#include <AbilitiesCook/TagEffectTableCook.h>
 #include <AnimationTools/AnimationClipCook.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AudioTools/SoundClipCook.h>
@@ -17,6 +18,7 @@
 #include <MeshTools/PhysicsAssetCook.h>
 #include <MeshTools/SkeletalMeshCook.h>
 #include <MeshTools/StaticMeshCook.h>
+#include <PlumeCook/PlumeSystemCook.h>
 #include <PrefabEditor/PrefabCook.h>
 #include <SoundGraphTools/SoundGraphCook.h>
 #include <StaticLightingCook/LevelLightingDataCook.h>
@@ -50,9 +52,9 @@ class ProjectLayout;
 struct ProductCookProcessors {
     // project는 layout이다. 아직 모르면 null을 주고 등록하기 전에 넣는다.
     ProductCookProcessors(Allocator& allocator, const ProjectLayout* project) noexcept
-        : layout(project), soundGraph(allocator), level(allocator), prefab(allocator),
-          tags(allocator), abilityEffect(allocator), material(allocator, {}, nullptr),
-          formats(allocator), bundles(allocator) {
+        : layout(project), soundGraph(allocator), plumeSystem(allocator), level(allocator),
+          prefab(allocator), tags(allocator), abilityEffect(allocator),
+          material(allocator, {}, nullptr), formats(allocator), bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook은 쿠킹 프로젝트 층을 넣은
@@ -60,7 +62,7 @@ struct ProductCookProcessors {
     config::ConfigContext* settings = nullptr;
     // 쿠킹하는 프로젝트의 배치다(Docs/Design/Abilities 3.6절). 등록할 때 엔진·프로젝트·켜진
     // 플러그인의 `Config/Tags`를 읽어 tags를 만든다. 등록할 때만 읽는다. null이면 태그 사전이 없어
-    // 능력 효과의 쿠킹만 실패한다.
+    // 능력 효과와 태그 효과 테이블의 쿠킹만 실패한다.
     const ProjectLayout* layout;
     TextureCookProcessor texture;
     StaticMeshCookProcessor staticMesh;
@@ -73,6 +75,9 @@ struct ProductCookProcessors {
     // WaveTable bank(AudioSystem 3.57.47절 f10b — 곡선·원본을 표로 굽는다).
     WaveTableBankCookProcessor waveTableBank;
     CurveTableCookProcessor curveTable;
+    // PlumeSystem(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md PU5h3b2 —
+    // 시스템 컴파일 결과를 쿠킹 패키지에 싣는다).
+    PlumeSystemCookProcessor plumeSystem;
     // WidgetAsset(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md — 컴파일 검증 뒤
     // 기본 쓰기).
     WidgetAssetCookProcessor widgetAsset;
@@ -86,10 +91,13 @@ struct ProductCookProcessors {
     LevelLightingDataCookProcessor levelLightingData;
     // 게임 기능 데이터(Docs/Design/ModularGameplay 6.3절 — 켤 수 없는 기능이면 쿠킹 오류).
     GameFeatureDataCookProcessor gameFeatureData;
-    // 능력 효과가 쓰는 태그의 사전이다. 등록할 때 만들고 그 뒤에는 바꾸지 않는다.
+    // 능력 효과와 태그 효과 테이블이 쓰는 태그의 사전이다. 등록할 때 만들고 그 뒤에는 바꾸지
+    // 않는다.
     tags::TagDictionary tags;
     // 능력 효과(Docs/Design/Abilities 3.6절 — 적용할 수 없는 효과면 쿠킹 오류).
     AbilityEffectCookProcessor abilityEffect;
+    // 태그 효과 테이블(Docs/Design/Abilities 5.7절 — 쓸 수 없는 테이블이면 쿠킹 오류).
+    TagEffectTableCookProcessor tagEffectTable;
     MaterialCookProcessor material;
     // 실행 안 표·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시 만든다(MS3d4b).
     MaterialEditorShaderSetRebuilder rebuilder{material};

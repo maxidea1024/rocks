@@ -340,6 +340,12 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
             }
 
             applyBlockLook();
+            if (entry->settingsCombo) {
+                builder.AddSettingsComboButton(entry->label, Move(fill.Value()),
+                                               entry->action.toolTip, Move(canExecute));
+                continue;
+            }
+
             builder.AddComboButton(entry->label, entry->action.icon, Move(fill.Value()),
                                    entry->action.toolTip, Move(canExecute));
         }

@@ -17,6 +17,7 @@ namespace rocks {
 class AbilityTemplateSet;
 class AssetManager;
 class IAbilityCueSink;
+class TagEffectTable;
 
 namespace detail {
 class AbilityTemplateStore;
@@ -55,14 +56,19 @@ public:
     // 효과 에셋을 읽어 사본을 만들기 시작한다. 같은 에셋을 쓰는 쪽은 사본을 나눠 쓴다. 보통은
     // AbilitySystemComponent::Preload로 부른다. 오류: 비었거나 패키지 안의 하위 객체를 가리키면
     // InvalidArgument, 에셋을 읽을 곳이나 태그 사전이 없는 World면 Unsupported, World가 끝나는
-    // 중이면 ShuttingDown, 목록에 없는 에셋이면 NotFound, 할당 실패.
+    // 중이면 ShuttingDown, 목록에 없는 에셋이면 NotFound, 다른 타입으로 읽고 있는 에셋이면
+    // TypeMismatch, 할당 실패.
     //
     // 사용 예:
     //   auto lease = world.GetSubsystem<AbilityWorldSubsystem>()->Preload(burn);
     Result<AbilityTemplateLease> Preload(const SoftObjectRef<AbilityEffect>& effect) noexcept;
 
-    // 살아 있는 사본이다. lease, 적용 값, 붙은 효과 가운데 하나라도 쥐고 있어야 있다. 없으면
-    // null이다.
+    // 태그 효과 테이블과 그것이 가리키는 효과의 사본을 만들기 시작한다(5.7절). 나머지는 위와 같다.
+    // 컴포넌트가 고른 테이블은 컴포넌트가 스스로 읽는다.
+    Result<AbilityTemplateLease> Preload(const SoftObjectRef<TagEffectTable>& table) noexcept;
+
+    // 효과 에셋 effect의 살아 있는 사본이다. lease, 적용 값, 붙은 효과 가운데 하나라도 쥐고 있어야
+    // 있다. 없으면 null이다.
     SharedPtr<const AbilityTemplateSet> FindTemplates(AssetId effect) const noexcept;
 
     // 에셋을 읽을 곳을 정한다. 엔진의 World에서는 부르지 않아도 엔진의 것을 쓴다. 시작할 때 거는

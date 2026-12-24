@@ -1,11 +1,16 @@
 #pragma once
 
+#include <Abilities/AbilityEffectQuery.h>
 #include <Abilities/AttributeCapture.h>
 #include <Abilities/EffectCueTemplate.h>
 #include <Abilities/EffectDurationPolicy.h>
+#include <Abilities/EffectExecutionTemplate.h>
+#include <Abilities/EffectLinkTemplate.h>
 #include <Abilities/EffectMagnitudeTemplate.h>
 #include <Abilities/EffectModifierTemplate.h>
 #include <Abilities/EffectPeriodInhibition.h>
+#include <Abilities/EffectRuntimeCondition.h>
+#include <Abilities/EffectRuntimeRule.h>
 #include <Abilities/EffectStackDuration.h>
 #include <Abilities/EffectStackExpiration.h>
 #include <Abilities/EffectStackPeriod.h>
@@ -14,18 +19,26 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Object/AssetId.h>
+#include <Tags/ResolvedTagRequirements.h>
+#include <Tags/TagIdSet.h>
 
 namespace rocks {
 
 // 효과 에셋 하나의 실행 값이다(Docs/Design/Abilities 3.4절). AbilityTemplateSet이 갖고, 만든 뒤에는
 // 바뀌지 않는다. 칸의 뜻은 AbilityEffect와 같다.
 struct AbilityEffectTemplate {
-    explicit AbilityEffectTemplate(Allocator& allocator) noexcept
-        : name(allocator), modifiers(allocator), captures(allocator), overflowEffects(allocator),
-          cues(allocator) {
+    AbilityEffectTemplate(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
+        : name(allocator), modifiers(allocator), executions(allocator), captures(allocator),
+          overflowEffects(allocator), assetTags(dictionary, allocator),
+          grantedTags(dictionary, allocator), owningTags(dictionary, allocator),
+          applicationTags(dictionary, allocator), ongoingTags(dictionary, allocator),
+          removalTags(dictionary, allocator), conditions(allocator), immunity(allocator),
+          removeOther(allocator), onApplied(allocator), onCompleteAlways(allocator),
+          onExpired(allocator), onRemovedEarly(allocator), rules(allocator), cues(allocator) {
     }
 
     bool IsInstant() const noexcept {
@@ -51,7 +64,9 @@ struct AbilityEffectTemplate {
     EffectPeriodInhibition periodInhibition = EffectPeriodInhibition::Continue;
 
     Array<EffectModifierTemplate> modifiers;
-    // 크기들이 읽는 수치다. 겹치지 않는다.
+    // 즉시 효과이거나 주기가 있을 때만 있다.
+    Array<EffectExecutionTemplate> executions;
+    // 크기들과 실행 계산이 읽는 수치다. 겹치지 않는다.
     Array<AttributeCapture> captures;
 
     EffectStacking stacking = EffectStacking::None;
@@ -64,6 +79,30 @@ struct AbilityEffectTemplate {
     Array<uint32> overflowEffects;
     bool denyOverflow = false;
     bool clearOnOverflow = false;
+
+    // 엔진이 주는 규칙의 값이다(5.2절). 그 규칙이 없으면 빈 값이다.
+    tags::TagIdSet assetTags;
+    tags::TagIdSet grantedTags;
+    // 위의 둘을 합친 것이다. 질의가 본다.
+    tags::TagIdSet owningTags;
+    tags::ResolvedTagRequirements applicationTags;
+    tags::ResolvedTagRequirements ongoingTags;
+    tags::ResolvedTagRequirements removalTags;
+    Optional<LeveledValueTemplate> chance;
+    // 직접 짠 조건이다. 빈 포인터는 없다.
+    Array<UniquePtr<EffectRuntimeCondition>> conditions;
+    // 이것에 맞는 적용을 막는다.
+    Array<AbilityEffectQuery> immunity;
+    // 적용할 때 이것에 맞는 다른 효과를 지운다.
+    Array<AbilityEffectQuery> removeOther;
+    // 이어지는 효과다(5.8절). 번호는 같은 AbilityTemplateSet 안의 것이다.
+    Array<EffectLinkTemplate> onApplied;
+    bool copyCallerData = false;
+    Array<uint32> onCompleteAlways;
+    Array<uint32> onExpired;
+    Array<uint32> onRemovedEarly;
+    // 게임이 만든 규칙이다. 빈 포인터는 없다.
+    Array<UniquePtr<EffectRuntimeRule>> rules;
 
     Array<EffectCueTemplate> cues;
     bool cueNeedsModifier = true;

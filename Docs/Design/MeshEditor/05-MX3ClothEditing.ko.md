@@ -107,11 +107,12 @@ struct ClothFromSectionSettings {
 |---|---|---|
 | `ClothEditSection` | 메시 LOD·섹션 번호 밖, 원본이 없는 LOD(`hasInput` 거짓), 빈 섹션(만들기), 섹션이 이미 묶임(만들기·LOD 만들기·묶기 — UE `HasClothingData`) | 섹션 번호 |
 | `ClothEditDegenerate` | 넓이 0 삼각형 | 섹션 안 삼각형 번호 |
-| `ClothEditVertexCount` | 용접 뒤 정점 수가 3–65536 밖 | 정점 수 |
+| `ClothEditVertexCount` | 용접 뒤 정점 수가 3–65536 밖. 마스크 값 수가 정점 수와 다름(14.4절) | 정점 수. 값 수 |
 | `ClothEditBind` | 천 LOD 번호 밖(UE `!LodData.IsValidIndex` — 알림 `Error_NoClothingLod`), 천 LOD가 이미 매핑됨(UE 알림), `lodMap[lod]`가 다른 천 LOD(알림 없음) | 메시 LOD |
 | `InvalidBoneHierarchy` | 묶기: 메시 본 계층이 `ValidateBoneHierarchy`를 통과하지 못함(기준 본 계산 전 — 쿠킹과 같음, 쓰는 본 번호는 지금 본 이름으로 다시 구함) | 본 번호 |
 | `ClothEditTarget` | 천·마스크 번호 밖, 천 LOD 번호 밖(묶기 밖), LOD 하나뿐인데 마지막 LOD 지우기, 대상 None 마스크 켜기 | 걸린 번호 |
 | `ClothEditName` | 정리 뒤 빈 이름·None | — |
+| `ClothNonFinite` | 마스크 값이 유한하지 않음(14.4절) | 정점 번호 |
 | `ClothLodVertexBudget`(경고) | 예산 넘음 | 정점 수(`count`는 예산) |
 
 UI 알림(MX4·MX5)은 issue와 경우로 UE 글을 고른다. UE가 알림을 띄우지 않는 경우는 알림 없이 진단만 남긴다.

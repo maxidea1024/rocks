@@ -9,6 +9,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 
 namespace rocks {
@@ -26,9 +27,10 @@ namespace detail {
 // lease, 적용 값, 붙은 효과가 쥔다. 사본을 만들면 에셋은 놓는다.
 //
 // 사용 예:
-//   auto lease = store.Load(burn);
+//   auto lease = store.Load(burn, TypeIdOf<AbilityEffect>());
 //   ... AssetManager::Pump ...
-//   if (const SharedPtr<const AbilityTemplateSet> burnTemplates = store.Find(burn)) { ... }
+//   if (const SharedPtr<const AbilityTemplateSet> burnTemplates = store.Find(burn,
+//   TypeIdOf<AbilityEffect>())) { ... }
 class ROCKS_ABILITIES_API AbilityTemplateStore {
 public:
     explicit AbilityTemplateStore(Allocator& allocator) noexcept;
@@ -43,13 +45,15 @@ public:
     // 에셋을 읽어 올 곳을 정한다. 오류: 이미 다른 것이면 AlreadyExists.
     Result<void> BindManager(AssetManager& manager) noexcept;
 
-    // asset을 읽기 시작한다. 이미 읽는 중이거나 사본이 살아 있으면 그것을 함께 쓴다. 오류: null이면
-    // InvalidArgument, Open 전이거나 닫혔으면 ShuttingDown, 읽어 올 곳이나 태그 사전이 없으면
-    // Unsupported, AssetManager::RequestAsset의 오류(목록에 없는 에셋이면 NotFound), 할당 실패.
-    Result<AbilityTemplateLease> Load(AssetId asset) noexcept;
+    // type의 에셋 asset을 읽기 시작한다. type은 AbilityEffect나 TagEffectTable이다. 이미 읽는
+    // 중이거나 사본이 살아 있으면 그것을 함께 쓴다. 오류: null이면 InvalidArgument, Open 전이거나
+    // 닫혔으면 ShuttingDown, 읽어 올 곳이나 태그 사전이 없으면 Unsupported, 다른 타입으로 읽고
+    // 있으면 TypeMismatch, AssetManager::RequestAsset의 오류(목록에 없는 에셋이면 NotFound), 할당
+    // 실패.
+    Result<AbilityTemplateLease> Load(AssetId asset, TypeId type) noexcept;
 
-    // 살아 있는 사본이다. 없으면 null이다.
-    SharedPtr<const AbilityTemplateSet> Find(AssetId asset) const noexcept;
+    // 살아 있는 사본이다. 없거나 다른 타입의 에셋이면 null이다.
+    SharedPtr<const AbilityTemplateSet> Find(AssetId asset, TypeId type) const noexcept;
 
     // World가 끝난다. 읽던 것은 ShuttingDown으로 끝난다. 건 함수는 부르지 않고 놓는다.
     void Close() noexcept;
@@ -61,13 +65,19 @@ private:
     };
 
     struct Entry {
+        bool IsLive() const noexcept {
+            return !load.IsExpired() || !templates.IsExpired();
+        }
+
+        TypeId type{};
         WeakPtr<AbilityTemplateLoad> load{};
         WeakPtr<const AbilityTemplateSet> templates{};
     };
 
     Result<void> Request(const SharedPtr<AbilityTemplateLoad>& load) noexcept;
     void OnLoaded(AbilityTemplateLoad& load, Result<AssetLease> lease) noexcept;
-    Result<SharedPtr<const AbilityTemplateSet>> Build(const AssetLease& lease) noexcept;
+    Result<SharedPtr<const AbilityTemplateSet>> Build(TypeId type,
+                                                      const AssetLease& lease) noexcept;
     // 읽기를 끝내고 기다리던 함수를 부른다. 부르는 가운데 World가 끝나면 남은 것은 놓기만 한다.
     // 그래서 store가 사라져도 inbox는 쥔다.
     static void Finish(AbilityTemplateLoad& load, const SharedPtr<Inbox>& inbox) noexcept;

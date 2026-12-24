@@ -1,7 +1,9 @@
 #include "AbilityActiveTestSupport.h"
+#include "AbilityCalculationTestSupport.h"
 
 #include <Abilities/AbilityCueNotice.h>
 #include <Abilities/AbilityWorldSubsystem.h>
+#include <Abilities/EffectExecutionOutput.h>
 #include <Abilities/IAbilityCueSink.h>
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
@@ -16,6 +18,7 @@ namespace {
 using ability_test::AbilityLogs;
 using ability_test::AbilityScene;
 using ability_test::ActiveScene;
+using ability_test::TestExecutionProbe;
 using ability_test::TestVitalsSet;
 using Cue = AbilityCueEvent;
 
@@ -324,6 +327,59 @@ TEST(AbilityCue_NeedsAChangeWhenAsked) {
     (void)scene.Apply(scene.SpecOf(plain, scene.source));
     CHECK(scene.cues.Took({Cue::Executed}));
     CHECK(scene.cues.seen[0].parameters.normalizedMagnitude == 1.0f);
+}
+
+// 직접 짠 계산이 한 변경도 더한다. 계산이 연출을 맡겠다고 하면 보내지 않는다.
+TEST(AbilityCue_ExecutionAddsItsChanges) {
+    TestExecutionProbe probe;
+    CueScene scene;
+    (void)scene.Change(scene.effect, "health", AttributeOp::Add, -10.0f);
+    (void)scene.AddCue(scene.effect, BurnTag, "health");
+    (void)scene.AddCue(scene.effect, GlowTag, "mana");
+    (void)ability_test::AddExecution(scene.assets, scene.effect, &probe);
+    bool handles = false;
+    ability_test::Execute(
+        scene.world.system, probe,
+        [&](const EffectExecutionContext&, EffectExecutionOutput& output) noexcept {
+            output.Add(scene.keys.health, AttributeOp::Add, -5.0f);
+            output.Add(scene.keys.health, AttributeOp::Add, -7.0f);
+            output.Add(scene.keys.mana, AttributeOp::Add, 3.0f);
+            if (handles) {
+                output.HandleCues();
+            }
+
+            return Result<void>::Success();
+        });
+    (void)scene.Apply();
+    REQUIRE(scene.cues.Took({Cue::Executed, Cue::Executed}));
+    CHECK(scene.cues.seen[0].parameters.rawMagnitude == -22.0f);
+    CHECK(scene.cues.seen[1].parameters.rawMagnitude == 3.0f);
+    handles = true;
+    (void)scene.Apply();
+    CHECK(scene.cues.Took({}) && scene.Health() == 56.0f);
+}
+
+// 계산만 있는 효과도 바꾼 것이 있어야 보인다. 계산이 낸 것이 없으면 바꾼 것이 없다.
+TEST(AbilityCue_IdleExecutionShowsNothingWhenAsked) {
+    TestExecutionProbe probe;
+    CueScene scene;
+    (void)scene.AddCue(scene.effect, BurnTag);
+    (void)ability_test::AddExecution(scene.assets, scene.effect, &probe);
+    (void)scene.Apply();
+    CHECK(scene.cues.Took({}) && probe.calls == 1);
+    scene.assets.Edit(scene.effect).cueNeedsModifier = false;
+    (void)scene.Apply();
+    CHECK(scene.cues.Took({Cue::Executed}));
+}
+
+// 효과를 잇기만 하는 항목은 바꿀 수치가 없다. 그래서 늘 보낸다.
+TEST(AbilityCue_LinkOnlyExecutionAlwaysShows) {
+    CueScene scene;
+    (void)scene.AddCue(scene.effect, BurnTag);
+    (void)ability_test::AddEntryLink(
+        scene.assets, ability_test::AddEntry(scene.assets, scene.effect), scene.assets.Effect());
+    (void)scene.Apply();
+    CHECK(scene.cues.Took({Cue::Executed}));
 }
 
 TEST(AbilityCue_PeriodicEffectShowsEveryExecution) {

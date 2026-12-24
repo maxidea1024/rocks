@@ -1,22 +1,26 @@
 #include "EffectAttachment.h"
 
 #include "AbilitySystemState.h"
+#include "AttributeSolver.h"
 #include "EffectContributionSource.h"
 
 #include <Abilities/AbilitiesLog.h>
+#include <Abilities/EffectCalculationContext.h>
+#include <Abilities/EffectDependency.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 
 namespace rocks::detail {
 
 EffectAttachment::EffectAttachment(AbilitySystemState& target,
-                                   const SharedPtr<EffectSpecState>& spec,
+                                   const SharedPtr<EffectSpecState>& spec, uint64 serial,
                                    Allocator& allocator) noexcept
-    : target_(target), spec_(spec), allocator_(&allocator), given_(allocator), reads_(allocator) {
+    : target_(target), spec_(spec), serial_(serial), allocator_(&allocator), given_(allocator),
+      reads_(allocator), dependencies_(allocator) {
 }
 
 EffectAttachment::~EffectAttachment() {
-    ROCKS_ASSERT(reads_.IsEmpty());
+    ROCKS_ASSERT(reads_.IsEmpty() && dependencies_.IsEmpty());
 }
 
 bool EffectAttachment::Matches(usize modifier, const tags::TagIdSet* owned) const noexcept {
@@ -28,9 +32,18 @@ bool EffectAttachment::Matches(usize modifier, const tags::TagIdSet* owned) cons
 
 // --- 주기 ---
 
+tags::TagId EffectAttachment::GrantedTag(usize index) const noexcept {
+    const Span<const tags::TagId> own = spec_->Effect().grantedTags.Tags();
+    return index < own.Size() ? own[index] : spec_->grantedTags.Tags()[index - own.Size()];
+}
+
+usize EffectAttachment::GrantedCount() const noexcept {
+    return spec_->Effect().grantedTags.Count() + spec_->grantedTags.Count();
+}
+
 Result<void> EffectAttachment::GiveTags() noexcept {
-    const Span<const tags::TagId> granted = spec_->grantedTags.Tags();
-    if (granted.IsEmpty()) {
+    const usize count = GrantedCount();
+    if (count == 0) {
         return Result<void>::Success();
     }
 
@@ -39,8 +52,8 @@ Result<void> EffectAttachment::GiveTags() noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    while (givenTags_ < granted.Size()) {
-        if (auto added = counts->TryAdd(granted[givenTags_], TagGrant::Effect); !added) {
+    while (givenTags_ < count) {
+        if (auto added = counts->TryAdd(GrantedTag(givenTags_), TagGrant::Effect); !added) {
             return added;
         }
 
@@ -93,6 +106,39 @@ Result<void> EffectAttachment::Watch() noexcept {
 
         return reads_.TryPushBack(&node);
     });
+}
+
+Result<void> EffectAttachment::WatchDependencies() noexcept {
+    const EffectCalculationContext context(target_, *spec_, spec_->Captured());
+    // 여러 변경이 같은 것에 기대도 알림은 한 번이면 된다.
+    Array<const EffectDependency*> watched(*allocator_);
+    for (const EffectModifierTemplate& modifier : spec_->Effect().modifiers) {
+        const auto* const made = modifier.magnitude.TryGet<CalculatedMagnitudeTemplate>();
+        EffectDependency* dependency = nullptr;
+        if (made != nullptr) {
+            const AttributeSolver::Calculation calculating;
+            dependency = made->calculation->DependsOn(context);
+        }
+
+        if (dependency == nullptr || watched.Contains(dependency)) {
+            continue;
+        }
+
+        if (auto added = watched.TryPushBack(dependency); !added) {
+            return added;
+        }
+
+        auto watch = dependency->Watch(target_.Effects(), serial_);
+        if (!watch) {
+            return Result<void>::Failure(watch.Error());
+        }
+
+        if (auto added = dependencies_.TryPushBack(Move(watch.Value())); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> EffectAttachment::GiveModifiers(const EffectAttachment* before) noexcept {
@@ -151,6 +197,10 @@ Result<void> EffectAttachment::Give(const EffectAttachment* before) noexcept {
         }
 
         if (given) {
+            given = WatchDependencies();
+        }
+
+        if (given) {
             given = GiveModifiers(before);
         }
     }
@@ -170,10 +220,9 @@ void EffectAttachment::Take() noexcept {
         }
     }
 
-    const Span<const tags::TagId> granted = spec_->grantedTags.Tags();
     while (givenTags_ > 0) {
         --givenTags_;
-        (void)target_.Tags()->Remove(granted[givenTags_], TagGrant::Effect);
+        (void)target_.Tags()->Remove(GrantedTag(givenTags_), TagGrant::Effect);
     }
 
     TakeCues();
@@ -191,6 +240,7 @@ void EffectAttachment::Release() noexcept {
     }
 
     reads_.Clear();
+    dependencies_.Clear();
 }
 
 // --- 크기 ---
@@ -246,13 +296,21 @@ bool EffectAttachment::GiveKnown() noexcept {
 }
 
 bool EffectAttachment::AddMissing() noexcept {
+    if (given_.IsEmpty()) {
+        // 주기 효과는 실행할 때마다 다시 잡는다.
+        return false;
+    }
+
+    // 게임이 짠 계산은 없는 수치를 다른 값으로 갈음하기도 한다. 그래서 모두 붙어 있어도 본다.
     const usize before = CountUngiven(false);
-    if (before == 0) {
+    const usize missing = spec_->CountMissingTargets();
+    auto added = spec_->RecaptureMissing(target_);
+    const bool captured = spec_->CountMissingTargets() != missing;
+    if (added && before == 0 && !captured) {
         return false;
     }
 
     // 지금 셈하지 못해도 끈은 건다. 읽는 수치가 바뀌면 다시 셈한다.
-    auto added = spec_->RecaptureMissing(target_);
     if (added) {
         added = Watch();
     }
@@ -266,10 +324,11 @@ bool EffectAttachment::AddMissing() noexcept {
     }
 
     if (added) {
+        Push();
         added = GiveModifiers(nullptr);
     }
 
-    return ReportGiven(added, before);
+    return ReportGiven(added, before) || captured;
 }
 
 void EffectAttachment::RefreshConditions(const tags::TagIdSet& owned) noexcept {

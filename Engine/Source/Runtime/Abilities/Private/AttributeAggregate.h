@@ -108,4 +108,9 @@ private:
 // 나누면 value 그대로다.
 ROCKS_ABILITIES_API float ApplyAttributeOp(AttributeOp op, float value, float magnitude) noexcept;
 
+// 크기 magnitude를 count번 쌓은 것이다(4.3절). 곱하고 나누는 것은 늘어난 몫에만 곱한다. 예: 1.1을
+// 세 번 쌓으면 1.3이다.
+ROCKS_ABILITIES_API float StackAttributeMagnitude(AttributeOp op, float magnitude,
+                                                  float count) noexcept;
+
 } // namespace rocks::detail

@@ -406,13 +406,22 @@ enum class AssetDiagnosticCode : uint16 {
     // 코드). Patch를 고친 뒤 그래프를 다시
     // 저장하지 않은 경우다. 그래프를 열어 다시 저장하면 된다.
     SoundGraphReferencesOutOfSync,
+    // Plume 시스템 쿠킹(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md 8.22.12절
+    // PU5h3b2): 컴파일이 Error를 냈다(PlumeSystemCompileFailed — 오류, detail = 첫 Error 메시지의
+    // PlumeCompileMessageCode 번호, 문구는 로그), 컴파일 Warning(PlumeSystemCompileWarning — 경고,
+    // 쿠킹 진단 setting = 메시지 code 번호).
+    PlumeSystemCompileFailed,
+    PlumeSystemCompileWarning,
     // GameFeatureData 쿠킹 검증(Docs/Design/ModularGameplay 6.3절 — 오류): 빈 action, 쿠킹이 빼는
     // 클래스의 action, action 자신의 데이터 검사 실패다(이유는 로그). 게임에서 그 기능을 켤 수
     // 없다.
     InvalidGameFeatureData,
     // AbilityEffect 쿠킹 검증(Docs/Design/Abilities 3.6절 — 오류): 없는 수치·태그·커브 행, 서로
     // 맞지 않는 칸처럼 적용할 수 없는 효과다(이유는 로그). 게임도 그 효과를 읽지 않는다.
-    InvalidAbilityEffect
+    InvalidAbilityEffect,
+    // TagEffectTable 쿠킹 검증(Docs/Design/Abilities 5.7절 — 오류): 빈 항목, 없는 태그, 뗄 수 없는
+    // 효과처럼 쓸 수 없는 테이블이다(이유는 로그). 게임도 그 테이블을 읽지 않는다.
+    InvalidTagEffectTable
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

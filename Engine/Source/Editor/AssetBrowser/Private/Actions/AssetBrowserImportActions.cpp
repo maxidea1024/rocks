@@ -1,5 +1,4 @@
 #include "AssetBrowserActions.h"
-#include "AssetBrowserImportProgress.h"
 
 #include "../AssetBrowserLog.h"
 
@@ -13,6 +12,8 @@
 #include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
 #include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Import/ImportProgress.h>
+#include <EditorFramework/Import/ImportReport.h>
 
 // Asset Browser 임포트·재임포트 흐름이다(Docs/Design/RocksStrata/23-AssetImport.ko.md 23.4절 세부
 // 2–7).
@@ -228,9 +229,8 @@ void AssetBrowserActions::RunImports() noexcept {
         // 기다림 없이 도는 이 바퀴의 진행 창이다(23.9절 1 — 물음 대화상자와 겹치지 않게 바퀴마다).
         // 물음 직전에 취소됐으면 남은 파일을 건너뛰므로 작업을 열지 않는다.
         const usize count = imports_.Size();
-        AssetBrowserImportProgress progress(AssetBrowserActionKind::Import, count,
-                                            importCancelRequested_ ? count : next_,
-                                            importProgressWarned_);
+        ImportProgress progress(ImportProgressKind::Import, count,
+                                importCancelRequested_ ? count : next_, importProgressWarned_);
         while (next_ < count) {
             if (importCancelRequested_ || progress.IsCancellationRequested()) {
                 importCancelRequested_ = false;
@@ -585,19 +585,7 @@ void AssetBrowserActions::AddImportFailure(StringView source,
 }
 
 void AssetBrowserActions::LogImportWarnings(StringView source) noexcept {
-    for (const EditorWarning& warning : report_.warnings) {
-        // 원본 루트 밖 원본은 탐색기에서 넣는 보통 경우다(23장 STD56 — Info).
-        if (warning.diagnostic.code == AssetDiagnosticCode::AbsoluteSourcePath) {
-            Log::Info(LogAssetBrowser,
-                      "'{Source}' is outside the project source folders; its import record keeps "
-                      "the absolute path",
-                      source);
-            continue;
-        }
-
-        Log::Warning(LogAssetBrowser, "The import of '{Source}' reported {Code} ('{Text}')", source,
-                     StringView(AssetDiagnosticName(warning.diagnostic.code)), warning.Text());
-    }
+    (void)editor::LogImportWarnings(source, report_.warnings.View());
 }
 
 void AssetBrowserActions::FinishImports() noexcept {
@@ -659,9 +647,8 @@ void AssetBrowserActions::RunReimports() noexcept {
     importRunning_ = true;
     {
         const usize count = paths_.Size();
-        AssetBrowserImportProgress progress(AssetBrowserActionKind::Reimport, count,
-                                            importCancelRequested_ ? count : next_,
-                                            importProgressWarned_);
+        ImportProgress progress(ImportProgressKind::Reimport, count,
+                                importCancelRequested_ ? count : next_, importProgressWarned_);
         while (next_ < count) {
             if (importCancelRequested_ || progress.IsCancellationRequested()) {
                 importCancelRequested_ = false;

@@ -2,9 +2,11 @@
 
 #include <Abilities/EffectCue.h>
 #include <Abilities/EffectDurationPolicy.h>
+#include <Abilities/EffectExecutionEntry.h>
 #include <Abilities/EffectMagnitude.h>
 #include <Abilities/EffectModifier.h>
 #include <Abilities/EffectPeriodInhibition.h>
+#include <Abilities/EffectRule.h>
 #include <Abilities/EffectStackDuration.h>
 #include <Abilities/EffectStackExpiration.h>
 #include <Abilities/EffectStackPeriod.h>
@@ -31,7 +33,8 @@ class ROCKS_ABILITIES_API AbilityEffect final : public Asset {
 
 public:
     explicit AbilityEffect(Allocator& allocator) noexcept
-        : modifiers(allocator), overflowEffects(allocator), cues(allocator) {
+        : modifiers(allocator), executions(allocator), overflowEffects(allocator), rules(allocator),
+          cues(allocator) {
     }
 
     // --- 기간 ---
@@ -55,6 +58,8 @@ public:
     // --- 변경 ---
 
     ROCKS_PROPERTY(Edit, Category = "Modifiers") ObjectRefArray<EffectModifier> modifiers;
+    // 변경을 모두 한 뒤에 하는, 게임이 짠 계산이다. 즉시 효과와 주기 효과에만 둔다.
+    ROCKS_PROPERTY(Edit, Category = "Modifiers") ObjectRefArray<EffectExecutionEntry> executions;
 
     // --- 쌓기 ---
 
@@ -76,10 +81,17 @@ public:
     // 거절할 때 쌓인 것도 모두 지운다. denyOverflow와 함께 켠다.
     ROCKS_PROPERTY(Edit, Category = "Stacking") bool clearOnOverflow = false;
 
+    // --- 규칙 ---
+
+    // 태그, 받는 조건처럼 효과에 붙이는 것이다. 같은 종류는 하나만 둔다. 적은 순서는 결과를 바꾸지
+    // 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Rules") ObjectRefArray<EffectRule> rules;
+
     // --- 연출 ---
 
     ROCKS_PROPERTY(Edit, Category = "Cues") ObjectRefArray<EffectCue> cues;
-    // 변경이 있는데 하나도 되지 않은 실행은 신호를 보내지 않는다. 변경이 없는 효과는 늘 보낸다.
+    // 변경이나 실행 계산이 있는데 수치를 하나도 바꾸지 못한 실행은 신호를 보내지 않는다. 둘 다 없는
+    // 효과는 늘 보낸다.
     ROCKS_PROPERTY(Edit, Category = "Cues") bool cueNeedsModifier = true;
     // 쌓을 때마다 보내지 않고 처음 한 번만 보낸다.
     ROCKS_PROPERTY(Edit, Category = "Cues") bool suppressStackCues = false;

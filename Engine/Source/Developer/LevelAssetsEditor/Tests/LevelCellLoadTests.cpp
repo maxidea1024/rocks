@@ -9,6 +9,8 @@
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelLoader.h>
 #include <LevelAssets/LevelStreamingDriver.h>
+#include <Navigation/NavMesh.h>
+#include <Navigation/NavigationWorldSubsystem.h>
 #include <Platform/Thread.h>
 #include <Task/WorkerScheduler.h>
 #include <World/Actor.generated.h>
@@ -114,6 +116,153 @@ TEST(LevelCellLoad_RequestLevelAdoptsCell) {
     REQUIRE(scene.RunUntil(record));
     REQUIRE(record.error == ErrorCode::None);
     record.prepared.Reset();
+    CHECK(scene.Clean(levels, leases));
+}
+
+// 셀의 navigation 데이터를 풀어 편입에 넘긴다(Docs/Design/Navigation 8.5절). Actor가 없는 셀도
+// 올리고 내리고 다시 올릴 수 있고, tile이 없는 셀은 빈 데이터를 넘긴다.
+TEST(LevelCellLoad_PassesNavigationData) {
+    const Array<uint8> whole = level_navigation_test::StripNavigation(0.0);
+    REQUIRE(!whole.IsEmpty());
+    const struct {
+        bool sidecar;
+        CookBulkCodec codec;
+    } shapes[] = {
+        {true, CookBulkCodec::None}, {true, CookBulkCodec::Zstd}, {false, CookBulkCodec::None}};
+    constexpr int64 TileOnlyCellX = 1;
+    for (const auto& shape : shapes) {
+        CellSceneOptions options;
+        options.cook.sidecar = shape.sidecar;
+        options.cook.codec = shape.codec;
+        options.navigation = whole.View();
+        CellLoadScene scene("level-cell-navigation", options);
+        REQUIRE(scene.ready);
+        const usize levels = scene.LevelCount();
+        const uint32 leases = scene.Leases();
+        uint32 adoptions = 0;
+        for (const int64 x : {FirstCellX, TileOnlyCellX, BareCellX, SecondCellX, TileOnlyCellX}) {
+            PrepareRecord record;
+            auto ticket = scene.Request(record, x);
+            REQUIRE(ticket);
+            REQUIRE(scene.RunUntil(record));
+            REQUIRE(record.error == ErrorCode::None);
+            CHECK(scene.navigation.adoptions == adoptions);
+            auto adopted = AdoptPreparedLevel(*scene.world, Move(*record.prepared));
+            REQUIRE(adopted);
+            CHECK(adopted.Value().actors == (x == TileOnlyCellX ? 0u : 1u));
+            CHECK(scene.navigation.adoptions == ++adoptions);
+            const Array<uint8> expected = level_navigation_test::ExpectedCell(whole.View(), x);
+            CHECK(expected.IsEmpty() == (x == SecondCellX));
+            CHECK(level_navigation_test::SameNavigation(scene.navigation.adopted.View(),
+                                                        expected.View()));
+            REQUIRE(scene.world->DestroyLevel(adopted.Value().level));
+            REQUIRE(scene.world->Settle());
+            CHECK(scene.Clean(levels, leases));
+        }
+    }
+}
+
+// 셀이 있는 맵을 열 수 있게 달기만 하는 정책이다. 셀은 시험이 직접 올린다.
+class IdleDriver final : public LevelStreamingDriver {
+public:
+    void BeforeAdvance(World&, const TickContext&) noexcept override {
+    }
+
+    void AfterAdvance(World&, const TickContext&) noexcept override {
+    }
+};
+
+// 쿠킹한 셀을 올리고 내리면 진짜 navmesh에 그 셀의 tile이 붙고 떨어진다. 형상으로 짓지 않는다.
+TEST(LevelCellLoad_AttachesTilesToTheNavMesh) {
+    const Array<uint8> whole = level_navigation_test::StripNavigation(0.0);
+    REQUIRE(!whole.IsEmpty());
+    CellSceneOptions options;
+    options.navigation = whole.View();
+    options.realNavigation = true;
+    IdleDriver driver;
+    CellLoadScene scene("level-cell-navmesh", options);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.loader->SetStreamingDriver(&driver));
+    NavigationWorldSubsystem* const navigation =
+        scene.world->GetSubsystem<NavigationWorldSubsystem>();
+    REQUIRE(navigation != nullptr);
+    LevelLoadOptions main;
+    main.main = true;
+    PrepareRecord opened;
+    auto ticket = scene.loader->RequestPreparedLevel(
+        scene.Map(), main, RecordPrepared(scene.source.env.allocator, opened));
+    REQUIRE(ticket);
+    REQUIRE(scene.RunUntil(opened));
+    REQUIRE(opened.error == ErrorCode::None);
+    REQUIRE(AdoptPreparedLevel(*scene.world, Move(*opened.prepared)));
+    REQUIRE(scene.world->BeginPlay());
+    REQUIRE(navigation->AgentNavMesh(0).IsValid());
+    CHECK(navigation->AgentNavMesh(0).TileCount() == 0u);
+
+    Array<ObjectHandle> levels(scene.source.env.allocator);
+    for (int64 x = 0; x < static_cast<int64>(level_navigation_test::StripChunks); ++x) {
+        // 내렸다가 다시 올린 뒤 그대로 둔다.
+        for (uint32 round = 0; round < 2; ++round) {
+            PrepareRecord record;
+            auto request = scene.Request(record, x);
+            REQUIRE(request);
+            REQUIRE(scene.RunUntil(record));
+            REQUIRE(record.error == ErrorCode::None);
+            auto adopted = AdoptPreparedLevel(*scene.world, Move(*record.prepared));
+            REQUIRE(adopted);
+            CHECK(navigation->AgentNavMesh(0).TileCount() == levels.Size() + 1u);
+            if (round != 0) {
+                REQUIRE(levels.TryPushBack(adopted.Value().level));
+                continue;
+            }
+
+            REQUIRE(scene.world->DestroyLevel(adopted.Value().level));
+            REQUIRE(scene.world->Settle());
+            CHECK(navigation->AgentNavMesh(0).TileCount() == levels.Size());
+        }
+    }
+
+    CHECK(navigation->AttachedLevelCount() == level_navigation_test::StripChunks + 1u);
+    CHECK(navigation->BuildCount() == 0u);
+}
+
+// 셀의 navigation 데이터를 읽지 못하면 셀 번호와 함께 알리고 데이터 없이 편입한다.
+TEST(LevelCellLoad_DropsUnreadableNavigationData) {
+    const Array<uint8> whole = level_navigation_test::StripNavigation(0.0);
+    REQUIRE(!whole.IsEmpty());
+    DescriptorLogs logs("the cell is adopted without navigation data");
+    REQUIRE(logs.started);
+    CellSceneOptions options;
+    options.navigation = whole.View();
+    CellLoadScene scene("level-cell-navigation-unread", options);
+    REQUIRE(scene.ready);
+    const usize levels = scene.LevelCount();
+    const uint32 leases = scene.Leases();
+    PrepareRecord record;
+    auto ticket = scene.Request(record, BareCellX);
+    REQUIRE(ticket);
+    scene.io.hold = true;
+    // 셀은 navigation 데이터와 본문을 함께 읽는다. 먼저 건 것이 navigation 읽기다.
+    constexpr usize CellReads = 2;
+    for (uint32 round = 0; round < LoadRounds && scene.io.held.Size() < CellReads; ++round) {
+        REQUIRE(scene.Run());
+    }
+
+    REQUIRE(scene.io.held.Size() == CellReads);
+    scene.io.FailFirst(ErrorCode::IoError);
+    scene.io.hold = false;
+    scene.io.Complete();
+    REQUIRE(scene.RunUntil(record));
+    REQUIRE(record.error == ErrorCode::None);
+    auto adopted = AdoptPreparedLevel(*scene.world, Move(*record.prepared));
+    REQUIRE(adopted);
+    CHECK(adopted.Value().actors == 1u);
+    CHECK(scene.navigation.adoptions == 1u);
+    CHECK(scene.navigation.adopted.IsEmpty());
+    logs.Pump();
+    CHECK(logs.counter.warnings == 1);
+    REQUIRE(scene.world->DestroyLevel(adopted.Value().level));
+    REQUIRE(scene.world->Settle());
     CHECK(scene.Clean(levels, leases));
 }
 

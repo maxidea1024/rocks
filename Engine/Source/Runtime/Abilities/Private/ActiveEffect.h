@@ -1,9 +1,13 @@
 #pragma once
 
+#include "AttachedRules.h"
 #include "EffectAttachment.h"
 #include "EffectSchedule.h"
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 
@@ -15,6 +19,42 @@ struct ActiveEffect {
     // 다음 주기가 끝남과 이만큼(초) 안이면 같은 시각으로 본다. float인 주기를 여러 번 더한 시각이
     // 끝남을 아주 조금 넘는 일이 있다.
     static constexpr double SameTimeSeconds = 1.0e-4;
+
+    // 억제하는 까닭이다. 하나라도 있으면 억제다(5.1절).
+    enum class Inhibition : uint8 {
+        // 대상의 태그가 ongoing 조건에 맞지 않는다.
+        Conditions = 1,
+        // 게임 규칙이 억제했다.
+        Rule = 2,
+        // 붙는 가운데다. 규칙의 OnAttached를 모두 부르면 풀린다.
+        Attaching = 4,
+    };
+
+    // 이 효과와 함께 떨어질 효과다(5.8절).
+    struct LinkedEffect {
+        // 거는 가운데면 0이다.
+        uint64 serial = 0;
+        // 건 항목의 번호다(EffectLinkTemplate::number).
+        uint32 link = 0;
+        uint32 stacksToRemove = 0;
+    };
+
+    explicit ActiveEffect(Allocator& allocator) noexcept : linked(allocator) {
+    }
+
+    bool IsInhibited() const noexcept {
+        return inhibitedBy != 0;
+    }
+
+    bool IsInhibitedBy(Inhibition cause) const noexcept {
+        return (inhibitedBy & static_cast<uint8>(cause)) != 0;
+    }
+
+    // 까닭을 더하거나 뺀 뒤의 inhibitedBy다.
+    uint8 InhibitedByWith(Inhibition cause, bool on) const noexcept {
+        const uint8 bit = static_cast<uint8>(cause);
+        return static_cast<uint8>(on ? inhibitedBy | bit : inhibitedBy & ~bit);
+    }
 
     const EffectSpecState& Spec() const noexcept {
         return *attachment->Spec();
@@ -60,12 +100,23 @@ struct ActiveEffect {
     uint32 expirySlot = EffectSchedule::NoSlot;
     uint32 periodSlot = EffectSchedule::NoSlot;
 
-    // 준 것을 거두어 두었다. 기간은 흐른다.
-    bool inhibited = false;
+    // 게임 규칙 없이 붙었으면 null이다.
+    SharedPtr<AttachedRules> rules;
+    // 항목과 효과의 짝마다 하나다.
+    Array<LinkedEffect> linked;
+
+    // Inhibition을 모은 것이다. 0이 아니면 준 것을 거두어 두었다. 기간은 흐른다.
+    uint8 inhibitedBy = 0;
+    // 이번 태그 조건 보기에서 억제가 바뀐 횟수다(5.3절).
+    uint32 flips = 0;
     // 억제된 채 붙거나 쌓여 실행을 미뤘다.
     bool executesWhenReleased = false;
     // 억제되지 않은 적이 있다. 처음 풀리는 것은 붙이기의 일부라 주기를 다시 세지 않는다.
     bool released = false;
+    // Applied를 알렸다. 그 전의 억제는 따로 알리지 않는다. Applied가 지금의 억제를 말한다.
+    bool announced = false;
+    // 마지막으로 알린 억제다. announced일 때만 쓴다.
+    bool reportedInhibited = false;
     bool removed = false;
 };
 

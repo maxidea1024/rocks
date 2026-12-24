@@ -9,6 +9,7 @@
 #include <Abilities/AbilitySystemComponent.generated.h>
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/AttributeSet.generated.h>
+#include <Abilities/TagEffectTable.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
@@ -31,7 +32,7 @@ detail::AbilitySystemAccess::StateOf(World& world, ObjectHandle component) noexc
 
 AbilitySystemComponent::AbilitySystemComponent(Allocator& allocator) noexcept
     : GameplayTasksComponent(allocator), attributeSets_(allocator), startingEffects_(allocator),
-      attributeSetObjects_(allocator), allocator_(&allocator) {
+      tagEffects_(allocator), attributeSetObjects_(allocator), allocator_(&allocator) {
 }
 
 AbilitySystemComponent::~AbilitySystemComponent() noexcept = default;
@@ -58,6 +59,7 @@ Result<void> AbilitySystemComponent::OnRegister() noexcept {
     const auto* const gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>();
     if (subsystem != nullptr && (gameplay == nullptr || gameplay->HasAuthority())) {
         state_->StartingEffects().Load(*this, *subsystem, startingEffects_);
+        state_->TagEffects().Load(*this, *subsystem, tagEffects_);
     }
 
     return Result<void>::Success();
@@ -65,14 +67,20 @@ Result<void> AbilitySystemComponent::OnRegister() noexcept {
 
 bool AbilitySystemComponent::IsReadyToStart() const noexcept {
     return GameplayTasksComponent::IsReadyToStart() &&
-           (!state_ || state_->StartingEffects().IsFinished());
+           (!state_ ||
+            (state_->StartingEffects().IsFinished() && state_->TagEffects().IsFinished()));
 }
 
 void AbilitySystemComponent::OnStart() noexcept {
     GameplayTasksComponent::OnStart();
     if (state_) {
         const SharedPtr<detail::AbilitySystemState> state = state_;
-        state->StartingEffects().Apply(*this);
+        // 처음 효과가 부른 게임 코드가 컴포넌트를 없앴으면 더 걸지 않는다.
+        if (state->StartingEffects().Apply(*this)) {
+            state->TagEffects().Start(*this);
+        }
+
+        state->Flush();
     }
 }
 
@@ -388,6 +396,40 @@ Result<void> AbilitySystemComponent::RemoveEffect(const AbilityEffectHandle& eff
                   : Result<void>::Failure(serial.Error());
 }
 
+Result<uint32> AbilitySystemComponent::RemoveEffects(const AbilityEffectQuery& query,
+                                                     uint32 stacks) noexcept {
+    return state_ ? state_->Effects().RemoveMatching(query, stacks)
+                  : Result<uint32>::Failure(ErrorCode::NotReady);
+}
+
+Result<uint32> AbilitySystemComponent::RemoveEffectsWithTags(const tags::TagIdSet& tags) noexcept {
+    using Removed = Result<uint32>;
+    if (!state_) {
+        return Removed::Failure(ErrorCode::NotReady);
+    }
+
+    const detail::TagCountMap* const counts = state_->Tags();
+    if (counts == nullptr) {
+        return Removed::Failure(ErrorCode::Unsupported);
+    }
+
+    // 태그의 번호는 사전마다 다르다.
+    return &counts->Dictionary() == &tags.Dictionary()
+               ? state_->Effects().RemoveWithTags(tags)
+               : Removed::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<AbilityEffectQuery> AbilitySystemComponent::MakeEffectQuery() const noexcept {
+    using Made = Result<AbilityEffectQuery>;
+    if (!state_) {
+        return Made::Failure(ErrorCode::NotReady);
+    }
+
+    const detail::TagCountMap* const counts = state_->Tags();
+    return counts != nullptr ? Made::Success(AbilityEffectQuery(counts->Dictionary(), *allocator_))
+                             : Made::Failure(ErrorCode::Unsupported);
+}
+
 bool AbilitySystemComponent::HasEffect(const AbilityEffectHandle& effect) const noexcept {
     return FindEffect(effect) != nullptr;
 }
@@ -395,6 +437,29 @@ bool AbilitySystemComponent::HasEffect(const AbilityEffectHandle& effect) const 
 uint32 AbilitySystemComponent::EffectStackCount(const AbilityEffectHandle& effect) const noexcept {
     const detail::ActiveEffect* const found = FindEffect(effect);
     return found != nullptr ? found->Spec().stackCount : 0;
+}
+
+const AbilityEffectTemplate*
+AbilitySystemComponent::EffectData(const AbilityEffectHandle& effect) const noexcept {
+    const detail::ActiveEffect* const found = FindEffect(effect);
+    return found != nullptr ? &found->Spec().Effect() : nullptr;
+}
+
+const AbilityEffectContext*
+AbilitySystemComponent::EffectContext(const AbilityEffectHandle& effect) const noexcept {
+    const detail::ActiveEffect* const found = FindEffect(effect);
+    return found != nullptr ? &found->Spec().context : nullptr;
+}
+
+Optional<float>
+AbilitySystemComponent::EffectLevel(const AbilityEffectHandle& effect) const noexcept {
+    const detail::ActiveEffect* const found = FindEffect(effect);
+    return found != nullptr ? Optional<float>(found->Spec().level) : Optional<float>{};
+}
+
+bool AbilitySystemComponent::IsEffectInhibited(const AbilityEffectHandle& effect) const noexcept {
+    const detail::ActiveEffect* const found = FindEffect(effect);
+    return found != nullptr && found->IsInhibited();
 }
 
 Optional<float>
@@ -421,6 +486,28 @@ Result<void> AbilitySystemComponent::ActiveEffects(Array<AbilityEffectHandle>& o
     return state_->Effects().ForEach([&](const detail::ActiveEffect& effect) noexcept {
         return out.TryPushBack(state_->Effects().HandleOf(effect));
     });
+}
+
+Result<void> AbilitySystemComponent::ActiveEffects(const AbilityEffectQuery& query,
+                                                   Array<AbilityEffectHandle>& out) const noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    Array<uint64> serials(*allocator_);
+    if (auto selected = state_->Effects().Select(query, serials); !selected) {
+        return selected;
+    }
+
+    if (auto reserved = out.TryReserve(out.Size() + serials.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const uint64 serial : serials) {
+        (void)out.TryPushBack(AbilityEffectHandle{Handle(), serial});
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> AbilitySystemComponent::SetEffectDuration(const AbilityEffectHandle& effect,

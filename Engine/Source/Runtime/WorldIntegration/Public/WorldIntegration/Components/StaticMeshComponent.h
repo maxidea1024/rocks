@@ -132,6 +132,10 @@ public:
     // 0 = 자동, n ≥ 1 = LOD n − 1 고정. 오류: 음수. minLod도 같다.
     Result<void> SetForcedLodModel(int32 model) noexcept;
 
+    // 렌더 장면이 그릴 LOD다(MeshEditor 13.3절 MXR17). 고정 값이 있으면 그 LOD를 로드 사본의 LOD
+    // 수로 자른 값, 자동이거나 사본이 없으면 0이다(화면 크기로 고르는 자동 선택은 RS1 후속).
+    int32 RenderLod() const noexcept;
+
     int32 MinLod() const noexcept {
         return minLod_;
     }
@@ -414,8 +418,9 @@ private:
                    Category = "Static Mesh")
     SoftObjectRef<StaticMesh> staticMesh_;
     ROCKS_SETTER(AssignStaticMesh, staticMesh_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
-                   Name = "forcedLodModel", Edit, Advanced, Category = "LOD", Min = 0,
+    // 렌더 상태를 다시 만들면 새 LOD가 준비될 때까지 메시가 사라지므로 렌더 장면에 알리기만 한다.
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderPrimitiveLodDirty", Name = "forcedLodModel",
+                   Edit, Advanced, Category = "LOD", Min = 0,
                    Help = "LOD to draw plus one. Zero picks the LOD by screen size.")
     int32 forcedLodModel_ = 0;
     ROCKS_SETTER(AssignForcedLodModel, forcedLodModel_)

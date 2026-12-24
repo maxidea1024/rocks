@@ -13,15 +13,27 @@ AbilitySystemState::AbilitySystemState(AbilitySystemComponent& component,
                                        Allocator& allocator) noexcept
     : component_(component), attributes_(*this, component, allocator), attributeWatches_(allocator),
       tagWatches_(allocator), effectWatches_(allocator), cues_(*this, world, allocator),
-      effects_(*this, world, allocator), startingEffects_(allocator) {
+      effects_(*this, world, allocator), startingEffects_(allocator),
+      tagEffects_(*this, allocator) {
     if (dictionary != nullptr) {
         tags_.Emplace(*dictionary, allocator);
     }
 }
 
+RandomStream& AbilitySystemState::Random() noexcept {
+    if (!random_.HasValue()) {
+        random_.Emplace(component_.GetWorld().RandomSeedOf(component_.Handle()));
+    }
+
+    return random_.Value();
+}
+
 void AbilitySystemState::NotifyEffect(const AbilityEffectEvent& event) noexcept {
-    // 원본이 받는 알림의 효과는 다른 컴포넌트의 것이다. 번호가 우연히 같을 수 있다.
-    const uint64 serial = event.target == component_.Handle() ? event.effect.serial : AnyEffect;
+    // 원본이 받는 알림의 효과는 다른 컴포넌트의 것이다. 번호가 우연히 같을 수 있다. Blocked의 값은
+    // 막힌 적용의 것이라 막은 효과를 보는 쪽에 보내지 않는다.
+    const bool isOwn =
+        event.target == component_.Handle() && event.kind != AbilityEffectEventKind::Blocked;
+    const uint64 serial = isOwn ? event.effect.serial : AnyEffect;
     effectWatches_.Notify(
         [serial](uint64 key) noexcept { return key == AnyEffect || key == serial; }, event);
 }
@@ -125,9 +137,27 @@ void AbilitySystemState::Flush() noexcept {
     const auto owner = component_.GetWorld().GetEntityId(component_.GetOwner());
     flushing_ = true;
     uint32 sent = 0;
+    uint32 reviews = MaxReviews;
+    tagEffects_.BeginFlush();
+    // 감시자가 받을 때는 효과가 새 태그에 맞게 정리되어 있다(5.3절).
+    const auto review = [&]() noexcept {
+        do {
+            effects_.ReviewConditions(reviews);
+        } while (tagEffects_.Review(reviews));
+
+        SettleConditions();
+    };
+    review();
     while (sent < MaxNotifications && (NotifyTag() || NotifyAttribute())) {
         ++sent;
-        SettleConditions();
+        review();
+    }
+
+    if (reviews == 0) {
+        Log::Error(LogAbilities,
+                   "The effects of actor {Owner} removed and applied each other more than {Limit} "
+                   "times in a row; tag conditions and tag effects wait for the next change",
+                   owner, MaxReviews);
     }
 
     if (sent == MaxNotifications && DropNotifications()) {
@@ -144,6 +174,8 @@ void AbilitySystemState::Close() noexcept {
     closed_ = true;
     // 신호가 게임 코드의 알림보다 먼저다(8.3절).
     cues_.Close();
+    // 떠나며 부르는 게임 코드가 태그를 바꿔도 효과를 새로 걸지 않는다.
+    tagEffects_.Close();
     effects_.Close();
     effectWatches_.Clear();
     attributeWatches_.Clear();

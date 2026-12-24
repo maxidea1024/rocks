@@ -1,6 +1,31 @@
-#include "AbilityEffectTestSupport.h"
+#include "AbilityCalculationTestSupport.h"
 
 #include <Abilities/AbilityEffectIssue.h>
+#include <Abilities/EffectAdditional.generated.h>
+#include <Abilities/EffectAdditional.h>
+#include <Abilities/EffectAssetTags.generated.h>
+#include <Abilities/EffectAssetTags.h>
+#include <Abilities/EffectChance.generated.h>
+#include <Abilities/EffectChance.h>
+#include <Abilities/EffectCondition.generated.h>
+#include <Abilities/EffectCustomCondition.generated.h>
+#include <Abilities/EffectCustomCondition.h>
+#include <Abilities/EffectGrantedTags.generated.h>
+#include <Abilities/EffectGrantedTags.h>
+#include <Abilities/EffectImmunity.generated.h>
+#include <Abilities/EffectImmunity.h>
+#include <Abilities/EffectRemoveOther.generated.h>
+#include <Abilities/EffectRemoveOther.h>
+#include <Abilities/EffectTagConditions.generated.h>
+#include <Abilities/EffectTagConditions.h>
+#include <AbilitiesTestFixtures/TestEffectCondition.generated.h>
+#include <AbilitiesTestFixtures/TestEffectCondition.h>
+#include <AbilitiesTestFixtures/TestEffectRule.generated.h>
+#include <AbilitiesTestFixtures/TestEffectRule.h>
+#include <AbilitiesTestFixtures/TestEmptyEffectRule.generated.h>
+#include <AbilitiesTestFixtures/TestEmptyEffectRule.h>
+#include <AbilitiesTestFixtures/TestSecondEffectRule.generated.h>
+#include <AbilitiesTestFixtures/TestSecondEffectRule.h>
 #include <Base/InitializerList.h>
 #include <Core/Text/StringView.h>
 #include <Platform/PlatformMath.h>
@@ -10,7 +35,13 @@ namespace rocks::test {
 namespace {
 namespace ability_effect_issue_tests_file {
 
+using abilities_fixture::TestEffectCondition;
+using abilities_fixture::TestEffectRule;
+using abilities_fixture::TestEmptyEffectRule;
+using abilities_fixture::TestSecondEffectRule;
 using ability_test::EffectScene;
+using ability_test::TestEffectExecution;
+using ability_test::TestMagnitudeCalculation;
 using Kind = AbilityEffectIssue::Kind;
 using Part = AbilityEffectIssue::Part;
 
@@ -429,6 +460,404 @@ TEST(AbilityEffectIssue_CueNeedsTagAndOrderedLevels) {
     cue.magnitude.set = {};
     cue.magnitude.attribute = scene.Text("health");
     CHECK(Only(scene, effect, Kind::MissingAttribute, Part::Cue));
+}
+
+TEST(AbilityEffectIssue_OneRuleOfEachKind) {
+    EffectScene scene;
+    const ObjectHandle effect = Lasting(scene);
+    (void)scene.AddRule<EffectChance>(effect);
+    (void)scene.AddRule<TestEffectRule>(effect);
+    // 파생한 클래스는 다른 종류다.
+    (void)scene.AddRule<TestSecondEffectRule>(effect);
+    CHECK(scene.Issues(effect).IsEmpty());
+    (void)scene.AddRule<EffectChance>(effect);
+    CHECK(Only(scene, effect, Kind::DuplicateRule, Part::Rule, 3));
+
+    const ObjectHandle game = Lasting(scene);
+    (void)scene.AddRule<TestEffectRule>(game);
+    (void)scene.AddRule<TestEffectRule>(game);
+    CHECK(Only(scene, game, Kind::DuplicateRule, Part::Rule, 1));
+}
+
+TEST(AbilityEffectIssue_RuleMustBeReadable) {
+    EffectScene scene;
+    const ObjectHandle effect = Lasting(scene);
+    (void)scene.AddRule<EffectChance>(effect);
+    scene.Append<AbilityEffect>(effect, scene.Edit(effect).rules, ObjectHandle{});
+    CHECK(Only(scene, effect, Kind::Unreadable, Part::Rule, 1));
+}
+
+TEST(AbilityEffectIssue_InstantEffectHasNoLastingRules) {
+    EffectScene scene;
+    const ObjectHandle granting = scene.Effect();
+    scene.AddTag(scene.AddRule<EffectGrantedTags>(granting).tags, "Team");
+    CHECK(Only(scene, granting, Kind::InstantRule, Part::Rule));
+    scene.Edit(granting).durationPolicy = EffectDurationPolicy::Infinite;
+    CHECK(scene.Issues(granting).IsEmpty());
+
+    // 태그 조건은 적용 조건만 쓴다.
+    const ObjectHandle effect = scene.Effect();
+    EffectTagConditions& conditions = scene.AddRule<EffectTagConditions>(effect);
+    scene.AddTag(conditions.application.required, "Team");
+    CHECK(scene.Issues(effect).IsEmpty());
+    for (tags::TagRequirements* const lasting : {&conditions.ongoing, &conditions.removal}) {
+        scene.AddTag(lasting->ignored, "State");
+        CHECK(Only(scene, effect, Kind::InstantRule, Part::Rule));
+        lasting->ignored.tags.Clear();
+    }
+
+    CHECK(scene.Issues(effect).IsEmpty());
+}
+
+TEST(AbilityEffectIssue_GrantedTagsMustNotBreakTheConditions) {
+    EffectScene scene;
+    const ObjectHandle effect = Lasting(scene);
+    scene.AddTag(scene.AddRule<EffectGrantedTags>(effect).tags, "State.Stunned.Long");
+    EffectTagConditions& conditions = scene.AddRule<EffectTagConditions>(effect);
+    // 부모 태그도 맞는다. 붙자마자 스스로 꺼진다.
+    scene.AddTag(conditions.ongoing.ignored, "State.Stunned");
+    CHECK(Only(scene, effect, Kind::RuleBreaksItself, Part::Rule, 1));
+    conditions.ongoing.ignored.tags.Clear();
+
+    // 붙자마자 스스로 지워진다.
+    scene.AddTag(conditions.removal.required, "State.Stunned");
+    CHECK(Only(scene, effect, Kind::RuleBreaksItself, Part::Rule, 1));
+    // 다른 태그도 있어야 지워지면 잘못이 아니다.
+    scene.AddTag(conditions.removal.required, "Team");
+    CHECK(scene.Issues(effect).IsEmpty());
+    conditions.removal.required.tags.Clear();
+    scene.AddTag(conditions.removal.required, "State.Stunned");
+    scene.AddTag(conditions.removal.ignored, "Team");
+    CHECK(scene.Issues(effect).IsEmpty());
+
+    // 스스로 켜 두는 것은 괜찮다.
+    conditions.removal.required.tags.Clear();
+    conditions.removal.ignored.tags.Clear();
+    scene.AddTag(conditions.ongoing.required, "State.Stunned");
+    CHECK(scene.Issues(effect).IsEmpty());
+}
+
+TEST(AbilityEffectIssue_RuleValuesAreChecked) {
+    EffectScene scene;
+    const tags::Tag unknown{Guid{3, 4}};
+    const ObjectHandle effect = Lasting(scene);
+    tags::TagSet& own = scene.AddRule<EffectAssetTags>(effect).tags;
+    tags::TagSet& granted = scene.AddRule<EffectGrantedTags>(effect).tags;
+    EffectTagConditions& conditions = scene.AddRule<EffectTagConditions>(effect);
+    LeveledValue& chance = scene.AddRule<EffectChance>(effect).chance;
+    CHECK(scene.Issues(effect).IsEmpty());
+
+    struct TagCell {
+        tags::TagSet* tags;
+        uint32 item;
+    };
+    for (const TagCell cell :
+         {TagCell{&own, 0}, TagCell{&granted, 1}, TagCell{&conditions.application.ignored, 2},
+          TagCell{&conditions.ongoing.required, 2}, TagCell{&conditions.removal.required, 2}}) {
+        REQUIRE(cell.tags->tags.TryPushBack(unknown));
+        CHECK(Only(scene, effect, Kind::UnknownTag, Part::Rule, cell.item));
+        cell.tags->tags.Clear();
+    }
+
+    chance.value = NotANumber();
+    CHECK(Only(scene, effect, Kind::NotFinite, Part::Rule, 3));
+    chance.value = 0.5f;
+    chance.row = scene.Text("NoSuchRow");
+    CHECK(Only(scene, effect, Kind::MissingCurveTable, Part::Rule, 3));
+}
+
+TEST(AbilityEffectIssue_GameRuleReportsItsOwnProblems) {
+    EffectScene scene;
+    const ObjectHandle effect = Lasting(scene);
+    TestEffectRule& rule = scene.AddRule<TestEffectRule>(effect);
+    CHECK(scene.Issues(effect).IsEmpty());
+
+    rule.amount.value = -1.0f;
+    const Array<AbilityEffectIssue> rejected = scene.Issues(effect);
+    REQUIRE(rejected.Size() == 1);
+    CHECK(rejected[0].kind == Kind::RuleRejected && rejected[0].part == Part::Rule);
+    CHECK(StringView(DescribeAbilityEffectIssue(rejected[0])) == "the amount must not be negative");
+    rule.amount.value = NotANumber();
+    CHECK(Only(scene, effect, Kind::NotFinite, Part::Rule));
+    rule.amount.value = 1.0f;
+
+    REQUIRE(rule.tags.tags.TryPushBack(tags::Tag{Guid{3, 4}}));
+    CHECK(Only(scene, effect, Kind::UnknownTag, Part::Rule));
+    rule.tags.tags.Clear();
+    REQUIRE(rule.requirements.ignored.tags.TryPushBack(tags::Tag{Guid{3, 4}}));
+    CHECK(Only(scene, effect, Kind::UnknownTag, Part::Rule));
+    rule.requirements.ignored.tags.Clear();
+    rule.attribute.set = ClassRef<AttributeSet>::Of<ability_test::TestVitalsSet>();
+    rule.attribute.attribute = scene.Text("noSuchAttribute");
+    CHECK(Only(scene, effect, Kind::UnknownAttribute, Part::Rule));
+    rule.attribute.attribute = scene.Text("health");
+    CHECK(scene.Issues(effect).IsEmpty());
+
+    rule.makesNothing = true;
+    CHECK(Only(scene, effect, Kind::NoRuntimeRule, Part::Rule));
+
+    const ObjectHandle empty = scene.Effect();
+    (void)scene.AddRule<TestEmptyEffectRule>(empty);
+    CHECK(Only(scene, empty, Kind::NoRuntimeRule, Part::Rule));
+}
+
+TEST(AbilityEffectIssue_CustomConditionsAreChecked) {
+    EffectScene scene;
+    const ObjectHandle effect = scene.Effect();
+    (void)scene.AddRule<EffectChance>(effect);
+    const ObjectHandle rule = scene.Sub<EffectCustomCondition>(effect);
+    scene.Append<AbilityEffect>(effect, scene.Edit(effect).rules, rule);
+    EffectCustomCondition& conditions = scene.Get<EffectCustomCondition>(rule);
+    CHECK(scene.Issues(effect).IsEmpty());
+
+    const ObjectHandle condition = scene.Sub<TestEffectCondition>(rule);
+    scene.Append<EffectCustomCondition>(rule, conditions.conditions, condition);
+    CHECK(scene.Issues(effect).IsEmpty());
+    scene.Get<TestEffectCondition>(condition).makesNothing = true;
+    CHECK(Only(scene, effect, Kind::NoRuntimeRule, Part::Rule, 1));
+    scene.Get<TestEffectCondition>(condition).makesNothing = false;
+    scene.Append<EffectCustomCondition>(rule, conditions.conditions, ObjectHandle{});
+    CHECK(Only(scene, effect, Kind::Unreadable, Part::Rule, 1));
+}
+
+TEST(AbilityEffectIssue_QueriesAreChecked) {
+    EffectScene scene;
+    const ObjectHandle effect = Lasting(scene);
+    (void)scene.AddRule<EffectChance>(effect);
+    EffectQuery& query = scene.AddQuery(scene.AddRule<EffectImmunity>(effect).queries);
+    CHECK(Only(scene, effect, Kind::EmptyQuery, Part::Rule, 1));
+    // 칸 하나면 된다.
+    for (tags::TagRequirements* const field :
+         {&query.owningTags, &query.assetTags, &query.sourceTags}) {
+        scene.AddTag(field->required, "Team");
+        CHECK(scene.Issues(effect).IsEmpty());
+        REQUIRE(field->ignored.tags.TryPushBack(tags::Tag{Guid{3, 4}}));
+        CHECK(Only(scene, effect, Kind::UnknownTag, Part::Rule, 1));
+        field->required.tags.Clear();
+        field->ignored.tags.Clear();
+    }
+
+    query.attribute = scene.Vital("health");
+    CHECK(scene.Issues(effect).IsEmpty());
+    // 묶음이나 이름만 적은 것은 빈 칸이 아니다.
+    query.attribute.attribute = {};
+    CHECK(Only(scene, effect, Kind::UnknownAttribute, Part::Rule, 1));
+    query.attribute = scene.Vital("health");
+    query.attribute.set = {};
+    CHECK(Only(scene, effect, Kind::MissingAttribute, Part::Rule, 1));
+    query.attribute = scene.Vital("noSuchAttribute");
+    CHECK(Only(scene, effect, Kind::UnknownAttribute, Part::Rule, 1));
+    query.attribute = {};
+    query.effect.asset = asset_test::FixedId(7);
+    CHECK(scene.Issues(effect).IsEmpty());
+    REQUIRE(query.effect.objectPath.TryAssign("Inner"));
+    CHECK(Only(scene, effect, Kind::NotMainAsset, Part::Rule, 1));
+}
+
+TEST(AbilityEffectIssue_ImmunityAndRemovingFitTheDuration) {
+    EffectScene scene;
+    const ObjectHandle effect = scene.Effect();
+    AbilityEffect& data = scene.Edit(effect);
+    EffectImmunity& immunity = scene.AddRule<EffectImmunity>(effect);
+    EffectRemoveOther& removes = scene.AddRule<EffectRemoveOther>(effect);
+    // 빈 규칙은 아무 일도 하지 않으므로 잘못이 아니다.
+    CHECK(scene.Issues(effect).IsEmpty());
+    scene.AddTag(scene.AddQuery(immunity.queries).assetTags.required, "Team");
+    CHECK(Only(scene, effect, Kind::InstantRule, Part::Rule, 0));
+    immunity.queries.Clear();
+    scene.AddTag(scene.AddQuery(removes.queries).assetTags.required, "Team");
+    CHECK(scene.Issues(effect).IsEmpty());
+    data.durationPolicy = EffectDurationPolicy::Infinite;
+    CHECK(scene.Issues(effect).IsEmpty());
+    data.period.value = 1.0f;
+    CHECK(Only(scene, effect, Kind::PeriodicRemoveOther, Part::Rule, 1));
+    removes.queries.Clear();
+    CHECK(scene.Issues(effect).IsEmpty());
+}
+
+TEST(AbilityEffectIssue_LinksAreChecked) {
+    EffectScene scene;
+    const ObjectHandle effect = Lasting(scene);
+    const ObjectHandle lasting = Lasting(scene);
+    const ObjectHandle instant = scene.Effect();
+    EffectAdditional& rule = scene.AddRule<EffectAdditional>(effect);
+    EffectLink& link = scene.AddLink(rule, lasting);
+    const auto linkTo = [&](ObjectHandle target) noexcept {
+        scene.Link<EffectLink>(link.Handle(), link.effect, target);
+    };
+    link.endWithOwner = true;
+    CHECK(scene.Issues(effect).IsEmpty());
+    linkTo(instant);
+    CHECK(Only(scene, effect, Kind::InstantLink, Part::Rule));
+    link.endWithOwner = false;
+    CHECK(scene.Issues(effect).IsEmpty());
+    linkTo({});
+    CHECK(Only(scene, effect, Kind::Unreadable, Part::Rule));
+    // 하위 효과는 이어서 걸 수 없다. 대표 에셋이어야 한다.
+    linkTo(scene.Sub<AbilityEffect>(effect));
+    CHECK(Only(scene, effect, Kind::NotMainAsset, Part::Rule));
+
+    // 자기 자신은 끝없이 돈다. 원본의 태그로도 끊지 못한다.
+    linkTo(effect);
+    CHECK(Only(scene, effect, Kind::LinkIntoItself, Part::Rule));
+    scene.AddTag(link.requiredSourceTags, "Team");
+    CHECK(Only(scene, effect, Kind::LinkIntoItself, Part::Rule));
+    linkTo(lasting);
+    CHECK(scene.Issues(effect).IsEmpty());
+    REQUIRE(link.requiredSourceTags.tags.TryPushBack(tags::Tag{Guid{3, 4}}));
+    CHECK(Only(scene, effect, Kind::UnknownTag, Part::Rule));
+    link.requiredSourceTags.tags.Clear();
+
+    // 즉시 효과는 떨어질 때가 없다. 함께 떨어지지도 못한다.
+    scene.Edit(effect).durationPolicy = EffectDurationPolicy::Instant;
+    CHECK(scene.Issues(effect).IsEmpty());
+    link.endWithOwner = true;
+    CHECK(Only(scene, effect, Kind::InstantLink, Part::Rule));
+    link.endWithOwner = false;
+    for (ObjectRefArray<AbilityEffect> EffectAdditional::* const field :
+         {&EffectAdditional::onCompleteAlways, &EffectAdditional::onExpired,
+          &EffectAdditional::onRemovedEarly}) {
+        const ObjectHandle asset = Lasting(scene);
+        EffectAdditional& completes = scene.AddRule<EffectAdditional>(asset);
+        scene.Append<EffectAdditional>(completes.Handle(), completes.*field, instant);
+        CHECK(scene.Issues(asset).IsEmpty());
+        scene.Edit(asset).durationPolicy = EffectDurationPolicy::Instant;
+        CHECK(Only(scene, asset, Kind::InstantRule, Part::Rule));
+        scene.Edit(asset).durationPolicy = EffectDurationPolicy::Infinite;
+        scene.Append<EffectAdditional>(completes.Handle(), completes.*field, ObjectHandle{});
+        CHECK(Only(scene, asset, Kind::Unreadable, Part::Rule));
+    }
+
+    scene.Append<EffectAdditional>(rule.Handle(), rule.onApplied, ObjectHandle{});
+    CHECK(Only(scene, effect, Kind::Unreadable, Part::Rule));
+}
+
+TEST(AbilityEffectIssue_CalculatedMagnitude) {
+    EffectScene scene;
+    const ObjectHandle effect = scene.Effect();
+    const ObjectHandle made = ability_test::Calculated(scene, effect, nullptr, "mana");
+    (void)scene.Modifier(effect, "health", AttributeOp::Add, made);
+    CHECK(scene.Issues(effect).IsEmpty());
+    CalculatedMagnitude& magnitude = scene.Get<CalculatedMagnitude>(made);
+    const ObjectHandle calculation = magnitude.calculation.Handle();
+    TestMagnitudeCalculation& code = scene.Get<TestMagnitudeCalculation>(calculation);
+    code.makesNothing = true;
+    CHECK(Only(scene, effect, Kind::NoRuntimeRule, Part::Modifier));
+    code.makesNothing = false;
+    code.attribute.attribute = scene.Text("noSuchAttribute");
+    CHECK(Only(scene, effect, Kind::UnknownAttribute, Part::Modifier));
+    code.attribute = scene.Vital("mana");
+
+    scene.Link<CalculatedMagnitude>(made, magnitude.calculation, {});
+    CHECK(Only(scene, effect, Kind::MissingCalculation, Part::Modifier));
+    scene.Link<CalculatedMagnitude>(made, magnitude.calculation, calculation);
+    for (LeveledValue CalculatedMagnitude::* const field :
+         {&CalculatedMagnitude::coefficient, &CalculatedMagnitude::preAdd,
+          &CalculatedMagnitude::postAdd}) {
+        (magnitude.*field).value = NotANumber();
+        CHECK(Only(scene, effect, Kind::NotFinite, Part::Modifier));
+        (magnitude.*field).value = 1.0f;
+    }
+
+    magnitude.finalCurve.row = scene.Text("Final");
+    CHECK(Only(scene, effect, Kind::MissingCurveTable, Part::Modifier));
+}
+
+TEST(AbilityEffectIssue_Executions) {
+    EffectScene scene;
+    const ObjectHandle effect = scene.Effect();
+    const ObjectHandle empty = ability_test::AddEntry(scene, effect);
+    CHECK(Only(scene, effect, Kind::EmptyExecution, Part::Execution));
+    (void)ability_test::AddEntryLink(scene, empty, scene.Effect());
+    CHECK(scene.Issues(effect).IsEmpty());
+
+    const ObjectHandle entry = ability_test::AddExecution(scene, effect, nullptr, "mana", "health");
+    CHECK(scene.Issues(effect).IsEmpty());
+    TestEffectExecution& code =
+        scene.Get<TestEffectExecution>(scene.Get<EffectExecutionEntry>(entry).execution.Handle());
+    code.makesNothing = true;
+    CHECK(Only(scene, effect, Kind::NoRuntimeRule, Part::Execution, 1));
+    code.makesNothing = false;
+    code.target.attribute = scene.Text("noSuchAttribute");
+    CHECK(Only(scene, effect, Kind::UnknownAttribute, Part::Execution, 1));
+    code.target = scene.Vital("health");
+
+    // 붙어 있기만 하는 효과는 실행하지 않는다.
+    AbilityEffect& data = scene.Edit(effect);
+    data.durationPolicy = EffectDurationPolicy::Infinite;
+    CHECK(Only(scene, effect, Kind::ExecutionNeverRuns, Part::Execution));
+    data.period.value = 1.0f;
+    CHECK(scene.Issues(effect).IsEmpty());
+    scene.Append<AbilityEffect>(effect, data.executions, ObjectHandle{});
+    CHECK(Only(scene, effect, Kind::Unreadable, Part::Execution, 2));
+}
+
+// 계산이 잡는 수치만, 그 주인 쪽에서만 고칠 수 있다.
+TEST(AbilityEffectIssue_CaptureModifiers) {
+    EffectScene scene;
+    const ObjectHandle effect = scene.Effect();
+    const ObjectHandle entry = ability_test::AddExecution(scene, effect, nullptr, "mana", "health");
+    EffectCaptureModifier& change =
+        ability_test::AddCaptureModifier(scene, entry, "mana", AttributeCaptureSide::Source,
+                                         AttributeOp::Add, scene.Leveled(entry, 1.0f));
+    CHECK(scene.Issues(effect).IsEmpty());
+    change.side = AttributeCaptureSide::Target;
+    CHECK(Only(scene, effect, Kind::UncapturedAttribute, Part::Execution));
+    change.attribute = scene.Vital("health");
+    CHECK(scene.Issues(effect).IsEmpty());
+    change.attribute = AttributeRef{};
+    CHECK(Only(scene, effect, Kind::MissingAttribute, Part::Execution));
+    change.attribute = scene.Vital("health");
+    change.channel = 10;
+    CHECK(Only(scene, effect, Kind::InvalidChannel, Part::Execution));
+    change.channel = 9;
+    CHECK(scene.Issues(effect).IsEmpty());
+
+    // 계산이 없으면 잡는 수치도 없다.
+    const ObjectHandle plain = scene.Effect();
+    const ObjectHandle linkOnly = ability_test::AddEntry(scene, plain);
+    (void)ability_test::AddEntryLink(scene, linkOnly, scene.Effect());
+    (void)ability_test::AddCaptureModifier(scene, linkOnly, "mana", AttributeCaptureSide::Source,
+                                           AttributeOp::Add, scene.Leveled(linkOnly, 1.0f));
+    CHECK(Only(scene, plain, Kind::UncapturedAttribute, Part::Execution));
+
+    (void)ability_test::AddCaptureModifier(scene, entry, "mana", AttributeCaptureSide::Source,
+                                           AttributeOp::Add, {});
+    CHECK(Only(scene, effect, Kind::MissingMagnitude, Part::Execution));
+}
+
+TEST(AbilityEffectIssue_ExecutionLinks) {
+    EffectScene scene;
+    const ObjectHandle effect = scene.Effect();
+    const ObjectHandle entry = ability_test::AddEntry(scene, effect);
+    EffectLink& link = ability_test::AddEntryLink(scene, entry, effect);
+    CHECK(Only(scene, effect, Kind::LinkIntoItself, Part::Execution));
+    // 걸리는 순간에도 실행하는 주기 효과는 새로 붙거나 주기를 다시 세면서 끝없이 이어진다.
+    AbilityEffect& data = scene.Edit(effect);
+    data.durationPolicy = EffectDurationPolicy::Infinite;
+    data.period.value = 1.0f;
+    CHECK(Only(scene, effect, Kind::LinkIntoItself, Part::Execution));
+    data.stacking = EffectStacking::ByTarget;
+    data.stackPeriod = EffectStackPeriod::Restart;
+    CHECK(Only(scene, effect, Kind::LinkIntoItself, Part::Execution));
+    data.executeOnApply = false;
+    CHECK(scene.Issues(effect).IsEmpty());
+    data.executeOnApply = true;
+    data.stackPeriod = EffectStackPeriod::Keep;
+    CHECK(scene.Issues(effect).IsEmpty());
+
+    // 계산이 고르는 것은 계산이 끝낸다.
+    const ObjectHandle chosen = scene.Effect();
+    (void)ability_test::AddEntryLink(
+        scene, ability_test::AddExecution(scene, chosen, nullptr, "mana"), chosen);
+    CHECK(scene.Issues(chosen).IsEmpty());
+
+    link.endWithOwner = true;
+    CHECK(scene.Issues(effect).IsEmpty());
+    scene.Link<EffectLink>(link.Handle(), link.effect, scene.Effect());
+    CHECK(Only(scene, effect, Kind::InstantLink, Part::Execution));
+    scene.Link<EffectLink>(link.Handle(), link.effect, {});
+    CHECK(Only(scene, effect, Kind::Unreadable, Part::Execution));
 }
 
 TEST(AbilityEffectIssue_EveryProblemHasText) {

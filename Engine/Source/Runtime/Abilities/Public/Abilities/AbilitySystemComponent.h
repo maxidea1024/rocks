@@ -6,6 +6,7 @@
 #include <Abilities/AbilityEffectContext.h>
 #include <Abilities/AbilityEffectEvent.h>
 #include <Abilities/AbilityEffectHandle.h>
+#include <Abilities/AbilityEffectQuery.h>
 #include <Abilities/AbilityEffectSpec.h>
 #include <Abilities/AbilityTemplateLease.h>
 #include <Abilities/AbilityTemplateSet.h>
@@ -19,6 +20,7 @@
 #include <Abilities/IAbilitySystemOwner.h>
 #include <Abilities/StartingEffect.h>
 #include <Abilities/TagCountChange.h>
+#include <Abilities/TagEffectTable.h>
 #include <Abilities/TagWatchKind.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
@@ -207,7 +209,13 @@ public:
         return startingEffects_;
     }
 
-    // 처음 효과를 모두 읽을 때까지 거짓이다.
+    // 태그의 수에 따라 자신에게 효과를 거는 테이블이다(5.7절). 비었으면 없다. 게임 규칙을 정하는
+    // 쪽만 쓰고, 처음 효과를 건 뒤부터 센다. 바꾸면 다음에 등록될 때부터 듣는다.
+    const SoftObjectRef<TagEffectTable>& TagEffects() const noexcept {
+        return tagEffects_;
+    }
+
+    // 처음 효과와 태그 효과 테이블을 모두 읽을 때까지 거짓이다.
     bool IsReadyToStart() const noexcept override;
 
     // --- 효과 ---
@@ -254,15 +262,46 @@ public:
                                                const AbilityEffectSpec& spec) noexcept;
 
     // 붙은 효과에서 stacks개를 뺀다. 남은 것이 없으면 지운다. 일부만 빼면 시간은 그대로다. 오류:
-    // NotReady, 없는 효과면 NotFound, stacks가 0이면 InvalidArgument, ClampCurrent 안이면 Busy.
+    // NotReady, 없는 효과면 NotFound, stacks가 0이면 InvalidArgument, ClampCurrent 안이면 Busy,
+    // 알림을 받는 쪽이 서로를 너무 깊이 부르면 CapacityExceeded.
     Result<void> RemoveEffect(const AbilityEffectHandle& effect,
                               uint32 stacks = AllStacks) noexcept;
+
+    // query에 맞는 효과마다 stacks개를 뺀다(UE RemoveActiveEffects). 모두 고른 뒤에 뺀다. 반환: 뺀
+    // 효과의 수다. 오류(그대로): NotReady, stacks가 0이거나 태그 조건이 있는 질의의 사전이 World와
+    // 다르면 InvalidArgument, ClampCurrent 안이면 Busy, 알림을 받는 쪽이 서로를 너무 깊이 부르면
+    // CapacityExceeded, 할당 실패.
+    //
+    // 사용 예: AbilityEffectQuery를 본다.
+    Result<uint32> RemoveEffects(const AbilityEffectQuery& query,
+                                 uint32 stacks = AllStacks) noexcept;
+
+    // 효과 자신의 태그나 대상에 주는 태그 가운데 하나라도 tags에 들면 지운다(UE
+    // RemoveActiveEffectsWithAppliedTags). 하위 태그도 든 것이다. 효과 자신의 태그만 보려면(UE
+    // RemoveActiveEffectsWithTags) 질의의 assetTags를 쓴다. 태그 사전이 없는 World면 Unsupported,
+    // 나머지는 위와 같다.
+    Result<uint32> RemoveEffectsWithTags(const tags::TagIdSet& tags) noexcept;
+
+    // 이 World의 태그 사전을 쓰는 빈 질의다. 칸을 채워 쓴다. 오류: NotReady, 태그 사전이 없는
+    // World면 Unsupported.
+    Result<AbilityEffectQuery> MakeEffectQuery() const noexcept;
 
     // 이 컴포넌트에 붙어 있는 효과인지다.
     bool HasEffect(const AbilityEffectHandle& effect) const noexcept;
 
     // 쌓인 수다. 없는 효과면 0이다.
     uint32 EffectStackCount(const AbilityEffectHandle& effect) const noexcept;
+
+    // 붙은 효과의 실행 사본과 적용 문맥이다. 없는 효과면 null이다. 이 컴포넌트의 효과가 다음에
+    // 바뀔 때까지 읽는다.
+    const AbilityEffectTemplate* EffectData(const AbilityEffectHandle& effect) const noexcept;
+    const AbilityEffectContext* EffectContext(const AbilityEffectHandle& effect) const noexcept;
+
+    // 붙은 효과의 레벨이다. 없는 효과면 비었다.
+    Optional<float> EffectLevel(const AbilityEffectHandle& effect) const noexcept;
+
+    // 규칙이나 태그 조건이 효과가 준 것을 거두어 두었는지다(5.3절). 없는 효과면 거짓이다.
+    bool IsEffectInhibited(const AbilityEffectHandle& effect) const noexcept;
 
     // 남은 시간(초)이다. 끝이 없거나 없는 효과면 비었다.
     Optional<float> EffectRemaining(const AbilityEffectHandle& effect) const noexcept;
@@ -272,6 +311,11 @@ public:
 
     // 붙어 있는 효과를 붙은 순서로 out 뒤에 더한다. 오류: NotReady, 할당 실패.
     Result<void> ActiveEffects(Array<AbilityEffectHandle>& out) const noexcept;
+
+    // query에 맞는 것만 더한다. 오류(out 그대로): NotReady, 태그 조건이 있는 질의의 사전이 World와
+    // 다르면 InvalidArgument, 할당 실패.
+    Result<void> ActiveEffects(const AbilityEffectQuery& query,
+                               Array<AbilityEffectHandle>& out) const noexcept;
 
     // 시작부터 끝까지의 기간(초)을 정한다. 이미 그만큼 지났으면 다음 처리에서 끝난다. 끝이 그대로면
     // 알리지 않는다. 쌓기나 끝남이 기간을 다시 셀 때는 효과의 원래 기간을 쓴다. 오류: NotReady,
@@ -298,7 +342,8 @@ public:
                                       float value) noexcept;
 
     // 붙은 효과 하나의 일을 알릴 함수를 건다(UE FActiveGameplayEffectEvents). Removed를 마지막으로
-    // 스스로 풀린다. 오류: NotReady, 없는 효과면 NotFound, 빈 함수면 InvalidArgument, 할당 실패.
+    // 스스로 풀린다. 이 효과가 다른 적용을 막은 것(Blocked)은 WatchEffects만 듣는다. 오류:
+    // NotReady, 없는 효과면 NotFound, 빈 함수면 InvalidArgument, 할당 실패.
     //
     // 사용 예:
     //   auto function = AbilitySystemComponent::EffectWatcher::TryCreate(
@@ -377,6 +422,12 @@ private:
                    Help = "Effects this component applies to itself when it starts.")
     Array<StartingEffect> startingEffects_;
     ROCKS_SETTER(AssignStartingEffects, startingEffects_)
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "tagEffects", Edit, Category = "Abilities",
+                   Help = "Table that applies effects to this component by how many times it has "
+                          "each tag.")
+    SoftObjectRef<TagEffectTable> tagEffects_;
+    ROCKS_SETTER(AssignTagEffects, tagEffects_)
 
     // 붙은 묶음 객체다. 저장하지 않는다.
     ROCKS_PROPERTY(Transient, ReadOnly, Name = "attributeSetObjects")

@@ -32,6 +32,28 @@ float ApplyAttributeOp(AttributeOp op, float value, float magnitude) noexcept {
     return value;
 }
 
+float StackAttributeMagnitude(AttributeOp op, float magnitude, float count) noexcept {
+    if (count == 1.0f) {
+        // 1을 뺐다 더하면 작은 배수가 사라진다.
+        return magnitude;
+    }
+
+    switch (op) {
+    case AttributeOp::Add:
+    case AttributeOp::AddFinal:
+        return magnitude * count;
+    case AttributeOp::Multiply:
+    case AttributeOp::Divide:
+        return 1.0f + (magnitude - 1.0f) * count;
+    case AttributeOp::MultiplyCompound:
+        return platform::PlatformMath::Pow(magnitude, count);
+    case AttributeOp::Override:
+        return magnitude;
+    }
+
+    return magnitude;
+}
+
 Result<uint64> AttributeAggregate::Add(const Contribution& contribution, uint64 before) noexcept {
     // 굳힌 값은 효과가 끝난 뒤에도 modifier를 읽는다.
     ROCKS_ASSERT(contribution.modifier == nullptr || contribution.source);

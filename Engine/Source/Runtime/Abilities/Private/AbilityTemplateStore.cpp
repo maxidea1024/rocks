@@ -3,6 +3,8 @@
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityEffect.generated.h>
 #include <Abilities/AbilityEffect.h>
+#include <Abilities/TagEffectTable.generated.h>
+#include <Abilities/TagEffectTable.h>
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -66,12 +68,14 @@ void AbilityTemplateStore::Close() noexcept {
     });
 }
 
-SharedPtr<const AbilityTemplateSet> AbilityTemplateStore::Find(AssetId asset) const noexcept {
+SharedPtr<const AbilityTemplateSet> AbilityTemplateStore::Find(AssetId asset,
+                                                               TypeId type) const noexcept {
     const Entry* const entry = entries_.Find(asset);
-    return entry != nullptr ? entry->templates.Lock() : SharedPtr<const AbilityTemplateSet>{};
+    return entry != nullptr && entry->type == type ? entry->templates.Lock()
+                                                   : SharedPtr<const AbilityTemplateSet>{};
 }
 
-Result<AbilityTemplateLease> AbilityTemplateStore::Load(AssetId asset) noexcept {
+Result<AbilityTemplateLease> AbilityTemplateStore::Load(AssetId asset, TypeId type) noexcept {
     using Loaded = Result<AbilityTemplateLease>;
     if (asset.IsNull()) {
         return Loaded::Failure(ErrorCode::InvalidArgument);
@@ -88,20 +92,24 @@ Result<AbilityTemplateLease> AbilityTemplateStore::Load(AssetId asset) noexcept 
     if (Entry* const known = entries_.Find(asset)) {
         // 실패한 읽기는 다시 읽는다.
         SharedPtr<AbilityTemplateLoad> load = known->load.Lock();
-        if (load && load->error == ErrorCode::None) {
+        const bool isFailed = load && load->error != ErrorCode::None;
+        if (known->type != type && known->IsLive() && !isFailed) {
+            return Loaded::Failure(ErrorCode::TypeMismatch);
+        }
+
+        if (load && !isFailed) {
             return Loaded::Success(AbilityTemplateLease(Move(load), *allocator_));
         }
     }
 
-    auto made = SharedPtr<AbilityTemplateLoad>::TryMake(*allocator_, asset, *allocator_);
+    auto made = SharedPtr<AbilityTemplateLoad>::TryMake(*allocator_, asset, type, *allocator_);
     if (!made) {
         return Loaded::Failure(made.Error());
     }
 
     // 아무도 쥐지 않은 줄을 치운다. 목록은 쓰이는 에셋의 수만큼만 남는다.
-    (void)entries_.EraseIf([](const AssetId&, const Entry& entry) noexcept {
-        return entry.load.IsExpired() && entry.templates.IsExpired();
-    });
+    (void)entries_.EraseIf(
+        [](const AssetId&, const Entry& entry) noexcept { return !entry.IsLive(); });
     auto entry = entries_.FindOrAdd(asset);
     if (!entry) {
         return Loaded::Failure(entry.Error());
@@ -115,6 +123,7 @@ Result<AbilityTemplateLease> AbilityTemplateStore::Load(AssetId asset) noexcept 
         return Loaded::Failure(requested.Error());
     }
 
+    entry.Value().value->type = type;
     entry.Value().value->load = WeakPtr<AbilityTemplateLoad>(load);
     return Loaded::Success(AbilityTemplateLease(Move(load), *allocator_));
 }
@@ -122,7 +131,7 @@ Result<AbilityTemplateLease> AbilityTemplateStore::Load(AssetId asset) noexcept 
 Result<void> AbilityTemplateStore::Request(const SharedPtr<AbilityTemplateLoad>& load) noexcept {
     AssetRequest request;
     request.id = load->asset;
-    request.expectedType = TypeIdOf<AbilityEffect>();
+    request.expectedType = load->type;
     auto ticket = manager_->RequestAsset(request);
     if (!ticket) {
         return Result<void>::Failure(ticket.Error());
@@ -151,14 +160,15 @@ Result<void> AbilityTemplateStore::Request(const SharedPtr<AbilityTemplateLoad>&
 }
 
 Result<SharedPtr<const AbilityTemplateSet>>
-AbilityTemplateStore::Build(const AssetLease& lease) noexcept {
+AbilityTemplateStore::Build(TypeId type, const AssetLease& lease) noexcept {
     using Built = Result<SharedPtr<const AbilityTemplateSet>>;
     SharedPtr<const AbilityTemplateSet> templates;
     ErrorCode error = ErrorCode::None;
-    auto opened = manager_->With(lease, [&](ObjectHandle effect) noexcept {
+    auto opened = manager_->With(lease, [&](ObjectHandle asset) noexcept {
         ObjectRegistry& assets = manager_->Registry();
-        auto built = BuildAbilityTemplateSet(assets, assets.OwnerAccess(), effect, *dictionary_,
-                                             *allocator_);
+        const auto build = type == TypeIdOf<TagEffectTable>() ? &BuildTagEffectTemplateSet
+                                                              : &BuildAbilityTemplateSet;
+        auto built = build(assets, assets.OwnerAccess(), asset, *dictionary_, *allocator_);
         if (built) {
             templates = Move(built.Value());
         } else {
@@ -173,7 +183,7 @@ AbilityTemplateStore::Build(const AssetLease& lease) noexcept {
 }
 
 void AbilityTemplateStore::OnLoaded(AbilityTemplateLoad& load, Result<AssetLease> lease) noexcept {
-    auto built = lease ? Build(lease.Value())
+    auto built = lease ? Build(load.type, lease.Value())
                        : Result<SharedPtr<const AbilityTemplateSet>>::Failure(lease.Error());
     if (built) {
         load.templates = Move(built.Value());
@@ -182,8 +192,9 @@ void AbilityTemplateStore::OnLoaded(AbilityTemplateLoad& load, Result<AssetLease
         }
     } else {
         load.error = built.Error();
-        Log::Error(LogAbilities, "Ability Effect {Asset} could not be loaded: {Error}", load.asset,
-                   ErrorCodeName(load.error));
+        Log::Error(LogAbilities, "{Type} {Asset} could not be loaded: {Error}",
+                   load.type == TypeIdOf<TagEffectTable>() ? "Tag Effect Table" : "Ability Effect",
+                   load.asset, ErrorCodeName(load.error));
     }
 
     const SharedPtr<Inbox> inbox = inbox_;

@@ -40,10 +40,8 @@ public:
 
     uint32 errors = 0;
     uint32 warnings = 0;
-    uint32 infos = 0;
     // 마지막 Error나 Warning의 본문이다.
     char last[TextBytes] = {};
-    char lastInfo[TextBytes] = {};
 };
 
 struct AbilityLogs {
@@ -52,9 +50,6 @@ struct AbilityLogs {
     // 지난 확인 뒤 Error와 Warning이 정확히 이만큼이고, 있으면 마지막 것에 text가 들었는지다. 본
     // 것은 비운다.
     bool Took(uint32 errors, uint32 warnings = 0, StringView text = {}) noexcept;
-
-    // 지난 확인 뒤 Info가 정확히 count줄이고 마지막 것에 text가 들었는지다. Info만 비운다.
-    bool TookInfo(uint32 count, StringView text) noexcept;
 
     SystemAllocator allocator;
     AbilityLogSink sink;
@@ -81,15 +76,18 @@ struct StartingSpec {
     float level = 1.0f;
 };
 
-// world의 actor에 sets와 effects를 적은 능력 컴포넌트를 붙인다. 실패하면 Fatal이다.
+// world의 actor에 sets와 effects를 적고 태그 효과 테이블 tagEffects를 고른 능력 컴포넌트를 붙인다.
+// 실패하면 Fatal이다.
 ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> sets,
-                          Span<const StartingSpec> effects = {}) noexcept;
+                          Span<const StartingSpec> effects = {}, AssetId tagEffects = {}) noexcept;
 
 // 시작한 World 하나다. 태그는 State, State.Stunned, State.Stunned.Long, State.Rooted, Team이다.
 struct AbilityScene {
     static constexpr double FrameSeconds = 1.0 / 60.0;
     // 한 번에 흘릴 수 있는 시간(초)이다.
     static constexpr double LongestFrame = 30.0;
+    // 난수를 되풀이하기 위한 World의 seed다.
+    static constexpr uint64 Seed = 20261224;
 
     // outer는 World 바깥의 Subsystem을 찾는 길이다.
     explicit AbilityScene(WorldKind kind = WorldKind::Game, bool withTags = true,

@@ -1,10 +1,11 @@
+#include "AbilityCookSupport.h"
+
 #include <Abilities/AbilityEffect.generated.h>
 #include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/AbilityTemplateSet.h>
 #include <Abilities/AttributeKey.h>
 #include <Abilities/AttributeSet.generated.h>
 #include <AbilitiesCook/AbilityEffectCook.h>
-#include <AssetDatabase/AssetIndex.h>
 #include <AssetNugget/NuggetKey.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
@@ -16,45 +17,13 @@
 namespace rocks {
 namespace {
 
-inline constexpr LogCategory LogAbilitiesCook{"Abilities.Cook"};
-
-Result<void> EffectCookFail(CookContext& context, AssetDiagnosticCode code,
-                            ErrorCode error) noexcept {
-    if (context.failure != nullptr) {
-        *context.failure = AssetDiagnostic{};
-        context.failure->code = code;
-        context.failure->error = error;
-        context.failure->asset = context.entry != nullptr ? context.entry->id : AssetId{};
-    }
-
-    return Result<void>::Failure(error);
-}
-
-StringView EffectPath(const CookContext& context) noexcept {
-    return context.entry != nullptr ? context.entry->path.View() : StringView("(unknown)");
-}
-
-// 잘못마다 한 줄을 남긴다. 쿠킹을 막는 잘못이 있었는지다. 등록되지 않은 수치 묶음은 스크립트
-// 클래스일 수 있어 막지 않는다(3.6절). 그런 묶음의 수치는 실행 사본을 만들 때 본다.
-bool ReportIssues(StringView path, const Array<AbilityEffectIssue>& issues) noexcept {
-    bool broken = false;
+// 잘못마다 한 줄을 남긴다.
+void ReportIssues(StringView path, const Array<AbilityEffectIssue>& issues) noexcept {
     for (const AbilityEffectIssue& issue : issues) {
-        const char* const problem = DescribeAbilityEffectIssue(issue.kind);
-        const char* const part = AbilityEffectPartName(issue.part);
-        if (issue.kind == AbilityEffectIssue::Kind::UnknownAttributeSet) {
-            Log::Info(LogAbilitiesCook,
-                      "{Path}: {Problem} ({Part} {Item}); the game checks this attribute when it "
-                      "loads the effect",
-                      path, problem, part, issue.item);
-            continue;
-        }
-
-        Log::Error(LogAbilitiesCook, "{Path}: {Problem} ({Part} {Item})", path, problem, part,
+        Log::Error(LogAbilitiesCook, "{Path}: {Problem} ({Part} {Item})", path,
+                   DescribeAbilityEffectIssue(issue), AbilityEffectPartName(issue.part),
                    issue.item);
-        broken = true;
     }
-
-    return broken;
 }
 
 // types에 있는 수치 묶음마다 그 수치 이름을 모은 해시다. 타입 버전은 필드 이름이 바뀌어도 그대로라
@@ -112,27 +81,28 @@ Result<void> AbilityEffectCookProcessor::Cook(CookContext& context) const noexce
     ObjectRegistry& registry = *context.registry;
     auto effect = registry.FindChild(context.access, context.package, StringView());
     if (!effect) {
-        return EffectCookFail(context, AssetDiagnosticCode::None, effect.Error());
+        return AbilityCookFail(context, AssetDiagnosticCode::None, effect.Error());
     }
 
     if (dictionary_ == nullptr) {
         Log::Error(LogAbilitiesCook,
                    "{Path}: the ability effect cannot be checked without the tag dictionary of "
                    "the project",
-                   EffectPath(context));
-        return EffectCookFail(context, AssetDiagnosticCode::None, ErrorCode::DependencyFailed);
+                   AbilityCookPath(context));
+        return AbilityCookFail(context, AssetDiagnosticCode::None, ErrorCode::DependencyFailed);
     }
 
     Array<AbilityEffectIssue> issues(*context.allocator);
     if (auto checked =
             ValidateAbilityEffect(registry, context.access, effect.Value(), *dictionary_, issues);
         !checked) {
-        return EffectCookFail(context, AssetDiagnosticCode::None, checked.Error());
+        return AbilityCookFail(context, AssetDiagnosticCode::None, checked.Error());
     }
 
-    if (ReportIssues(EffectPath(context), issues)) {
-        return EffectCookFail(context, AssetDiagnosticCode::InvalidAbilityEffect,
-                              ErrorCode::InvalidArgument);
+    if (!issues.IsEmpty()) {
+        ReportIssues(AbilityCookPath(context), issues);
+        return AbilityCookFail(context, AssetDiagnosticCode::InvalidAbilityEffect,
+                               ErrorCode::InvalidArgument);
     }
 
     return WriteCookedPackage(context, 0);

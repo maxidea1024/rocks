@@ -47,6 +47,32 @@ const char* DescribeAbilityEffectIssue(AbilityEffectIssue::Kind kind) noexcept {
         return "a number is not finite";
     case Kind::MissingCallerKey:
         return "a set-by-caller magnitude needs a tag or a name";
+    case Kind::DuplicateRule:
+        return "the effect already has a rule of this class";
+    case Kind::InstantRule:
+        return "an instant effect can't have a rule that needs a lasting effect";
+    case Kind::EmptyQuery:
+        return "the query is empty and selects no effect";
+    case Kind::PeriodicRemoveOther:
+        return "a periodic effect can't remove other effects; use ongoing tag conditions";
+    case Kind::InstantLink:
+        return "an effect can't end together with an instant effect";
+    case Kind::LinkIntoItself:
+        return "the effect applies itself again each time it is applied";
+    case Kind::RuleBreaksItself:
+        return "the tags the effect grants break its own tag conditions";
+    case Kind::RuleRejected:
+        return "the rule rejects its data";
+    case Kind::NoRuntimeRule:
+        return "the class makes no runtime object";
+    case Kind::MissingCalculation:
+        return "no calculation is chosen";
+    case Kind::EmptyExecution:
+        return "the execution has neither a calculation nor linked effects";
+    case Kind::ExecutionNeverRuns:
+        return "only an instant or periodic effect runs executions";
+    case Kind::UncapturedAttribute:
+        return "the execution doesn't capture this attribute from this side";
     case Kind::MissingCueTag:
         return "the cue has no tag";
     case Kind::InvalidCueLevels:
@@ -54,6 +80,10 @@ const char* DescribeAbilityEffectIssue(AbilityEffectIssue::Kind kind) noexcept {
     }
 
     return "unknown problem";
+}
+
+const char* DescribeAbilityEffectIssue(const AbilityEffectIssue& issue) noexcept {
+    return issue.problem != nullptr ? issue.problem : DescribeAbilityEffectIssue(issue.kind);
 }
 
 const char* AbilityEffectPartName(AbilityEffectIssue::Part part) noexcept {
@@ -71,6 +101,10 @@ const char* AbilityEffectPartName(AbilityEffectIssue::Part part) noexcept {
         return "modifier";
     case Part::OverflowEffect:
         return "overflow effect";
+    case Part::Rule:
+        return "rule";
+    case Part::Execution:
+        return "execution";
     case Part::Cue:
         return "cue";
     }

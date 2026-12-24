@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ActiveEffect.h"
+#include "EffectRuleCalls.h"
 #include "EffectScheduleKind.h"
 #include "EffectSpecState.h"
 
@@ -9,6 +10,10 @@
 #include <Abilities/AbilityEffectEventKind.h>
 #include <Abilities/AbilityEffectHandle.h>
 #include <Abilities/AbilityEffectRemoval.h>
+#include <Abilities/AttributeKey.h>
+#include <Abilities/AttributeOp.h>
+#include <Abilities/EffectExecutionTemplate.h>
+#include <Abilities/EffectLinkTemplate.h>
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -21,7 +26,12 @@
 #include <Tags/TagIdSet.h>
 #include <World/WorldTypes.h>
 
-namespace rocks::detail {
+namespace rocks {
+
+class EffectExecutionOutput;
+struct AbilityEffectQuery;
+
+namespace detail {
 
 class AbilitySystemState;
 struct AbilityWorldState;
@@ -35,6 +45,12 @@ class ROCKS_ABILITIES_API ActiveEffectList {
 public:
     // 모두 빼라는 수다.
     static constexpr uint32 AllStacks = NumericLimits<uint32>::Max();
+
+    // 태그 조건을 한 번 보는 동안 효과 하나의 억제가 바뀌어도 되는 횟수다. 넘으면 효과들의 태그가
+    // 서로를 끝없이 뒤집는 것이다(5.3절).
+    static constexpr uint32 MaxFlips = 16;
+
+    using Inhibition = ActiveEffect::Inhibition;
 
     // world는 AbilityWorldSubsystem의 상태다. null이면 효과를 적용하지 못한다.
     ActiveEffectList(AbilitySystemState& owner, const SharedPtr<AbilityWorldState>& world,
@@ -52,9 +68,19 @@ public:
     // 일이 없다.
     Result<AbilityEffectApplied> Apply(const EffectSpecState& original) noexcept;
 
+    // 아래의 셋은 알림을 받는 쪽이 서로를 AbilityWorldState::MaxDepth보다 깊이 부르면 Error를
+    // 남기고 CapacityExceeded다.
+
     // stacks만큼 뺀다. 남은 것이 없으면 지운다. 오류: 없는 효과면 NotFound, 0이면 InvalidArgument,
     // 수치를 세는 가운데면 Busy.
     Result<void> Remove(uint64 serial, uint32 stacks) noexcept;
+
+    // query에 맞는 효과마다 stacks만큼 뺀다. 고른 뒤에 뺀다. 반환: 뺀 효과의 수다. 오류(그대로):
+    // 0이면 InvalidArgument, 수치를 세는 가운데면 Busy, 고르지 못하면 MatchesQuery와 같다.
+    Result<uint32> RemoveMatching(const AbilityEffectQuery& query, uint32 stacks) noexcept;
+
+    // 자신의 태그나 주는 태그가 tags에 드는 효과를 모두 지운다. 반환과 오류는 위와 같다.
+    Result<uint32> RemoveWithTags(const tags::TagIdSet& tags) noexcept;
 
     // --- 붙은 효과 고치기 ---
 
@@ -71,9 +97,10 @@ public:
     Result<void> SetLevel(uint64 serial, float level) noexcept;
     Result<void> SetCallerValue(uint64 serial, tags::TagId tag, Name name, float value) noexcept;
 
-    // 준 것을 거두거나 다시 준다. 태그 조건(5장)이 부른다. 오류: NotFound, 수치를 세는 가운데면
-    // Busy, 할당 실패(다시 주지 못하면 억제된 채다).
-    Result<void> SetInhibited(uint64 serial, bool inhibited) noexcept;
+    // cause로 준 것을 거두거나 다시 준다. 다른 까닭이 남아 있으면 억제된 채다. 오류: NotFound,
+    // 수치를 세는 가운데면 Busy, 할당 실패(다시 주지 못하면 억제된 채다).
+    Result<void> SetInhibited(uint64 serial, bool inhibited,
+                              Inhibition cause = Inhibition::Rule) noexcept;
 
     // --- 조회 ---
 
@@ -98,6 +125,18 @@ public:
         return Result<void>::Success();
     }
 
+    // query에 맞는 효과의 번호를 붙은 순서로 out 끝에 더한다. 오류: MatchesQuery와 같다.
+    Result<void> Select(const AbilityEffectQuery& query, Array<uint64>& out) const noexcept;
+
+    // 붙은 효과의 쌓인 수가 바뀔 때마다 오른다.
+    uint64 StackRevision() const noexcept {
+        return stackRevision_;
+    }
+
+    // tag나 그 하위 태그를 주는 효과가 둘째부터 쌓인 수의 합이다. TagCountMap은 쌓인 수와 상관없이
+    // 하나로 센다. 억제된 효과는 세지 않는다.
+    uint64 ExtraStacks(tags::TagId tag) const noexcept;
+
     // 능력 체계의 지금(초)이다. 일정의 일을 하는 동안에는 그 일의 시각이다.
     double Now() const noexcept;
 
@@ -112,11 +151,20 @@ public:
     // 다시 세는 가운데 셈할 수 있게 된 변경이 있다. 끝난 뒤 GiveWaiting이 붙인다.
     void GiveLater() noexcept;
 
+    // 붙은 효과의 크기가 기대는, 효과 밖의 것이 바뀌었다(5.5절). 크기를 다시 센다.
+    // EffectDependency가 부른다.
+    void OnDependencyChanged(uint64 serial) noexcept;
+
     // GiveLater가 미룬 변경을 붙인다. 반환: 붙인 것이 있는지다.
     bool GiveWaiting() noexcept;
 
     // 받은 태그가 바뀌었다. 변경의 태그 조건을 다시 본다.
     void RefreshConditions(const tags::TagIdSet& owned) noexcept;
+
+    // 받은 태그가 바뀌었으면 효과의 태그 조건을 다시 본다(5.3절): 억제하거나 풀고, 지운다. 그 일로
+    // 태그가 또 바뀌면 바뀌지 않을 때까지 되풀이한다. 게임 코드를 부른다. passes는 되풀이해도 되는
+    // 횟수이고 쓴 만큼 줄인다. 0이 되면 다음에 태그가 바뀔 때까지 보지 않는다.
+    void ReviewConditions(uint32& passes) noexcept;
 
     uint32 RemapHandles(ActorRegenerationRemap remap, void* user) noexcept;
 
@@ -152,11 +200,27 @@ private:
         SharedPtr<AbilitySystemState> hold_;
     };
 
+    // 밖에서 부른 일 하나를 하는 동안 있다. 알림을 받는 쪽이 서로를 부르는 깊이를 센다.
+    class [[nodiscard]] Nesting {
+    public:
+        explicit Nesting(ActiveEffectList& list) noexcept;
+        ~Nesting();
+
+        Nesting(const Nesting&) = delete;
+        Nesting& operator=(const Nesting&) = delete;
+
+        // 너무 깊은지다. 그러면 이 일을 하지 않는다.
+        bool IsTooDeep() const noexcept;
+
+    private:
+        Lock lock_;
+        ActiveEffectList& list_;
+    };
+
     // 붙은 효과 하나를 고치는 동안 있다. 서로를 너무 깊이 부르면 막는다.
     class [[nodiscard]] Change {
     public:
         Change(ActiveEffectList& list, uint64 serial) noexcept;
-        ~Change();
 
         Change(const Change&) = delete;
         Change& operator=(const Change&) = delete;
@@ -166,12 +230,17 @@ private:
         Result<ActiveEffect*> Effect() const noexcept;
 
     private:
-        Lock lock_;
+        Nesting nesting_;
         ActiveEffectList& list_;
         uint64 serial_ = 0;
     };
 
     // spec은 이 적용만 쓴다.
+    Result<AbilityEffectApplied> ApplyChecked(const SharedPtr<EffectSpecState>& spec) noexcept;
+    // 이 적용을 막는 면역이 있는 효과다. 없으면 null이다. 오류: 할당 실패.
+    Result<const ActiveEffect*> FindImmunity(const EffectSpecState& spec) const noexcept;
+    // 규칙이 이 적용을 받는지다(5.2절). 게임 코드를 부른다.
+    bool AllowsApplication(const SharedPtr<EffectSpecState>& spec) noexcept;
     Result<AbilityEffectApplied> ApplyOwned(const SharedPtr<EffectSpecState>& spec) noexcept;
     Result<AbilityEffectApplied> ApplyInstant(const SharedPtr<EffectSpecState>& spec) noexcept;
     Result<AbilityEffectApplied> Attach(const SharedPtr<EffectSpecState>& spec) noexcept;
@@ -179,6 +248,26 @@ private:
     Result<AbilityEffectApplied> AttachStacks(const SharedPtr<EffectSpecState>& spec,
                                               ActiveEffect* found) noexcept;
     void ApplyOverflow(const EffectSpecState& spec) noexcept;
+    // 적용 값 spec의 EffectRemoveOther 규칙을 한다.
+    void RemoveOthers(const EffectSpecState& spec) noexcept;
+    // links를 적은 순서대로 건다(5.6·5.8절). links는 spec의 사본 안에 있다. effect는 spec이 붙은
+    // 효과다. 즉시 효과면 null이다.
+    void ApplyLinks(const EffectSpecState& spec, const Array<EffectLinkTemplate>& links,
+                    EffectSpecState::LinkedData data, ActiveEffect* effect) noexcept;
+    // 떨어진 효과에 이어지는 효과를 건다.
+    void ApplyCompletion(const ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
+    // 함께 떨어질 효과를 뺀다.
+    void RemoveLinked(const ActiveEffect& effect) noexcept;
+    // 번호가 link인 항목이 걸 효과를 owner에 적을 자리를 만든다. 그래서 건 뒤에는 실패하지 않는다.
+    // 오류: 할당 실패. 성공하면 CloseLink를 한 번 부른다.
+    Result<void> OpenLink(ActiveEffect& owner, uint32 link, uint32 stacksToRemove) noexcept;
+    // 그 자리에 붙은 효과 serial을 적는다. 0이면 붙지 않은 것이다. 그 사이 owner가 떨어졌으면
+    // serial도 뺀다.
+    void CloseLink(ActiveEffect& owner, uint32 link, uint64 serial) noexcept;
+    // spec이 이어서 부르는 효과 하나를 건다. 오류면 Error를 남긴다. 반환: 붙은 효과다. 붙지
+    // 않았으면 비었다.
+    AbilityEffectHandle ApplyLinked(const EffectSpecState& spec, uint32 index,
+                                    EffectSpecState::LinkedData data) noexcept;
     // 같은 효과가 붙어 있어 쌓을 자리다. 없으면 null이다.
     ActiveEffect* FindStack(const EffectSpecState& spec) noexcept;
     // 기간과 주기를 셈한다. 오류: InvalidArgument(까닭은 로그에 있다).
@@ -198,7 +287,32 @@ private:
     void ChangeStacks(ActiveEffect& effect, uint32 stacks) noexcept;
     void RestartDuration(ActiveEffect& effect) noexcept;
     void RestartPeriod(ActiveEffect& effect) noexcept;
+    // 떨어질 때의 효과까지 건다.
     void RemoveAll(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
+    // 붙이다 실패한 효과를 되돌린다. 붙은 적이 없는 것이라 떨어질 때의 효과를 걸지 않는다.
+    void Undo(ActiveEffect& effect) noexcept;
+    // 준 것을 거두고 규칙에 알린다.
+    void Detach(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
+    // 함께 떨어질 효과를 빼고 Removed를 알린다.
+    void FinishRemoval(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
+    // stacks만큼 뺀다. 남은 것이 없으면 이유 Removed로 지운다.
+    void RemoveStacks(ActiveEffect& effect, uint32 stacks) noexcept;
+    // 아직 붙어 있는 효과마다 stacks만큼 뺀다. 반환: 뺀 효과의 수다.
+    uint32 RemoveSelected(const Array<uint64>& serials, uint32 stacks) noexcept;
+
+    // effect의 지금 규칙을 부르는 데 쓰는 것이다.
+    EffectRuleCalls RulesOf(const ActiveEffect& effect) noexcept;
+    // 새로 붙은 효과의 규칙을 시작하고 준 것을 준다. 오류: 할당 실패. 그때는 효과를 지웠다.
+    Result<void> StartRules(ActiveEffect& effect) noexcept;
+    // 규칙마다 OnAttached를 부른다. 반환: 모두 참인지다.
+    bool AttachRules(const ActiveEffect& effect) noexcept;
+    // 억제의 까닭을 더하거나 뺀다. 억제가 바뀌면 거두거나 주고 알린다. 오류: 다시 주다가 할당 실패.
+    // 그때는 억제된 채다.
+    Result<void> ChangeInhibition(ActiveEffect& effect, Inhibition cause, bool inhibited) noexcept;
+    // 억제가 마지막으로 알린 것과 다르면 규칙과 감시자에게 알린다.
+    void TellInhibition(ActiveEffect& effect) noexcept;
+    Result<void> GiveBack(ActiveEffect& effect) noexcept;
+    void ReviewEffect(ActiveEffect& effect) noexcept;
     void RunPeriod(ActiveEffect& effect) noexcept;
     void Expire(ActiveEffect& effect) noexcept;
     // 고친 적용 값으로 크기를 다시 셈해 넣는다. 오류면 앞의 크기 그대로다.
@@ -206,10 +320,18 @@ private:
 
     // 주기 효과를 한 번 실행한다. 크기를 셈하지 못하면 건너뛴다.
     void ExecutePeriodic(ActiveEffect& effect) noexcept;
-    // 셈한 변경을 바탕값에 하고 연출 신호와 Executed를 보낸다(4.2절). 오류: 할당 실패. 그때는 한
-    // 일이 없다.
-    Result<void> Execute(const SharedPtr<EffectSpecState>& spec,
-                         const AbilityEffectHandle& effect) noexcept;
+    // calls의 적용 값이 셈한 변경과 실행 계산을 바탕값에 하고, 연출 신호와 Executed를
+    // 보낸다(4.2절). 오류: 할당 실패. 그때는 한 일이 없다.
+    Result<void> Execute(const EffectRuleCalls& calls) noexcept;
+    struct Execution;
+    // 바탕값에 변경 하나를 한다. 대상에 그 수치가 없거나 묶음이 막으면 하지 않는다.
+    void ChangeBase(Execution& execution, const AttributeKey& attribute, AttributeOp op,
+                    float magnitude) noexcept;
+    // 효과의 index번째 실행 항목을 한다(5.6절). 계산이 실패하면 Error를 남기고 그 항목은 아무 일도
+    // 하지 않는다.
+    void RunExecution(Execution& execution, uint32 index) noexcept;
+    Result<void> Calculate(const Execution& execution, const EffectExecutionTemplate& entry,
+                           EffectExecutionOutput& output) noexcept;
 
     // 바뀐 태그와 수치를 다시 세고 알린다. 실패하면 Error를 남기고 다음에 다시 센다.
     void Settle() noexcept;
@@ -218,7 +340,7 @@ private:
     // 알린 수와 다르면 알린다.
     void RaiseStacks(ActiveEffect& effect) noexcept;
     // 대상과 원본에 적용을 알린다. effect가 null이면 즉시 효과다.
-    void RaiseApplied(const SharedPtr<EffectSpecState>& spec, const ActiveEffect* effect) noexcept;
+    void RaiseApplied(const SharedPtr<EffectSpecState>& spec, ActiveEffect* effect) noexcept;
     // 쌓인 수는 effect의 지금 것이다. spec은 그 사이에 바뀐 앞의 적용 값일 수 있다.
     AbilityEffectEvent MakeEvent(AbilityEffectEventKind kind, const EffectSpecState& spec,
                                  const ActiveEffect* effect) const noexcept;
@@ -230,9 +352,16 @@ private:
     // 붙은 순서다.
     Array<UniquePtr<ActiveEffect>> effects_;
     uint64 nextSerial_ = 1;
+    uint64 stackRevision_ = 0;
+    // 태그 조건을 마지막으로 본 때의 TagCountMap::Revision이다.
+    uint64 reviewedRevision_ = 0;
+    // 태그가 그대로여도 다시 본다. 태그 조건이 있는 효과가 붙었거나 쌓으면서 조건이 바뀌었다.
+    bool reviewsAgain_ = false;
     uint32 locks_ = 0;
     bool givesLater_ = false;
     bool closing_ = false;
 };
 
-} // namespace rocks::detail
+} // namespace detail
+
+} // namespace rocks

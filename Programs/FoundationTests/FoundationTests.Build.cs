@@ -530,8 +530,10 @@ public abstract class TestsModule : ModuleRules
         // (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2d) and assemble their graphs with the shared Plume test
         // environment (PlumeTestFixtures — Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md PU4f1c).
         ["PlumeCompiler"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
-        // The Plume script source importer tests assemble their graphs with the shared Plume test environment (PlumeTestFixtures, PU4f1c).
-        ["PlumeCook"] = ["PlumeTestFixtures", "ObjectSerialization"],
+        // The Plume script source importer tests assemble their graphs with the shared Plume test environment (PlumeTestFixtures, PU4f1c); the system cook
+        // processor tests (PU5h3b2) write and load cooked packages (ObjectSerialization, AssetTestFixtures, AssetRuntime, ContentHashing), use the nugget cache
+        // (AssetNugget) and drive effect components in a World (EnginePlume, EngineAssets, World).
+        ["PlumeCook"] = ["PlumeTestFixtures", "ObjectSerialization", "AssetTestFixtures", "EnginePlume", "EngineAssets", "AssetCooker", "AssetNugget", "AssetRuntime", "World", "ContentHashing"],
         ["ShaderCompiler"] = ["DeterministicMath", "RenderBase", "ShaderParameterTestFixtures"],
         ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
         // The literal dictionary export tests build a settings context with the config test support and read the written file back with the
@@ -576,7 +578,7 @@ public abstract class TestsModule : ModuleRules
     {
         // PackageInternal.h: the package writer internals the asset tests build packages with.
         ["Abilities"] = ["AssetRuntime"],
-        ["AbilitiesCook"] = ["AssetRuntime"],
+        ["AbilitiesCook"] = ["Abilities", "AssetRuntime"],
         ["ProductCookProcessors"] = ["AssetRuntime"],
         ["Ai"] = ["AssetRuntime"],
         ["AssetCooker"] = ["AssetRuntime"],
@@ -607,6 +609,7 @@ public abstract class TestsModule : ModuleRules
         ["GameFeatures"] = ["AssetRuntime"],
         ["GameFeaturesCook"] = ["AssetRuntime"],
         ["Ignis"] = ["AssetRuntime"],
+        ["PlumeCook"] = ["AssetRuntime"],
         // LevelGraphTestAccess.h: the level body tests build level graphs the World edit path rejects (Docs/Design/LevelScript section 11.8).
         ["LevelAssets"] = ["World"],
         // VirtualMemoryTestAccess.h: the access overlap checker tests drive the virtual memory backend.

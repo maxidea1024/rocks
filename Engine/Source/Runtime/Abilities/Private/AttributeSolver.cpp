@@ -16,6 +16,8 @@ constexpr usize CycleTextBytes = 512;
 // 한 스레드에서 하는 다시 세기의 상태다.
 struct SolveThread {
     bool solving = false;
+    // 부르고 있는, 게임이 짠 계산의 수다.
+    uint32 calculations = 0;
     // 끝난 뒤에 알림을 보낼 것들이다. AbilitySystemState::waitingNext로 잇는다.
     AbilitySystemState* firstWaiting = nullptr;
     AbilitySystemState* lastWaiting = nullptr;
@@ -25,8 +27,16 @@ thread_local constinit SolveThread solveThread{};
 
 } // namespace
 
+AttributeSolver::Calculation::Calculation() noexcept {
+    ++solveThread.calculations;
+}
+
+AttributeSolver::Calculation::~Calculation() {
+    --solveThread.calculations;
+}
+
 bool AttributeSolver::IsSolving() noexcept {
-    return solveThread.solving;
+    return solveThread.solving || solveThread.calculations != 0;
 }
 
 void AttributeSolver::FlushLater(AbilitySystemState& state) noexcept {
@@ -45,7 +55,7 @@ void AttributeSolver::FlushLater(AbilitySystemState& state) noexcept {
 }
 
 void AttributeSolver::FlushWaiting() noexcept {
-    while (!solveThread.solving && solveThread.firstWaiting != nullptr) {
+    while (!IsSolving() && solveThread.firstWaiting != nullptr) {
         AbilitySystemState& state = *solveThread.firstWaiting;
         solveThread.firstWaiting = state.waitingNext;
         if (solveThread.firstWaiting == nullptr) {

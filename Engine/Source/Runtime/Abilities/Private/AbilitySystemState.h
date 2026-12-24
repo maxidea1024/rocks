@@ -6,11 +6,13 @@
 #include "AttributeTable.h"
 #include "StartingEffectList.h"
 #include "TagCountMap.h"
+#include "TagEffectResponder.h"
 #include "TagWatchKey.h"
 
 #include <Abilities/AbilityEffectEvent.h>
 #include <Abilities/AttributeChange.h>
 #include <Abilities/TagCountChange.h>
+#include <Core/Math/RandomStream.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 
@@ -26,6 +28,10 @@ class ROCKS_ABILITIES_API AbilitySystemState : public EnableSharedFromThis<Abili
 public:
     // Flush 한 번이 보내는 알림의 한도다. 넘으면 감시자들이 서로를 끝없이 부르는 것이다.
     static constexpr uint32 MaxNotifications = 1024;
+
+    // Flush 한 번이 효과의 태그 조건을 다시 보고 태그가 거는 효과를 다시 맞추는 횟수의 한도다.
+    // 넘으면 지운 효과와 새 효과가 서로를 끝없이 부르는 것이다.
+    static constexpr uint32 MaxReviews = 1024;
 
     // 어떤 효과의 알림이든 받는 등록의 번호다.
     static constexpr uint64 AnyEffect = 0;
@@ -76,6 +82,15 @@ public:
         return startingEffects_;
     }
 
+    // 태그가 거는 효과다.
+    TagEffectResponder& TagEffects() noexcept {
+        return tagEffects_;
+    }
+
+    const TagEffectResponder& TagEffects() const noexcept {
+        return tagEffects_;
+    }
+
     AbilityWatchList<AttributeKey, AttributeChange>& AttributeWatches() noexcept {
         return attributeWatches_;
     }
@@ -89,6 +104,9 @@ public:
         return effectWatches_;
     }
 
+    // 이 컴포넌트의 난수다. World::Seed와 컴포넌트로 정해진다. 처음 쓸 때 시작한다.
+    RandomStream& Random() noexcept;
+
     void NotifyEffect(const AbilityEffectEvent& event) noexcept;
     // 끝난 효과에 건 등록을 푼다.
     void ReleaseEffectWatches(uint64 serial) noexcept;
@@ -97,7 +115,9 @@ public:
     // 같다.
     Result<void> Settle() noexcept;
 
-    // 모인 알림을 차례로 보낸다. 태그가 바뀌었으면 태그 조건이 있는 변경을 먼저 다시 센다. 보내는
+    // 모인 알림을 차례로 보낸다. 태그가 바뀌었으면 태그 조건이 있는 효과를 먼저 다시 보고
+    // (ActiveEffectList::ReviewConditions), 태그가 거는 효과를 맞추고(TagEffectResponder::Review),
+    // 태그 조건이 있는 변경을 다시 센다. 보내는
     // 가운데나 묶음의 hook 안에서 부르면 바깥의 것이 이어서 보낸다. 수치를 다시 세는 가운데면 끝난
     // 뒤에 보낸다.
     void Flush() noexcept;
@@ -129,6 +149,8 @@ private:
     AbilityCueList cues_;
     ActiveEffectList effects_;
     StartingEffectList startingEffects_;
+    TagEffectResponder tagEffects_;
+    Optional<RandomStream> random_;
     // 태그 조건을 마지막으로 본 때의 TagCountMap::Revision이다.
     uint64 conditionRevision_ = 0;
     bool flushing_ = false;

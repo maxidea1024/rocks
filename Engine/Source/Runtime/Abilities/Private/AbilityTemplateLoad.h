@@ -7,6 +7,7 @@
 #include <Core/Error.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 
 namespace rocks::detail {
@@ -18,7 +19,8 @@ struct AbilityTemplateWaiter {
 
 // 에셋 하나를 읽는 일이다. 같은 에셋의 lease들이 함께 쥔다. AbilityTemplateStore가 채운다.
 struct AbilityTemplateLoad {
-    AbilityTemplateLoad(AssetId id, Allocator& allocator) noexcept : asset(id), waiters(allocator) {
+    AbilityTemplateLoad(AssetId id, TypeId assetType, Allocator& allocator) noexcept
+        : asset(id), type(assetType), waiters(allocator) {
     }
 
     bool IsReady() const noexcept {
@@ -26,6 +28,8 @@ struct AbilityTemplateLoad {
     }
 
     AssetId asset{};
+    // AbilityEffect나 TagEffectTable이다.
+    TypeId type{};
     bool finished = false;
     ErrorCode error = ErrorCode::None;
     SharedPtr<const AbilityTemplateSet> templates{};

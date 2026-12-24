@@ -144,7 +144,9 @@ TEST(AbilityEffectCapture_OutgoingDurationIsFixedAtTheStart) {
     CHECK(scene.Duration(spec).Value() == 10.0f);
     // 이미 잡은 대상의 것도 살아 있다.
     REQUIRE(target.SetAttributeBase(durations.incoming, 0.25f));
-    CHECK(EffectSpecAccess::State(spec).CalculateDuration().Value() == 5.0f);
+    CHECK(
+        EffectSpecAccess::State(spec).CalculateDuration(scene.world.State(scene.target)).Value() ==
+        5.0f);
 }
 
 // 최대 기간의 크기를 셈하지 못하면 기간도 없다.
@@ -260,13 +262,15 @@ TEST(AbilityEffectCapture_CloneKeepsEverything) {
     REQUIRE(state.Modifiers().Size() == 1);
     CHECK(state.Modifiers()[0].known);
     CHECK(state.Modifiers()[0].magnitude == 50.0f);
-    CHECK(state.CalculateDuration().Value() == 5.0f);
+    CHECK(state.CalculateDuration(scene.world.State(scene.target)).Value() == 5.0f);
     CHECK(scene.Magnitude(copy) == 50.0f);
 
     REQUIRE(spec.SetDuration(20.0f));
     auto locked = spec.TryClone();
     REQUIRE(locked);
-    CHECK(EffectSpecAccess::State(locked.Value()).CalculateDuration().Value() == 20.0f);
+    CHECK(EffectSpecAccess::State(locked.Value())
+              .CalculateDuration(scene.world.State(scene.target))
+              .Value() == 20.0f);
 }
 
 TEST(AbilityEffectCapture_ReportsAllocationFailure) {

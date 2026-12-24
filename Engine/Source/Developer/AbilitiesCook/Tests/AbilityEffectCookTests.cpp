@@ -1,9 +1,17 @@
-#include "../../../Runtime/Abilities/Tests/AbilityEffectTestSupport.h"
+#include "../../../Runtime/Abilities/Tests/AbilityCalculationTestSupport.h"
 
 #include <Abilities/AbilitiesModule.h>
 #include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/AttributeKey.h>
+#include <Abilities/EffectAdditional.generated.h>
+#include <Abilities/EffectAdditional.h>
+#include <Abilities/EffectImmunity.generated.h>
+#include <Abilities/EffectImmunity.h>
+#include <Abilities/EffectRemoveOther.generated.h>
+#include <Abilities/EffectRemoveOther.h>
 #include <AbilitiesCook/AbilityEffectCook.h>
+#include <AbilitiesTestFixtures/TestEffectRule.generated.h>
+#include <AbilitiesTestFixtures/TestEffectRule.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetNugget/NuggetKey.h>
@@ -19,6 +27,7 @@ namespace rocks::test {
 namespace {
 namespace ability_effect_cook_tests_file {
 
+using abilities_fixture::TestEffectRule;
 using ability_test::AbilityLogs;
 using ability_test::EffectScene;
 
@@ -103,6 +112,72 @@ TEST(AbilityEffectCook_StopsAtEveryProblem) {
     CHECK(logs.Took(2, 0, EffectAssetPath));
 }
 
+// 게임 규칙이 스스로 찾은 잘못도 쿠킹에서 드러난다.
+TEST(AbilityEffectCook_AsksTheGameRules) {
+    EffectScene scene;
+    AbilityLogs logs;
+    const ObjectHandle effect = scene.Effect();
+    TestEffectRule& rule = scene.AddRule<TestEffectRule>(effect);
+    rule.amount.value = -1.0f;
+    {
+        EffectCookRig rig(scene);
+        REQUIRE(rig.ready);
+        CHECK(!rig.Cook());
+        CHECK(rig.failure.code == AssetDiagnosticCode::InvalidAbilityEffect && !rig.Wrote());
+        CHECK(logs.Took(1, 0, "the amount must not be negative"));
+    }
+
+    rule.amount.value = 1.0f;
+    EffectCookRig rig(scene);
+    REQUIRE(rig.ready);
+    CHECK(rig.Cook() && rig.Wrote() && logs.Took(0));
+}
+
+// 하위 객체 안의 질의와 이어지는 효과도 쓴다. 다른 패키지의 효과는 그대로 가리킨다.
+TEST(AbilityEffectCook_WritesQueriesAndLinks) {
+    EffectScene scene;
+    AbilityLogs logs;
+    const ObjectHandle effect = scene.Effect();
+    scene.Edit(effect).durationPolicy = EffectDurationPolicy::Infinite;
+    scene.AddTag(scene.AddQuery(scene.AddRule<EffectImmunity>(effect).queries).assetTags.required,
+                 "Team");
+    EffectAdditional& rule = scene.AddRule<EffectAdditional>(effect);
+    (void)scene.AddLink(rule, scene.Effect());
+    scene.Append<EffectAdditional>(rule.Handle(), rule.onExpired, scene.Effect());
+    EffectCookRig rig(scene);
+    REQUIRE(rig.ready);
+    CHECK(rig.Cook() && rig.Wrote() && logs.Took(0));
+
+    (void)scene.AddRule<EffectRemoveOther>(effect).queries.TryEmplaceBack(scene.env.allocator);
+    EffectCookRig wrong(scene);
+    REQUIRE(wrong.ready);
+    CHECK(!wrong.Cook() && !wrong.Wrote());
+    CHECK(logs.Took(1, 0, "the query is empty"));
+}
+
+// 직접 짠 크기와 실행 계산도 쓴다. 계산이 읽지 않는 수치를 고치면 쿠킹에서 드러난다.
+TEST(AbilityEffectCook_WritesCalculations) {
+    EffectScene scene;
+    AbilityLogs logs;
+    const ObjectHandle effect = scene.Effect();
+    (void)scene.Modifier(effect, "health", AttributeOp::Add,
+                         ability_test::Calculated(scene, effect, nullptr, "mana"));
+    const ObjectHandle entry = ability_test::AddExecution(scene, effect, nullptr, "mana", "health");
+    (void)ability_test::AddEntryLink(scene, entry, scene.Effect());
+    EffectCaptureModifier& change =
+        ability_test::AddCaptureModifier(scene, entry, "mana", AttributeCaptureSide::Source,
+                                         AttributeOp::Add, scene.Leveled(entry, 1.0f));
+    EffectCookRig rig(scene);
+    REQUIRE(rig.ready);
+    CHECK(rig.Cook() && rig.Wrote() && logs.Took(0));
+
+    change.side = AttributeCaptureSide::Target;
+    EffectCookRig wrong(scene);
+    REQUIRE(wrong.ready);
+    CHECK(!wrong.Cook() && !wrong.Wrote());
+    CHECK(logs.Took(1, 0, EffectAssetPath));
+}
+
 // 사전에서 지워진 태그를 쓰는 효과는 그 사전으로 쿠킹하지 못한다.
 TEST(AbilityEffectCook_LooksTagsUpInTheGivenDictionary) {
     EffectScene scene;
@@ -121,24 +196,13 @@ TEST(AbilityEffectCook_LooksTagsUpInTheGivenDictionary) {
     CHECK(logs.Took(1, 0, EffectAssetPath));
 }
 
-// 스크립트의 수치 묶음은 쿠킹하는 프로그램에 없을 수 있다. 그 수치만 넘기고 나머지는 그대로 본다.
-TEST(AbilityEffectCook_LetsUnknownAttributeSetsThrough) {
+// 스크립트의 수치 묶음도 쿠킹 전에 등록된다. 모르는 묶음은 잘못이다.
+TEST(AbilityEffectCook_RejectsUnknownAttributeSets) {
     EffectScene scene;
     AbilityLogs logs;
     const ObjectHandle effect = scene.Effect();
     const ObjectHandle modifier = scene.Modifier(effect, "health", AttributeOp::Add);
     scene.Get<EffectModifier>(modifier).attribute.set = ClassRef<AttributeSet>(TypeId{Guid{1, 2}});
-    REQUIRE(scene.Issues(effect).Size() == 1);
-    {
-        EffectCookRig rig(scene);
-        REQUIRE(rig.ready);
-        CHECK(rig.Cook());
-        CHECK(rig.Wrote());
-        CHECK(logs.Took(0));
-        CHECK(logs.TookInfo(1, EffectAssetPath));
-    }
-
-    scene.Edit(effect).durationPolicy = EffectDurationPolicy::Timed;
     EffectCookRig rig(scene);
     REQUIRE(rig.ready);
     CHECK(!rig.Cook());

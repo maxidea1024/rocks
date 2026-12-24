@@ -22,12 +22,13 @@ struct EffectEvents {
         uint32 oldStacks = 0;
         uint32 stacks = 0;
         AbilityEffectRemoval removal = AbilityEffectRemoval::None;
+        bool inhibited = false;
     };
 
     void Add(const AbilityEffectEvent& event) noexcept {
         if (count < Capacity) {
-            seen[count++] = Seen{event.kind,      event.effect, event.target,
-                                 event.oldStacks, event.stacks, event.removal};
+            seen[count++] = Seen{event.kind,   event.effect,  event.target,   event.oldStacks,
+                                 event.stacks, event.removal, event.inhibited};
         }
     }
 
@@ -156,6 +157,14 @@ struct ActiveScene : SpecScene {
     AbilityWatchHandle Record(ObjectHandle component, EffectEvents& events) noexcept {
         return Watch(component,
                      [&events](const AbilityEffectEvent& event) noexcept { events.Add(event); });
+    }
+
+    // 대상 컴포넌트를 World에서 바로 뺀다. 알림을 받는 함수 안에서 부른다. 뒤에는 Target을 쓰지
+    // 못한다.
+    void LeaveNow() noexcept {
+        if (!world.world->DestroyComponent(target) || !world.world->Settle()) {
+            platform::Fatal("Test component did not leave the World");
+        }
     }
 
     // 대상에 붙어 있는 효과의 수다.

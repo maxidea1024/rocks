@@ -58,6 +58,11 @@ public:
         return revision_;
     }
 
+    // 받은 수가 바뀔 때마다 오른다.
+    uint64 CountRevision() const noexcept {
+        return countRevision_;
+    }
+
     // 다음 바뀐 태그다. 바뀐 순서대로다. 없으면 비었다.
     Optional<TagCountChange> PopChange() noexcept;
 
@@ -85,6 +90,7 @@ private:
     // 한 번이라도 받은 태그와 그 조상이다. 수가 0이 되어도 남긴다. 그래서 빼기가 할당하지 않는다.
     HashMap<uint32, Entry> entries_;
     uint64 revision_ = 0;
+    uint64 countRevision_ = 0;
     uint32 firstPending_ = 0;
     uint32 lastPending_ = 0;
 };

@@ -6,8 +6,10 @@
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/AttributeSetEntry.h>
 #include <Abilities/StartingEffect.h>
+#include <Abilities/TagEffectTable.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/ObjectFieldEdit.h>
+#include <Object/SoftObjectRef.h>
 #include <Tags/Tests/TagsTestSupport.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -46,9 +48,9 @@ Guid FieldOf(TypeRegistry& types, StringView name) noexcept {
     platform::Fatal("The ability system field was not found");
 }
 
-// component의 목록 필드 name에 fill(목록)로 적는다.
-template <class Item, class Fill>
-void EditList(World& world, ObjectHandle component, StringView name, Fill fill) noexcept {
+// component의 Value 필드 name에 fill(값, allocator)로 적는다.
+template <class Value, class Fill>
+void EditField(World& world, ObjectHandle component, StringView name, Fill fill) noexcept {
     ObjectRegistry& registry = world.Objects();
     ObjectFieldEdit edit(registry.ObjectAllocator());
     if (!edit.Open(registry, world.Access(), component, TypeIdOf<AbilitySystemComponent>(),
@@ -56,7 +58,7 @@ void EditList(World& world, ObjectHandle component, StringView name, Fill fill) 
         platform::Fatal("Test ability system could not be edited");
     }
 
-    fill(*static_cast<Array<Item>*>(edit.Value()), registry.ObjectAllocator());
+    fill(*static_cast<Value*>(edit.Value()), registry.ObjectAllocator());
     if (!edit.Commit()) {
         platform::Fatal("Test ability system could not be changed");
     }
@@ -65,22 +67,18 @@ void EditList(World& world, ObjectHandle component, StringView name, Fill fill) 
 } // namespace
 
 Result<void> AbilityLogSink::Write(const LogEvent& event) noexcept {
-    char* text = last;
     if (event.level == LogLevel::Error) {
         ++errors;
     } else if (event.level == LogLevel::Warning) {
         ++warnings;
-    } else if (event.level == LogLevel::Info) {
-        ++infos;
-        text = lastInfo;
     } else {
         return Result<void>::Success();
     }
 
     const usize bytes =
         event.message.ByteCount() < TextBytes - 1 ? event.message.ByteCount() : TextBytes - 1;
-    memcpy(text, event.message.Data(), bytes);
-    text[bytes] = 0;
+    memcpy(last, event.message.Data(), bytes);
+    last[bytes] = 0;
     return Result<void>::Success();
 }
 
@@ -95,7 +93,6 @@ AbilityLogs::AbilityLogs() noexcept
     (void)logs.Pump();
     sink.errors = 0;
     sink.warnings = 0;
-    sink.infos = 0;
 }
 
 bool AbilityLogs::Took(uint32 errors, uint32 warnings, StringView text) noexcept {
@@ -109,18 +106,6 @@ bool AbilityLogs::Took(uint32 errors, uint32 warnings, StringView text) noexcept
 
     sink.errors = 0;
     sink.warnings = 0;
-    return matched;
-}
-
-bool AbilityLogs::TookInfo(uint32 count, StringView text) noexcept {
-    (void)logs.Pump();
-    const bool matched = sink.infos == count &&
-                         StringView(sink.lastInfo).Contains(text, StringComparison::CaseSensitive);
-    if (!matched) {
-        printf("  %u infos, last '%s'\n", sink.infos, sink.lastInfo);
-    }
-
-    sink.infos = 0;
     return matched;
 }
 
@@ -140,6 +125,7 @@ AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup o
     const WorldSubsystemType subsystems[] = {AbilityWorldSubsystem::Type()};
     desc.subsystems = subsystems;
     desc.kind = kind;
+    desc.seed = Seed;
     desc.outerSubsystems = outer;
     desc.objects.names = &names;
     desc.tags = withTags ? &dictionary : nullptr;
@@ -186,13 +172,13 @@ ObjectHandle AbilityScene::Spawn() noexcept {
 }
 
 ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> sets,
-                          Span<const StartingSpec> effects) noexcept {
+                          Span<const StartingSpec> effects, AssetId tagEffects) noexcept {
     auto component = world.AddComponentDeferred<AbilitySystemComponent>(actor);
     if (!component) {
         platform::Fatal("Test ability system could not be added");
     }
 
-    EditList<AttributeSetEntry>(
+    EditField<Array<AttributeSetEntry>>(
         world, component.Value(), "attributeSets",
         [&](Array<AttributeSetEntry>& entries, Allocator& allocator) noexcept {
             for (const SetSpec& spec : sets) {
@@ -211,17 +197,28 @@ ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> 
                 }
             }
         });
-    EditList<StartingEffect>(world, component.Value(), "startingEffects",
-                             [&](Array<StartingEffect>& entries, Allocator& allocator) noexcept {
-                                 for (const StartingSpec& spec : effects) {
-                                     StartingEffect entry(allocator);
-                                     entry.level = spec.level;
-                                     if (!entry.effect.TryAssign(spec.effect, StringView()) ||
-                                         !entries.TryPushBack(Move(entry))) {
-                                         platform::Fatal("Test effect could not be added");
-                                     }
-                                 }
-                             });
+    EditField<Array<StartingEffect>>(
+        world, component.Value(), "startingEffects",
+        [&](Array<StartingEffect>& entries, Allocator& allocator) noexcept {
+            for (const StartingSpec& spec : effects) {
+                StartingEffect entry(allocator);
+                entry.level = spec.level;
+                if (!entry.effect.TryAssign(spec.effect, StringView()) ||
+                    !entries.TryPushBack(Move(entry))) {
+                    platform::Fatal("Test effect could not be added");
+                }
+            }
+        });
+    if (!tagEffects.IsNull()) {
+        EditField<SoftObjectRef<TagEffectTable>>(
+            world, component.Value(), "tagEffects",
+            [&](SoftObjectRef<TagEffectTable>& table, Allocator&) noexcept {
+                if (!table.TryAssign(tagEffects, StringView())) {
+                    platform::Fatal("Test tag effect table could not be chosen");
+                }
+            });
+    }
+
     if (!world.FinishAddingComponent(component.Value())) {
         platform::Fatal("Test ability system could not start");
     }
