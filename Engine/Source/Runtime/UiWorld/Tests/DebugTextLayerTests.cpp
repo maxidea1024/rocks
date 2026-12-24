@@ -269,7 +269,11 @@ TEST(DebugTextLayer_RearrangesMovedText) {
     REQUIRE(bench.layer.ArrangeIfNeeded(root));
     PaintList list(bench.system);
     REQUIRE(bench.layer.OnPaint(list, 0));
-    REQUIRE(!list.ClipZones().IsEmpty());
+    REQUIRE(list.Boxes().Size() == 2);
+    for (const PaintBox& box : list.Boxes()) {
+        CHECK(box.hasClip && !box.emptyClip && box.clip.min == Vec2{} &&
+              box.clip.max == Vec2(ViewWidth * 0.5f, ViewHeight));
+    }
 }
 
 // 그대로인 화면은 다시 그리지 않는다. 자리, 색, 글, 글꼴 언어 가운데 하나만 바뀌어도 다시 그린다.

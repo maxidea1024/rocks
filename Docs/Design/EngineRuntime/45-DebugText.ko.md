@@ -80,6 +80,7 @@ DT2b는 UI의 UH6(플레이어 시점 `WorldWidgetPlayerView`) 뒤에 한다. DT
 - World가 없거나 `DebugTextSubsystem`이 없으면 화면을 비운다. `WorldWidgetSubsystem`만 없으면 시점을 받을 수 없으므로 비우고, 글자가 있으면 `NotReady`다. World를 바꾸면 다음 호출이 앞 World의 글자를 바꾼다.
 - 공급자가 불리는 동안 플레이어를 빼면 번호가 당겨져 정해 둔 시점이 남은 플레이어와 맞지 않는다. 그 프레임에는 남은 화면을 비운다.
 - Sandbox는 장면을 그린 시점과 창 크기를 준다. 장면을 그리지 않는 프레임에는 시점을 지운다(`ClearPlayerView`). 시점을 정하지 못하면 화면을 비운다. 게임 World의 Subsystem 목록에 `WorldWidgetSubsystem`을 넣는다.
+- Sandbox의 게임 화면은 게임 HUD와 함께 붙는다. HUD가 없는 실행(쿠킹 없음, `--hud` 없는 `--capture`)에는 디버그 글자도 없다.
 - World Subsystem으로 만들지 않는다. 남길 상태가 없고, 화면은 호스트가 이미 쥐고 있다.
 
 ### 45.4 공급자(DT3)
@@ -149,4 +150,4 @@ DT2b는 UI의 UH6(플레이어 시점 `WorldWidgetPlayerView`) 뒤에 한다. DT
 - 시점이 없는 플레이어, World 없음, 다른 World, Subsystem이 하나만 있는 World, 글자가 없어진 화면.
 - 글꼴 서비스 없음, 모든 플레이어나 한 플레이어의 셰이핑 실패, 어느 할당이 실패해도 한 프레임짜리 글자가 다음에 보임.
 - 플레이어 빼기(부르는 동안에도).
-- Sandbox 화면에 글자가 보이는지는 숨긴 창의 캡처로 확인한다.
+- Sandbox 화면에 글자가 보이는지는 숨긴 창의 캡처로 확인한다(`--hud --debug-text --capture`). `--debug-text`는 기본 맵의 정육면체에서 카메라 쪽 왼쪽 위 꼭짓점에 글자를 띄우고, 카메라 뒤에도 하나를 둔다. 앞 글자는 왼쪽 위가 그 꼭짓점의 픽셀에 오고, 뒤 글자는 보이지 않아야 한다.
