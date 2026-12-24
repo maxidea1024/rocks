@@ -133,16 +133,25 @@ AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup o
         return;
     }
 
+    // 한 번에 흘린 시간을 World 설정의 가장 긴 프레임으로 자르지 않는다.
+    if (!created.Value()->Clock().SetGameFrameTimeRange(0.0, LongestFrame)) {
+        return;
+    }
+
     world = Move(created.Value());
 }
 
-AbilityScene::~AbilityScene() {
+void AbilityScene::End() noexcept {
     memory.DisableFailure();
     if (world) {
         CHECK(world->Shutdown());
     }
 
     world.Reset();
+}
+
+AbilityScene::~AbilityScene() {
+    End();
     CHECK(modules.Unregister().IsOk());
 }
 

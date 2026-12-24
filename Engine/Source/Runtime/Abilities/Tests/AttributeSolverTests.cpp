@@ -130,8 +130,9 @@ TEST(AttributeSolver_CycleIsReportedOnce) {
     REQUIRE(back.Connect(scene, component, keys.damage, component, keys.attack, 1.0f));
     REQUIRE(abilities.SetAttributeBase(keys.attack, 3.0f));
     CHECK(logs.Took(1, 0,
-                    "TestPowerSet.attack -> link -> TestPowerSet.damage -> link -> "
-                    "TestPowerSet.attack"));
+                    "rocks::abilities_fixture::TestPowerSet.attack -> link -> "
+                    "rocks::abilities_fixture::TestPowerSet.damage -> link -> "
+                    "rocks::abilities_fixture::TestPowerSet.attack"));
     CHECK(scene.Current(component, keys.attack) == 3.0f);
     CHECK(scene.Current(component, keys.damage) == 6.0f);
     CHECK(forward.refreshes == 1 && back.refreshes == 0);
@@ -201,7 +202,9 @@ TEST(AttributeSolver_SelfCycle) {
     REQUIRE(link.Connect(scene, component, keys.attack, component, keys.attack, 1.0f));
     REQUIRE(scene.Abilities(component).SetAttributeBase(keys.attack, 3.0f));
     CHECK(scene.Current(component, keys.attack) == 3.0f && link.refreshes == 0);
-    CHECK(logs.Took(1, 0, "TestPowerSet.attack -> link -> TestPowerSet.attack"));
+    CHECK(logs.Took(1, 0,
+                    "rocks::abilities_fixture::TestPowerSet.attack -> link -> "
+                    "rocks::abilities_fixture::TestPowerSet.attack"));
 }
 
 // 다른 Actor의 수치까지 이어서 세고, 그쪽 감시자에게도 알린다.

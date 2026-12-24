@@ -160,8 +160,7 @@ TEST(AbilityTemplate_CurveRowOutlivesItsTable) {
 TEST(AbilityTemplate_CopiesTangentRow) {
     EffectScene scene;
     const ObjectHandle asset = scene.Effect();
-    const ObjectHandle table = scene.Table("Plain", 0.0f, 0.0f);
-    scene.AddTangentRow(table, "Smooth", 2.0f, 6.0f);
+    const ObjectHandle table = scene.TangentTable("Smooth", 2.0f, 6.0f);
     const ObjectHandle magnitude = scene.Leveled(asset, 10.0f);
     LeveledValue& value = scene.Get<LeveledMagnitude>(magnitude).magnitude;
     scene.Link<LeveledMagnitude>(magnitude, value.table, table);
