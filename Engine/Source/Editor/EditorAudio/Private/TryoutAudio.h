@@ -18,7 +18,7 @@ namespace rocks::editor {
 class ShellExtensions;
 
 // Tryout의 게임 소리다(Docs/Design/AudioSystem 3.60c.3절). 세션마다 새 Engine에 오디오 엔진을
-// 넣는다(UE bCreateNewAudioDeviceForPlayInEditor). TryoutPreferences의 enableGameSound가 꺼졌으면
+// 넣는다(UE bCreateNewAudioDeviceForPlayInEditor). TryoutPlaySettings의 enableGameSound가 꺼졌으면
 // 그 엔진의 소리만 끈다. 미리듣기 엔진과는 따로다. UI 스레드 전용이다.
 //
 // 사용 예(기능 모듈 — 프레임 확장에 잇는다):
