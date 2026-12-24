@@ -316,9 +316,9 @@ private:
     bool AddInspectorPass(render::RenderFrameContext& context, render::RenderGraph& graph,
                           const ScreenTarget& target, const ScreenPacket& packet) noexcept;
     // packet의 UI 대상을 같은 스왑체인에 Load로 더한다(18.5절 9항). layers가 있으면 창의 UI 층에
-    // 쌓는다.
-    void AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
-                     ScreenPacket& packet, ui::UiWindowLayers* layers) noexcept;
+    // 쌓는다. 더하지 못한 대상 수를 돌려준다.
+    usize AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
+                      ScreenPacket& packet, ui::UiWindowLayers* layers) noexcept;
     // 장면 층과 UI 층을 합쳐 창에 쓴다. 갈무리를 요청한 프레임이면 capture에 그 장치 텍스처를
     // 돌려준다. 실패하면 false다(통계를 올렸다).
     bool AddLayerComposite(render::RenderFrameContext& context, render::RenderGraph& graph,

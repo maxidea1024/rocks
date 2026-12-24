@@ -1,5 +1,6 @@
 #include <UiWidget/Core/WidgetAsset.h>
 #include <UiWidget/Lists/ListViewWidget.generated.h>
+#include <UiWidget/Text/RichTextBlockWidget.generated.h>
 #include "../Animation/WidgetAnimationEventFunctions.h"
 #include "../Animation/WidgetAnimationProperties.h"
 #include <Core/Text/NamePool.h>
@@ -296,6 +297,8 @@ StringView WidgetCompileDiagnosticName(WidgetCompileDiagnosticCode code) noexcep
         return "ListEntryInvalid";
     case WidgetCompileDiagnosticCode::ListEntryViewModelInvalid:
         return "ListEntryViewModelInvalid";
+    case WidgetCompileDiagnosticCode::TextStyleSheetInvalid:
+        return "TextStyleSheetInvalid";
     }
 
     return "Unknown";
@@ -971,6 +974,30 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
                 }
             } else if (list.Error() != ErrorCode::TypeMismatch) {
                 return Result<WidgetTemplate>::Failure(list.Error());
+            }
+
+            // 서식 텍스트의 스타일 시트도 기록만 한다(53.9.2절 3항).
+            if (auto rich = objects.Resolve<RichTextBlockWidget>(treeAccess, nodes[i])) {
+                const SoftObjectRef<RichTextStyleSheet>& sheet =
+                    rich.Value().Get().Value()->StyleSheetAssetRef();
+                if (!sheet.IsNull()) {
+                    // 대표 객체가 아닌 객체를 가리킴(RUI1022).
+                    if (sheet.objectPath.ByteCount() != 0) {
+                        return CompileFail(diagnostic,
+                                           WidgetCompileDiagnosticCode::TextStyleSheetInvalid,
+                                           ErrorCode::InvalidArgument, value.StableId());
+                    }
+
+                    WidgetTemplate::StyleSheetAsset record;
+                    record.nodeIndex = i;
+                    record.asset = sheet.asset;
+                    record.widget = value.StableId();
+                    if (auto kept = result.styleSheets_.TryPushBack(Move(record)); !kept) {
+                        return Result<WidgetTemplate>::Failure(kept.Error());
+                    }
+                }
+            } else if (rich.Error() != ErrorCode::TypeMismatch) {
+                return Result<WidgetTemplate>::Failure(rich.Error());
             }
 
             for (uint8 direction = 0; direction <= static_cast<uint8>(FocusDirection::Previous);

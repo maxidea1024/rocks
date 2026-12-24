@@ -126,14 +126,15 @@ Result<void> UiDrawBuffer::AddTarget(UiDrawTarget target, const DrawBatch& batch
     return Result<void>::Success();
 }
 
-void UiDrawBuffer::DiscardPending() noexcept {
-    if (passes_.Size() == closedPasses_) {
+void UiDrawBuffer::DiscardPending(usize keep) noexcept {
+    if (PendingPassCount() <= keep) {
         return;
     }
 
-    // 닫힌 대상의 packet은 첫 미닫힘 pass의 firstPacket 앞에 모두 있다.
+    // 남기는 pass의 packet은 버리는 첫 장면 pass의 firstPacket 앞에 모두 있다.
+    const usize first = closedPasses_ + keep;
     usize firstPacket = packets_.Size();
-    for (usize index = closedPasses_; index < passes_.Size(); ++index) {
+    for (usize index = first; index < passes_.Size(); ++index) {
         if (passes_[index].kind == UiSurfacePassKind::Scene) {
             firstPacket = passes_[index].firstPacket;
             break;
@@ -144,7 +145,7 @@ void UiDrawBuffer::DiscardPending() noexcept {
         (void)packets_.TryRemoveAt(firstPacket, packets_.Size() - firstPacket);
     }
 
-    (void)passes_.TryRemoveAt(closedPasses_, passes_.Size() - closedPasses_);
+    (void)passes_.TryRemoveAt(first, passes_.Size() - first);
 }
 
 Result<void> UiDrawBuffer::PostPacket(usize pass, UiScenePacket&& packet) noexcept {
