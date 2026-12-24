@@ -24,6 +24,8 @@ Texture2D<float> SceneDepth;
 Texture2D<float4> SceneVelocity;
 Texture2D<float4> History;
 Texture2D<float4> Exposure;
+// 장면 스텐실이다(표지 bit가 없으면 읽지 않는다. 값은 G 채널).
+Texture2D<uint2> SceneStencil;
 ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> TemporalTarget;
 
 // 깊이 cross 거리(UE AA_CROSS — MainUpsampling 1, Main 2)다.
@@ -37,6 +39,11 @@ static const uint TemporalFlagCut = 1u;
 static const uint TemporalFlagExposure = 2u;
 static const uint TemporalFlagNoVelocity = 4u;
 static const uint TemporalFlagAlpha = 8u;
+static const uint TemporalFlagResponsive = 16u;
+// responsive AA 스텐실 bit(C++ RendererStencilResponsiveAA)와 그 화소의 이번 프레임 비율(UE
+// TemporalAA.usf bIsResponsiveAAPixel)이다.
+static const uint TemporalResponsiveStencil = 8u;
+static const float TemporalResponsiveBlend = 0.25;
 
 // 3×3 이웃 offset(UE kOffsets3x3 — 4가 가운데 K)이다.
 static const int2 TemporalOffsets[9] = {int2(-1, -1), int2(0, -1), int2(1, -1), int2(-1, 0), int2(0, 0),
@@ -237,6 +244,11 @@ void TemporalAAOutputPixel(uint3 id, bool upsampling) {
     blendFinal = lerp(blendFinal, TemporalVelocityBlend, TemporalSaturate(velocity / TemporalVelocityBlendRange));
     blendFinal = max(blendFinal,
                      TemporalSaturate(TemporalMinContribution * lumaHistory / abs(filtered.x - lumaHistory)));
+    if ((flags & TemporalFlagResponsive) != 0u &&
+        (SceneStencil.Load(TemporalEdgeTexel(nearest, sceneExtent)).y & TemporalResponsiveStencil) != 0u) {
+        blendFinal = TemporalResponsiveBlend;
+    }
+
     if (cut) {
         blendFinal = 1.0;
     }

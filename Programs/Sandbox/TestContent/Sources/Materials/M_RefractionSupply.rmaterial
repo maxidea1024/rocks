@@ -1,0 +1,203 @@
+// Renderer FU7 self-test material (Docs/Design/Renderer 53.7, scene DS): invisible Unlit translucent, Offset2D refraction = (0.25 + scene depth window, 0.5 * ambient occlusion + 0.5 * world normal z).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.blendMode": "Translucent",
+    "traits.usesDistortion": true,
+    "traits.refractionMethod": "Offset2D",
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06d9-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06d9-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06d9-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d9-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d9-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d9-0001-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d9-0001-000000000005",
+            "type": "Material.SceneTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SceneTextureProperties",
+              "value": {
+                "sceneTextureId": "SceneDepth",
+                "filtered": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d9-0001-000000000006",
+            "type": "Material.SceneTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SceneTextureProperties",
+              "value": {
+                "sceneTextureId": "AmbientOcclusion",
+                "filtered": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d9-0001-000000000007",
+            "type": "Material.SceneTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SceneTextureProperties",
+              "value": {
+                "sceneTextureId": "WorldNormal",
+                "filtered": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d9-0001-000000000008",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return float3(0.25 + saturate((Depth.r - 300.0) / 1000.0), 0.5 * Occlusion.r + 0.5 * Normal.b, 0.0);",
+                "outputType": "Float3",
+                "description": "Refraction offset from scene depth, ambient occlusion and world normal",
+                "inputs": [
+                  {
+                    "inputName": "Depth"
+                  },
+                  {
+                    "inputName": "Occlusion"
+                  },
+                  {
+                    "inputName": "Normal"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06d9-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d9-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d9-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d9-0001-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d9-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d9-0001-000000000002",
+              "Opacity"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d9-0001-000000000005",
+              "Color"
+            ],
+            "to": [
+              "00000000-0000-06d9-0001-000000000008",
+              "Depth"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d9-0001-000000000006",
+              "Color"
+            ],
+            "to": [
+              "00000000-0000-06d9-0001-000000000008",
+              "Occlusion"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d9-0001-000000000007",
+              "Color"
+            ],
+            "to": [
+              "00000000-0000-06d9-0001-000000000008",
+              "Normal"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d9-0001-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d9-0001-000000000001",
+              "Refraction"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

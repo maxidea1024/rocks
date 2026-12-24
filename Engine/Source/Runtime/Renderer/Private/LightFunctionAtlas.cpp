@@ -11,8 +11,8 @@ static_assert(LightFunctionAtlasSlotResolution == LIGHT_FUNCTION_ATLAS_SLOT_RESO
 static_assert(LightFunctionInfoFloat4Count == LIGHT_FUNCTION_INFO_FLOAT4_COUNT);
 
 Result<uint32> AssignLightFunctionSlots(Span<LightFunctionCandidate> candidates, uint32 maxSlots,
-                                        Array<RenderMaterialId>& slots,
-                                        Span<uint32> slotOfRow) noexcept {
+                                        Array<RenderMaterialId>& slots, Span<uint32> slotOfRow,
+                                        uint32 maxLights) noexcept {
     slots.Clear();
     for (const LightFunctionCandidate& candidate : candidates) {
         if (candidate.row >= slotOfRow.Size() || candidate.material.IsNull()) {
@@ -34,7 +34,12 @@ Result<uint32> AssignLightFunctionSlots(Span<LightFunctionCandidate> candidates,
     }
 
     uint32 overflow = 0;
+    uint32 lights = 0;
     for (const LightFunctionCandidate& candidate : candidates) {
+        if (lights++ >= maxLights) {
+            break;
+        }
+
         uint32 slot = LightFunctionNoSlot;
         for (usize index = 0; index < slots.Size(); ++index) {
             if (slots[index] == candidate.material) {

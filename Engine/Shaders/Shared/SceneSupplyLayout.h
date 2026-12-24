@@ -75,12 +75,11 @@ ROCKS_SCENE_SUPPLY_FLOAT SceneGBufferDielectricF0Scale = 0.08f;
 // UE 번호를 그대로 쓴다).
 ROCKS_SCENE_SUPPLY_UINT SceneShadingModelPreintegratedSkin = 3;
 ROCKS_SCENE_SUPPLY_UINT SceneShadingModelSubstrate = 12;
-ROCKS_SCENE_SUPPLY_UINT SceneShadingModelSubstrateToon = 13;
 // UE IsSubsurfaceModel의 모델 집합(1 << 번호 — DeferredShadingCommon.ush:320–333)이다.
 ROCKS_SCENE_SUPPLY_UINT SceneSubsurfaceModelMask =
     (1u << SHADINGMODEL_SUBSURFACE) | (1u << SceneShadingModelPreintegratedSkin) |
     (1u << SHADINGMODEL_SUBSURFACE_PROFILE) | (1u << SHADINGMODEL_TWOSIDED_FOLIAGE) |
-    (1u << SHADINGMODEL_HAIR) | (1u << SHADINGMODEL_EYE) | (1u << SceneShadingModelSubstrateToon);
+    (1u << SHADINGMODEL_HAIR) | (1u << SHADINGMODEL_EYE) | (1u << SHADINGMODEL_TOON);
 // UE GetShadingModelColor 표의 행 수(번호 0–12 — ShadingCommon.ush:76–92)다. 그 밖은 흰색이다.
 ROCKS_SCENE_SUPPLY_UINT SceneShadingModelColorCount = 13;
 

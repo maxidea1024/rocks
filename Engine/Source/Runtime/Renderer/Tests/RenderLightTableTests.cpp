@@ -403,6 +403,69 @@ TEST(RenderLightTable_GatherViewLights) {
     CHECK(visible.directional.Size() == render::RendererMaxDirectionalLights);
 }
 
+// 거리 fade(53.4절 FU4 — UE GetLightFadeFactor): 최대 거리의 fade 구간, 화면 크기 항, 배율 설정,
+// 화각 배율, 직교 view의 규칙이다.
+TEST(RenderLightTable_LocalLightDistanceFade) {
+    const render::LightDistanceSettings settings;
+    const RenderView view = MakeView();
+    const auto fade = [&view](const RenderLightDesc& light,
+                              const render::LightDistanceSettings& distance) noexcept {
+        return render::ComputeLocalLightFade(view, light, distance);
+    };
+    const auto near = [](float value, double expected) noexcept {
+        return math::Abs(static_cast<double>(value) - expected) < 1.0e-5;
+    };
+
+    // 반경 1000 → 크기 항 (0.00003 × 1000)² = 0.0009라 크기 fade는 1이다.
+    RenderLightDesc light = PointLight(Vec3d(1000.0, 0.0, 0.0), 1000.0);
+    CHECK(fade(light, settings).factor == 1.0f && !fade(light, settings).culled);
+    light.maxDrawDistance = 1200.0f;
+    light.maxDistanceFadeRange = 400.0f;
+    CHECK(near(fade(light, settings).factor, 0.5) && !fade(light, settings).culled);
+    light.maxDrawDistance = 1000.0f;
+    CHECK(fade(light, settings).factor == 0.0f && fade(light, settings).culled);
+
+    // 배율은 최대 거리와 fade 구간에 함께 곱한다: (2000 − 1000) ÷ 800은 1로 잘린다.
+    render::LightDistanceSettings doubled;
+    doubled.maxDrawDistanceScale = 2.0f;
+    CHECK(fade(light, doubled).factor == 1.0f && !fade(light, doubled).culled);
+
+    // 작은 광원: 반경 100이면 0.0002를 쓴다. s = (0.0002 × D)².
+    RenderLightDesc small = PointLight(Vec3d(4750.0, 0.0, 0.0), 100.0);
+    CHECK(near(fade(small, settings).factor, 6.0 - 6.0 * 0.95 * 0.95));
+    small.position = Vec3d(5001.0, 0.0, 0.0);
+    CHECK(fade(small, settings).factor == 0.0f && fade(small, settings).culled);
+
+    // 확대한 카메라(배율 0.5)는 같은 광원을 더 멀리까지 그린다.
+    RenderView zoomed = MakeView();
+    zoomed.lodDistanceFactor = 0.5;
+    const render::LocalLightFade far = render::ComputeLocalLightFade(zoomed, small, settings);
+    CHECK(far.factor == 1.0f && !far.culled);
+
+    // 직교 view는 거리로 빼지 않는다. 색 배율은 그대로 곱한다.
+    const render::LocalLightFade flat =
+        render::ComputeLocalLightFade(MakeOrthographicView(), small, settings);
+    CHECK(flat.factor == 0.0f && !flat.culled);
+
+    // directional은 바뀌지 않는다.
+    CHECK(fade(DirectionalLight(0), settings).factor == 1.0f);
+
+    // 가시 목록은 거리로 뺀 광원을 담지 않고 남은 광원의 배율을 준다.
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    RenderLightDesc half = PointLight(Vec3d(1000.0, 0.0, 0.0), 1000.0);
+    half.maxDrawDistance = 1200.0f;
+    half.maxDistanceFadeRange = 400.0f;
+    const RenderLightAdd adds[] = {{Light(0), small}, {Light(1), half}};
+    SceneChangeList changes;
+    changes.lightAdds = adds;
+    Apply(table, changes);
+    ViewLights visible(allocator);
+    REQUIRE(table.GatherViewLights(view, visible));
+    REQUIRE(visible.local.Size() == 1 && visible.localFade.Size() == 1);
+    CHECK(visible.local[0] == 1 && near(visible.localFade[0], 0.5));
+}
+
 // 시험 5: 렌더러는 인스턴스 적용 뒤 광원을 적용하고 view 결과에 가시 광원을 담는다. directional
 // 상한 초과는 렌더러마다 Warning 한 번이다. 할당 확보가 장면 Reserve에 들어 있다.
 TEST(RenderLightTable_RendererIntegration) {
@@ -597,7 +660,8 @@ TEST(RenderLightTable_AtmosphereLightTransmittance) {
     CHECK(expected.z < expected.x && expected.x < 1.0);
     const Vec3d lit = table.LightingColor(1);
     CHECK(lit.x == 3.0 * expected.x && lit.z == 3.0 * expected.z);
-    // 대기 밖 조도(44.5f절 VC6f — UE GetOuterSpaceIlluminance)는 색 그대로, 지면 조도는 조명 색이다.
+    // 대기 밖 조도(44.5f절 VC6f — UE GetOuterSpaceIlluminance)는 색 그대로, 지면 조도는 조명
+    // 색이다.
     CHECK(table.AtmosphereLightIlluminanceOuterSpace(0).x == 3.0 &&
           table.AtmosphereLightIlluminanceOnGround(0).x == lit.x);
     CHECK(table.AtmosphereLightIlluminanceOuterSpace(1).y == 1.0);
@@ -782,11 +846,12 @@ TEST(RenderLightTable_RealTimeSkyCaptureFog) {
     CHECK(renderer.SkyLight().fog);
 }
 
-// 시험 14(44.5f절 VC6d1·개정 454): 실시간 sky light capture 구름 face 값이다. 구름이 실시간 capture에
-// 보이고 머티리얼이 있으면 face 여섯이 cube 크기 ÷ 나눔(128 ÷ 2 = 64) 정사각 90° view이고, capture
-// 노출·반사 표본 수·emissive 상한 64512·공중 원근 설정 그대로·추적 안 height fog(안개 표시 마커를
-// 보지 않는다)다. 나눔은 [1, 8]로 자르고, 표시 끔·머티리얼 없음·실시간 아님은 구름 없음이다. 대기가
-// 있으면 capture 대기 상수에 360 AP 마커가 켜지고(VC6d2 — 분리 표지는 꺼짐), 구름이 없으면 꺼진다.
+// 시험 14(44.5f절 VC6d1·개정 454): 실시간 sky light capture 구름 face 값이다. 구름이 실시간
+// capture에 보이고 머티리얼이 있으면 face 여섯이 cube 크기 ÷ 나눔(128 ÷ 2 = 64) 정사각 90°
+// view이고, capture 노출·반사 표본 수·emissive 상한 64512·공중 원근 설정 그대로·추적 안 height
+// fog(안개 표시 마커를 보지 않는다)다. 나눔은 [1, 8]로 자르고, 표시 끔·머티리얼 없음·실시간 아님은
+// 구름 없음이다. 대기가 있으면 capture 대기 상수에 360 AP 마커가 켜지고(VC6d2 — 분리 표지는 꺼짐),
+// 구름이 없으면 꺼진다.
 TEST(RenderLightTable_RealTimeSkyCaptureCloud) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
@@ -820,7 +885,8 @@ TEST(RenderLightTable_RealTimeSkyCaptureCloud) {
     };
 
     render::SkyLightFrame frame;
-    REQUIRE(run(render::VolumetricCloudSkyCaptureDefaultResolutionDivider, true, true, true, frame));
+    REQUIRE(
+        run(render::VolumetricCloudSkyCaptureDefaultResolutionDivider, true, true, true, frame));
     REQUIRE(frame.present && frame.desc.realTimeCapture);
     CHECK(frame.cloud);
     CHECK(frame.cloudMaterial.slot == (SlotHandle{5, 1}));
@@ -875,11 +941,9 @@ TEST(RenderLightTable_RealTimeSkyCaptureCloud) {
 }
 
 // 시험 15(44.5f절 VC6e·개정 455): 직교 view 구름은 직접 배치(추적 크기 = view 크기)·주 view 표본
-// 수이고 구름 상수 투영 칸이 (1, 먼 평면)이다. 원근 view는 Mode 0 추적 크기·투영 0이다. 대기가 있는
-// 직교 view는 대기가 원근 식임을 렌더러마다 한 번 알린다(RS-T13).
+// 수이고 구름 상수 투영 칸이 (1, 먼 평면)이다. 원근 view는 Mode 0 추적 크기·투영 0이다. 대기
+// 상수는 직교 view만 직교 표지와 광선 방향을 갖는다(53.6절).
 TEST(RenderLightTable_VolumetricCloudOrthographicView) {
-    CapturedLogs logs;
-    LogInstallScope installed(logs.logs);
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
     Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
@@ -914,14 +978,16 @@ TEST(RenderLightTable_VolumetricCloudOrthographicView) {
     const double mainSamples = render::VolumetricCloudSampleCountMax(
         render::VolumetricCloudSettings{}, render::RenderVolumetricCloudDesc{}, false);
     CHECK(orthographic.volumetricCloudConstants.cloudTracing.y == static_cast<float>(mainSamples));
-    const char* warning = "Sky atmosphere is not corrected for orthographic views yet "
-                          "(Renderer RS-T13)";
-    CHECK(logs.Count(LogLevel::Warning, warning) == 1);
-    RendererFramePacket next;
-    next.scene = Scene;
-    next.views = views;
-    REQUIRE(renderer.ApplyFrame(next, renderer.FrameNumber() + 1));
-    CHECK(logs.Count(LogLevel::Warning, warning) == 1);
+    CHECK((perspective.skyAtmosphereConstants.atmosphereFlags.x &
+           render::SkyAtmosphereFlagOrthographic) == 0u);
+    CHECK((orthographic.skyAtmosphereConstants.atmosphereFlags.x &
+           render::SkyAtmosphereFlagOrthographic) != 0u);
+    const Vec3d forward = render::SkyAtmosphereViewForward(orthographic.view.viewToTranslatedWorld);
+    CHECK((orthographic.skyAtmosphereView.orthographicDirection - forward).Length() < 1.0e-9);
+    CHECK(orthographic.skyAtmosphereConstants.atmosphereReferentialForward.w ==
+          static_cast<float>(orthographic.skyAtmosphereView.orthographicDirection.x));
+    CHECK(orthographic.skyAtmosphereView.aerialPerspectiveStartDepthKm <
+          perspective.skyAtmosphereView.aerialPerspectiveStartDepthKm + 1.0e-12);
 }
 
 // 구름 표본마다 대기 투과율(44.5f절 VC6f — UE :644–663·ShouldUsePerSampleAtmosphereTransmittance):

@@ -1,0 +1,95 @@
+// DBuffer decal을 closure 둘에 적용하는 probe다(Docs/Design/LayeredSurface 8.10절). CPU(Sandbox
+// LayeredTableSelfTest.cpp)가 따로 푼 값과 대조한다.
+//
+// closure 0은 비금속이고 모든 기능을 켠다. closure 1은 base color·metallic으로 옮기면 값이 달라지는 slab이다.
+// 사례 0은 덮지 않는 decal(값이 그대로여야 한다), 1은 전부 덮는 decal, 2는 색만 반, 3은 거칠기 묶음과 법선만이다.
+//
+// 사례마다 closure 둘, closure마다 기록 넷:
+// 0: 확산 색, 거칠기
+// 1: F0, fuzz 양
+// 2: MFP, 흐린 광택 무게
+// 3: 공유 기저 법선, 이방성(산란이 꺼졌으면 10을 더한다)
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+#define ROCKS_LAYERED_SURFACE_WORDS 24
+#define CLEAR_COAT_BOTTOM_NORMAL 0
+#define MATERIAL_DECAL_RESPONSE_COLOR 1
+#define MATERIAL_DECAL_RESPONSE_NORMAL 1
+#define MATERIAL_DECAL_RESPONSE_ROUGHNESS 1
+#define MATERIAL_LAYERED_CLOSURES 2
+#define MATERIAL_LAYERED_COMPLEX 1
+#define MATERIAL_LAYERED_BASES 2
+#define MATERIAL_LAYERED_BASIS_TANGENTS 0u
+#define MATERIAL_LAYERED_BASIS_INDICES 4u
+#define MATERIAL_LAYERED_TOP_MASK 1u
+#define MATERIAL_LAYERED_BOTTOM_MASK 2u
+#define MATERIAL_LAYERED_OPERATORS 1
+
+#include "/Engine/Private/Layered/LayeredDecals.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+DBufferData ProbeDecal(uint testCase, float one) {
+    DBufferData data;
+    data.preMulColor = float3(0.0, 0.0, 0.0);
+    data.colorOpacity = one;
+    data.preMulWorldNormal = float3(0.0, 0.0, 0.0);
+    data.normalOpacity = one;
+    data.preMulRoughness = 0.0;
+    data.preMulMetallic = 0.0;
+    data.preMulSpecular = 0.0;
+    data.roughnessOpacity = one;
+    if (testCase == 1u) {
+        data.preMulColor = float3(0.2, 0.6, 0.4) * one;
+        data.colorOpacity = 0.0;
+        data.preMulWorldNormal = float3(1.0, 0.0, 0.0) * one;
+        data.normalOpacity = 0.0;
+        data.preMulRoughness = 0.9;
+        data.preMulSpecular = 1.0;
+        data.roughnessOpacity = 0.0;
+    } else if (testCase == 2u) {
+        data.preMulColor = float3(0.1, 0.2, 0.3) * one;
+        data.colorOpacity = 0.5;
+    } else if (testCase == 3u) {
+        data.preMulWorldNormal = float3(0.5, 0.0, 0.0) * one;
+        data.normalOpacity = 0.5;
+        data.preMulRoughness = 0.075;
+        data.preMulMetallic = 0.75;
+        data.preMulSpecular = 0.375;
+        data.roughnessOpacity = 0.25;
+    }
+
+    return data;
+}
+
+[numthreads(4, 1, 1)]
+void LayeredDecalProbe(uint3 thread : SV_DispatchThreadID) {
+    const uint testCase = thread.x;
+    const float one = Probe.parameters.x;
+    LayeredMaterialClosures closures = (LayeredMaterialClosures)0;
+    closures.normals[0] = float3(0.0, 0.0, one);
+    closures.normals[1] = float3(0.0, 0.6, 0.8) * one;
+    closures.items[0].diffuseAlbedo = float3(0.8, 0.4, 0.2) * one;
+    closures.items[0].f0 = float3(0.04, 0.04, 0.04) * one;
+    closures.items[0].roughness = 0.5;
+    closures.items[0].fuzzAmount = 0.8;
+    closures.items[0].hazeWeight = 0.6;
+    closures.items[0].anisotropy = 0.5;
+    closures.items[0].meanFreePath = float3(1.0, 2.0, 4.0) * one;
+    closures.items[0].scatter = LayeredScatterDiffusion;
+    closures.items[1].diffuseAlbedo = float3(0.5, 0.25, 0.1) * one;
+    closures.items[1].f0 = float3(0.1, 0.2, 0.5) * one;
+    closures.items[1].roughness = 0.3;
+    ApplyDBufferToClosures(ProbeDecal(testCase, one), one, closures);
+    [unroll]
+    for (uint index = 0u; index < MATERIAL_LAYERED_CLOSURES; ++index) {
+        const uint first = (testCase * MATERIAL_LAYERED_CLOSURES + index) * 4u;
+        const LayeredMaterialClosure item = closures.items[index];
+        ProbeRecords[first] = asuint(float4(item.diffuseAlbedo, item.roughness));
+        ProbeRecords[first + 1u] = asuint(float4(item.f0, item.fuzzAmount));
+        ProbeRecords[first + 2u] = asuint(float4(item.meanFreePath, item.hazeWeight));
+        ProbeRecords[first + 3u] =
+            asuint(float4(closures.normals[index], item.anisotropy + (item.scatter == LayeredScatterNone ? 10.0 : 0.0)));
+    }
+}

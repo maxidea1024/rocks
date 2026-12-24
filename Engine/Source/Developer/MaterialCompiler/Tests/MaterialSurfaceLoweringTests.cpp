@@ -530,6 +530,47 @@ TEST(MaterialSurface_SingleLayerWaterRules) {
     }
 }
 
+// 하늘 규칙(Renderer 53.2절 FU2 — UE MaterialShared.cpp:6427): Unlit이고 불투명·Masked만 통과한다.
+TEST(MaterialSurface_SkyRules) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto translate = [&](ShadingModelPreset preset, BlendMode blend,
+                               MaterialTranslation& out) noexcept {
+        GraphFixture fixture(env);
+        const Guid node = AddPreset(fixture, preset);
+        fixture.Connect(node, "Result", OutputNodeId, "Surface");
+        MaterialTraitsDesc traits = Traits(blend);
+        traits.isSky = true;
+        return Translate(fixture, traits, out).IsOk();
+    };
+
+    for (BlendMode blend : {BlendMode::Opaque, BlendMode::Masked}) {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(translate(ShadingModelPreset::Unlit, blend, out));
+        CHECK(out.succeeded && CountErrors(out) == 0);
+        MaterialShaderTraits traits(env.allocator);
+        MaterialTraitsDesc desc = Traits(blend);
+        desc.isSky = true;
+        REQUIRE(MakeMaterialShaderTraits(out, desc, MaterialQualityLevel::None, traits));
+        CHECK(traits.isSky);
+    }
+
+    struct Case {
+        ShadingModelPreset preset;
+        BlendMode blend;
+    };
+
+    const Case broken[] = {{ShadingModelPreset::DefaultLit, BlendMode::Opaque},
+                           {ShadingModelPreset::Unlit, BlendMode::Translucent},
+                           {ShadingModelPreset::DefaultLit, BlendMode::Translucent}};
+    for (const Case& entry : broken) {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(translate(entry.preset, entry.blend, out));
+        CHECK(!out.succeeded);
+        CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::ShadingModelRule, OutputNodeId));
+    }
+}
+
 // AlphaHoldout 규칙(Renderer 46.7절 HO4 — UE MaterialShared.cpp:6378–6396): Unlit·BeforeDOF는
 // 통과하고, DefaultLit이나 AfterDOF·AfterMotionBlur pass는 출력 노드 위치의 오류 하나다.
 TEST(MaterialSurface_AlphaHoldoutRules) {
@@ -1112,17 +1153,10 @@ TEST(MaterialSurface_ClassicSubsurfaceProfile) {
     CHECK(HasText(source.text.View(), "s.subsurfaceProfile = "));
 }
 
-// 선행 없는 것: Toon 노드, Unlit 색 투과는 그 노드의 늦은 진단이다.
+// 선행 없는 것: Unlit 색 투과는 그 노드의 늦은 진단이다.
 TEST(MaterialSurface_PrerequisiteMissing) {
     TranslatorEnv env;
     REQUIRE(env.ready);
-    GraphFixture toon(env);
-    const Guid node = toon.Add("Material.SurfaceToon");
-    toon.Connect(node, "Result", OutputNodeId, "Surface");
-    MaterialTranslation toonOut(env.allocator);
-    REQUIRE(Translate(toon, Traits(), toonOut));
-    CHECK(HasOnlyErrorAt(toonOut, MaterialDiagnosticCode::PrerequisiteMissing, node));
-
     GraphFixture colored(env);
     const Guid unlit = colored.Add("Material.SurfaceUnlit");
     colored.Connect(AddVarying(colored, 0.5f), "Result", unlit, "TransmittanceColor");

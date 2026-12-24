@@ -1,0 +1,507 @@
+// Renderer FU6 self-test material (Docs/Design/Renderer 53.6, scene SV): Unlit, two-sided, one sky or main light node value per 4 x 4 viewport cell; directions are encoded as d * 0.5 + 0.5, the last two cells are 0.25.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh",
+    "traits.twoSided": true
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06d5-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06d5-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06d5-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000002",
+            "type": "Material.SurfaceUnlit",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000003",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "int cell = int(Uv.x * 4.0) + int(Uv.y * 4.0) * 4;\nfloat3 value = float3(0.25, 0.25, 0.25);\nif (cell == 0) { value = Aerial.rgb; }\nif (cell == 1) { value = Aerial.aaa; }\nif (cell == 2) { value = LightFar; }\nif (cell == 3) { value = Disk; }\nif (cell == 4) { value = View; }\nif (cell == 5) { value = Distant; }\nif (cell == 6) { value = Environment; }\nif (cell == 7) { value = LightNear; }\nif (cell == 8) { value = MainIlluminance; }\nif (cell == 9) { value = MainDirection * 0.5 + 0.5; }\nif (cell == 10) { value = SunVector * 0.5 + 0.5; }\nif (cell == 11) { value = SunColor; }\nif (cell == 12) { value = MoonDirection * 0.5 + 0.5; }\nif (cell == 13) { value = MoonGround; }\nreturn value;",
+                "outputType": "Float3",
+                "description": "Sky value cells",
+                "inputs": [
+                  {
+                    "inputName": "Uv"
+                  },
+                  {
+                    "inputName": "Aerial"
+                  },
+                  {
+                    "inputName": "LightFar"
+                  },
+                  {
+                    "inputName": "Disk"
+                  },
+                  {
+                    "inputName": "View"
+                  },
+                  {
+                    "inputName": "Distant"
+                  },
+                  {
+                    "inputName": "Environment"
+                  },
+                  {
+                    "inputName": "LightNear"
+                  },
+                  {
+                    "inputName": "MainIlluminance"
+                  },
+                  {
+                    "inputName": "MainDirection"
+                  },
+                  {
+                    "inputName": "SunVector"
+                  },
+                  {
+                    "inputName": "SunColor"
+                  },
+                  {
+                    "inputName": "MoonDirection"
+                  },
+                  {
+                    "inputName": "MoonGround"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000004",
+            "type": "Material.ScreenPosition",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000005",
+            "type": "Material.WorldPosition",
+            "typeVersion": 1,
+            "properties": {"type": "WorldPositionProperties", "value": {}}
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000006",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000007",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 4000.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000008",
+            "type": "Material.SkyAtmosphereAerialPerspective",
+            "typeVersion": 1,
+            "properties": {"type": "SkyAtmosphereAerialPerspectiveProperties", "value": {}}
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000009",
+            "type": "Material.SkyAtmosphereLightIlluminance",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SkyAtmosphereLightIlluminanceProperties",
+              "value": {
+                "lightIndex": 0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d5-0001-00000000000a",
+            "type": "Material.SkyAtmosphereLightDiskLuminance",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SkyAtmosphereLightDiskLuminanceProperties",
+              "value": {
+                "lightIndex": 0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d5-0001-00000000000b",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 10.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d5-0001-00000000000c",
+            "type": "Material.SkyAtmosphereViewLuminance",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d5-0001-00000000000d",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.6,
+                  "g": 0.0,
+                  "b": 0.8,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d5-0001-00000000000e",
+            "type": "Material.SkyAtmosphereDistantLightScatteredLuminance",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d5-0001-00000000000f",
+            "type": "Material.SkyLightEnvironmentSample",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000010",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": -1.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000011",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000012",
+            "type": "Material.SkyAtmosphereLightIlluminance",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SkyAtmosphereLightIlluminanceProperties",
+              "value": {
+                "lightIndex": 1
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000013",
+            "type": "Material.MainDirectionalLight",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000014",
+            "type": "Material.AtmosphericLightVector",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000015",
+            "type": "Material.AtmosphericLightColor",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000016",
+            "type": "Material.SkyAtmosphereLightDirection",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SkyAtmosphereLightDirectionProperties",
+              "value": {
+                "lightIndex": 1
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d5-0001-000000000017",
+            "type": "Material.SkyAtmosphereLightIlluminanceOnGround",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SkyAtmosphereLightIlluminanceOnGroundProperties",
+              "value": {
+                "lightIndex": 1
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000004",
+              "ViewportUV"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000003",
+              "Uv"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000005",
+              "XYZ"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000006",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000006",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000008",
+              "WorldPosition"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000003",
+              "Aerial"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000009",
+              "WorldPosition"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000009",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000003",
+              "LightFar"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-00000000000b",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-00000000000a",
+              "DiskAngularDiameterOverride"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-00000000000a",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000003",
+              "Disk"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-00000000000d",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-00000000000c",
+              "WorldDirection"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-00000000000c",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000003",
+              "View"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-00000000000e",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000003",
+              "Distant"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000010",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-00000000000f",
+              "Direction"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000011",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-00000000000f",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-00000000000f",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000003",
+              "Environment"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000012",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000003",
+              "LightNear"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000013",
+              "Illuminance"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000003",
+              "MainIlluminance"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000013",
+              "Direction"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000003",
+              "MainDirection"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000014",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000003",
+              "SunVector"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000015",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000003",
+              "SunColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000016",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000003",
+              "MoonDirection"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d5-0001-000000000017",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d5-0001-000000000003",
+              "MoonGround"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

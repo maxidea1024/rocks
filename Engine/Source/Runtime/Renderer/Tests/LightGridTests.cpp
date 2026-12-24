@@ -5,6 +5,7 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/LightGridFeedback.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/RenderView.h>
@@ -330,6 +331,51 @@ RenderLightId Light(uint32 index) noexcept {
     return RenderLightId{SlotHandle{index, 1}};
 }
 
+// 거리 fade(53.4절 FU4)는 local 광원 데이터의 색에 곱해진다. 반경과 판정은 그대로다.
+TEST(LightGrid_LocalLightFadeScalesColor) {
+    SystemAllocator allocator;
+    const RenderView view = MakeView(Vec3d(0.0, 0.0, 0.0));
+    RenderLightDesc plain = PointLight(Vec3d(1000.0, 0.0, 0.0), 1000.0);
+    RenderLightDesc faded = plain;
+    faded.maxDrawDistance = 1200.0f;
+    faded.maxDistanceFadeRange = 400.0f;
+    LightScene scene(allocator);
+    const RenderLightAdd adds[] = {{Light(0), plain}, {Light(1), faded}};
+    REQUIRE(scene.Add(adds, view));
+    ViewLightGrid grid(allocator);
+    REQUIRE(render::BuildViewLightGrid(view, scene.visible, scene.table, LightGridSettings{},
+                                       1u << 20, grid));
+    REQUIRE(grid.localCount == 2);
+    shader::ShaderFloat4 expected[render::ForwardLightFloat4Count];
+    faded.color = faded.color * 0.5;
+    render::PackForwardLightData(faded, view.cameraLocation, expected);
+    for (uint32 index = 0; index < render::ForwardLightFloat4Count; ++index) {
+        const shader::ShaderFloat4& packed =
+            grid.forwardLightData[render::ForwardLightFloat4Count + index];
+        CHECK(Near(packed.x, expected[index].x, 1e-5) && Near(packed.y, expected[index].y, 1e-5) &&
+              Near(packed.z, expected[index].z, 1e-5) && Near(packed.w, expected[index].w, 1e-5));
+    }
+
+    CHECK(grid.localLights[1].radius == grid.localLights[0].radius);
+}
+
+// 넘침 진단 값(53.4절 FU4): 작은 끝 byte 넷씩 (필요 수, 용량)이고, 넘친 용량마다 한 번만 알린다.
+TEST(LightGrid_FeedbackReportsEachCapacityOnce) {
+    const uint8 bytes[render::LightGridFeedbackBytes] = {0x01, 0x02, 0x03, 0x84, 0x10, 0, 0, 0};
+    const render::LightGridFeedback decoded =
+        render::DecodeLightGridFeedback(Span<const uint8>(bytes));
+    CHECK(decoded.demand == 0x84030201u && decoded.capacity == 16u);
+
+    render::LightGridFeedbackState state;
+    CHECK(!render::AcceptLightGridFeedback(state, {100, 100}));
+    CHECK(state.latest.demand == 100 && state.reportedCapacity == 0);
+    CHECK(render::AcceptLightGridFeedback(state, {101, 100}));
+    CHECK(!render::AcceptLightGridFeedback(state, {500, 100}));
+    CHECK(!render::AcceptLightGridFeedback(state, {500, 50}));
+    CHECK(render::AcceptLightGridFeedback(state, {500, 200}));
+    CHECK(state.reportedCapacity == 200);
+}
+
 // 시험 5: view light grid 입력 — directional 먼저, local의 view 공간 판정 데이터, 가장 먼 광원(하한
 // 1000, z + 반경), 셀 수 ceil(크기/64)·32, 목록 용량 = min(셀 × 32, 장치 상한), spot tan·둔각 0.
 // 반사 capture(Renderer 30.3절 RS7b3): capture 데이터 7 float4는 local 데이터 뒤(카메라 상대
@@ -353,25 +399,33 @@ TEST(LightGrid_BuildViewLightGridReflectionCaptures) {
     captures[1].boxScales = Vec3d(2000.0, 1500.0, 1500.0);
     captures[1].boxTransitionDistance = 50.0;
     captures[1].worldToBox = Mat4d::Scale(Vec3d(1.0 / 2000.0, 1.0 / 1500.0, 1.0 / 1500.0));
-    const uint32 slots[2] = {3, 0};
+    render::ReflectionCaptureSlotUse slots[2];
+    slots[0].slot = 3;
+    slots[0].fade = 0.5f;
+    slots[1].slot = 0;
+    slots[1].blendSlot = 4;
+    slots[1].blend = 0.25f;
     ViewLightGrid grid(allocator);
     LightGridSettings settings;
     constexpr uint32 DeviceLimit = 200000;
     REQUIRE(render::BuildViewLightGrid(view, scene.visible, scene.table,
                                        Span<const render::RenderReflectionCaptureDesc>(captures, 2),
-                                       Span<const uint32>(slots, 2), settings, DeviceLimit, grid));
+                                       Span<const render::ReflectionCaptureSlotUse>(slots, 2),
+                                       settings, DeviceLimit, grid));
     REQUIRE(grid.localCount == 1 && grid.captureCount == 2);
     CHECK(grid.captureDataStart == render::ForwardLightFloat4Count);
     CHECK(grid.forwardLightData.Size() ==
           render::ForwardLightFloat4Count + 2 * render::ReflectionCaptureDataFloat4Count);
     const shader::ShaderFloat4* first = &grid.forwardLightData[grid.captureDataStart];
     CHECK(first[0].x == 1000.0f && first[0].w == 400.0f);
-    CHECK(first[1].x == 2.0f && first[1].y == 3.0f && first[1].z == 0.0f && first[1].w == 1.0f);
-    CHECK(first[6].z == 25.0f);
+    CHECK(first[1].x == 2.0f && first[1].y == 3.0f && first[1].z == 0.0f && first[1].w == 0.5f);
+    CHECK(first[6].z == 25.0f && first[6].w == 0.0f);
     const shader::ShaderFloat4* second = first + render::ReflectionCaptureDataFloat4Count;
     CHECK(second[1].y == 0.0f && second[1].z == 1.0f);
     CHECK(Near(second[2].x, 1.0 / 2000.0, 1e-9) && second[2].y == 0.0f);
     CHECK(second[5].x == 2000.0f && second[5].w == 50.0f);
+    // 섞기: 옛 slot 4 + 1에 새 내용 비율 0.25다(53.9절).
+    CHECK(second[1].w == 1.0f && second[6].w == 5.25f);
     CHECK(grid.localCulling.Size() == 3 * render::LightCullingFloat4Count);
     CHECK(grid.localCulling[render::LightCullingFloat4Count].z == 1000.0f &&
           grid.localCulling[render::LightCullingFloat4Count].w == 400.0f &&

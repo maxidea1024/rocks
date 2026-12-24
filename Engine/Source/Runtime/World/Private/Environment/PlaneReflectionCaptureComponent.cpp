@@ -19,7 +19,7 @@ Result<void> PlaneReflectionCaptureComponent::SetInfluenceRadiusScale(float scal
     }
 
     influenceRadiusScale_ = scale;
-    MarkRenderStateDirtyIfPresent();
+    MarkCaptureValuesDirty();
     return Result<void>::Success();
 }
 

@@ -190,6 +190,7 @@ TEST(RenderSubsurfaceProfile_MaterialRowsAndOverride) {
     same.id = Material(0);
     same.parameters = skin.parameters.View();
     same.textures = skin.textures.View();
+    same.textureExtents = skin.textureExtents.View();
     same.subsurfaceProfiles = ids;
     REQUIRE(materials.Update(same));
     CHECK(profiles.UserCount(Profile(0)) == 1);
@@ -200,6 +201,7 @@ TEST(RenderSubsurfaceProfile_MaterialRowsAndOverride) {
     update.id = Material(0);
     update.parameters = skin.parameters.View();
     update.textures = skin.textures.View();
+    update.textureExtents = skin.textureExtents.View();
     update.subsurfaceProfiles = ids;
     update.subsurfaceProfileOverride = Profile(2);
     REQUIRE(materials.Update(update));
@@ -366,6 +368,7 @@ TEST(RenderSubsurfaceProfile_OverrideOnlyMaterial) {
     update.id = Material(0);
     update.parameters = skin.parameters.View();
     update.textures = skin.textures.View();
+    update.textureExtents = skin.textureExtents.View();
     REQUIRE(materials.Update(update));
     CHECK(material->constants[4] == RowValue(render::DefaultSubsurfaceProfileRow));
     CHECK(profiles.UserCount(Profile(1)) == 0);
@@ -470,6 +473,7 @@ TEST(RenderSubsurfaceProfile_AllocationFailures) {
     update.id = Material(0);
     update.parameters = skin.parameters.View();
     update.textures = skin.textures.View();
+    update.textureExtents = skin.textureExtents.View();
     update.subsurfaceProfiles = twice;
     for (uint64 attempt = 1; attempt <= MaxAttempts; ++attempt) {
         allocator.FailOnAttempt(attempt);

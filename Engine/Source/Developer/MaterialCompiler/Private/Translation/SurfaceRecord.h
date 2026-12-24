@@ -30,7 +30,9 @@ enum class SurfaceKind : uint8 {
     Eye = 6,
     SingleLayerWater = 7,
     // 표면 연산(SurfaceOperator).
-    Operator = 8
+    Operator = 8,
+    // Toon BSDF(고전 칸 + 패턴 UV·toon profile — ToonShading 4.2절).
+    Toon = 9
 };
 
 // 표면 연산이다(UE Substrate operator).
@@ -89,6 +91,7 @@ enum class SurfaceField : uint8 {
     AmbientOcclusion = 13,
     // subsurface profile 값(행 / 255 — SubsurfaceProfile·Eye 모델이 읽는다, Renderer 32.6.5절).
     // 고전·Eye 기록에서 NoIrValue는 머티리얼 기본 profile이다(TranslateSurface가 필요할 때 채운다).
+    // Toon 기록은 늘 toon profile 값(IR ToonProfile)을 둔다(ToonShading 4.2절).
     SubsurfaceProfile = 14
 };
 

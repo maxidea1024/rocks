@@ -76,7 +76,6 @@ Result<void> CollectUsedPrerequisites(const MaterialBase& base,
     const Use uses[] = {
         {!base.specularProfiles.IsEmpty(), MaterialPrerequisite::SpecularProfile,
          "specularProfiles"},
-        {!base.toonProfiles.IsEmpty(), MaterialPrerequisite::ToonShading, "toonProfiles"},
         {!base.neuralProfile.IsNull(), MaterialPrerequisite::NeuralProfile, "neuralProfile"},
     };
     return AddUses(out, uses);
@@ -140,8 +139,6 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
         {displacement, MaterialPrerequisite::VirtualizedGeometry, "traitOverrides.displacement"},
         {HasOverride(instance.specularProfileOverride), MaterialPrerequisite::SpecularProfile,
          "specularProfileOverride"},
-        {HasOverride(instance.toonProfileOverride), MaterialPrerequisite::ToonShading,
-         "toonProfileOverride"},
         {blendPrerequisite != MaterialPrerequisite::None, blendPrerequisite,
          "traitOverrides.blendMode"},
     };

@@ -1,0 +1,23 @@
+// 거친 굴절 적용 PS다(엔진 셰이더 타입 RoughRefractionApplyPixel — Docs/Design/Renderer 53.10절 FU10).
+// FullscreenTriangleVertex와 짝이고 렌더 타깃은 SceneColor(블렌드 없음)다. 표본별 판
+// RoughRefractionApplyMsaaPixel(퍼뮤테이션 MSAA_SAMPLE_COUNT)은 배경만 1표본으로 읽는다.
+
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#if defined(MSAA_SAMPLE_COUNT)
+#include "/Engine/Generated/RendererShaders/RoughRefractionApplyMsaaParameters.rsh"
+#define DISTORTION_APPLY_LOAD(texture, texel, sampleIndex) texture.Load(texel, sampleIndex)
+#else
+#include "/Engine/Generated/RendererShaders/RoughRefractionApplyParameters.rsh"
+#define DISTORTION_APPLY_LOAD(texture, texel, sampleIndex) texture.Load(int3(texel, 0))
+#endif
+#include "/Engine/Private/Distortion/RoughRefractionApplyCommon.rsh"
+
+#if defined(MSAA_SAMPLE_COUNT)
+float4 RoughRefractionApplyMsaaPixel(float4 svPosition : SV_Position, uint sampleIndex : SV_SampleIndex) : SV_Target0 {
+    return RoughRefractionShade(float2(int2(svPosition.xy)) + 0.5, int(sampleIndex));
+}
+#else
+float4 RoughRefractionApplyPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    return RoughRefractionShade(svPosition.xy, 0);
+}
+#endif
