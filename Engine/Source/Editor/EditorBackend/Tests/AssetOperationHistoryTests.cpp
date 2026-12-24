@@ -1,5 +1,6 @@
 #include "EditorAssetSessionTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>

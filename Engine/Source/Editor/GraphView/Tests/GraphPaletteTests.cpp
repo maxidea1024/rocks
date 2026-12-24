@@ -587,8 +587,7 @@ TEST(GraphView_CanvasMenuEntrySource) {
     host.type = bench.env.typeParam;
     // 호스트는 속성이 있는 종류만 채운다.
     Array<uint8> first(bench.env.allocator);
-    REQUIRE(FillRecord(first, TestParamStruct,
-                                        TestParamVersion, 7));
+    REQUIRE(FillRecord(first, TestParamStruct, TestParamVersion, 7));
     bench.env.schema.newNodeStruct = TestParamStruct;
     bench.env.schema.newNodeProperties = first.View();
     canvas.SetMenuEntrySource(GraphCanvas::MenuEntrySource::CreateLambda(

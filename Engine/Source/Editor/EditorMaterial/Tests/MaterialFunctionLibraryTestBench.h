@@ -128,9 +128,8 @@ struct LibraryBench {
         }
 
         NodePropertyWriter writer(env.allocator, definition->propertiesSchema());
-        const bool written =
-            writer.WriteGuid("id", id) &&
-            (input == nullptr || writer.WriteEnum("inputType", *input));
+        const bool written = writer.WriteGuid("id", id) &&
+                             (input == nullptr || writer.WriteEnum("inputType", *input));
         auto bytes = writer.Finish();
         GraphNode node(set->Registry().ObjectAllocator());
         node.id = id;

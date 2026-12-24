@@ -196,7 +196,8 @@ void GraphPalette::SetKeyTextSource(GraphActionKeyText&& source) noexcept {
 
 void GraphPalette::RefreshKeyTexts() noexcept {
     if (initialized_) {
-        // 항목은 그대로고 글만 바뀌므로 행을 다시 묶는다(RefreshItems는 같은 항목의 행을 그대로 둔다).
+        // 항목은 그대로고 글만 바뀌므로 행을 다시 묶는다(RefreshItems는 같은 항목의 행을 그대로
+        // 둔다).
         tree_->Refresh();
     }
 }
