@@ -26,6 +26,10 @@ struct LevelStripAccess {
         return level.expandedReferences_;
     }
 
+    static Array<LevelEntityLink>& EntityLinks(Level& level) noexcept {
+        return level.entityLinks_;
+    }
+
     static Array<InstancedStruct<>>& Placements(Level& level) noexcept {
         return level.placements_;
     }

@@ -280,6 +280,14 @@ bool LazySoftSlots(const ValueType& value, const ValueType& element, const Value
     return soft && !hard;
 }
 
+// 필드·멤버에 느슨한 참조 표지(`FieldFlags::LooseReference`)를 다는지다(52장 e1-D1): 없을 수 있는
+// 객체 참조 `T?`와, 사라진 원소의 자리가 null로 남는 `Array<T>`다. `T`는 대상과 함께 상주한다.
+bool IsLooseNotation(const ValueType& value, const ValueType& element, StringView type) noexcept {
+    return value.kind == ValueKind::WeakObjectReference
+               ? type.EndsWith("?")
+               : value.kind == ValueKind::Array && element.kind == ValueKind::WeakObjectReference;
+}
+
 // CLAS 필드 타입 표기가 `Class<…>`(Scalar 1)·`Class<…>?`(Scalar 2)인지다(23장 27.7절 g4a-D2).
 bool IsClassFieldType(StringView type, uint32 slots) noexcept {
     return type.StartsWith("Class<") &&
@@ -5725,6 +5733,8 @@ struct ScriptClassOps {
                 (LazySoftSlots(value, element, key, valueHost, elementHost, keyHost)
                      ? FlagBits(FieldFlags::LazyLoad)
                      : 0u) |
+                (IsLooseNotation(value, element, text) ? FlagBits(FieldFlags::LooseReference)
+                                                       : 0u) |
                 (requiredSoft ? FlagBits(FieldFlags::Required) : 0u);
             schema.name = Span<const char>(owner.member.Data(), owner.member.ByteCount());
             schema.value = value;
@@ -6716,6 +6726,8 @@ struct ScriptClassOps {
                 (LazySoftSlots(value, element, key, fieldHost, elementHost, keyHost)
                      ? FlagBits(FieldFlags::LazyLoad)
                      : 0u) |
+                (IsLooseNotation(value, element, type) ? FlagBits(FieldFlags::LooseReference)
+                                                       : 0u) |
                 (requiredSoft ? FlagBits(FieldFlags::Required) : 0u);
             const StringView name = bytecode.String(field.name);
             schema.name = Span<const char>(name.Data(), name.ByteCount());

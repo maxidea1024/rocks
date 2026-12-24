@@ -1312,6 +1312,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Level::entityLinks_",
+      "id": "07e71a4c6aca4a2c9efa4fa4bf769395",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Level::expandedReferences_",
       "id": "4d774580bb2b4169b6700b7f8d8265a7",
       "aliases": [],
@@ -1342,6 +1349,34 @@
       "kind": "field",
       "name": "rocks::Level::spawnedActors_",
       "id": "a088800ad6394f528089a362d47d88de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelEntityLink::counts",
+      "id": "1fd29538740b4bd6842f127741e4b4e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelEntityLink::path",
+      "id": "2c544a60ae9247a2a5a8bbfea5ff1558",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelEntityLink::referrer",
+      "id": "34cf62439161477caf9ca8e046d6f154",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelEntityLink::target",
+      "id": "8e85d36339884b448c981ca20d5a0f27",
       "aliases": [],
       "retired": false
     },
@@ -7614,6 +7649,13 @@
       "kind": "type",
       "name": "rocks::Level",
       "id": "89bc060c498a4459862422d6f0867062",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelEntityLink",
+      "id": "ab7dc2905cbc4deebf54834e5e68977a",
       "aliases": [],
       "retired": false
     },

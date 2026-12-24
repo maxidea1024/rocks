@@ -471,7 +471,7 @@ TEST(WorldStreaming_CollectActorReferences) {
     }));
 
     Array<ObjectHandle> found(fixture.allocator);
-    REQUIRE(CollectActorReferences(registry, access, holder, found));
+    REQUIRE(CollectActorReferences(registry, access, holder, found, LooseReferences::Skip));
     CHECK(Holds(found.View(), strong));
     CHECK(Holds(found.View(), weakPart.Value()));
     CHECK(Holds(found.View(), mapped));
@@ -487,7 +487,7 @@ TEST(WorldStreaming_CollectActorReferences) {
 
     // 이어 모아도 앞서 있던 값과 겹치지 않는다.
     const usize before = found.Size();
-    REQUIRE(CollectActorReferences(registry, access, holder, found));
+    REQUIRE(CollectActorReferences(registry, access, holder, found, LooseReferences::Skip));
     CHECK(found.Size() == before);
 
     // EditorOnly Actor는 쿠킹에 없으므로 참조도 없다.
@@ -498,12 +498,12 @@ TEST(WorldStreaming_CollectActorReferences) {
         CHECK(registry.SetReference(access, markerProbe.Value(), value.strong, strong));
     }));
     Array<ObjectHandle> none(fixture.allocator);
-    REQUIRE(CollectActorReferences(registry, access, marker, none));
+    REQUIRE(CollectActorReferences(registry, access, marker, none, LooseReferences::Skip));
     CHECK(none.IsEmpty());
 
-    CHECK(CollectActorReferences(registry, access, probe.Value(), none).Error() ==
-          ErrorCode::TypeMismatch);
-    CHECK(!CollectActorReferences(registry, access, ObjectHandle{}, none));
+    CHECK(CollectActorReferences(registry, access, probe.Value(), none, LooseReferences::Skip)
+              .Error() == ErrorCode::TypeMismatch);
+    CHECK(!CollectActorReferences(registry, access, ObjectHandle{}, none, LooseReferences::Skip));
     REQUIRE(world.Shutdown());
 }
 

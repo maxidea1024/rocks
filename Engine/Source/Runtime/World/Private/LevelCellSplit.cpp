@@ -1,11 +1,14 @@
+#include "LevelReferenceRows.h"
+#include "LevelStripAccess.h"
+
 #include <Core/Containers/HashMap.h>
 #include <Core/Move.h>
 #include <World/Actor.generated.h>
+#include <World/ActorReferences.h>
 #include <World/Level.generated.h>
 #include <World/LevelCellSplit.h>
+#include <World/LevelStrip.h>
 #include <World/WorldSettings.generated.h>
-
-#include "LevelStripAccess.h"
 
 namespace rocks {
 
@@ -18,7 +21,7 @@ public:
              ObjectHandle level, const LevelCellSplit& split, Array<RootRef<Level>>& cells) noexcept
         : registry_(registry), access_(access), level_(level), split_(split), cells_(cells),
           actors_(allocator), referrers_(allocator), referenceCells_(allocator),
-          actorCells_(allocator) {
+          actorCells_(allocator), links_(allocator), linkCells_(allocator) {
     }
 
     Result<void> Run() noexcept {
@@ -30,9 +33,13 @@ public:
             return checked;
         }
 
-        // 옮기기 전에 행의 셀을 정한다(실패해도 level이 그대로이게).
+        // 옮기기 전에 행의 셀을 정하고 셀 사이 참조 행을 만든다(실패해도 level이 그대로이게).
         if (auto located = LocateReferences(); !located) {
             return located;
+        }
+
+        if (auto linked = LinkLooseReferences(); !linked) {
+            return linked;
         }
 
         first_ = cells_.Size();
@@ -65,7 +72,8 @@ private:
         }
 
         const Level& level = *owner.Value();
-        if (level.IsAdopted() || split_.actorCells.Size() != level.Actors().Size() ||
+        if (level.IsAdopted() || !level.EntityLinks().IsEmpty() ||
+            split_.actorCells.Size() != level.Actors().Size() ||
             split_.placementCells.Size() != level.Placements().Size()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -122,29 +130,141 @@ private:
         return Result<void>::Success();
     }
 
-    // 행마다 참조하는 객체의 Actor가 가는 셀이다. Level 자신처럼 Actor 아래가 아니면 남는다.
+    // object가 든 Actor가 가는 셀이다. Level 자신처럼 Actor 아래가 아니면 남는다.
+    Result<uint32> CellOf(ObjectHandle object) const noexcept {
+        for (ObjectHandle current = object; !current.IsNull();) {
+            if (const uint32* found = actorCells_.Find(current)) {
+                return Result<uint32>::Success(*found);
+            }
+
+            auto outer = registry_.GetOuter(access_, current);
+            if (!outer) {
+                return Result<uint32>::Failure(outer.Error());
+            }
+
+            current = outer.Value();
+        }
+
+        return Result<uint32>::Success(LevelMainBodyCell);
+    }
+
+    // 느슨한 참조 가운데 대상이 다른 본문으로 가는 것을 셀 사이 참조 행으로 만든다(본문의 그 자리는
+    // 인코딩이 null로 쓴다). 셀이 없으면 모두 한 본문이다.
+    Result<void> LinkLooseReferences() noexcept {
+        if (actorCells_.IsEmpty() && !HasPlacementCell()) {
+            return Result<void>::Success();
+        }
+
+        HashMap<ObjectHandle, bool> own(actors_.GetAllocator());
+        for (const ObjectHandle actor : actors_) {
+            if (actor.IsNull()) {
+                continue;
+            }
+
+            if (auto inserted = own.Insert(actor, true); !inserted) {
+                return Result<void>::Failure(inserted.Error());
+            }
+        }
+
+        Array<LooseActorReference> found(actors_.GetAllocator());
+        for (const ObjectHandle actor : actors_) {
+            if (actor.IsNull()) {
+                continue;
+            }
+
+            found.Clear();
+            if (auto collected = CollectLooseReferences(registry_, access_, actor, found);
+                !collected) {
+                return collected;
+            }
+
+            const uint32* moved = actorCells_.Find(actor);
+            const uint32 cell = moved != nullptr ? *moved : LevelMainBodyCell;
+            for (const LooseActorReference& reference : found) {
+                if (auto linked = LinkReference(reference, cell, own); !linked) {
+                    return linked;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    bool HasPlacementCell() const noexcept {
+        for (const uint32 cell : split_.placementCells) {
+            if (cell != LevelMainBodyCell) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // cell 본문의 reference 하나다. own은 이 Level의 Actor다.
+    Result<void> LinkReference(const LooseActorReference& reference, uint32 cell,
+                               const HashMap<ObjectHandle, bool>& own) noexcept {
+        auto other = CellOf(reference.target);
+        if (!other) {
+            return Result<void>::Failure(other.Error());
+        }
+
+        if (other.Value() == cell) {
+            return Result<void>::Success();
+        }
+
+        level_reference_rows::Target target(links_.GetAllocator());
+        auto described =
+            level_reference_rows::DescribeTarget(registry_, access_, reference.target, target);
+        if (!described) {
+            return Result<void>::Failure(described.Error());
+        }
+
+        // 쿠킹에 없는 대상과 이 Level의 저장 Actor가 아닌 대상은 지금처럼 null이다.
+        if (!described.Value() || target.editorOnly || !own.Contains(target.actor)) {
+            return Result<void>::Success();
+        }
+
+        LevelEntityLink link(links_.GetAllocator());
+        link.referrer = WeakObjectRef<Object>(reference.referrer);
+        link.target = Move(target.id);
+        if (auto saved = level_reference_rows::SavePath(reference.path.View(), link.path); !saved) {
+            return saved;
+        }
+
+        if (auto counted = level_reference_rows::ReadCounts(registry_, access_, reference.referrer,
+                                                            reference.path.View(), link.counts);
+            !counted) {
+            return counted;
+        }
+
+        return AddLink(Move(link), cell);
+    }
+
+    Result<void> AddLink(LevelEntityLink&& link, uint32 cell) noexcept {
+        if (links_.Size() == MaxLevelEntityLinks) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        if (auto pushed = linkCells_.TryPushBack(cell); !pushed) {
+            return pushed;
+        }
+
+        return links_.TryPushBack(Move(link));
+    }
+
+    // 행마다 참조하는 객체의 Actor가 가는 셀이다.
     Result<void> LocateReferences() noexcept {
         if (auto reserved = referenceCells_.TryReserve(referrers_.Size()); !reserved) {
             return reserved;
         }
 
         for (const ObjectHandle referrer : referrers_) {
-            uint32 cell = LevelMainBodyCell;
-            for (ObjectHandle current = referrer; !current.IsNull();) {
-                if (const uint32* found = actorCells_.Find(current)) {
-                    cell = *found;
-                    break;
-                }
-
-                auto outer = registry_.GetOuter(access_, current);
-                if (!outer) {
-                    return Result<void>::Failure(outer.Error());
-                }
-
-                current = outer.Value();
+            auto cell = CellOf(referrer);
+            if (!cell) {
+                return Result<void>::Failure(cell.Error());
             }
 
-            (void)referenceCells_.TryPushBack(cell);
+            (void)referenceCells_.TryPushBack(cell.Value());
         }
 
         return Result<void>::Success();
@@ -248,8 +368,102 @@ private:
             return moved;
         }
 
-        return MoveOut(detail::LevelStripAccess::References(level), referenceCells_.View(),
-                       &detail::LevelStripAccess::References);
+        if (auto linked = LinkExpandedReferences(level); !linked) {
+            return linked;
+        }
+
+        if (auto moved = MoveOut(detail::LevelStripAccess::References(level),
+                                 referenceCells_.View(), &detail::LevelStripAccess::References);
+            !moved) {
+            return moved;
+        }
+
+        return PlaceLinks(level);
+    }
+
+    // 펼친 노드를 가리키는 느슨한 행을 셀 사이 참조 행으로 바꾼다: 배치가 어느 셀에 있는지 쿠킹은
+    // 모른다. 같은 본문이면 편입 직후에 풀리므로 결과가 같다.
+    Result<void> LinkExpandedReferences(Level& level) noexcept {
+        if (actorCells_.IsEmpty() && !HasPlacementCell()) {
+            return Result<void>::Success();
+        }
+
+        Array<LevelExpandedReference>& rows = detail::LevelStripAccess::References(level);
+        PathStep steps[MaxPropertyPathSteps];
+        usize kept = 0;
+        for (usize index = 0; index < rows.Size(); ++index) {
+            LevelExpandedReference& row = rows[index];
+            const Span<const PathStep> path =
+                level_reference_rows::LoadPath(row.path.View(), steps);
+            if (!level_reference_rows::IsLoosePath(registry_, access_, row.referrer.Handle(),
+                                                   path)) {
+                if (kept != index) {
+                    rows[kept] = Move(row);
+                    referenceCells_[kept] = referenceCells_[index];
+                }
+
+                ++kept;
+                continue;
+            }
+
+            LevelEntityLink link(links_.GetAllocator());
+            link.referrer = row.referrer;
+            if (auto counted = level_reference_rows::ReadCounts(
+                    registry_, access_, row.referrer.Handle(), path, link.counts);
+                !counted) {
+                return counted;
+            }
+
+            link.path = Move(row.path);
+            link.target = Move(row.target);
+            if (auto added = AddLink(Move(link), referenceCells_[index]); !added) {
+                return added;
+            }
+        }
+
+        if (kept == rows.Size()) {
+            return Result<void>::Success();
+        }
+
+        const usize removed = rows.Size() - kept;
+        if (auto cut = rows.TryRemoveAt(kept, removed); !cut) {
+            return cut;
+        }
+
+        return referenceCells_.TryRemoveAt(kept, removed);
+    }
+
+    // 만든 행을 가리키는 쪽 본문의 Level에 넣는다.
+    Result<void> PlaceLinks(Level& level) noexcept {
+        for (usize index = 0; index < links_.Size(); ++index) {
+            if (linkCells_[index] == LevelMainBodyCell) {
+                if (auto pushed = detail::LevelStripAccess::EntityLinks(level).TryPushBack(
+                        Move(links_[index]));
+                    !pushed) {
+                    return pushed;
+                }
+
+                continue;
+            }
+
+            auto borrowed = registry_.Resolve<Level>(access_, Target(linkCells_[index]));
+            if (!borrowed) {
+                return Result<void>::Failure(borrowed.Error());
+            }
+
+            auto owner = borrowed.Value().Get();
+            if (!owner) {
+                return Result<void>::Failure(owner.Error());
+            }
+
+            if (auto pushed = detail::LevelStripAccess::EntityLinks(*owner.Value())
+                                  .TryPushBack(Move(links_[index]));
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     // values의 셀 원소를 그 셀 Level의 배열(field) 끝으로 옮기고 남은 원소를 당긴다.
@@ -300,6 +514,9 @@ private:
     Array<uint32> referenceCells_;
     // 셀로 옮기는 Actor만 든다.
     HashMap<ObjectHandle, uint32> actorCells_;
+    // 만든 셀 사이 참조 행과 그 행이 갈 셀이다.
+    Array<LevelEntityLink> links_;
+    Array<uint32> linkCells_;
 };
 
 } // namespace level_cell_split

@@ -1,3 +1,4 @@
+#include "LevelReferenceRows.h"
 #include "LevelStreamingChecks.h"
 
 #include <World/Actor.generated.h>
@@ -803,40 +804,6 @@ Result<void> CheckLevelScriptRules(ObjectRegistry& registry, const ObjectAccessC
     return CheckLevelScriptEntities(registry, access, scan, cooked, allocator, out);
 }
 
-// owner의 path 자리를 읽어 target(weak)이 나오고 로드 때 그 자리에 되쓸 수 있는지다 — 펼친 노드
-// 참조 행으로 담을 수 있는 자리인지(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절). Map·Set 항목
-// 경로(인코더가 삽입 순번 Index로 적는다)는 경로 읽기가 거부하므로 거짓이다. 읽기와 쓰기의 가능
-// 조건이 다른 자리도 있으므로 로드 복원 쓰기 검사(PathCheckRestoreWeakReference)도 지나야 한다.
-// 할당 실패만 오류다.
-Result<bool> ReadsBackWeak(ObjectRegistry& registry, const ObjectAccessContext& access,
-                           ObjectHandle owner, Span<const PathStep> path, ObjectHandle target,
-                           Allocator& allocator) noexcept {
-    FieldValue value(allocator);
-    if (auto read = PathRead(registry, access, owner, PropertyPath{path}, value); !read) {
-        if (read.Error() == ErrorCode::OutOfMemory) {
-            return Result<bool>::Failure(read.Error());
-        }
-
-        return Result<bool>::Success(false);
-    }
-
-    if (value.kind != ValueKind::WeakObjectReference || value.reference != target) {
-        return Result<bool>::Success(false);
-    }
-
-    if (auto restorable =
-            PathCheckRestoreWeakReference(registry, access, owner, PropertyPath{path}, target);
-        !restorable) {
-        if (restorable.Error() == ErrorCode::OutOfMemory) {
-            return Result<bool>::Failure(restorable.Error());
-        }
-
-        return Result<bool>::Success(false);
-    }
-
-    return Result<bool>::Success(true);
-}
-
 // owner의 path 자리가 펼친 객체 target을 가리킨다는 행을 만들어 rows 끝에 더한다(14.8절 — rows가
 // null이면 담을 수 있는지만 본다). 대상에서 Outer를 올라가 첫 Actor까지 이름을 모으고 그 Actor의
 // 지역 entityGuid를 쓴다(World::MakeEntityRef(대상, 같은 Level)과 같은 값 — Registry만 본다). Actor
@@ -849,89 +816,19 @@ Result<bool> AddExpandedRow(ObjectRegistry& registry, const ObjectAccessContext&
         return Result<bool>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    LevelExpandedReference row(rows != nullptr ? rows->GetAllocator() : allocator);
+    Allocator& storage = rows != nullptr ? rows->GetAllocator() : allocator;
+    level_reference_rows::Target described(storage);
+    auto addressable = level_reference_rows::DescribeTarget(registry, access, target, described);
+    if (!addressable || !addressable.Value() || rows == nullptr) {
+        return addressable;
+    }
+
+    LevelExpandedReference row(storage);
     row.referrer = WeakObjectRef<Object>(owner);
-    row.editorOnly = HasFlag(effectiveFlags, FieldFlags::EditorOnly);
-    if (auto reserved = row.path.TryReserve(path.Size()); !reserved) {
-        return Result<bool>::Failure(reserved.Error());
-    }
-
-    for (const PathStep& step : path) {
-        LevelExpandedReferenceStep saved;
-        saved.field = step.fieldId;
-        saved.index = step.index;
-        saved.indexed = step.selector == PathSelector::Index;
-        (void)row.path.TryPushBack(saved);
-    }
-
-    ObjectHandle names[World::MaxEntityRefDepth];
-    usize depth = 0;
-    ObjectHandle current = target;
-    for (;;) {
-        auto type = registry.AcquireType(access, current);
-        if (!type) {
-            return Result<bool>::Failure(type.Error());
-        }
-
-        if (HasFlag(type.Value().Schema().flags, TypeFlags::EditorOnly)) {
-            row.editorOnly = true;
-        }
-
-        if (type.Value().IsA(ObjectTypeIdOf<Actor>())) {
-            break;
-        }
-
-        if (depth == World::MaxEntityRefDepth) {
-            return Result<bool>::Success(false);
-        }
-
-        names[depth++] = current;
-        auto outer = registry.GetOuter(access, current);
-        if (!outer) {
-            return Result<bool>::Failure(outer.Error());
-        }
-
-        // ExpandedPrefab 소속은 Outer 사슬 끝이 펼친 Actor다(Actor 없이 끝나면 담을 수 없다).
-        if (outer.Value().IsNull()) {
-            return Result<bool>::Success(false);
-        }
-
-        current = outer.Value();
-    }
-
-    if (rows == nullptr) {
-        return Result<bool>::Success(true);
-    }
-
-    {
-        auto actor = registry.Resolve<Actor>(access, current);
-        if (!actor) {
-            return Result<bool>::Failure(actor.Error());
-        }
-
-        auto value = actor.Value().Get();
-        if (!value) {
-            return Result<bool>::Failure(value.Error());
-        }
-
-        row.target.entity = value.Value()->GetEntityGuid();
-    }
-
-    String name(allocator);
-    for (usize index = depth; index > 0; --index) {
-        if (auto got = registry.GetName(access, names[index - 1], name); !got) {
-            return Result<bool>::Failure(got.Error());
-        }
-
-        if (index != depth) {
-            if (auto dot = row.target.subPath.TryAppend(World::EntityRefPathSeparator); !dot) {
-                return Result<bool>::Failure(dot.Error());
-            }
-        }
-
-        if (auto appended = row.target.subPath.TryAppend(name.View()); !appended) {
-            return Result<bool>::Failure(appended.Error());
-        }
+    row.target = Move(described.id);
+    row.editorOnly = described.editorOnly || HasFlag(effectiveFlags, FieldFlags::EditorOnly);
+    if (auto saved = level_reference_rows::SavePath(path, row.path); !saved) {
+        return Result<bool>::Failure(saved.Error());
     }
 
     if (auto pushed = rows->TryPushBack(Move(row)); !pushed) {
@@ -1017,8 +914,8 @@ Result<void> JudgeReferences(ObjectRegistry& registry, const ObjectAccessContext
                 break;
             }
 
-            auto addressable =
-                ReadsBackWeak(registry, access, owner, path, reference.target, allocator);
+            auto addressable = level_reference_rows::ReadsBackWeak(registry, access, owner, path,
+                                                                   reference.target, allocator);
             if (!addressable) {
                 return Result<void>::Failure(addressable.Error());
             }
@@ -1251,10 +1148,12 @@ Result<void> ValidateEditorOnlyObjects(ObjectRegistry& registry, TypeRegistry& t
                                 : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
-Result<void> CollectActorReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                    ObjectHandle actor, Array<ObjectHandle>& out) noexcept {
-    ObjectAccessScope scope(access);
-    Allocator& allocator = out.GetAllocator();
+namespace {
+
+// actor와 그 아래 객체가 actor 밖을 가리키는 참조(쿠킹에 남는 것)를 모은다. nodes는 참조 주체다.
+Result<void> CollectActorOutside(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 ObjectHandle actor, Allocator& allocator, LevelNodes& nodes,
+                                 OutsideReferenceCollector& collector) noexcept {
     auto type = registry.AcquireType(access, actor);
     if (!type) {
         return Result<void>::Failure(type.Error());
@@ -1264,20 +1163,41 @@ Result<void> CollectActorReferences(ObjectRegistry& registry, const ObjectAccess
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
-    LevelNodes nodes(allocator);
     HashSet<ObjectHandle> seen(allocator);
     if (auto added = AddSubtree(registry, access, actor, allocator, nodes, seen); !added) {
         return added;
     }
 
     // 쿠킹에서 사라지는 Actor(EditorOnly 클래스·저장하지 않는 객체)는 남기는 참조가 없다.
-    if (nodes.cookedNodes.IsEmpty()) {
-        return Result<void>::Success();
+    return nodes.cookedNodes.IsEmpty()
+               ? Result<void>::Success()
+               : CollectOutsideReferences(registry, access, nodes.cookedNodes.View(), true,
+                                          allocator, collector);
+}
+
+// reference가 느슨한 참조인지다: 표시가 있고, 셀 사이 참조 행으로 담아 되쓸 수 있는 자리다(Map·Set
+// 항목은 행으로 담을 수 없어 대상과 함께 상주해야 한다).
+Result<bool> IsLooseReference(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle owner, const OutsideReference& reference,
+                              Span<const PathStep> path, Allocator& allocator) noexcept {
+    if (!reference.weak || !HasFlag(reference.effectiveFlags, FieldFlags::LooseReference)) {
+        return Result<bool>::Success(false);
     }
 
+    return level_reference_rows::ReadsBackWeak(registry, access, owner, path, reference.target,
+                                               allocator);
+}
+
+} // namespace
+
+Result<void> CollectActorReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    ObjectHandle actor, Array<ObjectHandle>& out,
+                                    LooseReferences loose) noexcept {
+    ObjectAccessScope scope(access);
+    Allocator& allocator = out.GetAllocator();
+    LevelNodes nodes(allocator);
     OutsideReferenceCollector collector(allocator);
-    if (auto collected = CollectOutsideReferences(registry, access, nodes.cookedNodes.View(), true,
-                                                  allocator, collector);
+    if (auto collected = CollectActorOutside(registry, access, actor, allocator, nodes, collector);
         !collected) {
         return collected;
     }
@@ -1290,6 +1210,19 @@ Result<void> CollectActorReferences(ObjectRegistry& registry, const ObjectAccess
     }
 
     for (const OutsideReference& reference : collector.references) {
+        if (loose == LooseReferences::Skip) {
+            auto skipped =
+                IsLooseReference(registry, access, nodes.cookedNodes[reference.objectIndex],
+                                 reference, collector.PathOf(reference), allocator);
+            if (!skipped) {
+                return Result<void>::Failure(skipped.Error());
+            }
+
+            if (skipped.Value()) {
+                continue;
+            }
+        }
+
         auto added = known.Add(reference.target);
         if (!added) {
             return Result<void>::Failure(added.Error());
@@ -1305,6 +1238,53 @@ Result<void> CollectActorReferences(ObjectRegistry& registry, const ObjectAccess
     }
 
     return Result<void>::Success();
+}
+
+Result<void> CollectLooseReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    ObjectHandle actor, Array<LooseActorReference>& out) noexcept {
+    ObjectAccessScope scope(access);
+    Allocator& allocator = out.GetAllocator();
+    LevelNodes nodes(allocator);
+    OutsideReferenceCollector collector(allocator);
+    if (auto collected = CollectActorOutside(registry, access, actor, allocator, nodes, collector);
+        !collected) {
+        return collected;
+    }
+
+    for (const OutsideReference& reference : collector.references) {
+        const ObjectHandle owner = nodes.cookedNodes[reference.objectIndex];
+        const Span<const PathStep> path = collector.PathOf(reference);
+        auto loose = IsLooseReference(registry, access, owner, reference, path, allocator);
+        if (!loose) {
+            return Result<void>::Failure(loose.Error());
+        }
+
+        if (!loose.Value()) {
+            continue;
+        }
+
+        LooseActorReference found(allocator);
+        found.referrer = owner;
+        found.target = reference.target;
+        if (auto copied = found.path.TryAppend(path); !copied) {
+            return copied;
+        }
+
+        if (auto pushed = out.TryPushBack(Move(found)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool IsLooseReferenceRow(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         const LevelExpandedReference& row) noexcept {
+    ObjectAccessScope scope(access);
+    PathStep steps[MaxPropertyPathSteps];
+    return level_reference_rows::IsLoosePath(
+        registry, access, row.referrer.Handle(),
+        level_reference_rows::LoadPath(row.path.View(), steps));
 }
 
 StringView LevelDiagnosticCodeName(LevelDiagnosticCode code) noexcept {

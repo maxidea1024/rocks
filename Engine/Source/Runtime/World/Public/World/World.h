@@ -21,6 +21,7 @@
 #include <World/Actor.h>
 #include <World/Component.h>
 #include <Core/Optional.h>
+#include <World/EntityLinkTable.h>
 #include <World/EntityRef.h>
 #include <World/Level.h>
 #include <World/ActorNoise.h>
@@ -2387,6 +2388,29 @@ public:
     Result<LevelExpandedReferenceResult> ApplyLevelExpandedReferences(ObjectHandle level,
                                                                       bool cooked) noexcept;
 
+    // level의 셀 사이 참조 행(Level entityLinks — Docs/Design/ScriptRuntime/52-EI4e.ko.md 52.2절)을
+    // World의 연결 표로 옮기고, 이 Level이 가져온 대상을 기다리던 자리를 채운다(레벨 편입·배치
+    // 펼치기·펼친 노드 참조 되살리기 뒤, 레벨 스크립트를 깨우기 전 — LevelAssets
+    // AdoptPreparedLevel이 부른다). 이 Level 객체의 자리는 통지 없이, 앞서 상주하던 객체의 자리는
+    // 변경 통지와 함께 쓴다.
+    //
+    // 연결은 가리키는 쪽 Level이 내려갈 때까지 남는다: 대상이 내려가면 weak 값이 null이 되고, 다시
+    // 올라오면 다시 채운다. 게임이 그 자리에 다른 값(대상이 살아 있을 때의 null 포함)을 쓰거나
+    // 배열의 원소 수를 바꾸면 연결을 버린다. 자리에 더 쓸 수 없으면(스키마가 바뀐 경로 등) Warning
+    // 뒤 버린다.
+    //
+    // 이미 지웠거나 파괴 대기인 Level이면 아무것도 하지 않는다. 오류: 할당 실패(그때까지 채운
+    // 자리는 쓴 채다).
+    //
+    // 사용 예:
+    //   if (auto linked = world.AdoptEntityLinks(level); !linked) { /* 원인 로그 */ }
+    Result<void> AdoptEntityLinks(ObjectHandle level) noexcept;
+
+    // 지금 지키는 셀 사이 참조 연결 수다(진단·시험용).
+    usize EntityLinkCount() const noexcept {
+        return entityLinks_.Links().Size();
+    }
+
     // level의 배치 기록을 다시 만든다(레벨 저장 직전 — LevelAssetsEditor SaveLevel·SaveLevelCopy가
     // purpose Save로, Tryout 복제 직전 SyncLevelsForTryout이 Tryout으로 부른다 — hook에 그대로
     // 넘긴다). sync가 묶인 타입은 hook이 낸 새 원소로, 나머지 타입(sync 없음·hook 없음·빈 원소)은
@@ -2967,6 +2991,32 @@ private:
     ObjectHandle FindLevelEntity(Guid entity, ObjectHandle level) const noexcept;
     // actor 아래로 path(subPath — '.'로 이은 이름)를 이름마다 내려간 객체다(없으면 null).
     ObjectHandle DescendEntityPath(ObjectHandle actor, StringView path) noexcept;
+    // AdoptEntityLinks가 새로 채운 자리다(통지 대상).
+    struct ChangedEntityLink {
+        ObjectHandle referrer;
+        Guid field;
+    };
+
+    // row를 연결로 바꿔 표에 넣는다. 담을 수 없는 행은 로그 뒤 버린다.
+    Result<void> AddEntityLink(ObjectHandle level, const Guid& instance,
+                               const LevelEntityLink& row) noexcept;
+    // link의 대상이 상주하면 자리에 쓴다. 새 값을 썼으면 참이다. 게임이 바꾼 자리면 연결을
+    // 버린다(referrer를 비운다).
+    Result<bool> FillEntityLink(detail::EntityLink& link) noexcept;
+    // 자리의 값이 World가 마지막으로 쓴 것 그대로인지다.
+    Result<bool> KeepsEntityLink(const detail::EntityLink& link) noexcept;
+    // level의 Actor를 기다리는 연결(번호가 end보다 작은 것)을 채우고 바뀐 자리를 changed에 더한다.
+    Result<void> FillEntityLinksTo(ObjectHandle level, usize end,
+                                   Array<ChangedEntityLink>& changed) noexcept;
+    // level이 내려간다: 그 Level의 연결을 버린다.
+    void ReleaseEntityLinks(ObjectHandle level) noexcept;
+    // Entity ID가 entity인 Actor의 파괴를 요청하기 직전이다: 게임이 그 Actor 대신 다른 값(null
+    // 포함)을 쓴 연결을 버린다. 사라진 뒤의 null은 지운 것과 구별되지 않는다.
+    void JudgeEntityLinksTo(const Guid& entity) noexcept;
+    // 재생성한 객체로 연결을 옮기고 바꾼 handle 수를 돌려준다.
+    uint32 RemapEntityLinks(ActorRegenerationRemap remap, void* user) noexcept;
+    void WarnEntityLink(ObjectHandle referrer, Span<const PathStep> path, const Guid& entity,
+                        ErrorCode error) noexcept;
     // SetLevelPlacements 본체다(hook 깊이 검사 없음 — SyncLevelPlacements가 hook 구간 뒤에 쓴다).
     Result<void> AssignLevelPlacements(ObjectHandle level,
                                        Array<InstancedStruct<>>&& placements) noexcept;
@@ -3651,6 +3701,8 @@ private:
     HashMap<uint32, SlotHandle> actorIndex_;
     // 영속 Entity ID → Actor 색인이다(WorldEditing 2.3절 — Spawn·편입이 넣고 파괴 요청이 뺀다).
     HashMap<Guid, ObjectHandle> entityIndex_;
+    // 셀 사이 참조 연결이다(AdoptEntityLinks).
+    detail::EntityLinkTable entityLinks_{allocator_};
     // 미룬 편집 효과가 있는 객체다(FlushDeferredEditEffects — WorldEditing 3.1절 3항).
     Array<ObjectHandle> pendingEditEffects_{allocator_};
     Array<LevelRecord> levels_;

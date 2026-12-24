@@ -122,7 +122,13 @@ enum class FieldFlags : uint32 {
     BindInput = 16384,
     BindOutput = 32768,
     BindContext = 65536,
-    BindOptional = 131072
+    BindOptional = 131072,
+    // weak 객체 참조가 대상과 함께 상주하지 않아도 된다는 마커다(Docs/Design/ScriptRuntime/
+    // 52-EI4e.ko.md e1-D2). 월드 스트리밍은 이 자리를 셀 묶음의 간선으로 보지 않고, 대상이 다른
+    // 셀이면 Entity ID 행으로 저장해 상주할 때마다 채운다. 스크립트 클래스 등록이 Sparks `T?`·
+    // `Array<T>` 객체 필드에 단다 — C++ 필드에는 지정자가 없다(셀 사이 참조는 SoftEntityId로
+    // 적는다). weak 참조나 그 배열에만 올 수 있고 안쪽으로 전파하지 않는다.
+    LooseReference = 262144
 };
 
 constexpr bool HasFlag(uint32 flags, TypeFlags flag) noexcept {
