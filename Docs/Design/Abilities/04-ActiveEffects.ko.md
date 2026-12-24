@@ -37,7 +37,7 @@ AbilityEffectApplied applied = source.ApplyEffectTo(target, spec.Value());
 1. 대상의 태그와 `snapshot`이 아닌 대상 수치를 잡고, 변경의 크기를 셈한다.
 2. 변경마다 태그 조건을 보고 `CanExecute` → `ClampBase` → 바탕값 쓰기 → `OnEffectExecuted`다.
 3. 직접 짠 계산(5.6절)이 낸 변경도 같은 길로 간다.
-4. 연출 신호 `Executed`를 보낸다. `cueNeedsModifier`가 켜져 있고 변경이 하나도 되지 않았으면 보내지 않는다.
+4. 연출 신호 `Executed`를 보낸다. `cueNeedsModifier`가 켜져 있고, 변경이나 직접 짠 계산이 있는데 바꾼 것이 하나도 없으면 보내지 않는다. 둘 다 없는 효과는 늘 보낸다. UE와 같다.
 5. 계산이 고른 이어지는 효과를 적용한다.
 6. 규칙마다 `OnExecuted`다.
 
@@ -59,7 +59,7 @@ AbilityEffectApplied applied = source.ApplyEffectTo(target, spec.Value());
 붙이는 순서는 이렇다.
 
 1. 대상 태그와 수치를 잡고 크기를 셈한다. 실패하면 거절이다. 붙은 것이 없다.
-2. 기간을 셈한다. 대상의 `IncomingDuration`과 원본의 `OutgoingDuration` 수치가 있으면 곱한다. 두 수치는 `EffectDurationSet`에 있다. UE는 컴포넌트 자신에 숨은 수치 둘을 둔다. 묶음으로 두면 필요한 게임만 붙이고 화면과 저장도 다른 수치와 같다. 0 이하면 거절이다(ABD9).
+2. 기간을 셈한다. 대상의 `IncomingDuration`과 원본의 `OutgoingDuration` 수치가 있으면 곱한다. 두 수치는 `EffectDurationSet`에 있다. UE는 컴포넌트 자신에 숨은 수치 둘을 둔다. 묶음으로 두면 필요한 게임만 붙이고 화면과 저장도 다른 수치와 같다. 두 수치도 효과가 잡은 수치처럼 읽으므로 변경의 태그 조건이 듣는다. "기절의 기간만 30% 준다"가 된다. 그 뒤에 최대 기간으로 자른다. 1ms보다 짧으면 거절이다(ABD9).
 3. 칸에 넣고 억제된 상태로 시작한다. `serial`을 준다.
 4. `ongoing` 태그 조건이 맞으면 억제를 푼다. 그때 변경을 합산에 넣고(주기 효과의 변경은 넣지 않는다 — 실행 때 바탕값을 바꾼다), 태그와 능력 막기를 걸고, 연출 신호를 켠다.
 
@@ -80,7 +80,7 @@ World의 일정(`AbilityWorldSubsystem`)이 `(시각, 종류, 넣은 순서, 컴
 - 일정이 비면 하는 일이 없다.
 - 억제된 동안 기간은 흐르고 주기는 실행하지 않는다. 풀릴 때 `periodInhibition`이 정한다: `Continue`는 원래 박자, `Restart`는 풀린 때부터 다시, `ExecuteAndRestart`는 바로 한 번 하고 다시다.
 
-끝날 때 `stackExpiration`이 `RemoveOneAndRefresh`면 하나를 빼고 기간을 새로 한다. `Refresh`면 빼지 않고 기간만 새로 한다. 게임이 `EffectExpired`에서 스스로 지울 때 쓴다.
+끝날 때 `stackExpiration`이 `RemoveOneAndRefresh`면 하나를 빼고 기간을 새로 한다. 새 기간은 적용 값의 기간이고, `Extend`로 늘어난 전체가 아니다. `Refresh`면 빼지 않고 기간만 새로 한다. 게임이 `EffectExpired`에서 스스로 지울 때 쓴다.
 
 `SetEffectDuration(handle, seconds)`·`AddEffectDuration(handle, seconds)`·`SetEffectLevel(handle, level)`·`SetEffectCallerValue(handle, tag, value)`로 붙은 효과를 고친다. 뒤의 둘은 크기를 다시 센다.
 

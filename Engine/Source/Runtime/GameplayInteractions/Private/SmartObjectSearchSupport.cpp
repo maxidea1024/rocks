@@ -3,6 +3,7 @@
 #include <Core/Move.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/Controller.h>
+#include <Gameplay/FindTagOwner.h>
 #include <Object/Interface.h>
 #include <Object/ObjectRegistry.h>
 #include <SmartObjects/SmartObjectActorUser.generated.h>
@@ -55,9 +56,15 @@ ObjectHandle SmartObjectUserOf(World& world, ObjectHandle owner) noexcept {
 }
 
 Result<void> CopyOwnedTags(World& world, ObjectHandle actor, tags::TagSet& out) noexcept {
-    auto borrow = world.Resolve<Object>(actor);
+    const ObjectHandle holder = FindTagOwner(world, actor);
+    // 태그를 가질 수 없는 Actor와 사라진 Actor는 다르다.
+    auto borrow = world.Resolve<Object>(holder.IsNull() ? actor : holder);
     if (!borrow) {
         return Result<void>::Failure(borrow.Error());
+    }
+
+    if (holder.IsNull()) {
+        return Result<void>::Success();
     }
 
     const auto owner = ObjectCast<tags::ITagOwner>(borrow.Value());

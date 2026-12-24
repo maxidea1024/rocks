@@ -1,0 +1,21 @@
+using Rocks.Build;
+using Rocks.Build.Rules;
+
+// Ability system module (Docs/Design/Abilities, stage AB1): the counterpart of the UE GameplayAbilities plugin. AbilitySystemComponent keeps the
+// attributes of an actor, the effects that change them and the tags they grant. Generated headers are <Abilities/*.generated.h>, module
+// registration is rocks::generated::Abilities::RegisterModuleTypes (called by RegisterAbilitiesTypes), and the identity spec is
+// Abilities.rocksids.json.
+public sealed class Abilities : EngineModuleRules
+{
+    protected override string ModuleName => "Abilities";
+
+    // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
+    protected override UnityMode Unity => UnityMode.On;
+
+    // AssetRuntime, Curves, CurveAssets: effects are assets and their numbers can follow a curve table row (section 3.2).
+    // GameplayTasks: the component runs ability tasks (UE UAbilitySystemComponent derives from UGameplayTasksComponent).
+    protected override string[] PublicDependencies => ["ObjectRuntime", "AssetRuntime", "Curves", "CurveAssets", "Tags", "World", "GameplayTasks"];
+
+    // Gameplay: the player state that owns the ability system of a pawn (section 2.7).
+    protected override string[] PrivateDependencies => ["Gameplay"];
+}

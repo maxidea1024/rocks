@@ -10,6 +10,8 @@
 #include <AiTestFixtures/TestEqsContext.h>
 #include <AiTestFixtures/TestTagOwnerActor.generated.h>
 #include <AiTestFixtures/TestTagOwnerActor.h>
+#include <AiTestFixtures/TestTagOwnerComponent.generated.h>
+#include <AiTestFixtures/TestTagOwnerComponent.h>
 #include <Base/InitializerList.h>
 #include <GameplayInteractions/Eqs/EnvQueryGeneratorSmartObjects.generated.h>
 #include <GameplayInteractions/Eqs/EnvQueryGeneratorSmartObjects.h>
@@ -239,6 +241,17 @@ TEST(EnvQueryGeneratorSmartObjects_UsesTheTagsOfTheUser) {
     REQUIRE(scene.Run(user) && scene.found.IsEmpty());
     REQUIRE(owned.TryAdd(tags::Resolve(scene.tags.dictionary, sitting)));
     REQUIRE(scene.Run(user));
+    CHECK(scene.Found({scene.Slot()}));
+
+    // 태그가 Actor에 붙은 컴포넌트에 있어도 된다.
+    const ObjectHandle holder = scene.world.Spawn<Actor>();
+    REQUIRE(scene.Run(holder) && scene.found.IsEmpty());
+    auto part = scene.world.Current().AddComponent<ai_fixture::TestTagOwnerComponent>(holder);
+    REQUIRE(part);
+    REQUIRE(scene.world.Current().With<ai_fixture::TestTagOwnerComponent>(
+        part.Value(),
+        [&](ai_fixture::TestTagOwnerComponent& value) noexcept { value.SetOwnedTags(&owned); }));
+    REQUIRE(scene.Run(holder));
     CHECK(scene.Found({scene.Slot()}));
 
     REQUIRE(scene.Generator().filter.userTags.tags.TryPushBack(scene.Tag("State.Waiting")));

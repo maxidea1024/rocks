@@ -38,6 +38,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::tags::TagRequirements::ignored",
+      "id": "e465fff42fd94c65aa3888fd01b99b75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::tags::TagRequirements::query",
+      "id": "6c5f9b698693403492724643c8f84a96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::tags::TagRequirements::required",
+      "id": "b6a96e56245c4a3499456266639c92fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::tags::TagSet::tags",
       "id": "80e65e9f6b054e86a268f9843070d056",
       "aliases": [],
@@ -82,6 +103,13 @@
       "kind": "type",
       "name": "rocks::tags::TagQueryExpressionType",
       "id": "5189da8cbee049c4bc263d3a9e6b2f3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::tags::TagRequirements",
+      "id": "6fcbe30d9281479fbdf6ae4060704c13",
       "aliases": [],
       "retired": false
     },

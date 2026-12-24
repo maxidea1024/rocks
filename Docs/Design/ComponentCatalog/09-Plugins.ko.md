@@ -48,7 +48,7 @@
 |---|---|---|---|
 | `UGameFrameworkComponent`(`PL/Runtime/ModularGameplay`, 베타) | 같은 이름 | CR48 | CM24 |
 | `UControllerComponent`·`UPawnComponent`·`UPlayerStateComponent`·`UGameStateComponent` | 같은 이름 | CR26·CR48(`ControllerComponent`는 CR39도) | CM24 |
-| `UAbilitySystemComponent`(`PL/Runtime/GameplayAbilities`, 부모 `UGameplayTasksComponent`) | 같은 이름 | CR45, CM16 | CM25 |
+| `UAbilitySystemComponent`(`PL/Runtime/GameplayAbilities`, 부모 `UGameplayTasksComponent`) | 같은 이름([능력 체계](../Abilities/README.ko.md) — 수치와 태그까지 구현) | CR45, CM16 | CM25 |
 | `UStateTreeComponent`(부모 `UBrainComponent`)·`UStateTreeAIComponent`(`PL/Runtime/GameplayStateTree`) | `StateTreeComponent`·`StateTreeAiComponent` | CR46, CM16 | CM26 |
 | `USmartObjectComponent`·`USmartObjectUserComponent`(`PL/Runtime/SmartObjects`) | 같은 이름 | CR47 | CM26 |
 | `USmartObjectRenderingComponent`·`USmartObjectContainerRenderingComponent`·`USmartObjectDebugRenderingComponent`·`USmartObjectSubsystemRenderingComponent` | `SmartObjectDrawComponent`·`SmartObjectContainerDrawComponent`·`SmartObjectDebugDrawComponent`·`SmartObjectSubsystemDrawComponent` | CR47·CR23 | CM26 |

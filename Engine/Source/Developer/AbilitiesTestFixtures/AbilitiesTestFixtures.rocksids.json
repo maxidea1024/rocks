@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestEliteVitalsSet::shield",
+      "id": "0c9b4ea493df4aacaa176d273d644b83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestGuardVitalsSet::armor",
+      "id": "347adf1f607a45dd82d816077c7d8a4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestPowerSet::attack",
+      "id": "087bb055b2fc4bf7b3a57eb741a9bfd9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestPowerSet::damage",
+      "id": "a3bd3168ffff4f258d02676b88107451",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestPowerSet::moveSpeed",
+      "id": "0e3d77b09b0543338dafc94495cd3f18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestPowerSet::strength",
+      "id": "cf70f08afddc439493cbd1522eea7c9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestVitalsSet::health",
+      "id": "cb6f642ea8dc4b9aaa7b9d3790635772",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestVitalsSet::mana",
+      "id": "56673c0ee8584b1fa6d128d413b844c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestVitalsSet::maxHealth",
+      "id": "698e74e81a8546779874785eb50bb215",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestVitalsSet::regeneration",
+      "id": "d8960146c42149b8957fc68018d27ab7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestAbilityOwnerActor",
+      "id": "940fd6b7b37e464aba04bb05ad2790d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestEliteVitalsSet",
+      "id": "2f29e527c29d428e8e99b84cd38c7e2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestGuardVitalsSet",
+      "id": "4efc409a37954a9eb71e86439b32a172",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestPowerSet",
+      "id": "243fc222e23d49c290bdb4fe8c5ea4a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestVitalsSet",
+      "id": "8873ddb12da74f7a90d665a11e4ef206",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

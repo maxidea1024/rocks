@@ -1,0 +1,159 @@
+#pragma once
+
+#include "AbilityTestSupport.h"
+
+#include <AssetRuntime/Tests/AssetTestSupport.h>
+
+#include <Abilities/AbilityEffect.generated.h>
+#include <Abilities/AbilityEffect.h>
+#include <Abilities/AbilityTemplateSet.h>
+#include <Abilities/AttributeMagnitude.generated.h>
+#include <Abilities/AttributeMagnitude.h>
+#include <Abilities/AttributeOp.h>
+#include <Abilities/AttributeRef.h>
+#include <Abilities/CallerMagnitude.generated.h>
+#include <Abilities/CallerMagnitude.h>
+#include <Abilities/EffectCue.generated.h>
+#include <Abilities/EffectCue.h>
+#include <Abilities/EffectMagnitude.generated.h>
+#include <Abilities/EffectModifier.generated.h>
+#include <Abilities/EffectModifier.h>
+#include <Abilities/LeveledMagnitude.generated.h>
+#include <Abilities/LeveledMagnitude.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Text/StringBuilder.h>
+#include <CurveAssets/CurveTableAsset.generated.h>
+#include <CurveAssets/CurveTableAsset.h>
+#include <Object/ObjectRefArray.h>
+#include <Tags/Tag.h>
+#include <Tags/TagQueryBuilder.h>
+
+// 효과 에셋을 다루는 시험의 환경이다(Docs/Design/Abilities 11.4절). 객체를 만들거나 잇지 못하면
+// Fatal이다.
+namespace rocks::ability_test {
+
+// 효과 에셋과 커브 테이블을 만드는 에셋 Registry 하나다. 태그는 AbilityScene과 같다. shared를 주면
+// 그 사전을 빌려 쓴다. World의 컴포넌트에 적용할 사본은 World와 같은 사전으로 만들어야 한다.
+struct EffectScene {
+    // 만든 순서대로 1부터 붙는 패키지 번호의 바탕이다.
+    static constexpr uint64 FirstPackage = 0x41420000;
+    static constexpr usize ObjectNameBytes = 24;
+
+    explicit EffectScene(const tags::TagDictionary* shared = nullptr) noexcept;
+
+    // 새 패키지의 대표 에셋인 빈 효과(Instant)다.
+    ObjectHandle Effect() noexcept {
+        return Representative(TypeIdOf<AbilityEffect>());
+    }
+
+    // 새 패키지의 커브 테이블이다. 행 row는 레벨 1에서 low, 레벨 3에서 high다.
+    ObjectHandle Table(StringView row, float low, float high) noexcept;
+
+    // 같은 모양의 행을 접선이 있는 커브로 더한다.
+    void AddTangentRow(ObjectHandle table, StringView row, float low, float high) noexcept;
+
+    // owner의 하위 객체 T를 만든다.
+    template <class T>
+    ObjectHandle Sub(ObjectHandle owner) noexcept {
+        StringBuilder<ObjectNameBytes> name(env.allocator);
+        if (!name.TryAppendFormat("Object_{}", ++objects)) {
+            platform::Fatal("Test object could not be named");
+        }
+
+        const ObjectHandle made = asset_test::Make<T>(assets, TypeIdOf<T>(), owner, name.View());
+        if (made.IsNull()) {
+            platform::Fatal("Test object could not be made");
+        }
+
+        return made;
+    }
+
+    // 살아 있는 객체다. 에셋 Registry가 그 객체를 버릴 때까지 쓴다.
+    template <class T>
+    T& Get(ObjectHandle handle) noexcept {
+        T* const found = asset_test::Pointer<T>(assets, handle);
+        if (found == nullptr) {
+            platform::Fatal("Test asset object could not be read");
+        }
+
+        return *found;
+    }
+
+    AbilityEffect& Edit(ObjectHandle effect) noexcept {
+        return Get<AbilityEffect>(effect);
+    }
+
+    // owner의 참조 칸 field를 target으로 바꾼다.
+    template <class Owner, class Item>
+    void Link(ObjectHandle owner, ObjectRef<Item>& field, ObjectHandle target) noexcept {
+        const bool linked = asset_test::WithBorrow<Owner>(assets, owner, [&](Owner&) noexcept {
+            return assets.SetReference(access, owner, field, target).IsOk();
+        });
+        if (!linked) {
+            platform::Fatal("Test asset reference could not be set");
+        }
+    }
+
+    // owner의 참조 목록 끝에 target을 더한다. 빈 handle도 더한다.
+    template <class Owner, class Item>
+    void Append(ObjectHandle owner, ObjectRefArray<Item>& list, ObjectHandle target) noexcept {
+        const bool added = asset_test::WithBorrow<Owner>(assets, owner, [&](Owner&) noexcept {
+            return assets.AddReference(access, owner, list, target).IsOk();
+        });
+        if (!added) {
+            platform::Fatal("Test asset reference could not be added");
+        }
+    }
+
+    // TestVitalsSet의 수치 attribute다.
+    AttributeRef Vital(StringView attribute) noexcept;
+
+    // 레벨과 상관없는 크기다.
+    ObjectHandle Leveled(ObjectHandle effect, float value) noexcept;
+
+    // 수치 attribute를 side에서 읽는 크기다.
+    ObjectHandle FromAttribute(ObjectHandle effect, StringView attribute, AttributeCaptureSide side,
+                               bool snapshot = false) noexcept;
+
+    // effect에 수치 attribute의 변경을 더한다. magnitude가 비었으면 크기 1이다.
+    ObjectHandle Modifier(ObjectHandle effect, StringView attribute, AttributeOp op,
+                          ObjectHandle magnitude = {}) noexcept;
+
+    // effect를 seconds 동안 붙는 효과로 바꾼다.
+    void SetDuration(ObjectHandle effect, float seconds) noexcept;
+
+    void AddTag(tags::TagSet& out, StringView name) noexcept;
+
+    Name Text(StringView text) noexcept;
+
+    // 효과의 잘못들이다. 검사 자체가 실패하면 Fatal이다.
+    Array<AbilityEffectIssue> Issues(ObjectHandle effect) noexcept;
+
+    Result<SharedPtr<const AbilityTemplateSet>> Build(ObjectHandle effect) noexcept {
+        return BuildAbilityTemplateSet(assets, access, effect, dictionary, memory);
+    }
+
+    // 잘못이 없어야 하는 효과의 사본이다. 만들지 못하면 Fatal이다.
+    SharedPtr<const AbilityTemplateSet> Built(ObjectHandle effect) noexcept;
+
+    // 객체를 버린다. 그것을 가리키던 칸은 그대로다.
+    void Discard(ObjectHandle handle) noexcept;
+
+    asset_test::AssetEnv env;
+    // 실행 사본이 쓰는 allocator다.
+    test::NFailAllocator memory;
+    // 빌린 사전이 없을 때의 사전이다.
+    tags::TagDictionary ownDictionary;
+    const tags::TagDictionary& dictionary;
+    ObjectRegistry& assets;
+    ObjectAccessContext access;
+    // 만든 패키지들이다.
+    Array<RootRef<Object>> packages;
+    uint32 objects = 0;
+
+private:
+    ObjectHandle Representative(TypeId type) noexcept;
+};
+
+} // namespace rocks::ability_test
