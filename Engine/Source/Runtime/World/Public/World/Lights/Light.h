@@ -6,10 +6,9 @@
 namespace rocks {
 
 // 광원 Actor의 기반이다(UE ALight — Docs/Design/EngineRuntime 24.2.5절). root가 광원 컴포넌트다.
-// 파생은 프레임워크 PreAwake에서 root를 만든다(Spawn Transform이 root에 붙는다 — 17.3절). 레벨
-// 로드로 그 타입의 root가 이미 있으면 그대로 쓰고, 다른 타입 root가 있으면 Spawn이
-// InvalidArgument로 실패한다. 만든 컴포넌트는 Stationary다(UE 광원 Actor 생성자). 데이터만 있다:
-// 렌더 연결 전에는 아무것도 비추지 않는다(24.1절).
+// 파생은 root를 선언 subobject로 갖는다(Docs/Design/Prefab 10.7절). SpawnActor부터 있으므로 등록
+// 전에 Spawn Transform을 받는다(17.3절). 그 컴포넌트는 Stationary다(UE 광원 Actor 생성자). 데이터만
+// 있다: 렌더 연결 전에는 아무것도 비추지 않는다(24.1절).
 //
 // 사용 예:
 //   auto lamp = world.SpawnActor<PointLight>(SpawnParams::At(transform));

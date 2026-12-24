@@ -210,3 +210,4 @@
 - [24.98 PU5h3a `EffectComponent` 뼈대 구현 리뷰](24-Revisions/24.98-Pu5h3aImplementationReview.ko.md)
 - [24.99 PU5h3b1 `EffectComponent` 매개변수·소유자 속도 구현 리뷰](24-Revisions/24.99-Pu5h3b1ImplementationReview.ko.md)
 - [24.100 PU5h3b2 시스템 쿠킹 처리기·로드 왕복 구현 리뷰](24-Revisions/24.100-Pu5h3b2ImplementationReview.ko.md)
+- [24.101 PU5h3c 실효 phase 다시 계산·solo·시간·경계 API 구현 리뷰](24-Revisions/24.101-Pu5h3cImplementationReview.ko.md)
