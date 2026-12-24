@@ -71,6 +71,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
         // 시험이 콘솔 영역과 CVar를 직접 등록한다(StateTree SR6a — EngineModular 링크).
         "Engine/Source/Runtime/GameplayStateTree/Private/GameplayStateTreeSettings.h",
+        // 시험이 콘솔 영역과 디버그 표시 CVar를 직접 등록한다(Navigation 9.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/Navigation/Private/NavDebugConfig.h",
         // 시험이 새 정의의 기본 정책 설정을 직접 등록한다(Smart Object SMO2 — EngineModular 링크).
         "Engine/Source/Runtime/SmartObjects/Private/SmartObjectsSettingsRegistration.h",
         "Engine/Source/Runtime/ModularGameplay/Private/ActorExtensionCommands.h",

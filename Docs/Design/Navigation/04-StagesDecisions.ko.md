@@ -15,7 +15,7 @@
 | NV5 | 쿠킹 저장·로드(레벨 패키지의 navmesh 데이터), 미상주 tile 결과 상태(5장 — NV5a0·a·b·c·d) | NV2, 레벨 패키지 |
 | NV6 | off-mesh link(UE `ANavLinkProxy`·`FNavigationLink` 데이터), 비동기 질의, 경로 무효화 통지, `RandomPointInNavigableRadius`(6장 — NV6a1·a2·b·c·d) | NV4 |
 | NV7 | crowd(DetourCrowd — UE `UCrowdManager`), sliced 경로 질의(crowd 경로 대기열 — ND32)(7장 — NV7a1·a2·a3·a4·b1·b2) | NV6 |
-| NV8 | 디버그 표시(UE `UNavMeshRenderingComponent` 몫) | NV2, CR23(렌더 RS13) |
+| NV8 | 디버그 표시(UE `UNavMeshRenderingComponent` 몫 — 9장, NV8a·b·c) | NV2, CR23(렌더 RS13 — 끝) |
 | NV9 | 월드 스트리밍 셀의 navigation 데이터(8장 — NV9a·b·c·d·e) | NV5, 월드 스트리밍 WS7 |
 
 CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM16 순이다. 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push.
@@ -493,4 +493,6 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 99(2026-12-23): NV9d 상세(8.8절) — 뺄 Actor는 셀 나누기 함수로 정함, `ExportLevelData`가 뺄 Actor 목록을 받아 그 Actor가 닿는 좌표만 `BuildSubset`으로 다시 지음, 경계 volume은 층과 무관, 층 종류 읽기 실패와 옛 데이터의 규칙. 8.10절의 `Editor` 층 문장을 바로잡음(그 층에만 든 벽은 막는다).
 - 개정 100(2026-12-24): NV9 붙이기·떼기·자리 키우기 시간을 재서 적음(8.6절 비용), 기본 묶음이 한 프레임을 넘어 NV9e 추가(여러 프레임에 나눠 붙이기 ND71, 다시 잇지 않는 자리 키우기 ND72)
 - 개정 101(2026-12-24): NV9e 상세와 구현(8.6.1·8.6.2절) — 셀 tile의 붙이기·떼기를 줄 하나에 쌓아 Tick마다 `maxStreamedTilesPerTick`개씩, 편입 데이터는 byte를 옮겨 받을 수 있는 `LevelNavigationData`, `HasPendingLevelTiles`·`OnStreamingBlocked`, 자리 키우기는 Detour navmesh를 바꾸지 않아 crowd 다시 묶기를 거둠(5.5·6.4·6.5·6.11·7.6절), 비용을 다시 재서 표를 새로 씀(8.6절)
-- 개정 102(2026-12-24): `NavigationSystem::AgentStepHeight` 질의(3.7.6절) — Smart Object 입구 찾기가 쓴다.
+- 개정 102(2026-12-24): 9장 디버그 표시 설계(NV8a·b·c, ND73–ND78). 렌더 RS13이 끝나 NV8을 시작한다
+- 개정 103(2026-12-24): NV8b 상세(9.6절, ND79·ND80)
+- 개정 106(2026-12-24): `NavigationSystem::AgentStepHeight` 질의(3.7.6절) — Smart Object 입구 찾기가 쓴다.
