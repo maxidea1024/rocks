@@ -24,6 +24,28 @@ enum class RadiaDilation : uint8 {
     All = 2,
 };
 
+// surface cache 조명의 설정이다(Docs/Design/Renderer 37.5h절 5).
+struct RadiaLightingSettings {
+    // 직접광을 넣는다(r.LumenScene.DirectLighting). 끄면 자체 발광만 남는다.
+    bool direct = true;
+    // 한 프레임에 atlas 넓이를 이 값으로 나눈 만큼 다시 비춘다(…DirectLighting.UpdateFactor).
+    float directUpdateFactor = 32.0f;
+    // 그림자 광선을 표면에서 띄우는 거리다(전역 거리장 voxel 반 개의 배수 —
+    // …DirectLighting.GlobalSDF.ShadowRayBias).
+    float shadowBias = 1.0f;
+    // 갱신량에 곱하는 속도다(PostProcessVolume의 Lumen Scene Lighting Update Speed).
+    float updateSpeed = 1.0f;
+    // 화면 절두체에서 이만큼(cm) 안의 페이지를 먼저 비춘다. 음수면 보지 않는다
+    // (r.LumenScene.Lighting.MaxDistanceFromFrustumToPrioritize에 대응).
+    float frustumDistance = 500.0f;
+    // 프레임마다 모든 페이지를 비춘다(r.LumenScene.Lighting.ForceLightingUpdate).
+    bool updateAll = false;
+    // 광선이 가는 가장 먼 거리(cm)다(PostProcessVolume의 Lumen Max Trace Distance).
+    float maxTraceDistance = 20000.0f;
+
+    bool operator==(const RadiaLightingSettings&) const noexcept = default;
+};
+
 // Radia 장면과 surface cache의 렌더러 설정이다(Docs/Design/Renderer 37.5f절 3.5 — CVar
 // render.radia.*, 괄호는 UE 이름).
 struct RadiaSettings {
@@ -73,6 +95,7 @@ struct RadiaSettings {
     // (r.EyeAdaptation.CachedLightingPreExposure).
     float cachedExposure = 4.0f;
     RadiaPlacementSettings placement{};
+    RadiaLightingSettings lighting{};
 
     bool operator==(const RadiaSettings&) const noexcept = default;
 };

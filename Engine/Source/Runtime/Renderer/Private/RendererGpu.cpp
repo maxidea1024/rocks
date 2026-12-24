@@ -647,7 +647,7 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       distanceFields_(allocator), globalDistanceFields_(allocator), radiaScenes_(allocator),
-      radiaSurfaces_(allocator), radiaPlacementCards_(allocator) {
+      radiaSurfaces_(allocator), radiaLighting_(allocator), radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
     // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
@@ -1498,6 +1498,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // surface cache 직접광(37.5h절)이다. 옛 쿠킹이거나 OpenGL이면 없다(비추지 않는다).
+    RadiaLightingShaders radiaLightingShaders;
+    if (auto opened = OpenRadiaLightingShaders(*allocator_, shaders, slots, radiaLightingShaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // Radia 카드 배치 시각화(37.5f절 4.3)다. 옛 쿠킹이거나 OpenGL이면 없다(켠 view에서 Warning 한
     // 번).
     RadiaCardPlacementShaders radiaCardPlacement;
@@ -1709,6 +1716,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     distanceFieldVisualizeReported_ = false;
     radiaScenes_.SetShaders(Move(radiaSceneShaders));
     radiaSurfaces_.SetShaders(Move(radiaSurfaceShaders));
+    radiaLighting_.SetShaders(Move(radiaLightingShaders));
     radiaBatchLimitReported_ = false;
     radiaCardPlacement_ = Move(radiaCardPlacement);
     radiaVisualizeReported_ = false;
@@ -3028,6 +3036,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     globalDistanceFields_.Release(retired);
     radiaScenes_.Release(retired);
     radiaSurfaces_.Release(retired);
+    radiaLighting_.Release(retired);
     sparseVolumeTextureBlack_ = GraphTexture{};
     sparseVolumeTextureBlackUint_ = GraphTexture{};
     sparseVolumeTextureZeroUniforms_ = GraphConstantBuffer{};
@@ -3148,6 +3157,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     distanceFieldVisualize_ = DistanceFieldVisualizeShaders{};
     radiaScenes_.SetShaders(RadiaSceneShaders{});
     radiaSurfaces_.SetShaders(RadiaSurfaceShaders{});
+    radiaLighting_.SetShaders(RadiaLightingShaders{});
     radiaCardPlacement_ = RadiaCardPlacementShaders{};
     translucencyLightingVolume_ = TranslucencyLightingVolumeShaders{};
     translucencyLightingVolumeVisualize_ = TranslucencyLightingVolumeVisualizeShaders{};
@@ -3208,6 +3218,7 @@ void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
     globalDistanceFields_.RemoveScene(scene, retired);
     radiaScenes_.RemoveScene(scene, retired);
     radiaSurfaces_.RemoveScene(scene, retired);
+    radiaLighting_.RemoveScene(scene, retired);
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->scene == scene) {
             ReleaseScene(device, *scenes_[index], retired);
@@ -6043,6 +6054,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return prepared;
     }
 
+    if (auto prepared = PrepareRadiaLighting(sceneFrame, scene); !prepared) {
+        return prepared;
+    }
+
     SceneBuffers& buffers = *found;
     const Span<const RenderViewResult> frameViews = renderer_->Views();
     // 직전 HZB: 이번 프레임에도 있고 이어지며(historyReset 아님) 크기가 같고 handle이 Ready인(직전
@@ -8845,11 +8860,21 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(added.Error());
         }
 
+        // 옛 조명은 페이지를 옮기기 전에 읽고, 새 색으로 다시 합쳐 쓴다(37.5h절 4.1).
+        if (auto moved = radiaLighting_.RecordMove(sceneFrame, radiaScene->SurfaceCache(), scene);
+            !moved) {
+            return moved;
+        }
+
         if (auto updated = radiaSurfaces_.RecordUpdate(sceneFrame, *radiaScene,
                                                        renderer_->Radia().Settings().dilation,
                                                        captureTargets, scene);
             !updated) {
             return updated;
+        }
+
+        if (auto placed = radiaLighting_.RecordPlace(sceneFrame, radiaSurface, scene); !placed) {
+            return placed;
         }
     }
 
@@ -9624,6 +9649,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         if (!bindings.Bind("TranslucencyLightingVolume", translucencyVolumeBlock.Value())) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // Radia surface cache 직접광(37.5h절 — UE RenderDirectLightingForLumenScene)이다. 비추는
+        // 첫 view에서 한 번만 돈다.
+        if (const Span<const uint32> litViews = renderer_->RadiaLighting().views.View();
+            !litViews.IsEmpty() && litViews[0] == viewIndex) {
+            RadiaLightingInputs radiaInputs;
+            radiaInputs.bindings = &bindings;
+            radiaInputs.lightProfileAtlas = sky.lightProfileAtlas;
+            radiaInputs.rectLightAtlas = rectLightAtlas;
+            if (auto sampled = sampledCloudShadowMaps(radiaInputs.cloudShadowMaps); !sampled) {
+                return sampled;
+            }
+
+            if (auto lit = AddRadiaLighting(sceneFrame, scene, viewIndex, radiaInputs); !lit) {
+                return lit;
+            }
         }
 
         // 하늘 셰이더(대기 view LUT·하늘 pass)가 묶는 이 view의 sky AO 맵이다(없으면 검정 1×1).

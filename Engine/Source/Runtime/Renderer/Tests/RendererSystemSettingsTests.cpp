@@ -223,6 +223,13 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.surface_cache.freeze", "1"));
     REQUIRE(Assign(context, "render.radia.surface_cache.dilation", "1"));
     REQUIRE(Assign(context, "render.radia.cached_exposure", "3"));
+    REQUIRE(Assign(context, "render.radia.direct_lighting", "0"));
+    REQUIRE(Assign(context, "render.radia.direct_lighting.update_factor", "8"));
+    REQUIRE(Assign(context, "render.radia.direct_lighting.shadow_bias", "2"));
+    REQUIRE(Assign(context, "render.radia.lighting.update_speed", "4"));
+    REQUIRE(Assign(context, "render.radia.lighting.frustum_distance", "-1"));
+    REQUIRE(Assign(context, "render.radia.lighting.update_all", "1"));
+    REQUIRE(Assign(context, "render.radia.max_trace_distance", "5000"));
     REQUIRE(Assign(context, "render.radia.visualize.card_distance", "750"));
     REQUIRE(Assign(context, "render.radia.visualize.card_index", "4"));
     REQUIRE(Assign(context, "render.radia.visualize.card_direction", "2"));
@@ -307,6 +314,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.freeze = true;
     radia.dilation = render::RadiaDilation::MostlyTwoSided;
     radia.cachedExposure = 3.0f;
+    radia.lighting = render::RadiaLightingSettings{false, 8.0f, 2.0f, 4.0f, -1.0f, true, 5000.0f};
     CHECK(system.radia == radia);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 

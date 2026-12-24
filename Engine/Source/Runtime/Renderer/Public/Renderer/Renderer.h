@@ -19,6 +19,7 @@
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/IndirectLighting.h>
+#include <Renderer/ForwardLightRecords.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
@@ -39,6 +40,7 @@
 #include <Renderer/PostMaterials.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RendererDistanceFields.h>
+#include <Renderer/RadiaLightingUpdate.h>
 #include <Renderer/RendererRadia.h>
 #include <Renderer/RendererSystemSettings.h>
 #include <Renderer/RenderScene.h>
@@ -737,7 +739,7 @@ public:
     // 장면 거리장(37.5b절)이다. 장치 능력은 RendererLaneScenes가 준다.
     void SetDistanceFieldCaps(const DistanceFieldCaps& caps) noexcept {
         distanceFields_.SetCaps(caps);
-        radia_.SetSupported(caps.global);
+        radia_.SetSupported(caps.radia);
     }
 
     RendererDistanceFields& DistanceFields() noexcept {
@@ -755,6 +757,11 @@ public:
 
     const RendererRadia& Radia() const noexcept {
         return radia_;
+    }
+
+    // 이번 프레임에 surface cache를 비추는 view와 광원이다(37.5h절 4.3).
+    const RadiaLightingFrame& RadiaLighting() const noexcept {
+        return radiaLighting_;
     }
 
     // sparse volume texture GPU 자원을 만드는가다(48.8절 4 — 설정 render.sparse_volume_texture,
@@ -1108,6 +1115,12 @@ private:
     // 거리 순, 같은 머티리얼 공유, 호환 아닌·그릴 수 없는 머티리얼은 머티리얼마다 Warning 한 번).
     Result<void> BuildLightFunctionAtlas(const RendererFramePacket& packet,
                                          const RenderScene& scene) noexcept;
+    // 위 셋이 정한 자리다.
+    ForwardLightAtlasSlots LightAtlasSlots() const noexcept;
+    // 상한을 넘어 붙이지 못한 기록을 종류마다 한 번 알린다.
+    void ReportForwardLightDrops(const ForwardLightRecordDrops& drops) noexcept;
+    // Radia를 쓰는 view와 surface cache를 비추는 광원을 모은다(37.5h절 4.3 — view를 만든 뒤).
+    Result<void> BuildRadiaLighting(const RenderScene& scene) noexcept;
     // view의 후처리 머티리얼을 모아 정렬한다(51.9.6절 PP6c). 그릴 수 없는 것은 한 번 알리고 뺀다.
     Result<void> GatherPostMaterials(const ViewDesc& desc, RenderViewResult& result) noexcept;
     // 머티리얼 id를 한 번만 알린다(이미 알렸으면 false).
@@ -1145,6 +1158,9 @@ private:
     RendererDistanceFields distanceFields_;
     // 장면마다의 카드와 surface cache다(37.5f절).
     RendererRadia radia_;
+    RadiaLightingFrame radiaLighting_;
+    bool radiaViewsOverLimitReported_ = false;
+    bool radiaLightsOverLimitReported_ = false;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;
     // scenes_와 같은 번호의 GPU Scene이다.

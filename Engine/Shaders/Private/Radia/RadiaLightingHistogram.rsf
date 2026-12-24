@@ -1,0 +1,18 @@
+// surface cache 페이지의 급한 정도마다 타일 수를 센다(엔진 셰이더 타입 RadiaLightingHistogramCompute —
+// Docs/Design/Renderer 37.5h절 4.2, UE LumenSceneLighting.usf BuildPageUpdatePriorityHistogramCS). 페이지 번호 하나가
+// thread 하나다. 상태는 0으로 지운 뒤다.
+#include "/Engine/Private/Radia/RadiaLightingSelection.rsh"
+
+[numthreads(64, 1, 1)]
+void RadiaLightingHistogramCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (index < RadiaLightingSelectRoot.selectControl.x) {
+        const RadiaCardPageData page = LoadRadiaCardPage(index);
+        if (page.mapped) {
+            const uint lastFrame = radiaPageUpdates.Load(index * RadiaPageUpdateUints * 4u);
+            const uint2 tiles = RadiaPageTiles(page);
+            const uint bucket = RadiaPageBucket(page, lastFrame);
+            radiaLightingState.InterlockedAdd((RadiaLightingStateBuckets + bucket) * 4u, tiles.x * tiles.y);
+        }
+    }
+}

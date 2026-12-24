@@ -50,6 +50,7 @@
 #include <Renderer/LightShaftGpu.h>
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/RadiaCardPlacementGpu.h>
+#include <Renderer/RadiaLightingGpu.h>
 #include <Renderer/RadiaSceneGpu.h>
 #include <Renderer/RadiaSurfaceGpu.h>
 #include <Renderer/SceneColorCopyGpu.h>
@@ -1084,7 +1085,9 @@ public:
     // 이 장치에서 쓸 수 있는 장면 거리장 능력이다(37.5b절 RDD16). 호스트가
     // Renderer::SetDistanceFieldCaps로 넣는다.
     DistanceFieldCaps DistanceFieldCapsFor(const graphics::Device& device) const noexcept {
-        return DistanceFieldCapsOf(device);
+        DistanceFieldCaps caps = DistanceFieldCapsOf(device);
+        caps.radia = caps.global && RadiaLightingSupported(device);
+        return caps;
     }
 
     // 장면 거리장의 GPU 자원이다(37.5b절 3.4 — binding 조회, 시험·진단의 표본 대조).
@@ -1117,6 +1120,11 @@ public:
     // 장면마다의 Radia surface cache atlas다(37.5g절 4.2 — 시험·진단의 되읽기).
     const RadiaSurfaceGpu& RadiaSurfaces() const noexcept {
         return radiaSurfaces_;
+    }
+
+    // 장면마다의 surface cache 조명 atlas다(37.5h절 3 — 시험·진단의 되읽기).
+    const RadiaLightingGpu& RadiaLighting() const noexcept {
+        return radiaLighting_;
     }
 
     // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
@@ -2703,6 +2711,12 @@ private:
                                                           usize index) noexcept;
     Result<ConstantBlock*> VoxelMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> RadiaViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // surface cache 조명의 자원을 그래프에 둔다(37.5h절 3 — 표와 surface cache를 준비한 뒤).
+    Result<void> PrepareRadiaLighting(const SceneGpuFrame& frame, RenderSceneId scene) noexcept;
+    // 비추는 첫 view에서 이번 몫의 surface cache를 비춘다(37.5h절 4.2–4.6). 다른 view에서는
+    // 아무것도 하지 않는다. inputs에는 공유 상수와 광원 텍스처를 채워 넘긴다.
+    Result<void> AddRadiaLighting(const SceneGpuFrame& frame, RenderSceneId scene, usize viewIndex,
+                                  RadiaLightingInputs& inputs) noexcept;
     Result<ConstantBlock*> PostMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // view 상태의 이번 프레임 갱신 brick마다 겹친 행의 BasePass 묶음을 만든다(36.4b절 VC4a).
     // ranges는 갱신마다 batches 안 [시작, 끝)이다. indices는 그 묶음의 인스턴스 목록(그래프 버퍼로
@@ -3241,6 +3255,7 @@ private:
     RadiaSceneGpu radiaScenes_;
     // 장면마다의 surface cache atlas(37.5g절)와, 카드 캡처 묶음이 목록 상한을 넘었음을 알렸는가다.
     RadiaSurfaceGpu radiaSurfaces_;
+    RadiaLightingGpu radiaLighting_;
     bool radiaBatchLimitReported_ = false;
     // 카드 배치 시각화가 view마다 다시 채우는 카드 목록이다.
     Array<uint32> radiaPlacementCards_;

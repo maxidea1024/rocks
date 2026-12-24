@@ -4,6 +4,7 @@
 #include <Core/Move.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/RendererRadia.h>
 
 namespace rocks::render {
 
@@ -75,8 +76,9 @@ Result<void> RendererDistanceFields::Update(const RenderScene& scene, const GpuS
 }
 
 bool RendererDistanceFields::WantsGlobalField(const ViewDesc& view) const noexcept {
-    return settings_.enabled && (settings_.global.keep || view.distanceFieldVisualization ==
-                                                              DistanceFieldVisualization::Global);
+    return settings_.enabled &&
+           (settings_.global.keep || ViewUsesRadia(view) ||
+            view.distanceFieldVisualization == DistanceFieldVisualization::Global);
 }
 
 bool RendererDistanceFields::WantsScene(Span<const ViewDesc> views) const noexcept {

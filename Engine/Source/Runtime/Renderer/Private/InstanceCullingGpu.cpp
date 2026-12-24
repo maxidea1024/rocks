@@ -116,6 +116,29 @@ Result<graphics::PipelineHandle> CreateCullingPipeline(ShaderSet& shaders, Pipel
 
 } // namespace
 
+Result<GraphBufferView> UploadUint4Buffer(RenderGraph& graph,
+                                          Span<const shader::ShaderUint4> values,
+                                          const char* name) noexcept {
+    graphics::BufferDesc desc;
+    desc.size = values.Size() * sizeof(shader::ShaderUint4);
+    desc.usage = graphics::BufferUsage::ShaderRead;
+    auto buffer = graph.CreateBuffer(desc, name);
+    if (!buffer) {
+        return Result<GraphBufferView>::Failure(buffer.Error());
+    }
+
+    if (auto uploaded = graph.UploadBuffer(
+            buffer.Value(),
+            Span<const uint8>(reinterpret_cast<const uint8*>(values.Data()), desc.size));
+        !uploaded) {
+        return Result<GraphBufferView>::Failure(uploaded.Error());
+    }
+
+    graphics::BufferViewDesc viewDesc;
+    viewDesc.format = graphics::PixelFormat::RGBA32Uint;
+    return graph.CreateBufferView(buffer.Value(), viewDesc);
+}
+
 Result<GraphBufferView> UploadFloat4Buffer(RenderGraph& graph,
                                            Span<const shader::ShaderFloat4> values,
                                            const char* name) noexcept {

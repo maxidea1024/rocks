@@ -13,13 +13,14 @@ Result<void> RendererRadia::Update(const RenderScene& scene, RendererDistanceFie
                                    Span<const ViewDesc> views, uint64 frame) noexcept {
     bool requested = settings_.keepScene;
     for (const ViewDesc& view : views) {
-        requested = requested || view.radiaVisualization != RadiaVisualization::None;
+        requested = requested || ViewUsesRadia(view);
     }
 
     if (requested && !supported_ && !unsupportedReported_) {
         unsupportedReported_ = true;
-        Log::Warning(LogRenderer, "Radia needs a device that can build the global distance field; "
-                                  "the scene has no surface cache (reported once)");
+        Log::Warning(LogRenderer, "Radia needs a device that can build the global distance field "
+                                  "and write R11G11B10 textures from compute shaders; the scene "
+                                  "has no surface cache (reported once)");
     }
 
     if (requested && supported_) {

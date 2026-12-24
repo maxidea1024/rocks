@@ -1,0 +1,33 @@
+// 비출 타일의 직접광을 더한다(엔진 셰이더 타입 RadiaDirectLightingCompute — Docs/Design/Renderer 37.5h절 4.6, UE
+// LumenSceneDirectLighting.usf LumenCardBatchDirectLightingCS). 타일 하나가 묶음 하나다. 값은 조도 × 고정 노출 배율이다.
+#include "/Engine/Private/Radia/RadiaTileLighting.rsh"
+
+[numthreads(8, 8, 1)]
+void RadiaDirectLightingCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID,
+                                uint threadIndex : SV_GroupIndex) {
+    const uint index = UnwrapLinearGroupId(groupId);
+    const RadiaLitTile lit = LoadRadiaLitTile(index);
+    if (lit.valid) {
+        const RadiaLitSurface surface = LoadRadiaLitSurface(lit, thread.xy);
+        const uint header = radiaTileLights.Load(index * RadiaTileLightsUints * 4u);
+        const uint count = surface.valid ? header & ((1u << RadiaTileLightsViewShift) - 1u) : 0u;
+        float3 lighting = float3(0.0, 0.0, 0.0);
+        [loop]
+        for (uint slot = 0u; slot < count; ++slot) {
+            const uint pair = index * RadiaTileMaxLights + slot;
+            const uint packed =
+                radiaLightVisibility.Load((pair * RadiaLightVisibilityUints + (threadIndex >> 2u)) * 4u);
+            const float visibility = float((packed >> ((threadIndex & 3u) * 8u)) & 255u) / 255.0;
+            if (visibility > 0.0) {
+                const uint lightIndex = radiaTileLights.Load((index * RadiaTileLightsUints + 1u + slot) * 4u);
+                const ForwardLight light = LoadForwardLight(lightIndex);
+                lighting += RadiaIrradiance(lightIndex, light, surface) * visibility;
+            }
+        }
+
+        const uint2 texel = lit.atlasTexel + thread.xy;
+        const uint updates = radiaPageUpdateList.Load((lit.pageIndex * RadiaPageUpdateUints + 1u) * 4u);
+        radiaDirectTarget[texel] =
+            QuantizeRadiaLighting(lighting * RadiaLightingRoot.lightingScale.x, texel, updates);
+    }
+}

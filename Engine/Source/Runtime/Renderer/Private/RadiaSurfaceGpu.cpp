@@ -8,6 +8,7 @@
 #include <RenderGraph/GraphParameterCollector.h>
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/RadiaScene.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/RendererRadia.h>
@@ -17,7 +18,6 @@
 #include <RendererShaders/RadiaShaderTypes.h>
 #include <Shared/RadiaSceneLayout.h>
 
-#include "EngineComputeDispatch.h"
 #include "OwnedBuffer.h"
 #include "PostPassHelpers.h"
 
@@ -288,22 +288,7 @@ Result<void> RadiaSurfaceGpu::RecordUpdate(const SceneGpuFrame& frame, const Rad
     }
 
     const Span<const shader::ShaderUint4> contents(pages.Value().Data(), captures.Size());
-    graphics::BufferDesc pageDesc;
-    pageDesc.size = contents.Size() * sizeof(shader::ShaderUint4);
-    pageDesc.usage = graphics::BufferUsage::ShaderRead;
-    auto buffer = frame.graph.CreateBuffer(pageDesc, "RadiaSurfacePages");
-    if (!buffer) {
-        return Result<void>::Failure(buffer.Error());
-    }
-
-    if (auto uploaded = frame.graph.UploadBuffer(buffer.Value(), engine_compute::BytesOf(contents));
-        !uploaded) {
-        return Result<void>::Failure(uploaded.Error());
-    }
-
-    graphics::BufferViewDesc viewDesc;
-    viewDesc.format = graphics::PixelFormat::RGBA32Uint;
-    auto view = frame.graph.CreateBufferView(buffer.Value(), viewDesc);
+    auto view = UploadUint4Buffer(frame.graph, contents, "RadiaSurfacePages");
     auto* parameters = frame.graph.AllocateParameters<RadiaSurfaceUpdateParameters>();
     if (!view || parameters == nullptr) {
         return Result<void>::Failure(!view ? view.Error() : ErrorCode::OutOfMemory);

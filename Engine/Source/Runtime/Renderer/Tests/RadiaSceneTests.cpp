@@ -283,7 +283,7 @@ TEST(RadiaScene_ChangesKeepOrReplaceTheCards) {
     REQUIRE(bench.Move(0, Mat4d::Scale(Vec3d::Splat(2.0))));
     CHECK(bench.radia.PlacedCount() == 1);
     REQUIRE(bench.radia.SurfaceCache().Captures().Size() == 6);
-    CHECK(!bench.radia.SurfaceCache().Captures()[0].keepsLighting);
+    CHECK(bench.radia.SurfaceCache().Captures()[0].lighting == RadiaLightingSource::None);
 
     // 머티리얼을 바꾸면 한 번 다시 찍는다.
     const renderer_test::TestMaterial other(bench.allocator, {});
@@ -296,7 +296,7 @@ TEST(RadiaScene_ChangesKeepOrReplaceTheCards) {
     changes.materialAssignments = Span<const RenderMaterialAssignment>(&assignment, 1);
     REQUIRE(bench.Apply(changes));
     REQUIRE(bench.radia.SurfaceCache().Captures().Size() == 6);
-    CHECK(bench.radia.SurfaceCache().Captures()[0].keepsLighting);
+    CHECK(bench.radia.SurfaceCache().Captures()[0].lighting == RadiaLightingSource::SamePlace);
     REQUIRE(bench.Apply());
     CHECK(bench.radia.SurfaceCache().Captures().IsEmpty());
 
@@ -395,7 +395,7 @@ TEST(RadiaScene_SettingsRebuildTheScene) {
         REQUIRE(bench.Apply());
         CHECK(bench.radia.ResetCount() == resets + step);
         REQUIRE(bench.radia.SurfaceCache().Captures().Size() == 12);
-        CHECK(!bench.radia.SurfaceCache().Captures()[0].keepsLighting);
+        CHECK(bench.radia.SurfaceCache().Captures()[0].lighting == RadiaLightingSource::None);
     }
 }
 
@@ -583,11 +583,14 @@ TEST(RendererRadia_ActiveOnlyWhileRequested) {
     RendererRadia& radia = bench.renderer.Radia();
     CHECK(!radia.IsActive() && radia.FindScene(Scene) == nullptr);
 
-    // 전역 거리장을 만들 수 있는 장치에서만 켠다.
+    // 전역 거리장과 조명 atlas를 만들 수 있는 장치에서만 켠다.
     bench.renderer.SetDistanceFieldCaps(DistanceFieldCaps{true, 32, false});
     REQUIRE(bench.Frame());
     CHECK(!radia.IsActive());
-    bench.renderer.SetDistanceFieldCaps(DistanceFieldCaps{true, 32, true});
+    bench.renderer.SetDistanceFieldCaps(DistanceFieldCaps{true, 32, true, false});
+    REQUIRE(bench.Frame());
+    CHECK(!radia.IsActive());
+    bench.renderer.SetDistanceFieldCaps(DistanceFieldCaps{true, 32, true, true});
     REQUIRE(bench.Frame({}, false));
     REQUIRE(radia.IsActive() && radia.FindScene(Scene) != nullptr);
     CHECK(radia.FindScene(Scene)->CandidateCount() == 1 &&
@@ -608,6 +611,9 @@ TEST(RendererRadia_ActiveOnlyWhileRequested) {
     bench.view.radiaVisualization = RadiaVisualization::CardPlacement;
     REQUIRE(bench.Frame());
     CHECK(radia.IsActive() && radia.FindScene(Scene)->PlacedCount() == 1);
+    // surface cache를 비추는 view는 Radia를 쓰는 view뿐이다.
+    CHECK(bench.renderer.RadiaLighting().views.Size() == 1);
+    CHECK(bench.renderer.RadiaLighting().firstClipmapExtent > 0.0);
     bench.view.radiaVisualization = static_cast<RadiaVisualization>(LastRadiaVisualization + 1);
     CHECK(ValidateViewDesc(bench.view) != nullptr);
     bench.view.radiaVisualization = RadiaVisualization::None;
@@ -616,6 +622,7 @@ TEST(RendererRadia_ActiveOnlyWhileRequested) {
     }
 
     CHECK(!radia.IsActive());
+    CHECK(bench.renderer.RadiaLighting().views.IsEmpty());
 
     // 켜져 있지 않은 동안 바뀐 메시도 안다. 같은 번호를 카드 없는 메시가 이어 쓴다.
     const RenderInstanceId instance = InstanceId(0);

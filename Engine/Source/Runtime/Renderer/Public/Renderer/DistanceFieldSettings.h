@@ -33,6 +33,8 @@ struct DistanceFieldCaps {
     uint32 atlasDepthLimit = 0;
     // 전역 거리장도 만들 수 있다(37.5c절 RDD23).
     bool global = false;
+    // 전역 거리장이 있고, Radia의 조명 atlas도 만들 수 있다(37.5h절).
+    bool radia = false;
 };
 
 } // namespace rocks::render

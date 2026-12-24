@@ -18,6 +18,8 @@
 #pragma once
 
 #include "/Engine/Private/Radia/RadiaCardCommon.rsh"
+#include "/Engine/Private/Radia/RadiaCardPageCommon.rsh"
+#include "/Engine/Private/Radia/RadiaPageSampling.rsh"
 
 struct RadiaMeshCardsData {
     // 인스턴스의 원점(두 float)과, 메시 카드 공간 축의 world 방향이다.
@@ -65,33 +67,6 @@ float3 RadiaWorldToMeshCards(RadiaMeshCardsData placed, float3 relative) {
     return float3(dot(placed.axes[0], relative), dot(placed.axes[1], relative), dot(placed.axes[2], relative));
 }
 
-struct RadiaCardPageData {
-    uint card;
-    // 이 페이지가 속한 단계의 페이지 표 자리와, 축마다의 타일(RadiaSceneTileSize texel) 수다.
-    uint levelPageOffset;
-    uint2 levelTiles;
-    // atlas에서 차지하는 texel이다. mapped가 거짓이면 0이다.
-    uint2 size;
-    bool mapped;
-    // 덮는 카드 UV와 atlas UV의 상자(min xy, max xy)다.
-    float4 cardRect;
-    float4 atlasRect;
-};
-
-RadiaCardPageData LoadRadiaCardPage(uint index) {
-    const uint base = index * RadiaCardPageUint4Count;
-    const uint4 owner = radiaCardPages.Load(base + RadiaCardPageOwner);
-    RadiaCardPageData page;
-    page.card = owner.x;
-    page.levelPageOffset = owner.y;
-    page.size = uint2(owner.z & 65535u, owner.z >> 16u);
-    page.mapped = owner.z != 0u;
-    page.levelTiles = uint2(owner.w & 65535u, owner.w >> 16u);
-    page.cardRect = asfloat(radiaCardPages.Load(base + RadiaCardPageCardRect));
-    page.atlasRect = asfloat(radiaCardPages.Load(base + RadiaCardPageAtlasRect));
-    return page;
-}
-
 // 카드 위의 한 점을 surface cache에서 읽을 자리다.
 struct RadiaPageLocation {
     // 거짓이면 읽을 것이 없다(나머지는 0).
@@ -118,23 +93,12 @@ RadiaPageLocation LocateRadiaCardPage(RadiaCardData card, float2 position, bool 
     location.atlasUv = float2(0.0, 0.0);
     if (location.found) {
         // 표본 페이지는 더 거친 단계의 것일 수 있으므로 그 단계에서 페이지 안의 자리를 다시 구한다.
-        const uint2 extraLevels = uint2(max(int2(level) - int(RadiaSceneSharedPageLevel), 0));
-        const uint2 levelPages = uint2(1u << extraLevels.x, 1u << extraLevels.y);
-        const uint2 inPage = min(level, RadiaSceneSharedPageLevel);
-        const float2 pageSize = float2(uint2(1u << inPage.x, 1u << inPage.y));
-        const float2 scaled = uv * float2(levelPages);
-        const float2 coordinate = floor(scaled);
-        // 카드의 가장자리가 아닌 페이지 가장자리는 이웃 페이지와 반 texel씩 겹친다.
-        const float2 lowBorder = 0.5 * float2(coordinate > 0.0);
-        const float2 highBorder = 0.5 * float2(coordinate + 1.0 < float2(levelPages));
-        const float2 unclamped = (scaled - coordinate) * (pageSize - lowBorder - highBorder) + lowBorder;
-        // 1/512는 sub-texel 정밀도 때문에 페이지 밖의 texel을 모으지 않게 한다.
-        const float2 texel = clamp(unclamped, 0.5, pageSize - 0.5 - 1.0 / 512.0);
+        const RadiaLevelTexel sampled = LocateInRadiaLevel(uv, level);
         const uint2 corner = uint2(value.x & RadiaPageSampleMask,
                                    (value.x >> RadiaPageSampleYShift) & RadiaPageSampleMask) *
                              RadiaSceneTileSize;
         location.cardPage = value.y;
-        location.atlasUv = (float2(corner) + texel) * inverseAtlasSize;
+        location.atlasUv = (float2(corner) + sampled.texel) * inverseAtlasSize;
     }
 
     return location;

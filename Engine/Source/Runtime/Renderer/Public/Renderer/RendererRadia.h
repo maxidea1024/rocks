@@ -11,11 +11,21 @@
 #include <Renderer/RadiaMeshCardTable.h>
 #include <Renderer/RadiaScene.h>
 #include <Renderer/RadiaSettings.h>
+#include <Renderer/RenderView.h>
 
 namespace rocks::render {
 
 class RendererDistanceFields;
 class RenderScene;
+
+// view가 Radia를 쓰는가다. 그 view에는 전역 거리장과 surface cache 조명이 필요하다.
+inline bool ViewUsesRadia(const ViewDesc& view) noexcept {
+    return view.radiaVisualization != RadiaVisualization::None;
+}
+
+inline bool ViewUsesRadia(const RenderView& view) noexcept {
+    return view.radiaVisualization != RadiaVisualization::None;
+}
 
 // 쓰는 view가 없어진 뒤 Radia 장면을 이만큼의 렌더러 프레임 동안 더 유지한다(37.5f절 3.5).
 inline constexpr uint64 RadiaKeepFrames = 300;
@@ -42,7 +52,7 @@ public:
         settings_ = settings;
     }
 
-    // 장치가 Radia의 자원을 만들 수 있는가다(전역 거리장과 같은 조건).
+    // 장치가 Radia의 자원을 만들 수 있는가다(DistanceFieldCaps::radia).
     void SetSupported(bool supported) noexcept {
         supported_ = supported;
     }

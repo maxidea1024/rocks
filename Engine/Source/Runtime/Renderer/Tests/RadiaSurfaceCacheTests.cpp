@@ -175,7 +175,7 @@ TEST(RadiaSurfaceCache_BaseLevelOwnsEveryPage) {
         CHECK(capture.card == 0 && capture.page == level.firstPage + index);
         CHECK(capture.cardRect == page.cardRect && capture.target == page.atlas);
         CHECK(capture.source.width == 128 && capture.source.height == 128);
-        CHECK(!capture.keepsLighting);
+        CHECK(capture.lighting == RadiaLightingSource::None);
     }
 
     const RadiaCapture& small = bench.cache.Captures()[8];
@@ -197,12 +197,35 @@ TEST(RadiaSurfaceCache_ChangingTheBaseLevelKeepsTheLighting) {
     Bench bench;
     REQUIRE(bench.ready && bench.Add(1));
     for (const uint32 level : {5u, 8u, 4u, 9u, 3u}) {
-        const bool first = bench.cache.BaseLevel(0) == 0;
+        // 바꾸기 전 단계의 자리다.
+        const uint32 previous = bench.cache.BaseLevel(0);
+        const bool first = previous == 0;
+        Array<RadiaAtlasRect> places(bench.allocator);
+        for (uint32 page = 0; !first && page < bench.cache.Level(0, previous).pageCount; ++page) {
+            REQUIRE(places.TryPushBack(
+                bench.cache.Page(bench.cache.Level(0, previous).firstPage + page).atlas));
+        }
+
         bench.Want(0, level);
         REQUIRE(bench.Step());
         const RadiaCardLevel layout = RadiaCardLevelOf(level, {});
         REQUIRE(bench.cache.Captures().Size() == layout.PageCount());
-        CHECK(bench.cache.Captures()[0].keepsLighting == !first);
+        REQUIRE(bench.cache.PreviousLevels().Size() == (first ? 0u : 1u));
+        for (const RadiaCapture& capture : bench.cache.Captures()) {
+            CHECK(capture.lighting ==
+                  (first ? RadiaLightingSource::None : RadiaLightingSource::PreviousLevel));
+            CHECK(capture.previousLevel == 0);
+        }
+
+        if (!first) {
+            const RadiaPreviousLevel& kept = bench.cache.PreviousLevels()[0];
+            CHECK(kept.firstPage == 0 && kept.layout == RadiaCardLevelOf(previous, {}));
+            REQUIRE(bench.cache.PreviousPages().Size() == places.Size());
+            for (usize page = 0; page < places.Size(); ++page) {
+                CHECK(bench.cache.PreviousPages()[page] == places[page]);
+            }
+        }
+
         CHECK(bench.cache.BaseLevel(0) == level && bench.cache.FinestLevel(0) == level);
         CHECK(bench.cache.MappedPageCount() == layout.PageCount());
     }
@@ -225,7 +248,16 @@ TEST(RadiaSurfaceCache_DetailPagesFallBackToTheBase) {
     bench.Want(0, 9, 5);
     REQUIRE(bench.Step());
     REQUIRE(bench.cache.Captures().Size() == 2);
-    CHECK(bench.cache.Captures()[0].keepsLighting && bench.cache.DetailPageCount() == 2);
+    // 고해상도 페이지는 늘 있는 단계의 조명을 물려받는다.
+    CHECK(bench.cache.DetailPageCount() == 2 && bench.cache.PreviousLevels().Size() == 2);
+    for (const RadiaCapture& capture : bench.cache.Captures()) {
+        REQUIRE(capture.lighting == RadiaLightingSource::PreviousLevel);
+        const RadiaPreviousLevel& kept = bench.cache.PreviousLevels()[capture.previousLevel];
+        CHECK(kept.layout == RadiaCardLevelOf(5, {}));
+        CHECK(bench.cache.PreviousPages()[kept.firstPage] ==
+              bench.cache.Page(bench.cache.Level(0, 5).firstPage).atlas);
+    }
+
     const uint32 base = bench.cache.Level(0, 5).firstPage;
     const uint32 middle = bench.cache.Level(0, 8).firstPage;
     const uint32 fine = bench.cache.Level(0, 9).firstPage;
@@ -250,6 +282,28 @@ TEST(RadiaSurfaceCache_DetailPagesFallBackToTheBase) {
     bench.Want(0, 10);
     REQUIRE(bench.Step());
     CHECK(bench.cache.BaseLevel(0) == 10 && bench.cache.MappedPageCount() == 64);
+}
+
+TEST(RadiaSurfaceCache_NewDetailPagesShareTheLightingOfAChangedBase) {
+    // 같은 프레임에 처음 놓은 카드의 고해상도 페이지에는 물려받을 조명이 없다.
+    Bench bench(16);
+    REQUIRE(bench.ready && bench.Add(1));
+    bench.Want(0, 5);
+    bench.Want(0, 8, 0);
+    REQUIRE(bench.Step());
+    REQUIRE(bench.cache.Captures().Size() == 2);
+    CHECK(bench.cache.Captures()[1].lighting == RadiaLightingSource::None);
+
+    // 단계를 바꾼 프레임에는 바꾸기 전 단계의 것을 함께 쓴다.
+    bench.Want(0, 6);
+    bench.Want(0, 8, 1);
+    REQUIRE(bench.Step());
+    REQUIRE(bench.cache.Captures().Size() == 2 && bench.cache.PreviousLevels().Size() == 1);
+    CHECK(bench.cache.PreviousLevels()[0].layout == RadiaCardLevelOf(5, {}));
+    for (const RadiaCapture& capture : bench.cache.Captures()) {
+        CHECK(capture.lighting == RadiaLightingSource::PreviousLevel);
+        CHECK(capture.previousLevel == 0);
+    }
 }
 
 TEST(RadiaSurfaceCache_FullAtlasEvictsThenLowersTheLevel) {
@@ -332,7 +386,8 @@ TEST(RadiaSurfaceCache_RefreshesTheOldestPages) {
     REQUIRE(bench.Step(budget));
     REQUIRE(bench.cache.Captures().Size() == 2);
     CHECK(bench.cache.Captures()[0].card == 2 && bench.cache.Captures()[1].card == 0);
-    CHECK(bench.cache.Captures()[0].keepsLighting);
+    CHECK(bench.cache.Captures()[0].lighting == RadiaLightingSource::SamePlace);
+    CHECK(bench.cache.PreviousLevels().IsEmpty());
     REQUIRE(bench.Step(budget));
     CHECK(bench.cache.Captures()[0].card == 1 && bench.cache.Captures()[1].card == 2);
     // texel 한도와 전체 상한이다.

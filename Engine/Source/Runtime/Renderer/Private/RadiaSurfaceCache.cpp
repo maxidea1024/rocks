@@ -19,8 +19,8 @@ RadiaSurfaceCache::RadiaSurfaceCache(Allocator& allocator) noexcept
     : allocator_(&allocator), atlas_(allocator), captureAtlas_(allocator),
       pageRanges_(allocator, RadiaMaxPageTableEntries), cards_(allocator), pages_(allocator),
       captured_(allocator), detail_(allocator), recapture_(allocator), captures_(allocator),
-      detailRequests_(allocator), touchedCards_(allocator), dirtyCards_(allocator),
-      dirtyPages_(allocator) {
+      previousLevels_(allocator), previousPages_(allocator), detailRequests_(allocator),
+      touchedCards_(allocator), dirtyCards_(allocator), dirtyPages_(allocator) {
 }
 
 Result<void> RadiaSurfaceCache::Reset(uint32 atlasPages, uint32 capturePages) noexcept {
@@ -31,6 +31,8 @@ Result<void> RadiaSurfaceCache::Reset(uint32 atlasPages, uint32 capturePages) no
     detail_.Clear();
     recapture_.Clear();
     captures_.Clear();
+    previousLevels_.Clear();
+    previousPages_.Clear();
     detailRequests_.Clear();
     touchedCards_.Clear();
     dirtyCards_.Clear();
@@ -106,6 +108,8 @@ void RadiaSurfaceCache::Touch(uint32 page, uint64 frame) noexcept {
 Result<void> RadiaSurfaceCache::Process(uint64 frame, Span<const RadiaPageRequest> requests,
                                         const RadiaCaptureBudget& budget) noexcept {
     captures_.Clear();
+    previousLevels_.Clear();
+    previousPages_.Clear();
     detailRequests_.Clear();
     processedFrame_ = frame;
     if (auto cleared = captureAtlas_.Reset(captureAtlas_.PagesPerSide()); !cleared) {
@@ -231,8 +235,16 @@ Result<void> RadiaSurfaceCache::ProcessBase(const RadiaPageRequest& request,
         return Result<void>::Success();
     }
 
-    const bool keepsLighting = card.baseLevel != 0;
-    if (keepsLighting) {
+    card.changedFrame = frame;
+    card.previousLevel = NoPreviousLevel;
+    if (card.baseLevel != 0) {
+        // 조명을 옮길 자리를 남긴다.
+        auto kept = KeepBaseLevel(card);
+        if (!kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+
+        card.previousLevel = kept.Value();
         // 지금 가장 거친 단계와, 새 단계보다 거친 단계를 놓는다.
         const uint32 previous = card.baseLevel;
         for (uint32 old = previous; old < math::Max(level, previous + 1); ++old) {
@@ -259,7 +271,10 @@ Result<void> RadiaSurfaceCache::ProcessBase(const RadiaPageRequest& request,
             return mapped;
         }
 
-        if (auto captured = AddCapture(page, keepsLighting, frame); !captured) {
+        const RadiaLightingSource lighting = card.previousLevel != NoPreviousLevel
+                                                 ? RadiaLightingSource::PreviousLevel
+                                                 : RadiaLightingSource::None;
+        if (auto captured = AddCapture(page, lighting, card.previousLevel, frame); !captured) {
             return captured;
         }
     }
@@ -312,7 +327,21 @@ Result<void> RadiaSurfaceCache::ProcessDetail(const RadiaPageRequest& request,
         return touched;
     }
 
-    return AddCapture(page, true, frame);
+    // 이번 프레임에 바뀐 단계에는 아직 조명이 없다. 그 단계가 물려받는 것을 함께 쓴다.
+    uint32 previousLevel = card.previousLevel;
+    if (card.changedFrame != frame) {
+        auto kept = KeepBaseLevel(card);
+        if (!kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+
+        previousLevel = kept.Value();
+    }
+
+    return AddCapture(page,
+                      previousLevel != NoPreviousLevel ? RadiaLightingSource::PreviousLevel
+                                                       : RadiaLightingSource::None,
+                      previousLevel, frame);
 }
 
 Result<bool> RadiaSurfaceCache::Recapture(uint32 page, uint64 frame) noexcept {
@@ -322,7 +351,8 @@ Result<bool> RadiaSurfaceCache::Recapture(uint32 page, uint64 frame) noexcept {
         return Result<bool>::Success(false);
     }
 
-    if (auto captured = AddCapture(page, true, frame); !captured) {
+    if (auto captured = AddCapture(page, RadiaLightingSource::SamePlace, NoPreviousLevel, frame);
+        !captured) {
         return Result<bool>::Failure(captured.Error());
     }
 
@@ -441,7 +471,28 @@ void RadiaSurfaceCache::UnmapPage(uint32 page) noexcept {
     entry.sampleLevelY = 0;
 }
 
-Result<void> RadiaSurfaceCache::AddCapture(uint32 page, bool keepsLighting, uint64 frame) noexcept {
+Result<uint32> RadiaSurfaceCache::KeepBaseLevel(const Card& card) noexcept {
+    const RadiaResidentLevel& resident = card.levels[card.baseLevel - RadiaMinCardLevel];
+    RadiaPreviousLevel previous;
+    previous.layout = resident.layout;
+    previous.firstPage = static_cast<uint32>(previousPages_.Size());
+    for (uint32 index = 0; index < resident.pageCount; ++index) {
+        // 가장 거친 단계의 페이지는 모두 자리가 있다.
+        if (auto pushed = previousPages_.TryPushBack(pages_[resident.firstPage + index].atlas);
+            !pushed) {
+            return Result<uint32>::Failure(pushed.Error());
+        }
+    }
+
+    if (auto pushed = previousLevels_.TryPushBack(previous); !pushed) {
+        return Result<uint32>::Failure(pushed.Error());
+    }
+
+    return Result<uint32>::Success(static_cast<uint32>(previousLevels_.Size() - 1));
+}
+
+Result<void> RadiaSurfaceCache::AddCapture(uint32 page, RadiaLightingSource lighting,
+                                           uint32 previousLevel, uint64 frame) noexcept {
     RadiaSurfacePage& entry = pages_[page];
     RadiaCapture capture;
     capture.card = entry.card;
@@ -449,7 +500,8 @@ Result<void> RadiaSurfaceCache::AddCapture(uint32 page, bool keepsLighting, uint
     capture.cardRect = entry.cardRect;
     capture.source = captureAtlas_.Allocate(entry.atlas.width, entry.atlas.height);
     capture.target = entry.atlas;
-    capture.keepsLighting = keepsLighting;
+    capture.lighting = lighting;
+    capture.previousLevel = lighting == RadiaLightingSource::PreviousLevel ? previousLevel : 0;
     entry.capturedFrame = frame;
     captured_.PushBack(page);
     return captures_.TryPushBack(capture);

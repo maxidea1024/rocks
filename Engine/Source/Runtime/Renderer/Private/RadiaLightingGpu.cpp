@@ -1,0 +1,579 @@
+#include <Renderer/RadiaLightingGpu.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <Graphics/Device.h>
+#include <RenderBase/ComputeDispatch.h>
+#include <RenderGraph/GraphPassAccesses.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/InstanceCullingGpu.h>
+#include <Renderer/RadiaSurfaceCache.h>
+#include <Renderer/RendererLog.h>
+#include <RendererShaders/RadiaLightingShaderParameters.h>
+#include <RendererShaders/RadiaLightingShaderParameters.shaderparams.h>
+#include <RendererShaders/RadiaShaderTypes.h>
+#include <Shared/RadiaLightingLayout.h>
+
+#include "EngineComputeDispatch.h"
+#include "OwnedBuffer.h"
+#include "PostPassHelpers.h"
+#include "PowerOfTwo.h"
+#include "RadiaLightingPasses.h"
+
+namespace rocks::render {
+
+namespace {
+
+TraceScopeName RadiaLightingClearPassName("Renderer.RadiaLightingClear");
+TraceScopeName RadiaPageUpdatesClearPassName("Renderer.RadiaPageUpdatesClear");
+TraceScopeName RadiaPageUpdatesCopyPassName("Renderer.RadiaPageUpdatesCopy");
+TraceScopeName RadiaLightingMovePassName("Renderer.RadiaLightingMove");
+TraceScopeName RadiaLightingPlacePassName("Renderer.RadiaLightingPlace");
+
+constexpr graphics::PixelFormat RadiaLightingFormat = graphics::PixelFormat::RG11B10Ufloat;
+constexpr char RadiaDirectAtlasLabel[] = "RadiaDirectLighting";
+constexpr char RadiaFinalAtlasLabel[] = "RadiaFinalLighting";
+constexpr char RadiaPageUpdatesLabel[] = "RadiaPageUpdates";
+// 페이지 갱신 표의 첫 크기(페이지)다.
+constexpr uint32 RadiaMinPageUpdates = 1024;
+constexpr uint64 RadiaPageUpdateBytes = uint64{RadiaPageUpdateUints} * sizeof(uint32);
+
+graphics::TextureDesc RadiaLightingTextureDesc(uint32 width, uint32 height) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = width;
+    desc.height = height;
+    desc.format = RadiaLightingFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    return desc;
+}
+
+graphics::PipelineBindingNames RadiaMoveNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = RadiaMovePagesName;
+    names.bufferViews[1] = RadiaMoveTilesName;
+    names.bufferViews[2] = RadiaPreviousPagesName;
+    names.writableTextures[0] = RadiaMovedLightingName;
+    return names;
+}
+
+graphics::PipelineBindingNames RadiaPlaceNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = RadiaMovePagesName;
+    names.bufferViews[1] = RadiaMoveTilesName;
+    names.writableTextures[0] = RadiaDirectTargetName;
+    names.writableTextures[1] = RadiaFinalTargetName;
+    names.writableBuffers[2] = RadiaPageUpdatesName;
+    return names;
+}
+
+constexpr uint32 PackRadiaPair(uint32 x, uint32 y) noexcept {
+    return x | (y << 16u);
+}
+
+bool IsReady(const SceneGpuFrame& frame, const RenderHandle& handle) noexcept {
+    auto state = frame.handles.State(handle);
+    return !handle.IsNull() && state && state.Value() == RenderResourceState::Ready;
+}
+
+// 다시 찍은 페이지 하나의 행 셋이다. usesOld가 거짓이면 옛 조명이 없는 것으로 적는다.
+void WriteMovePage(const RadiaSurfaceCache& cache, const RadiaCapture& capture, bool usesOld,
+                   shader::ShaderUint4* out) noexcept {
+    const RadiaLightingSource source = usesOld ? capture.lighting : RadiaLightingSource::None;
+    out[RadiaMovePageCorners] = shader::ShaderUint4{
+        PackRadiaPair(capture.target.x, capture.target.y),
+        PackRadiaPair(capture.source.x, capture.source.y),
+        PackRadiaPair(capture.target.width, capture.target.height), static_cast<uint32>(source)};
+    out[RadiaMovePageCardRect] =
+        shader::ShaderUint4{platform::BitCast<uint32>(capture.cardRect.minX),
+                            platform::BitCast<uint32>(capture.cardRect.minY),
+                            platform::BitCast<uint32>(capture.cardRect.maxX),
+                            platform::BitCast<uint32>(capture.cardRect.maxY)};
+    out[RadiaMovePageSource] = shader::ShaderUint4{capture.page, 0u, 0u, 0u};
+    if (source == RadiaLightingSource::PreviousLevel) {
+        const RadiaPreviousLevel& previous = cache.PreviousLevels()[capture.previousLevel];
+        out[RadiaMovePageSource].y = PackRadiaPair(previous.layout.levelX, previous.layout.levelY);
+        out[RadiaMovePageSource].z = previous.firstPage;
+    }
+}
+
+struct RadiaMoveTables {
+    GraphBufferView pages;
+    GraphBufferView tiles;
+    GraphBufferView previousPages;
+    uint32 tileCount = 0;
+};
+
+Result<RadiaMoveTables> UploadMoveTables(RenderGraph& graph, const RadiaSurfaceCache& cache,
+                                         bool usesOld) noexcept {
+    using Out = Result<RadiaMoveTables>;
+    const Span<const RadiaCapture> captures = cache.Captures();
+    RadiaMoveTables tables;
+    for (const RadiaCapture& capture : captures) {
+        tables.tileCount += (capture.target.width / RadiaLightingTileSize) *
+                            (capture.target.height / RadiaLightingTileSize);
+    }
+
+    const Span<const RadiaAtlasRect> previous = cache.PreviousPages();
+    auto pages =
+        graph.Arena().TryNewArray<shader::ShaderUint4>(captures.Size() * RadiaMovePageUint4Count);
+    auto tiles = graph.Arena().TryNewArray<uint32>(tables.tileCount);
+    // 옛 페이지가 없어도 버퍼는 비지 않는다.
+    auto corners = graph.Arena().TryNewArray<uint32>(math::Max(previous.Size(), usize{1}));
+    if (!pages || !tiles || !corners) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    usize next = 0;
+    for (uint32 index = 0; index < captures.Size(); ++index) {
+        const RadiaCapture& capture = captures[index];
+        WriteMovePage(cache, capture, usesOld,
+                      &pages.Value()[usize{index} * RadiaMovePageUint4Count]);
+        for (uint32 y = 0; y < capture.target.height / RadiaLightingTileSize; ++y) {
+            for (uint32 x = 0; x < capture.target.width / RadiaLightingTileSize; ++x) {
+                tiles.Value()[next++] = (index << RadiaTilePageShift) | (y << RadiaTileYShift) | x;
+            }
+        }
+    }
+
+    corners.Value()[0] = 0;
+    for (usize index = 0; index < previous.Size(); ++index) {
+        corners.Value()[index] = PackRadiaPair(previous[index].x, previous[index].y);
+    }
+
+    auto pageView = UploadUint4Buffer(graph, pages.Value(), "RadiaMovePages");
+    auto tileView = UploadUintBuffer(graph, tiles.Value(), "RadiaMoveTiles");
+    auto cornerView = UploadUintBuffer(graph, corners.Value(), "RadiaPreviousPages");
+    if (!pageView || !tileView || !cornerView) {
+        return Out::Failure(!pageView   ? pageView.Error()
+                            : !tileView ? tileView.Error()
+                                        : cornerView.Error());
+    }
+
+    tables.pages = pageView.Value();
+    tables.tiles = tileView.Value();
+    tables.previousPages = cornerView.Value();
+    return Out::Success(tables);
+}
+
+RadiaLightingMoveConstants MoveConstants(uint32 tileCount, uint32 atlasSize) noexcept {
+    RadiaLightingMoveConstants constants{};
+    const float texel = 1.0f / static_cast<float>(atlasSize);
+    constants.moveControl = shader::ShaderUint4{tileCount, 0u, 0u, 0u};
+    constants.moveAtlas = shader::ShaderFloat4{texel, texel, 0.0f, 0.0f};
+    return constants;
+}
+
+} // namespace
+
+Result<void> OpenRadiaLightingShaders(Allocator& allocator, ShaderSet& shaders,
+                                      const SharedConstantSlotTable& slots,
+                                      RadiaLightingShaders& out) noexcept {
+    RadiaLightingShaders opened;
+    Result<void> result = Result<void>::Success();
+    const auto open =
+        [&](const shader::ShaderTypeName& type, const shader::ShaderParameterLayout& layout,
+            const graphics::PipelineBindingNames& names, PostShaderPass& pass) noexcept {
+            if (!result) {
+                return;
+            }
+
+            auto made = post_pass::OpenPass(allocator, shaders, type, 0, layout, names);
+            if (!made) {
+                result = Result<void>::Failure(made.Error());
+                return;
+            }
+
+            pass = Move(made.Value());
+        };
+    open(RadiaLightingMoveComputeType,
+         shader::ShaderParameterLayoutOf<RadiaLightingMoveParameters>(), RadiaMoveNames(),
+         opened.move);
+    open(RadiaLightingPlaceComputeType,
+         shader::ShaderParameterLayoutOf<RadiaLightingPlaceParameters>(), RadiaPlaceNames(),
+         opened.place);
+    const auto& select = shader::ShaderParameterLayoutOf<RadiaLightingSelectParameters>();
+    open(RadiaLightingHistogramComputeType, select, radia_lighting::SelectNames(),
+         opened.histogram);
+    open(RadiaLightingBucketComputeType, select, radia_lighting::SelectNames(), opened.bucket);
+    open(RadiaLightingTilesComputeType, select, radia_lighting::SelectNames(), opened.tiles);
+    open(RadiaLightingArgumentsComputeType,
+         shader::ShaderParameterLayoutOf<RadiaLightingArgumentsParameters>(),
+         radia_lighting::ArgumentsNames(), opened.arguments);
+    const auto& lighting = shader::ShaderParameterLayoutOf<RadiaLightingParameters>();
+    open(RadiaTileLightsComputeType, lighting, radia_lighting::LightingNames(), opened.tileLights);
+    open(RadiaLightShadowComputeType, lighting, radia_lighting::LightingNames(), opened.shadow);
+    open(RadiaDirectLightingComputeType, lighting, radia_lighting::LightingNames(), opened.direct);
+    if (result) {
+        result = radia_lighting::BuildSlotMaps(shaders, slots, opened);
+    }
+
+    // 마지막이다. IsOpen이 이것을 본다.
+    open(RadiaLightingCombineComputeType,
+         shader::ShaderParameterLayoutOf<RadiaLightingCombineParameters>(),
+         radia_lighting::CombineNames(), opened.combine);
+    if (result) {
+        out = Move(opened);
+    }
+
+    return result;
+}
+
+bool RadiaLightingSupported(const graphics::Device& device) noexcept {
+    return graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(RadiaLightingFormat),
+                                        graphics::PixelFormatCaps::StorageWrite);
+}
+
+void RadiaLightingGpu::SetShaders(RadiaLightingShaders&& shaders) noexcept {
+    shaders_ = Move(shaders);
+}
+
+Result<void> RadiaLightingGpu::Prepare(const SceneGpuFrame& frame,
+                                       const RadiaSceneBinding& radiaScene,
+                                       const RadiaSurfaceBinding& surface,
+                                       RenderSceneId scene) noexcept {
+    if (!shaders_.IsOpen()) {
+        return Result<void>::Success();
+    }
+
+    SceneEntry* entry = Find(scene);
+    if (entry == nullptr) {
+        SceneEntry added;
+        added.scene = scene;
+        if (auto pushed = scenes_.TryPushBack(added); !pushed) {
+            return pushed;
+        }
+
+        entry = &scenes_.Last();
+    }
+
+    if (entry->preparedFrame == frame.number) {
+        return Result<void>::Success();
+    }
+
+    Result<void> prepared = PrepareAtlases(frame, surface.size, *entry);
+    if (prepared) {
+        prepared = PreparePageUpdates(frame, radiaScene.pageCount, *entry);
+    }
+
+    if (!prepared) {
+        entry->Release(frame.retired);
+        return prepared;
+    }
+
+    entry->moveTileCount = 0;
+    entry->preparedFrame = frame.number;
+    return Result<void>::Success();
+}
+
+Result<void> RadiaLightingGpu::PrepareAtlases(const SceneGpuFrame& frame, uint32 size,
+                                              SceneEntry& entry) noexcept {
+    entry.created = entry.size != size || !IsReady(frame, entry.handles.direct) ||
+                    !IsReady(frame, entry.handles.final);
+    if (!entry.created) {
+        auto direct = frame.graph.ImportTexture(entry.handles.direct, RadiaDirectAtlasLabel);
+        auto final = frame.graph.ImportTexture(entry.handles.final, RadiaFinalAtlasLabel);
+        if (!direct || !final) {
+            return Result<void>::Failure(!direct ? direct.Error() : final.Error());
+        }
+
+        entry.direct = direct.Value();
+        entry.final = final.Value();
+        return Result<void>::Success();
+    }
+
+    entry.Release(frame.retired);
+    graphics::TextureDesc desc = RadiaLightingTextureDesc(size, size);
+    desc.usage = graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Storage;
+    auto direct = frame.graph.CreateTexture(desc, RadiaDirectAtlasLabel);
+    auto final = frame.graph.CreateTexture(desc, RadiaFinalAtlasLabel);
+    if (!direct || !final) {
+        return Result<void>::Failure(!direct ? direct.Error() : final.Error());
+    }
+
+    GraphPassAccesses accesses(frame.graph);
+    accesses.RenderTarget(direct.Value(), GraphLoadAction::Clear, graphics::ClearColor{})
+        .RenderTarget(final.Value(), GraphLoadAction::Clear, graphics::ClearColor{});
+    auto cleared =
+        frame.graph.AddPass(RadiaLightingClearPassName, GraphPassKind::Raster, GraphPassFlags::None,
+                            accesses, [](GraphPassContext&) noexcept {});
+    if (!cleared) {
+        return Result<void>::Failure(cleared.Error());
+    }
+
+    auto directHandle =
+        frame.graph.ExportTexture(direct.Value(), graphics::ResourceAccess::SrvCompute);
+    auto finalHandle =
+        frame.graph.ExportTexture(final.Value(), graphics::ResourceAccess::SrvCompute);
+    if (directHandle) {
+        entry.handles.direct = directHandle.Value();
+    }
+
+    if (finalHandle) {
+        entry.handles.final = finalHandle.Value();
+    }
+
+    if (!directHandle || !finalHandle) {
+        return Result<void>::Failure(!directHandle ? directHandle.Error() : finalHandle.Error());
+    }
+
+    entry.direct = direct.Value();
+    entry.final = final.Value();
+    entry.size = size;
+    return Result<void>::Success();
+}
+
+Result<void> RadiaLightingGpu::PreparePageUpdates(const SceneGpuFrame& frame, uint32 pageCount,
+                                                  SceneEntry& entry) noexcept {
+    const RenderHandle previous = entry.handles.pageUpdates;
+    GraphBuffer source;
+    if (IsReady(frame, previous)) {
+        auto imported = frame.graph.ImportBuffer(previous, RadiaPageUpdatesLabel);
+        if (!imported) {
+            return Result<void>::Failure(imported.Error());
+        }
+
+        source = imported.Value();
+        if (entry.pageCapacity >= pageCount) {
+            entry.pageUpdates = source;
+            return Result<void>::Success();
+        }
+    }
+
+    const uint32 capacity = RoundUpToPowerOfTwo(math::Max(pageCount, RadiaMinPageUpdates));
+    graphics::BufferDesc desc;
+    desc.size = capacity * RadiaPageUpdateBytes;
+    desc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::ShaderWrite |
+                 graphics::BufferUsage::Raw;
+    auto buffer = frame.graph.CreateBuffer(desc, RadiaPageUpdatesLabel);
+    if (!buffer) {
+        return Result<void>::Failure(buffer.Error());
+    }
+
+    auto view =
+        radia_lighting::RawView(frame.graph, buffer.Value(), graphics::ViewAccess::ReadWrite);
+    if (!view) {
+        return Result<void>::Failure(view.Error());
+    }
+
+    const GraphBufferView targets[] = {view.Value()};
+    if (auto cleared = engine_compute::AddRawClear(
+            frame.graph, targets, 0, RadiaPageUpdatesClearPassName, "Radia page update table");
+        !cleared) {
+        return cleared;
+    }
+
+    if (!source.IsNull()) {
+        const GraphBuffer target = buffer.Value();
+        const uint64 bytes = entry.pageCapacity * RadiaPageUpdateBytes;
+        GraphPassAccesses accesses(frame.graph);
+        accesses.Buffer(source, graphics::ResourceAccess::CopySource)
+            .Buffer(target, graphics::ResourceAccess::CopyDestination);
+        auto copied = frame.graph.AddPass(
+            RadiaPageUpdatesCopyPassName, GraphPassKind::Copy, GraphPassFlags::None, accesses,
+            [source, target, bytes](GraphPassContext& pass) noexcept {
+                auto result = pass.Commands().CopyBuffer(pass.Buffer(target), 0,
+                                                         pass.Buffer(source), 0, bytes);
+                if (!result) {
+                    Log::Error(LogRenderer,
+                               "The Radia page update table could not grow ({Error}); every page "
+                               "is lit again",
+                               ErrorCodeName(result.Error()));
+                }
+            });
+        if (!copied) {
+            return Result<void>::Failure(copied.Error());
+        }
+    }
+
+    auto exported = frame.graph.ExportBuffer(buffer.Value(), graphics::ResourceAccess::SrvCompute);
+    if (!exported) {
+        return Result<void>::Failure(exported.Error());
+    }
+
+    HandBackResource(entry.handles.pageUpdates, frame.retired, RadiaPageUpdatesLabel);
+    entry.handles.pageUpdates = exported.Value();
+    entry.pageUpdates = buffer.Value();
+    entry.pageCapacity = capacity;
+    return Result<void>::Success();
+}
+
+Result<void> RadiaLightingGpu::RecordMove(const SceneGpuFrame& frame,
+                                          const RadiaSurfaceCache& surfaceCache,
+                                          RenderSceneId scene) noexcept {
+    SceneEntry* entry = FindPrepared(scene, frame.number);
+    if (entry == nullptr || surfaceCache.Captures().IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto tables = UploadMoveTables(frame.graph, surfaceCache, !entry->created);
+    if (!tables) {
+        return Result<void>::Failure(tables.Error());
+    }
+
+    const uint32 captureSize = surfaceCache.CapturePages() * RadiaPhysicalPageSize;
+    auto moved = frame.graph.CreateTexture(RadiaLightingTextureDesc(captureSize, captureSize),
+                                           "RadiaMovedLighting");
+    if (!moved) {
+        return Result<void>::Failure(moved.Error());
+    }
+
+    auto target = radia_lighting::StorageView(frame.graph, moved.Value());
+    auto* parameters = frame.graph.AllocateParameters<RadiaLightingMoveParameters>();
+    if (!target || parameters == nullptr) {
+        return Result<void>::Failure(!target ? target.Error() : ErrorCode::OutOfMemory);
+    }
+
+    parameters->radiaMovePages.view = tables.Value().pages;
+    parameters->radiaMoveTiles.view = tables.Value().tiles;
+    parameters->radiaPreviousPages.view = tables.Value().previousPages;
+    parameters->radiaDirectLighting.texture = entry->direct;
+    parameters->radiaDirectLighting.sampler =
+        post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+    parameters->radiaMovedLighting.view = target.Value();
+    if (auto added = engine_compute::AddDispatch(
+            frame.graph, frame.cache, frame.shaders, shaders_.move.entry, *shaders_.move.map,
+            RadiaMoveNames(), parameters, MoveConstants(tables.Value().tileCount, entry->size),
+            GraphTextureView{}, WrapGroupCount(tables.Value().tileCount),
+            RadiaLightingMovePassName);
+        !added) {
+        return added;
+    }
+
+    entry->movePages = tables.Value().pages;
+    entry->moveTiles = tables.Value().tiles;
+    entry->moveTileCount = tables.Value().tileCount;
+    entry->moved = moved.Value();
+    return Result<void>::Success();
+}
+
+Result<void> RadiaLightingGpu::RecordPlace(const SceneGpuFrame& frame,
+                                           const RadiaSurfaceBinding& surface,
+                                           RenderSceneId scene) noexcept {
+    SceneEntry* entry = FindPrepared(scene, frame.number);
+    if (entry == nullptr || entry->moveTileCount == 0) {
+        return Result<void>::Success();
+    }
+
+    auto* parameters = frame.graph.AllocateParameters<RadiaLightingPlaceParameters>();
+    if (parameters == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    radia_lighting::GraphViews views(frame.graph);
+    parameters->radiaMovePages.view = entry->movePages;
+    parameters->radiaMoveTiles.view = entry->moveTiles;
+    parameters->radiaMovedSource.view = views.Read(entry->moved);
+    parameters->radiaSurfaceAlbedo.view = views.Read(surface.albedo);
+    parameters->radiaSurfaceEmissive.view = views.Read(surface.emissive);
+    parameters->radiaDirectTarget.view = views.Write(entry->direct);
+    parameters->radiaFinalTarget.view = views.Write(entry->final);
+    parameters->radiaPageUpdates.view = views.Write(entry->pageUpdates);
+    if (auto made = views.Status(); !made) {
+        return made;
+    }
+
+    return engine_compute::AddDispatch(
+        frame.graph, frame.cache, frame.shaders, shaders_.place.entry, *shaders_.place.map,
+        RadiaPlaceNames(), parameters, MoveConstants(entry->moveTileCount, entry->size),
+        GraphTextureView{}, WrapGroupCount(entry->moveTileCount), RadiaLightingPlacePassName);
+}
+
+Result<void> RadiaLightingGpu::RecordLighting(const SceneGpuFrame& frame,
+                                              const RadiaLightingInputs& inputs,
+                                              RenderSceneId scene) noexcept {
+    const SceneEntry* entry = FindPrepared(scene, frame.number);
+    if (entry == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (inputs.bindings == nullptr || inputs.lights == nullptr || inputs.views.IsEmpty() ||
+        inputs.views.Size() > RadiaLightingMaxViews || inputs.firstClipmapExtent <= 0.0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    radia_lighting::Targets targets;
+    targets.direct = entry->direct;
+    targets.final = entry->final;
+    targets.pageUpdates = entry->pageUpdates;
+    targets.atlasSize = entry->size;
+    targets.maxTiles = RadiaLightingUpdateTiles(inputs.settings, entry->size);
+    return targets.maxTiles == 0 || inputs.scene.pageCount == 0
+               ? Result<void>::Success()
+               : radia_lighting::AddPasses(frame, shaders_, inputs, targets);
+}
+
+bool RadiaLightingGpu::FindBinding(RenderSceneId scene, uint64 frameNumber,
+                                   RadiaLightingBinding& out) const noexcept {
+    out = RadiaLightingBinding{};
+    const SceneEntry* entry = Find(scene);
+    if (entry == nullptr || entry->preparedFrame != frameNumber) {
+        return false;
+    }
+
+    out.direct = entry->direct;
+    out.final = entry->final;
+    out.size = entry->size;
+    return true;
+}
+
+RadiaLightingHandles RadiaLightingGpu::Handles(RenderSceneId scene) const noexcept {
+    const SceneEntry* entry = Find(scene);
+    return entry != nullptr ? entry->handles : RadiaLightingHandles{};
+}
+
+void RadiaLightingGpu::RemoveScene(RenderSceneId scene, Array<RenderHandle>& retired) noexcept {
+    for (usize index = 0; index < scenes_.Size(); ++index) {
+        if (scenes_[index].scene == scene) {
+            scenes_[index].Release(retired);
+            (void)scenes_.TryRemoveAt(index);
+            return;
+        }
+    }
+}
+
+void RadiaLightingGpu::Release(Array<RenderHandle>& retired) noexcept {
+    for (SceneEntry& entry : scenes_) {
+        entry.Release(retired);
+    }
+
+    scenes_.Clear();
+}
+
+void RadiaLightingGpu::SceneEntry::Release(Array<RenderHandle>& retired) noexcept {
+    HandBackResource(handles.direct, retired, RadiaDirectAtlasLabel);
+    HandBackResource(handles.final, retired, RadiaFinalAtlasLabel);
+    HandBackResource(handles.pageUpdates, retired, RadiaPageUpdatesLabel);
+    size = 0;
+    pageCapacity = 0;
+    moveTileCount = 0;
+    preparedFrame = NumericLimits<uint64>::Max();
+}
+
+RadiaLightingGpu::SceneEntry* RadiaLightingGpu::Find(RenderSceneId scene) noexcept {
+    for (SceneEntry& entry : scenes_) {
+        if (entry.scene == scene) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+const RadiaLightingGpu::SceneEntry* RadiaLightingGpu::Find(RenderSceneId scene) const noexcept {
+    for (const SceneEntry& entry : scenes_) {
+        if (entry.scene == scene) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+RadiaLightingGpu::SceneEntry* RadiaLightingGpu::FindPrepared(RenderSceneId scene,
+                                                             uint64 frameNumber) noexcept {
+    SceneEntry* entry = shaders_.IsOpen() ? Find(scene) : nullptr;
+    return entry != nullptr && entry->preparedFrame == frameNumber ? entry : nullptr;
+}
+
+} // namespace rocks::render

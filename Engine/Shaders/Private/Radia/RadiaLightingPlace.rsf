@@ -1,0 +1,32 @@
+// 옮긴 직접광을 다시 찍은 페이지의 새 자리에 쓰고 최종 조명을 다시 합친다(엔진 셰이더 타입 RadiaLightingPlaceCompute —
+// Docs/Design/Renderer 37.5h절 4.1, UE LumenSurfaceCache.usf LumenCardCopyPS의 조명 몫). 그 페이지는 다음 고르기에서
+// 한 번도 비추지 않은 것으로 본다. 타일 하나가 묶음 하나다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaLightingPlaceParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaLightingMoveConstants.rsh"
+#include "/Engine/Private/Radia/RadiaLightingCommon.rsh"
+#include "/Engine/Private/Radia/RadiaSurfaceCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void RadiaLightingPlaceCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID,
+                               uint threadIndex : SV_GroupIndex) {
+    const uint index = UnwrapLinearGroupId(groupId);
+    if (index < RadiaLightingMoveRoot.moveControl.x) {
+        const uint tile = radiaMoveTiles.Load(index);
+        const uint base = RadiaTilePage(tile) * RadiaMovePageUint4Count;
+        const uint4 corners = radiaMovePages.Load(base + RadiaMovePageCorners);
+        const uint2 tileCoordinate = RadiaTileCoordinate(tile);
+        const uint2 local = tileCoordinate * RadiaLightingTileSize + thread.xy;
+        const uint2 texel = UnpackRadiaCoordinates(corners.x) + local;
+        const float3 direct = radiaMovedSource.Load(int3(int2(UnpackRadiaCoordinates(corners.y) + local), 0)).xyz;
+        const float3 albedo = DecodeRadiaSurfaceAlbedo(radiaSurfaceAlbedo.Load(int3(int2(texel), 0)).xyz);
+        const float3 emissive = radiaSurfaceEmissive.Load(int3(int2(texel), 0)).xyz;
+        radiaDirectTarget[texel] = direct;
+        radiaFinalTarget[texel] = CombineRadiaLighting(direct, float3(0.0, 0.0, 0.0), albedo, emissive);
+        if (threadIndex == 0u && all(tileCoordinate == 0u)) {
+            const uint page = radiaMovePages.Load(base + RadiaMovePageSource).x;
+            radiaPageUpdates.Store2(page * RadiaPageUpdateUints * 4u, uint2(0u, 0u));
+        }
+    }
+}

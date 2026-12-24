@@ -1,0 +1,24 @@
+// 비춘 타일의 최종 조명을 다시 합친다(엔진 셰이더 타입 RadiaLightingCombineCompute — Docs/Design/Renderer 37.5h절 4.6,
+// UE LumenSceneLighting.usf CombineLumenSceneLightingCS). 타일 하나가 묶음 하나다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaLightingCombineParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaLightingCombineConstants.rsh"
+#include "/Engine/Private/Radia/RadiaCardPageCommon.rsh"
+#include "/Engine/Private/Radia/RadiaLightingCommon.rsh"
+#include "/Engine/Private/Radia/RadiaSurfaceCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void RadiaLightingCombineCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID) {
+    const uint index = UnwrapLinearGroupId(groupId);
+    if (index < radiaLightingCounts.Load(RadiaLightingStateTiles * 4u)) {
+        const uint tile = radiaTileList.Load(index * 4u);
+        const RadiaCardPageData page = LoadRadiaCardPage(RadiaTilePage(tile));
+        const uint2 texel = RadiaCardPageCorner(page, RadiaLightingCombineRoot.combineAtlas.x) +
+                            RadiaTileCoordinate(tile) * RadiaLightingTileSize + thread.xy;
+        const int3 source = int3(int2(texel), 0);
+        radiaFinalTarget[texel] = CombineRadiaLighting(
+            radiaDirectLighting.Load(source).xyz, float3(0.0, 0.0, 0.0),
+            DecodeRadiaSurfaceAlbedo(radiaSurfaceAlbedo.Load(source).xyz), radiaSurfaceEmissive.Load(source).xyz);
+    }
+}

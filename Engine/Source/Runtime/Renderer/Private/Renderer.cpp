@@ -9,7 +9,6 @@
 #include <Core/ScopeExit.h>
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
-#include <Renderer/AtmosphereTransmittance.h>
 #include <Renderer/AlphaHoldout.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/IndirectLighting.h>
@@ -23,6 +22,7 @@
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Shared/AlphaHoldoutDefinitions.h>
+#include <Shared/RadiaLightingLayout.h>
 #include <Shared/ViewFlagDefinitions.h>
 
 namespace rocks::render {
@@ -44,10 +44,10 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       meshes_(allocator), subsurfaceProfiles_(allocator), toonProfiles_(allocator),
       materials_(allocator), sparseVolumeTextures_(allocator),
       sparseVolumeTextureStreaming_(allocator), distanceFields_(allocator), radia_(allocator),
-      scenes_(allocator), gpuScenes_(allocator), instanceIndices_(allocator),
-      instanceCandidates_(allocator), editorPicks_(allocator), editorPickInstanceIds_(allocator),
-      editorSelectedRows_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
-      maxInstanceIndices_(desc.maxInstanceIndices),
+      radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
+      instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
+      editorPickInstanceIds_(allocator), editorSelectedRows_(allocator),
+      gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
@@ -383,6 +383,11 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         shadows_.terrainDraws.Clear();
         terrain_.Clear();
         return built;
+    }
+
+    if (auto lit = BuildRadiaLighting(scene); !lit) {
+        viewCount_ = 0;
+        return lit;
     }
 
     BuildSimpleElements(packet);
@@ -1553,131 +1558,20 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         return gathered;
     }
 
-    // rect source texture 슬롯(32.14.5절 RS9e2c — 칸 8 UV offset·scale, 칸 5.w 최대 mip)과 IES
-    // profile slice(32.14.6절 RS9e3 — 칸 7.z)다.
-    for (uint32 index = 0; index < result.lightGrid.localCount; ++index) {
-        const uint32 row = result.lights.local[index];
-        if (row < lightProfileSliceOfRow_.Size() &&
-            lightProfileSliceOfRow_[row] != LightProfileAtlasNoSlice) {
-            result.lightGrid
-                .forwardLightData[(result.lightGrid.directionalCount + index) *
-                                      ForwardLightFloat4Count +
-                                  7]
-                .z = static_cast<float>(lightProfileSliceOfRow_[row]);
-        }
-
-        if (row >= rectLightAtlasSlotOfRow_.Size() ||
-            rectLightAtlasSlotOfRow_[row] == RectLightAtlasNoSlot) {
-            continue;
-        }
-
-        const RectLightAtlasSlotUv uv =
-            RectLightAtlasSlotUvOf(rectLightAtlas_, rectLightAtlasSlotOfRow_[row]);
-        shader::ShaderFloat4* data =
-            &result.lightGrid.forwardLightData[(result.lightGrid.directionalCount + index) *
-                                               ForwardLightFloat4Count];
-        data[5].w = uv.maxMip;
-        data[8] =
-            shader::ShaderFloat4{uv.uvOffset[0], uv.uvOffset[1], uv.uvScale[0], uv.uvScale[1]};
+    // rect source texture·IES·광원 함수의 자리와 화소별 대기 투과율 기록이다.
+    ForwardLightRows lightRows;
+    lightRows.directional = result.lights.directional.View();
+    lightRows.local = result.lights.local.View().Left(result.lightGrid.localCount);
+    lightRows.cameraLocation = result.view.cameraLocation;
+    ForwardLightRecordDrops lightDrops;
+    if (auto added = AppendForwardLightRecords(scene.Lights(), LightAtlasSlots(), lightRows,
+                                               maxLightGridEntries_,
+                                               result.lightGrid.forwardLightData, lightDrops);
+        !added) {
+        return added;
     }
 
-    // 광원 함수 정보(32.14.7절 RS9e4 — 광원 데이터 뒤 LightFunctionInfoFloat4Count개, 칸 7.w = 시작
-    // 번호)다. 장치 typed buffer 상한을 넘는 광원은 광원 함수 없이 그린다(Warning 한 번).
-    {
-        ViewLightGrid& grid = result.lightGrid;
-        const uint32 firstSlice = lightProfileAtlas_.FirstLightFunctionSlice();
-        const auto addInfo = [&](uint32 slot, uint32 row) noexcept -> Result<void> {
-            if (row >= lightFunctionSlotOfRow_.Size() ||
-                lightFunctionSlotOfRow_[row] == LightFunctionNoSlot) {
-                return Result<void>::Success();
-            }
-
-            const usize at = grid.forwardLightData.Size();
-            if (at + LightFunctionInfoFloat4Count > maxLightGridEntries_) {
-                if (!lightFunctionOverLimitReported_) {
-                    lightFunctionOverLimitReported_ = true;
-                    Log::Warning(LogRenderer,
-                                 "Render view light data exceeds the device typed buffer limit of "
-                                 "{Limit} elements; some lights are drawn without their light "
-                                 "function",
-                                 maxLightGridEntries_);
-                }
-
-                return Result<void>::Success();
-            }
-
-            if (auto resized = grid.forwardLightData.TryResize(at + LightFunctionInfoFloat4Count);
-                !resized) {
-                return resized;
-            }
-
-            PackLightFunctionInfo(scene.Lights().Desc(row), result.view.cameraLocation,
-                                  firstSlice + lightFunctionSlotOfRow_[row],
-                                  lightProfileAtlas_.resolution, &grid.forwardLightData[at]);
-            grid.forwardLightData[slot * ForwardLightFloat4Count + 7].w = static_cast<float>(at);
-            return Result<void>::Success();
-        };
-
-        uint32 slot = 0;
-        for (const uint32 row : result.lights.directional) {
-            if (auto added = addInfo(slot++, row); !added) {
-                return added;
-            }
-        }
-
-        for (uint32 index = 0; index < grid.localCount; ++index) {
-            if (auto added = addInfo(slot++, result.lights.local[index]); !added) {
-                return added;
-            }
-        }
-    }
-
-    // 화소별 대기 투과율(53.6절)을 켠 대기 광원의 기록이다(광원 데이터 뒤, 칸 8.y = 시작 번호).
-    // 장치 typed buffer 상한을 넘으면 지면 투과율 색으로 그린다(Warning 한 번).
-    if (const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();
-        atmosphere.present) {
-        ViewLightGrid& grid = result.lightGrid;
-        uint32 slot = 0;
-        for (const uint32 row : result.lights.directional) {
-            const usize cell = usize{slot++} * ForwardLightFloat4Count;
-            const RenderLightDesc& light = scene.Lights().Desc(row);
-            uint32 index = 0;
-            while (index < RenderAtmosphereLightCount &&
-                   scene.Lights().AtmosphereLight(index) != &light) {
-                ++index;
-            }
-
-            if (!light.perPixelAtmosphereTransmittance || index == RenderAtmosphereLightCount) {
-                continue;
-            }
-
-            const usize at = grid.forwardLightData.Size();
-            if (at + AtmosphereTransmittanceRecordFloat4Count > maxLightGridEntries_) {
-                if (!atmosphereTransmittanceOverLimitReported_) {
-                    atmosphereTransmittanceOverLimitReported_ = true;
-                    Log::Warning(LogRenderer,
-                                 "Render view light data exceeds the device typed buffer limit of "
-                                 "{Limit} elements; atmosphere lights use the transmittance at the "
-                                 "ground instead of the transmittance at each pixel",
-                                 maxLightGridEntries_);
-                }
-
-                continue;
-            }
-
-            if (auto resized =
-                    grid.forwardLightData.TryResize(at + AtmosphereTransmittanceRecordFloat4Count);
-                !resized) {
-                return resized;
-            }
-
-            PackAtmosphereTransmittanceRecord(
-                atmosphere, scene.Lights().AtmosphereLightIlluminanceOuterSpace(index),
-                result.view.cameraLocation, &grid.forwardLightData[at]);
-            grid.forwardLightData[cell + AtmosphereTransmittanceRecordCell].y =
-                static_cast<float>(at);
-        }
-    }
+    ReportForwardLightDrops(lightDrops);
 
     // height fog view 상수(28.2절 RS5a·28.8절 RS5g — 방향성 광원은 HeightFogSunOf)다.
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
@@ -2468,6 +2362,99 @@ Result<void> Renderer::BuildLightProfileAtlas(const RenderScene& scene) noexcept
                      "Renderer has more than {Max} IES light profiles; {Count} lights are drawn "
                      "without their profile",
                      lightAtlases_.maxProfiles, overflow);
+    }
+
+    return Result<void>::Success();
+}
+
+ForwardLightAtlasSlots Renderer::LightAtlasSlots() const noexcept {
+    ForwardLightAtlasSlots slots;
+    slots.rectAtlas = &rectLightAtlas_;
+    slots.rectSlotOfRow = rectLightAtlasSlotOfRow_.View();
+    slots.profileAtlas = &lightProfileAtlas_;
+    slots.profileSliceOfRow = lightProfileSliceOfRow_.View();
+    slots.functionSlotOfRow = lightFunctionSlotOfRow_.View();
+    return slots;
+}
+
+void Renderer::ReportForwardLightDrops(const ForwardLightRecordDrops& drops) noexcept {
+    if (drops.lightFunctions > 0 && !lightFunctionOverLimitReported_) {
+        lightFunctionOverLimitReported_ = true;
+        Log::Warning(LogRenderer,
+                     "Render view light data exceeds the device typed buffer limit of {Limit} "
+                     "elements; some lights are drawn without their light function",
+                     maxLightGridEntries_);
+    }
+
+    if (drops.atmosphereTransmittance > 0 && !atmosphereTransmittanceOverLimitReported_) {
+        atmosphereTransmittanceOverLimitReported_ = true;
+        Log::Warning(LogRenderer,
+                     "Render view light data exceeds the device typed buffer limit of {Limit} "
+                     "elements; atmosphere lights use the transmittance at the ground instead of "
+                     "the transmittance at each pixel",
+                     maxLightGridEntries_);
+    }
+}
+
+Result<void> Renderer::BuildRadiaLighting(const RenderScene& scene) noexcept {
+    radiaLighting_.Clear();
+    if (radia_.FindScene(scene.Id()) == nullptr) {
+        return Result<void>::Success();
+    }
+
+    bool overLimit = false;
+    const Span<const RenderViewResult> views = Views();
+    for (uint32 index = 0; index < views.Size(); ++index) {
+        const RenderViewResult& view = views[index];
+        if (view.reflectionCapture || view.skyLightCapture || !ViewUsesRadia(view.view)) {
+            continue;
+        }
+
+        if (radiaLighting_.views.Size() == RadiaLightingMaxViews) {
+            overLimit = true;
+            break;
+        }
+
+        if (auto pushed = radiaLighting_.views.TryPushBack(index); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (overLimit && !radiaViewsOverLimitReported_) {
+        radiaViewsOverLimitReported_ = true;
+        Log::Warning(LogRenderer,
+                     "More than {Limit} views of a scene use Radia; the surface cache is lit "
+                     "around the first ones only (reported once)",
+                     RadiaLightingMaxViews);
+    }
+
+    if (radiaLighting_.views.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const GlobalDistanceFieldLayout layout = MakeGlobalDistanceFieldLayout(
+        distanceFields_.Settings().global, DefaultGlobalDistanceFieldViewDistance);
+    radiaLighting_.firstClipmapExtent = layout.Extent(0);
+    // 끄면 광원 없이 비춘다. 그래도 갱신은 돌아 옛 직접광이 사라진다.
+    if (!radia_.Settings().lighting.direct) {
+        return Result<void>::Success();
+    }
+
+    const RenderViewResult& first = views[radiaLighting_.views[0]];
+    if (auto built = BuildRadiaLights(scene.Lights(), LightAtlasSlots(),
+                                      first.lights.directional.View(), first.view.cameraLocation,
+                                      maxLightGridEntries_, radiaLighting_.lights);
+        !built) {
+        return built;
+    }
+
+    ReportForwardLightDrops(radiaLighting_.lights.records);
+    if (radiaLighting_.lights.dropped > 0 && !radiaLightsOverLimitReported_) {
+        radiaLightsOverLimitReported_ = true;
+        Log::Warning(LogRenderer,
+                     "The surface cache skips {Count} lights over the device typed buffer limit of "
+                     "{Limit} elements (reported once)",
+                     radiaLighting_.lights.dropped, maxLightGridEntries_);
     }
 
     return Result<void>::Success();

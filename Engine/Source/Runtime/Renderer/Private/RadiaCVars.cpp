@@ -139,6 +139,48 @@ constinit CVar<float> CachedExposureVar =
               "captures every card again (UE r.EyeAdaptation.CachedLightingPreExposure).")
         .Range(-16.0f, 16.0f);
 
+constinit CVar<bool> DirectLightingVar =
+    cvar::Var("render.radia.direct_lighting", Defaults.lighting.direct)
+        .Help(
+            "Light the surface cache with the lights of the scene. Off leaves only emissive light "
+            "(UE r.LumenScene.DirectLighting).");
+
+constinit CVar<float> DirectUpdateFactorVar =
+    cvar::Var("render.radia.direct_lighting.update_factor", Defaults.lighting.directUpdateFactor)
+        .Help("How many times smaller than the surface cache atlas the area lit again in one frame "
+              "is (UE r.LumenScene.DirectLighting.UpdateFactor).")
+        .Range(1.0f, 1024.0f);
+
+constinit CVar<float> ShadowBiasVar =
+    cvar::Var("render.radia.direct_lighting.shadow_bias", Defaults.lighting.shadowBias)
+        .Help("Distance between a surface and the start of its shadow rays, in half voxels of the "
+              "global distance field (UE "
+              "r.LumenScene.DirectLighting.GlobalSDF.ShadowRayBias).")
+        .Range(0.0f, 100.0f);
+
+constinit CVar<float> LightingUpdateSpeedVar =
+    cvar::Var("render.radia.lighting.update_speed", Defaults.lighting.updateSpeed)
+        .Help("Scales how much of the surface cache is lit again in one frame (UE Lumen Scene "
+              "Lighting Update Speed).")
+        .Range(0.5f, 16.0f);
+
+constinit CVar<float> LightingFrustumDistanceVar =
+    cvar::Var("render.radia.lighting.frustum_distance", Defaults.lighting.frustumDistance)
+        .Help("Surface cache pages closer than this distance, in centimeters, to the frustum of a "
+              "view are lit twice as often. A negative value turns this off.")
+        .Range(-1.0f, 1000000.0f);
+
+constinit CVar<bool> LightingUpdateAllVar =
+    cvar::Var("render.radia.lighting.update_all", Defaults.lighting.updateAll)
+        .Help("Light every surface cache page every frame, for debugging (UE "
+              "r.LumenScene.Lighting.ForceLightingUpdate).");
+
+constinit CVar<float> MaxTraceDistanceVar =
+    cvar::Var("render.radia.max_trace_distance", Defaults.lighting.maxTraceDistance)
+        .Help(
+            "Longest distance, in centimeters, a Radia ray travels (UE Lumen Max Trace Distance).")
+        .Range(1.0f, 1.0e7f);
+
 constinit CVar<float> VisualizeCardDistanceVar =
     cvar::Var("render.radia.visualize.card_distance", Defaults.placement.maxDistance)
         .Help("The card placement view draws the cards of instances closer than this distance, in "
@@ -169,8 +211,11 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         cvars::TexelDensityScaleVar, cvars::MaxTexelDensityVar, cvars::MinResolutionVar,
         cvars::OrthographicMinResolutionVar, cvars::MaxResolutionVar, cvars::FixedResolutionVar,
         cvars::KeepUnusedFramesVar, cvars::RecaptureEveryFrameVar, cvars::FreezeVar,
-        cvars::DilationVar, cvars::CachedExposureVar, cvars::VisualizeCardDistanceVar,
-        cvars::VisualizeCardIndexVar, cvars::VisualizeCardDirectionVar);
+        cvars::DilationVar, cvars::CachedExposureVar, cvars::DirectLightingVar,
+        cvars::DirectUpdateFactorVar, cvars::ShadowBiasVar, cvars::LightingUpdateSpeedVar,
+        cvars::LightingFrustumDistanceVar, cvars::LightingUpdateAllVar, cvars::MaxTraceDistanceVar,
+        cvars::VisualizeCardDistanceVar, cvars::VisualizeCardIndexVar,
+        cvars::VisualizeCardDirectionVar);
 }
 
 RadiaSettings RadiaSettingsFromCVars() noexcept {
@@ -198,6 +243,13 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.freeze = cvars::FreezeVar.Get();
     settings.dilation = static_cast<RadiaDilation>(cvars::DilationVar.Get());
     settings.cachedExposure = cvars::CachedExposureVar.Get();
+    settings.lighting.direct = cvars::DirectLightingVar.Get();
+    settings.lighting.directUpdateFactor = cvars::DirectUpdateFactorVar.Get();
+    settings.lighting.shadowBias = cvars::ShadowBiasVar.Get();
+    settings.lighting.updateSpeed = cvars::LightingUpdateSpeedVar.Get();
+    settings.lighting.frustumDistance = cvars::LightingFrustumDistanceVar.Get();
+    settings.lighting.updateAll = cvars::LightingUpdateAllVar.Get();
+    settings.lighting.maxTraceDistance = cvars::MaxTraceDistanceVar.Get();
     settings.placement.maxDistance = cvars::VisualizeCardDistanceVar.Get();
     settings.placement.card = cvars::VisualizeCardIndexVar.Get();
     settings.placement.direction = cvars::VisualizeCardDirectionVar.Get();

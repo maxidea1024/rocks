@@ -1,0 +1,39 @@
+// 비출 페이지를 골라 타일로 나눈다(엔진 셰이더 타입 RadiaLightingTilesCompute — Docs/Design/Renderer 37.5h절 4.2, UE
+// LumenSceneLighting.usf BuildCardsUpdateListCS와 LumenSceneDirectLighting.usf SpliceCardPagesIntoTilesCS). 고른
+// 페이지의 갱신 표를 이번 프레임으로 바꾼다.
+#include "/Engine/Private/Radia/RadiaLightingSelection.rsh"
+
+[numthreads(64, 1, 1)]
+void RadiaLightingTilesCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint4 control = RadiaLightingSelectRoot.selectControl;
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (index < control.x) {
+        const RadiaCardPageData page = LoadRadiaCardPage(index);
+        if (page.mapped) {
+            const uint2 updated = radiaPageUpdates.Load2(index * RadiaPageUpdateUints * 4u);
+            const uint2 last = radiaLightingState.Load2(RadiaLightingStateLastBucket * 4u);
+            const uint2 tiles = RadiaPageTiles(page);
+            const uint count = tiles.x * tiles.y;
+            const uint bucket = RadiaPageBucket(page, updated.x);
+            bool selected = bucket <= last.x;
+            if (bucket == last.x) {
+                // 마지막 칸은 남은 양까지만 받는다.
+                uint requested = 0u;
+                radiaLightingState.InterlockedAdd(RadiaLightingStateLastBucketTiles * 4u, count, requested);
+                selected = requested + count <= last.y;
+            }
+
+            if (selected) {
+                uint first = 0u;
+                radiaLightingState.InterlockedAdd(RadiaLightingStateTiles * 4u, count, first);
+                [loop]
+                for (uint tile = 0u; tile < count; ++tile) {
+                    const uint2 coordinate = uint2(tile % tiles.x, tile / tiles.x);
+                    radiaLightingTiles.Store((first + tile) * 4u, PackRadiaTile(index, coordinate));
+                }
+
+                radiaPageUpdates.Store2(index * RadiaPageUpdateUints * 4u, uint2(control.z, updated.y + 1u));
+            }
+        }
+    }
+}

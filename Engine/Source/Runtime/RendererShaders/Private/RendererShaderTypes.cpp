@@ -18,6 +18,7 @@
 #include "ColorShaderTypeDescs.h"
 #include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
+#include "RadiaLightingShaderTypeDescs.h"
 #include "RadiaShaderTypeDescs.h"
 #include "RoughRefractionShaderTypeDescs.h"
 #include "SuperResolutionShaderTypeDescs.h"
@@ -3309,6 +3310,17 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &RadiaCardCapturePixelDesc,
     &radia::SurfaceUpdateVertexDesc,
     &radia::SurfaceUpdatePixelDesc,
+    // Radia surface cache 직접광(37.5h절 RD4a)이다.
+    &radia::LightingMoveComputeDesc,
+    &radia::LightingPlaceComputeDesc,
+    &radia::LightingHistogramComputeDesc,
+    &radia::LightingBucketComputeDesc,
+    &radia::LightingTilesComputeDesc,
+    &radia::LightingArgumentsComputeDesc,
+    &radia::TileLightsComputeDesc,
+    &radia::LightShadowComputeDesc,
+    &radia::DirectLightingComputeDesc,
+    &radia::LightingCombineComputeDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

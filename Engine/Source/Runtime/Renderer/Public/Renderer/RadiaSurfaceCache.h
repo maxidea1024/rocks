@@ -29,6 +29,24 @@ struct RadiaPageRequest {
     uint32 page = RadiaAllPages;
 };
 
+// 다시 찍는 페이지에 옮겨 넣을 옛 조명이 있는 곳이다(37.5h절 4.1).
+enum class RadiaLightingSource : uint8 {
+    // 처음 놓은 카드다. 조명이 없다.
+    None = 0,
+    // 같은 페이지를 다시 찍는다.
+    SamePlace = 1,
+    // 해상도를 바꾸기 전 단계의 페이지들이다(RadiaCapture::previousLevel).
+    PreviousLevel = 2,
+};
+
+// 이번 프레임에 바뀐 카드가 바꾸기 전에 쓰던 단계다. 자리는 이미 놓았지만 atlas의 내용은 이번
+// 프레임의 캡처를 옮겨 넣기 전까지 남아 있다.
+struct RadiaPreviousLevel {
+    RadiaCardLevel layout;
+    // PreviousPages 안의 첫 칸이다. layout.PageCount()칸이 이어진다.
+    uint32 firstPage = 0;
+};
+
 // 이번 프레임에 찍을 페이지 하나다.
 struct RadiaCapture {
     uint32 card = 0;
@@ -38,8 +56,9 @@ struct RadiaCapture {
     // 임시 캡처 atlas와 surface cache atlas의 자리다(크기가 같다).
     RadiaAtlasRect source;
     RadiaAtlasRect target;
-    // 카드에 이미 조명이 있다. 새 자리로 옮긴다.
-    bool keepsLighting = false;
+    RadiaLightingSource lighting = RadiaLightingSource::None;
+    // lighting이 PreviousLevel이면 PreviousLevels의 번호다.
+    uint32 previousLevel = 0;
 };
 
 // 한 프레임의 한도다.
@@ -194,6 +213,16 @@ public:
         return recapture_.Size();
     }
 
+    // Captures의 옛 조명이 있던 단계와, 그 페이지마다의 atlas 왼쪽 위(texel)다. 다음 Process까지
+    // 유효하다.
+    Span<const RadiaPreviousLevel> PreviousLevels() const noexcept {
+        return previousLevels_.View();
+    }
+
+    Span<const RadiaAtlasRect> PreviousPages() const noexcept {
+        return previousPages_.View();
+    }
+
     // GPU 표에서 바뀐 카드와 페이지다. 카드 표는 다른 이유로도 바뀌므로 부른 쪽도 표시한다.
     DirtyElementList& DirtyCards() noexcept {
         return dirtyCards_;
@@ -218,10 +247,16 @@ private:
         uint32 baseLevel = 0;
         uint32 finestLevel = 0;
         uint32 acceptedLevel = 0;
+        // 가장 거친 단계를 마지막으로 바꾼 프레임과, 그때 쓰던 단계(PreviousLevels의 번호)다.
+        uint64 changedFrame = 0;
+        uint32 previousLevel = NoPreviousLevel;
         bool alive = false;
         // 이번 Process에서 페이지가 바뀌었다.
         bool touched = false;
     };
+
+    // 바꾸기 전 단계가 없다는 마커다.
+    static constexpr uint32 NoPreviousLevel = NumericLimits<uint32>::Max();
 
     static RadiaResidentLevel& LevelOf(Card& card, uint32 level) noexcept {
         return card.levels[level - RadiaMinCardLevel];
@@ -236,7 +271,10 @@ private:
     void UpdateLevelRange(Card& card) noexcept;
     Result<void> MapPage(uint32 page, bool detail, uint64 frame) noexcept;
     void UnmapPage(uint32 page) noexcept;
-    Result<void> AddCapture(uint32 page, bool keepsLighting, uint64 frame) noexcept;
+    Result<void> AddCapture(uint32 page, RadiaLightingSource lighting, uint32 previousLevel,
+                            uint64 frame) noexcept;
+    // 카드의 가장 거친 단계를 PreviousLevels에 남기고 그 번호를 낸다.
+    Result<uint32> KeepBaseLevel(const Card& card) noexcept;
     // 페이지를 다시 찍을 목록에 넣는다. 자리가 없거나 이미 있으면 아무것도 하지 않는다.
     void InvalidatePage(uint32 page) noexcept;
     // 가장 오래 쓰지 않은 고해상도 페이지가 age 프레임 넘게 묵었으면 버린다. 버릴 것이 없으면
@@ -258,6 +296,8 @@ private:
     LinkedIndexList detail_;
     LinkedIndexList recapture_;
     Array<RadiaCapture> captures_;
+    Array<RadiaPreviousLevel> previousLevels_;
+    Array<RadiaAtlasRect> previousPages_;
     Array<RadiaPageRequest> detailRequests_;
     Array<uint32> touchedCards_;
     DirtyElementList dirtyCards_;
