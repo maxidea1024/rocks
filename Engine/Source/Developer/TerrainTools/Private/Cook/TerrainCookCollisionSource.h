@@ -11,8 +11,8 @@ namespace rocks::terrain_tools {
 
 // 쿠킹의 의존 열기로 답하는 충돌 소스다(Docs/Design/Terrain 9.7.4절). 에셋은 쿠킹하는 에디터
 // 패키지의 registry(context.registry)에서 읽는다. 연 패키지는 쿠킹 실행기가 닫는다. 없거나 물리
-// 재질이 아닌 에셋은 쿠킹 진단에 Warning으로 남긴다. 그 밖의 읽기 실패(손상, 파일 오류, 할당
-// 실패)는 엔진 기본 재질로 덮지 않도록 Status에 남긴다.
+// 재질이 아닌 에셋은 쿠킹 진단에 Warning으로 남긴다. 그 밖의 읽기 실패(손상, 잘못된 물리 값,
+// 의존 누락, 파일 오류, 할당 실패)는 엔진 기본 재질로 덮지 않도록 Status에 남긴다.
 //
 // 사용 예:
 //   TerrainCookCollisionSource source(context);   // context.dependencies는 null이 아니다

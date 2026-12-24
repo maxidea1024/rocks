@@ -125,15 +125,16 @@ public:
     Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
         ++opened;
         if (id == failingId) {
-            return Result<ObjectHandle>::Failure(ErrorCode::IoError);
+            return Result<ObjectHandle>::Failure(failingError);
         }
 
         return set_.Open(id, nullptr, failure);
     }
 
     uint32 opened = 0;
-    // 파일을 읽지 못하는 에셋이다(null이면 없다).
+    // 열지 못하는 에셋(null이면 없다)과 그 오류다.
     AssetId failingId;
+    ErrorCode failingError = ErrorCode::IoError;
 
 private:
     EditorPackageSet& set_;
@@ -160,6 +161,7 @@ struct CookScene {
         context.registry = &assets.set.Registry();
         context.access = assets.set.Access();
         context.dependencies = &packages;
+        context.index = &assets.project.index;
     }
 
     bool Create(AssetEnv& env, StringView path, const TypeId& type, uint64 id) noexcept {
@@ -171,14 +173,18 @@ struct CookScene {
         return assets.set.Save(FixedId(id), assets.lock, EditorSaveOptions{}).IsOk();
     }
 
-    bool SaveFriction(uint64 id, float friction) noexcept {
+    // 연 패키지의 마찰만 바꾼다(저장하지 않는다).
+    bool SetFriction(uint64 id, float friction) noexcept {
         return asset_test::WithBorrow<PhysicalMaterial>(
-                   assets.set.Registry(), RepresentativeOf(assets.set, id),
-                   [friction](PhysicalMaterial& value) noexcept {
-                       value.friction = friction;
-                       return true;
-                   }) &&
-               Save(id);
+            assets.set.Registry(), RepresentativeOf(assets.set, id),
+            [friction](PhysicalMaterial& value) noexcept {
+                value.friction = friction;
+                return true;
+            });
+    }
+
+    bool SaveFriction(uint64 id, float friction) noexcept {
+        return SetFriction(id, friction) && Save(id);
     }
 
     bool SaveGrassMaterial(uint64 material) noexcept {
@@ -548,8 +554,19 @@ TEST(TerrainTools_CookedCollisionRefusals) {
     scene.packages.failingId = FixedId(CookStoneId);
     CHECK(scene.Cook(input, out).Error() == ErrorCode::IoError && out.IsEmpty());
     CHECK(scene.warnings.IsEmpty());
+    // 있는 에셋이 자기 의존을 찾지 못한 NotFound도 없는 에셋이 아니다.
+    scene.packages.failingError = ErrorCode::NotFound;
+    CHECK(scene.Cook(input, out).Error() == ErrorCode::NotFound && out.IsEmpty());
+    CHECK(scene.warnings.IsEmpty());
     scene.packages.failingId = AssetId{};
     CHECK(scene.Cook(input, out) && !out.IsEmpty());
+
+    // 읽었지만 물리에 넣을 수 없는 값도 덮지 않는다.
+    constexpr float InvalidFriction = -1.0f;
+    REQUIRE(scene.SetFriction(CookStoneId, InvalidFriction));
+    CHECK(scene.Cook(input, out).Error() == ErrorCode::CorruptData && out.IsEmpty());
+    CHECK(scene.warnings.IsEmpty());
+    REQUIRE(scene.SetFriction(CookStoneId, CookStoneFriction));
     REQUIRE(scene.SetDefaultMaterial(AssetId{}));
 
     scene.context.dependencies = nullptr;

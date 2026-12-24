@@ -76,6 +76,8 @@ Result<void> CookedAllocationName(NamePool* names, Name name, String& text) noex
     return lease ? text.TryAssign(lease.Value().View()) : Result<void>::Failure(lease.Error());
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+
 // 배치 하나의 layer 이름이 지금도 맞는지 보고 아니면 알린다. saved는 저장된 이름이다.
 Result<void> CookedCheckLayerName(CookContext& context, const LevelComponentCookInput& input,
                                   IntVec2 section, const AssetId& layerInfo,
@@ -111,8 +113,6 @@ Result<void> CookedCheckLayerName(CookContext& context, const LevelComponentCook
 
     return terrain_tools::PushCookWarning(context, AssetDiagnosticCode::InvalidSetting, layerInfo);
 }
-
-#if ROCKS_WITH_EDITOR_DATA
 
 // 저장한 뒤 이름이 바뀌거나 없어진 칠 layer를 알린다.
 Result<void> CookedCheckLayerNames(CookContext& context, const LevelComponentCookInput& input,

@@ -181,8 +181,10 @@ public abstract class TestsModule : ModuleRules
         // rule the editor shell viewport shares with EngineAssets.
         ["EditorAssetSource"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves", "EngineAssets"],
         // The source host tests (Docs/Design/RocksStrata section 39.4 ES2) reuse the editor asset source scene and open a project on disk with the
-        // command scene support; the context test compares with the command asset context.
-        ["EditorAssetSourceHost"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves"],
+        // command scene support; the context test compares with the command asset context. The product processor test registers
+        // ProductCookProcessors with the host settings and checks the terrain level cookers (Docs/Design/Terrain section 9.7.5).
+        ["EditorAssetSourceHost"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "HostConfig", "ProductCookProcessors",
+            "TerrainTools"],
         ["AssetDatabase"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
         ["AssetNugget"] = ["AssetDatabase", "AssetRuntime", "AssetTestFixtures", "ObjectSerialization"],
         // The package event binding tests put the reflection fixture's event publisher and call target in a package (Docs/Design/EventReflection EV3a2).

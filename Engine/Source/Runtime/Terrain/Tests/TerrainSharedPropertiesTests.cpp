@@ -132,8 +132,9 @@ bool TerrainSharedNear(double left, double right) noexcept {
     return difference <= TerrainSharedTolerance && -difference <= TerrainSharedTolerance;
 }
 
-// 공유 속성 수다(에디터 데이터 빌드 — maxPaintedLayersPerComponent 포함, 충돌 다섯 — TN3a).
-constexpr usize TerrainSharedFieldCount = 42;
+// 공유 속성 수다(에디터 데이터 빌드 — maxPaintedLayersPerComponent 포함, 충돌 여섯 — TN3a,
+// TN12a4).
+constexpr usize TerrainSharedFieldCount = 43;
 
 // 주인에 둘 값이다(모두 TerrainProxy 기본과 다르다).
 constexpr uint64 TerrainSharedGuidHigh = 0x11;
@@ -301,7 +302,13 @@ using TerrainSharedMatches = TerrainSharedFieldMatch[TerrainSharedFieldCount];
 void TerrainSharedCompare(const TerrainProxy& region, const TerrainProxy& owner,
                           TerrainSharedMatches& out) noexcept {
     usize index = 0;
-    auto put = [&](const char* name, bool same) noexcept { out[index++] = {name, same}; };
+    auto put = [&](const char* name, bool same) noexcept {
+        // 필드를 더하고 수를 고치지 않은 시험이 배열 밖에 쓰지 않게 한다.
+        CHECK(index < TerrainSharedFieldCount);
+        if (index < TerrainSharedFieldCount) {
+            out[index++] = {name, same};
+        }
+    };
     put("terrainGuid", detail::SameValue(region.terrainGuid, owner.terrainGuid));
     put("componentSizeQuads", region.componentSizeQuads == owner.componentSizeQuads);
     put("subsectionSizeQuads", region.subsectionSizeQuads == owner.subsectionSizeQuads);

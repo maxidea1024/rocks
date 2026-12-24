@@ -15,9 +15,15 @@
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Meta/TypeSchema.h>
 #include <Object/EditObjects.h>
+#include <Object/NativeEditData.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Components/TerrainComponent.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainMergeBatch.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TestSupport/Test.h>
@@ -627,6 +633,58 @@ TEST(TerrainEditor_MergeProcessPending) {
     CHECK(!scene.HasMerge());
     CHECK(editor.EditorErrors() == 1);
     CHECK(editor.BackendWarnings() == warningsBefore);
+}
+
+// 레벨을 연 뒤에 등록된 지형: 남은 병합을 담은 편집 소스가 들어오면 편집 알림 없이도 다음 Tick이
+// 병합한다. 그 뒤의 Tick은 다시 하지 않는다.
+TEST(TerrainEditor_MergeRestoredAfterOpen) {
+    EditorScene editor(OpsLayerCount, true);
+    REQUIRE(editor.ready);
+    OpsScene& scene = editor.scene;
+    World& world = editor.GetWorld();
+    MergeCountingPaint paint;
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
+    REQUIRE(merge.Attach());
+    TerrainWorldSubsystem& subsystem = scene.Subsystem();
+    REQUIRE(subsystem.RequestFullMerge(OpsTerrainGuid(), MergeAllKinds));
+    {
+        auto scope = editor.History().BeginUnrecorded();
+        REQUIRE(scope);
+        REQUIRE(merge.ProcessPending());
+    }
+
+    merge.Tick();
+    CHECK(!merge.HasNewRequests() && !scene.HasMerge());
+
+    // 병합이 남은 채 저장한 byte를 만들고, 예약을 비운 다음 그 byte를 다시 읽는다.
+    const TerrainInfo* info = subsystem.FindInfo(OpsTerrainGuid());
+    REQUIRE(info != nullptr);
+    const ObjectHandle component = info->FindComponent(IntVec2{0, 0});
+    REQUIRE(subsystem.RequestMerge(OpsTerrainGuid(), component, TerrainMergeKind::Weightmap));
+    Array<uint8> bytes(scene.fixture.allocator);
+    auto written = world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
+        NativeEditDataWriter writer(bytes, NativeEditDataPurpose::LevelSave);
+        return value.WriteNativeEditData(writer).IsOk();
+    });
+    REQUIRE(written && written.Value());
+    TerrainMergeBatch taken;
+    REQUIRE(subsystem.TakeMergeRequests(OpsTerrainGuid(), taken));
+    auto read = world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
+        NativeEditDataReader reader(bytes.View(), NativeEditDataPurpose::LevelSave);
+        return value.ReadNativeEditData(reader).IsOk();
+    });
+    REQUIRE(read && read.Value());
+    REQUIRE(scene.HasMerge());
+
+    paint.calls = 0;
+    merge.Tick();
+    CHECK(!scene.HasMerge());
+    CHECK(paint.calls > 0);
+    paint.calls = 0;
+    merge.Tick();
+    CHECK(paint.calls == 0);
+    CHECK(editor.EditorErrors() == 0 && editor.EditorWarnings() == 0);
 }
 
 // 닫기 직전 처리: 위 layer를 숨긴 Transaction의 병합 쓰기(경계 상자)가 그 Transaction에 들어

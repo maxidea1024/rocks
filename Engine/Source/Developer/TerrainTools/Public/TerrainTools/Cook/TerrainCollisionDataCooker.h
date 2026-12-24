@@ -12,8 +12,8 @@ namespace rocks {
 //   재질에서 다시 만든다(TerrainCollisionBuild::RebuildMaterials). 물리 재질을 고친 뒤 레벨을 다시
 //   저장하지 않아도 새 값이 나간다.
 // - 충돌 데이터 없이 저장한 component는 Error이고 레벨 쿠킹이 실패한다.
-// - 물리 재질을 읽지 못하면 에디터와 같이 엔진 기본 재질로 두고 Warning을 남긴다. layer info를
-//   읽지 못하면 실패한다.
+// - 물리 재질 에셋이 없거나 물리 재질이 아니면 에디터와 같이 엔진 기본 재질로 두고 Warning을
+//   남긴다. 있는 물리 재질이나 layer info를 읽지 못하면 실패한다.
 // - 그래픽 backend가 없는 profile(전용 서버)이고 주인 proxy의 stripPhysicsWhenCookedServer가 켜져
 //   있으면 행을 내지 않는다.
 //
@@ -40,8 +40,8 @@ public:
                                    const LevelComponentCookInput& input) const noexcept override;
 
     // 오류: 충돌 데이터 없이 저장함 NotReady, 읽을 에셋이 있는데 context.dependencies가 null
-    // NotReady, 저장된 byte 손상 CorruptData, 새 판 Unsupported, layer info를 읽지 못함, 형상
-    // 만들기 실패, 할당 실패.
+    // NotReady, 저장된 byte 손상 CorruptData, 새 판 Unsupported, 있는 물리 재질이나 layer
+    // info를 읽지 못함(물리 값이 잘못됐으면 CorruptData), 형상 만들기 실패, 할당 실패.
     Result<void> CookComponent(CookContext& context, const LevelComponentCookInput& input,
                                Array<uint8>& out) const noexcept override;
 

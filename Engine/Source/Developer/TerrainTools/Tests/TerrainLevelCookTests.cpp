@@ -258,10 +258,18 @@ struct LevelCookProject {
             return assigned;
         }
 
-        String backend(env.allocator);
-        if (!server && (!backend.TryAssign("Vulkan") ||
-                        !profile.graphicsBackends.TryPushBack(Move(backend)))) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        if (!server) {
+            // 쿠킹 manifest는 backend마다 셰이더 형식 목록을 요구한다.
+            String backend(env.allocator);
+            String key(env.allocator);
+            ShaderFormatList list(env.allocator);
+            if (!backend.TryAssign("Vulkan") || !key.TryAssign("Vulkan") ||
+                !list.formats.TryEmplaceBack(env.allocator) ||
+                !list.formats[0].TryAssign("VULKAN_SM5") ||
+                !profile.graphicsBackends.TryPushBack(Move(backend)) ||
+                !profile.shaderFormats.Insert(Move(key), Move(list))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
         }
 
         CookRootLock cookLock;

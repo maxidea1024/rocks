@@ -310,3 +310,8 @@
   - 리뷰 반영: 서버 profile도 병합이 남은 저장을 거부한다. 읽지 못한 물리 재질을 엔진 기본 재질로 덮어 너겟에 남기지 않는다. 레벨을 연 뒤에 등록된 지형의 남은 병합도 처리한다. 예약하지 못한 병합은 다음 병합이 함께 한다. 없는 layer info의 Warning이 충돌 쿠킹의 실패를 알린다.
   - 남은 것: 쿠킹한 지형 레벨을 게임 실행 파일에서 띄우기.
   - 시험 `TerrainTools_LevelCookLoadsInAGame`, `TerrainTools_LevelCookStripsServerCollision`, 넓힌 `TerrainTools_CookedComponentRefusals`, `TerrainTools_CookedCollisionRefusals`, `TerrainTools_WorldMergeRequests`, `Terrain_NativeEditDataKeepsPendingMerge`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 211(2026-12-24): TN12a4 첫 부분의 리뷰 반영.
+  - 편집 소스에 남은 병합을 처리한 지형은 재저장 목록에 든다. 그러지 않으면 디스크에는 남은 병합이 그대로여서 쿠킹이 계속 거부한다. 처리하지 못하고 예약도 못한 종류는 편집 소스에 되돌린다(5.4절).
+  - 충돌 쿠킹은 색인에 없는 물리 재질만 "없는 에셋"으로 본다. 있는 물리 재질이 의존을 찾지 못하거나 물리에 넣을 수 없는 값을 가지면 실패한다.
+  - 시험이 쓰던 profile에 셰이더 형식 목록이 없던 것과, 공유 속성 시험의 필드 수를 고쳤다.
+  - 새 시험 `ProductCookProcessors_RegistersTerrainLevelCookers`, `TerrainEditor_MergeRestoredAfterOpen`, 넓힌 `TerrainTools_CookedCollisionRefusals`, `TerrainTools_WorldMergeRequests`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

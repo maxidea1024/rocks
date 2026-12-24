@@ -60,14 +60,15 @@ bool TerrainWorldHasVertex(const TerrainInfo& info, int32 x, int32 y) noexcept {
     return false;
 }
 
-// 처리하지 못한 예약을 되돌린다(실패는 Error 로그 — 예약을 잃는다). 칸 테이블에서 이미 빠진
-// component(World API 밖 파괴 — 정리가 Warning을 남겼다)의 예약은 처리할 곳이 없어 버린다.
-void TerrainWorldRequestAgain(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
+// 처리하지 못한 예약을 되돌린다. 되돌리지 못하면 Error 로그를 남기고 false다(부르는 쪽이 남은
+// 종류를 다른 곳에 두지 않으면 예약을 잃는다). 칸 테이블에서 이미 빠진 component(World API 밖
+// 파괴 — 정리가 Warning을 남겼다)의 예약은 처리할 곳이 없어 버리고 true다.
+bool TerrainWorldRequestAgain(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
                               ObjectHandle component, TerrainMergeKind kind) noexcept {
     if (!component.IsNull()) {
         const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
         if (info != nullptr && !info->ComponentKey(component).HasValue()) {
-            return;
+            return true;
         }
     }
 
@@ -75,10 +76,28 @@ void TerrainWorldRequestAgain(TerrainWorldSubsystem& subsystem, const Guid& terr
                                         : subsystem.RequestMerge(terrainGuid, component, kind);
     if (!requested) {
         Log::Error(LogTerrainTools,
-                   "Terrain {Terrain} merge request (component slot {Slot}, kind {Kind}) was "
-                   "lost: {Error}",
+                   "Terrain {Terrain} merge request (component slot {Slot}, kind {Kind}) could "
+                   "not be put back: {Error}",
                    terrainGuid, component.slot, static_cast<uint32>(kind),
                    ErrorCodeName(requested.Error()));
+    }
+
+    return requested.IsOk();
+}
+
+// 저장된 남은 병합을 꺼낸 component의 proxy를 재저장 목록에 넣는다. 병합한 결과가 저장되지 않으면
+// 디스크에는 남은 병합이 그대로여서 쿠킹이 계속 거부한다. 실패는 Warning이고 병합은 계속한다.
+void TerrainWorldNotePendingTaken(World& world, TerrainWorldSubsystem& subsystem,
+                                  const Guid& terrainGuid, ObjectHandle component) noexcept {
+    auto owner = world.With<TerrainComponent>(
+        component, [](TerrainComponent& value) noexcept { return value.GetOwner(); });
+    auto noted = owner ? subsystem.NoteProxyModified(terrainGuid, owner.Value())
+                       : Result<void>::Failure(owner.Error());
+    if (!noted) {
+        Log::Warning(LogTerrainTools,
+                     "Terrain {Terrain} finishes a saved merge of component slot {Slot}, but its "
+                     "actor could not be marked for saving: {Error}",
+                     terrainGuid, component.slot, ErrorCodeName(noted.Error()));
     }
 }
 
@@ -86,11 +105,11 @@ void TerrainWorldRequestAgain(TerrainWorldSubsystem& subsystem, const Guid& terr
 void TerrainWorldRestoreBatch(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
                               const TerrainMergeBatch& batch) noexcept {
     if (batch.full != TerrainMergeKind::None) {
-        TerrainWorldRequestAgain(subsystem, terrainGuid, ObjectHandle{}, batch.full);
+        (void)TerrainWorldRequestAgain(subsystem, terrainGuid, ObjectHandle{}, batch.full);
     }
 
     for (const TerrainMergeRequest& request : batch.components) {
-        TerrainWorldRequestAgain(subsystem, terrainGuid, request.component, request.kind);
+        (void)TerrainWorldRequestAgain(subsystem, terrainGuid, request.component, request.kind);
     }
 }
 
@@ -601,8 +620,13 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
     // 끝낸 종류는 아래에서 예약으로 되돌아간다.
     for (usize index = 0; index < state.entries.Size(); ++index) {
         TerrainMergeKind& pending = edit.EditData(index).merged.pending;
+        if (pending == TerrainMergeKind::None) {
+            continue;
+        }
+
         state.entries[index].requested = state.entries[index].requested | pending;
         pending = TerrainMergeKind::None;
+        TerrainWorldNotePendingTaken(world, *subsystem, terrainGuid, edit.ComponentAt(index));
     }
 
     TerrainWorldMergeHeights(state);
@@ -661,8 +685,12 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
             remaining = remaining | TerrainMergeKind::Collision;
         }
 
-        if (remaining != TerrainMergeKind::None) {
-            TerrainWorldRequestAgain(*subsystem, terrainGuid, edit.ComponentAt(index), remaining);
+        if (remaining != TerrainMergeKind::None &&
+            !TerrainWorldRequestAgain(*subsystem, terrainGuid, edit.ComponentAt(index),
+                                      remaining)) {
+            // 예약하지 못한 종류는 편집 소스에 남긴다. 다음 저장에 적히고 다음 처리가 다시 한다.
+            TerrainMergeKind& pending = edit.EditData(index).merged.pending;
+            pending = pending | remaining;
         }
     }
 

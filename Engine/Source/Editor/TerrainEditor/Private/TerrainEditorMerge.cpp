@@ -1353,8 +1353,6 @@ void TerrainEditorMerge::CheckOpenedTerrains() noexcept {
         return;
     }
 
-    // 저장된 남은 병합은 아래 검사가 처리한다.
-    restoredSerial_ = subsystem->RestoredMergeSerial();
     // 묶음 열기가 색인을 정리할 수 있으므로(PruneGone) GUID를 먼저 모은다.
     Array<Guid> terrains(TerrainAllocator());
     for (usize index = 0; index < subsystem->InfoCount(); ++index) {
@@ -1366,6 +1364,8 @@ void TerrainEditorMerge::CheckOpenedTerrains() noexcept {
         }
     }
 
+    // 저장된 남은 병합은 아래 검사가 처리한다. 위에서 돌아갔으면 다음 Tick이 처리한다.
+    restoredSerial_ = subsystem->RestoredMergeSerial();
     bool reconciled = false;
     for (const Guid& guid : terrains) {
         if (CheckOpenedTerrain(*subsystem, guid)) {
