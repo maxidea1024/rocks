@@ -70,6 +70,8 @@ struct RadiaCaptureBudget {
     uint64 refreshTexels = 0;
     // 고해상도 페이지를 이만큼의 프레임 동안 쓰지 않으면 버린다(1 이상).
     uint32 keepUnusedFrames = 256;
+    // 새 고해상도 페이지의 자리를 비우려고, 이만큼 쓰지 않은 고해상도 페이지를 버린다.
+    uint32 reuseUnusedFrames = RadiaDetailEvictionAge;
 };
 
 // 카드 단계 하나의 가상 페이지다.
@@ -186,6 +188,11 @@ public:
         return cards_[card].acceptedLevel;
     }
 
+    // 카드의 축마다 낮추는 단계 수다.
+    RadiaCardLevelBias LevelBias(uint32 card) const noexcept {
+        return cards_[card].bias;
+    }
+
     // level은 RadiaMinCardLevel–RadiaMaxCardLevel이다.
     const RadiaResidentLevel& Level(uint32 card, uint32 level) const noexcept {
         return cards_[card].levels[level - RadiaMinCardLevel];
@@ -263,7 +270,8 @@ private:
     }
 
     Result<void> ProcessBase(const RadiaPageRequest& request, uint64 frame) noexcept;
-    Result<void> ProcessDetail(const RadiaPageRequest& request, uint64 frame) noexcept;
+    Result<void> ProcessDetail(const RadiaPageRequest& request, uint32 evictionAge,
+                               uint64 frame) noexcept;
     // 다시 찍는다. 임시 캡처 atlas에 자리가 없으면 거짓이다.
     Result<bool> Recapture(uint32 page, uint64 frame) noexcept;
     Result<void> EnsureLevel(uint32 card, uint32 level) noexcept;

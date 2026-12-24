@@ -68,6 +68,22 @@ struct RadiaLightingSettings {
     bool operator==(const RadiaLightingSettings&) const noexcept = default;
 };
 
+// surface cache 되먹임의 설정이다(Docs/Design/Renderer 37.5l절 5 —
+// r.LumenScene.SurfaceCache.Feedback.*).
+struct RadiaFeedbackSettings {
+    // 화면이 읽은 카드의 고해상도 페이지를 요청한다(Feedback). 끄면 늘 있는 거친 페이지만 남는다.
+    bool enabled = true;
+    // 화면 타일 한 변의 픽셀 수다(TileSize — 2의 거듭제곱으로 올린다). 타일마다 프레임마다 한 번
+    // 적는다.
+    uint32 tileSize = 16;
+    // 원하는 단계에 더한다(ResLevelBias). 크면 더 고운 페이지를 부른다.
+    float levelBias = -0.5f;
+    // 이보다 많은 타일이 원한 페이지만 요청한다(MinPageHits).
+    uint32 minPageHits = 16;
+
+    bool operator==(const RadiaFeedbackSettings&) const noexcept = default;
+};
+
 // surface cache 간접광의 설정이다(Docs/Design/Renderer 37.5k절 5, 괄호는 r.LumenScene.Radiosity.*).
 struct RadiaRadiositySettings {
     // 표면이 서로 비추는 빛을 더한다(r.LumenScene.Radiosity). 끄면 직접광과 자체 발광만 남는다.
@@ -152,6 +168,7 @@ struct RadiaSettings {
     RadiaVisualizeSettings visualize{};
     RadiaLightingSettings lighting{};
     RadiaRadiositySettings radiosity{};
+    RadiaFeedbackSettings feedback{};
 
     bool operator==(const RadiaSettings&) const noexcept = default;
 };

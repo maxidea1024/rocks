@@ -712,6 +712,7 @@ void RendererGpu::CollectSceneReadbacks(graphics::Device& device, RenderSceneId 
     }
 
     CollectLightGridFeedback(device, *buffers);
+    CollectRadiaFeedback(device, *buffers, scene);
     for (ExposureReadbackState& state : buffers->exposureReadbacks) {
         const ExposureReadbackCollect collected = CollectExposureReadbacks(
             state.ring,
@@ -2278,6 +2279,7 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.exposureReadbacks.Clear();
     ReleaseLightGridFeedback(device, scene, retired);
+    ReleaseRadiaFeedback(device, scene, retired);
     for (const TemporalHistoryEntry& entry : scene.latestTemporal) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -6156,6 +6158,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 안이라 지금은 기록 중이 아니다).
     UpdateExposureReadbacks(device, handles, buffers, frameViews, retired);
     RequestLightGridFeedback(device, handles, buffers, retired);
+    RequestRadiaFeedback(device, handles, buffers, retired);
     // 반투명 조명 볼륨 history(52.5절 TLV1)는 이번 프레임에 없는 view의 것을 놓는다(다른 view
     // 이력과 같은 규칙).
     for (usize index = buffers.translucencyLightingVolumeViews.Size(); index > 0; --index) {

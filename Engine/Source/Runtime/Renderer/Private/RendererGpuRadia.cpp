@@ -86,6 +86,12 @@ Result<void> RendererGpu::AddRadiaVisualization(const SceneGpuFrame& frame, Rend
         return Result<void>::Success();
     }
 
+    auto feedback = RadiaFeedbackFor(frame, scene, view.id);
+    if (!feedback) {
+        return Result<void>::Failure(feedback.Error());
+    }
+
+    inputs.feedback = feedback.Value();
     inputs.mode = view.radiaVisualization;
     inputs.settings = radia.Settings();
     inputs.frameNumber = frame.number;

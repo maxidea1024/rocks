@@ -135,7 +135,7 @@ Result<void> RadiaSurfaceCache::Process(uint64 frame, Span<const RadiaPageReques
 
     // 고해상도 페이지는 늘 있어야 하는 페이지 뒤다.
     for (const RadiaPageRequest& request : detailRequests_) {
-        if (auto processed = ProcessDetail(request, frame); !processed) {
+        if (auto processed = ProcessDetail(request, budget.reuseUnusedFrames, frame); !processed) {
             return processed;
         }
     }
@@ -284,7 +284,7 @@ Result<void> RadiaSurfaceCache::ProcessBase(const RadiaPageRequest& request,
     return TouchCard(request.card);
 }
 
-Result<void> RadiaSurfaceCache::ProcessDetail(const RadiaPageRequest& request,
+Result<void> RadiaSurfaceCache::ProcessDetail(const RadiaPageRequest& request, uint32 evictionAge,
                                               uint64 frame) noexcept {
     Card& card = cards_[request.card];
     const RadiaCardLevel layout = RadiaCardLevelOf(request.level, card.bias);
@@ -299,7 +299,7 @@ Result<void> RadiaSurfaceCache::ProcessDetail(const RadiaPageRequest& request,
     }
 
     while (!atlas_.HasSpace(layout, true)) {
-        auto evicted = EvictOldest(RadiaDetailEvictionAge, frame);
+        auto evicted = EvictOldest(evictionAge, frame);
         if (!evicted) {
             return Result<void>::Failure(evicted.Error());
         }

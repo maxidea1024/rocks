@@ -99,14 +99,19 @@ struct alignas(16) RadiaVisualizeSceneParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         radiaVisualizeOutput;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        radiaFeedbackTarget;
 };
 
-// 그 dispatch별 상수다(48 byte — 뜻은 Radia/RadiaVisualizeScene.rsf).
+// 그 dispatch별 상수다(80 byte — 뜻은 Radia/RadiaVisualizeScene.rsf).
 ROCKS_SHADER_PARAMETERS(Name = "RadiaVisualizeSceneRoot", RootConstants)
 struct alignas(16) RadiaVisualizeSceneConstants {
     shader::ShaderUint4 visualizeControl;
     shader::ShaderUint4 visualizeOptions;
     shader::ShaderFloat4 visualizeTrace;
+    shader::ShaderUint4 visualizeFeedback;
+    shader::ShaderFloat4 visualizeFeedbackScale;
 };
 
 } // namespace rocks::render

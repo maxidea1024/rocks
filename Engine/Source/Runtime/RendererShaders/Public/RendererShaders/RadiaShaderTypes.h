@@ -110,5 +110,6 @@ inline constexpr char RadiosityGreenTargetName[] = "radiosityGreenTarget";
 inline constexpr char RadiosityBlueTargetName[] = "radiosityBlueTarget";
 inline constexpr char RadiaIndirectUpdateTargetName[] = "radiaIndirectUpdateTarget";
 inline constexpr char RadiaVisualizeOutputName[] = "radiaVisualizeOutput";
+inline constexpr char RadiaFeedbackTargetName[] = "radiaFeedbackTarget";
 
 } // namespace rocks::render

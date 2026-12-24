@@ -269,6 +269,20 @@ constexpr uint32 RadiosityStepCount =
 constexpr uint32 RadiosityFirstFrame =
     RadiaLightingWarmupFrames + RadiaLightingStepCount + RadiosityWarmupFrames;
 
+// 되먹임의 readback(몇 프레임)과 캡처가 끝나고도 남는 수다.
+constexpr uint32 FeedbackWarmupFrames = 16;
+
+// 고해상도 페이지를 읽어 견줄 프레임들이다. 값은 거친 페이지일 때와 같아야 한다.
+constexpr RadiaLightingSceneStep FeedbackSteps[] = {
+    {RadiaVisualization::Albedo, true, true, false, true, true},
+    {RadiaVisualization::Normals, true, true, false, true, true},
+    {RadiaVisualization::DirectLighting, true, true, false, true, true},
+    {RadiaVisualization::SurfaceCache, true, true, false, true, true}};
+constexpr uint32 FeedbackStepCount =
+    static_cast<uint32>(sizeof(FeedbackSteps) / sizeof(FeedbackSteps[0]));
+constexpr uint32 FeedbackFirstFrame =
+    RadiosityFirstFrame + RadiosityStepCount + FeedbackWarmupFrames;
+
 // 간접광을 견주는 화소의 간격과, 화소마다 쏘는 경로 수, 직접광을 빼고 튕기는 횟수다.
 constexpr uint32 RadiosityPixelStep = 8;
 constexpr uint32 RadiosityPaths = 256;
@@ -460,12 +474,16 @@ void CheckRadiosity(const RadiaLightingSceneStep& step, const Array<uint8>& imag
 } // namespace
 
 uint32 RadiaLightingSceneFrames() noexcept {
-    return RadiosityFirstFrame + RadiosityStepCount;
+    return FeedbackFirstFrame + FeedbackStepCount;
 }
 
 RadiaLightingSceneStep RadiaLightingSceneStepOf(uint32 frame) noexcept {
-    if (frame >= RadiosityFirstFrame) {
-        return RadiositySteps[math::Min(frame - RadiosityFirstFrame, RadiosityStepCount - 1)];
+    if (frame >= FeedbackFirstFrame) {
+        return FeedbackSteps[math::Min(frame - FeedbackFirstFrame, FeedbackStepCount - 1)];
+    }
+
+    if (frame >= RadiosityFirstFrame && frame < RadiosityFirstFrame + RadiosityStepCount) {
+        return RadiositySteps[frame - RadiosityFirstFrame];
     }
 
     if (frame >= RadiaLightingWarmupFrames &&
@@ -475,7 +493,9 @@ RadiaLightingSceneStep RadiaLightingSceneStepOf(uint32 frame) noexcept {
 
     RadiaLightingSceneStep step;
     step.compares = false;
-    step.radiosity = frame >= RadiaLightingWarmupFrames;
+    step.feedback = frame >= RadiosityFirstFrame;
+    step.meshTraces = step.feedback;
+    step.radiosity = frame >= RadiaLightingWarmupFrames && !step.feedback;
     return step;
 }
 
@@ -527,6 +547,10 @@ RadiaLightingSceneSettings(const RadiaLightingSceneStep& step) noexcept {
     settings.radia.lighting.meshDistanceFields = step.meshShadows;
     settings.radia.radiosity.enabled = step.radiosity;
     settings.radia.radiosity.maxFrames = RadiosityTestFrames;
+    // 화소마다 적고, 거친 페이지보다 고운 단계를 원하게 한다.
+    settings.radia.feedback.enabled = step.feedback;
+    settings.radia.feedback.tileSize = 1;
+    settings.radia.feedback.levelBias = 2.0f;
     settings.radia.visualize.meshTraceDistance = step.meshTraces ? 100000.0f : 0.0f;
     return settings;
 }
@@ -590,11 +614,12 @@ void CheckRadiaLightingScene(const RadiaLightingSceneStep& step, const Array<uin
     }
 
     const uint32 total = compared[0] + compared[1] + compared[2];
-    printf("    scene RL %s, %s traces, %s shadows: %u surface pixels, compared %u floor, %u wall "
-           "and %u box (%u in shadow), wrong %u, worst %.2f of the tolerance, unread %u\n",
-           StepName(step.mode), step.meshTraces ? "mesh" : "global",
-           step.meshShadows ? "mesh" : "global", surface, compared[0], compared[1], compared[2],
-           shadowed, wrong, worst, unread);
+    printf(
+        "    scene RL %s, %s traces, %s shadows%s: %u surface pixels, compared %u floor, %u wall "
+        "and %u box (%u in shadow), wrong %u, worst %.2f of the tolerance, unread %u\n",
+        StepName(step.mode), step.meshTraces ? "mesh" : "global",
+        step.meshShadows ? "mesh" : "global", step.feedback ? ", feedback" : "", surface,
+        compared[0], compared[1], compared[2], shadowed, wrong, worst, unread);
     check(compared[0] > 200 && compared[1] > 50 && compared[2] > 20,
           "scene RL compares every object");
     check(!shaded || shadowed > 20, "scene RL sees the shadow of the box");

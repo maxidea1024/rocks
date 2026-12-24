@@ -47,6 +47,9 @@ struct RadiaSurfaceSum {
     // 무게가 가장 큰 카드의 페이지와 그 무게다.
     uint cardPage;
     float cardPageWeight;
+    // 그 카드의 번호와, 카드 평면의 자리([0, 1])다.
+    uint card;
+    float2 cardUv;
 };
 
 RadiaSurfaceSum MakeRadiaSurfaceSum() {
@@ -56,6 +59,8 @@ RadiaSurfaceSum MakeRadiaSurfaceSum() {
     sum.hasCards = false;
     sum.cardPage = 0u;
     sum.cardPageWeight = 0.0;
+    sum.card = 0u;
+    sum.cardUv = float2(0.0, 0.0);
     return sum;
 }
 
@@ -128,6 +133,8 @@ void AddRadiaCard(inout RadiaSurfaceSum sum, RadiaCardData card, uint cardIndex,
             if (found > sum.cardPageWeight) {
                 sum.cardPageWeight = found;
                 sum.cardPage = location.cardPage;
+                sum.card = cardIndex;
+                sum.cardUv = RadiaCardUv(card, position.xy);
             }
         }
     }

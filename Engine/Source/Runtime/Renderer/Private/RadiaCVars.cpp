@@ -213,6 +213,31 @@ constinit CVar<bool> RadiosityVar =
         .Help("Add the light surfaces bounce onto each other to the surface cache (UE "
               "r.LumenScene.Radiosity).");
 
+constinit CVar<bool> FeedbackVar =
+    cvar::Var("render.radia.feedback", Defaults.feedback.enabled)
+        .Help("Ask for high resolution surface cache pages where the screen reads them (UE "
+              "r.LumenScene.SurfaceCache.Feedback).");
+
+constinit CVar<int32> FeedbackTileSizeVar =
+    cvar::Var("render.radia.feedback.tile_size", static_cast<int32>(Defaults.feedback.tileSize))
+        .Help("Pixels along one side of the screen tile that reports one surface cache read per "
+              "frame, rounded up to a power of two (UE "
+              "r.LumenScene.SurfaceCache.Feedback.TileSize).")
+        .Range(1, 256);
+
+constinit CVar<float> FeedbackLevelBiasVar =
+    cvar::Var("render.radia.feedback.level_bias", Defaults.feedback.levelBias)
+        .Help("Added to the resolution level the screen asks for; each step doubles the resolution "
+              "(UE r.LumenScene.SurfaceCache.Feedback.ResLevelBias).")
+        .Range(-8.0f, 8.0f);
+
+constinit CVar<int32> FeedbackMinPageHitsVar =
+    cvar::Var("render.radia.feedback.min_page_hits",
+              static_cast<int32>(Defaults.feedback.minPageHits))
+        .Help("A page is requested when more screen tiles than this ask for it in one frame (UE "
+              "r.LumenScene.SurfaceCache.Feedback.MinPageHits).")
+        .Range(0, 65535);
+
 constinit CVar<float> RadiosityUpdateFactorVar =
     cvar::Var("render.radia.radiosity.update_factor", Defaults.radiosity.updateFactor)
         .Help("How many times smaller than the surface cache atlas the area whose bounced light is "
@@ -341,7 +366,8 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         cvars::RadiosityPlaneWeightingVar, cvars::RadiosityPlaneWeightingScaleVar,
         cvars::RadiosityMaxRayIntensityVar, cvars::RadiositySurfaceBiasVar,
         cvars::RadiosityMinTraceDistanceVar, cvars::RadiosityTemporalVar,
-        cvars::RadiosityMaxFramesVar, cvars::RadiosityFixedJitterVar,
+        cvars::RadiosityMaxFramesVar, cvars::RadiosityFixedJitterVar, cvars::FeedbackVar,
+        cvars::FeedbackTileSizeVar, cvars::FeedbackLevelBiasVar, cvars::FeedbackMinPageHitsVar,
         cvars::VisualizeCardDistanceVar, cvars::VisualizeCardIndexVar,
         cvars::VisualizeCardDirectionVar, cvars::VisualizeMeshTraceDistanceVar,
         cvars::VisualizeFinestPagesVar);
@@ -385,6 +411,10 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.lighting.updateAll = cvars::LightingUpdateAllVar.Get();
     settings.lighting.maxTraceDistance = cvars::MaxTraceDistanceVar.Get();
     settings.radiosity.enabled = cvars::RadiosityVar.Get();
+    settings.feedback.enabled = cvars::FeedbackVar.Get();
+    settings.feedback.tileSize = static_cast<uint32>(cvars::FeedbackTileSizeVar.Get());
+    settings.feedback.levelBias = cvars::FeedbackLevelBiasVar.Get();
+    settings.feedback.minPageHits = static_cast<uint32>(cvars::FeedbackMinPageHitsVar.Get());
     settings.radiosity.updateFactor = cvars::RadiosityUpdateFactorVar.Get();
     settings.radiosity.probeSpacing = static_cast<uint32>(cvars::RadiosityProbeSpacingVar.Get());
     settings.radiosity.probeResolution =

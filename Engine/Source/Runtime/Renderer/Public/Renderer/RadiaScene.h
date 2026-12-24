@@ -14,6 +14,7 @@
 #include <Renderer/ElementRangeAllocator.h>
 #include <Renderer/RadiaSettings.h>
 #include <Renderer/RadiaSurfaceCache.h>
+#include <Renderer/RadiaSurfaceFeedback.h>
 
 namespace rocks::render {
 
@@ -110,6 +111,10 @@ public:
     Result<void> Update(const RenderScene& scene, const RadiaMeshCardTable& meshes,
                         const RadiaSceneInput& input) noexcept;
 
+    // 화면이 읽은 카드 자리의 판이다(37.5l절). 다음 Update가 한 번 쓴다. 다시 넣으면 앞의 것을
+    // 바꾼다. 오류: 할당 실패(되먹임이 없는 것으로 본다).
+    Result<void> SetFeedback(Span<const uint8> board) noexcept;
+
     // 카드를 모두 놓는다. 다음 Update가 전체를 다시 훑는다.
     void Clear() noexcept;
 
@@ -202,6 +207,7 @@ private:
     struct LevelRequest {
         uint32 card = 0;
         uint32 level = 0;
+        uint32 page = RadiaAllPages;
         uint32 bin = 0;
     };
 
@@ -220,7 +226,15 @@ private:
     Result<void> SelectLevels(const RadiaSceneInput& input, const FrameValues& values) noexcept;
     Result<void> SelectCardLevel(uint32 card, const RadiaMeshCards& owner,
                                  const RadiaSceneInput& input, const FrameValues& values) noexcept;
+    // 화면이 원한 고해상도 페이지다: 있으면 썼다고 적고 없으면 요청한다.
+    Result<void> SelectDetailPages(const RadiaSceneInput& input) noexcept;
     Result<void> BuildRequests(uint32 limit) noexcept;
+    // 메시 카드의 축으로 옮긴 view 위치(localViews_)를 채운다.
+    Result<void> FillLocalViews(const RadiaMeshCards& owner, const RadiaSceneInput& input) noexcept;
+    // localViews_에서 카드의 상자까지의 가장 가까운 거리다.
+    double DistanceToCard(const RadiaCard& card) const noexcept;
+    // distance는 급한 순서를 정하는 거리(cm)다.
+    Result<void> AddRequest(uint32 card, uint32 level, uint32 page, double distance) noexcept;
 
     Array<Group> groups_;
     Array<uint32> groupOfRow_;
@@ -236,6 +250,8 @@ private:
     Array<RadiaPageRequest> requests_;
     // 카드 공간으로 옮긴 view 위치다.
     Array<Vec3d> localViews_;
+    Array<uint8> feedback_;
+    RadiaFeedbackPages feedbackPages_;
     uint32 binCounts_[DistanceBins] = {};
     Allocator* allocator_;
     uint64 appliedCount_ = 0;

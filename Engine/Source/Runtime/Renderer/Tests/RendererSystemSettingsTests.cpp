@@ -248,6 +248,10 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.radiosity.temporal", "0"));
     REQUIRE(Assign(context, "render.radia.radiosity.max_frames", "8"));
     REQUIRE(Assign(context, "render.radia.radiosity.fixed_jitter", "1"));
+    REQUIRE(Assign(context, "render.radia.feedback", "0"));
+    REQUIRE(Assign(context, "render.radia.feedback.tile_size", "8"));
+    REQUIRE(Assign(context, "render.radia.feedback.level_bias", "0.5"));
+    REQUIRE(Assign(context, "render.radia.feedback.min_page_hits", "4"));
     REQUIRE(Assign(context, "render.radia.visualize.card_distance", "750"));
     REQUIRE(Assign(context, "render.radia.visualize.card_index", "4"));
     REQUIRE(Assign(context, "render.radia.visualize.card_direction", "2"));
@@ -340,6 +344,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
                                                    64,    4.0f, -1.0f, true,  5000.0f};
     radia.radiosity = render::RadiaRadiositySettings{false, 16.0f, 2,    8,     2, false, 50.0f,
                                                      10.0f, 3.0f,  6.0f, false, 8, 1};
+    radia.feedback = render::RadiaFeedbackSettings{false, 8, 0.5f, 4};
     CHECK(system.radia == radia);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 

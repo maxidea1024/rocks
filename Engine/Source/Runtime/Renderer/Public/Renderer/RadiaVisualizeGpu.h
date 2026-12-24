@@ -18,6 +18,7 @@
 #include <Renderer/RadiaLightingGpu.h>
 #include <Renderer/RadiaSceneGpu.h>
 #include <Renderer/RadiaSettings.h>
+#include <Renderer/RadiaSurfaceFeedback.h>
 #include <Renderer/RadiaSurfaceGpu.h>
 
 // surface cache 시각화다(Docs/Design/Renderer 37.5j절 5, UE LumenVisualize). 픽셀마다 카메라 광선을
@@ -52,6 +53,8 @@ struct RadiaVisualizeInputs {
     RadiaSceneBinding scene{};
     RadiaSurfaceBinding surface{};
     RadiaLightingBinding lighting{};
+    // 읽은 카드의 자리를 적는 판이다(37.5l절).
+    RadiaFeedbackBinding feedback{};
     // 지금 프레임 번호다(SceneGpuFrame::number).
     uint64 frameNumber = 0;
     // View, Scene, SkyLight가 묶여 있어야 한다. 기록 때 복사한다.

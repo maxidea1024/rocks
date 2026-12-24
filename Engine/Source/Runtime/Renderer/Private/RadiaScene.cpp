@@ -132,6 +132,11 @@ RadiaCaptureBudget BudgetOf(const RadiaSettings& settings, uint32 captures,
     RadiaCaptureBudget budget;
     budget.captures = captures;
     budget.keepUnusedFrames = math::Max(settings.keepUnusedFrames, 1u);
+    // 되먹임이 타일의 모든 픽셀을 한 번씩 지나는 프레임 수다.
+    if (const uint32 side = RadiaFeedbackTileSizeOf(settings); side != 0) {
+        budget.reuseUnusedFrames = side * side;
+    }
+
     const double fraction = math::Clamp(static_cast<double>(settings.refreshFraction), 0.0, 1.0);
     budget.refreshPages = 0;
     if (fraction > 0.0 && captures > 0) {
@@ -160,7 +165,8 @@ RadiaScene::RadiaScene(Allocator& allocator) noexcept
     : groups_(allocator), groupOfRow_(allocator), meshCards_(allocator), cards_(allocator),
       cardRanges_(allocator, RadiaMaxCards), cache_(allocator), dirtyMeshCards_(allocator),
       placements_(allocator), removals_(allocator), levelRequests_(allocator), requests_(allocator),
-      localViews_(allocator), allocator_(&allocator) {
+      localViews_(allocator), feedback_(allocator), feedbackPages_(allocator),
+      allocator_(&allocator) {
 }
 
 void RadiaScene::Clear() noexcept {
@@ -174,6 +180,11 @@ void RadiaScene::Clear() noexcept {
     dirtyMeshCards_.Clear();
     ++resetCount_;
     synced_ = false;
+}
+
+Result<void> RadiaScene::SetFeedback(Span<const uint8> board) noexcept {
+    feedback_.Clear();
+    return feedback_.TryAppend(board);
 }
 
 void RadiaScene::MarkUploaded() noexcept {
@@ -195,7 +206,9 @@ Result<void> RadiaScene::Update(const RenderScene& scene, const RadiaMeshCardTab
     }
 
     synced_ = follows;
-    if (auto refreshed = Refresh(scene, meshes, input); !refreshed) {
+    Result<void> refreshed = Refresh(scene, meshes, input);
+    feedback_.Clear();
+    if (!refreshed) {
         Clear();
         return refreshed;
     }
@@ -612,15 +625,8 @@ Result<void> RadiaScene::SelectLevels(const RadiaSceneInput& input,
         }
 
         const RadiaMeshCards& owner = meshCards_[group.meshCards];
-        localViews_.Clear();
-        for (const RadiaSceneView& view : input.views) {
-            const Vec3d offset = view.origin - owner.origin;
-            if (auto pushed = localViews_.TryPushBack(Vec3d(Dot(offset, owner.axes[0]),
-                                                            Dot(offset, owner.axes[1]),
-                                                            Dot(offset, owner.axes[2])));
-                !pushed) {
-                return pushed;
-            }
+        if (auto filled = FillLocalViews(owner, input); !filled) {
+            return filled;
         }
 
         for (uint32 number = 0; number < owner.cardCount; ++number) {
@@ -631,13 +637,30 @@ Result<void> RadiaScene::SelectLevels(const RadiaSceneInput& input,
         }
     }
 
+    if (auto selected = SelectDetailPages(input); !selected) {
+        return selected;
+    }
+
     return BuildRequests(values.captures);
 }
 
-Result<void> RadiaScene::SelectCardLevel(uint32 index, const RadiaMeshCards& owner,
-                                         const RadiaSceneInput& input,
-                                         const FrameValues& values) noexcept {
-    const RadiaCard& card = cards_[index];
+Result<void> RadiaScene::FillLocalViews(const RadiaMeshCards& owner,
+                                        const RadiaSceneInput& input) noexcept {
+    localViews_.Clear();
+    for (const RadiaSceneView& view : input.views) {
+        const Vec3d offset = view.origin - owner.origin;
+        if (auto pushed = localViews_.TryPushBack(Vec3d(Dot(offset, owner.axes[0]),
+                                                        Dot(offset, owner.axes[1]),
+                                                        Dot(offset, owner.axes[2])));
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+double RadiaScene::DistanceToCard(const RadiaCard& card) const noexcept {
     // 카드 공간의 축마다 반 크기다.
     double halfExtent[3] = {};
     halfExtent[card.localAxisX / 2] = card.halfExtent.x;
@@ -651,7 +674,65 @@ Result<void> RadiaScene::SelectCardLevel(uint32 index, const RadiaMeshCards& own
                                            Vec3d(halfExtent[0], halfExtent[1], halfExtent[2])));
     }
 
-    const double viewDistance = math::Max(math::Sqrt(distanceSquared), RadiaMinCardDistance);
+    return math::Sqrt(distanceSquared);
+}
+
+Result<void> RadiaScene::AddRequest(uint32 card, uint32 level, uint32 page,
+                                    double distance) noexcept {
+    const double beyond = math::Clamp(distance - RadiaNearRequestDistance, 1.0, 2.0e9);
+    LevelRequest request;
+    request.card = card;
+    request.level = level;
+    request.page = page;
+    request.bin = math::Min(FloorLog2(static_cast<uint32>(beyond)), DistanceBins - 1);
+    ++binCounts_[request.bin];
+    return levelRequests_.TryPushBack(request);
+}
+
+Result<void> RadiaScene::SelectDetailPages(const RadiaSceneInput& input) noexcept {
+    if (feedback_.IsEmpty() || !input.settings.feedback.enabled) {
+        return Result<void>::Success();
+    }
+
+    if (auto counted = feedbackPages_.Count(feedback_.View(), cache_); !counted) {
+        return counted;
+    }
+
+    const double elements =
+        static_cast<double>(math::Max(feedback_.Size() / RadiaFeedbackElementBytes, usize{1}));
+    for (const RadiaFeedbackPage& wanted : feedbackPages_.Pages()) {
+        if (wanted.hits <= input.settings.feedback.minPageHits) {
+            continue;
+        }
+
+        const RadiaResidentLevel& resident = cache_.Level(wanted.card, wanted.level);
+        const uint32 page = resident.firstPage + wanted.page;
+        if (resident.pageCount != 0 && cache_.Page(page).mapped) {
+            cache_.Touch(page, input.frame);
+            continue;
+        }
+
+        const RadiaCard& card = cards_[wanted.card];
+        if (auto filled = FillLocalViews(meshCards_[card.meshCards], input); !filled) {
+            return filled;
+        }
+
+        // 거친 페이지의 요청보다 뒤이고, 많이 읽힌 것이 먼저다.
+        const double distance = DistanceToCard(card) + RadiaResizeDistance +
+                                RadiaResizeDistance * (1.0 - wanted.hits / elements);
+        if (auto added = AddRequest(wanted.card, wanted.level, wanted.page, distance); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RadiaScene::SelectCardLevel(uint32 index, const RadiaMeshCards& owner,
+                                         const RadiaSceneInput& input,
+                                         const FrameValues& values) noexcept {
+    const RadiaCard& card = cards_[index];
+    const double viewDistance = math::Max(DistanceToCard(card), RadiaMinCardDistance);
     const double largest = math::Max(card.halfExtent.x, card.halfExtent.y);
     double size = math::Min(values.densityScale * largest / viewDistance,
                             static_cast<double>(input.settings.maxTexelDensity) * largest);
@@ -663,26 +744,20 @@ Result<void> RadiaScene::SelectCardLevel(uint32 index, const RadiaMeshCards& own
         return cache_.BaseLevel(index) != 0 ? cache_.ReleasePages(index) : Result<void>::Success();
     }
 
-    LevelRequest request;
-    request.card = index;
-    request.level = math::Clamp(FloorLog2(snapped), RadiaMinCardLevel, RadiaMaxCardLevel);
+    const uint32 level = math::Clamp(FloorLog2(snapped), RadiaMinCardLevel, RadiaMaxCardLevel);
     const uint32 accepted = cache_.AcceptedLevel(index);
-    if (request.level == accepted) {
+    if (level == accepted) {
         return Result<void>::Success();
     }
 
     // 이미 보이는 카드의 작은 단계 차이는 늦춘다.
     double priority = viewDistance;
     if (cache_.BaseLevel(index) != 0) {
-        const uint32 difference =
-            request.level > accepted ? request.level - accepted : accepted - request.level;
+        const uint32 difference = level > accepted ? level - accepted : accepted - level;
         priority += (1.0 - math::Clamp((difference + 1.0) / 3.0, 0.0, 1.0)) * RadiaResizeDistance;
     }
 
-    const double beyond = math::Clamp(priority - RadiaNearRequestDistance, 1.0, 2.0e9);
-    request.bin = math::Min(FloorLog2(static_cast<uint32>(beyond)), DistanceBins - 1);
-    ++binCounts_[request.bin];
-    return levelRequests_.TryPushBack(request);
+    return AddRequest(index, level, RadiaAllPages, priority);
 }
 
 Result<void> RadiaScene::BuildRequests(uint32 limit) noexcept {
@@ -700,7 +775,7 @@ Result<void> RadiaScene::BuildRequests(uint32 limit) noexcept {
     for (const LevelRequest& request : levelRequests_) {
         const uint32 at = next[request.bin]++;
         if (at < count) {
-            requests_[at] = RadiaPageRequest{request.card, request.level, RadiaAllPages};
+            requests_[at] = RadiaPageRequest{request.card, request.level, request.page};
         }
     }
 

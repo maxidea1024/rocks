@@ -1451,7 +1451,8 @@ private:
               latestRoughRefraction(allocator), previousRoughRefraction(allocator),
               latestVolumetricCloud(allocator), previousVolumetricCloud(allocator),
               toonProfileAtlasLayout(allocator), rectLightAtlasLayout(allocator),
-              lightProfileAtlasLayout(allocator), voxelViews(allocator) {
+              lightProfileAtlasLayout(allocator), voxelViews(allocator),
+              radiaFeedbackBytes(allocator) {
         }
 
         RenderSceneId scene;
@@ -1534,6 +1535,13 @@ private:
         // 다음 AddScenePasses 시작에 요청한다. null이면 없음).
         LightGridFeedbackState lightGridFeedback;
         RenderHandle latestLightGridFeedback;
+        // surface cache 되먹임(37.5l절)의 readback 상태와, 마지막 AddScenePasses가 export한 판과 그
+        // byte 수(다음 AddScenePasses 시작에 요청한다), 이 그래프의 판이다.
+        RadiaFeedbackReadback radiaFeedback;
+        RenderHandle latestRadiaFeedback;
+        usize latestRadiaFeedbackBytes = 0;
+        GraphTexture radiaFeedbackBoard;
+        uint64 radiaFeedbackFrame = NumericLimits<uint64>::Max();
         // 마지막 AddScenePasses가 export한 TAA history와 이어 쓸 직전 history다.
         Array<TemporalHistoryEntry> latestTemporal;
         Array<TemporalHistoryEntry> previousTemporal;
@@ -1638,6 +1646,8 @@ private:
         bool lightProfileAtlasRenderTarget = false;
         // VoxelConeTracing을 요청한 view 상태(36.5절 VC2b — 그 프레임에 요청이 없으면 버린다)다.
         Array<UniquePtr<VoxelConeTracingViewState>> voxelViews;
+        // surface cache 되먹임의 판을 읽을 때 쓴다(프레임 사이에 다시 쓴다).
+        Array<uint8> radiaFeedbackBytes;
     };
 
     // 한 장면 프레임의 sky light 셰이딩 자원이다(30.2절 RS7a2 — 그래프 자원).
@@ -2756,6 +2766,17 @@ private:
                                   SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept;
     void ReleaseLightGridFeedback(graphics::Device& device, SceneBuffers& buffers,
                                   Array<RenderHandle>& retired) noexcept;
+    // surface cache 되먹임이다(37.5l절, RendererRadiaFeedback.cpp): 이 그래프의 판과 그 안의 view의
+    // 자리(처음 부를 때 만든다) / 끝난 readback을 Radia 장면에 넘긴다 / 앞 프레임의 판을 요청하고
+    // handle을 retired로 넘긴다 / 고리의 요청을 모두 놓는다.
+    Result<RadiaFeedbackBinding> RadiaFeedbackFor(const SceneGpuFrame& frame, RenderSceneId scene,
+                                                  ViewId view) noexcept;
+    void CollectRadiaFeedback(graphics::Device& device, SceneBuffers& buffers,
+                              RenderSceneId scene) noexcept;
+    void RequestRadiaFeedback(graphics::Device& device, RenderHandleTable& handles,
+                              SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept;
+    void ReleaseRadiaFeedback(graphics::Device& device, SceneBuffers& buffers,
+                              Array<RenderHandle>& retired) noexcept;
     // 엔진 집합의 pass 셰이더·지도를 열고 그 집합 lease를 잡는다(지금 집합이 있으면 그 lease를
     // 놓는다 — 23.10절 RS0b6). 늦게 만드는 파이프라인을 비운다. Open과 ReplaceEngineShaders가
     // 부른다. 실패하면 멤버를 바꾸지 않는다.

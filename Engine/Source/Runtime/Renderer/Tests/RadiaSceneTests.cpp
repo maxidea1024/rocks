@@ -14,6 +14,7 @@
 #include <RenderData/RenderMeshCards.h>
 #include <Renderer/RadiaMeshCardTable.h>
 #include <Renderer/RadiaScene.h>
+#include <Renderer/RadiaSurfaceFeedback.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererRadia.h>
 #include <Renderer/RenderMeshTable.h>
@@ -433,6 +434,99 @@ TEST(RadiaScene_SeveralViewsUseTheNearest) {
     input.frame = bench.frame;
     REQUIRE(bench.radia.Update(bench.scene, bench.table, input));
     CHECK(bench.radia.PlacedCount() == 2);
+}
+
+// 카드 하나의 한 자리를 count칸이 원한 판이다.
+Result<void> WantPage(RadiaScene& radia, Allocator& allocator, uint32 card, uint32 level, uint32 u,
+                      uint32 v, uint32 count) noexcept {
+    Array<uint8> board(allocator);
+    if (auto sized = board.TryResize(usize{1024} * RadiaFeedbackElementBytes); !sized) {
+        return sized;
+    }
+
+    for (uint32 number = 0; number < count; ++number) {
+        uint8* element = &board[number * RadiaFeedbackElementBytes];
+        element[0] = static_cast<uint8>(card);
+        element[1] = static_cast<uint8>(card >> 8);
+        element[2] = static_cast<uint8>(card >> 16);
+        element[3] = static_cast<uint8>(level);
+        element[4] = static_cast<uint8>(u);
+        element[5] = static_cast<uint8>(v);
+    }
+
+    return radia.SetFeedback(board.View());
+}
+
+// 되먹임이 원한 페이지만 생기고, 원하는 동안 남으며, 원하지 않으면 버려진다.
+TEST(RadiaScene_FeedbackMakesDetailPages) {
+    Bench bench;
+    bench.settings.keepUnusedFrames = 8;
+    REQUIRE(bench.ready && bench.Add(InstanceAddOf(0, TranslationOf(0.0))) && bench.Settle());
+    const RadiaSurfaceCache& cache = bench.radia.SurfaceCache();
+    const uint32 card = bench.radia.MeshCards(bench.radia.MeshCardsOf(0)).firstCard;
+    const uint32 mapped = cache.MappedPageCount();
+    REQUIRE(cache.BaseLevel(card) == 4 && cache.DetailPageCount() == 0);
+    const uint32 threshold = bench.settings.feedback.minPageHits;
+
+    // 칸 수가 하한 이하면 만들지 않는다.
+    REQUIRE(WantPage(bench.radia, bench.allocator, card, 9, 255, 0, threshold));
+    REQUIRE(bench.Apply());
+    CHECK(cache.DetailPageCount() == 0);
+
+    REQUIRE(WantPage(bench.radia, bench.allocator, card, 9, 255, 0, threshold + 1));
+    REQUIRE(bench.Apply());
+    REQUIRE(cache.DetailPageCount() == 1 && cache.Captures().Size() == 1);
+    CHECK(cache.MappedPageCount() == mapped + 1);
+    CHECK(cache.BaseLevel(card) == 4 && cache.FinestLevel(card) == 9);
+    const RadiaResidentLevel& level = cache.Level(card, 9);
+    REQUIRE(level.layout.pagesX > 1);
+    CHECK(cache.Page(level.firstPage + level.layout.pagesX - 1).mapped);
+    CHECK(!cache.Page(level.firstPage).mapped);
+
+    // 계속 원하면 다시 찍지 않고 남는다.
+    for (uint32 step = 0; step < 20; ++step) {
+        REQUIRE(WantPage(bench.radia, bench.allocator, card, 9, 255, 0, threshold + 1));
+        REQUIRE(bench.Apply());
+        CHECK(cache.DetailPageCount() == 1 && cache.Captures().IsEmpty());
+    }
+
+    // 판은 한 번만 쓴다. 새 판이 오지 않으면 묵어서 버려진다.
+    for (uint32 step = 0; step < 12; ++step) {
+        REQUIRE(bench.Apply());
+    }
+
+    CHECK(cache.DetailPageCount() == 0 && cache.FinestLevel(card) == 4);
+    CHECK(cache.MappedPageCount() == mapped);
+}
+
+TEST(RadiaScene_FeedbackHonorsSettings) {
+    Bench bench;
+    REQUIRE(bench.ready && bench.Add(InstanceAddOf(0, TranslationOf(0.0))) && bench.Settle());
+    const RadiaSurfaceCache& cache = bench.radia.SurfaceCache();
+    const uint32 card = bench.radia.MeshCards(bench.radia.MeshCardsOf(0)).firstCard;
+    const auto want = [&]() noexcept {
+        return WantPage(bench.radia, bench.allocator, card, 9, 0, 0, 1000).IsOk() && bench.Apply();
+    };
+    bench.settings.feedback.enabled = false;
+    REQUIRE(want());
+    CHECK(cache.DetailPageCount() == 0);
+    bench.settings.feedback.enabled = true;
+    // 꺼져 있던 동안의 판은 남지 않는다.
+    REQUIRE(bench.Apply());
+    CHECK(cache.DetailPageCount() == 0);
+    bench.settings.freeze = true;
+    REQUIRE(want());
+    CHECK(cache.DetailPageCount() == 0);
+    bench.settings.freeze = false;
+    REQUIRE(want());
+    CHECK(cache.DetailPageCount() == 1);
+    // 사라진 카드를 가리키는 늦은 판은 무시한다.
+    const RenderInstanceId removed[] = {InstanceId(0)};
+    SceneChangeList changes;
+    changes.removes = removed;
+    REQUIRE(WantPage(bench.radia, bench.allocator, card, 9, 0, 0, 1000));
+    REQUIRE(bench.Apply(changes));
+    CHECK(cache.MappedPageCount() == 0 && cache.DetailPageCount() == 0);
 }
 
 TEST(RadiaScene_RecoversFromAllocationFailure) {

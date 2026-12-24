@@ -60,6 +60,7 @@ graphics::PipelineBindingNames RadiaVisualizeSceneNames() noexcept {
     names.bufferViews[10] = RadiaInstancesName;
     names.bufferViews[11] = RadiaPageUpdateListName;
     names.writableTextures[0] = RadiaVisualizeOutputName;
+    names.writableTextures[1] = RadiaFeedbackTargetName;
     return names;
 }
 
@@ -90,9 +91,10 @@ bool HasRadiaVisualizeInputs(const RadiaVisualizeInputs& inputs) noexcept {
            static_cast<uint8>(inputs.mode) <= LastRadiaVisualization &&
            !inputs.globalField.pageObjects.IsNull() && !inputs.meshFields.objects.IsNull() &&
            !inputs.scene.cards.IsNull() && !inputs.surface.depth.IsNull() &&
-           !inputs.lighting.final.IsNull() && !inputs.lighting.pageUpdates.IsNull() &&
-           inputs.surface.size != 0 && inputs.bindings != nullptr && !inputs.skyCube.IsNull() &&
-           !inputs.sceneColor.IsNull() && inputs.renderSize.x > 0 && inputs.renderSize.y > 0;
+           !inputs.feedback.board.IsNull() && !inputs.lighting.final.IsNull() &&
+           !inputs.lighting.pageUpdates.IsNull() && inputs.surface.size != 0 &&
+           inputs.bindings != nullptr && !inputs.skyCube.IsNull() && !inputs.sceneColor.IsNull() &&
+           inputs.renderSize.x > 0 && inputs.renderSize.y > 0;
 }
 
 RadiaVisualizeSceneConstants
@@ -110,6 +112,10 @@ MakeRadiaVisualizeConstants(const RadiaVisualizeInputs& inputs) noexcept {
         math::Min(visualize.meshTraceDistance, RadiaVisualizeMaxTraceDistance),
         RadiaVisualizeMaxTraceDistance, static_cast<float>(inputs.surface.size),
         1.0f / RadiaCachedPreExposureOf(inputs.settings)};
+    constants.visualizeFeedback = shader::ShaderUint4{
+        inputs.feedback.tileSize, static_cast<uint32>(inputs.feedback.jitter.x),
+        static_cast<uint32>(inputs.feedback.jitter.y), inputs.feedback.firstRow};
+    constants.visualizeFeedbackScale.x = inputs.settings.feedback.levelBias;
     return constants;
 }
 
@@ -139,6 +145,7 @@ MakeRadiaVisualizeParameters(RenderGraph& graph, const RadiaVisualizeInputs& inp
     parameters->visualizeSkyCube.texture = inputs.skyCube;
     parameters->visualizeSkyCube.sampler = SamplerOverride::Of(SkyLightCubeSampler());
     parameters->radiaVisualizeOutput.view = output;
+    parameters->radiaFeedbackTarget.view = views.Write(inputs.feedback.board);
     auto made = views.Status();
     return made ? Out::Success(parameters) : Out::Failure(made.Error());
 }

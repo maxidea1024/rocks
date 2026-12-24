@@ -31,10 +31,13 @@ struct RadiaLightingSceneStep {
     bool radiosity = false;
     // 이 프레임의 그림을 견준다. 거짓이면 조명이 쌓이기를 기다리는 프레임이다.
     bool compares = true;
+    // 화면이 읽은 자리를 되먹여 고해상도 페이지를 찍는다(37.5l절).
+    bool feedback = false;
 };
 
 // 거리장 mip이 모두 올라오고 카드를 찍을 때까지의 프레임, 직접광만 견주는 프레임, 간접광이 쌓일
-// 때까지의 프레임, 간접광을 견주는 프레임이 이어진다.
+// 때까지의 프레임, 간접광을 견주는 프레임, 되먹임이 돌 때까지의 프레임, 고해상도 페이지로 직접광을
+// 견주는 프레임이 이어진다.
 rocks::uint32 RadiaLightingSceneFrames() noexcept;
 RadiaLightingSceneStep RadiaLightingSceneStepOf(rocks::uint32 frame) noexcept;
 

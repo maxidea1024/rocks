@@ -12570,6 +12570,7 @@ void RunRadiaLightingScene(graphics::Device& device, Allocator& allocator,
         const render::RendererSystemSettings settings = RadiaLightingSceneSettings(step);
         renderer.SetSystemSettings(settings);
         gpu.SetSystemSettings(settings);
+        gpu.CollectSceneReadbacks(device, RadiaLightingSceneId);
         render::RendererFramePacket packet;
         packet.scene = RadiaLightingSceneId;
         packet.views = Span<const render::ViewDesc>(&view, 1);
@@ -12640,6 +12641,14 @@ void RunRadiaLightingScene(graphics::Device& device, Allocator& allocator,
 
         if (compares) {
             CheckRadiaLightingScene(step, image, &Check);
+            const render::RadiaScene* radia = renderer.Radia().FindScene(RadiaLightingSceneId);
+            const uint32 detail = radia != nullptr ? radia->SurfaceCache().DetailPageCount() : 0;
+            if (step.feedback) {
+                printf("    scene RL feedback: %u high resolution pages\n", detail);
+            }
+
+            Check((detail > 0) == step.feedback,
+                  "scene RL high resolution pages exist only while the screen asks for them");
         }
     }
 

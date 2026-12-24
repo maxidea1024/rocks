@@ -4,7 +4,8 @@
 //
 // root 상수 RadiaVisualizeSceneRoot: visualizeControl = (폭, 높이, 객체 수, 종류 RadiaVisualize*), visualizeOptions =
 // (1이면 고운 페이지부터, 지금 프레임 번호, 시간 누적에 셀 수 있는 수, 0), visualizeTrace = (객체마다의 거리장을 추적하는 거리, 전역 거리장까지
-// 추적하는 거리, atlas 한 변의 texel 수, atlas의 빛에 곱할 배율)이다.
+// 추적하는 거리, atlas 한 변의 texel 수, atlas의 빛에 곱할 배율), visualizeFeedback = 되먹임의 자리(Radia/RadiaSurfaceFeedback.rsh의
+// control), visualizeFeedbackScale = (원하는 단계에 더하는 값, 0, 0, 0)이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/RadiaVisualizeSceneParameters.rsh"
 #include "/Engine/Generated/RendererShaders/RadiaVisualizeSceneConstants.rsh"
@@ -14,6 +15,7 @@
 #include "/Engine/Private/DistanceField/DistanceFieldViewRay.rsh"
 #include "/Engine/Private/DistanceField/DistanceFieldVisualizeSky.rsh"
 #include "/Engine/Private/Radia/RadiaHitLighting.rsh"
+#include "/Engine/Private/Radia/RadiaSurfaceFeedback.rsh"
 #include "/Engine/Shared/RadiaLightingLayout.h"
 #include "/Engine/Shared/RadiaVisualizeLayout.h"
 
@@ -178,6 +180,14 @@ void RadiaVisualizeSceneCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_
             const RadiaSurfaceSum sum =
                 SampleRadiaObjects(objects, view.start + view.direction * nearest, normal, sampling);
             color = RadiaVisualizeSurface(mode, sum, normal, fade);
+            if (RadiaWritesFeedback(threadId.xy, RadiaVisualizeSceneRoot.visualizeFeedback)) {
+                // 픽셀의 원뿔이 맞은 자리에서 덮는 반지름이다.
+                const DistanceFieldViewRay side = MakeDistanceFieldViewRay(float2(threadId.xy) + float2(1.5, 0.5));
+                const float radius =
+                    length((side.start - view.start) + (side.direction - view.direction) * nearest);
+                WriteRadiaFeedback(threadId.xy, RadiaVisualizeSceneRoot.visualizeFeedback, sum, radius,
+                                   RadiaVisualizeSceneRoot.visualizeFeedbackScale.x);
+            }
         } else if (mode == RadiaVisualizeScene || mode == RadiaVisualizeSurfaceCache ||
                    mode == RadiaVisualizeDirectLighting || mode == RadiaVisualizeIndirectLighting) {
             color = DistanceFieldVisualizeMiss(view.direction);
