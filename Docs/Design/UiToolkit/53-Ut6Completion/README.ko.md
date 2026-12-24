@@ -1,6 +1,6 @@
 ## 53. UT6 판정과 완성(UH)
 
-- 상태: 개정 53(2026-12-24) — 판정과 단계 계획, UH1 세부 설계(53.5절), UH1a1·UH1a2·UH1b1·UH1b2·UH1c1·UH1c2 구현, UH1c3 변환 함수 구현(UH1 끝), UH2 세부 설계(53.6절), UH2a 재생 틀·UH2b 트랙·UH2c 이벤트 트랙 구현(UH2 끝), UH3 세부 설계(53.7절), UH3a1 엔트리 계약·엔트리 클래스, UH3a2 트리 자식·펼침 구현(UH3a 끝), UH3b 항목 차이 반영 구현, UH3c 설계 정정과 나눔, UH3c1 엔트리 template 라이브러리 구현, UH3c2 엔트리 ViewModel 구현, UH3c3 도구 소스·validate 엔트리 검사 구현(UH3c 끝), UH3d 세부 설계, UH3d1 객체 배열 결합 구현, UH3d2 원소 타입·트리 childrenField 구현(UH3d 끝), UH3e 세부 설계와 UI 혼합 공간 결정(UHB), UH3e1 패드 경계 규칙·Sparks 엔트리 구현, UH3e2–UH3e4·UHB 구현(UH3·UHB 끝), UH4 세부 설계(53.9절). 세부 설계는 단계마다 시작 때 이 장에 절로 더한다.
+- 상태: 개정 58(2026-12-24) — 판정과 단계 계획, UH1 세부 설계(53.5절), UH1a1·UH1a2·UH1b1·UH1b2·UH1c1·UH1c2 구현, UH1c3 변환 함수 구현(UH1 끝), UH2 세부 설계(53.6절), UH2a 재생 틀·UH2b 트랙·UH2c 이벤트 트랙 구현(UH2 끝), UH3 세부 설계(53.7절), UH3a1 엔트리 계약·엔트리 클래스, UH3a2 트리 자식·펼침 구현(UH3a 끝), UH3b 항목 차이 반영 구현, UH3c 설계 정정과 나눔, UH3c1 엔트리 template 라이브러리 구현, UH3c2 엔트리 ViewModel 구현, UH3c3 도구 소스·validate 엔트리 검사 구현(UH3c 끝), UH3d 세부 설계, UH3d1 객체 배열 결합 구현, UH3d2 원소 타입·트리 childrenField 구현(UH3d 끝), UH3e 세부 설계와 UI 혼합 공간 결정(UHB), UH3e1 패드 경계 규칙·Sparks 엔트리 구현, UH3e2–UH3e4·UHB 구현(UH3·UHB 끝), UH4·UH5 구현, UH6 세부 설계(53.11절)와 UH6a–UH6d 구현(UH6e 장면 표시는 렌더 묶음 575 뒤, UH6f HDR은 Renderer PP5d3이 구현), UH7(53.12절)·UH8(53.13절)·UH9(53.14절) 설계와 구현, 목록 행 모양과 창 기본 전경색(53.16절) 구현. 남은 것은 UH6e와 UH10 판정(53.15절)이다. 세부 설계는 단계마다 시작 때 이 장에 절로 더한다.
   - 개정 1: UT5 구현(51장 UG1–UG6 — UG6c 측정은 다음 전체 빌드 멈춤 때)이 끝난 뒤 9장 UT6(완성)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. 바인딩·애니메이션·엔트리 목록·월드 Widget·cache는 기반이 있고 넓힐 것이 남았다. 서식 텍스트는 27장으로 대부분 통과다. 곡선·타임라인·코드 편집 Element와 접근성 OS 다리는 없다. 단계 UH1–UH10을 둔다. 전문 Designer는 Strata ST12로 넘긴다(53.3절 결정 1).
   - 개정 2(UH1 세부 설계 — 53.5절): 지금 단일 ViewModel·한 단계 결합을 UE MVVM 구조로 옮긴다 — 에셋 확장 자료 `ViewModelAssetData`와 인스턴스 확장 `WidgetViewModels`(UE `UMVVMViewClass`·`UMVVMView`), 정의 여럿과 생성 방식 6종(수동·인스턴스 생성·전역 모음·속성 경로·해석기·문맥), 방향 넷·실행 시점 넷(지연·매 프레임은 `Application` 배치 전 대기열 — 엔진 tick이 없는 UiWidget의 UE와 다른 점), 변환 함수·긴 경로·진단 코드. 통지 없는 소스는 UE와 달리 오류로 둔다(40.7절 규칙 유지, 5.5절 문장 고침). 컬렉션 → 목록은 UH3.
   - 개정 3(UH1a1 구현 — 53.5.1절 9항): UH1a를 UH1a1(확장 틀·수동·인스턴스 생성·위젯·자기 소스·옛 구조 이전)과 UH1a2(나머지 생성 방식 넷)로 나눈다. 확장 자료는 클래스마다 사슬을 모아 한 번 Compile해 값 자료(템플릿 확장)를 만들고, 수명 hook은 UE 순서(Destruct만 사용자 먼저), 결합은 Construct에서 실행한다(`Instantiate`의 외부 소스 인자를 없앤다). `Manual`만 늘 설정 가능하고 그 밖은 `settable`(UE `bCreateSetterFunction`)을 따른다.
@@ -54,6 +54,11 @@
   - 개정 51(UH5b2·UH5c·UH5d 구현 세부 — 53.10.4·53.10.5·53.10.8절): 렌더 lane이 프레임을 버렸거나 글리프 올리기가 실패하면 보관 표면을 다시 캡처한다. 무효화는 이유별로 창마다 세고, 통계는 `UiStatisticsPublisher`가 창들의 합을 `ui.*` 카운터로 낸다. HUD의 막대와 조준선은 `HudFixed` 캐시 판 아래에 두고, `--budget=GameWidgetCache`가 캐시 없음·캐시·보관을 비교한다.
   - 개정 52(UH6 세부 설계 — 53.11절): UH6를 UH6a(컴포넌트의 메시 기반·충돌·크기), UH6b(World 서브시스템 — 화면 공간 레이어와 그리기 주기), UH6c(가상 사용자 상호작용), UH6d(플레이어 입력), UH6e(장면 표시 — 렌더 세션 확인), UH6f(HDR 휘도 — Renderer PP5 뒤)로 나눈다.
   - 개정 53(UH4d 실행 확인 — 53.9.5절 20–22항): Sandbox 견본 셋을 처음 돌려 본 결과다. 대화는 대본과 화면의 접근 범위를 겹쳐 열고, 자막은 Sandbox의 World Subsystem 목록에 `SubtitleWorldSubsystem`을 넣고, 채팅의 보내기 글자는 어둡게 한다.
+  - 개정 54(UH6a–UH6d 구현 — 53.11절): 월드 위젯 컴포넌트를 메시 컴포넌트로 바꾸고 충돌·원하는 크기·원통을 더한다. 모아 그리고 화면에 놓는 일은 `WorldWidgetSubsystem`이 맡는다. 광선으로 누르는 `WorldWidgetInteractionComponent`와 플레이어의 마우스·터치·키보드 길을 더한다. 바깥에서 만든 표면을 받던 옛 상호작용 코드는 없앤다.
+  - 개정 55(UH7 설계와 구현 — 53.12절): 곡선 편집 `CurveView`(접선, 보기 방식 셋, 키 명령), 그라데이션 편집 `GradientEditor`, 분포 값 칸 `DistributionValueBox`, 시간 눈금 `TimeRuler`와 트랙 화면 `TrackLaneView`를 `ToolElements`에 둔다.
+  - 개정 56(UH8 설계와 구현 — 53.13절): 줄 단위 문서 `CodeDocument`, 보이는 줄만 셰이핑하는 `CodeView`, 찾기·바꾸기와 진단을 붙인 `CodeEditor`를 둔다. caret 깜박임·끌기 스크롤·단어 찾기는 `EditableText`와 나눠 쓰는 조각으로 뺀다.
+  - 개정 57(UH9 설계와 구현 — 53.14절): 요소의 이름·값·동작을 스냅샷으로 떠 Windows UI Automation provider로 내준다. 편집 칸은 Text 패턴을 낸다. `UiDemo --accessibility-check`가 숨긴 창을 접근성 클라이언트로 읽고 조작한다.
+  - 개정 58(목록 행 모양과 창 기본 전경색 — 53.16절): 목록이 행 바탕과 글자색을 UE처럼 칠한다(`ListRowPainting`). 창의 기본 글자색은 테마의 Foreground다. 옛 `SetSelectionOverlayEnabled`는 없앤다.
 
 | 절 | 내용 |
 |---|---|
