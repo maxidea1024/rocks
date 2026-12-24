@@ -1,5 +1,6 @@
 #include "AbilityActiveTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Platform/Clock.h>
 #include <stdio.h>
 

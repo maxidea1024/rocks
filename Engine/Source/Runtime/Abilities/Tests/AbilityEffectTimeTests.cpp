@@ -2,6 +2,7 @@
 #include "AbilityActiveTestSupport.h"
 
 #include <Abilities/AbilityWorldSubsystem.h>
+#include <Base/InitializerList.h>
 #include <Platform/PlatformMath.h>
 
 // 붙은 효과의 기간과 주기다(Docs/Design/Abilities 4.4절).

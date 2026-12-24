@@ -1,6 +1,7 @@
 #include "GameFeatureLogCapture.h"
 #include "GameFeatureScriptGame.h"
 
+#include <Base/InitializerList.h>
 #include <GameFeatures/GameFeatureActionAddScripts.generated.h>
 #include <GameFeatures/GameFeatureActionAddScripts.h>
 #include <GameFeatures/Script/GameFeatureScript.generated.h>

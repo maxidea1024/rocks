@@ -8,6 +8,7 @@
 #include <Abilities/EffectTagConditions.h>
 #include <AbilitiesTestFixtures/TestSecondEffectRule.generated.h>
 #include <AbilitiesTestFixtures/TestSecondEffectRule.h>
+#include <Base/InitializerList.h>
 
 // 게임이 만든 효과 규칙이다(Docs/Design/Abilities 5.1절): 부르는 때와 순서, 상태, 억제.
 namespace rocks::test {

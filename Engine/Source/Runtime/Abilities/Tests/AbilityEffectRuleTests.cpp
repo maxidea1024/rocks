@@ -13,6 +13,7 @@
 #include <Abilities/EffectTagConditions.h>
 #include <AbilitiesTestFixtures/TestEffectCondition.generated.h>
 #include <AbilitiesTestFixtures/TestEffectCondition.h>
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 
 // 엔진이 주는 효과 규칙이다(Docs/Design/Abilities 5.2·5.3절): 태그, 태그 조건, 확률, 직접 짠 조건.
