@@ -720,9 +720,9 @@ public:
     // 오류: 할당 실패.
     Result<void> CollectRequestedDestroys(Array<ObjectHandle>& out) const noexcept;
 
-    // Spawn 인자의 Transform을 아직 쓰지 않은 Actor의 루트가 놓일 World 위치다. 지연 Spawn 중이거나,
-    // OnRegister나 OnAwake가 루트를 막 만들어 그 hook이 끝나기를 기다리는 때다. 이미 썼거나 루트나
-    // 인자가 없으면 NotFound, 나타낼 수 없는 합성이면 그 오류다.
+    // Spawn 인자의 Transform을 아직 쓰지 않은 Actor의 루트가 놓일 World 위치다. 지연 Spawn
+    // 중이거나, OnRegister나 OnAwake가 루트를 막 만들어 그 hook이 끝나기를 기다리는 때다. 이미
+    // 썼거나 루트나 인자가 없으면 NotFound, 나타낼 수 없는 합성이면 그 오류다.
     Result<Transform> GetPendingRootWorld(ObjectHandle actor) noexcept;
 
     // 레벨이 준 Actor인지다. 레벨 본문의 Actor와 배치를 펼친 Actor가 참이고, 게임이 만든 Actor와 이
