@@ -26,8 +26,8 @@ constexpr float RampTolerance = 0.06f;
 constexpr float LevelTolerance = 5.0e-3f;
 
 struct Rig {
-    Rig() noexcept
-        : fixture(DeterministicOptions(true)), log(fixture.allocator), chunk(fixture.allocator) {
+    explicit Rig(const AudioEngineHostOptions& options = DeterministicOptions(true)) noexcept
+        : fixture(options), log(fixture.allocator), chunk(fixture.allocator) {
         if (!fixture.initialized || !chunk.TryResize(static_cast<usize>(PumpFrames) * 2)) {
             return;
         }
@@ -169,6 +169,8 @@ TEST(EngineAudio_PlaybackFadeInCurves) {
         // 4분의 1쯤에서는 네 곡선의 값이 서로 다르다.
         CHECK(matches(22));
         CHECK(matches(22));
+        // Logarithmic은 끝에 가까워야 바닥에서 떨어진다.
+        CHECK(matches(40));
         CHECK(rig.log.Count(PlaybackEventKind::FadedIn) == 0);
         CHECK(Near(rig.Level(60), 1.0f, LevelTolerance));
         CHECK(rig.log.Count(PlaybackEventKind::FadedIn) == 1);
@@ -233,7 +235,8 @@ TEST(EngineAudio_PlaybackFadeOutKeepsEarliestEnd) {
         REQUIRE(audio.FadeOutPlayback(handle, shortFade));
         CHECK(Near(rig.Level(12), 0.6f, 0.1f));
         CHECK(!rig.Finished(handle));
-        REQUIRE(rig.fixture.Frames(8));
+        // 정지 fade와 알림 전달까지 넉넉히 둔다.
+        REQUIRE(rig.fixture.Frames(16));
         CHECK(rig.Finished(handle));
         CHECK(rig.EndReason() == PlaybackEndReason::Stopped);
     }
@@ -255,10 +258,33 @@ TEST(EngineAudio_PlaybackFadeOutKeepsEarliestEnd) {
 
         CHECK(Near(rig.Level(2), raise ? 1.0f : 0.85f, 0.1f));
         CHECK(!rig.Finished(handle));
-        REQUIRE(rig.fixture.Frames(16));
+        REQUIRE(rig.fixture.Frames(24));
         CHECK(rig.Finished(handle));
         CHECK(rig.EndReason() == PlaybackEndReason::Stopped);
     }
+}
+
+// voice를 받았지만 보내지 못한(명령 링이 참) 재생도 끝내는 페이드를 지킨다.
+TEST(EngineAudio_PlaybackFadeOutBeforeSubmit) {
+    AudioEngineHostOptions options = DeterministicOptions(true);
+    options.commandCapacity = 2;
+    Rig rig(options);
+    REQUIRE(rig.ready);
+    AudioEngineSubsystem& audio = *rig.fixture.audio;
+    PlaybackHandle last;
+    for (uint32 index = 0; index < 4; ++index) {
+        last = rig.Play();
+        REQUIRE(last.IsValid());
+    }
+
+    // 렌더 없이 묶음만 돌려 링을 비우지 않는다.
+    REQUIRE(rig.fixture.engine.RunFrame());
+    REQUIRE(audio.ControlStats().pendingDeferred == 2);
+    REQUIRE(audio.FadeOutPlayback(last, PlayFade{0.0f, 0.0f}));
+    REQUIRE(rig.fixture.Frames(16));
+    CHECK(rig.Finished(last));
+    CHECK(rig.EndReason() == PlaybackEndReason::Stopped);
+    CHECK(rig.log.Count(PlaybackEventKind::Ended) == 1);
 }
 
 // 일시정지 동안 페이드와 끝 시각이 멈춘다.
@@ -276,7 +302,7 @@ TEST(EngineAudio_PlaybackFadePauses) {
     REQUIRE(audio.SetPlaybackPaused(handle, false));
     CHECK(Near(rig.Level(2), 0.4f, 0.12f));
     CHECK(!rig.Finished(handle));
-    REQUIRE(rig.fixture.Frames(14));
+    REQUIRE(rig.fixture.Frames(22));
     CHECK(rig.Finished(handle));
     CHECK(rig.EndReason() == PlaybackEndReason::Stopped);
 }
@@ -324,6 +350,58 @@ TEST(EngineAudio_PlaybackFadeInStartsAtBeat) {
     }
 }
 
+// 확정 전에 멈췄다 풀어도 확정한 시작부터 잰다. 확정 전에 바꾼 크기는 시작 페이드의 목표가 되고,
+// 끝내는 페이드는 재생을 바로 끝낸다.
+TEST(EngineAudio_PlaybackFadeWhileBeatPending) {
+    Rig rig;
+    REQUIRE(rig.ready);
+    AudioEngineSubsystem& audio = *rig.fixture.audio;
+    BeatClockSettings settings;
+    settings.tempo = audio::BeatTempo::Frames(100.0);
+    auto clock = audio.CreateBeatClock(AudioSceneId{}, settings);
+    REQUIRE(clock);
+    const auto playPending = [&]() noexcept {
+        PlayOptions options;
+        options.fadeIn = PlayFade{1.0f};
+        BeatPlay beat;
+        beat.clock = clock.Value();
+        beat.boundary.quantization = audio::BeatQuantization::Bar;
+        beat.boundary.fireOnClockStart = false;
+        options.beat = Move(beat);
+        return rig.Play(Move(options));
+    };
+
+    const PlaybackHandle ended = playPending();
+    REQUIRE(ended.IsValid());
+    REQUIRE(rig.fixture.Frames(SettleFrames));
+    REQUIRE(audio.FadeOutPlayback(ended, PlayFade{10.0f, 0.0f}));
+    REQUIRE(rig.fixture.Frames(SettleFrames));
+    CHECK(rig.Finished(ended));
+    CHECK(rig.EndReason() == PlaybackEndReason::Stopped);
+
+    const PlaybackHandle handle = playPending();
+    REQUIRE(handle.IsValid());
+    REQUIRE(rig.fixture.Frames(SettleFrames));
+    REQUIRE(audio.SetPlaybackPaused(handle, true));
+    REQUIRE(audio.AdjustPlaybackVolume(handle, PlayFade{0.0f, 0.5f}));
+    REQUIRE(audio.StartBeatClock(clock.Value()));
+    REQUIRE(rig.fixture.Frames(120));
+    CHECK(audio.Status(handle) == PlaybackStatus::Pending);
+    REQUIRE(audio.SetPlaybackPaused(handle, false));
+    uint32 waited = 0;
+    while (audio.Status(handle) == PlaybackStatus::Pending && waited < MaxTestFrames) {
+        REQUIRE(rig.fixture.Frame());
+        ++waited;
+    }
+
+    REQUIRE(audio.Status(handle) == PlaybackStatus::Playing);
+    CHECK(rig.Level() < 0.1f);
+    CHECK(rig.log.Count(PlaybackEventKind::FadedIn) == 0);
+    CHECK(Near(rig.Level(50), 0.25f, RampTolerance));
+    CHECK(Near(rig.Level(70), 0.5f, LevelTolerance));
+    CHECK(rig.log.Count(PlaybackEventKind::FadedIn) == 1);
+}
+
 // 가상이 되고 돌아올 때 번갈아 알린다. voice 없는 가상 재생도 끝 시각에 끝난다.
 TEST(EngineAudio_PlaybackFadeVirtualNotices) {
     Rig rig;
@@ -369,7 +447,7 @@ TEST(EngineAudio_PlaybackFadeOutDoesNotVirtualize) {
     rig.ListenFrom(0.0);
     REQUIRE(rig.fixture.Frames(8));
     CHECK(!rig.Finished(handle));
-    REQUIRE(rig.fixture.Frames(10));
+    REQUIRE(rig.fixture.Frames(18));
     CHECK(rig.Finished(handle));
     CHECK(rig.EndReason() == PlaybackEndReason::Stopped);
     CHECK(rig.log.Count(PlaybackEventKind::Virtualized) == 0);

@@ -570,7 +570,10 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
             }
 
             for (const PlaybackEvent& event : batch->events) {
-                (void)delivering_.TryPushBack(event);
+                // 자리는 묶음의 알림 상한으로 잡아 두었다. 모자라면 끝 알림을 잃는다.
+                const bool queued = delivering_.TryPushBack(event).IsOk();
+                ROCKS_ASSERT(queued);
+                (void)queued;
             }
 
             for (const OcclusionRequest& request : batch->occlusionRequests) {
@@ -609,7 +612,9 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
         event.handle = ignored_[index];
         event.kind = PlaybackEventKind::Ended;
         event.reason = PlaybackEndReason::Ignored;
-        (void)delivering_.TryPushBack(event);
+        const bool queued = delivering_.TryPushBack(event).IsOk();
+        ROCKS_ASSERT(queued);
+        (void)queued;
     }
 
     if (ignoredCount != 0) {

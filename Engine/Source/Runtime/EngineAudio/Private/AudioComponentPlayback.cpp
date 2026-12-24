@@ -1,3 +1,4 @@
+#include "AudioEngineSettingsInternal.h"
 #include "PlaybackFader.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -14,9 +15,11 @@ namespace rocks {
 
 namespace {
 
-// 게임 코드를 불러도 되는 World인지다. 끝나는 중이면 알리지 않는다.
-bool NotifiesIn(const World& world) noexcept {
-    return world.State() == WorldState::Initialized || world.State() == WorldState::Playing;
+// component의 일로 게임 코드를 불러도 되는지다. World가 끝나는 중이거나 컴포넌트를 파괴했으면
+// 알리지 않는다. 파괴는 미뤄지므로 파괴한 뒤에도 With는 성공한다.
+bool NotifiesIn(const World& world, ObjectHandle component) noexcept {
+    return (world.State() == WorldState::Initialized || world.State() == WorldState::Playing) &&
+           !world.IsPendingDestroy(component);
 }
 
 } // namespace
@@ -125,18 +128,30 @@ void AudioComponent::ResetFadeState(const Optional<PlayFade>& fade) noexcept {
 }
 
 void AudioComponent::RefreshPlayState() noexcept {
+    // 알리는 중에 바뀐 상태는 그 알림이 모두 간 뒤 바깥 호출이 알린다. 여기서 바로 알리면 뒤에 있는
+    // 받는 함수가 새 상태를 먼저 받는다.
+    if (notifyingState_) {
+        return;
+    }
+
     const AudioPlayState state = PlayState();
     if (state == notifiedState_) {
         return;
     }
 
     notifiedState_ = state;
-    if (!HasWorld() || !NotifiesIn(GetWorld())) {
+    if (!HasWorld() || !NotifiesIn(GetWorld(), Handle())) {
         return;
     }
 
     World& world = GetWorld();
-    playStateChanged.Broadcast({world.Objects(), world.Access(), Handle()}, state);
+    const ObjectHandle self = Handle();
+    notifyingState_ = true;
+    playStateChanged.Broadcast({world.Objects(), world.Access(), self}, state);
+    (void)world.With<AudioComponent>(self, [](AudioComponent& component) noexcept {
+        component.notifyingState_ = false;
+        component.RefreshPlayState();
+    });
 }
 
 void AudioComponent::OnPlaybackEvent(const PlaybackEvent& event) noexcept {
@@ -157,7 +172,7 @@ void AudioComponent::OnPlaybackEvent(const PlaybackEvent& event) noexcept {
     case PlaybackEventKind::Realized:
         virtualized_ = event.kind == PlaybackEventKind::Virtualized;
         // 게임이 멈춘 재생은 이미 이 컴포넌트의 재생이 아니다.
-        if (playback_ == event.handle && NotifiesIn(GetWorld())) {
+        if (playback_ == event.handle && NotifiesIn(GetWorld(), Handle())) {
             World& world = GetWorld();
             virtualizationChanged.Broadcast({world.Objects(), world.Access(), Handle()},
                                             virtualized_);
@@ -190,11 +205,11 @@ void AudioComponent::FinishPlayback(bool finished) noexcept {
 
     World& world = GetWorld();
     const ObjectHandle self = Handle();
-    if (finished && NotifiesIn(world)) {
+    if (finished && NotifiesIn(world, self)) {
         playbackFinished.Broadcast({world.Objects(), world.Access(), self});
     }
 
-    // 받는 함수가 컴포넌트를 파괴했으면 With가 실패한다(할 일 없음).
+    // 받는 함수가 컴포넌트를 파괴했으면 둘 다 할 일이 없다(NotifiesIn, DestroyFinished).
     (void)world.With<AudioComponent>(
         self, [](AudioComponent& component) noexcept { component.RefreshPlayState(); });
     (void)world.With<AudioComponent>(
@@ -203,7 +218,8 @@ void AudioComponent::FinishPlayback(bool finished) noexcept {
 
 void AudioComponent::DestroyFinished() noexcept {
     // 알림 안에서 새로 재생했으면 그 재생이 끝날 때 다시 본다.
-    if (!autoDestroy || awaitingSound_ || lastPlayback_.IsValid()) {
+    if (!autoDestroy || awaitingSound_ || lastPlayback_.IsValid() ||
+        GetWorld().IsPendingDestroy(Handle())) {
         return;
     }
 

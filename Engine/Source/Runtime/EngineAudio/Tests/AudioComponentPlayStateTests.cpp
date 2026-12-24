@@ -312,6 +312,40 @@ TEST(EngineAudioWorld_ComponentPlayStateDestroyInFinished) {
     REQUIRE(scene.fixture.Frames(EndFrames));
     CHECK(scene.finished == 1);
     CHECK(!scene.Alive());
+    // 파괴한 뒤에는 상태도 알리지 않는다.
+    CHECK(scene.Took({AudioPlayState::Playing}));
+}
+
+// 상태 알림 안에서 상태를 바꾸면 그 알림이 모두 간 뒤 새 상태를 알린다. 받는 함수마다 순서가 같다.
+TEST(EngineAudioWorld_ComponentPlayStateChangeInNotice) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Array<AudioPlayState> later(scene.fixture.allocator);
+    CHECK(scene.On([&](AudioComponent& audio) noexcept {
+        return audio.SetSound(scene.loop).IsOk() &&
+               audio.playStateChanged
+                   .TryAddLambda([&scene](AudioPlayState state) noexcept {
+                       if (state == AudioPlayState::Playing) {
+                           CHECK(scene.On([](AudioComponent& target) noexcept {
+                               target.Stop();
+                               return target.PlayState() == AudioPlayState::Stopped;
+                           }));
+                       }
+                   })
+                   .IsOk() &&
+               audio.playStateChanged
+                   .TryAddLambda(
+                       [&later](AudioPlayState state) noexcept { (void)later.TryPushBack(state); })
+                   .IsOk() &&
+               audio.Play().IsOk();
+    }));
+    CHECK(scene.Took({AudioPlayState::Playing, AudioPlayState::Stopped}));
+    REQUIRE(later.Size() == 2);
+    CHECK(later[0] == AudioPlayState::Playing);
+    CHECK(later[1] == AudioPlayState::Stopped);
+    REQUIRE(scene.fixture.Frames(SettleFrames));
+    CHECK(scene.states.IsEmpty());
+    CHECK(scene.finished == 1);
 }
 
 // World가 끝나는 동안에는 알리지 않는다.

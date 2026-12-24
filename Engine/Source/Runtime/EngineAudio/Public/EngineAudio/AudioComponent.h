@@ -408,6 +408,8 @@ private:
     ROCKS_NATIVE() bool virtualized_ = false;
     // 마지막으로 알린 상태다.
     ROCKS_NATIVE() AudioPlayState notifiedState_ = AudioPlayState::Stopped;
+    // playStateChanged를 알리는 중인지다.
+    ROCKS_NATIVE() bool notifyingState_ = false;
     ROCKS_NATIVE() AudioEmitterId emitter_;
     ROCKS_NATIVE() uint32 concurrencyCount_ = 0;
     ROCKS_NATIVE() SoundConcurrencyEntry concurrency_[MaxConcurrencyGroups];
