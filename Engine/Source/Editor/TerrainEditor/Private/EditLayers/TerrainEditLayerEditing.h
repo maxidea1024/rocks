@@ -145,6 +145,9 @@ private:
 
     // 명령의 시작이다. 할 수 없으면 까닭을 남기고 거짓이다. title은 실패한 로그의 이름이다.
     bool Begin(StringView title, TerrainEditLayerAction action, const Guid& layer) noexcept;
+    // 남은 spline 갱신을 마친다. 못 마치면 알리고 명령을 끝내고 거짓이다: 합친 뒤에는 옛 데이터를
+    // 고칠 길이 없다(8.12.3절).
+    bool FinishSplines(StringView title) noexcept;
     // operation을 undo 하나로 하고 명령을 끝낸다. 결과는 바뀌었는지다. 했으면 바뀐 것이 없어도
     // selected를 고른다(null 포인터나 null GUID면 그대로 둔다). selected는 operation 뒤에 읽는다.
     bool Finish(StringView title, const Operation& operation,

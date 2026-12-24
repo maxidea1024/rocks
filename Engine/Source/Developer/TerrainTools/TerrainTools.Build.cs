@@ -17,6 +17,7 @@ using Rocks.Build.Rules;
 // (TerrainTools/Files): PNG, R16 and RAW, tiled files, and the terrain size that fits a file.
 // Stage TN7a adds the brushes (TerrainTools/Brush) and the sculpt formulas (TerrainTools/Sculpt) with their World stroke.
 // Stage TN7f2 adds the region box and its copy and paste (TerrainTools/Region).
+// Stage TN10a2 adds the raster of the terrain splines and the update of the spline edit layer (TerrainTools/Spline).
 // Games carry only cooked data, so none of this is in the runtime Terrain module.
 public sealed class TerrainTools : EngineModuleRules
 {

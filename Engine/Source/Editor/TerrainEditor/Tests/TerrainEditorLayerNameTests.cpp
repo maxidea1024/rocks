@@ -120,7 +120,8 @@ struct LayerNameScene {
     SystemAllocator allocator;
     EditorScene editor{OpsLayerCount, true, false};
     NamedPaint paint{editor.scene.fixture.names};
-    TerrainEditorMerge merge{editor.GetWorld(), editor.History(), paint, TerrainTestCollision()};
+    TerrainEditorMerge merge{editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation()};
     bool ready = false;
 };
 

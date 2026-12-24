@@ -28,6 +28,7 @@
 #include <Terrain/EditLayers/TerrainStandardLayer.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainInfo.h>
+#include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
@@ -431,7 +432,8 @@ bool TerrainEditLayerEditing::Clear(const Guid& layer) noexcept {
 }
 
 bool TerrainEditLayerEditing::Collapse(const Guid& layer) noexcept {
-    if (!Begin(EditLayerCollapseTitle, TerrainEditLayerAction::Collapse, layer)) {
+    if (!Begin(EditLayerCollapseTitle, TerrainEditLayerAction::Collapse, layer) ||
+        !FinishSplines(EditLayerCollapseTitle)) {
         return false;
     }
 
@@ -446,7 +448,8 @@ bool TerrainEditLayerEditing::Collapse(const Guid& layer) noexcept {
 }
 
 bool TerrainEditLayerEditing::CollapseAll() noexcept {
-    if (!Begin(EditLayerCollapseAllTitle, TerrainEditLayerAction::CollapseAll, {})) {
+    if (!Begin(EditLayerCollapseAllTitle, TerrainEditLayerAction::CollapseAll, {}) ||
+        !FinishSplines(EditLayerCollapseAllTitle)) {
         return false;
     }
 
@@ -507,6 +510,18 @@ bool TerrainEditLayerEditing::Begin(StringView title, TerrainEditLayerAction act
 
     TerrainEditLayerCheck check = Check(action, layer);
     return check.isAllowed || End(runner_.Refuse(Move(check.toolTip)));
+}
+
+bool TerrainEditLayerEditing::FinishSplines(StringView title) noexcept {
+    TerrainEditorMerge* const merge = target_.Merge();
+    const TerrainInfo* const info = target_.Info();
+    if (merge == nullptr || info == nullptr) {
+        return true;
+    }
+
+    const Result<void> finished = merge->FinishSplineUpdate(info->TerrainGuid());
+    return finished ||
+           End(runner_.Fail(title, finished.Error(), TerrainEditLayerSplinesFailedText()));
 }
 
 bool TerrainEditLayerEditing::Finish(StringView title, const Operation& operation,

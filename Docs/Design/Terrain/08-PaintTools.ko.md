@@ -170,7 +170,7 @@ TN8c1은 조작, TN8c2는 layer info 만들기다.
 | 채우기 | `FillTerrainEditLayerPaintLayer`(`TerrainEditLayerOps.h`). 고른 edit layer에서 그 layer를 모두 255로 쓴다. 다른 칠 layer와 칠 제한은 보지 않는다. 거부는 비우기와 같다 |
 | 비우기 | `ClearTerrainEditLayerPaintLayer`가 이미 있다 |
 
-- 지우기와 layer info 바꾸기는 숨기거나 잠근 edit layer도 바꾼다(UE).
+- 지우기와 layer info 바꾸기는 숨기거나 잠근 edit layer도 바꾼다(UE). spline layer는 건너뛴다: 목록이 바뀌면 spline에서 다시 칠한다(8.12.3절).
 - 진행 중 편집과 목록 바꾸기를 막는 타입은 칠을 건드리기 전에 본다.
 - 스트리밍으로 내려간 구역의 component는 보지 않는다. 그 칠은 옛 layer info로 남는다(UE와 같다).
 - 구멍 layer의 이름과 layer info, 다른 칠 layer가 쓰는 layer info는 거부한다. 이미 두 칠 layer가 한 layer info를 함께 쓰는 지형이면 지우기와 바꾸기가 그 칠을 건드리지 않는다.

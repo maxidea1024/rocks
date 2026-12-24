@@ -239,6 +239,8 @@ private:
     // 병합 예약 테이블이다(component → 종류, 지형 전체 종류 — 2.7절 TN2c2a).
     HashMap<ObjectHandle, TerrainMergeKind> mergeRequests_{TerrainAllocator()};
     TerrainMergeKind fullMerge_ = TerrainMergeKind::None;
+    // spline layer를 다시 만들라는 마지막 요청의 번호다(8.12.3절). 요청이 없으면 0이다.
+    uint64 splineRequest_ = 0;
     TerrainSelection selection_{TerrainAllocator()};
     uint64 serial_ = 0;
     uint64 componentsRevision_ = 0;

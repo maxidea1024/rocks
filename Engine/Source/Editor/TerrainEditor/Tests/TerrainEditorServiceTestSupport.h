@@ -232,10 +232,11 @@ struct ServiceTerrainScene {
         return static_cast<bool>(set.Save(id, scope.Value().Lock(), EditorSaveOptions{}));
     }
 
-    // text에 회색(G8, 선형) 텍스처 패키지를 만들어 저장한다(열린 채 남는다). values는 행 우선이고
-    // size.x × size.y개다.
-    bool MakeTexture(StringView text, const AssetId& id, IntVec2 size,
-                     Span<const uint8> values) noexcept {
+    // text에 텍스처 패키지를 만들어 저장한다(열린 채 남는다). 정하지 않으면 회색(G8, 선형)이다.
+    // values는 행 우선 texel의 byte다.
+    bool MakeTexture(StringView text, const AssetId& id, IntVec2 size, Span<const uint8> values,
+                     TextureSourceFormat format = TextureSourceFormat::G8,
+                     bool isSrgb = false) noexcept {
         auto path = ParseLogicalPath(level.allocator, text);
         {
             auto scope = level.base.session.BeginWrite();
@@ -245,11 +246,13 @@ struct ServiceTerrainScene {
             }
         }
 
-        return WriteTexture(id, size, values);
+        return WriteTexture(id, size, values, format, isSrgb);
     }
 
     // 열린 텍스처의 원본을 바꿔 저장한다(다시 가져온 것과 같다). 바뀜은 알리지 않는다.
-    bool WriteTexture(const AssetId& id, IntVec2 size, Span<const uint8> values) noexcept {
+    bool WriteTexture(const AssetId& id, IntVec2 size, Span<const uint8> values,
+                      TextureSourceFormat format = TextureSourceFormat::G8,
+                      bool isSrgb = false) noexcept {
         EditorPackageSet& set = Packages();
         Array<uint8> bytes(level.allocator);
         auto scope = level.base.session.BeginWrite();
@@ -269,14 +272,56 @@ struct ServiceTerrainScene {
             return false;
         }
 
-        texture.Value()->srgb = 0;
+        texture.Value()->srgb = isSrgb ? 1 : 0;
         TextureSource& source = texture.Value()->source;
-        source.format = TextureSourceFormat::G8;
+        source.format = format;
         source.sizeX = static_cast<uint32>(size.x);
         source.sizeY = static_cast<uint32>(size.y);
         source.numSlices = 1;
         source.bulk = bulk.Value();
         return static_cast<bool>(set.Save(id, scope.Value().Lock(), EditorSaveOptions{}));
+    }
+
+    // 열린 layer info의 spline 감쇠 변조를 바꿔 저장한다. texture는 열린 패키지고 null이면 변조가
+    // 없다. 바뀜은 알리지 않는다.
+    bool SetSplineModulation(
+        const AssetId& layerInfo, const AssetId& texture,
+        TerrainSplineModulationColorMask channel = TerrainSplineModulationColorMask::Red) noexcept {
+        EditorPackageSet& set = Packages();
+        auto scope = level.base.session.BeginWrite();
+        auto asset = Representative(layerInfo);
+        ObjectHandle target;
+        if (!texture.IsNull()) {
+            auto found = Representative(texture);
+            if (!found) {
+                return false;
+            }
+
+            target = found.Value();
+        }
+
+        if (!scope || !asset) {
+            return false;
+        }
+
+        auto writable =
+            set.Registry().ResolveForWrite<TerrainLayerInfo>(set.Access(), asset.Value());
+        if (!writable) {
+            return false;
+        }
+
+        auto info = writable.Value().Get();
+        if (!info) {
+            return false;
+        }
+
+        info.Value()->splineFalloffModulationColorMask = channel;
+        if (!set.Registry().SetReference(set.Access(), asset.Value(),
+                                         info.Value()->splineFalloffModulationTexture, target)) {
+            return false;
+        }
+
+        return static_cast<bool>(set.Save(layerInfo, scope.Value().Lock(), EditorSaveOptions{}));
     }
 
     // 열린 layer info의 충돌 값(최소 weight·물리 재질 참조 — material은 열린 패키지)을 바꿔

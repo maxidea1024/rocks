@@ -34,7 +34,8 @@ constexpr ErrorCode ComponentsPrepareError = ErrorCode::Cancelled;
 // 처리기와 에디터 sink를 두고, 병합까지 끝난 3 × 2 지형으로 시작하는 장면이다.
 struct ComponentsScene {
     ComponentsScene() noexcept
-        : merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision()) {
+        : merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
+                TerrainTestSplineModulation()) {
         if (!editor.ready) {
             return;
         }
@@ -260,7 +261,8 @@ TEST(TerrainEditorComponents_UndoPaintedLayers) {
     World& world = editor.GetWorld();
     OpsSetHeightAlpha(world, editor.scene.component, OpsUpper, OpsUpperHeightAlpha);
     OpsPaintTable paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
     TerrainEditorChangeSink sink(editor.History(), world);
     REQUIRE(merge.Attach());
     const Guid guid = OpsTerrainGuid();

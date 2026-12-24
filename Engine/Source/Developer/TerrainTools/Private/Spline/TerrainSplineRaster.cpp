@@ -1,0 +1,163 @@
+#include "TerrainSplineRaster.h"
+#include "TerrainTriangleRaster.h"
+
+#include <Core/Math/MathUtility.h>
+#include <Terrain/TerrainHeightCodec.h>
+#include <TerrainTools/Merge/TerrainAlphaCodec.h>
+#include <TerrainTools/Spline/TerrainSplineModulation.h>
+
+// spline segment의 래스터다(Docs/Design/Terrain 8.12.3절). 식과 자료형의 순서는 UE
+// LandscapeSplineRaster.cpp의 두 raster policy 그대로다.
+namespace rocks {
+
+namespace {
+
+constexpr float SplineFullWeight = 255.0f;
+constexpr uint16 SplineRemainingMask = 0xFFFC;
+
+// 감쇠의 옆 값과 끝 값을 코사인으로 바꾼다. 1 이상이면 감쇠가 없다.
+float SplineCosineFalloff(double value) noexcept {
+    return static_cast<float>(
+        value >= 1.0 ? 1.0 : 0.5 - 0.5 * math::Cos(value * static_cast<double>(math::Pi<float>)));
+}
+
+// 옆선 넷이다. 높이와 칠이 같은 삼각형을 다른 옆선으로 그린다.
+struct SplineSides {
+    Vec3d TerrainSplineCurvePoint::* left;
+    Vec3d TerrainSplineCurvePoint::* right;
+    Vec3d TerrainSplineCurvePoint::* falloffLeft;
+    Vec3d TerrainSplineCurvePoint::* falloffRight;
+};
+
+// 이웃한 두 점마다 삼각형 여섯이다: 가운데 둘, 왼쪽 감쇠 둘, 오른쪽 감쇠 둘. 값은 (옆, 끝, 옆선의
+// z)다.
+template <class Pixel>
+void RasterizeSplineTriangles(Span<const TerrainSplineCurvePoint> points, const SplineSides& sides,
+                              const TerrainVertexRect& rect, Pixel& pixel) noexcept {
+    const auto vertex = [](const TerrainSplineCurvePoint& point,
+                           Vec3d TerrainSplineCurvePoint::* side, double across) noexcept {
+        const Vec3d& position = point.*side;
+        return TerrainRasterVertex{
+            Vec2(static_cast<float>(position.x), static_cast<float>(position.y)),
+            Vec3d(across, point.startEndFalloff, position.z)};
+    };
+    for (usize index = 1; index < points.Size(); ++index) {
+        const TerrainSplineCurvePoint& from = points[index - 1];
+        const TerrainSplineCurvePoint& to = points[index];
+        const TerrainRasterVertex left0 = vertex(from, sides.left, 1.0);
+        const TerrainRasterVertex right0 = vertex(from, sides.right, 1.0);
+        const TerrainRasterVertex left1 = vertex(to, sides.left, 1.0);
+        const TerrainRasterVertex right1 = vertex(to, sides.right, 1.0);
+        RasterizeTerrainTriangle(left0, right0, left1, rect, pixel);
+        RasterizeTerrainTriangle(right0, left1, right1, rect, pixel);
+
+        const TerrainRasterVertex falloffLeft0 = vertex(from, sides.falloffLeft, 0.0);
+        const TerrainRasterVertex falloffLeft1 = vertex(to, sides.falloffLeft, 0.0);
+        RasterizeTerrainTriangle(falloffLeft0, left0, falloffLeft1, rect, pixel);
+        RasterizeTerrainTriangle(left0, falloffLeft1, left1, rect, pixel);
+
+        const TerrainRasterVertex falloffRight0 = vertex(from, sides.falloffRight, 0.0);
+        const TerrainRasterVertex falloffRight1 = vertex(to, sides.falloffRight, 0.0);
+        RasterizeTerrainTriangle(right0, falloffRight0, right1, rect, pixel);
+        RasterizeTerrainTriangle(falloffRight0, right1, falloffRight1, rect, pixel);
+    }
+}
+
+usize SplineRowVertices(const TerrainVertexRect& rect) noexcept {
+    return static_cast<usize>(rect.max.x - rect.min.x + 1);
+}
+
+} // namespace
+
+void MoveTerrainSplinePoints(Span<TerrainSplineCurvePoint> points,
+                             const Mat4d& toTerrain) noexcept {
+    const auto move = [&toTerrain](Vec3d& position) noexcept {
+        position = toTerrain.TransformPoint(position);
+        position.z = position.z * static_cast<double>(TerrainHeightCodec::InverseHeightScale) +
+                     static_cast<double>(TerrainHeightCodec::MidValue);
+    };
+    for (TerrainSplineCurvePoint& point : points) {
+        move(point.center);
+        move(point.left);
+        move(point.right);
+        move(point.falloffLeft);
+        move(point.falloffRight);
+        move(point.layerLeft);
+        move(point.layerRight);
+        move(point.layerFalloffLeft);
+        move(point.layerFalloffRight);
+    }
+}
+
+void RasterizeTerrainSplineHeights(Span<const TerrainSplineCurvePoint> points, bool raises,
+                                   bool lowers, const TerrainVertexRect& rect,
+                                   const TerrainSplineHeightPlanes& planes) noexcept {
+    if (!raises && !lowers) {
+        return;
+    }
+
+    const usize rowVertices = SplineRowVertices(rect);
+    const uint8 flags =
+        static_cast<uint8>((lowers ? TerrainAlphaCodec::FlagMin : TerrainAlphaCodec::FlagAdditive) |
+                           (raises ? TerrainAlphaCodec::FlagMax : TerrainAlphaCodec::FlagAdditive));
+    auto pixel = [&](int32 x, int32 y, const Vec3d& value) noexcept {
+        const float alpha =
+            math::Clamp(SplineCosineFalloff(value.x) * SplineCosineFalloff(value.y), 0.0f, 1.0f);
+        const usize index =
+            static_cast<usize>(y - rect.min.y) * rowVertices + static_cast<usize>(x - rect.min.x);
+        const uint16 target = static_cast<uint16>(
+            math::Clamp(static_cast<float>(value.z), 0.0f, TerrainHeightCodec::MaxValue));
+        const auto store = [](float mixed) noexcept {
+            return static_cast<uint16>(math::Clamp(mixed, 0.0f, TerrainHeightCodec::MaxValue));
+        };
+        uint16& height = planes.heights[index];
+        height =
+            store(static_cast<float>(target) * alpha + static_cast<float>(height) * (1.0f - alpha));
+        uint16& remaining = planes.remaining[index];
+        remaining = store(static_cast<float>(remaining) * (1.0f - alpha));
+        planes.flags[index] = static_cast<uint8>(planes.flags[index] | flags);
+    };
+    RasterizeSplineTriangles(
+        points,
+        SplineSides{&TerrainSplineCurvePoint::left, &TerrainSplineCurvePoint::right,
+                    &TerrainSplineCurvePoint::falloffLeft, &TerrainSplineCurvePoint::falloffRight},
+        rect, pixel);
+
+    // UE는 segment마다 평면에 쓰면서 마커 자리(하위 2 bit)를 지운다. 다음 segment가 그 값에서
+    // 시작한다.
+    for (uint16& remaining : planes.remaining) {
+        remaining = static_cast<uint16>(remaining & SplineRemainingMask);
+    }
+}
+
+void RasterizeTerrainSplineWeights(Span<const TerrainSplineCurvePoint> points,
+                                   const TerrainSplineModulation* modulation,
+                                   IntVec2 terrainMinimum, const TerrainVertexRect& rect,
+                                   Span<uint8> weights) noexcept {
+    const usize rowVertices = SplineRowVertices(rect);
+    auto pixel = [&](int32 x, int32 y, const Vec3d& value) noexcept {
+        float alpha = 0.0f;
+        if (modulation == nullptr) {
+            alpha = SplineCosineFalloff(value.x) * SplineCosineFalloff(value.y);
+        } else {
+            const float across = math::Clamp(static_cast<float>(value.x), 0.0f, 1.0f);
+            const float along = math::Clamp(static_cast<float>(value.y), 0.0f, 1.0f);
+            alpha = modulation->Modulate(across * along,
+                                         IntVec2(x - terrainMinimum.x, y - terrainMinimum.y));
+        }
+
+        uint8& weight = weights[static_cast<usize>(y - rect.min.y) * rowVertices +
+                                static_cast<usize>(x - rect.min.x)];
+        const float current = static_cast<float>(weight);
+        weight = static_cast<uint8>(
+            math::Clamp(current + alpha * (SplineFullWeight - current), 0.0f, SplineFullWeight));
+    };
+    RasterizeSplineTriangles(points,
+                             SplineSides{&TerrainSplineCurvePoint::layerLeft,
+                                         &TerrainSplineCurvePoint::layerRight,
+                                         &TerrainSplineCurvePoint::layerFalloffLeft,
+                                         &TerrainSplineCurvePoint::layerFalloffRight},
+                             rect, pixel);
+}
+
+} // namespace rocks

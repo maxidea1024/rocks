@@ -14,6 +14,7 @@
 #include <Platform/Fatal.h>
 #include <Terrain/Render/TerrainConsoleSettings.h>
 #include <Terrain/TerrainAllocator.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorHoleCheck.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
@@ -27,7 +28,7 @@ namespace rocks {
 TerrainEditorWorldService::TerrainEditorWorldService(editor::EditorWorldServices& services) noexcept
     : services_(services), paintLayers_(services), collision_(services), holeMaterials_(services),
       layerColors_(services), layerHardness_(services), brushImages_(services),
-      holeMasks_(services), entries_(TerrainAllocator()) {
+      splineModulation_(services), holeMasks_(services), entries_(TerrainAllocator()) {
 }
 
 TerrainEditorWorldService::~TerrainEditorWorldService() {
@@ -113,7 +114,8 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
     }
 
     auto made = UniquePtr<TerrainEditorMerge>::TryMake(TerrainAllocator(), world, history,
-                                                       self.paintLayers_, self.collision_);
+                                                       self.paintLayers_, self.collision_,
+                                                       self.splineModulation_);
     if (!made) {
         Log::Error(LogTerrainEditor, "The terrain merge processor could not be made: {Error}",
                    ErrorCodeName(made.Error()));
@@ -176,7 +178,15 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
     }
 
     merge.MarkModifiedProxies();
+    // 닫힌 동안 바뀐 layer info와 텍스처, 실패한 채 저장한 갱신을 첫 Tick이 따라잡는다(8.12.3절).
+    RequestSplineUpdates(world);
     return Result<void>::Success();
+}
+
+void TerrainEditorWorldService::RequestSplineUpdates(World& world) noexcept {
+    if (auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->RequestAllSplineUpdates();
+    }
 }
 
 void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
@@ -187,6 +197,7 @@ void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
     }
 
     self.brushImages_.Clear();
+    self.splineModulation_.Clear();
     self.holeMasks_.Clear();
     // 빼면서 부서지는 표시가 스스로 걷는다.
     self.entries_[index].holes->Detach();
@@ -210,6 +221,10 @@ void TerrainEditorWorldService::Saving(void* context, World& world, AssetId leve
 void TerrainEditorWorldService::PackagesChanged(void* context, World& world,
                                                 Span<const AssetId> packages) noexcept {
     auto& self = *static_cast<TerrainEditorWorldService*>(context);
+    if (self.splineModulation_.PackagesChanged(packages)) {
+        RequestSplineUpdates(world);
+    }
+
     if (TerrainEditorMerge* merge = self.Find(world)) {
         merge->ReservePaintLayersChanged(packages);
         merge->ReservePhysicalMaterialsChanged(packages);
@@ -234,6 +249,10 @@ void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
     const usize index = self.IndexOf(world);
     if (index == self.entries_.Size()) {
         return;
+    }
+
+    if (self.splineModulation_.TakeSettingChange()) {
+        RequestSplineUpdates(world);
     }
 
     const Entry& entry = self.entries_[index];

@@ -43,6 +43,8 @@ Text TerrainEditLayerNameInvalidText() noexcept;
 
 // edit layer를 바꾸지 못했다.
 Text TerrainEditLayerFailedText() noexcept;
+// spline을 Splines layer에 반영하지 못해 합칠 수 없다.
+Text TerrainEditLayerSplinesFailedText() noexcept;
 // 다른 편집이 끝나지 않아 edit layer를 바꿀 수 없다.
 Text TerrainEditLayerBusyText() noexcept;
 

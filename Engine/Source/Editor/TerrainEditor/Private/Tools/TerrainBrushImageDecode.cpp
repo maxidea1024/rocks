@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainBrushImageDecode.h"
+#include "TerrainTextureStrips.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
@@ -13,14 +14,11 @@
 #include <Core/Move.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Texture/TextureSource.h>
-#include <TextureTools/TextureLinearDecode.h>
 
 namespace rocks {
 
 namespace {
 
-// 한 번에 푸는 texel 수다(한 줄은 넘을 수 있다). RGBA32F라 이 수의 16배 byte가 든다.
-constexpr uint32 BrushDecodeTexels = 1u << 20;
 constexpr uint32 BrushDecodeMinSide = 2;
 constexpr float BrushDecodeMax = 255.0f;
 
@@ -82,37 +80,21 @@ DecodeTerrainBrushImage(const TextureSource& source, TextureSourceGamma gamma,
         return Made::Failure(ErrorCode::Unsupported);
     }
 
-    const usize rowBytes = usize{TextureSourceTexelBytes(source.format)} * source.sizeX;
-    if (bulk.Size() < rowBytes * source.sizeY) {
-        return Made::Failure(ErrorCode::CorruptData);
-    }
-
-    Allocator& allocator = TerrainAllocator();
-    Array<uint8> values(allocator);
+    Array<uint8> values(TerrainAllocator());
     if (auto sized = values.TryResize(usize{source.sizeX} * source.sizeY); !sized) {
         return Made::Failure(sized.Error());
     }
 
     const TerrainImageChannel read = BrushDecodeChannel(source.format, channel);
-    const uint32 stripRows = math::Max(BrushDecodeTexels / source.sizeX, 1u);
-    Array<LinearColor> texels(allocator);
     usize written = 0;
-    for (uint32 row = 0; row < source.sizeY; row += stripRows) {
-        TextureSource strip;
-        strip.format = source.format;
-        strip.sizeX = source.sizeX;
-        strip.sizeY = math::Min(stripRows, source.sizeY - row);
-        strip.numSlices = 1;
-        const Span<const uint8> bytes(bulk.Data() + rowBytes * row, rowBytes * strip.sizeY);
-        if (auto decoded = DecodeTextureSourceLinear(allocator, strip, gamma, bytes, texels);
-            !decoded) {
-            return Made::Failure(decoded.Error());
-        }
-
+    const auto keep = [&](Span<const LinearColor> texels) noexcept {
         for (const LinearColor& texel : texels) {
             values[written] = BrushDecodeByte(BrushDecodeValue(texel, read));
             ++written;
         }
+    };
+    if (auto decoded = DecodeTerrainTextureStrips(source, gamma, bulk, keep); !decoded) {
+        return Made::Failure(decoded.Error());
     }
 
     return TerrainBrushImage::Create(

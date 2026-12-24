@@ -47,6 +47,7 @@
 
 #include "../../../Runtime/Terrain/Tests/TerrainWorldTestSupport.h"
 #include "TerrainTestCollisionSource.h"
+#include "TerrainTestSplineModulation.h"
 
 namespace rocks::test::terrain_edit_layer_ops {
 

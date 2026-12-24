@@ -97,7 +97,8 @@ ObjectHandle PropagateRootOf(World& world, ObjectHandle actor) noexcept {
 struct PropagateRig {
     PropagateRig() noexcept
         : editor(OpsLayerCount, false, true),
-          merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision()) {
+          merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
+                TerrainTestSplineModulation()) {
         World& world = editor.GetWorld();
         if (!editor.ready || !merge.Attach()) {
             return;

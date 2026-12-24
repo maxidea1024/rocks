@@ -83,6 +83,11 @@ constinit cvar::CVar<TerrainViewMode> DebugViewModeVar =
         .Help("How the editor viewports show terrains. LayerDebug and LayerContribution only show "
               "in the terrain edit mode.")
         .Cheat();
+
+constinit cvar::CVar<bool> SplineFalloffModulationVar =
+    cvar::Var("terrain.spline_falloff_modulation", true)
+        .Help("Whether terrain splines modulate the falloff of painted layers with the texture of "
+              "the layer info.");
 #endif
 
 // 품질 묶음이다(UE sg.LandscapeQuality). 수준이 콘솔 변수를 바꾸지는 않는다(UE
@@ -108,7 +113,8 @@ Result<void> RegisterTerrainConsoleSettings(config::ConfigContext& context) noex
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    if (auto registered = context.Register(DebugViewModeVar); !registered) {
+    if (auto registered = context.Register(DebugViewModeVar, SplineFalloffModulationVar);
+        !registered) {
         return registered;
     }
 #endif
@@ -131,6 +137,10 @@ Result<void> SetConsoleViewMode(TerrainViewMode mode) noexcept {
 
 cvar::Watcher<TerrainViewMode> WatchConsoleViewMode() noexcept {
     return cvar::Watcher<TerrainViewMode>(terrain_console_detail::DebugViewModeVar);
+}
+
+bool ConsoleSplineFalloffModulation() noexcept {
+    return terrain_console_detail::SplineFalloffModulationVar.GetOrDefault();
 }
 #endif
 

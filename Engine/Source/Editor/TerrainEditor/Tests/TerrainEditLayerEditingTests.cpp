@@ -19,6 +19,7 @@
 #include <TerrainTools/World/TerrainWorldEdit.h>
 #include <TestSupport/Test.h>
 
+#include "../../../Developer/TerrainTools/Tests/TerrainSplineUpdateTestSupport.h"
 #include "../Private/EditLayers/TerrainEditLayerEditing.h"
 #include "../Private/EditLayers/TerrainEditLayerEntry.h"
 #include "../Private/EditLayers/TerrainEditLayerList.h"
@@ -37,6 +38,10 @@ namespace {
 
 constexpr float EditLayersHalf = 0.5f;
 constexpr float EditLayersQuarter = 0.25f;
+// spline의 높이와 변조 텍스처다.
+constexpr double EditLayersSplineHeight = 10.0;
+constexpr StringView EditLayersNoisePath = "/Game/Terrain/Noise";
+constexpr AssetId EditLayersNoiseId{Guid{0x656c6e6f69736531ull, 1}};
 
 // 명령과 목록을 줄여 부르는 장면이다. layer는 GUID로 가리킨다.
 struct EditLayersScene : LayersScene {
@@ -834,6 +839,83 @@ TEST(TerrainEditLayers_CollapseOntoBelow) {
                         "'Splines' doesn't support being collapsed away"));
     CHECK(!edit.CollapseAll() && scene.HasOrder({top, upper, bottom, splines}));
     CHECK(scene.HasNoLogs());
+}
+
+// 합치기 전에 남은 spline 갱신을 마친다. 못 마치면 합치지 않는다: 합친 뒤에는 고칠 길이 없다.
+TEST(TerrainEditLayers_CollapseFinishesSplines) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditLayersScene scene(env);
+    REQUIRE(scene.StartLayers(env));
+    const Guid bottom = scene.Selected();
+    const Guid splines = scene.AddSplines();
+    REQUIRE(splines != Guid{} && scene.Settle());
+    ServiceTerrainScene& setup = scene.tools.setup;
+    const auto isRequested = [&]() noexcept {
+        return setup.Subsystem().SplineRequest(scene.tools.guid) != 0;
+    };
+    {
+        auto unrecorded = setup.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        const double row = static_cast<double>(SculptTestVertex.y);
+        REQUIRE(terrain_spline::AddUpdateSpline(
+                    setup.GetWorld(), scene.Info().Owner(), Vec3d(1.0, row, EditLayersSplineHeight),
+                    Vec3d(12.0, row, EditLayersSplineHeight), scene.Layer("Grass"))
+                    .IsReady());
+    }
+
+    const auto isRaised = [&]() noexcept {
+        return terrain_spline::IsSplineHeight(static_cast<uint16>(scene.LayerHeight(bottom)),
+                                              EditLayersSplineHeight);
+    };
+    TerrainEditLayerEditing& edit = scene.Edit();
+    CHECK(isRequested() && !isRaised());
+    REQUIRE(edit.Collapse(splines));
+    CHECK(!isRequested() && isRaised() && scene.HasOrder({bottom}));
+    REQUIRE(scene.Level().Undo());
+    CHECK(!isRaised() && scene.HasOrder({splines, bottom}));
+    REQUIRE(scene.Settle());
+
+    const auto modulate = [&](const AssetId& texture) noexcept {
+        const AssetId grass[] = {OpsGrass};
+        const bool isSet =
+            setup.SetSplineModulation(OpsGrass, texture, TerrainSplineModulationColorMask::Green);
+        setup.services.NotifyPackagesChanged(grass);
+        return isSet && isRequested();
+    };
+    const uint8 texels[] = {0, 0};
+    REQUIRE(setup.MakeTexture(EditLayersNoisePath, EditLayersNoiseId, IntVec2(1, 1), texels,
+                              TextureSourceFormat::GA8));
+    REQUIRE(modulate(EditLayersNoiseId));
+    const usize undo = scene.Undos();
+    constexpr StringView Failed =
+        "The layers were not collapsed because the splines could not be applied to the terrain "
+        "first. The Output Log has the details.";
+    CHECK(!edit.Collapse(splines) && scene.Says(Failed));
+    CHECK(!edit.CollapseAll() && scene.Says(Failed));
+    CHECK(isRequested() && scene.Undos() == undo && scene.HasOrder({splines, bottom}));
+    REQUIRE(modulate({}));
+    REQUIRE(edit.CollapseAll());
+    CHECK(isRaised() && scene.HasOrder({bottom}));
+}
+
+// 편집 모드에 들어가면 spline을 모두 다시 반영한다.
+TEST(TerrainEditLayers_ModeRequestsSplines) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditLayersScene scene(env);
+    REQUIRE(scene.Start(env) && scene.AddSplines() != Guid{} && scene.Settle());
+    const auto isRequested = [&]() noexcept {
+        return scene.tools.setup.Subsystem().SplineRequest(scene.tools.guid) != 0;
+    };
+    scene.tools.setup.services.Tick();
+    REQUIRE(!isRequested());
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    CHECK(!isRequested());
+    REQUIRE(scene.modes.Activate(TerrainEditMode::Id));
+    CHECK(isRequested());
+    scene.tools.setup.services.Tick();
+    CHECK(!isRequested() && scene.HasNoLogs());
 }
 
 // 도구마다 고치는 대상이다. Manage 탭의 도구와 영역 선택은 앞 도구의 대상 그대로다.

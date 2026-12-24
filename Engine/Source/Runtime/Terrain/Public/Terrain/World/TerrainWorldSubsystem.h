@@ -164,6 +164,34 @@ public:
     //     (void)subsystem->ClearModifiedProxies(info.TerrainGuid());
     Result<void> ClearModifiedProxies(const Guid& terrainGuid) noexcept;
 
+    // proxy를 재저장 목록(TerrainInfo::ModifiedProxies)에 넣는다. 이미 있으면 그대로다. 편집 기록
+    // 없이 component의 편집 소스를 바꾼 쪽이 부른다(spline layer의 갱신 — 8.12.3절). 오류: 지형이
+    // 없거나 proxy가 그 지형에 등록돼 있지 않음 NotFound, 할당 실패 OutOfMemory.
+    Result<void> NoteProxyModified(const Guid& terrainGuid, ObjectHandle proxy) noexcept;
+
+    // 지형의 spline layer를 다시 만들라는 요청이다(8.12.3절 — UE RequestSplineLayerUpdate). 병합
+    // 예약처럼 여기 두어 처리기가 World에서 떨어졌다 붙어도 남는다. 처리는 TerrainTools
+    // TerrainSplineLayerUpdate::Process다.
+    //
+    // 사용 예:
+    //   (void)subsystem->RequestSplineUpdate(guid);
+    //   if (subsystem->SplineRequest(guid) != 0) {
+    //       if (TerrainSplineLayerUpdate::Process(...)) { subsystem->FinishSplineUpdate(guid); }
+    //   }
+    //
+    // 오류: 지형이 색인에 없으면 NotFound다. 할당하지 않는다.
+    Result<void> RequestSplineUpdate(const Guid& terrainGuid) noexcept;
+
+    // 모든 지형에 요청한다.
+    void RequestAllSplineUpdates() noexcept;
+
+    // 남은 요청의 번호다. 없으면(없는 지형도) 0이다. 요청할 때마다 다른 번호라, 실패해 남은 요청과
+    // 그 뒤의 새 요청을 구별한다.
+    uint64 SplineRequest(const Guid& terrainGuid) const noexcept;
+
+    // 요청을 지운다. 없는 지형이면 아무것도 하지 않는다.
+    void FinishSplineUpdate(const Guid& terrainGuid) noexcept;
+
     // 렌더 자료 예약이다(3.10.3절 TN4c — 병합 예약과 따로 둔다). 처리는 TerrainTools
     // TerrainWorldRenderData::Process다. subsystem이 스스로 예약하는 곳: component가 칸 테이블에
     // 들고 나거나 편집 소스가 바뀌면 그 proxy 전체, NotifyMergedDataChanged면 그 component의
@@ -388,6 +416,7 @@ private:
     TerrainLodGroups lodGroups_;
 #if ROCKS_WITH_EDITOR_DATA
     uint64 renderRequestSerial_ = 0;
+    uint64 splineRequestSerial_ = 0;
 #endif
     // GUID 순이다(GuidLess — 순회가 결정적).
     Array<UniquePtr<TerrainInfo>> infos_{TerrainAllocator()};

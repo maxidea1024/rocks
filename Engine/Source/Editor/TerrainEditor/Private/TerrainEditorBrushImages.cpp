@@ -3,22 +3,14 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "TerrainEditorAssetOpen.h"
 #include "TerrainEditorLog.h"
+#include "TerrainEditorTextureOpen.h"
 #include "Tools/TerrainBrushImageDecode.h"
 
-#include <AssetDatabase/AssetIndex.h>
-#include <AssetDatabase/EditorPackageSet.h>
-#include <AssetRuntime/Package.generated.h>
-#include <AssetRuntime/Package.h>
-#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
-#include <Object/ObjectRegistry.h>
 #include <TerrainEditor/TerrainEditorBrushImages.h>
-#include <Texture/Texture.generated.h>
-#include <Texture/Texture.h>
 #include <TextureTools/TextureLinearDecode.h>
 
 namespace rocks {
@@ -70,42 +62,11 @@ void TerrainEditorBrushImages::Clear() noexcept {
 
 Result<SharedPtr<const TerrainBrushImage>>
 TerrainEditorBrushImages::Read(const AssetId& texture, TerrainImageChannel channel) const noexcept {
-    using Made = Result<SharedPtr<const TerrainBrushImage>>;
-    auto opened = TerrainEditorOpenAsset(services_, texture);
-    if (!opened) {
-        return Made::Failure(opened.Error());
-    }
-
-    EditorPackageSet& set = *opened.Value().set;
-    auto asset = set.Registry().Resolve<Texture2D>(set.Access(), opened.Value().representative);
-    if (!asset) {
-        return Made::Failure(TerrainEditorAssetClassError(asset.Error()));
-    }
-
-    auto package = set.Registry().Resolve<Package>(set.Access(), opened.Value().package);
-    if (!package) {
-        return Made::Failure(package.Error());
-    }
-
-    auto value = asset.Value().Get();
-    auto owner = package.Value().Get();
-    if (!value || !owner) {
-        return Made::Failure(!value ? value.Error() : owner.Error());
-    }
-
-    // 쿠킹한 데이터만 있는 텍스처는 쓰지 않는다(UE).
-    const Texture2D& source = *value.Value();
-    if (source.source.format == TextureSourceFormat::Invalid) {
-        return Made::Failure(ErrorCode::NotFound);
-    }
-
-    auto bulk = owner.Value()->BulkBytes(source.source.bulk);
-    if (!bulk) {
-        return Made::Failure(bulk.Error());
-    }
-
-    return DecodeTerrainBrushImage(source.source, TextureSourceGammaOf(source), bulk.Value(),
-                                   channel);
+    const auto decode = [channel](const Texture2D& value, Span<const uint8> bulk) noexcept {
+        return DecodeTerrainBrushImage(value.source, TextureSourceGammaOf(value), bulk, channel);
+    };
+    return ReadTerrainEditorTexture<Result<SharedPtr<const TerrainBrushImage>>>(services_, texture,
+                                                                                decode);
 }
 
 } // namespace rocks

@@ -51,6 +51,12 @@ ROCKS_TERRAIN_API Result<void> SetConsoleViewMode(TerrainViewMode mode) noexcept
 //   auto watcher = terrain::WatchConsoleViewMode();
 //   (void)watcher.Changed();   // 지금부터 본다
 ROCKS_TERRAIN_API cvar::Watcher<TerrainViewMode> WatchConsoleViewMode() noexcept;
+
+// 콘솔 변수 terrain.spline_falloff_modulation의 값이다(8.12.3절 — UE
+// landscape.SplineFalloffModulation). 거짓이면 spline이 layer info의 변조 텍스처를 쓰지 않는다.
+// 등록하지 않았으면 기본값(참)이다. 예:
+//   if (!terrain::ConsoleSplineFalloffModulation()) { ... 변조 없이 칠한다 ... }
+ROCKS_TERRAIN_API bool ConsoleSplineFalloffModulation() noexcept;
 #endif
 
 } // namespace rocks::terrain

@@ -30,6 +30,9 @@
 #include <Terrain/Components/TerrainCollisionData.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
+#include <Terrain/Splines/TerrainSplinePoint.generated.h>
+#include <Terrain/Splines/TerrainSplineSegment.generated.h>
+#include <Terrain/Splines/TerrainSplinesComponent.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainSettings.generated.h>
 #include <Terrain/World/TerrainInfo.h>
@@ -138,6 +141,10 @@ enum class EditorMergeObject : uint8 {
     Terrain,
     Proxy,
     Component,
+    // spline component
+    Splines,
+    // spline의 점과 segment
+    SplinePart,
     Scene
 };
 
@@ -162,6 +169,15 @@ Result<EditorMergeObject> EditorMergeClassify(World& world, ObjectHandle object)
 
     if (type.IsA(ObjectTypeIdOf<TerrainComponent>())) {
         return Result<EditorMergeObject>::Success(EditorMergeObject::Component);
+    }
+
+    if (type.IsA(ObjectTypeIdOf<TerrainSplinesComponent>())) {
+        return Result<EditorMergeObject>::Success(EditorMergeObject::Splines);
+    }
+
+    if (type.IsA(ObjectTypeIdOf<TerrainSplinePoint>()) ||
+        type.IsA(ObjectTypeIdOf<TerrainSplineSegment>())) {
+        return Result<EditorMergeObject>::Success(EditorMergeObject::SplinePart);
     }
 
     if (type.IsA(ObjectTypeIdOf<SceneComponent>())) {
@@ -245,6 +261,30 @@ ObjectHandle EditorMergeLayerTerrain(World& world, ObjectHandle layer) noexcept 
     }
 
     return outerKind.Value() == EditorMergeObject::Terrain ? outer.Value() : ObjectHandle{};
+}
+
+// spline component나 그 점, segment(isPart)가 붙은 Actor다. 읽기 실패는 EditorMergeReadFailed
+// 규칙으로 남기고 null이다.
+ObjectHandle EditorMergeSplineTerrain(World& world, ObjectHandle object, bool isPart) noexcept {
+    ObjectHandle component = object;
+    if (isPart) {
+        auto outer = world.Objects().GetOuter(world.Access(), object);
+        if (!outer) {
+            EditorMergeReadFailed(object, outer.Error());
+            return ObjectHandle{};
+        }
+
+        component = outer.Value();
+    }
+
+    auto owner = world.With<TerrainSplinesComponent>(
+        component, [](TerrainSplinesComponent& value) noexcept { return value.GetOwner(); });
+    if (!owner) {
+        EditorMergeReadFailed(component, owner.Error());
+        return ObjectHandle{};
+    }
+
+    return owner.Value();
 }
 
 // 충돌 데이터 재질 테이블에 packages 중 하나가 있는지다(packages가 비면 데이터가 있기만 하면
@@ -374,9 +414,10 @@ Result<bool> EditorMergeUsesPhysicalMaterial(World& world, const TerrainInfo& in
 
 TerrainEditorMerge::TerrainEditorMerge(World& world, editor::TransactionHistory& history,
                                        TerrainPaintLayerSource& paintLayers,
-                                       TerrainCollisionSource& collision) noexcept
+                                       TerrainCollisionSource& collision,
+                                       TerrainSplineModulationSource& splineModulation) noexcept
     : world_(world), history_(history), paintLayers_(paintLayers), collision_(collision),
-      propagation_(world), componentWatch_(world) {
+      propagation_(world), componentWatch_(world), splines_(world, splineModulation) {
 }
 
 TerrainEditorMerge::~TerrainEditorMerge() {
@@ -390,12 +431,13 @@ Result<void> TerrainEditorMerge::Attach() noexcept {
     }
 
     const Guid editLayers = EditorMergeFieldOf<Terrain>(StringView("editLayers"));
+    const Guid targetLayers = EditorMergeFieldOf<TerrainProxy>(StringView("targetLayers"));
     const Guid relativeTransform =
         EditorMergeFieldOf<SceneComponent>(StringView("relativeTransform"));
-    if (editLayers == Guid{} || relativeTransform == Guid{}) {
+    if (editLayers == Guid{} || targetLayers == Guid{} || relativeTransform == Guid{}) {
         Log::Error(LogTerrainEditor,
                    "Terrain merge processor could not attach: the generated schema has no "
-                   "Terrain editLayers or SceneComponent relativeTransform field");
+                   "Terrain editLayers or targetLayers or SceneComponent relativeTransform field");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -431,6 +473,7 @@ Result<void> TerrainEditorMerge::Attach() noexcept {
     }
 
     editLayersField_ = editLayers;
+    targetLayersField_ = targetLayers;
     relativeTransformField_ = relativeTransform;
     observers_ = observers;
     componentWatch_.Rebase();
@@ -455,6 +498,7 @@ void TerrainEditorMerge::Detach() noexcept {
     renderedSerial_ = 0;
     propagation_.Clear();
     componentWatch_.Clear();
+    splines_.Clear();
 }
 
 Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
@@ -474,6 +518,16 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
     }
 
     (void)componentWatch_.Check();
+    ErrorCode first = ErrorCode::None;
+    if (splines_.Check()) {
+        // 갱신이 바꾼 component의 병합은 아래 목록에 든다.
+        processing_ = true;
+        if (auto updated = splines_.ProcessAll(); !updated) {
+            first = updated.Error();
+        }
+
+        processing_ = false;
+    }
 
     // 처리가 색인을 바꿀 수 있으므로 GUID를 먼저 모은다.
     Array<Guid> pending(TerrainAllocator());
@@ -500,7 +554,6 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
 
     processing_ = true;
     usize processed = 0;
-    ErrorCode first = ErrorCode::None;
     for (const Guid& guid : pending) {
         auto merged = TerrainWorldMerge::Process(world_, guid, paintLayers_, collision_,
                                                  world_.Access(), options);
@@ -658,11 +711,29 @@ void TerrainEditorMerge::ReserveEdited(ObjectHandle object, const EditBatch& bat
 
     const Guid* field = nullptr;
     switch (kind.Value()) {
+    case EditorMergeObject::Splines:
+    case EditorMergeObject::SplinePart: {
+        const bool isPart = kind.Value() == EditorMergeObject::SplinePart;
+        const EditorMergeTouch spline = EditorMergeTouches(batch, nullptr);
+        ReserveSplines(EditorMergeSplineTerrain(world_, object, isPart),
+                       !cancelled && spline == EditorMergeTouch::Interactive, batch.serial);
+        return;
+    }
     case EditorMergeObject::EditLayer:
         break;
-    case EditorMergeObject::Terrain:
+    case EditorMergeObject::Terrain: {
+        // spline layer가 생겼거나, 칠 layer의 이름이 가리키는 layer info가 바뀌었을 수 있다.
+        const EditorMergeTouch layers = EditorMergeTouches(batch, &editLayersField_);
+        const EditorMergeTouch targets = EditorMergeTouches(batch, &targetLayersField_);
+        if (layers != EditorMergeTouch::None || targets != EditorMergeTouch::None) {
+            const bool committed =
+                layers == EditorMergeTouch::Committed || targets == EditorMergeTouch::Committed;
+            ReserveSplines(object, !cancelled && !committed, batch.serial);
+        }
+
         field = &editLayersField_;
         break;
+    }
     case EditorMergeObject::Proxy:
         return;
     case EditorMergeObject::Scene:
@@ -698,6 +769,26 @@ void TerrainEditorMerge::ReserveEdited(ObjectHandle object, const EditBatch& bat
 
     const bool moving = kind.Value() == EditorMergeObject::Scene && dragging;
     ReserveTerrain(terrain, moving ? EditorMergeMoveKinds : EditorMergeAllKinds);
+}
+
+void TerrainEditorMerge::ReserveSplines(ObjectHandle terrain, bool dragging,
+                                        uint64 serial) noexcept {
+    if (terrain.IsNull() || (dragging && !ReservesInteractive(serial))) {
+        return;
+    }
+
+    auto guid = world_.With<TerrainProxy>(
+        terrain, [](TerrainProxy& proxy) noexcept { return proxy.terrainGuid; });
+    if (!guid) {
+        EditorMergeReadFailed(terrain, guid.Error());
+        return;
+    }
+
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    // 색인에 없는 지형은 등록될 때 spline component가 다시 요청한다.
+    if (subsystem != nullptr && subsystem->RequestSplineUpdate(guid.Value()) && splines_.Check()) {
+        newRequests_ = true;
+    }
 }
 
 bool TerrainEditorMerge::ReservesInteractive(uint64 serial) noexcept {
@@ -739,6 +830,13 @@ void TerrainEditorMerge::ReserveUndone(const UndoEvent& undo) noexcept {
     }
     case EditorMergeObject::Terrain:
         ReserveTerrain(object, EditorMergeAllKinds);
+        ReserveSplines(object, false, 0);
+        return;
+    case EditorMergeObject::Splines:
+    case EditorMergeObject::SplinePart:
+        ReserveSplines(
+            EditorMergeSplineTerrain(world_, object, kind.Value() == EditorMergeObject::SplinePart),
+            false, 0);
         return;
     case EditorMergeObject::Proxy:
         // region undo는 병합하지 않는다. 충돌 값을 되쓰면 AfterUndo가 이미 예약했다(TN3c2).
@@ -770,24 +868,35 @@ void TerrainEditorMerge::ReserveRevived(Span<const ObjectHandle> revived) noexce
     Array<ObjectHandle> components(TerrainAllocator());
     bool proxiesListed = true;
     for (const ObjectHandle object : revived) {
-        bool proxy = false;
-        bool component = false;
-        {
-            auto lease = world_.Objects().AcquireType(world_.Access(), object);
-            if (!lease) {
-                EditorMergeReadFailed(object, lease.Error());
-                continue;
-            }
-
-            proxy = lease.Value().IsA(ObjectTypeIdOf<TerrainProxy>());
-            component = lease.Value().IsA(ObjectTypeIdOf<TerrainComponent>());
+        auto kind = EditorMergeClassify(world_, object);
+        if (!kind) {
+            EditorMergeReadFailed(object, kind.Error());
+            continue;
         }
 
-        if (proxy) {
+        switch (kind.Value()) {
+        case EditorMergeObject::Terrain:
+        case EditorMergeObject::Proxy:
             ReserveTerrain(object, EditorMergeAllKinds);
+            ReserveSplines(object, false, 0);
             proxiesListed = proxiesListed && proxies.TryPushBack(object).IsOk();
-        } else if (component && !components.TryPushBack(object)) {
-            ReserveComponent(object);
+            break;
+        case EditorMergeObject::Component:
+            if (!components.TryPushBack(object)) {
+                ReserveComponent(object);
+            }
+
+            break;
+        case EditorMergeObject::Splines:
+        case EditorMergeObject::SplinePart:
+            ReserveSplines(EditorMergeSplineTerrain(world_, object,
+                                                    kind.Value() == EditorMergeObject::SplinePart),
+                           false, 0);
+            break;
+        case EditorMergeObject::EditLayer:
+        case EditorMergeObject::Scene:
+        case EditorMergeObject::Other:
+            break;
         }
     }
 
@@ -889,6 +998,8 @@ void TerrainEditorMerge::ReservePaintLayersChanged(Span<const AssetId> packages)
             continue;
         }
 
+        // 이름과 변조가 바뀌었을 수 있다. 방금 읽은 색인이라 지형이 있다.
+        (void)subsystem->RequestSplineUpdate(info.TerrainGuid());
         if (auto requested =
                 subsystem->RequestFullMerge(info.TerrainGuid(), TerrainMergeKind::Weightmap);
             !requested) {
@@ -1013,7 +1124,7 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
 
     // 값 사각형의 단계(TerrainRectChangeStep)는 관찰자를 지나지 않고 예약한다. 값을 바꾸지 않은
     // 빈 닫기에서는 실패해 남은 예약을 다시 하지 않는다.
-    if (componentWatch_.Check() || (event.contentChanged && AnyRequests())) {
+    if (componentWatch_.Check() || splines_.Check() || (event.contentChanged && AnyRequests())) {
         newRequests_ = true;
     }
 
@@ -1057,7 +1168,8 @@ void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& histor
         newRequests_ = true;
     }
 
-    if (!AnyRequests()) {
+    const bool updatesSplines = splines_.Check();
+    if (!updatesSplines && !AnyRequests()) {
         // 앞서 실패해 남은 렌더 예약을 다시 한다.
         if (AnyRenderRequests()) {
             ProcessRenderData();
@@ -1125,6 +1237,10 @@ void TerrainEditorMerge::TickMerge() noexcept {
         newRequests_ = true;
     }
 
+    if (splines_.Check()) {
+        newRequests_ = true;
+    }
+
     if (!newRequests_ && !deferredPending_ && !propagation_.Any()) {
         return;
     }
@@ -1150,6 +1266,9 @@ void TerrainEditorMerge::TickMerge() noexcept {
         newRequests_ = false;
         deferredPending_ = false;
     }
+
+    // spline layer의 갱신은 기록 없이 편집 소스를 바꾼다.
+    MarkModifiedProxies();
 }
 
 void TerrainEditorMerge::ProcessBeforeSave() noexcept {
@@ -1167,6 +1286,7 @@ void TerrainEditorMerge::ProcessBeforeSave() noexcept {
     }
 
     propagation_.FlushAll();
+    splines_.Retry();
     if (auto merged = ProcessPending(); !merged) {
         Log::Error(LogTerrainEditor,
                    "Terrain merge before saving failed; the level is saved without it and the "
@@ -1175,6 +1295,29 @@ void TerrainEditorMerge::ProcessBeforeSave() noexcept {
     }
 
     MarkModifiedProxies();
+}
+
+Result<void> TerrainEditorMerge::FinishSplineUpdate(const Guid& terrainGuid) noexcept {
+    const auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr || subsystem->SplineRequest(terrainGuid) == 0) {
+        return Result<void>::Success();
+    }
+
+    auto scope = history_.BeginUnrecorded();
+    if (!scope) {
+        return Result<void>::Failure(scope.Error());
+    }
+
+    splines_.Retry();
+    auto merged = ProcessPending();
+    MarkModifiedProxies();
+    if (!merged) {
+        return Result<void>::Failure(merged.Error());
+    }
+
+    return subsystem->SplineRequest(terrainGuid) == 0
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::DependencyFailed);
 }
 
 void TerrainEditorMerge::CheckOpenedTerrains() noexcept {

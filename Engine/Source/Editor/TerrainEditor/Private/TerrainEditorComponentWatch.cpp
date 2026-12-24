@@ -149,8 +149,10 @@ bool TerrainEditorComponentWatch::Check() noexcept {
             continue;
         }
 
-        if (entry.serial == info.Serial() && RequestNeighbors(*subsystem, info, entry)) {
-            requested = true;
+        if (entry.serial == info.Serial()) {
+            // spline 변조의 원점이 지형의 최소 정점이고, 새 component에는 spline이 아직 없다.
+            (void)subsystem->RequestSplineUpdate(info.TerrainGuid());
+            requested = RequestNeighbors(*subsystem, info, entry) || requested;
         }
 
         if (auto recorded = Record(info, entry); !recorded) {

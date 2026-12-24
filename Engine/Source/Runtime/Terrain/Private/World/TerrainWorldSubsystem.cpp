@@ -994,6 +994,45 @@ Result<void> TerrainWorldSubsystem::ClearModifiedProxies(const Guid& terrainGuid
     return Result<void>::Success();
 }
 
+Result<void> TerrainWorldSubsystem::NoteProxyModified(const Guid& terrainGuid,
+                                                      ObjectHandle proxy) noexcept {
+    TerrainInfo* info = FindMutableInfo(terrainGuid);
+    if (info == nullptr || !info->proxies_.Contains(proxy)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return info->modifiedProxies_.Contains(proxy) ? Result<void>::Success()
+                                                  : info->modifiedProxies_.TryPushBack(proxy);
+}
+
+Result<void> TerrainWorldSubsystem::RequestSplineUpdate(const Guid& terrainGuid) noexcept {
+    TerrainInfo* info = FindMutableInfo(terrainGuid);
+    if (info == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    ++splineRequestSerial_;
+    info->splineRequest_ = splineRequestSerial_;
+    return Result<void>::Success();
+}
+
+void TerrainWorldSubsystem::RequestAllSplineUpdates() noexcept {
+    for (usize index = 0; index < InfoCount(); ++index) {
+        (void)RequestSplineUpdate(InfoAt(index).TerrainGuid());
+    }
+}
+
+uint64 TerrainWorldSubsystem::SplineRequest(const Guid& terrainGuid) const noexcept {
+    const TerrainInfo* info = FindInfo(terrainGuid);
+    return info != nullptr ? info->splineRequest_ : 0;
+}
+
+void TerrainWorldSubsystem::FinishSplineUpdate(const Guid& terrainGuid) noexcept {
+    if (TerrainInfo* info = FindMutableInfo(terrainGuid)) {
+        info->splineRequest_ = 0;
+    }
+}
+
 void TerrainWorldSubsystem::RebuildLayers(TerrainInfo& info, const TerrainProxy* owner) noexcept {
     info.layers_.Clear();
     if (owner == nullptr) {

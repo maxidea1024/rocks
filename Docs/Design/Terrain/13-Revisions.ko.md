@@ -251,3 +251,9 @@
   - 렌더러 39.5e절 RS13d2d: 컴포넌트가 스스로 담는 시각화 선과 점(`RenderVisualizerKind::Lines`), 선의 깊이 당김.
   - 저장하고 다시 열기, 지형 Actor 복제의 시험은 TN10a2와 TN10a3에서 한다.
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 201(2026-12-24): TN10a1의 구현 리뷰를 반영하고 TN10a2를 구현했다(8.12.3절).
+  - 래스터 `TerrainSplineRaster`와 변조 `TerrainSplineModulation`, 갱신 `TerrainSplineLayerUpdate::Process`. 달라진 component만 바꾸고 재저장 목록에 넣는다(`NoteProxyModified`).
+  - 지형 색인이 요청을 번호로 갖는다. 병합 처리기가 점, segment, component, layer 목록의 편집과 undo를 보고 요청하고, 병합보다 먼저 `TerrainEditorSplineUpdate`로 처리한다. 레벨 열기, Terrain 모드에 들어가기, 텍스처 패키지, 콘솔 변수 `terrain.spline_falloff_modulation`도 요청한다.
+  - 변조 텍스처는 `TerrainEditorSplineModulation`이 읽는다. 줄을 푸는 코드를 붓 그림과 함께 쓰도록 나눴다.
+  - Collapse와 Collapse All은 남은 갱신을 먼저 마치고, 못 마치면 까닭을 알리고 합치지 않는다.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

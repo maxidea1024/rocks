@@ -19,10 +19,13 @@
 #include <Terrain/Edit/TerrainEditLayerData.h>
 #include <Terrain/Edit/TerrainEditLayerWeights.h>
 #include <Terrain/TerrainAllocator.h>
+#include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainMergeKind.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeRecord.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Edit/TerrainWeightPlaneRecord.h>
+#include <TerrainTools/Spline/TerrainSplineLayerUpdate.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
 #include <World/World.h>
 
@@ -113,6 +116,25 @@ Result<bool> TerrainMoveWeightPlanes(World& world, const TerrainLayerOpsStack& s
         return Result<bool>::Failure(entered.Error());
     }
 
+    TerrainWorldSubsystem* const subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+    const TerrainInfo* const info =
+        subsystem != nullptr ? subsystem->FindInfo(stack.terrainGuid) : nullptr;
+    if (info == nullptr) {
+        return Result<bool>::Failure(ErrorCode::NotFound);
+    }
+
+    auto splineLayer = TerrainSplineLayerUpdate::FindLayer(world, info->Owner());
+    if (!splineLayer) {
+        return Result<bool>::Failure(TerrainLayerOpsFailed(
+            stack.terrainGuid, operation, "find the spline layer", splineLayer.Error()));
+    }
+
+    // spline layer의 weight는 spline에서 다시 만든다(8.12.3절). 여기서 옮기면 갱신이 바꾼 뒤에
+    // undo의 기록과 어긋난다.
+    if (splineLayer.Value()) {
+        (void)subsystem->RequestSplineUpdate(stack.terrainGuid);
+    }
+
     {
         auto opened = TerrainLayerOpsOpenEdit(world, stack, operation, sink);
         if (!opened) {
@@ -125,6 +147,10 @@ Result<bool> TerrainMoveWeightPlanes(World& world, const TerrainLayerOpsStack& s
             const TerrainComponentEditData& data = edit.EditData(component);
             for (usize layer = 0; layer < data.layers.Size(); ++layer) {
                 const TerrainEditLayerData& entry = data.layers[layer];
+                if (splineLayer.Value() && entry.layerGuid == *splineLayer.Value()) {
+                    continue;
+                }
+
                 WeightPlaneChange change;
                 change.component = component;
                 change.layer = layer;

@@ -115,6 +115,10 @@ constexpr TextLiteral EditLayerNameInvalid =
 constexpr TextLiteral EditLayerFailed =
     Loc("TerrainEditor.EditLayers.Failed",
         "The edit layers could not be changed. The Output Log has the details.");
+constexpr TextLiteral EditLayerSplinesFailed =
+    Loc("TerrainEditor.EditLayers.SplinesFailed",
+        "The layers were not collapsed because the splines could not be applied to the terrain "
+        "first. The Output Log has the details.");
 constexpr TextLiteral EditLayerBusy =
     Loc("TerrainEditor.EditLayers.Busy",
         "Another edit is still in progress. Finish it before changing the edit layers.");
@@ -278,6 +282,10 @@ Text TerrainEditLayerNameInvalidText() noexcept {
 
 Text TerrainEditLayerFailedText() noexcept {
     return Text(EditLayerFailed);
+}
+
+Text TerrainEditLayerSplinesFailedText() noexcept {
+    return Text(EditLayerSplinesFailed);
 }
 
 Text TerrainEditLayerBusyText() noexcept {

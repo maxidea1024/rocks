@@ -18,6 +18,7 @@
 #include <Terrain/World/TerrainMergeKind.h>
 #include <TerrainEditor/TerrainEditorComponentWatch.h>
 #include <TerrainEditor/TerrainEditorPropagation.h>
+#include <TerrainEditor/TerrainEditorSplineUpdate.h>
 
 namespace rocks {
 
@@ -25,6 +26,7 @@ class TerrainCollisionSource;
 class TerrainComponentTexels;
 class TerrainInfo;
 class TerrainPaintLayerSource;
+class TerrainSplineModulationSource;
 class TerrainWorldSubsystem;
 class World;
 
@@ -57,6 +59,10 @@ class TransactionHistory;
 // - component가 없어진 칸: 남은 이웃의 높이를 예약한다(7.9.3절 — TerrainEditorComponentWatch).
 //   처리 지점마다 예약이 있는지 보기 전에 칸 목록을 견준다. 그래서 지우기와 더하기의 undo처럼
 //   component가 어떻게 없어졌든 이웃의 경계 법선이 맞는다.
+// - spline(8.12.3절): 점, segment, spline component는 어느 필드든, Terrain은 editLayers와
+//   targetLayers의 편집이 그 지형의 spline layer 갱신을 요청한다. 끄는 동안과 취소의 규칙은
+//   위와 같고, undo와 되살림은 필드와 상관없이 요청한다. 갱신은 병합보다 먼저 한다
+//   (TerrainEditorSplineUpdate).
 // - edit layer의 outer가 Terrain이 아니면(TerrainRegion 등) 예약하지 않는다. 읽기 Busy·예약 실패는
 //   Warning이다(예약을 잃으면 화면이 낡는다).
 //
@@ -91,21 +97,21 @@ class TransactionHistory;
 // 맞춘다(CheckOpenedTerrains, TN2e).
 //
 // 사용 예(편집 World 서비스 started·tick·ended):
-//   TerrainEditorMerge merge(world, history, paintLayers, collision);
+//   TerrainEditorMerge merge(world, history, paintLayers, collision, splineModulation);
 //   if (auto attached = merge.Attach(); !attached) { return; }   // 원인은 Error 로그
 //   merge.Tick();   // 프레임마다
 //   merge.Detach();
 //
-// 수명: world·history·paintLayers·collision(충돌 값 소스 — 4.6절 5 TN3c1)과 관찰자
-// 목록(RegistryEditing)을 빌리고 그보다 먼저 Detach하거나 부순다(소멸자가 뗀다). 게임 스레드
-// 전용이다.
+// 수명: world·history·paintLayers·collision(충돌 값 소스 — 4.6절 5 TN3c1)·splineModulation(spline
+// 감쇠 변조의 소스 — 8.12.3절)과 관찰자 목록(RegistryEditing)을 빌리고 그보다 먼저 Detach하거나
+// 부순다(소멸자가 뗀다). 게임 스레드 전용이다.
 class ROCKS_TERRAINEDITOR_API TerrainEditorMerge final : public EditObserver,
                                                          public editor::TransactionListener,
                                                          public editor::TransactionClosingListener {
 public:
     TerrainEditorMerge(World& world, editor::TransactionHistory& history,
-                       TerrainPaintLayerSource& paintLayers,
-                       TerrainCollisionSource& collision) noexcept;
+                       TerrainPaintLayerSource& paintLayers, TerrainCollisionSource& collision,
+                       TerrainSplineModulationSource& splineModulation) noexcept;
     ~TerrainEditorMerge();
 
     TerrainEditorMerge(const TerrainEditorMerge&) = delete;
@@ -113,9 +119,9 @@ public:
 
     // World Registry의 편집 관찰자 목록(ObjectRegistry::GetEditObservers — RegistryEditing이
     // 건다)에 관찰자를, 기록부에 통지 구독자와 닫기 구독자를 단다. 예약 규칙이 보는 필드 id
-    // (Terrain editLayers·SceneComponent relativeTransform)를 여기서 생성 스키마에서 찾는다.
-    // 오류: 이미 달았거나 필드를 찾지 못하면 InvalidArgument, 관찰자 목록이 없으면 NotFound, 다는
-    // 중 실패는 그 오류(앞에 단 것을 뗀다). 모두 Error 로그다.
+    // (Terrain editLayers·targetLayers, SceneComponent relativeTransform)를 여기서 생성 스키마에서
+    // 찾는다. 오류: 이미 달았거나 필드를 찾지 못하면 InvalidArgument, 관찰자 목록이 없으면
+    // NotFound, 다는 중 실패는 그 오류(앞에 단 것을 뗀다). 모두 Error 로그다.
     Result<void> Attach() noexcept;
 
     // 단 것을 모두 뗀다. 달지 않았으면 아무것도 하지 않는다. 처리기 마커(새 예약·미룸·끄는 동안
@@ -161,6 +167,23 @@ public:
     //   merge->ProcessBeforeSave();
     void ProcessBeforeSave() noexcept;
 
+    // 지형의 남은 spline layer 갱신을 마친다(8.12.3절). Collapse처럼 그 layer의 데이터를 읽어
+    // 없애는 조작 앞에 부른다. 남은 것이 없으면 바로 성공이다. 스스로 기록 없는 편집 구간을 열고,
+    // 앞서 실패한 갱신도 다시 하고, 다른 예약도 함께 처리한다. 열린 Transaction 안에서 부르지
+    // 않는다.
+    //
+    // 오류: 구간을 열지 못한 오류, ProcessPending의 오류, 변조 텍스처를 읽지 못해 갱신이 남으면
+    // DependencyFailed.
+    //
+    // 사용 예(Collapse 앞):
+    //   if (auto finished = merge->FinishSplineUpdate(guid); !finished) { /* 합치지 않는다 */ }
+    Result<void> FinishSplineUpdate(const Guid& terrainGuid) noexcept;
+
+    // spline layer 갱신의 처리기다. 패널이 문제(Issues)를 보인다.
+    const TerrainEditorSplineUpdate& Splines() const noexcept {
+        return splines_;
+    }
+
     // 열기 검사다(Docs/Design/Terrain 2.3절 TN2e — Rocks 고유, UE에 대응 기능이 없다): 지형 색인의
     // 지형마다 편집 묶음(TerrainWorldEdit)을 열어 component 경계의 겹친 정점을 맞춘다
     // (TerrainEditData::ReconcileSharedVertices — 어긋난 평면마다 Error). 맞춘 지형은 component
@@ -201,10 +224,10 @@ public:
 
     // 칠 layer info 에셋이 바뀌었다(5.7절 TN2d4c3 — UE ALandscapeProxy::
     // OnLayerInfoObjectDataChanged): 칠 layer 사용 테이블(TerrainInfo::LayerAt — 구멍 자리는 엔진
-    // 구멍 layer)에 packages 중 하나가 있는 지형마다 weight 병합 전체를 예약하고 새 예약 마커를
-    // 켠다(다음 Tick이 처리한다). packages가 비면 "모름"이라 layer info를 하나라도 쓰는 지형
-    // 모두다. 지형 색인이 없으면 아무것도 하지 않는다. 예약 실패는 Warning이다. 처리하지
-    // 않는다(알림 안에서는 예약만 — 서비스 계약).
+    // 구멍 layer)에 packages 중 하나가 있는 지형마다 weight 병합 전체와 spline layer 갱신을
+    // 예약하고 새 예약 마커를 켠다(다음 Tick이 처리한다). packages가 비면 "모름"이라 layer info를
+    // 하나라도 쓰는 지형 모두다. 지형 색인이 없으면 아무것도 하지 않는다. 예약 실패는 Warning이다.
+    // 처리하지 않는다(알림 안에서는 예약만 — 서비스 계약).
     //
     // 사용 예(서비스 packagesChanged):
     //   merge.ReservePaintLayersChanged(packages);
@@ -265,6 +288,10 @@ private:
 
     // 편집·취소 규칙으로 object 하나를 본다(cancelled면 취소 — 설정과 상관없이 전체).
     void ReserveEdited(ObjectHandle object, const EditBatch& batch, bool cancelled) noexcept;
+
+    // terrain의 spline layer 갱신을 요청한다. null이면 아무것도 하지 않는다. dragging이면 끄는 동안
+    // 갱신의 규칙을 따르고 serial은 그 편집의 번호다.
+    void ReserveSplines(ObjectHandle terrain, bool dragging, uint64 serial) noexcept;
 
     // 끄는 동안 갱신을 예약할지다(설정). 아니면 그 편집 serial을 기억한다(놓을 때 Commit 예약).
     bool ReservesInteractive(uint64 serial) noexcept;
@@ -357,8 +384,9 @@ private:
     TerrainPaintLayerSource& paintLayers_;
     TerrainCollisionSource& collision_;
     EditObservers* observers_ = nullptr;
-    // Attach가 찾은 필드 id다(Terrain editLayers·SceneComponent relativeTransform).
+    // Attach가 찾은 필드 id다.
     Guid editLayersField_{};
+    Guid targetLayersField_{};
     Guid relativeTransformField_{};
     // 설정 때문에 끄는 동안 갱신을 건너뛴 편집 serial이다(0 = 없음).
     uint64 skippedSerial_ = 0;
@@ -366,6 +394,7 @@ private:
     TerrainEditorPropagation propagation_;
     // 없어진 component의 이웃을 찾는 칸 목록이다.
     TerrainEditorComponentWatch componentWatch_;
+    TerrainEditorSplineUpdate splines_;
     bool processing_ = false;
     bool newRequests_ = false;
     // 마지막에 처리한 렌더 예약 번호다(TerrainWorldSubsystem::RenderRequestSerial). 달 때 0이라

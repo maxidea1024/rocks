@@ -321,7 +321,8 @@ TEST(TerrainEditor_MergeDragSettingOff) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     DragSettle(editor, merge);
     const Box<double> shown = DragBox(world, scene.component);
@@ -358,7 +359,8 @@ TEST(TerrainEditor_MergeDragSettingUnregistered) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     PropertyPathBuffer alpha;
     {
@@ -386,7 +388,8 @@ TEST(TerrainEditor_MergeDragSettingToggle) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     PropertyPathBuffer alpha;
     {
@@ -418,7 +421,8 @@ TEST(TerrainEditor_MergeDragSettingOn) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     DragPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     DragSettle(editor, merge);
     const Box<double> shown = DragBox(world, scene.component);
@@ -489,7 +493,8 @@ TEST(TerrainEditor_MergeDragCancel) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     DragPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     DragSettle(editor, merge);
     const Box<double> shown = DragBox(world, scene.component);
@@ -527,7 +532,8 @@ TEST(TerrainEditor_MergeDragWeightsDeferred) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     DragPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     DragSettle(editor, merge);
     const usize allocations = DragAllocations(world, scene.component);
@@ -568,7 +574,8 @@ TEST(TerrainEditor_MergeDragMoveNormals) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     DragSlope(world, scene.component);
     DragSettle(editor, merge);
@@ -614,7 +621,8 @@ TEST(TerrainEditor_MergeDragMove) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     PropertyPathBuffer scaleZ;
     REQUIRE(DragParsePath(world, ObjectTypeIdOf<SceneComponent>(), "relativeTransform.scale.z",
@@ -648,7 +656,8 @@ TEST(TerrainEditor_MergeDragFailureOnce) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     DragPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     DragSettle(editor, merge);
     PropertyPathBuffer alpha;
@@ -705,7 +714,8 @@ TEST(TerrainEditor_MergeDragWithoutTransaction) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     DragPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     DragSettle(editor, merge);
     const Box<double> shown = DragBox(world, scene.component);
@@ -745,7 +755,8 @@ TEST(TerrainEditor_MergeDragFailureWithoutTransaction) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     DragPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     DragSettle(editor, merge);
     const Box<double> shown = DragBox(world, scene.component);
@@ -782,7 +793,8 @@ TEST(TerrainEditor_MergeTickRules) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
     REQUIRE(scene.Subsystem().RequestFullMerge(OpsTerrainGuid(), DragAllKinds));
     merge.Tick();
     CHECK(scene.HasMerge());
@@ -837,7 +849,8 @@ TEST(TerrainEditor_MergeTickBusy) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
+                             TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     const uint32 warningsBefore = editor.BackendWarnings();
     {

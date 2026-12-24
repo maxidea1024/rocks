@@ -1,10 +1,13 @@
 #include <World/Component.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <Terrain/Actors/TerrainProxy.generated.h>
+#include <Terrain/Actors/TerrainProxy.h>
 #include <Terrain/Splines/TerrainSplinePoint.generated.h>
 #include <Terrain/Splines/TerrainSplineSegment.generated.h>
 #include <Terrain/Splines/TerrainSplinesComponent.generated.h>
 #include <Terrain/Splines/TerrainSplinesComponent.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 
 #include "../TerrainLog.h"
 
@@ -196,6 +199,40 @@ TerrainSplinesComponent::CollectVisualizerLines(RenderVisualizerLines& out) cons
     }
 
     return Result<void>::Success();
+}
+
+Result<void> TerrainSplinesComponent::OnRegister() noexcept {
+    auto registered = PrimitiveComponent::OnRegister();
+    if (registered) {
+        RequestLayerUpdate();
+    }
+
+    return registered;
+}
+
+void TerrainSplinesComponent::OnUnregister() noexcept {
+    if (HasWorld()) {
+        RequestLayerUpdate();
+    }
+
+    PrimitiveComponent::OnUnregister();
+}
+
+void TerrainSplinesComponent::RequestLayerUpdate() noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    World& world = GetWorld();
+    auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return;
+    }
+
+    // 지형이 아니거나 부서지는 Actor는 갱신할 지형이 없다.
+    auto terrain = world.With<TerrainProxy>(
+        GetOwner(), [](const TerrainProxy& proxy) noexcept { return proxy.terrainGuid; });
+    if (terrain) {
+        (void)subsystem->RequestSplineUpdate(terrain.Value());
+    }
+#endif
 }
 
 bool TerrainSplinesComponent::TryLocalBounds(ComponentBounds& local) const noexcept {

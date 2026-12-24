@@ -142,7 +142,8 @@ bool SpawnRegistered(TerrainWorldSubsystem& subsystem, const Guid& guid,
 // 처리기와 에디터 sink를 둔 만들기 장면이다(처리기는 attach일 때만 단다).
 struct SpawnScene {
     explicit SpawnScene(bool attach) noexcept
-        : merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision()) {
+        : merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
+                TerrainTestSplineModulation()) {
         ready = editor.ready && (!attach || merge.Attach().IsOk());
         SpawnHeights(params.sizing, heights);
     }

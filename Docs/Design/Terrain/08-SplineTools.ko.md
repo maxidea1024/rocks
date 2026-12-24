@@ -36,6 +36,7 @@
 - 점에 이어진 segment는 저장하지 않고 segment 목록에서 구한다. 순서는 segment 목록의 순서다. UE는 두 곳에 저장하고 어긋난 것을 고친다(`CheckSplinesValid`).
 - 계산한 곡선과 점도 저장하지 않는다(UE는 저장한다). 원본이 바뀌면 다음에 쓸 때 다시 구한다.
 - segment의 한쪽 점이 없으면(손상된 자료) 그 segment는 그리지도 래스터하지도 않고 Warning을 한 번 남긴다.
+- component는 등록될 때와 등록이 풀릴 때 지형 색인에 갱신을 요청한다(8.12.3절 "언제").
 
 **계산.** `TerrainSplineNetwork`가 점과 segment의 값 사본이다(점은 번호로 가리킨다). component가 `CopyNetwork(out)`으로 준다. 계산은 이 값만 읽는 순수 함수라 World 없이 시험한다(`Terrain/Splines/TerrainSplineGeometry.h`).
 
@@ -66,7 +67,7 @@
 - 높이 α = c(u) · c(v), c(x) = x ≥ 1이면 1, 아니면 0.5 − 0.5 cos πx. 0–1로 자른다.
 - 정점 하나: 목표 = 높이를 0–65535로 자르고 버림. 새 높이 = 버림(목표 · α + 지금 · (1 − α)). 남은 alpha = 버림(지금 · (1 − α))의 하위 2 bit를 지운 값(UE는 segment마다 0xFC로 가린다 — `LandscapeEditInterface.cpp:421`). 마커에 lowers면 1, raises면 2를 더한다.
 - weight: 새 값 = 버림(lerp(지금, 255, α)).
-- raises와 lowers가 모두 거짓이면 높이를 건너뛴다. `layerName`이 비었으면 칠을 건너뛴다. 이름이 지형의 칠 layer 목록에 없으면 칠을 건너뛰고 Warning이다(UE는 조용하다).
+- raises와 lowers가 모두 거짓이면 높이를 건너뛴다. `layerName`이 비었으면 칠을 건너뛴다. 이름이 지형의 칠 layer 목록에 없거나 layer info가 없으면 칠을 건너뛰고 Warning이다(UE는 조용하다).
 - 차례: segment 목록의 순서대로 높이, 칠. 겹친 자리는 뒤 segment가 앞 결과 위에 섞는다.
 
 **시작 값과 저장.** 비운 spline layer에서 시작한다: 높이 32768, 남은 alpha `0xFFFC`, 마커 0, weight 0(UE `ClearEditLayer`). 병합의 LegacyAlphaBlend는 (높이 − 32768) + 남은 alpha · 아래 결과이고, 마커가 0인 정점은 아래 결과를 그대로 둔다.
@@ -76,13 +77,13 @@
 
 **감쇠 변조**(6.4절, SR:132–221). 칠 layer info에 변조 텍스처가 있고 CVar `terrain.spline_falloff_modulation`이 1이면 α를 바꾼다: v = clamp(u, 0, 1) · clamp(v, 0, 1)이고 코사인을 쓰지 않는다. 텍스처 좌표 x = frac((정점 − 지형의 최소 정점) · tiling / 너비) · 너비, 이웃 네 점을 쌍선형으로 읽고 α = clamp(v + (샘플 − bias) · scale, 0, 1). 이웃은 min(x + 1, 너비 − 1)이고 반대쪽으로 돌지 않는다(SR:156). 샘플은 sRGB를 푼 선형 값이다.
 
-- 텍스처를 읽는 쪽은 인터페이스 `TerrainSplineModulationSource`다. 에디터 구현은 `TerrainEditorSplineModulation`이고, layer info를 열어 channel과 값을 읽고 그림은 붓 그림과 같은 길(`TerrainBrushImage`)로 읽는다. 여러 layer의 그림을 함께 쥔다.
+- 텍스처를 읽는 쪽은 인터페이스 `TerrainSplineModulationSource`다. 에디터 구현은 `TerrainEditorSplineModulation`이고, layer info를 열어 channel과 값을 읽는다. 그림의 줄을 푸는 코드(`DecodeTerrainTextureStrips`)는 붓 그림과 함께 쓰지만, 샘플은 0–1로 자르지 않은 float로 읽는다. 여러 layer의 그림을 함께 쥐고, 텍스처 패키지가 바뀌면 버린다. 고른 channel이 텍스처의 형식에 없으면 읽지 못한 것이다(UE도 오류다).
 - tiling이 0에 가까우면 변조 없이 칠하고 Warning이다(UE). 텍스처를 읽지 못하면 그 칠 layer의 weight만 지금 것을 그대로 두고 나머지는 갱신한다. Error를 남기고, 요청이 남고, 패널이 알린다(8.12.6절). UE는 변조를 끄고 칠한다. 그러면 텍스처가 잠시 없을 때 저장된 결과가 조용히 바뀐다.
 
 **갱신**(UE `UpdateAllLandscapeSplines` — `LandscapeEditLayers.cpp:8683`). 함수는 `TerrainSplineLayerUpdate::Process(world, terrainGuid, modulation, out)`이다.
 
 1. 지형의 주인, spline layer(종류 `TerrainSplineLayer`)를 찾는다. layer가 없으면 할 일이 없다.
-2. 걸친 component를 고른다: 지금 spline layer의 데이터가 중립이 아닌 것과, segment의 상자에 걸친 것이다. 상자는 높이와 칠의 감쇠 가장자리를 모두 담고, 경계 정점만 닿은 component도 든다. UE의 상자는 높이의 가장자리뿐이라 더 넓은 칠은 상자에서 잘린다. Rocks는 자르지 않는다. UE는 앞의 갱신이 건드린 component를 기억하고, 없으면 모두 비운다. 데이터에서 구하면 다시 연 레벨에서도 맞다.
+2. 걸친 component를 고른다: 지금 spline layer에 alpha 평면이나 weight 평면이 있는 것과, segment의 상자에 걸친 것이다. 상자는 높이와 칠의 감쇠 가장자리를 모두 담고, 경계 정점만 닿은 component도 든다. UE의 상자는 높이의 가장자리뿐이라 더 넓은 칠은 상자에서 잘린다. Rocks는 자르지 않는다. UE는 앞의 갱신이 건드린 component를 기억하고, 없으면 모두 비운다. 데이터에서 구하면 다시 연 레벨에서도 맞다.
 3. component마다 새 평면을 만든다. 칸 경계의 정점은 두 component가 같은 값을 계산한다(삼각형의 식이 자르는 범위와 상관없다).
 4. 지금 평면과 다른 것만 바꾼다. 마커가 있는 정점이 없으면 높이를 32768로 하고 alpha 평면을 뗀다. 모두 0인 weight 평면은 지운다.
 5. 바뀐 component마다 바뀐 종류의 병합을 예약하고, 그 proxy를 재저장 목록에 넣는다(`TerrainInfo::ModifiedProxies`). 같으면 아무것도 바꾸지 않으므로 레벨이 바뀐 것으로 표시되지 않는다. UE는 이 비교를 hash로 한다.
@@ -90,9 +91,10 @@
 - 모든 것을 계산한 뒤 바꾼다. 하나라도 실패하면 아무것도 바꾸지 않고 오류를 준다(위의 변조 텍스처만 예외다).
 - `TerrainEditData`(5.5절)의 쓰기 함수를 거치지 않고 component의 편집 소스를 바로 바꾼다. 그 함수는 잠긴 layer와 `SupportsEditingTools`가 거짓인 layer를 거부한다.
 - 잠긴 spline layer도 갱신한다(UE). 잠금은 사람의 편집을 막는 것이고, 도구가 막는다.
-- 이 데이터는 undo에 기록하지 않는다. spline이나 layer 목록을 되돌리면 다시 계산한다.
+- 이 데이터는 undo에 기록하지 않는다. spline이나 layer 목록을 되돌리면 다시 계산한다. 칠 layer를 지우거나 layer info를 바꾸는 조작(8.10.4절)도 spline layer의 weight는 건드리지 않는다. 그 편집이 갱신을 요청한다.
+- 건너뛴 칠과 읽지 못한 텍스처는 결과 `TerrainSplineUpdateOutcome`의 문제 목록(`TerrainSplineLayerIssue`)으로 준다. TerrainTools는 로그를 남기지 않는다. 에디터(`TerrainEditorSplineUpdate`)가 앞의 갱신에 없던 문제만 로그에 남기고, 마지막 목록을 패널에 준다.
 
-**언제.** 지형마다 "spline을 갱신해야 한다"는 표시 하나고, 병합 요청과 같이 지형 색인에 있다(`TerrainWorldSubsystem::RequestSplineUpdate(terrainGuid)`. 처리기가 World에서 떨어졌다 붙어도 남는다). 병합 처리기 `TerrainEditorMerge`가 편집 관찰자로 아래의 일을 보고 요청하고(5.7절), 처리 지점(`ProcessPending`)이 병합보다 먼저 처리한다.
+**언제.** 지형마다 "spline을 갱신해야 한다"는 표시 하나고, 병합 요청과 같이 지형 색인에 있다(`TerrainWorldSubsystem::RequestSplineUpdate(terrainGuid)`. 처리기가 World에서 떨어졌다 붙어도 남는다). 표시는 요청마다 새로 매기는 번호라(`SplineRequest`) 처리기가 이미 해 본 요청과 새 요청을 가린다. 주인이나 spline layer가 없는 지형의 요청은 버린다: 둘 중 하나가 생기면 다시 요청된다. 병합 처리기 `TerrainEditorMerge`가 편집 관찰자로 아래의 일을 보고 요청하고(5.7절), 처리 지점(`ProcessPending`)이 병합보다 먼저 처리한다.
 
 | 일 | 요청 |
 | --- | --- |
@@ -107,23 +109,39 @@
 
 - 요청만 있고 병합 예약이 없는 지형도 처리 목록에 든다. Tick에서 처리한 갱신도 끝나면 바뀐 proxy를 재저장으로 표시한다.
 - Collapse와 Collapse All은 남은 요청을 먼저 처리하고, 실패하면 거부한다. 아래로 합친 뒤에는 옛 데이터를 고칠 길이 없다.
-- 실패는 Error로 남기고 요청은 그대로 둔다. 프레임마다 다시 하지 않고 다음 요청이나 저장이 다시 한다(5.7절의 병합과 같다).
+- 실패는 Error로 남기고 요청은 그대로 둔다. 프레임마다 다시 하지 않고 다음 요청, 저장, Collapse가 다시 한다(5.7절의 병합과 같다).
 
 #### 8.12.4 TN10a3 — 조작
 
-`TerrainTools/World/TerrainSplineOps.h`의 함수들이다. 모두 `TerrainChangeSink`로 만들고 지우며, 값은 `EditObjects`로 쓴다. 먼저 모두 검사하고 바꾼다. Transaction은 부르는 쪽이 연다.
+`TerrainTools/World/TerrainSplineEdit.h`의 `TerrainSplineEdit` 하나다. 지형의 spline을 값의 사본(`TerrainSplineNetwork`)으로 읽고, 사본에 조작을 하고, `Apply`가 달라진 것을 한꺼번에 World에 쓴다. 도구의 누름 하나가 조작 여럿일 때가 많다(점을 더하고, 고른 점마다 잇고, 회전을 맞춘다). 조작마다 World에 쓰면 중간에 실패했을 때 반쯤 된 spline이 남는다.
+
+```cpp
+auto edit = TerrainSplineEdit::Open(world, terrain);
+const uint32 point = edit.Value().AddPoint(values).Value();
+(void)edit.Value().Join(selected, point);
+edit.Value().AutoRotate(point, false);
+auto applied = edit.Value().Apply(sink); // Transaction은 부르는 쪽이 연다
+```
 
 | 함수 | 하는 일 |
 | --- | --- |
-| `AddTerrainSplinePoint(world, terrain, values, sink)` | component가 없으면 만들고 점을 더한다 |
-| `JoinTerrainSplinePoints(world, start, end, sink)` | segment를 만든다. 같은 점, 다른 지형의 점, 이미 이어진 두 점은 거부한다(까닭 `TerrainSplineJoinRefusal`) |
-| `DeleteTerrainSplinePoint(world, point, mode, looseEnds, sink)` | 점과 이어진 segment를 지운다. mode가 Join이고 서로 다른 segment가 둘이면 둘째 segment의 먼 쪽 연결(점과 접선 길이)을 첫 segment의 이 쪽에 넣고 둘째는 지운다. 두 이웃이 같은 점이거나 이미 이어졌으면 Join이어도 둘 다 지운다(UE는 겹친 segment나 자기에게 이어진 segment를 만든다) |
-| `DeleteTerrainSplineSegment(world, segment, looseEnds, sink)` | segment를 지운다. looseEnds면 혼자 남은 끝점도 지운다 |
-| `SplitTerrainSplineSegment(world, segment, location, sink)` | 가까운 자리에 점을 넣고 둘로 나눈다 |
-| `FlipTerrainSplineSegment(world, segment, sink)` | 시작과 끝을 바꾼다 |
-| `AutoRotateTerrainSplinePoint(world, point, forward, sink)` | 이어진 이웃에 맞춰 회전을 정한다 |
-| `AutoFlipTerrainSplineTangents(world, point 또는 segment, sink)` | 거꾸로 간 접선 길이의 부호를 뒤집는다 |
-| `SnapTerrainSplinePointToGround(world, point, ground, sink)` | 아래로 내려 땅에 붙인다. 땅을 찾는 함수를 받는다 |
+| `Open(world, terrain)` | 주인 Actor의 spline을 읽는다. component가 없으면 빈 것이다 |
+| `Network()`, `FindPoint(handle)`, `PointAt(index)`, `FindSegment`, `SegmentAt` | 지금 값과 객체. 지운 것의 번호는 남고 값이 없는 점, 끝이 없는 segment가 된다 |
+| `ComponentToWorld()` | spline 좌표 → World. component가 아직 없으면 `Apply`가 만들 자리다 |
+| `AddPoint(values)`, `SetPoint(point, values)`, `SetSegment(segment, values)` | 점을 더한다. 값을 바꾼다(segment의 끝 점은 바꾸지 않는다) |
+| `CheckJoin(start, end)`, `Join(start, end)` | segment를 만든다. 같은 점, 이미 이어진 두 점, 없는 점은 거부한다(까닭 `TerrainSplineJoinRefusal`). 다른 지형의 점은 번호가 없으므로 넣을 수 없다 |
+| `DeletePoint(point, isJoining, deletesLooseEnds)` | 점과 이어진 segment를 지운다. 잇기이고 서로 다른 segment가 둘이면 둘째 segment의 먼 쪽 연결(점과 접선 길이)을 첫 segment의 이 쪽에 넣고 둘째는 지운다. 두 이웃이 같은 점이거나 이미 이어졌으면 잇기여도 둘 다 지운다(UE는 겹친 segment나 자기에게 이어진 segment를 만든다). `CanJoinNeighbors(point)`가 물을지를 준다 |
+| `DeleteSegment(segment, deletesLooseEnds)` | segment를 지운다. 참이면 혼자 남은 끝점도 지운다 |
+| `Split(segment, location)` | 가까운 자리에 점을 넣고 둘로 나눈다 |
+| `Flip(segment)` | 시작과 끝을 바꾼다 |
+| `AutoRotate(point, isForward)` | 이어진 이웃에 맞춰 회전을 정한다 |
+| `AutoFlipTangents(segment)` | 거꾸로 간 접선 길이의 부호를 뒤집는다 |
+| `Apply(sink)` | World에 쓴다. 결과는 바뀌었는지다 |
+
+- 조작은 World를 건드리지 않으므로 실패하거나 버려도 남는 것이 없다. 땅에 붙이기는 도구가 땅을 찾아 `SetPoint`로 한다(8.12.5절).
+- `Apply`의 차례: 값을 모두 검사한다 → component가 없으면 만든다 → 새 점과 segment를 만들고 값을 넣는다 → 있던 점과 segment의 달라진 필드를 `EditObjects`로 쓴다 → 두 목록을 쓴다 → 지운 객체를 없앤다. 만들기와 없애기는 `TerrainChangeSink`로 한다. 달라진 것이 없으면 아무것도 쓰지 않는다.
+- 연 뒤에 World의 spline이 바뀌었으면 `Apply`는 `StaleHandle`로 거부한다(목록과 값을 열 때의 사본과 견준다). 두 조작이 서로의 결과를 덮지 않는다.
+- 중간에 실패하면 만든 객체를 없애고 오류를 준다. 이미 쓴 값은 부르는 쪽이 Transaction을 취소해 되돌린다(5.5절의 조작과 같다).
 
 세부 값(ST:95–760, SP:2089–2195, 3011–3028):
 

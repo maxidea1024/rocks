@@ -247,6 +247,11 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
         view_.Enter();
     }
 
+    // UE도 모드에 들어갈 때 모두 다시 만든다. 결과가 같으면 아무것도 바뀌지 않는다.
+    if (auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->RequestAllSplineUpdates();
+    }
+
     return Result<void>::Success();
 }
 

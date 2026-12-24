@@ -83,12 +83,19 @@ protected:
         return StringView("NoCollision");
     }
 
+    // 생기거나 없어지면 그 지형의 spline layer를 다시 만들게 한다(8.12.3절).
+    Result<void> OnRegister() noexcept override;
+    void OnUnregister() noexcept override;
+
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
 
 private:
+    // 주인의 지형에 spline layer 갱신을 표시한다. 지형이 색인에 없으면 할 일이 없다.
+    void RequestLayerUpdate() noexcept;
+
     ROCKS_NATIVE() RenderVisualizerSlot visualizer_;
     // 마지막으로 계산한 값과 모양이다.
     ROCKS_NATIVE() mutable TerrainSplineNetwork shapeNetwork_;

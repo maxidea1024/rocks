@@ -22,6 +22,7 @@
 #include <TerrainEditor/TerrainEditorLayerColors.h>
 #include <TerrainEditor/TerrainEditorLayerHardness.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
+#include <TerrainEditor/TerrainEditorSplineModulation.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
 
 namespace rocks {
@@ -42,7 +43,9 @@ class TransactionHistory;
 // 프레임마다 그 Tick을, 에셋 패키지 변경 알림마다 layer info·물리 재질 변경 예약을, 레벨 저장
 // 직전마다 저장 전 처리(ProcessBeforeSave — TN2d5)를 부르며, World를 놓기 전에 뗀다. 칠 layer
 // 소스(TerrainEditorPaintLayers)와 충돌 값 소스(TerrainEditorCollisionSource — 4.6절 5 TN3c1)는
-// 등록할 같은 서비스 목록으로 만든다. 처리기 Tick 뒤에는 구멍이 보이지 않는 지형을 찾고
+// 등록할 같은 서비스 목록으로 만든다. spline 감쇠 변조(TerrainEditorSplineModulation — 8.12.3절)도
+// 같고, 레벨을 열거나 그 텍스처나 콘솔 변수가 바뀌면 모든 지형의 spline layer를 다시 만들게 한다.
+// 처리기 Tick 뒤에는 구멍이 보이지 않는 지형을 찾고
 // (TerrainEditorHoleCheck — 14.7.4절), 새로 생겼으면 SetOnInvisibleHoles의 콜백을 부른다. 그다음
 // 편집 표시(TerrainWorldDisplay — 7.8절)에 보기 모드 콘솔 변수를 넘기고 바뀐 것을 장면에 보낸다.
 //
@@ -181,6 +184,9 @@ private:
     static void PackagesChanged(void* context, World& world, Span<const AssetId> packages) noexcept;
     static void Ticked(void* context, World& world) noexcept;
 
+    // world의 모든 지형에 spline layer 갱신을 요청한다. 다음 Tick이 처리한다.
+    static void RequestSplineUpdates(World& world) noexcept;
+
     // world 항목의 index다(없으면 Count()).
     usize IndexOf(const World& world) const noexcept;
 
@@ -191,6 +197,7 @@ private:
     TerrainEditorLayerColors layerColors_;
     TerrainEditorLayerHardness layerHardness_;
     TerrainEditorBrushImages brushImages_;
+    TerrainEditorSplineModulation splineModulation_;
     TerrainEditorHoleMasks holeMasks_;
     TerrainFileFormatRegistry fileFormats_;
     Array<Entry> entries_;

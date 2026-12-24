@@ -385,7 +385,7 @@ TEST(TerrainEditor_CollisionReserveDragProcessed) {
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
     ReserveCollisionTable table;
-    TerrainEditorMerge merge(world, editor.History(), paint, table);
+    TerrainEditorMerge merge(world, editor.History(), paint, table, TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     ReserveSettle(editor, merge);
     PropertyPathBuffer mip;
@@ -427,7 +427,7 @@ TEST(TerrainEditor_CollisionReserveProcessed) {
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
     ReserveCollisionTable table;
-    TerrainEditorMerge merge(world, editor.History(), paint, table);
+    TerrainEditorMerge merge(world, editor.History(), paint, table, TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     ReserveSettle(editor, merge);
     PropertyPathBuffer mip;
@@ -525,7 +525,7 @@ TEST(TerrainEditor_CollisionReserveRegionUndo) {
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
     ReserveCollisionTable table;
-    TerrainEditorMerge merge(world, editor.History(), paint, table);
+    TerrainEditorMerge merge(world, editor.History(), paint, table, TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     ReserveSettle(editor, merge);
     PropertyPathBuffer mip;
@@ -574,7 +574,7 @@ TEST(TerrainEditor_CollisionReserveLayerInfo) {
                             ReserveGrassTerrainGuid));
     OpsPaintTable paint;
     ReserveCollisionTable table;
-    TerrainEditorMerge merge(world, editor.History(), paint, table);
+    TerrainEditorMerge merge(world, editor.History(), paint, table, TerrainTestSplineModulation());
     REQUIRE(merge.Attach());
     REQUIRE(scene.Subsystem().RequestFullMerge(ReserveGrassTerrainGuid, ReserveSettleKinds));
     ReserveSettle(editor, merge);
