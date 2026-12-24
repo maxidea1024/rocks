@@ -1,10 +1,12 @@
 #pragma once
 
 #include "AbilityCueList.h"
+#include "AbilityInputBinder.h"
 #include "AbilityList.h"
 #include "AbilityWatchList.h"
 #include "ActiveEffectList.h"
 #include "AttributeTable.h"
+#include "EventWatchKey.h"
 #include "StartingAssetList.h"
 #include "TagCountMap.h"
 #include "TagEffectResponder.h"
@@ -12,7 +14,9 @@
 
 #include <Abilities/AbilityEffectEvent.h>
 #include <Abilities/AbilityEvent.h>
+#include <Abilities/AbilityEventData.h>
 #include <Abilities/AttributeChange.h>
+#include <Abilities/ConfirmAnswer.h>
 #include <Abilities/TagCountChange.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SharedPtr.h>
@@ -89,6 +93,16 @@ public:
         return abilities_;
     }
 
+    // 효과를 쓰지 못하는 World거나 World를 떠났으면 null이다.
+    const SharedPtr<AbilityWorldState>& WorldState() const noexcept {
+        return world_;
+    }
+
+    // 플레이어의 입력에 이은 것이다(6.7절).
+    AbilityInputBinder& Input() noexcept {
+        return input_;
+    }
+
     // 컴포넌트가 시작할 때 걸 효과와 받을 능력이다.
     StartingAssetList& StartingAssets() noexcept {
         return startingAssets_;
@@ -124,6 +138,26 @@ public:
     AbilityWatchList<uint64, AbilityEvent>& AbilityWatches() noexcept {
         return abilityWatches_;
     }
+
+    AbilityWatchList<EventWatchKey, AbilityEventData>& EventWatches() noexcept {
+        return eventWatches_;
+    }
+
+    // 확인을 기다리는 쪽이다. 번호는 취소만 듣는지다.
+    AbilityWatchList<bool, ConfirmAnswer>& ConfirmWatches() noexcept {
+        return confirmWatches_;
+    }
+
+    // 입력이 눌려 있는 동안 World가 프레임마다 TickInput을 부르게 한다. 이미 그러면 아무 일도 하지
+    // 않는다. 오류: 능력을 쓰지 못하는 World면 NotReady, 할당 실패.
+    Result<void> ListForInput() noexcept;
+
+    // 이벤트가 끊긴 입력을 떼고, World가 멈추지 않았으면 누르고 있는 동안 되풀이하는 능력을 다시
+    // 시작해 본다. 게임 코드를 부른다.
+    void TickInput(bool paused) noexcept;
+
+    // TickInput을 계속 불러야 하는지다. 거짓이면 ListForInput을 다시 부를 때까지 부르지 않는다.
+    bool KeepsInputTick() noexcept;
 
     // 이 컴포넌트의 난수다. World::Seed와 컴포넌트로 정해진다. 처음 쓸 때 시작한다.
     RandomStream& Random() noexcept;
@@ -172,16 +206,22 @@ private:
     AbilityWatchList<TagWatchKey, TagCountChange> tagWatches_;
     AbilityWatchList<uint64, AbilityEffectEvent> effectWatches_;
     AbilityWatchList<uint64, AbilityEvent> abilityWatches_;
+    AbilityWatchList<EventWatchKey, AbilityEventData> eventWatches_;
+    AbilityWatchList<bool, ConfirmAnswer> confirmWatches_;
     AbilityCueList cues_;
     ActiveEffectList effects_;
     StartingAssetList startingAssets_;
     TagEffectResponder tagEffects_;
     AbilityList abilities_;
+    AbilityInputBinder input_;
+    SharedPtr<AbilityWorldState> world_;
     Optional<RandomStream> random_;
     // 태그 조건을 마지막으로 본 때의 TagCountMap::Revision이다.
     uint64 conditionRevision_ = 0;
     bool flushing_ = false;
     bool closed_ = false;
+    // AbilityWorldState::inputUsers에 있다.
+    bool listedForInput_ = false;
 };
 
 } // namespace detail

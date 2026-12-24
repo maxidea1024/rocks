@@ -426,8 +426,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 능력 정의의 쿠킹 검증 오류다(Docs/Design/Abilities 6.1절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::InvalidAbilityDefinition);
+    // 마지막 값은 능력 입력 표의 쿠킹 검증 오류다(Docs/Design/Abilities 6.7절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::InvalidAbilityInputMap);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -463,5 +463,6 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityEffect));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidTagEffectTable));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityDefinition));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityInputMap));
 }
 } // namespace package_load_tests_file

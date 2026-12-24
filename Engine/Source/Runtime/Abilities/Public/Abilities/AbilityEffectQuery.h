@@ -4,6 +4,7 @@
 #include <Abilities/AttributeKey.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Tags/ResolvedTagRequirements.h>
@@ -33,6 +34,10 @@ struct ROCKS_ABILITIES_API AbilityEffectQuery {
 
     // 아무것도 고르지 않는지다. ignored는 고르는 조건이 아니다.
     bool IsEmpty() const noexcept;
+
+    // source와 같은 질의로 바꾼다. 태그 조건은 같은 사전의 것이어야 한다(아니면 Fatal). 오류: 할당
+    // 실패. 실패하면 일부만 베낀 것일 수 있으므로 버린다.
+    Result<void> TryCopyFrom(const AbilityEffectQuery& source) noexcept;
 
     // 칸의 뜻은 EffectQuery와 같다.
     tags::ResolvedTagRequirements owningTags;

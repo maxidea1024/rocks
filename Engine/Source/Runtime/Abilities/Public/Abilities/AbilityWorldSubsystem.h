@@ -15,6 +15,7 @@
 namespace rocks {
 
 class AbilityDefinition;
+class AbilityInputMap;
 class AbilityTemplateSet;
 class AssetManager;
 class IAbilityCueSink;
@@ -26,9 +27,10 @@ struct AbilityWorldState;
 } // namespace detail
 
 // World 하나의 능력 체계다. 효과의 주기와 끝을 시각 순서로 처리하고(Docs/Design/Abilities 4.4절),
-// 효과 에셋을 읽어 사본을 나눠 준다(3.4절). 자리는 LateUpdate의 TickableSubsystems다. Abilities
-// 모듈이 엔진의 World Subsystem 목록에 스스로 올리므로 게임이 할 일은 없다. 엔진 없이 만든
-// World에는 목록에 넣는다. 없으면 효과를 적용하지 못한다(NotReady).
+// 누르고 있는 입력을 듣는 능력을 다시 시작해 보고(6.7절), 효과 에셋을 읽어 사본을 나눠 준다(3.4절).
+// 자리는 LateUpdate의 TickableSubsystems다. Abilities 모듈이 엔진의 World Subsystem 목록에 스스로
+// 올리므로 게임이 할 일은 없다. 엔진 없이 만든 World에는 목록에 넣는다. 없으면 효과를 적용하지
+// 못한다(NotReady).
 //
 // 사용 예(엔진 밖의 World):
 //   const WorldSubsystemType types[] = {AbilityWorldSubsystem::Type()};
@@ -47,6 +49,11 @@ public:
     void Deinitialize(World& world) noexcept override;
 
     bool IsTickable() const noexcept override {
+        return true;
+    }
+
+    // 멈춘 동안에는 끊긴 입력만 뗀다(6.7절).
+    bool TickWhenPaused() const noexcept override {
         return true;
     }
 
@@ -73,6 +80,10 @@ public:
     // 쓴다.
     Result<AbilityTemplateLease>
     Preload(const SoftObjectRef<AbilityDefinition>& definition) noexcept;
+
+    // 능력 입력 표의 사본을 만들기 시작한다(6.7절). 나머지는 위와 같다. 미리 읽어 두면
+    // AbilitySystemComponent::BindInput이 기다리지 않고 바로 잇는다.
+    Result<AbilityTemplateLease> Preload(const SoftObjectRef<AbilityInputMap>& map) noexcept;
 
     // 효과 에셋 effect의 살아 있는 사본이다. lease, 적용 값, 붙은 효과 가운데 하나라도 쥐고 있어야
     // 있다. 없으면 null이다.

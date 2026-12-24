@@ -9,13 +9,17 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 
-namespace rocks::detail {
+namespace rocks {
+
+class GameplayTask;
+
+namespace detail {
 
 class AbilitySystemState;
 
-// World 하나의 효과 일정이다(Docs/Design/Abilities 4.4절 ABD6). 일을 (시각, 종류, 넣은 순서)로
-// 꺼낸다. 효과는 붙을 때 자리를 만들어 두고 떠날 때 버린다. 자리가 있으면 시각을 정하고 바꾸는
-// 일은 할당하지 않으므로 실패하지 않는다.
+// World 하나의 효과와 능력 task의 일정이다(Docs/Design/Abilities 4.4절 ABD6). 일을 (시각, 종류,
+// 넣은 순서)로 꺼낸다. 효과는 붙을 때 자리를 만들어 두고 떠날 때 버린다. 자리가 있으면 시각을
+// 정하고 바꾸는 일은 할당하지 않으므로 실패하지 않는다.
 //
 // 사용 예:
 //   auto slot = schedule.Create(EffectScheduleKind::Expiry, owner, serial);
@@ -30,9 +34,12 @@ public:
     struct Item {
         double time = 0.0;
         EffectScheduleKind kind = EffectScheduleKind::Period;
+        // Timer면 비었다.
         WeakPtr<AbilitySystemState> owner{};
         // owner 안에서 효과의 번호다.
         uint64 serial = 0;
+        // Timer만 있다. AbilityTask다.
+        WeakPtr<GameplayTask> task{};
     };
 
     explicit EffectSchedule(Allocator& allocator) noexcept
@@ -42,6 +49,9 @@ public:
     // 아직 예정이 없는 자리를 만든다. 오류: 할당 실패, 자리의 번호가 모자라면 CapacityExceeded.
     Result<uint32> Create(EffectScheduleKind kind, const SharedPtr<AbilitySystemState>& owner,
                           uint64 serial) noexcept;
+
+    // Timer의 자리다. task는 AbilityTask여야 한다. 오류는 위와 같다.
+    Result<uint32> CreateTimer(const SharedPtr<GameplayTask>& task) noexcept;
 
     // 예정을 지우고 자리를 버린다. NoSlot이면 아무 일도 하지 않는다.
     void Destroy(uint32 slot) noexcept;
@@ -79,6 +89,7 @@ private:
         uint32 position = NotQueued;
     };
 
+    Result<uint32> AddSlot(Slot&& slot) noexcept;
     bool IsBefore(uint32 left, uint32 right) const noexcept;
     void Place(uint32 slot, uint32 position) noexcept;
     void MoveUp(uint32 position) noexcept;
@@ -92,4 +103,5 @@ private:
     uint64 nextOrder_ = 1;
 };
 
-} // namespace rocks::detail
+} // namespace detail
+} // namespace rocks

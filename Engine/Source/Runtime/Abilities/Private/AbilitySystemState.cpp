@@ -13,8 +13,9 @@ AbilitySystemState::AbilitySystemState(AbilitySystemComponent& component,
                                        Allocator& allocator) noexcept
     : component_(component), attributes_(*this, component, allocator), attributeWatches_(allocator),
       tagWatches_(allocator), effectWatches_(allocator), abilityWatches_(allocator),
-      cues_(*this, world, allocator), effects_(*this, world, allocator), startingAssets_(allocator),
-      tagEffects_(*this, allocator), abilities_(*this, world, dictionary, allocator) {
+      eventWatches_(allocator), confirmWatches_(allocator), cues_(*this, world, allocator),
+      effects_(*this, world, allocator), startingAssets_(allocator), tagEffects_(*this, allocator),
+      abilities_(*this, world, dictionary, allocator), input_(*this, allocator), world_(world) {
     if (dictionary != nullptr) {
         tags_.Emplace(*dictionary, allocator);
     }
@@ -44,6 +45,32 @@ void AbilitySystemState::NotifyAbility(const AbilityEvent& event) noexcept {
 
 void AbilitySystemState::ReleaseEffectWatches(uint64 serial) noexcept {
     effectWatches_.Release([serial](uint64 key) noexcept { return key == serial; });
+}
+
+Result<void> AbilitySystemState::ListForInput() noexcept {
+    if (listedForInput_) {
+        return Result<void>::Success();
+    }
+
+    if (!world_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto listed = world_->inputUsers.TryPushBack(WeakPtr<AbilitySystemState>(SharedFromThis()));
+    listedForInput_ = listed.IsOk();
+    return listed;
+}
+
+void AbilitySystemState::TickInput(bool paused) noexcept {
+    input_.ReleaseSilent();
+    if (!paused) {
+        abilities_.RetryHeldInputs();
+    }
+}
+
+bool AbilitySystemState::KeepsInputTick() noexcept {
+    listedForInput_ = abilities_.HasPressedInput() || input_.IsFollowing();
+    return listedForInput_;
 }
 
 bool AbilitySystemState::RefreshConditions() noexcept {
@@ -93,7 +120,7 @@ bool AbilitySystemState::NotifyTag(const Review& review) noexcept {
 
     tagWatches_.Notify(
         [&](const TagWatchKey& key) noexcept {
-            return key.tag == changed.tag &&
+            return (!key.tag.IsValid() || key.tag == changed.tag) &&
                    (key.kind == TagWatchKind::Count || changed.ChangesPresence());
         },
         changed);
@@ -222,6 +249,8 @@ void AbilitySystemState::Close() noexcept {
     effects_.Close();
     effectWatches_.Clear();
     abilityWatches_.Clear();
+    eventWatches_.Clear();
+    confirmWatches_.Clear();
     attributeWatches_.Clear();
     tagWatches_.Clear();
     attributes_.Close();

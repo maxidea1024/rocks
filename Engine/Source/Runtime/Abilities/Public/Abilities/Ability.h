@@ -8,18 +8,25 @@
 #include <Abilities/AbilityFailure.h>
 #include <Abilities/AbilityHandle.h>
 #include <Abilities/AbilityTargetData.h>
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Transform.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Traits.h>
+#include <GameplayTasks/IGameplayTaskOwner.h>
 #include <Meta/Annotations.h>
+#include <Object/ClassRef.h>
 #include <Object/Object.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
 
 class AbilitySystemComponent;
+class AbilityTask;
+class Actor;
 struct AbilityDefinitionTemplate;
 struct AbilityTargetFilter;
 
@@ -58,9 +65,12 @@ struct AbilityInstance;
 // OnActivate가 돌아와도 능력은 끝나지 않는다. End나 Cancel을 불러야 끝난다. 이 객체의 함수 안에서
 // 자신을 다시 시작시키면 그 함수가 끝난 뒤에 시작한다.
 //
+// 시간이나 이벤트를 기다리는 일은 AbilityTask로 한다(Abilities/AbilityTask.h). 능력이 쥐고, 능력이
+// 끝나면 OnEnd를 부르기 전에 모두 끝낸다. 다른 GameplayTask도 이 객체를 주인으로 삼을 수 있다.
+//
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(Abstract)
-class ROCKS_ABILITIES_API Ability : public Object {
+class ROCKS_ABILITIES_API Ability : public Object, public IGameplayTaskOwner {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -113,6 +123,15 @@ public:
 
     // 몸 Actor가 바뀌었다(UE OnAvatarSet).
     virtual void OnAvatarSet() noexcept;
+
+    // 도는 동안 자기 입력을 누르고 뗐다(UE InputPressed, InputReleased — 6.7절). OnActivate를
+    // 부른 뒤부터 OnEnd 전까지만 온다. 입력으로 시작했는지는 상관없다. 콤보는 OnInputPressed에서
+    // AbilitySystem()->TryActivate(GrantHandle())를 부른다. 이 함수가 끝난 뒤에 다시 시작한다.
+    //
+    // 사용 예(모았다가 떼면 쏜다):
+    //   void OnInputReleased() noexcept override { Fire(); (void)End(); }
+    virtual void OnInputPressed() noexcept;
+    virtual void OnInputReleased() noexcept;
 
     // --- 능력이 부르는 함수 ---
 
@@ -181,10 +200,51 @@ public:
     Result<AbilityTargetData> FilterTargets(const AbilityTargetData& data,
                                             const AbilityTargetFilter& filter) const noexcept;
 
+    // type의 Actor를 at에 만든다(UE UAbilityTask_SpawnActor — 7.2절). 소유자는 OwnerActor, 원인은
+    // AvatarActor다. prepare(ObjectHandle) → Result<void>는 만든 뒤 OnAwake 전에 부른다. 투사체의
+    // 속도처럼 시작할 때 볼 값을 채우는 자리다. 실패를 돌려주면 그 Actor를 없앤다. 만든 Actor는
+    // 능력이 끝나도 남는다. 없애기로 한 Actor는 소유자나 원인으로 넣지 않는다.
+    //
+    // 사용 예:
+    //   auto shot = SpawnActor(ClassRef<Actor>::Of<Arrow>(), muzzle, [&](ObjectHandle arrow)
+    //   noexcept {
+    //       return world.With<Arrow>(arrow, [&](Arrow& value) noexcept { value.Load(damage); });
+    //   });
+    //
+    // OnActivate부터 OnEnd가 돌아올 때까지만 듣고, 그 밖에는 NotReady다. 오류: 크기 계산 안이면
+    // Busy, 권한이 없는 쪽이면 WrongContext, type이 비었거나 Actor가 아니면 InvalidArgument,
+    // 등록되지 않은 클래스면 NotFound, prepare의 오류, World::SpawnActor의 오류. 만드는 동안 부른
+    // 게임 코드가 이 능력을 끝낼 수 있다.
+    template <class Call>
+    Result<ObjectHandle> SpawnActor(ClassRef<Actor> type, const Transform& at,
+                                    Call&& prepare) noexcept {
+        using Target = RemoveReferenceT<Call>;
+        return SpawnActorThrough(type, at, const_cast<void*>(static_cast<const void*>(&prepare)),
+                                 [](void* target, ObjectHandle actor) noexcept -> Result<void> {
+                                     return (*static_cast<Target*>(target))(actor);
+                                 });
+    }
+
+    Result<ObjectHandle> SpawnActor(ClassRef<Actor> type, const Transform& at) noexcept {
+        return SpawnActorThrough(type, at, nullptr, nullptr);
+    }
+
+    // 이름이 state인 상태(AbilityStateTask)를 모두 끝낸다(UE EndAbilityState). 상태의 함수가
+    // Ended를 받는다. 반환: 끝낸 수다. 오류: 돌고 있지 않으면 NotReady, 빈 이름이면
+    // InvalidArgument, 크기 계산 안이면 Busy, 상태의 함수가 서로를 너무 깊이 끝내면
+    // CapacityExceeded.
+    Result<uint32> EndState(Name state) noexcept;
+
+    // 상태를 모두 끝낸다. 빈 이름이 없을 뿐 오류는 위와 같다.
+    Result<uint32> EndAllStates() noexcept;
+
     // --- 조회 ---
 
     // 돌고 있는지다. OnEnd 안에서는 거짓이다.
     bool IsActive() const noexcept;
+
+    // 자기 입력이 눌려 있는지다. 받기 전부터 누르고 있던 입력은 눌리지 않은 것이다.
+    bool IsInputHeld() const noexcept;
 
     // 이 능력을 받은 컴포넌트다. 뺀 뒤나 끝난 PerExecution 객체면 null이다. 아래의 것들도 그때는
     // 비었다.
@@ -208,8 +268,24 @@ public:
     // 능력의 데이터다.
     const AbilityDefinitionTemplate* Definition() const noexcept;
 
+    // --- IGameplayTaskOwner ---
+
+    // 이 능력이 쥔 task면 능력을 가진 컴포넌트고, 아니면 null이다.
+    ObjectHandle GameplayTasksComponentFor(const GameplayTask& task) const noexcept override;
+    ObjectHandle GameplayTaskOwnerActor(const GameplayTask* task) const noexcept override;
+    ObjectHandle GameplayTaskAvatarActor(const GameplayTask* task) const noexcept override;
+    // 도는 능력이면 task를 쥔다. 돌고 있지 않으면 Error를 남기고, 그 task는 바로 끝난다.
+    void OnGameplayTaskInitialized(GameplayTask& task) noexcept override;
+    void OnGameplayTaskDeactivated(GameplayTask& task) noexcept override;
+
 private:
     friend class detail::AbilityList;
+    friend class AbilityTask;
+
+    using PrepareActor = Result<void> (*)(void* target, ObjectHandle actor) noexcept;
+
+    Result<ObjectHandle> SpawnActorThrough(ClassRef<Actor> type, const Transform& at, void* target,
+                                           PrepareActor prepare) noexcept;
 
     // 컴포넌트가 이 객체를 갖는 동안만 있다.
     ROCKS_NATIVE() detail::AbilityInstance* instance_ = nullptr;

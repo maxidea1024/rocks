@@ -903,6 +903,25 @@ TEST(EffectAbilities_FailedCancelIsReported) {
     CHECK(kept == 1 && !scene.Abilities().IsAbilityActive(heavy));
 }
 
+// 효과가 주는 능력도 입력을 듣는다.
+TEST(EffectAbilities_GivenAbilityHearsItsInput) {
+    GrantScene scene;
+    const ObjectHandle effect = scene.Lasting();
+    EffectAbilityGrant& grant = scene.AddGrant(scene.assets.AddRule<EffectGrantAbilities>(effect),
+                                               scene.Definition(), EffectAbilityRemoval::Cancel);
+    grant.inputTag = scene.assets.Tag("Input.Primary");
+    (void)scene.Apply(effect);
+    const tags::TagId input = scene.world.Tag("Input.Primary");
+    CHECK(scene.Abilities().AbilityInputTag(scene.Handle(1)) == input);
+    scene.journal.Clear();
+    REQUIRE(scene.Abilities().PressInput(input));
+    CHECK(scene.journal.Took("can1 Activated1 activate1"));
+
+    grant.inputTag = tags::Tag{Guid{3, 4}};
+    const Array<AbilityEffectIssue> issues = scene.assets.Issues(effect);
+    CHECK(issues.Size() == 1 && issues[0].kind == AbilityEffectIssue::Kind::UnknownTag);
+}
+
 } // namespace effect_ability_rule_tests_file
 
 } // namespace rocks::test

@@ -7,9 +7,11 @@
 #include <Abilities/AttributeSetEntry.h>
 #include <Abilities/StartingEffect.h>
 #include <Abilities/TagEffectTable.h>
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/ObjectFieldEdit.h>
 #include <Object/SoftObjectRef.h>
+#include <Physics/PhysicsWorldSubsystem.h>
 #include <Tags/Tests/TagsTestSupport.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -31,7 +33,8 @@ constexpr StringView TagText =
         { name: "Ability.ActivateFail.Inhibited" }, { name: "Ability.ActivateFail.AlreadyActive" },
         { name: "Ability.ActivateFail.Cooldown" }, { name: "Ability.ActivateFail.Cost" },
         { name: "Ability.ActivateFail.TagsBlocked" }, { name: "Ability.ActivateFail.TagsMissing" },
-        { name: "Ability.ActivateFail.Rejected" }, { name: "Ability.ActivateFail.Cancelled" } ] })";
+        { name: "Ability.ActivateFail.InputBlocked" }, { name: "Ability.ActivateFail.Rejected" },
+        { name: "Ability.ActivateFail.Cancelled" }, { name: "Input.Primary.Aimed" }, { name: "Input.Dash" } ] })";
 
 LogSystemConfig AbilityLogConfig() noexcept {
     LogSystemConfig config;
@@ -115,7 +118,8 @@ bool AbilityLogs::Took(uint32 errors, uint32 warnings, StringView text) noexcept
     return matched;
 }
 
-AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup outer) noexcept
+AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup outer,
+                           bool withPhysics) noexcept
     : memory(system), types(system), modules(types, system), names(system), dictionary(system) {
     StringBuilder<ReportBytes> report(system);
     if (!RegisterAbilitiesTypes(modules) ||
@@ -128,8 +132,9 @@ AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup o
     desc.name = "Abilities";
     desc.context = {AbilityContext, 1};
     desc.timeStep = {FrameSeconds, LongestFrame, 8};
-    const WorldSubsystemType subsystems[] = {AbilityWorldSubsystem::Type()};
-    desc.subsystems = subsystems;
+    const WorldSubsystemType subsystems[] = {AbilityWorldSubsystem::Type(),
+                                             PhysicsWorldSubsystem::Type()};
+    desc.subsystems = Span<const WorldSubsystemType>(subsystems, withPhysics ? 2 : 1);
     desc.kind = kind;
     desc.seed = Seed;
     desc.outerSubsystems = outer;
@@ -179,7 +184,7 @@ ObjectHandle AbilityScene::Spawn() noexcept {
 
 ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> sets,
                           Span<const StartingSpec> effects, AssetId tagEffects,
-                          Span<const StartingSpec> abilities) noexcept {
+                          Span<const StartingSpec> abilities, AssetId inputMap) noexcept {
     auto component = world.AddComponentDeferred<AbilitySystemComponent>(actor);
     if (!component) {
         platform::Fatal("Test ability system could not be added");
@@ -222,6 +227,7 @@ ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> 
             for (const StartingSpec& spec : abilities) {
                 StartingAbility entry(allocator);
                 entry.level = spec.level;
+                entry.inputTag = spec.inputTag;
                 if (!entry.ability.TryAssign(spec.asset, StringView()) ||
                     !entries.TryPushBack(Move(entry))) {
                     platform::Fatal("Test ability could not be added");
@@ -234,6 +240,16 @@ ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> 
             [&](SoftObjectRef<TagEffectTable>& table, Allocator&) noexcept {
                 if (!table.TryAssign(tagEffects, StringView())) {
                     platform::Fatal("Test tag effect table could not be chosen");
+                }
+            });
+    }
+
+    if (!inputMap.IsNull()) {
+        EditField<SoftObjectRef<AbilityInputMap>>(
+            world, component.Value(), "inputMap",
+            [&](SoftObjectRef<AbilityInputMap>& map, Allocator&) noexcept {
+                if (!map.TryAssign(inputMap, StringView())) {
+                    platform::Fatal("Test ability input map could not be chosen");
                 }
             });
     }

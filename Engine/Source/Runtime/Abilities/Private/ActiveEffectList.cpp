@@ -142,23 +142,32 @@ void ActiveEffectList::Close() noexcept {
     // 여기서 부르는 함수는 효과를 더 붙이지 못한다.
     for (usize index = 0; index < effects_.Size(); ++index) {
         ActiveEffect& effect = *effects_[index];
-        if (effect.removed) {
-            continue;
+        if (!effect.removed) {
+            effect.removed = true;
+            effect.removal = AbilityEffectRemoval::ComponentLeft;
+            ReleaseSlots(effect);
+            effect.attachment->Release();
+            RulesOf(effect).ForEach(
+                [](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
+                    rule.OnRemoved(context, AbilityEffectRemoval::ComponentLeft);
+                    return true;
+                });
         }
 
-        effect.removed = true;
-        ReleaseSlots(effect);
-        effect.attachment->Release();
-        RulesOf(effect).ForEach(
-            [](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
-                rule.OnRemoved(context, AbilityEffectRemoval::ComponentLeft);
-                return true;
-            });
-        AbilityEffectEvent event =
-            MakeEvent(AbilityEffectEventKind::Removed, effect.Spec(), &effect);
-        event.removal = AbilityEffectRemoval::ComponentLeft;
-        owner_.NotifyEffect(event);
+        // 지우던 것도 여기서 알린다. 이 뒤에는 듣는 쪽이 없다.
+        TellRemoval(effect);
     }
+}
+
+void ActiveEffectList::TellRemoval(ActiveEffect& effect) noexcept {
+    if (effect.removalTold) {
+        return;
+    }
+
+    effect.removalTold = true;
+    AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::Removed, effect.Spec(), &effect);
+    event.removal = effect.removal;
+    owner_.NotifyEffect(event);
 }
 
 double ActiveEffectList::Now() const noexcept {
@@ -852,17 +861,18 @@ void ActiveEffectList::ChangeStacks(ActiveEffect& effect, uint32 stacks) noexcep
 void ActiveEffectList::RemoveAll(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept {
     Detach(effect, reason);
     ApplyCompletion(effect, reason);
-    FinishRemoval(effect, reason);
+    FinishRemoval(effect);
 }
 
 void ActiveEffectList::Undo(ActiveEffect& effect) noexcept {
     Detach(effect, AbilityEffectRemoval::Removed);
-    FinishRemoval(effect, AbilityEffectRemoval::Removed);
+    FinishRemoval(effect);
 }
 
 void ActiveEffectList::Detach(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept {
     // 알림을 받는 쪽이 조회해도 이 효과가 나오지 않게 먼저 표시한다.
     effect.removed = true;
+    effect.removal = reason;
     ReleaseSlots(effect);
     if (!effect.IsInhibited()) {
         effect.attachment->Take();
@@ -878,11 +888,9 @@ void ActiveEffectList::Detach(ActiveEffect& effect, AbilityEffectRemoval reason)
         });
 }
 
-void ActiveEffectList::FinishRemoval(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept {
+void ActiveEffectList::FinishRemoval(ActiveEffect& effect) noexcept {
     RemoveLinked(effect);
-    AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::Removed, effect.Spec(), &effect);
-    event.removal = reason;
-    owner_.NotifyEffect(event);
+    TellRemoval(effect);
     owner_.ReleaseEffectWatches(effect.serial);
 }
 
@@ -1045,6 +1053,7 @@ AbilityEffectEvent ActiveEffectList::MakeEvent(AbilityEffectEventKind kind,
                               .target = owner_.Component().Handle(),
                               .data = spec.Effect(),
                               .context = spec.context,
+                              .spec = spec,
                               .level = spec.level,
                               .oldStacks = stacks,
                               .stacks = stacks,

@@ -6,35 +6,131 @@ AB5의 범위다. 대상 자료의 타입(7.3절)은 이벤트가 싣고 다니�
 
 ## 7.1 `AbilityTask`
 
-`GameplayTask`의 파생이다([AI 런타임](../AiRuntime/07-GameplayTasks.ko.md) 7장). 주인은 `Ability`이고, 능력이 끝나면 함께 끝난다. 능력이 끝난 뒤에는 통지를 부르지 않는다. 결과를 넘기기 전에 `ShouldNotify()`를 본다.
+`GameplayTask`의 파생이다([AI 런타임](../AiRuntime/07-GameplayTasks.ko.md) 7장). 주인은 `Ability` 객체이고, 컴포넌트(`GameplayTasksComponent`의 파생)가 돌린다. UE는 만들고, event에 함수를 걸고, `ReadyForActivation`을 부르는 세 걸음이다. 하나를 빠뜨리면 조용히 아무 일도 없다. Rocks는 한 걸음이다.
 
-C++에서는 `auto wait = AbilityTasks::WaitDelay(*this, 0.5f); wait->finished = …; wait->Start();`다. Sparks는 task를 직접 만지지 않고 9장의 기다리기를 쓴다. 둘은 같은 코드를 부른다.
+```cpp
+void ChargeAbility::OnActivate(const AbilityActivationContext&) noexcept {
+    // 0.5초 뒤에 쏜다. 그 전에 맞으면 끝난다.
+    (void)WaitDelayTask::Start(*this, 0.5f, [this]() noexcept { Fire(); });
+    (void)WaitEventTask::Start(*this, {.tag = hitTag.Id()},
+                               [this](const AbilityEventData&) noexcept { (void)Cancel(); });
+}
+```
 
-task의 자식 task(`GameplayTask` 7장이 CR45로 미룬 것)를 여기서 더한다. 자식은 부모가 끝나면 끝난다.
+- `Start(ability, 값들, 함수) → Result<SharedPtr<그 task>>`다. 돌려받은 것은 먼저 그만두려고 `EndTask()`를 부를 때만 쓴다. 능력이 task를 쥐므로 버려도 된다.
+- 조건이 이미 맞으면 `Start` 안에서 함수를 부른다. 그때 돌려받는 task는 이미 끝났거나, 여러 번 듣는 것이면 계속 돈다.
+- 오류: 능력이 돌고 있지 않으면 `NotReady`(`OnEnd` 안도), 크기 계산과 `CanActivate` 안이면 `Busy`, 값이 틀리면 `InvalidArgument`, 함수 안에서 또 시작하기를 4.1절의 깊이보다 많이 겹치면 `CapacityExceeded`, 할당 실패. 오류면 함수를 부르지 않고 아무것도 남지 않는다.
+- 함수는 능력의 함수와 같은 자리다. 능력을 끝내고, 비용을 내고, 다른 task를 시작하고, 컴포넌트를 World에서 빼도 된다. 자신을 다시 시작시키면 그 함수가 끝난 뒤에 시작한다(6.8절의 `Deferred`).
+- 능력이 끝나면 나중에 시작한 것부터 함께 끝난다. 그때부터는 함수를 부르지 않는다. `AbilityStateTask`만 다르다(7.2절). 앞의 시작에 건 함수가 다음 시작에 불리는 일도 없다. `OnEnd`를 부를 때는 이미 모두 끝났다(6.8절). task가 끝나면서 컴포넌트를 World에서 빼도 `OnEnd`는 한 번 부른다.
+- 듣는 대상(`target`)은 Actor나 능력 컴포넌트다. 비우면 자신이다. 능력 체계가 없는 대상이면 `NotFound`다. UE는 조용히 영원히 기다린다. 기다리는 동안 대상이 World를 떠나면 더 올 것이 없고, task는 능력이 끝날 때 끝난다. 다만 떠나면서 끝나는 능력과 효과가 태그를 돌려놓는 것은 떠나기 전의 일이라 알릴 수 있다.
+- 능력이 아닌 곳에서 만든 `GameplayTask`도 능력을 주인으로 삼을 수 있다. 똑같이 능력과 함께 끝난다. 돌고 있지 않은 능력이면 바로 끝나고 Error를 남긴다.
+
+**직접 만드는 task.** `AbilityTask`를 상속하고 `StartNew<그 task>(ability, 함수, 값들)`로 `Start`를 만든다. 값을 확인하고 필요한 것을 얻는 일은 `Prepare()`에서 한다. 여기서 실패하면 시작하지 않은 것이고 `Start`가 그 오류를 돌려준다. Actor를 만드는 것처럼 게임 코드를 부르는 일도 여기서 할 수 있다. 그 코드가 능력을 끝냈으면 `Start`는 `NotReady`다. `Activate()`와 `OnDestroy(ownerFinished)`를 재정의하고, 게임의 함수는 `Notify(...)`로 감싸 부른다. `Notify`는 능력이 아직 그 시작으로 도는지 보고, 도는 동안만 부른다. UE의 `ShouldBroadcastAbilityTaskDelegates`다. 감시 함수에서 부르고 그 뒤에도 자신을 쓰려면 먼저 `SharedFromThis()`로 쥔다. 함수가 능력을 끝내면 task가 사라질 수 있다. 시간이 필요하면 `SetTimer(seconds)`를 부르고 `OnTimer()`를 재정의한다. timer는 task마다 하나다. 되풀이하는 일은 `SetTimerAt(time)`으로 때를 정하면 오차가 쌓이지 않는다. `OnTimer()` 안에서 이미 지난 때를 정하면 1ms 뒤가 된다. 1ms 뒤가 이번 프레임을 넘으면 다음 프레임이다. 우선순위 때문에 멈춘(`Pause`) task의 timer는 계속 흐른다. UE와 같다.
+
+**시각.** timer는 효과와 같은 World의 일정(4.4절)이 센다. 한 프레임에 여럿이 겹쳐도 시각 순서대로 하고, 그동안의 지금은 그 일의 시각이다. 그래서 0.1초마다 쏘는 능력은 프레임이 느려도 같은 수를 쏜다. 같은 시각이면 효과의 주기와 끝남이 먼저이고 timer가 뒤다. 5초짜리 효과와 5초를 기다리는 능력이면 능력은 효과가 끝난 상태를 본다. 0초는 게임 시간이 흐르는 다음 프레임이다. 프레임이 1ms보다 짧아도 그렇다. 0보다 크고 1ms보다 짧으면 1ms로 한다. 한 프레임 안에서 끝없이 되풀이되지 않게 하는 한도다(4.3절과 같다).
+
+**자식 task.** task가 다른 task를 써서 일을 나눌 때 `GameplayTask::AddChildTask(child)`로 맡는다. 부모가 끝나면 자식도 끝난다. 자식의 주인은 그대로 능력이다. 다른 능력의 task를 맡아도 되고, 그때는 부모와 함께 끝난 것을 그 능력에 알린다. UE의 `ChildTask`는 하나뿐이고 부모가 끝나도 자식을 끝내지 않는다.
 
 ## 7.2 목록
 
-| Rocks | UE | 기다리는 것 |
-|---|---|---|
-| `WaitDelay`·`Repeat` | `WaitDelay`·`Repeat` | 시간, 간격마다 몇 번 |
-| `WaitEvent` | `WaitGameplayEvent` | 태그 이벤트. 한 번이나 계속, 정확히나 조상까지, 다른 대상 |
-| `WaitTag`·`WaitTagCount`·`WaitTagQuery` | `WaitGameplayTagAdded`·`…Removed`·`…CountChanged`·`…Query` | 태그 |
-| `WaitAttribute`·`WaitAttributeRatio` | `WaitAttributeChange`·`…Threshold`·`…RatioThreshold` | 수치가 바뀜, 문턱을 넘음, 두 수치의 비 |
-| `WaitEffectApplied`·`WaitEffectBlocked`·`WaitEffectRemoved`·`WaitEffectStacks` | `WaitGameplayEffectApplied_Self/_Target`·`…BlockedImmunity`·`…Removed`·`…StackChange` | 효과 |
-| `WaitAbilityActivated`·`WaitAbilityCommitted` | 같은 이름 | 소유자의 다른 능력 |
-| `WaitInputPressed`·`WaitInputReleased` | `WaitInputPress`·`WaitInputRelease` | 이 능력의 입력. 누르고 있던 시간을 준다 |
-| `WaitConfirm`·`WaitCancel` | `WaitConfirmCancel`·`WaitCancel` | 확인과 취소. 컴포넌트의 `Confirm()`·`CancelTargeting()`이나 능력 이벤트 |
-| `WaitTargets` | `WaitTargetData` | 조준 결과(7.4절) |
-| `WaitOverlap` | `WaitOverlap` | 몸 Actor의 겹침·부딪침 |
-| `WaitMovementMode`·`WaitVelocity` | `WaitMovementModeChange`·`WaitVelocityChange` | 캐릭터 이동 |
-| `SpawnActorTask` | `SpawnActor` | 권한이 있는 쪽에서 Actor를 만들고 준비한 뒤 시작시킨다 |
-| `MoveToLocation` | `MoveToLocation` | 정한 시간에 옮김(커브 가능) |
-| `AbilityStateTask` | `StartAbilityState` | 이름 붙은 상태. 능력이 끝나거나 상태를 끝내면 알린다 |
-| `NetSync` | `NetworkSyncPoint` | 네트워크. 10장에서 만든다 |
+| 단계 | Rocks | UE | 기다리는 것 |
+|---|---|---|---|
+| AB5a1 | `WaitDelayTask`·`RepeatTask` | `WaitDelay`·`Repeat` | 시간, 간격마다 몇 번 |
+| AB5a1 | `WaitEventTask` | `WaitGameplayEvent` | 태그 이벤트. 한 번이나 계속, 정확히나 하위까지, 다른 대상 |
+| AB5a1 | `WaitTagTask`·`WaitTagCountTask`·`WaitTagQueryTask` | `WaitGameplayTagAdded`·`…Removed`·`…CountChanged`·`…Query` | 태그 |
+| AB5a2 | `WaitAttributeChangeTask`·`WaitAttributeTask`·`WaitAttributeRatioTask` | `WaitAttributeChange`·`…Threshold`·`…RatioThreshold` | 수치가 바뀜, 문턱을 넘음, 두 수치의 비 |
+| AB5a2 | `WaitEffectTask` | `WaitGameplayEffectApplied_Self/_Target`·`…BlockedImmunity` | 효과를 받음, 걺, 면역이 막음 |
+| AB5a2 | `WaitEffectRemovedTask`·`WaitEffectStacksTask` | `WaitGameplayEffectRemoved`·`…StackChange` | 붙은 효과 하나 |
+| AB5a2 | `WaitAbilityTask` | `WaitAbilityActivate`·`WaitAbilityCommit` | 능력이 시작함, 비용을 냄, 끝남 |
+| AB5a2 | `WaitInputTask` | `WaitInputPress`·`WaitInputRelease` | 이 능력의 입력. 기다린 시간을 준다 |
+| AB5a2 | `WaitConfirmTask` | `WaitConfirmCancel`·`WaitCancel` | 확인과 취소. 컴포넌트의 `Confirm()`·`CancelTargeting()` |
+| AB5a2 | `AbilityStateTask` | `StartAbilityState` | 이름 붙은 상태. 능력이 끝나거나 상태를 끝내면 알린다 |
+| AB5a3 | `WaitTouchTask` | `WaitOverlap` | 몸 Actor의 겹침·부딪침 |
+| AB5a3 | `WaitMovementModeTask`·`WaitVelocityTask` | `WaitMovementModeChange`·`WaitVelocityChange` | 캐릭터 이동 |
+| AB5a3 | `Ability::SpawnActor`(task가 아님) | `SpawnActor` | 권한이 있는 쪽에서 Actor를 만들고 준비한 뒤 시작시킨다 |
+| AB5a3 | `MoveToLocationTask` | `MoveToLocation` | 정한 시간에 옮김(커브 가능) |
+| AB5a4a | `WaitTargetsTask` | `WaitTargetData`·`VisualizeTargeting` | 조준 결과(7.4절). 확인 없이 보기만 하는 것은 옵션이다 |
+| AB9 | `NetSyncTask` | `NetworkSyncPoint` | 네트워크. 10장에서 만든다 |
 
-- 조건이 이미 맞으면 바로 알린다. `WaitTag(Added)`는 태그가 이미 있으면 시작하자마자 끝난다. UE도 같다.
-- 시간은 게임 시간이다.
-- `VisualizeTargeting`은 `WaitTargets`에서 확인만 뺀 것이라 따로 두지 않고 옵션으로 한다.
+UE의 `WaitConfirm`은 서버가 예측을 확인하기를 기다리는 것이라 AB9에서 본다.
+
+**AB5a1의 세부.**
+
+- `WaitDelayTask::Start(ability, seconds, 함수())`. 시간은 게임 시간이다. 음수나 유한하지 않은 값이면 `InvalidArgument`다.
+- `RepeatTask::Start(ability, {.interval, .count}, 함수(const RepeatStep&))`. 처음 한 번은 바로 하고, 그 뒤로 간격마다 해서 모두 `count`번이다. `RepeatStep`은 `{index, isLast}`다. `n`번째의 시각은 시작에 `n × interval`을 더한 것이라 오차가 쌓이지 않는다. `count`가 0이거나 `interval`이 1ms보다 짧으면 `InvalidArgument`다. UE는 간격이 0이면 한 번만 하고 영원히 기다린다.
+- `WaitEventTask::Start(ability, {.tag, .exact, .target, .once}, 함수(const AbilityEventData&))`. `exact`가 거짓이면 하위 태그의 이벤트도 듣는다. `once`는 기본이 참이다. UE의 기본도 한 번이다. 이벤트는 부르는 동안만 유효하다. 뒤에 쓰려면 `TryClone`으로 베낀다.
+- 이벤트를 받으면 `triggers`로 시작하는 능력이 먼저이고, 기다리던 함수가 그다음이다. UE와 같다. 다만 그 이벤트로 막 시작한 능력이 같은 태그를 기다리기 시작했으면, 이번 이벤트는 듣지 않는다. UE는 듣는다. 콤보의 첫 이벤트가 두 번째 단계까지 넘기는 일이 생긴다.
+- 능력 밖에서 이벤트를 들으려면 컴포넌트의 `WatchEvents(tag, 함수, exact)`를 쓴다. task도 이것을 쓴다.
+- `WaitTagTask::Start(ability, {.tag, .until, .target, .once}, 함수())`. `until`은 `Present`나 `Absent`다. 하위 태그도 가진 것으로 본다. 이미 그러면 바로 부른다. `once`가 거짓이면 그 뒤로도 그렇게 될 때마다 부른다.
+- `WaitTagCountTask::Start(ability, {.tag, .target}, 함수(uint32))`. 수가 바뀔 때마다 그때의 수를 준다. 시작할 때는 부르지 않는다. 마지막으로 준 수(처음에는 시작할 때의 수)와 같으면 부르지 않는다. 끝낼 때까지 듣는다.
+- `WaitTagQueryTask::Start(ability, query, {.until, .target, .once}, 함수())`. `until`은 `Matches`나 `Fails`다. 이미 그러면 바로 부르고, `once`가 거짓이면 어긋났다가 다시 그렇게 될 때마다 부른다. 빈 질의나 사전에 없는 태그가 있는 질의면 `InvalidArgument`다. UE는 조용히 영원히 기다린다.
+- 상태를 기다리는 task는 `AbilityConditionTask`를 상속한다. 지금 그런지를 `Holds()`로 답하고, 바뀌었을 만한 때마다 `Review()`를 부르면 된다. 태그의 둘이 이것을 쓴다. 게임도 쓸 수 있다.
+- 받은 이벤트나 이미 이루어진 상태로 서로를 끝없이 시작시키면 4.1절의 깊이 한도에서 끊고 Error를 남긴다.
+- 태그의 알림은 2.5절을 따른다. 같은 처리 안에서 생겼다 사라진 태그는 알리지 않으므로 기다리던 것도 깨우지 않는다.
+- 감시자 안에서 태그나 수치를 바꾸고, 기다리기 시작하고, 도로 바꾸면 알리지 않는다. 밖에서 보면 바뀐 적이 없기 때문이다. 그 사이에 시작한 task는 다음 변화 때 따라잡는다. 효과를 잠시 뗐다가 다시 붙이는 코드는 task를 그 뒤에 시작한다.
+- 알림이 온 변화는 앞의 감시자가 도로 바꿨어도 `WaitTagTask`가 듣는다. 뒤의 `WaitAttributeTask`도 같다. 질의와 수는 알림이 온 때의 태그를 본다.
+- 한 번에 밀린 알림이 2.5절의 한도를 넘어 버려지면, 기다리던 task는 다음 변화 때 따라잡는다.
+
+**AB5a2의 세부 — 수치.**
+
+- `WaitAttributeChangeTask::Start(ability, {.attribute, .target, .once}, 함수(const AttributeChange&))`. 바뀔 때마다 부른다. 시작할 때는 부르지 않는다. 시작하기 전에 바뀌었는데 아직 알리지 않은 것도 부르지 않는다. 맞아서 시작한 능력이 자신을 시작시킨 피해를 다음 피해로 듣지 않게 한다. `old`는 마지막으로 준 값이고, 처음에는 시작할 때의 값이다. UE의 `WithTag`·`WithoutTag`(바꾼 효과의 원본이 가진 태그)는 두지 않는다. 수치의 알림은 효과의 처리가 끝난 뒤에 와서 그 태그가 남아 있지 않다. 그렇게 고르려면 `WaitEffectTask`의 질의를 쓴다.
+- `WaitAttributeTask::Start(ability, {.attribute, .until, .value, .target, .once}, 함수())`. `until`은 `AttributeComparison`(`Less`, `LessOrEqual`, `Greater`, `GreaterOrEqual`, `Equal`, `NotEqual`)이다. 이미 그러면 바로 부르고, `once`가 거짓이면 어긋났다가 다시 그렇게 될 때마다 부른다. UE의 문턱 task는 넘을 때와 돌아올 때를 한 함수로 알린다. Rocks에서는 반대 조건의 task를 하나 더 시작한다.
+- `WaitAttributeRatioTask::Start(ability, {.numerator, .denominator, .until, .ratio, .target, .once}, 함수())`. 체력이 최대 체력의 20% 아래가 되는 때다. 시작할 때는 바로 보고, 그 뒤로는 둘 가운데 하나가 바뀐 다음 프레임에 본다. 최대 체력과 체력을 잇달아 올리는 동안의 비에 깨지 않게 한다. UE도 1ms 뒤에 본다. 프레임마다 바뀌어도 미루고 또 미루지 않는다. 분모가 0이면 비를 셀 수 없으므로 앞의 답을 그대로 둔다.
+- 셋 모두 대상에 그 수치의 묶음이 없으면 `NotFound`다. UE는 0으로 본다. 기다리는 동안 묶음이 떨어지면 조건에 맞지 않는 것이다. 붙고 떨어지는 것은 알리지 않으므로(2.3절), 다시 붙은 뒤에는 수치가 바뀔 때 본다. `once`가 거짓이면 그때 맞는 것은 새로 맞은 것이라, 떨어지기 전에 이미 불렀어도 또 부른다. `WaitAttributeChangeTask`의 `old`는 새 묶음의 값이다.
+
+**AB5a2의 세부 — 효과.**
+
+- `WaitEffectTask::Start(ability, {.when, .query, .periodic, .target, .once}, 함수(const AbilityEffectEvent&))`. `when`은 `Received`(대상이 받음), `Given`(대상이 원본인 효과가 어딘가에 적용됨), `Blocked`(대상의 면역이 막음)다. `periodic`을 켜면 `Received`와 `Given`은 붙은 효과의 주기 실행도 듣는다. `Blocked`와 함께 켜면 `InvalidArgument`다.
+- `query`는 `const AbilityEffectQuery*`이고 `Start` 안에서 베낀다. null이면 모두 듣는다. 빈 질의는 아무것도 고르지 않으므로 `InvalidArgument`다. UE는 원본·대상·효과·주는 태그의 조건 여덟 칸을 받는다. 대상이 그때 가졌던 태그는 질의에 없으므로 함수가 알림의 `TargetTags()`를 본다.
+- 이 거르기는 `WatchEffects`의 함수도 쓸 수 있게 알림에 둔다. `AbilityEffectEvent::Matches(query) → Result<bool>`, `SourceTags()`, `TargetTags()`다.
+- 효과가 준 태그로 시작한 능력이 `Received`를 기다리기 시작하면 그 효과도 듣는다. 적용의 알림은 효과가 다 붙은 뒤에 오기 때문이다. UE와 같다. 자신을 시작시킨 효과를 빼려면 `query`로 고른다.
+- 함수가 같은 효과를 또 적용해 끝없이 도는 것은 4.1절의 한도가 끊는다. UE는 같은 효과가 겹치는 것을 막는다.
+- `WaitEffectRemovedTask::Start(ability, effect, 함수(AbilityEffectRemoval))`. 이미 없으면 `None`으로 바로 부른다. 대상이 World를 떠나 사라진 것은 `ComponentLeft`다. 지우는 가운데 부른 게임 코드가 대상을 World에서 뺐으면 처음 지운 까닭이 온다. 빈 handle이면 `InvalidArgument`다. 즉시 효과의 결과를 그대로 넘긴 것이다.
+- `WaitEffectStacksTask::Start(ability, effect, 함수(const AbilityEffectEvent&))`. 쌓인 수가 바뀔 때마다 부른다. 효과가 사라지면 부르지 않고 끝난다. 없는 효과면 `NotFound`다.
+
+**AB5a2의 세부 — 능력, 입력, 확인.**
+
+- `WaitAbilityTask::Start(ability, {.when, .with, .without, .query, .includeTriggered, .target, .once}, 함수(const AbilityEvent&))`. `when`은 `Started`, `Committed`, `Ended`다. `with`와 `without`은 능력의 태그(부여할 때 더한 것도 든다)에 묻고, `query`는 `const tags::TagQuery*`이고 베낀다. 정한 것은 모두 맞아야 한다. 모두 비면 모든 능력이다. 기다리는 능력 자신이 비용을 내거나 같은 능력이 또 시작한 것도 듣는다. UE와 같다.
+- 이벤트나 태그로 시작한 능력은 `includeTriggered`를 켰을 때만 `Started`로 듣는다. 다른 `when`에는 뜻이 없어 함께 켜면 `InvalidArgument`다.
+- 능력의 알림 `AbilityEvent`에 `tags`를 더한다. 아직 읽고 있거나 읽지 못한 능력이면 null이다. 읽은 능력이면 `Removed`에도 있다.
+- `WaitInputTask::Start(ability, until, 함수(double 기다린 초))`. `until`은 `Pressed`(새로 누름), `Held`(누르고 있음), `Released`(누르고 있지 않음)다. 뒤의 둘은 이미 그러면 바로 부르고 0초를 준다. 한 번 부르고 끝난다. UE의 `WaitInputRelease`는 이미 뗐으면 다시 누르고 뗄 때까지 기다리는 것이 기본이다. 짧게 누른 플레이어의 능력이 멈춰 있는 흔한 버그다.
+- 능력의 `OnInputPressed`와 `OnInputReleased`가 먼저이고 task가 그다음이다. 그 함수 안에서 시작한 `Pressed`는 이번 누름을 듣지 않는다. 누름을 들은 함수가 떼고 또 누르기를 되풀이하면 4.1절의 깊이 한도에서 `PressInput`과 `ReleaseInput`이 `CapacityExceeded`로 거절한다. 거절한 것은 누른 수에 세지 않는다. 입력 태그가 없는 능력은 누르고 있지 않은 것이다.
+- `WaitConfirmTask::Start(ability, {.cancelOnly}, 함수(ConfirmAnswer))`. 컴포넌트의 `Confirm()`과 `CancelTargeting()`이 답한다. 둘은 답을 들은 수를 돌려준다. 0이면 Esc를 메뉴에 넘기는 식으로 쓴다. 답하는 동안 새로 기다리기 시작한 것은 그 답을 듣지 않는다. 답을 들은 함수가 또 답하기를 되풀이하면 깊이 한도에서 끊는다. 입력 액션과 잇는 것은 AB5a4c에서 `AbilityInputMap`에 넣는다.
+
+**AB5a2의 세부 — 이름 붙은 상태.** `AbilityStateTask::Start(ability, {.name, .endCurrent}, 함수(AbilityStateEnd))`는 조준하는 동안, 모으는 동안처럼 능력 안의 한 구간을 만든다. 구간이 어떻게 끝나든 함수를 한 번 부르므로 그 구간에 한 일을 되돌리는 자리다.
+
+- `Ability::EndState(name)`이 그 이름의 상태를, `EndAllStates()`가 모두를 끝낸다. 끝낸 수를 준다. `endCurrent`는 기본이 참이고, 시작할 때 앞의 상태를 모두 끝낸다. 상태의 함수가 다른 상태를 끝내기를 되풀이하면 깊이 한도에서 `CapacityExceeded`다. 앞의 상태의 함수가 또 새 상태를 시작했으면 가장 나중에 시작한 것이 남는다.
+- 함수에는 `Ended`나 `Interrupted`가 온다. 능력이 취소되어 끝나면 `Interrupted`다.
+- 능력이 끝날 때 함수를 부르는 task는 이것뿐이다. `OnEnd`보다 먼저 부르고, 그 안은 `OnEnd` 안과 같다. 새 task는 시작하지 못한다. UE도 같다. task의 `EndTask()`를 직접 부르면 다른 task처럼 조용히 그만둔다.
+- 게임이 만드는 task도 능력이 끝날 때 할 일이 있으면 `OnDestroy(true)`에서 기반을 부르기 전에 `NotifyEnding(...)`으로 감싸 부른다.
+
+**AB5a3의 세부 — 기다리기.**
+
+- `WaitTouchTask::Start(ability, {.when, .component, .filter, .once}, 함수(const HitResult&))`. `when`은 `OverlapBegan`(기본), `OverlapEnded`, `Hit`다. `component`는 들을 `PrimitiveComponent`다. null이면 몸 Actor의 루트이고, 루트가 `PrimitiveComponent`가 아니면 몸 Actor의 첫 `PrimitiveComponent`다. 하나도 없으면 `NotFound`다. UE의 `WaitOverlap`은 이름과 달리 부딪침만 듣고, 들을 것이 없으면 조용히 영원히 기다린다.
+- `filter`는 `AbilityTargetFilter`(7.3절)다. 자신은 시작할 때의 몸 Actor다. `unique`를 켜면 같은 Actor를 한 번만 알린다. 오류는 `FilterAbilityTargets`와 같다.
+- 새로 닿은 것만 듣는다. 시작할 때 이미 겹쳐 있던 것은 알리지 않는다. 겹침은 Actor가 `Playing`이 된 때부터 세므로, 만든 프레임에 이미 겹쳐 있던 것은 다음 프레임에 새로 닿은 것으로 온다. 그것까지 다루려면 `OverlappingComponents()`를 먼저 본다. `Hit`는 시뮬레이션하는 몸이면 닿아 있는 동안 스텝마다 온다(PhysicsModule 5.4절).
+- 함수가 받는 `HitResult`의 `actor`와 `component`는 늘 상대다. sweep한 쪽이 상대일 때 물리의 hit는 자신을 가리키므로 task가 뼈와 body 번호까지 바꿔 준다. 이때 상대의 삼각형 번호와 물리 재질은 모른다. 쓸고 가다 닿은 것이 아니면(순간 이동, `OverlapEnded`) `actor`와 `component`, 상대 컴포넌트의 자리인 `location`과 `impactPoint`만 채운다. UE는 이때 원점을 준다. 그대로 `AbilityTargetData::AddHit`에 넣을 수 있다.
+- 떠나기로 한 Actor와 닿은 것은 알리지 않는다. 다만 `OverlapEnded`는 상대가 사라져서 끝난 것도 알린다. 그러지 않으면 "대상이 나갈 때까지"를 기다리는 능력이 대상이 죽었을 때 멈춘다. 몸이 사라져서 끝난 겹침은 상대가 나간 것이 아니므로 알리지 않는다.
+- 듣던 컴포넌트가 사라지면 더 들을 것이 없지만 task는 능력이 끝날 때까지 남는다. 몸이 바뀌어도 옮겨 듣지 않는다. 그럴 능력은 `OnAvatarSet`에서 다시 시작한다. 이동 모드도 같다.
+- `WaitMovementModeTask::Start(ability, {.mode, .once}, 함수(const MovementModeChange&))`. `mode`는 `Optional<MovementMode>`이고 비면 모든 변화다. `MovementModeChange`는 `{previous, previousCustom, now, nowCustom}`이다. 바뀔 때만 듣고, 이미 그 모드여도 시작할 때는 부르지 않는다. UE와 같다. 바꾸는 가운데 들은 쪽이 또 바꿨으면 마지막 모드를 한 번 알린다. 몸이 `Character`가 아니면 `NotFound`다.
+- `WaitVelocityTask::Start(ability, {.direction, .minimumSpeed, .once}, 함수())`. 속도의 `direction` 쪽 성분이 `minimumSpeed`(cm/s)보다 커지는 때다. 떨어지기 시작함은 `{0, 0, -1}`과 작은 값이다. `direction`은 길이를 보지 않는다. 이미 그러면 바로 부르고, 그 뒤로는 프레임마다 이동이 끝난 다음에 본다. `once`가 거짓이면 어긋났다가 다시 그렇게 될 때마다 부른다. 0이거나 유한하지 않은 값이면 `InvalidArgument`, 몸에 `MovementComponent`가 없으면 `NotFound`다. 그 컴포넌트가 사라지면 부르지 않고 끝난다.
+
+**AB5a3의 세부 — Actor 만들기.** UE의 `SpawnActor` task는 아무것도 기다리지 않는다. 블루프린트가 만들기와 끝내기 사이에 값을 채우는 문법일 뿐이라 Rocks에서는 함수로 둔다.
+
+- `Ability::SpawnActor(type, transform, prepare) → Result<ObjectHandle>`. 만들고, `prepare(ObjectHandle) → Result<void>`를 부르고, 시작시킨다. `prepare` 안에서는 아직 `OnAwake` 전이라 투사체의 속도나 피해 효과를 채우는 자리다. 실패를 돌려주면 그 Actor를 없애고 그 오류를 돌려준다. `prepare`는 뺄 수 있다.
+- 소유자는 능력을 가진 Actor이고 원인(instigator)은 몸 Actor다. UE는 둘 다 비워 두어서 투사체가 누구의 것인지 따로 적어야 한다. 없애기로 한 Actor는 넣지 않는다. 죽으며 끝나는 능력이 `OnEnd`에서 폭발을 만들 수 있어야 한다.
+- 권한이 없는 쪽이면 `WrongContext`다. 도는 능력이 아니면 `NotReady`이고, `OnEnd` 안에서는 부를 수 있다. `type`이 비었거나 Actor가 아니면 `InvalidArgument`, 등록되지 않은 클래스면 `NotFound`다. 클라이언트에는 AB9 전까지 능력이 없으므로 권한의 갈래는 그때 시험한다.
+- 만든 Actor는 능력이 끝나도 남는다. 능력과 함께 없앨 것은 `OnEnd`에서 없앤다.
+- 조준한 자리는 `AbilityTargetData::TargetLocation(index) → Optional<Vec3d>`로 읽는다. 맞은 자리면 `HitResult::location`, 고른 자리면 `AbilityTargetLocation::location`이다. Actor의 목록이나 게임이 만든 항목이면 비었다. UE의 `HasEndPoint`·`GetEndPoint`와 같다.
+
+**AB5a3의 세부 — 옮기기.** `MoveToLocationTask::Start(ability, {.location, .seconds, .curves}, 함수(bool arrived))`는 몸 Actor를 정한 시간에 `location`(cm)으로 옮긴다. 뛰어들기, 끌려가기처럼 물리에 맡기지 않는 이동이다.
+
+- `curves`는 `Span<const TangentCurve>`이고 `Start` 안에서 베낀다. 시간의 비(0–1)를 옮긴 비로 바꾼다. 없으면 고르게, 하나면 세 축에 같이, 셋이면 X·Y·Z에 하나씩 쓴다. 다른 수면 `InvalidArgument`다. 커브의 값은 0과 1 밖이어도 되므로 지나쳤다가 돌아올 수 있다. 다만 시작과 끝의 높이가 같으면 Z 커브로도 솟지 않는다. UE도 같다.
+- 옮기는 동안 벽을 보지 않는다. 끝에서는 `Actor::TeleportTo`(PhysicsModule 5.6절)로 놓으므로, 그 자리가 막혔으면 가까운 빈자리에 선다. 회전은 바꾸지 않는다.
+- 몸이 `Character`면 옮기는 동안 이동 모드를 `Custom`으로 둔다. 중력과 입력이 끼어들지 않는다. task가 어떻게 끝나든 그때도 `Custom`이면 `Falling`으로 돌려놓는다. 다음 이동이 바닥을 찾아 걷기로 바꾼다. UE와 같다. 다만 돌려놓은 다음에 함수를 부른다. UE는 함수가 정한 모드(매달리기 등)를 덮어쓰고, 함수가 이어서 시작한 이동의 모드도 푼다. 한 몸을 둘이 함께 옮기면 자리를 서로 덮어쓰므로, 이어서 옮기려면 함수 안에서 시작한다.
+- `arrived`는 끝에 놓았는지다. 빈자리가 없어서 놓지 못했거나, 옮기는 동안 몸이 사라지거나 바뀌었거나, 그 Actor를 옮길 수 없으면 거짓이다. UE는 몸이 사라지면 조용히 끝나고, 놓지 못했어도 도착했다고 알린다.
+- `seconds`는 게임 시간이다. 1ms보다 짧으면 1ms로 한다. 음수나 유한하지 않은 값이면 `InvalidArgument`, 몸이 없으면 `NotFound`다.
+- 네트워크에서 다른 쪽에 보이는 것은 AB9에서 본다.
 
 ## 7.3 대상 자료 — `AbilityTargetData`
 
@@ -70,17 +166,58 @@ task의 자식 task(`GameplayTask` 7장이 CR45로 미룬 것)를 여기서 더�
 - 사라진 Actor는 늘 뺀다. 비게 된 `AbilityTargetActors`는 항목째 뺀다.
 - Actor가 없는 `HitResult`(벽)는 `self`나 `requiredClass`를 정했으면 맞지 않는 것이고, `unique`에는 걸리지 않는다. UE는 거르기만 하면 늘 뺀다.
 - `AbilityTargetLocation`과 게임의 항목은 그대로 둔다.
-- 직접 짠 필터(`TargetFilter` 하위 객체)는 조준과 함께 AB5a에서 넣는다.
+- 직접 짠 조건은 조준 Actor의 `AcceptsTarget`(7.4절)으로 넣는다. 능력은 받은 목록을 스스로 거를 수 있어 따로 객체를 두지 않는다.
 
-## 7.4 조준 — `AbilityTargetActor`
+## 7.4 조준
 
-조준하는 동안 World에 있는 Actor다. 그 쪽 플레이어에게만 있고 복제하지 않는다.
+조준하는 동안 World에 `AbilityTargetActor`를 하나 두고, `WaitTargetsTask`가 그것이 고른 대상을 능력에 넘긴다. 조준 Actor는 그 쪽 플레이어에게만 있고 복제하지 않는다. AB5a4를 셋으로 나눈다.
 
-- `StartTargeting(ability)`, `ConfirmTargeting()`, `CancelTargeting()`, event `targetReady`·`cancelled`.
-- 확인 방식은 `Instant`(바로), `UserConfirmed`(확인을 기다림), `Custom`(Actor가 정함), `CustomMulti`(여러 번)다.
-- 엔진이 주는 것: `TargetTraceActor`(선·구 추적, 조준점에서 시작점으로 다시 추적하는 UE의 두 단계), `TargetGroundActor`(바닥에 놓기. 기울기와 겹침 검사), `TargetRadiusActor`(반지름 안의 모든 Actor), `TargetPlacementActor`(놓을 물체의 미리보기). UE의 여섯 파생 클래스 가운데 중간 기반(`_Trace`, `_ActorPlacement`의 기반 등)을 합친 것이다.
-- 추적은 물리 질의와 콜리전 프로필을 쓴다. 가늠쇠(`TargetReticle`)는 조준 Actor에 붙는 Actor로, 유효한지와 대상을 받는다.
-- `WaitTargets`는 클래스로 새로 만들거나 이미 만든 조준 Actor를 받는다. 새로 만든 것은 task가 끝날 때 없앤다. 받은 것은 부른 쪽의 것이다.
+| 단계 | 내용 |
+|---|---|
+| AB5a4a | `WaitTargetsTask`, `AbilityTargetActor`, `AbilityTargetSource`, `TargetTraceActor`, `TargetRadiusActor` |
+| AB5a4b | `TargetReticle`, `TargetGroundActor`, `TargetPlacementActor` |
+| AB5a4c | 확인과 취소의 입력 액션(`AbilityInputMap`, 쿠킹) |
+
+**기다리기.** `WaitTargetsTask::Start(ability, {.type, .actor, .confirm, .seconds, .once}, 준비, 함수(TargetAnswer, const AbilityTargetData&))`.
+
+- `type`(`ClassRef<AbilityTargetActor>`)이면 task가 몸 Actor의 자리에 만들고, 끝날 때 없앤다. `준비(ObjectHandle) → Result<void>`는 만든 뒤 `OnAwake` 전에 부른다. 반지름이나 거리를 채우는 자리다. 뺄 수 있다. `actor`(이미 있는 `AbilityTargetActor`)를 주면 그것을 쓰고 없애지 않는다. UE는 받은 것도 없앤다. 여러 번 조준하는 능력이 하나를 계속 쓰지 못한다. 둘 가운데 정확히 하나를 정하지 않으면 `InvalidArgument`다. 다른 task가 쓰는 조준 Actor면 `Busy`다. 만드는 동안 그 Actor가 능력을 끝냈으면 `NotReady`이고 Actor도 없앤다.
+- 만든 Actor의 소유자는 능력을 가진 Actor, 원인은 몸 Actor다. 몸이 없으면 `NotFound`다. 조준은 보여 주는 일이므로 권한을 보지 않는다.
+- `confirm`은 셋이다. `Instant`는 시작하자마자 고른다. `Ask`(기본)는 컴포넌트의 `Confirm()`을 기다린다. `Never`는 확인을 듣지 않는다. 조준 Actor가 스스로 `SubmitTargets()`를 부르거나, 보기만 할 때 쓴다. UE의 `Instant`, `UserConfirmed`, `Custom`이다.
+- `once`가 거짓이면 고를 때마다 부르고 계속 조준한다. 포격 지점 셋을 찍는 능력이다. UE의 `CustomMulti`다. `Instant`와 함께 끄면 `InvalidArgument`다.
+- `seconds`는 조준할 수 있는 게임 시간이다. 0이면 정하지 않는다. 다 되면 `TimedOut`이다. UE의 `VisualizeTargeting`은 `Never`와 `seconds`다.
+- `TargetAnswer`는 `Chosen`, `Cancelled`, `TimedOut`이다. 대상은 `Chosen`일 때만 있다. 마지막 답이면 조준을 끝낸 다음에 함수를 부른다. 그래서 함수 안에서 같은 조준 Actor로 또 시작해도 된다. 고르는 데 실패했으면(할당 실패 등) Error를 남기고 `Cancelled`다. 빈 목록도 고른 것이다. 반지름 안에 아무도 없으면 그렇다.
+- `CancelTargeting()`은 `confirm`과 상관없이 듣는다. `Instant`는 끝난 뒤라 들을 일이 없다. 조준 Actor가 스스로 그만두려면 `CancelTargets()`를 부른다. UE는 `Custom`이면 취소를 직접 걸어야 한다.
+- 조준 Actor가 `CanConfirm()`으로 거절하면 확인을 들었지만 아무 일도 없다. 조준은 이어진다. 놓을 수 없는 자리에서 버튼을 누른 것이다. `Instant`면 기다릴 것이 없으므로 `Cancelled`다. UE는 영원히 기다린다.
+- 고르는 가운데와 고른 것을 넘기는 가운데에 또 고르려는 것은 듣지 않는다.
+- 조준하는 동안 조준 Actor가 사라지면 다음 프레임에 `Cancelled`다. UE는 영원히 기다린다.
+- 몸이 바뀌면 `Cancelled`다. 프레임마다, 그리고 고르기 직전에 본다. 남의 자리에서 고른 대상이 되기 때문이다.
+
+**`AbilityTargetActor`.** `Actor`를 상속하는 추상 클래스다. 파생은 겨누는 것을 찾는 `OnAim()`과 그것을 넣는 `CollectTargets(AbilityTargetData&) → Result<void>`를 재정의한다. 고르는 순간에 `OnAim`, `CanConfirm`, `CollectTargets`의 순서로 부르므로 앞 프레임에 찾은 것을 고르지 않는다.
+
+- 조준하는 동안 프레임마다 카메라를 움직인 뒤 `OnAim()`을 부른다. 가늠쇠와 미리보기를 옮기는 자리다. 조준을 시작할 때도 한 번 부른다. 화면보다 한 프레임 늦지 않는다. 게임이 멈추면 부르지 않는다.
+- `OnStartTargeting()`과 `OnStopTargeting()`은 조준이 시작하고 끝난 것이다. 받은 Actor는 여러 번 올 수 있다. `OnStopTargeting`은 Actor가 사라질 때도 온다.
+- `CanConfirm() const`는 기본이 참이다.
+- `filter`(`AbilityTargetFilter`)와 `AcceptsTarget(ObjectHandle) const`를 모두 지나야 대상이다. 직접 짠 조건(팀, 체력)은 `AcceptsTarget`을 재정의한다. UE의 필터 하위 클래스 자리다. 파생은 `Passes(actor)`로 둘을 함께 묻는다. 엔진의 조준 Actor는 한 Actor를 한 번만 고르므로 `unique`를 보지 않는다. `requiredClass`가 잘못되었으면 시작할 때 `FilterAbilityTargets`의 오류로 거절한다.
+- `source`(`AbilityTargetSource`)는 시작점이다. `{object, socket, offset}`이다. `object`는 Actor나 `SceneComponent`이고, null이면 몸 Actor다. `socket`이 있으면 `object`의 그 socket이다. Actor면 그 socket을 가진 첫 컴포넌트를 찾는다. `offset`(cm)은 그 자리의 방향으로 더한다. 찾지 못한 socket은 Warning을 한 번 남기고 `object`의 자리를 쓴다. UE의 `LiteralTransform`은 위치가 고정된 Actor를 `object`로 준다.
+- `TargetingAbility()`, `Avatar()`, `TargetingSystem()`으로 누구의 조준인지 본다. 조준하지 않을 때는 null이다.
+- `debugDraw`를 켜면 찾은 것을 그린다.
+
+**`TargetTraceActor`.** 바라보는 곳에서 맞은 것 하나를 `HitResult`로 고른다.
+
+- 두 번 추적한다. 먼저 카메라에서 바라보는 쪽으로 쏘아 화면 가운데의 점을 찾고, 다시 `source`에서 그 점을 지나 `maxRange`까지 쏜다. 3인칭에서 캐릭터 앞의 벽에 막힌 것을 바르게 안다. UE와 같다.
+- 바라보는 곳은 몸을 조종하는 Controller의 `PlayerViewPoint`다. AI면 눈과 바라보는 방향이다. Controller가 없으면 `source`의 앞쪽이다. UE는 플레이어만 되고, AI면 죽는다.
+- `radius`가 0보다 크면 두 번째는 구로 쓴다. 조준을 도와주는 자리다. UE에는 없다.
+- 카메라의 추적은 `maxRange`의 구를 벗어나는 데서 끝난다. 3인칭의 카메라가 뒤에 있어도 사거리만큼 앞까지 본다. `traceAffectsAimPitch`를 끄면 첫 추적이 위아래 각을 바꾸지 않는다.
+- `collisionProfile`이 비면 `Visibility` 채널에 모두 막음으로 쏜다. 정하면 그 프로필의 응답을 쓴다. 겹침도 맞은 것으로 본다. 맞은 순서대로 거르기를 지나는 첫 것이다. 겹친 것이 걸러지면 그 뒤를 본다. 막은 것이 걸러지면 거기서 끝난다. 벽 뒤의 적은 고르지 않는다.
+- 맞지 않으면 `actor`가 null이고 끝난 자리를 `location`에 채운 `HitResult`를 고른다. 막은 것이 걸러졌으면 막힌 자리다. UE는 이때도 벽 너머의 끝점을 준다. `needsHit`를 켜면 맞지 않았을 때 `CanConfirm`이 거짓이다.
+- 몸 Actor와 `source`의 Actor, 조준 Actor는 맞지 않는다.
+- `Aim()`과 `HasHit()`는 지금 겨누는 것이다. 화면과 가늠쇠가 쓴다.
+
+**`TargetRadiusActor`.** `source`에서 `radius`(cm) 안에 있는 Actor를 모두 `AbilityTargetActors` 하나로 고른다. 형상이 구에 겹치면 안에 있는 것이다. 기본은 Pawn만 찾는다. `pawnsOnly`를 끄면 모든 물체를 찾는다. Actor마다 한 번이고 가까운 순서다. 그래서 앞의 셋만 쓰는 능력을 바로 만들 수 있다. UE의 순서는 물리가 찾은 순서다. 벽에 가린 것과 몸 Actor도 고른다. 몸은 `filter.self`로 뺀다. 아무도 없으면 빈 목록이다.
+
+**가늠쇠와 놓기(AB5a4b).** `TargetGroundActor`는 바라보는 곳의 바닥을 고른다. 크기를 주면 그만한 물체가 들어갈 자리를 시작점 쪽으로 당기며 찾고, 없으면 확인을 거절한다. `TargetPlacementActor`는 거기에 놓을 물체의 미리보기를 더한다. `TargetReticle`은 조준점에 두는 Actor로, 고를 수 있는지와 Actor를 겨누는지를 받는다. 세부는 AB5a4b에서 정한다.
+
+**입력(AB5a4c).** `AbilityInputMap`에 확인과 취소의 액션을 넣는다. 누르면 컴포넌트의 `Confirm()`과 `CancelTargeting()`을 부른다. UE의 `ConfirmTargetCommand`와 `CancelTargetCommand`다.
 
 ## 7.5 막힌 것(AB5b)
 

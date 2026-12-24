@@ -25,6 +25,10 @@ const char* CallName(TestAbilityCall call) noexcept {
         return "removed";
     case TestAbilityCall::AvatarSet:
         return "avatar";
+    case TestAbilityCall::InputPressed:
+        return "press";
+    case TestAbilityCall::InputReleased:
+        return "release";
     }
 
     return "unknown";
@@ -85,8 +89,8 @@ bool AbilityJournal::Took(StringView expected) noexcept {
     return matched;
 }
 
-AbilityListScene::AbilityListScene(WorldKind kind) noexcept
-    : world(kind), assets(&world.dictionary), journal(world.system),
+AbilityListScene::AbilityListScene(WorldKind kind, bool withPhysics) noexcept
+    : world(kind, true, {}, withPhysics), assets(&world.dictionary), journal(world.system),
       component(world.MakeWith<TestVitalsSet>()) {
     auto heard = decltype(probe.onCall)::TryCreate(
         world.system, [this](TestAbilityCall call, const TestAbility& ability,

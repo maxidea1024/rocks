@@ -1,5 +1,6 @@
 #include "AbilityDefinitionReader.h"
 #include "AbilityEffectReader.h"
+#include "AbilityInputMapReader.h"
 #include "TagEffectTableReader.h"
 
 #include <Abilities/AbilitiesLog.h>
@@ -124,6 +125,17 @@ public:
         return number ? ReadAll(Move(made.Value())) : Built::Failure(number.Error());
     }
 
+    // 능력 입력 표 map의 사본이다.
+    Built RunInputMap(ObjectHandle map) noexcept {
+        auto made = SharedPtr<AbilityTemplateSet>::TryMake(allocator_, dictionary_, allocator_);
+        if (!made) {
+            return Built::Failure(made.Error());
+        }
+
+        auto read = ReadInputMap(map, made.Value()->inputs_);
+        return read ? ReadAll(Move(made.Value())) : Built::Failure(read.Error());
+    }
+
 private:
     // 번호를 준 것과 거기서 닿는 것을 모두 읽는다.
     Built ReadAll(SharedPtr<AbilityTemplateSet> made) noexcept {
@@ -188,6 +200,31 @@ private:
                     effect = numbers[effect];
                 }
             }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> ReadInputMap(ObjectHandle map, Array<AbilityInputTemplate>& out) noexcept {
+        Array<AbilityInputIssue> issues(allocator_);
+        AbilityInputMapReader reader(assets_, access_, dictionary_, issues);
+        if (auto read = reader.Read(map, out); !read) {
+            return read;
+        }
+
+        if (issues.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        broken_ = true;
+        String name(allocator_);
+        if (auto named = ReadName(map, reader.Asset(), name); !named) {
+            return named;
+        }
+
+        for (const AbilityInputIssue& issue : issues) {
+            Log::Error(LogAbilities, "Ability Input Map ({Asset}): {Problem} (entry {Entry})", name,
+                       DescribeAbilityInputIssue(issue.kind), issue.entry);
         }
 
         return Result<void>::Success();
@@ -338,6 +375,12 @@ Built BuildAbilityDefinitionTemplateSet(ObjectRegistry& assets, const ObjectAcce
     return AbilityTemplateBuilder(assets, access, dictionary, allocator).RunDefinition(definition);
 }
 
+Built BuildAbilityInputMapTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                      ObjectHandle map, const tags::TagDictionary& dictionary,
+                                      Allocator& allocator) noexcept {
+    return AbilityTemplateBuilder(assets, access, dictionary, allocator).RunInputMap(map);
+}
+
 Result<void> ValidateAbilityEffect(ObjectRegistry& assets, const ObjectAccessContext& access,
                                    ObjectHandle effect, const tags::TagDictionary& dictionary,
                                    Array<AbilityEffectIssue>& out) noexcept {
@@ -362,6 +405,13 @@ Result<void> ValidateAbilityDefinition(ObjectRegistry& assets, const ObjectAcces
     AbilityDefinitionTemplate discarded(dictionary, allocator);
     return AbilityDefinitionReader(assets, access, dictionary, allocator, out)
         .Read(definition, discarded);
+}
+
+Result<void> ValidateAbilityInputMap(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                     ObjectHandle map, const tags::TagDictionary& dictionary,
+                                     Array<AbilityInputIssue>& out) noexcept {
+    Array<AbilityInputTemplate> discarded(out.GetAllocator());
+    return AbilityInputMapReader(assets, access, dictionary, out).Read(map, discarded);
 }
 
 } // namespace rocks

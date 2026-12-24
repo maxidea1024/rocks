@@ -100,6 +100,34 @@ PropertyBag& EffectScene::AddParameter(ObjectHandle definition, StringView name,
     return parameters;
 }
 
+void EffectScene::AddInput(ObjectHandle map, ObjectHandle action, StringView tag) noexcept {
+    const bool added =
+        asset_test::WithBorrow<AbilityInputMap>(assets, map, [&](AbilityInputMap& data) noexcept {
+            const auto index = assets.AddElement(access, map, data.entries);
+            if (!index) {
+                return false;
+            }
+
+            AbilityInputEntry& entry = data.entries[index.Value()];
+            entry.inputTag = Tag(tag);
+            return assets
+                .SetElementReference(access, map, data.entries, index.Value(), entry.action, action)
+                .IsOk();
+        });
+    if (!added) {
+        platform::Fatal("Test ability input could not be added");
+    }
+}
+
+Array<AbilityInputIssue> EffectScene::InputIssues(ObjectHandle map) noexcept {
+    Array<AbilityInputIssue> issues(env.allocator);
+    if (!ValidateAbilityInputMap(assets, access, map, dictionary, issues)) {
+        platform::Fatal("Test ability input map could not be checked");
+    }
+
+    return issues;
+}
+
 Array<AbilityDefinitionIssue> EffectScene::DefinitionIssues(ObjectHandle definition) noexcept {
     Array<AbilityDefinitionIssue> issues(env.allocator);
     if (!ValidateAbilityDefinition(assets, access, definition, dictionary, issues)) {

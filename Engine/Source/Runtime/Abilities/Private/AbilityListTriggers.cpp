@@ -2,9 +2,11 @@
 #include "AbilityListScopes.h"
 #include "AbilitySystemState.h"
 
+#include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityEventData.h>
 #include <Abilities/AbilitySystemComponent.h>
 #include <Abilities/TagCountChange.h>
+#include <Core/Diagnostics/Log.h>
 #include <Gameplay/FindTagOwner.h>
 #include <Object/Interface.h>
 #include <Object/ObjectAccessContext.h>
@@ -71,6 +73,9 @@ Result<uint32> AbilityList::SendEvent(const AbilityEventData& event) noexcept {
 
     const tags::TagDictionary& dictionary = blocks_.Value().Dictionary();
     const Lock lock(*this);
+    AbilityWatchList<EventWatchKey, AbilityEventData>& watches = owner_.EventWatches();
+    // 이 이벤트로 시작한 능력이 같은 이벤트를 기다리기 시작해도 이번 것은 듣지 않는다(7.2절).
+    const uint64 limit = watches.Mark();
     uint32 started = 0;
     for (usize index = 0; index < grants_.Size(); ++index) {
         const SharedPtr<AbilityGrant> grant = grants_[index];
@@ -84,6 +89,22 @@ Result<uint32> AbilityList::SendEvent(const AbilityEventData& event) noexcept {
         }
     }
 
+    const Nesting nesting(*world_);
+    if (nesting.IsTooDeep()) {
+        const AbilitySystemComponent& component = owner_.Component();
+        Log::Error(LogAbilities,
+                   "The event {Tag} of actor {Owner} is not told to its watchers: events send each "
+                   "other too deep",
+                   dictionary.Name(event.tag),
+                   component.GetWorld().GetEntityId(component.GetOwner()));
+        return Result<uint32>::Success(started);
+    }
+
+    watches.Notify(
+        [&](const EventWatchKey& key) noexcept {
+            return key.exact ? key.tag == event.tag : dictionary.Matches(event.tag, key.tag);
+        },
+        event, limit);
     return Result<uint32>::Success(started);
 }
 

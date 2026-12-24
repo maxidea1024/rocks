@@ -40,6 +40,7 @@ Result<void> AbilityDefinitionReader::Read(ObjectHandle definition,
     const AbilityDefinition& source = *data.Value();
     out.asset = source.Id();
     out.instancing = source.instancing;
+    out.inputStart = source.inputStart;
     out.retrigger = source.retrigger;
     out.passive = source.passive;
     if (auto read = ReadBehavior(source, out); !read) {

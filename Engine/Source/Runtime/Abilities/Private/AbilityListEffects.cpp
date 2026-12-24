@@ -57,7 +57,9 @@ void AbilityList::GiveFrom(const EffectSpecState& spec, uint64 effect,
         }
 
         const auto given = [&]() noexcept -> Result<uint64> {
-            auto made = MakeGrant(data.asset, level, {.sourceObject = spec.context.sourceObject});
+            auto made = MakeGrant(
+                data.asset, level,
+                {.sourceObject = spec.context.sourceObject, .inputTag = grants[index].inputTag});
             if (!made) {
                 return Result<uint64>::Failure(made.Error());
             }

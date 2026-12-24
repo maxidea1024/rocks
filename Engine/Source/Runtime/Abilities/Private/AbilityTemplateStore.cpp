@@ -5,6 +5,8 @@
 #include <Abilities/AbilityDefinition.h>
 #include <Abilities/AbilityEffect.generated.h>
 #include <Abilities/AbilityEffect.h>
+#include <Abilities/AbilityInputMap.generated.h>
+#include <Abilities/AbilityInputMap.h>
 #include <Abilities/TagEffectTable.generated.h>
 #include <Abilities/TagEffectTable.h>
 #include <AssetRuntime/AssetManager.h>
@@ -27,6 +29,10 @@ struct TemplateAssetKind {
 TemplateAssetKind TemplateAssetKindOf(TypeId type) noexcept {
     if (type == TypeIdOf<AbilityDefinition>()) {
         return {&BuildAbilityDefinitionTemplateSet, "Ability Definition"};
+    }
+
+    if (type == TypeIdOf<AbilityInputMap>()) {
+        return {&BuildAbilityInputMapTemplateSet, "Ability Input Map"};
     }
 
     if (type == TypeIdOf<TagEffectTable>()) {

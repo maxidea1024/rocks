@@ -1,4 +1,5 @@
 #include "ActorLabelEdit.h"
+#include "MoveTeleportScope.h"
 #include "WorldTags.h"
 
 #include <Base/Compiler.h>
@@ -12,6 +13,8 @@
 #include <World/Level.generated.h>
 #include <World/Movement/PathFollowingAgentComponent.generated.h>
 #include <World/Movement/PathFollowingAgentComponent.h>
+#include <World/Physics/Encroachment.h>
+#include <World/Physics/MoveOptions.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.h>
 #include <World/SceneComponent.generated.h>
@@ -371,6 +374,45 @@ Vec3d Actor::ActorLocation() const noexcept {
     auto location = world_->With<SceneComponent>(
         root, [](SceneComponent& scene) noexcept { return scene.WorldLocation(); });
     return location ? location.Value() : Vec3d();
+}
+
+Result<bool> Actor::TeleportTo(const Vec3d& location, const Quatd& rotation) noexcept {
+    if (world_ == nullptr) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    World& world = *world_;
+    const ObjectHandle root = RootComponent();
+    const auto spot = FindTeleportSpot(world, Handle(), location, rotation);
+    if (!spot) {
+        return Result<bool>::Failure(spot.Error());
+    }
+
+    if (root.IsNull() || !spot.Value().HasValue()) {
+        return Result<bool>::Success(false);
+    }
+
+    // 겹침의 알림이 이 Actor를 없앨 수 있다. 아래로는 멤버를 보지 않는다.
+    const Vec3d target = spot.Value().Value();
+    auto moved = world.With<PrimitiveComponent>(root, [&](PrimitiveComponent& primitive) noexcept {
+        return primitive.MoveComponent(target - primitive.WorldLocation(), rotation, false, nullptr,
+                                       {.teleport = TeleportMode::TeleportPhysics});
+    });
+    if (moved) {
+        // MoveComponent의 거짓은 이미 그 자리라 바꿀 것이 없었다는 뜻이다.
+        return Result<bool>::Success(true);
+    }
+
+    if (moved.Error() != ErrorCode::TypeMismatch) {
+        return moved;
+    }
+
+    // 아래에 붙은 kinematic 몸이 옮긴 거리를 속도로 얻지 않게 한다.
+    const detail::MoveTeleportScope teleport(TeleportMode::TeleportPhysics);
+    return world.With<SceneComponent>(root, [&](SceneComponent& scene) noexcept -> Result<bool> {
+        const auto placed = scene.SetWorldLocationAndRotation(target, rotation);
+        return placed ? Result<bool>::Success(true) : Result<bool>::Failure(placed.Error());
+    });
 }
 
 bool Actor::ActorEyesViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept {

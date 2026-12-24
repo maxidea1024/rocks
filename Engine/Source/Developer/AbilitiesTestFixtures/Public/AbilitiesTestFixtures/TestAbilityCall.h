@@ -12,6 +12,8 @@ enum class TestAbilityCall : uint8 {
     Granted,
     Removed,
     AvatarSet,
+    InputPressed,
+    InputReleased,
 };
 
 } // namespace rocks::abilities_fixture

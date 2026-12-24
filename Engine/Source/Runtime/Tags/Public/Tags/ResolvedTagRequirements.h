@@ -31,6 +31,10 @@ public:
     // InvalidArgument, 할당 실패. 실패하면 빈 조건이 아닐 수 있으므로 버린다.
     Result<uint32> Read(const TagRequirements& source) noexcept;
 
+    // source와 같은 조건으로 바꾼다. 같은 사전의 것이어야 한다(아니면 Fatal). 오류: 할당 실패.
+    // 실패하면 빈 조건이 아닐 수 있으므로 버린다.
+    Result<void> TryCopyFrom(const ResolvedTagRequirements& source) noexcept;
+
     bool IsEmpty() const noexcept {
         return required_.IsEmpty() && ignored_.IsEmpty() && query_.IsEmpty();
     }
@@ -51,6 +55,8 @@ public:
     }
 
 private:
+    Result<void> CopyQuery(const TagQuery& source) noexcept;
+
     TagIdSet required_;
     TagIdSet ignored_;
     TagQuery query_;

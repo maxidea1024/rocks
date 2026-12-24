@@ -148,7 +148,7 @@ UE `UGameplayTagReponseTable`이다. 에셋의 항목은 하위 객체 `TagEffec
 
 ## 5.9 능력을 다루는 규칙
 
-**`EffectGrantAbilities`.** 붙어 있고 억제되지 않은 동안 대상에게 능력을 준다. `grants`의 항목 `EffectAbilityGrant`는 하위 객체이고 `{ability, level, removal}`이다. 입력 태그는 AB4d에서 더한다.
+**`EffectGrantAbilities`.** 붙어 있고 억제되지 않은 동안 대상에게 능력을 준다. `grants`의 항목 `EffectAbilityGrant`는 하위 객체이고 `{ability, level, removal, inputTag}`이다. `inputTag`는 준 능력이 듣는 입력이다(6.7절).
 
 - 정의는 효과 에셋이 직접 가리키고, 실행 사본은 효과의 `AbilityTemplateSet`에 함께 든다. 효과가 붙을 때 능력을 읽느라 기다리지 않는다. 효과와 능력이 서로를 가리켜도 된다. 번호를 먼저 주기 때문이다(3.4절).
 - 준 물건(`SourceObject`)은 효과 문맥의 원본 객체다. 레벨은 줄 때의 효과 레벨로 셈한다. 이미 준 능력의 레벨은 효과의 레벨이나 쌓인 수가 바뀌어도 그대로다. UE와 같다. 레벨이 유한하지 않으면 Error를 남기고 그 능력만 주지 않는다.
@@ -168,4 +168,4 @@ UE `UGameplayTagReponseTable`이다. 에셋의 항목은 하위 객체 `TagEffec
 
 **`EffectCancelAbilities`.** 태그가 `with` 가운데 하나에 맞고 `without`에는 하나도 맞지 않는 도는 능력을 취소한다. `when`이 `Applied`면 적용할 때마다(쌓을 때도), `Executed`면 즉시 효과나 주기 효과가 실행할 때마다다. 억제된 채 붙어도 `Applied`는 듣는다. 효과를 적용한 능력 자신도 맞으면 취소한다. 셋 모두 UE와 같다. `SetCancelable(false)`인 능력은 취소되지 않는다. 한 효과가 능력을 주기도 하면 준 뒤에 취소하므로, 받자마자 돈 능력도 맞으면 취소한다. 목록이 잠겨 아직 받지 못한 능력이 맞으면, 받아도 스스로 시작하지 않는다. 그래서 어디서 적용해도 결과가 같다. 게임이 부르는 `CancelAbilities`와 능력의 `cancelAbilities`도 그렇다. 실행하는 가운데 효과가 떨어졌어도 실행은 한 것이므로 `Executed`를 듣는다.
 
-**데이터 오류.** 즉시 효과의 `EffectGrantAbilities`와 `EffectBlockAbilities`(5.2절). 항목의 정의가 비었거나 읽지 못하거나 대표 에셋이 아니다. 한 규칙에 같은 정의가 둘이다. `EffectCancelAbilities`의 `with`와 `without`이 모두 비었다. UE는 이때 모든 능력을 취소하는데, 칸을 채우지 않은 실수와 가릴 수 없다. 모두 취소하려면 능력 태그의 뿌리를 `with`에 적는다. 주기도 없고 즉시도 아닌 효과에 `Executed`를 골랐다.
+**데이터 오류.** `inputTag`가 사전에 없다. 즉시 효과의 `EffectGrantAbilities`와 `EffectBlockAbilities`(5.2절). 항목의 정의가 비었거나 읽지 못하거나 대표 에셋이 아니다. 한 규칙에 같은 정의가 둘이다. `EffectCancelAbilities`의 `with`와 `without`이 모두 비었다. UE는 이때 모든 능력을 취소하는데, 칸을 채우지 않은 실수와 가릴 수 없다. 모두 취소하려면 능력 태그의 뿌리를 `with`에 적는다. 주기도 없고 즉시도 아닌 효과에 `Executed`를 골랐다.

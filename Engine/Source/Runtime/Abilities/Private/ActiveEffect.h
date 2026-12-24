@@ -5,6 +5,7 @@
 #include "EffectAttachment.h"
 #include "EffectSchedule.h"
 
+#include <Abilities/AbilityEffectRemoval.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -121,6 +122,10 @@ struct ActiveEffect {
     // 마지막으로 알린 억제다. announced일 때만 쓴다.
     bool reportedInhibited = false;
     bool removed = false;
+    // 지운 까닭이다. removed일 때만 쓴다.
+    AbilityEffectRemoval removal = AbilityEffectRemoval::None;
+    // 지웠음을 알렸다. 지우는 가운데 컴포넌트가 떠나면 떠나는 쪽이 먼저 알린다.
+    bool removalTold = false;
 };
 
 } // namespace rocks::detail

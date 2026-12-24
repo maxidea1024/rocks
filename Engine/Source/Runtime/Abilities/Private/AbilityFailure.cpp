@@ -14,6 +14,7 @@ ROCKS_DEFINE_TAG(AbilityFailCooldown, "Ability.ActivateFail.Cooldown");
 ROCKS_DEFINE_TAG(AbilityFailCost, "Ability.ActivateFail.Cost");
 ROCKS_DEFINE_TAG(AbilityFailTagsBlocked, "Ability.ActivateFail.TagsBlocked");
 ROCKS_DEFINE_TAG(AbilityFailTagsMissing, "Ability.ActivateFail.TagsMissing");
+ROCKS_DEFINE_TAG(AbilityFailInputBlocked, "Ability.ActivateFail.InputBlocked");
 ROCKS_DEFINE_TAG(AbilityFailRejected, "Ability.ActivateFail.Rejected");
 ROCKS_DEFINE_TAG(AbilityFailCancelled, "Ability.ActivateFail.Cancelled");
 
@@ -39,6 +40,8 @@ const char* AbilityFailureName(AbilityFailure failure) noexcept {
         return "TagsBlocked";
     case AbilityFailure::TagsMissing:
         return "TagsMissing";
+    case AbilityFailure::InputBlocked:
+        return "InputBlocked";
     case AbilityFailure::Rejected:
         return "Rejected";
     case AbilityFailure::Cancelled:
@@ -70,6 +73,8 @@ tags::TagId AbilityFailureTag(const tags::TagDictionary& dictionary,
         return dictionary.Find(AbilityFailTagsBlocked.Name());
     case AbilityFailure::TagsMissing:
         return dictionary.Find(AbilityFailTagsMissing.Name());
+    case AbilityFailure::InputBlocked:
+        return dictionary.Find(AbilityFailInputBlocked.Name());
     case AbilityFailure::Rejected:
         return dictionary.Find(AbilityFailRejected.Name());
     case AbilityFailure::Cancelled:

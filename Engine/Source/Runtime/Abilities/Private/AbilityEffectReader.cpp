@@ -740,6 +740,15 @@ Result<void> AbilityEffectReader::ReadGrantedAbility(const EffectAbilityGrant& s
                                                      AbilityEffectTemplate& out) noexcept {
     EffectAbilityGrantTemplate grant;
     grant.removal = source.removal;
+    if (!(source.inputTag == tags::Tag{})) {
+        grant.inputTag = tags::Resolve(dictionary_, source.inputTag);
+        if (!grant.inputTag.IsValid()) {
+            if (auto added = Add(Kind::UnknownTag); !added) {
+                return added;
+            }
+        }
+    }
+
     if (auto read = ReadLeveled(source.level, grant.level); !read) {
         return read;
     }

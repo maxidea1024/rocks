@@ -9,6 +9,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Tags/TagValues.h>
 #include <World/World.h>
 
 namespace rocks::detail {
@@ -42,27 +43,41 @@ void StartingAssetList::Load(const AbilitySystemComponent& component,
                              AbilityWorldSubsystem& subsystem, const Array<StartingEffect>& effects,
                              const Array<StartingAbility>& abilities) noexcept {
     for (const StartingEffect& effect : effects) {
-        Add(component, EffectKind, effect.effect.asset, effect.level,
+        Add(component, EffectKind, effect.effect.asset, effect.level, {},
             subsystem.Preload(effect.effect), effects_);
     }
 
     for (const StartingAbility& ability : abilities) {
-        Add(component, AbilityKind, ability.ability.asset, ability.level,
+        Add(component, AbilityKind, ability.ability.asset, ability.level, ability.inputTag,
             subsystem.Preload(ability.ability), abilities_);
     }
 }
 
 void StartingAssetList::Add(const AbilitySystemComponent& component, const char* kind,
-                            AssetId asset, float level, Result<AbilityTemplateLease> lease,
-                            Array<Item>& out) noexcept {
+                            AssetId asset, float level, const tags::Tag& inputTag,
+                            Result<AbilityTemplateLease> lease, Array<Item>& out) noexcept {
     if (!lease) {
         ReportStartingAsset(component, kind, asset, ErrorCodeName(lease.Error()));
         return;
     }
 
-    if (auto added = out.TryPushBack(Item{asset, level, Move(lease.Value())}); !added) {
+    if (auto added = out.TryPushBack(Item{asset, level, Move(lease.Value()), inputTag}); !added) {
         ReportStartingAsset(component, kind, asset, ErrorCodeName(added.Error()));
     }
+}
+
+tags::TagId StartingAssetList::ResolveInput(const AbilitySystemComponent& component,
+                                            const Item& item) noexcept {
+    // 사본이 있으면 World에 태그 사전도 있다.
+    const tags::TagId tag = tags::Resolve(item.lease.Templates()->Dictionary(), item.inputTag);
+    if (!tag.IsValid() && !(item.inputTag == tags::Tag{})) {
+        Log::Error(LogAbilities,
+                   "The ability system of actor {Owner} starts with Ability Definition {Asset} but "
+                   "without its input: the tag dictionary has no such tag",
+                   component.GetWorld().GetEntityId(component.GetOwner()), item.asset);
+    }
+
+    return tag;
 }
 
 bool StartingAssetList::IsFinished() const noexcept {
@@ -111,7 +126,8 @@ bool StartingAssetList::Apply(AbilitySystemComponent& component) noexcept {
 
         const ErrorCode error = item.lease.Error();
         const auto given = error == ErrorCode::None
-                               ? component.GiveAbility(item.lease.Templates(), item.level)
+                               ? component.GiveAbility(item.lease.Templates(), item.level,
+                                                       {.inputTag = ResolveInput(component, item)})
                                : Result<AbilityHandle>::Failure(error);
         if (!given) {
             ReportStartingAsset(component, AbilityKind, item.asset, ErrorCodeName(given.Error()));

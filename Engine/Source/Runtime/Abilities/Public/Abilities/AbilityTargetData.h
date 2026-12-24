@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
@@ -81,6 +82,16 @@ public:
     const T* Find(usize index) const noexcept {
         return index < items_.Size() ? items_[index].template Get<T>() : nullptr;
     }
+
+    // index번째 항목이 고른 자리다(cm, UE GetEndPoint). 맞은 자리나 AbilityTargetLocation이
+    // 아니거나 없는 번호면 비었다.
+    //
+    // 사용 예(고른 자리에 포탑을 세운다):
+    //   const Optional<Vec3d> place = data.TargetLocation(0);
+    //   if (place.HasValue()) {
+    //       (void)SpawnActor(turret, Transform(Quatd::Identity(), place.Value(), Vec3d::One()));
+    //   }
+    Optional<Vec3d> TargetLocation(usize index) const noexcept;
 
     // 모든 항목이다. 넣거나 옮길 때까지 유효하다.
     Span<const InstancedStruct<>> Items() const noexcept {

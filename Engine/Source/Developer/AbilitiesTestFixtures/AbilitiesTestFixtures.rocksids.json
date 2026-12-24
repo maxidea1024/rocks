@@ -234,6 +234,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::abilities_fixture::TestTargetActor",
+      "id": "4be82d022e87482abb3f8aa52426f55f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::abilities_fixture::TestVitalsSet",
       "id": "8873ddb12da74f7a90d665a11e4ef206",
       "aliases": [],

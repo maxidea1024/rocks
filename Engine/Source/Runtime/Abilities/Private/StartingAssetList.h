@@ -5,6 +5,8 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
+#include <Tags/Tag.h>
+#include <Tags/TagId.h>
 
 namespace rocks {
 
@@ -38,11 +40,17 @@ private:
         AssetId asset{};
         float level = 1.0f;
         AbilityTemplateLease lease;
+        // 능력이 듣는 입력이다. 효과면 비었다.
+        tags::Tag inputTag{};
     };
 
     // kind는 Error에 적을 에셋의 종류다.
     static void Add(const AbilitySystemComponent& component, const char* kind, AssetId asset,
-                    float level, Result<AbilityTemplateLease> lease, Array<Item>& out) noexcept;
+                    float level, const tags::Tag& inputTag, Result<AbilityTemplateLease> lease,
+                    Array<Item>& out) noexcept;
+    // 사전에 없는 태그면 Error를 남기고 비었다. 그 능력은 입력 없이 받는다.
+    static tags::TagId ResolveInput(const AbilitySystemComponent& component,
+                                    const Item& item) noexcept;
 
     Array<Item> effects_;
     Array<Item> abilities_;

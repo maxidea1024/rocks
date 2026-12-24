@@ -50,17 +50,18 @@ struct ScheduleScene {
 
 TEST(EffectSchedule_PopsByTimeThenKindThenOrder) {
     ScheduleScene scene;
+    (void)scene.Add(EffectScheduleKind::Timer, 6, 2.0);
     (void)scene.Add(EffectScheduleKind::Expiry, 1, 2.0);
     (void)scene.Add(EffectScheduleKind::Period, 2, 2.0);
     (void)scene.Add(EffectScheduleKind::Expiry, 3, 1.0);
     (void)scene.Add(EffectScheduleKind::Period, 4, 2.0);
     (void)scene.Add(EffectScheduleKind::Period, 5, 3.0);
     CHECK(scene.Pops(0.5, {}));
-    CHECK(scene.Pops(2.0, {3, 2, 4, 1}));
+    CHECK(scene.Pops(2.0, {3, 2, 4, 1, 6}));
     CHECK(scene.schedule.Count() == 1);
     CHECK(scene.Pops(3.0, {5}));
     // 꺼낸 자리는 남아 있다.
-    CHECK(scene.schedule.SlotCount() == 5);
+    CHECK(scene.schedule.SlotCount() == 6);
 }
 
 TEST(EffectSchedule_MovesStopsAndReusesSlots) {

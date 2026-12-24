@@ -28,7 +28,7 @@ struct AbilityTemplateLoad {
     }
 
     AssetId asset{};
-    // AbilityEffect나 TagEffectTable이다.
+    // 사본을 만드는 에셋의 타입이다(AbilityTemplateStore::Load).
     TypeId type{};
     bool finished = false;
     ErrorCode error = ErrorCode::None;

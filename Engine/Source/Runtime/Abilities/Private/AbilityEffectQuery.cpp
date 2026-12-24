@@ -17,6 +17,37 @@ bool AbilityEffectQuery::IsEmpty() const noexcept {
            !attribute.IsValid() && effect.IsNull() && sourceObject.IsNull() && instigator.IsNull();
 }
 
+Result<void> AbilityEffectQuery::TryCopyFrom(const AbilityEffectQuery& source) noexcept {
+    if (this == &source) {
+        return Result<void>::Success();
+    }
+
+    // 빈 조건은 사전이 달라도 된다.
+    const auto copy = [](tags::ResolvedTagRequirements& to,
+                         const tags::ResolvedTagRequirements& from) noexcept {
+        return to.IsEmpty() && from.IsEmpty() ? Result<void>::Success() : to.TryCopyFrom(from);
+    };
+    if (auto copied = copy(owningTags, source.owningTags); !copied) {
+        return copied;
+    }
+
+    if (auto copied = copy(assetTags, source.assetTags); !copied) {
+        return copied;
+    }
+
+    if (auto copied = copy(sourceTags, source.sourceTags); !copied) {
+        return copied;
+    }
+
+    attribute = source.attribute;
+    effect = source.effect;
+    sourceObject = source.sourceObject;
+    instigator = source.instigator;
+    all = source.all;
+    ignored.Clear();
+    return ignored.TryAppend(source.ignored.View());
+}
+
 namespace detail {
 
 namespace {

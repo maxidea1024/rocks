@@ -103,4 +103,12 @@ void TestAbility::OnAvatarSet() noexcept {
     TellAndRun(TestAbilityCall::AvatarSet, *this);
 }
 
+void TestAbility::OnInputPressed() noexcept {
+    TellAndRun(TestAbilityCall::InputPressed, *this);
+}
+
+void TestAbility::OnInputReleased() noexcept {
+    TellAndRun(TestAbilityCall::InputReleased, *this);
+}
+
 } // namespace rocks::abilities_fixture

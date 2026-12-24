@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/Name.h>
@@ -115,6 +116,17 @@ public:
     void MarkOwnerFinished() noexcept {
         ownerFinished_ = true;
     }
+
+    // child를 이 task에 맡긴다. 이 task가 끝나면 나중에 맡긴 것부터 함께 끝난다. 이 task의 owner가
+    // 끝나서 끝난 것이면 자식도 그렇게 끝난다. 자식의 owner와 component는 그대로다. UE의
+    // ChildTask는 하나뿐이고 부모가 끝나도 끝나지 않는다(Docs/Design/Abilities 7.1절).
+    //
+    // 오류: null이나 자신이면 InvalidArgument, 이 task가 이미 끝났으면 NotReady(자식은 그대로다),
+    // 할당 실패. 이미 끝난 자식이면 아무 일도 하지 않고 성공이다.
+    //
+    // 사용 예(움직이면서 시간도 잰다. 이 task를 끝내면 둘 다 끝난다):
+    //   if (auto added = AddChildTask(move); !added) { move->EndTask(); }
+    Result<void> AddChildTask(const SharedPtr<GameplayTask>& child) noexcept;
 
     // --- 조회 ---
 
@@ -288,8 +300,11 @@ private:
     }
 
     void LogCall(StringView call) const noexcept;
+    void EndChildren(bool ownerFinished) noexcept;
 
     Allocator* allocator_ = nullptr;
+    // 맡은 순서다. 끝난 것이 섞여 있을 수 있다.
+    Array<SharedPtr<GameplayTask>> children_;
     World* world_ = nullptr;
     ObjectHandle owner_;
     ObjectHandle component_;

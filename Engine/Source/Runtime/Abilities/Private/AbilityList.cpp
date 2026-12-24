@@ -24,7 +24,8 @@ namespace rocks::detail {
 AbilityList::AbilityList(AbilitySystemState& owner, const SharedPtr<AbilityWorldState>& world,
                          const tags::TagDictionary* dictionary, Allocator& allocator) noexcept
     : owner_(owner), world_(world), allocator_(&allocator), component_(owner.Component().Handle()),
-      grants_(allocator), changes_(allocator) {
+      pressedInputs_(allocator), blockedInputs_(allocator), grants_(allocator),
+      changes_(allocator) {
     if (dictionary != nullptr) {
         blocks_.Emplace(*dictionary, allocator);
     }
@@ -50,6 +51,7 @@ AbilityHandle AbilityList::HandleOf(const AbilityGrant& grant) const noexcept {
 void AbilityList::Notify(AbilityEvent event, const AbilityGrant& grant) noexcept {
     event.ability = HandleOf(grant);
     event.definition = grant.asset;
+    event.tags = grant.knowsTags ? &grant.tags : nullptr;
     owner_.NotifyAbility(event);
 }
 
@@ -127,8 +129,13 @@ AbilityList::MakeGrant(AssetId asset, float level, const AbilityGrantOptions& op
         }
     }
 
+    if (options.inputTag.IsValid() && !dictionary.Contains(options.inputTag)) {
+        return Made::Failure(ErrorCode::InvalidArgument);
+    }
+
     grant.asset = asset;
     grant.level = level;
+    grant.inputTag = options.inputTag;
     grant.sourceObject = options.sourceObject;
     grant.removeAfterActivation = options.removeAfterActivation;
     return made;
@@ -224,6 +231,12 @@ void AbilityList::RunChange(const Change& change) noexcept {
     case Change::Kind::Start: {
         grant->startWaiting = false;
         if (grant->gone || grant->IsLeaving()) {
+            return;
+        }
+
+        if (change.cause == AbilityStartCause::Input && !grant->inputPressed &&
+            StartsWhileHeld(*grant)) {
+            // 기다리는 사이에 뗐다.
             return;
         }
 
@@ -367,6 +380,7 @@ void AbilityList::Prepare(const SharedPtr<AbilityGrant>& grant) noexcept {
     }
 
     grant->prepared = true;
+    grant->knowsTags = true;
     {
         // 받자마자 스스로를 시작시키면 이 함수가 끝난 뒤에 시작한다.
         const Using use(grant->primary);
@@ -430,7 +444,8 @@ Result<SharedPtr<AbilityInstance>> AbilityList::MakeInstance(AbilityGrant& grant
     }
 
     const ObjectHandle handle = object.Value().Handle();
-    auto instance = SharedPtr<AbilityInstance>::TryMake(*allocator_, *this, grant, handle);
+    auto instance =
+        SharedPtr<AbilityInstance>::TryMake(*allocator_, *allocator_, *this, grant, handle);
     if (!instance) {
         return instance;
     }
@@ -547,6 +562,7 @@ void AbilityList::Close() noexcept {
     }
 
     closed_ = true;
+    pressedInputs_.Clear();
     const Lock lock(*this);
     const Array<Change> waiting = Move(changes_);
     for (const Change& change : waiting) {

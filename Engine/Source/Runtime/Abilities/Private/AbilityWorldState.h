@@ -3,7 +3,9 @@
 #include "EffectSchedule.h"
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 
 namespace rocks {
@@ -12,17 +14,24 @@ class IAbilityCueSink;
 
 namespace detail {
 
+class AbilitySystemState;
+
 // World의 능력 컴포넌트들이 함께 쓰는 것이다. AbilityWorldSubsystem이 만들고 컴포넌트마다 쥔다.
 struct AbilityWorldState {
     // 효과를 적용하거나 고치는 일이 서로를 부르는 깊이의 한도다(Docs/Design/Abilities 4.1절).
     static constexpr uint32 MaxDepth = 16;
 
-    explicit AbilityWorldState(Allocator& allocator) noexcept : schedule(allocator) {
+    explicit AbilityWorldState(Allocator& allocator) noexcept
+        : schedule(allocator), inputUsers(allocator) {
     }
 
     EffectSchedule schedule;
     // 일정의 일을 하는 동안 그 일의 시각이다. 그동안 능력 체계의 지금은 이것이다(4.4절).
     Optional<double> itemTime;
+    // 마지막으로 처리한 프레임이 멈춤이었다. 다시 움직이는 첫 프레임의 입력은 이것으로 안다(6.7절).
+    bool wasPaused = false;
+    // 입력이 눌려 있는 컴포넌트다. 눌린 순서다(6.7절).
+    Array<WeakPtr<AbilitySystemState>> inputUsers;
     // 지금 하고 있는 적용과 고치기의 깊이다. 컴포넌트를 건너가며 불러도 이어 센다.
     uint32 depth = 0;
     // 연출 신호를 받는 곳이다. 없으면 신호는 사라진다.

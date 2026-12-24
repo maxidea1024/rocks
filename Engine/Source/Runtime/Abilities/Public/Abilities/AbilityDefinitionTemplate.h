@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Abilities/AbilityInputStart.h>
 #include <Abilities/AbilityInstancing.h>
 #include <Abilities/AbilityTriggerKind.h>
 #include <Base/Types.h>
@@ -60,6 +61,7 @@ struct AbilityDefinitionTemplate {
     tags::ResolvedTagRequirements target;
     // 태그는 겹치지 않는다.
     Array<Trigger> triggers;
+    AbilityInputStart inputStart = AbilityInputStart::OnPressed;
     // PerActor에만 참이다.
     bool retrigger = false;
     bool passive = false;

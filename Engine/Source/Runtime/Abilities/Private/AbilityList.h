@@ -3,6 +3,7 @@
 #include "AbilityGrant.h"
 #include "AbilityInstance.h"
 #include "AbilityWorldState.h"
+#include "InputTagCounts.h"
 #include "TagCountMap.h"
 
 #include <Abilities/AbilityActivation.h>
@@ -18,6 +19,8 @@
 #include <Abilities/AbilityRemoval.h>
 #include <Abilities/AbilityStartCause.h>
 #include <Abilities/AbilityTemplateLease.h>
+#include <Abilities/ConfirmAnswer.h>
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -32,6 +35,8 @@
 namespace rocks {
 
 class Ability;
+class AbilityTask;
+class GameplayTask;
 struct TagCountChange;
 
 namespace detail {
@@ -138,6 +143,62 @@ public:
     Result<void> SetCancelable(AbilityInstance& instance, bool cancelable) noexcept;
     Result<void> SetBlocking(AbilityInstance& instance, bool blocking) noexcept;
 
+    // --- 능력이 쥔 task(7.1절) ---
+
+    // instance가 지금 task를 시작할 수 있는지다. null이어도 된다. 오류: 계산 안이면 Busy, 돌고
+    // 있지 않으면 NotReady.
+    static Result<void> CheckTask(const AbilityInstance* instance) noexcept;
+    // 오류는 AbilityTask::StartNew와 같다. 오류면 task는 돌지 않았다.
+    Result<void> StartTask(AbilityInstance& instance, const SharedPtr<AbilityTask>& task) noexcept;
+    // 능력이 아직 run번 시작이고 phase면 call을 능력의 함수처럼 부른다. 반환: 불렀는지다.
+    bool CallFromTask(const SharedPtr<AbilityInstance>& instance, uint64 run, void* target,
+                      void (*call)(void*) noexcept, AbilityInstance::Phase phase) noexcept;
+    // instance의 객체를 주인으로 삼은 task다. 넣지 못하면 Error를 남기고, 그 task는 바로 끝난다.
+    static void AddTask(AbilityInstance& instance, GameplayTask& task) noexcept;
+    static void RemoveTask(AbilityInstance& instance, const GameplayTask& task) noexcept;
+    static bool HasTask(const AbilityInstance& instance, const GameplayTask& task) noexcept;
+    // 이름이 state인 상태를 끝낸다. 비었으면 모두다. 반환: 끝낸 수다. 오류는 CheckTask와 같다.
+    Result<uint32> EndStates(AbilityInstance& instance, Name state) noexcept;
+    // except만 빼고 state인 상태의 task에 끝을 알린다. 반환: 알린 수다.
+    static uint32 SignalEndState(AbilityInstance& instance, Name state,
+                                 const AbilityTask* except) noexcept;
+
+    // 확인을 기다리는 쪽에 답한다. 반환: 들은 수다. 오류: NotReady, 계산 안이면 Busy,
+    // CapacityExceeded.
+    Result<uint32> Answer(ConfirmAnswer answer) noexcept;
+
+    // instance가 지금 Actor를 만들 수 있는지다. OnActivate부터 OnEnd까지다. 오류: NotReady, 계산
+    // 안이면 Busy, 권한이 없으면 WrongContext.
+    Result<void> CheckSpawn(const AbilityInstance& instance) const noexcept;
+
+    // --- 입력(6.7절) ---
+
+    // 입력을 누르고 뗀다. 태그마다 수를 세고, 처음 누를 때와 마지막으로 뗄 때만 능력에 간다. 능력을
+    // 시작하거나 부르므로 게임 코드를 부른다. 오류: NotReady, Unsupported, Busy, 사전에 없는
+    // 태그면 InvalidArgument, 누른 수가 넘치면 Overflow, 할당 실패.
+    Result<void> PressInput(tags::TagId tag) noexcept;
+    Result<void> ReleaseInput(tags::TagId tag) noexcept;
+
+    // 눌린 입력이 있는지다.
+    bool HasPressedInput() const noexcept {
+        return !pressedInputs_.IsEmpty();
+    }
+
+    // 눌려 있고 돌지 않는 WhileHeld 능력을 다시 시작해 본다. 조건이 맞지 않으면 알리지 않는다.
+    // World가 프레임마다 부른다.
+    void RetryHeldInputs() noexcept;
+
+    // 오류는 PressInput과 같다.
+    Result<void> BlockInput(tags::TagId tag) noexcept;
+    // 반환: 막은 적이 있어 하나를 풀었는지다.
+    Result<bool> UnblockInput(tags::TagId tag) noexcept;
+    // tag나 그 상위 태그가 막혔는지다.
+    bool IsInputBlocked(tags::TagId tag) const noexcept;
+
+    // 듣는 입력을 바꾼다. tag가 비면 듣지 않는다. 눌려 있었으면 도는 능력에 뗀 것을 알린다. 오류:
+    // 없는 번호면 NotFound, 나머지는 PressInput과 같다.
+    Result<void> SetInputTag(uint64 serial, tags::TagId tag) noexcept;
+
     // --- 비용과 재사용 대기 ---
 
     // 비용을 내고 대기를 건다. 둘 다 되거나 둘 다 안 된다. OnActivate부터 OnEnd까지만 듣는다.
@@ -240,6 +301,8 @@ private:
     AbilityHandle HandleOf(const AbilityGrant& grant) const noexcept;
     void Notify(AbilityEvent event, const AbilityGrant& grant) noexcept;
     void ReportGrant(const AbilityGrant& grant, const char* problem) const noexcept;
+    // 소유 Actor의 what이 서로를 너무 깊이 부르면 Error를 남기고 CapacityExceeded다.
+    Result<void> CheckDepth(const Nesting& nesting, const char* what) const noexcept;
 
     // 받을 능력을 만든다. 사본은 부른 쪽이 넣는다. 오류는 Give와 같다.
     Result<SharedPtr<AbilityGrant>> MakeGrant(AssetId asset, float level,
@@ -275,17 +338,29 @@ private:
     Result<AbilityActivation> Activate(uint64 serial, const StartRequest& request) noexcept;
     Result<AbilityActivation> Start(const SharedPtr<AbilityGrant>& grant,
                                     const StartRequest& request) noexcept;
-    // 지금 부르는 함수가 끝난 뒤에 시작한다. 이미 기다리는 시작이 있으면 그것으로 한다. 다만
-    // TagPresent의 시작은 태그를 잃으면 하지 않으므로, 다른 까닭의 시작이 오면 그것으로 바꾼다.
+    // 지금 부르는 함수가 끝난 뒤에 시작한다. 이미 기다리는 시작이 있으면 그것으로 한다. 다만 까닭이
+    // 사라져 하지 않을 수도 있는 시작이면 더 확실한 것으로 바꾼다(StartFirmness).
     Result<void> StartLater(const SharedPtr<AbilityGrant>& grant,
                             const StartRequest& request) noexcept;
     // 시작시키고, 오류면 Error로 남긴다. 반환: 시작했는지다.
     bool StartAndReport(const SharedPtr<AbilityGrant>& grant, const StartRequest& request) noexcept;
+    // 미룬 시작이 얼마나 확실한지다. 클수록 확실하다. 누르고 있어야 하는 WhileHeld의 입력,
+    // TagPresent, 나머지 순이다.
+    static uint32 StartFirmness(const AbilityGrant& grant, AbilityStartCause cause) noexcept;
     // passive거나, TagPresent의 태그를 소유자가 이미 가진 능력이면 시작시킨다.
     void StartSelf(const SharedPtr<AbilityGrant>& grant) noexcept;
     void StartByTag(const SharedPtr<AbilityGrant>& grant, const Trigger& trigger) noexcept;
     // TagPresent의 태그 가운데 소유자가 가졌다고 알린 첫째다. 없으면 비었다.
     tags::TagId PresentTag(const AbilityGrant& grant) const noexcept;
+    Result<void> CheckInputTag(tags::TagId tag) const noexcept;
+    // tag를 듣는 능력의 눌림을 바꾸고 DeliverInput을 부른다.
+    void ChangeInput(tags::TagId tag, bool pressed) noexcept;
+    // 눌림이 바뀐 능력을 시작하거나 그 능력에 알린다.
+    void DeliverInput() noexcept;
+    // 도는 객체마다 지금의 눌림을 알린다.
+    void SignalInput(const SharedPtr<AbilityGrant>& grant) noexcept;
+    static bool StartsOnPress(const AbilityGrant& grant) noexcept;
+    static bool StartsWhileHeld(const AbilityGrant& grant) noexcept;
     // 도는 것을 취소한다. SetCancelable(false)면 그대로다.
     void CancelGrant(AbilityGrant& grant) noexcept;
     Result<void> CheckEvent(const AbilityEventData& event) const noexcept;
@@ -319,6 +394,10 @@ private:
                              AbilityFailure failure, Span<const tags::TagId> reasons) noexcept;
     // 도는 능력을 SetCancelable과 상관없이 끝낸다. 돌고 있지 않으면 아무 일도 하지 않는다.
     void EndNow(const SharedPtr<AbilityInstance>& instance, bool cancelled) noexcept;
+    // 끝나는 능력의 task를 모두 끝내고 OnEnd를 부른다. 이미 했으면 아무 일도 하지 않는다.
+    void TellEnd(const SharedPtr<AbilityInstance>& instance) noexcept;
+    // 나중에 시작한 것부터 끝낸다. 하는 가운데 새 task는 시작하지 않는다.
+    static void EndTasks(AbilityInstance& instance) noexcept;
     // OnEnd를 부른 뒤의 정리다. 이미 했으면 아무 일도 하지 않는다.
     void FinishEnd(const SharedPtr<AbilityInstance>& instance) noexcept;
 
@@ -381,6 +460,8 @@ private:
     ObjectHandle component_{};
     // 막은 태그다. 태그 사전이 없으면 비었다.
     Optional<TagCountMap> blocks_;
+    InputTagCounts pressedInputs_;
+    InputTagCounts blockedInputs_;
     // 받은 순서다.
     Array<SharedPtr<AbilityGrant>> grants_;
     Array<Change> changes_;

@@ -202,6 +202,11 @@ public:
         return sourceActorTags_;
     }
 
+    // 이 적용 값이 쓰는 메모리다.
+    Allocator& MemoryAllocator() const noexcept {
+        return *allocator_;
+    }
+
     // 태그 조건이 보는 원본의 태그다. 원본 Actor, 효과 자신(EffectAssetTags), 이번 적용에만 더한
     // 효과의 태그, 효과를 만든 능력의 태그, 이 효과를 이어서 부른 적용에서 물려받은 태그를 합친
     // 것이다.

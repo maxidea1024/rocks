@@ -306,7 +306,9 @@ private:
     // 준 것을 거두고 규칙에 알린다.
     void Detach(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
     // 함께 떨어질 효과를 빼고 Removed를 알린다.
-    void FinishRemoval(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
+    void FinishRemoval(ActiveEffect& effect) noexcept;
+    // Removed를 아직 알리지 않았으면 알린다.
+    void TellRemoval(ActiveEffect& effect) noexcept;
     // stacks만큼 뺀다. 남은 것이 없으면 이유 Removed로 지운다.
     void RemoveStacks(ActiveEffect& effect, uint32 stacks) noexcept;
     // 아직 붙어 있는 효과마다 stacks만큼 뺀다. 반환: 뺀 효과의 수다.

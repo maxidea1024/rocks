@@ -3,6 +3,8 @@
 #include "AbilityWatchFlag.h"
 
 #include <Abilities/AbilityWatchHandle.h>
+#include <Base/NumericLimits.h>
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Function.h>
 #include <Core/Memory/SharedPtr.h>
@@ -19,6 +21,9 @@ template <class Key, class Event>
 class AbilityWatchList {
 public:
     using Callback = Function<void(const Event&)>;
+
+    // Notify가 모든 등록을 부르는 한계다.
+    static constexpr uint64 Everyone = NumericLimits<uint64>::Max();
 
     explicit AbilityWatchList(Allocator& allocator) noexcept
         : allocator_(&allocator), records_(allocator) {
@@ -41,7 +46,8 @@ public:
             return Added::Failure(reserved.Error());
         }
 
-        auto record = SharedPtr<Record>::TryMake(*allocator_, key, flag.Value(), Move(callback));
+        auto record =
+            SharedPtr<Record>::TryMake(*allocator_, key, flag.Value(), nextOrder_, Move(callback));
         if (!record) {
             return Added::Failure(record.Error());
         }
@@ -50,26 +56,36 @@ public:
             return Added::Failure(pushed.Error());
         }
 
+        ++nextOrder_;
         AbilityWatchHandle handle;
         handle.flag_ = flag.Value();
         return Added::Success(Move(handle));
     }
 
+    // 지금까지의 등록만 부르게 하는 한계다. 뒤에 Notify에 넘긴다.
+    uint64 Mark() const noexcept {
+        return nextOrder_;
+    }
+
+    // 반환: 부른 수다.
     template <class Matches>
-    void Notify(Matches&& matches, const Event& event) noexcept {
+    uint32 Notify(Matches&& matches, const Event& event, uint64 limit = Everyone) noexcept {
         ++notifying_;
+        uint32 called = 0;
         const usize count = records_.Size();
         // 함수가 컴포넌트를 World에서 빼면 목록이 빈다.
         for (usize index = 0; index < count && index < records_.Size(); ++index) {
             // 목록이 늘며 옮겨져도 부르는 함수는 살아 있어야 한다.
             const SharedPtr<Record> record = records_[index];
-            if (record->flag->active && matches(record->key)) {
+            if (record->order < limit && record->flag->active && matches(record->key)) {
+                ++called;
                 record->callback(event);
             }
         }
 
         --notifying_;
         DropReleased();
+        return called;
     }
 
     // matches(key)가 참인 등록을 푼다. handle은 무효가 된다. 부르는 가운데여도 된다.
@@ -95,13 +111,14 @@ public:
 
 private:
     struct Record {
-        Record(const Key& watched, const SharedPtr<AbilityWatchFlag>& watch,
+        Record(const Key& watched, const SharedPtr<AbilityWatchFlag>& watch, uint64 added,
                Callback&& function) noexcept
-            : key(watched), flag(watch), callback(Move(function)) {
+            : key(watched), flag(watch), order(added), callback(Move(function)) {
         }
 
         Key key;
         SharedPtr<AbilityWatchFlag> flag;
+        uint64 order;
         Callback callback;
     };
 
@@ -128,6 +145,7 @@ private:
 
     Allocator* allocator_;
     Array<SharedPtr<Record>> records_;
+    uint64 nextOrder_ = 0;
     uint32 notifying_ = 0;
 };
 

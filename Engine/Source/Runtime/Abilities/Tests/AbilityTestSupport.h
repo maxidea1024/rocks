@@ -8,6 +8,7 @@
 #include <Abilities/AbilitySystemComponent.generated.h>
 #include <Abilities/AbilitySystemComponent.h>
 #include <Abilities/AttributeKey.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -19,6 +20,7 @@
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
 #include <Tags/TagDictionary.h>
+#include <Tags/Tag.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -74,16 +76,19 @@ struct SetSpec {
 struct StartingSpec {
     AssetId asset{};
     float level = 1.0f;
+    // 능력이 듣는 입력이다. 효과면 쓰지 않는다.
+    tags::Tag inputTag{};
 };
 
-// world의 actor에 sets와 effects, abilities를 적고 태그 효과 테이블 tagEffects를 고른 능력
-// 컴포넌트를 붙인다. 실패하면 Fatal이다.
+// world의 actor에 sets와 effects, abilities를 적고 태그 효과 테이블 tagEffects와 능력 입력 표
+// inputMap을 고른 능력 컴포넌트를 붙인다. 실패하면 Fatal이다.
 ObjectHandle AddAbilities(World& world, ObjectHandle actor, Span<const SetSpec> sets,
                           Span<const StartingSpec> effects = {}, AssetId tagEffects = {},
-                          Span<const StartingSpec> abilities = {}) noexcept;
+                          Span<const StartingSpec> abilities = {}, AssetId inputMap = {}) noexcept;
 
 // 시작한 World 하나다. 태그는 State.Stunned.Long, State.Rooted, Team, Ability.Attack.Heavy,
-// Ability.Attack.Light, Ability.Dash와 그 조상, 능력이 시작하지 않은 까닭의 태그다.
+// Ability.Attack.Light, Ability.Dash, Input.Primary.Aimed, Input.Dash와 그 조상, 능력이 시작하지
+// 않은 까닭의 태그다.
 struct AbilityScene {
     static constexpr double FrameSeconds = 1.0 / 60.0;
     // 한 번에 흘릴 수 있는 시간(초)이다.
@@ -91,9 +96,9 @@ struct AbilityScene {
     // 난수를 되풀이하기 위한 World의 seed다.
     static constexpr uint64 Seed = 20261224;
 
-    // outer는 World 바깥의 Subsystem을 찾는 길이다.
+    // outer는 World 바깥의 Subsystem을 찾는 길이다. withPhysics면 충돌과 겹침이 있는 World다.
     explicit AbilityScene(WorldKind kind = WorldKind::Game, bool withTags = true,
-                          OuterSubsystemLookup outer = {}) noexcept;
+                          OuterSubsystemLookup outer = {}, bool withPhysics = false) noexcept;
     ~AbilityScene();
 
     AbilityScene(const AbilityScene&) = delete;

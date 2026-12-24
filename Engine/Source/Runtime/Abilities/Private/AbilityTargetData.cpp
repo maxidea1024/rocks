@@ -3,6 +3,7 @@
 #include <Abilities/AbilityTargetData.h>
 #include <Abilities/AbilityTargetLocation.generated.h>
 #include <Abilities/AbilityTargetLocation.h>
+#include <Base/InitializerList.h>
 #include <World/Physics/HitResult.generated.h>
 #include <World/World.h>
 
@@ -67,6 +68,15 @@ Result<void> AbilityTargetData::AddLocation(const Vec3d& origin, const Vec3d& lo
 
 Result<void> AbilityTargetData::Add(InstancedStruct<>&& item) noexcept {
     return items_.TryPushBack(Move(item));
+}
+
+Optional<Vec3d> AbilityTargetData::TargetLocation(usize index) const noexcept {
+    if (const HitResult* const hit = Find<HitResult>(index); hit != nullptr) {
+        return Optional<Vec3d>(hit->location);
+    }
+
+    const AbilityTargetLocation* const place = Find<AbilityTargetLocation>(index);
+    return place != nullptr ? Optional<Vec3d>(place->location) : Optional<Vec3d>();
 }
 
 } // namespace rocks

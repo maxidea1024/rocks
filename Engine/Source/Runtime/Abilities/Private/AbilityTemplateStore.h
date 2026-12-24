@@ -45,11 +45,11 @@ public:
     // 에셋을 읽어 올 곳을 정한다. 오류: 이미 다른 것이면 AlreadyExists.
     Result<void> BindManager(AssetManager& manager) noexcept;
 
-    // type의 에셋 asset을 읽기 시작한다. type은 AbilityEffect나 TagEffectTable,
-    // AbilityDefinition이다. 이미 읽는 중이거나 사본이 살아 있으면 그것을 함께 쓴다. 오류: null이면
-    // InvalidArgument, Open 전이거나 닫혔으면 ShuttingDown, 읽어 올 곳이나 태그 사전이 없으면
-    // Unsupported, 다른 타입으로 읽고 있으면 TypeMismatch, AssetManager::RequestAsset의 오류(목록에
-    // 없는 에셋이면 NotFound), 할당 실패.
+    // type의 에셋 asset을 읽기 시작한다. type은 AbilityEffect, TagEffectTable,
+    // AbilityDefinition, AbilityInputMap 가운데 하나다. 이미 읽는 중이거나 사본이 살아 있으면
+    // 그것을 함께 쓴다. 오류: null이면 InvalidArgument, Open 전이거나 닫혔으면 ShuttingDown, 읽어
+    // 올 곳이나 태그 사전이 없으면 Unsupported, 다른 타입으로 읽고 있으면 TypeMismatch,
+    // AssetManager::RequestAsset의 오류(목록에 없는 에셋이면 NotFound), 할당 실패.
     Result<AbilityTemplateLease> Load(AssetId asset, TypeId type) noexcept;
 
     // 살아 있는 사본이다. 없거나 다른 타입의 에셋이면 null이다.

@@ -116,11 +116,20 @@ Result<uint32> AbilityList::ActivateByTags(const tags::TagIdSet& tags) noexcept 
 bool AbilityList::StartAndReport(const SharedPtr<AbilityGrant>& grant,
                                  const StartRequest& request) noexcept {
     const auto activated = Start(grant, request);
+    grant->startFailed = !activated;
     if (!activated && !grant->gone && !grant->IsLeaving()) {
         ReportGrant(*grant, ErrorCodeName(activated.Error()));
     }
 
     return activated && activated.Value().IsStarted();
+}
+
+uint32 AbilityList::StartFirmness(const AbilityGrant& grant, AbilityStartCause cause) noexcept {
+    if (cause == AbilityStartCause::Input && StartsWhileHeld(grant)) {
+        return 0;
+    }
+
+    return cause == AbilityStartCause::TagPresent ? 1 : 2;
 }
 
 Result<void> AbilityList::StartLater(const SharedPtr<AbilityGrant>& grant,
@@ -131,8 +140,8 @@ Result<void> AbilityList::StartLater(const SharedPtr<AbilityGrant>& grant,
     }
 
     Change* const waiting = grant->startWaiting ? FindWaitingStart(*grant) : nullptr;
-    const bool replaces =
-        waiting != nullptr && waiting->cause == AbilityStartCause::TagPresent && !whilePresent;
+    const bool replaces = waiting != nullptr && StartFirmness(*grant, waiting->cause) <
+                                                    StartFirmness(*grant, request.cause);
     if (grant->startWaiting && !replaces) {
         return Result<void>::Success();
     }
@@ -276,6 +285,10 @@ Result<AbilityFailure> AbilityList::CheckConditions(const AbilityGrant& grant,
 
     if (const AbilityFailure failure = CheckTags(grant, request); failure != AbilityFailure::None) {
         return Checked::Success(failure);
+    }
+
+    if (IsInputBlocked(grant.inputTag)) {
+        return Checked::Success(AbilityFailure::InputBlocked);
     }
 
     auto asked = Ask(grant, request.event, reasons);
@@ -434,6 +447,7 @@ Result<AbilityActivation> AbilityList::Run(const SharedPtr<AbilityGrant>& grant,
 
     instance->phase = Phase::Running;
     instance->commits = true;
+    instance->heardPress = grant->inputPressed;
     const AbilityActivationContext context{HandleOf(*grant), request.event};
     if (!Call(*instance, [&](Ability& ability) noexcept { ability.OnActivate(context); })) {
         EndNow(instance, true);
@@ -454,16 +468,35 @@ void AbilityList::EndNow(const SharedPtr<AbilityInstance>& instance, bool cancel
     const bool hasRun = instance->phase == Phase::Running;
     instance->phase = Phase::Ending;
     instance->cancelled = cancelled;
-    if (hasRun) {
-        (void)Call(*instance, [cancelled](Ability& ability) noexcept { ability.OnEnd(cancelled); });
-    }
-
-    instance->commits = false;
-
+    instance->endDue = hasRun;
+    TellEnd(instance);
     FinishEnd(instance);
 }
 
+void AbilityList::TellEnd(const SharedPtr<AbilityInstance>& instance) noexcept {
+    if (!instance->endDue) {
+        return;
+    }
+
+    const Using use(instance);
+    // 끝나는 task가 부른 게임 코드가 컴포넌트를 World에서 빼면, 안쪽이 나머지를 하고 바깥은
+    // endDue를 보고 그만둔다.
+    EndTasks(*instance);
+    if (!instance->endDue) {
+        return;
+    }
+
+    instance->endDue = false;
+    (void)Call(*instance, [&](Ability& ability) noexcept { ability.OnEnd(instance->cancelled); });
+    instance->commits = false;
+}
+
 void AbilityList::FinishEnd(const SharedPtr<AbilityInstance>& instance) noexcept {
+    if (instance->phase != Phase::Ending) {
+        return;
+    }
+
+    TellEnd(instance);
     if (instance->phase != Phase::Ending) {
         return;
     }

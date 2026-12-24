@@ -1,4 +1,5 @@
 #include "AbilitySystemState.h"
+#include "AbilityTaskAccess.h"
 #include "AbilityTemplateStore.h"
 #include "AbilityWorldState.h"
 #include "ActiveEffectList.h"
@@ -6,6 +7,9 @@
 #include <Abilities/AbilityDefinition.generated.h>
 #include <Abilities/AbilityDefinition.h>
 #include <Abilities/AbilityEffect.generated.h>
+#include <Abilities/AbilityInputMap.generated.h>
+#include <Abilities/AbilityInputMap.h>
+#include <Abilities/AbilityTask.h>
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/TagEffectTable.generated.h>
 #include <Abilities/TagEffectTable.h>
@@ -14,6 +18,7 @@
 #include <Core/Move.h>
 #include <Engine/Engine.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <GameplayTasks/GameplayTask.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::AbilityWorldSubsystem)
 
@@ -35,6 +40,28 @@ AssetManager* FindAbilityAssets(World& world) noexcept {
 
     // 에디터처럼 바깥이 AssetManager를 준다(Docs/Design/EngineRuntime 33장).
     return static_cast<AssetManager*>(world.FindOuterSubsystem(SubsystemKeyOf<AssetManager>()));
+}
+
+// 입력이 눌려 있는 컴포넌트마다 한 번씩 처리한다.
+void TickAbilityInputs(detail::AbilityWorldState& state, bool paused) noexcept {
+    // 하는 동안 새로 눌린 것은 다음 프레임부터 본다.
+    Array<WeakPtr<detail::AbilitySystemState>>& users = state.inputUsers;
+    const usize count = users.Size();
+    for (usize index = 0; index < count; ++index) {
+        if (const SharedPtr<detail::AbilitySystemState> user = users[index].Lock()) {
+            user->TickInput(paused);
+        }
+    }
+
+    usize index = 0;
+    while (index < users.Size()) {
+        const SharedPtr<detail::AbilitySystemState> user = users[index].Lock();
+        if (user && user->KeepsInputTick()) {
+            ++index;
+        } else {
+            (void)users.TryRemoveAt(index);
+        }
+    }
 }
 
 } // namespace
@@ -108,6 +135,13 @@ AbilityWorldSubsystem::Preload(const SoftObjectRef<AbilityDefinition>& definitio
                : Result<AbilityTemplateLease>::Failure(ErrorCode::InvalidArgument);
 }
 
+Result<AbilityTemplateLease>
+AbilityWorldSubsystem::Preload(const SoftObjectRef<AbilityInputMap>& map) noexcept {
+    return map.objectPath.IsEmpty()
+               ? templates_->Load(map.asset, TypeIdOf<AbilityInputMap>())
+               : Result<AbilityTemplateLease>::Failure(ErrorCode::InvalidArgument);
+}
+
 SharedPtr<const AbilityTemplateSet>
 AbilityWorldSubsystem::FindTemplates(AssetId effect) const noexcept {
     return templates_->Find(effect, TypeIdOf<AbilityEffect>());
@@ -133,19 +167,30 @@ void AbilityWorldSubsystem::ClearCueSink(const IAbilityCueSink& sink) noexcept {
 }
 
 void AbilityWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {
-    (void)context;
+    state_->wasPaused = context.paused;
+    if (context.paused) {
+        TickAbilityInputs(*state_, true);
+        return;
+    }
+
     const double limit = world.Clock().GameTimeSeconds();
     detail::EffectSchedule::Item item;
     // 일을 하는 동안 새로 생긴 일도 지난 시각이면 이번에 한다. 그런 일은 언제나 1ms 넘게 뒤라
     // 끝난다(4.4절).
     while (state_->schedule.PopDue(limit, item)) {
-        if (const SharedPtr<detail::AbilitySystemState> owner = item.owner.Lock()) {
-            state_->itemTime.Emplace(item.time);
+        state_->itemTime.Emplace(item.time);
+        if (item.kind == detail::EffectScheduleKind::Timer) {
+            if (const SharedPtr<GameplayTask> task = item.task.Lock()) {
+                detail::AbilityTaskAccess::RunTimer(static_cast<AbilityTask&>(*task));
+            }
+        } else if (const SharedPtr<detail::AbilitySystemState> owner = item.owner.Lock()) {
             owner->Effects().RunDue(item.serial, item.kind);
         }
     }
 
     state_->itemTime.Reset();
+    // 이번 프레임에 끝난 재사용 대기가 이미 풀렸다.
+    TickAbilityInputs(*state_, false);
 }
 
 } // namespace rocks
