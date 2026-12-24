@@ -69,6 +69,13 @@ BakeVolumeGrid MakeBakeVolumeGrid(const Vec3d& low, const Vec3d& high, const Vec
     }
 }
 
+Vec3d BakeVolumeWorldPoint(const BakeVolumeGridPoint& point, double cellSize) noexcept {
+    using namespace BakeVolumeGrid_cpp;
+    return Vec3d((static_cast<double>(point.x) + Offset) * cellSize,
+                 (static_cast<double>(point.y) + Offset) * cellSize,
+                 (static_cast<double>(point.z) + Offset) * cellSize);
+}
+
 uint32 BakeVolumePointSeed(uint64 sceneSeed, const BakeVolumeGridPoint& point,
                            uint32 salt) noexcept {
     constexpr uint32 WordBits = 32;

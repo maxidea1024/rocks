@@ -20,9 +20,21 @@ struct BakedVolume {
     }
 
     BakedVolumeKey key;
-    // 볼륨의 낮은 쪽 끝(장면 원점 기준 cm)과 가장 고운 표본 간격이다.
-    Vec3d minimum;
+    // 볼륨의 낮은 쪽 끝에 있는 표본점의 world 격자 번호와 가장 고운 표본 간격(cm)이다.
+    BakeVolumeGridPoint first;
     double cellSize = 0.0;
+    // 볼륨의 두 끝이다(world cm). 저장하는 범위이고, 원점이 다른 굽기와도 bit까지 같다.
+    Vec3d WorldMinimum() const noexcept {
+        return BakeVolumeWorldPoint(first, cellSize);
+    }
+
+    Vec3d WorldMaximum() const noexcept {
+        const IntVec3 samples = indexCells * BakeVolumeBrickSize;
+        return BakeVolumeWorldPoint(
+            BakeVolumeGridPoint{first.x + samples.x, first.y + samples.y, first.z + samples.z},
+            cellSize);
+    }
+
     // 색인의 칸 수다. 칸 하나는 가장 고운 벽돌 하나다.
     IntVec3 indexCells;
     // 하늘 가림 층이 있는지다. 없으면 texel의 skyBentNormal은 뜻이 없고 0이다.

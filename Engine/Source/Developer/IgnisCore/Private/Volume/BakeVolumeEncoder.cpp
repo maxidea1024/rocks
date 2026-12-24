@@ -129,9 +129,9 @@ VolumeLightmapTexel BakeVolumeEncoder::TexelAt(uint32 step, const IntVec3& at) c
         return TexelAt(step, inside);
     }
 
-    const uint32 brick = field_->FindFinest(at / BakeVolumeBrickSize);
-    VolumeLightmapTexel texel =
-        EncodeVolumeLightmapTexel(field_->Sample(brick, field_->Bricks()[brick].PointOf(at)));
+    // 고운 벽돌이 덮은 자리에서도 이 단계의 표본을 쓴다. 거친 벽돌이 다른 Level의 단계 0 벽돌에
+    // 달리지 않아, 주 Level만 구운 결과가 전체를 구운 것과 같다.
+    VolumeLightmapTexel texel = EncodeVolumeLightmapTexel(field_->SampleAt(step, at));
     if (!out_->hasSkyLayer) {
         texel.skyBentNormal = Color(0, 0, 0, 0);
     }

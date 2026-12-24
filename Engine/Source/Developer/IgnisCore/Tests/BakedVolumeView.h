@@ -24,11 +24,8 @@ public:
             IntVec3(static_cast<int32>(RowBricks), static_cast<int32>(rows), 1) *
             BakedVolumeBrickSize;
         view_.indirectionDimensions = baked.indexCells;
-        view_.bounds.min = baked.minimum;
-        const double edge = baked.cellSize * BakeVolumeBrickSize;
-        view_.bounds.max =
-            baked.minimum +
-            Vec3d(baked.indexCells.x * edge, baked.indexCells.y * edge, baked.indexCells.z * edge);
+        view_.bounds.min = baked.WorldMinimum();
+        view_.bounds.max = baked.WorldMaximum();
         const usize texels = CountOf(view_.brickDataDimensions);
         isReady_ = indirection_.TryResize(CountOf(baked.indexCells) * ColorBytes) &&
                    ambient_.TryResize(texels * ColorBytes) && shadowing_.TryResize(texels) &&

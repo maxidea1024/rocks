@@ -59,6 +59,11 @@ public:
         // 빛이 닿지 않으면 부모와 값이 같아 벽돌이 거두어진다. point 광원은 둘레에 주 Level의
         // 벽돌을 만들므로 쓰지 않는다.
         builder_.AddSun();
+        // 먼 판의 빛이 자리마다 다르게 한다. 단계마다 표본을 흔드는 폭이 달라 값도 달라진다. 먼
+        // 판까지 벽돌을 만들 만큼 밝지는 않다.
+        scene.lights[0].attenuationRadius = 5000.0f;
+        scene.lights[0].brightness = 10000.0f;
+        scene.lights[scene.lights.Size() - 1].brightness = 1.0f;
         isReady_ = scene.bakedLevels.TryPushBack(OtherLevel) && builder_.IsReady();
     }
 
@@ -397,6 +402,23 @@ TEST(FinishVolume_ReportsWriteFailure) {
     REQUIRE(found.Value().Size() == 1);
     CHECK(found.Value()[0].code == IgnisDiagnosticCode::WorkerFailed);
     CHECK(found.Value()[0].detail == static_cast<uint64>(BakeWorkerFailure::WriteFailed));
+}
+
+// 볼륨이 없어졌는데 옛 파일을 지우지 못해도 실패다. 지우지 못한 파일이 새 결과처럼 보이면 안 된다.
+TEST(FinishVolume_ReportsDeleteFailure) {
+    SystemAllocator allocator;
+    VolumeScene scene(allocator);
+    REQUIRE(scene.IsReady());
+    for (BakeInstance& instance : scene.Scene().instances) {
+        instance.flags &= ~BakeInstanceFlagBit(BakeInstanceFlags::CastShadow);
+    }
+
+    BakeRunFolder folder(allocator);
+    REQUIRE(folder.WriteScene(scene.Scene()));
+    const uint8 garbage[] = {1, 2, 3};
+    REQUIRE(folder.WriteOut("final/volume.rigv/x", Span<const uint8>(garbage)));
+    CHECK(RunBake(DescOf(folder), allocator) == BakeWorkerExit::Failed);
+    CHECK(!folder.Has(BakeResultFileName));
 }
 
 // Level 하나만 골라 구워도 그 Level이 게시할 벽돌은 전체를 구운 것과 byte가 같다(14.18.8절). 주

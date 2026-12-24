@@ -14,7 +14,8 @@ public:
         : tree_(allocator), all_(allocator) {
         tree_.grid.topBricks = topBricks;
         tree_.grid.cellSize = 25.0;
-        tree_.grid.minimum = Vec3d(-300.0, 40.0, 10.0);
+        tree_.grid.first = BakeVolumeGridPoint{-12, 2, 1};
+        tree_.grid.minimum = BakeVolumeWorldPoint(tree_.grid.first, tree_.grid.cellSize);
         AddStep(BakeVolumeCoarsestStep, [](const IntVec3&) noexcept { return true; });
     }
 

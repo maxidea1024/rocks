@@ -6,6 +6,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Optional.h>
 #include <IgnisCore/Estimate/BakeSampling.h>
 #include <IgnisCore/Estimate/BakeVolumeSh.h>
 #include <IgnisCore/Volume/BakedVolumeFile.h>
@@ -139,6 +140,24 @@ VolumeLightmapSample RandomSample(RandomStream& random) noexcept {
     return DecodeVolumeLightmapTexel(texel);
 }
 
+// 단계 0 벽돌을 차례로 온전한 것, 표본의 반이 무효인 것, 모두 무효인 것, 부모와 같은 것으로 둔다.
+void SetWithGaps(BakeVolumeField& field, RandomStream& random) noexcept {
+    uint32 kind = 0;
+    for (uint32 brick = 0; brick < field.Bricks().Size(); ++brick) {
+        const bool isFinest = field.Bricks()[brick].step == 0;
+        kind = isFinest ? (kind + 1) % 4 : 0;
+        for (uint32 point = 0; point < BakeVolumeBrickPoints; ++point) {
+            const bool isHole = kind == 2 || (kind == 1 && random.NextUInt32Below(2) == 0);
+            if (!isHole) {
+                field.SetSample(brick, point,
+                                kind == 3 ? field.SampleAt(1, field.Bricks()[brick].SampleAt(point))
+                                          : RandomSample(random));
+                field.SetValid(brick, point);
+            }
+        }
+    }
+}
+
 // 두 값의 차이가 저장 값의 두 칸 안인지다. slack은 두 자리가 조금 떨어진 만큼이다.
 bool IsWithinTwoSteps(const VolumeLightmapSample& left,
                       const VolumeLightmapSample& right) noexcept {
@@ -194,15 +213,12 @@ TEST(DeringBakeVolumeSample_RemovesOnlyNegativeIrradiance) {
         CHECK(after.shCoefficients[0].x == before.shCoefficients[0].x);
         CHECK((after.skyBentNormal.y == 0.5f && after.directionalLightShadowing == 0.5f));
 
-        // 띠마다 한 배율이고 색 채널에도 같다: 1 / (1 + 4λ), 1 / (1 + 36λ).
+        // 띠 1과 2, 색 채널 셋에 한 배율이다.
         const auto axis = static_cast<uint32>(math::Abs(z) > 0.3f ? 2 : 3);
-        const float window1 = after.shCoefficients[axis].x / before.shCoefficients[axis].x;
-        const double strength = (1.0 / window1 - 1.0) / 4.0;
-        CHECK((strength > 0.01 && strength < 0.25));
+        const float scale = after.shCoefficients[axis].x / before.shCoefficients[axis].x;
+        CHECK((scale > 0.5f && scale < 0.99f));
         for (uint32 index = 1; index < VolumeLightmapShCoefficientCount; ++index) {
-            const double window = 1.0 / (1.0 + strength * (index < 4 ? 4.0 : 36.0));
-            const Vec3 error = after.shCoefficients[index] -
-                               before.shCoefficients[index] * static_cast<float>(window);
+            const Vec3 error = after.shCoefficients[index] - before.shCoefficients[index] * scale;
             CHECK(error.MaxAbsComponent() < 1.0e-4f);
         }
 
@@ -237,6 +253,34 @@ TEST(DeringBakeVolumeSample_RemovesOnlyNegativeIrradiance) {
     broken.shCoefficients[0] = Vec3();
     DeringBakeVolumeSample(broken);
     CHECK((broken.shCoefficients[3].x == 0.0f && broken.shCoefficients[8].x == 0.0f));
+}
+
+// 고른 빛이 조금씩 줄어도 밝은 쪽의 조도가 갑자기 바뀌지 않는다. 이웃한 표본 사이의 경계가 보이지
+// 않게 한다.
+TEST(DeringBakeVolumeSample_ChangesSmoothly) {
+    constexpr uint32 Steps = 400;
+    constexpr float Brightest = 0.4f;
+    const Vec3 direction = Vec3(0.3f, -0.5f, 0.8f).NormalizedOr(Vec3::UnitX());
+    double previous = 0.0;
+    double largestStep = 0.0;
+    double lowestShare = 1.0;
+    for (uint32 step = 0; step <= Steps; ++step) {
+        BakeVolumeSh sun;
+        sun.AddRadiance(direction, Vec3(1.0f, 1.0f, 1.0f));
+        const float even = Brightest * (1.0f - static_cast<float>(step) / Steps);
+        sun.coefficients[0] += Vec3(even, even, even);
+        VolumeLightmapSample sample = SampleOf(sun);
+        const double before = IrradianceOf(sample, direction);
+        DeringBakeVolumeSample(sample);
+        const double after = IrradianceOf(sample, direction);
+        largestStep = step == 0 ? 0.0 : math::Max(largestStep, math::Abs(after - previous));
+        lowestShare = math::Min(lowestShare, after / before);
+        previous = after;
+    }
+
+    CHECK(largestStep < 0.005 * previous);
+    // 줄이지 않은 자리와 줄인 자리를 모두 지났다.
+    CHECK((lowestShare < 0.98 && lowestShare > 0.6));
 }
 
 // 누적 값을 벽돌 순서로 넣는다. 묻힌 점은 무효로 남고, 나머지는 울림을 줄인 값이다.
@@ -467,22 +511,70 @@ TEST(FinishBakeVolume_TrimsBricksLikeTheirParent) {
     CHECK(math::Abs(SampleVolumeLightmap(view.View(), inside).shCoefficients[4].x - 1.0f) < 0.02f);
 }
 
+// 거친 벽돌의 byte는 고운 벽돌의 표본에 달리지 않는다. 주 Level만 구울 때 다른 Level의 단계 0
+// 벽돌은 표본이 없다.
+TEST(FinishBakeVolume_CoarseBricksIgnoreFinerSamples) {
+    SystemAllocator allocator;
+    BakeSerialSplitter splitter;
+    BakeVolumeTestTree tree(IntVec3(2, 1, 1), allocator);
+    RandomStream shape(23);
+    tree.AddRandom(shape);
+    Optional<BakedVolume> bakes[2];
+    for (uint32 run = 0; run < 2; ++run) {
+        BakeVolumeField field(allocator);
+        REQUIRE(tree.Prepare(field));
+        RandomStream coarse(41);
+        RandomStream fine(run + 1);
+        SetAll(field, [&](uint32 brick, uint32) noexcept {
+            return RandomSample(field.Bricks()[brick].step == 0 ? fine : coarse);
+        });
+        auto baked = FinishBakeVolume(field, true, splitter);
+        REQUIRE(baked);
+        bakes[run].Emplace(static_cast<BakedVolume&&>(baked.Value()));
+    }
+
+    const BakedVolume& left = bakes[0].Value();
+    const BakedVolume& right = bakes[1].Value();
+    REQUIRE((left.bricks == right.bricks && left.bricks[left.bricks.Size() - 1].step == 0));
+    CHECK(left.texels != right.texels);
+    for (usize brick = 0; brick < left.bricks.Size(); ++brick) {
+        if (left.bricks[brick].step == 0) {
+            continue;
+        }
+
+        const usize first = brick * BakedVolumeBrickTexels;
+        for (usize texel = first; texel < first + BakedVolumeBrickTexels; ++texel) {
+            CHECK(left.texels[texel] == right.texels[texel]);
+        }
+    }
+}
+
 // 무작위 나무에서 벽돌의 면과 변과 꼭짓점 둘레 여덟 방향의 값이 저장 값 두 칸 안으로 같다.
 TEST(FinishBakeVolume_BricksMeetWithoutSeams) {
     SystemAllocator allocator;
     BakeSerialSplitter splitter;
-    for (uint32 seed = 1; seed <= 3; ++seed) {
+    for (uint32 seed = 1; seed <= 4; ++seed) {
+        // 마지막은 묻힌 벽돌과 무효 표본과 거두는 벽돌이 섞인 볼륨이다.
+        const bool hasGaps = seed == 4;
         RandomStream random(seed);
         BakeVolumeTestTree tree(IntVec3(2, 1, 1), allocator);
         tree.AddRandom(random);
         BakeVolumeField field(allocator);
         REQUIRE(tree.Prepare(field));
-        SetAll(field, [&](uint32, uint32) noexcept { return RandomSample(random); });
+        if (hasGaps) {
+            SetWithGaps(field, random);
+        } else {
+            SetAll(field, [&](uint32, uint32) noexcept { return RandomSample(random); });
+        }
+
         auto baked = FinishBakeVolume(field, true, splitter);
         REQUIRE(baked);
         const BakedVolume& volume = baked.Value();
-        CHECK((volume.invalidSamples == 0 && volume.trimmedBricks == 0));
-        REQUIRE(volume.bricks.Size() == tree.Tree().bricks.Size());
+        CHECK((volume.invalidSamples > 0) == hasGaps);
+        CHECK((volume.trimmedBricks > 0) == hasGaps);
+        CHECK((volume.buriedBricks > 0) == hasGaps);
+        REQUIRE(volume.bricks.Size() + volume.trimmedBricks + volume.buriedBricks ==
+                tree.Tree().bricks.Size());
         const BakedVolumeView view(volume, allocator);
         REQUIRE(view.IsReady());
         uint32 finer = 0;
@@ -490,7 +582,7 @@ TEST(FinishBakeVolume_BricksMeetWithoutSeams) {
             finer += brick.step == 0 ? 1 : 0;
             const double edge = volume.cellSize * BakeVolumeBrickSize;
             const double size = edge * BakeVolumeBrickCells(brick.step);
-            const Vec3d low = volume.minimum +
+            const Vec3d low = volume.WorldMinimum() +
                               Vec3d(brick.cell.x * edge, brick.cell.y * edge, brick.cell.z * edge);
             for (uint32 kind = 0; kind < 26; ++kind) {
                 // 축마다 낮은 끝, 높은 끝, 그 사이의 무작위 자리다.
@@ -521,9 +613,9 @@ TEST(FinishBakeVolume_BricksMeetWithoutSeams) {
 
         CHECK(finer > 20);
         // 볼륨의 낮은 쪽 바깥은 가장자리 값이다. 높은 쪽 가장자리의 texel은 한 칸 안쪽과 같다.
-        const VolumeLightmapSample edge = SampleVolumeLightmap(view.View(), volume.minimum);
-        CHECK(SameSample(
-            edge, SampleVolumeLightmap(view.View(), volume.minimum - Vec3d(500.0, 20.0, 1.0))));
+        const VolumeLightmapSample edge = SampleVolumeLightmap(view.View(), volume.WorldMinimum());
+        CHECK(SameSample(edge, SampleVolumeLightmap(view.View(), volume.WorldMinimum() -
+                                                                     Vec3d(500.0, 20.0, 1.0))));
         uint32 borders = 0;
         for (usize brick = 0; brick < volume.bricks.Size(); ++brick) {
             const BakeVolumeBrick& info = volume.bricks[brick];
@@ -603,10 +695,9 @@ TEST(FinishBakeVolume_KeepsSamplesAndIgnoresOrder) {
     };
     CHECK(isEncoded(texelOf(0, 0, 0, 0), 0, 0));
     CHECK(isEncoded(texelOf(2, 1, 2, 3), 2, 1 + 2 * 4 + 3 * 16));
-    // 단계 1 벽돌의 (1, 1, 1)은 단계 0 벽돌의 첫 표본 자리다. (3, 1, 1)은 둘째 벽돌이 끝나는
-    // 자리라 단계 1의 표본이다.
-    CHECK(isEncoded(texelOf(1, 1, 1, 1), 2, 0));
-    CHECK(isEncoded(texelOf(1, 2, 1, 1), 3, 0));
+    // 단계 0 벽돌이 덮은 자리에서도 단계 1의 표본이다.
+    CHECK(isEncoded(texelOf(1, 1, 1, 1), 1, 1 + 4 + 16));
+    CHECK(isEncoded(texelOf(1, 2, 1, 1), 1, 2 + 4 + 16));
     CHECK(isEncoded(texelOf(1, 3, 1, 1), 1, 3 + 4 + 16));
     // 같은 단계의 벽돌이 맞닿은 texel은 옆 벽돌의 첫 표본이다.
     CHECK(isEncoded(texelOf(2, 4, 2, 2), 3, 2 * 4 + 2 * 16));
@@ -658,7 +749,7 @@ TEST(FinishBakeVolume_ResultIsPinned) {
     Array<uint8> bytes(allocator);
     auto hash = WriteBakedVolumeFile(baked.Value(), bytes);
     REQUIRE(hash);
-    constexpr uint8 Expected[] = {0xab, 0x8c, 0xb1, 0xa5, 0x9a, 0xc0, 0x70, 0x50};
+    constexpr uint8 Expected[] = {0xe1, 0x00, 0xbb, 0x97, 0x4e, 0x64, 0x7e, 0x27};
     const bool matches =
         platform::MemoryCompare(hash.Value().bytes, Expected, sizeof(Expected)) == 0;
     CHECK(matches);

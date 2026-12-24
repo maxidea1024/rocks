@@ -1,5 +1,6 @@
 #include <IgnisCore/Volume/BakedVolumeFile.h>
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
 
@@ -14,10 +15,12 @@ namespace BakedVolumeFile_cpp {
 constexpr usize HeaderBytes = 160;
 constexpr usize ColorBytes = 4;
 constexpr usize BrickInfoBytes = 5 * sizeof(uint32);
+// 격자 번호는 double로 옮겨도 값이 같은 범위 안에 있다.
+constexpr int64 MaximumGridPoint = int64{1} << 53;
 
 struct Header {
     BakedVolumeKey key;
-    Vec3d minimum;
+    BakeVolumeGridPoint first;
     double cellSize = 0.0;
     IntVec3 indexCells;
     uint32 skyLayer = 0;
@@ -47,9 +50,13 @@ bool IsValidGrid(const Header& header) noexcept {
         count *= cells;
     }
 
-    return math::IsFinite(header.minimum.x) && math::IsFinite(header.minimum.y) &&
-           math::IsFinite(header.minimum.z) && math::IsFinite(header.cellSize) &&
-           header.cellSize > 0.0 && header.skyLayer <= 1;
+    for (const int64 point : {header.first.x, header.first.y, header.first.z}) {
+        if (point < -MaximumGridPoint || point > MaximumGridPoint) {
+            return false;
+        }
+    }
+
+    return math::IsFinite(header.cellSize) && header.cellSize > 0.0 && header.skyLayer <= 1;
 }
 
 bool IsInside(const BakeVolumeBrick& brick, const IntVec3& cells) noexcept {
@@ -92,9 +99,9 @@ void WriteHeader(BakeFileWriter& writer, const Header& header) noexcept {
     writer.Hash(header.key.sceneRevision);
     writer.U32(header.key.postProcessVersion);
     writer.Hash(header.key.units);
-    writer.F64(header.minimum.x);
-    writer.F64(header.minimum.y);
-    writer.F64(header.minimum.z);
+    writer.U64(static_cast<uint64>(header.first.x));
+    writer.U64(static_cast<uint64>(header.first.y));
+    writer.U64(static_cast<uint64>(header.first.z));
     writer.F64(header.cellSize);
     writer.I32(header.indexCells.x);
     writer.I32(header.indexCells.y);
@@ -126,9 +133,9 @@ Result<Header> ReadHeader(Span<const uint8> bytes) noexcept {
     out.key.sceneRevision = reader.Hash();
     out.key.postProcessVersion = reader.U32();
     out.key.units = reader.Hash();
-    out.minimum.x = reader.F64();
-    out.minimum.y = reader.F64();
-    out.minimum.z = reader.F64();
+    out.first.x = static_cast<int64>(reader.U64());
+    out.first.y = static_cast<int64>(reader.U64());
+    out.first.z = static_cast<int64>(reader.U64());
     out.cellSize = reader.F64();
     out.indexCells.x = reader.I32();
     out.indexCells.y = reader.I32();
@@ -223,7 +230,7 @@ bool ReadBrick(BakeFileReader& reader, bool hasSkyLayer, BakeVolumeBrick& brick,
 Header HeaderOf(const BakedVolume& baked) noexcept {
     Header out;
     out.key = baked.key;
-    out.minimum = baked.minimum;
+    out.first = baked.first;
     out.cellSize = baked.cellSize;
     out.indexCells = baked.indexCells;
     out.skyLayer = baked.hasSkyLayer ? 1 : 0;
@@ -325,7 +332,7 @@ Result<BakedVolumeFile> ReadBakedVolumeFile(Span<const uint8> bytes, uint32 maxB
     BakedVolume& baked = out.baked;
     out.hash = hash.Value();
     baked.key = header.key;
-    baked.minimum = header.minimum;
+    baked.first = header.first;
     baked.cellSize = header.cellSize;
     baked.indexCells = header.indexCells;
     baked.hasSkyLayer = hasSkyLayer;

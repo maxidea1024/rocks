@@ -113,6 +113,31 @@ TEST(BakeVolumeGrid_AvoidsBuildingPlanes) {
     }
 }
 
+// 장면 원점이 달라도 같은 격자의 world 자리는 bit까지 같다. 원점을 더해 되돌리면 그렇지 않다.
+TEST(BakeVolumeGrid_WorldPointsIgnoreTheOrigin) {
+    RandomStream random(29);
+    constexpr double CellSize = 33.3;
+    const Vec3d low(-1000.7, 250.1, 99.9);
+    const Vec3d high(4000.0, 900.0, 700.0);
+    const BakeVolumeGrid base = GridOf(low, high, Vec3d(), CellSize);
+    const Vec3d expected = BakeVolumeWorldPoint(base.first, base.cellSize);
+    CHECK(IsNear(expected.x, base.minimum.x));
+    CHECK(IsNear(expected.z, base.minimum.z));
+    uint32 shifted = 0;
+    for (uint32 item = 0; item < 64; ++item) {
+        const double x = random.NextDouble01() * 1.0e5;
+        const double y = random.NextDouble01() * 1.0e5;
+        const double z = random.NextDouble01() * 1.0e5;
+        const Vec3d origin(x, y, z);
+        const BakeVolumeGrid grid = GridOf(low - origin, high - origin, origin, CellSize);
+        REQUIRE((grid.first == base.first && grid.topBricks == base.topBricks));
+        CHECK(BakeVolumeWorldPoint(grid.first, grid.cellSize) == expected);
+        shifted += grid.minimum + origin == expected ? 0 : 1;
+    }
+
+    CHECK(shifted > 0);
+}
+
 TEST(BakeVolumeGrid_SeedsDependOnPointAndSalt) {
     const BakeVolumeGridPoint point{-3, 7, 11};
     const uint32 seed = BakeVolumePointSeed(1, point, 0);

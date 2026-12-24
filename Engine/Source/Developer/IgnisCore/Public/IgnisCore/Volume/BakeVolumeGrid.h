@@ -91,6 +91,12 @@ ROCKS_IGNISCORE_API BakeVolumeGrid MakeBakeVolumeGrid(const Vec3d& low, const Ve
                                                       const Vec3d& origin,
                                                       double cellSize) noexcept;
 
+// world 격자의 표본점 point의 world 자리(cm)다. 장면 원점을 거치지 않으므로, 원점이 다른 두 굽기도
+// 같은 번호에서 bit까지 같은 값을 얻는다. 런타임은 Level마다의 볼륨 조각을 범위가 똑같을 때만
+// 합친다(Docs/Design/Renderer 30.6.10절).
+ROCKS_IGNISCORE_API Vec3d BakeVolumeWorldPoint(const BakeVolumeGridPoint& point,
+                                               double cellSize) noexcept;
+
 // 표본점마다 다른 표본열의 seed다. salt가 다르면 서로 상관없는 열이다. 벽돌 단계는 넣지 않으므로
 // 두 단계가 같은 자리를 표본하면 같은 열을 쓴다.
 ROCKS_IGNISCORE_API uint32 BakeVolumePointSeed(uint64 sceneSeed, const BakeVolumeGridPoint& point,

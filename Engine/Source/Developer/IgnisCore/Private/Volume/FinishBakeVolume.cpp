@@ -107,7 +107,7 @@ Result<BakedVolume> FinishBakeVolume(BakeVolumeField& field, bool hasSkyLayer,
     using namespace FinishBakeVolume_cpp;
     BakedVolume out(field.GetAllocator());
     const BakeVolumeGrid& grid = field.Grid();
-    out.minimum = grid.minimum;
+    out.first = grid.first;
     out.cellSize = grid.cellSize;
     out.indexCells = grid.IndexCells();
     out.hasSkyLayer = hasSkyLayer;

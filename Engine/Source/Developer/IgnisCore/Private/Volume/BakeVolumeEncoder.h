@@ -26,8 +26,8 @@ public:
 private:
     // 자리 at에 닿는, step보다 거친 벽돌 가운데 가장 거친 것이다. 없으면 NoBrick이다.
     uint32 FindCoarser(uint32 step, const IntVec3& at) const noexcept;
-    // 간격이 단계 step인 texel의 값이다. 자리와 단계만으로 정해져 맞닿은 같은 단계의 벽돌이 같은
-    // 값을 갖는다.
+    // 간격이 단계 step인 texel의 값이다. 자리와 단계와 더 거친 벽돌만으로 정해져 맞닿은 같은 단계의
+    // 벽돌이 같은 값을 갖는다.
     VolumeLightmapTexel TexelAt(uint32 step, const IntVec3& at) const noexcept;
     // 이미 만든 벽돌의 texel을 자리 at에서 거른 값이다.
     VolumeLightmapTexel FilterStored(uint32 brick, const IntVec3& at) const noexcept;
