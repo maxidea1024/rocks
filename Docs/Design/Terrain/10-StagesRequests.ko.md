@@ -22,7 +22,7 @@
 | TN9 | (8.11절, TN9a–TN9c로 나눈다) EditLayersStack 패널·메뉴(UE 항목 — 7.5절), 종류를 고르는 창, 도구가 만드는 layer | TN8 | 조작마다 undo 시험·화면 |
 | TN10 | (8.12절, TN10a1–TN10a6으로 나눈다) spline 데이터·래스터·Splines 도구·텍스트 복사·붙이기·`EditorApplySpline`(메시 생성은 CM6 뒤 TN10b) | TN9, ST9c | 래스터 UE 식 대조·화면 |
 | TN11 | grass type·grass map(TNR10)과 그 쿠킹·배치(component 분할)·수명·`SetGrassEnabled` | TN5, TN12, CM6, TNR10 | 결정적 배치 시험·화면 |
-| TN12 | 쿠킹: 렌더 데이터·충돌·가장자리 일치(9.3절 — LOD 그룹 포함)·대상별 빼기·증분 키·저장 압축 측정(TND17). 충돌 쿠킹 형상(`CookHeightfieldShape`)은 소스 높이·칸 재질이 바뀌면 다시 굽거나 떼야 한다(형식만 맞으면 소스와 대조 없이 복원된다 — 물리 12.11절). CR22 뒤 TN12b: region 공간 로드·격자 크기 바꾸기·편집 영역·spline 메시 Actor | TN3, TN4, TNR13, (TN12b) CR22·CM6 | 쿠킹 결정성·쿠킹 게임에서 같은 결과(1.1절 4 — grass는 TN11 뒤) |
+| TN12 | 쿠킹(TN12a1–a6 — 9.7절): 렌더 데이터·충돌·가장자리 일치(9.3절 — LOD 그룹 포함)·대상별 빼기·증분 키·저장 압축(TND17). 충돌 쿠킹 형상(`CookHeightfieldShape`)은 소스 높이·칸 재질이 바뀌면 다시 굽거나 떼야 한다(형식만 맞으면 소스와 대조 없이 복원된다 — 물리 12.11절). CR22 뒤 TN12b: region 공간 로드·격자 크기 바꾸기·편집 영역·spline 메시 Actor | TN3, TN4, TNR13, (TN12b) CR22·CM6 | 쿠킹 결정성·쿠킹 게임에서 같은 결과(1.1절 4 — grass는 TN11 뒤) |
 | TN13 | 내비게이션 heightfield 원소·수집 방식 | TN3, TNR7 | navmesh 시험(1.1절 5) |
 | TN14 | HLOD `TerrainMeshProxyComponent` | TN12b, CR36, CM19 | HLOD 시험 |
 | TN15 | Polyte 지형, runtime virtual texture, Sparks 스크립트 brush·사용자 도구(절차 edit layer, EditLayersStack Brushes 메뉴), LandscapePatch 대응, GPU 물리 머티리얼 출력, 머티리얼 위치 오프셋 충돌 굽기, render target 그리기·가져오기·내보내기, 절차 edit layer GPU 그리기(GPU 병합 전체는 TN1 측정이 예산을 넘으면 그때 — 5.3절) | Polyte, 렌더 RVT·render target, Sparks | 항목별 |

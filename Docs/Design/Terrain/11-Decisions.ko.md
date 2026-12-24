@@ -26,7 +26,10 @@
 | TND14 | **붓 trace는 편집 높이와 직접 교차**(`TerrainWorldSubsystem::RayCast`) | UE처럼 편집 전용 충돌 형상(편집 중 충돌 갱신을 기다린다·물리 의존) | 확정(권장안) |
 | TND15 | **가장자리는 쿠킹이 맞추고 런타임 보정을 두지 않는다**(9.3절 — 같은 지형과 같은 LOD 그룹의 이웃) | UE 런타임 edge fixup(GPU 텍스처 고치기 — 복잡, 쿠커가 이웃을 읽고 저장이 무손실이면 필요 없다) | 확정(권장안, 개정 1 보강) |
 | TND16 | **LOD 그룹(`lodGroupKey`)을 들인다**: 같은 키의 지형이 한 LOD 격자를 쓰고 쿠킹 가장자리 맞춤도 그룹 이웃까지 한다. 그룹 이웃은 component 크기·XY scale·회전이 같고 격자가 맞물려야 한다 | 들이지 않음(지형 사이 이음매를 풀 수 없다) | 확정(권장안, 개정 1) |
-| TND17 | **쿠킹 heightmap 저장은 무손실 압축, GPU 텍스처는 무압축**: 레벨 패키지 bulk의 공용 codec으로 저장하고, UE의 중복 행 제거·delta 전처리는 TN12 측정으로 정한다 | 압축 없음(UE보다 쿠킹 크기가 크다), UE delta 형식을 바로 복제(효과를 재기 전 — 공용 codec만으로 충분할 수 있다) | 확정(권장안, 개정 1, 측정 gate) |
+| TND17 | **쿠킹 heightmap 저장은 무손실 압축, GPU 텍스처는 무압축**: 레벨 패키지 bulk의 공용 codec으로 저장하고, 측정(12.5절)으로 heightmap만 delta 전처리를 하기로 했다 | 압축 없음(UE보다 쿠킹 크기가 크다), UE delta 형식을 바로 복제(효과를 재기 전 — 공용 codec만으로 충분할 수 있다) | 확정(권장안, 개정 1, 측정으로 닫음 — 개정 207) |
+| TND18 | **쿠킹한 지형 텍스처는 압축 byte를 메모리에 쥐고 올릴 때 푼다**(9.7.2절) | 풀린 mip 사슬을 쥔다(지금의 에디터 방식 — 약 3배), 아무것도 쥐지 않고 디스크에서 다시 읽는다(UE — 텍스처 스트리밍이 생기면 그 길로 옮긴다, TNR3) | 확정(권장안, 개정 207) |
+| TND19 | **쿠킹한 component는 자기 heightmap과 weightmap을 갖는다**(9.7.3절) | 에디터처럼 이웃과 나눠 쓴다(행 하나의 쿠킹이 이웃에 기대고, region이 따로 내려갈 때 주인을 정할 수 없다). 노는 weight channel이 많으면 레벨을 올릴 때 묶는다(TN12a6 측정) | 확정(권장안, 개정 207) |
+| TND20 | **가장자리 법선은 병합이 맞추고 쿠커는 저장된 병합 결과를 쓴다**(9.3절) | 쿠커가 이웃을 읽어 다시 계산(에디터 화면과 쿠킹한 게임이 달라질 수 있고 같은 계산이 두 곳에 생긴다) | 확정(권장안, 개정 207 — TND15의 방법을 바꿈) |
 
 ### 11.2 UE와 다른 점
 
@@ -58,8 +61,8 @@
 | Ramp의 점이 sprite다 | 선으로 그린 공(8.9.5절) | 편집 표시에 sprite가 없다 |
 | 편집 전용 충돌 형상으로 붓 trace | 편집 높이 직접 교차(TND14) | 같은 프레임 값 |
 | 충돌 구멍 = Chaos 재질 255 | Jolt patch로 같은 뜻(TND11) | 물리 엔진 차이 |
-| 런타임 edge fixup·스트리밍 mip 가장자리 patch | 쿠킹 때 맞춤(TND15) | 쿠커가 이웃을 읽는다 |
-| 쿠킹 heightmap delta 저장 형식 | 공용 무손실 codec(TND17) | 측정 뒤 전처리 판단 |
+| 런타임 edge fixup·스트리밍 mip 가장자리 patch | 병합이 맞춤(TND15, TND20) | 병합이 이웃 높이를 읽는다 |
+| 쿠킹 heightmap delta 저장 형식 | 예측 차이 + 공용 무손실 codec(TND17) | 실제 지형으로 재어 고른 전처리 |
 | Blueprint brush·Blueprint 사용자 도구 | Sparks 스크립트 brush·사용자 도구(TN15) | Blueprint 없음 |
 | 하위 레벨 proxy(MoveToLevel) | 만들지 않음 — region은 World Partition으로(9.2절) | Rocks 레벨 스트리밍은 CR22와 함께 |
 | `landscape.*`·`grass.*`·`r.Landscape*`·`Landscape.*` CVar | `terrain.*`·`terrain.grass.*` snake_case(같은 기본값 — 3.8절·6.6절) | Rocks CVar 이름 규칙 |

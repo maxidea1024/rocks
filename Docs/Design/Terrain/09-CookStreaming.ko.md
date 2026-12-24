@@ -33,12 +33,12 @@
 UE는 런타임에 가장자리를 고친다. Rocks는 **쿠킹이 가장자리를 맞춰 내보내고 런타임 보정을 두지 않는다**:
 
 - component 렌더 데이터의 높이는 공유 가장자리 정점을 양쪽이 같은 값으로 갖는다(2.3절 — 겹침 정점 일치 검사).
-- 법선은 6개 삼각형 평균(5.1절)이고, 가장자리 정점의 이웃 삼각형은 옆 component 높이를 쓴다. 쿠커는 component마다 **8방향 이웃의 가장자리 한 줄**을 함께 읽어 법선을 계산한다. CR22 전 TN12 한계(LevelPackage LP-D24 — 개정 39): 쿠커는 같은 레벨 테이블의 행만 `Find`로 보므로, 다른 레벨 패키지에 있는 이웃(같은 LOD 그룹의 다른 지형 포함)은 "없음"으로 계산한다 — 그 가장자리는 자기 쪽 삼각형만 쓴다. 이웃이 없다는 사실도 방향마다 증분 키에 넣는다(이웃이 생기면 다시 쿠킹되게). CR22 뒤 TN12b가 다른 패키지 이웃을 읽는다. UE snapshot이 자기 쪽 삼각형만으로 법선을 만들고 런타임에 이웃과 섞는 것(`LandscapeEdgeFixup.h:140–196`)을 쿠커가 미리 하는 셈이다.
-- **LOD 그룹(TND16).** `lodGroupKey`가 같은 다른 지형도 이웃이다. 같은 그룹의 지형은 component 크기·XY scale·회전이 같고 component 격자가 맞물릴 때만 이웃으로 친다(Rocks 규칙 — 어긋나면 에디터가 그룹 설정 때 Warning). 쿠커는 그룹 이웃의 가장자리 줄도 읽는다.
+- 법선은 6개 삼각형 평균(5.1절)이고, 가장자리 정점의 이웃 삼각형은 옆 component 높이를 쓴다. 이 계산은 **에디터 병합이 하고, 쿠커는 저장된 병합 결과를 그대로 쓴다**(개정 207 정정 — TND20). 쿠커가 이웃을 따로 읽어 법선을 다시 구하면 에디터 화면과 쿠킹한 게임이 다를 수 있고, 같은 계산이 두 곳에 생긴다. UE snapshot이 자기 쪽 삼각형만으로 법선을 만들고 런타임에 이웃과 섞는 것(`LandscapeEdgeFixup.h:140–196`)을 병합이 미리 하는 셈이다. 다른 레벨 패키지에 있어 함께 로드되지 않은 이웃은 TN12b가 저장된 이웃 가장자리 줄로 다룬다(아래 "에디터").
+- **LOD 그룹(TND16).** `lodGroupKey`가 같은 다른 지형도 이웃이다. 같은 그룹의 지형은 component 크기·XY scale·회전이 같고 component 격자가 맞물릴 때만 이웃으로 친다(Rocks 규칙 — 어긋나면 에디터가 그룹 설정 때 Warning). 병합은 같은 World의 그룹 이웃 가장자리 줄도 읽는다(TN12a5).
 - mip은 "가장자리 texel은 가장자리 표본만으로 평균" 규칙(5.1절 6)이라 같은 원본이면 양쪽 mip 가장자리가 같다. 저장 압축이 무손실이므로(TND17 — 9.4절) 풀어도 같다. 그래서 UE `landscape.PatchStreamingMipEdges`의 몫도 필요 없다.
 - 그러므로 로드 순서와 상관없이 가장자리 높이·법선이 같다. 남는 차이는 **로드되지 않은 이웃 쪽 정점 LOD**뿐이고, 이것은 3장 LOD 규칙(이웃 LOD 없으면 자기 LOD — UE와 같다)으로 처리한다.
 - **에디터.** 이웃 region이 로드되지 않은 채 가장자리 component를 고치면 법선 계산에 이웃 줄이 없다. 이때는 저장된 이웃 가장자리 줄(`TerrainComponentEditData::neighborEdges` — 2.3절, UE snapshot과 같은 몫)을 쓰고, 이웃이 로드되면 둘 다 다시 계산한다(subsystem Tick — 2.7절).
-- **UE와의 차이.** UE는 쿠킹 단위가 proxy별이고, LOD 그룹으로 묶인 다른 지형과 스트리밍 mip 가장자리, 압축 저장 복원까지 런타임 보정이 맡는다. Rocks 쿠커는 같은 지형과 같은 LOD 그룹의 이웃 가장자리를 읽고, 저장 압축은 무손실이라 그 단계가 없다. 쿠킹 결과가 이웃 변경에 의존하게 되므로, 증분 쿠킹 키(`TerrainCookKey`)에 8방향 이웃(그룹 이웃 포함) 가장자리 해시를 넣는다. component 단위 증분 쿠킹 hook은 레벨 패키지 요청 TNR13이다(`LevelComponentDataCooker::WriteComponentKey`). 쿠커가 읽는 에셋(머티리얼·`TerrainLayerInfo`)은 리플렉션 참조(`weightmapLayerAllocations` 등)로 레벨의 Hard 의존이어야 하고, 그 에셋의 cookKey·콘텐츠 해시를 `WriteComponentKey`에 넣는다(의존이 바뀐 행만 다시 쿠킹). native 편집 byte 안의 `AssetId`는 의존을 만들지 않으므로 쿠커는 그 id로 에셋을 열지 않는다.
+- **UE와의 차이.** UE는 쿠킹 단위가 proxy별이고, LOD 그룹으로 묶인 다른 지형과 스트리밍 mip 가장자리, 압축 저장 복원까지 런타임 보정이 맡는다. Rocks는 병합이 같은 지형과 같은 LOD 그룹의 이웃 가장자리를 읽고, 저장 압축은 무손실이라 그 단계가 없다. 이웃이 바뀌면 병합 결과(이 component의 편집 byte)가 바뀌므로 증분 키에 이웃을 따로 넣지 않는다. component 단위 증분 쿠킹 hook은 레벨 패키지 요청 TNR13이다(`LevelComponentDataCooker::WriteComponentKey`). 키와 의존은 9.7절이다.
 
 ### 9.4 렌더 데이터 쿠킹
 
@@ -53,10 +53,10 @@ UE는 런타임에 가장자리를 고친다. Rocks는 **쿠킹이 가장자리�
 | grass map | 6.6절(머티리얼에 grass 출력이 있을 때 — TN11이 더한다) | UE grass data |
 
 - 산출은 레벨 패키지 쿠킹 bulk(sidecar — TNR13)에 둔다. 쿠킹 텍스처는 텍스처 에셋이 아니라 component의 **삽입 텍스처**다.
-- **압축(TND17).** GPU 텍스처는 압축하지 않는다(높이·법선·weight 정밀도 — UE도 지형 텍스처를 `CompressionNone`·sRGB 끔·Clamp·mip 사슬 그대로로 만든다 — `L/Private/LandscapeEdit.cpp:8003–8024`, 기본 `bCompress = false` — `L/Classes/LandscapeProxy.h:1547`). 디스크 저장은 UE처럼 줄인다: 레벨 패키지 bulk의 공용 무손실 codec(압축은 공용 모듈 — 자체 구현하지 않는다)으로 저장하고 읽을 때 푼다. UE의 중복 행 제거·delta 부호화(9.1절 6)는 TN12에서 쿠킹 크기를 재어(공용 codec만 vs delta 전처리 + 공용 codec) 줄어드는 만큼이 크면 같은 전처리를 더한다(측정 결과를 이 문서에 적는다).
+- **압축(TND17).** GPU 텍스처는 압축하지 않는다(높이·법선·weight 정밀도 — UE도 지형 텍스처를 `CompressionNone`·sRGB 끔·Clamp·mip 사슬 그대로로 만든다 — `L/Private/LandscapeEdit.cpp:8003–8024`, 기본 `bCompress = false` — `L/Classes/LandscapeProxy.h:1547`). 디스크 저장은 UE처럼 줄인다: 레벨 패키지 bulk의 공용 무손실 codec(압축은 공용 모듈 — 자체 구현하지 않는다)으로 저장하고 읽을 때 푼다. TN12 측정(12.5절)에서 높이는 delta 전처리가 크게 줄였고(원본의 86.5% → 47.6%) weight는 전처리가 오히려 늘렸다(19.5% → 24.8%). 그래서 heightmap만 전처리를 거친다(9.7.2절).
 - **대상별로 빼기.** 서버 대상은 렌더 데이터·grass를 빼고 충돌만 남긴다(UE `bStripGrassWhenCookedServer`와 렌더 없는 서버). 클라이언트 grass 빼기는 `stripGrassWhenCookedClient`.
 - **조합 머티리얼 인스턴스**(3.4절)는 쿠킹에서 모두 만든다(런타임 생성 없음 — `useDynamicMaterialInstance`의 런타임 instance는 쿠킹한 조합 instance를 부모로 런타임에 만든다).
-- **결정성.** 같은 입력이면 같은 byte(쿠킹 시험). 병렬 쿠킹은 component 단위 Task이고 결과 순서는 component 좌표 순서다.
+- **결정성.** 같은 입력이면 같은 byte(쿠킹 시험). 지금은 레벨 쿠킹이 행을 차례로 부르므로 component를 하나씩 쿠킹한다. 쿠커는 행 사이에 상태를 두지 않아 레벨 쿠킹이 행을 나눠 돌리게 되어도 결과가 같다.
 
 ### 9.5 스트리밍
 
@@ -68,3 +68,73 @@ UE는 런타임에 가장자리를 고친다. Rocks는 **쿠킹이 가장자리�
 ### 9.6 HLOD
 
 HLOD(CR36)에서 지형은 낮은 LOD 메시로 구워 `TerrainMeshProxyComponent`가 그린다(UE `ULandscapeMeshProxyComponent` — 카탈로그 CM19). TN14다.
+
+### 9.7 TN12a 세부 — 지형 하나를 쿠킹해 게임에서 쓰기
+
+레벨에 저장한 지형이 쿠킹한 게임에서 에디터와 같은 화면, 충돌, 질의 값을 낸다. region 공간 로드와 격자 바꾸기는 TN12b, grass는 TN11이다.
+
+#### 9.7.1 흐름
+
+1. 레벨 쿠킹(`LevelCookProcessor`)이 `TerrainComponent`와 `TerrainCollisionComponent` 행마다 `TerrainTools`의 쿠커를 부른다. 두 쿠커는 저장된 편집 byte(2.3절, 4.6절)를 읽어 쿠킹 byte 하나를 낸다. 편집 byte 자체는 쿠킹 패키지에 들어가지 않는다.
+2. 게임은 레벨을 올릴 때 component의 `ReadCookedLevelData`에 그 byte를 준다. World에 붙이기 전이고 byte는 그 함수 안에서만 유효하다. component는 필요한 만큼 복사해 쥔다.
+3. 등록하면 `TerrainComponent`는 텍스처를 올리고, `TerrainCollisionComponent`는 쿠킹한 형상으로 body를 만든다.
+
+에디터 데이터가 있는 빌드에서 편집 행을 읽었으면 지금처럼 편집 데이터로 만든다. 두 길은 같은 component 값(`TerrainRenderData`, heightmap 자리, weightmap 묶음, `TerrainCollisionData`)으로 모이므로 렌더러와 물리는 어느 길인지 모른다.
+
+**병합 결과가 없는 component**(한 번도 병합하지 않고 저장한 것, 손상된 것)는 쿠킹 byte를 내지 않고 Warning을 남긴다(component 좌표와 이유). 게임에서 그 component는 보이지 않고 충돌이 없다. 읽을 수 없는 byte(`CorruptData`, 새 판 `Unsupported`)는 Error이고 레벨 쿠킹이 실패한다. 조용히 빈 지형을 내지 않는다.
+
+#### 9.7.2 텍스처의 저장 형식과 올리기(TN12a1)
+
+`TerrainTextureCodec`이 mip 사슬 하나(BGRA8)를 압축하고 푼다. 쓰기와 읽기가 한 파일에 있어야 형식이 어긋나지 않으므로 둘 다 `Terrain` 모듈에 둔다. 쿠킹한 게임은 읽기만 부른다. 압축은 공용 `Compression` 모듈의 Zstd(level 3)를 쓴다.
+
+- **Heightmap.** mip마다 높이(16 bit), 법선 X, 법선 Y를 평면으로 나눈다. 각 값은 왼쪽 + 위 − 왼쪽 위로 예측하고 차이만 적는다(첫 행은 왼쪽, 첫 열은 위). 높이의 차이는 mod 2¹⁶을 부호 있는 값으로 보아 zigzag로 바꾸고 상위 byte와 하위 byte를 나눠 적는다. 법선의 차이는 mod 2⁸의 zigzag다. 예측은 subsection 경계에서 끊지 않는다(겹친 정점은 차이가 0이라 잘 줄어든다).
+- **Weightmap.** 전처리 없이 BGRA8을 압축한다.
+- 헤더에 적는 값은 종류, 크기, mip 수, 풀었을 때 byte 수다. 읽을 때 이 값을 component의 크기와 맞춰 보고, 다르면 압축을 풀기 전에 `CorruptData`다. 압축 결과가 원본보다 크면 원본을 적는다.
+
+`TerrainRenderTexture`에 **압축한 소스** 방식을 더한다. 지금은 CPU mip 사슬을 늘 쥐고 있다가 렌더러에 올린다. 압축한 소스는 압축 byte만 쥐고, `Acquire`가 렌더러에 새로 올려야 할 때 임시 버퍼에 풀어 올린 뒤 버퍼를 버린다. UE는 디스크에서 다시 읽지만(텍스처 스트리밍) Rocks에는 아직 그 길이 없다. 압축 byte를 쥐면 숨겼다 보이기, 렌더러 다시 연결하기가 디스크 없이 된다. 64개 component 산맥에서 쥐는 양은 사슬 그대로의 약 34%다(높이 47.6%, weight 19.5%).
+
+- `UpdateRegion`(편집 중 부분 갱신)은 압축한 소스에 `Unsupported`다. 쿠킹 지형에는 고칠 편집 데이터가 없다.
+- 푸는 일은 등록하는 게임 스레드에서 한다. component 하나(63×2)를 푸는 시간을 TN12a6에서 Development로 잰다. 0.5 ms를 넘으면 푸는 일만 worker로 옮긴다(올리는 순서는 그대로 두어 결과가 시간에 따라 달라지지 않게).
+
+#### 9.7.3 `TerrainComponent` 쿠킹(TN12a2)
+
+쿠킹 byte("TNCR", 판 1, little-endian)에 적는 것:
+
+| 값 | 소스 |
+| --- | --- |
+| `componentSizeQuads`, `subsectionSizeQuads`, `numSubsections` | component의 값. 읽을 때 패키지의 리플렉션 값과 다르면 `CorruptData` |
+| 로컬 상자, `mipToMipMaxDeltas`, 높이 블록 | 2.4절 규칙 7, 8과 3.10.3절. 에디터와 같은 함수로 만든다 |
+| heightmap 하나 | 저장된 병합 높이와 법선에서 2.4절 규칙 1–3으로 만든 사슬 |
+| weightmap 0개 이상 | `weightmapLayerAllocations`의 텍스처 번호 순서. 자기 channel만 채우고 나머지는 0이다 |
+
+- **텍스처를 이웃과 나눠 쓰지 않는다**(TND19). 에디터는 2.4절 규칙 4와 6으로 이웃 component와 한 텍스처를 나눠 쓰지만, 쿠킹 결과는 component마다 자기 텍스처를 갖는다. 행 하나가 다른 행의 결과에 기대면 이웃만 바뀌어도 다시 쿠킹해야 하고, region이 따로 올라오고 내려갈 때 텍스처 주인을 정할 수 없다. 화면 값은 같다(2.4절 규칙 3 — mip 값은 나눠 쓰기와 상관없다). 다른 component의 channel을 0으로 적으므로 디스크에서는 거의 자리를 쓰지 않는다. GPU에서 노는 channel의 비율은 TN12a6에서 재고, 20%를 넘으면 레벨을 올릴 때 묶는 방법을 다시 정한다.
+- **칠 layer 이름.** 칠 layer의 이름이 바뀐 뒤 지형을 다시 저장하지 않으면 머티리얼이 옛 이름으로 weight를 찾는다. 쿠커는 `weightmapLayerAllocations`의 `layerName`을 그 `TerrainLayerInfo`의 색인 tag `layerName`과 비교해 다르면 Warning을 남긴다(지형을 열어 다시 저장하라고 알린다). 결과는 저장된 이름 그대로다. 색인에 없는 layer info도 Warning이다.
+- **증분 키.** 편집 byte는 레벨 쿠킹이 이미 넣는다. 쿠커는 형식 판, 크기 셋, 배치 목록(layer info id, 이름, 텍스처, channel)과 각 layer info의 `layerName` tag를 더한다. 머티리얼은 넣지 않는다(결과 byte에 들어가지 않는다 — 머티리얼은 그 에셋의 쿠킹이 맡는다).
+- **읽기.** `TerrainComponent::ReadCookedLevelData`가 모든 값을 확인한 다음 한 번에 넣는다. 실패하면 component는 렌더 데이터가 없는 상태로 남고 레벨 올리기가 그 오류를 알린다.
+
+#### 9.7.4 `TerrainCollisionComponent` 쿠킹(TN12a3)
+
+쿠킹 byte("TNCC", 판 1)에 적는 것은 4.6절의 `TerrainCollisionData`에서 우세 layer와 layer info 목록을 뺀 값, 그리고 복잡 형상과 단순 형상(있으면)의 쿠킹한 물리 형상(`CookHeightfieldShape`)이다. Release는 실행 중에 heightfield를 만들 수 없으므로 쿠킹한 형상만으로 body를 만든다(`BodyShapeElement::CookedHeightfield`).
+
+- 높이를 형상과 따로 한 번 더 적는다. 게임의 높이 질의(`CollisionHeightAtLocation`)와 내비게이션(TN13)이 물리 형상을 풀지 않고 읽는다. 63 quad component 하나에 8 KB다. 높이 배열은 9.7.2절의 예측과 압축을 함께 쓴다.
+- **물리 재질은 쿠킹할 때 에셋에서 다시 읽는다.** 저장된 `materials`는 저장한 순간의 마찰 값이라 물리 재질 에셋을 고친 뒤 레벨을 다시 저장하지 않으면 낡는다. 쿠커는 테이블의 물리 재질 id마다 에디터 패키지를 열어 값을 새로 읽는다. 칸과 재질의 짝은 저장된 것 그대로다. 에셋이 없으면 Error이고 쿠킹이 실패한다.
+- **쿠킹이 읽는 에셋을 레벨에 적기.** 물리 재질 id는 native 편집 byte 안에만 있고 layer info는 soft 참조라, 둘을 고쳐도 레벨의 쿠킹 키가 바뀌지 않는다. 레벨을 저장할 때 노드의 tag hook이 쿠킹이 읽을 에셋을 적는 길을 더한다(`LevelNodeTagSink::AddCookInput(AssetId)`, 레벨 색인 tag `Level.CookInputs` — 정렬하고 겹친 것을 뺀 목록). 레벨의 키는 그 에셋마다 색인 지문을 넣고(색인에 없으면 없다는 값), 의존 종류는 바꾸지 않는다(그 에셋이 쿠킹 묶음에 끌려 들어가지 않는다). 지형은 `TerrainComponent`가 layer info를, `TerrainCollisionComponent`가 물리 재질을 적는다. 재질을 고치면 그 재질을 쓰는 레벨만 다시 쿠킹하고, 그 안에서도 `WriteComponentKey`에 그 재질의 지문이 든 행만 다시 만든다. 지형 말고도 편집 byte 안의 에셋을 읽는 쿠커가 쓸 수 있는 공용 길이다([레벨 패키지 7장](../LevelPackage/07-ComponentData.ko.md)).
+- 형상을 만드는 물리 설정은 메시 쿠킹과 같은 프로젝트 설정(`cook_physics::FindCookPhysicsSettings`)이고 형상 형식을 키에 넣는다.
+- 게임의 원소 구성은 에디터와 같다(복잡 하나, 또는 복잡과 단순). 읽을 때 형상의 형식이 다르면 `Unsupported`다.
+
+#### 9.7.5 대상별로 빼기와 질의(TN12a4)
+
+- 그래픽 backend가 없는 profile(전용 서버)은 `TerrainComponent` 행을 내지 않는다. `stripPhysicsWhenCookedServer`와 `stripPhysicsWhenCookedClient`가 켜진 지형은 그 대상에서 충돌 행을 내지 않는다(UE와 같다). 두 필드는 이 단계에서 `TerrainProxy`에 더한다(2.5절 테이블, 덮어쓰기 가능).
+- 게임에서 쓰는 질의는 `CollisionHeightAtLocation`과 `CollisionPhysicalMaterialAtLocation`(4.6절 6)이다. UE도 게임의 `GetHeightAtLocation`은 충돌 데이터를 읽는다. `SampleHeight`와 `RayCast`는 편집 높이를 읽는 도구용이라 에디터 데이터 빌드에만 남긴다. 게임의 ray는 물리 질의를 쓴다.
+- 쿠커 등록은 제품 쿠킹이 다른 쿠커를 등록하는 `ProductCookProcessors`에서 한다. 게임만 따로 도는 길을 만들지 않는다.
+
+#### 9.7.6 단계
+
+| 단계 | 내용 | 끝내는 조건 |
+| --- | --- | --- |
+| TN12a1 | `TerrainTextureCodec`, `TerrainRenderTexture`의 압축한 소스 | 여러 크기의 왕복이 byte까지 같다. 잘린 byte, 바꾼 byte, 크기가 다른 헤더는 `CorruptData`다. 내렸다 다시 올린 텍스처가 같다 |
+| TN12a2 | `TerrainComponent` 쿠커와 읽기 | 쿠킹한 값으로 만든 렌더 데이터가 에디터와 같다(텍스처 나눠 쓰기를 뺀 값). 같은 입력은 같은 byte다 |
+| TN12a3 | `TerrainCollisionComponent` 쿠커와 읽기, `Level.CookInputs` | 질의와 body ray가 에디터와 같다. 물리 재질을 고치면 그 레벨만 다시 쿠킹한다 |
+| TN12a4 | 제품 등록, 대상별로 빼기, 쿠킹한 게임 장면 | 저장한 지형 레벨을 쿠킹해 게임 target에서 띄운 화면이 에디터 데이터 장면과 같다 |
+| TN12a5 | LOD 그룹 이웃의 가장자리를 병합 법선에 넣기 | 맞붙은 두 지형의 가장자리 법선이 한 지형일 때와 같다. 그룹을 풀면 다시 병합한다 |
+| TN12a6 | 측정 | 쿠킹 크기, 올리는 시간, 쥐는 메모리, 노는 weight channel을 12.5절에 적는다 |
