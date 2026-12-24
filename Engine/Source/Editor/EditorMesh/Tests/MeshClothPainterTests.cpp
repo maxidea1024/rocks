@@ -9,6 +9,7 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorMesh/ClothPaintSettings.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 천 칠하기 한 획의 시험이다(Docs/Design/MeshEditor 14.8절 MX6d): 도구마다 획의 값과 실행 취소
@@ -591,7 +592,7 @@ TEST(MeshClothPainter_EditingFailures) {
     CHECK(!bench.state.Editing().SetMaskValues(0, 0, 0, StrokeTitle, few));
     CHECK(bench.window.notices == 1u && bench.Recorded(0) && bench.Stored(0) == GridValue);
     float infinite[GridVertices] = {};
-    infinite[3] = __builtin_inff();
+    infinite[3] = platform::PlatformMath::Infinity<float>();
     CHECK(!bench.state.Editing().SetMaskValues(0, 0, 0, StrokeTitle, infinite));
     CHECK(bench.window.notices == 2u && bench.Recorded(0) && bench.Stored(3) == GridValue);
 
