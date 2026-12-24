@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Overlay.h>
 
@@ -90,6 +91,122 @@ TEST(UiFramework_SecondsUntilNextTimerSkipsOwnersOutsideTheTree) {
     CHECK(app.SecondsUntilNextTimer() == 0.5);
     app.SetRoot({});
     CHECK(app.SecondsUntilNextTimer() == NoTimerDeadline);
+}
+
+// owner가 다른 창으로 옮겨 가면 타이머도 따라간다(20.3절 — 뗀 탭의 편집기가 갱신을 멈추던 문제).
+TEST(UiFramework_TimersFollowOwnerToAnotherApplication) {
+    SystemAllocator allocator;
+    ManualClock firstClock;
+    ManualClock secondClock;
+    secondClock.Advance(100.0);
+    auto content = SharedPtr<Element>::TryMake(allocator, allocator);
+    auto firstRoot = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto secondRoot = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(content && firstRoot && secondRoot);
+    REQUIRE(firstRoot.Value()->TryAddChild(content.Value()));
+    Application second(allocator);
+    second.SetClock(secondClock.Function());
+    second.SetRoot(secondRoot.Value());
+    second.BeginFrame();
+    int frames = 0;
+    double total = 0;
+    int fired = 0;
+    SharedPtr<UiTimer> frame;
+    SharedPtr<UiTimer> interval;
+    const auto step = [](Application& app, ManualClock& clock, double seconds) noexcept {
+        clock.Advance(seconds);
+        app.BeginFrame();
+        return static_cast<bool>(app.PrepareLayout(Geometry::Root({10, 10}, {}), 1));
+    };
+    {
+        Application first(allocator);
+        first.SetClock(firstClock.Function());
+        first.SetRoot(firstRoot.Value());
+        first.BeginFrame();
+        auto madeFrame = first.StartFrameTimer(
+            content.Value(), Delegate<void(double)>::CreateLambda([&](double elapsed) noexcept {
+                ++frames;
+                total += elapsed;
+            }));
+        auto madeInterval = first.StartTimer(
+            content.Value(), 0.5, Delegate<void()>::CreateLambda([&]() noexcept { ++fired; }));
+        REQUIRE(madeFrame && madeInterval);
+        frame = madeFrame.Value();
+        interval = madeInterval.Value();
+        REQUIRE(step(first, firstClock, 0.1));
+        CHECK(frames == 1 && fired == 0);
+
+        // 두 창이 다 있을 때 옮긴다. 옛 창은 더 돌리지도 깨지도 않는다.
+        REQUIRE(firstRoot.Value()->RemoveChild(*content.Value()));
+        REQUIRE(secondRoot.Value()->TryAddChild(content.Value()));
+        REQUIRE(step(first, firstClock, 0.1));
+        CHECK(frames == 1 && first.SecondsUntilNextTimer() == NoTimerDeadline);
+        CHECK(!first.RescheduleTimer(*interval, 0.5));
+        CHECK(second.SecondsUntilNextTimer() == 0);
+        total = 0;
+        REQUIRE(step(second, secondClock, 0.1));
+        CHECK(frames == 2 && math::Abs(total - 0.1) < 1.0e-9);
+
+        // 되돌려 붙인다. 이번에는 붙기 전에 돌리던 창이 사라진다.
+        REQUIRE(secondRoot.Value()->RemoveChild(*content.Value()));
+        REQUIRE(firstRoot.Value()->TryAddChild(content.Value()));
+        CHECK(second.SecondsUntilNextTimer() == NoTimerDeadline);
+        REQUIRE(firstRoot.Value()->RemoveChild(*content.Value()));
+    }
+
+    REQUIRE(secondRoot.Value()->TryAddChild(content.Value()));
+    // 0.5초 가운데 첫 창에서 0.1초, 둘째 창에서 0.1초가 지났다.
+    CHECK(fired == 0);
+    frame = {};
+    CHECK(math::Abs(second.SecondsUntilNextTimer() - 0.3) < 1.0e-9);
+    REQUIRE(second.RescheduleTimer(*interval, 0.05));
+    REQUIRE(step(second, secondClock, 0.1));
+    CHECK(fired == 1);
+}
+
+// 콜백에서 타이머를 걸거나 놓아도 도는 목록이 깨지지 않는다.
+TEST(UiFramework_TimersMayChangeWhileRunning) {
+    SystemAllocator allocator;
+    ManualClock clock;
+    Application app(allocator);
+    app.SetClock(clock.Function());
+    auto root = SharedPtr<Element>::TryMake(allocator, allocator);
+    REQUIRE(root);
+    app.SetRoot(root.Value());
+    app.BeginFrame();
+    struct Timers {
+        SharedPtr<UiTimer> first;
+        SharedPtr<UiTimer> second;
+        SharedPtr<UiTimer> added;
+        int firstCalls = 0;
+        int secondCalls = 0;
+        int addedCalls = 0;
+    } state;
+    auto madeFirst = app.StartFrameTimer(
+        root.Value(), Delegate<void(double)>::CreateLambda([&app, &root, &state](double) noexcept {
+            ++state.firstCalls;
+            auto made = app.StartFrameTimer(root.Value(),
+                                            Delegate<void(double)>::CreateLambda(
+                                                [&state](double) noexcept { ++state.addedCalls; }));
+            CHECK(made);
+            state.added = made ? made.Value() : SharedPtr<UiTimer>{};
+            // 자기와 바로 다음 타이머를 놓는다.
+            state.first = {};
+            state.second = {};
+        }));
+    auto madeSecond = app.StartFrameTimer(
+        root.Value(),
+        Delegate<void(double)>::CreateLambda([&state](double) noexcept { ++state.secondCalls; }));
+    REQUIRE(madeFirst && madeSecond);
+    state.first = Move(madeFirst.Value());
+    state.second = Move(madeSecond.Value());
+    const auto viewport = Geometry::Root({10, 10}, {});
+    REQUIRE(app.PrepareLayout(viewport, 1));
+    CHECK(state.firstCalls == 1 && state.secondCalls == 0 && state.addedCalls == 0);
+    clock.Advance(0.1);
+    app.BeginFrame();
+    REQUIRE(app.PrepareLayout(viewport, 1));
+    CHECK(state.firstCalls == 1 && state.secondCalls == 0 && state.addedCalls == 1);
 }
 
 } // namespace rocks::ui

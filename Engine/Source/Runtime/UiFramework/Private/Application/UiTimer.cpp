@@ -4,6 +4,16 @@
 
 namespace rocks::ui {
 
+namespace {
+
+// 모든 Application의 타이머를 건 순서로 잇는다. owner가 다른 창으로 옮겨도 목록은 그대로이고
+// app_만 바뀐다.
+UiTimer* firstTimer = nullptr;
+UiTimer* lastTimer = nullptr;
+uint64 nextTimerSerial = 0;
+
+} // namespace
+
 Result<SharedPtr<UiTimer>> Application::StartTimer(const SharedPtr<Element>& owner, double interval,
                                                    Delegate<void()>&& callback) noexcept {
     if (!owner || !callback || !math::IsFinite(interval) || interval <= 0) {
@@ -13,14 +23,13 @@ Result<SharedPtr<UiTimer>> Application::StartTimer(const SharedPtr<Element>& own
     // 예약은 프레임 시각을 본다 — 암묵 시작 호스트면 프레임을 연다(20.3절).
     EnsureFrame();
 
-    auto timer =
-        SharedPtr<UiTimer>::TryMake(allocator_, owner, interval, Move(callback), TimerTime());
-    if (!timer) {
-        return timer;
+    auto timer = SharedPtr<UiTimer>::TryMake(allocator_, owner, interval, Move(callback), *this);
+    if (timer) {
+        timer.Value()->self_ = WeakPtr<UiTimer>(timer.Value());
+        owner->WatchHostAttachment();
     }
 
-    auto added = timers_.TryPushBack(WeakPtr<UiTimer>(timer.Value()));
-    return added ? Move(timer) : Result<SharedPtr<UiTimer>>::Failure(added.Error());
+    return timer;
 }
 
 Result<SharedPtr<UiTimer>> Application::StartFrameTimer(const SharedPtr<Element>& owner,
@@ -31,13 +40,13 @@ Result<SharedPtr<UiTimer>> Application::StartFrameTimer(const SharedPtr<Element>
 
     EnsureFrame();
 
-    auto timer = SharedPtr<UiTimer>::TryMake(allocator_, owner, Move(frame), TimerTime());
-    if (!timer) {
-        return timer;
+    auto timer = SharedPtr<UiTimer>::TryMake(allocator_, owner, Move(frame), *this);
+    if (timer) {
+        timer.Value()->self_ = WeakPtr<UiTimer>(timer.Value());
+        owner->WatchHostAttachment();
     }
 
-    auto stored = timers_.TryPushBack(WeakPtr<UiTimer>(timer.Value()));
-    return stored ? Move(timer) : Result<SharedPtr<UiTimer>>::Failure(stored.Error());
+    return timer;
 }
 
 Result<void> Application::RescheduleTimer(UiTimer& timer, double interval) noexcept {
@@ -45,15 +54,7 @@ Result<void> Application::RescheduleTimer(UiTimer& timer, double interval) noexc
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    bool owned = false;
-    for (const auto& weak : timers_) {
-        if (auto held = weak.Lock(); held.Get() == &timer) {
-            owned = true;
-            break;
-        }
-    }
-
-    if (!owned) {
+    if (timer.app_ != this) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -74,15 +75,14 @@ double Application::SecondsUntilNextTimer() const noexcept {
     }
 
     double wait = SecondsUntilNextToolTip();
-    if (timers_.IsEmpty() || !root_) {
+    if (!root_) {
         return wait;
     }
 
     // 대기 시간은 지금 시계로 잰다(20.3절).
     const double now = WaitClock();
-    for (const auto& weak : timers_) {
-        auto timer = weak.Lock();
-        if (!timer) {
+    for (const UiTimer* timer = firstTimer; timer != nullptr; timer = timer->next_) {
+        if (timer->app_ != this) {
             continue;
         }
 
@@ -107,7 +107,7 @@ double Application::SecondsUntilNextTimer() const noexcept {
 
 void Application::AdvanceTimers() noexcept {
     // 프레임마다 한 번이다(같은 프레임의 배치를 여러 번 해도 타이머는 한 번 진행한다).
-    if (runningTimers_ || timers_.IsEmpty() || !root_ || timerFrame_ == frameSerial_) {
+    if (runningTimers_ || !root_ || timerFrame_ == frameSerial_) {
         return;
     }
 
@@ -115,33 +115,82 @@ void Application::AdvanceTimers() noexcept {
     runningTimers_ = true;
     const double now = TimerTime();
     const double delta = frameTime_.delta;
-    usize limit = timers_.Size();
-    for (usize i = 0; i < limit;) {
-        auto timer = timers_[i].Lock();
-        if (!timer) {
-            (void)timers_.TryRemoveAt(i);
-            --limit;
-            continue;
+    const uint64 end = nextTimerSerial;
+    const auto from = [this, end](UiTimer* timer) noexcept {
+        while (timer != nullptr && timer->serial_ < end && timer->app_ != this) {
+            timer = timer->next_;
         }
 
+        return timer != nullptr && timer->serial_ < end ? timer->self_.Lock()
+                                                        : SharedPtr<UiTimer>{};
+    };
+    SharedPtr<UiTimer> timer = from(firstTimer);
+    while (timer) {
         if (root_) {
             timer->Advance(now, delta, *root_);
         }
 
-        ++i;
+        // 다음 것을 먼저 붙잡는다. 이 타이머를 놓을 때 콜백이 쥔 다른 타이머도 사라질 수 있다.
+        SharedPtr<UiTimer> next = from(timer->next_);
+        timer = Move(next);
     }
 
     runningTimers_ = false;
 }
 
+void Application::AdoptTimers(const Element& owner) noexcept {
+    for (UiTimer* timer = firstTimer; timer != nullptr; timer = timer->next_) {
+        if (timer->app_ != this && timer->owner_.Lock().Get() == &owner) {
+            timer->MoveTo(*this);
+        }
+    }
+}
+
+void Application::ReleaseTimers() noexcept {
+    for (UiTimer* timer = firstTimer; timer != nullptr; timer = timer->next_) {
+        if (timer->app_ == this) {
+            timer->Release();
+        }
+    }
+}
+
 UiTimer::UiTimer(const SharedPtr<Element>& owner, double interval, Delegate<void()>&& callback,
-                 double start) noexcept
-    : owner_(owner), interval_(interval), due_(start + interval), callback_(Move(callback)) {
+                 Application& app) noexcept
+    : owner_(owner), interval_(interval), due_(app.TimerTime() + interval),
+      callback_(Move(callback)), app_(&app) {
+    Link();
 }
 
 UiTimer::UiTimer(const SharedPtr<Element>& owner, Delegate<void(double)>&& frame,
-                 double start) noexcept
-    : owner_(owner), interval_(0), due_(start), frame_(Move(frame)) {
+                 Application& app) noexcept
+    : owner_(owner), interval_(0), due_(app.TimerTime()), frame_(Move(frame)), app_(&app) {
+    Link();
+}
+
+UiTimer::~UiTimer() noexcept {
+    (previous_ != nullptr ? previous_->next_ : firstTimer) = next_;
+    (next_ != nullptr ? next_->previous_ : lastTimer) = previous_;
+}
+
+void UiTimer::Link() noexcept {
+    serial_ = nextTimerSerial++;
+    previous_ = lastTimer;
+    (lastTimer != nullptr ? lastTimer->next_ : firstTimer) = this;
+    lastTimer = this;
+}
+
+void UiTimer::Release() noexcept {
+    due_ = math::Clamp(due_ - app_->TimerTime(), 0.0, interval_);
+    app_ = nullptr;
+}
+
+void UiTimer::MoveTo(Application& app) noexcept {
+    if (app_ != nullptr) {
+        Release();
+    }
+
+    app_ = &app;
+    due_ += app.TimerTime();
 }
 
 double Application::TimerTime() const noexcept {
