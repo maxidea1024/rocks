@@ -2,6 +2,8 @@
 
 #include <Abilities/AbilityEffectQuery.h>
 #include <Abilities/AttributeCapture.h>
+#include <Abilities/EffectAbilityGrantTemplate.h>
+#include <Abilities/EffectCancelWhen.h>
 #include <Abilities/EffectCueTemplate.h>
 #include <Abilities/EffectDurationPolicy.h>
 #include <Abilities/EffectExecutionTemplate.h>
@@ -38,7 +40,9 @@ struct AbilityEffectTemplate {
           applicationTags(dictionary, allocator), ongoingTags(dictionary, allocator),
           removalTags(dictionary, allocator), conditions(allocator), immunity(allocator),
           removeOther(allocator), onApplied(allocator), onCompleteAlways(allocator),
-          onExpired(allocator), onRemovedEarly(allocator), rules(allocator), cues(allocator) {
+          onExpired(allocator), onRemovedEarly(allocator), grantedAbilities(allocator),
+          blockedAbilities(dictionary, allocator), cancelWith(dictionary, allocator),
+          cancelWithout(dictionary, allocator), rules(allocator), cues(allocator) {
     }
 
     bool IsInstant() const noexcept {
@@ -101,6 +105,13 @@ struct AbilityEffectTemplate {
     Array<uint32> onCompleteAlways;
     Array<uint32> onExpired;
     Array<uint32> onRemovedEarly;
+    // 능력을 다루는 규칙이다(5.9절).
+    Array<EffectAbilityGrantTemplate> grantedAbilities;
+    tags::TagIdSet blockedAbilities;
+    // 둘 다 비었으면 취소하지 않는다.
+    tags::TagIdSet cancelWith;
+    tags::TagIdSet cancelWithout;
+    EffectCancelWhen cancelWhen = EffectCancelWhen::Applied;
     // 게임이 만든 규칙이다. 빈 포인터는 없다.
     Array<UniquePtr<EffectRuntimeRule>> rules;
 

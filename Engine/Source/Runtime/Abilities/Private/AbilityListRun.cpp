@@ -126,7 +126,10 @@ bool AbilityList::StartAndReport(const SharedPtr<AbilityGrant>& grant,
 Result<void> AbilityList::StartLater(const SharedPtr<AbilityGrant>& grant,
                                      const StartRequest& request) noexcept {
     const bool whilePresent = request.cause == AbilityStartCause::TagPresent;
-    // 다시 시작시키려고 앞의 시작을 끝내는 동안에는 기다리는 것이 목록에 없다(InstanceToRun).
+    if (grant->restarting) {
+        return Result<void>::Success();
+    }
+
     Change* const waiting = grant->startWaiting ? FindWaitingStart(*grant) : nullptr;
     const bool replaces =
         waiting != nullptr && waiting->cause == AbilityStartCause::TagPresent && !whilePresent;
@@ -354,10 +357,9 @@ AbilityList::InstanceToRun(const SharedPtr<AbilityGrant>& grant) noexcept {
     if (grant->Definition().instancing == AbilityInstancing::PerActor) {
         // retrigger다. 앞의 시작을 끝낸다. 끝나면서 스스로를 다시 시작시키면 지금 하려는 시작으로
         // 된다.
-        const bool wasWaiting = grant->startWaiting;
-        grant->startWaiting = true;
+        grant->restarting = true;
         EndNow(grant->primary, false);
-        grant->startWaiting = wasWaiting;
+        grant->restarting = false;
         return grant->gone ? Found::Failure(ErrorCode::NotFound)
                            : Found::Success(SharedPtr<AbilityInstance>(grant->primary));
     }
@@ -684,6 +686,21 @@ Result<uint32> AbilityList::Unblock(const tags::TagIdSet& tags) noexcept {
     const uint32 missing = RemoveAllTags(blocks_.Value(), tags, TagGrant::Loose);
     (void)blocks_.Value().DropChanges();
     return Result<uint32>::Success(missing);
+}
+
+Result<void> AbilityList::BlockFromEffect(const tags::TagIdSet& tags) noexcept {
+    if (!blocks_.HasValue()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto added = AddAllTags(blocks_.Value(), tags, TagGrant::Effect);
+    (void)blocks_.Value().DropChanges();
+    return added;
+}
+
+void AbilityList::UnblockFromEffect(const tags::TagIdSet& tags) noexcept {
+    (void)RemoveAllTags(blocks_.Value(), tags, TagGrant::Effect);
+    (void)blocks_.Value().DropChanges();
 }
 
 Result<void> AbilityList::HoldTags(AbilityInstance& instance,

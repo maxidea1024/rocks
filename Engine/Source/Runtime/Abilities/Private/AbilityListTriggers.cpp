@@ -163,7 +163,8 @@ void AbilityList::OnTagChanged(const TagCountChange& change) noexcept {
 }
 
 void AbilityList::OnTagDropped(const TagCountChange& change) noexcept {
-    if (!change.ChangesPresence()) {
+    // 시작하기 전의 것은 컴포넌트가 시작할 때 본다.
+    if (!begun_ || !change.ChangesPresence()) {
         return;
     }
 
@@ -174,6 +175,7 @@ void AbilityList::OnTagDropped(const TagCountChange& change) noexcept {
                                           trigger.tag == change.tag;
                                }) != nullptr;
         grant->missedTags = grant->missedTags || hears;
+        grant->missedGain = grant->missedGain || (hears && change.now != 0);
     }
 }
 
@@ -190,22 +192,34 @@ bool AbilityList::ReviewDroppedTags() noexcept {
             continue;
         }
 
+        const bool gained = grant->missedGain;
         grant->missedTags = false;
+        grant->missedGain = false;
         reviewed = true;
-        if (PresentTag(*grant).IsValid()) {
-            StartSelf(grant);
-        } else {
+        if (!PresentTag(*grant).IsValid()) {
             CancelGrant(*grant);
+        } else if (gained) {
+            StartSelf(grant);
         }
     }
 
     return reviewed;
 }
 
+bool AbilityList::HasDroppedTags() const noexcept {
+    for (const SharedPtr<AbilityGrant>& grant : grants_) {
+        if (grant->missedTags) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void AbilityList::StartSelf(const SharedPtr<AbilityGrant>& grant) noexcept {
     // 떠나는 동안에는 시작하지 않는다. 스스로 시작시킨 것이 기다리면 그것으로 된다.
     const bool canStart = begun_ && CheckUse() && !grant->removeWhenEnded && !grant->startWaiting &&
-                          !grant->IsActive();
+                          !grant->restarting && !grant->IsActive();
     if (!canStart) {
         return;
     }

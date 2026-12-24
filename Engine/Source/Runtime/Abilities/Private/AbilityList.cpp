@@ -16,8 +16,8 @@
 #include <Object/TypeRegistry.h>
 #include <World/World.h>
 
-// 능력의 부여, 회수, 객체의 수명이다. 시작과 끝은 AbilityListRun.cpp에, 비용과
-// 재사용 대기는 AbilityListCosts.cpp에 있다.
+// 능력의 부여, 회수, 객체의 수명이다. 시작과 끝은 AbilityListRun.cpp에, 비용과 재사용 대기는
+// AbilityListCosts.cpp에, 효과가 주는 능력은 AbilityListEffects.cpp에 있다.
 namespace rocks::detail {
 
 AbilityList::AbilityList(AbilitySystemState& owner, const SharedPtr<AbilityWorldState>& world,
@@ -86,25 +86,37 @@ SharedPtr<AbilityGrant> AbilityList::FindShared(uint64 serial, bool includeWaiti
 Result<uint64> AbilityList::Give(AssetId asset, AbilityTemplateLease&& lease,
                                  const SharedPtr<const AbilityTemplateSet>& templates, float level,
                                  const AbilityGrantOptions& options) noexcept {
-    using Given = Result<uint64>;
+    auto made = MakeGrant(asset, level, options);
+    if (!made) {
+        return Result<uint64>::Failure(made.Error());
+    }
+
+    made.Value()->lease = Move(lease);
+    made.Value()->templates = templates;
+    return QueueGrant(Move(made.Value()));
+}
+
+Result<SharedPtr<AbilityGrant>>
+AbilityList::MakeGrant(AssetId asset, float level, const AbilityGrantOptions& options) noexcept {
+    using Made = Result<SharedPtr<AbilityGrant>>;
     if (auto usable = CheckUse(); !usable) {
-        return Given::Failure(usable.Error());
+        return Made::Failure(usable.Error());
     }
 
     const tags::TagDictionary& dictionary = blocks_.Value().Dictionary();
     auto made = SharedPtr<AbilityGrant>::TryMake(*allocator_, dictionary, *allocator_);
     if (!made) {
-        return Given::Failure(made.Error());
+        return made;
     }
 
     AbilityGrant& grant = *made.Value();
     for (const tags::TagId tag : options.dynamicTags) {
         if (!dictionary.Contains(tag)) {
-            return Given::Failure(ErrorCode::InvalidArgument);
+            return Made::Failure(ErrorCode::InvalidArgument);
         }
 
         if (auto added = grant.tags.TryAdd(tag); !added) {
-            return Given::Failure(added.Error());
+            return Made::Failure(added.Error());
         }
     }
 
@@ -112,18 +124,21 @@ Result<uint64> AbilityList::Give(AssetId asset, AbilityTemplateLease&& lease,
     grant.level = level;
     grant.sourceObject = options.sourceObject;
     grant.removeAfterActivation = options.removeAfterActivation;
-    grant.lease = Move(lease);
-    grant.templates = templates;
+    return made;
+}
+
+Result<uint64> AbilityList::QueueGrant(SharedPtr<AbilityGrant>&& grant) noexcept {
+    using Given = Result<uint64>;
     // 미룬 부여를 할 때는 실패하지 않게 자리를 미리 잡는다.
     if (auto reserved = grants_.TryReserve(grants_.Size() + changes_.Size() + 1); !reserved) {
         return Given::Failure(reserved.Error());
     }
 
     const Lock lock(*this);
-    grant.serial = lastSerial_ + 1;
+    grant->serial = lastSerial_ + 1;
     Change change;
     change.kind = Change::Kind::Give;
-    change.grant = Move(made.Value());
+    change.grant = Move(grant);
     if (auto queued = Queue(Move(change)); !queued) {
         return Given::Failure(queued.Error());
     }
@@ -180,6 +195,13 @@ void AbilityList::RunChange(const Change& change) noexcept {
     const SharedPtr<AbilityGrant>& grant = change.grant;
     switch (change.kind) {
     case Change::Kind::Give:
+        if (grant->removeWhenEnded) {
+            // 준 효과가 그 사이에 거두었다.
+            grant->gone = true;
+            Notify({.kind = AbilityEventKind::Removed}, *grant);
+            return;
+        }
+
         // 자리는 Give가 잡았다.
         (void)grants_.TryPushBack(grant);
         StartReading(grant);
@@ -225,7 +247,7 @@ void AbilityList::RemoveEnded() noexcept {
     usize index = 0;
     while (index < grants_.Size()) {
         const SharedPtr<AbilityGrant> grant = grants_[index];
-        if (grant->removeWhenEnded && !grant->IsActive()) {
+        if (grant->removeWhenEnded && (grant->removeNow || !grant->IsActive())) {
             Retire(grant);
         } else {
             ++index;
@@ -501,7 +523,8 @@ void AbilityList::OnAvatarSet() noexcept {
 uint32 AbilityList::RemapHandles(ActorRegenerationRemap remap, void* user) noexcept {
     uint32 changed = 0;
     for (const SharedPtr<AbilityGrant>& grant : grants_) {
-        changed += RemapRegenerationHandle(grant->sourceObject, remap, user);
+        changed += RemapRegenerationHandle(grant->sourceObject, remap, user) +
+                   RemapRegenerationHandle(grant->effect.component, remap, user);
     }
 
     return changed;

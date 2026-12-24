@@ -390,6 +390,7 @@ Applied ActiveEffectList::ApplyInstant(const SharedPtr<EffectSpecState>& spec) n
     applied.failedModifiers = executed.Value();
 
     RemoveOthers(*spec);
+    CancelAbilities(*spec, EffectCancelWhen::Applied);
     rules.ForEach([this](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
         if (!closing_) {
             rule.OnApplied(context);
@@ -410,7 +411,10 @@ void ActiveEffectList::ApplyOverflow(const EffectSpecState& spec) noexcept {
 
 Applied ActiveEffectList::Attach(const SharedPtr<EffectSpecState>& spec) noexcept {
     const AbilityEffectTemplate& data = spec->Effect();
-    if (owner_.Tags() == nullptr && !(data.grantedTags.IsEmpty() && spec->grantedTags.IsEmpty())) {
+    const bool needsDictionary = !data.grantedTags.IsEmpty() || !spec->grantedTags.IsEmpty() ||
+                                 !data.grantedAbilities.IsEmpty() ||
+                                 !data.blockedAbilities.IsEmpty();
+    if (owner_.Tags() == nullptr && needsDictionary) {
         return Applied::Failure(ErrorCode::Unsupported);
     }
 
@@ -518,6 +522,11 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
             return Applied::Failure(rules.Error());
         }
 
+        auto abilities = AttachedAbilities::TryMake(spec->Effects(), spec->Index(), *allocator_);
+        if (!abilities) {
+            return Applied::Failure(abilities.Error());
+        }
+
         auto made = UniquePtr<ActiveEffect>::TryMake(*allocator_, *allocator_);
         if (!made) {
             return Applied::Failure(made.Error());
@@ -530,6 +539,7 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
         created = Move(made.Value());
         created->serial = nextSerial_;
         created->rules = Move(rules.Value());
+        created->abilities = Move(abilities.Value());
         created->inhibitedBy = created->InhibitedByWith(
             Inhibition::Conditions, !data.ongoingTags.Matches(spec->TargetTags()));
         created->inhibitedBy =
@@ -588,6 +598,8 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
     // 아래에서 부르는 게임 코드가 이 효과를 지우거나 또 쌓을 수 있다. Lock이 있어 자리는 남는다.
     Settle();
     if (isNew) {
+        // 게임 규칙이 있으면 규칙을 시작한 뒤에 준다.
+        SyncAbilities(effect);
         if (auto started = StartRules(effect); !started) {
             return Applied::Failure(started.Error());
         }
@@ -595,6 +607,10 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
 
     if (!effect.removed) {
         RemoveOthers(*spec);
+    }
+
+    if (!effect.removed) {
+        CancelAbilities(*spec, EffectCancelWhen::Applied);
     }
 
     const EffectRuleCalls rules{owner_, spec, effect.rules, applied.effect};
@@ -852,6 +868,7 @@ void ActiveEffectList::Detach(ActiveEffect& effect, AbilityEffectRemoval reason)
     }
 
     Settle();
+    SyncAbilities(effect);
     RulesOf(effect).ForEach(
         [reason](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
             rule.OnRemoved(context, reason);

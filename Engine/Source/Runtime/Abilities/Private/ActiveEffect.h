@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AttachedAbilities.h"
 #include "AttachedRules.h"
 #include "EffectAttachment.h"
 #include "EffectSchedule.h"
@@ -102,6 +103,8 @@ struct ActiveEffect {
 
     // 게임 규칙 없이 붙었으면 null이다.
     SharedPtr<AttachedRules> rules;
+    // 능력을 주지 않는 효과면 null이다.
+    UniquePtr<AttachedAbilities> abilities;
     // 항목과 효과의 짝마다 하나다.
     Array<LinkedEffect> linked;
 

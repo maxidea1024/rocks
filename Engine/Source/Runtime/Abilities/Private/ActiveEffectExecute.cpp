@@ -132,6 +132,7 @@ Result<uint32> ActiveEffectList::Execute(const EffectRuleCalls& calls) noexcept 
         }
     }
 
+    CancelAbilities(*spec, EffectCancelWhen::Executed);
     calls.ForEach([&](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
         // 떨어진 효과의 규칙은 이미 OnRemoved를 받았다.
         const bool lives = !closing_ && (effect.IsNull() || Find(effect.serial) != nullptr);

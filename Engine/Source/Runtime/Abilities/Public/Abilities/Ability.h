@@ -162,7 +162,8 @@ public:
     Result<AbilityEffectApplied> ApplyEffectTo(ObjectHandle target, Name effect) noexcept;
 
     // data의 대상마다 적용한다. 반환과 attached는 AbilitySystemComponent::ApplyEffectToTargets의
-    // 것이고, 오류는 그것과 MakeEffectSpec의 것이다.
+    // 것이고, 오류는 그것과 MakeEffectSpec의 것이다. 적용이 부른 게임 코드가 이 능력을 끝내면 남은
+    // 대상에는 적용하지 않고 그때까지의 수를 돌려준다. OnEnd에서 부르면 모두에게 적용한다.
     //
     // 사용 예(이벤트에 실려 온 대상에 적용하고 끝날 때 떼려고 적어 둔다):
     //   if (context.event != nullptr && context.event->targetData.HasValue()) {

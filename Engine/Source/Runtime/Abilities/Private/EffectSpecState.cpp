@@ -622,6 +622,10 @@ Result<void> EffectSpecState::SetCallerValue(tags::TagId tag, Name name, float v
     return callerValues_.TryPushBack(CallerValue{tag, name, value});
 }
 
+Result<void> EffectSpecState::AddCallerValues(Span<const CallerValue> values) noexcept {
+    return callerValues_.TryAppend(values);
+}
+
 void EffectSpecState::RemoveCallerValue(tags::TagId tag, Name name) noexcept {
     for (usize index = 0; index < callerValues_.Size(); ++index) {
         if (callerValues_[index].tag == tag && callerValues_[index].name == name) {

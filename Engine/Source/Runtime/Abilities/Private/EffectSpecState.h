@@ -175,7 +175,13 @@ public:
 
     // tag가 0이면 name의 값이다. 넣지 않았으면 null이다.
     const float* FindCallerValue(tags::TagId tag, Name name) const noexcept;
+    Span<const CallerValue> CallerValues() const noexcept {
+        return callerValues_.View();
+    }
+
     Result<void> SetCallerValue(tags::TagId tag, Name name, float value) noexcept;
+    // values를 모두 넣는다. 아무것도 넣지 않은 적용 값에만 부른다. 오류: 할당 실패.
+    Result<void> AddCallerValues(Span<const CallerValue> values) noexcept;
     // 넣은 값을 지운다. 넣지 않았으면 아무 일도 하지 않는다.
     void RemoveCallerValue(tags::TagId tag, Name name) noexcept;
 

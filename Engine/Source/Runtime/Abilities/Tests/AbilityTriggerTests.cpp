@@ -3,6 +3,7 @@
 #include <Abilities/AbilityActivationContext.h>
 #include <Abilities/AbilityEventData.h>
 #include <Abilities/AbilityFailure.h>
+#include <Abilities/AbilityTargetData.h>
 #include <Abilities/AttributeInitial.generated.h>
 #include <Abilities/AttributeInitial.h>
 #include <Abilities/EffectGrantedTags.generated.h>
@@ -335,6 +336,8 @@ TEST(AbilityEvent_CloneIsWholeOrNothing) {
     REQUIRE(event.targetTags.Value().TryAdd(scene.Tag(StunnedTag)));
     REQUIRE(event.context.custom.Emplace<AttributeInitial>(scene.types, scene.system));
     event.context.causer = event.object;
+    event.targetData.Emplace(*scene.world);
+    REQUIRE(event.targetData.Value().AddActors(Span<const ObjectHandle>(&event.target, 1)));
     bool finished = false;
     uint32 failures = 0;
     for (uint32 attempt = 1; !finished; ++attempt) {
@@ -359,6 +362,7 @@ TEST(AbilityEvent_CloneIsWholeOrNothing) {
         REQUIRE(copy.instigatorTags.HasValue() && copy.targetTags.HasValue());
         CHECK(copy.instigatorTags.Value().HasExact(scene.Tag("Team")));
         CHECK(copy.targetTags.Value().HasExact(scene.Tag(StunnedTag)));
+        CHECK(copy.targetData.HasValue() && copy.targetData.Value().Size() == 1);
     }
 
     CHECK(failures > 1);
@@ -722,6 +726,49 @@ TEST(AbilityTagTrigger_WaitingStartFindsItRunning) {
     }
 }
 
+// 다시 시작시켜 끝나는 가운데 부탁한 시작은 지금 하려는 시작으로 된다. 태그를 기다리는 시작이 이미
+// 있어도 한 번 더 돌지 않는다.
+TEST(AbilityTagTrigger_RestartTakesTheRequestOfTheEnd) {
+    TriggerScene scene;
+    const ObjectHandle definition = scene.Triggered(AbilityTriggerKind::TagPresent, StunnedTag);
+    scene.Edit(definition).retrigger = true;
+    const AbilityHandle ability = scene.Give(definition);
+    const AbilityHandle other = scene.Give(scene.Definition());
+    scene.AddOwned(StunnedTag);
+    uint32 ends = 0;
+    scene.OnCall([&](TestAbilityCall call, TestAbility& object) noexcept {
+        if (call == TestAbilityCall::End && object.GrantHandle() == ability) {
+            ++ends;
+            if (ends == 1) {
+                scene.RemoveOwned(StunnedTag);
+                scene.AddOwned(StunnedTag);
+            } else {
+                const auto asked = scene.Abilities().TryActivate(ability);
+                CHECK(asked && asked.Value().outcome == AbilityActivationOutcome::Deferred);
+            }
+        } else if (call == TestAbilityCall::Activate && object.GrantHandle() == other) {
+            CHECK(scene.Object(ability).End());
+            CHECK(scene.Started(ability) && scene.Started(ability));
+            scene.journal.Clear();
+        }
+    });
+    CHECK(scene.Started(other) && ends == 2 && scene.IsActive(ability));
+    CHECK(scene.journal.Took(""));
+}
+
+// 알림을 기다리는 태그는 아직 얻지 않은 것이다. 그사이 받은 능력은 알림이 올 때 시작한다.
+TEST(AbilityTagTrigger_PendingTagStartsANewAbility) {
+    TriggerScene scene;
+    AbilityHandle ability;
+    const AbilityWatchHandle watch = scene.OnTag("Team", [&](const TagCountChange&) noexcept {
+        scene.AddOwned(StunnedTag);
+        ability = scene.Give(scene.Triggered(AbilityTriggerKind::TagAdded, StunnedTag));
+        CHECK(!scene.IsActive(ability));
+    });
+    scene.AddOwned("Team");
+    CHECK(scene.IsActive(ability));
+}
+
 // 막힌 동안 얻은 태그의 능력과 스스로 시작하는 능력은 풀 때 시작한다. 잃은 태그의 것은 아니다.
 TEST(AbilityTagTrigger_StartsWhenActivationIsReleased) {
     TriggerScene scene;
@@ -823,6 +870,61 @@ TEST(AbilityTagTrigger_FollowsDroppedNotifications) {
         CHECK(scene.IsActive(ability) == gains);
         CHECK(logs.Took(1, 0, "the remaining notifications are dropped"));
     }
+}
+
+// 잃은 알림만 버렸으면 남은 태그가 있어도 스스로 끝난 능력을 다시 시작하지 않는다.
+TEST(AbilityTagTrigger_DroppedLossDoesNotRestart) {
+    for (const bool endsBefore : {true, false}) {
+        TriggerScene scene;
+        AbilityLogs logs;
+        const ObjectHandle definition = scene.Triggered(AbilityTriggerKind::TagPresent, StunnedTag);
+        AddTrigger(scene.assets, definition, AbilityTriggerKind::TagPresent, "State.Rooted");
+        const AbilityHandle ability = scene.Give(definition);
+        scene.AddOwned(StunnedTag);
+        scene.AddOwned("State.Rooted");
+        REQUIRE(scene.IsActive(ability));
+        if (endsBefore) {
+            REQUIRE(scene.Object(ability).End());
+        }
+
+        uint32 heard = 0;
+        const AbilityWatchHandle watch = scene.OnTag("Team", [&](const TagCountChange&) noexcept {
+            ++heard;
+            if (heard == detail::AbilitySystemState::MaxNotifications) {
+                scene.RemoveOwned(StunnedTag);
+            }
+
+            if (scene.Abilities().TagCount(scene.world.Tag("Team")) == 0) {
+                scene.AddOwned("Team");
+            } else {
+                scene.RemoveOwned("Team");
+            }
+        });
+        scene.AddOwned("Team");
+        CHECK(heard == detail::AbilitySystemState::MaxNotifications);
+        CHECK(scene.IsActive(ability) != endsBefore);
+        CHECK(logs.Took(1, 0, "the remaining notifications are dropped"));
+    }
+}
+
+// 시작하며 자기 태그를 지우고 끝나며 다시 거는 능력은 태그에 맞출 수 없다. 멈추고 알린다.
+TEST(AbilityTagTrigger_EndlessCircleStops) {
+    TriggerScene scene;
+    AbilityLogs logs;
+    const AbilityHandle ability =
+        scene.Give(scene.Triggered(AbilityTriggerKind::TagPresent, StunnedTag));
+    scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+        if (call == TestAbilityCall::Activate) {
+            scene.RemoveOwned(StunnedTag);
+        } else if (call == TestAbilityCall::End) {
+            scene.AddOwned(StunnedTag);
+        }
+    });
+    scene.AddOwned(StunnedTag);
+    CHECK(logs.Took(2, 0, "started and ended each other by tags"));
+    // 능력을 빼면 끝난다.
+    scene.OnCall([](TestAbilityCall, TestAbility&) noexcept {});
+    CHECK(scene.Abilities().RemoveAbility(ability) && logs.Took(0));
 }
 
 // 시작마다 객체가 다른 능력도 태그를 잃으면 도는 것이 모두 취소된다.

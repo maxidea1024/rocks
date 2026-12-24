@@ -77,6 +77,12 @@ const char* DescribeAbilityEffectIssue(AbilityEffectIssue::Kind kind) noexcept {
         return "the cue has no tag";
     case Kind::InvalidCueLevels:
         return "the cue's highest level is below its lowest level";
+    case Kind::DuplicateAbility:
+        return "the rule gives the same ability twice";
+    case Kind::EmptyCancel:
+        return "no tags are chosen; to cancel every ability, choose the root of the ability tags";
+    case Kind::CancelNeverRuns:
+        return "only an instant or periodic effect can cancel abilities when it executes";
     }
 
     return "unknown problem";

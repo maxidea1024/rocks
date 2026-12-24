@@ -196,9 +196,17 @@ void AbilitySystemState::Flush() noexcept {
                    "than {Limit} times in a row; the remaining notifications are dropped",
                    owner, MaxNotifications);
         // 태그를 가진 동안 도는 능력은 알림을 버려도 태그와 어긋나지 않는다.
-        for (uint32 round = 0; round < MaxDropReviews && abilities_.ReviewDroppedTags(); ++round) {
+        uint32 round = 0;
+        for (; round < MaxDropReviews && abilities_.ReviewDroppedTags(); ++round) {
             review();
             (void)DropNotifications();
+        }
+
+        if (round == MaxDropReviews && abilities_.HasDroppedTags()) {
+            Log::Error(LogAbilities,
+                       "The abilities of actor {Owner} started and ended each other by tags more "
+                       "than {Limit} times in a row; they wait for the next tag change",
+                       owner, MaxDropReviews);
         }
     }
 

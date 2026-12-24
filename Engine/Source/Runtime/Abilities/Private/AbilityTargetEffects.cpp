@@ -1,5 +1,7 @@
+#include "AbilityInstance.h"
 #include "AbilitySystemAccess.h"
 #include "AbilitySystemState.h"
+#include "AttributeSolver.h"
 #include "EffectSpecAccess.h"
 
 #include <Abilities/Ability.h>
@@ -51,18 +53,34 @@ Result<void> CollectTargets(const AbilityTargetData& data, Array<EffectTarget>& 
     return Result<void>::Success();
 }
 
-} // namespace
-
-Result<uint32>
-AbilitySystemComponent::ApplyEffectToTargets(const AbilityTargetData& data,
-                                             const AbilityEffectSpec& spec,
-                                             Array<AbilityEffectHandle>* attached) noexcept {
-    using Applied = Result<uint32>;
-    if (!state_) {
-        return Applied::Failure(ErrorCode::NotReady);
+// 적용을 부른 능력의 시작 하나다. 그것이 끝났는지 본다.
+class CallerRun {
+public:
+    explicit CallerRun(SharedPtr<const detail::AbilityInstance> instance) noexcept
+        : instance_(Move(instance)), run_(instance_->run), wasActive_(instance_->IsActive()) {
     }
 
-    Array<EffectTarget> targets(*allocator_);
+    // 돌지 않는 능력이나 OnEnd에서 부른 것은 끝날 시작이 없다.
+    bool HasEnded() const noexcept {
+        return wasActive_ && !(instance_->IsActive() && instance_->run == run_);
+    }
+
+private:
+    SharedPtr<const detail::AbilityInstance> instance_;
+    uint64 run_;
+    bool wasActive_;
+};
+
+// caller는 능력이 부른 것이 아니면 null이다.
+Result<uint32> ApplyToTargets(World& world, const AbilityTargetData& data,
+                              const AbilityEffectSpec& spec, Array<AbilityEffectHandle>* attached,
+                              const CallerRun* caller) noexcept {
+    using Applied = Result<uint32>;
+    if (detail::AttributeSolver::IsSolving()) {
+        return Applied::Failure(ErrorCode::Busy);
+    }
+
+    Array<EffectTarget> targets(world.Objects().ObjectAllocator());
     if (auto collected = CollectTargets(data, targets); !collected) {
         return Applied::Failure(collected.Error());
     }
@@ -81,14 +99,18 @@ AbilitySystemComponent::ApplyEffectToTargets(const AbilityTargetData& data,
     AbilityEffectContext& context = working.Value().Context();
     const bool keepsHit = context.hit.HasValue();
     const bool keepsOrigin = context.origin.HasValue();
-    World& world = GetWorld();
     uint32 applied = 0;
     ErrorCode first = ErrorCode::None;
     const auto note = [&](ErrorCode error) noexcept {
         first = first == ErrorCode::None ? error : first;
     };
-    // 적용이 부른 게임 코드가 이 컴포넌트를 World에서 뺄 수 있다. 아래에서는 this를 쓰지 않는다.
+    // 적용이 부른 게임 코드가 쓰는 쪽을 World에서 뺄 수 있다. 아래에서는 world만 쓴다.
     for (const EffectTarget& target : targets) {
+        // 끝난 시작이 붙인 효과는 떼 줄 사람이 없다.
+        if (caller != nullptr && caller->HasEnded()) {
+            break;
+        }
+
         const ObjectHandle found = FindAbilitySystem(world, target.actor);
         if (found.IsNull()) {
             continue;
@@ -104,11 +126,18 @@ AbilitySystemComponent::ApplyEffectToTargets(const AbilityTargetData& data,
 
         const SharedPtr<detail::AbilitySystemState> state =
             detail::AbilitySystemAccess::StateOf(world, found);
+        if (!state) {
+            continue;
+        }
+
         const auto result =
-            state ? state->Effects().Apply(detail::EffectSpecAccess::State(working.Value()))
-                  : Result<AbilityEffectApplied>::Failure(ErrorCode::NotReady);
+            state->Effects().Apply(detail::EffectSpecAccess::State(working.Value()));
         if (!result) {
-            note(result.Error());
+            // NotReady는 적용하는 도중에 대상이 World를 떠난 것이다. 사라진 Actor와 같다.
+            if (result.Error() != ErrorCode::NotReady) {
+                note(result.Error());
+            }
+
             continue;
         }
 
@@ -125,11 +154,25 @@ AbilitySystemComponent::ApplyEffectToTargets(const AbilityTargetData& data,
     return first == ErrorCode::None ? Applied::Success(applied) : Applied::Failure(first);
 }
 
+} // namespace
+
+Result<uint32>
+AbilitySystemComponent::ApplyEffectToTargets(const AbilityTargetData& data,
+                                             const AbilityEffectSpec& spec,
+                                             Array<AbilityEffectHandle>* attached) noexcept {
+    return state_ ? ApplyToTargets(GetWorld(), data, spec, attached, nullptr)
+                  : Result<uint32>::Failure(ErrorCode::NotReady);
+}
+
 Result<uint32> Ability::ApplyEffectToTargets(const AbilityTargetData& data, Name effect,
                                              Array<AbilityEffectHandle>* attached) noexcept {
     const auto spec = MakeEffectSpec(effect);
-    return spec ? AbilitySystem()->ApplyEffectToTargets(data, spec.Value(), attached)
-                : Result<uint32>::Failure(spec.Error());
+    if (!spec) {
+        return Result<uint32>::Failure(spec.Error());
+    }
+
+    const CallerRun caller(instance_->SharedFromThis());
+    return ApplyToTargets(AbilitySystem()->GetWorld(), data, spec.Value(), attached, &caller);
 }
 
 Result<AbilityTargetData> Ability::FilterTargets(const AbilityTargetData& data,

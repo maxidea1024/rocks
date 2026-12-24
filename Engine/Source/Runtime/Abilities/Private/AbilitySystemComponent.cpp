@@ -719,6 +719,12 @@ Optional<float> AbilitySystemComponent::AbilityLevel(const AbilityHandle& abilit
     return grant != nullptr ? Optional<float>(grant->level) : Optional<float>{};
 }
 
+AbilityEffectHandle
+AbilitySystemComponent::AbilityGrantingEffect(const AbilityHandle& ability) const noexcept {
+    const detail::AbilityGrant* const grant = FindGrant(ability);
+    return grant != nullptr ? grant->effect : AbilityEffectHandle{};
+}
+
 const AbilityDefinitionTemplate*
 AbilitySystemComponent::AbilityData(const AbilityHandle& ability) const noexcept {
     const detail::AbilityGrant* const grant = FindGrant(ability);

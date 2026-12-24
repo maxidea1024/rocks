@@ -12,6 +12,10 @@
 #include <Abilities/AbilityTargetLocation.h>
 #include <Abilities/AttributeInitial.generated.h>
 #include <Abilities/AttributeInitial.h>
+#include <Abilities/EffectAssetTags.generated.h>
+#include <Abilities/EffectAssetTags.h>
+#include <Abilities/EffectImmunity.generated.h>
+#include <Abilities/EffectImmunity.h>
 #include <Abilities/EffectTagConditions.generated.h>
 #include <Abilities/EffectTagConditions.h>
 #include <Abilities/FilterAbilityTargets.h>
@@ -309,28 +313,60 @@ TEST(AbilityTargets_SurviveWhatTheyCause) {
     CHECK(scene.Health() == 90.0f && scene.HealthOf(last) == 90.0f);
 }
 
-// 고르다 실패하면 아무도 받지 않는다. 적용하다 실패하면 나머지는 받고 처음 오류를 돌려준다.
+// 적용하는 도중에 떠난 대상은 사라진 Actor와 같다. 오류가 아니고 나머지는 받는다.
+TEST(AbilityTargets_SkipWhoLeavesWhileReceiving) {
+    TargetScene scene;
+    const ObjectHandle last = scene.Victim();
+    REQUIRE(scene.world.Frame());
+    const ObjectHandle shield = scene.assets.Effect();
+    (void)scene.MakeInfinite(shield);
+    EffectImmunity& immunity = scene.assets.AddRule<EffectImmunity>(shield);
+    scene.assets.AddTag(scene.assets.AddQuery(immunity.queries).assetTags.required, "Team");
+    CHECK(scene.Apply(scene.SpecOf(shield, scene.source)).outcome ==
+          AbilityEffectOutcome::Attached);
+    scene.assets.AddTag(scene.assets.AddRule<EffectAssetTags>(scene.effect).tags, "Team");
+    const AbilityWatchHandle watch =
+        scene.Watch(scene.target, [&](const AbilityEffectEvent& event) noexcept {
+            if (event.kind == AbilityEffectEventKind::Blocked) {
+                scene.LeaveNow();
+            }
+        });
+    AbilityTargetData data(*scene.world.world);
+    AddActors(data, {scene.targetActor, last});
+    const auto applied = scene.Source().ApplyEffectToTargets(data, scene.Spec());
+    CHECK(applied && applied.Value() == 1 && scene.HealthOf(last) == 90.0f);
+}
+
+// 고르다 실패하면 아무도 받지 않는다. 적용하다 실패하면 나머지는 받고 처음 오류를 돌려준다. 붙은
+// 것은 오류여도 적혀 있다.
 TEST(AbilityTargets_ReportFailures) {
     TargetScene scene;
+    scene.MakeInfinite(scene.effect);
     const ObjectHandle other = scene.Victim();
     REQUIRE(scene.world.Frame());
     AbilityTargetData data(*scene.world.world);
     AddActors(data, {scene.targetActor, other});
     const AbilityEffectSpec spec = scene.Spec();
-    float health = scene.Health();
-    float otherHealth = scene.HealthOf(other);
+    const float health = scene.Health();
+    const float otherHealth = scene.HealthOf(other);
+    Array<AbilityEffectHandle> attached(scene.world.system);
     bool finished = false;
     bool sawNone = false;
     bool sawOne = false;
     for (uint32 attempt = 1; !finished; ++attempt) {
         scene.world.memory.FailOnAttempt(attempt);
-        const auto applied = scene.Source().ApplyEffectToTargets(data, spec);
+        const auto applied = scene.Source().ApplyEffectToTargets(data, spec, &attached);
         finished = scene.world.memory.Attempts() < attempt;
         scene.world.memory.DisableFailure();
         const bool hurt = scene.Health() != health;
         const bool otherHurt = scene.HealthOf(other) != otherHealth;
-        health = scene.Health();
-        otherHealth = scene.HealthOf(other);
+        CHECK(attached.Size() == (hurt ? 1u : 0u) + (otherHurt ? 1u : 0u));
+        for (const AbilityEffectHandle& effect : attached) {
+            CHECK(scene.world.Abilities(effect.component).RemoveEffect(effect));
+        }
+
+        attached.Clear();
+        REQUIRE(scene.Health() == health && scene.HealthOf(other) == otherHealth);
         if (applied) {
             CHECK(applied.Value() == 2 && hurt && otherHurt);
             continue;
@@ -426,6 +462,112 @@ TEST(AbilityTargets_FilterKeepsPlaces) {
     CHECK(places.Find<AttributeInitial>(1)->value == 7.0f);
     filter.reversed = true;
     CHECK(scene.Filtered(data, filter).Size() == 4);
+}
+
+// 거르다가 어느 할당이 실패해도 반쪽 목록을 주지 않는다.
+TEST(AbilityTargets_FilterReportsFailedAllocations) {
+    TargetScene scene;
+    AbilityTargetData data(*scene.world.world);
+    AddActors(data, {scene.targetActor, scene.sourceActor, scene.targetActor});
+    AddHit(data, HitOn(scene.sourceActor));
+    REQUIRE(data.AddLocation(Vec3d{}, Vec3d{}));
+    AbilityTargetFilter filter;
+    filter.unique = true;
+    bool finished = false;
+    uint32 failures = 0;
+    for (uint32 attempt = 1; !finished; ++attempt) {
+        scene.world.memory.FailOnAttempt(attempt);
+        const auto filtered = FilterAbilityTargets(*scene.world.world, data, filter, {});
+        finished = scene.world.memory.Attempts() < attempt;
+        scene.world.memory.DisableFailure();
+        REQUIRE(finished || filtered.Error() == ErrorCode::OutOfMemory);
+        failures += finished ? 0u : 1u;
+        CHECK(!finished || (filtered && filtered.Value().Size() == 2));
+    }
+
+    CHECK(failures >= 4 && data.Size() == 3);
+}
+
+// 적용을 부른 시작이 끝나면 남은 대상은 받지 않는다. 곧바로 다시 시작해도 그렇다. 돌지 않는 능력이
+// 부르면 모두 받는다.
+TEST(AbilityTargets_StopWhenTheRunEnds) {
+    for (const bool startsAgain : {false, true}) {
+        AbilityListScene scene;
+        const ObjectHandle definition = scene.Definition();
+        const ObjectHandle slow = scene.assets.Effect();
+        scene.assets.Edit(slow).durationPolicy = EffectDurationPolicy::Infinite;
+        scene.assets.AddEffect(definition, "Slow", slow);
+        const AbilityHandle ability = scene.Give(definition);
+        const ObjectHandle first = scene.world.Spawn();
+        const ObjectHandle second = scene.world.Spawn();
+        const ObjectHandle hit = scene.world.Give(first);
+        (void)scene.world.Give(second);
+        REQUIRE(scene.world.Frame());
+        AbilityTargetData data(*scene.world.world);
+        AddActors(data, {first, second});
+        bool ends = true;
+        auto watcher = AbilitySystemComponent::EffectWatcher::TryCreate(
+            scene.world.system, [&](const AbilityEffectEvent& event) noexcept {
+                if (ends && event.kind == AbilityEffectEventKind::Applied) {
+                    CHECK(scene.Object(ability).End());
+                    CHECK(!startsAgain || scene.Started(ability));
+                }
+            });
+        REQUIRE(watcher);
+        const auto watch = scene.world.Abilities(hit).WatchEffects(Move(watcher.Value()));
+        REQUIRE(watch && scene.Started(ability));
+
+        const Name name = scene.assets.Text("Slow");
+        Array<AbilityEffectHandle> attached(scene.world.system);
+        auto applied = scene.Object(ability).ApplyEffectToTargets(data, name, &attached);
+        REQUIRE(applied && applied.Value() == 1 && attached.Size() == 1);
+        CHECK(attached[0].component == hit);
+        CHECK(scene.Abilities().IsAbilityActive(ability) == startsAgain);
+
+        ends = false;
+        if (startsAgain) {
+            REQUIRE(scene.Object(ability).End());
+        }
+
+        applied = scene.Object(ability).ApplyEffectToTargets(data, name, &attached);
+        CHECK(applied && applied.Value() == 2 && attached.Size() == 3);
+    }
+}
+
+// 미룬 시작의 이벤트도 대상을 싣는다. 보낸 쪽의 목록은 사라져도 된다.
+TEST(AbilityTargets_TravelWithADeferredStart) {
+    AbilityListScene scene;
+    const ObjectHandle definition = scene.Definition();
+    scene.Edit(definition).retrigger = true;
+    const AbilityHandle ability = scene.Give(definition);
+    const ObjectHandle victim = scene.world.Spawn();
+    uint32 activations = 0;
+    bool carried = false;
+    auto heard = decltype(scene.probe.onContext)::TryCreate(
+        scene.world.system,
+        [&](TestAbilityCall call, const AbilityActivationContext& context) noexcept {
+            if (call != TestAbilityCall::Activate) {
+                return;
+            }
+
+            ++activations;
+            if (activations == 2) {
+                carried = context.event != nullptr && context.event->targetData.HasValue() &&
+                          Holds(context.event->targetData.Value(), {victim});
+                return;
+            }
+
+            AbilityEventData event;
+            event.tag = scene.world.Tag("Event.Hit");
+            event.targetData.Emplace(*scene.world.world);
+            AddActors(event.targetData.Value(), {victim});
+            const auto asked = scene.Abilities().TryActivate(ability, event);
+            CHECK(asked && asked.Value().outcome == AbilityActivationOutcome::Deferred);
+        });
+    REQUIRE(heard);
+    scene.probe.onContext = Move(heard.Value());
+    CHECK(scene.Started(ability) && activations == 2 && carried);
+    scene.probe.onContext.Reset();
 }
 
 // 이벤트에 실린 대상을 능력이 이름으로 쓴다. 자신은 몸 Actor다.

@@ -45,7 +45,12 @@ Result<AbilityEffectSpec> AbilityList::MakeSpec(const AbilityGrant& grant, uint3
         return spec;
     }
 
-    auto added = EffectSpecAccess::State(spec.Value()).AddSourceTags(grant.tags);
+    EffectSpecState& state = EffectSpecAccess::State(spec.Value());
+    auto added = state.AddCallerValues(grant.callerValues.View());
+    if (added) {
+        added = state.AddSourceTags(grant.tags);
+    }
+
     return added ? Move(spec) : Result<AbilityEffectSpec>::Failure(added.Error());
 }
 

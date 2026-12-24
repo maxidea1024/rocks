@@ -37,6 +37,7 @@ struct TagCountChange;
 namespace detail {
 
 class AbilitySystemState;
+struct AttachedAbilities;
 class EffectSpecState;
 
 // 컴포넌트가 받은 능력들과 도는 능력이다(Docs/Design/Abilities 6장).
@@ -75,6 +76,16 @@ public:
     // 오류: NotReady, 없는 번호면 NotFound, 계산 안이면 Busy, CapacityExceeded, 할당 실패.
     Result<void> Remove(uint64 serial, AbilityRemoval how) noexcept;
 
+    // --- 효과가 주는 능력(5.9절) ---
+
+    // spec이 붙은 효과 effect의 abilities를 준다. 이미 주어 남아 있는 것은 다시 주지 않는다. 주지
+    // 못한 것은 Error를 남기고 넘어간다. 게임 코드를 부르므로 그 뒤에는 spec이 바뀌었을 수 있다.
+    void GiveFrom(const EffectSpecState& spec, const AbilityEffectHandle& effect,
+                  AttachedAbilities& abilities) noexcept;
+
+    // 준 것을 항목의 removal대로 거둔다. 실패하지 않는다. 거둔 것이 없으면 아무 일도 하지 않는다.
+    void TakeFrom(AttachedAbilities& abilities) noexcept;
+
     // 컴포넌트가 시작했다. 이때부터 스스로 시작하는 능력과 태그를 듣는 능력을 시작시킨다.
     void Begin() noexcept;
 
@@ -106,6 +117,8 @@ public:
     void OnTagDropped(const TagCountChange& change) noexcept;
     // 적어 둔 능력을 지금 태그에 맞춘다. 반환: 적어 둔 것이 있었는지다.
     bool ReviewDroppedTags() noexcept;
+    // 적어 두고 아직 맞추지 않은 능력이 있는지다.
+    bool HasDroppedTags() const noexcept;
 
     // 지금 시작하면 될지를 본다. 시작하지도 알리지도 않는다. 반환: 막는 까닭이다. 오류는
     // Activate와 같다.
@@ -150,6 +163,12 @@ public:
     Result<void> Block(const tags::TagIdSet& tags) noexcept;
     // 반환: 막은 적이 없어 풀지 못한 태그의 수다.
     Result<uint32> Unblock(const tags::TagIdSet& tags) noexcept;
+
+    // 효과가 태그를 막고 푼다(5.9절). 모두 막거나 하나도 막지 않는다. 오류: 태그 사전이 없으면
+    // Unsupported, Overflow, 할당 실패.
+    Result<void> BlockFromEffect(const tags::TagIdSet& tags) noexcept;
+    // BlockFromEffect로 막은 것만 넘긴다.
+    void UnblockFromEffect(const tags::TagIdSet& tags) noexcept;
 
     // tags 가운데 하나라도 막혔는지다.
     bool IsBlocked(const tags::TagIdSet& tags) const noexcept;
@@ -216,6 +235,14 @@ private:
     AbilityHandle HandleOf(const AbilityGrant& grant) const noexcept;
     void Notify(AbilityEvent event, const AbilityGrant& grant) noexcept;
     void ReportGrant(const AbilityGrant& grant, const char* problem) const noexcept;
+
+    // 받을 능력을 만든다. 사본은 부른 쪽이 넣는다. 오류는 Give와 같다.
+    Result<SharedPtr<AbilityGrant>> MakeGrant(AssetId asset, float level,
+                                              const AbilityGrantOptions& options) noexcept;
+    // 번호를 주고 목록에 넣는다. 반환: 번호. 오류: CapacityExceeded, 할당 실패.
+    Result<uint64> QueueGrant(SharedPtr<AbilityGrant>&& grant) noexcept;
+    // 받은 능력이고 빼기로 하지도 않았는지다.
+    bool IsStaying(uint64 serial) const noexcept;
 
     Result<void> Queue(Change&& change) noexcept;
     void RunChanges() noexcept;

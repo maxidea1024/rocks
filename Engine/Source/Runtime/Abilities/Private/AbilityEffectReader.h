@@ -25,9 +25,13 @@ class AbilityEffect;
 class AttributeMagnitude;
 class CalculatedMagnitude;
 class CallerMagnitude;
+class EffectAbilityGrant;
+class EffectBlockAbilities;
+class EffectCancelAbilities;
 class EffectDataReader;
 class EffectExecutionEntry;
 class EffectAdditional;
+class EffectGrantAbilities;
 class EffectImmunity;
 class EffectLink;
 class EffectRemoveOther;
@@ -55,7 +59,8 @@ public:
                         const tags::TagDictionary& dictionary, Allocator& allocator,
                         Array<AbilityEffectIssue>& issues) noexcept
         : assets_(assets), access_(access), dictionary_(dictionary), allocator_(allocator),
-          issues_(issues), firstIssue_(issues.Size()), linked_(allocator) {
+          issues_(issues), firstIssue_(issues.Size()), linked_(allocator),
+          linkedAbilities_(allocator) {
     }
 
     // effect를 out에 읽는다. 한 번만 부른다. name은 채우지 않는다. out이 다른 효과를 가리키는
@@ -66,6 +71,11 @@ public:
     // 읽은 효과가 가리키는 다른 효과의 객체다. 겹칠 수 있다.
     Span<const ObjectHandle> Linked() const noexcept {
         return linked_.View();
+    }
+
+    // 읽은 효과가 주는 능력 정의의 객체다. out의 능력 번호는 이 안의 자리다.
+    Span<const ObjectHandle> LinkedAbilities() const noexcept {
+        return linkedAbilities_.View();
     }
 
 private:
@@ -131,6 +141,14 @@ private:
                                  AbilityEffectTemplate& out) noexcept;
     Result<void> ReadAdditional(const EffectAdditional& source,
                                 AbilityEffectTemplate& out) noexcept;
+    Result<void> ReadGrantAbilities(const EffectGrantAbilities& source,
+                                    AbilityEffectTemplate& out) noexcept;
+    Result<void> ReadGrantedAbility(const EffectAbilityGrant& source,
+                                    AbilityEffectTemplate& out) noexcept;
+    Result<void> ReadBlockAbilities(const EffectBlockAbilities& source,
+                                    AbilityEffectTemplate& out) noexcept;
+    Result<void> ReadCancelAbilities(const EffectCancelAbilities& source,
+                                     AbilityEffectTemplate& out) noexcept;
     // always면 조건 없이 거는 항목이다. 그런 항목이 자기 자신을 가리키면 잘못이다.
     Result<void> ReadLink(ObjectHandle handle, bool always, const AbilityEffectTemplate& effect,
                           Array<EffectLinkTemplate>& out) noexcept;
@@ -182,6 +200,7 @@ private:
     // 읽는 효과다.
     ObjectHandle self_{};
     Array<ObjectHandle> linked_;
+    Array<ObjectHandle> linkedAbilities_;
     // 다음 항목에 줄 EffectLinkTemplate::number다.
     uint32 nextLink_ = 0;
 };

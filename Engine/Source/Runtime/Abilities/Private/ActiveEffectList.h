@@ -13,6 +13,7 @@
 #include <Abilities/AbilityEffectRemoval.h>
 #include <Abilities/AttributeKey.h>
 #include <Abilities/AttributeOp.h>
+#include <Abilities/EffectCancelWhen.h>
 #include <Abilities/EffectExecutionTemplate.h>
 #include <Abilities/EffectLinkTemplate.h>
 #include <Base/NumericLimits.h>
@@ -322,6 +323,11 @@ private:
     Result<void> ChangeInhibition(ActiveEffect& effect, Inhibition cause, bool inhibited) noexcept;
     // 억제가 마지막으로 알린 것과 다르면 규칙과 감시자에게 알린다.
     void TellInhibition(ActiveEffect& effect) noexcept;
+    // 효과가 주는 능력을 지금 상태에 맞춘다(5.9절). 붙어 있고 억제되지 않았으면 주고, 아니면
+    // 거둔다. 게임 코드를 부른다.
+    void SyncAbilities(ActiveEffect& effect) noexcept;
+    // spec이 when에 취소하는 능력을 취소한다.
+    void CancelAbilities(const EffectSpecState& spec, EffectCancelWhen when) noexcept;
     Result<void> GiveBack(ActiveEffect& effect) noexcept;
     void ReviewEffect(ActiveEffect& effect) noexcept;
     void RunPeriod(ActiveEffect& effect) noexcept;

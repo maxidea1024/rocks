@@ -16,8 +16,8 @@ class World;
 // requiredClass를 정했으면 맞지 않는 것으로 본다. AbilityTargetLocation과 게임이 만든 항목은 그대로
 // 담는다.
 //
-// 오류: requiredClass가 등록되지 않은 클래스면 NotFound, 베낄 수 없는 항목이 있으면 Unsupported,
-// 할당 실패.
+// 오류: requiredClass가 등록되지 않은 클래스면 NotFound, Actor의 클래스가 아니면 InvalidArgument,
+// 베낄 수 없는 항목이 있으면 Unsupported, 할당 실패.
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_ABILITIES_API Result<AbilityTargetData>

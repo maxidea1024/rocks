@@ -15,6 +15,9 @@ namespace {
 // 이번 보기에서는 더 풀지 않을 효과의 ActiveEffect::flips다. 까닭은 이미 알렸다.
 constexpr uint32 StaysInhibited = NumericLimits<uint32>::Max();
 
+// 받은 능력의 번호는 1부터다.
+constexpr uint64 NoAbility = 0;
+
 void ReportNotGivenBack(const ActiveEffect& effect, ErrorCode error) noexcept {
     Log::Error(LogAbilities, "Ability Effect ({Asset}) stays inhibited: {Error}",
                effect.Spec().Effect().name, ErrorCodeName(error));
@@ -157,6 +160,7 @@ Result<void> ActiveEffectList::ChangeInhibition(ActiveEffect& effect, Inhibition
     }
 
     Settle();
+    SyncAbilities(effect);
     TellInhibition(effect);
     if (executes && !effect.removed && !effect.IsInhibited()) {
         ExecutePeriodic(effect);
@@ -181,6 +185,41 @@ void ActiveEffectList::TellInhibition(ActiveEffect& effect) noexcept {
     if (effect.announced && effect.reportedInhibited != effect.IsInhibited()) {
         effect.reportedInhibited = effect.IsInhibited();
         Raise(AbilityEffectEventKind::InhibitionChanged, effect);
+    }
+}
+
+// --- 능력 ---
+
+void ActiveEffectList::SyncAbilities(ActiveEffect& effect) noexcept {
+    if (!effect.abilities) {
+        return;
+    }
+
+    if (effect.removed || effect.IsInhibited()) {
+        owner_.Abilities().TakeFrom(*effect.abilities);
+    } else {
+        owner_.Abilities().GiveFrom(effect.Spec(), HandleOf(effect), *effect.abilities);
+    }
+}
+
+void ActiveEffectList::CancelAbilities(const EffectSpecState& spec,
+                                       EffectCancelWhen when) noexcept {
+    const AbilityEffectTemplate& data = spec.Effect();
+    const auto filterOf = [](const tags::TagIdSet& tags) noexcept {
+        return tags.IsEmpty() ? nullptr : &tags;
+    };
+    const tags::TagIdSet* const with = filterOf(data.cancelWith);
+    const tags::TagIdSet* const without = filterOf(data.cancelWithout);
+    if (data.cancelWhen != when || (with == nullptr && without == nullptr)) {
+        return;
+    }
+
+    const auto cancelled = owner_.Abilities().CancelMatching(with, without, NoAbility);
+    // 능력을 받을 수 없는 컴포넌트에는 취소할 것도 없다.
+    if (!cancelled && cancelled.Error() != ErrorCode::NotReady &&
+        cancelled.Error() != ErrorCode::Unsupported) {
+        Log::Error(LogAbilities, "Ability Effect ({Asset}) could not cancel abilities: {Error}",
+                   data.name, ErrorCodeName(cancelled.Error()));
     }
 }
 

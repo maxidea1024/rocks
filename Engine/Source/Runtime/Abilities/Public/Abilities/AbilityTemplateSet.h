@@ -10,7 +10,6 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
-#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
@@ -24,19 +23,20 @@ namespace tags {
 class TagDictionary;
 } // namespace tags
 
-// 에셋 하나와 거기서 닿는 효과 모두의 실행 사본이다(Docs/Design/Abilities 3.4절). 에셋은 효과나
-// 태그 효과 테이블(5.7절), 능력 정의(6.1절)다. 효과끼리는 이 안의 번호로 가리키므로 서로를 가리켜도
+// 에셋 하나와 거기서 닿는 효과와 능력 모두의 실행 사본이다(Docs/Design/Abilities 3.4절). 에셋은
+// 효과나 태그 효과 테이블(5.7절), 능력 정의(6.1절)다. 이 안의 번호로 가리키므로 서로를 가리켜도
 // 된다. 에셋을 가리키지 않아 만든 뒤에는 에셋을 놓아도 된다. 태그는 만들 때 준 사전의 번호라 그
 // 사전보다 오래 살지 못한다.
 //
 // 스레드: 불변이라 어느 스레드에서도 읽는다.
 class ROCKS_ABILITIES_API AbilityTemplateSet {
 public:
-    // 효과 에셋으로 만든 사본에서 그 효과의 번호다. 다른 에셋으로 만든 사본에는 뿌리가 없다.
+    // 효과 에셋으로 만든 사본에서는 그 효과의, 능력 정의로 만든 사본에서는 그 능력의 번호다.
     static constexpr uint32 Root = 0;
 
     AbilityTemplateSet(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
-        : dictionary_(&dictionary), effects_(allocator), tagEffects_(allocator) {
+        : dictionary_(&dictionary), effects_(allocator), abilities_(allocator),
+          tagEffects_(allocator) {
     }
 
     AbilityTemplateSet(const AbilityTemplateSet&) = delete;
@@ -56,9 +56,19 @@ public:
         return tagEffects_.View();
     }
 
-    // 능력 정의다. 다른 에셋으로 만든 사본이면 null이다. 이 사본만큼 산다.
+    // 뿌리의 능력 정의다. 다른 에셋으로 만든 사본이면 null이다. 이 사본만큼 산다.
     const AbilityDefinitionTemplate* Ability() const noexcept {
-        return ability_.HasValue() ? &ability_.Value() : nullptr;
+        return rootsAbility_ ? &abilities_[Root] : nullptr;
+    }
+
+    // 뿌리에서 닿는 능력 모두다. 효과가 주는 능력도 든다(5.9절).
+    Span<const AbilityDefinitionTemplate> Abilities() const noexcept {
+        return abilities_.View();
+    }
+
+    // 번호 index의 능력이다. 범위 안이어야 한다(아니면 Fatal).
+    const AbilityDefinitionTemplate& Ability(uint32 index) const noexcept {
+        return abilities_[index];
     }
 
     // 태그 번호의 사전이다. 다른 사전을 쓰는 컴포넌트에는 적용할 수 없다.
@@ -71,11 +81,12 @@ private:
 
     const tags::TagDictionary* dictionary_;
     Array<AbilityEffectTemplate> effects_;
+    Array<AbilityDefinitionTemplate> abilities_;
     Array<TagEffectTemplate> tagEffects_;
-    Optional<AbilityDefinitionTemplate> ability_;
+    bool rootsAbility_ = false;
 };
 
-// 효과 에셋 effect의 실행 사본을 만든다. 닿는 효과의 잘못까지 모두 Error로 알린 뒤
+// 효과 에셋 effect의 실행 사본을 만든다. 닿는 효과와 능력의 잘못까지 모두 Error로 알린 뒤
 // InvalidArgument다. 틀린 줄만 빼고 만들지 않는다. dictionary와 allocator는 사본보다 오래 살아야
 // 한다. 붙은 효과가 사본을 쥐므로 World가 끝날 때까지라고 보면 된다. 오류:
 // 위와 에셋을 읽지 못함, 할당 실패.
@@ -90,8 +101,8 @@ BuildAbilityTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& acces
                         Allocator& allocator) noexcept;
 
 // 효과 하나의 잘못을 모두 out 끝에 더한다. 늘지 않으면 맞는 효과다. out에 이미 있던 것은 그대로
-// 둔다. 이 효과가 가리키는 다른 효과의 잘못은 보지 않는다. 로그를 남기지 않는다. 오류: 에셋을 읽지
-// 못함, 할당 실패.
+// 둔다. 이 효과가 가리키는 다른 효과나 능력의 잘못은 보지 않는다. 로그를 남기지 않는다. 오류:
+// 에셋을 읽지 못함, 할당 실패.
 //
 // 사용 예(쿠킹 검사):
 //   Array<AbilityEffectIssue> issues(allocator);
