@@ -352,6 +352,18 @@ TEST(NodeGraph_PinValueWriterRecordAndExcept) {
     CHECK(changedReader.Value().ReadText("pin").Value() == "B");
     CHECK(changedReader.Value().OpenStruct("value", valueSchema));
 
+    // 새 값을 먼저 쓰고 나머지를 옮겨도 같다.
+    NodePropertyWriter first(env.allocator, entrySchema);
+    REQUIRE(first.WriteText("pin", "B"));
+    REQUIRE(first.CopyFieldsExcept(reader.Value(), renamed));
+    auto firstBytes = first.Finish();
+    REQUIRE(firstBytes);
+    CHECK(SameBytes(firstBytes.Value(), changedBytes.Value()));
+    // 빼지 않은 필드를 이미 썼으면 겹친다.
+    NodePropertyWriter twice(env.allocator, entrySchema);
+    REQUIRE(twice.WriteText("pin", "B"));
+    CHECK(twice.CopyFieldsExcept(reader.Value(), {}).Error() == ErrorCode::AlreadyExists);
+
     const StringView unknown[] = {"missing"};
     NodePropertyWriter refused(env.allocator, entrySchema);
     CHECK(refused.CopyFieldsExcept(reader.Value(), unknown).Error() == ErrorCode::NotFound);

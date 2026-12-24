@@ -758,9 +758,10 @@ TEST(GraphNodeEditing_RejectedEditReverts) {
     REQUIRE(scene.editing->Show(SampleMain, nodes));
     uint32 rejected = 0;
     CommandIssue issue = CommandIssue::None;
+    StringView expected = NodeTitle;
     scene.editing->SetOnRejected(GraphNodeEditing::RejectedHandler::CreateLambda(
-        [&rejected, &issue](StringView title, const CommandResult& result) noexcept {
-            CHECK(title == NodeTitle);
+        [&rejected, &issue, &expected](StringView title, const CommandResult& result) noexcept {
+            CHECK(title == expected);
             issue = result.issue;
             ++rejected;
         }));
@@ -780,13 +781,15 @@ TEST(GraphNodeEditing_RejectedEditReverts) {
     REQUIRE(scene.SetLevel(scene.editing->Targets(), EditedLevel).IsSuccess());
     CHECK(scene.Stored(EditNodeA).level == EditedLevel && rejected == 1);
 
+    // 문서에 쓸 수 없는 편집도 되돌아가고 통지가 온다.
     const uint32 undoCount = static_cast<uint32>(scene.scene.History().UndoCount());
+    expected = "Set Struct";
     REQUIRE(scene.editing->Commands()
                 .SetInstancedType(scene.Header(), scene.editing->Targets(),
                                   NodePath("properties").View(),
                                   GeneratedType<EditableNodeWeight>::Id())
                 .IsSuccess());
-    CHECK(scene.scene.History().UndoCount() == undoCount);
+    CHECK(scene.scene.History().UndoCount() == undoCount && rejected == 2);
     scene.editing->Flush();
     CHECK(scene.ProxyLevel(0) == EditedLevel);
 
@@ -818,6 +821,10 @@ TEST(GraphNodeEditing_PropertyChangeHandler) {
     };
     REQUIRE(wired());
 
+    // 되돌리기의 기준이다.
+    const Array<uint8> defaults = scene.Record(DefaultLevel);
+    scene.scene.nodes.schema.newNodeStruct = GeneratedType<EditableNodeProperties>::Id();
+    scene.scene.nodes.schema.newNodeProperties = defaults.View();
     const Guid nodes[] = {EditNodeA};
     REQUIRE(scene.editing->Show(SampleMain, nodes));
     struct Handler {

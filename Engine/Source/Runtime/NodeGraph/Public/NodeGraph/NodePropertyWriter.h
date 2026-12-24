@@ -94,9 +94,9 @@ public:
     // 않는다. 오류: source의 schema가 다르면 TypeMismatch, 저장된 판이 지금 판이 아니면
     // Unsupported.
     Result<void> CopyField(StringView field, NodePropertyReader& source) noexcept;
-    // except에 없는 모든 필드를 CopyField로 옮긴다. 필드 몇 개만 바꾼 Record를 만들 때 쓴다. 오류:
-    // except에 schema에 없는 이름이 있으면 NotFound, 그 밖은 CopyField와 같다. 실패하면 앞의
-    // 필드들은 이미 담겨 있다.
+    // except에 없는 모든 필드를 CopyField로 옮긴다. 필드 몇 개만 바꾼 Record를 만들 때 쓴다.
+    // except의 필드는 앞에서 이미 썼어도, 뒤에서 써도 된다. 오류: except에 schema에 없는 이름이
+    // 있으면 NotFound, 그 밖은 CopyField와 같다. 실패하면 앞의 필드들은 이미 담겨 있다.
     //
     // 사용 예:
     //   const StringView changed[] = {"samplerType"};

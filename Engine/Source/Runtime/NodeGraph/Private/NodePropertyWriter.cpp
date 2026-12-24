@@ -367,8 +367,9 @@ Result<void> NodePropertyWriter::WriteRecord(StringView field, const TypeSchema&
 
 Result<void> NodePropertyWriter::CopyFieldsExcept(NodePropertyReader& source,
                                                   Span<const StringView> except) noexcept {
+    // 뺄 필드는 새 값을 이미 썼을 수 있다. 이름만 본다.
     for (const StringView name : except) {
-        if (auto known = Prepare(name); !known) {
+        if (auto known = Prepare(name); !known && known.Error() != ErrorCode::AlreadyExists) {
             return Result<void>::Failure(known.Error());
         }
     }
