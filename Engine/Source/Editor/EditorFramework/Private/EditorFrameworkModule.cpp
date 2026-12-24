@@ -92,6 +92,8 @@
 #include <EditorBackend/Tryout/TryoutPlaySettings.h>
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.generated.h>
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.h>
+#include <EditorBackend/Tryout/TryoutPreferences.generated.h>
+#include <EditorBackend/Tryout/TryoutPreferences.h>
 #include <EditorBackend/WorldEditing/EditorWorldAssetNotices.h>
 #include <EditorFramework/SourceCode/SourceCodeAccess.h>
 #include <ScriptLevelHooks/ScriptAssetIndexLookup.h>
@@ -349,8 +351,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                  .configuration = args.buildConfiguration};
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
                        assets.Session().Layout(), &assetSource,
-                       {args.bootTryoutSettings, args.bootTryoutState}, tryoutScripts,
+                       {args.bootTryoutSettings, args.bootTryoutState}, extensions, tryoutScripts,
                        args.previewTextService);
+    // 기능 모듈이 도는 세션에 닿는 길이다. 확장을 놓으면 이것으로 세션을 먼저 끝낸다.
+    extensions.AttachTryout(&tryout);
+    ROCKS_ON_SCOPE_EXIT {
+        extensions.AttachTryout(nullptr);
+    };
     if (auto initialized = tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
         !initialized) {
         Log::Error(LogEditorFramework, "The Tryout commands could not be made ({Error})",
@@ -568,6 +575,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                    {.worlds = &previewWorlds,
                                     .scenes = &scenes,
                                     .textures = &textures,
+                                    .renderer = &renderer,
                                     .commands = &commands,
                                     .menus = &menus,
                                     .settings = args.settings});
@@ -1887,7 +1895,12 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
     }
 
     // 지역·언어(에디터 UI 언어·게임 미리보기 언어 — Localization 8.4절 LZ3f3·LZ5e2·LZ5e5a2)다.
-    return RegisterPreviewCultureSetting(context);
+    if (auto registered = RegisterPreviewCultureSetting(context); !registered) {
+        return registered;
+    }
+
+    // Tryout 사용자 설정(Docs/Design/AudioSystem 3.60c.3절)이다.
+    return context.RegisterSettings<TryoutPreferences>();
 }
 
 Result<void> EditorFrameworkModule::Startup(ModuleStartContext&) noexcept {

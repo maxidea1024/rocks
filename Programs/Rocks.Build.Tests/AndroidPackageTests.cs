@@ -19,9 +19,17 @@ internal static class AndroidPackageTests
                 .ToArray()
         };
 
+        NativeBuildRequest WithJava(NativeBuildRequest input, string directory) => input with
+        {
+            Modules = input.Modules.Select(candidate => candidate.Name == "Engine" ? candidate with { AndroidJavaDirectory = directory } : candidate)
+                .ToArray()
+        };
+
         if (request.Toolchain.Platform != NativePlatform.Android)
         {
             Rejects(WithPackage(request, package), "Android-only", "AndroidPackage accepted on a non-Android toolchain");
+            Rejects(WithJava(request, Path.GetTempPath()), "AndroidJavaDirectory is Android-only",
+                "AndroidJavaDirectory accepted on a non-Android toolchain");
         }
 
         NativeToolchain android;
@@ -43,6 +51,12 @@ internal static class AndroidPackageTests
             Rejects(WithPackage(cross, new AndroidPackage(name)), "invalid Android package name", $"package name '{name}' accepted");
         }
 
+        foreach (string directory in new[] { "Private/Android/Java", Path.Combine(Path.GetTempPath(), "rocks-missing-java-directory") })
+        {
+            Rejects(WithJava(cross, directory), "AndroidJavaDirectory must be", $"Java directory '{directory}' accepted");
+        }
+
+        InputValidation.Validate(WithJava(cross, Path.GetTempPath()));
         NativeBuildRequest apk = WithPackage(cross, package);
         InputValidation.Validate(apk);
         NativePlan plan = ActionGraph.Create(apk);

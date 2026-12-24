@@ -56,14 +56,17 @@ enum class AudioDeviceSwapReason : uint8 {
     // 콜백이 멈췄다(UE au.OverrunTimeoutMSec).
     Stalled,
     // Null로 간 뒤 실 장치를 다시 열어 본다.
-    Retry
+    Retry,
+    // 멈춘 장치가 다시 시작되지 않았다(Resume).
+    Resumed
 };
 
 // 장치 교체 진행 상태다(AudioOutputDevice::PollSwap).
 enum class AudioDeviceSwapStatus : uint8 {
     Idle,
     InProgress,
-    // 끝났다(실 장치로 열었다).
+    // 끝났다(실 장치로 열었다). 멈춘 장치를 그대로 다시 시작했을 때도 이것이다(Null로 돌던
+    // 장치면 Info().usingNull이 그대로 참이다).
     Succeeded,
     // 끝났지만 실 장치를 열지 못해 Null로 갔다.
     FellBackToNull
@@ -75,6 +78,8 @@ ROCKS_AUDIO_API const char* AudioDeviceSwapReasonName(AudioDeviceSwapReason reas
 // 열린 장치 정보다(로그·진단).
 struct AudioOutputDeviceInfo {
     AudioOutputFormat format;
+    // 열어 달라고 한 장치다(비면 그때의 기본 장치). 이름은 EnumerateDevices로 찾는다.
+    AudioDeviceId device;
     uint32 bufferCount = 0;
     // 실제 쓰는 backend 이름이다(Null이면 "Null").
     const char* backendName = nullptr;
@@ -127,7 +132,8 @@ public:
     AudioOutputDevice(const AudioOutputDevice&) = delete;
     AudioOutputDevice& operator=(const AudioOutputDevice&) = delete;
 
-    // 장치를 닫는다. 두 번 불러도 된다.
+    // 장치를 닫는다. 두 번 불러도 된다. 믹서는 렌더만 멈추고 이 객체가 사라질 때까지 산다 — 제어
+    // 쪽이 닫은 뒤에 잡은 칸과 생성기를 놓는다.
     void Close() noexcept;
 
     // 믹서다. 제어 쪽 메서드만 부른다(렌더 쪽은 AudioRT가 쓴다).
@@ -190,6 +196,27 @@ public:
     bool IsSwapping() const noexcept;
     uint32 PollDeviceEvents() noexcept;
     bool CheckStall(uint64 nowNanoseconds, uint64 stallNanoseconds) noexcept;
+    // --- 멈춤(3.62.5절 — 장치를 연 스레드 하나에서 부른다) ---
+    //
+    // 앱이 뒤로 간 동안 장치를 연 채 backend만 멈춘다(UE SuspendContext). AudioRT는 출력 링이 차면
+    // 기다리므로 voice, 스트림, 박자 시계가 그 자리에 남고 다시 시작하면 이어진다.
+    // Suspend: 스레드 렌더에서는 장치 작업 스레드가 하고(진행 중인 교체 뒤) waitMs까지 기다린다.
+    // 끝났으면 true, 시간이 지났으면 false다(멈추는 일은 이어진다). 멈췄거나 닫은 장치에 부르면
+    // true다.
+    // Resume: 다시 시작한다. 결과는 교체처럼 PollSwap으로 온다. 멈춘 사이 장치가 사라져 시작하지
+    // 못하면 기본 장치로 교체한다(사유 Resumed). 멈추지 않았으면 아무것도 하지 않는다.
+    // 멈춘 동안 RequestSwap은 NotReady이고 PollDeviceEvents와 CheckStall은 아무것도 알리지 않는다.
+    //
+    // 사용 예:
+    //   if (!device.Suspend(500)) { /* 멈추는 중 */ }
+    //   ...
+    //   device.Resume();
+    bool Suspend(uint32 waitMs) noexcept;
+    void Resume() noexcept;
+    bool IsSuspended() const noexcept {
+        return suspended_;
+    }
+
     // 실 backend가 있는지(Null로만 연 장치가 아닌지)다.
     bool HasBackend() const noexcept {
         return static_cast<bool>(backend_);
@@ -225,6 +252,9 @@ private:
                                AudioOutputFormat& negotiated) noexcept;
     Result<void> ApplyDeviceTable(const AudioOutputFormat& negotiated) noexcept;
     void StopSwapThread() noexcept;
+    // 멈춤(AudioDeviceSuspend.cpp).
+    void RunSuspend() noexcept;
+    void RunResume() noexcept;
     Result<void> StartSwapThread() noexcept;
     // 스레드 렌더에서 backend Open·Close를 장치 작업 스레드에서 한다(COM 초기화·해제가 한 스레드에
     // 모이게 — 3.50.8절). 스레드가 없으면 부른 스레드에서 한다. 끝날 때까지 기다린다.
@@ -256,6 +286,15 @@ private:
     platform::Atomic<uint32> swapState_;
     platform::Atomic<uint32> swapStop_;
     platform::Semaphore swapWake_{0, 4};
+    // 진행 중인 교체가 재개인지다(swapState_ release 전에 쓴다).
+    bool resuming_ = false;
+    // 멈춤을 요청했는지와 마지막 요청 번호(부른 스레드만), 작업 스레드가 아직 집지 않은 요청
+    // 번호(0이면 없음), 마지막으로 끝낸 번호와 그 알림이다.
+    bool suspended_ = false;
+    uint32 suspendSerial_ = 0;
+    platform::Atomic<uint32> suspendPending_;
+    platform::Atomic<uint32> suspendFinished_;
+    platform::ManualResetEvent suspendDone_;
     // 장치 작업 스레드에 넘긴 동기 호출이다(RunOnDeviceThread).
     void (*deviceCall_)(void* context) noexcept = nullptr;
     void* deviceCallContext_ = nullptr;

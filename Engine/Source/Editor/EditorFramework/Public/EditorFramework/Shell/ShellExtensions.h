@@ -13,6 +13,7 @@
 #include <EditorFramework/Shell/ShellEngineContext.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 #include <EditorFramework/Shell/ShellFrameExtension.h>
+#include <EditorFramework/Shell/TryoutExtension.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -24,6 +25,7 @@
 namespace rocks::editor {
 
 class EditorAssetSession;
+class ShellTryoutHost;
 
 // 확장 패널의 기본 배치 자리다(셸이 기본 배치를 만들 때 쓴다 — Docs/Design/RocksStrata 20장
 // STD32: 기본 배치를 바꾸면 셸 배치 판을 올린다).
@@ -168,6 +170,16 @@ public:
     // 셸이 건 엔진 재료다(걸기 전이나 Detach 뒤면 모두 null).
     const ShellEngineContext& EngineContext() const noexcept {
         return engineContext_;
+    }
+
+    // 셸의 Tryout을 건다(셸 RunWindows가 걸고 null로 뗀다). host는 뗄 때까지 산다.
+    void AttachTryout(ShellTryoutHost* host) noexcept {
+        tryoutHost_ = host;
+    }
+
+    // 셸의 Tryout이다(걸기 전이나 뗀 뒤면 null). Detach와 무관하다.
+    ShellTryoutHost* Tryout() const noexcept {
+        return tryoutHost_;
     }
 
     // 셸 실행이 확장을 panels에 올리고 기본 배치 자리에 연다(셸 기본 패널을 연 뒤). 순서는 배치
@@ -368,6 +380,25 @@ public:
     // 붙어 있고 프레임이 필요한 확장이 있는지다(셸 백그라운드 갱신이 묻는다).
     bool FrameExtensionsNeedFrames() const noexcept;
 
+    // Tryout 세션마다 할 일을 등록한다(설명은 TryoutExtension). 다음 세션부터 들어간다. 토큰을
+    // 놓으면 이 확장이 든 도는 세션을 먼저 끝낸다(ending이 온 뒤 Engine이 없다). Tryout 프레임이나
+    // 알림 안에서 놓으면 세션은 다음 셸 프레임에 끝나고 ending은 오지 않는다(Error 로그).
+    // 오류: 빈 owner나 할 일 없음(subsystem, started, ending 모두 비었음) InvalidArgument, 같은
+    // subsystem이 이미 있음 AlreadyExists, 할당 실패.
+    Result<ShellExtensionToken> RegisterTryoutExtension(TryoutExtension&& extension) noexcept;
+
+    usize TryoutExtensionCount() const noexcept {
+        return tryouts_.Size();
+    }
+
+    // index번째 Tryout 확장의 번호다(등록 순서, 범위 안이어야 한다). FindTryoutExtension에 넘긴다.
+    uint64 TryoutExtensionHandleAt(usize index) const noexcept {
+        return tryouts_[index].handle;
+    }
+
+    // 번호의 Tryout 확장이다. 등록을 놓았으면 null이다.
+    SharedPtr<const TryoutExtension> FindTryoutExtension(uint64 handle) const noexcept;
+
 private:
     friend class ShellExtensionToken;
 
@@ -415,7 +446,15 @@ private:
         ShellFrameExtension extension;
     };
 
+    struct TryoutEntry {
+        uint64 handle = 0;
+        // 알림을 부르는 동안 등록이 바뀌어도 남도록 나눠 쥔다.
+        SharedPtr<const TryoutExtension> extension;
+    };
+
     void Release(uint64 handle) noexcept;
+    // handle이 Tryout 확장이면 세션을 끝낸 뒤 놓고 참이다.
+    bool ReleaseTryout(uint64 handle) noexcept;
     Entry* FindHandle(uint64 handle) noexcept;
     PageEntry* FindPage(StringView id) noexcept;
     const EditorEntry* FindEditor(TypeId type) const noexcept;
@@ -475,6 +514,9 @@ private:
     Array<PreSaveEntry> preSaves_;
     // 프레임 확장이다(등록 순서).
     Array<FrameEntry> frames_;
+    // Tryout 확장이다(등록 순서).
+    Array<TryoutEntry> tryouts_;
+    ShellTryoutHost* tryoutHost_ = nullptr;
     uint64 nextHandle_ = 1;
 };
 

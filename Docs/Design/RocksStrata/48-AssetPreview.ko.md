@@ -65,7 +65,7 @@
    - `Result<UniquePtr<World>> MakeWorld(StringView name)`: `WorldKind::Preview` World를 만들고 `Initialize`한다. 렌더 재료가 없으면 `NotReady`다.
    - `bool IsReady() const`: 렌더 재료가 서 있는가다.
    - `AddFrameClient(client)`·`RemoveFrameClient(client)`: 프레임마다 그리기 바로 앞에 `UpdateFrame(seconds)`를 부를 대상이다. 편집 World 갱신과 같은 자리라 같은 프레임의 변경이 그 그림에 실린다. 갱신 도중에 더하거나 빼도 된다.
-   - 구현은 셸 비공개 `ShellPreviewWorlds`다. 에셋 편집기는 `AssetEditorArgs::preview`(`AssetEditorPreviewArgs` — worlds·scenes·commands·menus·settings)로 받는다. 셸 밖(시험)에서는 모두 null이고, 편집기는 안내 글만 보인다.
+   - 구현은 셸 비공개 `ShellPreviewWorlds`다. 에셋 편집기는 `AssetEditorArgs::preview`(`AssetEditorPreviewArgs` — worlds·scenes·renderer·commands·menus·settings)로 받는다. 셸 밖(시험)에서는 모두 null이고, 편집기는 안내 글만 보인다.
    - 렌더 장면(`RenderSceneSubsystem`)과 컴포넌트 에셋 로드(`ComponentAssetLoader`)는 `WorldSubsystemWithPreview`(Game·Editor·Tryout·Preview)로 붙는다. 다른 subsystem은 Preview World에 붙지 않는다.
    - 셸 종료 순서: 에셋 편집기 창을 모두 닫은 뒤 렌더 재료를 부순다. 남은 미리보기 World가 있으면 수를 Error로 남긴다(기존 계약).
 3. **`EditorPreviewScene`.**
@@ -141,6 +141,7 @@ ShaderBall 도형은 직접 만든 메시가 있어야 하므로 AP5 뒤로 둔�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 5 | 2026-12-23 | `AssetEditorPreviewArgs::renderer`: 편집기가 자기 갱신 텍스처를 만들 때 쓰는 `UiRenderer`다. 받은 편집기는 창을 닫을 때 텍스처를 놓는다(SoundGraph 창의 Spectrogram, AudioSystem 3.60c.6절) |
 | 4 | 2026-12-23 | 화면 확인 반영: 하늘 회전 기본값 109.389° → 0°(배경 그림의 주 조명 자리에 맞춤). self-test 캡처는 머티리얼 셰이더 컴파일까지 기다린다(37장 STD321) |
 | 3 | 2026-12-23 | 정정: 미리보기 에셋을 `requiredAssets`에 넣지 않는다(에디터의 에셋 원천이 시작하지 못했다). 시험은 에셋 파일의 id를 본다 |
 | 2 | 2026-12-22 | 구현에 맞춤: 하늘은 메시를 돌려 돌림, `WorldSubsystemWithPreview`, 프레임 갱신 등록(`AddFrameClient`), `AssetEditorPreviewArgs`, 바닥 원판 크기, 경계 함수로 맞추기, 레벨 viewport와 툴바·명령 공용, 바닥·하늘 켜고 끄기 명령, 배경색 칸 미룸, 정적 메시 self-test. 리뷰 반영: 하늘은 안쪽 면만, 하늘 구 크기, 편집 view로 격자, 초점을 잃으면 K·L 풀기 |

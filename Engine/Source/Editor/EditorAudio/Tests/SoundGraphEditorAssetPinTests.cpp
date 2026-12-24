@@ -66,9 +66,9 @@ struct AssetPinScene : WindowScene {
             return false;
         }
 
+        // 칸의 단추가 모두 그래프 안에 보이게 한다.
         player = *Canvas().Selection().begin();
-        // 칸의 단추를 모두 누를 수 있게 노드 전체를 화면에 맞춘다.
-        return Canvas().FitSelection() && Settle();
+        return Canvas().JumpToNode(player) && Settle();
     }
 
     // clip 핀의 에셋 칸이다(없으면 null).
@@ -155,6 +155,8 @@ TEST(EditorAudio_SoundGraphClipPinPicksAsset) {
     CHECK(scene.browser.shown == FixedId(ClickId));
     REQUIRE(scene.content.commands->Execute(editor::SoundGraphEditorPlayCommand));
     CHECK(scene.preview.player.IsPlaying(scene.asset));
+    // 재생하는 동안에는 창이 늘 프레임을 부른다.
+    scene.preview.player.Stop();
 
     REQUIRE(scene.Canvas().UndoEdit() && scene.Settle());
     CHECK(scene.StoredClip().IsNull() && scene.Field() != nullptr);
