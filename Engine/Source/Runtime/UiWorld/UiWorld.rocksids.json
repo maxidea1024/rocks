@@ -261,6 +261,41 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetComponent::RequestRedraw",
+      "id": "b6113a2acb4c422ca686eb4b501e7492",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::IsOverFocusable",
+      "id": "959991cc93804239ba8c10b99f0fbd6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::IsOverHitTestVisible",
+      "id": "69f14f81515c4b14beb89a478903b3cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::IsOverInteractable",
+      "id": "3c3d869982ba449fa93cfafa2b685fbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::LocalHitLocation",
+      "id": "98c44aa230d049348a326cbc5dcf7deb",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::ActionIconWidget",
       "id": "e780e217dcb94c058f0050e0abbeb615",
