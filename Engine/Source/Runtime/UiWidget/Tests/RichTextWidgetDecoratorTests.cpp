@@ -189,7 +189,7 @@ private:
 };
 
 // 시험 화면과 시험 클래스 등록이다.
-struct InlineBench {
+struct DecoratorBench {
     bool Build(uint32 seed, StringView markup) noexcept {
         if (!rich.Build(seed, markup)) {
             return false;
@@ -240,7 +240,7 @@ const ClassRef<RichTextBlockDecorator> ProbeClasses[] = {
 TEST(UiWidget_RichTextInlineWidgetFollowsTheMarkup) {
     test::WarningCapture warnings;
     REQUIRE(warnings.started);
-    InlineBench bench;
+    DecoratorBench bench;
     REQUIRE(bench.Build(20, "ab<probe alt=\"[p]\"/>c"));
     ObjectRegistry& objects = bench.Objects();
     const auto access = objects.OwnerAccess();
@@ -310,7 +310,7 @@ TEST(UiWidget_RichTextInlineWidgetFollowsTheMarkup) {
 // 다시 만들기가 실패하면(셰이핑 오류) 앞 Widget과 Element가 그대로 남고, 만들다 만 Widget은
 // 해체된다. 색 바꾸기도 같다.
 TEST(UiWidget_RichTextInlineWidgetSurvivesAFailedRebuild) {
-    InlineBench bench;
+    DecoratorBench bench;
     REQUIRE(bench.Build(21, "a<probe/>b"));
     ObjectRegistry& objects = bench.Objects();
     const auto access = objects.OwnerAccess();
@@ -362,7 +362,7 @@ TEST(UiWidget_RichTextInlineWidgetSurvivesAFailedRebuild) {
 TEST(UiWidget_RichTextInlineWidgetToolTipCopyAndDroppedTree) {
     test::WarningCapture warnings;
     REQUIRE(warnings.started);
-    InlineBench bench;
+    DecoratorBench bench;
     REQUIRE(bench.Build(22, "<probe/>abcdefghijklmnopqrstuvwxyz"));
     ObjectRegistry& objects = bench.Objects();
     const auto access = objects.OwnerAccess();
@@ -416,7 +416,7 @@ TEST(UiWidget_RichTextInlineWidgetToolTipCopyAndDroppedTree) {
 
 // 글자 사이 그림 Widget의 자리는 누름을 받지 않는다. 뒤에 놓인 요소가 눌린다.
 TEST(UiWidget_RichTextInlineWidgetLetsPointersThrough) {
-    InlineBench bench;
+    DecoratorBench bench;
     REQUIRE(bench.Build(24, "ab<probe/>c"));
     ObjectRegistry& objects = bench.Objects();
     ObjectAccessScope scope(objects.OwnerAccess());
@@ -445,7 +445,7 @@ TEST(UiWidget_RichTextInlineWidgetLetsPointersThrough) {
 
 // 해체 hook이 같은 글자 위젯을 다시 만들면 새 화면의 데코레이터와 Widget은 놓이지 않는다.
 TEST(UiWidget_RichTextInlineWidgetTeardownMayRebuild) {
-    InlineBench bench;
+    DecoratorBench bench;
     REQUIRE(bench.Build(25, "a<probe/>b"));
     ObjectRegistry& objects = bench.Objects();
     ObjectAccessScope scope(objects.OwnerAccess());
@@ -487,7 +487,7 @@ TEST(UiWidget_RichTextInlineWidgetTeardownMayRebuild) {
 TEST(UiWidget_RichTextInlineWidgetDroppedBeforeAttachIsReleased) {
     test::WarningCapture warnings;
     REQUIRE(warnings.started);
-    InlineBench bench;
+    DecoratorBench bench;
     REQUIRE(bench.Build(26, "a<probe/>b"));
     ObjectRegistry& objects = bench.Objects();
     ObjectAccessScope scope(objects.OwnerAccess());
@@ -520,7 +520,7 @@ TEST(UiWidget_RichTextInlineWidgetDroppedBeforeAttachIsReleased) {
 TEST(UiWidget_RichTextDecoratorClassOrderAndSkips) {
     test::WarningCapture warnings;
     REQUIRE(warnings.started);
-    InlineBench bench;
+    DecoratorBench bench;
     REQUIRE(bench.Build(23, "<probe>a</>"));
     ObjectRegistry& objects = bench.Objects();
     ObjectAccessScope scope(objects.OwnerAccess());

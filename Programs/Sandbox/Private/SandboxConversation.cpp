@@ -226,7 +226,8 @@ Result<void> SandboxConversation::FillChat(ObjectRegistry& objects) noexcept {
         {Loc("Sandbox.Conversation.Tobin", "Tobin"),
          "Almost. The bridge is out, so I am taking the long way around the mill. Please keep the "
          "gate open until the second bell, and tell the guard that I am carrying the lanterns."},
-        {Loc("Sandbox.Conversation.Mira", "Mira"), "다리가 끊겼으면 <em>강가 길</>로 오세요."}};
+        {Loc("Sandbox.Conversation.Mira", "Mira"),
+         "If the bridge is out, take the <em>river road</>."}};
     conversation_sample::ChatScreen& chat = *screen.Value().Get().Value();
     for (const Received& line : lines) {
         if (auto added = chat.AddMessage(line.speaker, line.body); !added) {
