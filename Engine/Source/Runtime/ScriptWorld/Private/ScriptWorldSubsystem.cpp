@@ -931,6 +931,8 @@ Result<void> ScriptWorldSubsystem::RunResume(World& world, const TickContext& co
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // bridge가 기다리던 엔진 일을 끝낸다. 여기서 옮긴 Actor의 겹침도 아래 batch에 든다.
+    runtime->NotifyResuming();
     // 물리 이벤트 batch → 재개(SL 5.4절 PostPhysics). pause 중에도 쌓인 통지를 전달한다.
     static_cast<ScriptWorldSubsystem*>(user)->DeliverPhysics(world, *runtime);
     // World 프레임마다 정확히 한 번이다(pause·Initialized 프레임 포함 — VM 프레임이 World Tick 수와

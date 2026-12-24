@@ -470,6 +470,18 @@ public:
     ROCKS_FUNCTION(ScriptSetter = "Rotation")
     Result<void> SetActorRotation(const Rotator<double>& rotation) noexcept;
 
+    // 뿌리 SceneComponent를 월드 위치(cm)와 회전으로 순간 이동한다(UE AActor::TeleportTo). 물리는
+    // 이동 거리를 속도로 보지 않는다(TeleportMode::TeleportPhysics — 붙은 body도 같다). scale은
+    // 그대로다. UE와 달리 다른 물체와 겹치는지 보거나 자리를 고치지 않는다. 오류는
+    // SetActorLocation과 같다.
+    //
+    // 스트리밍하는 맵의 먼 곳이면 목적지 셀이 준비된 뒤에 부른다. Sparks의 `await
+    // Owner.Teleport(...)`가 그것까지 한다(ScriptStreamingBridge).
+    //
+    // 사용 예:
+    //   (void)actor.TeleportTo(gateLocation, Quatd::Identity());
+    Result<void> TeleportTo(const Vec3d& location, const Quatd& rotation) noexcept;
+
     // 뿌리 SceneComponent의 월드 축(단위 벡터)이다(UE GetActorForwardVector·RightVector·UpVector —
     // 앞 +X, 오른쪽 +Y, 위 +Z). 뿌리가 없으면 월드 축이다(UE와 같다 — 방향으로 바로 쓸 수 있다).
     //

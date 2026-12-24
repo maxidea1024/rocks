@@ -1,4 +1,5 @@
 #include "ActorLabelEdit.h"
+#include "MoveTeleportScope.h"
 #include "WorldTags.h"
 
 #include <Base/Compiler.h>
@@ -12,6 +13,7 @@
 #include <World/Level.generated.h>
 #include <World/Movement/PathFollowingAgentComponent.generated.h>
 #include <World/Movement/PathFollowingAgentComponent.h>
+#include <World/Physics/MoveOptions.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.h>
 #include <World/SceneComponent.generated.h>
@@ -405,6 +407,39 @@ Result<void> Actor::SetActorRotation(const Rotator<double>& rotation) noexcept {
 
     return world_->With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
         return scene.SetWorldLocationAndRotation(scene.WorldLocation(), rotation.ToQuaternion());
+    });
+}
+
+Result<void> Actor::TeleportTo(const Vec3d& location, const Quatd& rotation) noexcept {
+    auto unit = rotation.TryNormalize();
+    if (world_ == nullptr || !unit || !location.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const ObjectHandle root = RootComponent();
+    if (root.IsNull()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 충돌하는 뿌리는 겹침 갱신과 이동 끝 통지까지 하는 MoveComponent로 옮긴다.
+    MoveOptions options;
+    options.teleport = TeleportMode::TeleportPhysics;
+    bool primitive = false;
+    Result<void> moved = Result<void>::Success();
+    (void)world_->With<PrimitiveComponent>(root, [&](PrimitiveComponent& component) noexcept {
+        primitive = true;
+        auto placed = component.MoveComponent(location - component.WorldLocation(), unit.Value(),
+                                              false, nullptr, options);
+        moved = placed ? Result<void>::Success() : Result<void>::Failure(placed.Error());
+    });
+    if (primitive) {
+        return moved;
+    }
+
+    // 뿌리에 붙은 body도 순간 이동으로 따라온다.
+    detail::MoveTeleportScope teleport(options.teleport);
+    return world_->With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
+        return scene.SetWorldLocationAndRotation(location, unit.Value());
     });
 }
 

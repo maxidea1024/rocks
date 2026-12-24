@@ -111,6 +111,9 @@ inline constexpr uint64 ScriptHostValueIndexMask = (uint64(1) << ScriptHostValue
 // 값(에셋 테이블 칸 — 25장 29.5절 a1-D3), LoadRequest는 로드 요청 handle(유지 자원)이다.
 // InputContextHold는 `Input.StartContext`가 얻은 입력 context(유지 자원 — 20장 24.13절 c4b-D2)다.
 // SaveRequest는 `Saves` 함수가 돌려주는 저장 요청 handle(유지 자원 — SaveGame 8절)이다.
+// StreamingRequest는 `Actor.Teleport`·`World.LayerReady`·`StreamingHold.Ready`가 돌려주는 요청
+// handle, StreamingHold는 `World.Prefetch`가 돌려주는 미리 읽기 handle이다(둘 다 유지 자원 —
+// 52장).
 // AudioLoop은 `World.Audio.StartLoop`이 얻은 loop 재생(유지 자원 `LoopHandle` — 26장 30.1절
 // f-D5)다.
 enum class ScriptHostValueKind : uint8 {
@@ -122,6 +125,8 @@ enum class ScriptHostValueKind : uint8 {
     InputContextHold,
     AudioLoop,
     SaveRequest,
+    StreamingRequest,
+    StreamingHold,
     Count
 };
 

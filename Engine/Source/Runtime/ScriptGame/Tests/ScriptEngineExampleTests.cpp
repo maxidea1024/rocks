@@ -329,7 +329,7 @@ TEST(ScriptEngineExamples_HostDefinitionsAreDeclared) {
     platform::FileSystem& files = platform::PhysicalFileSystem();
     for (const StringView module :
          {StringView("ScriptRuntime"), StringView("ScriptWorld"), StringView("ScriptPrefab"),
-          StringView("ScriptAudio"), StringView("ScriptInput")}) {
+          StringView("ScriptAudio"), StringView("ScriptInput"), StringView("ScriptStreaming")}) {
         StringBuilder<512> path(paths.allocator);
         path.AppendFormat("{}/{}.sparkbind.json5", paths.schemas.View(), module);
         platform::File file;

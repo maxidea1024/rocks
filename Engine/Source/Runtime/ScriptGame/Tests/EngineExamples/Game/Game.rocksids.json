@@ -87,6 +87,13 @@
     },
     {
       "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Layer",
+      "id": "3c1f7a6e92d84b05a7e1c4d85f206b93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "Game/Checks/EveryHostMember.EveryHostMember.MenuContext",
       "id": "698933e5c68f424f84dbab0f736dc550",
       "aliases": [],

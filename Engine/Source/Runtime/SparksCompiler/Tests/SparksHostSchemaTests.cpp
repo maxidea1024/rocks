@@ -423,6 +423,48 @@ TEST(SparksHostSchema_KeysThatNeedCpp) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// `fullOnly` 함수는 core 패키지에서 부를 수 없다(S1113). 빌드가 만드는 파일의 key는 아니다.
+TEST(SparksHostSchema_FullOnlyFunction) {
+    constexpr StringView Host = "{ extends: 'World', functions: [\n"
+                                "{ name: 'Prepare', id: '5a7e0000000000000000000000000051', "
+                                "fullOnly: true },\n"
+                                "{ name: 'Look', id: '5a7e0000000000000000000000000052' }] }";
+    constexpr StringView Program = "class Door : Actor {\n"
+                                   "    fn Open() {\n"
+                                   "        World.Look();\n"
+                                   "        World.Prepare();\n"
+                                   "    }\n"
+                                   "}\n";
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema("Schema/World.sparkbind.json", EngineSchema));
+        REQUIRE(AddHost(fixture, "Schema/A.sparkbind.json5", "A", Host));
+        const uint32 core =
+            fixture.Package("Core", "{ name: \"Core\", sparks: 1, profile: \"core\" }");
+        fixture.Module(core, "Core", "Main.spark", Program);
+        fixture.Module(fixture.SimplePackage("Full"), "Full", "Main.spark", Program);
+        REQUIRE(fixture.Check());
+        REQUIRE(fixture.Reports(DiagnosticCode::FullProfileOnly, "Core/Main.spark", 4, 9));
+        CHECK(fixture.Says(0, "'Prepare' needs the full profile.",
+                           "Set profile: \"full\" in SparksPackage.json5, or remove this call.",
+                           "This package uses profile: \"core\"."));
+    }
+    {
+        Fixture fixture(allocator);
+        REQUIRE(
+            fixture.Schema("Schema/A.sparkbind.json",
+                           "{ \"format\": 1, \"package\": \"Rocks\", \"module\": \"A\", "
+                           "\"types\": [ { \"name\": \"Thing\", \"id\": "
+                           "\"5a7e0000000000000000000000000061\", \"kind\": \"object\", "
+                           "\"functions\": [ { \"name\": \"F\", \"id\": "
+                           "\"5a7e0000000000000000000000000062\", \"fullOnly\": true } ] } ] }"));
+        REQUIRE(fixture.Check());
+        CHECK(fixture.diagnostics.Count() == 1);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // C++ 모듈 하나에 생성 파일 하나와 host 정의 파일 하나까지다. ID는 두 종류가 함께 하나씩이다.
 TEST(SparksHostSchema_OneFileOfEachKindPerModule) {
     SystemAllocator allocator;

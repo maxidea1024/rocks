@@ -20,6 +20,7 @@ class ScriptAudioBridge;
 class ScriptInputBridge;
 class ScriptPrefabBridge;
 class ScriptSaveBridge;
+class ScriptStreamingBridge;
 class SaveGameSubsystem;
 class WorldSaveEngineSubsystem;
 
@@ -84,7 +85,7 @@ using ScriptProgramGate = Result<void> (*)(void* context, const ScriptProgram& n
 // 처음부터 다시 세우려면(f3-D9) 닫고 새 host를 만든다. 스레드: session과 같은 스레드 전용이다.
 //
 // 합류 host(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D2 — 임시 Registry 묶기)는
-// OpenJoined로 연 host다: parent의 지금 세대와 bridge 설정을 빌리고 자기 bridge 넷을 만든다.
+// OpenJoined로 연 host다: parent의 지금 세대와 bridge 설정을 빌리고 자기 bridge들을 만든다.
 //   ScriptProgramHost joined(allocator, parent.Session().TypeShare());
 //   if (joined.OpenJoined(parent)) { (void)joined.Session().BindRegistry(...); }
 //   ... (void)joined.Session().ReleaseRegistry(registry); (void)joined.Close();
@@ -114,7 +115,7 @@ public:
 
     // parent의 지금 세대(CurrentProgram)와 bridge 설정(Bridges)으로 연다(32.129절 b2-D2·R4):
     // 프로그램을 다시 읽지 않고 parent 세대를 빌리며(같은 모듈 객체라 공유 객체 합류의 경로·
-    // contentHash가 같다), bridge 넷은 새로 만든다(bridge 하나는 session 하나만 섬긴다). parent의
+    // contentHash가 같다), bridge들은 새로 만든다(bridge 하나는 session 하나만 섬긴다). parent의
     // 합류 수를 올리고 Close가 내린다 — 합류가 있는 동안 parent Close는 Busy, Collect는 세대를
     // 놓지 않는다. parent가 이미 적용한 reload는 Collect 전이라도 지금 세대로 친다.
     // 실패(Error 로그): 두 번째 열기·parent 미열림·자기 자신 WrongContext, bridge
@@ -230,7 +231,7 @@ private:
     Result<void> Begin(StringView source, const ScriptProgramBridges& bridges) noexcept;
     Result<void> Adopt(UniquePtr<ScriptProgram> program,
                        const ScriptProgramBridges& bridges) noexcept;
-    // bridge 넷을 만들어 session 확장으로 넣는다.
+    // bridge들을 만들어 session 확장으로 넣는다.
     Result<void> InstallBridges(const ScriptProgramBridges& bridges) noexcept;
 
     Allocator& allocator_;
@@ -242,6 +243,7 @@ private:
     UniquePtr<ScriptAudioBridge> audio_;
     UniquePtr<ScriptPrefabBridge> prefab_;
     UniquePtr<ScriptSaveBridge> saves_;
+    UniquePtr<ScriptStreamingBridge> streaming_;
     ScriptSession session_;
     String programFile_;
     // session 목록의 세대와 대기 reload 요청의 세대다(programs_ 안 — 없으면 null).

@@ -504,6 +504,18 @@ void TypeChecker::CheckProfile(uint32 module) noexcept {
                 report(node, "'Class<T>'", "use an engine API that takes no class value");
             }
 
+            if (const uint32 used = c.NodeSymbol(module, node);
+                used != NoSymbol && c.symbols_[used].kind == SymbolKind::EngineFunction &&
+                c.schemas_[c.symbols_[used].index]
+                    .schema.Functions()[c.symbols_[used].item]
+                    .fullOnly) {
+                StringBuilder<CompilationMessageInlineBytes> feature(allocator_);
+                feature.AppendFormat("'{}'", c.symbols_[used].name);
+                if (binder_.Succeeded(feature)) {
+                    report(node, feature.View(), "remove this call");
+                }
+            }
+
             break;
         default:
             break;

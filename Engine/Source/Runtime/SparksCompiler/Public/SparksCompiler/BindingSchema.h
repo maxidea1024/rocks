@@ -147,6 +147,7 @@ struct SchemaFunction {
     bool pure = false;     // 관찰 가능한 상태를 바꾸지 않는다(LC3b)
     bool oneShot = false;  // handle 없는 일회성 효과(LC3b)
     bool deferred = false; // 요청이 스크립트 단계 끝에 적용된다(SL 10.2절 — 표지, 검사 없음)
+    bool fullOnly = false; // core 패키지에서 부를 수 없다(SL 1.3절 — S1113, host 정의 함수만)
     uint8 effects = 0;     // SchemaEffects 비트(LC3b)
     uint32 firstTypeParameter = 0;
     uint32 typeParameterCount = 0;

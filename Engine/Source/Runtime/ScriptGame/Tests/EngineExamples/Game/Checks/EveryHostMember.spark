@@ -6,6 +6,7 @@ class EveryHostMember : Actor {
     @edit var AddedKind: Class<Component>?;
     @edit var Effect: SoundSource?;
     @edit var MenuContext: InputContext?;
+    @edit var Layer: WorldLayerAsset?;
     var Music: LoopHandle?;
     var Menu: InputContextHold?;
     var Seen: int = 0;
@@ -51,6 +52,26 @@ class EveryHostMember : Actor {
         if (Music?.IsPlaying() ?? false) { Music?.Pause(); }
         if (Music?.IsPaused() ?? false) { Music?.Resume(); }
         Music?.Stop();
+    }
+
+    async fn Travel() {
+        let request = Teleport(vec3(100.0, 0.0, 0.0), Rotation);
+        let result = await request;
+        if (result.Error != null) { Seen += 1; }
+    }
+
+    async fn SwitchLayer() {
+        if (let night = Layer) {
+            let changed = World.SetLayer(night, WorldLayerState.Activated);
+            if (changed.Error != null) { Seen += 1; }
+            if (World.LayerState(night) == WorldLayerState.Unloaded) { Seen += 1; }
+            let ready = await World.LayerReady(night);
+            if (ready.Error != null) { Seen += 1; }
+        }
+
+        let ahead = World.Prefetch(vec3(100.0, 0.0, 0.0), 5000.0);
+        let read = await ahead.Ready();
+        if (read.Error != null) { Seen += 1; }
     }
 
     fn OpenMenu() {

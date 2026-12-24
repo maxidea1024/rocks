@@ -320,7 +320,7 @@ Result<void> ScriptRuntime::AddListener(const ScriptRuntimeListener& listener) n
     }
 
     if (listener.frameEnd == nullptr && listener.closed == nullptr &&
-        listener.worldEnding == nullptr) {
+        listener.worldEnding == nullptr && listener.resuming == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -369,6 +369,18 @@ void ScriptRuntime::NotifyFrameEnd() noexcept {
     for (const ScriptRuntimeListener& listener : listeners_) {
         if (listener.frameEnd != nullptr) {
             listener.frameEnd(listener.context, *this);
+        }
+    }
+}
+
+void ScriptRuntime::NotifyResuming() noexcept {
+    if (listenersClosed_) {
+        return;
+    }
+
+    for (const ScriptRuntimeListener& listener : listeners_) {
+        if (listener.resuming != nullptr) {
+            listener.resuming(listener.context, *this);
         }
     }
 }

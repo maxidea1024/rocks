@@ -114,9 +114,11 @@ struct ScriptReloadReport {
 
 // runtime 수명의 통지를 받는 시스템 bridge다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.5절
 // a1-D6 — 에셋 bridge의 표시 회수 등). frameEnd는 World 프레임 끝 단계(스크립트 단계 밖 —
-// ScriptRuntime::NotifyFrameEnd)에서, closed는 CloseSession이 VM session을 닫은 뒤(또는 닫지 않고
-// runtime이 소멸할 때) 한 번 불린다. worldEnding은 묶인 World가 끝날 때 불린다: 게임 진행과 정리
-// hook이 끝났고 Registry는 아직 열려 있다. bridge가 쥔 엔진 객체의 루트를 여기서 놓는다(남으면
+// ScriptRuntime::NotifyFrameEnd)에서, resuming은 World 프레임마다 물리 이벤트를 전달하고 기다리는
+// 실행을 재개하기 바로 앞에서(ScriptRuntime::NotifyResuming — 여기서 끝낸 요청은 같은 프레임에
+// 재개되고, World의 객체를 옮겨도 된다), closed는 CloseSession이 VM session을 닫은 뒤(또는 닫지
+// 않고 runtime이 소멸할 때) 한 번 불린다. worldEnding은 묶인 World가 끝날 때 불린다: 게임 진행과
+// 정리 hook이 끝났고 Registry는 아직 열려 있다. bridge가 쥔 엔진 객체의 루트를 여기서 놓는다(남으면
 // Registry를 닫을 수 없다). 함수는 null일 수 있다(모두 null은 안 된다). VM 실행을 열지 않아야
 // 한다. context는 runtime보다 오래 살거나 먼저 RemoveListener로 뺀다.
 //
@@ -128,6 +130,7 @@ struct ScriptRuntimeListener {
     void (*frameEnd)(void* context, ScriptRuntime& runtime) noexcept = nullptr;
     void (*closed)(void* context, ScriptRuntime& runtime) noexcept = nullptr;
     void (*worldEnding)(void* context, ScriptRuntime& runtime) noexcept = nullptr;
+    void (*resuming)(void* context, ScriptRuntime& runtime) noexcept = nullptr;
 };
 
 // Sparks 실행의 한 묶음이다(Docs/Design/ScriptRuntime/README.ko.md SR-D2·4절 EI2b·10절 EI2d2): host
@@ -278,6 +281,10 @@ public:
     // 프레임 끝을 알린다(ScriptWorldSubsystem의 프레임 끝 단계가 부른다 — 스크립트 단계 밖). 닫힌
     // runtime이나 수명 진입 안(호출자 버그 — Error 로그)이면 아무것도 하지 않는다.
     void NotifyFrameEnd() noexcept;
+
+    // 기다리는 실행을 곧 재개한다고 알린다(ScriptWorldSubsystem의 재개 단계가 물리 이벤트 전달 앞에
+    // 부른다 — VM 실행 밖). 닫힌 runtime이면 아무것도 하지 않는다.
+    void NotifyResuming() noexcept;
 
     // 묶인 World가 끝난다고 알린다(ScriptWorldSubsystem이 World를 놓을 때 부른다 — Actor와
     // service의 정리 hook 뒤, Registry 종료 전). 닫힌 runtime이면 아무것도 하지 않는다.

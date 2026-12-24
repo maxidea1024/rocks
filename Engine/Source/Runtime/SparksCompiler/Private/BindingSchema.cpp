@@ -41,9 +41,9 @@ constexpr StringView HostRootKeys[] = {"format", "package", "module", "hostDefin
 constexpr StringView HostTypeKeys[] = {"name", "id",        "kind",   "base",
                                        "held", "functions", "events", "cases"};
 constexpr StringView ExtensionKeys[] = {"extends", "functions", "events"};
-constexpr StringView HostFunctionKeys[] = {"name",           "id",         "static",  "async",
-                                           "typeParameters", "parameters", "returns", "effects",
-                                           "pure",           "oneShot",    "deferred"};
+constexpr StringView HostFunctionKeys[] = {"name",           "id",         "static",   "async",
+                                           "typeParameters", "parameters", "returns",  "effects",
+                                           "pure",           "oneShot",    "deferred", "fullOnly"};
 
 // 한 ID와 그 위치다(파일 안 중복 검사).
 struct IdUse {
@@ -925,6 +925,8 @@ private:
         if (function.pure && function.deferred) {
             ReportAt(object.Find("deferred"), "A pure function makes no stage-deferred request.");
         }
+
+        function.fullOnly = ReadBool(object, "fullOnly", false);
         const JsonValue effects = ArrayOf(object, "effects");
         for (usize index = 0; index < effects.Size() && error_ == ErrorCode::None; ++index) {
             const JsonValue element = effects.At(index);
