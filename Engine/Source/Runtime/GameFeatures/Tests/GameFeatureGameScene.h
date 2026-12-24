@@ -252,8 +252,8 @@ private:
 
     Definition* AddDefinition(StringView name, StringView needs) noexcept;
     Definition* FindDefinition(StringView name) noexcept;
-    // bundle의 에셋이 데이터의 의존에 없으면 Soft로 더한다. 매니페스트는 의존만 bundle에 받는다.
-    bool DependOnBundles(const Definition& definition, CookedManifestEntry& entry) noexcept;
+    // 매니페스트에 적을 bundle을 더한다. ids는 데이터가 이미 가리키는 에셋이다.
+    bool NameBundle(Definition& definition, StringView bundle, Span<const uint64> ids) noexcept;
     // definition의 데이터에 action을 잇는다.
     bool Link(Definition& definition, ObjectHandle action) noexcept;
     bool WriteProject() noexcept;
