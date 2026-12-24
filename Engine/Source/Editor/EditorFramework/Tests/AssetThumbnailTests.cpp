@@ -55,9 +55,11 @@ struct ElementBench {
         REQUIRE(thumbnail.OnPaint(list, 0));
     }
 
+    // 한 프레임을 지난다(프레임 타이머는 배치할 때 돈다).
     void Step(double seconds) noexcept {
         clock.Advance(seconds);
         app.BeginFrame();
+        REQUIRE(app.UpdatePaintCache(ui::Geometry::Root(ThumbnailArea, {}), 1));
     }
 
     ThumbnailRig& rig;

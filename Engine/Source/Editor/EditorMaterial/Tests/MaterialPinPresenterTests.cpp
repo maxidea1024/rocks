@@ -9,6 +9,7 @@
 #include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.h>
 #include <NodeGraph/GraphReadView.h>
+#include <NodeGraph/GraphValidation.h>
 #include <TestSupport/Test.h>
 
 // 머티리얼 결과 노드 핀 모양 시험이다(Docs/Design/MaterialEditor 8장): 설정과 연결에 따라 보이는
@@ -43,6 +44,9 @@ struct PinBench {
 
     // 지금 설정과 그래프를 따른다. 모양이 바뀌었으면 참이다.
     bool Follow() noexcept {
+        // 노드를 id로 찾는 길은 정규 순서를 본다(실제 문서는 늘 정렬돼 있다).
+        CHECK(nodegraph::CanonicalizeGraphDocument(fixture.document, nullptr, env.names,
+                                                   env.allocator));
         const nodegraph::GraphReadView view(fixture.document, env.registry);
         return pins.Follow(traits, view, MainGraphId);
     }

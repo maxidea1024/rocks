@@ -508,9 +508,24 @@ void EditorPreviewViewport::OnSceneChanged() noexcept {
 
 Result<void> EditorPreviewViewport::DrawSceneViewElements(const render::ViewDesc&,
                                                           SceneViewElements& out) noexcept {
-    return view_->IsGridVisible()
-               ? AppendEditorViewportGrid(view_->Navigation().Camera(), view_->PixelSize(), out)
-               : Result<void>::Success();
+    lastGridLines_ = 0;
+    if (!view_->IsGridVisible()) {
+        return Result<void>::Success();
+    }
+
+    const auto lineCount = [&out]() noexcept {
+        return out.Lines(render::RenderDepthGroup::World).Size() +
+               out.Lines(render::RenderDepthGroup::Foreground).Size();
+    };
+    const usize before = lineCount();
+    if (auto added =
+            AppendEditorViewportGrid(view_->Navigation().Camera(), view_->PixelSize(), out);
+        !added) {
+        return added;
+    }
+
+    lastGridLines_ = lineCount() - before;
+    return Result<void>::Success();
 }
 
 ui::KeyReply EditorPreviewViewport::OnKeyEvent(const ui::KeyEvent& key) noexcept {

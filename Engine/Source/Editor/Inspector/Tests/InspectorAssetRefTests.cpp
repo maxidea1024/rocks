@@ -613,7 +613,7 @@ TEST(InspectorAssetRef_StructCell) {
         FieldValue value(allocator);
         String text(allocator);
         CHECK(link.Child("typeName").Read(value).IsOk());
-        if (value.name.IsValid()) {
+        if (!value.name.IsNone()) {
             CHECK(link.NameText(value.name, text).IsOk());
         }
 

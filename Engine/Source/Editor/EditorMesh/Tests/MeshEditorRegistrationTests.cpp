@@ -96,14 +96,14 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(shell.extensions.AssetEditorDisplayName(skeletalMesh) != nullptr);
     CHECK(shell.extensions.AssetEditorDisplayName(skeletalMesh)->SourcePattern() ==
           "SkeletalMeshEditor");
-    // 첫 창 크기는 UE FallbackWindowSize, 배치 판은 2다(6.5절 1).
+    // 창 크기는 정하지 않는다(작업 영역의 65%로 연다). 배치 판은 2다(6.5절 1).
     const TypeId meshTypes[] = {staticMesh, skeletalMesh};
     for (const TypeId type : meshTypes) {
-        uint32 width = 0;
-        uint32 height = 0;
+        uint32 width = 1;
+        uint32 height = 1;
         CHECK(shell.extensions.AssetEditorWindowSize(type, width, height));
-        CHECK(width == 1000);
-        CHECK(height == 600);
+        CHECK(width == 0);
+        CHECK(height == 0);
         CHECK(shell.extensions.AssetEditorLayoutVersion(type) == 2);
     }
 

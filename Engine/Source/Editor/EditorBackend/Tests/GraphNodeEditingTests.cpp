@@ -82,10 +82,21 @@ FieldValue TextValue(Allocator& allocator, StringView text) noexcept {
     return field;
 }
 
+// 편집기 모듈 타입의 등록이다. 끝날 때 뺀다(에셋 쪽 등록이 이 등록보다 먼저 빠지면 실패한다).
+struct EditorTypes {
+    explicit EditorTypes(AssetEnv& env) noexcept : registration(env.types, env.allocator) {
+    }
+
+    ~EditorTypes() {
+        CHECK(registration.Unregister().IsOk());
+    }
+
+    ModuleRegistration registration;
+};
+
 // 노드 속성 struct를 가진 노드 종류를 더한 그래프 장면과 노드 대리 편집이다.
 struct NodeScene {
-    explicit NodeScene(AssetEnv& env) noexcept
-        : registration(env.types, env.allocator), scene(env) {
+    explicit NodeScene(AssetEnv& env) noexcept : editorTypes(env), scene(env) {
     }
 
     ~NodeScene() {
@@ -93,8 +104,8 @@ struct NodeScene {
     }
 
     bool Start(AssetEnv& env) noexcept {
-        if (!generated::EditorBackend::RegisterModuleTypes(registration) || !scene.Start(env) ||
-            !scene.Seed(HeroGraphId)) {
+        if (!generated::EditorBackend::RegisterModuleTypes(editorTypes.registration) ||
+            !scene.Start(env) || !scene.Seed(HeroGraphId)) {
             return false;
         }
 
@@ -305,8 +316,8 @@ struct NodeScene {
         return level;
     }
 
-    // 편집기 모듈 타입의 등록이다(대리 Registry보다 오래 산다 — 먼저 선언한다).
-    ModuleRegistration registration;
+    // 대리 Registry보다 오래 산다(먼저 선언한다).
+    EditorTypes editorTypes;
     Scene scene;
     AssetDocument* document = nullptr;
     GraphEditSession* session = nullptr;
@@ -361,7 +372,8 @@ TEST(GraphNodeEditing_ShowsNodes) {
 }
 
 // 값 하나를 고치면 문서가 바뀌고 undo 하나가 그 편집 이름으로 남는다. 자기가 쓴 변경은 다시 읽지
-// 않는다. undo·redo 뒤에는 다시 읽기가 미뤄지고 Flush가 대리 값과 문서 revision을 맞춘다.
+// 않는다(알림은 편집이 시작됐다는 하나뿐이다). undo·redo 뒤에는 다시 읽기가 미뤄지고 Flush가 대리
+// 값과 문서 revision을 맞춘다.
 TEST(GraphNodeEditing_EditIsOneUndo) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -380,13 +392,15 @@ TEST(GraphNodeEditing_EditIsOneUndo) {
     CHECK(scene.document->Revision() > before);
     CHECK(scene.scene.History().UndoCount() == 1);
     CHECK(scene.scene.History().NextUndoTitle() == NodeTitle);
-    CHECK(!scene.editing->HasPending() && notified == 0);
+    CHECK(!scene.editing->HasPending());
+    CHECK(notified == 1);
 
     const ObjectHandle proxy = scene.editing->Targets()[0];
     const uint64 shown = scene.editing->Document().Revision();
     REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
     CHECK(scene.Stored(EditNodeA).level == StoredLevel);
-    CHECK(scene.editing->HasPending() && notified == 1);
+    CHECK(scene.editing->HasPending());
+    CHECK(notified == 2);
     CHECK(scene.ProxyLevel(0) == EditedLevel);
     scene.editing->Flush();
     CHECK(!scene.editing->HasPending());
