@@ -1030,7 +1030,30 @@ TEST(BakeSceneExtract_InstanceOwners) {
 // 드는 인스턴스는 주인이 있다.
 TEST(BakeSceneExtract_StandaloneInstancesHaveNoOwner) {
     constexpr AssetId InnerAsset{Guid{0x494e4e4552ull, 1}};
-    for (const bool isStandalone : {true, false}) {
+    enum class Placing : uint8 {
+        Embedded,
+        Standalone,
+        ExpandedByPlacement
+    };
+
+    struct Hook {
+        static LevelPlacementMember Of(World&, ObjectHandle actor, void* user) noexcept {
+            LevelPlacementMember member;
+            if (actor == *static_cast<const ObjectHandle*>(user)) {
+                member.instance = Guid{0x504c4143ull, 7};
+            }
+
+            return member;
+        }
+
+        static Result<uint32> Spawn(World&, ObjectHandle, Span<const uint32>, void*) noexcept {
+            return Result<uint32>::Success(0);
+        }
+    };
+
+    for (const Placing placing :
+         {Placing::Embedded, Placing::Standalone, Placing::ExpandedByPlacement}) {
+        const bool isStandalone = placing != Placing::Embedded;
         Fixture fixture;
         REQUIRE(fixture.ready);
         REQUIRE(RegisterLevelAssetsTypes(fixture.env.modules).IsOk());
@@ -1042,9 +1065,21 @@ TEST(BakeSceneExtract_StandaloneInstancesHaveNoOwner) {
         REQUIRE(placed);
         REQUIRE(
             world.With<LevelInstanceActor>(placed.Value(), [&](LevelInstanceActor& actor) noexcept {
-                actor.runtimeBehavior = isStandalone ? LevelInstanceRuntimeBehavior::Standalone
-                                                     : LevelInstanceRuntimeBehavior::Embedded;
+                actor.runtimeBehavior = placing == Placing::Standalone
+                                            ? LevelInstanceRuntimeBehavior::Standalone
+                                            : LevelInstanceRuntimeBehavior::Embedded;
             }));
+
+        ObjectHandle expanded = placed.Value();
+        LevelPlacementHooks table;
+        table.spawn = &Hook::Spawn;
+        table.memberOf = &Hook::Of;
+        table.user = &expanded;
+        if (placing == Placing::ExpandedByPlacement) {
+            // 원소의 형은 이 시험에 뜻이 없다.
+            REQUIRE(
+                world.BindLevelPlacementHooks(GeneratedType<WorldStreamingSettings>::Id(), table));
+        }
 
         // 안쪽 레벨에는 셀에 나뉘어 드는 인스턴스가 하나 더 있다.
         TestWorld author(fixture.env, 2);
@@ -1077,6 +1112,9 @@ TEST(BakeSceneExtract_StandaloneInstancesHaveNoOwner) {
         }
 
         CHECK(insideCount == 2 * CornellInstances);
+        if (placing == Placing::ExpandedByPlacement) {
+            REQUIRE(world.UnbindLevelPlacementHooks(GeneratedType<WorldStreamingSettings>::Id()));
+        }
     }
 }
 

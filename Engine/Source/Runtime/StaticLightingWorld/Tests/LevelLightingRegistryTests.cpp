@@ -681,7 +681,15 @@ TEST(StaticLightingWorld_RegistryPrefersOwnPart) {
         CHECK((found.level == own && found.atlas != nullptr &&
                found.atlas->hqCoefficients == OwnTexture));
         CHECK(logs.Duplicates() == (isInMain ? 2u : 0u));
-        REQUIRE((scene.world->DestroyLevel(own) && scene.world->DestroyLevel(other) &&
+
+        // 자기 몫이 없으면 주 Level에서만 찾는다. 다른 셀의 몫은 키로 찾을 때만 본다.
+        REQUIRE((scene.world->DestroyLevel(own) && scene.world->Settle()));
+        const ObjectHandle bare = scene.Adopt(ownSource, 0, {}, false, MapAsset, 1);
+        REQUIRE(!bare.IsNull());
+        CHECK(registry.FindValidInstance(scene.ComponentOf(bare), 0).level ==
+              (isInMain ? mainLevel : ObjectHandle{}));
+        CHECK(registry.FindInstance(ownKey, 0).IsFound());
+        REQUIRE((scene.world->DestroyLevel(bare) && scene.world->DestroyLevel(other) &&
                  scene.world->DestroyLevel(mainLevel) && scene.world->Settle()));
         CHECK(registry.Stats().registered == 0u);
     }

@@ -44,7 +44,7 @@
 // - Level 인스턴스: 라이트맵·광원 항목은 주 Level 자료에 있고(키가 인스턴스마다 다르다) 볼륨은
 //   인스턴스 Guid로 찾는다(결정 IGD27). 자료를 올리고 내릴 때 편입된 인스턴스 Level 전부에 알린다.
 // - 찾기는 올린 순서대로다. 컴포넌트로 찾으면(FindValidInstance) 그 Level의 자료, 주 Level의
-//   자료, 나머지 순이다. 결과는 그 결과를 가진 자료의 Unregistering까지 유효하다.
+//   자료, 셀이 아닌 나머지 순이다. 결과는 그 결과를 가진 자료의 Unregistering까지 유효하다.
 //
 // 호스트가 World Subsystem 목록에 넣는다(모듈은 World subsystem catalog에 올린다):
 //   config.worldSubsystems.TryPushBack(LevelLightingRegistry::Type());
@@ -344,7 +344,7 @@ private:
     // data에서 (key, lod) 항목을 찾아 found를 채운다. 올리지 않은 자료나 null이면 거짓이다.
     static bool FindInstanceIn(const LevelData* data, const LightBakeKey& key, uint32 lod,
                                LightmapInstanceFound& found) noexcept;
-    // component가 든 Level의 자료, 주 Level의 자료, 나머지 순으로 찾는다.
+    // component가 든 Level의 자료, 주 Level의 자료, 셀이 아닌 나머지 순으로 찾는다.
     LightmapInstanceFound FindInstanceFor(ObjectHandle component, const LightBakeKey& key,
                                           uint32 lod) const noexcept;
     LevelData* FindData(ObjectHandle level) noexcept;

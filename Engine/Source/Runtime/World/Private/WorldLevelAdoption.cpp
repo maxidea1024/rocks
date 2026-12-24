@@ -196,7 +196,6 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     levelEntry.Value()->baseNavigation =
         options.streamingCell == NoStreamingCell || options.baseNavigation;
     levelEntry.Value()->lightingData = options.lightingData;
-    levelEntry.Value()->lightingPayload = options.lightingPayload;
     // 허용 오차 안의 값은 정확한 항등으로 둔다(GetLevelTransform을 보는 쪽 판정이 갈리지 않게).
     levelEntry.Value()->levelTransform = moved ? options.levelTransform : Transform{};
     levelEntry.Value()->clustered = options.clustered;
@@ -243,6 +242,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     // 성공이 확정됐다. 살려 둘 것을 Level 레코드로 옮긴다(실패 경로에서는 호출자 소유로 남는다).
     if (LevelRecord* adoptedRecord = FindLevelRecord(level); adoptedRecord != nullptr) {
         adoptedRecord->keepAlive = Move(options.keepAlive);
+        adoptedRecord->lightingPayload = Move(options.lightingPayload);
     }
 
     // 레벨 Transform을 옮긴다(Docs/Design/Prefab 16.42.2절 T2 — 내비게이션·레벨 listener·부착

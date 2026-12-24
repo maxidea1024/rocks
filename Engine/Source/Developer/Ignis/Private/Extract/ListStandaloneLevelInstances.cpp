@@ -39,6 +39,8 @@ Result<void> ListLinks(World& world, Array<InstanceLink>& out) noexcept {
         (void)world.With<LevelInstanceActor>(actor, [&](const LevelInstanceActor& value) noexcept {
             link.isStandalone = value.runtimeBehavior == LevelInstanceRuntimeBehavior::Standalone;
         });
+        // 쿠킹은 배치가 펼친 레벨 인스턴스를 runtimeBehavior와 무관하게 굽지 않고 따로 읽는다.
+        link.isStandalone = link.isStandalone || world.GetPlacementMember(actor).instance != Guid{};
         listed = out.TryPushBack(link);
     });
     return listed;

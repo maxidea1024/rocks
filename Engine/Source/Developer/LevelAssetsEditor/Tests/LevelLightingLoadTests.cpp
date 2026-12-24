@@ -346,8 +346,8 @@ TEST(LevelLightingLoad_CancelEveryStage) {
     CHECK((scene.loader->Stats().cancelled == 3 && scene.loader->Stats().failed == 0));
 }
 
-// 몫을 worker에서 푸는 동안 취소한다.
-TEST(LevelLightingLoad_CancelWhileDecoding) {
+// 다 읽은 몫이 worker에서 풀리기를 기다리는 동안 취소한다(worker 하나를 다른 일이 붙잡는다).
+TEST(LevelLightingLoad_CancelBeforeDecoding) {
     CellSceneOptions options = LitOptions();
     options.workerValidation = true;
     CellLoadScene scene("level-lighting-cancel-decoding", options);
@@ -434,6 +434,8 @@ TEST(LevelLightingLoad_FinishRequestAtEachStage) {
         CHECK(scene.Clean(levels, leases));
     }
 
+    // 막고 읽는 동안에는 붙잡은 읽기를 풀어 줄 것이 없다.
+    scene.io.hold = false;
     LevelLoadOptions load;
     load.streamingCell = scene.CellAt(FarCellX);
     auto prepared = scene.loader->PrepareLevelNow(scene.Map(), load);

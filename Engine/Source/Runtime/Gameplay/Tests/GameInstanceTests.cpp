@@ -539,14 +539,30 @@ TEST(GameInstance_DedicatedServerHasNoLocalPlayers) {
         // 셀을 거리로 고르지 않는다.
         CHECK(game.CurrentWorld()->StreamingMode() ==
               WorldStreamingMode::AllCellsWithoutClientOnly);
-        // 그리지 않으므로 구운 조명을 읽지 않는다.
-        const LevelLoader* loader = game.CurrentWorld()->GetSubsystem<LevelLoader>();
-        CHECK((loader != nullptr && !loader->LoadsLighting()));
         CHECK(game.CreateLocalPlayer(0).Error() == ErrorCode::InvalidArgument);
         return game.CurrentWorld()->State() == WorldState::Playing;
     });
     CHECK(checked.Value());
     CHECK(strcmp(NetModeName(NetMode::DedicatedServer), "DedicatedServer") == 0);
+}
+
+// 전용 서버는 그리지 않으므로 구운 조명을 읽지 않는다. 나머지는
+// 읽는다(Docs/Design/Ignis 14.17.6절).
+TEST(GameInstance_OnlyDedicatedServerSkipsLighting) {
+    static const WorldSubsystemType loaderSubsystems[] = {
+        MakeSubsystemType<WorldSubsystem, LookupWorldSubsystem>("LookupWorld"),
+        LevelLoader::Type()};
+    for (const NetMode mode : {NetMode::Standalone, NetMode::DedicatedServer}) {
+        Fixture fixture;
+        fixture.game.netMode = mode;
+        fixture.game.worldSubsystems = loaderSubsystems;
+        REQUIRE(fixture.Start());
+        auto checked = fixture.With([&](TestGameInstance& game) noexcept {
+            const LevelLoader* loader = game.CurrentWorld()->GetSubsystem<LevelLoader>();
+            return loader != nullptr && loader->LoadsLighting() == (mode == NetMode::Standalone);
+        });
+        CHECK((checked && checked.Value()));
+    }
 }
 
 // 18.4절: 추가는 Subsystem 초기화, 제거는 정리 뒤 목록에서 빼고 뒤 번호를 앞당긴다. 같은

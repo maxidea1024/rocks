@@ -236,6 +236,9 @@ TEST(LevelStreamingCell_HoldsLightingPayload) {
         const ObjectHandle level = root.Value().Handle();
         CHECK(world.AdoptLevel(Move(root.Value()), Move(options)).Error() ==
               ErrorCode::InvalidArgument);
+        // 거절하면 options가 그대로 쥔다. World에는 남지 않는다.
+        CHECK((!released && options.lightingPayload));
+        options.lightingPayload.Reset();
         CHECK((released && !world.HasLevel(level)));
     }
 }

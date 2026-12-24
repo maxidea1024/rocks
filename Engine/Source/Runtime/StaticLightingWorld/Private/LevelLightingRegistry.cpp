@@ -256,14 +256,22 @@ LightmapInstanceFound LevelLightingRegistry::FindInstanceFor(ObjectHandle compon
         return found;
     }
 
-    return FindInstance(key, lod);
+    // 다른 셀의 몫에는 이 컴포넌트의 항목이 없다(쿠킹이 항목을 그 물체의 셀이나 주 몫에만 넣는다).
+    for (usize index = 0; index < data_.Size(); ++index) {
+        if (!data_[index]->isCell && FindInstanceIn(data_[index].Get(), key, lod, found)) {
+            break;
+        }
+    }
+
+    return found;
 }
 
 LightBakeLightFound LevelLightingRegistry::FindLight(const LightBakeKey& key) const noexcept {
     LightBakeLightFound found;
     for (usize index = 0; index < data_.Size(); ++index) {
         const LevelData& data = *data_[index];
-        if (data.state != DataState::Registered) {
+        // 광원 항목은 셀에 나누지 않는다(Docs/Design/Ignis 14.17.2절 IGD111).
+        if (data.isCell || data.state != DataState::Registered) {
             continue;
         }
 
