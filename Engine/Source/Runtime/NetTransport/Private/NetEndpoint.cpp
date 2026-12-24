@@ -778,7 +778,17 @@ void NetEndpoint::Flush() noexcept {
 }
 
 Result<void> NetEndpoint::TryRebind() noexcept {
-    return IsReady() ? socket_->TryRebind() : Result<void>::Failure(ErrorCode::InvalidArgument);
+    if (!IsReady()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto rebound = socket_->TryRebind();
+    if (rebound) {
+        // 앞의 오류는 옛 소켓의 것이다.
+        socketError_ = ErrorCode::None;
+    }
+
+    return rebound;
 }
 
 void NetEndpoint::CloseAll(NetCloseReason reason, StringView text) noexcept {

@@ -81,7 +81,7 @@ UE는 `SObjectWidget` 소멸자가 `NativeDestruct`를 부르지만, Rocks는 �
   - 나머지(`MenuBar`·`MenuAnchor`·`DockManager`·편집 텍스트·`ComboBoxWidgetBase`·`MenuAnchorWidget`)는 엔진 내부 정리라 남긴다.
 - **명시 경로.** 사용자 해체 통지는 명시 해제 경로에서 바로 부른다(UE `ReleaseSlateResources`).
   - `UserWidget::ReleaseElements` → `OnDestruct`(지금과 같다)
-  - `ScreenContainerWidget::ReleaseElements` → 활성 화면 `OnDeactivated`
+  - `ScreenContainerWidget::ReleaseElements` → `ScreenContainer::ReleaseScreens`: 활성 화면 `OnDeactivated`, 그다음 화면 풀의 `Reset`으로 닫아 둔 화면까지 `OnDestruct`(UE `UCommonActivatableWidgetContainerBase::ReleaseSlateResources`의 풀 비움). `ClearScreens`만 부르면 풀이 화면과 Element를 남겨 다시 쓴다
   - `ListViewBaseWidget::ReleaseElements` → `ListView::ReleaseAllRows`(행마다 `ReleaseRow` — UE `HandleRowReleased`)
 - **미룬 해체 통지.** 명시 해제 없이 Element가 부서지면 소멸자는 통지를 `UiHostServices`의 해체 대기열에 넣고 끝낸다.
   - 대기열 항목은 대상 Object의 `RootRef`를 들어, 통지가 돌 때까지 GC가 수거하지 않는다.
@@ -102,7 +102,10 @@ UE는 `SObjectWidget` 소멸자가 `NativeDestruct`를 부르지만, Rocks는 �
   - `ScreenContainer`는 생성 때 받은 `Application`의 대기열을 쓴다.
   - `WorldWidgetComponent`(UiWorld)는 자기 창 `Application`을 갖는다. 창을 비울 때(위젯 교체·비활성·파괴) 가져온 Element를 위젯의 명시 `ReleaseElements`로 풀고(UE `UWidgetComponent::ReleaseResources` → `ReleaseSlateResources`) 파괴 때 창 `Application::Shutdown`을 부른다. 화면 공간 모드로 투영 전에 버린 Element도 이 경로라 경고 없이 `OnDestruct`가 짝을 맞춘다. 위젯을 바꿀 때는 참조를 바꾼 뒤 옛 위젯 handle로 푼다(옛 위젯은 그 사이 GC 단계가 끼지 않아 살아 있다 — 참조 변경이 실패하면 창을 건드리지 않는다).
   - 시험: `DeferredTeardownTests`가 Element·Application 수준을 본다(소멸자 안 0회 → 다음 프레임 1회, 중첩·재진입, Shutdown, 소멸 때 버림, 앱 사이 이동, ListView 명시 해제). `UserWidget`·`Screen` hook 횟수는 리플렉션 시험 클래스가 필요해 UW9e의 시험 fixture와 함께 본다.
-- **ListView.** 소멸자는 행 원본을 부르지 않는다. 행 Widget의 풀 반환은 `ReleaseAllRows`나 `WidgetPool` 소멸이 맡는다(UE `ResetPool`).
+- **ListView.** 소멸자는 행 원본을 부르지 않는다. 행 Widget의 풀 반환은 `ReleaseAllRows`가 맡는다.
+- **WidgetPool(53장 개정 42).** 소멸자는 `Reset`을 부르지 않고 Element만 놓는다. 클래스로 연 화면의 `OnDestruct`가 컨테이너 소멸자 안에서, 그것도 `OnDeactivated`보다 먼저 돌던 결함을 고친 것이다. 이제 두 통지 모두 대기열에서 `OnDeactivated` → `OnDestruct` 순서로 돈다. 명시 `Reset`은 지금처럼 바로 해체한다.
+- **명시 해제 중 Element 유지(53장 개정 42).** `WidgetTree::DetachHost`는 루트 Widget의 `ReleaseElements`가 끝날 때까지 루트 Element를 쥔다. 전에는 Element를 먼저 놓아, HUD를 명시로 놓아도 그 안의 화면 컨테이너와 목록이 소멸자 길(미룬 해체)로 빠졌다. 창 프레임이 더 돌지 않으면 `OnDestruct`가 늦어지고 대기열이 화면을 계속 붙잡았다.
+- **닫힌 대기열(53장 개정 42).** `DiscardDeferredTeardown` 뒤의 `DeferTeardown`은 `Destroyed`다. 앱보다 오래 산 Element가 죽은 앱의 묶음에 통지를 넣고 조용히 잃던 것을, 넣는 쪽의 경고로 드러낸다.
 - **policy.** UI 모듈 Element·Widget 소멸자 본문에서 사용자 hook 이름(`OnDestruct`·`OnDeactivated`·`ReleaseRow`·`Execute`)을 부르는 줄을 거부한다(`ui-destructor-user-code`). 엔진 내부 정리는 hook 이름을 쓰지 않으므로 걸리지 않는다.
 
 ### 21.5 UV7 음성 시험

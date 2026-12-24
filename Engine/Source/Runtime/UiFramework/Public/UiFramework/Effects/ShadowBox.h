@@ -1,10 +1,10 @@
 #pragma once
 
-#include <UiCore/CacheRoot.h>
 #include <UiCore/Declarative.h>
 #include <UiCore/Styles/BoxShadow.h>
 #include <UiCore/WidgetSurface.h>
 
+#include <UiFramework/Effects/SurfaceContentCapture.h>
 #include <UiFramework/Layout/SizeBox.h>
 
 namespace rocks::ui {
@@ -96,47 +96,19 @@ public:
     float SurfaceBlurSigma() const noexcept override;
 
 private:
-    // 마스크를 다시 그릴지 가르는 값이다(이 값과 로컬 기록이 같으면 다시 그리지 않는다).
-    struct CaptureKey {
-        Box2<float> bounds{};
-        float scale = 0.0f;
-        float sigma = 0.0f;
-        LinearColor foreground{1, 1, 1, 1};
-        bool disabled = false;
-
-        bool operator==(const CaptureKey&) const noexcept = default;
-    };
-
-    CaptureKey CurrentKey() const noexcept;
-    // 자식 기록을 갱신하고, 바뀌었으면 표면 좌표로 바꾼 기록을 pending_에 만든다. output이 있으면
-    // (RecordContent) 그 목록의 벡터 brush resolver·프레임 시각을 자식 기록에 넘긴다. 테마는
-    // 창에서 찾은 것이다(FindTheme).
-    Result<void> PrepareCapture(const PaintList* output) const noexcept;
-    // pending_이 마지막 캡처(captured_)와 같은지다.
-    bool PendingMatchesCaptured() const noexcept;
-    void ResetCapture() noexcept;
+    // 지금 자식 기록에 쓸 값이다.
+    SurfaceContentState ContentState() const noexcept;
 
     BoxShadow shadow_{};
     Vec4 cornerRadius_{};
     ShadowShape shape_ = ShadowShape::Box;
     SlotHandle surface_{};
-    // 자식 전용 기록과 표면 좌표 기록(준비한 것·마지막으로 캡처한 것)이다.
-    mutable CacheRoot contentCache_;
-    mutable PaintList pending_;
-    mutable PaintList captured_;
-    mutable uint64 pendingRevision_ = 0;
-    mutable bool pendingValid_ = false;
-    mutable CaptureKey pendingKey_{};
-    mutable CaptureKey capturedKey_{};
-    mutable bool capturedValid_ = false;
+    // 자식 전용 기록과 마지막 캡처의 비교다. 마스크 캡처의 지연 그리기는 버린다 — 자식은 창에 직접
+    // 그려지고 그 그리기가 지연한다(48.3절).
+    mutable SurfaceContentCapture capture_;
     // 마지막 OnPaint가 본 물려받은 전경색·비활성이다(마스크 기록이 창과 같은 알파가 되게).
     mutable LinearColor paintForeground_{1, 1, 1, 1};
     mutable bool paintDisabled_ = false;
-    // 자식 기록에 넘긴 테마(주소·revision — 비교용, 테마는 기록 때마다 창에서 찾는다)·resolver다.
-    // 바뀔 때만 넘긴다(넘기면 자식 기록을 모두 다시 만든다).
-    mutable const ThemeColors* recordTheme_ = nullptr;
-    mutable uint64 recordThemeRevision_ = 0;
-    mutable VectorImageResolver* recordVectorImages_ = nullptr;
 };
 
 } // namespace rocks::ui

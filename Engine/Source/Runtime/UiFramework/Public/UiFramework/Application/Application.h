@@ -198,6 +198,12 @@ public:
     Result<void> PrepareLayout(const Geometry& geometry, float layoutScale) noexcept;
     Result<const CacheRoot*> UpdateArrangedPaintCache() noexcept;
 
+    // UI 통계의 이 창 몫이다(Docs/Design/UiToolkit 53.10.4절 — UiStatisticsPublisher가 읽는다):
+    // 마지막 캐시 갱신이 한 일, 루트 아래 무효화 누계(이유별), 루트 아래 붙은 가상 목록 행 수다.
+    const PaintCacheStats& LastPaintUpdate() const noexcept;
+    InvalidationCounts Invalidations() const noexcept;
+    usize AttachedListRows() const noexcept;
+
     // focus는 사용자별이다. 콜백 안에서 focus를 다시 변경하면 Busy를 돌려준다.
     // 빈 scope에는 미처리 키를 받을 창 전역 명령 목록을 지정한다.
     Result<void> SetCommands(const SharedPtr<Element>& scope,

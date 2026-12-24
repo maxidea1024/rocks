@@ -152,10 +152,6 @@
       "source": "Device",
       "context": "rocks::ui::InputIconSet::device DisplayName"
     },
-    "69892a89-ba1d-5d55-d4da-54bc48719d88": {
-      "source": "Brush",
-      "context": "Category Brush"
-    },
     "6c395d78-7ad2-f010-7891-c2e4005af8b4": {
       "source": "Contents",
       "context": "rocks::ui::ScreenTabListWidget::contents_ DisplayName"

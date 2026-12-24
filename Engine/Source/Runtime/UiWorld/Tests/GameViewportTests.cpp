@@ -3404,11 +3404,8 @@ TEST(UiWorld_ActionBarFollowsScreenActions) {
         REQUIRE(ActionBarClick(fixture, bar.Value(), 2));
         CHECK(ActionBarScreenCount(fixture, stack.Value()) == 0);
         REQUIRE(subsystem->RemoveWidget(hud.Handle()));
-        // 다시 만들기로 뗀 entry·뒤로 간 화면·뗀 HUD UserWidget의 해체는 다음 UI frame에
-        // 돈다(21.4절 미룬 해체 — 대기열이 RootRef를 쥔다). 시험은 frame을 더 돌리지 않으므로 지금
-        // 돌린다.
-        CHECK(fixture.viewport.App().PendingTeardownCount() > 0);
-        (void)fixture.viewport.App().RunDeferredTeardown();
+        // HUD를 떼는 것은 명시 해제라 뒤로 간 화면까지 바로 해체한다(21.4절 — 미룬 해체가 없다).
+        CHECK(fixture.viewport.App().PendingTeardownCount() == 0);
     }
 
     // 단추 클래스가 없으면 빈 표시줄이다(Error 한 번).
