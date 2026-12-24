@@ -391,6 +391,9 @@ void NetServerReplication::StopReplication(NetObjectId id,
     slot->revision = slot->structure > slot->revision ? slot->structure : slot->revision;
     OpenFields(*slot, revision);
     slot->state = SlotState::Stopping;
+    slot->nextStopped = 0;
+    (lastStopped_ == 0 ? firstStopped_ : slots_[lastStopped_].nextStopped) = index;
+    lastStopped_ = index;
     --liveCount_;
     ++awaitingCount_;
     ++slot->knownBy;
@@ -413,7 +416,7 @@ void NetServerReplication::StopReplication(NetObjectId id,
     }
 
     if (--slot->knownBy == 0) {
-        RetireSlot(index);
+        RetireStopped();
     }
 }
 
@@ -446,6 +449,17 @@ void NetServerReplication::RetireSlot(uint32 index) noexcept {
     ClearSlot(index);
     --awaitingCount_;
     ReleaseSlot(index);
+}
+
+// 먼저 끝낸 객체의 마지막 값은 나중에 끝낸 것을 가리킬 수 있다. 그 값이 다 전해지기 전에 번호를
+// 다시 쓰면 받는 쪽에서 참조가 사라지므로, 끝낸 순서로만 놓는다.
+void NetServerReplication::RetireStopped() noexcept {
+    while (firstStopped_ != 0 && slots_[firstStopped_].knownBy == 0) {
+        const uint32 index = firstStopped_;
+        firstStopped_ = slots_[index].nextStopped;
+        lastStopped_ = firstStopped_ == 0 ? 0 : lastStopped_;
+        RetireSlot(index);
+    }
 }
 
 Result<void> NetServerReplication::AddSubobject(NetObjectId id, ObjectHandle object,
@@ -1069,9 +1083,14 @@ void NetServerReplication::Forget(Connection& connection, uint32 index) noexcept
     record.large = false;
     SetBlocked(connection, record, false);
     Slot& slot = slots_[index];
-    if (--slot.knownBy == 0 &&
-        (slot.state == SlotState::Dying || slot.state == SlotState::Stopping)) {
+    if (--slot.knownBy != 0) {
+        return;
+    }
+
+    if (slot.state == SlotState::Dying) {
         RetireSlot(index);
+    } else if (slot.state == SlotState::Stopping) {
+        RetireStopped();
     }
 }
 

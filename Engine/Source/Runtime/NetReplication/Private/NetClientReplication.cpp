@@ -392,8 +392,9 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
     }
 
     Slot& slot = *place.Value();
-    if (slot.kept || (!slot.parts.IsEmpty() && slot.generation != generation)) {
-        if (slot.kept || slot.detaching) {
+    const bool ended = slot.kept || slot.detaching;
+    if (ended || (!slot.parts.IsEmpty() && slot.generation != generation)) {
+        if (ended) {
             // 서버가 그 번호를 다시 쓴다. 옛 번호를 가리키는 값도 지금 써야 한다.
             FinishDetaching(index, context);
             ResetSlot(index, slot);
@@ -405,10 +406,6 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
     }
 
     const bool known = !slot.parts.IsEmpty();
-    if (known && slot.detaching) {
-        return Corrupt(reader);
-    }
-
     if (known) {
         // 손실로 판정된 생성과 다시 보낸 생성이 둘 다 왔다. 전체 상태의 갱신이다.
         bool same = slot.baseParts == baseParts;

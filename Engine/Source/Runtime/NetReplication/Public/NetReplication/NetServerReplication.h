@@ -287,7 +287,8 @@ public:
         return liveCount_;
     }
 
-    // 파괴의 확인을 기다리느라 다시 쓰지 못하는 자리다.
+    // 파괴의 확인을 기다리느라 다시 쓰지 못하는 자리다. StopReplication으로 끝낸 자리는 먼저 끝낸
+    // 것이 모두 확인된 뒤에 다시 쓴다.
     uint32 AwaitingReuse() const noexcept {
         return awaitingCount_;
     }
@@ -360,6 +361,7 @@ private:
         // subobject를 마지막으로 더하거나 뺀 패스다.
         uint32 structure = 0;
         uint32 nextFree = 0;
+        uint32 nextStopped = 0;
         uint16 baseParts = 0;
         uint16 lastSerial = 0;
         uint8 generation = 0;
@@ -505,6 +507,7 @@ private:
     Result<uint32> TakeSlot() noexcept;
     void ReleaseSlot(uint32 index) noexcept;
     void RetireSlot(uint32 index) noexcept;
+    void RetireStopped() noexcept;
     void ClearSlot(uint32 index) noexcept;
     Slot* SlotOf(NetObjectId id) noexcept;
     Result<void> TryAddPart(uint32 index, ObjectHandle object, uint32 serial,
@@ -593,6 +596,9 @@ private:
     uint32 firstFree_ = 0;
     uint32 lastFree_ = 0;
     uint32 freeCount_ = 0;
+    // 끝내는 중인(Stopping) 자리의 queue다. 먼저 끝낸 것이 앞이다.
+    uint32 firstStopped_ = 0;
+    uint32 lastStopped_ = 0;
     uint8 worldEpoch_ = 0;
     bool recordGuards_ = false;
     bool sending_ = false;
