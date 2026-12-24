@@ -17,6 +17,7 @@
 #include <Object/ObjectHandle.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <TerrainEditor/TerrainEditorComponentWatch.h>
+#include <TerrainEditor/TerrainEditorGroupWatch.h>
 #include <TerrainEditor/TerrainEditorPropagation.h>
 #include <TerrainEditor/TerrainEditorSplineUpdate.h>
 
@@ -59,6 +60,8 @@ class TransactionHistory;
 // - component가 없어진 칸: 남은 이웃의 높이를 예약한다(7.9.3절 — TerrainEditorComponentWatch).
 //   처리 지점마다 예약이 있는지 보기 전에 칸 목록을 견준다. 그래서 지우기와 더하기의 undo처럼
 //   component가 어떻게 없어졌든 이웃의 경계 법선이 맞는다.
+// - LOD 그룹 이웃(9.3.1절 — TerrainEditorGroupWatch): 끄는 중이 아닌 처리 지점마다 같은 그룹 지형의
+//   드나듦, 이동, 그룹 키를 견줘 경계 법선이 낡은 component를 예약한다.
 // - spline(8.12.3절): 점, segment, spline component는 어느 필드든, Terrain은 editLayers와
 //   targetLayers의 편집이 그 지형의 spline layer 갱신을 요청한다. 끄는 동안과 취소의 규칙은
 //   위와 같고, undo와 되살림은 필드와 상관없이 요청한다. 갱신은 병합보다 먼저 한다
@@ -280,6 +283,14 @@ private:
     // Tick의 병합 몫이다.
     void TickMerge() noexcept;
 
+    // LOD 그룹 이웃의 드나듦과 이동을 본다(9.3.1절). 끄는 동안에는 보지 않는다. 예약했으면 참이다.
+    bool CheckGroups() noexcept;
+
+    // 병합 예약이 있는 지형의 GUID를 out에 담는다(먼저 비운다). groupedOnly면 LOD 그룹에 든
+    // 지형만이다. 할당 실패는 Error 로그와 그 오류다.
+    static Result<void> CollectPending(const TerrainWorldSubsystem& subsystem, bool groupedOnly,
+                                       Array<Guid>& out) noexcept;
+
     // 렌더 예약이 남은 지형이 있는지다.
     bool AnyRenderRequests() const noexcept;
 
@@ -394,6 +405,7 @@ private:
     TerrainEditorPropagation propagation_;
     // 없어진 component의 이웃을 찾는 칸 목록이다.
     TerrainEditorComponentWatch componentWatch_;
+    TerrainEditorGroupWatch groupWatch_;
     TerrainEditorSplineUpdate splines_;
     bool processing_ = false;
     bool newRequests_ = false;

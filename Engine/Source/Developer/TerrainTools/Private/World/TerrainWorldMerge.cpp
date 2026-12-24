@@ -26,6 +26,7 @@
 #include <TerrainTools/Merge/TerrainMerge.h>
 #include <TerrainTools/Merge/TerrainNormalGrid.h>
 #include <TerrainTools/RenderData/TerrainRenderData.h>
+#include <TerrainTools/World/TerrainGroupNeighbors.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
 #include <TerrainTools/World/TerrainWorldMerge.h>
 #include <World/World.h>
@@ -375,11 +376,14 @@ void TerrainWorldMergeNormals(TerrainWorldMergeState& state) noexcept {
             grid.scale = frame.Value().scale;
             if (auto read = edit.Data().ReadMergedHeights(gridRect, heights.View()); !read) {
                 failure = read.Error();
-            } else if (auto computed = TerrainMerge::ComputeNormals(
-                           grid, TerrainWorldNormalMargin, TerrainWorldNormalMargin, inner, inner,
-                           normalX.View(), normalY.View());
-                       !computed) {
-                failure = computed.Error();
+            } else {
+                TerrainWorldMergeFillGroup(state, key, origin, side, heights.View(), valid.View());
+                if (auto computed = TerrainMerge::ComputeNormals(
+                        grid, TerrainWorldNormalMargin, TerrainWorldNormalMargin, inner, inner,
+                        normalX.View(), normalY.View());
+                    !computed) {
+                    failure = computed.Error();
+                }
             }
         }
 
@@ -565,9 +569,12 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
     auto texels = info != nullptr ? TerrainComponentTexels::Create(info->SubsectionSizeQuads(),
                                                                    info->NumSubsections())
                                   : Result<TerrainComponentTexels>::Failure(ErrorCode::NotFound);
-    if (!opened || !texels) {
+    auto group = TerrainGroupNeighbors::Find(world, terrainGuid);
+    if (!opened || !texels || !group) {
         TerrainWorldRestoreBatch(*subsystem, terrainGuid, batch);
-        return ProcessResult::Failure(!opened ? opened.Error() : texels.Error());
+        return ProcessResult::Failure(!opened   ? opened.Error()
+                                      : !texels ? texels.Error()
+                                                : group.Error());
     }
 
     TerrainWorldEdit& edit = opened.Value();
@@ -578,6 +585,7 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
         .edit = edit,
         .access = access,
         .texels = texels.Value(),
+        .group = group.Value(),
         .entries = Array<TerrainWorldMergeEntry>(TerrainAllocator()),
         .indices = HashMap<ObjectHandle, usize>(TerrainAllocator()),
         .firstError = ErrorCode::None,
@@ -631,6 +639,7 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
 
     TerrainWorldMergeHeights(state);
     TerrainWorldMergeNormals(state);
+    TerrainWorldMergeGroupRows(state);
     TerrainWorldMergeBounds(state);
     TerrainWorldMergeWeights(state, paintLayers);
     TerrainWorldMergeAllocations(state, paintLayers);
@@ -694,6 +703,7 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
         }
     }
 
+    TerrainWorldMergeGroupRequests(state);
     if (state.firstError != ErrorCode::None) {
         return ProcessResult::Failure(state.firstError);
     }

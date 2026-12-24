@@ -417,7 +417,8 @@ TerrainEditorMerge::TerrainEditorMerge(World& world, editor::TransactionHistory&
                                        TerrainCollisionSource& collision,
                                        TerrainSplineModulationSource& splineModulation) noexcept
     : world_(world), history_(history), paintLayers_(paintLayers), collision_(collision),
-      propagation_(world), componentWatch_(world), splines_(world, splineModulation) {
+      propagation_(world), componentWatch_(world), groupWatch_(world),
+      splines_(world, splineModulation) {
 }
 
 TerrainEditorMerge::~TerrainEditorMerge() {
@@ -499,6 +500,7 @@ void TerrainEditorMerge::Detach() noexcept {
     restoredSerial_ = 0;
     propagation_.Clear();
     componentWatch_.Clear();
+    groupWatch_.Clear();
     splines_.Clear();
 }
 
@@ -519,6 +521,7 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
     }
 
     (void)componentWatch_.Check();
+    (void)CheckGroups();
     ErrorCode first = ErrorCode::None;
     if (splines_.Check()) {
         // 갱신이 바꾼 component의 병합은 아래 목록에 든다.
@@ -532,18 +535,8 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
 
     // 처리가 색인을 바꿀 수 있으므로 GUID를 먼저 모은다.
     Array<Guid> pending(TerrainAllocator());
-    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
-        const Guid& guid = subsystem->InfoAt(index).TerrainGuid();
-        if (!subsystem->HasMergeRequests(guid)) {
-            continue;
-        }
-
-        if (auto added = pending.TryPushBack(guid); !added) {
-            Log::Error(LogTerrainEditor,
-                       "Terrain merge processing could not list the terrains to merge: {Error}",
-                       ErrorCodeName(added.Error()));
-            return Result<usize>::Failure(added.Error());
-        }
+    if (auto listed = CollectPending(*subsystem, false, pending); !listed) {
+        return Result<usize>::Failure(listed.Error());
     }
 
     // 목록을 만든 뒤에 끈다(못 만들면 마커가 남아 다음 통지가 다시 한다). 보통 처리는 미룬 필드
@@ -553,22 +546,39 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
         deferredPending_ = false;
     }
 
-    processing_ = true;
     usize processed = 0;
-    for (const Guid& guid : pending) {
-        auto merged = TerrainWorldMerge::Process(world_, guid, paintLayers_, collision_,
-                                                 world_.Access(), options);
-        if (merged) {
-            ++processed;
-            if (merged.Value().deferredComponents > 0) {
-                deferredPending_ = true;
+    uint32 groupNeighbors = 0;
+    auto process = [&](Span<const Guid> terrains) noexcept {
+        usize succeeded = 0;
+        processing_ = true;
+        for (const Guid& guid : terrains) {
+            auto merged = TerrainWorldMerge::Process(world_, guid, paintLayers_, collision_,
+                                                     world_.Access(), options);
+            if (merged) {
+                ++succeeded;
+                groupNeighbors += merged.Value().groupNeighbors;
+                if (merged.Value().deferredComponents > 0) {
+                    deferredPending_ = true;
+                }
+            } else if (first == ErrorCode::None) {
+                first = merged.Error();
             }
-        } else if (first == ErrorCode::None) {
-            first = merged.Error();
+        }
+
+        processing_ = false;
+        return succeeded;
+    };
+    processed = process(pending.View());
+    // 바뀐 높이에 맞닿은 그룹 지형이다(9.3.1절). 그 병합은 법선만 바꾸므로 한 번이면 끝난다.
+    // 실패했으면 남은 예약을 되풀이하지 않는다.
+    if (groupNeighbors > 0 && first == ErrorCode::None) {
+        if (auto listed = CollectPending(*subsystem, true, pending); !listed) {
+            first = listed.Error();
+        } else {
+            (void)process(pending.View());
         }
     }
 
-    processing_ = false;
     // 병합이 실패해도 바뀐 component가 있을 수 있다.
     ProcessRenderData();
     if (first != ErrorCode::None) {
@@ -576,6 +586,31 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
     }
 
     return Result<usize>::Success(processed);
+}
+
+bool TerrainEditorMerge::CheckGroups() noexcept {
+    return history_.OpenEditCount() == 0 && groupWatch_.Check();
+}
+
+Result<void> TerrainEditorMerge::CollectPending(const TerrainWorldSubsystem& subsystem,
+                                                bool groupedOnly, Array<Guid>& out) noexcept {
+    out.Clear();
+    for (usize index = 0; index < subsystem.InfoCount(); ++index) {
+        const TerrainInfo& info = subsystem.InfoAt(index);
+        if ((groupedOnly && info.LodGroupKey() == 0) ||
+            !subsystem.HasMergeRequests(info.TerrainGuid())) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(info.TerrainGuid()); !added) {
+            Log::Error(LogTerrainEditor,
+                       "Terrain merge processing could not list the terrains to merge: {Error}",
+                       ErrorCodeName(added.Error()));
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 bool TerrainEditorMerge::AnyRenderRequests() const noexcept {
@@ -1129,6 +1164,10 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
         newRequests_ = true;
     }
 
+    if (CheckGroups()) {
+        newRequests_ = true;
+    }
+
     // 재저장 목록은 병합 처리 여부와 상관없이 비운다(처리 구간을 열었으면 닫기 전에 — 통지가
     // 하나로 모인다).
     constexpr const char* where = "after an undo, redo, cancel or transaction end";
@@ -1166,6 +1205,10 @@ void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& histor
     }
 
     if (componentWatch_.Check()) {
+        newRequests_ = true;
+    }
+
+    if (CheckGroups()) {
         newRequests_ = true;
     }
 
@@ -1235,6 +1278,10 @@ void TerrainEditorMerge::TickMerge() noexcept {
     }
 
     if (componentWatch_.Check()) {
+        newRequests_ = true;
+    }
+
+    if (CheckGroups()) {
         newRequests_ = true;
     }
 

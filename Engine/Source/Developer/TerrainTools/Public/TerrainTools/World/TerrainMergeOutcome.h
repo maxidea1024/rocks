@@ -15,6 +15,8 @@ namespace rocks {
 //   되돌린 component 수(경계 값이 바뀌었거나 칠 layer 집합이 배치와 달라졌다).
 // - collisionComponents: 충돌 데이터를 다시 만들어 짝에 넣은 component 수(같은 데이터는 넣지
 //   않아 세지 않는다 — 4.6절 5).
+// - groupNeighbors: 새 높이에 경계를 맞추도록 병합을 예약한 다른 지형 component 수(같은 LOD
+//   그룹 — 9.3.1절, 방향마다 센다). 0이 아니면 그 지형들을 이어서 처리한다.
 struct TerrainMergeOutcome {
     uint32 heightComponents = 0;
     uint32 normalComponents = 0;
@@ -22,6 +24,7 @@ struct TerrainMergeOutcome {
     uint32 allocationComponents = 0;
     uint32 deferredComponents = 0;
     uint32 collisionComponents = 0;
+    uint32 groupNeighbors = 0;
 };
 
 } // namespace rocks

@@ -30,7 +30,8 @@ struct ROCKS_TERRAINTOOLS_API TerrainWorldMerge {
     //
     // - 높이(Heightmap 예약): edit layer 순서로 MergeHeights해 merged.heights에 넣는다.
     // - 법선: 높이를 바꾼 component마다 정점 사각형을 한 줄 넓힌 곳의 법선을 모든 높이를 넣은 뒤
-    //   다시 구해(scale은 Frame) 그 정점을 가진 component 모두에 쓴다.
+    //   다시 구해(scale은 Frame) 그 정점을 가진 component 모두에 쓴다. 자기 지형에 없는 정점은
+    //   맞닿은 같은 LOD 그룹 지형의 병합 높이를 쓰고, 그 줄을 neighborEdges에 적는다(9.3.1절).
     // - bounds·LOD 오차: 높이를 바꾼 component의 cachedLocalBox·mipToMipMaxDeltas를 다시 구해
     //   EditObjects(origin Tool, access)로 쓴다(같은 값은 쓰지 않는다).
     // - weight(Weightmap 예약): 칠 layer 목록(info 칠 layer 테이블 순서, 테이블에 없는 것은
@@ -47,6 +48,8 @@ struct ROCKS_TERRAINTOOLS_API TerrainWorldMerge {
     //   만든 heightmap 사슬, 배치 순서의 merged weight 평면, proxy의 mip·기본 물리 재질,
     //   component cachedLocalBox다. 짝이 없으면 Warning을 남기고 건너뛴다. 실패·미룸이 있거나
     //   예약한 높이·weight를 병합하지 못한 component는 만들지 않고 Collision 예약을 되돌린다.
+    // - 그룹 이웃: 새 높이와 다른 줄을 저장한 이웃 지형의 component에 Heightmap을 예약한다
+    //   (outcome.groupNeighbors). 부르는 쪽이 그 지형을 이어서 처리한다.
     // - 알림: 바꾼 component마다 NotifyMergedDataChanged(바꾼 종류 — 충돌은 알리지 않는다)를
     //   부른다.
     // - 미룸(options.deferFieldWrites — 5.7절 TN2d4c2): bounds·배치 필드를 쓰지 않는다. 경계 값이

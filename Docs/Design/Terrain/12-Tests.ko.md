@@ -69,7 +69,7 @@ UE 코드를 실행하지 않는다. 대신 **UE 식을 그대로 옮긴 작은 
 
 - 같은 입력 → 같은 병합 결과 byte(스레드 수 1·N).
 - 같은 입력 → 같은 쿠킹 byte. 이웃을 고쳐 병합하면 가장자리 법선이 바뀐 component만 다시 쿠킹된다(9.3절). 물리 재질이나 layer info를 고치면 그것을 읽는 행만 다시 쿠킹된다(9.7.4절).
-- 가장자리 일치: 이웃 둘의 쿠킹 결과에서 공유 가장자리 높이·법선·mip이 같다(9.3절). 같은 LOD 그룹의 두 지형 경계도 같다.
+- 가장자리 일치: 이웃 둘의 쿠킹 결과에서 공유 가장자리 높이·법선·mip이 같다(9.3절). 같은 LOD 그룹의 두 지형 경계도 같다(9.3.1절 — `TerrainTools_Group*`, 에디터가 따라가는 것은 `TerrainEditorGroup_*`).
 - 저장 압축: 쿠킹 heightmap bulk를 풀면 원본 texel과 같다(무손실 — TND17).
 - 서버 대상 쿠킹에 렌더 데이터·grass가 없다.
 - 저장한 레벨을 제품 경로로 쿠킹해 게임 World에 올린다(`TerrainTools_LevelCookLoadsInAGame`): 렌더 데이터가 있고, 물리 질의와 `CollisionHeightAtLocation`이 답한다. 서버 profile은 렌더 데이터 없이 질의에 답한다.

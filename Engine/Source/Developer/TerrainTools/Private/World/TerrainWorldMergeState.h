@@ -18,6 +18,7 @@
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <TerrainTools/RenderData/TerrainComponentTexels.h>
+#include <TerrainTools/World/TerrainGroupNeighbors.h>
 #include <TerrainTools/World/TerrainMergeOutcome.h>
 
 namespace rocks {
@@ -73,6 +74,8 @@ struct TerrainWorldMergeState {
     TerrainWorldEdit& edit;
     const ObjectAccessContext& access;
     const TerrainComponentTexels& texels;
+    // 가장자리를 맞대는 같은 LOD 그룹의 지형들이다(9.3.1절).
+    const TerrainGroupNeighbors& group;
     Array<TerrainWorldMergeEntry> entries{TerrainAllocator()};
     HashMap<ObjectHandle, usize> indices{TerrainAllocator()};
     ErrorCode firstError = ErrorCode::None;
@@ -98,6 +101,8 @@ void TerrainWorldMergeLogFailure(const TerrainWorldMergeState& state, usize inde
 // 단계 함수다(차례로 부른다). 실패는 entry 마커·Fail·Error 로그로 남기고 돌려주지 않는다.
 void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept;
 void TerrainWorldMergeNormals(TerrainWorldMergeState& state) noexcept;
+// 높이를 병합한 component가 저장하는 이웃 줄을 다시 적는다(법선을 모두 구한 뒤에 부른다).
+void TerrainWorldMergeGroupRows(TerrainWorldMergeState& state) noexcept;
 void TerrainWorldMergeBounds(TerrainWorldMergeState& state) noexcept;
 void TerrainWorldMergeWeights(TerrainWorldMergeState& state,
                               TerrainPaintLayerSource& paintLayers) noexcept;
@@ -105,6 +110,13 @@ void TerrainWorldMergeAllocations(TerrainWorldMergeState& state,
                                   TerrainPaintLayerSource& paintLayers) noexcept;
 void TerrainWorldMergeCollision(TerrainWorldMergeState& state,
                                 TerrainCollisionSource& collision) noexcept;
+// 새 높이와 다른 줄을 저장한 그룹 이웃의 병합을 예약한다.
+void TerrainWorldMergeGroupRequests(TerrainWorldMergeState& state) noexcept;
+
+// key 칸 component의 법선 격자(origin부터 side × side)에서 자기 지형에 없는 정점(valid가 0)을 그룹
+// 이웃의 높이로 채운다. 이웃이 없는 방향은 저장된 줄을 쓴다(9.3.1절).
+void TerrainWorldMergeFillGroup(TerrainWorldMergeState& state, IntVec2 key, IntVec2 origin,
+                                int32 side, Span<uint16> heights, Span<uint8> valid) noexcept;
 
 } // namespace rocks
 

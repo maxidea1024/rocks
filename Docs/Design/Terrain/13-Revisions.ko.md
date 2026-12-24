@@ -321,3 +321,8 @@
   - 산맥 장면의 카메라 Actor 셋에 화면 이름을 태그로 달았다.
   - 저장, 쿠킹, 세 화면 비교를 `check_cooked_level.sh`가 한다. 기준값은 처음 잴 때 12.5절에 적는다.
   - 시험 `LevelPackageMap_OpensCookedLevel`, `LevelPackageMap_Failures`, 넓힌 `GameStart_BuildFromSettings`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 213(2026-12-24): TN12a5(9.3.1절) — 같은 LOD 그룹으로 맞붙은 두 지형의 가장자리 법선을 한 지형처럼 맞춘다.
+  - 이웃 찾기 `TerrainGroupNeighbors`(TerrainTools). 크기, scale, 회전, 격자, 기준 높이가 모두 맞을 때만 이웃이고, 어긋난 까닭은 `TerrainGroupFit`이다.
+  - 병합이 이웃의 가장자리 줄을 읽어 법선을 계산하고, 읽은 줄을 component에 저장한다. 이웃 Level을 내린 뒤에는 저장한 줄을 쓴다.
+  - 에디터는 `TerrainEditorGroupWatch`로 이웃의 추가, 이동, 편집, 삭제를 알아채 필요한 component만 다시 병합한다. 끄는 동안에는 기다린다.
+  - 시험 `TerrainTools_Group*` 여섯, `TerrainEditorGroup_*` 여덟. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
