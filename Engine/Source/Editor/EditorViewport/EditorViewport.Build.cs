@@ -5,7 +5,7 @@ using Rocks.Build.Rules;
 // Rocks Strata reusable viewport (Docs/Design/RocksStrata section 37 STD189, UE SEditorViewport and FEditorViewportClient): the viewport UI element
 // that draws a shell scene render target, the editor camera value, the UE camera navigation (perspective drags, orbit, flight, orthographic pan and
 // zoom, wheel), the view fill, the Frame Selected framing, the "EditorViewport" command set (section 37.12 item 3) and the floor grid and axis
-// indicator (section 37.14), the shared viewport tool bar, and the asset preview scene and viewport (section 48). The level viewport (LevelEditor) and the asset editor previews reuse it. Loaded at run time by the RocksStrata host
+// indicator (section 37.14), the shared viewport tool bar, and the asset preview scene, viewport and settings tab (section 48, Docs/Design/MeshEditor section 13.7). The level viewport (LevelEditor) and the asset editor previews reuse it. Loaded at run time by the RocksStrata host
 // (DynamicModules) as a LevelEditor dependency.
 public sealed class EditorViewport : EngineModuleRules
 {
@@ -29,6 +29,9 @@ public sealed class EditorViewport : EngineModuleRules
     // EditorShellApi and ModuleLoader: the module start context that finds the shell (section 37.12 item 3). Config: the preview user settings
     // (section 48.3 STD309). ToolElements and PlatformWindow: the viewport tool bar, its number boxes (clipboard) and the remote session check.
     // WorldIntegration: the static mesh components of the preview sky and floor (section 48.4 item 3).
+    // SettingsEditor, EditorBackend and Inspector: the preview scene settings tab edits the user settings through the settings screen session
+    // (Docs/Design/MeshEditor section 13.7).
     protected override string[] PrivateDependencies =>
-        ["EditorShellApi", "ModuleLoader", "Config", "ToolElements", "PlatformWindow", "WorldIntegration"];
+        ["EditorShellApi", "ModuleLoader", "Config", "ToolElements", "PlatformWindow", "WorldIntegration", "SettingsEditor", "EditorBackend",
+         "Inspector"];
 }

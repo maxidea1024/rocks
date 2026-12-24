@@ -38,6 +38,9 @@ class ShellSceneRendering;
 // 메뉴에 자기 묶음을 더하고, 채우기 문맥의 EditorPreviewViewportContext로 자기 viewport인지 본다.
 inline constexpr StringView EditorPreviewToolbarMenuName = "AssetEditor.PreviewToolbar";
 inline constexpr StringView EditorPreviewToolbarViewSection = "View";
+// View 뒤의 공용 묶음이다(Performance and Scalability · Settings). 편집기 묶음을 Show와 이 묶음
+// 사이에 두려면 View 뒤에 더한다(MeshEditor 13.4절의 LOD).
+inline constexpr StringView EditorPreviewToolbarSettingsSection = "Settings";
 
 // 미리보기 툴바 채우기 문맥이다(viewport 멤버 — 툴바보다 오래 산다).
 struct EditorPreviewViewportContext {
@@ -146,6 +149,9 @@ public:
     const EditorViewportToolbarTarget& ToolbarTarget() const noexcept {
         return toolbarTarget_;
     }
+
+    // 툴바를 다시 짓는다. 에셋 편집기가 더한 묶음의 글이나 켜짐이 바뀌었을 때 부른다.
+    void RefreshToolBar() noexcept;
 
     // --- ui::Element ---
     Vec2 ComputeDesiredSize(float layoutScale) const noexcept override;
