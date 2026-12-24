@@ -13,6 +13,8 @@
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Layout/SpacerWidget.generated.h>
 #include <UiWidget/Lists/ListViewWidget.generated.h>
+#include <UiWidget/Text/RichTextBlockWidget.generated.h>
+#include <UiWidget/Text/RichTextStyleSheet.generated.h>
 #include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
 #include <UiWidget/ViewModel/ViewModelDefinition.h>
 #include <UiWidgetTestFixtures/ListEntryFixtureWidget.generated.h>
@@ -36,6 +38,9 @@ constexpr Guid LibraryModelEntryAsset{0x4c49425245, 30};
 constexpr Guid LibraryModelMissingScreen{0x4c49425245, 31};
 constexpr Guid LibraryCreatedEntryAsset{0x4c49425245, 32};
 constexpr Guid LibraryCreatedScreen{0x4c49425245, 33};
+constexpr Guid LibrarySheetAsset{0x4c49425245, 40};
+constexpr Guid LibraryRichScreenA{0x4c49425245, 41};
+constexpr Guid LibraryRichScreenB{0x4c49425245, 42};
 
 // 같은 Registry의 객체를 에셋 ID로 여는 시험 소스다(열린 횟수를 센다).
 class LibraryMemorySource final : public WidgetAssetSource {
@@ -48,7 +53,7 @@ public:
         return static_cast<bool>(assets_.InsertOrAssign(asset, object));
     }
 
-    Result<void> WithAsset(AssetId asset, Visit visit) noexcept override {
+    Result<void> WithAsset(AssetId asset, TypeId, Visit visit) noexcept override {
         const ObjectHandle* found = assets_.Find(asset);
         if (found == nullptr) {
             return Result<void>::Failure(ErrorCode::NotFound);
@@ -152,6 +157,77 @@ struct LibraryBench {
         return asset;
     }
 
+    // Default 행 하나(색 tint)인 스타일 시트 에셋을 만들어 id로 등록한다.
+    ObjectHandle MakeStyleSheet(AssetId id, LinearColor tint) noexcept {
+        const auto access = objects->OwnerAccess();
+        auto created =
+            objects->NewObject<RichTextStyleSheet>(access, GeneratedType<RichTextStyleSheet>::Id());
+        if (!created) {
+            return {};
+        }
+
+        auto sheet = objects->ResolveForWrite<RichTextStyleSheet>(access, created.Value().Handle());
+        if (!sheet) {
+            return {};
+        }
+
+        auto row = sheet.Value().Get().Value()->styles.TryEmplaceBack(allocator);
+        if (!row || !row.Value()->name.TryAssign(RichTextStyleSheetData::DefaultStyleName)) {
+            return {};
+        }
+
+        row.Value()->tint = tint;
+        auto pinned = objects->TryPin<Object>(access, created.Value().Handle());
+        if (!pinned || !roots.TryPushBack(Move(pinned.Value())) ||
+            !memory->Add(id, roots.Last().Handle())) {
+            return {};
+        }
+
+        return roots.Last().Handle();
+    }
+
+    // root가 서식 텍스트이고 그 스타일 시트가 sheet인 화면 에셋을 만들어 id로 등록한다.
+    ObjectHandle MakeRichScreen(AssetId id, AssetId sheet,
+                                ObjectHandle* richOut = nullptr) noexcept {
+        ObjectHandle rich;
+        const ObjectHandle asset = MakeAsset(ClassRef<UserWidget>::Of<UserWidget>(),
+                                             GeneratedType<RichTextBlockWidget>::Id(), &rich);
+        if (asset.IsNull()) {
+            return {};
+        }
+
+        auto widget = objects->ResolveForWrite<RichTextBlockWidget>(objects->OwnerAccess(), rich);
+        if (!widget || !widget.Value().Get().Value()->SetStyleSheetAsset(sheet) ||
+            !memory->Add(id, asset)) {
+            return {};
+        }
+
+        if (richOut != nullptr) {
+            *richOut = rich;
+        }
+
+        return asset;
+    }
+
+    // template으로 만든 화면의 root 서식 텍스트가 쥔 시트다(실패면 null).
+    SharedPtr<const RichTextStyleSheetData> SheetOf(ObjectHandle screen) noexcept {
+        const auto access = objects->OwnerAccess();
+        auto user = objects->Resolve<UserWidget>(access, screen);
+        if (!user) {
+            return {};
+        }
+
+        auto tree = objects->Resolve<WidgetTree>(access, user.Value().Get().Value()->Tree());
+        if (!tree) {
+            return {};
+        }
+
+        auto rich =
+            objects->Resolve<RichTextBlockWidget>(access, tree.Value().Get().Value()->RootWidget());
+        return rich ? rich.Value().Get().Value()->StyleSheet()
+                    : SharedPtr<const RichTextStyleSheetData>{};
+    }
+
     // 엔트리 에셋(controller ListEntryFixtureWidget, root Spacer)을 만들어 id로 등록한다.
     ObjectHandle MakeEntry(AssetId id, ObjectHandle* rootOut = nullptr) noexcept {
         const ObjectHandle asset = MakeAsset(ClassRef<UserWidget>::Of<ListEntryFixtureWidget>(),
@@ -249,7 +325,7 @@ TEST(UiWidget_TemplateLibraryResolvesEntryAssets) {
     WidgetCompileDiagnostic why(bench.allocator);
     auto made = library.FindOrCompile(AssetId{LibraryScreenAsset}, &why);
     REQUIRE(made);
-    CHECK(!made.Value()->HasUnresolvedEntries());
+    CHECK(!made.Value()->HasUnresolvedAssets());
     CHECK(library.CachedCount() == 2 && bench.memory->opens == 2);
 
     // 같은 ID는 같은 template이다(다시 열지 않는다). 엔트리 에셋도 캐시에 있다.
@@ -369,7 +445,7 @@ TEST(UiWidget_TemplateLibraryEventEntryInDerivedScreen) {
     WidgetTemplateLibrary library(*bench.memory, bench.allocator, &catalog.Value());
     auto made = library.FindOrCompile(AssetId{LibraryDerivedScreen});
     REQUIRE(made);
-    CHECK(!made.Value()->HasUnresolvedEntries());
+    CHECK(!made.Value()->HasUnresolvedAssets());
     CHECK(made.Value()->CompiledEventCatalog() == &catalog.Value());
     auto entryTemplate = library.FindOrCompile(AssetId{LibraryEntryAsset});
     REQUIRE(entryTemplate);
@@ -436,7 +512,7 @@ TEST(UiWidget_TemplateWithUnresolvedEntryIsNotReady) {
     REQUIRE(asset);
     auto compiled = asset.Value().Get().Value()->Compile(*bench.objects, bench.allocator);
     REQUIRE(compiled);
-    CHECK(compiled.Value().HasUnresolvedEntries());
+    CHECK(compiled.Value().HasUnresolvedAssets());
     warnings.Watch("UiWidget.Template", "not resolved");
     auto screen = compiled.Value().Instantiate(*bench.objects);
     REQUIRE(!screen);
@@ -880,6 +956,124 @@ TEST(UiWidget_ListEntryViewModelDiagnostics) {
 
     list.ReleaseElements();
     app.SetRoot({});
+}
+
+// 스타일 시트 에셋(53.9.2절 3항·6항): 화면 둘이 한 시트 자료를 나눠 쓰고 시트는 한 번만 연다.
+// Invalidate(시트)는 시트 자료만 버리므로 새 시트를 쓰려면 화면 template도 버린다. 만든 화면은 앞
+// 자료를 그대로 쥔다.
+TEST(UiWidget_TemplateLibrarySharesStyleSheets) {
+    const LinearColor red{1, 0, 0, 1};
+    const LinearColor green{0, 1, 0, 1};
+    LibraryBench bench;
+    REQUIRE(bench.Build(20));
+    ObjectAccessScope scope(bench.objects->OwnerAccess());
+    REQUIRE(!bench.MakeStyleSheet(AssetId{LibrarySheetAsset}, red).IsNull());
+    REQUIRE(
+        !bench.MakeRichScreen(AssetId{LibraryRichScreenA}, AssetId{LibrarySheetAsset}).IsNull());
+    REQUIRE(
+        !bench.MakeRichScreen(AssetId{LibraryRichScreenB}, AssetId{LibrarySheetAsset}).IsNull());
+
+    WidgetTemplateLibrary library(*bench.memory, bench.allocator);
+    auto first = library.FindOrCompile(AssetId{LibraryRichScreenA});
+    auto second = library.FindOrCompile(AssetId{LibraryRichScreenB});
+    REQUIRE(first && second);
+    CHECK(!first.Value()->HasUnresolvedAssets());
+    // 화면 둘과 시트 하나를 열었다.
+    CHECK(bench.memory->opens == 3);
+    auto screenA = first.Value()->Instantiate(*bench.objects);
+    auto screenB = second.Value()->Instantiate(*bench.objects);
+    REQUIRE(screenA && screenB);
+    const auto sheetA = bench.SheetOf(screenA.Value().Handle());
+    const auto sheetB = bench.SheetOf(screenB.Value().Handle());
+    REQUIRE(sheetA && sheetB);
+    CHECK(sheetA.Get() == sheetB.Get());
+    REQUIRE(sheetA->DefaultStyle() != nullptr);
+    CHECK(sheetA->DefaultStyle()->tint == red);
+
+    REQUIRE(!bench.MakeStyleSheet(AssetId{LibrarySheetAsset}, green).IsNull());
+    library.Invalidate(AssetId{LibrarySheetAsset});
+    auto kept = library.FindOrCompile(AssetId{LibraryRichScreenA});
+    REQUIRE(kept);
+    CHECK(kept.Value().Get() == first.Value().Get());
+    library.Invalidate(AssetId{LibraryRichScreenA});
+    auto rebuilt = library.FindOrCompile(AssetId{LibraryRichScreenA});
+    REQUIRE(rebuilt);
+    auto fresh = rebuilt.Value()->Instantiate(*bench.objects);
+    REQUIRE(fresh);
+    const auto freshSheet = bench.SheetOf(fresh.Value().Handle());
+    REQUIRE(freshSheet && freshSheet->DefaultStyle() != nullptr);
+    CHECK(freshSheet->DefaultStyle()->tint == green);
+    CHECK(bench.SheetOf(screenA.Value().Handle()).Get() == sheetA.Get());
+
+    // InvalidateAll은 시트 자료도 버린다(화면과 시트를 다시 연다).
+    library.InvalidateAll();
+    const int32 opens = bench.memory->opens;
+    REQUIRE(library.FindOrCompile(AssetId{LibraryRichScreenB}));
+    CHECK(bench.memory->opens == opens + 2);
+}
+
+// RUI1022(53.9.2절 3항): 없는 시트 NotFound, 시트가 아닌 에셋 TypeMismatch, 잘못된 행은 시트 검사
+// 오류다. 대상 칸은 서식 텍스트 노드 stable ID다. Compile만 한 template은 Instantiate가 NotReady다.
+TEST(UiWidget_TemplateLibraryStyleSheetDiagnostics) {
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    LibraryBench bench;
+    REQUIRE(bench.Build(21));
+    const auto access = bench.objects->OwnerAccess();
+    ObjectAccessScope scope(access);
+    WidgetTemplateLibrary library(*bench.memory, bench.allocator);
+    const auto fails = [&](AssetId screen, AssetId sheet, ErrorCode error) noexcept {
+        ObjectHandle rich;
+        if (bench.MakeRichScreen(screen, sheet, &rich).IsNull()) {
+            return false;
+        }
+
+        WidgetCompileDiagnostic why(bench.allocator);
+        auto made = library.FindOrCompile(screen, &why);
+        return !made && made.Error() == error &&
+               why.code == WidgetCompileDiagnosticCode::TextStyleSheetInvalid &&
+               why.widget == bench.StableIdOf(rich);
+    };
+    CHECK(fails(AssetId{LibraryRichScreenA}, AssetId{LibraryMissingAsset}, ErrorCode::NotFound));
+    REQUIRE(!bench.MakeEntry(AssetId{LibraryNotWidgetAsset}).IsNull());
+    CHECK(fails(AssetId{LibraryRichScreenA}, AssetId{LibraryNotWidgetAsset},
+                ErrorCode::TypeMismatch));
+
+    const ObjectHandle sheet = bench.MakeStyleSheet(AssetId{LibrarySheetAsset}, {1, 1, 1, 1});
+    REQUIRE(!sheet.IsNull());
+    {
+        auto broken = bench.objects->ResolveForWrite<RichTextStyleSheet>(access, sheet);
+        REQUIRE(broken);
+        broken.Value().Get().Value()->styles[0].name.Clear();
+    }
+
+    CHECK(
+        fails(AssetId{LibraryRichScreenA}, AssetId{LibrarySheetAsset}, ErrorCode::InvalidArgument));
+
+    ObjectHandle rich;
+    const ObjectHandle screen =
+        bench.MakeRichScreen(AssetId{LibraryRichScreenB}, AssetId{LibrarySheetAsset}, &rich);
+    REQUIRE(!screen.IsNull());
+    auto asset = bench.objects->Resolve<WidgetAsset>(access, screen);
+    REQUIRE(asset);
+    auto compiled = asset.Value().Get().Value()->Compile(*bench.objects, bench.allocator);
+    REQUIRE(compiled);
+    CHECK(compiled.Value().HasUnresolvedAssets());
+    warnings.Watch("UiWidget.Template", "not resolved");
+    auto made = compiled.Value().Instantiate(*bench.objects);
+    REQUIRE(!made);
+    CHECK(made.Error() == ErrorCode::NotReady);
+    CHECK(warnings.Watched() == 1);
+
+    // 에셋 트리의 위젯을 코드로 붙이면(시트 자료 없음) 위젯마다 Warning 하나다.
+    auto widget = bench.objects->ResolveForWrite<RichTextBlockWidget>(access, rich);
+    REQUIRE(widget);
+    warnings.Watch("UiWidget.RichTextBlock", "no style sheet");
+    (void)widget.Value().Get().Value()->TakeElement(*bench.objects);
+    widget.Value().Get().Value()->ReleaseElements();
+    (void)widget.Value().Get().Value()->TakeElement(*bench.objects);
+    CHECK(warnings.Watched() == 1);
+    widget.Value().Get().Value()->ReleaseElements();
 }
 
 } // namespace rocks::ui

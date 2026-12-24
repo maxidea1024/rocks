@@ -143,13 +143,33 @@ public:
     // 비어 있다 — 모든 클러스터가 레이아웃 자리 그대로다. 표에 없는 클러스터는 숨었다.
     bool IsElided() const noexcept;
     Span<const LabelVisibleRun> VisibleRuns() const noexcept;
+    // 앞에서부터 count개 클러스터만 그린다(글자를 하나씩 드러내는 대사 — Docs/Design/UiToolkit
+    // 53.9.4절). 비면 모두 그린다(기본). 단위는 셰이핑한 클러스터라 한글 음절·결합 문자·이모지
+    // 묶음이 쪼개지지 않고, 세는 순서는 원문 순서다(RTL 글도 읽는 순서로 나온다). 크기·줄바꿈·판정
+    // (HitText)·접근성 글자는 전체 글자 그대로이고 다시 그리기만 한다. 그림자·외곽선·밑줄·취소선·
+    // 바탕·선택 바탕도 같은 범위만 그린다. 말줄임 표지는 그 표지가 대신하는 첫 글자의 차례에
+    // 나온다. 글자를 바꿔도 수는 그대로다 — 새 글자를 처음부터 드러내려면 0으로 되돌린다.
+    //
+    // 사용 예(1초에 clustersPerSecond개):
+    //   shown = math::Min(shown + deltaSeconds * clustersPerSecond, total);
+    //   label.SetRevealedClusters(static_cast<usize>(shown));
+    //   ...                                   // 다 나왔거나 건너뛰면
+    //   label.SetRevealedClusters({});
+    void SetRevealedClusters(Optional<usize> count) noexcept;
+    // SetRevealedClusters로 준 값이다(비면 모두).
+    Optional<usize> RevealedClusters() const noexcept;
+    // 논리 클러스터 하나가 드러났는지다(말줄임으로 숨은 것은 보지 않는다).
+    bool IsClusterRevealed(usize cluster) const noexcept;
+    // 아직 드러나지 않은 클러스터가 있는지다.
+    bool IsPartlyRevealed() const noexcept;
     // 켜면 잘렸을 때만 글자 전체를 담은 글자 툴팁을 띄운다(UE보다 개선 — UE는 잘린 글자를 볼
     // 방법이 없다). 묶이지 않은 레이블은 이미 shaping한 결과를 복사하므로 다시 shaping하지 않는다.
     // 묶인 레이블은 같은 문구·양식·변환으로 묶은 레이블이라, 열린 채 언어·글꼴 언어가 바뀌어도
     // 따라간다(Docs/Design/Localization 9.3절 LZ3f4). 끄면 이 레이블의 툴팁 factory를 지운다(다른
     // 툴팁과 함께 쓰지 않는다).
     Result<void> SetFullTextToolTip(bool enabled) noexcept;
-    // 글자 전체를 담은 툴팁(복사한 레이블 — 툴팁 줄바꿈 폭)을 만든다. 잘리지 않았으면 NotFound다.
+    // 글자 전체를 담은 툴팁(복사한 레이블 — 툴팁 줄바꿈 폭)을 만든다. 잘리지 않았거나 아직 드러내는
+    // 중이면(SetRevealedClusters — 남은 글자가 미리 보이지 않게) NotFound다.
     // 글자를 감싼 요소(RichText)가 자기 툴팁 칸에서 쓴다(27.9절).
     Result<SharedPtr<Element>> MakeFullTextToolTip() noexcept;
     // 글자 색이다(UE STextBlock ColorAndOpacity). 기본은 부모 전경색
@@ -256,10 +276,12 @@ private:
     // 잠정 표시와 적용 기록을 맞춘다(BindText·SetTransformPolicy 공용).
     Result<void> ShapeBoundForHost(bool force, bool& shown) noexcept;
 
-    // 말줄임 표지 하나의 자리다(줄 번호와 x).
+    // 말줄임 표지 하나의 자리다(줄 번호와 x). cluster는 표지가 대신하는 첫 논리 클러스터다(그
+    // 차례가 되어야 표지를 그린다 — SetRevealedClusters).
     struct MarkerPlace {
         usize line = 0;
         float x = 0;
+        usize cluster = 0;
     };
 
     Result<void> Reflow(Span<const text::TextCluster> clusters, Span<const LabelGlyph> glyphs,
@@ -270,6 +292,9 @@ private:
     Result<void> ReflowCurrent() noexcept;
     // 지금 배치 영역으로 말줄임 표(visibleRuns_·markers_)를 다시 만든다(Arrange — 27.9절).
     Result<void> PlanElision() noexcept;
+    // 줄의 클러스터 중 visibleRuns_[firstRun..]에 없는 첫 논리 클러스터다. 모두 보이면 그 줄 다음
+    // 클러스터다.
+    usize FirstElidedCluster(const text::TextLine& line, usize firstRun) const noexcept;
 
     // 구간별 그리기 단계다. 단계마다 모든 줄·구간을 그린 뒤 다음 단계로 간다(다음 줄 외곽선이
     // 윗줄 채움을 덮지 않게 — 45.2절 7항).
@@ -283,11 +308,24 @@ private:
     };
 
     Result<void> PaintOverflow(PaintList& list, int32 layer) const noexcept;
-    // 줄의 시각 구간 [first, first + count)의 phase 단계를 그린다. area는 이동량을 더한 레이블
-    // 영역이다.
+    // 줄의 시각 구간 [first, first + count)에서 드러난 이어진 조각마다 visit(first, count)을 부른다
+    // (모두 드러났으면 구간 전체 한 번). visit의 첫 실패에서 멈춘다.
+    template <typename Visit>
+    Result<void> VisitRevealed(const text::TextLine& line, usize first, usize count,
+                               Visit&& visit) const noexcept;
+    // 줄의 시각 구간에서 드러난 글리프의 그림자를 그린다(geometry는 그림자 offset을 더한 자리).
+    Result<void> PaintShadowSpan(PaintList& list, const Geometry& geometry,
+                                 const text::TextLine& line, usize first, usize count,
+                                 LinearColor tint, int32 layer) const noexcept;
+    // 줄의 시각 구간 [first, first + count)에서 드러난 조각의 phase 단계를 그린다. area는 이동량을
+    // 더한 레이블 영역이다.
     Result<void> PaintSpan(PaintList& list, const Geometry& area, int32 layer,
                            const text::TextLine& line, usize first, usize count, LinearColor color,
                            SpanPhase phase) const noexcept;
+    // PaintSpan의 조각 하나다(모두 드러난 구간).
+    Result<void> PaintRevealedSpan(PaintList& list, const Geometry& area, int32 layer,
+                                   const text::TextLine& line, usize first, usize count,
+                                   LinearColor color, SpanPhase phase) const noexcept;
     // 선택 바탕을 그린다(바탕 highlight 다음, 글리프 앞 — 27.8절).
     Result<void> PaintSelection(PaintList& list, const Geometry& area, int32 layer,
                                 const text::TextLine& line, usize firstIndex,
@@ -352,6 +390,8 @@ private:
     Array<LabelVisibleRun> visibleRuns_;
     Array<MarkerPlace> markers_;
     bool elided_ = false;
+    // 그리는 클러스터 수다(비면 모두 — SetRevealedClusters).
+    Optional<usize> revealed_{};
     // BindText로 묶은 문구·shaper·글꼴 양식이다(묶이지 않았으면 boundText_가 비어 있다).
     Text boundText_;
     SharedPtr<TextShaper> boundShaper_;

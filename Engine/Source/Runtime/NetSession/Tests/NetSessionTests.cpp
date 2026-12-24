@@ -59,9 +59,10 @@ struct ServerGame final : public NetSessionServerHandler {
         CHECK(status.attributes.TryAdd("mode", "ctf"));
     }
 
-    bool OnMessage(NetSessionPlayer&, Span<const uint8> message) noexcept override {
+    NetFrameOutcome OnMessage(NetSessionPlayer&, Span<const uint8> message) noexcept override {
         ++messages;
-        return message[0] == GameMessageKind;
+        return message[0] == GameMessageKind ? NetFrameOutcome::Accepted
+                                             : NetFrameOutcome::Rejected;
     }
 
     NetSessionServer* session = nullptr;
@@ -114,9 +115,9 @@ struct ClientGame final : public NetSessionClientHandler {
         return false;
     }
 
-    bool OnMessage(NetConnection&, Span<const uint8>) noexcept override {
+    NetFrameOutcome OnMessage(NetConnection&, Span<const uint8>) noexcept override {
         ++messages;
-        return true;
+        return NetFrameOutcome::Accepted;
     }
 
     NetSessionClient* session = nullptr;
@@ -730,7 +731,8 @@ TEST(NetSession_SilentConnectionsAreClosed) {
     CHECK(table.HostTotal(StatSessionJoinPendingTimeout) == 3 && table.PlayerCount() == 0);
 }
 
-TEST(NetSession_MessagesOutOfOrderAreViolations) {
+// 이 상태의 서버에 메시지를 보내면 위반으로 닫히는지 본다.
+void CheckForbidden(bool loading, Span<const uint8> message) noexcept {
     Table table;
     table.desc.server.auth = &table.delayedAuth;
     table.Start();
@@ -738,46 +740,38 @@ TEST(NetSession_MessagesOutOfOrderAreViolations) {
     NetSessionClient* client = table.Join(0);
     REQUIRE(client != nullptr);
     REQUIRE(table.bed.RunUntil([&]() noexcept { return table.delayedAuth.begun == 1; }, 60));
-    NetSessionPlayer* player = table.OnlyPlayer();
-    REQUIRE(player != nullptr);
-    const auto violations = [&]() noexcept {
-        return player->Connection().Stats().Total(StatConnViolations);
-    };
-    const auto send = [&](Span<const uint8> message) noexcept {
-        CHECK(client->Connection()->TrySendMessage(message));
+    if (loading) {
+        table.delayedAuth.Finish("", "", 0);
         table.bed.Run(10);
-    };
+        CHECK(client->State() == NetSessionClientState::Loading);
+    }
 
+    CHECK(client->Connection()->TrySendMessage(message));
+    table.bed.Run(SessionTicksPerSecond);
+    CHECK(table.HostTotal(NetSessionClosedStat(NetCloseReason::ProtocolViolation)) == 1);
+    CHECK(table.clients[0].closed == 1 && table.bed.Server().SeatCount() == 0);
+    CHECK(table.game.messages == 0 && table.game.ready == 0 && table.delayedAuth.begun == 1);
+}
+
+TEST(NetSession_MessagesOutOfOrderAreViolations) {
     // 승인 전의 게임 메시지, 월드 준비, 두 번째 요청은 모두 받지 않는다.
     uint8 buffer[NetMaxSessionMessageBytes];
     buffer[0] = GameMessageKind;
-    send(Span<const uint8>(buffer, 1));
-    CHECK(violations() == 1 && table.game.messages == 0);
+    CheckForbidden(false, Span<const uint8>(buffer, 1));
     auto ready = TryWriteWorldMessage(NetSessionMessageKind::WorldReady, 1, Span<uint8>(buffer));
     REQUIRE(ready);
-    send(Span<const uint8>(buffer, ready.Value()));
-    CHECK(violations() == 2 && player->State() == NetPlayerState::Verifying);
+    CheckForbidden(false, Span<const uint8>(buffer, ready.Value()));
     auto request = TryWriteJoinRequest(NetJoinRequest{}, Span<uint8>(buffer));
     REQUIRE(request);
-    send(Span<const uint8>(buffer, request.Value()));
-    CHECK(violations() == 3 && table.delayedAuth.begun == 1);
+    CheckForbidden(false, Span<const uint8>(buffer, request.Value()));
 
     // 다른 월드를 로드했다는 말과 서버만 보내는 메시지도 받지 않는다.
-    table.delayedAuth.Finish("", "", 0);
-    table.bed.Run(10);
-    CHECK(client->State() == NetSessionClientState::Loading);
     ready = TryWriteWorldMessage(NetSessionMessageKind::WorldReady, 2, Span<uint8>(buffer));
     REQUIRE(ready);
-    send(Span<const uint8>(buffer, ready.Value()));
-    CHECK(violations() == 4 && player->State() == NetPlayerState::Loading);
+    CheckForbidden(true, Span<const uint8>(buffer, ready.Value()));
     auto start = TryWriteWorldMessage(NetSessionMessageKind::PlayerStart, 1, Span<uint8>(buffer));
     REQUIRE(start);
-    send(Span<const uint8>(buffer, start.Value()));
-    CHECK(violations() == 5);
-
-    // 그래도 연결은 살아 있고 제대로 이어 갈 수 있다.
-    CHECK(client->TryReportWorldReady());
-    CHECK(table.RunUntilPlaying(0));
+    CheckForbidden(true, Span<const uint8>(buffer, start.Value()));
 }
 
 TEST(NetSession_LoadingPlayersGetMoreTime) {
