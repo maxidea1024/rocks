@@ -209,6 +209,9 @@ void TerrainWorldMergeRequestCell(TerrainWorldMergeState& state, usize index, us
     auto requested =
         state.subsystem.RequestMerge(terrainGuid, component, TerrainMergeKind::Heightmap);
     if (requested) {
+        // 재저장 목록에 넣지 못해도 예약한 병합은 이번에 처리한다.
+        target.requested = true;
+        ++state.outcome.groupNeighbors;
         requested = state.subsystem.NoteProxyModified(terrainGuid, proxy);
     }
 
@@ -219,11 +222,7 @@ void TerrainWorldMergeRequestCell(TerrainWorldMergeState& state, usize index, us
                    terrainGuid, otherKey.x, otherKey.y, state.info.TerrainGuid(),
                    ErrorCodeName(requested.Error()));
         state.Fail(requested.Error());
-        return;
     }
-
-    target.requested = true;
-    ++state.outcome.groupNeighbors;
 }
 
 } // namespace

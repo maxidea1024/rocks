@@ -1,13 +1,14 @@
 // LOD 그룹 이웃 감시 시험이다(Docs/Design/Terrain 9.3.1절 — 에디터 데이터 빌드): 그룹 넣기와
 // 나가기, 이웃의 높이 편집, 옮기기, 지우기와 그 undo·redo, 레벨 내리기, 낡은 줄로 연 장면, 보지
-// 못한 사이에 옮기거나 지운 이웃, 다른 지형의 병합 실패, 끄는 동안 미루기와 지나간 자리, 맞댈 수
-// 없는 짝의 Warning이 한 번인지.
+// 못한 사이에 옮기거나 지운 이웃, 그룹을 떠난 채 열린 이웃, 다른 지형의 병합 실패, 끄는 동안
+// 미루기와 지나간 자리, 맞댈 수 없는 짝의 Warning이 한 번인지.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
+#include <TerrainEditor/TerrainEditorGroupWatch.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TestSupport/Test.h>
 
@@ -415,6 +416,94 @@ TEST(TerrainEditorGroup_RemembersDeletedTerrain) {
     }
 
     CHECK(!scene.AnyPending());
+}
+
+// 줄의 소스 지형이 그룹 키 0으로 열리면(이 지형 없이 그룹을 떠났다) 줄을 버린다. 그 지형을 지운
+// 뒤에 열린 지형의 줄도 비운다.
+TEST(TerrainEditorGroup_SourceOpensOutsideGroup) {
+    WatchScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.editor.GetWorld();
+    constexpr Guid Source{0x6c656674756e7365ull, 1};
+    const Guid& left = scene.guids[WatchLeft];
+    {
+        TransactionScope scope(scene.editor.History(), "Group Terrain");
+        REQUIRE(GroupSetKey(world, left, GroupKey));
+    }
+
+    REQUIRE(GroupPutRow(world, left, IntVec2{0, 0}, WatchRightDirection, Source, WatchRaised));
+    scene.merge.Tick();
+    CHECK(scene.Rows(WatchLeft) == 1);
+    ObjectHandle source;
+    {
+        auto unrecorded = scene.editor.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        auto spawned = world.SpawnActorDeferred<rocks::Terrain>();
+        REQUIRE(spawned);
+        source = spawned.Value();
+        REQUIRE(world.With<TerrainProxy>(source, [&](TerrainProxy& proxy) noexcept {
+            proxy.terrainGuid = Source;
+            proxy.componentSizeQuads = PartsQuads;
+            proxy.subsectionSizeQuads = PartsQuads;
+            proxy.numSubsections = 1;
+        }));
+        REQUIRE(world.FinishSpawning(source));
+    }
+
+    REQUIRE(PartsInfo(world, Source) != nullptr);
+    scene.merge.Tick();
+    CHECK(scene.Rows(WatchLeft) == 0);
+    CHECK(!scene.AnyPending());
+
+    Guid opened;
+    {
+        auto unrecorded = scene.editor.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        REQUIRE(world.DestroyActor(source));
+        REQUIRE(world.Tick(WatchTickSeconds));
+        REQUIRE(PartsInfo(world, Source) == nullptr);
+    }
+
+    scene.merge.Tick();
+    {
+        auto unrecorded = scene.editor.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        opened = GroupCreatePiece(world, GroupPiece{IntVec2{0, 4}, 1, 1});
+        REQUIRE(opened != Guid{});
+        REQUIRE(
+            GroupPutRow(world, opened, IntVec2{0, 0}, WatchRightDirection, Source, WatchRaised));
+        REQUIRE(GroupSetKey(world, opened, GroupKey));
+    }
+
+    scene.merge.Tick();
+    CHECK(GroupRowCount(world, opened, IntVec2{0, 0}) == 0);
+    scene.CheckQuiet();
+}
+
+// 그룹 밖의 지형은 옮기거나 고쳐도 견주지 않는다. 줄이 남은 채 열렸으면 비운다.
+TEST(TerrainEditorGroup_UngroupedTerrain) {
+    WatchScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.editor.GetWorld();
+    TerrainEditorGroupWatch watch(world);
+    CHECK(!watch.Check());
+    CHECK(watch.IsSettled());
+    {
+        TransactionScope scope(scene.editor.History(), "Move");
+        REQUIRE(GroupSetRoot(world, scene.guids[WatchRight], "relativeTransform.translation.y",
+                             GroupComponentLength));
+    }
+
+    CHECK(watch.IsSettled());
+    constexpr Guid Source{0x6f6c64726f770000ull, 1};
+    REQUIRE(GroupPutRow(world, scene.guids[WatchRight], IntVec2{0, 0}, WatchRightDirection, Source,
+                        WatchRaised));
+    watch.RecheckAll();
+    CHECK(watch.Check());
+    CHECK(scene.Rows(WatchRight) == 0);
+    scene.merge.Tick();
+    CHECK(!scene.AnyPending());
+    scene.CheckQuiet();
 }
 
 // 한 지형의 병합이 실패해도 다른 지형의 이웃은 같은 처리에서 맞춘다.
