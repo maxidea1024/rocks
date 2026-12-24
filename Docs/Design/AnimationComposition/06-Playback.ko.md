@@ -9,6 +9,8 @@ struct AnimationCompositionBlendOverride {
     float time = 0.25f;              // 초
     BlendEasing easing = BlendEasing::Hermite;
     AssetId customCurve;             // Custom이면 이미 로드된 FloatCurveAsset이어야 한다
+    AnimationBlendMode mode = AnimationBlendMode::Standard;
+    Name boneProfile;                // 스켈레톤에 없으면 InvalidArgument
 };
 
 enum class AnimationCompositionBlendPhase : uint8 { In, AutoOut, Stopped };

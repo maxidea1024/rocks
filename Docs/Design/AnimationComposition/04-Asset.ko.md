@@ -28,6 +28,8 @@ struct AnimationCompositionBlend {
     float time = 0.25f;              // 초
     BlendEasing easing = BlendEasing::Hermite;
     ObjectRef<FloatCurveAsset> customCurve;   // easing이 Custom일 때
+    AnimationBlendMode mode = AnimationBlendMode::Standard;   // Inertial이면 관성 블렌드(7.4절)
+    Name boneProfile;                // 스켈레톤의 본별 블렌드 프로필(7.3절). 비어 있으면 쓰지 않는다
 };
 ```
 
@@ -77,11 +79,12 @@ struct AnimationCompositionBlend {
 - `nextSection`은 비어 있거나 있는 섹션을 가리킨다.
 - 자체 이벤트와 커브는 클립과 같은 규칙을 지킨다: 시간과 끝이 길이 안, (시간, 트랙) 순서, 확률 0~1, 커브 이름이 비지 않고 겹치지 않음.
 - 블렌드 시간은 유한하고 0 이상이다. 곡선이 Custom이면 `customCurve`가 있어야 하고 그 커브에 키가 하나 이상 있어야 한다. UE는 커브가 없으면 말없이 Linear를 쓴다. `blendOutTriggerTime`과 `rateScale`은 유한하다.
+- `boneProfile`은 비어 있거나 스켈레톤에 있는 프로필이다. `mode`는 정해진 값이다. `Inertial`이면 `easing`과 `customCurve`를 읽지 않지만, 값은 같은 규칙으로 검사한다.
 - 즉시 이벤트는 컴포지션의 `events`에서만 쓴다. 클립의 이벤트에 있으면 클립 검증이 거부한다(`ClipIssue::ImmediateEvent`).
 
 **길이와 비교할 때의 허용 오차.** 저장하는 시간은 float이고 길이는 double로 계산한다. 클립을 다른 frame rate로 쿠킹하면 같은 길이라도 마지막 자리가 달라질 수 있다. 그래서 "길이 이하"는 0.0001초(`AnimationCompositionTimeTolerance`)까지 넘는 것을 받는다. 평가는 클립 끝을 넘지 않게 자른다. 세그먼트의 시작에는 허용 오차를 주지 않는다. 시작이 클립 끝에 있으면 자른 뒤 남는 구간이 없기 때문이다.
 
-**다시 쿠킹하는 때.** 검증이 읽는 에셋을 Build 의존으로 선언한다. 클립(길이, 배율, 가산 종류), 스켈레톤(슬롯 그룹), 곡선이 Custom인 블렌드의 커브(키 수)다. 가산 클립의 기준 클립(스켈레톤)은 그 클립이 자기 Build 의존으로 선언한다. 다시 쿠킹하는 판단은 Build 의존을 따라 이어지므로 기준 클립이 바뀌면 컴포지션도 다시 쿠킹된다. 컴포지션이 직접 선언하면, 클립의 기준을 바꿔 클립만 저장했을 때 컴포지션에 옛 기준이 남는다. 클립이 짧아지면 컴포지션을 다시 쿠킹할 때 바로 드러난다.
+**다시 쿠킹하는 때.** 검증이 읽는 에셋을 Build 의존으로 선언한다. 클립(길이, 배율, 가산 종류), 스켈레톤(슬롯 그룹, 블렌드 프로필), 곡선이 Custom인 블렌드의 커브(키 수)다. 가산 클립의 기준 클립(스켈레톤)은 그 클립이 자기 Build 의존으로 선언한다. 다시 쿠킹하는 판단은 Build 의존을 따라 이어지므로 기준 클립이 바뀌면 컴포지션도 다시 쿠킹된다. 컴포지션이 직접 선언하면, 클립의 기준을 바꿔 클립만 저장했을 때 컴포지션에 옛 기준이 남는다. 클립이 짧아지면 컴포지션을 다시 쿠킹할 때 바로 드러난다.
 
 ## 4.4 섹션과 이벤트의 기준
 

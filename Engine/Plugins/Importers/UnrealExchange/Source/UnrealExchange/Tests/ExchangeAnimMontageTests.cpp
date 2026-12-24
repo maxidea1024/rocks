@@ -131,6 +131,7 @@ constexpr StringView SkeletonPath =
     "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton";
 constexpr StringView MiniBundle = "Montage.rxbundle";
 constexpr StringView ComboAsset = "/Game/Unreal/Game/A/Combo";
+constexpr StringView ComboFile = "Content/Unreal/Game/A/Combo.rasset";
 
 // montage 둘(서로를 Hard로 가리킨다)의 묶음을 scene 아래에 쓰고 그 절대 경로를 path에 둔다.
 // segmentClass는 Combo의 세그먼트 클래스, blendCurve가 참이면 Combo의 블렌드가 묶음에 없는
@@ -477,6 +478,11 @@ TEST(UnrealExchangeAnimMontage_ImportCommand) {
                   "asset-import-unreal: 0 created, 2 reimported, 0 failed, 0 skipped"));
         CHECK(tool.Info(info) == 0);
         CHECK(StringView(tool.captured.out.View()) == before.View());
+
+        // 다른 montage를 가리키는 의존은 임포트 기록에 남지 않는다(먼저 임포트한 쪽만 남는 일이
+        // 없게).
+        CHECK(scene.FileContains(ComboFile, ClipPath) &&
+              !scene.FileContains(ComboFile, "/Game/A/Other.Other"));
 
         // 묶음에 없는 커브: 임포트하고, 의존과 비어 있는 커브 참조를 경고로 알린다.
         bundle.Clear();

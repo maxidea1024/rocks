@@ -88,3 +88,76 @@ struct AnimationSlotLayer {
 **오류.** `SetSlotLayers`는 슬롯이나 본의 이름이 비어 있으면 `InvalidArgument`다. 평가하다 할당에 실패하면 Warning을 내고, 끝난 레이어까지의 결과를 그 프레임의 pose로 쓴다. 바탕을 건너뛴 프레임이면 바탕만 계산해 쓴다.
 
 `BranchFilter`는 저장하는 값이므로 `Animation` 모듈에 두고 리플렉션 타입으로 만든다. 그래프의 노드도 같은 타입을 쓴다.
+
+## 7.3 본별 블렌드
+
+몸통은 천천히, 팔은 빨리 새 동작으로 넘어가게 한다. UE의 Blend Profile이다. 스켈레톤이 이름 있는 프로필을 갖고, 컴포지션의 블렌드가 그 이름을 고른다.
+
+```cpp
+enum class BoneBlendProfileMode : uint8 { TimeFactor = 0, WeightFactor = 1 };
+
+struct BoneBlendScale { Name boneName; float scale = 1.0f; };
+
+struct BoneBlendProfile {
+    Name name;
+    BoneBlendProfileMode mode = BoneBlendProfileMode::WeightFactor;
+    Array<BoneBlendScale> bones;     // 적지 않은 본은 1이다. 자식에게 물려주지 않는다
+};
+```
+
+`Skeleton::blendProfiles`에 둔다. 이름은 비어 있지 않고 대소문자를 가리지 않고 겹치지 않는다. 한 프로필 안에서 본이 겹치지 않고 `scale`은 유한하며 0 이상이다. 스켈레톤에 없는 본은 쓸 때 건너뛴다. UE의 세 번째 방식 `BlendMask`는 그래프의 레이어 노드가 쓰는 것이라 그래프 단계에서 더한다.
+
+**본의 가중.** 블렌드 하나가 가중 a에서 b로 간다고 하자. t는 지난 시간의 비율(0~1), ease는 블렌드 곡선, w는 프로필이 없을 때의 가중이다(UE `UBlendProfile::CalculateBoneWeight`).
+
+| 방식 | 본의 가중 |
+|---|---|
+| `TimeFactor` | 블렌드 시간에 `scale`을 곱한 것처럼 앞서간다. 0.5면 절반의 시간에 끝나고 0이면 바로 끝난다. `ease(s ÷ scale)`에서 b로 `ease(t ÷ scale)`만큼 간다. s는 이 블렌드를 시작할 때 앞 블렌드의 시간 비율이다. 새 재생은 0이고, 블렌드 인을 끝낸 재생은 1이다. `scale`이 1 이상이면 w다 |
+| `WeightFactor` | w × `scale` |
+
+두 방식 모두 0.00001보다 작아지지 않는다. 나눌 때 합이 0이 되지 않게 하려는 것이다.
+
+**슬롯의 결과.** 그 슬롯을 쓰는 재생 가운데 하나라도 프로필을 쓰고 있으면 본마다 따로 블렌드한다(UE `SlotEvaluatePoseWithBlendProfiles`). 7.1절과 다른 점은 다음과 같다.
+
+- 바탕을 쓸지는 7.1절의 바탕 가중으로 정한다. 0.00001 이하면 바탕을 쓰지 않는다. 그래서 바탕을 평가하지 않는 규칙(7.2절)은 그대로다.
+- 본마다 가산이 아닌 재생의 가중을 더한다. 바탕을 쓰면 합이 1을 넘을 때만, 쓰지 않으면 늘 합으로 나눈다. 바탕의 가중은 1에서 그 합을 뺀 값이다.
+- 가산 재생의 가중은 나누지 않는다. 가산이 아닌 재생의 합에도 넣지 않는다.
+- 커브에는 본이 없으므로 프로필을 적용하지 않는다. 가산이 아닌 재생의 가중만 더해 1을 넘을 때 나눈다.
+
+root motion과 이벤트의 가중에는 프로필을 적용하지 않는다. UE와 같다. 프로필은 블렌드가 끝난 뒤에도 `WeightFactor`의 가중을 바꾸므로 재생이 끝날 때까지 남는다. 정지하면 블렌드 아웃의 프로필로 바꾼다. 이미 정지 중인 재생을 다시 끊을 때는 바꾸지 않는다. 프로필이 바뀌면 본의 가중이 튀기 때문이다.
+
+## 7.4 관성 블렌드
+
+보통의 블렌드는 두 동작을 함께 평가해 섞는다. 관성 블렌드는 새 동작으로 바로 바꾸고, 바꾸는 순간의 자세 차이와 속도를 짧은 시간에 0으로 줄인다. 앞 동작을 더 평가하지 않으므로 싸고, 움직이던 방향이 이어진다. UE의 `EMontageBlendMode::Inertialization`과 그것을 처리하는 Inertialization 노드다.
+
+- 블렌드의 `mode`가 `Inertial`이면 재생의 가중은 바로 1(정지면 0)이 되고, 컴포넌트에 블렌드 시간만큼의 관성 블렌드를 요청한다. 정지면 재생은 그 프레임에 끝난다.
+- UE는 그래프 끝에 둔 노드가 요청을 처리한다. 그래프가 없는 컴포넌트에서는 모든 슬롯 레이어를 덮은 뒤의 pose에 적용한다. 물리 블렌드보다 앞이다.
+- 슬롯이 어느 레이어에도 없는 재생은 요청하지 않는다. 이어받은 재생(`resume`)도 요청하지 않는다. 그 순간의 자세 차이를 모르기 때문이다.
+- `easing`과 `customCurve`는 쓰지 않는다. UE의 노드도 읽지 않는다.
+- 프로필이 있으면 본마다 시간이 다르다. `TimeFactor`는 시간에 `scale`을 곱하고 `WeightFactor`는 나눈다(0은 건너뛴다).
+
+**계산.** `AnimationRuntime`의 `PoseInertializer`가 한다. 그래프의 노드도 같은 타입을 쓴다.
+
+```cpp
+class PoseInertializer {
+public:
+    // 다음 Apply에서 시작할 요청이다. 한 프레임에 여럿이면 본마다 가장 짧은 시간을 쓴다.
+    Result<void> Request(float duration, Span<const float> boneDurations) noexcept;
+    void AddTime(float seconds) noexcept;
+    Result<void> Apply(const PoseInertializerFrame& frame, Span<Transform3f> local,
+                       CurveSet& curves) noexcept;
+    bool IsActive() const noexcept;
+    void Reset() noexcept;
+};
+```
+
+1. 앞의 두 프레임에 낸 pose와 커브, 컴포넌트의 변환, 프레임 시간을 기억한다.
+2. 요청이 있으면 본마다 앞 프레임의 pose와 새 pose의 차이를 구한다. 이동과 scale은 방향과 크기, 회전은 축과 각이다. 앞의 두 프레임으로 그 크기가 변하던 속도를 구한다. 앞 프레임이 하나뿐이면 속도는 0이고, 하나도 없으면 요청을 버린다.
+3. 차이는 5차 다항식으로 0이 된다. 시작의 크기와 속도를 지키고, 끝에서 속도와 가속도가 0이며, 0을 지나치지 않는다. 멀어지던 속도는 0으로 본다(UE `CalcInertialFloat`의 식 그대로다).
+4. 커브도 같은 식으로 줄인다. 한쪽에만 있는 커브는 없는 쪽을 0으로 본다.
+5. 진행 중에 다시 요청하면 지금 보이는 pose에서 다시 시작한다. 연달아 끊기면 남아 있던 시간을 새 요청에서 뺀다. 그러지 않으면 목표가 계속 바뀌어 자세가 무너진다.
+6. root 본의 월드 위치가 텔레포트 거리(`GetTeleportDistanceThreshold`)보다 멀리 옮겨졌으면 그 프레임의 요청을 버리고, 속도도 쓰지 않는다.
+7. 붙은 Actor가 바뀌었으면 root 본의 차이를 월드 공간에서 구한다. 붙어 있지 않고 컴포넌트가 두 프레임 안에 크게 돌았으면(반각의 코사인 0.999 미만) root의 회전만 월드 공간에서 구한다.
+
+**평가하는 때.** 진행 중이면 재생이 없어도 pose를 평가한다. 참조 pose로 돌아가는 중에도 그렇다. 시간이 흐르지 않은 평가(Tick 밖에서 다시 평가할 때)는 가장 최근 기록만 바꾼다. 그러지 않으면 같은 자세가 두 번 기록되어 속도를 잃는다. LOD가 바뀌어 새로 나타난 본에는 적용하지 않는다. 메시가 바뀌면 지운다. pose를 계산하지 않는 컴포넌트에는 기록이 없으므로 적용하지 않고, `EvaluateAnimationBones`도 관성 블렌드를 더하지 않은 목표 자세를 준다.
+
+**비용.** pose를 기록하는 것은 관성 블렌드를 쓰는 재생이나 미리 로드가 있었던 컴포넌트뿐이다. 이미 로드된 에셋을 처음 재생할 때는 컴포넌트가 갖고 있는 마지막 pose 하나로 시작하므로 속도는 0이다. 진행 중에는 본마다 다항식 셋을 계산하고, 프레임마다 할당하지 않는다.

@@ -132,7 +132,7 @@ UX1c는 A2f 임포트 프레임워크를 고치지 않고 할 수 있는 Rocks �
 3. **임포트 옵션 struct `UnrealExchangeImportOptions`**(UnrealExchange 모듈의 `ROCKS_STRUCT` — A2f 임포터 `optionsType`):
    - `objectPath`(String) — 이 에셋의 objectPath.
    - `formerPaths`(Array<String>) — 묶음 `redirects` 가운데 `to`가 이 objectPath인 `from`(byte 순).
-   - `references`(OrderedMap<String, AssetId>) — 참조로 걸 대상: 이 에셋 의존마다 묶음 안이면 `request.resolved[target]`, 묶음 밖이면 계획이 찾은 기존 에셋(4번). 못 찾은 대상(null id)은 넣지 않는다. 키는 의존의 objectPath(redirect를 풀기 전 원문 — 설정 덤프의 참조 값과 같다), 의존 순(objectPath byte 순)이다.
+   - `references`(OrderedMap<String, AssetId>) — 참조로 걸 대상: 이 에셋 의존마다 묶음 안이면 `request.resolved[target]`, 묶음 밖이면 계획이 찾은 기존 에셋(4번). 못 찾은 대상(null id)과 임포터가 참조로 옮기지 않는 대상(`IsExchangeReferenceTarget`이 거짓 — 순서를 정하지 않으므로 넣으면 기록이 임포트 순서에 따라 달라진다, 개정 68)은 넣지 않는다. 키는 의존의 objectPath(redirect를 풀기 전 원문 — 설정 덤프의 참조 값과 같다), 의존 순(objectPath byte 순)이다.
    옵션은 서비스 대입 텍스트로 넘긴다(`objectPath=<값>`·`formerPaths=<목록>`·`references=<k:v 목록>` — ReflectionText 목록 escape 표로 `,`·`;`·키의 `:`를 escape한다). ImportRecord options에 남아 일반 재임포트가 그대로 쓴다. 필드 이름은 출력 타입의 노출 속성과 겹치지 않아야 한다(A2f 등록 규칙 — 텍스처 클래스에는 없다). 종류별 옵션(`--mesh-normals` 등)은 그 단계가 필드를 더한다.
 4. **계획의 묶음 밖 대상 id.** 계획이 찾은 묶음 밖 Hard 대상의 기존 에셋(`Found`)을 의존마다 남긴다: `ExchangeImportPlan::ExternalTarget(asset, dependency)`(dependency는 `asset.dependencies` 번호 — 묶음 안 대상·못 찾음·모호함·Soft는 null id). 계획은 이미 그 조회를 하므로(10.5절 5번) 실행이 다시 찾지 않는다(dry run과 같은 결과). Soft 참조 연결은 후속이다(텍스처 설정에는 없다).
 5. **에셋 문서 다시 읽기.** A2f 임포터는 원본 byte를 믿지 않는다(묶음 읽기와 임포트 사이, 또는 일반 재임포트 때 파일이 바뀌었을 수 있다).
