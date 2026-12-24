@@ -615,6 +615,7 @@ void ApplyRendererStartupSettings(const RendererStartupSettings& settings, Rende
     gpuDesc.clearCoatBottomNormal = settings.project.clearCoatBottomNormal;
     gpuDesc.irisNormal = settings.project.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = settings.project.forwardScreenSpaceReflections;
+    gpuDesc.meshDistanceFieldsCooked = settings.meshDistanceFieldsCooked;
 }
 
 } // namespace rocks::render

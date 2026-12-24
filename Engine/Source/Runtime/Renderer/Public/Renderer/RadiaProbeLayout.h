@@ -55,6 +55,14 @@ ROCKS_RENDERER_API RadiaProbeLayout MakeRadiaProbeLayout(const RadiaProbeSetting
                                                          float quality,
                                                          IntVec2 renderSize) noexcept;
 
+// 픽셀이 읽는 자리를 흔드는 폭(타일 대비)이다. 품질이 4 이상이면 절반이다.
+ROCKS_RENDERER_API float RadiaGatherJitterWidth(float quality) noexcept;
+
+// 시간 누적이 세는 프레임 수의 상한이다. 갱신 속도(PostSettings::
+// radiaFinalGatherLightingUpdateSpeed)가 빠르면 줄어든다.
+ROCKS_RENDERER_API float RadiaGatherFrameLimit(const RadiaProbeSettings& settings,
+                                               float updateSpeed) noexcept;
+
 // 이 프레임의 순서 번호다. fixedJitter가 음수가 아니면 늘 그 번호다.
 ROCKS_RENDERER_API uint32 RadiaProbeSequenceOf(const RadiaProbeSettings& settings,
                                                uint64 frame) noexcept;

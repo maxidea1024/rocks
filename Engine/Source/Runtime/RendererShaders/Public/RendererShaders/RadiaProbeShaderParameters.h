@@ -18,9 +18,10 @@ namespace rocks::render {
 // probe를 놓고 추적하고 모으는 CS들의 자원이다(엔진 타입 RadiaProbePlaceCompute·
 // RadiaProbeAdaptiveCompute·RadiaProbeArgumentsCompute·RadiaProbeRaysCompute·
 // RadiaProbeScreenTraceCompute·RadiaProbeCompactCompute·RadiaProbeFieldTraceCompute — 4절,
-// RadiaProbeCompositeCompute·RadiaProbeFilterCompute·RadiaProbeIrradianceCompute — 5절). CS마다
-// 저마다 일부만 쓴다. 이름이 …Target인 것은 앞의 같은 자원을 쓰는 view다. 장면 색의 짝 샘플러는
-// bilinear clamp, surface cache 둘은 point clamp, 거리장은 bilinear clamp다.
+// RadiaProbeCompositeCompute·RadiaProbeFilterCompute·RadiaProbeIrradianceCompute — 5절,
+// RadiaProbeIntegrateCompute·RadiaGatherTemporalCompute — 6절). CS마다 저마다 일부만 쓴다. 이름이
+// …Target인 것은 앞의 같은 자원을 쓰는 view다. 장면 색과 조도의 짝 샘플러는 bilinear clamp, surface
+// cache 둘은 point clamp, 거리장은 bilinear clamp다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaProbe")
 struct alignas(16) RadiaProbeParameters {
     // 화면의 표면이다. Forward+에는 GBuffer가 없다(RadiaProbeFlagGBuffer가 꺼져 있다).
@@ -40,6 +41,10 @@ struct alignas(16) RadiaProbeParameters {
     // 추적한 빛이나, 칸마다 모은 빛이다. radiaProbeMoving은 probe마다 움직인 광선의 비율이다.
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaProbeRadiance;
     GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaProbeMoving;
+    // 타일마다 더 놓은 probe와, 법선 방향마다의 조도, 시간 누적 전의 확산 간접광이다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaProbeHeaders;
+    GraphTextureParameter<shader::ShaderTexture2D<>> radiaProbeIrradiance;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaGather;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaRemainingCounts;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaRemainingRays;
     // 지난 프레임의 것이다.
@@ -49,6 +54,7 @@ struct alignas(16) RadiaProbeParameters {
         radiaPreviousProbeRadiance;
     GraphTextureParameter<shader::ShaderTexture2D<>> radiaPreviousSceneColor;
     GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaPreviousSceneDepth;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaPreviousGather;
     // 거리장과 surface cache, 하늘이다. distanceFieldObjectRows는 GPU Scene 행 → 객체 번호다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldAssets;
@@ -92,6 +98,12 @@ struct alignas(16) RadiaProbeParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         radiaProbeIrradianceTarget;
+    // 확산 간접광(위 절반은 앞면, 아래 절반은 뒷면)과 선형 깊이다.
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        radiaGatherTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        radiaSceneDepthTarget;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaRemainingCountsTarget;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaRemainingRaysTarget;
     GraphTextureUavParameter<

@@ -1,6 +1,7 @@
 #include <Renderer/RendererRadia.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Renderer/GlobalDistanceFieldClipmaps.h>
 #include <Renderer/RendererDistanceFields.h>
@@ -9,11 +10,17 @@
 
 namespace rocks::render {
 
+namespace {
+
+constexpr float RadiaMinSurfaceCacheResolution = 0.5f;
+
+} // namespace
+
 Result<void> RendererRadia::Update(const RenderScene& scene, RendererDistanceFields& distanceFields,
                                    Span<const ViewDesc> views, uint64 frame) noexcept {
     bool requested = settings_.keepScene;
     for (const ViewDesc& view : views) {
-        requested = requested || ViewUsesRadia(view);
+        requested = requested || ViewUsesRadia(view, indirectLightingCaps_);
     }
 
     if (requested && !supported_ && !unsupportedReported_) {
@@ -40,11 +47,13 @@ Result<void> RendererRadia::Update(const RenderScene& scene, RendererDistanceFie
         return Result<void>::Failure(radia.Error());
     }
 
+    RadiaSceneInput input;
+    bool foundRadiaView = false;
     views_.Clear();
     for (const ViewDesc& view : views) {
         // 전역 거리장이 담는 곳까지 카드를 둔다.
         const GlobalDistanceFieldLayout layout = MakeGlobalDistanceFieldLayout(
-            distanceFields.Settings().global, DefaultGlobalDistanceFieldViewDistance);
+            distanceFields.Settings().global, distanceFields.GlobalViewDistance(view));
         const GlobalDistanceFieldViewState* field =
             distanceFields.FindGlobalView(scene.Id(), view.id);
         RadiaSceneView out;
@@ -57,12 +66,21 @@ Result<void> RendererRadia::Update(const RenderScene& scene, RendererDistanceFie
             continue;
         }
 
+        if (ViewUsesRadia(view, indirectLightingCaps_)) {
+            out.detail = view.post.radia.sceneDetail;
+            if (!foundRadiaView) {
+                foundRadiaView = true;
+                resolution_ = math::Clamp(view.post.radia.surfaceCacheResolution,
+                                          RadiaMinSurfaceCacheResolution, 1.0f);
+            }
+        }
+
         if (auto pushed = views_.TryPushBack(out); !pushed) {
             return pushed;
         }
     }
 
-    RadiaSceneInput input;
+    input.resolution = resolution_;
     input.views = views_.View();
     input.settings = settings_;
     input.frame = frame;

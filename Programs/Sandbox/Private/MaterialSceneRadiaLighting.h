@@ -3,11 +3,11 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
-#include <Core/Math/Matrix4.h>
 #include <RenderData/RenderIds.h>
-#include <RenderData/RenderLightDesc.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RendererSystemSettings.h>
+
+#include "MaterialSceneRadiaCommon.h"
 
 // 장면 RL(surface cache 조명과 그 표본 — Docs/Design/Renderer 37.5j절 6, 간접광은 37.5k절 6)이다.
 // 바닥, 벽, 상자에 해 하나를 비추고, 카메라 광선이 거리장에서 맞은 자리를 surface cache에서 읽은
@@ -15,8 +15,7 @@
 // 함수, 여러 번 튕긴 간접광(37.5k절)을 끝까지 지난다.
 namespace sandbox {
 
-// 모두 cube 메시(한 변 100 cm)이고 머티리얼은 M_LitConstant다.
-inline constexpr rocks::uint32 RadiaLightingSceneObjects = 3;
+inline constexpr rocks::uint32 RadiaLightingSceneObjects = radia_test::RadiaSceneObjects;
 inline constexpr rocks::render::RenderSceneId RadiaLightingSceneId{74, 1, 0};
 inline constexpr rocks::IntVec2 RadiaLightingSceneSize{240, 180};
 
@@ -41,8 +40,6 @@ struct RadiaLightingSceneStep {
 rocks::uint32 RadiaLightingSceneFrames() noexcept;
 RadiaLightingSceneStep RadiaLightingSceneStepOf(rocks::uint32 frame) noexcept;
 
-rocks::Mat4d RadiaLightingSceneTransform(rocks::uint32 object) noexcept;
-rocks::render::RenderLightDesc RadiaLightingSceneSun() noexcept;
 rocks::render::ViewDesc MakeRadiaLightingSceneView(const RadiaLightingSceneStep& step) noexcept;
 rocks::render::RendererSystemSettings
 RadiaLightingSceneSettings(const RadiaLightingSceneStep& step) noexcept;

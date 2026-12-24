@@ -16,14 +16,13 @@ constexpr float RadiaUnusedPlaneDistance = 1.0e8f;
 
 } // namespace
 
-uint32 RadiaLightingUpdateSide(const RadiaSettings& settings, float updateFactor,
+uint32 RadiaLightingUpdateSide(const RadiaSettings& settings, float updateFactor, float updateSpeed,
                                uint32 atlasSize) noexcept {
     if (settings.freeze) {
         return 0;
     }
 
-    const float speed = math::Clamp(settings.lighting.updateSpeed, 0.5f, 16.0f);
-    const float ratio = platform::PlatformMath::Floor(updateFactor / speed + 0.5f);
+    const float ratio = platform::PlatformMath::Floor(updateFactor / updateSpeed + 0.5f);
     const float factor =
         settings.lighting.updateAll ? 1.0f : math::Clamp(ratio, 1.0f, RadiaMaxUpdateFactor);
     const uint32 side = static_cast<uint32>(

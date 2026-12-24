@@ -28,6 +28,7 @@
 #include "MaterialSceneParticles.h"
 #include "MaterialScenePostMaterials.h"
 #include "MaterialSceneRadiaCards.h"
+#include "MaterialSceneRadiaGather.h"
 #include "MaterialSceneRadiaLighting.h"
 #include "MaterialSceneRibbons.h"
 #include "MaterialSceneShadingModels.h"
@@ -12553,14 +12554,14 @@ void RunRadiaLightingScene(graphics::Device& device, Allocator& allocator,
         render::RenderInstanceAdd& instance = instances[index];
         instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
         instance.desc.mesh = meshAdds[0].id;
-        instance.desc.localToWorld = RadiaLightingSceneTransform(index);
+        instance.desc.localToWorld = radia_test::RadiaSceneTransform(index);
         instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
         instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
         instance.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
     }
 
     const render::RenderLightAdd lightAdds[] = {
-        {render::RenderLightId{SlotHandle{0, 1}}, RadiaLightingSceneSun()}};
+        {render::RenderLightId{SlotHandle{0, 1}}, radia_test::RadiaSceneSun()}};
     Array<uint8> image(allocator);
     for (uint32 index = 0; index < RadiaLightingSceneFrames(); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
@@ -13592,6 +13593,195 @@ bool BindSpecifiedCaptureCube(graphics::Device& device, Allocator& allocator,
     }
 
     return true;
+}
+
+// 장면 RG(화면 probe의 확산 간접광 — 37.5m절 8, MaterialSceneRadiaGather.h)를 그리고 대조한다.
+void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
+                         render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                         render::ShaderSet& projectShaders,
+                         const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                         const MaterialMesh& cube, render::RenderPath path,
+                         Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    // Forward+의 depth prepass는 Radia가 스스로 켠다.
+    gpuDesc.depthPrepass = false;
+    gpuDesc.meshDistanceFieldsCooked = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RG renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    const render::DistanceFieldCaps caps = gpu.DistanceFieldCapsFor(device);
+    if (!caps.radia) {
+        printf("    scene RG: skipped, the device cannot gather Radia lighting\n");
+        close();
+        return;
+    }
+
+    renderer.SetDistanceFieldCaps(caps);
+    renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    Check(gpu.RadiaSurfaces().IsOpen(), "scene RG the surface cache shaders are cooked");
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const RadiaCardSceneCards cards;
+    FieldMesh field(allocator);
+    Check(field.Build(FieldShape::Cube), "scene RG the distance field of the cube is built");
+    render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    meshAdds[0].desc.cards = &cards.desc;
+    meshAdds[0].desc.distanceField = &field.storage.desc;
+    const render::RenderMaterialId material = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd instances[radia_test::RadiaSceneObjects];
+    for (uint32 index = 0; index < radia_test::RadiaSceneObjects; ++index) {
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld = radia_test::RadiaSceneTransform(index);
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+        instance.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    }
+
+    const render::RenderLightAdd lightAdds[] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, radia_test::RadiaSceneSun()}};
+    auto skyCube = handles.Reserve(render::RenderResourceKind::Texture);
+    const bool hasSky = skyCube && BindSpecifiedCaptureCube(device, allocator, handles,
+                                                            skyCube.Value(), RadiaGatherSceneSky());
+    Check(hasSky, "scene RG makes its sky cube");
+    render::RenderSkyLightDesc skyLight;
+    skyLight.present = true;
+    skyLight.color = Vec3d::Splat(1.0);
+    skyLight.lowerHemisphereIsBlack = false;
+    skyLight.source = render::RenderSkyLightSource::SpecifiedCubemap;
+    skyLight.cubemap = render::RenderTextureRef{skyCube ? skyCube.Value().slot : SlotHandle{}};
+    skyLight.cubemapMips = SpecifiedCaptureCubeMips;
+    Array<uint8> gather(allocator);
+    Array<uint8> color(allocator);
+    RadiaGatherSceneState state(allocator);
+    RadiaGatherSceneStep last;
+    for (uint32 index = 0; hasSky && index < RadiaGatherSceneFrames(); ++index) {
+        const uint64 frame = FirstFrame + 1 + index;
+        const RadiaGatherSceneStep step = RadiaGatherSceneStepOf(index);
+        const bool compares = step.check != RadiaGatherCheck::None;
+        const render::ViewDesc view = MakeRadiaGatherSceneView(step, path);
+        const render::RendererSystemSettings settings = RadiaGatherSceneSettings();
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        gpu.CollectSceneReadbacks(device, RadiaGatherSceneId);
+        render::RendererFramePacket packet;
+        packet.scene = RadiaGatherSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (index == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = instances;
+            packet.changes.lightAdds = lightAdds;
+        } else if (step.sun != last.sun) {
+            packet.changes.lightRemoves = Span<const render::RenderLightId>(&lightAdds[0].id, 1);
+        }
+
+        if (step.sky != last.sky) {
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = step.sky ? skyLight : render::RenderSkyLightDesc{};
+        }
+
+        last = step;
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, RadiaGatherSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, RadiaGatherSceneId, outputs,
+                                    frameRetired)
+                     .IsOk();
+            Check(ok, "scene RG applies, uploads and adds the scene passes");
+            if (ok && compares) {
+                auto handle = outputs.IsEmpty()
+                                  ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
+                                  : graph.ExportTexture(outputs[0].sceneColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene RG scene color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene RG graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene RG frame");
+        if (ok && compares) {
+            const usize bytes = static_cast<usize>(RadiaGatherSceneSize.x) *
+                                static_cast<usize>(RadiaGatherSceneSize.y) * 8;
+            // 간접광의 handle은 렌더러의 것이라 놓지 않는다.
+            const render::RenderHandle latest = gpu.LatestRadiaGather(RadiaGatherSceneId, view.id);
+            ok = !latest.IsNull() && ReadExported(device, handles, exported, bytes, color) &&
+                 ReadExported(device, handles, latest, bytes * 2, gather);
+            Check(ok, "scene RG scene color and indirect light read back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+
+        if (compares) {
+            CheckRadiaGatherScene(step, path, gather, color, state, &Check);
+        }
+    }
+
+    if (skyCube) {
+        RetireHandle(device, handles, skyCube.Value(), removals);
+    }
+
+    close();
 }
 
 void RunSpecifiedCaptureScene(graphics::Device& device, Allocator& allocator,
@@ -28053,6 +28243,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 RunRadiaLightingScene(device, allocator, handles, *resources.Shaders(),
                                       *resources.ProjectShaders(),
                                       cooked.Host().SharedConstantSlots(), content, cube, removals);
+
+                // 장면 RG(화면 probe의 확산 간접광 — 37.5m절 8): 두 렌더 경로다.
+                for (const render::RenderPath gatherPath : skyPaths) {
+                    RunRadiaGatherScene(device, allocator, handles, *resources.Shaders(),
+                                        *resources.ProjectShaders(),
+                                        cooked.Host().SharedConstantSlots(), content, cube,
+                                        gatherPath, removals);
+                }
 
                 // 장면 PT(sprite 입자 — 53.13절 FU13a), PB(ribbon 입자 — 53.13b절 FU13b), PX(mesh
                 // 입자 — 53.13c절 FU13c): 같은 두 렌더 경로다.

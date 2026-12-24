@@ -230,11 +230,12 @@ Result<void> CreateAtlases(RenderGraph& graph, Span<const RadiaAtlasSlot> slots)
     return Result<void>::Success();
 }
 
-RadiaLightingMoveConstants MoveConstants(uint32 tileCount, uint32 atlasSize) noexcept {
+RadiaLightingMoveConstants MoveConstants(uint32 tileCount, uint32 atlasSize,
+                                         float diffuseColorBoost) noexcept {
     RadiaLightingMoveConstants constants{};
     const float texel = 1.0f / static_cast<float>(atlasSize);
     constants.moveControl = shader::ShaderUint4{tileCount, 0u, 0u, 0u};
-    constants.moveAtlas = shader::ShaderFloat4{texel, texel, 0.0f, 0.0f};
+    constants.moveAtlas = shader::ShaderFloat4{texel, texel, 1.0f / diffuseColorBoost, 0.0f};
     return constants;
 }
 
@@ -341,6 +342,7 @@ void RadiaLightingGpu::SetShaders(RadiaLightingShaders&& shaders) noexcept {
 }
 
 Result<void> RadiaLightingGpu::Prepare(const SceneGpuFrame& frame, const RadiaSettings& settings,
+                                       const RadiaSceneQuality& quality,
                                        const RadiaSceneBinding& radiaScene,
                                        const RadiaSurfaceBinding& surface,
                                        RenderSceneId scene) noexcept {
@@ -363,8 +365,10 @@ Result<void> RadiaLightingGpu::Prepare(const SceneGpuFrame& frame, const RadiaSe
         return Result<void>::Success();
     }
 
+    entry->diffuseColorBoost = quality.diffuseColorBoost;
     Result<void> prepared = PrepareAtlases(
-        frame, surface.size, MakeRadiaRadiosityLayout(settings, surface.size), *entry);
+        frame, surface.size,
+        MakeRadiaRadiosityLayout(settings, quality.lightingQuality, surface.size), *entry);
     if (prepared) {
         prepared = PreparePageUpdates(frame, radiaScene.pageCount, *entry);
     }
@@ -538,7 +542,8 @@ Result<void> RadiaLightingGpu::RecordMove(const SceneGpuFrame& frame,
 
     if (auto added = engine_compute::AddDispatch(
             frame.graph, frame.cache, frame.shaders, shaders_.move.entry, *shaders_.move.map,
-            RadiaMoveNames(), parameters, MoveConstants(tables.Value().tileCount, entry->size),
+            RadiaMoveNames(), parameters,
+            MoveConstants(tables.Value().tileCount, entry->size, entry->diffuseColorBoost),
             GraphTextureView{}, WrapGroupCount(tables.Value().tileCount),
             RadiaLightingMovePassName);
         !added) {
@@ -583,7 +588,8 @@ Result<void> RadiaLightingGpu::RecordPlace(const SceneGpuFrame& frame,
 
     return engine_compute::AddDispatch(
         frame.graph, frame.cache, frame.shaders, shaders_.place.entry, *shaders_.place.map,
-        RadiaPlaceNames(), parameters, MoveConstants(entry->moveTileCount, entry->size),
+        RadiaPlaceNames(), parameters,
+        MoveConstants(entry->moveTileCount, entry->size, entry->diffuseColorBoost),
         GraphTextureView{}, WrapGroupCount(entry->moveTileCount), RadiaLightingPlacePassName);
 }
 
@@ -617,12 +623,14 @@ Result<void> RadiaLightingGpu::RecordLighting(const SceneGpuFrame& frame,
     targets.final = entry->final;
     targets.pageUpdates = entry->pageUpdates;
     targets.atlasSize = entry->size;
-    const uint32 side = RadiaLightingUpdateSide(
-        inputs.settings, inputs.settings.lighting.directUpdateFactor, entry->size);
+    const uint32 side =
+        RadiaLightingUpdateSide(inputs.settings, inputs.settings.lighting.directUpdateFactor,
+                                inputs.quality.updateSpeed, entry->size);
     targets.maxTiles = side * side;
     targets.radiosity = entry->radiosity;
-    targets.indirectSide = RadiaLightingUpdateSide(
-        inputs.settings, inputs.settings.radiosity.updateFactor, entry->size);
+    targets.indirectSide =
+        RadiaLightingUpdateSide(inputs.settings, inputs.settings.radiosity.updateFactor,
+                                inputs.quality.updateSpeed, entry->size);
     return inputs.scene.pageCount == 0
                ? Result<void>::Success()
                : radia_lighting::AddPasses(frame, shaders_, inputs, targets);

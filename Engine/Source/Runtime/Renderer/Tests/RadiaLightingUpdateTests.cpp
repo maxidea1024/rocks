@@ -43,20 +43,19 @@ bool NearFrustum(Span<const shader::ShaderFloat4> view, const Vec3d& offset) noe
 TEST(RadiaLightingUpdate_TileBudget) {
     // ceil(4096 ÷ √32 + 0.5) = 725 texel → 타일 91개가 한 변이다.
     RadiaSettings settings;
-    CHECK(RadiaLightingUpdateSide(settings, 32.0f, 4096) == 91);
+    CHECK(RadiaLightingUpdateSide(settings, 32.0f, 1.0f, 4096) == 91);
     // 간접광의 기본값이다: ceil(4096 ÷ 8 + 0.5) = 513 texel → 65.
-    CHECK(RadiaLightingUpdateSide(settings, settings.radiosity.updateFactor, 4096) == 65);
+    CHECK(RadiaLightingUpdateSide(settings, settings.radiosity.updateFactor, 1.0f, 4096) == 65);
     // 두 배 빠르면 넓이도 두 배다: ceil(1024.5) = 1025 texel → 129.
-    settings.lighting.updateSpeed = 2.0f;
-    CHECK(RadiaLightingUpdateSide(settings, 32.0f, 4096) == 129);
+    CHECK(RadiaLightingUpdateSide(settings, 32.0f, 2.0f, 4096) == 129);
     settings.lighting.updateAll = true;
-    CHECK(RadiaLightingUpdateSide(settings, 32.0f, 4096) == 512);
+    CHECK(RadiaLightingUpdateSide(settings, 32.0f, 1.0f, 4096) == 512);
     settings.freeze = true;
-    CHECK(RadiaLightingUpdateSide(settings, 32.0f, 4096) == 0);
+    CHECK(RadiaLightingUpdateSide(settings, 32.0f, 1.0f, 4096) == 0);
 
     // 작은 atlas에서도 페이지 하나(16 × 16 타일)는 들어간다.
     settings = RadiaSettings{};
-    CHECK(RadiaLightingUpdateSide(settings, 1024.0f, 256) == 16);
+    CHECK(RadiaLightingUpdateSide(settings, 1024.0f, 1.0f, 256) == 16);
 }
 
 TEST(RadiaLightingUpdate_SpeedFallsWithTheDistance) {

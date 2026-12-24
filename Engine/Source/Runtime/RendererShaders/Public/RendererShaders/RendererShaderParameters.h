@@ -124,7 +124,7 @@ struct alignas(16) ViewConstants {
     // SubsurfaceViewDualSpecular, profile 이중 반사 lobe — UE FORWARD_SHADING 0)이고, bit 4는
     // ViewFlagPrimitiveAlphaHoldout(primitive alpha holdout — 46.5절 HO2)이다. bit 8·16·32·64는
     // ViewFlagPropagateAlpha와 환경 holdout ViewFlag*Holdout이다(46.6절 HO3). bit 128·256은
-    // ViewFlagDeferred·ViewFlagMirrored다(51.5.9절 PP2d).
+    // ViewFlagDeferred·ViewFlagMirrored다(51.5.9절 PP2d). bit 512는 ViewFlagRadiaGather다.
     uint32 viewFlags = 0;
     // 초점 구간(cm — 초점 뒤로 선명한 길이, UE DepthOfFieldFocalRegion)의 float bit다(상수 칸
     // 하나에 형을 섞지 못한다 — 셰이더는 asfloat).
@@ -237,9 +237,9 @@ struct alignas(16) ForwardLightResources {
     // 불투명·마스크 base pass만 읽는다(정수 Load). AO가 없는 view와 투명 pass는 흰 1×1이다.
     // Deferred 조명 pass는 이 칸을 읽지 않고 이미 묶은 화면 AO를 그대로 둔다.
     GraphTextureParameter<shader::ShaderTexture2D<>> indirectOcclusion;
-    // 화면 간접 확산 irradiance(RGBA16Float — Renderer 36.4b절 VC4c, VoxelConeTracing 모드 ≥ 1
-    // view만, 아니면 1×1 검은 텍스처)다. Forward+ 불투명 base pass와 Deferred sky·반사 합성 PS가
-    // diffuse color에 곱해 더한다(정수 Load — 화면 AO와 같은 texel 규칙).
+    // 화면 간접 확산 irradiance(RGBA16Float — VoxelConeTracing 모드 ≥ 1은 Renderer 36.4b절 VC4c,
+    // Radia는 37.5m절 6, 그 밖의 view는 1×1 검은 텍스처)다. Forward+ 불투명 base pass와 Deferred
+    // sky·반사 합성 PS가 확산색에 곱해 더한다(정수 Load — Lighting/ScreenIndirectDiffuse.rsh).
     GraphTextureParameter<shader::ShaderTexture2D<>> indirectIrradiance;
     // subsurface profile atlas(Renderer 32.6.10절 배치 — Load, 32.6.13절 RS9b2a)다. 장면 atlas가
     // 아직 없으면 기본 profile 한 행 atlas다(범위 밖 Load를 막는다).
@@ -781,6 +781,10 @@ inline constexpr uint32 ViewFlagDeferred = 1u << 7;
 // View 상수 viewFlags bit: 이 view가 거울 view다(UE CullingSign −1, HLSL VIEW_FLAG_MIRRORED). 양면
 // 머티리얼의 facing 부호를 뒤집는다.
 inline constexpr uint32 ViewFlagMirrored = 1u << 8;
+// View 상수 viewFlags bit: Radia가 이 view의 간접 확산광을 만든다(37.5m절 6, HLSL
+// VIEW_FLAG_RADIA_GATHER). 불투명 표면은 sky light의 확산을 더하지 않고 ForwardLightResources의
+// indirectIrradiance를 view 사각형 크기 둘로 읽는다.
+inline constexpr uint32 ViewFlagRadiaGather = 1u << 9;
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.

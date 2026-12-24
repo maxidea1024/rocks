@@ -1,0 +1,107 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Math/Vector3.h>
+#include <RenderData/RenderLightDesc.h>
+#include <RenderData/ViewDesc.h>
+
+// 장면 RL(surface cache 조명 — Docs/Design/Renderer 37.5j절)과 RG(화면 probe — 37.5m절)가 함께 쓰는
+// 방과 그 CPU 답이다. 바닥, 벽, 상자는 모두 cube 메시(한 변 100 cm)이고 머티리얼은 M_LitConstant다.
+//
+// 사용 예:
+//   const radia_test::RadiaCameraRays rays(view, size);
+//   const radia_test::RadiaSurfaceHit hit =
+//       radia_test::TraceObjects(view.cameraLocation, rays.DirectionOf(column, row));
+//   if (hit.found) { ... radia_test::IndirectIrradiance(hit, seed, light) ... }
+namespace sandbox::radia_test {
+
+inline constexpr rocks::uint32 RadiaSceneObjects = 3;
+// M_LitConstant의 자체발광이다.
+inline constexpr double RadiaSceneEmissive = 0.01;
+
+rocks::Mat4d RadiaSceneTransform(rocks::uint32 object) noexcept;
+rocks::render::RenderLightDesc RadiaSceneSun() noexcept;
+// 세 물체와 상자의 그림자가 보이는 카메라다. 시간 AA와 화면 효과를 끄고 노출은 1이다.
+rocks::render::ViewDesc MakeRadiaSceneView(rocks::IntVec2 size) noexcept;
+
+rocks::Vec3d RadiaSceneToSun() noexcept;
+rocks::Vec3d RadiaSceneSunColor() noexcept;
+// 머티리얼의 확산색과, 거친 반사를 확산에 더한 색(surface cache가 담는 것)이다.
+rocks::Vec3d LitConstantDiffuse() noexcept;
+rocks::Vec3d LitConstantColor() noexcept;
+
+// 거리장 추적과 무관한 광선이 만난 면이다.
+struct RadiaSurfaceHit {
+    bool found = false;
+    rocks::uint32 object = 0;
+    double distance = 0.0;
+    rocks::Vec3d position;
+    rocks::Vec3d normal;
+};
+
+RadiaSurfaceHit TraceObjects(const rocks::Vec3d& start, const rocks::Vec3d& direction) noexcept;
+
+// 면의 안쪽이고 다른 물체에서 멀어서, 거리장의 둥근 모서리가 결과를 바꾸지 않는 자리인가다.
+bool IsClearHit(const RadiaSurfaceHit& hit, const rocks::Vec3d& start,
+                const rocks::Vec3d& direction) noexcept;
+
+enum class RadiaShade : rocks::uint8 {
+    Lit,
+    Shadow,
+    Unknown
+};
+
+// 해의 그림자다. 그림자의 경계에서 margin(cm) 안이면 Unknown이다.
+RadiaShade ShadeOf(const RadiaSurfaceHit& hit, double margin) noexcept;
+
+// 경로 추적이 만나는 빛이다. sky는 어느 방향에서나 같은 하늘의 밝기다.
+struct RadiaSceneLight {
+    double sun = 1.0;
+    rocks::Vec3d sky = rocks::Vec3d::Zero();
+};
+
+// 자리에 닿는 조도다. 간접광은 여러 번 튕긴 빛과 하늘빛의 합이고, seed가 같으면 값이 같다.
+rocks::Vec3d DirectIrradiance(const RadiaSurfaceHit& hit, const RadiaSceneLight& light) noexcept;
+rocks::Vec3d IndirectIrradiance(const RadiaSurfaceHit& hit, rocks::uint32 seed,
+                                const RadiaSceneLight& light) noexcept;
+
+// 화소 가운데를 지나는 카메라 광선이다.
+class RadiaCameraRays {
+public:
+    RadiaCameraRays(const rocks::render::ViewDesc& view, rocks::IntVec2 size) noexcept;
+
+    rocks::Vec3d DirectionOf(rocks::uint32 column, rocks::uint32 row) const noexcept;
+
+private:
+    rocks::Quatd rotation_;
+    double tangent_;
+    rocks::IntVec2 size_;
+};
+
+// RGBA16Float 그림(줄 사이 빈 곳 없음)의 화소다.
+rocks::Vec3d PixelColor(const rocks::Array<rocks::uint8>& image, rocks::usize index) noexcept;
+double PixelAlpha(const rocks::Array<rocks::uint8>& image, rocks::usize index) noexcept;
+
+double LargestError(const rocks::Vec3d& left, const rocks::Vec3d& right) noexcept;
+// 성분마다의 상대 오차의 가장 큰 값이다. 0에 가까우면 floor에 견준다.
+double LargestRelativeError(const rocks::Vec3d& value, const rocks::Vec3d& expected,
+                            double floor) noexcept;
+
+// 물체 하나에서 견준 화소의 합이다.
+struct RadiaFaceSum {
+    rocks::Vec3d value = rocks::Vec3d::Zero();
+    rocks::Vec3d expected = rocks::Vec3d::Zero();
+    rocks::uint32 count = 0;
+
+    void Add(const rocks::Vec3d& pixel, const rocks::Vec3d& answer) noexcept;
+    rocks::Vec3d AverageValue() const noexcept;
+    rocks::Vec3d AverageExpected() const noexcept;
+};
+
+const char* RadiaObjectName(rocks::uint32 object) noexcept;
+
+} // namespace sandbox::radia_test

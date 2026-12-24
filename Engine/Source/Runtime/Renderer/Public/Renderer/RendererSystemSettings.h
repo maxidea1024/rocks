@@ -98,12 +98,14 @@ struct RendererSystemSettings {
 // 지금 스레드에 묶인 CVar snapshot에서 읽는다. 설정이 묶이지 않은 스레드에서 부르면 Fatal이다.
 ROCKS_RENDERER_API RendererSystemSettings RendererSystemSettingsFromCVars() noexcept;
 
-// 렌더러를 만들 때 한 번 정하는 설정이다(53.1절 FU1). project를 뺀 칸은 시작
-// CVar(BootCVar)다.
+// 렌더러를 만들 때 한 번 정하는 설정이다(53.1절 FU1). 쿠킹 매니페스트에서 오는 마지막 둘을 뺀
+// 칸은 시작 CVar(BootCVar)다.
 //
 // 사용 예(호스트 — 설정이 묶인 스레드):
 //   render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();
 //   startup.project = render::ProjectShaderSettingsFrom(assets.Manifest().shaderSettings);
+//   startup.meshDistanceFieldsCooked =
+//       render::MeshDistanceFieldsCooked(assets.Manifest().shaderSettings);
 //   // 처리기 생성자
 //   render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
 //   render::RendererGpuDesc gpuDesc;
@@ -123,10 +125,11 @@ struct RendererStartupSettings {
     bool toonReflectionQuantization = false;
     uint32 msaaSampleCount = 1;
     ProjectShaderSettings project;
+    bool meshDistanceFieldsCooked = false;
 };
 
-// 시작 CVar에서 읽는다(project는 기본값이다 — 호스트가 쿠킹 매니페스트에서 채운다). 설정이 묶이지
-// 않은 스레드에서 부르면 Fatal이다.
+// 시작 CVar에서 읽는다. project와 meshDistanceFieldsCooked는 기본값이다(호스트가 쿠킹
+// 매니페스트에서 채운다). 설정이 묶이지 않은 스레드에서 부르면 Fatal이다.
 ROCKS_RENDERER_API RendererStartupSettings RendererStartupSettingsFromCVars() noexcept;
 
 // settings를 두 desc의 같은 칸에 옮긴다. 다른 칸은 그대로 둔다.

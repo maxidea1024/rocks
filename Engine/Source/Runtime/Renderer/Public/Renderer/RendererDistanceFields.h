@@ -10,6 +10,7 @@
 #include <Renderer/DistanceFieldScene.h>
 #include <Renderer/DistanceFieldSettings.h>
 #include <Renderer/GlobalDistanceFieldClipmaps.h>
+#include <Renderer/IndirectLighting.h>
 #include <Renderer/MeshDistanceFieldStreaming.h>
 
 namespace rocks::render {
@@ -49,6 +50,15 @@ public:
 
     void SetSettings(const DistanceFieldSettings& settings) noexcept;
     void SetCaps(const DistanceFieldCaps& caps) noexcept;
+
+    // view가 Radia를 쓰는지 정하는 능력이다(Renderer::SetIndirectLightingCaps).
+    void SetIndirectLightingCaps(const IndirectLightingCaps& caps) noexcept {
+        indirectLightingCaps_ = caps;
+    }
+
+    // view의 전역 거리장이 닿아야 하는 거리(cm)다. Radia를 쓰는 view는 자기 설정
+    // (PostRadiaSettings::sceneViewDistance)을 쓴다.
+    double GlobalViewDistance(const ViewDesc& view) const noexcept;
 
     const DistanceFieldSettings& Settings() const noexcept {
         return settings_;
@@ -115,6 +125,7 @@ private:
     Allocator* allocator_;
     DistanceFieldSettings settings_;
     DistanceFieldCaps caps_;
+    IndirectLightingCaps indirectLightingCaps_;
     MeshDistanceFieldStreaming streaming_;
     Array<UniquePtr<SceneEntry>> scenes_;
     Array<DistanceFieldViewRange> viewRanges_;

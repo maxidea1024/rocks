@@ -1,0 +1,307 @@
+#include "MaterialSceneRadiaCommon.h"
+
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Rotator.h>
+#include <Platform/PlatformMath.h>
+
+using namespace rocks;
+
+namespace sandbox::radia_test {
+
+namespace {
+
+// 물체마다의 가운데와 반 크기(cm)다: 바닥(윗면 z = 0), 벽(+Y 면이 장면을 본다), 상자.
+const Vec3d ObjectCenters[RadiaSceneObjects] = {Vec3d(0.0, 0.0, -20.0), Vec3d(0.0, -420.0, 130.0),
+                                                Vec3d(110.0, -60.0, 120.0)};
+const Vec3d ObjectHalves[RadiaSceneObjects] = {Vec3d(400.0, 400.0, 20.0), Vec3d(400.0, 20.0, 150.0),
+                                               Vec3d(70.0, 70.0, 120.0)};
+constexpr double CubeHalf = 50.0;
+
+const Vec3d RadiaCamera(-330.0, 260.0, 380.0);
+constexpr double RadiaPitch = -40.0;
+constexpr double RadiaYaw = -38.0;
+// 해를 향한 방향이다. 그림자가 카메라 쪽(−X, −Y)으로 진다.
+const Vec3d ToSun(0.36, 0.48, 0.8);
+const Vec3d SunColor(6.0, 5.0, 4.0);
+
+// M_LitConstant다: 금속의 반사가 확산에 더해진다(장면 RD와 같다).
+const Vec3d BaseColor(0.8, 0.5, 0.3);
+constexpr double Metallic = 0.25;
+constexpr double DielectricF0 = 0.04;
+constexpr double RoughSpecular = 0.45;
+// 면의 가장자리와 다른 물체에서 이만큼(cm) 안은 견주지 않는다.
+constexpr double EdgeMargin = 25.0;
+// 화소마다 쏘는 경로 수와, 직접광을 빼고 튕기는 횟수다.
+constexpr uint32 PathCount = 256;
+constexpr uint32 PathBounces = 4;
+
+// 물체의 상자를 margin만큼 넓혀(음수면 줄여) 광선과 만나는 구간이다. 만나지 않으면 거짓이다.
+bool CrossesObject(uint32 object, const Vec3d& start, const Vec3d& direction, double margin,
+                   double& outEnter, uint32& outAxis) noexcept {
+    double enter = 0.0;
+    double leave = 1.0e9;
+    uint32 axis = 3;
+    for (uint32 index = 0; index < 3; ++index) {
+        const double half = ObjectHalves[object][index] + margin;
+        const double relative = start[index] - ObjectCenters[object][index];
+        if (half <= 0.0) {
+            return false;
+        }
+
+        if (math::Abs(direction[index]) < 1.0e-9) {
+            if (math::Abs(relative) > half) {
+                return false;
+            }
+
+            continue;
+        }
+
+        const double first = (-half - relative) / direction[index];
+        const double second = (half - relative) / direction[index];
+        const double nearest = math::Min(first, second);
+        if (nearest > enter) {
+            enter = nearest;
+            axis = index;
+        }
+
+        leave = math::Min(leave, math::Max(first, second));
+    }
+
+    outEnter = enter;
+    outAxis = axis;
+    return enter < leave;
+}
+
+// 정수 하나에서 [0, 1)의 수를 낸다(PCG 출력 순열). 시험이 언제나 같은 경로를 쓴다.
+double PathNumber(uint32& state) noexcept {
+    state = state * 747796405u + 2891336453u;
+    const uint32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return static_cast<double>((word >> 22u) ^ word) / 4294967296.0;
+}
+
+// 법선 둘레의 cosine 가중 방향이다. 법선은 축과 나란하다.
+Vec3d CosineDirection(const Vec3d& normal, uint32& state) noexcept {
+    const double radius = math::Sqrt(PathNumber(state));
+    const double angle = PathNumber(state) * 2.0 * math::Pi<double>;
+    const double height = math::Sqrt(math::Max(1.0 - radius * radius, 0.0));
+    const Vec3d tangent(normal.y, normal.z, normal.x);
+    return tangent * (radius * platform::PlatformMath::Cos(angle)) +
+           Cross(normal, tangent) * (radius * platform::PlatformMath::Sin(angle)) + normal * height;
+}
+
+} // namespace
+
+Mat4d RadiaSceneTransform(uint32 object) noexcept {
+    return Mat4d::Scale(ObjectHalves[object] * (1.0 / CubeHalf)) *
+           Mat4d::Translation(ObjectCenters[object]);
+}
+
+render::RenderLightDesc RadiaSceneSun() noexcept {
+    render::RenderLightDesc light;
+    light.kind = render::RenderLightKind::Directional;
+    light.direction = ToSun;
+    light.tangent = Vec3d(0.8, -0.6, 0.0);
+    light.color = SunColor;
+    light.castShadows = true;
+    light.dynamicShadowDistance = 2000.0;
+    return light;
+}
+
+render::ViewDesc MakeRadiaSceneView(IntVec2 size) noexcept {
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = RadiaCamera;
+    view.cameraRotation = Rotator<double>(RadiaPitch, RadiaYaw, 0.0);
+    view.renderSize = size;
+    view.bufferSize = view.renderSize;
+    view.outputSize = view.renderSize;
+    view.motionBlur = false;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.post.screenSpaceReflectionIntensity = 0.0f;
+    view.post.exposureMethod = render::AutoExposureMethod::Manual;
+    view.post.applyPhysicalCameraExposure = false;
+    return view;
+}
+
+Vec3d RadiaSceneToSun() noexcept {
+    return ToSun;
+}
+
+Vec3d RadiaSceneSunColor() noexcept {
+    return SunColor;
+}
+
+Vec3d LitConstantDiffuse() noexcept {
+    return BaseColor * (1.0 - Metallic);
+}
+
+Vec3d LitConstantColor() noexcept {
+    const Vec3d f0 = Vec3d::Splat(DielectricF0 * (1.0 - Metallic)) + BaseColor * Metallic;
+    return BaseColor * (1.0 - Metallic) + f0 * RoughSpecular;
+}
+
+RadiaSurfaceHit TraceObjects(const Vec3d& start, const Vec3d& direction) noexcept {
+    RadiaSurfaceHit hit;
+    for (uint32 object = 0; object < RadiaSceneObjects; ++object) {
+        double enter = 0.0;
+        uint32 axis = 3;
+        if (CrossesObject(object, start, direction, 0.0, enter, axis) && axis < 3 &&
+            (!hit.found || enter < hit.distance)) {
+            hit.found = true;
+            hit.object = object;
+            hit.distance = enter;
+            const double side = direction[axis] > 0.0 ? -1.0 : 1.0;
+            hit.normal =
+                Vec3d(axis == 0 ? side : 0.0, axis == 1 ? side : 0.0, axis == 2 ? side : 0.0);
+        }
+    }
+
+    hit.position = start + direction * hit.distance;
+    return hit;
+}
+
+bool IsClearHit(const RadiaSurfaceHit& hit, const Vec3d& start, const Vec3d& direction) noexcept {
+    const Vec3d relative = hit.position - ObjectCenters[hit.object];
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        const double edge = ObjectHalves[hit.object][axis] - math::Abs(relative[axis]);
+        if (hit.normal[axis] == 0.0 && edge < EdgeMargin) {
+            return false;
+        }
+    }
+
+    for (uint32 object = 0; object < RadiaSceneObjects; ++object) {
+        double enter = 0.0;
+        uint32 axis = 3;
+        if (object != hit.object &&
+            CrossesObject(object, start, direction, EdgeMargin, enter, axis) &&
+            enter < hit.distance + EdgeMargin) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+RadiaShade ShadeOf(const RadiaSurfaceHit& hit, double margin) noexcept {
+    if (Dot(hit.normal, ToSun) <= 0.0) {
+        return RadiaShade::Shadow;
+    }
+
+    bool close = false;
+    for (uint32 object = 0; object < RadiaSceneObjects; ++object) {
+        double enter = 0.0;
+        uint32 axis = 3;
+        if (object == hit.object) {
+            continue;
+        }
+
+        if (CrossesObject(object, hit.position, ToSun, -margin, enter, axis)) {
+            return RadiaShade::Shadow;
+        }
+
+        close = close || CrossesObject(object, hit.position, ToSun, margin, enter, axis);
+    }
+
+    return close ? RadiaShade::Unknown : RadiaShade::Lit;
+}
+
+Vec3d PixelColor(const Array<uint8>& image, usize index) noexcept {
+    const uint16* halves = reinterpret_cast<const uint16*>(image.Data()) + index * 4;
+    return Vec3d(static_cast<double>(platform::PlatformMath::HalfToFloat(halves[0])),
+                 static_cast<double>(platform::PlatformMath::HalfToFloat(halves[1])),
+                 static_cast<double>(platform::PlatformMath::HalfToFloat(halves[2])));
+}
+
+double PixelAlpha(const Array<uint8>& image, usize index) noexcept {
+    const uint16* halves = reinterpret_cast<const uint16*>(image.Data()) + index * 4;
+    return static_cast<double>(platform::PlatformMath::HalfToFloat(halves[3]));
+}
+
+double LargestError(const Vec3d& left, const Vec3d& right) noexcept {
+    return math::Max(math::Max(math::Abs(left.x - right.x), math::Abs(left.y - right.y)),
+                     math::Abs(left.z - right.z));
+}
+
+double LargestRelativeError(const Vec3d& value, const Vec3d& expected, double floor) noexcept {
+    double error = 0.0;
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        error = math::Max(error, math::Abs(value[axis] - expected[axis]) /
+                                     math::Max(math::Abs(expected[axis]), floor));
+    }
+
+    return error;
+}
+
+Vec3d DirectIrradiance(const RadiaSurfaceHit& hit, const RadiaSceneLight& light) noexcept {
+    // 가장자리의 여유는 없다(기하 그대로).
+    return ShadeOf(hit, 0.0) == RadiaShade::Lit
+               ? SunColor * (light.sun * math::Max(Dot(hit.normal, ToSun), 0.0))
+               : Vec3d::Zero();
+}
+
+Vec3d IndirectIrradiance(const RadiaSurfaceHit& surface, uint32 seed,
+                         const RadiaSceneLight& light) noexcept {
+    const Vec3d albedo = LitConstantColor();
+    Vec3d sum = Vec3d::Zero();
+    uint32 state = seed;
+    for (uint32 path = 0; path < PathCount; ++path) {
+        // 조도로 센다: 표면에서 나가는 밝기 × π = 반사율 × 조도 + 자체발광 × π.
+        Vec3d weight = Vec3d::Splat(1.0);
+        RadiaSurfaceHit hit = surface;
+        for (uint32 bounce = 0; bounce < PathBounces; ++bounce) {
+            const Vec3d direction = CosineDirection(hit.normal, state);
+            hit = TraceObjects(hit.position + hit.normal * 0.01, direction);
+            if (!hit.found) {
+                const Vec3d sky = light.sky * math::Pi<double>;
+                sum = sum + Vec3d(weight.x * sky.x, weight.y * sky.y, weight.z * sky.z);
+                break;
+            }
+
+            const Vec3d direct = DirectIrradiance(hit, light);
+            const double emitted = RadiaSceneEmissive * math::Pi<double>;
+            sum = sum + Vec3d(weight.x * (albedo.x * direct.x + emitted),
+                              weight.y * (albedo.y * direct.y + emitted),
+                              weight.z * (albedo.z * direct.z + emitted));
+            weight = Vec3d(weight.x * albedo.x, weight.y * albedo.y, weight.z * albedo.z);
+        }
+    }
+
+    return sum * (1.0 / PathCount);
+}
+
+RadiaCameraRays::RadiaCameraRays(const render::ViewDesc& view, IntVec2 size) noexcept
+    : rotation_(view.cameraRotation.ToQuaternion()),
+      tangent_(platform::PlatformMath::Sin(view.horizontalFov * 0.5) /
+               platform::PlatformMath::Cos(view.horizontalFov * 0.5)),
+      size_(size) {
+}
+
+Vec3d RadiaCameraRays::DirectionOf(uint32 column, uint32 row) const noexcept {
+    const double width = size_.x;
+    const double height = size_.y;
+    const double x = ((column + 0.5) / width * 2.0 - 1.0) * tangent_;
+    const double y = (1.0 - (row + 0.5) / height * 2.0) * tangent_ * height / width;
+    return rotation_.RotateVector(Vec3d(1.0, x, y).TryNormalize().Value());
+}
+
+void RadiaFaceSum::Add(const Vec3d& pixel, const Vec3d& answer) noexcept {
+    value = value + pixel;
+    expected = expected + answer;
+    ++count;
+}
+
+Vec3d RadiaFaceSum::AverageValue() const noexcept {
+    return value * (1.0 / math::Max(count, 1u));
+}
+
+Vec3d RadiaFaceSum::AverageExpected() const noexcept {
+    return expected * (1.0 / math::Max(count, 1u));
+}
+
+const char* RadiaObjectName(uint32 object) noexcept {
+    const char* const names[RadiaSceneObjects] = {"floor", "wall", "box"};
+    return object < RadiaSceneObjects ? names[object] : "unknown";
+}
+
+} // namespace sandbox::radia_test

@@ -59,7 +59,8 @@ IndirectLightingLowering IndirectReflectionLowering(ReflectionMethod method,
         return caps.rayScene ? IndirectLightingLowering::NotImplemented
                              : IndirectLightingLowering::NoRayScene;
     case ReflectionMethod::Radia:
-        return RadiaLowering(caps);
+        return caps.radiaReflectionsImplemented ? RadiaLowering(caps)
+                                                : IndirectLightingLowering::NotImplemented;
     }
 
     return IndirectLightingLowering::NotImplemented;
@@ -126,9 +127,9 @@ const char* IndirectLightingLoweringText(IndirectLightingLowering reason) noexce
     case IndirectLightingLowering::NoRayScene:
         return "no ray tracing scene is available";
     case IndirectLightingLowering::NoDeviceSupport:
-        return "the device lacks compute or 3D storage textures";
+        return "the device lacks the compute or storage texture features the method needs";
     case IndirectLightingLowering::NoMeshDistanceFields:
-        return "the project was cooked without mesh distance fields";
+        return "the project was cooked without mesh distance fields, or they are turned off";
     }
 
     return "unknown";

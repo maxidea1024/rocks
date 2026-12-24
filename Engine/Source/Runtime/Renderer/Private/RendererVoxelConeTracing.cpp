@@ -1234,6 +1234,10 @@ RendererGpu::IndirectLightingCapsFor(const graphics::Device& device) const noexc
     IndirectLightingCaps caps;
     caps.voxelConeTracingImplemented = true;
     caps.voxelConeTracingDevice = VoxelConeTracingDeviceSupported(device);
+    caps.radiaImplemented = true;
+    caps.radiaDevice = DistanceFieldCapsFor(device).radia;
+    caps.meshDistanceFields =
+        desc_.meshDistanceFieldsCooked && renderer_->DistanceFields().Settings().enabled;
     return caps;
 }
 

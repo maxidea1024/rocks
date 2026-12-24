@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -8,6 +9,7 @@
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderData/PostRadiaSettings.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/DistanceFieldGpu.h>
 #include <Renderer/GlobalDistanceFieldGpu.h>
@@ -19,13 +21,14 @@
 #include <Renderer/RadiaSurfaceFeedback.h>
 #include <Renderer/RadiaSurfaceGpu.h>
 
-// 화면 probe를 놓고 광선을 추적해 모으는 pass들이다(Docs/Design/Renderer 37.5m절 4·5, UE
-// LumenScreenProbeGather). 화면의 깊이, 객체마다의 거리장, 전역 거리장, 하늘의 순서로 추적한다.
-// 렌더 lane에서만 부른다.
+// 화면 probe로 확산 간접광을 구하는 pass들이다(Docs/Design/Renderer 37.5m절 4–6, UE
+// LumenScreenProbeGather). probe를 놓고, 화면의 깊이, 객체마다의 거리장, 전역 거리장, 하늘의 순서로
+// 추적하고, 픽셀마다 읽어 지난 프레임과 섞는다. 렌더 lane에서만 부른다.
 //
 // 사용 예(장면 깊이와 HZB를 만든 뒤):
 //   RadiaProbeInputs inputs;
-//   inputs.layout = MakeRadiaProbeLayout(settings.probe, quality, view.renderSize);
+//   inputs.layout = MakeRadiaProbeLayout(settings.probe, view.post.radia.finalGatherQuality,
+//                                        view.renderSize);
 //   ... // FindBinding으로 얻은 거리장·Radia 자원, 장면 깊이·HZB, 지난 프레임의 것
 //   auto probes = AddRadiaProbePasses(frame, probeShaders, lightingShaders, inputs);
 namespace rocks::render {
@@ -51,9 +54,11 @@ struct RadiaProbeShaders {
     RadiaProbeShaderPass composite;
     RadiaProbeShaderPass filter;
     RadiaProbeShaderPass irradiance;
+    RadiaProbeShaderPass integrate;
+    RadiaProbeShaderPass temporal;
 
     bool IsOpen() const noexcept {
-        return irradiance.shader.map != nullptr;
+        return temporal.shader.map != nullptr;
     }
 };
 
@@ -68,17 +73,21 @@ struct RadiaProbeHistory {
     Vec2 sceneColorUvScale{1.0f, 1.0f};
     Vec2 sceneColorUvBias{0.0f, 0.0f};
     float sceneColorScale = 1.0f;
-    // 선형 깊이(cm)다. 장면 색과 함께 있어야 화면 추적을 한다.
+    // 선형 깊이(cm)다. 장면 색과 함께 있어야 화면 추적을 하고, gather와 함께 있어야 시간 누적을
+    // 한다.
     GraphTexture sceneDepth;
+    // 확산 간접광(RadiaProbeTargets::gather)이다. sceneDepth와 같은 프레임의 것이어야 한다.
+    GraphTexture gather;
 };
 
 // view 하나의 입력이다(그래프 자원 — 같은 그래프의 것).
 struct RadiaProbeInputs {
     RadiaSettings settings;
+    // 배치와, 그것을 만든 view 사각형의 크기다.
     RadiaProbeLayout layout;
-    // 광선이 가는 가장 먼 거리(cm)와, 맞은 광선에 더하는 하늘의 비율이다.
-    float maxTraceDistance = 20000.0f;
-    float skylightLeaking = 0.0f;
+    IntVec2 renderSize{0, 0};
+    // view의 설정(PostSettings::radia)이다. finalGatherQuality는 layout을 만든 값과 같아야 한다.
+    PostRadiaSettings quality{};
     // pageObjects가 있는 view의 전역 거리장이어야 한다.
     GlobalDistanceFieldBinding globalField{};
     DistanceFieldBinding meshFields{};
@@ -122,6 +131,11 @@ struct RadiaProbeTargets {
     // 필터한 빛으로 구한 법선 방향마다의 조도와, probe마다 움직인 광선의 비율이다.
     GraphTexture irradiance;
     GraphTexture moving;
+    // 확산 간접광(노출을 뺀 조도 ÷ π)이다. 크기는 view 사각형의 (폭, 높이 × 2)이고 위는 앞면,
+    // 아래는 양면 잎의 뒷면이다. 조명 pass가 ForwardLightResources::indirectIrradiance로 읽는다.
+    GraphTexture gather;
+    // view 사각형 크기의 선형 깊이(cm, 하늘은 0)다. 다음 프레임이 표면을 견준다.
+    GraphTexture sceneDepth;
 };
 
 // 셰이더를 연다. 오류: 집합에 없으면 NotFound(out은 그대로다), 그 밖에는 자원 map 오류다.
@@ -129,8 +143,8 @@ ROCKS_RENDERER_API Result<void> OpenRadiaProbes(Allocator& allocator, ShaderSet&
                                                 const SharedConstantSlotTable& slots,
                                                 RadiaProbeShaders& out) noexcept;
 
-// 배치와 추적, 모으기의 pass를 넣는다. 오류: 입력이 비었거나 열지 않은 셰이더면 InvalidArgument, 그
-// 밖에는 할당·파이프라인·그래프 오류다.
+// 배치와 추적, 모으기, 적분과 시간 누적의 pass를 넣는다. 오류: 입력이 비었거나 열지 않은 셰이더면
+// InvalidArgument, 그 밖에는 할당·파이프라인·그래프 오류다.
 ROCKS_RENDERER_API Result<RadiaProbeTargets>
 AddRadiaProbePasses(const SceneGpuFrame& frame, const RadiaProbeShaders& shaders,
                     const RadiaLightingShaders& lighting, const RadiaProbeInputs& inputs) noexcept;

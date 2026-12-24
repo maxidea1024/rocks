@@ -231,10 +231,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.direct_lighting.mesh_shadow_bias", "3"));
     REQUIRE(Assign(context, "render.radia.direct_lighting.shadow_tile_size", "400"));
     REQUIRE(Assign(context, "render.radia.direct_lighting.objects_per_shadow_tile", "64"));
-    REQUIRE(Assign(context, "render.radia.lighting.update_speed", "4"));
     REQUIRE(Assign(context, "render.radia.lighting.frustum_distance", "-1"));
     REQUIRE(Assign(context, "render.radia.lighting.update_all", "1"));
-    REQUIRE(Assign(context, "render.radia.max_trace_distance", "5000"));
+    REQUIRE(Assign(context, "render.radia.trace_distance_scale", "0.5"));
     REQUIRE(Assign(context, "render.radia.radiosity", "0"));
     REQUIRE(Assign(context, "render.radia.radiosity.update_factor", "16"));
     REQUIRE(Assign(context, "render.radia.radiosity.probe_spacing", "2"));
@@ -362,8 +361,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.freeze = true;
     radia.dilation = render::RadiaDilation::MostlyTwoSided;
     radia.cachedExposure = 3.0f;
-    radia.lighting = render::RadiaLightingSettings{false, 8.0f, 2.0f,  false, 3.0f,   400.0f,
-                                                   64,    4.0f, -1.0f, true,  5000.0f};
+    radia.traceDistanceScale = 0.5f;
+    radia.lighting =
+        render::RadiaLightingSettings{false, 8.0f, 2.0f, false, 3.0f, 400.0f, 64, -1.0f, true};
     radia.radiosity = render::RadiaRadiositySettings{false, 16.0f, 2,    8,     2, false, 50.0f,
                                                      10.0f, 3.0f,  6.0f, false, 8, 1};
     radia.feedback = render::RadiaFeedbackSettings{false, 8, 0.5f, 4};
@@ -375,12 +375,15 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
 
     render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();
     CHECK(startup.project == render::ProjectShaderSettings{});
+    CHECK(!startup.meshDistanceFieldsCooked);
     startup.project.clearCoatBottomNormal = true;
+    startup.meshDistanceFieldsCooked = true;
     render::RendererDesc desc;
     render::RendererGpuDesc gpuDesc;
     render::ApplyRendererStartupSettings(startup, desc, gpuDesc);
     CHECK(desc.reflectionCaptureResolution == 256);
     CHECK(!gpuDesc.depthPrepass && gpuDesc.clearCoatBottomNormal && !gpuDesc.irisNormal);
+    CHECK(gpuDesc.meshDistanceFieldsCooked);
 }
 
 // 프레임 설정이 렌더러에 닿는다. 장치 atlas 상한은 설정을 바꿔도 남고, 코드가 만든 범위 밖 값은

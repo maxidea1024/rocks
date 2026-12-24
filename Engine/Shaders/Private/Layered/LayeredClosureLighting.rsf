@@ -112,9 +112,9 @@ float4 LayeredClosureReflectionPixel(float4 svPosition : SV_Position) : SV_Targe
         const LayeredClosureInput closure = MakeLayeredClosureInput(decoded, layered, slab, pixel);
         sky.normal = closure.lit.normal;
         const LightingSplit indirect = LayeredSkyLighting(closure.lit.shading, sky);
-        const float3 voxelDiffuse = ForwardVoxelIndirectDiffuse(closure.lit.shading.diffuseColor, svPosition);
-        const float3 diffuse = closure.diffuseWeight * (indirect.diffuse + voxelDiffuse);
-        color += diffuse + closure.specularWeight * indirect.specular;
+        const LightingSplit screen = LayeredScreenIndirect(closure.lit.shading, sky);
+        const float3 diffuse = closure.diffuseWeight * (indirect.diffuse + screen.diffuse);
+        color += diffuse + closure.specularWeight * (indirect.specular + screen.specular);
         scatter += closure.scatters ? Luminance(diffuse) : 0.0;
     }
 

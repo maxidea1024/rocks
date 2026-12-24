@@ -22,7 +22,9 @@ void RadiaLightingPlaceCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_Gro
         const int3 moved = int3(int2(UnpackRadiaCoordinates(corners.y) + local), 0);
         const float3 direct = radiaMovedSource.Load(moved).xyz;
         const float3 indirect = radiaMovedIndirectSource.Load(moved).xyz;
-        const float3 albedo = DecodeRadiaSurfaceAlbedo(radiaSurfaceAlbedo.Load(int3(int2(texel), 0)).xyz);
+        const float3 albedo =
+            BoostRadiaAlbedo(DecodeRadiaSurfaceAlbedo(radiaSurfaceAlbedo.Load(int3(int2(texel), 0)).xyz),
+                             RadiaLightingMoveRoot.moveAtlas.z);
         const float3 emissive = radiaSurfaceEmissive.Load(int3(int2(texel), 0)).xyz;
         radiaDirectTarget[texel] = direct;
         radiaIndirectTarget[texel] = indirect;

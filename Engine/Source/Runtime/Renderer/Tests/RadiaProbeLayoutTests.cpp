@@ -93,4 +93,19 @@ TEST(RadiaProbeLayout_JitterCoversTheTile) {
     CHECK(render::RadiaProbeSequenceOf(settings, 11) == 5);
 }
 
+TEST(RadiaProbeLayout_GatherLimits) {
+    using render::RadiaGatherFrameLimit;
+    CHECK(render::RadiaGatherJitterWidth(1.0f) == 1.0f);
+    CHECK(render::RadiaGatherJitterWidth(3.9f) == 1.0f);
+    CHECK(render::RadiaGatherJitterWidth(4.0f) == 0.5f);
+    RadiaProbeSettings settings;
+    CHECK(RadiaGatherFrameLimit(settings, 1.0f) == 10.0f);
+    CHECK(RadiaGatherFrameLimit(settings, 4.0f) == 5.0f);
+    // 속도는 0.5와 8 사이로 자른다.
+    CHECK(RadiaGatherFrameLimit(settings, 0.0f) == RadiaGatherFrameLimit(settings, 0.5f));
+    CHECK(RadiaGatherFrameLimit(settings, 100.0f) == RadiaGatherFrameLimit(settings, 8.0f));
+    settings.temporalMaxFrames = 0;
+    CHECK(RadiaGatherFrameLimit(settings, 1.0f) == 0.0f);
+}
+
 } // namespace radia_probe_layout_tests_file

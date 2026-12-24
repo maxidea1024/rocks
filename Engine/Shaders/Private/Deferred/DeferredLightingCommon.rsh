@@ -48,6 +48,8 @@ bool DeferredIsOrthographicView() {
 }
 
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
+// Radia view의 불투명 표면은 sky 확산을 화면 간접광으로 받는다(37.5m절 6).
+#define SKY_LIGHTING_DIFFUSE_FROM_SCREEN 1
 #define SKY_LIGHTING_CUBE forwardLight_skyLightCube
 #define SKY_LIGHTING_CUBE_SAMPLER forwardLight_skyLightCubeSampler
 #define SKY_LIGHTING_IRRADIANCE forwardLight_skyIrradiance
@@ -55,7 +57,7 @@ bool DeferredIsOrthographicView() {
 #define REFLECTION_CAPTURES_CUBE_ARRAY forwardLight_reflectionCubeArray
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
-#include "/Engine/Private/Lighting/VoxelIndirectDiffuse.rsh"
+#include "/Engine/Private/Lighting/ScreenIndirectDiffuse.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"

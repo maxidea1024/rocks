@@ -1,0 +1,120 @@
+#include <Core/Memory/SystemAllocator.h>
+#include <Renderer/RadiaGatherHistory.h>
+#include <Renderer/Renderer.h>
+#include <TestSupport/Test.h>
+
+// 화면 probe와 확산 간접광의 이력(Docs/Design/Renderer 37.5m절 6)의 시험이다.
+using namespace rocks;
+
+namespace radia_gather_history_tests_file {
+
+using render::RadiaGatherHistory;
+using render::RadiaGatherHistoryList;
+using render::RenderHandle;
+using render::RenderViewResult;
+using render::ViewId;
+
+constexpr usize HistoryTextures = 4;
+
+ViewId ViewOf(uint32 index) noexcept {
+    return ViewId{SlotHandle{index, 1}};
+}
+
+struct HistoryBench {
+    HistoryBench() noexcept
+        : handles(allocator), retired(allocator), views(allocator), list(allocator) {
+    }
+
+    RenderHandle Texture(bool ready = true) noexcept {
+        auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+        if (!handle) {
+            return RenderHandle{};
+        }
+
+        if (ready) {
+            // 시험은 상태만 본다. 장치 자원은 없다.
+            const graphics::TextureHandle texture{SlotHandle{handle.Value().slot.index, 1}};
+            (void)handles.BindTexture(handle.Value(), texture);
+        }
+
+        return handle.Value();
+    }
+
+    bool Record(uint32 view, bool ready = true) noexcept {
+        RadiaGatherHistory history;
+        history.view = ViewOf(view);
+        history.probePosition = Texture();
+        history.probeRadiance = Texture();
+        history.gather = Texture();
+        history.sceneDepth = Texture(ready);
+        history.layout.width = view + 1;
+        history.layout.height = 1;
+        return list.Record(history).IsOk();
+    }
+
+    bool AddView(uint32 view, bool reset) noexcept {
+        RenderViewResult result(allocator);
+        result.view.id = ViewOf(view);
+        result.historyReset = reset;
+        return views.TryPushBack(Move(result)).IsOk();
+    }
+
+    SystemAllocator allocator;
+    render::RenderHandleTable handles;
+    Array<RenderHandle> retired;
+    Array<RenderViewResult> views;
+    RadiaGatherHistoryList list;
+};
+
+TEST(RadiaGatherHistory_ContinuesTheView) {
+    HistoryBench bench;
+    REQUIRE(bench.Record(3) && bench.AddView(3, false));
+    CHECK(bench.list.Latest(ViewOf(3)) != nullptr);
+    CHECK(bench.list.Previous(ViewOf(3)) == nullptr);
+
+    REQUIRE(bench.list.BeginFrame(bench.handles, bench.views.View(), bench.retired).IsOk());
+    const RadiaGatherHistory* previous = bench.list.Previous(ViewOf(3));
+    REQUIRE(previous != nullptr);
+    CHECK(previous->layout.width == 4);
+    CHECK(!previous->probePosition.IsNull() && !previous->probeRadiance.IsNull());
+    CHECK(!previous->gather.IsNull() && !previous->sceneDepth.IsNull());
+    // 이번 그래프가 쓰는 동안 놓을 목록에 있다.
+    REQUIRE(bench.retired.Size() == HistoryTextures);
+    CHECK(bench.retired[0] == previous->probePosition);
+    CHECK(bench.retired[3] == previous->sceneDepth);
+    CHECK(bench.list.Latest(ViewOf(3)) == nullptr);
+
+    // 이번에 담지 않은 view는 다음 프레임에 이력이 없다.
+    REQUIRE(bench.list.BeginFrame(bench.handles, bench.views.View(), bench.retired).IsOk());
+    CHECK(bench.list.Previous(ViewOf(3)) == nullptr);
+    CHECK(bench.retired.Size() == HistoryTextures);
+}
+
+TEST(RadiaGatherHistory_DropsBrokenViews) {
+    HistoryBench bench;
+    // 0은 끊긴 view, 1은 이번에 없는 view, 2는 텍스처가 아직 없는 view, 4는 이어지는 view다.
+    REQUIRE(bench.Record(0) && bench.Record(1) && bench.Record(2, false) && bench.Record(4));
+    REQUIRE(bench.AddView(0, true) && bench.AddView(2, false) && bench.AddView(4, false));
+    REQUIRE(bench.list.BeginFrame(bench.handles, bench.views.View(), bench.retired).IsOk());
+    CHECK(bench.list.Previous(ViewOf(0)) == nullptr);
+    CHECK(bench.list.Previous(ViewOf(1)) == nullptr);
+    CHECK(bench.list.Previous(ViewOf(2)) == nullptr);
+    CHECK(bench.list.Previous(ViewOf(4)) != nullptr);
+    // 쓰지 않는 것도 모두 놓는다.
+    CHECK(bench.retired.Size() == 4 * HistoryTextures);
+}
+
+TEST(RadiaGatherHistory_ReleaseHandsBackOnce) {
+    HistoryBench bench;
+    REQUIRE(bench.Record(0) && bench.AddView(0, false));
+    REQUIRE(bench.list.BeginFrame(bench.handles, bench.views.View(), bench.retired).IsOk());
+    REQUIRE(bench.Record(0));
+    bench.list.Release(bench.retired);
+    // 앞 프레임의 넷은 BeginFrame이 이미 넘겼다.
+    CHECK(bench.retired.Size() == 2 * HistoryTextures);
+    CHECK(bench.list.Previous(ViewOf(0)) == nullptr && bench.list.Latest(ViewOf(0)) == nullptr);
+    bench.list.Release(bench.retired);
+    CHECK(bench.retired.Size() == 2 * HistoryTextures);
+}
+
+} // namespace radia_gather_history_tests_file

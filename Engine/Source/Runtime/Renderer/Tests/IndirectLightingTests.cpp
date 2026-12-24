@@ -116,7 +116,7 @@ TEST(IndirectLighting_ResolveLowersUnavailableMethods) {
 }
 
 // Radia를 못 쓰는 사유는 구현 → 장치 → 거리장 순서고 GI와 반사가 같다(37.5a절 RDD8). 다 갖추면
-// 그대로 쓴다.
+// 그대로 쓴다. 반사만 아직 구현되지 않았으면 GI만 쓴다(37.5m절 6).
 TEST(IndirectLighting_RadiaReasonOrder) {
     using render::DynamicGiMethod;
     using render::IndirectLightingLowering;
@@ -135,6 +135,7 @@ TEST(IndirectLighting_RadiaReasonOrder) {
         caps.radiaImplemented = entry.implemented;
         caps.radiaDevice = entry.device;
         caps.meshDistanceFields = entry.fields;
+        caps.radiaReflectionsImplemented = entry.implemented;
         const render::IndirectLightingResolution resolved = render::ResolveIndirectLightingMethods(
             PostWith(DynamicGiMethod::Radia, ReflectionMethod::Radia), caps);
         const bool usable = entry.reason == IndirectLightingLowering::None;
@@ -143,6 +144,15 @@ TEST(IndirectLighting_RadiaReasonOrder) {
         CHECK(resolved.reflection ==
               (usable ? ReflectionMethod::Radia : ReflectionMethod::ScreenSpace));
     }
+
+    render::IndirectLightingCaps caps;
+    caps.radiaImplemented = caps.radiaDevice = caps.meshDistanceFields = true;
+    const render::IndirectLightingResolution resolved = render::ResolveIndirectLightingMethods(
+        PostWith(DynamicGiMethod::Radia, ReflectionMethod::Radia), caps);
+    CHECK(resolved.gi == DynamicGiMethod::Radia &&
+          resolved.giLowering == IndirectLightingLowering::None);
+    CHECK(resolved.reflection == ReflectionMethod::ScreenSpace &&
+          resolved.reflectionLowering == IndirectLightingLowering::NotImplemented);
 }
 
 // 배율 셋은 색 × 세기(음수 세기는 0)이고 결정이 Radia인 축만 정적 배율이 0이다(UE Lumen 규칙).
@@ -207,6 +217,15 @@ TEST(IndirectLighting_ViewCarriesResolutionAndScales) {
     render::FillViewConstants(made.Value(), made.Value(), 1, constants);
     CHECK(constants.indirectLightingColorScale.x == 0.5f &&
           constants.precomputedIndirectLightingColorScale.y == 0.5f &&
+          constants.precomputedIndirectSpecularColorScale.z == 0.5f);
+    CHECK((constants.viewFlags & render::ViewFlagRadiaGather) == 0);
+
+    // 렌더러가 정한 결과가 Radia면 표지가 켜지고 라이트맵의 배율이 0이다.
+    made.Value().indirectLighting.gi = render::DynamicGiMethod::Radia;
+    render::FillViewConstants(made.Value(), made.Value(), 1, constants);
+    CHECK((constants.viewFlags & render::ViewFlagRadiaGather) != 0);
+    CHECK(constants.indirectLightingColorScale.x == 0.5f &&
+          constants.precomputedIndirectLightingColorScale.y == 0.0f &&
           constants.precomputedIndirectSpecularColorScale.z == 0.5f);
 
     render::ViewDesc bad = desc;

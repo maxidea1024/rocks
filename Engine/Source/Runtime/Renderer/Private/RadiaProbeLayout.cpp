@@ -16,6 +16,11 @@ constexpr uint32 RadiaProbeMinRaySide = 4;
 constexpr uint32 RadiaProbeMaxRaySide = 16;
 // 품질이 이 값 이상이면 probe를 두 배로 촘촘히 놓는다.
 constexpr float RadiaProbeFineQuality = 6.0f;
+// 품질이 이 값 이상이면 픽셀을 흔드는 폭이 절반이다.
+constexpr float RadiaGatherSteadyQuality = 4.0f;
+// 갱신 속도의 범위다.
+constexpr float RadiaGatherMinUpdateSpeed = 0.5f;
+constexpr float RadiaGatherMaxUpdateSpeed = 8.0f;
 // 모든 backend가 만들 수 있는 2D 텍스처 한 변의 상한이다.
 constexpr uint32 RadiaProbeMaxAtlasSize = 16384;
 
@@ -101,6 +106,16 @@ RadiaProbeLayout MakeRadiaProbeLayout(const RadiaProbeSettings& settings, float 
     }
 
     return layout;
+}
+
+float RadiaGatherJitterWidth(float quality) noexcept {
+    return quality >= RadiaGatherSteadyQuality ? 0.5f : 1.0f;
+}
+
+float RadiaGatherFrameLimit(const RadiaProbeSettings& settings, float updateSpeed) noexcept {
+    const float speed =
+        math::Clamp(updateSpeed, RadiaGatherMinUpdateSpeed, RadiaGatherMaxUpdateSpeed);
+    return static_cast<float>(settings.temporalMaxFrames) / platform::PlatformMath::Sqrt(speed);
 }
 
 uint32 RadiaProbeSequenceOf(const RadiaProbeSettings& settings, uint64 frame) noexcept {

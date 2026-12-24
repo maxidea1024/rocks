@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/IndirectLighting.h>
 #include <Renderer/RadiaMeshCardTable.h>
 #include <Renderer/RadiaScene.h>
 #include <Renderer/RadiaSettings.h>
@@ -18,13 +19,16 @@ namespace rocks::render {
 class RendererDistanceFields;
 class RenderScene;
 
-// view가 Radia를 쓰는가다. 그 view에는 전역 거리장과 surface cache 조명이 필요하다.
-inline bool ViewUsesRadia(const ViewDesc& view) noexcept {
-    return view.radiaVisualization != RadiaVisualization::None;
+// view가 Radia를 쓰는가다(GI 방식이나 시각화). 그 view에는 전역 거리장과 surface cache 조명이
+// 필요하다. ViewDesc로 묻는 쪽은 조명을 끈 view도 요청대로 참이다.
+inline bool ViewUsesRadia(const ViewDesc& view, const IndirectLightingCaps& caps) noexcept {
+    return view.radiaVisualization != RadiaVisualization::None ||
+           ResolveIndirectLightingMethods(view.post, caps).gi == DynamicGiMethod::Radia;
 }
 
 inline bool ViewUsesRadia(const RenderView& view) noexcept {
-    return view.radiaVisualization != RadiaVisualization::None;
+    return view.radiaVisualization != RadiaVisualization::None ||
+           view.indirectLighting.gi == DynamicGiMethod::Radia;
 }
 
 // 쓰는 view가 없어진 뒤 Radia 장면을 이만큼의 렌더러 프레임 동안 더 유지한다(37.5f절 3.5).
@@ -55,6 +59,11 @@ public:
     // 장치가 Radia의 자원을 만들 수 있는가다(DistanceFieldCaps::radia).
     void SetSupported(bool supported) noexcept {
         supported_ = supported;
+    }
+
+    // view의 GI 방식을 정하는 능력이다(Renderer::SetIndirectLightingCaps).
+    void SetIndirectLightingCaps(const IndirectLightingCaps& caps) noexcept {
+        indirectLightingCaps_ = caps;
     }
 
     const RadiaSettings& Settings() const noexcept {
@@ -100,9 +109,12 @@ private:
 
     Allocator* allocator_;
     RadiaSettings settings_;
+    IndirectLightingCaps indirectLightingCaps_;
     RadiaMeshCardTable meshes_;
     Array<UniquePtr<SceneEntry>> scenes_;
     Array<RadiaSceneView> views_;
+    // surface cache 해상도 배율이다. 쓰는 view가 없는 프레임은 그대로 둔다.
+    float resolution_ = 1.0f;
     uint64 lastRequestFrame_ = 0;
     bool supported_ = false;
     bool active_ = false;

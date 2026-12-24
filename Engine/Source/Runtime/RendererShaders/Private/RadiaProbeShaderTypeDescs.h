@@ -65,4 +65,11 @@ inline constexpr shader::ShaderTypeDesc ProbeIrradianceComputeDesc =
     MakeType(RadiaProbeIrradianceComputeType, "/Engine/Private/Radia/RadiaProbeIrradiance.rsf",
              shader::ShaderStageCompute, ProbeLayouts);
 
+inline constexpr shader::ShaderTypeDesc ProbeIntegrateComputeDesc =
+    MakeType(RadiaProbeIntegrateComputeType, "/Engine/Private/Radia/RadiaProbeIntegrate.rsf",
+             shader::ShaderStageCompute, ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc GatherTemporalComputeDesc =
+    MakeType(RadiaGatherTemporalComputeType, "/Engine/Private/Radia/RadiaGatherTemporal.rsf",
+             shader::ShaderStageCompute, ProbeLayouts);
+
 } // namespace rocks::render::radia

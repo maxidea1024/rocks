@@ -56,15 +56,11 @@ struct RadiaLightingSettings {
     // 추적한다.
     float shadowTileSize = 200.0f;
     uint32 objectsPerShadowTile = 128;
-    // 갱신량에 곱하는 속도다(PostProcessVolume의 Lumen Scene Lighting Update Speed).
-    float updateSpeed = 1.0f;
     // 화면 절두체에서 이만큼(cm) 안의 페이지를 먼저 비춘다. 음수면 보지 않는다
     // (r.LumenScene.Lighting.MaxDistanceFromFrustumToPrioritize에 대응).
     float frustumDistance = 500.0f;
     // 프레임마다 모든 페이지를 비춘다(r.LumenScene.Lighting.ForceLightingUpdate).
     bool updateAll = false;
-    // 광선이 가는 가장 먼 거리(cm)다(PostProcessVolume의 Lumen Max Trace Distance).
-    float maxTraceDistance = 20000.0f;
 
     bool operator==(const RadiaLightingSettings&) const noexcept = default;
 };
@@ -165,6 +161,9 @@ struct RadiaSettings {
     // atlas의 자체 발광과 조명에 곱하는 고정된 노출(EV)이다
     // (r.EyeAdaptation.CachedLightingPreExposure).
     float cachedExposure = 4.0f;
+    // 광선이 가는 가장 먼 거리(PostRadiaSettings::maxTraceDistance)에 곱한다
+    // (r.Lumen.TraceDistanceScale).
+    float traceDistanceScale = 1.0f;
     RadiaPlacementSettings placement{};
     RadiaVisualizeSettings visualize{};
     RadiaLightingSettings lighting{};

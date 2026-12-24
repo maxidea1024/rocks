@@ -26,8 +26,9 @@ void RadiaLightingCombineCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_G
 #else
         const float3 indirect = radiaIndirectLighting.Load(source).xyz;
 #endif
-        radiaFinalTarget[texel] = CombineRadiaLighting(
-            radiaDirectLighting.Load(source).xyz, indirect,
-            DecodeRadiaSurfaceAlbedo(radiaSurfaceAlbedo.Load(source).xyz), radiaSurfaceEmissive.Load(source).xyz);
+        const float3 albedo = BoostRadiaAlbedo(DecodeRadiaSurfaceAlbedo(radiaSurfaceAlbedo.Load(source).xyz),
+                                               RadiaLightingCombineRoot.combineAtlas.z);
+        radiaFinalTarget[texel] = CombineRadiaLighting(radiaDirectLighting.Load(source).xyz, indirect, albedo,
+                                                       radiaSurfaceEmissive.Load(source).xyz);
     }
 }

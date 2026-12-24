@@ -159,4 +159,20 @@ Result<RendererGpu::TracedHistory> RendererGpu::StraightenHistory(RenderGraph& g
     return ResultType::Success(history);
 }
 
+Result<RendererGpu::TracedHistory>
+RendererGpu::TraceTemporalHistory(RenderGraph& graph, PipelineCache& cache,
+                                  const TemporalHistoryEntry& entry,
+                                  GraphTexture& imported) noexcept {
+    if (imported.IsNull()) {
+        auto history = graph.ImportTexture(entry.handle, "PostTemporalHistory");
+        if (!history) {
+            return Result<TracedHistory>::Failure(history.Error());
+        }
+
+        imported = history.Value();
+    }
+
+    return StraightenHistory(graph, cache, entry, imported);
+}
+
 } // namespace rocks::render

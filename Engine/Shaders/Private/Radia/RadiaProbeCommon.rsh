@@ -8,9 +8,9 @@
 // 타일 안에서 고른 픽셀 x, y, 순서 번호), probeControl = (probe 수의 상한, RadiaProbeFlag*, 화면 추적의 걸음 수, surface
 // cache 한 변의 texel 수), probeScreen = (물체의 두께 ÷ 깊이, 지난 깊이와의 허용 오차 ÷ 깊이, 최대 거리(cm), 쏘지 않는 칸의
 // 확률), probePreviousColor = 지난 화면 UV → 장면 색 UV의 (배율, 이동), probeField = (표면에서 띄우는 거리(cm), 객체마다의
-// 거리장을 추적하는 거리(cm), surface cache의 빛에 곱할 배율, 맞은 광선에 더하는 하늘의 비율), probeFeedback = 되먹임의
-// 자리(Radia/RadiaSurfaceFeedback.rsh의 control), probeScale = (되먹임의 단계에 더하는 값, 지난 장면 색에 곱할 배율, 하늘을
-// 다 더하는 거리(cm), 카메라에서 이 거리(cm)부터 객체마다의 거리장을 쓰지 않는다)이다.
+// 거리장을 추적하는 거리(cm), surface cache의 빛에 곱할 배율, 0), probeFeedback = (되먹임의 타일 크기와 그 안의 자리 x, y를
+// 8 bit씩, 이 view의 첫 줄, 막힌 광선에 더하는 하늘의 비율 r | g << 16과 b(half)), probeScale = (되먹임의 단계에 더하는 값,
+// 지난 장면 색에 곱할 배율, 하늘을 다 더하는 거리(cm), 카메라에서 이 거리(cm)부터 객체마다의 거리장을 쓰지 않는다)이다.
 // 빛을 모으는 CS(RadiaProbeComposite·RadiaProbeFilter·RadiaProbeIrradiance)에서 probeScreen은 (광선 하나의 밝기의 상한, 섞지
 // 않는 각도(라디안), 깊이 차이의 배율, 0)이고 그 뒤는 쓰지 않는다.
 #pragma once

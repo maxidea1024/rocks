@@ -20,6 +20,21 @@
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
 #include "/Engine/Private/Shading/HairShading.rsh"
 #include "/Engine/Private/Lighting/ReflectionCaptures.rsh"
+#include "/Engine/Shared/ViewFlagDefinitions.h"
+
+// 1이면 Radia가 켜진 view(VIEW_FLAG_RADIA_GATHER)에서 sky 확산을 더하지 않는다. 화면 간접광의 광선이 하늘을 읽기
+// 때문이다(37.5m절 6, UE ReflectionEnvironment·SkyLighting의 Lumen 갈래). 화면 간접광을 받지 않는 pass는 0이다.
+#ifndef SKY_LIGHTING_DIFFUSE_FROM_SCREEN
+#define SKY_LIGHTING_DIFFUSE_FROM_SCREEN 0
+#endif
+
+bool SkyLightingDiffusePresent() {
+    bool present = SkyLightingPresent();
+#if SKY_LIGHTING_DIFFUSE_FROM_SCREEN
+    present = present && (viewFlags & VIEW_FLAG_RADIA_GATHER) == 0u;
+#endif
+    return present;
+}
 
 // UE GetSkyLightReflection(× SkyLightColor)다.
 float3 SkyLightingReflection(float3 reflection, float roughness) {
@@ -177,10 +192,13 @@ LightingSplit ForwardSkyLightingSurface(ShadingParameters shading, float3 normal
     const SkyLightingColors colors = SkyLightingSurfaceColors(shading, roughness, noV, clearCoatLayers);
     const float3 diffuseColor = SkyLightingIndirectDiffuseColor(shading, colors.diffuse);
     const float3 bottomNormal = SkyLightingBottomNormal(shading, normal);
-    const float3 diffuse = sky ? (SkyLightingShDiffuse(bottomNormal) * skyLightColor.rgb * diffuseColor +
-                                  SkyLightingBackfaceDiffuse(shading, normal)) *
-                                     indirectOcclusion * AmbientOcclusionMultiBounce(shading.baseColor, ao)
-                               : float3(0.0, 0.0, 0.0);
+    float3 diffuse = float3(0.0, 0.0, 0.0);
+    if (SkyLightingDiffusePresent()) {
+        diffuse = (SkyLightingShDiffuse(bottomNormal) * skyLightColor.rgb * diffuseColor +
+                   SkyLightingBackfaceDiffuse(shading, normal)) *
+                  indirectOcclusion * AmbientOcclusionMultiBounce(shading.baseColor, ao);
+    }
+
     const float3 reflection = 2.0 * dot(cameraVector, normal) * normal - cameraVector;
     const float3 bottomReflection =
         clearCoatLayers ? 2.0 * dot(cameraVector, bottomNormal) * bottomNormal - cameraVector : reflection;
@@ -225,7 +243,7 @@ LightingSplit ForwardSkyLighting(ShadingParameters shading, float3 normal, float
     if (shading.shadingModel == ShadingModelHair) {
         float3 lookup;
         const float3 hairColor = HairEnvDiffuseColor(shading, cameraVector, normal, lookup);
-        if (SkyLightingPresent()) {
+        if (SkyLightingDiffusePresent()) {
             result.diffuse = SkyLightingShDiffuse(lookup) * skyLightColor.rgb * hairColor * indirectOcclusion *
                              AmbientOcclusionMultiBounce(shading.baseColor, ao);
         }
@@ -273,10 +291,12 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
     const SkyLightingColors colors = SkyLightingSurfaceColors(shading, roughness, noV, clearCoatLayers);
     const float3 diffuseColor = SkyLightingIndirectDiffuseColor(shading, colors.diffuse);
     const float3 bottomNormal = SkyLightingBottomNormal(shading, normal);
-    const float3 diffuse = sky ? min(gbufferAo, screenAo) * (SkyLightingShDiffuse(bottomNormal) * skyLightColor.rgb *
-                                                                 diffuseColor +
-                                                             SkyLightingBackfaceDiffuse(shading, normal))
-                               : float3(0.0, 0.0, 0.0);
+    float3 diffuse = float3(0.0, 0.0, 0.0);
+    if (SkyLightingDiffusePresent()) {
+        diffuse = min(gbufferAo, screenAo) * (SkyLightingShDiffuse(bottomNormal) * skyLightColor.rgb * diffuseColor +
+                                              SkyLightingBackfaceDiffuse(shading, normal));
+    }
+
     const float3 mirror = 2.0 * dot(cameraVector, normal) * normal - cameraVector;
     float3 reflection = SkyLightingOffSpecularPeak(normal, mirror, roughness);
 #if CLEAR_COAT_BOTTOM_NORMAL
@@ -341,7 +361,7 @@ LightingSplit DeferredSkyLighting(ShadingParameters shading, float3 normal, floa
     if (shading.shadingModel == ShadingModelHair) {
         float3 lookup;
         const float3 hairColor = HairEnvDiffuseColor(shading, cameraVector, normal, lookup);
-        if (SkyLightingPresent()) {
+        if (SkyLightingDiffusePresent()) {
             result.diffuse = min(gbufferAo, screenAo) * SkyLightingShDiffuse(lookup) * skyLightColor.rgb * hairColor;
         }
     } else {

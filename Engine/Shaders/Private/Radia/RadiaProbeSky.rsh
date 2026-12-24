@@ -19,9 +19,11 @@ float3 RadiaProbeSky(float3 direction, float roughness) {
 
 // 막힌 광선에도 조금 더하는 하늘이다. 가까이서 막힐수록 줄인다.
 float3 RadiaProbeSkyLeak(float3 direction, float distanceAlong) {
-    const float amount = RadiaProbeRoot.probeField.w * saturate(distanceAlong / RadiaProbeRoot.probeScale.z);
+    const uint3 packed = uint3(RadiaProbeRoot.probeFeedback.z & 65535u, RadiaProbeRoot.probeFeedback.z >> 16u,
+                               RadiaProbeRoot.probeFeedback.w);
+    const float3 amount = f16tof32(packed) * saturate(distanceAlong / RadiaProbeRoot.probeScale.z);
     float3 sky = float3(0.0, 0.0, 0.0);
-    if (amount > 0.0) {
+    if (any(amount > 0.0)) {
         sky = RadiaProbeSky(direction, RadiaProbeLeakRoughness) * amount;
     }
 

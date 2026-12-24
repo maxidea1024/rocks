@@ -690,6 +690,8 @@ public:
     // 넣지 않으면 기본(구현 없음)이라 모든 동적 방식이 낮춰진다(Warning).
     void SetIndirectLightingCaps(const IndirectLightingCaps& caps) noexcept {
         indirectLightingCaps_ = caps;
+        distanceFields_.SetIndirectLightingCaps(caps);
+        radia_.SetIndirectLightingCaps(caps);
     }
 
     const IndirectLightingCaps& GetIndirectLightingCaps() const noexcept {

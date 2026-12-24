@@ -1,0 +1,126 @@
+// 픽셀마다의 확산 간접광을 지난 프레임과 섞는다(엔진 셰이더 타입 RadiaGatherTemporalCompute — Docs/Design/Renderer 37.5m절 6, UE
+// LumenScreenProbeGatherTemporal.usf ScreenProbeTemporalReprojectionCS·StochasticLightingTileClassification.usf). 결과가
+// 조명 pass가 읽는 텍스처이고 다음 프레임의 이력이다: 위 절반은 앞면(a는 센 프레임 수), 아래 절반은 뒷면(a는 빨리 잊는
+// 정도)이다. 다음 프레임이 표면을 견줄 선형 깊이(하늘은 0)도 적는다.
+//
+// root 상수: probeScreen = (센 수의 상한, 깊이의 허용 오차, 1 ÷ 가장 빨리 잊는 움직인 광선의 비율, 빨리 잊는 정도의 상한)이다.
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Radia/RadiaProbeReprojection.rsh"
+#include "/Engine/Private/Radia/RadiaProbeSurface.rsh"
+
+// 허용 오차를 잡음으로 이 사이에서 바꾸고, 비스듬한 면에서는 (NoV가 0일 때의 값)으로 나눠 늦춘다.
+static const float2 RadiaGatherToleranceRange = float2(0.5, 1.5);
+static const float RadiaGatherGrazingScale = 0.1;
+static const float RadiaGatherFoliageTolerance = 3.0;
+// 움직인 광선이 이 정도까지는 평소대로 센다.
+static const float RadiaGatherFastUpdateStart = 0.2;
+// 이번에 읽지 못한 픽셀은 이력을 이 배로 믿는다.
+static const float RadiaGatherMissingTrust = 4.0;
+
+struct RadiaGatherHistory {
+    bool found;
+    float3 front;
+    float3 back;
+    // 1을 더하기 전의 센 수와, 지난 프레임에 빨리 잊던 정도다.
+    float frames;
+    float fastUpdate;
+};
+
+RadiaGatherHistory ReadRadiaGatherHistory(uint2 pixel, RadiaProbeSurface surface, float noise) {
+    RadiaGatherHistory history;
+    history.found = false;
+    history.front = float3(0.0, 0.0, 0.0);
+    history.back = float3(0.0, 0.0, 0.0);
+    history.frames = 0.0;
+    history.fastUpdate = 0.0;
+    const RadiaReprojection past = ReprojectRadiaSurface(float2(pixel), surface.position, surface.depth);
+    if (RadiaProbeHas(RadiaProbeFlagPreviousGather) && all(past.uv >= 0.0) && all(past.uv < 1.0)) {
+        uint width = 0u;
+        uint height = 0u;
+        radiaPreviousSceneDepth.GetDimensions(width, height);
+        const int2 size = int2(int(width), int(height));
+        const float2 at = past.uv * float2(size) - 0.5;
+        const int2 corner = int2(floor(at));
+        const float2 fraction = at - floor(at);
+        const float3 towardCamera = viewToClip[3][3] >= 1.0
+                                        ? -float3(translatedWorldToView[0].z, translatedWorldToView[1].z,
+                                                  translatedWorldToView[2].z)
+                                        : -surface.position / max(length(surface.position), 1.0e-3);
+        const float facing = saturate(dot(surface.normal, towardCamera));
+        const float tolerance = past.depth * RadiaProbeRoot.probeScreen.y *
+                                (surface.foliage ? RadiaGatherFoliageTolerance : 1.0) *
+                                lerp(RadiaGatherToleranceRange.x, RadiaGatherToleranceRange.y, noise) /
+                                lerp(RadiaGatherGrazingScale, 1.0, facing);
+        float sum = 0.0;
+        [unroll]
+        for (uint tap = 0u; tap < 4u; ++tap) {
+            const uint2 bits = uint2(tap & 1u, tap >> 1u);
+            const int2 texel = corner + int2(bits);
+            const bool inside = all(texel >= 0) && all(texel < size);
+            const int2 safe = clamp(texel, int2(0, 0), size - 1);
+            const float stored = radiaPreviousSceneDepth.Load(int3(safe, 0));
+            const float across = bits.x != 0u ? fraction.x : 1.0 - fraction.x;
+            const float down = bits.y != 0u ? fraction.y : 1.0 - fraction.y;
+            const bool same = inside && stored > 0.0 && abs(stored - past.depth) < tolerance;
+            const float weight = same ? across * down : 0.0;
+            const float4 front = radiaPreviousGather.Load(int3(safe, 0));
+            const float4 back = radiaPreviousGather.Load(int3(safe + int2(0, size.y), 0));
+            history.front += front.rgb * weight;
+            history.frames += front.a * weight;
+            history.back += back.rgb * weight;
+            history.fastUpdate += back.a * weight;
+            sum += weight;
+        }
+
+        history.found = sum > 0.01;
+        const float scale = 1.0 / max(sum, 0.01);
+        history.front *= scale;
+        history.back *= scale;
+        history.frames *= scale;
+        history.fastUpdate *= scale;
+    }
+
+    return history;
+}
+
+[numthreads(8, 8, 1)]
+void RadiaGatherTemporalCompute(uint3 threadId : SV_DispatchThreadID) {
+    const uint2 pixel = threadId.xy;
+    const uint2 size = uint2(renderSize);
+    if (all(pixel < size)) {
+        const uint2 lower = pixel + uint2(0u, size.y);
+        float4 front = float4(0.0, 0.0, 0.0, 0.0);
+        float4 back = float4(0.0, 0.0, 0.0, 0.0);
+        const RadiaProbeSurface surface = LoadRadiaProbeSurface(pixel);
+        if (surface.valid) {
+            const float4 limits = RadiaProbeRoot.probeScreen;
+            const float4 current = radiaGather.Load(int3(int2(pixel), 0));
+            const float3 currentBack = radiaGather.Load(int3(int2(lower), 0)).rgb;
+            const float noise = BlueNoiseScalar(radiaProbeNoise, pixel, RadiaProbeRoot.probeTrace.w);
+            const RadiaGatherHistory history = ReadRadiaGatherHistory(pixel, surface, noise);
+            const float moving = saturate(current.a * limits.z);
+            const float fastUpdate = clamp((moving - RadiaGatherFastUpdateStart) / (1.0 - RadiaGatherFastUpdateStart),
+                                           0.0, limits.w);
+            float frames = 0.0;
+            float share = 1.0;
+            if (history.found) {
+                // 지난 프레임의 값도 보아 움직인 물체가 있던 자리까지 빨리 바뀌게 한다.
+                const float forget = max(fastUpdate, min(history.fastUpdate, limits.w));
+                frames = min(min(history.frames + 1.0, limits.x), (1.0 - forget) * limits.x);
+                const float trust = current.a <= 0.0 && frames >= 1.0 ? RadiaGatherMissingTrust : 1.0;
+                share = 1.0 / (1.0 + trust * frames);
+            }
+
+            // 유한하지 않은 값과 음수는 0이다.
+            const float3 mixedFront = lerp(history.front, current.rgb, share);
+            const float3 mixedBack = lerp(history.back, currentBack, share);
+            front = float4(-min(-mixedFront, 0.0), frames);
+            back = float4(-min(-mixedBack, 0.0), fastUpdate);
+        }
+
+        const float deviceZ = sceneDepth.Load(int3(int2(viewRectMin) + int2(pixel), 0));
+        radiaGatherTarget[pixel] = front;
+        radiaGatherTarget[lower] = back;
+        radiaSceneDepthTarget[pixel] = deviceZ > 0.0 ? ConvertFromDeviceZ(deviceZ) : 0.0;
+    }
+}

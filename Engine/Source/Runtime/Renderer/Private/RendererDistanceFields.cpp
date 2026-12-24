@@ -75,9 +75,15 @@ Result<void> RendererDistanceFields::Update(const RenderScene& scene, const GpuS
     return UpdateGlobalViews(entry.Value()->objects, scene.Id(), views, frame);
 }
 
+double RendererDistanceFields::GlobalViewDistance(const ViewDesc& view) const noexcept {
+    return ViewUsesRadia(view, indirectLightingCaps_)
+               ? static_cast<double>(math::Max(view.post.radia.sceneViewDistance, 1.0f))
+               : DefaultGlobalDistanceFieldViewDistance;
+}
+
 bool RendererDistanceFields::WantsGlobalField(const ViewDesc& view) const noexcept {
     return settings_.enabled &&
-           (settings_.global.keep || ViewUsesRadia(view) ||
+           (settings_.global.keep || ViewUsesRadia(view, indirectLightingCaps_) ||
             view.distanceFieldVisualization == DistanceFieldVisualization::Global);
 }
 
@@ -169,7 +175,10 @@ Result<void> RendererDistanceFields::UpdateGlobalViews(const DistanceFieldScene&
         input.origin = view.cameraLocation;
         input.deltaSeconds = view.deltaTime;
         input.cut = view.cut;
-        input.objectGrid = settings_.global.keepObjectGrid || ViewUsesRadia(view);
+        const bool usesRadia = ViewUsesRadia(view, indirectLightingCaps_);
+        input.viewDistance = GlobalViewDistance(view);
+        input.detail = usesRadia ? static_cast<double>(view.post.radia.sceneDetail) : 1.0;
+        input.objectGrid = settings_.global.keepObjectGrid || usesRadia;
         state->cameraLocation = view.cameraLocation;
         state->updatedFrame = frame;
         if (auto updated = state->clipmaps.Update(settings_.global, input); !updated) {

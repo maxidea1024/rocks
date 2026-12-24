@@ -36,6 +36,8 @@ TraceScopeName RadiaProbeFieldTracePassName("Renderer.RadiaProbeFieldTrace");
 TraceScopeName RadiaProbeCompositePassName("Renderer.RadiaProbeComposite");
 TraceScopeName RadiaProbeFilterPassName("Renderer.RadiaProbeFilter");
 TraceScopeName RadiaProbeIrradiancePassName("Renderer.RadiaProbeIrradiance");
+TraceScopeName RadiaProbeIntegratePassName("Renderer.RadiaProbeIntegrate");
+TraceScopeName RadiaGatherTemporalPassName("Renderer.RadiaGatherTemporal");
 
 // thread 하나가 probe나 광선 하나인 CS와, 타일 하나인 CS의 묶음 크기다.
 constexpr uint32 RadiaProbeLinearGroup = 64;
@@ -45,8 +47,10 @@ constexpr float RadiaProbeSurfaceBias = 5.0f;
 // 카메라에서 이 거리(cm)부터 객체마다의 거리장을 쓰지 않는다(UE
 // r.Lumen.DiffuseIndirect.CardTraceEndDistanceFromCamera).
 constexpr float RadiaProbeMeshTraceEnd = 4000.0f;
-// 이보다(cm) 멀리서 맞은 광선에는 하늘을 다 더한다(UE LumenFullSkylightLeakingDistance).
-constexpr float RadiaProbeFullLeakDistance = 1000.0f;
+// 막힌 광선에 하늘을 다 더하는 거리의 가장 작은 값(cm)이다.
+constexpr float RadiaProbeMinFullLeakDistance = 0.1f;
+// half가 담는 가장 큰 값이다.
+constexpr float RadiaProbeMaxLeak = 65504.0f;
 
 // 쓰는 자원의 이름은 CS마다 여덟까지라 놓는 쪽, 추적하는 쪽, 모으는 쪽으로 나눈다.
 graphics::PipelineBindingNames RadiaProbeReadNames() noexcept {
@@ -100,18 +104,30 @@ graphics::PipelineBindingNames RadiaProbeGatherNames() noexcept {
     return names;
 }
 
+graphics::PipelineBindingNames RadiaGatherNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = RadiaProbeHeadersName;
+    names.bufferViews[1] = RadiaProbePixelsName;
+    names.writableTextures[0] = RadiaGatherTargetName;
+    names.writableTextures[1] = RadiaSceneDepthTargetName;
+    return names;
+}
+
 // 결과와, 그것을 만드는 동안만 쓰는 자원이다.
 struct RadiaProbeWork {
     RadiaProbeTargets targets;
     // 필터가 번갈아 쓴다.
     GraphTexture filtered[2];
+    // 시간 누적 전의 확산 간접광이다.
+    GraphTexture integrated;
     GraphBuffer remainingCounts;
     GraphBuffer remainingRays;
     GraphBuffer remainingArguments;
 };
 
 bool HasRadiaProbeInputs(const RadiaProbeInputs& inputs) noexcept {
-    return !inputs.layout.IsEmpty() && inputs.layout.maxProbes >= inputs.layout.TileCount() &&
+    return inputs.renderSize.x > 0 && inputs.renderSize.y > 0 && !inputs.layout.IsEmpty() &&
+           inputs.layout.maxProbes >= inputs.layout.TileCount() &&
            !inputs.globalField.pageObjects.IsNull() && !inputs.meshFields.objects.IsNull() &&
            !inputs.meshFields.gpuRowObjects.IsNull() && !inputs.scene.cards.IsNull() &&
            !inputs.surface.depth.IsNull() && inputs.surface.size != 0 &&
@@ -127,6 +143,16 @@ bool HasPreviousProbes(const RadiaProbeHistory& previous) noexcept {
 
 bool HasPreviousScene(const RadiaProbeHistory& previous) noexcept {
     return !previous.sceneColor.IsNull() && !previous.sceneDepth.IsNull();
+}
+
+bool HasPreviousGather(const RadiaProbeInputs& inputs) noexcept {
+    return inputs.settings.probe.temporal && !inputs.previous.gather.IsNull() &&
+           !inputs.previous.sceneDepth.IsNull();
+}
+
+// 확산 간접광의 크기다. 앞면과 뒷면을 위아래로 둔다.
+IntVec2 RadiaGatherSizeOf(IntVec2 renderSize) noexcept {
+    return IntVec2{renderSize.x, renderSize.y * 2};
 }
 
 // 이웃과 섞는 횟수다.
@@ -147,6 +173,7 @@ Result<void> CreateRadiaProbeTextures(RenderGraph& graph, const RadiaProbeInputs
     RadiaProbeTargets& out = work.targets;
     const IntVec2 probes = inputs.layout.ProbeAtlasSize();
     const IntVec2 rays = inputs.layout.RayAtlasSize();
+    const IntVec2 gather = RadiaGatherSizeOf(inputs.renderSize);
     const uint32 filterPasses = RadiaProbeFilterPassesOf(inputs.settings.probe);
     const Request requests[] = {
         {&out.position, probes, graphics::PixelFormat::RGBA32Float, "RadiaProbePosition"},
@@ -158,6 +185,9 @@ Result<void> CreateRadiaProbeTextures(RenderGraph& graph, const RadiaProbeInputs
         {&out.moving, probes, graphics::PixelFormat::R16Float, "RadiaProbeMoving"},
         {&out.irradiance, inputs.layout.IrradianceAtlasSize(), graphics::PixelFormat::RGBA16Float,
          "RadiaProbeIrradiance"},
+        {&out.gather, gather, graphics::PixelFormat::RGBA16Float, "RadiaGather"},
+        {&out.sceneDepth, inputs.renderSize, graphics::PixelFormat::R32Float, "RadiaSceneDepth"},
+        {&work.integrated, gather, graphics::PixelFormat::RGBA16Float, "RadiaGatherIntegrated"},
         {&work.filtered[0], rays, graphics::PixelFormat::RGBA16Float, "RadiaProbeFiltered0",
          filterPasses > 0},
         {&work.filtered[1], rays, graphics::PixelFormat::RGBA16Float, "RadiaProbeFiltered1",
@@ -293,6 +323,7 @@ uint32 RadiaProbeFlagsOf(const RadiaProbeInputs& inputs) noexcept {
     flags |= HasPreviousProbes(inputs.previous) ? RadiaProbeFlagPreviousProbes : 0u;
     flags |= HasPreviousScene(inputs.previous) ? RadiaProbeFlagPreviousScene : 0u;
     flags |= !inputs.velocity.IsNull() ? RadiaProbeFlagVelocity : 0u;
+    flags |= HasPreviousGather(inputs) ? RadiaProbeFlagPreviousGather : 0u;
     return flags;
 }
 
@@ -301,6 +332,16 @@ RadiaProbeConstants MakeRadiaProbeConstants(const RadiaProbeInputs& inputs) noex
     const RadiaProbeLayout& layout = inputs.layout;
     const uint32 sequence = RadiaProbeSequenceOf(probe, inputs.frameNumber);
     const IntVec2 jitter = layout.JitterOf(sequence);
+    // 막힌 광선에 더하는 하늘의 비율이다(채널마다 half).
+    uint32 leak[3];
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        const float amount = math::Max(inputs.quality.skylightLeaking, 0.0f) *
+                             math::Max(inputs.quality.skylightLeakingTint[channel], 0.0f);
+        leak[channel] = platform::PlatformMath::FloatToHalf(math::Min(amount, RadiaProbeMaxLeak));
+    }
+
+    const float maxTraceDistance = RadiaMaxTraceDistanceOf(inputs.settings, inputs.quality);
+    const bool screenTraces = probe.screenTraces && inputs.quality.finalGatherScreenTraces;
     RadiaProbeConstants constants{};
     constants.probeGrid = shader::ShaderUint4{layout.width, layout.height,
                                               layout.height + layout.extraRows, layout.tileSize};
@@ -308,21 +349,24 @@ RadiaProbeConstants MakeRadiaProbeConstants(const RadiaProbeInputs& inputs) noex
                                                static_cast<uint32>(jitter.y), sequence};
     constants.probeControl =
         shader::ShaderUint4{layout.maxProbes, RadiaProbeFlagsOf(inputs),
-                            probe.screenTraces ? probe.screenIterations : 0u, inputs.surface.size};
+                            screenTraces ? probe.screenIterations : 0u, inputs.surface.size};
     constants.probeScreen = shader::ShaderFloat4{probe.screenThickness, probe.historyDepthThickness,
-                                                 inputs.maxTraceDistance, probe.minTracePdf};
+                                                 maxTraceDistance, probe.minTracePdf};
     constants.probePreviousColor = shader::ShaderFloat4{
         inputs.previous.sceneColorUvScale.x, inputs.previous.sceneColorUvScale.y,
         inputs.previous.sceneColorUvBias.x, inputs.previous.sceneColorUvBias.y};
-    constants.probeField = shader::ShaderFloat4{RadiaProbeSurfaceBias, probe.meshTraceDistance,
-                                                1.0f / RadiaCachedPreExposureOf(inputs.settings),
-                                                inputs.skylightLeaking};
+    constants.probeField =
+        shader::ShaderFloat4{RadiaProbeSurfaceBias, probe.meshTraceDistance,
+                             1.0f / RadiaCachedPreExposureOf(inputs.settings), 0.0f};
     constants.probeFeedback = shader::ShaderUint4{
-        inputs.feedback.tileSize, static_cast<uint32>(inputs.feedback.jitter.x),
-        static_cast<uint32>(inputs.feedback.jitter.y), inputs.feedback.firstRow};
+        inputs.feedback.tileSize | (static_cast<uint32>(inputs.feedback.jitter.x) << 8u) |
+            (static_cast<uint32>(inputs.feedback.jitter.y) << 16u),
+        inputs.feedback.firstRow, leak[0] | (leak[1] << 16u), leak[2]};
     constants.probeScale = shader::ShaderFloat4{
         inputs.settings.feedback.levelBias, inputs.previous.sceneColorScale,
-        RadiaProbeFullLeakDistance, math::Max(RadiaProbeMeshTraceEnd, probe.meshTraceDistance)};
+        math::Clamp(inputs.quality.fullSkylightLeakingDistance, RadiaProbeMinFullLeakDistance,
+                    math::Max(maxTraceDistance, RadiaProbeMinFullLeakDistance)),
+        math::Max(RadiaProbeMeshTraceEnd, probe.meshTraceDistance)};
     return constants;
 }
 
@@ -463,6 +507,94 @@ Result<void> AddRadiaProbeGatherPasses(const SceneGpuFrame& frame, const RadiaPr
                GraphTexture{});
 }
 
+// 픽셀마다 읽는 CS(target은 시간 누적 전의 것)와 시간 누적 CS(target은 결과)의 자원이다.
+Result<const RadiaProbeParameters*> MakeRadiaGatherParameters(RenderGraph& graph,
+                                                              const RadiaProbeInputs& inputs,
+                                                              const RadiaProbeWork& work,
+                                                              GraphTexture target) noexcept {
+    using Out = Result<const RadiaProbeParameters*>;
+    auto* parameters = graph.AllocateParameters<RadiaProbeParameters>();
+    auto fallback = post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::RGBA16Float,
+                                               "RadiaGatherMissingInput");
+    if (parameters == nullptr || !fallback) {
+        return Out::Failure(parameters == nullptr ? ErrorCode::OutOfMemory : fallback.Error());
+    }
+
+    // 없는 입력은 표지가 꺼져 있어 읽지 않는다.
+    const auto orFallback = [&](GraphTexture texture) noexcept {
+        return texture.IsNull() ? fallback.Value() : texture;
+    };
+    const RadiaProbeTargets& targets = work.targets;
+    radia_lighting::GraphViews views(graph);
+    parameters->sceneDepth.texture = inputs.sceneDepth;
+    parameters->sceneDepth.sampler = radia_lighting::TexelSampler();
+    parameters->gbufferA.view = views.Read(orFallback(inputs.gbufferA));
+    parameters->gbufferB.view = views.Read(orFallback(inputs.gbufferB));
+    parameters->sceneVelocity.view = views.Read(orFallback(inputs.velocity));
+    parameters->radiaProbeNoise.view = views.Read(inputs.blueNoise);
+    parameters->radiaProbePosition.view = views.Read(targets.position);
+    parameters->radiaProbePixels.view = views.Read(targets.pixels);
+    parameters->radiaProbeMoving.view = views.Read(targets.moving);
+    parameters->radiaProbeHeaders.view = views.Read(targets.headers);
+    parameters->radiaProbeIrradiance.texture = targets.irradiance;
+    parameters->radiaProbeIrradiance.sampler =
+        post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+    parameters->radiaGather.view = views.Read(work.integrated);
+    const bool previous = HasPreviousGather(inputs);
+    parameters->radiaPreviousGather.view =
+        views.Read(previous ? inputs.previous.gather : fallback.Value());
+    parameters->radiaPreviousSceneDepth.view =
+        views.Read(previous ? inputs.previous.sceneDepth : fallback.Value());
+    parameters->radiaGatherTarget.view = views.Write(target);
+    parameters->radiaSceneDepthTarget.view = views.Write(targets.sceneDepth);
+    auto made = views.Status();
+    return made ? Out::Success(parameters) : Out::Failure(made.Error());
+}
+
+// 픽셀마다 읽고 지난 프레임과 섞는다.
+Result<void> AddRadiaGatherPasses(const SceneGpuFrame& frame, const RadiaProbeShaders& shaders,
+                                  const RadiaProbeInputs& inputs,
+                                  const RadiaProbeWork& work) noexcept {
+    struct Step {
+        const RadiaProbeShaderPass& pass;
+        TraceScopeName& name;
+        GraphTexture target;
+        shader::ShaderFloat4 screen;
+    };
+
+    const RadiaProbeSettings& settings = inputs.settings.probe;
+    const Step steps[] = {
+        {shaders.integrate, RadiaProbeIntegratePassName, work.integrated,
+         shader::ShaderFloat4{RadiaGatherJitterWidth(inputs.quality.finalGatherQuality), 0.0f, 0.0f,
+                              0.0f}},
+        {shaders.temporal, RadiaGatherTemporalPassName, work.targets.gather,
+         shader::ShaderFloat4{
+             RadiaGatherFrameLimit(settings, inputs.quality.finalGatherLightingUpdateSpeed),
+             settings.temporalDistanceThreshold,
+             1.0f / math::Max(settings.temporalMovingFraction, 1.0e-3f),
+             settings.temporalFastUpdate}}};
+    const graphics::PipelineBindingNames names = RadiaGatherNames();
+    const ComputeGroupCount groups{
+        GroupsFor(static_cast<uint32>(inputs.renderSize.x), RadiaProbeTileGroup),
+        GroupsFor(static_cast<uint32>(inputs.renderSize.y), RadiaProbeTileGroup), 1};
+    RadiaProbeConstants constants = MakeRadiaProbeConstants(inputs);
+    for (const Step& step : steps) {
+        auto parameters = MakeRadiaGatherParameters(frame.graph, inputs, work, step.target);
+        if (!parameters) {
+            return Result<void>::Failure(parameters.Error());
+        }
+
+        constants.probeScreen = step.screen;
+        RadiaProbeRecorder recorder(frame, parameters.Value(), constants, *inputs.bindings);
+        recorder.Add(step.pass, names, step.name, groups);
+        if (auto added = recorder.Status(); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProbeShaders& shaders,
                                      const RadiaLightingShaders& lighting,
                                      const RadiaProbeInputs& inputs,
@@ -535,6 +667,7 @@ Result<void> OpenRadiaProbes(Allocator& allocator, ShaderSet& shaders,
     const graphics::PipelineBindingNames place = RadiaProbePlaceNames();
     const graphics::PipelineBindingNames trace = RadiaProbeTraceNames();
     const graphics::PipelineBindingNames gather = RadiaProbeGatherNames();
+    const graphics::PipelineBindingNames screen = RadiaGatherNames();
     const Request requests[] = {{RadiaProbePlaceComputeType, 0, place, &opened.place},
                                 {RadiaProbePlaceComputeType, 1, place, &opened.placeExtra},
                                 {RadiaProbeAdaptiveComputeType, 0, place, &opened.adaptive},
@@ -545,7 +678,9 @@ Result<void> OpenRadiaProbes(Allocator& allocator, ShaderSet& shaders,
                                 {RadiaProbeFieldTraceComputeType, 0, trace, &opened.fieldTrace},
                                 {RadiaProbeCompositeComputeType, 0, gather, &opened.composite},
                                 {RadiaProbeFilterComputeType, 0, gather, &opened.filter},
-                                {RadiaProbeIrradianceComputeType, 0, gather, &opened.irradiance}};
+                                {RadiaProbeIrradianceComputeType, 0, gather, &opened.irradiance},
+                                {RadiaProbeIntegrateComputeType, 0, screen, &opened.integrate},
+                                {RadiaGatherTemporalComputeType, 0, screen, &opened.temporal}};
     for (const Request& request : requests) {
         auto made = post_pass::OpenPass(allocator, shaders, request.type, request.permutation,
                                         shader::ShaderParameterLayoutOf<RadiaProbeParameters>(),
@@ -598,7 +733,11 @@ Result<RadiaProbeTargets> AddRadiaProbePasses(const SceneGpuFrame& frame,
         return Out::Failure(traced.Error());
     }
 
-    auto added = AddRadiaProbeGatherPasses(frame, shaders, inputs, work);
+    if (auto gathered = AddRadiaProbeGatherPasses(frame, shaders, inputs, work); !gathered) {
+        return Out::Failure(gathered.Error());
+    }
+
+    auto added = AddRadiaGatherPasses(frame, shaders, inputs, work);
     return added ? Out::Success(work.targets) : Out::Failure(added.Error());
 }
 

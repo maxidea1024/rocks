@@ -9,6 +9,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Result.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/IndirectLighting.h>
 #include <Renderer/PostExposure.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
@@ -101,6 +102,9 @@ struct RenderView {
     RenderPath renderPath = RenderPath::ForwardPlus;
     // post.exposureMethod는 결정된 노출 방식이다(51.4.6절 PP1f1 — ResolveAutoExposureMethod).
     PostSettings post;
+    // post의 GI·반사 요청을 장치 능력으로 정한 결과다(35.2절). 렌더러가 넣는다. MakeRenderView가
+    // 만든 값은 능력이 없다고 본 것이다.
+    IndirectLightingResolution indirectLighting;
     // 노출 선택(CVar·show flag·고정 노출·디버그 보기 — 51.4.6절 PP1f1)이다.
     EyeAdaptationOptions eyeAdaptation;
     // 피사계 심도 show flag·가시화·품질 설정(ViewDesc 값 그대로 — 51.5.2절 PP2)이다. 그리는가는

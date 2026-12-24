@@ -4,9 +4,9 @@
 //
 // 단계 L은 한 변이 2^L픽셀인 칸이다. 0은 장면 깊이, 그 위는 가장 가까운 깊이의 HZB에서 mip L − 1이다.
 #include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Radia/RadiaProbeReprojection.rsh"
 #include "/Engine/Private/Radia/RadiaProbeSky.rsh"
 #include "/Engine/Private/Radia/RadiaProbeSurface.rsh"
-#include "/Engine/Shared/VelocityLayout.h"
 
 // 칸의 경계를 넘을 때 더 나아가는 거리(픽셀)다.
 static const float RadiaScreenTraceNudge = 0.01;
@@ -42,12 +42,6 @@ float RadiaClosestDepth(uint2 cell, uint level) {
     }
 
     return deviceZ;
-}
-
-// 화면 UV(왼쪽 위가 0)다. 앞에 있지 않은 점은 부르는 쪽이 거른다.
-float2 RadiaScreenUv(float4 clip) {
-    const float2 screen = clip.xy / max(clip.w, 1.0e-6);
-    return float2(screen.x * 0.5 + 0.5, 0.5 - screen.y * 0.5);
 }
 
 RadiaScreenTrace TraceRadiaScreen(float3 start, float3 direction, float maxDistance) {
@@ -144,48 +138,22 @@ RadiaScreenTrace TraceRadiaScreen(float3 start, float3 direction, float maxDista
     return trace;
 }
 
-// 표면이 스스로 움직인 거리(cm)다. 카메라가 움직인 몫은 뺀다. 지난 화면의 자리도 돌려준다.
-float RadiaScreenMotion(float2 pixel, float3 position, float depth, out float2 previousUv) {
-    const float3 moved =
-        position + ((cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow));
-    const float4 clip = mul(float4(moved, 1.0), prevTranslatedWorldToClipNoJitter);
-    const float2 stillUv = RadiaScreenUv(clip);
-    previousUv = clip.w > 0.0 ? stillUv : float2(-1.0, -1.0);
-    float motion = 0.0;
-    if (RadiaProbeHas(RadiaProbeFlagVelocity)) {
-        const float2 velocity = sceneVelocity.Load(int3(int2(viewRectMin + pixel), 0)).xy;
-        if (velocity.x < VelocityNotWrittenMarker) {
-            const float2 currentUv =
-                RadiaScreenUv(mul(float4(position, 1.0), translatedWorldToClipNoJitter));
-            previousUv = currentUv + velocity;
-            const float scale = viewToClip[3][3] >= 1.0 ? 1.0 : depth;
-            motion = length((previousUv - stillUv) * 2.0 * float2(1.0 / viewToClip[0][0], 1.0 / viewToClip[1][1])) *
-                     scale;
-        }
-    }
-
-    return motion;
-}
-
 // 맞은 표면의 밝기다. 지난 화면에서 같은 표면을 찾지 못하면 거짓이다.
-bool ReadRadiaPreviousScene(float3 position, float2 pixel, float2 previousUv, float noise, out float3 radiance) {
+bool ReadRadiaPreviousScene(float2 pixel, RadiaReprojection past, float noise, out float3 radiance) {
     radiance = float3(0.0, 0.0, 0.0);
     bool found = false;
-    const float vignette = min(RadiaScreenVignette(pixel * invRenderSize), RadiaScreenVignette(previousUv));
-    if (all(previousUv >= 0.0) && all(previousUv < 1.0) && vignette > noise) {
-        const float3 moved =
-            position + ((cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow));
-        const float expected = mul(float4(moved, 1.0), prevTranslatedWorldToView).z;
+    const float vignette = min(RadiaScreenVignette(pixel * invRenderSize), RadiaScreenVignette(past.uv));
+    if (all(past.uv >= 0.0) && all(past.uv < 1.0) && vignette > noise) {
         uint width = 0u;
         uint height = 0u;
         radiaPreviousSceneDepth.GetDimensions(width, height);
-        const int2 texel = int2(previousUv * float2(float(width), float(height)));
+        const int2 texel = int2(past.uv * float2(float(width), float(height)));
         const float stored = radiaPreviousSceneDepth.Load(int3(texel, 0));
         const float tolerance = RadiaProbeRoot.probeScreen.y *
                                 lerp(RadiaHistoryToleranceRange.x, RadiaHistoryToleranceRange.y, noise);
-        if (stored > 0.0 && abs(stored - expected) < tolerance * expected) {
+        if (stored > 0.0 && abs(stored - past.depth) < tolerance * past.depth) {
             const float4 placed = RadiaProbeRoot.probePreviousColor;
-            const float2 colorUv = previousUv * placed.xy + placed.zw;
+            const float2 colorUv = past.uv * placed.xy + placed.zw;
             const float3 color =
                 radiaPreviousSceneColor.SampleLevel(radiaPreviousSceneColorSampler, colorUv, 0.0).rgb;
             // 유한하지 않은 값과 음수는 0이다.
@@ -232,14 +200,13 @@ void RadiaProbeScreenTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : 
                 const float2 hitScreen = viewRectMin + trace.pixel;
                 const float3 position = ScreenToTranslatedWorld(hitScreen, trace.deviceZ);
                 const float depth = ConvertFromDeviceZ(trace.deviceZ);
-                float2 previousUv;
-                float2 ownPreviousUv;
-                const float speed = RadiaScreenMotion(trace.pixel, position, depth, previousUv);
-                const float ownSpeed = RadiaScreenMotion(pixel, probe.xyz, probe.w, ownPreviousUv);
+                const RadiaReprojection past = ReprojectRadiaSurface(trace.pixel, position, depth);
+                const RadiaReprojection own = ReprojectRadiaSurface(pixel, probe.xyz, probe.w);
                 const float noise = BlueNoiseScalar(radiaProbeNoise, texel, RadiaProbeRoot.probeTrace.w);
-                if (ReadRadiaPreviousScene(position, trace.pixel, previousUv, noise, radiance)) {
+                if (ReadRadiaPreviousScene(trace.pixel, past, noise, radiance)) {
                     hit.found = true;
-                    hit.moving = abs(speed - ownSpeed) / max(probe.w, RadiaProbeMovingMinDepth) > RadiaProbeMovingSpeed;
+                    const float speed = abs(past.motion - own.motion) / max(probe.w, RadiaProbeMovingMinDepth);
+                    hit.moving = speed > RadiaProbeMovingSpeed;
                     radiance += RadiaProbeSkyLeak(direction, trace.distanceAlong);
                 }
             }

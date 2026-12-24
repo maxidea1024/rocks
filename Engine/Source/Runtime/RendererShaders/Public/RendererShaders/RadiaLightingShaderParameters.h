@@ -56,8 +56,8 @@ struct alignas(16) RadiaLightingPlaceParameters {
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaPageUpdates;
 };
 
-// 두 CS의 상수다(32 byte): moveControl = (타일 수, 0, 0, 0), moveAtlas = (1 ÷ atlas의 폭·높이, 0,
-// 0)이다.
+// 두 CS의 상수다(32 byte): moveControl = (타일 수, 0, 0, 0), moveAtlas = (1 ÷ atlas의 폭·높이, 1 ÷
+// 확산색을 밝게 하는 값(BoostRadiaAlbedo), 0)이다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaLightingMoveRoot", RootConstants)
 struct alignas(16) RadiaLightingMoveConstants {
     shader::ShaderUint4 moveControl;
@@ -257,7 +257,7 @@ struct alignas(16) RadiaLightingCombineParameters {
 };
 
 // 그 상수다(16 byte): combineAtlas = (atlas 한 변의 texel 수, radiaIndirectUpdate 한 줄의 타일 수,
-// 0, 0)이다.
+// 1 ÷ 확산색을 밝게 하는 값(BoostRadiaAlbedo), 0)이다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaLightingCombineRoot", RootConstants)
 struct alignas(16) RadiaLightingCombineConstants {
     shader::ShaderFloat4 combineAtlas;

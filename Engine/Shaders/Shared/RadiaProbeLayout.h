@@ -47,6 +47,8 @@ ROCKS_RADIA_CONSTANT RadiaProbeFlagImportance = 2u;
 ROCKS_RADIA_CONSTANT RadiaProbeFlagPreviousProbes = 4u;
 ROCKS_RADIA_CONSTANT RadiaProbeFlagPreviousScene = 8u;
 ROCKS_RADIA_CONSTANT RadiaProbeFlagVelocity = 16u;
+// 지난 프레임의 확산 간접광과 깊이가 있다(RadiaGatherTemporal).
+ROCKS_RADIA_CONSTANT RadiaProbeFlagPreviousGather = 32u;
 
 #undef ROCKS_RADIA_CONSTANT
 #if !defined(ROCKS_SHADER_MODEL_MAJOR)

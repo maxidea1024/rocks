@@ -4,6 +4,7 @@
 // 조명 atlas는 RG11B10Ufloat이고 값은 밝기(조도) × 고정 노출 배율이다.
 #pragma once
 
+#include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Math/IntegerHash.rsh"
 #include "/Engine/Shared/RadiaLightingLayout.h"
 
@@ -40,6 +41,19 @@ float3 QuantizeRadiaLighting(float3 lighting, uint2 texel, uint count) {
     const float3 lowestBit = asfloat(asuint(value * float3(1.0 / 64.0, 1.0 / 64.0, 1.0 / 32.0)) & 0x7F800000u);
     const float noise = float(HashPcg3D16(int3(int2(texel), int(count))).x) / 65536.0;
     return min(value + lowestBit * noise, RadiaMaxLighting);
+}
+
+// 확산색의 휘도 L을 L^exponent로 올린다(UE ApplyDiffuseColorBoost). exponent = 1 ÷ PostRadiaSettings::diffuseColorBoost이고
+// 1이면 그대로다. 여러 번 튕긴 빛이 커지지 않게 1보다 작게 자른다.
+float3 BoostRadiaAlbedo(float3 albedo, float exponent) {
+    float3 boosted = albedo;
+    if (exponent < 1.0) {
+        const float luminance = Luminance(albedo);
+        const float scale = pow(max(luminance, 0.00001), exponent) / max(luminance, 0.00001);
+        boosted = min(saturate(albedo * scale), 0.99);
+    }
+
+    return boosted;
 }
 
 // 최종 조명 = (직접 + 간접) × 색 ÷ π + 자체 발광이다. 앞의 둘과 자체 발광은 같은 노출 배율을 곱한 값이다.

@@ -167,7 +167,7 @@ RadiaRadiosityConstants RadiosityConstants(const RadiaLightingInputs& inputs,
         RadiosityNeighborCount(settings.filterKernel), settings.planeWeighting ? 1u : 0u};
     constants.radiosityTrace =
         shader::ShaderFloat4{settings.surfaceBias, settings.minTraceDistance,
-                             inputs.settings.lighting.maxTraceDistance, settings.maxRayIntensity};
+                             inputs.quality.maxTraceDistance, settings.maxRayIntensity};
     constants.radiosityScale = shader::ShaderFloat4{
         RadiaCachedPreExposureOf(inputs.settings), static_cast<float>(targets.atlasSize),
         settings.planeWeightingScale, settings.temporal ? 1.0f : 0.0f};

@@ -200,7 +200,7 @@ RadiaLightingConstants LightingConstants(const SceneGpuFrame& frame,
     constants.lightingMesh.x = inputs.settings.lighting.meshShadowBias;
     constants.lightingScale = shader::ShaderFloat4{
         RadiaCachedPreExposureOf(inputs.settings), inputs.settings.lighting.shadowBias,
-        inputs.settings.lighting.maxTraceDistance, static_cast<float>(targets.atlasSize)};
+        inputs.quality.maxTraceDistance, static_cast<float>(targets.atlasSize)};
     return constants;
 }
 
@@ -431,6 +431,7 @@ Result<void> AddCombinePass(const SceneGpuFrame& frame, const RadiaLightingShade
     RadiaLightingCombineConstants constants{};
     constants.combineAtlas.x = static_cast<float>(targets.atlasSize);
     constants.combineAtlas.y = static_cast<float>(request.updateSide);
+    constants.combineAtlas.z = 1.0f / inputs.quality.diffuseColorBoost;
     const PostShaderPass& pass = storesIndirect ? shaders.storeIndirect : shaders.combine;
     return engine_compute::AddDispatch(
         frame.graph, frame.cache, frame.shaders, pass.entry, *pass.map, CombineNames(), parameters,

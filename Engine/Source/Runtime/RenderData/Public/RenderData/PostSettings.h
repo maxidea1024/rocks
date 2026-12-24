@@ -7,6 +7,7 @@
 #include <RenderData/PostDepthOfFieldSettings.h>
 #include <RenderData/PostLensSettings.h>
 #include <RenderData/PostMotionBlurSettings.h>
+#include <RenderData/PostRadiaSettings.h>
 #include <RenderData/PostSuperResolutionSettings.h>
 #include <RenderData/RenderIds.h>
 
@@ -437,6 +438,8 @@ struct PostSettings {
     // 세기 [0, ∞))다. 곱이 View 간접광 배율이다(정적 간접광·반사 capture 몫에 곱한다).
     float indirectLightingColor[3] = {1.0f, 1.0f, 1.0f};
     float indirectLightingIntensity = 1.0f;
+    // GI 방식이 Radia일 때의 설정이다(37.5m절 7).
+    PostRadiaSettings radia;
 
     // PathTracing 설정 기본값(UE FPostProcessSettings
     // PathTracingSamplesPerPixel·PathTracingMaxBounces — Scene.cpp:677–678)이다.

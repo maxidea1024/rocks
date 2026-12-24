@@ -187,12 +187,6 @@ constinit CVar<int32> ObjectsPerShadowTileVar =
               "global distance field (UE r.DFShadowAverageObjectsPerCullTile).")
         .Range(1, 1024);
 
-constinit CVar<float> LightingUpdateSpeedVar =
-    cvar::Var("render.radia.lighting.update_speed", Defaults.lighting.updateSpeed)
-        .Help("Scales how much of the surface cache is lit again in one frame (UE Lumen Scene "
-              "Lighting Update Speed).")
-        .Range(0.5f, 16.0f);
-
 constinit CVar<float> LightingFrustumDistanceVar =
     cvar::Var("render.radia.lighting.frustum_distance", Defaults.lighting.frustumDistance)
         .Help("Surface cache pages closer than this distance, in centimeters, to the frustum of a "
@@ -204,11 +198,11 @@ constinit CVar<bool> LightingUpdateAllVar =
         .Help("Light every surface cache page every frame, for debugging (UE "
               "r.LumenScene.Lighting.ForceLightingUpdate).");
 
-constinit CVar<float> MaxTraceDistanceVar =
-    cvar::Var("render.radia.max_trace_distance", Defaults.lighting.maxTraceDistance)
-        .Help(
-            "Longest distance, in centimeters, a Radia ray travels (UE Lumen Max Trace Distance).")
-        .Range(1.0f, 1.0e7f);
+constinit CVar<float> TraceDistanceScaleVar =
+    cvar::Var("render.radia.trace_distance_scale", Defaults.traceDistanceScale)
+        .Help("Scales the longest distance a Radia ray travels, which the post process settings "
+              "of the view set (UE r.Lumen.TraceDistanceScale).")
+        .Range(0.0001f, 100.0f);
 
 constinit CVar<bool> RadiosityVar =
     cvar::Var("render.radia.radiosity", Defaults.radiosity.enabled)
@@ -365,18 +359,17 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         cvars::DilationVar, cvars::CachedExposureVar, cvars::DirectLightingVar,
         cvars::DirectUpdateFactorVar, cvars::ShadowBiasVar, cvars::MeshDistanceFieldsVar,
         cvars::MeshShadowBiasVar, cvars::ShadowTileSizeVar, cvars::ObjectsPerShadowTileVar,
-        cvars::LightingUpdateSpeedVar, cvars::LightingFrustumDistanceVar,
-        cvars::LightingUpdateAllVar, cvars::MaxTraceDistanceVar, cvars::RadiosityVar,
-        cvars::RadiosityUpdateFactorVar, cvars::RadiosityProbeSpacingVar,
-        cvars::RadiosityProbeResolutionVar, cvars::RadiosityFilterKernelVar,
-        cvars::RadiosityPlaneWeightingVar, cvars::RadiosityPlaneWeightingScaleVar,
-        cvars::RadiosityMaxRayIntensityVar, cvars::RadiositySurfaceBiasVar,
-        cvars::RadiosityMinTraceDistanceVar, cvars::RadiosityTemporalVar,
-        cvars::RadiosityMaxFramesVar, cvars::RadiosityFixedJitterVar, cvars::FeedbackVar,
-        cvars::FeedbackTileSizeVar, cvars::FeedbackLevelBiasVar, cvars::FeedbackMinPageHitsVar,
-        cvars::VisualizeCardDistanceVar, cvars::VisualizeCardIndexVar,
-        cvars::VisualizeCardDirectionVar, cvars::VisualizeMeshTraceDistanceVar,
-        cvars::VisualizeFinestPagesVar);
+        cvars::LightingFrustumDistanceVar, cvars::LightingUpdateAllVar,
+        cvars::TraceDistanceScaleVar, cvars::RadiosityVar, cvars::RadiosityUpdateFactorVar,
+        cvars::RadiosityProbeSpacingVar, cvars::RadiosityProbeResolutionVar,
+        cvars::RadiosityFilterKernelVar, cvars::RadiosityPlaneWeightingVar,
+        cvars::RadiosityPlaneWeightingScaleVar, cvars::RadiosityMaxRayIntensityVar,
+        cvars::RadiositySurfaceBiasVar, cvars::RadiosityMinTraceDistanceVar,
+        cvars::RadiosityTemporalVar, cvars::RadiosityMaxFramesVar, cvars::RadiosityFixedJitterVar,
+        cvars::FeedbackVar, cvars::FeedbackTileSizeVar, cvars::FeedbackLevelBiasVar,
+        cvars::FeedbackMinPageHitsVar, cvars::VisualizeCardDistanceVar,
+        cvars::VisualizeCardIndexVar, cvars::VisualizeCardDirectionVar,
+        cvars::VisualizeMeshTraceDistanceVar, cvars::VisualizeFinestPagesVar);
 }
 
 RadiaSettings RadiaSettingsFromCVars() noexcept {
@@ -412,10 +405,9 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.lighting.shadowTileSize = cvars::ShadowTileSizeVar.Get();
     settings.lighting.objectsPerShadowTile =
         static_cast<uint32>(cvars::ObjectsPerShadowTileVar.Get());
-    settings.lighting.updateSpeed = cvars::LightingUpdateSpeedVar.Get();
     settings.lighting.frustumDistance = cvars::LightingFrustumDistanceVar.Get();
     settings.lighting.updateAll = cvars::LightingUpdateAllVar.Get();
-    settings.lighting.maxTraceDistance = cvars::MaxTraceDistanceVar.Get();
+    settings.traceDistanceScale = cvars::TraceDistanceScaleVar.Get();
     settings.radiosity.enabled = cvars::RadiosityVar.Get();
     settings.feedback.enabled = cvars::FeedbackVar.Get();
     settings.feedback.tileSize = static_cast<uint32>(cvars::FeedbackTileSizeVar.Get());

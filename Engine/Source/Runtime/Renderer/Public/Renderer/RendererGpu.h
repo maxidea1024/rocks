@@ -50,7 +50,9 @@
 #include <Renderer/LightShaftGpu.h>
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/RadiaCardPlacementGpu.h>
+#include <Renderer/RadiaGatherHistory.h>
 #include <Renderer/RadiaLightingGpu.h>
+#include <Renderer/RadiaProbeGpu.h>
 #include <Renderer/RadiaSceneGpu.h>
 #include <Renderer/RadiaSurfaceGpu.h>
 #include <Renderer/RadiaVisualizeGpu.h>
@@ -533,6 +535,9 @@ struct RendererGpuDesc {
     // Intensity(기본 −1 — 무시, 0이면 끔, 그 밖은 후처리 세기에 곱한다)다.
     bool forwardScreenSpaceReflections = false;
     float forwardScreenSpaceReflectionIntensity = -1.0f;
+    // 쿠킹이 메시 거리장을 만들었는가다(매니페스트 — MeshDistanceFieldsCooked). 거짓이면 Radia를
+    // 고를 수 없다(IndirectLightingLowering::NoMeshDistanceFields).
+    bool meshDistanceFieldsCooked = false;
     // screen-space 반사 품질 상한이다(34.2절 RS10b — UE r.SSR.Quality 기본 3, 0이면 끔). view
     // 후처리 품질과 함께 등급을 정한다(SelectScreenSpaceReflectionQuality).
     uint32 screenSpaceReflectionQuality = DefaultScreenSpaceReflectionQuality;
@@ -1044,6 +1049,11 @@ public:
     // GraphTexture는 렌더러가 이미 export했다 — 다시 export하지 않는다).
     RenderHandle LatestGtaoHistory(RenderSceneId scene, ViewId view) const noexcept;
 
+    // 마지막 AddScenePasses가 구한 view의 Radia 확산 간접광(RGBA16Float, view 사각형의 폭 × 높이
+    // 2배 — RadiaProbeTargets::gather)이다. 구하지 않은 view는 null이다. 시험·진단 readback용이고
+    // handle은 렌더러의 것이다.
+    RenderHandle LatestRadiaGather(RenderSceneId scene, ViewId view) const noexcept;
+
     // 마지막 AddScenePasses의 view VoxelConeTracing 상태다(36.5절 VC2b — 시험·진단 readback).
     // atlas(RGBA8 3D, r = opacity)·페이지 테이블(R32Uint 3D) export handle, clipmap, 이번 프레임에
     // voxel화한 페이지와 voxel화 section 수(페이지 × section)다. 요청이 없던 view는 모두 비어 있다.
@@ -1079,8 +1089,8 @@ public:
 
     VoxelConeTracingInfo LatestVoxelConeTracing(RenderSceneId scene, ViewId view) const noexcept;
 
-    // 이 렌더러가 장치에서 쓸 수 있는 동적 GI 방식 능력이다(36.4a절 — VoxelConeTracing 구현 참,
-    // 장치는 VoxelConeTracingDeviceSupported). 호스트가 Renderer::SetIndirectLightingCaps로 넣는다.
+    // 이 렌더러가 장치에서 쓸 수 있는 동적 GI·반사 방식 능력이다(36.4a절·37.5m절 6). 호스트가
+    // Renderer::SetIndirectLightingCaps로 넣는다.
     IndirectLightingCaps IndirectLightingCapsFor(const graphics::Device& device) const noexcept;
 
     // 이 장치에서 쓸 수 있는 장면 거리장 능력이다(37.5b절 RDD16). 호스트가
@@ -1441,7 +1451,7 @@ private:
               exposureReadbacks(allocator), latestTemporal(allocator), previousTemporal(allocator),
               latestSsrInput(allocator), previousSsrInput(allocator),
               temporalUpscalerViews(allocator), latestGtaoHistory(allocator),
-              previousGtaoHistory(allocator), latestSsrHistory(allocator),
+              previousGtaoHistory(allocator), radiaGather(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestDepthOfFieldHistory(allocator),
               previousDepthOfFieldHistory(allocator), latestReprojectionColor(allocator),
               previousReprojectionColor(allocator), bloomKernels(allocator),
@@ -1554,6 +1564,8 @@ private:
         // 마지막 AddScenePasses가 export한 GTAO 이력과 이어 쓸 직전 이력이다(30.4절 RS7c3b).
         Array<GtaoHistoryEntry> latestGtaoHistory;
         Array<GtaoHistoryEntry> previousGtaoHistory;
+        // Radia view마다 지난 프레임의 화면 probe와 확산 간접광이다(37.5m절 6).
+        RadiaGatherHistoryList radiaGather;
         // 마지막 AddScenePasses가 export한 SSR 시간 필터 출력과 이어 쓸 직전 출력이다(34.2절
         // RS10c).
         Array<ScreenSpaceReflectionHistoryEntry> latestSsrHistory;
@@ -1953,6 +1965,11 @@ private:
     Result<TracedHistory> StraightenHistory(RenderGraph& graph, PipelineCache& cache,
                                             const TemporalHistoryEntry& entry,
                                             GraphTexture imported) noexcept;
+    // 이전 TAA history를 추적할 곧은 색으로 준다. imported가 비었으면 import해 채운다(한 그래프가
+    // 같은 handle을 한 번만 import한다).
+    Result<TracedHistory> TraceTemporalHistory(RenderGraph& graph, PipelineCache& cache,
+                                               const TemporalHistoryEntry& entry,
+                                               GraphTexture& imported) noexcept;
     // 움직임 가시화(51.6.8절 PP3d·PP3e)를 하는 view면 post에 입력을 잇고 직전 재투영 색을
     // import한다. motionBlur와 inputs는 사슬을 넣을 때까지 살아 있어야 한다. capture view는 하지
     // 않는다.
@@ -2734,6 +2751,18 @@ private:
     Result<void> AddRadiaVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
                                        const RenderView& view,
                                        RadiaVisualizeInputs& inputs) noexcept;
+    // GI 방식이 Radia인 view의 확산 간접광(37.5m절)을 구해 irradiance에 둔다. inputs에는 공유
+    // 상수와 view의 텍스처(sky cube, 파란 잡음, 깊이, HZB, GBuffer, velocity)를 채워 넘긴다.
+    // importedHistory는 이 그래프가 이미 import한 TAA history이고, 여기서 import하면 채운다.
+    // 셰이더나 Radia 장면이 없으면 한 번 알리고, 자원이 아직 없는 프레임은 그냥 넘긴다(irradiance는
+    // 그대로다).
+    Result<void> AddRadiaGather(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                const RenderViewResult& view, RadiaProbeInputs& inputs,
+                                GraphTexture& importedHistory, GraphTexture& irradiance) noexcept;
+    // 지난 프레임의 장면 색과 probe, 간접광을 inputs.previous에 잇는다.
+    Result<void> ImportRadiaGatherHistory(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                                          const RenderViewResult& view, RadiaProbeInputs& inputs,
+                                          GraphTexture& importedHistory) noexcept;
     Result<ConstantBlock*> PostMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // view 상태의 이번 프레임 갱신 brick마다 겹친 행의 BasePass 묶음을 만든다(36.4b절 VC4a).
     // ranges는 갱신마다 batches 안 [시작, 끝)이다. indices는 그 묶음의 인스턴스 목록(그래프 버퍼로
@@ -3061,6 +3090,9 @@ private:
     // surface cache 시각화 셰이더(37.5j절 5)다. 덮는 셰이더는 distanceFieldVisualize_의 것이다.
     RadiaVisualizeShaders radiaVisualize_;
     bool radiaVisualizeReported_ = false;
+    // 화면 probe의 셰이더(37.5m절)와, Radia view를 비추지 못함을 알렸는가(한 번)다.
+    RadiaProbeShaders radiaProbes_;
+    bool radiaGatherReported_ = false;
     // debug 출력 CS 둘(52.12절 TLV7b2)과 셰이더 print 셰이더 일곱(TLV7b1)이다. 옛 쿠킹이면 열리지
     // 않고, 쓰려는 view에서 Error 한 번이다.
     TranslucencyLightingVolumeDebugShaders translucencyLightingVolumeDebug_;

@@ -87,18 +87,25 @@ RadiaMeshFieldHit TraceRadiaMeshFields(float3 start, float3 direction, float fro
     return nearest;
 }
 
+// 되먹임의 자리(Radia/RadiaSurfaceFeedback.rsh의 control)다.
+uint4 RadiaProbeFeedbackControl() {
+    const uint tile = RadiaProbeRoot.probeFeedback.x;
+    return uint4(tile & 255u, (tile >> 8u) & 255u, (tile >> 16u) & 255u, RadiaProbeRoot.probeFeedback.y);
+}
+
 // 이 광선이 되먹임을 적는 픽셀인가다. 타일마다 probe 하나가 광선 하나를 적는다.
 bool RadiaProbeWritesFeedback(uint2 texel, out uint2 pixel) {
     const uint2 scaled = texel * RadiaProbeRoot.probeGrid.w;
     const uint side = RadiaProbeRoot.probeTrace.x;
     pixel = scaled / side;
-    const uint tile = RadiaProbeRoot.probeFeedback.x;
+    const uint4 control = RadiaProbeFeedbackControl();
+    const uint tile = control.x;
     bool writes = false;
     if (tile != 0u && all(scaled % side < RadiaProbeRoot.probeGrid.ww) && all(pixel < uint2(renderSize))) {
         // 광선 하나가 덮는 픽셀에 이번 자리가 들어 있어야 한다.
         const uint covered = max(RadiaProbeRoot.probeGrid.w / side, 1u);
         const uint2 inTile = pixel & (tile - 1u);
-        const uint2 target = RadiaProbeRoot.probeFeedback.yz;
+        const uint2 target = control.yz;
         writes = all(target >= inTile) && all(target < inTile + covered);
         pixel = pixel - inTile + target;
     }
@@ -183,7 +190,7 @@ void RadiaProbeFieldTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : S
                 // 칸 하나의 원뿔이 맞은 자리에서 덮는 반지름이다.
                 const float cells = float(RadiaProbeRoot.probeTrace.x << chosen.level);
                 const float radius = hit.distanceAlong * (2.0 / cells);
-                WriteRadiaFeedback(feedbackPixel, RadiaProbeRoot.probeFeedback, sum, radius,
+                WriteRadiaFeedback(feedbackPixel, RadiaProbeFeedbackControl(), sum, radius,
                                    RadiaProbeRoot.probeScale.x);
             }
         } else {

@@ -125,7 +125,7 @@ TraceScopeName CustomDepthPassName("Renderer.CustomDepth");
 TraceScopeName TranslucentPassName("Renderer.Translucent");
 TraceScopeName SingleLayerWaterPassName("Renderer.SingleLayerWater");
 TraceScopeName SingleLayerWaterCopyPassName("Renderer.SingleLayerWaterCopy");
-TraceScopeName ForwardSsrHistoryCopyPassName("Renderer.ForwardScreenSpaceReflectionHistory");
+TraceScopeName SceneColorHistoryPassName("Renderer.SceneColorHistory");
 TraceScopeName VoxelMaterialPassName("Renderer.VoxelMaterial");
 TraceScopeName RadiaCardCapturePassName("Renderer.RadiaCardCapture");
 TraceScopeName TranslucentModulatePassName("Renderer.TranslucentModulate");
@@ -1521,6 +1521,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // Radia 화면 probe(37.5m절)다. 옛 쿠킹이거나 OpenGL이면 없다(Radia view에서 Error 한 번).
+    RadiaProbeShaders radiaProbes;
+    if (auto opened = OpenRadiaProbes(*allocator_, shaders, slots, radiaProbes);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 반투명 조명 볼륨 CS(52.5절 TLV1·52.6절 TLV2 — Deferred만)다. Deferred를 쿠킹하지 않은
     // 집합이면 없다(볼륨을 쓰려는 view에서 Error 한 번).
     TranslucencyLightingVolumeShaders translucencyLightingVolume;
@@ -1729,6 +1736,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     radiaCardPlacement_ = Move(radiaCardPlacement);
     radiaVisualize_ = Move(radiaVisualize);
     radiaVisualizeReported_ = false;
+    radiaProbes_ = Move(radiaProbes);
+    radiaGatherReported_ = false;
     translucencyLightingVolume_ = Move(translucencyLightingVolume);
     translucencyLightingVolumeMissingReported_ = false;
     translucencyLightingVolumeUnsupportedReported_ = false;
@@ -2327,6 +2336,7 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestGtaoHistory.Clear();
     scene.previousGtaoHistory.Clear();
+    scene.radiaGather.Release(retired);
     for (const ScreenSpaceReflectionHistoryEntry& entry : scene.latestSsrHistory) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -3170,6 +3180,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     radiaLighting_.SetShaders(RadiaLightingShaders{});
     radiaCardPlacement_ = RadiaCardPlacementShaders{};
     radiaVisualize_ = RadiaVisualizeShaders{};
+    radiaProbes_ = RadiaProbeShaders{};
     translucencyLightingVolume_ = TranslucencyLightingVolumeShaders{};
     translucencyLightingVolumeVisualize_ = TranslucencyLightingVolumeVisualizeShaders{};
     translucencyLightingVolumeDebug_ = TranslucencyLightingVolumeDebugShaders{};
@@ -6290,6 +6301,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestGtaoHistory.Clear();
+    if (auto begun = buffers.radiaGather.BeginFrame(handles, frameViews, retired); !begun) {
+        return begun;
+    }
+
     // 직전 SSR 시간 필터 출력(34.2절 RS10c): 이번 프레임에도 있고 이어지며(historyReset 아님)
     // handle이 Ready인 view만. 이번 프레임에 그 pass를 돌리지 않으면 import하지 않는다(UE
     // PrevFrameViewInfo — 한 프레임이라도 건너뛰면 사라진다).
@@ -9766,8 +9781,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             msaaDeferredReported_ = true;
         }
 
+        // Radia는 base pass 앞에서 깊이로 확산 간접광을 구하므로 Forward+ view에도 depth prepass가
+        // 있어야 한다(37.5m절 6).
+        const bool radiaView = view.view.indirectLighting.gi == DynamicGiMethod::Radia;
+        const bool radiaForcesPrepass = drawMaterials && !deferred && radiaView;
         prepass = !wireframeView && (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass ||
-                                     viewSamples > 1 || layeredView);
+                                     radiaForcesPrepass || viewSamples > 1 || layeredView);
 
         // view 사각형만 그린다(텍스처는 bufferSize, 투영은 renderSize — 22.4절).
         MeshPassRecord record{{},
@@ -10456,7 +10475,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const auto addScreenAo = [&](GraphTexture gbufferA,
                                      GraphTexture& screen) noexcept -> Result<void> {
             AmbientOcclusionPlan aoPlan;
-            if (captureFaceView ||
+            // Radia view에는 화면 AO가 없다(37.5m절 RDD82 — 간접광이 가림을 이미 담는다).
+            if (captureFaceView || radiaView ||
                 !PlanAmbientOcclusion(view.view.post, view.view.bufferSize, view.view.viewRectMin,
                                       view.view.renderSize, view.view.renderPath, aoPlan)) {
                 return Result<void>::Success();
@@ -10611,16 +10631,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         continue;
                     }
 
-                    if (importedTemporalHistory.IsNull()) {
-                        auto history = graph.ImportTexture(entry.handle, "PostTemporalHistory");
-                        if (!history) {
-                            return Result<void>::Failure(history.Error());
-                        }
-
-                        importedTemporalHistory = history.Value();
-                    }
-
-                    auto straight = StraightenHistory(graph, cache, entry, importedTemporalHistory);
+                    auto straight =
+                        TraceTemporalHistory(graph, cache, entry, importedTemporalHistory);
                     if (!straight) {
                         return Result<void>::Failure(straight.Error());
                     }
@@ -12033,6 +12045,38 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.dbufferC = dbuffer[2];
         }
 
+        // Radia 확산 간접광(37.5m절 6 — HZB 뒤, 두 경로 모두 화면 AO의 자리)이다. 광선이 읽는
+        // surface cache 조명은 이 그래프의 첫 Radia view에서 이미 비췄다.
+        const auto addRadiaGather = [&](GraphTexture gbufferA,
+                                        GraphTexture gbufferB) noexcept -> Result<void> {
+            if (captureFaceView || !radiaView) {
+                return Result<void>::Success();
+            }
+
+            // 파란 잡음 시스템 텍스처(RenderBase 11.6절)다. 머티리얼 문맥이 있으면 늘 있다.
+            if (systemTextures_.blueNoise.IsNull()) {
+                return Result<void>::Failure(ErrorCode::NotReady);
+            }
+
+            auto blueNoise = ImportTextureOnce(device, handles, graph, importedTextures,
+                                               systemTextures_.blueNoise);
+            if (!blueNoise) {
+                return Result<void>::Failure(blueNoise.Error());
+            }
+
+            RadiaProbeInputs gatherInputs;
+            gatherInputs.bindings = &bindings;
+            gatherInputs.skyCube = sky.cube;
+            gatherInputs.blueNoise = blueNoise.Value();
+            gatherInputs.sceneDepth = depth.Value();
+            gatherInputs.closestHzb = finalHzb.closest;
+            gatherInputs.gbufferA = gbufferA;
+            gatherInputs.gbufferB = gbufferB;
+            gatherInputs.velocity = output.velocity;
+            return AddRadiaGather(sceneFrame, buffers, view, gatherInputs, importedTemporalHistory,
+                                  viewIrradiance);
+        };
+
         // Forward+ 화면 AO(30.4절 RS7c2 — HZB 뒤·base pass 앞, prepass 끔이면 없음)다.
         if (drawMaterials && !deferred) {
             if (auto added = addScreenAo(GraphTexture{}, forwardIndirectOcclusion); !added) {
@@ -12048,6 +12092,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     !added) {
                     return added;
                 }
+            }
+
+            if (auto added = addRadiaGather(GraphTexture{}, GraphTexture{}); !added) {
+                return added;
             }
 
             output.screenAmbientOcclusion = forwardIndirectOcclusion;
@@ -12161,6 +12209,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     !added) {
                     return added;
                 }
+            }
+
+            if (auto added = addRadiaGather(output.gbufferA, output.gbufferB); !added) {
+                return added;
             }
 
             output.screenAmbientOcclusion = screenAo;
@@ -12865,13 +12917,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                             continue;
                         }
 
-                        auto history = graph.ImportTexture(entry.handle, "PostTemporalHistory");
-                        if (!history) {
-                            return Result<void>::Failure(history.Error());
-                        }
-
-                        importedTemporalHistory = history.Value();
-                        auto straight = StraightenHistory(graph, cache, entry, history.Value());
+                        auto straight =
+                            TraceTemporalHistory(graph, cache, entry, importedTemporalHistory);
                         if (!straight) {
                             return Result<void>::Failure(straight.Error());
                         }
@@ -13816,7 +13863,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 lighting.gbufferB = output.gbufferB;
                 lighting.gbufferC = output.gbufferC;
                 lighting.screenAmbientOcclusion = screenAo;
-                lighting.screenIndirectIrradiance = viewIrradiance;
+                // Radia의 간접광은 물 밑 표면의 것이라 수면에 쓰지 않는다(37.5m절 6).
+                lighting.screenIndirectIrradiance = radiaView ? irradianceBlack : viewIrradiance;
                 lighting.screenVoxelSpecular = viewSpecular;
                 lighting.lightData = lightGridOutput.lightDataView;
                 lighting.lightGrid = lightGridOutput.gridView;
@@ -16999,6 +17047,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SelectScreenSpaceReflectionQuality(view.view.post,
                                                    desc_.screenSpaceReflectionQuality) !=
                     ScreenSpaceReflectionQuality::Off;
+            // Radia의 화면 추적도 지난 프레임의 장면 색을 읽는다(37.5m절 4).
+            const bool sceneColorHistory =
+                forwardSsrSceneColorHistory ||
+                (radiaView && !view.view.temporalAA && !view.reflectionCapture);
 
             auto exposureHandle = graph.ExportTexture(chain.Value().exposure);
             if (!exposureHandle) {
@@ -17041,16 +17093,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     (void)retired.TryPushBack(historyHandle.Value());
                     return pushed;
                 }
-            } else if (forwardSsrSceneColorHistory) {
-                // 시간 AA가 아닌 Forward+ SSR view는 후처리 입력 장면 색(TAA 자리)을 history로
-                // 둔다(34.2절 RS10d3 — UE PostProcessing.cpp:3484–3499 추출). 시험·진단이 같은 장면
-                // 색을 export할 수 있어 복사본을 export한다.
+            } else if (sceneColorHistory) {
+                // 시간 AA가 아닌 Forward+ SSR·Radia view는 후처리 입력 장면 색(TAA 자리)을
+                // history로 둔다(34.2절 RS10d3 — UE PostProcessing.cpp:3484–3499 추출). 시험·진단이
+                // 같은 장면 색을 export할 수 있어 복사본을 export한다.
                 graphics::TextureDesc historyDesc;
                 historyDesc.width = static_cast<uint32>(view.view.bufferSize.x);
                 historyDesc.height = static_cast<uint32>(view.view.bufferSize.y);
                 historyDesc.format = RendererSceneColorFormat;
                 historyDesc.usage = graphics::TextureUsage::RenderTarget;
-                auto history = graph.CreateTexture(historyDesc, "ForwardSsrSceneColorHistory");
+                auto history = graph.CreateTexture(historyDesc, "SceneColorHistory");
                 if (!history) {
                     return Result<void>::Failure(history.Error());
                 }
@@ -17061,7 +17113,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 copyAccesses.Texture(source, graphics::ResourceAccess::CopySource)
                     .Texture(target, graphics::ResourceAccess::CopyDestination);
                 if (auto added = graph.AddPass(
-                        ForwardSsrHistoryCopyPassName, GraphPassKind::Copy, GraphPassFlags::None,
+                        SceneColorHistoryPassName, GraphPassKind::Copy, GraphPassFlags::None,
                         copyAccesses,
                         [source, target](GraphPassContext& pass) noexcept {
                             auto copied = pass.Commands().CopyTexture(pass.Texture(target),
@@ -17069,7 +17121,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                             if (!copied) {
                                 Log::Error(LogRenderer,
                                            "Renderer could not copy the scene color history for "
-                                           "forward screen space reflections: {Error}",
+                                           "screen traces: {Error}",
                                            ErrorCodeName(copied.Error()));
                             }
                         });

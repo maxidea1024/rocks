@@ -1405,6 +1405,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             if (engineAssets != nullptr) {
                 startup.project =
                     render::ProjectShaderSettingsFrom(engineAssets->Manifest().shaderSettings);
+                startup.meshDistanceFieldsCooked =
+                    render::MeshDistanceFieldsCooked(engineAssets->Manifest().shaderSettings);
             }
 
             auto host = UniquePtr<screen::ScreenHost>::TryMake(allocator, allocator, *device,

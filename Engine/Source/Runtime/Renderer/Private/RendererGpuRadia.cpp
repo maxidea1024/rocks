@@ -1,12 +1,61 @@
 #include <Renderer/RendererGpu.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <RenderGraph/RenderGraph.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 #include <Shared/RadiaLightingLayout.h>
 
+#include "OwnedBuffer.h"
+
 // 렌더러가 surface cache 조명에 장면 표와 view를 잇는(Docs/Design/Renderer 37.5h절) 자리다.
 namespace rocks::render {
+
+namespace {
+
+constexpr char RadiaGatherLabel[] = "RadiaGather";
+
+// 이력으로 넘길 텍스처를 export해 담는다. 실패하면 이미 export한 것을 놓는다.
+Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, ViewId view,
+                                      const RadiaProbeTargets& targets,
+                                      RadiaGatherHistoryList& list) noexcept {
+    RadiaGatherHistory history;
+    history.view = view;
+    history.layout = targets.layout;
+    struct Request {
+        GraphTexture source;
+        RenderHandle* target;
+    };
+
+    const Request requests[] = {{targets.position, &history.probePosition},
+                                {targets.radiance, &history.probeRadiance},
+                                {targets.gather, &history.gather},
+                                {targets.sceneDepth, &history.sceneDepth}};
+    Result<void> status = Result<void>::Success();
+    for (const Request& request : requests) {
+        auto exported = frame.graph.ExportTexture(request.source);
+        if (!exported) {
+            status = Result<void>::Failure(exported.Error());
+            break;
+        }
+
+        *request.target = exported.Value();
+    }
+
+    if (status) {
+        status = list.Record(history);
+    }
+
+    if (!status) {
+        for (const Request& request : requests) {
+            HandBackResource(*request.target, frame.retired, RadiaGatherLabel);
+        }
+    }
+
+    return status;
+}
+
+} // namespace
 
 Result<void> RendererGpu::PrepareRadiaLighting(const SceneGpuFrame& frame,
                                                RenderSceneId scene) noexcept {
@@ -22,7 +71,8 @@ Result<void> RendererGpu::PrepareRadiaLighting(const SceneGpuFrame& frame,
         return Result<void>::Success();
     }
 
-    return radiaLighting_.Prepare(frame, renderer_->Radia().Settings(), tables, surface, scene);
+    return radiaLighting_.Prepare(frame, renderer_->Radia().Settings(),
+                                  renderer_->RadiaLighting().quality, tables, surface, scene);
 }
 
 Result<void> RendererGpu::AddRadiaLighting(const SceneGpuFrame& frame, RenderSceneId scene,
@@ -48,6 +98,7 @@ Result<void> RendererGpu::AddRadiaLighting(const SceneGpuFrame& frame, RenderSce
     }
 
     inputs.settings = renderer_->Radia().Settings();
+    inputs.quality = lighting.quality;
     inputs.views = Span<const RadiaLightingView>(views, count);
     inputs.lights = &lighting.lights;
     inputs.firstClipmapExtent = lighting.firstClipmapExtent;
@@ -99,6 +150,148 @@ Result<void> RendererGpu::AddRadiaVisualization(const SceneGpuFrame& frame, Rend
     inputs.renderSize = view.renderSize;
     return AddRadiaVisualizePasses(frame.graph, frame.cache, frame.shaders, radiaVisualize_,
                                    distanceFieldVisualize_, inputs);
+}
+
+RenderHandle RendererGpu::LatestRadiaGather(RenderSceneId scene, ViewId view) const noexcept {
+    const SceneBuffers* buffers = FindScene(scene);
+    const RadiaGatherHistory* latest =
+        buffers != nullptr ? buffers->radiaGather.Latest(view) : nullptr;
+    return latest != nullptr ? latest->gather : RenderHandle{};
+}
+
+Result<void> RendererGpu::ImportRadiaGatherHistory(const SceneGpuFrame& frame,
+                                                   const SceneBuffers& buffers,
+                                                   const RenderViewResult& view,
+                                                   RadiaProbeInputs& inputs,
+                                                   GraphTexture& importedHistory) noexcept {
+    const RadiaGatherHistory* history = buffers.radiaGather.Previous(view.view.id);
+    if (history == nullptr) {
+        return Result<void>::Success();
+    }
+
+    RadiaProbeHistory& previous = inputs.previous;
+    struct Request {
+        RenderHandle source;
+        GraphTexture* target;
+        const char* name;
+        bool wanted;
+    };
+
+    const bool sameProbes = history->layout == inputs.layout;
+    const Request requests[] = {
+        {history->probePosition, &previous.probePosition, "RadiaPreviousProbePosition", sameProbes},
+        {history->probeRadiance, &previous.probeRadiance, "RadiaPreviousProbeRadiance", sameProbes},
+        {history->gather, &previous.gather, "RadiaPreviousGather", true},
+        {history->sceneDepth, &previous.sceneDepth, "RadiaPreviousSceneDepth", true}};
+    for (const Request& request : requests) {
+        if (!request.wanted) {
+            continue;
+        }
+
+        auto imported = frame.graph.ImportTexture(request.source, request.name);
+        if (!imported) {
+            return Result<void>::Failure(imported.Error());
+        }
+
+        *request.target = imported.Value();
+    }
+
+    for (const TemporalHistoryEntry& entry : buffers.previousTemporal) {
+        if (!(entry.view == view.view.id)) {
+            continue;
+        }
+
+        auto traced = TraceTemporalHistory(frame.graph, frame.cache, entry, importedHistory);
+        if (!traced) {
+            return Result<void>::Failure(traced.Error());
+        }
+
+        const TracedHistory& color = traced.Value();
+        if (color.color.IsNull() || color.extent.x <= 0 || color.extent.y <= 0) {
+            continue;
+        }
+
+        const Vec2 scale(1.0f / static_cast<float>(color.extent.x),
+                         1.0f / static_cast<float>(color.extent.y));
+        previous.sceneColor = color.color;
+        previous.sceneColorUvScale = Vec2(static_cast<float>(color.rectSize.x) * scale.x,
+                                          static_cast<float>(color.rectSize.y) * scale.y);
+        previous.sceneColorUvBias = Vec2(static_cast<float>(color.rectMin.x) * scale.x,
+                                         static_cast<float>(color.rectMin.y) * scale.y);
+        previous.sceneColorScale =
+            entry.preExposure > 0.0f ? view.view.preExposure / entry.preExposure : 1.0f;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                         const RenderViewResult& view, RadiaProbeInputs& inputs,
+                                         GraphTexture& importedHistory,
+                                         GraphTexture& irradiance) noexcept {
+    const RendererRadia& radia = renderer_->Radia();
+    const RenderSceneId scene = buffers.scene;
+    const bool open = radiaProbes_.IsOpen() && radiaLighting_.IsOpen();
+    if (!open || radia.FindScene(scene) == nullptr || inputs.closestHzb.IsNull()) {
+        if (!radiaGatherReported_) {
+            radiaGatherReported_ = true;
+            const char* reason = "the view has no hierarchical depth";
+            if (!open) {
+                reason = "the engine shader set has no Radia shaders (recook the engine shaders)";
+            } else if (radia.FindScene(scene) == nullptr) {
+                reason = "the scene has no Radia scene";
+            }
+
+            Log::Error(LogRenderer,
+                       "Renderer cannot gather Radia global illumination: {Reason}; views that "
+                       "request it are drawn without indirect diffuse light (reported once)",
+                       reason);
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 자원이 아직 없는 프레임이다(장면을 막 만들었거나 거리장을 짓는 중이다).
+    if (!globalDistanceFields_.FindBinding(scene, view.view.id, inputs.globalField) ||
+        inputs.globalField.pageObjects.IsNull() ||
+        !distanceFields_.FindBinding(scene, inputs.meshFields) ||
+        !radiaScenes_.FindBinding(scene, frame.number, inputs.scene) ||
+        !radiaSurfaces_.FindBinding(scene, frame.number, inputs.surface) ||
+        !radiaLighting_.FindBinding(scene, frame.number, inputs.lighting)) {
+        return Result<void>::Success();
+    }
+
+    auto feedback = RadiaFeedbackFor(frame, scene, view.view.id);
+    if (!feedback) {
+        return Result<void>::Failure(feedback.Error());
+    }
+
+    inputs.feedback = feedback.Value();
+    // surface cache를 그리는 view는 화면에 보이는 자리의 페이지만 부른다.
+    const RadiaVisualization visualization = view.view.radiaVisualization;
+    if (visualization != RadiaVisualization::None &&
+        visualization != RadiaVisualization::CardPlacement) {
+        inputs.feedback.tileSize = 0;
+    }
+
+    inputs.settings = radia.Settings();
+    inputs.quality = view.view.post.radia;
+    inputs.renderSize = view.view.renderSize;
+    inputs.layout = MakeRadiaProbeLayout(inputs.settings.probe, inputs.quality.finalGatherQuality,
+                                         inputs.renderSize);
+    inputs.frameNumber = frame.number;
+    if (auto imported = ImportRadiaGatherHistory(frame, buffers, view, inputs, importedHistory);
+        !imported) {
+        return imported;
+    }
+
+    auto gathered = AddRadiaProbePasses(frame, radiaProbes_, radiaLighting_.Shaders(), inputs);
+    if (!gathered) {
+        return Result<void>::Failure(gathered.Error());
+    }
+
+    irradiance = gathered.Value().gather;
+    return RecordRadiaGatherHistory(frame, view.view.id, gathered.Value(), buffers.radiaGather);
 }
 
 } // namespace rocks::render

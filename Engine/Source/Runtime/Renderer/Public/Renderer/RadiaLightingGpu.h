@@ -17,6 +17,7 @@
 #include <Renderer/PostShaderPass.h>
 #include <Renderer/RadiaLightingUpdate.h>
 #include <Renderer/RadiaRadiosityLayout.h>
+#include <Renderer/RadiaSceneQuality.h>
 #include <Renderer/RadiaSceneGpu.h>
 #include <Renderer/RadiaSettings.h>
 #include <Renderer/RadiaSurfaceGpu.h>
@@ -114,6 +115,7 @@ struct RadiaLightingInputs {
     // View와 CloudShadowSampling, radiosity가 켜져 있으면 SkyLight도 묶여 있어야 한다.
     const SharedConstantBindings* bindings = nullptr;
     RadiaSettings settings;
+    RadiaSceneQuality quality;
     RadiaSceneBinding scene;
     RadiaSurfaceBinding surface;
     // 하나에서 RadiaLightingMaxViews개까지다. radiosity가 켜져 있으면 모두 객체 격자가 있어야 한다.
@@ -136,7 +138,7 @@ struct RadiaLightingInputs {
 // 37.5h·37.5k절). RendererGpu가 하나를 갖는다.
 //
 // 사용 예(장면 pass 앞):
-//   (void)lighting.Prepare(frame, settings, sceneBinding, surfaceBinding, scene);
+//   (void)lighting.Prepare(frame, settings, quality, sceneBinding, surfaceBinding, scene);
 //   ... // 카드를 임시 캡처 atlas에 그린다
 //   (void)lighting.RecordMove(frame, cache, scene);
 //   (void)surfaces.RecordUpdate(...);
@@ -160,13 +162,19 @@ public:
         return shaders_.IsOpen();
     }
 
+    // 화면 probe의 pass가 간접 dispatch 인자를 만드는 셰이더를 함께 쓴다.
+    const RadiaLightingShaders& Shaders() const noexcept {
+        return shaders_;
+    }
+
     // 장면의 자원을 이 그래프에 둔다. 새로 만든 atlas는 0이고 모든 페이지를 처음부터 비춘다. atlas
-    // 크기나 radiosity의 배치(간격·해상도·켜기)가 바뀌면 모두 새로 만든다.
-    // 페이지가 늘면 갱신 기록을 옮긴 큰 버퍼로 바꾼다. 셰이더가 없으면 아무것도 하지 않는다. 오류:
-    // 할당·장치 자원 실패(그 그래프에는 binding이 없다).
+    // 크기나 radiosity의 배치(간격·해상도·켜기)가 바뀌면 모두 새로 만든다. quality는
+    // RecordLighting에 넘기는 것과 같아야 한다. 페이지가 늘면 갱신 기록을 옮긴 큰 버퍼로 바꾼다.
+    // 셰이더가 없으면 아무것도 하지 않는다. 오류: 할당·장치 자원 실패(그 그래프에는 binding이
+    // 없다).
     Result<void> Prepare(const SceneGpuFrame& frame, const RadiaSettings& settings,
-                         const RadiaSceneBinding& radiaScene, const RadiaSurfaceBinding& surface,
-                         RenderSceneId scene) noexcept;
+                         const RadiaSceneQuality& quality, const RadiaSceneBinding& radiaScene,
+                         const RadiaSurfaceBinding& surface, RenderSceneId scene) noexcept;
 
     // 다시 찍은 페이지의 옛 직접광과 간접광을 임시 텍스처로 읽는 pass와, 그것을 새 자리에 쓰는
     // pass를 넣는다. 둘 사이에 RadiaSurfaceGpu::RecordUpdate를 부른다. 준비하지 않았거나 찍은
@@ -204,6 +212,7 @@ private:
         GraphBuffer pageUpdates;
         uint32 size = 0;
         RadiaRadiosityLayout radiosity;
+        float diffuseColorBoost = 1.0f;
         uint32 pageCapacity = 0;
         uint64 preparedFrame = NumericLimits<uint64>::Max();
         // 이번에 만든 atlas라 옛 조명이 없다.

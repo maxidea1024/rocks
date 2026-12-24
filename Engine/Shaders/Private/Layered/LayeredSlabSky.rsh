@@ -1,5 +1,5 @@
 // slab closure의 간접광 반응이다(Docs/Design/LayeredSurface 8.7절 — UE SubstrateEvaluation.ush
-// SubstrateEvaluateForEnvLight). Lighting/SkyLighting.rsh와 Layered/LayeredSlabShading.rsh 뒤에 넣는다. clear coat의
+// SubstrateEvaluateForEnvLight). Lighting/ScreenIndirectDiffuse.rsh와 Layered/LayeredSlabShading.rsh 뒤에 넣는다. clear coat의
 // 두 층은 GBuffer 모델의 식(DeferredSkyLighting)을 쓴다.
 #pragma once
 
@@ -100,7 +100,7 @@ LightingSplit LayeredSkyLighting(ShadingParameters shading, LayeredSkyInput sky)
         result = DeferredSkyLightingSurface(shading, sky.normal, sky.cameraVector, shading.roughness, sky.gbufferAo,
                                             sky.screenAo, sky.position, sky.svPosition, sky.viewDepth, ssr);
     } else {
-        if (skyPresent) {
+        if (SkyLightingDiffusePresent()) {
             const float3 front = SkyLightingShDiffuse(sky.normal) * skyLightColor.rgb * LayeredSkyDiffuseColor(shading);
             result.diffuse = skyVisibility * (front + SkyLightingBackfaceDiffuse(shading, sky.normal));
         }
@@ -113,10 +113,37 @@ LightingSplit LayeredSkyLighting(ShadingParameters shading, LayeredSkyInput sky)
         result.diffuse *= below;
         result.specular *= below;
         // fuzz의 환경광은 방향성이 약해 확산 SH로 받는다. 산란 확산광이 아니므로 반사 몫에 더한다.
-        if (skyPresent) {
+        if (SkyLightingDiffusePresent()) {
             result.specular += skyVisibility * SkyLightingShDiffuse(sky.normal) * skyLightColor.rgb * slab.fuzzColor *
                                (slab.fuzzAmount * LayeredFuzzAlbedo(slab.fuzzRoughness, NoV));
         }
+    }
+
+    return result;
+}
+
+// closure 하나가 화면 간접 확산광으로 내는 빛이다(closure 무게를 곱하기 전). fuzz의 몫은 sky와 같이 반사에 더한다.
+LightingSplit LayeredScreenIndirect(ShadingParameters shading, LayeredSkyInput sky) {
+    const LayeredSlab slab = shading.slab;
+    LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
+    if (ScreenIndirectFromRadia()) {
+        const float NoV = saturate(dot(sky.normal, sky.cameraVector));
+        float3 diffuseColor = LayeredSkyDiffuseColor(shading);
+        if (shading.shadingModel == ShadingModelClearCoat) {
+            diffuseColor = SkyLightingSurfaceColors(shading, shading.roughness, NoV, true).diffuse;
+        }
+
+        const float3 backfaceColor = shading.shadingModel == ShadingModelTwoSidedFoliage ? shading.subsurfaceColor
+                                                                                         : float3(0.0, 0.0, 0.0);
+        result.diffuse = ShadeRadiaGather(diffuseColor, backfaceColor, sky.gbufferAo, sky.svPosition);
+        if (HasLayeredState(slab.state, LayeredStateFuzz)) {
+            result.diffuse *= LayeredFuzzTransmission(slab.fuzzRoughness, slab.fuzzAmount, NoV);
+            result.specular = ShadeRadiaGather(slab.fuzzColor, float3(0.0, 0.0, 0.0), sky.gbufferAo, sky.svPosition) *
+                              (slab.fuzzAmount * LayeredFuzzAlbedo(slab.fuzzRoughness, NoV));
+        }
+    } else {
+        result.diffuse =
+            ForwardVoxelIndirectDiffuse(shading.diffuseColor * SkyLightingDiffuseScale(shading), sky.svPosition);
     }
 
     return result;

@@ -8,3 +8,6 @@
 #define VIEW_FLAG_DEFERRED 128
 // 이 view가 거울 view다(C++ ViewFlagMirrored — UE View.CullingSign −1).
 #define VIEW_FLAG_MIRRORED 256
+// Radia가 이 view의 간접 확산광을 만든다(C++ ViewFlagRadiaGather — 37.5m절 6). 불투명 표면은 sky light의 확산을
+// 더하지 않는다.
+#define VIEW_FLAG_RADIA_GATHER 512

@@ -1,0 +1,105 @@
+#include <Renderer/RadiaGatherHistory.h>
+
+#include <Renderer/Renderer.h>
+
+#include "OwnedBuffer.h"
+
+namespace rocks::render {
+
+namespace {
+
+constexpr usize RadiaGatherHistoryTextures = 4;
+constexpr char RadiaGatherHistoryLabel[] = "Radia gather history";
+
+bool IsReadyHistory(const RenderHandleTable& handles, const RadiaGatherHistory& history) noexcept {
+    const RenderHandle textures[RadiaGatherHistoryTextures] = {
+        history.probePosition, history.probeRadiance, history.gather, history.sceneDepth};
+    for (const RenderHandle texture : textures) {
+        const auto state = handles.State(texture);
+        if (!state || state.Value() != RenderResourceState::Ready) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool ContinuesView(Span<const RenderViewResult> views, ViewId view) noexcept {
+    for (const RenderViewResult& result : views) {
+        if (result.view.id == view) {
+            return !result.historyReset;
+        }
+    }
+
+    return false;
+}
+
+void HandBackHistory(RadiaGatherHistory& history, Array<RenderHandle>& retired) noexcept {
+    RenderHandle* textures[RadiaGatherHistoryTextures] = {
+        &history.probePosition, &history.probeRadiance, &history.gather, &history.sceneDepth};
+    for (RenderHandle* texture : textures) {
+        HandBackResource(*texture, retired, RadiaGatherHistoryLabel);
+    }
+}
+
+const RadiaGatherHistory* FindHistory(const Array<RadiaGatherHistory>& list, ViewId view) noexcept {
+    for (const RadiaGatherHistory& history : list) {
+        if (history.view == view) {
+            return &history;
+        }
+    }
+
+    return nullptr;
+}
+
+} // namespace
+
+Result<void> RadiaGatherHistoryList::BeginFrame(const RenderHandleTable& handles,
+                                                Span<const RenderViewResult> views,
+                                                Array<RenderHandle>& retired) noexcept {
+    // 자리를 먼저 확보한다. 넘기다 실패하면 이미 놓은 handle을 다시 놓게 된다.
+    if (auto reserved =
+            retired.TryReserve(retired.Size() + latest_.Size() * RadiaGatherHistoryTextures);
+        !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = previous_.TryReserve(latest_.Size()); !reserved) {
+        return reserved;
+    }
+
+    previous_.Clear();
+    for (RadiaGatherHistory& history : latest_) {
+        if (ContinuesView(views, history.view) && IsReadyHistory(handles, history)) {
+            (void)previous_.TryPushBack(history);
+        }
+
+        HandBackHistory(history, retired);
+    }
+
+    latest_.Clear();
+    return Result<void>::Success();
+}
+
+const RadiaGatherHistory* RadiaGatherHistoryList::Previous(ViewId view) const noexcept {
+    return FindHistory(previous_, view);
+}
+
+const RadiaGatherHistory* RadiaGatherHistoryList::Latest(ViewId view) const noexcept {
+    return FindHistory(latest_, view);
+}
+
+Result<void> RadiaGatherHistoryList::Record(const RadiaGatherHistory& history) noexcept {
+    return latest_.TryPushBack(history);
+}
+
+void RadiaGatherHistoryList::Release(Array<RenderHandle>& retired) noexcept {
+    for (RadiaGatherHistory& history : latest_) {
+        HandBackHistory(history, retired);
+    }
+
+    latest_.Clear();
+    previous_.Clear();
+}
+
+} // namespace rocks::render

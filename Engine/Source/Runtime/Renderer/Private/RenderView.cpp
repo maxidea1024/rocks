@@ -85,6 +85,20 @@ bool IsFiniteRotator(const Rotator<double>& rotator) noexcept {
            math::IsFinite(rotator.roll);
 }
 
+bool IsFiniteRadiaSettings(const PostRadiaSettings& radia) noexcept {
+    return math::IsFinite(radia.sceneLightingQuality) && math::IsFinite(radia.sceneDetail) &&
+           math::IsFinite(radia.sceneViewDistance) &&
+           math::IsFinite(radia.sceneLightingUpdateSpeed) &&
+           math::IsFinite(radia.finalGatherQuality) &&
+           math::IsFinite(radia.finalGatherLightingUpdateSpeed) &&
+           math::IsFinite(radia.maxTraceDistance) && math::IsFinite(radia.surfaceCacheResolution) &&
+           math::IsFinite(radia.diffuseColorBoost) && math::IsFinite(radia.skylightLeaking) &&
+           math::IsFinite(radia.skylightLeakingTint[0]) &&
+           math::IsFinite(radia.skylightLeakingTint[1]) &&
+           math::IsFinite(radia.skylightLeakingTint[2]) &&
+           math::IsFinite(radia.fullSkylightLeakingDistance);
+}
+
 } // namespace
 
 const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
@@ -278,6 +292,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         !math::IsFinite(desc.post.indirectLightingColor[1]) ||
         !math::IsFinite(desc.post.indirectLightingColor[2])) {
         return "indirect lighting color or intensity is not finite";
+    }
+
+    if (!IsFiniteRadiaSettings(desc.post.radia)) {
+        return "a Radia setting is not finite";
     }
 
     // 렌더 모드와 PathTracing 표본 수(35.2절 RS11b)다.
@@ -738,12 +756,13 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     out.viewFlags =
         (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular | ViewFlagDeferred
                                                     : 0u) |
-        (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
+        (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u) |
+        (current.indirectLighting.gi == DynamicGiMethod::Radia ? ViewFlagRadiaGather : 0u);
     out.viewMode = static_cast<uint32>(current.viewMode);
     // 간접광 배율 셋(35.2절 RS11a — UE
     // IndirectLightingColorScale·PrecomputedIndirect*ColorScale)이다.
-    const IndirectLightingScales scales = ComputeIndirectLightingScales(
-        current.post, ResolveIndirectLightingMethods(current.post, IndirectLightingCaps{}));
+    const IndirectLightingScales scales =
+        ComputeIndirectLightingScales(current.post, current.indirectLighting);
     // w 넷과 스칼라 셋은 머티리얼 노드 DepthOfFieldFunction의 값이다(51.5.9절 PP2d — UE View
     // DepthOfField*·CircleDOFParams). DOF를 끈 view에도 초점 값은 채운다(UE와 같다).
     const PostDepthOfFieldSettings& lens = current.post.depthOfField;

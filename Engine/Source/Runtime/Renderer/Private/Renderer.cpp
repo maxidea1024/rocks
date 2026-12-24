@@ -38,6 +38,7 @@ static_assert(ViewFlagHeightFogHoldout == VIEW_FLAG_HEIGHT_FOG_HOLDOUT);
 // view 종류 bit(HLSL Shared/ViewFlagDefinitions.h — 51.5.9절 PP2d)도 같다.
 static_assert(ViewFlagDeferred == VIEW_FLAG_DEFERRED);
 static_assert(ViewFlagMirrored == VIEW_FLAG_MIRRORED);
+static_assert(ViewFlagRadiaGather == VIEW_FLAG_RADIA_GATHER);
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
@@ -1308,6 +1309,7 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             // 낮춘 방식은 (축, 요청)마다 한 번 알린다(35.2절 RS11a — 조용한 대체 금지).
             const IndirectLightingResolution resolved =
                 ResolveIndirectLightingMethods(made.Value().post, indirectLightingCaps_);
+            made.Value().indirectLighting = resolved;
             const uint32 giBit = 1u << static_cast<uint32>(resolved.requestedGi);
             if (resolved.giLowering != IndirectLightingLowering::None &&
                 (indirectLoweringReported_ & giBit) == 0) {
@@ -2432,8 +2434,17 @@ Result<void> Renderer::BuildRadiaLighting(const RenderScene& scene) noexcept {
         return Result<void>::Success();
     }
 
+    PostRadiaSettings settings[RadiaLightingMaxViews];
+    uint32 settingsCount = 0;
+    for (const uint32 index : radiaLighting_.views) {
+        settings[settingsCount++] = views[index].view.post.radia;
+    }
+
+    radiaLighting_.quality = RadiaSceneQualityOf(
+        radia_.Settings(), Span<const PostRadiaSettings>(settings, settingsCount));
     const GlobalDistanceFieldLayout layout = MakeGlobalDistanceFieldLayout(
-        distanceFields_.Settings().global, DefaultGlobalDistanceFieldViewDistance);
+        distanceFields_.Settings().global,
+        static_cast<double>(math::Max(settings[0].sceneViewDistance, 1.0f)));
     radiaLighting_.firstClipmapExtent = layout.Extent(0);
     // 끄면 광원 없이 비춘다. 그래도 갱신은 돌아 옛 직접광이 사라진다.
     if (!radia_.Settings().lighting.direct) {
