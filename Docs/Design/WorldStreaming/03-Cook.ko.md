@@ -48,7 +48,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 
 ## 3.6 쿠킹 출력
 
-`LevelAsset`에 쿠킹 전용 필드를 더한다(`ReadOnly` — 에디터 원천에서는 비어 있다).
+`LevelAsset`에 쿠킹 전용 필드를 더한다(`ReadOnly` — 에디터 소스에서는 비어 있다).
 
 | 필드 | 형 | 뜻 |
 | --- | --- | --- |
@@ -83,7 +83,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 
 규칙:
 
-1. **셀 의존은 Soft로 적는다.** 주 패키지의 Hard 의존(`assetReferences`)은 주 본문의 것만이다. 셀의 Hard 에셋은 `assets`(Soft)에 두어 주 레벨과 함께 상주하지 않게 한다. 쿠커는 원천 간선(편집기 레벨의 Hard)을 따라 그 에셋을 쿠킹 대상에 넣는다. 매니페스트 검증은 대상 밖 Soft를 오류로 잡지 않으므로(로드 때 `NotFound`), 레벨 처리기가 셀 `assets`마다 쿠킹 대상인지 따로 검사하고 아니면 `MissingDependency`로 실패한다. 파생 에셋(저장 태그로 선언한 것 — AssetSystem 24.5절)도 같다: 셀 본문의 노드가 선언한 것은 그 셀의 `assets`에, 주 본문의 노드가 선언했거나 어느 노드도 선언하지 않은 것은 주 레벨의 `assetReferences`에 둔다(Terrain 9.8.4절).
+1. **셀 의존은 Soft로 적는다.** 주 패키지의 Hard 의존(`assetReferences`)은 주 본문의 것만이다. 셀의 Hard 에셋은 `assets`(Soft)에 두어 주 레벨과 함께 상주하지 않게 한다. 쿠커는 소스 간선(편집기 레벨의 Hard)을 따라 그 에셋을 쿠킹 대상에 넣는다. 매니페스트 검증은 대상 밖 Soft를 오류로 잡지 않으므로(로드 때 `NotFound`), 셀 `assets`가 모두 대상이라는 것을 쿠킹이 보장해야 한다. 레벨과 구운 레벨의 소스 간선은 대상 계산이 걷고, 그 Hard 대상이 색인에 없거나 NeverCook이면 쿠킹이 오류로 멈춘다. 저장한 의존 표에 없는 값은 레벨 처리기가 `MissingDependency`로 실패한다. NeverCook인 레벨은 걷지 않으므로 구울 수 없다(`NeverCookReferenced` 오류). 파생 에셋(저장 태그로 선언한 것 — AssetSystem 24.5절)도 같다: 셀 본문의 노드가 선언한 것은 그 셀의 `assets`에, 주 본문의 노드가 선언했거나 어느 노드도 선언하지 않은 것은 주 레벨의 `assetReferences`에 둔다(Terrain 9.8.4절).
 2. 셀 본문 bulk는 주 본문과 같은 배치(sidecar가 있으면 sidecar)·같은 codec을 쓴다. 셀마다 범위 읽기 한 번이다(LevelLoader 본문 읽기와 같은 길).
 3. 셀 표는 entity가 셀 하나에만 든다(셀 사이 중복 없음). 주 본문 entity와도 겹치지 않는다. 본문 인코딩은 강한 참조로 닿는 객체를 모두 담으므로, 인코딩 뒤 본문 노드의 Actor 집합이 그 셀(또는 주 본문)의 소속과 정확히 같은지 검사한다. 다르면 `CorruptData`(`StreamingDescriptorsStale`)다. 셀 Actor가 자기 `Level` 객체를 강한 참조로 가리켜도 같다(셀마다 `Level`이 다르다). weak로 가리키면 본문에서 null이 되므로 Warning이다.
 4. `entityLevels`(SoftEntityId가 가리키는 레벨 — Prefab 14.8절)는 주 Level 것 그대로다(셀은 같은 레벨 에셋의 일부다 — 4.8절).
@@ -104,7 +104,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 UE Partitioned(1.2.7절)에 해당한다. 바깥 레벨이 스트리밍 레벨일 때만 굽는다. 바깥 레벨이 스트리밍 레벨이 아니면 레벨 인스턴스는 지금처럼 로드 때 별도 Level로 편입한다(PF9b — UE도 World Partition이 아닌 World에서는 레벨 인스턴스를 레벨 스트리밍으로 연다).
 
 1. `LevelInstanceActor`에 `ROCKS_PROPERTY(Edit) LevelInstanceRuntimeBehavior runtimeBehavior`를 더한다 — `Embedded`(기본, UE `Partitioned` — `LevelInstanceActor.cpp:33`) · `Standalone`(UE `LevelStreaming`). Prefab 34장 I1의 "칸을 두지 않는다"는 PF9d에서 바뀐다.
-2. `Embedded` 인스턴스는 쿠커가 안쪽 레벨 원천을 의존 열기(`CookDependencyOpener`)로 열고 그 기술자 표·본문을 읽어, 안쪽 Actor를 바깥 Actor처럼 묶고 나눈다. 안쪽 레벨이 스트리밍 레벨일 필요는 없다(기술자 표는 모든 레벨에 있다 — 2.5절). 이 개정 앞에 저장해 표가 없는 레벨과 표가 낡은 레벨은 `CorruptData`다(3.1절 2와 같은 진단 — 다시 저장, asset = 안쪽 레벨). 안쪽 레벨의 `streaming` 설정(격자·층 목록)은 쓰지 않는다.
+2. `Embedded` 인스턴스는 쿠커가 안쪽 레벨 소스를 의존 열기(`CookDependencyOpener`)로 열고 그 기술자 표·본문을 읽어, 안쪽 Actor를 바깥 Actor처럼 묶고 나눈다. 안쪽 레벨이 스트리밍 레벨일 필요는 없다(기술자 표는 모든 레벨에 있다 — 2.5절). 이 개정 앞에 저장해 표가 없는 레벨과 표가 낡은 레벨은 `CorruptData`다(3.1절 2와 같은 진단 — 다시 저장, asset = 안쪽 레벨). 안쪽 레벨의 `streaming` 설정(격자·층 목록)은 쓰지 않는다.
 3. 안쪽 Actor의 바깥 값(UE `WorldPartitionStreamingGeneration.cpp:1221-1374`):
    - entity = PF9b 레벨 인스턴스 편입과 같은 유도(레벨 인스턴스 Guid 사슬 + 지역 entity — WE-D15). 실행 결과의 Entity ID가 Standalone과 같다. 셀 `Level`에는 인스턴스 Guid가 없어 실행 중 유도가 돌지 않으므로, 쿠킹이 안쪽 지역 값을 담은 자리를 모두 유도한 값으로 바꾼다(8번).
    - bounds·Transform = 인스턴스 levelTransform을 적용한 값(PF9a T1 규칙 — 편입과 같은 함수).
@@ -159,6 +159,8 @@ UE Partitioned(1.2.7절)에 해당한다. 바깥 레벨이 스트리밍 레벨�
 | `StreamingUnknownLayer` | Warning | 맵에 없는 층(층마다 한 번) |
 | `StreamingCellTooLarge` | 오류(InvalidArgument) | 단계 상한 넘음 |
 | `UnsupportedCycle` | 오류(InvalidArgument) | 굽기 순환 |
+| `StaleIndexTags` | Warning | 본문의 노드가 선언한 파생 에셋이 저장 태그에 없음 — 그 노드가 있는 레벨을 다시 저장(3.6절 1). 구운 레벨이 있으면 로그가 그 id도 적는다 |
+| `NeverCookReferenced` | 오류(InvalidArgument) | 쿠킹에서 뺀 레벨을 굽는 인스턴스(3.6절 1) |
 | (로그만) | Warning | 뺀 Actor를 가리키는 `SoftEntityId`를 비움(3.8절 5) |
 
 ## 3.10 따로 읽는 레벨 인스턴스(WS7e)

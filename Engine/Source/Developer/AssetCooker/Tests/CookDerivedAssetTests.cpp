@@ -334,7 +334,7 @@ TEST(CookDerived_OrderAndBytes) {
     }
 }
 
-// 선언을 참조로 넣지 않은 처리기와 만들기에 실패한 생성기는 그 에셋의 오류다.
+// 선언을 참조로 넣지 않은 처리기와 만들기에 실패한 생성기는 그 에셋의 오류다. Soft 참조는 된다.
 TEST(CookDerived_ContractAndBuildFailures) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -354,7 +354,18 @@ TEST(CookDerived_ContractAndBuildFailures) {
         CHECK(scene.run.set.Count() == 0);
     }
 
+    // Soft로만 참조해도 약속을 지킨 것이다.
     scene.processor.drop = false;
+    scene.processor.softOnly = true;
+    {
+        CookRunOutput output(env.allocator);
+        CookRunResult result(env.allocator);
+        REQUIRE(CookPackages(env.allocator, scene.run.Request(output), result));
+        CHECK(result.diagnostics.IsEmpty());
+        CHECK(RecordPosition(output, FixedId(LevelId)) < output.records.Size());
+    }
+
+    scene.processor.softOnly = false;
     scene.generator.buildError = ErrorCode::Unsupported;
     CookRunOutput output(env.allocator);
     CookRunResult result(env.allocator);

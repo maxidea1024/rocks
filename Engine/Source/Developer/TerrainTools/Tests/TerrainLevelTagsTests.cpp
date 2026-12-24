@@ -17,11 +17,17 @@
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
+#include <LevelAssetsEditor/LevelNodeTags.h>
+#include <Object/ObjectAccessContext.h>
+#include <Object/ObjectRegistry.h>
+#include <Terrain/Actors/TerrainRegion.generated.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Render/TerrainMaterialCombinationText.h>
 #include <Terrain/Render/TerrainPerLodMaterial.generated.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainModule.h>
 #include <TerrainTools/World/TerrainLevelTags.h>
+#include <World/Actor.generated.h>
 
 namespace rocks::test::terrain_level_tags_tests_file {
 
@@ -315,6 +321,46 @@ TEST(TerrainLevelTags_SaveTagsCombinations) {
     CHECK(scene.TaggedAndHard(BaseId, "0:grass,0:rock"));
     CHECK(scene.TaggedAndHard(VillainId, "holes,0:hole,0:rock"));
     REQUIRE(scene.world->Shutdown());
+}
+
+// 쿠킹처럼 World가 없는 Registry의 component도 같은 조합을 낸다. 지형 밖의 component는 내지 않는다.
+TEST(TerrainLevelTags_ReadsWithoutAWorld) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterWorldTypes(env.modules) && RegisterTerrainTypes(env.modules));
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    Array<AssetTypeHookRegistration> tokens(env.allocator);
+    REQUIRE(RegisterTerrainLevelTags(hooks, tokens));
+    RegistryOptions options;
+    options.names = &env.names;
+    ObjectRegistry registry(env.allocator, env.types, ContextId{LevelTagsContextHigh, 1}, options);
+    const ObjectAccessContext access = registry.OwnerAccess();
+    ObjectAccessScope scope(access);
+    {
+        auto region = registry.NewObject<TerrainRegion>(access, GeneratedType<TerrainRegion>::Id(),
+                                                        ObjectHandle{}, "Region");
+        auto plain =
+            registry.NewObject<Actor>(access, GeneratedType<Actor>::Id(), ObjectHandle{}, "Plain");
+        REQUIRE(region && plain);
+        TerrainRegion* proxy = Pointer<TerrainRegion>(registry, region.Value().Handle());
+        REQUIRE(proxy != nullptr);
+        REQUIRE(proxy->terrainMaterial.TryAssign(FixedId(BaseId), StringView()));
+        const TypeId type = GeneratedType<TerrainComponent>::Id();
+        auto inside = registry.NewObject<TerrainComponent>(access, type, region.Value().Handle(),
+                                                           "Component");
+        auto outside =
+            registry.NewObject<TerrainComponent>(access, type, plain.Value().Handle(), "Component");
+        REQUIRE(inside && outside);
+        TerrainComponent* component = Pointer<TerrainComponent>(registry, inside.Value().Handle());
+        REQUIRE(component != nullptr && component->GetOwner().IsNull());
+        const ObjectHandle nodes[] = {region.Value().Handle(), inside.Value().Handle(),
+                                      outside.Value().Handle()};
+        LevelNodeTagSink sink(env.allocator);
+        REQUIRE(CollectLevelNodeTags(env.allocator, hooks, registry, access, nodes, sink));
+        REQUIRE(sink.Tags().Size() == 1);
+        CHECK(sink.Tags()[0].asset.asset == FixedId(BaseId));
+    }
+
+    CHECK(registry.Shutdown(access));
 }
 
 } // namespace rocks::test::terrain_level_tags_tests_file

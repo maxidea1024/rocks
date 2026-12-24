@@ -96,8 +96,9 @@ struct CookContext {
     CookDependencyOpener* dependencies = nullptr;
     // 이 대상이 저장 태그로 선언한 파생 에셋의 id다(id 순 — Docs/Design/AssetSystem 24.5절). 선언을
     // 받는 타입의 처리기는 dependencies->Open으로 열어 그 대표 에셋을 쿠킹 패키지의 참조 필드에
-    // 넣는다. 하나라도 쿠킹 패키지의 Hard 의존이 되지 않으면 실행기가 MissingDependency로
-    // 실패시킨다.
+    // 넣는다. 패키지의 일부와 함께 읽는 것은 Soft 참조로 적고 그 부분을 읽는 코드가 먼저 로드한다
+    // (스트리밍 레벨의 셀). 하나라도 쿠킹 패키지의 Hard나 Soft 의존이 되지 않으면 실행기가
+    // MissingDependency로 실패시킨다.
     Span<const AssetId> derivedAssets{};
     // 쓰기의 Soft 참조 값 검사다(Docs/Design/LevelPackage 4.3절 — 레벨 패키지 안 객체 경로 거부,
     // 실행기가 색인과 hook 테이블로 채운다). null이면 보지 않는다. 기본 쓰기(WriteCookedPackage)가

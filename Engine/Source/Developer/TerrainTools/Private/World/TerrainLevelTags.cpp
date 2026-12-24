@@ -27,13 +27,18 @@ Result<void> LevelTagsOfComponent(ObjectRegistry& registry, const ObjectAccessCo
         return Result<void>::Failure(component.Error());
     }
 
+    // 쿠킹의 임시 Registry에는 World가 없어 GetOwner()가 비므로 Outer로 주인을 찾는다.
+    auto owner = registry.GetOuter(access, node);
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
     // 지형 actor가 아닌 곳에 붙은 component는 그려지지 않으므로 쓰는 머티리얼도 없다.
-    const ObjectHandle owner = component.Value()->GetOwner();
-    if (owner.IsNull()) {
+    if (owner.Value().IsNull()) {
         return Result<void>::Success();
     }
 
-    auto proxyBorrow = registry.Resolve<TerrainProxy>(access, owner);
+    auto proxyBorrow = registry.Resolve<TerrainProxy>(access, owner.Value());
     if (!proxyBorrow && proxyBorrow.Error() == ErrorCode::TypeMismatch) {
         return Result<void>::Success();
     }

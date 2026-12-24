@@ -317,9 +317,9 @@ private:
         }
 
         // 선언한 파생 에셋은 모두 쿠킹 패키지가 참조해야 한다. 빠지면 매니페스트에는 있지만 이
-        // 에셋과 함께 로드되지 않는다(24.5절).
+        // 에셋의 어느 부분과도 함께 로드되지 않는다(24.5절). 레벨의 셀은 자기 것을 Soft로 적는다.
         for (AssetId derived : derived_) {
-            if (HasHardDependency(contents.Value().dependencies.View(), derived)) {
+            if (HasLoadDependency(contents.Value().dependencies.View(), derived)) {
                 continue;
             }
 
@@ -390,10 +390,13 @@ private:
         return Release();
     }
 
-    static bool HasHardDependency(Span<const PackageDependencyEntry> dependencies,
+    // dependencies가 asset을 Hard나 Soft로 참조하는지다.
+    static bool HasLoadDependency(Span<const PackageDependencyEntry> dependencies,
                                   AssetId asset) noexcept {
         for (const PackageDependencyEntry& dependency : dependencies) {
-            if (dependency.kind == PackageDependencyKind::Hard && dependency.asset == asset) {
+            const bool loads = dependency.kind == PackageDependencyKind::Hard ||
+                               dependency.kind == PackageDependencyKind::Soft;
+            if (loads && dependency.asset == asset) {
                 return true;
             }
         }

@@ -7,8 +7,9 @@
 namespace rocks {
 
 // entry의 Hard 의존과 entry가 선언한 파생 에셋(풀린 것만)을 차례로 visit에 준다. 선언한 파생 에셋은
-// 쿠킹 패키지의 Hard 의존이 되지만 디스크 패키지의 의존 목록에는 없다. 쿠킹 순서와 키의 그래프처럼
-// Hard 관계 전체가 필요한 곳은 dependencies를 직접 돌지 말고 이 함수를 쓴다.
+// 쿠킹 패키지의 의존이 되지만(보통 Hard, 스트리밍 레벨의 셀이 쓰는 것은 Soft) 디스크 패키지의 의존
+// 목록에는 없다. 쿠킹 순서와 키의 그래프처럼 Hard 관계 전체가 필요한 곳은 dependencies를 직접 돌지
+// 말고 이 함수를 쓴다.
 //
 // 사용 예:
 //   auto walked = ForEachHardCookEdge(index, entry, [&](AssetId dependency) noexcept {

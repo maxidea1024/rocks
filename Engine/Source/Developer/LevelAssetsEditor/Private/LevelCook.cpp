@@ -15,6 +15,7 @@
 
 #include "LevelComponentCook.h"
 #include "LevelCookParts.h"
+#include "LevelDerivedAssetCook.h"
 #include "LevelEmbedCook.h"
 #include "LevelEmbeddedLevels.h"
 #include "LevelInstanceBounds.h"
@@ -431,6 +432,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     Array<Guid> placementEntities(allocator);
     // 셀 본문이다(셀 번호 순 — 쿠킹 패키지를 다 쓸 때까지 bulk가 byte를 빌린다).
     Array<level_detail::LevelRecodePart> parts(allocator);
+    level_detail::LevelBodyDerivedAssets derivedAssets(allocator, context);
     {
         Array<SoftObjectRef<>> placementSoft(allocator);
         level_detail::LevelPlacementCookRun run;
@@ -453,6 +455,12 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         cells.embed = &level_detail::EmbedLevelInstances;
         cells.embedUser = &embedding;
         cells.parts = &parts;
+        // 나누지 않는 레벨은 파생 에셋을 모두 레벨과 함께 읽으므로 본문마다 모으지 않는다.
+        if (streaming.enabled) {
+            cells.visitNodes = &level_detail::CollectBodyDerivedAssets;
+            cells.visitUser = &derivedAssets;
+        }
+
         level_detail::LevelRecodeReport report;
         auto recoded = level_detail::RecodeLevelBodyCooked(
             allocator, registry, context.entry->id, editorBytes.Value(),
@@ -501,26 +509,6 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         values.soft = Move(references.soft);
     }
 
-    // 저장 태그로 선언한 파생 에셋도 레벨이 참조한다(Docs/Design/AssetSystem 24.5절). 그래야 레벨과
-    // 함께 로드되고 레벨이 있는 동안 메모리에 남는다. 값 본문에는 그 id가 없다.
-    for (AssetId derived : context.derivedAssets) {
-        AssetDiagnostic opened;
-        auto package = context.dependencies->Open(derived, &opened);
-        if (!package) {
-            return LevelCookFail(context, opened.code, package.Error(), derived);
-        }
-
-        auto target = registry.FindChild(access, package.Value(), StringView());
-        if (!target) {
-            return LevelCookFail(context, AssetDiagnosticCode::MissingDependency, target.Error(),
-                                 derived);
-        }
-
-        if (auto pushed = values.references.TryPushBack(target.Value()); !pushed) {
-            return LevelCookFail(context, AssetDiagnosticCode::None, pushed.Error());
-        }
-    }
-
     // 다른 Level 행은 Cooked 본문이나 쿠킹한 배치 payload에 남은 값만 둔다(저장이 다른 Level 값에만
     // 행을 만들었으므로 같은 Level 판정은 다시 하지 않는다). 셀 본문이 쓰는 행도 주 레벨의 표에
     // 둔다(셀은 같은 레벨 에셋의 일부다).
@@ -560,6 +548,14 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
                                                            values.cells);
         !made) {
         return made;
+    }
+
+    // 저장 태그로 선언한 파생 에셋도 레벨이나 셀이 참조한다(Docs/Design/AssetSystem 24.5절). 그래야
+    // 쓰는 노드와 함께 로드되고 그동안 메모리에 남는다. 값 본문에는 그 id가 없다.
+    if (auto placed = level_detail::PlaceLevelDerivedAssets(derivedAssets, embedding.sources.View(),
+                                                            values.references, values.cells);
+        !placed) {
+        return placed;
     }
 
     values.layerTypes = Move(streaming.layerTypes);
@@ -763,7 +759,7 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
     }
 
     // Sparks 클래스 입력(03-SaveLoad.ko.md 3.7절 LP8a): 본문 형마다 공급이 쓴 byte의 digest다.
-    // Sparks 클래스가 하나라도 있을 때만 목록을 쓴다(없으면 공급이 없을 때와 같은 키). 길이 표지
+    // Sparks 클래스가 하나라도 있을 때만 목록을 쓴다(없으면 공급이 없을 때와 같은 키). 길이 마커
     // 없이 빠질 수 있는 구간이라 늘 키의 마지막이다(뒤에 입력을 더하면 framing이 필요하다).
     if (scriptClassKeys_ != nullptr) {
         Array<ContentHash> classKeys(*allocator_);

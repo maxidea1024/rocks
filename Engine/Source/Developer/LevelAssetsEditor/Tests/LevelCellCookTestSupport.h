@@ -4,6 +4,7 @@
 
 #include <AssetCooker/CookProcessor.h>
 #include <AssetCooker/EditorDependencyOpener.h>
+#include <AssetDatabase/AssetIndex.h>
 #include <AssetNugget/NuggetKey.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <TargetProfiles/TargetProfile.h>
@@ -92,6 +93,15 @@ inline Result<void> CookMain(DescriptorScene& scene, CellCook& out,
     context.failure = &out.failure;
     context.dependencies = options.dependencies != nullptr ? options.dependencies : &opener;
     context.warnings = &out.warnings;
+    // 저장 태그로 선언한 파생 에셋이다(실행기가 채우는 값과 같다).
+    Array<AssetId> derived(scene.env.allocator);
+    for (const DerivedAssetEdge& edge : scene.project.index.DerivedAssetsOf(FixedId(MainId))) {
+        if (edge.problem == DerivedAssetProblem::None && !derived.TryPushBack(edge.derived)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    context.derivedAssets = derived.View();
     const LevelCookProcessor& processor = options.processor != nullptr ? *options.processor : plain;
     return processor.Cook(context);
 }
@@ -125,7 +135,7 @@ ObjectHandle PointActor(DescriptorScene& scene, const Vec3d& location) noexcept 
                : ObjectHandle{};
 }
 
-// 셀 Actor에 싣는 편집 원천 payload다.
+// 셀 Actor에 싣는 편집 소스 payload다.
 inline constexpr uint8 CellPayload[] = {0x11, 0x12};
 
 // 쿠킹 byte가 에디터 byte에서 판 byte를 뺀 payload인 쿠커다.
