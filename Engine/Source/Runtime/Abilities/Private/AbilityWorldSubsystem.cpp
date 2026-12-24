@@ -55,8 +55,8 @@ void AbilityWorldSubsystem::OnTick(World& world, const TickContext& context) noe
     (void)context;
     const double limit = world.Clock().GameTimeSeconds();
     detail::EffectSchedule::Item item;
-    // 일을 하는 동안 새로 생긴 일도 지난 시각이면 이번에 한다. 주기와 기간이 1ms보다 짧지 않으므로
-    // 끝난다.
+    // 일을 하는 동안 새로 생긴 일도 지난 시각이면 이번에 한다. 그런 일은 언제나 1ms 넘게 뒤라
+    // 끝난다(4.4절).
     while (state_->schedule.PopDue(limit, item)) {
         if (const SharedPtr<detail::AbilitySystemState> owner = item.owner.Lock()) {
             state_->itemTime.Emplace(item.time);

@@ -58,8 +58,12 @@ public:
 
     // --- 붙은 효과 고치기 ---
 
-    // 시작부터의 기간을 정한다. 지난 시각이 되면 다음 처리에서 끝난다. 오류: 없는 효과면 NotFound,
-    // 끝이 없는 효과면 Unsupported.
+    // 아래의 넷은 알림을 받는 쪽이 서로를 AbilityWorldState::MaxDepth보다 깊이 부르면 Error를
+    // 남기고 CapacityExceeded다.
+
+    // 시작부터의 기간을 정한다. 지난 시각이 되면 다음 처리에서 끝난다. 일정의 일을 하는 동안에는
+    // 지금보다 AbilityMinimumSeconds 뒤보다 이르지 않다. 끝이 그대로면 알리지 않는다. 오류: 없는
+    // 효과면 NotFound, 끝이 없는 효과면 Unsupported.
     Result<void> SetDuration(uint64 serial, double seconds) noexcept;
 
     // 크기를 새 레벨로 다시 센다. 기간과 주기는 그대로다. 오류(그대로): NotFound, 크기를 셈하지
@@ -105,6 +109,12 @@ public:
     // 대상에 묶음이 붙었다. 그 수치가 없어 셈하지 못했던 변경을 붙인다. 반환: 붙인 것이 있는지다.
     bool OnAttributesAppeared() noexcept;
 
+    // 다시 세는 가운데 셈할 수 있게 된 변경이 있다. 끝난 뒤 GiveWaiting이 붙인다.
+    void GiveLater() noexcept;
+
+    // GiveLater가 미룬 변경을 붙인다. 반환: 붙인 것이 있는지다.
+    bool GiveWaiting() noexcept;
+
     // 받은 태그가 바뀌었다. 변경의 태그 조건을 다시 본다.
     void RefreshConditions(const tags::TagIdSet& owned) noexcept;
 
@@ -142,6 +152,25 @@ private:
         SharedPtr<AbilitySystemState> hold_;
     };
 
+    // 붙은 효과 하나를 고치는 동안 있다. 서로를 너무 깊이 부르면 막는다.
+    class [[nodiscard]] Change {
+    public:
+        Change(ActiveEffectList& list, uint64 serial) noexcept;
+        ~Change();
+
+        Change(const Change&) = delete;
+        Change& operator=(const Change&) = delete;
+
+        // 고쳐도 되는지다. 오류: 수치를 세는 가운데면 Busy, 없는 효과면 NotFound, 너무 깊으면
+        // CapacityExceeded.
+        Result<ActiveEffect*> Effect() const noexcept;
+
+    private:
+        Lock lock_;
+        ActiveEffectList& list_;
+        uint64 serial_ = 0;
+    };
+
     // spec은 이 적용만 쓴다.
     Result<AbilityEffectApplied> ApplyOwned(const SharedPtr<EffectSpecState>& spec) noexcept;
     Result<AbilityEffectApplied> ApplyInstant(const SharedPtr<EffectSpecState>& spec) noexcept;
@@ -165,7 +194,7 @@ private:
                      bool isNew) noexcept;
 
     ActiveEffect* FindMutable(uint64 serial) noexcept;
-    // 쌓인 수를 바꾸고 알린다.
+    // 쌓인 수를 바꾸고 알린다. 크기를 셈하지 못하면 앞의 크기를 지킨다.
     void ChangeStacks(ActiveEffect& effect, uint32 stacks) noexcept;
     void RestartDuration(ActiveEffect& effect) noexcept;
     void RestartPeriod(ActiveEffect& effect) noexcept;
@@ -185,9 +214,11 @@ private:
     void Settle() noexcept;
     // 붙은 효과의 일을 알린다. 이미 지운 효과면 Removed만 알린다.
     void Raise(AbilityEffectEventKind kind, const ActiveEffect& effect) noexcept;
-    void RaiseStacks(const ActiveEffect& effect, uint32 oldStacks) noexcept;
+    // 알린 수와 다르면 알린다.
+    void RaiseStacks(ActiveEffect& effect) noexcept;
     // 대상과 원본에 적용을 알린다. effect가 null이면 즉시 효과다.
     void RaiseApplied(const SharedPtr<EffectSpecState>& spec, const ActiveEffect* effect) noexcept;
+    // 쌓인 수는 effect의 지금 것이다. spec은 그 사이에 바뀐 앞의 적용 값일 수 있다.
     AbilityEffectEvent MakeEvent(AbilityEffectEventKind kind, const EffectSpecState& spec,
                                  const ActiveEffect* effect) const noexcept;
     void Sweep() noexcept;
@@ -199,6 +230,7 @@ private:
     Array<UniquePtr<ActiveEffect>> effects_;
     uint64 nextSerial_ = 1;
     uint32 locks_ = 0;
+    bool givesLater_ = false;
     bool closing_ = false;
 };
 

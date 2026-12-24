@@ -9,7 +9,7 @@ AB2의 뒤 절반이다. UE 원본은 `GA/Private/AbilitySystemComponent.cpp`의
 ```cpp
 auto spec = source.MakeEffectSpec(burn, level);
 spec.Value().SetCallerValue(tags::DamageAmount, 25.0f);
-AbilityEffectApplied applied = source.ApplyEffectTo(target, spec.Value());
+Result<AbilityEffectApplied> applied = source.ApplyEffectTo(target, spec.Value());
 ```
 
 돌려주는 것은 `Result<AbilityEffectApplied>`이고, `AbilityEffectApplied{outcome, refusal, skippedModifiers, effect}`다. `outcome`은 `Executed`(즉시)·`Attached`(시간 효과)·`Refused`다. UE는 즉시 효과가 성공했는지 handle로 알 수 없다.
@@ -28,7 +28,7 @@ AbilityEffectApplied applied = source.ApplyEffectTo(target, spec.Value());
 
 **대상에 없는 수치.** 변경의 수치가 대상에 없으면 그 변경만 건너뛴다(ABD14). 나머지 변경, 태그, 규칙, 연출은 그대로다. `skippedModifiers`가 몇 개인지 말하고, 이름은 Verbose 로그와 진단(11장)에 있다. 붙어 있는 동안 그 수치의 묶음이 생기면 그때부터 듣는다(2.2절). 변경이 모두 건너뛰어도 효과는 붙는다. 태그만 주는 효과와 같다.
 
-적용 중 또 적용하는 깊이는 16까지다. 컴포넌트를 건너가며 불러도 이어 센다. 넘으면 Error 뒤 거절한다.
+적용 중 또 적용하는 깊이는 16까지다. 컴포넌트를 건너가며 불러도 이어 센다. 넘으면 Error 뒤 거절한다. 붙은 효과를 고치는 함수(4.4절)도 함께 센다. 알림을 받을 때마다 값을 또 바꾸는 게임 코드가 끝없이 돌지 않게 한다. 이때는 Error 뒤 `CapacityExceeded`다.
 
 거절은 흔한 일이라 오류가 아니다. `refusal`은 `NotReady`·`Immune`·`Rule`·`StackOverflow`·`InvalidMagnitude`·`InvalidDuration`·`NoAuthority`·`TooDeep`이다. `Invalid…`와 `TooDeep`만 Error, `NotReady`만 Warning 로그가 있다. 이유는 그것을 만드는 단계에서 더한다. AB2c에는 `StackOverflow`·`InvalidMagnitude`·`InvalidDuration`·`TooDeep`이 있다.
 
@@ -48,12 +48,14 @@ AbilityEffectApplied applied = source.ApplyEffectTo(target, spec.Value());
 5. 계산이 고른 이어지는 효과를 적용한다.
 6. 규칙마다 `OnExecuted`다.
 
+hook이 실행 중인 효과의 레벨이나 쓰는 쪽이 넣은 크기를 바꾸면 남은 변경부터 새 크기다. UE와 같다. hook이 그 효과에 쌓으면 이번 실행은 앞의 적용 값으로 끝낸다. hook이 그 효과를 지워도 남은 변경은 끝까지 한다.
+
 ## 4.3 쌓기와 붙이기
 
-대상에 같은 에셋의 효과가 이미 있고 쌓기가 켜져 있으면 새로 붙이지 않고 쌓는다. `BySource`는 원본 컴포넌트도 같아야 한다.
+대상에 같은 에셋의 효과가 이미 있고 쌓기가 켜져 있으면 새로 붙이지 않고 쌓는다. `BySource`는 원본 컴포넌트도 같아야 한다. 원본이 없는 효과끼리는 쌓이지 않는다.
 
 - 새 수 = 옛 수 + 새 수. 한도를 넘으면 한도까지다.
-- 옛 수와 새 수의 합이 한도를 넘으면 넘침이다. 한도 5에 3개가 있고 4개가 오면 넘친 것이다. 처음 붙을 때부터 한도를 넘어도 같다. UE 5.8의 지금 기본 동작이다(옛 동작은 이미 한도에 있을 때만이다).
+- 옛 수와 새 수의 합이 한도를 넘으면 넘침이다. 한도 5에 3개가 있고 4개가 오면 넘친 것이다. 처음 붙을 때부터 한도를 넘어도 같다. 쌓을 때는 UE 5.8의 지금 기본 동작과 같다(옛 동작은 이미 한도에 있을 때만이다). 처음 붙을 때는 다르다. UE는 쌓는 효과가 새로 붙을 때마다 한도를 보지 않고 `OverflowEffects`를 적용하고, 막기와 지우기를 켠 효과는 처음부터 붙지 못한다. Rocks는 한도를 넘었을 때만 한다.
   - `overflowEffects`를 한 번 적용한다. 레벨, 문맥, 쓰는 쪽이 넣은 크기, 처음 쏜 때의 원본 태그를 잇는다. 원본의 수치는 지금 잡는다. 원본이 사라졌으면 잡지 못한다. 이번만 더한 효과의 태그는 잇지 않는다. 이 효과가 붙어 있던 것을 지우거나 쌓을 수 있으므로 그 뒤의 수로 이어 간다.
   - `denyOverflow`가 아니면 한도까지 채우고 기간과 적용 값을 새로 한다.
   - `denyOverflow`이고 이미 한도였으면 거절이다. 기간도 새로 하지 않는다. 한도 아래였으면 한도까지 채운다.
@@ -79,7 +81,7 @@ AbilityEffectApplied applied = source.ApplyEffectTo(target, spec.Value());
 
 처음 억제를 푸는 것은 붙이기의 일부다. `periodInhibition`(4.4절)은 그 뒤에 다시 억제됐다 풀릴 때부터 듣는다. 그래서 `executeOnApply`와 `ExecuteAndRestart`를 함께 켜도 처음에 두 번 실행하지 않는다. 억제된 채 붙은 `executeOnApply` 효과는 처음 풀릴 때 한 번 실행한다.
 
-**붙은 뒤의 계산 실패.** 살아 있는 값이 바뀌어 크기를 다시 셈하다 실패하면 앞의 크기를 그대로 쓰고 Error를 남긴다. 효과마다 실패가 이어지는 동안 한 번이다. 떼지 않는다. 주기 실행에서 실패하면 그 실행만 건너뛴다.
+**붙은 뒤의 계산 실패.** 살아 있는 값이 바뀌어 크기를 다시 셈하다 실패하면 앞의 크기를 그대로 쓰고 Error를 남긴다. 효과마다 실패가 이어지는 동안 한 번이다. 떼지 않는다. 붙은 뒤에 묶음이 생긴 수치의 변경은 앞의 크기가 없다. 그 변경은 넣지 않고 두었다가, 셈할 수 있게 되면 그때 넣는다. 주기 실행에서 실패하면 그 실행만 건너뛴다.
 
 `AbilityEffectHandle{ObjectHandle component, uint64 serial}`이다. 세대가 있어 지난 handle은 아무것도 가리키지 않는다.
 
@@ -93,11 +95,12 @@ World의 일정(`AbilityWorldSubsystem`)이 `(시각, 종류, 넣은 순서, 컴
 - 일을 하는 동안 새로 생긴 일도 지난 시각이면 이번에 한다. 따라잡는 횟수에 한도를 두지 않는다. 대신 시간이 언제나 앞으로 가게 한다. 주기와 기간의 하한은 1ms다. 데이터의 값이 짧으면 데이터 오류, 계산한 값이나 호출자가 준 값이 짧으면 `InvalidDuration`이나 `InvalidArgument`로 거절한다.
 - 시각은 World 게임 시간이다. pause와 시간 배율을 따른다.
 - 일정이 비면 하는 일이 없다.
-- 억제된 동안 기간은 흐르고 주기는 실행하지 않는다. 풀릴 때 `periodInhibition`이 정한다: `Continue`는 원래 박자, `Restart`는 풀린 때부터 다시, `ExecuteAndRestart`는 바로 한 번 하고 다시다.
+- 억제된 동안 기간은 흐르고 주기는 실행하지 않는다. 풀릴 때 `periodInhibition`이 정한다: `Continue`는 원래 박자, `Restart`는 풀린 때부터 다시, `ExecuteAndRestart`는 바로 한 번 하고 다시다. 억제된 동안 쌓여서 미룬 실행이 있으면 풀릴 때 한 번 하고, 박자는 그대로 이 규칙이 정한다.
+- 일정은 프레임에 한 번 처리한다. 같은 프레임에서 먼저 돈 게임 코드에는 끝날 때가 지난 효과가 아직 보이고, 거기에 쌓거나 기간을 새로 할 수도 있다. UE도 같다.
 
 끝날 때 `stackExpiration`이 `RemoveOneAndRefresh`면 하나를 빼고 기간을 새로 한다. 새 기간은 적용 값의 기간이고, `Extend`로 늘어난 전체가 아니다. `Refresh`면 빼지 않고 기간만 새로 한다. 둘 다 기간이 끝났다고 `DurationEnded`로 알린다. 게임이 그 알림에서 스스로 지울 때 `Refresh`를 쓴다. 쌓지 않는 효과는 이 칸을 보지 않고 사라진다.
 
-`SetEffectDuration(handle, seconds)`·`AddEffectDuration(handle, seconds)`·`SetEffectLevel(handle, level)`·`SetEffectCallerValue(handle, tag, value)`로 붙은 효과를 고친다. 앞의 둘은 시작부터의 기간을 바꾸고 끝나는 때를 옮긴다. 이미 지난 때가 되면 다음 처리에서 끝난다. 쌓기나 끝남이 기간을 다시 셀 때는 효과의 원래 기간이다. 뒤의 둘은 크기를 다시 세고, 셈하지 못하면 `InvalidArgument`이고 앞의 값 그대로다. 기간과 주기는 다시 세지 않는다. UE와 같다.
+`SetEffectDuration(handle, seconds)`·`AddEffectDuration(handle, seconds)`·`SetEffectLevel(handle, level)`·`SetEffectCallerValue(handle, tag, value)`로 붙은 효과를 고친다. 앞의 둘은 시작부터의 기간을 바꾸고 끝나는 때를 옮긴다. 이미 지난 때가 되면 다음 처리에서 끝난다. 쌓기나 끝남이 기간을 다시 셀 때는 효과의 원래 기간이다. 값이 그대로면 알리지 않는다. 일정을 처리하는 동안에는 가장 이른 끝이 지금 + 1ms다. 끝나는 알림에서 기간을 줄여도 시간이 앞으로 간다. 뒤의 둘은 크기를 다시 세고, 셈하지 못하면 `InvalidArgument`이고 앞의 값 그대로다. 기간과 주기는 다시 세지 않는다. UE와 같다.
 
 ## 4.5 잡아 둔 값
 
@@ -121,6 +124,7 @@ World의 일정(`AbilityWorldSubsystem`)이 `(시각, 종류, 넣은 순서, 컴
 ## 4.7 조회와 알림
 
 - `ActiveEffects(out)`(AB3에서 `query`를 더한다), `EffectStackCount(handle)`, `EffectRemaining(handle) → Optional<float>`(무기한이면 비었다), `EffectStart(handle) → Optional<double>`, `CooldownRemaining(tags) → {남은 시간, 전체}`(AB4).
-- 알림은 `AbilityEffectEvent{kind, effect, target, data, context, level, oldStacks, stacks, inhibited, removal}` 하나다. `kind`는 `Applied`·`AppliedToTarget`·`Executed`·`StacksChanged`·`TimeChanged`·`DurationEnded`·`InhibitionChanged`·`Removed`다. 수치와 태그의 알림이 간 뒤에 보낸다. 참조는 부르는 동안만 유효하다.
+- 알림은 `AbilityEffectEvent{kind, effect, target, data, context, level, oldStacks, stacks, inhibited, removal}` 하나다. `kind`는 `Applied`·`AppliedToTarget`·`Executed`·`ExecutedOnTarget`·`StacksChanged`·`TimeChanged`·`DurationEnded`·`InhibitionChanged`·`Removed`다. 그 효과가 바꾼 수치와 태그의 알림이 간 뒤에 보낸다. 다른 알림이나 hook 안에서 적용했으면 바깥의 알림이 끝날 때까지 수치와 태그의 알림이 밀리므로 효과의 알림이 먼저다. 참조는 부르는 동안만 유효하다. `stacks`는 부르는 때의 수다. 알림 안에서 또 쌓으면 안쪽의 알림이 먼저 가고, 바깥의 알림도 마지막 수를 말한다.
+- UE와 다른 점: `StacksChanged`는 수가 바뀌었을 때만, `TimeChanged`는 기간을 다시 세었거나 고쳤을 때만 간다. UE는 쌓을 때마다 둘 다 부른다. `stackDuration`이 `Keep`이면 끝나는 때가 그대로다(UE의 `NeverRefresh`는 끝을 옮기지 않으면서 적용 값의 기간은 새 것으로 바꾼다).
 - 효과마다: `WatchEffect(handle, function)`. 그 효과의 알림만 받고, `Removed`를 마지막으로 스스로 풀린다. UE는 구조체에 대리자 넷이다.
-- 컴포넌트 전체: `WatchEffects(function)`. 받은 효과의 알림 모두와, 자기가 원본인 효과의 `AppliedToTarget`이다. Sparks가 `on`으로 받는 event는 AB7에서 더한다.
+- 컴포넌트 전체: `WatchEffects(function)`. 받은 효과의 알림 모두와, 자기가 원본인 효과의 `AppliedToTarget`과 `ExecutedOnTarget`(주기 실행마다 — UE `OnPeriodicGameplayEffectExecuteDelegateOnTarget`)이다. Sparks가 `on`으로 받는 event는 AB7에서 더한다.

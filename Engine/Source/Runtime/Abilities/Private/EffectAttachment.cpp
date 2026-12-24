@@ -180,21 +180,51 @@ void EffectAttachment::Push() noexcept {
     }
 }
 
-bool EffectAttachment::AddMissing() noexcept {
-    const auto missing = [this]() noexcept {
-        usize count = 0;
-        for (const Given& given : given_) {
-            count += given.node == nullptr ? 1u : 0u;
-        }
+usize EffectAttachment::CountUngiven(bool known) const noexcept {
+    usize count = 0;
+    for (usize index = 0; index < given_.Size(); ++index) {
+        count += given_[index].node == nullptr && (!known || spec_->Modifiers()[index].known);
+    }
 
-        return count;
-    };
-    const usize before = missing();
+    return count;
+}
+
+bool EffectAttachment::ReportGiven(const Result<void>& given, usize before) const noexcept {
+    if (!given) {
+        Log::Error(LogAbilities,
+                   "Ability Effect ({Asset}) could not start to change a new attribute: {Error}",
+                   spec_->Effect().name, ErrorCodeName(given.Error()));
+    }
+
+    return CountUngiven(false) != before;
+}
+
+bool EffectAttachment::GiveKnown() noexcept {
+    if (CountUngiven(true) == 0) {
+        return false;
+    }
+
+    const usize before = CountUngiven(false);
+    auto given = Watch();
+    if (given) {
+        given = GiveModifiers(nullptr);
+    }
+
+    return ReportGiven(given, before);
+}
+
+bool EffectAttachment::AddMissing() noexcept {
+    const usize before = CountUngiven(false);
     if (before == 0) {
         return false;
     }
 
+    // 지금 셈하지 못해도 끈은 건다. 읽는 수치가 바뀌면 다시 셈한다.
     auto added = spec_->RecaptureMissing(target_);
+    if (added) {
+        added = Watch();
+    }
+
     if (added) {
         added = Recalculate();
         if (!added && added.Error() == ErrorCode::InvalidArgument) {
@@ -204,20 +234,10 @@ bool EffectAttachment::AddMissing() noexcept {
     }
 
     if (added) {
-        added = Watch();
-    }
-
-    if (added) {
         added = GiveModifiers(nullptr);
     }
 
-    if (!added) {
-        Log::Error(LogAbilities,
-                   "Ability Effect ({Asset}) could not start to change a new attribute: {Error}",
-                   spec_->Effect().name, ErrorCodeName(added.Error()));
-    }
-
-    return missing() != before;
+    return ReportGiven(added, before);
 }
 
 void EffectAttachment::RefreshConditions(const tags::TagIdSet& owned) noexcept {
@@ -254,8 +274,14 @@ Result<void> EffectAttachment::CollectOutputs(Array<AttributeNode*>& out) const 
 void EffectAttachment::Refresh() noexcept {
     // 셈하지 못하면 앞의 크기를 지킨다. 까닭은 로그에 있고, 붙일 때 자리를 잡아 두어 할당 실패는
     // 없다.
-    if (Recalculate()) {
-        Push();
+    if (!Recalculate()) {
+        return;
+    }
+
+    Push();
+    if (CountUngiven(true) != 0) {
+        // 붙이기는 할당하므로 다시 세기가 끝난 뒤에 한다.
+        target_.Effects().GiveLater();
     }
 }
 

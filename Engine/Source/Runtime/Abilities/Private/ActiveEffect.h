@@ -43,6 +43,8 @@ struct ActiveEffect {
     }
 
     uint64 serial = 0;
+    // 마지막으로 알린 쌓인 수다. 알림을 받는 쪽이 또 쌓아도 알림의 수가 뒤로 가지 않는다.
+    uint32 reportedStacks = 0;
     // 늘 있다.
     UniquePtr<EffectAttachment> attachment;
 
@@ -60,8 +62,10 @@ struct ActiveEffect {
 
     // 준 것을 거두어 두었다. 기간은 흐른다.
     bool inhibited = false;
-    // 억제된 채 붙어 처음 실행을 미뤘다.
+    // 억제된 채 붙거나 쌓여 실행을 미뤘다.
     bool executesWhenReleased = false;
+    // 억제되지 않은 적이 있다. 처음 풀리는 것은 붙이기의 일부라 주기를 다시 세지 않는다.
+    bool released = false;
     bool removed = false;
 };
 

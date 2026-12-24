@@ -67,6 +67,17 @@ TEST(AbilityEffectStack_BySourceKeepsSourcesApart) {
     CHECK(scene.MaxHealth() == 130.0f);
 }
 
+// 원본이 없으면 같은 원본인지 알 수 없다. 저마다 붙는다.
+TEST(AbilityEffectStack_BySourceNeedsASource) {
+    ActiveScene scene;
+    MakeStacking(scene, 5.0f).stacking = EffectStacking::BySource;
+    AbilityEffectSpec spec = scene.Spec();
+    spec.Context().sourceComponent = {};
+    const auto first = scene.Apply(spec);
+    const auto second = scene.Apply(spec);
+    CHECK(!(first.effect == second.effect) && scene.Count() == 2);
+}
+
 TEST(AbilityEffectStack_NewLevelReplacesTheOld) {
     ActiveScene scene;
     const ObjectHandle table = scene.assets.Table("Amount", 1.0f, 3.0f);
@@ -336,6 +347,61 @@ TEST(AbilityEffectStack_KeepsItsPlaceAmongOverrides) {
     CHECK(scene.MaxHealth() == 300.0f);
 }
 
+// 수치의 알림에서 또 쌓으면 안쪽 적용이 먼저 알린다. 알림의 수는 뒤로 가지 않는다.
+TEST(AbilityEffectStack_NestedStackingReportsTheLatestCount) {
+    ActiveScene scene;
+    (void)MakeStacking(scene, 5.0f);
+    const auto applied = scene.Apply();
+    EffectEvents events;
+    const AbilityWatchHandle record = scene.Record(scene.target, events);
+    bool nested = false;
+    auto function = AbilitySystemComponent::AttributeWatcher::TryCreate(
+        scene.world.system, [&](const AttributeChange&) noexcept {
+            if (!nested) {
+                nested = true;
+                (void)scene.Apply(2.0f);
+            }
+        });
+    REQUIRE(function);
+    auto watch = scene.Target().WatchAttribute(scene.keys.maxHealth, Move(function.Value()));
+    REQUIRE(watch);
+    (void)scene.Apply();
+    CHECK(events.Took(
+        {Kind::StacksChanged, Kind::TimeChanged, Kind::Applied, Kind::TimeChanged, Kind::Applied}));
+    CHECK(events.seen[0].oldStacks == 1 && events.seen[0].stacks == 3);
+    CHECK(events.seen[2].stacks == 3 && events.seen[4].stacks == 3);
+    CHECK(scene.Target().EffectStackCount(applied.effect) == 3 && scene.MaxHealth() == 130.0f);
+}
+
+// 에셋을 고쳐 다시 만든 사본이 쌓이면 기간과 주기가 생기거나 없어진다.
+TEST(AbilityEffectStack_ChangedAssetChangesTheTimers) {
+    ActiveScene scene;
+    AbilityEffect& data = MakeStacking(scene, 5.0f);
+    const auto state = scene.world.world->GetSubsystem<AbilityWorldSubsystem>()->State();
+    const auto applied = scene.Apply();
+    CHECK(scene.Target().EffectRemaining(applied.effect).Value() == 5.0f);
+    CHECK(state->schedule.SlotCount() == 1 && scene.MaxHealth() == 110.0f);
+
+    data.durationPolicy = EffectDurationPolicy::Infinite;
+    data.period.value = 1.0f;
+    data.executeOnApply = false;
+    CHECK(scene.Apply().effect == applied.effect);
+    CHECK(!scene.Target().EffectRemaining(applied.effect).HasValue());
+    // 주기 효과가 되어 살아 있는 변경이 없다.
+    CHECK(state->schedule.SlotCount() == 1 && scene.MaxHealth() == 100.0f);
+    scene.Advance(1.0);
+    CHECK(scene.MaxHealth() == 120.0f);
+
+    data.durationPolicy = EffectDurationPolicy::Timed;
+    data.period.value = 0.0f;
+    CHECK(scene.Apply().effect == applied.effect);
+    CHECK(scene.Target().EffectRemaining(applied.effect).Value() == 5.0f);
+    CHECK(state->schedule.SlotCount() == 1 && scene.MaxHealth() == 150.0f);
+    scene.Advance(5.0);
+    CHECK(scene.Count() == 0 && state->schedule.SlotCount() == 0);
+    CHECK(scene.MaxHealth() == 120.0f);
+}
+
 TEST(AbilityEffectStack_PartialRemovalKeepsTheTime) {
     ActiveScene scene;
     (void)MakeStacking(scene, 5.0f);
@@ -362,6 +428,7 @@ TEST(AbilityEffectStack_PartialRemovalKeepsTheTime) {
 // 할당에 실패하면 앞의 것이 그대로다.
 TEST(AbilityEffectStack_AllocationFailureChangesNothing) {
     ActiveScene scene;
+    // 다시 세기를 미뤘다는 로그가 화면에 나오지 않게 받아 둔다.
     AbilityLogs logs;
     (void)MakeStacking(scene, 5.0f);
     AbilityEffect& data = scene.assets.Edit(scene.effect);

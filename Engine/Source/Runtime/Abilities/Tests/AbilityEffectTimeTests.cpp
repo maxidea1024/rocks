@@ -132,10 +132,12 @@ TEST(AbilityEffectTime_ComponentsRunInTimeOrder) {
         // 대상은 1, 2, 3초, 원본은 1.5, 3초다. 3초에는 먼저 예정된 원본이 먼저다.
         const ObjectHandle expected[] = {scene.target, scene.source, scene.target, scene.source,
                                          scene.target};
-        REQUIRE(events.count == 5);
-        for (usize index = 0; index < 5; ++index) {
-            CHECK(events.seen[index].kind == Kind::Executed);
-            CHECK(events.seen[index].target == expected[index]);
+        // 실행마다 효과를 쓴 쪽도 알림을 받는다.
+        REQUIRE(events.count == 10);
+        for (usize index = 0; index < 10; ++index) {
+            CHECK(events.seen[index].kind ==
+                  (index % 2 == 0 ? Kind::Executed : Kind::ExecutedOnTarget));
+            CHECK(events.seen[index].target == expected[index / 2]);
         }
     }
 }
@@ -205,6 +207,89 @@ TEST(AbilityEffectTime_DurationCanBeChanged) {
     CHECK(!target.HasEffect(applied.effect));
     CHECK(target.SetEffectDuration(applied.effect, 1.0f).Error() == ErrorCode::NotFound);
     CHECK(target.AddEffectDuration(applied.effect, 1.0f).Error() == ErrorCode::NotFound);
+}
+
+// 알림에서 기간을 고쳐도 값이 그대로면 더 알리지 않는다.
+TEST(AbilityEffectTime_WatcherMayCapTheDuration) {
+    ActiveScene scene;
+    AbilityLogs logs;
+    (void)scene.MakeTimed(scene.effect, 5.0f);
+    uint32 changes = 0;
+    const AbilityWatchHandle watch =
+        scene.Watch(scene.target, [&](const AbilityEffectEvent& event) noexcept {
+            if (event.kind == Kind::TimeChanged) {
+                ++changes;
+                CHECK(scene.Target().SetEffectDuration(event.effect, 10.0f).IsOk());
+            }
+        });
+    const auto applied = scene.Apply();
+    REQUIRE(scene.Target().SetEffectDuration(applied.effect, 20.0f));
+    CHECK(changes == 2 && logs.Took(0));
+    CHECK(scene.Target().EffectRemaining(applied.effect).Value() == 10.0f);
+}
+
+TEST(AbilityEffectTime_WatcherThatNeverSettlesIsStopped) {
+    ActiveScene scene;
+    AbilityLogs logs;
+    (void)scene.MakeTimed(scene.effect, 5.0f);
+    uint32 refused = 0;
+    const AbilityWatchHandle watch =
+        scene.Watch(scene.target, [&](const AbilityEffectEvent& event) noexcept {
+            if (event.kind == Kind::TimeChanged) {
+                const auto added = scene.Target().AddEffectDuration(event.effect, 1.0f);
+                refused += !added && added.Error() == ErrorCode::CapacityExceeded ? 1u : 0u;
+            }
+        });
+    const auto applied = scene.Apply();
+    REQUIRE(scene.Target().AddEffectDuration(applied.effect, 1.0f));
+    CHECK(refused == 1 && logs.Took(1, 0, "levels deep"));
+    const float changes = static_cast<float>(detail::AbilityWorldState::MaxDepth);
+    CHECK(scene.Target().EffectRemaining(applied.effect).Value() == 5.0f + changes);
+    // 깊이는 되돌아왔다.
+    REQUIRE(scene.Target().SetEffectLevel(applied.effect, 2.0f));
+    CHECK(logs.Took(0));
+}
+
+// 기간이 끝날 때마다 바로 끝나게 고쳐도 시간은 앞으로 간다.
+TEST(AbilityEffectTime_ShorteningAtTheEndMovesTheTime) {
+    ActiveScene scene;
+    AbilityEffect& data = scene.MakeTimed(scene.effect, 1.0f);
+    data.stacking = EffectStacking::ByTarget;
+    data.stackExpiration = EffectStackExpiration::Refresh;
+    uint32 ended = 0;
+    const AbilityWatchHandle watch =
+        scene.Watch(scene.target, [&](const AbilityEffectEvent& event) noexcept {
+            if (event.kind == Kind::DurationEnded) {
+                ++ended;
+                CHECK(scene.Target().AddEffectDuration(event.effect, -100.0f).IsOk());
+            }
+        });
+    const auto applied = scene.Apply();
+    scene.Advance(1.0 + 1.0 / 64.0);
+    // 1초부터 1ms마다다.
+    CHECK(ended >= 15 && ended <= 17);
+    CHECK(scene.Target().HasEffect(applied.effect));
+}
+
+// 같은 때 끝날 효과를 앞의 것의 알림이 지운다.
+TEST(AbilityEffectTime_ExpiryMayRemoveTheNextOne) {
+    ActiveScene scene;
+    (void)scene.MakeTimed(scene.effect, 1.0f);
+    const auto first = scene.Apply();
+    const auto second = scene.Apply();
+    EffectEvents events;
+    const AbilityWatchHandle record = scene.Record(scene.target, events);
+    const AbilityWatchHandle watch =
+        scene.Watch(scene.target, [&](const AbilityEffectEvent& event) noexcept {
+            if (event.kind == Kind::Removed && event.effect == first.effect) {
+                CHECK(scene.Target().RemoveEffect(second.effect).IsOk());
+            }
+        });
+    scene.Advance(2.0);
+    CHECK(events.Took({Kind::Removed, Kind::Removed}));
+    CHECK(events.seen[0].removal == AbilityEffectRemoval::Expired);
+    CHECK(events.seen[1].removal == AbilityEffectRemoval::Removed);
+    CHECK(scene.Count() == 0 && Scheduled(scene) == 0);
 }
 
 TEST(AbilityEffectTime_LastExecutionCanProlongTheEffect) {
@@ -318,6 +403,58 @@ TEST(AbilityEffectTime_ReleasedPeriodFollowsItsPolicy) {
         scene.Advance(0.25);
         CHECK(scene.Health() == expected.later);
     }
+}
+
+// 억제된 동안 쌓여 미룬 실행이 있어도 주기는 방침대로 다시 센다.
+TEST(AbilityEffectTime_StackedWhileInhibitedFollowsThePolicy) {
+    ActiveScene scene;
+    (void)scene.Change(scene.effect, "health", AttributeOp::Add, -10.0f);
+    AbilityEffect& data = scene.MakeInfinite(scene.effect);
+    data.period.value = 1.0f;
+    data.periodInhibition = EffectPeriodInhibition::Restart;
+    data.stacking = EffectStacking::ByTarget;
+    const auto applied = scene.Apply();
+    CHECK(scene.Health() == 90.0f);
+    scene.Advance(0.5);
+    REQUIRE(scene.Effects().SetInhibited(applied.effect.serial, true));
+    scene.Advance(0.25);
+    (void)scene.Apply();
+    CHECK(scene.Health() == 90.0f);
+    scene.Advance(0.25);
+    // 둘이 쌓인 크기로 미룬 실행을 한 번 한다.
+    REQUIRE(scene.Effects().SetInhibited(applied.effect.serial, false));
+    CHECK(scene.Health() == 70.0f);
+    // 쌓은 때부터가 아니라 풀린 때부터 1초다.
+    scene.Advance(0.75);
+    CHECK(scene.Health() == 70.0f);
+    scene.Advance(0.25);
+    CHECK(scene.Health() == 50.0f);
+}
+
+TEST(AbilityEffectTime_FailedReleaseStaysInhibited) {
+    ActiveScene scene;
+    (void)scene.Change(scene.effect, "maxHealth", AttributeOp::Add, 50.0f);
+    (void)scene.MakeInfinite(scene.effect);
+    const tags::TagId rooted = scene.world.Tag("State.Rooted");
+    AbilityEffectSpec spec = scene.Spec();
+    REQUIRE(spec.AddGrantedTag(rooted));
+    const auto applied = scene.Apply(spec);
+    REQUIRE(scene.Effects().SetInhibited(applied.effect.serial, true));
+    for (usize attempt = 1;; ++attempt) {
+        scene.world.memory.FailOnAttempt(attempt);
+        const auto released = scene.Effects().SetInhibited(applied.effect.serial, false);
+        scene.world.memory.DisableFailure();
+        if (released) {
+            break;
+        }
+
+        CHECK(released.Error() == ErrorCode::OutOfMemory);
+        REQUIRE(scene.world.State(scene.target).Settle());
+        CHECK(scene.MaxHealth() == 100.0f && scene.Target().TagCount(rooted) == 0);
+    }
+
+    REQUIRE(scene.world.State(scene.target).Settle());
+    CHECK(scene.MaxHealth() == 150.0f && scene.Target().TagCount(rooted) == 1);
 }
 
 TEST(AbilityEffectTime_PauseStopsTheClock) {

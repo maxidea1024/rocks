@@ -54,8 +54,12 @@ public:
     // EffectSpecState::CalculateModifiers와 같다. 그때는 앞의 크기를 지킨다.
     Result<void> Recalculate() noexcept;
 
-    // 셈한 크기를 준 변경에 옮긴다.
+    // 셈한 크기를 준 변경에 옮긴다. 할당하지 않는다.
     void Push() noexcept;
+
+    // 이제 셈할 수 있게 된 변경을 붙인다. 실패하면 Error를 남기고 다음에 다시 한다. 반환: 붙인 것이
+    // 있는지다.
+    bool GiveKnown() noexcept;
 
     // 붙일 때 셈하지 못한 변경을 다시 셈해 붙인다. 대상에 묶음이 생겼을 때 부른다. 반환: 붙인 것이
     // 있는지다.
@@ -85,6 +89,9 @@ private:
     // 크기가 읽는 수치 가운데 아직 걸지 않은 것에 끈을 건다.
     Result<void> Watch() noexcept;
     bool Matches(usize modifier, const tags::TagIdSet* owned) const noexcept;
+    // 붙이지 않은 변경의 수다. known이면 그 가운데 셈한 것만 센다.
+    usize CountUngiven(bool known) const noexcept;
+    bool ReportGiven(const Result<void>& given, usize before) const noexcept;
 
     AbilitySystemState& target_;
     SharedPtr<EffectSpecState> spec_;

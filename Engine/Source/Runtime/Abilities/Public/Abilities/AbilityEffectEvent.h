@@ -21,8 +21,9 @@ struct AbilityEffectEvent {
     const AbilityEffectTemplate& data;
     const AbilityEffectContext& context;
     float level = 0.0f;
-    // StacksChanged면 앞의 수다. 아니면 stacks와 같다.
+    // StacksChanged면 앞에 알린 수다. 아니면 stacks와 같다.
     uint32 oldStacks = 0;
+    // 부르는 때의 수다. 앞의 알림이 효과를 고쳤으면 고친 뒤의 수다.
     uint32 stacks = 0;
     bool inhibited = false;
     // Removed일 때만 정해진다.

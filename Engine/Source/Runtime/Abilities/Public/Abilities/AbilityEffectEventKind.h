@@ -10,6 +10,8 @@ enum class AbilityEffectEventKind : uint8 {
     Applied,
     // 이 컴포넌트가 원본인 효과가 어딘가에 적용되었다. 자기에게 건 것도 온다.
     AppliedToTarget,
+    // 이 컴포넌트가 원본인 주기 효과가 대상에서 실행되었다. 원본만 받는다.
+    ExecutedOnTarget,
     // 즉시 효과나 주기 효과가 한 번 실행되었다.
     Executed,
     StacksChanged,

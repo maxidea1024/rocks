@@ -30,8 +30,9 @@ void AbilitySystemState::ReleaseEffectWatches(uint64 serial) noexcept {
 }
 
 bool AbilitySystemState::RefreshConditions() noexcept {
+    const bool given = effects_.GiveWaiting();
     if (!tags_.HasValue() || tags_.Value().Revision() == conditionRevision_) {
-        return false;
+        return given;
     }
 
     conditionRevision_ = tags_.Value().Revision();
@@ -45,7 +46,7 @@ void AbilitySystemState::SettleConditions() noexcept {
     }
 
     if (auto settled = attributes_.Settle(); !settled) {
-        Log::Error(LogAbilities, "Attributes could not be recalculated after a tag change: {Error}",
+        Log::Error(LogAbilities, "Attributes could not be recalculated for a notification: {Error}",
                    ErrorCodeName(settled.Error()));
     }
 }

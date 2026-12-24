@@ -95,7 +95,8 @@ public:
     AbilitySystemState* waitingNext = nullptr;
 
 private:
-    // 받은 태그가 바뀌었으면 변경의 태그 조건을 다시 본다. 반환: 보았는지다.
+    // 미룬 변경을 붙이고, 받은 태그가 바뀌었으면 변경의 태그 조건을 다시 본다. 반환: 한 일이
+    // 있는지다.
     bool RefreshConditions() noexcept;
     // 태그 조건으로 달라진 수치를 다시 센다. 실패하면 Error를 남기고 다음에 다시 센다.
     void SettleConditions() noexcept;

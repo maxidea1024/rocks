@@ -228,10 +228,11 @@ public:
     // 붙어 있는 효과를 붙은 순서로 out 뒤에 더한다. 오류: NotReady, 할당 실패.
     Result<void> ActiveEffects(Array<AbilityEffectHandle>& out) const noexcept;
 
-    // 시작부터 끝까지의 기간(초)을 정한다. 이미 그만큼 지났으면 다음 처리에서 끝난다. 쌓기나 끝남이
-    // 기간을 다시 셀 때는 효과의 원래 기간을 쓴다. 오류: NotReady, NotFound, 끝이 없는 효과면
-    // Unsupported, AbilityMinimumSeconds보다 짧거나 유한하지 않으면 InvalidArgument, ClampCurrent
-    // 안이면 Busy.
+    // 시작부터 끝까지의 기간(초)을 정한다. 이미 그만큼 지났으면 다음 처리에서 끝난다. 끝이 그대로면
+    // 알리지 않는다. 쌓기나 끝남이 기간을 다시 셀 때는 효과의 원래 기간을 쓴다. 오류: NotReady,
+    // NotFound, 끝이 없는 효과면 Unsupported, AbilityMinimumSeconds보다 짧거나 유한하지 않으면
+    // InvalidArgument, ClampCurrent 안이면 Busy, 알림을 받는 쪽이 서로를 너무 깊이 부르면
+    // CapacityExceeded.
     Result<void> SetEffectDuration(const AbilityEffectHandle& effect, float seconds) noexcept;
 
     // 기간에 seconds를 더한다. 음수면 줄이고, 남은 시간보다 많이 줄이면 다음 처리에서 끝난다. 오류:
@@ -240,7 +241,8 @@ public:
 
     // 붙은 효과의 레벨을 바꾸고 크기를 다시 센다(UE SetActiveGameplayEffectLevel). 기간과 주기는
     // 그대로다. 오류(그대로): NotReady, NotFound, 유한하지 않거나 크기를 셈하지 못하면
-    // InvalidArgument, ClampCurrent 안이면 Busy, 할당 실패.
+    // InvalidArgument, ClampCurrent 안이면 Busy, 알림을 받는 쪽이 서로를 너무 깊이 부르면
+    // CapacityExceeded, 할당 실패.
     Result<void> SetEffectLevel(const AbilityEffectHandle& effect, float level) noexcept;
 
     // 붙은 효과에 쓰는 쪽이 넣는 크기를 바꾸고 다시 센다(UE UpdateActiveGameplayEffectSetByCaller).
@@ -262,8 +264,9 @@ public:
     Result<AbilityWatchHandle> WatchEffect(const AbilityEffectHandle& effect,
                                            EffectWatcher&& function) noexcept;
 
-    // 이 컴포넌트가 받은 모든 효과의 일과, 이 컴포넌트가 원본인 효과가 적용된 일(AppliedToTarget)을
-    // 알릴 함수를 건다. 오류: NotReady, 빈 함수면 InvalidArgument, 할당 실패.
+    // 이 컴포넌트가 받은 모든 효과의 일과, 이 컴포넌트가 원본인 효과가 적용되고 실행된 일
+    // (AppliedToTarget, ExecutedOnTarget)을 알릴 함수를 건다. 오류: NotReady, 빈 함수면
+    // InvalidArgument, 할당 실패.
     Result<AbilityWatchHandle> WatchEffects(EffectWatcher&& function) noexcept;
 
     // --- IAbilitySystemOwner ---

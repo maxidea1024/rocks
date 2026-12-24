@@ -5,6 +5,7 @@
 #include "AbilityWorldState.h"
 
 #include <Abilities/AbilitiesLog.h>
+#include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/AbilitySystemComponent.h>
 #include <Abilities/AttributeCause.h>
 #include <Abilities/AttributeExecution.h>
@@ -59,6 +60,41 @@ ActiveEffectList::Lock::Lock(ActiveEffectList& list) noexcept
 ActiveEffectList::Lock::~Lock() {
     --list_.locks_;
     list_.Sweep();
+}
+
+ActiveEffectList::Change::Change(ActiveEffectList& list, uint64 serial) noexcept
+    : lock_(list), list_(list), serial_(serial) {
+    if (list_.world_) {
+        ++list_.world_->depth;
+    }
+}
+
+ActiveEffectList::Change::~Change() {
+    if (list_.world_) {
+        --list_.world_->depth;
+    }
+}
+
+Result<ActiveEffect*> ActiveEffectList::Change::Effect() const noexcept {
+    using Found = Result<ActiveEffect*>;
+    if (AttributeSolver::IsSolving()) {
+        return Found::Failure(ErrorCode::Busy);
+    }
+
+    ActiveEffect* const effect = list_.FindMutable(serial_);
+    if (effect == nullptr) {
+        return Found::Failure(ErrorCode::NotFound);
+    }
+
+    if (list_.world_->depth > AbilityWorldState::MaxDepth) {
+        Log::Error(LogAbilities,
+                   "Ability Effect ({Asset}) is not changed: watchers change effects from each "
+                   "other more than {Limit} levels deep",
+                   effect->Spec().Effect().name, AbilityWorldState::MaxDepth);
+        return Found::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    return Found::Success(effect);
 }
 
 void ActiveEffectList::Sweep() noexcept {
@@ -126,7 +162,8 @@ ActiveEffect* ActiveEffectList::FindMutable(uint64 serial) noexcept {
 
 ActiveEffect* ActiveEffectList::FindStack(const EffectSpecState& spec) noexcept {
     const AbilityEffectTemplate& data = spec.Effect();
-    if (data.stacking == EffectStacking::None) {
+    if (data.stacking == EffectStacking::None ||
+        (data.stacking == EffectStacking::BySource && spec.context.sourceComponent.IsNull())) {
         return nullptr;
     }
 
@@ -174,18 +211,23 @@ Applied ActiveEffectList::Apply(const EffectSpecState& original) noexcept {
 }
 
 Applied ActiveEffectList::ApplyOwned(const SharedPtr<EffectSpecState>& spec) noexcept {
+    // 넘침 효과가 부른 게임 코드가 컴포넌트를 World에서 뺐을 수 있다.
+    if (closing_) {
+        return Applied::Failure(ErrorCode::NotReady);
+    }
+
     const Lock lock(*this);
-    if (world_->applyDepth >= AbilityWorldState::MaxApplyDepth) {
+    if (world_->depth >= AbilityWorldState::MaxDepth) {
         Log::Error(LogAbilities,
                    "Ability Effect ({Asset}) is refused: effects apply each other more than "
                    "{Limit} levels deep",
-                   spec->Effect().name, AbilityWorldState::MaxApplyDepth);
+                   spec->Effect().name, AbilityWorldState::MaxDepth);
         return Refuse(AbilityEffectRefusal::TooDeep);
     }
 
-    ++world_->applyDepth;
+    ++world_->depth;
     auto applied = spec->Effect().IsInstant() ? ApplyInstant(spec) : Attach(spec);
-    --world_->applyDepth;
+    --world_->depth;
     return applied;
 }
 
@@ -240,6 +282,10 @@ Applied ActiveEffectList::Attach(const SharedPtr<EffectSpecState>& spec) noexcep
     const bool limited = data.stacking != EffectStacking::None && data.stackLimit != 0;
     if (limited && total() > data.stackLimit) {
         ApplyOverflow(*spec);
+        if (closing_) {
+            return Applied::Failure(ErrorCode::NotReady);
+        }
+
         // 넘침 효과가 이 효과를 지우거나 쌓았을 수 있다.
         found = FindStack(*spec);
         if (data.denyOverflow && data.clearOnOverflow) {
@@ -355,10 +401,11 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
     }
 
     // 여기부터는 실패하지 않는다.
-    const uint32 oldStacks = isNew ? 0 : effect.Spec().stackCount;
     effect.attachment = Move(attachment.Value());
+    effect.released = effect.released || !effect.inhibited;
     StartTimers(effect, slots.Value(), timing.Value(), isNew);
     if (isNew) {
+        effect.reportedStacks = spec->stackCount;
         ++nextSerial_;
         (void)effects_.TryPushBack(Move(created));
     }
@@ -380,10 +427,7 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
         }
     }
 
-    if (!isNew && oldStacks != spec->stackCount) {
-        RaiseStacks(effect, oldStacks);
-    }
-
+    RaiseStacks(effect);
     if (!isNew && timing.Value().restarts) {
         Raise(AbilityEffectEventKind::TimeChanged, effect);
     }
@@ -560,17 +604,20 @@ Result<void> ActiveEffectList::ApplyChange(ActiveEffect& effect) noexcept {
         return calculated;
     }
 
-    effect.attachment->Push();
+    if (!effect.inhibited) {
+        effect.attachment->Push();
+        (void)effect.attachment->GiveKnown();
+    }
+
     Settle();
     return Result<void>::Success();
 }
 
 void ActiveEffectList::ChangeStacks(ActiveEffect& effect, uint32 stacks) noexcept {
-    const uint32 old = effect.Spec().stackCount;
     effect.Spec().stackCount = stacks;
-    // 크기를 셈하지 못하면 앞의 크기를 지킨다. 까닭은 로그에 있다.
+    // 셈하지 못한 까닭은 로그에 있다.
     (void)ApplyChange(effect);
-    RaiseStacks(effect, old);
+    RaiseStacks(effect);
 }
 
 void ActiveEffectList::RemoveAll(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept {
@@ -614,44 +661,46 @@ Result<void> ActiveEffectList::Remove(uint64 serial, uint32 stacks) noexcept {
 }
 
 Result<void> ActiveEffectList::SetDuration(uint64 serial, double seconds) noexcept {
-    if (AttributeSolver::IsSolving()) {
-        return Result<void>::Failure(ErrorCode::Busy);
+    const Change change(*this, serial);
+    const auto found = change.Effect();
+    if (!found) {
+        return Result<void>::Failure(found.Error());
     }
 
-    const Lock lock(*this);
-    ActiveEffect* const effect = FindMutable(serial);
-    if (effect == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    if (!effect->HasDuration()) {
+    ActiveEffect& effect = *found.Value();
+    if (!effect.HasDuration()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    // 이미 지난 시각으로 끝낼 수는 없다. 그러면 지금 끝난다.
-    effect->duration = math::Max(seconds, Now() - effect->start);
-    world_->schedule.Start(effect->expirySlot, effect->EndTime());
-    Raise(AbilityEffectEventKind::TimeChanged, *effect);
+    // 이미 지난 시각으로 끝낼 수는 없다. 그러면 지금 끝난다. 일정의 일을 하는 동안에는 지금보다
+    // 뒤로 둔다. 끝날 때마다 기간을 줄이는 코드가 있어도 시간이 앞으로 간다.
+    const double elapsed = Now() - effect.start;
+    const double earliest = world_->itemTime.HasValue() ? elapsed + AbilityMinimumSeconds : elapsed;
+    const double duration = math::Max(seconds, math::Min(earliest, effect.duration));
+    if (duration == effect.duration) {
+        return Result<void>::Success();
+    }
+
+    effect.duration = duration;
+    world_->schedule.Start(effect.expirySlot, effect.EndTime());
+    Raise(AbilityEffectEventKind::TimeChanged, effect);
     return Result<void>::Success();
 }
 
 Result<void> ActiveEffectList::SetLevel(uint64 serial, float level) noexcept {
-    if (AttributeSolver::IsSolving()) {
-        return Result<void>::Failure(ErrorCode::Busy);
+    const Change change(*this, serial);
+    const auto found = change.Effect();
+    if (!found) {
+        return Result<void>::Failure(found.Error());
     }
 
-    const Lock lock(*this);
-    ActiveEffect* const effect = FindMutable(serial);
-    if (effect == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    const float old = effect->Spec().level;
-    effect->Spec().level = level;
-    auto changed = ApplyChange(*effect);
+    ActiveEffect& effect = *found.Value();
+    const float old = effect.Spec().level;
+    effect.Spec().level = level;
+    auto changed = ApplyChange(effect);
     if (!changed) {
-        effect->Spec().level = old;
-        (void)effect->attachment->Recalculate();
+        effect.Spec().level = old;
+        (void)effect.attachment->Recalculate();
     }
 
     return changed;
@@ -659,24 +708,21 @@ Result<void> ActiveEffectList::SetLevel(uint64 serial, float level) noexcept {
 
 Result<void> ActiveEffectList::SetCallerValue(uint64 serial, tags::TagId tag, Name name,
                                               float value) noexcept {
-    if (AttributeSolver::IsSolving()) {
-        return Result<void>::Failure(ErrorCode::Busy);
+    const Change change(*this, serial);
+    const auto found = change.Effect();
+    if (!found) {
+        return Result<void>::Failure(found.Error());
     }
 
-    const Lock lock(*this);
-    ActiveEffect* const effect = FindMutable(serial);
-    if (effect == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    EffectSpecState& spec = effect->Spec();
+    ActiveEffect& effect = *found.Value();
+    EffectSpecState& spec = effect.Spec();
     const float* const known = spec.FindCallerValue(tag, name);
     const Optional<float> old = known != nullptr ? Optional<float>(*known) : Optional<float>{};
     if (auto set = spec.SetCallerValue(tag, name, value); !set) {
         return set;
     }
 
-    auto changed = ApplyChange(*effect);
+    auto changed = ApplyChange(effect);
     if (!changed) {
         if (old.HasValue()) {
             (void)spec.SetCallerValue(tag, name, old.Value());
@@ -684,60 +730,59 @@ Result<void> ActiveEffectList::SetCallerValue(uint64 serial, tags::TagId tag, Na
             spec.RemoveCallerValue(tag, name);
         }
 
-        (void)effect->attachment->Recalculate();
+        (void)effect.attachment->Recalculate();
     }
 
     return changed;
 }
 
 Result<void> ActiveEffectList::SetInhibited(uint64 serial, bool inhibited) noexcept {
-    if (AttributeSolver::IsSolving()) {
-        return Result<void>::Failure(ErrorCode::Busy);
+    const Change change(*this, serial);
+    const auto found = change.Effect();
+    if (!found) {
+        return Result<void>::Failure(found.Error());
     }
 
-    const Lock lock(*this);
-    ActiveEffect* const effect = FindMutable(serial);
-    if (effect == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    if (effect->inhibited == inhibited) {
+    ActiveEffect& effect = *found.Value();
+    if (effect.inhibited == inhibited) {
         return Result<void>::Success();
     }
 
     bool executes = false;
     if (inhibited) {
-        effect->attachment->Take();
-        effect->inhibited = true;
+        effect.attachment->Take();
+        effect.inhibited = true;
     } else {
-        if (auto captured = effect->Spec().RecaptureMissing(owner_); !captured) {
+        if (auto captured = effect.Spec().RecaptureMissing(owner_); !captured) {
             return captured;
         }
 
         // 셈하지 못하면 앞의 크기로 다시 준다.
-        if (auto calculated = effect->attachment->Recalculate();
+        if (auto calculated = effect.attachment->Recalculate();
             !calculated && calculated.Error() != ErrorCode::InvalidArgument) {
             return calculated;
         }
 
-        if (auto given = effect->attachment->Give(nullptr); !given) {
+        if (auto given = effect.attachment->Give(nullptr); !given) {
             return given;
         }
 
-        effect->inhibited = false;
-        executes = effect->executesWhenReleased;
-        effect->executesWhenReleased = false;
-        const EffectPeriodInhibition policy = effect->Spec().Effect().periodInhibition;
-        if (effect->HasPeriod() && !executes && policy != EffectPeriodInhibition::Continue) {
-            RestartPeriod(*effect);
-            executes = policy == EffectPeriodInhibition::ExecuteAndRestart;
+        effect.inhibited = false;
+        executes = effect.executesWhenReleased;
+        effect.executesWhenReleased = false;
+        const EffectPeriodInhibition policy = effect.Spec().Effect().periodInhibition;
+        if (effect.HasPeriod() && effect.released && policy != EffectPeriodInhibition::Continue) {
+            RestartPeriod(effect);
+            executes = executes || policy == EffectPeriodInhibition::ExecuteAndRestart;
         }
+
+        effect.released = true;
     }
 
     Settle();
-    Raise(AbilityEffectEventKind::InhibitionChanged, *effect);
-    if (executes && !effect->removed && !effect->inhibited) {
-        ExecutePeriodic(*effect);
+    Raise(AbilityEffectEventKind::InhibitionChanged, effect);
+    if (executes && !effect.removed && !effect.inhibited) {
+        ExecutePeriodic(effect);
     }
 
     return Result<void>::Success();
@@ -754,6 +799,27 @@ bool ActiveEffectList::OnAttributesAppeared() noexcept {
     return added;
 }
 
+void ActiveEffectList::GiveLater() noexcept {
+    givesLater_ = true;
+    owner_.Flush();
+}
+
+bool ActiveEffectList::GiveWaiting() noexcept {
+    if (!givesLater_) {
+        return false;
+    }
+
+    givesLater_ = false;
+    bool given = false;
+    for (const UniquePtr<ActiveEffect>& effect : effects_) {
+        if (!effect->removed && !effect->inhibited) {
+            given = effect->attachment->GiveKnown() || given;
+        }
+    }
+
+    return given;
+}
+
 void ActiveEffectList::RefreshConditions(const tags::TagIdSet& owned) noexcept {
     for (const UniquePtr<ActiveEffect>& effect : effects_) {
         if (!effect->removed && !effect->inhibited) {
@@ -765,7 +831,8 @@ void ActiveEffectList::RefreshConditions(const tags::TagIdSet& owned) noexcept {
 // --- 실행 ---
 
 void ActiveEffectList::ExecutePeriodic(ActiveEffect& effect) noexcept {
-    // 실행하는 동안 게임 코드가 이 효과에 쌓으면 적용 값이 바뀐다. 이번 실행은 앞의 것으로 끝낸다.
+    // 실행하는 동안 게임 코드가 이 효과에 쌓으면 적용 값이 통째로 바뀐다. 이번 실행은 앞의 것으로
+    // 끝낸다. 레벨이나 넣은 크기만 고치면 남은 변경부터 새 크기다. UE와 같다.
     const SharedPtr<EffectSpecState> spec = effect.attachment->Spec();
     auto prepared = spec->CaptureTargetTags(owner_);
     if (prepared) {
@@ -792,6 +859,11 @@ void ActiveEffectList::Execute(const SharedPtr<EffectSpecState>& spec,
                                context.sourceComponent};
     AttributeTable& attributes = owner_.Attributes();
     Array<SharedPtr<AbilitySystemState>> others(*allocator_);
+    // 즉시 효과의 원본은 AppliedToTarget을 받는다.
+    const SharedPtr<AbilitySystemState> source =
+        effect.IsNull()
+            ? SharedPtr<AbilitySystemState>{}
+            : AbilitySystemAccess::StateOf(owner_.Component().GetWorld(), context.sourceComponent);
     for (usize index = 0; index < data.modifiers.Size(); ++index) {
         const EffectModifierTemplate& modifier = data.modifiers[index];
         const EffectSpecState::ModifierValue value = spec->Modifiers()[index];
@@ -816,6 +888,10 @@ void ActiveEffectList::Execute(const SharedPtr<EffectSpecState>& spec,
     AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::Executed, *spec, nullptr);
     event.effect = effect;
     owner_.NotifyEffect(event);
+    if (source) {
+        event.kind = AbilityEffectEventKind::ExecutedOnTarget;
+        source->NotifyEffect(event);
+    }
 }
 
 // --- 알림 ---
@@ -830,6 +906,7 @@ void ActiveEffectList::Settle() noexcept {
 AbilityEffectEvent ActiveEffectList::MakeEvent(AbilityEffectEventKind kind,
                                                const EffectSpecState& spec,
                                                const ActiveEffect* effect) const noexcept {
+    const uint32 stacks = effect != nullptr ? effect->Spec().stackCount : spec.stackCount;
     return AbilityEffectEvent{.kind = kind,
                               .effect =
                                   effect != nullptr ? HandleOf(*effect) : AbilityEffectHandle{},
@@ -837,8 +914,8 @@ AbilityEffectEvent ActiveEffectList::MakeEvent(AbilityEffectEventKind kind,
                               .data = spec.Effect(),
                               .context = spec.context,
                               .level = spec.level,
-                              .oldStacks = spec.stackCount,
-                              .stacks = spec.stackCount,
+                              .oldStacks = stacks,
+                              .stacks = stacks,
                               .inhibited = effect != nullptr && effect->inhibited};
 }
 
@@ -850,13 +927,17 @@ void ActiveEffectList::Raise(AbilityEffectEventKind kind, const ActiveEffect& ef
     }
 }
 
-void ActiveEffectList::RaiseStacks(const ActiveEffect& effect, uint32 oldStacks) noexcept {
-    if (!effect.removed) {
-        const SharedPtr<EffectSpecState> spec = effect.attachment->Spec();
-        AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::StacksChanged, *spec, &effect);
-        event.oldStacks = oldStacks;
-        owner_.NotifyEffect(event);
+void ActiveEffectList::RaiseStacks(ActiveEffect& effect) noexcept {
+    const uint32 old = effect.reportedStacks;
+    if (effect.removed || old == effect.Spec().stackCount) {
+        return;
     }
+
+    effect.reportedStacks = effect.Spec().stackCount;
+    const SharedPtr<EffectSpecState> spec = effect.attachment->Spec();
+    AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::StacksChanged, *spec, &effect);
+    event.oldStacks = old;
+    owner_.NotifyEffect(event);
 }
 
 void ActiveEffectList::RaiseApplied(const SharedPtr<EffectSpecState>& spec,

@@ -190,6 +190,87 @@ TEST(AbilityEffectLive_HearsAttributesThatAppearLater) {
     CHECK(logs.Took(0));
 }
 
+// 묶음이 생겼을 때 셈하지 못한 변경도 셈할 수 있게 되면 붙는다.
+TEST(AbilityEffectLive_GivesAChangeOnceItsCallerValueIsSet) {
+    ActiveScene scene;
+    AbilityLogs logs;
+    const Name name = scene.assets.Text("Amount");
+    const ObjectHandle amount = scene.assets.Sub<CallerMagnitude>(scene.effect);
+    scene.assets.Get<CallerMagnitude>(amount).name = name;
+    (void)scene.assets.Modifier(scene.effect, "maxHealth", AttributeOp::Add, amount);
+    (void)scene.MakeInfinite(scene.effect);
+    const ObjectHandle late = scene.world.Make();
+    AbilitySystemComponent& abilities = scene.world.Abilities(late);
+    const auto applied = abilities.ApplyEffect(scene.Spec());
+    REQUIRE(applied);
+    CHECK(applied.Value().skippedModifiers == 1 && logs.Took(0));
+    REQUIRE(abilities.AddAttributeSet<TestVitalsSet>());
+    CHECK(scene.world.Current(late, scene.keys.maxHealth) == 100.0f && logs.Took(1));
+    REQUIRE(abilities.SetEffectCallerValue(applied.Value().effect, name, 5.0f));
+    CHECK(scene.world.Current(late, scene.keys.maxHealth) == 105.0f && logs.Took(0));
+    REQUIRE(abilities.RemoveEffect(applied.Value().effect));
+    CHECK(scene.world.Current(late, scene.keys.maxHealth) == 100.0f);
+}
+
+TEST(AbilityEffectLive_GivesAChangeOnceItsSourceAllows) {
+    ActiveScene scene;
+    AbilityLogs logs;
+    (void)scene.assets.Modifier(
+        scene.effect, "maxHealth", AttributeOp::MultiplyCompound,
+        scene.assets.FromAttribute(scene.effect, "mana", AttributeCaptureSide::Source));
+    scene.MakeInfinite(scene.effect).stacking = EffectStacking::ByTarget;
+    REQUIRE(scene.Source().SetAttributeBase(scene.keys.mana, 1.0e20f));
+    AbilityEffectSpec spec = scene.Spec();
+    REQUIRE(spec.SetStackCount(3));
+    const ObjectHandle late = scene.world.Make();
+    AbilitySystemComponent& abilities = scene.world.Abilities(late);
+    REQUIRE(abilities.ApplyEffect(spec));
+    (void)logs.Took(0);
+    REQUIRE(abilities.AddAttributeSet<TestVitalsSet>());
+    CHECK(scene.world.Current(late, scene.keys.maxHealth) == 100.0f);
+    CHECK(logs.Took(1, 0, "not finite"));
+    // 원본이 바뀌어 다시 세는 가운데 셈할 수 있게 된다.
+    REQUIRE(scene.Source().SetAttributeBase(scene.keys.mana, 2.0f));
+    CHECK(scene.world.Current(late, scene.keys.maxHealth) == 800.0f && logs.Took(0));
+    REQUIRE(scene.Source().SetAttributeBase(scene.keys.mana, 1.0f));
+    CHECK(scene.world.Current(late, scene.keys.maxHealth) == 100.0f);
+}
+
+// 실행 가운데 그 효과를 지워도 이번 실행은 끝까지 한다.
+TEST(AbilityEffectLive_HookMayRemoveTheRunningEffect) {
+    ActiveScene scene;
+    (void)scene.Change(scene.effect, "health", AttributeOp::Add, -1.0f);
+    (void)scene.Change(scene.effect, "mana", AttributeOp::Add, -1.0f);
+    AbilityEffect& data = scene.MakeInfinite(scene.effect);
+    data.period.value = 1.0f;
+    data.executeOnApply = false;
+    TestVitalsSet& vitals = scene.world.Attached<TestVitalsSet>(scene.target);
+    vitals.hookData = &scene;
+    vitals.allowHook = [](TestVitalsSet& set, AttributeExecution& execution) {
+        ActiveScene& owner = *static_cast<ActiveScene*>(set.hookData);
+        (void)owner.Target().RemoveEffect(execution.effect);
+        return true;
+    };
+    (void)scene.Apply();
+    scene.Advance(3.0);
+    CHECK(scene.Health() == 99.0f && scene.Mana() == 49.0f && scene.Count() == 0);
+}
+
+// 태그의 수가 넘치면 붙은 것이 없다.
+TEST(AbilityEffectLive_TagOverflowChangesNothing) {
+    ActiveScene scene;
+    (void)scene.Change(scene.effect, "maxHealth", AttributeOp::Add, 10.0f);
+    (void)scene.MakeInfinite(scene.effect);
+    const tags::TagId rooted = scene.world.Tag("State.Rooted");
+    const uint32 most = NumericLimits<uint32>::Max();
+    REQUIRE(scene.Target().AddLooseTag(rooted, most));
+    AbilityEffectSpec spec = scene.Spec();
+    REQUIRE(spec.AddGrantedTag(rooted));
+    CHECK(scene.Target().ApplyEffect(spec).Error() == ErrorCode::Overflow);
+    CHECK(scene.Count() == 0 && scene.Target().TagCount(rooted) == most);
+    CHECK(scene.MaxHealth() == 100.0f);
+}
+
 TEST(AbilityEffectLive_ConditionsFollowTheTags) {
     ActiveScene scene;
     scene.assets.AddTag(
