@@ -68,7 +68,7 @@ UE Precomputed Volumetric Lightmap과 같은 형식이다(`EN/Public/Precomputed
 | DirectionalLightShadowing | 3D R8 | Stationary directional 광원 가림 |
 
 - 벽돌 4³(패딩 포함 5³), atlas 한 축 최대 256 벽돌, 세분 단계 3, 가장 고운 셀 `volumeLightmapDetailCellSize` 200 cm, 최소 벽돌 오차 0.01(UE `Config/BaseLightmass.ini:91–102`, `WorldSettings.h:159`).
-- 범위: `LightBakeImportanceVolume`들의 합(없으면 Static 기하 경계 + Warning). 세분은 기하 근처에서 일어난다(9.5.1).
+- 범위: `LightBakeImportanceVolume`들의 합(없으면 그림자를 드리우는 기하의 경계를 넓힌 상자 + Warning). 격자는 14.18.3절이 정한다. 세분은 기하 근처에서 일어난다(9.5.1).
 - 런타임은 UE처럼 픽셀마다(불투명 이동 객체·투명) 표본한다(`SH/VolumetricLightmapShared.ush:25–134`, `SH/BasePassPixelShader.usf:603–608`).
 
 #### 9.5.1 벽돌 배치
