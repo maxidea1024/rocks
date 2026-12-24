@@ -552,6 +552,14 @@ Result<void> GraphCanvas::BuildPinContextMenu(ui::MenuBuilder& menu) noexcept {
                     name.pin = &candidate.name;
                 }
             }
+
+            // 숨은 핀도 제 이름으로 보인다(UE는 위젯이 없는 핀도 GetDisplayName을 쓴다).
+            for (const GraphHiddenPin& hidden :
+                 input ? content.hiddenOutputs : content.hiddenInputs) {
+                if (hidden.key == otherPin) {
+                    name.pin = &hidden.name;
+                }
+            }
         }
 
         if (auto pushed = names.TryPushBack(name); !pushed) {

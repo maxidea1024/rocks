@@ -241,7 +241,9 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
         for (const GraphNodePinContent& pin : pins) {
             SharedPtr<ui::TextLabel> label;
             if (!pin.name.IsEmpty()) {
-                LinearColor color = pin.orphan ? GraphErrorColor : style_.pinTextColor;
+                LinearColor color = pin.orphan     ? GraphErrorColor
+                                    : pin.inactive ? style_.inactivePinColor
+                                                   : style_.pinTextColor;
                 if (disabled) {
                     color.a = pin.orphan ? style_.disabledOrphanPinTextAlpha
                                          : style_.disabledPinTextAlpha;
@@ -623,8 +625,8 @@ Result<void> GraphNodeElement::PaintPin(ui::PaintList& list, int32 layer,
                                         const ui::Geometry& geometry,
                                         const GraphNodePinContent& pin,
                                         const GraphPinRowLayout& row, bool dimmed) const noexcept {
-    LinearColor color =
-        content_.disabled ? WithAlpha(pin.color, style_.disabledPinIconAlpha) : pin.color;
+    const LinearColor base = pin.inactive ? style_.inactivePinColor : pin.color;
+    LinearColor color = content_.disabled ? WithAlpha(base, style_.disabledPinIconAlpha) : base;
     if (dimmed) {
         // 연결 drag의 이을 수 없는 핀이다(GD-V29 — 곱하기).
         color =

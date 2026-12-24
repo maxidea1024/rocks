@@ -1046,6 +1046,39 @@ void GraphCanvas::SetPinVisibility(GraphPinVisibility visibility) noexcept {
     RequestNodeRebuild();
 }
 
+void GraphCanvas::SetPinPresenter(const SharedPtr<GraphPinPresenter>& presenter) noexcept {
+    pinPresenter_ = presenter;
+    RequestNodeRebuild();
+}
+
+void GraphCanvas::RefreshPinPresentation() noexcept {
+    if (!pinPresenter_) {
+        return;
+    }
+
+    pinPresentationPending_ = true;
+    InvalidateArrangement();
+}
+
+void GraphCanvas::MarkAllNodesDirty() noexcept {
+    // 배치 안에서 불린다 — 다시 배치를 청하지 않는다.
+    bool recorded = nodes_.Count() <= GraphCanvasMaxDirtyNodes;
+    nodes_.ForEach([&](const Guid& id, NodeEntry&) noexcept {
+        if (!recorded) {
+            return;
+        }
+
+        auto added = dirtyNodes_.FindOrAdd(Guid(id), uint8(0));
+        recorded = added.IsOk();
+        if (recorded) {
+            *added.Value().value |= GraphNodeDirtyFill;
+        }
+    });
+    if (!recorded) {
+        nodeRebuildPending_ = true;
+    }
+}
+
 void GraphCanvas::SetWireShape(GraphWireShape shape) noexcept {
     if (shape == wireShape_) {
         return;
@@ -1206,6 +1239,23 @@ GraphCanvas::PinSlot GraphCanvas::FindPinSlot(const GraphPinRef& pin) const noex
     return {};
 }
 
+bool GraphCanvas::PinHidden(const GraphPinRef& pin) const noexcept {
+    const NodeEntry* entry = nodes_.Find(pin.node);
+    if (entry == nullptr || entry->element.Get() == nullptr) {
+        return false;
+    }
+
+    const GraphNodeContent& content = entry->element->Content();
+    const bool input = pin.direction == nodegraph::PinDirection::Input;
+    for (const GraphHiddenPin& hidden : input ? content.hiddenInputs : content.hiddenOutputs) {
+        if (hidden.key == pin.pin) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Optional<Vec2> GraphCanvas::PinEndpoint(const GraphPinRef& pin) const noexcept {
     const PinSlot slot = FindPinSlot(pin);
     if (slot.node == nullptr) {
@@ -1311,7 +1361,8 @@ void GraphCanvas::UpdateWireLooks() noexcept {
         // BlueprintConnectionDrawingPolicy).
         const bool disabledEnd =
             (source.disabled && !output.passThrough) || (target.disabled && !input.passThrough);
-        wire.look = ComputeWireLook(base, output.kind, output.orphan || input.orphan, disabledEnd);
+        wire.look = ComputeWireLook(base, output.kind, output.orphan || input.orphan, disabledEnd,
+                                    output.inactive || input.inactive);
     }
 
     wireLayer_->InvalidatePaint();
@@ -1330,7 +1381,12 @@ void GraphCanvas::PlaceWires(Vec2 size) noexcept {
         wire.placed = start && end;
         if (!wire.placed) {
             wire.visible = false;
-            if (!wire.loggedMissing) {
+            // 편집기가 숨긴 핀의 선은 일부러 그리지 않는다.
+            const bool hidden =
+                PinHidden(
+                    {wire.edge.fromNode, wire.edge.fromPin, nodegraph::PinDirection::Output}) ||
+                PinHidden({wire.edge.toNode, wire.edge.toPin, nodegraph::PinDirection::Input});
+            if (!hidden && !wire.loggedMissing) {
                 wire.loggedMissing = true;
                 Log::Warning(LogGraphView,
                              "A graph wire from node {From} to node {To} has no pin endpoint; it "
@@ -1512,7 +1568,8 @@ void GraphCanvas::SyncNodes() noexcept {
         nodeRebuildPending_ = true;
     }
 
-    if (!nodeRebuildPending_ && dirtyNodes_.IsEmpty() && edgeOps_.IsEmpty()) {
+    if (!nodeRebuildPending_ && dirtyNodes_.IsEmpty() && edgeOps_.IsEmpty() &&
+        !pinPresentationPending_) {
         return;
     }
 
@@ -1532,6 +1589,19 @@ void GraphCanvas::SyncNodes() noexcept {
         nodeRebuildPending_ = false;
         dirtyNodes_.Clear();
         edgeOps_.Clear();
+        return;
+    }
+
+    pinPresentationPending_ = false;
+    if (pinPresenter_ && pinPresenter_->Update(read.Value().View(), graph_) &&
+        !nodeRebuildPending_) {
+        MarkAllNodesDirty();
+        // 끄는 연결의 시작 핀이 숨었을 수 있고, 떠 있는 툴팁의 글이 바뀌었을 수 있다.
+        connectStale_ = connectStale_ || leftGesture_ == LeftGesture::Connect;
+        pinPresentationChanged_ = true;
+    }
+
+    if (!nodeRebuildPending_ && dirtyNodes_.IsEmpty() && edgeOps_.IsEmpty()) {
         return;
     }
 
@@ -1804,6 +1874,13 @@ void GraphCanvas::ValidateHover() noexcept {
 
     // 남은 핀의 연결 여부가 바뀌었을 수 있어 강조 대상도 다시 정한다.
     SetHover(pin, wire);
+    if (pinPresentationChanged_) {
+        pinPresentationChanged_ = false;
+        if (hoveredPin_) {
+            UpdatePinToolTip();
+        }
+    }
+
     // 다시 만든 노드 Element에도 hover 테두리를 맞춘다(노드가 사라졌으면 지운다).
     const Optional<Guid> node = hoveredNode_;
     hoveredNode_.Reset();
@@ -1862,7 +1939,8 @@ Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,
                                       mark != nullptr ? mark->severity
                                                       : nodegraph::GraphDiagnosticSeverity::Info,
                                       mark != nullptr ? mark->message.View() : StringView(),
-                                      model_.Get() == nullptr || model_->IsReadOnly()};
+                                      model_.Get() == nullptr || model_->IsReadOnly(),
+                                      pinPresenter_.Get()};
     GraphNodeContent content(allocator_);
     if (auto built = BuildGraphNodeContent(allocator_, input, content); !built) {
         // 부른 쪽(SyncNodes)이 로그를 남기고 다음 배치에서 전부 다시 만든다.

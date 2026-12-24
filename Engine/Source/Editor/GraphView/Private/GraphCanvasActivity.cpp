@@ -4,6 +4,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphNodeElement.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -18,12 +19,31 @@ void GraphCanvas::SetPinToolTipSource(PinToolTipSource&& source) noexcept {
     UpdatePinToolTip();
 }
 
+Text GraphCanvas::HoveredPinToolTip() const noexcept {
+    if (!hoveredPin_) {
+        return Text();
+    }
+
+    if (pinToolTipSource_.IsBound()) {
+        Text text = pinToolTipSource_.Execute(*hoveredPin_);
+        if (!text.IsEmpty()) {
+            return text;
+        }
+    }
+
+    const PinSlot slot = FindPinSlot(*hoveredPin_);
+    if (slot.node == nullptr) {
+        return Text();
+    }
+
+    const GraphNodeContent& content = slot.node->Content();
+    const bool input = hoveredPin_->direction == nodegraph::PinDirection::Input;
+    return (input ? content.inputs : content.outputs)[slot.index].toolTip.Clone();
+}
+
 void GraphCanvas::UpdatePinToolTip() noexcept {
     pinToolTipLabel_ = {};
-    Text text;
-    if (hoveredPin_ && pinToolTipSource_.IsBound() && shaper_) {
-        text = pinToolTipSource_.Execute(*hoveredPin_);
-    }
+    Text text = shaper_ ? HoveredPinToolTip() : Text();
 
     Result<void> set = Result<void>::Success();
     if (!text.IsEmpty()) {
@@ -42,11 +62,11 @@ void GraphCanvas::UpdatePinToolTip() noexcept {
 
 Result<SharedPtr<ui::Element>> GraphCanvas::MakePinToolTip() noexcept {
     using Made = Result<SharedPtr<ui::Element>>;
-    if (!hoveredPin_ || !pinToolTipSource_.IsBound()) {
+    if (!hoveredPin_) {
         return Made::Failure(ErrorCode::NotReady);
     }
 
-    Text text = pinToolTipSource_.Execute(*hoveredPin_);
+    Text text = HoveredPinToolTip();
     auto label =
         ui::MakePlainLabel(allocator_, shaper_, ui::BlankIfEmpty(text), ui::ToolTipTextSize(*this));
     if (!label) {
@@ -69,11 +89,11 @@ Result<SharedPtr<ui::Element>> GraphCanvas::MakePinToolTip() noexcept {
 
 void GraphCanvas::RefreshPinToolTip() noexcept {
     const SharedPtr<ui::TextLabel> label = pinToolTipLabel_.Lock();
-    if (!label || !hoveredPin_ || !pinToolTipSource_.IsBound()) {
+    if (!label || !hoveredPin_) {
         return;
     }
 
-    Text text = pinToolTipSource_.Execute(*hoveredPin_);
+    Text text = HoveredPinToolTip();
     if (text.IsIdentical(pinToolTipText_)) {
         // 프레임마다 물으므로 같은 글은 다시 모양을 짓지 않는다.
         return;

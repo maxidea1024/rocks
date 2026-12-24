@@ -38,6 +38,10 @@ struct GraphNodeStyle {
     LinearColor pinTextColor{0.552f, 0.552f, 0.552f, 1.0f};
     float disabledPinTextAlpha = 0.5f;
     float disabledOrphanPinTextAlpha = 0.25f;
+    // 쓰이지 않는 핀(GraphNodePinContent::inactive)의 그림·이름 색이다(sRGB #5A5A5A). UE
+    // InactivePinColor 0.05(#3F3F3F)는 거의 검은 UE 본문에서 읽히는 값이고, 우리 본문 #363636
+    // 위에서는 묻혀서 같은 대비로 올렸다(Docs/Design/MaterialEditor 8.2절 MEP4).
+    LinearColor inactivePinColor{0.1022f, 0.1022f, 0.1022f, 1.0f};
     // 비활성 핀 그림 알파 배율이다(UE SGraphPin 1197–1199행).
     float disabledPinIconAlpha = 0.5f;
 

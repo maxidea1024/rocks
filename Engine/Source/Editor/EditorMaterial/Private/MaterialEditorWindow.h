@@ -29,11 +29,14 @@ class UiTimer;
 
 namespace rocks::editor {
 
+class EditCommands;
+class EditDocument;
 class GraphCanvas;
 class GraphNodeEditing;
 class GraphSessionModel;
 class GraphVisualRegistry;
 class MaterialEditorPreferences;
+class MaterialPinPresenter;
 class MaterialPreview;
 class ShellExtensions;
 struct PanelSelfCheckContext;
@@ -104,6 +107,11 @@ public:
     // Details 탭 내용이다(Inspector 세부 — 시험·self-test).
     const SharedPtr<ui::Element>& Details() const noexcept {
         return details_.element;
+    }
+
+    // 결과 노드와 속성 노드의 핀 모양이다(8장 — 시험·self-test).
+    const MaterialPinPresenter* Pins() const noexcept {
+        return pins_.Get();
     }
 
     // Details가 보이는 노드의 대리 편집이다(시험 — 세부 공장이 대상을 바꾸지 못하면 null).
@@ -179,6 +187,12 @@ private:
     // 취소하면 돌아온다. 결과 노드가 든 선택과 빈 선택은 머티리얼이고 섞인 선택은 설명만 함께
     // 갖는다. 그래프는 처음과 같아진다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckNodeDetails(const PanelSelfCheckContext& context) noexcept;
+    // 결과 노드 핀 self-check다(MaterialEditor 8.4절): 결과 노드가 규칙이 정한 핀만 보이고,
+    // Surface를 잇거나 Use Material Attributes를 켜면 핀이 바뀌며 undo 하나로 되돌아간다. 프레임을
+    // 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckOutputPins(const PanelSelfCheckContext& context) noexcept;
+    // 결과 노드에 있는 핀이 규칙이 보이라고 한 핀과 같은지다.
+    bool ResultPinsFollowRules(Guid result) const noexcept;
     // 결과 노드의 첫 입력 핀이다(없거나 읽지 못하면 빈 Optional).
     Optional<GraphPinRef> ResultFirstInput() const noexcept;
     // 지금 그래프에 from 노드 → to 핀 간선이 있는지다.
@@ -196,6 +210,8 @@ private:
     AssetDetailsContent details_{};
     SharedPtr<GraphSessionModel> model_;
     SharedPtr<GraphCanvas> canvas_;
+    // 머티리얼 설정에 따라 결과 노드 핀을 숨기고 흐리게 한다(8장 — Release가 캔버스에서 뗀다).
+    SharedPtr<MaterialPinPresenter> pins_;
     SharedPtr<MaterialPreview> preview_;
     SharedPtr<ui::DockManager> docks_;
     // 고른 노드의 대리 편집이다(Details가 놓은 뒤 부순다).
@@ -214,6 +230,10 @@ private:
     AssetId asset_{};
     // 클립보드 출처 에셋 id다(asset_의 값 — self-check가 본다).
     Guid clipboardAsset_{};
+    // 머티리얼 문서와 그 명령이다(self-check가 설정을 바꾼다 — Release가 놓는다).
+    EditDocument* document_ = nullptr;
+    EditCommands* edits_ = nullptr;
+    ObjectHandle material_{};
     // 결과 노드 종류 이름이다(BuildCommands가 찾는다).
     Name outputType_{};
     bool released_ = false;

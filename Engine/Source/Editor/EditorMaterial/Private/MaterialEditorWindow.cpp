@@ -11,6 +11,7 @@
 
 #include "EditorMaterialLog.h"
 #include "MaterialEditorCommands.h"
+#include "MaterialPinPresenter.h"
 #include "Preview/MaterialPreview.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -247,6 +248,29 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     clipboardAsset_ = asset_.value;
     canvas.Value()->SetClipboard({.text = text.Value().Get(), .sourceAsset = clipboardAsset_});
     clipboardText_ = Move(text.Value());
+
+    auto pins = SharedPtr<MaterialPinPresenter>::TryMake(allocator_, allocator_);
+    if (!pins) {
+        (void)canvas.Value()->SetModel({});
+        return Result<void>::Failure(pins.Error());
+    }
+
+    Result<void> started = pins.Value()->Initialize(args.registry->Names());
+    if (started) {
+        started =
+            pins.Value()->Start(*editor.details.document, editor.details.object, canvas.Value());
+    }
+
+    if (!started) {
+        (void)canvas.Value()->SetModel({});
+        return started;
+    }
+
+    pins_ = Move(pins.Value());
+    document_ = editor.details.document;
+    edits_ = editor.details.commands;
+    material_ = editor.details.object;
+    canvas.Value()->SetPinPresenter(SharedPtr<GraphPinPresenter>(pins_));
     model_ = Move(model.Value());
     canvas_ = Move(canvas.Value());
     return Result<void>::Success();
@@ -769,6 +793,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 결과 노드 핀(8장): 설정과 연결에 따라 핀이 바뀐다.
+    if (!SelfCheckOutputPins(context)) {
+        passed = false;
+    }
+
     // 노드 속성(ME2b): 고른 노드를 Details에서 고치고 되돌린다.
     if (!SelfCheckNodeDetails(context)) {
         passed = false;
@@ -791,10 +820,19 @@ void MaterialEditorWindow::Release() noexcept {
     // 캔버스가 클립보드 문맥과 세션 모델에서 손을 뗀 뒤 문맥·모델을 놓는다(캔버스는 탭 생성기가
     // 쥐어 더 오래 살 수 있다 — 갤러리 쪽과 같은 순서).
     if (canvas_) {
+        canvas_->SetPinPresenter({});
         canvas_->SetClipboard({});
         (void)canvas_->SetModel({});
     }
 
+    if (pins_) {
+        pins_->Stop();
+        pins_.Reset();
+    }
+
+    document_ = nullptr;
+    edits_ = nullptr;
+    material_ = {};
     clipboardText_.Reset();
     model_.Reset();
     if (details_.release.IsBound()) {
