@@ -214,3 +214,4 @@
 - [24.102 PU5h4 효과 생성 함수·효과 Actor·카탈로그 구현 리뷰](24-Revisions/24.102-Pu5h4ImplementationReview.ko.md)
 - [24.103 PU6a 렌더러 자산·binding 설계 리뷰](24-Revisions/24.103-Pu6aDesignReview.ko.md)
 - [24.104 PU6a 렌더러 자산·binding 구현 리뷰](24-Revisions/24.104-Pu6aImplementationReview.ko.md)
+- [24.105 PU6b cutout 굽기 설계 리뷰](24-Revisions/24.105-Pu6bDesignReview.ko.md)

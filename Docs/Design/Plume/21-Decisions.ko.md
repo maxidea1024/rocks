@@ -184,3 +184,12 @@
 | PUD203 | 입자·이미터로 풀리는 binding의 이전 이름은 이름공간(`Particles.`·`Emitter.`)을 붙인 뒤 첫 마디 뒤에 `Previous`를 넣음(root는 `Previous.`로 시작 — `Particles.Previous.Module.Foo`, Explicit 소스 유지) | 차이 | 10.12.3절 — UE는 이름공간 없는 `RootName` 마디 기준(여러 마디 이름은 `Particles.Module.Previous.Foo` — Plume 컴파일러는 `Particles.` 바로 뒤 `Previous`만 알아봄, PUD78)이고 이전 binding을 `ImplicitFromSource`로 되돌림 | UE대로 rootName 마디 기준·소스 되돌림 |
 | PUD204 | 컴파일 결과 `RendererBindings` 구역은 쓰지 않음(구역 번호는 형식에 남김) — binding은 실행 설정이 layout으로 푼다 | 차이 | 10.12.5절 — PUD197과 짝, UE도 `CacheFromCompiledData`에서 푼다 | 컴파일러가 offset 구역을 씀 |
 | PUD205 | binding 이름과 머티리얼 attribute binding 변수 이름은 `String`, 기본값은 생성자에서 만들고 할당 실패는 Fatal | 차이(저장) | 10.12.2절 — `Name`은 등록표 pool이 필요해 객체 생성자에서 만들 수 없음 | `Name` + init hook |
+| PUD206 | 머티리얼 cutout 텍스처 찾기는 PU17 편집 동작, 편집기 미리보기 cutout은 PU16(저장하지 않는 자리), 렌더러 피드백은 PU17 | 순서 | 10.13.1절 — UE도 찾기는 편집 때만, 쿠킹은 저장된 `CutoutTexture`만 | PU6b에서 머티리얼 사슬 걷기까지 |
+| PUD207 | cutout 다음 프레임 좌표를 가로 수로 나눠 구함 — UE와 같은 결과는 한 행 격자에서만 | 차이 | 10.13.3절 — UE는 프레임 수로 나눠 세로 1 이상 행에서 다른 texel을 합침(버그) | UE 식 그대로 |
+| PUD208 | SubUV 프레임 수 상한 4096, 넘으면 `InvalidArgument`(`cutoutIgnoreSubUv`에도) | 차이 | 10.13.1절 — Plume 쿠킹 비용·되풀이 메모리 상한 | 상한 없음 |
+| PUD209 | 2D 볼록 껍질 반복이 점 수를 넘으면 실패, 굽기는 그 프레임을 기본 프레임으로 하고 처리기 경고 | 차이 | 10.13.2절 — UE는 반대각선 일직선 후보에서 돌아오지 않음 | UE 그대로 |
+| PUD210 | cutout 결과는 너겟 bucket `plume`에 UE DDC 키 성분으로 | 같음 | 10.13.4절 | 매번 굽기 |
+| PUD211 | UE가 그 파일을 굽는 형식으로 읽음(UE 여섯 + `GA8`·`GA16`), `G16`·`R16F`는 기본 프레임 + 처리기 경고, `.hdr`은 굽는다 | 같음(파일 기준) · `.hdr` 차이 | 10.13.3절 | Plume 원본 형식 이름으로만 판정 |
+| PUD212 | cutout 굽기 함수·패키지 cutout 쿠킹은 `PlumeCook`, 이미터·시스템 처리기가 같은 공용 단계를 부름 | 결정 | 10.13.4절 — 렌더러가 든 패키지마다(이미터·시스템 사본) 실림 | `Plume` 런타임 모듈, 이미터 처리기만 |
+| PUD213 | 8 정점 표본은 `RenderBase` `LcgFractionStream`(UE `FRandomStream` 수열) | 같음 | 10.13.3절 | Core `RandomStream`(다른 수열), Core로 옮김 |
+| PUD214 | `cutoutTexture` 패키지를 이미터·시스템 Build 의존으로 | 결정 | 10.13.5절 — EditorOnly 간선은 cookKey에 들어가지 않음 | 너겟 키만 |
