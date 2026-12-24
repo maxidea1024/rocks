@@ -114,6 +114,8 @@ private:
     // 미리보기 World는 Tick하지 않으므로 skinning 갱신 번호를 스스로 센다.
     uint64 skinningFrame_ = 0;
     bool failureShown_ = false;
+    // 크기 없는 메시(LOD가 없는 빈 메시)에 화면을 맞췄는가다. 크기가 생기면 다시 맞춘다.
+    bool framedEmpty_ = false;
     bool updateFailureReported_ = false;
 };
 

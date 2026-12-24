@@ -242,14 +242,18 @@ ShownMesh ReadShownMesh(World& world, MeshEditorKind kind) noexcept {
     return shown;
 }
 
-// 스킨 메시 미리보기에 LOD가 count개인 로드 사본을 넣는다(본 없음 — LOD 고르기만 본다).
-bool GiveSkinnedLods(World& world, Allocator& allocator, uint32 count) noexcept {
+// 스킨 메시 미리보기에 LOD가 count개이고 경계 반경이 radius인 로드 사본을 넣는다(본 없음 — LOD
+// 고르기와 화면 맞추기만 본다).
+bool GiveSkinnedLods(World& world, Allocator& allocator, uint32 count,
+                     double radius = 0.0) noexcept {
     auto made = SharedPtr<SkinnedMeshShared>::TryMake(allocator, allocator);
     if (!made) {
         return false;
     }
 
     made.Value()->generation = 1;
+    made.Value()->bounds.boxExtent = Vec3d::Splat(radius * 0.5);
+    made.Value()->bounds.sphereRadius = radius;
     for (uint32 lod = 0; lod < count; ++lod) {
         SkinnedMeshLodInfo info(allocator);
         info.hasData = true;
@@ -420,6 +424,38 @@ TEST(MeshPreview_SkeletalAutoReturnsToFirstLod) {
     CHECK(shows(2, 2));
     CHECK(shows(MeshPreviewState::AutoLod, 0));
     CHECK(shows(1, 1));
+}
+
+// 크기가 없는 빈 메시에 화면을 맞춘 뒤 메시에 크기가 생기면 한 번만 다시 맞춘다.
+TEST(MeshPreview_FramesAgainWhenEmptyMeshFills) {
+    constexpr double FilledRadius = 100.0;
+    Scene scene;
+    REQUIRE(scene.ready);
+    PreviewWorlds worlds;
+    REQUIRE(worlds.registered);
+    PreviewConfig settings(worlds);
+    REQUIRE(settings.ready);
+    PreviewWindow bench(scene, MeshEditorKind::Skeletal, &worlds);
+    REQUIRE(bench.window && bench.window->Preview()->HasScene());
+    REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 0));
+    MenuBench shown(scene.allocator, SharedPtr<ui::Element>(bench.window->Docks()));
+    EditorPreviewViewport& viewport = *bench.Viewport();
+    const auto draw = [&]() noexcept {
+        worlds.Frame();
+        render::ViewDesc view;
+        (void)viewport.FillSceneView(view, render::ViewId{});
+        return !viewport.IsFramePending();
+    };
+    CHECK(viewport.IsFramePending());
+    CHECK(draw() && draw());
+    CHECK(viewport.Hint() != editor::EditorPreviewHint::Problem);
+
+    REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 1, FilledRadius));
+    worlds.Frame();
+    CHECK(viewport.IsFramePending());
+    CHECK(draw());
+    worlds.Frame();
+    CHECK(!viewport.IsFramePending());
 }
 
 // 미리보기가 프레임 갱신을 받지 못하면 장면을 놓고 실패 글을 보인다. 창은 열린다.

@@ -67,7 +67,8 @@ constexpr uint64 MaterialSlot = 64;
 constexpr uint64 MeshSlotMaterial = 65;
 constexpr uint64 PhysicsBodyOverride = 66;
 constexpr uint64 MeshBodyOverride = 67;
-constexpr usize PackageCount = 17;
+constexpr uint64 MeshEmpty = 68;
+constexpr usize PackageCount = 18;
 // 쿠킹 hull 정육면체 반폭(cm)과 점 수다.
 constexpr double CookedHullHalf = 3.0;
 constexpr usize CookedHullCorners = 8;
@@ -114,6 +115,8 @@ public:
                 message.Contains("format differs from this build in libraryPatch", Exact) ? 1 : 0;
         } else if (event.category == StringView("WorldIntegration.SkeletalPhysics")) {
             skippedConvexes += message.Contains("have no cooked hull", Exact) ? 1 : 0;
+        } else if (event.category == StringView("WorldIntegration.SkinnedMeshLoad")) {
+            ++meshLoad;
         }
 
         return Result<void>::Success();
@@ -124,6 +127,8 @@ public:
     uint32 cookedCollision = 0;
     uint32 staleFormat = 0;
     uint32 skippedConvexes = 0;
+    // 스킨 메시 로드 경고(WorldIntegration.SkinnedMeshLoad)다.
+    uint32 meshLoad = 0;
 };
 
 // 시험 동안 Manual LogSystem을 설치하고 PhysicsLoadWarnings를 붙인다(앞 시험이 남긴 기록 알림은
@@ -511,6 +516,24 @@ struct SkinnedLoadRig {
         return filled && WritePackage(id, slot);
     }
 
+    // 막 만든 것 같은 빈 메시 패키지다(본·LOD·스켈레톤 없음 — 에디터의 새 SkeletalMesh). per-poly
+    // 충돌을 켜고 physics asset도 둔다.
+    bool AddEmptyMesh() noexcept {
+        const ObjectHandle mesh = NewAsset<SkeletalMesh>(MeshEmpty, 17);
+        ObjectRegistry& registry = *source;
+        return !mesh.IsNull() &&
+               asset_test::WithBorrow<SkeletalMesh>(registry, mesh,
+                                                    [&](SkeletalMesh& value) noexcept {
+                                                        value.enablePerPolyCollision = true;
+                                                        return registry
+                                                            .SetReference(registry.OwnerAccess(),
+                                                                          mesh, value.physicsAsset,
+                                                                          ragdollPhysics)
+                                                            .IsOk();
+                                                    }) &&
+               WritePackage(MeshEmpty, 17);
+    }
+
     // 패키지를 쓰고 AssetManager를 시작한다.
     bool StartAssets() noexcept {
         if (!ready || !AddSkeleton() || !AddPhysics(PhysicsRagdoll, 1, ragdollPhysics) ||
@@ -522,7 +545,7 @@ struct SkinnedLoadRig {
             !AddMesh(MeshCookedB, 11, cookedPhysics) || !AddSlotMaterials() ||
             !AddMesh(MeshSlotMaterial, 14, ragdollPhysics) ||
             !AddPhysics(PhysicsBodyOverride, 15, overridePhysics) ||
-            !AddMesh(MeshBodyOverride, 16, overridePhysics)) {
+            !AddMesh(MeshBodyOverride, 16, overridePhysics) || !AddEmptyMesh()) {
             return false;
         }
 
@@ -835,6 +858,31 @@ TEST(SkeletalPhysicsLoad_SharedCopyAndBareMesh) {
     CHECK(none.bodies == 0 && none.constraints == 0);
     rig.Frames(1);
     CHECK(rig.Playing(bareActor));
+}
+
+// 스켈레톤 없는 빈 메시(MeshAnimationAssets 6.7.2절)는 본 없는 사본으로 로드된다: 경고가 없고, 물리
+// body가 없으며(per-poly를 켰어도), Actor는 시작한다.
+TEST(SkeletalPhysicsLoad_EmptyMesh) {
+    PhysicsLoadLogCapture logs;
+    REQUIRE(logs.started);
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshEmpty, 0, actor, mesh));
+    REQUIRE(rig.Settle());
+    const PhysicsView view = rig.View(mesh);
+    REQUIRE(view.mesh != nullptr);
+    CHECK(!view.meshPending && view.mesh->bones.RawBoneCount() == 0);
+    CHECK(!view.mesh->HasRenderData() && view.mesh->skeleton.IsNull());
+    CHECK(view.mesh->bounds.sphereRadius == 0.0);
+    CHECK(view.meshPhysics == nullptr && view.bodies == 0);
+    CHECK(view.mesh->perPolyCollisionEnabled &&
+          view.mesh->perPolyDeferral == TriangleMeshDeferral::None);
+    rig.Frames(2);
+    CHECK(rig.Playing(actor));
+    logs.Pump();
+    CHECK(logs.warnings.meshLoad == 0);
 }
 
 // override를 등록 전에 둔다: 메시와 override를 함께 기다리는 동안 Actor는 시작하지 않는다. override

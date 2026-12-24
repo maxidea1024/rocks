@@ -443,8 +443,8 @@ Result<void> ValidateClothingData(const ClothingData& data, uint32 dataIndex, us
 
 Result<void> ValidateSkeletalMeshClothing(const SkeletalMesh& mesh,
                                           MeshDiagnostic* failure) noexcept {
-    // lodMap 길이 기준이다. 쿠킹 패키지는 늘 쿠킹 LOD가 있다(쿠킹 LOD가 없는 것은 에디터 패키지 —
-    // 원본 LOD 수를 쓴다). 렌더 LOD 수가 상한을 넘는 손상은 렌더 검증(RenderLodCount)에 맡기려고
+    // lodMap 길이 기준이다. 쿠킹 LOD가 없는 것은 에디터 패키지(원본 LOD 수를 쓴다)이거나 쿠킹한 빈
+    // 메시(원본 LOD도 0개)다. 렌더 LOD 수가 상한을 넘는 손상은 렌더 검증(RenderLodCount)에 맡기려고
     // 여기서는 길이를 보지 않는다.
     usize meshLodCount = mesh.renderData.lods.Size();
     if (meshLodCount > SkeletalMeshMaxLods) {
