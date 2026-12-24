@@ -384,7 +384,7 @@ public abstract class TestsModule : ModuleRules
             "GameFeatures", "GameFeaturesTestFixtures", "Gameplay", "ModularGameplay", "Projects", "TargetProfiles", "World"],
         // The ability system tests (Docs/Design/Abilities section 11.4, AB1) attach the attribute sets of the fixture module to actors of a world with
         // a tag dictionary and look for the abilities of a pawn in its player state.
-        ["Abilities"] = ["AbilitiesTestFixtures", "AssetTestFixtures", "Gameplay"],
+        ["Abilities"] = ["AbilitiesTestFixtures", "AssetTestFixtures", "ContentHashing", "Gameplay"],
         // The diagnostics tests watch the endpoints of the connection bed and run the net.* console commands in a settings context.
         ["NetDiagnostics"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.
@@ -565,6 +565,7 @@ public abstract class TestsModule : ModuleRules
     private static readonly Dictionary<string, string[]> TestGroupInternals = new(StringComparer.Ordinal)
     {
         // PackageInternal.h: the package writer internals the asset tests build packages with.
+        ["Abilities"] = ["AssetRuntime"],
         ["Ai"] = ["AssetRuntime"],
         ["AssetCooker"] = ["AssetRuntime"],
         ["EditorAssetSource"] = ["AssetRuntime"],
