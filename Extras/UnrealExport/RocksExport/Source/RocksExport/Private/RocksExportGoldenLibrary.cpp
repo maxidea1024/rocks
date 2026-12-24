@@ -7,6 +7,7 @@
 #include "Animation/Skeleton.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Curves/CurveFloat.h"
+#include "RocksExportCommon.h"
 
 namespace RocksExportGoldenPrivate
 {
@@ -41,6 +42,28 @@ namespace RocksExportGoldenPrivate
 
 	static const FName FastProfile(TEXT("RxFast"));
 	static const FName SoftProfile(TEXT("RxSoft"));
+
+	// 트랙마다 고르게 놓은 시간의 세그먼트 번호와 클립 시간을 로그로 남긴다. Rocks의 golden 시험이 이 값을 기준으로 쓴다
+	// (UnrealExchange 21.7절).
+	static void LogPositions(const UAnimMontage& Montage)
+	{
+		constexpr int32 SampleCount = 20;
+		for (const FSlotAnimationTrack& Slot : Montage.SlotAnimTracks)
+		{
+			const FAnimTrack& Track = Slot.AnimTrack;
+			for (int32 Sample = 0; Sample < SampleCount; ++Sample)
+			{
+				// 세그먼트 경계와 겹치지 않는 시간이다.
+				const float Time = Track.GetLength() * (static_cast<float>(Sample) + 0.5f) / SampleCount;
+				const int32 Index = Track.GetSegmentIndexAtTime(Time);
+				float ClipTime = 0.0f;
+				if (Track.AnimSegments.IsValidIndex(Index) && Track.AnimSegments[Index].GetAnimationData(Time, ClipTime) != nullptr)
+				{
+					UE_LOG(LogRocksExport, Display, TEXT("RXGOLDEN position %s %.9g %d %.9g"), *Slot.SlotName.ToString(), Time, Index, ClipTime);
+				}
+			}
+		}
+	}
 
 	template <class T>
 	static T* CreateAsset(const FString& Folder, const TCHAR* Name)
@@ -161,5 +184,6 @@ bool URocksExportGoldenLibrary::CreateMontageAssets(const FString& Folder, UAnim
 	AddBlendProfiles(*Skeleton);
 	UseBlendProfiles(*Montage, *Skeleton);
 	Skeleton->MarkPackageDirty();
+	LogPositions(*Montage);
 	return true;
 }
