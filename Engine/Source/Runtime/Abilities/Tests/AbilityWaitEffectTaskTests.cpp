@@ -647,16 +647,18 @@ TEST(WaitEffectTask_StopsWhenTooDeep) {
                                                        AbilityTemplateSet::Root, 1.0f);
     REQUIRE(spec);
     uint32 calls = 0;
-    ErrorCode deepest = ErrorCode::None;
+    AbilityEffectRefusal deepest = AbilityEffectRefusal::None;
     REQUIRE(WaitEffectTask::Start(
         scene.Running(), {.once = false}, [&](const AbilityEffectEvent&) noexcept {
             ++calls;
             const auto again = scene.Abilities().ApplyEffect(spec.Value());
-            deepest = again ? deepest : again.Error();
+            if (again && again.Value().refusal != AbilityEffectRefusal::None) {
+                deepest = again.Value().refusal;
+            }
         }));
     REQUIRE(scene.Abilities().ApplyEffect(spec.Value()));
     CHECK(calls == detail::AbilityWorldState::MaxDepth);
-    CHECK(deepest == ErrorCode::CapacityExceeded && logs.Took(1));
+    CHECK(deepest == AbilityEffectRefusal::TooDeep && logs.Took(1));
 }
 
 // --- 효과 하나 ---
