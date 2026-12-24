@@ -7,6 +7,7 @@
 #include <EditorMaterial/MaterialEditorIds.h>
 
 #include "EditorMaterialLog.h"
+#include "MaterialNodeAssets.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -67,6 +68,9 @@ Result<void> MaterialEditorWindow::BuildNodeDetails(const MaterialEditorWindowAr
     nodes_ = Move(nodes.Value());
     nodes_->SetOnPending(
         GraphNodeEditing::PendingHandler::CreateLambda([this]() noexcept { ScheduleDetails(); }));
+    // 에셋을 바꾸면 샘플러 종류나 함수 핀도 같은 undo에서 맞춘다.
+    nodes_->SetOnPropertyChange(GraphNodeEditing::PropertyChangeHandler::CreateLambda(
+        [this](GraphNodePropertyChange& change) noexcept { return nodeAssets_->Adjust(change); }));
     canvas_->SetOnSelectionChanged(
         GraphCanvas::SelectionChangedHandler::CreateLambda([this]() noexcept {
             selectionPending_ = true;

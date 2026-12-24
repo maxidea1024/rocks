@@ -19,6 +19,12 @@ class NodeTypeRegistry;
 struct GraphTextContext;
 } // namespace rocks::nodegraph
 
+namespace rocks::material {
+
+class MaterialNodeCatalog;
+
+} // namespace rocks::material
+
 namespace rocks::ui {
 class CommandList;
 class CommandSet;
@@ -36,6 +42,7 @@ class GraphNodeEditing;
 class GraphSessionModel;
 class GraphVisualRegistry;
 class MaterialEditorPreferences;
+class MaterialNodeAssets;
 class MaterialPinPresenter;
 class MaterialPreview;
 class ShellExtensions;
@@ -51,6 +58,8 @@ struct MaterialEditorWindowArgs {
     SharedPtr<ui::CommandSet> commandSet;
     ShellExtensions* extensions = nullptr;
     nodegraph::NodeTypeRegistry* registry = nullptr;
+    // registry와 같은 catalog의 노드 정의다(없으면 Build InvalidArgument).
+    const material::MaterialNodeCatalog* nodes = nullptr;
     // 캔버스 그래프 색 테이블이다(ME1c2b 세부 5 — 없으면 Build InvalidArgument).
     SharedPtr<const GraphVisualRegistry> visuals;
     const ui::CommandSet* generic = nullptr;
@@ -212,6 +221,9 @@ private:
     SharedPtr<GraphCanvas> canvas_;
     // 머티리얼 설정에 따라 결과 노드 핀을 숨기고 흐리게 한다(8장 — Release가 캔버스에서 뗀다).
     SharedPtr<MaterialPinPresenter> pins_;
+    // 새 노드와 Details 편집에 에셋이 정하는 속성을 채운다(9.2절 MEN7 — Release가 캔버스와 대리
+    // 편집에서 뗀 뒤 부순다).
+    UniquePtr<MaterialNodeAssets> nodeAssets_;
     SharedPtr<MaterialPreview> preview_;
     SharedPtr<ui::DockManager> docks_;
     // 고른 노드의 대리 편집이다(Details가 놓은 뒤 부순다).

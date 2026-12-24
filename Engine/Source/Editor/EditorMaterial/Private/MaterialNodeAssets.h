@@ -1,0 +1,99 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Core/Text/Name.h>
+#include <EditorBackend/GraphEditing/GraphNodePropertyEdit.h>
+#include <MaterialSchema/MaterialAssetReferenceField.h>
+#include <MaterialSchema/MaterialNodeCatalog.h>
+#include <Object/AssetId.h>
+
+namespace rocks::nodegraph {
+
+class NodePropertyWriter;
+
+} // namespace rocks::nodegraph
+
+namespace rocks::editor {
+
+class ShellAssetBrowsing;
+
+// 에셋이 정하는 노드 속성을 채운다(Docs/Design/MaterialEditor 9.2절 MEN7·MEN7a — UE
+// CreateMaterialExpressionEx, UMaterialExpressionTextureBase::AutoSetSampleType,
+// UMaterialExpressionMaterialFunctionCall::SetMaterialFunctionEx).
+//   - 새 노드: Asset Browser에서 고른 에셋이 맞으면 넣는다.
+//   - Details에서 에셋을 바꿈: 텍스처면 샘플러 종류를 맞추고, 함수면 핀 목록과 연결을 다시 만든다.
+//
+// 수명: packages·index·browsing·catalog는 이 객체보다 오래 산다. 소유 스레드 전용이다.
+//
+// 사용 예:
+//   MaterialNodeAssets assets(allocator, {.packages = packages, .index = index,
+//                                         .browsing = browsing, .catalog = catalog});
+//   canvas.SetNodePrepare(GraphNodePrepare::CreateLambda(
+//       [&assets](const NodeTypeDescriptor& type, Array<uint8>& properties) noexcept {
+//           return assets.FillSelected(type.type, properties);
+//       }));
+//   nodes.SetOnPropertyChange(GraphNodeEditing::PropertyChangeHandler::CreateLambda(
+//       [&assets](GraphNodePropertyChange& change) noexcept { return assets.Adjust(change); }));
+class MaterialNodeAssets final {
+public:
+    struct Sources {
+        EditorPackageSet& packages;
+        const AssetIndex& index;
+        // 고른 에셋을 읽는다(null이면 고른 것이 없다).
+        ShellAssetBrowsing* browsing = nullptr;
+        const material::MaterialNodeCatalog& catalog;
+    };
+
+    MaterialNodeAssets(Allocator& allocator, const Sources& sources) noexcept
+        : allocator_(allocator), sources_(sources) {
+    }
+
+    MaterialNodeAssets(const MaterialNodeAssets&) = delete;
+    MaterialNodeAssets& operator=(const MaterialNodeAssets&) = delete;
+
+    // 종류가 type인 새 노드의 properties에 고른 에셋 가운데 맞는 첫 것을 넣는다. 맞는 것이 없거나
+    // 그 에셋을 읽지 못하면 그대로 두고 성공이다(읽지 못한 까닭은 Warning). 오류: 할당 실패.
+    Result<void> FillSelected(Name type, Array<uint8>& properties) noexcept;
+
+    // 에셋이 바뀐 노드의 나머지 속성과 연결을 맞춘다. 텍스처를 읽지 못하면 샘플러 종류를 그대로
+    // 둔다(Warning). 함수를 읽지 못하면 실패다 — 핀을 모르는 호출 노드를 남기지 않는다.
+    Result<void> Adjust(GraphNodePropertyChange& change) noexcept;
+
+private:
+    // definition이 선언한 참조 가운데 에셋을 저절로 넣는 첫 것이다(텍스처·함수·컬렉션 — 없으면
+    // null).
+    static const material::MaterialAssetReferenceField*
+    FilledReference(const material::MaterialNodeDefinition* definition) noexcept;
+    // asset이 definition의 reference에 맞는지다. 맞으면 typeName이 에셋 타입의 도구 이름이다(형식
+    // 등록이 사는 동안).
+    Result<bool> Fits(const material::MaterialNodeDefinition& definition,
+                      const material::MaterialAssetReferenceField& reference, AssetId asset,
+                      StringView& typeName) noexcept;
+    // asset 패키지를 열고 대표 객체를 돌려준다.
+    Result<ObjectHandle> OpenAsset(AssetId asset) noexcept;
+    // 텍스처에 맞는 samplerType을 쓴다. 텍스처가 아니면 쓰지 않고 거짓이다.
+    Result<bool> WriteSamplerType(AssetId texture, nodegraph::NodePropertyWriter& writer) noexcept;
+    // function의 핀 목록을 inputs·outputs에 쓴다(null이면 빈 목록).
+    Result<void> WriteFunctionPins(AssetId function,
+                                   nodegraph::NodePropertyWriter& writer) noexcept;
+    // properties의 texture에 맞춰 samplerType을 바꾼다. 읽지 못하면 Warning이고 그대로다.
+    Result<void> AdjustTexture(const material::MaterialNodeDefinition& definition, AssetId texture,
+                               Array<uint8>& properties) noexcept;
+    Result<void> AdjustFunction(const material::MaterialNodeDefinition& definition,
+                                AssetId function, Array<uint8>& properties) noexcept;
+
+    Allocator& allocator_;
+    Sources sources_;
+};
+
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA

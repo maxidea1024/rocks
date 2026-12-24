@@ -111,3 +111,4 @@
 - 개정 49(2026-12-24): NG6b3 리뷰 반영(GD-V99·GD-V100)과 핀 모양 둘. 핀 모양 처리기에 `unnamed`를 더했고(11.4.2절), 머티리얼의 색 핀은 값 상자가 색 칸이다(GD-V57). MaterialEditor 개정 36에서 나옴 — 사용자 지적: 세부를 UE와 대조해 맞춘다.
 - 개정 50(2026-12-24): NG6e 팔레트와 키로 만들기 설계(11.4.13절). 결정 GD-V102–GD-V109.
 - 개정 51(2026-12-24): 사실 정정(11.4.7절). 색 칸이 되는 것은 UE의 RGBA 하위 범주 핀뿐이고, `NodePropertyWriter`는 enum과 배열 필드도 받는다(MaterialEditor ME3a1).
+- 개정 52(2026-12-24): 새 노드의 속성을 넣기 전에 고치는 호스트 처리기와 Details 편집 처리기(11.4.13절 GD-V109·GD-V110), `NodePropertyWriter`의 struct 필드와 나머지 필드 옮기기. MaterialEditor ME3a2가 쓴다.

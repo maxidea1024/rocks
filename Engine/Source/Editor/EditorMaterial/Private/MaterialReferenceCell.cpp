@@ -61,8 +61,30 @@ struct ReferenceField {
     TypeId type;
 };
 
-// 역할이 받는 에셋 형식이다(번역 입력 모으기 MaterialCookSources와 같은 형식).
-TypeId TypeOfRole(MaterialAssetReferenceRole role) noexcept {
+// schema의 필드 name이 id인지다.
+bool IsField(const TypeSchema& schema, StringView name, const Guid& id) noexcept {
+    for (const FieldSchema& field : schema.fields) {
+        if (field.id == id) {
+            return StringView(field.name.Data(), field.name.Size()) == name;
+        }
+    }
+
+    return false;
+}
+
+Result<InspectorValueCell> MakeReferenceCell(const InspectorValueArgs& args) noexcept {
+    const FieldSchema* field = args.handle.Field();
+    const Optional<TypeId> type =
+        field != nullptr ? MaterialReferenceType(field->id) : Optional<TypeId>{};
+    return MakeAssetReferenceCell(args, {.assetMember = ReferenceAssetMember,
+                                         .classMember = ReferenceClassMember,
+                                         .allowedType = type ? type.Value() : TypeId{},
+                                         .readOnly = !type});
+}
+
+} // namespace
+
+TypeId MaterialReferenceRoleType(MaterialAssetReferenceRole role) noexcept {
     switch (role) {
     case MaterialAssetReferenceRole::Texture:
         return GeneratedType<Texture>::Id();
@@ -87,29 +109,6 @@ TypeId TypeOfRole(MaterialAssetReferenceRole role) noexcept {
     return TypeId{};
 }
 
-// schema의 필드 name이 id인지다.
-bool IsField(const TypeSchema& schema, StringView name, const Guid& id) noexcept {
-    for (const FieldSchema& field : schema.fields) {
-        if (field.id == id) {
-            return StringView(field.name.Data(), field.name.Size()) == name;
-        }
-    }
-
-    return false;
-}
-
-Result<InspectorValueCell> MakeReferenceCell(const InspectorValueArgs& args) noexcept {
-    const FieldSchema* field = args.handle.Field();
-    const Optional<TypeId> type =
-        field != nullptr ? MaterialReferenceType(field->id) : Optional<TypeId>{};
-    return MakeAssetReferenceCell(args, {.assetMember = ReferenceAssetMember,
-                                         .classMember = ReferenceClassMember,
-                                         .allowedType = type ? type.Value() : TypeId{},
-                                         .readOnly = !type});
-}
-
-} // namespace
-
 Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
     for (const Span<const MaterialNodeDefinition> group : material::BuiltinMaterialNodeGroups()) {
         for (const MaterialNodeDefinition& definition : group) {
@@ -119,7 +118,7 @@ Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
 
             for (const MaterialAssetReferenceField& reference : definition.assetReferences) {
                 if (IsField(definition.propertiesSchema(), reference.field, field)) {
-                    return Optional<TypeId>(TypeOfRole(reference.role));
+                    return Optional<TypeId>(MaterialReferenceRoleType(reference.role));
                 }
             }
         }

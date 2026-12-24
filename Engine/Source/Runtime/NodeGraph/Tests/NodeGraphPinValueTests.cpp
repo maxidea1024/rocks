@@ -305,6 +305,80 @@ TEST(NodeGraph_PinValueWriterEnumArrayCopy) {
     CHECK(other.CopyField("pin", reader.Value()).Error() == ErrorCode::TypeMismatch);
 }
 
+// 값 struct 필드 하나를 Record로 쓰고, 몇 필드만 뺀 나머지를 옮긴다.
+TEST(NodeGraph_PinValueWriterRecordAndExcept) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    const TypeSchema& entrySchema = GeneratedType<PinValueEntry>::Schema();
+    const TypeSchema& valueSchema = GeneratedType<PropertyRecord>::Schema();
+    NodePropertyWriter value(env.allocator, valueSchema);
+    auto valueBytes = value.Finish();
+    REQUIRE(valueBytes);
+
+    NodePropertyWriter entry(env.allocator, entrySchema);
+    CHECK(entry.WriteRecord("pin", valueSchema, valueBytes.Value().View()).Error() ==
+          ErrorCode::TypeMismatch);
+    CHECK(entry.WriteRecord("value", entrySchema, valueBytes.Value().View()).Error() ==
+          ErrorCode::TypeMismatch);
+    CHECK(entry.WriteRecord("value", valueSchema, {}).Error() == ErrorCode::InvalidArgument);
+    CHECK(entry.WriteRecord("missing", valueSchema, valueBytes.Value().View()).Error() ==
+          ErrorCode::NotFound);
+    REQUIRE(entry.WriteText("pin", "A"));
+    REQUIRE(entry.WriteRecord("value", valueSchema, valueBytes.Value().View()));
+    CHECK(entry.WriteRecord("value", valueSchema, valueBytes.Value().View()).Error() ==
+          ErrorCode::AlreadyExists);
+    auto bytes = entry.Finish();
+    REQUIRE(bytes);
+    auto reader = NodePropertyReader::Open(env.allocator, bytes.Value().View(), entrySchema);
+    REQUIRE(reader);
+    CHECK(reader.Value().OpenStruct("value", valueSchema));
+
+    // 아무것도 빼지 않으면 같은 byte다. 뺀 필드는 새 값을 쓴다.
+    NodePropertyWriter all(env.allocator, entrySchema);
+    REQUIRE(all.CopyFieldsExcept(reader.Value(), {}));
+    auto allBytes = all.Finish();
+    REQUIRE(allBytes);
+    CHECK(SameBytes(allBytes.Value(), bytes.Value()));
+
+    const StringView renamed[] = {"pin"};
+    NodePropertyWriter changed(env.allocator, entrySchema);
+    REQUIRE(changed.CopyFieldsExcept(reader.Value(), renamed));
+    REQUIRE(changed.WriteText("pin", "B"));
+    auto changedBytes = changed.Finish();
+    REQUIRE(changedBytes);
+    auto changedReader =
+        NodePropertyReader::Open(env.allocator, changedBytes.Value().View(), entrySchema);
+    REQUIRE(changedReader);
+    CHECK(changedReader.Value().ReadText("pin").Value() == "B");
+    CHECK(changedReader.Value().OpenStruct("value", valueSchema));
+
+    const StringView unknown[] = {"missing"};
+    NodePropertyWriter refused(env.allocator, entrySchema);
+    CHECK(refused.CopyFieldsExcept(reader.Value(), unknown).Error() == ErrorCode::NotFound);
+}
+
+// 목록을 이어 붙이면 순서가 그대로고 옮긴 쪽은 빈다. 자신은 붙이지 못한다.
+TEST(NodeGraph_CommandListAppend) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    GraphCommandList first(env.allocator);
+    GraphCommandList second(env.allocator);
+    REQUIRE(first.ClearBookmark(Id(1), 1));
+    REQUIRE(second.ClearBookmark(Id(1), 2));
+    REQUIRE(second.ClearBookmark(Id(1), 3));
+    REQUIRE(first.Append(second));
+    CHECK(second.Size() == 0);
+    REQUIRE(first.Size() == 3);
+    for (usize index = 0; index < 3; ++index) {
+        CHECK(first.View()[index].bookmark.number == index + 1);
+    }
+
+    REQUIRE(first.Append(second));
+    CHECK(first.Size() == 3);
+    CHECK(first.Append(first).Error() == ErrorCode::InvalidArgument);
+    CHECK(first.Size() == 3);
+}
+
 // 기본값과 같으면 저장 값이 없을 때 명령 없음, 있으면 Reset이다. 다르면 Set(Encode byte)이다.
 TEST(NodeGraph_PinValueCommandsDefault) {
     TestEnv env;

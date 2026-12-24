@@ -794,6 +794,100 @@ TEST(GraphNodeEditing_RejectedEditReverts) {
     CHECK(scene.ProxyLevel(0) == EditedLevel);
 }
 
+// 속성 처리기(GD-V110): 고친 값에 맞춰 다른 값과 간선을 같은 undo에서 바꾸고 대리 값도 따라온다.
+// 되돌리기(Reset)도 지난다. 처리기가 실패하면 문서는 그대로이고 통지가 온다. 끄는 동안 고치려 하면
+// 놓을 때 한 번에 쓴다. 설명만 고치면 부르지 않는다.
+TEST(GraphNodeEditing_PropertyChangeHandler) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const GraphEdge edge =
+        MakeEdge(EditNodeA, scene.scene.nodes.pinValue, PlainNode, scene.scene.nodes.pinA);
+    GraphCommandList wire(scene.scene.allocator);
+    REQUIRE(wire.Connect(SampleMain, edge));
+    REQUIRE(scene.Execute(wire).IsSuccess());
+    REQUIRE(scene.scene.History().Reset());
+    const auto wired = [&scene]() noexcept {
+        auto read = scene.session->Read();
+        const Graph* graph = read ? read.Value().View().FindGraph(SampleMain) : nullptr;
+        return graph != nullptr && !read.Value().View().EdgesInto(*graph, PlainNode).IsEmpty();
+    };
+    REQUIRE(wired());
+
+    const Guid nodes[] = {EditNodeA};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    struct Handler {
+        NodeScene& scene;
+        GraphEdge edge;
+        uint32 calls = 0;
+        uint32 rejected = 0;
+        bool fail = false;
+        bool cut = true;
+    } handler{scene, edge};
+    scene.editing->SetOnRejected(GraphNodeEditing::RejectedHandler::CreateLambda(
+        [&handler](StringView, const CommandResult&) noexcept { ++handler.rejected; }));
+    scene.editing->SetOnPropertyChange(GraphNodeEditing::PropertyChangeHandler::CreateLambda(
+        [&handler](editor::GraphNodePropertyChange& change) noexcept -> Result<void> {
+            ++handler.calls;
+            CHECK(change.graph == SampleMain && change.nodes.Size() == 1);
+            CHECK(change.nodes[0].node == EditNodeA);
+            if (handler.fail) {
+                return Result<void>::Failure(ErrorCode::DependencyFailed);
+            }
+
+            // 어떤 값이든 NewNodeLevel로 바꾼다.
+            change.nodes[0].properties = handler.scene.Record(NewNodeLevel);
+            return handler.cut ? change.before.Disconnect(SampleMain, handler.edge)
+                               : Result<void>::Success();
+        }));
+
+    REQUIRE(scene.SetLevel(scene.editing->Targets(), EditedLevel).IsSuccess());
+    CHECK(handler.calls == 1 && handler.rejected == 0);
+    CHECK(scene.Stored(EditNodeA).level == NewNodeLevel && !wired());
+    CHECK(scene.scene.History().UndoCount() == 1);
+    CHECK(scene.editing->HasPending());
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(0) == NewNodeLevel);
+    REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
+    scene.editing->Flush();
+    CHECK(scene.Stored(EditNodeA).level == StoredLevel && wired());
+    CHECK(scene.ProxyLevel(0) == StoredLevel);
+
+    // 끄는 동안에는 쓰지 않고 놓을 때 한 번에 쓴다.
+    const CommandResult begun = scene.BeginDrag();
+    REQUIRE(begun.IsSuccess() && scene.Drag(begun, EditedLevel));
+    CHECK(scene.Stored(EditNodeA).level == StoredLevel && wired());
+    REQUIRE(scene.Drop(begun, EditedLevel));
+    CHECK(scene.Stored(EditNodeA).level == NewNodeLevel && !wired());
+    CHECK(scene.scene.History().UndoCount() == 1 && handler.rejected == 0);
+    REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
+    scene.editing->Flush();
+
+    // 설명은 속성이 아니다.
+    const uint32 before = handler.calls;
+    REQUIRE(scene.SetDescription(scene.editing->Targets(), NodeNote).IsSuccess());
+    CHECK(handler.calls == before);
+
+    // 실패하면 문서와 간선은 그대로이고 대리 값이 돌아온다.
+    handler.fail = true;
+    REQUIRE(scene.SetLevel(scene.editing->Targets(), EditedLevel).IsSuccess());
+    CHECK(handler.rejected == 1 && wired());
+    CHECK(scene.Stored(EditNodeA).level == StoredLevel);
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(0) == StoredLevel);
+
+    // 되돌리기도 처리기를 지난다.
+    const NodePath level(GeneratedType<EditableNodeProperties>::Schema(), "level");
+    CHECK(!scene.editing->Reset(scene.editing->Targets(), level.View()));
+    CHECK(scene.Stored(EditNodeA).level == StoredLevel);
+    handler.fail = false;
+    handler.cut = false;
+    REQUIRE(scene.editing->Reset(scene.editing->Targets(), level.View()));
+    CHECK(scene.Stored(EditNodeA).level == NewNodeLevel);
+    CHECK(scene.ProxyLevel(0) == NewNodeLevel);
+}
+
 // 끄는 동안 프레임마다 문서가 따라 바뀌고(기록 없음) 놓으면 undo 하나가 끌기 이름으로 남는다. 여러
 // 노드도 하나다. undo 하나가 끌기 전 값으로 돌린다. 끌기 시작을 알려 부른 쪽이 Flush를 예약한다.
 TEST(GraphNodeEditing_DragFollows) {

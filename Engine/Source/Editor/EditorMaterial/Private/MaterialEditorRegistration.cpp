@@ -482,6 +482,7 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         .commandSet = commandSet_,
         .extensions = extensions_,
         .registry = &catalog_->MutableRegistry(),
+        .nodes = &catalog_->Catalog(),
         .visuals = visuals_,
         .generic = commands_ != nullptr ? commands_->FindSet(GenericCommandSetName) : nullptr,
         .graphEditor =

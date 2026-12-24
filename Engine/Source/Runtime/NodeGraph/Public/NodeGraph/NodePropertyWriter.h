@@ -13,10 +13,10 @@
 // 값 struct Record 쓰기다(Docs/Design/NodeGraph 11.4.7절 NG5e2 — NodePropertyReader의 짝). 화면이
 // 핀 값을 저장할 때 객체 Registry 없이 schema 필드 이름으로 Record byte를 만든다(NodeGraph는
 // TypeLease를 쥐지 않는다 — nodegraph-boundary). wire는 리플렉션 codec과 같은 규칙(정수 폭 한도
-// 포함)이다. 단일 값 필드(Bool·정수·Float32·Float64·Guid·String·Name·enum)와 배열 필드(문자열,
-// 값 struct)를 받는다. 필드는 schema
-// 순서로 담는다(부른 순서와 무관하게 같은 값은 같은 byte). 모든 필드를 쓴 Record는
-// SaveStructRecord와 byte가 같다. 쓰지 않은 필드는 읽을 때 기본값이다(누락 = 기준).
+// 포함)이다. 단일 값 필드(Bool·정수·Float32·Float64·Guid·에셋 id·String·Name·enum), 값 struct 필드,
+// 배열 필드(문자열, 값 struct)를 받는다. 필드는 schema 순서로 담는다(부른 순서와 무관하게 같은 값은
+// 같은 byte). 모든 필드를 쓴 Record는 SaveStructRecord와 byte가 같다. 쓰지 않은 필드는 읽을 때
+// 기본값이다(누락 = 기준).
 //
 // 사용 예(머티리얼 핀 값):
 //   NodePropertyWriter writer(allocator, GeneratedType<MaterialPinValue>::Schema());
@@ -49,6 +49,7 @@ public:
     Result<void> WriteFloat(StringView field, float value) noexcept;
     // Float64 필드다.
     Result<void> WriteDouble(StringView field, double value) noexcept;
+    // Guid 필드나 에셋 id 필드다.
     Result<void> WriteGuid(StringView field, Guid value) noexcept;
     // String·Name 필드의 원문이다(Name은 표시 문자열 — 빈 문자열이 None).
     Result<void> WriteText(StringView field, StringView value) noexcept;
@@ -77,10 +78,32 @@ public:
     //                           Span<const Array<uint8>>(&bytes.Value(), 1));
     Result<void> WriteRecordArray(StringView field, const TypeSchema& element,
                                   Span<const Array<uint8>> items) noexcept;
+    // 값 struct 필드다. record는 element schema의 지금 판 Record다(NodePropertyWriter::Finish
+    // 결과). 필드 타입이 element가 아니면 TypeMismatch, record가 그 Record가 아니면
+    // InvalidArgument다.
+    //
+    // 사용 예(에셋 참조):
+    //   NodePropertyWriter reference(allocator, GeneratedType<MaterialAssetReference>::Schema());
+    //   reference.WriteGuid("assetId", asset.value);
+    //   auto bytes = reference.Finish();
+    //   writer.WriteRecord("texture", GeneratedType<MaterialAssetReference>::Schema(),
+    //                      bytes.Value().View());
+    Result<void> WriteRecord(StringView field, const TypeSchema& element,
+                             Span<const uint8> record) noexcept;
     // source에 기록된 같은 필드의 값을 그대로 옮긴다. 기록되지 않았으면(기본값) 아무것도 쓰지
     // 않는다. 오류: source의 schema가 다르면 TypeMismatch, 저장된 판이 지금 판이 아니면
     // Unsupported.
     Result<void> CopyField(StringView field, NodePropertyReader& source) noexcept;
+    // except에 없는 모든 필드를 CopyField로 옮긴다. 필드 몇 개만 바꾼 Record를 만들 때 쓴다. 오류:
+    // except에 schema에 없는 이름이 있으면 NotFound, 그 밖은 CopyField와 같다. 실패하면 앞의
+    // 필드들은 이미 담겨 있다.
+    //
+    // 사용 예:
+    //   const StringView changed[] = {"samplerType"};
+    //   writer.CopyFieldsExcept(old, changed);
+    //   writer.WriteEnum("samplerType", SamplerType::Normal);
+    Result<void> CopyFieldsExcept(NodePropertyReader& source,
+                                  Span<const StringView> except) noexcept;
 
     // 담은 필드로 Record byte를 만든다(header schema = schema.id, version = schema.version). 필드를
     // 하나도 쓰지 않았어도 빈 Record를 만든다. writer는 그대로 남는다(다시 부르면 같은 byte).

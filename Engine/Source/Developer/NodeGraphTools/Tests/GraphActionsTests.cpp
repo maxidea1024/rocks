@@ -1046,6 +1046,51 @@ TEST(GraphActions_NewNodeProperties) {
     CHECK(mutator.Execute(TestSource, mutator.Revision(), commands, &failure));
     CHECK(failure.reason == GraphCommandReason::None);
 
+    // 호스트 처리기(GD-V109): 문서에 넣을 노드에만 불리고, 고친 Record가 AddNode에 든다. 다른
+    // schema의 Record와 처리기 오류는 명령을 만들지 않는다.
+    uint32 prepared = 0;
+    bool prepareFails = false;
+    const TypeSchema* prepareSchema = &pointSchema;
+    const GraphNodePrepare prepare = GraphNodePrepare::CreateLambda(
+        [&](const NodeTypeDescriptor& type, Array<uint8>& properties) noexcept {
+            ++prepared;
+            CHECK(type.type == entry.nodeType && !properties.IsEmpty());
+            NodePropertyWriter writer(menu.env.allocator, *prepareSchema);
+            if (prepareSchema == &pointSchema) {
+                CHECK(writer.WriteInteger("x", 11));
+            }
+
+            auto bytes = writer.Finish();
+            if (!bytes) {
+                return Result<void>::Failure(bytes.Error());
+            }
+
+            properties = Move(bytes.Value());
+            return prepareFails ? Result<void>::Failure(ErrorCode::Busy) : Result<void>::Success();
+        });
+    GraphMenuQuery hosted = doc.Query({0.0f, 0.0f}, fromInput);
+    hosted.prepareNode = &prepare;
+    actions.Clear();
+    REQUIRE(CollectGraphActions(hosted, menu.env.allocator, actions));
+    CHECK(prepared == 0);
+    GraphCommandList filled(menu.env.allocator);
+    REQUIRE(BuildGraphActionCommands(hosted, entry, ids, menu.env.allocator, filled));
+    CHECK(prepared == 1);
+    REQUIRE(filled.Size() == 2u);
+    auto filledReader = NodePropertyReader::Open(
+        menu.env.allocator, filled.View()[0].nodeData.properties.bytes.View(), pointSchema);
+    REQUIRE(filledReader);
+    CHECK(filledReader.Value().ReadInteger("x", 0).Value() == 11);
+    GraphCommandList hostRefused(menu.env.allocator);
+    prepareFails = true;
+    CHECK(BuildGraphActionCommands(hosted, entry, ids, menu.env.allocator, hostRefused).Error() ==
+          ErrorCode::Busy);
+    prepareFails = false;
+    prepareSchema = &GeneratedType<InstancedScale>::Schema();
+    CHECK(BuildGraphActionCommands(hosted, entry, ids, menu.env.allocator, hostRefused).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(hostRefused.Size() == 0u);
+
     // 다른 schema의 Record는 InvalidArgument다(명령 없음).
     menu.schema.wrongRecord = true;
     GraphCommandList wrong(menu.env.allocator);

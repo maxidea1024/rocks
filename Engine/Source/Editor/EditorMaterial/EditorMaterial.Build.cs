@@ -22,7 +22,8 @@ public sealed class EditorMaterial : EngineModuleRules
     // ModuleLoader: the module entry. EditorShellApi: finding the shell. EditorFramework: the shell extensions (asset kind, asset editor,
     // pre-save hook) and the command sets. EditorBackend: graph editing sessions and the pre-save hook arguments. GraphView: the graph
     // canvas and its session model. AssetDatabase: the editor package set. AssetCooker: the dependency opener of the reference sync.
-    // MaterialCook: the node catalog and the reference sync. Material, MaterialSchema, NodeGraph: the material type and its graph.
+    // MaterialCook: the node catalog, the reference sync and the texture facts. MaterialCompiler: the sampler type of a texture and the
+    // pins of a function call. Material, MaterialSchema, NodeGraph: the material type and its graph.
     // NodeGraphTools: the fragment JSON context of the canvas clipboard.
     // ToolElements, UiFramework, UiCore: the dock area and the tab labels. Localization: the tab and kind names.
     // EditorViewport, World, WorldIntegration, EngineAssets and Mesh: the material preview (section 6). RenderData: the material domain.
@@ -31,7 +32,7 @@ public sealed class EditorMaterial : EngineModuleRules
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "GraphView", "AssetDatabase",
-        "AssetCooker", "MaterialCook", "Material", "MaterialSchema", "NodeGraph", "NodeGraphTools", "ToolElements", "UiFramework", "UiCore",
+        "AssetCooker", "MaterialCook", "MaterialCompiler", "Material", "MaterialSchema", "NodeGraph", "NodeGraphTools", "ToolElements", "UiFramework", "UiCore",
         "Localization", "EditorViewport", "World", "WorldIntegration", "EngineAssets", "Mesh", "RenderData", "Config", "PlatformBase",
         "Inspector", "CurveAssets", "CurveAtlas", "Texture", "PhysicsAssets"
     ];
