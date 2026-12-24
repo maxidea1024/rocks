@@ -236,21 +236,69 @@ TEST(NavDebugGeometry_ReportsImpassableArea) {
     CHECK(blocked > 0 && blocked < geometry.triangles.Size());
 }
 
+// 다각형은 지면만이고, 가운데는 꼭짓점의 평균이다. 한 tile 안의 번호는 겹치지 않는다.
+TEST(NavDebugGeometry_PolygonsKeepTheirNumbers) {
+    NavGeometry input;
+    REQUIRE(AddFloor(input, -FloorHalf, -FloorHalf, FloorHalf, FloorHalf, 0.0));
+    REQUIRE(input.AddBoxModifier(Bounds(-300.0, -300.0, -100.0, 300.0, 300.0, 100.0), Transform(),
+                                 NavAreaLowHeight));
+    NavOffMeshLink link;
+    link.start = Vec3d(-500.0, 500.0, 0.0);
+    link.end = Vec3d(500.0, 500.0, 0.0);
+    REQUIRE(input.AddLink(link));
+    const NavMesh navMesh =
+        BuildDefault(input, Bounds(-FloorHalf, -FloorHalf, -200.0, FloorHalf, FloorHalf, 600.0));
+    REQUIRE(navMesh.IsValid() && navMesh.TileCount() == 4);
+    SystemAllocator allocator;
+    NavDebugGeometry geometry(allocator);
+    REQUIRE(ExtractAll(navMesh, NavDebugGeometryOptions{}, geometry));
+    REQUIRE(geometry.links.Size() == 1 && !geometry.polygons.IsEmpty());
+    usize painted = 0;
+    for (usize i = 0; i < geometry.polygons.Size(); ++i) {
+        const NavDebugPolygon& polygon = geometry.polygons[i];
+        const bool inside =
+            math::Abs(polygon.center.x) < 300.0 && math::Abs(polygon.center.y) < 300.0;
+        CHECK(polygon.area == (inside ? NavAreaLowHeight : NavAreaDefault));
+        CHECK(polygon.flags == (inside ? 0 : 1));
+        CHECK(math::Abs(polygon.center.z) <= HeightTolerance);
+        painted += inside ? 1u : 0u;
+        for (usize j = 0; j < i; ++j) {
+            CHECK(geometry.polygons[j].tile != polygon.tile ||
+                  geometry.polygons[j].index != polygon.index);
+        }
+    }
+
+    CHECK(painted > 0 && painted < geometry.polygons.Size());
+
+    // 네모난 바닥 하나면 다각형도 하나이고 가운데가 같다.
+    NavGeometry square;
+    REQUIRE(AddFloor(square, 100.0, 200.0, 700.0, 800.0, 0.0));
+    const NavMesh single = BuildDefault(square, Bounds(100.0, 200.0, -200.0, 700.0, 800.0, 600.0));
+    REQUIRE(single.TileCount() == 1);
+    geometry.Clear();
+    REQUIRE(ExtractAll(single, NavDebugGeometryOptions{}, geometry));
+    REQUIRE(geometry.polygons.Size() == 1);
+    CHECK(math::Abs(geometry.polygons[0].center.x - 400.0) <= MaxErosion - MinErosion);
+    CHECK(math::Abs(geometry.polygons[0].center.y - 500.0) <= MaxErosion - MinErosion);
+}
+
 TEST(NavDebugGeometry_OnlyRequestedParts) {
     const NavMesh navMesh = FlatFloor(FloorHalf, Center);
     REQUIRE(navMesh.IsValid());
     SystemAllocator allocator;
-    for (uint32 part = 0; part < 4; ++part) {
+    for (uint32 part = 0; part < 5; ++part) {
         NavDebugGeometryOptions options;
         options.triangles = part == 0;
         options.polyEdges = part == 1;
         options.boundaryEdges = part == 2;
         options.links = part == 3;
+        options.polygons = part == 4;
         NavDebugGeometry geometry(allocator);
         REQUIRE(ExtractAll(navMesh, options, geometry));
         CHECK(geometry.triangles.IsEmpty() == (part != 0));
         CHECK(geometry.polyEdges.IsEmpty() == (part != 1));
         CHECK(geometry.boundaryEdges.IsEmpty() == (part != 2));
+        CHECK(geometry.polygons.IsEmpty() == (part != 4));
         CHECK(geometry.links.IsEmpty());
     }
 }
@@ -284,6 +332,7 @@ TEST(NavDebugGeometry_AllocationFailureKeepsOutput) {
     const usize triangles = geometry.triangles.Size();
     const usize polyEdges = geometry.polyEdges.Size();
     const usize boundaryEdges = geometry.boundaryEdges.Size();
+    const usize polygons = geometry.polygons.Size();
     constexpr uint64 MaxAttempts = 64;
     uint64 failures = 0;
     for (uint64 attempt = 1; attempt <= MaxAttempts; ++attempt) {
@@ -293,6 +342,7 @@ TEST(NavDebugGeometry_AllocationFailureKeepsOutput) {
             const usize had = geometry.triangles.Size();
             const usize hadEdges = geometry.polyEdges.Size();
             const usize hadBoundaries = geometry.boundaryEdges.Size();
+            const usize hadPolygons = geometry.polygons.Size();
             added = navMesh.AppendDebugGeometry(tiles[i], NavDebugGeometryOptions{}, geometry);
             if (!added) {
                 ++failures;
@@ -300,6 +350,7 @@ TEST(NavDebugGeometry_AllocationFailureKeepsOutput) {
                 CHECK(geometry.triangles.Size() == had);
                 CHECK(geometry.polyEdges.Size() == hadEdges);
                 CHECK(geometry.boundaryEdges.Size() == hadBoundaries);
+                CHECK(geometry.polygons.Size() == hadPolygons);
             }
         }
 
@@ -314,6 +365,7 @@ TEST(NavDebugGeometry_AllocationFailureKeepsOutput) {
         CHECK(geometry.triangles.Size() == triangles);
         CHECK(geometry.polyEdges.Size() == polyEdges);
         CHECK(geometry.boundaryEdges.Size() == boundaryEdges);
+        CHECK(geometry.polygons.Size() == polygons);
     }
 
     CHECK(failures > 0);

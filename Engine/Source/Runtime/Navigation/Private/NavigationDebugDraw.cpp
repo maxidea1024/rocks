@@ -3,7 +3,10 @@
 
 #include "NavDebugConfig.h"
 #include "NavDebugDraw.h"
+#include "NavCustomLinkTable.h"
 #include "NavDebugElements.h"
+#include "NavDebugInformation.h"
+#include "NavDebugLabels.h"
 #include "NavDynamicState.h"
 #include "NavPhysicsSettings.h"
 #include "NavigationLog.h"
@@ -56,15 +59,6 @@ void NavigationWorldSubsystem::DrawDebug(const DebugDrawView& view, LineBatcher&
         return;
     }
 
-    const auto report = [&](const char* what, ErrorCode error) noexcept {
-        if (!debugDrawFailureLogged_) {
-            debugDrawFailureLogged_ = true;
-            Log::Warning(navigation::LogNavigation,
-                         "Navigation debug drawing is incomplete ({Part}: {Error}; reported once "
-                         "per world)",
-                         StringView(what, strlen(what)), ErrorCodeName(error));
-        }
-    };
     for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
         if (config.agent != navigation::NavDrawAllAgents &&
             static_cast<usize>(config.agent) != agent) {
@@ -75,12 +69,12 @@ void NavigationWorldSubsystem::DrawDebug(const DebugDrawView& view, LineBatcher&
                 navMeshes_[agent], config.options, RebuildingTilesOf(dynamic_.Get(), config, agent),
                 view.location, out);
             !drawn) {
-            report("navmesh", drawn.Error());
+            ReportDebugFailure("navmesh", drawn.Error());
         }
     }
 
     if (Result<void> drawn = DrawDebugInputs(config, view.location, out); !drawn) {
-        report("build input", drawn.Error());
+        ReportDebugFailure("build input", drawn.Error());
     }
 }
 
@@ -114,6 +108,72 @@ Result<void> NavigationWorldSubsystem::DrawDebugInputs(const navigation::NavDebu
     }
 
     return navigation::DrawNavElements(state.frozenIndex, config.options, viewer, out);
+}
+
+void NavigationWorldSubsystem::DrawDebugText(const DebugDrawView& view,
+                                             DebugTextBatch& out) noexcept {
+    if (world_ == nullptr) {
+        return;
+    }
+
+    const navigation::NavDebugConfig config = navigation::ReadNavDebugConfig(*world_);
+    if (!config.enabled) {
+        return;
+    }
+
+    for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
+        if (config.agent != navigation::NavDrawAllAgents &&
+            static_cast<usize>(config.agent) != agent) {
+            continue;
+        }
+
+        if (config.information) {
+            navigation::AddNavMeshInformation(navMeshes_[agent], InformationOf(agent, config), out);
+        }
+
+        // 글자를 다 넣지 못한 것은 DebugTextSubsystem이 알린다. 여기서는 꺼내기 실패만 본다.
+        if (Result<void> added =
+                navigation::AddNavMeshLabels(navMeshes_[agent], config.labels, config.options,
+                                             world_->Objects().Names(), view.location, out);
+            !added) {
+            ReportDebugFailure("labels", added.Error());
+        }
+    }
+}
+
+navigation::NavDebugInformation
+NavigationWorldSubsystem::InformationOf(usize agent,
+                                        const navigation::NavDebugConfig& config) const noexcept {
+    navigation::NavDebugInformation information;
+    information.agent = agent;
+    information.generation = runtimeGeneration_;
+    information.needsRebuild = fullRebuildRequested_;
+    information.activeTilesOnly = activeTiles_;
+    information.smartLinks = customLinks_ ? customLinks_->entries.Size() : 0;
+    information.buildTimes = config.options.buildTimes || config.labels.buildTimes;
+    if (dynamic_) {
+        information.invokers = dynamic_->invokerSamples.Size();
+        if (agent < dynamic_->pending.Size()) {
+            const navigation::NavPendingTiles& pending = dynamic_->pending[agent];
+            information.activeTiles = pending.active.Count();
+            information.runningTiles = pending.building.Count();
+            information.waitingTiles = pending.queued.Count();
+        }
+    }
+
+    return information;
+}
+
+void NavigationWorldSubsystem::ReportDebugFailure(const char* part, ErrorCode error) noexcept {
+    if (debugDrawFailureLogged_) {
+        return;
+    }
+
+    debugDrawFailureLogged_ = true;
+    Log::Warning(navigation::LogNavigation,
+                 "Navigation debug drawing is incomplete ({Part}: {Error}; reported once per "
+                 "world)",
+                 StringView(part, strlen(part)), ErrorCodeName(error));
 }
 
 void NavigationWorldSubsystem::NoteRebuiltTiles(

@@ -1,5 +1,7 @@
 #include "NavDebugConfig.h"
 
+#include "NavDebugUnits.h"
+
 #include <Config/CVar.h>
 #include <Config/ConfigContext.h>
 #include <Navigation/NavigationSettings.h>
@@ -14,7 +16,6 @@ constexpr double MaxDrawOffset = 1000.0;
 constexpr double MaxDrawDistance = 1.0e7;
 constexpr double DefaultRebuiltMilliseconds = 200.0;
 constexpr double MaxRebuiltMilliseconds = 60000.0;
-constexpr double MillisecondsPerSecond = 1000.0;
 
 constinit CVar<bool> DrawVar =
     cvar::Var("navigation.draw", false)
@@ -98,6 +99,35 @@ constinit CVar<double> DrawFillDistanceVar =
         .Help("Horizontal distance from the camera for filling polygons (cm; 0: no limit).")
         .Range(0.0, MaxDrawDistance);
 
+constinit CVar<bool> DrawTileLabelsVar =
+    cvar::Var("navigation.draw_tile_labels", false)
+        .Help("Labels the navigation mesh tiles with their coordinates.");
+
+constinit CVar<bool> DrawPolygonLabelsVar =
+    cvar::Var("navigation.draw_polygon_labels", false)
+        .Help("Labels the navigation mesh polygons with their tile and polygon index.");
+
+constinit CVar<bool> DrawPolygonCostsVar =
+    cvar::Var("navigation.draw_polygon_costs", false)
+        .Help("Labels the navigation mesh polygons with the travel and entering cost of their "
+              "area.");
+
+constinit CVar<bool> DrawPolygonFlagsVar =
+    cvar::Var("navigation.draw_polygon_flags", false)
+        .Help("Labels the navigation mesh polygons with their flags and the flags of their area.");
+
+constinit CVar<bool> DrawPolygonAreasVar =
+    cvar::Var("navigation.draw_polygon_areas", false)
+        .Help("Labels the navigation mesh polygons with their area number and lists the areas.");
+
+constinit CVar<bool> DrawBuildTimeLabelsVar =
+    cvar::Var("navigation.draw_build_time_labels", false)
+        .Help("Labels the navigation mesh tiles with how long they took to build.");
+
+constinit CVar<bool> DrawInformationVar =
+    cvar::Var("navigation.draw_information", false)
+        .Help("Lists the settings and the state of the navigation mesh on the screen.");
+
 // 앞에서부터 등록하고 첫 오류에서 멈춘다.
 template <class... Vars>
 Result<void> RegisterAll(config::ConfigContext& context, Vars&... vars) noexcept {
@@ -118,7 +148,9 @@ Result<void> RegisterNavDebugConfig(config::ConfigContext& context) noexcept {
                        DrawLinksVar, DrawFailedLinksVar, DrawPolygonEdgesVar, DrawTriangleEdgesVar,
                        DrawTileBoundsVar, DrawRebuildingVar, DrawRebuiltTimeVar, DrawForbiddenVar,
                        DrawBuildTimesVar, DrawGeometryVar, DrawElementsVar, DrawOffsetVar,
-                       DrawDistanceVar, DrawFillDistanceVar);
+                       DrawDistanceVar, DrawFillDistanceVar, DrawTileLabelsVar,
+                       DrawPolygonLabelsVar, DrawPolygonCostsVar, DrawPolygonFlagsVar,
+                       DrawPolygonAreasVar, DrawBuildTimeLabelsVar, DrawInformationVar);
 }
 
 NavDebugConfig ReadNavDebugConfig(World& world) noexcept {
@@ -151,6 +183,13 @@ NavDebugConfig ReadNavDebugConfig(World& world) noexcept {
     config.rebuiltSeconds = DrawRebuiltTimeVar.Get(scope) / MillisecondsPerSecond;
     config.geometry = DrawGeometryVar.Get(scope);
     config.elements = DrawElementsVar.Get(scope);
+    config.labels.tiles = DrawTileLabelsVar.Get(scope);
+    config.labels.polygonIndices = DrawPolygonLabelsVar.Get(scope);
+    config.labels.polygonCosts = DrawPolygonCostsVar.Get(scope);
+    config.labels.polygonFlags = DrawPolygonFlagsVar.Get(scope);
+    config.labels.polygonAreas = DrawPolygonAreasVar.Get(scope);
+    config.labels.buildTimes = DrawBuildTimeLabelsVar.Get(scope);
+    config.information = DrawInformationVar.Get(scope);
     return config;
 }
 

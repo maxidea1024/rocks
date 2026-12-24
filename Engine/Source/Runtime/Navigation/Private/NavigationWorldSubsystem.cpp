@@ -44,6 +44,7 @@
 #include <World/Actor.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
+#include <World/Debug/DebugTextSubsystem.h>
 #include <World/Debug/LineBatchSubsystem.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.h>
@@ -1089,8 +1090,9 @@ WorldSubsystemType NavigationWorldSubsystem::Type() noexcept {
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
     // 디버그 표시 공급자를 등록하므로 있으면 먼저 초기화하고 나중에 정리한다(9.5절).
-    static const SubsystemKey debugLines[] = {SubsystemKeyOf<LineBatchSubsystem>()};
-    type.optionalDependencies = Span<const SubsystemKey>(debugLines, 1);
+    static const SubsystemKey debugDisplays[] = {SubsystemKeyOf<LineBatchSubsystem>(),
+                                                 SubsystemKeyOf<DebugTextSubsystem>()};
+    type.optionalDependencies = Span<const SubsystemKey>(debugDisplays);
     type.shouldCreate = &WantsNavigation;
     return type;
 }
@@ -1279,6 +1281,18 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
         }
     }
 
+    if (DebugTextSubsystem* texts = world.GetSubsystem<DebugTextSubsystem>()) {
+        if (auto added = texts->AddSource(*this); !added) {
+            if (LineBatchSubsystem* lines = world.GetSubsystem<LineBatchSubsystem>()) {
+                (void)lines->RemoveSource(*this);
+            }
+
+            (void)world.SetNavigationSystem(nullptr);
+            dropCrowd();
+            return added;
+        }
+    }
+
     debugDrawFailureLogged_ = false;
     world_ = &world;
     built_ = false;
@@ -1385,6 +1399,10 @@ void NavigationWorldSubsystem::RequestFullRebuild(const char* reason, ErrorCode 
 }
 
 void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
+    if (DebugTextSubsystem* texts = world.GetSubsystem<DebugTextSubsystem>()) {
+        (void)texts->RemoveSource(*this);
+    }
+
     if (LineBatchSubsystem* lines = world.GetSubsystem<LineBatchSubsystem>()) {
         (void)lines->RemoveSource(*this);
     }

@@ -75,6 +75,8 @@ bool HasLinkAt(const dtMeshTile& tile, const dtPoly& poly, unsigned char edge) n
 // 형상 꺼내기 하나의 입력과 결과다.
 struct Extraction {
     const dtMeshTile& tile;
+    // navmesh의 tile 자리 번호다.
+    uint32 tileIndex;
     const Vec3d& origin;
     const navigation::NavFilterCosts& filter;
     const NavDebugGeometryOptions& options;
@@ -176,6 +178,21 @@ Result<void> AddLink(const Extraction& extraction, const dtPoly& poly,
     return extraction.out.links.TryPushBack(link);
 }
 
+Result<void> AddPolygon(const Extraction& extraction, const dtPoly& poly, int index) noexcept {
+    NavDebugPolygon polygon;
+    for (int corner = 0; corner < poly.vertCount; ++corner) {
+        polygon.center += navigation::FromRecastPoint(PolyVertex(extraction.tile, poly, corner),
+                                                      extraction.origin);
+    }
+
+    polygon.center /= static_cast<double>(poly.vertCount);
+    polygon.tile = extraction.tileIndex;
+    polygon.index = static_cast<uint32>(index);
+    polygon.flags = poly.flags;
+    polygon.area = poly.getArea();
+    return extraction.out.polygons.TryPushBack(polygon);
+}
+
 Result<void> ExtractTile(const Extraction& extraction) noexcept {
     const dtMeshTile& tile = extraction.tile;
     const NavDebugGeometryOptions& options = extraction.options;
@@ -191,6 +208,12 @@ Result<void> ExtractTile(const Extraction& extraction) noexcept {
             }
 
             continue;
+        }
+
+        if (options.polygons) {
+            if (auto added = AddPolygon(extraction, poly, i); !added) {
+                return added;
+            }
         }
 
         const dtPolyDetail& detail = tile.detailMeshes[i];
@@ -289,13 +312,17 @@ Result<void> NavMesh::AppendDebugGeometry(NavTileCoord coord,
     const usize polyEdges = out.polyEdges.Size();
     const usize boundaryEdges = out.boundaryEdges.Size();
     const usize links = out.links.Size();
+    const usize polygons = out.polygons.Size();
+    const dtNavMesh& mesh = *state_->mesh;
     Result<void> extracted =
-        ExtractTile(Extraction{*tile, state_->origin, state_->filter.Costs(), options, out});
+        ExtractTile(Extraction{*tile, mesh.decodePolyIdTile(mesh.getTileRef(tile)), state_->origin,
+                               state_->filter.Costs(), options, out});
     if (!extracted) {
         (void)out.triangles.TryResize(triangles);
         (void)out.polyEdges.TryResize(polyEdges);
         (void)out.boundaryEdges.TryResize(boundaryEdges);
         (void)out.links.TryResize(links);
+        (void)out.polygons.TryResize(polygons);
     }
 
     return extracted;

@@ -1,6 +1,7 @@
 #include "NavDebugDraw.h"
 
 #include "NavBoundsTiles.h"
+#include "NavDebugLift.h"
 #include "NavMeshState.h"
 
 #include <Core/Math/Color.h>
@@ -37,9 +38,6 @@ constexpr float PolygonEdgeThickness = 1.1f;
 constexpr float BoundaryThickness = 4.0f;
 constexpr float LinkThickness = 2.0f;
 
-// 올리는 높이에 더하는 agent 반경의 비율이다. 반경이 다른 navmesh가 같은 높이에 겹치지 않는다.
-constexpr double AgentRadiusOffsetRatio = 0.1;
-
 constexpr double LinkArcHeight = 0.4;
 constexpr int LinkArcSegments = 4;
 // 한 방향 link의 호를 옮기는 간격이다. 반대로 놓인 두 link가 겹치지 않는다.
@@ -72,11 +70,8 @@ public:
                    const NavRebuildingTiles& rebuilding, const Vec3d& viewer,
                    LineBatcher& out) noexcept
         : navMesh_(navMesh), state_(*NavMeshInternal::StateOf(navMesh)), options_(options),
-          rebuilding_(rebuilding), viewer_(viewer), out_(out), geometry_(NavigationAllocator()) {
-        if (options.offset != 0.0) {
-            lift_.z = options.offset +
-                      static_cast<double>(navMesh.Agent().radius) * AgentRadiusOffsetRatio;
-        }
+          rebuilding_(rebuilding), viewer_(viewer), lift_(DebugLift(navMesh, options.offset)),
+          out_(out), geometry_(NavigationAllocator()) {
     }
 
     Result<void> Draw() noexcept {
@@ -188,6 +183,7 @@ private:
         parts.polyEdges = drawsLines && options_.polygonEdges;
         parts.boundaryEdges = drawsLines && options_.boundaries;
         parts.links = drawsLinks && (options_.links || options_.failedLinks);
+        parts.polygons = false;
         geometry_.Clear();
         if (auto extracted = navMesh_.AppendDebugGeometry(tile, parts, geometry_); !extracted) {
             return extracted;
@@ -366,9 +362,9 @@ private:
     const NavDebugDrawOptions& options_;
     const NavRebuildingTiles& rebuilding_;
     const Vec3d viewer_;
+    const Vec3d lift_;
     LineBatcher& out_;
     NavDebugGeometry geometry_;
-    Vec3d lift_;
     uint64 shortestBuild_ = 0;
     uint64 longestBuild_ = 0;
 };

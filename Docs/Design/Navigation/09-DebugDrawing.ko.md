@@ -123,7 +123,24 @@ public:
 
 ## 9.7 글자(NV8c)
 
-`DrawDebugString`이 생긴 뒤다. tile 좌표, 다각형 번호·비용·flag·area, 지은 시간, 화면 왼쪽의 요약(UE `bDrawOnScreenInformation`)이 여기에 든다.
+글자는 디버그 글자의 공급자([엔진 런타임 45.4절](../EngineRuntime/45-DebugText.ko.md))로 낸다. `navigation.draw`가 켜져 있을 때만이고 agent 고르기도 선과 같다. 모두 기본은 꺼짐이다.
+
+| CVar | 내용 | UE |
+|---|---|---|
+| `navigation.draw_tile_labels` | tile마다 `(x,y)` | `bDrawTileLabels` |
+| `navigation.draw_polygon_labels` | 다각형마다 `Index Tile/Poly: [tile : 다각형]` | `bDrawPolygonLabels` |
+| `navigation.draw_polygon_costs` | `Cost Default/Fixed: [이동 : 진입]`. 기본 filter의 값이다 | `bDrawDefaultPolygonCost` |
+| `navigation.draw_polygon_flags` | `Flags Poly/Area: [다각형 : area]` | `bDrawPolygonFlags` |
+| `navigation.draw_polygon_areas` | `AreaID: 번호`. 화면 줄에 나온 area의 번호와 이름을 붙인다 | `bDrawPolygonAreaIDs` |
+| `navigation.draw_build_time_labels` | tile마다 지은 시간(ms) | `bDrawTileBuildTimes` |
+| `navigation.draw_information` | 화면 왼쪽의 요약 | `bDrawOnScreenInformation` |
+
+- **다각형 글자**는 켠 것을 위 표의 차례로 한 글자에 줄마다 담아 다각형 가운데에 둔다. 가운데는 꼭짓점의 평균이다(UE `Poly.Center`). 링크 다각형은 빼고 지면만 낸다(UE `GetPolysInTile`).
+- **tile 글자**의 자리는 tile 상자의 가운데를 navmesh에 투영한 곳이다. 먼저 tile 폭의 1/100 안에서 찾고, 없으면 절반 안에서 찾는다. 그래도 없으면 상자의 윗면 가운데다. 좌표마다 하나이고, 지은 시간도 켜져 있으면 그 아래 줄에 붙인다.
+- 자리는 면처럼 `draw_offset`만큼 올린다.
+- 선 거리(`draw_distance`) 안의 자리만 낸다. 가까운 tile부터 넣는다.
+- **요약**은 그리는 agent마다 이 차례다: 다시 지어야 하면 그 알림, agent 번호와 갱신 방식, navmesh가 없으면 그 알림만, agent 반경과 높이, 셀 크기와 높이와 오르는 높이, 영역 나누기, tile 수. 켜진 것이 있으면 활성 tile 수, invoker 수, 짓는 중과 남은 tile 수. 그다음 smart link 수. `draw_build_times`나 `draw_build_time_labels`가 켜져 있으면 지은 시간의 평균, 최소와 최대, 합, 100 m²마다와 1 km²마다의 시간도 낸다. agent 사이는 한 줄을 띄운다.
+- 글자는 진단이라 번역하지 않는다.
 
 ## 9.8 단계
 
@@ -131,7 +148,7 @@ public:
 |---|---|---|
 | NV8a | 공급자 접점(9.3절), 꺼내기(9.4절), 그리기와 CVar(9.5절) | 렌더 RS13(끝) |
 | NV8b | 짓는 중 tile, 입력 형상, 색인, 금지 다각형, 지은 시간(9.6절) | NV8a |
-| NV8c | 글자(9.7절) | `DrawDebugString` |
+| NV8c | 글자(9.7절) | 디버그 글자의 공급자(엔진 런타임 45장 DT3) |
 
 ## 9.9 시험(NV8a)
 
@@ -151,6 +168,14 @@ public:
 - **형상**: 바닥 삼각형의 자리와 색, 거리 밖의 삼각형, 요소가 움직이거나 빠지면 다음 packet에 반영, 여유 안의 이동은 다시 모으지 않음, 고정 형상, Static World.
 - **요소 상자**: 상자의 크기와 색, 거리에 닿는 상자와 모서리에만 드는 상자, 높은 상자, 고정 색인.
 
+### NV8c
+
+- **다각형 글자**: 넷을 하나씩과 함께 켰을 때의 내용과 차례, 가운데 자리, 링크 다각형은 없음, 비용과 flag가 다른 area, 나온 area만 화면 줄에 번호 차례로.
+- **tile 글자**: 좌표, 투영한 자리와 투영이 없을 때의 자리, 지은 시간은 좌표마다 하나, 시간이 없는 tile(레벨 데이터)은 없음.
+- **거리와 상한**: 선 거리의 안과 밖, 가까운 tile이 남음.
+- **요약**: 갱신 방식마다, 활성 tile과 invoker, 짓는 중과 남은 수, 지은 시간의 다섯 값, navmesh가 없는 agent, agent가 둘일 때의 빈 줄.
+- **World**: 모두 꺼짐이 기본, `navigation.draw`가 꺼지면 없음, 글자 목록이 없는 World, 스트리밍 셀이 내려가면 그 글자도 없음.
+
 ## 9.10 UE와 다른 점(8.11절에서 이어짐)
 
 65. navmesh Actor의 필드가 아니라 CVar로 켠다(ND73).
@@ -163,3 +188,7 @@ public:
 72. `navigation.draw_polygon_edges`만 켜면 이어진 변만 나온다. UE `GetTilePolyEdges`는 그때 경계 변도 같은 색으로 내고, tile 안의 변을 두 번 낸다.
 73. World가 멈추면 막 붙은 tile이 다시 움직일 때까지 붉다. UE는 실제 시간으로 잰다.
 74. 입력 형상은 색인이 바뀔 때마다 다시 모은다. 움직이는 장애물이 있으면 매 프레임이다(ND80).
+75. 글자도 선 거리로 거른다. UE는 화면 안이면 거리와 상관없이 낸다.
+76. 지은 시간을 압축 층과 navigation 자료로 나누어 재지 않는다. 합만 낸다.
+77. tile 글자에 층 번호가 없다. Rocks의 tile은 층을 나누지 않고 좌표마다 하나다.
+78. 요약에 navigation data 목록과 main navigation data가 없다. Rocks는 agent 번호가 그 구실을 한다.

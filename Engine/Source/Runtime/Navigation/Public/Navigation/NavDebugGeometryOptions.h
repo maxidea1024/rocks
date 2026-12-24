@@ -8,6 +8,7 @@ struct NavDebugGeometryOptions {
     bool polyEdges = true;
     bool boundaryEdges = true;
     bool links = true;
+    bool polygons = true;
 };
 
 } // namespace rocks

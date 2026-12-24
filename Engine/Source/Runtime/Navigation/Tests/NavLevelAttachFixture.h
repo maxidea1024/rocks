@@ -44,6 +44,7 @@
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Debug/DebugTextSubsystem.h>
 #include <World/Debug/LineBatchSubsystem.h>
 #include <World/Level.generated.h>
 #include <World/Navigation/INavLinkCustom.generated.h>
@@ -176,6 +177,8 @@ struct DebugDrawWorld {
     StringView layer = {};
     // 거짓이면 World에 LineBatchSubsystem이 없다.
     bool lines = true;
+    // 거짓이면 World에 DebugTextSubsystem이 없다.
+    bool texts = true;
     // 거짓이면 World에 설정 문맥이 없다.
     bool configured = true;
     // tile job을 도는 worker다. fixture보다 오래 산다.
@@ -203,11 +206,19 @@ struct AttachFixture {
                                         "Engine", "<project>", options.layer)
                           .IsOk()) &&
                      context.Sync().IsOk();
-        // navigation이 앞이어도 LineBatchSubsystem이 먼저 초기화되어야 한다.
-        subsystemTypes[0] = NavigationWorldSubsystem::Type();
-        subsystemTypes[1] = LineBatchSubsystem::Type();
-        CreateWorld(Span<const WorldSubsystemType>(subsystemTypes, options.lines ? 2 : 1),
-                    options.kind, options.scheduler, options.configured ? &context : nullptr);
+        // navigation이 앞이어도 디버그 표시 Subsystem이 먼저 초기화되어야 한다.
+        usize count = 0;
+        subsystemTypes[count++] = NavigationWorldSubsystem::Type();
+        if (options.lines) {
+            subsystemTypes[count++] = LineBatchSubsystem::Type();
+        }
+
+        if (options.texts) {
+            subsystemTypes[count++] = DebugTextSubsystem::Type();
+        }
+
+        CreateWorld(Span<const WorldSubsystemType>(subsystemTypes, count), options.kind,
+                    options.scheduler, options.configured ? &context : nullptr);
     }
 
     explicit AttachFixture(PhysicsEditorWorld) noexcept
@@ -227,7 +238,7 @@ struct AttachFixture {
                      context.Sync().IsOk();
         subsystemTypes[0] = PhysicsWorldSubsystem::Type();
         subsystemTypes[1] = NavigationWorldSubsystem::Type();
-        CreateWorld(Span<const WorldSubsystemType>(subsystemTypes), WorldKind::Editor, nullptr,
+        CreateWorld(Span<const WorldSubsystemType>(subsystemTypes, 2), WorldKind::Editor, nullptr,
                     &settings.Context());
     }
 
@@ -488,7 +499,7 @@ struct AttachFixture {
     ObjectHandle source;
     Array<uint8> mainGraph{NavigationAllocator()};
     rocks::test::config::ConfigFixture settings;
-    WorldSubsystemType subsystemTypes[2];
+    WorldSubsystemType subsystemTypes[3];
     UniquePtr<World> world;
 };
 

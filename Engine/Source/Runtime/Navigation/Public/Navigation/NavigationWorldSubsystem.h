@@ -14,6 +14,7 @@
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavTileCoord.h>
 #include <World/Debug/DebugDrawSource.h>
+#include <World/Debug/DebugTextSource.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
 
@@ -35,6 +36,7 @@ struct NavCellWork;
 struct NavLevelAgentPart;
 struct NavLinkTable;
 struct NavCustomLinkTable;
+struct NavDebugInformation;
 struct NavLinkPaint;
 struct NavPathWatchList;
 struct NavAsyncPathList;
@@ -90,7 +92,8 @@ class NavCrowdManager;
 //
 class ROCKS_NAVIGATION_API NavigationWorldSubsystem final : public WorldSubsystem,
                                                             public NavigationSystem,
-                                                            public DebugDrawSource {
+                                                            public DebugDrawSource,
+                                                            public DebugTextSource {
 public:
     explicit NavigationWorldSubsystem(Allocator& allocator) noexcept;
     ~NavigationWorldSubsystem() override;
@@ -359,6 +362,9 @@ public:
     // 그린다(Docs/Design/Navigation 9.5절). World에 LineBatchSubsystem이 있으면 Initialize가
     // 공급자로 등록한다.
     void DrawDebug(const DebugDrawView& view, LineBatcher& out) noexcept override;
+    // navmesh의 글자와 화면 요약이다(9.7절 — CVar navigation.draw_*_labels 등). World의
+    // DebugTextSubsystem에 스스로 공급자로 등록한다.
+    void DrawDebugText(const DebugDrawView& view, DebugTextBatch& out) noexcept override;
 
 private:
     // 등록된 invoker 하나다(비유한 위치 Warning은 invoker마다 한 번 — 다시 등록하면 다시 알린다).
@@ -607,6 +613,11 @@ private:
     // 형상과 색인의 디버그 표시다(9.6절). 오류: 수집과 할당 실패.
     Result<void> DrawDebugInputs(const navigation::NavDebugConfig& config, const Vec3d& viewer,
                                  LineBatcher& out) noexcept;
+    // agent의 화면 요약 값이다(9.7절).
+    navigation::NavDebugInformation
+    InformationOf(usize agent, const navigation::NavDebugConfig& config) const noexcept;
+    // 디버그 표시 실패를 World마다 한 번 알린다.
+    void ReportDebugFailure(const char* part, ErrorCode error) noexcept;
     // 데이터 모드의 전체 다시 짓기 대체다(색인 다시 채우기 뒤 경계 좌표를 모두 대기에 넣는다).
     bool RequeueLevelDataTiles() noexcept;
     // components의 link 컴포넌트를 모두 투영해 link 표를 새로 만든다(대기를 비운다 — 시작 빌드·

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NavDebugDrawOptions.h"
+#include "NavDebugLabelOptions.h"
 
 #include <Base/Types.h>
 #include <Core/Result.h>
@@ -33,6 +34,9 @@ struct NavDebugConfig {
     bool geometry = false;
     // nav element 색인의 요소 상자를 그린다.
     bool elements = false;
+    // navmesh에 붙이는 글자와 화면 요약이다.
+    NavDebugLabelOptions labels;
+    bool information = false;
 };
 
 // 콘솔 영역 navigation과 디버그 표시 CVar를 등록한다(Docs/Design/Navigation 9.5절). 시험이 자기

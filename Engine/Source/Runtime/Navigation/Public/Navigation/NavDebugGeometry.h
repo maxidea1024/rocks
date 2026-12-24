@@ -38,6 +38,17 @@ struct NavDebugLink {
     bool passable = true;
 };
 
+// 지면 다각형 하나다.
+struct NavDebugPolygon {
+    // 꼭짓점의 평균이다.
+    Vec3d center;
+    // navmesh의 tile 자리 번호와 그 tile 안의 다각형 번호다.
+    uint32 tile = 0;
+    uint32 index = 0;
+    uint16 flags = 0;
+    uint8 area = NavAreaDefault;
+};
+
 // 디버그 표시와 도구가 navmesh에서 꺼내는 형상이다(Docs/Design/Navigation 9.4절 — UE
 // FRecastDebugGeometry). 모두 월드 좌표(cm)다.
 //
@@ -47,7 +58,8 @@ struct NavDebugLink {
 //   for (const NavDebugEdge& edge : geometry.boundaryEdges) { ... }
 struct NavDebugGeometry {
     explicit NavDebugGeometry(Allocator& allocator) noexcept
-        : triangles(allocator), polyEdges(allocator), boundaryEdges(allocator), links(allocator) {
+        : triangles(allocator), polyEdges(allocator), boundaryEdges(allocator), links(allocator),
+          polygons(allocator) {
     }
 
     void Clear() noexcept {
@@ -55,6 +67,7 @@ struct NavDebugGeometry {
         polyEdges.Clear();
         boundaryEdges.Clear();
         links.Clear();
+        polygons.Clear();
     }
 
     Array<NavDebugTriangle> triangles;
@@ -64,6 +77,7 @@ struct NavDebugGeometry {
     // 이어진 다각형이 없는 변이다. 이웃 tile이 아직 붙지 않은 변도 여기에 든다.
     Array<NavDebugEdge> boundaryEdges;
     Array<NavDebugLink> links;
+    Array<NavDebugPolygon> polygons;
 };
 
 } // namespace rocks
