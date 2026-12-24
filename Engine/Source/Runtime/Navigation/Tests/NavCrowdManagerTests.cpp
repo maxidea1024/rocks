@@ -971,10 +971,9 @@ TEST(NavCrowdManager_FilterSlotOfAgentRemovedInTick) {
     REQUIRE(fixture.world->Shutdown());
 }
 
-// 자리 키우기(빌드 번호 같음)는 다시 만들지 않고 다시 묶는다: 걷던 agent는 OnCrowdReset 없이 같은
-// 통로로 계속 걷고, Tick 전 목표 요청도 닿는다. 같은 프레임 Tick 밖 등록·요청은 바로 된다(7.6절
-// NV7b2b2a — 찾는 중 요청 되돌리기는 b2b 장면 시험).
-TEST(NavCrowdManager_TilePoolResizeRebinds) {
+// 자리 키우기는 crowd를 다시 만들지 않는다(8.6.2절): 걷던 agent는 OnCrowdReset 없이 같은 통로로
+// 계속 걷고, Tick 전 목표 요청도 닿는다. 같은 프레임 Tick 밖 등록·요청은 바로 된다.
+TEST(NavCrowdManager_TilePoolResizeKeepsTheCrowd) {
     CrowdFixture fixture;
     REQUIRE(fixture.registered);
     REQUIRE(fixture.Start());
@@ -992,7 +991,7 @@ TEST(NavCrowdManager_TilePoolResizeRebinds) {
     REQUIRE(crowd->SetAgentMoveTarget(walkerId, At(FarX)));
     REQUIRE(TickTimes(fixture, 10));
     REQUIRE(walker.lastVelocity.x > StopSpeed);
-    // Tick 전 요청(REQUESTING)은 다시 묶은 crowd가 다음 Tick에 찾는다.
+    // Tick 전 요청(REQUESTING)은 다음 Tick에 찾는다.
     const Vec3d queuedTarget = At(SpotC) + Vec3d(0.0, 300.0, 0.0);
     REQUIRE(crowd->SetAgentMoveTarget(queuedId, queuedTarget));
 
@@ -1015,8 +1014,7 @@ TEST(NavCrowdManager_TilePoolResizeRebinds) {
     REQUIRE(fixture.world->Shutdown());
 }
 
-// Tick 콜백 안 자리 키우기와 같은 콜백의 등록: Tick 끝 넣기가 먼저 다시 묶어 그 agent를 넣는다(다음
-// Tick은 다시 묶은 crowd를 낡지 않았다고 본다 — 넣기를 빼면 영영 들어가지 않는다).
+// Tick 콜백 안 자리 키우기와 같은 콜백의 등록: Tick 끝에 그 agent를 넣는다.
 TEST(NavCrowdManager_ResizeInCallbackRegisters) {
     CrowdFixture fixture;
     REQUIRE(fixture.registered);
