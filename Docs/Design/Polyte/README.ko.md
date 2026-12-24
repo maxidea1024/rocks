@@ -1,0 +1,25 @@
+# Polyte 설계
+
+기준일: 2026-12-24, 개정 1(초안). 상태: **설계**. 구현은 [7장](07-StagesTests.ko.md)의 PY1부터 차례로 한다.
+
+Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메시를 작은 삼각형 묶음(cluster)의 계층으로 쿠킹하고, 실행할 때 화면에서 약 1픽셀 오차가 되는 cluster만 GPU가 골라 visibility buffer에 그린 뒤 머티리얼을 픽셀 단위로 평가한다. 삼각형 수가 화면 해상도에 묶이고, LOD를 사람이 만들지 않으며, 메모리는 보이는 만큼만 쓴다.
+
+이름은 사용자 결정(2026-12-10)이다. UE 이름은 1장 대응표와 근거에만 쓴다.
+
+근거는 UE 5.8.4(`release`, commit `f45729c0b6f0`)다. 약어: `NB/` = `Engine/Source/Developer/NaniteBuilder/Private/`, `NR/` = `Engine/Source/Runtime/Renderer/Private/Nanite/`, `ER/` = `Engine/Source/Runtime/Engine/Private/Rendering/`, `NS/` = `Engine/Shaders/Private/Nanite/`, `ND` = `Engine/Shaders/Shared/NaniteDefinitions.h`.
+
+| 장 | 내용 |
+|---|---|
+| [1](01-ScopeNames.ko.md) | 범위, 이름 대응, 지원 대상과 대체 경로 |
+| [2](02-Build.ko.md) | 빌드: 축소기, cluster, 묶음, 계층 |
+| [3](03-CookedData.ko.md) | 쿠킹 데이터: 인코딩, page, 계층 노드, 대체 메시, 너겟 키 |
+| [4](04-Streaming.ko.md) | GPU 저장소와 page 스트리밍 |
+| [5](05-CullRaster.ko.md) | culling, LOD 고르기, 래스터, visibility buffer |
+| [6](06-Shading.ko.md) | 깊이·속도 내보내기, 머티리얼 셰이딩, 다른 렌더러 기능과의 연결 |
+| [7](07-StagesTests.ko.md) | 단계, 시험, 결정, 선행 요구 |
+
+## 개정
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 1 | 2026-12-24 | 초안 |

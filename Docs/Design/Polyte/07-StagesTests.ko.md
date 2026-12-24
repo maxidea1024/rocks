@@ -1,0 +1,66 @@
+# 7. 단계, 시험, 결정
+
+## 7.1 단계
+
+| 단계 | 내용 | 전제 |
+|---|---|---|
+| PY1 | `MeshOptimizer`·`MeshReduction`. 축소 LOD(`MeshReductionSettings`)와 정점 cache·fetch 순서도 이 어댑터로 채운다 | — |
+| PY2 | cluster와 계층(2.3–2.5절), CPU 절단면 고르기 | PY1 |
+| PY3 | 인코딩·page·계층 노드·대체 메시·너겟·쿠킹 연결, 프로필 켬·끔 | PY2 |
+| PY4 | `RenderPolyteTable`, 버퍼, 루트 page, 메시 등록·해제. 대체 경로 판정(1.3절) | PY3, PYR1 |
+| PY5 | 인스턴스·계층·cluster culling, 두 단계 HZB, 통계 readback | PY4 |
+| PY6 | 소프트웨어·하드웨어 래스터(고정 기능), visibility buffer, 깊이·velocity 내보내기, 시각화 Triangles·Clusters·Raster Mode | PY5 |
+| PY7 | bin 나누기, `PolyteVertexInput`, 셰이딩 compute, 섹션 상태, 정적 조명, Layered | PY6 |
+| PY8 | 머티리얼 래스터 bin: Masked, pixel depth offset, WPO와 거리 끔 | PY7 |
+| PY9 | 그림자, custom depth, 선택·집기, 카드 캡처, ISM | PY7 |
+| PY10 | page 스트리밍(4.2–4.5절), 화질 배율, 나머지 시각화·통계, 에디터(메시 편집기 Polyte 설정 적용·통계, view 메뉴), 품질 묶음 | PY9, PYR2 |
+| PY11+ | 스킨, tessellation, voxel, assembly, 반투명 | 따로 설계 |
+
+PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 화면을 검증할 수 있다. 빌드와 화면 시험은 PY1–PY3, PY4–PY7, PY8–PY10 세 묶음으로 한다.
+
+## 7.2 시험
+
+**빌드(PY1–PY3, CPU).**
+
+- 축소: 잠근 정점이 bit까지 같다. 목표 이하로 줄고 오차가 단조 증가한다. 평면은 오차 0으로 삼각형 둘까지 준다. UV seam과 머티리얼 경계가 남는다.
+- 계층 불변식: 모든 부모 오차 ≥ 자식 오차, 부모 LOD 구가 자식 LOD 구를 포함, cluster 상한, 같은 묶음 부모의 구·오차가 같음.
+- **틈 없음**: 구·토러스·열린 천·다중 머티리얼 상자·들쭉날쭉한 지형에서, 허용 오차를 여러 값으로 바꾸고 view 위치도 바꿔 고른 절단면을 모은다. 닫힌 메시는 모든 모서리가 정확히 두 삼각형에 속해야 한다. 인코딩을 왕복한 위치로도 같다.
+- 절단면마다 원본과의 Hausdorff 거리가 cluster가 적은 오차의 두 배 이하다.
+- 결정성: 스레드 수 1과 8의 결과 byte가 같다. 입력 삼각형이 0개, 1개, 퇴화만 있는 메시, NaN 위치, 머티리얼 65개는 정해진 진단을 낸다.
+- 인코딩 왕복, page 종속이 위에서 아래로만 이어짐, 손상 byte 거부(`CorruptData`).
+
+**GPU(PY4 이후).** CPU 참조 구현(같은 `PolyteLayout.h` 디코더, 부동소수 식)과 비교한다.
+
+- 고른 cluster 집합이 CPU 참조와 같다. 가림이 없는 view에서 정확히 같고, 가림이 있으면 GPU 집합 ⊇ 실제 보이는 집합이다.
+- 소프트웨어만, 하드웨어만, 섞은 래스터의 깊이 영상이 같은 픽셀에서 정해진 오차 안이고 빈 픽셀이 같다.
+- 자가 검사 장면 PY: 같은 장면을 대체 메시(오차 0)와 Polyte로 그려 GBuffer와 최종 색을 비교한다. 장면에는 머티리얼 셋, 섹션 숨김, 음수 배율, 양면, Masked, WPO, 움직이는 인스턴스, 카메라 끊김, 가까운 평면에 걸친 메시가 있다.
+- 두 단계 culling: 벽이 갑자기 사라지는 프레임에 뒤 물체가 바로 보인다.
+- 스트리밍: 자리를 page 4개로 줄여도 구멍이 없고, 요청 결과가 충분해지면 상주 전체와 같은 영상이 된다. 읽기 실패·메시 해제·재등록을 섞는다.
+- 넘침: 용량을 작게 해 Warning과 다음 프레임 확장을 본다.
+- D3D12와 Vulkan 모두.
+
+## 7.3 결정
+
+| 번호 | 결정 | 이유 |
+|---|---|---|
+| PYD1 | 축소·cluster 나누기·묶기는 meshoptimizer 1.3 | 계획 13.1절의 후보. MIT, 결정적, 위치·속성 갱신 축소와 정점 잠금을 지원한다. UE의 자체 축소기·METIS 조합을 다시 만들지 않는다 |
+| PYD2 | Polyte는 Deferred·표본 1에서만 | UE와 같다 |
+| PYD3 | D3D11의 벤더 확장 64비트 atomic은 쓰지 않는다 | `DeviceFeatures::atomic64` 기존 규칙 |
+| PYD4 | 순회는 단계별 간접 dispatch | GPU가 보장하는 방식, UE 기본 |
+| PYD5 | 셰이딩은 quad 단위 compute | UE 5.8 방식. `QuadReadAcross`는 D3D12 SM 6.0과 Vulkan subgroup quad로 모두 된다 |
+| PYD6 | 색인은 삼각형당 18비트, strip 아님 | 해독이 O(1)이고 검증이 쉽다. 크기는 삼각형당 약 1.6 byte 는다. 형식 버전으로 나중에 바꿀 수 있다 |
+| PYD7 | 디스크 형식 = GPU 형식 + LZ4 | GPU 변환 pass가 없다. 용량은 실제 메시로 재고 나서 다시 정한다 |
+| PYD8 | 대체 메시는 늘 만든다 | Forward+·낮은 장치·물리·굽기가 쓴다 |
+| PYD9 | 정밀 충돌·거리장·카드는 원본 LOD 0에서 만든다 | UE의 정밀 충돌은 대체 메시를 쓴다. Rocks 쿠킹은 이미 원본에서 만들고 있고 더 정확하다. 이름 있는 차이다 |
+| PYD10 | 목록 용량은 작게 시작해 자란다 | 3 GiB 장치에서도 켤 수 있어야 한다 |
+| PYD11 | 섹션 상태는 머티리얼 표가 가진다 | 상태를 바꿔도 메시를 다시 올리지 않는다. 물리·편집기 세션 요구(섹션 숨김)를 만족한다 |
+
+## 7.4 선행 요구
+
+| 번호 | 요구 | 자리 |
+|---|---|---|
+| PYR1 | 셰이더 파라미터의 64비트 저장 이미지(`RWTexture2D<uint64_t>`), `R64Uint` 형식의 storage·atomic 능력 확인, 리플렉션 | ShaderSystem, RenderBase |
+| PYR2 | 렌더 그래프 프레임 경로의 버퍼 readback | RenderBase |
+| PYR3 | 머티리얼 IR에서 텍스처 좌표의 기울기를 연쇄 법칙으로 만드는 변환(6.2절 3). `Polyte` usage의 셰이딩 pass에서만 켠다 | MaterialSystem 번역기 |
+| PYR4 | compute 머티리얼 pass의 UAV 8개 출력 | 이미 있음(이종 볼륨 셰이딩 compute). 색 타깃 배치 대응만 추가 |
+| PYR5 | GPU Scene 프리미티브 → Polyte 메시 번호·머티리얼 표 시작 | Renderer GPU Scene 항목 |
