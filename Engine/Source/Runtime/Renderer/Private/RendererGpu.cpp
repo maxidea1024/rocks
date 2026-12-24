@@ -8490,9 +8490,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 같은 텍스처를 읽는다)다.
     bool skySceneLutsReady = false;
     SkyAtmosphereSceneLuts skySceneLuts;
-    // 대기가 없는 view가 읽는 1×1 검정 LUT와 빈 AP 볼륨이다(그래프마다 처음 쓸 때 만든다).
+    // 대기가 없는 view가 읽는 1×1 검정 LUT와 빈 AP 볼륨이다(그래프마다 처음 쓸 때 만든다). 볼륨
+    // 라이트맵이 없는 볼륨 안개도 빈 볼륨을 읽는다.
     GraphTexture skyBlackLut{};
     GraphTexture skyEmptyVolume{};
+    const auto useSkyEmptyVolume = [&]() noexcept -> Result<void> {
+        if (skyEmptyVolume.IsNull()) {
+            auto empty = AddSkyAtmosphereEmptyVolume(graph);
+            if (!empty) {
+                return Result<void>::Failure(empty.Error());
+            }
+
+            skyEmptyVolume = empty.Value();
+        }
+
+        return Result<void>::Success();
+    };
     // sky light(30.2절 RS7a2): 장면 capture(다시 찍을 때만 — 대기 LUT를 먼저 만든다)와 셰이딩 자원·
     // 상수다.
     SkyLightGraphResources sky;
@@ -10409,13 +10422,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return Result<void>::Failure(black.Error());
                 }
 
-                auto empty = AddSkyAtmosphereEmptyVolume(graph);
-                if (!empty) {
-                    return Result<void>::Failure(empty.Error());
-                }
-
                 skyBlackLut = black.Value();
-                skyEmptyVolume = empty.Value();
+            }
+
+            if (auto empty = useSkyEmptyVolume(); !empty) {
+                return empty;
             }
 
             skyTransmittance = skyBlackLut;
@@ -12898,8 +12909,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 // 구운 산란광과 하늘 가림(30.7.3절 RS7e5a)이다.
+                const shader::ShaderFloat4& skyParameters = sky.values.skyLightParameters;
                 ApplyVolumetricFogVolumeLightmap(
-                    hasVolumeLightmap, sky.values.skyLightParameters.z > 0.0f, fogConstants);
+                    hasVolumeLightmap,
+                    static_cast<RenderSkyLightDiffuse>(static_cast<uint32>(skyParameters.y)),
+                    skyParameters.z > 0.0f, fogConstants);
             }
 
             if (auto set = fogBlock.Value()->SetStruct(fogConstants); !set) {
@@ -13008,13 +13022,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 volumeInputs.volumeLightmapStack = buffers.volumeLightmap.GraphStack();
                 volumeInputs.volumeLightmapAmbient = buffers.volumeLightmap.GraphAmbient();
             } else {
-                auto noVolume = AddSkyAtmosphereEmptyVolume(graph);
-                if (!noVolume) {
-                    return Result<void>::Failure(noVolume.Error());
+                if (auto empty = useSkyEmptyVolume(); !empty) {
+                    return empty;
                 }
 
-                volumeInputs.volumeLightmapStack = noVolume.Value();
-                volumeInputs.volumeLightmapAmbient = noVolume.Value();
+                volumeInputs.volumeLightmapStack = skyEmptyVolume;
+                volumeInputs.volumeLightmapAmbient = skyEmptyVolume;
             }
 
             auto volumeLightmapConstants =

@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
@@ -129,7 +130,8 @@ TEST(VolumetricFog_SkyLightingColumnMatchesAnalytic) {
 }
 
 // 구운 산란광의 위상(30.7.3절 RL16): 한 방향에서 오는 빛의 SH 계수를 넣으면 g가 양일 때 그 빛을
-// 바라보는 쪽이 가장 밝고, 자른 HG(1 + 3g·cos)의 비율과 같다. UE의 부호는 x·y축에서 어긋난다.
+// 바라보는 쪽이 가장 밝고, 두 band의 합(band 0 + g × band 1 × cos)과 같다. UE의 부호는 x·y축에서
+// 어긋난다.
 TEST(VolumetricFog_BakedPhaseFollowsTheLight) {
     constexpr double Band0 = 0.282095;
     constexpr double Band1 = 0.488603;
@@ -163,7 +165,7 @@ TEST(VolumetricFog_BakedPhaseFollowsTheLight) {
 }
 
 // 볼륨 라이트맵 상수(30.7.3절): 볼륨이 없으면 배율과 가림 스위치가 0이고, 있으면 안개의 배율을
-// 그대로 두며 가림은 Stationary sky light일 때만 켠다.
+// 그대로 두며 가림은 그림자를 드리우는 Stationary sky light일 때만 켠다.
 TEST(VolumetricFog_VolumeLightmapConstants) {
     render::RenderHeightFogDesc fog = UniformFog(1.0e-5);
     fog.volumetricFogStaticLightingScatteringIntensity = 1.5f;
@@ -173,11 +175,25 @@ TEST(VolumetricFog_VolumeLightmapConstants) {
     render::HeightFogConstants constants{};
     render::ApplyVolumetricFogConstants(fog, settings, volume, 1.0f, constants);
     const float bias = constants.volumetricFogLighting.x;
-    render::ApplyVolumetricFogVolumeLightmap(true, false, constants);
-    CHECK(constants.volumetricFogLighting.z == 1.5f && constants.volumetricFogLighting.w == 0.0f);
-    render::ApplyVolumetricFogVolumeLightmap(true, true, constants);
-    CHECK(constants.volumetricFogLighting.z == 1.5f && constants.volumetricFogLighting.w == 1.0f);
-    render::ApplyVolumetricFogVolumeLightmap(false, true, constants);
+    using Sky = render::RenderSkyLightDiffuse;
+    struct SkyCase {
+        Sky diffuse;
+        bool isStationary;
+    };
+    const SkyCase skies[] = {{Sky::Dynamic, false},
+                             {Sky::Baked, false},
+                             {Sky::BakedInLightmap, true},
+                             {Sky::OccludedInLightmap, true}};
+    for (const SkyCase& sky : skies) {
+        for (const bool castsShadows : {false, true}) {
+            render::ApplyVolumetricFogVolumeLightmap(true, sky.diffuse, castsShadows, constants);
+            CHECK(constants.volumetricFogLighting.z == 1.5f);
+            CHECK(constants.volumetricFogLighting.w ==
+                  (sky.isStationary && castsShadows ? 1.0f : 0.0f));
+        }
+    }
+
+    render::ApplyVolumetricFogVolumeLightmap(false, Sky::OccludedInLightmap, true, constants);
     CHECK(constants.volumetricFogLighting.z == 0.0f && constants.volumetricFogLighting.w == 0.0f);
     CHECK(constants.volumetricFogLighting.x == bias);
 }

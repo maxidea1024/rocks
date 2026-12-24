@@ -280,7 +280,7 @@ struct RenderHeightFogDesc {
     // 볼륨 안개 값이다(Renderer 40.5a절 VF1 — UE FExponentialHeightFogSceneInfo,
     // SceneCore.cpp:404–430): 위상 g([−0.99, 0.99]), albedo(선형), 발광(선형 × 1e-4), 소멸 배율,
     // 원평면(시작 + view 거리 — cm), 시작 거리, 근접 fade 거리 역수(0이면 1e8), 정적 조명 산란
-    // 배율(데이터만), 광원 색을 안개 inscattering 색으로 바꾸는가다.
+    // 배율(볼륨 라이트맵의 구운 빛 — 30.7.3절), 광원 색을 안개 inscattering 색으로 바꾸는가다.
     float volumetricFogScatteringDistribution = 0.2f;
     Vec3d volumetricFogAlbedo{1.0, 1.0, 1.0};
     Vec3d volumetricFogEmissive;

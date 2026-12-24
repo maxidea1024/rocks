@@ -1409,7 +1409,8 @@ float ForwardStaticShadowFade(ForwardLight light, float viewDepth) {
 }
 
 // 표면이 아닌 자리(볼륨 안개, 반투명 조명 볼륨)의 정적 그림자다(30.7.3절 RL22). sunVisibility는 볼륨 라이트맵의
-// directional 가림이고 채널 0인 광원만 쓴다. 볼륨이 없으면 1을 준다.
+// directional 가림이고 채널 0인 광원만 쓴다. 볼륨이 없거나 그 밖이면 1을 준다. 그때도 CSM 끝의 fade는 구운 mask를 쓰는
+// 표면과 같다.
 ForwardStaticShadow VolumeForwardStaticShadow(ForwardLight light, float viewDepth, float sunVisibility) {
     ForwardStaticShadow result = NoForwardStaticShadow();
     if (light.usesStaticShadow && light.kind == ForwardLightKindDirectional && light.staticShadowChannel.x > 0.0) {
@@ -1548,7 +1549,7 @@ float3 ForwardLightShadowTerms(ForwardLight light, float3 P, float3 N, float vie
                   min(blended.y, objectShadow.y) * objectShadow.x);
 }
 
-// 구운 그림자를 받지 않는 곳(볼륨 안개·물·투명)의 그림자다.
+// 구운 조명을 읽지 않는 화소의 그림자다.
 float2 ForwardLightShadowFiltered(ForwardLight light, float3 P, float3 N, float viewDepth, float NoL,
                                   float subsurfaceDensity, ForwardProfileTransmission transmission, bool opticalDepth,
                                   bool overBlurCorrection, uint objectReceiver) {

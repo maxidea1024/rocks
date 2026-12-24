@@ -119,13 +119,17 @@ void ApplyVolumetricFogConstants(const RenderHeightFogDesc& fog,
                              fog.volumetricFogStaticLightingScatteringIntensity, 0.0f};
 }
 
-void ApplyVolumetricFogVolumeLightmap(bool hasVolumeLightmap, bool appliesSkyOcclusion,
+void ApplyVolumetricFogVolumeLightmap(bool hasVolumeLightmap, RenderSkyLightDiffuse skyDiffuse,
+                                      bool skyCastsShadows,
                                       HeightFogConstants& constants) noexcept {
     if (!hasVolumeLightmap) {
         constants.volumetricFogLighting.z = 0.0f;
     }
 
-    constants.volumetricFogLighting.w = hasVolumeLightmap && appliesSkyOcclusion ? 1.0f : 0.0f;
+    const bool isStationarySky = skyDiffuse == RenderSkyLightDiffuse::BakedInLightmap ||
+                                 skyDiffuse == RenderSkyLightDiffuse::OccludedInLightmap;
+    constants.volumetricFogLighting.w =
+        hasVolumeLightmap && isStationarySky && skyCastsShadows ? 1.0f : 0.0f;
 }
 
 Vec4d VolumetricFogBakedPhase(double g, const Vec3d& direction) noexcept {

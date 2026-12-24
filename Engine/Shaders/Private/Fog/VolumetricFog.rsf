@@ -126,7 +126,8 @@ struct VolumetricFogBaked {
     float sunVisibility;
 };
 
-// 위상은 HG를 SH 두 band로 자른 것이고 배율은 UE와 같다. 볼륨이 없으면 행이 0이라 읽지 않는다.
+// 위상은 두 band이고 g의 배율은 UE와 같다(엄밀한 HG 투영은 아니다). 볼륨이 없으면 행이 0이라 읽지 않는다. 볼륨 밖은
+// 가장자리 값이지만 태양의 가림은 1이다: 가장자리가 땅속이면 바깥의 열린 안개까지 꺼진다.
 VolumetricFogBaked EvaluateVolumetricFogBaked(uint3 cell) {
     VolumetricFogBaked result;
     result.light = float3(0.0, 0.0, 0.0);
@@ -156,7 +157,7 @@ VolumetricFogBaked EvaluateVolumetricFogBaked(uint3 cell) {
     }
 
     const float4 sky = SampleVolumeLightmapLayer(location, VolumeLightmapSkyLayer);
-    result.sunVisibility = sky.w;
+    result.sunVisibility = IsInsideVolumeLightmap(position) ? sky.w : 1.0;
     if (volumetricFogLighting.w > 0.0) {
         result.skyVisibility = length(DecodeVolumeSkyBentNormal(sky));
     }

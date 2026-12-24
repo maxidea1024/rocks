@@ -29,17 +29,29 @@ struct VolumeLightmapLocation {
     float3 ambientUv;
 };
 
+// 볼륨 왼쪽 아래에서 잰 위치다. 상위끼리 먼저 빼야 원점에서 먼 곳에서도 정밀하다.
+float3 VolumeLightmapOffset(float3 translatedWorldPosition) {
+    const float3 originHigh = VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapOriginHighFloat4).xyz;
+    const float3 originLow = VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapOriginLowFloat4).xyz;
+    return (cameraPositionHigh - originHigh) + (cameraPositionLow - originLow) + translatedWorldPosition;
+}
+
+// 볼륨 안인가다. 켜진 볼륨이 없으면 거짓이다.
+bool IsInsideVolumeLightmap(float3 translatedWorldPosition) {
+    const float3 cell = VolumeLightmapOffset(translatedWorldPosition) *
+                        VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapCellsFloat4).xyz;
+    const float3 cells = VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapIndirectionFloat4).xyz;
+    return all(cell >= float3(0.0, 0.0, 0.0)) && all(cell < cells);
+}
+
 // 카메라 기준 위치를 벽돌 좌표로 바꾼다. 볼륨 밖은 가장자리 값이다. 켜진 볼륨이 있을 때만 부른다.
 VolumeLightmapLocation LocateVolumeLightmap(float3 translatedWorldPosition) {
-    const float3 originHigh = VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapOriginHighFloat4).xyz;
     const float4 originLow = VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapOriginLowFloat4);
     const float4 cells = VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapCellsFloat4);
     const float4 indirection = VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapIndirectionFloat4);
     const float4 texel = VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapTexelFloat4);
     const uint2 stackSize = (uint2)VOLUME_LIGHTMAP_CONSTANT(GpuSceneVolumeLightmapStackFloat4).xy;
-    // 상위끼리 먼저 빼야 원점에서 먼 곳에서도 정밀하다.
-    const float3 offset =
-        (cameraPositionHigh - originHigh) + (cameraPositionLow - originLow.xyz) + translatedWorldPosition;
+    const float3 offset = VolumeLightmapOffset(translatedWorldPosition);
     const float3 cell = clamp(offset * cells.xyz, float3(0.0, 0.0, 0.0), indirection.xyz * VolumeLightmapMaximumRatio);
     const uint3 cellIndex = (uint3)cell;
     const uint2 dimensions = (uint2)indirection.xy;

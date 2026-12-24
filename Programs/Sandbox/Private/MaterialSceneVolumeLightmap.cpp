@@ -240,8 +240,8 @@ struct FogColumns {
         const double v = (static_cast<double>(y) + 0.5) / FogGridPixels - 0.5;
         const double left = math::Floor(u);
         const double top = math::Floor(v);
-        const auto column = [this](double column, double row) noexcept {
-            const int32 cellX = math::Clamp(static_cast<int32>(column), 0, FogGridSide - 1);
+        const auto column = [this](double gridX, double row) noexcept {
+            const int32 cellX = math::Clamp(static_cast<int32>(gridX), 0, FogGridSide - 1);
             const int32 cellY = math::Clamp(static_cast<int32>(row), 0, FogGridSide - 1);
             return values[cellY * FogGridSide + cellX];
         };
@@ -282,8 +282,8 @@ FogColumns IntegrateFog(Frame frame, const render::VolumetricFogView& volume, do
         for (uint32 slice = 0; frame != Frame::FogDisabled && slice < FogGridDepth; ++slice) {
             const double cellDepth = render::VolumetricFogDepthFromZSlice(
                 static_cast<double>(slice) + 0.5, volume.zParams);
-            const VolumeLightmapSample sample =
-                SampleVolumeLightmap(baked, origin + ray * cellDepth);
+            const Vec3d position = origin + ray * cellDepth;
+            const VolumeLightmapSample sample = SampleVolumeLightmap(baked, position);
             render::VolumetricFogBakedCell& cell = cells[slice];
             cell.light = render::EvaluateVolumetricFogBakedLight(
                 sample.shCoefficients, fog.volumetricFogScatteringDistribution, inputs.rayDirection,
@@ -292,7 +292,7 @@ FogColumns IntegrateFog(Frame frame, const render::VolumetricFogView& volume, do
                 cell.skyVisibility = static_cast<double>(sample.skyBentNormal.Length());
             }
 
-            if (frame == Frame::FogSunMasked && readsMasks) {
+            if (frame == Frame::FogSunMasked && readsMasks && baked.bounds.Contains(position)) {
                 cell.sunVisibility = static_cast<double>(sample.directionalLightShadowing);
             }
         }
@@ -538,6 +538,8 @@ render::RenderLightDesc VolumeLightmapSceneLight(VolumeLightmapSceneFrame frame,
         desc.castStaticShadows = true;
         desc.precomputedValid = true;
         desc.shadowMapChannel = channel;
+        // CSM 안에서는 동적 그림자를 쓴다. 구운 값을 보려면 거리가 0이어야 한다.
+        desc.dynamicShadowDistance = 0.0;
     };
     switch (FogReference(frame)) {
     case Frame::SunFull:

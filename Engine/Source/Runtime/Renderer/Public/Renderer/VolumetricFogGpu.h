@@ -77,7 +77,8 @@ struct VolumetricFogInputs {
     // 건너뛴다)다.
     VolumetricFogVoxelTargets voxels;
     // 볼륨 라이트맵(30.7.3절 RS7e5a — PackGpuSceneVolumeLightmapRow를 올린 RGBA32Float view와 3D
-    // 텍스처 둘)이다. 필수다(볼륨이 없으면 0인 행과 빈 볼륨 — Fog 상수가 0이라 읽지 않는다).
+    // 텍스처 둘)이다. 필수다(볼륨이 없으면 0인 행과 빈 볼륨 — 셰이더가 행의 칸 수를 보고 읽지
+    // 않는다).
     GraphBufferView volumeLightmapConstants;
     GraphTexture volumeLightmapStack;
     GraphTexture volumeLightmapAmbient;
