@@ -277,6 +277,8 @@ void D3D12Device::ResetBindings() noexcept {
         cache.valid = false;
     }
 
+    samplerTables_.Clear();
+
     onlineExhaustedLogged_ = false;
     bufferStates_.Clear();
     platform::MemoryZero(constants_, sizeof(constants_));

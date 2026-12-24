@@ -10,6 +10,7 @@
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GpuPageAllocator.h>
 #include <Graphics/GraphicsLog.h>
+#include <Graphics/SamplerTableCache.h>
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/SubresourceStates.h>
 #include <Graphics/StagingPool.h>
@@ -1080,7 +1081,7 @@ private:
     // 파이프라인이 읽는 상수 버퍼가 모두 묶였는지다(ConstantBuffersSatisfied).
     bool ConstantsBound(const PipelineRecord& pipeline) const noexcept;
     // table 하나를 원본 목록(SRV·UAV는 srvs_ 칸, Sampler는 samplers_ 칸)으로 채운다. 바로 앞 같은
-    // 목록이면 그 구간을 다시 쓴다.
+    // 목록이면 그 구간을 다시 쓴다. Sampler는 이 기록이 복사한 모든 목록에서 찾는다.
     bool CopyTable(uint32 cacheStage, uint32 cacheKind, const uint32* sources, uint32 count,
                    D3D12_GPU_DESCRIPTOR_HANDLE& gpu) noexcept;
     // shader-visible sampler ring에서 count칸을 잡는다.
@@ -1537,6 +1538,8 @@ private:
         D3D12_GPU_DESCRIPTOR_HANDLE gpu = {};
     };
     TableCache tableCache_[ConstantBufferStageCount][TableKindCount] = {};
+    // 지금 기록이 이미 복사한 Sampler table이다(값은 GPU handle, 기록마다 비운다).
+    SamplerTableCache samplerTables_;
     // 단계마다 바로 앞에 만든 넘친 CBV table(range 첫 slot·칸 수·주소 목록)과 그 구간이다.
     struct CbvTableCache {
         bool valid = false;
