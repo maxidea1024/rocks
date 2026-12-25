@@ -160,7 +160,12 @@ TEST(StateTreeRefresh_ClearedAssetDropsTheNewVersion) {
     AssetBrainScene scene(Refreshable);
     REQUIRE(scene.Open());
     CookedTrees next(scene.tags, LowBar);
-    REQUIRE(scene.SpawnTree(ArcherTree) && scene.Settle() && scene.Refresh(next, ArcherTree));
+    REQUIRE(scene.SpawnTree(ArcherTree) && scene.Settle());
+    CHECK(scene.Running() && scene.PathIs("Bow.Low"));
+
+    // 도는 동안 받은 새 판은 다음 시작까지 남고, 도는 동안에는 에셋을 비울 수 없다.
+    REQUIRE(scene.Refresh(next, ArcherTree));
+    scene.Stop();
     REQUIRE(scene.On([&](StateTreeComponent& component) noexcept {
         return component.SetStateTreeReference(StateTreeSoftReference(scene.world.allocator))
             .IsOk();
