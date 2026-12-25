@@ -57,6 +57,27 @@ ROCKS_RENDERER_API LensDistortionPlan MakeLensDistortionPlan(const ViewLensSetti
 // 빼는 것은 호출자 몫이다.
 ROCKS_RENDERER_API LensDistortionPlan MakeLensDistortionPlan(const RenderView& view) noexcept;
 
+// 두 계획이 같은 자리로 옮기는가다. LUT 크기는 비교하지 않는다. 둘 다 하지 않으면 같다.
+ROCKS_RENDERER_API bool SameLensDistortion(const LensDistortionPlan& left,
+                                           const LensDistortionPlan& right) noexcept;
+
+// 왜곡하는 자리를 정하는 사실들이다(54.8절 TS5c).
+struct LensDistortionUses {
+    // 이번 프레임의 시간 업스케일러가 스스로 왜곡할 수 있는가(UpscalerCaps::distortsLens)와 그
+    // 설정(PostSuperResolutionSettings::lensDistortion)이다.
+    bool upscalerDistorts = false;
+    bool setting = true;
+    // 톤 매핑 뒤에 곧은 화면 좌표로 그리는 것이 있는가다: 선택 외곽선, 편집·디버그 단순 요소, DOF·
+    // 움직임 가시화, 장면 텍스처를 읽는 후처리 머티리얼.
+    bool selectionOutline = false;
+    bool simpleElements = false;
+    bool sceneVisualization = false;
+    bool sceneMaterials = false;
+};
+
+// 참이면 시간 업스케일러가 왜곡하고, 거짓이면 다 그린 화면을 마지막에 왜곡한다.
+ROCKS_RENDERER_API bool DistortsLensInUpscaler(const LensDistortionUses& uses) noexcept;
+
 // 왜곡이 가운데를 확대하는 만큼 render 해상도에 곱할 배율이다(설정
 // render.lens_distortion.affect_screen_percentage가 0이면 1).
 ROCKS_RENDERER_API float LensDistortionResolutionScale(const ViewLensSettings& settings,

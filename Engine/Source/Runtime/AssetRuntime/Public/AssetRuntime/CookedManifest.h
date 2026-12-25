@@ -126,9 +126,13 @@ inline constexpr uint32 CookedManifestShaderSettingClearCoatBottomNormal = 1u <<
 inline constexpr uint32 CookedManifestShaderSettingIrisNormal = 1u << 1;
 // Forward+ screen-space 반사(34.2절 RS10d — UE r.Mobile.ScreenSpaceReflections)다.
 inline constexpr uint32 CookedManifestShaderSettingForwardScreenSpaceReflections = 1u << 2;
+// 정적 메시 거리장을 쿠킹했는지다(37.5a절 RD1 — 셰이더를 바꾸지 않고 Radia를 쓸 수 있는지만
+// 정한다).
+inline constexpr uint32 CookedManifestShaderSettingMeshDistanceFields = 1u << 3;
 inline constexpr uint32 CookedManifestShaderSettingsMask =
     CookedManifestShaderSettingClearCoatBottomNormal | CookedManifestShaderSettingIrisNormal |
-    CookedManifestShaderSettingForwardScreenSpaceReflections;
+    CookedManifestShaderSettingForwardScreenSpaceReflections |
+    CookedManifestShaderSettingMeshDistanceFields;
 
 // 진단의 위반 칸이다(AssetDiagnostic::section에 둔다 — AS 10.1절 2). 패키지 진단의 섹션 번호와
 // 겹치지 않게 100부터다.

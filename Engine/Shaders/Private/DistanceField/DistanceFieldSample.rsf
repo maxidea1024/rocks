@@ -1,0 +1,40 @@
+// 장면 거리장 표본 대조 CS다(엔진 셰이더 타입 DistanceFieldSampleCompute — Docs/Design/Renderer 37.5b절 4). 소비
+// 셰이더와 같은 함수를 부른다. 시험과 진단이 쓰고, C++ 기록은 RendererGpu::RecordDistanceFieldSample이다.
+//
+// 버퍼는 raw(ByteAddressBuffer)다:
+//   - distanceFieldSampleInputs: 표본마다 (world 상위 xyz, 최대 거리)와 (world 하위 xyz, 객체 번호) — 32 byte,
+//   - distanceFieldSampleResults: 표본마다 (객체까지의 거리, 상자로 자른 위치의 mip 선택 거리, 가장 거친 mip의 거리,
+//     올라온 mip 수)와 (가장 거친 mip의 기울기 xyz, 0) — 32 byte.
+// root 상수 DistanceFieldSampleRoot(C++ DistanceFieldSampleConstants): sampleControl = (표본 수, 0, 0, 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/DistanceFieldSampleParameters.rsh"
+#include "/Engine/Generated/RendererShaders/DistanceFieldSampleConstants.rsh"
+#include "/Engine/Private/DistanceField/DistanceFieldSceneCommon.rsh"
+
+[numthreads(64, 1, 1)]
+void DistanceFieldSampleCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (index >= DistanceFieldSampleRoot.sampleControl.x) {
+        return;
+    }
+
+    const float4 high = asfloat(distanceFieldSampleInputs.Load4(index << 5u));
+    const float4 low = asfloat(distanceFieldSampleInputs.Load4((index << 5u) + 16u));
+    const DistanceFieldObject object = LoadDistanceFieldObject(uint(low.w));
+    const float3 position = DistanceFieldRelativePosition(object, high.xyz, low.xyz);
+    const DistanceFieldMip coarsest = LoadDistanceFieldMip(object.asset, 0u);
+    float4 distances = float4(DistanceToObjectSurface(object, position, high.w), 0.0, 0.0,
+                              float(coarsest.residentMips));
+    float3 gradient = float3(0.0, 0.0, 0.0);
+    if (coarsest.residentMips != 0u) {
+        const float3 volumePosition = clamp(DistanceFieldTransformPosition(object.worldToVolume, position),
+                                            -object.volumeExtent, object.volumeExtent);
+        distances.y = DistanceToMeshSurface(object.asset, volumePosition);
+        distances.z = SampleMeshDistanceField(coarsest, volumePosition);
+        gradient = MeshDistanceFieldGradient(coarsest, volumePosition);
+    }
+
+    distanceFieldSampleResults.Store4(index << 5u, asuint(distances));
+    distanceFieldSampleResults.Store4((index << 5u) + 16u, asuint(float4(gradient, 0.0)));
+}

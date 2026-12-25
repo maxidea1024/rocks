@@ -35,6 +35,7 @@ inline constexpr float HeterogeneousVolumeDirectionalShadowLength = 10000.0f;
 inline constexpr float HeterogeneousVolumeShadowJitter = 0.5f;
 // scalability 단계(UE r.HeterogeneousVolumes.Scalability — 0 Low·1 High·2 Epic·3 Cinematic, 기본
 // 3)다(47.5c절 HV3).
+inline constexpr int32 HeterogeneousVolumeScalabilityEpic = 2;
 inline constexpr int32 HeterogeneousVolumeScalabilityCinematic = 3;
 // 조명 캐시 해상도 상한(x·y, z — UE GetLightingCacheResolution)과 다운샘플 계수 하한이다.
 inline constexpr int32 HeterogeneousVolumeLightingCacheMaxXY = 1024;
@@ -50,6 +51,17 @@ enum class HeterogeneousVolumeLightingCache : uint8 {
     Transmittance = 1,
     Inscattering = 2
 };
+
+// 간접광을 더하는 자리다(47.5h절 HV4 — UE r.HeterogeneousVolumes.IndirectLighting.Mode).
+enum class HeterogeneousVolumeIndirectLighting : uint8 {
+    Off = 0,
+    LightingCache = 1,
+    SingleScattering = 2
+};
+
+// 조명 캐시 CS가 가림 볼륨을 만드는 방식 값이다(HeterogeneousVolumeLightingCache 값 다음 —
+// 셰이더와 같다, 설정값이 아니다).
+inline constexpr uint32 HeterogeneousVolumeAmbientOcclusionCacheMode = 3;
 
 // 렌더러 설정이다(UE r.HeterogeneousVolumes.* — 47.5a절, 호스트가
 // HeterogeneousVolumeSettingsFromCVars로 채운다). 기본값은 UE와 같다.
@@ -187,6 +199,18 @@ struct HeterogeneousVolumeSettings {
     // 디버그 보기(UE r.HeterogeneousVolumes.Debug 0 — 범위 없음)다: 0이 아니면 view의 HV pass 대신
     // 격자 투과율 보기(방식 clamp(값 − 1, 0, 8) — HeterogeneousVolumeVoxelGridDebugMode)다.
     int32 debug = 0;
+    // Radia의 간접광 볼륨에서 받는 빛의 배율(0이면 없다)과 더하는 자리(0 끔·1 조명 캐시·2 단일
+    // 산란)다(47.5h절 HV4).
+    float indirectLighting = 0.0f;
+    int32 indirectLightingMode = 0;
+    // 볼륨이 스스로 가리는 만큼 간접광을 줄이는가와, 가림 볼륨의 해상도를 나누는 수(0.125–32),
+    // 칸마다 광선 수(각 1–8), 광선의 길이(cm)와 최대 step 수다.
+    bool ambientOcclusion = false;
+    float ambientOcclusionDownsampleFactor = 4.0f;
+    int32 ambientOcclusionRayCountX = 4;
+    int32 ambientOcclusionRayCountY = 4;
+    float ambientOcclusionMaxTraceDistance = 1000.0f;
+    int32 ambientOcclusionMaxStepCount = 64;
 };
 
 // local bounds다(중심·반 크기). sphereRadius는 world bounds의 구 반경이다(UE FBoxSphereBounds —
@@ -255,6 +279,8 @@ struct HeterogeneousVolumeReferenceMedium {
     Vec3 toLight{0.0f, 0.0f, 1.0f};
     // 자기 그림자 투과율을 곱하는가다(UE bApplyShadowTransmittance — 광원 CastsVolumetricShadow).
     bool shadowTransmittance = true;
+    // 사방에서 고르게 오는 간접광의 평균 × 배율이다(47.5h절 HV4).
+    Vec3 indirect{0.0f, 0.0f, 0.0f};
 };
 
 // 표본 소멸·발광의 상한이다(UE LiveShadingUtils.ush:36–74 — 47.5f절 HV2 정정).
@@ -295,6 +321,14 @@ struct HeterogeneousVolumeReferenceCache {
     float transmittanceDistance = HeterogeneousVolumeDefaultMaxTraceDistance;
 };
 
+// 가림 광선의 수(x, y — 각 1–8), 길이(cm)와 최대 step 수다. 길이와 step 수는 그림자 광선의 상한을
+// 넘지 않는다.
+struct HeterogeneousVolumeAmbientOcclusionRays {
+    IntVec2 count{1, 1};
+    float distance = 0.0f;
+    int32 maxStepCount = 1;
+};
+
 // 광선 하나의 휘도와 투과율이다.
 struct HeterogeneousVolumeReferenceResult {
     Vec3 radiance{0.0f, 0.0f, 0.0f};
@@ -324,6 +358,16 @@ ROCKS_RENDERER_API HeterogeneousVolumeReferenceResult EvaluateHeterogeneousVolum
     const HeterogeneousVolumeReferenceMedium& medium, const HeterogeneousVolumeSteps& steps,
     float jitter, const HeterogeneousVolumeReferenceShadow& shadow,
     const HeterogeneousVolumeReferenceCache& cache) noexcept;
+
+// 상수 매질 box 안의 자리 position에서 rays.count의 방향(구를 고르게 나눈 칸의 가운데)마다 행진한
+// 투과율의 휘도의 평균이다(47.5h절 HV4 — 셰이더의 가림 칸 하나와 같다). 1이면 가리지 않는다.
+// rays.distance는 local 단위이고, shadow의 distance와 maxStepCount 대신 rays의 값을 쓴다.
+//   const float open = HeterogeneousVolumeReferenceAmbientOcclusion(
+//       {0, 0, 0}, {0, 0, 0}, {128, 128, 128}, {0.002f, 0.002f, 0.002f}, shadow, rays);
+ROCKS_RENDERER_API float HeterogeneousVolumeReferenceAmbientOcclusion(
+    const Vec3& position, const Vec3& boundsOrigin, const Vec3& boundsExtent,
+    const Vec3& extinction, const HeterogeneousVolumeReferenceShadow& shadow,
+    const HeterogeneousVolumeAmbientOcclusionRays& rays) noexcept;
 
 // 참조 캐시 voxel 하나의 값이다(위 규칙 — voxel은 [0, resolution − 1]로 자른다).
 ROCKS_RENDERER_API Vec3 HeterogeneousVolumeReferenceCacheVoxel(
@@ -375,6 +419,11 @@ enum class HeterogeneousVolumeFogInscattering : uint8 {
 // 근사다.
 ROCKS_RENDERER_API HeterogeneousVolumeFogInscattering
 HeterogeneousVolumeFogInscatteringMode(const HeterogeneousVolumeSettings& settings) noexcept;
+
+// 유효 간접광 방식이다(47.5h절 HV4): 배율이 0 이하이거나 scalability가 Low·High면 끔, Epic이면
+// 조명 캐시, Cinematic이면 clamp(indirectLightingMode, 0, 2)다.
+ROCKS_RENDERER_API HeterogeneousVolumeIndirectLighting
+HeterogeneousVolumeIndirectLightingMode(const HeterogeneousVolumeSettings& settings) noexcept;
 
 // 축소 배율이다(UE GetDownsampleFactor — int(clamp(downsampleFactor, 1, 8))).
 ROCKS_RENDERER_API int32
@@ -475,6 +524,18 @@ HeterogeneousVolumeResolution(const RenderHeterogeneousVolumeDesc& volume,
 ROCKS_RENDERER_API IntVec3 HeterogeneousVolumePreshadingResolution(
     const RenderHeterogeneousVolumeDesc& volume, const HeterogeneousVolumeSettings& settings,
     const HeterogeneousVolumeLod& lod) noexcept;
+
+// 가림 볼륨의 해상도다(47.5h절 HV4): HeterogeneousVolumeResolution을
+// ambientOcclusionDownsampleFactor (0.125–32) × 2^lod로 나누어 조명 캐시처럼 자른다.
+//   // 128³, 나누는 수 4, lod 1 → 16³
+//   const IntVec3 size = HeterogeneousVolumeAmbientOcclusionResolution(desc, settings, 1.0f);
+ROCKS_RENDERER_API IntVec3 HeterogeneousVolumeAmbientOcclusionResolution(
+    const RenderHeterogeneousVolumeDesc& volume, const HeterogeneousVolumeSettings& settings,
+    float lod) noexcept;
+
+// settings가 정하는 가림 광선이다.
+ROCKS_RENDERER_API HeterogeneousVolumeAmbientOcclusionRays
+HeterogeneousVolumeAmbientOcclusionRaysOf(const HeterogeneousVolumeSettings& settings) noexcept;
 
 // 구운 텍스처 형식이다(UE GetPreshadingPixelFormat): 0 R16Float, 1·2 RG11B10Ufloat(UE
 // PF_FloatR11G11B10·PF_FloatRGB — 같은 형식), 3 RGBA16Float, 그 밖 RG11B10Ufloat다.

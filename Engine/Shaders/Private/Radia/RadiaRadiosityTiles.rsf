@@ -1,0 +1,32 @@
+// 간접광을 비출 타일마다 광선을 추적할 view를 고른다(엔진 셰이더 타입 RadiaRadiosityTilesCompute — Docs/Design/Renderer
+// 37.5k절 4, UE LumenRadiosityCulling.usf BuildRadiosityTilesCS). 가장 가까운 view의 목록에 타일 번호를 넣는다. 타일
+// 하나가 thread 하나다.
+#include "/Engine/Private/Radia/RadiaRadiosityCommon.rsh"
+
+[numthreads(64, 1, 1)]
+void RadiaRadiosityTilesCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint4 control = RadiaRadiosityRoot.radiosityControl;
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (index < radiosityState.Load(RadiaLightingStateTiles * 4u)) {
+        const RadiosityTile tile = LoadRadiosityTile(index);
+        const uint2 lastTexel = uint2(RadiaLightingTileSize - 1u, RadiaLightingTileSize - 1u);
+        const float3 first = RadiaCardPosition(tile.card, RadiaCardPageUv(tile.page, tile.pageTexel), 0.0);
+        const float3 last = RadiaCardPosition(tile.card, RadiaCardPageUv(tile.page, tile.pageTexel + lastTexel), 1.0);
+        const float3 center = 0.5 * (first + last);
+        const float3 halfSize = 0.5 * abs(last - first);
+        uint nearest = 0u;
+        float closest = RadiaBoxDistance(tile.card, center, halfSize, 0u);
+        [loop]
+        for (uint view = 1u; view < control.x; ++view) {
+            const float viewDistance = RadiaBoxDistance(tile.card, center, halfSize, view);
+            if (viewDistance < closest) {
+                closest = viewDistance;
+                nearest = view;
+            }
+        }
+
+        uint slot = 0u;
+        radiosityState.InterlockedAdd((RadiaLightingStateLightTiles + nearest) * 4u, 1u, slot);
+        radiosityViewTiles.Store((nearest * control.z + slot) * 4u, index);
+    }
+}

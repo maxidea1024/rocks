@@ -119,6 +119,8 @@ StringView HostConfigFieldName(CookConfigField field) noexcept {
         return "cultures";
     case CookConfigField::LayeredBudget:
         return "shaderSettings layered budget";
+    case CookConfigField::MeshDistanceFields:
+        return "meshDistanceFields";
     }
 
     return "unknown";

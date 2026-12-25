@@ -1,0 +1,40 @@
+// 이웃 probe의 같은 광선 칸을 섞는다(엔진 셰이더 타입 RadiaRadiosityFilterCompute — Docs/Design/Renderer 37.5k절 4, UE
+// LumenRadiosity.usf LumenRadiositySpatialFilterProbeRadiance). thread 하나가 광선 칸 하나다. 결과는 갱신하는 타일만
+// 담은 텍스처다. 이웃 수가 0이면 그대로 옮긴다.
+#include "/Engine/Private/Radia/RadiaRadiosityCommon.rsh"
+
+static const float RadiosityCenterWeight = 2.0;
+// 앞의 넷이 작은 필터이고, 열셋이 큰 필터다(가운데를 한 번 더 센다).
+static const int2 RadiosityNeighbors[13] = {int2(0, 1),  int2(1, 0),  int2(0, -1), int2(-1, 0), int2(0, 0),
+                                            int2(1, 1),  int2(-1, 1), int2(1, -1), int2(-1, -1), int2(0, 2),
+                                            int2(2, 0),  int2(0, -2), int2(-2, 0)};
+
+[numthreads(64, 1, 1)]
+void RadiaRadiosityFilterCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint4 sizes = RadiaRadiosityRoot.radiosityLayout;
+    const RadiosityRay ray = LocateRadiosityRay(UnwrapLinearGroupId(groupId), groupIndex);
+    if (ray.inside && ray.tileIndex < radiosityCounts.Load(RadiaLightingStateTiles * 4u)) {
+        const RadiosityTile tile = LoadRadiosityTile(ray.tileIndex);
+        const uint2 cell = ray.cellInBlock % sizes.y;
+        const uint2 texel =
+            tile.pageTexel + ((ray.cellInBlock / sizes.y) << sizes.x) + RadiosityJitter(tile.count);
+        const RadiositySurface surface = LoadRadiositySurface(tile.card, tile.cardPosition, tile.page, texel);
+        const int3 source = int3(int2(RadiosityRayCorner(tile) + ray.cellInBlock), 0);
+        float3 radiance = radiosityRays.Load(source).xyz * RadiosityCenterWeight;
+        float weight = RadiosityCenterWeight;
+        const uint neighborCount = surface.valid ? RadiaRadiosityRoot.radiosityOptions.z : 0u;
+        const int2 probe = int2((RadiosityPageInCard(tile.page) + texel) >> sizes.x);
+        [loop]
+        for (uint index = 0u; index < neighborCount; ++index) {
+            const RadiosityProbe neighbor = FindRadiosityProbe(tile, probe + RadiosityNeighbors[index]);
+            if (neighbor.valid && RadiosityPlaneWeight(surface, neighbor.surface.position) > 0.0) {
+                radiance += radiosityRays.Load(int3(int2(neighbor.atlasProbe * sizes.y + cell), 0)).xyz;
+                weight += 1.0;
+            }
+        }
+
+        const uint2 target =
+            RadiaTileSlot(ray.tileIndex, RadiaRadiosityRoot.radiosityControl.w) * sizes.w + ray.cellInBlock;
+        radiosityFilteredTarget[target] = QuantizeRadiaLighting(radiance / weight, target, tile.count + 1u);
+    }
+}

@@ -1,0 +1,9 @@
+// 늘린 거리장 atlas로 이전 내용을 옮기는 CS다(엔진 셰이더 타입 DistanceFieldAtlasCopyCompute — Docs/Design/Renderer
+// 37.5b절 3.4, UE CopyDistanceFieldAtlas). X·Y 크기는 같고 깊이만 늘므로 같은 좌표에 쓴다. 묶음은 이전 atlas를 덮는다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DistanceFieldAtlasCopyParameters.rsh"
+
+[numthreads(8, 8, 8)]
+void DistanceFieldAtlasCopyCompute(uint3 texel : SV_DispatchThreadID) {
+    distanceFieldCopyTarget[texel] = distanceFieldCopySource.Load(int4(int3(texel), 0));
+}

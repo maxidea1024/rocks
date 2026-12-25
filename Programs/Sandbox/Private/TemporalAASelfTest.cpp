@@ -739,10 +739,9 @@ bool RunTaaGraph(TaaRig& rig, Span<const TaaFrameInputs> views, render::RenderHa
         const TaaFrameInputs& view = views[index];
         created[index][0] = UploadHalf(rig, *view.scene, 4, graphics::PixelFormat::RGBA16Float);
         created[index][1] = UploadDepth(rig, *view.depth);
-        created[index][2] =
-            view.velocity != nullptr
-                ? UploadHalf(rig, *view.velocity, 2, render::RendererSceneVelocityFormat)
-                : render::RenderHandle{};
+        created[index][2] = view.velocity != nullptr ? UploadHalf(rig, *view.velocity, 2,
+                                                                  graphics::PixelFormat::RG16Float)
+                                                     : render::RenderHandle{};
         created[index][3] =
             view.hasExposure ? UploadExposure(rig, view.exposure) : render::RenderHandle{};
         created[index][4] = view.responsive != nullptr ? UploadStencil(rig, *view.responsive)

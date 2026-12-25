@@ -200,6 +200,9 @@ TEST(Renderer_SimpleElementCollectionMaskAndPixelSize) {
 
     CHECK(math::Abs(maxY - 0.05) <= Tolerance);
     CHECK(out.VertexCount() == 12);
+    CHECK(out.HasVertices(RenderSimpleElementCollection::Editor));
+    out.Clear();
+    CHECK(!out.HasVertices(RenderSimpleElementCollection::Editor));
 }
 
 // 투영(39.5b절): Jittered는 TAA jitter가 든 행렬, NoJitter는 jitter를 뺀 행렬로 clip 좌표를 낸다 —
@@ -270,7 +273,8 @@ TEST(Renderer_SimpleElementTrianglesClipNearPlane) {
 
 // sprite(39.5c2절 RS13c2)는 카메라를 보는 사각형(항등 view 반 크기 0.1 → NDC ±0.1)이고 위(+y)가
 // v0인 UV와 masked 기준을 texcoord에 담는다. 같은 텍스처가 이어지면 run 하나, 바뀌면 새 run이다.
-// null 텍스처·크기 ≤ 0·기준 밖 집합은 거부한다. 선·점 정점의 texcoord는 0이다.
+// null 텍스처·크기 ≤ 0·기준 밖·음수나 유한하지 않은 색 배율 집합은 거부한다. 색 배율은 texcoord w로
+// 가고 색 byte는 그대로다(39.5c3절). 선·점 정점의 texcoord는 0이다.
 TEST(Renderer_SimpleElementSpritesAndRuns) {
     SystemAllocator allocator;
     const render::RenderView view = IdentityView();
@@ -290,6 +294,7 @@ TEST(Renderer_SimpleElementSpritesAndRuns) {
     sprites[1] = sprites[0];
     sprites[2] = sprites[0];
     sprites[2].texture = second;
+    sprites[2].colorScale = 11.0f;
     const RenderSimplePoint points[] = {{Vec3d(0.0, 0.0, 0.5), Red, 2.0f}};
     RenderSimpleElementSet set;
     set.points = points;
@@ -310,18 +315,24 @@ TEST(Renderer_SimpleElementSpritesAndRuns) {
         CHECK(Near(vertex.texcoord[0], right ? 0.75 : 0.25) &&
               Near(vertex.texcoord[1], top ? 0.5 : 1.0) && Near(vertex.texcoord[2], 0.25) &&
               vertex.color == Red);
+        CHECK(vertex.texcoord[3] == 1.0f && world.sprites[index + 12].texcoord[3] == 11.0f &&
+              world.sprites[index + 12].color == Red);
     }
 
     for (const render::SimpleElementVertex& vertex : world.triangles) {
-        CHECK(vertex.texcoord[0] == 0.0f && vertex.texcoord[2] == 0.0f);
+        CHECK(vertex.texcoord[0] == 0.0f && vertex.texcoord[2] == 0.0f &&
+              vertex.texcoord[3] == 0.0f);
     }
 
     CHECK(out.VertexCount() == 24);
 
-    render::RenderSimpleSprite bad[3] = {sprites[0], sprites[0], sprites[0]};
+    render::RenderSimpleSprite bad[5] = {sprites[0], sprites[0], sprites[0], sprites[0],
+                                         sprites[0]};
     bad[0].texture = render::RenderTextureRef{};
     bad[1].sizeY = 0.0f;
     bad[2].maskReference = 1.5f;
+    bad[3].colorScale = -0.5f;
+    platform::MemoryCopy(&bad[4].colorScale, &FloatInfinityBits, sizeof(float));
     for (const render::RenderSimpleSprite& sprite : bad) {
         RenderSimpleElementSet invalid;
         invalid.sprites = Span<const render::RenderSimpleSprite>(&sprite, 1);

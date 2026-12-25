@@ -1,0 +1,53 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Renderer/ForwardLightRecords.h>
+#include <ShaderCore/ShaderParameterTypes.h>
+
+namespace rocks::render {
+
+class RenderLightTable;
+
+// surface cache를 비추는 광원의 자료다(Docs/Design/Renderer 37.5h절 4.3). 배치는 view의 광원
+// 자료(LightGrid.h PackForwardLightData)와 같고, 색에 광원의 간접광 배율을 곱했다. directional의
+// 순서도 view와 같다(구름 그림자 상수가 그 번호를 쓴다).
+struct RadiaLights {
+    explicit RadiaLights(Allocator& allocator) noexcept : local(allocator), data(allocator) {
+    }
+
+    // 담은 local 광원의 행이다.
+    Array<uint32> local;
+    Array<shader::ShaderFloat4> data;
+    // 비추는 광원 수다(directional + local).
+    uint32 count = 0;
+    // 자료의 상한을 넘어 뺀 local 광원 수다.
+    uint32 dropped = 0;
+    ForwardLightRecordDrops records{};
+
+    void Clear() noexcept {
+        local.Clear();
+        data.Clear();
+        count = 0;
+        dropped = 0;
+        records = ForwardLightRecordDrops{};
+    }
+};
+
+// 장면의 광원 가운데 확산광이 있는 것을 모두 모은다. view의 가시성과 거리 fade는 보지 않는다.
+// directional은 cameraLocation의 view가 고른 행이고, maxEntries는 장치의 typed buffer 상한이다.
+// 오류: 할당 실패(out은 빈다).
+//
+// 사용 예:
+//   BuildRadiaLights(scene.Lights(), slots, view.lights.directional.View(), camera, limit, lights);
+ROCKS_RENDERER_API Result<void> BuildRadiaLights(const RenderLightTable& lights,
+                                                 const ForwardLightAtlasSlots& slots,
+                                                 Span<const uint32> directional,
+                                                 const Vec3d& cameraLocation, uint32 maxEntries,
+                                                 RadiaLights& out) noexcept;
+
+} // namespace rocks::render

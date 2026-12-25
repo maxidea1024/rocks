@@ -8,6 +8,8 @@
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
 
+#include "PostPassHelpers.h"
+
 // MSAA resolve·표본 펼치기 pass다(Docs/Design/Renderer 31.4절 RS8a).
 namespace rocks::render {
 
@@ -17,6 +19,7 @@ TraceScopeName MsaaResolveDepthPassName("Renderer.MsaaResolveDepth");
 TraceScopeName MsaaResolveColorPassName("Renderer.MsaaResolveColor");
 TraceScopeName MsaaUnpackPassName("Renderer.MsaaUnpack");
 TraceScopeName DepthToColorCopyPassName("Renderer.DepthToColorCopy");
+TraceScopeName DepthCopyPassName("Renderer.DepthCopy");
 
 // 엔진 MSAA PS 하나의 퍼뮤테이션 둘을 찾는다.
 Result<void> FindMsaaEntries(ShaderSet& shaders, const shader::ShaderTypeName& type,
@@ -48,20 +51,6 @@ Result<uint32> MsaaTextureSlot(ShaderSet& shaders, uint32 entry, StringView name
     return graphics::FindTextureSlot(*layout, name);
 }
 
-graphics::Viewport RectViewport(IntVec2 min, IntVec2 size) noexcept {
-    return graphics::Viewport{static_cast<float>(min.x),
-                              static_cast<float>(min.y),
-                              static_cast<float>(size.x),
-                              static_cast<float>(size.y),
-                              0.0f,
-                              1.0f};
-}
-
-graphics::ScissorRect RectScissor(IntVec2 min, IntVec2 size) noexcept {
-    return graphics::ScissorRect{static_cast<uint32>(min.x), static_cast<uint32>(min.y),
-                                 static_cast<uint32>(size.x), static_cast<uint32>(size.y)};
-}
-
 bool IsResolvableSampleCount(uint32 samples) noexcept {
     return samples == 2 || samples == 4;
 }
@@ -74,6 +63,16 @@ bool IsOpened(const uint32 (&entries)[MsaaShaderSampleCountCount]) noexcept {
     }
 
     return true;
+}
+
+// 색 대상 없이 깊이를 덮어쓰는 상태다(비교 Always).
+void SetDepthOnlyState(GraphicsPipelineRequest& pipeline, graphics::PixelFormat format) noexcept {
+    pipeline.state.colorTargetCount = 0;
+    pipeline.state.colorFormats[0] = graphics::PixelFormat::Unknown;
+    pipeline.state.depthFormat = format;
+    pipeline.state.depthStencil.depthTest = true;
+    pipeline.state.depthStencil.depthWrite = true;
+    pipeline.state.depthStencil.depthCompare = graphics::CompareFunction::Always;
 }
 
 Result<void> AddDepthResolvePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
@@ -90,15 +89,13 @@ Result<void> AddDepthResolvePass(RenderGraph& graph, PipelineCache& cache, Shade
 
     // 깊이 비교 Always·쓰기(UE ResolveSceneDepth). 스텐실은 대상 clear 0이 그대로 남는다.
     GraphicsPipelineRequest pipeline = request.Value();
-    pipeline.state.colorTargetCount = velocity ? 1u : 0u;
-    if (!velocity) {
-        pipeline.state.colorFormats[0] = graphics::PixelFormat::Unknown;
+    const graphics::PixelFormat velocityFormat = pipeline.state.colorFormats[0];
+    SetDepthOnlyState(pipeline, inputs.depthFormat);
+    if (velocity) {
+        pipeline.state.colorTargetCount = 1;
+        pipeline.state.colorFormats[0] = velocityFormat;
     }
 
-    pipeline.state.depthFormat = inputs.depthFormat;
-    pipeline.state.depthStencil.depthTest = true;
-    pipeline.state.depthStencil.depthWrite = true;
-    pipeline.state.depthStencil.depthCompare = graphics::CompareFunction::Always;
     auto depthSlot = MsaaTextureSlot(shaders, pixel, MsaaResolveDepthName);
     auto velocitySlot = velocity ? MsaaTextureSlot(shaders, pixel, MsaaResolveVelocityName)
                                  : Result<uint32>::Success(0u);
@@ -124,8 +121,10 @@ Result<void> AddDepthResolvePass(RenderGraph& graph, PipelineCache& cache, Shade
         accesses.ColorTarget(color);
     }
 
-    const graphics::Viewport viewport = RectViewport(inputs.viewRectMin, inputs.renderSize);
-    const graphics::ScissorRect scissor = RectScissor(inputs.viewRectMin, inputs.renderSize);
+    const graphics::Viewport viewport =
+        post_pass::RectViewport(inputs.viewRectMin, inputs.renderSize);
+    const graphics::ScissorRect scissor =
+        post_pass::RectScissor(inputs.viewRectMin, inputs.renderSize);
     const GraphTexture depthSource = inputs.depthSource;
     const GraphTexture velocitySource = inputs.velocitySource;
     const uint32 depthTexture = depthSlot.Value();
@@ -169,8 +168,10 @@ Result<void> AddColorResolvePass(RenderGraph& graph, PipelineCache& cache, Shade
     color.load = GraphLoadAction::Clear;
     color.clear = inputs.colorClear;
     accesses.ColorTarget(color);
-    const graphics::Viewport viewport = RectViewport(inputs.viewRectMin, inputs.renderSize);
-    const graphics::ScissorRect scissor = RectScissor(inputs.viewRectMin, inputs.renderSize);
+    const graphics::Viewport viewport =
+        post_pass::RectViewport(inputs.viewRectMin, inputs.renderSize);
+    const graphics::ScissorRect scissor =
+        post_pass::RectScissor(inputs.viewRectMin, inputs.renderSize);
     const GraphTexture source = inputs.colorSource;
     const uint32 texture = slot.Value();
     auto added = graph.AddFullscreenPass(
@@ -185,6 +186,31 @@ Result<void> AddColorResolvePass(RenderGraph& graph, PipelineCache& cache, Shade
 }
 
 } // namespace
+
+Result<void> OpenDepthCopies(ShaderSet& shaders, MsaaResolveShaders& out) noexcept {
+    const auto open = [&shaders](const shader::ShaderTypeName& type,
+                                 uint32& entry) noexcept -> Result<void> {
+        auto found = shaders.FindEntry(type.hash, shader::NoVertexInputType);
+        if (!found) {
+            Log::Error(LogRenderer,
+                       "Renderer depth copy needs {Type} in the engine shader set (recook the "
+                       "engine shaders): {Error}",
+                       type.name, ErrorCodeName(found.Error()));
+            return Result<void>::Failure(found.Error());
+        }
+
+        entry = found.Value();
+        return Result<void>::Success();
+    };
+
+    auto color = open(CopyDepthToColorPixelType, out.copyDepthToColorPixel);
+    auto depth = open(CopyDepthPixelType, out.copyDepthPixel);
+    if (!color) {
+        return color;
+    }
+
+    return depth;
+}
 
 Result<void> OpenMsaaResolve(ShaderSet& shaders, MsaaResolveShaders& out) noexcept {
     MsaaResolveShaders opened;
@@ -214,16 +240,9 @@ Result<void> OpenMsaaResolve(ShaderSet& shaders, MsaaResolveShaders& out) noexce
         return found;
     }
 
-    auto copyDepth = shaders.FindEntry(CopyDepthToColorPixelType.hash, shader::NoVertexInputType);
-    if (!copyDepth) {
-        Log::Error(LogRenderer,
-                   "Renderer depth copy needs CopyDepthToColorPixel in the engine shader set "
-                   "(recook the engine shaders): {Error}",
-                   ErrorCodeName(copyDepth.Error()));
-        return Result<void>::Failure(copyDepth.Error());
+    if (auto found = OpenDepthCopies(shaders, opened); !found) {
+        return found;
     }
-
-    opened.copyDepthToColorPixel = copyDepth.Value();
 
     out = opened;
     return Result<void>::Success();
@@ -396,6 +415,65 @@ Result<GraphTexture> AddDepthToColorCopyPass(RenderGraph& graph, PipelineCache& 
     const uint32 texture = slot.Value();
     auto added = graph.AddFullscreenPass(
         DepthToColorCopyPassName, GraphPassFlags::None, accesses, cache, request.Value(),
+        [=](GraphPassContext& pass) noexcept {
+            pass.Commands().SetTexture(graphics::ShaderStage::Pixel, texture, pass.Texture(source));
+        });
+    if (!added) {
+        return Result<GraphTexture>::Failure(added.Error());
+    }
+
+    return target;
+}
+
+Result<GraphTexture> AddDepthCopyPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                      const MsaaResolveShaders& opened, GraphTexture source,
+                                      const graphics::TextureDesc& desc,
+                                      const char* name) noexcept {
+    const char* problem = nullptr;
+    if (desc.width == 0 || desc.height == 0) {
+        problem = "the target size is empty";
+    } else if (source.IsNull()) {
+        problem = "the source texture is missing";
+    } else if (opened.copyDepthPixel == NoShaderSetEntry) {
+        problem = "the depth copy shader is not opened";
+    }
+
+    if (problem != nullptr) {
+        Log::Error(LogRenderer, "Renderer depth copy pass rejected: {Problem}",
+                   StringView(problem));
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto request =
+        FullscreenPipelineRequest(shaders, opened.copyDepthPixel, graphics::PixelFormat::R32Float);
+    if (!request) {
+        return Result<GraphTexture>::Failure(request.Error());
+    }
+
+    GraphicsPipelineRequest pipeline = request.Value();
+    SetDepthOnlyState(pipeline, desc.format);
+    auto slot = MsaaTextureSlot(shaders, opened.copyDepthPixel, CopyDepthSourceName);
+    if (!slot) {
+        Log::Error(LogRenderer, "Renderer depth copy shader has no {Texture} texture",
+                   StringView(CopyDepthSourceName));
+        return Result<GraphTexture>::Failure(slot.Error());
+    }
+
+    auto target = graph.CreateTexture(desc, name);
+    if (!target) {
+        return target;
+    }
+
+    GraphPassAccesses accesses(graph);
+    accesses.Texture(source, graphics::ResourceAccess::SrvGraphics);
+    GraphDepthTarget depth;
+    depth.texture = target.Value();
+    depth.depthLoad = GraphLoadAction::Clear;
+    depth.stencilLoad = GraphLoadAction::Clear;
+    accesses.DepthTarget(depth);
+    const uint32 texture = slot.Value();
+    auto added = graph.AddFullscreenPass(
+        DepthCopyPassName, GraphPassFlags::None, accesses, cache, pipeline,
         [=](GraphPassContext& pass) noexcept {
             pass.Commands().SetTexture(graphics::ShaderStage::Pixel, texture, pass.Texture(source));
         });
