@@ -1,6 +1,7 @@
 #include "AbilityList.h"
 #include "AbilityListScopes.h"
 #include "AbilitySystemState.h"
+#include "AbilityTrace.h"
 #include "AttributeSolver.h"
 
 #include <Abilities/AbilitiesLog.h>
@@ -332,6 +333,11 @@ Result<AbilityActivation> AbilityList::Start(const SharedPtr<AbilityGrant>& gran
     if (nesting.IsTooDeep()) {
         // 알리지 않는다. 실패를 듣고 또 시작시키는 감시자가 고리라면 알림이 고리를 잇는다.
         ReportGrant(*grant, "abilities and effects start each other too deep");
+        TraceAbility(owner_,
+                     {.kind = AbilityEventKind::Failed,
+                      .cause = request.cause,
+                      .failure = AbilityFailure::Rejected},
+                     *grant);
         return Activated::Success(
             {.outcome = AbilityActivationOutcome::Refused, .failure = AbilityFailure::Rejected});
     }

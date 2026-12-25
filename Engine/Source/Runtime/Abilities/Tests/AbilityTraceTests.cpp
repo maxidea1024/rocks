@@ -1,15 +1,27 @@
+#include "../Private/AbilityWorldState.h"
 #include "AbilityListTestSupport.h"
+#include "AbilitySaveTestSupport.h"
 
 #include <Abilities/AbilityEffectApplied.h>
 #include <Abilities/AbilityEffectEvent.h>
 #include <Abilities/AbilityEffectSpec.h>
 #include <Abilities/AbilityTraceTypes.h>
+#include <Abilities/AbilityTrigger.h>
+#include <Abilities/CallerMagnitude.generated.h>
+#include <Abilities/CallerMagnitude.h>
+#include <Abilities/EffectAbilityGrant.generated.h>
+#include <Abilities/EffectAbilityGrant.h>
+#include <Abilities/EffectAdditional.generated.h>
+#include <Abilities/EffectAdditional.h>
 #include <Abilities/EffectAssetTags.generated.h>
 #include <Abilities/EffectAssetTags.h>
+#include <Abilities/EffectGrantAbilities.generated.h>
+#include <Abilities/EffectGrantAbilities.h>
 #include <Abilities/EffectImmunity.generated.h>
 #include <Abilities/EffectImmunity.h>
 #include <Abilities/EffectTagConditions.generated.h>
 #include <Abilities/EffectTagConditions.h>
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Memory.h>
@@ -27,6 +39,8 @@ namespace ability_trace_tests_file {
 namespace {
 
 using ability_test::AbilityListScene;
+using ability_test::AbilityLogs;
+using ability_test::SaveScene;
 
 constexpr StringView ChannelName = "abilities";
 constexpr usize TextBytes = 4096;
@@ -228,6 +242,84 @@ TEST(AbilityTrace_WritesAnEffectOfAnotherOnce) {
     CHECK(TraceText(run, scene.world.system).Is(scene.expected.View()));
 }
 
+// 주기의 실행마다 하나씩 남는다. 붙으면서 한 실행은 그 효과의 Applied보다 먼저다.
+TEST(AbilityTrace_WritesEveryPeriod) {
+    TraceScene scene;
+    const ObjectHandle poison = scene.assets.Effect();
+    (void)scene.assets.Modifier(poison, "health", AttributeOp::Add,
+                                scene.assets.Leveled(poison, -1.0f));
+    scene.assets.SetDuration(poison, 2.5f);
+    scene.assets.Edit(poison).period.value = 1.0f;
+    TraceRun run;
+    CHECK(!scene.Apply(poison).effect.IsNull());
+    REQUIRE(scene.world.Frame(3.0));
+    scene.Effect("1 L1 x1", "Executed", "", poison);
+    scene.Effect("1 L1 x1", "Applied", "", poison);
+    scene.Effect("1 L1 x1", "Executed", "", poison);
+    scene.Effect("1 L1 x1", "Executed", "", poison);
+    scene.Effect("1 L1 x1", "Removed", "Expired", poison);
+    CHECK(TraceText(run, scene.world.system).Is(scene.expected.View()));
+}
+
+TEST(AbilityTrace_WritesInhibitionAndARenewedDuration) {
+    TraceScene scene;
+    const ObjectHandle needy = scene.Endless();
+    scene.assets.AddTag(scene.assets.AddRule<EffectTagConditions>(needy).ongoing.required, "Team");
+    const ObjectHandle lasting = scene.assets.Effect();
+    scene.assets.SetDuration(lasting, 1.0f);
+    scene.assets.Edit(lasting).stacking = EffectStacking::ByTarget;
+    scene.assets.Edit(lasting).stackExpiration = EffectStackExpiration::Refresh;
+    TraceRun run;
+    CHECK(!scene.Apply(needy).effect.IsNull());
+    scene.AddOwned("Team");
+    CHECK(!scene.Apply(lasting).effect.IsNull());
+    REQUIRE(scene.world.Frame(1.5));
+    scene.Effect("1 L1 x1 inhibited", "Applied", "", needy);
+    scene.Effect("1 L1 x1", "InhibitionChanged", "", needy);
+    scene.Effect("2 L1 x1", "Applied", "", lasting);
+    scene.Effect("2 L1 x1", "TimeChanged", "", lasting);
+    scene.Effect("2 L1 x1", "DurationEnded", "", lasting);
+    CHECK(TraceText(run, scene.world.system).Is(scene.expected.View()));
+}
+
+// 효과가 준 능력과 이어서 건 효과는 그 효과의 기록보다 먼저 남는다.
+TEST(AbilityTrace_PutsWhatAnEffectBringsBeforeIt) {
+    TraceScene scene;
+    const ObjectHandle parent = scene.Endless();
+    const ObjectHandle child = scene.Endless();
+    const ObjectHandle definition = scene.Definition();
+    EffectGrantAbilities& grants = scene.assets.AddRule<EffectGrantAbilities>(parent);
+    const ObjectHandle grant = scene.assets.Sub<EffectAbilityGrant>(grants.Handle());
+    scene.assets.Link<EffectAbilityGrant>(
+        grant, scene.assets.Get<EffectAbilityGrant>(grant).ability, definition);
+    scene.assets.Append<EffectGrantAbilities>(grants.Handle(), grants.grants, grant);
+    scene.assets.AddLink(scene.assets.AddRule<EffectAdditional>(parent), child).endWithOwner = true;
+    TraceRun run;
+    const AbilityEffectApplied applied = scene.Apply(parent);
+    REQUIRE(scene.Abilities().RemoveEffect(applied.effect));
+    scene.Ability(1, "Granted", "", "", definition);
+    scene.Effect("2 L1 x1", "Applied", "", child);
+    scene.Effect("1 L1 x1", "Applied", "", parent);
+    scene.Ability(1, "Removed", "", "", definition);
+    scene.Effect("2 L1 x1", "Removed", "Removed", child);
+    scene.Effect("1 L1 x1", "Removed", "Removed", parent);
+    CHECK(TraceText(run, scene.world.system).Is(scene.expected.View()));
+}
+
+TEST(AbilityTrace_WritesARestoredEffect) {
+    SaveScene scene;
+    const ObjectHandle buff = scene.Buff("maxHealth", 25.0f);
+    scene.Start();
+    (void)scene.Attach(scene.owner, buff);
+    const AbilitySaveState state = scene.Save(scene.owner);
+    const ObjectHandle other = scene.Fresh();
+    TraceRun run;
+    CHECK(scene.Restore(other, state).IsClean());
+    const TraceText text(run, scene.world.system);
+    CHECK(text.count == 1 &&
+          text.lines.View().StartsWith("Effect 1 L1 x1 event=Restored detail= "));
+}
+
 TEST(AbilityTrace_TellsWhyAnEffectWasRefused) {
     TraceScene scene;
     const ObjectHandle picky = scene.assets.Effect();
@@ -247,6 +339,83 @@ TEST(AbilityTrace_TellsWhyAnEffectWasRefused) {
     CHECK(scene.Apply(fire).refusal == AbilityEffectRefusal::Immune);
     scene.Effect("0 L1 x1", "Refused", "Rule", picky);
     scene.Effect("1 L1 x1", "Refused", "Immune", fire);
+    CHECK(TraceText(run, scene.world.system).Is(scene.expected.View()));
+}
+
+// 걸려던 수를 적는다. 이미 쌓인 것과 더한 수가 아니다.
+TEST(AbilityTrace_CountsOnlyTheRefusedStacks) {
+    TraceScene scene;
+    AbilityLogs logs;
+    const ObjectHandle burn = scene.Endless();
+    AbilityEffect& data = scene.assets.Edit(burn);
+    data.stacking = EffectStacking::ByTarget;
+    data.stackLimit = 5;
+    const ObjectHandle magnitude = scene.assets.Sub<CallerMagnitude>(burn);
+    scene.assets.Get<CallerMagnitude>(magnitude).name = scene.assets.Text("Amount");
+    (void)scene.assets.Modifier(burn, "mana", AttributeOp::Add, magnitude);
+    TraceRun run;
+    for (const bool hasAmount : {true, true, false}) {
+        auto spec = scene.Abilities().MakeEffectSpec(scene.assets.Built(burn),
+                                                     AbilityTemplateSet::Root, 1.0f);
+        REQUIRE(spec);
+        if (hasAmount) {
+            REQUIRE(spec.Value().SetCallerValue(scene.assets.Text("Amount"), -1.0f));
+        }
+
+        const auto applied = scene.Abilities().ApplyEffect(spec.Value());
+        REQUIRE(applied);
+        CHECK((applied.Value().refusal == AbilityEffectRefusal::InvalidMagnitude) == !hasAmount);
+    }
+
+    CHECK(logs.Took(1));
+    scene.Effect("1 L1 x1", "Applied", "", burn);
+    scene.Effect("1 L1 x2", "StacksChanged", "", burn);
+    scene.Effect("1 L1 x2", "Applied", "", burn);
+    scene.Effect("0 L1 x1", "Refused", "InvalidMagnitude", burn);
+    CHECK(TraceText(run, scene.world.system).Is(scene.expected.View()));
+}
+
+TEST(AbilityTrace_WritesWhatStartedAnAbility) {
+    TraceScene scene;
+    const ObjectHandle passive = scene.Definition();
+    scene.Edit(passive).passive = true;
+    const ObjectHandle stunned = scene.Definition();
+    AbilityTrigger trigger;
+    trigger.kind = AbilityTriggerKind::TagAdded;
+    trigger.tag = scene.assets.Tag("State.Stunned");
+    REQUIRE(scene.Edit(stunned).triggers.TryPushBack(trigger));
+    TraceRun run;
+    (void)scene.Give(passive);
+    (void)scene.Give(stunned);
+    scene.AddOwned("State.Stunned");
+    scene.Ability(1, "Granted", "", "", passive);
+    scene.Ability(1, "Activated", "", "Passive", passive);
+    scene.Ability(2, "Granted", "", "", stunned);
+    scene.Ability(2, "Activated", "", "TagAdded", stunned);
+    CHECK(TraceText(run, scene.world.system).Is(scene.expected.View()));
+}
+
+// 너무 깊어 거절한 시작은 알리지 않지만 남긴다.
+TEST(AbilityTrace_WritesAStartThatWasTooDeep) {
+    TraceScene scene;
+    AbilityLogs logs;
+    const ObjectHandle definition = scene.Definition();
+    const AbilityHandle ability = scene.Give(definition);
+    AbilitySystemComponent& abilities = scene.Abilities();
+    REQUIRE(abilities.SetActivationInhibited(true));
+    const AbilityWatchHandle watch = scene.Watch([&](const AbilityEvent& event) noexcept {
+        if (event.kind == AbilityEventKind::Failed) {
+            (void)abilities.TryActivate(ability);
+        }
+    });
+    TraceRun run;
+    CHECK(scene.Refused(ability, AbilityFailure::Inhibited));
+    CHECK(logs.Took(1, 0, "start each other too deep"));
+    for (uint32 depth = 0; depth < detail::AbilityWorldState::MaxDepth; ++depth) {
+        scene.Ability(1, "Failed", "Inhibited", "Code", definition);
+    }
+
+    scene.Ability(1, "Failed", "Rejected", "Code", definition);
     CHECK(TraceText(run, scene.world.system).Is(scene.expected.View()));
 }
 

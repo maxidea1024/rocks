@@ -95,7 +95,7 @@ Fireball (ability 3) can't start: Cooldown
 
 - `actor`는 `list`가 적은 이름이다. `Hero#12`, `#12`, 클래스 이름 `Hero` 가운데 하나를 쓴다. 대소문자는 가리지 않고 네임스페이스는 빼도 된다. 능력 체계가 있는 Actor 여럿에 맞으면 그 목록을 적고 아무 일도 하지 않는다.
 - `ability`와 `effect`는 `dump`가 적은 번호이거나 이름이다. 이름은 경로 전체나 마지막 조각(`Dash`)이다. 대소문자를 가리지 않고, 이름의 일부여도 하나에만 맞으면 된다. 여럿에 맞으면 번호와 함께 목록을 적는다. 수만 쓰면 번호나 온 이름으로만 찾는다. 이미 사라진 번호를 쓴 명령이 이름에 그 수가 든 다른 것을 고르면 안 된다.
-- `asset`은 에셋 경로나 에셋 id다. 예: `game.abilities.give /Game/Abilities/Dash`. `level`은 없으면 1이다. 효과는 읽은 뒤 World의 Tick에서 걸므로 결과는 로그(`LogAbilities`)로도 남긴다. 그래서 효과를 들은 게임이 맵을 바꿔도 지금의 World는 그 프레임이 끝난 뒤에 닫힌다. 읽는 가운데 맵이 바뀌거나 Actor가 사라지면 걸지 않고 알린다.
+- `asset`은 에셋 경로나 에셋 id다. 예: `game.abilities.give /Game/Abilities/Dash`. `level`은 없으면 1이다. 이미 읽은 효과는 바로 걸고 결과를 콘솔에 적는다. 읽어야 하면 다 읽은 뒤 World의 Tick에서 걸고 결과를 로그(`LogAbilities`)에 남긴다. 엔진은 콘솔 명령도 프레임 안에서 돌리므로, 어느 쪽이든 효과를 들은 게임이 맵을 바꾸면 지금의 World는 그 프레임이 끝난 뒤에 닫힌다. 읽는 가운데 맵이 바뀌거나 Actor가 사라지면 걸지 않고 알린다.
 - `attribute`는 `HealthSet.health`처럼 묶음과 필드의 이름이다. 필드 이름만 써도 된다. 이름의 일부만 같은 것은 필드 이름이 같은 것이 없을 때만 본다. 값을 바꾼 뒤에는 묶음이 자른 결과를 적는다.
 - 치트는 출시 빌드에 등록되지 않는다. 게임 규칙을 정하는 쪽이 아니면 서버에서 하라고 알린다. UE처럼 서버로 보내는 것은 AB9에서 본다.
 - 두 CVar를 켜면 비용(대기)의 검사와 지불을 모두 건너뛴다. 비용에는 `CanPayExtraCost`와 `PayExtraCost`도 든다. `why`는 무시한다고 적는다. UE는 따로 부르는 `CommitAbilityCost`에서는 내지 않고 함께 부르는 `CommitAbility`에서는 낸다. Rocks는 언제나 내지 않는다(ABD18).
@@ -103,7 +103,7 @@ Fireball (ability 3) can't start: Cooldown
 
 ### 11.1.3 추적(AB10c)
 
-효과와 능력에 일어난 일을 trace 채널 `abilities`에 남긴다. 처음에는 꺼져 있고, 꺼져 있으면 분기 하나다. `--trace=abilities`나 `trace.enable abilities`로 켠다. 모듈 `Abilities`가 시작할 때 실행 중인 세션에 올린다.
+효과와 능력에 일어난 일을 trace 채널 `abilities`에 남긴다. 처음에는 꺼져 있고, 꺼져 있으면 분기 하나다. `--trace=abilities`나 `trace.enable abilities`로 켠다. 모듈 `Abilities`가 시작할 때 실행 중인 세션에 올린다. 명령줄은 그보다 먼저 읽히지만, 세션이 이름을 기억했다가 채널이 올라올 때 켠다([trace](../TraceSystem.ko.md) 5절).
 
 | 형 | 남기는 일(`event`) | 까닭(`detail`) |
 |---|---|---|
@@ -112,9 +112,10 @@ Fireball (ability 3) can't start: Cooldown
 
 - 함께 남기는 것: 프로세스 시각(`tick`)과 게임 시각, 컴포넌트, 효과나 능력의 번호(`dump`가 적는 것), 레벨, Actor와 에셋의 이름. 효과면 쌓인 수, 억제, 건 Actor도 있다. 능력의 `Activated`와 `Failed`면 시작시킨 것(`cause`)도 있다.
 - 일과 까닭은 수가 아니라 이름으로 남긴다. 스키마만으로 읽히고, enum의 차례가 바뀌어도 옛 기록이 틀리지 않는다. 이름은 256바이트에서 자른다.
-- 효과 하나의 적용은 기록 하나다. 원본에게도 가는 알림(`AppliedToTarget`, `ExecutedOnTarget`)은 대상의 것과 같은 일이라 남기지 않는다.
-- 면역이 막은 적용은 `Refused`와 `Immune`이고, 번호는 막은 효과의 것이다. 나머지 거절에는 번호가 없다.
-- 기록은 알림보다 먼저 남긴다. 알림을 들은 코드가 다른 효과를 걸어도 일어난 순서대로 남는다. 거절만 적용을 마친 뒤에 남는다.
+- 기록 하나는 알림 하나다. 그래서 한 번의 적용에 여럿이 남기도 한다. 즉시 효과는 `Executed`와 `Applied`, 이미 붙은 효과에 쌓은 것은 `StacksChanged`(기간을 다시 세면 `TimeChanged`도)와 `Applied`다. 원본에게도 가는 알림(`AppliedToTarget`, `ExecutedOnTarget`)은 대상의 것과 같은 일이라 남기지 않는다.
+- 면역이 막은 적용은 `Refused`와 `Immune`이고, 번호는 막은 효과의 것이다. 나머지 거절에는 번호가 없다. 거절의 쌓인 수는 걸려던 수다.
+- 기록은 그 알림을 보내기 바로 전에 남긴다. 알림을 들은 코드가 건 효과는 그 뒤에 남는다. 알림은 일을 마친 뒤에 가므로, 효과가 스스로 일으킨 일은 그 효과의 기록보다 먼저 남는다. 효과가 준 능력의 `Granted`와 이어서 건 효과의 `Applied`는 그 효과의 `Applied`보다 앞이고, 함께 떼는 것의 `Removed`도 그 효과의 `Removed`보다 앞이다. 붙는 가운데 지워진 효과에는 `Applied` 없이 `Removed`만 남는다.
+- 서로를 끝없이 시작시켜 거절한 능력(`Rejected`)은 알리지 않지만 기록은 남긴다. 메모리가 모자란 것처럼 오류로 끝난 적용과 시작은 거절이 아니므로 남지 않는다. 그 까닭은 부른 쪽이 받는 오류와 로그에 있다.
 - `CanActivate`와 `ExplainActivation`이 물은 것은 남기지 않는다. 시작하려다 실패한 것만 남긴다.
 
 ## 11.2 Game Feature action

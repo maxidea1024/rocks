@@ -278,15 +278,17 @@ Applied ActiveEffectList::ApplyOwned(const SharedPtr<EffectSpecState>& spec) noe
                    "Ability Effect ({Asset}) is refused: effects apply each other more than "
                    "{Limit} levels deep",
                    spec->Effect().name, AbilityWorldState::MaxDepth);
-        TraceRefusedEffect(owner_, *spec, AbilityEffectRefusal::TooDeep);
+        TraceRefusedEffect(owner_, *spec, spec->stackCount, AbilityEffectRefusal::TooDeep);
         return Refuse(AbilityEffectRefusal::TooDeep);
     }
 
+    // 붙이는 동안 spec의 수는 이미 쌓인 것과 더한 수가 된다.
+    const uint32 stacks = spec->stackCount;
     ++world_->depth;
     auto applied = ApplyChecked(spec);
     --world_->depth;
     if (applied && applied.Value().refusal != AbilityEffectRefusal::None) {
-        TraceRefusedEffect(owner_, *spec, applied.Value().refusal);
+        TraceRefusedEffect(owner_, *spec, stacks, applied.Value().refusal);
     }
 
     return applied;

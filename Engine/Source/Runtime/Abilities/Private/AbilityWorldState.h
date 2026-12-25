@@ -50,7 +50,8 @@ struct AbilityWorldState {
     // 받는 곳이 없다고 이미 알렸다.
     bool reportedNoCueSink = false;
 
-    // 읽기를 기다리는 효과가 있는 콘솔이다(11.1.2절). 없으면 null이다.
+    // 읽기를 기다리는 효과를 넣은 콘솔이다(11.1.2절). 다 건 뒤에도 World를 놓을 때까지 남는다.
+    // 넣은 적이 없으면 null이다.
     AbilityConsole* console = nullptr;
 
     // --- Sparks 능력(9.1절) ---

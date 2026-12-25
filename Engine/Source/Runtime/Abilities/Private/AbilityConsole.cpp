@@ -219,8 +219,8 @@ Optional<AssetId> AbilityConsole::FindAsset(StringView asset, TypeId type, Strin
     }
 
     auto id = manager->FindByPath(asset);
-    if (!id && id.Error() == ErrorCode::NotFound) {
-        // 경로를 모르는 에셋은 id로 적힌다.
+    if (!id && (id.Error() == ErrorCode::NotFound || id.Error() == ErrorCode::InvalidArgument)) {
+        // 경로를 모르는 에셋은 id로 적힌다. id는 경로의 문법이 아니다.
         const auto parsed = AssetId::TryParse(asset);
         id = parsed ? Result<AssetId>::Success(parsed.Value())
                     : Result<AssetId>::Failure(ErrorCode::NotFound);

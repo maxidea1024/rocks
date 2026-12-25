@@ -10,7 +10,8 @@ class TraceSession;
 //
 // Abilities.Effect는 효과의 알림과 거절이고, Abilities.Ability는 능력의 알림이다. 어떤 일인지,
 // 까닭, 누구의 것인지는 모두 읽을 수 있는 글이다. 채널은 꺼진 채로 올라간다. `--trace=abilities`나
-// 콘솔의 `trace.enable abilities`로 켠다.
+// 콘솔의 `trace.enable abilities`로 켠다. 명령줄은 이 모듈이 시작하기 전에 읽히지만, 세션이
+// 기억했다가 채널이 올라올 때 켠다.
 //
 // Abilities 모듈이 시작할 때 실행 중인 세션에 올리므로 게임은 부를 일이 없다. 스스로 만든
 // 세션(시험, 도구)에 올릴 때 쓴다. 한 프로세스에서 한 세션에만 올릴 수 있다.

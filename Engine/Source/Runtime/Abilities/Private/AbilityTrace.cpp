@@ -295,7 +295,7 @@ void TraceEffect(const AbilitySystemState& owner, const AbilityEffectEvent& even
                 event.context, event.data);
 }
 
-void TraceRefusedEffect(const AbilitySystemState& owner, const EffectSpecState& spec,
+void TraceRefusedEffect(const AbilitySystemState& owner, const EffectSpecState& spec, uint32 stacks,
                         AbilityEffectRefusal refusal) noexcept {
     if (!AbilityTraceChannel.IsEnabled() || refusal == AbilityEffectRefusal::Immune) {
         return;
@@ -305,7 +305,7 @@ void TraceRefusedEffect(const AbilitySystemState& owner, const EffectSpecState& 
                 {.event = "Refused",
                  .detail = AbilityEffectRefusalName(refusal),
                  .level = spec.level,
-                 .stacks = spec.stackCount},
+                 .stacks = stacks},
                 spec.context, spec.Effect());
 }
 
