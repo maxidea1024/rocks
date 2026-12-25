@@ -10,7 +10,10 @@
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Meta/GeneratedType.h>
+#include <NodeGraph/NodePropertyWriter.h>
 #include <Platform/Fatal.h>
 #include <TestSupport/Test.h>
 
@@ -80,7 +83,8 @@ struct GraphTestEnv {
 
 // 프로그램의 표를 차례로 채운다.
 struct TableBuilder {
-    explicit TableBuilder(Allocator& allocator) noexcept : tables(allocator) {
+    explicit TableBuilder(Allocator& allocator) noexcept
+        : memory(allocator), tables(allocator) {
     }
 
     uint32 NodeType(StringView key, uint32 version = 1) noexcept {
@@ -152,6 +156,39 @@ struct TableBuilder {
         return static_cast<uint32>(tables.poses.Size() - 1);
     }
 
+    // write가 채운 속성 struct 하나의 Record다.
+    template <typename T, typename Write>
+    Array<uint8> Record(Write write) noexcept {
+        nodegraph::NodePropertyWriter writer(memory, GeneratedType<T>::Schema());
+        CHECK(write(writer));
+        auto bytes = writer.Finish();
+        if (!bytes) {
+            platform::Fatal("Animation graph test properties were not written");
+        }
+
+        return Move(bytes.Value());
+    }
+
+    // 마지막에 더한 pose 노드의 속성이다.
+    template <typename T, typename Write>
+    void Properties(Write write) noexcept {
+        tables.poses.Last().properties = Append(Record<T>(write));
+    }
+
+    // 마지막에 더한 값 노드의 속성이다.
+    template <typename T, typename Write>
+    void CommandProperties(Write write) noexcept {
+        tables.commands.Last().properties = Append(Record<T>(write));
+    }
+
+    AnimationProgramRange Append(const Array<uint8>& record) noexcept {
+        const AnimationProgramRange range{static_cast<uint32>(tables.properties.Size()),
+                                          static_cast<uint32>(record.Size())};
+        CHECK(tables.properties.TryAppend(record.View()));
+        return range;
+    }
+
+    Allocator& memory;
     AnimationProgramTables tables;
 };
 

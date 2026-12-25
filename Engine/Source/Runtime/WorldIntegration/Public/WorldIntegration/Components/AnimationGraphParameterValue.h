@@ -16,7 +16,7 @@ namespace rocks {
 //   speed.name = speedName;                       // "Speed"
 //   speed.type = AnimationValueType::Float;
 //   speed.value.x = 320.0f;
-//   if (auto set = mesh.SetInitialAnimationParameters(speed); !set) { return set; }
+//   if (auto set = mesh.SetInitialAnimationParameters({&speed, 1}); !set) { return set; }
 ROCKS_STRUCT()
 struct AnimationGraphParameterValue {
     ROCKS_GENERATED_BODY()

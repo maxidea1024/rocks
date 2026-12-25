@@ -345,8 +345,13 @@ void SkeletalMeshComponent::StartAnimationGraph() noexcept {
         animationCompositions_->OnAnimationGraphChanged(*this);
     }
 
+    // 관성 요청이 기다리면 앞 pose를 남긴다. 지금 평가하면 새 재생이 덮은 pose가 기억되어 다음
+    // 갱신이 시작하는 관성에 이을 차이가 없다.
+    const bool waitsForInertia =
+        animationCompositions_ && !animationCompositions_->InertialRequests().IsEmpty();
     // UE InitAnim: 바로 진행 0으로 평가한다. useRefPoseOnInitAnim이면 다음 Tick부터 평가한다.
-    if (!useRefPoseOnInitAnim_ && !noSkeletonUpdate_ && LeaderPoseComponent().IsNull()) {
+    if (!useRefPoseOnInitAnim_ && !noSkeletonUpdate_ && !waitsForInertia &&
+        LeaderPoseComponent().IsNull()) {
         EvaluateAnimationPose();
     }
 }

@@ -115,36 +115,20 @@ struct PlayScene {
         Set(parameter, Slot::FromFloat(value));
     }
 
-    // write가 채운 속성 struct 하나의 Record다.
+    // TableBuilder의 것과 같다.
     template <typename T, typename Write>
     Array<uint8> Record(Write write) noexcept {
-        NodePropertyWriter writer(Memory(), GeneratedType<T>::Schema());
-        CHECK(write(writer));
-        auto bytes = writer.Finish();
-        if (!bytes) {
-            platform::Fatal("Animation graph test properties were not written");
-        }
-
-        return Move(bytes.Value());
+        return t.Record<T>(write);
     }
 
-    AnimationProgramRange Append(const Array<uint8>& record) noexcept {
-        const AnimationProgramRange range{static_cast<uint32>(t.tables.properties.Size()),
-                                          static_cast<uint32>(record.Size())};
-        CHECK(t.tables.properties.TryAppend(record.View()));
-        return range;
-    }
-
-    // 마지막에 더한 pose 노드의 속성이다.
     template <typename T, typename Write>
     void Properties(Write write) noexcept {
-        t.tables.poses.Last().properties = Append(Record<T>(write));
+        t.Properties<T>(write);
     }
 
-    // 마지막에 더한 값 노드의 속성이다.
     template <typename T, typename Write>
     void CommandProperties(Write write) noexcept {
-        t.tables.commands.Last().properties = Append(Record<T>(write));
+        t.CommandProperties<T>(write);
     }
 
     uint32 PlayClip(uint32 clip, AnimationValueRef rate, AnimationValueRef start,

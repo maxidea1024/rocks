@@ -7,6 +7,12 @@
 #include <Animation/Blend/AnimationBlend.h>
 #include <Animation/ClipSource.h>
 #include <Animation/Composition/AnimationCompositionSegment.generated.h>
+#include <AnimationGraph/AnimationGraph.generated.h>
+#include <AnimationGraph/AnimationGraph.h>
+#include <AnimationGraph/AnimationProgramFormat.h>
+#include <AnimationGraph/Nodes/AnimationClipNodeProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationClipNodeProperties.h>
+#include <AnimationGraph/Tests/AnimationGraphTestScene.h>
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
@@ -69,6 +75,11 @@ inline constexpr uint64 ReversedClip = 88;
 inline constexpr uint64 Locomotion = 89;
 inline constexpr uint64 Unmatched = 90;
 inline constexpr uint64 EmptyBlend = 91;
+// 애니메이션 그래프다. HeroGraph는 HeroClip, ForeignGraph는 스켈레톤이 다른 OtherClip을 재생한다.
+// EmptyGraph는 컴파일하지 않아 읽을 수 없다.
+inline constexpr uint64 HeroGraph = 92;
+inline constexpr uint64 ForeignGraph = 93;
+inline constexpr uint64 EmptyGraph = 94;
 // 항목을 채우는 컴포지션이다.
 inline constexpr uint64 FirstFiller = 100;
 inline constexpr uint64 FillerCount = 33;
@@ -362,6 +373,32 @@ struct LoadRig {
                AddBlend(EmptyBlend, skeleton, {});
     }
 
+    // 출력 <- 클립 하나인 그래프다. clip이 비어 있으면 프로그램도 없다.
+    bool AddGraph(uint64 id, ObjectHandle skeleton, ObjectHandle clip, uint64 clipId) noexcept {
+        const ObjectHandle handle = NewAsset<AnimationGraph>(id);
+        auto* graph = asset_test::Pointer<AnimationGraph>(*source, handle);
+        const ObjectAccessContext access = source->OwnerAccess();
+        if (graph == nullptr || !source->SetReference(access, handle, graph->skeleton, skeleton)) {
+            return false;
+        }
+
+        if (clip.IsNull()) {
+            return WritePackage(id);
+        }
+
+        animation_graph_test::TableBuilder t(allocator);
+        const AnimationReference reference{AnimationReferenceKind::Clip, FixedId(clipId).value};
+        (void)t.Pose(AnimationOutputNodeKey, {1});
+        (void)t.Pose(AnimationClipNodeKey, {}, {t.Constant(1.0f), t.Constant(0.0f)});
+        t.Properties<AnimationClipNodeProperties>(
+            [&](nodegraph::NodePropertyWriter& writer) noexcept {
+                return writer.WriteGuid("clip", reference.asset).IsOk();
+            });
+        return t.tables.references.TryPushBack(reference) &&
+               WriteAnimationProgram(t.tables, names, graph->program) &&
+               source->AddReference(access, handle, graph->clips, clip) && WritePackage(id);
+    }
+
     bool WriteAssets() noexcept {
         ObjectHandle heroSkeleton;
         ObjectHandle otherSkeleton;
@@ -381,7 +418,10 @@ struct LoadRig {
             !AddComposition(Broken, heroSkeleton, heroClip) ||
             !AddComposition(Dash, heroSkeleton, movingClip) ||
             !AddComposition(Slide, heroSkeleton, movingClip) ||
-            !WriteBlends(heroSkeleton, heroClip, movingClip)) {
+            !WriteBlends(heroSkeleton, heroClip, movingClip) ||
+            !AddGraph(HeroGraph, heroSkeleton, heroClip, HeroClip) ||
+            !AddGraph(ForeignGraph, otherSkeleton, otherClip, OtherClip) ||
+            !AddGraph(EmptyGraph, heroSkeleton, {}, 0)) {
             return false;
         }
 

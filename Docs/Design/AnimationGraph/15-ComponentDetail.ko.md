@@ -110,7 +110,7 @@ Optional<float> speed = mesh.AnimationParameterFloat(speedName);
 
 1. 연결을 찾거나 만들고 인스턴스를 만든다.
 2. 파라미터를 넣고 진행 시간 0으로 한 번 갱신한다(UE `InitAnim`). 이때 root motion은 뽑지 않는다. `lockRoot`와 `lockSlotRoot`는 방식대로 켠다. 끄면 첫 자세만 root가 움직인 자리에 보인다.
-3. `useRefPoseOnInitAnim`이 거짓이면 바로 평가해 보인다. 다른 컴포넌트의 pose를 따르는 중이면 평가하지 않는다.
+3. `useRefPoseOnInitAnim`이 거짓이면 바로 평가해 보인다. 다른 컴포넌트의 pose를 따르는 중이면 평가하지 않는다. 재생기에 읽지 않은 관성 요청이 있어도 평가하지 않는다. 평가하면 새 재생이 다 덮은 자세가 기억되어, 다음 갱신에서 시작하는 관성이 이을 차이가 없어진다. 앞 pose를 보이다가 다음 Tick이 거기서 잇는다.
 
 시작 갱신은 재생기의 관성 요청을 읽지 않는다(`AnimationGraphStep::readsInertialRequests`를 끈다). 바로 이어지는 보통 갱신이 같은 요청을 한 번 더 읽어 관성을 두 번 시작하지 않게 하기 위해서다.
 
