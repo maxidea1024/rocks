@@ -7,6 +7,7 @@
 #include <Core/Math/Vector4.h>
 #include <Meta/Annotations.h>
 #include <Texture/SparseVolumeTextureData.h>
+#include <Texture/SparseVolumeTextureSourceFrame.h>
 #include <Texture/TextureEnums.h>
 
 // sparse volume texture 에셋이다(Docs/Design/Renderer 48.7절 3, UE 5.8 USparseVolumeTexture·
@@ -28,10 +29,20 @@ class ROCKS_TEXTURE_API SparseVolumeTexture : public Asset {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit SparseVolumeTexture(Allocator& allocator) noexcept : frames(allocator) {
+    explicit SparseVolumeTexture(Allocator& allocator) noexcept
+        :
+#if ROCKS_WITH_EDITOR_DATA
+          sourceFrames(allocator),
+#endif
+          frames(allocator) {
     }
 
-    // 프레임 수다.
+#if ROCKS_WITH_EDITOR_DATA
+    // 가져온 원본이다(48.11절 4 — 번호 순). 쿠킹이 이것으로 frames를 만든다.
+    ROCKS_PROPERTY(EditorOnly) Array<SparseVolumeTextureSourceFrame> sourceFrames;
+#endif
+
+    // 쿠킹한 프레임 수다(에디터 패키지에서는 0이다 — 원본 수는 sourceFrames.Size()).
     int32 FrameCount() const noexcept {
         return int32(frames.Size());
     }
@@ -60,7 +71,7 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Texture", Advanced) int32 prefetchFrameCount = 3;
     ROCKS_PROPERTY(Edit, Category = "Texture", Advanced) float prefetchPercentageStepSize = 20.0f;
     ROCKS_PROPERTY(Edit, Category = "Texture", Advanced) float prefetchPercentageBias = 20.0f;
-    // 프레임 쿠킹 데이터다(빌더가 채운다).
+    // 프레임 쿠킹 데이터다(쿠킹이 채운다 — 에디터 패키지에서는 비어 있다).
     ROCKS_PROPERTY() Array<SparseVolumeTextureFrameData> frames;
 };
 

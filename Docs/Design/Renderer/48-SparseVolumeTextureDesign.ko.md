@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 48. sparse volume texture 설계(2026-12-19, 개정 497 — 장 신설·SVT1 세부, 개정 498 — SVT2 세부·형식 함수를 GraphicsTypes로, 개정 499 — SVT3 세부, 개정 500 — SVT4 세부, 개정 643 — SVT4b Sandbox GPU 대조 시험, 개정 760 — SVT5 세부: 쿠킹·VDB 가져오기, VDB는 자체 읽기 코드, 개정 761 — SVT5a 구현과 리뷰 반영: 프레임 상주 데이터를 bulk로, 크기 상한, grid 없는 프레임)
+## 48. sparse volume texture 설계(2026-12-19, 개정 497 — 장 신설·SVT1 세부, 개정 498 — SVT2 세부·형식 함수를 GraphicsTypes로, 개정 499 — SVT3 세부, 개정 500 — SVT4 세부, 개정 643 — SVT4b Sandbox GPU 대조 시험, 개정 760 — SVT5 세부: 쿠킹·VDB 가져오기, VDB는 자체 읽기 코드, 개정 761 — SVT5a 구현과 리뷰 반영: 프레임 상주 데이터를 bulk로, 크기 상한, grid 없는 프레임, 개정 762 — SVT5c 구현 반영: 프레임 순서, 기울임, 진단 번호)
 
 UE sparse volume texture(SVT)를 들인다. 47.2절(HV 결정)이 "SVT는 별도 설계 장으로 둔다(쿠킹·가져오기는 에셋 빌드 세션 몫을 그 장이 나눈다)"고 정했다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40·44·47장과 같다). HV의 SVT 소비(HV8)는 47장에 남고, 이 장의 SVT1–SVT6 뒤에 온다.
 
@@ -302,7 +302,7 @@ UE 대응: S/SparseVolumeTexture/SparseVolumeTextureCommon.ush 전체, HLSLMater
      - 참조 볼륨은 시험이 직접 만든다. 쿠킹 빌더(`TextureTools`)는 editor data가 필요해 Game 타깃 Sandbox에 링크되지 않는다. 빌더와 CPU `Load`가 같은지는 TextureTools 단위 시험이 본다. mip마다 무늬가 달라 mip을 잘못 고른 표본도 드러난다.
      - 장치가 tile 형식을 쓰지 못하면(GLES 3.1의 RGB10A2) 그 볼륨만 NOT RUN이다.
 
-### 48.11 SVT5 세부(개정 760)
+### 48.11 SVT5 세부(개정 762)
 
 UE 대응: `Ed/`(SparseVolumeTextureFactory.cpp, SparseVolumeTextureOpenVDBUtility.cpp, OpenVDBGridAdapter.h), SparseVolumeTexture.cpp:1278–1465(프레임 더하기), SparseVolumeTextureData.cpp(원본 데이터).
 
@@ -336,22 +336,22 @@ UE 대응: `Ed/`(SparseVolumeTextureFactory.cpp, SparseVolumeTextureOpenVDBUtili
 5. **옵션**(`Texture/SparseVolumeTextureImportOptions.h` — 임포터 둘이 같이 쓴다).
    - `SparseVolumeImportFormat`: Unorm8·Float16·Float32(기본 Float16).
    - `SparseVolumeAttributeImport`: `format`과 `x`·`y`·`z`·`w`(String — 이 성분에 넣을 소스 이름, 빈 값이면 없음). `SparseVolumeTextureImportOptions`: `attributesA`·`attributesB`.
-   - **소스 이름**: 성분 하나면 `<grid>`, 여럿이면 `<grid>.X`·`.Y`·`.Z`·`.W`다. 이름 없는 grid의 `<grid>`는 `[<파일 안 grid 번호>]`다. 이렇게 만든 이름이 앞의 소스와 같으면(같은 이름의 grid 둘, 또는 스칼라 `vel.X`와 벡터 `vel`) 겹치지 않을 때까지 `[1]`, `[2]`…를 붙인다. 지원하지 않는 grid는 이름 목록과 겹침 계산에 들어가지 않는다. 옵션의 이름은 대소문자까지 같아야 한다(자동 배정의 `density`만 UE처럼 무시한다). UE는 재임포트 때 옵션을 버리고 기본 배정을 다시 계산하지만, Rocks는 기록한 이름으로 같은 데이터를 고른다.
+   - **소스 이름**: 성분 하나면 `<grid>`, 여럿이면 `<grid>.X`·`.Y`·`.Z`·`.W`다. 이름이 없거나 이름이 UTF-8이 아닌 grid의 `<grid>`는 `[<파일 안 grid 번호>]`다. 이렇게 만든 이름이 앞의 소스와 같으면(같은 이름의 grid 둘, 또는 스칼라 `vel.X`와 벡터 `vel`) 겹치지 않을 때까지 `[1]`, `[2]`…를 붙인다. 지원하지 않는 grid는 이름 목록과 겹침 계산에 들어가지 않는다. 옵션의 이름은 대소문자까지 같아야 한다(자동 배정의 `density`만 UE처럼 무시한다). UE는 재임포트 때 옵션을 버리고 기본 배정을 다시 계산하지만, Rocks는 기록한 이름으로 같은 데이터를 고른다.
    - **자동**: 여덟 칸이 모두 비면 UE 기본 배정이다(형식 칸도 자동 — 준 값은 쓰지 않는다). `density`(대소문자 무시)가 있고 다른 성분이 4개 이하이며 3개가 아니면 density → A.x Unorm8, 나머지 → B Float16. 아니면 파일 순서로 A.x부터 B.w까지 Float16이고 여덟을 넘는 성분은 버린다(`IgnoredSourceChannels` 경고, detail = 버린 수 — UE는 알리지 않는다).
-   - 없는 이름은 InvalidImportOption이다. 로그에 고를 수 있는 이름을 적는다. 지원하는 grid가 없으면 `UnsupportedSourceFormat`이다.
+   - 없는 이름은 InvalidImportOption이다(detail = 칸 번호 — A.x가 0, B.w가 7). 로그에 옵션 이름과 고를 수 있는 이름을 적는다. 지원하는 grid가 없으면 `UnsupportedSourceFormat`이다.
    - 형식: 속성마다 마지막으로 채운 칸까지가 성분 수이고 3은 4로 올린다. Unorm8 → R8·RG8·RGBA8, Float16 → R16F·RG16F·RGBA16F, Float32 → R32F·RG32F·RGBA32F. 채운 칸이 없으면 그 속성은 없다.
 6. **임포터**(TextureTools).
    - 출력 타입은 임포터마다 하나이므로 둘이다. `sparse_volume`(확장자 `vdb`, 출력 `StaticSparseVolumeTexture`)과 `sparse_volume_sequence`(확장자 없음, 출력 `AnimatedSparseVolumeTexture`).
    - 둘 다 `inspectsSource`·`findsNumberedFiles`·`readsSourcesOnDemand`를 켜고 `maxSourceBytes`는 16 GiB다. `maxSources`는 정적 1, 시퀀스 8192다.
    - `sparse_volume_sequence`의 `Inspect`: `numberedFiles` 가운데 주 원본이 아닌 것을 역할 `frame:<번호 아홉 자리>`로 더한다. 재임포트도 같은 길이라 늘고 준 파일이 반영된다. 파일이 하나면 프레임 하나짜리 시퀀스다(`--importer=`로 고른 경우).
    - `sparse_volume`의 `Inspect`: 고른 파일과 이어지는 번호의 파일이 둘 이상이고 임포터를 바꿀 수 있으면 `sparse_volume_sequence`를 고르고 나머지 파일을 같은 역할로 더한다(UE 기본값 — 파일이 둘 이상이면 시퀀스). `--importer=sparse_volume`이면 그 파일 하나만 정적 에셋으로 가져온다.
-   - **시퀀스 범위**: 고른 파일을 포함하는 빈틈없는 번호 구간이다. UE는 가장 작은 번호부터 첫 빈틈까지를 잡아서, 빈틈 뒤의 파일을 고르면 고르지 않은 파일들이 들어오고 고른 파일은 빠진다. 프레임 순서는 번호 순이다.
+   - **시퀀스 범위**: 고른 파일을 포함하는 빈틈없는 번호 구간이다. UE는 가장 작은 번호부터 첫 빈틈까지를 잡아서, 빈틈 뒤의 파일을 고르면 고르지 않은 파일들이 들어오고 고른 파일은 빠진다. 프레임 순서는 번호 순이다. 문맥은 고른 파일(주 원본)을 맨 앞에, 나머지를 번호 순으로 주므로 임포터가 고른 파일을 제 번호 자리에 넣는다. 실패 진단의 detail은 프레임 번호가 아니라 문맥의 원본 번호다.
    - **읽기 두 번**: (1) 프레임마다 grid 목록과 범위만 읽어 볼륨 범위(모든 프레임·쓰는 grid의 active 범위 합집합)를 구하고, (2) 프레임마다 다시 읽어 원본을 만든다. 파일은 하나씩만 메모리에 있다(A2m). 2단계에서 함께 있는 것은 파일 하나, 푼 grid 하나씩(`VdbGrid`), 그 프레임의 page 저장소, 부호화한 원본 하나다. 프레임마다 진행을 알리고 취소를 받는다.
    - **크기 상한**: 볼륨 범위는 64비트로 계산한다. `ValidateSparseVolumeTextureHeader`(page table 축 2048, 2 GiB)를 1단계 끝에서 보고, 넘으면 InvalidSource / CapacityExceeded로 끝낸다. 로그에 볼륨 크기를 적는다. 멀리 떨어진 voxel 하나 때문인 경우가 많으므로 범위를 정한 grid 이름과 파일도 적는다.
    - voxel 좌표 = grid 좌표 − 볼륨 최소. 프레임 AABB = 그 프레임 grid 범위의 합집합 − 볼륨 최소. fallback 성분 = 그 grid의 배경값, 쓰지 않는 성분은 0.
    - active tile은 상자 안의 모든 voxel로 방문한다. 한 프레임의 active voxel 수가 2^32를 넘으면 CapacityExceeded다(최상위 tile 하나가 4096³이라 상한 없이는 끝나지 않는다).
-   - **빈 프레임**(active voxel 없음)은 시뮬레이션 첫 프레임에 흔하다. AABB [0,1)³에 page 없는 프레임으로 둔다(표본은 fallback). 볼륨 범위에는 넣지 않는다. 시뮬레이션 앞부분처럼 파일에 grid가 하나도 없는 프레임도 빈 프레임이다(UE는 실패한다). 모든 프레임이 비면 `InvalidSource`다(UE는 1³ 볼륨을 만든다 — 보이는 것이 없는 에셋은 원본을 잘못 고른 것이다).
-   - **변환**: grid 변환 행렬을 `Transform3d`로 나눈다. 볼륨 최소만큼 옮긴 것을 되돌리려고 `translation = 변환(볼륨 최소)`로 둔다. **정정**: UE는 최소 × 크기만 더해 회전이 있는 grid가 어긋난다. 한 프레임의 grid 변환이 서로 다르거나 행렬에 기울임이 있으면 로그 Warning을 남기고, UE처럼 마지막 grid의 변환을 쓴다.
+   - **빈 프레임**(active voxel 없음)은 시뮬레이션 첫 프레임에 흔하다. AABB [0,1)³에 page 없는 프레임으로 둔다(표본은 fallback). 볼륨 범위에는 넣지 않는다. 시뮬레이션 앞부분처럼 파일에 grid가 하나도 없는 프레임도 빈 프레임이다(UE는 실패한다). grid가 없는 프레임은 변환이 없으므로 grid가 있는 첫 프레임의 변환을 쓴다(그보다 앞의 프레임도). 모든 프레임이 비면 `InvalidSource`다(UE는 1³ 볼륨을 만든다 — 보이는 것이 없는 에셋은 원본을 잘못 고른 것이다).
+   - **변환**: grid 변환 행렬을 `Transform3d`로 나눈다. 볼륨 최소만큼 옮긴 것을 되돌리려고 `translation = 변환(볼륨 최소)`로 둔다. **정정**: UE는 최소 × 크기만 더해 회전이 있는 grid가 어긋난다. 한 프레임의 grid 변환이 서로 다르거나 행렬에 기울임이 있으면 로그 Warning을 남기고, UE처럼 마지막 grid(칸 순서)의 변환을 쓴다. 기울임은 버린다: 축마다 길이와 첫 축의 방향을 남기고 나머지 축을 앞 축에 수직으로 세운다. 부피가 없는(축이 겹치거나 0인) 변환은 InvalidSource다.
    - 소스 이름과 fallback은 grid가 있는 첫 프레임으로 정한다. 그 밖의 grid가 있는 프레임은 쓰는 소스 이름이 모두 있어야 하고 fallback이 같아야 한다. 어긋나면 `InvalidSource`이고 로그에 파일과 까닭을 적는다.
    - 새 에셋의 주소 모드는 축 셋 다 Clamp다(UE `BeginInitialize` — 클래스 기본값은 Wrap 그대로). 재임포트는 주소 모드·스트리밍 설정을 그대로 두고 데이터 칸만 다시 쓴다(다른 Rocks 임포터와 같은 보존 규칙이다. UE는 객체를 새로 만드는 것으로 보이나 실행해 확인하지는 않았다). `previewFrameIndex`가 프레임 수를 넘으면 마지막 프레임으로 줄인다.
 7. **쿠킹 처리기**(TextureTools `SparseVolumeTextureCookProcessor` — `SparseVolumeTexture`에 등록, 파생 둘에 쓰인다).

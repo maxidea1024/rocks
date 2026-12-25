@@ -10,6 +10,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SparseVolumeAttributeImport::format",
+      "id": "686d0f4f198f45f38546536dbaf00425",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeAttributeImport::w",
+      "id": "36a279e578bd4a508e3efb96e328b2ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeAttributeImport::x",
+      "id": "e7d656e3d4f045e2b1f4769bd2c2deb2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeAttributeImport::y",
+      "id": "93f8306e07234268a0e15dfde19b1631",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeAttributeImport::z",
+      "id": "8743672cc2dc46f7832463c23b86fb16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SparseVolumeTexture::addressX",
       "id": "699b69a6c98543fab390f09bdd809cee",
       "aliases": [],
@@ -89,6 +124,13 @@
       "kind": "field",
       "name": "rocks::SparseVolumeTexture::prefetchPercentageStepSize",
       "id": "a183985f6fcb4d4a9d84db9f7ddbe6e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTexture::sourceFrames",
+      "id": "78b3f38f72074a84847c15a7f4da2b88",
       "aliases": [],
       "retired": false
     },
@@ -234,6 +276,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SparseVolumeTextureImportOptions::attributesA",
+      "id": "1f21614564d64133bf44deb8c264ca88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureImportOptions::attributesB",
+      "id": "df809c6c1f514b2f992d96915da773a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SparseVolumeTextureMipPages::pageCount",
       "id": "5b5a7de59de54196bddef0d2a4b3ce86",
       "aliases": [],
@@ -271,6 +327,34 @@
       "kind": "field",
       "name": "rocks::SparseVolumeTexturePageTopology::tileIndices",
       "id": "ecf1be4e3da84caa8f6bfa8420b6b9c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureSourceFrame::aabbMax",
+      "id": "85c26b1648ac4d2a8bb6fa26b39c68b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureSourceFrame::aabbMin",
+      "id": "70dbf264a0364a54b485a37c12244ee5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureSourceFrame::bulk",
+      "id": "a4e3aaae901948c0a7f2396a66b184f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureSourceFrame::transform",
+      "id": "174cf9e86ed74a0bbd9ccf31087c6062",
       "aliases": [],
       "retired": false
     },
@@ -1795,6 +1879,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SparseVolumeAttributeImport",
+      "id": "a79a5a5886d8434995a6f77dbca03a39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SparseVolumeImportFormat",
+      "id": "39e9afa3b44b4758a3a2c326ef4e69ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SparseVolumeTexture",
       "id": "70d45c45188347afaebe71abb2466d1d",
       "aliases": [],
@@ -1816,6 +1914,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SparseVolumeTextureImportOptions",
+      "id": "b43f6c9a40d14ad1949e98611749a2a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SparseVolumeTextureMipPages",
       "id": "7e2d0cccae9e4146aa88b7aed90e85c9",
       "aliases": [],
@@ -1825,6 +1930,13 @@
       "kind": "type",
       "name": "rocks::SparseVolumeTexturePageTopology",
       "id": "6cc500da0056431ab2f50b645829dcb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SparseVolumeTextureSourceFrame",
+      "id": "98218ad62f7f4d3d9d1bc3c1b21e0429",
       "aliases": [],
       "retired": false
     },
