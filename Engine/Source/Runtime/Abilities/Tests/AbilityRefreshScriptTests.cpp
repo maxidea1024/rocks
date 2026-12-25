@@ -1,0 +1,133 @@
+#include "AbilityGrantPreloadTestSupport.h"
+#include "AbilityScriptTestSupport.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Text/StringBuilder.h>
+
+// 다시 저장한 Sparks 능력을 받은 능력이 따라가는 시험이다(Docs/Design/Abilities 3.7절).
+namespace rocks::test {
+
+namespace ability_refresh_script_tests_file {
+
+namespace {
+
+using ability_test::AbilityLogs;
+using ability_test::AbilityScripts;
+using ability_test::AssetVersion;
+using ability_test::EffectScene;
+using ability_test::GrantPreloadScene;
+using ability_test::NamedProgram;
+using ability_test::PreloadScene;
+using ability_test::TestVitalsSet;
+
+constexpr uint64 Dash = 1;
+constexpr int32 NextPower = 7;
+constexpr usize ReasonBytes = 256;
+
+constexpr StringView Text =
+    R"spark(class Patient : Ability {
+    var Power: int32 = 1;
+    var Go: bool = false;
+    var Late: int32 = 0;
+
+    async fn Wait() {
+        while (!Go) {
+            await NextTick();
+        }
+
+        End();
+        // 끝낸 뒤에도 이 조각은 끝까지 간다. 아직 옛 객체다.
+        Late = Power;
+        End();
+    }
+
+    override fn ReceiveActivate() {
+        Launch(Wait());
+    }
+}
+)spark";
+
+constexpr StringView Names[] = {"Patient", "Patient.Power", "Patient.Go", "Patient.Late"};
+
+constexpr NamedProgram Program{Text, Names};
+
+// 클래스가 Patient인 능력 정의를 읽고, 그것을 다시 저장할 수 있는 World다.
+struct ScriptRefreshScene : AbilityScripts, GrantPreloadScene {
+    ScriptRefreshScene() noexcept
+        : AbilityScripts(Program), GrantPreloadScene(Outer(), Subsystems()) {
+        Define(assets, 1);
+        cooked.refreshable = true;
+        Publish();
+        component = world.MakeWith<TestVitalsSet>();
+        ready = AttachTo(world) && BindAssets() && world.Frame();
+    }
+
+    ~ScriptRefreshScene() {
+        recording.Reset();
+        EndWorld();
+        // 에셋이 모두 사라져야 스크립트 클래스를 등록에서 뺄 수 있다.
+        ObjectRegistry& registry = cooked.manager->Registry();
+        CHECK(cooked.manager->Shutdown());
+        CHECK(assetSession.ReleaseRegistry(registry));
+    }
+
+    // 힘이 power인 정의를 만든다.
+    void Define(EffectScene& into, int32 power) noexcept {
+        const ObjectHandle definition = into.Definition();
+        into.EditDefinition(definition).ability =
+            ClassRef<rocks::Ability>(program.ClassId("Patient"));
+        if (!into.AddParameter(definition, "Power", PropertyBagPropertyType::Int32)
+                 .SetInt64("Power", power)) {
+            platform::Fatal("Test parameter could not be set");
+        }
+    }
+
+    AbilitySystemComponent& Abilities() noexcept {
+        return world.Abilities(component);
+    }
+
+    bool ready = false;
+    ObjectHandle component;
+
+private:
+    bool BindAssets() noexcept {
+        ObjectRegistry& registry = cooked.manager->Registry();
+        StringBuilder<ReasonBytes> reason(allocator);
+        return assetSession.AddModule(*loaded, reason) &&
+               assetSession.BindRegistry(registry, registry.OwnerAccess(),
+                                         ScriptRegistryContext{nullptr, &world.dictionary}, reason);
+    }
+};
+
+} // namespace
+
+// 스크립트 안에서 끝난 능력은 그 스크립트가 돌아온 뒤에 바뀐다.
+TEST(AbilityRefreshScript_ChangesAfterTheScriptReturns) {
+    AssetVersion next;
+    ScriptRefreshScene scene;
+    AbilityLogs logs;
+    REQUIRE(scene.ready);
+    scene.Define(next.assets, NextPower);
+    const auto given = scene.Abilities().GiveAbility(scene.Ability(PreloadScene::Id(Dash)));
+    REQUIRE(given);
+    scene.Settle();
+    const auto started = scene.Abilities().TryActivate(given.Value());
+    REQUIRE(started && started.Value().IsStarted());
+    const ObjectHandle old = scene.Abilities().AbilityObject(given.Value());
+    next.Refresh(scene, Dash);
+    REQUIRE(scene.world.Frame());
+    REQUIRE(scene.Abilities().AbilityObject(given.Value()) == old);
+
+    scene.SetBool(old, "Patient.Go", true);
+    REQUIRE(scene.world.Frame());
+    const ObjectHandle made = scene.Abilities().AbilityObject(given.Value());
+    CHECK(!(made == old) && !scene.Abilities().IsAbilityActive(given.Value()));
+    CHECK(scene.IntIs(made, "Patient.Power", NextPower) && scene.IntIs(made, "Patient.Late", 0));
+    // 새 객체로 다시 시작한다.
+    const auto again = scene.Abilities().TryActivate(given.Value());
+    CHECK(again && again.Value().IsStarted() && logs.Took(0));
+}
+
+} // namespace ability_refresh_script_tests_file
+
+} // namespace rocks::test

@@ -1,6 +1,7 @@
 #include "TagEffectResponder.h"
 
 #include "AbilitySystemState.h"
+#include "AbilityTemplateStore.h"
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilitySystemComponent.h>
@@ -65,8 +66,19 @@ void TagEffectResponder::Start(const AbilitySystemComponent& component) noexcept
     }
 
     SharedPtr<const AbilityTemplateSet> templates = lease.Templates();
-    for (const TagEffectTemplate& entry : templates->TagEffects()) {
-        auto added = entries_.TryEmplaceBack(entries_.GetAllocator());
+    if (auto made = MakeEntries(*templates, entries_); !made) {
+        ReportTagEffectTable(component, asset_, made.Error());
+        return;
+    }
+
+    templates_ = Move(templates);
+    mustCount_ = true;
+}
+
+Result<void> TagEffectResponder::MakeEntries(const AbilityTemplateSet& templates,
+                                             Array<Entry>& out) noexcept {
+    for (const TagEffectTemplate& entry : templates.TagEffects()) {
+        auto added = out.TryEmplaceBack(out.GetAllocator());
         auto sized = added ? added.Value()->positive.TryResize(entry.positive.effects.Size())
                            : Result<void>::Failure(added.Error());
         if (sized) {
@@ -74,13 +86,58 @@ void TagEffectResponder::Start(const AbilitySystemComponent& component) noexcept
         }
 
         if (!sized) {
-            ReportTagEffectTable(component, asset_, sized.Error());
-            return;
+            return sized;
         }
     }
 
-    templates_ = Move(templates);
-    mustCount_ = true;
+    return Result<void>::Success();
+}
+
+void TagEffectResponder::FollowTemplates() noexcept {
+    const SharedPtr<AbilityWorldState>& world = owner_.WorldState();
+    if (!templates_ || !world || world->templates == nullptr) {
+        return;
+    }
+
+    next_ = world->templates->NewestOf(*templates_);
+    if (next_) {
+        // 효과를 떼고 거는 일은 Flush의 순서 안에서 한다.
+        mustCount_ = true;
+        owner_.Flush();
+    }
+}
+
+bool TagEffectResponder::SwitchTable() noexcept {
+    const SharedPtr<const AbilityTemplateSet> next = next_;
+    Array<Entry> entries(entries_.GetAllocator());
+    if (auto made = MakeEntries(*next, entries); !made) {
+        next_.Reset();
+        const AbilitySystemComponent& component = owner_.Component();
+        Log::Error(LogAbilities,
+                   "The ability system of actor {Owner} can't use the new version of Tag Effect "
+                   "Table {Asset}: {Error}. The previous version stays in use",
+                   component.GetWorld().GetEntityId(component.GetOwner()), asset_,
+                   ErrorCodeName(made.Error()));
+        return true;
+    }
+
+    bool removedAll = true;
+    for (Entry& entry : entries_) {
+        removedAll = Remove(entry.positive) && removedAll;
+        removedAll = Remove(entry.opposing) && removedAll;
+    }
+
+    if (!templates_ || !removedAll) {
+        return false;
+    }
+
+    templates_ = next;
+    entries_ = Move(entries);
+    if (next_.Get() == next.Get()) {
+        next_.Reset();
+    }
+
+    return true;
 }
 
 bool TagEffectResponder::Owns(uint64 serial) const noexcept {
@@ -113,6 +170,7 @@ void TagEffectResponder::Close() noexcept {
     lease_.Reset();
     // Review가 도는 가운데일 수 있어 entries_는 그대로 둔다.
     templates_.Reset();
+    next_.Reset();
 }
 
 void TagEffectResponder::BeginFlush() noexcept {
@@ -146,6 +204,10 @@ bool TagEffectResponder::Review(uint32& passes) noexcept {
     }
 
     --passes;
+    if (next_ && !SwitchTable()) {
+        return true;
+    }
+
     // 효과를 거는 가운데 컴포넌트가 떠나면 templates_가 빈다.
     const SharedPtr<const AbilityTemplateSet> templates = templates_;
     const Span<const TagEffectTemplate> table = templates->TagEffects();

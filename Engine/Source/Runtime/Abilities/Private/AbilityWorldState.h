@@ -21,6 +21,7 @@ namespace detail {
 
 class AbilityConsole;
 class AbilitySystemState;
+class AbilityTemplateStore;
 struct AbilityInstance;
 
 // World의 능력 컴포넌트들이 함께 쓰는 것이다. AbilityWorldSubsystem이 만들고 컴포넌트마다 쥔다.
@@ -53,6 +54,9 @@ struct AbilityWorldState {
     IAbilityCueSink* cueSink = nullptr;
     // 받는 곳이 없다고 이미 알렸다.
     bool reportedNoCueSink = false;
+
+    // 읽은 에셋의 사본 목록이다. World가 끝나면 null이다.
+    const AbilityTemplateStore* templates = nullptr;
 
     // 읽기를 기다리는 효과를 넣은 콘솔이다(11.1.2절). 다 건 뒤에도 World를 놓을 때까지 남는다.
     // 넣은 적이 없으면 null이다.

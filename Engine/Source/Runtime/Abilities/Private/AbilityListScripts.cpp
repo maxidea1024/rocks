@@ -83,7 +83,8 @@ void AbilityList::OnScriptsReturned(void* context) noexcept {
             list.CancelScriptWaits(*instance);
         }
 
-        // 풀리면서 기다리던 시작을 한다.
+        list.hasEnded_ = list.hasEnded_ || grant.nextTemplates;
+        // 풀리면서 새 사본으로 바꾸고 기다리던 시작을 한다.
         const Lock lock(list);
     }
 }

@@ -159,6 +159,13 @@ public:
     // serials의 능력을 뺀다. 0과 이미 빠진 것은 넘어간다. 실패하지 않는다. 게임 코드를 부른다.
     void TakeKit(const Array<uint64>& serials, AbilityRemoval how) noexcept;
 
+    // --- 다시 저장한 에셋(3.7절) ---
+
+    // 옛 사본을 쥔 능력을 새 사본으로 바꾼다. 도는 것은 모두 끝난 뒤에 바꾼다. 게임 코드를 부른다.
+    void FollowTemplates() noexcept;
+
+    // --- 시작한 컴포넌트 ---
+
     // 컴포넌트가 시작했다. 이때부터 스스로 시작하는 능력과 태그를 듣는 능력을 시작시킨다.
     void Begin() noexcept;
 
@@ -417,11 +424,25 @@ private:
     // 지금 할 수 있는 첫 미룬 일의 번호다. 스크립트가 돌아오기를 기다리는 것은 건너뛴다. 없으면
     // 미룬 일의 수다.
     usize FindNextChange() const noexcept;
-    void RemoveEnded() noexcept;
+    // 끝난 능력을 빼거나 새 사본으로 바꾼다.
+    void SettleEnded() noexcept;
 
     void StartReading(const SharedPtr<AbilityGrant>& grant) noexcept;
     void OnRead(uint64 serial, ErrorCode error) noexcept;
     void Prepare(const SharedPtr<AbilityGrant>& grant) noexcept;
+    // 새 객체의 OnGranted를 부른다. 그동안 스스로를 시작시키면 이 함수가 끝난 뒤에 시작한다. 반환:
+    // 능력이 아직 있는지다.
+    bool TellGranted(const SharedPtr<AbilityGrant>& grant) noexcept;
+    // grant의 사본을 대신할 새 사본을 찾아 grant에 적는다. 반환: 있는지다.
+    bool FindNextTemplates(AbilityGrant& grant) const noexcept;
+    // 적어 둔 새 사본으로 지금 바꿀 수 있는지다.
+    static bool CanRenew(const AbilityGrant& grant) noexcept;
+    // 적어 둔 새 사본으로 객체를 새로 만든다. 만들지 못하면 Error를 남기고 옛것으로 남는다.
+    void Renew(const SharedPtr<AbilityGrant>& grant) noexcept;
+    // 새 사본의 객체다. grant는 그대로 두고, 객체를 만들며 정해진 것은 version에 넣는다.
+    struct GrantVersion;
+    Result<SharedPtr<AbilityInstance>> MakeNext(AbilityGrant& grant,
+                                                GrantVersion& version) noexcept;
     Result<void> ResolveClass(AbilityGrant& grant) noexcept;
     // 도는 것을 끝내고, OnRemoved를 부르고, 객체를 놓고, 목록에서 뺀다. 하는 가운데 다시 불러도
     // 한 번씩만 한다.
@@ -590,7 +611,7 @@ private:
     uint32 locks_ = 0;
     bool begun_ = false;
     bool inhibited_ = false;
-    // 끝나서 빼야 할 능력이 있다.
+    // 끝나서 빼거나 새 사본으로 바꿔야 할 능력이 있다.
     bool hasEnded_ = false;
     // 미룬 일이 한도를 넘었다. 이번 처리가 끝날 때까지 새로 미루지 않는다.
     bool exhausted_ = false;

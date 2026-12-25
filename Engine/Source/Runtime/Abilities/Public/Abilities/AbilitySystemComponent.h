@@ -504,11 +504,13 @@ public:
     // 효과의 handle이 그대로다. 없는 능력이거나 효과가 준 것이 아니면 비었다.
     AbilityEffectHandle AbilityGrantingEffect(const AbilityHandle& ability) const noexcept;
 
-    // 능력의 실행 사본이다. 없거나 아직 읽고 있는 능력이면 null이다. 능력을 뺄 때까지 읽는다.
+    // 능력의 실행 사본이다. 없거나 아직 읽고 있는 능력이면 null이다. 능력을 빼거나,
+    // 에디터에서 다시 저장한 새 사본으로 바뀔 때까지 읽는다. 바뀌는 때는 능력의 함수나 감시자를
+    // 부르지 않는 때뿐이다(3.7절).
     const AbilityDefinitionTemplate* AbilityData(const AbilityHandle& ability) const noexcept;
 
     // 능력의 객체다. PerExecution이면 조건을 묻는 데만 쓰는 객체다. 없거나 아직 읽고 있는 능력이면
-    // null이다.
+    // null이다. 에디터에서 능력을 다시 저장하면 새 객체로 바뀐다(3.7절).
     ObjectHandle AbilityObject(const AbilityHandle& ability) const noexcept;
 
     // 받은 능력을 받은 순서로 out 뒤에 더한다. 오류: NotReady, 할당 실패.

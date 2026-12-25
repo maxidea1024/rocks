@@ -33,8 +33,8 @@ struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
     };
 
     AbilityGrant(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
-        : tags(dictionary, allocator), callerValues(allocator), links(allocator),
-          executions(allocator) {
+        : tags(dictionary, allocator), dynamicTags(dictionary, allocator), callerValues(allocator),
+          links(allocator), executions(allocator) {
     }
 
     // 사본이 준비된 뒤에만 부른다.
@@ -72,6 +72,8 @@ struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
     ObjectHandle sourceObject{};
     // 줄 때 더한 태그다. 준비되면 정의의 abilityTags도 든다.
     tags::TagIdSet tags;
+    // 줄 때 더한 태그만이다. 다시 저장한 정의로 바꿀 때 tags를 다시 만든다.
+    tags::TagIdSet dynamicTags;
     bool removeAfterActivation = false;
     // 듣는 입력이다. 비면 듣지 않는다.
     tags::TagId inputTag{};
@@ -84,12 +86,18 @@ struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
     SharedPtr<const AbilityTemplateSet> templates{};
     // templates 안의 능력 번호다.
     uint32 definition = AbilityTemplateSet::Root;
+    // 다시 저장한 에셋의 새 사본과 그 안의 능력 번호다(3.7절). 도는 것이 모두 끝나면 이것으로
+    // 바꾼다. 바꿀 것이 없으면 null이다.
+    SharedPtr<const AbilityTemplateSet> nextTemplates{};
+    uint32 nextDefinition = AbilityTemplateSet::Root;
     TypeLease type{};
     // 정의의 parameters를 객체에 쓰는 길이다.
     Array<PropertyBagObjectLink> links;
 
     // PerActor의 객체이거나, PerExecution의 조건을 묻는 객체다.
     SharedPtr<AbilityInstance> primary{};
+    // 새 사본으로 바꾸는 동안 primary의 자리를 받을 객체다.
+    SharedPtr<AbilityInstance> nextPrimary{};
     // PerExecution으로 도는 것들이다.
     Array<SharedPtr<AbilityInstance>> executions;
 

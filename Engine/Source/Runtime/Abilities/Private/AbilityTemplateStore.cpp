@@ -122,6 +122,21 @@ SharedPtr<const AbilityTemplateSet> AbilityTemplateStore::Find(AssetId asset,
                                                    : SharedPtr<const AbilityTemplateSet>{};
 }
 
+SharedPtr<const AbilityTemplateSet>
+AbilityTemplateStore::NewestOf(const AbilityTemplateSet& templates) const noexcept {
+    SharedPtr<const AbilityTemplateSet> newest;
+    // 바꾼 적이 없으면 모두 가장 새것이다. 게임에서는 늘 그렇다.
+    if (replacements_ != 0) {
+        entries_.ForEach([&](const AssetId&, const Entry& entry) noexcept {
+            if (entry.IsOlder(templates)) {
+                newest = entry.templates.Lock();
+            }
+        });
+    }
+
+    return newest;
+}
+
 void AbilityTemplateStore::PreloadCues(IAbilityCueSink& sink) const noexcept {
     entries_.ForEach([&](const AssetId&, const Entry& entry) noexcept {
         if (const SharedPtr<const AbilityTemplateSet> live = entry.templates.Lock()) {
@@ -399,6 +414,7 @@ Result<void> AbilityTemplateStore::Replace(Entry& entry, AssetLease&& lease) noe
     }
 
     entry.kept = Move(built.Value());
+    ++replacements_;
     if (world_->cueSink != nullptr) {
         PreloadCuesOf(*entry.kept, *world_->cueSink);
     }

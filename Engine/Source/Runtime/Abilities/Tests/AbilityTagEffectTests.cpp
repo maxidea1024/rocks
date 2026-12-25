@@ -25,6 +25,7 @@ namespace ability_tag_effect_tests_file {
 
 using ability_test::AbilityLogs;
 using ability_test::AddAbilities;
+using ability_test::AssetVersion;
 using ability_test::EffectScene;
 using ability_test::PreloadScene;
 using ability_test::SetSpec;
@@ -773,6 +774,123 @@ TEST(AbilityTagEffect_TableIsNotAnEffect) {
     REQUIRE(table.TryAssign(PreloadScene::Id(1), "Inner"));
     CHECK(scene.Subsystem().Preload(table).Error() == ErrorCode::InvalidArgument);
     CHECK(logs.Took(0));
+}
+
+// --- 다시 저장한 테이블(3.7절) ---
+
+namespace {
+
+// Haste가 셋째 패키지의 효과를 거는 판이다. 첫 판은 둘째 것을 건다.
+struct NextTable : AssetVersion {
+    NextTable() noexcept {
+        const ObjectHandle table = assets.TagTable();
+        for (ObjectHandle& effect : effects) {
+            effect = assets.Effect();
+            assets.Edit(effect).durationPolicy = Infinite;
+        }
+
+        (void)assets.AddTagEntry(table, Haste, effects[1]);
+    }
+
+    ObjectHandle effects[2];
+};
+
+// NextTable이 이어받을 첫 판이다.
+struct SavedTableScene : TagEffectScene {
+    SavedTableScene() noexcept {
+        cooked.refreshable = true;
+        (void)assets.AddTagEntry(table, Haste, Buff());
+        (void)Buff();
+        Start();
+    }
+
+    // 컴포넌트가 새 판을 보게 한다.
+    void Tick() noexcept {
+        if (!world.Frame()) {
+            platform::Fatal("Test world did not tick");
+        }
+    }
+};
+
+} // namespace
+
+// 건 효과를 떼고 새 테이블로 다시 센다.
+TEST(AbilityTagEffect_FollowsASavedTable) {
+    NextTable next;
+    SavedTableScene scene;
+    AbilityLogs logs;
+    scene.Add(Haste, 2);
+    CHECK(scene.Level(2) == 2.0f && scene.Level(3) == 0.0f);
+    next.Refresh(scene, TagEffectScene::TableOrder);
+    scene.Tick();
+    CHECK(scene.Level(2) == 0.0f && scene.Level(3) == 2.0f);
+    scene.Add(Haste);
+    CHECK(scene.Level(3) == 3.0f);
+    scene.Remove(Haste, 3);
+    CHECK(scene.Level(3) == 0.0f && logs.Took(0));
+}
+
+// 테이블이 가리키는 효과만 저장해도 새 효과로 다시 건다.
+TEST(AbilityTagEffect_FollowsASavedEffect) {
+    AssetVersion next;
+    (void)next.assets.TagTable();
+    (void)PreloadScene::AddMaxHealthTo(next.assets, 25.0f, Infinite);
+    SavedTableScene scene;
+    AbilityLogs logs;
+    scene.Add(Haste);
+    const AbilityEffectHandle old = scene.Handle(2);
+    next.Refresh(scene, 2);
+    scene.Tick();
+    CHECK(scene.Level(2) == 1.0f && !(scene.Handle(2) == old));
+    CHECK(scene.world.Current(scene.target, scene.keys.maxHealth) == 125.0f && logs.Took(0));
+}
+
+// 새 테이블로 옮기며 떼는 가운데 컴포넌트가 World를 떠난다.
+TEST(AbilityTagEffect_MayLeaveWhileFollowingASavedTable) {
+    NextTable next;
+    SavedTableScene scene;
+    AbilityLogs logs;
+    scene.Add(Haste);
+    bool left = false;
+    const AbilityWatchHandle watch = scene.Watch([&](const AbilityEffectEvent& event) noexcept {
+        if (event.kind == AbilityEffectEventKind::Removed && !left) {
+            left = true;
+            CHECK(scene.world.world->DestroyComponent(scene.target) && scene.world.world->Settle());
+        }
+    });
+    next.Refresh(scene, TagEffectScene::TableOrder);
+    scene.Tick();
+    CHECK(left && logs.Took(0));
+}
+
+// 어느 할당이 실패해도 한 효과만 걸려 있고, 다음 처리에 바로 선다.
+TEST(AbilityTagEffect_FollowsASavedTableOutOfMemory) {
+    constexpr usize MaxAttempts = 200;
+    NextTable next;
+    usize attempt = 1;
+    for (; attempt < MaxAttempts; ++attempt) {
+        SavedTableScene scene;
+        AbilityLogs logs;
+        scene.Add(Haste);
+        next.Refresh(scene, TagEffectScene::TableOrder);
+        scene.world.memory.FailOnAttempt(attempt);
+        const bool ticked = scene.world.Frame();
+        scene.world.memory.DisableFailure();
+        REQUIRE(ticked);
+        CHECK(scene.Level(2) + scene.Level(3) <= 1.0f);
+        (void)logs.logs.Pump();
+        const bool failed = logs.sink.errors != 0;
+        scene.Add(Haste);
+        scene.Tick();
+        // 새 테이블을 만들지 못했으면 옛것으로, 아니면 새것으로 센다.
+        CHECK(scene.Level(2) + scene.Level(3) == 2.0f);
+        if (!failed) {
+            CHECK(scene.Level(3) == 2.0f);
+            break;
+        }
+    }
+
+    CHECK(attempt > 3 && attempt < MaxAttempts);
 }
 
 } // namespace ability_tag_effect_tests_file

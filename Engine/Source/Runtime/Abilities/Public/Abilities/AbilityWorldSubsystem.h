@@ -140,9 +140,15 @@ public:
     }
 
 private:
+    // 다시 저장한 에셋의 새 사본이 있으면 컴포넌트마다 그것으로 바꾸게 한다(3.7절). 게임 코드를
+    // 부른다.
+    void FollowTemplates(World& world) noexcept;
+
     Allocator* allocator_;
     SharedPtr<detail::AbilityWorldState> state_;
     UniquePtr<detail::AbilityTemplateStore> templates_;
+    // 컴포넌트가 이미 따라간 AbilityTemplateStore::Replacements다.
+    uint64 followedReplacements_ = 0;
 };
 
 } // namespace rocks

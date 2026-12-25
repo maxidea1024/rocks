@@ -113,8 +113,8 @@ void AbilityInputBinder::OnRead(const SharedPtr<Link>& link, ErrorCode error) no
 }
 
 Result<void> AbilityInputBinder::FillLink(Link& link) noexcept {
-    const SharedPtr<const AbilityTemplateSet> map = link.lease.Templates();
-    const Span<const AbilityInputTemplate> inputs = map->Inputs();
+    link.templates = link.lease.Templates();
+    const Span<const AbilityInputTemplate> inputs = link.templates->Inputs();
     if (auto reserved = link.entries.TryReserve(inputs.Size()); !reserved) {
         return reserved;
     }
@@ -209,11 +209,60 @@ void AbilityInputBinder::Unbind() noexcept {
         return;
     }
 
-    RemoveBindings(*link);
+    Drop(*link);
+}
+
+void AbilityInputBinder::Drop(Link& link) noexcept {
     const SharedPtr<AbilitySystemState> hold = owner_.SharedFromThis();
-    for (Entry& entry : link->entries) {
+    RemoveBindings(link);
+    for (Entry& entry : link.entries) {
         Release(entry);
     }
+}
+
+Result<SharedPtr<AbilityInputBinder::Link>>
+AbilityInputBinder::Relink(const SharedPtr<Link>& link) noexcept {
+    using Made = Result<SharedPtr<Link>>;
+    auto made = SharedPtr<Link>::TryMake(*allocator_, *allocator_);
+    if (!made) {
+        return made;
+    }
+
+    const SharedPtr<Link> fresh = Move(made.Value());
+    fresh->input = link->input;
+    fresh->map = link->map;
+    fresh->lease = Move(link->lease);
+    auto bound = FillLink(*fresh);
+    if (bound) {
+        bound = BindActions(fresh);
+    }
+
+    if (!bound) {
+        link->lease = Move(fresh->lease);
+        return Made::Failure(bound.Error());
+    }
+
+    return Made::Success(SharedPtr<Link>(fresh));
+}
+
+void AbilityInputBinder::FollowTemplates() noexcept {
+    const SharedPtr<Link> previous = link_;
+    // 읽고 있으면 다 읽은 뒤에 새 표로 잇는다. 입력 컴포넌트가 사라졌으면 들을 것이 없다.
+    if (!previous || !previous->templates ||
+        previous->lease.Templates().Get() == previous->templates.Get() ||
+        !owner_.Component().GetWorld().Resolve<InputComponent>(previous->input)) {
+        return;
+    }
+
+    auto fresh = Relink(previous);
+    if (!fresh) {
+        Report("can't bind the new version of", previous->map, fresh.Error());
+        return;
+    }
+
+    // 떼며 부른 게임 코드가 이음을 풀거나 새로 이으면 그것이 이긴다.
+    link_ = Move(fresh.Value());
+    Drop(*previous);
 }
 
 void AbilityInputBinder::Close() noexcept {

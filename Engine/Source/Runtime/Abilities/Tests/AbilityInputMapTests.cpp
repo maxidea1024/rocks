@@ -41,6 +41,7 @@ namespace {
 using abilities_fixture::TestTargetActor;
 using ability_test::AbilityLogs;
 using ability_test::AddAbilities;
+using ability_test::AssetVersion;
 using ability_test::EffectScene;
 using ability_test::GrantPreloadScene;
 using ability_test::SetSpec;
@@ -53,6 +54,8 @@ constexpr StringView DashTag = "Input.Dash";
 // 매니페스트에 없는 에셋이다.
 constexpr uint64 MissingPackage = 0x3f;
 constexpr uint64 ContextIdHigh = 0x4142494e;
+// BindingScene의 패키지 가운데 표의 순서다.
+constexpr uint64 MapOrder = 3;
 // 표의 항목 수다.
 constexpr usize EntryCount = 2;
 
@@ -138,8 +141,9 @@ struct PlayerRig {
 // 액션 둘(패키지 1, 2)을 PrimaryTag와 DashTag에 잇는 표(패키지 3)가 있는 Pawn이다.
 struct BindingScene : GrantPreloadScene {
     explicit BindingScene(AssetId map = Id(3), float holdSeconds = 0.0f,
-                          MapLayout layout = MapLayout::Plain) noexcept
+                          MapLayout layout = MapLayout::Plain, bool refreshable = false) noexcept
         : player(world.system) {
+        cooked.refreshable = refreshable;
         const ObjectHandle primary = assets.Action();
         const ObjectHandle dash = assets.Action();
         const ObjectHandle inputs = assets.InputMap();
@@ -238,6 +242,17 @@ struct BindingScene : GrantPreloadScene {
     ObjectHandle layer;
     uint32 confirmed = 0;
     uint32 cancelled = 0;
+};
+
+// 두 액션의 태그를 맞바꾼 표다. BindingScene의 표를 이것으로 다시 저장한다.
+struct SwappedMap : AssetVersion {
+    SwappedMap() noexcept {
+        const ObjectHandle primary = assets.Action();
+        const ObjectHandle dash = assets.Action();
+        const ObjectHandle inputs = assets.InputMap();
+        assets.AddInput(inputs, primary, DashTag);
+        assets.AddInput(inputs, dash, PrimaryTag);
+    }
 };
 
 } // namespace
@@ -697,6 +712,89 @@ TEST(AbilityInputBinding_RebindsInsideARelease) {
     scene.Step({InputEvent::KeyUp(Key::Space)});
     scene.Step({InputEvent::KeyDown(Key::Space)});
     CHECK(scene.journal.Took("press1"));
+}
+
+// 다시 저장한 표로 다시 잇는다. 눌려 있던 것은 떼고, 다시 눌러야 듣는다(3.7절).
+TEST(AbilityInputBinding_FollowsASavedMap) {
+    SwappedMap next;
+    BindingScene scene(GrantPreloadScene::Id(MapOrder), 0.0f, MapLayout::Plain, true);
+    AbilityLogs logs;
+    (void)scene.Listen(PrimaryTag);
+    (void)scene.Listen(DashTag);
+    REQUIRE(scene.Bind());
+    scene.Settle();
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    CHECK(scene.journal.Took("can1 Activated1 activate1"));
+
+    next.Refresh(scene, MapOrder);
+    scene.Step();
+    CHECK(scene.journal.Took("release1") && scene.BindingCount() == EntryCount);
+    scene.Step();
+    scene.Step({InputEvent::KeyUp(Key::Space)});
+    CHECK(scene.journal.Took(""));
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    CHECK(scene.journal.Took("can2 Activated2 activate2"));
+    scene.Step({InputEvent::KeyDown(Key::F)});
+    CHECK(scene.journal.Took("press1"));
+    REQUIRE(scene.Abilities().UnbindInput());
+    CHECK(scene.journal.Took("release2 release1") && scene.BindingCount() == 0 && logs.Took(0));
+
+    // 풀어 둔 것은 저장해도 다시 잇지 않는다.
+    next.Refresh(scene, MapOrder);
+    scene.Step();
+    CHECK(scene.BindingCount() == 0);
+}
+
+// 새 표로 옮기며 떼는 가운데 게임이 풀면 푼 채로 남는다.
+TEST(AbilityInputBinding_UnbindsWhileFollowingASavedMap) {
+    SwappedMap next;
+    BindingScene scene(GrantPreloadScene::Id(MapOrder), 0.0f, MapLayout::Plain, true);
+    (void)scene.Listen(PrimaryTag);
+    REQUIRE(scene.Bind());
+    scene.Settle();
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    auto hook = decltype(scene.probe.hook)::TryCreate(
+        scene.world.system,
+        [&](ability_test::TestAbilityCall call, ability_test::TestAbility&) noexcept {
+            if (call == ability_test::TestAbilityCall::InputReleased) {
+                CHECK(scene.Abilities().UnbindInput());
+            }
+        });
+    REQUIRE(hook);
+    scene.probe.hook = Move(hook.Value());
+    next.Refresh(scene, MapOrder);
+    scene.Step();
+    CHECK(scene.BindingCount() == 0);
+}
+
+// 새 표로 잇지 못하면 옛 표로 남는다.
+TEST(AbilityInputBinding_KeepsTheOldMapWhenOutOfMemory) {
+    constexpr usize MaxAttempts = 100;
+    SwappedMap next;
+    usize attempt = 1;
+    for (; attempt < MaxAttempts; ++attempt) {
+        BindingScene scene(GrantPreloadScene::Id(MapOrder), 0.0f, MapLayout::Plain, true);
+        AbilityLogs logs;
+        const AbilityHandle first = scene.Listen(PrimaryTag);
+        const AbilityHandle second = scene.Listen(DashTag);
+        REQUIRE(scene.Bind());
+        scene.Settle();
+        next.Refresh(scene, MapOrder);
+        scene.world.memory.FailOnAttempt(attempt);
+        const bool ticked = scene.world.Frame();
+        scene.world.memory.DisableFailure();
+        REQUIRE(ticked && scene.BindingCount() == EntryCount);
+        (void)logs.logs.Pump();
+        const bool followed = logs.sink.errors == 0;
+        CHECK(logs.Took(followed ? 0 : 1, 0, followed ? "" : "OutOfMemory"));
+        scene.Step({InputEvent::KeyDown(Key::Space)});
+        CHECK(scene.Abilities().IsAbilityActive(followed ? second : first));
+        if (followed) {
+            break;
+        }
+    }
+
+    CHECK(attempt > 3 && attempt < MaxAttempts);
 }
 
 // 잇다가 메모리가 모자라면 하나도 걸지 않고 알린다.

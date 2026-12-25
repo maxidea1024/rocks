@@ -548,7 +548,7 @@ void AbilityList::FinishEnd(const SharedPtr<AbilityInstance>& instance) noexcept
         grant->Leave(AbilityGrant::Leaving::WhenEnded);
     }
 
-    if (grant->IsLeaving() && !grant->IsActive()) {
+    if ((grant->IsLeaving() || grant->nextTemplates) && !grant->IsActive()) {
         hasEnded_ = true;
     }
 

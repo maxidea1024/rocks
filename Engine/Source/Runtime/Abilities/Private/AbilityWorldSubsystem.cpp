@@ -1,4 +1,5 @@
 #include "AbilityConsole.h"
+#include "AbilitySystemAccess.h"
 #include "AbilitySystemState.h"
 #include "AbilityTaskAccess.h"
 #include "AbilityTemplateStore.h"
@@ -36,6 +37,33 @@ namespace {
 bool AbilityWorldSubsystemWanted(const void* owner) noexcept {
     const WorldKind kind = static_cast<const World*>(owner)->Kind();
     return kind == WorldKind::Game || kind == WorldKind::Tryout || kind == WorldKind::Preview;
+}
+
+// 등록된 능력 컴포넌트 모두의 상태를 out에 담는다. 오류: 할당 실패.
+Result<void> CollectAbilitySystems(World& world,
+                                   Array<SharedPtr<detail::AbilitySystemState>>& out) noexcept {
+    Array<ObjectHandle> components(out.GetAllocator());
+    Result<void> collected = Result<void>::Success();
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        const auto count = world.GetComponents(actor, {});
+        if (!collected || !count) {
+            return;
+        }
+
+        collected = components.TryResize(count.Value());
+        if (!collected || !world.GetComponents(actor, components.View())) {
+            return;
+        }
+
+        for (const ObjectHandle component : components) {
+            SharedPtr<detail::AbilitySystemState> state =
+                detail::AbilitySystemAccess::StateOf(world, component);
+            if (state && collected) {
+                collected = out.TryPushBack(Move(state));
+            }
+        }
+    });
+    return collected;
 }
 
 // 입력이 눌려 있는 컴포넌트마다 한 번씩 처리한다.
@@ -100,6 +128,7 @@ Result<void> AbilityWorldSubsystem::Initialize(World& world) noexcept {
 
     state_ = Move(state.Value());
     templates_ = Move(templates.Value());
+    state_->templates = templates_.Get();
     AssetManager* const manager = FindAssetManager(world);
     return manager != nullptr ? templates_->BindManager(*manager) : Result<void>::Success();
 }
@@ -114,6 +143,7 @@ void AbilityWorldSubsystem::PreDeinitialize(World&) noexcept {
 void AbilityWorldSubsystem::Deinitialize(World& world) noexcept {
     if (state_) {
         state_->closing = true;
+        state_->templates = nullptr;
         world.CancelAfterScriptCall(state_.Get());
     }
 
@@ -234,10 +264,33 @@ void AbilityWorldSubsystem::ClearCueSink(const IAbilityCueSink& sink) noexcept {
     }
 }
 
+void AbilityWorldSubsystem::FollowTemplates(World& world) noexcept {
+    const uint64 replacements = templates_->Replacements();
+    if (replacements == followedReplacements_) {
+        return;
+    }
+
+    // 바꾸며 부른 게임 코드가 Actor와 컴포넌트를 더하거나 없앨 수 있으므로 먼저 모은다.
+    Array<SharedPtr<detail::AbilitySystemState>> systems(*allocator_);
+    if (auto collected = CollectAbilitySystems(world, systems); !collected) {
+        Log::Error(LogAbilities,
+                   "The saved ability assets could not be given to the running abilities: {Error}. "
+                   "This is tried again in the next frame",
+                   ErrorCodeName(collected.Error()));
+        return;
+    }
+
+    followedReplacements_ = replacements;
+    for (const SharedPtr<detail::AbilitySystemState>& system : systems) {
+        system->FollowTemplates();
+    }
+}
+
 void AbilityWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {
     ++state_->frame;
     state_->wasPaused = context.paused;
     templates_->Update();
+    FollowTemplates(world);
     if (state_->console != nullptr) {
         state_->console->Update();
     }

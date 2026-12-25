@@ -21,7 +21,7 @@
 
 // 능력의 부여, 회수, 객체의 수명이다. 시작과 끝은 AbilityListRun.cpp에, 비용과 재사용 대기는
 // AbilityListCosts.cpp에, 효과가 주는 능력은 AbilityListEffects.cpp에, AbilityKit이 주는 능력은
-// AbilityListKits.cpp에 있다.
+// AbilityListKits.cpp에, 다시 저장한 에셋은 AbilityListRefresh.cpp에 있다.
 namespace rocks::detail {
 
 AbilityList::AbilityList(AbilitySystemState& owner, const SharedPtr<AbilityWorldState>& world,
@@ -169,9 +169,13 @@ AbilityList::MakeGrant(AssetId asset, float level, const AbilityGrantOptions& op
             return Made::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (auto added = grant.tags.TryAdd(tag); !added) {
+        if (auto added = grant.dynamicTags.TryAdd(tag); !added) {
             return Made::Failure(added.Error());
         }
+    }
+
+    if (auto copied = grant.tags.TryCopyFrom(grant.dynamicTags); !copied) {
+        return Made::Failure(copied.Error());
     }
 
     if (options.inputTag.IsValid() && !dictionary.Contains(options.inputTag)) {
@@ -232,7 +236,7 @@ void AbilityList::RunChanges() noexcept {
     while (hasEnded_ || !changes_.IsEmpty()) {
         if (hasEnded_) {
             hasEnded_ = false;
-            RemoveEnded();
+            SettleEnded();
             continue;
         }
 
@@ -355,14 +359,17 @@ AbilityList::Change* AbilityList::FindWaitingStart(const AbilityGrant& grant) no
     return nullptr;
 }
 
-void AbilityList::RemoveEnded() noexcept {
-    // 하나를 빼는 동안 부른 게임 코드가 목록을 비울 수 있다.
+void AbilityList::SettleEnded() noexcept {
+    // 하나를 빼거나 바꾸는 동안 부른 게임 코드가 목록을 비울 수 있다.
     usize index = 0;
     while (index < grants_.Size()) {
         const SharedPtr<AbilityGrant> grant = grants_[index];
         if (grant->IsLeaving() &&
             (grant->leaving == AbilityGrant::Leaving::Now || !grant->IsActive())) {
             Retire(grant);
+        } else if (CanRenew(*grant)) {
+            // 끝나면 적어 둔 것이 없으므로 다시 보고 넘어간다.
+            Renew(grant);
         } else {
             ++index;
         }
@@ -409,6 +416,10 @@ void AbilityList::Retire(const SharedPtr<AbilityGrant>& grant) noexcept {
         ReleaseInstance(*grant->primary);
     }
 
+    if (grant->nextPrimary) {
+        ReleaseInstance(*grant->nextPrimary);
+    }
+
     Notify({.kind = AbilityEventKind::Removed}, *grant);
 }
 
@@ -416,6 +427,13 @@ void AbilityList::Retire(const SharedPtr<AbilityGrant>& grant) noexcept {
 
 void AbilityList::StartReading(const SharedPtr<AbilityGrant>& grant) noexcept {
     if (grant->templates) {
+        // 다시 저장하기 전에 붙은 효과가 준 것이면 옛 사본이다.
+        if (FindNextTemplates(*grant)) {
+            grant->templates = Move(grant->nextTemplates);
+            grant->nextTemplates.Reset();
+            grant->definition = grant->nextDefinition;
+        }
+
         Prepare(grant);
         return;
     }
@@ -474,13 +492,7 @@ void AbilityList::Prepare(const SharedPtr<AbilityGrant>& grant) noexcept {
 
     grant->prepared = true;
     grant->knowsTags = true;
-    {
-        // 받자마자 스스로를 시작시키면 이 함수가 끝난 뒤에 시작한다.
-        const Using use(grant->primary);
-        (void)Call(*grant->primary, [](Ability& ability) noexcept { ability.OnGranted(); });
-    }
-
-    if (!grant->gone) {
+    if (TellGranted(grant)) {
         grant->granted = true;
         Notify({.kind = AbilityEventKind::Granted}, *grant);
         if (!grant->startCancelled) {
@@ -489,6 +501,12 @@ void AbilityList::Prepare(const SharedPtr<AbilityGrant>& grant) noexcept {
 
         grant->startCancelled = false;
     }
+}
+
+bool AbilityList::TellGranted(const SharedPtr<AbilityGrant>& grant) noexcept {
+    const Using use(grant->primary);
+    (void)Call(*grant->primary, [](Ability& ability) noexcept { ability.OnGranted(); });
+    return !grant->gone;
 }
 
 Result<void> AbilityList::ResolveClass(AbilityGrant& grant) noexcept {

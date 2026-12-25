@@ -7,6 +7,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
+#include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/SoftObjectRef.h>
 
@@ -35,6 +36,9 @@ public:
 
     // 이제부터 센다. 처음 세는 것은 다음 Review다.
     void Start(const AbilitySystemComponent& component) noexcept;
+
+    // 테이블을 다시 저장했으면 건 효과를 모두 떼고 새 테이블로 센다(3.7절). 게임 코드를 부른다.
+    void FollowTemplates() noexcept;
 
     // serial번 효과가 이 표가 건 것인지다.
     bool Owns(uint64 serial) const noexcept;
@@ -90,6 +94,12 @@ private:
     // 이 처리에서 이미 실패한 일인지다.
     bool Failed(const Response& response, uint32 level) const noexcept;
     void MarkFailed(Response& response, uint32 level) noexcept;
+    // templates의 항목마다 빈 자리를 out에 만든다. 오류: 할당 실패.
+    static Result<void> MakeEntries(const AbilityTemplateSet& templates,
+                                    Array<Entry>& out) noexcept;
+    // 건 효과를 모두 떼고 next_로 바꾼다. 떼지 못한 것이 있으면 다음 처리에 다시 한다. 반환: 이제
+    // 세어도 되는지다.
+    bool SwitchTable() noexcept;
     // 세는 것이 마지막으로 본 뒤 바뀌었는지다. 지금 것을 본 것으로 적는다.
     bool TakeChange() noexcept;
 
@@ -98,6 +108,8 @@ private:
     AbilityTemplateLease lease_;
     // 시작한 뒤부터 떠날 때까지 있다.
     SharedPtr<const AbilityTemplateSet> templates_;
+    // 다시 저장한 테이블이다. 다음 Review가 이것으로 바꾼다.
+    SharedPtr<const AbilityTemplateSet> next_;
     Array<Entry> entries_;
     uint64 seenTags_ = 0;
     uint64 seenStacks_ = 0;

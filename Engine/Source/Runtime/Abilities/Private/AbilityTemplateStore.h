@@ -68,6 +68,16 @@ public:
     // 살아 있는 사본이다. 없거나 다른 타입의 에셋이면 null이다.
     SharedPtr<const AbilityTemplateSet> Find(AssetId asset, TypeId type) const noexcept;
 
+    // 다시 저장해 templates를 대신하게 된 가장 새 사본이다. templates가 가장 새것이거나 이 목록이
+    // 만든 것이 아니면 null이다.
+    SharedPtr<const AbilityTemplateSet>
+    NewestOf(const AbilityTemplateSet& templates) const noexcept;
+
+    // 사본을 새것으로 바꾼 횟수다. 달라졌으면 옛 사본을 쥔 쪽이 NewestOf를 다시 본다.
+    uint64 Replacements() const noexcept {
+        return replacements_;
+    }
+
     // 살아 있는 사본이 보낼 연출 신호를 sink에 알린다.
     void PreloadCues(IAbilityCueSink& sink) const noexcept;
 
@@ -86,6 +96,17 @@ private:
 
     struct Entry {
         explicit Entry(Allocator& allocator) noexcept : older(allocator) {
+        }
+
+        // set이 바꾸기 앞의 사본인지다.
+        bool IsOlder(const AbilityTemplateSet& set) const noexcept {
+            for (const WeakPtr<const AbilityTemplateSet>& previous : older) {
+                if (previous.Lock().Get() == &set) {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         // 바꾸기 앞의 사본을 쥔 것이 있는지다.
@@ -144,6 +165,7 @@ private:
     AssetManager* manager_ = nullptr;
     SharedPtr<Inbox> inbox_;
     uint64 lastSerial_ = 0;
+    uint64 replacements_ = 0;
     // 마지막으로 항목을 훑은 때의 AssetManager::CompletedRefreshes다.
     uint64 seenRefreshes_ = 0;
     // 읽는 동안 또 저장했을 수 있어 다음 Update가 훑는다.

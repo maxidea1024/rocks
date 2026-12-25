@@ -84,6 +84,13 @@ void AbilitySystemState::TickInput(bool paused) noexcept {
     }
 }
 
+void AbilitySystemState::FollowTemplates() noexcept {
+    // 앞의 것이 부른 게임 코드가 컴포넌트를 World에서 뺐으면 뒤의 것은 아무 일도 하지 않는다.
+    tagEffects_.FollowTemplates();
+    abilities_.FollowTemplates();
+    input_.FollowTemplates();
+}
+
 bool AbilitySystemState::KeepsInputTick() noexcept {
     listedForInput_ = abilities_.HasPressedInput() || input_.IsFollowing();
     return listedForInput_;

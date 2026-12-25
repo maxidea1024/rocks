@@ -198,6 +198,9 @@ public:
     // 시작해 본다. 게임 코드를 부른다.
     void TickInput(bool paused) noexcept;
 
+    // 다시 저장한 에셋의 새 사본으로 바꾼다(3.7절). 게임 코드를 부른다.
+    void FollowTemplates() noexcept;
+
     // TickInput을 계속 불러야 하는지다. 거짓이면 ListForInput을 다시 부를 때까지 부르지 않는다.
     bool KeepsInputTick() noexcept;
 

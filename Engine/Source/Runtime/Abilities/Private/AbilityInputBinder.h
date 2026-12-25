@@ -48,6 +48,10 @@ public:
     // 사라지면 끝났다는 이벤트가 오지 않는다.
     void ReleaseSilent() noexcept;
 
+    // 이은 표를 다시 저장했으면 새 표로 다시 잇는다(3.7절). 눌려 있던 것은 뗀 것으로 듣는다. 게임
+    // 코드를 부른다. 다시 잇지 못하면 Error를 남기고 옛 표로 남는다.
+    void FollowTemplates() noexcept;
+
     // 입력 컴포넌트가 다시 만들어졌으면 새것에 바인딩을 다시 건다. 게임 코드를 부르지 않는다.
     uint32 RemapHandles(ActorRegenerationRemap remap, void* user) noexcept;
 
@@ -87,12 +91,16 @@ private:
         ObjectHandle input{};
         AssetId map{};
         AbilityTemplateLease lease{};
+        // 이을 때 읽은 표다. 아직 읽고 있으면 null이다.
+        SharedPtr<const AbilityTemplateSet> templates{};
         // 이은 뒤에는 늘거나 줄지 않는다.
         Array<Action> actions;
         // 확인, 취소, 표의 항목의 순서다.
         Array<Entry> entries;
     };
 
+    // link를 새 표로 다시 만들어 건다. lease는 새것으로 옮긴다. 오류면 link는 그대로다.
+    Result<SharedPtr<Link>> Relink(const SharedPtr<Link>& link) noexcept;
     void OnRead(const SharedPtr<Link>& link, ErrorCode error) noexcept;
     // 읽은 표를 link에 옮긴다. 오류: 할당 실패.
     static Result<void> FillLink(Link& link) noexcept;
@@ -110,6 +118,8 @@ private:
     void EndPress(Link& link, usize index) noexcept;
     // entry가 누른 것을 뗀다.
     void Release(Entry& entry) noexcept;
+    // link_가 아니게 된 link의 바인딩을 풀고 누른 것을 뗀다. 게임 코드를 부른다.
+    void Drop(Link& link) noexcept;
     void RemoveBindings(Link& link) noexcept;
     static void ForgetBindings(Link& link) noexcept;
     // 멈춘 프레임이나 다시 움직이는 첫 프레임이다. 이때 시작된 액션은 듣지 않는다.
