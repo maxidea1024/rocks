@@ -26,6 +26,13 @@
 #define SKY_LIGHTING_CUBE forwardLight_skyLightCube
 #define SKY_LIGHTING_CUBE_SAMPLER forwardLight_skyLightCubeSampler
 #define SKY_LIGHTING_IRRADIANCE forwardLight_skyIrradiance
+// 구운 조명을 받는 pass는 텍스처 한 장을 아끼려고 sky 조도를 광원 데이터에서 읽는다(Renderer 30.6.12절 — 16장
+// 형식에서 머티리얼 텍스처의 자리가 는다).
+#if defined(STATIC_LIGHTING_POLICY)
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+#define SKY_LIGHTING_IRRADIANCE_IN_LIGHT_DATA 1
+#endif
+#endif
 #define REFLECTION_CAPTURES_CUBE_ARRAY forwardLight_reflectionCubeArray
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"

@@ -54,6 +54,8 @@ static const float SkyFilterCosineRoughness = 0.99;
 static const float SkyFilterLowRoughness = 0.1;
 // cube 면 수다(쓰기 층 = cube × 면 수 + 면).
 static const uint SkyCubeFaceCount = 6u;
+// 조도 텍스처의 칸 수(SH 7 + 평균 밝기 — SkyLight.h SkyIrradianceElementCount)다.
+static const uint SkyIrradianceTexelCount = 8u;
 static const uint SkyFilterLowSamples = 32u;
 static const uint SkyFilterSamples = 64u;
 static const float SkyFilterHammersleyClamp = 0.995;
@@ -363,6 +365,17 @@ void ReflectionCaptureBrightnessCompute() {
     const float3 weight = float3(SkyChannelAverage, SkyChannelAverage, SkyChannelAverage);
     const float average = max(dot(total / float(SkyCubeFaceCount), weight), 0.0);
     reflectionBrightnessTarget[SkyLightPass.mip.x] = asuint(average);
+}
+
+// 조도 텍스처를 float bit 그대로 버퍼에 옮긴다(30.6.12절). 렌더러가 이 버퍼를 광원 데이터의 조도 행에 복사한다.
+[numthreads(1, 1, 1)]
+void SkyIrradianceRowsCompute() {
+    for (uint texel = 0u; texel < SkyIrradianceTexelCount; ++texel) {
+        const uint4 bits = asuint(irradianceSource.Load(int3(texel, 0, 0)));
+        for (uint channel = 0u; channel < 4u; ++channel) {
+            irradianceRowsTarget[texel * 4u + channel] = bits[channel];
+        }
+    }
 }
 
 [numthreads(SKY_LIGHT_GROUP_SIDE, SKY_LIGHT_GROUP_SIDE, 1)]

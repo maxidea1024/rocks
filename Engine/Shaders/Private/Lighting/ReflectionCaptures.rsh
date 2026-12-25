@@ -15,6 +15,7 @@
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Lighting/SkyLightingCube.rsh"
+#include "/Engine/Private/Lighting/SkyLightingSh.rsh"
 
 #if !defined(REFLECTION_CAPTURES_CUBE_ARRAY) || !defined(REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER)
 #error "ReflectionCaptures.rsh needs REFLECTION_CAPTURES_CUBE_ARRAY and REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER"
@@ -37,7 +38,7 @@ static const float ReflectionCaptureMinRoughness = 0.001;
 static const float ReflectionCaptureMinBrightness = 0.0001;
 // 평균 밝기 한 행의 칸 수와 sky light 평균이 있는 조도 텍스처의 자리(Sky/SkyLightCapture.rsf)다.
 static const uint ReflectionCaptureBrightnessPerRow = 4u;
-static const int SkyLightingAverageTexel = 7;
+static const uint SkyLightingAverageTexel = 7u;
 
 // 구운 조명과 섞는 계수(x 기울기, y 절편, z 상한)와 slot 평균의 행이다.
 uint ReflectionCaptureMixingRow() {
@@ -199,7 +200,7 @@ float3 ReflectionCaptureComposite(float3 P, float3 R, float roughness, float sta
         const bool bakedSky = SkyLightingPresent() && (uint)skyLightParameters.y != SkyLightingDiffuseDynamic;
         if (bakedSky) {
             result += alpha * skyReflection;
-            averageBrightness += brightness.y * SKY_LIGHTING_IRRADIANCE.Load(int3(SkyLightingAverageTexel, 0, 0)).x *
+            averageBrightness += brightness.y * SkyIrradianceTexel(SkyLightingAverageTexel).x *
                                  Luminance(skyLightColor.rgb);
             alpha = 0.0;
         }

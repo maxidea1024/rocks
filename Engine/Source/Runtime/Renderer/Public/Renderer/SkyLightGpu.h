@@ -14,6 +14,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/FullscreenPixelShader.h>
+#include <Renderer/LightGrid.h>
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLight.h>
 
@@ -60,11 +61,12 @@ ROCKS_RENDERER_API uint32 SkyLightCubeMipCount(uint32 size) noexcept;
 // 열린 sky light capture 셰이더다(CS 넷 — capture·축소·필터·SH 순).
 struct SkyLightShaders {
     // sky light CS 넷 + 반사 capture CS 둘(30.3절 RS7b2 — face 옮기기·배열 복사) + 지정 cube 복사
-    // CS(30.3절 RS7b5b) + 반사 capture 평균 밝기 CS(30.6.8절 RS7e3)다.
-    static constexpr uint32 Count = 8;
+    // CS(30.3절 RS7b5b) + 반사 capture 평균 밝기 CS(30.6.8절 RS7e3) + 조도 행 옮기기 CS(30.6.12절 —
+    // 엔진 집합에 없을 수 있다)다.
+    static constexpr uint32 Count = 9;
     uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
                              NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
-                             NoShaderSetEntry, NoShaderSetEntry};
+                             NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
     SharedConstantSlotMap slotMaps[Count];
     UniquePtr<ShaderResourceMap> resources[Count];
     // 실시간 capture 구름 합성 PS(44.5f절 VC6d1 — FullscreenTriangleVertex와 짝)다.
@@ -127,7 +129,8 @@ struct SkyLightCaptureOutputs {
 };
 
 // 엔진 집합에서 CS 넷을 연다. 실패: 타입 없음(엔진 셰이더 쿠킹이 오래됨) NotFound, 지도 생성 실패 —
-// 모두 Log Error와 그 오류.
+// 모두 Log Error와 그 오류. 조도 행 옮기기 CS만은 없어도 성공한다(Log Error 한 번 —
+// AddSkyIrradianceRowsPass가 null을 준다).
 ROCKS_RENDERER_API Result<void> OpenSkyLight(Allocator& allocator, ShaderSet& shaders,
                                              const SharedConstantSlotTable& slots,
                                              SkyLightShaders& out) noexcept;
@@ -195,6 +198,26 @@ ROCKS_RENDERER_API Result<GraphTexture>
 AddSkyIrradiancePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                      const SkyLightShaders& opened, const SharedConstantBindings& bindings,
                      GraphTexture convolved, uint32 size) noexcept;
+
+// 조도 텍스처(AddSkyIrradiancePass 결과) 여덟 칸을 float bit 그대로 새 버퍼(R32Uint 32칸)에
+// 옮긴다(30.6.12절). 구운 조명 정책이 있는 Forward+ pass는 텍스처 자리를 아끼려고 조도를 광원
+// 데이터 버퍼에서 읽는다. 셰이더가 엔진 집합에 없으면 null 버퍼다(OpenSkyLight가 이미 알렸다). 공유
+// 상수를 읽지 않는다.
+//
+// 사용 예:
+//   auto rows = render::AddSkyIrradianceRowsPass(graph, cache, engineSet, opened, bindings,
+//                                                irradiance);
+//   render::AddSkyIrradianceUploadPass(graph, rows.Value(), view.lightGrid, lightData);
+ROCKS_RENDERER_API Result<GraphBuffer>
+AddSkyIrradianceRowsPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                         const SkyLightShaders& opened, const SharedConstantBindings& bindings,
+                         GraphTexture irradiance) noexcept;
+
+// 옮긴 버퍼를 grid의 조도 행(ViewLightGrid::skyIrradianceStart)에 복사한다. lightData는 그 grid를
+// 올린 버퍼다. rows가 null이면 아무것도 하지 않는다(행은 0으로 남는다).
+ROCKS_RENDERER_API Result<void> AddSkyIrradianceUploadPass(RenderGraph& graph, GraphBuffer rows,
+                                                           const ViewLightGrid& grid,
+                                                           GraphBuffer lightData) noexcept;
 
 // 네 단계를 차례로 넣는다. 지정 cube가 아니고 아래 반구를 덮으면(w ≥ 0) capture CS 뒤 face마다
 // 구름 없는 합성 PS가 덮는다(44.5f절 VC6d1 — 구름까지 합성하려면 AddSkyCapturePass·

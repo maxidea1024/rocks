@@ -1073,8 +1073,8 @@ struct alignas(16) MeshPassParameters {
     TranslucentShadowResources translucentShadow;
     // 후처리 머티리얼 입력(Renderer 51.9.6절 PP6c — PostMaterialPixel만 묶어 읽는다)이다.
     PostMaterialResources postMaterial;
-    // 구운 라이트맵의 texel 상태(Ignis 14.19.6절 — 보기 모드 Lightmap Density·LightmapTexels의 pass만
-    // 묶는다, RenderLightmapTexelTable의 배치)다.
+    // 구운 라이트맵의 texel 상태(Ignis 14.19.6절 — 보기 모드 Lightmap Density·LightmapTexels의
+    // pass만 묶는다, RenderLightmapTexelTable의 배치)다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> lightmapTexelMarks;
 };
 
@@ -2292,6 +2292,11 @@ struct alignas(16) SkyLightParameters {
     // 30.6.8절 RS7e3)다.
     GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
         reflectionBrightnessTarget;
+    // irradianceTarget에 쓴 조도 텍스처와, 그 값을 float bit로 옮길 버퍼(32칸 —
+    // SkyIrradianceRowsCompute만 묶는다, 30.6.12절)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> irradianceSource;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        irradianceRowsTarget;
 };
 
 // 실시간 sky light capture 구름 합성 PS의 자원이다(Renderer 44.5f절 VC6d1 — 엔진 타입

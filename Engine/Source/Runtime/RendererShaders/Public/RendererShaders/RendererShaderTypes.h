@@ -1027,6 +1027,9 @@ ROCKS_SHADER_TYPE_NAME(ReflectionCaptureCopyComputeType, "ReflectionCaptureCopyC
 // (reflectionBrightnessTarget).
 ROCKS_SHADER_TYPE_NAME(ReflectionCaptureBrightnessComputeType,
                        "ReflectionCaptureBrightnessCompute");
+// sky 조도 텍스처를 광원 데이터에 넣을 버퍼로 옮기는 CS(30.6.12절 — 같은 원문)다
+// (irradianceRowsTarget).
+ROCKS_SHADER_TYPE_NAME(SkyIrradianceRowsComputeType, "SkyIrradianceRowsCompute");
 // 지정 cube 복사 CS(30.3절 RS7b5b — 같은 원문): 원본 cube를 Z축으로 돌려 capture cube mip 0에
 // 쓴다(captureTarget).
 ROCKS_SHADER_TYPE_NAME(SkyCubemapCopyComputeType, "SkyCubemapCopyCompute");

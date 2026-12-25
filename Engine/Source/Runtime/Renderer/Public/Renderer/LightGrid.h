@@ -236,6 +236,10 @@ struct ViewLightGrid {
     // 평균 버퍼를 이 자리에 복사한다. 구운 조명이나 capture가 없는 view는 0행이다.
     uint32 reflectionBrightnessStart = 0;
     uint32 reflectionBrightnessRows = 0;
+    // sky light 조도 여덟 행의 시작(float4 번호 — captureDataStart 바로 앞, 30.6.12절)이다. CPU는
+    // 0으로 채우고, 구운 조명이 있는 view는 렌더러 GPU가 조도 텍스처의 값을 이 자리에
+    // 복사한다(AddSkyIrradianceUploadPass).
+    uint32 skyIrradianceStart = 0;
 };
 
 // view의 light grid 입력을 만든다(24.4절): 광원 데이터 묶기(directional 먼저), 판정 데이터, 먼

@@ -353,10 +353,17 @@ render::RenderSkyLightDesc LightmapSceneSky(LightmapSceneFrame frame) noexcept {
         desc.diffuse = render::RenderSkyLightDiffuse::OccludedInLightmap;
         desc.castShadows = false;
         break;
+    case LightmapSceneFrame::SkyRecaptured:
+        desc.diffuse = render::RenderSkyLightDiffuse::OccludedInLightmap;
+        desc.castShadows = false;
+        desc.captureRevision = 1;
+        break;
     case LightmapSceneFrame::SkyOccluded:
     case LightmapSceneFrame::SkyEmptySlots:
     case LightmapSceneFrame::SkyMixed:
         desc.diffuse = render::RenderSkyLightDiffuse::OccludedInLightmap;
+        // 번호가 그대로면 다시 찍지 않는다.
+        desc.captureRevision = 1;
         break;
     default:
         desc.present = false;
@@ -368,7 +375,7 @@ render::RenderSkyLightDesc LightmapSceneSky(LightmapSceneFrame frame) noexcept {
 
 namespace {
 
-// 하늘 프레임 넷을 대조한다. 모두 SkyBaked를 뺀 차이라 라이트맵과 하늘 반사가 빠진다.
+// 하늘 프레임 다섯을 대조한다. 모두 SkyBaked를 뺀 차이라 라이트맵과 하늘 반사가 빠진다.
 void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool layered, bool readsSkyOcclusion,
                            DecalCheck check) noexcept {
     const double colorTolerance = layered ? LayeredColorTolerance : 0.0;
@@ -381,6 +388,7 @@ void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool layered, bool
         const double ratio = readsSkyOcclusion ? ExpectedSkyRatio(side) : 1.0;
         double dynamicError = 0.0;
         double lightmapError = 0.0;
+        double recapturedError = 0.0;
         double ratioError = 0.0;
         double ratioSample = 0.0;
         for (int32 y = FirstRow; y < LastRow; ++y) {
@@ -394,9 +402,11 @@ void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool layered, bool
                 };
                 const Vec3d dynamic = added(LightmapSceneFrame::SkyDynamic);
                 const Vec3d unoccluded = added(LightmapSceneFrame::SkyUnoccluded);
+                const Vec3d recaptured = added(LightmapSceneFrame::SkyRecaptured);
                 const Vec3d occluded = added(LightmapSceneFrame::SkyOccluded);
                 dynamicError = math::Max(dynamicError, RelativeError(dynamic, expected));
                 lightmapError = math::Max(lightmapError, RelativeError(unoccluded, dynamic));
+                recapturedError = math::Max(recapturedError, RelativeError(recaptured, unoccluded));
                 ratioSample = occluded.x / unoccluded.x;
                 ratioError = math::Max(
                     ratioError, math::Max(math::Abs(ratioSample - ratio),
@@ -406,13 +416,17 @@ void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool layered, bool
         }
 
         const char* name = side == 0 ? "left" : "right";
-        printf("    scene LM %s sky: dynamic error %.5f, lightmap error %.5f, occlusion %.4f, "
-               "reference %.4f, error %.5f\n",
-               name, dynamicError, lightmapError, ratioSample, ratio, ratioError);
+        printf(
+            "    scene LM %s sky: dynamic error %.5f, lightmap error %.5f, recaptured error %.5f, "
+            "occlusion %.4f, reference %.4f, error %.5f\n",
+            name, dynamicError, lightmapError, recapturedError, ratioSample, ratio, ratioError);
         check(dynamicError <= SkyTolerance + colorTolerance,
               "scene LM dynamic sky light matches the lower hemisphere irradiance");
         check(lightmapError <= RelativeTolerance + colorTolerance,
               "scene LM sky light added with the lightmap matches the dynamic sky light");
+        check(
+            recapturedError <= RelativeTolerance + colorTolerance,
+            "scene LM sky light added with the lightmap is kept in a frame that captures the sky");
         check(ratioError <= SkyRatioTolerance,
               side == 0
                   ? "scene LM stationary sky light is multiplied by the baked sky occlusion"

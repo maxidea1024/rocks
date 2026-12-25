@@ -30,6 +30,8 @@ TraceScopeName ReflectionFacePassName("Renderer.ReflectionCaptureFace");
 TraceScopeName ReflectionFilterPassName("Renderer.ReflectionCaptureFilter");
 TraceScopeName ReflectionCopyPassName("Renderer.ReflectionCaptureCopy");
 TraceScopeName ReflectionBrightnessPassName("Renderer.ReflectionCaptureBrightness");
+TraceScopeName SkyIrradianceRowsPassName("Renderer.SkyLightIrradianceRows");
+TraceScopeName SkyIrradianceUploadPassName("Renderer.SkyLightIrradianceUpload");
 TraceScopeName SkyCubemapCopyPassName("Renderer.SkyLightCubemapCopy");
 TraceScopeName SkyCloudComposePassName("Renderer.SkyLightCloudCompose");
 
@@ -42,6 +44,8 @@ constexpr uint32 ReflectionFaceIndex = 4;
 constexpr uint32 ReflectionCopyIndex = 5;
 constexpr uint32 SkyCubemapCopyIndex = 6;
 constexpr uint32 ReflectionBrightnessIndex = 7;
+// 이 CS만 엔진 집합에 없어도 열린다(30.6.12절).
+constexpr uint32 SkyIrradianceRowsIndex = 8;
 
 constexpr shader::ShaderTypeName SkyLightTypes[SkyLightShaders::Count] = {
     SkyCaptureComputeType,
@@ -51,20 +55,32 @@ constexpr shader::ShaderTypeName SkyLightTypes[SkyLightShaders::Count] = {
     ReflectionCaptureFaceComputeType,
     ReflectionCaptureCopyComputeType,
     SkyCubemapCopyComputeType,
-    ReflectionCaptureBrightnessComputeType};
+    ReflectionCaptureBrightnessComputeType,
+    SkyIrradianceRowsComputeType};
 
 // capture CS가 읽는 구름 그림자 표본 buffer의 binding 자리(44.5d절 VC4b5b)다.
 constexpr uint32 SkyCaptureCloudShadowSamplingSlot = 0;
 
-// CS마다 쓰기 텍스처의 이름이다. 평균 밝기 CS는 버퍼에 쓰므로 비어 있다.
-constexpr const char* SkyLightTargets[SkyLightShaders::Count] = {
-    SkyCaptureTargetName, SkyCubeTargetName, SkyCubeTargetName,    SkyIrradianceTargetName,
-    SkyCaptureTargetName, SkyCubeTargetName, SkyCaptureTargetName, ""};
+// CS마다 쓰기 텍스처의 이름이다. 평균 밝기 CS와 조도 행 CS는 버퍼에 쓰므로 비어 있다.
+constexpr const char* SkyLightTargets[SkyLightShaders::Count] = {SkyCaptureTargetName,
+                                                                 SkyCubeTargetName,
+                                                                 SkyCubeTargetName,
+                                                                 SkyIrradianceTargetName,
+                                                                 SkyCaptureTargetName,
+                                                                 SkyCubeTargetName,
+                                                                 SkyCaptureTargetName,
+                                                                 "",
+                                                                 ""};
 
 graphics::PipelineBindingNames SkyLightBindingNames(uint32 index) noexcept {
     graphics::PipelineBindingNames names;
     if (index == ReflectionBrightnessIndex) {
         names.writableBuffers[0] = "reflectionBrightnessTarget";
+        return names;
+    }
+
+    if (index == SkyIrradianceRowsIndex) {
+        names.writableBuffers[0] = "irradianceRowsTarget";
         return names;
     }
 
@@ -361,6 +377,15 @@ Result<void> OpenSkyLight(Allocator& allocator, ShaderSet& shaders,
     const char* reason = nullptr;
     for (uint32 index = 0; index < SkyLightShaders::Count; ++index) {
         auto entry = shaders.FindEntry(SkyLightTypes[index].hash, shader::NoVertexInputType);
+        if (!entry && index == SkyIrradianceRowsIndex) {
+            Log::Error(LogRenderer,
+                       "Renderer sky light has no {Type} in the engine shader set (recook the "
+                       "engine shaders); surfaces with baked lighting get no sky light in the "
+                       "forward passes: {Error}",
+                       SkyLightTypes[index].name, ErrorCodeName(entry.Error()));
+            continue;
+        }
+
         if (!entry) {
             Log::Error(LogRenderer,
                        "Renderer sky light needs {Type} in the engine shader set (recook the "
@@ -1180,6 +1205,84 @@ Result<void> AddReflectionCaptureBrightnessPass(RenderGraph& graph, PipelineCach
     record.groups.z = 1;
     return AddSkyLightPass(graph, opened, ReflectionBrightnessIndex, pipeline.Value(), accesses,
                            parameters, record, ReflectionBrightnessPassName);
+}
+
+Result<GraphBuffer> AddSkyIrradianceRowsPass(RenderGraph& graph, PipelineCache& cache,
+                                             ShaderSet& shaders, const SkyLightShaders& opened,
+                                             const SharedConstantBindings& bindings,
+                                             GraphTexture irradiance) noexcept {
+    if (!opened.resources[SkyIrradianceRowsIndex]) {
+        return Result<GraphBuffer>::Success(GraphBuffer{});
+    }
+
+    auto pipeline =
+        SkyLightPipeline(cache, shaders, opened, SkyIrradianceRowsIndex, "irradiance rows");
+    if (!pipeline) {
+        return Result<GraphBuffer>::Failure(pipeline.Error());
+    }
+
+    graphics::BufferDesc desc;
+    desc.size = uint64{SkyIrradianceElementCount} * sizeof(shader::ShaderFloat4);
+    desc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::ShaderWrite;
+    auto rows = graph.CreateBuffer(desc, "SkyLightIrradianceRows");
+    if (!rows) {
+        return SkyGraphFailure<GraphBuffer>("irradiance rows", rows.Error());
+    }
+
+    graphics::BufferViewDesc writeDesc;
+    writeDesc.format = graphics::PixelFormat::R32Uint;
+    writeDesc.access = graphics::ViewAccess::ReadWrite;
+    auto write = graph.CreateBufferView(rows.Value(), writeDesc);
+    SkyLightParameters* parameters = graph.AllocateParameters<SkyLightParameters>();
+    if (!write || parameters == nullptr) {
+        return SkyGraphFailure<GraphBuffer>("irradiance rows",
+                                            !write ? write.Error() : ErrorCode::OutOfMemory);
+    }
+
+    parameters->irradianceSource.texture = irradiance;
+    parameters->irradianceRowsTarget.view = write.Value();
+    GraphPassAccesses accesses(graph);
+    accesses.Texture(irradiance, graphics::ResourceAccess::SrvCompute)
+        .BufferView(write.Value(), graphics::ResourceAccess::UavCompute);
+    SkyLightRecord record(bindings);
+    record.what = "irradiance rows";
+    record.groups.x = 1;
+    record.groups.y = 1;
+    record.groups.z = 1;
+    if (auto added = AddSkyLightPass(graph, opened, SkyIrradianceRowsIndex, pipeline.Value(),
+                                     accesses, parameters, record, SkyIrradianceRowsPassName);
+        !added) {
+        return Result<GraphBuffer>::Failure(added.Error());
+    }
+
+    return rows;
+}
+
+Result<void> AddSkyIrradianceUploadPass(RenderGraph& graph, GraphBuffer rows,
+                                        const ViewLightGrid& grid, GraphBuffer lightData) noexcept {
+    if (rows.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    const uint64 targetOffset = uint64{grid.skyIrradianceStart} * sizeof(shader::ShaderFloat4);
+    GraphPassAccesses accesses(graph);
+    accesses.Buffer(rows, graphics::ResourceAccess::CopySource)
+        .Buffer(lightData, graphics::ResourceAccess::CopyDestination);
+    auto added = graph.AddPass(
+        SkyIrradianceUploadPassName, GraphPassKind::Copy, GraphPassFlags::None, accesses,
+        [rows, lightData, targetOffset](GraphPassContext& pass) noexcept {
+            constexpr uint64 RowBytes =
+                uint64{SkyIrradianceElementCount} * sizeof(shader::ShaderFloat4);
+            auto copied = pass.Commands().CopyBuffer(pass.Buffer(lightData), targetOffset,
+                                                     pass.Buffer(rows), 0, RowBytes);
+            if (!copied) {
+                Log::Error(LogRenderer,
+                           "Sky light irradiance could not be copied; surfaces with baked lighting "
+                           "get no sky light in the forward passes: {Error}",
+                           ErrorCodeName(copied.Error()));
+            }
+        });
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
 Result<void> AddReflectionCaptureCubemapPasses(RenderGraph& graph, PipelineCache& cache,

@@ -10243,6 +10243,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // 구운 조명 정책이 있는 Forward+ pass는 sky 조도를 광원 데이터에서 읽는다(30.6.12절). sky
+        // capture를 찍는 프레임에는 조도 텍스처가 view 사이에 바뀌므로 바뀔 때마다 다시 옮긴다.
+        if ((view.constants.viewFlags & ViewFlagBakedLighting) != 0 &&
+            sky.values.skyLightColor.w > 0.0f) {
+            if (sky.irradianceRowsSource != sky.irradiance) {
+                auto rows = AddSkyIrradianceRowsPass(graph, cache, *shaders_, skyLight_, bindings,
+                                                     sky.irradiance);
+                if (!rows) {
+                    return Result<void>::Failure(rows.Error());
+                }
+
+                sky.irradianceRows = rows.Value();
+                sky.irradianceRowsSource = sky.irradiance;
+            }
+
+            if (auto added = AddSkyIrradianceUploadPass(graph, sky.irradianceRows, view.lightGrid,
+                                                        lightGridOutput.lightData);
+                !added) {
+                return added;
+            }
+        }
+
         output.lightData = lightGridOutput.lightData;
         output.lightGrid = lightGridOutput.grid;
         // 넘침 진단 판은 다음 AddScenePasses 시작에 요청한다(53.4절 FU4).

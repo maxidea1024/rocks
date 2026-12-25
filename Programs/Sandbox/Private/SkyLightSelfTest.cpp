@@ -521,6 +521,7 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
     render::RenderHandle captureHandle;
     render::RenderHandle convolvedHandle;
     render::RenderHandle irradianceHandle;
+    render::RenderHandle irradianceRowsHandle;
     render::RenderHandle distantHandle;
     render::GraphTexture distantLut;
     if (ok) {
@@ -580,7 +581,16 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
                                                  graphics::ResourceAccess::SrvCompute);
             auto irradiance = graph.ExportTexture(captured.Value().irradiance,
                                                   graphics::ResourceAccess::SrvCompute);
-            ok = capture && convolved && irradiance;
+            // 구운 조명 정책이 읽는 조도 행(Renderer 30.6.12절)이다.
+            auto rows = render::AddSkyIrradianceRowsPass(graph, rig.cache, set, rig.sky, bindings,
+                                                         captured.Value().irradiance);
+            SkyCheck(rows && !rows.Value().IsNull(), "the sky irradiance rows pass is added");
+            auto exportedRows =
+                rows && !rows.Value().IsNull()
+                    ? graph.ExportBuffer(rows.Value(), graphics::ResourceAccess::CopySource)
+                    : Result<render::RenderHandle>::Failure(ErrorCode::NotFound);
+            irradianceRowsHandle = exportedRows ? exportedRows.Value() : render::RenderHandle{};
+            ok = capture && convolved && irradiance && exportedRows;
             if (ok && !distantLut.IsNull()) {
                 auto distant =
                     graph.ExportTexture(distantLut, graphics::ResourceAccess::SrvCompute);
@@ -616,6 +626,15 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
                  .ReadTexture(irradianceTexture.Value(), 0, 0,
                               Span<uint8>(reinterpret_cast<uint8*>(values), sizeof(values)))
                  .IsOk();
+        float rowValues[render::SkyIrradianceElementCount * 4];
+        auto irradianceRows = rig.handles.Buffer(irradianceRowsHandle);
+        ok = ok && irradianceRows &&
+             rig.device
+                 .ReadBuffer(irradianceRows.Value(), 0,
+                             Span<uint8>(reinterpret_cast<uint8*>(rowValues), sizeof(rowValues)))
+                 .IsOk();
+        SkyCheck(ok && platform::MemoryCompare(rowValues, values, sizeof(values)) == 0,
+                 "the sky irradiance rows hold the bits of the irradiance texture");
         for (uint32 index = 0; ok && index < render::SkyIrradianceElementCount; ++index) {
             out.irradiance[index] = Vec4d(values[index * 4], values[index * 4 + 1],
                                           values[index * 4 + 2], values[index * 4 + 3]);
@@ -640,6 +659,7 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
     rig.Retire(captureHandle);
     rig.Retire(convolvedHandle);
     rig.Retire(irradianceHandle);
+    rig.Retire(irradianceRowsHandle);
     rig.Retire(distantHandle);
     viewBlock.Release(rig.device);
     skyBlock.Release(rig.device);

@@ -1640,6 +1640,10 @@ private:
     struct SkyLightGraphResources {
         GraphTexture cube;
         GraphTexture irradiance;
+        // irradiance를 옮긴 버퍼와 옮길 때의 텍스처다(30.6.12절). 구운 조명이 있는 첫 view가
+        // 만들고, sky face가 irradiance를 바꾸면 그 뒤의 view가 다시 만든다.
+        GraphBuffer irradianceRows;
+        GraphTexture irradianceRowsSource;
         GraphTexture preintegratedGf;
         // 광원 profile atlas(32.14.6절 RS9e3 — slice 0 rect light LTC 테이블, 1부터 IES)다.
         GraphTexture lightProfileAtlas;

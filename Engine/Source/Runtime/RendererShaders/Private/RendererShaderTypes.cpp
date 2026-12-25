@@ -2712,6 +2712,8 @@ constexpr shader::ShaderTypeDesc ReflectionCaptureCopyComputeDesc =
 constexpr shader::ShaderTypeDesc ReflectionCaptureBrightnessComputeDesc =
     MakeSkyLightCaptureCompute(ReflectionCaptureBrightnessComputeType,
                                "ReflectionCaptureBrightnessCompute");
+constexpr shader::ShaderTypeDesc SkyIrradianceRowsComputeDesc =
+    MakeSkyLightCaptureCompute(SkyIrradianceRowsComputeType, "SkyIrradianceRowsCompute");
 constexpr shader::ShaderTypeDesc SkyCubemapCopyComputeDesc =
     MakeSkyLightCaptureCompute(SkyCubemapCopyComputeType, "SkyCubemapCopyCompute");
 
@@ -3261,6 +3263,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ReflectionCaptureFaceComputeDesc,
     &ReflectionCaptureCopyComputeDesc,
     &ReflectionCaptureBrightnessComputeDesc,
+    &SkyIrradianceRowsComputeDesc,
     &SkyCubemapCopyComputeDesc,
     &SkyCloudComposePixelDesc,
     &PostHistogramComputeDesc,
@@ -3527,7 +3530,8 @@ bool StaticLightingPassNeeded(const material::MaterialShaderTraitsFixed& traits)
 bool StaticLightingPassFitsFormat(StaticLightingPass pass,
                                   shader::VertexInputTypeId vertexInputType,
                                   const shader::ShaderFormatFacts& format) noexcept {
-    // 투명 Forward는 조명 자원 12장에 라이트맵 셋을 더하면 머티리얼 텍스처의 자리가 한 장만 남는다.
+    // 투명 Forward는 정책 없이도 조명 자원 12장을 묶는다. 라이트맵 자원을 더하면 sky 조도를 광원
+    // 데이터에서 읽어도 머티리얼 텍스처의 자리가 거의 남지 않는다.
     // 지형 Forward+는 조명 11장과 DBuffer 3장에 높이와 가중치 맵이 있어 처음부터 들지 않는다.
     constexpr uint32 LimitedSampledTextures = 16;
     const bool isCrowded =

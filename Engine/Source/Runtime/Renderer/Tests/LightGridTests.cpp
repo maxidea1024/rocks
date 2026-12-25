@@ -11,6 +11,7 @@
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/SkyLight.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
@@ -447,9 +448,12 @@ TEST(LightGrid_BuildViewLightGridReflectionCaptures) {
                                        Span<const render::ReflectionCaptureSlotUse>(slots, 2),
                                        settings, DeviceLimit, grid));
     REQUIRE(grid.localCount == 1 && grid.captureCount == 2);
-    CHECK(grid.captureDataStart == render::ForwardLightFloat4Count);
-    CHECK(grid.forwardLightData.Size() ==
-          render::ForwardLightFloat4Count + 2 * render::ReflectionCaptureDataFloat4Count + 1);
+    // capture 행 앞에 sky 조도 행이 있다(0으로 채운다 — 30.6.12절).
+    CHECK(grid.skyIrradianceStart == render::ForwardLightFloat4Count);
+    CHECK(grid.captureDataStart == grid.skyIrradianceStart + render::SkyIrradianceElementCount);
+    CHECK(grid.forwardLightData.Size() == render::ForwardLightFloat4Count +
+                                              render::SkyIrradianceElementCount +
+                                              2 * render::ReflectionCaptureDataFloat4Count + 1);
     // 구운 조명이 없는 view는 섞기 계수 한 행만 두고 평균 밝기 행을 두지 않는다.
     CHECK(grid.reflectionBrightnessRows == 0);
     const shader::ShaderFloat4* first = &grid.forwardLightData[grid.captureDataStart];
@@ -522,7 +526,8 @@ TEST(LightGrid_BuildViewLightGrid) {
         render::BuildViewLightGrid(view, scene.visible, scene.table, settings, DeviceLimit, grid));
     CHECK(grid.directionalCount == 1);
     REQUIRE(grid.localCount == 3);
-    CHECK(grid.forwardLightData.Size() == 4 * render::ForwardLightFloat4Count + 1);
+    CHECK(grid.forwardLightData.Size() ==
+          4 * render::ForwardLightFloat4Count + render::SkyIrradianceElementCount + 1);
     // 첫 광원 칸은 directional(역반경 0)이다.
     CHECK(grid.forwardLightData[0].w == 0.0f);
     // local 0(행 0): 카메라 상대 +X 2000 → view z 2000.
@@ -791,17 +796,21 @@ TEST(LightGrid_LocalLightLimit) {
     REQUIRE(scene.Add(adds, view));
     REQUIRE(scene.visible.local.Size() == LightCount);
     ViewLightGrid grid(allocator);
-    // 섞기 계수 한 행을 뺀 나머지가 광원 몫이다. 셀 32 × 3 = 96 ≤ 154라 pixel size는 그대로다.
-    // 154는 광원 데이터 칸 수의 배수라서 계수 행을 세지 않으면 광원이 하나 더 들어간다.
-    constexpr uint32 Limit = 14 * render::ForwardLightFloat4Count;
-    constexpr uint32 Kept = (Limit - 1) / render::ForwardLightFloat4Count;
-    static_assert(Limit == 154 && Kept == 13);
+    // sky 조도 여덟 행과 섞기 계수 한 행을 뺀 나머지가 광원 몫이다. 셀 32 × 3 = 96 ≤ 162라 pixel
+    // size는 그대로다. 162는 조도 행만 빼면 광원 데이터 칸 수의 배수라서, 두 가지 행 가운데
+    // 하나라도 세지 않으면 광원이 하나 더 들어간다.
+    constexpr uint32 OtherRows = render::SkyIrradianceElementCount + 1;
+    constexpr uint32 Limit =
+        14 * render::ForwardLightFloat4Count + render::SkyIrradianceElementCount;
+    constexpr uint32 Kept = (Limit - OtherRows) / render::ForwardLightFloat4Count;
+    static_assert(Limit == 162 && Kept == 13);
     REQUIRE(render::BuildViewLightGrid(view, scene.visible, scene.table, LightGridSettings{}, Limit,
                                        grid));
     CHECK(!grid.pixelSizeRaised);
     CHECK(grid.localCount == Kept);
     CHECK(grid.droppedLocal == LightCount - Kept);
-    CHECK(grid.forwardLightData.Size() == grid.localCount * render::ForwardLightFloat4Count + 1);
+    CHECK(grid.forwardLightData.Size() ==
+          grid.localCount * render::ForwardLightFloat4Count + OtherRows);
     CHECK(grid.localLights.Size() == grid.localCount);
     REQUIRE(render::BuildViewLightGrid(view, scene.visible, scene.table, LightGridSettings{},
                                        1u << 20, grid));
@@ -830,9 +839,12 @@ TEST(LightGrid_ReflectionMixingRows) {
     settings.reflectionMixing = render::ReflectionMixing{5.0f, -0.5f, 100.0f};
     settings.reflectionCaptureSlots = 6;
     ViewLightGrid grid(allocator);
-    // capture 7 + 계수 1 + 평균 2 = 10행을 빼면 광원은 (17 × 11 − 10) / 11 = 16개다.
-    constexpr uint32 Rows = render::ReflectionCaptureDataFloat4Count + 1 + 2;
-    constexpr uint32 Limit = 17 * render::ForwardLightFloat4Count;
+    // sky 조도 8 + capture 7 + 계수 1 + 평균 2 = 18행을 빼면 광원은 (17 × 11 + 8 − 18) / 11 =
+    // 16개다.
+    constexpr uint32 Rows =
+        render::SkyIrradianceElementCount + render::ReflectionCaptureDataFloat4Count + 1 + 2;
+    constexpr uint32 Limit =
+        17 * render::ForwardLightFloat4Count + render::SkyIrradianceElementCount;
     REQUIRE(render::BuildViewLightGrid(view, scene.visible, scene.table,
                                        Span<const render::RenderReflectionCaptureDesc>(&capture, 1),
                                        Span<const render::ReflectionCaptureSlotUse>(&slot, 1),
@@ -841,6 +853,13 @@ TEST(LightGrid_ReflectionMixingRows) {
     CHECK(grid.localCount == 16 && grid.droppedLocal == LightCount - 16);
     CHECK(grid.reflectionBrightnessRows == 2);
     REQUIRE(grid.forwardLightData.Size() == 16 * render::ForwardLightFloat4Count + Rows);
+    // 조도 행은 CPU가 0으로 채우고 capture 행 바로 앞에서 끝난다.
+    REQUIRE(grid.captureDataStart == grid.skyIrradianceStart + render::SkyIrradianceElementCount);
+    for (uint32 row = 0; row < render::SkyIrradianceElementCount; ++row) {
+        const shader::ShaderFloat4& empty = grid.forwardLightData[grid.skyIrradianceStart + row];
+        CHECK(empty.x == 0.0f && empty.y == 0.0f && empty.z == 0.0f && empty.w == 0.0f);
+    }
+
     const uint32 mixingRow = grid.captureDataStart + render::ReflectionCaptureDataFloat4Count;
     CHECK(grid.reflectionBrightnessStart == mixingRow + 1);
     const shader::ShaderFloat4& mixing = grid.forwardLightData[mixingRow];
@@ -855,7 +874,8 @@ TEST(LightGrid_ReflectionMixingRows) {
 
     REQUIRE(render::BuildViewLightGrid(view, scene.visible, scene.table, settings, Limit, grid));
     CHECK(grid.captureCount == 0 && grid.reflectionBrightnessRows == 0);
-    REQUIRE(grid.forwardLightData.Size() == 16 * render::ForwardLightFloat4Count + 1);
+    REQUIRE(grid.forwardLightData.Size() ==
+            16 * render::ForwardLightFloat4Count + render::SkyIrradianceElementCount + 1);
     CHECK(grid.forwardLightData[grid.captureDataStart].x == 5.0f);
 }
 

@@ -4,6 +4,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
 #include <Renderer/RenderLightTable.h>
+#include <Renderer/SkyLight.h>
 
 namespace rocks::render {
 
@@ -327,7 +328,8 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
                   ReflectionCaptureBrightnessPerRow
             : 0u;
     const uint64 mixingData = 1 + uint64{out.reflectionBrightnessRows};
-    const uint64 reflectionData = captureData + mixingData;
+    // capture 행 앞에는 sky light 조도 행이 늘 있다(30.6.12절).
+    const uint64 reflectionData = SkyIrradianceElementCount + captureData + mixingData;
     const uint64 dataLimit = texelBufferElements > reflectionData
                                  ? (texelBufferElements - reflectionData) / ForwardLightFloat4Count
                                  : 0;
@@ -413,7 +415,12 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     out.furthestLight = furthest;
     // 반사 capture(30.3절 RS7b3): 셰이딩 데이터는 local 광원 데이터 뒤, 판정 구는 local 판정 뒤다.
     // 가장 먼 capture는 카메라 거리 + 반경이다(UE FurthestReflectionCaptureDistance).
-    out.captureDataStart = static_cast<uint32>(total * ForwardLightFloat4Count);
+    out.skyIrradianceStart = static_cast<uint32>(total * ForwardLightFloat4Count);
+    for (uint32 row = 0; row < SkyIrradianceElementCount; ++row) {
+        out.forwardLightData[out.skyIrradianceStart + row] = shader::ShaderFloat4{};
+    }
+
+    out.captureDataStart = out.skyIrradianceStart + SkyIrradianceElementCount;
     const usize mixingRow = out.captureDataStart + static_cast<usize>(captureData);
     out.forwardLightData[mixingRow] =
         shader::ShaderFloat4{settings.reflectionMixing.scale, settings.reflectionMixing.bias,

@@ -21,9 +21,9 @@
 // 비춘다(둘째 프레임의 기준이기도 하다). 그 뒤 한 프레임은 머티리얼이
 // 읽는 라이트맵 UV를, 끝의 두 프레임은 편집 보기 모드 Lightmap Density(Ignis 14.19.3절)를 본다.
 //
-// 그 사이의 네 프레임은 아래 반구만 빛나는 sky light를 더한다(30.6.9절 RS7e2d). SkyBaked는 확산이
-// 라이트맵에 구워진 상태라 나머지 셋의 기준이다. SkyDynamic은 지금까지의 길로, SkyUnoccluded와
-// SkyOccluded는 라이트맵 표본이 확산을 더한다. 왼쪽 벽만 하늘 가림이 있다.
+// 그 사이의 다섯 프레임은 아래 반구만 빛나는 sky light를 더한다(30.6.9절 RS7e2d). SkyBaked는 확산이
+// 라이트맵에 구워진 상태라 나머지의 기준이다. SkyDynamic은 지금까지의 길로, SkyUnoccluded,
+// SkyRecaptured, SkyOccluded는 라이트맵 표본이 확산을 더한다. 왼쪽 벽만 하늘 가림이 있다.
 //
 // Capture·SkyEmptySlots·SkyMixed 프레임은 반사를 구운 조명과 섞는다(30.6.8절 RS7e3 — 그 앞의
 // 프레임은 섞기를 끈다). 벽마다 한 가지 색 cube인 capture가 있어, 섞은 반사 ÷ 섞지 않은 반사가 곧
@@ -48,6 +48,9 @@ enum class LightmapSceneFrame : rocks::uint8 {
     SkyBaked,
     SkyDynamic,
     SkyUnoccluded,
+    // SkyUnoccluded와 같고 하늘 장면 capture를 이 프레임에 다시 찍는다. 조도 텍스처가 view 사이에
+    // 바뀌어도 라이트맵 표본이 새 값을 읽어야 한다(30.6.12절).
+    SkyRecaptured,
     SkyOccluded,
     // 왼쪽 capture만 있다.
     CaptureLeft,
