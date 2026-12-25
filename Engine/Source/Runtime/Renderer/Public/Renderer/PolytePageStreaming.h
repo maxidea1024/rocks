@@ -24,6 +24,9 @@ inline constexpr uint32 PolyteMaxPendingReads = 128;
 inline constexpr uint32 PolyteMaxPagesPerUpdate = 128;
 // 읽기 하나를 이만큼 시도한다.
 inline constexpr uint32 PolyteReadAttempts = 3;
+// page는 요청이 끊긴 뒤에도 요청 판 이만큼 동안 쓰는 것으로 본다. 다시 그린 그림자 타일이나 몇
+// 프레임에 한 번 그리는 view는 판마다 요청하지 않는다.
+inline constexpr uint32 PolyteKeepRequests = 8;
 // 갱신 하나의 올리기 byte가 이만큼 쌓이면 다음 메시의 루트 page는 다음 갱신으로 미룬다.
 inline constexpr uint64 PolyteMaxUploadBytes = 64ull * 1024ull * 1024ull;
 
@@ -42,8 +45,10 @@ struct PolyteStreamingStats {
     uint32 rootPages = 0;
     uint32 streamingPages = 0;
     uint32 pendingReads = 0;
-    // 마지막 요청이 가리킨 스트리밍 page 수(종속 page 포함)와, 지금까지 내린 page 수다.
+    // 마지막 요청이 가리킨 스트리밍 page 수(종속 page 포함, 포기한 page 제외)와, 쓰는 것으로 보는
+    // page 수(PolyteKeepRequests), 지금까지 내린 page 수다.
     uint32 requestedPages = 0;
+    uint32 usedPages = 0;
     uint64 evictedPages = 0;
     // 세 번 읽지 못해 포기한 page와, 그 page에 기대는 page 수다.
     uint32 failedPages = 0;
@@ -52,7 +57,7 @@ struct PolyteStreamingStats {
 // Polyte page의 스트리밍이다(Docs/Design/Polyte 4장 — UE NaniteStreamingManager). 장치 없는 CPU
 // 상태 기계다. 메시마다 행 하나를 두고 루트 page를 함께 올린 뒤, 나머지는 셰이더가 요청한 page를
 // 급한 차례로 읽어 올린다. 종속 page가 먼저 올라오고, 묶음의 page가 모두 올라온 때에만 그 묶음을
-// 계층에 잇는다. 자리가 없으면 가장 오래 요청하지 않은 page를 내린다. 그래서 언제든 계층에서 고른
+// 계층에 잇는다. 자리가 없으면 쓰지 않는 page를 오래된 것부터 내린다. 그래서 언제든 계층에서 고른
 // cluster들이 메시를 빈틈없이 한 번씩 덮는다.
 //
 // 사용 예(렌더 lane):
@@ -121,8 +126,10 @@ public:
     // 루트 page가 올라와 그릴 수 있는가다. 마지막 Update의 결과다.
     bool IsReady(uint32 row) const noexcept;
 
-    // 행의 그릴 수 있는 cluster가 마지막으로 바뀐 번호다. 메시와 갱신을 통틀어 커지기만 하므로,
-    // 같으면 같은 모양이 그려진다. 준비되지 않은 행은 0이다.
+    // 행의 page가 마지막으로 올라온 번호다. 메시와 갱신을 통틀어 커지기만 하므로, 같으면 이전에
+    // 그린 것보다 자세한 모양이 없다. page를 내릴 때는 바꾸지 않는다: 이미 그린 그림이 더 자세하고,
+    // 그때마다 다시 그리면 다시 그리기가 page를 올리고 그 자리를 다른 page가 내준다. 준비되지 않은
+    // 행은 0이다.
     uint64 RevisionOf(uint32 row) const noexcept;
 
     // 행이 하나라도 있는가다.
@@ -221,6 +228,8 @@ private:
     void HoldDependencies(Mesh& mesh, uint32 page, bool hold) noexcept;
     // 자리를 붙들고 읽던 page를 되돌린다.
     void AbandonPage(Mesh& mesh, uint32 page, PageState state) noexcept;
+    // 마지막 PolyteKeepRequests판 안에 요청했는가다.
+    bool IsInUse(const Page& page) const noexcept;
     Result<void> CollectVictims(bool all) noexcept;
     // 후보 가운데 첫 것을 내린다. 내릴 것이 없으면 거짓이다.
     Result<bool> EvictOne() noexcept;
@@ -272,9 +281,10 @@ private:
     Array<Victim> victims_;
     usize nextVictim_ = 0;
     bool victimsReady_ = false;
-    // 받은 요청 판의 번호다. page의 lastRequest가 이 값이면 화면이 지금 쓴다.
+    // 받은 요청 판의 번호다(IsInUse).
     uint32 requestNumber_ = 0;
     uint32 requestedPages_ = 0;
+    uint32 usedPages_ = 0;
     uint64 evictedPages_ = 0;
     PolyteStreamingQuality quality_;
     // 마지막으로 준 RevisionOf의 번호다.

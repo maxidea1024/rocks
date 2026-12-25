@@ -26,8 +26,8 @@ namespace rocks::render {
 
 struct RenderView;
 
-// 정점 하나다(clip 좌표 float4, texcoord float4 — u·v·masked 기준·0(선·점은 0), 색 sRGB RGBA8 —
-// 장치 속성 Float4·Float4·UByte4Unorm, 39.5c절 RS13c).
+// 정점 하나다(clip 좌표 float4, texcoord float4 — u·v·masked 기준·색 배율(선·점은 모두 0, 읽지
+// 않음), 색 sRGB RGBA8 — 장치 속성 Float4·Float4·UByte4Unorm, 39.5c절 RS13c·39.5c3절).
 struct SimpleElementVertex {
     float clip[4] = {};
     float texcoord[4] = {};

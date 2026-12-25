@@ -49,6 +49,9 @@ public:
         return streamingCapacity_;
     }
 
+    // 루트 page가 쓰는 칸을 뺀, 스트리밍 page가 실제로 쓸 수 있는 칸 수다(이미 쓰는 칸 포함).
+    uint32 StreamingRoom() const noexcept;
+
     // 스트리밍 page를 더 줄 수 있는 수다(루트 page가 칸을 새로 쓰면 줄어든다).
     uint32 FreeStreamingPages() const noexcept;
 

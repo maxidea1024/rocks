@@ -490,24 +490,33 @@ void RunPolyteCullCases(PolyteTestLog& test, PolyteCullRun& run, Allocator& allo
 }
 
 // 셰이더가 요청한 page만 올린다. 올라오는 동안에도, 자리가 모자라 내린 뒤에도 기준과 같다.
-void RunPolyteRequestCases(PolyteTestLog& test, PolyteCullRun& run, uint32 meshPages,
+void RunPolyteRequestCases(PolyteTestLog& test, PolyteCullRun& run, uint32 streamedPages,
                            Allocator& allocator) noexcept {
     // 요청은 몇 프레임 뒤에 온다.
     constexpr uint32 SettleFrames = 24;
     constexpr uint32 SmallPool = 2;
-    render::PolyteSettings settings;
-    // 구 하나의 page 가운데 절반쯤을 요청하는 자세함이다.
-    settings.maxPixelsPerEdge = 0.08f;
-    run.Renderer().SetSettings(settings);
+    // page의 크기와 오차는 빌더가 정하므로, 작은 자리보다 많이 요청할 때까지 자세함을 올린다.
+    constexpr float FirstPixelsPerEdge = 0.32f;
+    constexpr float LastPixelsPerEdge = 0.005f;
+    constexpr float NextPixelsPerEdge = 0.7f;
     PolyteCullResult result(allocator);
     PolyteCullCase both;
     both.viewCount = 2;
     bool ok = true;
-    for (uint32 frame = 0; ok && frame < SettleFrames; ++frame) {
-        ok = run.Step(both, result);
-        if (ok) {
-            (void)run.Compare(both, result, 0.0f);
+    uint32 needed = 0;
+    for (float pixels = FirstPixelsPerEdge; ok && needed <= SmallPool && pixels > LastPixelsPerEdge;
+         pixels *= NextPixelsPerEdge) {
+        render::PolyteSettings settings;
+        settings.maxPixelsPerEdge = pixels;
+        run.Renderer().SetSettings(settings);
+        for (uint32 frame = 0; ok && frame < SettleFrames; ++frame) {
+            ok = run.Step(both, result);
+            if (ok) {
+                (void)run.Compare(both, result, 0.0f);
+            }
         }
+
+        needed = ok ? run.CompareRequests() : 0;
     }
 
     if (!ok) {
@@ -515,10 +524,9 @@ void RunPolyteRequestCases(PolyteTestLog& test, PolyteCullRun& run, uint32 meshP
     }
 
     const render::PolytePageStreaming& streaming = run.Renderer().Polyte().Streaming();
-    const uint32 needed = run.CompareRequests();
-    if (!test.Check(needed > SmallPool && needed < meshPages,
+    if (!test.Check(needed > SmallPool && needed < streamedPages,
                     "the views need a part of the pages")) {
-        printf("    %u of %u pages\n", needed, meshPages);
+        printf("    %u of %u pages\n", needed, streamedPages);
         return;
     }
 
@@ -574,7 +582,8 @@ uint32 RunPolyteCullChecks(const char* name, graphics::Device& device,
     {
         PolyteCullRun run(test, device, allocator, *set);
         if (run.Open(*set, large, small)) {
-            RunPolyteRequestCases(test, run, large.PageCount() + small.PageCount(), allocator);
+            RunPolyteRequestCases(test, run, large.StreamedPageCount() + small.StreamedPageCount(),
+                                  allocator);
         }
 
         run.Close();

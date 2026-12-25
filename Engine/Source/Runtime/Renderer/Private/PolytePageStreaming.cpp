@@ -735,17 +735,21 @@ Result<void> PolytePageStreaming::FinishReads() noexcept {
 Result<void> PolytePageStreaming::SetRequests(Span<const uint32> words) noexcept {
     auto applied = ApplyRequests(words, false);
     if (!loadAll_) {
-        (void)quality_.Update(requestedPages_, pages_.StreamingCapacity());
+        (void)quality_.Update(usedPages_, pages_.StreamingRoom());
         if (quality_.ReducedUpdates() == PolyteReducedReportUpdates) {
             Log::Info(LogRenderer,
                       "The Polyte streaming pool ({Pages} pages) is too small for the views, so "
                       "Polyte meshes are drawn with less detail; raise "
                       "render.polyte.streaming.pool_mb",
-                      pages_.StreamingCapacity());
+                      pages_.StreamingRoom());
         }
     }
 
     return applied;
+}
+
+bool PolytePageStreaming::IsInUse(const Page& page) const noexcept {
+    return page.lastRequest != 0 && requestNumber_ - page.lastRequest < PolyteKeepRequests;
 }
 
 bool PolytePageStreaming::IsRequestResident(uint32 request) const noexcept {
@@ -760,8 +764,10 @@ bool PolytePageStreaming::IsRequestResident(uint32 request) const noexcept {
 }
 
 Result<void> PolytePageStreaming::ApplyRequests(Span<const uint32> words, bool all) noexcept {
-    ++requestNumber_;
+    // 0은 요청한 적이 없다는 뜻이다.
+    requestNumber_ = math::Max(requestNumber_ + 1, 1u);
     requestedPages_ = 0;
+    usedPages_ = 0;
     wanted_.Clear();
     nextWanted_ = 0;
     for (uint32 row = 0; row < meshes_.Size(); ++row) {
@@ -779,12 +785,16 @@ Result<void> PolytePageStreaming::ApplyRequests(Span<const uint32> words, bool a
         // 종속 page는 늘 앞 번호다. 뒤에서부터 넘기면 거기에 기대는 page보다 늦지 않게 된다.
         for (uint32 page = static_cast<uint32>(mesh->pages.Size()); page > rootPages; --page) {
             Page& state = mesh->pages[page - 1];
+            // 포기한 page는 올라오지 않으므로 자리를 바라는 것으로 세지 않는다.
+            const uint32 demand = state.state == PageState::Failed ? 0 : 1;
             if (state.priority == 0) {
+                usedPages_ += IsInUse(state) ? demand : 0;
                 continue;
             }
 
             state.lastRequest = requestNumber_;
-            ++requestedPages_;
+            requestedPages_ += demand;
+            usedPages_ += demand;
             for (const uint32 other : mesh->tables.Dependencies(mesh->tables.Page(page - 1))) {
                 mesh->pages[other].priority =
                     math::Max(mesh->pages[other].priority, state.priority);
@@ -837,8 +847,7 @@ Result<void> PolytePageStreaming::CollectVictims(bool all) noexcept {
 
         for (uint32 page = mesh->tables.Counts().rootPages; page < mesh->pages.Size(); ++page) {
             const Page& state = mesh->pages[page];
-            if (state.state == PageState::Resident &&
-                (all || state.lastRequest != requestNumber_)) {
+            if (state.state == PageState::Resident && (all || !IsInUse(state))) {
                 if (auto pushed = victims_.TryPushBack(Victim{state.lastRequest, row, page});
                     !pushed) {
                     victims_.Clear();
@@ -920,7 +929,7 @@ Result<void> PolytePageStreaming::EvictPage(Mesh& mesh, uint32 page) noexcept {
     mesh.pages[page].unit = PolyteNoUnit;
     mesh.pages[page].state = PageState::Absent;
     HoldDependencies(mesh, page, false);
-    mesh.revision = ++revision_;
+    // 번호(RevisionOf)는 올리지 않는다.
     ++evictedPages_;
     return Result<void>::Success();
 }
@@ -1137,6 +1146,7 @@ void PolytePageStreaming::Reset() noexcept {
     wanted_.Clear();
     nextWanted_ = 0;
     requestedPages_ = 0;
+    usedPages_ = 0;
     quality_.Reset();
     // GPU 표가 없으므로 바뀐 구간도 없다(새 버퍼는 전체를 올린다).
     uploads_.Clear();
@@ -1159,6 +1169,7 @@ PolyteStreamingStats PolytePageStreaming::Stats() const noexcept {
     stats.rootPages = pages_.RootPages();
     stats.streamingPages = pages_.StreamingPages();
     stats.requestedPages = requestedPages_;
+    stats.usedPages = usedPages_;
     stats.evictedPages = evictedPages_;
     for (const UniquePtr<Read>& read : reads_) {
         stats.pendingReads += read->inFlight ? 1u : 0u;

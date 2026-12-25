@@ -55,7 +55,8 @@ constexpr usize ExportVisualizationCount = render::LastPolyteVisualization;
 constexpr uint32 ExportAnimatedBin = 3;
 // 보통 메시로 그린 인스턴스의 색과, 상자의 크기(PolyteFallback.rsf의 식)다. 벽이 그 안을 지난다.
 constexpr Color ExportFallbackColor{250, 40, 130};
-constexpr double ExportFallbackExtent = 100.5 * 1.01 + 1.0;
+constexpr double ExportFallbackExtent = 100.5 * 1.01;
+constexpr double ExportFallbackPad = 1.0;
 // 상자의 면에 이 비율보다 가까운 픽셀은 안팎을 가리지 않는다.
 constexpr double ExportFallbackMargin = 0.01;
 
@@ -431,14 +432,21 @@ bool PolyteExportRun::FillFallback(bool wall, Array<uint8>& out) const noexcept 
         return false;
     }
 
+    // 키우는 길이는 world 길이다.
+    const auto extentOf = [&](const Vec3d& axis) noexcept {
+        return ExportFallbackExtent +
+               ExportFallbackPad / fallbackLinear_.TransformVector(axis).Length();
+    };
+    const Vec3d extent(extentOf(Vec3d(1.0, 0.0, 0.0)), extentOf(Vec3d(0.0, 1.0, 0.0)),
+                       extentOf(Vec3d(0.0, 0.0, 1.0)));
     usize place = 0;
     for (int32 y = 0; y < PolyteTestScreen.y; ++y) {
         for (int32 x = 0; x < PolyteTestScreen.x; ++x, ++place) {
             const Vec3d local = inverse.Value().TransformVector(
                 WorldAt(x, y, PolyteTestNear / ExportWallDistance) - fallbackPosition_);
             const double reach =
-                math::Max(math::Abs(local.x), math::Max(math::Abs(local.y), math::Abs(local.z))) /
-                ExportFallbackExtent;
+                math::Max(math::Abs(local.x) / extent.x,
+                          math::Max(math::Abs(local.y) / extent.y, math::Abs(local.z) / extent.z));
             const uint8 inside = reach < 1.0 ? PolyteFallbackInside : uint8{0};
             const bool unsure = math::Abs(reach - 1.0) < ExportFallbackMargin;
             // 벽이 없으면 깊이가 하늘이다.

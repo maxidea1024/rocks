@@ -39,6 +39,11 @@ public:
         return static_cast<rocks::uint32>(encoded_.pages.Size());
     }
 
+    // 루트 page를 뺀 수다.
+    rocks::uint32 StreamedPageCount() const noexcept {
+        return PageCount() - encoded_.rootPageCount;
+    }
+
     // 렌더러가 소스를 놓았는가다.
     bool IsReleased() const noexcept {
         return source_.IsReleased();

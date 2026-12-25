@@ -23,6 +23,11 @@ void PolytePageAllocator::SetCapacity(uint32 slots, uint32 streamingSlots) noexc
     streamingCapacity_ = math::Min(slots, streamingSlots);
 }
 
+uint32 PolytePageAllocator::StreamingRoom() const noexcept {
+    const uint32 rootSlots = usedSlots_ - streamingPages_;
+    return math::Min(streamingCapacity_, capacity_ > rootSlots ? capacity_ - rootSlots : 0);
+}
+
 uint32 PolytePageAllocator::FreeStreamingPages() const noexcept {
     const uint32 slots = capacity_ > usedSlots_ ? capacity_ - usedSlots_ : 0;
     const uint32 pages =

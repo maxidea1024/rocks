@@ -99,14 +99,16 @@ struct RequestBench {
         return true;
     }
 
-    // 같은 요청을 읽을 것이 없을 때까지 되풀이한다.
+    // 같은 요청을, 앞서 쓰던 page를 내려도 될 만큼 읽을 것이 없을 때까지 되풀이한다.
     bool Settle() {
-        for (uint32 step = 0; step < 64; ++step) {
+        uint32 quiet = 0;
+        for (uint32 step = 0; step < 128; ++step) {
             if (!Send() || !Step()) {
                 return false;
             }
 
-            if (source.pending.IsEmpty()) {
+            quiet = source.pending.IsEmpty() ? quiet + 1 : 0;
+            if (quiet > PolyteKeepRequests) {
                 return true;
             }
 
@@ -249,6 +251,44 @@ TEST(PolyteRequests_EvictsTheUnusedPages) {
     }
 }
 
+// 요청이 한 판 걸러 와도(몇 프레임에 한 번 그리는 view) 쓰는 page를 번갈아 내리지 않는다. 합쳐서
+// 자리보다 많으면 화질이 내려간다.
+TEST(PolyteRequests_KeepsPagesOfViewsThatSkipFrames) {
+    RequestBench bench(200, PlentyOfSlots);
+    REQUIRE(bench.ready);
+    const uint32 first = bench.mesh.PageCount() - 1;
+    Array<uint8> closure(bench.allocator);
+    bench.AddClosure(first, closure);
+    const uint32 kept = CountMarks(closure);
+    bench.Ask(first);
+    REQUIRE(bench.Settle() && bench.streaming.Stats().streamingPages == kept);
+    bench.streaming.SetCapacity(PlentyOfSlots, kept);
+    const uint32 reads = bench.source.reads;
+    const uint64 revision = bench.streaming.RevisionOf(bench.row);
+    for (uint32 turn = 0; turn < PolyteKeepRequests * 4; ++turn) {
+        bench.AskNothing();
+        if (turn % 2 == 0) {
+            bench.AskAll();
+        } else {
+            bench.Ask(first);
+        }
+
+        REQUIRE(bench.Send() && bench.Step());
+        CHECK(bench.streaming.Stats().usedPages == bench.StreamedPages());
+    }
+
+    CHECK(bench.source.reads == reads && bench.streaming.Stats().evictedPages == 0);
+    CHECK(bench.streaming.RevisionOf(bench.row) == revision && bench.streaming.Quality() < 1.0f);
+    // 요청이 끊기면 정한 판만큼 뒤에 쓰지 않는 것이 된다.
+    bench.AskNothing();
+    for (uint32 turn = 1; turn < PolyteKeepRequests; ++turn) {
+        REQUIRE(bench.Send() && bench.Step());
+    }
+
+    CHECK(bench.streaming.Stats().usedPages != 0);
+    REQUIRE(bench.Send() && bench.streaming.Stats().usedPages == 0);
+}
+
 // 아무 요청이나 이어져도 빈틈이 없고, 지금 요청한 page는 내리지 않는다. 읽기는 일부만 끝난다.
 TEST(PolyteRequests_StaysWatertightUnderRandomRequests) {
     RequestBench bench(200, PlentyOfSlots);
@@ -263,11 +303,19 @@ TEST(PolyteRequests_StaysWatertightUnderRandomRequests) {
         const float place = random.NextFraction() * static_cast<float>(count);
         return math::Min(static_cast<uint32>(place), count - 1);
     };
-    for (uint32 step = 0; step < 120; ++step) {
+    // 화면이 얼마 동안 보는 page들이다. 쓰는 것으로 보는 판 수보다 오래 머문다.
+    uint32 focus[3] = {};
+    for (uint32 step = 0; step < 240; ++step) {
+        if (step % (PolyteKeepRequests * 2) == 0) {
+            for (uint32& page : focus) {
+                page = bench.RootPages() + pick(bench.StreamedPages());
+            }
+        }
+
         bench.AskNothing();
         closure.Clear();
         for (uint32 count = pick(3) + 1; count > 0; --count) {
-            const uint32 page = bench.RootPages() + pick(bench.StreamedPages());
+            const uint32 page = focus[pick(3)];
             bench.Ask(page, 1 + pick(5));
             bench.AddClosure(page, closure);
         }
@@ -315,8 +363,11 @@ TEST(PolyteRequests_ShrinkingThePoolDropsPages) {
     bench.AskAll();
     REQUIRE(bench.Settle() && bench.streaming.Stats().streamingPages == bench.StreamedPages());
     bench.streaming.SetCapacity(PlentyOfSlots, 2);
+    // 내리기만 하면 이미 그린 그림이 낡지 않는다.
+    const uint64 revision = bench.streaming.RevisionOf(bench.row);
     REQUIRE(bench.Step());
     CHECK(bench.streaming.Stats().streamingPages == 2);
+    CHECK(bench.streaming.RevisionOf(bench.row) == revision);
     CHECK(CheckClosed(bench.gpu, bench.row, bench.mesh) < bench.mesh.finestTriangles);
     const uint32 reads = bench.source.reads;
     REQUIRE(bench.Settle() && bench.source.reads == reads);
@@ -354,13 +405,17 @@ TEST(PolyteRequests_RootPagesTakeTheStreamingSpace) {
     gpu.Upload(streaming);
     CHECK(streaming.Stats().streamingPages == streamed && streaming.SlotCount() == streamed + 1);
 
-    // 지금 요청한 page는 내리지 않으므로 화면이 쓰지 않게 된 뒤에 올라간다.
+    // 쓰는 page는 내리지 않으므로 화면이 쓰지 않게 된 뒤에 올라간다.
     REQUIRE(streaming.Track(1, mesh.Desc(&sourceB)));
     REQUIRE(streaming.Update());
     gpu.Upload(streaming);
     CHECK(!streaming.IsReady(streaming.RowOf(1)) && streaming.Stats().evictedPages == 0);
-    REQUIRE(streaming.SetRequests(Span<const uint32>()) && streaming.Update());
-    gpu.Upload(streaming);
+    for (uint32 turn = 0; turn < PolyteKeepRequests; ++turn) {
+        CHECK(!streaming.IsReady(streaming.RowOf(1)));
+        REQUIRE(streaming.SetRequests(Span<const uint32>()) && streaming.Update());
+        gpu.Upload(streaming);
+    }
+
     CHECK(streaming.IsReady(streaming.RowOf(1)) && streaming.Stats().evictedPages == 1);
     CHECK(CheckClosed(gpu, streaming.RowOf(0), mesh) < mesh.finestTriangles);
     (void)CheckClosed(gpu, streaming.RowOf(1), mesh);
@@ -384,6 +439,8 @@ TEST(PolyteRequests_FailedReadsReturnTheSpace) {
     REQUIRE(bench.Settle());
     const PolyteStreamingStats stats = bench.streaming.Stats();
     CHECK(stats.failedPages + stats.streamingPages == bench.StreamedPages());
+    // 포기한 page는 자리를 바라지 않는다.
+    CHECK(stats.requestedPages == stats.streamingPages && stats.usedPages == stats.streamingPages);
     CHECK(CheckClosed(bench.gpu, bench.row, bench.mesh) < bench.mesh.finestTriangles);
 }
 

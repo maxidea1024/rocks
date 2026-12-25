@@ -18,7 +18,7 @@ TEST(PolytePageAllocator_SharesSlotsBetweenRoots) {
     PolytePageAllocator pages(allocator);
     CHECK(pages.AllocateRoot().Error() == ErrorCode::CapacityExceeded);
     pages.SetCapacity(4, 2);
-    CHECK(pages.FreeStreamingPages() == 2);
+    CHECK(pages.FreeStreamingPages() == 2 && pages.StreamingRoom() == 2);
     REQUIRE(pages.AllocateRoot().Value() == 0);
     REQUIRE(pages.AllocateStreaming().Value() == 4);
     REQUIRE(pages.AllocateRoot().Value() == 1);

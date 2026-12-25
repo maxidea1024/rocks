@@ -41,7 +41,7 @@ public:
     // 보통 메시로 그리는 이유다. None일 때만 GpuRowOf가 행을 준다.
     PolyteFallbackReason FallbackReasonOf(uint32 sceneRow) const noexcept;
 
-    // 행이 쓰는 메시의 page가 마지막으로 바뀐 번호다(PolytePageStreaming::RevisionOf). GpuRowOf가
+    // 행이 쓰는 메시의 page가 마지막으로 올라온 번호다(PolytePageStreaming::RevisionOf). GpuRowOf가
     // 준 행에만 부른다.
     uint64 PageRevisionOf(uint32 sceneRow) const noexcept;
 

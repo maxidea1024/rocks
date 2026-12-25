@@ -2,7 +2,8 @@
 // Docs/Design/Polyte 6.5.2절). 인스턴스 하나가 경계 상자 하나다. PS는 장면 깊이에서 되찾은 자리가 상자 안인 픽셀만
 // 칠하므로 상자의 어느 면이 그리는지는 상관없다. 출력은 sRGB 부호 값이다.
 //
-// root 상수는 PolyteVisualize.rsf와 같은 PolyteVisualize이고 polyteVisualizeDepth와 polyteVisualizeTarget.xy를 쓴다.
+// root 상수는 PolyteVisualize.rsf와 같은 PolyteVisualize이고 polyteVisualizeDepth와 polyteVisualizeTarget.xyz를
+// 쓴다. z가 0이면 Polyte가 그린 것이 없고, 그때 visibility는 빈 1×1 텍스처라 읽지 않는다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteFallbackParameters.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteVisualizeConstants.rsh"
@@ -10,7 +11,7 @@
 #include "/Engine/Private/Polyte/PolyteTransform.rsh"
 #include "/Engine/Private/Polyte/PolyteVisibility.rsh"
 
-// 상자를 키우는 비율과 길이(cm)다. 두께가 없는 메시도 상자 안에 든다.
+// 상자를 키우는 비율과 world 길이(cm)다. 두께가 없는 메시도 상자 안에 든다.
 static const float PolyteFallbackBoxScale = 1.01;
 static const float PolyteFallbackBoxPad = 1.0;
 // 원래 색 위에 섞는 이유 색의 비율이다.
@@ -23,10 +24,6 @@ float4x4 LoadPolyteFallbackMatrix(uint first) {
                     polyteFallbackCamera[first + 3u]);
 }
 
-float3 PolyteFallbackExtent(uint scene) {
-    return polyteScene[scene + GpuSceneBoundsExtentFloat4].xyz * PolyteFallbackBoxScale + PolyteFallbackBoxPad;
-}
-
 PolyteTransform LoadPolyteFallbackTransform(uint row) {
     return MakePolyteTransform(row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4,
                                polyteFallbackCamera[PolyteFallbackCameraHigh].xyz,
@@ -34,23 +31,33 @@ PolyteTransform LoadPolyteFallbackTransform(uint row) {
                                LoadPolyteFallbackMatrix(PolyteFallbackClip));
 }
 
+// local 축이 world에서 가는 방향이다.
+float3x3 PolyteFallbackAxes(PolyteTransform transform) {
+    return float3x3(transform.column0.x, transform.column1.x, transform.column2.x, transform.column0.y,
+                    transform.column1.y, transform.column2.y, transform.column0.z, transform.column1.z,
+                    transform.column2.z);
+}
+
+// 키운 상자의 local 반 크기다. 축의 배율이 0에 가까우면 상자를 그리지 않으므로 나누기만 막는다.
+float3 PolyteFallbackExtent(uint row, float3x3 axes) {
+    const float3 scale = float3(length(axes[0]), length(axes[1]), length(axes[2]));
+    return polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneBoundsExtentFloat4].xyz * PolyteFallbackBoxScale +
+           PolyteFallbackBoxPad / max(scale, 1.0e-6);
+}
+
 // translated world 자리가 인스턴스의 상자 안인가다.
 bool IsInsidePolyteFallbackBox(uint row, float3 translated) {
     const PolyteTransform transform = LoadPolyteFallbackTransform(row);
     const float3 offset = translated - transform.offsetHigh + transform.cameraLow -
                           float3(transform.column0.w, transform.column1.w, transform.column2.w);
-    // local 축이 world에서 가는 방향이다.
-    const float3 axisX = float3(transform.column0.x, transform.column1.x, transform.column2.x);
-    const float3 axisY = float3(transform.column0.y, transform.column1.y, transform.column2.y);
-    const float3 axisZ = float3(transform.column0.z, transform.column1.z, transform.column2.z);
-    const float3 normalX = cross(axisY, axisZ);
-    const float volume = dot(axisX, normalX);
+    const float3x3 axes = PolyteFallbackAxes(transform);
+    const float3 normalX = cross(axes[1], axes[2]);
+    const float volume = dot(axes[0], normalX);
     const float3 local =
-        float3(dot(offset, normalX), dot(offset, cross(axisZ, axisX)), dot(offset, cross(axisX, axisY)));
-    const uint scene = row * GpuSceneInstanceFloat4Count;
-    const float3 center = polyteScene[scene + GpuSceneBoundsCenterFloat4].xyz;
+        float3(dot(offset, normalX), dot(offset, cross(axes[2], axes[0])), dot(offset, cross(axes[0], axes[1])));
+    const float3 center = polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneBoundsCenterFloat4].xyz;
     // 납작하게 눌린 인스턴스(volume 0)는 나누지 않고 견준다.
-    return volume != 0.0 && all(abs(local - center * volume) <= PolyteFallbackExtent(scene) * abs(volume));
+    return volume != 0.0 && all(abs(local - center * volume) <= PolyteFallbackExtent(row, axes) * abs(volume));
 }
 
 void PolyteFallbackVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID,
@@ -64,9 +71,10 @@ void PolyteFallbackVertex(uint vertexId : SV_VertexID, uint instanceId : SV_Inst
     side[axis] = (face & 1u) != 0u ? 1.0 : -1.0;
     side[(axis + 1u) % 3u] = (corner & 1u) != 0u ? 1.0 : -1.0;
     side[(axis + 2u) % 3u] = (corner & 2u) != 0u ? 1.0 : -1.0;
-    const uint scene = box.x * GpuSceneInstanceFloat4Count;
-    const float3 local = polyteScene[scene + GpuSceneBoundsCenterFloat4].xyz + PolyteFallbackExtent(scene) * side;
-    position = PolyteClipPosition(LoadPolyteFallbackTransform(box.x), local);
+    const PolyteTransform transform = LoadPolyteFallbackTransform(box.x);
+    const float3 local = polyteScene[box.x * GpuSceneInstanceFloat4Count + GpuSceneBoundsCenterFloat4].xyz +
+                         PolyteFallbackExtent(box.x, PolyteFallbackAxes(transform)) * side;
+    position = PolyteClipPosition(transform, local);
 }
 
 float4 PolyteFallbackPixel(float4 position : SV_Position, nointerpolation uint2 box : TEXCOORD0) : SV_Target0 {
@@ -75,10 +83,14 @@ float4 PolyteFallbackPixel(float4 position : SV_Position, nointerpolation uint2 
     const uint2 pixel =
         min(uint2(position.xy * size / float2(PolyteVisualize.polyteVisualizeTarget.xy)), rect.zw - 1u);
     const float depth = polyteSceneDepth.Load(int3(rect.xy + pixel, 0));
-    const PolyteSurface surface = DecodePolyteSurface(polyteVisibilityRead.Load(int3(pixel, 0)));
+    bool polyte = false;
+    if (PolyteVisualize.polyteVisualizeTarget.z != 0u) {
+        const PolyteSurface surface = DecodePolyteSurface(polyteVisibilityRead.Load(int3(pixel, 0)));
+        polyte = surface.covered && !IsPolyteSurfaceHidden(surface, depth);
+    }
+
     const float2 ndc = ((float2(pixel) + 0.5) / size * 2.0 - 1.0) * float2(1.0, -1.0);
     const float4 translated = mul(float4(ndc, depth, 1.0), LoadPolyteFallbackMatrix(PolyteFallbackInverseClip));
-    const bool polyte = surface.covered && !IsPolyteSurfaceHidden(surface, depth);
     // 깊이 0은 하늘이다.
     if (depth <= 0.0 || polyte || !IsInsidePolyteFallbackBox(box.x, translated.xyz / translated.w)) {
         discard;
