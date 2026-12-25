@@ -212,9 +212,11 @@ bool MaterialEditorWindow::SelfCheckPrimitiveData(const PanelSelfCheckContext& c
         return context.drawFrames.Execute();
     };
     MaterialPrimitiveDataPanel& panel = *primitiveData_->Panel();
-    const bool isOpened = !docks_->IsOpen(MaterialEditorCustomPrimitiveDataTab) &&
-                          docks_->OpenTab(MaterialEditorCustomPrimitiveDataTab).IsOk();
-    const bool isAdded = AddPrimitiveDataNodes();
+    const bool wasOpen = docks_->IsOpen(MaterialEditorCustomPrimitiveDataTab);
+    const bool isOpened = docks_->OpenTab(MaterialEditorCustomPrimitiveDataTab).IsOk() && draw();
+    const bool isAdded = expect(panel.Slots().IsEmpty(),
+                                "the checked material reads no custom primitive data yet") &&
+                         AddPrimitiveDataNodes();
     if (expect(isOpened && isAdded && draw() && IsShowingPrimitiveData() &&
                    panel.Slots().Size() == PrimitiveCheckRowCount,
                "the tab lists the slots of every parameter")) {
@@ -246,7 +248,7 @@ bool MaterialEditorWindow::SelfCheckPrimitiveData(const PanelSelfCheckContext& c
     }
 
     canvas_->ClearSelection();
-    expect(docks_->CloseTab(MaterialEditorCustomPrimitiveDataTab).IsOk() &&
+    expect((wasOpen || docks_->CloseTab(MaterialEditorCustomPrimitiveDataTab).IsOk()) &&
                docks_->ActivateTab(MaterialEditorDetailsTab).IsOk() && draw(),
            "the tab closes");
     return passed;

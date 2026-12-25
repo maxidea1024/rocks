@@ -382,6 +382,26 @@ TEST(MaterialPrimitiveDataPanel_Menu) {
     CHECK(bench.DataIs(zeros) && bench.ValueAt(0)->Value() == 0.0);
 }
 
+// 값 칸에서 연 메뉴를 키보드로 고른 때다. 메뉴가 닫히며 초점이 칸으로 돌아와 글자 모드가 되어도,
+// 옛 값이 새 값을 덮지 않는다.
+TEST(MaterialPrimitiveDataPanel_FocusedCellTakesTheNewValue) {
+    PanelBench bench;
+    REQUIRE(bench.ok);
+    const Line lines[] = {{0, "Heat", 0.5f}, {1, "Dust", 0.25f}};
+    REQUIRE(bench.Show(lines) && bench.Type(0, 3.0));
+    ui::SpinBox* cell = bench.ValueAt(0);
+    REQUIRE(cell != nullptr);
+    REQUIRE(bench.app.SetFocus(0, bench.panel->List()->ChildAt(0)->FindChild(cell),
+                               ui::FocusCause::Navigation));
+    bench.panel->CopyDefaults();
+    REQUIRE(bench.Frame() && bench.Frame());
+    CHECK(bench.ValueAt(0) == cell && cell->Value() == 0.5);
+    REQUIRE(bench.app.SetFocus(0, bench.panel->FindChild(bench.panel->Check()),
+                               ui::FocusCause::Navigation));
+    REQUIRE(bench.Frame());
+    CHECK(bench.panel->PreviewValue(0) == 0.5f && bench.panel->PreviewValue(1) == 0.25f);
+}
+
 // 번호가 바뀌어도 남은 번호의 값은 그대로다. 사라진 번호의 값은 다시 나타나도 0이다. 줄이 그대로면
 // 칸도 그대로다.
 TEST(MaterialPrimitiveDataPanel_KeepsValues) {

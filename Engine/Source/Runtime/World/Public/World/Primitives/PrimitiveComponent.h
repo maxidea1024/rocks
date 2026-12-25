@@ -397,8 +397,8 @@ public:
         return SetCustomPrimitiveData(index, Span<const float>(&value, 1));
     }
 
-    // 저장하는 기본값을 넣고 실행 중 값을 버린다(UE SetDefaultCustomPrimitiveDataFloatArray).
-    // 오류는 SetCustomPrimitiveData와 같다.
+    // 저장하는 기본값을 넣는다(UE SetDefaultCustomPrimitiveDataFloatArray). 값이 바뀌면 실행 중
+    // 값을 버린다. 오류는 SetCustomPrimitiveData와 같다.
     Result<void> SetDefaultCustomPrimitiveData(usize index, Span<const float> values) noexcept;
 
     // 실행 중 값을 버리고 기본값으로 돌아간다(UE ResetCustomPrimitiveData).
@@ -1427,11 +1427,13 @@ protected:
                    Category = "Rendering", EnableIf = "renderCustomDepth",
                    Help = "Stencil bits written with custom depth.")
     RendererStencilMask customDepthStencilWriteMask_ = RendererStencilMask::Default;
-    ROCKS_PROPERTY(ReadOnly, Name = "customPrimitiveData", Edit, Advanced, Category = "Rendering",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCustomPrimitiveDataAssigned",
+                   Name = "customPrimitiveData", Edit, Advanced, Category = "Rendering",
                    MaxElements = 36, DisplayName = "Custom Primitive Data Defaults",
                    Help = "Values that material parameters using custom primitive data read by "
                           "index.")
     Array<float> customPrimitiveData_;
+    ROCKS_SETTER(AssignCustomPrimitiveData, customPrimitiveData_)
     // 실행 중에 정한 값이다(hasCustomPrimitiveDataOverride_가 참일 때만 뜻이 있다 — 저장하지
     // 않는다).
     ROCKS_NATIVE() Array<float> customPrimitiveDataOverride_;
@@ -1483,6 +1485,13 @@ protected:
     // 30.3절). 기본은 아무것도 하지 않는다.
     virtual void OnCollisionProfileNameSet() noexcept {
     }
+
+    // customPrimitiveData 편집과 실행 취소의 Apply다. 실행 중 값을 버리고 Render 다시 보내기를
+    // 미룬다(EngineRuntime 24.3.10절).
+    void OnCustomPrimitiveDataAssigned() noexcept;
+
+    // 실행 중 값을 버린다. Render 다시 보내기는 부르는 쪽이 표시한다.
+    void DropCustomPrimitiveDataOverride() noexcept;
 
     // 등록 때 이름을 해석한다: profile 값이면 body에 옮기고, 표에 없으면 경고를 한 번 남긴다
     // (CollisionProfileMissing — CollisionData 9절 CD2). 파생이 재정의하면 이것을 먼저 부른다.

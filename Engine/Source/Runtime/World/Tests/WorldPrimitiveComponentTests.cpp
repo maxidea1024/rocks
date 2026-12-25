@@ -3,7 +3,10 @@
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <Meta/TypeSchema.h>
+#include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Collision/BodySettings.generated.h>
 #include <Collision/CollisionSettings.generated.h>
@@ -350,10 +353,83 @@ TEST(Primitive_CustomPrimitiveData) {
         CHECK(read.Size() == 4 && read[0] == 7.0f && read[3] == 2.0f);
         CHECK(shape.SetCustomPrimitiveData(0, {}));
         CHECK(shape.CustomPrimitiveData().Size() == 4);
+
+        // 같은 기본값을 다시 쓰면 실행 중 값은 그대로다.
+        CHECK(shape.SetCustomPrimitiveDataFloat(1, 9.0f));
+        CHECK(shape.SetDefaultCustomPrimitiveData(0, Span<const float>(two, 1)));
+        CHECK(shape.CustomPrimitiveData()[1] == 9.0f);
+
+        // 자기 값을 넘겨도 된다(배열이 자라며 옮겨 간다).
+        CHECK(shape.SetDefaultCustomPrimitiveData(Limit - 4, shape.DefaultCustomPrimitiveData()));
+        read = shape.CustomPrimitiveData();
+        CHECK(read.Size() == Limit && read[0] == 7.0f && read[Limit - 4] == 7.0f &&
+              read[Limit - 1] == 2.0f);
     });
     CHECK(checked);
     REQUIRE(world.Shutdown());
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+
+// 24.3.10절: 기본값은 Details의 길로 고친다. 편집과 실행 취소가 실행 중 값을 버리고 Render 다시
+// 보내기를 미룬다.
+TEST(Primitive_CustomPrimitiveDataEdit) {
+    Fixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    ObjectHandle actor;
+    const ObjectHandle box = fixture.Add<BoxComponent>(actor);
+    REQUIRE(!box.IsNull());
+    const auto prepare = [](BoxComponent& shape) noexcept {
+        const float defaults[] = {1.0f, 2.0f};
+        const auto set = shape.SetDefaultCustomPrimitiveData(0, Span<const float>(defaults, 2));
+        return set ? shape.SetCustomPrimitiveDataFloat(0, 9.0f)
+                   : Result<void>::Failure(set.Error());
+    };
+    REQUIRE(world.With<BoxComponent>(box, prepare));
+    world.FlushDeferredEditEffects();
+    const auto check = [&](float first, float second) noexcept {
+        CHECK(world.With<BoxComponent>(box, [&](BoxComponent& shape) noexcept {
+            const Span<const float> read = shape.CustomPrimitiveData();
+            CHECK(read.Size() == 2 && read[0] == first && read[1] == second);
+        }));
+    };
+    check(9.0f, 2.0f);
+
+    auto type = fixture.types.Acquire(ObjectTypeIdOf<BoxComponent>());
+    PropertyPathBuffer path;
+    REQUIRE(type);
+    REQUIRE(ParsePropertyPath(type.Value(), StringView("customPrimitiveData[1]"), path));
+    const Guid field = path.View().steps[0].fieldId;
+    DetachedValue before(world.Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), box, field, before));
+    FieldValue written(fixture.allocator);
+    written.kind = ValueKind::Float32;
+    written.float32 = 4.0f;
+    const ObjectHandle objects[] = {box};
+    REQUIRE(EditField(world.Objects(), world.Access(), objects, path.View(), written,
+                      EditChangeKind::Committed, EditOrigin::User));
+    CHECK(world.DeferredEditEffectCount() == 1);
+    check(1.0f, 4.0f);
+    world.FlushDeferredEditEffects();
+    CHECK(world.DeferredEditEffectCount() == 0);
+
+    REQUIRE(world.With<BoxComponent>(box, [](BoxComponent& shape) noexcept {
+        return shape.SetCustomPrimitiveDataFloat(0, 9.0f);
+    }));
+    const Guid fields[] = {field};
+    DetachedValue* const boxes[] = {&before};
+    const UndoTarget targets[] = {
+        {box, Span<const Guid>(fields, 1), Span<DetachedValue* const>(boxes, 1)}};
+    REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(targets, 1)));
+    CHECK(world.DeferredEditEffectCount() == 1);
+    check(1.0f, 2.0f);
+    world.FlushDeferredEditEffects();
+    REQUIRE(world.Shutdown());
+}
+
+#endif
 
 // 24.3.4절: 충돌 profile 이름 — 클래스 기본, override, 기본과 같은 이름은 빈 값.
 TEST(Primitive_CollisionProfileName) {

@@ -1358,7 +1358,8 @@ void World::FlushEditEffects(ObjectHandle object) noexcept {
 
     constexpr uint8 SceneEffects =
         EditEffectBit(EditEffect::Transform) | EditEffectBit(EditEffect::AbsoluteFlags) |
-        EditEffectBit(EditEffect::Visibility) | EditEffectBit(EditEffect::Geometry);
+        EditEffectBit(EditEffect::Visibility) | EditEffectBit(EditEffect::Geometry) |
+        EditEffectBit(EditEffect::Render);
     if ((bits & SceneEffects) != 0) {
         (void)With<SceneComponent>(
             object, [bits](SceneComponent& value) noexcept { value.ApplyEditEffects(bits); });

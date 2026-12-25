@@ -44,7 +44,7 @@ constexpr TextLiteral PrimitiveDataOverlapText = Loc(
     "MaterialEditor.PrimitiveData.Overlapping", "This slot is potentially incorrectly overlapping");
 constexpr TextLiteral PrimitiveDataRangeText =
     Loc("MaterialEditor.PrimitiveData.OutOfRange",
-        "A component has only {Count, number} values, so this slot always reads 0");
+        "A component has only {Count, number} values, so no value can be set for this slot");
 constexpr TextLiteral PrimitiveDataEmptyText =
     Loc("MaterialEditor.PrimitiveData.Empty",
         "Turn on Use Custom Primitive Data on a scalar or vector parameter to list it here.");
@@ -430,8 +430,20 @@ void MaterialPrimitiveDataPanel::CopyDefaults() noexcept {
 }
 
 void MaterialPrimitiveDataPanel::ShowValues() noexcept {
-    if (list_) {
-        list_->Refresh();
+    // 줄을 다시 만들지 않는다. 메뉴를 닫으며 초점을 되찾은 칸이 줄과 함께 사라지면, 적혀 있던 옛
+    // 값을 확정해 새 값을 덮는다.
+    for (usize row = 0; list_ && row < list_->RowCount(); ++row) {
+        const Optional<uint32> index = rows_->FindRootIndex(list_->ItemAtRow(row).key);
+        auto* value =
+            ui::ElementCast<ui::SpinBox>(list_->ChildAt(row)->ChildAt(PrimitiveDataValueColumn));
+        if (index && value != nullptr) {
+            // 유한한 값만 있으므로 실패는 글자 할당뿐이다.
+            if (auto set = value->SetValue(PreviewValue(rows_->slots[*index].index)); !set) {
+                Log::Warning(LogEditorMaterial,
+                             "A cell of the custom primitive data could not be updated ({Error})",
+                             ErrorCodeName(set.Error()));
+            }
+        }
     }
 
     NotifyIfChanged();

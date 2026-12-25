@@ -140,7 +140,7 @@ bool IsPreviewMeshType(TypeId type) noexcept {
 } // namespace
 
 MaterialPreview::MaterialPreview(Allocator& allocator) noexcept
-    : allocator_(allocator), mesh_(allocator), primitiveData_(allocator) {
+    : allocator_(allocator), mesh_(allocator) {
 }
 
 MaterialPreview::~MaterialPreview() noexcept {
@@ -564,17 +564,16 @@ void MaterialPreview::PlaceMeshOrWarn() noexcept {
 }
 
 void MaterialPreview::SetCustomPrimitiveData(Span<const float> values) noexcept {
-    primitiveData_.Clear();
-    Result<void> placed = primitiveData_.TryAppend(values);
+    primitiveDataCount_ = values.Left(material::MaxCustomPrimitiveDataFloats).Size();
+    for (usize index = 0; index < primitiveDataCount_; ++index) {
+        primitiveData_[index] = values[index];
+    }
+
     if (!scene_) {
         return;
     }
 
-    if (placed) {
-        placed = PlacePrimitiveData();
-    }
-
-    if (!placed) {
+    if (auto placed = PlacePrimitiveData(); !placed) {
         Log::Warning(LogEditorMaterial,
                      "The custom primitive data of the preview mesh could not be set ({Error})",
                      ErrorCodeName(placed.Error()));
@@ -588,9 +587,8 @@ Result<void> MaterialPreview::PlacePrimitiveData() noexcept {
         mesh_.Component(), [this](rocks::MeshComponent& value) noexcept {
             // 에셋을 고치지 않는 실행 중 값이다. 앞에서 넣은 더 긴 값을 남기지 않는다.
             value.ResetCustomPrimitiveData();
-            return primitiveData_.IsEmpty()
-                       ? Result<void>::Success()
-                       : value.SetCustomPrimitiveData(0, primitiveData_.View());
+            return value.SetCustomPrimitiveData(
+                0, Span<const float>(primitiveData_, primitiveDataCount_));
         });
 }
 

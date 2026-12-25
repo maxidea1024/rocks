@@ -18,7 +18,7 @@ struct MaterialPrimitiveDataSlot {
     float defaultValue = 0.0f;
     // 이름이 다른 줄이 같은 번호를 읽는다.
     bool isOverlapping = false;
-    // 컴포넌트가 가질 수 있는 번호를 넘었다. 셰이더는 0을 읽는다.
+    // 컴포넌트가 가질 수 있는 번호(0–35) 밖이라 값을 줄 수 없다.
     bool isOutOfRange = false;
 };
 

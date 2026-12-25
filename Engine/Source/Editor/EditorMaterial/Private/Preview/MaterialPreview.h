@@ -12,6 +12,7 @@
 #include <Core/Result.h>
 #include <EditorFramework/Rendering/PreviewWorldHost.h>
 #include <EditorViewport/EditorPreviewMesh.h>
+#include <MaterialSchema/MaterialParameterMetadata.h>
 #include <Object/AssetId.h>
 #include <Object/Object.h>
 #include <RenderData/MaterialEnums.h>
@@ -156,7 +157,7 @@ public:
 
     // 미리보기 메시에 custom primitive data를 넣는다(13.6절 MED86 — UE
     // FMaterialEditor::SetCustomPrimitiveData). 빈 목록이면 뺀다. 메시의 종류를 바꿔도 그대로다.
-    // 실패는 Warning이다. Release 뒤에는 무동작이다.
+    // 값은 MaxCustomPrimitiveDataFloats개까지다. 실패는 Warning이다. Release 뒤에는 무동작이다.
     void SetCustomPrimitiveData(Span<const float> values) noexcept;
 
     // 머티리얼 전체 대신 노드 node를 보인다고 알린다(12.5b절 MED52). 보일 내용은 applying의 사본이
@@ -280,7 +281,8 @@ private:
     EditorPreviewMesh mesh_;
     MaterialPreviewChoice choice_{};
     // 메시에 넣은 custom primitive data다.
-    Array<float> primitiveData_;
+    float primitiveData_[material::MaxCustomPrimitiveDataFloats] = {};
+    usize primitiveDataCount_ = 0;
     EditedValues edited_{};
     // 화면에 있는 머티리얼의 도메인이다. Live Update가 꺼져 있으면 edited_와 다를 수 있다.
     MaterialDomain shownDomain_ = MaterialDomain::Surface;

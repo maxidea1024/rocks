@@ -429,11 +429,12 @@ UE `TriggerBase.cpp:12`, `TriggerActors.cpp:20–180`.
 
 - 값은 float 36개까지다(UE `NumCustomPrimitiveDataFloats`). 모자란 번호는 0이다.
 - 저장하는 기본값과 실행 중 값이 따로 있다.
-  - 기본값(`customPrimitiveData`)은 Details에서 고치고 저장한다. 이름은 "Custom Primitive Data Defaults"다.
+  - 기본값(`customPrimitiveData`)은 Details에서 고치고 저장한다. 이름은 "Custom Primitive Data Defaults"다. 편집 setter를 지나고, 편집과 실행 취소의 `Apply`가 실행 중 값을 버리고 Render 다시 보내기를 미룬다([World 편집](../WorldEditing.ko.md) 3.1절 `EditEffect::Render`).
   - 실행 중 값은 저장하지 않는다. 처음 정할 때 기본값에서 시작한다.
-  - 기본값을 `SetDefaultCustomPrimitiveData`로 고치면 실행 중 값을 버린다(UE와 같다).
-- 상한을 넘는 번호와 비유한 값은 `InvalidArgument`이고 값은 그대로다. UE는 넘는 값을 말없이 버린다.
+  - 기본값을 `SetDefaultCustomPrimitiveData`로 고쳐 값이 바뀌면 실행 중 값을 버린다(UE와 같다). 같은 값을 다시 쓰면 아무것도 하지 않는다.
+- 실행 중 API에 준 상한을 넘는 번호와 비유한 값은 `InvalidArgument`이고 값은 그대로다. UE는 넘는 값을 말없이 버린다.
+- 편집과 에셋 읽기는 비유한 값을 거르지 않고, 에셋 읽기는 36개를 넘은 배열도 받는다(WE-D8). 그런 값은 렌더에 올릴 때 거른다(ME7d3b): 비유한 값은 0이 되고 36개 뒤는 버린다.
 - 값이 바뀌면 Render 다시 보내기를 표시한다.
 - 셰이더에 넣는 일과, 파라미터 이름으로 번호를 찾는 함수(UE `SetScalarParameterForCustomPrimitiveData`)는 MaterialEditor 13.6절 ME7d3b에서 한다. 그 전에는 머티리얼이 0을 읽는다.
 
-시험: `Primitive_CustomPrimitiveData`, 저장 왕복은 `Primitive_ReflectionAndSaveRoundTrip`이다.
+시험: `Primitive_CustomPrimitiveData`, 편집과 실행 취소는 `Primitive_CustomPrimitiveDataEdit`, 저장 왕복은 `Primitive_ReflectionAndSaveRoundTrip`이다.
