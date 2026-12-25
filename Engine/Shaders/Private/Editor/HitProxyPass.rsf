@@ -21,7 +21,7 @@ HitProxyVaryings HitProxyVertex(VertexInputAttributes input, uint instanceId : S
     HitProxyVaryings varyings;
     varyings.position =
         InstanceClipInView(instance, VertexInputDrawLimits(instance),
-                           GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input))));
+                           GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input, instance))));
     varyings.instanceIndex = instanceIndex;
     return varyings;
 }

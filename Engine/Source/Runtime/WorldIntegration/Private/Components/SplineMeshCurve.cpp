@@ -161,8 +161,13 @@ SplineMeshCurve::SplineMeshCurve(const SplineMeshParams& params, const Vec3d& up
     maxRatio_ = math::Clamp(math::Max(first, second), -MaxExtrapolation, MaxExtrapolation);
 }
 
+double SplineMeshCurve::MeshRange() const noexcept {
+    return math::Abs(range_) <= SplineMeshNearlyEqual ? 0.0 : range_;
+}
+
 double SplineMeshCurve::RatioAlong(double distance) const noexcept {
-    return math::Abs(range_) <= SplineMeshNearlyEqual ? 0.0 : (distance - low_) / range_;
+    const double range = MeshRange();
+    return range == 0.0 ? 0.0 : (distance - low_) / range;
 }
 
 double SplineMeshCurve::BlendAt(double ratio) const noexcept {

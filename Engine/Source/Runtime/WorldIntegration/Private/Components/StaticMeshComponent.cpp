@@ -732,7 +732,7 @@ Result<StaticMeshCollisionShapes> StaticMeshComponent::CollisionShapes() const n
     return Result<StaticMeshCollisionShapes>::Success(Move(shapes));
 }
 
-void StaticMeshComponent::OnLoadedMeshChanged() noexcept {
+void StaticMeshComponent::OnLoadedMeshChanged(LoadedMeshRenderChange change) noexcept {
     // UE SetStaticMesh(StaticMeshComponent.cpp:2407·2414·2418·2427): bounds 갱신, 렌더 상태가
     // 있으면 표시·없으면 다시 만들기, 물리 상태 다시 만들기(없던 상태도 원하면 만든다 — 메시가
     // 들어와 형상이 생긴 경우, 33.4절). 등록 전·해제 뒤에는 RecreateSystemStateNow가 무동작이다.
@@ -740,10 +740,12 @@ void StaticMeshComponent::OnLoadedMeshChanged() noexcept {
     // PH7a2 — 곧 지울 옛 body에는 보내지 않고, 다시 만드는 body가 새 재질을 쓴다).
     InvalidateBounds();
     UpdateBodyMaterialValue();
-    if (HasSystemState(SystemStateKind::Render) || !WantsSystemState(SystemStateKind::Render)) {
-        MarkRenderStateDirtyIfPresent();
-    } else {
-        RecreateLoadedMeshState(SystemStateKind::Render);
+    if (change == LoadedMeshRenderChange::Recreate) {
+        if (HasSystemState(SystemStateKind::Render) || !WantsSystemState(SystemStateKind::Render)) {
+            MarkRenderStateDirtyIfPresent();
+        } else {
+            RecreateLoadedMeshState(SystemStateKind::Render);
+        }
     }
 
     RecreateLoadedMeshState(SystemStateKind::Physics);

@@ -21,6 +21,7 @@
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabDuplicateRecord.h>
+#include <PrefabEditor/PrefabNodeTag.h>
 #include <World/EntityRemap.h>
 
 // PrefabAsset 에셋 hook이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.4절, 복제는
@@ -55,6 +56,7 @@ Result<void> PrefabTags(const AssetTypeHookContext& context, AssetTagSink& sink)
     }
 
     const PrefabAsset& prefab = *value.Value();
+    // 노드 타입마다 본문 타입 태그와, 그 타입이 등록한 태그(PrefabNodeTag)를 낸다.
     auto tag = [&](const TypeId& type) noexcept {
         char storage[GuidTextBytes];
         FixedStringBuilder text{Span<char>(storage)};
@@ -62,7 +64,17 @@ Result<void> PrefabTags(const AssetTypeHookContext& context, AssetTagSink& sink)
             return formatted;
         }
 
-        return sink.Add(PrefabBodyTypeTagKey, text.View());
+        if (auto added = sink.Add(PrefabBodyTypeTagKey, text.View()); !added) {
+            return added;
+        }
+
+        auto extension = context.table.FindNearestExtension(type, PrefabNodeTagExtension);
+        if (!extension) {
+            return Result<void>::Failure(extension.Error());
+        }
+
+        const auto* own = static_cast<const PrefabNodeTag*>(extension.Value());
+        return own != nullptr ? sink.Add(own->key, own->value) : Result<void>::Success();
     };
     for (const WorldBodyType& row : prefab.bodyTypes) {
         if (auto added = tag(row.type); !added) {

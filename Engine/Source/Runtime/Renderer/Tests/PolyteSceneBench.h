@@ -4,6 +4,7 @@
 #include "PolyteStreamingTestData.h"
 #include "RendererTestInstances.h"
 #include "RendererTestMaterials.h"
+#include "SplineMeshBench.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -132,6 +133,18 @@ struct PolyteSceneBench {
             renderer_test::InstanceId(index), renderer_test::GroupValues(slotCount),
             renderer_test::MakeLinePayload(allocator, slotCount, step));
         return Apply(renderer_test::GroupChanges(update, &add));
+    }
+
+    // 스플라인 메시 하나를 더한다.
+    bool AddSpline(uint32 index, render::RenderMaterialId material,
+                   uint32 flags = renderer_test::PlainInstanceFlags) noexcept {
+        render::RenderInstanceAdd add =
+            renderer_test::SplineAddOf(index, renderer_test::TranslationOf(200.0 * index),
+                                       renderer_test::BentSpline(100.0f), flags);
+        add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+        render::SceneChangeList changes;
+        changes.adds = Span<const render::RenderInstanceAdd>(&add, 1);
+        return Apply(changes);
     }
 
     // 묶음 자리의 GPU Scene 행이다.

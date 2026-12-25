@@ -72,10 +72,11 @@ bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
     }
 
     // 인스턴스 묶음은 깊이가 카메라에 달라지지 않을 때만 정적이다(55.5절). 자리를 바꾸면 행의
-    // ShapeFrame이 올라 캐시를 다시 그린다.
+    // ShapeFrame이 올라 캐시를 다시 그린다. 곡선을 바꾼 스플라인 메시도 같다(56.7절).
     const RenderInstanceGroup* group = scene.InstanceGroup(row);
     return group != nullptr ? DependsOnViewDistance(group->Values())
-                            : scene.Kind(row) != RenderInstanceKind::StaticMesh;
+                            : scene.Kind(row) != RenderInstanceKind::StaticMesh &&
+                                  scene.Kind(row) != RenderInstanceKind::SplineMesh;
 }
 
 bool ShadowCasterInDrawDistance(const Vec3d& origin, const DrawDistanceRange& range,

@@ -2,6 +2,7 @@
 // NaniteInstanceCulling.usf). CPU 가시성이 고른 후보마다 thread 하나로 상자를 보고 뿌리 노드를 넣는다. Main에서 가려진
 // 것은 보류 목록에 두고 Post가 그 목록을 다시 본다.
 #include "/Engine/Private/Polyte/PolyteCull.rsh"
+#include "/Engine/Private/Scene/GpuSceneRowLink.rsh"
 #include "/Engine/Private/Scene/InstanceDrawDistance.rsh"
 #include "/Engine/Shared/InstanceGroupLayout.h"
 
@@ -10,7 +11,7 @@
 // 없어 여기서 뺀다. 낱개 물체는 행의 그리기 거리를 CPU가 이미 보았다.
 bool PolyteInstanceInRange(uint row, uint view, HzbObject object, HzbCamera camera) {
     const uint base = row * GpuSceneInstanceFloat4Count;
-    const uint group = (uint)polyteScene[base + GpuSceneBoundsExtentFloat4].w;
+    const uint group = GpuSceneGroupLink(polyteScene[base + GpuSceneBoundsExtentFloat4].w);
     float4 limits = float4(0.0, 0.0, 0.0, 0.0);
     if (group != 0u) {
         limits = polyteInstanceGroups[(group - 1u) * InstanceGroupFloat4Count + InstanceGroupDistanceFloat4];

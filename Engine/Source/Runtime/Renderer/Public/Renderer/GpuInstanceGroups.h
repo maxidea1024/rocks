@@ -15,6 +15,9 @@ class RenderInstanceGroup;
 class RenderScene;
 struct RenderInstanceGroupValues;
 
+// 스플라인 메시 값이 없는 행의 SplineElementOf다.
+inline constexpr uint32 NoSplineMeshElement = 0xFFFF'FFFFu;
+
 // 셰이더가 읽는 거리 값(InstanceGroupDistanceFloat4 — Docs/Design/Renderer 55.4절)이다: x fade 시작
 // 거리, y fade 기울기, z 최소 거리의 제곱, w 끝 거리의 제곱. scale은 장면의 거리 배율이고 이미
 // 곱해 돌려준다. 끝 거리가 없으면 넷이 모두 0이다.
@@ -40,9 +43,9 @@ struct GpuInstanceGroupRows {
 };
 
 // 인스턴스 묶음마다의 GPU 테이블 둘이다(Docs/Design/Renderer 55.4절): 묶음 값 InstanceGroupData와
-// 자리마다의 InstanceCustomData. GPU Scene 행을 나눠 주는 일은 GpuScene이 하고, 이 클래스는 묶음이
-// 어디에 있는지와 두 테이블의 CPU 내용을 갖는다. 놓은 번호와 custom data 구간은 프레임 slot 수만큼
-// 격리한다.
+// 자리마다의 InstanceCustomData. 스플라인 메시의 곡선도 InstanceCustomData에 둔다(56.3절). GPU
+// Scene 행을 나눠 주는 일은 GpuScene이 하고, 이 클래스는 묶음이 어디에 있는지와 두 테이블의 CPU
+// 내용을 갖는다. 놓은 번호와 custom data 구간은 프레임 slot 수만큼 격리한다.
 //
 // GpuScene만 고친다. 다른 곳은 GpuScene::Groups()로 읽는다.
 //   const GpuInstanceGroupRows* rows = gpuScene.Groups().Find(sceneRow);
@@ -60,7 +63,10 @@ public:
         usize customElements = 0;
         // 놓을 묶음 수다(옮기는 묶음 포함).
         usize removed = 0;
-        // WriteValues와 WriteCustom을 부를 횟수의 합이다.
+        // 새로 자리를 잡는 스플라인 메시 수와 놓을 수다.
+        usize splinesPlaced = 0;
+        usize splinesRemoved = 0;
+        // WriteValues, WriteCustom, WriteSpline을 부를 횟수의 합이다.
         usize writes = 0;
     };
 
@@ -98,8 +104,25 @@ public:
     void WriteCustom(const RenderInstanceGroup& group, uint32 sceneRow, uint32 firstSlot,
                      uint32 count) noexcept;
 
+    // 스플라인 메시 하나의 자리를 더 줄 수 있는가다.
+    bool CanPlaceSpline() const noexcept;
+
+    // 스플라인 메시 행에 자리를 준다(CanPlaceSpline이 참이고 행에 자리가 없을 때).
+    void PlaceSpline(uint32 sceneRow) noexcept;
+
+    // 스플라인 메시 행의 자리를 놓는다(없으면 무동작).
+    void RemoveSpline(uint32 sceneRow, uint64 frame) noexcept;
+
+    // 행의 곡선이 놓인 InstanceCustomData의 첫 원소다(없으면 NoSplineMeshElement).
+    uint32 SplineElementOf(uint32 sceneRow) const noexcept {
+        return sceneRow < splineOf_.Size() ? splineOf_[sceneRow] : NoSplineMeshElement;
+    }
+
+    // 장면의 지금 곡선과 이전 프레임의 곡선을 채운다(자리가 없으면 무동작).
+    void WriteSpline(const RenderScene& scene, uint32 sceneRow) noexcept;
+
     // SceneTableBuffer에 줄 내용이다. 올린 뒤 MarkValuesUploaded·MarkCustomUploaded를 부른다(부르기
-    // 전까지 바뀐 구간이 쌓인다). 묶음이 한 번도 없었으면 비어 있다.
+    // 전까지 바뀐 구간이 쌓인다). 한 번도 자리를 준 적이 없으면 비어 있다.
     SceneTableContents Values() const noexcept;
     SceneTableContents Custom() const noexcept;
 
@@ -121,6 +144,8 @@ private:
 
     // 장면 행 → 묶음 번호다.
     Array<uint32> numberOf_;
+    // 장면 행 → 스플라인 메시 값의 첫 원소다.
+    Array<uint32> splineOf_;
     // 묶음 번호마다의 자리다.
     Array<GpuInstanceGroupRows> groups_;
     GpuRowRanges numbers_;

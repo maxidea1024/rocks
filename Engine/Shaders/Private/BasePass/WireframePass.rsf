@@ -20,7 +20,7 @@ WireframeVaryings WireframeVertex(VertexInputAttributes input, uint instanceId :
     WireframeVaryings varyings;
     varyings.position =
         InstanceClipInView(instance, VertexInputDrawLimits(instance),
-                           GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input))));
+                           GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input, instance))));
     varyings.color = WireframeLinearColor(instanceIndex);
     return varyings;
 }

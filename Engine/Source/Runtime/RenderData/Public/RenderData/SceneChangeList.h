@@ -15,6 +15,8 @@
 #include <RenderData/RenderInstanceGroupUpdate.h>
 #include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <RenderData/RenderSparseVolumeTextureDesc.h>
+#include <RenderData/RenderSplineMeshDesc.h>
+#include <RenderData/RenderSplineMeshUpdate.h>
 #include <RenderData/RenderLocalFogVolumeDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderSkinBone.h>
@@ -26,10 +28,11 @@
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
 // 프레임 arena에 만들어 프레임 packet으로 넘긴다. 렌더러의 적용 순서는 멤버 순서와 같다: subsurface
 // profile 추가 → profile 갱신 → 머티리얼 추가 → 머티리얼 갱신 → 메시 추가 → 인스턴스 제거 →
-// 인스턴스 추가 → 변환 갱신 → 묶음 갱신 → 플래그 갱신 → 머티리얼 배정 → 메시 제거 → 머티리얼 제거 →
-// profile 제거(23.4절 테이블·32.6.5절 — 같은 packet에서 인스턴스를 지우거나 다른 머티리얼로 다시
-// 묶은 뒤 옛 머티리얼을 지우고, 그 머티리얼이 놓은 profile을 지울 수 있다). 같은 목록 안 같은 id
-// 명령은 목록 순서다. 머티리얼·메시는 장면이 아니라 렌더러 전역 테이블이다(장면 여럿이 같이 쓴다).
+// 인스턴스 추가 → 변환 갱신 → 묶음 갱신 → 스플라인 메시 갱신 → 플래그 갱신 → 머티리얼 배정 → 메시
+// 제거 → 머티리얼 제거 → profile 제거(23.4절 테이블·32.6.5절 — 같은 packet에서 인스턴스를 지우거나
+// 다른 머티리얼로 다시 묶은 뒤 옛 머티리얼을 지우고, 그 머티리얼이 놓은 profile을 지울 수 있다).
+// 같은 목록 안 같은 id 명령은 목록 순서다. 머티리얼·메시는 장면이 아니라 렌더러 전역
+// 테이블이다(장면 여럿이 같이 쓴다).
 //
 // 변환은 행 벡터 p·M(cm)이다(UE와 같다 — Renderer 1절).
 namespace rocks::render {
@@ -45,7 +48,10 @@ enum class RenderInstanceKind : uint8 {
     Particles = 2,
     // 정적 메시 하나를 여러 변환으로 그리는 묶음이다(Docs/Design/Renderer 55장). 장면 인스턴스
     // 하나가 묶음 하나이고, 자리마다의 값은 instanceGroupUpdates로 온다.
-    InstancedStaticMesh = 3
+    InstancedStaticMesh = 3,
+    // 정적 메시 하나를 곡선을 따라 휘어 그린다(Docs/Design/Renderer 56장). 곡선은
+    // RenderInstanceDesc::splineMesh와 splineMeshUpdates로, 휜 상자는 localBounds로 온다.
+    SplineMesh = 4
 };
 
 // 인스턴스 플래그 비트다.
@@ -132,8 +138,10 @@ struct RenderInstanceDesc {
     // Particles는 비운다.
     RenderMeshId mesh;
     Mat4d localToWorld;
-    // Particles 행의 local bounds(cm)다. 메시 행은 메시 bounds를 쓰므로 읽지 않는다.
+    // Particles와 SplineMesh 행의 local bounds(cm)다. 다른 행은 메시 bounds를 쓰므로 읽지 않는다.
     RenderLocalBounds localBounds;
+    // SplineMesh 행의 곡선이다. 다른 행은 읽지 않는다.
+    RenderSplineMeshDesc splineMesh;
     // actor world 위치(cm — UE ActorWorldPosition)다.
     Vec3d actorWorldPosition;
     uint32 flags = RenderInstanceVisible;
@@ -238,6 +246,8 @@ struct SceneChangeList {
     // 인스턴스 묶음 갱신(55.2절 — 인스턴스 추가와 변환 뒤에 적용)이다. 추가한 packet에 갱신이
     // 없으면 자리가 0개인 묶음이다.
     Span<const RenderInstanceGroupUpdate> instanceGroupUpdates;
+    // 스플라인 메시의 곡선과 휜 상자다(56.2절 — 추가와 변환 뒤에 적용한다).
+    Span<const RenderSplineMeshUpdate> splineMeshUpdates;
     // 변환과 같은 단계에 적용한다(추가 뒤).
     Span<const RenderInstanceBoundsUpdate> boundsUpdates;
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
@@ -340,13 +350,14 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.materialReplaces.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
         !changes.meshAdds.IsEmpty() || !changes.removes.IsEmpty() || !changes.adds.IsEmpty() ||
         !changes.transforms.IsEmpty() || !changes.instanceGroupUpdates.IsEmpty() ||
-        !changes.boundsUpdates.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
-        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
-        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
-        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
-        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
-        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
-        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.splineMeshUpdates.IsEmpty() || !changes.boundsUpdates.IsEmpty() ||
+        !changes.flagUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
+        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
+        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
+        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
+        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
+        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
+        !changes.reflectionCaptureUpdates.IsEmpty() ||
         !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||

@@ -22,13 +22,13 @@ VelocityVaryings VelocityPositionOnlyVertex(VertexInputAttributes input,
                                             uint instanceId : SV_InstanceID) {
     VelocityVaryings varyings;
     const GpuSceneInstance instance = LoadGpuSceneInstance(GetVertexInputInstanceIndex(instanceId));
-    const float3 localPosition = GetVertexInputLocalPosition(input);
+    const float3 localPosition = GetVertexInputLocalPosition(input, instance);
     const float3 translated = GpuSceneTranslatedWorldPosition(instance, localPosition);
     varyings.position =
         InstanceClipInView(instance, VertexInputDrawLimits(instance), GpuSceneClipPosition(translated));
     varyings.currentClip = mul(float4(translated, 1.0), translatedWorldToClipNoJitter);
     varyings.previousClip =
-        mul(float4(GpuScenePreviousTranslatedWorldPosition(instance, GetVertexInputPreviousLocalPosition(input)), 1.0),
+        mul(float4(GpuScenePreviousTranslatedWorldPosition(instance, GetVertexInputPreviousLocalPosition(input, instance)), 1.0),
             prevTranslatedWorldToClipNoJitter);
     return varyings;
 }

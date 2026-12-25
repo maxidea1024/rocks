@@ -162,6 +162,21 @@ public:
                    : nullptr;
     }
 
+    // 살아 있는 SplineMesh 행의 곡선이다(56장). 다른 종류의 행이면 nullptr이다.
+    const RenderSplineMeshDesc* SplineMesh(uint32 row) const noexcept {
+        return IsSplineMesh(row) ? &splines_[row]->current : nullptr;
+    }
+
+    // 이전 프레임의 곡선이다. 이번 프레임에 갱신이 없었으면 지금 곡선과 같다.
+    const RenderSplineMeshDesc* PreviousSplineMesh(uint32 row) const noexcept {
+        return IsSplineMesh(row) ? &splines_[row]->previous : nullptr;
+    }
+
+    // 이번 프레임에 곡선이 바뀐 스플라인 메시인가다.
+    bool IsSplineMeshMoving(uint32 row) const noexcept {
+        return IsSplineMesh(row) && !(splines_[row]->previous == splines_[row]->current);
+    }
+
     // 그릴 인스턴스가 있는 살아 있는 행인가다. 인스턴스가 없는 묶음만 거짓이다(상자도 없다).
     bool HasInstances(uint32 row) const noexcept {
         const RenderInstanceGroup* group = InstanceGroup(row);
@@ -229,7 +244,8 @@ public:
         return mesh_[row];
     }
 
-    // 인스턴스의 local bounds다(메시 행은 메시 bounds, Particles 행은 호출자가 준 값 — 53.13절).
+    // 인스턴스의 local bounds다(메시 행은 메시 bounds, Particles와 SplineMesh 행은 호출자가 준 값
+    // — 53.13절, 56.2절).
     const RenderLocalBounds& LocalBounds(uint32 row) const noexcept {
         return localBounds_[row];
     }
@@ -604,6 +620,16 @@ private:
         uint64 poseFrame = 0;
     };
 
+    // 스플라인 메시 행의 곡선이다(56.4절).
+    struct RowSplineMesh {
+        RenderSplineMeshDesc current;
+        RenderSplineMeshDesc previous;
+        // 갱신을 받은 마지막 프레임이다(같은 프레임 두 번째 갱신 구분).
+        uint64 updateFrame = 0;
+        // 이어지지 않는 변화(추가, teleport)가 온 마지막 프레임이다. 그 프레임 동안 이전 = 현재다.
+        uint64 resetFrame = 0;
+    };
+
     // 천 결과 하나의 자리다(38.5e절 RS12e). 값은 행 값 배열의 [start, start + count)가 위치,
     // [start + count, start + 2 × count)가 법선이다.
     struct ClothEntry {
@@ -644,6 +670,16 @@ private:
     Result<void> ReserveInstanceGroups(const SceneChangeList& changes) noexcept;
     void ApplyInstanceGroupUpdates(const SceneChangeList& changes, uint64 frame) noexcept;
     void SettleInstanceGroups(uint64 frame) noexcept;
+    bool IsSplineMesh(uint32 row) const noexcept {
+        return alive_[row] && kind_[row] == RenderInstanceKind::SplineMesh;
+    }
+
+    // 추가할 스플라인 메시 행의 자료를 만든다.
+    Result<void> ReserveSplineMeshes(const SceneChangeList& changes) noexcept;
+    void ApplySplineMeshUpdates(const SceneChangeList& changes,
+                                const RenderMaterialTable& materials, uint64 frame) noexcept;
+    // 직전 프레임에 휘었고 이번에 갱신이 없는 행은 이전 = 현재로 바꾼다.
+    void SettleSplineMeshes(uint64 frame) noexcept;
     // 그림자나 깊이 그리기가 행의 머티리얼을 쓰는가다(random과 custom data가 그림자 모양을 바꿀 수
     // 있다).
     bool DepthUsesMaterial(uint32 row) const noexcept;
@@ -693,6 +729,11 @@ private:
     // 이번 프레임과 직전 프레임에 자리가 움직인 묶음 행이다.
     Array<uint32> groupsMovedThis_;
     Array<uint32> groupsMovedLast_;
+    // SplineMesh 행의 자료다. 한 번도 그 종류가 아니었던 행은 null이다.
+    Array<UniquePtr<RowSplineMesh>> splines_;
+    // 이번 프레임과 직전 프레임에 휜 행이다.
+    Array<uint32> splinesMovedThis_;
+    Array<uint32> splinesMovedLast_;
     WorkerScheduler* scheduler_ = nullptr;
     // 천 갱신 적용 중 이전 값을 모으는 자리다(행 사이 공용).
     Array<ClothEntry> clothScratchEntries_;

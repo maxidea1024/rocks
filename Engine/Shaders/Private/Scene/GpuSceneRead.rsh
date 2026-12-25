@@ -17,6 +17,7 @@
 
 #include "/Engine/Private/Math/MatrixMath.rsh"
 #include "/Engine/Shared/GpuSceneLayout.h"
+#include "/Engine/Private/Scene/GpuSceneRowLink.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/MeshPassParameters.rsh"
 #include "/Engine/Generated/RendererShaders/MeshDrawConstants.rsh"
@@ -48,6 +49,8 @@ struct GpuSceneInstance {
     float worldOffsetDisableDistanceSquared;
     // 인스턴스 묶음 번호 + 1이다(0이면 묶음이 아니다 — Renderer 55.4절).
     uint group;
+    // 스플라인 메시 값의 첫 원소 + 1이다(0이면 스플라인 메시가 아니다 — Renderer 56.3절).
+    uint spline;
 };
 
 // 그리기 안 인스턴스 번호(SV_InstanceID) → GPU Scene 인스턴스 번호다.
@@ -86,7 +89,8 @@ GpuSceneInstance LoadGpuSceneInstance(uint instanceIndex) {
     instance.actorOffset = actor.xyz;
     instance.worldOffsetLimit = worldOffset.x;
     instance.worldOffsetDisableDistanceSquared = worldOffset.y;
-    instance.group = (uint)boundsExtent.w;
+    instance.group = GpuSceneGroupLink(boundsExtent.w);
+    instance.spline = GpuSceneSplineLink(boundsExtent.w);
     return instance;
 }
 

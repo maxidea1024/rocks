@@ -273,7 +273,7 @@ private:
     bool HoldsGroup(const RenderInstanceGroup& group, const GpuInstanceGroupRows& held,
                     uint64 frame) const noexcept;
     void ResyncRows(const RenderScene& scene, uint64 frame) noexcept;
-    void PlaceInstance(uint32 sceneRow, bool isDirty) noexcept;
+    void PlaceInstance(const RenderScene& scene, uint32 sceneRow, bool isDirty) noexcept;
     void PlaceGroup(const RenderScene& scene, uint32 sceneRow, uint64 frame) noexcept;
     void PlanGrowth() noexcept;
     void ReportShortage() noexcept;
@@ -320,7 +320,7 @@ private:
     uint64 oversizedRows_ = 0;
     // 지난 Update 뒤 바깥 행이 받지 못한 행 수다.
     uint64 externalMissingRows_ = 0;
-    // 묶음 번호나 custom data가 모자라 기다리는 묶음이 있다.
+    // 묶음 번호나 custom data가 모자라 기다리는 묶음이나 스플라인 메시가 있다.
     bool groupTablesFull_ = false;
     bool groupTablesReported_ = false;
     // 이번 프레임에 올릴 GPU 행이다.
@@ -348,10 +348,12 @@ ROCKS_RENDERER_API uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
                                       const RenderMeshTable& meshes) noexcept;
 
 // 장면 행 하나의 GPU Scene 항목(float4 12개 — 21.7절)을 채운다(인스턴스 묶음은 빼고). out은
-// GpuSceneInstanceFloat4Count개다.
+// GpuSceneInstanceFloat4Count개다. splineElement는 스플라인 메시의 곡선이 놓인 자리다
+// (GpuInstanceGroups::SplineElementOf — 56.3절).
 ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow,
                                           const RenderMeshTable& meshes, shader::ShaderFloat4* out,
-                                          const PolyteSectionTable* sections = nullptr) noexcept;
+                                          const PolyteSectionTable* sections = nullptr,
+                                          uint32 splineElement = NoSplineMeshElement) noexcept;
 
 // 업로드 구간마다 buffer에 Device::UpdateBuffer를 부르고 성공하면 scene.MarkUploaded()다(offset =
 // 첫 행 × 12 × 16 byte). 오류: 장치 오류(앞 구간은 이미 올라갔다 — 마커를 세우지 않아 다음 Update가

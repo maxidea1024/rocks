@@ -4,6 +4,7 @@
 // HzbOcclusion.rsh다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Scene/GpuSceneRowLink.rsh"
 #include "/Engine/Private/Scene/HzbOcclusion.rsh"
 #include "/Engine/Private/Scene/InstanceDrawDistance.rsh"
 #include "/Engine/Shared/GpuSceneLayout.h"
@@ -68,7 +69,7 @@ static const float InstanceCullDistanceSquaredSlack = 2.0e-4;
 // 정하는 것은 정점 셰이더의 같은 판정이고, 여기서는 버릴 인스턴스의 정점 일을 줄인다.
 bool InstanceCullInRange(uint row) {
     const uint base = row * GpuSceneInstanceFloat4Count;
-    const uint group = (uint)InstanceCullSceneData[base + GpuSceneBoundsExtentFloat4].w;
+    const uint group = GpuSceneGroupLink(InstanceCullSceneData[base + GpuSceneBoundsExtentFloat4].w);
     bool inRange = true;
     if (group != 0u && InstanceCull.projection.w > 0.5) {
         const float4 limits =

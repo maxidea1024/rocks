@@ -288,6 +288,8 @@ constexpr char PlumeRibbonVertexInputSource[] =
 constexpr char PlumeMeshVertexInputSource[] =
     "/Engine/Private/VertexInput/PlumeMeshVertexInput.rsh";
 constexpr char PolyteVertexInputSource[] = "/Engine/Private/VertexInput/PolyteVertexInput.rsh";
+constexpr char SplineMeshVertexInputSource[] =
+    "/Engine/Private/VertexInput/SplineMeshVertexInput.rsh";
 constexpr char VolumetricFogSource[] = "/Engine/Private/Fog/VolumetricFog.rsf";
 constexpr char SimpleElementSource[] = "/Engine/Private/Utility/SimpleElement.rsf";
 constexpr char SimpleElementCompositeSource[] =
@@ -313,18 +315,24 @@ bool ReadTraits(Span<const uint8> bytes, material::MaterialShaderTraitsFixed& tr
 }
 
 // 메시 정점 입력(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절 RS12c,
-// SkinnedMeshCloth — 38.5e절 RS12e)인가다.
+// SkinnedMeshCloth — 38.5e절 RS12e, SplineMesh — 56.5절)인가다.
 bool IsMeshVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
     return vertexInputType == StaticMeshVertexInputName.hash ||
            vertexInputType == SkinnedMeshVertexInputName.hash ||
            vertexInputType == SkinnedMeshMorphVertexInputName.hash ||
-           vertexInputType == SkinnedMeshClothVertexInputName.hash;
+           vertexInputType == SkinnedMeshClothVertexInputName.hash ||
+           vertexInputType == SplineMeshVertexInputName.hash;
 }
 
-// 그리는 정점 입력(메시 넷과 지형 — 45.2.8절 TNR1b2)인가다. 머티리얼 pass와 위치 전용 depth·그림자·
-// Wireframe이 받는다. velocity는 메시 넷만이다(지형은 velocity pass에 없다 — 45.2.6절).
+// 그리는 정점 입력(메시 다섯과 지형 — 45.2.8절 TNR1b2)인가다. 머티리얼 pass와 위치 전용 depth·그림자·
+// Wireframe이 받는다. velocity는 메시 다섯만이다(지형은 velocity pass에 없다 — 45.2.6절).
 bool IsDrawnVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
     return IsMeshVertexInput(vertexInputType) || vertexInputType == TerrainVertexInputName.hash;
+}
+
+// 재질 voxel화를 하는 정점 입력인가다. 스플라인 메시는 VCT 장면에 넣지 않는다(56.7절).
+bool IsVoxelizedVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
+    return IsDrawnVertexInput(vertexInputType) && vertexInputType != SplineMeshVertexInputName.hash;
 }
 
 // 입자 정점 입력(53.13절 FU13 — PlumeSprite·PlumeRibbon·PlumeMesh)인가다. 정점이 view마다 달라
@@ -335,7 +343,7 @@ bool IsParticleVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
            vertexInputType == PlumeMeshVertexInputName.hash;
 }
 
-// 머티리얼 pass의 정점 입력(그리는 정점 입력 다섯, 입자, Polyte)인가다. Polyte가 어느 pass를
+// 머티리얼 pass의 정점 입력(그리는 정점 입력 여섯, 입자, Polyte)인가다. Polyte가 어느 pass를
 // 갖는지는 그 정점 입력의 거르기가 정한다.
 bool IsMaterialPassVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
     return IsDrawnVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType) ||
@@ -410,7 +418,7 @@ bool MeshVertexInputOnly(shader::VertexInputTypeId vertexInputType, uint32,
     return IsMeshVertexInput(vertexInputType);
 }
 
-// 엔진 메시 타입의 거르기: 그리는 정점 입력(메시 넷과 Terrain — 위치 전용 depth·그림자·Wireframe).
+// 엔진 메시 타입의 거르기: 그리는 정점 입력(메시 다섯과 Terrain — 위치 전용 depth·그림자·Wireframe).
 bool DrawnVertexInputOnly(shader::VertexInputTypeId vertexInputType, uint32,
                           const shader::ShaderFormatFacts&) noexcept {
     return IsDrawnVertexInput(vertexInputType);
@@ -631,7 +639,7 @@ constexpr shader::ShaderTypeDesc LayeredGBufferPixelDesc = MakeLayeredGBufferPas
 constexpr shader::ShaderTypeDesc DepthPositionOnlyVertexDesc =
     MakeEngineMeshPass(DepthPositionOnlyVertexType, PositionOnlyDepthSource,
                        "DepthPositionOnlyVertex", shader::ShaderStageVertex);
-// velocity는 메시 넷만이다(지형은 velocity pass에 없다 — 45.2.6절).
+// velocity는 메시 다섯만이다(지형은 velocity pass에 없다 — 45.2.6절).
 constexpr shader::ShaderTypeDesc MakeVelocityPass(shader::ShaderTypeName name, StringView entry,
                                                   uint32 stage) noexcept {
     shader::ShaderTypeDesc desc = MakeEngineMeshPass(name, VelocitySource, entry, stage);
@@ -751,11 +759,11 @@ constexpr shader::ShaderParameterLayout VoxelMaterialPassLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<VoxelMaterialConstants>()};
 
-// 입자는 재질 voxel화에 넣지 않는다(53.13절).
+// 입자(53.13절)와 스플라인 메시(56.7절)는 재질 voxel화에 넣지 않는다.
 bool VoxelMaterialShouldCompile(Span<const uint8> traitsBytes,
                                 shader::VertexInputTypeId vertexInputType, uint32 permutationId,
                                 const shader::ShaderFormatFacts& format) noexcept {
-    return IsDrawnVertexInput(vertexInputType) &&
+    return IsVoxelizedVertexInput(vertexInputType) &&
            MaterialPassShouldCompile<&OpaquePassNeeded>(traitsBytes, vertexInputType, permutationId,
                                                         format);
 }
@@ -3864,7 +3872,7 @@ bool IsPolyteOnlyMaterialType(const shader::ShaderTypeDesc& type) noexcept {
 
 // 정점 입력마다 없는 머티리얼 pass다. 머티리얼과 상관없는 사실이라 여기서 거른다(쿠킹의 완결 검사
 // DefaultMaterialComplete가 이 거르기를 읽는다). 지형은 움직이지 않아 velocity가 없고(45.2.6절),
-// 입자는 재질 voxel화에 넣지 않으며(53.13절), Radia 카드는 정적 메시에만 있다(37.5g절 3.1).
+// 입자와 스플라인 메시는 재질 voxel화에 넣지 않으며(53.13·56.7절), Radia 카드는 정적 메시에만 있다(37.5g절 3.1).
 // Polyte 전용 pass는 다른 정점 입력에 없고, sprite 입자 voxel화(53.13d절)는 PlumeSprite만이며,
 // OpenGL에는 Radia가 없다.
 template <uint64 Input>
@@ -3887,7 +3895,7 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
 
     if (type.nameHash == VoxelMaterialVertexType.hash ||
         type.nameHash == VoxelMaterialPixelType.hash) {
-        return IsDrawnVertexInput(Input);
+        return IsVoxelizedVertexInput(Input);
     }
 
     if (type.nameHash == RadiaCardCaptureVertexType.hash ||
@@ -3945,7 +3953,10 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {
         &MaterialVertexInputShouldCompile<PlumeMeshVertexInputName.hash>),
     shader::MakeMaterialVertexInputType(PolyteVertexInputName, PolyteVertexInputSource,
                                         shader::ShaderTypeOwner::Engine,
-                                        &PolyteVertexInputShouldCompile)};
+                                        &PolyteVertexInputShouldCompile),
+    shader::MakeMaterialVertexInputType(
+        SplineMeshVertexInputName, SplineMeshVertexInputSource, shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<SplineMeshVertexInputName.hash>)};
 
 } // namespace
 

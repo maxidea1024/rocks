@@ -269,9 +269,19 @@ void SplineMeshComponent::UpdateMesh() noexcept {
     isUpdatePending_ = false;
     ClearShapes();
     // 메시가 없으면 bounds는 위치의 점이고 상태도 없다. 사본이 들어올 때 새 값으로 만든다.
-    if (HasLoadedMeshInfo()) {
-        OnLoadedMeshChanged();
+    if (!HasLoadedMeshInfo()) {
+        return;
     }
+
+    // 장면에 있는 메시는 곡선만 바꾼다(UE UpdateRenderStateAndCollision). 인스턴스를 다시 만들지
+    // 않아 휘는 움직임이 velocity에 담긴다(Docs/Design/Renderer 56.4절).
+    const bool isInScene = HasSystemState(SystemStateKind::Render);
+    if (isInScene) {
+        MarkRenderPrimitiveSplineMeshDirty();
+    }
+
+    OnLoadedMeshChanged(isInScene ? LoadedMeshRenderChange::InPlace
+                                  : LoadedMeshRenderChange::Recreate);
 }
 
 SplineMeshCurve SplineMeshComponent::Curve() const noexcept {
@@ -336,10 +346,6 @@ bool SplineMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept 
     local.boxExtent = local.boxExtent * scale;
     local.sphereRadius = local.sphereRadius * scale;
     return true;
-}
-
-bool SplineMeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {
-    return kind != SystemStateKind::Render && StaticMeshComponent::WantsSystemState(kind);
 }
 
 void SplineMeshComponent::OnMeshInfoChanged() noexcept {

@@ -409,9 +409,17 @@ protected:
     virtual void OnMeshInfoChanged() noexcept {
     }
 
+    // OnLoadedMeshChanged가 렌더 상태를 다루는 방법이다. InPlace는 파생 클래스가 장면의
+    // 프리미티브를 이미 고쳤을 때이고 렌더 상태를 건드리지 않는다.
+    enum class LoadedMeshRenderChange : uint8 {
+        Recreate,
+        InPlace
+    };
+
     // 메시 모양이 바뀐 뒤 bounds·렌더·물리·내비게이션을 다시 맞춘다(33.4절). 사본 교체가 부르고,
     // 모양을 바꾸는 파생 클래스도 부른다.
-    void OnLoadedMeshChanged() noexcept;
+    void
+    OnLoadedMeshChanged(LoadedMeshRenderChange change = LoadedMeshRenderChange::Recreate) noexcept;
 
     // profile을 바꾸면 메시 기본 충돌을 끈다(UE SetCollisionProfileName — :2621).
     void OnCollisionProfileNameSet() noexcept override {

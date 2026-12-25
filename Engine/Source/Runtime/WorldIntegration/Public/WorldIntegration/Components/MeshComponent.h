@@ -256,6 +256,8 @@ protected:
 
     // 프리미티브가 있으면 변환 마커를 세운다.
     void MarkRenderPrimitiveTransformDirty() noexcept;
+    // 프리미티브가 있으면 곡선을 다시 보내게 한다(RenderSceneSubsystem::MarkSplineMeshDirty).
+    void MarkRenderPrimitiveSplineMeshDirty() noexcept;
     // 프리미티브가 있으면 그릴 LOD를 다시 보게 한다(RenderSceneSubsystem::MarkLodDirty).
     void MarkRenderPrimitiveLodDirty() noexcept;
 

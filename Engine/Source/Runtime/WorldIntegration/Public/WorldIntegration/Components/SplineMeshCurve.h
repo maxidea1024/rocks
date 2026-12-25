@@ -37,9 +37,30 @@ public:
                     const ComponentBounds& meshBounds,
                     const ComponentBounds& sourceBounds) noexcept;
 
+    const SplineMeshParams& Params() const noexcept {
+        return params_;
+    }
+
+    const Vec3d& UpDir() const noexcept {
+        return upDir_;
+    }
+
     SplineMeshAxis ForwardAxis() const noexcept {
         return axis_;
     }
+
+    bool SmoothsRollAndScale() const noexcept {
+        return smooth_;
+    }
+
+    // 곡선의 시작에 놓이는 메시 진행 축 값(cm)이다.
+    double MeshLow() const noexcept {
+        return low_;
+    }
+
+    // 곡선의 시작부터 끝까지 놓이는 메시 길이(cm)다. 음수면 메시가 곡선을 거꾸로 따라가고, 0이면
+    // 메시 전체가 시작 자리에 놓인다.
+    double MeshRange() const noexcept;
 
     // 메시 진행 축 값(cm)이 놓이는 곡선 자리다(0 = 시작, 1 = 끝). 메시 두께가 0이면 0이다.
     double RatioAlong(double distance) const noexcept;

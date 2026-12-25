@@ -1,11 +1,12 @@
 #include "MaterialSceneInstanceGroups.h"
 
+#include "SceneImageDifference.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
-#include <Platform/PlatformMath.h>
 #include <RenderData/RenderInstanceSlotFlag.h>
 #include <Renderer/InstanceChunk.h>
 #include <Renderer/RendererGpu.h>
@@ -106,15 +107,8 @@ constexpr double SpotRadius = 1600.0;
 constexpr float SpotCosOuter = 0.7f;
 constexpr float SpotInvConeDifference = 10.0f;
 
-// 변환을 float로 다시 곱한 두 그림의 허용 차이다: 값의 차이와, 그보다 크게 다른 화소의 비율(물체
-// 경계의 화소)이다.
-constexpr uint32 DisplayTolerance = 3;
-constexpr double DepthTolerance = 2.0e-6;
-constexpr double VelocityTolerance = 1.0e-4;
-constexpr uint32 AtlasTolerance = 2;
 // 캐시에 그려 옮긴 그림자 깊이와 atlas에 바로 그린 깊이의 차이(D16 단계)다.
 constexpr double AtlasCopyTolerance = 1.0;
-constexpr double EdgeFraction = 0.004;
 
 // voxel run이다. 페이지 한 변은 640 cm와 1280 cm다. 2D 텍스처 한도가 4096인 장치도 모든 페이지를 한
 // 프레임에 만든다.
@@ -589,93 +583,6 @@ namespace {
 constexpr usize PixelCount =
     static_cast<usize>(InstanceGroupSceneSize.x) * static_cast<usize>(InstanceGroupSceneSize.y);
 
-// 두 값 목록의 대조 결과다.
-struct Difference {
-    // 허용을 넘은 원소와 조금이라도 다른 원소의 수다.
-    usize beyond = 0;
-    usize any = 0;
-    double largest = 0.0;
-
-    void Add(double left, double right, double tolerance) noexcept {
-        const double difference = math::Abs(left - right);
-        any += left != right ? 1u : 0u;
-        beyond += difference <= tolerance ? 0u : 1u;
-        largest = math::Max(largest, difference);
-    }
-};
-
-Difference CompareBytes(const Array<uint8>& left, const Array<uint8>& right,
-                        uint32 tolerance) noexcept {
-    Difference result;
-    for (usize index = 0; index < left.Size(); ++index) {
-        result.Add(left[index], right[index], tolerance);
-    }
-
-    return result;
-}
-
-double Unorm16At(const Array<uint8>& bytes, usize at) noexcept {
-    return bytes[at] | (bytes[at + 1] << 8);
-}
-
-double HalfAt(const Array<uint8>& bytes, usize index) noexcept {
-    const uint16* const halves = reinterpret_cast<const uint16*>(bytes.Data());
-    return static_cast<double>(platform::PlatformMath::HalfToFloat(halves[index]));
-}
-
-Difference CompareAtlas(const Array<uint8>& left, const Array<uint8>& right) noexcept {
-    Difference result;
-    for (usize at = 0; at + 1 < left.Size(); at += 2) {
-        result.Add(Unorm16At(left, at), Unorm16At(right, at), AtlasTolerance);
-    }
-
-    return result;
-}
-
-Difference CompareVelocity(const Array<uint8>& left, const Array<uint8>& right) noexcept {
-    Difference result;
-    for (usize index = 0; index < left.Size() / sizeof(uint16); ++index) {
-        result.Add(HalfAt(left, index), HalfAt(right, index), VelocityTolerance);
-    }
-
-    return result;
-}
-
-Difference CompareDepth(const Array<float>& left, const Array<float>& right) noexcept {
-    Difference result;
-    for (usize index = 0; index < left.Size(); ++index) {
-        result.Add(static_cast<double>(left[index]), static_cast<double>(right[index]),
-                   DepthTolerance);
-    }
-
-    return result;
-}
-
-// 물체가 velocity를 쓴 화소 수다.
-usize WrittenVelocity(const Array<uint8>& velocity) noexcept {
-    usize written = 0;
-    for (usize pixel = 0; pixel < velocity.Size() / (2 * sizeof(uint16)); ++pixel) {
-        written += HalfAt(velocity, pixel * 2) <
-                           static_cast<double>(render::RendererVelocityNotWrittenMarker)
-                       ? 1u
-                       : 0u;
-    }
-
-    return written;
-}
-
-// 벽보다 가까운 화소 수다(역 z).
-usize NearPixels(const Array<float>& depth) noexcept {
-    // 화면 귀퉁이는 벽이다.
-    const float wall = depth.IsEmpty() ? 0.0f : depth[0];
-    usize count = 0;
-    for (const float value : depth) {
-        count += value > wall * 1.05f ? 1u : 0u;
-    }
-
-    return count;
-}
-
 } // namespace
 
 void CheckInstanceGroupScenePair(const char* name, const InstanceGroupSceneReadback& expected,
@@ -705,11 +612,11 @@ void CheckInstanceGroupScenePair(const char* name, const InstanceGroupSceneReadb
             return;
         }
 
-        const Difference display = CompareBytes(left.display, right.display, DisplayTolerance);
-        const Difference side = CompareBytes(left.side, right.side, DisplayTolerance);
-        const Difference depth = CompareDepth(left.depth, right.depth);
-        const Difference velocity = CompareVelocity(left.velocity, right.velocity);
-        const Difference atlas = CompareAtlas(left.atlas, right.atlas);
+        const SceneImageDifference display = CompareSceneDisplay(left.display, right.display);
+        const SceneImageDifference side = CompareSceneDisplay(left.side, right.side);
+        const SceneImageDifference depth = CompareSceneDepth(left.depth, right.depth);
+        const SceneImageDifference velocity = CompareSceneVelocity(left.velocity, right.velocity);
+        const SceneImageDifference atlas = CompareSceneShadowAtlas(left.atlas, right.atlas);
         printf("    scene IG %s frame %u: display %llu (largest %.0f), side view %llu (largest "
                "%.0f), depth %llu (largest %.7f), "
                "velocity %llu (largest %.5f), shadow atlas %llu (largest %.0f) beyond tolerance\n",
@@ -728,20 +635,20 @@ void CheckInstanceGroupScenePair(const char* name, const InstanceGroupSceneReadb
 
         if (match == InstanceGroupSceneMatch::ShadowDepthStep) {
             check(depth.any == 0 && velocity.any == 0 && atlas.largest <= AtlasCopyTolerance &&
-                      display.beyond <= pixels * 4.0 * EdgeFraction &&
-                      side.beyond <= pixels * 4.0 * EdgeFraction,
+                      display.beyond <= pixels * 4.0 * SceneImageEdgeFraction &&
+                      side.beyond <= pixels * 4.0 * SceneImageEdgeFraction,
                   "scene IG shadow caches keep the groups' shadows within one depth step");
             continue;
         }
 
-        check(display.beyond <= pixels * 4.0 * EdgeFraction &&
-                  side.beyond <= pixels * 4.0 * EdgeFraction,
+        check(display.beyond <= pixels * 4.0 * SceneImageEdgeFraction &&
+                  side.beyond <= pixels * 4.0 * SceneImageEdgeFraction,
               "scene IG instance groups draw the same picture as single meshes");
-        check(depth.beyond <= pixels * EdgeFraction,
+        check(depth.beyond <= pixels * SceneImageEdgeFraction,
               "scene IG instance groups write the same depth as single meshes");
-        check(velocity.beyond <= pixels * 2.0 * EdgeFraction,
+        check(velocity.beyond <= pixels * 2.0 * SceneImageEdgeFraction,
               "scene IG instance groups write the same velocity as single meshes");
-        check(atlas.beyond <= static_cast<double>(left.atlas.Size() / 2) * EdgeFraction,
+        check(atlas.beyond <= static_cast<double>(left.atlas.Size() / 2) * SceneImageEdgeFraction,
               "scene IG instance groups cast the same shadows as single meshes");
     }
 }
@@ -793,12 +700,12 @@ void CheckInstanceGroupSceneRuns(Span<const InstanceGroupSceneReadback> runs,
               groups.frames[MoveStepIndex].shadowRefreshes > 0 && cachedViews == 0,
           "scene IG groups stay in the shadow caches until they change");
 
-    const usize all = NearPixels(groups.frames[0].depth);
-    const usize within = NearPixels(limited.frames[0].depth);
+    const usize all = CountPixelsBeforeWall(groups.frames[0].depth);
+    const usize within = CountPixelsBeforeWall(limited.frames[0].depth);
     // 정점 변위가 있는 묶음은 서 있어도 velocity를 쓴다. 움직인 프레임에는 그보다 많다.
-    const usize still = WrittenVelocity(groups.frames[1].velocity);
-    const usize moving = WrittenVelocity(groups.frames[MoveStepIndex].velocity);
-    const usize component = WrittenVelocity(groups.frames[RemoveStepIndex].velocity);
+    const usize still = CountWrittenVelocity(groups.frames[1].velocity);
+    const usize moving = CountWrittenVelocity(groups.frames[MoveStepIndex].velocity);
+    const usize component = CountWrittenVelocity(groups.frames[RemoveStepIndex].velocity);
     printf("    scene IG: near pixels %llu, within limits %llu, velocity pixels still %llu, moved "
            "%llu, component moved %llu, capacity %u -> %u\n",
            static_cast<unsigned long long>(all), static_cast<unsigned long long>(within),
@@ -933,7 +840,7 @@ void CheckInstanceGroupSceneVoxels(const InstanceGroupSceneReadback& meshes,
             step + 1, static_cast<unsigned long long>(difference.set),
             static_cast<unsigned long long>(difference.opacity),
             static_cast<unsigned long long>(difference.albedo), left.updates, right.updates);
-        const double allowed = static_cast<double>(difference.set) * EdgeFraction;
+        const double allowed = static_cast<double>(difference.set) * SceneImageEdgeFraction;
         check(difference.set >= MinimumSetVoxels &&
                   static_cast<double>(difference.opacity) <= allowed &&
                   static_cast<double>(difference.albedo) <= allowed * AlbedoBytes,
@@ -974,7 +881,8 @@ void CheckInstanceGroupSceneValues(const InstanceGroupSceneReadback& read,
         const usize at = (static_cast<usize>(y) * static_cast<usize>(InstanceGroupSceneSize.x) +
                           static_cast<usize>(x)) *
                          Channels;
-        const Vec3d value(HalfAt(color, at), HalfAt(color, at + 1), HalfAt(color, at + 2));
+        const Vec3d value(SceneHalfAt(color, at), SceneHalfAt(color, at + 1),
+                          SceneHalfAt(color, at + 2));
         const Vec3d difference = value - expected;
         return math::Max(math::Abs(difference.x),
                          math::Max(math::Abs(difference.y), math::Abs(difference.z)));

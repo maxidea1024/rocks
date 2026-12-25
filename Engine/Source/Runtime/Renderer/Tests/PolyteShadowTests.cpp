@@ -228,6 +228,31 @@ TEST(ShadowCasterLists_SplitsMeshesAndMovers) {
     CHECK(bench.shadows.staticCasters.IsEmpty());
 }
 
+// 스플라인 메시는 Polyte가 있는 메시여도 보통 메시로 그린다. 움직이지 않으면 정적 몫이다.
+TEST(ShadowCasterLists_SplineMeshesAreMeshes) {
+    CasterBench bench;
+    PolyteSceneBench& scene = bench.scene;
+    REQUIRE(scene.ready && scene.AddSpline(0, DrawMaterialId));
+    REQUIRE(scene.AddSpline(1, DrawMaterialId, PlainInstanceFlags | RenderInstanceMovable));
+    REQUIRE(scene.Add(2, DrawMaterialId) && scene.Apply());
+    const uint32 rows[] = {0, 1, 2};
+    REQUIRE(bench.Split(rows, true));
+    REQUIRE(bench.meshes[0].Size() == 1 && bench.meshes[1].Size() == 1);
+    CHECK(bench.meshes[0][0] == 0 && bench.meshes[1][0] == 1);
+    REQUIRE(bench.range.polyteCount == 1);
+    CHECK(bench.Caster(0) == bench.GpuRow(2));
+    // 곡선이 바뀌면 캐시가 보는 모양 프레임이 달라진다.
+    REQUIRE(bench.shadows.staticCasters.Size() == 2);
+    CHECK(bench.shadows.staticCasters[0].row == 0);
+    const uint64 before = bench.shadows.staticCasters[0].shapeFrame;
+    const RenderSplineMeshUpdate update =
+        renderer_test::SplineUpdateOf(0, renderer_test::BentSpline(120.0f));
+    SceneChangeList changes;
+    changes.splineMeshUpdates = Span<const RenderSplineMeshUpdate>(&update, 1);
+    REQUIRE(scene.Apply(changes) && bench.Split(rows, true));
+    CHECK(bench.shadows.staticCasters[0].shapeFrame > before);
+}
+
 // Forward+만 보는 그림자는 모두 보통 메시다. 화면과 그림자가 같은 모양이어야 한다.
 TEST(ShadowCasterLists_MeshOnlyViewsKeepEveryRow) {
     CasterBench bench;

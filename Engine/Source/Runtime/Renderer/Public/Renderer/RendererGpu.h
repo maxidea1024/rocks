@@ -2142,6 +2142,20 @@ private:
     };
 
     // pass 하나의 셰이더 항목과 지도다(Open이 채운다).
+    // 메시 정점을 셰이더가 옮겨 그리는 정점 입력이다(정적 메시와 다른 셰이더로 그린다). Skinned는
+    // 38.5a절 RS12a, Morph는 38.5c절 RS12c, Cloth(천 섹션)는 38.5e절 RS12e, Spline은 56.4절이다.
+    enum class DeformedMeshInput : uint8 {
+        Skinned,
+        Morph,
+        Cloth,
+        Spline
+    };
+    static constexpr uint32 DeformedMeshInputCount = 4;
+    // 묶음의 정점 입력이다. 정적 메시로 그리는 묶음은 비어 있다. mesh는 그 묶음의 메시다(null
+    // 가능).
+    static Optional<DeformedMeshInput> DeformedInputOf(const InstanceBatch& batch,
+                                                       const RenderMesh* mesh) noexcept;
+
     struct PassShaders {
         uint32 vertexEntry = 0;
         uint32 pixelEntry = 0;
@@ -2442,19 +2456,12 @@ private:
         // 머티리얼 shading model 비트 집합이다(MaterialShaderTraitsFixed::shadingModels — view
         // shading model mask, 32.6.13절 RS9b2b).
         uint32 shadingModels = 0;
-        // SkinnedMesh 정점 입력의 메시 pass다(38.5a절 RS12a — 메시 pass 셰이더만 채운다,
-        // 텍스처·상수는 이 항목 것). 묶음에 SkinnedMesh pass가 없으면 null이다.
-        UniquePtr<MaterialGpu> skinned;
-        // skinned 그리기를 엔진 기본 머티리얼로 대체한다고 알렸는가(구조가 바뀔 때마다 한 번)다.
-        bool skinnedFallbackReported = false;
-        // SkinnedMeshMorph 정점 입력의 메시 pass와 대체 알림이다(38.5c절 RS12c — skinned와 같은
-        // 규칙).
-        UniquePtr<MaterialGpu> morph;
-        bool morphFallbackReported = false;
-        // SkinnedMeshCloth 정점 입력의 메시 pass와 대체 알림이다(38.5e절 RS12e — 천 섹션 그리기,
-        // skinned와 같은 규칙 — UE MATUSAGE_Clothing 없는 머티리얼은 Warning 뒤 기본 머티리얼).
-        UniquePtr<MaterialGpu> cloth;
-        bool clothFallbackReported = false;
+        // 정점을 옮기는 정점 입력(DeformedMeshInput)마다 메시 pass다(38.5절·56.4절 — 메시 pass
+        // 셰이더만 채운다, 텍스처·상수는 이 항목 것). 묶음에 그 입력의 pass가 없으면 null이다.
+        UniquePtr<MaterialGpu> deformed[DeformedMeshInputCount];
+        // 그 입력의 그리기를 엔진 기본 머티리얼로 대체한다고 알렸는가(구조가 바뀔 때마다 한 번 —
+        // UE의 usage 없는 머티리얼과 같은 규칙)다.
+        bool deformedFallbackReported[DeformedMeshInputCount] = {};
         // Terrain 정점 입력의 메시 pass다(45.2.10절 TNR1b3b1 — 묶음이 Terrain pass를 모두 가질 때만
         // 연다). 없는 머티리얼은 고르기가 엔진 기본으로 바꾸고(45.2.12절 TNR1d2), 엔진 기본에도
         // 없으면 terrainMissingReported로 Error를 한 번 낸다.
@@ -2556,16 +2563,15 @@ private:
                           const shader::ShaderTypeName& pixelType,
                           shader::VertexInputTypeId pixelVertexInput, PassShaders& out,
                           shader::VertexInputTypeId vertexInput) noexcept;
-    // skinned 위치 전용 pass(depth·velocity·그림자 — 38.5a절 RS12a)의 파이프라인이다(배치는 VS
-    // attributeMask로 만든 메시 배치).
-    // shaders는 그 pass의 skinned(또는 morph — 38.5c절 RS12c, 지형 — 45.2.10절 TNR1b3b1) 위치 전용
-    // 셰이더다. input은 실패 로그의 정점 입력 이름이다("skinned"). null이면 로그 없이 오류만
-    // 준다(호출자가 알린다 — 지형은 행마다 한 번).
+    // 정적 메시가 아닌 정점 입력(DeformedMeshInput·Terrain)의 위치 전용 pass 파이프라인이다(배치는
+    // VS attributeMask로 만든 메시 배치). shaders는 그 정점 입력의 위치 전용 셰이더다. input은 실패
+    // 로그의 정점 입력 이름이다. 비었으면 로그 없이 오류만 준다(호출자가 알린다 — 지형은 행마다 한
+    // 번).
     Result<graphics::PipelineHandle>
-    SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
-                               const MaterialVertexLayout& layout, uint32 sampleCount,
-                               const PassShaders& shaders, const char* input = "skinned",
-                               const CustomDepthStencil& customStencil = {}) noexcept;
+    VertexInputPositionPipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
+                                   const MaterialVertexLayout& layout, uint32 sampleCount,
+                                   const PassShaders& shaders, StringView input,
+                                   const CustomDepthStencil& customStencil = {}) noexcept;
     // morph gather pass(38.5c절 RS12c — 작업마다 CS dispatch 하나)를 더하고 더한 pass 수를 준다.
     // 자료가 준비되지 않은 메시·파이프라인 없음이면 그 행의 skinRecords를 NoSkinRecord로
     // 바꾼다(그리지 않음). 오류: 그래프 실패.
@@ -3425,25 +3431,20 @@ private:
     const SharedConstantSlotTable* slots_ = nullptr;
     PassShaders depthShaders_;
     PassShaders velocityShaders_;
-    // skinned 위치 전용 pass(38.5a절 RS12a — 엔진 집합에 SkinnedMesh 조합이 있을 때만 열린다)와
-    // 없다고 알렸는가(한 번)다.
-    PassShaders depthSkinnedShaders_;
-    PassShaders velocitySkinnedShaders_;
-    PassShaders shadowSkinnedShaders_;
-    bool skinnedPositionOpen_ = false;
-    bool skinnedPositionMissingReported_ = false;
-    // morph 위치 전용 pass(38.5c절 RS12c — SkinnedMeshMorph 조합)와 없다고 알렸는가(한 번)다.
-    PassShaders depthMorphShaders_;
-    PassShaders velocityMorphShaders_;
-    PassShaders shadowMorphShaders_;
-    bool morphPositionOpen_ = false;
-    bool morphPositionMissingReported_ = false;
-    // 천 위치 전용 pass(38.5e절 RS12e — SkinnedMeshCloth 조합)와 없다고 알렸는가(한 번)다.
-    PassShaders depthClothShaders_;
-    PassShaders velocityClothShaders_;
-    PassShaders shadowClothShaders_;
-    bool clothPositionOpen_ = false;
-    bool clothPositionMissingReported_ = false;
+    // 정점을 옮기는 정점 입력 하나의 엔진 위치 전용 셰이더다. 엔진 집합에 그 조합이 있을 때만
+    // 열린다.
+    struct DeformedPositionPasses {
+        PassShaders depth;
+        PassShaders velocity;
+        PassShaders shadow;
+        // depth·velocity·shadow가 모두 열렸는가와 없다고 알렸는가(한 번)다.
+        bool isOpen = false;
+        bool isMissingReported = false;
+        // 편집 Wireframe pass다(42.5c절 RN6c).
+        PassShaders wireframe;
+        bool isWireframeOpen = false;
+    };
+    DeformedPositionPasses deformedPositions_[DeformedMeshInputCount];
     // 지형 위치 전용 pass(45.2.10절 TNR1b3b1 — Terrain 조합의 depth·그림자, velocity 없음)와 없다고
     // 알렸는가(한 번)다.
     PassShaders depthTerrainShaders_;
@@ -3455,14 +3456,8 @@ private:
     // 편집 Wireframe pass(42.5c절 RN6c — 엔진 WireframeVertex·WireframePixel, 정점 입력마다)와
     // 없다고 알렸는가(한 번)다.
     PassShaders wireframeShaders_;
-    PassShaders wireframeSkinnedShaders_;
-    PassShaders wireframeMorphShaders_;
-    PassShaders wireframeClothShaders_;
     PassShaders wireframeTerrainShaders_;
     bool wireframeOpen_ = false;
-    bool wireframeSkinnedOpen_ = false;
-    bool wireframeMorphOpen_ = false;
-    bool wireframeClothOpen_ = false;
     bool wireframeTerrainOpen_ = false;
     bool wireframeMissingReported_ = false;
     // illuminance 계 stamp PS 항목(51.4.5절 PP1e4 — GBuffer D 없는 판 0·있는 판 1, 없으면
@@ -3470,10 +3465,10 @@ private:
     uint32 illuminanceMeterStampEntries_[2] = {NoShaderSetEntry, NoShaderSetEntry};
     bool illuminanceMeterStampMissingReported_[2] = {false, false};
     // 편집 hit proxy·선택 깊이 pass(49.4·49.5절 SP-RN2 — 엔진 HitProxyVertex와 HitProxyPixel·
-    // EditorSelectionPixel)의 정점 입력마다(Static 0, Skinned 1, Morph 2, Cloth 3,
-    // Terrain 4) 셰이더와 열렸는가, 없다고 알렸는가(한 번)다.
-    static constexpr uint32 EditorMeshInputCount = 5;
-    static constexpr uint32 EditorTerrainInput = 4;
+    // EditorSelectionPixel)의 정점 입력마다(Static 0, DeformedMeshInput 값 + 1, 마지막이 Terrain)
+    // 셰이더와 열렸는가, 없다고 알렸는가(한 번)다.
+    static constexpr uint32 EditorTerrainInput = DeformedMeshInputCount + 1;
+    static constexpr uint32 EditorMeshInputCount = EditorTerrainInput + 1;
     PassShaders hitProxyShaders_[EditorMeshInputCount];
     PassShaders editorSelectionShaders_[EditorMeshInputCount];
     bool hitProxyOpen_[EditorMeshInputCount] = {};

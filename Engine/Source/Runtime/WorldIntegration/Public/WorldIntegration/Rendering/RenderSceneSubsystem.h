@@ -144,6 +144,10 @@ public:
     void RemovePrimitive(RenderPrimitiveId primitive) noexcept;
     // 변환 마커를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
     void MarkTransformDirty(RenderPrimitiveId primitive) noexcept;
+    // 스플라인 메시의 곡선이 바뀌었다. 다음 BuildChanges가 컴포넌트의 곡선을 읽어 인스턴스를 그대로
+    // 두고 보낸다. 다시 만드는 동안 그리던 옛 인스턴스도 새 곡선을 받는다(아직 추가 전이면 추가가
+    // 최종 곡선을 읽는다).
+    void MarkSplineMeshDirty(RenderPrimitiveId primitive) noexcept;
     // 다음 변환 갱신에서 이전 변환을 현재 변환으로 둔다(velocity 0 — Docs/Design/Renderer 53.4절).
     // 변환 마커도 함께 세운다. 렌더러가 받아들일 때까지 남는다.
     void ResetSceneVelocity(RenderPrimitiveId primitive) noexcept;
@@ -387,6 +391,9 @@ private:
         bool addInFlight = false;
         bool transformDirty = false;
         bool transformInFlight = false;
+        // 스플라인 메시의 곡선이 바뀌었고(MarkSplineMeshDirty), 이번 packet에 실었다.
+        bool splineDirty = false;
+        bool splineInFlight = false;
         // 이전 변환 지우기 요청(ResetSceneVelocity)과 이번 packet에 실은 것이다.
         bool velocityReset = false;
         bool velocityResetInFlight = false;
@@ -581,6 +588,8 @@ private:
     // 인스턴스 묶음마다 바뀐 자리를 out에 싣는다(EngineRuntime 43.12절). 추가를 실은 프리미티브는
     // 모든 자리를, 새 인스턴스를 기다리는 것은 아직 그려지는 앞 인스턴스에 보낸다. 오류: 할당
     // 실패.
+    // 곡선이 바뀐 스플라인 메시의 갱신을 싣는다.
+    Result<void> BuildSplineMeshUpdates(FrameArena& arena, render::SceneChangeList& out) noexcept;
     Result<void> BuildGroupUpdates(FrameArena& arena, render::SceneChangeList& out) noexcept;
     // 이번 packet에서 primitive의 묶음 갱신을 받을 장면 인스턴스다. 없으면 null이다.
     render::RenderInstanceId GroupTarget(const Primitive& primitive) const noexcept;

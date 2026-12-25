@@ -1,4 +1,3 @@
-#include "RenderSceneTestSupport.h"
 #include "SplineMeshTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -490,33 +489,6 @@ TEST(SplineMesh_SaveRoundTrip) {
     CHECK(found == 1u);
     root.Value().Reset();
     CHECK(restored.Shutdown(access));
-}
-
-// 렌더 상태는 CM6b4가 붙인다. 그 전에는 곧은 메시로도 그리지 않는다.
-TEST(SplineMesh_HasNoRenderStateYet) {
-    using namespace rocks::test::render_scene_test_support;
-    SceneRig rig;
-    REQUIRE(rig.Begin());
-    ObjectHandle actor;
-    const ObjectHandle straight = rig.AddMesh(actor);
-    REQUIRE(!straight.IsNull());
-    auto bent = rig.world->AddComponent<SplineMeshComponent>(actor);
-    REQUIRE(bent);
-    REQUIRE(
-        rig.world->With<SplineMeshComponent>(bent.Value(), [&](SplineMeshComponent& mesh) noexcept {
-            mesh.SetMobility(ComponentMobility::Movable);
-            return ApplySlab(mesh, rig.allocator, true, false);
-        }));
-    CHECK(rig.world->Tick(1.0 / 60.0));
-    const auto isRendered = [&](ObjectHandle handle) noexcept {
-        auto read =
-            rig.world->With<StaticMeshComponent>(handle, [](StaticMeshComponent& mesh) noexcept {
-                return mesh.HasSystemState(SystemStateKind::Render);
-            });
-        return read && read.Value();
-    };
-    CHECK(isRendered(straight));
-    CHECK(!isRendered(bent.Value()));
 }
 
 } // namespace spline_mesh_component_tests_file

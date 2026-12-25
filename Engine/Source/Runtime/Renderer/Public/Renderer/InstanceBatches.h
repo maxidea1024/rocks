@@ -80,6 +80,8 @@ struct InstanceBatch {
     // skinned 인스턴스의 장면 행이다(38.5a절 RS12a — skinned는 인스턴스마다 묶음 하나, 정적은
     // NoSkinRow). 렌더러가 그 행의 skin 레코드를 그리기 상수로 묶는다.
     uint32 skinRow = NoSkinRow;
+    // 스플라인 메시의 묶음이다(56.6절 — 묶음 키에 들어간다). SplineMesh 정점 입력으로 그린다.
+    bool splineMesh = false;
     // 지형 묶음의 지형 테이블 행이다(45.2.12절 TNR1d2 — 지형이 아니면 NoTerrainRow). 있으면
     // mesh·section·skinRow·alphaHoldout·receivesDecals·castContactShadow는 읽지 않는다(지형 값은
     // TerrainRenderDesc다). 그리는 LOD와 LOD 블록 번호가 함께 있다. offset은 목록 자리(값은 GPU

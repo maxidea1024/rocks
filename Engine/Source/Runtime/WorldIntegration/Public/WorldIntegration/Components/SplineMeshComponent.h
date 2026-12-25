@@ -166,9 +166,6 @@ protected:
     // 휜 메시의 상자 × boundsScale이다(46.5절).
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
-    // 렌더 상태는 CM6b4가 붙인다. 그 전에는 만들지 않는다(곧은 메시를 그리지 않게 — 46.8절).
-    bool WantsSystemState(SystemStateKind kind) const noexcept override;
-
     // 휜 충돌 형상이다. 처음 물을 때 만들어 곡선이나 메시가 바뀔 때까지 쥔다(충돌도 내비게이션도
     // 없는 메시는 만들지 않는다).
     Result<StaticMeshCollisionShapes> CollisionShapes() const noexcept override;

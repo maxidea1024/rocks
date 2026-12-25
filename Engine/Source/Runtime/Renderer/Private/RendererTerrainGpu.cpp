@@ -408,11 +408,11 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     } else {
         MaterialVertexLayout layout;
         BuildTerrainVertexLayout(layout);
-        pipeline = SkinnedPositionPipelineFor(
+        pipeline = VertexInputPositionPipelineFor(
             *frame.cache, item.pass, item.cull, layout,
             item.pass == MeshPass::ShadowDepth || IsEditorMeshPass(item.pass) ? 1u
                                                                               : request.sampleCount,
-            *positionShaders, nullptr);
+            *positionShaders, StringView());
     }
 
     if (!pipeline) {

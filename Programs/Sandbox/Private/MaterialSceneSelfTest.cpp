@@ -62,6 +62,7 @@
 #include "MaterialSceneLocalFogVolume.h"
 #include "MaterialSceneHeterogeneousVolume.h"
 #include "MaterialSceneInstanceGroups.h"
+#include "MaterialSceneSplineMesh.h"
 #include "MaterialSceneLightShaft.h"
 #include "MaterialSceneVolumeMaterial.h"
 #include "MaterialSceneVolumetricCloud.h"
@@ -83,6 +84,7 @@
 #include <AssetRuntime/CookedManifest.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Base/InitializerList.h>
 #include <Collision/CollisionSettings.h>
 #include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
@@ -13683,22 +13685,34 @@ bool ReadVoxelSceneResources(graphics::Device& device, render::RenderHandleTable
                              const render::VoxelConeTracingSettings& settings,
                              VoxelSceneViewReadback& voxel) noexcept;
 
-// 장면 IG(인스턴스 묶음 — 55.8절 RSI2c, MaterialSceneInstanceGroups.h)를 mode의 방법으로 그리고
-// 프레임마다 읽는다.
-void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
-                           graphics::Device& device, Allocator& allocator,
-                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
-                           render::ShaderSet& projectShaders,
-                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                           const MaterialMesh& cube, const MaterialMesh& plane,
-                           Array<render::RenderHandle>& removals,
-                           InstanceGroupSceneReadback& out) noexcept {
+// 같은 물체를 여러 방법으로 그려 대조하는 장면(IG, SM)의 run 하나다.
+struct InstanceSceneRun {
+    render::RenderSceneId scene;
+    InstanceGroupSceneLimits limits;
+    uint32 frameCount = 0;
+    // 원근 view에 VoxelConeTracing을 켜고 voxel도 읽는다.
+    bool isVoxel = false;
+    // 원근 view만 그리고 장면 색만 읽는다.
+    bool isValues = false;
+};
+
+// run을 그리고 프레임마다 읽는다. view와 조명은 장면 IG의 것이다. 프레임마다 Changes 하나를 만들어
+// build(changes, step)로 채운다(실패하면 거짓).
+template <typename Changes, typename BuildFn>
+void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
+                      graphics::Device& device, Allocator& allocator,
+                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                      render::ShaderSet& projectShaders,
+                      const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                      Span<const render::RenderMeshAdd> meshAdds,
+                      Array<render::RenderHandle>& removals, BuildFn&& build,
+                      InstanceGroupSceneReadback& out) noexcept {
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
-    const InstanceGroupSceneLimits limits = InstanceGroupSceneLimitsOf(mode);
-    const bool isVoxel = IsInstanceGroupSceneVoxelMode(mode);
+    const InstanceGroupSceneLimits limits = run.limits;
+    const bool isVoxel = run.isVoxel;
     const render::VoxelConeTracingSettings voxelSettings = InstanceGroupSceneVoxelSettings();
     render::RendererDesc desc;
     desc.scheduler = &scheduler;
@@ -13725,7 +13739,7 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
-    Check(opened, "the scene IG renderer opens with its material context");
+    Check(opened, "the instance scene renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
@@ -13746,25 +13760,17 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
     renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
-    const render::RenderMeshId cubeMesh{SlotHandle{0, 1}};
-    const render::RenderMeshId planeMesh{SlotHandle{1, 1}};
-    const render::RenderMeshAdd meshAdds[] = {{cubeMesh, MeshDescOf(cube, false)},
-                                              {planeMesh, MeshDescOf(plane, true)}};
     render::RenderLightAdd lightAdds[InstanceGroupSceneLightCount];
     MakeInstanceGroupSceneLights(lightAdds);
-    const InstanceGroupSceneMaterials materials = {{MaterialIdOf(TestMaterial::LitConstant),
-                                                    MaterialIdOf(TestMaterial::Masked),
-                                                    MaterialIdOf(TestMaterial::InstanceSpace)},
-                                                   MaterialIdOf(TestMaterial::InstanceValues)};
-    const bool isValues = mode == InstanceGroupSceneMode::Values;
-    const uint32 frameCount = InstanceGroupSceneFramesOf(mode);
+    const bool isValues = run.isValues;
+    const uint32 frameCount = run.frameCount;
     bool complete = true;
     for (uint32 step = 0; complete && step < frameCount; ++step) {
         const uint64 frame = FirstFrame + 1 + step;
-        InstanceGroupSceneChanges changes(allocator);
-        bool ok = changes.Build(mode, step, materials, cubeMesh, planeMesh) &&
+        Changes changes(allocator);
+        bool ok = build(changes, step) &&
                   out.frames.TryPushBack(InstanceGroupSceneReadback::Frame(allocator));
-        Check(ok, "scene IG builds its changes");
+        Check(ok, "the instance scene builds its changes");
         if (!ok) {
             break;
         }
@@ -13777,7 +13783,7 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
         }
 
         render::RendererFramePacket packet;
-        packet.scene = InstanceGroupSceneId;
+        packet.scene = run.scene;
         packet.views = Span<const render::ViewDesc>(views, isValues ? 1 : 2);
         changes.AppendTo(packet.changes);
         if (step == 0) {
@@ -13802,14 +13808,13 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
             render::RenderGraph graph(graphDesc);
             Array<render::RendererSceneOutput> outputs(allocator);
             ok = renderer.ApplyFrame(packet, frame).IsOk() &&
-                 gpu.UploadScene(device, handles, InstanceGroupSceneId).IsOk() &&
-                 gpu.AddScenePasses(device, handles, graph, cache, InstanceGroupSceneId, outputs,
-                                    frameRetired)
+                 gpu.UploadScene(device, handles, run.scene).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, run.scene, outputs, frameRetired)
                      .IsOk() &&
                  outputs.Size() == packet.views.Size() &&
                  (isValues || (outputs[0].velocity.IsNull() == (step == 0) &&
                                !outputs[0].shadowAtlas.IsNull()));
-            Check(ok, "scene IG applies, uploads and adds the scene passes");
+            Check(ok, "the instance scene applies, uploads and adds the scene passes");
             if (ok) {
                 const render::GraphTexture textures[ExportCount] = {
                     isValues ? outputs[0].sceneColor : outputs[0].displayColor, outputs[0].depth,
@@ -13826,12 +13831,12 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
                     exported[index] = handle ? handle.Value() : render::RenderHandle{};
                 }
 
-                Check(ok, "scene IG exports the images to compare");
+                Check(ok, "the instance scene exports the images to compare");
             }
 
             auto executed =
                 ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
-            Check(executed.IsOk(), "the scene IG graph executes");
+            Check(executed.IsOk(), "the instance scene graph executes");
             if (!executed && ok) {
                 printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
                        graph.LastError().Data());
@@ -13840,7 +13845,7 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
             ok = executed.IsOk();
         }
 
-        Check(device.WaitIdle().IsOk(), "the device finishes the scene IG frame");
+        Check(device.WaitIdle().IsOk(), "the device finishes the instance scene frame");
         if (ok) {
             InstanceGroupSceneReadback::Frame& record = out.frames[step];
             const usize pixels = static_cast<usize>(InstanceGroupSceneSize.x) *
@@ -13862,7 +13867,7 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
                      ReadExported(device, handles, exported[4], pixels * 4, record.side);
             }
 
-            const render::GpuScene* const gpuScene = renderer.FindGpuScene(InstanceGroupSceneId);
+            const render::GpuScene* const gpuScene = renderer.FindGpuScene(run.scene);
             ok = ok && gpuScene != nullptr;
             if (ok) {
                 record.capacity = gpuScene->Capacity();
@@ -13877,16 +13882,16 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
                 // 렌더러가 갖는 자원이다(retire하지 않는다).
                 VoxelSceneViewReadback voxel(allocator);
                 const render::RendererGpu::VoxelConeTracingInfo info =
-                    gpu.LatestVoxelConeTracing(InstanceGroupSceneId, views[0].id);
+                    gpu.LatestVoxelConeTracing(run.scene, views[0].id);
                 ok = ReadVoxelSceneResources(device, handles, info, voxelSettings, voxel) &&
                      CollectInstanceGroupSceneVoxels(voxelSettings, voxel.pageTable.View(),
                                                      voxel.atlas.View(), voxel.albedo.View(),
                                                      record.voxels);
                 record.voxels.updates = static_cast<uint32>(info.updates.Size());
-                Check(ok, "scene IG voxel resources read back");
+                Check(ok, "the instance scene voxel resources read back");
             }
 
-            Check(ok, "scene IG images read back");
+            Check(ok, "the instance scene images read back");
         }
 
         for (const render::RenderHandle handle : exported) {
@@ -13904,6 +13909,38 @@ void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
 
     close();
     out.present = complete && out.frames.Size() == frameCount;
+}
+
+// 장면 IG(인스턴스 묶음 — 55.8절 RSI2c, MaterialSceneInstanceGroups.h)를 mode의 방법으로 그린다.
+void RunInstanceGroupScene(InstanceGroupSceneMode mode, render::RenderPath path,
+                           graphics::Device& device, Allocator& allocator,
+                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                           render::ShaderSet& projectShaders,
+                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                           const MaterialMesh& cube, const MaterialMesh& plane,
+                           Array<render::RenderHandle>& removals,
+                           InstanceGroupSceneReadback& out) noexcept {
+    InstanceSceneRun run;
+    run.scene = InstanceGroupSceneId;
+    run.limits = InstanceGroupSceneLimitsOf(mode);
+    run.frameCount = InstanceGroupSceneFramesOf(mode);
+    run.isVoxel = IsInstanceGroupSceneVoxelMode(mode);
+    run.isValues = mode == InstanceGroupSceneMode::Values;
+    const render::RenderMeshId cubeMesh{SlotHandle{0, 1}};
+    const render::RenderMeshId planeMesh{SlotHandle{1, 1}};
+    const render::RenderMeshAdd meshAdds[] = {{cubeMesh, MeshDescOf(cube, false)},
+                                              {planeMesh, MeshDescOf(plane, true)}};
+    const InstanceGroupSceneMaterials materials = {{MaterialIdOf(TestMaterial::LitConstant),
+                                                    MaterialIdOf(TestMaterial::Masked),
+                                                    MaterialIdOf(TestMaterial::InstanceSpace)},
+                                                   MaterialIdOf(TestMaterial::InstanceValues)};
+    RunInstanceScene<InstanceGroupSceneChanges>(
+        run, path, device, allocator, handles, engineShaders, projectShaders, slots, content,
+        meshAdds, removals,
+        [&](InstanceGroupSceneChanges& changes, uint32 step) noexcept {
+            return changes.Build(mode, step, materials, cubeMesh, planeMesh);
+        },
+        out);
 }
 
 // 장면 IG의 모든 run을 그리고 대조한다.
@@ -13971,6 +14008,120 @@ void RunInstanceGroupScenes(render::RenderPath path, graphics::Device& device, A
 
     CheckInstanceGroupSceneRuns(runs.View(), &Check);
     CheckInstanceGroupSceneValues(run(InstanceGroupSceneMode::Values), &Check);
+}
+
+// 장면 SM의 메시 버퍼다.
+struct SplineSceneMesh {
+    render::RenderHandle vertices;
+    render::RenderHandle indices;
+    render::RenderVertexStreamDesc streams[4];
+    render::RenderMeshSection section;
+    render::RenderMeshDesc desc;
+};
+
+// 메시 index를 만들어 올린다. desc는 out의 배열을 가리키므로 out을 옮기지 않는다. 실패해도 만든
+// handle은 out에 남는다(부르는 쪽이 돌려준다).
+bool UploadSplineSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
+                           Allocator& allocator, uint32 index, SplineSceneMesh& out) noexcept {
+    SplineMeshSceneGeometry geometry(allocator);
+    if (!MakeSplineMeshSceneMesh(index, FrontSign(), geometry)) {
+        return false;
+    }
+
+    auto vertices =
+        MakeBuffer(device, handles, graphics::BufferUsage::Vertex | render::MeshBufferReadUsage,
+                   Span<const uint8>(reinterpret_cast<const uint8*>(geometry.vertices.Data()),
+                                     geometry.vertices.Size() * sizeof(SplineMeshSceneVertex)));
+    auto indices =
+        MakeBuffer(device, handles, graphics::BufferUsage::Index | render::MeshBufferReadUsage,
+                   Span<const uint8>(reinterpret_cast<const uint8*>(geometry.indices.Data()),
+                                     geometry.indices.Size() * sizeof(uint16)));
+    out.vertices = vertices ? vertices.Value() : render::RenderHandle{};
+    out.indices = indices ? indices.Value() : render::RenderHandle{};
+    if (!vertices || !indices) {
+        return false;
+    }
+
+    constexpr uint32 Stride = sizeof(SplineMeshSceneVertex);
+    const render::RenderBufferRef buffer{out.vertices.slot};
+    out.streams[0] = {buffer, offsetof(SplineMeshSceneVertex, position), Stride,
+                      graphics::VertexFormat::Float3, 0};
+    out.streams[1] = {buffer, offsetof(SplineMeshSceneVertex, tangent), Stride,
+                      graphics::VertexFormat::Short4Snorm, 1};
+    out.streams[2] = {buffer, offsetof(SplineMeshSceneVertex, normal), Stride,
+                      graphics::VertexFormat::Short4Snorm, 2};
+    out.streams[3] = {buffer, offsetof(SplineMeshSceneVertex, uv), Stride,
+                      graphics::VertexFormat::Float2, 3};
+    out.section = render::RenderMeshSection{0, static_cast<uint32>(geometry.indices.Size())};
+    out.desc.streams = Span<const render::RenderVertexStreamDesc>(out.streams, 4);
+    out.desc.indices.buffer = render::RenderBufferRef{out.indices.slot};
+    out.desc.sections = Span<const render::RenderMeshSection>(&out.section, 1);
+    out.desc.bounds = geometry.bounds;
+    out.desc.texCoordCount = 1;
+    out.desc.vertexCount = static_cast<uint32>(geometry.vertices.Size());
+    return true;
+}
+
+// 장면 SM(스플라인 메시 — 56.11절, MaterialSceneSplineMesh.h)을 구운 메시와 휜 메시로 그리고
+// 대조한다.
+void RunSplineMeshScene(render::RenderPath path, graphics::Device& device, Allocator& allocator,
+                        render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                        render::ShaderSet& projectShaders,
+                        const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                        const MaterialMesh& plane, Array<render::RenderHandle>& removals) noexcept {
+    const bool cooked =
+        content.materials[static_cast<uint32>(TestMaterial::InstanceSpace)] != nullptr;
+    Check(cooked, "scene SM materials are cooked");
+    if (!cooked) {
+        return;
+    }
+
+    printf("  spline mesh scene SM, %s\n",
+           path == render::RenderPath::Deferred ? "deferred" : "forward");
+    SplineSceneMesh meshes[SplineMeshSceneMeshCount];
+    render::RenderMeshId meshIds[SplineMeshSceneMeshCount];
+    render::RenderMeshAdd meshAdds[SplineMeshSceneMeshCount + 1];
+    bool uploaded = true;
+    for (uint32 index = 0; uploaded && index < SplineMeshSceneMeshCount; ++index) {
+        uploaded = UploadSplineSceneMesh(device, handles, allocator, index, meshes[index]);
+        meshIds[index] = render::RenderMeshId{SlotHandle{index, 1}};
+        meshAdds[index] = render::RenderMeshAdd{meshIds[index], meshes[index].desc};
+    }
+
+    Check(uploaded, "scene SM meshes are created");
+    const render::RenderMeshId planeMesh{SlotHandle{SplineMeshSceneMeshCount, 1}};
+    meshAdds[SplineMeshSceneMeshCount] = render::RenderMeshAdd{planeMesh, MeshDescOf(plane, true)};
+    if (uploaded) {
+        const SplineMeshSceneMaterials materials = {MaterialIdOf(TestMaterial::LitConstant),
+                                                    MaterialIdOf(TestMaterial::Masked),
+                                                    MaterialIdOf(TestMaterial::InstanceSpace)};
+        InstanceSceneRun run;
+        run.scene = SplineMeshSceneId;
+        run.limits = InstanceGroupSceneLimitsOf(InstanceGroupSceneMode::Meshes);
+        run.frameCount = SplineMeshSceneFrames;
+        InstanceGroupSceneReadback baked(allocator);
+        InstanceGroupSceneReadback bent(allocator);
+        const auto draw = [&](SplineMeshSceneMode mode, InstanceGroupSceneReadback& out) noexcept {
+            RunInstanceScene<SplineMeshSceneChanges>(
+                run, path, device, allocator, handles, engineShaders, projectShaders, slots,
+                content, meshAdds, removals,
+                [&](SplineMeshSceneChanges& changes, uint32 step) noexcept {
+                    return changes.Build(mode, step, materials, meshIds, planeMesh);
+                },
+                out);
+        };
+        draw(SplineMeshSceneMode::Baked, baked);
+        draw(SplineMeshSceneMode::Bent, bent);
+        CheckSplineMeshScene(baked, bent, &Check);
+    }
+
+    for (const SplineSceneMesh& mesh : meshes) {
+        for (const render::RenderHandle handle : {mesh.vertices, mesh.indices}) {
+            if (!handle.IsNull()) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+    }
 }
 
 // 장면 DS(decal의 장면 텍스처와 굴절 pass의 장면 값 — 53.7절 FU7, MaterialSceneDecalSupply.h)를
@@ -30920,6 +31071,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                            *resources.Shaders(), *resources.ProjectShaders(),
                                            cooked.Host().SharedConstantSlots(), content, cube,
                                            plane, removals);
+                    // 장면 SM(스플라인 메시 — 56.11절).
+                    RunSplineMeshScene(groupPath, device, allocator, handles, *resources.Shaders(),
+                                       *resources.ProjectShaders(),
+                                       cooked.Host().SharedConstantSlots(), content, plane,
+                                       removals);
                 }
 
                 // 장면 PM(후처리 머티리얼 — 51.9.6절 PP6c): Deferred, Forward+ 1표본, Forward+

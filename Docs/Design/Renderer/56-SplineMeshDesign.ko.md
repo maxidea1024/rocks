@@ -27,7 +27,7 @@
 
 `RenderSplineMeshDesc`는 float 값이다: 양 끝의 위치, 접선, 배율, offset, roll, 위 방향, 진행 축, smoothstep, 메시 구간(`low`, `range`), 비율의 범위(`minRatio`, `maxRatio`), Polyte cluster 경계 배율. `range`는 46.3절의 문턱값 이하면 0이고, 그때 비율은 0이다.
 
-곡선이 바뀌면 `SceneChangeList::splineMeshUpdates`의 `RenderSplineMeshUpdate{id, splineMesh, localBounds}`를 보낸다. 적용 순서는 인스턴스 묶음 갱신 뒤, 경계 갱신 앞이다. 같은 packet에서 더한 인스턴스에 와도 된다(마지막 값이 이긴다). 종류가 다르거나 유한하지 않은 값은 계약 위반으로 세고 버린다.
+곡선이 바뀌면 `SceneChangeList::splineMeshUpdates`의 `RenderSplineMeshUpdate{id, splineMesh, localBounds}`(`RenderData/RenderSplineMeshUpdate.h`)를 보낸다. 적용 순서는 인스턴스 묶음 갱신 뒤, 경계 갱신 앞이다. 같은 packet에서 더한 인스턴스에 와도 된다(마지막 값이 이긴다). 종류가 다르거나 유한하지 않은 값은 계약 위반으로 세고 버린다.
 
 ### 56.3 GPU 배치
 

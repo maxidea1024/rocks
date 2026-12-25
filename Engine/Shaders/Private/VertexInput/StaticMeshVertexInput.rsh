@@ -27,6 +27,7 @@
 // STATIC_MESH_POLYTE가 1이면 픽셀 셰이더가 정점 셋을 이 함수들로 계산해 스스로 보간한다(PolyteVertexInput.rsh).
 // 첫 include(VERTEX_INPUT_DECLARE_SUPPLY)는 공급 기능만 정한다(53.13절 4.2). 이 정점 입력은 인스턴스 묶음을 받는다
 // (Renderer 55.4절).
+// STATIC_MESH_SPLINE이 1이면 정점을 곡선을 따라 휜다(SplineMesh — Renderer 56.5절).
 #if defined(VERTEX_INPUT_DECLARE_SUPPLY)
 #define MATERIAL_SUPPLY_INSTANCE_GROUP 1
 #else
@@ -205,8 +206,8 @@ VertexInputIntermediates VertexInputGetIntermediates(VertexInputAttributes input
     intermediates.instanceIndex = GetVertexInputInstanceIndex(instanceId);
     intermediates.instance = LoadGpuSceneInstance(intermediates.instanceIndex);
 #endif
-    intermediates.localPosition = GetVertexInputLocalPosition(input);
-    intermediates.previousLocalPosition = GetVertexInputPreviousLocalPosition(input);
+    intermediates.localPosition = GetVertexInputLocalPosition(input, intermediates.instance);
+    intermediates.previousLocalPosition = GetVertexInputPreviousLocalPosition(input, intermediates.instance);
     intermediates.translatedWorldPosition =
         GpuSceneTranslatedWorldPosition(StaticMeshTransform(intermediates), intermediates.localPosition);
     intermediates.previousTranslatedWorldPosition =
@@ -219,7 +220,8 @@ VertexInputIntermediates VertexInputGetIntermediates(VertexInputAttributes input
     const float3x3 basisAxes = GpuSceneLocalToWorldLinear(intermediates.instance);
 #endif
     intermediates.basis =
-        GetVertexInputTangentBasis(input, basisAxes, GpuSceneDeterminantSign(StaticMeshTransform(intermediates)));
+        GetVertexInputTangentBasis(input, intermediates.instance, basisAxes,
+                                   GpuSceneDeterminantSign(StaticMeshTransform(intermediates)));
     return intermediates;
 }
 
@@ -444,6 +446,12 @@ float3 VertexInputGetVertexLightingPosition(VertexInputVaryings varyings) {
 // reflectionVector는 pass가 EvaluateMaterialNormal 뒤에 채운다(21.9절 호출 계약).
 MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool isFrontFace) {
     MaterialPassInstance = LoadGpuSceneInstance(VertexInputGetInstanceIndex(varyings));
+#if STATIC_MESH_SPLINE
+    // 거울상으로 시작하는 조각은 앞뒤를 뒤집어 그린다. 양면 머티리얼의 법선 부호가 읽는 표시도 맞춘다(56.5절).
+    if (SplineMeshFacingSign(LoadSplineMesh(MaterialPassInstance, false)) < 0.0) {
+        MaterialPassInstance.flags ^= GpuSceneInstanceFlagNegativeDeterminant;
+    }
+#endif
 #if STATIC_MESH_PARTICLE
     LoadMaterialPassParticle(varyings.instanceIndex & ~ParticleMeshNegativeBasisBit);
     MaterialPassLocalToWorldSpace = MaterialPassInstance;

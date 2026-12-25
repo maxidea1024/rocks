@@ -17,6 +17,7 @@
 //                              (SkinnedMeshCloth — 38.5e절 RS12e).
 //   STATIC_MESH_POLYTE         1이면 픽셀 셰이더가 page에서 푼 정점을 넣는다(Polyte — Docs/Design/Polyte 6.2.3절).
 //                              instance 번호는 GPU Scene 행 그대로다.
+//   STATIC_MESH_SPLINE         1이면 위치와 기저를 곡선을 따라 휜다(SplineMesh — 56.5절).
 #pragma once
 
 #ifndef STATIC_MESH_SKINNED
@@ -35,6 +36,14 @@
 #define STATIC_MESH_POLYTE 0
 #endif
 
+#ifndef STATIC_MESH_SPLINE
+#define STATIC_MESH_SPLINE 0
+#endif
+
+#if STATIC_MESH_SPLINE && STATIC_MESH_SKINNED
+#error "STATIC_MESH_SPLINE cannot be combined with STATIC_MESH_SKINNED"
+#endif
+
 #if STATIC_MESH_MORPH && !STATIC_MESH_SKINNED
 #error "STATIC_MESH_MORPH needs STATIC_MESH_SKINNED"
 #endif
@@ -48,8 +57,8 @@
 #error "STATIC_MESH_CLOTH cannot be combined with STATIC_MESH_MORPH"
 #endif
 
-// 인스턴스 묶음을 받는 정점 입력인가다(Renderer 55.4절). skin한 메시와 입자는 받지 않는다.
-#if STATIC_MESH_SKINNED || (defined(STATIC_MESH_PARTICLE) && STATIC_MESH_PARTICLE)
+// 인스턴스 묶음을 받는 정점 입력인가다(Renderer 55.4절). skin한 메시, 스플라인 메시, 입자는 받지 않는다.
+#if STATIC_MESH_SKINNED || STATIC_MESH_SPLINE || (defined(STATIC_MESH_PARTICLE) && STATIC_MESH_PARTICLE)
 #define STATIC_MESH_INSTANCE_GROUP 0
 #else
 #define STATIC_MESH_INSTANCE_GROUP 1
@@ -108,6 +117,9 @@ struct VertexInputAttributes {
 #if STATIC_MESH_SKINNED
 #include "/Engine/Private/VertexInput/SkinnedMeshSkinning.rsh"
 #endif
+#if STATIC_MESH_SPLINE
+#include "/Engine/Private/VertexInput/SplineMeshDeform.rsh"
+#endif
 
 // 그리기 instance의 GPU Scene 행이다(Renderer 45.2.9절 — 정점 입력 계약: 메시는 instance 번호 목록,
 // 지형은 레코드에서 읽는다).
@@ -128,8 +140,8 @@ float4 VertexInputDrawLimits(GpuSceneInstance instance) {
 #endif
 }
 
-// local 위치(cm)다(skinned는 현재 pose로 skin한 값).
-float3 GetVertexInputLocalPosition(VertexInputAttributes input) {
+// local 위치(cm)다(skinned는 현재 pose로 skin한 값, 스플라인 메시는 휜 값). instance는 그리는 물체의 GPU Scene 항목이다.
+float3 GetVertexInputLocalPosition(VertexInputAttributes input, GpuSceneInstance instance) {
 #if STATIC_MESH_MORPH
     return SkinApplyPosition(SkinBlendOf(input, false), input.position + MorphDeltaOf(input, false).position);
 #elif STATIC_MESH_CLOTH
@@ -137,13 +149,15 @@ float3 GetVertexInputLocalPosition(VertexInputAttributes input) {
     return lerp(SkinApplyPosition(SkinBlendOf(input, false), input.position), cloth.xyz, cloth.w);
 #elif STATIC_MESH_SKINNED
     return SkinApplyPosition(SkinBlendOf(input, false), input.position);
+#elif STATIC_MESH_SPLINE
+    return SplineMeshDeformPoint(LoadSplineMesh(instance, false), input.position);
 #else
     return input.position;
 #endif
 }
 
-// 이전 프레임 local 위치다(velocity — skinned는 이전 pose, 정적 메시는 위치 그대로).
-float3 GetVertexInputPreviousLocalPosition(VertexInputAttributes input) {
+// 이전 프레임 local 위치다(velocity — skinned는 이전 pose, 스플라인 메시는 이전 곡선, 정적 메시는 위치 그대로).
+float3 GetVertexInputPreviousLocalPosition(VertexInputAttributes input, GpuSceneInstance instance) {
 #if STATIC_MESH_MORPH
     return SkinApplyPosition(SkinBlendOf(input, true), input.position + MorphDeltaOf(input, true).position);
 #elif STATIC_MESH_CLOTH
@@ -152,6 +166,8 @@ float3 GetVertexInputPreviousLocalPosition(VertexInputAttributes input) {
     return lerp(SkinApplyPosition(SkinBlendOf(input, true), input.position), cloth.xyz, cloth.w);
 #elif STATIC_MESH_SKINNED
     return SkinApplyPosition(SkinBlendOf(input, true), input.position);
+#elif STATIC_MESH_SPLINE
+    return SplineMeshDeformPoint(LoadSplineMesh(instance, true), input.position);
 #else
     return input.position;
 #endif
@@ -202,8 +218,8 @@ struct StaticMeshTangentBasis {
     float sign;
 };
 
-StaticMeshTangentBasis GetVertexInputTangentBasis(VertexInputAttributes input, float3x3 localToWorld3x3,
-                                                  float determinantSign) {
+StaticMeshTangentBasis GetVertexInputTangentBasis(VertexInputAttributes input, GpuSceneInstance instance,
+                                                  float3x3 localToWorld3x3, float determinantSign) {
     const float tangentSign = input.normal.w;
 #if STATIC_MESH_SKINNED
     // skin한 T·N을 정규화한다(UE SkinTangents — 재직교화 없음).
@@ -235,13 +251,25 @@ StaticMeshTangentBasis GetVertexInputTangentBasis(VertexInputAttributes input, f
     skinned.sign = tangentSign * determinantSign;
     return skinned;
 #else
-    const float3 bitangent = cross(input.normal.xyz, input.tangent.xyz) * tangentSign;
-    const float3 tangent = cross(bitangent, input.normal.xyz) * tangentSign;
+    float3 localNormal = input.normal.xyz;
+    float3 localTangent = input.tangent.xyz;
+    float mirrorSign = 1.0;
+#if STATIC_MESH_SPLINE
+    // 휜 자리가 거울상이면 쌍법선도 뒤집힌다(EngineRuntime ERD242).
+    const SplineMeshValues spline = LoadSplineMesh(instance, false);
+    const float ratio = SplineMeshRatio(spline, SplineMeshAxisValue(input.position, spline.axis));
+    const SplineMeshSlice slice = SplineMeshSliceAt(spline, ratio);
+    localNormal = SplineMeshDeformDirection(spline, slice, localNormal);
+    localTangent = SplineMeshDeformDirection(spline, slice, localTangent);
+    mirrorSign = SplineMeshMirrorSign(spline, ratio);
+#endif
+    const float3 bitangent = cross(localNormal, localTangent) * tangentSign;
+    const float3 tangent = cross(bitangent, localNormal) * tangentSign;
     const float3x3 noScale = GpuSceneLocalToWorldNoScale(localToWorld3x3);
     StaticMeshTangentBasis basis;
     basis.tangent = mul(tangent, noScale);
-    basis.normal = mul(input.normal.xyz, noScale);
-    basis.sign = tangentSign * determinantSign;
+    basis.normal = mul(localNormal, noScale);
+    basis.sign = tangentSign * determinantSign * mirrorSign;
     return basis;
 #endif
 }

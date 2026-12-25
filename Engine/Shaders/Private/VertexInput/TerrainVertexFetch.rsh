@@ -171,13 +171,13 @@ TerrainVertex ComputeTerrainVertex(VertexInputAttributes input, TerrainRecord re
 }
 
 // local 위치(cm 아님 — component 칸·높이 단위, local → world 변환이 scale을 갖는다)다.
-float3 GetVertexInputLocalPosition(VertexInputAttributes input) {
+float3 GetVertexInputLocalPosition(VertexInputAttributes input, GpuSceneInstance instance) {
     return ComputeTerrainVertex(input, LoadTerrainRecord()).localPosition;
 }
 
 // 이전 프레임 local 위치다(지형은 정적 — 현재와 같다, 45.2.4).
-float3 GetVertexInputPreviousLocalPosition(VertexInputAttributes input) {
-    return GetVertexInputLocalPosition(input);
+float3 GetVertexInputPreviousLocalPosition(VertexInputAttributes input, GpuSceneInstance instance) {
+    return GetVertexInputLocalPosition(input, instance);
 }
 
 // 지형 UV다(UE GetLandscapeTexCoords — :365–379).

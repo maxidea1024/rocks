@@ -143,7 +143,8 @@ shader::ShaderFloat4 WorldOffsetFloat4(const RenderScene& scene, uint32 sceneRow
 } // namespace
 
 void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMeshTable& meshes,
-                       shader::ShaderFloat4* out, const PolyteSectionTable* sections) noexcept {
+                       shader::ShaderFloat4* out, const PolyteSectionTable* sections,
+                       uint32 splineElement) noexcept {
     const Mat4d& current = scene.LocalToWorld(sceneRow);
     const Mat4d& previous = scene.PreviousLocalToWorld(sceneRow);
     const Vec3d currentHigh = GpuScenePositionHigh(current.GetTranslation());
@@ -169,9 +170,11 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
     out[GpuSceneBoundsCenterFloat4] = {static_cast<float>(bounds.center.x),
                                        static_cast<float>(bounds.center.y),
                                        static_cast<float>(bounds.center.z), 0.0f};
-    out[GpuSceneBoundsExtentFloat4] = {static_cast<float>(bounds.extent.x),
-                                       static_cast<float>(bounds.extent.y),
-                                       static_cast<float>(bounds.extent.z), 0.0f};
+    out[GpuSceneBoundsExtentFloat4] = {
+        static_cast<float>(bounds.extent.x), static_cast<float>(bounds.extent.y),
+        static_cast<float>(bounds.extent.z),
+        // 스플라인 메시는 −(곡선의 첫 원소 + 1)이다(56.3절).
+        splineElement != NoSplineMeshElement ? -static_cast<float>(splineElement + 1u) : 0.0f};
     out[GpuSceneActorFloat4] = ActorFloat4(scene, sceneRow, currentHigh);
     out[GpuSceneWorldOffsetFloat4] = WorldOffsetFloat4(scene, sceneRow, meshes, sections);
 }
@@ -357,6 +360,7 @@ void GpuScene::ReleaseSceneRow(uint32 sceneRow, uint64 frame) noexcept {
     if (gpuRowOf_[sceneRow] != NoGpuSceneRow) {
         Quarantine(ElementRange{gpuRowOf_[sceneRow], 1}, frame);
         gpuRowOf_[sceneRow] = NoGpuSceneRow;
+        groups_.RemoveSpline(sceneRow, frame);
     }
 
     if (const GpuInstanceGroupRows* group = groups_.Find(sceneRow); group != nullptr) {
@@ -540,6 +544,8 @@ GpuScene::UpdateBounds GpuScene::BoundsOf(const RenderScene& scene) const noexce
         bounds.spans += count != 0 ? 1u : 0u;
         bounds.uploadRows += count;
         bounds.groups.removed += group != nullptr ? 1u : 0u;
+        bounds.groups.splinesRemoved +=
+            groups_.SplineElementOf(row) != NoSplineMeshElement ? 1u : 0u;
     };
     if (resync_) {
         for (uint32 row = 0; row < gpuRowOf_.Size(); ++row) {
@@ -577,6 +583,13 @@ GpuScene::UpdateBounds GpuScene::BoundsOf(const RenderScene& scene) const noexce
             ++bounds.takenRows;
             ++bounds.spans;
             ++bounds.uploadRows;
+            if (scene.SplineMesh(row) != nullptr) {
+                const bool hasElements =
+                    !isAddedAgain && groups_.SplineElementOf(row) != NoSplineMeshElement;
+                bounds.groups.splinesPlaced += resync_ || !hasElements ? 1u : 0u;
+                ++bounds.groups.writes;
+            }
+
             continue;
         }
 
@@ -648,7 +661,10 @@ void GpuScene::ResyncRows(const RenderScene& scene, uint64 frame) noexcept {
     // 남은 행은 touched_에 있어 모두 다시 올린다.
     for (uint32 row = 0; row < gpuRowOf_.Size(); ++row) {
         const bool isGroup = scene.InstanceGroup(row) != nullptr;
-        if (!scene.IsRowAlive(row) || (isGroup && gpuRowOf_[row] != NoGpuSceneRow) ||
+        const bool isSpline = scene.SplineMesh(row) != nullptr;
+        const bool hasSpline = groups_.SplineElementOf(row) != NoSplineMeshElement;
+        if (!scene.IsRowAlive(row) || (gpuRowOf_[row] != NoGpuSceneRow && isSpline != hasSpline) ||
+            (isGroup && gpuRowOf_[row] != NoGpuSceneRow) ||
             (!isGroup && groups_.Find(row) != nullptr)) {
             ReleaseSceneRow(row, frame);
         }
@@ -661,20 +677,29 @@ void GpuScene::ResyncRows(const RenderScene& scene, uint64 frame) noexcept {
     }
 }
 
-void GpuScene::PlaceInstance(uint32 sceneRow, bool isDirty) noexcept {
+void GpuScene::PlaceInstance(const RenderScene& scene, uint32 sceneRow, bool isDirty) noexcept {
     if (gpuRowOf_[sceneRow] == NoGpuSceneRow) {
-        if (!MakeRoom(1)) {
+        // 곡선 자리가 없는 스플라인 메시를 곧은 메시로 그리지 않는다. 행과 자리를 함께 잡는다.
+        const bool isSpline = scene.SplineMesh(sceneRow) != nullptr;
+        const bool tableFull = isSpline && !groups_.CanPlaceSpline();
+        if (tableFull || !MakeRoom(1)) {
             // 장면에 남되 그리지 않고 다음 프레임에 다시 본다.
             (void)waiting_.TryPushBack(sceneRow);
-            ++missingRows_;
+            groupTablesFull_ = groupTablesFull_ || tableFull;
+            missingRows_ += tableFull ? 0u : 1u;
             return;
         }
 
         gpuRowOf_[sceneRow] = TakeRows(1, sceneRow);
+        if (isSpline) {
+            groups_.PlaceSpline(sceneRow);
+        }
+
         isDirty = true;
     }
 
     if (isDirty) {
+        groups_.WriteSpline(scene, sceneRow);
         (void)uploadSpans_.TryPushBack(ElementRange{gpuRowOf_[sceneRow], 1});
     }
 }
@@ -784,8 +809,8 @@ void GpuScene::ReportShortage() noexcept {
     }
 
     if (groupTablesFull_ && !groupTablesReported_) {
-        Log::Error(LogRenderer, "The instance group tables are full: groups with custom data wait "
-                                "until others are removed");
+        Log::Error(LogRenderer, "The instance group tables are full: groups with custom data and "
+                                "spline meshes wait until others are removed");
     }
 
     groupTablesReported_ = groupTablesFull_;
@@ -861,7 +886,7 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
         if (scene.InstanceGroup(touched.sceneRow) != nullptr) {
             PlaceGroup(scene, touched.sceneRow, frame);
         } else {
-            PlaceInstance(touched.sceneRow, touched.isDirty);
+            PlaceInstance(scene, touched.sceneRow, touched.isDirty);
         }
     }
 
@@ -894,7 +919,8 @@ void GpuScene::PackRows(const RenderScene& scene, const RenderMeshTable& meshes,
         }
 
         if (gpuRowOf_[sceneRow] == gpuRow) {
-            PackGpuSceneEntry(scene, sceneRow, meshes, out, sections);
+            PackGpuSceneEntry(scene, sceneRow, meshes, out, sections,
+                              groups_.SplineElementOf(sceneRow));
             continue;
         }
 

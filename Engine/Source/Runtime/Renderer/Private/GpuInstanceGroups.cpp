@@ -4,7 +4,9 @@
 #include <Renderer/ElementRangeList.h>
 #include <Renderer/RenderInstanceGroup.h>
 #include <Renderer/RenderScene.h>
+#include <Renderer/SplineMeshValues.h>
 #include <Shared/InstanceGroupLayout.h>
+#include <Shared/SplineMeshLayout.h>
 
 #include "GpuSceneTransform.h"
 
@@ -49,7 +51,7 @@ bool IsInstanceInDrawDistance(const shader::ShaderFloat4& distances,
 
 GpuInstanceGroups::GpuInstanceGroups(Allocator& allocator, uint32 elementLimit,
                                      uint32 frameSlots) noexcept
-    : numberOf_(allocator), groups_(allocator),
+    : numberOf_(allocator), splineOf_(allocator), groups_(allocator),
       numbers_(allocator, math::Min(elementLimit, FloatIntegerLimit) / InstanceGroupFloat4Count,
                frameSlots),
       customRanges_(allocator, math::Min(elementLimit, FloatIntegerLimit), frameSlots),
@@ -59,7 +61,8 @@ GpuInstanceGroups::GpuInstanceGroups(Allocator& allocator, uint32 elementLimit,
 Result<void> GpuInstanceGroups::Reserve(usize sceneRows, const UpdateBounds& bounds) noexcept {
     Result<void> reserved = numbers_.Reserve(bounds.placed, bounds.removed);
     if (reserved) {
-        reserved = customRanges_.Reserve(bounds.placed, bounds.removed);
+        reserved = customRanges_.Reserve(bounds.placed + bounds.splinesPlaced,
+                                         bounds.removed + bounds.splinesRemoved);
     }
 
     const auto ensure = [&reserved](auto& values, usize capacity) noexcept {
@@ -70,9 +73,11 @@ Result<void> GpuInstanceGroups::Reserve(usize sceneRows, const UpdateBounds& bou
     // 가장 낮은 빈 자리부터 주므로 끝은 지금 끝 + 새로 줄 수를 넘지 않는다.
     const usize numbers =
         math::Min<usize>(numbers_.HighWater() + bounds.placed, numbers_.Capacity());
-    const usize custom = math::Min<usize>(customRanges_.HighWater() + bounds.customElements,
+    const usize custom = math::Min<usize>(customRanges_.HighWater() + bounds.customElements +
+                                              bounds.splinesPlaced * SplineMeshElementCount,
                                           customRanges_.Capacity());
     ensure(numberOf_, sceneRows);
+    ensure(splineOf_, sceneRows);
     ensure(groups_, numbers);
     ensure(values_, numbers * InstanceGroupFloat4Count);
     ensure(custom_, custom);
@@ -86,8 +91,10 @@ void GpuInstanceGroups::Begin(usize sceneRows, uint64 frame) noexcept {
     customRanges_.ReturnReleased(frame);
     const usize old = numberOf_.Size();
     (void)numberOf_.TryResize(sceneRows);
+    (void)splineOf_.TryResize(sceneRows);
     for (usize row = old; row < sceneRows; ++row) {
         numberOf_[row] = NoGroup;
+        splineOf_[row] = NoSplineMeshElement;
     }
 }
 
@@ -199,6 +206,38 @@ void GpuInstanceGroups::WriteCustom(const RenderInstanceGroup& group, uint32 sce
     }
 
     (void)dirtyCustom_.TryPushBack(ElementRange{first, count * rows->elementsPerSlot});
+}
+
+bool GpuInstanceGroups::CanPlaceSpline() const noexcept {
+    return customRanges_.CanTake(SplineMeshElementCount);
+}
+
+void GpuInstanceGroups::PlaceSpline(uint32 sceneRow) noexcept {
+    splineOf_[sceneRow] = customRanges_.Take(SplineMeshElementCount);
+    (void)custom_.TryResize(customRanges_.HighWater());
+}
+
+void GpuInstanceGroups::RemoveSpline(uint32 sceneRow, uint64 frame) noexcept {
+    const uint32 first = SplineElementOf(sceneRow);
+    if (first == NoSplineMeshElement) {
+        return;
+    }
+
+    customRanges_.Release(ElementRange{first, SplineMeshElementCount}, frame);
+    splineOf_[sceneRow] = NoSplineMeshElement;
+}
+
+void GpuInstanceGroups::WriteSpline(const RenderScene& scene, uint32 sceneRow) noexcept {
+    const uint32 first = SplineElementOf(sceneRow);
+    const RenderSplineMeshDesc* current = scene.SplineMesh(sceneRow);
+    if (first == NoSplineMeshElement || current == nullptr) {
+        return;
+    }
+
+    PackSplineMesh(*current, custom_.Data() + first);
+    PackSplineMesh(*scene.PreviousSplineMesh(sceneRow),
+                   custom_.Data() + first + SplineMeshFloat4Count);
+    (void)dirtyCustom_.TryPushBack(ElementRange{first, SplineMeshElementCount});
 }
 
 SceneTableContents GpuInstanceGroups::Values() const noexcept {

@@ -22,6 +22,9 @@
 #include <WorldIntegration/Components/MeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
+#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
+#include <WorldIntegration/Components/SplineMeshComponent.h>
+#include <WorldIntegration/Components/SplineMeshRenderDesc.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
@@ -321,6 +324,10 @@ RenderSceneSubsystem::InstanceKindOf(ObjectHandle component) const noexcept {
         return render::RenderInstanceKind::InstancedStaticMesh;
     }
 
+    if (world_->With<SplineMeshComponent>(component, [](SplineMeshComponent&) noexcept {})) {
+        return render::RenderInstanceKind::SplineMesh;
+    }
+
     return render::RenderInstanceKind::StaticMesh;
 }
 
@@ -583,6 +590,15 @@ void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
         primitive->transformDirty = true;
         if (primitive->predecessor != NoPrimitive) {
             primitives_[primitive->predecessor].transformDirty = true;
+        }
+    }
+}
+
+void RenderSceneSubsystem::MarkSplineMeshDirty(RenderPrimitiveId id) noexcept {
+    if (Primitive* primitive = Find(id); primitive != nullptr) {
+        primitive->splineDirty = true;
+        if (primitive->predecessor != NoPrimitive) {
+            primitives_[primitive->predecessor].splineDirty = true;
         }
     }
 }
@@ -1393,6 +1409,16 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 distances.worldPositionOffsetWritesVelocity;
             entry.desc.distanceFieldSelfShadowBias = distances.distanceFieldSelfShadowBias;
             entry.desc.sectionMaterials = materials.Value();
+            if (primitive.kind == render::RenderInstanceKind::SplineMesh) {
+                (void)world_->With<SplineMeshComponent>(
+                    primitive.component, [&entry](SplineMeshComponent& component) noexcept {
+                        const SplineMeshCurve curve = component.Curve();
+                        entry.desc.splineMesh = SplineMeshRenderDesc(curve);
+                        entry.desc.localBounds = SplineMeshRenderBounds(curve);
+                    });
+                primitive.splineDirty = false;
+            }
+
             primitive.addInFlight = true;
             primitive.transformDirty = false;
             // 새 인스턴스는 이전 변환이 없다.
@@ -1444,6 +1470,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.skinPoses = Span<const render::RenderSkinPose>(poses.Value().Data(), pose);
     out.clothUpdates = Span<const render::RenderClothUpdate>(cloths.Value().Data(), cloth);
     if (auto built = BuildGroupUpdates(arena, out); !built) {
+        return built;
+    }
+
+    if (auto built = BuildSplineMeshUpdates(arena, out); !built) {
         return built;
     }
 
@@ -1549,6 +1579,54 @@ Result<void> RenderSceneSubsystem::BuildGroupUpdates(FrameArena& arena,
 
     out.instanceGroupUpdates =
         Span<const render::RenderInstanceGroupUpdate>(updates.Value().Data(), count);
+    return Result<void>::Success();
+}
+
+Result<void> RenderSceneSubsystem::BuildSplineMeshUpdates(FrameArena& arena,
+                                                          render::SceneChangeList& out) noexcept {
+    // 이번 packet에 추가하거나 빼는 인스턴스는 갱신이 필요 없다.
+    const auto isUpdated = [](const Primitive& primitive) noexcept {
+        return primitive.state == PrimitiveState::Live && primitive.addSent &&
+               primitive.splineDirty && !primitive.removeInFlight &&
+               primitive.kind == render::RenderInstanceKind::SplineMesh;
+    };
+    usize capacity = 0;
+    for (const Primitive& primitive : primitives_) {
+        capacity += isUpdated(primitive) ? 1u : 0u;
+    }
+
+    if (capacity == 0) {
+        return Result<void>::Success();
+    }
+
+    auto updates = arena.TryNewArray<render::RenderSplineMeshUpdate>(capacity);
+    if (!updates) {
+        return Result<void>::Failure(updates.Error());
+    }
+
+    usize count = 0;
+    for (Primitive& primitive : primitives_) {
+        if (!isUpdated(primitive)) {
+            continue;
+        }
+
+        const Result<void> read = world_->With<SplineMeshComponent>(
+            primitive.component, [&](SplineMeshComponent& component) noexcept {
+                const SplineMeshCurve curve = component.Curve();
+                render::RenderSplineMeshUpdate& update = updates.Value()[count];
+                update.id = primitive.instance;
+                update.splineMesh = SplineMeshRenderDesc(curve);
+                update.localBounds = SplineMeshRenderBounds(curve);
+            });
+        if (read) {
+            primitive.splineDirty = false;
+            primitive.splineInFlight = true;
+            ++count;
+        }
+    }
+
+    out.splineMeshUpdates =
+        Span<const render::RenderSplineMeshUpdate>(updates.Value().Data(), count);
     return Result<void>::Success();
 }
 
@@ -1682,6 +1760,9 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
             primitive.velocityReset = primitive.velocityReset || primitive.velocityResetInFlight;
         }
 
+        // 거부된 곡선도 다음 packet에 다시 싣는다.
+        primitive.splineDirty = primitive.splineDirty || (!accepted && primitive.splineInFlight);
+
         if (accepted && primitive.poseInFlight) {
             primitive.poseSent = true;
             primitive.poseFrameSent = primitive.poseFrameInFlight;
@@ -1706,6 +1787,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         primitive.selectionUpdateInFlight = false;
         primitive.addInFlight = false;
         primitive.transformInFlight = false;
+        primitive.splineInFlight = false;
         primitive.velocityResetInFlight = false;
         primitive.poseInFlight = false;
         primitive.clothInFlight = false;

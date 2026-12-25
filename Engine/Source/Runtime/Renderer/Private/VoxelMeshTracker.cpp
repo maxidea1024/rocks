@@ -62,7 +62,8 @@ bool IsVoxelizedMeshRow(const RenderScene& scene, uint32 row) noexcept {
     // 동적 간접 조명에서 뺀 행은 모든 동적 GI 방식에서 빠진다(MRD42).
     constexpr uint32 Excluded = RenderInstanceNoDistanceField | RenderInstanceNoDynamicIndirect;
     if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceVisible) == 0 ||
-        (scene.Flags(row) & Excluded) != 0 || scene.Kind(row) == RenderInstanceKind::Particles) {
+        (scene.Flags(row) & Excluded) != 0 || scene.Kind(row) == RenderInstanceKind::Particles ||
+        scene.Kind(row) == RenderInstanceKind::SplineMesh) {
         return false;
     }
 

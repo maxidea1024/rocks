@@ -439,9 +439,9 @@ private:
         return Result<void>::Success();
     }
 
-    // 스킨이나 입자 입력이 있으면 기본 StaticMesh 입력을 더한다(8.4절 개정 126·167 — UE
-    // LocalVertexFactory skin cache passthrough, 렌더러가 그 pass를 열기 전에 기본 pass 완전성을
-    // 본다). 최종 목록에서 판정한다.
+    // 스킨, 입자나 스플라인 메시 입력이 있으면 기본 StaticMesh 입력을 더한다(8.4절 개정 126·167·179
+    // — UE LocalVertexFactory skin cache passthrough, 렌더러가 그 pass를 열기 전에 기본 pass
+    // 완전성을 본다). 최종 목록에서 판정한다.
     Result<void> AddImpliedStaticMeshInput() noexcept {
         const uint64 skinned = shader::ShaderTypeNameHash(material::SkinnedMeshVertexInputName);
         const uint64 morph = shader::ShaderTypeNameHash(material::SkinnedMeshMorphVertexInputName);
@@ -449,9 +449,10 @@ private:
         const uint64 sprite = shader::ShaderTypeNameHash(material::PlumeSpriteVertexInputName);
         const uint64 ribbon = shader::ShaderTypeNameHash(material::PlumeRibbonVertexInputName);
         const uint64 mesh = shader::ShaderTypeNameHash(material::PlumeMeshVertexInputName);
+        const uint64 spline = shader::ShaderTypeNameHash(material::SplineMeshVertexInputName);
         for (const uint64 id : bundles.vertexInputTypes) {
             if (id == skinned || id == morph || id == cloth || id == sprite || id == ribbon ||
-                id == mesh) {
+                id == mesh || id == spline) {
                 return AddVertexInput(
                     shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
             }

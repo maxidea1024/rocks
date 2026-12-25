@@ -239,6 +239,15 @@ graphics::DepthStencilState DepthOnlyStateFor(MeshPass pass,
                                          : DepthReadWrite();
 }
 
+// RendererGpu::DeformedMeshInput 값의 정점 입력 이름이다.
+const shader::ShaderTypeName& DeformedVertexInputOf(uint32 input) noexcept {
+    static const shader::ShaderTypeName* const names[] = {
+        &SkinnedMeshVertexInputName, &SkinnedMeshMorphVertexInputName,
+        &SkinnedMeshClothVertexInputName, &SplineMeshVertexInputName};
+    ROCKS_ASSERT(input < sizeof(names) / sizeof(names[0]));
+    return *names[input];
+}
+
 // 모양의 정점 입력 타입이다(이름은 머티리얼 사용 대상 이름과 같다).
 const shader::ShaderTypeName& ParticleVertexInputOf(RenderParticleShape shape) noexcept {
     switch (shape) {
@@ -1871,48 +1880,26 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     depthShaders_ = Move(depth);
     velocityShaders_ = Move(velocity);
     shadowShaders_ = Move(shadow);
-    // skinned 위치 전용 pass(38.5a절 RS12a)다. 엔진 집합에 없으면(옛 쿠킹) skinned 그리기 때 Error
-    // 한 번이다.
-    skinnedPositionOpen_ =
-        OpenPass(shaders, slots, DepthPositionOnlyVertexType, DepthOnlyPixelType,
-                 shader::NoVertexInputType, depthSkinnedShaders_, SkinnedMeshVertexInputName.hash)
-            .IsOk() &&
-        OpenPass(shaders, slots, VelocityPositionOnlyVertexType, VelocityPositionOnlyPixelType,
-                 SkinnedMeshVertexInputName.hash, velocitySkinnedShaders_,
-                 SkinnedMeshVertexInputName.hash)
-            .IsOk() &&
-        OpenPass(shaders, slots, ShadowDepthPositionOnlyVertexType, ShadowDepthLinearPixelType,
-                 SkinnedMeshVertexInputName.hash, shadowSkinnedShaders_,
-                 SkinnedMeshVertexInputName.hash)
-            .IsOk();
-    // morph 위치 전용 pass(38.5c절 RS12c)다. 없으면 morph 그리기 때 Error 한 번이다.
-    morphPositionOpen_ =
-        OpenPass(shaders, slots, DepthPositionOnlyVertexType, DepthOnlyPixelType,
-                 shader::NoVertexInputType, depthMorphShaders_,
-                 SkinnedMeshMorphVertexInputName.hash)
-            .IsOk() &&
-        OpenPass(shaders, slots, VelocityPositionOnlyVertexType, VelocityPositionOnlyPixelType,
-                 SkinnedMeshMorphVertexInputName.hash, velocityMorphShaders_,
-                 SkinnedMeshMorphVertexInputName.hash)
-            .IsOk() &&
-        OpenPass(shaders, slots, ShadowDepthPositionOnlyVertexType, ShadowDepthLinearPixelType,
-                 SkinnedMeshMorphVertexInputName.hash, shadowMorphShaders_,
-                 SkinnedMeshMorphVertexInputName.hash)
-            .IsOk();
-    // 천 위치 전용 pass(38.5e절 RS12e)다. 없으면 천 섹션 그리기 때 Error 한 번이다.
-    clothPositionOpen_ =
-        OpenPass(shaders, slots, DepthPositionOnlyVertexType, DepthOnlyPixelType,
-                 shader::NoVertexInputType, depthClothShaders_,
-                 SkinnedMeshClothVertexInputName.hash)
-            .IsOk() &&
-        OpenPass(shaders, slots, VelocityPositionOnlyVertexType, VelocityPositionOnlyPixelType,
-                 SkinnedMeshClothVertexInputName.hash, velocityClothShaders_,
-                 SkinnedMeshClothVertexInputName.hash)
-            .IsOk() &&
-        OpenPass(shaders, slots, ShadowDepthPositionOnlyVertexType, ShadowDepthLinearPixelType,
-                 SkinnedMeshClothVertexInputName.hash, shadowClothShaders_,
-                 SkinnedMeshClothVertexInputName.hash)
-            .IsOk();
+    // 정점을 옮기는 정점 입력마다 위치 전용 pass와 편집 Wireframe pass다(38.5절·56.4절). 엔진
+    // 집합에 없으면(옛 쿠킹) 그 입력을 그릴 때 Error 한 번이다.
+    for (uint32 index = 0; index < DeformedMeshInputCount; ++index) {
+        const shader::VertexInputTypeId input = DeformedVertexInputOf(index).hash;
+        DeformedPositionPasses& passes = deformedPositions_[index];
+        passes.isOpen = OpenPass(shaders, slots, DepthPositionOnlyVertexType, DepthOnlyPixelType,
+                                 shader::NoVertexInputType, passes.depth, input)
+                            .IsOk() &&
+                        OpenPass(shaders, slots, VelocityPositionOnlyVertexType,
+                                 VelocityPositionOnlyPixelType, input, passes.velocity, input)
+                            .IsOk() &&
+                        OpenPass(shaders, slots, ShadowDepthPositionOnlyVertexType,
+                                 ShadowDepthLinearPixelType, input, passes.shadow, input)
+                            .IsOk();
+        passes.isWireframeOpen = OpenPass(shaders, slots, WireframeVertexType, WireframePixelType,
+                                          input, passes.wireframe, input)
+                                     .IsOk();
+        passes.isMissingReported = false;
+    }
+
     // 지형 위치 전용 pass(45.2.10절 TNR1b3b1 — velocity 없음, 45.2.6)다. 없으면 지형 그리기 때
     // Error 한 번이다.
     terrainPositionOpen_ =
@@ -1930,18 +1917,6 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         OpenPass(shaders, slots, WireframeVertexType, WireframePixelType,
                  StaticMeshVertexInputName.hash, wireframeShaders_, StaticMeshVertexInputName.hash)
             .IsOk();
-    wireframeSkinnedOpen_ = OpenPass(shaders, slots, WireframeVertexType, WireframePixelType,
-                                     SkinnedMeshVertexInputName.hash, wireframeSkinnedShaders_,
-                                     SkinnedMeshVertexInputName.hash)
-                                .IsOk();
-    wireframeMorphOpen_ = OpenPass(shaders, slots, WireframeVertexType, WireframePixelType,
-                                   SkinnedMeshMorphVertexInputName.hash, wireframeMorphShaders_,
-                                   SkinnedMeshMorphVertexInputName.hash)
-                              .IsOk();
-    wireframeClothOpen_ = OpenPass(shaders, slots, WireframeVertexType, WireframePixelType,
-                                   SkinnedMeshClothVertexInputName.hash, wireframeClothShaders_,
-                                   SkinnedMeshClothVertexInputName.hash)
-                              .IsOk();
     wireframeTerrainOpen_ =
         OpenPass(shaders, slots, WireframeVertexType, WireframePixelType,
                  TerrainVertexInputName.hash, wireframeTerrainShaders_, TerrainVertexInputName.hash)
@@ -1960,10 +1935,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     illuminanceMeterStampMissingReported_[1] = false;
     // 편집 hit proxy·선택 깊이 pass(49.4·49.5절 SP-RN2)다. 엔진 집합에 없으면(옛 쿠킹) 편집 view
     // 때 Error 한 번이다.
-    const shader::VertexInputTypeId editorInputs[EditorMeshInputCount] = {
-        StaticMeshVertexInputName.hash, SkinnedMeshVertexInputName.hash,
-        SkinnedMeshMorphVertexInputName.hash, SkinnedMeshClothVertexInputName.hash,
-        TerrainVertexInputName.hash};
+    shader::VertexInputTypeId editorInputs[EditorMeshInputCount];
+    editorInputs[0] = StaticMeshVertexInputName.hash;
+    editorInputs[EditorTerrainInput] = TerrainVertexInputName.hash;
+    for (uint32 index = 0; index < DeformedMeshInputCount; ++index) {
+        editorInputs[index + 1] = DeformedVertexInputOf(index).hash;
+    }
+
     for (uint32 input = 0; input < EditorMeshInputCount; ++input) {
         hitProxyOpen_[input] =
             OpenPass(shaders, slots, HitProxyVertexType, HitProxyPixelType, editorInputs[input],
@@ -4272,10 +4250,29 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
     return Result<MaterialDraw*>::Success(drawMaterial.Value());
 }
 
-Result<graphics::PipelineHandle> RendererGpu::SkinnedPositionPipelineFor(
+Optional<RendererGpu::DeformedMeshInput>
+RendererGpu::DeformedInputOf(const InstanceBatch& batch, const RenderMesh* mesh) noexcept {
+    if (batch.splineMesh) {
+        return DeformedMeshInput::Spline;
+    }
+
+    if (batch.skinRow == NoSkinRow) {
+        return NullOpt;
+    }
+
+    // 천 섹션은 morph 없이 그린다(38.5e절 RS12e).
+    if (mesh != nullptr && IsRenderClothSection(*mesh, batch.section)) {
+        return DeformedMeshInput::Cloth;
+    }
+
+    return mesh != nullptr && mesh->morphTargetCount != 0 ? DeformedMeshInput::Morph
+                                                          : DeformedMeshInput::Skinned;
+}
+
+Result<graphics::PipelineHandle> RendererGpu::VertexInputPositionPipelineFor(
     PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
     const MaterialVertexLayout& layout, uint32 sampleCount, const PassShaders& shaders,
-    const char* input, const CustomDepthStencil& customStencil) noexcept {
+    StringView input, const CustomDepthStencil& customStencil) noexcept {
     const bool velocity = pass == MeshPass::Velocity;
     const bool shadowDepth = pass == MeshPass::ShadowDepth;
     GraphicsPipelineRequest request;
@@ -4321,7 +4318,7 @@ Result<graphics::PipelineHandle> RendererGpu::SkinnedPositionPipelineFor(
     request.state.drawConstantBytes = sizeof(MeshDrawConstants);
     request.state.bindings = MeshPassBindingNames();
     auto pipeline = cache.FindOrCreate(request);
-    if (!pipeline && input != nullptr) {
+    if (!pipeline && !input.IsEmpty()) {
         Log::Error(LogRenderer, "Renderer {Input} {Pass} pipeline could not be created: {Error}",
                    input, PositionPassLabel(pass), ErrorCodeName(pipeline.Error()));
     }
@@ -5022,8 +5019,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     // 경로별 base pass(25.4절 RS2b): Project 라이브러리의 쿠킹 렌더 경로마다 연다(묶음 판정이 경로
     // 안 타입을 모두 요구한다 — RS2a).
     const uint32 renderPaths = project_->Library().Facts().renderPaths;
-    // 메시 pass를 여는 정점 입력과 대상이다(38.5a절 RS12a — StaticMesh는 entry, SkinnedMesh는
-    // entry->skinned).
+    // 메시 pass를 여는 정점 입력과 대상이다(38.5a절 RS12a — StaticMesh는 entry, 다른 입력은
+    // entry->deformed·terrain·particles).
     shader::VertexInputTypeId meshInput = StaticMeshVertexInputName.hash;
     MaterialGpu* target = entry;
     const auto openBase = [&](const shader::ShaderTypeName& vertexType,
@@ -5392,18 +5389,22 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
     }
 
-    // skin 메시용 pass(38.5a절 RS12a): 묶음이 SkinnedMesh pass를 모두 가질 때만 연다(그 머티리얼이
-    // skinned 메시 사용 대상일 때 — 없으면 skinned 그리기가 엔진 기본 머티리얼로 대체한다).
-    if (!meshless &&
-        MaterialBundlePasses(*project_, found->bundleId, SkinnedMeshVertexInputName.hash,
-                             found->traits) == MaterialBundleState::Complete) {
-        auto skinned = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
-        if (!skinned) {
+    // 정점을 옮기는 정점 입력용 pass(38.5절·56.4절): 묶음이 그 입력의 pass를 모두 가질 때만
+    // 연다(머티리얼이 그 메시 사용 대상일 때 — 없으면 그리기가 엔진 기본 머티리얼로 대체한다).
+    for (uint32 index = 0; !meshless && index < DeformedMeshInputCount; ++index) {
+        const shader::VertexInputTypeId input = DeformedVertexInputOf(index).hash;
+        if (MaterialBundlePasses(*project_, found->bundleId, input, found->traits) !=
+            MaterialBundleState::Complete) {
+            continue;
+        }
+
+        auto deformed = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
+        if (!deformed) {
             return fail("out of memory");
         }
 
-        meshInput = SkinnedMeshVertexInputName.hash;
-        target = skinned.Value().Get();
+        meshInput = input;
+        target = deformed.Value().Get();
         target->id = id;
         target->revision = found->revision;
         target->shadingModels = found->traits.shadingModels;
@@ -5411,49 +5412,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             return fail(reason);
         }
 
-        entry->skinned = Move(skinned.Value());
-    }
-
-    // morph 메시용 pass(38.5c절 RS12c): 묶음이 SkinnedMeshMorph pass를 모두 가질 때만 연다.
-    if (!meshless &&
-        MaterialBundlePasses(*project_, found->bundleId, SkinnedMeshMorphVertexInputName.hash,
-                             found->traits) == MaterialBundleState::Complete) {
-        auto morph = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
-        if (!morph) {
-            return fail("out of memory");
-        }
-
-        meshInput = SkinnedMeshMorphVertexInputName.hash;
-        target = morph.Value().Get();
-        target->id = id;
-        target->revision = found->revision;
-        target->shadingModels = found->traits.shadingModels;
-        if (const char* reason = openMeshPasses(); reason != nullptr) {
-            return fail(reason);
-        }
-
-        entry->morph = Move(morph.Value());
-    }
-
-    // 천 섹션용 pass(38.5e절 RS12e): 묶음이 SkinnedMeshCloth pass를 모두 가질 때만 연다.
-    if (!meshless &&
-        MaterialBundlePasses(*project_, found->bundleId, SkinnedMeshClothVertexInputName.hash,
-                             found->traits) == MaterialBundleState::Complete) {
-        auto cloth = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
-        if (!cloth) {
-            return fail("out of memory");
-        }
-
-        meshInput = SkinnedMeshClothVertexInputName.hash;
-        target = cloth.Value().Get();
-        target->id = id;
-        target->revision = found->revision;
-        target->shadingModels = found->traits.shadingModels;
-        if (const char* reason = openMeshPasses(); reason != nullptr) {
-            return fail(reason);
-        }
-
-        entry->cloth = Move(cloth.Value());
+        entry->deformed[index] = Move(deformed.Value());
     }
 
     // 지형용 pass(45.2.10절 TNR1b3b1): 묶음이 Terrain pass를 모두 가질 때만 연다(머티리얼이 지형
@@ -7403,33 +7362,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             const RenderMesh* mesh = meshes.Find(batch.mesh);
-            // skinned 묶음(38.5a절 RS12a)은 SkinnedMesh 위치 전용 셰이더와 VS attributeMask의 메시
-            // 배치(위치·영향 — 영향 4개면 둘째 벌은 공용 기본 stream)로 그린다.
+            // 정점을 옮기는 묶음(38.5절·56.4절)은 그 정점 입력의 위치 전용 셰이더와 VS
+            // attributeMask의 메시 배치로 그린다(skinned는 위치·영향 — 영향 4개면 둘째 벌은 공용
+            // 기본 stream).
             // skin 레코드를 쓰지 못한 skinned 행(넘침 — 위에서 알렸다)은 그리지 않는다.
             if (batch.skinRow != NoSkinRow &&
                 SkinRecordOf(batch.skinRow, mesh, batch.section) == NoSkinRecord) {
                 continue;
             }
 
-            if (batch.skinRow != NoSkinRow) {
-                // 천 섹션은 SkinnedMeshCloth(38.5e절 RS12e — morph 없음), morph 메시는
-                // SkinnedMeshMorph 위치 전용 셰이더다(38.5c절 RS12c).
-                const bool clothSection =
-                    mesh != nullptr && IsRenderClothSection(*mesh, batch.section);
-                const bool morphMesh =
-                    !clothSection && mesh != nullptr && mesh->morphTargetCount != 0;
-                // Wireframe(42.5c절 RN6c)는 자기 엔진 셰이더가 열렸는가다.
-                // 편집 pass(49.4·49.5절 SP-RN2)의 정점 입력 순번이다(Skinned 1, Morph 2, Cloth 3).
-                const uint32 editorInput = clothSection ? 3u : morphMesh ? 2u : 1u;
+            const Optional<DeformedMeshInput> deformedInput = DeformedInputOf(batch, mesh);
+            if (deformedInput.HasValue()) {
+                const uint32 inputIndex = static_cast<uint32>(deformedInput.Value());
+                const StringView inputName = DeformedVertexInputOf(inputIndex).name;
+                DeformedPositionPasses& passes = deformedPositions_[inputIndex];
+                // 편집 pass(49.4·49.5절 SP-RN2)의 정점 입력 순번이다.
+                const uint32 editorInput = inputIndex + 1;
                 const bool editorPass = IsEditorMeshPass(pass);
-                const bool positionOpen = pass == MeshPass::Wireframe
-                                              ? (clothSection ? wireframeClothOpen_
-                                                 : morphMesh  ? wireframeMorphOpen_
-                                                              : wireframeSkinnedOpen_)
+                const bool positionOpen = pass == MeshPass::Wireframe ? passes.isWireframeOpen
                                           : editorPass ? EditorPassOpen(pass, editorInput)
-                                                       : (clothSection ? clothPositionOpen_
-                                                          : morphMesh  ? morphPositionOpen_
-                                                                       : skinnedPositionOpen_);
+                                                       : passes.isOpen;
                 if (!positionOpen && editorPass) {
                     if (!hitProxyMissingReported_) {
                         hitProxyMissingReported_ = true;
@@ -7437,56 +7389,41 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                    "The engine shader set has no {Input} hit proxy shaders (an "
                                    "old cook); those meshes are not drawn in editor hit proxy "
                                    "and selection passes",
-                                   clothSection ? "SkinnedMeshCloth"
-                                   : morphMesh  ? "SkinnedMeshMorph"
-                                                : "SkinnedMesh");
+                                   inputName);
                     }
 
                     continue;
                 }
 
                 if (!positionOpen) {
-                    bool& reported = clothSection ? clothPositionMissingReported_
-                                     : morphMesh  ? morphPositionMissingReported_
-                                                  : skinnedPositionMissingReported_;
-                    if (!reported) {
-                        reported = true;
+                    if (!passes.isMissingReported) {
+                        passes.isMissingReported = true;
                         Log::Error(LogRenderer,
                                    "The engine shader set has no {Input} position-only shaders "
                                    "(an old cook); those meshes are not drawn in depth, velocity "
                                    "and shadow passes",
-                                   clothSection ? "SkinnedMeshCloth"
-                                   : morphMesh  ? "SkinnedMeshMorph"
-                                                : "SkinnedMesh");
+                                   inputName);
                     }
 
                     continue;
                 }
 
-                const PassShaders& skinnedShaders =
-                    pass == MeshPass::Velocity      ? (clothSection ? velocityClothShaders_
-                                                       : morphMesh  ? velocityMorphShaders_
-                                                                    : velocitySkinnedShaders_)
-                    : pass == MeshPass::ShadowDepth ? (clothSection ? shadowClothShaders_
-                                                       : morphMesh  ? shadowMorphShaders_
-                                                                    : shadowSkinnedShaders_)
-                    : pass == MeshPass::Wireframe   ? (clothSection ? wireframeClothShaders_
-                                                       : morphMesh  ? wireframeMorphShaders_
-                                                                    : wireframeSkinnedShaders_)
+                const PassShaders& deformedShaders =
+                    pass == MeshPass::Velocity      ? passes.velocity
+                    : pass == MeshPass::ShadowDepth ? passes.shadow
+                    : pass == MeshPass::Wireframe   ? passes.wireframe
                     : editorPass                    ? EditorPassShaders(pass, editorInput)
-                                                    : (clothSection ? depthClothShaders_
-                                                       : morphMesh  ? depthMorphShaders_
-                                                                    : depthSkinnedShaders_);
+                                                    : passes.depth;
                 MaterialVertexLayout layout;
                 const MaterialLayoutResult laid =
-                    BuildMaterialVertexLayout(*mesh, skinnedShaders.attributeMask, layout);
+                    BuildMaterialVertexLayout(*mesh, deformedShaders.attributeMask, layout);
                 if (laid != MaterialLayoutResult::Ready) {
                     MeshState* meshState = MeshStateOf(batch.mesh);
                     if (meshState == nullptr || !meshState->materialLayoutReported) {
                         Log::Warning(LogRenderer,
-                                     "Render mesh {Index}:{Generation} is not drawn by skinned "
+                                     "Render mesh {Index}:{Generation} is not drawn by {Input} "
                                      "position passes: {Reason}",
-                                     batch.mesh.slot.index, batch.mesh.slot.generation,
+                                     batch.mesh.slot.index, batch.mesh.slot.generation, inputName,
                                      MaterialLayoutResultName(laid));
                         if (meshState != nullptr) {
                             meshState->materialLayoutReported = true;
@@ -7509,27 +7446,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     }
                 }
 
-                const RenderHandle skinnedIndexHandle{mesh->indices.buffer.slot};
-                RenderResourceState skinnedState = RenderResourceState::Ready;
+                const RenderHandle deformedIndexHandle{mesh->indices.buffer.slot};
+                RenderResourceState deformedState = RenderResourceState::Ready;
                 for (uint32 index = 0; streamsReady && index < layout.streamCount; ++index) {
                     auto streamState = handles.State(streamHandles[index]);
                     if (!streamState || streamState.Value() != RenderResourceState::Ready) {
-                        skinnedState =
+                        deformedState =
                             !streamState ? RenderResourceState::Failed : streamState.Value();
                     }
                 }
 
-                auto skinnedIndexState = handles.State(skinnedIndexHandle);
-                if (skinnedState == RenderResourceState::Ready &&
-                    (!skinnedIndexState ||
-                     skinnedIndexState.Value() != RenderResourceState::Ready)) {
-                    skinnedState = !skinnedIndexState ? RenderResourceState::Failed
-                                                      : skinnedIndexState.Value();
+                auto deformedIndexState = handles.State(deformedIndexHandle);
+                if (deformedState == RenderResourceState::Ready &&
+                    (!deformedIndexState ||
+                     deformedIndexState.Value() != RenderResourceState::Ready)) {
+                    deformedState = !deformedIndexState ? RenderResourceState::Failed
+                                                        : deformedIndexState.Value();
                 }
 
-                ReportMeshState(batch.mesh, skinnedState);
-                if (!streamsReady || skinnedState != RenderResourceState::Ready) {
-                    notePending(streamsReady ? skinnedState : RenderResourceState::Failed);
+                ReportMeshState(batch.mesh, deformedState);
+                if (!streamsReady || deformedState != RenderResourceState::Ready) {
+                    notePending(streamsReady ? deformedState : RenderResourceState::Failed);
                     if (!streamsReady) {
                         noteRetryable();
                     }
@@ -7537,22 +7474,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     continue;
                 }
 
-                auto skinnedIndices =
-                    ImportBufferOnce(graph, imported, skinnedIndexHandle, "MeshIndices");
-                auto skinnedPipeline = SkinnedPositionPipelineFor(
-                    cache, pass, batch.cull, layout, passSamples, skinnedShaders, "skinned",
+                auto deformedIndices =
+                    ImportBufferOnce(graph, imported, deformedIndexHandle, "MeshIndices");
+                auto deformedPipeline = VertexInputPositionPipelineFor(
+                    cache, pass, batch.cull, layout, passSamples, deformedShaders, inputName,
                     CustomDepthStencil{customDepthWritesStencil, batch.customStencilMask});
-                auto skinnedSections = graph.Arena().TryNewArray<RenderMeshSection>(1);
-                if (!skinnedIndices || !skinnedPipeline || !skinnedSections) {
+                auto deformedSections = graph.Arena().TryNewArray<RenderMeshSection>(1);
+                if (!deformedIndices || !deformedPipeline || !deformedSections) {
                     Log::Error(LogRenderer,
-                               "Render mesh {Index}:{Generation} skinned draw could not be "
+                               "Render mesh {Index}:{Generation} {Input} draw could not be "
                                "recorded; skipped",
-                               batch.mesh.slot.index, batch.mesh.slot.generation);
+                               batch.mesh.slot.index, batch.mesh.slot.generation, inputName);
                     noteRetryable();
                     continue;
                 }
 
-                DrawBatch& skinnedDraw = draws.Value()[drawCount];
+                DrawBatch& deformedDraw = draws.Value()[drawCount];
                 bool imports = true;
                 for (uint32 index = 0; imports && index < layout.streamCount; ++index) {
                     auto buffer =
@@ -7560,8 +7497,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     imports = buffer.IsOk();
                     if (imports) {
                         accesses.Buffer(buffer.Value(), graphics::ResourceAccess::VertexOrIndex);
-                        skinnedDraw.streams[index] = buffer.Value();
-                        skinnedDraw.streamOffsets[index] =
+                        deformedDraw.streams[index] = buffer.Value();
+                        deformedDraw.streamOffsets[index] =
                             layout.sources[index] == DefaultStreamSource
                                 ? 0
                                 : mesh->streams[layout.sources[index]].offset;
@@ -7570,30 +7507,30 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 if (!imports) {
                     Log::Error(LogRenderer,
-                               "Render mesh {Index}:{Generation} skinned vertex streams could not "
+                               "Render mesh {Index}:{Generation} {Input} vertex streams could not "
                                "be imported; skipped",
-                               batch.mesh.slot.index, batch.mesh.slot.generation);
+                               batch.mesh.slot.index, batch.mesh.slot.generation, inputName);
                     noteRetryable();
                     continue;
                 }
 
-                skinnedSections.Value()[0] = mesh->sections[batch.section];
-                accesses.Buffer(skinnedIndices.Value(), graphics::ResourceAccess::VertexOrIndex);
-                skinnedDraw.pipeline = skinnedPipeline.Value();
-                skinnedDraw.streamCount = layout.streamCount;
-                skinnedDraw.indexBuffer = skinnedIndices.Value();
-                skinnedDraw.indexOffset = mesh->indices.offset;
-                skinnedDraw.indexFormat = mesh->indices.format;
-                skinnedDraw.texCoordCount = mesh->texCoordCount;
-                skinnedDraw.sections = skinnedSections.Value().Data();
-                skinnedDraw.sectionCount = 1;
-                skinnedDraw.instanceOffset = batch.offset;
-                skinnedDraw.instanceCount = batch.count;
-                skinnedDraw.stencilReference = batch.customStencilValue;
-                skinnedDraw.pixelAnimation = IsPixelAnimationVelocity(batch);
-                skinnedDraw.vertexInputRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
-                skinnedDraw.slotMap = &skinnedShaders.slotMap;
-                skinnedDraw.resourceMap = skinnedShaders.resourceMap.Get();
+                deformedSections.Value()[0] = mesh->sections[batch.section];
+                accesses.Buffer(deformedIndices.Value(), graphics::ResourceAccess::VertexOrIndex);
+                deformedDraw.pipeline = deformedPipeline.Value();
+                deformedDraw.streamCount = layout.streamCount;
+                deformedDraw.indexBuffer = deformedIndices.Value();
+                deformedDraw.indexOffset = mesh->indices.offset;
+                deformedDraw.indexFormat = mesh->indices.format;
+                deformedDraw.texCoordCount = mesh->texCoordCount;
+                deformedDraw.sections = deformedSections.Value().Data();
+                deformedDraw.sectionCount = 1;
+                deformedDraw.instanceOffset = batch.offset;
+                deformedDraw.instanceCount = batch.count;
+                deformedDraw.stencilReference = batch.customStencilValue;
+                deformedDraw.pixelAnimation = IsPixelAnimationVelocity(batch);
+                deformedDraw.vertexInputRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
+                deformedDraw.slotMap = &deformedShaders.slotMap;
+                deformedDraw.resourceMap = deformedShaders.resourceMap.Get();
                 ++drawCount;
                 continue;
             }
@@ -7774,10 +7711,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             const RenderMesh* mesh = meshDraw ? meshes.Find(meshId) : nullptr;
             const bool hasGeometry = !meshDraw || mesh != nullptr;
             MaterialGpu* material = PrepareMaterial(device, batch.material);
-            // skinned 그리기(38.5a절 RS12a)는 머티리얼의 SkinnedMesh pass로 그린다. 없으면 엔진
-            // 기본 머티리얼(Warning 한 번 — 23.6절 대체와 같은 규칙)이고 그것도 없으면 그리지
-            // 않는다. VoxelConeTracing 재질 voxel화는 skinned를 넣지 않는다(voxel opacity도 정적
-            // 메시만).
+            // 정점을 옮기는 묶음(38.5절·56.4절)은 머티리얼의 그 정점 입력 pass로 그린다. 없으면
+            // 엔진 기본 머티리얼(Warning 한 번 — 23.6절 대체와 같은 규칙)이고 그것도 없으면 그리지
+            // 않는다. VoxelConeTracing 재질 voxel화와 Radia 카드에는 넣지 않는다(정적 메시만).
             MaterialGpu* passes = material;
             // skin 레코드를 쓰지 못한 skinned 행(넘침 — 위에서 알렸다)은 그리지 않는다.
             if (batch.skinRow != NoSkinRow &&
@@ -7785,44 +7721,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 continue;
             }
 
-            if (batch.skinRow != NoSkinRow) {
+            const Optional<DeformedMeshInput> deformedInput = DeformedInputOf(batch, mesh);
+            if (deformedInput.HasValue()) {
                 if (pass == MeshPass::VoxelMaterial || pass == MeshPass::RadiaCardCapture) {
                     continue;
                 }
 
-                // 천 섹션은 SkinnedMeshCloth pass(38.5e절 RS12e — morph 없음), morph 메시는
-                // SkinnedMeshMorph pass다(38.5c절 RS12c — 같은 대체 규칙).
-                const bool clothSection =
-                    mesh != nullptr && IsRenderClothSection(*mesh, batch.section);
-                const bool morphMesh =
-                    !clothSection && mesh != nullptr && mesh->morphTargetCount != 0;
-                const auto inputPasses = [clothSection,
-                                          morphMesh](MaterialGpu* owner) noexcept -> MaterialGpu* {
-                    return owner == nullptr ? nullptr
-                           : clothSection   ? owner->cloth.Get()
-                           : morphMesh      ? owner->morph.Get()
-                                            : owner->skinned.Get();
-                };
-                if (material != nullptr && inputPasses(material) == nullptr) {
-                    bool& reported = clothSection ? material->clothFallbackReported
-                                     : morphMesh  ? material->morphFallbackReported
-                                                  : material->skinnedFallbackReported;
-                    if (!reported) {
-                        reported = true;
+                const uint32 inputIndex = static_cast<uint32>(deformedInput.Value());
+                if (material != nullptr && !material->deformed[inputIndex]) {
+                    if (!material->deformedFallbackReported[inputIndex]) {
+                        material->deformedFallbackReported[inputIndex] = true;
                         Log::Warning(LogRenderer,
                                      "Render material {Index}:{Generation} has no {Input} "
                                      "shaders; meshes using it are drawn with the engine "
                                      "default material",
                                      batch.material.slot.index, batch.material.slot.generation,
-                                     clothSection ? "SkinnedMeshCloth"
-                                     : morphMesh  ? "SkinnedMeshMorph"
-                                                  : "SkinnedMesh");
+                                     DeformedVertexInputOf(inputIndex).name);
                     }
 
                     material = PrepareMaterial(device, renderer_->Materials().EngineDefault());
                 }
 
-                passes = inputPasses(material);
+                passes = material == nullptr ? nullptr : material->deformed[inputIndex].Get();
             }
 
             if (particle != nullptr) {

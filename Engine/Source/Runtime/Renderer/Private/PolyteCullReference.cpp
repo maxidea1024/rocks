@@ -186,7 +186,8 @@ Result<void> Selector::Run(const PolyteCullCandidate& candidate) noexcept {
     const Vec3d boundsCenter = Load(row[GpuSceneBoundsCenterFloat4]);
     PolyteCullAnswer rootAnswer =
         TestBox(Box{boundsCenter, Load(row[GpuSceneBoundsExtentFloat4])}).visible;
-    const uint32 group = static_cast<uint32>(row[GpuSceneBoundsExtentFloat4].w);
+    // 음수는 스플라인 메시의 값 자리다(Docs/Design/Renderer 56.3절). 묶음이 아니다.
+    const uint32 group = static_cast<uint32>(math::Max(row[GpuSceneBoundsExtentFloat4].w, 0.0f));
     if (group != 0) {
         const usize values = usize{group - 1} * InstanceGroupFloat4Count;
         if (values + InstanceGroupFloat4Count > inputs_.instanceGroups.Size()) {

@@ -21,6 +21,6 @@ PositionOnlyDepthVaryings DepthPositionOnlyVertex(VertexInputAttributes input, u
     PositionOnlyDepthVaryings varyings;
     varyings.position =
         InstanceClipInView(instance, VertexInputDrawLimits(instance),
-                           GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input))));
+                           GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input, instance))));
     return varyings;
 }

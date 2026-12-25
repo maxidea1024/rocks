@@ -270,34 +270,34 @@ TEST(MaterialCook_SkinnedUsageImpliesStaticMesh) {
     CHECK(count(*clothRecord, cloth) == 1);
     CHECK(count(*clothRecord, staticMesh) == 1);
 
-    // 입자 입력도 같다(개정 168 — Renderer 53.13절 FU13).
-    const StringView particleInputs[] = {material::PlumeSpriteVertexInputName,
-                                         material::PlumeRibbonVertexInputName,
-                                         material::PlumeMeshVertexInputName};
-    for (usize index = 0; index < 3; ++index) {
-        const StringView particleName = particleInputs[index];
+    // 입자 입력(개정 168 — Renderer 53.13절 FU13)과 휘는 메시(개정 179 — Renderer 56.8절)도 같다.
+    const StringView otherInputs[] = {
+        material::PlumeSpriteVertexInputName, material::PlumeRibbonVertexInputName,
+        material::PlumeMeshVertexInputName, material::SplineMeshVertexInputName};
+    for (usize index = 0; index < sizeof(otherInputs) / sizeof(otherInputs[0]); ++index) {
+        const StringView inputName = otherInputs[index];
         const usize slot = 2 + index;
         REQUIRE(variants.Setup(
             slot, scene.material, 1,
-            [particleName](ObjectRegistry& names, MaterialInstance& value) noexcept {
+            [inputName](ObjectRegistry& names, MaterialInstance& value) noexcept {
                 auto removedStatic = names.Names()->TryIntern(material::StaticMeshVertexInputName);
                 auto removedSkinned =
                     names.Names()->TryIntern(material::SkinnedMeshVertexInputName);
-                auto added = names.Names()->TryIntern(particleName);
+                auto added = names.Names()->TryIntern(inputName);
                 auto& traits = value.traitOverrides;
                 return removedStatic && removedSkinned && added &&
                        traits.removedVertexInputs.TryPushBack(removedStatic.Value()).IsOk() &&
                        traits.removedVertexInputs.TryPushBack(removedSkinned.Value()).IsOk() &&
                        traits.addedVertexInputs.TryPushBack(added.Value()).IsOk();
             }));
-        CookOut particleVariant(scene.env.allocator);
-        REQUIRE(variants.Cook(slot, particleVariant));
-        const MaterialShaderBundleRecord* particleRecord =
+        CookOut otherVariant(scene.env.allocator);
+        REQUIRE(variants.Cook(slot, otherVariant));
+        const MaterialShaderBundleRecord* otherRecord =
             variants.Record(VariantScene::FirstIdValue + slot);
-        REQUIRE(particleRecord != nullptr);
-        CHECK(count(*particleRecord, skinned) == 0);
-        CHECK(count(*particleRecord, shader::ShaderTypeNameHash(particleName)) == 1);
-        CHECK(count(*particleRecord, staticMesh) == 1);
+        REQUIRE(otherRecord != nullptr);
+        CHECK(count(*otherRecord, skinned) == 0);
+        CHECK(count(*otherRecord, shader::ShaderTypeNameHash(inputName)) == 1);
+        CHECK(count(*otherRecord, staticMesh) == 1);
     }
 }
 

@@ -1267,6 +1267,9 @@ ROCKS_SHADER_TYPE_NAME(PlumeMeshVertexInputName, "PlumeMesh");
 // FNaniteVertexFactory). GBuffer base pass만 있고 D3D12·Vulkan만 컴파일한다. 메시를 그리지 않고
 // visibility buffer에서 표면을 되찾는다.
 ROCKS_SHADER_TYPE_NAME(PolyteVertexInputName, "Polyte");
+// 스플라인 메시 정점 입력 타입이다(56.5절 — 사용 대상 "SplineMesh", UE FSplineMeshVertexFactory).
+// 재질 voxel화와 Radia 카드 캡처가 없다.
+ROCKS_SHADER_TYPE_NAME(SplineMeshVertexInputName, "SplineMesh");
 
 // shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
 // 배치)다.
@@ -1484,7 +1487,8 @@ MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept;
 
 // 등록할 정점 입력 타입 목록이다(정적 수명). 차례는 StaticMesh·SkinnedMesh·SkinnedMeshMorph·
-// SkinnedMeshCloth·Terrain·PlumeSprite·PlumeRibbon·PlumeMesh·Polyte다.
+// SkinnedMeshCloth·Terrain·PlumeSprite·PlumeRibbon·PlumeMesh·Polyte·
+// SplineMesh다.
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderVertexInputType>
 RendererVertexInputTypes() noexcept;
 

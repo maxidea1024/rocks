@@ -28,6 +28,8 @@ struct BatchEntry {
     uint32 passKey = 0;
     // skinned 행(38.5a절 RS12a — 정적은 NoSkinRow, 키에 들어가 skinned는 행마다 나뉜다)이다.
     uint32 skinRow = NoSkinRow;
+    // 스플라인 메시인가다(정점 입력이 다르다 — 56.6절).
+    uint32 splineMesh = 0;
     uint32 sceneRow = 0;
     // 그 행에서 이 묶음에 들어가는 인스턴스와 그 수다.
     InstanceFacing facing = InstanceFacing::Any;
@@ -51,28 +53,19 @@ bool SameKey(const BatchEntry& left, const BatchEntry& right) noexcept {
     return left.meshIndex == right.meshIndex && left.meshGeneration == right.meshGeneration &&
            left.cull == right.cull && left.materialIndex == right.materialIndex &&
            left.materialGeneration == right.materialGeneration && left.section == right.section &&
-           left.passKey == right.passKey && left.skinRow == right.skinRow;
+           left.passKey == right.passKey && left.skinRow == right.skinRow &&
+           left.splineMesh == right.splineMesh;
 }
 
 bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
-    const uint32 leftKey[] = {left.meshIndex,
-                              left.meshGeneration,
-                              left.cull,
-                              left.materialIndex,
-                              left.materialGeneration,
-                              left.section,
-                              left.passKey,
-                              left.skinRow,
-                              left.sceneRow};
-    const uint32 rightKey[] = {right.meshIndex,
-                               right.meshGeneration,
-                               right.cull,
-                               right.materialIndex,
-                               right.materialGeneration,
-                               right.section,
-                               right.passKey,
-                               right.skinRow,
-                               right.sceneRow};
+    const uint32 leftKey[] = {
+        left.meshIndex,          left.meshGeneration, left.cull,    left.materialIndex,
+        left.materialGeneration, left.section,        left.passKey, left.skinRow,
+        left.splineMesh,         left.sceneRow};
+    const uint32 rightKey[] = {
+        right.meshIndex,          right.meshGeneration, right.cull,    right.materialIndex,
+        right.materialGeneration, right.section,        right.passKey, right.skinRow,
+        right.splineMesh,         right.sceneRow};
     for (usize index = 0; index < sizeof(leftKey) / sizeof(leftKey[0]); ++index) {
         if (leftKey[index] != rightKey[index]) {
             return leftKey[index] < rightKey[index];
@@ -186,8 +179,10 @@ bool IsPrimitiveMoving(const RenderScene& scene, uint32 row) noexcept {
 } // namespace
 
 bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept {
-    // 이번 프레임에 pose가 바뀐 skinned 행도 움직인다(38.5b절 RS12b). 입자는 늘 움직인다.
-    if (scene.Kind(row) == RenderInstanceKind::Particles || scene.IsSkinMoving(row)) {
+    // 이번 프레임에 pose가 바뀐 skinned 행(38.5b절 RS12b)과 곡선이 바뀐 스플라인 메시(56.4절)도
+    // 움직인다. 입자는 늘 움직인다.
+    if (scene.Kind(row) == RenderInstanceKind::Particles || scene.IsSkinMoving(row) ||
+        scene.IsSplineMeshMoving(row)) {
         return true;
     }
 
@@ -363,6 +358,7 @@ Result<uint32> AppendTranslucentBatches(
             batch.cameraToBounds = scene.WorldBounds(entry.row).origin - cameraLocation;
             batch.skinRow =
                 scene.Kind(entry.row) == RenderInstanceKind::SkinnedMesh ? entry.row : NoSkinRow;
+            batch.splineMesh = scene.SplineMesh(entry.row) != nullptr;
             // 반투명 holdout(46.7절 HO4)은 행마다 묶음이라 플래그를 그대로 싣는다.
             batch.alphaHoldout = (scene.Flags(entry.row) & RenderInstanceAlphaHoldout) != 0;
             Result<void> appended = batches.TryPushBack(batch);
@@ -477,13 +473,14 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
 
             const uint32 skinRow =
                 scene.Kind(row) == RenderInstanceKind::SkinnedMesh ? row : NoSkinRow;
+            const uint32 splineMesh = scene.SplineMesh(row) != nullptr ? 1u : 0u;
             const FacingParts parts = SplitFacing(drawn, cull);
             for (const FacingPart& part : parts.View()) {
-                if (auto pushed = entries.TryPushBack(
-                        BatchEntry{key.mesh.slot.index, key.mesh.slot.generation,
-                                   static_cast<uint32>(part.cull), key.material.slot.index,
-                                   key.material.slot.generation, key.section, passKey, skinRow, row,
-                                   part.facing, part.count, static_cast<uint32>(item), candidate});
+                if (auto pushed = entries.TryPushBack(BatchEntry{
+                        key.mesh.slot.index, key.mesh.slot.generation,
+                        static_cast<uint32>(part.cull), key.material.slot.index,
+                        key.material.slot.generation, key.section, passKey, skinRow, splineMesh,
+                        row, part.facing, part.count, static_cast<uint32>(item), candidate});
                     !pushed) {
                     return Result<uint32>::Failure(pushed.Error());
                 }
@@ -517,6 +514,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             key.material, key.section, static_cast<uint32>(indices.Size()),
             left};
         batch.skinRow = entries[begin].skinRow;
+        batch.splineMesh = entries[begin].splineMesh != 0;
         ApplyPassKey(pass, entries[begin].passKey, batch);
         if (auto pushed = batches.TryPushBack(batch); !pushed) {
             return Result<uint32>::Failure(pushed.Error());

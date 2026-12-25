@@ -32,7 +32,7 @@ ROCKS_PREFABEDITOR_API Guid PrefabDuplicatedNodeGuid(AssetId copy, const Guid& o
 // - valueGraphRepresentative: 프리팹 패키지 안 객체 경로를 가리키는 Soft 값을 거부한다(레벨과
 //   같다).
 // - 태그: bodyTypes 행과 추가 노드 타입(AppendPrefabAddedTypes — 본문 표에 없는 것)마다
-//   PrefabBodyTypeTagKey.
+//   PrefabBodyTypeTagKey. 그 타입에 등록한 태그(PrefabNodeTag.h)도 함께 낸다.
 // - 복제(16.34절): 정규화 본문이 원본 contentRevision과 같은지 확인한다(다르면 Unsupported·다시
 //   저장 로그 — 자기 참조가 없어도). 본문 Object 노드 NodeGuid·Actor entityGuid를
 //   PrefabDuplicatedNodeGuid로 다시 매기고, 중첩 배치마다 Entity 틀 머리를 같은 식으로 바꾼다
