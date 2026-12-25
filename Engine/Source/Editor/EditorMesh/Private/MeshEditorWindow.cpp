@@ -4,8 +4,10 @@
 
 #include "MeshEditorWindow.h"
 
+#include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <EditorViewport/EditorPreviewViewport.h>
@@ -14,6 +16,7 @@
 #include <EditorViewport/EditorViewportView.h>
 #include <Inspector/InspectorView.h>
 
+#include "Clothing/ClothMotionSelfCheck.h"
 #include "Clothing/ClothingSelfCheck.h"
 #include "Clothing/ClothingTab.h"
 #include "Clothing/Paint/ClothPaintSelfCheck.h"
@@ -940,6 +943,15 @@ Result<void> MeshEditorWindow::StartStaticView(const MeshEditorWindowArgs& args)
         return Result<void>::Failure(removal.Error());
     }
 
+    StaticMeshUvRemoval::ShownStateHook shownState;
+    const AssetDocument* const asset = editor.details.document->AsAssetDocument();
+    if (editor.appliedEdits != nullptr && asset != nullptr) {
+        shownState = StaticMeshUvRemoval::ShownStateHook::CreateLambda(
+            [edits = editor.appliedEdits, id = asset->GetAssetId()]() noexcept {
+                return edits->ShownState(id);
+            });
+    }
+
     if (auto started = removal.Value()->Start({.document = editor.details.document,
                                                .commands = editor.details.commands,
                                                .mesh = editor.details.object,
@@ -947,7 +959,8 @@ Result<void> MeshEditorWindow::StartStaticView(const MeshEditorWindowArgs& args)
                                                .window = editor.window,
                                                .view = viewTool_.Get(),
                                                .shaper = editor.details.shaper,
-                                               .docks = WeakPtr<ui::DockManager>(docks_)});
+                                               .docks = WeakPtr<ui::DockManager>(docks_),
+                                               .shownState = Move(shownState)});
         !started) {
         return started;
     }
@@ -1152,6 +1165,9 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                                                          .mesh = mesh_},
                                                         context),
                              "the cloth paint tool draws over the preview", passed);
+        MeshEditorSelfExpect(document_ != nullptr &&
+                                 CheckClothMotion(*this, document_->History(), context),
+                             "unsaved clothing moves in the preview", passed);
     }
 
     if (kind_ == MeshEditorKind::Static && preview_ && !context.scratchProject) {

@@ -134,6 +134,11 @@ public:
         return scene_.Get();
     }
 
+    // 미리보기 World의 메시 컴포넌트다(장면이 없으면 빈 handle — self-test).
+    ObjectHandle Component() const noexcept {
+        return component_;
+    }
+
     // 메시 컴포넌트가 지금 그리는 LOD다(장면이 없으면 빈 값 — 시험·self-test).
     Optional<int32> ShownLod() const noexcept;
 

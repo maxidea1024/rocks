@@ -111,6 +111,34 @@ uint64 ShellUnsavedEdits::VersionOf(AssetId asset) const noexcept {
     return 0;
 }
 
+AssetShownState ShellUnsavedEdits::ShownState(AssetId asset) const noexcept {
+    const EditorPackageInfo* const package = packages_.Find(asset);
+    if (!started_ || package == nullptr) {
+        return AssetShownState::SavedOnly;
+    }
+
+    const usize at = FindEdit(asset);
+    const bool hasCopy = at < edits_.Size() && !edits_[at].path.View().IsEmpty();
+    if (hasCopy) {
+        const Edit& edit = edits_[at];
+        // dirty가 아니면 곧 저장된 모습으로 돌아간다.
+        if (!edit.isCurrent || edit.package != package->package ||
+            edit.generation != package->generation || (!package->dirty && !IsFrozen(*package))) {
+            return AssetShownState::Outdated;
+        }
+    } else if (package->dirty) {
+        // 첫 편집본을 쓰지 못했으면 다음 변경까지 저장된 모습이다.
+        const bool isRefused = at < edits_.Size() && edits_[at].package == package->package &&
+                               edits_[at].generation == package->generation;
+        return isRefused || !CanCopy(*package) ? AssetShownState::SavedOnly
+                                               : AssetShownState::Outdated;
+    }
+
+    // 이 에셋의 새 모습만 따로 셀 수 없다(50.3절). 남은 일이 모두 끝나야 화면에 나온 것이다.
+    return refresh_.IsEmpty() && !host_.IsUpdating() ? AssetShownState::Current
+                                                     : AssetShownState::Outdated;
+}
+
 bool ShellUnsavedEdits::IsShowable(const EditorPackageInfo& package) const noexcept {
     return package.dirty && CanCopy(package);
 }
@@ -345,6 +373,7 @@ Result<void> ShellUnsavedEdits::WriteCopyOf(AssetId asset, Edit& edit) noexcept 
     // 실패해도 이 세대는 다시 하지 않는다.
     edit.package = package->package;
     edit.generation = package->generation;
+    edit.isCurrent = false;
     if (!prepared) {
         return Result<void>::Failure(prepared.Error());
     }
@@ -390,6 +419,7 @@ Result<void> ShellUnsavedEdits::WriteCopyOf(AssetId asset, Edit& edit) noexcept 
 
     edit.path = Move(path);
     edit.version = version;
+    edit.isCurrent = true;
     ++revision_;
     (void)refresh_.TryPushBack(edit.asset);
     return Result<void>::Success();
