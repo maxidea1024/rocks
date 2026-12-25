@@ -225,13 +225,13 @@ void NetComponentWriter::WriteLast(ObjectHandle actor, NetObjectId object,
         if (component) {
             const Target target{
                 .actor = actor, .object = object, .component = component.Value(), .state = state};
-            (void)Write(target, world_.TakeComponentTeleport(target.component), true);
+            (void)Write(target, world_.TakeComponentTeleport(target.component), true, true);
         }
     }
 }
 
-Result<void> NetComponentWriter::Write(const Target& target, bool teleported,
-                                       bool settled) noexcept {
+Result<void> NetComponentWriter::Write(const Target& target, bool teleported, bool settled,
+                                       bool last) noexcept {
     auto shown = world_.With<Component>(target.component, [](Component& value) noexcept {
         return NetComponentShown{.enabled = value.IsEnabled()};
     });
@@ -274,11 +274,16 @@ Result<void> NetComponentWriter::Write(const Target& target, bool teleported,
     }
 
     // 새 값을 쓰기 전에 부른다. 새 값을 담은 패스에 함께 바뀐다. 더하는 중이면 더한 뒤에 한다.
-    const bool limits = toggled && settled;
-    if (limits) {
-        if (auto changed = SendOnlyFirst(target.state, !next.Follows()); !changed) {
+    bool limited = false;
+    if (toggled && settled) {
+        auto changed = SendOnlyFirst(target.state, !next.Follows());
+        limited = static_cast<bool>(changed);
+        if (!limited && !last) {
             return changed;
         }
+
+        // 끝낼 때는 따르는지보다 자리와 보임이 중요하다. 받는 쪽은 어차피 놓는다.
+        next.follows = limited ? next.follows : current.follows;
     }
 
     auto written =
@@ -286,7 +291,7 @@ Result<void> NetComponentWriter::Write(const Target& target, bool teleported,
             state.SetPlacement(next);
             state.SetShown(shown.Value());
         });
-    if (!written && limits) {
+    if (!written && limited) {
         (void)SendOnlyFirst(target.state, !current.Follows());
     }
 

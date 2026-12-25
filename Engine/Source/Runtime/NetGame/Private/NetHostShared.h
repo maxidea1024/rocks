@@ -39,6 +39,8 @@ struct NetHostShared {
     // 설정 문맥이 없으면 CVar의 기본값과 같다.
     bool AllowsUnverifiedPlayers() const noexcept;
     bool TrustsAnyKey() const noexcept;
+    // 설정 문맥이 없으면 desc의 값이다.
+    NetReplicationSettings Replication() const noexcept;
 };
 
 } // namespace rocks::net

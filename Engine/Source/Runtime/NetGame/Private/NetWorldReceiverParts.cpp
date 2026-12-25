@@ -104,7 +104,9 @@ NetPlacementAnswer NetWorldReceiver::AskPart(NetObjectId id, usize part,
                                   .part = static_cast<uint32>(part)};
     }
 
-    return AskAbove(to.component, received.component, false);
+    NetPlacementAnswer answer = AskAbove(to.component, received.component, false);
+    answer.part = static_cast<uint32>(part);
+    return answer;
 }
 
 NetPlacementAnswer NetWorldReceiver::PartPlacementOf(NetObjectId id, ObjectHandle root,
@@ -112,7 +114,7 @@ NetPlacementAnswer NetWorldReceiver::PartPlacementOf(NetObjectId id, ObjectHandl
     auto state = world_.GetActorState(root);
     const bool starting = state && state.Value() == ActorState::Constructed;
     // 자기 Actor에 딸렸으면 Actor가 시작하기를 기다린다.
-    const NetPlacementAnswer inActor =
+    NetPlacementAnswer inActor =
         starting ? NetPlacementAnswer{.state = NetPlacementState::Missing, .blocker = id}
                  : NetPlacementAnswer{};
     ReceivedPart received;
@@ -124,6 +126,7 @@ NetPlacementAnswer NetWorldReceiver::PartPlacementOf(NetObjectId id, ObjectHandl
         }
     }
 
+    inActor.part = static_cast<uint32>(part);
     if (!IsPartPlaced(root, received)) {
         return inActor;
     }
@@ -283,6 +286,9 @@ void NetWorldReceiver::WriteShown(const ReceivedPart& received) noexcept {
 
     // 받은 component인지는 소리와 효과가 스스로 없어지는지를 정한다.
     (void)world_.SetComponentReceived(component, true);
+    // 시작하는 동안 OnAwake가 덮을 수 있다. 끝낸 뒤에 한 번 더 쓴다.
+    auto state = world_.GetComponentState(component);
+    const bool started = state && state.Value() != ComponentState::Constructed;
     bool first = false;
     NetComponentShown before;
     const NetComponentShown& now = received.shown;
@@ -291,7 +297,7 @@ void NetWorldReceiver::WriteShown(const ReceivedPart& received) noexcept {
             NetComponentApplied& applied = value.Applied();
             first = !applied.hasShown;
             before = applied.shown;
-            applied.hasShown = true;
+            applied.hasShown = started;
             applied.shown = now;
         });
     if (!noted) {

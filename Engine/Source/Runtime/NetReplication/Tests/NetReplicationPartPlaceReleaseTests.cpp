@@ -1,8 +1,10 @@
 #include "NetPlaceTestSupport.h"
 
+#include <TestSupport/NFailAllocator.h>
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
+#include <NetBase/NetMemory.h>
 
 // 붙을 곳을 기다리는 조각이 있는 채로 복제가 끝난 객체를 놓는 시험이다(Docs/Design/GameNetworking
 // 6.35절 "기다림의 진단과 놓기").
@@ -97,6 +99,130 @@ TEST(NetPartPlace_RootsAreReleasedBeforeTheirPieces) {
     }
 }
 
+// 조각은 이미 있는 객체에 붙어 기다릴 것이 없어도, 그 객체가 시작해야 시작한다. 루트의 기다림이
+// 끝이다.
+TEST(NetPartPlace_ReadyPiecesDoNotKeepTheirObject) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    AddPlaced(rig, 1);
+    TestPacket lost;
+    const uint32 parent = AddLostParent(rig, lost);
+    const uint32 child = rig.Add(parent, 4);
+    const uint32 piece = rig.AddPiece(child, {.parent = 1, .value = 5});
+    const uint32 rider = rig.Add();
+    rig.MoveTo(rider, {.parent = child, .value = 6, .piece = piece});
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Stop(rider); // 가리키는 쪽을 먼저 끝낸다
+    rig.Stop(child);
+    DestroyLostParent(rig, parent, lost);
+    CHECK((rig.Apply() == 2 && rig.Traced("") && rig.Apply(PlaceRig::LimitMs) == 0));
+    CHECK((rig.IsReleased(child) && rig.Local(child) == Final(4)));
+    CHECK((rig.IsPieceLive(piece) && rig.LocalPiece(piece) == rig.ServerPiece(piece)));
+    CHECK((rig.IsReleased(rider) && rig.Local(rider) == rig.Server(rider)));
+}
+
+// 놓을 것 둘의 사이에, 계속 복제되는 객체의 시작하지 않은 조각이 있다. 위의 것이 놓인 뒤에 조각이
+// 시작하고 아래의 것은 거기에 붙는다.
+TEST(NetPartPlace_ReleasedChainsWaitForLivePiecesBetween) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    AddPlaced(rig, 1);
+    TestPacket lost;
+    const uint32 parent = AddLostParent(rig, lost);
+    const uint32 top = rig.Add(parent, 4);
+    const uint32 piece = rig.AddPiece(1, {.parent = top, .value = 5});
+    const uint32 bottom = rig.Add();
+    rig.MoveTo(bottom, {.parent = 1, .value = 6, .piece = piece});
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Pause(1); // top을 끝내도 조각의 새 배치가 오지 않는다
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Stop(bottom);
+    rig.Stop(top);
+    DestroyLostParent(rig, parent, lost);
+    CHECK((rig.Apply() == 3 && rig.Traced("")));
+    (void)rig.Apply(PlaceRig::LimitMs);
+    CHECK((rig.IsReleased(top) && rig.Local(top) == Final(4)));
+    CHECK((rig.Apply() == 0 && rig.IsReleased(bottom)));
+    CHECK((rig.IsPieceStarted(piece) && rig.LocalPiece(piece) == rig.ServerPiece(piece)));
+    CHECK(rig.Local(bottom) == rig.Server(bottom));
+}
+
+// 놓을 것 둘과 계속 복제되는 새 객체 하나가 옛 값으로 고리를 이룬다. 서로 미루지 않고 하나씩
+// 놓는다.
+TEST(NetPartPlace_CyclesThroughLiveObjectsAreReleased) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    rig.client.host.spawnError = ErrorCode::Busy;
+    const uint32 first = rig.Add(0, 1);
+    const uint32 live = rig.Add(0, 2);
+    const uint32 second = rig.Add(first, 3);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    // 범위 밖이 된 것의 새 값은 오지 않는다. 그래서 받은 값만 고리다.
+    rig.Pause(second);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Move(second, 0, 4);
+    rig.Move(live, second, 5);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Pause(live);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Move(live, 0, 6);
+    rig.Move(first, live, 7);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Pause(first);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Stop(first);
+    rig.Stop(second);
+    rig.Settle();
+    rig.client.host.spawnError = ErrorCode::None;
+    CHECK((rig.Apply() == 3 && rig.Traced("")));
+    (void)rig.Apply(PlaceRig::LimitMs);
+    CHECK(!rig.IsLive(first)); // 끝낼 때의 자리를 받지 못했다
+    (void)rig.Apply();
+    CHECK((!rig.IsLive(second) && rig.IsLive(live) && !rig.IsFinished(live)));
+    CHECK(rig.Apply() == 1);
+}
+
+// 새 조각을 읽다 메모리가 떨어진 채 복제가 끝났다. 덜 받은 것은 다시 오지 않지만, 앞서 받은 조각은
+// 부모가 오면 제자리에서 시작한다. 자리를 받지 못한 조각은 시작하지 않는다.
+TEST(NetPartPlace_HalfReadPiecesDoNotHoldTheOthers) {
+    SystemAllocator network;
+    rocks::test::NFailAllocator failing(network);
+    ScopedNetAllocatorOverride scope(failing);
+    ReplicationTypes types;
+    uint32 failures = 0;
+    bool failed = true;
+    for (uint32 attempt = 1; failed; ++attempt) {
+        PlaceRig rig(types);
+        AddPlaced(rig, 1);
+        TestPacket lost;
+        const uint32 parent = AddLostParent(rig, lost);
+        const uint32 old = rig.AddPiece(1, {.parent = parent, .value = 3});
+        CHECK(rig.Exchange() == ErrorCode::None);
+        const uint32 half = rig.AddPiece(1, {.parent = 1, .value = 4});
+        TestPacket packet;
+        rig.Write(packet);
+        failing.FailOnAttempt(attempt);
+        const ErrorCode error = ReadPacket(rig.client, packet.Body());
+        failed = failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        failures += error == ErrorCode::OutOfMemory ? 1 : 0;
+        rig.Lose(lost);
+        Resolve(rig.server, rig.connection, packet, error == ErrorCode::None);
+        rig.Pause(1);
+        rig.Settle();
+        rig.Stop(1);
+        rig.Settle();
+        (void)rig.Apply();
+        CHECK((rig.IsPlaced(parent) && rig.IsPieceStarted(old)));
+        CHECK(rig.LocalPiece(old) == rig.ServerPiece(old));
+        (void)rig.Apply(PlaceRig::LimitMs);
+        CHECK((rig.Apply() == 0 && rig.IsReleased(1)));
+        CHECK((!rig.IsPieceStarted(half) || rig.LocalPiece(half) == rig.ServerPiece(half)));
+    }
+
+    CHECK(failures > 0);
+}
+
 // 곧 올 부모면 아무리 오래여도 기다린다. 값을 잃지 않는다.
 TEST(NetPartPlace_BusyParentsAreWaitedFor) {
     ReplicationTypes types;
@@ -150,8 +276,7 @@ TEST(NetPartPlace_OneBusyPieceKeepsTheObject) {
     CHECK(rig.Apply(PlaceRig::LimitMs) == 0);
     CHECK((rig.IsReleased(1) && rig.IsReleased(rider) && !rig.IsPieceLive(stuck)));
     CHECK((rig.LocalPiece(piece) == rig.ServerPiece(piece)));
-    CHECK((rig.Local(rider) == PlaceSpot{.parent = 1, .value = 6, .piece = piece} ||
-           rig.Local(rider) == Final(6)));
+    CHECK((rig.Local(rider) == PlaceSpot{.parent = 1, .value = 6, .piece = piece}));
 }
 
 // 없앨 조각에 붙으려던 객체도 함께 놓는다.

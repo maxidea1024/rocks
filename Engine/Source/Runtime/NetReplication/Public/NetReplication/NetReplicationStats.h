@@ -24,6 +24,7 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatReplSlotsAwaitingReuse;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplTokens;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplTokenBytes;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplTokensFull;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplResyncRequests;
 
 // 받는 쪽이다.
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplCreated;

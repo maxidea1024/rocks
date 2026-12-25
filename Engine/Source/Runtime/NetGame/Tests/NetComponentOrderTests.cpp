@@ -547,6 +547,47 @@ TEST(NetComponentOrder_StoppingKeepsTheLastPlaces) {
     }
 }
 
+// 배치를 끄고 같은 tick에 놓는 동안 어느 할당이 실패해도, 남은 Actor의 component는 마지막 자리와
+// 보임을 가진다.
+TEST(NetComponentOrder_StoppingSurvivesFailedAllocations) {
+    uint32 failures = 0;
+    bool failed = true;
+    for (uint64 attempt = 1; failed; ++attempt) {
+        REQUIRE(attempt < 1'000);
+        PlacementLink link;
+        World& server = link.Server();
+        World& client = link.Client();
+        const ObjectHandle actor = link.Add();
+        const ObjectHandle part = AddMount(server, actor, RootOf(server, actor));
+        link.Settle();
+        const ObjectHandle remote = link.Remote(actor);
+        const ObjectHandle mine = link.RemoteOf(part);
+        MoveComponent(server, part, Vec3d(8.0, 0.0, 0.0));
+        CHECK(server.With<SceneComponent>(part, [](SceneComponent& scene) noexcept {
+            scene.SetVisibility(false);
+            return scene.SetReplicateTransform(false);
+        }));
+        link.server.failing.FailOnAttempt(attempt);
+        (void)link.server.Stop(actor, true);
+        failed = link.server.failing.Attempts() >= attempt;
+        failures += failed ? 1 : 0;
+        link.server.failing.DisableFailure();
+        link.Settle();
+        // 메모리가 없어 남기지 못한 Actor는 없앤다.
+        if (!link.client.IsLive(remote)) {
+            continue;
+        }
+
+        CHECK(IsNear(RelativeOf(client, mine).translation, Vec3d(8.0, 0.0, 0.0), LocalTolerance));
+        auto seen = client.With<SceneComponent>(mine, [](SceneComponent& scene) noexcept {
+            return !scene.IsMovedByServer() && !scene.GetVisibleFlag();
+        });
+        CHECK((seen && seen.Value()));
+    }
+
+    CHECK(failures > 0);
+}
+
 // component를 더하고, 옮기고, 붙이고, 끄고, 빼는 어느 할당이 실패해도 다음 단계에 맞는다. 상태
 // 객체만 늦어도 component는 기본 자리에 나타나지 않는다.
 TEST(NetComponentOrder_RecoversFromEveryFailedAllocation) {

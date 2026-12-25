@@ -113,6 +113,8 @@ private:
 
     // 상태를 읽은 결과를 세션에 돌려줄 답으로 바꾼다. 틀린 내용이면 접속을 닫게 적어 둔다.
     NetFrameOutcome Judge(const Result<void>& read) noexcept;
+    // 상태의 합이 서버와 달랐던 객체의 전체 상태를 청한다(6.39절).
+    void RequestMismatched() noexcept;
     NetStatBlock* Stats() noexcept;
 
     void UpdateResolving() noexcept;

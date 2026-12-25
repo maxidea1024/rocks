@@ -309,8 +309,9 @@ bool PlaceRig::IsAbove(PlaceNode node, PlaceNode at) const noexcept {
 
 NetPlacementAnswer PlaceRig::Ask(PlaceNode node, const Received& received, usize part) noexcept {
     const uint32 parent = received.spot.parent;
+    const NetPlacementAnswer free{.part = static_cast<uint32>(part)};
     if (!received.attached) {
-        return NetPlacementAnswer{};
+        return free;
     }
 
     NetPlacementAnswer missing{.state = NetPlacementState::Missing,
@@ -332,7 +333,7 @@ NetPlacementAnswer PlaceRig::Ask(PlaceNode node, const Received& received, usize
         NetObjectId blocker;
         for (PlaceNode at = target; !(at == node); at = Above(at)) {
             if (IsReleased(at.label)) {
-                return NetPlacementAnswer{}; // 값이 다시 오지 않는다. 옮기며 뗀다
+                return free; // 값이 다시 오지 않는다. 옮기며 뗀다
             }
 
             const PlaceSpot wanted = ReceivedOf(at).spot;
@@ -345,17 +346,23 @@ NetPlacementAnswer PlaceRig::Ask(PlaceNode node, const Received& received, usize
         return NetPlacementAnswer{.state = NetPlacementState::Cycle, .blocker = blocker};
     }
 
-    NetObjectId first;
+    NetPlacementAnswer answer = free;
     for (PlaceNode at = target; at.label != 0; at = Above(at)) {
         const NetObjectId id = IdOf(at.label);
         if (node.piece == 0 && at.piece == 0 && client.replication.IsPlacePending(id)) {
             return NetPlacementAnswer{.state = NetPlacementState::Behind, .blocker = id};
         }
 
-        first = first.IsNull() && client.replication.WantsPartPlaces(id) ? id : first;
+        if (answer.placeFirst.IsNull() && client.replication.WantsPartPlaces(id)) {
+            answer.placeFirst = id;
+        }
+
+        const usize place = at.piece != 0 ? PlacePartOf(at.piece) : 0;
+        answer.partsAbove =
+            answer.partsAbove || (place != 0 && client.replication.IsPartPlacePending(id, place));
     }
 
-    return NetPlacementAnswer{.placeFirst = first};
+    return answer;
 }
 
 NetPlacementAnswer PlaceRig::PlacementOf(NetObjectId id) noexcept {

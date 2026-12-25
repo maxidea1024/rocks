@@ -305,6 +305,11 @@ public:
     ROCKS_NETREPLICATION_API Result<void> BeginPass(uint32 serverTick,
                                                     const NetValueContext& context) noexcept;
 
+    // 표시 없이 바뀐 필드를 찾는다(net.debug.verify_dirty). NetStateCapture::VerifyDirty와 같고 이
+    // 복제의 참조 변환을 쓴다. BeginPass가 성공한 뒤에 부른다. 아무것도 바꾸지 않는다.
+    ROCKS_NETREPLICATION_API Result<uint32> VerifyDirty(uint32 portion,
+                                                        const NetValueContext& context) noexcept;
+
     // 이 연결에 보낼 레코드를 State frame 하나에 담는다. 자리가 모자라 남은 것이 있으면 참이다(다음
     // 패킷으로 다시 부른다). 장부가 차서 멈췄으면 다음 패킷도 마찬가지이므로 거짓이다. 보낼 것이
     // 없으면 frame을 만들지 않는다.

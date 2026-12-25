@@ -47,6 +47,15 @@ public:
     // NetClientReplication::ApplyPending의 것이다. 세션이 끝난 뒤에도 같은 시계여야 한다.
     void Settle(NetStatBlock* stats, uint64 nowNs) noexcept;
 
+    // NetClientReplication의 같은 이름 함수다.
+    NetObjectId TakeMismatch() noexcept {
+        return replication_->TakeMismatch();
+    }
+
+    void ReturnMismatch(NetObjectId id) noexcept {
+        replication_->ReturnMismatch(id);
+    }
+
     const NetClientReplication& Replication() const noexcept {
         return *replication_;
     }

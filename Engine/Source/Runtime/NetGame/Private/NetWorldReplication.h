@@ -61,6 +61,9 @@ public:
     // 움직인 Actor의 배치를 쓰고 바뀐 상태를 읽는다. 소유와 조종을 적은 뒤에 부른다. 실패해도 담긴
     // 것은 보낼 수 있다.
     void Capture(uint32 serverTick) noexcept;
+    // 등록한 객체의 1/portion에서 표시 없이 바뀐 필드를 찾아 알린다(net.debug.verify_dirty). 0이면
+    // 하지 않는다. Capture 뒤에 부른다.
+    void VerifyDirty(uint32 portion) noexcept;
 
     void SendLargeRecords(uint32 connection, NetMessageSender& sender) noexcept;
     bool WriteState(uint32 connection, NetPacketWriter& packet) noexcept;
@@ -142,6 +145,7 @@ private:
     bool sweep_ = true;
     bool observing_ = false;
     bool captureFailed_ = false;
+    bool verifyFailed_ = false;
     bool toldPlaced_ = false;
     bool toldCustom_ = false;
 };

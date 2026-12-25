@@ -149,6 +149,7 @@ Result<usize> TryWriteJoinRejected(const NetJoinRejected& message, Span<uint8> b
 
 Result<usize> TryWriteJoinAccepted(const NetJoinAccepted& message, Span<uint8> buffer) noexcept {
     if (message.playerId == 0 || message.tickRate == 0 || message.sendInterval == 0 ||
+        (message.stateChecks & ~NetStateCheckMask) != 0 ||
         message.resumeToken.Size() != NetResumeTokenBytes ||
         !IsNetSessionText(message.worldName, NetMaxWorldNameBytes) ||
         !IsNetSessionText(message.worldOptions, NetMaxWorldOptionsBytes)) {
@@ -161,6 +162,7 @@ Result<usize> TryWriteJoinAccepted(const NetJoinAccepted& message, Span<uint8> b
     writer.WriteBits(message.tickRate, SessionLengthBits);
     writer.WriteBits(message.serverTick, SessionNumberBits);
     writer.WriteBits(message.sendInterval, SessionByteBits);
+    writer.WriteBits(message.stateChecks, SessionByteBits);
     writer.WriteBits(message.rate, SessionNumberBits);
     writer.WriteBits(message.worldNumber, SessionNumberBits);
     WriteSessionText(writer, message.worldName);
@@ -227,6 +229,7 @@ bool ReadJoinAccepted(Span<const uint8> message, NetJoinAccepted& target) noexce
     target.tickRate = static_cast<uint16>(reader.ReadBits(SessionLengthBits));
     target.serverTick = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
     target.sendInterval = static_cast<uint8>(reader.ReadBits(SessionByteBits));
+    target.stateChecks = static_cast<uint8>(reader.ReadBits(SessionByteBits));
     target.rate = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
     target.worldNumber = static_cast<uint32>(reader.ReadBits(SessionNumberBits));
     target.worldName = ReadSessionText(reader, NetMaxWorldNameBytes);
@@ -235,7 +238,8 @@ bool ReadJoinAccepted(Span<const uint8> message, NetJoinAccepted& target) noexce
     const uint64 resumed = reader.ReadBits(SessionByteBits);
     target.resumed = resumed == 1;
     return IsSessionReadComplete(reader) && target.playerId != 0 && target.tickRate != 0 &&
-           target.sendInterval != 0 && resumed <= 1;
+           target.sendInterval != 0 && (target.stateChecks & ~NetStateCheckMask) == 0 &&
+           resumed <= 1;
 }
 
 bool ReadWorldMessage(NetSessionMessageKind kind, Span<const uint8> message,

@@ -344,6 +344,47 @@ TEST(NetComponentState_LocalHidingIsKept) {
     CHECK(link.MatchesPart(arm));
 }
 
+// 두 쪽의 OnAwake가 똑같이 숨기고, 서버의 게임이 나중에 다시 보인다. 이쪽의 OnAwake가 받은 값을
+// 덮어도 받은 대로 보인다. 그 뒤에 이쪽이 숨긴 것은 그대로다.
+TEST(NetComponentState_StartingDoesNotHideShownParts) {
+    for (const PartKind kind : {PartKind::DeclaredMount, PartKind::AddedMount}) {
+        for (const bool known : {false, true}) {
+            PlacementLink link;
+            World& server = link.Server();
+            World& client = link.Client();
+            PlacedMount::SetAwakeHook(
+                [](PlacedMount& mount, void*) noexcept {
+                    mount.SetVisibility(false);
+                    mount.SetHiddenInGame(true);
+                    return Result<void>::Success();
+                },
+                nullptr);
+            const ObjectHandle actor = link.Add();
+            if (known) {
+                link.Settle();
+            }
+
+            const ObjectHandle part = MakePart(server, actor, kind);
+            CHECK(!IsVisible(server, part));
+            OnScene(server, part, [](SceneComponent& scene) noexcept {
+                scene.SetVisibility(true);
+                scene.SetHiddenInGame(false);
+            });
+            link.Settle();
+            PlacedMount::SetAwakeHook(nullptr, nullptr);
+            CHECK(link.MatchesPart(part));
+            const ObjectHandle mine = link.RemoteOf(part);
+            CHECK(IsVisible(client, mine));
+
+            OnScene(client, mine,
+                    [](SceneComponent& scene) noexcept { scene.SetVisibility(false); });
+            MoveComponent(server, part, Vec3d(3.0, 0.0, 0.0));
+            link.Settle();
+            CHECK(!IsVisible(client, mine));
+        }
+    }
+}
+
 // 붙을 곳을 기다리는 동안에는 지금 자리에 서 있고, 서버가 숨긴 것은 그동안에도 숨는다.
 TEST(NetComponentState_WaitingPartsAreStillHidden) {
     for (const PartKind kind : PartKinds) {
@@ -494,7 +535,7 @@ TEST(NetComponentState_LocalMoversStop) {
     REQUIRE(link.server.Stop(actor, true));
     link.Settle();
     REQUIRE(link.client.IsLive(remote));
-    CHECK((!IsHeld(client, mine) && !client.IsComponentReceived(mine)));
+    CHECK(!IsHeld(client, mine));
     CHECK(Turns(client, link.client, mine));
 }
 

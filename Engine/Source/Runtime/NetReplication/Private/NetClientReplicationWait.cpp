@@ -13,21 +13,34 @@ NetPlacementAnswer NetClientReplication::AskNode(NetObjectId object, uint32 part
         return AskPlacement(object.Index(), slot);
     }
 
-    NetPlacementAnswer answer = host_->PartPlacementOf(object, store_.Object(slot.parts[0].ref),
-                                                       store_.Object(slot.parts[part].ref));
-    FindMissing(object.Index(), slot, answer.part, answer);
+    return AskPart(object.Index(), slot, part);
+}
+
+NetPlacementAnswer NetClientReplication::AskPart(uint32 index, const Slot& slot,
+                                                 usize number) noexcept {
+    NetPlacementAnswer answer = host_->PartPlacementOf(NetObjectId(index, slot.generation),
+                                                       store_.Object(slot.parts[0].ref),
+                                                       store_.Object(slot.parts[number].ref));
+    if (answer.state == NetPlacementState::Ready && answer.part == 0 && LacksPartPlace(slot)) {
+        // 자리를 담은 것이 끝내 오지 않는다. 클래스의 기본 자리에 보이지 않는다.
+        answer.state = NetPlacementState::Missing;
+    }
+
+    FindMissing(index, slot, answer.part, answer);
     return answer;
 }
 
 // 새 객체 Y의 새 부분 q에 붙으려면 Y의 루트가 자리를 잡아 Y가 끝나야 하고, q도 자리를 잡아야 한다.
 // 그래서 기다리는 것이 둘일 수 있다. self는 끝난 것으로 치고 모두 풀리는지 본다.
-bool NetClientReplication::StartUnblocks(uint32 index) noexcept {
+NetClientReplication::StartHelp NetClientReplication::StartUnblocks(uint32 index) noexcept {
     const NetObjectId self(index, FindSlot(index)->generation);
     waitSerial_ += 2;
     const uint64 open = waitSerial_;
     const uint64 closed = waitSerial_ + 1;
     waitStack_.Clear();
+    waitVisited_.Clear();
     bool meetsSelf = false;
+    bool alone = true;
     const auto addWaits = [&](const NetPlacementAnswer& answer) noexcept {
         if (answer.state == NetPlacementState::Ready) {
             return true;
@@ -51,15 +64,20 @@ bool NetClientReplication::StartUnblocks(uint32 index) noexcept {
             return isSelf || !slot->finished;
         }
 
-        // 기본 부분은 루트와 함께 끝난다.
+        // 기본 부분은 루트와 함께 끝난다. 이번에 끝내거나 옮길 수 없는 것이면 시작해도 풀리지
+        // 않는다.
         const Part& waited = slot->parts[part];
-        return waited.made && !waited.finished && (part < slot->baseParts || waited.starting) &&
+        const bool written =
+            IsPartPlace(*slot, part) ? !store_.IsDirty(waited.ref) : ArePartPlacesWritten(*slot);
+        const bool stuck = slot->finished && slot->partsFailed && HasPendingParts(*slot);
+        return waited.made && !waited.finished && !stuck &&
+               (part < slot->baseParts || (waited.starting && written)) &&
                static_cast<bool>(
                    waitStack_.TryPushBack(WaitNode{.object = answer.blocker, .part = part}));
     };
 
     if (!addWaits(AskNode(self, 0))) {
-        return false;
+        return StartHelp::None;
     }
 
     while (!waitStack_.IsEmpty()) {
@@ -72,29 +90,48 @@ bool NetClientReplication::StartUnblocks(uint32 index) noexcept {
         }
 
         if (mark == open) {
-            return false; // 자기를 지나지 않는 고리다. 이것을 시작해도 풀리지 않는다
+            // 자기를 지나지 않는 고리다. 그 고리에서도 하나를 먼저 시작해야 풀린다.
+            alone = false;
+            (void)waitStack_.TryRemoveAt(waitStack_.Size() - 1);
+            continue;
         }
 
         mark = open;
         node.flag = true;
-        if (!addWaits(AskNode(node.object, node.part))) {
-            return false;
+        if (!waitVisited_.TryPushBack(node) || !addWaits(AskNode(node.object, node.part))) {
+            return StartHelp::None;
         }
     }
 
-    if (!meetsSelf) {
-        return false;
+    if (!meetsSelf || !waitVisited_.TryPushBack(WaitNode{.object = self})) {
+        return StartHelp::None;
     }
 
-    // 붙는 곳만 따라가 자기 루트로 돌아오면 정말 고리다. 시작해도 제자리에 갈 수 없다.
-    for (NetPlacementAnswer answer = AskNode(self, 0); answer.state == NetPlacementState::Missing;
-         answer = AskNode(answer.blocker, answer.blockerPart)) {
-        if (answer.blocker == self && answer.blockerPart == 0) {
-            return false;
+    // 붙는 곳만 따라가 돌아오면 정말 고리다. 모두 시작해도 제자리에 갈 수 없다. 붙는 곳은
+    // 하나씩이고 위에서 모두 지났다.
+    for (const WaitNode& from : waitVisited_) {
+        const uint64 walk = ++waitSerial_;
+        for (WaitNode at = from;;) {
+            uint64& mark = FindSlot(at.object)->parts[at.part].waitMark;
+            if (mark == walk) {
+                return StartHelp::None;
+            }
+
+            if (mark > closed) {
+                break; // 앞에서 끝까지 갔다
+            }
+
+            mark = walk;
+            const NetPlacementAnswer answer = AskNode(at.object, at.part);
+            if (answer.state != NetPlacementState::Missing) {
+                break;
+            }
+
+            at = WaitNode{.object = answer.blocker, .part = answer.blockerPart};
         }
     }
 
-    return true;
+    return alone ? StartHelp::Alone : StartHelp::WithOthers;
 }
 
 NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
@@ -129,8 +166,9 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
 
         for (usize number = slot.baseParts; parts && number < slot.parts.Size(); ++number) {
             const Part& part = slot.parts[number];
-            if (part.placePending || (part.made && !part.finished)) {
-                visit(object, number, late);
+            const bool unfinished = part.made && !part.finished;
+            if (part.placePending || unfinished) {
+                visit(object, number, late || (unfinished && !slot.detaching));
                 any = true;
             }
         }
@@ -153,6 +191,7 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
         if (object != start) {
             const bool forced = slot->forced && IsUnsettled(*slot);
             trace.meetsForced = trace.meetsForced || forced;
+            trace.meetsUnforced = trace.meetsUnforced || (slot->detaching && !slot->forced);
             // 끝나지 않은 것은 forced인 것이 놓인 다음 묶음에야 거기에 붙는다.
             trace.waitsForNext =
                 trace.waitsForNext || (slot->detaching && !slot->forced) || (forced && late);
@@ -199,7 +238,12 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
         bool late = node.flag;
         const NetPlacementAnswer answer = AskNode(node.object, node.part);
         if (answer.state == NetPlacementState::Ready) {
-            busy = node.object; // 옮기거나 끝낼 메모리가 없었다
+            if (node.part != 0 && !slot.finished) {
+                visit(node.object, 0, late); // 부분은 루트가 끝나야 끝난다
+            } else {
+                busy = node.object; // 옮기거나 끝낼 메모리가 없었다
+            }
+
             continue;
         }
 
@@ -234,7 +278,7 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
             const uint32 part = answer.blockerPart;
             if (part != 0 && part < blocker->parts.Size() && blocker->parts[part].made &&
                 !blocker->parts[part].finished) {
-                visit(answer.blocker, part, late);
+                visit(answer.blocker, part, late || !blocker->detaching);
             } else if (blocker->finished) {
                 // 그 부분이 아직 오지 않았거나, 붙을 루트가 없다.
                 (isWriting(*blocker) ? busy : never) = answer.blocker;
@@ -248,6 +292,7 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
     if (!fits) {
         trace.behind = true;
         trace.meetsForced = true;
+        trace.meetsUnforced = true;
         trace.waitsForNext = true;
         trace.last = start;
         return trace;

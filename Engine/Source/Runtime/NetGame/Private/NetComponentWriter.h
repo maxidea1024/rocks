@@ -101,8 +101,10 @@ private:
         ObjectHandle state{};
     };
 
-    // settled가 거짓이면 아직 더하는 중이다. 가리킬 수 없는 것을 알리지 않는다.
-    Result<void> Write(const Target& target, bool teleported, bool settled) noexcept;
+    // settled가 거짓이면 아직 더하는 중이다. 가리킬 수 없는 것을 알리지 않는다. last면 끝내기 바로
+    // 앞이라 다시 할 때가 없다. 할 수 있는 것은 모두 쓴다.
+    Result<void> Write(const Target& target, bool teleported, bool settled,
+                       bool last = false) noexcept;
     // next의 모드와 자리를 채우고 component가 바뀐 것을 어디까지 적을지 정한다.
     Result<void> ReadPlace(const Target& target, bool follows, bool settled,
                            NetPlacement& next) noexcept;

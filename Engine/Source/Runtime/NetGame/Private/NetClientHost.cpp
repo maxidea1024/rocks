@@ -418,6 +418,27 @@ void NetClientHost::SettleReceiver() noexcept {
     } else if (receiver_->Replication().HasTypeMismatch()) {
         CloseSession(NetCloseReason::ContentMismatch,
                      "The content of this game differs from the server");
+    } else {
+        RequestMismatched();
+    }
+}
+
+void NetClientHost::RequestMismatched() noexcept {
+    NetConnection* connection = session_->Connection();
+    // 꺼낸 객체는 전체 상태가 올 때까지 다시 알려지지 않으므로, 보낼 자리를 먼저 본다.
+    while (connection != nullptr && connection->MessageRoom().now >= NetStateRequestBytes) {
+        const NetObjectId object = receiver_->TakeMismatch();
+        if (object.IsNull()) {
+            return;
+        }
+
+        uint8 message[NetStateRequestBytes];
+        const auto epoch = static_cast<uint8>(session_->Accepted()->worldNumber);
+        WriteStateRequest({.worldEpoch = epoch, .object = object}, Span<uint8>(message));
+        if (!connection->TrySendMessage(Span<const uint8>(message))) {
+            receiver_->ReturnMismatch(object); // 메모리가 없다. 다음 수신 단계에 다시 한다
+            return;
+        }
     }
 }
 
@@ -514,6 +535,17 @@ Result<UniquePtr<NetWorldReceiver>> NetClientHost::AttachWorld(World& world) noe
     }
 
     NetClientReplicationDesc desc;
+    desc.maxNewNames = shared_.Replication().maxNewNames;
+    // 이쪽의 설정이 아니라 서버가 싣는 대로 읽는다.
+    desc.recordGuards = (accepted.stateChecks & NetCheckRecordGuards) != 0;
+    desc.checksum = (accepted.stateChecks & NetCheckStateSums) != 0;
+    if (accepted.stateChecks != 0) {
+        Log::Info(LogNetGame,
+                  "The server sends replication checks, which make every record larger: guards "
+                  "{Guards}, sums {Sums}",
+                  desc.recordGuards, desc.checksum);
+    }
+
     // 하위 4 bit만 온다.
     desc.worldEpoch = static_cast<uint8>(accepted.worldNumber);
     if (auto opened = receiver.Value()->TryOpen(desc); !opened) {

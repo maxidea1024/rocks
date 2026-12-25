@@ -166,6 +166,31 @@ TEST(NetPartPlace_ObjectsJoinMovedPieces) {
     CHECK((rig.Count("move:1") == 1 && rig.Count("place:4") == 1 && rig.Apply() == 0));
 }
 
+// 대기열에서 붙을 새 객체나 조각이 앞이어도, 조각이 옮겨 갈 새 객체가 먼저 시작하고 조각이 옮겨진
+// 뒤에 시작한다.
+TEST(NetPartPlace_RidersWaitForPiecesThatCanMove) {
+    ReplicationTypes types;
+    for (const bool pieceRides : {false, true}) {
+        PlaceRig rig(types);
+        AddPlaced(rig, 2);
+        const uint32 piece = AddPlacedPiece(rig, 1, {.parent = 2, .value = 5});
+        const uint32 rider = pieceRides ? 0 : rig.Add();
+        const uint32 late =
+            pieceRides ? rig.AddPiece(2, {.parent = 1, .value = 7, .piece = piece}) : 0;
+        const uint32 next = rig.Add(0, 1);
+        rig.MovePiece(piece, {.parent = next, .value = 6});
+        if (!pieceRides) {
+            rig.MoveTo(rider, {.parent = 1, .value = 7, .piece = piece});
+        }
+
+        CHECK(rig.Exchange() == ErrorCode::None);
+        CHECK(rig.Traced(pieceRides ? "move:2 finish:3 place:3 move:1 start:2 move:2 "
+                                    : "finish:4 place:4 move:1 finish:3 place:3 "));
+        CHECK((rig.IsPiecePlaced(piece) && rig.IsPlaced(next) && rig.Apply() == 0));
+        CHECK((pieceRides ? rig.IsPiecePlaced(late) : rig.IsPlaced(rider)));
+    }
+}
+
 // 옮기지 못한 조각을 끝없이 먼저 옮겨 보지 않는다. 거기에 붙는 것은 기다리지 않는다.
 TEST(NetPartPlace_BlockedPiecesDoNotBlockTheirRiders) {
     ReplicationTypes types;
@@ -222,6 +247,30 @@ TEST(NetPartPlace_LocalAttachmentsYieldToReceivedOnes) {
         CHECK(rig.Traced("place:2 move:2 drop:1 "));
         CHECK((rig.IsPiecePlaced(piece) && rig.IsPlaced(2) && rig.Apply() == 1));
     }
+}
+
+// 한 객체의 두 조각이 저마다 고리에 막혔다. 하나는 잃은 레코드를 기다려야 하고, 다른 하나는 지금 풀
+// 수 있다. 앞의 것이 뒤의 것을 가리지 않는다.
+TEST(NetPartPlace_EveryCycleOfAnObjectIsOpened) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    AddPlaced(rig, 3);
+    const uint32 first = AddPlacedPiece(rig, 1, {.parent = 1, .value = 1});
+    const uint32 second = AddPlacedPiece(rig, 1, {.parent = 1, .value = 2});
+    rig.MoveTo(2, {.parent = 1, .value = 3, .piece = first});
+    CHECK((rig.Exchange() == ErrorCode::None && rig.IsPlaced(2)));
+    REQUIRE(rig.AttachLocallyTo(3, {.parent = 1, .piece = second}));
+    rig.Move(2, 0, 4);
+    TestPacket lost;
+    rig.Write(lost);
+    rig.MovePiece(first, {.parent = 2, .value = 5});
+    rig.MovePiece(second, {.parent = 3, .value = 6});
+    CHECK(rig.Exchange() == ErrorCode::None);
+    CHECK((rig.IsPlaced(3) && rig.IsPiecePlaced(second) && !rig.IsPiecePlaced(first)));
+    CHECK(rig.Apply() == 1);
+    rig.Lose(lost);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    CHECK((rig.Apply() == 0 && rig.IsPlaced(2) && rig.IsPiecePlaced(first)));
 }
 
 // 되돌릴 조각이 있는 객체의 다른 조각이 오지 않을 것을 기다리고 있어도 되돌린다.
@@ -379,6 +428,33 @@ TEST(NetPartPlace_CyclesThroughTwoOwnersOpen) {
     CHECK((rig.IsPlaced(first) && rig.IsPlaced(second)));
     CHECK((rig.IsPiecePlaced(near) && rig.IsPiecePlaced(far)));
     CHECK((logs.warnings == 1 && logs.errors == 0));
+}
+
+// 고리 둘이 얽혀 하나만 먼저 시작해서는 풀리지 않는다. 이어서 다른 것도 먼저 시작한다.
+TEST(NetPartPlace_TangledCyclesOpenOneByOne) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    AddPlaced(rig, 3);
+    const uint32 first = rig.Add();
+    const uint32 second = rig.Add();
+    const uint32 firstFree = rig.AddPiece(first, {.parent = 1, .value = 1});
+    const uint32 secondFree = rig.AddPiece(second, {.parent = 1, .value = 2});
+    const uint32 firstPiece =
+        rig.AddPiece(first, {.parent = second, .value = 3, .piece = secondFree});
+    const uint32 secondPiece =
+        rig.AddPiece(second, {.parent = first, .value = 4, .piece = firstFree});
+    const uint32 left = rig.AddPiece(2, {.parent = first, .value = 5, .piece = firstPiece});
+    const uint32 right = rig.AddPiece(3, {.parent = second, .value = 6, .piece = secondPiece});
+    rig.MoveTo(first, {.parent = 2, .value = 7, .piece = left});
+    rig.MoveTo(second, {.parent = 3, .value = 8, .piece = right});
+    LogCounter logs(types.allocator);
+    CHECK((rig.Exchange() == ErrorCode::None && rig.Apply() == 0));
+    CHECK((rig.IsPlaced(first) && rig.IsPlaced(second)));
+    for (const uint32 piece : {firstFree, secondFree, firstPiece, secondPiece, left, right}) {
+        CHECK(rig.IsPiecePlaced(piece));
+    }
+
+    CHECK((logs.warnings == 2 && logs.errors == 0));
 }
 
 // 고리처럼 보여도 끝이 오지 않은 객체면 아무것도 먼저 시작하지 않는다.

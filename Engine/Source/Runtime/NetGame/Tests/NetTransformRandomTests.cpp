@@ -421,6 +421,11 @@ TEST(NetTransform_RandomChangesSettle) {
         }
 
         for (const Piece& piece : scene.pieces) {
+            if (!piece.added) {
+                // 표지를 끈 선언 component는 자리가 다르다. 거기에 붙은 것의 월드 자리도 다르다.
+                FlagComponent(link.Server(), piece.component);
+            }
+
             REQUIRE(link.Server().With<SceneComponent>(
                 piece.component, [](SceneComponent& component) noexcept {
                     return component.SetReplicateTransform(true);

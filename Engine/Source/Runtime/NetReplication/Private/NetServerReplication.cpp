@@ -1106,6 +1106,12 @@ void NetServerReplication::Resend(uint32 connection, NetObjectId id) noexcept {
     }
 }
 
+Result<uint32> NetServerReplication::VerifyDirty(uint32 portion,
+                                                 const NetValueContext& context) noexcept {
+    RequireNotSending();
+    return capture_.VerifyDirty(portion, WithReferences(context));
+}
+
 void NetServerReplication::Touch(uint32 index) noexcept {
     Slot& slot = slots_[index];
     if (!slot.touched) {

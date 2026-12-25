@@ -24,4 +24,8 @@ bool NetHostShared::TrustsAnyKey() const noexcept {
     return settings != nullptr ? NetTrustAnyKeySetting() : ROCKS_BUILD_RELEASE == 0;
 }
 
+NetReplicationSettings NetHostShared::Replication() const noexcept {
+    return settings != nullptr ? NetReplicationSetting() : desc.replication;
+}
+
 } // namespace rocks::net

@@ -86,6 +86,8 @@ private:
     void OnPlayerReady(NetSessionPlayer& player) noexcept override;
     void OnPlayerLeft(NetSessionPlayer& player) noexcept override;
     bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept override;
+    NetFrameOutcome OnMessage(NetSessionPlayer& player,
+                              Span<const uint8> message) noexcept override;
     void OnMessageDelivered(NetSessionPlayer& player, uint32 sequence) noexcept override;
     void OnPacketFate(NetSessionPlayer& player, const NetPacketFate& fate) noexcept override;
 
@@ -117,6 +119,9 @@ private:
     NetTick tick_{1};
     // 통계에 이미 더한 값이다.
     NetTickStats recordedTicks_;
+    // 듣기 시작할 때 정하고 접속하는 쪽에 알린 것이다.
+    uint32 checksumInterval_ = 0;
+    bool recordGuards_ = false;
     bool listening_ = false;
 };
 

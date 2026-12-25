@@ -28,6 +28,15 @@ bool NetClientReplication::IsPartPlace(const Slot& slot, usize number) const noe
            store_.Type(slot.parts[number].ref)->Type().Id() == partPlacementType_;
 }
 
+bool NetClientReplication::IsPartPlacePending(NetObjectId id, usize part) const noexcept {
+    const Slot* slot = FindSlot(id.Index());
+    if (slot == nullptr || slot->generation != id.Generation() || part >= slot->parts.Size()) {
+        return false;
+    }
+
+    return part != 0 ? slot->parts[part].placePending : HasPendingParts(*slot);
+}
+
 bool NetClientReplication::HasPendingParts(const Slot& slot) const noexcept {
     for (usize number = slot.baseParts; number < slot.parts.Size(); ++number) {
         if (slot.parts[number].placePending) {
@@ -41,13 +50,25 @@ bool NetClientReplication::HasPendingParts(const Slot& slot) const noexcept {
 bool NetClientReplication::ArePartPlacesWritten(const Slot& slot) const noexcept {
     for (usize number = slot.baseParts; number < slot.parts.Size(); ++number) {
         const Part& part = slot.parts[number];
-        if (IsPartPlace(slot, number) && !part.discarded &&
-            (!part.made || store_.IsDirty(part.ref))) {
+        // 떼어 낼 객체의 덜 받은 것은 다시 오지 않는다(LacksPartPlace).
+        const bool awaited = !part.discarded && (part.received || !slot.detaching);
+        if (awaited && IsPartPlace(slot, number) && (!part.made || store_.IsDirty(part.ref))) {
             return false;
         }
     }
 
     return true;
+}
+
+bool NetClientReplication::LacksPartPlace(const Slot& slot) const noexcept {
+    for (usize number = slot.baseParts; slot.detaching && number < slot.parts.Size(); ++number) {
+        const Part& part = slot.parts[number];
+        if (IsPartPlace(slot, number) && !part.received && !part.discarded) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool NetClientReplication::HasWaitingParts(const Slot& slot) const noexcept {
@@ -204,6 +225,20 @@ NetPlacementState NetClientReplication::AskBeforeMoving(Reach reach, uint32 inde
     return NetPlacementState::Ready; // 게임 코드가 없앴다. 기다릴 것이 없다
 }
 
+bool NetClientReplication::WaitsForPartsAbove(const NetPlacementAnswer& answer) noexcept {
+    if (!answer.partsAbove) {
+        return false;
+    }
+
+    if (passPartsAbove_) {
+        passPartsAbove_ = false; // 하나만 보낸다. 그것이 막힌 부분을 풀 수도 있다
+        return false;
+    }
+
+    partsAboveLeft_ = true;
+    return true;
+}
+
 bool NetClientReplication::IsPartReady(Reach reach, uint32 index, Slot& slot,
                                        usize number) noexcept {
     if (partPlacementType_ == TypeId{} || IsPartPlace(slot, number)) {
@@ -227,16 +262,16 @@ bool NetClientReplication::IsPartReady(Reach reach, uint32 index, Slot& slot,
             return false;
         }
 
-        NetPlacementAnswer answer = host_->PartPlacementOf(id, store_.Object(slot.parts[0].ref),
-                                                           store_.Object(slot.parts[number].ref));
+        const NetPlacementAnswer answer = AskPart(index, slot, number);
         if (answer.state != NetPlacementState::Ready) {
-            FindMissing(index, slot, answer.part, answer);
             slot.startsAnswer = answer;
             return false;
         }
 
         if (!TryPlaceFirst(reach, answer.placeFirst) && !WantsPartPlaces(id)) {
-            return true;
+            const bool waits = WaitsForPartsAbove(answer);
+            slot.startsAskedAt = waits ? 0 : slot.startsAskedAt; // 진행이 없어도 다시 묻는다
+            return !waits;
         }
     }
 
@@ -246,21 +281,30 @@ bool NetClientReplication::IsPartReady(Reach reach, uint32 index, Slot& slot,
 // 예: 새 객체 A의 새 부분이 멀리 있는 C에 붙고, 새 객체 B가 그 부분에, A의 루트가 B에 붙었다.
 // 붙은 것에는 고리가 없지만 A의 부분은 A가 끝나야 시작한다.
 bool NetClientReplication::StartOneOfCycle(Reach reach, const NetValueContext& context) noexcept {
+    uint32 chosen = EverySlot;
     for (usize entry = 0; partPlacementType_ != TypeId{} && entry < queue_.Size(); ++entry) {
         const uint32 index = queue_[entry];
-        Slot& slot = *FindSlot(index);
-        if (!Includes(reach, slot) || !WantsStart(slot) || !StartUnblocks(index)) {
-            continue;
+        const Slot& slot = *FindSlot(index);
+        const StartHelp help =
+            Includes(reach, slot) && WantsStart(slot) ? StartUnblocks(index) : StartHelp::None;
+        if (help == StartHelp::Alone) {
+            chosen = index;
+            break;
         }
 
-        Log::Warning(LogNetRepl,
-                     "Object {Index} of {Type} starts before it is placed, because it and the "
-                     "object it is attached to wait for each other. It is moved right after",
-                     index, store_.Type(slot.parts[0].ref)->Schema().Name());
-        return StartRoot(reach, index, slot, context);
+        chosen = help == StartHelp::WithOthers && chosen == EverySlot ? index : chosen;
     }
 
-    return false;
+    if (chosen == EverySlot) {
+        return false;
+    }
+
+    Slot& slot = *FindSlot(chosen);
+    Log::Warning(LogNetRepl,
+                 "Object {Index} of {Type} starts before it is placed, because it and the "
+                 "object it is attached to wait for each other. It is moved right after",
+                 chosen, store_.Type(slot.parts[0].ref)->Schema().Name());
+    return StartRoot(reach, chosen, slot, context);
 }
 
 void NetClientReplication::ReopenCycle(NetObjectId blocker) noexcept {

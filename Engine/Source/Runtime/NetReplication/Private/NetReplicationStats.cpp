@@ -168,6 +168,11 @@ constinit NetStat StatReplTokensFull{
     NetStatScope::Host,     NetStatAlways,
     NetStatUnit::Count,     "Names, assets and classes sent without a number, table full"};
 
+constinit NetStat StatReplResyncRequests{
+    "net.repl.resync_requests", NetStatKind::Counter,
+    NetStatScope::Host,         NetStatAlways,
+    NetStatUnit::Count,         "Objects a client asked for again because their state differed"};
+
 constinit NetStat StatReplUnresolvedRefs{
     "net.repl.unresolved_refs", NetStatKind::Gauge,
     NetStatScope::Host,         NetStatAlways,
@@ -203,6 +208,7 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplTokens,
                               &StatReplTokenBytes,
                               &StatReplTokensFull,
+                              &StatReplResyncRequests,
                               &StatReplUnresolvedRefs,
                               &StatReplWaitingParent,
                               &StatReplLargeWaiting,

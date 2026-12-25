@@ -64,12 +64,18 @@ struct NetPlacementAnswer {
     // 부분에 붙으면 0이고, 그 부분이 이쪽에 아직 없으면 UnknownPart다. 붙을 곳이 부분은 아니지만
     // 자기 배치 부분이 있으면 그 배치 부분의 번호다.
     uint32 blockerPart = 0;
-    // blocker를 null로 둔 Missing의 참조가 있는 부분의 번호다. 루트의 배치면 보지 않는다.
+    // PartPlacementOf와 PlaceParts의 답에서, 자리를 담은 배치 부분의 번호다. blocker를 null로 둔
+    // Missing이면 거기서 참조를 찾는다. Ready인데 0이면 배치가 없는 것이다. 루트의 배치면 보지
+    // 않는다.
     uint32 part = 0;
     // Ready일 때만 본다. 붙을 곳에서 위로 가며 처음 만나는, 해 볼 부분 배치가 남은
     // 객체다(NetClientReplication::WantsPartPlaces). 그것을 먼저 옮겨 보고 다시 묻는다. 없으면
     // null이다.
     NetObjectId placeFirst{};
+    // Ready일 때만 본다. 붙을 곳에서 위로 가는 길에 아직 받은 자리로 옮기지 못한 부분이
+    // 있다(NetClientReplication::IsPartPlacePending). 새 것은 옮길 수 있는 것이 다 옮겨진 뒤에
+    // 끝낸다.
+    bool partsAbove = false;
 };
 
 // NetObjectHost::PlaceParts의 결과다.
@@ -172,9 +178,9 @@ public:
                                       const NetFieldMask& parts) noexcept = 0;
 
     // object를 지금 받은 자리로 옮길 수 있는지다. 새 subobject면 Ready가 아닌 동안
-    // FinishSubobject를 부르지 않는다. 배치가 없는 것은 Ready다. 배치 부분이면 그것이 옮길 부분을
-    // 묻는 것이고, 끝낸 것이면 Cycle도 답한다. 같은 객체의 다른 부분을 기다리면 blocker는 자기
-    // 객체다. 게임 코드를 부르지 않는다.
+    // FinishSubobject를 부르지 않는다. 배치가 없는 것은 part가 0인 Ready다. 배치 부분이면 그것이
+    // 옮길 부분을 묻는 것이고, 끝낸 것이면 Cycle도 답한다. 같은 객체의 다른 부분을 기다리면
+    // blocker는 자기 객체다. 게임 코드를 부르지 않는다.
     //
     // 루트의 FinishSpawn 앞에도 묻는다. 서로를 기다리는 새 객체들 가운데 하나를 먼저 시작하면
     // 풀리는지 보려는 것이다. 그때는 기본 부분도 묻고, 자기 객체의 루트에 딸린 것이면 blocker가

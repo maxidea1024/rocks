@@ -19,6 +19,9 @@
 #include <NetGame/NetGameSettings.h>
 #include <NetGame/NetGameStats.h>
 #include <NetGame/NetPlayer.generated.h>
+#include <NetReplication/NetClientReplication.h>
+#include <NetReplication/NetReplicationMessages.h>
+#include <NetReplication/NetReplicationStats.h>
 #include <NetSession/NetSessionSettings.h>
 #include <World/World.h>
 #include <math.h>
@@ -132,7 +135,23 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
         return Result<void>::Failure(made.Error());
     }
 
+    const NetReplicationSettings settings = shared_.Replication();
+    // 이보다 큰 번호를 받은 클라이언트는 접속을 닫는다.
+    constexpr uint32 MostObjects = NetClientReplicationDesc{}.maxObjects;
+    if (settings.maxObjects > MostObjects) {
+        Log::Error(LogNetGame,
+                   "A server world can hold at most {Most} replicated objects, not {Wanted}",
+                   MostObjects, settings.maxObjects);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     NetServerReplicationDesc desc;
+    desc.maxObjects = settings.maxObjects;
+    desc.maxGroups = settings.maxGroups;
+    desc.maxTokens = settings.maxTokens;
+    // 접속하는 쪽에 알린 것이다. 그사이 바뀐 설정을 읽으면 레코드를 읽지 못한다.
+    desc.recordGuards = recordGuards_;
+    desc.checksumInterval = checksumInterval_;
     // 하위 4 bit만 간다.
     desc.worldEpoch = static_cast<uint8>(session_.WorldNumber());
     if (auto opened = made.Value()->TryOpen(desc); !opened) {
@@ -194,6 +213,11 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
                                 : shared_.settings != nullptr ? NetServerPortSetting()
                                                               : NetDefaultGamePort;
     desc.tickRate = tickRate.Value();
+    const NetReplicationSettings settings = shared_.Replication();
+    recordGuards_ = settings.recordGuards;
+    checksumInterval_ = settings.checksumInterval;
+    desc.stateChecks = static_cast<uint8>((recordGuards_ ? NetCheckRecordGuards : 0) |
+                                          (checksumInterval_ != 0 ? NetCheckStateSums : 0));
     desc.schemaHash = host.schemaHash;
     desc.contentHash = host.contentHash;
     desc.worldName = map.name;
@@ -227,6 +251,13 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
     shared_.SetRole(config::NetworkRole::Server);
     Log::Info(LogNetGame, "Server listens on {Address} at {Rate} ticks per second",
               session_.Endpoint().LocalAddress(), tickRate.Value());
+    if (recordGuards_ || checksumInterval_ != 0) {
+        Log::Info(LogNetGame,
+                  "Replication checks are on and make every record larger: guards {Guards}, a sum "
+                  "with one of {Interval} records (0 is never)",
+                  recordGuards_, checksumInterval_);
+    }
+
     return Result<void>::Success();
 }
 
@@ -312,6 +343,7 @@ void NetServerHost::Replicate() noexcept {
     }
 
     replication_->Capture(tick_.ToWire());
+    replication_->VerifyDirty(shared_.Replication().verifyDirty);
     for (const Entry& entry : players_) {
         NetSessionPlayer* player =
             entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;
@@ -349,6 +381,23 @@ uint32 NetServerHost::ReplicationLinkOf(uint32 connectionId) const noexcept {
 bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept {
     const uint32 link = ReplicationLinkOf(player.Id());
     return link != 0 && replication_->WriteState(link, packet);
+}
+
+NetFrameOutcome NetServerHost::OnMessage(NetSessionPlayer& player,
+                                         Span<const uint8> message) noexcept {
+    NetStateRequest request;
+    if (checksumInterval_ == 0 || !ReadStateRequest(message, request)) {
+        return NetFrameOutcome::Rejected;
+    }
+
+    // World를 바꾸는 동안 엇갈린 것은 버린다. 그 World의 객체는 이제 없다.
+    const uint32 link = ReplicationLinkOf(player.Id());
+    if (link != 0 && request.worldEpoch == (session_.WorldNumber() & NetWorldEpochMask)) {
+        session_.Endpoint().Stats().Host().Add(StatReplResyncRequests);
+        replication_->Replication().Resend(link, request.object);
+    }
+
+    return NetFrameOutcome::Accepted;
 }
 
 void NetServerHost::OnMessageDelivered(NetSessionPlayer& player, uint32 sequence) noexcept {

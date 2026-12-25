@@ -17,7 +17,6 @@ namespace rocks::net {
 
 namespace {
 
-constexpr uint8 WorldEpochMask = 0x0F;
 // TakeMismatch를 기다리는 객체의 상한이다.
 constexpr usize MaxMismatches = 1024;
 
@@ -56,7 +55,7 @@ NetClientReplication::NetClientReplication(ObjectRegistry& registry,
       pages_(NetAllocator()), queue_(NetAllocator()), removals_(NetAllocator()),
       reportedOverwrites_(NetAllocator()), reportedSuppressions_(NetAllocator()),
       reportedCopies_(NetAllocator()), mismatches_(NetAllocator()), sumScratch_(NetAllocator()),
-      waitStack_(NetAllocator()), placementType_(desc.placementType),
+      waitStack_(NetAllocator()), waitVisited_(NetAllocator()), placementType_(desc.placementType),
       partPlacementType_(desc.partPlacementType), maxObjects_(desc.maxObjects),
       maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
       recordGuards_(desc.recordGuards), checksum_(desc.checksum) {
@@ -191,6 +190,11 @@ NetObjectId NetClientReplication::TakeMismatch() noexcept {
     return NetObjectId{};
 }
 
+void NetClientReplication::ReturnMismatch(NetObjectId id) noexcept {
+    // 꺼낸 자리가 남아 있다.
+    (void)mismatches_.TryPushBack(id);
+}
+
 Result<bool> NetClientReplication::OpenState(NetBitReader& reader, uint32 oldest,
                                              const NetValueContext& context) noexcept {
     if (auto ready = TryPrepare(); !ready) {
@@ -202,7 +206,7 @@ Result<bool> NetClientReplication::OpenState(NetBitReader& reader, uint32 oldest
         return Result<bool>::Failure(ErrorCode::CorruptData);
     }
 
-    if (header.worldEpoch != (worldEpoch_ & WorldEpochMask)) {
+    if (header.worldEpoch != (worldEpoch_ & NetWorldEpochMask)) {
         Count(context, StatReplEpochSkipped);
         return Result<bool>::Success(false);
     }

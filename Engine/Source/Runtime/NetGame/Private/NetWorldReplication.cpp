@@ -148,6 +148,22 @@ void NetWorldReplication::Capture(uint32 serverTick) noexcept {
     captureFailed_ = !captured;
 }
 
+void NetWorldReplication::VerifyDirty(uint32 portion) noexcept {
+    // 담지 못한 것이 있는 패스에는 견줄 상태가 온전하지 않다.
+    if (portion == 0 || captureFailed_) {
+        return;
+    }
+
+    auto verified = replication_.VerifyDirty(portion, Context());
+    // 이어지는 실패는 처음 한 번만 남긴다.
+    if (!verified && !verifyFailed_) {
+        Log::Warning(LogNetGame, "net.debug.verify_dirty could not read an object: {Error}",
+                     ErrorCodeName(verified.Error()));
+    }
+
+    verifyFailed_ = !verified;
+}
+
 void NetWorldReplication::SendLargeRecords(uint32 connection, NetMessageSender& sender) noexcept {
     (void)replication_.SendLargeRecords(connection, sender, Context());
 }

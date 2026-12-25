@@ -271,6 +271,12 @@ NetPlacementAnswer NetWorldReceiver::AskAbove(ObjectHandle component, ObjectHand
             replication_->IsPlacePending(object)) {
             return NetPlacementAnswer{.state = NetPlacementState::Behind, .blocker = object};
         }
+
+        // 부분을 찾는 것은 비싸다. 남은 것이 있는 객체에서만 찾는다.
+        if (!answer.partsAbove && !object.IsNull() && replication_->IsPartPlacePending(object)) {
+            const usize part = FindPlacePart(object, actor, component);
+            answer.partsAbove = part != 0 && replication_->IsPartPlacePending(object, part);
+        }
     }
 
     return answer;

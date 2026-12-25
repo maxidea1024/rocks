@@ -126,6 +126,11 @@ public:
     // NetPlacementAnswer::placeFirst를 찾을 때 조상마다 묻는다.
     ROCKS_NETREPLICATION_API bool WantsPartPlaces(NetObjectId id) const noexcept;
 
+    // 이 배치 부분(StateOf의 번호)에 아직 하지 못한 옮기기가 남았는지다. 해 볼 것이 달라졌는지는
+    // 보지 않는다. part가 0이면 그런 부분이 하나라도 있는지다. NetPlacementAnswer::partsAbove를
+    // 정할 때 묻는다.
+    ROCKS_NETREPLICATION_API bool IsPartPlacePending(NetObjectId id, usize part = 0) const noexcept;
+
     // part(StateOf의 번호)의 field가 가리키는 subobject를 이쪽에서 버렸는지다(만들거나 끝내지
     // 못함). 기다려도 오지 않는다. part가 0이면 루트의 배치 부분이고, field가 null이면 모든 필드를
     // 본다.
@@ -158,6 +163,9 @@ public:
     // NetServerReplication::Resend를 부탁하면 다음 전체 상태에서 다른 필드를 로그로 남긴다.
     // 그때까지 같은 객체를 다시 알리지 않는다.
     ROCKS_NETREPLICATION_API NetObjectId TakeMismatch() noexcept;
+
+    // 방금 TakeMismatch로 꺼낸 것을 되돌린다(서버에 부탁하지 못했을 때). 실패하지 않는다.
+    ROCKS_NETREPLICATION_API void ReturnMismatch(NetObjectId id) noexcept;
 
     // 이 번호의 상태다. part 0이 루트이고 순서는 NetServerReplication::Parts와 같다. 없거나 빠진
     // 자리면 IsValid()가 거짓이다.
@@ -246,8 +254,10 @@ private:
         bool behind = false;
         // 다른 forced 객체를 지났다.
         bool meetsForced = false;
-        // 떼어 낼 객체인데 forced가 아닌 것을 지났거나, forced인 것에 닿기 전에 아직 끝나지 않은
-        // 다른 객체를 지났다. 지금 놓으면 곧 자리를 잡을 부모를 놓친다.
+        // 떼어 낼 객체인데 forced가 아닌 것을 지났다.
+        bool meetsUnforced = false;
+        // meetsUnforced이거나, forced인 것에 닿기 전에 계속 복제되는 객체의 끝나지 않은 루트나
+        // 부분을 지났다. 지금 놓으면 곧 자리를 잡을 부모를 놓친다.
         bool waitsForNext = false;
         // 끝이 이쪽에서 버린 객체다.
         bool discarded = false;
@@ -351,6 +361,13 @@ private:
         // StartUnblocks에서는 기다리는 것을 이미 넣었다. TraceWait에서는 끝나지 않은 객체를 지나
         // 왔다.
         bool flag = false;
+    };
+
+    // 새 객체를 자리를 모르는 채 먼저 시작하면 고리가 풀리는지다.
+    enum class StartHelp : uint8 {
+        None,
+        WithOthers, // 다른 고리의 것도 이어서 먼저 시작해야 한다
+        Alone,
     };
 
     // 읽는 동안 없앤 객체나 부분이다. 상태는 이미 없고 다 읽은 뒤 host에 넘긴다.
@@ -512,6 +529,8 @@ private:
     bool HasPendingParts(const Slot& slot) const noexcept;
     // 새 부분의 자리를 담은 것이 아직 다 쓰이지 않았으면 거짓이다. 버린 것은 기다리지 않는다.
     bool ArePartPlacesWritten(const Slot& slot) const noexcept;
+    // 떼어 낼 객체인데 자리를 담은 부분을 다 받지 못했다. 다시 오지 않는다.
+    bool LacksPartPlace(const Slot& slot) const noexcept;
     // 옮길 것이나 끝낼 것이 남은 부분이 있다.
     bool HasWaitingParts(const Slot& slot) const noexcept;
     // 루트나 부분이 아직 자리를 잡지 못했다.
@@ -526,6 +545,8 @@ private:
     bool TryPlaceFirst(Reach reach, NetObjectId id) noexcept;
     // Ready면 붙을 곳 위의 배치 부분을 먼저 해 본 뒤의 답이다. 게임 코드가 돌 수 있다.
     NetPlacementState AskBeforeMoving(Reach reach, uint32 index, Slot& slot) noexcept;
+    // 새 것이 붙을 곳 위에 아직 옮기지 못한 부분이 있어 이번에는 미룬다.
+    bool WaitsForPartsAbove(const NetPlacementAnswer& answer) noexcept;
     // 새 부분을 지금 끝낼 수 있는지다. 옮길 수 있으면 먼저 옮긴다. 게임 코드가 돌 수 있다.
     bool IsPartReady(Reach reach, uint32 index, Slot& slot, usize number) noexcept;
     // Missing의 blocker를 받은 참조에서 찾는다. 자기 객체는 아니다.
@@ -547,9 +568,10 @@ private:
 
     // 이것이 기다리는 것이다. 루트거나 부분 하나다.
     NetPlacementAnswer AskNode(NetObjectId object, uint32 part) noexcept;
+    NetPlacementAnswer AskPart(uint32 index, const Slot& slot, usize number) noexcept;
     // 아직 끝나지 않은 객체를 자리를 모르는 채 끝내면, 거기서 막힌 것이 풀려 이 객체도 제자리에
     // 갈 수 있는지다.
-    bool StartUnblocks(uint32 index) noexcept;
+    StartHelp StartUnblocks(uint32 index) noexcept;
     // rootOnly면 이 객체의 부분이 기다리는 것은 보지 않는다. 메모리가 없으면 아직 놓지 말라는
     // 답이다.
     WaitTrace TraceWait(uint32 index, bool rootOnly = false) noexcept;
@@ -565,6 +587,7 @@ private:
 
     // 오지 않을 부모를 오래 기다린, 떼어 낼 객체를 놓는다.
     void ReleaseOverdue(uint64 nowNs, const NetValueContext& context) noexcept;
+    bool ForceOneOfCycle() noexcept;
     // 이 자리의(EverySlot이면 모든) 떼어 낼 객체에 forced를 세운다.
     void MarkForced(uint32 index) noexcept;
     // forced인 객체의 떼어 내기를 지금 끝낸다.
@@ -644,8 +667,9 @@ private:
     uint32 frame_ = 0;
     // 기다리는 떼어 내기가 있는지 본 frame이다(MustApplyBeforeReuse).
     uint32 lookedIn_ = 0;
-    // 기다림을 따라갈 때 쓴다. 한 번에 둘씩 는다.
+    // 기다림을 따라갈 때 쓴다. waitSerial_은 늘기만 한다.
     Array<WaitNode> waitStack_;
+    Array<WaitNode> waitVisited_;
     uint64 waitSerial_ = 0;
     // 배치의 답이 달라질 수 있는 일을 할 때마다 는다.
     uint64 progress_ = 1;
@@ -660,6 +684,9 @@ private:
     // 불일치 목록이 찼다고 이미 알렸다.
     bool mismatchesFull_ = false;
     bool working_ = false;
+    // 되풀이의 이번 바퀴에 위의 부분을 기다리느라 미룬 것이 있다(FinishQueued).
+    bool partsAboveLeft_ = false;
+    bool passPartsAbove_ = false; // 그런 것 하나를 기다리지 않고 보낸다
     // None이 아니면 실패 상태다.
     ErrorCode failure_ = ErrorCode::None;
     bool typeMismatch_ = false;
