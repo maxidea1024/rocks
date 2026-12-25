@@ -1342,6 +1342,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(UI 툴킷 33.6·33.24절). 집합보다 먼저, 에셋 편집기
+    // 창을 뗀 뒤에 부서진다.
+    ui::DockWindowController docks(allocator, windows);
+    if (auto attached = docks.Attach(*primary.Value(), content.Value().area); !attached) {
+        Log::Error(LogEditorFramework, "The dock window controller could not attach ({Error})",
+                   ErrorCodeName(attached.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 에셋 편집 세션이 시작되지 않았으면 일반 에셋 창은 없다(대체 여는 쪽 없음 — 원인은 앞 Error).
     if (assetEditing.IsStarted()) {
         if (auto attached =
@@ -1350,7 +1359,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                      .progress = &progress,
                                      .panels = &panels,
                                      .mainFrame = &shellCommands.MainFrame(),
-                                     .console = &console});
+                                     .console = &console,
+                                     .docks = &docks});
             !attached) {
             Log::Error(LogEditorFramework,
                        "The asset windows could not be attached ({Error}); assets without an "
@@ -1476,14 +1486,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 설정 화면의 에디터 UI 언어·미리보기 게임 언어 후보(8.4절 LZ5e2·LZ5e5a3)다. 패널보다 먼저
     // 만들어 나중에 부서진다.
     const ShellCultureOptionSources cultureOptions(args.textService, args.previewTextService);
-
-    // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(UI 툴킷 33.6절). 집합보다 먼저 부서진다.
-    ui::DockWindowController docks(allocator, windows);
-    if (auto attached = docks.Attach(*primary.Value(), content.Value().area); !attached) {
-        Log::Error(LogEditorFramework, "The dock window controller could not attach ({Error})",
-                   ErrorCodeName(attached.Error()));
-        return ExitCode(ShellExit::WindowFailed);
-    }
 
     // 패널 창 자리다(20.12절 STD167 — 배치에 자리가 없는 패널은 새 창). 기본 배치·저장 배치를 만든
     // 뒤에 단다(기본 배치를 여는 동안은 독 영역 첫 묶음이 대체 자리다). 확장 끊기(Detach — 떠 있는

@@ -200,12 +200,12 @@ void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& 
 
 void MaterialEditorWindow::RevealStats() noexcept {
     // 옆줄에 접어 둔 탭은 그대로 둔다. 서랍을 열면 그래프를 가리고 초점이 옮겨 간다.
-    if (docks_->IsActive(MaterialEditorStatsTab) ||
+    if (docks_->IsActiveInGroup(MaterialEditorStatsTab) ||
         docks_->SidebarSide(MaterialEditorStatsTab) != ui::DockSidebarSide::None) {
         return;
     }
 
-    if (auto opened = docks_->OpenTab(MaterialEditorStatsTab); !opened) {
+    if (auto opened = docks_->InvokeTab(MaterialEditorStatsTab); !opened) {
         Log::Warning(LogEditorMaterial, "The Stats tab could not be opened ({Error})",
                      ErrorCodeName(opened.Error()));
     }

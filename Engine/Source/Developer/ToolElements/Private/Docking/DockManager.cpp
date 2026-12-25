@@ -1,5 +1,6 @@
 #include <ToolElements/Docking/DockManager.h>
 #include <Core/Diagnostics/Log.h>
+#include <ToolElements/Docking/DockTabGroup.h>
 #include <ToolElements/Drawers/DrawerOverlay.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
@@ -72,6 +73,39 @@ void DockManager::CloseWindowTabs() noexcept {
 void DockManager::SetWindowHitTest(DockWindowHitTest&& callback) noexcept {
     EndDrag();
     windowHitTest_ = Move(callback);
+}
+
+void DockManager::SetTabGroup(DockTabGroup* group) noexcept {
+    group_ = group;
+}
+
+Result<void> DockManager::InvokeTab(StringView id) noexcept {
+    return group_ != nullptr ? group_->InvokeTab(id) : OpenTab(id);
+}
+
+bool DockManager::IsOpenInGroup(StringView id) const noexcept {
+    return group_ != nullptr ? group_->IsTabOpen(id) : IsOpen(id);
+}
+
+bool DockManager::IsActiveInGroup(StringView id) const noexcept {
+    return group_ != nullptr ? group_->IsTabActive(id) : IsActive(id);
+}
+
+Result<void> DockManager::CloseInGroup(StringView id) noexcept {
+    if (group_ == nullptr) {
+        return IsOpen(id) ? CloseTab(id) : Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto closed = group_->CloseTab(id);
+    if (!closed) {
+        return Result<void>::Failure(closed.Error());
+    }
+
+    return closed.Value() ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+bool DockManager::FlashInGroup(StringView id) noexcept {
+    return group_ != nullptr ? group_->FlashTab(id) : FlashTab(id);
 }
 
 bool DockManager::RemoveChild(Element&) noexcept {
@@ -309,6 +343,16 @@ Result<DockTabInfo> DockManager::TabInfo(usize index) const noexcept {
     return Result<DockTabInfo>::Success(
         {tab.id.View(), tab.displayName.IsValid() ? &tab.displayName : nullptr, tab.group.View(),
          tab.role, tab.listed, !tab.stack.IsNull()});
+}
+
+Optional<DockTabInfo> DockManager::FindTabInfo(StringView id) const noexcept {
+    const usize index = FindTab(id);
+    if (index == MaxSize) {
+        return {};
+    }
+
+    auto info = TabInfo(index);
+    return info ? Optional<DockTabInfo>(info.Value()) : Optional<DockTabInfo>();
 }
 
 const Text* DockManager::DisplayName(StringView id) const noexcept {

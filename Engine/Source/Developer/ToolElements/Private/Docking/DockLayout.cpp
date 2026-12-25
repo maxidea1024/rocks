@@ -14,11 +14,12 @@ constexpr LogCategory LogDockLayout{"ToolElements.DockManager"};
 // 저장 형식의 탭 묶음 한 항목 최소 크기(byte)다.
 constexpr uint32 MinTabRecordBytes = 5;
 // JSON 배치 문서의 형식 버전이다(SaveLayout이 쓰는 formatVersion). 2는 묶음에 사이드바 탭을
-// 더했다(Docs/Design/RocksStrata 44.4.4절 6). 1도 읽는다.
-constexpr uint64 DockLayoutJsonFormat = 2;
+// (Docs/Design/RocksStrata 44.4.4절 6), 3은 닫힌 탭을 더했다(UiToolkit 33.19절 1). 1부터 읽는다.
+constexpr uint64 DockLayoutJsonFormat = 3;
+constexpr uint64 SidebarLayoutJsonFormat = 2;
 constexpr uint64 OldestDockLayoutJsonFormat = 1;
-// 사이드바 탭의 줄 순서·묶음 순번 상한이다(손상된 문서의 큰 값을 거른다).
-constexpr uint64 MaxSidebarPosition = 0xFFFF;
+// 숨은 탭(접었거나 닫힌 탭)의 줄 순서·묶음 순번 상한이다(손상된 문서의 큰 값을 거른다).
+constexpr uint64 MaxHiddenPosition = 0xFFFF;
 constexpr StringView SidebarLeftName = "left";
 constexpr StringView SidebarRightName = "right";
 
@@ -146,18 +147,27 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
             (void)writer.Key("order");
             (void)writer.UInt64(order);
             (void)writer.Key("index");
-            // 닫힌 탭은 싣지 않으므로 순번에서 뺀다.
-            usize closed = 0;
-            for (const Tab& other : tabs_) {
-                closed += other.closedStack == stack && other.hiddenPlace < tab.hiddenPlace ? 1 : 0;
-            }
-
-            (void)writer.UInt64(tab.hiddenPlace - closed);
+            (void)writer.UInt64(tab.hiddenPlace);
             (void)writer.Key("fraction");
             (void)writer.Float(
                 math::Clamp(tab.drawer->TargetFraction(), MinDockShare, MaxDockShare));
             (void)writer.Key("pinned");
             (void)writer.Bool(tab.sidebarPinned);
+            (void)writer.EndObject();
+        }
+    };
+    // 묶음에서 닫힌 탭을 등록 순서로 쓴다(33.19절 1). 다음 실행에서도 닫은 자리에 다시 열린다.
+    const auto writeClosed = [&](SlotHandle stack) noexcept {
+        for (const Tab& tab : tabs_) {
+            if (tab.closedStack != stack) {
+                continue;
+            }
+
+            (void)writer.BeginObject();
+            (void)writer.Key("tab");
+            (void)writer.String(tab.id.View());
+            (void)writer.Key("index");
+            (void)writer.UInt64(tab.hiddenPlace);
             (void)writer.EndObject();
         }
     };
@@ -168,19 +178,13 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
         }
 
         const Node& node = nodes_[handle];
-        // 닫힌 탭만 남은 가지는 싣지 않는다(33.19절 1 — 닫힌 자리는 저장하지 않는다).
-        if (node.kind != Kind::Stack && (!HasOpenTabs(node.first) || !HasOpenTabs(node.second))) {
-            self(self, HasOpenTabs(node.first) ? node.first : node.second);
-            return;
-        }
-
         (void)writer.BeginObject();
         (void)writer.Key("type");
         if (node.kind == Kind::Stack) {
             (void)writer.String("stack");
             (void)writer.Key("activeTab");
             if (node.tabs.IsEmpty()) {
-                // 탭을 모두 접은 묶음이다.
+                // 탭을 모두 접었거나 닫은 묶음이다.
                 (void)writer.Null();
             } else {
                 (void)writer.String(tabs_[node.tabs[node.selected]].id.View());
@@ -206,6 +210,13 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
                 writeSidebar(handle, DockSidebarSide::Right, SidebarRightName);
                 (void)writer.EndArray();
             }
+
+            if (HoldsClosedTab(handle)) {
+                (void)writer.Key("closed");
+                (void)writer.BeginArray();
+                writeClosed(handle);
+                (void)writer.EndArray();
+            }
         } else {
             (void)writer.String(node.kind == Kind::Horizontal ? "horizontal" : "vertical");
             (void)writer.Key("fraction");
@@ -218,7 +229,7 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
 
         (void)writer.EndObject();
     };
-    writeNode(writeNode, HasOpenTabs(root_) ? root_ : SlotHandle{});
+    writeNode(writeNode, root_);
     (void)writer.EndObject();
     auto written = writer.Finish();
     if (!written) {
@@ -236,7 +247,8 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
 }
 
 DockManager::RestoreState::RestoreState(Allocator& allocator) noexcept
-    : nodes(allocator), locations(allocator), unknown(allocator), sidebar(allocator) {
+    : nodes(allocator), locations(allocator), unknown(allocator), sidebar(allocator),
+      closed(allocator) {
 }
 
 Result<usize> DockManager::ClaimTab(RestoreState& state, StringView id,
@@ -263,8 +275,8 @@ Result<usize> DockManager::ClaimTab(RestoreState& state, StringView id,
 }
 
 Result<SlotHandle> DockManager::RestoreStack(RestoreState& state, Span<const StringView> ids,
-                                             usize selected,
-                                             Span<const SavedSidebarTab> sidebar) noexcept {
+                                             usize selected, Span<const SavedSidebarTab> sidebar,
+                                             Span<const SavedClosedTab> closed) noexcept {
     auto slot = state.nodes.TryEmplace(allocator_);
     if (!slot) {
         return slot;
@@ -316,7 +328,27 @@ Result<SlotHandle> DockManager::RestoreStack(RestoreState& state, Span<const Str
         ++folded;
     }
 
-    if (stack.tabs.IsEmpty() && folded == 0) {
+    usize hidden = folded;
+    for (const SavedClosedTab& saved : closed) {
+        const auto tab = ClaimTab(state, saved.id, handle);
+        if (!tab) {
+            return Result<SlotHandle>::Failure(tab.Error());
+        }
+
+        if (tab.Value() == MaxSize) {
+            continue;
+        }
+
+        if (auto added = state.closed.TryPushBack(
+                {.tab = tab.Value(), .stack = handle, .place = saved.place});
+            !added) {
+            return Result<SlotHandle>::Failure(added.Error());
+        }
+
+        ++hidden;
+    }
+
+    if (stack.tabs.IsEmpty() && hidden == 0) {
         // 방금 만든 칸이라 지우기는 실패하지 않는다.
         (void)state.nodes.TryRemove(handle);
         return Result<SlotHandle>::Success(SlotHandle{});
@@ -390,14 +422,15 @@ Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes)
         return sized;
     }
 
-    // 묶음 하나의 탭 ID와 접은 탭이다. 묶음은 잎이라 재귀 사이에 다시 쓴다.
+    // 묶음 하나의 탭 ID와 접은 탭, 닫힌 탭이다. 묶음은 잎이라 재귀 사이에 다시 쓴다.
     Array<StringView> ids(allocator_);
     Array<SavedSidebarTab> sidebar(allocator_);
+    Array<SavedClosedTab> closed(allocator_);
     // 쪽마다 고정한 탭은 하나다.
     bool pinnedSides[2] = {};
     const auto readSidebar = [&](JsonValue value) noexcept -> Result<void> {
         sidebar.Clear();
-        if (format.Value() == OldestDockLayoutJsonFormat || !value.IsValid()) {
+        if (format.Value() < SidebarLayoutJsonFormat || !value.IsValid()) {
             return Result<void>::Success();
         }
 
@@ -414,8 +447,8 @@ Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes)
             const auto ratio = entry.Find("fraction");
             const auto pinned = entry.Find("pinned");
             if (!tab.IsString() || !side.IsString() || !order || !place || !ratio.IsNumber() ||
-                !pinned.IsBool() || order.Value() > MaxSidebarPosition ||
-                place.Value() > MaxSidebarPosition) {
+                !pinned.IsBool() || order.Value() > MaxHiddenPosition ||
+                place.Value() > MaxHiddenPosition) {
                 return Result<void>::Failure(ErrorCode::CorruptData);
             }
 
@@ -448,6 +481,33 @@ Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes)
 
         return Result<void>::Success();
     };
+    const auto readClosed = [&](JsonValue value) noexcept -> Result<void> {
+        closed.Clear();
+        if (format.Value() < DockLayoutJsonFormat || !value.IsValid()) {
+            return Result<void>::Success();
+        }
+
+        if (!value.IsArray()) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        for (usize i = 0; i < value.Size(); ++i) {
+            const auto entry = value.At(i);
+            const auto tab = entry.Find("tab");
+            const auto place = entry.Find("index").TryGetUInt64();
+            if (!tab.IsString() || !place || place.Value() > MaxHiddenPosition) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            if (auto added = closed.TryPushBack(
+                    {.id = tab.GetString(), .place = static_cast<usize>(place.Value())});
+                !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    };
     auto readNode = [&](auto&& self, JsonValue value, uint32 depth) noexcept -> Result<SlotHandle> {
         const auto type = value.Find("type");
         if (depth > MaxDockTreeDepth || !type.IsString()) {
@@ -462,10 +522,15 @@ Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes)
                 return Result<SlotHandle>::Failure(read.Error());
             }
 
-            // 탭을 모두 접은 묶음은 tabs가 비고 activeTab이 null이다.
-            const bool folded = tabs.IsArray() && !tabs.Size() && !sidebar.IsEmpty();
-            if (!tabs.IsArray() || (folded ? !active.IsNull() : !active.IsString()) ||
-                (!folded && !tabs.Size())) {
+            if (auto read = readClosed(value.Find("closed")); !read) {
+                return Result<SlotHandle>::Failure(read.Error());
+            }
+
+            // 탭을 모두 접었거나 닫은 묶음은 tabs가 비고 activeTab이 null이다.
+            const bool hidden =
+                tabs.IsArray() && !tabs.Size() && (!sidebar.IsEmpty() || !closed.IsEmpty());
+            if (!tabs.IsArray() || (hidden ? !active.IsNull() : !active.IsString()) ||
+                (!hidden && !tabs.Size())) {
                 return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
             }
 
@@ -487,7 +552,7 @@ Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes)
                 }
             }
 
-            if (selected == MaxSize && !folded) {
+            if (selected == MaxSize && !hidden) {
                 return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
             }
 
@@ -498,7 +563,7 @@ Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes)
                 return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
             }
 
-            auto stack = RestoreStack(state, ids.View(), selected, sidebar.View());
+            auto stack = RestoreStack(state, ids.View(), selected, sidebar.View(), closed.View());
             if (stack && !stack.Value().IsNull() && hide.IsValid() && hide.GetBool()) {
                 state.nodes[stack.Value()].hideTabWell = true;
             }
@@ -636,7 +701,7 @@ Result<void> DockManager::RestoreLegacyLayout(uint32 version, Span<const uint8> 
                 StringView{reinterpret_cast<const char*>(raw.Data()), raw.Size()});
         }
 
-        return RestoreStack(state, ids.View(), selected, {});
+        return RestoreStack(state, ids.View(), selected, {}, {});
     };
 
     SlotHandle root;
@@ -664,7 +729,12 @@ Result<void> DockManager::RestoreLegacyLayout(uint32 version, Span<const uint8> 
 }
 
 Result<void> DockManager::ApplyLayout(RestoreState&& state, SlotHandle root) noexcept {
-    const Array<SlotHandle>& locations = state.locations;
+    Array<SlotHandle>& locations = state.locations;
+    // 여기부터 locations는 열린 탭(접은 탭 포함)의 묶음이다.
+    for (const RestoredClosedTab& closed : state.closed) {
+        locations[closed.tab] = {};
+    }
+
     // 파싱이 모두 끝난 뒤 실제로 열릴 탭만 생성한다. 생성 실패 시 새 뷰만 해제한다.
     Array<usize> created(allocator_);
     for (usize i = 0; i < tabs_.Size(); ++i) {
@@ -699,6 +769,12 @@ Result<void> DockManager::ApplyLayout(RestoreState&& state, SlotHandle root) noe
     for (usize i = 0; i < tabs_.Size(); ++i) {
         tabs_[i].stack = locations[i];
         tabs_[i].closedStack = {};
+        tabs_[i].hiddenPlace = 0;
+    }
+
+    for (const RestoredClosedTab& closed : state.closed) {
+        tabs_[closed.tab].closedStack = closed.stack;
+        tabs_[closed.tab].hiddenPlace = closed.place;
     }
 
     RestoreSidebar(state.sidebar.View());

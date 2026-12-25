@@ -2867,10 +2867,19 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
             return DrawShellFrames(windows) && CaptureShellWindow(windows, *window, shown) &&
                    WriteShellCapture(allocator, shown, fileName);
         };
+        const auto captureElement = [&allocator, &windows, window](const ui::Element& element,
+                                                                   StringView fileName) noexcept {
+            ShellImage shown(allocator);
+            return DrawShellFrames(windows) &&
+                   CaptureShellWindow(
+                       windows, WindowOfSubject(allocator, windows, *window, &element), shown) &&
+                   WriteShellCapture(allocator, shown, fileName);
+        };
         expect(extensions.RunAssetEditorSelfCheck(
                    type, *content,
                    {.scratchProject = true,
                     .capture = PanelSelfCheckCapture::CreateLambda(captureWindow),
+                    .captureElement = PanelSelfCheckElementCapture::CreateLambda(captureElement),
                     .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
                         [&windows]() noexcept { return DrawShellFrames(windows); })}),
                "the asset editor checks its window content");

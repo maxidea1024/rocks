@@ -347,7 +347,7 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
                                .commands = Move(commands),
                                .elementCommands =
                                    sockets != nullptr ? sockets->Commands() : nullptr,
-                               .docks = docks.Get(),
+                               .docks = docks,
                                .release = Move(release.Value())};
     // 적용하지 않은 빌드 설정은 닫기 전에 묻는다(9.7절). 스킨 메시는 모으는 값이 없다.
     if (kind == MeshEditorKind::Static) {

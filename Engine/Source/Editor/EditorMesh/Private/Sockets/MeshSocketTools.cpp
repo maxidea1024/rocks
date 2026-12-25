@@ -202,14 +202,8 @@ void MeshSocketTools::Run(Guid command) noexcept {
 
 void MeshSocketTools::RenameSelected() noexcept {
     const SharedPtr<ui::DockManager> docks = docks_.Lock();
-    auto shown = !docks ? Result<void>::Failure(ErrorCode::NotReady)
-                 : docks->IsOpen(StaticMeshEditorSocketManagerTab)
-                     ? Result<void>::Success()
-                     : docks->OpenTab(StaticMeshEditorSocketManagerTab);
-    if (shown) {
-        shown = docks->ActivateTab(StaticMeshEditorSocketManagerTab);
-    }
-
+    auto shown = docks ? docks->InvokeTab(StaticMeshEditorSocketManagerTab)
+                       : Result<void>::Failure(ErrorCode::NotReady);
     if (!shown || tab_->Panel() == nullptr) {
         Log::Warning(LogEditorMesh,
                      "Could not open the Socket Manager tab to rename a socket: "

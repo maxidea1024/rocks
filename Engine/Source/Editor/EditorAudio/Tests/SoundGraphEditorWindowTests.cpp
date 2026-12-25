@@ -202,7 +202,7 @@ TEST(EditorAudio_SoundGraphWindow) {
     REQUIRE(made);
     editor::AssetEditorContent& content = made.Value();
     REQUIRE(content.element && content.commands && content.elementCommands && scene.Show(content));
-    CHECK(content.docks == content.element.Get());
+    CHECK(content.docks.Get() == content.element.Get());
     CHECK(scene.detailsMade == 1 && scene.graphs.SessionCount() == 1);
     editor::GraphCanvas* canvas = EditorScene::FindCanvas(content.element.Get());
     REQUIRE(canvas != nullptr && canvas->Model());

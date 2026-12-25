@@ -666,12 +666,16 @@ TEST(MeshClothPaint_WindowToggle) {
     const StringView tab = editor::SkeletalMeshEditorClothingTab;
     ui::DockManager& docks = *bench.window->Docks();
     CHECK(bench.list->IsEnabled(id) && bench.Shows(false) && !docks.IsOpen(tab));
+    CHECK(!docks.CanRestoreTab(tab));
+    // 사용자가 세부 묶음에 붙였다가 닫은 탭이다.
+    REQUIRE(docks.Dock(tab, editor::SkeletalMeshEditorAssetDetailsTab, ui::DockSide::Center) &&
+            docks.CloseTab(tab));
     CHECK(bench.list->Definitions().Find(id)->label.SourcePattern() ==
           StringView("Enable Cloth Paint"));
 
     REQUIRE(bench.list->Execute(id));
     CHECK(bench.Shows(true) && docks.IsOpen(tab) && docks.IsActive(tab));
-    // 세부 묶음에 열려 칠할 화면을 덮지 않는다.
+    // 닫은 자리에 열려 칠할 화면을 덮지 않는다.
     CHECK(docks.IsActive(editor::SkeletalMeshEditorViewportTab) &&
           !docks.IsActive(editor::SkeletalMeshEditorAssetDetailsTab));
     REQUIRE(bench.window->Clothing()->Panel() != nullptr);

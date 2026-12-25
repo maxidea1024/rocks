@@ -184,35 +184,113 @@ TEST(ToolElements_DockClosedPlaceKeepsTheTabOrder) {
     }
 }
 
-// 닫힌 묶음은 배치에 저장되지 않는다: 저장한 배치에는 열린 탭만 있고, 모두 닫으면 루트가 없다.
-// 배치를 되살리면 닫힌 자리도 잊는다.
-TEST(ToolElements_DockClosedPlaceIsNotSaved) {
+// 닫힌 자리는 배치에 저장된다(UE ETabState::ClosedTab): 다른 영역에 되살려도 닫은 탭은 닫힌 채이고,
+// 다시 열면 원래 묶음의 원래 몫과 순번으로 돌아온다. 모두 닫아도 자리가 남는다.
+TEST(ToolElements_DockClosedPlaceIsSaved) {
     SystemAllocator allocator;
+    constexpr StringView ids[] = {"Viewport", "Outliner", "Inspector", "World"};
     DockManager area(allocator);
-    constexpr StringView ids[] = {"Viewport", "Outliner", "Inspector"};
     RegisterClosedPlaceTabs(allocator, area, ids);
     REQUIRE(area.OpenTab("Viewport"));
     REQUIRE(area.Dock("Outliner", "Viewport", DockSide::Right, 0.25f));
     REQUIRE(area.Dock("Inspector", "Outliner", DockSide::Bottom, 0.6f));
+    REQUIRE(area.Dock("World", "Inspector", DockSide::Center));
+    REQUIRE(area.ActivateTab("World"));
+    Array<uint8> open(allocator);
+    REQUIRE(area.SaveLayout(1, open));
+    const auto restoresTheOpenLayout = [&](DockManager& restored) noexcept {
+        for (StringView id : ids) {
+            REQUIRE(restored.OpenTab(id));
+        }
+
+        Array<uint8> again(allocator);
+        REQUIRE(restored.SaveLayout(1, again));
+        CHECK(StringView(reinterpret_cast<const char*>(again.Data()), again.Size()) ==
+              StringView(reinterpret_cast<const char*>(open.Data()), open.Size()));
+    };
+
+    // 묶음 하나를 비우고, 다른 묶음에서는 앞 탭을 닫는다.
     REQUIRE(area.CloseTab("Outliner"));
+    REQUIRE(area.CloseTab("Inspector"));
     JsonDocument document(allocator);
     Array<uint8> saved(allocator);
     ReadClosedPlaceLayout(area, document, saved);
-    const auto root = document.Root().Find("root");
-    CHECK(root.Find("type").GetString() == "horizontal");
-    CHECK(root.Find("second").Find("type").GetString() == "stack");
-    CHECK(root.Find("second").Find("activeTab").GetString() == "Inspector");
-
-    CHECK(area.CanRestoreTab("Outliner"));
-    REQUIRE(area.RestoreLayout(1, saved.View()));
-    CHECK(!area.CanRestoreTab("Outliner"));
+    const auto column = document.Root().Find("root").Find("second");
+    CHECK(column.Find("type").GetString() == "vertical");
+    CHECK(column.Find("first").Find("activeTab").IsNull());
+    CHECK(column.Find("first").Find("closed").At(0).Find("tab").GetString() == "Outliner");
+    CHECK(column.Find("second").Find("activeTab").GetString() == "World");
+    CHECK(column.Find("second").Find("closed").At(0).Find("tab").GetString() == "Inspector");
+    {
+        DockManager restored(allocator);
+        RegisterClosedPlaceTabs(allocator, restored, ids);
+        REQUIRE(restored.RestoreLayout(1, saved.View()));
+        CHECK(!restored.IsOpen("Outliner"));
+        CHECK(!restored.IsOpen("Inspector"));
+        CHECK(restored.CanRestoreTab("Outliner"));
+        CHECK(restored.CanRestoreTab("Inspector"));
+        restoresTheOpenLayout(restored);
+    }
 
     REQUIRE(area.CloseTab("Viewport"));
-    REQUIRE(area.CloseTab("Inspector"));
-    JsonDocument empty(allocator);
-    Array<uint8> none(allocator);
-    ReadClosedPlaceLayout(area, empty, none);
-    CHECK(empty.Root().Find("root").IsNull());
+    REQUIRE(area.CloseTab("World"));
+    REQUIRE(area.SaveLayout(1, saved));
+    DockManager restored(allocator);
+    RegisterClosedPlaceTabs(allocator, restored, ids);
+    REQUIRE(restored.RestoreLayout(1, saved.View()));
+    for (StringView id : ids) {
+        CHECK(!restored.IsOpen(id));
+        CHECK(restored.CanRestoreTab(id));
+    }
+
+    restoresTheOpenLayout(restored);
+}
+
+// 문서에 없는 탭은 닫히고 자리를 잊는다. 손상된 닫힌 칸은 거부하고 배치를 그대로 둔다.
+TEST(ToolElements_DockClosedPlaceLayoutValidatesBeforeReplacing) {
+    SystemAllocator allocator;
+    DockManager area(allocator);
+    constexpr StringView ids[] = {"Viewport", "Log"};
+    RegisterClosedPlaceTabs(allocator, area, ids);
+    REQUIRE(area.OpenTab("Viewport"));
+    REQUIRE(area.Dock("Log", "Viewport", DockSide::Bottom, 0.3f));
+    REQUIRE(area.CloseTab("Log"));
+    const auto restore = [&](StringView json) noexcept {
+        return area.RestoreLayout(1,
+                                  {reinterpret_cast<const uint8*>(json.Data()), json.ByteCount()});
+    };
+    constexpr StringView Corrupt[] = {
+        // 빈 목록·빈 묶음의 앞 탭·범위 밖 순번·빠진 키·배열 아님이다.
+        R"({"formatVersion":3,"layoutVersion":1,"root":{"type":"stack","activeTab":null,"tabs":[],
+            "closed":[]}})",
+        R"({"formatVersion":3,"layoutVersion":1,"root":{"type":"stack","activeTab":"Log","tabs":[],
+            "closed":[{"tab":"Log","index":0}]}})",
+        R"({"formatVersion":3,"layoutVersion":1,"root":{"type":"stack","activeTab":null,"tabs":[],
+            "closed":[{"tab":"Log","index":65536}]}})",
+        R"({"formatVersion":3,"layoutVersion":1,"root":{"type":"stack","activeTab":null,"tabs":[],
+            "closed":[{"tab":"Log"}]}})",
+        R"({"formatVersion":3,"layoutVersion":1,"root":{"type":"stack","activeTab":"Viewport",
+            "tabs":["Viewport"],"closed":{}}})",
+        // 열린 채 닫힌 탭과 두 번 닫힌 탭이다.
+        R"({"formatVersion":3,"layoutVersion":1,"root":{"type":"stack","activeTab":"Log",
+            "tabs":["Log"],"closed":[{"tab":"Log","index":1}]}})",
+        R"({"formatVersion":3,"layoutVersion":1,"root":{"type":"stack","activeTab":"Viewport",
+            "tabs":["Viewport"],"closed":[{"tab":"Log","index":1},{"tab":"Log","index":2}]}})",
+    };
+    for (const StringView json : Corrupt) {
+        CHECK(restore(json).Error() == ErrorCode::CorruptData);
+        CHECK(area.IsActive("Viewport"));
+        CHECK(area.CanRestoreTab("Log"));
+    }
+
+    // 등록하지 않은 닫힌 탭은 빼고, 그 탭만 있던 묶음도 뺀다.
+    REQUIRE(restore(
+        R"({"formatVersion":3,"layoutVersion":1,"root":{"type":"horizontal","fraction":0.3,
+            "first":{"type":"stack","activeTab":null,"tabs":[],"closed":[{"tab":"Gone","index":0}]},
+            "second":{"type":"stack","activeTab":"Viewport","tabs":["Viewport"]}}})"));
+    CHECK(area.IsActive("Viewport"));
+    CHECK(!area.IsOpen("Log"));
+    CHECK(!area.CanRestoreTab("Log"));
 }
 
 // 같은 자리를 선언한 탭은 그 자리의 탭이 닫혀 있어도 그 묶음에 합류한다.

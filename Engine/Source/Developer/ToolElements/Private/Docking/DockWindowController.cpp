@@ -33,6 +33,8 @@ Result<IntVec2> PreviewSize(Vec2 size) noexcept {
 constexpr LinearColor PreviewClear{0.025f, 0.03f, 0.04f, 1};
 // 끌기 미리보기 창의 불투명도(0–255)다.
 constexpr uint8 PreviewAlpha = 170;
+// 닫힌 자리가 없는 탭을 여는 새 창의 내용 크기다(UE FTabManager FallbackWindowSize).
+constexpr Vec2 FallbackTabWindowSize{1000, 600};
 
 } // namespace
 
@@ -41,9 +43,19 @@ DockWindowController::DockWindowController(Allocator& allocator, UiWindowSet& wi
 }
 
 DockWindowController::~DockWindowController() noexcept {
-    for (const UniquePtr<Entry>& entry : entries_) {
-        entry->area->SetOnExternalDrop({});
-        entry->area->SetWindowHitTest({});
+    // OS가 owner와 함께 owned 창을 부수므로 집 창보다 떠난 창을 먼저 뺀다. 집합은 주 창을 마지막에
+    // 부수므로 주 창에서 떠난 창은 집합에 남겨 둔다.
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        Entry& entry = *entries_[index];
+        if (entry.IsHome() && !entry.window->IsPrimary()) {
+            DetachHome(entry);
+            // 떠난 창을 빼면 뒤 항목이 당겨진다.
+            index = MaxSize;
+        }
+    }
+
+    while (!entries_.IsEmpty()) {
+        RemoveEntry(entries_.Size() - 1);
     }
 
     if (listening_) {
@@ -51,8 +63,17 @@ DockWindowController::~DockWindowController() noexcept {
     }
 }
 
-Result<void> DockWindowController::Attach(UiWindow& window,
-                                          const SharedPtr<DockManager>& area) noexcept {
+Result<void> DockWindowController::Attach(UiWindow& window, const SharedPtr<DockManager>& area,
+                                          WindowOpened&& opened) noexcept {
+    if (Find(window) != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    return AttachEntry(window, area, nullptr, Move(opened));
+}
+
+Result<void> DockWindowController::AttachEntry(UiWindow& window, const SharedPtr<DockManager>& area,
+                                               Entry* home, WindowOpened&& opened) noexcept {
     if (!listening_) {
         if (auto added = windows_.AddListener(*this); !added) {
             return added;
@@ -61,7 +82,7 @@ Result<void> DockWindowController::Attach(UiWindow& window,
         listening_ = true;
     }
 
-    auto made = UniquePtr<Entry>::TryMake(allocator_);
+    auto made = UniquePtr<Entry>::TryMake(allocator_, *this);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
@@ -69,10 +90,13 @@ Result<void> DockWindowController::Attach(UiWindow& window,
     Entry* entry = made.Value().Get();
     entry->window = &window;
     entry->area = area;
+    entry->home = home != nullptr ? home : entry;
+    entry->opened = Move(opened);
     if (auto stored = entries_.TryPushBack(Move(made.Value())); !stored) {
         return stored;
     }
 
+    area->SetTabGroup(entry->home);
     area->SetWindowHitTest(
         DockWindowHitTest::CreateLambda([this, entry](Vec2 point, Vec2& client) noexcept {
             return FindArea(*entry, point, client);
@@ -90,7 +114,103 @@ Result<void> DockWindowController::Attach(UiWindow& window,
     return Result<void>::Success();
 }
 
-DockWindowController::Entry* DockWindowController::Find(UiWindow& window) noexcept {
+void DockWindowController::RemoveEntry(usize index) noexcept {
+    DockManager& area = *entries_[index]->area;
+    area.SetOnExternalDrop({});
+    area.SetWindowHitTest({});
+    area.SetTabGroup(nullptr);
+    (void)entries_.TryRemoveAt(index, 1);
+}
+
+void DockWindowController::DetachHome(Entry& home) noexcept {
+    for (usize index = 0; index < entries_.Size();) {
+        Entry& entry = *entries_[index];
+        if (entry.home != &home || entry.IsHome()) {
+            ++index;
+            continue;
+        }
+
+        CloseTabsOf(entry);
+        UiWindow& window = *entry.window;
+        // 창을 빼는 알림이 항목을 다시 찾지 않게 먼저 지운다.
+        RemoveEntry(index);
+        windows_.Remove(window);
+        // 창을 빼는 동안 목록이 바뀌었을 수 있다.
+        index = 0;
+    }
+
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        if (entries_[index].Get() == &home) {
+            RemoveEntry(index);
+            return;
+        }
+    }
+}
+
+void DockWindowController::Detach(UiWindow& home) noexcept {
+    if (Entry* entry = Find(home); entry != nullptr && entry->IsHome()) {
+        DetachHome(*entry);
+    }
+}
+
+void DockWindowController::CloseTabsOf(Entry& entry) noexcept {
+    entry.area->CloseWindowTabs();
+    if (auto returned = ReturnTabs(entry); !returned) {
+        Log::Error(LogToolElements,
+                   "The tabs of a floating window could not return to the window they came from "
+                   "({Error}); they stay closed until that window opens again",
+                   ErrorCodeName(returned.Error()));
+    }
+}
+
+void DockWindowController::CloseFloatingWindows(UiWindow& home) noexcept {
+    const Entry* owner = Find(home);
+    if (owner == nullptr) {
+        return;
+    }
+
+    // 탭을 닫는 동안 치던 값이 확정되며 창이 열리거나 닫힐 수 있어 자리 index로 걷는다.
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        Entry& entry = *entries_[index];
+        if (entry.home == owner->home && !entry.IsHome()) {
+            CloseTabsOf(entry);
+        }
+    }
+}
+
+usize DockWindowController::FloatingWindowCount(const UiWindow& home) const noexcept {
+    const Entry* owner = FindHome(home);
+    usize count = 0;
+    for (const UniquePtr<Entry>& entry : entries_) {
+        count += owner != nullptr && entry->home == owner && !entry->IsHome() ? 1u : 0u;
+    }
+
+    return count;
+}
+
+UiWindow* DockWindowController::FloatingWindow(const UiWindow& home, usize index) const noexcept {
+    const Entry* owner = FindHome(home);
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (owner == nullptr || entry->home != owner || entry->IsHome()) {
+            continue;
+        }
+
+        if (index == 0) {
+            return entry->window;
+        }
+
+        --index;
+    }
+
+    return nullptr;
+}
+
+DockManager* DockWindowController::FindTabArea(const UiWindow& home, StringView id) const noexcept {
+    const Entry* entry = FindTab(FindHome(home), id, false);
+    return entry != nullptr ? entry->area.Get() : nullptr;
+}
+
+DockWindowController::Entry* DockWindowController::Find(const UiWindow& window) const noexcept {
     for (const UniquePtr<Entry>& entry : entries_) {
         if (entry->window == &window) {
             return entry.Get();
@@ -98,6 +218,78 @@ DockWindowController::Entry* DockWindowController::Find(UiWindow& window) noexce
     }
 
     return nullptr;
+}
+
+DockWindowController::Entry* DockWindowController::FindHome(const UiWindow& window) const noexcept {
+    const Entry* entry = Find(window);
+    return entry != nullptr ? entry->home : nullptr;
+}
+
+DockWindowController::Entry* DockWindowController::FindTab(const Entry* home, StringView id,
+                                                           bool open) const noexcept {
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (home == nullptr || entry->home != home) {
+            continue;
+        }
+
+        if (open ? entry->area->IsOpen(id) : entry->area->FindTabInfo(id).HasValue()) {
+            return entry.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+void DockWindowController::ShowWindow(Entry& entry) noexcept {
+    if (!windows_.AreWindowsHidden()) {
+        entry.window->NativeWindow().ShowAndActivate();
+    }
+}
+
+Result<UniquePtr<platform::Window>>
+DockWindowController::MakeWindow(const platform::WindowDesc& desc) noexcept {
+    return makeWindow_.IsBound() ? makeWindow_.Execute(allocator_, desc)
+                                 : platform::Window::Create(allocator_, desc);
+}
+
+Result<void> DockWindowController::Entry::InvokeTab(StringView id) noexcept {
+    if (const Entry* found = owner.FindTab(this, id, true); found == this) {
+        // 집 영역의 탭은 창을 앞으로 내지 않는다(뒤에서 도는 일이 탭을 보여도 초점을 뺏지 않는다).
+        return area->ActivateTab(id);
+    }
+
+    auto shown = owner.RevealTab(*window, id);
+    if (shown && !shown.Value()) {
+        shown = owner.RestoreFloatingTab(*window, id);
+    }
+
+    if (!shown || shown.Value()) {
+        return shown ? Result<void>::Success() : Result<void>::Failure(shown.Error());
+    }
+
+    if (area->CanRestoreTab(id)) {
+        return area->OpenTab(id);
+    }
+
+    return owner.OpenTabInNewWindow(*window, id, FallbackTabWindowSize);
+}
+
+bool DockWindowController::Entry::IsTabOpen(StringView id) const noexcept {
+    return owner.FindTab(this, id, true) != nullptr;
+}
+
+bool DockWindowController::Entry::IsTabActive(StringView id) const noexcept {
+    const Entry* found = owner.FindTab(this, id, true);
+    return found != nullptr && found->area->IsActive(id);
+}
+
+Result<bool> DockWindowController::Entry::CloseTab(StringView id) noexcept {
+    return owner.CloseTab(*window, id);
+}
+
+bool DockWindowController::Entry::FlashTab(StringView id) noexcept {
+    const Entry* found = owner.FindTab(this, id, true);
+    return found != nullptr && found->area->FlashTab(id);
 }
 
 SharedPtr<DockManager> DockWindowController::FindArea(Entry& source, Vec2 point,
@@ -108,6 +300,11 @@ SharedPtr<DockManager> DockWindowController::FindArea(Entry& source, Vec2 point,
     }
 
     for (const UniquePtr<Entry>& other : entries_) {
+        // 탭은 자기 집의 영역에만 놓인다(UE FDockingDragOperation::CanDockInNode).
+        if (other->home != source.home) {
+            continue;
+        }
+
         platform::Window& window = other->window->NativeWindow();
         if (window.IsCloseRequested() || !window.IsAtDesktopPoint(desktop.Value())) {
             continue;
@@ -150,26 +347,19 @@ Result<void> DockWindowController::FloatTab(Entry& source, StringView id) noexce
                           .desktop = desktop.Value()});
 }
 
-Result<void> DockWindowController::OpenTabInNewWindow(UiWindow& owner, StringView id,
+Result<void> DockWindowController::OpenTabInNewWindow(UiWindow& home, StringView id,
                                                       Vec2 size) noexcept {
-    Entry* source = Find(owner);
+    Entry* source = FindHome(home);
     if (source == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    // 이름 없이 등록한 탭도 있어 등록 여부는 목록으로 본다.
-    bool registered = false;
-    for (usize at = 0; !registered && at < source->area->RegisteredCount(); ++at) {
-        auto info = source->area->TabInfo(at);
-        registered = info && info.Value().id == id;
-    }
-
-    if (!registered) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    if (source->area->IsOpen(id)) {
+    if (FindTab(source, id, true) != nullptr) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (!source->area->FindTabInfo(id).HasValue()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     if (!math::IsFinite(size.x) || !math::IsFinite(size.y) || size.x <= 0 || size.y <= 0) {
@@ -179,65 +369,62 @@ Result<void> DockWindowController::OpenTabInNewWindow(UiWindow& owner, StringVie
     return OpenTabWindow(*source, id, {.size = size, .centered = true});
 }
 
-Result<bool> DockWindowController::RevealTab(StringView id) noexcept {
-    for (const UniquePtr<Entry>& entry : entries_) {
-        if (!entry->area->IsOpen(id)) {
-            continue;
-        }
-
-        if (auto activated = entry->area->ActivateTab(id); !activated) {
-            return Result<bool>::Failure(activated.Error());
-        }
-
-        if (!windows_.AreWindowsHidden()) {
-            entry->window->NativeWindow().ShowAndActivate();
-        }
-
-        return Result<bool>::Success(true);
+Result<bool> DockWindowController::RevealTab(UiWindow& home, StringView id) noexcept {
+    Entry* entry = FindTab(FindHome(home), id, true);
+    if (entry == nullptr) {
+        return Result<bool>::Success(false);
     }
 
-    return Result<bool>::Success(false);
+    if (auto activated = entry->area->ActivateTab(id); !activated) {
+        return Result<bool>::Failure(activated.Error());
+    }
+
+    ShowWindow(*entry);
+    return Result<bool>::Success(true);
 }
 
-Result<bool> DockWindowController::DrawAttention(StringView id) noexcept {
-    auto revealed = RevealTab(id);
+Result<bool> DockWindowController::RestoreFloatingTab(UiWindow& home, StringView id) noexcept {
+    Entry* entry = FindTab(FindHome(home), id, false);
+    if (entry == nullptr || entry->IsHome() || entry->area->IsOpen(id)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto opened = entry->area->OpenTab(id); !opened) {
+        return Result<bool>::Failure(opened.Error());
+    }
+
+    ShowWindow(*entry);
+    return Result<bool>::Success(true);
+}
+
+Result<bool> DockWindowController::DrawAttention(UiWindow& home, StringView id) noexcept {
+    auto revealed = RevealTab(home, id);
     if (!revealed || !revealed.Value()) {
         return revealed;
     }
 
-    for (const UniquePtr<Entry>& entry : entries_) {
-        if (entry->area->FlashTab(id)) {
-            break;
-        }
+    if (const Entry* entry = FindTab(FindHome(home), id, true)) {
+        (void)entry->area->FlashTab(id);
     }
 
     return revealed;
 }
 
-bool DockWindowController::IsTabOpen(StringView id) const noexcept {
-    for (const UniquePtr<Entry>& entry : entries_) {
-        if (entry->area->IsOpen(id)) {
-            return true;
-        }
-    }
-
-    return false;
+bool DockWindowController::IsTabOpen(const UiWindow& home, StringView id) const noexcept {
+    return FindTab(FindHome(home), id, true) != nullptr;
 }
 
-Result<bool> DockWindowController::CloseTab(StringView id) noexcept {
-    for (const UniquePtr<Entry>& entry : entries_) {
-        if (!entry->area->IsOpen(id)) {
-            continue;
-        }
-
-        if (auto closed = entry->area->CloseTab(id); !closed) {
-            return Result<bool>::Failure(closed.Error());
-        }
-
-        return Result<bool>::Success(true);
+Result<bool> DockWindowController::CloseTab(UiWindow& home, StringView id) noexcept {
+    const Entry* entry = FindTab(FindHome(home), id, true);
+    if (entry == nullptr) {
+        return Result<bool>::Success(false);
     }
 
-    return Result<bool>::Success(false);
+    if (auto closed = entry->area->CloseTab(id); !closed) {
+        return Result<bool>::Failure(closed.Error());
+    }
+
+    return Result<bool>::Success(true);
 }
 
 Result<void> DockWindowController::OpenTabWindow(Entry& source, StringView id,
@@ -326,20 +513,18 @@ Result<void> DockWindowController::OpenTabWindow(Entry& source, StringView id,
     desc.frame = platform::WindowFrame::Custom;
     desc.visible = !windows_.AreWindowsHidden();
     desc.icons = windows_.WindowIcons();
-    // 떠 있는 탭 창은 주 창이 OS owner다(UE Nomad 탭 창은 루트 창 native child — 주 창 위에 있고
-    // 작업 표시줄 단추가 없다, 33.19절). 주 창은 모든 떠 있는 창보다 오래 산다.
-    if (UiWindow* primary = windows_.Primary(); primary != nullptr) {
-        desc.owner = &primary->NativeWindow();
-    }
+    // 떠 있는 탭 창은 집 창이 OS owner다(UE FTabManager는 자기 편집기 창의 native child로 연다 — 집
+    // 창 위에 있고 작업 표시줄 단추가 없다, 33.19·33.24절). 집 창은 떠난 창보다 오래 산다.
+    desc.owner = &source.home->window->NativeWindow();
 
-    auto window = platform::Window::Create(allocator_, desc);
+    auto window = MakeWindow(desc);
     // 직접 그린 테두리를 지원하지 않는 플랫폼은 OS 테두리로 연다.
     if (!window && window.Error() == ErrorCode::Unsupported) {
         desc.frame = platform::WindowFrame::System;
         desc.width = static_cast<uint32>(content.x);
         desc.height = static_cast<uint32>(content.y);
         desc.desktopPosition = desktop;
-        window = platform::Window::Create(allocator_, desc);
+        window = MakeWindow(desc);
     }
 
     if (!window) {
@@ -363,7 +548,11 @@ Result<void> DockWindowController::OpenTabWindow(Entry& source, StringView id,
 
     // 닫힌 탭(새 창 열기)은 닫힌 채 옮겨 새 창에서 연다.
     const bool wasOpen = source.area->IsOpen(id);
-    auto attached = Attach(*added.Value(), area.Value());
+    auto attached = AttachEntry(*added.Value(), area.Value(), source.home, {});
+    if (attached && source.home->opened.IsBound()) {
+        attached = source.home->opened.Execute(*added.Value());
+    }
+
     if (attached) {
         attached = source.area->TransferTabTo(id, *area.Value());
     }
@@ -511,21 +700,13 @@ void DockWindowController::OnWindowFrame(UiWindow& window, bool visible) noexcep
 }
 
 bool DockWindowController::ShouldCloseWindow(UiWindow& window) noexcept {
-    // 탭이 모두 빠진 떠 있는 창은 닫는다.
-    Entry* entry = Find(window);
-    return entry != nullptr && entry->area->ActiveChildren().IsEmpty();
+    // 탭이 모두 빠진 떠 있는 창은 닫는다. 집 창은 비어도 남는다.
+    const Entry* entry = Find(window);
+    return entry != nullptr && !entry->IsHome() && entry->area->ActiveChildren().IsEmpty();
 }
 
 Result<void> DockWindowController::ReturnTabs(Entry& entry) noexcept {
-    // 탭은 집합의 주 창 독 영역으로 되돌린다(Attach 순서와 무관).
-    DockManager* primary = nullptr;
-    for (const UniquePtr<Entry>& candidate : entries_) {
-        if (candidate->window->IsPrimary()) {
-            primary = candidate->area.Get();
-        }
-    }
-
-    if (primary == nullptr || entry.window->IsPrimary()) {
+    if (entry.IsHome()) {
         return Result<void>::Success();
     }
 
@@ -535,8 +716,7 @@ Result<void> DockWindowController::ReturnTabs(Entry& entry) noexcept {
             return Result<void>::Failure(info.Error());
         }
 
-        auto moved = entry.area->TransferTabTo(info.Value().id, *primary);
-        if (!moved) {
+        if (auto moved = entry.area->TransferTabTo(info.Value().id, *entry.home->area); !moved) {
             return moved;
         }
     }
@@ -545,27 +725,35 @@ Result<void> DockWindowController::ReturnTabs(Entry& entry) noexcept {
 }
 
 Result<void> DockWindowController::OnWindowClosing(UiWindow& window, bool) noexcept {
+    // 집 창은 아직 닫기를 거절할 수 있다(다른 listener의 물음). 떠난 창은 집 창이 실제로 빠질 때나
+    // 집 창의 주인이 CloseFloatingWindows를 부를 때 닫는다.
     Entry* entry = Find(window);
-    if (entry == nullptr) {
+    if (entry == nullptr || entry->IsHome()) {
         return Result<void>::Success();
     }
 
-    // OS 닫기든 Run 끝이든 그 창의 탭을 닫고 등록은 주 창으로 되돌린다(Docs/Design/UiToolkit
-    // 33.19절 — 열린 채 주 창에 붙이면 종료 저장 배치에 떠 있던 패널이 주 창 자리로 들어간다).
+    // OS 닫기든 Run 끝이든 그 창의 탭을 닫고 등록은 집으로 되돌린다(Docs/Design/UiToolkit 33.19절 —
+    // 열린 채 집 영역에 붙이면 종료 저장 배치에 떠 있던 패널이 집 창 자리로 들어간다).
     entry->area->CloseWindowTabs();
     return ReturnTabs(*entry);
 }
 
 void DockWindowController::OnWindowRemoved(UiWindow& window) noexcept {
-    for (usize index = 0; index < entries_.Size(); ++index) {
-        if (entries_[index]->window != &window) {
-            continue;
-        }
-
-        entries_[index]->area->SetOnExternalDrop({});
-        entries_[index]->area->SetWindowHitTest({});
-        (void)entries_.TryRemoveAt(index, 1);
+    Entry* entry = Find(window);
+    if (entry == nullptr) {
         return;
+    }
+
+    if (entry->IsHome()) {
+        DetachHome(*entry);
+        return;
+    }
+
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        if (entries_[index].Get() == entry) {
+            RemoveEntry(index);
+            return;
+        }
     }
 }
 

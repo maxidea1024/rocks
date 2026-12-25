@@ -164,14 +164,8 @@ void MeshSkeletonTools::BeginRename(const SkeletonItemRef& item) noexcept {
 Result<void> MeshSkeletonTools::ShowTab() noexcept {
     // 독 영역이 없으면 이미 놓인 내용을 쓴다.
     if (const SharedPtr<ui::DockManager> docks = docks_.Lock()) {
-        if (!docks->IsOpen(SkeletalMeshEditorSkeletonTreeTab)) {
-            if (auto opened = docks->OpenTab(SkeletalMeshEditorSkeletonTreeTab); !opened) {
-                return opened;
-            }
-        }
-
-        if (auto active = docks->ActivateTab(SkeletalMeshEditorSkeletonTreeTab); !active) {
-            return active;
+        if (auto shown = docks->InvokeTab(SkeletalMeshEditorSkeletonTreeTab); !shown) {
+            return shown;
         }
     }
 

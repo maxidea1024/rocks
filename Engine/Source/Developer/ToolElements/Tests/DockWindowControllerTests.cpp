@@ -1,0 +1,470 @@
+#include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Localization/Loc.h>
+#include <TestSupport/Test.h>
+#include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Docking/DockWindowController.h>
+#include <UiCore/Rendering/NullUiRenderer.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiRender/VectorImageAtlas.h>
+#include <UiWindowHost/Rendering/EngineUiImages.h>
+#include <UiWindowHost/Window/UiWindowSet.h>
+
+// 창 밖에 띄운 탭 시험이다(Docs/Design/UiToolkit 33.24절 — UE FTabManager의 떠 있는 창): 떠난 창은
+// 저마다 집이 있고, 탭은 같은 집에만 놓이고, 닫히면 집 등록으로 돌아간다. OS 창 대신 바탕화면
+// 자리만 아는 가짜 창을 쓴다.
+namespace rocks::ui {
+
+namespace dock_window_controller_tests_file {
+
+namespace {
+
+constexpr IntVec2 DesktopSize{4000, 2000};
+constexpr uint32 HomeWidth = 600;
+constexpr uint32 HomeHeight = 400;
+constexpr IntVec2 FirstHome{0, 0};
+constexpr IntVec2 SecondHome{1000, 0};
+// 어느 집 창에도 걸치지 않는 바탕화면 지점이다.
+constexpr IntVec2 EmptyDesktop{2500, 1500};
+constexpr Vec2 TabWindowSize{1000, 600};
+constexpr Vec2 TabTitleSize{100, 16};
+
+class FakeDockWindow;
+
+// 가짜 창들의 기록이다. 창보다 오래 산다.
+struct FakeDesktop {
+    explicit FakeDesktop(Allocator& allocator) noexcept : alive(allocator) {
+    }
+
+    Array<FakeDockWindow*> alive;
+    // 공장이 만든 마지막 창이다.
+    FakeDockWindow* last = nullptr;
+    int made = 0;
+    // None이 아니면 공장이 이 오류로 실패한다.
+    ErrorCode fail = ErrorCode::None;
+    // owner가 떠난 창보다 먼저 부서진 적이 있다(OS는 owned 창을 함께 부순다).
+    bool orphaned = false;
+};
+
+class FakeDockWindow final : public platform::Window {
+public:
+    FakeDockWindow(FakeDesktop& desktop, IntVec2 origin, uint32 width, uint32 height,
+                   const platform::Window* owner) noexcept
+        : origin_(origin), width_(width), height_(height), owner_(owner), desktop_(desktop) {
+        REQUIRE(desktop_.alive.TryPushBack(this));
+    }
+
+    ~FakeDockWindow() noexcept override {
+        for (usize index = 0; index < desktop_.alive.Size();) {
+            FakeDockWindow* window = desktop_.alive[index];
+            desktop_.orphaned = desktop_.orphaned || window->owner_ == this;
+            if (window == this) {
+                (void)desktop_.alive.TryRemoveAt(index, 1);
+            } else {
+                ++index;
+            }
+        }
+    }
+
+    void TakeEvents(input::InputQueue&) noexcept override {
+    }
+
+    bool IsCloseRequested() const noexcept override {
+        return closeRequested;
+    }
+
+    void ClearCloseRequest() noexcept override {
+        closeRequested = false;
+    }
+
+    uint32 Width() const noexcept override {
+        return width_;
+    }
+
+    uint32 Height() const noexcept override {
+        return height_;
+    }
+
+    bool ConsumeResize(uint32&, uint32&) noexcept override {
+        return false;
+    }
+
+    bool HasFocus() const noexcept override {
+        return true;
+    }
+
+    bool IsMinimized() const noexcept override {
+        return false;
+    }
+
+    platform::NativeWindowHandle NativeHandle() const noexcept override {
+        return {};
+    }
+
+    Result<void> SetTitle(StringView) noexcept override {
+        return Result<void>::Success();
+    }
+
+    platform::WindowFrame Frame() const noexcept override {
+        return platform::WindowFrame::System;
+    }
+
+    Result<IntVec2> ClientToDesktop(IntVec2 point) const noexcept override {
+        return Result<IntVec2>::Success({point.x + origin_.x, point.y + origin_.y});
+    }
+
+    Result<IntVec2> DesktopToClient(IntVec2 point) const noexcept override {
+        return Result<IntVec2>::Success({point.x - origin_.x, point.y - origin_.y});
+    }
+
+    bool IsAtDesktopPoint(IntVec2 point) const noexcept override {
+        return point.x >= origin_.x && point.y >= origin_.y &&
+               point.x < origin_.x + static_cast<int32>(width_) &&
+               point.y < origin_.y + static_cast<int32>(height_);
+    }
+
+    Result<IntRect> WorkAreaAt(IntVec2) const noexcept override {
+        return Result<IntRect>::Success(IntRect(
+            {-origin_.x, -origin_.y}, {DesktopSize.x - origin_.x, DesktopSize.y - origin_.y}));
+    }
+
+    void ShowAndActivate() noexcept override {
+        ++raised;
+    }
+
+    const platform::Window* Owner() const noexcept {
+        return owner_;
+    }
+
+    bool closeRequested = false;
+    int raised = 0;
+
+private:
+    IntVec2 origin_;
+    uint32 width_;
+    uint32 height_;
+    const platform::Window* owner_;
+    FakeDesktop& desktop_;
+};
+
+// 집 창 하나다: 탭 셋(Details·Outliner는 열림, Clothing은 자리 없이 닫힘)을 등록한 독 영역이다.
+struct DockHome {
+    UiWindow* window = nullptr;
+    FakeDockWindow* native = nullptr;
+    SharedPtr<DockManager> area;
+};
+
+struct WindowBench {
+    WindowBench() noexcept : desktop(allocator) {
+        REQUIRE(RegisterEngineUiImages(icons));
+        auto made = UniquePtr<DockWindowController>::TryMake(allocator, allocator, windows);
+        REQUIRE(made);
+        docks = Move(made.Value());
+        FakeDesktop* log = &desktop;
+        docks->SetWindowMaker(DockWindowController::WindowMaker::CreateLambda(
+            [log](Allocator& owner, const platform::WindowDesc& desc) noexcept
+                -> Result<UniquePtr<platform::Window>> {
+                // 직접 그린 테두리는 못 쓴다(제어가 OS 테두리로 다시 연다).
+                if (desc.frame == platform::WindowFrame::Custom) {
+                    return Result<UniquePtr<platform::Window>>::Failure(ErrorCode::Unsupported);
+                }
+
+                if (log->fail != ErrorCode::None) {
+                    return Result<UniquePtr<platform::Window>>::Failure(log->fail);
+                }
+
+                auto window = UniquePtr<FakeDockWindow>::TryMake(
+                    owner, *log, desc.desktopPosition, desc.width, desc.height, desc.owner);
+                if (!window) {
+                    return Result<UniquePtr<platform::Window>>::Failure(window.Error());
+                }
+
+                ++log->made;
+                log->last = window.Value().Get();
+                return Result<UniquePtr<platform::Window>>::Success(
+                    UniquePtr<platform::Window>(Move(window.Value())));
+            }));
+        AddHome(first, FirstHome);
+        AddHome(second, SecondHome);
+        REQUIRE(windows.Step());
+    }
+
+    ~WindowBench() noexcept {
+        docks.Reset();
+    }
+
+    void AddHome(DockHome& home, IntVec2 origin,
+                 DockWindowController::WindowOpened&& opened = {}) noexcept {
+        auto area = SharedPtr<DockManager>::TryMake(allocator, allocator);
+        REQUIRE(area);
+        home.area = area.Value();
+        for (StringView id :
+             {StringView("Details"), StringView("Outliner"), StringView("Clothing")}) {
+            RegisterTab(*home.area, id);
+        }
+
+        REQUIRE(home.area->OpenTab("Details"));
+        REQUIRE(home.area->Dock("Outliner", "Details", DockSide::Right));
+        auto native = UniquePtr<FakeDockWindow>::TryMake(allocator, desktop, origin, HomeWidth,
+                                                         HomeHeight, nullptr);
+        REQUIRE(native);
+        home.native = native.Value().Get();
+        auto added = windows.Add(UniquePtr<platform::Window>(Move(native.Value())), home.area,
+                                 Invariant("Home"));
+        REQUIRE(added);
+        home.window = added.Value();
+        REQUIRE(docks->Attach(*home.window, home.area, Move(opened)));
+    }
+
+    void RegisterTab(DockManager& area, StringView id) noexcept {
+        auto title = SharedPtr<Frame>::TryMake(allocator, allocator);
+        auto body = SharedPtr<Frame>::TryMake(allocator, allocator);
+        REQUIRE(title && body);
+        title.Value()->SetDesiredSize(TabTitleSize);
+        REQUIRE(area.RegisterTab({id, title.Value(), body.Value()}));
+    }
+
+    // area의 탭 머리를 잡아 바탕화면 지점 drop에 놓는다(끄는 동안 프레임을 돌리지 않는다).
+    void Drag(UiWindow& window, const DockManager& area, StringView id, IntVec2 drop) noexcept {
+        const Element* header = area.TabHeader(id);
+        REQUIRE(header);
+        const Geometry& geometry = header->GetGeometry();
+        const Vec2 from = geometry.render.Apply({geometry.size.x * 0.25f, geometry.size.y * 0.5f});
+        auto client = window.NativeWindow().DesktopToClient(drop);
+        REQUIRE(client);
+        const Vec2 to(static_cast<float>(client.Value().x), static_cast<float>(client.Value().y));
+        Application& app = window.App();
+        (void)app.RoutePointer(
+            {.type = PointerEventType::Down, .position = from, .button = input::MouseButton::Left});
+        (void)app.RoutePointer({.type = PointerEventType::Move, .position = (from + to) * 0.5f});
+        (void)app.RoutePointer({.type = PointerEventType::Move, .position = to});
+        (void)app.RoutePointer(
+            {.type = PointerEventType::Up, .position = to, .button = input::MouseButton::Left});
+    }
+
+    usize Floating(const DockHome& home) const noexcept {
+        return docks->FloatingWindowCount(*home.window);
+    }
+
+    usize WindowCount() noexcept {
+        Array<UiWindow*> list(allocator);
+        return windows.CollectWindows(list) ? list.Size() : 0;
+    }
+
+    static bool Registers(const DockManager& area, StringView id) noexcept {
+        return area.FindTabInfo(id).HasValue();
+    }
+
+    SystemAllocator allocator;
+    FakeDesktop desktop;
+    NullUiRenderer renderer{allocator};
+    VectorImageAtlas icons{allocator, renderer};
+    UiWindowSet windows{allocator, renderer, {}, icons, {}};
+    UniquePtr<DockWindowController> docks;
+    // 첫 집이 주 창이다.
+    DockHome first;
+    DockHome second;
+};
+
+} // namespace
+
+// 끌어낸 탭은 집 창이 owner인 창에 뜨고, 그 창을 닫으면 닫힌 채 집 등록으로 돌아온다. 자리가 없는
+// 탭도 새 창에 열린다.
+TEST(ToolElements_DockWindowTabReturnsHome) {
+    WindowBench bench;
+    DockHome& home = bench.second;
+    bench.Drag(*home.window, *home.area, "Outliner", EmptyDesktop);
+    REQUIRE(bench.Floating(home) == 1);
+    CHECK(bench.Floating(bench.first) == 0);
+    CHECK(bench.desktop.last->Owner() == home.native);
+    CHECK(!WindowBench::Registers(*home.area, "Outliner"));
+    CHECK(bench.docks->IsTabOpen(*home.window, "Outliner"));
+    DockManager* area = bench.docks->FindTabArea(*home.window, "Outliner");
+    REQUIRE(area != nullptr && area != home.area.Get());
+    CHECK(area->IsOpen("Outliner") && area->IsFloatingWindow());
+    REQUIRE(bench.windows.Step());
+
+    bench.desktop.last->closeRequested = true;
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(home) == 0 && bench.WindowCount() == 2);
+    CHECK(WindowBench::Registers(*home.area, "Outliner") && !home.area->IsOpen("Outliner"));
+    CHECK(!home.area->CanRestoreTab("Outliner"));
+
+    // 마지막 탭을 닫아도 창이 닫힌다.
+    REQUIRE(bench.docks->OpenTabInNewWindow(*home.window, "Clothing", TabWindowSize));
+    REQUIRE(bench.Floating(home) == 1);
+    auto closed = bench.docks->CloseTab(*home.window, "Clothing");
+    CHECK(closed && closed.Value());
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(home) == 0);
+    CHECK(WindowBench::Registers(*home.area, "Clothing") && !home.area->IsOpen("Clothing"));
+}
+
+// 같은 id의 탭이 있는 집 둘은 서로의 탭을 보지 않는다.
+TEST(ToolElements_DockWindowHomesDoNotMix) {
+    WindowBench bench;
+    REQUIRE(bench.docks->OpenTabInNewWindow(*bench.second.window, "Clothing", TabWindowSize));
+    CHECK(bench.docks->IsTabOpen(*bench.second.window, "Clothing"));
+    CHECK(!bench.docks->IsTabOpen(*bench.first.window, "Clothing"));
+    CHECK(
+        bench.docks->OpenTabInNewWindow(*bench.second.window, "Clothing", TabWindowSize).Error() ==
+        ErrorCode::AlreadyExists);
+    auto revealed = bench.docks->RevealTab(*bench.first.window, "Clothing");
+    CHECK(revealed && !revealed.Value());
+
+    REQUIRE(bench.docks->OpenTabInNewWindow(*bench.first.window, "Clothing", TabWindowSize));
+    CHECK(bench.Floating(bench.first) == 1 && bench.Floating(bench.second) == 1);
+    CHECK(bench.desktop.last->Owner() == bench.first.native);
+    auto closed = bench.docks->CloseTab(*bench.first.window, "Clothing");
+    CHECK(closed && closed.Value());
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(bench.first) == 0 && bench.Floating(bench.second) == 1);
+
+    // 떠 있는 창을 주어도 그 집이다.
+    UiWindow* floating = bench.docks->FloatingWindow(*bench.second.window, 0);
+    REQUIRE(floating != nullptr);
+    CHECK(bench.docks->IsTabOpen(*floating, "Details"));
+    CHECK(bench.docks->FindTabArea(*floating, "Details") == bench.second.area.Get());
+    CHECK(bench.docks->FloatingWindow(*bench.second.window, 1) == nullptr);
+
+    CHECK(bench.docks->OpenTabInNewWindow(*bench.first.window, "Missing", TabWindowSize).Error() ==
+          ErrorCode::NotFound);
+    CHECK(bench.docks->OpenTabInNewWindow(*bench.first.window, "Clothing", {0, 600}).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
+// 탭은 자기 집의 영역에만 놓인다: 다른 집 창 위에 놓으면 새 창이 되고, 떠 있는 창에서 집 창 위로
+// 놓으면 집에 붙는다.
+TEST(ToolElements_DockWindowDropsStayInsideTheHome) {
+    WindowBench bench;
+    DockHome& home = bench.second;
+    const IntVec2 overFirst{FirstHome.x + 300, FirstHome.y + 200};
+    bench.Drag(*home.window, *home.area, "Outliner", overFirst);
+    REQUIRE(bench.Floating(home) == 1);
+    CHECK(bench.first.area->RegisteredCount() == 3 && home.area->RegisteredCount() == 2);
+    REQUIRE(bench.windows.Step());
+
+    UiWindow* floating = bench.docks->FloatingWindow(*home.window, 0);
+    DockManager* area = bench.docks->FindTabArea(*home.window, "Outliner");
+    REQUIRE(floating != nullptr && area != nullptr);
+    const IntVec2 overHome{SecondHome.x + 300, SecondHome.y + 200};
+    bench.Drag(*floating, *area, "Outliner", overHome);
+    CHECK(home.area->IsOpen("Outliner"));
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(home) == 0 && bench.WindowCount() == 2);
+}
+
+// 집 창이 빠지면 떠난 창이 먼저 빠진다. 제어를 먼저 부수어도 떠난 창이 owner보다 오래 남지 않는다.
+TEST(ToolElements_DockWindowHomeTakesItsWindows) {
+    WindowBench bench;
+    REQUIRE(bench.docks->OpenTabInNewWindow(*bench.second.window, "Clothing", TabWindowSize));
+    REQUIRE(bench.docks->OpenTabInNewWindow(*bench.first.window, "Clothing", TabWindowSize));
+    REQUIRE(bench.WindowCount() == 4);
+    bench.windows.Remove(*bench.second.window);
+    CHECK(!bench.desktop.orphaned);
+    CHECK(bench.WindowCount() == 2 && bench.Floating(bench.first) == 1);
+    CHECK(WindowBench::Registers(*bench.second.area, "Clothing"));
+    CHECK(!bench.second.area->IsOpen("Clothing"));
+    REQUIRE(bench.windows.Step());
+
+    bench.AddHome(bench.second, SecondHome);
+    REQUIRE(bench.docks->OpenTabInNewWindow(*bench.second.window, "Clothing", TabWindowSize));
+    bench.docks.Reset();
+    CHECK(!bench.desktop.orphaned);
+    CHECK(WindowBench::Registers(*bench.second.area, "Clothing"));
+}
+
+// 집 주인이 내용을 놓기 전에 부르는 닫기다: 탭은 바로 돌아오고 빈 창은 다음 Step에 빠진다.
+TEST(ToolElements_DockWindowCloseFloatingWindows) {
+    WindowBench bench;
+    DockHome& home = bench.second;
+    REQUIRE(bench.docks->OpenTabInNewWindow(*home.window, "Clothing", TabWindowSize));
+    bench.Drag(*home.window, *home.area, "Outliner", EmptyDesktop);
+    REQUIRE(bench.docks->OpenTabInNewWindow(*bench.first.window, "Clothing", TabWindowSize));
+    REQUIRE(bench.Floating(home) == 2);
+    bench.docks->CloseFloatingWindows(*home.window);
+    CHECK(home.area->RegisteredCount() == 3);
+    CHECK(!home.area->IsOpen("Clothing") && !home.area->IsOpen("Outliner"));
+    CHECK(home.area->IsOpen("Details"));
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(home) == 0 && bench.Floating(bench.first) == 1);
+}
+
+// 창을 만들지 못하면 탭은 있던 자리에 그대로 남는다.
+TEST(ToolElements_DockWindowFailureKeepsTheTab) {
+    WindowBench bench;
+    bench.desktop.fail = ErrorCode::DependencyFailed;
+    CHECK(bench.docks->OpenTabInNewWindow(*bench.first.window, "Clothing", TabWindowSize).Error() ==
+          ErrorCode::DependencyFailed);
+    CHECK(WindowBench::Registers(*bench.first.area, "Clothing"));
+    CHECK(!bench.first.area->IsOpen("Clothing"));
+    bench.Drag(*bench.first.window, *bench.first.area, "Outliner", EmptyDesktop);
+    CHECK(bench.first.area->IsOpen("Outliner") && bench.WindowCount() == 2);
+    bench.desktop.fail = ErrorCode::None;
+
+    // 창 열림을 받은 쪽이 실패해도 창이 남지 않는다. 열린 탭은 열린 채다.
+    DockHome third;
+    int opened = 0;
+    int* calls = &opened;
+    bench.AddHome(third, {0, 1000},
+                  DockWindowController::WindowOpened::CreateLambda([calls](UiWindow&) noexcept {
+                      return ++*calls == 3 ? Result<void>::Success()
+                                           : Result<void>::Failure(ErrorCode::OutOfMemory);
+                  }));
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.docks->OpenTabInNewWindow(*third.window, "Clothing", TabWindowSize).Error() ==
+          ErrorCode::OutOfMemory);
+    bench.Drag(*third.window, *third.area, "Outliner", EmptyDesktop);
+    CHECK(opened == 2 && bench.WindowCount() == 3 && bench.Floating(third) == 0);
+    CHECK(third.area->IsOpen("Outliner") && WindowBench::Registers(*third.area, "Clothing"));
+    REQUIRE(bench.docks->OpenTabInNewWindow(*third.window, "Clothing", TabWindowSize));
+    CHECK(opened == 3 && bench.Floating(third) == 1);
+}
+
+// 묶음의 탭 보이기 순서다(UE InvokeTab): 열린 탭은 앞으로, 닫힌 자리가 있으면 그 자리, 아니면 새
+// 창이다. 띄운 창의 영역에 물어도 같다.
+TEST(ToolElements_DockWindowInvokeTabOrder) {
+    WindowBench bench;
+    DockManager& home = *bench.first.area;
+    CHECK(home.InvokeTab("Missing").Error() == ErrorCode::NotFound);
+    REQUIRE(home.Dock("Outliner", "Details", DockSide::Center));
+    REQUIRE(!home.IsActive("Details"));
+    REQUIRE(home.InvokeTab("Details"));
+    CHECK(home.IsActiveInGroup("Details") && home.IsOpenInGroup("Outliner"));
+    CHECK(!home.IsActiveInGroup("Outliner"));
+
+    REQUIRE(home.CloseTab("Outliner"));
+    CHECK(!home.IsOpenInGroup("Outliner"));
+    REQUIRE(home.InvokeTab("Outliner"));
+    CHECK(home.IsOpen("Outliner") && bench.desktop.made == 0);
+
+    // 자리가 없는 탭은 새 창이다. 다시 보이면 그 창이 앞으로 온다.
+    REQUIRE(home.InvokeTab("Clothing"));
+    REQUIRE(bench.Floating(bench.first) == 1);
+    CHECK(home.IsOpenInGroup("Clothing") && home.IsActiveInGroup("Clothing"));
+    FakeDockWindow& native = *bench.desktop.last;
+    const int raised = native.raised;
+    REQUIRE(home.InvokeTab("Clothing"));
+    CHECK(native.raised == raised + 1 && bench.desktop.made == 1);
+    CHECK(home.FlashInGroup("Clothing"));
+
+    // 탭 둘을 띄운 창에서 하나만 닫으면 그 창에 되살아난다.
+    DockManager* floating = bench.docks->FindTabArea(*bench.first.window, "Clothing");
+    REQUIRE(floating != nullptr);
+    REQUIRE(home.TransferTabTo("Outliner", *floating, "Clothing", DockSide::Right));
+    REQUIRE(home.CloseInGroup("Clothing"));
+    CHECK(home.CloseInGroup("Clothing").Error() == ErrorCode::NotFound);
+    REQUIRE(bench.windows.Step());
+    REQUIRE(bench.Floating(bench.first) == 1);
+    CHECK(!home.IsOpenInGroup("Clothing") && !home.FlashInGroup("Clothing"));
+    REQUIRE(home.InvokeTab("Clothing"));
+    CHECK(floating->IsOpen("Clothing") && bench.desktop.made == 1);
+
+    REQUIRE(floating->InvokeTab("Details"));
+    CHECK(floating->IsActiveInGroup("Details") && home.IsActive("Details"));
+}
+
+} // namespace dock_window_controller_tests_file
+
+} // namespace rocks::ui

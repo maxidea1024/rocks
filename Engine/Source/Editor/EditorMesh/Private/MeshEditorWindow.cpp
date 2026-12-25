@@ -580,11 +580,7 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
         ready = area.SetClosedPlace(tabs.previewScene, tabs.details, ui::DockSide::Center);
     }
 
-    // Clothing 탭도 세부와 같은 묶음에 열린다. 자리가 없으면 칠할 Viewport를 덮는다(12.5절).
-    if (ready && args.kind == MeshEditorKind::Skeletal) {
-        ready =
-            area.SetClosedPlace(SkeletalMeshEditorClothingTab, tabs.details, ui::DockSide::Center);
-    }
+    // Clothing 탭은 자리를 두지 않아 새 창에 열린다(12.5절 1 — UE와 같다).
 
     // Find/Replace 탭은 viewport 아래에 열린다(17.12절 MX9h2 1).
     if (ready && nameFind_) {
@@ -1065,7 +1061,7 @@ Result<void> MeshEditorWindow::RegisterSockets(const MeshEditorWindowArgs& args,
 
 bool MeshEditorWindow::IsClothPaintActive() const noexcept {
     return !released_ && clothing_ && clothing_->Paint().IsActive() &&
-           docks_->IsOpen(SkeletalMeshEditorClothingTab);
+           docks_->IsOpenInGroup(SkeletalMeshEditorClothingTab);
 }
 
 void MeshEditorWindow::SetClothPaintActive(bool active) noexcept {
@@ -1075,14 +1071,7 @@ void MeshEditorWindow::SetClothPaintActive(bool active) noexcept {
 
     if (active) {
         // 닫힌 탭을 열면 내용이 칠하기를 끄므로 탭이 먼저다.
-        auto shown = docks_->IsOpen(SkeletalMeshEditorClothingTab)
-                         ? Result<void>::Success()
-                         : docks_->OpenTab(SkeletalMeshEditorClothingTab);
-        if (shown) {
-            shown = docks_->ActivateTab(SkeletalMeshEditorClothingTab);
-        }
-
-        if (!shown) {
+        if (auto shown = docks_->InvokeTab(SkeletalMeshEditorClothingTab); !shown) {
             Log::Warning(LogEditorMesh,
                          "The cloth paint tool needs the Clothing tab, which could not be opened "
                          "({Error})",
@@ -1099,13 +1088,7 @@ void MeshEditorWindow::FindCurveUses(Name curve) noexcept {
         return;
     }
 
-    auto shown = docks_->IsOpen(SkeletalMeshEditorFindReplaceTab)
-                     ? Result<void>::Success()
-                     : docks_->OpenTab(SkeletalMeshEditorFindReplaceTab);
-    if (shown) {
-        shown = docks_->ActivateTab(SkeletalMeshEditorFindReplaceTab);
-    }
-
+    auto shown = docks_->InvokeTab(SkeletalMeshEditorFindReplaceTab);
     if (shown && curve.IsNone()) {
         shown = nameFind_->FindUses({.kind = AnimationNameKind::Curve});
     } else if (shown) {
