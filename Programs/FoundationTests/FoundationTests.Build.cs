@@ -188,8 +188,6 @@ public abstract class TestsModule : ModuleRules
         ["GameplayInteractions"] = ["SmartObjects", "SmartObjectsTestFixtures", "WorldConditions", "WorldConditionsTestFixtures", "StateTree", "StateTreeTestFixtures",
             "GameplayStateTree", "GameplayStateTreeTestFixtures", "Ai", "AiTestFixtures", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing",
             "EngineAssets", "Gameplay", "Navigation", "Physics", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost"],
-        // The gameplay debugger tests (Docs/Design/GameplayDebugger) read the warnings back with the log capture of the GameFeatures tests.
-        ["GameplayDebugger"] = ["GameFeatures"],
         // The saved world state tests (Docs/Design/SaveGame.ko.md section 7) take level bodies of the world fixture actors down and up.
         ["WorldSave"] = ["LevelAssets", "ObjectSerialization", "SaveGame", "SaveGameTestFixtures", "WorldTestFixtures"],
         // The save game tests (Docs/Design/SaveGame.ko.md, SV1 to SV3) store the fixture save classes, rewrite file headers with their own hash and
@@ -413,7 +411,7 @@ public abstract class TestsModule : ModuleRules
             "SparksTestHost"],
         // The gameplay debugger tests (Docs/Design/GameplayDebugger section 3.8, GD2) run a game with a local player, key input and a settings
         // context that saves the user file. The free camera test (section 5.8, GD6) traces a wall in a World with the physics subsystem.
-        ["GameplayDebugger"] = ["Config", "ConfigTestFixtures", "Engine", "Gameplay", "Input", "InputActions", "ModuleLoader", "Physics", "World"],
+        ["GameplayDebugger"] = ["Config", "ConfigTestFixtures", "Engine", "GameFeatures", "Gameplay", "Input", "InputActions", "ModuleLoader", "Physics", "World"],
         // The game feature data tests (Docs/Design/ModularGameplay section 6.9, MG6b) build data assets with the actions of the fixture module in the
         // asset test registries, and the cook processor tests cook them like the asset cooker does.
         // The state machine tests (MG6c) run an engine with the feature subsystem on cooked data packages, a project descriptor and a settings context.
