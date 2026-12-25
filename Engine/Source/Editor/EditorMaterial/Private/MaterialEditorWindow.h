@@ -270,8 +270,12 @@ private:
     // 이으면 오류 줄과 노드 표지가 생기며 줄을 열면 그 노드로 간다. undo 하나로 사라진다. 프레임을
     // 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckStats(const PanelSelfCheckContext& context) noexcept;
-    // Custom 노드의 틀린 HLSL이 그 노드의 오류로 나오고 되돌리면 사라지는지 본다.
-    bool SelfCheckShaderErrors(const PanelSelfCheckContext& context) noexcept;
+    // 결과 노드의 쓰이는 입력 input에 입력이 빠진 노드를 이어 오류 줄과 표지를 본다.
+    bool SelfCheckMissingInput(const PanelSelfCheckContext& context,
+                               const GraphPinRef& input) noexcept;
+    // input에 이은 Custom 노드의 틀린 HLSL이 그 노드의 오류로 나오고 되돌리면 사라지는지 본다.
+    bool SelfCheckShaderErrors(const PanelSelfCheckContext& context,
+                               const GraphPinRef& input) noexcept;
     // 노드 속성 self-check다(MaterialEditor 7.5절 ME2b·ME2d): 새 Constant3을 고르면 Details가 그
     // 속성이고, 색 바꾸기와 기준값 되돌리기가 undo 하나씩이며, 끄는 동안 노드가 따라 바뀌고
     // 취소하면 돌아온다. 결과 노드가 든 선택과 빈 선택은 머티리얼이고 섞인 선택은 설명만 함께

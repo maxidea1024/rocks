@@ -7,6 +7,7 @@
 #include "EditorMaterialLog.h"
 #include "MaterialDiagnosis.h"
 #include "MaterialEditorCommands.h"
+#include "MaterialPinPresenter.h"
 #include "MaterialStatsListing.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -25,6 +26,7 @@
 #include <GraphView/GraphSessionModel.h>
 #include <Localization/Loc.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialSchema/MaterialOutputPins.h>
 #include <Object/PropertyPath.h>
 #include <Platform/Clock.h>
 #include <PlatformWindow/Clipboard.h>
@@ -241,7 +243,39 @@ bool MaterialEditorWindow::SelfCheckStats(const PanelSelfCheckContext& context) 
         return false;
     }
 
-    const GraphPinRef pins[] = {*input};
+    // Surface가 이어져 있으면 다른 입력은 쓰이지 않아 오류도 없다. 끊고 시험한 뒤 되돌린다.
+    const GraphPinRef surface{input->node, pins_->OutputKey(material::MaterialOutputPin::Surface),
+                              nodegraph::PinDirection::Input};
+    const bool unwired = !pins_->Look(material::MaterialOutputPin::BaseColor).visible;
+    if (unwired &&
+        !expect(canvas_->BreakPinLinks(surface) && settle(), "the Surface link can be broken")) {
+        return false;
+    }
+
+    passed = SelfCheckMissingInput(context, *input) && passed;
+    passed = SelfCheckShaderErrors(context, *input) && passed;
+    canvas_->ClearSelection();
+    expect(!unwired || (canvas_->UndoEdit() && settle() && diagnosis_->ErrorCount() == 0),
+           "one undo restores the Surface link");
+    return passed;
+}
+
+bool MaterialEditorWindow::SelfCheckMissingInput(const PanelSelfCheckContext& context,
+                                                 const GraphPinRef& input) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        if (!condition) {
+            Log::Error(LogEditorMaterial, "Material stats self check failed: {Check}", what);
+            passed = false;
+        }
+
+        return condition;
+    };
+    const auto settle = [&]() noexcept {
+        Update();
+        return context.drawFrames.Execute();
+    };
+    const GraphPinRef pins[] = {input};
     canvas_->ClearSelection();
     if (!expect(AddNodeFromMenu(pins, MaterialStatsSelfCheckNode) &&
                     canvas_->Selection().Count() == 1,
@@ -249,6 +283,7 @@ bool MaterialEditorWindow::SelfCheckStats(const PanelSelfCheckContext& context) 
         return false;
     }
 
+    ui::Application* app = ui::Application::Find(*canvas_);
     const Guid node = *canvas_->Selection().begin();
     canvas_->ClearSelection();
     (void)app->SetFocus(0, *canvas_);
@@ -265,7 +300,7 @@ bool MaterialEditorWindow::SelfCheckStats(const PanelSelfCheckContext& context) 
     }
 
     expect(opened && canvas_->IsSelected(node) && context.drawFrames.Execute() &&
-               capture(MaterialStatsErrorsCapture),
+               (!context.capture.IsBound() || context.capture.Execute(MaterialStatsErrorsCapture)),
            "opening an error leads to its node");
     // 오류가 그대로인 편집은 사용자가 닫은 탭을 다시 열지 않는다.
     canvas_->ClearSelection();
@@ -283,10 +318,11 @@ bool MaterialEditorWindow::SelfCheckStats(const PanelSelfCheckContext& context) 
     expect(commands_->Execute(MaterialEditorStatsCommand) &&
                docks_->IsActive(MaterialEditorStatsTab) && context.drawFrames.Execute(),
            "the Stats command opens the tab again");
-    return SelfCheckShaderErrors(context) && passed;
+    return passed;
 }
 
-bool MaterialEditorWindow::SelfCheckShaderErrors(const PanelSelfCheckContext& context) noexcept {
+bool MaterialEditorWindow::SelfCheckShaderErrors(const PanelSelfCheckContext& context,
+                                                 const GraphPinRef& input) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         if (!condition) {
@@ -296,12 +332,7 @@ bool MaterialEditorWindow::SelfCheckShaderErrors(const PanelSelfCheckContext& co
 
         return condition;
     };
-    const Optional<GraphPinRef> input = ResultFirstInput();
-    if (!expect(nodes_ && input.HasValue(), "the material graph has a result node")) {
-        return false;
-    }
-
-    const GraphPinRef pins[] = {*input};
+    const GraphPinRef pins[] = {input};
     canvas_->ClearSelection();
     if (!expect(AddNodeFromMenu(pins, MaterialStatsSelfCheckCustom) &&
                     canvas_->Selection().Count() == 1,

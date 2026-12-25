@@ -35,7 +35,7 @@ constexpr Guid DiagnosedCopy{0x4e46, 9};
 constexpr Guid DiagnosedParameter{0x4e46, 10};
 constexpr StringView BrokenCode = "return UnknownValue;";
 constexpr StringView EmissivePin = "EmissiveColor";
-constexpr StringView BasePin = "BaseColor";
+constexpr StringView OffsetPin = "WorldPositionOffset";
 constexpr uint32 TextureCoordinateComponents = 2;
 
 struct DiagnosisBench {
@@ -369,13 +369,13 @@ TEST(MaterialDiagnosis_FailedCheckWaitsForTheNextOne) {
     CHECK(!missing.HasShaderChanges());
 }
 
-// 노드 하나에 오류가 여럿이면 모두 남는다.
+// 노드 하나에 오류가 여럿이면 모두 남는다. 픽셀과 정점 출력에 하나씩 둔다.
 TEST(MaterialDiagnosis_SeveralErrorsOnOneNode) {
     DiagnosisBench bench;
     REQUIRE(bench.ok);
     REQUIRE(bench.AddCall(SecondFunctionId, {{SecondA, "A"}, {SecondC, "C"}}, SecondExtra) &&
             bench.Wire(DiagnosedCall, bench.nodes.Pin(SecondResult), DiagnosedOutput,
-                       bench.nodes.Intern(BasePin)));
+                       bench.nodes.Intern(OffsetPin)));
     REQUIRE(bench.diagnosis->Update());
     REQUIRE(bench.diagnosis->ErrorCount() == 2);
     for (const GraphDiagnostic& diagnostic : bench.diagnosis->Diagnostics().items) {
