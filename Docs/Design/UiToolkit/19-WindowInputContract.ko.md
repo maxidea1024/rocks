@@ -57,9 +57,12 @@
 - 열거는 `enum class WindowMode : uint8 { Windowed, WindowedFullscreen, Fullscreen }`이다.
   - `WindowedFullscreen`은 모니터의 지금 해상도로 덮는다. `Fullscreen`은 모니터의 해상도를 `SetFullscreenSize(IntVec2)`로 정한 크기로 바꾸고 덮는다(UE `EWindowMode::Fullscreen` + `RequestResolutionChange`). 크기를 정하지 않았으면(0, 0) 해상도를 바꾸지 않는다.
   - 해상도는 창 backend가 바꾼다(`ChangeDisplaySettingsExW`, `CDS_FULLSCREEN` — UE OpenGL `PlatformResizeGLContext`와 같다). UE D3D는 DXGI 독점 상태로 바꾸지만, 창이 하면 렌더러 backend가 무엇이든 같고 스왑 체인은 크기 변경만 처리한다. flip 스왑 체인이 모니터를 덮으면 OS가 합성을 건너뛰므로 독점 상태와 지연이 같다.
-  - 크기는 모니터가 가진 해상도여야 한다(`SupportsFullscreenSize`). 아니면 `SetFullscreenSize`가 Unsupported이고 아무것도 바꾸지 않는다. UE는 목록의 첫 해상도로 바꾸지만, 고르지 않은 해상도가 되는 것을 숨기지 않는다. 주사율은 지금 값이 있으면 그것, 없으면 가장 높은 값이다.
+  - 크기는 모니터가 가진 해상도여야 한다(`SupportsFullscreenSize`). 아니면 `SetFullscreenSize`가 Unsupported이고 아무것도 바꾸지 않는다. UE는 목록의 첫 해상도로 바꾸지만, 고르지 않은 해상도가 되는 것을 숨기지 않는다. 주사율은 사용자가 OS 설정에 정한 값(레지스트리의 모드)이 그 크기에 있으면 그것, 없으면 가장 높은 값이다. 지금 값을 쓰면 다른 앱이 잠깐 낮춘 주사율을 물려받는다.
+  - 해상도는 창이 앞에 있을 때만 바꾼다. 숨었거나 뒤에 있으면 크기만 검사해 두고, 창이 활성화될 때(`WM_ACTIVATE`) 바꾼다. 그때 실패하면 모니터의 지금 해상도로 덮은 채 둔다.
   - 다른 앱으로 옮기면(`WM_ACTIVATEAPP` 해제) 해상도를 되돌리고 창을 내린다. 돌아오면 다시 바꾼다. 창을 부수면 되돌리고, 프로세스가 죽으면 OS가 되돌린다(`CDS_FULLSCREEN`).
-  - 전체 화면 창은 모니터의 크기나 배율이 바뀌면(`WM_DISPLAYCHANGE`·`WM_DPICHANGED`) 새 크기로 다시 덮는다.
+  - 전체 화면 창은 모니터의 크기나 배율이 바뀌면(`WM_DISPLAYCHANGE`·`WM_DPICHANGED`) 새 크기로 다시 덮는다. 전체 화면을 나올 때 배율이 들어올 때와 다르면, 원래 배율이 돌아온 뒤 기억한 자리와 크기를 다시 준다.
+  - 모니터는 `MonitorCount()`·`MonitorIndex()`로 알고 `MoveToMonitor(index)`로 옮긴다. 번호는 OS가 붙인 장치 번호의 순서다(UE `FDisplayMetrics::MonitorInfo`). 옮겨도 창 모드는 그대로이고, 전체 화면에서 돌아올 자리도 새 모니터의 가운데로 옮긴다. `Fullscreen`의 해상도를 새 모니터가 갖지 않으면 Unsupported이고 아무것도 바뀌지 않는다. UE는 게임 창을 모니터 번호로 옮기는 함수가 없어 게임이 좌표를 계산하지만, 배율과 해상도 되돌리기를 함께 다뤄야 하므로 창이 맡는다.
+  - 크기를 픽셀로 정할 때는 `SetClientPixels`를 쓴다. `SetClientSize`의 논리 크기로는 배율 150 %에서 너비 1600 픽셀을 나타낼 수 없다.
   - `GetWindowMode()`는 실제 모드를 돌려준다(UE).
   - Android는 `WindowedFullscreen`(몰입 모드)만 되고, 다른 값은 Unsupported다.
 - API는 `Window::SetWindowMode(WindowMode)`·`GetWindowMode()`다. `ToggleFullscreen`·`IsFullscreen`은 지운다(하위호환 없음).

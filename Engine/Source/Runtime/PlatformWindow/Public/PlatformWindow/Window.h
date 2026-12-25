@@ -421,6 +421,8 @@ public:
     // 모드를 바꾸지 않는다. 같은 모드면 아무것도 하지 않는다. 지원하지 않는 모드는 Unsupported다(창
     // backend가 없는 플랫폼은 Windowed 외 전부).
     virtual Result<void> SetWindowMode(WindowMode mode) noexcept;
+    // 창이 놓인 모니터를 뜻하는 번호다.
+    static constexpr uint32 CurrentMonitor = 0xffffffffu;
     // 실제 창 모드다(UE GetWindowMode).
     virtual WindowMode GetWindowMode() const noexcept;
     // Fullscreen 모드의 해상도(픽셀)를 정한다. (0, 0)은 모니터의 지금 해상도다. 이미 Fullscreen이면
@@ -432,8 +434,23 @@ public:
     //         (void)window.SetWindowMode(WindowMode::Fullscreen);
     //     }
     virtual Result<void> SetFullscreenSize(IntVec2 size) noexcept;
-    // 창이 놓인 모니터가 이 해상도를 갖는지다.
-    virtual bool SupportsFullscreenSize(IntVec2 size) const noexcept;
+    // monitor가 이 해상도를 갖는지다. 정하지 않으면 창이 놓인 모니터다.
+    virtual bool SupportsFullscreenSize(IntVec2 size,
+                                        uint32 monitor = CurrentMonitor) const noexcept;
+    // 데스크톱에 연결된 모니터의 수다. 창 backend가 없는 플랫폼은 1이다.
+    virtual uint32 MonitorCount() const noexcept;
+    // 창이 놓인 모니터의 번호다(0부터, OS가 붙인 장치 번호의 순서 — UE FDisplayMetrics의
+    // MonitorInfo에 대응한다).
+    virtual uint32 MonitorIndex() const noexcept;
+    // 창을 그 모니터로 옮긴다. 창 모드는 그대로다: 테두리 없는 창과 Fullscreen은 그 모니터를 덮고,
+    // 보통 창은 작업 영역 가운데에 놓이며, 전체 화면에서 돌아올 자리도 함께 옮긴다. 이미 그
+    // 모니터면 아무것도 하지 않는다. 없는 번호는 InvalidArgument, Fullscreen의 해상도를 그 모니터가
+    // 갖지 않으면 Unsupported이고 아무것도 바뀌지 않는다.
+    //
+    // 예: if (window.MonitorCount() > 1) {
+    //         (void)window.MoveToMonitor(1);
+    //     }
+    virtual Result<void> MoveToMonitor(uint32 index) noexcept;
     // 크기를 바꿀 수 있는 창인지다(WindowDesc::resizable). 아니면 최대화도 할 수 없다.
     virtual bool IsResizable() const noexcept;
     // 최소화·최대화를 허용하는 창인지다(WindowDesc::minimizable·maximizable — UE HasMinimizeBox·
@@ -477,6 +494,9 @@ public:
     // 41.3절 내용에 맞춘 모달 창). 크기 이벤트는 평소처럼 ConsumeResize로 온다. 0이면
     // InvalidArgument, OS 실패는 DependencyFailed, 지원하지 않는 플랫폼은 Unsupported다.
     virtual Result<void> SetClientSize(uint32 width, uint32 height) noexcept;
+    // client 크기를 픽셀로 정한다(UE SWindow::Resize와 같은 단위). 논리 크기로는 나타낼 수 없는
+    // 크기(배율 150 %의 1600 픽셀)도 그대로 된다. 오류는 SetClientSize와 같다.
+    virtual Result<void> SetClientPixels(IntVec2 size) noexcept;
     // other 창 가운데에 창 전체를 놓는다(other 모니터의 작업 영역으로 줄이고 그 안으로 밀어 넣는다
     // — 41.3절, other가 최소화돼 있으면 그 모니터 가운데). other에 native 창이 없으면
     // InvalidArgument, OS 실패는 DependencyFailed, 지원하지 않는 플랫폼은 Unsupported다.

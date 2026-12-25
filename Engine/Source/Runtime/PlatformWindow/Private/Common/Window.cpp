@@ -25,6 +25,10 @@ Result<void> Window::SetClientSize(uint32, uint32) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+Result<void> Window::SetClientPixels(IntVec2) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 Result<void> Window::CenterOn(const Window&) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
@@ -58,8 +62,20 @@ Result<void> Window::SetFullscreenSize(IntVec2 size) noexcept {
                              : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
-bool Window::SupportsFullscreenSize(IntVec2) const noexcept {
+bool Window::SupportsFullscreenSize(IntVec2, uint32) const noexcept {
     return false;
+}
+
+uint32 Window::MonitorCount() const noexcept {
+    return 1;
+}
+
+uint32 Window::MonitorIndex() const noexcept {
+    return 0;
+}
+
+Result<void> Window::MoveToMonitor(uint32 index) noexcept {
+    return index == 0 ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 bool Window::IsResizable() const noexcept {
