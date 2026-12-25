@@ -304,6 +304,8 @@ TEST(InstanceGroupBatch_EveryPassDrawsEveryInstance) {
     options[3].usesDistortion = true;
     options[3].writesVelocity = true;
     options[3].frontLayerTranslucency = true;
+    // 앞층 반사 pass는 빛을 받는 shading model만 그린다.
+    options[3].shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
     options[4].shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
     options[5].isSky = true;
     options[6].domain = MaterialDomain::Volume;

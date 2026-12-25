@@ -9,6 +9,7 @@
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/VoxelConeTracing.h>
+#include <Renderer/VoxelPageCounts.h>
 #include <TestSupport/Test.h>
 #include <string.h>
 
@@ -343,8 +344,6 @@ TEST(VoxelConeTracing_StalePagesTakeTurns) {
     CHECK(clipmap.IsDirty(0, IntVec3(0, 0, 0)) && !clipmap.IsStale(0, IntVec3(0, 0, 0)));
 }
 
-// 분리축 판정: 상자를 지나는 삼각형은 겹치고, 평면이 상자 밖이거나 모서리 축으로 떨어진 삼각형은
-// 겹치지 않으며, 면에 닿는 삼각형은 겹침이지만 경계 표지가 선다.
 // 페이지 하나만 다시 만들 때가 된 것으로 둔다: 점유 페이지만, dirty는 그대로다.
 TEST(VoxelConeTracing_MarksOnePageStale) {
     SystemAllocator allocator;
@@ -373,6 +372,70 @@ TEST(VoxelConeTracing_MarksOnePageStale) {
     CHECK(updates.Size() == 1 && updates[0].page == first && !clipmap.IsStale(0, first));
 }
 
+// 페이지마다의 수(windowCounts)로 점유하고, 표시(MarkPages)는 점유 페이지에만 남는다. 층이 여럿일
+// 때처럼 dirty만 먼저 고르고 나서 남은 예산으로 stale을 고를 수 있다.
+TEST(VoxelConeTracing_WindowCountsAndMarks) {
+    SystemAllocator allocator;
+    render::VoxelConeTracingSettings settings = SmallSettings();
+    settings.levels = 2;
+    render::VoxelClipmap clipmap(allocator);
+    render::VoxelPageCounts counts(allocator);
+    REQUIRE(clipmap.Configure(settings) && counts.Configure(settings));
+    const double page = render::VoxelPageSizeOfLevel(settings, 0);
+    const auto cell = [&](double x) noexcept {
+        return render::VoxelBounds{Vec3d(x * page + 1.0, 1.0, 1.0),
+                                   Vec3d(x * page + 2.0, 2.0, 2.0)};
+    };
+    const Vec3d camera(1.0, 1.0, 1.0);
+    counts.MoveWindow(camera);
+    REQUIRE(counts.NeedsRefill());
+    // Refill을 기다리는 동안 Add는 표시만 남긴다.
+    counts.Add(cell(0.0));
+    counts.Add(cell(1.0));
+    counts.Refill(cell(0.0));
+    counts.Refill(cell(1.0));
+    counts.FinishRefill();
+    clipmap.Update(camera, {}, {}, counts.Counts());
+    clipmap.MarkPages(counts.Marks());
+    const IntVec3 first(0, 0, 0);
+    const IntVec3 second(1, 0, 0);
+    CHECK(clipmap.IsOccupied(0, first) && clipmap.IsOccupied(0, second));
+    CHECK(!clipmap.IsOccupied(0, IntVec3(0, 1, 0)) && clipmap.IsOccupied(1, first));
+    Array<render::VoxelPageUpdate> updates(allocator);
+    clipmap.TakeUpdates(8, updates);
+    REQUIRE(updates.Size() == 3);
+
+    // 같은 페이지에 상자 하나가 더 들어왔다 나가도 점유는 남는다.
+    counts.MoveWindow(camera);
+    CHECK(!counts.NeedsRefill());
+    counts.Add(cell(0.25));
+    counts.Remove(cell(0.25));
+    counts.MarkStale(cell(1.0));
+    clipmap.Update(camera, {}, {}, counts.Counts());
+    clipmap.MarkPages(counts.Marks());
+    CHECK(clipmap.IsDirty(0, first) && clipmap.IsStale(0, second));
+    // 단계 1의 페이지는 둘 다 받았다. dirty가 이긴다.
+    CHECK(clipmap.IsDirty(1, first) && !clipmap.IsStale(1, first));
+    updates.Clear();
+    clipmap.AppendDirtyUpdates(8, updates);
+    REQUIRE(updates.Size() == 2);
+    CHECK(clipmap.IsStale(0, second));
+    clipmap.AppendStaleUpdates(8, updates);
+    REQUIRE(updates.Size() == 3);
+    CHECK(updates[2].page == second && !clipmap.IsStale(0, second));
+
+    // 모두 나가면 점유가 풀린다. 비점유 페이지는 표시해도 고르지 않는다.
+    counts.MoveWindow(camera);
+    counts.Remove(cell(0.0));
+    counts.Remove(cell(1.0));
+    clipmap.Update(camera, {}, {}, counts.Counts());
+    clipmap.MarkPages(counts.Marks());
+    clipmap.TakeUpdates(8, updates);
+    CHECK(updates.IsEmpty() && !clipmap.IsOccupied(0, first) && !clipmap.IsOccupied(1, first));
+}
+
+// 분리축 판정: 상자를 지나는 삼각형은 겹치고, 평면이 상자 밖이거나 모서리 축으로 떨어진 삼각형은
+// 겹치지 않으며, 면에 닿는 삼각형은 겹침이지만 경계 마커가 선다.
 TEST(VoxelConeTracing_TriangleBoxOverlap) {
     const Vec3d center(0.5, 0.5, 0.5);
     render::VoxelOverlap overlap = render::VoxelTriangleOverlapsBox(

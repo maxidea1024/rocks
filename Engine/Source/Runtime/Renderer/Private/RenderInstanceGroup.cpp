@@ -1,3 +1,5 @@
+#include "OutwardFloat.h"
+
 #include <Renderer/RenderInstanceGroup.h>
 
 #include <Base/NumericLimits.h>
@@ -21,9 +23,6 @@ constexpr usize BoundsBatchChunks = 32;
 
 // 검사용 bit 배열 셋이다: 변환이 온 자리, 비운 자리, 지금 보는 목록의 자리.
 constexpr usize ScratchPlanes = 3;
-
-// 반올림이 상자를 줄이지 않게 하는 여유다(float 반올림 오차 2^-24보다 크다).
-constexpr double FloatRoundingMargin = 1.2e-7;
 
 bool IsFiniteMatrix(const RenderInstanceMatrix& matrix) noexcept {
     for (const auto& column : matrix.columns) {
@@ -93,18 +92,6 @@ uint64 PayloadOccupied(const RenderInstancePayload& payload, uint32 chunk,
                        uint32 slotCount) noexcept {
     const uint64 inside = ChunkSlotMask(chunk, slotCount);
     return payload.occupied.IsEmpty() ? inside : payload.occupied[chunk] & inside;
-}
-
-// 상자의 한쪽을 float로 바꾼다. 결과는 바깥쪽이다(upper면 value 이상, 아니면 이하).
-float OutwardFloat(double value, bool upper) noexcept {
-    constexpr double Limit = static_cast<double>(NumericLimits<float>::Max());
-    const double margin = math::Abs(value) * FloatRoundingMargin;
-    return static_cast<float>(math::Clamp(upper ? value + margin : value - margin, -Limit, Limit));
-}
-
-Vec3 OutwardFloat3(const Vec3d& value, bool upper) noexcept {
-    return Vec3(OutwardFloat(value.x, upper), OutwardFloat(value.y, upper),
-                OutwardFloat(value.z, upper));
 }
 
 // 상자를 모으는 값이다.
@@ -231,6 +218,10 @@ const char* RenderInstanceGroup::AllViolation(const RenderInstanceGroupUpdate& u
             if (isNew && !reset) {
                 return "a slot that was empty has no Reset flag";
             }
+
+            if ((all.generations.IsEmpty() ? update.allGeneration : all.generations[slot]) == 0) {
+                return "an instance has generation 0";
+            }
         }
     }
 
@@ -273,6 +264,10 @@ const char* RenderInstanceGroup::SlotsViolation(const RenderInstanceGroupUpdate&
 
         if (!IsOccupied(slot) && (update.transformFlags[index] & RenderInstanceSlotReset) == 0) {
             return "a slot that was empty has no Reset flag";
+        }
+
+        if (update.generations[index] == 0) {
+            return "an instance has generation 0";
         }
     }
 

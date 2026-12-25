@@ -654,6 +654,10 @@ public:
         }
     }
 
+    uint32 MaxInstanceIndices() const noexcept {
+        return maxInstanceIndices_;
+    }
+
     // GPU Scene과 묶음 테이블 버퍼 하나의 float4 원소 상한(장치 texelBufferElements와 bufferBytes ÷
     // 16 가운데 작은 쪽 — 55.4절)이다. 그 뒤 처음 만드는 장면부터 쓴다. 부르지 않으면 상한이 없다.
     void SetMaxSceneBufferElements(uint32 elements) noexcept {

@@ -2875,27 +2875,26 @@ struct alignas(16) ScreenSpaceReflectionParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColor;
 };
 
-// VoxelConeTracing voxel화 CS 상수다(Renderer 36.2절 VC2b — dispatch마다 루트 상수 96 byte).
+// VoxelConeTracing voxel화 CS 상수다(Renderer 36.2절 VC2b — dispatch마다 루트 상수 48 byte).
 ROCKS_SHADER_PARAMETERS(Name = "VoxelizePass", RootConstants)
 struct alignas(16) VoxelizeConstants {
-    // local 위치 → brick voxel 좌표 행렬의 세 행이다(voxel = (dot(행, (p, 1)))).
-    shader::ShaderFloat4 localToVoxel0;
-    shader::ShaderFloat4 localToVoxel1;
-    shader::ShaderFloat4 localToVoxel2;
     // (위치 stream byte offset, 위치 stride, index byte offset, index 크기 2·4)다.
     shader::ShaderUint4 mesh;
-    // (첫 index, 삼각형 수, 0, 0)다.
+    // (section의 첫 index, section의 삼각형 수, dispatch의 첫 인스턴스, 그 인스턴스의 첫
+    // 삼각형)이다.
     shader::ShaderUint4 range;
-    // brick atlas 안 brick 원점 texel(x, y, z)과 0이다.
+    // brick atlas 안 brick 원점 texel(x, y, z)과 dispatch가 만드는 (인스턴스, 삼각형) 짝 수다.
     shader::ShaderUint4 brick;
 };
 
 // VoxelConeTracing voxel화 CS의 자원이다(36.2절 VC2b): 메시 정점·index 버퍼 raw
-// view(MeshBufferReadUsage), brick atlas(RGBA8 3D storage — r = opacity).
+// view(MeshBufferReadUsage), 인스턴스마다 local 위치 → brick voxel 좌표 행렬의 세 행(float4 셋 —
+// voxel = dot(행, (p, 1))), brick atlas(RGBA8 3D storage — r = opacity).
 ROCKS_SHADER_PARAMETERS(Name = "VoxelizeResources")
 struct alignas(16) VoxelizeParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> voxelPositions;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> voxelIndices;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> voxelInstances;
     GraphTextureUavParameter<
         shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
         voxelBrickAtlas;
@@ -2905,7 +2904,7 @@ struct alignas(16) VoxelizeParameters {
 // 112 byte). 값은 Renderer/TerrainVoxelPatch.h다.
 ROCKS_SHADER_PARAMETERS(Name = "VoxelizeTerrainPass", RootConstants)
 struct alignas(16) VoxelizeTerrainConstants {
-    // component local 위치 → brick voxel 좌표 행렬의 세 행이다(VoxelizeConstants와 같다).
+    // component local 위치 → brick voxel 좌표 행렬의 세 행이다(voxel = dot(행, (p, 1))).
     shader::ShaderFloat4 localToVoxel0;
     shader::ShaderFloat4 localToVoxel1;
     shader::ShaderFloat4 localToVoxel2;

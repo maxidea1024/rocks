@@ -4,13 +4,16 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <Platform/PlatformMath.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/VoxelMeshTracker.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// VCT의 메시 점유·바뀜 추적 시험이다(Docs/Design/Renderer 55.5절 RSI3a): 묶음은 chunk마다 점유하고
-// 바뀐 chunk만 다시 만든다. 건너뛴 프레임, 층, 빠지는 행, 페이지 목록, 할당 실패도 본다.
+// VCT의 메시 점유·바뀜 추적 시험이다(Docs/Design/Renderer 55.5절 RSI3a). 자리 순서가 공간과 무관한
+// 묶음을 놓고, 페이지마다의 점유 수와 표시를 모든 인스턴스를 직접 세어 구한 값과 맞춘다. 건너뛴
+// 프레임, 층, 창 이동, 빠지는 행, 페이지 목록, 할당 실패도 본다.
 using namespace rocks;
 
 namespace voxel_mesh_tracker_tests_file {
@@ -21,7 +24,6 @@ using render::RenderInstanceTransform;
 using render::SceneChangeList;
 using render::VisibleInstances;
 using render::VoxelBounds;
-using render::VoxelMeshChange;
 using render::VoxelMeshTracker;
 using renderer_test::AllSlots;
 using renderer_test::GroupBench;
@@ -33,31 +35,98 @@ using renderer_test::MakeLinePayload;
 
 namespace {
 
-// 자리 130개를 X로 1000 cm마다 놓는다: chunk 셋(자리 64, 64, 2개)이다.
+// 자리 130개다: chunk 셋(자리 64, 64, 2개)이다.
 constexpr uint32 Slots = 130;
-constexpr double Step = 1000.0;
 constexpr uint32 CustomFloats = 1;
-// chunk 상자는 float로 바깥쪽 반올림한다.
-constexpr double RoundingSlack = 0.05;
-// GroupBench 메시 상자의 X 범위다(중심 1, 반 크기 10).
-constexpr double MeshMinX = -9.0;
-constexpr double MeshMaxX = 11.0;
+// 자리 s는 X = Place(s) × Step에 있다. Stride와 130은 서로소라 자리마다 곳이 다르고, 이웃한 자리는
+// 서로 멀다.
+constexpr double Step = 160.0;
+constexpr uint32 Stride = 37;
+// 페이지 한 변이다(voxel 50 cm × 16).
+constexpr double PageSize = 800.0;
+constexpr int32 PagesPerAxis = 32;
+// 페이지 -3..28이 창에 든다. 모든 자리(X 0..20640)가 창 안이다.
+const Vec3d Camera(13.0 * PageSize + 1.0, 1.0, 1.0);
+constexpr int32 CameraPage = 13;
+// GroupBench 메시 상자다(중심 (1, 2, 3), 반 크기 (10, 20, 30)).
+constexpr double MeshMin[3] = {-9.0, -18.0, -27.0};
+constexpr double MeshMax[3] = {11.0, 22.0, 33.0};
 
-bool Near(double value, double expected) noexcept {
-    return math::Abs(value - expected) <= RoundingSlack;
+double PlaceOf(uint32 slot) noexcept {
+    return static_cast<double>(slot * Stride % Slots) * Step;
 }
+
+render::VoxelConeTracingSettings TrackerSettings() noexcept {
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 1;
+    settings.pagesPerAxis = static_cast<uint32>(PagesPerAxis);
+    settings.minVoxelSize = 50.0f;
+    return settings;
+}
+
+// 인스턴스 위치의 목록이다.
+struct Places {
+    explicit Places(Allocator& allocator) noexcept : positions(allocator) {
+    }
+
+    void Add(const Vec3d& position) noexcept {
+        GroupUpdate::Push(positions, position);
+    }
+
+    void AddSlot(uint32 slot) noexcept {
+        Add(Vec3d(PlaceOf(slot), 0.0, 0.0));
+    }
+
+    void AddEverySlot(const Vec3d& offset = Vec3d()) noexcept {
+        for (uint32 slot = 0; slot < Slots; ++slot) {
+            Add(Vec3d(PlaceOf(slot), 0.0, 0.0) + offset);
+        }
+    }
+
+    // 창의 최소 페이지가 cameraPage − 16일 때 창 안 칸 (x, y, z)에 닿는 인스턴스 수다.
+    uint32 Touching(int32 cameraPage, int32 x, int32 y, int32 z) const noexcept {
+        const int32 page[3] = {cameraPage - PagesPerAxis / 2 + x, y - PagesPerAxis / 2,
+                               z - PagesPerAxis / 2};
+        uint32 count = 0;
+        for (const Vec3d& position : positions) {
+            const double at[3] = {position.x, position.y, position.z};
+            bool touches = true;
+            for (int32 axis = 0; axis < 3; ++axis) {
+                const double low = page[axis] * PageSize;
+                touches = touches && at[axis] + MeshMax[axis] >= low &&
+                          at[axis] + MeshMin[axis] < low + PageSize;
+            }
+
+            count += touches ? 1u : 0u;
+        }
+
+        return count;
+    }
+
+    Array<Vec3d> positions;
+};
 
 struct TrackerScene : GroupBench {
     TrackerScene() noexcept : tracker(allocator) {
+        ready = ready && tracker.Configure(TrackerSettings()).IsOk();
+    }
+
+    static SharedPtr<render::RenderInstancePayload> ShuffledPayload(Allocator& allocator,
+                                                                    uint32 slotCount) noexcept {
+        auto payload = MakeLinePayload(allocator, slotCount, 0.0, CustomFloats);
+        for (uint32 slot = 0; slot < slotCount; ++slot) {
+            payload->transforms[slot] = GroupLocalAt(PlaceOf(slot), 0.0, 0.0);
+        }
+
+        return payload;
     }
 
     // 행 0에 묶음을 넣는다.
     bool Fill(uint32 flags = render::RenderInstanceVisible) noexcept {
         RenderInstanceAdd add{GroupId(0), Desc(Mat4d::Identity())};
         add.desc.flags = flags;
-        const render::RenderInstanceGroupUpdate update =
-            AllSlots(GroupId(0), GroupValues(Slots, CustomFloats),
-                     MakeLinePayload(allocator, Slots, Step, CustomFloats));
+        const render::RenderInstanceGroupUpdate update = AllSlots(
+            GroupId(0), GroupValues(Slots, CustomFloats), ShuffledPayload(allocator, Slots));
         SceneChangeList changes;
         changes.adds = Span<const RenderInstanceAdd>(&add, 1);
         changes.instanceGroupUpdates = Span<const render::RenderInstanceGroupUpdate>(&update, 1);
@@ -89,131 +158,228 @@ struct TrackerScene : GroupBench {
         return Apply(SceneChangeList{});
     }
 
-    bool Track() noexcept {
-        return tracker.Update(scene).IsOk();
+    bool Track(const Vec3d& camera = Camera) noexcept {
+        return tracker.Update(scene, camera).IsOk();
     }
 
-    // 바뀐 영역 index가 movable 층의 상자 [minX, maxX]인가다.
-    bool Is(usize index, double minX, double maxX, bool movable = false,
-            bool onlyMaterial = false) const noexcept {
-        const VoxelMeshChange& change = tracker.Changes()[index];
-        return Near(change.bounds.min.x, minX) && Near(change.bounds.max.x, maxX) &&
-               change.movable == movable && change.onlyMaterial == onlyMaterial;
+    // movable 층의 점유 수가 live와 같고, 표시가 dirty와 stale이 닿는 페이지와 같은가다.
+    bool Matches(const Places& live, const Places& dirty, const Places& stale, bool movable = false,
+                 int32 cameraPage = CameraPage) const noexcept {
+        const Span<const uint32> pages = tracker.Pages(movable);
+        const Span<const uint8> marks = tracker.Marks(movable);
+        const usize total = usize{PagesPerAxis} * PagesPerAxis * PagesPerAxis;
+        if (pages.Size() != total || marks.Size() != total) {
+            return false;
+        }
+
+        // 모든 인스턴스가 Y와 Z의 페이지 -1과 0 언저리에 있다. 그 둘레만 직접 세고, 나머지는 비어
+        // 있어야 한다.
+        constexpr int32 Near = 2;
+        usize index = 0;
+        for (int32 z = 0; z < PagesPerAxis; ++z) {
+            for (int32 y = 0; y < PagesPerAxis; ++y) {
+                for (int32 x = 0; x < PagesPerAxis; ++x, ++index) {
+                    uint32 count = 0;
+                    uint8 mark = 0;
+                    if (math::Abs(y - PagesPerAxis / 2) <= Near &&
+                        math::Abs(z - PagesPerAxis / 2) <= Near) {
+                        count = live.Touching(cameraPage, x, y, z);
+                        mark = static_cast<uint8>(
+                            (dirty.Touching(cameraPage, x, y, z) != 0 ? render::VoxelPageMarkDirty
+                                                                      : 0) |
+                            (stale.Touching(cameraPage, x, y, z) != 0 ? render::VoxelPageMarkStale
+                                                                      : 0));
+                    }
+
+                    if (pages[index] != count || marks[index] != mark) {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
     }
 
     VoxelMeshTracker tracker;
 };
 
-double ChunkMin(uint32 chunk) noexcept {
-    return chunk * render::InstanceChunkSlots * Step + MeshMinX;
-}
-
-double SlotMax(uint32 slot) noexcept {
-    return slot * Step + MeshMaxX;
-}
-
 } // namespace
 
-// 묶음은 chunk마다 점유하고, 바뀐 자리의 chunk만 다시 만든다.
-TEST(VoxelMesh_TracksChunksOfAGroup) {
+// 묶음은 인스턴스가 닿는 페이지만 점유하고, 바뀐 자리의 페이지만 다시 만든다.
+TEST(VoxelMesh_TracksInstancesOfAGroup) {
     TrackerScene bench;
     REQUIRE(bench.ready && bench.Fill() && bench.Track());
-    const Span<const VoxelBounds> occupied = bench.tracker.Occupied(false);
-    REQUIRE(occupied.Size() == 3 && bench.tracker.Occupied(true).IsEmpty());
-    CHECK(Near(occupied[0].min.x, ChunkMin(0)) && Near(occupied[0].max.x, SlotMax(63)));
-    CHECK(Near(occupied[1].min.x, ChunkMin(1)) && Near(occupied[1].max.x, SlotMax(127)));
-    CHECK(Near(occupied[2].min.x, ChunkMin(2)) && Near(occupied[2].max.x, SlotMax(129)));
-    REQUIRE(bench.tracker.Changes().Size() == 3);
-    CHECK(bench.Is(0, ChunkMin(0), SlotMax(63)) && bench.Is(2, ChunkMin(2), SlotMax(129)));
+    const Places none(bench.allocator);
+    Places live(bench.allocator);
+    live.AddEverySlot();
+    CHECK(bench.Matches(live, live, none));
 
     REQUIRE(bench.Idle() && bench.Track());
-    CHECK(bench.tracker.Changes().IsEmpty() && bench.tracker.Occupied(false).Size() == 3);
+    CHECK(bench.Matches(live, none, none));
 
-    // 자리 127은 chunk 1의 끝이다. 옛 상자와 새 상자가 나온다.
-    REQUIRE(bench.MoveSlot(127, 127500.0) && bench.Track());
-    REQUIRE(bench.tracker.Changes().Size() == 2);
-    CHECK(bench.Is(0, ChunkMin(1), SlotMax(127)) && bench.Is(1, ChunkMin(1), 127500.0 + MeshMaxX));
+    // 자리 127만 옮긴다. 같은 chunk의 다른 자리는 표시하지 않는다.
+    constexpr double Moved = 5.0 * Step + 40.0;
+    REQUIRE(bench.MoveSlot(127, Moved) && bench.Track());
+    Places touched(bench.allocator);
+    touched.AddSlot(127);
+    touched.Add(Vec3d(Moved, 0.0, 0.0));
+    live.positions[127] = Vec3d(Moved, 0.0, 0.0);
+    CHECK(bench.Matches(live, touched, none));
 
     // 다음 프레임은 이전 행렬만 맞춘다. 그림은 그대로다.
     REQUIRE(bench.Idle() && bench.Track());
-    CHECK(bench.tracker.Changes().IsEmpty());
+    CHECK(bench.Matches(live, none, none));
 
     // custom data만 바뀌면 모양은 그대로다.
     GroupUpdate custom(bench.allocator, GroupId(0), GroupValues(Slots, CustomFloats));
     const float value[CustomFloats] = {-3.0f};
     custom.Custom(5, value);
     REQUIRE(bench.ApplyUpdate(custom.View()) && bench.Track());
-    REQUIRE(bench.tracker.Changes().Size() == 1);
-    CHECK(bench.Is(0, ChunkMin(0), SlotMax(63), false, true));
+    Places painted(bench.allocator);
+    painted.AddSlot(5);
+    CHECK(bench.Matches(live, none, painted));
 
-    // chunk 2를 비우면 점유에서 빠지고 옛 상자만 다시 만든다.
+    // chunk 2를 비우면 점유에서 빠지고 옛 페이지만 다시 만든다.
     GroupUpdate emptied(bench.allocator, GroupId(0), GroupValues(Slots, CustomFloats));
     GroupUpdate::Push(emptied.emptied, 128u);
     GroupUpdate::Push(emptied.emptied, 129u);
     REQUIRE(bench.ApplyUpdate(emptied.View()) && bench.Track());
-    REQUIRE(bench.tracker.Changes().Size() == 1);
-    CHECK(bench.Is(0, ChunkMin(2), SlotMax(129)));
-    CHECK(bench.tracker.Occupied(false).Size() == 2);
-}
+    Places gone(bench.allocator);
+    gone.AddSlot(128);
+    gone.AddSlot(129);
+    REQUIRE(live.positions.TryResize(128));
+    CHECK(bench.Matches(live, gone, none));
 
-// primitive가 움직이면 모든 chunk의 옛 상자와 새 상자다.
-TEST(VoxelMesh_PrimitiveMoveTakesEveryChunk) {
-    TrackerScene bench;
-    REQUIRE(bench.ready && bench.Fill() && bench.Track());
-    REQUIRE(bench.MovePrimitive(Vec3d(0.0, 0.0, 50.0)) && bench.Track());
-    REQUIRE(bench.tracker.Changes().Size() == 6);
-    for (usize index = 0; index < 6; ++index) {
-        // 메시 상자의 Z는 [-27, 33]이다.
-        const double lift = index % 2 == 0 ? 0.0 : 50.0;
-        CHECK(Near(bench.tracker.Changes()[index].bounds.min.z, -27.0 + lift));
-        CHECK(!bench.tracker.Changes()[index].onlyMaterial);
+    // 모든 자리를 다시 보내 자리 70개로 줄인다. chunk 2와 chunk 1의 끝이 빠진다. chunk 1은 어느
+    // 자리가 바뀌었는지 모르므로 남은 자리도 다시 만든다.
+    constexpr uint32 Fewer = 70;
+    REQUIRE(bench.ApplyUpdate(AllSlots(GroupId(0), GroupValues(Fewer, CustomFloats),
+                                       TrackerScene::ShuffledPayload(bench.allocator, Fewer))) &&
+            bench.Track());
+    Places dropped(bench.allocator);
+    for (uint32 slot = render::InstanceChunkSlots; slot < 128; ++slot) {
+        dropped.Add(live.positions[slot]);
     }
 
-    CHECK(bench.Is(4, ChunkMin(2), SlotMax(129)) && bench.Is(5, ChunkMin(2), SlotMax(129)));
-    REQUIRE(bench.Idle() && bench.Track());
-    CHECK(bench.tracker.Changes().IsEmpty());
+    REQUIRE(live.positions.TryResize(Fewer));
+    // chunk 0의 custom data는 자리 5가 처음 값으로 돌아온다. 역시 어느 자리인지 모른다.
+    Places repainted(bench.allocator);
+    for (uint32 slot = 0; slot < render::InstanceChunkSlots; ++slot) {
+        repainted.AddSlot(slot);
+    }
+
+    CHECK(bench.Matches(live, dropped, repainted));
 }
 
-// 보지 않은 프레임의 변화도 다음 Update가 함께 낸다.
+// primitive가 움직이면 모든 인스턴스의 옛 페이지와 새 페이지다.
+TEST(VoxelMesh_PrimitiveMoveTakesEveryInstance) {
+    TrackerScene bench;
+    REQUIRE(bench.ready && bench.Fill() && bench.Track());
+    const Vec3d offset(PageSize * 1.5, 0.0, 790.0);
+    REQUIRE(bench.MovePrimitive(offset) && bench.Track());
+    const Places none(bench.allocator);
+    Places live(bench.allocator);
+    live.AddEverySlot(offset);
+    Places dirty(bench.allocator);
+    dirty.AddEverySlot(offset);
+    dirty.AddEverySlot();
+    CHECK(bench.Matches(live, dirty, none));
+    REQUIRE(bench.Idle() && bench.Track());
+    CHECK(bench.Matches(live, none, none));
+}
+
+// 보지 않은 프레임의 변화도 다음 Update가 함께 낸다. 그때는 바뀐 chunk의 모든 자리가 대상이다.
 TEST(VoxelMesh_CatchesUpAfterSkippedFrames) {
     TrackerScene bench;
     REQUIRE(bench.ready && bench.Fill() && bench.Track());
-    REQUIRE(bench.MoveSlot(3, 3500.0) && bench.MoveSlot(129, 129500.0) && bench.Idle());
+    REQUIRE(bench.MoveSlot(3, 40.0) && bench.MoveSlot(129, 90.0) && bench.Idle());
     REQUIRE(bench.Track());
-    // chunk 0의 상자는 그대로지만(자리 3은 안쪽이다) 내용이 바뀌었다.
-    REQUIRE(bench.tracker.Changes().Size() == 4);
-    CHECK(bench.Is(0, ChunkMin(0), SlotMax(63)) && bench.Is(1, ChunkMin(0), SlotMax(63)));
-    CHECK(bench.Is(2, ChunkMin(2), SlotMax(129)) && bench.Is(3, ChunkMin(2), 129500.0 + MeshMaxX));
+    const Places none(bench.allocator);
+    Places live(bench.allocator);
+    live.AddEverySlot();
+    live.positions[3] = Vec3d(40.0, 0.0, 0.0);
+    live.positions[129] = Vec3d(90.0, 0.0, 0.0);
+    Places dirty(bench.allocator);
+    for (uint32 slot = 0; slot < render::InstanceChunkSlots; ++slot) {
+        dirty.AddSlot(slot);
+    }
+
+    dirty.AddSlot(128);
+    dirty.AddSlot(129);
+    dirty.Add(live.positions[3]);
+    dirty.Add(live.positions[129]);
+    CHECK(bench.Matches(live, dirty, none));
 
     // 같은 프레임을 다시 보면 바뀐 것이 없다.
     REQUIRE(bench.Track());
-    CHECK(bench.tracker.Changes().IsEmpty() && bench.tracker.Occupied(false).Size() == 3);
+    CHECK(bench.Matches(live, none, none));
 
     // 움직였다가 제자리로 돌아온 것은 바뀐 것이 아니다.
-    REQUIRE(bench.MoveSlot(70, 1.0) && bench.MoveSlot(70, 70.0 * Step) && bench.Track());
-    CHECK(bench.tracker.Changes().IsEmpty());
+    REQUIRE(bench.MoveSlot(70, 1.0) && bench.MoveSlot(70, PlaceOf(70)) && bench.Track());
+    CHECK(bench.Matches(live, none, none));
 }
 
-// 동적 층으로 옮기면 옛 상자는 정적 층, 새 상자는 동적 층이다. 간접 조명에서 뺀 행은 묶음도 낱개도
-// 넣지 않는다.
+// 창이 움직이면 그 단계의 수를 다시 세고, 바뀐 자리의 표시는 그대로 남긴다.
+TEST(VoxelMesh_CountsAgainWhenTheWindowMoves) {
+    TrackerScene bench;
+    REQUIRE(bench.ready && bench.Fill());
+    // 행 1은 낱개다.
+    const Vec3d place(9000.0, 0.0, 0.0);
+    const RenderInstanceAdd single{
+        GroupId(1), bench.Desc(Mat4d::Translation(place), render::RenderInstanceKind::StaticMesh)};
+    SceneChangeList changes;
+    changes.adds = Span<const RenderInstanceAdd>(&single, 1);
+    REQUIRE(bench.Apply(changes) && bench.Track());
+    const Places none(bench.allocator);
+    Places live(bench.allocator);
+    live.AddEverySlot();
+    live.Add(place);
+    CHECK(bench.Matches(live, live, none));
+
+    // 앞쪽 자리들이 창 밖이 된다.
+    constexpr int32 Shift = 9;
+    const Vec3d camera = Camera + Vec3d(Shift * PageSize, 0.0, 0.0);
+    REQUIRE(bench.Track(camera));
+    CHECK(bench.Matches(live, none, none, false, CameraPage + Shift));
+
+    // 창이 돌아오는 프레임에 자리 하나도 움직인다.
+    REQUIRE(bench.MoveSlot(64, 12345.0) && bench.Track());
+    Places dirty(bench.allocator);
+    dirty.AddSlot(64);
+    dirty.Add(Vec3d(12345.0, 0.0, 0.0));
+    live.positions[64] = Vec3d(12345.0, 0.0, 0.0);
+    CHECK(bench.Matches(live, dirty, none));
+
+    // 아주 먼 자리는 창에 없을 뿐이다.
+    REQUIRE(bench.MoveSlot(64, 1.0e30) && bench.Track());
+    Places left(bench.allocator);
+    left.Add(live.positions[64]);
+    live.positions[64] = Vec3d(1.0e30, 0.0, 0.0);
+    CHECK(bench.Matches(live, left, none));
+    REQUIRE(bench.Track(camera) && bench.Track());
+    CHECK(bench.Matches(live, none, none));
+}
+
+// 동적 층으로 옮기면 옛 페이지는 정적 층, 새 페이지는 동적 층이다. 간접 조명에서 뺀 행은 묶음도
+// 낱개도 넣지 않는다.
 TEST(VoxelMesh_FlagsPickTheLayer) {
     constexpr uint32 Visible = render::RenderInstanceVisible;
     TrackerScene bench;
     REQUIRE(bench.ready && bench.Fill() && bench.Track());
+    const Places none(bench.allocator);
+    Places every(bench.allocator);
+    every.AddEverySlot();
     REQUIRE(bench.SetFlags(Visible | render::RenderInstanceMovable) && bench.Track());
-    CHECK(bench.tracker.Occupied(false).IsEmpty() && bench.tracker.Occupied(true).Size() == 3);
-    REQUIRE(bench.tracker.Changes().Size() == 6);
-    CHECK(bench.Is(0, ChunkMin(0), SlotMax(63), false) &&
-          bench.Is(1, ChunkMin(0), SlotMax(63), true));
+    CHECK(bench.Matches(none, every, none, false) && bench.Matches(every, every, none, true));
 
     const uint32 excluded[] = {0u, Visible | render::RenderInstanceNoDistanceField,
                                Visible | render::RenderInstanceNoDynamicIndirect};
     for (const uint32 flags : excluded) {
-        REQUIRE(bench.SetFlags(flags) && bench.Track());
-        CHECK(bench.tracker.Occupied(false).IsEmpty() && bench.tracker.Occupied(true).IsEmpty());
-        CHECK(bench.tracker.Changes().Size() == 3);
         REQUIRE(bench.SetFlags(Visible) && bench.Track());
-        CHECK(bench.tracker.Occupied(false).Size() == 3);
+        CHECK(bench.Matches(every, every, none));
+        REQUIRE(bench.SetFlags(flags) && bench.Track());
+        CHECK(bench.Matches(none, every, none));
     }
 
     RenderInstanceAdd single{GroupId(1),
@@ -222,15 +388,89 @@ TEST(VoxelMesh_FlagsPickTheLayer) {
     SceneChangeList changes;
     changes.adds = Span<const RenderInstanceAdd>(&single, 1);
     REQUIRE(bench.Apply(changes) && bench.Track());
-    CHECK(bench.tracker.Changes().IsEmpty() && bench.tracker.Occupied(false).Size() == 3);
+    CHECK(bench.Matches(none, none, none));
+
+    // 묶음을 지우면 남는 것이 없다.
+    REQUIRE(bench.SetFlags(Visible) && bench.Track());
+    const render::RenderInstanceId removed[] = {GroupId(0)};
+    SceneChangeList removes;
+    removes.removes = removed;
+    REQUIRE(bench.Apply(removes) && bench.Track());
+    CHECK(bench.Matches(none, every, none));
 }
 
-// 페이지 목록은 겹치는 chunk만 갖고, 그 목록으로 만든 묶음은 그 chunk의 인스턴스만 그린다.
-TEST(VoxelMesh_PageTakesOverlappingChunks) {
+// 머티리얼 값만 다시 만들게 표시하는 것은 그 행의 페이지뿐이다.
+TEST(VoxelMesh_MarksRowsStale) {
     TrackerScene bench;
     REQUIRE(bench.ready && bench.Fill());
-    // 행 1은 X 64000의 낱개, 행 2는 같은 곳의 동적 낱개다.
-    const Mat4d place = Mat4d::Translation(Vec3d(64000.0, 0.0, 0.0));
+    const Vec3d place(9000.0, 0.0, 0.0);
+    const RenderInstanceAdd single{
+        GroupId(1), bench.Desc(Mat4d::Translation(place), render::RenderInstanceKind::StaticMesh)};
+    SceneChangeList changes;
+    changes.adds = Span<const RenderInstanceAdd>(&single, 1);
+    REQUIRE(bench.Apply(changes) && bench.Track() && bench.Idle() && bench.Track());
+    const Places none(bench.allocator);
+    Places every(bench.allocator);
+    every.AddEverySlot();
+    Places live(bench.allocator);
+    live.AddEverySlot();
+    live.Add(place);
+    Places only(bench.allocator);
+    only.Add(place);
+    bench.tracker.MarkRowStale(1);
+    CHECK(bench.Matches(live, none, only));
+    REQUIRE(bench.Track());
+    bench.tracker.MarkRowStale(0);
+    bench.tracker.MarkRowStale(7);
+    CHECK(bench.Matches(live, none, every));
+}
+
+// 최대 WPO 변위만큼 상자를 넓힌다. 묶음과 낱개가 같은 페이지를 갖는다.
+TEST(VoxelMesh_PadsByWorldOffset) {
+    SystemAllocator allocator;
+    renderer_test::TestMaterialOptions options;
+    options.usesWpo = true;
+    options.maxWorldPositionOffset = 300.0f;
+    const renderer_test::TestMaterial material(allocator, options);
+    TrackerScene bench;
+    REQUIRE(bench.ready && material.ready);
+    const render::RenderMaterialId id{SlotHandle{1, 1}};
+    REQUIRE(bench.materials.table.Add(id, material.Desc()));
+    const Vec3d place(4000.0 + 200.0, 200.0, 200.0);
+    RenderInstanceAdd adds[] = {{GroupId(0), bench.Desc(Mat4d::Translation(place))},
+                                {GroupId(1), bench.Desc(Mat4d::Translation(place),
+                                                        render::RenderInstanceKind::StaticMesh)}};
+    adds[1].desc.flags |= render::RenderInstanceMovable;
+    for (RenderInstanceAdd& add : adds) {
+        add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&id, 1);
+    }
+
+    const render::RenderInstanceGroupUpdate update =
+        AllSlots(GroupId(0), GroupValues(1), MakeLinePayload(bench.allocator, 1, 0.0));
+    SceneChangeList changes;
+    changes.adds = adds;
+    changes.instanceGroupUpdates = Span<const render::RenderInstanceGroupUpdate>(&update, 1);
+    REQUIRE(bench.Apply(changes) && bench.Track());
+    // 여유가 없으면 페이지 하나다. 300 cm를 더하면 축마다 둘이다.
+    REQUIRE(bench.scene.WorldOffsetExtent(0) == 300.0f);
+    const Span<const uint32> group = bench.tracker.Pages(false);
+    const Span<const uint32> single = bench.tracker.Pages(true);
+    uint32 occupied = 0;
+    bool same = true;
+    for (usize page = 0; page < group.Size(); ++page) {
+        occupied += group[page];
+        same = same && group[page] == single[page];
+    }
+
+    CHECK(same && occupied == 8);
+}
+
+// 페이지 목록은 상자가 닿는 자리만 갖고, 그 목록으로 만든 묶음은 그 인스턴스만 그린다.
+TEST(VoxelMesh_PageTakesOverlappingInstances) {
+    TrackerScene bench;
+    REQUIRE(bench.ready && bench.Fill());
+    // 행 1은 X 8000의 낱개, 행 2는 같은 곳의 동적 낱개다.
+    const Mat4d place = Mat4d::Translation(Vec3d(8000.0, 0.0, 0.0));
     RenderInstanceAdd singles[] = {
         {GroupId(1), bench.Desc(place, render::RenderInstanceKind::StaticMesh)},
         {GroupId(2), bench.Desc(place, render::RenderInstanceKind::StaticMesh)}};
@@ -238,37 +478,51 @@ TEST(VoxelMesh_PageTakesOverlappingChunks) {
     SceneChangeList changes;
     changes.adds = singles;
     REQUIRE(bench.Apply(changes) && bench.Track());
-    CHECK(bench.tracker.Changes().Size() == 5);
 
     Array<uint32> rows(bench.allocator);
     VisibleInstances instances(bench.allocator);
-    const VoxelBounds page{Vec3d(63900.0, -100.0, -100.0), Vec3d(64100.0, 100.0, 100.0)};
+    // X 8000..8800에 닿는 자리는 곳 50..55다.
+    const VoxelBounds page{Vec3d(8000.0, 0.0, 0.0), Vec3d(8800.0, 800.0, 800.0)};
+    uint64 expected[3] = {};
+    uint32 expectedCount = 0;
+    for (uint32 slot = 0; slot < Slots; ++slot) {
+        if (PlaceOf(slot) + MeshMax[0] >= page.min.x && PlaceOf(slot) + MeshMin[0] <= page.max.x) {
+            expected[slot / render::InstanceChunkSlots] |= uint64{1}
+                                                           << (slot % render::InstanceChunkSlots);
+            ++expectedCount;
+        }
+    }
+
+    REQUIRE(expectedCount == 6);
     REQUIRE(bench.tracker.AppendPageRows(page, false, rows, instances));
     REQUIRE(rows.Size() == 2 && rows[0] == 0 && rows[1] == 1);
-    REQUIRE(instances.groups.Size() == 1 && instances.chunks.Size() == 1);
-    CHECK(instances.groups[0].row == 0 && instances.groups[0].instanceCount == 64);
-    CHECK(instances.chunks[0].chunk == 1 && instances.chunks[0].firstInstance == 0);
+    REQUIRE(instances.groups.Size() == 1 && instances.groups[0].row == 0);
+    uint32 previous = 0;
+    uint32 firstInstance = 0;
+    for (const render::VisibleInstanceChunk& chunk : instances.chunks) {
+        CHECK(chunk.slots != 0 && chunk.slots == expected[chunk.chunk]);
+        CHECK(chunk.firstInstance == firstInstance);
+        CHECK(&chunk == instances.chunks.Data() || chunk.chunk > previous);
+        previous = chunk.chunk;
+        // 후보 번호는 점유한 자리로 센다.
+        firstInstance += chunk.chunk == 2 ? 2u : render::InstanceChunkSlots;
+        expected[chunk.chunk] = 0;
+    }
+
+    CHECK((expected[0] | expected[1] | expected[2]) == 0);
+    CHECK(instances.groups[0].instanceCount == firstInstance);
     Array<uint32> indices(bench.allocator);
     Array<render::InstanceBatch> batches(bench.allocator);
     auto undrawn = render::AppendInstanceBatches(
         bench.scene, bench.gpu, render::DrawRows(rows.View(), &instances),
         render::MeshPass::BasePass, 1024, bench.allocator, indices, batches);
     REQUIRE(undrawn && undrawn.Value() == 0);
-    CHECK(indices.Size() == 65);
+    CHECK(indices.Size() == expectedCount + 1);
 
-    // chunk 0과 1에 걸친 페이지다.
+    // 자리 사이의 빈틈에는 행이 없다. 묶음과 chunk의 합친 상자 안이다.
     rows.Clear();
     instances.Clear();
-    const VoxelBounds wide{Vec3d(62000.0, -100.0, -100.0), Vec3d(64100.0, 100.0, 100.0)};
-    REQUIRE(bench.tracker.AppendPageRows(wide, false, rows, instances));
-    REQUIRE(instances.chunks.Size() == 2);
-    CHECK(instances.chunks[1].chunk == 1 && instances.chunks[1].firstInstance == 64);
-    CHECK(instances.groups[0].instanceCount == 128 && instances.groups[0].chunkCount == 2);
-
-    // chunk 1과 2 사이의 빈틈에는 행이 없다. 묶음의 합친 상자 안이다.
-    rows.Clear();
-    instances.Clear();
-    const VoxelBounds gap{Vec3d(127300.0, -100.0, -100.0), Vec3d(127700.0, 100.0, 100.0)};
+    const VoxelBounds gap{Vec3d(8020.0, 0.0, 0.0), Vec3d(8140.0, 20.0, 20.0)};
     REQUIRE(bench.tracker.AppendPageRows(gap, false, rows, instances));
     CHECK(rows.IsEmpty() && instances.groups.IsEmpty() && instances.chunks.IsEmpty());
 
@@ -276,23 +530,38 @@ TEST(VoxelMesh_PageTakesOverlappingChunks) {
     CHECK(rows.Size() == 1 && rows[0] == 2 && instances.groups.IsEmpty());
 }
 
-// 할당이 실패하면 결과는 비고, 다음 Update가 놓친 바뀜까지 낸다.
-TEST(VoxelMesh_FailedUpdateLosesNothing) {
+// 할당이 실패하면 기억이 비고, 다음 Update가 모든 메시의 페이지를 다시 만들게 한다.
+TEST(VoxelMesh_FailedUpdateStartsOver) {
     TrackerScene bench;
     REQUIRE(bench.ready && bench.Fill());
+    const Places none(bench.allocator);
+    Places live(bench.allocator);
+    live.AddEverySlot();
     bool finished = false;
     for (uint32 attempt = 1; attempt <= 64 && !finished; ++attempt) {
         test::NFailAllocator failing(bench.allocator);
         VoxelMeshTracker tracker(failing);
+        REQUIRE(tracker.Configure(TrackerSettings()));
         failing.FailOnAttempt(attempt);
-        finished = tracker.Update(bench.scene).IsOk();
+        finished = tracker.Update(bench.scene, Camera).IsOk();
         failing.DisableFailure();
         if (!finished) {
-            CHECK(tracker.Changes().IsEmpty() && tracker.Occupied(false).IsEmpty());
-            REQUIRE(tracker.Update(bench.scene));
+            uint32 occupied = 0;
+            for (const uint32 count : tracker.Pages(false)) {
+                occupied += count;
+            }
+
+            CHECK(occupied == 0);
+            REQUIRE(tracker.Update(bench.scene, Camera));
         }
 
-        CHECK(tracker.Changes().Size() == 3 && tracker.Occupied(false).Size() == 3);
+        uint32 occupied = 0;
+        for (const uint32 count : tracker.Pages(false)) {
+            occupied += count;
+        }
+
+        // 인스턴스마다 Y·Z 페이지 넷에 닿고, X 경계에 걸친 자리는 그 두 배다.
+        CHECK(occupied >= Slots * 4);
     }
 
     CHECK(finished);

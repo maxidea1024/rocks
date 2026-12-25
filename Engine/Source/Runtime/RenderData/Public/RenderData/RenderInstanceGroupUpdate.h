@@ -32,7 +32,7 @@ struct RenderInstanceGroupUpdate {
     Span<const RenderInstanceMatrix> transforms;
     // RenderInstanceSlotFlagBits다.
     Span<const uint8> transformFlags;
-    // 자리의 지금 세대다(picking이 돌려준다).
+    // 자리의 지금 세대다(picking이 돌려준다). 1부터다. 0은 picking 결과에서 자리가 없다는 뜻이다.
     Span<const uint32> generations;
 
     // random이 바뀐 자리와 값이다. 두 배열의 길이가 같다.
@@ -50,7 +50,7 @@ struct RenderInstanceGroupUpdate {
     SharedPtr<const RenderInstancePayload> all;
     // all->flags가 비었을 때 모든 자리의 표시다.
     uint8 allFlags = 0;
-    // all->generations가 비었을 때 모든 자리의 세대다.
+    // all->generations가 비었을 때 모든 자리의 세대다. 인스턴스가 있으면 1부터다.
     uint32 allGeneration = 0;
 };
 

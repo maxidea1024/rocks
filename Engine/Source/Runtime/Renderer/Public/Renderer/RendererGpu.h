@@ -3351,10 +3351,10 @@ private:
     Result<ConstantBlock*> PostMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // view 상태의 이번 프레임 갱신 brick마다 겹친 행의 BasePass 묶음을 만든다(36.4b절 VC4a).
     // ranges는 갱신마다 batches 안 [시작, 끝)이다. indices는 그 묶음의 인스턴스 목록(그래프 버퍼로
-    // 올린다)이다.
+    // 올린다)이다. 목록 상한 때문에 인스턴스가 빠진 brick은 다음에 다시 만들도록 state에 표시한다.
     Result<void> BuildVoxelMaterialBatches(const RenderScene& scene, const GpuScene& gpuScene,
-                                           const VoxelConeTracingViewState& state,
-                                           Array<uint32>& indices, Array<InstanceBatch>& batches,
+                                           VoxelConeTracingViewState& state, Array<uint32>& indices,
+                                           Array<InstanceBatch>& batches,
                                            Array<uint32>& ranges) noexcept;
     Result<ConstantBlock*> FogConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> SkyAtmosphereConstantBlock(SceneBuffers& scene, usize index) noexcept;

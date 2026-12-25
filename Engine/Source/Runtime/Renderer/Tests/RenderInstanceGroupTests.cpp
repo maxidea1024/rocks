@@ -268,6 +268,10 @@ TEST(RenderInstanceGroup_CountsContractViolations) {
     GroupUpdate noReset =
         slots(5, [](GroupUpdate& update) { update.Place(4, GroupLocalAt(0.0, 0.0, 0.0)); });
     expect("a slot that was empty has no Reset flag", noReset.View());
+    constexpr const char* GenerationReason = "an instance has generation 0";
+    GroupUpdate noGeneration =
+        slots(4, [](GroupUpdate& update) { update.Place(1, GroupLocalAt(0.0, 0.0, 0.0), 0, 0); });
+    expect(GenerationReason, noGeneration.View());
 
     constexpr const char* LayoutReason =
         "the slot count fell or the custom data count changed without every slot";
@@ -301,6 +305,11 @@ TEST(RenderInstanceGroup_CountsContractViolations) {
     randoms->randoms[2] = nan;
     expect("a random value is not finite",
            AllSlots(LineScene::Id, GroupValues(4, 2), Move(randoms)));
+
+    RenderInstanceGroupUpdate unnumbered =
+        AllSlots(LineScene::Id, GroupValues(4, 2), MakeLinePayload(allocator, 4, 1.0, 2));
+    unnumbered.allGeneration = 0;
+    expect(GenerationReason, unnumbered);
 
     // 빈 자리의 값은 뜻이 없으므로 유한하지 않아도 된다.
     SharedPtr<RenderInstancePayload> hole = MakeLinePayload(allocator, 4, 1.0, 2);

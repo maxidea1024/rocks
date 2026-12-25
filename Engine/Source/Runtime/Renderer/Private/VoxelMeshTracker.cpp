@@ -1,10 +1,15 @@
 #include <Renderer/VoxelMeshTracker.h>
 
+#include "OutwardFloat.h"
+#include "VoxelMeshGroup.h"
+
 #include <Base/NumericLimits.h>
+#include <Core/Math/BoxSphereBounds.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Platform/PlatformMath.h>
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/InstanceWorldMatrix.h>
 #include <Renderer/RenderInstanceGroup.h>
 #include <Renderer/RenderScene.h>
 
@@ -37,6 +42,20 @@ void GrowVoxelBounds(VoxelBounds& bounds, const VoxelBounds& added) noexcept {
                        math::Max(bounds.max.z, added.max.z));
 }
 
+VoxelBounds PlacedVoxelBox(const VoxelMeshGroup::Box& box, const Vec3d& origin) noexcept {
+    return VoxelBounds{origin + Vec3d(box.min.x, box.min.y, box.min.z),
+                       origin + Vec3d(box.max.x, box.max.y, box.max.z)};
+}
+
+// bits의 켜진 bit마다 body(chunk의 자리 번호)를 부른다.
+template <typename Body>
+void ForEachChunkSlot(uint32 chunk, uint64 bits, Body&& body) noexcept {
+    for (uint64 left = bits; left != 0; left &= left - 1) {
+        body(chunk * InstanceChunkSlots +
+             static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(left)));
+    }
+}
+
 // voxel로 만드는 행인가다.
 bool IsVoxelizedMeshRow(const RenderScene& scene, uint32 row) noexcept {
     // 입자(53.13절)는 메시 정점이 없다. UE Lumen 장면도 Niagara sprite를 넣지 않는다. 거리장이나
@@ -56,101 +75,136 @@ bool IsVoxelizedMeshRow(const RenderScene& scene, uint32 row) noexcept {
     return false;
 }
 
-VoxelBounds ChunkVoxelBounds(const InstanceChunk& chunk, const Vec3d& origin) noexcept {
-    return VoxelBounds{
-        origin + Vec3d(chunk.relativeMin.x, chunk.relativeMin.y, chunk.relativeMin.z),
-        origin + Vec3d(chunk.relativeMax.x, chunk.relativeMax.y, chunk.relativeMax.z)};
+// 점유한 자리의 모양과 재질 값 해시를 chunk에 담는다.
+void HashVoxelChunk(const RenderInstanceGroup& group, uint32 chunk,
+                    VoxelMeshGroup::Chunk& out) noexcept {
+    out.shape = VoxelMeshHashOffset;
+    out.values = VoxelMeshHashOffset;
+    ForEachChunkSlot(chunk, out.occupied, [&](uint32 slot) noexcept {
+        for (const auto& column : group.Local(slot).columns) {
+            for (const float value : column) {
+                out.shape = MixVoxelMeshHash(out.shape, value);
+            }
+        }
+
+        out.values = MixVoxelMeshHash(out.values, group.Random(slot));
+        for (const float value : group.CustomData(slot)) {
+            out.values = MixVoxelMeshHash(out.values, value);
+        }
+    });
 }
 
 } // namespace
 
 VoxelMeshTracker::VoxelMeshTracker(Allocator& allocator) noexcept
-    : rows_(allocator), pieces_(allocator), nextRows_(allocator), nextPieces_(allocator),
-      occupied_(allocator), movingOccupied_(allocator), changes_(allocator),
-      chunkScratch_(allocator) {
+    : allocator_(&allocator), rows_(allocator),
+      layers_{VoxelPageCounts(allocator), VoxelPageCounts(allocator)}, slotScratch_(allocator) {
 }
+
+VoxelMeshTracker::~VoxelMeshTracker() = default;
 
 bool VoxelMeshTracker::IsVoxelizedItem(const DrawItemKey& item) noexcept {
     return item.pass == MeshPass::PositionDepth || item.pass == MeshPass::MaterialDepth;
 }
 
-void VoxelMeshTracker::ClearResults() noexcept {
-    occupied_.Clear();
-    movingOccupied_.Clear();
-    changes_.Clear();
+Result<void> VoxelMeshTracker::Configure(const VoxelConeTracingSettings& settings) noexcept {
+    Clear();
+    for (VoxelPageCounts& layer : layers_) {
+        if (auto configured = layer.Configure(settings); !configured) {
+            return configured;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void VoxelMeshTracker::Clear() noexcept {
     rows_.Clear();
-    pieces_.Clear();
-    ClearResults();
+    for (VoxelPageCounts& layer : layers_) {
+        layer.Clear();
+    }
+
     seenFrame_ = 0;
     seenApply_ = 0;
 }
 
-Result<void> VoxelMeshTracker::Update(const RenderScene& scene) noexcept {
+Result<void> VoxelMeshTracker::Update(const RenderScene& scene, const Vec3d& camera) noexcept {
+    for (VoxelPageCounts& layer : layers_) {
+        layer.MoveWindow(camera);
+    }
+
     if (auto read = ReadScene(scene); !read) {
-        ClearResults();
+        // 고치다 만 수는 쓸 수 없다.
+        Clear();
         return read;
     }
 
-    // 다음 Update가 용량을 다시 쓰도록 맞바꾼다.
-    Array<Row> oldRows = Move(rows_);
-    rows_ = Move(nextRows_);
-    nextRows_ = Move(oldRows);
-    Array<Piece> oldPieces = Move(pieces_);
-    pieces_ = Move(nextPieces_);
-    nextPieces_ = Move(oldPieces);
+    RefillLayer(false);
+    RefillLayer(true);
     seenFrame_ = scene.LastFrame();
     seenApply_ = scene.ApplyCount();
     return Result<void>::Success();
 }
 
 Result<void> VoxelMeshTracker::ReadScene(const RenderScene& scene) noexcept {
-    ClearResults();
-    nextRows_.Clear();
-    nextPieces_.Clear();
-    const uint32 rowCount = scene.RowCount();
-    if (auto reserved = nextRows_.TryEnsureCapacity(rowCount); !reserved) {
-        return reserved;
+    const usize rowCount = scene.RowCount();
+    if (auto sized = rows_.TryResize(math::Max(rowCount, rows_.Size())); !sized) {
+        return sized;
     }
 
-    const Row absent;
-    const usize tracked = math::Max(static_cast<usize>(rowCount), rows_.Size());
-    for (usize index = 0; index < tracked; ++index) {
+    for (usize index = 0; index < rows_.Size(); ++index) {
         const uint32 row = static_cast<uint32>(index);
-        const Row& before = index < rows_.Size() ? rows_[index] : absent;
-        Row after;
-        if (row < rowCount && IsVoxelizedMeshRow(scene, row)) {
-            if (auto read = ReadRow(scene, row, before, after); !read) {
-                return read;
+        Row& entry = rows_[index];
+        if (index >= rowCount || !IsVoxelizedMeshRow(scene, row)) {
+            RemoveRow(entry);
+            continue;
+        }
+
+        Row now;
+        ReadValues(scene, row, now);
+        if (!IsSamePlacement(scene, row, entry, now)) {
+            // 행 전체에 걸리는 값이 바뀌면 옛 상자는 옛 층에서, 새 상자는 새 층에서 모두 다시
+            // 만든다(36.6c절).
+            RemoveRow(entry);
+            if (auto added = AddRow(scene, row, now); !added) {
+                return added;
             }
 
-            if (auto pushed = PushOccupied(after); !pushed) {
-                return pushed;
+            entry = Move(now);
+            continue;
+        }
+
+        const bool hasNewMaterials = entry.materialKey != now.materialKey;
+        entry.materialKey = now.materialKey;
+        if (entry.group) {
+            // 묶음의 바뀐 자리 목록은 마지막 적용 한 번의 것이다. 그 앞의 적용을 보지 못했으면 이
+            // 행이 그 사이에 바뀌었는지만 안다.
+            const bool isConsecutive = scene.ApplyCount() <= seenApply_ + 1;
+            const RenderInstanceGroup& group = *scene.InstanceGroup(row);
+            if (scene.DirtyFrame(row) > seenFrame_ &&
+                (!isConsecutive || group.HasUpdate(scene.LastFrame()))) {
+                if (auto updated = UpdateGroup(scene, row, entry); !updated) {
+                    return updated;
+                }
             }
         }
 
-        if (auto compared = Compare(before, after); !compared) {
-            return compared;
-        }
-
-        if (row < rowCount) {
-            (void)nextRows_.TryPushBack(after);
+        if (hasNewMaterials) {
+            MarkRowStale(row);
         }
     }
 
-    return Result<void>::Success();
+    return rows_.TryResize(rowCount);
 }
 
-Result<void> VoxelMeshTracker::ReadRow(const RenderScene& scene, uint32 row, const Row& before,
-                                       Row& out) noexcept {
+void VoxelMeshTracker::ReadValues(const RenderScene& scene, uint32 row, Row& out) noexcept {
     out.tracked = true;
     out.localToWorld = scene.LocalToWorld(row);
+    out.local = scene.LocalBounds(row);
     out.mesh = scene.Mesh(row);
+    out.worldOffsetExtent = scene.WorldOffsetExtent(row);
     out.generation = scene.Generation(row);
     out.movable = (scene.Flags(row) & RenderInstanceMovable) != 0;
-    out.firstPiece = nextPieces_.Size();
     out.sectionKey = VoxelMeshHashOffset;
     out.materialKey = VoxelMeshHashOffset;
     for (const DrawItemKey& item : scene.DrawItems(row)) {
@@ -163,154 +217,206 @@ Result<void> VoxelMeshTracker::ReadRow(const RenderScene& scene, uint32 row, con
         }
     }
 
-    if (const RenderInstanceGroup* group = scene.InstanceGroup(row); group != nullptr) {
-        out.isGroup = true;
-        return ReadGroup(scene, row, *group, before, out);
+    if (scene.InstanceGroup(row) == nullptr) {
+        const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+        out.bounds =
+            VoxelBounds{bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent};
     }
-
-    const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
-    out.bounds = VoxelBounds{bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent};
-    out.pieceCount = 1;
-    Piece piece;
-    piece.bounds = out.bounds;
-    piece.occupied = 1;
-    return nextPieces_.TryPushBack(piece);
 }
 
-Result<void> VoxelMeshTracker::ReadGroup(const RenderScene& scene, uint32 row,
-                                         const RenderInstanceGroup& group, const Row& before,
-                                         Row& out) noexcept {
-    const uint64 frame = scene.LastFrame();
-    const uint32 chunkCount = group.ChunkCount();
-    const Vec3d origin = out.localToWorld.GetTranslation();
-    out.bounds = EmptyVoxelBounds();
-    out.pieceCount = chunkCount;
-    if (auto reserved = nextPieces_.TryEnsureCapacity(nextPieces_.Size() + chunkCount); !reserved) {
-        return reserved;
+bool VoxelMeshTracker::IsSamePlacement(const RenderScene& scene, uint32 row, const Row& left,
+                                       const Row& right) noexcept {
+    const bool isGroup = scene.InstanceGroup(row) != nullptr;
+    if (!left.tracked || left.generation != right.generation || left.movable != right.movable ||
+        static_cast<bool>(left.group) != isGroup || left.mesh != right.mesh ||
+        left.sectionKey != right.sectionKey || left.worldOffsetExtent != right.worldOffsetExtent ||
+        !(left.localToWorld == right.localToWorld) || !(left.local.center == right.local.center) ||
+        !(left.local.extent == right.local.extent)) {
+        return false;
     }
 
-    // 묶음의 바뀐 자리 목록은 마지막 적용 한 번의 것이다. 그 앞의 적용을 보지 못했으면 이 행이 그
-    // 사이에 바뀌었는지만 알고, 바뀌었으면 모든 chunk의 해시를 다시 구한다.
-    const bool remembered = before.tracked && before.isGroup && before.generation == out.generation;
-    const bool consecutive = scene.ApplyCount() <= seenApply_ + 1;
-    const bool changed =
-        scene.DirtyFrame(row) > seenFrame_ && (!consecutive || group.HasUpdate(frame));
-    const bool readEvery = !remembered || (changed && (!consecutive || group.AllChanged(frame)));
-    chunkScratch_.Clear();
-    if (auto sized = chunkScratch_.TryResize(chunkCount); !sized) {
-        return sized;
-    }
-
-    if (changed && !readEvery) {
-        for (const uint32 slot : group.ChangedSlots(frame)) {
-            if (slot / InstanceChunkSlots < chunkCount) {
-                chunkScratch_[slot / InstanceChunkSlots] = 1;
-            }
-        }
-    }
-
-    for (uint32 chunk = 0; chunk < chunkCount; ++chunk) {
-        Piece piece;
-        piece.occupied = group.OccupiedMask(chunk);
-        if (piece.occupied == 0) {
-            (void)nextPieces_.TryPushBack(piece);
-            continue;
-        }
-
-        const Piece* old =
-            !readEvery && chunk < before.pieceCount ? &pieces_[before.firstPiece + chunk] : nullptr;
-        if (old != nullptr && chunkScratch_[chunk] == 0 && old->occupied == piece.occupied) {
-            piece.shape = old->shape;
-            piece.values = old->values;
-        } else {
-            piece.shape = VoxelMeshHashOffset;
-            piece.values = VoxelMeshHashOffset;
-            for (uint64 left = piece.occupied; left != 0; left &= left - 1) {
-                const uint32 slot =
-                    chunk * InstanceChunkSlots +
-                    static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(left));
-                for (const auto& column : group.Local(slot).columns) {
-                    for (const float value : column) {
-                        piece.shape = MixVoxelMeshHash(piece.shape, value);
-                    }
-                }
-
-                piece.values = MixVoxelMeshHash(piece.values, group.Random(slot));
-                for (const float value : group.CustomData(slot)) {
-                    piece.values = MixVoxelMeshHash(piece.values, value);
-                }
-            }
-        }
-
-        // 상자는 늘 새로 읽는다(primitive가 움직였거나 메시 상자가 바뀌었을 수 있다).
-        piece.bounds = ChunkVoxelBounds(group.Chunk(chunk), origin);
-        GrowVoxelBounds(out.bounds, piece.bounds);
-        (void)nextPieces_.TryPushBack(piece);
-    }
-
-    return Result<void>::Success();
+    return isGroup || (left.bounds.min == right.bounds.min && left.bounds.max == right.bounds.max);
 }
 
-Result<void> VoxelMeshTracker::Compare(const Row& before, const Row& after) noexcept {
-    if (!before.tracked && !after.tracked) {
+Result<void> VoxelMeshTracker::AddRow(const RenderScene& scene, uint32 row, Row& now) noexcept {
+    if (scene.InstanceGroup(row) == nullptr) {
+        LayerOf(now).Add(now.bounds);
         return Result<void>::Success();
     }
 
-    const auto push = [this](const Piece& piece, bool movable, bool onlyMaterial) noexcept {
-        return piece.occupied == 0
-                   ? Result<void>::Success()
-                   : changes_.TryPushBack(VoxelMeshChange{piece.bounds, movable, onlyMaterial});
-    };
+    auto group = UniquePtr<VoxelMeshGroup>::TryMake(*allocator_, *allocator_);
+    if (!group) {
+        return Result<void>::Failure(group.Error());
+    }
 
-    // 행 전체에 걸리는 값이 바뀌면 옛 조각은 옛 층에서, 새 조각은 새 층에서 모두 다시
-    // 만든다(36.6c절).
-    const bool whole = before.tracked != after.tracked || before.movable != after.movable ||
-                       before.isGroup != after.isGroup || before.mesh != after.mesh ||
-                       before.sectionKey != after.sectionKey ||
-                       !(before.localToWorld == after.localToWorld);
-    const bool materials = before.materialKey != after.materialKey;
-    const Piece absent;
-    const uint32 count = math::Max(before.pieceCount, after.pieceCount);
-    for (uint32 index = 0; index < count; ++index) {
-        const Piece& old = index < before.pieceCount ? pieces_[before.firstPiece + index] : absent;
-        const Piece& now =
-            index < after.pieceCount ? nextPieces_[after.firstPiece + index] : absent;
-        if (!whole && old.occupied == now.occupied && old.shape == now.shape) {
-            if (materials || old.values != now.values) {
-                if (auto pushed = push(now, after.movable, true); !pushed) {
-                    return pushed;
-                }
+    now.group = Move(group.Value());
+    return UpdateGroup(scene, row, now);
+}
+
+void VoxelMeshTracker::RemoveRow(Row& entry) noexcept {
+    if (!entry.tracked) {
+        return;
+    }
+
+    VoxelPageCounts& layer = LayerOf(entry);
+    if (!entry.group) {
+        layer.Remove(entry.bounds);
+    } else {
+        const Vec3d origin = entry.localToWorld.GetTranslation();
+        const VoxelMeshGroup& known = *entry.group;
+        for (uint32 chunk = 0; chunk < known.chunks.Size(); ++chunk) {
+            ForEachChunkSlot(chunk, known.chunks[chunk].occupied, [&](uint32 slot) noexcept {
+                layer.Remove(PlacedVoxelBox(known.slots[slot], origin));
+            });
+        }
+    }
+
+    entry = Row{};
+}
+
+Result<void> VoxelMeshTracker::UpdateGroup(const RenderScene& scene, uint32 row,
+                                           Row& entry) noexcept {
+    const uint64 frame = scene.LastFrame();
+    const RenderInstanceGroup& group = *scene.InstanceGroup(row);
+    VoxelMeshGroup& known = *entry.group;
+    VoxelPageCounts& layer = LayerOf(entry);
+    const Vec3d origin = entry.localToWorld.GetTranslation();
+    const uint32 chunkCount = group.ChunkCount();
+    for (uint32 chunk = chunkCount; chunk < known.chunks.Size(); ++chunk) {
+        ForEachChunkSlot(chunk, known.chunks[chunk].occupied, [&](uint32 slot) noexcept {
+            layer.Remove(PlacedVoxelBox(known.slots[slot], origin));
+        });
+    }
+
+    // 처음 보는 묶음이거나 바뀐 자리의 목록이 모자라면 모든 자리를 본다.
+    const bool readsEverySlot =
+        known.chunks.IsEmpty() || scene.ApplyCount() > seenApply_ + 1 || group.AllChanged(frame);
+    slotScratch_.Clear();
+    auto sized = known.chunks.TryResize(chunkCount);
+    if (sized) {
+        sized = known.slots.TryResize(usize{chunkCount} * InstanceChunkSlots);
+    }
+
+    if (sized) {
+        sized = slotScratch_.TryResize(chunkCount);
+    }
+
+    if (!sized) {
+        return sized;
+    }
+
+    if (!readsEverySlot) {
+        for (const uint32 slot : group.ChangedSlots(frame)) {
+            if (slot / InstanceChunkSlots < chunkCount) {
+                slotScratch_[slot / InstanceChunkSlots] |= uint64{1} << (slot % InstanceChunkSlots);
             }
+        }
+    }
 
-            continue;
+    const BoxSphereBounds<double> mesh{entry.local.center, entry.local.extent,
+                                       entry.local.sphereRadius};
+    const Vec3d pad = Vec3d::Splat(entry.worldOffsetExtent);
+    entry.bounds = EmptyVoxelBounds();
+    for (uint32 chunk = 0; chunk < chunkCount; ++chunk) {
+        VoxelMeshGroup::Chunk& old = known.chunks[chunk];
+        VoxelMeshGroup::Chunk now = old;
+        now.occupied = group.OccupiedMask(chunk);
+        const uint64 touched =
+            readsEverySlot ? AllChunkSlots : slotScratch_[chunk] | (old.occupied ^ now.occupied);
+        if (touched != 0) {
+            HashVoxelChunk(group, chunk, now);
         }
 
-        if (auto pushed = push(old, before.movable, false); !pushed) {
-            return pushed;
+        if (old.occupied == now.occupied && old.shape == now.shape) {
+            // 모양은 그대로다. random과 custom data는 재질만 바꾼다.
+            if (now.occupied != 0 && old.values != now.values) {
+                ForEachChunkSlot(chunk, touched & now.occupied, [&](uint32 slot) noexcept {
+                    layer.MarkStale(PlacedVoxelBox(known.slots[slot], origin));
+                });
+            }
+        } else {
+            ForEachChunkSlot(chunk, touched & old.occupied, [&](uint32 slot) noexcept {
+                layer.Remove(PlacedVoxelBox(known.slots[slot], origin));
+            });
+            ForEachChunkSlot(chunk, touched & now.occupied, [&](uint32 slot) noexcept {
+                const BoxSphereBounds<double> bounds = TransformBoxSphereBounds(
+                    mesh, InstanceWorldMatrix(group.Local(slot), entry.localToWorld));
+                VoxelMeshGroup::Box& box = known.slots[slot];
+                box.min = OutwardFloat3(bounds.origin - bounds.boxExtent - pad - origin, false);
+                box.max = OutwardFloat3(bounds.origin + bounds.boxExtent + pad - origin, true);
+                layer.Add(PlacedVoxelBox(box, origin));
+            });
+            VoxelBounds sum = EmptyVoxelBounds();
+            ForEachChunkSlot(chunk, now.occupied, [&](uint32 slot) noexcept {
+                GrowVoxelBounds(sum, PlacedVoxelBox(known.slots[slot], Vec3d()));
+            });
+            if (now.occupied != 0) {
+                now.box.min = OutwardFloat3(sum.min, false);
+                now.box.max = OutwardFloat3(sum.max, true);
+            }
         }
 
-        if (auto pushed = push(now, after.movable, false); !pushed) {
-            return pushed;
+        old = now;
+        if (now.occupied != 0) {
+            GrowVoxelBounds(entry.bounds, PlacedVoxelBox(now.box, origin));
         }
     }
 
     return Result<void>::Success();
 }
 
-Result<void> VoxelMeshTracker::PushOccupied(const Row& row) noexcept {
-    Array<VoxelBounds>& layer = row.movable ? movingOccupied_ : occupied_;
-    for (uint32 index = 0; index < row.pieceCount; ++index) {
-        const Piece& piece = nextPieces_[row.firstPiece + index];
-        if (piece.occupied == 0) {
+void VoxelMeshTracker::MarkRowStale(uint32 row) noexcept {
+    if (row >= rows_.Size() || !rows_[row].tracked) {
+        return;
+    }
+
+    const Row& entry = rows_[row];
+    VoxelPageCounts& layer = LayerOf(entry);
+    if (!entry.group) {
+        layer.MarkStale(entry.bounds);
+        return;
+    }
+
+    const Vec3d origin = entry.localToWorld.GetTranslation();
+    const VoxelMeshGroup& known = *entry.group;
+    for (uint32 chunk = 0; chunk < known.chunks.Size(); ++chunk) {
+        ForEachChunkSlot(chunk, known.chunks[chunk].occupied, [&](uint32 slot) noexcept {
+            layer.MarkStale(PlacedVoxelBox(known.slots[slot], origin));
+        });
+    }
+}
+
+void VoxelMeshTracker::RefillLayer(bool movable) noexcept {
+    VoxelPageCounts& layer = layers_[movable ? 1 : 0];
+    if (!layer.NeedsRefill()) {
+        return;
+    }
+
+    for (const Row& entry : rows_) {
+        if (!entry.tracked || entry.movable != movable || !layer.WantsRefill(entry.bounds)) {
             continue;
         }
 
-        if (auto pushed = layer.TryPushBack(piece.bounds); !pushed) {
-            return pushed;
+        if (!entry.group) {
+            layer.Refill(entry.bounds);
+            continue;
+        }
+
+        const Vec3d origin = entry.localToWorld.GetTranslation();
+        const VoxelMeshGroup& known = *entry.group;
+        for (uint32 chunk = 0; chunk < known.chunks.Size(); ++chunk) {
+            const VoxelMeshGroup::Chunk& piece = known.chunks[chunk];
+            if (piece.occupied == 0 || !layer.WantsRefill(PlacedVoxelBox(piece.box, origin))) {
+                continue;
+            }
+
+            ForEachChunkSlot(chunk, piece.occupied, [&](uint32 slot) noexcept {
+                layer.Refill(PlacedVoxelBox(known.slots[slot], origin));
+            });
         }
     }
 
-    return Result<void>::Success();
+    layer.FinishRefill();
 }
 
 Result<void> VoxelMeshTracker::AppendPageRows(const VoxelBounds& page, bool movable,
@@ -323,19 +429,30 @@ Result<void> VoxelMeshTracker::AppendPageRows(const VoxelBounds& page, bool mova
             continue;
         }
 
-        if (entry.isGroup) {
+        if (entry.group) {
+            const Vec3d origin = entry.localToWorld.GetTranslation();
+            const VoxelMeshGroup& known = *entry.group;
             VisibleInstanceGroup drawn;
             drawn.row = row;
             drawn.firstChunk = static_cast<uint32>(instances.chunks.Size());
-            for (uint32 chunk = 0; chunk < entry.pieceCount; ++chunk) {
-                const Piece& piece = pieces_[entry.firstPiece + chunk];
-                if (piece.occupied == 0 || !OverlapsVoxelBounds(piece.bounds, page)) {
+            for (uint32 chunk = 0; chunk < known.chunks.Size(); ++chunk) {
+                const VoxelMeshGroup::Chunk& piece = known.chunks[chunk];
+                if (piece.occupied == 0 ||
+                    !OverlapsVoxelBounds(PlacedVoxelBox(piece.box, origin), page)) {
                     continue;
                 }
 
-                if (auto pushed = instances.chunks.TryPushBack(
-                        VisibleInstanceChunk{chunk, drawn.instanceCount});
-                    !pushed) {
+                VisibleInstanceChunk added{chunk, drawn.instanceCount, 0};
+                ForEachChunkSlot(chunk, piece.occupied, [&](uint32 slot) noexcept {
+                    if (OverlapsVoxelBounds(PlacedVoxelBox(known.slots[slot], origin), page)) {
+                        added.slots |= uint64{1} << (slot % InstanceChunkSlots);
+                    }
+                });
+                if (added.slots == 0) {
+                    continue;
+                }
+
+                if (auto pushed = instances.chunks.TryPushBack(added); !pushed) {
                     return pushed;
                 }
 

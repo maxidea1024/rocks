@@ -465,10 +465,10 @@ public:
     void Update(const Vec3d& camera, Span<const VoxelBounds> occupied) noexcept;
     // 단계마다 다른 점유를 함께 받는다(지형 — 45.2.12절 TNR1d3b). windowPages는 단계마다 창 안
     // 페이지 하나에 한 byte(0이 아니면 점유)이고 자리는 단계 × P³ + (z × P + y) × P + x다. x·y·z는
-    // VoxelWindowOriginAt(settings, 단계, camera)에서 센 좌표다. 크기가 단계 × P³이 아니면 비운
-    // 것으로 본다.
+    // VoxelWindowOriginAt(settings, 단계, camera)에서 센 좌표다. windowCounts도 같은 칸이고 0이
+    // 아니면 점유다(메시 — VoxelPageCounts::Counts). 크기가 단계 × P³이 아니면 비운 것으로 본다.
     void Update(const Vec3d& camera, Span<const VoxelBounds> occupied,
-                Span<const uint8> windowPages) noexcept;
+                Span<const uint8> windowPages, Span<const uint32> windowCounts = {}) noexcept;
 
     // 마지막 Update와 그 뒤 TakeUpdates에서 창이 이동하거나 할당된 페이지가 사라진 단계의
     // 비트다(TakeUpdates는 brick을 옮기면 빼앗긴 페이지의 단계를 더한다).
@@ -485,6 +485,9 @@ public:
     // 고른 뒤에만, 마지막으로 만든 지 오래된 것부터 고른다. 값이 프레임마다 바뀌어도 새 페이지를
     // 굶기지 않고 모든 페이지가 돌아가며 갱신된다. dirty 페이지는 그대로다.
     void MarkStale(uint32 levels, const Vec3d& min, const Vec3d& max) noexcept;
+    // 창 안 페이지마다 VoxelPageCounts::Marks의 bit를 받아 점유 페이지를 dirty나 다시 만들 때가 된
+    // 페이지로 둔다. 칸은 Update의 windowPages와 같다. 같은 카메라의 Update 뒤에 부른다.
+    void MarkPages(Span<const uint8> marks) noexcept;
 
     // dirty 점유 페이지를, 남는 예산에는 MarkStale 페이지를 고른다(가까운 단계 먼저, 같은 단계는
     // 카메라 페이지와 가까운 순 — 체비셰프 거리, 같으면 좌표 순). 설정 relightBudget이 0이 아니면
@@ -492,8 +495,12 @@ public:
     // 페이지가 독점하지 않게). brick이 없으면 free list에서 준다. free list가 비었으면 (단계,
     // 거리)가 가장 뒤인 페이지가 후보보다 뒤일 때만 그 brick을 옮겨 받고, 빼앗긴 페이지는 dirty가
     // 된다(45.2.12절 TNR1d3b). 옮길 brick도 없는 페이지는 건너뛰고 dirty로 남긴다(그런 호출마다
-    // BrickOverflow가 1 오른다). 고른 페이지는 dirty가 풀리고 순번이 오른다.
+    // BrickOverflow가 1 오른다). 고른 페이지는 dirty가 풀리고 순번이 오른다. out은 비우고 쓴다.
     void TakeUpdates(uint32 budget, Array<VoxelPageUpdate>& out) noexcept;
+    // 위의 두 부분이다. 층이 여럿이면 모든 층의 dirty 페이지를 먼저 고른 뒤 남는 예산에 다시 만들
+    // 때가 된 페이지를 고른다. out 뒤에 budget개까지 붙인다.
+    void AppendDirtyUpdates(uint32 budget, Array<VoxelPageUpdate>& out) noexcept;
+    void AppendStaleUpdates(uint32 budget, Array<VoxelPageUpdate>& out) noexcept;
 
     // 단계의 창 최소 페이지 좌표(world)다.
     IntVec3 WindowOrigin(uint32 level) const noexcept;
@@ -544,6 +551,8 @@ private:
     // 상자와 겹친 창 안 점유 페이지에 mark(Page&)를 부른다(levels 비트가 선 단계만).
     template <class Mark>
     void ForEachOccupied(uint32 levels, const Vec3d& min, const Vec3d& max, Mark mark) noexcept;
+    // dirty이거나 stale인 후보에서 budget개까지 골라 out 뒤에 붙인다.
+    void AppendUpdates(uint32 budget, bool stale, Array<VoxelPageUpdate>& out) noexcept;
     // slot 페이지의 단계와 카메라 페이지까지의 체비셰프 거리다.
     void PageRank(usize slot, uint32& level, int32& distance) const noexcept;
     // brick을 내줄 페이지다: brick이 있고 이번 호출(firstSerial 뒤)에 고르지 않은 페이지 가운데
