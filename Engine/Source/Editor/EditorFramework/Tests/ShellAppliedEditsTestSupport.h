@@ -2,6 +2,7 @@
 
 #include "ShellUnsavedEditsTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorBackend/Documents/EditDocuments.h>

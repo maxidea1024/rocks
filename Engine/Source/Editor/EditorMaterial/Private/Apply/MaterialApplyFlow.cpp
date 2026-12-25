@@ -58,8 +58,7 @@ Text ErrorListText(const MaterialApplyErrors& errors, Allocator& allocator) noex
     }
 
     // 빈 값은 Text 인자가 될 수 없다.
-    Text list =
-        joined.IsEmpty() ? Text::FromValue(StringView("-")) : Text::FromValue(joined.View());
+    Text list = joined.IsEmpty() ? Text(Invariant("-")) : Text::FromValue(joined.View());
     if (shown == errors.count) {
         return list;
     }

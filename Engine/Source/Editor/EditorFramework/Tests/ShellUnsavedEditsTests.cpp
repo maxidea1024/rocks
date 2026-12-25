@@ -1,5 +1,7 @@
 #include "ShellUnsavedEditsTestSupport.h"
 
+#include <Base/Compiler.h>
+
 // 저장하지 않은 에셋 변경 보이기의 시험이다(Docs/Design/RocksStrata 50.6절): 상태마다 하는 일,
 // 고치는 도중과 앞의 것을 기다리는 동안의 합치기, 실패 뒤 다시, 사본 파일 지우기.
 #if ROCKS_WITH_EDITOR_DATA

@@ -1,5 +1,7 @@
 #include "ShellAppliedEditsTestSupport.h"
 
+#include <Base/Compiler.h>
+
 // 적용해야 레벨에 보이는 편집의 시험이다(Docs/Design/MaterialEditor 12.4절): 되돌리기가 적용한 값과
 // 저장 상태를 되찾고, 적용·저장이 되돌릴 자리를 옮긴다.
 #if ROCKS_WITH_EDITOR_DATA
