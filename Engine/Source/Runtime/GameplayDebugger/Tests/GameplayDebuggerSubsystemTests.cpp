@@ -29,6 +29,7 @@ struct ProbeRecord {
     usize lastKey = 0;
     ObjectHandle target;
     ObjectHandle player;
+    ObjectHandle playerPawn;
     Vec3d viewLocation;
     Vec3d viewDirection;
     // 항목 안에서 디버거를 고쳐 본 결과다.
@@ -51,6 +52,7 @@ public:
         ++probe.collected;
         probe.target = context.target;
         probe.player = context.player;
+        probe.playerPawn = context.playerPawn;
         probe.viewLocation = context.viewLocation;
         probe.viewDirection = context.viewDirection;
         probe.changeError =
@@ -234,6 +236,20 @@ TEST(GameplayDebuggerSubsystem_OpensOnTheOwnPawn) {
     REQUIRE(scene.Debugger().SetTarget(0, scene.own));
     REQUIRE(scene.Debugger().SetActive(0, true));
     CHECK(scene.Debugger().Target(0) == scene.own);
+}
+
+// 조종하는 Pawn은 매번 다시 읽는다.
+TEST(GameplayDebuggerSubsystem_TellsThePlayersPawn) {
+    ProbeGame scene;
+    scene.Start();
+    scene.Open();
+    CHECK(probe.player == scene.ControllerHandle() && probe.playerPawn == scene.own);
+    REQUIRE(scene.Controller([](PlayerController& value) noexcept {
+        value.UnPossess();
+        return value.PawnHandle().IsNull();
+    }));
+    scene.Frames(1);
+    CHECK(probe.playerPawn.IsNull());
 }
 
 // 시간 배율이 낮아도 누른 시간과 간격은 실제 시간이다.

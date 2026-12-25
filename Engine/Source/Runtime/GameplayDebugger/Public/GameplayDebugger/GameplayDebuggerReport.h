@@ -13,8 +13,8 @@
 
 namespace rocks {
 
-// 보고서 하나에 넣는 도형의 상한이다(넘으면 넣지 않는다).
-inline constexpr usize GameplayDebuggerMaxShapes = 4096;
+// 보고서 하나에 넣는 도형의 상한이다(넘으면 넣지 않는다). navmesh 항목의 tile 아홉 칸이 들어간다.
+inline constexpr usize GameplayDebuggerMaxShapes = 16384;
 
 // 디버거의 항목 하나가 채우는 값이다(Docs/Design/GameplayDebugger 3.1절). 줄, 도형, 월드 글자를
 // 모으기만 하고 그리지 않는다. 자리가 잡힌 뒤에는 매 프레임 다시 채워도 할당하지 않는다.

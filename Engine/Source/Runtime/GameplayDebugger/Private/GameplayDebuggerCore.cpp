@@ -215,8 +215,10 @@ void GameplayDebuggerCore::RemoveInterceptor(ObjectHandle controller) noexcept {
 }
 
 void GameplayDebuggerCore::ReadViewPoint(DebuggerPlayer& player) noexcept {
+    player.pawn = {};
     // 볼 자리가 없으면 앞의 시점을 그대로 둔다.
     (void)world_.With<PlayerController>(player.controller, [&](PlayerController& value) noexcept {
+        player.pawn = value.PawnHandle();
         Rotator<double> rotation;
         if (value.PlayerViewPoint(player.viewLocation, rotation)) {
             player.viewDirection = rotation.Vector();

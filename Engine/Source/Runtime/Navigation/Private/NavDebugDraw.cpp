@@ -1,6 +1,7 @@
 #include "NavDebugDraw.h"
 
 #include "NavBoundsTiles.h"
+#include "NavDebugColors.h"
 #include "NavDebugLift.h"
 #include "NavMeshState.h"
 
@@ -19,13 +20,11 @@ namespace rocks::navigation {
 
 namespace {
 
-constexpr Color PolygonEdgeColor(16, 16, 16, 32);
 constexpr Color TriangleEdgeColor(255, 255, 255);
 constexpr Color TileBoundsColor(255, 255, 64);
 constexpr Color UnloadedTileColor(128, 128, 128);
 constexpr Color FailedLinkColor(64, 64, 64);
 constexpr Color RebuildingColor(255, 0, 0, 64);
-constexpr Color ForbiddenColor(0, 0, 0);
 // 지은 시간 단계의 색이다. 파랑에서 빨강까지 고르게 나눈 값이다.
 constexpr Color BuildTimeColors[] = {Color(0, 0, 255, 140), Color(64, 0, 191, 140),
                                      Color(128, 0, 128, 140), Color(191, 0, 64, 140),
@@ -37,8 +36,6 @@ constexpr float PolygonEdgeThickness = 1.1f;
 constexpr float BoundaryThickness = 4.0f;
 constexpr float LinkThickness = 2.0f;
 
-constexpr double LinkArcHeight = 0.4;
-constexpr int LinkArcSegments = 4;
 // 한 방향 link의 호를 옮기는 간격이다. 반대로 놓인 두 link가 겹치지 않는다.
 constexpr double LinkSeparation = 3.0;
 constexpr double LinkArrowSize = 30.0;
@@ -49,18 +46,6 @@ constexpr float NoLifeTime = 0.0f;
 // link는 시작점의 tile이 쥐고 끝점은 이웃 tile까지 간다. 선 거리에 걸친 link를 놓치지 않으려고 이
 // 수만큼 먼 tile의 link도 본다.
 constexpr double LinkSpanTiles = 2.0;
-
-Color Half(Color color) noexcept {
-    return Color(static_cast<uint8>(color.r / 2), static_cast<uint8>(color.g / 2),
-                 static_cast<uint8>(color.b / 2), color.a);
-}
-
-Color ThreeQuarters(Color color) noexcept {
-    const auto scaled = [](uint8 value) noexcept {
-        return static_cast<uint8>(value / 4 + value / 2);
-    };
-    return Color(scaled(color.r), scaled(color.g), scaled(color.b), color.a);
-}
 
 // navmesh 하나를 그린다.
 class NavMeshPainter {
@@ -213,7 +198,7 @@ private:
             if (isRebuilding) {
                 color = RebuildingColor;
             } else if (options_.polygons && options_.forbidden && !triangle.passable) {
-                color = ForbiddenColor;
+                color = NavForbiddenColor;
             } else if (buildTime != nullptr) {
                 color = BuildTimeColor(*buildTime);
             }
@@ -236,10 +221,10 @@ private:
         }
 
         for (const NavDebugEdge& edge : geometry_.polyEdges) {
-            Line(edge.start + lift_, edge.end + lift_, PolygonEdgeColor, PolygonEdgeThickness);
+            Line(edge.start + lift_, edge.end + lift_, NavPolygonEdgeColor, PolygonEdgeThickness);
         }
 
-        const Color boundaryColor = Half(AreaColor(NavAreaDefault));
+        const Color boundaryColor = NavBoundaryColor(navMesh_.Areas());
         for (const NavDebugEdge& edge : geometry_.boundaryEdges) {
             Line(edge.start + lift_, edge.end + lift_, boundaryColor, BoundaryThickness);
         }
@@ -292,8 +277,8 @@ private:
         const bool usable = link.startAttached || (link.bidirectional && link.endAttached);
         const Color color = !usable ? FailedLinkColor
                             : options_.forbidden && !link.passable
-                                ? ForbiddenColor
-                                : ThreeQuarters(AreaColor(link.area));
+                                ? NavForbiddenColor
+                                : NavLinkColor(navMesh_.Areas(), link.area);
         DrawLinkArc(start, end, link.bidirectional, color);
 
         const Vec3d arrowLift(0.0, 0.0, (end - start).Length() * LinkArrowLift);
@@ -317,17 +302,15 @@ private:
 
     void DrawLinkArc(const Vec3d& start, const Vec3d& end, bool bidirectional,
                      Color color) noexcept {
-        const Vec3d span = end - start;
-        const double height = span.Length() * LinkArcHeight;
-        const double direction = span.z > 0.0 ? 1.0 : span.z < 0.0 ? -1.0 : 0.0;
+        const double rise = end.z - start.z;
+        const double direction = rise > 0.0 ? 1.0 : rise < 0.0 ? -1.0 : 0.0;
         const double shift =
             bidirectional ? 0.0 : direction * (LinkSeparation + LinkThickness) / 2.0;
         Vec3d previous = start;
-        for (int i = 1; i <= LinkArcSegments; ++i) {
-            const double along = static_cast<double>(i) / LinkArcSegments;
-            Vec3d point = start + span * along;
-            point.z += height * (1.0 - math::Square(along * 2.0 - 1.0));
-            point.z += i < LinkArcSegments ? shift : 0.0;
+        for (int i = 1; i <= NavLinkArcSegments; ++i) {
+            const double along = static_cast<double>(i) / NavLinkArcSegments;
+            Vec3d point = NavLinkArcPoint(start, end, along);
+            point.z += i < NavLinkArcSegments ? shift : 0.0;
             Line(previous, point, color, LinkThickness);
             previous = point;
         }

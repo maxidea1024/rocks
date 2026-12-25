@@ -62,12 +62,13 @@ struct DebuggerPanel {
         category->OnKey(ContextOf(world, target, {}), key);
     }
 
-    static GameplayDebuggerContext ContextOf(World& world, ObjectHandle target,
-                                             ObjectHandle player) noexcept {
+    GameplayDebuggerContext ContextOf(World& world, ObjectHandle target,
+                                      ObjectHandle player) const noexcept {
         return GameplayDebuggerContext{.world = world,
                                        .player = player,
+                                       .playerPawn = playerPawn,
                                        .target = target,
-                                       .viewLocation = Vec3d(),
+                                       .viewLocation = viewLocation,
                                        .viewDirection = Vec3d(1.0, 0.0, 0.0)};
     }
 
@@ -176,6 +177,9 @@ struct DebuggerPanel {
     mutable SystemAllocator allocator;
     UniquePtr<GameplayDebuggerCategory> category;
     GameplayDebuggerReport report;
+    // 항목에 넘기는 플레이어의 Pawn과 시점이다.
+    ObjectHandle playerPawn;
+    Vec3d viewLocation;
 };
 
 // 객체 이름의 글이다("Guard#12").

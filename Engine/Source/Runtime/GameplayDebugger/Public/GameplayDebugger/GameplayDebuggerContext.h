@@ -13,6 +13,8 @@ struct GameplayDebuggerContext {
     World& world;
     // 디버거를 켠 플레이어의 PlayerController다.
     ObjectHandle player;
+    // 그 플레이어가 조종하는 Pawn이다. 없으면 null이다.
+    ObjectHandle playerPawn;
     // 보고 있는 Actor다. 설명의 needsTarget이 거짓인 항목에서는 null일 수 있다.
     ObjectHandle target;
     // 그 플레이어의 시점이다. 방향은 길이가 1이다.

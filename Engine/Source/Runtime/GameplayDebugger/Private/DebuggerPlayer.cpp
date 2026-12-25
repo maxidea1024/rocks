@@ -252,19 +252,28 @@ void DebuggerPlayer::MoveRow(bool forward) noexcept {
     row_ = (row_ + (forward ? 1 : count - 1)) % count;
 }
 
+GameplayDebuggerContext DebuggerPlayer::MakeContext(World& world) const noexcept {
+    return GameplayDebuggerContext{.world = world,
+                                   .player = controller,
+                                   .playerPawn = pawn,
+                                   .target = target_,
+                                   .viewLocation = viewLocation,
+                                   .viewDirection = viewDirection};
+}
+
 void DebuggerPlayer::PressKey(World& world, usize binding) noexcept {
     if (binding >= bindings_.Size() || !bindings_[binding].isEnabled) {
         return;
     }
 
     DebuggerCategory& category = categories_[bindings_[binding].category];
-    const GameplayDebuggerContext context{world, controller, target_, viewLocation, viewDirection};
+    const GameplayDebuggerContext context = MakeContext(world);
     category.object->OnKey(context, bindings_[binding].keyIndex);
     category.isStale = true;
 }
 
 void DebuggerPlayer::Collect(World& world, double now) noexcept {
-    const GameplayDebuggerContext context{world, controller, target_, viewLocation, viewDirection};
+    const GameplayDebuggerContext context = MakeContext(world);
     for (DebuggerCategory& category : categories_) {
         if (!category.isEnabled) {
             continue;

@@ -12,6 +12,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <GameplayDebugger/GameplayDebuggerContext.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -93,11 +94,15 @@ public:
     // GameInstance 목록의 번호다. 앞의 플레이어가 나가면 앞당겨진다.
     uint32 index = 0;
     ObjectHandle controller;
+    // 그 PlayerController가 조종하는 Pawn이다. 시점과 함께 읽는다.
+    ObjectHandle pawn;
     Vec3d viewLocation;
     Vec3d viewDirection{1.0, 0.0, 0.0};
     DebuggerInput input;
 
 private:
+    GameplayDebuggerContext MakeContext(World& world) const noexcept;
+
     // 자리를 정해 차례에 맞게 넣는다.
     Result<void> AddCategory(Array<DebuggerCategory>& categories,
                              const GameplayDebuggerCategoryType& type, usize slot,

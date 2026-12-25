@@ -437,7 +437,8 @@ public abstract class TestsModule : ModuleRules
         // The diagnostics tests watch the endpoints of the connection bed and run the net.* console commands in a settings context.
         ["NetDiagnostics"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.
-        ["Navigation"] = ["ConfigTestFixtures", "ObjectSerialization"],
+        // The gameplay debugger category tests (Docs/Design/GameplayDebugger section 4.5) look at characters of two agent sizes.
+        ["Navigation"] = ["ConfigTestFixtures", "Gameplay", "ObjectSerialization"],
         // The terrain asset tests (Docs/Design/Terrain section 12.1, TN2a) use the asset test support, which includes ContentHashing. The
         // terrain actor tests (TN2b1) save and read the terrain actors with the graph codec. The terrain collision tests (TN3a) trace
         // the collision bodies in a World with the physics subsystem. The character walk test (TN3e) runs a game World with the Gameplay
