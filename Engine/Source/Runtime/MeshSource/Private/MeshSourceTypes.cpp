@@ -298,6 +298,12 @@ const char* MeshIssueName(MeshIssue issue) noexcept {
         return "RenderIndexCount";
     case MeshIssue::RenderIndexValue:
         return "RenderIndexValue";
+    case MeshIssue::RenderDistanceField:
+        return "RenderDistanceField";
+    case MeshIssue::RenderCards:
+        return "RenderCards";
+    case MeshIssue::RenderPolyte:
+        return "RenderPolyte";
     case MeshIssue::RenderSectionRange:
         return "RenderSectionRange";
     case MeshIssue::RenderInfluenceLayout:

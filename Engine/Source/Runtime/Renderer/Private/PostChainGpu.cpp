@@ -13,6 +13,7 @@
 #include <RenderBase/PipelineStatePresets.h>
 #include <Renderer/ExposureIlluminance.h>
 #include <Renderer/MiniFont.h>
+#include <Renderer/PolyteVisualizeLabels.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostExposureReadback.h>
@@ -27,6 +28,7 @@
 #include <Renderer/TemporalUpscalerAdapter.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/PostVisualizeHdr.h>
+#include <Renderer/PostVisualizeSuperResolution.h>
 #include <Renderer/Upscaler.h>
 #include <Renderer/ViewResolution.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -1038,14 +1040,17 @@ Result<GraphTexture> AddChainMotionBlur(RenderGraph& graph, PipelineCache& cache
     blur.depthTransform = ComputeInvDeviceZToWorldZTransform(source.view->viewToClipNoJitter);
     blur.clipToPrevClip = source.clipToPrevClip;
     blur.propagateAlpha = inputs.settings->propagateAlpha;
+    blur.lensDistortionLut = inputs.lensDistortionLut;
+    blur.lensDistortionLutSize = inputs.lensDistortion.lutSize;
     blur.plan = &plan;
     return AddMotionBlurPasses(graph, cache, *source.shaderSet, *source.shaders, blur);
 }
 
-// AfterMotionBlur 분리 색을 사슬의 장면 색(chain — 원점 사각형, 텍스처가 사각형 크기)에 얹은 새
-// 텍스처를 만든다.
+// AfterMotionBlur 분리 색(translucency)을 사슬의 장면 색(chain — 원점 사각형, 텍스처가 사각형
+// 크기)에 얹은 새 텍스처를 만든다.
 Result<GraphTexture> AddChainTranslucencyCompose(RenderGraph& graph, const PostChainShaders& opened,
                                                  const PostChainInputs& inputs,
+                                                 const PostMaterialImage& translucency,
                                                  const PostChainInputs& chain) noexcept {
     const uint32 width = static_cast<uint32>(chain.renderSize.x);
     const uint32 height = static_cast<uint32>(chain.renderSize.y);
@@ -1065,16 +1070,16 @@ Result<GraphTexture> AddChainTranslucencyCompose(RenderGraph& graph, const PostC
     dispatch.readSlots[0] = opened.translucencyComposeSceneSlot;
     dispatch.readSlots[1] = opened.translucencyComposeColorSlot;
     dispatch.reads[0] = chain.sceneColor;
-    dispatch.reads[1] = inputs.afterMotionBlurTranslucency;
+    dispatch.reads[1] = translucency.texture;
     dispatch.readCount = 2;
     dispatch.target = write.Value();
     dispatch.groups = GroupCountFor(width, height, PostTranslucencyComposeGroupSide,
                                     PostTranslucencyComposeGroupSide);
     dispatch.what = "translucency composition";
-    dispatch.constants.sourceRect = {inputs.viewRectMin.x, inputs.viewRectMin.y,
-                                     inputs.renderSize.x, inputs.renderSize.y};
-    dispatch.constants.extents = {static_cast<float>(inputs.sceneColorExtent.x),
-                                  static_cast<float>(inputs.sceneColorExtent.y),
+    dispatch.constants.sourceRect = {translucency.rect.min.x, translucency.rect.min.y,
+                                     translucency.rect.size.x, translucency.rect.size.y};
+    dispatch.constants.extents = {static_cast<float>(translucency.rect.extent.x),
+                                  static_cast<float>(translucency.rect.extent.y),
                                   static_cast<float>(width), static_cast<float>(height)};
     dispatch.constants.alpha = {inputs.passthroughTranslucencyAlpha ? 1 : 0, 0, 0, 0};
     GraphPassAccesses accesses(graph);
@@ -1658,7 +1663,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const PostSettings& settings = *inputs.settings;
     if (settings.antiAliasing != AntiAliasingMethod::None &&
         settings.antiAliasing != AntiAliasingMethod::Fxaa &&
-        settings.antiAliasing != AntiAliasingMethod::TemporalAA &&
+        !IsTemporalAntiAliasing(settings.antiAliasing) &&
         settings.antiAliasing != AntiAliasingMethod::Smaa) {
         Log::Error(LogRenderer,
                    "Renderer post chain anti-aliasing method {Method} is unknown; the view is not "
@@ -1697,6 +1702,35 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 별도 반투명은 그것을 합성하는 어댑터만 받는다. 다른 방식에 주면 화면에서 사라진다.
+    if (!inputs.separateTranslucency.IsNull() &&
+        (inputs.temporalAdapter == nullptr || !IsTemporalAntiAliasing(settings.antiAliasing))) {
+        Log::Error(LogRenderer,
+                   "Renderer post chain got separate translucency for a view without a temporal "
+                   "upscaler that composes it; the view is not displayed");
+        return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 왜곡하는 업스케일러가 없는데 왜곡을 맡기면 화면이 곧게 남는다.
+    if (!inputs.lensDistortionLut.IsNull() &&
+        (inputs.temporalAdapter == nullptr || inputs.lensDistortionShaders == nullptr ||
+         inputs.engineShaders == nullptr || !IsTemporalAntiAliasing(settings.antiAliasing))) {
+        Log::Error(LogRenderer,
+                   "Renderer post chain got a lens distortion for a view without a temporal "
+                   "upscaler that applies it; the view is not displayed");
+        return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (inputs.visualizeSuperResolution &&
+        (inputs.temporalAdapter == nullptr ||
+         inputs.temporalAdapter->Method() != TemporalUpscalerMethod::SuperResolution ||
+         !IsTemporalAntiAliasing(settings.antiAliasing))) {
+        Log::Error(LogRenderer,
+                   "Renderer post chain got a super resolution visualization for a view that does "
+                   "not use super resolution; the view is not displayed");
+        return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 처리 해상도는 1/2·1/4·1/8, 축소 품질 둘은 Bilinear·High뿐이다(51.4.6절 PP1f3 — 설정 범위가
     // 막지만 사슬을 바로 쓰는 쪽도 막는다; 범위 밖 지수는 사슬 단 번호를 넘친다).
     const auto downsampleQualityValid = [](BloomDownsampleMode mode) noexcept {
@@ -1725,7 +1759,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // 색(원점 사각형)이다. MainUpsampling은 출력 크기라 뒤에 spatial upscale이 없고, Main은 render
     // 크기라 render ≠ 출력이면 tone map·FXAA 뒤 spatial upscale이 붙는다.
     PostChainInputs chain = inputs;
-    if (settings.antiAliasing == AntiAliasingMethod::TemporalAA) {
+    if (IsTemporalAntiAliasing(settings.antiAliasing)) {
         // 외부 어댑터는 늘 출력 크기다(50.5절 UP1 — 고른 뒤 내장으로 돌아가도 jitter와 판이 맞게
         // UsesTemporalUpsampling).
         const bool upsampling = TemporalOutputAtOutputSize(true, UsesTemporalUpsampling(settings),
@@ -1755,18 +1789,36 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         temporal.frameIndex = inputs.frameIndex;
         temporal.propagateAlpha = settings.propagateAlpha;
         temporal.scene = inputs.scene;
+        temporal.view = inputs.view;
         temporal.deltaTime = inputs.deltaTime;
         temporal.engineShaders = inputs.engineShaders;
         temporal.nearPlane = inputs.nearPlane;
         temporal.tanHalfFov = inputs.tanHalfFov;
         temporal.sharpness = inputs.upscalerSharpness;
         temporal.preTranslucencyColor = inputs.preTranslucencyColor;
+        temporal.separateTranslucency = inputs.separateTranslucency;
+        temporal.passthroughTranslucencyAlpha = inputs.passthroughTranslucencyAlpha;
+        temporal.superResolution = settings.superResolution;
+        if (!inputs.lensDistortionLut.IsNull()) {
+            temporal.lensDistortion = inputs.lensDistortion;
+            temporal.lensDistortionLut = inputs.lensDistortionLut;
+        }
+
+        temporal.lensDistortionShaders = inputs.lensDistortionShaders;
+        temporal.rotationalClipToPrevClip = inputs.temporal.rotationalClipToPrevClip;
+        temporal.viewToClip = inputs.temporal.viewToClip;
+        temporal.gbufferB = inputs.temporal.gbufferB;
+        temporal.cameraLocation = inputs.temporal.cameraLocation;
+        temporal.translatedWorldToClip = inputs.temporal.translatedWorldToClip;
+        temporal.clipToTranslatedWorld = inputs.temporal.clipToTranslatedWorld;
         if (inputs.temporalAdapter != nullptr) {
             // 어댑터 history는 어댑터 소유다(50.2절 D8).
             temporal.history = GraphTexture{};
             temporal.historySize = IntVec2(0, 0);
         }
 
+        temporal.visualization =
+            inputs.visualizeSuperResolution ? &outputs.visualizeSuperResolutionPixels : nullptr;
         auto history = upscaler.AddPasses(graph, cache, temporal);
         if (!history) {
             return Result<PostChainOutputs>::Failure(history.Error());
@@ -1774,7 +1826,9 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
         outputs.temporalHistory = history.Value();
         outputs.temporalHistorySize = temporalSize;
-        chain.sceneColor = history.Value();
+        chain.sceneColor = outputs.visualizeSuperResolutionPixels.IsNull()
+                               ? history.Value()
+                               : outputs.visualizeSuperResolutionPixels;
         chain.sceneColorExtent = temporalSize;
         chain.viewRectMin = IntVec2(0, 0);
         chain.renderSize = temporalSize;
@@ -1828,8 +1882,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
     // AfterMotionBlur 합성(28.4.2절 RS5c3 — UE motion blur 자리, PostProcessing.cpp:1275–1290)이다.
     if (!inputs.afterMotionBlurTranslucency.IsNull()) {
-        if (settings.antiAliasing != AntiAliasingMethod::TemporalAA &&
-            inputs.motionBlur == nullptr) {
+        if (!IsTemporalAntiAliasing(settings.antiAliasing) && inputs.motionBlur == nullptr) {
             // 렌더러는 TAA도 motion blur도 없는 view의 AfterMotionBlur를 AfterDOF 합성 뒤에
             // 합성한다(호출 계약 위반).
             Log::Error(LogRenderer,
@@ -1838,7 +1891,30 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
         }
 
-        auto composed = AddChainTranslucencyCompose(graph, opened, inputs, chain);
+        PostMaterialImage translucency{
+            inputs.afterMotionBlurTranslucency,
+            PostMaterialRect{inputs.viewRectMin, inputs.renderSize, inputs.sceneColorExtent}};
+        if (!inputs.lensDistortionLut.IsNull()) {
+            // 화면 밖은 색 0, 투과 1이다.
+            LensWarpInputs warp;
+            warp.color = translucency.texture;
+            warp.extent = translucency.rect.extent;
+            warp.rectMin = translucency.rect.min;
+            warp.rectSize = translucency.rect.size;
+            warp.lut = inputs.lensDistortionLut;
+            warp.lutSize = inputs.lensDistortion.lutSize;
+            auto warped = AddLensWarpPass(graph, cache, *inputs.engineShaders,
+                                          *inputs.lensDistortionShaders, warp);
+            if (!warped) {
+                return Result<PostChainOutputs>::Failure(warped.Error());
+            }
+
+            translucency.texture = warped.Value();
+            translucency.rect =
+                PostMaterialRect{IntVec2(0, 0), inputs.renderSize, inputs.renderSize};
+        }
+
+        auto composed = AddChainTranslucencyCompose(graph, opened, inputs, translucency, chain);
         if (!composed) {
             return Result<PostChainOutputs>::Failure(composed.Error());
         }
@@ -1867,9 +1943,11 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // 처리 해상도(51.4.6절 PP1f3 — UE r.PostProcessing.QuarterResolutionDownsample): histogram·
     // 지역 노출 grid·장면 사슬·bloom 사슬의 입력은 view 크기 ÷ 2^지수다.
     const uint32 processingExponent = PostProcessingResolutionExponent(chain.processingResolution);
+    // super resolution 가시화는 색으로 값을 읽으므로 빛 번짐을 더하지 않는다(54.9절).
+    const bool bloomAllowed = !chain.visualizeSuperResolution;
     // convolution bloom(51.8.11절 PP5c)이다. 셰이더가 없으면 Standard로 그린다.
     const PostConvolutionBloomInputs* const convolution =
-        !chain.gammaOnly && chain.convolutionBloom != nullptr &&
+        bloomAllowed && !chain.gammaOnly && chain.convolutionBloom != nullptr &&
                 chain.convolutionBloom->shaders != nullptr &&
                 chain.convolutionBloom->shaders->IsOpen() &&
                 chain.convolutionBloom->shaderSet != nullptr && ConvolutionBloomEnabled(settings)
@@ -1878,8 +1956,9 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const bool standardBloom = settings.bloomMethod == BloomMethod::Standard ||
                                (convolution == nullptr && ConvolutionBloomEnabled(settings));
     BloomPlan bloomPlan;
-    const bool bloomPlanned = standardBloom && PlanBloom(chain.viewRectMin, chain.renderSize,
-                                                         settings, bloomPlan, processingExponent);
+    const bool bloomPlanned =
+        bloomAllowed && standardBloom &&
+        PlanBloom(chain.viewRectMin, chain.renderSize, settings, bloomPlan, processingExponent);
     const IntVec2 halfSize = PostHalfResolutionSize(chain.viewRectMin, chain.renderSize);
     const IntVec2 processingSize =
         PostDownscaledSize(chain.viewRectMin, chain.renderSize, processingExponent);
@@ -1903,7 +1982,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // pass를 거는가다(threshold가 있거나 지역 노출을 곱하면 — UE :1522–1527).
     const bool localBloom = chain.applyLocalExposureToBloom && local.enabled;
     // lens flare(51.7.4절 PP4b)는 bloom이 쓰는 사슬을 읽고, bloom 단이 모두 꺼져도 그린다.
-    const bool lensFlares = !chain.gammaOnly && chain.lens != nullptr &&
+    const bool lensFlares = bloomAllowed && !chain.gammaOnly && chain.lens != nullptr &&
                             chain.lens->shaders != nullptr && chain.lens->shaders->IsOpen() &&
                             LensFlareEnabled(settings, chain.lens->settings);
     const bool bloomChainNeeded = bloomPlanned || lensFlares;
@@ -2744,6 +2823,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const bool visualizeMotionBlur =
         motionView != nullptr && motionView->motionBlur != nullptr && !chain.gammaOnly;
     const bool visualizeReprojection = motionView != nullptr && motionView->reprojection;
+    const bool visualizePolyte = chain.polyteVisualization != nullptr && !chain.gammaOnly;
     const bool visualizeDof = chain.depthOfFieldVisualization != nullptr && !chain.gammaOnly;
     const bool visualizeColorGrading = chain.visualizeColorGrading && !chain.gammaOnly;
     const bool fxaa =
@@ -2755,11 +2835,17 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const bool afterTonemapping =
         hasMaterials(material::BlendableLocation::SceneColorAfterTonemapping);
     const bool upscale = resized || replacesTonemap || afterTonemapping;
+    // super resolution 가시화의 칸 이름(54.9절)이다.
+    const bool labelsSuperResolution =
+        chain.visualizeSuperResolution &&
+        IsSuperResolutionOverview(ResolveSuperResolutionVisualization(settings.superResolution));
     // 알파 전파와 반전(46.4절 HO1): 반전은 마지막 단만 한다.
     const bool propagateAlpha = settings.propagateAlpha;
     PostChainStages stages;
     stages.fxaa = fxaa;
     stages.smaa = smaa;
+    stages.visualizePolyte = visualizePolyte;
+    stages.visualizeSuperResolution = labelsSuperResolution;
     stages.visualizeMotionBlur = visualizeMotionBlur;
     stages.visualizeDepthOfField = visualizeDof;
     stages.visualizeColorGrading = visualizeColorGrading;
@@ -3062,7 +3148,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                          LocalExposureVisualizationMode::Overview;
     GraphTexture miniFont{};
     if (visualizeHdr || visualizeDof || visualizeColorGrading || visualizeMotionBlur ||
-        visualizeReprojection || overview) {
+        visualizeReprojection || visualizePolyte || overview || labelsSuperResolution) {
         auto font = AddMiniFontTexture(graph);
         if (!font) {
             return Result<PostChainOutputs>::Failure(font.Error());
@@ -3089,6 +3175,73 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         pass.miniFont = miniFont;
         return AddPostCanvasTextPass(graph, cache, opened, pass, labels);
     };
+
+    // Polyte 시각화(Docs/Design/Polyte 6.5절 — UE AddPass NaniteVisualization)다.
+    if (visualizePolyte) {
+        PostStageTarget polyteTarget = display;
+        if (lastStage != PostChainStage::VisualizePolyte) {
+            auto ldr =
+                CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizePolyteLdr");
+            if (!ldr) {
+                return Result<PostChainOutputs>::Failure(ldr.Error());
+            }
+
+            polyteTarget = ldr.Value();
+            outputs.visualizePolyteLdr = polyteTarget.texture;
+        }
+
+        auto pixels =
+            CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizePolytePixels");
+        if (!pixels) {
+            return Result<PostChainOutputs>::Failure(pixels.Error());
+        }
+
+        outputs.visualizePolytePixels = pixels.Value().texture;
+        const PostPolyteVisualizationInputs& polyte = *chain.polyteVisualization;
+        PolyteVisualizeInputs source = polyte.source;
+        source.color = current;
+        source.target = outputs.visualizePolytePixels;
+        source.targetSize = chain.renderSize;
+        source.targetFormat = ldrFormat;
+        if (auto pass = polyte.pass->AddPass(*polyte.frame, source); !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        PostCanvasText labels;
+        (void)AddPolyteVisualizationLabels(
+            labels, {source.mode, source.targetSize, source.statistics, source.fallbacks});
+        const bool invert = invertAlpha && lastStage == PostChainStage::VisualizePolyte;
+        if (auto pass = addLabels(outputs.visualizePolytePixels, polyteTarget, labels, invert);
+            !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        current = polyteTarget.texture;
+    }
+
+    // super resolution 가시화(54.9절 TS5d)는 업스케일러가 이미 그렸고 여기서는 이름만 쓴다.
+    if (labelsSuperResolution) {
+        PostStageTarget labelTarget = display;
+        if (lastStage != PostChainStage::VisualizeSuperResolution) {
+            auto ldr = CreateLdrTarget(graph, chain.renderSize, ldrFormat,
+                                       "PostVisualizeSuperResolutionLdr");
+            if (!ldr) {
+                return Result<PostChainOutputs>::Failure(ldr.Error());
+            }
+
+            labelTarget = ldr.Value();
+            outputs.visualizeSuperResolutionLdr = labelTarget.texture;
+        }
+
+        PostCanvasText labels;
+        (void)AddSuperResolutionOverviewLabels(labels, chain.renderSize, settings.superResolution);
+        const bool invert = invertAlpha && lastStage == PostChainStage::VisualizeSuperResolution;
+        if (auto pass = addLabels(current, labelTarget, labels, invert); !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        current = labelTarget.texture;
+    }
 
     VisualizeMotionSource motionSource;
     if (motionView != nullptr) {

@@ -131,7 +131,9 @@ private:
         None,
         Apply,
         Close,
-        Save
+        Save,
+        // 알리기만 한다(보이지 못한 노드).
+        Notice
     };
 
     Result<void> Ask(MaterialApplyQuestionKind kind, Text&& message) noexcept;

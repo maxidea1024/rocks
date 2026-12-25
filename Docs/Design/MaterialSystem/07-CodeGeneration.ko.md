@@ -36,6 +36,7 @@ pass 셰이더(.rsf, Renderer 스펙)                 MaterialCommon.rsh와 Vert
 | `MATERIAL_BLEND_OPAQUE`·`_MASKED`·`_TRANSLUCENT`·`_ADDITIVE`·`_MODULATE`·`_ALPHA_COMPOSITE` 하나 = 1 | 블렌드 모드(Renderer 14.2절) |
 | `MATERIAL_TWO_SIDED`, `MATERIAL_USES_WPO`, `MATERIAL_USES_PREVIOUS_WPO`, `MATERIAL_ALWAYS_EVALUATE_WPO`(인스턴스의 WPO 끄기를 무시 — Renderer 53.5절), `MATERIAL_USES_PIXEL_DEPTH_OFFSET`, `MATERIAL_USES_OPACITY_MASK`, `MATERIAL_USE_ALPHA_TO_COVERAGE` | 기능 표지(0·1) |
 | `MATERIAL_IS_SKY` | 하늘 재질에만 1로 정의한다. 직교 view에서 먼 평면 밖의 깊이를 막는다(Renderer 53.6절) |
+| `MATERIAL_SPHERICAL_PARTICLE_NORMALS`, `MATERIAL_USES_SPHERICAL_PARTICLE_OPACITY` | 구 법선 설정이 켜진 재질, `SphericalParticleOpacity`에 닿는 재질에만 1로 정의한다. 입자 정점 입력이 읽는다(Renderer 53.13절) |
 | `MATERIAL_USES_NOISE_TEXTURES` | 결과에서 닿는 Noise 호출이 LUT 함수(SimplexTex·GradientTex·GradientTex3D)를 쓰는가(0·1). view는 공급하고 noise 시스템 텍스처는 공급하지 않는 pass에서 `MaterialCommon.rsh`가 `#error`로 막는다(6.13절 MS2f3) |
 | `MATERIAL_SHADING_MODELS`, `MATERIAL_SINGLE_SHADING_MODEL` | 쓰는 shading model 집합 비트(번호는 Renderer 14.2절)와, 하나뿐이면 그 번호. Renderer가 그 분기만 컴파일한다(Renderer 14.4절) |
 | `MATERIAL_NUM_TEXCOORDS`, `MATERIAL_NUM_INTERPOLANT_VECTORS`, `MATERIAL_NUM_CUSTOMIZED_UVS` | 정점 입력에서 읽을 UV 채널 수, 머티리얼이 쓰는 보간 `float4` 수 |
@@ -121,7 +122,7 @@ MS2a–MS2f의 생성 원문이 실제 셰이더 컴파일러에서 통과하는
 
 - **생성 파일 연결(16절 MSR3 구현).** 셰이더 컴파일 job에 `materialSource`(생성 원문 메모리 텍스트)를 둔다. 비지 않으면 전처리가 `/Engine/Generated/Material.rsh` include를 그 텍스트로 잇는다(정점 입력 연결 `vertexInputSource`와 같은 `ShaderGeneratedInclude` 장치). job 키 5행 전처리 결과 SHA-256에 이어 붙인 원문이 들어가 머티리얼끼리 너겟을 섞지 않는다. 비면 잇지 않으므로 머티리얼 없는 셰이더가 이 경로를 include하면 전처리 오류다(7.2절). 경로 상수는 ShaderCore `MaterialGeneratedIncludePath`(짝 `VertexInputGeneratedIncludePath` 옆)다.
 - **경고 정책(사용자 결정 2026-11-28).** 엔진 셰이더는 경고를 오류로 한다(셰이더 시스템 결정 7). 머티리얼 job은 UE처럼 경고를 오류로 올리지 않고 진단으로 남긴다(UE `r.Shaders.WarningsAsErrors` 기본 0 — `Runtime/Engine/Private/ShaderCompiler/ShaderCompiler.cpp:484`, 0이면 어떤 셰이더도, 1이면 전역 셰이더만 오류 — `:3719–3723`). 옵션 `ShaderCompileOptions.warningsAsErrors`(기본 참, 키에 든다)는 셰이더 시스템이 정한다. 생성기가 만드는 경고는 여전히 생성기 버그로 고친다(7.2절 결정 7). 다만 UE와 같은 원문이라 UE도 내는 경고(FXC X3571 pow 음수 밑 — 6.8절 Power 행)는 UE처럼 그대로 둔다(진단으로 남는다). 옵션 `ShaderCompileOptions.warningsAsErrors`(셰이더 시스템 16.4절 SSD79–SSD84 — 렌더 세션 c19d226fa)가 들어와 머티리얼 job은 false로 컴파일한다(경고는 job 결과 진단 — 캐시 적중 job은 비어 있다, 셰이더 시스템 16.4절). D3D11 대체 경로(DXC → SPIR-V → HLSL 5.0 → FXC)의 중간 원문은 UE처럼 X3571을 끈다.
-- **시험 pass 셰이더.** `Engine/Source/Developer/MaterialCompiler/Tests/Shaders/MaterialTestPass.rsf`(가상 루트 `/Plugin/MaterialCompilerTests`). 엔트리는 정점 `MaterialTestVertex`(`EvaluateMaterialVertex`·`EvaluateMaterialVertexPrevious`)와 픽셀 `MaterialTestPixel`(`EvaluateMaterialNormal` → `c.pixelNormal`, `EvaluateMaterialSurface`·`Opacity`·`OpacityMask`·`PixelDepthOffset`·`Preview`, 머티리얼이 정의하면 custom 출력 `BentNormal0`)이고 결과를 출력에 모아 하위 컴파일러가 지우지 않게 한다. 문맥 구조체는 실행 값(정점 번호·픽셀 위치의 스칼라를 구조체로 바꾼 값)으로 채운다 — 상수 입력이면 FXC가 식을 접어 상수 경고를 낸다. 공급 퍼뮤테이션 둘: 공급 없음(UE 기본값 경로)과 공급 전부(`MATERIAL_SUPPLY_<기능>` 전부 — 시험이 기능 표에서 job 정의로 만든다, 표와 늘 맞는다). 공급 전부의 함수형 문맥 값은 pass가 `MaterialPass<이름>`(이전 프레임 판 `MaterialPassPrevious<이름>`)을 정의해야 하므로, 시험이 문맥 값 표에서 만든 0 값 stub 매크로를 그 퍼뮤테이션의 생성 원문 앞에 붙인다(자원 형 값은 stub이 없다). 정점 입력 타입은 쓰지 않는다(16절 MRB3 때 더한다).
+- **시험 pass 셰이더.** `Engine/Source/Developer/MaterialCompiler/Tests/Shaders/MaterialTestPass.rsf`(가상 루트 `/Plugin/MaterialCompilerTests`). 엔트리는 정점 `MaterialTestVertex`(`EvaluateMaterialVertex`·`EvaluateMaterialVertexPrevious`)와 픽셀 `MaterialTestPixel`(`EvaluateMaterialNormal` → `c.pixelNormal`, `EvaluateMaterialSurface`·`Opacity`·`OpacityMask`·`PixelDepthOffset`·`Preview`, 머티리얼이 정의하면 custom 출력 `BentNormal0`)이고 결과를 출력에 모아 하위 컴파일러가 지우지 않게 한다. 문맥 구조체는 실행 값(정점 번호·픽셀 위치의 스칼라를 구조체로 바꾼 값)으로 채운다 — 상수 입력이면 FXC가 식을 접어 상수 경고를 낸다. 공급 퍼뮤테이션 셋: 공급 없음(UE 기본값 경로), 공급 전부에 기울기를 직접 계산하는 판(7.9절 — 두 판을 내는 원문의 픽셀 엔트리만), 공급 전부(`MATERIAL_SUPPLY_<기능>` 전부 — 시험이 기능 표에서 job 정의로 만든다, 표와 늘 맞는다). 공급 전부의 함수형 문맥 값은 pass가 `MaterialPass<이름>`(이전 프레임 판 `MaterialPassPrevious<이름>`)을 정의해야 하므로, 시험이 문맥 값 표에서 만든 0 값 stub 매크로를 그 퍼뮤테이션의 생성 원문 앞에 붙인다(자원 형 값은 stub이 없다). 정점 입력 타입은 쓰지 않는다(16절 MRB3 때 더한다).
 - **판정.** 공급 전부 퍼뮤테이션은 경고를 오류로 컴파일해 생성기 경고를 잡는다. 공급 없음은 머티리얼 job 정책대로 `warningsAsErrors = false`다(MD15 0 기본값의 상수 접기 경고 — 예: ViewProperty 역수 `1 / 0` — 는 진단으로 남는다). 형식마다 컴파일 수와 경고가 있는 job 수를 찍는다. 형식 SKIP은 job 전부가 UnsupportedCapability일 때뿐이다(ToolError는 원문·도구 실패로 센다).
 - **sink가 없으면 실패.** 첫 번역의 IR Custom 표에서 sink 함수를 찾지 못하면(본문을 형으로 만들 수 없다) 시험 구성 실패다(임시 본문 `return 0.0;`으로 컴파일하면 계산이 지워져 조용히 통과한다).
 - **노드 모음**(자동): 엔진 노드 정의 중 상태가 Implemented인 것마다 그래프를 만든다(제외: Custom HLSL — sink 자체, FunctionCall·FunctionOutput·LayerOutput·MaterialSample — 에셋 그래프 펼침, 함수·레이어 시험이 본다). 입력에는 실행 값 probe를 잇는다: 그래프마다 스칼라 파라미터 Float4 하나를 보간기로 넘긴 픽셀 값의 핀 폭 마스크에 입력마다 다른 스칼라 파라미터(핀 폭대로 Append)를 더한 값(상수 버퍼 값만이면 노드 연산이 상수 식 프로그램으로 올라가 셰이더에 남지 않는다 — 6.10절; 입력마다 보간기를 두면 보간 예산을 넘는다), 텍스처 입력에는 시험 텍스처 객체. 출력은 Custom HLSL sink 하나가 모두 받고 본문이 인자를 모두 읽는다(Numeric·Any 출력은 ComponentMask R을 거친다; 본문은 임시 본문으로 한 번 번역해 IR Custom 표의 인자 형을 읽고 그 형으로 만든다 — 수는 첫 성분, Double은 낮춘 첫 성분, 텍스처는 가운데 샘플링; 안 읽으면 하위 컴파일러가 계산을 지운다). 두 판의 생성 원문이 같으면 하나만 컴파일한다. 수 입력 전부를 이은 판과 필수 입력만 이은 판을 각각 만들어 번역되는 판을 모두 컴파일한다(기본값 경로 — PixelNormal·TexCoord 대체 — 도 지나게). 픽셀에서 번역되지 않으면(정점 전용 노드) sink를 WPO에 잇고 정점 판(uniform probe)으로 다시 만든다. 번역 실패의 첫 진단을 찍고, 진단에 NotYetLowered가 하나라도 있으면(어느 판에서든) 실패다(구현 노드는 모두 번역된다 — 카탈로그 완전성). 번역기 하드 실패도 실패다. 들어간 노드 수가 하한(`MaterialCompileCorpusMinimumNodes` — 측정 값에서 작은 여유를 뺀 값)보다 적으면 실패다.
@@ -129,3 +130,27 @@ MS2a–MS2f의 생성 원문이 실제 셰이더 컴파일러에서 통과하는
 - **형식.** 형식 정의 전부(엔진 셰이더 컴파일 행렬과 같은 목록 — 시험 지원 공용)로 실제 ShaderCompileWorker가 컴파일한다. 이 호스트가 만들 수 없는 형식(Windows의 Metal)과 자리 형식(단계 없음)은 형식마다 SKIP과 사유, 워커가 없거나 도구 저장소가 준비되지 않으면 컴파일 부분이 SKIP이다(모음 번역·완전성 검사는 늘 돈다). 실패하면 머티리얼·엔트리·퍼뮤테이션·형식과 진단을 찍고, 생성 원문을 `out/MaterialCorpusFailures/`(실행마다 비운다)에 써서 경로를 알린다(쓰기 실패도 찍는다)(공급 전부 판은 stub 줄 수만큼 줄 번호가 밀린다 — 그 수도 찍는다).
 - **드러난 결함(이 단계에서 고침).** MaterialInputs의 `svPosition` 중복 칸(MS2f2 문맥 값 SvPosition과 손으로 넣던 칸), 공유 샘플러 선언 헤더 부재(셰이더 시스템 7.2절 9항의 `/Engine/Shared/SharedSamplers.rsh`는 Shared가 C++·HLSL 공용 `.h`만 받아 `/Engine/Private/Common/SharedSamplers.rsh`로 만들었다 — 16절 MSR16), Power의 X3571을 UE와 다른 근거로 끄던 것(UE는 원문 FXC 경로에서 경고로 둔다 — 허용 목록으로), 한 텍스처를 자기·공유 샘플러로 함께 샘플링하면 slot 하나에 출처가 둘이 되던 것(Vulkan·GLES 바인딩 규칙 오류 — 6.10절 텍스처 표를 (출처, id, 샘플러 출처)로).
 - **값 대조는 이 단계가 아니다.** noise 등 셰이더 함수의 값을 UE와 대조하려면 셰이더를 실행해야 한다. 그것은 GPU 시험 장치(소프트웨어 Vulkan 포함)에서 머티리얼을 그리는 첫 단계(MS4 — 렌더러 pass 연결)에서 한다. 그때까지 CPU 쪽 값은 IR 계산기 시험(6.13절)이 본다.
+
+### 7.9 기울기를 직접 계산하는 판
+
+visibility buffer에서 표면을 되찾는 pass(Polyte, [Polyte 6.2절](../Polyte/06-Shading.ko.md))에서는 옆 픽셀이 다른 삼각형이나 다른 머티리얼일 수 있어 하드웨어의 암묵 미분을 쓸 수 없다. 그래서 암묵 미분이 있는 함수는 값 블록을 둘 낸다. pass가 `MATERIAL_ANALYTIC_DERIVATIVES`를 1로 정의하면 앞의 것을, 아니면(기본) 뒤의 것을 컴파일한다. 뒤의 블록은 이 절이 생기기 전과 byte까지 같다.
+
+```hlsl
+#if MATERIAL_ANALYTIC_DERIVATIVES
+    const float2 m5 = MaterialContextTexCoord(c, 0u);
+    const float2 m5x = MaterialContextTexCoord(MaterialNeighborX, 0u);
+    const float2 m5y = MaterialContextTexCoord(MaterialNeighborY, 0u);
+    const float4 m6 = MaterialProcessColorLookup(MaterialSample2DGrad(MaterialTexture0, MaterialTexture0Sampler, m5, (m5x - m5), (m5y - m5)));
+#else
+    const float2 m5 = MaterialContextTexCoord(c, 0u);
+    const float4 m6 = MaterialProcessColorLookup(MaterialSample2D(MaterialTexture0, MaterialTexture0Sampler, m5));
+#endif
+```
+
+- **세 자리.** 이 픽셀(`c`), 오른쪽(`MaterialNeighborX`), 아래(`MaterialNeighborY`)다. 뒤의 둘은 pass가 함수를 부르기 전에 채우는 정적 문맥이고 같은 표면을 한 픽셀 옮긴 값이다. 문맥 구조체에 칸이 없는 TexCoord는 `derivativeCorner`로 자리를 고른다.
+- **세 번 계산하는 값.** 암묵 샘플(mip 방식 Implicit, Bias)의 좌표와 `ddx`, `ddy`의 입력에서 거슬러 닿는 값 가운데 픽셀마다 바뀌는 것만이다. 문맥 값은 표의 미분 성질(19.3절 `derivative`)이 0이면 바뀌지 않는 값이다. 상수, 파라미터, 물체 값은 이 자리의 것을 그대로 쓴다. 보통 머티리얼에서는 TexCoord와 타일 배율뿐이다.
+- **기울기.** `(이웃 − 이 자리)`다. 배열 텍스처의 층 번호는 뺀다. Bias는 기울기에 `exp2(bias)`를 곱한다. `ddx`, `ddy`는 그 차 자체다.
+- **이웃 자리의 샘플.** 좌표가 다른 샘플에서 나오면(시차 매핑, 좌표를 비트는 노이즈 텍스처) 이웃에서도 샘플한다. mip은 이 자리의 기울기로 정한다. 두 번 미분한 값은 0이다.
+- **빠지는 것.** Custom 노드의 본문이 직접 부르는 `Sample`과 `ddx`는 하드웨어 미분을 쓴다. 노드의 입력이 좌표로 이어지면 함수를 세 번 부르므로 그 밖은 맞다.
+- **UE와의 차이.** UE는 연산마다 도함수 식을 만든다(`MaterialDerivativeAutogen`). 도함수가 없는 연산은 0이거나 하드웨어 미분이다. 여기서는 모든 연산에 같은 규칙이다.
+- **시험(MS-T3).** golden `MaterialSource_Derivatives.txt`와 `MaterialDerivativeSource_*`, 시험 pass를 `MATERIAL_ANALYTIC_DERIVATIVES`로 컴파일하는 퍼뮤테이션(7.8절).

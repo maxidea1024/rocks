@@ -28,6 +28,10 @@
       "source": "Always Hide",
       "context": "rocks::ActionIconWidget::alwaysHidden_ DisplayName"
     },
+    "1ddaf8fa-0dc6-91c5-6549-f007db32f2cd": {
+      "source": "Widget Asset",
+      "context": "rocks::ui::WorldWidgetComponent::widgetAsset_ DisplayName"
+    },
     "21b0b840-93ac-18fa-bb27-5cd88f504501": {
       "source": "Hit Testing",
       "context": "rocks::ui::WorldWidgetInteractionComponent::hitTesting_ DisplayName"
@@ -51,6 +55,10 @@
     "30a64fb1-d4ce-c10c-d811-597405a1f139": {
       "source": "Trace for widgets every tick.",
       "context": "rocks::ui::WorldWidgetInteractionComponent::hitTesting_ Help"
+    },
+    "337463e4-365b-637f-6fcd-cd821e1dee35": {
+      "source": "Widget asset created when the game starts and no widget is set. It is used instead of the widget class.",
+      "context": "rocks::ui::WorldWidgetComponent::widgetAsset_ Help"
     },
     "343dc7e5-af5e-f11c-83d5-907b0dfa64cc": {
       "source": "Widget",

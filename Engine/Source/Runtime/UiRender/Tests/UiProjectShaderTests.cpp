@@ -58,10 +58,18 @@ struct ProjectShaders {
     ProjectShaders(Allocator& allocator, graphics::Device& device,
                    const shader::ShaderTypeRegistry& registry, const ProjectMaterial* material,
                    uint32 codeSalt) noexcept
-        : set(render::testing::RegistryShaderSet::Desc(allocator, device, registry)) {
+        : set(Desc(allocator, device, registry)) {
         Array<uint8> library(allocator);
         ready = Build(allocator, registry, material, codeSalt, library) &&
                 set.OpenCooked(Move(library)).IsOk();
+    }
+
+    static render::ShaderSetDesc Desc(Allocator& allocator, graphics::Device& device,
+                                      const shader::ShaderTypeRegistry& registry) noexcept {
+        render::ShaderSetDesc desc =
+            render::testing::RegistryShaderSet::Desc(allocator, device, registry);
+        desc.library = shader::ShaderLibraryKind::Project;
+        return desc;
     }
 
     static bool Build(Allocator& allocator, const shader::ShaderTypeRegistry& registry,

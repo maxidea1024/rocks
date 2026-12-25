@@ -342,6 +342,15 @@ NetSessionServer* NetHost::ServerSession() noexcept {
     return server_ && server_->IsListening() ? &server_->Session() : nullptr;
 }
 
+NetServerReplication* NetHost::ServerReplication() noexcept {
+    NetWorldReplication* replication = server_ ? server_->Replication() : nullptr;
+    return replication != nullptr ? &replication->Replication() : nullptr;
+}
+
+uint32 NetHost::ReplicationLinkOf(uint32 connectionId) const noexcept {
+    return server_ ? server_->ReplicationLinkOf(connectionId) : 0;
+}
+
 NetSessionClient* NetHost::ClientSession() noexcept {
     return client_ ? client_->Session() : nullptr;
 }
@@ -385,6 +394,12 @@ Result<void> NetHost::OpenWorld(GameInstance& game, World& world, const MapDesc&
     }
 
     return staged;
+}
+
+void NetHost::EndWorld(World& world) noexcept {
+    if (world_ == &world && server_) {
+        server_->EndWorld();
+    }
 }
 
 void NetHost::CloseWorld(GameInstance& game, World& world) noexcept {

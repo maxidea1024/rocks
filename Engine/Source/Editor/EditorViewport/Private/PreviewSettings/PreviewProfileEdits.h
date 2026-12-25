@@ -72,10 +72,18 @@ private:
     Result<void> AppendInside(uint64 transaction, usize added, StringView name,
                               const usize* source) noexcept;
     Result<void> RemoveInside(uint64 transaction, usize index) noexcept;
+    // 필드를 옮기는 차례다: bool을 모두 켜고, 나머지 값을 쓰고, bool의 제 값을 쓴다.
+    enum class CopyStep : uint8 {
+        TurnOn,
+        Values,
+        Switches
+    };
     // from 아래 schema 필드를 to 아래로 하나씩 옮긴다(struct 멤버는 안으로 들어간다). skip은
     // 건너뛸 필드 이름이다.
     Result<void> CopyFields(uint64 transaction, const TypeSchema& schema, const Path& from,
                             const Path& to, StringView skip) noexcept;
+    Result<void> CopyFieldsOf(CopyStep step, uint64 transaction, const TypeSchema& schema,
+                              const Path& from, const Path& to, StringView skip) noexcept;
     Result<void> SetSelected(uint64 transaction, usize index) noexcept;
     Result<void> SetName(uint64 transaction, usize index, StringView name) noexcept;
     // index 프로필의 field에 값을 쓴다.

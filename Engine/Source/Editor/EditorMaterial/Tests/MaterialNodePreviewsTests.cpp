@@ -229,7 +229,7 @@ struct PictureBench {
         const material::MaterialNodeDefinition* definition =
             nodes.catalog.Catalog().Find(nodes.Intern("Material.Constant"));
         NodePropertyWriter writer(nodes.env.allocator, definition->propertiesSchema());
-        if (!writer.WriteFloat("value", value)) {
+        if (!writer.WriteFloat("r", value)) {
             return false;
         }
 
@@ -635,7 +635,8 @@ TEST(MaterialNodePreviews_ShowsProblems) {
     CHECK(previews.NeedsFrames(true));
     REQUIRE(bench.Finish());
     CHECK(broken->HasBrush() && !broken->HasProblem());
-    CHECK(!broken->HasToolTip());
+    // 까닭의 툴팁은 떼고 값의 툴팁을 단다. 값은 아직 읽지 않았다.
+    CHECK(broken->HasToolTip() && broken->ValueText().IsEmpty());
 
     // 셰이더 파일이 틀리면 보이던 그림도 까닭으로 바뀌고, 고치면 번역하지 않고 돌아온다.
     const uint64 translations = previews.TranslationCount();

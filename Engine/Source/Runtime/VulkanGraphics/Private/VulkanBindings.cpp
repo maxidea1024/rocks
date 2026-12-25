@@ -54,6 +54,7 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     limits.vertexAttributes = device.maxVertexInputAttributes;
     limits.vertexStreams = device.maxVertexInputBindings;
     limits.interStageVectors = device.maxVertexOutputComponents / 4;
+    limits.subpixelBits = device.subPixelPrecisionBits;
     for (uint32 axis = 0; axis < 3; ++axis) {
         limits.computeGroupCount[axis] = device.maxComputeWorkGroupCount[axis];
         limits.computeGroupSize[axis] = device.maxComputeWorkGroupSize[axis];

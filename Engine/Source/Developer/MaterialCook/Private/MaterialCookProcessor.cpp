@@ -412,7 +412,8 @@ private:
         }
 
         // 최종 목록에서 판정한다.
-        return AddImpliedVertexInputs(bundles.vertexInputTypes);
+        return AddImpliedVertexInputs(bundles.vertexInputTypes,
+                                      context_.profile != nullptr && context_.profile->polyte);
     }
 
     // 변형 사용 대상 override를 적용한다(derivedIds는 경고에 쓰는 유도 입력이다).
@@ -986,6 +987,8 @@ void MaterialCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
     (void)entry;
     // 계약·형식 버전이다.
     writer.WriteU32(MaterialTranslationKeyLayoutVersion);
+    // 번역 너겟 버전이다. 번역 결과가 바뀌면 이미 쿠킹한 패키지도 다시 쿠킹한다(12.8절).
+    writer.WriteGuid(MaterialTranslationNuggetId.version);
     writer.WriteU32(material::MaterialTranslationRuleVersion);
     writer.WriteU32(MaterialCommonContractVersion);
     writer.WriteU32(material::MaterialConstantProgramVersion);

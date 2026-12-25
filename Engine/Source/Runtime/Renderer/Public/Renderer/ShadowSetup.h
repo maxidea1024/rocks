@@ -123,6 +123,9 @@ struct ShadowSettings {
     // 물체별 반투명 그림자 atlas 한 변(52.12절 TLV6c1 — UE 그림자 깊이 해상도 2048 ÷
     // GetTranslucentShadowDownsampleFactor)이다. 장면 atlas는 TranslucentShadowMaxAtlases장까지다.
     uint32 translucentAtlasSize = 1024;
+    // Polyte 그림자가 고르는 cluster의 허용 오차를 2^값배로 키운다(Docs/Design/Polyte 5.8.2절, UE
+    // r.Shadow.NaniteLODBias).
+    float polyteLodBias = 1.0f;
     // whole-scene 그림자 캐시(43.5c절 BW3a)다.
     ShadowCacheSettings cache;
     // 대기 광원 그림자 표본(UE r.SkyAtmosphere.SampleLightShadowmap 기본 1 — Renderer 44.5d절
@@ -211,10 +214,13 @@ struct ShadowViewSetup {
 };
 
 // 정적 그림자 시전 물체 하나다(43.5c절 BW3a — 행과 그 행의 RenderScene::ShapeFrame). 그림자 캐시가
-// 만들 때의 목록을 저장하고 다음 프레임 목록과 정확히 비교한다.
+// 만들 때의 목록을 저장하고 다음 프레임 목록과 정확히 비교한다. Polyte로 그린 물체는 그 메시의 page
+// 번호(PolytePageStreaming::RevisionOf)도 가지며, 보통 메시로 그린 물체는 0이다(Docs/Design/Polyte
+// 5.8.2절).
 struct ShadowStaticCaster {
     uint32 row = 0;
     uint64 shapeFrame = 0;
+    uint64 polyteRevision = 0;
     bool operator==(const ShadowStaticCaster&) const noexcept = default;
 };
 

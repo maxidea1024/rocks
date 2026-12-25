@@ -311,13 +311,24 @@ StringView BinaryFunction(IrOp op) noexcept {
     }
 }
 
+namespace sample_ir {
+
+// 하드웨어 미분으로 mip을 정하는 샘플인가다.
+bool UsesImplicitDerivatives(const IrValue& value) noexcept {
+    return value.op == IrOp::TextureSample && (value.immediate[3] & IrTextureGatherMask) == 0 &&
+           (value.immediate[1] == static_cast<uint64>(IrTextureMipMode::Implicit) ||
+            value.immediate[1] == static_cast<uint64>(IrTextureMipMode::Bias));
+}
+
+} // namespace sample_ir
+
 class SourceWriter {
 public:
     SourceWriter(Allocator& allocator, const IrModule& module, const MaterialTraitsDesc& traits,
                  Guid asset, Guid graph, MaterialGeneratedSource& out) noexcept
         : allocator_(allocator), module_(module), traits_(traits), asset_(asset), graph_(graph),
-          out_(out), text_(allocator), reached_(allocator), constants_(allocator),
-          constantMember_(allocator) {
+          out_(out), text_(allocator), reached_(allocator), neighbor_(allocator),
+          varies_(allocator), constants_(allocator), constantMember_(allocator) {
     }
 
     Result<void> Run() noexcept;
@@ -333,9 +344,24 @@ private:
     Result<void> Operand(IrValueId id) noexcept;
     Result<void> Call(StringView name, const IrValue& value) noexcept;
     Result<void> Expression(const IrValue& value) noexcept;
+    // roots에서 닿는 값을 낸다. 암묵 미분이 있으면(픽셀 함수만 — lowering이 정한다) 기울기를 직접
+    // 계산하는 판을 전처리 분기로 함께 낸다(7.9절).
     Result<void> Values(Span<const IrValueId> roots) noexcept;
-    // 값 하나의 문장을 쓴다(한 줄 이상).
+    // reached_ 값들을 모듈 번호 순으로 낸다.
+    Result<void> WriteValues() noexcept;
     Result<void> WriteValue(usize index, const IrValue& value) noexcept;
+    // 화면에서 픽셀마다 바뀌는 값을 varies_에 표시한다.
+    Result<void> MarkVarying() noexcept;
+    // 이웃 자리에서도 계산할 값을 neighbor_에 표시한다. 반환: 암묵 미분이 하나라도 있는가.
+    bool MarkNeighbors() noexcept;
+    // "m<번호>"와, 이웃 자리를 쓰는 값이면 그 자리의 접미다.
+    Result<void> ValueName(usize id) noexcept;
+    // 값 id의 corner 자리 식이다.
+    Result<void> OperandAt(IrValueId id, uint8 corner) noexcept;
+    // id의 이웃 자리(corner)와 이 자리의 차 "(m5x - m5)"다.
+    Result<void> Difference(IrValueId id, uint8 corner) noexcept;
+    // 지금 자리의 문맥 이름이다(c 또는 이웃 문맥).
+    StringView ContextName() const noexcept;
     Result<void> CheckSupported() noexcept;
     const IrResult* FindResult(IrEntry entry, StringView slot) const noexcept;
     bool IsZero(const IrResult* result) const noexcept;
@@ -379,6 +405,8 @@ private:
     // 텍스처 slot 선언이다(6.10절 MS2c3 — 자원과 자기 샘플러).
     Result<void> TextureDeclarations() noexcept;
     Result<void> TextureSample(const IrValue& value) noexcept;
+    // 기울기를 직접 계산하는 판의 ddx·ddy 인자다(7.9절).
+    Result<void> SampleGradients(const IrValue& value, IrTextureKind kind) noexcept;
     // SVT slot 하나의 선언이다(6.14절 7항 — page table·tile 둘·샘플러 둘·packed 상수 블록).
     Result<void> SparseVolumeDeclaration(usize slot) noexcept;
     // SVT 연산 넷의 식이다(SparseVolumeTextureCommon.rsh 함수 호출).
@@ -402,11 +430,18 @@ private:
     MaterialGeneratedSource& out_;
     StringBuilder<> text_;
     Array<bool> reached_;
+    // 이웃 두 자리에서도 계산할 값이다(MarkNeighbors).
+    Array<bool> neighbor_;
+    // 픽셀마다 바뀌는 값이다(MarkVarying).
+    Array<bool> varies_;
     MaterialConstants constants_;
     // 값 번호 → 첫 상수 블록 멤버 번호다(출력이 아니면 NoConstantMember).
     Array<uint32> constantMember_;
     uint32 line_ = 1;
     bool unsupported_ = false;
+    // 기울기를 직접 계산하는 판을 쓰는 중인가와 지금 쓰는 자리(0 이 픽셀, 1 오른쪽, 2 아래)다.
+    bool derivatives_ = false;
+    uint8 corner_ = 0;
 };
 
 Result<void> SourceWriter::Raw(StringView text) noexcept {
@@ -576,11 +611,59 @@ Result<void> SourceWriter::Operand(IrValueId id) noexcept {
         return Uint(value.immediate[3]);
     }
 
+    return ValueName(id);
+}
+
+Result<void> SourceWriter::ValueName(usize id) noexcept {
     if (auto prefix = Raw("m"); !prefix) {
         return prefix;
     }
 
-    return Uint(id);
+    if (auto number = Uint(id); !number) {
+        return number;
+    }
+
+    if (!derivatives_ || corner_ == 0 || !neighbor_[id]) {
+        return Result<void>::Success();
+    }
+
+    return Raw(corner_ == 1 ? StringView("x") : StringView("y"));
+}
+
+Result<void> SourceWriter::OperandAt(IrValueId id, uint8 corner) noexcept {
+    const uint8 previous = corner_;
+    corner_ = corner;
+    Result<void> written = Operand(id);
+    corner_ = previous;
+    return written;
+}
+
+Result<void> SourceWriter::Difference(IrValueId id, uint8 corner) noexcept {
+    if (auto open = Raw("("); !open) {
+        return open;
+    }
+
+    if (auto neighbor = OperandAt(id, corner); !neighbor) {
+        return neighbor;
+    }
+
+    if (auto minus = Raw(" - "); !minus) {
+        return minus;
+    }
+
+    if (auto base = OperandAt(id, 0); !base) {
+        return base;
+    }
+
+    return Raw(")");
+}
+
+StringView SourceWriter::ContextName() const noexcept {
+    if (!derivatives_ || corner_ == 0) {
+        return "c";
+    }
+
+    return corner_ == 1 ? StringView("MaterialNeighborX") : StringView("MaterialNeighborY");
 }
 
 Result<void> SourceWriter::Call(StringView name, const IrValue& value) noexcept {
@@ -616,7 +699,8 @@ Result<void> SourceWriter::Extern(const IrValue& value) noexcept {
 
     const bool previous = value.immediate[1] == static_cast<uint64>(IrExternVariant::Previous);
     const StringView parts[] = {"MaterialContext", previous ? StringView("Previous") : StringView(),
-                                table[static_cast<usize>(value.immediate[0])].name, "(c"};
+                                table[static_cast<usize>(value.immediate[0])].name, "(",
+                                ContextName()};
     for (StringView part : parts) {
         if (auto written = Raw(part); !written) {
             return written;
@@ -858,8 +942,8 @@ Result<void> SourceWriter::CustomCall(usize id, const IrValue& value) noexcept {
     for (usize output = 0; output < outputs.Size(); ++output) {
         step(Raw(WriterIndent));
         step(TypeName(outputs[output].type));
-        step(Raw(" m"));
-        step(Uint(id));
+        step(Raw(" "));
+        step(ValueName(id));
         step(Raw("_"));
         step(Uint(output));
         step(Raw(" = 0;\n"));
@@ -883,11 +967,12 @@ Result<void> SourceWriter::CustomCall(usize id, const IrValue& value) noexcept {
 
     step(Raw("    const "));
     step(TypeName(value.type));
-    step(Raw(" m"));
-    step(Uint(id));
+    step(Raw(" "));
+    step(ValueName(id));
     step(Raw(" = "));
     step(CustomName(static_cast<uint32>(value.immediate[0])));
-    step(Raw("(c"));
+    step(Raw("("));
+    step(Raw(ContextName()));
     for (usize at = links.Size(); at > 0; --at) {
         const IrValue& current = module_.Values()[links[at - 1]];
         const uint8 first = current.immediate[1] != 0 ? 1 : 0;
@@ -904,8 +989,8 @@ Result<void> SourceWriter::CustomCall(usize id, const IrValue& value) noexcept {
     }
 
     for (usize output = 0; output < outputs.Size(); ++output) {
-        step(Raw(", m"));
-        step(Uint(id));
+        step(Raw(", "));
+        step(ValueName(id));
         step(Raw("_"));
         step(Uint(output));
     }
@@ -991,6 +1076,7 @@ Result<void> SourceWriter::DoubleParts(const IrValue& value, StringView part) no
 
         return Raw(StringView(mask, value.type.components + usize{1}));
     }
+
     case IrOp::Swizzle: {
         if (auto operand = Operand(value.operands[0]); !operand) {
             return operand;
@@ -1008,6 +1094,7 @@ Result<void> SourceWriter::DoubleParts(const IrValue& value, StringView part) no
 
         return Raw(StringView(mask, value.type.components + usize{1}));
     }
+
     case IrOp::Append: {
         IrType single = value.type;
         single.scalar = IrScalar::Float;
@@ -1031,6 +1118,7 @@ Result<void> SourceWriter::DoubleParts(const IrValue& value, StringView part) no
 
         return Raw(")");
     }
+
     default:
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1483,8 +1571,11 @@ Result<void> SourceWriter::TextureSample(const IrValue& value) noexcept {
         break;
     }
 
+    // 기울기를 직접 계산하는 판은 하드웨어 미분을 쓰는 두 방식을 Grad로 바꾼다(7.9절).
+    const bool gradients = derivatives_ && sample_ir::UsesImplicitDerivatives(value);
     const StringView parts[] = {Process[type], "MaterialSample", kind,
                                 gather != 0 ? Gathers[gather]
+                                : gradients ? Modes[static_cast<usize>(IrTextureMipMode::Gradient)]
                                 : decal     ? StringView("_Decal")
                                             : Modes[mode],
                                 "("};
@@ -1519,7 +1610,8 @@ Result<void> SourceWriter::TextureSample(const IrValue& value) noexcept {
         return name;
     }
 
-    for (uint8 index = 1; index < value.operandCount; ++index) {
+    const uint8 written = gradients ? uint8{2} : value.operandCount;
+    for (uint8 index = 1; index < written; ++index) {
         if (auto comma = Raw(", "); !comma) {
             return comma;
         }
@@ -1529,7 +1621,57 @@ Result<void> SourceWriter::TextureSample(const IrValue& value) noexcept {
         }
     }
 
+    if (gradients) {
+        if (auto derivatives = SampleGradients(value, texture.type.texture); !derivatives) {
+            return derivatives;
+        }
+    }
+
     return Raw("))");
+}
+
+Result<void> SourceWriter::SampleGradients(const IrValue& value, IrTextureKind kind) noexcept {
+    // ", (m5x - m5)<성분> * exp2(bias), (m5y - m5)<성분> * exp2(bias)"다. 배열 번호는 기울기가
+    // 없다.
+    StringView mask;
+    if (kind == IrTextureKind::Texture2DArray) {
+        mask = ".xy";
+    } else if (kind == IrTextureKind::TextureCubeArray) {
+        mask = ".xyz";
+    }
+
+    const bool biased = value.immediate[1] == static_cast<uint64>(IrTextureMipMode::Bias);
+    for (uint8 corner = 1; corner <= 2; ++corner) {
+        if (auto comma = Raw(", "); !comma) {
+            return comma;
+        }
+
+        if (auto difference = Difference(value.operands[1], corner); !difference) {
+            return difference;
+        }
+
+        if (auto components = Raw(mask); !components) {
+            return components;
+        }
+
+        if (!biased) {
+            continue;
+        }
+
+        if (auto scale = Raw(" * exp2("); !scale) {
+            return scale;
+        }
+
+        if (auto bias = OperandAt(value.operands[2], 0); !bias) {
+            return bias;
+        }
+
+        if (auto close = Raw(")"); !close) {
+            return close;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> SourceWriter::AddressDemote(const IrValue& value) noexcept {
@@ -1657,6 +1799,13 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
     }
 
     switch (value.op) {
+    case IrOp::Ddx:
+    case IrOp::Ddy:
+        if (derivatives_) {
+            return Difference(value.operands[0], value.op == IrOp::Ddx ? 1 : 2);
+        }
+
+        break;
     case IrOp::Extern:
         return Extern(value);
     case IrOp::Library:
@@ -1668,11 +1817,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
         return SparseVolume(value);
     case IrOp::CustomOutput: {
         // 호출 앞에 둔 추가 출력 지역 변수다(m<호출>_<번호>).
-        if (auto prefix = Raw("m"); !prefix) {
-            return prefix;
-        }
-
-        if (auto call = Uint(value.operands[0]); !call) {
+        if (auto call = ValueName(value.operands[0]); !call) {
             return call;
         }
 
@@ -1682,6 +1827,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Uint(value.immediate[0]);
     }
+
     case IrOp::Interpolate:
         return Interpolated(value);
     case IrOp::Pending: {
@@ -1696,6 +1842,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Raw(")0)");
     }
+
     case IrOp::Splat: {
         if (auto type = TypeName(value.type); !type) {
             return type;
@@ -1719,6 +1866,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Raw(")");
     }
+
     case IrOp::Swizzle: {
         static constexpr char Channels[] = {'x', 'y', 'z', 'w'};
         if (auto operand = Operand(value.operands[0]); !operand) {
@@ -1733,6 +1881,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Raw(StringView(mask, value.type.components + usize{1}));
     }
+
     case IrOp::Append:
     case IrOp::Convert: {
         if (auto type = TypeName(value.type); !type) {
@@ -1741,6 +1890,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Call(StringView(), value);
     }
+
     case IrOp::Select:
         return Call("MaterialSelect", value);
     case IrOp::Negate:
@@ -1759,6 +1909,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Raw(")");
     }
+
     case IrOp::Reciprocal: {
         if (auto open = Raw("(1.0 / "); !open) {
             return open;
@@ -1770,6 +1921,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Raw(")");
     }
+
     case IrOp::Sign: {
         // HLSL sign은 int를 돌려주므로 값 타입으로 감싼다(7.7절).
         if (auto type = TypeName(value.type); !type) {
@@ -1786,6 +1938,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Raw(")");
     }
+
     case IrOp::Clamp: {
         // UE 기본 번역기와 같은 min(max(x, lo), hi)다.
         const StringView parts[] = {"min(max(", ", ", "), ", ")"};
@@ -1801,6 +1954,7 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
 
         return Raw(parts[3]);
     }
+
     case IrOp::Lerp:
         return Call("lerp", value);
     case IrOp::Smoothstep:
@@ -1877,6 +2031,122 @@ Result<void> SourceWriter::Values(Span<const IrValueId> roots) noexcept {
         }
     }
 
+    if (!MarkNeighbors()) {
+        return WriteValues();
+    }
+
+    if (auto open = Raw("#if MATERIAL_ANALYTIC_DERIVATIVES\n"); !open) {
+        return open;
+    }
+
+    derivatives_ = true;
+    Result<void> analytic = WriteValues();
+    derivatives_ = false;
+    if (!analytic) {
+        return analytic;
+    }
+
+    if (auto otherwise = Raw("#else\n"); !otherwise) {
+        return otherwise;
+    }
+
+    if (auto implicit = WriteValues(); !implicit) {
+        return implicit;
+    }
+
+    return Raw("#endif\n");
+}
+
+Result<void> SourceWriter::MarkVarying() noexcept {
+    // 값의 빈도(IrFrequency)는 상수 식으로 올릴 수 있는지를 말하므로 쓰지 않는다: 두 단계에서 읽는
+    // 문맥 값은 픽셀마다 달라도 Instance다. 문맥 값은 표의 미분 성질로 정한다.
+    if (auto sized = varies_.TryResize(module_.Values().Size()); !sized) {
+        return sized;
+    }
+
+    const Span<const MaterialContextValue> table = MaterialContextValues();
+    const Span<const IrValue> values = module_.Values();
+    for (usize id = 0; id < values.Size(); ++id) {
+        const IrValue& value = values[id];
+        bool varies = value.op == IrOp::Interpolate || value.op == IrOp::CustomCall;
+        if (value.op == IrOp::Extern) {
+            if (value.immediate[0] >= table.Size()) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            varies = table[static_cast<usize>(value.immediate[0])].derivative !=
+                     MaterialDerivative::Zero;
+        }
+
+        for (uint8 operand = 0; operand < value.operandCount; ++operand) {
+            varies = varies || varies_[value.operands[operand]];
+        }
+
+        varies_[id] = varies && !IsConstantOutput(id);
+    }
+
+    return Result<void>::Success();
+}
+
+bool SourceWriter::MarkNeighbors() noexcept {
+    // 암묵 미분을 쓰는 연산의 좌표에서 거슬러, 픽셀마다 다른 값만 표시한다. 피연산자 번호는 늘 그
+    // 값보다 작으므로 큰 번호부터 한 번에 끝난다(7.9절).
+    const Span<const IrValue> values = module_.Values();
+    for (bool& item : neighbor_) {
+        item = false;
+    }
+
+    bool found = false;
+    for (usize index = values.Size(); index > 0; --index) {
+        const usize id = index - 1;
+        const IrValue& value = values[id];
+        if (!reached_[id] || IsConstantOutput(id)) {
+            neighbor_[id] = false;
+            continue;
+        }
+
+        const bool sample = sample_ir::UsesImplicitDerivatives(value);
+        const bool derivative = value.op == IrOp::Ddx || value.op == IrOp::Ddy;
+        if (sample || derivative) {
+            found = true;
+            neighbor_[value.operands[sample ? 1 : 0]] = true;
+        }
+
+        if (!neighbor_[id]) {
+            continue;
+        }
+
+        // 인자 사슬은 값이 아니라 인자로 가는 길이다.
+        if (value.op == IrOp::CustomArguments) {
+            for (uint8 operand = 0; operand < value.operandCount; ++operand) {
+                neighbor_[value.operands[operand]] = true;
+            }
+
+            continue;
+        }
+
+        // 두 번 미분한 값은 0으로 본다: 기울기는 이웃 자리에서도 이 자리의 값이다.
+        neighbor_[id] = varies_[id] && !derivative;
+        if (!neighbor_[id] || value.op == IrOp::Interpolate) {
+            continue;
+        }
+
+        for (uint8 operand = 0; operand < value.operandCount; ++operand) {
+            // 이웃 자리의 샘플도 mip은 이 자리의 기울기로 정한다. 좌표만 다르다.
+            const bool gradient =
+                value.op == IrOp::TextureSample && operand > 1 &&
+                value.immediate[1] != static_cast<uint64>(IrTextureMipMode::Level);
+            if (!gradient) {
+                neighbor_[value.operands[operand]] = true;
+            }
+        }
+    }
+
+    return found;
+}
+
+Result<void> SourceWriter::WriteValues() noexcept {
+    const Span<const IrValue> values = module_.Values();
     for (usize index = 0; index < values.Size(); ++index) {
         const IrValue& value = values[index];
         if (!reached_[index] || value.op == IrOp::Constant || value.op == IrOp::Texture ||
@@ -1884,12 +2154,18 @@ Result<void> SourceWriter::Values(Span<const IrValueId> roots) noexcept {
             continue;
         }
 
-        // 여러 줄로 나오는 값(Custom 호출, 분기)은 그 줄이 모두 값의 줄이다.
+        // 여러 줄로 나오는 값(Custom 호출, 분기, 이웃 자리)은 그 줄이 모두 값의 줄이다.
         const uint32 firstLine = line_;
-        if (auto written = WriteValue(index, value); !written) {
-            return written;
+        const uint8 corners = derivatives_ && neighbor_[index] ? 3 : 1;
+        for (uint8 corner = 0; corner < corners; ++corner) {
+            corner_ = corner;
+            if (auto written = WriteValue(index, value); !written) {
+                corner_ = 0;
+                return written;
+            }
         }
 
+        corner_ = 0;
         if (auto located = Locate(firstLine, 0, 0, value.site.node); !located) {
             return located;
         }
@@ -1900,11 +2176,7 @@ Result<void> SourceWriter::Values(Span<const IrValueId> roots) noexcept {
 
 Result<void> SourceWriter::WriteValue(usize index, const IrValue& value) noexcept {
     if (value.op == IrOp::CustomCall) {
-        if (auto call = CustomCall(index, value); !call) {
-            return call;
-        }
-
-        return Result<void>::Success();
+        return CustomCall(index, value);
     }
 
     if (value.op == IrOp::Branch) {
@@ -1917,12 +2189,12 @@ Result<void> SourceWriter::WriteValue(usize index, const IrValue& value) noexcep
             return type;
         }
 
-        if (auto name = Raw(" m"); !name) {
-            return name;
+        if (auto space = Raw(" "); !space) {
+            return space;
         }
 
-        if (auto id = Uint(index); !id) {
-            return id;
+        if (auto name = ValueName(index); !name) {
+            return name;
         }
 
         if (auto open = Raw(";\n    [branch] if ("); !open) {
@@ -1934,14 +2206,14 @@ Result<void> SourceWriter::WriteValue(usize index, const IrValue& value) noexcep
         }
 
         for (uint8 side = 1; side <= 2; ++side) {
-            if (auto head = Raw(side == 1 ? StringView(") {\n        m")
-                                          : StringView("    } else {\n        m"));
+            if (auto head = Raw(side == 1 ? StringView(") {\n        ")
+                                          : StringView("    } else {\n        "));
                 !head) {
                 return head;
             }
 
-            if (auto id = Uint(index); !id) {
-                return id;
+            if (auto name = ValueName(index); !name) {
+                return name;
             }
 
             if (auto assign = Raw(" = "); !assign) {
@@ -1957,11 +2229,7 @@ Result<void> SourceWriter::WriteValue(usize index, const IrValue& value) noexcep
             }
         }
 
-        if (auto close = Raw("    }\n"); !close) {
-            return close;
-        }
-
-        return Result<void>::Success();
+        return Raw("    }\n");
     }
 
     if (auto indent = Raw("    const "); !indent) {
@@ -1972,12 +2240,12 @@ Result<void> SourceWriter::WriteValue(usize index, const IrValue& value) noexcep
         return type;
     }
 
-    if (auto name = Raw(" m"); !name) {
-        return name;
+    if (auto space = Raw(" "); !space) {
+        return space;
     }
 
-    if (auto id = Uint(index); !id) {
-        return id;
+    if (auto name = ValueName(index); !name) {
+        return name;
     }
 
     if (auto assign = Raw(" = "); !assign) {
@@ -1988,11 +2256,7 @@ Result<void> SourceWriter::WriteValue(usize index, const IrValue& value) noexcep
         return expression;
     }
 
-    if (auto end = Raw(";\n"); !end) {
-        return end;
-    }
-
-    return Result<void>::Success();
+    return Raw(";\n");
 }
 
 Result<void> SourceWriter::CheckSupported() noexcept {
@@ -2112,7 +2376,11 @@ Result<void> SourceWriter::Interpolated(const IrValue& value) noexcept {
             }
         }
 
-        if (auto head = Raw("c.interpolants["); !head) {
+        if (auto context = Raw(ContextName()); !context) {
+            return context;
+        }
+
+        if (auto head = Raw(".interpolants["); !head) {
             return head;
         }
 
@@ -2568,6 +2836,10 @@ Result<void> SourceWriter::Run() noexcept {
         return sized;
     }
 
+    if (auto sized = neighbor_.TryResize(module_.Values().Size()); !sized) {
+        return sized;
+    }
+
     if (auto built = BuildMaterialConstants(module_, constants_); !built) {
         return built;
     }
@@ -2585,6 +2857,10 @@ Result<void> SourceWriter::Run() noexcept {
         if (constantMember_[value] == NoConstantMember) {
             constantMember_[value] = static_cast<uint32>(index);
         }
+    }
+
+    if (auto varying = MarkVarying(); !varying) {
+        return varying;
     }
 
     if (auto checked = CheckSupported(); !checked) {
@@ -2625,6 +2901,33 @@ Result<void> SourceWriter::Run() noexcept {
     // 정의한다.
     if (traits_.isSky) {
         if (auto defined = Flag("MATERIAL_IS_SKY", true); !defined) {
+            return defined;
+        }
+    }
+
+    // 입자 정점 입력이 읽는 두 정의다(Renderer 53.13절 FU13). 켜진 재질에만 정의한다: 구 법선(UE
+    // GENERATE_SPHERICAL_PARTICLE_NORMALS)과 SphericalParticleOpacity 사용(정점을 반지름만큼 카메라
+    // 쪽으로 옮긴다 — UE SPHERICAL_PARTICLE_OPACITY).
+    if (traits_.sphericalParticleNormals) {
+        if (auto defined = Flag("MATERIAL_SPHERICAL_PARTICLE_NORMALS", true); !defined) {
+            return defined;
+        }
+    }
+
+    const MaterialContextValue* const sphericalOpacity =
+        FindMaterialContextValue("SphericalParticleOpacity");
+    bool usesSphericalOpacity = false;
+    for (usize index = 0; sphericalOpacity != nullptr && index < module_.Values().Size(); ++index) {
+        const IrValue& value = module_.Values()[index];
+        usesSphericalOpacity =
+            usesSphericalOpacity ||
+            (reached_[index] && value.op == IrOp::Extern &&
+             value.immediate[0] ==
+                 static_cast<uint64>(sphericalOpacity - MaterialContextValues().Data()));
+    }
+
+    if (usesSphericalOpacity) {
+        if (auto defined = Flag("MATERIAL_USES_SPHERICAL_PARTICLE_OPACITY", true); !defined) {
             return defined;
         }
     }

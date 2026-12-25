@@ -112,7 +112,7 @@
 | pass | 셰이더 | 상태 | 출력 |
 |---|---|---|---|
 | depth prepass | `DepthPositionOnlyVertex` + 빈 PS(`DepthOnlyPixel` — RenderBase 자리표시) | 깊이 `GreaterEqual` 쓰기, clear 0(reversed-Z 먼 쪽), 컬: 행렬식 양수 Back·음수 Front | `SceneDepth`(`D32Float` — RS7d0부터 `RendererGpu::SceneDepthFormat()`, 30.5절) |
-| velocity | `VelocityPositionOnlyVertex`·`…Pixel` | 깊이 `GreaterEqual` 읽기·쓰기 없음(UE `CF_DepthNearOrEqual` — `R/VelocityRendering.cpp:1406–1433`), 컬 prepass와 같음, clear = 표지 | `Velocity`(`RG16Float`) |
+| velocity | `VelocityPositionOnlyVertex`·`…Pixel` | 깊이 `GreaterEqual` 읽기·쓰기 없음(UE `CF_DepthNearOrEqual` — `R/VelocityRendering.cpp:1406–1433`), 컬 prepass와 같음, clear = 표지 | `Velocity`(`RGBA16Float`, OpenGL ES는 `RG16Float` — 54.1절 5) |
 | HZB | `HzbBuildCompute`(22.9.1) | — | `HzbFurthest`·`HzbClosest` |
 
 - prepass는 불투명 인스턴스 전부다(RS0a는 머티리얼이 없어 전부 위치 전용). prepass 유무는 렌더러 설정 `depthPrepass`(기본 켬 — 21.12절)이고 끄면 RS0a2는 깊이·velocity·HZB를 만들지 않는다(base pass 깊이는 RS0b).

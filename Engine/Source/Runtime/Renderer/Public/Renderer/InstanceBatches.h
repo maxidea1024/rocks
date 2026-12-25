@@ -26,6 +26,7 @@
 namespace rocks::render {
 
 class GpuScene;
+class ParticleDrawTable;
 class RenderScene;
 
 // 렌더러는 view마다 depth·머티리얼 depth·base·velocity 묶음을 차례로 이어 붙이고 그림자 묶음은 모든
@@ -43,6 +44,8 @@ inline constexpr uint32 InstanceCandidateUnculledGroup = 0;
 // 묶음 하나다(메시 section 하나를 그린다 — instanceListOffset = offset).
 // skinned가 아닌 묶음의 skinRow 값이다(38.5a절 RS12a).
 inline constexpr uint32 NoSkinRow = 0xFFFF'FFFFu;
+// 입자가 아닌 묶음의 particleDraw 값이다(53.13절 FU13).
+inline constexpr uint32 NoParticleDraw = 0xFFFF'FFFFu;
 
 struct InstanceBatch {
     MeshPass pass = MeshPass::PositionDepth;
@@ -72,6 +75,10 @@ struct InstanceBatch {
     // skinned 인스턴스의 장면 행이다(38.5a절 RS12a — skinned는 인스턴스마다 묶음 하나, 정적은
     // NoSkinRow). 렌더러가 그 행의 skin 레코드를 그리기 상수로 묶는다.
     uint32 skinRow = NoSkinRow;
+    // 입자 그리기 번호(ParticleDrawTable — 53.13절 FU13)다. 있으면 메시가 null이고, count는 입자
+    // 수, offset은 particleData 안 색인 목록의 첫 dword(없으면 ParticleIdentityIndices)다.
+    // InstanceIndices에 항목이 없어 GPU 간추리기와 간접 그리기에 들어가지 않는다.
+    uint32 particleDraw = NoParticleDraw;
     // 투명·굴절·물 묶음의 카메라 → world bounds 중심(cm)이다. DOF view가 초점 뒤로 먼 AfterDOF
     // 반투명을 고를 때 읽는다(51.5.9절 PP2d). 다른 pass는 0이다.
     Vec3d cameraToBounds{};
@@ -96,31 +103,36 @@ struct InstanceScreenSizeLimit {
 // pass — 22.9절). candidates가 있으면 indices에 붙인 항목마다 (visibleRows 안 번호 |
 // candidateGroup)을 나란히 붙인다(27.4절 — 둘의 길이가 같게 유지된다). sizeLimit이 있으면 화면에서
 // 그보다 작은 행을 뺀다. hiddenFlags의 RenderInstanceFlag 하나라도 켠 행은 넣지 않는다(주 pass
-// 묶음이 RenderInstanceNoMainPass를 준다 — Renderer 53.2절). 오류: 할당 실패.
+// 묶음이 RenderInstanceNoMainPass를 준다 — Renderer 53.2절). particles가 있으면 Particles 행의
+// 항목도 그 표의 색인으로 묶음을 만든다(그 표의 BeginView 뒤 — 없으면 입자 행은 빠진다). 오류: 할당
+// 실패.
 ROCKS_RENDERER_API Result<uint32>
 AppendInstanceBatches(const RenderScene& scene, const GpuScene& gpuScene,
                       Span<const uint32> visibleRows, MeshPass pass, usize maxIndices,
                       Allocator& scratch, Array<uint32>& indices, Array<InstanceBatch>& batches,
                       bool movingOnly = false, Array<uint32>* candidates = nullptr,
                       uint32 candidateGroup = 0, const InstanceScreenSizeLimit* sizeLimit = nullptr,
-                      uint32 hiddenFlags = 0) noexcept;
+                      uint32 hiddenFlags = 0, ParticleDrawTable* particles = nullptr) noexcept;
 
 // 투명 묶음을 붙인다(28.3절 RS5b): visibleRows의 pass(Translucent·Distortion — 28.4절) 항목마다
-// 묶음 하나(인스턴스 1)를
-// 카메라(world cm) → world bounds 중심 거리 내림차순(UE SortByDistance), 같으면 행·section·항목
-// 오름차순으로 indices·batches 끝에 붙인다. candidates가 있으면 후보 그룹 0(간추리기 없음)을
+// 묶음 하나(인스턴스 1)를 정렬 우선순위 오름차순, 카메라(world cm) → world bounds 중심 거리 + 거리
+// 덧셈 값 내림차순(UE SortByDistance·TranslucencySortPriority), 같으면 행·section·항목 오름차순으로
+// indices·batches 끝에 붙인다. candidates가 있으면 후보 그룹 0(간추리기 없음)을
 // 나란히 붙인다. 성공 값은 상한(maxIndices) 때문에 건너뛴 묶음 수다. hiddenFlags는
-// AppendInstanceBatches와 같다. 오류: 할당 실패.
+// AppendInstanceBatches와 같고 particles도 같다. castersOnly면 그림자를 드리우는 입자 묶음만
+// 붙인다(물체별 반투명 그림자). 오류: 할당 실패.
 ROCKS_RENDERER_API Result<uint32>
 AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene,
                          Span<const uint32> visibleRows, MeshPass pass, const Vec3d& cameraLocation,
                          usize maxIndices, Allocator& scratch, Array<uint32>& indices,
                          Array<InstanceBatch>& batches, Array<uint32>* candidates = nullptr,
-                         uint32 hiddenFlags = 0) noexcept;
+                         uint32 hiddenFlags = 0, ParticleDrawTable* particles = nullptr,
+                         bool castersOnly = false) noexcept;
 
 // velocity를 그릴 만큼 움직였는가다(현재·이전 local→world 행렬 성분 차의 최댓값 > 1e-4 — UE
 // VelocityRendering.cpp:899–915, Renderer 22.9절). 이번 프레임에 pose가 바뀐 skinned 행도
-// 움직인다(RenderScene::IsSkinMoving — 38.5b절 RS12b).
+// 움직인다(RenderScene::IsSkinMoving — 38.5b절 RS12b). Particles 행은 늘 움직인다(입자마다 속도가
+// 있다 — UE bAlwaysHasVelocity, 53.13절).
 ROCKS_RENDERER_API bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept;
 
 // velocity를 쓰는 행인가다(53.5절 — UE PrimitiveHasVelocityForFrame): 움직였거나, 켜진 WPO가 있고

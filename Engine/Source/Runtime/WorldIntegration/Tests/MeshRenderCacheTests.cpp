@@ -1,9 +1,14 @@
+#include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
 #include <RenderBase/Tests/RecordingDevice.h>
 
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <AssetRuntime/PackageWriter.h>
+#include <Base/Endian.h>
+#include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
@@ -37,6 +42,22 @@ constexpr uint64 IndexBytes = 12;
 constexpr uint32 LodBytes = 128;
 constexpr uint32 FirstLodMaterial = 2;
 
+// 거리장의 자리다(Renderer 37.5b절): 없음, 고운 mip이 sidecar(스트리밍), 모두 패키지 안, 고운 mip의
+// 기록 크기가 틀림.
+enum class FieldKind : uint8 {
+    None,
+    Streamed,
+    InPackage,
+    WrongSize
+};
+
+// 거리장 mip 둘의 칸과 byte 수다(mip마다 brick 하나).
+constexpr uint32 FineCells = 8;
+constexpr uint32 FineFieldBytes = FineCells * 4 + 512;
+constexpr uint32 CoarseFieldBytes = 4 + 512;
+
+constexpr uint32 NoCard = NumericLimits<uint32>::Max();
+
 // 장면 메시 하나의 정의다.
 struct MeshNode {
     uint64 id = 0;
@@ -44,6 +65,11 @@ struct MeshNode {
     bool noLods = false;
     // 참이면 위치 형식이 Float4다(기술 계약 위반 InvalidArgument — 예약한 handle을 Retire).
     bool badPositions = false;
+    FieldKind field = FieldKind::None;
+    // NoCard가 아니면 카드 하나를 이 방향으로 둔다(StaticMeshCardDirections 이상이면 손상).
+    uint32 cardDirection = NoCard;
+    // Polyte의 스트리밍 page 둘의 자리다. WrongSize는 표의 기록 크기가 틀리다.
+    FieldKind polyte = FieldKind::None;
     // LOD 수다. LOD l의 section 머티리얼 slot은 FirstLodMaterial + l이다.
     uint32 lods = 1;
 };
@@ -67,7 +93,8 @@ MeshRenderStream Stream(graphics::VertexFormat format, uint64 offset, uint64 byt
 struct MeshRig {
     MeshRig() noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
-          files(allocator), paths(allocator), lodBytes(allocator), io(allocator), worker(allocator),
+          files(allocator), paths(allocator), lodBytes(allocator), fineField(allocator),
+          coarseField(allocator), io(allocator), worker(allocator), streamed(allocator),
           device(allocator), lane(allocator, device) {
         ready = RegisterMeshTypes(modules).IsOk() && names.Initialize().IsOk();
         RegistryOptions options;
@@ -85,7 +112,67 @@ struct MeshRig {
             ready = ready && lodBytes.TryPushBack(static_cast<uint8>(index)).IsOk();
         }
 
-        ready = ready && source.Get() != nullptr;
+        ready = ready && source.Get() != nullptr && FillField(fineField, FineCells) &&
+                FillField(coarseField, 1);
+    }
+
+    // 첫 칸만 brick이 있는 거리장 mip byte다.
+    static bool FillField(Array<uint8>& bytes, uint32 cells) noexcept {
+        constexpr uint32 BrickBytes = 512;
+        if (!bytes.TryResize(usize{cells} * sizeof(uint32) + BrickBytes)) {
+            return false;
+        }
+
+        for (uint32 cell = 0; cell < cells; ++cell) {
+            StoreLittleEndian<uint32>(bytes.Data() + usize{cell} * sizeof(uint32),
+                                      cell == 0 ? 0u : ~0u);
+        }
+
+        for (uint32 voxel = 0; voxel < BrickBytes; ++voxel) {
+            bytes[usize{cells} * sizeof(uint32) + voxel] = static_cast<uint8>(voxel * 3 + cells);
+        }
+
+        return true;
+    }
+
+    static bool FillDistanceField(StaticMeshDistanceField& field, FieldKind kind,
+                                  const BulkDataRef& fine, const BulkDataRef& coarse) noexcept {
+        field.bounds.min = Vec3d(-10.0, -20.0, -30.0);
+        field.bounds.max = Vec3d(30.0, 40.0, 50.0);
+        field.mostlyTwoSided = true;
+        StaticMeshDistanceFieldMip mips[2];
+        mips[0].brickCountX = 2;
+        mips[0].brickCountY = 2;
+        mips[0].brickCountZ = 2;
+        mips[0].brickCount = kind == FieldKind::WrongSize ? 2 : 1;
+        mips[0].data = fine;
+        mips[1].brickCountX = 1;
+        mips[1].brickCountY = 1;
+        mips[1].brickCountZ = 1;
+        mips[1].brickCount = 1;
+        mips[1].data = coarse;
+        return field.mips.TryPushBack(mips[0]).IsOk() && field.mips.TryPushBack(mips[1]).IsOk();
+    }
+
+    // 루트 page 하나와 스트리밍 page 둘이다. byte의 내용은 보지 않는다.
+    static bool FillPolyte(StaticMeshPolyte& polyte, FieldKind kind, const BulkDataRef& tables,
+                           const BulkDataRef& root, const BulkDataRef& page) noexcept {
+        polyte.positionPrecision = -2;
+        polyte.normalBits = 9;
+        polyte.texCoordChannels = 1;
+        polyte.sectionCount = 1;
+        polyte.rootPageCount = 1;
+        polyte.partCount = 3;
+        polyte.groupCount = 3;
+        polyte.nodeCount = 1;
+        polyte.hierarchyDepth = 1;
+        polyte.tables = tables;
+        if (kind == FieldKind::WrongSize) {
+            polyte.rootPageCount = 4;
+        }
+
+        return polyte.pages.TryPushBack(root).IsOk() && polyte.pages.TryPushBack(page).IsOk() &&
+               polyte.pages.TryPushBack(page).IsOk();
     }
 
     ~MeshRig() noexcept {
@@ -107,6 +194,27 @@ struct MeshRig {
                                                    package.Value().Handle(), "");
         TestBulkSource bulk;
         const BulkDataRef lodRef = bulk.Add(1, lodBytes.View());
+        BulkDataRef fineRef{};
+        BulkDataRef coarseRef{};
+        if (node.field != FieldKind::None) {
+            fineRef = bulk.Add(2, fineField.View(),
+                               node.field == FieldKind::InPackage ? PackageBulkPlacement::Package
+                                                                  : PackageBulkPlacement::Sidecar);
+            coarseRef = bulk.Add(3, coarseField.View());
+        }
+
+        BulkDataRef polyteTables{};
+        BulkDataRef polyteRoot{};
+        BulkDataRef polytePage{};
+        if (node.polyte != FieldKind::None) {
+            polyteTables = bulk.Add(4, lodBytes.View());
+            polyteRoot = bulk.Add(5, coarseField.View());
+            polytePage =
+                bulk.Add(6, fineField.View(),
+                         node.polyte == FieldKind::InPackage ? PackageBulkPlacement::Package
+                                                             : PackageBulkPlacement::Sidecar);
+        }
+
         const bool filled = WithBorrow<StaticMesh>(registry, mesh, [&](StaticMesh& value) {
             if (node.noLods) {
                 return true;
@@ -138,6 +246,29 @@ struct MeshRig {
                 }
             }
 
+            if (node.cardDirection != NoCard) {
+                StaticMeshCard card;
+                card.center = Vec3(0.0f, 0.0f, 45.0f);
+                card.halfExtent = Vec3(50.0f, 40.0f, 5.0f);
+                card.direction = node.cardDirection;
+                value.cards.bounds.min = Vec3d::Splat(-50.0);
+                value.cards.bounds.max = Vec3d::Splat(50.0);
+                value.cards.mostlyTwoSided = true;
+                if (!value.cards.cards.TryPushBack(card)) {
+                    return false;
+                }
+            }
+
+            if (node.field != FieldKind::None &&
+                !FillDistanceField(value.distanceField, node.field, fineRef, coarseRef)) {
+                return false;
+            }
+
+            if (node.polyte != FieldKind::None &&
+                !FillPolyte(value.polyte, node.polyte, polyteTables, polyteRoot, polytePage)) {
+                return false;
+            }
+
             return true;
         });
         if (!filled) {
@@ -145,7 +276,9 @@ struct MeshRig {
         }
 
         PackageWriteOptions options = CookedOptions();
+        MemoryPackageSink sidecar(allocator);
         options.bulkSource = &bulk;
+        options.sidecar = &sidecar;
         Array<uint8> file = Write(allocator, registry, package.Value().Handle(), options);
         if (file.IsEmpty()) {
             return false;
@@ -154,6 +287,20 @@ struct MeshRig {
         auto added = manifest.entries.TryEmplaceBack(allocator);
         if (!added || !FillLoaderEntry(allocator, *added.Value(), file, node.id)) {
             return false;
+        }
+
+        Array<uint8> streamedBytes = sidecar.Take();
+        if (!streamedBytes.IsEmpty()) {
+            added.Value()->sidecarBytes = streamedBytes.Size();
+            added.Value()->sidecarHash = ContentHasher::Hash(streamedBytes.View());
+            StringBuilder<128> sidecarPath(allocator);
+            if (!sidecarPath.TryAppend(root) || !sidecarPath.TryAppendAscii('/') ||
+                !AppendCookedSidecarPath(sidecarPath, FixedId(node.id),
+                                         added.Value()->sidecarHash) ||
+                !io.Add(sidecarPath.View(), streamedBytes.View()) ||
+                !streamed.Add(sidecarPath.View(), streamedBytes.View())) {
+                return false;
+            }
         }
 
         StringBuilder<128> path(allocator);
@@ -192,6 +339,7 @@ struct MeshRig {
         config.loader.worker = &worker;
         config.registryContext = ContextId{ManagerContextHigh, 1};
         config.registryOptions.names = &names;
+        config.streamedIo = &streamed;
         auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
         if (!made) {
             return false;
@@ -237,6 +385,17 @@ struct MeshRig {
         }
 
         return false;
+    }
+
+    // 범위 IO와 worker를 비울 때까지 내보낸다.
+    void DrainStreams() noexcept {
+        constexpr uint32 DrainRounds = 64;
+        for (uint32 round = 0;
+             round < DrainRounds && (!streamed.held.IsEmpty() || !worker.pending.IsEmpty());
+             ++round) {
+            streamed.Complete();
+            worker.RunAll();
+        }
     }
 
     // 상주 단위 수다(lease를 놓고 Settle하면 0이 된다).
@@ -304,9 +463,12 @@ struct MeshRig {
     Array<Array<uint8>> files;
     Array<String> paths;
     Array<uint8> lodBytes;
+    Array<uint8> fineField;
+    Array<uint8> coarseField;
     StringView root = "cooked";
     TestPackageIo io;
     TestLoaderWorker worker;
+    GateStreamedIo streamed;
     UniquePtr<AssetManager> manager;
     RecordingDevice device;
     render::RenderLane lane;
@@ -458,6 +620,222 @@ TEST(WorldIntegration_MeshRenderCacheDeviceFailureAndShutdown) {
     CHECK(cache.Update() == 0);
     REQUIRE(rig.lane.DrainRetires());
     CHECK(rig.lane.Handles().Count() == 0);
+}
+
+// 완료 기록이다(read.owner).
+struct FieldReadRecord {
+    uint32 calls = 0;
+    ErrorCode error = ErrorCode::None;
+};
+
+void RecordFieldRead(render::RenderStreamRead& read, ErrorCode error) noexcept {
+    auto& record = *static_cast<FieldReadRecord*>(read.owner);
+    ++record.calls;
+    record.error = error;
+}
+
+// 거리장(Renderer 37.5b절 3.1): 마지막 mip의 byte와 mip 배치가 기술에 실리고, 고운 mip은 소스로
+// 읽는다. 추가를 실을 때마다 참조가 늘고 거부는 되돌리며, 렌더러가 쥔 소스는 캐시가 놓은 뒤에도
+// 산다.
+TEST(WorldIntegration_MeshRenderCacheDistanceField) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddMesh({MeshA, false, false, FieldKind::Streamed}));
+    REQUIRE(rig.AddMesh({MeshB}));
+    REQUIRE(rig.Start());
+    MeshRenderCache& cache = *rig.cache;
+    const RenderMeshKey key = StaticKey(FixedId(MeshA));
+    REQUIRE(cache.Acquire(key));
+    REQUIRE(cache.Acquire(StaticKey(FixedId(MeshB))));
+    REQUIRE(rig.Settle());
+    REQUIRE(cache.Update() == 2);
+    REQUIRE(rig.InfoOf(MeshB).desc != nullptr);
+    CHECK(rig.InfoOf(MeshB).desc->distanceField == nullptr);
+    CHECK(cache.DistanceFieldSourceOf(StaticKey(FixedId(MeshB))) == nullptr);
+
+    REQUIRE(rig.InfoOf(MeshA).desc != nullptr);
+    const render::RenderMeshDistanceFieldDesc* field = rig.InfoOf(MeshA).desc->distanceField;
+    REQUIRE(field != nullptr);
+    CHECK(field->center == Vec3d(10.0, 10.0, 10.0) && field->extent == Vec3d(20.0, 30.0, 40.0));
+    CHECK(field->mostlyTwoSided);
+    REQUIRE(field->mips.Size() == 2);
+    CHECK(field->mips[0].brickCountX == 2 && field->mips[0].brickCount == 1 &&
+          field->mips[0].ByteCount() == FineFieldBytes &&
+          field->mips[1].ByteCount() == CoarseFieldBytes);
+    // 상자의 끝이 여백 한 voxel 안쪽이다: 가장 긴 축의 −1은 7칸 가운데 1번째 voxel이다.
+    const render::RenderMeshDistanceFieldMip& coarse = field->mips[1];
+    CHECK(math::Abs(-coarse.volumeToBrickScale.z + coarse.volumeToBrickAdd.z - 1.0f / 7.0f) <
+          1.0e-6f);
+    CHECK(math::Abs(coarse.volumeToBrickScale.x * 0.5f + coarse.volumeToBrickAdd.x - 6.0f / 7.0f) <
+          1.0e-6f);
+    CHECK(coarse.maxDistance > field->mips[0].maxDistance);
+    REQUIRE(field->coarsestData.Size() == CoarseFieldBytes);
+    CHECK(platform::MemoryEquals(field->coarsestData.Data(), rig.coarseField.Data(),
+                                 CoarseFieldBytes));
+
+    const StreamedBulkRenderStreamSource* source = cache.DistanceFieldSourceOf(key);
+    REQUIRE(source != nullptr && field->source == source);
+    CHECK(source->References() == 1);
+    cache.NoteAddSent(key);
+    CHECK(source->References() == 2);
+    cache.NoteAddUnsent(key);
+    CHECK(source->References() == 1);
+    cache.NoteAddSent(key);
+
+    render::RenderStreamSource& stream = *field->source;
+    Array<uint8> buffer(rig.allocator);
+    REQUIRE(buffer.TryResize(FineFieldBytes));
+    FieldReadRecord record;
+    render::RenderStreamRead read;
+    read.part = 0;
+    read.destination = Span<uint8>(buffer.Data(), buffer.Size());
+    read.complete = &RecordFieldRead;
+    read.owner = &record;
+    REQUIRE(stream.Read(read, false));
+    rig.DrainStreams();
+    CHECK(record.calls == 1 && record.error == ErrorCode::None);
+    CHECK(platform::MemoryEquals(buffer.Data(), rig.fineField.Data(), FineFieldBytes));
+
+    REQUIRE(cache.Release(key));
+    CHECK(source->References() == 1);
+    CHECK(stream.Read(read, false).Error() == ErrorCode::ShuttingDown);
+    stream.OnRendererReleased();
+}
+
+// 카드는 거리장이 있을 때만 기술에 실리고, 틀린 카드는 메시를 실패로 만든다(Renderer 37.5f절 3.1).
+TEST(WorldIntegration_MeshRenderCacheCards) {
+    constexpr uint64 MeshC = MeshB + 1;
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddMesh({MeshA, false, false, FieldKind::Streamed, 5u}));
+    REQUIRE(rig.AddMesh({MeshB, false, false, FieldKind::None, 5u}));
+    REQUIRE(rig.AddMesh({MeshC, false, false, FieldKind::Streamed, StaticMeshCardDirections}));
+    REQUIRE(rig.Start());
+    MeshRenderCache& cache = *rig.cache;
+    for (const uint64 mesh : {MeshA, MeshB, MeshC}) {
+        REQUIRE(cache.Acquire(StaticKey(FixedId(mesh))));
+    }
+
+    REQUIRE(rig.Settle());
+    CHECK(cache.Update() == 3);
+    REQUIRE(rig.InfoOf(MeshA).desc != nullptr && rig.InfoOf(MeshB).desc != nullptr);
+    const render::RenderMeshCardsDesc* cards = rig.InfoOf(MeshA).desc->cards;
+    REQUIRE(cards != nullptr && cards->cards.Size() == 1);
+    CHECK(cards->boundsMin == Vec3(-50.0f, -50.0f, -50.0f) &&
+          cards->boundsMax == Vec3(50.0f, 50.0f, 50.0f) && cards->mostlyTwoSided);
+    CHECK(cards->cards[0].center == Vec3(0.0f, 0.0f, 45.0f) &&
+          cards->cards[0].halfExtent == Vec3(50.0f, 40.0f, 5.0f) && cards->cards[0].direction == 5);
+    CHECK(rig.InfoOf(MeshB).desc->cards == nullptr);
+    const MeshRenderInfo broken = rig.InfoOf(MeshC);
+    CHECK(broken.state == MeshRenderState::Failed && broken.error == ErrorCode::CorruptData);
+}
+
+// 고운 mip을 스트리밍할 수 없으면 가장 거친 mip만 쓰고, 기록 크기가 틀리면 메시가 실패한다.
+TEST(WorldIntegration_MeshRenderCacheDistanceFieldFallback) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddMesh({MeshA, false, false, FieldKind::InPackage}));
+    REQUIRE(rig.AddMesh({MeshB, false, false, FieldKind::WrongSize}));
+    REQUIRE(rig.Start());
+    MeshRenderCache& cache = *rig.cache;
+    REQUIRE(cache.Acquire(StaticKey(FixedId(MeshA))));
+    REQUIRE(cache.Acquire(StaticKey(FixedId(MeshB))));
+    REQUIRE(rig.Settle());
+    CHECK(cache.Update() == 2);
+    REQUIRE(rig.InfoOf(MeshA).desc != nullptr);
+    const render::RenderMeshDistanceFieldDesc* field = rig.InfoOf(MeshA).desc->distanceField;
+    REQUIRE(field != nullptr);
+    CHECK(field->mips.Size() == 1 && field->source == nullptr);
+    CHECK(field->mips[0].ByteCount() == CoarseFieldBytes &&
+          field->coarsestData.Size() == CoarseFieldBytes);
+    CHECK(cache.DistanceFieldSourceOf(StaticKey(FixedId(MeshA))) == nullptr);
+    // 참조가 없는 메시의 통지는 무동작이다.
+    cache.NoteAddSent(StaticKey(FixedId(MeshA)));
+    cache.NoteAddUnsent(StaticKey(FixedId(MeshA)));
+
+    const MeshRenderInfo broken = rig.InfoOf(MeshB);
+    CHECK(broken.state == MeshRenderState::Failed && broken.error == ErrorCode::CorruptData);
+}
+
+// Polyte(Docs/Design/Polyte 4.1절): 표와 루트 page는 기술에 실리고 나머지 page는 page 번호로
+// 소스에서 읽는다. 소스의 참조는 거리장과 같이 센다. LOD 0만 갖는다.
+TEST(WorldIntegration_MeshRenderCachePolyte) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    MeshNode node{MeshA, false, false, FieldKind::Streamed};
+    node.polyte = FieldKind::Streamed;
+    node.lods = 2;
+    REQUIRE(rig.AddMesh(node));
+    REQUIRE(rig.Start());
+    MeshRenderCache& cache = *rig.cache;
+    const RenderMeshKey key = StaticKey(FixedId(MeshA));
+    const RenderMeshKey second = StaticKey(FixedId(MeshA), 1);
+    REQUIRE(cache.Acquire(key) && cache.Acquire(second));
+    REQUIRE(rig.Settle());
+    REQUIRE(cache.Update() == 2);
+    MeshRenderInfo info;
+    REQUIRE(cache.Find(second, info) && info.desc != nullptr);
+    CHECK(info.desc->polyte == nullptr && cache.PolyteSourceOf(second) == nullptr);
+
+    REQUIRE(rig.InfoOf(MeshA).desc != nullptr);
+    const render::RenderMeshPolyteDesc* polyte = rig.InfoOf(MeshA).desc->polyte;
+    REQUIRE(polyte != nullptr);
+    CHECK(polyte->counts.pages == 3 && polyte->counts.rootPages == 1 && polyte->counts.parts == 3);
+    CHECK(polyte->positionPrecision == -2 && polyte->normalBits == 9 &&
+          polyte->texCoordChannels == 1 && polyte->sectionCount == 1 && !polyte->colors);
+    REQUIRE(polyte->pageBytes.Size() == 3);
+    CHECK(polyte->pageBytes[0] == CoarseFieldBytes && polyte->pageBytes[2] == FineFieldBytes);
+    REQUIRE(polyte->tables.Size() == LodBytes && polyte->rootPages.Size() == CoarseFieldBytes);
+    CHECK(platform::MemoryEquals(polyte->tables.Data(), rig.lodBytes.Data(), LodBytes));
+    CHECK(
+        platform::MemoryEquals(polyte->rootPages.Data(), rig.coarseField.Data(), CoarseFieldBytes));
+
+    const StreamedBulkRenderStreamSource* source = cache.PolyteSourceOf(key);
+    REQUIRE(source != nullptr && polyte->source == source &&
+            source != cache.DistanceFieldSourceOf(key));
+    cache.NoteAddSent(key);
+    CHECK(source->References() == 2 && cache.DistanceFieldSourceOf(key)->References() == 2);
+    cache.NoteAddUnsent(key);
+    CHECK(source->References() == 1 && cache.DistanceFieldSourceOf(key)->References() == 1);
+
+    Array<uint8> buffer(rig.allocator);
+    REQUIRE(buffer.TryResize(FineFieldBytes));
+    FieldReadRecord record;
+    render::RenderStreamRead read;
+    read.part = 0;
+    read.destination = Span<uint8>(buffer.Data(), buffer.Size());
+    read.complete = &RecordFieldRead;
+    read.owner = &record;
+    // 루트 page는 소스에 없다.
+    CHECK(polyte->source->Read(read, false).Error() == ErrorCode::InvalidArgument);
+    read.part = 2;
+    REQUIRE(polyte->source->Read(read, false));
+    rig.DrainStreams();
+    CHECK(record.calls == 1 && record.error == ErrorCode::None);
+    CHECK(platform::MemoryEquals(buffer.Data(), rig.fineField.Data(), FineFieldBytes));
+}
+
+// page를 스트리밍할 수 없으면 대체 메시로 그리고, 기록이 틀리면 메시가 실패한다.
+TEST(WorldIntegration_MeshRenderCachePolyteFallback) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    MeshNode inPackage{MeshA};
+    inPackage.polyte = FieldKind::InPackage;
+    MeshNode wrong{MeshB};
+    wrong.polyte = FieldKind::WrongSize;
+    REQUIRE(rig.AddMesh(inPackage) && rig.AddMesh(wrong));
+    REQUIRE(rig.Start());
+    MeshRenderCache& cache = *rig.cache;
+    REQUIRE(cache.Acquire(StaticKey(FixedId(MeshA))));
+    REQUIRE(cache.Acquire(StaticKey(FixedId(MeshB))));
+    REQUIRE(rig.Settle());
+    CHECK(cache.Update() == 2);
+    const MeshRenderInfo fallback = rig.InfoOf(MeshA);
+    REQUIRE(fallback.desc != nullptr);
+    CHECK(fallback.state != MeshRenderState::Failed && fallback.desc->polyte == nullptr);
+    CHECK(cache.PolyteSourceOf(StaticKey(FixedId(MeshA))) == nullptr);
+    const MeshRenderInfo broken = rig.InfoOf(MeshB);
+    CHECK(broken.state == MeshRenderState::Failed && broken.error == ErrorCode::CorruptData);
 }
 
 // 컴포넌트가 쥔 lease로 잡으면 그 객체를 올리고 에셋을 다시 요청하지 않는다: 키의 판이 lease의

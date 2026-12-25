@@ -7,7 +7,7 @@
 #define VERTEX_INPUT_POSITION_ONLY 1
 #define VERTEX_INPUT_MATERIAL_PASS 0
 #include "/Engine/Generated/VertexInput.rsh"
-#include "/Engine/Private/BasePass/VelocityEncoding.rsh"
+#include "/Engine/Private/BasePass/VelocityMeshFlags.rsh"
 
 // 단계 사이 struct다(SV_Position 맨 앞 — 셰이더 시스템 7.2절 7항).
 struct VelocityVaryings {
@@ -31,6 +31,6 @@ VelocityVaryings VelocityPositionOnlyVertex(VertexInputAttributes input,
     return varyings;
 }
 
-float2 VelocityPositionOnlyPixel(VelocityVaryings varyings) : SV_Target0 {
-    return EncodeVelocity(varyings.currentClip, varyings.previousClip);
+float4 VelocityPositionOnlyPixel(VelocityVaryings varyings) : SV_Target0 {
+    return EncodeSceneVelocity(varyings.currentClip, varyings.previousClip, MeshDrawVelocityFlags());
 }

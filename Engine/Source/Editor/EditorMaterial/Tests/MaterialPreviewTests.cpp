@@ -34,6 +34,7 @@ using namespace rocks;
 using namespace rocks::material_preview_test;
 using editor::EditorPreviewHint;
 using editor::MaterialApplyFlow;
+using editor::MaterialPreviewNotice;
 using editor::MaterialPreviewProblem;
 using editor::MaterialPreviewShape;
 
@@ -116,7 +117,8 @@ TEST(MaterialPreview_FollowsDocument) {
 }
 
 // Live Update를 끄면 그림 위에 알리고, 켜면 사라진다(12.4절). 셸 서비스가 없으면 머티리얼 자체를
-// 보인다.
+// 보인다. 렌더러가 없는 시험이라 가운데 안내 글이 늘 있어, viewport가 보이는 것은 EditorPreview
+// 시험이 본다.
 TEST(MaterialPreview_TellsLiveUpdateIsOff) {
     MaterialBench bench;
     REQUIRE(bench.ok && bench.WriteMesh(PreviewMeshA));
@@ -129,13 +131,13 @@ TEST(MaterialPreview_TellsLiveUpdateIsOff) {
         bench.preview->Build(bench.Args(), bench.preferences, {.applying = flow.Value().Get()}));
     CHECK(bench.SlotMaterial() == FixedId(PreviewMaterialId));
     bench.SceneFrame();
-    CHECK(!bench.preview->Viewport()->IsNoticeShown());
+    CHECK(bench.preview->Notice() == MaterialPreviewNotice::None);
     flow.Value()->SetLive(false);
     bench.SceneFrame();
-    CHECK(bench.preview->Viewport()->IsNoticeShown());
+    CHECK(bench.preview->Notice() == MaterialPreviewNotice::LiveUpdateOff);
     flow.Value()->SetLive(true);
     bench.SceneFrame();
-    CHECK(!bench.preview->Viewport()->IsNoticeShown());
+    CHECK(bench.preview->Notice() == MaterialPreviewNotice::None);
     // 미리보기가 흐름을 빌리므로 먼저 놓는다.
     bench.preview->Release();
     flow.Value()->Stop();

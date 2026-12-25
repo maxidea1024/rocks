@@ -138,6 +138,12 @@ Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
 
     const StaticMeshCookedCollision& cooked = mesh.cookedCollision;
     if (!cooked.IsPresent() || cooked.triangles.IsEmpty()) {
+        if (mesh.polyte.IsPresent()) {
+            Log::Warning(LogStaticMeshLoad,
+                         "A Polyte mesh has no cooked complex collision; its reduced fallback mesh "
+                         "is used for complex collision");
+        }
+
         return ReadTriangleSource(mesh, package, out);
     }
 
@@ -157,8 +163,14 @@ Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
         return Result<void>::Success();
     }
 
-    if (auto read = ReadTriangleSource(mesh, package, out); !read) {
-        return read;
+    // Polyte 메시의 LOD 0은 줄인 메시다. 쿠킹 형상은 줄이기 전에서 만들었으므로 대신할 수 없다.
+    const bool reduced =
+        mesh.polyte.IsPresent() &&
+        StaticMeshCollisionLod(mesh.lodForCollision, mesh.renderData.lods.Size()) == 0;
+    if (!reduced) {
+        if (auto read = ReadTriangleSource(mesh, package, out); !read) {
+            return read;
+        }
     }
 
     out.deferredTriangles = TriangleMeshDeferral::None;
@@ -505,6 +517,11 @@ Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, const Package* packa
     out.renderLodCount = static_cast<uint32>(mesh.renderData.lods.Size());
     out.complexity = mesh.complexity;
     out.doubleSidedGeometry = mesh.doubleSidedGeometry;
+    // 음수와 유한하지 않은 값은 0으로 본다(UE는 proxy가 0 이상으로 자른다).
+    out.distanceFieldSelfShadowBias =
+        component_checks::NonNegative(mesh.distanceFieldSelfShadowBias)
+            ? mesh.distanceFieldSelfShadowBias
+            : 0.0f;
     if (auto copied = CopyBodyCollisionDefaults(mesh.defaultCollision, out.defaultCollision);
         !copied) {
         return copied;
@@ -603,6 +620,7 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
 
     loadedMesh_.bounds = info.bounds;
     loadedMesh_.materialSlotCount = info.materialSlotCount;
+    loadedMesh_.distanceFieldSelfShadowBias = info.distanceFieldSelfShadowBias;
     loadedMesh_.renderLodCount = info.renderLodCount;
     loadedMesh_.complexity = info.complexity;
     loadedMesh_.deferredConvexes = info.deferredConvexes;
@@ -615,6 +633,7 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
         ClearLoadedMeshInfo();
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
+
     if (auto copied =
             CopyBodyCollisionDefaults(info.defaultCollision, loadedMesh_.defaultCollision);
         !copied) {
@@ -1006,6 +1025,14 @@ Result<void> StaticMeshComponent::SetDistanceFieldSelfShadowBias(float bias) noe
 
     Change(distanceFieldSelfShadowBias_, bias);
     return Result<void>::Success();
+}
+
+float StaticMeshComponent::EffectiveDistanceFieldSelfShadowBias() const noexcept {
+    if (overrideDistanceFieldSelfShadowBias_) {
+        return distanceFieldSelfShadowBias_;
+    }
+
+    return loadedMeshInfo_ ? loadedMesh_.distanceFieldSelfShadowBias : 0.0f;
 }
 
 Result<void> StaticMeshComponent::SetSubDivisionStepSize(int32 step) noexcept {

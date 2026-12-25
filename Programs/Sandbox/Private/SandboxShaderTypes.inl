@@ -1,7 +1,7 @@
 // Sandbox 셰이더 타입 목록이다(SandboxShaders.h·SandboxShaders.cpp가 매크로를 정해 두 번 펼친다).
 // SANDBOX_<단계>(변수, 원문 파일, 엔트리), SANDBOX_<단계>_IF(…, 거르기)는 그 형식에서 컴파일하지
 // 않는 타입이다(형식 상한 — GLES31_PC의 VS·PS storage block 0, render target 4).
-// SANDBOX_PIXEL_REQUIRES는 요구 기능(런타임 확인 기능)을 적은 PS 타입이다.
+// SANDBOX_PIXEL_REQUIRES는 요구 기능(런타임 확인 기능)을 적은 PS 타입이다. _REQUIRES_IF는 둘 다다.
 // SANDBOX_PIXEL_DEV_IF는 개발 전용 PS 타입이다(진단 버퍼 ROCKS_DEBUG_BUFFER, ShaderSystem 7.2절
 // 12항).
 
@@ -20,6 +20,10 @@ SANDBOX_PIXEL_REQUIRES(MsaaPatternPS, "MsaaPattern.rsf", "PatternPS",
                        ::rocks::shader::ShaderFeatureSampleRateShading)
 SANDBOX_PIXEL_REQUIRES(PixelStorageMarkPS, "PixelStorage.rsf", "MarkPS",
                        ::rocks::shader::ShaderFeaturePixelStorage)
+SANDBOX_COMPUTE_IF(ImageAtomic64ClearCS, "ImageAtomic64.rsf", "ClearCS", Image64Formats)
+SANDBOX_PIXEL_REQUIRES_IF(ImageAtomic64MarkPS, "ImageAtomic64.rsf", "MarkPS",
+                          ::rocks::shader::ShaderFeaturePixelStorage, Image64Formats)
+SANDBOX_COMPUTE_IF(ImageAtomic64ReadCS, "ImageAtomic64.rsf", "ReadCS", Image64Formats)
 
 SANDBOX_VERTEX(BufferBlackVS, "Buffer.rsf", "BlackVS")
 SANDBOX_PIXEL(BufferColorPS, "Buffer.rsf", "ColorPS")

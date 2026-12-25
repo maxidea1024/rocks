@@ -1,5 +1,6 @@
 #include "TagsTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 
 using namespace rocks;

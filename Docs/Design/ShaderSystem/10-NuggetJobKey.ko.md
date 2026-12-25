@@ -29,7 +29,7 @@ AssetSystem A3(9.1절, 구현 `Engine/Source/Developer/AssetNugget`)을 그대�
 | 1 | `BindingLayout` | 정규화된 바인딩 layout(7.2절) | SH2 |
 | 2 | `GlesCopyTable` | GLES 바인딩 머리·상수 버퍼 복사 표(7.2절 4항) | SH2 |
 | 3 | `DebugSymbols` | 디버그 심볼(PDB·SPIR-V debug 등 — 배치 `ShaderDebugSymbols`, 16.3절 SSD73) | SH4 |
-| 4 | `Statistics` | 명령 수(배치 `ShaderStatistics`, 16.3절 SSD103). 통계를 켠 job에만 있다 | 개정 93 |
+| 4 | `Statistics` | 명령 수(배치 `ShaderStatistics`, 16.3절 SSD103). 통계를 켠 job에만 있다 | 개정 97 |
 
 - 진단은 Record에 넣지 않는다. 진단 문자열은 작업 디렉터리·도구 버전 문구가 섞여 같은 키에서 digest를 흔들 수 있다(`Conflict`). 진단은 그 job을 컴파일한 실행의 결과로만 돌려준다: 실패 job의 진단과, 성공 job의 경고(`warningsAsErrors` false인 job·D3D11 대체 경로 성공 — 개정 64, 16.4절 SSD79·SSD80). 적중 job의 진단은 비어 있다(UE는 진단을 함께 캐시한다 — UE와 다른 점).
 - 실패한 job(컴파일 오류·도구 오류)은 게시하지 않는다. 같은 입력을 다시 컴파일하면 같은 진단이 나오고, 실패를 캐시하면 도구·환경 문제의 회복이 늦어진다.

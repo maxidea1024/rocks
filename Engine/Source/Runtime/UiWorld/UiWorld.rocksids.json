@@ -185,6 +185,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::widgetAsset_",
+      "id": "e2d580c69e7441bf83d9e7efacdce504",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::widgetClass_",
       "id": "812d5c9d3f0045b79ad74d79b1d27bb4",
       "aliases": [],

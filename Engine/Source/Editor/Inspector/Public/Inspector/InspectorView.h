@@ -25,6 +25,7 @@ class PropertyGrid;
 class TextLabel;
 class TextShaper;
 class UiTimer;
+struct PropertyGridCustomFilter;
 
 } // namespace rocks::ui
 

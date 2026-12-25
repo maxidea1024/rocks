@@ -1,0 +1,153 @@
+// 화면에서 끝나지 않은 반사 광선을 거리장으로 잇는다(엔진 셰이더 타입 RadiaReflectionFieldTraceCompute —
+// Docs/Design/Renderer 37.5o절 5.3, UE LumenReflectionTracing.usf ReflectionTraceMeshSDFsCS·ReflectionTraceVoxelsCS).
+// thread 하나가 광선 하나다. 맞은 자리가 화면에 보이면 지난 장면 색, 아니면 surface cache의 최종 조명이다. 거리장의 밖은 화면을 한 번
+// 더 추적하고, 그래도 없으면 하늘이다.
+//
+// 텍스처를 열여섯 개까지만 묶을 수 있어 파란 잡음과 GBuffer B를 읽지 않는다.
+#include "/Engine/Private/Radia/RadiaFieldTrace.rsh"
+#include "/Engine/Private/Radia/RadiaProbeSky.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionMath.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionTrace.rsh"
+#include "/Engine/Private/Radia/RadiaScreenTrace.rsh"
+#include "/Engine/Private/Radia/RadiaSurfaceFeedback.rsh"
+
+// 앞선 추적이 멈춘 자리에서 전역 거리장의 voxel 몇 개만큼 물러나는가다. 얇은 물체의 밖에서 다시 시작한다.
+static const float RadiaReflectionPullVoxels = 2.0;
+// 원뿔의 반각이 이보다 작으면(거울에 가까우면) 걸음을 흔들어 층을 지운다.
+static const float RadiaReflectionStepNoiseAngle = 0.0122718463;
+static const float RadiaReflectionStepNoise = 0.95;
+// 맞은 자리와 화면의 표면이 같다고 보는 깊이의 차(비율)와 법선의 cos(85°)다.
+static const float RadiaReflectionSameDepth = 0.01;
+static const float RadiaReflectionSameNormal = 0.0871557427;
+
+// 맞은 자리가 이번 화면에 보이면 지난 프레임의 장면 색을 읽는다.
+bool ReadRadiaVisibleHit(float3 position, float3 normal, float noise, out float3 radiance) {
+    radiance = float3(0.0, 0.0, 0.0);
+    bool found = false;
+    const float4 clip = mul(float4(position, 1.0), translatedWorldToClip);
+    const float2 uv = RadiaScreenUv(clip);
+    if (clip.w > 0.0 && all(uv >= 0.0) && all(uv < 1.0)) {
+        const uint2 pixel = uint2(uv * renderSize);
+        const int2 texel = int2(viewRectMin) + int2(pixel);
+        const float deviceZ = sceneDepth.Load(int3(texel, 0));
+        const float depth = ConvertFromDeviceZ(max(deviceZ, 1.0e-12));
+        const float hitDepth = mul(float4(position, 1.0), translatedWorldToView).z;
+        const float3 seen = gbufferA.Load(int3(texel, 0)).xyz * 2.0 - 1.0;
+        if (deviceZ > 0.0 && abs(depth - hitDepth) < RadiaReflectionSameDepth * hitDepth &&
+            dot(seen, normal) > RadiaReflectionSameNormal) {
+            const float3 surface = ScreenToTranslatedWorld(float2(texel) + 0.5, deviceZ);
+            const RadiaReprojection past = ReprojectRadiaSurface(float2(pixel), surface, depth);
+            found = ReadRadiaPreviousScene(float2(pixel) + 0.5, past, noise, radiance);
+        }
+    }
+
+    return found;
+}
+
+// 거리장이 끝난 곳부터 화면을 다시 추적한다.
+bool TraceRadiaDistantScreen(RadiaReflectionRay ray, float noise, out float distanceAlong, out float3 radiance) {
+    radiance = float3(0.0, 0.0, 0.0);
+    distanceAlong = 0.0;
+    bool found = false;
+    float3 start = ray.position;
+    float reach = float(RadiaProbeRoot.probeTrace.y);
+    StartRayOutsideGlobalDistanceField(start, ray.direction, reach, max(RadiaProbeRoot.probeControl.z, 1u));
+    if (reach > 0.0) {
+        const RadiaScreenTrace trace = TraceRadiaScreen(start, ray.direction, reach);
+        if (trace.found) {
+            const float3 position = ScreenToTranslatedWorld(viewRectMin + trace.pixel, trace.deviceZ);
+            const RadiaReprojection past =
+                ReprojectRadiaSurface(trace.pixel, position, ConvertFromDeviceZ(trace.deviceZ));
+            found = ReadRadiaPreviousScene(trace.pixel, past, noise, radiance);
+            distanceAlong = length(start - ray.position) + trace.distanceAlong;
+        }
+    }
+
+    return found;
+}
+
+// 되먹임은 홀수 프레임에만 적는다. 짝수 프레임은 화면 probe의 것이다.
+void WriteRadiaReflectionFeedback(RadiaReflectionRay ray, RadiaFieldHit field) {
+    const uint4 control = RadiaTraceFeedbackControl();
+    if ((RadiaProbeRoot.probeTrace.w & 1u) != 0u && control.x != 0u) {
+        const uint factor = max(RadiaProbeRoot.probeGrid.z, 1u);
+        const uint2 inTile = (ray.pixel & (control.x - 1u)) / factor;
+        if (all(inTile == control.yz / factor)) {
+            // 픽셀 하나와 원뿔 가운데 넓은 쪽이 맞은 자리에서 덮는 반지름이다.
+            const float pixelAngle = 1.0 / (viewToClip[0][0] * renderSize.x);
+            const float radius =
+                (ray.depth + field.distanceAlong) * pixelAngle + field.distanceAlong * tan(min(ray.coneAngle, 1.0));
+            WriteRadiaFeedback(ray.pixel, control, field.sum, radius, RadiaProbeRoot.probeScale.x);
+        }
+    }
+}
+
+[numthreads(64, 1, 1)]
+void RadiaReflectionFieldTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint place = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (place < radiaRemainingCounts.Load(0u)) {
+        const uint2 entry = radiaRemainingRays.Load2(place * RadiaProbeRemainingBytes);
+        const uint2 texel = UnpackRadiaProbePair(entry.x);
+        uint2 pixel = texel;
+        if (RadiaProbeRoot.probeGrid.z > 1u) {
+            pixel = min(texel * 2u + RadiaReflectionJitter(texel, RadiaProbeRoot.probeTrace.w),
+                        uint2(renderSize) - 1u);
+        }
+
+        const RadiaReflectionRay ray = LoadRadiaReflectionRay(texel, pixel);
+        const float bias = RadiaProbeRoot.probeField.x;
+        const uint frame = RadiaProbeRoot.probeTrace.w % RadiaProbeSequence;
+        const float noise = ScreenRayInterleavedGradientNoise(float2(texel) + 0.5, frame);
+        const float reached = max(asfloat(entry.y) - bias, 0.0);
+        RadiaFieldRay path;
+        // 법선 쪽으로 띄우면 비친 그림이 밀린다. 광선을 따라 띄운다.
+        path.start = ray.position + ray.direction * bias;
+        path.direction = ray.direction;
+        path.reached = reached;
+        path.maxDistance = RadiaProbeRoot.probeScreen.z;
+        path.meshRange = min(RadiaMeshRangeAt(ray.depth), path.maxDistance);
+        const uint clipmap = GlobalDistanceFieldClipmapOf(ray.position + ray.direction * reached);
+        path.globalPull = 0.0;
+        if (clipmap < GlobalDistanceFieldClipmapCount()) {
+            path.globalPull = LoadGlobalDistanceFieldClipmap(clipmap).voxelLength * RadiaReflectionPullVoxels;
+        }
+
+        path.noisePixel = float2(texel) + 0.5;
+        path.noiseFrame = frame;
+        path.stepScale = lerp(lerp(RadiaReflectionStepNoise, 1.0 / RadiaReflectionStepNoise, noise), 1.0,
+                              saturate(ray.coneAngle / RadiaReflectionStepNoiseAngle));
+        path.expandsByRayDistance = false;
+        const RadiaFieldHit field = TraceRadiaFields(path);
+        const bool previous = RadiaProbeHas(RadiaProbeFlagPreviousScene);
+        RadiaProbeHit hit;
+        hit.found = field.found;
+        hit.moving = false;
+        hit.distanceAlong = field.distanceAlong + bias;
+        float3 radiance = float3(0.0, 0.0, 0.0);
+        if (field.found) {
+            const float3 position = path.start + path.direction * field.distanceAlong;
+            bool visible = false;
+            if (previous && RadiaProbeHas(RadiaReflectionFlagHitColor)) {
+                visible = ReadRadiaVisibleHit(position, field.normal, noise, radiance);
+            }
+
+            if (!visible) {
+                radiance = RadiaFieldRadiance(field);
+                WriteRadiaReflectionFeedback(ray, field);
+            }
+        } else if (previous && RadiaProbeHas(RadiaReflectionFlagDistant)) {
+            float distanceAlong;
+            hit.found = TraceRadiaDistantScreen(ray, noise, distanceAlong, radiance);
+            hit.distanceAlong = hit.found ? distanceAlong : hit.distanceAlong;
+        }
+
+        if (hit.found) {
+            radiance += RadiaProbeSkyLeak(ray.direction, hit.distanceAlong);
+        } else {
+            radiance = RadiaProbeSky(ray.direction, 0.0);
+        }
+
+        radiaProbeRadianceTarget[texel] = float4(LimitRadiaReflection(radiance), 0.0);
+        radiaProbeHitsTarget[texel] = PackRadiaProbeHit(hit);
+    }
+}

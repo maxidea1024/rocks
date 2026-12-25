@@ -127,6 +127,45 @@ TEST(VolumetricFog_SkyLightingColumnMatchesAnalytic) {
     CHECK(math::Abs(column.z - 1.5 * covered) <= FogTolerance);
 }
 
+// Volume 머티리얼 입자의 구(53.13d절 FU13d): 열 전체를 덮는 구는 균일 매질의 해석 해와 같고, 열을
+// 벗어난 구는 더하지 않는다. 열을 지나는 구는 가운데보다 중심에서 벗어난 열에 적게 더한다.
+TEST(VolumetricFog_VolumeSphereColumn) {
+    const render::RenderHeightFogDesc fog = UniformFog(0.0);
+    const render::VolumetricFogSettings settings;
+    const render::VolumetricFogView volume =
+        render::ComputeVolumetricFogView(fog, settings, TestView());
+    REQUIRE(volume.enabled);
+    render::VolumetricFogVolumeSphere sphere;
+    sphere.radius = 1.0e6;
+    sphere.albedo = Vec3d(1.0, 0.5, 0.0);
+    sphere.extinction = 1.0e-4;
+    render::VolumetricFogColumnInputs inputs;
+    inputs.rayDirection = Vec3d(1.0, 0.0, 0.0);
+    inputs.cosToForward = 1.0;
+    inputs.toLight = Vec3d(0.0, 0.0, 1.0);
+    inputs.skyLighting = Vec3d(1.0, 1.0, 1.0);
+    inputs.volumeSpheres = Span<const render::VolumetricFogVolumeSphere>(&sphere, 1);
+    const Vec4d column = render::EvaluateVolumetricFogColumn(fog, volume, inputs);
+    const double distance =
+        render::VolumetricFogDepthFromZSlice(volume.grid.z - 0.5, volume.zParams) -
+        render::VolumetricFogDepthFromZSlice(0.0, volume.zParams);
+    const double covered = 1.0 - platform::PlatformMath::Exp(-sphere.extinction * distance);
+    CHECK(math::Abs(column.w - (1.0 - covered)) <= FogTolerance);
+    CHECK(math::Abs(column.x - covered) <= FogTolerance);
+    CHECK(math::Abs(column.y - 0.5 * covered) <= FogTolerance);
+    CHECK(math::Abs(column.z) <= FogTolerance);
+
+    sphere.radius = 400.0;
+    sphere.center = Vec3d(1500.0, 0.0, 0.0);
+    const Vec4d center = render::EvaluateVolumetricFogColumn(fog, volume, inputs);
+    CHECK(center.w > column.w && center.w < 1.0);
+    sphere.center = Vec3d(1500.0, 300.0, 0.0);
+    const Vec4d offCenter = render::EvaluateVolumetricFogColumn(fog, volume, inputs);
+    CHECK(offCenter.w > center.w && offCenter.w < 1.0);
+    sphere.center = Vec3d(1500.0, 500.0, 0.0);
+    CHECK(render::EvaluateVolumetricFogColumn(fog, volume, inputs).w == 1.0);
+}
+
 // 지역 안개 볼륨 주입(40.5f절 LFV2): height fog 밀도 0, 열 전체를 덮는 큰 볼륨(최대 밀도로 잘려
 // 균일 σ)만 있는 열은 해석 해 2·위상·(1 − e^(−σ·d))와 같다. 주입이 꺼지면 열은 비어 있다.
 TEST(VolumetricFog_LocalFogVolumeColumnMatchesAnalytic) {

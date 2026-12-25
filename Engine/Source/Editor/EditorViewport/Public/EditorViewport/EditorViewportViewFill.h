@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <EditorViewport/EditorViewportCamera.h>
 #include <EditorViewport/EditorViewportExposure.h>
+#include <EditorViewport/EditorViewportVisualization.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/ViewDesc.h>
@@ -36,6 +37,8 @@ struct EditorViewportViewInput {
     bool editorView = true;
     // 노출 덮어쓰기다(렌더러 51.4.6절 PP1f5 — 편집 view만 따른다).
     EditorViewportExposure exposure{};
+    // 장면 대신 보일 시각화다(Docs/Design/Polyte 6.5.4절).
+    EditorViewportVisualization visualization{};
 };
 
 // 카메라와 입력으로 view의 카메라·크기·출력 칸을 채운다(Docs/Design/RocksStrata 37.11절 4). 렌더러

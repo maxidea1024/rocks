@@ -1,5 +1,6 @@
 #include "ShellUnsavedEditsTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <EditorFramework/Shell/ShellAppliedEdits.h>
 
 // 저장하지 않은 에셋 변경 보이기의 시험이다(Docs/Design/RocksStrata 50.6절): 상태마다 하는 일,

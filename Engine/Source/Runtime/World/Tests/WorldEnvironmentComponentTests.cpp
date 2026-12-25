@@ -1136,17 +1136,17 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
         {ObjectTypeIdOf<PlaneReflectionCaptureComponent>(),
          ObjectTypeIdOf<ReflectionCaptureComponent>(), 25 + ComponentEditorFields, false},
         // 환경 Actor는 선언 root 1을 더한다(Prefab 10.7절 — 기반 ReflectionCapture는 없다).
-        {ObjectTypeIdOf<SkyAtmosphere>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields, false},
-        {ObjectTypeIdOf<HeightFog>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields, false},
-        {ObjectTypeIdOf<DecalActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields, false},
-        {ObjectTypeIdOf<ReflectionCapture>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields,
+        {ObjectTypeIdOf<SkyAtmosphere>(), ObjectTypeIdOf<Actor>(), 17 + ActorEditorFields, false},
+        {ObjectTypeIdOf<HeightFog>(), ObjectTypeIdOf<Actor>(), 17 + ActorEditorFields, false},
+        {ObjectTypeIdOf<DecalActor>(), ObjectTypeIdOf<Actor>(), 17 + ActorEditorFields, false},
+        {ObjectTypeIdOf<ReflectionCapture>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields,
          true},
         {ObjectTypeIdOf<SphereReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(),
-         16 + ActorEditorFields, false},
+         17 + ActorEditorFields, false},
         {ObjectTypeIdOf<BoxReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(),
-         16 + ActorEditorFields, false},
+         17 + ActorEditorFields, false},
         {ObjectTypeIdOf<PlaneReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(),
-         16 + ActorEditorFields, false},
+         17 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);
@@ -1158,12 +1158,12 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
         CHECK(schema.fields.Size() == entry.fields);
     }
 
-    // 설정 구조체 필드 수(후처리는 값 160 + override 플래그 160).
+    // 설정 구조체 필드 수(후처리는 값 178 + override 플래그 178).
     CHECK(GeneratedType<SkyAtmosphereSettings>::Schema().fields.Size() == 26);
     CHECK(GeneratedType<SkyAtmosphereTentDistribution>::Schema().fields.Size() == 3);
     CHECK(GeneratedType<HeightFogSettings>::Schema().fields.Size() == 32);
     CHECK(GeneratedType<HeightFogData>::Schema().fields.Size() == 3);
-    CHECK(GeneratedType<PostProcessSettings>::Schema().fields.Size() == 320);
+    CHECK(GeneratedType<PostProcessSettings>::Schema().fields.Size() == 356);
 
     World& world = *fixture.world;
     REQUIRE(world.Initialize());

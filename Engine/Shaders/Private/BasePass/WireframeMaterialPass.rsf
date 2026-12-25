@@ -17,5 +17,5 @@ float4 WireframeMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : S
 #if MATERIAL_USES_OPACITY_MASK
     MeshPassClipMask(MeshPassMaterialPixelInputs(varyings, isFrontFace));
 #endif
-    return float4(WireframeLinearColor(varyings.instanceIndex), 1.0);
+    return float4(WireframeLinearColor(VertexInputGetInstanceIndex(varyings)), 1.0);
 }

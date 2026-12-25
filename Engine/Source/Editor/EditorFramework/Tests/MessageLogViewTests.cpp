@@ -510,13 +510,15 @@ TEST(MessageLogView_SingleListingWithoutFilter) {
 
     // 만들지 못한 목록은 "없음"이라고 하지 않는다.
     listing.showsEmptyText = false;
+    ++listing.version;
     view.Refresh();
     CHECK(view.EmptyLabel()->GetVisibility() == ui::Visibility::Collapsed);
     view.SetSource(nullptr);
     app.SetRoot({});
 }
 
-// 고른 행은 파란 바탕이라 글과 위치 글이 흰색이다. 풀면 돌아온다.
+// 메시지 글은 색을 정하지 않는다(고른 행의 글자색은 목록이 준다 — UiToolkit 53.16절). 위치 글은
+// 강조색이고, 고른 행에서는 흰색이다.
 TEST(MessageLogView_SelectedRowText) {
     SystemAllocator allocator;
     ViewBench bench(allocator);
@@ -527,19 +529,20 @@ TEST(MessageLogView_SelectedRowText) {
     const MessageLogMessageRow* row = bench.Row(0);
     REQUIRE(row != nullptr);
     const ui::ColorRef white = ui::ColorRef::FromTheme(ui::ThemeSlot::White);
-    CHECK(row->TextLabelCell()->GetColor() == ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
+    const ui::ColorRef inherited{ui::ColorSource::Foreground};
+    CHECK(row->TextLabelCell()->GetColor() == inherited);
     CHECK(row->LocationLabel()->GetColor() == ui::ColorRef::FromTheme(ui::ThemeSlot::Primary));
 
     REQUIRE(bench.view->List().Messages()->SelectIndex(0));
     row = bench.Row(0);
     REQUIRE(row != nullptr);
-    CHECK(row->TextLabelCell()->GetColor() == white);
+    CHECK(row->TextLabelCell()->GetColor() == inherited);
     CHECK(row->LocationLabel()->GetColor() == white);
 
     REQUIRE(bench.view->List().Messages()->SelectIndex(1));
     row = bench.Row(0);
     REQUIRE(row != nullptr);
-    CHECK(row->TextLabelCell()->GetColor() == ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
+    CHECK(row->TextLabelCell()->GetColor() == inherited);
     CHECK(row->LocationLabel()->GetColor() == ui::ColorRef::FromTheme(ui::ThemeSlot::Primary));
 }
 

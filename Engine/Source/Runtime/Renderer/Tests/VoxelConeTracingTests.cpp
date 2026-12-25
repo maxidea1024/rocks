@@ -760,23 +760,24 @@ TEST(VoxelConeTracing_LoweringOrder) {
     caps.voxelConeTracingDevice = true;
     post.dynamicGlobalIlluminationMethod = DynamicGiMethod::Radia;
     render::IndirectLightingResolution resolved =
-        render::ResolveIndirectLightingMethods(post, caps);
+        render::ResolveIndirectLightingMethods(post, render::RenderPath::Deferred, caps);
     CHECK(resolved.gi == DynamicGiMethod::VoxelConeTracing &&
           resolved.giLowering == IndirectLightingLowering::NotImplemented);
     post.dynamicGlobalIlluminationMethod = DynamicGiMethod::RayTraced;
-    resolved = render::ResolveIndirectLightingMethods(post, caps);
+    resolved = render::ResolveIndirectLightingMethods(post, render::RenderPath::Deferred, caps);
     CHECK(resolved.gi == DynamicGiMethod::VoxelConeTracing &&
           resolved.giLowering == IndirectLightingLowering::NoRayScene);
     post.dynamicGlobalIlluminationMethod = DynamicGiMethod::VoxelConeTracing;
-    resolved = render::ResolveIndirectLightingMethods(post, caps);
+    resolved = render::ResolveIndirectLightingMethods(post, render::RenderPath::Deferred, caps);
     CHECK(resolved.gi == DynamicGiMethod::VoxelConeTracing &&
           resolved.giLowering == IndirectLightingLowering::None);
     caps.voxelConeTracingDevice = false;
-    resolved = render::ResolveIndirectLightingMethods(post, caps);
+    resolved = render::ResolveIndirectLightingMethods(post, render::RenderPath::Deferred, caps);
     CHECK(resolved.gi == DynamicGiMethod::None &&
           resolved.giLowering == IndirectLightingLowering::NoDeviceSupport);
     // 구현 전(지금 기본)은 NotImplemented로 None이다.
-    resolved = render::ResolveIndirectLightingMethods(post, render::IndirectLightingCaps{});
+    resolved = render::ResolveIndirectLightingMethods(post, render::RenderPath::Deferred,
+                                                      render::IndirectLightingCaps{});
     CHECK(resolved.gi == DynamicGiMethod::None &&
           resolved.giLowering == IndirectLightingLowering::NotImplemented);
 }

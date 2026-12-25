@@ -48,6 +48,11 @@ struct DeferredLightingInputs {
     GraphTexture screenAmbientOcclusion;
     // 화면 확산 irradiance(36.4b절 VC4c — VoxelConeTracing 모드 ≥ 1, 아니면 1×1 검은 텍스처)다.
     GraphTexture screenIndirectIrradiance;
+    // 간접광 볼륨의 배치와 그 world probe다(37.5p절). 볼륨 안개의 산란 pass만 읽고 null을 거부한다.
+    // 볼륨이 있으면 screenIndirectIrradiance가 그 볼륨이다.
+    GraphBufferView radiaTranslucency;
+    GraphBufferView radiaWorldProbeTable;
+    GraphBufferView radiaWorldProbeCells;
     // voxel 반사(36.4d절 VC6 — 모드 2, 아니면 1×1 0)다.
     GraphTexture screenVoxelSpecular;
     // screen-space 반사(34.2절 RS10b — 반사 합성 PS만 읽는다, 없으면 1×1 0)다.

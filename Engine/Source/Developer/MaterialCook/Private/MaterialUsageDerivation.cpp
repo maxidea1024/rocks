@@ -221,14 +221,30 @@ Result<void> CollectMaterialVertexInputs(NamePool& names, const Material& materi
     return Result<void>::Success();
 }
 
-Result<void> AddImpliedVertexInputs(Array<shader::VertexInputTypeId>& inputs) noexcept {
-    const bool isSkinned =
-        inputs.Contains(shader::ShaderTypeNameHash(material::SkinnedMeshVertexInputName)) ||
-        inputs.Contains(shader::ShaderTypeNameHash(material::SkinnedMeshMorphVertexInputName)) ||
-        inputs.Contains(shader::ShaderTypeNameHash(material::SkinnedMeshClothVertexInputName));
-    return isSkinned ? AddVertexInputOnce(
-                           inputs, shader::ShaderTypeNameHash(material::StaticMeshVertexInputName))
-                     : Result<void>::Success();
+Result<void> AddImpliedVertexInputs(Array<shader::VertexInputTypeId>& inputs,
+                                    bool polyte) noexcept {
+    const shader::VertexInputTypeId staticMesh =
+        shader::ShaderTypeNameHash(material::StaticMeshVertexInputName);
+    constexpr StringView Names[] = {
+        material::SkinnedMeshVertexInputName,      material::SkinnedMeshMorphVertexInputName,
+        material::SkinnedMeshClothVertexInputName, material::PlumeSpriteVertexInputName,
+        material::PlumeRibbonVertexInputName,      material::PlumeMeshVertexInputName};
+    for (const StringView name : Names) {
+        if (!inputs.Contains(shader::ShaderTypeNameHash(name))) {
+            continue;
+        }
+
+        if (auto added = AddVertexInputOnce(inputs, staticMesh); !added) {
+            return added;
+        }
+
+        break;
+    }
+
+    return polyte && inputs.Contains(staticMesh)
+               ? AddVertexInputOnce(inputs,
+                                    shader::ShaderTypeNameHash(material::PolyteVertexInputName))
+               : Result<void>::Success();
 }
 
 } // namespace rocks

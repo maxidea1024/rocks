@@ -24,6 +24,10 @@
       "source": "Plane",
       "context": "rocks::editor::MaterialPreviewShape::Plane DisplayName"
     },
+    "a17bcbd1-8650-56c2-2a75-39412c8b5b14": {
+      "source": "Live Preview",
+      "context": "rocks::editor::MaterialEditorSettings::livePreview DisplayName"
+    },
     "b90617ea-1250-ae2d-1918-0c649f183f28": {
       "source": "Preview Shape",
       "context": "rocks::editor::MaterialEditorSettings::previewShape DisplayName"

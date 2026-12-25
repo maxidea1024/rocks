@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/VectorUtility.h>
 #include <World/Actor.generated.h>

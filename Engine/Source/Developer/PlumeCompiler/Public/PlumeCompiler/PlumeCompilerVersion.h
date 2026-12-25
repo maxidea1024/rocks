@@ -45,6 +45,8 @@ namespace rocks {
 // 17: 이벤트 처리기 요청(처리기 검사·키 — 08.21.2절 PU5g1). 처리기·시뮬레이션 단계 출력 노드 겹침은
 // (역할, stageId)로 비교한다.
 // 18: 렌더러 이전 값 속성 합성(rendererPreviousAttributes — 10.12.4절 PU6a). 키에 늘 쓴다.
-inline constexpr uint32 PlumeCompilerVersion = 18;
+// 19: static 변수 기록(staticVariablesWritten·시스템 staticVariables — 10.17.2절 PU7d1), 같은
+// 이름의 static·static 아닌 쓰기는 TypeMismatch, 형식 구역 StaticVariables.
+inline constexpr uint32 PlumeCompilerVersion = 19;
 
 } // namespace rocks

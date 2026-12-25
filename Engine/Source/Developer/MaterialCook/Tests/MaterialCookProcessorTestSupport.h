@@ -519,7 +519,12 @@ struct ProcessorScene {
         context.access = env.source->OwnerAccess();
         context.package = package;
         context.entry = &entry;
-        context.cookKey = ContentHasher::Hash(Span<const uint8>());
+        // 보는 노드는 쿠킹 키에 든다(MaterialCookProcessor::WriteDerivedKey).
+        const Guid viewed = entry.copyUse.previewNode;
+        context.cookKey = ContentHasher::Hash(
+            viewed == Guid{}
+                ? Span<const uint8>()
+                : Span<const uint8>(reinterpret_cast<const uint8*>(&viewed), sizeof(viewed)));
         context.profile = &profile;
         context.cookerVersion = 1;
         context.bulkSource = &bulk;

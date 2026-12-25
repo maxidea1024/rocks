@@ -61,8 +61,7 @@ Text ErrorListText(const MaterialApplyErrors& errors, Allocator& allocator) noex
     }
 
     // 빈 값은 Text 인자가 될 수 없다.
-    Text list =
-        joined.IsEmpty() ? Text::FromValue(StringView("-")) : Text::FromValue(joined.View());
+    Text list = joined.IsEmpty() ? Text(Invariant("-")) : Text::FromValue(joined.View());
     if (shown == errors.count) {
         return list;
     }
@@ -165,9 +164,9 @@ bool MaterialApplyFlow::SetViewedNode(Guid node) noexcept {
 
     // 다른 물음이 떠 있으면 로그만 남는다.
     if (purpose_ == Purpose::None) {
-        (void)Ask(MaterialApplyQuestionKind::Refused,
-                  Text::Format(ViewNodeFailedText,
-                               {{"Error", Text::FromValue(ErrorCodeName(set.Error()))}}));
+        purpose_ = Purpose::Notice;
+        Refuse(Text::Format(ViewNodeFailedText,
+                            {{"Error", Text::FromValue(ErrorCodeName(set.Error()))}}));
     }
 
     return false;

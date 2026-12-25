@@ -7,26 +7,16 @@
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/VisualizeBufferConstants.rsh"
 #include "/Engine/Private/PostProcess/PostCommon.rsh"
+#include "/Engine/Private/PostProcess/VisualizeBufferTile.rsh"
 
 Texture2D<float4> InputTexture;
-
-// UE Border1·Border2다.
-static const int VisualizeBufferBorder1 = 10;
-static const int VisualizeBufferBorder2 = 8;
 
 float4 VisualizeBufferPixel(float4 position : SV_Position, float2 texcoord : TEXCOORD0) : SV_Target0 {
     const int2 tileMin = VisualizeBuffer.area.xy;
     const int2 tileSize = VisualizeBuffer.area.zw;
     const int2 pixel = int2(position.xy) - tileMin;
-    const int2 border = int2(VisualizeBufferBorder1, VisualizeBufferBorder1);
-    const float borderDistance = PostDistanceToRect(pixel, border, tileSize - 2 * border);
-    float alpha = 1.0 - saturate((borderDistance - float(VisualizeBufferBorder2)) * 0.5);
+    const float2 blend = VisualizeBufferTileBlend(pixel, tileSize);
     const float2 uv = (float2(pixel) + 0.5) / float2(tileSize);
-    float3 color = PostLoadBilinear(InputTexture, VisualizeBuffer.source.xy, uv).rgb;
-    // 선택색 투명(UE FLinearColor::Transparent)으로 테두리를 지운다.
-    const float borderFactor = saturate(borderDistance - float(VisualizeBufferBorder2));
-    color = lerp(color, float3(0.0, 0.0, 0.0), borderFactor);
-    alpha = lerp(alpha, 0.0, borderFactor);
-    alpha = lerp(alpha, 0.0, saturate(borderDistance - float(VisualizeBufferBorder1)));
-    return float4(color, alpha);
+    const float3 color = PostLoadBilinear(InputTexture, VisualizeBuffer.source.xy, uv).rgb;
+    return float4(color * blend.x, blend.y);
 }

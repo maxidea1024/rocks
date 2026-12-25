@@ -244,7 +244,11 @@ constexpr char MaterialCookModule[] = "MaterialCook";
 struct CookCommandContext {
     AssetCommandContext* asset = nullptr;
     ModuleLoader* modules = nullptr;
+    HostImporters* importers = nullptr;
 };
+
+// 셰이더 타입 등록부를 스스로 먼저 올리는 명령이다.
+constexpr StringView AssetCookCommandName = "asset-cook";
 
 Result<int32> RunCookWithShaderStage(void* context, Span<const StringView> args,
                                      CommandletOutput& output) noexcept {
@@ -265,6 +269,8 @@ Result<int32> RunCookWithShaderStage(void* context, Span<const StringView> args,
         return Result<int32>::Success(1);
     }
 
+    // 교환 임포터 모듈은 메시 도구를 거쳐 RenderBase에 의존하므로 등록부 뒤에 시작한다(Run 참고).
+    cook->importers->unrealExchange = cook->modules->Load(UnrealExchangeModuleName).IsOk();
     if (const ModuleLoadReport loaded = cook->modules->Load(ShaderCookStageModule);
         !loaded.IsOk()) {
         (void)output.write(output.context, CommandletStream::Error,
@@ -337,8 +343,12 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     HostImporters productImporters;
     // 교환 임포터의 옵션 타입(UnrealExchangeImportOptions)은 UnrealExchange 모듈 타입이다 — 세션
     // 타입 등록기가 붙을 때 시작한 모듈의 타입을 등록하므로 먼저 시작한다(실패하면 교환 임포터만
-    // 빠진다).
-    productImporters.unrealExchange = modules.Load(UnrealExchangeModuleName).IsOk();
+    // 빠진다). asset-cook은 셰이더 타입 등록부보다 먼저 셰이더 타입 모듈이 시작되면 그 타입이 쿠킹
+    // 라이브러리에서 빠지므로 여기서 시작하지 않고 RunCookWithShaderStage가 등록부 뒤에 시작한다.
+    if (args.IsEmpty() || args[0] != AssetCookCommandName) {
+        productImporters.unrealExchange = modules.Load(UnrealExchangeModuleName).IsOk();
+    }
+
     assetContext.importers = {&RegisterHostImporters, &productImporters};
     // 타입 hook은 텍스처(설정 정규화·원본 재구성), 애니메이션(Build 의존 — MeshAnimationAssets
     // 7.6.1절 2), 색 커브 atlas(굽기·Build 의존·정규화 — CurveAssets 4.3절)다(사운드는 hook이
@@ -514,7 +524,7 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
         return 1;
     }
 
-    CookCommandContext cookContext{&assetContext, &modules};
+    CookCommandContext cookContext{&assetContext, &modules, &productImporters};
     registered = registry.Register({"asset-cook", "Cook the project for a target profile.",
                                     &RunCookWithShaderStage, &cookContext});
     if (!registered) {

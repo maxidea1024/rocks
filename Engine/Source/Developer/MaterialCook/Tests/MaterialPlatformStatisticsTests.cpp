@@ -159,7 +159,8 @@ TEST(MaterialPlatformStatistics_ReportsGraphErrors) {
     CHECK(statistics.use == material::MaterialResourceUse{});
 }
 
-// 스킨 입력이 있으면 StaticMesh를 한 번만 더한다.
+// 스킨이나 입자 입력이 있으면 StaticMesh를 한 번만 더한다. Polyte를 켠 대상에서는 StaticMesh가 있을
+// 때만 Polyte도 더한다.
 TEST(MaterialPlatformStatistics_SkinnedMaterialsAlsoUseStaticMesh) {
     SystemAllocator allocator;
     const shader::VertexInputTypeId fixed =
@@ -167,14 +168,24 @@ TEST(MaterialPlatformStatistics_SkinnedMaterialsAlsoUseStaticMesh) {
     const shader::VertexInputTypeId skinned =
         shader::ShaderTypeNameHash(material::SkinnedMeshVertexInputName);
     Array<shader::VertexInputTypeId> inputs(allocator);
-    REQUIRE(AddImpliedVertexInputs(inputs));
+    REQUIRE(AddImpliedVertexInputs(inputs, true));
     CHECK(inputs.IsEmpty());
     REQUIRE(AddVertexInputOnce(inputs, skinned));
     REQUIRE(AddVertexInputOnce(inputs, skinned));
     CHECK(inputs.Size() == 1);
-    REQUIRE(AddImpliedVertexInputs(inputs));
-    REQUIRE(AddImpliedVertexInputs(inputs));
+    REQUIRE(AddImpliedVertexInputs(inputs, false));
+    REQUIRE(AddImpliedVertexInputs(inputs, false));
     CHECK(inputs.Size() == 2 && inputs[0] == skinned && inputs[1] == fixed);
+    REQUIRE(AddImpliedVertexInputs(inputs, true));
+    REQUIRE(AddImpliedVertexInputs(inputs, true));
+    CHECK(inputs.Size() == 3 &&
+          inputs[2] == shader::ShaderTypeNameHash(material::PolyteVertexInputName));
+
+    inputs.Clear();
+    REQUIRE(AddVertexInputOnce(inputs,
+                               shader::ShaderTypeNameHash(material::PlumeSpriteVertexInputName)));
+    REQUIRE(AddImpliedVertexInputs(inputs, false));
+    CHECK(inputs.Size() == 2 && inputs[1] == fixed);
 }
 
 } // namespace rocks::material_cook_test

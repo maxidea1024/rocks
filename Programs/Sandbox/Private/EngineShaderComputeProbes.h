@@ -57,6 +57,21 @@ void RunLayeredSurfaceProbes(ProbeContext& context, rocks::graphics::Device& dev
 // 모델 표면 → 화소 데이터)를 돌리고 미리 푼 값과 대조한다.
 void RunLayeredTableProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
 
+// ParticleSpriteProbes.rsf(sprite 입자의 기저·UV·cutout·모서리 이동)를 돌리고 UE 정의의 double
+// 기준과 대조한다.
+void RunParticleSpriteProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
+
+// ParticleRibbonProbes.rsf(ribbon 입자의 위치·축·법선·정점 번호·UV)를 돌리고 UE 정의의 double
+// 기준과 대조한다.
+void RunParticleRibbonProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
+// ParticleMeshProbes.rsf(mesh 입자의 변환 — facing·고정 축·offset 공간·시뮬레이션 공간의 모든
+// 조합)를 돌리고 UE 정의의 double 기준과 대조한다(Docs/Design/Renderer 53.13c절 6).
+void RunParticleMeshProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
+
+// SuperResolutionProbes.rsf(temporal super resolution의 부호화·색 공간·표본 가중)를 돌리고 double
+// 기준과 대조한다(Docs/Design/Renderer 54.2절 11항).
+void RunSuperResolutionProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
+
 // UtilityProbes.rsf PS probe(Catmull–Rom 5 tap·정수 bilinear·texel 중심·LUT 표본)를 돌리고
 // 대조한다.
 void RunUtilityProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;

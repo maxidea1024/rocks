@@ -52,7 +52,8 @@ Result<void> CollectPlatformVertexInputs(NamePool& names, const AssetIndex& inde
     Result<void> collected =
         CollectMaterialVertexInputs(names, *prepared.Root(), &index, prepared.RootId(), out);
     if (collected) {
-        collected = AddImpliedVertexInputs(out);
+        // Polyte 판은 형식의 대표 셰이더에 없어 세지 않는다.
+        collected = AddImpliedVertexInputs(out, false);
     }
 
     return collected ? AddVertexInputOnce(out, render::StaticMeshVertexInputName.hash)
