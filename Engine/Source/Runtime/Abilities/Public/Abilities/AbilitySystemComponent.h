@@ -57,6 +57,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <GameplayTasks/GameplayTasksComponent.h>
 #include <Meta/Annotations.h>
@@ -539,6 +540,18 @@ public:
     //   const auto blocked = abilities.CanActivate(dash_);
     //   button->SetEnabled(blocked && blocked.Value() == AbilityFailure::None);
     Result<AbilityFailure> CanActivate(const AbilityHandle& ability) noexcept;
+
+    // CanActivate와 같은 조건을 막혀도 끝까지 보고, 조건마다 영어 한 줄을 out 뒤에 더한다
+    // (Docs/Design/Abilities 11.1.1절). 까닭이 여럿이면 한 번에 다 보인다. 진단용이고 글의 모양은
+    // 바뀔 수 있다. 반환: 막는 첫 까닭이고 CanActivate의 답과 같다. 오류는 위와 같고 그때 out은
+    // 그대로다. 능력의 PrepareCost, CanPayExtraCost, CanActivate를 부른다.
+    //
+    // 사용 예:
+    //   StringBuilder<> text(allocator);
+    //   (void)abilities.ExplainActivation(fireball_, text);
+    //   Log::Info(LogMyGame, "{Reasons}", text.View());
+    Result<AbilityFailure> ExplainActivation(const AbilityHandle& ability,
+                                             StringBuilderBase& out) noexcept;
 
     // 능력의 남은 재사용 대기다(UE GetCooldownTimeRemainingAndDuration — 6.5절). 대기 중이
     // 아니거나 없거나 아직 읽고 있는 능력이면 비었다.

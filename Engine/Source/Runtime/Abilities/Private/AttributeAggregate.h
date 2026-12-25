@@ -76,6 +76,14 @@ public:
         return entries_.IsEmpty();
     }
 
+    // 붙은 순서로 visit(번호, 변경)을 부른다.
+    template <class Visit>
+    void ForEach(const Visit& visit) const noexcept {
+        for (const Entry& entry : entries_) {
+            visit(entry.id, entry.contribution);
+        }
+    }
+
     // base에 듣는 변경을 모두 더한 값이다. 유한하지 않을 수 있다.
     Evaluation Evaluate(float base, AttributeStackRule rule) const noexcept;
 

@@ -237,5 +237,5 @@ UE는 `K2_OnEndAbility`를 task보다 먼저 부른다. 순서를 바꾼 까닭:
 
 ## 6.9 진단
 
-- 능력이 왜 시작하지 않았는지가 가장 흔한 물음이다. `ExplainActivation(handle, out)`이 조건마다 통과와 실패를 태그·수치 이름과 함께 한 줄씩 쓴다. 콘솔 명령(11장)이 이것을 쓴다.
+- 능력이 왜 시작하지 않았는지가 가장 흔한 물음이다. `ExplainActivation(handle, out)`이 조건마다 통과와 실패를 태그·수치 이름과 함께 한 줄씩 쓴다([11.1.1절](11-ToolsTests.ko.md)). 콘솔 명령이 이것을 쓴다.
 - 실패는 `LogAbilities` Debug다. 게임에서 흔한 일이라 Warning이 아니다.

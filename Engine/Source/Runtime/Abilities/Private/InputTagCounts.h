@@ -65,6 +65,14 @@ public:
         return false;
     }
 
+    // 태그마다 처음 더한 순서로 visit(tag, count)를 부른다.
+    template <class Visit>
+    void ForEach(const Visit& visit) const noexcept {
+        for (const Item& item : items_) {
+            visit(item.tag, item.count);
+        }
+    }
+
     void Clear() noexcept {
         items_.Clear();
     }

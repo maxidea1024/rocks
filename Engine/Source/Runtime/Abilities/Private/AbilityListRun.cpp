@@ -208,11 +208,13 @@ AbilityFailure AbilityList::CheckState(const AbilityGrant& grant) const noexcept
         return AbilityFailure::Inhibited;
     }
 
+    return BlocksItself(grant) ? AbilityFailure::AlreadyActive : AbilityFailure::None;
+}
+
+bool AbilityList::BlocksItself(const AbilityGrant& grant) noexcept {
     // 한 번 돌고 빠질 능력은 도는 동안 또 시작하지 않는다.
-    const bool blocksItself = grant.removeAfterActivation
-                                  ? grant.IsActive()
-                                  : grant.primary->IsActive() && !grant.Definition().retrigger;
-    return blocksItself ? AbilityFailure::AlreadyActive : AbilityFailure::None;
+    return grant.removeAfterActivation ? grant.IsActive()
+                                       : grant.primary->IsActive() && !grant.Definition().retrigger;
 }
 
 bool AbilityList::MustWait(const AbilityGrant& grant) const noexcept {

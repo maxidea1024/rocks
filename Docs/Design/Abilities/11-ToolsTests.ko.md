@@ -4,17 +4,103 @@
 
 ## 11.1 콘솔과 진단(AB10)
 
-콘솔의 첫 마디는 `game`이다.
+"왜 능력이 나가지 않지?", "체력이 왜 73이지?"에 답하는 도구다. 다섯으로 나눈다.
+
+| 단계 | 내용 |
+|---|---|
+| AB10a | 상태를 글로 적는 `DescribeAbilities`, 시작 조건을 하나씩 적는 `ExplainActivation` |
+| AB10b | 콘솔 명령과 치트, 치트 CVar 둘 |
+| AB10c | `Trace` 채널 `abilities` |
+| AB10d | `AbilityKit`(11.2절) |
+| AB10e | 모듈 `AbilityFeatures`와 Game Feature action 둘(11.2절) |
+
+### 11.1.1 상태를 글로 적기(AB10a)
+
+```cpp
+// component는 능력 컴포넌트다. out 뒤에 여러 줄을 더한다.
+Result<void> DescribeAbilities(World& world, ObjectHandle component, StringBuilderBase& out) noexcept;
+
+// 조건마다 한 줄이다. 반환은 CanActivate와 같다.
+Result<AbilityFailure> AbilitySystemComponent::ExplainActivation(const AbilityHandle& ability,
+                                                                 StringBuilderBase& out) noexcept;
+```
+
+`DescribeAbilities`는 아래처럼 적는다. 화면 표시(UE `ShowDebug AbilitySystem`)도 같은 글을 쓴다. 고른 Actor의 화면 표시는 Strata의 게임 진단 창이 생길 때 붙인다.
+
+```
+owner Hero#12, avatar Hero#12
+attributes
+  HealthSet.health 75 (base 100)
+    Add -25 from Burn (effect 4)
+  HealthSet.maxHealth 100
+effects
+  4 Burn: level 1, stacks 2, 3.2 of 5.0 s left, next period in 0.4 s, grants State.Burning
+abilities
+  2 Dash: level 1, running, input Input.Dash
+  3 Fireball: level 2, cooldown 1.2 of 3.0 s, from effect 4
+tags
+  State.Burning: effects 1
+```
+
+- 바탕값과 지금 값이 같고 변경도 없는 수치는 한 줄에 값만 적는다. 변경은 붙은 순서로 적고, 듣지 않는 것은 `(off)`를 붙인다. 변경을 준 효과의 번호는 effects의 번호다.
+- 효과는 억제되었으면 그 까닭(`inhibited by its tag conditions`, `inhibited by a rule`)을 적는다. 끝이 없으면 `endless`다.
+- 능력은 아직 읽고 있으면 `loading`이다. 이름은 에셋의 이름이고, 읽기 전에는 에셋 id다.
+- 태그는 바로 받은 것만 적고, 준 쪽(코드, 효과, 능력)마다 수를 적는다. 막힌 능력 태그와 입력도 있으면 적는다.
+- 클래스 이름은 네임스페이스를 뺀다. 수치는 유효 숫자 여섯까지, 시간은 0.1초까지다. 순서는 받은 순서라 같은 상태면 글도 같다.
+- 게임을 바꾸지 않는다. 다시 세어야 하는 값이 남아 있으면 지금 적힌 값을 그대로 쓴다.
+- 오류: 컴포넌트가 사라졌거나 아직 등록되지 않았으면 `NotFound`, 할당 실패. 그때 out은 그대로다.
+
+`ExplainActivation`은 `CanActivate`와 같은 조건을 같은 순서로 보되 막혀도 멈추지 않고 끝까지 본다. 첫 까닭만 고치면 다음 까닭이 또 나오는 일을 줄인다.
+
+```
+Fireball (ability 3) can't start: Cooldown
+  ok      avatar: Hero#12
+  ok      activation is allowed
+  ok      not running
+  BLOCKED cooldown: 1.2 of 3.0 s left (Cooldown.Fireball)
+  BLOCKED cost: needs 20 of ManaSet.mana, has 5
+  ok      extra cost
+  ok      ability tags
+  BLOCKED owner tags: has State.Stunned
+  ok      input
+  ok      CanActivate
+```
+
+- 반환은 막은 첫 까닭이고 `CanActivate`의 답과 늘 같다. 시험이 이것을 지킨다.
+- 몸 Actor가 없으면 능력의 코드(`PrepareCost`, `CanPayExtraCost`, `CanActivate`)를 부르지 않고 나머지만 본다. 그 함수들은 몸이 있다고 본다.
+- 능력에 묻다가 오류가 나면, 앞에서 이미 막혔을 때는 `can't be checked`로 적고 계속한다. 막힌 것이 없었으면 `CanActivate`처럼 그 오류를 돌려주고 out은 그대로다.
+- 능력을 아직 읽고 있으면 그 줄 하나만 적는다. 다른 조건은 정의를 읽어야 안다.
+- `CanActivate`가 거절했으면 그 까닭의 태그를 모두 적는다. 스크립트와 게임 코드를 부르므로 `CanActivate`처럼 계산 안에서는 `Busy`다.
+- 이벤트로만 보는 조건(source와 target의 태그)은 이벤트가 없으므로 보지 않는다.
+
+### 11.1.2 콘솔(AB10b)
+
+콘솔의 첫 마디는 `game`이다. 마지막 `[actor]`는 없으면 첫 로컬 플레이어의 Pawn이고, Pawn에 능력이 없으면 `PlayerController`의 `PlayerState`다.
 
 | 명령 | 하는 일 |
 |---|---|
-| `game.abilities.dump <actor>` | 수치(바탕값·지금 값·변경의 목록), 효과(남은 시간·쌓인 수·억제), 능력, 태그와 준 쪽 |
-| `game.abilities.why <actor> <ability>` | 능력을 지금 시작할 수 없는 까닭(6.9절) |
-| `game.abilities.give`·`apply`·`set_attribute` | 치트. 출시 빌드에 없다 |
-| `game.abilities.ignore_cost`·`ignore_cooldown` | 치트 CVar |
+| `game.abilities.list` | 능력 체계가 있는 Actor를 모두 적는다 |
+| `game.abilities.dump [actor]` | `DescribeAbilities` |
+| `game.abilities.why <ability> [actor]` | `ExplainActivation` |
+| `game.abilities.give <asset> [level] [actor]` | 능력을 준다. 치트(아래도 모두) |
+| `game.abilities.activate <ability> [actor]` | 능력을 시작시킨다. 시작하지 못하면 `why`의 글을 적는다 |
+| `game.abilities.cancel <ability> [actor]` | 도는 능력을 취소한다 |
+| `game.abilities.apply <asset> [level] [actor]` | 효과를 건다 |
+| `game.abilities.remove <effect> [actor]` | 붙은 효과를 뗀다 |
+| `game.abilities.set_attribute <attribute> <value> [actor]` | 바탕값을 바꾼다 |
+| CVar `game.abilities.ignore_cost`·`ignore_cooldown` | 비용이나 대기를 보지도 내지도 않는다 |
 
-- 화면 표시: 고른 Actor의 위 내용을 그리는 디버그 화면(UE `ShowDebug AbilitySystem`)은 Strata의 게임 진단 창이 생길 때 붙인다. 지금은 `DescribeAbilities(component, StringBuilder&)` 하나를 두고 모두 이것을 쓴다.
-- 추적: 효과의 적용·거절·지우기와 능력의 시작·끝을 `Trace` 채널 `Abilities`에 남긴다. 켜지 않으면 비용이 없다.
+- `actor`는 `list`가 적은 이름이다. `Hero#12`, `#12`, 클래스 이름 `Hero` 가운데 하나를 쓴다. 클래스 이름이 여럿에 맞으면 목록을 적고 아무 일도 하지 않는다.
+- `ability`와 `effect`는 `dump`가 적은 번호이거나 이름이다. 대소문자를 가리지 않고, 이름의 일부여도 하나에만 맞으면 된다. 같은 이름이 여럿이면 번호로 고르라고 알린다.
+- `asset`은 에셋 경로다. 예: `game.abilities.give /Game/Abilities/Dash`. 효과는 읽은 뒤에 걸므로 결과는 로그(`LogAbilities`)로도 남긴다. 읽는 가운데 맵이 바뀌거나 Actor가 사라지면 걸지 않고 알린다.
+- `attribute`는 `HealthSet.health`처럼 묶음과 필드의 이름이다. 필드 이름만 써도 하나에만 맞으면 된다.
+- 치트는 출시 빌드에 등록되지 않는다. 게임 규칙을 정하는 쪽이 아니면 서버에서 하라고 알린다. UE처럼 서버로 보내는 것은 AB9에서 본다.
+- 두 CVar를 켜면 비용(대기)의 검사와 지불을 모두 건너뛴다. UE는 따로 부르는 `CommitAbilityCost`에서는 내지 않고 함께 부르는 `CommitAbility`에서는 낸다. Rocks는 언제나 내지 않는다(ABD18).
+- 명령의 대상은 GameInstance Subsystem 하나(`AbilityConsole`)다. 한 프로세스에 게임이 둘이면 나중에 시작한 게임이 받는다. `game.dumpextensions`와 같다.
+
+### 11.1.3 추적(AB10c)
+
+효과의 적용·거절·지우기와 능력의 시작·실패·끝을 `Trace` 채널 `abilities`에 남긴다. 처음에는 꺼져 있고, 꺼져 있으면 분기 하나다.
 
 ## 11.2 Game Feature action
 
@@ -48,4 +134,5 @@ Game Feature 모듈이 `Abilities`를 알 필요가 없게 `Abilities` 쪽에 �
 - **연출(AB6)**: 신호 넷의 순서, 두 효과가 같은 신호, 조상 태그, 늦게 읽힌 에셋, Actor 다시 쓰기, 받는 곳이 없는 전용 서버.
 - **스크립트(AB7)**: 기다리다 취소, 끝낸 뒤 또 기다린 조각이 다음 시작을 건드리지 않음, 오류 난 능력, 다시 읽기, 재정의하지 않은 hook을 부르지 않음.
 - **저장(AB8)**: 저장하고 복구한 뒤 다시 저장한 것이 같음, 버프로 늘어난 최대 체력 위의 체력, 코드가 건 태그에 기대는 효과, 서로의 태그에 기대는 효과, 남은 기간과 주기, 굳힌 수치, 원본이 있을 때와 없을 때, 다른 Actor에 복구, 사라진 에셋과 수치와 태그, 줄인 한도와 상한, 읽지 않은 에셋이나 도는 능력 안이면 그대로, 알림의 종류와 횟수, 연출 신호는 `Active`만, 할당 실패마다 멈추지 않고 남은 상태가 어긋나지 않음.
+- **진단(AB10a)**: `ExplainActivation`의 답이 `CanActivate`와 늘 같음, 여러 까닭이 함께 나옴, 수치의 변경과 그것을 준 효과의 번호, 억제된 효과, 읽는 중인 능력, 태그의 준 쪽, 비었을 때, 떠난 컴포넌트, 계산 안, 할당 실패.
 - 보기 게임: 1장의 화염구를 에셋과 Sparks로 만들어 처음부터 끝까지 돌린다.

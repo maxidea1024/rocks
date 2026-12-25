@@ -559,6 +559,26 @@ Result<void> EffectSpecState::CalculateModifiers(const AbilitySystemState& targe
     return Result<void>::Success();
 }
 
+void EffectSpecState::DescribeModifierProblem(const AbilitySystemState& target,
+                                              StringBuilderBase& out) const noexcept {
+    const Array<EffectModifierTemplate>& modifiers = Effect().modifiers;
+    for (usize index = 0; index < modifiers.Size(); ++index) {
+        if (target.Attributes().Find(modifiers[index].attribute) == nullptr) {
+            continue;
+        }
+
+        ModifierValue value;
+        value.hasAttribute = true;
+        const Evaluation result = CalculateModifier(index, target, value);
+        if (!value.known) {
+            StringBuilder<ProblemTextBytes> problem(*allocator_);
+            DescribeProblem(result, problem);
+            out.AppendFormat("modifier {}: {}", index, problem.View());
+            return;
+        }
+    }
+}
+
 float EffectSpecState::DurationScale(const CapturedAttribute& attribute) const noexcept {
     return attribute.IsMissing() ? 1.0f : attribute.Read(AttributeCaptureValue::Current, Query());
 }

@@ -1,5 +1,6 @@
 #include "AbilityList.h"
 #include "AbilityListScopes.h"
+#include "AbilityPrice.h"
 #include "AbilitySystemState.h"
 #include "AttributeSolver.h"
 #include "EffectSpecAccess.h"
@@ -99,36 +100,8 @@ bool AbilityList::IsCoolingDown(const AbilityGrant& grant) const noexcept {
 }
 
 bool AbilityList::Covers(const EffectSpecState& cost) const noexcept {
-    const Array<EffectModifierTemplate>& modifiers = cost.Effect().modifiers;
-    const Span<const EffectSpecState::ModifierValue> values = cost.Modifiers();
-    const auto applies = [&](usize index) noexcept {
-        return modifiers[index].sourceTags.Matches(cost.SourceTags()) &&
-               modifiers[index].targetTags.Matches(cost.TargetTags());
-    };
-    for (usize index = 0; index < modifiers.Size(); ++index) {
-        if (!applies(index)) {
-            continue;
-        }
-
-        const AttributeNode* const node = owner_.Attributes().Find(modifiers[index].attribute);
-        if (node == nullptr || !node->HasValue()) {
-            return false;
-        }
-
-        // 같은 수치의 변경은 함께 본다.
-        float total = 0.0f;
-        for (usize other = 0; other < modifiers.Size(); ++other) {
-            if (modifiers[other].attribute == modifiers[index].attribute && applies(other)) {
-                total += values[other].stacked;
-            }
-        }
-
-        if (total < 0.0f && node->value.currentValue + total < 0.0f) {
-            return false;
-        }
-    }
-
-    return true;
+    return ForEachPrice(owner_.Attributes(), cost,
+                        [](const AbilityPrice& price) noexcept { return price.IsCovered(); });
 }
 
 Result<bool> AbilityList::CanPay(EffectSpecState& cost, bool report) noexcept {

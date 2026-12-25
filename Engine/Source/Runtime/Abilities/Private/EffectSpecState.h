@@ -121,6 +121,12 @@ public:
     // 할당하지 않는다.
     Result<void> CalculateModifiers(const AbilitySystemState& target, bool report = true) noexcept;
 
+    // CalculateModifiers가 셈하지 못하는 첫 변경과 그 까닭을 영어로 out 뒤에 더한다(진단). 예:
+    // "modifier 0: the caller did not set its value". 모두 셈할 수 있으면 아무것도 더하지 않는다.
+    // 직접 짠 크기를 다시 부른다.
+    void DescribeModifierProblem(const AbilitySystemState& target,
+                                 StringBuilderBase& out) const noexcept;
+
     // 기간(초)이다. Timed인 효과에만 부른다. 두 기간 수치를 곱하고 carried(앞의 적용에서 남은 초)를
     // 더한 뒤 최대 기간으로 자른다. 셈하지 못하거나 AbilityMinimumSeconds보다 짧으면 Error를 남기고
     // InvalidArgument다.

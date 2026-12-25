@@ -29,6 +29,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/StringBuilder.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectRefs.h>
 #include <Tags/TagIdSet.h>
@@ -185,6 +186,10 @@ public:
     // Activate와 같다.
     Result<AbilityFailure> CanActivate(uint64 serial) noexcept;
 
+    // CanActivate와 같은 조건을 끝까지 보고 조건마다 한 줄을 out 뒤에 더한다(11.1.1절). 반환과
+    // 오류는 CanActivate와 같다. 묻는 동안 능력이 빠지면 언제나 NotFound다. 오류면 out은 그대로다.
+    Result<AbilityFailure> Explain(uint64 serial, StringBuilderBase& out) noexcept;
+
     // 도는 것을 취소한다. 반환: 취소한 수. 오류: NotReady, NotFound, Busy, 할당 실패.
     Result<uint32> Cancel(uint64 serial) noexcept;
     // with 가운데 하나를 가졌고 without은 하나도 없는 능력을 취소한다. null이면 보지 않는다.
@@ -303,6 +308,15 @@ public:
     // tags 가운데 하나라도 막혔는지다.
     bool IsBlocked(const tags::TagIdSet& tags) const noexcept;
 
+    // 막은 능력 태그다. 태그 사전이 없으면 null이다.
+    const TagCountMap* BlockedTags() const noexcept {
+        return blocks_.HasValue() ? &blocks_.Value() : nullptr;
+    }
+
+    const InputTagCounts& BlockedInputs() const noexcept {
+        return blockedInputs_;
+    }
+
     // --- 조회 ---
 
     // 받아서 처리한 능력이다. 없으면 null이다.
@@ -357,6 +371,8 @@ private:
     class Using;
     // 능력들이 서로를 시작하는 깊이를 센다. 효과의 적용과 함께 센다.
     class Nesting;
+    // Explain의 글을 만든다(AbilityListExplain.cpp).
+    class Explainer;
 
     Result<void> CheckUse() const noexcept;
     // 막기를 바꿔도 되는지다. 떠나는 동안에도 된다.
@@ -442,6 +458,8 @@ private:
     void CancelGrant(AbilityGrant& grant) noexcept;
     Result<void> CheckEvent(const AbilityEventData& event) const noexcept;
     AbilityFailure CheckState(const AbilityGrant& grant) const noexcept;
+    // 준비된 grant가 이미 돌고 있어 또 시작하지 못하는지다.
+    static bool BlocksItself(const AbilityGrant& grant) noexcept;
     // 이 시작을 지금 부르는 함수가 끝난 뒤로 미뤄야 하는지다.
     bool MustWait(const AbilityGrant& grant) const noexcept;
     static AbilityFailure CheckRequirements(const tags::ResolvedTagRequirements& requirements,

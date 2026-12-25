@@ -1,0 +1,270 @@
+#include "AbilityList.h"
+#include "AbilitySystemAccess.h"
+#include "AbilitySystemState.h"
+#include "AbilityText.h"
+#include "ActiveEffect.h"
+#include "AttributeNode.h"
+#include "TagCountMap.h"
+
+#include <Abilities/AbilitySystemComponent.h>
+#include <Abilities/DescribeAbilities.h>
+#include <Core/Math/MathUtility.h>
+#include <World/World.h>
+
+namespace rocks {
+
+namespace {
+
+using detail::AbilityGrant;
+using detail::AbilityInstance;
+using detail::AbilityList;
+using detail::AbilitySystemState;
+using detail::ActiveEffect;
+using detail::ActiveEffectList;
+using detail::AttributeAggregate;
+using detail::AttributeNode;
+using detail::InputTagCounts;
+using detail::TagCountMap;
+using detail::TagGrant;
+
+const char* AttributeOpName(AttributeOp op) noexcept {
+    switch (op) {
+    case AttributeOp::Add:
+        return "Add";
+    case AttributeOp::Multiply:
+        return "Multiply";
+    case AttributeOp::Divide:
+        return "Divide";
+    case AttributeOp::MultiplyCompound:
+        return "MultiplyCompound";
+    case AttributeOp::AddFinal:
+        return "AddFinal";
+    case AttributeOp::Override:
+        return "Override";
+    }
+
+    return "Unknown";
+}
+
+// node의 id번 변경을 준 효과다. 없으면 null이다.
+const ActiveEffect* FindGiver(const ActiveEffectList& effects, const AttributeNode& node,
+                              uint64 id) noexcept {
+    const ActiveEffect* giver = nullptr;
+    (void)effects.ForEach([&](const ActiveEffect& effect) noexcept {
+        giver = giver == nullptr && effect.attachment->Gives(node, id) ? &effect : giver;
+        return Result<void>::Success();
+    });
+    return giver;
+}
+
+void DescribeAttributes(const AbilitySystemState& state, StringBuilderBase& out) noexcept {
+    out.Append("attributes\n");
+    (void)state.Attributes().ForEachValue([&](const AttributeNode& node) noexcept {
+        const AttributeValue& value = node.value;
+        out.Append("  ");
+        detail::AppendAttributeName(node, out);
+        out.AppendFormat(" {:.6g}", value.currentValue);
+        if (value.baseValue != value.currentValue || !node.aggregate.IsEmpty()) {
+            out.AppendFormat(" (base {:.6g})", value.baseValue);
+        }
+
+        out.Append("\n");
+        node.aggregate.ForEach(
+            [&](uint64 id, const AttributeAggregate::Contribution& change) noexcept {
+                out.AppendFormat("    {} {:.6g}", AttributeOpName(change.op), change.magnitude);
+                if (change.channel != 0) {
+                    out.AppendFormat(" in channel {}", change.channel);
+                }
+
+                if (const ActiveEffect* const giver = FindGiver(state.Effects(), node, id)) {
+                    out.AppendFormat(" from {} (effect {})", giver->Spec().Effect().name,
+                                     giver->serial);
+                }
+
+                out.Append(change.active ? "\n" : " (off)\n");
+            });
+        return Result<void>::Success();
+    });
+}
+
+// 효과가 억제된 까닭을 적는다.
+void DescribeInhibition(const ActiveEffect& effect, StringBuilderBase& out) noexcept {
+    using Inhibition = ActiveEffect::Inhibition;
+    if (effect.IsInhibitedBy(Inhibition::Conditions)) {
+        out.Append(", inhibited by its tag conditions");
+    }
+
+    if (effect.IsInhibitedBy(Inhibition::Rule)) {
+        out.Append(", inhibited by a rule");
+    }
+
+    if (effect.IsInhibitedBy(Inhibition::Attaching)) {
+        out.Append(", still being applied");
+    }
+}
+
+void DescribeEffects(World& world, const AbilitySystemState& state,
+                     StringBuilderBase& out) noexcept {
+    const double now = state.Effects().Now();
+    const ObjectHandle owner = state.Component().OwnerActor();
+    out.Append("effects\n");
+    (void)state.Effects().ForEach([&](const ActiveEffect& effect) noexcept {
+        const detail::EffectSpecState& spec = effect.Spec();
+        out.AppendFormat("  {} {}: level {:.6g}", effect.serial, spec.Effect().name, spec.level);
+        if (spec.stackCount != 1) {
+            out.AppendFormat(", stacks {}", spec.stackCount);
+        }
+
+        if (effect.HasDuration()) {
+            out.AppendFormat(", {:.1f} of {:.1f} s left", math::Max(effect.EndTime() - now, 0.0),
+                             effect.duration);
+        } else {
+            out.Append(", endless");
+        }
+
+        if (effect.HasPeriod()) {
+            out.AppendFormat(", next period in {:.1f} s",
+                             math::Max(effect.NextPeriodTime() - now, 0.0));
+        }
+
+        DescribeInhibition(effect, out);
+        const tags::TagIdSet& granted = spec.Effect().grantedTags;
+        const Span<const tags::TagId> added = spec.grantedTags.Tags();
+        if (!granted.IsEmpty() || added.Size() != 0) {
+            out.Append(", grants ");
+            detail::AppendTagNames(granted.Dictionary(), granted.Tags(), out);
+            out.Append(granted.IsEmpty() || added.Size() == 0 ? "" : ", ");
+            detail::AppendTagNames(granted.Dictionary(), added, out);
+        }
+
+        if (!(spec.context.instigator == owner)) {
+            out.Append(", from ");
+            detail::AppendObjectName(world, spec.context.instigator, out);
+        }
+
+        out.Append("\n");
+        return Result<void>::Success();
+    });
+}
+
+// grant가 지금 도는 수다.
+usize CountRunning(const AbilityGrant& grant) noexcept {
+    usize running = grant.primary && grant.primary->IsActive() ? 1u : 0u;
+    for (const SharedPtr<AbilityInstance>& instance : grant.executions) {
+        running += instance->IsActive() ? 1u : 0u;
+    }
+
+    return running;
+}
+
+void DescribeAbility(const AbilityList& abilities, const AbilityGrant& grant,
+                     const tags::TagDictionary& dictionary, StringBuilderBase& out) noexcept {
+    out.AppendFormat("  {} ", grant.serial);
+    detail::AppendAbilityName(grant, out);
+    out.AppendFormat(": level {:.6g}", grant.level);
+    if (!grant.prepared) {
+        out.Append(", loading");
+    }
+
+    if (const usize running = CountRunning(grant); running == 1) {
+        out.Append(", running");
+    } else if (running > 1) {
+        out.AppendFormat(", running {} times", running);
+    }
+
+    if (const auto cooldown = abilities.CooldownRemaining(grant); cooldown.HasValue()) {
+        if (cooldown.Value().endless) {
+            out.Append(", cooldown with no end time");
+        } else {
+            out.AppendFormat(", cooldown {:.1f} of {:.1f} s", cooldown.Value().remaining,
+                             cooldown.Value().duration);
+        }
+    }
+
+    if (grant.inputTag.IsValid()) {
+        out.AppendFormat(", input {}{}", dictionary.Name(grant.inputTag),
+                         grant.inputPressed ? " (pressed)" : "");
+    }
+
+    if (grant.effectSerial != 0) {
+        out.AppendFormat(", from effect {}", grant.effectSerial);
+    }
+
+    out.Append(grant.IsLeaving() ? ", being removed\n" : "\n");
+}
+
+// 태그마다 준 쪽과 수를 적는다.
+void DescribeTags(const TagCountMap& counts, StringBuilderBase& out) noexcept {
+    for (const tags::TagId tag : counts.Owned().Tags()) {
+        out.AppendFormat("  {}:", counts.Dictionary().Name(tag));
+        StringView separator = " ";
+        const auto describe = [&](TagGrant grant, StringView giver) noexcept {
+            if (const uint32 count = counts.GrantedCount(tag, grant); count != 0) {
+                out.Append(separator).AppendFormat("{} {}", giver, count);
+                separator = ", ";
+            }
+        };
+        describe(TagGrant::Loose, "code");
+        describe(TagGrant::Effect, "effects");
+        describe(TagGrant::Ability, "abilities");
+        out.Append("\n");
+    }
+}
+
+void Describe(World& world, const AbilitySystemState& state, StringBuilderBase& out) noexcept {
+    const AbilitySystemComponent& component = state.Component();
+    out.Append("owner ");
+    detail::AppendObjectName(world, component.OwnerActor(), out);
+    out.Append(", avatar ");
+    detail::AppendObjectName(world, component.AvatarActor(), out);
+    const AbilityList& abilities = state.Abilities();
+    out.Append(abilities.IsInhibited() ? ", activation inhibited\n" : "\n");
+    DescribeAttributes(state, out);
+    DescribeEffects(world, state, out);
+    out.Append("abilities\n");
+    // 태그 사전이 없으면 능력도 효과의 태그도 없다.
+    const TagCountMap* const owned = state.Tags();
+    if (owned == nullptr) {
+        return;
+    }
+
+    for (const SharedPtr<AbilityGrant>& grant : abilities.Grants()) {
+        if (!grant->gone) {
+            DescribeAbility(abilities, *grant, owned->Dictionary(), out);
+        }
+    }
+
+    out.Append("tags\n");
+    DescribeTags(*owned, out);
+    if (const TagCountMap* const blocked = abilities.BlockedTags();
+        blocked != nullptr && !blocked->Owned().IsEmpty()) {
+        out.Append("blocked ability tags\n");
+        DescribeTags(*blocked, out);
+    }
+
+    if (const InputTagCounts& inputs = abilities.BlockedInputs(); !inputs.IsEmpty()) {
+        out.Append("blocked inputs\n");
+        inputs.ForEach([&](tags::TagId tag, uint32 count) noexcept {
+            out.AppendFormat("  {}: {}\n", owned->Dictionary().Name(tag), count);
+        });
+    }
+}
+
+} // namespace
+
+Result<void> DescribeAbilities(World& world, ObjectHandle component,
+                               StringBuilderBase& out) noexcept {
+    const SharedPtr<AbilitySystemState> state =
+        detail::AbilitySystemAccess::StateOf(world, component);
+    if (!state || state->IsClosed()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 가운데서 실패하면 out이 그대로이게 따로 쓴다.
+    StringBuilder<> text(out.GetAllocator());
+    Describe(world, *state, text);
+    auto written = text.Status();
+    return written ? out.TryAppend(text.View()) : Move(written);
+}
+
+} // namespace rocks

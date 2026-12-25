@@ -45,6 +45,17 @@ public:
     // 할당 실패, 태그의 수가 넘치면 Overflow. 실패하면 준 것이 없다.
     Result<void> Give(const EffectAttachment* before) noexcept;
 
+    // node에 붙은 id번 변경을 이것이 줬는지다.
+    bool Gives(const AttributeNode& node, uint64 id) const noexcept {
+        for (const Given& given : given_) {
+            if (given.node == &node && given.id == id) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // 준 것을 모두 뺀다. 할당하지 않는다.
     void Take() noexcept;
 

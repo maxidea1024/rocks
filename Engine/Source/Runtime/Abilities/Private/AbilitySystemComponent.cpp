@@ -900,6 +900,17 @@ Result<AbilityFailure> AbilitySystemComponent::CanActivate(const AbilityHandle& 
                                            : Checked::Failure(ErrorCode::NotFound);
 }
 
+Result<AbilityFailure> AbilitySystemComponent::ExplainActivation(const AbilityHandle& ability,
+                                                                 StringBuilderBase& out) noexcept {
+    using Explained = Result<AbilityFailure>;
+    if (!state_) {
+        return Explained::Failure(ErrorCode::NotReady);
+    }
+
+    return ability.Component() == Handle() ? state_->Abilities().Explain(ability.serial, out)
+                                           : Explained::Failure(ErrorCode::NotFound);
+}
+
 Optional<AbilityCooldownTime>
 AbilitySystemComponent::CooldownRemaining(const AbilityHandle& ability) const noexcept {
     const detail::AbilityGrant* const grant = FindGrant(ability);
