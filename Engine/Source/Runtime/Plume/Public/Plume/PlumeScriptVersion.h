@@ -9,7 +9,9 @@
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Object/SoftObjectRef.h>
+#include <Object/StructRefArray.h>
 #include <Plume/PlumeAssetVersion.h>
+#include <Plume/PlumeGraphPortDefault.h>
 #include <Plume/PlumeInputRename.h>
 #include <Plume/PlumeLibraryVisibility.h>
 #include <Plume/PlumeModuleDependency.h>
@@ -49,7 +51,7 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
         : deprecationRecommendation(allocator), moduleDependencies(allocator),
           providedDependencies(allocator), inputRenames(allocator), inlineFormat(allocator),
-          variables(allocator), graph(allocator), graphLayout(allocator)
+          variables(allocator), graph(allocator), graphLayout(allocator), portDefaults(allocator)
 #endif
     {
         (void)allocator;
@@ -87,6 +89,8 @@ public:
     // 스크립트 그래프(PlumeSchema 도메인)와 배치다.
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocument graph;
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocumentLayout graphLayout;
+    // 포트 타입 Plume.Input 노드의 기본 포트 객체 표다(이 객체의 하위 객체 — 09.7.4절, PUD246).
+    ROCKS_PROPERTY(EditorOnly) StructRefArray<PlumeGraphPortDefault> portDefaults;
 #endif
 };
 

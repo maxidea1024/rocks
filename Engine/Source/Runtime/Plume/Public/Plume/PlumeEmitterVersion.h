@@ -13,10 +13,12 @@
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
+#include <Object/StructRefArray.h>
 #include <Plume/ParticleAllocationMode.h>
 #include <Plume/PlumeAssetVersion.h>
 #include <Plume/PlumeBoundsMode.h>
 #include <Plume/PlumeEventHandler.h>
+#include <Plume/PlumeGraphPortDefault.h>
 #include <Plume/PlumeInterpolatedSpawnMode.h>
 #include <Plume/PlumeRendererProperties.h>
 #include <Plume/PlumeScript.h>
@@ -46,7 +48,7 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
           ,
           attributesToPreserve(allocator), parent(allocator), graph(allocator),
-          graphLayout(allocator), inlineScripts(allocator)
+          graphLayout(allocator), portDefaults(allocator), inlineScripts(allocator)
 #endif
     {
     }
@@ -91,6 +93,8 @@ public:
     ROCKS_PROPERTY(EditorOnly) ObjectRef<PlumeEmitter> parentAtLastMerge;
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocument graph;
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocumentLayout graphLayout;
+    // 포트 타입 Plume.Input 노드의 기본 포트 객체 표다(이 객체의 하위 객체 — 09.7.4절, PUD246).
+    ROCKS_PROPERTY(EditorOnly) StructRefArray<PlumeGraphPortDefault> portDefaults;
     ROCKS_PROPERTY(EditorOnly) ObjectRefArray<PlumeScript> inlineScripts;
     // 시스템에 넣을 때 요약 보기로 보일지다(UE AddEmitterDefaultViewState).
     ROCKS_PROPERTY(EditorOnly) bool summaryView = false;

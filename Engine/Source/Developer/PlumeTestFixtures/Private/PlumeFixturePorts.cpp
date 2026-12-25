@@ -1,0 +1,214 @@
+#include <Core/Memory/SystemAllocator.h>
+#include <Object/TypeRegistry.h>
+#include <Platform/Fatal.h>
+#include <Plume/PlumeModule.h>
+#include <Plume/PlumePortRegistry.h>
+#include <Plume/PlumePortRoles.h>
+#include <PlumeTestFixtures/PlumeFixtureClashPort.h>
+#include <PlumeTestFixtures/PlumeFixtureLatePort.h>
+#include <PlumeTestFixtures/PlumeFixtureOtherPort.generated.h>
+#include <PlumeTestFixtures/PlumeFixturePort.generated.h>
+#include <PlumeTestFixtures/PlumeFixturePorts.h>
+#include <PlumeTestFixtures/PlumeTestFixtures.module.generated.h>
+
+// 시험 포트 서술이다(Docs/Design/Plume/09-DataPorts/09.7-Pu8aPortFoundation.ko.md 9.7.6절).
+namespace rocks {
+
+namespace plume_fixture_ports {
+
+namespace {
+
+constexpr float ScaleDefault[] = {2.0f};
+constexpr int32 EmitDefault[] = {1};
+
+constexpr PlumePortArgument ScaleInputs[] = {
+    {"value", "float", {"Plume.Fixture.Scale.Value", "Value to scale"}, ScaleDefault, {}},
+};
+
+constexpr PlumePortArgument ScaleOutputs[] = {
+    {"result", "float", {"Plume.Fixture.Scale.Result", "Scaled value"}, {}, {}},
+};
+
+constexpr PlumePortArgument EmitInputs[] = {
+    {"count", "int", {"Plume.Fixture.Emit.Count", "Number of entries to write"}, {}, EmitDefault},
+};
+
+constexpr PlumePortArgument TaggedOutputs[] = {
+    {"result", "vec3", {"Plume.Fixture.Tagged.Result", "Tagged value"}, {}, {}},
+};
+
+constexpr PlumePortSpecifier TaggedSpecifiers[] = {
+    {"Mode", "Linear"},
+};
+
+constexpr PlumePortArgument EchoInputs[] = {
+    {"value", "float", {"Plume.Fixture.Echo.In", "Value"}, {}, {}},
+};
+
+constexpr PlumePortArgument EchoOutputs[] = {
+    {"value", "float", {"Plume.Fixture.Echo.Out", "Same value"}, {}, {}},
+};
+
+constexpr uint32 ScaleVersion = 1;
+constexpr uint32 EchoVersion = 1;
+constexpr uint32 OtherValueVersion = 1;
+
+const PlumePortFunction FixtureFunctions[] = {
+    {.name = "Scale",
+     .inputs = ScaleInputs,
+     .outputs = ScaleOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.Scale", "Scales the value by the port scale"},
+     .experimentalMessage = {},
+     .version = ScaleVersion,
+     .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member},
+    {.name = "Emit",
+     .inputs = EmitInputs,
+     .outputs = {},
+     .specifiers = {},
+     .description = {"Plume.Fixture.Emit", "Writes count entries"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
+     .roles = PlumePortRoleBit(PlumeScriptRole::ParticleSpawn) |
+              PlumePortRoleBit(PlumeScriptRole::ParticleUpdate),
+     .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::RequiresExecPin |
+              PlumePortFunctionFlags::RequiresSerial},
+    {.name = "Tagged",
+     .inputs = {},
+     .outputs = TaggedOutputs,
+     .specifiers = TaggedSpecifiers,
+     .description = {"Plume.Fixture.Tagged", "Returns a value chosen by the Mode specifier"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member},
+    {.name = "Echo",
+     .inputs = EchoInputs,
+     .outputs = EchoOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.Echo", "Returns the input"},
+     .experimentalMessage = {},
+     .version = EchoVersion,
+     .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member},
+};
+
+constexpr PlumePortArgument OtherOutputs[] = {
+    {"result", "float", {"Plume.FixtureOther.Value.Result", "Value"}, {}, {}},
+};
+
+const PlumePortFunction OtherFunctions[] = {
+    {.name = "Value",
+     .inputs = {},
+     .outputs = OtherOutputs,
+     .specifiers = {},
+     .description = {"Plume.FixtureOther.Value", "Returns a value"},
+     .experimentalMessage = {},
+     .version = OtherValueVersion,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member},
+};
+
+constexpr PlumePortPinRename ScaleRenames[] = {
+    {"in", "value"},
+};
+
+// Scale 판 0 → 1: 입력 in을 value로 바꾼다. 다른 함수·판은 올리지 못한다(Echo 판 0 → 1은 갱신
+// 없음 — NoUpgrade 시험).
+Result<bool> FixtureUpgrade(StringView function, uint32 from, PlumePortCallUpgrade& edit) noexcept {
+    if (function != "Scale" || from != 0) {
+        return Result<bool>::Success(false);
+    }
+
+    for (const PlumePortPinRename& rename : ScaleRenames) {
+        if (auto pushed = edit.renames.TryPushBack(rename); !pushed) {
+            return Result<bool>::Failure(pushed.Error());
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+} // namespace
+
+} // namespace plume_fixture_ports
+
+bool PlumeFixturePort::Equals(const PlumeDataPort& other) const noexcept {
+    return static_cast<const PlumeFixturePort&>(other).scale == scale;
+}
+
+bool PlumeFixtureOtherPort::Equals(const PlumeDataPort& other) const noexcept {
+    (void)other;
+    return true;
+}
+
+bool PlumeFixtureClashPort::Equals(const PlumeDataPort& other) const noexcept {
+    (void)other;
+    return true;
+}
+
+bool PlumeFixtureLatePort::Equals(const PlumeDataPort& other) const noexcept {
+    (void)other;
+    return true;
+}
+
+const PlumePortClassDesc& PlumeFixturePortDesc() noexcept {
+    static const PlumePortClassDesc desc{
+        TypeIdOf<PlumeFixturePort>(), "Fixture", plume_fixture_ports::FixtureFunctions,
+        PlumePortTargets::Cpu | PlumePortTargets::Gpu, plume_fixture_ports::FixtureUpgrade};
+    return desc;
+}
+
+const PlumePortClassDesc& PlumeFixtureOtherPortDesc() noexcept {
+    static const PlumePortClassDesc desc{TypeIdOf<PlumeFixtureOtherPort>(), "Other",
+                                         plume_fixture_ports::OtherFunctions, PlumePortTargets::Cpu,
+                                         nullptr};
+    return desc;
+}
+
+Result<void> RegisterPlumeTestFixturesTypes(ModuleRegistration& registration) noexcept {
+    return generated::PlumeTestFixtures::RegisterModuleTypes(registration);
+}
+
+namespace plume_fixture_ports {
+
+namespace {
+
+PlumeFixturePortTypes RegisterFixturePorts() noexcept {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    if (!RegisterPlumeTypes(modules) || !RegisterPlumeTestFixturesTypes(modules)) {
+        platform::Fatal("Plume fixture port types were not registered");
+    }
+
+    auto port = PlumePortRegistry::Register(types, PlumeFixturePortDesc());
+    auto other = PlumePortRegistry::Register(types, PlumeFixtureOtherPortDesc());
+    if (!port || !other) {
+        platform::Fatal("Plume fixture ports were not registered");
+    }
+
+    if (!modules.Unregister()) {
+        platform::Fatal("Plume fixture port types were not unregistered");
+    }
+
+    return PlumeFixturePortTypes{port.Value(), other.Value()};
+}
+
+} // namespace
+
+} // namespace plume_fixture_ports
+
+PlumeFixturePortTypes PlumeEnsureFixturePorts() noexcept {
+    // 프로세스에 한 번 등록한다(정적 초기화는 스레드 안전).
+    static const PlumeFixturePortTypes types = plume_fixture_ports::RegisterFixturePorts();
+    return types;
+}
+
+} // namespace rocks

@@ -1,0 +1,43 @@
+#pragma once
+
+#include <Core/Result.h>
+#include <Object/ModuleRegistration.h>
+#include <Plume/PlumePortClassDesc.h>
+#include <Plume/PlumeTypeId.h>
+
+// 시험 포트 서술과 등록 도우미다(Docs/Design/Plume/09-DataPorts/09.7-Pu8aPortFoundation.ko.md
+// 9.7.6절). 서술 테이블은 이 모듈 소스에 있다(공유 라이브러리마다 다른 주소가 되지 않게 — 같은 서술
+// 재등록 판정은 functions 주소로 한다).
+namespace rocks {
+
+class TypeRegistry;
+
+// PlumeFixturePort 서술이다: 멤버 핀 "Fixture", 대상 CPU·GPU, 판 올림 갱신 함수
+// PlumeFixturePortUpgrade. 함수:
+// - Scale(판 1): value float(기본값 2) → result float. 판 0의 입력 이름 in을 판 1에서 value로
+// 바꿨다.
+// - Emit: count int(기본값 1). RequiresExecPin·RequiresSerial, roles = 입자 생성·갱신.
+// - Tagged: → result vec3. specifier Mode(기본값 Linear).
+// - Echo(판 1): value float → value float(같은 이름 입출력 — "value#Out" key). 판 0에서 올리는
+//   갱신이 없다(NoUpgrade 시험).
+ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixturePortDesc() noexcept;
+
+// PlumeFixtureOtherPort 서술이다: 멤버 핀 "Other", 대상 CPU, 함수 Value(판 1, → result float),
+// 갱신 함수 없음.
+ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixtureOtherPortDesc() noexcept;
+
+// 이 모듈의 리플렉션 타입(시험 포트 둘)을 등록한다. Plume 타입이 먼저 등록돼 있어야 한다.
+ROCKS_PLUMETESTFIXTURES_API Result<void>
+RegisterPlumeTestFixturesTypes(ModuleRegistration& registration) noexcept;
+
+// 시험 포트 둘을 포트 등록표에 넣고(프로세스에 한 번 — 다시 불러도 같은 타입) 두 타입을 돌려준다.
+// 자기 임시 타입 등록표(Plume·이 모듈 타입)로 class를 검사하므로 PlumeSchemaCatalog 등록 전에
+// 부른다(catalog가 등록 때 핀 타입 표를 만든다). 실패하면 platform::Fatal이다.
+struct PlumeFixturePortTypes {
+    PlumeTypeId port;
+    PlumeTypeId other;
+};
+
+ROCKS_PLUMETESTFIXTURES_API PlumeFixturePortTypes PlumeEnsureFixturePorts() noexcept;
+
+} // namespace rocks

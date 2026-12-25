@@ -339,14 +339,9 @@ Result<void> BuildStruct(UserType& entry, Span<const PlumeStructMember> members,
     return Result<void>::Success();
 }
 
-// 같은 이름이 있으면 같은 정의인지 보고(Same), 없으면 만들어(Build) 게시한다.
-template <class Item, class Same, class Build>
-Result<PlumeTypeId> Register(StringView name, Span<const Item> items, Same same,
-                             Build build) noexcept {
-    if (name.IsEmpty() || items.IsEmpty() || !DistinctNames(items)) {
-        return Result<PlumeTypeId>::Failure(ErrorCode::InvalidArgument);
-    }
-
+// 같은 이름이 있으면 같은 정의인지 보고(Same(existing)), 없으면 만들어(Build(entry)) 게시한다.
+template <class Same, class Build>
+Result<PlumeTypeId> Publish(StringView name, Same same, Build build) noexcept {
     if (BuiltinNamed(name)) {
         return Result<PlumeTypeId>::Failure(ErrorCode::AlreadyExists);
     }
@@ -357,7 +352,7 @@ Result<PlumeTypeId> Register(StringView name, Span<const Item> items, Same same,
     for (uint32 index = 0; index < count; ++index) {
         const UserType& existing = *state.entries[index];
         if (EqualsIgnoringAsciiCase(existing.name.View(), name)) {
-            if (same(existing, items)) {
+            if (same(existing)) {
                 return Result<PlumeTypeId>::Success(PlumeTypeId{PlumeTypes::FirstUserId + index});
             }
 
@@ -379,7 +374,7 @@ Result<PlumeTypeId> Register(StringView name, Span<const Item> items, Same same,
         return Result<PlumeTypeId>::Failure(assigned.Error());
     }
 
-    if (auto built = build(entry, items); !built) {
+    if (auto built = build(entry); !built) {
         return Result<PlumeTypeId>::Failure(built.Error());
     }
 
@@ -387,6 +382,19 @@ Result<PlumeTypeId> Register(StringView name, Span<const Item> items, Same same,
     state.entries[count] = Move(created.Value());
     state.published.Store<platform::MemoryOrder::Release>(count + 1);
     return Result<PlumeTypeId>::Success(PlumeTypeId{PlumeTypes::FirstUserId + count});
+}
+
+// 항목(값·성분) 목록이 있는 타입을 검사한 뒤 게시한다.
+template <class Item, class Same, class Build>
+Result<PlumeTypeId> Register(StringView name, Span<const Item> items, Same same,
+                             Build build) noexcept {
+    if (name.IsEmpty() || items.IsEmpty() || !DistinctNames(items)) {
+        return Result<PlumeTypeId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Publish(
+        name, [&](const UserType& existing) noexcept { return same(existing, items); },
+        [&](UserType& entry) noexcept { return build(entry, items); });
 }
 
 } // namespace
@@ -406,6 +414,28 @@ Result<PlumeTypeId> PlumeTypeRegistry::RegisterStruct(StringView name,
         },
         [options](UserType& entry, Span<const PlumeStructMember> items) noexcept {
             return BuildStruct(entry, items, options);
+        });
+}
+
+Result<PlumeTypeId> PlumeTypeRegistry::RegisterDataPort(StringView name) noexcept {
+    if (name.IsEmpty()) {
+        return Result<PlumeTypeId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Publish(
+        name,
+        [](const UserType& existing) noexcept {
+            // 같은 이름은 늘 겹침이다(포트 등록표가 class마다 한 번만 부른다 — 다른 class가 같은
+            // 이름을 조용히 차지하지 않게).
+            (void)existing;
+            return false;
+        },
+        [](UserType& entry) noexcept {
+            entry.layout.typeClass = PlumeTypeClass::DataPort;
+            entry.layout.valueBytes = 0;
+            entry.layout.valueAlignment = 1;
+            FinishLayoutSpans(entry);
+            return Result<void>::Success();
         });
 }
 

@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixturePort::scale",
+      "id": "7516625f5c464677962742fc2281c627",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixtureClashPort",
+      "id": "4b01311c5d7847f2b1095d8a82f775d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixtureLatePort",
+      "id": "82399e21084044a39e92f2eead1b4203",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixtureOtherPort",
+      "id": "8626d7285ebf4e95aad0963a2122c1e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixturePort",
+      "id": "a3f7b04f39044ced8fe76e3732ab7fb4",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

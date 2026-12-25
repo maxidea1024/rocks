@@ -430,6 +430,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::portDefaults",
+      "id": "effefcf53bf048d8b787d8437a53d4a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeEmitterVersion::preAllocationCount",
       "id": "c95073189fe14f2bb20ad22bbb167a96",
       "aliases": [],
@@ -537,6 +544,20 @@
       "kind": "field",
       "name": "rocks::PlumeEventHandler::updateInitialValues",
       "id": "9328907a41f84a5eafbdd7e4455b6fac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeGraphPortDefault::node",
+      "id": "9645c3bf08c84a81857c9c26d2beb8f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeGraphPortDefault::port",
+      "id": "4270acf33b3b4ee783b16acbd300d9ac",
       "aliases": [],
       "retired": false
     },
@@ -1417,6 +1438,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumePortSpecifierValue::key",
+      "id": "37b7032065bf4f2baf02531a14ec8310",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumePortSpecifierValue::value",
+      "id": "938e3516550744129e71b2b16e6fa725",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeRecording::attributeCaptureMode",
       "id": "cf72ef298710453e8949783ea878cc57",
       "aliases": [],
@@ -2180,6 +2215,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeScriptVersion::portDefaults",
+      "id": "03fd3cfa1dc7461b8f63837ce902d3a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeScriptVersion::providedDependencies",
       "id": "113b09d7e1ce478aa7d6cc32dd59e79c",
       "aliases": [],
@@ -2691,6 +2733,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeSystem::portDefaults",
+      "id": "9635f9dad7204d1eac8a2e428d9723f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeSystem::randomSeed",
       "id": "818ef393deed42a490bd10f1c1cf824d",
       "aliases": [],
@@ -2894,6 +2943,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeDataPort",
+      "id": "5ea94e08522a42f683d0c7ddd6555a49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeDefaultMode",
       "id": "9657e7cbddd3428a9ad2eb3278da184c",
       "aliases": [],
@@ -2938,6 +2994,13 @@
       "kind": "type",
       "name": "rocks::PlumeGpuTranslucentLatency",
       "id": "eec115055b67472188be9096fa5e6180",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeGraphPortDefault",
+      "id": "1765dfb55e3c4938bb2da8b83d483bf5",
       "aliases": [],
       "retired": false
     },
@@ -3141,6 +3204,13 @@
       "kind": "type",
       "name": "rocks::PlumePixelCoverageMode",
       "id": "21c1aaea0c1840f59494a488cd49fc65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumePortSpecifierValue",
+      "id": "f416bc8aa8ff4c298b39421f33d898ea",
       "aliases": [],
       "retired": false
     },

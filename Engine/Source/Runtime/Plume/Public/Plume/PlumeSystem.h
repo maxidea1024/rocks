@@ -13,6 +13,7 @@
 #include <Object/StructRefArray.h>
 #include <Plume/PlumeCookOptions.h>
 #include <Plume/PlumeEmitterSlot.h>
+#include <Plume/PlumeGraphPortDefault.h>
 #include <Plume/PlumeLibraryVisibility.h>
 #include <Plume/PlumeLwcTileUpdateMode.h>
 #include <Plume/PlumeRenderOverrides.h>
@@ -45,7 +46,8 @@ public:
         : emitters(allocator), userParameters(allocator), userParameterObjects(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
-          graph(allocator), graphLayout(allocator), inlineScripts(allocator)
+          graph(allocator), graphLayout(allocator), portDefaults(allocator),
+          inlineScripts(allocator)
 #endif
     {
     }
@@ -86,6 +88,8 @@ public:
     // 하나를 두 단계가 함께 쓴다, PUD81).
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocument graph;
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocumentLayout graphLayout;
+    // 포트 타입 Plume.Input 노드의 기본 포트 객체 표다(이 객체의 하위 객체 — 09.7.4절, PUD246).
+    ROCKS_PROPERTY(EditorOnly) StructRefArray<PlumeGraphPortDefault> portDefaults;
     // 시스템 안 인라인 모듈이다(UE ScratchPadScripts).
     ROCKS_PROPERTY(EditorOnly) ObjectRefArray<PlumeScript> inlineScripts;
     ROCKS_PROPERTY(EditorOnly)
