@@ -6,6 +6,7 @@
 #include <Core/Math/Vector3.h>
 #include <Platform/PlatformMath.h>
 #include <Shared/GpuSceneLayout.h>
+#include <Shared/InstanceGroupLayout.h>
 #include <Shared/PolyteCullLayout.h>
 #include <Shared/PolyteLayout.h>
 
@@ -137,6 +138,8 @@ private:
     Result<void> RequestPages(uint32 range, PolyteCullAnswer answer) noexcept;
     Projected ProjectSphere(const Vec3d& center, double radius) const noexcept;
     BoxAnswer TestBox(const Box& box) const noexcept;
+    PolyteCullAnswer InRange(const shader::ShaderFloat4& limits,
+                             const Vec3d& boundsCenter) const noexcept;
     PolyteCullAnswer CoversPixel(const Vec3d& low, const Vec3d& high) const noexcept;
 
     const PolyteCullReferenceInputs& inputs_;
@@ -180,13 +183,26 @@ Result<void> Selector::Run(const PolyteCullCandidate& candidate) noexcept {
     }
 
     const shader::ShaderUint4& meshRow = inputs_.tables.meshes[mesh - 1];
-    const BoxAnswer root =
-        TestBox(Box{Load(row[GpuSceneBoundsCenterFloat4]), Load(row[GpuSceneBoundsExtentFloat4])});
-    if (meshRow.y == 0 || root.visible == PolyteCullAnswer::No) {
+    const Vec3d boundsCenter = Load(row[GpuSceneBoundsCenterFloat4]);
+    PolyteCullAnswer rootAnswer =
+        TestBox(Box{boundsCenter, Load(row[GpuSceneBoundsExtentFloat4])}).visible;
+    const uint32 group = static_cast<uint32>(row[GpuSceneBoundsExtentFloat4].w);
+    if (group != 0) {
+        const usize values = usize{group - 1} * InstanceGroupFloat4Count;
+        if (values + InstanceGroupFloat4Count > inputs_.instanceGroups.Size()) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        rootAnswer =
+            Both(rootAnswer, InRange(inputs_.instanceGroups[values + InstanceGroupDistanceFloat4],
+                                     boundsCenter));
+    }
+
+    if (meshRow.y == 0 || rootAnswer == PolyteCullAnswer::No) {
         return Result<void>::Success();
     }
 
-    auto pushed = stack_.TryPushBack(Visit{meshRow.x, 1, root.visible});
+    auto pushed = stack_.TryPushBack(Visit{meshRow.x, 1, rootAnswer});
     while (pushed && !stack_.IsEmpty()) {
         const Visit visit = stack_.Last();
         (void)stack_.TryPopBack();
@@ -299,6 +315,35 @@ Result<void> Selector::VisitCluster(uint32 place, PolyteCullAnswer answer) noexc
     choice.hardware = Either(box.crossesNear, large);
     return choice.chosen == PolyteCullAnswer::No ? Result<void>::Success()
                                                  : out_.TryPushBack(choice);
+}
+
+// PolyteInstanceCull.rsf PolyteInstanceInRange다.
+PolyteCullAnswer Selector::InRange(const shader::ShaderFloat4& limits,
+                                   const Vec3d& boundsCenter) const noexcept {
+    const double least = limits.z;
+    const double most = limits.w;
+    if (view_->cullCameraCount == 0 || (least <= 0.0 && most <= 0.0)) {
+        return PolyteCullAnswer::Yes;
+    }
+
+    const Vec3d center = Translate(object_.transform, view_->current, boundsCenter);
+    PolyteCullAnswer answer = PolyteCullAnswer::No;
+    for (uint32 index = 0; index < view_->cullCameraCount; ++index) {
+        const Vec3d camera = Load(view_->cullCameras[index]);
+        const Vec3d offset = center - camera;
+        const double distanceSquared = Dot(offset, offset);
+        // float 뺄셈의 오차는 두 값의 크기에 비례한다.
+        const double reach = center.Length() + camera.Length();
+        const double slack =
+            inputs_.relativeTolerance * (distanceSquared + 2.0 * offset.Length() * reach);
+        const PolyteCullAnswer farEnough =
+            least > 0.0 ? Opposite(Greater(least, distanceSquared, slack)) : PolyteCullAnswer::Yes;
+        const PolyteCullAnswer nearEnough =
+            most > 0.0 ? Opposite(Greater(distanceSquared, most, slack)) : PolyteCullAnswer::Yes;
+        answer = Either(answer, Both(farEnough, nearEnough));
+    }
+
+    return answer;
 }
 
 // PolyteCull.rsh PolyteProjectedScale이다.

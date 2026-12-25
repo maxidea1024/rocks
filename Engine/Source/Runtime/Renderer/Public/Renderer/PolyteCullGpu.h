@@ -24,8 +24,10 @@ struct SceneGpuFrame;
 
 // culling 한 번의 입력이다. 모두 이 그래프의 것이다.
 struct PolyteCullInputs {
-    // GPU Scene 항목(RGBA32Float)이다.
+    // GPU Scene 항목(RGBA32Float)과 인스턴스 묶음의 값(RGBA32Float — 묶음이 없는 장면도 0 하나를
+    // 준다)이다. 둘 다 있어야 한다.
     GraphBufferView scene;
+    GraphBufferView instanceGroups;
     const PolyteBinding* meshes = nullptr;
     // CPU 가시성이 고른 것 가운데 Polyte로 그리는 인스턴스다. view는 views의 번호다.
     Span<const PolyteCullCandidate> candidates;
@@ -77,8 +79,8 @@ public:
         return shaders_.counters.map != nullptr;
     }
 
-    // Main pass들을 넣는다. 오류: views가 비었거나 너무 많거나 후보의 view가 범위 밖이면
-    // InvalidArgument, 할당·그래프·파이프라인 오류(그때 결과는 비어 있다).
+    // Main pass들을 넣는다. 오류: views가 비었거나 너무 많거나, 후보의 view가 범위 밖이거나, 묶음
+    // 값이 없으면 InvalidArgument, 할당·그래프·파이프라인 오류(그때 결과는 비어 있다).
     Result<PolyteCullOutput> AddMain(const SceneGpuFrame& frame, const PolyteSettings& settings,
                                      const PolyteCullInputs& inputs) noexcept;
 
@@ -134,6 +136,7 @@ private:
         GraphBuffer postInstances;
         GraphBuffer arguments;
         GraphBufferView scene;
+        GraphBufferView instanceGroups;
         GraphBufferView candidates;
         GraphBufferView views;
         const PolyteBinding* meshes = nullptr;

@@ -22,6 +22,7 @@
 #include <Renderer/RendererPolyte.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <Shared/GpuSceneLayout.h>
+#include <Shared/InstanceGroupLayout.h>
 #include <Shared/PolyteCullLayout.h>
 #include <Shared/PolyteLayout.h>
 #endif
@@ -45,6 +46,14 @@ constexpr float OrthoOccluder = 0.75f;
 constexpr double CullRelativeTolerance = 2.0e-5;
 constexpr double CullPixelTolerance = 0.02;
 constexpr uint32 MaxGrowthFrames = 64;
+// 그리기 거리가 있는 묶음 둘이다: 끝 거리만 있는 것과, 최소 거리도 있는 것이다(cm).
+constexpr uint32 NearGroup = 1;
+constexpr uint32 FarGroup = 2;
+constexpr uint32 CullGroupCount = 2;
+constexpr float GroupSwitchDistance = 900.0f;
+constexpr float GroupEndDistance = 2000.0f;
+// 둘째 view의 거리를 재는 둘째 카메라가 앞으로 나가 있는 거리다(cm).
+constexpr float SecondCullCameraAhead = 1500.0f;
 
 // GPU가 고른 것이다. mainCount는 Post가 시작할 때까지의 수다.
 struct PolyteCullResult {
@@ -78,7 +87,7 @@ public:
     PolyteCullRun(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
                   render::ShaderSet& shaders) noexcept
         : test_(test), renderer_(test, device, allocator, shaders), culling_(allocator),
-          scene_(allocator), candidates_(allocator), allocator_(allocator) {
+          scene_(allocator), groups_(allocator), candidates_(allocator), allocator_(allocator) {
     }
 
     bool Open(render::ShaderSet& shaders, PolyteTestMesh& large, PolyteTestMesh& small) noexcept;
@@ -116,6 +125,8 @@ private:
     render::PolyteCullGpu culling_;
     render::PolyteCullView views_[2];
     Array<ShaderFloat4> scene_;
+    // 묶음 값이다(묶음마다 InstanceGroupFloat4Count개).
+    Array<ShaderFloat4> groups_;
     Array<render::PolyteCullCandidate> candidates_;
     Allocator& allocator_;
 };
@@ -124,6 +135,12 @@ bool PolyteCullRun::Open(render::ShaderSet& shaders, PolyteTestMesh& large,
                          PolyteTestMesh& small) noexcept {
     views_[0] = MakePolyteTestView(false);
     views_[1] = MakePolyteTestView(true);
+    // 첫 view는 자기 카메라, 둘째 view는 그림자처럼 다른 카메라 둘에서 거리를 잰다.
+    views_[0].cullCameraCount = 1;
+    views_[1].cullCameraCount = 2;
+    views_[1].cullCameras[1] =
+        ShaderFloat4{static_cast<float>(PolyteTestForward.x) * SecondCullCameraAhead,
+                     static_cast<float>(PolyteTestForward.y) * SecondCullCameraAhead, 0.0f, 0.0f};
     return test_.Check(culling_.Open(shaders).IsOk(), "the culling shaders open") &&
            renderer_.Track(0, large) && renderer_.Track(1, small) &&
            test_.Check(AddInstances(), "the instances are written");
@@ -140,6 +157,8 @@ bool PolyteCullRun::AddInstances() noexcept {
         uint32 mesh = 0;
         float worldPad = 0.0f;
         uint32 flags = 0;
+        // 묶음 번호 + 1이고 0이면 낱개다.
+        uint32 group = 0;
     };
 
     const Instance instances[] = {
@@ -155,7 +174,28 @@ bool PolyteCullRun::AddInstances() noexcept {
         // 카메라의 뒤다.
         {turn, PolytePlace(-600.0, 0.0), large},
         // Polyte가 없다.
-        {turn, PolytePlace(600.0, 0.0), 0}};
+        {turn, PolytePlace(600.0, 0.0), 0},
+        // 두 view 모두의 거리 안이다.
+        {turn, PolytePlace(700.0, 200.0), small, 0.0f, 0, NearGroup},
+        // 둘째 view의 둘째 카메라에서만 거리 안이다.
+        {turn, PolytePlace(1400.0, -300.0), small, 0.0f, 0, NearGroup},
+        // 최소 거리보다 가깝다.
+        {turn, PolytePlace(800.0, -250.0), small, 0.0f, 0, FarGroup},
+        {turn, PolytePlace(1300.0, 500.0), small, 0.0f, 0, FarGroup},
+        // 늘 보이는 물체도 거리로는 뺀다.
+        {turn, PolytePlace(2500.0, 400.0), small, 0.0f, layout::PolyteAlwaysVisible, NearGroup}};
+    if (!groups_.TryResize(usize{CullGroupCount} * render::InstanceGroupFloat4Count)) {
+        return false;
+    }
+
+    const auto limitsOf = [&](uint32 group) noexcept -> ShaderFloat4& {
+        return groups_[usize{group - 1} * render::InstanceGroupFloat4Count +
+                       render::InstanceGroupDistanceFloat4];
+    };
+    constexpr float SwitchSquared = GroupSwitchDistance * GroupSwitchDistance;
+    limitsOf(NearGroup) = ShaderFloat4{0.0f, 0.0f, 0.0f, SwitchSquared};
+    limitsOf(FarGroup) =
+        ShaderFloat4{0.0f, 0.0f, SwitchSquared, GroupEndDistance * GroupEndDistance};
     uint32 row = 0;
     for (const Instance& instance : instances) {
         if (!AppendPolyteInstance(scene_, instance.linear, instance.position, instance.mesh,
@@ -163,6 +203,9 @@ bool PolyteCullRun::AddInstances() noexcept {
             return false;
         }
 
+        scene_[usize{row} * render::GpuSceneInstanceFloat4Count +
+               render::GpuSceneBoundsExtentFloat4]
+            .w = static_cast<float>(instance.group);
         for (uint32 view = 0; view < 2; ++view) {
             if (!candidates_.TryPushBack(render::PolyteCullCandidate{row | instance.flags, view})) {
                 return false;
@@ -179,8 +222,9 @@ bool PolyteCullRun::AddPasses(const render::SceneGpuFrame& frame, const PolyteCu
                               render::RenderHandle& state, render::RenderHandle& visible,
                               render::PolyteCullCapacity& capacity) noexcept {
     auto scene = render::UploadFloat4Buffer(frame.graph, scene_.View(), "PolyteTestScene");
+    auto groups = render::UploadFloat4Buffer(frame.graph, groups_.View(), "PolyteTestGroups");
     Array<render::PolyteCullCandidate> candidates(allocator_);
-    bool ok = scene.IsOk();
+    bool ok = scene.IsOk() && groups.IsOk();
     for (const render::PolyteCullCandidate& candidate : candidates_) {
         if (candidate.view >= drawn.firstView &&
             candidate.view < drawn.firstView + drawn.viewCount) {
@@ -212,6 +256,7 @@ bool PolyteCullRun::AddPasses(const render::SceneGpuFrame& frame, const PolyteCu
     }
 
     inputs.scene = scene.Value();
+    inputs.instanceGroups = groups.Value();
     inputs.meshes = renderer_.Binding();
     inputs.candidates = candidates.View();
     inputs.views = Span<const render::PolyteCullView>(views, drawn.viewCount);
@@ -300,6 +345,7 @@ render::PolyteCullReferenceInputs PolyteCullRun::ReferenceInputs() const noexcep
     inputs.tables.meshes = streaming.MeshRows();
     inputs.tables.leaves = streaming.Leaves();
     inputs.scene = scene_.View();
+    inputs.instanceGroups = groups_.View();
     inputs.candidates = candidates_.View();
     inputs.views = views_;
     inputs.settings = renderer_.Polyte().Settings();

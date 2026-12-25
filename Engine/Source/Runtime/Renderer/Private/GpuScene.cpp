@@ -100,9 +100,14 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
 
 } // namespace
 
+bool IsPolyteKind(RenderInstanceKind kind) noexcept {
+    return kind == RenderInstanceKind::StaticMesh ||
+           kind == RenderInstanceKind::InstancedStaticMesh;
+}
+
 uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
                    const RenderMeshTable& meshes) noexcept {
-    if (scene.Kind(sceneRow) != RenderInstanceKind::StaticMesh ||
+    if (!IsPolyteKind(scene.Kind(sceneRow)) ||
         (scene.Flags(sceneRow) & RenderInstanceNoPolyte) != 0 ||
         scene.PolyteMaterialsOf(sceneRow) == PolyteMaterials::Unsupported) {
         return NoPolyteMesh;
@@ -111,6 +116,31 @@ uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
     const RenderMesh* mesh = meshes.Find(scene.Mesh(sceneRow));
     return mesh != nullptr ? mesh->polyteRow : NoPolyteMesh;
 }
+
+namespace {
+
+// 부호를 뺀 표시 비트다.
+uint32 PrimitiveGpuSceneFlags(const RenderScene& scene, uint32 sceneRow) noexcept {
+    const bool cutsByMask = scene.PolyteMaterialsOf(sceneRow) == PolyteMaterials::Masked &&
+                            (scene.Flags(sceneRow) & RenderInstancePolyteForceMasked) == 0;
+    return InstanceGpuSceneFlags(scene, sceneRow) |
+           (cutsByMask ? GpuSceneInstanceFlagPolyteMasked : 0u);
+}
+
+// WPO의 최대 변위와 끄는 거리의 제곱, Polyte 메시 행 + 1, 섹션의 첫 자리다.
+shader::ShaderFloat4 WorldOffsetFloat4(const RenderScene& scene, uint32 sceneRow,
+                                       const RenderMeshTable& meshes,
+                                       const PolyteSectionTable* sections) noexcept {
+    const uint32 polyteRow = PolyteRowOf(scene, sceneRow, meshes);
+    const uint32 sectionStart =
+        polyteRow != NoPolyteMesh && sections != nullptr ? sections->StartOf(sceneRow) : 0u;
+    return {scene.WorldOffsetExtent(sceneRow),
+            static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)),
+            // 없으면(NoPolyteMesh) 더해서 0이 된다.
+            static_cast<float>(polyteRow + 1u), static_cast<float>(sectionStart)};
+}
+
+} // namespace
 
 void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMeshTable& meshes,
                        shader::ShaderFloat4* out, const PolyteSectionTable* sections) noexcept {
@@ -128,11 +158,7 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
     // 표시 비트는 정수값 float다(21.7절 — denormal 손실 방지).
     const uint32 flags =
         (scene.NegativeDeterminant(sceneRow) ? GpuSceneInstanceFlagNegativeDeterminant : 0u) |
-        InstanceGpuSceneFlags(scene, sceneRow) |
-        (scene.PolyteMaterialsOf(sceneRow) == PolyteMaterials::Masked &&
-                 (scene.Flags(sceneRow) & RenderInstancePolyteForceMasked) == 0
-             ? GpuSceneInstanceFlagPolyteMasked
-             : 0u);
+        PrimitiveGpuSceneFlags(scene, sceneRow);
     out[GpuSceneCurrentPositionFloat4] =
         GpuScenePositionFloat4(currentHigh, static_cast<float>(flags));
     WriteGpuSceneMatrixColumns(current, currentHigh, out + GpuSceneCurrentMatrixFloat4);
@@ -147,14 +173,7 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
                                        static_cast<float>(bounds.extent.y),
                                        static_cast<float>(bounds.extent.z), 0.0f};
     out[GpuSceneActorFloat4] = ActorFloat4(scene, sceneRow, currentHigh);
-    const uint32 polyteRow = PolyteRowOf(scene, sceneRow, meshes);
-    const uint32 sectionStart =
-        polyteRow != NoPolyteMesh && sections != nullptr ? sections->StartOf(sceneRow) : 0u;
-    out[GpuSceneWorldOffsetFloat4] = {
-        scene.WorldOffsetExtent(sceneRow),
-        static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)),
-        // 없으면(NoPolyteMesh) 더해서 0이 된다.
-        static_cast<float>(polyteRow + 1u), static_cast<float>(sectionStart)};
+    out[GpuSceneWorldOffsetFloat4] = WorldOffsetFloat4(scene, sceneRow, meshes, sections);
 }
 
 namespace {
@@ -182,7 +201,8 @@ struct GroupEntryContext {
 };
 
 GroupEntryContext MakeGroupContext(const RenderScene& scene, uint32 sceneRow,
-                                   const GpuInstanceGroupRows& rows) noexcept {
+                                   const GpuInstanceGroupRows& rows, const RenderMeshTable& meshes,
+                                   const PolyteSectionTable* sections) noexcept {
     GroupEntryContext context;
     context.group = scene.InstanceGroup(sceneRow);
     context.firstRow = rows.rows.first;
@@ -192,8 +212,7 @@ GroupEntryContext MakeGroupContext(const RenderScene& scene, uint32 sceneRow,
     context.previousHigh = GpuScenePositionHigh(context.previous.GetTranslation());
     context.isStill = context.current == context.previous;
     context.isNegative = scene.NegativeDeterminant(sceneRow);
-    // Polyte로 그리는 길은 아직 묶음을 받지 않는다(55.8절 RSI3). WorldOffset.z와 .w는 0이다.
-    context.flags = InstanceGpuSceneFlags(scene, sceneRow);
+    context.flags = PrimitiveGpuSceneFlags(scene, sceneRow);
     const RenderLocalBounds& bounds = scene.LocalBounds(sceneRow);
     context.boundsCenter = GpuScenePositionFloat4(bounds.center, 0.0f);
     // 묶음 번호 + 1이다(0은 묶음이 아니다).
@@ -201,9 +220,7 @@ GroupEntryContext MakeGroupContext(const RenderScene& scene, uint32 sceneRow,
         GpuScenePositionFloat4(bounds.extent, static_cast<float>(rows.number + 1u));
     context.sphereRadius = static_cast<float>(bounds.sphereRadius);
     context.actor = ActorFloat4(scene, sceneRow, context.currentHigh);
-    context.worldOffset = {scene.WorldOffsetExtent(sceneRow),
-                           static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)),
-                           0.0f, 0.0f};
+    context.worldOffset = WorldOffsetFloat4(scene, sceneRow, meshes, sections);
     return context;
 }
 
@@ -883,7 +900,7 @@ void GpuScene::PackRows(const RenderScene& scene, const RenderMeshTable& meshes,
 
         if (groupRow != sceneRow) {
             groupRow = sceneRow;
-            context = MakeGroupContext(scene, sceneRow, *groups_.Find(sceneRow));
+            context = MakeGroupContext(scene, sceneRow, *groups_.Find(sceneRow), meshes, sections);
         }
 
         // 구간의 남는 끝과 빈 자리는 해제한 행과 같다.

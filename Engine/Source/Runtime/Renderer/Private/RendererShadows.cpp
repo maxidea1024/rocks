@@ -363,6 +363,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     ShadowCasterLists casters(*allocator_, scene, polyteRows);
     VisibleInstances casterInstances[] = {VisibleInstances(*allocator_),
                                           VisibleInstances(*allocator_)};
+    VisibleInstances polyteInstances[] = {VisibleInstances(*allocator_),
+                                          VisibleInstances(*allocator_)};
     for (uint32 row = 0; row < scene.RowCount(); ++row) {
         const uint32 flags = scene.Flags(row);
         if (scene.IsRowAlive(row) && (flags & RenderInstanceCastShadow) != 0 &&
@@ -463,16 +465,25 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         }
 
         // 묶음은 이 그림자에 닿는 chunk만 그린다(55.5절).
+        const auto select = [&](Span<const uint32> rows, VisibleInstances& out) noexcept {
+            return SelectShadowInstances(scene, setup, distanceViews, rows, *scheduler_,
+                                         *allocator_, out);
+        };
         for (usize part = 0; part < 2; ++part) {
-            if (auto selected =
-                    SelectShadowInstances(scene, setup, distanceViews, casters.Meshes(part != 0),
-                                          *scheduler_, *allocator_, casterInstances[part]);
+            if (auto selected = select(casters.Meshes(part != 0), casterInstances[part]);
+                !selected) {
+                return selected;
+            }
+
+            if (auto selected = select(casters.Polyte(part != 0), polyteInstances[part]);
                 !selected) {
                 return selected;
             }
         }
 
-        if (auto appended = casters.AppendPolyte(shadows_, range); !appended) {
+        if (auto appended =
+                casters.AppendPolyte(polyteInstances[0], polyteInstances[1], shadows_, range);
+            !appended) {
             return appended;
         }
 

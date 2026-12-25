@@ -29,6 +29,8 @@ struct alignas(16) PolyteCullParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> polyteHierarchy;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> polyteMeshes;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteLeaves;
+    // 인스턴스 묶음의 값이다(Shared/InstanceGroupLayout.h).
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceGroups;
     // Main은 이전 프레임의, Post는 현재의 furthest 피라미드다.
     GraphTextureSrvParameter<shader::ShaderTexture2D<float>> polyteHzb;
     // 카운터, 노드 목록, cluster 후보 목록, 보이는 cluster 목록, 보류한 인스턴스, 간접 dispatch

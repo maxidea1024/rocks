@@ -9,7 +9,9 @@
 #include <Renderer/PolyteCullReference.h>
 #include <Renderer/PolyteCullView.h>
 #include <Renderer/PolytePageStreaming.h>
+#include <RendererShaders/RendererShaderParameters.h>
 #include <Shared/GpuSceneLayout.h>
+#include <Shared/InstanceGroupLayout.h>
 #include <Shared/PolyteCullLayout.h>
 #include <TestSupport/Test.h>
 
@@ -51,6 +53,8 @@ TEST(PolyteCullView_EncodesTheRows) {
     view.previous.translatedToClip[3][0] = 0.25f;
     view.previous.hzbMips = 9;
     view.occlusion = true;
+    view.cullCameraCount = 2;
+    view.cullCameras[1] = shader::ShaderFloat4{30.0f, 40.0f, 50.0f, 0.0f};
     PolyteSettings settings;
     settings.maxPixelsPerEdge = 2.0f;
     settings.minPixelsPerEdgeHardware = 16.0f;
@@ -77,6 +81,20 @@ TEST(PolyteCullView_EncodesTheRows) {
     CHECK(rows[polyte_layout::PolyteViewProjection].y == CullNearPlane);
     CHECK(rows[polyte_layout::PolyteViewMips].x == 10.0f);
     CHECK(rows[polyte_layout::PolyteViewMips].y == 9.0f);
+    CHECK(rows[polyte_layout::PolyteViewMips].z == 2.0f);
+    CHECK(rows[polyte_layout::PolyteViewCullCameras].x == 0.0f);
+    CHECK(rows[polyte_layout::PolyteViewCullCameras + 1].y == 40.0f);
+}
+
+// 원근 view는 자기 카메라에서 인스턴스의 거리를 재고, 직교 view는 재지 않는다.
+TEST(PolyteCullView_MeasuresFromItsCamera) {
+    ViewConstants constants;
+    const shader::ShaderFloat3 forward{1.0f, 0.0f, 0.0f};
+    constants.viewToClip = MakeCullView(Vec3(0.0f, 0.0f, 0.0f)).current.viewToClip;
+    const PolyteCullView view = MakePolyteCullView(constants, forward, CullViewSize);
+    CHECK(view.cullCameraCount == 1 && view.cullCameras[0].x == 0.0f);
+    constants.viewToClip = MakeCullOrthoView().current.viewToClip;
+    CHECK(MakePolyteCullView(constants, forward, CullViewSize).cullCameraCount == 0);
 }
 
 TEST(PolyteCullView_FlagsFollowTheProjection) {
@@ -217,6 +235,48 @@ TEST(PolyteCullReference_CullsTheScreenAndTheOccluder) {
     scene.scene[GpuSceneWorldOffsetFloat4].z = 2.0f;
     Array<PolyteCullChoice> choices(allocator);
     CHECK(SelectPolyteClusters(scene.Inputs(front), choices).Error() == ErrorCode::CorruptData);
+}
+
+// 묶음의 인스턴스는 거리 카메라 가운데 하나에서라도 그리기 거리 안이어야 한다.
+TEST(PolyteCullReference_CullsByTheDrawDistance) {
+    SystemAllocator allocator;
+    CullScene scene(allocator);
+    scene.Finish();
+    AppendCullInstance(scene.scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f));
+    scene.scene[GpuSceneBoundsExtentFloat4].w = 2.0f;
+    shader::ShaderFloat4 groups[2 * InstanceGroupFloat4Count] = {};
+    shader::ShaderFloat4& limits = groups[InstanceGroupFloat4Count + InstanceGroupDistanceFloat4];
+    // 카메라에서 500 cm다.
+    PolyteCullView view = MakeCullView(Vec3(-500.0f, 0.0f, 0.0f));
+    view.cullCameraCount = 1;
+    const auto count = [&](float least, float most) {
+        limits.z = least * least;
+        limits.w = most * most;
+        PolyteCullReferenceInputs inputs = scene.Inputs(view);
+        inputs.instanceGroups = Span<const shader::ShaderFloat4>(groups);
+        Array<PolyteCullChoice> choices(allocator);
+        CHECK(SelectPolyteClusters(inputs, choices));
+        return choices.Size();
+    };
+    const usize all = count(0.0f, 0.0f);
+    CHECK(all > 0 && count(0.0f, 501.0f) == all && count(499.0f, 600.0f) == all);
+    CHECK(count(0.0f, 499.0f) == 0 && count(501.0f, 600.0f) == 0);
+    // 늘 보이는 물체도 거리로는 뺀다.
+    scene.candidate.row |= polyte_layout::PolyteAlwaysVisible;
+    CHECK(count(0.0f, 499.0f) == 0);
+    scene.candidate.row = 0;
+
+    // 둘째 카메라는 300 cm 앞에 있다.
+    view.cullCameras[1] = shader::ShaderFloat4{300.0f, 0.0f, 0.0f, 0.0f};
+    CHECK(count(0.0f, 201.0f) == 0);
+    view.cullCameraCount = 2;
+    CHECK(count(0.0f, 201.0f) == all && count(0.0f, 199.0f) == 0);
+    CHECK(count(400.0f, 600.0f) == all);
+    view.cullCameraCount = 0;
+    CHECK(count(0.0f, 10.0f) == all);
+
+    Array<PolyteCullChoice> choices(allocator);
+    CHECK(SelectPolyteClusters(scene.Inputs(view), choices).Error() == ErrorCode::CorruptData);
 }
 
 // 화면이 요청한 page만 올려도 모두 올렸을 때와 같은 cluster를 고른다. 멀면 일부만 요청한다.

@@ -55,6 +55,10 @@ bool AppendPolyteInstance(rocks::Array<rocks::shader::ShaderFloat4>& scene,
                           const rocks::Mat4d& linear, const rocks::Vec3d& position,
                           rocks::uint32 meshRow, float worldPad = 0.0f) noexcept;
 
+// 인스턴스 묶음이 없는 장면의 묶음 값(0 하나)이다.
+rocks::Result<rocks::render::GraphBufferView>
+UploadNoInstanceGroups(rocks::render::RenderGraph& graph) noexcept;
+
 // camera의 HZB와 크기가 같고 깊이가 모두 depth인 텍스처다.
 rocks::Result<rocks::render::GraphTextureView>
 MakePolyteTestHzb(rocks::render::RenderGraph& graph, const rocks::render::PolyteCullCamera& camera,

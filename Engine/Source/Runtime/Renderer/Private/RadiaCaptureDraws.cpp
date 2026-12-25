@@ -62,12 +62,13 @@ Result<void> BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderSc
     uint32 polytePages = 0;
     VisibleInstances only(scratch);
     for (RadiaCaptureRow& row : out.rows) {
-        const uint32 polyteRow =
-            polyte != nullptr ? polyte->GpuRowOf(row.instance.row) : NoGpuSceneRow;
-        if (polyteRow != NoGpuSceneRow && row.captureCount <= maxPolytePages - polytePages) {
+        const uint32 gpuRow = SceneInstanceGpuRow(gpuScene, row.instance);
+        const bool usesPolyte =
+            polyte != nullptr && gpuRow != NoGpuSceneRow && polyte->Draws(row.instance.row);
+        if (usesPolyte && row.captureCount <= maxPolytePages - polytePages) {
             polytePages += row.captureCount;
             row.polyte = true;
-            row.gpuRow = polyteRow;
+            row.gpuRow = gpuRow;
             row.firstBin = static_cast<uint32>(out.bins.Size());
             if (auto reset = bins.Reset(polyte->Bins()); !reset) {
                 return reset;
@@ -83,7 +84,7 @@ Result<void> BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderSc
         }
 
         row.firstBatch = static_cast<uint32>(out.batches.Size());
-        row.pending = SceneInstanceGpuRow(gpuScene, row.instance) == NoGpuSceneRow;
+        row.pending = gpuRow == NoGpuSceneRow;
         // 묶음은 카드의 인스턴스만 그린다.
         if (auto chosen = only.SetOnly(row.instance.row, row.instance.slot); !chosen) {
             return chosen;

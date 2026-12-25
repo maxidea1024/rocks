@@ -6,14 +6,16 @@
 #include <Renderer/RenderScene.h>
 #include <Shared/PolyteCullLayout.h>
 
+#include "RowInstances.h"
+
 namespace rocks::render {
 
 namespace polyte_list_rows_file {
 
-// 후보와 그것이 들어갈 view의 스텐실이다.
+// Polyte로 그리는 장면 행과, 그 후보의 플래그, 후보가 들어갈 view의 스텐실이다.
 struct ListRow {
     uint32 sceneRow = 0;
-    uint32 candidate = 0;
+    uint32 flags = 0;
     uint8 stencilValue = 0;
     RenderStencilMask stencilMask = RenderStencilMask::Default;
 
@@ -36,15 +38,13 @@ bool ComesBefore(const ListRow& left, const ListRow& right) noexcept {
 using namespace polyte_list_rows_file;
 
 Result<void> AppendPolyteListRows(const PolyteRowSource& source, const RenderScene& scene,
-                                  Span<const uint32> rows, PolyteListUse use,
-                                  Array<uint32>& meshRows, PolyteListRows& out) noexcept {
+                                  const DrawRows& rows, PolyteListUse use, Array<uint32>& meshRows,
+                                  PolyteListRows& out) noexcept {
     meshRows.Clear();
     Array<ListRow> found(out.candidates.GetAllocator());
-    for (const uint32 row : rows) {
+    for (const uint32 row : rows.rows) {
         const bool wanted = use != PolyteListUse::CustomDepth || scene.CustomDepth(row).enabled;
-        ListRow entry;
-        entry.candidate = wanted ? source.GpuRowOf(row) : NoGpuSceneRow;
-        if (entry.candidate == NoGpuSceneRow) {
+        if (!wanted || !source.Draws(row)) {
             if (auto pushed = meshRows.TryPushBack(row); !pushed) {
                 return pushed;
             }
@@ -52,14 +52,15 @@ Result<void> AppendPolyteListRows(const PolyteRowSource& source, const RenderSce
             continue;
         }
 
+        ListRow entry;
         entry.sceneRow = row;
         if (scene.HasUnboundedWorldOffset(row)) {
-            entry.candidate |= polyte_layout::PolyteAlwaysVisible;
+            entry.flags |= polyte_layout::PolyteAlwaysVisible;
         }
 
         // 보통 메시의 선택 깊이도 컬하지 않는다.
         if (use == PolyteListUse::EditorSelection) {
-            entry.candidate |= polyte_layout::PolyteDrawsTwoSided;
+            entry.flags |= polyte_layout::PolyteDrawsTwoSided;
         }
 
         if (use == PolyteListUse::CustomDepth) {
@@ -91,12 +92,19 @@ Result<void> AppendPolyteListRows(const PolyteRowSource& source, const RenderSce
         const uint32 number = static_cast<uint32>(out.views.Size());
         usize end = begin;
         for (; end < found.Size() && found[end].SharesView(found[begin]); ++end) {
-            usedBins.Add(source.BinsOf(found[end].sceneRow));
-            if (auto pushed =
-                    out.candidates.TryPushBack(PolyteCullCandidate{found[end].candidate, number});
-                !pushed) {
-                return pushed;
+            const ListRow& entry = found[end];
+            usedBins.Add(source.BinsOf(entry.sceneRow));
+            const RowInstances drawn(scene, source.GetGpuScene(), rows.instances, entry.sceneRow, 0,
+                                     false);
+            if (auto reserved = out.candidates.TryEnsureCapacity(out.candidates.Size() +
+                                                                 drawn.Count(InstanceFacing::Any));
+                !reserved) {
+                return reserved;
             }
+
+            drawn.ForEach([&](uint32 gpuRow, bool) noexcept {
+                (void)out.candidates.TryPushBack(PolyteCullCandidate{gpuRow | entry.flags, number});
+            });
         }
 
         if (auto collected = usedBins.AppendTo(source.Bins(), out.bins); !collected) {

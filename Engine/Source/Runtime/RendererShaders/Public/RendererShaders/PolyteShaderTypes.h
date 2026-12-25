@@ -58,6 +58,7 @@ inline constexpr char PolytePagesName[] = "polytePages";
 inline constexpr char PolyteHierarchyName[] = "polyteHierarchy";
 inline constexpr char PolyteMeshesName[] = "polyteMeshes";
 inline constexpr char PolyteLeavesName[] = "polyteLeaves";
+inline constexpr char PolyteInstanceGroupsName[] = "polyteInstanceGroups";
 inline constexpr char PolyteStateName[] = "polyteState";
 inline constexpr char PolyteNodesName[] = "polyteNodes";
 inline constexpr char PolyteClustersName[] = "polyteClusters";

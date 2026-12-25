@@ -2053,7 +2053,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         inputs.gpuScene = &gpuScene;
         inputs.meshes = &meshes_;
         inputs.polyte = &polyte_;
-        inputs.visibleRows = result.visibleRows.View();
+        inputs.visibleRows = DrawRows(result.visibleRows.View(), &result.visibleInstances);
         inputs.velocity = !result.historyReset;
         inputs.sizeLimit = velocityLimit;
         if (auto split = SplitPolyteRows(inputs, result.polyte); !split) {
@@ -2383,8 +2383,8 @@ Renderer::SplitListRows(const RenderScene& scene, const GpuScene& gpuScene, Span
         return Result<Span<const uint32>>::Success(rows);
     }
 
-    if (auto split =
-            AppendPolyteListRows(source, scene, rows, use, listMeshRows_, result.polyteLists);
+    if (auto split = AppendPolyteListRows(source, scene, DrawRows(rows, &result.visibleInstances),
+                                          use, listMeshRows_, result.polyteLists);
         !split) {
         return Result<Span<const uint32>>::Failure(split.Error());
     }

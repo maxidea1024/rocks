@@ -6,6 +6,8 @@
 #include <Renderer/Renderer.h>
 #include <Shared/PolyteCullLayout.h>
 
+#include "RowInstances.h"
+
 namespace rocks::render {
 
 ShadowCasterLists::ShadowCasterLists(Allocator& allocator, const RenderScene& scene,
@@ -28,20 +30,14 @@ Result<void> ShadowCasterLists::Add(uint32 row, Array<ShadowStaticCaster>& signa
     // GPU 행을 기다리는 물체는 다음 프레임에 나타난다. 캐시에 담으면 빠진 채로 남는다.
     const bool moving =
         split_ && (ShadowCasterOftenMoving(*scene_, row) || !source_->HasAllGpuRows(row));
-    const uint32 gpuRow = usePolyte_ ? source_->GpuRowOf(row) : NoGpuSceneRow;
-    const bool polyte = gpuRow != NoGpuSceneRow;
-    uint32 value = row;
+    const bool polyte = usePolyte_ && source_->Draws(row);
     if (polyte) {
-        // 그림자만 양면으로 드리우는 물체는 섹션의 단면을 무시한다(보통 메시의 묶음과 같다).
-        const bool twoSided = (scene_->Flags(row) & RenderInstanceCastShadowTwoSided) != 0;
-        value = gpuRow | (twoSided ? polyte_layout::PolyteDrawsTwoSided : 0u) |
-                (scene_->HasUnboundedWorldOffset(row) ? polyte_layout::PolyteAlwaysVisible : 0u);
         bins_.Add(source_->BinsOf(row));
     }
 
     Array<uint32>& rows = polyte ? (moving ? movingPolyte_ : staticPolyte_)
                                  : (moving ? movingMeshes_ : staticMeshes_);
-    if (auto pushed = rows.TryPushBack(value); !pushed) {
+    if (auto pushed = rows.TryPushBack(row); !pushed) {
         return pushed;
     }
 
@@ -54,7 +50,29 @@ Result<void> ShadowCasterLists::Add(uint32 row, Array<ShadowStaticCaster>& signa
                                                      polyte ? source_->PageRevisionOf(row) : 0});
 }
 
-Result<void> ShadowCasterLists::AppendPolyte(ShadowFrame& frame,
+Result<void> ShadowCasterLists::AppendInstances(const DrawRows& rows,
+                                                Array<uint32>& out) const noexcept {
+    for (const uint32 row : rows.rows) {
+        const RowInstances drawn(*scene_, source_->GetGpuScene(), rows.instances, row, 0, false);
+        if (auto reserved = out.TryEnsureCapacity(out.Size() + drawn.Count(InstanceFacing::Any));
+            !reserved) {
+            return reserved;
+        }
+
+        // 그림자만 양면으로 드리우는 물체는 섹션의 단면을 무시한다(보통 메시의 묶음과 같다).
+        const bool twoSided = (scene_->Flags(row) & RenderInstanceCastShadowTwoSided) != 0;
+        const uint32 flags =
+            (twoSided ? polyte_layout::PolyteDrawsTwoSided : 0u) |
+            (scene_->HasUnboundedWorldOffset(row) ? polyte_layout::PolyteAlwaysVisible : 0u);
+        drawn.ForEach([&](uint32 gpuRow, bool) noexcept { (void)out.TryPushBack(gpuRow | flags); });
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ShadowCasterLists::AppendPolyte(const VisibleInstances& staticInstances,
+                                             const VisibleInstances& movingInstances,
+                                             ShadowFrame& frame,
                                              ShadowViewBatches& range) const noexcept {
     range.polyteOffset = static_cast<uint32>(frame.polyteCasters.Size());
     range.polyteBinOffset = static_cast<uint32>(frame.polyteBins.Size());
@@ -62,11 +80,16 @@ Result<void> ShadowCasterLists::AppendPolyte(ShadowFrame& frame,
         return Result<void>::Success();
     }
 
-    if (auto appended = frame.polyteCasters.TryAppend(staticPolyte_.View()); !appended) {
+    if (auto appended =
+            AppendInstances(DrawRows(staticPolyte_.View(), &staticInstances), frame.polyteCasters);
+        !appended) {
         return appended;
     }
 
-    if (auto appended = frame.polyteCasters.TryAppend(movingPolyte_.View()); !appended) {
+    const uint32 staticCount = static_cast<uint32>(frame.polyteCasters.Size()) - range.polyteOffset;
+    if (auto appended =
+            AppendInstances(DrawRows(movingPolyte_.View(), &movingInstances), frame.polyteCasters);
+        !appended) {
         return appended;
     }
 
@@ -75,7 +98,7 @@ Result<void> ShadowCasterLists::AppendPolyte(ShadowFrame& frame,
     }
 
     range.polyteCount = static_cast<uint32>(frame.polyteCasters.Size()) - range.polyteOffset;
-    range.polyteStaticCount = split_ ? static_cast<uint32>(staticPolyte_.Size()) : 0u;
+    range.polyteStaticCount = split_ ? staticCount : 0u;
     range.polyteBinCount = static_cast<uint32>(frame.polyteBins.Size()) - range.polyteBinOffset;
     return Result<void>::Success();
 }

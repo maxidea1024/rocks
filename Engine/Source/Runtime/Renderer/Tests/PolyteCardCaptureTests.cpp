@@ -85,6 +85,21 @@ TEST(PolyteCardCapture_SplitsTheRows) {
     CHECK(bench.draws.bins.Size() == 2 && bench.draws.batches.Size() == 1);
 }
 
+// 묶음의 카드는 자기 인스턴스의 GPU 행만 그린다.
+TEST(PolyteCardCapture_DrawsOneInstanceOfAGroup) {
+    CardBench bench;
+    REQUIRE(bench.ready && bench.scene.AddGroup(0, DrawMaterialId, 3, 400.0));
+    REQUIRE(bench.scene.Apply() && bench.UpdateRadia());
+    REQUIRE(bench.Build(true) && bench.draws.rows.Size() == 3);
+    for (uint32 slot = 0; slot < 3; ++slot) {
+        const RadiaCaptureRow& row = bench.draws.rows[slot];
+        CHECK(row.instance == (SceneInstance{0, slot}) && row.polyte && !row.pending);
+        CHECK(row.gpuRow == bench.scene.SlotRow(0, slot) && row.binCount == 1);
+    }
+
+    CHECK(bench.draws.batches.IsEmpty());
+}
+
 // Polyte를 그리는 view가 없으면 모두 보통 메시다. 다시 만들 때 앞의 결과가 남지 않는다.
 TEST(PolyteCardCapture_FollowsTheViews) {
     CardBench bench;
@@ -140,6 +155,7 @@ TEST(PolyteCardCapture_CullViewMatchesTheTexels) {
     const PolyteCullView view = MakeRadiaCardCullView(card, capture, constants);
     CHECK(view.raster == PolyteRasterMode::Hardware && !view.occlusion);
     CHECK(view.current.viewSize.x == 64 && view.current.viewSize.y == 32);
+    CHECK(view.cullCameraCount == 0);
     CHECK(view.forward.x == -card.axisZ.x && view.forward.y == -card.axisZ.y &&
           view.forward.z == -card.axisZ.z);
     PolyteSettings settings;

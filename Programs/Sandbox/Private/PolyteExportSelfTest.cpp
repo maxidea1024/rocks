@@ -336,6 +336,7 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
     constexpr uint32 Sections[] = {layout::PolyteSectionPixelAnimation |
                                    ExportAnimatedBin << layout::PolyteSectionBinShift};
     auto scene = render::UploadFloat4Buffer(graph, scene_.View(), "PolyteTestScene");
+    auto groups = UploadNoInstanceGroups(graph);
     auto sections =
         render::UploadUintBuffer(graph, Span<const uint32>(Sections), "PolyteTestSections");
     graphics::TextureDesc desc;
@@ -350,7 +351,7 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
     auto velocity = graph.CreateTexture(desc, "PolyteTestVelocity");
     auto closed = MakePolyteTestHzb(graph, hzbCamera_, 1.0f);
     auto open = MakePolyteTestHzb(graph, hzbCamera_, 0.0f);
-    if (!test_.Check(scene && sections && depth && velocity && closed && open,
+    if (!test_.Check(scene && groups && sections && depth && velocity && closed && open,
                      "the test inputs are made")) {
         return false;
     }
@@ -363,6 +364,7 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
     inputs.renderSize = PolyteTestScreen;
     inputs.candidates = candidates_.View();
     inputs.scene = scene.Value();
+    inputs.instanceGroups = groups.Value();
     inputs.sections = sections.Value();
     inputs.depth = render::PolyteExportDepth{depth.Value(), depthFormat, ExportOrigin};
     inputs.previousHzb = drawn.second ? closed.Value() : render::GraphTextureView{};

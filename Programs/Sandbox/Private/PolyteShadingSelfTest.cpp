@@ -202,6 +202,7 @@ bool PolyteShadingRun::AddPasses(const render::SceneGpuFrame& frame, bool wall,
                                  Exported& out) noexcept {
     render::RenderGraph& graph = frame.graph;
     auto scene = render::UploadFloat4Buffer(graph, scene_.View(), "PolyteTestScene");
+    auto groups = UploadNoInstanceGroups(graph);
     auto sections = render::UploadUintBuffer(graph, sections_.View(), "PolyteTestSections");
     graphics::TextureDesc desc;
     desc.width = static_cast<uint32>(ShadingBufferSize.x);
@@ -209,7 +210,7 @@ bool PolyteShadingRun::AddPasses(const render::SceneGpuFrame& frame, bool wall,
     desc.format = render::RendererSceneDepthFormats[0];
     desc.usage = graphics::TextureUsage::DepthStencil;
     auto depth = graph.CreateTexture(desc, "PolyteTestDepth");
-    if (!test_.Check(scene && sections && depth, "the test inputs are made")) {
+    if (!test_.Check(scene && groups && sections && depth, "the test inputs are made")) {
         return false;
     }
 
@@ -221,6 +222,7 @@ bool PolyteShadingRun::AddPasses(const render::SceneGpuFrame& frame, bool wall,
     inputs.renderSize = ShadingViewSize;
     inputs.candidates = candidates_.View();
     inputs.scene = scene.Value();
+    inputs.instanceGroups = groups.Value();
     inputs.sections = sections.Value();
     inputs.depth = render::PolyteExportDepth{depth.Value(), desc.format, ShadingOrigin};
     views_.BeginFrame(frame, renderer_.Polyte().Settings());

@@ -11,14 +11,14 @@ RowInstances::RowInstances(const RenderScene& scene, const GpuScene& gpuScene,
                            const VisibleInstances* visible, uint32 row, uint32 firstCandidate,
                            bool movingOnly) noexcept
     : group_(scene.InstanceGroup(row)), visible_(visible), row_(row),
-      firstCandidate_(firstCandidate) {
+      firstCandidate_(firstCandidate), everyMoving_(EveryInstanceHasVelocity(scene, row)) {
     if (movingOnly && !HasInstanceVelocity(scene, row)) {
         return;
     }
 
     if (group_ != nullptr) {
         rows_ = gpuScene.GroupRowsOf(row);
-        movingSlotsOnly_ = movingOnly && !EveryInstanceHasVelocity(scene, row);
+        movingSlotsOnly_ = movingOnly && !everyMoving_;
         return;
     }
 

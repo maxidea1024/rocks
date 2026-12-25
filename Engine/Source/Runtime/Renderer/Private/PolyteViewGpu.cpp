@@ -109,6 +109,7 @@ Result<PolyteViewOutput> PolyteViewGpu::AddMain(const SceneGpuFrame& frame,
     const PolyteCullView view = polyte_view::CullViewOf(inputs);
     PolyteCullInputs cull;
     cull.scene = inputs.scene;
+    cull.instanceGroups = inputs.instanceGroups;
     cull.meshes = inputs.meshes;
     cull.candidates = inputs.candidates;
     cull.views = Span<const PolyteCullView>(&view, 1);

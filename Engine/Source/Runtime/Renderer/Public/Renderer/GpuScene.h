@@ -50,6 +50,7 @@ class PolyteSectionTable;
 class RenderInstanceGroup;
 class RenderMeshTable;
 class RenderScene;
+enum class RenderInstanceKind : uint8;
 
 // GPU 행이 없다는 마커다.
 inline constexpr uint32 NoGpuSceneRow = 0xFFFF'FFFFu;
@@ -337,6 +338,9 @@ private:
     // 마지막 Update의 업로드 구간을 올렸는가(처음은 올릴 것이 없다).
     bool uploaded_ = true;
 };
+
+// Polyte로 그릴 수 있는 종류인가다: 낱개 정적 메시와 그 묶음이다.
+ROCKS_RENDERER_API bool IsPolyteKind(RenderInstanceKind kind) noexcept;
 
 // 행을 Polyte로 그릴 수 있으면 그 메시의 PolytePageStreaming 행이고, 아니면 NoPolyteMesh다. 메시,
 // 인스턴스 플래그, 머티리얼 구성만 본다(Docs/Design/Polyte 1.3절 1·3·5).

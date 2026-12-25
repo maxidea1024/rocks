@@ -65,8 +65,9 @@ struct PolyteViewInputs {
     shader::ShaderFloat3 forward;
     IntVec2 renderSize;
     Span<const PolyteCullCandidate> candidates;
-    // GPU Scene 항목(RGBA32Float)과 섹션 상태 표(R32Uint)다.
+    // GPU Scene 항목(RGBA32Float), 인스턴스 묶음의 값(RGBA32Float), 섹션 상태 표(R32Uint)다.
     GraphBufferView scene;
+    GraphBufferView instanceGroups;
     GraphBufferView sections;
     PolyteExportDepth depth;
     // 이전 프레임의 furthest HZB다. null이면 가림을 보지 않는다. view의 크기와 HZB의 크기는 두

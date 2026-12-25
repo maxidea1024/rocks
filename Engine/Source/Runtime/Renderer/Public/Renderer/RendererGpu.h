@@ -3140,6 +3140,15 @@ private:
         bool writesStencil = false;
     };
 
+    // Polyte cluster 목록을 만드는 쪽이 읽는 장면 버퍼다.
+    struct PolyteSceneBuffers {
+        // GPU Scene 항목과 인스턴스 묶음의 값이다.
+        GraphBufferView instances;
+        GraphBufferView instanceGroups;
+        // 섹션 상태 표다.
+        GraphBufferView sections;
+    };
+
     // tile을 그리는 파이프라인의 상태다. 셰이더는 부르는 쪽이 채운다.
     graphics::PipelineDesc
     PolyteListPipelineState(PolyteListPass pass, const PolyteListTile& tile,
@@ -3170,22 +3179,22 @@ private:
     // 않는 묶음은 비었다). 실패하면 plan이 비어 있다. 오류: 할당·그래프·파이프라인 오류.
     Result<void> PreparePolyteShadows(const SceneGpuFrame& frame, const ShadowFrame& shadows,
                                       uint32 groupIndex, Span<const ShadowCacheMode> modes,
-                                      GraphBufferView scene, GraphBufferView sections,
+                                      const PolyteSceneBuffers& scene,
                                       PolyteShadowPlan& plan) noexcept;
     // 장면 view의 RenderViewResult::polyteLists가 가진 cluster를 모두 고른다. 목록의 view 번호는
     // PolyteListRows::views의 자리다. 실패하면 plan이 비어 있다. 오류는 위와 같다.
     Result<void> PreparePolyteViewLists(const SceneGpuFrame& frame, const RenderViewResult& view,
-                                        GraphBufferView scene, GraphBufferView sections,
+                                        const PolyteSceneBuffers& scene,
                                         PolyteListPlan& plan) noexcept;
     // 그 가운데 inputs.use를 그린다. 규칙과 오류는 AddPolyteListPass와 같다.
     Result<void> AddPolyteViewList(const SceneGpuFrame& frame, const PolyteListRows& rows,
                                    const PolyteListPlan& plan, const PolyteViewListInputs& inputs,
                                    GraphPassAccesses& accesses,
                                    Array<ImportedTexture>& importedTextures) noexcept;
-    // 카드 페이지들을 한 번에 골라 캡처 atlas에 그린다. targets의 pass, plan, tiles는 이 함수가
-    // 채운다. accesses의 규칙과 오류는 AddPolyteListPass와 같다.
+    // 카드 페이지들을 한 번에 골라 캡처 atlas에 그린다. targets의 pass, plan, tiles, sections는 이
+    // 함수가 채운다. accesses의 규칙과 오류는 AddPolyteListPass와 같다.
     Result<void> AddPolyteCards(const SceneGpuFrame& frame, Span<const PolyteCardPage> pages,
-                                PolyteListPassInputs targets, GraphBufferView scene,
+                                PolyteListPassInputs targets, const PolyteSceneBuffers& scene,
                                 GraphPassAccesses& accesses,
                                 Array<ImportedTexture>& importedTextures) noexcept;
     // Polyte 픽셀을 머티리얼로 칠하는 pass가 쓰는 대상이다(Docs/Design/Polyte 6.2.3절).

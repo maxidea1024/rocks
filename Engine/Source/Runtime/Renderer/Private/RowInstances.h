@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
+#include <Platform/PlatformMath.h>
 #include <Renderer/ElementRangeAllocator.h>
 #include <Renderer/VisibleInstances.h>
 
@@ -54,6 +55,31 @@ public:
     Result<void> Append(InstanceFacing facing, uint32 count, uint32 candidateGroup,
                         Array<uint32>& indices, Array<uint32>* candidates) const noexcept;
 
+    // 그릴 인스턴스마다 body(GPU 행, 이 프레임에 velocity를 쓰는가)를 자리 순으로 부른다. 부르는
+    // 수는 Count(InstanceFacing::Any)다. 컬 방향을 나누지 않는 Polyte가 쓴다.
+    template <typename Body>
+    void ForEach(Body&& body) const noexcept {
+        if (group_ == nullptr) {
+            if (rows_.count != 0) {
+                body(rows_.first, everyMoving_);
+            }
+
+            return;
+        }
+
+        ForEachDrawnChunk(
+            *group_, visible_, row_, [&](uint32 chunk, uint32, uint64 wanted) noexcept {
+                const uint64 moving = everyMoving_ ? AllChunkSlots : group_->MovingMask(chunk);
+                const uint32 firstRow = rows_.first + chunk * InstanceChunkSlots;
+                for (uint64 slots = SlotsOf(chunk, wanted, InstanceFacing::Any); slots != 0;
+                     slots &= slots - 1) {
+                    const uint32 bit =
+                        static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(slots));
+                    body(firstRow + bit, (moving >> bit & 1) != 0);
+                }
+            });
+    }
+
 private:
     // chunk의 wanted 자리 가운데 그릴 자리의 bit다.
     uint64 SlotsOf(uint32 chunk, uint64 wanted, InstanceFacing facing) const noexcept;
@@ -64,6 +90,8 @@ private:
     ElementRange rows_;
     uint32 row_ = 0;
     uint32 firstCandidate_ = 0;
+    // 모든 인스턴스가 velocity를 쓴다(EveryInstanceHasVelocity).
+    bool everyMoving_ = false;
     // 이 프레임에 움직인 자리만 그린다.
     bool movingSlotsOnly_ = false;
 };

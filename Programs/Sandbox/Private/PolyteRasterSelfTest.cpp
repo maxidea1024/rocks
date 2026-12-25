@@ -175,6 +175,7 @@ bool PolyteRasterRun::AddPasses(const render::SceneGpuFrame& frame, const Raster
                                 Exported& out) noexcept {
     render::RenderGraph& graph = frame.graph;
     auto scene = render::UploadFloat4Buffer(graph, scene_.View(), "PolyteTestScene");
+    auto groups = UploadNoInstanceGroups(graph);
     auto sections =
         render::UploadUintBuffer(graph, Span<const uint32>(RasterSections), "PolyteTestSections");
     graphics::TextureDesc depthDesc;
@@ -186,13 +187,14 @@ bool PolyteRasterRun::AddPasses(const render::SceneGpuFrame& frame, const Raster
     auto target = raster_.CreateTarget(frame, PolyteTestScreen);
     auto closed = MakePolyteTestHzb(graph, view_.current, 1.0f);
     auto open = MakePolyteTestHzb(graph, view_.current, 0.0f);
-    if (!test_.Check(scene && sections && depth && target && closed && open,
+    if (!test_.Check(scene && groups && sections && depth && target && closed && open,
                      "the test inputs are made")) {
         return false;
     }
 
     render::PolyteCullInputs inputs;
     inputs.scene = scene.Value();
+    inputs.instanceGroups = groups.Value();
     inputs.meshes = renderer_.Binding();
     inputs.candidates = candidates_.View();
     inputs.views = Span<const render::PolyteCullView>(&view_, 1);

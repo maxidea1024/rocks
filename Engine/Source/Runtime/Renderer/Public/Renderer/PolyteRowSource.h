@@ -21,8 +21,7 @@ class RenderScene;
 //
 // 사용 예:
 //   const PolyteRowSource polyte(scene, gpuScene, meshes, rendererPolyte);
-//   const uint32 gpuRow = polyte.GpuRowOf(row);
-//   if (gpuRow != NoGpuSceneRow) { ... culling 후보로 넣는다 ... }
+//   if (polyte.Draws(row)) { ... 이 행의 인스턴스를 culling 후보로 넣는다 ... }
 //
 // 가리키는 것들이 이 값보다 오래 살아야 한다.
 class ROCKS_RENDERER_API PolyteRowSource {
@@ -35,20 +34,26 @@ public:
         return sections_ != nullptr;
     }
 
-    // Polyte로 그리는 행의 GPU Scene 행이다. 보통 메시로 그리면 NoGpuSceneRow다.
-    uint32 GpuRowOf(uint32 sceneRow) const noexcept;
+    // 행을 Polyte로 그리는가다. 인스턴스 묶음은 모든 인스턴스가 같은 답이다. 거짓이면 보통 메시로
+    // 그린다.
+    bool Draws(uint32 sceneRow) const noexcept;
+
+    // 행의 GPU Scene 행을 아는 테이블이다.
+    const GpuScene& GetGpuScene() const noexcept {
+        return *gpuScene_;
+    }
 
     // GpuScene::HasAllRows다.
     bool HasAllGpuRows(uint32 sceneRow) const noexcept;
 
-    // 보통 메시로 그리는 이유다. None일 때만 GpuRowOf가 행을 준다.
+    // 보통 메시로 그리는 이유다. None이면 Draws가 참이다.
     PolyteFallbackReason FallbackReasonOf(uint32 sceneRow) const noexcept;
 
-    // 행이 쓰는 메시의 page가 마지막으로 올라온 번호다(PolytePageStreaming::RevisionOf). GpuRowOf가
-    // 준 행에만 부른다.
+    // 행이 쓰는 메시의 page가 마지막으로 올라온 번호다(PolytePageStreaming::RevisionOf). Draws가
+    // 참인 행에만 부른다.
     uint64 PageRevisionOf(uint32 sceneRow) const noexcept;
 
-    // 섹션마다의 셰이딩 bin이다. GpuRowOf가 준 행에만 부른다.
+    // 섹션마다의 셰이딩 bin이다. Draws가 참인 행에만 부른다.
     Span<const uint32> BinsOf(uint32 sceneRow) const noexcept;
 
     // bin 번호의 표다. IsActive일 때만 부른다.
@@ -56,6 +61,8 @@ public:
 
 private:
     PolyteFallbackReason UnusableReasonOf(uint32 sceneRow) const noexcept;
+    // 행의 모든 GPU Scene 행을 culling 후보에 담을 수 있는가다(PolyteRowMask).
+    bool HasUsableGpuRows(uint32 sceneRow) const noexcept;
 
     const RenderScene* scene_;
     const GpuScene* gpuScene_;

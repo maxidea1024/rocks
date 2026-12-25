@@ -8,6 +8,7 @@
 #include <Renderer/Renderer.h>
 #include <Renderer/ShadowCasterLists.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/VisibleInstances.h>
 #include <Shared/PolyteCullLayout.h>
 #include <TestSupport/Test.h>
 
@@ -76,7 +77,7 @@ bool SameClip(const Vector4<double>& value, const Vector4<double>& shadow) noexc
 
 // 두 행렬이 그림자 clip과 같은 화면 자리를 내고 깊이만 뒤집는다.
 void CheckView(const ShadowViewSetup& setup) {
-    const PolyteCullView view = PolyteShadowViewOf(setup);
+    const PolyteCullView view = PolyteShadowViewOf(setup, {});
     const Vec3d camera =
         Vec3d(view.current.positionHigh.x, view.current.positionHigh.y,
               view.current.positionHigh.z) +
@@ -99,7 +100,7 @@ void CheckView(const ShadowViewSetup& setup) {
 
 // 장면 하나의 시전 물체를 나눈다.
 struct CasterBench {
-    CasterBench() : shadows(scene.allocator) {
+    CasterBench() : shadows(scene.allocator), chunks(scene.allocator) {
     }
 
     // rows를 차례로 넣는다.
@@ -122,7 +123,7 @@ struct CasterBench {
 
         return meshes[0].TryAppend(lists.Meshes(false)).IsOk() &&
                meshes[1].TryAppend(lists.Meshes(true)).IsOk() &&
-               lists.AppendPolyte(shadows, range).IsOk();
+               lists.AppendPolyte(chunks, chunks, shadows, range).IsOk();
     }
 
     uint32 Caster(uint32 index) const noexcept {
@@ -136,6 +137,8 @@ struct CasterBench {
     PolyteSceneBench scene;
     ShadowFrame shadows;
     ShadowViewBatches range;
+    // 묶음에서 그리는 chunk다. 비었으면 모두다.
+    VisibleInstances chunks;
     // 정적 몫과 움직임 몫이다.
     Array<uint32> meshes[2] = {Array<uint32>(scene.allocator), Array<uint32>(scene.allocator)};
 };
@@ -145,7 +148,7 @@ TEST(PolyteShadowView_LocalLightsKeepTheNearPlane) {
     const ShadowViewSetup spot =
         MakeSpotShadow(LocalShadowLight(RenderLightKind::Spot), 0, ShadowInner, 1.0f, settings);
     CheckView(spot);
-    const PolyteCullView view = PolyteShadowViewOf(spot);
+    const PolyteCullView view = PolyteShadowViewOf(spot, {});
     CHECK(view.nearClip && view.nearPlane == static_cast<float>(spot.nearZ));
     for (uint32 face = 0; face < ShadowPointFaceCount; ++face) {
         CheckView(MakePointFaceShadow(LocalShadowLight(RenderLightKind::Point), 0, face,
@@ -157,7 +160,25 @@ TEST(PolyteShadowView_LocalLightsKeepTheNearPlane) {
 TEST(PolyteShadowView_DirectionalHasNoNearPlane) {
     const ShadowViewSetup setup = CascadeSetup();
     CheckView(setup);
-    CHECK(!PolyteShadowViewOf(setup).nearClip);
+    CHECK(!PolyteShadowViewOf(setup, {}).nearClip);
+}
+
+// 인스턴스의 거리는 그림자를 보는 화면에서 잰다. 위치는 그림자의 원점에 상대적이다.
+TEST(PolyteShadowView_MeasuresFromTheScreens) {
+    const ShadowViewSetup setup = CascadeSetup();
+    SystemAllocator allocator;
+    Array<RenderViewResult> views(allocator);
+    for (uint32 index = 0; index < 2; ++index) {
+        REQUIRE(views.TryEmplaceBack(allocator));
+        views[index].view.cameraLocation = setup.origin + Vec3d(100.0 + index, 20.0, -5.0);
+    }
+
+    const PolyteCullView view = PolyteShadowViewOf(setup, views.View());
+    REQUIRE(view.cullCameraCount == 2);
+    CHECK(math::Abs(view.cullCameras[0].x - 100.0f) < 1.0e-3f);
+    CHECK(math::Abs(view.cullCameras[1].x - 101.0f) < 1.0e-3f);
+    CHECK(math::Abs(view.cullCameras[1].z + 5.0f) < 1.0e-3f);
+    CHECK(PolyteShadowViewOf(setup, {}).cullCameraCount == 0);
 }
 
 TEST(PolyteShadowSettings_BiasScalesTheAllowedError) {
@@ -241,6 +262,36 @@ TEST(ShadowCasterLists_UnboundedOffsetsStayVisible) {
     REQUIRE(bench.Split(rows, false) && bench.range.polyteCount == 2);
     CHECK(bench.Caster(0) == (bench.GpuRow(0) | polyte_layout::PolyteAlwaysVisible));
     CHECK(bench.Caster(1) == bench.GpuRow(1));
+}
+
+// 묶음은 그리는 인스턴스마다 후보 하나이고, 정적 몫의 수도 인스턴스로 센다.
+TEST(ShadowCasterLists_GroupsGiveACandidatePerInstance) {
+    CasterBench bench;
+    PolyteSceneBench& scene = bench.scene;
+    REQUIRE(scene.ready && scene.AddGroup(0, DrawMaterialId, 5, 100.0,
+                                          PlainInstanceFlags | RenderInstanceMovable));
+    REQUIRE(scene.AddGroup(1, DrawMaterialId, 70, 100.0,
+                           PlainInstanceFlags | RenderInstanceCastShadowTwoSided));
+    REQUIRE(scene.Apply() && scene.Apply());
+    const uint32 rows[] = {0, 1};
+    REQUIRE(bench.Split(rows, true));
+    REQUIRE(bench.range.polyteCount == 75 && bench.range.polyteStaticCount == 70);
+    for (uint32 slot = 0; slot < 70; ++slot) {
+        CHECK(bench.Caster(slot) == (scene.SlotRow(1, slot) | polyte_layout::PolyteDrawsTwoSided));
+    }
+
+    for (uint32 slot = 0; slot < 5; ++slot) {
+        CHECK(bench.Caster(70 + slot) == scene.SlotRow(0, slot));
+    }
+
+    // 서명은 묶음마다 하나다.
+    REQUIRE(bench.shadows.staticCasters.Size() == 1);
+    CHECK(bench.shadows.staticCasters[0].row == 1);
+
+    // 그림자에 닿는 chunk의 인스턴스만 넣는다.
+    REQUIRE(bench.chunks.SetOnly(1, 64).IsOk() && bench.Split(rows, false));
+    REQUIRE(bench.range.polyteCount == 6 && bench.range.polyteStaticCount == 0);
+    CHECK(bench.Caster(5) == (scene.SlotRow(1, 64) | polyte_layout::PolyteDrawsTwoSided));
 }
 
 // page가 더 올라오면 서명이 달라져 정적 그림자 캐시를 다시 그린다.

@@ -4,7 +4,10 @@
 #include <Renderer/GpuScene.h>
 #include <Renderer/PolyteRowSource.h>
 #include <Renderer/RenderScene.h>
+#include <Renderer/SceneInstance.h>
 #include <Shared/PolyteVisibilityLayout.h>
+
+#include "RowInstances.h"
 
 namespace rocks::render {
 
@@ -67,7 +70,7 @@ Result<void> CollectPolyteFallbacks(const PolyteFallbackInputs& inputs,
     const RenderScene& scene = *inputs.scene;
     const PolyteRowSource source(scene, *inputs.gpuScene, *inputs.meshes, *inputs.polyte);
     Array<SizedBox> boxes(out.boxes.GetAllocator());
-    for (const uint32 row : inputs.rows) {
+    for (const uint32 row : inputs.rows.rows) {
         if (scene.Kind(row) == RenderInstanceKind::Particles ||
             (scene.Flags(row) & RenderInstanceNoMainPass) != 0) {
             continue;
@@ -77,18 +80,21 @@ Result<void> CollectPolyteFallbacks(const PolyteFallbackInputs& inputs,
         PolyteFallbackReason reason =
             inputs.viewDrawsPolyte ? source.FallbackReasonOf(row) : PolyteFallbackReason::Off;
         reason = reason == PolyteFallbackReason::None ? PolyteFallbackReason::Off : reason;
-        ++out.counts[static_cast<uint32>(reason)];
-        const uint32 gpuRow = inputs.gpuScene->GpuRowOf(row);
-        if (gpuRow == NoGpuSceneRow) {
-            continue;
+        const RowInstances drawn(scene, *inputs.gpuScene, inputs.rows.instances, row, 0, false);
+        const uint32 count = drawn.Count(InstanceFacing::Any);
+        out.counts[static_cast<uint32>(reason)] += drawn.IsGroup() ? count : 1;
+        if (auto reserved = boxes.TryEnsureCapacity(boxes.Size() + count); !reserved) {
+            return reserved;
         }
 
-        const Vec3d& extent = scene.WorldBounds(row).boxExtent;
-        const SizedBox sized{PolyteFallbackBox{gpuRow, PackedColorOf(reason)},
-                             extent.x * extent.y * extent.z};
-        if (auto pushed = boxes.TryPushBack(sized); !pushed) {
-            return pushed;
-        }
+        const uint32 firstRow = drawn.IsGroup() ? inputs.gpuScene->GroupRowsOf(row).first
+                                                : inputs.gpuScene->GpuRowOf(row);
+        drawn.ForEach([&](uint32 gpuRow, bool) noexcept {
+            const Vec3d extent =
+                SceneInstanceWorldBounds(scene, SceneInstance{row, gpuRow - firstRow}).boxExtent;
+            (void)boxes.TryPushBack(SizedBox{PolyteFallbackBox{gpuRow, PackedColorOf(reason)},
+                                             extent.x * extent.y * extent.z});
+        });
     }
 
     algo::Sort(boxes.View(), [](const SizedBox& a, const SizedBox& b) noexcept {

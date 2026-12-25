@@ -6948,6 +6948,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     parameters->sceneResources.instanceData.view = instanceDataView.Value();
     parameters->sceneResources.instanceGroups.view = groupViews.groups;
     parameters->sceneResources.instanceCustomData.view = groupViews.custom;
+    const PolyteSceneBuffers polyteScene{instanceDataView.Value(), groupViews.groups,
+                                         polyteSections};
     parameters->sceneResources.instanceIndices.view = instanceIndicesView.Value();
     // InstanceIndices와 나란한 후보 목록(27.4절 — 간추리기 입력)이다.
     auto entryCandidates =
@@ -8382,9 +8384,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // Polyte로 그리는 물체다(Docs/Design/Polyte 5.8.2절). 보통 메시를 그린 대상에 잇는다.
             // 그리지 못하면 이 프레임에는 빠지고 다음 프레임부터 대체 메시로 그린다(PYD24).
             PolyteShadowPlan polytePlan(*allocator_);
-            if (auto planned = PreparePolyteShadows(
-                    sceneFrame, shadowFrame, groupIndex, cachePlan.modes.View(),
-                    instanceDataView.Value(), polyteSections, polytePlan);
+            if (auto planned =
+                    PreparePolyteShadows(sceneFrame, shadowFrame, groupIndex,
+                                         cachePlan.modes.View(), polyteScene, polytePlan);
                 !planned) {
                 renderer_->Polyte().MarkUnavailable(ErrorCodeName(planned.Error()));
             }
@@ -9223,10 +9225,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 Span<const GraphTexture>(captureTargets.colors, RadiaCaptureColorCount);
             polyteTargets.depth = captureTargets.depth;
             polyteTargets.parameters = parameters;
-            polyteTargets.sections = polyteSections;
-            if (auto added =
-                    AddPolyteCards(sceneFrame, polytePages.View(), polyteTargets,
-                                   instanceDataView.Value(), polyteAccesses, importedTextures);
+            if (auto added = AddPolyteCards(sceneFrame, polytePages.View(), polyteTargets,
+                                            polyteScene, polyteAccesses, importedTextures);
                 !added) {
                 renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
                 // 다음 프레임에 대체 메시로 다시 찍는다(RDD45).
@@ -10504,8 +10504,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                      static_cast<float>(forward.z)};
             polyteInputs.renderSize = view.view.renderSize;
             polyteInputs.candidates = view.polyte.candidates.View();
-            polyteInputs.scene = instanceDataView.Value();
-            polyteInputs.sections = polyteSections;
+            polyteInputs.scene = polyteScene.instances;
+            polyteInputs.instanceGroups = polyteScene.instanceGroups;
+            polyteInputs.sections = polyteScene.sections;
             polyteInputs.depth =
                 PolyteExportDepth{depthAttachment, sceneDepthFormat_, view.view.viewRectMin};
             polyteInputs.previousHzb = occlusionPreviousHzb;
@@ -12003,8 +12004,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             if (!polyteViewPlanMade) {
                 polyteViewPlanMade = true;
-                if (auto planned = PreparePolyteViewLists(
-                        sceneFrame, view, instanceDataView.Value(), polyteSections, polyteViewPlan);
+                if (auto planned =
+                        PreparePolyteViewLists(sceneFrame, view, polyteScene, polyteViewPlan);
                     !planned) {
                     renderer_->Polyte().MarkUnavailable(ErrorCodeName(planned.Error()));
                 }
@@ -17371,7 +17372,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                             view.view.renderPath == RenderPath::Deferred && !view.view.wireframe;
                         if (auto collected = CollectPolyteFallbacks(
                                 {renderScene, gpuScene, &renderer_->Meshes(), &renderer_->Polyte(),
-                                 view.MeshRows().rows, drawsPolyte},
+                                 view.MeshRows(), drawsPolyte},
                                 polyteFallbacks);
                             !collected) {
                             return collected;

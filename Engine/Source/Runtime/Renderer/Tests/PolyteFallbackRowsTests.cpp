@@ -18,7 +18,7 @@ using renderer_test::InstanceId;
 using renderer_test::PlainInstanceFlags;
 using Reason = PolyteFallbackReason;
 
-PolyteFallbackInputs InputsOf(const PolyteSceneBench& bench, Span<const uint32> rows,
+PolyteFallbackInputs InputsOf(const PolyteSceneBench& bench, const DrawRows& rows,
                               bool viewDrawsPolyte = true) {
     return PolyteFallbackInputs{&bench.scene,  &bench.gpu, &bench.meshes,
                                 &bench.polyte, rows,       viewDrawsPolyte};
@@ -47,7 +47,7 @@ TEST(PolyteFallback_ReasonsFollowTheConditions) {
     const PolyteRowSource source(bench.scene, bench.gpu, bench.meshes, bench.polyte);
     for (uint32 row = 0; row < 6; ++row) {
         CHECK(source.FallbackReasonOf(row) == expected[row]);
-        CHECK((source.GpuRowOf(row) != NoGpuSceneRow) == (expected[row] == Reason::None));
+        CHECK(source.Draws(row) == (expected[row] == Reason::None));
     }
 
     // 메시에 데이터가 없으면 머티리얼도 틀렸어도 데이터가 이유다.
@@ -98,6 +98,30 @@ TEST(PolyteFallback_CollectsTheBoxes) {
     REQUIRE(CollectPolyteFallbacks(InputsOf(bench, all, false), out).IsOk());
     CHECK(out.boxes.Size() == 3 && CountOf(out, Reason::Off) == 3);
     CHECK(CountOf(out, Reason::NoData) == 0);
+}
+
+// 묶음은 그리는 인스턴스마다 상자 하나이고, 상자의 크기는 인스턴스의 것이다.
+TEST(PolyteFallback_GroupsHaveABoxPerInstance) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.Add(0, DrawMaterialId, PlainInstanceFlags, 1));
+    REQUIRE(bench.AddGroup(1, PolyteSceneBench::TranslucentId, 70, 100.0) && bench.Apply());
+    const uint32 rows[] = {0, 1};
+    PolyteFallbackRows out(bench.allocator);
+    REQUIRE(CollectPolyteFallbacks(InputsOf(bench, Span<const uint32>(rows)), out).IsOk());
+    REQUIRE(out.boxes.Size() == 71);
+    CHECK(CountOf(out, Reason::Material) == 70 && CountOf(out, Reason::NoData) == 1);
+    // 크기가 모두 같아 GPU 행 순서다.
+    for (uint32 slot = 0; slot < 70; ++slot) {
+        CHECK(out.boxes[slot].gpuRow == bench.SlotRow(1, slot) ||
+              out.boxes[slot + 1].gpuRow == bench.SlotRow(1, slot));
+    }
+
+    VisibleInstances only(bench.allocator);
+    REQUIRE(only.SetOnly(1, 66).IsOk());
+    const DrawRows chosen(Span<const uint32>(&rows[1], 1), &only);
+    REQUIRE(CollectPolyteFallbacks(InputsOf(bench, chosen), out).IsOk());
+    REQUIRE(out.boxes.Size() == 1 && CountOf(out, Reason::Material) == 1);
+    CHECK(out.boxes[0].gpuRow == bench.SlotRow(1, 66));
 }
 
 // 이유마다 색이 다르고, 그리지 못한 이유에는 이름이 있다.
