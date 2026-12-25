@@ -26,7 +26,7 @@ namespace {
 
 // 프로젝트 기술자 파일 이름과 내용이다.
 constexpr StringView DescriptorFile = "Scene.rocksproject";
-constexpr StringView DescriptorText = "{}\n";
+constexpr StringView DescriptorText = R"({"fileVersion": 1, "engineVersion": "0.1"})";
 constexpr StringView ContentFolder = "Content";
 constexpr StringView MissingFolder = "NoSuchFolder";
 constexpr StringView BrokenFile = "Broken.rasset";

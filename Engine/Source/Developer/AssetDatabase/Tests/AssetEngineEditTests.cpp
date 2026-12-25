@@ -170,6 +170,43 @@ TEST(AssetEdit_EngineMountRules) {
     CHECK(!fix && fix.Error() == ErrorCode::InvalidArgument);
 }
 
+// 엔진 콘텐츠 보호 집합(EditorPackageSetConfig::protectEngineContent — MaterialEditor 5.7절 ME1b4
+// 세부 1): `/Engine`만 보호 마운트이고 `/Engine`에 만들기는 PermissionDenied(진단 None)다.
+// `/Game` 패키지는 보호 없이 열리고 저장·복제된다(꺼진 집합은 다른 시험들 — 기본값).
+TEST(AssetEdit_ProtectedSetRefusesEngineCreate) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    EngineEditScene scene(env, sources, "engine-edit-protect");
+    REQUIRE(scene.ready);
+    AssetServiceConfig config = scene.Config(env);
+    config.packages.protectEngineContent = true;
+    AssetService service(env.allocator, scene.layout, config);
+    REQUIRE(service.Initialize());
+    EditorPackageSet& set = service.Packages();
+    CHECK(set.ProtectsMount(AssetMount::Engine));
+    CHECK(!set.ProtectsMount(AssetMount::Game));
+
+    auto enginePath = scene.layout.ParsePath("/Engine/Created");
+    REQUIRE(enginePath);
+    AssetDiagnostic failure;
+    auto created = set.Create(enginePath.Value(), IdOf<TestAsset>(), AssetId{}, &failure);
+    CHECK(!created && created.Error() == ErrorCode::PermissionDenied &&
+          failure.code == AssetDiagnosticCode::None);
+    CHECK(set.Count() == 0);
+
+    String out(env.allocator);
+    REQUIRE(service.Info("/Game/Hero", AssetInfoOptions{}, out));
+    const EditorPackageInfo* hero = set.Find(FixedId(HeroId));
+    REQUIRE(hero != nullptr);
+    CHECK(!hero->writeProtected && !hero->readOnly);
+    REQUIRE(set.MarkDirty(FixedId(HeroId)));
+    REQUIRE(set.Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}));
+    AssetDuplicateResult result(env.allocator);
+    REQUIRE(service.Duplicate(scene.lock, "/Game/Hero", "/Game/copies/Hero2", result));
+}
+
 // 엔진 쓰기 잠금(4.7절 5 "EC1b 구현 세부" 1·2): 다른 쪽이 엔진 잠금을 쥐면 `/Engine` 저장은
 // Busy이고
 // `/Game` 저장은 된다. 고아 임시 파일 정리는 엔진 잠금을 못 잡으면 엔진 임시 파일을 남기고(`/Game`

@@ -514,10 +514,12 @@ TEST(AssetOrphan_ServiceDelete) {
           failure.related == FixedId(VillainId) && result.referencerIds.Size() == 1);
 
     // 할당 실패 뒤 고아를 지운다. 긴 경로는 해석의 할당도 실패 지점이다(짧은 경로는 할당하지
-    // 않는다).
+    // 않는다). 경로는 배치의 allocator로 읽는다.
     test::NFailAllocator failing(env.allocator);
     {
-        AssetService parsing(failing, layout, config);
+        ProjectLayout failingLayout(failing);
+        REQUIRE(failingLayout.Initialize(root.Root(), StringView()));
+        AssetService parsing(failing, failingLayout, config);
         REQUIRE(parsing.Initialize());
         AssetDeleteResult attempted(env.allocator);
         failing.FailOnAttempt(1);

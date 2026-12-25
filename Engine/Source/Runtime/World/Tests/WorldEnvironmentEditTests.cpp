@@ -105,13 +105,15 @@ TEST(EnvironmentEdit_UpdatesTheRenderItem) {
     CHECK(cloud.recreated == 0 && cloud.dirty == 1);
     const RenderChange frame = EditedRender<HeterogeneousVolumeComponent>("frame", 2.0f);
     CHECK(frame.recreated == 0 && frame.dirty == 1);
+    const RenderChange capture =
+        EditedRender<SphereReflectionCaptureComponent>("influenceRadius", 50.0f);
+    CHECK(capture.recreated == 0 && capture.dirty == 1);
     // 정수 프레임이 그대로면 보내지 않는다.
     CHECK(EditedRender<HeterogeneousVolumeComponent>("frame", 0.5f).dirty == 0);
 
     // 항목을 다시 만든다.
     CHECK(EditedRender<HeightFogComponent>("settings.fogDensity", 0.5f).recreated == 1);
     CHECK(EditedRender<SkyAtmosphereComponent>("settings.atmosphereHeight", 80.0f).recreated == 1);
-    CHECK(EditedRender<SphereReflectionCaptureComponent>("influenceRadius", 50.0f).recreated == 1);
     CHECK(EditedRender<HeterogeneousVolumeComponent>("stepFactor", 3.0f).recreated == 1);
 }
 

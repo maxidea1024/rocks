@@ -101,7 +101,7 @@ constexpr ContextId WorldContext{0x45505453574cull, 1};
 constexpr uint8 BrokenBytes[] = {0x52, 0x4f, 0x43, 0x4b, 0x00, 0x01};
 // 세션 디스크 프로젝트의 기술자 파일 이름과 내용이다.
 constexpr StringView DescriptorFile = "Scene.rocksproject";
-constexpr StringView DescriptorText = "{}\n";
+constexpr StringView DescriptorText = R"({"fileVersion": 1, "engineVersion": "0.1"})";
 constexpr usize DescriptorPathBytes = 1024;
 
 Text Localized(const Guid& id, StringView source) noexcept {
