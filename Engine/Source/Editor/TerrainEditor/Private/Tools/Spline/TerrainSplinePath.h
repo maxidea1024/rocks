@@ -1,6 +1,5 @@
 #pragma once
 
-#include "TerrainSplineIndices.h"
 #include "TerrainSplineStep.h"
 
 #include <Base/Compiler.h>
@@ -9,6 +8,7 @@
 
 #include <Base/Types.h>
 #include <Core/Result.h>
+#include <TerrainTools/Spline/TerrainSplineIndices.h>
 
 namespace rocks {
 

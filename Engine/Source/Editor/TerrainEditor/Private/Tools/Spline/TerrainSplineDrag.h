@@ -1,7 +1,6 @@
 #pragma once
 
 #include "TerrainSplineHandles.h"
-#include "TerrainSplineIndices.h"
 
 #include <Base/Compiler.h>
 
@@ -20,6 +19,7 @@
 #include <EditorViewport/EditorViewportGizmoTarget.h>
 #include <Terrain/Splines/TerrainSplineNetwork.h>
 #include <TerrainTools/Spline/TerrainSplineEdit.h>
+#include <TerrainTools/Spline/TerrainSplineIndices.h>
 
 namespace rocks {
 
@@ -153,6 +153,8 @@ private:
     TerrainSplineHandle handle_;
     editor::EditorViewportGizmoDrag pull_;
     float startLength_ = 0.0f;
+    // 길이가 양수로만 남는지다: 처음에 양수였거나 끝이 socket에 붙었다. 아니면 음수로만 남는다.
+    bool isForwardOnly_ = true;
     // spline 좌표에서 손잡이가 움직이는 방향이다(단위).
     Vec3d forward_{};
 };

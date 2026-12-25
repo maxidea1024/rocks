@@ -2,12 +2,14 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Inspector/InspectorAssetContext.h>
+#include <Inspector/InspectorFieldOptions.h>
 #include <Inspector/InspectorFieldToggle.h>
 #include <Inspector/InspectorTargets.h>
 #include <Localization/Loc.h>
@@ -318,6 +320,16 @@ public:
     // 사용 예:
     //   layout.SetFieldNote("maxLodLevel", Loc("Lamp.Inherited", "Inherited from the parent."));
     Result<void> SetFieldNote(StringView toolName, Text note) noexcept;
+    // String·Name 필드 하나의 행을 배치가 주는 후보의 콤보로 바꾼다(29장 ST6d12 — 규칙은
+    // InspectorFieldOptions). path는 기준 타입에서 그 필드까지의 도구 이름을 점으로 이은 글이다.
+    // struct 멤버까지 가고, 배열 원소와 InstancedStruct 안의 필드는 맞지 않는다. 필드 자신의 후보
+    // 함수보다 먼저고 필드 공장(InspectorValueEditors::RegisterField)보다는 뒤다. 여러 번이면
+    // 마지막 기록이 이기고, 맞는 행이 없으면 아무 일도 없다. 오류: 빈 path·빈 list InvalidArgument,
+    // 기록 상한 CapacityExceeded, 할당 실패.
+    //
+    // 사용 예:
+    //   layout.SetFieldOptions("start.socketName", Move(options));
+    Result<void> SetFieldOptions(StringView path, InspectorFieldOptions&& options) noexcept;
     // 객체 구획을 기록한다(복사한다 — 객체 거르기·필드 확인은 짓는 쪽이 하고 맞지 않으면 그
     // 구획·행을 짓지 않고 Warning이다). 오류: 빈 category·field·objects·rows·멤버 이름
     // InvalidArgument, objects가 InspectorMaxTargets 넘음·구획 수·행 수 상한 CapacityExceeded,
@@ -422,6 +434,8 @@ public:
     TypeId FieldClassOf(StringView toolName) const noexcept;
     // SetFieldToggle의 마지막 기록이다(없으면 null). 마디가 함께 쥔다.
     SharedPtr<InspectorFieldToggle> FieldToggleOf(StringView toolName) const noexcept;
+    // 도구 이름 tools를 이은 경로의 SetFieldOptions 마지막 기록이다(없으면 null). 마디가 함께 쥔다.
+    SharedPtr<InspectorFieldOptions> FieldOptionsOf(Span<const StringView> tools) const noexcept;
     // SetFieldNote의 마지막 기록이다(없으면 null). 다음 기록·Rollback까지 유효하다.
     const Text* FieldNoteOf(StringView toolName) const noexcept;
 
@@ -518,6 +532,7 @@ private:
         FieldClass,
         FieldToggle,
         FieldNote,
+        FieldOptions,
         CategoryHeader,
         ShowAdvanced,
         // SortCategories 한 번의 시작(이름 없음)과 그 이름들이다.
@@ -540,6 +555,8 @@ private:
         bool expanded = false;
         // 필드 행의 체크 상자다(SetFieldToggle만).
         SharedPtr<InspectorFieldToggle> toggle{};
+        // 필드 행의 후보다(SetFieldOptions만 — name은 필드 경로).
+        SharedPtr<InspectorFieldOptions> options{};
     };
 
     Result<void> Record(EditKind kind, StringView name, InspectorCategoryPriority priority,

@@ -5,18 +5,29 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorViewport/EditorViewportCamera.h>
+#include <EditorViewport/EditorViewportProjection.h>
+#include <Object/ObjectRegistry.h>
+#include <TerrainTools/Spline/TerrainSplineIndices.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 
+#include "../../../Developer/TerrainTools/Tests/TerrainTestSplineMeshes.h"
+#include "../../../Runtime/Terrain/Tests/TerrainSplineSocketTestSupport.h"
+#include "../Private/Tools/Spline/TerrainSplineEditing.h"
+#include "../Private/Tools/Spline/TerrainSplineHandles.h"
+#include "../Private/Tools/Spline/TerrainSplineSelection.h"
 #include "TerrainSplineModeTestSupport.h"
 
 namespace rocks::test::terrain_editor::spline_drag_tests_file {
 
+using namespace rocks::test::terrain_spline;
 using namespace spline_mode_support;
 
 namespace {
@@ -88,6 +99,73 @@ struct SplineDragScene : SplineModeScene {
         EditorModeCall call(modes);
         return call.Mode()->Cursor(*view, pointer);
     }
+};
+
+// 점 1에 세 방향 socket의 메시를 놓고 그 점을 고른, 모드의 것과 따로인 끌기다. 메시의 답은 시험이
+// 정한다.
+constexpr double SplineSocketReach = 100.0;
+
+struct SplineSocketDrag {
+    explicit SplineSocketDrag(SplineDragScene& scene) noexcept {
+        const auto intern = [&](StringView text) noexcept {
+            auto name = scene.tools.setup.GetWorld().Objects().Names()->TryIntern(text);
+            CHECK(name);
+            return name ? name.Value() : Name();
+        };
+        east = intern("East");
+        north = intern("North");
+        west = intern("West");
+        TerrainSplineMeshInfo info;
+        auto selection = SharedPtr<TerrainSplineSelection>::TryMake(TerrainAllocator());
+        if (!selection ||
+            !info.sockets.TryPushBack(
+                SplineTestSocket(north, Vec3d(0.0, SplineSocketReach, 0.0), 90.0)) ||
+            !info.sockets.TryPushBack(SplineTestSocket(east, Vec3d(SplineSocketReach, 0.0, 0.0))) ||
+            !info.sockets.TryPushBack(
+                SplineTestSocket(west, Vec3d(-SplineSocketReach, 0.0, 0.0), 180.0)) ||
+            !meshes.Set(SplineCrossing, Move(info)) ||
+            !scene.Edit([](TerrainSplineEdit& edit) noexcept {
+                TerrainSplinePointValues values = edit.Network().points[1];
+                values.rotation = Rotator<double>();
+                return SetSplineTestMesh(values, SplineCrossing) && edit.SetPoint(1, values).IsOk();
+            })) {
+            return;
+        }
+
+        selection.Value()->terrain = scene.tools.guid;
+        if (!selection.Value()->points.TryPushBack(scene.Point(1))) {
+            return;
+        }
+
+        auto madeEditing = UniquePtr<TerrainSplineEditing>::TryMake(
+            TerrainAllocator(), *scene.tools.target, meshes, Move(selection.Value()));
+        if (!madeEditing) {
+            return;
+        }
+
+        editing = Move(madeEditing.Value());
+        auto madeDrag = UniquePtr<TerrainSplineDrag>::TryMake(TerrainAllocator(),
+                                                              *scene.tools.target, *editing);
+        ready = madeDrag.IsOk();
+        if (ready) {
+            drag = Move(madeDrag.Value());
+        }
+    }
+
+    // 끄는 동안의 segment 0이다. 점 1이 그 끝이다.
+    TerrainSplineSegmentValues End() const noexcept {
+        CHECK(drag->Edited() != nullptr);
+        return drag->Edited() != nullptr ? drag->Edited()->Network().segments[0]
+                                         : TerrainSplineSegmentValues{};
+    }
+
+    Name east;
+    Name north;
+    Name west;
+    TerrainFakeSplineMeshes meshes;
+    UniquePtr<TerrainSplineEditing> editing;
+    UniquePtr<TerrainSplineDrag> drag;
+    bool ready = false;
 };
 
 } // namespace
@@ -377,6 +455,95 @@ TEST(TerrainSplineDrag_PullsTangents) {
     scene.gizmo.mode = EditorViewportGizmoMode::Rotate;
     CHECK(!scene.Press(scene.AtWorld(handle)));
     CHECK(scene.HasNoLogs());
+}
+
+// 점을 옮기거나 돌리는 걸음마다 이웃을 가장 잘 보는 socket에 다시 붙는다. Alt로 만든 점은 메시를
+// 받지 않는다.
+TEST(TerrainSplineDrag_ChoosesSockets) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SplineDragScene scene(env);
+    REQUIRE(scene.StartSplines(env) && scene.PlaceRoad());
+    SplineSocketDrag sockets(scene);
+    REQUIRE(sockets.ready);
+    const Vec3d along = scene.WorldOf(1) - scene.WorldOf(0);
+    TerrainSplineDrag& drag = *sockets.drag;
+
+    // 이웃은 서쪽에 있다. 점을 이웃의 남쪽으로 옮기면 북쪽에 있게 된다.
+    EditorViewportGizmoDelta delta;
+    REQUIRE(drag.Begin(EditorViewportGizmoPart::TranslateXY, {}));
+    delta.translation = Vec3d(1.0, 0.0, 0.0);
+    REQUIRE(drag.Apply(delta));
+    CHECK(sockets.End().endSocket.name == sockets.west && sockets.End().endTangentLength > 0.0f);
+    delta.translation = Vec3d(-along.x, -along.x - along.y, 0.0);
+    REQUIRE(drag.Apply(delta));
+    CHECK(sockets.End().endSocket.name == sockets.north && sockets.End().endTangentLength > 0.0f);
+    // 메시가 없는 이웃의 끝은 그대로다.
+    CHECK(sockets.End().startSocket.name.IsNone());
+    drag.Cancel();
+    CHECK(scene.Network().segments[0].endSocket.name.IsNone());
+
+    // 왼쪽으로 90도 돌리면 서쪽은 점의 북쪽이다.
+    REQUIRE(drag.Begin(EditorViewportGizmoPart::RotateZ, {}));
+    delta.translation = Vec3d();
+    delta.rotation = Quatd::FromUnitAxisAngle(Vec3d::UnitZ(), math::HalfPi<double>);
+    REQUIRE(drag.Apply(delta));
+    CHECK(sockets.End().endSocket.name == sockets.north);
+    drag.Cancel();
+
+    REQUIRE(drag.Begin(EditorViewportGizmoPart::TranslateX, SplineDragAlt));
+    delta = EditorViewportGizmoDelta();
+    delta.translation = Vec3d(SplineDragLength, 0.0, 0.0);
+    for (int32 step = 0; step <= TerrainSplineDrag::CopyDelaySteps; ++step) {
+        REQUIRE(drag.Apply(delta));
+    }
+
+    REQUIRE(drag.Edited() != nullptr && drag.Edited()->Network().segments.Size() == 2);
+    const TerrainSplineNetwork& copied = drag.Edited()->Network();
+    CHECK(copied.points[1].HasMesh() && !copied.points[2].HasMesh());
+    CHECK(copied.segments[1].startPoint == 1 &&
+          copied.segments[1].startSocket.name == sockets.east);
+    drag.Cancel();
+}
+
+// socket에 붙은 끝의 손잡이는 socket에서 그 앞쪽으로 나가고, 길이는 늘 양수다.
+TEST(TerrainSplineDrag_PullsSocketTangents) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SplineDragScene scene(env);
+    REQUIRE(scene.StartSplines(env) && scene.PlaceRoad());
+    SplineSocketDrag sockets(scene);
+    REQUIRE(sockets.ready);
+    REQUIRE(scene.Edit([&](TerrainSplineEdit& edit) noexcept {
+        TerrainSplineSegmentValues values = edit.Network().segments[0];
+        values.endSocket =
+            SplineTestSocket(sockets.west, Vec3d(-SplineSocketReach, 0.0, 0.0), 180.0);
+        values.endTangentLength = -SplineDragTangent;
+        return edit.SetSegment(0, values).IsOk();
+    }));
+
+    const Optional<TerrainSplineEdit> edit = scene.Open();
+    TerrainSplineIndices chosen;
+    REQUIRE(edit && chosen.segments.TryPushBack(0));
+    Array<TerrainSplineHandle> handles(TerrainAllocator());
+    REQUIRE(TerrainSplineHandle::Collect(*edit, chosen, handles) && handles.Size() == 2);
+    const TerrainSplineHandle handle = handles[1];
+    const Vec3d socket = scene.WorldOf(1) - Vec3d(SplineSocketReach, 0.0, 0.0);
+    // 서쪽을 보는 socket에서 음수 길이라 동쪽에 있다.
+    CHECK(handle.isEnd && IsSplineAt(handle.point, socket));
+    CHECK(IsSplineAt(handle.position, socket + Vec3d(SplineDragTangent * 0.5, 0.0, 0.0)));
+
+    const auto projection = editor::EditorViewportProjection::Make(
+        scene.view->Navigation().Camera(), scene.view->PixelSize());
+    REQUIRE(projection);
+    TerrainSplineDrag& drag = *sockets.drag;
+    REQUIRE(drag.BeginTangent(*projection, handle, scene.AtWorld(handle.position).pixel));
+    drag.DragTangent(scene.AtWorld(handle.position + Vec3d(-SplineDragLength, 0.0, 0.0)).pixel);
+    CHECK(sockets.End().endTangentLength == TerrainSplineDrag::MinTangent);
+    drag.DragTangent(scene.AtWorld(handle.position + Vec3d(-SplineDragTangent, 0.0, 0.0)).pixel);
+    CHECK(math::Abs(sockets.End().endTangentLength - SplineDragTangent) <=
+          2.0 * SplineTestTolerance);
+    drag.Cancel();
 }
 
 } // namespace rocks::test::terrain_editor::spline_drag_tests_file

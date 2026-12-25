@@ -13,7 +13,13 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Text/NameComponent.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
 #include <EditorViewport/EditorViewportProjection.h>
+#include <Object/ObjectRegistry.h>
+#include <Terrain/Splines/TerrainSplineMeshesActor.generated.h>
+#include <Terrain/Splines/TerrainSplineMeshesActor.h>
 #include <Terrain/Splines/TerrainSplinesComponent.generated.h>
 #include <Terrain/Splines/TerrainSplinesComponent.h>
 #include <Terrain/World/TerrainInfo.h>
@@ -250,6 +256,57 @@ TerrainSplinePicking::Find(World& world, const editor::EditorViewportProjection&
 
     return picker.best.kind == SplinePickKind::None ? Optional<TerrainSplineHit>()
                                                     : Optional<TerrainSplineHit>(picker.best.hit);
+}
+
+Optional<TerrainSplineHit> TerrainSplinePicking::FindOfMesh(World& world,
+                                                            ObjectHandle component) noexcept {
+    const ObjectHandle holder =
+        component.IsNull() ? ObjectHandle{} : world.GetOwningActor(component);
+    TerrainSplineHit hit;
+    Name source;
+    ObjectHandle owner;
+    // 만든 메시가 아니면 With가 TypeMismatch로 실패한다.
+    const auto read = world.With<TerrainSplineMeshesActor>(
+        holder, [&](const TerrainSplineMeshesActor& meshes) noexcept {
+            hit.terrain = meshes.terrainGuid;
+            owner = meshes.PickTarget();
+            for (const TerrainSplineMeshRecord& record : meshes.meshes) {
+                source = record.component.Handle() == component ? record.source : source;
+            }
+        });
+    if (!read || source.IsNone()) {
+        return {};
+    }
+
+    ObjectRegistry& registry = world.Objects();
+    const auto named = registry.Names()->Acquire(source);
+    if (!named) {
+        return {};
+    }
+
+    const auto find = [&](const auto& objects) noexcept {
+        for (usize index = 0; index < objects.Size(); ++index) {
+            const ObjectHandle object = objects[index];
+            StringBuilder<MaxNameComponentBytes + 1> name(TerrainAllocator());
+            if (!object.IsNull() && registry.GetName(world.Access(), object, name) &&
+                name.View() == named.Value().View()) {
+                return object;
+            }
+        }
+
+        return ObjectHandle{};
+    };
+    const auto found =
+        world.With<TerrainSplinesComponent>(TerrainSplinesComponent::Find(world, owner),
+                                            [&](TerrainSplinesComponent& splines) noexcept {
+                                                hit.object = find(splines.points);
+                                                if (hit.object.IsNull()) {
+                                                    hit.object = find(splines.segments);
+                                                    hit.isSegment = true;
+                                                }
+                                            });
+    return found && !hit.object.IsNull() ? Optional<TerrainSplineHit>(hit)
+                                         : Optional<TerrainSplineHit>();
 }
 
 } // namespace rocks

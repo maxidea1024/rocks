@@ -23,7 +23,8 @@ class SceneViewElements;
 
 } // namespace editor
 
-// 점에서 앞쪽으로 접선 길이의 절반만큼 나간 접선 손잡이 하나다(Docs/Design/Terrain 8.12.5절).
+// 끝이 이어진 자리(점이나 점 메시의 socket)에서 앞쪽으로 접선 길이의 절반만큼 나간 접선 손잡이
+// 하나다(Docs/Design/Terrain 8.12.5절, 8.13.8절).
 struct TerrainSplineHandle {
     // 크기 방식이고 원근 화면일 때, 이 거리(물리 픽셀) 안이면 손잡이를 누른 것이다.
     static constexpr double GrabPixels = 8.0;
@@ -31,7 +32,7 @@ struct TerrainSplineHandle {
     // TerrainSplineEdit의 segment 번호와, 그 끝 쪽인지다.
     uint32 segment = 0;
     bool isEnd = false;
-    // 점과 손잡이의 world 자리다.
+    // 이어진 자리와 손잡이의 world 자리다.
     Vec3d point{};
     Vec3d position{};
 

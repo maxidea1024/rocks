@@ -78,6 +78,10 @@ public:
     Cursor(const EditorViewportPointer& pointer) const noexcept override;
     void OnClick(const EditorViewportClick& click) noexcept override;
     void OnMarquee(const EditorViewportMarquee& marquee) noexcept override;
+
+    // OnClick에서 모드가 받지 않은 click에 맞은 컴포넌트를 모드에 묻는다(빈 곳이면 null). 모드가
+    // 받았으면 참이다. 모드가 없으면 거짓이다.
+    bool OnPicked(const EditorViewportClick& click, ObjectHandle component) noexcept;
     void OnViewFocusLost() noexcept override;
     Optional<EditorViewportGizmoMode> GizmoMode() const noexcept override;
 

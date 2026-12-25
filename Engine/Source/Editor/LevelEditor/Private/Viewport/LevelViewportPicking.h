@@ -38,6 +38,10 @@ using LevelViewportElementResolver = Delegate<Optional<ObjectHandle>(uint64, uin
 // 지형 id → 지형 component다(비면 RenderSceneSubsystem::FindTerrainComponent — 시험이 가짜를 건다).
 using LevelViewportTerrainResolver = Delegate<Optional<ObjectHandle>(render::RenderTerrainId)>;
 
+// 클릭에 맞은 컴포넌트를 편집 모드에 먼저 묻는 함수 꼴이다(51.5절 — EditorMode::OnPicked). 빈
+// 곳이면 null이다. 참이면 모드가 받았고 선택은 바뀌지 않는다.
+using LevelViewportPickedHandler = Delegate<bool(const EditorViewportClick&, ObjectHandle)>;
+
 // picking 대기열 원소의 상태다(42.9절 3).
 enum class LevelViewportPickState : uint8 {
     // 아직 장면 프레임에 실리지 않았다.
@@ -57,9 +61,10 @@ struct LevelViewportPickEntry {
     // Rect: 출력 픽셀 사각형이다(끝 포함, 누른 자리 → 뗀 자리).
     IntVec2 rectMin{};
     IntVec2 rectMax{};
-    // 클릭 정보다(Point).
-    EditorViewportButton button = EditorViewportButton::Left;
-    bool doubleClick = false;
+    // 클릭이다(Point). 모드에 그대로 넘긴다.
+    EditorViewportClick click{};
+    // 결과를 모드에 먼저 물을지다(Point). 누른 뒤로 모드가 바뀌면 거짓이다.
+    bool asksMode = false;
     // 뗄 때 수정키다(클릭·사각형).
     EditorViewportModifiers modifiers{};
     // 사각형이 직교 viewport의 것인가다(Ctrl 빼기 규칙 — 42.9절 4).
@@ -67,10 +72,12 @@ struct LevelViewportPickEntry {
     LevelViewportPickState state = LevelViewportPickState::Waiting;
 };
 
-// 맞은 것이다(47장 47.4절 — 맞은 컴포넌트와 그 소유 Actor). 빈 곳은 둘 다 null이다.
+// 맞은 것이다(47장 47.4절 — 맞은 컴포넌트와 그 소유 Actor). 빈 곳은 셋 다 null이다.
 struct LevelViewportPickHit {
     ObjectHandle actor{};
     ObjectHandle component{};
+    // Actor::PickTarget으로 바꾸기 전의 컴포넌트다. 고를 것이 없어도 null이 아닐 수 있다.
+    ObjectHandle picked{};
 
     bool IsEmpty() const noexcept {
         return actor.IsNull();
@@ -122,6 +129,13 @@ public:
     // 지형 id → component 함수를 건다(비우면 World의
     // RenderSceneSubsystem::FindTerrainComponent — 시험이 가짜를 건다).
     void SetTerrainResolver(LevelViewportTerrainResolver&& resolver) noexcept;
+
+    // 클릭 결과를 먼저 물을 곳을 건다(비우면 묻지 않는다).
+    void SetOnPicked(LevelViewportPickedHandler&& handler) noexcept;
+
+    // 편집 모드가 바뀌었다. 기다리는 클릭은 모드에 묻지 않고 보통 선택을 한다(누를 때의 모드가 받을
+    // 것이었으므로).
+    void ForgetMode() noexcept;
 
     // 클릭을 대기열에 넣는다. viewSize는 viewport 물리 크기(출력 크기)다. 오류: 대상이 없거나
     // viewSize가 비었으면 InvalidArgument, 할당 실패.
@@ -177,7 +191,9 @@ private:
     // 점 결과 칸 하나가 맞은 것이다(인스턴스·지형·편집 요소 칸).
     LevelViewportPickHit HitAt(const render::EditorPickResult& result, usize cell) const noexcept;
     // 점 결과에서 고른 것이다(42.9절 1 — 자른 영역 가운데 칸 먼저, 비면 행 순서 첫 칸).
-    LevelViewportPickHit PickPoint(const render::EditorPickResult& result) const noexcept;
+    // wantsActor면 고를 Actor가 있는 칸, 아니면 맞은 컴포넌트가 있는 칸이다.
+    LevelViewportPickHit PickPoint(const render::EditorPickResult& result,
+                                   bool wantsActor) const noexcept;
     // 사각형 결과의 actor 집합이다(중복 없음, Spawn 순서). 오류: 할당 실패.
     Result<void> PickRect(const render::EditorPickResult& result,
                           Array<ObjectHandle>& out) const noexcept;
@@ -196,6 +212,7 @@ private:
     LevelViewportComponentResolver resolver_;
     LevelViewportElementResolver elementResolver_;
     LevelViewportTerrainResolver terrainResolver_;
+    LevelViewportPickedHandler onPicked_;
     Array<LevelViewportPickEntry> entries_;
     // 지금 선택을 나눠 읽는 칸이다(클릭·사각형마다 다시 읽는다).
     LevelSelectionView selected_;

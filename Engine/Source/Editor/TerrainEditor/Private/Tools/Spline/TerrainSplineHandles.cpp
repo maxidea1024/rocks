@@ -4,15 +4,17 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainSplineHandles.h"
-#include "TerrainSplineIndices.h"
 
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Rotator.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorViewport/EditorViewportProjection.h>
 #include <RenderData/RenderSimpleElements.h>
+#include <Terrain/Splines/TerrainSplineGeometry.h>
+#include <Terrain/Splines/TerrainSplinePlace.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Spline/TerrainSplineEdit.h>
+#include <TerrainTools/Spline/TerrainSplineIndices.h>
 
 namespace rocks {
 
@@ -69,12 +71,15 @@ Result<void> TerrainSplineHandle::Collect(const TerrainSplineEdit& edit,
 
             const TerrainSplinePointValues& at = network.points[point];
             const float length = end == 0 ? values.startTangentLength : values.endTangentLength;
+            const TerrainSplinePlace place =
+                TerrainSplineConnectionPlace(at, end == 0 ? values.startSocket : values.endSocket);
             const TerrainSplineHandle handle{
                 .segment = segment,
                 .isEnd = end == 1,
-                .point = edit.ComponentToWorld().TransformPoint(at.location),
+                .point = edit.ComponentToWorld().TransformPoint(place.location),
                 .position = edit.ComponentToWorld().TransformPoint(
-                    at.location + at.rotation.Vector() * (static_cast<double>(length) * 0.5))};
+                    place.location +
+                    place.rotation.Vector() * (static_cast<double>(length) * 0.5))};
             if (!handle.point.IsFinite() || !handle.position.IsFinite()) {
                 continue;
             }

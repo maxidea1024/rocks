@@ -1,8 +1,31 @@
+#include <Base/InitializerList.h>
 #include <Inspector/InspectorLayoutBuilder.h>
 
 #include "InspectorFieldLookup.h"
 
 namespace rocks::editor {
+
+namespace {
+
+// path가 tools를 점으로 이은 글인지다.
+bool IsPathOf(StringView path, Span<const StringView> tools) noexcept {
+    usize at = 0;
+    for (usize index = 0; index < tools.Size(); ++index) {
+        const StringView separator = index == 0 ? StringView() : StringView(".");
+        for (const StringView part : {separator, tools[index]}) {
+            if (path.ByteCount() - at < part.ByteCount() ||
+                path.SliceBytes(at, part.ByteCount()) != part) {
+                return false;
+            }
+
+            at += part.ByteCount();
+        }
+    }
+
+    return at == path.ByteCount();
+}
+
+} // namespace
 
 InspectorLayoutBuilder::InspectorLayoutBuilder(Allocator& allocator, const TypeLease& base,
                                                Span<const ObjectHandle> targets,
@@ -139,6 +162,28 @@ Result<void> InspectorLayoutBuilder::SetFieldNote(StringView toolName, Text note
     return Record(EditKind::FieldNote, toolName, InspectorCategoryPriority::Default, Move(note));
 }
 
+Result<void> InspectorLayoutBuilder::SetFieldOptions(StringView path,
+                                                     InspectorFieldOptions&& options) noexcept {
+    if (!options.list.IsBound()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto kept = SharedPtr<InspectorFieldOptions>::TryMake(allocator_);
+    if (!kept) {
+        return Result<void>::Failure(kept.Error());
+    }
+
+    if (auto recorded =
+            Record(EditKind::FieldOptions, path, InspectorCategoryPriority::Default, Text());
+        !recorded) {
+        return recorded;
+    }
+
+    *kept.Value() = Move(options);
+    edits_[edits_.Size() - 1].options = Move(kept.Value());
+    return Result<void>::Success();
+}
+
 const InspectorLayoutBuilder::Edit*
 InspectorLayoutBuilder::LastEdit(EditKind kind, StringView name) const noexcept {
     for (usize index = edits_.Size(); index > 0; --index) {
@@ -155,6 +200,18 @@ SharedPtr<InspectorFieldToggle>
 InspectorLayoutBuilder::FieldToggleOf(StringView toolName) const noexcept {
     const Edit* const edit = LastEdit(EditKind::FieldToggle, toolName);
     return edit != nullptr ? edit->toggle : SharedPtr<InspectorFieldToggle>();
+}
+
+SharedPtr<InspectorFieldOptions>
+InspectorLayoutBuilder::FieldOptionsOf(Span<const StringView> tools) const noexcept {
+    for (usize index = edits_.Size(); index > 0; --index) {
+        const Edit& edit = edits_[index - 1];
+        if (edit.kind == EditKind::FieldOptions && IsPathOf(edit.name.View(), tools)) {
+            return edit.options;
+        }
+    }
+
+    return {};
 }
 
 const Text* InspectorLayoutBuilder::FieldNoteOf(StringView toolName) const noexcept {

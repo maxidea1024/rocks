@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
@@ -24,9 +25,9 @@ struct TerrainSplineNetwork;
 //   }
 //
 // 수명: network를 빌리지 않는다. 값이 바뀌면 다시 만든다.
-class TerrainSplineLinks final {
+class ROCKS_TERRAINTOOLS_API TerrainSplineLinks final {
 public:
-    static constexpr uint32 None = ~uint32{0};
+    static constexpr uint32 None = NumericLimits<uint32>::Max();
 
     // 오류: 할당 실패(비어 있다).
     Result<void> Build(const TerrainSplineNetwork& network) noexcept;

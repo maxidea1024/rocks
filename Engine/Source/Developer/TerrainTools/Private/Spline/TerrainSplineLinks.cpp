@@ -3,10 +3,10 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "TerrainSplineIndices.h"
-#include "TerrainSplineLinks.h"
+#include <TerrainTools/Spline/TerrainSplineLinks.h>
 
 #include <Terrain/Splines/TerrainSplineNetwork.h>
+#include <TerrainTools/Spline/TerrainSplineIndices.h>
 
 namespace rocks {
 

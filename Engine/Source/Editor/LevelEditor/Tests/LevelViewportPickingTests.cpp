@@ -47,6 +47,7 @@ using editor::LevelSelectionMarkSink;
 using editor::LevelSelectionOutline;
 using editor::LevelViewportComponentResolver;
 using editor::LevelViewportElementResolver;
+using editor::LevelViewportPickedHandler;
 using editor::LevelViewportPicking;
 using editor::LevelViewportPickState;
 using editor::LevelViewportTerrainResolver;
@@ -515,6 +516,75 @@ TEST(LevelViewportPicking_FollowsPickTarget) {
     REQUIRE(fixture.world->DestroyActor(maker));
     fixture.Click(EditorViewportButton::Left, NoKeys, 1);
     CHECK(fixture.document->Selection().Count() == 0);
+}
+
+// 클릭의 결과는 편집 모드에 먼저 묻는다(51.5절): 바꾸기 전의 컴포넌트를 주고, 받으면 선택이
+// 그대로고, 받지 않으면 보통 선택이다. 사각형, 거부, 잃은 결과는 묻지 않고, 그 사이 모드가 바뀌면
+// 묻지 않는다.
+TEST(LevelViewportPicking_AsksModeFirst) {
+    PickFixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle maker = fixture.Spawn(0);
+    const ObjectHandle made = fixture.Spawn<PickForwarder>(1);
+    REQUIRE((!maker.IsNull() && !made.IsNull()));
+
+    struct Asked {
+        usize count = 0;
+        ObjectHandle component;
+        EditorViewportClick click;
+        bool takes = false;
+    } asked;
+    fixture.picking.SetOnPicked(LevelViewportPickedHandler::CreateLambda(
+        [&asked](const EditorViewportClick& click, ObjectHandle component) noexcept {
+            ++asked.count;
+            asked.component = component;
+            asked.click = click;
+            return asked.takes;
+        }));
+
+    // 받지 않으면 보통 선택이다.
+    fixture.Click(EditorViewportButton::Left, ShiftKey, 0);
+    const ObjectHandle onlyMaker[] = {maker};
+    CHECK(asked.count == 1 && asked.component == fixture.components[0]);
+    CHECK(asked.click.pointer.modifiers.shift && asked.click.pointer.pixel == Vec2d(40.0, 20.0));
+    CHECK(fixture.SelectionIs(onlyMaker));
+
+    // 고를 것이 없는 Actor라도 맞은 컴포넌트는 그대로 준다.
+    asked.takes = true;
+    fixture.Click(EditorViewportButton::Left, NoKeys, 1);
+    CHECK(asked.count == 2 && asked.component == fixture.components[1]);
+    fixture.Click(EditorViewportButton::Right, NoKeys, Empty);
+    CHECK(asked.count == 3 && asked.component.IsNull());
+    CHECK(asked.click.button == EditorViewportButton::Right);
+    CHECK(fixture.SelectionIs(onlyMaker) && fixture.Records() == 1);
+
+    // 사각형은 묻지 않는다.
+    const usize slots[] = {0};
+    fixture.Marquee(NoKeys, false, slots);
+    CHECK(asked.count == 3 && fixture.SelectionIs(onlyMaker));
+
+    // 누른 뒤에 모드가 바뀌었으면 그 클릭은 보통 선택이다. 다음 클릭은 다시 묻는다.
+    const uint64 before = fixture.SendClick(EditorViewportButton::Left, NoKeys);
+    REQUIRE(before != 0);
+    fixture.picking.ForgetMode();
+    fixture.ApplyPoint(before, Empty);
+    CHECK(asked.count == 3 && fixture.document->Selection().Count() == 0);
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0);
+    CHECK(asked.count == 4 && fixture.document->Selection().Count() == 0);
+
+    // 거부한 것과 잃은 것은 묻지 않는다.
+    render::EditorPickResult rejected(fixture.allocator);
+    rejected.request = fixture.SendClick(EditorViewportButton::Left, NoKeys);
+    rejected.status = render::EditorPickStatus::Rejected;
+    fixture.picking.ApplyResult(rejected);
+    REQUIRE(fixture.SendClick(EditorViewportButton::Left, NoKeys) != 0);
+    fixture.picking.DropSent();
+    CHECK(asked.count == 4 && !fixture.picking.HasPending());
+
+    // 지워지는 것은 빈 곳이다.
+    REQUIRE(fixture.world->DestroyActor(maker));
+    fixture.Click(EditorViewportButton::Left, NoKeys, 0);
+    CHECK(asked.count == 5 && asked.component.IsNull());
 }
 
 // 지형(Renderer 45.2.13절 TNR1e): 지형 칸은 그 component의 actor다. 지난 generation은 빈 곳이다.

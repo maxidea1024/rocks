@@ -1578,6 +1578,7 @@ Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
         const bool member = instanced || (at.selector == PathSelector::None &&
                                           field.value.kind == ValueKind::Struct);
         if (instanced) {
+            frame.insideInstanced = true;
             inner = contents.At(step);
         }
 
@@ -1923,6 +1924,22 @@ Result<void> InspectorBuilder::StorePath(InspectorNode& node, const Frame& frame
     return Result<void>::Success();
 }
 
+SharedPtr<InspectorFieldOptions>
+InspectorBuilder::LayoutOptionsOf(const Frame& frame) const noexcept {
+    const InspectorLayoutBuilder* const layout = sources_[currentSource_].layout;
+    if (layout == nullptr || frame.insideInstanced) {
+        return {};
+    }
+
+    for (uint32 step = 0; step < frame.depth; ++step) {
+        if (frame.steps[step].selector != PathSelector::None) {
+            return {};
+        }
+    }
+
+    return layout->FieldOptionsOf(Span<const StringView>(frame.tools, frame.depth));
+}
+
 Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& field,
                                              const TypeSchema& owner, const Frame& frame,
                                              bool topLevel) noexcept {
@@ -1941,6 +1958,7 @@ Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& fi
         }
     }
 
+    node.layoutOptions = LayoutOptionsOf(frame);
     // 배치의 체크 상자가 있으면 필드 자신의 토글 상자를 대신한다(29장 ST6d11).
     node.toggle = node.layoutToggle ? nullptr : InlineToggleOf(field, owner, node.toggleWhenTrue);
     node.value = field.value;
@@ -2149,7 +2167,11 @@ Result<void> InspectorBuilder::AddInstanced(uint32 index, Frame& frame) noexcept
         return kept;
     }
 
-    return AddMembers(view, index, frame);
+    const bool wasInside = frame.insideInstanced;
+    frame.insideInstanced = true;
+    auto added = AddMembers(view, index, frame);
+    frame.insideInstanced = wasInside;
+    return added;
 }
 
 Result<void> InspectorBuilder::AddElements(const FieldSchema& field, StructView elementStruct,

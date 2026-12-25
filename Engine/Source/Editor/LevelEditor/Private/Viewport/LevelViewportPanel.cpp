@@ -126,6 +126,7 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
 
     modeTimer_.Reset();
 
+    picking_.SetOnPicked({});
     interaction_.Reset();
     gizmo_.Reset();
     // 외곽선 표시를 거둔다(레벨이 열린 채 패널이 닫힘 — 다시 그리기 처리기는 먼저 푼다).
@@ -203,6 +204,10 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     interaction_->SetOnMarquee(LevelViewportInteraction::MarqueeHandler::CreateLambda(
         [picker](const EditorViewportMarquee& marquee) noexcept {
             picker->RequestMarqueePick(marquee);
+        }));
+    picking_.SetOnPicked(LevelViewportPickedHandler::CreateLambda(
+        [picker](const EditorViewportClick& click, ObjectHandle component) noexcept {
+            return picker->interaction_->OnPicked(click, component);
         }));
     if (args_.modes != nullptr) {
         interaction_->SetYieldQuery(LevelViewportInteraction::YieldQuery::CreateLambda(
@@ -599,6 +604,7 @@ void LevelViewportPanel::OnActiveModeLeaving(EditorModeManager&, EditorMode* mod
 
 void LevelViewportPanel::OnActiveModeChanged(EditorModeManager&, StringView) noexcept {
     modeDrawFailed_ = false;
+    picking_.ForgetMode();
     gizmo_->ForgetTakenMode();
     // 새 모드의 브러시와 gizmo는 마우스를 움직이기 전에도 지금 자리에 보인다.
     interaction_->RefreshHover();

@@ -29,8 +29,8 @@ inline constexpr TextLiteral ScriptModeName = Loc("LevelEditorModeTests.Name", "
 inline constexpr uint64 ScriptModeCommandDomain = 0x4C45564D4F444553ull;
 
 // 시험 모드의 답과 기록이다(모드보다 오래 산다). 사건은 한 글자씩 쌓는다: 켬 E, 끝 X, 키 누름 K,
-// 화면 만들기 U, 키 뗌 k, 누름 P, 끌기 D, 뗌 R, 누름 잃음 L, hover H, hover 끝 h, 클릭 C, 사각형 M,
-// 편집 명령 Z, Tick T.
+// 화면 만들기 U, 키 뗌 k, 누름 P, 끌기 D, 뗌 R, 누름 잃음 L, hover H, hover 끝 h, 클릭 C, 맞은 것
+// O, 사각형 M, 편집 명령 Z, Tick T.
 struct ModeScript {
     explicit ModeScript(Allocator& allocator) noexcept : events(allocator) {
     }
@@ -50,6 +50,9 @@ struct ModeScript {
     bool takesKey = false;
     bool takesPress = false;
     bool takesClick = false;
+    bool takesPicked = false;
+    // 마지막으로 온 맞은 컴포넌트다.
+    ObjectHandle picked;
     bool needsTick = false;
     bool usesTransformGizmo = true;
     bool allowsSelection = true;
@@ -121,6 +124,13 @@ public:
     bool OnClick(EditorViewportView&, const EditorViewportClick&) noexcept override {
         script_.Add('C');
         return script_.takesClick;
+    }
+
+    bool OnPicked(EditorViewportView&, const EditorViewportClick&,
+                  ObjectHandle component) noexcept override {
+        script_.Add('O');
+        script_.picked = component;
+        return script_.takesPicked;
     }
 
     bool OnMarquee(EditorViewportView&, const EditorViewportMarquee&) noexcept override {

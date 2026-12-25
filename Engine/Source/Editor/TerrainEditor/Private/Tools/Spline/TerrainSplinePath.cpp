@@ -3,11 +3,11 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "TerrainSplineLinks.h"
 #include "TerrainSplinePath.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
+#include <TerrainTools/Spline/TerrainSplineLinks.h>
 
 namespace rocks {
 

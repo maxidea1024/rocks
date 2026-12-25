@@ -52,6 +52,14 @@ bool EditorMode::OnMarquee(EditorViewportView& view,
     return false;
 }
 
+bool EditorMode::OnPicked(EditorViewportView& view, const EditorViewportClick& click,
+                          ObjectHandle component) noexcept {
+    (void)view;
+    (void)click;
+    (void)component;
+    return false;
+}
+
 bool EditorMode::NeedsTick() const noexcept {
     return false;
 }

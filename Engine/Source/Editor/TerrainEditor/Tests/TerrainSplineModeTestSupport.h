@@ -113,8 +113,8 @@ struct SplineModeScene : SculptModeScene {
         return Mode()->SetTool(TerrainToolKind::Splines) && Settle();
     }
 
-    // 편집기의 차례로 누르고 뗀다: 모드가 받지 않은 누름은 클릭이 된다. 둘 가운데 하나를 받았으면
-    // 참이다.
+    // 편집기의 차례로 누르고 뗀다: 모드가 받지 않은 누름은 클릭이 되고, 받지 않은 클릭은 picking의
+    // 답(picked)이 온다. 셋 가운데 하나를 받았으면 참이다.
     bool Click(EditorViewportPointer pointer, const EditorViewportModifiers& held = {}) noexcept {
         pointer.modifiers = held;
         bool isTaken = Press(pointer);
@@ -124,7 +124,8 @@ struct SplineModeScene : SculptModeScene {
             editor::EditorViewportClick click;
             click.pointer = pointer;
             EditorModeCall call(modes);
-            isTaken = call.Mode()->OnClick(*view, click);
+            isTaken =
+                call.Mode()->OnClick(*view, click) || call.Mode()->OnPicked(*view, click, picked);
         }
 
         CHECK(Settle());
@@ -147,6 +148,9 @@ struct SplineModeScene : SculptModeScene {
         CHECK(Settle());
         return isTaken;
     }
+
+    // 다음 클릭에 화면의 picking이 찾을 컴포넌트다. null이면 빈 곳이다.
+    ObjectHandle picked;
 
     bool Undo() noexcept {
         return Level().Undo().IsOk() && Settle();

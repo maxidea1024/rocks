@@ -203,6 +203,8 @@ public:
         bool displayOnly = false;
         bool flagReadOnly = false;
         bool topSetter = false;
+        // InstancedStruct 안인지다(경로 단계에는 표시가 없다). 배치의 후보는 그 안에 닿지 않는다.
+        bool insideInstanced = false;
         // 배치가 이 최상위 필드의 ClassReference 후보를 좁힌 클래스다(RestrictFieldClass — 없으면
         // 빈 TypeId, 아래 마디가 물려받는다).
         TypeId fieldClass{};
@@ -358,6 +360,8 @@ private:
     Result<void> FillElementNode(uint32 index, uint32 container, uint32 element,
                                  const Frame& frame) noexcept;
     // 경로 단계·키를 표에 옮겨 node 경로로 둔다.
+    // 배치가 frame의 필드에 준 후보다(SetFieldOptions — 없거나 원소·InstancedStruct 안이면 null).
+    SharedPtr<InspectorFieldOptions> LayoutOptionsOf(const Frame& frame) const noexcept;
     Result<void> StorePath(InspectorNode& node, const Frame& frame) noexcept;
     // Set·Map 키(keyType 형식의 경로 키)의 표시 글자다(29장 ST6b3b 세부 4 — Map 원소 이름·Set 원소
     // 값 칸).

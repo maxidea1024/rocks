@@ -335,6 +335,16 @@ void LevelViewportInteraction::OnClick(const EditorViewportClick& click) noexcep
     }
 }
 
+bool LevelViewportInteraction::OnPicked(const EditorViewportClick& click,
+                                        ObjectHandle component) noexcept {
+    bool isTaken = false;
+    WithMode([&](EditorMode* mode) noexcept {
+        isTaken = mode != nullptr && mode->OnPicked(view_, click, component);
+    });
+    NotifyModeInput(isTaken);
+    return isTaken;
+}
+
 void LevelViewportInteraction::OnMarquee(const EditorViewportMarquee& marquee) noexcept {
     bool isTaken = false;
     WithMode([&](EditorMode* mode) noexcept {

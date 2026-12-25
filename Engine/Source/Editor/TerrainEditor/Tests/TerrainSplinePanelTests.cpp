@@ -9,22 +9,29 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorView.h>
+#include <Object/ObjectRegistry.h>
 #include <Terrain/Splines/TerrainSplineSegment.generated.h>
 #include <Terrain/Splines/TerrainSplineSegment.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/NoticeBox.h>
+#include <ToolElements/Controls/SearchableComboBox.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Text/TextLabel.h>
 
+#include "../../../Developer/TerrainTools/Tests/TerrainTestSplineMeshes.h"
+#include "../../../Runtime/Terrain/Tests/TerrainSplineSocketTestSupport.h"
 #include "../Private/Mode/TerrainEditText.h"
 #include "../Private/Panel/Spline/TerrainSplineDetails.h"
+#include "../Private/Panel/Spline/TerrainSplineSocketChoices.h"
 #include "../Private/Tools/Spline/TerrainSplineStep.h"
 #include "TerrainPanelTestSupport.h"
 #include "TerrainSplineModeTestSupport.h"
 
 namespace rocks::test::terrain_editor::spline_panel_tests_file {
 
+using namespace rocks::test::terrain_spline;
 using namespace panel_support;
 using namespace spline_mode_support;
 
@@ -234,6 +241,100 @@ TEST(TerrainSplinePanel_ShowsIssue) {
                        "target layer, so it is not painted."));
     REQUIRE(scene.Undo() && scene.Update());
     CHECK(!scene.Mode()->SplineNotice());
+}
+
+// socket의 이름은 보이는 segment 모두의 점 메시에 있는 것만 낸다. 없는 까닭은 지금 이름에 붙는다.
+TEST(TerrainSplineDetails_SocketChoices) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SplineDetailsScene scene(env);
+    REQUIRE(scene.StartSplines(env) && scene.PlaceBend());
+    World& world = scene.tools.setup.GetWorld();
+    const auto intern = [&](StringView text) noexcept {
+        auto name = world.Objects().Names()->TryIntern(text);
+        CHECK(name);
+        return name ? name.Value() : Name();
+    };
+    const auto make = [&](const auto& names) noexcept {
+        TerrainSplineMeshInfo info;
+        for (const StringView name : names) {
+            CHECK(info.sockets.TryPushBack(SplineTestSocket(intern(name), Vec3d())));
+        }
+
+        return info;
+    };
+    TerrainFakeSplineMeshes meshes;
+    const StringView crossing[] = {"North", "East", "North", "West"};
+    const StringView bridge[] = {"West", "North"};
+    REQUIRE(meshes.Set(SplineCrossing, make(crossing)));
+    REQUIRE(meshes.Set(SplineBridge, make(bridge)));
+    const auto place = [&](uint32 point, const AssetId& mesh) noexcept {
+        return scene.Edit([&](TerrainSplineEdit& edit) noexcept {
+            TerrainSplinePointValues values = edit.Network().points[point];
+            return SetSplineTestMesh(values, mesh) && edit.SetPoint(point, values).IsOk();
+        });
+    };
+
+    TerrainSplineSocketChoices choices;
+    REQUIRE(choices.segments.TryPushBack(scene.Segment(0)));
+    REQUIRE(choices.segments.TryPushBack(scene.Segment(1)));
+    Array<String> names(env.allocator);
+    const auto shows = [&](StringView name, StringView label) noexcept {
+        String shown(env.allocator);
+        CHECK(choices.Describe(name, shown));
+        return shown.View() == label;
+    };
+
+    // 두 segment의 시작은 점 0과 1이다.
+    REQUIRE(place(0, SplineCrossing));
+    REQUIRE(choices.Read(world, meshes, names));
+    CHECK(names.IsEmpty() && shows("North", "North (no mesh)"));
+    REQUIRE(place(1, SplineBridge));
+    REQUIRE(choices.Read(world, meshes, names));
+    CHECK(names.Size() == 2 && names[0].View() == "North" && names[1].View() == "West");
+    CHECK(shows("West", "West") && shows("East", "East (missing)"));
+
+    // 하나라도 읽지 못하면 그 까닭이 먼저다. 끝은 점 1과, 메시가 없는 2다.
+    names.Clear();
+    REQUIRE(place(1, AssetId{Guid{7, 7}}));
+    REQUIRE(choices.Read(world, meshes, names));
+    CHECK(names.IsEmpty() && shows("West", "West (mesh not loaded)"));
+    choices.isEnd = true;
+    REQUIRE(choices.Read(world, meshes, names));
+    CHECK(names.IsEmpty() && shows("West", "West (mesh not loaded)"));
+}
+
+// Inspector에서 "Socket Name"은 목록이다. 메시가 없으면 빈 값만 있다.
+TEST(TerrainSplineDetails_SocketRow) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SplineDetailsScene scene(env);
+    REQUIRE(scene.StartSplines(env) && scene.PlaceBend() && scene.MakePanel());
+    REQUIRE(scene.MakeDetails() && scene.Click(scene.AtSegment(0)));
+    const ObjectHandle segment[] = {scene.Segment(0)};
+    REQUIRE(scene.Inspect(segment));
+    ui::PropertyGridSource& rows = scene.inspector->Grid()->Source();
+    for (const StringView side : {StringView("start"), StringView("end")}) {
+        ui::PropertyGridItem item;
+        REQUIRE(scene.FindDetail(side, item));
+        const uint64 key = item.key;
+        ui::SearchableComboBox* combo = nullptr;
+        SharedPtr<ui::Element> cell;
+        for (uint32 index = 0; index < rows.ChildCount(key); ++index) {
+            if (rows.Describe(rows.ChildKey(key, index), item) &&
+                item.internalName == "socketName") {
+                auto made = rows.MakeValueElement(item, scene.allocator);
+                REQUIRE(made);
+                cell = made.Value();
+                combo = ui::ElementCast<ui::SearchableComboBox>(cell.Get());
+            }
+        }
+
+        REQUIRE(combo != nullptr && combo->Combo() != nullptr);
+        CHECK(combo->OptionCount() == 1 && combo->Combo()->SelectedIndex() == 0);
+    }
+
+    CHECK(scene.HasNoLogs());
 }
 
 // 도구가 고른 것을 보일 때만 맨 위에 줄이 있다.

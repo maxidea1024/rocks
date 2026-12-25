@@ -8,6 +8,7 @@
 
 #include <Core/Math/Vector2.h>
 #include <Core/Optional.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 
@@ -39,6 +40,10 @@ struct TerrainSplinePicking {
                                            const editor::EditorViewportProjection& projection,
                                            const Vec2d& pixel,
                                            const TerrainSplineIconStyle& icon) noexcept;
+
+    // component가 spline이 만든 메시(TerrainSplineMeshesActor의 것)면 그것을 만든 점이나
+    // segment다. 아니거나, 만든 것이 방금 없어졌으면 비어 있다. null도 된다.
+    static Optional<TerrainSplineHit> FindOfMesh(World& world, ObjectHandle component) noexcept;
 };
 
 } // namespace rocks

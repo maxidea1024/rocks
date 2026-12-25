@@ -6,10 +6,10 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include <Base/InitializerList.h>
 #include <Terrain/Splines/TerrainSplineNetwork.h>
+#include <TerrainTools/Spline/TerrainSplineIndices.h>
+#include <TerrainTools/Spline/TerrainSplineLinks.h>
 #include <TestSupport/Test.h>
 
-#include "../Private/Tools/Spline/TerrainSplineIndices.h"
-#include "../Private/Tools/Spline/TerrainSplineLinks.h"
 #include "../Private/Tools/Spline/TerrainSplinePath.h"
 #include "../Private/Tools/Spline/TerrainSplineStep.h"
 

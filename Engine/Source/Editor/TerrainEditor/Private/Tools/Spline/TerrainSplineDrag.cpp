@@ -7,6 +7,7 @@
 #include "../TerrainToolTarget.h"
 #include "TerrainSplineDrag.h"
 #include "TerrainSplineEditing.h"
+#include "TerrainSplineNewPoint.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -15,6 +16,8 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorViewport/EditorViewportNavigation.h>
 #include <EditorViewport/EditorViewportProjection.h>
+#include <Terrain/Splines/TerrainSplineGeometry.h>
+#include <Terrain/Splines/TerrainSplinePlace.h>
 #include <Terrain/Splines/TerrainSplinePoint.generated.h>
 #include <Terrain/Splines/TerrainSplinePoint.h>
 #include <Terrain/Splines/TerrainSplinesComponent.generated.h>
@@ -238,6 +241,16 @@ bool TerrainSplineDrag::Apply(const editor::EditorViewportGizmoDelta& delta) noe
 
     Turn(delta.rotation);
     Shift(toLocal_.TransformVector(delta.translation));
+    // 이웃을 가장 잘 보는 socket이 바뀌었을 수 있다. 메시가 없으면 접선의 부호만 다시 고른다(UE).
+    for (const uint32 point : chosen_.points) {
+        if (auto connected = edit_->SetConnections(point, true); !connected) {
+            Log::Error(LogTerrainEditor,
+                       "The connections of a dragged terrain spline point were not chosen again: "
+                       "{Error}",
+                       ErrorCodeName(connected.Error()));
+        }
+    }
+
     ShowPreview();
     return true;
 }
@@ -356,10 +369,16 @@ bool TerrainSplineDrag::Copy(const Vec3d& moved) noexcept {
             TerrainSplinePointValues between = edit->Network().points[split.Value()];
             between.location = values.location;
             between.rotation = values.rotation;
-            const auto placed = edit->SetPoint(split.Value(), between);
-            return placed ? Move(split) : Result<uint32>::Failure(placed.Error());
+            if (auto placed = edit->SetPoint(split.Value(), between); !placed) {
+                return Result<uint32>::Failure(placed.Error());
+            }
+
+            // 끈 자리에서 이웃의 socket을 다시 본다.
+            const auto connected = edit->SetConnections(split.Value(), true);
+            return connected ? Move(split) : Result<uint32>::Failure(connected.Error());
         }
 
+        ClearTerrainSplinePointMesh(values);
         auto added = edit->AddPoint(values);
         if (!added) {
             return added;
@@ -417,7 +436,12 @@ bool TerrainSplineDrag::BeginTangent(const editor::EditorViewportProjection& pro
 
     handle_ = handle;
     startLength_ = handle.isEnd ? values.endTangentLength : values.startTangentLength;
-    const Quatd rotation = edit_->Network().points[point].rotation.ToQuaternion();
+    // 손잡이는 끝이 이어진 자리에서 나간다: 점이거나, 점 메시의 socket이다.
+    const TerrainSplinePointValues& at = edit_->Network().points[point];
+    const TerrainSplineSocket& socket = handle.isEnd ? values.endSocket : values.startSocket;
+    const Quatd rotation = TerrainSplineConnectionPlace(at, socket).rotation.ToQuaternion();
+    // socket에서는 뒤로 나가지 못한다.
+    isForwardOnly_ = startLength_ >= 0.0f || (at.HasMesh() && !socket.name.IsNone());
     forward_ = rotation.GetAxisX();
     const SplineAxes axes =
         SplineAxes::Of(edit_->ComponentToWorld(), forward_, rotation.GetAxisZ());
@@ -436,7 +460,7 @@ void TerrainSplineDrag::DragTangent(const Vec2d& pixel) noexcept {
         return;
     }
 
-    // 손잡이는 점에서 길이의 절반만큼 떨어져 있다.
+    // 손잡이는 이어진 자리에서 길이의 절반만큼 떨어져 있다.
     const Vec3d moved = toLocal_.TransformVector(pull_.Update(pixel).translation);
     const float length = static_cast<float>(startLength_ + 2.0 * Dot(moved, forward_));
     if (!math::IsFinite(length)) {
@@ -445,7 +469,7 @@ void TerrainSplineDrag::DragTangent(const Vec2d& pixel) noexcept {
 
     TerrainSplineSegmentValues values = edit_->Network().segments[handle_.segment];
     float& tangent = handle_.isEnd ? values.endTangentLength : values.startTangentLength;
-    tangent = startLength_ < 0.0f ? math::Min(length, -MinTangent) : math::Max(length, MinTangent);
+    tangent = isForwardOnly_ ? math::Max(length, MinTangent) : math::Min(length, -MinTangent);
     (void)edit_->SetSegment(handle_.segment, values);
     ShowPreview();
 }

@@ -6,6 +6,7 @@
 
 #include "../EditLayers/TerrainEditLayerEntry.h"
 #include "../EditLayers/TerrainEditLayerList.h"
+#include "../Panel/Spline/TerrainSplineSocketChoices.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainToolTarget.h"
 #include "../Tools/Spline/TerrainSplineDeletion.h"
@@ -28,6 +29,7 @@
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorSplineMeshUpdate.h>
 #include <TerrainEditor/TerrainEditorSplineUpdate.h>
+#include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainTools/Spline/TerrainSplineEdit.h>
 #include <TerrainTools/Spline/TerrainSplineLayerIssue.h>
 #include <TerrainTools/Spline/TerrainSplineLayerUpdate.h>
@@ -120,6 +122,11 @@ void TerrainEditMode::SelectAllSplines(bool isSegments) noexcept {
 
 const TerrainSplineSelection* TerrainEditMode::SelectedSplines() const noexcept {
     return kind_ == TerrainToolKind::Splines ? &splines_->Selection() : nullptr;
+}
+
+Result<void> TerrainEditMode::ReadSplineSockets(TerrainSplineSocketChoices& choices,
+                                                Array<String>& out) const noexcept {
+    return choices.Read(target_->GetWorld(), service_.SplineMeshes(), out);
 }
 
 bool TerrainEditMode::CanStepSplines(TerrainSplineStep step) const noexcept {

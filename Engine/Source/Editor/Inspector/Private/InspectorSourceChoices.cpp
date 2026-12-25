@@ -264,8 +264,10 @@ Result<void> InspectorSource::ClassChoices(uint64 key,
 bool InspectorSource::HasValueOptions(const InspectorNode& node) noexcept {
     const bool textValue =
         node.value.kind == ValueKind::Utf8String || node.value.kind == ValueKind::Name;
-    return node.kind == InspectorNodeKind::Value && textValue && node.field != nullptr &&
-           node.field->editor != nullptr && node.field->editor->options != Guid{};
+    const bool hasFunction = node.field != nullptr && node.field->editor != nullptr &&
+                             node.field->editor->options != Guid{};
+    return node.kind == InspectorNodeKind::Value && textValue &&
+           (node.layoutOptions || hasFunction);
 }
 
 Result<void> InspectorSource::ValueOptions(uint64 key, Array<String>& out) const noexcept {
@@ -277,6 +279,16 @@ Result<void> InspectorSource::ValueOptions(uint64 key, Array<String>& out) const
 
     if (!HasValueOptions(*node)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 배치의 후보가 먼저다(29장 ST6d12).
+    if (const SharedPtr<InspectorFieldOptions> options = node->layoutOptions) {
+        auto listed = options->list.Execute(out);
+        if (!listed) {
+            out.Clear();
+        }
+
+        return listed;
     }
 
     // 멤버 함수는 필드 주인(필드 단계를 뗀 경로)에서, static 함수는 대상 없이 부른다.

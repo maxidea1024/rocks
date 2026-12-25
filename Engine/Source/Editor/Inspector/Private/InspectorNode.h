@@ -8,6 +8,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Inspector/FieldHandle.h>
+#include <Inspector/InspectorFieldOptions.h>
 #include <Inspector/InspectorFieldToggle.h>
 #include <Localization/Text.h>
 #include <Meta/PropertyPathSchema.h>
@@ -116,6 +117,8 @@ struct InspectorNode {
     Text layoutNote{};
     SharedPtr<InspectorFieldToggle> layoutToggle{};
     ui::CheckState layoutState = ui::CheckState::Checked;
+    // 배치가 준 후보다(SetFieldOptions — struct 멤버 필드 마디까지).
+    SharedPtr<InspectorFieldOptions> layoutOptions{};
     // 자기나 위 마디의 그 상자가 Unchecked인지다(ReadValues가 채운다).
     bool toggledOff = false;
     // 인라인 토글 bool이다(29장 ST6c1 세부 5 — 토글 행이면 그 필드, 아니면 null). toggleWhenTrue는

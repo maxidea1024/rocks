@@ -194,6 +194,25 @@ ui::PropertyGridContainerKind GridContainerKind(const FieldSchema* field) noexce
     }
 }
 
+// 후보 콤보 칸이다. options는 배치의 후보고(29장 ST6d12), null이면 필드의 후보 함수다.
+Result<InspectorValueCell>
+MakeNodeOptions(const InspectorValueArgs& args,
+                const SharedPtr<InspectorFieldOptions>& options) noexcept {
+    const bool isOffered = options && options->empty == InspectorEmptyOption::Offered;
+    if (!options || (!isOffered && !options->label.IsBound())) {
+        return MakeOptionsValue(args);
+    }
+
+    // label은 배치의 기록과 함께 산다. 없으면 값 그대로다.
+    return MakeLabeledOptionsCell(
+        args,
+        InspectorOptionLabeler::CreateLambda([options](StringView value, String& out) noexcept {
+            return options->label.IsBound() ? options->label.Execute(value, out)
+                                            : out.TryAssign(value);
+        }),
+        options->empty);
+}
+
 } // namespace
 
 InspectorSource::InspectorSource(Allocator& allocator) noexcept
@@ -1575,10 +1594,10 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
                      node->persistId.View(), ErrorCodeName(cell.Error()));
     }
 
-    // 후보 함수가 있는 String·Name 행은 후보 콤보다(Localization 8.4절 LZ5e3 — 읽기 전용 행은
-    // 꺼진 콤보, 다른 콤보 칸과 같다).
+    // 후보 함수나 배치의 후보가 있는 String·Name 행은 후보 콤보다(Localization 8.4절 LZ5e3 — 읽기
+    // 전용 행은 꺼진 콤보, 다른 콤보 칸과 같다).
     if (!customField && HasValueOptions(*node)) {
-        auto cell = MakeOptionsValue(args);
+        auto cell = MakeNodeOptions(args, node->layoutOptions);
         if (!cell) {
             return Result<SharedPtr<ui::Element>>::Failure(cell.Error());
         }

@@ -65,6 +65,8 @@ private:
     using ElementResult = Result<SharedPtr<ui::Element>>;
 
     Result<void> Customize(editor::InspectorLayoutBuilder& layout) noexcept;
+    // 보이는 segment들의 두 끝에 socket의 이름 목록을 붙인다(8.13.8절).
+    Result<void> AddSocketChoices(editor::InspectorLayoutBuilder& layout) noexcept;
     // 켜진 지형 편집 모드다. 아니면 null이다.
     TerrainEditMode* FindMode() const noexcept;
     // 이 객체가 살아 있는 동안 make(*this, allocator)로 칸을 만드는 공장이다.

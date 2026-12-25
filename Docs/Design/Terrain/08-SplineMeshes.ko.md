@@ -169,6 +169,7 @@ UE는 만든 컴포넌트를 지형 Actor의 spline component에 붙이고, Worl
 - **접선 손잡이**는 연결 자리에서 socket의 앞쪽으로 놓인다(ST:1575). socket에 붙은 끝의 길이는 늘 양수다.
 - **Inspector.** 값은 묶음 "Terrain Spline Meshes"에 있다. 이름과 툴팁은 UE의 것에서 "Landscape"만 바꾼다. segment의 "Start"와 "End" 아래의 "Socket Name"은 그 점 메시의 socket을 고르는 목록이다(UE는 이름을 적는 칸이다. 배치가 주는 후보 — RocksStrata 29장 ST6d12).
   - segment를 여럿 골랐으면 모든 점의 메시에 있는 이름만 낸다.
+  - 맨 앞은 "None"이다. 메시에 socket이 없거나 메시가 없을 때의 값이고, socket이 있는데 고르면 가장 맞는 것을 다시 고른다(UE에서 이름을 지운 것과 같다).
   - 지금 이름이 목록에 없으면 까닭을 붙여 맨 앞에 보인다: "(missing)", 점에 메시가 없으면 "(no mesh)", 메시를 읽지 못했으면 "(mesh not loaded)".
   - 고르면 8.13.3절의 처리가 같은 Transaction에서 숨은 값과 접선 길이의 부호를 맞춘다.
 - **패널.** 메시를 읽지 못했으면 spline layer의 문제와 같은 자리에 Error로 보인다.
@@ -177,7 +178,7 @@ UE는 만든 컴포넌트를 지형 Actor의 spline component에 붙이고, Worl
   - 점마다 도착과 출발 접선을 적으므로 World에서 곡선이 같다. 거꾸로 지나는 segment는 두 접선의 부호를 바꾼다.
   - 점의 메시에서 들어온 socket과 나가는 socket의 자리가 다르면 점을 둘 두고 그 사이를 곧게 잇는다.
   - 폭과 roll은 옮기지 않는다(UE와 같다). UE는 만든 메시의 자리마다 점을 두어 메시가 없으면 아무것도 나오지 않는다. 여기서는 곡선에서 바로 얻으므로 메시가 필요 없다.
-  - 길을 찾는 `TerrainSplineLinks`와 `TerrainSplinePath`를 TerrainEditor에서 TerrainTools의 공개 헤더로 옮긴다.
+  - 이음을 읽는 `TerrainSplineLinks`를 TerrainEditor에서 TerrainTools의 공개 헤더로 옮긴다. 손상된 segment(점이 없음) 앞에서도 길이 끝난다.
 
 #### 8.13.9 시험
 

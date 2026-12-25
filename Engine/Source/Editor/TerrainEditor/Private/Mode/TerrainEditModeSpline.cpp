@@ -273,10 +273,15 @@ void TerrainEditMode::AddSpline(const editor::EditorViewportProjection& projecti
     FinishSplineCommand();
 }
 
+bool TerrainEditMode::PicksSplines(const editor::EditorViewportClick& click) const noexcept {
+    return kind_ == TerrainToolKind::Splines &&
+           click.button == editor::EditorViewportButton::Left && !click.pointer.modifiers.alt &&
+           modes_.CanEdit();
+}
+
 bool TerrainEditMode::OnClick(editor::EditorViewportView& view,
                               const editor::EditorViewportClick& click) noexcept {
-    if (kind_ != TerrainToolKind::Splines || click.button != editor::EditorViewportButton::Left ||
-        click.pointer.modifiers.alt || !modes_.CanEdit()) {
+    if (!PicksSplines(click)) {
         return false;
     }
 
@@ -288,7 +293,32 @@ bool TerrainEditMode::OnClick(editor::EditorViewportView& view,
 
     const Optional<TerrainSplineHit> hit = TerrainSplinePicking::Find(
         target_->GetWorld(), *projection, click.pointer.pixel, SplineIcon());
-    const bool isAdding = click.pointer.modifiers.shift;
+    if (!hit) {
+        return false; // 만든 메시를 눌렀을 수 있다. 화면의 picking이 찾아 OnPicked로 준다
+    }
+
+    SelectSpline(view, hit, click.pointer.modifiers.shift);
+    return true;
+}
+
+bool TerrainEditMode::OnPicked(editor::EditorViewportView& view,
+                               const editor::EditorViewportClick& click,
+                               ObjectHandle component) noexcept {
+    if (!PicksSplines(click)) {
+        return false;
+    }
+
+    RefreshStale();
+    if (kind_ == TerrainToolKind::Splines && !IsDraggingSpline()) {
+        SelectSpline(view, TerrainSplinePicking::FindOfMesh(target_->GetWorld(), component),
+                     click.pointer.modifiers.shift);
+    }
+
+    return true;
+}
+
+void TerrainEditMode::SelectSpline(editor::EditorViewportView& view,
+                                   const Optional<TerrainSplineHit>& hit, bool isAdding) noexcept {
     if (hit) {
         (void)splines_->Select(*hit, isAdding);
         if (!splines_->Selection().Contains(hit->object)) {
@@ -304,7 +334,6 @@ bool TerrainEditMode::OnClick(editor::EditorViewportView& view,
 
     FinishSplineSelection();
     view.RequestRedraw();
-    return true;
 }
 
 // --- 키

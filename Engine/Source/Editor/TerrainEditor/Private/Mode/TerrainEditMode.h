@@ -89,6 +89,7 @@ class TerrainPaintLayerEditing;
 class TerrainPasteEffect;
 class TerrainSplineDrag;
 class TerrainSplineEditing;
+class TerrainSplineSocketChoices;
 class TerrainWorldDisplay;
 class TypeRegistry;
 struct TerrainExportFiles;
@@ -97,6 +98,7 @@ struct TerrainRegionClip;
 struct TerrainRegionExport;
 struct TerrainRegionGrid;
 struct TerrainSplineHandle;
+struct TerrainSplineHit;
 struct TerrainSplineIconStyle;
 struct TerrainSplineNetwork;
 struct TerrainSplineSelection;
@@ -244,6 +246,9 @@ public:
     void SelectAllSplines(bool isSegments) noexcept;
     // 도구가 고른 것이다. 도구가 Splines가 아니면 null이다. 다음 명령까지 유효하다.
     const TerrainSplineSelection* SelectedSplines() const noexcept;
+    // segment의 끝에 고를 socket의 이름을 out 뒤에 더한다(TerrainSplineSocketChoices::Read).
+    Result<void> ReadSplineSockets(TerrainSplineSocketChoices& choices,
+                                   Array<String>& out) const noexcept;
     // 길을 따라 고른 것을 옮긴다(TerrainSplineStep).
     bool CanStepSplines(TerrainSplineStep step) const noexcept;
     void StepSplines(TerrainSplineStep step) noexcept;
@@ -582,6 +587,8 @@ public:
                  const Optional<editor::EditorViewportPointer>& pointer) noexcept override;
     bool OnClick(editor::EditorViewportView& view,
                  const editor::EditorViewportClick& click) noexcept override;
+    bool OnPicked(editor::EditorViewportView& view, const editor::EditorViewportClick& click,
+                  ObjectHandle component) noexcept override;
     bool NeedsTick() const noexcept override;
     void Tick(editor::EditorViewportView& view, double seconds) noexcept override;
     Optional<input::MouseCursor>
@@ -852,6 +859,11 @@ private:
     bool PressSpline(editor::EditorViewportView& view,
                      const editor::EditorViewportPointer& pointer) noexcept;
     void AddSpline(const editor::EditorViewportProjection& projection, const Vec2d& pixel) noexcept;
+    // click이 spline을 고르는 것인지다.
+    bool PicksSplines(const editor::EditorViewportClick& click) const noexcept;
+    // 누른 것을 고른다. 비었으면 고른 것을 놓는다(isAdding이면 그대로 둔다).
+    void SelectSpline(editor::EditorViewportView& view, const Optional<TerrainSplineHit>& hit,
+                      bool isAdding) noexcept;
     bool KeySpline(editor::EditorViewportView& view, const editor::EditorViewportKey& key) noexcept;
     // 고르기가 고른 것을 바꿨으면(isChanged) gizmo의 방식을 맞춘다: segment가 있으면 Scale, 점만
     // 있으면 앞의 방식이다.

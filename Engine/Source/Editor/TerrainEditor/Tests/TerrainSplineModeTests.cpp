@@ -9,10 +9,15 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <Object/NativeClass.h>
+#include <Object/ObjectRegistry.h>
 #include <Terrain/EditLayers/TerrainSplineLayer.generated.h>
 #include <Terrain/EditLayers/TerrainSplineLayer.h>
+#include <Terrain/Splines/TerrainSplineMeshesActor.generated.h>
+#include <Terrain/Splines/TerrainSplineMeshesActor.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TestSupport/Test.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.h>
 
 #include "../Private/EditLayers/TerrainEditLayerEditing.h"
 #include "../Private/Mode/TerrainEditText.h"
@@ -585,6 +590,88 @@ TEST(TerrainSplineMode_KeepsRotationWhenOff) {
     const Vec3d forward = scene.Network().points[1].rotation.Vector();
     const Vec3d along = scene.WorldOf(2) - scene.WorldOf(0);
     CHECK(Dot(forward, along) > 0.0);
+    CHECK(scene.HasNoLogs());
+}
+
+// 점, 선, 면에 맞지 않은 클릭은 화면이 찾은 메시로 고른다: 만든 점이나 segment다. 만든 메시가
+// 아니거나 만든 것이 없어졌으면 빈 곳을 누른 것과 같다.
+TEST(TerrainSplineMode_PicksMadeMeshes) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SplineInputScene scene(env);
+    REQUIRE(scene.StartSplines(env) && scene.PlaceBend());
+    World& world = scene.tools.setup.GetWorld();
+    const ObjectHandle point = scene.Point(1);
+    const ObjectHandle segment = scene.Segment(1);
+    ObjectHandle ofPoint;
+    ObjectHandle ofSegment;
+    ObjectHandle ofGone;
+    ObjectHandle other;
+    {
+        auto unrecorded = scene.Level().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        auto holder = world.SpawnActor<TerrainSplineMeshesActor>(SpawnParams{});
+        REQUIRE(holder);
+        const auto add = [&](StringView source) noexcept {
+            auto name = world.Objects().Names()->TryIntern(source);
+            auto made = world.AddComponent<StaticMeshComponent>(holder.Value());
+            CHECK((name && made));
+            CHECK(world.With<TerrainSplineMeshesActor>(
+                holder.Value(), [&](TerrainSplineMeshesActor& meshes) noexcept {
+                    TerrainSplineMeshRecord record;
+                    record.component = WeakObjectRef<StaticMeshComponent>(made.Value());
+                    record.source = name.Value();
+                    meshes.terrainGuid = scene.tools.guid;
+                    return meshes.meshes.TryPushBack(record);
+                }));
+            return made ? made.Value() : ObjectHandle{};
+        };
+        const auto nameOf = [&](ObjectHandle object) noexcept {
+            String name(env.allocator);
+            CHECK(world.Objects().GetName(world.Access(), object, name));
+            return name;
+        };
+        ofPoint = add(nameOf(point).View());
+        ofSegment = add(nameOf(segment).View());
+        ofGone = add("GoneSplineSegment");
+        REQUIRE(world.With<TerrainSplineMeshesActor>(
+            holder.Value(),
+            [&](TerrainSplineMeshesActor& meshes) noexcept { other = meshes.SceneRootHandle(); }));
+    }
+
+    REQUIRE(scene.Settle());
+    scene.gizmo.takes = 0;
+    const auto click = [&](ObjectHandle picked, const EditorViewportModifiers& held = {}) noexcept {
+        scene.picked = picked;
+        return scene.Click(scene.At(SplineTestEmpty), held);
+    };
+    CHECK(click(ofSegment) && scene.Shows({segment}));
+    CHECK(scene.gizmo.takes == 1 && scene.gizmo.mode == EditorViewportGizmoMode::Scale);
+    CHECK(click(ofPoint) && scene.Shows({point}));
+    CHECK(scene.gizmo.mode == EditorViewportGizmoMode::Translate);
+    CHECK(click(ofSegment, SplineTestShift) && scene.Shows({point, segment}));
+    CHECK(click(ofPoint, SplineTestShift) && scene.Shows({segment}));
+
+    // Shift로 다른 것을 누르면 그대로고, 그냥 누르면 놓는다.
+    for (const ObjectHandle nothing : {ofGone, other, ObjectHandle{}}) {
+        REQUIRE(click(ofSegment));
+        CHECK(click(nothing, SplineTestShift) && scene.Shows({segment}));
+        CHECK(click(nothing) && scene.ShowsNone());
+    }
+
+    // 점과 선이 먼저다. Alt는 카메라의 것이다.
+    CHECK(scene.Click(scene.AtPoint(0)) && scene.Shows({scene.Point(0)}));
+    CHECK(!click(ofSegment, {.alt = true}) && scene.Shows({scene.Point(0)}));
+    scene.picked = ofSegment;
+    CHECK(scene.Click(scene.AtPoint(0)) && scene.Shows({scene.Point(0)}));
+
+    // 다른 도구에서는 받지 않는다.
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Select) && scene.Settle());
+    {
+        EditorModeCall call(scene.modes);
+        CHECK(!call.Mode()->OnPicked(*scene.view, {}, ofSegment));
+    }
+
     CHECK(scene.HasNoLogs());
 }
 

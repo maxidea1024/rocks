@@ -8,13 +8,17 @@
 #include "../../Tools/Spline/TerrainSplineSelection.h"
 #include "../../Tools/Spline/TerrainSplineStep.h"
 #include "../Layers/TerrainLayerIconButton.h"
+#include "TerrainSplineSocketChoices.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <Inspector/InspectorClassLayout.h>
+#include <Inspector/InspectorFieldOptions.h>
+#include <Inspector/InspectorValueEditors.h>
 #include <Localization/Loc.h>
 #include <Meta/GeneratedType.h>
 #include <Terrain/Splines/TerrainSplinePoint.generated.h>
@@ -196,7 +200,46 @@ Result<void> TerrainSplineDetails::Customize(editor::InspectorLayoutBuilder& lay
         added = layout.AddCustomRow(SplineDetailsCategory, Move(flip));
     }
 
-    return added;
+    return added && isSegment ? AddSocketChoices(layout) : Move(added);
+}
+
+Result<void>
+TerrainSplineDetails::AddSocketChoices(editor::InspectorLayoutBuilder& layout) noexcept {
+    for (const bool isEnd : {false, true}) {
+        auto made = SharedPtr<TerrainSplineSocketChoices>::TryMake(allocator_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        const SharedPtr<TerrainSplineSocketChoices> choices = made.Value();
+        choices->isEnd = isEnd;
+        if (auto copied = choices->segments.TryAppend(layout.Targets()); !copied) {
+            return copied;
+        }
+
+        editor::InspectorFieldOptions options;
+        // 모드가 끝난 뒤에 남은 칸은 지금 이름만 보인다.
+        options.list = Delegate<Result<void>(Array<String>&)>::CreateLambda(
+            [weak = WeakPtr<TerrainSplineDetails>(WeakFromThis()),
+             choices](Array<String>& out) noexcept {
+                const SharedPtr<TerrainSplineDetails> self = weak.Lock();
+                const TerrainEditMode* const mode = self ? self->FindMode() : nullptr;
+                return mode != nullptr ? mode->ReadSplineSockets(*choices, out)
+                                       : Result<void>::Success();
+            });
+        options.label = editor::InspectorOptionLabeler::CreateLambda(
+            [choices](StringView name, String& out) noexcept {
+                return choices->Describe(name, out);
+            });
+        options.empty = editor::InspectorEmptyOption::Offered;
+        if (auto set = layout.SetFieldOptions(isEnd ? "end.socketName" : "start.socketName",
+                                              Move(options));
+            !set) {
+            return set;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // --- 칸

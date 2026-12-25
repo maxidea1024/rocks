@@ -8,7 +8,7 @@
 #include "../TerrainToolTransaction.h"
 #include "TerrainSplineEditing.h"
 #include "TerrainSplineHit.h"
-#include "TerrainSplineLinks.h"
+#include "TerrainSplineNewPoint.h"
 #include "TerrainSplinePath.h"
 #include "TerrainSplineSelectionStep.h"
 
@@ -26,6 +26,7 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Spline/TerrainSplineEdit.h>
+#include <TerrainTools/Spline/TerrainSplineLinks.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -216,18 +217,6 @@ Result<void> SwitchToSplinePoints(const TerrainSplineEdit& edit,
 
     chosen.segments.Clear();
     return Result<void>::Success();
-}
-
-// 새 점이 고른 점에서 받지 않는 값을 처음 값으로 돌린다: 메시와 그 배율, 메시가 있는 점만 쓰는
-// 칠과 높이 옵션이다(UE도 폭과 감쇠만 복사한다).
-void ClearSplinePointMesh(TerrainSplinePointValues& values) noexcept {
-    const TerrainSplinePointValues fresh;
-    values.layerName = fresh.layerName;
-    values.raisesTerrain = fresh.raisesTerrain;
-    values.lowersTerrain = fresh.lowersTerrain;
-    values.meshOffset = fresh.meshOffset;
-    values.meshScale = fresh.meshScale;
-    values.mesh = fresh.mesh;
 }
 
 } // namespace
@@ -611,7 +600,7 @@ bool TerrainSplineEditing::AddPoint(const Vec3d& location) noexcept {
         if (!chosen.points.IsEmpty()) {
             const uint32 first = chosen.points[0];
             values = edit->Network().points[first];
-            ClearSplinePointMesh(values);
+            ClearTerrainSplinePointMesh(values);
             const Vec3d toNew = at - values.location;
             values.rotation = Rotator<double>::FromDirection(
                 StartsSplineSegment(*edit, first) ? toNew : toNew * -1.0);
