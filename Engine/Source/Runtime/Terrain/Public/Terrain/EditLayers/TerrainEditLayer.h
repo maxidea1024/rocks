@@ -25,7 +25,7 @@ namespace rocks {
 // 있다(UE WITH_EDITORONLY_DATA — 게임은 병합·쿠킹 결과만 읽는다, TND2). 클래스와 능력 질의는 모든
 // 빌드에 있다. 높이·weight 데이터는 component 편집 소스에 guid로 붙는다(TerrainEditLayerData).
 // 종류는 하위 클래스가 정한다: TerrainStandardLayer(도구로 고침), TerrainSplineLayer(spline
-// 래스터), TerrainProceduralLayer(스크립트 brush — TN15).
+// 래스터), TerrainProceduralLayer(내용을 계산하는 layer — TerrainPatchLayer).
 //
 // 능력 질의 일곱은 UE와 같은 이름·뜻이다(BP brush는 Rocks 스크립트 brush). 값을 바꾸는 조작(만들기·
 // 지우기·합치기·순서)은 TerrainTools TerrainEditLayerOps(TN2d)가 EditObjects로 한다 — 이 클래스는

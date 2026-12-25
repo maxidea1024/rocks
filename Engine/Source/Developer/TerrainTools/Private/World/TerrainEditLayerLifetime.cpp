@@ -253,6 +253,52 @@ Result<TerrainEditLayerData> TerrainLayerOpsNeutralEntry(const Guid& layer,
     return Result<TerrainEditLayerData>::Success(Move(entry));
 }
 
+// 새 layer가 모든 component에 넣을 중립 항목을 entries에 만들고, 넣기가 할당하지 않게 자리를 미리
+// 잡는다. components는 그 component들이다. World를 바꾸지 않는다. 실패는 원인을 적은 Error와 그
+// 오류다.
+ErrorCode TerrainLayerOpsPrepareEntries(const TerrainLayerOpsStack& stack, StringView operation,
+                                        const Guid& layer, TerrainWorldEdit& edit,
+                                        Array<ObjectHandle>& components,
+                                        Array<TerrainEditLayerData>& entries) noexcept {
+    if (auto reserved = components.TryReserve(edit.ComponentCount()); !reserved) {
+        return TerrainLayerOpsFailed(stack.terrainGuid, operation, "reserve its component list",
+                                     reserved.Error());
+    }
+
+    if (auto reserved = entries.TryReserve(edit.ComponentCount()); !reserved) {
+        return TerrainLayerOpsFailed(stack.terrainGuid, operation, "reserve its entry list",
+                                     reserved.Error());
+    }
+
+    for (usize index = 0; index < edit.ComponentCount(); ++index) {
+        TerrainComponentEditData& data = edit.EditData(index);
+        if (data.FindLayer(layer) != nullptr) {
+            const IntVec2 key = edit.ComponentKey(index);
+            Log::Error(LogTerrainTools,
+                       "Terrain {Terrain} component at grid key ({X}, {Y}) already has data "
+                       "for the new edit layer {Layer}",
+                       stack.terrainGuid, key.x, key.y, layer);
+            return ErrorCode::InvalidArgument;
+        }
+
+        auto entry = TerrainLayerOpsNeutralEntry(layer, data.VertexCount());
+        if (!entry) {
+            return TerrainLayerOpsFailed(stack.terrainGuid, operation, "prepare the new entry",
+                                         entry.Error());
+        }
+
+        if (auto reserved = data.layers.TryReserve(data.layers.Size() + 1); !reserved) {
+            return TerrainLayerOpsFailed(stack.terrainGuid, operation, "reserve a component entry",
+                                         reserved.Error());
+        }
+
+        (void)entries.TryPushBack(Move(entry.Value()));
+        (void)components.TryPushBack(edit.ComponentAt(index));
+    }
+
+    return ErrorCode::None;
+}
+
 } // namespace
 
 Result<TerrainEditLayerRefusal> CanDeleteTerrainEditLayer(World& world, ObjectHandle terrain,
@@ -350,43 +396,6 @@ Result<Guid> CreateTerrainEditLayer(World& world, ObjectHandle terrain, TypeId k
 
         TerrainWorldEdit& edit = opened.Value();
         Array<TerrainEditLayerData> entries(TerrainAllocator());
-        if (auto reserved = components.TryReserve(edit.ComponentCount()); !reserved) {
-            return Result<Guid>::Failure(TerrainLayerOpsFailed(
-                stack.terrainGuid, operation, "reserve its component list", reserved.Error()));
-        }
-
-        if (auto reserved = entries.TryReserve(edit.ComponentCount()); !reserved) {
-            return Result<Guid>::Failure(TerrainLayerOpsFailed(
-                stack.terrainGuid, operation, "reserve its entry list", reserved.Error()));
-        }
-
-        for (usize index = 0; index < edit.ComponentCount(); ++index) {
-            TerrainComponentEditData& data = edit.EditData(index);
-            if (data.FindLayer(layer) != nullptr) {
-                const IntVec2 key = edit.ComponentKey(index);
-                Log::Error(LogTerrainTools,
-                           "Terrain {Terrain} component at grid key ({X}, {Y}) already has data "
-                           "for the new edit layer {Layer}",
-                           stack.terrainGuid, key.x, key.y, layer);
-                return Result<Guid>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            auto entry = TerrainLayerOpsNeutralEntry(layer, data.VertexCount());
-            if (!entry) {
-                return Result<Guid>::Failure(TerrainLayerOpsFailed(
-                    stack.terrainGuid, operation, "prepare the new entry", entry.Error()));
-            }
-
-            // 뒤 넣기가 할당하지 않게 자리를 미리 잡는다(용량만 바뀐다).
-            if (auto reserved = data.layers.TryReserve(data.layers.Size() + 1); !reserved) {
-                return Result<Guid>::Failure(TerrainLayerOpsFailed(
-                    stack.terrainGuid, operation, "reserve a component entry", reserved.Error()));
-            }
-
-            (void)entries.TryPushBack(Move(entry.Value()));
-            (void)components.TryPushBack(edit.ComponentAt(index));
-        }
-
         // 이름을 받지 않았으면 객체를 만든 뒤에 그 종류에게 묻는다.
         Optional<Name> chosen;
         if (name) {
@@ -439,8 +448,20 @@ Result<Guid> CreateTerrainEditLayer(World& world, ObjectHandle terrain, TypeId k
             }
         }
 
-        for (usize index = 0; failure == ErrorCode::None && index < edit.ComponentCount();
-             ++index) {
+        // 데이터를 저장하지 않는 layer(15.3절)는 component에 넣을 것이 없다. 종류만으로는 알 수
+        // 없어 만든 객체에 묻는다.
+        if (failure == ErrorCode::None) {
+            auto facts = TerrainLayerOpsReadFacts(world, created);
+            if (!facts) {
+                failure = TerrainLayerOpsFailed(stack.terrainGuid, operation,
+                                                "read the new edit layer", facts.Error());
+            } else if (facts.Value().storesData) {
+                failure = TerrainLayerOpsPrepareEntries(stack, operation, layer, edit, components,
+                                                        entries);
+            }
+        }
+
+        for (usize index = 0; failure == ErrorCode::None && index < entries.Size(); ++index) {
             TerrainLayerEntryRecord record;
             record.component = edit.ComponentAt(index);
             record.layerGuid = layer;
@@ -452,8 +473,7 @@ Result<Guid> CreateTerrainEditLayer(World& world, ObjectHandle terrain, TypeId k
             }
         }
 
-        for (usize index = 0; failure == ErrorCode::None && index < edit.ComponentCount();
-             ++index) {
+        for (usize index = 0; failure == ErrorCode::None && index < entries.Size(); ++index) {
             TerrainComponentEditData& data = edit.EditData(index);
             auto inserted = data.TryInsertLayer(data.layers.Size(), Move(entries[index]));
             if (inserted) {
@@ -510,12 +530,12 @@ Result<void> DeleteTerrainEditLayer(World& world, ObjectHandle terrain, const Gu
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto locked = TerrainLayerOpsLockedRefusal(world, stack);
-    if (!locked) {
-        return Result<void>::Failure(locked.Error());
+    auto facts = TerrainLayerOpsReadFacts(world, stack.layers[stack.target]);
+    if (!facts) {
+        return Result<void>::Failure(facts.Error());
     }
 
-    if (locked.Value() != TerrainEditLayerRefusal::None) {
+    if (facts.Value().locked) {
         (void)TerrainLayerOpsRefuse(stack, layer, "Cannot delete a locked edit layer");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -529,7 +549,7 @@ Result<void> DeleteTerrainEditLayer(World& world, ObjectHandle terrain, const Gu
     }
 
     Array<ObjectHandle> components(TerrainAllocator());
-    {
+    if (facts.Value().storesData) {
         auto opened = TerrainLayerOpsOpenEdit(world, stack, operation, sink);
         if (!opened) {
             return Result<void>::Failure(opened.Error());

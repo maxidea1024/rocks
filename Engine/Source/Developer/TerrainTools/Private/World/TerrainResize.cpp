@@ -230,6 +230,11 @@ Result<void> ResizeCollect(const TerrainWorldEdit& edit, const TerrainVertexSour
         }
 
         for (usize layer = 0; layer < stack.guids.Size(); ++layer) {
+            // 데이터를 저장하지 않는 layer는 새 크기로 다시 계산한다.
+            if (!edit.LayerAt(layer).state.storesData) {
+                continue;
+            }
+
             if (auto copied = sampler.CopyLayer(edit, stack.guids[layer], out.layerGuids[layer],
                                                 made.Value());
                 !copied) {

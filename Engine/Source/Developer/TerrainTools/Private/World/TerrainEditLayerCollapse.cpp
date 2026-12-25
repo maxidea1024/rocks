@@ -9,6 +9,7 @@
 #include "TerrainWorldMergeInputs.h"
 
 #include <Base/Guid.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
@@ -310,6 +311,9 @@ Result<usize> TerrainLayerOpsEntryPosition(const TerrainWorldEdit& edit,
     return position;
 }
 
+// 데이터를 저장하지 않는 layer의 항목 자리다.
+constexpr usize TerrainLayerOpsNoEntry = NumericLimits<usize>::Max();
+
 // 바꿀 component 하나다: 결과 layer 항목 자리와 결과 항목(맞바꾼 뒤 원래 항목을 쥔다).
 struct TerrainLayerOpsCollapseChange {
     ObjectHandle component{};
@@ -353,18 +357,19 @@ ErrorCode TerrainLayerOpsMergeLayers(const TerrainInfo& info, const TerrainWorld
 
     for (const usize layerIndex : layers) {
         const TerrainWorldEditLayer& layer = edit.LayerAt(layerIndex);
-        const TerrainEditLayerData* entry = data.FindLayer(layer.state.layerGuid);
-        if (entry == nullptr) {
-            return ErrorCode::InvalidArgument;
+        const TerrainEditLayerData* entry = nullptr;
+        if (const ErrorCode missing = TerrainWorldFindEntry(data, layer, entry);
+            missing != ErrorCode::None) {
+            return missing;
         }
 
-        auto input = TerrainWorldHeightInput(layer, *entry, vertexCount, scratch.zeroAlpha);
+        auto input = TerrainWorldHeightInput(layer, entry, vertexCount, scratch.zeroAlpha);
         if (!input) {
             return input.Error();
         }
 
         TerrainHeightMergeLayer height = input.Value();
-        height.visible = height.visible || forceVisible;
+        height.visible = height.visible || (forceVisible && entry != nullptr);
         (void)scratch.heightLayers.TryPushBack(height);
         (void)scratch.entries.TryPushBack(entry);
     }
@@ -410,8 +415,8 @@ ErrorCode TerrainLayerOpsMergeLayers(const TerrainInfo& info, const TerrainWorld
     for (usize slot = 0; slot < layers.Size(); ++slot) {
         Span<TerrainWeightMergePlane> row(scratch.planes.Data() + slot * paintCount, paintCount);
         TerrainWeightMergeLayer input = TerrainWorldWeightInput(
-            edit.LayerAt(layers[slot]), *scratch.entries[slot], scratch.ids.View(), row);
-        input.visible = input.visible || forceVisible;
+            edit.LayerAt(layers[slot]), scratch.entries[slot], scratch.ids.View(), row);
+        input.visible = input.visible || (forceVisible && scratch.entries[slot] != nullptr);
         scratch.weightLayers[slot] = input;
     }
 
@@ -815,6 +820,8 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
     const usize layerCount = stack.layers.Size();
     Array<TerrainLayerOpsCollapseChange> changes(TerrainAllocator());
     Array<ObjectHandle> components(TerrainAllocator());
+    // 항목을 뺄 layer다(위 layer부터). 데이터를 저장하지 않는 layer는 없다.
+    Array<Guid> stored(TerrainAllocator());
     // 없앨 layer 객체다(위 layer부터 — UE 지우기 순).
     Array<ObjectHandle> objects(TerrainAllocator());
     if (auto reserved = objects.TryReserve(layerCount - 1); !reserved) {
@@ -871,6 +878,11 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
         for (usize index = 0; index < componentCount; ++index) {
             const TerrainComponentEditData& data = edit.EditData(index);
             for (usize layerIndex = 0; layerIndex < layerCount; ++layerIndex) {
+                if (!edit.LayerAt(layerIndex).state.storesData) {
+                    positions[index * layerCount + layerIndex] = TerrainLayerOpsNoEntry;
+                    continue;
+                }
+
                 auto position =
                     TerrainLayerOpsEntryPosition(edit, stack, index, stack.guids[layerIndex]);
                 if (!position) {
@@ -906,6 +918,15 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
         // 위 layer부터 지운다(UE CollapseAllEditLayers). 자리는 그때 자리다: 앞에서 뺀 항목 가운데
         // 더 앞 자리에 있던 것만큼 당긴다.
         for (usize layerIndex = layerCount - 1; layerIndex > 0; --layerIndex) {
+            if (!edit.LayerAt(layerIndex).state.storesData) {
+                continue;
+            }
+
+            if (auto noted = stored.TryPushBack(stack.guids[layerIndex]); !noted) {
+                return Result<void>::Failure(TerrainLayerOpsFailed(
+                    stack.terrainGuid, operation, "list the removed layers", noted.Error()));
+            }
+
             for (usize index = 0; index < componentCount; ++index) {
                 const usize original = positions[index * layerCount + layerIndex];
                 usize position = original;
@@ -948,9 +969,9 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
     }
 
     ErrorCode first = ErrorCode::None;
-    for (usize layerIndex = layerCount - 1; layerIndex > 0; --layerIndex) {
-        if (auto removed = TerrainLayerOpsRemoveEntries(world, stack, operation, components.View(),
-                                                        stack.guids[layerIndex]);
+    for (const Guid& guid : stored) {
+        if (auto removed =
+                TerrainLayerOpsRemoveEntries(world, stack, operation, components.View(), guid);
             !removed && first == ErrorCode::None) {
             first = removed.Error();
         }

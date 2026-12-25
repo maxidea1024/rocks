@@ -84,11 +84,11 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
     }
 
     for (usize layerIndex = 0; layerIndex < layerCount; ++layerIndex) {
-        const TerrainEditLayerData* layerData =
-            data.FindLayer(edit.LayerAt(layerIndex).state.layerGuid);
-        if (layerData == nullptr) {
-            // 묶음 열기(TerrainEditData::Create)가 모든 layer 데이터를 확인했다.
-            return ErrorCode::InvalidArgument;
+        const TerrainEditLayerData* layerData = nullptr;
+        if (const ErrorCode found =
+                TerrainWorldFindEntry(data, edit.LayerAt(layerIndex), layerData);
+            found != ErrorCode::None) {
+            return found;
         }
 
         (void)entries.TryPushBack(layerData);
@@ -124,8 +124,8 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
 
     for (usize layerIndex = 0; layerIndex < layerCount; ++layerIndex) {
         Span<TerrainWeightMergePlane> row(planes.Data() + layerIndex * paintCount, paintCount);
-        layers[layerIndex] = TerrainWorldWeightInput(edit.LayerAt(layerIndex), *entries[layerIndex],
-                                                     ids.View(), row);
+        layers[layerIndex] =
+            TerrainWorldWeightInput(edit.LayerAt(layerIndex), entries[layerIndex], ids.View(), row);
     }
 
     if (auto merged =

@@ -370,3 +370,6 @@
   - 적용 기록은 높이와 weight의 상태를 따로 갖고, 내려간 레벨의 패치는 `missing` 행으로 남아 쿠킹이 거절한다.
   - `TerrainPatchSet`은 병합과 합성 읽기에서만 만든다. 텍스처를 읽지 못해도 다른 조작은 된다.
   - 처음 붙이기는 Transaction을 닫을 때 새로 생긴 패치에만 한다. Collapse All은 UE처럼 패치 layer를 바닥에 합친다.
+- 개정 247(2026-12-25): TN15a1 구현(미빌드, 문법 검사까지).
+  - `TerrainEditLayerState::storesData`와 15.3절의 자리들, `TerrainPatchLayer`("Patches"), weight 병합의 `TerrainWeightBlendMode::Excluded`.
+  - 시험: `TerrainPatchLayerOpsTests.cpp`(만들기, 지우기, 접근 거절, Clear와 Collapse, Collapse All의 되돌리기, component 더하기), 제외 평면, 크기 바꾸기.

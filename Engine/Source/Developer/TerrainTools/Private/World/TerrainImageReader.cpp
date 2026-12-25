@@ -119,16 +119,21 @@ Result<TerrainImageReader> TerrainImageReader::Open(World& world, const Guid& te
         return Opened::Failure(edit.Error());
     }
 
-    bool hasLayer = layerGuid == nullptr;
-    for (usize index = 0; !hasLayer && index < edit.Value().LayerCount(); ++index) {
-        hasLayer = edit.Value().LayerAt(index).state.layerGuid == *layerGuid;
-    }
-
-    if (!hasLayer) {
-        return Opened::Failure(ErrorCode::NotFound);
-    }
-
     if (layerGuid != nullptr) {
+        const TerrainEditLayerState* layer = nullptr;
+        for (usize index = 0; layer == nullptr && index < edit.Value().LayerCount(); ++index) {
+            const TerrainEditLayerState& state = edit.Value().LayerAt(index).state;
+            layer = state.layerGuid == *layerGuid ? &state : nullptr;
+        }
+
+        if (layer == nullptr) {
+            return Opened::Failure(ErrorCode::NotFound);
+        }
+
+        if (!layer->storesData) {
+            return Opened::Failure(ErrorCode::Unsupported);
+        }
+
         opened.layer = *layerGuid;
     }
 

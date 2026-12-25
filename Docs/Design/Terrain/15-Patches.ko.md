@@ -56,7 +56,7 @@
 
 ### 15.4 `TerrainPatchComponent`
 
-필드는 모두 `#if ROCKS_WITH_EDITOR_DATA` 안의 `EditorOnly`다. 안쪽 변경은 설정 함수로도 할 수 있다(`SetEnabled`, `SetPriority`, `SetTerrain`, `SetEditLayer`).
+클래스가 `ROCKS_CLASS(EditorOnly)`라 쿠킹 데이터와 게임 World에는 없다. 필드의 쓰기(편집, undo, 설정 함수)는 모두 setter의 `Apply`를 지나 바뀐 것을 알린다.
 
 | 필드 | 기본 | 뜻 |
 | --- | --- | --- |

@@ -14,8 +14,8 @@ namespace rocks {
 
 namespace {
 
-// component의 edit layer 데이터다. Create가 모든 묶음 layer의 데이터가 있음을 확인했고, 묶음이
-// 바뀌면 다시 만든다는 계약이므로 없으면 계약 위반이다.
+// component의 edit layer 데이터다. Create가 데이터를 저장하는 layer의 데이터가 있음을 확인했고,
+// 묶음이 바뀌면 다시 만든다는 계약이므로 없으면 계약 위반이다.
 const TerrainEditLayerData& ReadLayerData(const TerrainEditComponent& component,
                                           const Guid& layerGuid) noexcept {
     const TerrainEditLayerData* layer = component.data->FindLayer(layerGuid);
@@ -66,8 +66,8 @@ Result<TerrainEditAccess> TerrainEditData::ReadHeights(const Guid& layerGuid,
                                                        const TerrainVertexRect& rect,
                                                        Span<uint16> out) const noexcept {
     using ReadResult = Result<TerrainEditAccess>;
-    if (FindLayerState(layerGuid) == nullptr) {
-        return ReadResult::Failure(ErrorCode::InvalidArgument);
+    if (const ErrorCode refused = CheckStoredLayer(layerGuid); refused != ErrorCode::None) {
+        return ReadResult::Failure(refused);
     }
 
     if (auto valid = ValidateRect(rect, out.Size()); !valid) {
@@ -84,8 +84,8 @@ Result<TerrainEditAccess> TerrainEditData::ReadHeightAlpha(const Guid& layerGuid
                                                            const TerrainVertexRect& rect,
                                                            Span<uint16> out) const noexcept {
     using ReadResult = Result<TerrainEditAccess>;
-    if (FindLayerState(layerGuid) == nullptr) {
-        return ReadResult::Failure(ErrorCode::InvalidArgument);
+    if (const ErrorCode refused = CheckStoredLayer(layerGuid); refused != ErrorCode::None) {
+        return ReadResult::Failure(refused);
     }
 
     if (auto valid = ValidateRect(rect, out.Size()); !valid) {
@@ -103,8 +103,12 @@ Result<TerrainEditAccess> TerrainEditData::ReadWeights(const Guid& layerGuid,
                                                        const TerrainVertexRect& rect,
                                                        Span<uint8> out) const noexcept {
     using ReadResult = Result<TerrainEditAccess>;
-    if (FindLayerState(layerGuid) == nullptr || layerInfo.IsNull()) {
+    if (layerInfo.IsNull()) {
         return ReadResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (const ErrorCode refused = CheckStoredLayer(layerGuid); refused != ErrorCode::None) {
+        return ReadResult::Failure(refused);
     }
 
     if (auto valid = ValidateRect(rect, out.Size()); !valid) {
@@ -200,8 +204,14 @@ Result<TerrainEditAccess> TerrainEditData::ReadCombinedHeights(const Guid& layer
         const TerrainEditComponent& component = components_[static_cast<usize>(touched[slot])];
         for (usize index = 0; index <= selected; ++index) {
             const TerrainEditLayerState& state = layers_[index];
-            const TerrainEditLayerData& data = ReadLayerData(component, state.layerGuid);
             TerrainHeightMergeLayer& layer = mergeLayers[index];
+            layer = TerrainHeightMergeLayer{};
+            layer.visible = false;
+            if (!state.storesData) {
+                continue;
+            }
+
+            const TerrainEditLayerData& data = ReadLayerData(component, state.layerGuid);
             auto alpha = terrain_merge_height_alpha::HeightAlphaInput(
                 state.heightBlendMode, data.heightAlpha.View(), vertexCount, zeroAlpha);
             if (!alpha) {

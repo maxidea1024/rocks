@@ -10,6 +10,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
+#include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Edit/TerrainEditLayerData.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainEngineAssetIds.h>
@@ -59,6 +60,10 @@ Result<void> TerrainWorldOrderPaintLayers(const TerrainInfo& info,
     out.Clear();
     Array<TerrainWorldPaintOrder> ordered(TerrainAllocator());
     for (const TerrainEditLayerData* entry : entries) {
+        if (entry == nullptr) {
+            continue;
+        }
+
         for (const TerrainEditLayerWeights& weights : entry->weights) {
             bool seen = false;
             for (const TerrainWorldPaintOrder& order : ordered) {
@@ -100,7 +105,7 @@ ErrorCode TerrainWorldFindPaintBlends(const Guid& terrainGuid, IntVec2 key,
     for (const AssetId& id : ids) {
         TerrainPaintLayerBlend blend;
         auto found = paintLayers.Find(id, blend);
-        // 원천은 물은 칠 layer의 값이어야 하고, 구멍 표지는 구멍 layer id와 맞아야 한다(틀리면
+        // 소스는 물은 칠 layer의 값이어야 하고, 구멍 마커는 구멍 layer id와 맞아야 한다(틀리면
         // 구멍이 빼기·edit layer alpha로 섞인다).
         const bool consistent =
             blend.layerInfo == id && blend.hole == (id == EngineTerrainHoleLayerId);
@@ -121,18 +126,32 @@ ErrorCode TerrainWorldFindPaintBlends(const Guid& terrainGuid, IntVec2 key,
     return ErrorCode::None;
 }
 
+ErrorCode TerrainWorldFindEntry(const TerrainComponentEditData& data,
+                                const TerrainWorldEditLayer& layer,
+                                const TerrainEditLayerData*& entry) noexcept {
+    entry = layer.state.storesData ? data.FindLayer(layer.state.layerGuid) : nullptr;
+    return layer.state.storesData && entry == nullptr ? ErrorCode::InvalidArgument
+                                                      : ErrorCode::None;
+}
+
 Result<TerrainHeightMergeLayer> TerrainWorldHeightInput(const TerrainWorldEditLayer& layer,
-                                                        const TerrainEditLayerData& entry,
+                                                        const TerrainEditLayerData* entry,
                                                         usize vertexCount,
                                                         Array<uint16>& zeroAlpha) noexcept {
+    if (entry == nullptr) {
+        TerrainHeightMergeLayer nothing;
+        nothing.visible = false;
+        return Result<TerrainHeightMergeLayer>::Success(nothing);
+    }
+
     auto alpha = terrain_merge_height_alpha::HeightAlphaInput(
-        layer.state.heightBlendMode, entry.heightAlpha.View(), vertexCount, zeroAlpha);
+        layer.state.heightBlendMode, entry->heightAlpha.View(), vertexCount, zeroAlpha);
     if (!alpha) {
         return Result<TerrainHeightMergeLayer>::Failure(alpha.Error());
     }
 
     TerrainHeightMergeLayer input;
-    input.heights = entry.heights.View();
+    input.heights = entry->heights.View();
     input.heightAlpha = alpha.Value();
     input.blendMode = layer.state.heightBlendMode;
     input.alpha = layer.state.heightAlpha;
@@ -141,7 +160,7 @@ Result<TerrainHeightMergeLayer> TerrainWorldHeightInput(const TerrainWorldEditLa
 }
 
 TerrainWeightMergeLayer TerrainWorldWeightInput(const TerrainWorldEditLayer& layer,
-                                                const TerrainEditLayerData& entry,
+                                                const TerrainEditLayerData* entry,
                                                 Span<const AssetId> ids,
                                                 Span<TerrainWeightMergePlane> row) noexcept {
     for (usize paint = 0; paint < ids.Size(); ++paint) {
@@ -149,7 +168,9 @@ TerrainWeightMergeLayer TerrainWorldWeightInput(const TerrainWorldEditLayer& lay
         // 구멍 layer는 병합이 늘 Additive·alpha 1로 섞는다(TerrainMerge::MergeWeights).
         plane.blendMode = layer.IsSubtractive(ids[paint]) ? TerrainWeightBlendMode::Subtractive
                                                           : TerrainWeightBlendMode::Additive;
-        if (const TerrainEditLayerWeights* weights = entry.FindWeights(ids[paint])) {
+        const TerrainEditLayerWeights* const weights =
+            entry != nullptr ? entry->FindWeights(ids[paint]) : nullptr;
+        if (weights != nullptr) {
             plane.weights = weights->weights.View();
             plane.alpha = weights->alpha.View();
         }
@@ -160,7 +181,7 @@ TerrainWeightMergeLayer TerrainWorldWeightInput(const TerrainWorldEditLayer& lay
     TerrainWeightMergeLayer input;
     input.planes = Span<const TerrainWeightMergePlane>(row.Data(), ids.Size());
     input.alpha = layer.weightAlpha;
-    input.visible = layer.state.visible;
+    input.visible = layer.state.visible && entry != nullptr;
     return input;
 }
 

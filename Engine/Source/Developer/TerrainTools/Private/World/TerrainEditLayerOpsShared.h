@@ -61,6 +61,8 @@ struct TerrainLayerOpsFacts {
     bool visible = true;
     bool locked = false;
     bool editingTools = false;
+    // component마다 데이터를 저장하는지다(NeedsPersistentTextures).
+    bool storesData = true;
     bool collapsesTo = false;
     bool collapsedAway = false;
     bool heightAlpha = false;

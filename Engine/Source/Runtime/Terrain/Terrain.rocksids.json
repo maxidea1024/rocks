@@ -1571,6 +1571,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainPatchLayer",
+      "id": "b7ddc9ecb0794f5690d026953240e711",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainPerLodMaterial",
       "id": "a204cb27ce3045919f8c655daeb5ae5e",
       "aliases": [],

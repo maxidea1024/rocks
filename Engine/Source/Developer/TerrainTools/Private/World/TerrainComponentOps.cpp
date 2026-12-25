@@ -250,7 +250,7 @@ Result<void> ComponentOpsPlan(const TerrainInfo& info, Span<const IntVec2> keys,
     return Result<void>::Success();
 }
 
-// 주인의 edit layer 번호와 도구 편집 여부를 읽는다.
+// 주인의 edit layer 가운데 데이터를 저장하는 것의 번호와 도구 편집 여부를 읽는다.
 Result<void> ComponentOpsReadLayers(World& world, ObjectHandle owner,
                                     Array<ComponentOpsLayer>& out) noexcept {
     TerrainLayerOpsStack stack;
@@ -262,6 +262,10 @@ Result<void> ComponentOpsReadLayers(World& world, ObjectHandle owner,
         auto facts = TerrainLayerOpsReadFacts(world, stack.layers[index]);
         if (!facts) {
             return Result<void>::Failure(facts.Error());
+        }
+
+        if (!facts.Value().storesData) {
+            continue;
         }
 
         const ComponentOpsLayer layer{stack.guids[index], facts.Value().editingTools};

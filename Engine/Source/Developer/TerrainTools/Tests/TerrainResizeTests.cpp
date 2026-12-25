@@ -7,6 +7,7 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
+#include <Terrain/EditLayers/TerrainPatchLayer.generated.h>
 #include <TerrainTools/World/TerrainResize.h>
 #include <TerrainTools/World/TerrainResizeOps.h>
 #include <TestSupport/Test.h>
@@ -142,6 +143,37 @@ TEST(Terrain_ResizeExpandKeepsVertices) {
     REQUIRE(PartsMerge(scene.GetWorld(), scene.guid));
     CHECK(scene.MergedHeight(5, 9) == ResizeOldHeight(4, 4, 14, 21));
     CHECK(scene.logs.ToolErrors() == 0 && scene.logs.ToolWarnings() == 0);
+}
+
+// 데이터를 저장하지 않는 layer는 객체만 옮긴다. 저장하는 layer의 높이는 그것이 없을 때와 같다.
+TEST(Terrain_ResizeKeepsPatchLayers) {
+    ResizeScene scene(2, 3, true);
+    REQUIRE(scene.ready);
+    TerrainSettings settings(TerrainAllocator());
+    TerrainDiscardChangeSink discard;
+    REQUIRE(CreateTerrainEditLayer(scene.GetWorld(), scene.owner,
+                                   ObjectTypeIdOf<TerrainPatchLayer>(), Name{}, settings, discard));
+    REQUIRE(scene.Resize(ResizeTo(15, 1, TerrainResizeMode::Expand)));
+    REQUIRE(scene.layers.Size() == 2);
+    bool storesData[2] = {};
+    CHECK(scene.GetWorld().With<Terrain>(scene.owner, [&](Terrain& terrain) noexcept {
+        for (usize index = 0; index < 2; ++index) {
+            CHECK(scene.GetWorld().With<TerrainEditLayer>(
+                terrain.editLayers[index], [&](TerrainEditLayer& layer) noexcept {
+                    storesData[index] = layer.NeedsPersistentTextures();
+                }));
+        }
+    }));
+    CHECK(storesData[0] && !storesData[1]);
+    constexpr IntVec2 Offset(-1, -5);
+    for (int32 y = 0; y <= 30; ++y) {
+        for (int32 x = 0; x <= 15; ++x) {
+            REQUIRE(scene.LayerHeight(scene.layers[0], x, y) ==
+                    ResizeOldHeight(x + Offset.x, y + Offset.y, 14, 21));
+        }
+    }
+
+    CHECK(PartsMerge(scene.GetWorld(), scene.guid));
 }
 
 // 줄이면 가운데가 남는다. 새 component 하나보다 작은 쪽은 넓어진다.

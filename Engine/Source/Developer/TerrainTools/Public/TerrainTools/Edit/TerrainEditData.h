@@ -54,7 +54,8 @@ public:
     // 묶음을 만든다. layers는 아래가 0번이다.
     // 실패(InvalidArgument): 허용 밖 componentSizeQuads, null data, data의 component 크기가 다름,
     // sectionBase가 component 크기의 배수가 아님, sectionBase + componentSizeQuads가 int32를 넘침,
-    // 같은 sectionBase 두 번, null이거나 겹친 layerGuid, layer 데이터가 없는 component. data의
+    // 같은 sectionBase 두 번, null이거나 겹친 layerGuid, 데이터를 저장하는 layer의 항목이 없거나
+    // 저장하지 않는 layer(storesData 거짓)의 항목이 있는 component. data의
     // Validate 실패는 그 오류 그대로다. 할당 실패는 OutOfMemory.
     static Result<TerrainEditData> Create(int32 componentSizeQuads,
                                           Span<const TerrainEditComponent> components,
@@ -68,11 +69,11 @@ public:
 
     // edit layer 높이를 읽는다. out은 사각형 정점 수이고, 어느 component에도 없는 정점은 바꾸지
     // 않는다(그 수가 결과의 skippedVertices). 실패(InvalidArgument): 모르는 layerGuid, min > max,
-    // out 길이가 다름.
+    // out 길이가 다름. 데이터를 저장하지 않는 layer는 Unsupported다.
     Result<TerrainEditAccess> ReadHeights(const Guid& layerGuid, const TerrainVertexRect& rect,
                                           Span<uint16> out) const noexcept;
 
-    // edit layer height alpha를 읽는다. 평면이 없는 component는 0(alpha 0, 표지 없음)이다. 실패는
+    // edit layer height alpha를 읽는다. 평면이 없는 component는 0(alpha 0, 마커 없음)이다. 실패는
     // ReadHeights와 같다.
     Result<TerrainEditAccess> ReadHeightAlpha(const Guid& layerGuid, const TerrainVertexRect& rect,
                                               Span<uint16> out) const noexcept;
@@ -103,7 +104,8 @@ public:
 
     // edit layer 높이를 쓴다. 걸친 component 모두에 쓰고, 어느 component에도 없는 정점 값은
     // 버린다. 실패(InvalidArgument — 아무것도 바꾸지 않는다): 모르는 layerGuid, 잠긴 layer,
-    // supportsEditingTools가 거짓인 layer, min > max, values 길이가 다름. sink 실패는 그 오류
+    // supportsEditingTools가 거짓인 layer, min > max, values 길이가 다름. 데이터를 저장하지 않는
+    // layer는 Unsupported다. sink 실패는 그 오류
     // 그대로(바뀐 것 없음), 할당 실패는 OutOfMemory(바뀐 것 없음).
     Result<TerrainEditAccess> WriteHeights(const Guid& layerGuid, const TerrainVertexRect& rect,
                                            Span<const uint16> values) noexcept;
@@ -115,7 +117,7 @@ public:
 
     // edit layer의 칠 layer weight를 쓴다. 평면이 없는 component에는 0이 아닌 값을 쓸 때만 평면을
     // 만들고(alpha 평면 없이 — alpha 1·더하기), 쓴 뒤 component 평면이 전부 0이면 평면을 뺀다(UE
-    // SetAlphaData의 DeleteLayerIfAllZero). alpha 평면이 있는 weight 평면은 0이어도 섞기 표지로
+    // SetAlphaData의 DeleteLayerIfAllZero). alpha 평면이 있는 weight 평면은 0이어도 섞기 마커로
     // 병합을 바꾸므로 빼지 않는다. 칠 제한·다른 layer 맞춤(5.6절)은 하지 않는다(TN8). 실패:
     // WriteHeights와 같고, null layerInfo도 InvalidArgument다.
     Result<TerrainEditAccess> WriteWeights(const Guid& layerGuid, const AssetId& layerInfo,
@@ -157,6 +159,9 @@ private:
 
     Result<void> ValidateRect(const TerrainVertexRect& rect, usize valueCount) const noexcept;
     const TerrainEditLayerState* FindLayerState(const Guid& layerGuid) const noexcept;
+    // layerGuid의 데이터를 읽거나 쓸 수 있는지다. 모르는 layer는 InvalidArgument, 데이터를 저장하지
+    // 않는 layer는 Unsupported다.
+    ErrorCode CheckStoredLayer(const Guid& layerGuid) const noexcept;
     bool Overlap(int32 componentIndex, const TerrainVertexRect& rect,
                  LocalRect& local) const noexcept;
     usize CountSkippedVertices(const TerrainVertexRect& rect) const noexcept;

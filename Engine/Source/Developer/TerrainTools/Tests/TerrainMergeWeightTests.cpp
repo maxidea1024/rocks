@@ -576,6 +576,45 @@ TEST(TerrainTools_WeightPremultipliedGroups) {
     CHECK(out[0] == 127 && out[1] == 128);
 }
 
+// 제외한 평면은 앞 값을 그대로 두고, 그 값은 묶음의 합에도 들지 않는다. Passthrough면 같은 묶음의
+// 앞 값이 합에 들어 다른 칠 layer가 달라진다(15.6절).
+TEST(TerrainTools_WeightExcludedPlanes) {
+    const TerrainPaintLayerBlend blends[4] = {
+        MakeBlend(TerrainLayerBlendMethod::PremultipliedAlphaBlending, GroundGroup),
+        MakeBlend(TerrainLayerBlendMethod::PremultipliedAlphaBlending, GroundGroup),
+        MakeBlend(TerrainLayerBlendMethod::None),
+        MakeBlend(TerrainLayerBlendMethod::None, NoGroup, true)};
+    const uint8 baseWeights[4][1] = {{153}, {102}, {77}, {255}};
+    TerrainWeightMergePlane base[4];
+    for (usize paint = 0; paint < 4; ++paint) {
+        base[paint].weights = Span<const uint8>(baseWeights[paint]);
+    }
+
+    // 위 layer는 0번만 1로 섞고 나머지를 제외한다.
+    const uint8 full[1] = {255};
+    const uint16 fullAlpha[1] = {TerrainAlphaCodec::Pack(1.0f, TerrainAlphaCodec::FlagAlphaBlend)};
+    TerrainWeightMergePlane top[4];
+    top[0].weights = Span<const uint8>(full);
+    top[0].alpha = Span<const uint16>(fullAlpha);
+    top[0].blendMode = TerrainWeightBlendMode::AlphaBlend;
+    for (usize paint = 1; paint < 4; ++paint) {
+        top[paint].blendMode = TerrainWeightBlendMode::Excluded;
+    }
+
+    TerrainWeightMergeLayer layers[2];
+    layers[0].planes = Span<const TerrainWeightMergePlane>(base);
+    layers[1].planes = Span<const TerrainWeightMergePlane>(top);
+    uint8 out[4] = {};
+    REQUIRE(MergeSingleVertex(blends, layers, out));
+    CHECK(out[0] == 255 && out[1] == 102 && out[2] == 77 && out[3] == 255);
+
+    // 모두 제외하면 아무것도 바뀌지 않는다.
+    top[0] = TerrainWeightMergePlane{};
+    top[0].blendMode = TerrainWeightBlendMode::Excluded;
+    REQUIRE(MergeSingleVertex(blends, layers, out));
+    CHECK(out[0] == 153 && out[1] == 102 && out[2] == 77 && out[3] == 255);
+}
+
 // 묶음 안 특이 섞기(둘째 단계 — UE usf:231–312). 앞 값 A 0.6·B 0.4(표준 layer). 절차 layer가
 // 두 칠 layer를 AlphaBlend로 다루고 A는 표지 AlphaBlend·alpha 1·weight 1, B는 weight 0·표지
 // Additive다. S = 0이므로 A = lerp(0.6, 1, 1) = 1, B = 0.4 · (1 − 0) + 0 = 0.4, 합 1.4로 나눠
@@ -830,7 +869,7 @@ TEST(TerrainTools_WeightsRejectInvalidArguments) {
     expectRejected(shortAlpha, 1.0f, 6);
 
     TerrainWeightMergePlane badMode[2];
-    badMode[0].blendMode = static_cast<TerrainWeightBlendMode>(4);
+    badMode[0].blendMode = static_cast<TerrainWeightBlendMode>(5);
     expectRejected(badMode, 1.0f, 6);
 
     // planes 수가 칠 layer 수와 다름.

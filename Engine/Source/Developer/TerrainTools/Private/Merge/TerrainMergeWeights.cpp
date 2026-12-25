@@ -91,7 +91,7 @@ float PremultipliedWeightBlend(float previous, float current, float groupSum,
            editAlpha * current / math::Max(groupSum, 1.0f);
 }
 
-// AlphaBlend 표지의 lerp·min·max다(UE usf:278–289·324–335 — 표지 0은 부르는 쪽이 다룬다).
+// AlphaBlend 마커의 lerp·min·max다(UE usf:278–289·324–335 — 마커 0은 부르는 쪽이 다룬다).
 float BlendWeightByFlags(float previous, float current, float alpha, uint8 flags) noexcept {
     using terrain_shader_math::ShaderLerp;
     if (flags == TerrainAlphaCodec::FlagAlphaBlend) {
@@ -110,6 +110,19 @@ bool InSamePremultipliedGroup(const TerrainPaintLayerBlend& output,
     return other.IsPremultipliedAlphaBlended() && other.blendGroup == output.blendGroup;
 }
 
+// 앞 값을 그대로 두는 방식인지다.
+bool KeepsPreviousWeight(TerrainWeightBlendMode blendMode) noexcept {
+    return blendMode == TerrainWeightBlendMode::Passthrough ||
+           blendMode == TerrainWeightBlendMode::Excluded;
+}
+
+// other번 칠 layer가 output의 묶음에 드는지다. 이 edit layer가 제외한 것은 들지 않는다.
+bool IsInWeightGroup(const WeightEditStep& step, const TerrainPaintLayerBlend& output,
+                     usize other) noexcept {
+    return step.planes[other].blendMode != TerrainWeightBlendMode::Excluded &&
+           InSamePremultipliedGroup(output, step.paintLayers[other]);
+}
+
 // 묶음 섞기 칠 layer 하나(UE usf:165–313). blendMode는 출력 칠 layer의 방식이고 묶음의 다른 칠
 // layer도 그 방식으로 센다(UE와 같다). Additive·AlphaBlend만 온다.
 float MergePremultipliedWeight(const WeightEditStep& step, usize target,
@@ -119,7 +132,7 @@ float MergePremultipliedWeight(const WeightEditStep& step, usize target,
     float groupSum = 0.0f;
     bool needsNonAdditiveStep = false;
     for (usize other = 0; other < step.paintLayers.Size(); ++other) {
-        if (!InSamePremultipliedGroup(output, step.paintLayers[other])) {
+        if (!IsInWeightGroup(step, output, other)) {
             continue;
         }
 
@@ -148,7 +161,7 @@ float MergePremultipliedWeight(const WeightEditStep& step, usize target,
     targetWeight = 0.0f;
     float adjustedSum = 0.0f;
     for (usize other = 0; other < step.paintLayers.Size(); ++other) {
-        if (!InSamePremultipliedGroup(output, step.paintLayers[other])) {
+        if (!IsInWeightGroup(step, output, other)) {
             continue;
         }
 
@@ -180,7 +193,7 @@ uint16 MergeWeightTexel(const WeightEditStep& step, usize target) noexcept {
     const TerrainWeightBlendMode blendMode =
         paintLayer.hole ? TerrainWeightBlendMode::Additive : plane.blendMode;
     const float previous = ReadMergedWeight(PreviousWeight(step, target));
-    if (blendMode == TerrainWeightBlendMode::Passthrough) {
+    if (KeepsPreviousWeight(blendMode)) {
         return PackMergedWeight(previous);
     }
 
@@ -305,7 +318,7 @@ void MergeEditLayerChunk(Span<const TerrainPaintLayerBlend> paintLayers,
         const TerrainWeightMergePlane& plane = layer.planes[target];
         const TerrainWeightBlendMode blendMode =
             paintLayer.hole ? TerrainWeightBlendMode::Additive : plane.blendMode;
-        if (blendMode != TerrainWeightBlendMode::Passthrough && plane.alpha.IsEmpty() &&
+        if (!KeepsPreviousWeight(blendMode) && plane.alpha.IsEmpty() &&
             !paintLayer.IsPremultipliedAlphaBlended()) {
             const uint8* weights = plane.weights.IsEmpty() ? nullptr : plane.weights.Data() + first;
             if (blendMode == TerrainWeightBlendMode::Subtractive) {
@@ -351,7 +364,7 @@ bool IsValidWeightMergeLayer(const TerrainWeightMergeLayer& layer, usize paintLa
             !IsWeightPlaneSize(plane.alpha.Size(), vertexCount) ||
             (plane.weights.IsEmpty() && !plane.alpha.IsEmpty()) ||
             static_cast<uint8>(plane.blendMode) >
-                static_cast<uint8>(TerrainWeightBlendMode::AlphaBlend)) {
+                static_cast<uint8>(TerrainWeightBlendMode::Excluded)) {
             return false;
         }
 

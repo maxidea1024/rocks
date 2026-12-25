@@ -255,6 +255,7 @@ Result<TerrainLayerOpsFacts> TerrainLayerOpsReadFacts(World& world, ObjectHandle
         facts.visible = value.visible;
         facts.locked = value.locked;
         facts.editingTools = value.SupportsEditingTools();
+        facts.storesData = value.NeedsPersistentTextures();
         facts.collapsesTo = value.SupportsCollapsingTo();
         facts.collapsedAway = value.SupportsBeingCollapsedAway();
         facts.heightAlpha = value.SupportsAlphaForTargetType(TerrainToolTargetType::Heightmap);

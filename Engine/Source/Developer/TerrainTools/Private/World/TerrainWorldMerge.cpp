@@ -278,14 +278,13 @@ void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
         ErrorCode failure = ErrorCode::None;
         for (usize layerIndex = 0; layerIndex < edit.LayerCount(); ++layerIndex) {
             const TerrainWorldEditLayer& layer = edit.LayerAt(layerIndex);
-            const TerrainEditLayerData* layerData = data.FindLayer(layer.state.layerGuid);
-            if (layerData == nullptr) {
-                // 묶음 열기(TerrainEditData::Create)가 모든 layer 데이터를 확인했다.
-                failure = ErrorCode::InvalidArgument;
+            const TerrainEditLayerData* layerData = nullptr;
+            failure = TerrainWorldFindEntry(data, layer, layerData);
+            if (failure != ErrorCode::None) {
                 break;
             }
 
-            auto input = TerrainWorldHeightInput(layer, *layerData, data.VertexCount(), zeroAlpha);
+            auto input = TerrainWorldHeightInput(layer, layerData, data.VertexCount(), zeroAlpha);
             if (!input) {
                 failure = input.Error();
                 break;
