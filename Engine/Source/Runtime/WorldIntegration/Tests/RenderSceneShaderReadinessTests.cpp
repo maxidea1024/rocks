@@ -22,8 +22,8 @@ using namespace rocks::test::render_scene_test_support;
 constexpr const char* ReadinessFormat = "D3D12_SM6";
 constexpr const char* OtherFormat = "VULKAN_SPIRV";
 constexpr uint8 DefaultShaderSetByte = 0x5A;
-constexpr uint8 ReplacementShaderSetByte = 0x6B;
-constexpr AssetId ReplacementMaterial{Guid{0x5253534800000000ull, 1}};
+constexpr uint8 ShaderWaitSetByte = 0x6B;
+constexpr AssetId ShaderWaitMaterial{Guid{0x5253534800000000ull, 1}};
 
 // 묶음마다 정한 상태를 돌려주는 가짜 공급자다(묶음을 열지 않는다).
 class ReadinessProvider final : public render::ShaderProvider {
@@ -281,19 +281,19 @@ TEST(WorldIntegration_RenderSceneReplaceWaitsForMaterialShaders) {
         // 셰이더 묶음이 다른 머티리얼로 바꾼다. 자원은 준비됐고 묶음만 없다.
         material::MaterialArtifact artifact(rig.allocator);
         for (uint8& value : artifact.shaderSetId.bytes) {
-            value = ReplacementShaderSetByte;
+            value = ShaderWaitSetByte;
         }
 
         render::RenderMaterialDesc desc = rig.resources.materialDesc;
         desc.artifacts = Span<const material::MaterialArtifact>(&artifact, 1);
-        rig.resources.Ensure(ReplacementMaterial).state = MaterialRenderState::Ready;
-        rig.resources.Ensure(ReplacementMaterial).desc = &desc;
+        rig.resources.Ensure(ShaderWaitMaterial).state = MaterialRenderState::Ready;
+        rig.resources.Ensure(ShaderWaitMaterial).desc = &desc;
         REQUIRE(IsTrue(rig.world->With<StaticMeshComponent>(
             component, [&rig](StaticMeshComponent& mesh) noexcept {
                 StaticMeshLoadInfo info(rig.allocator);
                 info.materialSlotCount = 1;
                 info.renderLodCount = MeshLodCount;
-                return info.renderSlotMaterials.TryPushBack(ReplacementMaterial).IsOk() &&
+                return info.renderSlotMaterials.TryPushBack(ShaderWaitMaterial).IsOk() &&
                        mesh.ApplyLoadedMeshInfo(MeshAsset, info).IsOk();
             })));
         REQUIRE(rig.Frame(frame));
