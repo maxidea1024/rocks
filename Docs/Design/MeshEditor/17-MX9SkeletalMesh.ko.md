@@ -17,6 +17,7 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 | MX9d | 본 자세 미리보기: Details의 본 변환 값, gizmo로 돌리기·옮기기, Reset Bone Transforms | MX9c, 요청 MXR19(17.6절) |
 | MX9e1 | 가상 본 더하기·이름 바꾸기·지우기(17.9절) | MX9c1 |
 | MX9e2 | Translation Retargeting 열과 메뉴(17.9절) | MX9e1 |
+| MX9e3 | Blend Profile 열과 메뉴(17.9절) | MX9e2, 스켈레톤의 `blendProfiles`(AnimationComposition ACM11a) |
 | MX9f1 | Morph Target Previewer: 목록, 가중치 미리 보기, 이름 복사(17.10절) | MX5 |
 | MX9f2 | morph target 이름 바꾸기·지우기(17.10절) | MX9f1 |
 | MX9f3a | 파일에서 넣은 morph target의 기록과 원본 쓰기, 재임포트가 남기는 일(17.10절) | MX9f2 |
@@ -32,7 +33,7 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 만들지 않고 미루는 것과 까닭이다.
 
 - Mesh Controller Mapping: Control Rig 대응이 없다.
-- Blend Profile 열과 메뉴: 스켈레톤 데이터에 blend profile이 없다. 애니메이션 쪽이 데이터를 만들면 MX9e2의 열 구조에 더한다.
+- 블렌드 마스크(UE Add Blend Mask, 열 메뉴의 "Blend Masks" 묶음): 스켈레톤의 블렌드 프로필에 마스크 방식이 없다(`BoneBlendProfileMode`는 Time과 Weight뿐). 데이터가 생기면 MX9e3의 메뉴에 더한다.
 - Attached Assets(Add Preview Asset): 스켈레톤·메시에 미리보기 부착 데이터가 없다.
 - LOD Bone Reduction(Remove Selected…): 메시 축소기와 함께 한다(MX2c4).
 - Selected Bone Weight·Selected Morph Target Vertices 겹쳐 보기: 렌더러의 보기가 먼저 있어야 한다(MX8h와 함께).
@@ -235,7 +236,26 @@ UE 근거는 `SK/EditableSkeleton.cpp` 249–275·603–620·831–848·927–96
 
 3. **자손까지.** 열이 보이고 본을 골랐으면 문맥 메뉴에 "Bone Translation Retargeting" 묶음이 있다. "Recursively Set Translation Retargeting {Skeleton, Animation, AnimationScaled, AnimationRelative, OrientAndScale}" 다섯(이 차례)은 고른 본과 스켈레톤 계층의 모든 자손을 바꾼다. 실행 취소 글은 "Set Bone Translation Retargeting Mode Recursive"다. 가상 본은 대상이 아니다. 고른 본 가운데 스켈레톤에 없는 본이 있거나, 방식의 수가 본의 수와 다른 에셋이거나, 스켈레톤을 고칠 수 없으면 항목이 꺼진다.
 4. 바뀌는 것이 없으면 기록하지 않는다. 실패하면 "The retargeting modes could not be changed."를 알린다.
-5. 문맥 메뉴의 묶음 차례는 UE와 같다: Selected Item Actions, Selected Bone Actions, Bone Translation Retargeting, Selected Virtual Bone Actions, Selected Socket Actions.
+5. 문맥 메뉴의 묶음 차례는 UE와 같다: Selected Item Actions, Selected Bone Actions, Blend Profile(MX9e3), Bone Translation Retargeting, Selected Virtual Bone Actions, Selected Socket Actions.
+
+### MX9e3 — Blend Profile
+
+UE 근거는 `SK/SSkeletonTree.cpp` 693–725·875–905·1733–1903·2080–2140·2422–2460행, `SK/SBlendProfilePicker.cpp` 456–560행, `SK/SkeletonTreeBoneItem.cpp` 150–211·400–455행, `SK/SkeletonTreeVirtualBoneItem.cpp` 118–235행, `UBlendProfile`이다. 데이터는 `Skeleton::blendProfiles`(AnimationComposition 7.3절)다.
+
+1. **고른 프로필.** 트리가 프로필 하나의 이름을 간직한다. 창을 열 때는 없다. 저장하지 않고 실행 취소에도 넣지 않는다. 실행 취소로 그 이름의 프로필이 없어지면 고르지 않은 것으로 보이고, 다시 생기면 다시 고른 것이 된다(UE와 같다).
+2. **열.** 셋째 열이고 폭 비율은 0.25, 창을 열 때 숨어 있다. 머리글 줄 메뉴의 이름은 "Blend Profile"이다. 프로필을 고르거나 만들면 열이 보인다. 고르기를 풀어도 열은 그대로다.
+3. **머리글.** 고른 프로필의 이름이고, 없으면 "NoBlend"다. 고른 프로필이 있으면 그 자리에서 이름을 고친다. 마우스를 올리면 오른쪽 끝에 메뉴 단추가 나온다(UiToolkit 26.5절의 열 메뉴 단추).
+4. **메뉴.** 머리글의 단추와 거르기 메뉴의 "Blend Profiles" 하위 메뉴(맨 위 묶음 "Blend Profiles", 도움말 "Edit Blend Profiles in this Skeleton")가 같은 내용을 연다.
+   - "Blend Profiles - Time"과 "Blend Profiles - Weight" 묶음: 그 방식의 프로필들이다. 고른 것에 표시가 있다. 도움말은 "Select this blend profile for editing."이다. 프로필이 없는 묶음은 보이지 않는다.
+   - "Edit" 묶음(고른 프로필이 있을 때): "Clear Selected"(도움말 "Clear the selected blend profile/mask."), "Rename {이름}"(도움말 "Rename the active blend profile for this skeleton"), "Delete {이름}"(도움말 "Delete the active blend profile for this skeleton").
+   - "New" 묶음: "Add Time Blend Profile"(도움말 "Add a new time blend profile for this skeleton"), "Add Weight Blend Profile"(도움말 "Add a new weight blend profile for this skeleton"). "+" 메뉴의 "Blend" 묶음에도 있다.
+   - 고치는 항목은 스켈레톤을 고칠 수 없으면 꺼진다.
+5. **만들기.** 고르기를 풀고 열을 보인 뒤 머리글의 이름 칸을 비워 연다(힌트 "Profile Name"). Enter나 초점 이동으로 확정하면 만들고 고른다. Esc나 빈 채로 나가면 만들지 않는다. 있는 이름이면 만들지 않고 그것을 고른다(UE와 같다). 실행 취소 글은 "Create new blend profile."이다. UE의 칸은 "NoBlend"라는 글로 열리고, 그대로 나가면 그 이름의 프로필이 생긴다.
+6. **이름과 지우기.** 빈 이름은 "Blend profiles must have a name!", 다른 프로필이 쓰는 이름은 "Name in use!"로 막는다(UE는 아무 말 없이 바꾸지 않는다). 저장할 수 없는 글도 막는다. 실행 취소 글은 "Rename Blend Profile"과 "Remove Blend Profile"이다. 지우면 고르기가 풀린다. 컴포지션은 프로필을 이름으로 가리키므로, 이름을 바꾸거나 지우면 그 이름을 쓰는 컴포지션의 블렌드는 쿠킹 때 진단이 난다(UE는 객체를 가리켜 이름을 따라간다). 다른 에셋은 고치지 않는다(MX9e1 3과 같다).
+7. **칸.** 프로필을 골랐으면 스켈레톤에 있는 본과 가상 본의 행에 값 칸이 있다. 스켈레톤에 없는 본과 소켓에는 없다. 적지 않은 본의 값은 1이다. 최소는 0, 한 단계는 0.01이고, 끄는 범위는 Weight가 1에서 10, Time이 0에서 1이다. 그 본만 바꾸고 자손은 그대로다. 1로 바꾸면 적은 것을 뺀다(UE와 같다).
+   - 끄는 동안에는 칸만 바뀌고 놓을 때 에셋에 한 번 쓴다. 실행 취소 글은 "Modify Blend Profile Value"이고, 글로 치거나 화살표 키로 바꾸면 "Set Blend Profile Value"다. 그만둔 끌기와 값이 그대로인 확정은 기록하지 않는다. UE는 끄는 동안 에셋에 쓰지만, 메시 창에는 그 값으로 보이는 것이 칸뿐이다.
+8. **자손까지.** 프로필을 골랐고 고른 것 가운데 본(가상 본이 아닌)이 하나면 문맥 메뉴에 "Blend Profile" 묶음의 "Recursively Set Blend Scales To {값}"(도움말 "Sets all child bones to use the same blend profile scale as the selected bone")이 있다. 스켈레톤 계층의 모든 자손과 그 본들에서 나온 가상 본에 고른 본의 값을 쓴다. 실행 취소 글은 "Recursively Set Blend Profile Scales"다. 본이 스켈레톤에 없거나 스켈레톤을 고칠 수 없으면 꺼진다.
+9. 바뀌는 것이 없으면 기록하지 않는다. 실패하면 "The blend profiles could not be changed."를 알린다.
 
 ### 시험
 
@@ -243,7 +263,9 @@ UE 근거는 `SK/EditableSkeleton.cpp` 249–275·603–620·831–848·927–96
 - 편집: 여럿 더하기와 실행 취소 하나, 소켓이 따르는 이름 바꾸기와 지우기, 소켓과 함께 지우기, 읽기 전용 스켈레톤과 메시.
 - 고르개: 찾기, 누르기와 Enter, 메뉴 닫힘, 스켈레톤에 없는 본과 가상 본이 없음.
 - 트리: 접두사와 이름 칸, 메뉴의 묶음과 켜짐, F2와 두 번 누르기, 열 켜기와 칸의 있음, 방식 바꾸기와 자손까지.
-- self-test 캡처: `SkeletalMeshRetargeting.ppm`(열과 가상 본), `SkeletalMeshVirtualBonePicker.ppm`.
+- 블렌드 프로필의 규칙(순수): 만들기·이름 바꾸기·지우기, 1이면 적은 것을 빼기, 자손과 가상 본, 없는 본과 없는 프로필의 거절. 끝난 배열은 `ValidateSkeleton`을 지난다.
+- 블렌드 프로필의 트리: 고르기와 풀기, 머리글에서 만들기·이름 바꾸기와 취소, 칸의 있음과 범위, 놓을 때 기록 하나, 실행 취소로 없어진 프로필, 읽기 전용.
+- self-test 캡처: `SkeletalMeshRetargeting.ppm`(열과 가상 본), `SkeletalMeshVirtualBonePicker.ppm`, `SkeletalMeshBlendProfile.ppm`(값 칸과 열린 메뉴).
 
 ## 17.10 MX9f — Morph Target Previewer
 
