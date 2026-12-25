@@ -960,6 +960,10 @@
       "source": "Voxel Cone Tracing",
       "context": "rocks::DynamicGlobalIlluminationMethod::VoxelConeTracing DisplayName"
     },
+    "1f89573f-0b1c-af8e-84c3-72b385c52b76": {
+      "source": "Cast shadows from opaque meshes onto the atmosphere.",
+      "context": "rocks::DirectionalLightComponent::castShadowsOnAtmosphere_ Help"
+    },
     "1f8c0879-be55-5531-44d7-1442394359eb": {
       "source": "Texture that modulates the light emitted by the rect.",
       "context": "rocks::RectLightComponent::sourceTexture_ Help"
@@ -1576,6 +1580,10 @@
       "source": "Distance beyond which the light is not drawn. Zero means no limit.",
       "context": "rocks::LightComponent::maxDrawDistance_ Help"
     },
+    "33927959-5144-527b-9522-71a68617e1bd": {
+      "source": "Mix snapshot asset active while the map is played. Empty uses the engine default mix.",
+      "context": "rocks::WorldSettings::defaultBaseSoundMix Help"
+    },
     "33b101d6-9619-b993-f6ab-a75ded739b65": {
       "source": "Dynamic Global Illumination Method",
       "context": "rocks::DynamicGlobalIlluminationMethod DisplayName"
@@ -1803,6 +1811,10 @@
     "3b41d538-715c-b3d5-57e2-26a105620f21": {
       "source": "Pitch",
       "context": "rocks::PostProcessMatteBoxFlag::pitch DisplayName"
+    },
+    "3b486fa7-2891-aae6-0529-61c90db8c689": {
+      "source": "Default Base Sound Mix",
+      "context": "rocks::WorldSettings::defaultBaseSoundMix DisplayName"
     },
     "3b4e1ac0-89eb-aecb-d6ad-920b64130062": {
       "source": "Distance from the camera where the volume starts to appear.",
@@ -2720,6 +2732,10 @@
       "source": "Cloud Ambient Occlusion Extent",
       "context": "rocks::SkyLightComponent::cloudAmbientOcclusionExtent_ DisplayName"
     },
+    "5985b7b4-b000-6946-5f62-08391a7de22d": {
+      "source": "Cast Shadows on Atmosphere",
+      "context": "rocks::DirectionalLightComponent::castShadowsOnAtmosphere_ DisplayName"
+    },
     "59f93f5d-5f45-73f4-8b38-f8bbf287f0b0": {
       "source": "Threshold",
       "context": "rocks::PostProcessSettings::bloomThreshold DisplayName"
@@ -2959,6 +2975,10 @@
     "610bcd24-dc93-7c9b-0189-925f373a7c90": {
       "source": "Weighted Blendable",
       "context": "Category Weighted Blendable"
+    },
+    "610fbd2d-12fb-f30a-919f-c30fa3fb8ff7": {
+      "source": "Radius of the capsule. Never more than the half height.",
+      "context": "rocks::CapsuleComponent::capsuleRadius_ Help"
     },
     "6118b2d9-f993-701b-11ec-c741476923fa": {
       "source": "Streaming Grid",
@@ -4208,6 +4228,10 @@
       "source": "Histogram share up to which pixels count when metering.",
       "context": "rocks::PostProcessSettings::autoExposureHighPercent Help"
     },
+    "8a19e4c2-d151-dca3-d08b-bc448de55a8f": {
+      "source": "Default Ambient Zone",
+      "context": "rocks::WorldSettings::defaultAmbientZone DisplayName"
+    },
     "8a484e7f-6271-47bd-0e50-df9c5a7861d2": {
       "source": "Intensity",
       "context": "rocks::PostProcessSettings::bloomGaussianIntensity DisplayName"
@@ -4511,6 +4535,10 @@
     "92e41f1b-0d11-79af-8c28-29e96133d615": {
       "source": "Use a single shadow sample per primitive for stationary lights.",
       "context": "rocks::PrimitiveComponent::singleSampleShadowFromStationaryLights_ Help"
+    },
+    "9316bdd6-12a7-36f2-74c9-2cff6a5b09bc": {
+      "source": "Reverb used while the listener is outside every reverb zone.",
+      "context": "rocks::WorldSettings::defaultReverb Help"
     },
     "93641925-de76-40f1-c30e-7025eabf3f96": {
       "source": "Speed at spawn. Zero uses the velocity length.",
@@ -5148,6 +5176,10 @@
       "source": "Current Velocity Weight",
       "context": "rocks::NavCrowdAvoidanceConfig::currentVelocityWeight DisplayName"
     },
+    "a869e862-feed-5924-49ea-adef6925f988": {
+      "source": "Radius of the sphere.",
+      "context": "rocks::SphereComponent::sphereRadius_ Help"
+    },
     "a873952e-b2ec-4bb9-6b7d-cdedc2d0a4a4": {
       "source": "Inscattering Texture",
       "context": "Category Inscattering Texture"
@@ -5251,6 +5283,10 @@
     "ab2f89bc-650f-6cd4-784c-7c8d2e1109d0": {
       "source": "Dedicated servers do not load cells of this grid.",
       "context": "rocks::StreamingGrid::clientOnlyVisible Help"
+    },
+    "ab3b49ed-376f-dc36-acb1-2df10f215366": {
+      "source": "Default Reverb",
+      "context": "rocks::WorldSettings::defaultReverb DisplayName"
     },
     "ab56c26d-10c1-0e4c-cd46-7878953e2955": {
       "source": "Plane Constraint Axis",
@@ -5896,6 +5932,10 @@
       "source": "Plane Constraint Axis Setting",
       "context": "rocks::MovementComponent::planeConstraintAxis_ DisplayName"
     },
+    "c0bd64a4-6b0a-7bac-903c-fdfc222731ca": {
+      "source": "Per Pixel Atmosphere Transmittance",
+      "context": "rocks::DirectionalLightComponent::perPixelAtmosphereTransmittance_ DisplayName"
+    },
     "c0ff7119-d7eb-8f01-d0e8-1a5cce53794e": {
       "source": "Far Shadow Distance",
       "context": "rocks::DirectionalLightComponent::farShadowDistance_ DisplayName"
@@ -6539,6 +6579,10 @@
     "d430dfce-29cf-62d2-4a8f-a22d68eea3f7": {
       "source": "Light Function Cone Angle",
       "context": "rocks::RectLightComponent::lightFunctionConeAngle_ DisplayName"
+    },
+    "d45474d3-2726-96d8-17e1-9e5d4f7973f7": {
+      "source": "Interior settings used outside every reverb zone, for sounds whose category applies ambient volumes.",
+      "context": "rocks::WorldSettings::defaultAmbientZone Help"
     },
     "d48a2df7-2dc0-8a7d-ab8e-a4ba0eaf0fe2": {
       "source": "Scales the luminance the volumetric cloud scatters from this light.",
@@ -7279,6 +7323,10 @@
     "ed46d751-4305-73ac-8e6c-24c878ef28a9": {
       "source": "Dirt on the lens that shows where the bloom is bright.",
       "context": "rocks::PostProcessAssets::bloomDirtMask Help"
+    },
+    "ed48bf1f-4128-a381-0c02-447b212fb8f4": {
+      "source": "Compute the atmosphere transmittance of this light on each pixel of opaque meshes instead of once at the ground. Slower, but correct for large worlds and views from space.",
+      "context": "rocks::DirectionalLightComponent::perPixelAtmosphereTransmittance_ Help"
     },
     "ed60bd4e-7c86-b618-81d7-e4eeb1c52d5a": {
       "source": "Point Light Component",

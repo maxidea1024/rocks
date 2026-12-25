@@ -8,6 +8,46 @@
     "AssetKind.Material": {
       "source": "Material"
     },
+    "MaterialEditor.Apply.BeforeClose": {
+      "source": "Apply the changes to {Name} before closing?\nIf you choose No, the changes are lost."
+    },
+    "MaterialEditor.Apply.Continue": {
+      "source": "Continue"
+    },
+    "MaterialEditor.Apply.DefaultMaterial": {
+      "source": "The changes cannot be applied or saved. The engine draws this material in place of materials that fail, so it must not have errors.\n\n{Errors}"
+    },
+    "MaterialEditor.Apply.DiscardFailed": {
+      "source": "The changes could not be discarded ({Error}). See the Output Log for details."
+    },
+    "MaterialEditor.Apply.DoNotAskAgain": {
+      "source": "Don't ask again until Rocks Strata restarts"
+    },
+    "MaterialEditor.Apply.Failed": {
+      "source": "The changes could not be applied ({Error}). See the Output Log for details."
+    },
+    "MaterialEditor.Apply.MoreErrors": {
+      "source": "{Errors}\n{Count, plural, one {# more error} other {# more errors}}",
+      "note": "Errors is the list of the first errors, one on each line.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "MaterialEditor.Apply.SaveWithErrors": {
+      "source": "This material has errors and may not render correctly.\n\n{Errors}\n\nSave it anyway?"
+    },
+    "MaterialEditor.Apply.Title": {
+      "source": "Material Editor"
+    },
+    "MaterialEditor.Apply.WithErrors": {
+      "source": "This material has errors and may not render correctly.\n\n{Errors}\n\nApply the changes anyway?"
+    },
+    "MaterialEditor.Commands.Apply": {
+      "source": "Apply"
+    },
+    "MaterialEditor.Commands.ApplyToolTip": {
+      "source": "Apply changes to original material and its use in the world."
+    },
     "MaterialEditor.Commands.Category": {
       "source": "Material Editor"
     },
@@ -28,6 +68,12 @@
     },
     "MaterialEditor.Commands.LineWiresToolTip": {
       "source": "Draws wires as straight lines with rounded corners."
+    },
+    "MaterialEditor.Commands.LivePreview": {
+      "source": "Preview Material"
+    },
+    "MaterialEditor.Commands.LivePreviewToolTip": {
+      "source": "Toggles real time update of the preview material."
     },
     "MaterialEditor.Commands.Search": {
       "source": "Search"
@@ -82,6 +128,9 @@
     },
     "MaterialEditor.Preview.DomainNotSupported": {
       "source": "The preview supports Surface materials only."
+    },
+    "MaterialEditor.Preview.LiveUpdateOff": {
+      "source": "Live Update is off."
     },
     "MaterialEditor.Preview.MaterialFailed": {
       "source": "The material could not be shown. See the Output Log for details."
@@ -156,6 +205,12 @@
     },
     "MaterialEditor.Tab.Viewport": {
       "source": "Viewport"
+    },
+    "MaterialEditor.ToolBar.LiveUpdate": {
+      "source": "Live Update"
+    },
+    "MaterialEditor.ToolBar.LiveUpdateToolTip": {
+      "source": "Set the elements of the Material Editor UI to update in realtime"
     },
     "MaterialEditor.ToolBar.Wires": {
       "source": "Wires"
