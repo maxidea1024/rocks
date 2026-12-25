@@ -101,6 +101,16 @@ public:
     }
 };
 
+constexpr AnimationNodePin StructuralInputPins[] = {
+    AnimationInputPin("In", AnimationPinType::State),
+    AnimationOutputPin("Result", AnimationPinType::Float),
+};
+
+constexpr AnimationNodePin StructuralOutputPins[] = {
+    AnimationOutputPin("Pose", AnimationPinType::Pose),
+    AnimationOutputPin("To", AnimationPinType::Transition),
+};
+
 constexpr AnimationNodePin InputOnlyPins[] = {
     AnimationInputPin("Value", AnimationPinType::Float),
 };
@@ -173,6 +183,7 @@ TEST(AnimationNodeRegistry_RejectsBadDescriptors) {
     CHECK(invalid([](Type& type) noexcept { type.pins = UnnamedPins; }));
     CHECK(invalid([](Type& type) noexcept { type.pins = PoseInputPins; }));
     CHECK(invalid([](Type& type) noexcept { type.pins = InputOnlyPins; }));
+    CHECK(invalid([](Type& type) noexcept { type.pins = StructuralInputPins; }));
     // 설정의 크기와 읽는 함수, 속성은 함께 있다.
     CHECK(invalid([](Type& type) noexcept { type.settingsSize = 4; }));
     CHECK(invalid([](Type& type) noexcept { type.readSettings = &ReadNothing; }));
@@ -304,12 +315,31 @@ TEST(AnimationNodeRegistry_InertialFunctions) {
           }) == ErrorCode::InvalidArgument);
 }
 
+// 구조 핀은 상태 기계 그래프의 노드에만 있다.
+TEST(AnimationNodeRegistry_PoseNodesHaveNoStructuralPins) {
+    GraphTestEnv env;
+    REQUIRE(env.ready);
+    const auto registers = [&](Span<const AnimationNodePin> pins) noexcept {
+        return RegisterChanged(env, [&](AnimationNodeType& type) noexcept {
+            type.kind = AnimationNodeKind::Pose;
+            type.pins = pins;
+            type.evaluate = nullptr;
+            type.pose = AnimationPoseFunctionsOf<ProbePose>();
+        });
+    };
+    CHECK(registers(PoseOutputPins) == ErrorCode::None);
+    CHECK(registers(StructuralOutputPins) == ErrorCode::InvalidArgument);
+}
+
 TEST(AnimationNodeRegistry_RejectsUnsupportedKinds) {
     GraphTestEnv env;
     REQUIRE(env.ready);
     for (const AnimationNodeKind kind :
          {AnimationNodeKind::Parameter, AnimationNodeKind::Constant, AnimationNodeKind::SavePose,
-          AnimationNodeKind::UsePose, AnimationNodeKind::Output}) {
+          AnimationNodeKind::UsePose, AnimationNodeKind::Output, AnimationNodeKind::StateMachine,
+          AnimationNodeKind::State, AnimationNodeKind::StateJunction, AnimationNodeKind::StateAlias,
+          AnimationNodeKind::StateEntry, AnimationNodeKind::StateTransition,
+          AnimationNodeKind::ConditionOutput}) {
         CHECK(RegisterChanged(env, [&](AnimationNodeType& type) noexcept { type.kind = kind; }) ==
               ErrorCode::Unsupported);
     }
