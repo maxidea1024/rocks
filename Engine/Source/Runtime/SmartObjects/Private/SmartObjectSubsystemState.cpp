@@ -14,23 +14,16 @@ namespace rocks {
 
 ROCKS_DEFINE_TAG(SmartObjectGameplayReason, "SmartObject.EnabledReason.Gameplay");
 
-namespace {
-
-// 게임 규칙의 까닭이 쓰는 bit다.
-constexpr uint32 GameplayReasonBit = 0;
-
-} // namespace
-
 // --- 켜고 끄기(4.6절) ---
 
 usize SmartObjectSubsystem::FindReason(const tags::Tag& reason) const noexcept {
     const tags::TagDictionary& dictionary = *state_->dictionary;
     const tags::TagId gameplay = SmartObjectGameplayReason.Id();
     if (dictionary.Contains(gameplay) && dictionary.IdOf(gameplay) == reason.id) {
-        return GameplayReasonBit;
+        return SmartObjectGameplayReasonBit;
     }
 
-    for (uint32 index = GameplayReasonBit + 1; index < state_->reasonCount; ++index) {
+    for (uint32 index = SmartObjectGameplayReasonBit + 1; index < state_->reasonCount; ++index) {
         if (state_->reasons[index] == reason) {
             return index;
         }
@@ -62,7 +55,7 @@ Result<void> SmartObjectSubsystem::SetEnabled(SmartObjectHandle object, bool ena
         return writable;
     }
 
-    return SetReasonBit(object, GameplayReasonBit, enabled);
+    return SetReasonBit(object, SmartObjectGameplayReasonBit, enabled);
 }
 
 Result<void> SmartObjectSubsystem::SetEnabledForReason(SmartObjectHandle object,

@@ -185,3 +185,15 @@ event의 까닭과 payload:
 - 등록 해제 뒤 event 구독과 조건 구독이 남지 않는다. 앞 조건이 활성이 된 뒤 다음 조건이 실패하기를 되풀이해도 구독이 쌓이지 않는다.
 - 조건의 할당 실패: 상태를 만들지 못하면 객체도 없다. 찾는 중의 실패는 거부거나 오류고, 메모리가 돌아오면 다시 옳다.
 - 문맥: 사용자 값이 Persistent data를 덮지 못하고, 클래스가 다른 객체는 들어가지 않는다. World의 끝과 시작 실패에서 활성화와 비활성화의 수가 같다.
+
+### 4.12 진단
+
+편집기, 게임플레이 디버거, 콘솔 명령이 쓰는 읽기 함수다. 디버거의 `SmartObject` 항목은 [게임플레이 디버거 4.4절](../GameplayDebugger/04-SystemCategories.ko.md)에 있다.
+
+- `AppendObjects(out)`: 살아 있는 객체의 handle을 등록한 순서로 `out` 뒤에 붙인다. 저장소를 순회하는 동안 콜백을 부르지 않으므로, 받은 handle로는 모든 함수를 부를 수 있다. 할당에 실패하면 `out`은 그대로다.
+- `ReadTags(object, fn)`: 객체의 실행 태그다. `ReadSlotTags`와 같은 규칙이다.
+- `AppendDisabledReasons(object, out)`: 객체를 끈 까닭의 태그다. 게임 규칙의 까닭이 먼저이고 나머지는 이 World에서 처음 쓴 순서다. 태그 사전에 없는 까닭은 빈 태그다.
+- `CollectionEntryCount()`: 모음이 남기는 객체의 수다. `RegisteredComponentCount()`: 객체와 묶인 컴포넌트의 수다. 시작을 기다리는 컴포넌트는 세지 않는다.
+- 설정: CVar `smart_object.debugger_distance`(기본 5,000cm)는 디버거의 항목이 객체를 그리는 거리다.
+
+시험: 없앤 자리를 다시 쓴 뒤의 순서, `out`에 든 것이 남는지, 까닭의 순서와 옛 handle, 태그를 읽는 동안의 표지, 시작 앞뒤의 컴포넌트 수, 모음 항목의 수.

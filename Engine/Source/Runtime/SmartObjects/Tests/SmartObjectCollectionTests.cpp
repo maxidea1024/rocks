@@ -676,6 +676,8 @@ TEST(SmartObjectCollection_KeepsObjectAcrossUnload) {
     const SmartObjectHandle object = scene.Found();
     REQUIRE(object.IsSet() && scene.Objects().ObjectCount() == 1);
     CHECK(scene.Objects().IsInCollection(object) && scene.IsAt(object, BenchPlace));
+    CHECK(scene.Objects().CollectionEntryCount() == 1 &&
+          scene.Objects().RegisteredComponentCount() == 0);
     REQUIRE(scene.Objects().Subscribe(object, log.Listener()));
     const SmartObjectClaimHandle used = scene.Claim(object, 0);
     const SmartObjectClaimHandle waiting = scene.Claim(object, 1);
@@ -686,6 +688,8 @@ TEST(SmartObjectCollection_KeepsObjectAcrossUnload) {
     ObjectHandle cell = scene.Load(scene.cellBody);
     REQUIRE(!cell.IsNull());
     CHECK(scene.ObjectOf(scene.SeatOf(cell)) == object && scene.Objects().ObjectCount() == 1);
+    CHECK(scene.Objects().CollectionEntryCount() == 1 &&
+          scene.Objects().RegisteredComponentCount() == 1);
     CHECK(scene.Objects().IsClaimValid(used) && scene.Objects().IsClaimValid(waiting));
     CHECK(scene.Occupy(used) == ErrorCode::None);
     REQUIRE(scene.On(scene.SeatOf(cell), [](SmartObjectComponent& value) noexcept {

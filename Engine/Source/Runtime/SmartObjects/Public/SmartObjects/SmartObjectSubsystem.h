@@ -311,6 +311,19 @@ public:
         return Result<void>::Success();
     }
 
+    // 객체의 실행 태그를 같은 방식으로 읽는다. 자리의 태그는 들지 않는다.
+    template <class Fn>
+    Result<void> ReadTags(SmartObjectHandle object, Fn&& fn) const noexcept {
+        const tags::TagIdSet* const found = ObjectTags(object);
+        if (found == nullptr) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        ReadScope reading(*this);
+        fn(*found);
+        return Result<void>::Success();
+    }
+
     // 정의의 자리 값(SmartObjectSlotDefinition::definitionData)을 같은 방식으로 읽는다.
     template <class T, class Fn>
     Result<void> ReadSlotDefinitionData(SmartObjectSlotHandle slot, Fn&& fn) const noexcept {
@@ -351,6 +364,27 @@ public:
     Result<Transform> SlotTransform(SmartObjectSlotHandle slot) noexcept;
     // 없애는 중인 것까지 센 객체 수다(시험·진단).
     usize ObjectCount() const noexcept;
+
+    // --- 진단(편집기·디버거·콘솔 명령 — Docs/Design/GameplayDebugger 4.4절) ---
+
+    // 살아 있는 객체를 out 뒤에 등록한 순서로 붙인다(UE DebugGetRuntimeObjects). 오류(out은
+    // 그대로다): 할당 실패.
+    //
+    // 사용 예:
+    //   Array<SmartObjectHandle> all(allocator);
+    //   if (objects.AppendObjects(all)) {
+    //       for (const SmartObjectHandle object : all) { ... objects.IsEnabled(object) ... }
+    //   }
+    Result<void> AppendObjects(Array<SmartObjectHandle>& out) const noexcept;
+    // object를 끈 까닭을 out 뒤에 붙인다. 게임 규칙의 까닭(SmartObjectGameplayReason)이 먼저이고
+    // 나머지는 이 World에서 처음 쓴 순서다. 켜져 있으면 아무것도 붙이지 않는다. 태그 사전에 없는
+    // 까닭은 빈 태그다. 오류(out은 그대로다): StaleHandle, 할당 실패.
+    Result<void> AppendDisabledReasons(SmartObjectHandle object,
+                                       Array<tags::Tag>& out) const noexcept;
+    // 모음이 남기는 객체의 수다(7.4절).
+    usize CollectionEntryCount() const noexcept;
+    // 객체와 묶인 컴포넌트의 수다. 시작을 기다리는 컴포넌트는 세지 않는다.
+    usize RegisteredComponentCount() const noexcept;
 
     // --- 선택 조건을 만드는 쪽(4.10절) ---
 
@@ -405,6 +439,7 @@ private:
 
     // 옛 handle이면 nullptr이다.
     const tags::TagIdSet* SlotTags(SmartObjectSlotHandle slot) const noexcept;
+    const tags::TagIdSet* ObjectTags(SmartObjectHandle object) const noexcept;
     Result<DataView> SlotData(SmartObjectSlotHandle slot) const noexcept;
     Result<DataView> SlotDefinitionData(SmartObjectSlotHandle slot) const noexcept;
     Result<DataView> SlotUser(SmartObjectSlotHandle slot) const noexcept;

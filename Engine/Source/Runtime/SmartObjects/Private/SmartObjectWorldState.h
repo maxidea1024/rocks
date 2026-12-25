@@ -21,6 +21,9 @@ enum class SmartObjectPhase : uint8 {
     Ending
 };
 
+// 게임 규칙의 까닭(SmartObjectGameplayReason)이 SmartObjectRuntime::disabledReasons에서 쓰는 bit다.
+inline constexpr uint32 SmartObjectGameplayReasonBit = 0;
+
 // 등록한 모음 하나다(Docs/Design/SmartObject 7.4절).
 struct SmartObjectCollectionRecord {
     // 등록을 부른 순서다.
@@ -51,7 +54,7 @@ struct SmartObjectWorldState {
     Array<SmartObjectHandle> moved;
     // moved에 넣지 못했거나 색인에 반영하지 못한 객체가 있다. 객체의 moved 표지로 찾는다.
     bool movedIncomplete = false;
-    // 끈 까닭의 태그다. 0번은 게임 규칙의 까닭이라 비워 둔다.
+    // 끈 까닭의 태그다. SmartObjectGameplayReasonBit번은 게임 규칙의 까닭이라 비워 둔다.
     tags::Tag reasons[SmartObjectSubsystem::MaxEnabledReasons];
     uint32 reasonCount = 1;
     uint64 nextSerial = 1;

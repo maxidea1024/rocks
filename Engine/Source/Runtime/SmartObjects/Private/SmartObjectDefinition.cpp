@@ -62,6 +62,14 @@ constinit CVar<bool> SmartObjectsEnabledVar =
     cvar::Var("smart_object.enabled", true)
         .Help("Let worlds find and use smart objects. Read when a world starts.");
 
+constexpr double DefaultDebuggerDistance = 5000.0;
+constexpr double MaxDebuggerDistance = 1.0e7;
+
+constinit CVar<double> SmartObjectsDebuggerDistanceVar =
+    cvar::Var("smart_object.debugger_distance", DefaultDebuggerDistance)
+        .Range(0.0, MaxDebuggerDistance)
+        .Help("How far from the view the gameplay debugger draws smart objects (cm).");
+
 } // namespace
 
 Result<void> RegisterSmartObjectSettings(config::ConfigContext& context) noexcept {
@@ -75,11 +83,15 @@ Result<void> RegisterSmartObjectSettings(config::ConfigContext& context) noexcep
         return region;
     }
 
-    return context.Register(SmartObjectsEnabledVar);
+    return context.Register(SmartObjectsEnabledVar, SmartObjectsDebuggerDistanceVar);
 }
 
 bool AreSmartObjectsEnabled() noexcept {
     return SmartObjectsEnabledVar.GetOrDefault();
+}
+
+double SmartObjectDebuggerDistance() noexcept {
+    return SmartObjectsDebuggerDistanceVar.GetOrDefault();
 }
 
 const SmartObjectSettings* SmartObjectSettings::Find(const World& world) noexcept {

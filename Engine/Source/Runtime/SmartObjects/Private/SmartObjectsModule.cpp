@@ -1,6 +1,8 @@
+#include "Debugger/SmartObjectDebuggerCategories.h"
 #include "SmartObjectsSettingsRegistration.h"
 
 #include <Core/Module/ModuleEntry.h>
+#include <GameplayDebugger/GameplayDebuggerCategoryOffer.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <SmartObjects/SmartObjectSubsystem.h>
@@ -21,19 +23,27 @@ public:
         return RegisterSmartObjectSettings(context);
     }
 
-    // SmartObjectSubsystem을 World catalog에 올린다.
+    // SmartObjectSubsystem을 World catalog에, SmartObject 항목을 게임플레이 디버거에 올린다.
     Result<void> Startup(ModuleStartContext& context) noexcept override {
         static const WorldSubsystemType types[] = {SmartObjectSubsystem::Type()};
-        return offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(), "SmartObjects",
-                            Span<const WorldSubsystemType>(types));
+        auto offered = offer_.Offer(context.Services().Find<WorldSubsystemCatalog>(),
+                                    "SmartObjects", Span<const WorldSubsystemType>(types));
+        if (!offered) {
+            return offered;
+        }
+
+        return debuggerOffer_.Offer(context.Services(), "SmartObjects",
+                                    detail::SmartObjectDebuggerCategories());
     }
 
     void Shutdown() noexcept override {
+        debuggerOffer_.Withdraw();
         offer_.Withdraw();
     }
 
 private:
     SubsystemCatalogOffer<WorldSubsystemCatalog> offer_;
+    GameplayDebuggerCategoryOffer debuggerOffer_;
 };
 
 } // namespace

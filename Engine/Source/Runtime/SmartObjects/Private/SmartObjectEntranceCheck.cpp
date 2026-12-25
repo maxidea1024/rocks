@@ -1,5 +1,6 @@
 #include "SmartObjectEntranceCheck.h"
 
+#include "SmartObjectEntrancePlace.h"
 #include "SmartObjectsLog.h"
 
 #include <Ai/ActorNavAgent.h>
@@ -266,12 +267,8 @@ Result<void> SmartObjectEntranceCheck::Gather(const SmartObjectTemplate::Slot& s
 
 Result<void> SmartObjectEntranceCheck::AddCandidate(const SmartObjectSlotEntrance* entrance,
                                                     uint32 index) noexcept {
-    Transform world = place_;
-    if (entrance != nullptr) {
-        const Transform3d local(entrance->rotation.ToQuaternion(), entrance->offset, Vec3d::One());
-        world = Transform3d::MultiplyDiscardShear(local, place_.ToTransform3d()).ToTransform();
-    }
-
+    const Transform world =
+        entrance != nullptr ? SmartObjectEntrancePlace(*entrance, place_) : place_;
     auto rotation = Rotator<double>::TryFromQuaternion(world.rotation);
     if (!rotation) {
         return Result<void>::Failure(rotation.Error());
