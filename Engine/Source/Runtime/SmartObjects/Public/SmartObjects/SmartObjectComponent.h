@@ -75,7 +75,8 @@ public:
     // 등록 실패는 Warning이다. 오류는 위와 같다.
     Result<void> SetDefinition(SharedPtr<const SmartObjectTemplate> definition) noexcept;
 
-    // 로드했거나 코드가 둔 정의다. 없으면 비었다.
+    // 로드했거나 코드가 둔 정의다. 없으면 비었다. 등록한 동안 에셋을 다시 저장하면 다음에 등록할
+    // 때 새 판으로 바뀐다.
     const SharedPtr<const SmartObjectTemplate>& Definition() const noexcept {
         return definition_;
     }
@@ -145,6 +146,11 @@ private:
     static void OnDefinitionReady(const ComponentAssetReady& ready) noexcept;
     void ApplyLoadedDefinition(const AssetId& asset,
                                SharedPtr<const SmartObjectTemplate> definition) noexcept;
+    // 다시 저장된 정의를 넣는다. 등록한 객체와, 게임이 푼 등록은 그대로 둔다.
+    void ApplyRefreshedDefinition(const AssetId& asset,
+                                  SharedPtr<const SmartObjectTemplate> definition) noexcept;
+    // 등록하기 직전에 부른다. 등록한 동안 다시 저장된 정의가 있으면 그것으로 바꾼다.
+    void UseNextDefinition() noexcept;
     // 정의가 있으면 subsystem에 등록한다. 실패는 Warning이다.
     void RegisterSmartObject() noexcept;
     // subsystem이 부른다. 듣는 쪽이 이 컴포넌트를 없애도 된다(파괴는 미뤄진다).
@@ -168,6 +174,8 @@ private:
     ROCKS_SETTER(AssignCanBePartOfCollection, canBePartOfCollection_)
 
     ROCKS_NATIVE() SharedPtr<const SmartObjectTemplate> definition_;
+    // 등록한 동안 다시 저장된 정의다. 다음 등록이 쓴다. 없으면 비었다.
+    ROCKS_NATIVE() SharedPtr<const SmartObjectTemplate> nextDefinition_;
     // 에셋이나 그 매개변수가 바뀌었고 아직 다시 로드하지 않았다.
     ROCKS_NATIVE() bool definitionEdited_ = false;
     // 매개변수 필드에 값이 들어갔다. SetDefinitionParameters가 본다.

@@ -1,5 +1,7 @@
 #include "StateTreeComponentAssetTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // 다시 저장된 State Tree 에셋을 컴포넌트가 쓰는 때의 시험이다(Docs/Design/StateTree 12.7절).
 using namespace rocks;
 using namespace rocks::gameplay_state_tree_test;
@@ -10,6 +12,7 @@ constexpr TreeVersion Refreshable{.refreshable = true};
 // 기본값 1로도 High에 들어가는 판이다.
 constexpr TreeVersion LowBar{.highValue = 0};
 constexpr TreeVersion Unreadable{.emptyArcher = true};
+constexpr TreeVersion WrongSchema{.foreignArcher = true};
 
 } // namespace
 
@@ -26,29 +29,68 @@ TEST(StateTreeRefresh_NextStartUsesTheNewVersion) {
     REQUIRE(scene.Refresh(next, ArcherTree));
     CHECK(scene.Running() && !scene.Pending() && scene.PathIs("Bow.Low"));
 
-    scene.Stop();
+    // 도는 중의 다시 시작도 가진 것으로 한다.
     scene.Start();
-    REQUIRE(scene.Settle());
-    CHECK(scene.Running() && scene.PathIs("Bow.High"));
-}
-
-TEST(StateTreeRefresh_UnreadableVersionKeepsTheTree) {
-    AssetBrainScene scene(Refreshable);
-    REQUIRE(scene.Open());
-    CookedTrees broken(scene.tags, Unreadable);
-    CookedTrees repaired(scene.tags, LowBar);
-    REQUIRE(scene.SpawnTree(ArcherTree) && scene.Settle());
-    REQUIRE(scene.Refresh(broken, ArcherTree));
-    scene.Start();
-    REQUIRE(scene.Settle());
     CHECK(scene.Running() && scene.PathIs("Bow.Low"));
 
-    // 고쳐 저장하면 다시 새 판을 쓴다.
-    REQUIRE(scene.Refresh(repaired, ArcherTree));
+    // 새 판은 이미 로드했으므로 멈춘 뒤의 시작이 기다리지 않는다.
     scene.Stop();
     scene.Start();
-    REQUIRE(scene.Settle());
-    CHECK(scene.Running() && scene.PathIs("Bow.High"));
+    CHECK(scene.Running() && !scene.Pending() && scene.PathIs("Bow.High"));
+}
+
+TEST(StateTreeRefresh_UnusableVersionKeepsTheTree) {
+    for (const TreeVersion& unusable : {Unreadable, WrongSchema}) {
+        AssetBrainScene scene(Refreshable);
+        REQUIRE(scene.Open());
+        CookedTrees broken(scene.tags, unusable);
+        CookedTrees repaired(scene.tags, LowBar);
+        REQUIRE(scene.SpawnTree(ArcherTree) && scene.Settle());
+        const ObjectHandle first = scene.Held();
+        REQUIRE(!first.IsNull() && scene.Refresh(broken, ArcherTree));
+        CHECK(scene.Held() == first);
+        scene.Start();
+        CHECK(scene.Running() && scene.PathIs("Bow.Low"));
+
+        // 고쳐 저장하면 다시 새 판을 쓴다.
+        REQUIRE(scene.Refresh(repaired, ArcherTree));
+        const ObjectHandle second = scene.Held();
+        CHECK(!second.IsNull() && second != first);
+
+        // 그 뒤에 다시 깨진 것을 저장해도, 시작하지 않은 새 판이 남는다.
+        REQUIRE(scene.Refresh(broken, ArcherTree));
+        CHECK(scene.Held() == second);
+        scene.Stop();
+        scene.Start();
+        CHECK(scene.Running() && scene.PathIs("Bow.High"));
+    }
+}
+
+// 부르는 에셋을 만들지 못하는 판은 쓰지 않는다. 쓰면 그 상태를 고를 수 없다.
+TEST(StateTreeRefresh_BrokenLinkedTreeKeepsTheTree) {
+    AssetBrainScene scene({.workingCaller = true, .refreshable = true});
+    REQUIRE(scene.Open());
+    CookedTrees broken(scene.tags);
+    REQUIRE(scene.SpawnTree(BrokenCallerTree) && scene.Settle());
+    const ObjectHandle first = scene.Held();
+    REQUIRE(!first.IsNull() && scene.Refresh(broken, BrokenCallerTree));
+    CHECK(scene.Held() == first);
+    scene.Start();
+    CHECK(scene.Running() && scene.PathIs("Root.Call.Root.Low"));
+}
+
+// 새 판을 받은 뒤 에셋을 비우면 그 판도 버린다.
+TEST(StateTreeRefresh_ClearedAssetDropsTheNewVersion) {
+    AssetBrainScene scene(Refreshable);
+    REQUIRE(scene.Open());
+    CookedTrees next(scene.tags, LowBar);
+    REQUIRE(scene.SpawnTree(ArcherTree) && scene.Settle() && scene.Refresh(next, ArcherTree));
+    REQUIRE(scene.On([&](StateTreeComponent& component) noexcept {
+        return component.SetStateTreeReference(StateTreeSoftReference(scene.world.allocator))
+            .IsOk();
+    }));
+    scene.Start();
+    CHECK(!scene.Running());
 }
 
 TEST(StateTreeRefresh_OverridesUseTheNewVersion) {
@@ -64,8 +106,22 @@ TEST(StateTreeRefresh_OverridesUseTheNewVersion) {
     REQUIRE(scene.Refresh(next, ArcherTree));
     CHECK(scene.Running() && scene.PathIs("Root.Call.Bow.Low"));
 
-    scene.Stop();
+    // 도는 tree도 다음에 고를 때 새 판을 쓴다.
     scene.Start();
-    REQUIRE(scene.Settle());
     CHECK(scene.Running() && scene.PathIs("Root.Call.Bow.High"));
+}
+
+TEST(StateTreeRefresh_UnusableOverrideKeepsTheTree) {
+    for (const TreeVersion& unusable : {Unreadable, WrongSchema}) {
+        AssetBrainScene scene(Refreshable);
+        REQUIRE(scene.Open());
+        CookedTrees broken(scene.tags, unusable);
+        REQUIRE(scene.SpawnTree(CallerTree) && scene.Override("Game.Mode.Fight", ArcherTree) &&
+                scene.Settle());
+        const ObjectHandle first = scene.Held(ComponentStateTreeOverrideSlotFirst);
+        REQUIRE(!first.IsNull() && scene.Refresh(broken, ArcherTree));
+        CHECK(scene.Held(ComponentStateTreeOverrideSlotFirst) == first);
+        scene.Start();
+        CHECK(scene.Running() && scene.PathIs("Root.Call.Bow.Low"));
+    }
 }

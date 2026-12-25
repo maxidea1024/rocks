@@ -253,35 +253,68 @@ TEST(SmartObjectComponent_MissingDefinitionWarns) {
 
 // 등록한 Smart Object는 쓰던 정의를 지키고, 뒤에 등록하는 것이 다시 저장된 정의를 쓴다.
 TEST(SmartObjectComponent_NextRegistrationUsesTheNewDefinition) {
+    const SeatVersion next(2);
+    AssetSeatScene scene;
+    scene.cooked.refreshable = true;
+    REQUIRE(scene.Open());
+    ObjectHandle seat;
+    REQUIRE(!scene.Seat(DefinitionScene::DefinitionId, seat).IsNull() && scene.Settle());
+    const SharedPtr<const SmartObjectTemplate> first = scene.DefinitionOf(seat);
+    const SmartObjectHandle object = scene.ObjectOf(seat);
+    REQUIRE(first && object.IsSet() && scene.Refresh(next));
+    CHECK(first->Slots().Size() == 1);
+    CHECK(scene.DefinitionOf(seat) == first && scene.ObjectOf(seat) == object);
+
+    // 새로 만든 것도, 풀었다가 다시 등록한 것도 새 판이다.
+    ObjectHandle later;
+    REQUIRE(!scene.Seat(DefinitionScene::DefinitionId, later).IsNull() && scene.Settle());
+    CHECK(scene.SlotCountOf(later) == 2);
+    REQUIRE(scene.Unregister(seat) && !scene.ObjectOf(seat).IsSet() && scene.Register(seat));
+    CHECK(scene.SlotCountOf(seat) == 2 && scene.DefinitionOf(seat) == scene.DefinitionOf(later));
+    CHECK(scene.logs.Total() == 0);
+}
+
+TEST(SmartObjectComponent_UnreadableVersionKeepsTheDefinition) {
+    const SeatVersion broken(0);
+    const SeatVersion next(2);
+    AssetSeatScene scene;
+    scene.cooked.refreshable = true;
+    REQUIRE(scene.Open());
+    ObjectHandle seat;
+    REQUIRE(!scene.Seat(DefinitionScene::DefinitionId, seat).IsNull() && scene.Settle());
+    const ObjectHandle first = scene.Held(seat);
+    REQUIRE(!first.IsNull() && scene.Refresh(broken));
+    CHECK(scene.Held(seat) == first);
+    REQUIRE(scene.Unregister(seat) && scene.Register(seat));
+    CHECK(scene.SlotCountOf(seat) == 1);
+
+    // 좋은 판 뒤에 깨진 것을 저장해도 좋은 판이 남는다.
+    REQUIRE(scene.Refresh(next) && scene.Refresh(broken));
+    REQUIRE(scene.Unregister(seat) && scene.Register(seat));
+    CHECK(scene.SlotCountOf(seat) == 2);
+}
+
+// 게임이 없애거나 푼 객체는 정의를 다시 저장해도 돌아오지 않는다.
+TEST(SmartObjectComponent_NewDefinitionKeepsRemovedObjectsAway) {
+    const SeatVersion next(2);
     AssetSeatScene scene;
     scene.cooked.refreshable = true;
     REQUIRE(scene.Open());
     ObjectHandle seats[2];
-    REQUIRE(!scene.Seat(DefinitionScene::DefinitionId, seats[0]).IsNull() && scene.Settle());
-    const SharedPtr<const SmartObjectTemplate> first = scene.DefinitionOf(seats[0]);
-    const SmartObjectHandle object = scene.ObjectOf(seats[0]);
-    REQUIRE(first && object.IsSet());
-    CHECK(first->Slots().Size() == 1);
+    for (ObjectHandle& seat : seats) {
+        REQUIRE(!scene.Seat(DefinitionScene::DefinitionId, seat).IsNull());
+    }
 
-    // 자리가 둘인 판이다.
-    DefinitionScene next(PackageKind::Cooked);
-    const ObjectHandle behavior = next.Behavior<TestSlotBehavior>(1);
-    REQUIRE(next.Ready() && !next.Slot(1).IsNull() && !next.Slot(2).IsNull() &&
-            next.Add(next.definition, &SmartObjectDefinition::defaultBehaviors, behavior));
-    auto package = next.registry.TryPin<Package>(next.access, next.package.Handle());
-    test::ai_cooked::AiCookedScene version(next.env, CookedContextHigh);
-    REQUIRE(package && version.Add(Move(package.Value()), DefinitionScene::DefinitionId) &&
-            version.Publish() && scene.cooked.Save(version, DefinitionScene::DefinitionId));
-    scene.world.Loader()->RequestChangedAssets();
-    CHECK(scene.world.Loader()->Stats().refreshing == 1);
-    REQUIRE(scene.Settle());
-    CHECK(scene.world.Loader()->Stats().refreshing == 0);
-    CHECK(scene.DefinitionOf(seats[0]) == first && scene.ObjectOf(seats[0]) == object);
+    REQUIRE(scene.Settle() && scene.Objects().Destroy(scene.ObjectOf(seats[0])) &&
+            scene.Unregister(seats[1]) && scene.Refresh(next));
+    CHECK(scene.Objects().ObjectCount() == 0);
+    for (const ObjectHandle seat : seats) {
+        CHECK(!scene.ObjectOf(seat).IsSet());
+        REQUIRE(scene.Register(seat));
+        CHECK(scene.SlotCountOf(seat) == 2);
+    }
 
-    REQUIRE(!scene.Seat(DefinitionScene::DefinitionId, seats[1]).IsNull() && scene.Settle());
-    const SharedPtr<const SmartObjectTemplate> second = scene.DefinitionOf(seats[1]);
-    REQUIRE(second && scene.ObjectOf(seats[1]).IsSet());
-    CHECK(second->Slots().Size() == 2);
+    CHECK(scene.logs.Total() == 0);
 }
 
 #if ROCKS_WITH_EDITOR_DATA

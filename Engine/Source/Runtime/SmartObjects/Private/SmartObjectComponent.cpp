@@ -148,6 +148,7 @@ void SmartObjectComponent::ReloadDefinition() noexcept {
 
     ReleaseDefinition();
     definition_ = SharedPtr<const SmartObjectTemplate>();
+    nextDefinition_ = SharedPtr<const SmartObjectTemplate>();
     if (active_) {
         RequestDefinition();
     }
@@ -279,14 +280,17 @@ void SmartObjectComponent::OnDefinitionReady(const ComponentAssetReady& ready) n
     // 에셋 범위를 나와 World 범위에서 넣는다. 컴포넌트가 이미 없으면 With가 실패한다.
     (void)ready.world->With<SmartObjectComponent>(
         ready.component, [&](SmartObjectComponent& component) noexcept {
-            component.ApplyLoadedDefinition(ready.asset, Move(definition));
+            if (ready.refreshed) {
+                component.ApplyRefreshedDefinition(ready.asset, Move(definition));
+            } else {
+                component.ApplyLoadedDefinition(ready.asset, Move(definition));
+            }
         });
 }
 
 void SmartObjectComponent::ApplyLoadedDefinition(
     const AssetId& asset, SharedPtr<const SmartObjectTemplate> definition) noexcept {
-    // 늦게 끝난 옛 요청이 바뀐 에셋 자리에 들어가지 않게 대조한다(ERD64). 등록한 동안 다시 저장된
-    // 정의는 다음 등록이 쓴다.
+    // 늦게 끝난 옛 요청이 바뀐 에셋 자리에 들어가지 않게 대조한다(ERD64).
     if (definitionAsset_.asset != asset || object_.IsSet()) {
         return;
     }
@@ -295,6 +299,35 @@ void SmartObjectComponent::ApplyLoadedDefinition(
     definitionEdited_ = false;
     definition_ = Move(definition);
     RegisterSmartObject();
+}
+
+void SmartObjectComponent::ApplyRefreshedDefinition(
+    const AssetId& asset, SharedPtr<const SmartObjectTemplate> definition) noexcept {
+    if (definitionAsset_.asset != asset || !definition) {
+        return;
+    }
+
+    if (object_.IsSet()) {
+        nextDefinition_ = Move(definition);
+        return;
+    }
+
+    if (!definition_) {
+        // 앞의 판을 읽지 못해 등록하지 않았다.
+        ApplyLoadedDefinition(asset, Move(definition));
+        return;
+    }
+
+    // 시작을 기다리거나 게임이 등록을 풀었다. 다음 등록이 쓴다.
+    definitionEdited_ = false;
+    definition_ = Move(definition);
+}
+
+void SmartObjectComponent::UseNextDefinition() noexcept {
+    if (nextDefinition_) {
+        definition_ = Move(nextDefinition_);
+        nextDefinition_ = SharedPtr<const SmartObjectTemplate>();
+    }
 }
 
 // --- 등록 ---
@@ -348,6 +381,7 @@ void SmartObjectComponent::OnUnregister() noexcept {
     if (!definitionAsset_.IsNull()) {
         // 다시 등록하면 다시 로드한다.
         definition_ = SharedPtr<const SmartObjectTemplate>();
+        nextDefinition_ = SharedPtr<const SmartObjectTemplate>();
     }
 
     SceneComponent::OnUnregister();

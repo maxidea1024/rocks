@@ -223,6 +223,8 @@ Result<void> SmartObjectSubsystem::RegisterNow(SmartObjectComponent& component) 
         }
     }
 
+    component.UseNextDefinition();
+
     Guid id;
     ObjectHandle collection;
     if (component.CanBePartOfCollection()) {

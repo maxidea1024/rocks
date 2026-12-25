@@ -384,6 +384,21 @@ struct CollectionScene : ParameterSeatScene {
         return slot ? slot.Value().object : SmartObjectHandle{};
     }
 
+    // actor의 모음을 subsystem에 다시 등록한다.
+    bool RegisterCollection(ObjectHandle actor) noexcept {
+        const auto component =
+            Now().With<SmartObjectCollection>(actor, [](SmartObjectCollection& value) noexcept {
+                return value.CollectionComponentHandle();
+            });
+        const auto done = component ? Now().With<SmartObjectCollectionComponent>(
+                                          component.Value(),
+                                          [&](SmartObjectCollectionComponent& value) noexcept {
+                                              return Objects().Register(value).IsOk();
+                                          })
+                                    : Result<bool>::Failure(component.Error());
+        return done && done.Value();
+    }
+
     // actor의 모음을 subsystem에서 푼다.
     bool UnregisterCollection(ObjectHandle actor) noexcept {
         const auto component =
@@ -788,6 +803,54 @@ TEST(SmartObjectCollection_WorldStartAddsCollectionsFirst) {
 }
 
 // 매개변수를 바꾼 채 모은 것은 그대로 묶인다. 저장한 뒤에 값이 바뀌었으면 새로 만든다.
+// 모음에 등록한 객체도 쓰던 정의를 지키고, 다시 등록할 때 다시 저장된 정의로 만든다.
+TEST(SmartObjectCollection_NextRegistrationUsesTheNewDefinition) {
+    const SeatVersion broken(0);
+    const SeatVersion next(1);
+    CollectionScene scene;
+    scene.cooked.refreshable = true;
+    REQUIRE(scene.Open() && scene.SaveBodies({{1, BenchPlace}}));
+    const ObjectHandle collection = scene.FirstActor(scene.Load(scene.collectionBody));
+    const auto slots = [&](SmartObjectHandle object) noexcept {
+        const auto definition = scene.Objects().Definition(object);
+        return definition ? definition->Slots().Size() : 0;
+    };
+    const SmartObjectHandle object = scene.Found();
+    CHECK(slots(object) == 2);
+    REQUIRE(scene.Refresh(next));
+    CHECK(scene.Found() == object && slots(object) == 2);
+
+    // 읽지 못하는 판은 앞의 새 판을 버리지 않는다.
+    REQUIRE(scene.Refresh(broken) && scene.UnregisterCollection(collection));
+    CHECK(scene.Objects().ObjectCount() == 0);
+    REQUIRE(scene.RegisterCollection(collection));
+    CHECK(slots(scene.Found()) == 1);
+}
+
+// 시작하기 전에 다시 저장된 정의는 시작할 때 쓴다. 시작에 실패하고 다시 시작해도 같다.
+TEST(SmartObjectCollection_RestartUsesTheNewDefinition) {
+    const SeatVersion next(1);
+    FailingStart start(1);
+    CollectionScene scene;
+    scene.cooked.refreshable = true;
+    REQUIRE(scene.Open() && scene.SaveBodies<Actor>({{1, BenchPlace}, {2, MovedPlace}}) &&
+            scene.SaveCell<Actor>({{1, BenchPlace}}));
+    ColdWorld cold(scene);
+    REQUIRE(cold.world.Get() != nullptr && cold.world->SetBeginPlayDispatcher(&start));
+    REQUIRE(!cold.Load(scene.cellBody).IsNull() && !cold.Load(scene.collectionBody).IsNull());
+    REQUIRE(next.ready && scene.cooked.Save(next.cooked, DefinitionScene::DefinitionId));
+    cold.world->GetSubsystem<ComponentAssetLoader>()->RequestChangedAssets();
+    REQUIRE(scene.cooked.Settle() &&
+            cold.world->GetSubsystem<ComponentAssetLoader>()->Stats().refreshing == 0);
+    CHECK(!cold.world->BeginPlay());
+    REQUIRE(cold.world->BeginPlay());
+    CHECK(cold.Objects().ObjectCount() == 2);
+    const auto definition = cold.Objects().Definition(cold.ObjectOf(1));
+    REQUIRE(definition);
+    CHECK(definition->Slots().Size() == 1 && cold.Objects().IsInCollection(cold.ObjectOf(1)));
+    CHECK(scene.logs.Total() == 0);
+}
+
 TEST(SmartObjectCollection_ChangedDefinitionReplaces) {
     uint32 cut = 0;
     CollectionScene scene;

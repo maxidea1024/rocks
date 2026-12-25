@@ -28,8 +28,8 @@ namespace rocks {
 
 StateTreeComponent::StateTreeComponent(Allocator& allocator) noexcept
     : BrainComponent(allocator), runStatusChanged(allocator), stateTree_(allocator),
-      linkedStateTreeOverrides_(allocator), linkedTrees_(allocator), overrideTrees_(allocator),
-      waker_(*this), data_(allocator) {
+      linkedStateTreeOverrides_(allocator), linkedTrees_(allocator), nextLinkedTrees_(allocator),
+      overrideTrees_(allocator), waker_(*this), data_(allocator) {
     // Tick은 ApplySchedule이 켜고 끈다.
     PrimaryTick().tick = true;
     static_cast<void>(SetTickEnabled(false));
@@ -206,8 +206,8 @@ void StateTreeComponent::StartTree() noexcept {
         return;
     }
 
-    // 미룬 멈춤을 먼저 끝내야 편집한 tree로 바꿀 수 있다.
-    if (treeEdited_ && stopPending_) {
+    // 미룬 멈춤을 먼저 끝내야 편집했거나 다시 저장된 tree로 바꿀 수 있다.
+    if ((treeEdited_ || nextTree_) && stopPending_) {
         StopNow();
     }
 
@@ -226,6 +226,10 @@ void StateTreeComponent::StartTree() noexcept {
         Log::Info(LogGameplayStateTree, "State Tree start of actor {Owner} waits for its assets",
                   GetWorld().GetEntityId(GetOwner()));
         return;
+    }
+
+    if (!running_) {
+        UseNextTree();
     }
 
     if (!tree_) {

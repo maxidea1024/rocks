@@ -69,9 +69,10 @@ private:
                    Help = "Smart objects this collection knows. Saving the level fills the list.")
     Array<SmartObjectCollectionEntry> entries_;
 
-    // 항목마다의 실행 사본이다. 로드하지 못했으면 비었다.
+    // 항목마다의 실행 사본이다. 로드하지 못했으면 비었다. 에셋을 다시 저장하면 바로 새 판이고,
+    // 등록할 때 읽는다.
     ROCKS_NATIVE() Array<SharedPtr<const SmartObjectTemplate>> definitions_;
-    // 로드가 끝나기를 기다리는 정의다. 새 판의 통지는 여기에 없어 쓰지 않는다. 다음 등록이 쓴다.
+    // 로드가 끝나기를 기다리는 정의다.
     ROCKS_NATIVE() HashSet<Guid> waiting_;
     // World에 등록하기 시작해서 풀기 시작할 때까지다.
     ROCKS_NATIVE() bool active_ = false;

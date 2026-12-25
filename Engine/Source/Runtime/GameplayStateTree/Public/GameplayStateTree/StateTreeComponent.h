@@ -265,8 +265,19 @@ private:
                      Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept;
     void ApplyLoadedTree(const AssetId& asset,
                          Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept;
-    void ApplyLoadedOverride(usize index, const AssetId& asset,
-                             Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept;
+    // 실패하면 그 번호의 template이 그대로다. 오류는 CheckTemplates와 같다.
+    Result<void>
+    ApplyLoadedOverride(usize index, const AssetId& asset,
+                        Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept;
+    // 다시 저장된 에셋의 template을 넣는다. 도는 tree는 그대로 두고 다음 시작이 새 판을 쓴다.
+    // 태그로 바꾼 에셋은 다음에 고를 때 쓴다. 실패하면 가진 것이 그대로다.
+    Result<void> ApplyRefreshed(uint32 slot, const AssetId& asset,
+                                Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept;
+    // 스키마를 보고 templates의 first번부터를 list에 둔다. 실패는 Error를 남기고 list가 그대로다.
+    // 오류: 컴포넌트 스키마가 아니면 InvalidArgument, 할당 실패.
+    Result<void> KeepTemplates(Span<const SharedPtr<const StateTreeTemplate>> templates,
+                               usize first,
+                               Array<SharedPtr<const StateTreeTemplate>>& list) const noexcept;
     // 표의 에셋을 모두 로드했으면 준비된 실행 data의 표를 바꾼다.
     void ApplyLoadedOverrides() noexcept;
     // 실행 data에 표와, linkedTrees_를 더한 그 template들을 넣는다. 실패는 Error 뒤 거짓이고, 다음
@@ -276,6 +287,9 @@ private:
     // 에셋의 기본값에 stateTree_가 바꾼 값을 얹어 parameters_에 둔다.
     Result<void> MakeParameters() noexcept;
     void ClearTree() noexcept;
+    void ClearNextTree() noexcept;
+    // 멈춘 동안 새 판의 tree로 바꾼다. 새 판이 없으면 무동작이다.
+    void UseNextTree() noexcept;
     // stateTree의 Apply와 linkedStateTreeOverrides의 Apply다. 로드는 다른 객체를 부르므로 미룬다.
     void OnTreeFieldAssigned() noexcept;
     void OnOverridesFieldAssigned() noexcept;
@@ -286,8 +300,6 @@ private:
     void ReloadTree() noexcept;
     // 편집으로 바뀐 stateTree를 다시 로드한다. 도는 중이면 그대로 두고 다음 시작이 한다.
     void ReloadEditedTree() noexcept;
-    // 에셋 asset이 다시 저장됐다. 지금 tree는 그대로 두고 다음 시작이 새 판을 로드한다.
-    void ReloadTreeAtStart(const AssetId& asset) noexcept;
     // 바뀐 표를 다시 로드한다. 끝날 때까지 실행 data는 앞의 표를 쓴다.
     void ReloadEditedOverrides() noexcept;
 
@@ -329,6 +341,10 @@ private:
     ROCKS_NATIVE() bool writingTree_ = false;
     ROCKS_NATIVE() bool overridesEdited_ = false;
     ROCKS_NATIVE() Array<SharedPtr<const StateTreeTemplate>> linkedTrees_;
+    // stateTree_의 에셋이 다시 저장돼 다음 시작이 쓸 tree와, 그것이 부르는 에셋들이다. 없으면
+    // 비었다.
+    ROCKS_NATIVE() SharedPtr<const StateTreeTemplate> nextTree_;
+    ROCKS_NATIVE() Array<SharedPtr<const StateTreeTemplate>> nextLinkedTrees_;
     // linkedStateTreeOverrides_의 같은 번호가 로드한 template들이다. 로드 전이거나 못 했으면
     // 비었다.
     ROCKS_NATIVE() Array<Array<SharedPtr<const StateTreeTemplate>>> overrideTrees_;

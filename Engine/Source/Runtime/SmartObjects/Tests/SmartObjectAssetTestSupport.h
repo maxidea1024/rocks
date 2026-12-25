@@ -3,11 +3,36 @@
 #include "SmartObjectWorldTestSupport.h"
 
 #include <Ai/Tests/AiCookedSceneSupport.h>
+#include <EngineAssets/ComponentAssetSlots.h>
 
 // 정의 에셋을 로드하는 컴포넌트 시험의 공용 환경이다(Docs/Design/SmartObject 4.9·7.3절).
 namespace rocks::smart_object_test {
 
 inline constexpr uint64 CookedContextHigh = 0x534d4f434f4f4bull; // "SMOCOOK"
+
+// 자리가 slots개인 정의의 다른 판이다. 자리가 없으면 실행 사본을 만들지 못한다. AssetSeatScene보다
+// 오래 살아야 한다.
+struct SeatVersion {
+    explicit SeatVersion(uint32 slots) noexcept
+        : definitions(PackageKind::Cooked), cooked(definitions.env, CookedContextHigh) {
+        ready = definitions.Ready() &&
+                definitions.Add(definitions.definition, &SmartObjectDefinition::defaultBehaviors,
+                                definitions.Behavior<TestSlotBehavior>(1));
+        for (uint32 slot = 1; slot <= slots; ++slot) {
+            ready = ready && !definitions.Slot(slot).IsNull();
+        }
+
+        auto package =
+            definitions.registry.TryPin<Package>(definitions.access, definitions.package.Handle());
+        ready = ready && package &&
+                cooked.Add(Move(package.Value()), DefinitionScene::DefinitionId) &&
+                cooked.Publish();
+    }
+
+    DefinitionScene definitions;
+    test::ai_cooked::AiCookedScene cooked;
+    bool ready = false;
+};
 
 // 쿠킹한 정의 에셋 하나와 그것을 로드하는 게임 World다.
 struct AssetSeatScene {
@@ -109,8 +134,44 @@ struct AssetSeatScene {
         return definition;
     }
 
+    // component가 등록한 객체의 자리 수다. 등록하지 않았으면 0이다.
+    usize SlotCountOf(ObjectHandle component) noexcept {
+        const auto definition = Objects().Definition(ObjectOf(component));
+        return definition ? definition->Slots().Size() : 0;
+    }
+
+    bool Register(ObjectHandle component) noexcept {
+        return On(component, [&](SmartObjectComponent& value) noexcept {
+            return Objects().Register(value).IsOk();
+        });
+    }
+
+    bool Unregister(ObjectHandle component) noexcept {
+        return On(component, [&](SmartObjectComponent& value) noexcept {
+            return Objects().Unregister(value).IsOk();
+        });
+    }
+
     SmartObjectSubsystem& Objects() noexcept {
         return *world.Current().GetSubsystem<SmartObjectSubsystem>();
+    }
+
+    // 정의를 version의 내용으로 다시 저장하고 새 판의 로드를 끝낸다. cooked.refreshable이어야 한다.
+    bool Refresh(const SeatVersion& version) noexcept {
+        if (!version.ready || !cooked.Save(version.cooked, DefinitionScene::DefinitionId)) {
+            return false;
+        }
+
+        world.Loader()->RequestChangedAssets();
+        return world.Loader()->Stats().refreshing != 0 && Settle() &&
+               world.Loader()->Stats().refreshing == 0;
+    }
+
+    // component가 쥔 정의 에셋 객체다. 판마다 다르다.
+    ObjectHandle Held(ObjectHandle component) noexcept {
+        const AssetLease* const lease =
+            world.Loader()->FindLease(component, ComponentSmartObjectAssetSlot);
+        return lease != nullptr ? lease->Object() : ObjectHandle{};
     }
 
     // 로드를 끝내고 두 frame을 돈다.

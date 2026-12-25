@@ -138,7 +138,7 @@ event의 까닭과 payload:
 - 움직이면 객체도 옮긴다. 객체의 transform은 컴포넌트의 월드 위치·회전·크기를 성분별로 읽은 것이다(UE `FTransform`과 같이 shear는 버린다). UE는 자동으로 하지 않아서 움직이는 객체의 자리가 옛 위치에 남는다. 이동은 모아 두고, 다음 찾기나 위치 읽기 앞에서 한꺼번에 반영한다. 아무도 찾지 않으면 subsystem의 Tick에서 반영한다.
 - `SetDefinitionAsset`은 에셋을 로드하고, `SetDefinition`은 코드로 만든 실행 사본을 둔다. 등록한 동안에는 둘 다 Warning 뒤 `Busy`고(UE는 무시한다) 편집기에서도 바꿀 수 없다. 등록한 동안 undo로 바뀐 에셋 참조는 다음 등록부터 쓴다: 그때 새로 로드하고, 끝나면 등록한다.
 - 정의를 기다리는 동안 소유 Actor는 시작하지 않는다. 로드 실패는 Warning이고 정의가 없는 것과 같다. 같은 에셋을 쓰는 컴포넌트는 실행 사본을 나눈다.
-- 등록한 동안 정의가 다시 저장되면 쓰던 정의를 그대로 쓰고, 다음 등록이 새 정의를 쓴다. 예약한 자리가 바뀌지 않게 하려는 것이다. 아직 등록하지 않았으면(예: 앞의 정의가 틀림) 새 정의로 바로 등록한다. 모음(7장)은 늘 다음 등록이 새 정의를 쓴다.
+- 등록한 동안 정의가 다시 저장되면 쓰던 정의를 그대로 쓰고, 다음 등록이 새 정의를 쓴다(subsystem에서 풀었다가 다시 등록해도 같다). 예약한 자리가 바뀌지 않게 하려는 것이다. 앞의 정의가 틀려 등록하지 못했으면 새 정의로 바로 등록한다. 게임이 없애거나 푼 객체는 다시 등록하지 않고 정의만 바꿔 둔다. 새 정의를 읽지 못하면 가진 것을 계속 쓴다. 모음(7장)도 같다.
 - `onSmartObjectEvent(change, interactor)`를 C++과 Sparks에 보낸다. `change`는 `SmartObjectEvent`다. `event`는 Sparks 예약어라 인자 이름으로 쓸 수 없다.
 - 끝나는 까닭마다 다르다: 레벨 언로드는 `Unregister`, Actor나 컴포넌트의 파괴는 모음 객체라도 `Destroy`, World의 끝은 4.2절이 모두 없앤다.
 - Actor 단위 도우미(`SetActorSmartObjectsEnabled`·`SetActorSmartObjectsEnabledForReason`)는 그 Actor의 모든 `SmartObjectComponent`의 객체에 부르고, 바꾼 객체 수를 돌려준다.

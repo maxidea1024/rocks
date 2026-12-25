@@ -83,6 +83,10 @@ struct TreeVersion {
     int32 highValue = HighValue;
     // Archer를 상태 없이 만든다. 그러면 template을 만들지 못한다.
     bool emptyArcher = false;
+    // Archer를 컴포넌트 스키마가 아닌 tree로 만든다.
+    bool foreignArcher = false;
+    // BrokenCaller가 Broken 대신 Guard를 부른다.
+    bool workingCaller = false;
     // 뒤에 다시 저장할 수 있게 띄운다.
     bool refreshable = false;
 };
@@ -101,12 +105,13 @@ struct CookedTrees : ActorTree {
         cooked.refreshable = version.refreshable;
         ready = ready && AddChoice(root);
         const ObjectHandle caller = AddCaller(CallerTree, guard, tags.Of("Game.Mode.Fight"));
-        static_cast<void>(Open(ArcherTree));
-        ready = ready && (version.emptyArcher || AddChoice(Root("Bow")));
+        AddArcher();
         tree = scene.Tree(ForeignTree);
         ready = ready && AddLeaf(Root("Root"), "Leaf") && AddOther();
         const ObjectHandle broken = Open(BrokenTree);
-        ready = ready && !AddCaller(BrokenCallerTree, broken, {}).IsNull() && Publish();
+        ready = ready &&
+                !AddCaller(BrokenCallerTree, version.workingCaller ? guard : broken, {}).IsNull() &&
+                Publish();
         tree = caller;
     }
 
@@ -120,6 +125,17 @@ private:
         tree = scene.Tree(id);
         ready = ready && !tree.IsNull() && UseSchema(GeneratedType<StateTreeComponentSchema>::Id());
         return tree;
+    }
+
+    void AddArcher() noexcept {
+        if (version.foreignArcher) {
+            tree = scene.Tree(ArcherTree);
+            ready = ready && AddLeaf(Root("Bow"), "Leaf");
+            return;
+        }
+
+        static_cast<void>(Open(ArcherTree));
+        ready = ready && (version.emptyArcher || AddChoice(Root("Bow")));
     }
 
     // Root{Call(태그 tag) → target, Fallback}인 에셋 id를 만든다(실패하면 null).
@@ -319,6 +335,12 @@ struct AssetBrainScene {
         world.Loader()->RequestChangedAssets();
         return world.Loader()->Stats().refreshing != 0 && Settle() &&
                world.Loader()->Stats().refreshing == 0;
+    }
+
+    // slot이 쥔 에셋 객체다. 판마다 다르다.
+    ObjectHandle Held(uint32 slot = ComponentStateTreeAssetSlot) noexcept {
+        const AssetLease* const lease = world.Loader()->FindLease(brain, slot);
+        return lease != nullptr ? lease->Object() : ObjectHandle{};
     }
 
     // slot의 로드가 아직 끝나지 않았는지다.

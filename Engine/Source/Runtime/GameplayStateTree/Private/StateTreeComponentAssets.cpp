@@ -49,20 +49,6 @@ Result<void> CopyOverride(tags::Tag stateTag, const StateTreeSoftReference& refe
     return list.TryPushBack(Move(item));
 }
 
-// templates의 first번부터를 list의 새 값으로 둔다. 실패하면 list는 그대로다.
-Result<void> KeepTemplates(Span<const SharedPtr<const StateTreeTemplate>> templates, usize first,
-                           Array<SharedPtr<const StateTreeTemplate>>& list) noexcept {
-    Array<SharedPtr<const StateTreeTemplate>> kept(list.GetAllocator());
-    for (usize index = first; index < templates.Size(); ++index) {
-        if (auto pushed = kept.TryPushBack(templates[index]); !pushed) {
-            return pushed;
-        }
-    }
-
-    list = Move(kept);
-    return Result<void>::Success();
-}
-
 uint32 OverrideSlot(usize index) noexcept {
     return ComponentStateTreeOverrideSlotFirst + static_cast<uint32>(index);
 }
@@ -354,9 +340,26 @@ void StateTreeComponent::OnAssetReady(const ComponentAssetReady& ready) noexcept
         }
     }
 
-    if (error != ErrorCode::None && ready.refreshed) {
-        // 새 판을 읽지 못했다. 옛 tree를 그대로 쓴다.
-        ready.loader->KeepCurrentVersion(ready, error);
+    // 다시 저장된 것이 부르는 에셋을 만들지 못했으면 그 상태를 고를 수 없는 판이다.
+    if (error == ErrorCode::None && ready.refreshed && !loaded->complete) {
+        error = ErrorCode::DependencyFailed;
+    }
+
+    if (ready.refreshed) {
+        if (error == ErrorCode::None) {
+            (void)ready.world->With<StateTreeComponent>(
+                ready.component, [&](StateTreeComponent& component) noexcept {
+                    const auto applied =
+                        component.ApplyRefreshed(ready.slot, ready.asset, loaded->templates.View());
+                    error = applied ? ErrorCode::None : applied.Error();
+                });
+        }
+
+        if (error != ErrorCode::None) {
+            // 새 판을 쓸 수 없다. 옛 것을 그대로 쓴다.
+            ready.loader->KeepCurrentVersion(ready, error);
+        }
+
         return;
     }
 
@@ -368,11 +371,6 @@ void StateTreeComponent::OnAssetReady(const ComponentAssetReady& ready) noexcept
     // 2) 범위를 나와 World 범위에서 넣는다. 컴포넌트가 이미 사라졌으면 할 일이 없다.
     static_cast<void>(ready.world->With<StateTreeComponent>(
         ready.component, [&](StateTreeComponent& component) noexcept {
-            if (ready.refreshed && ready.slot == ComponentStateTreeAssetSlot) {
-                component.ReloadTreeAtStart(ready.asset);
-                return;
-            }
-
             component.ApplyLoaded(ready.slot, ready.asset,
                                   loaded ? loaded->templates.View()
                                          : Span<const SharedPtr<const StateTreeTemplate>>());
@@ -385,22 +383,59 @@ void StateTreeComponent::ApplyLoaded(
     if (slot == ComponentStateTreeAssetSlot) {
         ApplyLoadedTree(asset, templates);
     } else {
-        ApplyLoadedOverride(slot - ComponentStateTreeOverrideSlotFirst, asset, templates);
+        // 쓸 수 없는 것은 남긴 Error가 알린다.
+        (void)ApplyLoadedOverride(slot - ComponentStateTreeOverrideSlotFirst, asset, templates);
     }
 
     StartIfWaiting();
 }
 
+Result<void> StateTreeComponent::ApplyRefreshed(
+    uint32 slot, const AssetId& asset,
+    Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept {
+    if (slot != ComponentStateTreeAssetSlot) {
+        return ApplyLoadedOverride(slot - ComponentStateTreeOverrideSlotFirst, asset, templates);
+    }
+
+    // 도는 중의 undo로 바뀐 에셋은 다음 시작이 로드한다.
+    if (stateTree_.asset.asset != asset) {
+        return Result<void>::Success();
+    }
+
+    if (auto kept = KeepTemplates(templates, 1, nextLinkedTrees_); !kept) {
+        return kept;
+    }
+
+    nextTree_ = templates[0];
+    return Result<void>::Success();
+}
+
+Result<void>
+StateTreeComponent::KeepTemplates(Span<const SharedPtr<const StateTreeTemplate>> templates,
+                                  usize first,
+                                  Array<SharedPtr<const StateTreeTemplate>>& list) const noexcept {
+    if (!CheckSchema(*templates[0])) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<SharedPtr<const StateTreeTemplate>> kept(list.GetAllocator());
+    for (usize index = first; index < templates.Size(); ++index) {
+        if (auto pushed = kept.TryPushBack(templates[index]); !pushed) {
+            Log::Error(LogGameplayStateTree, "State Tree ({Asset}) can't be used: {Error}",
+                       templates[0]->AssetName(), ErrorCodeName(pushed.Error()));
+            return pushed;
+        }
+    }
+
+    list = Move(kept);
+    return Result<void>::Success();
+}
+
 void StateTreeComponent::ApplyLoadedTree(
     const AssetId& asset, Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept {
     // 늦게 끝난 옛 요청이 바뀐 에셋 자리에 들어가지 않게 대조한다(ERD64).
-    if (stateTree_.asset.asset != asset || templates.IsEmpty() || !CheckSchema(*templates[0])) {
-        return;
-    }
-
-    if (auto kept = KeepTemplates(templates, 1, linkedTrees_); !kept) {
-        Log::Error(LogGameplayStateTree, "State Tree ({Asset}) can't be used: {Error}",
-                   templates[0]->AssetName(), ErrorCodeName(kept.Error()));
+    if (stateTree_.asset.asset != asset || templates.IsEmpty() ||
+        !KeepTemplates(templates, 1, linkedTrees_)) {
         return;
     }
 
@@ -408,23 +443,22 @@ void StateTreeComponent::ApplyLoadedTree(
     treeFromAsset_ = true;
 }
 
-void StateTreeComponent::ApplyLoadedOverride(
+Result<void> StateTreeComponent::ApplyLoadedOverride(
     usize index, const AssetId& asset,
     Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept {
     // 인스펙터가 로드하는 동안 표를 줄였을 수 있다.
     if (index >= overrideTrees_.Size() || index >= linkedStateTreeOverrides_.Size() ||
         linkedStateTreeOverrides_[index].reference.asset.asset != asset) {
-        return;
+        return Result<void>::Success();
     }
 
-    if (!templates.IsEmpty() && CheckSchema(*templates[0])) {
-        if (auto kept = KeepTemplates(templates, 0, overrideTrees_[index]); !kept) {
-            Log::Error(LogGameplayStateTree, "State Tree ({Asset}) can't be used: {Error}",
-                       templates[0]->AssetName(), ErrorCodeName(kept.Error()));
-        }
+    Result<void> kept = Result<void>::Success();
+    if (!templates.IsEmpty()) {
+        kept = KeepTemplates(templates, 0, overrideTrees_[index]);
     }
 
     ApplyLoadedOverrides();
+    return kept;
 }
 
 void StateTreeComponent::ApplyLoadedOverrides() noexcept {
@@ -511,6 +545,25 @@ void StateTreeComponent::ClearTree() noexcept {
     treeFromAsset_ = false;
     linkedTrees_.Empty();
     parameters_ = PropertyBag();
+    ClearNextTree();
+}
+
+void StateTreeComponent::ClearNextTree() noexcept {
+    nextTree_ = SharedPtr<const StateTreeTemplate>();
+    nextLinkedTrees_.Empty();
+}
+
+void StateTreeComponent::UseNextTree() noexcept {
+    if (!nextTree_) {
+        return;
+    }
+
+    data_.Reset();
+    tree_ = Move(nextTree_);
+    treeFromAsset_ = true;
+    linkedTrees_ = Move(nextLinkedTrees_);
+    parameters_ = PropertyBag();
+    ClearNextTree();
 }
 
 void StateTreeComponent::StartIfWaiting() noexcept {
@@ -552,18 +605,11 @@ void StateTreeComponent::ReloadEditedTree() noexcept {
     // 에셋이 없는 채로 매개변수만 바뀌었으면 코드가 둔 tree를 남긴다.
     if (stateTree_.asset.IsNull() && !treeFromAsset_) {
         ReleaseSlot(ComponentStateTreeAssetSlot);
+        ClearNextTree();
         return;
     }
 
     ReloadTree();
-}
-
-void StateTreeComponent::ReloadTreeAtStart(const AssetId& asset) noexcept {
-    // 이미 다시 로드할 편집이 있으면 그것이 새 판을 읽는다.
-    if (stateTree_.asset.asset == asset && !treeEdited_) {
-        treeEdited_ = true;
-        treeReloadWaits_ = true;
-    }
 }
 
 void StateTreeComponent::ReloadEditedOverrides() noexcept {

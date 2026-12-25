@@ -113,11 +113,6 @@ void SmartObjectCollectionComponent::RequestDefinitions() noexcept {
 }
 
 void SmartObjectCollectionComponent::OnDefinitionReady(const ComponentAssetReady& ready) noexcept {
-    // 다시 저장된 정의는 다음 등록이 쓴다.
-    if (ready.refreshed) {
-        return;
-    }
-
     // World를 빌린 동안에는 에셋 Registry에 닿지 못하므로 바꿀 값을 먼저 꺼낸다.
     struct Wanted {
         explicit Wanted(Allocator& allocator) noexcept : changes(allocator) {
@@ -132,7 +127,7 @@ void SmartObjectCollectionComponent::OnDefinitionReady(const ComponentAssetReady
     bool found = false;
     auto copied = ready.world->With<SmartObjectCollectionComponent>(
         ready.component, [&](SmartObjectCollectionComponent& owner) noexcept -> Result<void> {
-            found = owner.waiting_.Contains(ready.asset.value);
+            found = ready.refreshed || owner.waiting_.Contains(ready.asset.value);
             if (!found) {
                 return Result<void>::Success();
             }
@@ -179,6 +174,12 @@ void SmartObjectCollectionComponent::OnDefinitionReady(const ComponentAssetReady
         }
     }
 
+    if (error != ErrorCode::None && ready.refreshed) {
+        // 새 판을 읽지 못했다. 옛 정의를 그대로 쓴다.
+        ready.loader->KeepCurrentVersion(ready, error);
+        return;
+    }
+
     if (error != ErrorCode::None) {
         Log::Warning(LogSmartObjects,
                      "Smart object definition {Asset} of a collection failed to load: {Error}",
@@ -193,7 +194,10 @@ void SmartObjectCollectionComponent::OnDefinitionReady(const ComponentAssetReady
                 }
             }
 
-            owner.FinishLoad(ready.asset);
+            // 이미 등록한 객체는 옛 정의로 남고, 다음 등록이 새 정의로 만든다.
+            if (!ready.refreshed) {
+                owner.FinishLoad(ready.asset);
+            }
         });
 }
 
