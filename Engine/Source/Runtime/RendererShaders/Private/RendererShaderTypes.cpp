@@ -637,15 +637,16 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyVertexDesc = MakeVelocityPa
 constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc = MakeVelocityPass(
     VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel", shader::ShaderStagePixel);
 
-// Polyte는 Deferred view에서만 그리고, 기본 머티리얼도 velocity를 바꿀 때만이다(Docs/Design/Polyte
-// 6.1.2절).
+// Polyte는 Deferred view에서만 그린다. 기본 머티리얼은 다른 pass처럼 늘 컴파일하고(쿠킹의 완결
+// 검사), 나머지는 velocity를 바꿀 때만이다(Docs/Design/Polyte 6.1.2절·6.2.5절).
 bool PolyteVelocityShouldCompile(Span<const uint8> traitsBytes,
                                  const shader::ShaderFormatFacts& format) noexcept {
     constexpr uint32 Paths =
         shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered;
     material::MaterialShaderTraitsFixed traits;
-    return (format.renderPaths & Paths) != 0 && ReadTraits(traitsBytes, traits) &&
-           PolyteMaterialVelocityNeeded(traits);
+    return ReadTraits(traitsBytes, traits) &&
+           (traits.engineDefaultMaterial ||
+            ((format.renderPaths & Paths) != 0 && PolyteMaterialVelocityNeeded(traits)));
 }
 
 // 머티리얼 velocity의 거르기다(53.5절 FU5·54.6절 TS5a): 메시와 입자 정점 입력만이다(지형은
@@ -3823,11 +3824,35 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &super_resolution::VisualizeComputeDesc,
 };
 
-// 지형은 움직이지 않아 머티리얼 velocity를 쓰지 않는다(45.2.6절).
-bool TerrainVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
-                                     const shader::ShaderFormatFacts&) noexcept {
-    return type.nameHash != VelocityMaterialVertexType.hash &&
-           type.nameHash != VelocityMaterialPixelType.hash;
+// 정점 입력마다 없는 머티리얼 pass다. 머티리얼과 상관없는 사실이라 여기서 거른다(쿠킹의 완결 검사
+// DefaultMaterialComplete가 이 거르기를 읽는다). 지형은 움직이지 않아 velocity가 없고(45.2.6절),
+// 입자는 재질 voxel화에 넣지 않으며(53.13절), Radia 카드는 정적 메시에만 있다(37.5g절 3.1).
+// OpenGL에는 Radia가 없다.
+template <uint64 Input>
+bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
+                                      const shader::ShaderFormatFacts& format) noexcept {
+    const bool radia = format.backend != shader::ShaderBackend::OpenGL;
+    if (type.nameHash == VelocityMaterialVertexType.hash ||
+        type.nameHash == VelocityMaterialPixelType.hash) {
+        return Input != TerrainVertexInputName.hash;
+    }
+
+    if (type.nameHash == VoxelMaterialVertexType.hash ||
+        type.nameHash == VoxelMaterialPixelType.hash) {
+        return IsDrawnVertexInput(Input);
+    }
+
+    if (type.nameHash == RadiaCardCaptureVertexType.hash ||
+        type.nameHash == RadiaCardCapturePixelType.hash) {
+        return radia && Input == StaticMeshVertexInputName.hash;
+    }
+
+    if (type.nameHash == RadiaFrontLayerVertexType.hash ||
+        type.nameHash == RadiaFrontLayerPixelType.hash) {
+        return radia;
+    }
+
+    return true;
 }
 
 // Polyte는 visibility buffer를 GBuffer로 옮기는 base pass(Docs/Design/Polyte 6.2.3절), 머티리얼이
@@ -3855,25 +3880,32 @@ bool PolyteVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
 }
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {
-    shader::MakeMaterialVertexInputType(StaticMeshVertexInputName, StaticMeshVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine),
-    shader::MakeMaterialVertexInputType(SkinnedMeshVertexInputName, SkinnedMeshVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine),
-    shader::MakeMaterialVertexInputType(SkinnedMeshMorphVertexInputName,
-                                        SkinnedMeshMorphVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine),
-    shader::MakeMaterialVertexInputType(SkinnedMeshClothVertexInputName,
-                                        SkinnedMeshClothVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine),
-    shader::MakeMaterialVertexInputType(TerrainVertexInputName, TerrainVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine,
-                                        &TerrainVertexInputShouldCompile),
-    shader::MakeMaterialVertexInputType(PlumeSpriteVertexInputName, PlumeSpriteVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine),
-    shader::MakeMaterialVertexInputType(PlumeRibbonVertexInputName, PlumeRibbonVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine),
-    shader::MakeMaterialVertexInputType(PlumeMeshVertexInputName, PlumeMeshVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine),
+    shader::MakeMaterialVertexInputType(
+        StaticMeshVertexInputName, StaticMeshVertexInputSource, shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<StaticMeshVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        SkinnedMeshVertexInputName, SkinnedMeshVertexInputSource, shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<SkinnedMeshVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        SkinnedMeshMorphVertexInputName, SkinnedMeshMorphVertexInputSource,
+        shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<SkinnedMeshMorphVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        SkinnedMeshClothVertexInputName, SkinnedMeshClothVertexInputSource,
+        shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<SkinnedMeshClothVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        TerrainVertexInputName, TerrainVertexInputSource, shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<TerrainVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        PlumeSpriteVertexInputName, PlumeSpriteVertexInputSource, shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<PlumeSpriteVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        PlumeRibbonVertexInputName, PlumeRibbonVertexInputSource, shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<PlumeRibbonVertexInputName.hash>),
+    shader::MakeMaterialVertexInputType(
+        PlumeMeshVertexInputName, PlumeMeshVertexInputSource, shader::ShaderTypeOwner::Engine,
+        &MaterialVertexInputShouldCompile<PlumeMeshVertexInputName.hash>),
     shader::MakeMaterialVertexInputType(PolyteVertexInputName, PolyteVertexInputSource,
                                         shader::ShaderTypeOwner::Engine,
                                         &PolyteVertexInputShouldCompile)};

@@ -1024,8 +1024,9 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
     traits.shadingModels = Bit(ShadingModel::DefaultLit);
     traits.engineDefaultMaterial = true;
     const Array<uint8> bytes = TraitsBytes(traits);
-    for (const StringView format : {StringView("D3D12_SM6"), StringView("D3D11_SM5"),
-                                    StringView("VULKAN_SM5"), StringView("METAL_SM5")}) {
+    for (const StringView format :
+         {StringView("D3D12_SM6"), StringView("D3D11_SM5"), StringView("VULKAN_SM5"),
+          StringView("METAL_SM5"), StringView("GLES31_PC")}) {
         const shader::ShaderFormatFacts facts = FormatFacts(format);
         for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
             constexpr uint32 Skipped =
@@ -1060,7 +1061,7 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
     for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
         CHECK((input.shouldCompile != nullptr &&
                !input.shouldCompile(*velocity, 0, FormatFacts("D3D12_SM6"))) ==
-              (input.name == StringView("Terrain") || input.name == StringView("Polyte")));
+              (input.name == StringView("Terrain")));
     }
 }
 
