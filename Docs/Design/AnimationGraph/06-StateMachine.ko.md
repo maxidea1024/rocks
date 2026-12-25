@@ -38,7 +38,7 @@
 | `mode` | `Standard` | `Standard`, `Inertial`, `Custom` |
 | `automatic` | 거짓 | 재생이 끝날 때 저절로 전이한다. 켜면 조건 그래프를 쓰지 않는다 |
 | `automaticTriggerTime` | −1 | 끝나기 몇 초 전인지. 음수면 `duration` |
-| `requiredSyncGroup` | 없음 | 이 그룹을 믿을 수 있을 때만 전이한다(6.3절) |
+| `requiredSyncGroup` | 없음 | 이 그룹에 재생이 있을 때만 전이한다(6.3절) |
 | `minTimeBeforeReentry` | −1 | 목적 상태에 다시 들어가기까지의 최소 시간 |
 | `allowSelf` | 거짓 | 자기 자신으로 가는 전이를 허용한다. 편집기에서 새로 그린 전이는 참으로 시작한다(UE `PostPlacedNewNode`) |
 | `onlyWhenActive` | 거짓 | 상태 기계가 비활성이면 보지 않는다 |
@@ -68,7 +68,7 @@
 
 - `onlyWhenActive`, `minTimeBeforeReentry`, `requiredSyncGroup`을 조건보다 먼저 본다.
 - `minTimeBeforeReentry`는 월드 시간으로 잰다. 들어간 적이 없는 상태는 통과한다.
-- `requiredSyncGroup`은 그룹이 있고, 길이 비율로 맞추거나 마커의 위치가 정해져 있으면 통과한다. 그런 그룹이 없으면 전이하지 않는다.
+- `requiredSyncGroup`은 앞 갱신에서 그 그룹에 재생이 있었으면 통과한다. 없었으면 전이하지 않는다.
 - 목적지가 분기점이면 분기점의 조건을 보고, 맞으면 거기서 나가는 전이를 같은 방법으로 찾는다. 이번 찾기에서 본 분기점은 다시 보지 않는다. 길이 막히면 돌아와 다음 전이를 본다.
 - 분기점을 거치면 섞는 시간과 방식은 **마지막** 전이의 것이다.
 - 목적지가 지금 상태인데 `allowSelf`가 거짓이면 건너뛰고 다음 전이를 본다.
