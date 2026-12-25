@@ -22,6 +22,6 @@
 | [6. 능력](06-Abilities.ko.md) | AB4 — `AbilityDefinition`과 `Ability`, 부여, 시작, 비용, 재사용 대기, 끝내기 |
 | [7. 능력 task와 조준](07-TasksTargeting.ko.md) | AB5 — `AbilityTask`, 대상 자료, 조준 Actor |
 | [8. 연출 신호](08-Cues.ko.md) | AB6 — `AbilityCue` 태그와 연출 에셋 |
-| [9. 스크립트](09-Scripts.ko.md) | AB7 — Sparks 능력·수치·계산, 기다리기 |
+| [9. 스크립트](09-Scripts/README.ko.md) | AB7 — Sparks 능력·수치·계산, 기다리기 |
 | [10. 저장·네트워크](10-SaveNetwork.ko.md) | AB8·AB9 — 상태 저장과 복구, 권한·복제·예측 |
 | [11. 도구와 시험](11-ToolsTests.ko.md) | AB10 — 진단, 콘솔, Game Feature action, 시험 목록 |
