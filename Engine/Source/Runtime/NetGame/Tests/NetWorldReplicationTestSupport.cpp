@@ -1,0 +1,209 @@
+#include "NetWorldReplicationTestSupport.h"
+
+#include <Core/Move.h>
+#include <NetReplication/NetReplicationStats.h>
+#include <NetTransport/NetPacketWriter.h>
+#include <NetTransport/NetSendLedger.h>
+#include <Object/PropertyPath.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/ActorReplication.generated.h>
+#include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+
+namespace rocks::net::test {
+
+namespace {
+
+constexpr double WorldStep = 1.0 / 60.0;
+
+LogSystemConfig ImmediateLogs() noexcept {
+    LogSystemConfig config;
+    config.mode = LogMode::Sync;
+    return config;
+}
+
+} // namespace
+
+GameLogCounter::GameLogCounter(Allocator& allocator) noexcept : logs_(allocator, ImmediateLogs()) {
+    REQUIRE(logs_.AddSink(*this));
+    REQUIRE(logs_.Start());
+}
+
+Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
+    const bool ours = event.category == StringView("NetGame");
+    warnings += ours && event.level == LogLevel::Warning;
+    errors += ours && event.level == LogLevel::Error;
+    return Result<void>::Success();
+}
+
+ServerWorld::ServerWorld(const NetServerReplicationDesc& options, bool open) noexcept
+    : types(allocator), modules(types, allocator), desc(options) {
+    REQUIRE(TryRegisterNetReplicationStats());
+    REQUIRE(RegisterWorldTypes(modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(modules));
+    WorldDesc worldDesc;
+    worldDesc.name = "Server";
+    worldDesc.context = {0x4e57523100000000ull, 1};
+    worldDesc.timeStep = {WorldStep, 0.25, 8};
+    auto made = UniquePtr<World>::TryMake(allocator, allocator, types, worldDesc);
+    REQUIRE(made);
+    world = Move(made.Value());
+    REQUIRE(world->Initialize());
+    REQUIRE(world->BeginPlay());
+    if (open) {
+        REQUIRE(Open());
+    }
+}
+
+ServerWorld::~ServerWorld() {
+    failing.DisableFailure();
+    replication.Reset();
+    if (world) {
+        CHECK(world->Shutdown());
+    }
+
+    world.Reset();
+    CHECK(modules.Unregister());
+}
+
+Result<void> ServerWorld::Open() noexcept {
+    auto made = UniquePtr<NetWorldReplication>::TryMake(NetAllocator(), *world, nullptr);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto opened = made.Value()->TryOpen(desc); !opened) {
+        return opened;
+    }
+
+    replication = Move(made.Value());
+    return Result<void>::Success();
+}
+
+void ServerWorld::Frame() noexcept {
+    CHECK(world->Tick(WorldStep));
+}
+
+void ServerWorld::Send() noexcept {
+    replication->Prepare();
+    replication->Capture(1);
+}
+
+void ServerWorld::Deliver(uint32 connection) noexcept {
+    Send();
+    uint8 body[NetMaxBodyBytes]{};
+    NetPacketWriter packet(Span<uint8>(body), 64);
+    CHECK(!replication->WriteState(connection, packet));
+    NetPacketFate fate;
+    fate.number = ++packet_;
+    fate.delivered = true;
+    fate.eliciting = true;
+    fate.items = packet.Items();
+    Server().OnPacketFate(connection, fate);
+}
+
+ObjectHandle ServerWorld::Spawn(TypeId type, bool replicated, ObjectHandle owner) noexcept {
+    const ObjectHandle actor = SpawnDeferred(type, replicated, owner);
+    CHECK(world->FinishSpawning(actor));
+    return actor;
+}
+
+ObjectHandle ServerWorld::SpawnDeferred(TypeId type, bool replicated, ObjectHandle owner) noexcept {
+    SpawnParams params;
+    params.owner = owner;
+    auto actor = world->SpawnActorDeferred(type, params);
+    CHECK(actor);
+    if (!actor) {
+        return {};
+    }
+
+    if (replicated) {
+        CHECK(SetReplicated(actor.Value(), true));
+    }
+
+    return actor.Value();
+}
+
+Result<void> ServerWorld::SetReplicated(ObjectHandle actor, bool replicated) noexcept {
+    return world->With<Actor>(
+        actor, [replicated](Actor& value) noexcept { return value.SetReplicated(replicated); });
+}
+
+Result<void> ServerWorld::Stop(ObjectHandle actor, bool keepOnClients) noexcept {
+    return world->With<Actor>(actor, [keepOnClients](Actor& value) noexcept {
+        return value.StopReplication(keepOnClients);
+    });
+}
+
+Result<void> ServerWorld::SetOwner(ObjectHandle actor, ObjectHandle owner) noexcept {
+    return world->With<Actor>(actor,
+                              [owner](Actor& value) noexcept { return value.SetOwner(owner); });
+}
+
+Result<void> ServerWorld::WriteOwner(ObjectHandle actor, ObjectHandle owner) noexcept {
+    auto type = types.Acquire(ObjectTypeIdOf<Actor>());
+    PropertyPathBuffer path;
+    CHECK(type && ParsePropertyPath(type.Value(), StringView("owner"), path));
+    FieldValue value(allocator);
+    value.kind = ValueKind::WeakObjectReference;
+    value.reference = owner;
+    return PathWrite(world->Objects(), world->Access(), actor, path.View(), value);
+}
+
+ObjectHandle ServerWorld::OwnerOf(ObjectHandle actor) noexcept {
+    auto owner = world->With<Actor>(actor, [](Actor& value) noexcept { return value.Owner(); });
+    return owner ? owner.Value() : ObjectHandle{};
+}
+
+Result<void> ServerWorld::Configure(ObjectHandle actor, NetFilterKind filter, bool keep) noexcept {
+    auto type = types.Acquire(ObjectTypeIdOf<Actor>());
+    PropertyPathBuffer path;
+    CHECK(type && ParsePropertyPath(type.Value(), StringView("replication.filter"), path));
+    FieldValue kind(allocator);
+    kind.kind = ValueKind::Enum;
+    kind.type = TypeIdOf<NetFilterKind>();
+    kind.signedInteger = static_cast<int64>(filter);
+    if (auto written = PathWrite(world->Objects(), world->Access(), actor, path.View(), kind);
+        !written) {
+        return written;
+    }
+
+    CHECK(ParsePropertyPath(type.Value(), StringView("replication.keepWhenOutOfScope"), path));
+    FieldValue kept(allocator);
+    kept.kind = ValueKind::Bool;
+    kept.boolean = keep;
+    return PathWrite(world->Objects(), world->Access(), actor, path.View(), kept);
+}
+
+RootRef<Object> ServerWorld::Item(ObjectHandle actor) noexcept {
+    // 한 Actor 안에서 이름이 달라야 한다.
+    char name[] = "Item0000";
+    uint32 number = itemCount_++;
+    for (usize index = sizeof(name) - 2; index >= 4; --index, number /= 10) {
+        name[index] = static_cast<char>('0' + number % 10);
+    }
+
+    auto made = world->Objects().NewObject<Object>(
+        world->Access(), ObjectTypeIdOf<world_fixture::ReplicatedItem>(), actor, name);
+    CHECK(made);
+    return made ? Move(made.Value()) : RootRef<Object>();
+}
+
+Result<void> ServerWorld::AddItem(ObjectHandle actor, ObjectHandle item) noexcept {
+    return world->With<Actor>(
+        actor, [item](Actor& value) noexcept { return value.AddReplicatedSubobject(item); });
+}
+
+Result<void> ServerWorld::RemoveItem(ObjectHandle actor, ObjectHandle item) noexcept {
+    return world->With<Actor>(
+        actor, [item](Actor& value) noexcept { return value.RemoveReplicatedSubobject(item); });
+}
+
+uint32 ServerWorld::Connect() noexcept {
+    auto connection = replication->AddConnection(1);
+    CHECK(connection);
+    return connection ? connection.Value() : 0;
+}
+
+} // namespace rocks::net::test
