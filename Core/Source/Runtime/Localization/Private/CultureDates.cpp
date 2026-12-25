@@ -233,8 +233,8 @@ private:
         Name(names, static_cast<int32>(wall_.GetDayOfWeek()));
     }
 
-    // 지역화한 GMT 표기다(5.9절 — ICU TimeZoneFormat과 같은 꼴). 짧은 꼴은 시가 한 자리부터이고
-    // 분이 0이면 뺀다.
+    // 지역화한 GMT 표기다(5.9절 — ICU TimeZoneFormat과 같은 꼴이되 초 단위 차이는
+    // 버린다). 짧은 꼴은 시가 한 자리부터이고 분이 0이면 뺀다.
     void Zone(bool longForm) noexcept {
         const detail::cldr::ZoneFormat& format = detail::cldr::ZoneFormats[dates_.zone];
         const int64 total = utcOffset_.Ticks() / TimeSpan::TicksPerMinute;

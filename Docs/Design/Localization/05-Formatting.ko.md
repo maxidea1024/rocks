@@ -277,7 +277,7 @@ Text start = StartText.Format({{"When", startsAt}});  // en "Thu, Dec 24 7:17:05
 ```
 
 - **시간대 표시**(LZ9c): `time, long`은 짧은 꼴(`GMT+9`, `GMT+5:30`), `time, full`은 긴 꼴(`GMT+09:00`)이다.
-  - 패턴은 CLDR `timeFormats`의 `long`·`full`이다. 시간대 필드 `z`·`zzzz`를 지역화한 GMT 표기(UTS #35 `O`·`OOOO`)로 쓴다: `gmtFormat`과 `hourFormat`(부호·구분자)과 그 언어의 숫자를 쓰고, 시는 짧은 꼴이 한 자리·긴 꼴이 두 자리, 짧은 꼴은 분이 0이면 뺀다(ICU와 같다). 차이가 0이면 `gmtFormat`에서 자리를 뺀 글자(`GMT`·`UTC`)다. 초 단위 차이(옛 지방시)는 버린다.
+  - 패턴은 CLDR `timeFormats`의 `long`·`full`이다. 시간대 필드 `z`·`zzzz`를 지역화한 GMT 표기(UTS #35 `O`·`OOOO`)로 쓴다: `gmtFormat`과 `hourFormat`(부호·구분자)과 그 언어의 숫자를 쓰고, 시는 짧은 꼴이 한 자리·긴 꼴이 두 자리, 짧은 꼴은 분이 0이면 뺀다(ICU와 같다). 차이가 0이면 `gmtFormat`에서 자리를 뺀 글자(`GMT`·`UTC`)다. 초 단위 차이(옛 지방시)는 버린다(ICU는 `GMT+08:27:52`처럼 초까지 쓴다 — 차이 기록).
   - **시간대 이름**(`PST`, `Korean Standard Time`)은 넣지 않는다. ICU·UE는 이름이 있으면 이름을 쓴다(차이 기록). 근거: 이름은 언어 묶음 154개·항목 48,651개·글자 1.1MB라(CLDR 49 측정) 모든 게임의 실행 파일이 그만큼 커지고, OS 시간대를 CLDR metazone으로 바꾸는 표(`windowsZones`·`metaZones`)도 따라온다. GMT 표기는 ICU가 이름이 없을 때 쓰는 바로 그 표기라 뜻이 빠지지 않고, 지역마다 뜻이 다른 약자(`CST`)보다 분명하다. 이름이 꼭 필요한 화면이 생기면 다시 정한다.
   - 차이는 그 시각의 것이다(일광 절약 시간 반영 — 지역 벽시계에서 UTC를 뺀다).
   - `TextWallClock`은 시간대가 없는 값이다. `long`·`full`도 `medium`으로 쓴다(없는 시간대를 지어내지 않는다).

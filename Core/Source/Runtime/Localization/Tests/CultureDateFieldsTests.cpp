@@ -60,13 +60,19 @@ bool CultureFieldsTestZoneShows(StringView culture, int64 offsetMinutes, TextTim
     return out.View() == expected;
 }
 
-bool CultureFieldsTestShows(StringView culture, TextDateTimeSkeleton skeleton,
-                            StringView expected) {
+// 2026-12-24(목) hour:17:05가 expected로 보이는지다.
+bool CultureFieldsTestHourShows(StringView culture, int32 hour, TextDateTimeSkeleton skeleton,
+                                StringView expected) {
     SystemAllocator allocator;
     String out(allocator);
-    CultureFieldsTestRules(culture).FormatSkeleton(CultureFieldsTestTime(12, 24, 19), skeleton,
+    CultureFieldsTestRules(culture).FormatSkeleton(CultureFieldsTestTime(12, 24, hour), skeleton,
                                                    out);
     return out.View() == expected;
+}
+
+bool CultureFieldsTestShows(StringView culture, TextDateTimeSkeleton skeleton,
+                            StringView expected) {
+    return CultureFieldsTestHourShows(culture, 19, skeleton, expected);
 }
 
 bool CultureFieldsTestTextShows(const Text& text, StringView expected) {
@@ -248,6 +254,8 @@ TEST(CultureSkeletons_FollowTheCulture) {
                                  "24 \xD0\xB4\xD0\xB5\xD0\xBA\xD0\xB0\xD0\xB1\xD1\x80\xD1\x8F"));
     CHECK(CultureFieldsTestShows("ru", TextDateTimeSkeleton::LongMonth,
                                  "\xD0\xB4\xD0\xB5\xD0\xBA\xD0\xB0\xD0\xB1\xD1\x80\xD1\x8C"));
+    // 가장 짧은 요일(cccccc)이다.
+    CHECK(CultureFieldsTestShows("no", TextDateTimeSkeleton::ShortWeekday, "to."));
     CHECK(CultureFieldsTestShows("mn", TextDateTimeSkeleton::YearMonth, "2026 XII"));
     CHECK(CultureFieldsTestShows("mn", TextDateTimeSkeleton::MonthDay, "XII/24"));
     // 만든 패턴과 고친 원본이다(5.9절).
@@ -260,6 +268,21 @@ TEST(CultureSkeletons_FollowTheCulture) {
                                  "7:17:05\xE2\x80\xAFp.\xE2\x80\xAFm."));
     CHECK(CultureFieldsTestShows("fr-CM", TextDateTimeSkeleton::Hour12Minute,
                                  "7:17\xE2\x80\xAFsoir"));
+}
+
+// 정오와 자정에서 K(0–11시)는 0, h(1–12시)는 12다.
+TEST(CultureSkeletons_NoonAndMidnightFollowTheHourField) {
+    CHECK(CultureFieldsTestHourShows("ja", 12, TextDateTimeSkeleton::Hour12Minute,
+                                     "\xE5\x8D\x88\xE5\xBE\x8C"
+                                     "0:17"));
+    CHECK(CultureFieldsTestHourShows("ja", 0, TextDateTimeSkeleton::Hour12Minute,
+                                     "\xE5\x8D\x88\xE5\x89\x8D"
+                                     "0:17"));
+    CHECK(CultureFieldsTestHourShows("en", 12, TextDateTimeSkeleton::Hour12Minute,
+                                     "12:17\xE2\x80\xAFPM"));
+    CHECK(CultureFieldsTestHourShows("en", 0, TextDateTimeSkeleton::Hour12Minute,
+                                     "12:17\xE2\x80\xAF"
+                                     "AM"));
 }
 
 TEST(CultureSkeletons_FormatArgumentsPickFields) {
