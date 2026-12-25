@@ -78,6 +78,17 @@ struct LitRenderRig {
         return built;
     }
 
+    // source Level에 메시 MeshAsset을 가진 Static 메시 컴포넌트를 더한다(실패하면 null). 편입된
+    // Static 컴포넌트는 메시를 바꿀 수 없으므로 여기서 정한다. 편입한 뒤의 SetTestMesh는 적재
+    // 결과만 넣는다.
+    ObjectHandle AuthorStaticMesh(const AuthoredLevel& source) noexcept {
+        const ObjectHandle mesh = scene.AuthorLight<StaticMeshComponent>(source);
+        const bool made = !mesh.IsNull() &&
+                          SetTestMesh(*scene.author, allocator, mesh, MaterialAsset) &&
+                          scene.MakeStatic(mesh);
+        return made ? mesh : ObjectHandle{};
+    }
+
     // 자료 LitAId를 쿠킹하고, source를 편입한 World에 렌더 장면을 붙여 시작한다. 편입한 Level이다.
     // beforePlay(ObjectHandle level)는 시작하기 전에 장면을 고친다.
     template <class Fn>

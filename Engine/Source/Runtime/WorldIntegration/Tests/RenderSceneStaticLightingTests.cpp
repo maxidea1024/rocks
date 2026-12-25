@@ -139,9 +139,14 @@ TEST(WorldIntegration_StaticLightingWaitsForEveryAtlasTexture) {
     change = lighting.Prepare(world, *rig.connection);
     CHECK((!change.answers && !change.usedLevels));
 
-    REQUIRE(world.DestroyLevel(level));
+    // Actor가 아직 살아 있는 동안에는 atlas를 놓지 않는다.
+    REQUIRE((world.DestroyLevel(level) && world.HasLevel(level)));
     change = lighting.Prepare(world, *rig.connection);
-    CHECK((change.answers && change.usedLevels));
+    CHECK((change.answers && !change.usedLevels));
+    CHECK((lighting.HasUsedLevels() && rig.connection->LiveLightmapAtlases() == 1u));
+    REQUIRE((world.Settle() && !world.HasLevel(level)));
+    change = lighting.Prepare(world, *rig.connection);
+    CHECK((change.usedLevels && change.sky));
     CHECK(!lighting.HasUsedLevels());
     CHECK(rig.connection->LiveLightmapAtlases() == 0u);
 }
@@ -419,8 +424,8 @@ TEST(WorldIntegration_LightmappedInstanceIsReplaced) {
         LitRenderRig rig(env);
         REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
         const AuthoredLevel source = rig.scene.Author(true);
-        const ObjectHandle authored = rig.scene.AuthorLight<StaticMeshComponent>(source);
-        REQUIRE((!authored.IsNull() && rig.scene.MakeStatic(authored)));
+        const ObjectHandle authored = rig.AuthorStaticMesh(source);
+        REQUIRE(!authored.IsNull());
         LitSpec spec = SpecOf(LitAId, 1);
         spec.instanceKey = rig.scene.AuthoredKey(authored);
         rig.resources.meshDesc.texCoordCount = texCoordCount;
@@ -479,8 +484,8 @@ TEST(WorldIntegration_LightmapFollowsRenderLod) {
         LitRenderRig rig(env);
         REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
         const AuthoredLevel source = rig.scene.Author(true);
-        const ObjectHandle authored = rig.scene.AuthorLight<StaticMeshComponent>(source);
-        REQUIRE((!authored.IsNull() && rig.scene.MakeStatic(authored)));
+        const ObjectHandle authored = rig.AuthorStaticMesh(source);
+        REQUIRE(!authored.IsNull());
         LitSpec spec = SpecOf(LitAId, 1);
         spec.instanceKey = rig.scene.AuthoredKey(authored);
         rig.resources.meshDesc.texCoordCount = 1;
@@ -642,9 +647,9 @@ TEST(WorldIntegration_StreamingCellInstanceIsReplaced) {
     REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
     const AuthoredLevel mainSource = rig.scene.Author(true);
     const AuthoredLevel cellSource = rig.scene.Author(false);
-    const ObjectHandle mainMesh = rig.scene.AuthorLight<StaticMeshComponent>(mainSource);
-    const ObjectHandle cellMesh = rig.scene.AuthorLight<StaticMeshComponent>(cellSource);
-    REQUIRE((rig.scene.MakeStatic(mainMesh) && rig.scene.MakeStatic(cellMesh)));
+    const ObjectHandle mainMesh = rig.AuthorStaticMesh(mainSource);
+    const ObjectHandle cellMesh = rig.AuthorStaticMesh(cellSource);
+    REQUIRE((!mainMesh.IsNull() && !cellMesh.IsNull()));
     const LightBakeKey mainKeys[] = {rig.scene.AuthoredKey(mainMesh)};
     const LightBakeKey cellKeys[] = {rig.scene.AuthoredKey(cellMesh)};
     auto mainPart = rig.scene.MakePart(mainKeys, FixedId(LitTextureIds[0]), true);
