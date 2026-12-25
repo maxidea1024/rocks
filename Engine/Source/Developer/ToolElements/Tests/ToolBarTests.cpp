@@ -400,6 +400,30 @@ TEST(ToolElements_ToolBarToggleReportsNewValue) {
     CHECK(tip.View() == "Start or stop");
 }
 
+// 보이기 묶음이 거짓인 토글은 칸이 없고, 참이 되면 다시 나온다.
+TEST(ToolElements_ToolBarToggleFollowsVisibility) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    bool shown = false;
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.AddToggle(Invariant("Play"), icons::Plus,
+                      Delegate<bool()>::CreateLambda([]() noexcept { return false; }),
+                      Delegate<void(bool)>::CreateLambda([](bool) noexcept {}),
+                      Invariant("Start or stop"),
+                      Delegate<bool()>::CreateLambda([&shown]() noexcept { return shown; }));
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    ToolBarButton* play = fixture.Button(0);
+    REQUIRE(play);
+    CHECK(play->GetVisibility() == Visibility::Collapsed);
+    shown = true;
+    REQUIRE(fixture.bench.Frame());
+    CHECK(play->GetVisibility() == Visibility::Visible && play->GetGeometry().size.x > 0.0f);
+}
+
 TEST(ToolElements_ToolBarOverflowMenuHoldsClippedBlocks) {
     ToolBarFixture fixture;
     REQUIRE(fixture.MakeCommands());

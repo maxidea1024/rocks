@@ -28,6 +28,8 @@ inline constexpr StringView SkeletalMeshEditorSkeletonTreeTab = "SkeletalMeshEdi
 inline constexpr StringView SkeletalMeshEditorMorphTargetsTab = "SkeletalMeshEditor.MorphTargets";
 // 메시의 커브 정보 탭이다(17.11절).
 inline constexpr StringView SkeletalMeshEditorAnimCurvesTab = "SkeletalMeshEditor.AnimCurves";
+// 여러 에셋에서 이름을 찾고 바꾸는 탭이다(17.12절). 기본 배치에는 없고 Window 메뉴로 연다.
+inline constexpr StringView SkeletalMeshEditorFindReplaceTab = "SkeletalMeshEditor.FindReplace";
 // 고른 본과 소켓, 커브의 값 탭이다(17.8·17.11절). 에셋 세부와 같은 묶음에 열려 있다.
 inline constexpr StringView SkeletalMeshEditorDetailsTab = "SkeletalMeshEditor.Details";
 // 미리보기 조명·배경 프로필을 고르고 고치는 탭이다(13.7절). 정적 메시는 기본 배치에 없고 Window

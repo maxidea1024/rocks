@@ -377,7 +377,7 @@ UE Persona의 "Find/Replace" 탭이다(`Persona/Private/SAnimAssetFindReplace.cp
 2. **도구 줄.** 왼쪽부터 "Find:"와 종류 콤보(Curves·Notifies·Sync Markers), "Refresh"("Refresh search results."), "Match Case"("Whether to match case when searching."), "Match Whole Word"("Whether to match the whole word or just part of the word when searching."), "Skeleton"과 에셋 칸("Choose a Skeleton asset to filter results by.")이다. Curves일 때만 "Morph Targets"("Whether to search morph targets in skeletal meshes while searching for curves.")와 "Materials"("Whether to search material parameters in skeletal meshes while searching for curves.")가 이어진다. 종류를 바꿔도 종류마다의 설정은 남는다.
 3. **글 칸.** "Find"와 "Replace With"다. 둘 다 그 종류의 이름을 모두 모은 목록에서 고를 수 있다(이름 차례). 바꿀 글이 이름이 될 수 없으면 칸에 까닭을 보인다.
 4. **결과.** 찾는 글이 비면 없다. 있으면 이름이 맞는 에셋의 목록이고, 열은 "Name", "Results"("The matching results that are in each asset"), 형식, 경로다. Results는 맞은 이름을 쉼표로 잇고, morph는 "Morph targets: ", 파라미터는 "Material parameters: "를 앞에 붙인다. 여럿을 고를 수 있고 두 번 누르면 그 에셋의 편집기를 연다.
-   - 목록은 에셋 선택기(`AssetPickerConfig`)다. 선택기에 더할 열, 다시 모으기, 지금 고른 것을 묻는 통로를 더한다. `/Engine` 에셋은 고칠 수 없으면 뺀다.
+   - 목록은 이 모듈의 것이다(`NameFindList`). UE는 에셋 선택기에 열을 더해 쓴다. Rocks의 선택기는 에셋 브라우저의 색인 모형으로 항목을 고르므로, 저장하지 않은 편집까지 읽은 결과를 넣으려면 모형을 둘 두어야 한다. 열을 누르면 정렬하고("Results"는 맞은 이름의 수), 처음은 이름 차례다. 아래에 항목 수와 고른 수를 보인다. 다시 찾아도 남은 에셋은 고른 채다. `/Engine` 에셋은 고칠 수 없으면 뺀다.
    - 열린 패키지는 지금 객체의 이름을 읽고, 닫힌 패키지는 태그를 읽는다. 저장하지 않은 편집도 결과에 나온다. 머티리얼 파라미터도 같다.
    - 태그가 없던 때 저장한 에셋은 다시 저장해야 나온다. UE의 "could not be indexed" 링크는 만들지 않는다(옛 에셋을 고려하지 않는다).
 5. **갱신.** 글과 조건을 바꾸거나 Refresh를 누르거나 색인이나 열린 에셋이 바뀌면 다음 프레임에 한 번 다시 찾는다.

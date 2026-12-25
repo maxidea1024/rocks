@@ -43,6 +43,7 @@ class MeshSectionBounds;
 class MeshSectionMenu;
 class MeshSkeletonTools;
 class MeshCurveTools;
+class NameFindTab;
 class PreviewSceneTab;
 class SkeletalContentImport;
 class ShellExtensions;
@@ -188,6 +189,11 @@ public:
         return curves_.Get();
     }
 
+    // Find/Replace 탭이다(정적 메시이거나 에셋 세션이 없거나 Build 전·Release 뒤에는 null).
+    NameFindTab* NameFind() const noexcept {
+        return nameFind_.Get();
+    }
+
     // 정적 메시 viewport의 그리기와 고르기다(스킨 메시이거나 Build 전·Release 뒤에는 null).
     StaticMeshViewTool* ViewTool() const noexcept {
         return viewTool_.Get();
@@ -263,6 +269,7 @@ private:
     Result<void> RegisterClothing(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
     // 스킨 메시의 커브 도구를 만들고 Anim Curves 탭을 등록한다(스켈레톤 도구 앞, 열지는 않는다).
     Result<void> RegisterCurves(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
+    Result<void> RegisterNameFind(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
     // 스킨 메시의 스켈레톤 도구를 만들고 Skeleton Tree 탭을 등록한다(열지는 않는다).
     Result<void> RegisterSkeleton(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
     // 스킨 메시의 morph target 도구를 만들고 Morph Target Previewer 탭을 등록한다(열지는 않는다).
@@ -302,6 +309,7 @@ private:
     SharedPtr<MeshSocketTools> sockets_;
     // Details 탭이 상태와 편집을 함께 쥔다.
     UniquePtr<MeshCurveTools> curves_;
+    SharedPtr<NameFindTab> nameFind_;
     // 미리보기가 그리는 LOD를 여기에 알린다(Release가 먼저 푼다).
     UniquePtr<MeshSkeletonTools> skeleton_;
     // 미리보기의 메시를 받고 그 컴포넌트에 가중치를 쓴다(Release가 먼저 푼다).

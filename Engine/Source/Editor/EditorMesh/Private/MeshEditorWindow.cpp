@@ -32,6 +32,8 @@
 #include "Sockets/MeshSocketEditing.h"
 #include "Curves/CurveInfoSelfCheck.h"
 #include "Curves/MeshCurveTools.h"
+#include "FindReplace/NameFindSelfCheck.h"
+#include "FindReplace/NameFindTab.h"
 #include "Morphs/MeshMorphTools.h"
 #include "Morphs/MorphTargetSelfCheck.h"
 #include "Skeleton/MeshSkeletonTools.h"
@@ -68,10 +70,12 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
+#include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -125,6 +129,8 @@ constexpr TextLiteral SkeletalMeshEditorMorphTargetsText =
     Loc("SkeletalMeshEditor.Tab.MorphTargets", "Morph Target Previewer");
 constexpr TextLiteral SkeletalMeshEditorAnimCurvesText =
     Loc("SkeletalMeshEditor.Tab.AnimCurves", "Anim Curves");
+constexpr TextLiteral SkeletalMeshEditorFindReplaceText =
+    Loc("SkeletalMeshEditor.Tab.FindReplace", "Find/Replace");
 constexpr TextLiteral SkeletalMeshEditorSkeletonTreeText =
     Loc("SkeletalMeshEditor.Tab.SkeletonTree", "Skeleton Tree");
 constexpr TextLiteral StaticMeshEditorConvexDecompositionText =
@@ -470,6 +476,10 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
         if (ready) {
             ready = RegisterMorphTargets(args, area);
         }
+
+        if (ready && args.editor->details.assets != nullptr) {
+            ready = RegisterNameFind(args, area);
+        }
     }
 
     const bool collides = args.kind == MeshEditorKind::Static && args.collisionWorker != nullptr &&
@@ -544,6 +554,13 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
     if (ready && args.kind == MeshEditorKind::Skeletal) {
         ready =
             area.SetClosedPlace(SkeletalMeshEditorClothingTab, tabs.details, ui::DockSide::Center);
+    }
+
+    // Find/Replace 탭은 viewport 아래에 열린다(17.12절 MX9h2 1).
+    if (ready && nameFind_) {
+        constexpr float FindReplaceShare = 0.4f;
+        ready = area.SetClosedPlace(SkeletalMeshEditorFindReplaceTab, tabs.viewport,
+                                    ui::DockSide::Bottom, FindReplaceShare);
     }
 
     // Socket Manager는 세부의 뒤쪽 탭으로 열려 있다(16.5절 2).
@@ -656,6 +673,39 @@ Result<void> MeshEditorWindow::RegisterCurves(const MeshEditorWindowArgs& args,
 
     return area.RegisterSpawner(SkeletalMeshEditorAnimCurvesTab,
                                 Text(SkeletalMeshEditorAnimCurvesText), {}, ui::DockRole::Panel,
+                                true, true, Move(spawner.Value()));
+}
+
+Result<void> MeshEditorWindow::RegisterNameFind(const MeshEditorWindowArgs& args,
+                                                ui::DockManager& area) noexcept {
+    auto made = SharedPtr<NameFindTab>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const AssetDetailsArgs& details = args.editor->details;
+    auto started = made.Value()->Start(
+        {.packages = &details.assets->Packages(),
+         .ui = {.shaper = details.shaper,
+                .platform = {.readClipboardText = &platform::ReadClipboardText,
+                             .writeClipboardText = &platform::WriteClipboardText},
+                .fontSize = ui::NormalFontSize,
+                .assets = {.assets = details.assets,
+                           .browsing = details.browsing,
+                           .kinds = details.kinds}}});
+    if (!started) {
+        return started;
+    }
+
+    nameFind_ = Move(made.Value());
+    auto spawner = MakeLazyTabSpawner(allocator_, details.shaper, SkeletalMeshEditorFindReplaceText,
+                                      nameFind_);
+    if (!spawner) {
+        return Result<void>::Failure(spawner.Error());
+    }
+
+    return area.RegisterSpawner(SkeletalMeshEditorFindReplaceTab,
+                                Text(SkeletalMeshEditorFindReplaceText), {}, ui::DockRole::Panel,
                                 true, true, Move(spawner.Value()));
 }
 
@@ -1129,6 +1179,13 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                                                   .history = document_->History()},
                                                  context),
                              "the curve tab and the details show the curves", passed);
+        MeshEditorSelfExpect(curves_ && nameFind_ && document_ != nullptr &&
+                                 CheckNameFind({.docks = *docks_,
+                                                .tab = *nameFind_,
+                                                .curves = *curves_,
+                                                .history = document_->History()},
+                                               context),
+                             "the Find/Replace tab finds the curves", passed);
         MeshEditorSelfExpect(clothing_ && document_ != nullptr && assets_ != nullptr &&
                                  CheckClothingTab({.docks = *docks_,
                                                    .tab = *clothing_,
@@ -1353,6 +1410,10 @@ void MeshEditorWindow::Release() noexcept {
     if (const UniquePtr<MeshSkeletonTools> skeleton = Move(skeleton_)) {
         preview_->SetSkinnedLodShown({});
         skeleton->Release();
+    }
+
+    if (const SharedPtr<NameFindTab> nameFind = Move(nameFind_)) {
+        nameFind->Release();
     }
 
     if (const UniquePtr<MeshCurveTools> curves = Move(curves_)) {

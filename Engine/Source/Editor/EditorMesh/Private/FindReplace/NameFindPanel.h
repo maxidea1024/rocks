@@ -1,0 +1,111 @@
+#pragma once
+
+#include "NameFindState.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <Inspector/InspectorLayoutBuilder.h>
+#include <Object/AssetId.h>
+#include <UiCore/Element.h>
+
+namespace rocks::ui {
+
+class StackPanel;
+class SuggestionTextBox;
+class TextComboBox;
+class ToolBar;
+class UiTimer;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class InspectorAssetEntryBox;
+class NameFindList;
+
+// Find/Replace 탭의 내용이다(Docs/Design/MeshEditor 17.12절 MX9h2 2–5): 위에서부터 도구 줄, 찾을
+// 글과 바꿀 글, 결과 목록이다. 보이는 동안 상태가 낡았으면 그 프레임의 배치에서 한 번 다시 찾는다.
+// 화면에 놓일 때마다 찾는 칸에 초점을 둔다. 소유 스레드 전용이다.
+//
+// 사용 예:
+//   auto panel = SharedPtr<NameFindPanel>::TryMake(allocator, allocator);
+//   auto ready = panel.Value()->Initialize({.state = state, .ui = rowUi});
+class NameFindPanel final : public ui::Element {
+    ROCKS_UI_ELEMENT(NameFindPanel, ui::Element)
+
+public:
+    struct Args {
+        SharedPtr<NameFindState> state{};
+        // 스켈레톤 칸의 재료다. kinds는 결과를 여는 데도 쓴다. 가리키는 것은 Disconnect까지 산다.
+        InspectorRowUi ui{};
+    };
+
+    explicit NameFindPanel(Allocator& allocator) noexcept;
+    ~NameFindPanel() noexcept override;
+
+    // 오류: 두 번 AlreadyExists, 재료가 모자람 InvalidArgument, 할당·셰이핑의 오류.
+    Result<void> Initialize(Args&& args) noexcept;
+    // 상태와 에셋을 그만 쓴다. 요소가 더 살아 있어도 된다.
+    void Disconnect() noexcept;
+
+    // 종류와 찾을 글을 바꾸고 칸에 보인다. 결과는 다음 배치에서 바뀐다. 오류: 할당 실패, Disconnect
+    // 뒤 NotReady.
+    Result<void> Find(AnimationNameKind kind, StringView text) noexcept;
+
+    // 시험이 보는 부품이다.
+    ui::ToolBar* Tools() const noexcept;
+    ui::TextComboBox* KindCombo() const noexcept;
+    InspectorAssetEntryBox* SkeletonBox() const noexcept;
+    ui::SuggestionTextBox* FindBox() const noexcept;
+    ui::SuggestionTextBox* ReplaceBox() const noexcept;
+    NameFindList* List() const noexcept;
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+
+protected:
+    // 다시 놓이면 다음 배치에서 초점을 다시 옮긴다.
+    void OnUiHostServicesChanged() noexcept override;
+
+private:
+    // 글 칸 하나가 고치는 값이다.
+    enum class Field : uint8 {
+        Find,
+        Replace
+    };
+
+    Result<void> BuildTools() noexcept;
+    Result<SharedPtr<ui::Element>> MakeKindCombo() noexcept;
+    Result<SharedPtr<ui::Element>> MakeSkeletonBox() noexcept;
+    Result<SharedPtr<ui::SuggestionTextBox>> MakeTextBox(Field field) noexcept;
+    Result<void> BuildColumn() noexcept;
+
+    void SetKind(AnimationNameKind kind) noexcept;
+    void HandleText(Field field, StringView text) noexcept;
+    void Suggest(StringView text, Array<String>& out) noexcept;
+    // 글 칸과 도구 줄을 지금 종류의 조건에 맞춘다.
+    void ShowSettings() noexcept;
+    // 바꿀 글을 쓸 수 없으면 까닭을 칸에 보인다.
+    void ShowReplaceProblem() noexcept;
+    void RequestFocus() noexcept;
+
+    Allocator& allocator_;
+    Args args_;
+    SharedPtr<ui::StackPanel> column_;
+    SharedPtr<ui::ToolBar> tools_;
+    // 도구 줄에 놓인 것이다. 넘침 메뉴의 것은 열 때마다 지금 값으로 만든다.
+    SharedPtr<ui::TextComboBox> kindCombo_;
+    SharedPtr<InspectorAssetEntryBox> skeletonBox_;
+    SharedPtr<ui::SuggestionTextBox> findBox_;
+    SharedPtr<ui::SuggestionTextBox> replaceBox_;
+    SharedPtr<NameFindList> list_;
+    SharedPtr<ui::UiTimer> focusTimer_;
+    bool focusRequested_ = false;
+    bool connected_ = false;
+};
+
+} // namespace rocks::editor
