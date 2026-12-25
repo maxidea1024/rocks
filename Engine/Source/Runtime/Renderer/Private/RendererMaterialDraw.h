@@ -37,6 +37,9 @@ inline constexpr uint32 HeterogeneousVolumeShadowAvsmSlot = 7;
 // 지형 자료(SceneResources::terrainData — LOD 블록 + 레코드, 45.2.9·45.2.10절 TNR1b3b1)다. slot 7은
 // 이질 볼륨 그림자 몫이다(렌더 HV6b).
 inline constexpr uint32 TerrainDataSlot = 8;
+// 구운 라이트맵의 texel 상태(MeshPassParameters::lightmapTexelMarks —
+// Docs/Design/Ignis 14.19.6절)다.
+inline constexpr uint32 LightmapTexelMarksSlot = 9;
 // 지형 정점 입력의 heightmap 텍스처·샘플러 이름이다(TerrainVertexFetch.rsh — 그리기마다 묶는다).
 inline constexpr StringView TerrainHeightmapName("TerrainHeightmap");
 inline constexpr StringView TerrainHeightmapSamplerName("TerrainHeightmapSampler");

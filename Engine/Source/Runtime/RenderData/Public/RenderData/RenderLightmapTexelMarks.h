@@ -9,6 +9,9 @@ namespace rocks::render {
 
 // 상태를 줄 수 있는 atlas의 한 변이다.
 inline constexpr uint32 RenderLightmapTexelMaxSize = 16384;
+// 장면 하나의 상태가 쓰는 버퍼의 상한이다(Vulkan maxStorageBufferRange와 GLES의 최소 보장값). 넘는
+// atlas부터는 화면에서 "모름"이다.
+inline constexpr uint64 RenderLightmapTexelMaxBufferBytes = uint64{128} * 1024 * 1024;
 
 // atlas 하나의 texel 상태다(Docs/Design/Ignis 14.19.6절). 편집기가 만들어
 // SceneChangeList::lightmapTexelMarks로 넘긴다. Span의 메모리는 packet이 적용될 때까지만 산다.

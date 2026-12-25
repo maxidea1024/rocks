@@ -22,8 +22,7 @@ namespace rocks::render {
 //   upload(table.Words());                      // Revision()이 바뀌었을 때만
 class ROCKS_RENDERER_API RenderLightmapTexelTable {
 public:
-    // 버퍼의 상한이다(Vulkan maxStorageBufferRange와 GLES의 최소 보장값).
-    static constexpr uint64 MaxBytes = uint64{128} * 1024 * 1024;
+    static constexpr uint64 MaxBytes = RenderLightmapTexelMaxBufferBytes;
 
     explicit RenderLightmapTexelTable(Allocator& allocator) noexcept;
 

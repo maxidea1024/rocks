@@ -18,8 +18,7 @@ using render::RenderLightmapTexelTable;
 using render::SceneChangeList;
 
 constexpr char OverflowWarning[] =
-    "Lightmap texel marks need more than {Limit} MiB; {Count} of {Total} atlases are shown as "
-    "unknown";
+    "Lightmap texel marks need more than {Limit} MiB; the last atlases are shown as unknown";
 
 class OverflowLogCapture final : public RuntimeLogSink {
 public:
@@ -109,13 +108,6 @@ TEST(RenderLightmapTexelTable_WrongListIsIgnored) {
     };
     uint64 violations = 0;
     for (const RenderLightmapTexelMarks& marks : wrong) {
-        constexpr uint64 EntryBytes = 8;
-        const bool isTooFar = marks.atlas.slot.index == render::RenderIdIndexLimit - 1;
-        if (isTooFar &&
-            uint64{render::RenderIdIndexLimit} * EntryBytes <= RenderLightmapTexelTable::MaxBytes) {
-            continue;
-        }
-
         const RenderLightmapTexelMarks list[] = {good, marks};
         REQUIRE(Send(table, list));
         ++violations;

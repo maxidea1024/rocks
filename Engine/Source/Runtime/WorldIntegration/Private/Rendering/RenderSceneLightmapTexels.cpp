@@ -111,7 +111,11 @@ Result<void> RenderSceneLightmapTexels::Build(const RenderSceneConnection& conne
         return Result<void>::Failure(list.Error());
     }
 
-    for (usize index = 0; index < next.Size(); ++index) {
+    // 렌더러는 상한을 넘는 atlas부터 버린다. 넘었다는 것을 알 하나까지만 싣는다.
+    constexpr uint64 MaxWords = render::RenderLightmapTexelMaxBufferBytes / sizeof(uint32);
+    usize count = 0;
+    uint64 sentWords = 0;
+    for (usize index = 0; index < next.Size() && sentWords <= MaxWords; ++index) {
         const Atlas& atlas = atlases_[next[index].atlas];
         auto words = arena.TryNewArray<uint32>(atlas.words.Size());
         if (!words) {
@@ -127,11 +131,13 @@ Result<void> RenderSceneLightmapTexels::Build(const RenderSceneConnection& conne
         marks.width = atlas.width;
         marks.height = atlas.height;
         marks.words = Span<const uint32>(words.Value().Data(), atlas.words.Size());
+        sentWords += atlas.words.Size();
+        ++count;
     }
 
     out.lightmapTexelMarksChanged = true;
     out.lightmapTexelMarks =
-        Span<const render::RenderLightmapTexelMarks>(list.Value().Data(), next.Size());
+        Span<const render::RenderLightmapTexelMarks>(list.Value().Data(), count);
     mappings_ = Move(next);
     atlasRevision_ = atlasRevision;
     isDirty_ = false;

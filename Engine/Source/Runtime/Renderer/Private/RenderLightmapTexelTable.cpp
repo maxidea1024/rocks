@@ -106,11 +106,14 @@ void RenderLightmapTexelTable::Apply(const SceneChangeList& changes) noexcept {
     }
 
     ++revision_;
-    // 자리는 Reserve가 잡았다.
-    words_.Clear();
     if (list.IsEmpty()) {
+        // 보기를 끄면 메모리도 놓는다.
+        words_ = Array<uint32>(words_.GetAllocator());
         return;
     }
+
+    // 자리는 Reserve가 잡았다.
+    words_.Clear();
 
     const usize tableWords = HeaderWords + usize{plan.entries} * EntryWords;
     (void)words_.TryResize(tableWords);
@@ -125,9 +128,9 @@ void RenderLightmapTexelTable::Apply(const SceneChangeList& changes) noexcept {
     if (plan.atlases < list.Size() && !isOverflowReported_) {
         isOverflowReported_ = true;
         Log::Warning(LogRenderer,
-                     "Lightmap texel marks need more than {Limit} MiB; {Count} of {Total} atlases "
-                     "are shown as unknown",
-                     MaxBytes / (uint64{1024} * 1024), list.Size() - plan.atlases, list.Size());
+                     "Lightmap texel marks need more than {Limit} MiB; the last atlases are shown "
+                     "as unknown",
+                     MaxBytes / (uint64{1024} * 1024));
     }
 }
 

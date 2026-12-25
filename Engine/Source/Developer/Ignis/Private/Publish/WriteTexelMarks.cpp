@@ -3,6 +3,7 @@
 #include "../IgnisAllocator.h"
 #include "../LevelBakeDirectory.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/AtomicFileWrite.h>
 #include <Ignis/BakeExtractResult.h>
@@ -22,6 +23,12 @@ bool IsSameObject(const ignis::LightmapTexelMarkObject& left,
     return left.key == right.key && left.lod == right.lod;
 }
 
+// 인스턴스가 아주 많은 ISM에서도 가장 많은 상태가 뒤바뀌지 않게 넘치면 최대에서 멈춘다.
+void AddTexels(uint32& total, uint32 more) noexcept {
+    constexpr uint32 Largest = NumericLimits<uint32>::Max();
+    total = more > Largest - total ? Largest : total + more;
+}
+
 // 키·LOD 순으로 정렬하고 같은 물체를 하나로 더한다.
 Result<void> MergeObjects(Array<ignis::LightmapTexelMarkObject>& all,
                           Array<ignis::LightmapTexelMarkObject>& out) noexcept {
@@ -39,9 +46,9 @@ Result<void> MergeObjects(Array<ignis::LightmapTexelMarkObject>& all,
         }
 
         ignis::LightmapTexelMarkObject& merged = out[out.Size() - 1];
-        merged.emptyTexels += object.emptyTexels;
-        merged.validTexels += object.validTexels;
-        merged.invalidTexels += object.invalidTexels;
+        AddTexels(merged.emptyTexels, object.emptyTexels);
+        AddTexels(merged.validTexels, object.validTexels);
+        AddTexels(merged.invalidTexels, object.invalidTexels);
     }
 
     return Result<void>::Success();
