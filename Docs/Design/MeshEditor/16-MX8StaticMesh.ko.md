@@ -18,7 +18,7 @@
 뒤로 미루는 것은 셋이다. 기반이 없어서다.
 
 - Bake Out Materials: 머티리얼을 텍스처로 굽는 기능이 없다.
-- Save Generated LODs: 메시 축소기가 없다(MX2c4와 같다).
+- Save Generated LODs: 축소한 LOD를 원본 메시로 저장하는 도구가 없다. 정적 메시의 축소기(쿠킹)는 있다(18장).
 - Additional Data: 에셋에 붙는 사용자 자료가 없다.
 
 ## 16.2 MX8a — 충돌 함수

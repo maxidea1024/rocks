@@ -4,6 +4,7 @@
 
 #include "CurveInfoTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/EditableText.h>

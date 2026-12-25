@@ -11,6 +11,7 @@
 #include <Animation/AnimationClip.h>
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AssetRuntime/AssetTypeHooks.h>
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 #include <Material/MaterialAssetHooks.h>
 #include <Material/MaterialInstance.generated.h>

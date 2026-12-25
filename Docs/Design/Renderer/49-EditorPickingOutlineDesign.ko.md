@@ -247,7 +247,7 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
     - `FindInstanceLod(instance)`는 그 인스턴스가 그리는 LOD다. 호스트가 picking 섹션 번호의 LOD를 가리는 데 쓴다.
     - 기본값을 주면 지운다. 지운 컴포넌트의 항목은 선택 표처럼 정리한다.
 13. **비용.** 섹션 대상과 왜곡 복사는 picking 요청이 있는 프레임의 에디터 view에만 있다. 요청이 없으면 0이다.
-14. **Polyte(개정 724).** Polyte로 그린 인스턴스도 같은 결과를 낸다. 표 `PolyteSections`의 줄에 숨김과 외곽선 bit를 함께 올리고(Polyte 6.3절), 집기 PS가 삼각형의 섹션 번호로 섹션 대상을 쓴다(Polyte 5.8.3절). 외곽선 bit만 바뀐 갱신도 그 행을 `ChangedSectionRows()`에 넣는다. 입자 인스턴스는 섹션이 없으므로 섹션 상태를 주면 계약 위반이다.
+14. **Polyte(개정 724).** Polyte로 그린 인스턴스도 같은 결과를 낸다. 표 `PolyteSections`의 줄에 숨김과 외곽선 bit를 함께 올리고(Polyte 6.3절), 집기 PS가 삼각형의 섹션 번호로 섹션 대상을 쓴다(Polyte 5.8.3절). 외곽선 bit만 바뀐 갱신도 그 행을 `ChangedSectionRows()`에 넣는다. 입자 인스턴스는 섹션이 없으므로 섹션 상태를 주면 계약 위반이다. 섹션 상태로 거르는 편집 pass도 입자는 모두 그리고, 집기는 섹션 없음(0)을 쓴다.
 
 **시험.**
 

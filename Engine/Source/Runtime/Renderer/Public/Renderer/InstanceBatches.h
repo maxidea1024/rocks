@@ -46,6 +46,8 @@ inline constexpr uint32 InstanceCandidateUnculledGroup = 0;
 inline constexpr uint32 NoSkinRow = 0xFFFF'FFFFu;
 // 입자가 아닌 묶음의 particleDraw 값이다(53.13절 FU13).
 inline constexpr uint32 NoParticleDraw = 0xFFFF'FFFFu;
+// 입자 묶음의 section 값이다(입자는 섹션이 없다 — 집기도 섹션 없음을 쓴다, 49.10절).
+inline constexpr uint32 NoBatchSection = 0xFFFF'FFFFu;
 
 struct InstanceBatch {
     MeshPass pass = MeshPass::PositionDepth;

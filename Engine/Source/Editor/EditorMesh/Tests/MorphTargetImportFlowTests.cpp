@@ -10,6 +10,7 @@
 #include "MeshImportFlowTestSupport.h"
 #include "MorphTargetTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <MeshTools/Import/InterchangeMesh.h>
 #include <MeshTools/Import/MeshFileReaderRegistry.h>
 #include <TestSupport/Test.h>
