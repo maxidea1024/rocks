@@ -95,7 +95,7 @@ Result<void> DebugTextLayer::Show(const DebugTextView& view, Span<const DebugTex
     }
 
     if (shown) {
-        PlaceAbove();
+        PlaceAbove(view);
         shown = StackLines(view, batch);
     }
 
@@ -170,7 +170,7 @@ Result<void> DebugTextLayer::GatherLines(const DebugTextView& view, const DebugT
                                          float fontSize, ErrorCode& failure) noexcept {
     // 화면 밖의 줄은 셰이핑하지 않는다. 높이를 잰 값으로 미리 센다.
     const float lineHeight = LineHeightOf(fontSize, failure);
-    DebugLineLayout layout(view, batch);
+    DebugLineLayout layout(view, batch, lineHeight);
     for (usize index = 0; index < batch.Lines().Size(); ++index) {
         const DebugTextLine& line = batch.Lines()[index];
         const bool visible = layout.Next(line).visible;
@@ -323,7 +323,8 @@ Result<void> DebugTextLayer::ShapeSlot(Slot& slot, const Request& request) noexc
     return Result<void>::Success();
 }
 
-void DebugTextLayer::PlaceAbove() noexcept {
+void DebugTextLayer::PlaceAbove(const DebugTextView& view) noexcept {
+    const Vec2 rectMax = view.rectMin + view.rectSize;
     for (Request& request : requests_) {
         if (!request.above || request.slot == NoSlot) {
             continue;
@@ -332,6 +333,13 @@ void DebugTextLayer::PlaceAbove() noexcept {
         const Vec2 size = slots_[request.slot].label->ComputeDesiredSize(1.0f);
         request.position = Vec2(math::Ceil(request.position.x - size.x * 0.5f),
                                 math::Ceil(request.position.y - size.y));
+        const bool visible =
+            request.position.x < rectMax.x && request.position.x + size.x > view.rectMin.x &&
+            request.position.y < rectMax.y && request.position.y + size.y > view.rectMin.y;
+        if (!visible) {
+            // 셰이핑은 두어 다음 프레임에 다시 쓴다.
+            request.slot = NoSlot;
+        }
     }
 }
 
@@ -343,12 +351,12 @@ Result<void> DebugTextLayer::StackLines(const DebugTextView& view,
         ++first;
     }
 
-    DebugLineLayout layout(view, batch);
+    DebugLineLayout layout(view, batch, lineHeight_);
     for (usize index = 0; index < batch.Lines().Size(); ++index) {
-        // 대체 글꼴이 섞여 미리 센 것보다 높은 줄이 있으면 여기서 넘친다.
+        // 미리 센 것보다 높은 줄이 있으면 여기서 넘친다.
         const DebugTextLine& line = batch.Lines()[index];
         const DebugLineLayout::Place place = layout.Next(line);
-        const float height = PlaceRuns(index, first, place.position, view.textScale, place.visible);
+        const float height = PlaceRuns(view, index, first, place.position, place.visible);
         layout.Advance(height);
         if (!place.visible) {
             continue;
@@ -383,14 +391,11 @@ Result<void> DebugTextLayer::StackLines(const DebugTextView& view,
     return Result<void>::Success();
 }
 
-float DebugTextLayer::PlaceRuns(usize line, usize& first, Vec2 at, float textScale,
+float DebugTextLayer::PlaceRuns(const DebugTextView& view, usize line, usize& first, Vec2 at,
                                 bool visible) noexcept {
-    if (first >= requests_.Size() || requests_[first].line != line) {
-        // 빈 줄이거나 미리 거른 줄이다.
-        return lineHeight_;
-    }
-
-    float height = 0.0f;
+    const float right = view.rectMin.x + view.rectSize.x;
+    // 빈 줄, 미리 거른 줄, 셰이핑하지 못한 줄도 한 줄의 높이다.
+    float height = lineHeight_;
     float end = 0.0f;
     for (; first < requests_.Size() && requests_[first].line == line; ++first) {
         Request& request = requests_[first];
@@ -408,9 +413,13 @@ float DebugTextLayer::PlaceRuns(usize line, usize& first, Vec2 at, float textSca
         }
 
         // 앞 조각과 겹치지 않는다. 글자가 흐려지지 않게 픽셀에 맞춘다.
-        const float start = math::Max(request.runX * textScale, end);
-        request.position = at + Vec2(math::Ceil(start), 0.0f);
-        end = math::Ceil(start) + size.x;
+        const float start = math::Ceil(math::Max(request.runX * view.textScale, end));
+        request.position = at + Vec2(start, 0.0f);
+        end = start + size.x;
+        if (request.position.x >= right) {
+            // 셰이핑은 두어 다음 프레임에 다시 쓴다.
+            request.slot = NoSlot;
+        }
     }
 
     return height;
@@ -418,6 +427,7 @@ float DebugTextLayer::PlaceRuns(usize line, usize& first, Vec2 at, float textSca
 
 Result<void> DebugTextLayer::AddFill(const DebugTextView& view, Vec2 position, Vec2 size,
                                      Color color) noexcept {
+    size.x = math::Min(size.x, view.rectMin.x + view.rectSize.x - position.x);
     if (size.x <= 0.0f || size.y <= 0.0f) {
         return Result<void>::Success();
     }

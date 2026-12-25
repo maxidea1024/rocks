@@ -204,6 +204,40 @@ TEST(DebugTextSource_CalledInOrderPerView) {
 }
 
 #if ROCKS_DEBUG_DRAWING
+// 끝내지 않은 줄과 단은 다음 공급자로 넘어가지 않는다.
+TEST(DebugTextSource_UnfinishedLinesStayWithTheirSource) {
+    class OpenSource final : public DebugTextSource {
+    public:
+        void DrawDebugText(const DebugDrawView&, DebugTextBatch& out) noexcept override {
+            if (inColumn) {
+                out.BeginColumns(600.0f);
+            }
+
+            out.BeginLine();
+            out.AddRun("open");
+        }
+
+        bool inColumn = false;
+    };
+
+    SourceWorld fixture;
+    REQUIRE(fixture.ready);
+    DebugTextSubsystem& texts = fixture.Texts();
+    OpenSource line;
+    OpenSource column;
+    column.inColumn = true;
+    OpenSource last;
+    REQUIRE(texts.AddSource(line) && texts.AddSource(column) && texts.AddSource(last));
+    const DebugDrawView view{Somewhere};
+    texts.DrawSources(&view);
+    const Span<const DebugTextLine> lines = texts.SourceBatch().Lines();
+    REQUIRE(lines.Size() == 3);
+    CHECK(lines[0].runCount == 1 && lines[1].runCount == 1 && lines[2].runCount == 1);
+    CHECK(lines[0].column == DebugTextNoColumn && lines[1].column == 0);
+    CHECK(lines[2].column == DebugTextNoColumn);
+    REQUIRE(texts.RemoveSource(line) && texts.RemoveSource(column) && texts.RemoveSource(last));
+}
+
 // 넘친 글자는 World마다 한 번만 알린다.
 TEST(DebugTextSource_WarnsOncePerWorld) {
     SourceLogs logs;
@@ -302,6 +336,13 @@ TEST(DebugTextBatch_KeepsRunsOfALine) {
     REQUIRE(batch.Lines().Size() == 2);
     CHECK(IsRun(batch, 0, 0, "a", Color::White()) && IsRun(batch, 1, 0, "b", Color::White()));
     CHECK(!batch.IsIncomplete());
+
+    // \r\n도 줄바꿈 하나이고, 홀로 있는 \r는 글이다.
+    batch.Clear();
+    batch.AddLine("a\r\n\r\nb\r");
+    REQUIRE(batch.Lines().Size() == 3);
+    CHECK(IsRun(batch, 0, 0, "a", Color::White()) && batch.Lines()[1].runCount == 0);
+    CHECK(IsRun(batch, 2, 0, "b\r", Color::White()));
 }
 
 // 바탕은 줄바꿈으로 나뉜 줄이 이어받고 다음 줄은 이어받지 않는다. 막대의 몫은 자른다.
@@ -326,6 +367,32 @@ TEST(DebugTextBatch_KeepsBackgroundsAndBars) {
     const DebugTextBar& full = batch.BarsOf(batch.Lines()[1])[0];
     CHECK(full.x == 10.0f && full.width == 50.0f && full.fraction == 1.0f);
     CHECK(batch.BarsOf(batch.Lines()[2])[0].fraction == 0.0f);
+
+    // 글 뒤에 정한 바탕도 나뉜 줄 모두에 든다. 앞의 다른 줄에는 들지 않는다.
+    batch.Clear();
+    batch.AddLine("other");
+    batch.AddRun("a\nb");
+    batch.SetLineBackground(Shade);
+    batch.AddRun("\nc");
+    REQUIRE(batch.Lines().Size() == 4);
+    CHECK(batch.Lines()[0].background.a == 0);
+    CHECK(batch.Lines()[1].background == Shade && batch.Lines()[2].background == Shade);
+    CHECK(batch.Lines()[3].background == Shade);
+}
+
+// 자리와 폭은 상한에서 자른다.
+TEST(DebugTextBatch_CutsHugeOffsets) {
+    constexpr float Huge = 3.0e38f;
+    SystemAllocator allocator;
+    DebugTextBatch batch(allocator);
+    batch.BeginColumns(Huge);
+    batch.AddRunAt(Huge, "a");
+    batch.AddLineBar(Huge, Huge, 1.0f, Color::Red());
+    REQUIRE(batch.Lines().Size() == 1);
+    CHECK(batch.Columns()[0].x == DebugTextMaxPixels);
+    CHECK(batch.RunsOf(batch.Lines()[0])[0].x == DebugTextMaxPixels);
+    const DebugTextBar& bar = batch.BarsOf(batch.Lines()[0])[0];
+    CHECK(bar.x == DebugTextMaxPixels && bar.width == DebugTextMaxPixels);
 }
 
 // 줄은 지금 단에 든다. 다시 시작한 단은 다른 묶음이다.

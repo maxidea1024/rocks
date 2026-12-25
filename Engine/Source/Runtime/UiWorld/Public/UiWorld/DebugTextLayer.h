@@ -147,13 +147,14 @@ private:
     // 찾지 못한 글자에 남는 레이블이나 새 레이블을 준다. 첫 셰이핑 오류를 failure에 남긴다.
     Result<void> FillLabels(ErrorCode& failure) noexcept;
     Result<void> ShapeSlot(Slot& slot, const Request& request) noexcept;
-    // 위에 가운데 맞출 글자의 왼쪽 위를 정한다.
-    void PlaceAbove() noexcept;
+    // 위에 가운데 맞출 글자의 왼쪽 위를 정한다. 화면 밖이면 뺀다.
+    void PlaceAbove(const DebugTextView& view) noexcept;
     // 화면 줄을 쌓고 바탕과 막대를 nextFills_에 모은다.
     Result<void> StackLines(const DebugTextView& view, const DebugTextBatch& batch) noexcept;
     // first번째부터 line의 조각을 at에서 옆으로 놓고 줄의 높이를 돌려준다. first는 다음 줄의 첫
-    // 조각으로 옮긴다. 보이지 않는 줄이면 칸을 놓는다.
-    float PlaceRuns(usize line, usize& first, Vec2 at, float textScale, bool visible) noexcept;
+    // 조각으로 옮긴다. 보이지 않는 줄이면 칸을 놓는다. 화면 오른쪽 밖의 조각은 뺀다.
+    float PlaceRuns(const DebugTextView& view, usize line, usize& first, Vec2 at,
+                    bool visible) noexcept;
     Result<void> AddFill(const DebugTextView& view, Vec2 position, Vec2 size, Color color) noexcept;
     // fontSize로 쓴 한 줄의 높이다. 재지 못하면 failure에 남기고 글꼴 크기의 픽셀 수를 쓴다.
     float LineHeightOf(float fontSize, ErrorCode& failure) noexcept;

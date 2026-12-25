@@ -14,6 +14,10 @@ bool IsUsableOffset(float x) noexcept {
     return math::IsFinite(x) && x >= 0.0f;
 }
 
+float CutPixels(float pixels) noexcept {
+    return math::Min(pixels, DebugTextMaxPixels);
+}
+
 } // namespace
 
 DebugTextBatch::DebugTextBatch(Allocator& allocator) noexcept
@@ -53,11 +57,11 @@ void DebugTextBatch::AddLine(StringView text, Color color) noexcept {
     BeginLine();
     AddText(DebugTextRunFollows, text, color);
     lineOpen_ = false;
+    lineDropped_ = false;
 }
 
 void DebugTextBatch::BeginLine() noexcept {
-    background_ = NoBackground;
-    (void)PushLine();
+    (void)StartLine();
 }
 
 void DebugTextBatch::AddRun(StringView text) noexcept {
@@ -76,14 +80,16 @@ void DebugTextBatch::AddRunAt(float x, StringView text) noexcept {
 
 void DebugTextBatch::AddRunAt(float x, StringView text, Color color) noexcept {
     if (IsUsableOffset(x) && !text.IsEmpty() && text.IsValidUtf8()) {
-        AddText(x, text, color);
+        AddText(CutPixels(x), text, color);
     }
 }
 
 void DebugTextBatch::SetLineBackground(Color color) noexcept {
     if (EnsureLine()) {
         background_ = color;
-        lines_[lines_.Size() - 1].background = color;
+        for (usize index = lineStart_; index < lines_.Size(); ++index) {
+            lines_[index].background = color;
+        }
     }
 }
 
@@ -93,7 +99,8 @@ void DebugTextBatch::AddLineBar(float x, float width, float fraction, Color colo
         return;
     }
 
-    const DebugTextBar bar{x, width, math::Clamp(fraction, 0.0f, 1.0f), color};
+    const DebugTextBar bar{CutPixels(x), CutPixels(width), math::Clamp(fraction, 0.0f, 1.0f),
+                           color};
     if (IsFull() || !bars_.TryPushBack(bar)) {
         incomplete_ = true;
         return;
@@ -149,6 +156,7 @@ void DebugTextBatch::Clear() noexcept {
     itemCount_ = 0;
     column_ = DebugTextNoColumn;
     columnGroups_ = 0;
+    lineStart_ = 0;
     background_ = NoBackground;
     lineOpen_ = false;
     lineDropped_ = false;
@@ -160,7 +168,12 @@ bool DebugTextBatch::EnsureLine() noexcept {
         return lineOpen_;
     }
 
+    return StartLine();
+}
+
+bool DebugTextBatch::StartLine() noexcept {
     background_ = NoBackground;
+    lineStart_ = lines_.Size();
     return PushLine();
 }
 
@@ -208,8 +221,11 @@ void DebugTextBatch::AddText(float x, StringView text, Color color) noexcept {
             continue;
         }
 
-        if (index > begin) {
-            PushRun(x, StringView(text.Data() + begin, index - begin), color);
+        // \r\n도 줄바꿈 하나다.
+        const bool hasReturn = !atEnd && index > begin && text.Data()[index - 1] == '\r';
+        const usize end = hasReturn ? index - 1 : index;
+        if (end > begin) {
+            PushRun(x, StringView(text.Data() + begin, end - begin), color);
         }
 
         if (atEnd || !PushLine()) {
@@ -229,7 +245,8 @@ bool DebugTextBatch::Store(StringView text, usize& begin) noexcept {
 void DebugTextBatch::PushColumn(float x) noexcept {
     lineOpen_ = false;
     lineDropped_ = false;
-    if (!columns_.TryPushBack(DebugTextColumn{IsUsableOffset(x) ? x : 0.0f, columnGroups_})) {
+    if (!columns_.TryPushBack(
+            DebugTextColumn{IsUsableOffset(x) ? CutPixels(x) : 0.0f, columnGroups_})) {
         // 단을 만들지 못하면 줄은 단 없이 쌓인다.
         column_ = DebugTextNoColumn;
         incomplete_ = true;

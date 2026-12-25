@@ -15,6 +15,8 @@ namespace rocks {
 inline constexpr usize DebugTextBatchMaxItems = 4096;
 // 앞 조각에 이어 붙는 조각의 x다.
 inline constexpr float DebugTextRunFollows = -1.0f;
+// 조각, 막대, 단의 자리와 폭의 상한이다(픽셀). 넘는 값은 이 값으로 자른다.
+inline constexpr float DebugTextMaxPixels = 1.0e6f;
 // 단에 들지 않은 줄의 단 번호다.
 inline constexpr usize DebugTextNoColumn = NumericLimits<usize>::Max();
 
@@ -126,20 +128,21 @@ public:
     // 유한하지 않거나 0보다 작으면 넣지 않는다.
     void AddRunAt(float x, StringView text) noexcept;
     void AddRunAt(float x, StringView text, Color color) noexcept;
-    // 지금 줄의 바탕이다. 단의 폭만큼 칠한다. 줄바꿈으로 나뉜 줄도 같은 바탕이다. 시작한 줄이
-    // 없으면 새 줄을 시작한다.
+    // 지금 줄의 바탕이다. 단의 폭만큼 칠한다. 글을 넣기 전에 불러도 되고 뒤에 불러도 된다.
+    // 줄바꿈으로 나뉜 줄도 모두 같은 바탕이다. 시작한 줄이 없으면 새 줄을 시작한다.
     void SetLineBackground(Color color) noexcept;
     // 지금 줄 아래에 막대를 그린다. fraction은 채운 몫이고 0에서 1로 자른다. 유한하지 않은 값과
     // 0 이하의 폭은 넣지 않는다. 시작한 줄이 없으면 새 줄을 시작한다.
     void AddLineBar(float x, float width, float fraction, Color color) noexcept;
 
     // 나란한 단을 시작한다. x는 단 밖의 줄이 시작하는 자리에서 잰 첫 단의 픽셀이다(유한하지
-    // 않거나 0보다 작으면 0). 단에서 화면 아래로 넘친 줄은 오른쪽으로 이어진다. 이미 단 안이면 앞
-    // 단을 끝내고 시작한다.
+    // 않거나 0보다 작으면 0). 단에서 화면 아래로 넘친 줄은 묶음의 단들 오른쪽으로 이어진다. 이미
+    // 단 안이면 앞 단을 끝내고 시작한다.
     void BeginColumns(float x) noexcept;
     // 다음 단으로 간다. 첫 단과 같은 높이에서 시작한다. 단 밖이면 BeginColumns와 같다.
     void BeginColumn(float x) noexcept;
-    // 단을 끝낸다. 다음 줄은 가장 긴 단의 아래다.
+    // 지금 줄과 단을 끝낸다. 다음 줄은 가장 긴 단의 아래다. 공급자 하나가 끝나면
+    // DebugTextSubsystem이 부른다. 그래서 끝내지 않은 줄과 단이 다음 공급자로 넘어가지 않는다.
     void EndColumns() noexcept;
 
     Span<const DebugTextLabel> Labels() const noexcept {
@@ -181,6 +184,8 @@ public:
 private:
     // 지금 줄이 없으면 시작한다. 시작하지 못했으면 거짓이다.
     bool EnsureLine() noexcept;
+    // 바탕 없는 새 줄을 시작한다. 시작하지 못했으면 거짓이다.
+    bool StartLine() noexcept;
     // 줄 하나를 더한다. 자리가 없거나 상한이면 거짓이다.
     bool PushLine() noexcept;
     // 줄바꿈이 없는 조각을 지금 줄에 붙인다.
@@ -203,6 +208,8 @@ private:
     // 지금 단이다.
     usize column_ = DebugTextNoColumn;
     usize columnGroups_ = 0;
+    // 지금 줄이 줄바꿈으로 나뉘었으면 그 첫 줄이다.
+    usize lineStart_ = 0;
     // 줄바꿈으로 나뉜 줄이 이어받는 바탕이다.
     Color background_ = Color(0, 0, 0, 0);
     // 조각을 더 붙일 줄이 있다.
