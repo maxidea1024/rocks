@@ -40,7 +40,7 @@ SL1로 옮긴 CS 전용 API(참고): `Common/ComputeDispatch.rsh`(`LinearThreadI
 | `Math/FastApproximations.rsh` | `FastAcos`·`FastAsin`·`FastAtan`·`FastAtan2`·`FastRsqrt`·`FastExp2`·`FastLog2` | 정의역 전체 최대 절대·상대 오차 ≤ 함수별 상한(주석 값) |
 | `Math/ExtendedPrecision.rsh` | `TwoSum`·`TwoProduct`(FMA 없는 Dekker 분할), 확장 정밀도 3벡터 더하기·빼기·스칼라 곱, `ToTranslatedWorld(extendedWorld, viewOrigin)` | 1e7 cm(100 km) 거리에서 카메라 상대 위치 오차 ≤ 0.01 cm(CPU double 대조). 컴파일러 재결합 금지(`precise`) 확인 |
 | `Math/BitPacking.rsh` | unorm·snorm 8·10·16 bit 부호화·복호화, `RGB10A2Unorm`·`RG11B10Ufloat`·`RGB9E5Ufloat` 묶기·풀기(형식 이름은 PixelFormat 문서), `PackHalf2`·`UnpackHalf2`, `InsertBits`·`ExtractBits`, `PackSignedToUnsigned`(지그재그) | 8·10 bit 전 부호 왕복, 16 bit 전 부호 왕복(65,536), `RG11B10Ufloat`·`RGB9E5Ufloat` = CPU 참조 bit 단위 |
-| `Math/UnitVectorEncoding.rsh` | `EncodeOctahedral`·`DecodeOctahedral`(float2 [-1,1]), 반구 팔면체, `QuantizeOctahedral(bits)`(가장 가까운 격자점 탐색 포함 정밀 버전), `ReconstructNormalZ` | 무작위 방향 2²⁰개(1024×1024 배치) 최대 각 오차 ≤ 격자별 상한(Cigolle 2014 표), 왕복 각 오차 |
+| `Math/UnitVectorEncoding.rsh` | `EncodeOctahedral`·`DecodeOctahedral`(float2 [-1,1]), 반구 팔면체, 넓이를 지키는 팔면체 `EncodeEqualAreaOctahedral`·`DecodeEqualAreaOctahedral`([0,1]²), `QuantizeOctahedral(bits)`(가장 가까운 격자점 탐색 포함 정밀 버전), `ReconstructNormalZ` | 무작위 방향 2²⁰개(1024×1024 배치) 최대 각 오차 ≤ 격자별 상한(Cigolle 2014 표), 왕복 각 오차 |
 | `Math/DitheredQuantization.rsh` | `QuantizeWithDither(color, bits, noise)`(선형·sRGB 영역) | 평균 오차 기대값 0(통계), 결정적 잡음 입력 golden |
 | `Math/MortonOrder.rsh` | `MortonEncode2D/3D`·`MortonDecode2D/3D`(16·10 bit 성분) | 전 범위 왕복(2D는 2¹⁶×2¹⁶ 중 표본·경계 전부) |
 | `Math/IntegerHash.rsh` | `HashPcg`·`HashPcg2D/3D/4D`, `HashPcg3D16`, `HashMix32`(finalizer), `HashCombine` | golden 표(입력 0–255·경계값)를 CPU 구현과 bit 대조 |

@@ -218,6 +218,23 @@ TEST(RenderSectionState_ContractViolations) {
     REQUIRE(bench.Update(Instance(4), lastHidden));
     CHECK(bench.scene.ContractViolations() == 7);
     CHECK(bench.DrawnSections(3) == 0b011u);
+
+    // 입자 물체는 섹션이 없어 상태를 받지 않는다.
+    const uint8 one[] = {0};
+    RenderInstanceAdd particles;
+    particles.id = Instance(5);
+    particles.desc.kind = render::RenderInstanceKind::Particles;
+    particles.desc.localToWorld = Mat4d::Identity();
+    particles.desc.localBounds.extent = Vec3d(10.0, 10.0, 10.0);
+    particles.desc.localBounds.sphereRadius = 20.0;
+    particles.desc.sectionStates = one;
+    SceneChangeList changes;
+    changes.adds = Span<const RenderInstanceAdd>(&particles, 1);
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.scene.ContractViolations() == 8 && !bench.scene.IsAlive(Instance(5)));
+    particles.desc.sectionStates = {};
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.scene.ContractViolations() == 8 && bench.scene.IsAlive(Instance(5)));
 }
 
 // 숨김이 바뀐 갱신만 항목을 다시 만들고 그림자 캐시(ShapeFrame)를 무효로 한다. 같은 값과 외곽선

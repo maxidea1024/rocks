@@ -45,6 +45,10 @@ public static partial class PolicyChecks
             "\\{\\s*,\\s*0[xX][fF]{8}u\\s*\\}"),
     };
 
+    // HLSL과 함께 쓰는 배치 헤더다. HLSL에는 NumericLimits가 없으므로 uint의 모든 bit는 ~0u로만 적는다.
+    private const string SharedShaderHeaderRoot = "Engine/Shaders/Shared/";
+    private static readonly Regex SharedShaderAllBits = Pattern("~0u\\b");
+
     /// <summary>
     /// 런타임·도구 C++ 소스(Core·Engine·Programs·Templates, 모듈 <c>Tests/</c>와 테스트 runner 제외)는 형식 한계를 날
     /// 숫자로 쓰지 않는다(rule id raw-limit-literal, Docs/CodingStyle.md). 최대·최소 검사는 Base/NumericLimits.h의
@@ -56,7 +60,7 @@ public static partial class PolicyChecks
     /// <item>연산자 피연산자가 아니면 위반: 0xffffffff·0xffffffffffffffff·0x7fffffff·0x7fffffffffffffff와 같은 값의 10진
     /// 철자. <c>&amp;</c>·<c>|</c>·<c>^</c>(대입 포함)의 피연산자(비트 마스크)는 허용한다.</item>
     /// <item>그 밖의 값 자체가 의미인 지점(연산자 밖의 마스크 등)은 <see cref="RawLimitAllowances"/>에 파일과 철자로
-    /// 등록한다. 외부 API 형식의 문서화된 값((DWORD)-1 등)·해시 초기값·작은 폭 마스크(0xffff·0xff)는 대상이 아니다.</item>
+    /// 등록한다. HLSL과 함께 쓰는 헤더(Engine/Shaders/Shared)는 NumericLimits가 없어 <c>~0u</c>를 허용한다. 외부 API 형식의 문서화된 값((DWORD)-1 등)·해시 초기값·작은 폭 마스크(0xffff·0xff)는 대상이 아니다.</item>
     /// </list>
     /// 주석·문자열 안의 철자는 보지 않는다. 외부 라이브러리 원본은 <see cref="NativeSources"/>가 제외한다.
     /// </summary>
@@ -72,6 +76,7 @@ public static partial class PolicyChecks
             }
 
             RawLimitAllowances.TryGetValue(relative, out Regex? allowance);
+            allowance ??= relative.StartsWith(SharedShaderHeaderRoot, StringComparison.Ordinal) ? SharedShaderAllBits : null;
             string[] lines = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8)).Split('\n');
             for (int index = 0; index < lines.Length; ++index)
             {

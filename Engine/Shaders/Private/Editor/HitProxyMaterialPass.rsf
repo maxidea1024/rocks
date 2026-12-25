@@ -17,7 +17,8 @@ EditorHitProxyTargets HitProxyMaterialPixel(VertexInputVaryings varyings, bool i
 #if MATERIAL_USES_OPACITY_MASK
     MeshPassClipMask(MeshPassMaterialPixelInputs(varyings, isFrontFace));
 #endif
-    return EditorHitProxyOutput(varyings.instanceIndex);
+    return EditorHitProxyOutput(VertexInputGetInstanceIndex(varyings),
+                                MeshDraw.drawFlags >> EditorPickDrawSectionShift);
 }
 
 // 마스크면 버리고 선택 코드를 쓴다.
@@ -25,5 +26,6 @@ float4 EditorSelectionMaterialPixel(VertexInputVaryings varyings, bool isFrontFa
 #if MATERIAL_USES_OPACITY_MASK
     MeshPassClipMask(MeshPassMaterialPixelInputs(varyings, isFrontFace));
 #endif
-    return EditorSelectionCodeColor(varyings.instanceIndex);
+    const uint instanceIndex = VertexInputGetInstanceIndex(varyings);
+    return EditorSelectionCodeColor(instanceIndex, GpuSceneInstanceFlags(instanceIndex));
 }

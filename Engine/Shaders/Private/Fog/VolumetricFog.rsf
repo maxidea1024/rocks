@@ -43,6 +43,9 @@
 #define REFLECTION_CAPTURES_CUBE_ARRAY forwardLight_reflectionCubeArray
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
+#if !ROCKS_BACKEND_GLES
+#include "/Engine/Private/Lighting/RadiaTranslucencyLight.rsh"
+#endif
 #include "/Engine/Private/Fog/HeightFogInscattering.rsh"
 // 구름 그림자 표본 값은 상수 slot 대신 buffer로 읽는다(44.5d절 VC4b4 — GLES uniform 상한).
 #define CLOUD_SHADOW_SAMPLING_BUFFER cloudShadowSamplingData
@@ -254,6 +257,16 @@ float3 VolumetricFogInscattering(uint3 cell, float3 P, float viewDepth, float bi
 
     // sky(UE LightScatteringCS :1017–1039 — 배율은 sky light가 없으면 0, 가림 없음 — 40.5b절 VF2r)다. 덮어쓰기는 상수 SH의
     // HG zonal 내적 (1/(2√π)) × 안개 inscattering 색이고, 아니면 skyLightColor × SH 확산(−g·V)이다(capture가 없으면 0).
+    // Radia view는 볼륨이 덮는 곳까지 하늘 대신 간접광 볼륨의 산란을 쓴다. 하늘만의 빛이 아니라서 sky 배율은 곱하지
+    // 않는다(37.5p절 4.1).
+    float skyShare = 1.0;
+#if !ROCKS_BACKEND_GLES
+    const ForwardRadiaTranslucency volume = LoadForwardRadiaTranslucency(svPosition.xy - viewRectMin, viewDepth);
+    if (volume.weight > 0.0) {
+        lighting += RadiaTranslucencyScattering(volume.light, V, g) * volume.weight;
+        skyShare = 1.0 - volume.weight;
+    }
+#endif
     if (volumetricFogControls.w > 0.0) {
         float3 sky = float3(0.0, 0.0, 0.0);
         if (volumetricFogLighting.y > 0.0) {
@@ -262,7 +275,7 @@ float3 VolumetricFogInscattering(uint3 cell, float3 P, float viewDepth, float bi
             sky = skyLightColor.rgb * SkyLightingShDiffuse(V * -g);
         }
 
-        lighting += sky * volumetricFogControls.w;
+        lighting += sky * (volumetricFogControls.w * skyShare);
     }
 
     return lighting;
@@ -326,7 +339,7 @@ float2 VolumetricFogFixupHistoryUv(float2 uv, float prevNdcZ, out bool valid) {
 // translated world 위치의 이전 프레임 jitter 없는 clip이다(UE UnjitteredPrevTranslatedWorldToClip — 이전 translated
 // world = 지금 + (지금 카메라 − 이전 카메라), double-float 상·하위 차).
 float4 VolumetricFogPrevClip(float3 translatedWorldPosition) {
-    const float3 cameraDelta =
+    precise const float3 cameraDelta =
         (cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow);
     return mul(float4(translatedWorldPosition + cameraDelta, 1.0), prevTranslatedWorldToClipNoJitter);
 }

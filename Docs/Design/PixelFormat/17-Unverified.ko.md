@@ -6,7 +6,7 @@
 | `glGetInternalformativ`·버퍼 텍스처(Table 8.18)·image atomic 대상 형식의 사양 절 | PF3 |
 | 데스크톱 GL context가 ES 확장 이름(s3tc·rgtc·bptc)을 노출하는 방식 | PF2 |
 | UE ES의 `PF_B5G5R5A1_UNORM` 대응(5_5_5_1 + swizzle) 비트 배치 정확성 | Rocks는 미지원으로 두므로 필요 시 |
-| Vulkan 필수 형식 표와의 대조, `R64Uint`에 필요한 장치 기능 | SH2(PF4) |
+| Vulkan 필수 형식 표와의 대조 | SH2(PF4) |
 | Metal 대응 전반(8.7절) | SH5(PF5) |
 | 7.1절 Metal·Mac 열: Apple7 macOS 장치의 `supports32BitFloatFiltering`(Apple 표 각주 6은 iPadOS만 언급), 16비트 snorm Filter, `RGB9E5Float` Filter, 보장에서 뺀 ASTC LDR·ETC2·16비트 묶음·R8/RG8 sRGB를 넓힐지 | SH5(PF5) — Rocks Metal 대응표와 장치 생성 대조를 넣을 때 |
 | 7.1절 D3D 열 가운데 Microsoft 표 원문을 행 단위로 읽지 못한 행(BC5–BC7·`B5G6R5`·`B5G5R5A1`·`B8G8R8A8`) | 표 원문 대조. 실장치 대조(14.4절)는 통과 |

@@ -668,11 +668,124 @@ struct PostProcessSettings {
                    EnableIf = "overrideIndirectLightingIntensity", Advanced, Min = 0, SliderMax = 4,
                    DisplayName = "Indirect Lighting Intensity")
     float indirectLightingIntensity = 1.0f;
+    // 간접광 방식이 Radia일 때의 값이다(Docs/Design/Renderer 37.5m절 7).
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaSceneLightingQuality = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaSceneLightingQuality", Min = 0.25, SliderMax = 2,
+                   DisplayName = "Scene Lighting Quality")
+    float radiaSceneLightingQuality = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaSceneDetail = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaSceneDetail", Min = 0.25, SliderMax = 4,
+                   DisplayName = "Scene Detail")
+    float radiaSceneDetail = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaSceneViewDistance = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaSceneViewDistance", Min = 1, SliderMax = 2097152,
+                   DisplayName = "Scene View Distance")
+    float radiaSceneViewDistance = 20000.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaSceneLightingUpdateSpeed = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaSceneLightingUpdateSpeed", Advanced, Min = 0.5,
+                   SliderMax = 4, DisplayName = "Scene Lighting Update Speed")
+    float radiaSceneLightingUpdateSpeed = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaFinalGatherQuality = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaFinalGatherQuality", Min = 0.25, SliderMax = 2,
+                   DisplayName = "Final Gather Quality")
+    float radiaFinalGatherQuality = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaFinalGatherLightingUpdateSpeed = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaFinalGatherLightingUpdateSpeed", Advanced, Min = 0.5,
+                   SliderMax = 4, DisplayName = "Final Gather Lighting Update Speed")
+    float radiaFinalGatherLightingUpdateSpeed = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaFinalGatherScreenTraces = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaFinalGatherScreenTraces", DisplayName = "Screen Traces")
+    bool radiaFinalGatherScreenTraces = true;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaMaxTraceDistance = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaMaxTraceDistance", Min = 1, SliderMax = 2097152,
+                   DisplayName = "Max Trace Distance")
+    float radiaMaxTraceDistance = 20000.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaSurfaceCacheResolution = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaSurfaceCacheResolution", Min = 0.5, Max = 1,
+                   DisplayName = "Surface Cache Resolution")
+    float radiaSurfaceCacheResolution = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaDiffuseColorBoost = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaDiffuseColorBoost", Advanced, Min = 1, Max = 4,
+                   DisplayName = "Diffuse Color Boost")
+    float radiaDiffuseColorBoost = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaSkylightLeaking = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaSkylightLeaking", Advanced, Min = 0, Max = 1,
+                   SliderMax = 0.02, DisplayName = "Skylight Leaking")
+    float radiaSkylightLeaking = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaSkylightLeakingTint = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaSkylightLeakingTint", Advanced, NoAlpha,
+                   DisplayName = "Skylight Leaking Tint")
+    LinearColor radiaSkylightLeakingTint = LinearColor::White();
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaFullSkylightLeakingDistance = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaFullSkylightLeakingDistance", Advanced, Min = 0.1,
+                   SliderMax = 2000, DisplayName = "Full Skylight Leaking Distance")
+    float radiaFullSkylightLeakingDistance = 1000.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaAmbientOcclusionIntensity = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaAmbientOcclusionIntensity", Advanced, Min = 0, Max = 1,
+                   DisplayName = "Ambient Occlusion Intensity",
+                   Help = "Strength of the darkening in small gaps of the indirect light.")
+    float radiaAmbientOcclusionIntensity = 1.0f;
     ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
     bool overrideReflectionMethod = false;
     ROCKS_PROPERTY(Edit, Category = "Reflections", EnableIf = "overrideReflectionMethod",
                    DisplayName = "Method")
     ReflectionMethod reflectionMethod = ReflectionMethod::ScreenSpace;
+    // 반사 방식이 Radia일 때의 값이다(Docs/Design/Renderer 37.5o절 7).
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaReflectionQuality = false;
+    ROCKS_PROPERTY(Edit, Category = "Reflections|Radia",
+                   EnableIf = "overrideRadiaReflectionQuality", Min = 0.25, SliderMax = 2,
+                   DisplayName = "Quality")
+    float radiaReflectionQuality = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaReflectionScreenTraces = false;
+    ROCKS_PROPERTY(Edit, Category = "Reflections|Radia",
+                   EnableIf = "overrideRadiaReflectionScreenTraces", DisplayName = "Screen Traces")
+    bool radiaReflectionScreenTraces = true;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaReflectionMaxRoughness = false;
+    ROCKS_PROPERTY(Edit, Category = "Reflections|Radia",
+                   EnableIf = "overrideRadiaReflectionMaxRoughness", Advanced, Min = 0, Max = 1,
+                   DisplayName = "Max Roughness to Trace",
+                   Help = "Rougher surfaces read the global illumination probes instead of tracing "
+                          "their own rays.")
+    float radiaReflectionMaxRoughness = 0.4f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaReflectionFrontLayer = false;
+    ROCKS_PROPERTY(Edit, Category = "Reflections|Radia",
+                   EnableIf = "overrideRadiaReflectionFrontLayer",
+                   DisplayName = "High Quality Translucency Reflections",
+                   Help = "Trace reflections for the closest translucent surface too. Costs about "
+                          "as much as the reflections of the opaque scene.")
+    bool radiaReflectionFrontLayer = false;
     ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
     bool overrideScreenSpaceReflectionIntensity = false;
     ROCKS_PROPERTY(Edit, Category = "Reflections|Screen Space Reflections",

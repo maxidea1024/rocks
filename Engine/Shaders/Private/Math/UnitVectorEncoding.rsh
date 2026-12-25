@@ -1,7 +1,8 @@
 // 단위 벡터 인코딩이다(Docs/Design/EngineShaders 4.2절 A02·7.3절): 팔면체(octahedral)·반구 팔면체
 // 사상, 격자 양자화(정밀 버전), 2성분 법선 z 복원. 근거: Cigolle, Donow, Evangelakos, Mara, McGuire,
 // Meyer, "A Survey of Efficient Representations for Independent Unit Vectors", JCGT 3(2) 2014(3절
-// oct·hemi-oct, 4절 정밀 양자화 — 가장 가까운 격자점 탐색).
+// oct·hemi-oct, 4절 정밀 양자화 — 가장 가까운 격자점 탐색). 넓이를 지키는 팔면체 사상은 Clarberg, "Fast Equal-Area
+// Mapping of the (Hemi)Sphere using SIMD", JGT 13(3) 2008이다.
 #pragma once
 
 #include "/Engine/Private/Math/ScalarMath.rsh"
@@ -25,6 +26,49 @@ float3 DecodeOctahedral(float2 e) {
     }
 
     return normalize(n);
+}
+
+// [0, 1]² → 구의 단위 벡터다. 같은 넓이의 정사각형은 같은 입체각이 된다(전체 1이 4π). 가운데가 +z이고 꼭짓점이 −z다.
+float3 DecodeEqualAreaOctahedral(float2 uv) {
+    const float2 p = uv * 2.0 - 1.0;
+    const float2 magnitude = abs(p);
+    const float signedDistance = 1.0 - (magnitude.x + magnitude.y);
+    const float radius = 1.0 - abs(signedDistance);
+    const float phi = (Pi * 0.25) * ((magnitude.y - magnitude.x) / max(radius, 1.0e-7) + 1.0);
+    const float planar = radius * sqrt(max(2.0 - radius * radius, 0.0));
+    const float2 sides = SignNotZero(p);
+    return float3(planar * cos(phi) * sides.x, planar * sin(phi) * sides.y,
+                  (signedDistance < 0.0 ? -1.0 : 1.0) * (1.0 - radius * radius));
+}
+
+// DecodeEqualAreaOctahedral의 역이다.
+float2 EncodeEqualAreaOctahedral(float3 n) {
+    const float2 magnitude = abs(n.xy);
+    const float radius = sqrt(max(1.0 - abs(n.z), 0.0));
+    const float large = max(magnitude.x, magnitude.y);
+    const float small = min(magnitude.x, magnitude.y);
+    const float octant = atan(small / max(large, 1.0e-20)) * (2.0 * InversePi);
+    const float along = radius * (magnitude.y > magnitude.x ? 1.0 - octant : octant);
+    float2 p = float2(radius - along, along);
+    if (n.z < 0.0) {
+        p = 1.0 - p.yx;
+    }
+
+    return p * SignNotZero(n.xy) * 0.5 + 0.5;
+}
+
+// 팔면체를 side × side칸으로 나눈 격자에서 한 칸 밖(−1과 side)을 이어지는 안쪽 칸으로 옮긴다. 안쪽 칸은 그대로다.
+uint2 WrapOctahedralCell(int2 cell, int side) {
+    int2 wrapped = cell;
+    if (wrapped.x < 0 || wrapped.x >= side) {
+        wrapped = int2(clamp(wrapped.x, 0, side - 1), side - 1 - wrapped.y);
+    }
+
+    if (wrapped.y < 0 || wrapped.y >= side) {
+        wrapped = int2(side - 1 - wrapped.x, clamp(wrapped.y, 0, side - 1));
+    }
+
+    return uint2(wrapped);
 }
 
 // 위 반구(z ≥ 0) 단위 벡터 → [-1, 1]² 반구 팔면체 좌표다(정사각형을 45° 돌려 전부 쓴다).

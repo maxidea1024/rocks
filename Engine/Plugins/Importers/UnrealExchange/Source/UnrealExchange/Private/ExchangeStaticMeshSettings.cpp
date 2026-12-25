@@ -32,7 +32,7 @@ constexpr ExchangeSettingRow BuildMembers[] = {
     Renamed("BuildScale3D", "buildScale"),
     Row("DistanceFieldResolutionScale"),
     Row("DistanceFieldReplacementMesh", Kind::Ignore),
-    Row("MaxLumenMeshCards"),
+    Renamed("MaxLumenMeshCards", "maxRadiaMeshCards"),
 };
 
 // UE FMeshReductionSettings → MeshReductionSettings(enum 값 이름은 접두가 없다).
@@ -140,14 +140,16 @@ constexpr ExchangeSettingRow StaticMeshRows[] = {
     Row("EditorCameraPosition", Kind::Ignore),
     Row("bCustomizedCollision", Kind::Ignore),
     Row("ExtendedBounds", Kind::Ignore),
-    // 27–47: Rocks 필드가 없다(UE 기본값 — UStaticMesh·UStreamableRenderAsset 생성자).
+    // 27–47: 32·33번을 빼고 Rocks 필드가 없다(UE 기본값 — UStaticMesh·UStreamableRenderAsset
+    // 생성자).
     UnsupportedRow("LODStreaming", R"("Default")"),
     UnsupportedRow("MinQualityLevelLOD", R"({"Default": 0, "PerQuality": []})"),
     UnsupportedRow("StaticMeshPaintSupport", R"("Default")"),
     UnsupportedRow("MeshPaintTextureCoordinateIndex", "0"),
     UnsupportedRow("MeshPaintTextureResolution", "0"),
-    UnsupportedRow("DistanceFieldSelfShadowBias", "0"),
-    UnsupportedRow("bGenerateMeshDistanceField", "false"),
+    // 32·33: 명세로 옮김(Docs/Design/Renderer 37.5i·37.5a절).
+    Row("DistanceFieldSelfShadowBias"),
+    Row("bGenerateMeshDistanceField"),
     UnsupportedRow("bHasNavigationData", "true"),
     UnsupportedRow("bSupportUniformlyDistributedSampling", "false"),
     UnsupportedRow("bSupportPhysicalMaterialMasks", "false"),

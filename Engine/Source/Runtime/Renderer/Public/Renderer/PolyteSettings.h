@@ -1,0 +1,48 @@
+#pragma once
+
+#include <Base/Types.h>
+
+namespace rocks::render {
+
+// Polyte의 렌더러 설정이다(Docs/Design/Polyte — CVar render.polyte.*).
+struct PolyteSettings {
+    // 거짓이면 Polyte가 있는 메시도 대체 메시로 그린다(UE r.Nanite).
+    bool enabled = true;
+    // 거짓이면 Masked 머티리얼을 쓰는 인스턴스는 대체 메시로 그린다(UE
+    // r.Nanite.AllowMaskedMaterials).
+    bool allowMasked = true;
+    // 스트리밍 page가 쓰는 GPU 메모리(MiB)다. 루트 page는 여기에 넣지 않는다(UE
+    // r.Nanite.Streaming.StreamingPoolSize).
+    uint32 streamingPoolMb = 512;
+    // 참이면 화면이 요청하지 않은 page까지 모두 올린다(진단과 시험).
+    bool loadAllPages = false;
+    // 자리가 모자라 낮춘 화질(1.0–0.3)이다. RendererPolyte가 채운다: 아래 maxPixelsPerEdge를 이
+    // 값으로 나눈 것이 실제 한계다(4.5절).
+    float streamingQuality = 1.0f;
+    // 모서리 하나가 이만큼의 픽셀이 되는 cluster를 고른다. 작을수록 자세하다(UE
+    // r.Nanite.MaxPixelsPerEdge).
+    float maxPixelsPerEdge = 1.0f;
+    // 모서리가 이보다 긴 cluster는 하드웨어로 그린다(UE r.Nanite.MinPixelsPerEdgeHW).
+    float minPixelsPerEdgeHardware = 32.0f;
+    // culling 목록이 자랄 수 있는 항목 수다(UE r.Nanite.MaxNodes·MaxCandidateClusters·
+    // MaxVisibleClusters).
+    uint32 maxNodes = 8u << 20;
+    uint32 maxCandidateClusters = 16u << 20;
+    uint32 maxVisibleClusters = 4u << 20;
+    // 깊이를 머티리얼이 정하는 cluster의 목록이 자랄 수 있는 항목 수다. cluster 하나가 머티리얼마다
+    // 한 번씩 든다.
+    uint32 maxMaterialClusters = 4u << 20;
+};
+
+// 장치가 Polyte를 그릴 수 있는가와, page 버퍼 하나의 최대 byte다(PolyteCapsOf).
+struct PolyteCaps {
+    bool supported = false;
+    // 쿠킹한 셰이더에 Deferred 경로가 있는가다. Polyte는 Deferred view만 그리므로(1.3절), 없으면
+    // page도 올리지 않는다. 장치가 아니라 부르는 쪽이 채운다.
+    bool deferredShaders = true;
+    uint64 maxBufferBytes = 0;
+
+    bool operator==(const PolyteCaps&) const noexcept = default;
+};
+
+} // namespace rocks::render

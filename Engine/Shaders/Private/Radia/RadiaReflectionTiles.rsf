@@ -1,0 +1,46 @@
+// 반사를 추적할 타일을 고른다(엔진 셰이더 타입 RadiaReflectionTilesCompute — Docs/Design/Renderer 37.5o절 5.1, UE
+// LumenReflections.usf ReflectionTileClassificationMarkCS·BuildListsCS). 묶음 하나가 8 × 8픽셀 타일 하나다. 고르지 않은 타일은 뒤
+// pass가 지나지 않으므로 여기서 결과를 비운다.
+#include "/Engine/Private/Radia/RadiaReflectionCommon.rsh"
+
+groupshared uint radiaReflectionTileUsed;
+
+[numthreads(8, 8, 1)]
+void RadiaReflectionTilesCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID,
+                                 uint groupIndex : SV_GroupIndex) {
+    if (groupIndex == 0u) {
+        radiaReflectionTileUsed = 0u;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    const uint2 tilePixel = groupId.xy * RADIA_REFLECTION_TILE;
+    const uint2 pixel = tilePixel + thread.xy;
+    const bool inside = RadiaReflectionInside(pixel);
+    if (inside && LoadRadiaReflectionFade(pixel) > 0.0) {
+        uint before = 0u;
+        InterlockedOr(radiaReflectionTileUsed, 1u, before);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    if (radiaReflectionTileUsed != 0u) {
+        if (groupIndex == 0u) {
+            uint place = 0u;
+            radiaReflectionTileCountsTarget.InterlockedAdd(0u, 1u, place);
+            radiaReflectionTilesTarget.Store(place * 4u, PackRadiaProbePair(groupId.xy));
+        }
+    } else {
+        const uint2 texel = RadiaReflectionTexelOf(tilePixel, thread.xy);
+        if (RadiaReflectionTraces(texel)) {
+            radiaReflectionRayDepthTarget[texel] = 0.0;
+        }
+
+        if (inside) {
+            radiaReflectionResolvedTarget[pixel] = float4(0.0, 0.0, 0.0, -1.0);
+            radiaReflectionAccumulatedTarget[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+            radiaReflectionFramesTarget[pixel] = 0.0;
+            radiaReflectionLayerTarget[uint2(viewRectMin) + pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        }
+    }
+}

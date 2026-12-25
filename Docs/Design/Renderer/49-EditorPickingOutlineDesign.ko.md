@@ -247,12 +247,14 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
     - `FindInstanceLod(instance)`는 그 인스턴스가 그리는 LOD다. 호스트가 picking 섹션 번호의 LOD를 가리는 데 쓴다.
     - 기본값을 주면 지운다. 지운 컴포넌트의 항목은 선택 표처럼 정리한다.
 13. **비용.** 섹션 대상과 왜곡 복사는 picking 요청이 있는 프레임의 에디터 view에만 있다. 요청이 없으면 0이다.
+14. **Polyte(개정 724).** Polyte로 그린 인스턴스도 같은 결과를 낸다. 표 `PolyteSections`의 줄에 숨김과 외곽선 bit를 함께 올리고(Polyte 6.3절), 집기 PS가 삼각형의 섹션 번호로 섹션 대상을 쓴다(Polyte 5.8.3절). 외곽선 bit만 바뀐 갱신도 그 행을 `ChangedSectionRows()`에 넣는다. 입자 인스턴스는 섹션이 없으므로 섹션 상태를 주면 계약 위반이다.
 
 **시험.**
 
 - RenderData: 형식 3 왕복(점 — 섹션·빈 칸·요소 섞임, 섹션 65534), 사각형의 `sections` 비움, 형식 2 blob CorruptData, `HasSceneChanges`.
 - Renderer(`RenderScene`): 숨긴 섹션의 항목 없음과 나머지 섹션 번호 유지, 추가와 함께 준 상태, 수가 다르거나 모르는 bit면 거부, 같은 값은 재작성 없음, 숨김은 `ShapeFrame`을 올리고 외곽선 bit는 올리지 않음, 숨긴 WPO 섹션이 최대 변위에서 빠짐, 행 제거·재사용 뒤 상태 없음, `disabled` 섹션, 모든 섹션 숨김(항목 0). 묶음: 선택 묶음만 `NotOutlined`를 뺀다. `drawFlags` 상위 bit는 hit proxy pass에만 있다.
 - WorldIntegration: 네 값의 조합, 슬롯 격리·강조가 LOD 바뀜에 이어짐, 범위 밖 값, `SetEditorSelection`과 합침, 지우기, 지운 컴포넌트, 다른 LOD의 섹션 번호, `FindInstanceLod`(기다리는 동안 앞 LOD, 빠진 인스턴스).
+- Polyte: 섹션 상태 표의 숨김과 외곽선 bit, 올릴 구간(`PolyteSectionTable_SectionStates`). Sandbox 장면 PY의 "hidden and not outlined sections" 그림이 보통 메시의 집기, 섹션, 선택과 대조한다.
 - Sandbox GPU self-test(장면 PK, 형식 넷): 섹션 둘인 메시에서 점 picking의 섹션 번호, 섹션 위 편집 선은 섹션 없음, 숨긴 섹션 자리는 뒤 물체와 그 섹션, 고른 섹션만 외곽선, 렌즈 왜곡을 켠 view에서 id와 섹션이 같은 칸.
 
 **UE와 다른 점.** UE는 섹션마다 hit proxy 객체를 새로 만들어 proxy를 다시 만든다. Rocks는 인스턴스 id와 섹션 번호를 따로 쓰고 인스턴스를 다시 만들지 않는다. 결과는 같다.

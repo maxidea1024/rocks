@@ -62,14 +62,14 @@ Optional<StaticMeshCookedLod> FindStaticMeshCookedLod(const StaticMesh& mesh,
                                                       uint32 cookedLod) noexcept {
     uint32 cooked = 0;
     for (uint32 lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
-        const mesh_cook::LodSource source = mesh_cook::LodSourceOf(mesh.sourceLods[lod]);
-        if (source == mesh_cook::LodSource::None) {
+        const mesh_cook::LodData data = mesh_cook::FindLodData(mesh, lod);
+        if (!data.IsCooked()) {
             continue;
         }
 
         if (cooked == cookedLod) {
-            return StaticMeshCookedLod{.sourceLod = lod,
-                                       .baked = source == mesh_cook::LodSource::Baked};
+            return StaticMeshCookedLod{
+                .sourceLod = lod, .dataLod = data.dataLod, .baked = data.baked};
         }
 
         ++cooked;
@@ -80,8 +80,8 @@ Optional<StaticMeshCookedLod> FindStaticMeshCookedLod(const StaticMesh& mesh,
 
 uint32 StaticMeshCookedLodCount(const StaticMesh& mesh) noexcept {
     uint32 count = 0;
-    for (const StaticMeshSourceLod& lod : mesh.sourceLods) {
-        count += mesh_cook::LodSourceOf(lod) != mesh_cook::LodSource::None ? 1u : 0u;
+    for (uint32 lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
+        count += mesh_cook::FindLodData(mesh, lod).IsCooked() ? 1u : 0u;
     }
 
     return count;
@@ -104,14 +104,13 @@ bool AreStaticMeshSourcesSaved(const EditorPackageSet& packages, AssetId id,
         return false;
     }
 
-    for (const StaticMeshSourceLod& lod : mesh.sourceLods) {
-        const mesh_cook::LodSource source = mesh_cook::LodSourceOf(lod);
-        if (source == mesh_cook::LodSource::None) {
+    for (uint32 lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
+        const mesh_cook::LodData found = mesh_cook::FindLodData(mesh, lod);
+        if (!found.IsCooked()) {
             continue;
         }
 
-        const MeshSourceData& data =
-            source == mesh_cook::LodSource::Baked ? lod.bakedSource : lod.source;
+        const MeshSourceData& data = mesh_cook::LodDataSource(mesh, found);
         if (!IsInFile(*info->store, data.topology)) {
             return false;
         }

@@ -1,0 +1,172 @@
+// Renderer RD3c self-test material (Docs/Design/Renderer 37.5g, scene RD): DefaultLit masked with opacity mask 0, base color = local position / 120 + 0.5, world space normal = (0.36, 0.48, 0.8), emissive = (0.5, 0.25, 1.0).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.blendMode": "Masked",
+    "traits.tangentSpaceNormal": false,
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06e9-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06e9-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06e9-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e9-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e9-0001-000000000003",
+            "type": "Material.LocalPosition",
+            "typeVersion": 1,
+            "properties": {"type": "LocalPositionProperties", "value": {}}
+          },
+          {
+            "id": "00000000-0000-06e9-0001-000000000004",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return Position / 120.0 + 0.5;",
+                "outputType": "Float3",
+                "description": "Local position as color",
+                "inputs": [
+                  {
+                    "inputName": "Position"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e9-0001-000000000005",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.5,
+                  "g": 0.25,
+                  "b": 1.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e9-0001-000000000006",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.36,
+                  "g": 0.48,
+                  "b": 0.8,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e9-0001-000000000007",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06e9-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e9-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e9-0001-000000000003",
+              "XYZ"
+            ],
+            "to": [
+              "00000000-0000-06e9-0001-000000000004",
+              "Position"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e9-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e9-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e9-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e9-0001-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e9-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e9-0001-000000000002",
+              "Normal"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e9-0001-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e9-0001-000000000001",
+              "OpacityMask"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

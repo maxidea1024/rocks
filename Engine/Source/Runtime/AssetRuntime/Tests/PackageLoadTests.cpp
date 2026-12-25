@@ -426,7 +426,7 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 빈 메시 쿠킹 경고다(Docs/Design/MeshAnimationAssets 5.5.2절 5).
+    // 마지막 값은 재임포트가 뺀 morph target의 경고다(Docs/Design/MeshEditor 17.10절 MX9f3).
     constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::ImportedMorphDropped);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
@@ -464,6 +464,9 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutUnsupportedFormat));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutDegenerateHull));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeMeshLodBindingUnresolved));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooManyMaterials));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooLarge));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteUnreducible));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::EmptyMesh));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::ImportedMorphDropped));
 }

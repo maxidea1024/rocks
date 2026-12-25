@@ -11,6 +11,7 @@
 #include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/LensDistortion.h>
 
 // 업스케일러 계약이다(Docs/Design/Renderer 29.8절 RS6c, 계획 12.1절 — UE ISpatialUpscaler·
 // ITemporalUpscaler). render 크기의 색을 출력 사각형 크기로 옮기는 pass를 그래프에 넣는다. 사슬 안
@@ -28,6 +29,7 @@
 namespace rocks::render {
 
 class ShaderSet;
+struct LensDistortionShaders;
 
 enum class UpscalerKind : uint8 {
     // 한 프레임만 읽는다(tone map 뒤, LDR 부호화 입력).
@@ -58,6 +60,12 @@ struct UpscalerCaps {
     // 반투명 앞 장면 색(UpscaleInputs::preTranslucencyColor)을 읽는지다(50.6절 UP2d — FSR reactive
     // 생성). 참이면 렌더러가 반투명이 있는 view에 복사본을 준다.
     bool needsPreTranslucencyColor = false;
+    // DOF 뒤 별도 반투명(UpscaleInputs::separateTranslucency)을 스스로 합성하는지다(54.3절 TS3).
+    // 거짓이면 렌더러가 장면 색에 합성해서 준다.
+    bool composesSeparateTranslucency = false;
+    // 렌즈 왜곡(UpscaleInputs::lensDistortion)을 스스로 하는지다(54.8절 TS5c). 거짓이면 다 그린
+    // 화면을 마지막에 왜곡한다.
+    bool distortsLens = false;
     // 받는 화면 비율(render ÷ 출력, 축마다) 범위다.
     float minFraction = 0.0f;
     float maxFraction = 0.0f;
@@ -121,6 +129,11 @@ struct UpscaleInputs {
     // 반투명 앞 장면 색(50.6절 UP2d — color와 같은 extent·view 사각형, 안개·하늘까지 그린
     // 1표본)이다. caps needsPreTranslucencyColor이고 반투명을 그린 view만 있고 나머지는 null이다.
     GraphTexture preTranslucencyColor{};
+    // color에 합성하지 않은 DOF 뒤 반투명(54.3절 — color와 같은 extent·view 사각형, 1표본, rgb 색,
+    // a 투과)이다. caps composesSeparateTranslucency인 방식에만 준다. passthrough면 합성해도 장면
+    // 알파를 그대로 둔다(alpha holdout view).
+    GraphTexture separateTranslucency{};
+    bool passthroughTranslucencyAlpha = false;
     // 내장 temporal(29.9절)의 입력이다: color 텍스처 폭·높이, 직전 출력(원점 사각형 history —
     // null이면 이력 버림과 같다)과 그 크기·preExposure, 이번 preExposure, 현재 → 이전 jitter 없는
     // clip 행렬, 양자화 프레임 번호(ViewDesc::frameIndex)다.
@@ -131,6 +144,28 @@ struct UpscaleInputs {
     float preExposure = 1.0f;
     Mat4d clipToPrevClip = Mat4d::Identity();
     uint32 frameIndex = 0;
+    // 엔진 super resolution(54.2절 9항)의 입력이다: 설정, 카메라 이동을 뺀 clipToPrevClip(시차를
+    // 가른다), jitter 없는 view → clip 투영(깊이 해독과 직교 판정), 카메라 위치와 카메라 기준 세계
+    // ↔ clip 행렬(jitter 없음 — 오래된 이력을 되살릴 자리, 54.4절)이다. 다른 방식은 읽지 않는다.
+    PostSuperResolutionSettings superResolution;
+    Mat4d rotationalClipToPrevClip = Mat4d::Identity();
+    Mat4d viewToClip = Mat4d::Identity();
+    // gbufferB는 shading model 칸(a)만 읽는다(가는 물체 판정 54.5절 — color와 같은 extent·view
+    // 사각형). Forward+ view는 null이다.
+    GraphTexture gbufferB{};
+    Vec3d cameraLocation;
+    Mat4d translatedWorldToClip = Mat4d::Identity();
+    Mat4d clipToTranslatedWorld = Mat4d::Identity();
+    // 렌즈 왜곡이다(54.8절 TS5c). enabled면 lensDistortionLut(크기는 lensDistortion.lutSize)로
+    // 왜곡한 화면을 낸다. caps distortsLens인 방식에만 준다. 셰이더는 왜곡하지 않는 프레임에도 준다
+    // — 앞 프레임의 이력이 왜곡됐으면 그 LUT를 다시 만든다.
+    LensDistortionPlan lensDistortion;
+    GraphTexture lensDistortionLut{};
+    const LensDistortionShaders* lensDistortionShaders = nullptr;
+    // null이 아니면 엔진 super resolution이 가시화(54.9절)를 그려 여기에 넣는다. 화면에는 돌려주는
+    // 색 대신 이것을 보이고, 다음 프레임이 읽을 이력은 돌려준 색 그대로다. 다른 방식은 읽지
+    // 않는다.
+    GraphTexture* visualization = nullptr;
     // 알파 전파(46.4절 HO1 — PostSettings::propagateAlpha): 내장 temporal은 history 알파에 장면
     // 색 a를 섞고(antighost 끔), spatial은 입력 a를 UE ProcessAlpha로 쓴다. invertAlpha는 spatial
     // 출력 a = 1 − a다(전파가 켜졌을 때만).

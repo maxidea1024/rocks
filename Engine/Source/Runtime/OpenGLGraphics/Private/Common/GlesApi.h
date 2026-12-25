@@ -319,6 +319,7 @@ inline constexpr GLenum GL_MAX_SHADER_STORAGE_BLOCK_SIZE = 0x90DE;
 inline constexpr GLenum GL_MAX_TEXTURE_BUFFER_SIZE = 0x8C2B;
 inline constexpr GLenum GL_MAX_VERTEX_ATTRIB_BINDINGS = 0x82DA;
 inline constexpr GLenum GL_MAX_VARYING_VECTORS = 0x8DFC;
+inline constexpr GLenum GL_SUBPIXEL_BITS = 0x0D50;
 inline constexpr GLenum GL_MAX_COMPUTE_WORK_GROUP_COUNT = 0x91BE;
 inline constexpr GLenum GL_MAX_COMPUTE_WORK_GROUP_SIZE = 0x91BF;
 inline constexpr GLenum GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS = 0x90EB;

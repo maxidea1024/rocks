@@ -60,7 +60,8 @@ uint32 SelectMsaaSampleCount(const graphics::Device& device, graphics::PixelForm
     }
 
     const graphics::PixelFormat used[] = {RendererSceneColorFormat, sceneDepthFormat,
-                                          RendererSceneVelocityFormat, RendererDistortionFormat};
+                                          RendererSceneVelocityFormatOf(device.Info().backend),
+                                          RendererDistortionFormat};
     MsaaFormatSampleCounts formats[sizeof(used) / sizeof(used[0])];
     for (usize index = 0; index < sizeof(used) / sizeof(used[0]); ++index) {
         formats[index].format = used[index];

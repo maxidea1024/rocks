@@ -2,6 +2,7 @@
 
 #include "TagNameRules.h"
 
+#include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Fatal.h>

@@ -14,4 +14,8 @@ ProjectShaderSettings ProjectShaderSettingsFrom(uint32 manifestShaderSettings) n
     return settings;
 }
 
+bool MeshDistanceFieldsCooked(uint32 manifestShaderSettings) noexcept {
+    return (manifestShaderSettings & CookedManifestShaderSettingMeshDistanceFields) != 0;
+}
+
 } // namespace rocks::render

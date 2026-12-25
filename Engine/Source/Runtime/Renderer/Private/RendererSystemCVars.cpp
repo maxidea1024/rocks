@@ -1,11 +1,16 @@
 #include "RendererSystemCVars.h"
 
 #include <Config/CVar.h>
+#include <Core/Math/MathUtility.h>
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererSettings.h>
 #include <Renderer/RendererSystemSettings.h>
+
+#include "GlobalDistanceFieldCVars.h"
+#include "IndirectQualityCVars.h"
+#include "RadiaCVars.h"
 
 // 렌더러 시스템 설정이다(Docs/Design/Renderer 53.1절 FU1). 기본값은 UE와 같다(ShadowRendering.cpp·
 // ShadowSetup.cpp·ConsoleManager.cpp·SceneVisibility.cpp·ScreenSpaceRayTracing.cpp·MobileSSR.cpp·
@@ -38,6 +43,157 @@ constinit CVar<float> ViewDistanceScaleVar =
         .Help("Scale of the minimum and maximum draw distance of meshes and terrain and of the "
               "world position offset disable distance (UE r.ViewDistanceScale).")
         .Range(0.0f, 1000.0f);
+
+constinit CVar<int32> ParticlesMaxValuesVar =
+    cvar::Var("render.particles.max_values", 4 * 1024 * 1024)
+        .Help("Particle values (one float or two half floats each) uploaded per frame at most. "
+              "Particle batches that read values above it are not drawn.")
+        .Range(0, 64 * 1024 * 1024);
+
+constinit CVar<int32> ParticlesRadixSortThresholdVar =
+    cvar::Var("render.particles.radix_sort_threshold", 400)
+        .Help("Particle batches with more visible particles than this use radix sort, smaller "
+              "ones a comparison sort. -1 always uses the comparison sort (UE "
+              "Niagara.RadixSortThreshold).")
+        .Range(-1, 16 * 1024 * 1024);
+
+constinit CVar<bool> ParticlesRibbonTessellationVar =
+    cvar::Var("render.particles.ribbon.tessellation", true)
+        .Help("Splits ribbon segments by curvature and distance. Ribbons with a constant "
+              "tessellation factor keep it (UE Niagara.Ribbon.Tessellation.Enabled).");
+
+constinit CVar<int32> ParticlesRibbonMaxTessellationVar =
+    cvar::Var("render.particles.ribbon.max_tessellation", 16)
+        .Help("Splits per ribbon segment at most (UE Niagara.Ribbon.Tessellation.MaxInterp).")
+        .Range(1, 256);
+
+constinit CVar<float> ParticlesRibbonMinAngleVar =
+    cvar::Var("render.particles.ribbon.min_angle", 15.0f)
+        .Help("Ribbon segments that turn or twist by more than this angle in degrees are split. "
+              "0 always splits to the maximum (UE Niagara.Ribbon.Tessellation.MinAngle, which is "
+              "in radians).")
+        .Range(0.0f, 180.0f);
+
+constinit CVar<float> ParticlesRibbonMaxScreenErrorVar =
+    cvar::Var("render.particles.ribbon.max_screen_error", 0.002f)
+        .Help("Allowed distance between a ribbon and its curve as a fraction of the screen (UE "
+              "Niagara.Ribbon.Tessellation.MaxErrorScreenPercentage).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<float> ParticlesRibbonMinErrorVar =
+    cvar::Var("render.particles.ribbon.min_error", 0.5f)
+        .Help("Allowed distance between a ribbon and its curve in centimeters at any distance (UE "
+              "Niagara.Ribbon.Tessellation.MinAbsoluteError).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<int32> DistanceFieldsEnabledVar =
+    cvar::Var("render.distance_fields.enabled", 1)
+        .Help("Allow the renderer to keep mesh distance fields for the features that read them.")
+        .Range(0, 1);
+
+constinit CVar<int32> DistanceFieldsKeepSceneVar =
+    cvar::Var("render.distance_fields.keep_scene", 0)
+        .Help("Keep the scene distance fields even when no view needs them.")
+        .Range(0, 1);
+
+constinit CVar<int32> DistanceFieldsAtlasMaxDepthVar =
+    cvar::Var("render.distance_fields.atlas_max_depth",
+              static_cast<int32>(DistanceFieldSettings{}.atlasMaxDepth))
+        .Help("Depth of the distance field atlas, in bricks, where streaming of finer mips stops "
+              "(UE r.DistanceFields.BrickAtlasMaxSizeZ).")
+        .Range(1, 256);
+
+constinit CVar<int32> DistanceFieldsUploadLimitVar =
+    cvar::Var("render.distance_fields.upload_limit_kb",
+              static_cast<int32>(DistanceFieldSettings{}.uploadLimitBytes / 1024))
+        .Help("Largest amount of streamed distance field data uploaded in one frame, in KiB (UE "
+              "r.DistanceFields.TextureUploadLimitKBytes).")
+        .Range(1, 1048576);
+
+constinit CVar<int32> DistanceFieldsForceMipsVar =
+    cvar::Var("render.distance_fields.force_mips", 0)
+        .Help("Number of distance field mips every mesh loads, 0 decides by distance (UE "
+              "r.DistanceFields.Debug.ForceNumMips).")
+        .Range(0, 3);
+
+constinit CVar<float> DistanceFieldsSurfaceExpandVar =
+    cvar::Var("render.distance_fields.surface_expand", DistanceFieldSettings{}.surfaceExpand)
+        .Help("How far distance field surfaces are pushed out, in voxels, so that rays do not "
+              "miss surfaces between two voxels (UE r.DistanceFields.SurfaceBiasExpand).")
+        .Range(0.0f, 8.0f);
+
+constinit CVar<int32> DistanceFieldsVisualizeMonochromeVar =
+    cvar::Var("render.distance_fields.visualize_monochrome", 0)
+        .Help("Draw the mesh distance field visualization without a color per object (UE "
+              "r.DistanceFields.Visualize.Monochrome).")
+        .Range(0, 1);
+
+constinit CVar<int32> PolyteEnabledVar =
+    cvar::Var("render.polyte.enabled", 1)
+        .Help("Draw meshes that have cooked Polyte data with Polyte. When it is off, or the device "
+              "cannot run it, they are drawn with their fallback mesh (UE r.Nanite).")
+        .Range(0, 1);
+
+constinit CVar<int32> PolyteAllowMaskedVar =
+    cvar::Var("render.polyte.allow_masked", 1)
+        .Help("Allow masked materials on Polyte meshes. When it is off, instances that use a "
+              "masked material are drawn with their fallback mesh unless the component forces "
+              "Polyte (UE r.Nanite.AllowMaskedMaterials).")
+        .Range(0, 1);
+
+constinit CVar<int32> PolyteStreamingPoolVar =
+    cvar::Var("render.polyte.streaming.pool_mb",
+              static_cast<int32>(PolyteSettings{}.streamingPoolMb))
+        .Help("GPU memory in MiB for streamed Polyte pages. The root pages of every mesh are kept "
+              "in addition to it (UE r.Nanite.Streaming.StreamingPoolSize).")
+        .Range(1, 4095);
+
+constinit CVar<int32> PolyteLoadAllPagesVar =
+    cvar::Var("render.polyte.streaming.load_all_pages", 0)
+        .Help("Load every page of the Polyte meshes instead of only the pages that the views ask "
+              "for, up to the pool size. If this changes the picture, the difference comes from "
+              "streaming.")
+        .Range(0, 1);
+
+constinit CVar<float> PolyteMaxPixelsPerEdgeVar =
+    cvar::Var("render.polyte.max_pixels_per_edge", PolyteSettings{}.maxPixelsPerEdge)
+        .Help("Triangle edge length in pixels that Polyte aims for. Smaller values keep more "
+              "detail and draw more triangles (UE r.Nanite.MaxPixelsPerEdge).")
+        .Range(0.05f, 64.0f);
+
+constinit CVar<float> PolyteMinPixelsPerEdgeHardwareVar =
+    cvar::Var("render.polyte.min_pixels_per_edge_hw", PolyteSettings{}.minPixelsPerEdgeHardware)
+        .Help("Polyte clusters whose triangle edges are longer than this many pixels are drawn "
+              "with the hardware rasterizer (UE r.Nanite.MinPixelsPerEdgeHW).")
+        .Range(1.0f, 64.0f);
+
+constinit CVar<int32> PolyteMaxNodesVar =
+    cvar::Var("render.polyte.max_nodes", static_cast<int32>(PolyteSettings{}.maxNodes))
+        .Help("Most hierarchy nodes that Polyte culling can hold in one frame. The list starts "
+              "small and grows up to this size (UE r.Nanite.MaxNodes).")
+        .Range(1024, 1 << 26);
+
+constinit CVar<int32> PolyteMaxCandidateClustersVar =
+    cvar::Var("render.polyte.max_candidate_clusters",
+              static_cast<int32>(PolyteSettings{}.maxCandidateClusters))
+        .Help("Most candidate clusters that Polyte culling can hold in one frame. The list starts "
+              "small and grows up to this size (UE r.Nanite.MaxCandidateClusters).")
+        .Range(1024, 1 << 26);
+
+constinit CVar<int32> PolyteMaxVisibleClustersVar =
+    cvar::Var("render.polyte.max_visible_clusters",
+              static_cast<int32>(PolyteSettings{}.maxVisibleClusters))
+        .Help("Most clusters that Polyte can draw in one frame. The list starts small and grows up "
+              "to this size (UE r.Nanite.MaxVisibleClusters).")
+        .Range(1024, (1 << 25) - 1);
+
+constinit CVar<int32> PolyteMaxMaterialClustersVar =
+    cvar::Var("render.polyte.max_material_clusters",
+              static_cast<int32>(PolyteSettings{}.maxMaterialClusters))
+        .Help("Most clusters that Polyte can draw in one frame with materials that set their own "
+              "depth (masks, world position offset, pixel depth offset). A cluster counts once "
+              "for each such material. The list starts small and grows up to this size.")
+        .Range(1024, 1 << 26);
 
 constinit CVar<int32> TransientAliasingVar =
     cvar::Var("render.graph.transient_aliasing", 1)
@@ -171,6 +327,12 @@ constinit CVar<float> CsmReceiverBiasVar =
     cvar::Var("render.shadow.csm.receiver_bias", 0.9f)
         .Help("Receiver bias of shadow cascades (UE r.Shadow.CSMReceiverBias).")
         .Range(0.0f, 1.0f);
+
+constinit CVar<float> ShadowPolyteLodBiasVar =
+    cvar::Var("render.shadow.polyte_lod_bias", 1.0f)
+        .Help("Detail of Polyte meshes in shadows: each step doubles the allowed error in shadow "
+              "map texels, 0 matches the main view (UE r.Shadow.NaniteLODBias).")
+        .Range(-4.0f, 8.0f);
 
 constinit CVar<float> SpotDepthBiasVar =
     cvar::Var("render.shadow.spot.depth_bias", 3.0f)
@@ -379,6 +541,7 @@ ShadowSettings ShadowSettingsFromCVars() noexcept {
     settings.maxSlopeScaleDepthBias = cvars::MaxSlopeScaleDepthBiasVar.Get();
     settings.maxLocalLights = static_cast<uint32>(cvars::MaxLocalLightsVar.Get());
     settings.atlasMaxSize = static_cast<uint32>(cvars::AtlasMaxSizeVar.Get());
+    settings.polyteLodBias = cvars::ShadowPolyteLodBiasVar.Get();
     settings.cache = ShadowCacheSettingsFromCVars();
     settings.atmosphereSampleLightShadowmap = SkyAtmosphereSampleLightShadowmapSetting();
     return settings;
@@ -400,6 +563,18 @@ LocalLightAtlasSettings LocalLightAtlasSettingsFromCVars() noexcept {
 
 Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcept {
     namespace cvars = renderer_system_cvars_detail;
+    if (auto registered = RegisterGlobalDistanceFieldCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterRadiaCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterIndirectQualityCVars(context); !registered) {
+        return registered;
+    }
+
     return context.Register(
         cvars::OcclusionVar, cvars::ShadowQualityVar, cvars::PerObjectVar,
         cvars::ObjectDepthBiasVar, cvars::ObjectSlopeScaleDepthBiasVar,
@@ -409,20 +584,32 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::FadeResolutionVar, cvars::FadeExponentVar, cvars::DistanceScaleVar,
         cvars::CsmTransitionScaleVar, cvars::TexelsPerPixelVar, cvars::TexelsPerPixelPointVar,
         cvars::TexelsPerPixelSpotVar, cvars::CsmDepthBiasVar, cvars::CsmSlopeScaleDepthBiasVar,
-        cvars::CsmReceiverBiasVar, cvars::SpotDepthBiasVar, cvars::SpotSlopeScaleDepthBiasVar,
-        cvars::SpotReceiverBiasVar, cvars::SpotTransitionScaleVar, cvars::PointDepthBiasVar,
-        cvars::PointSlopeScaleDepthBiasVar, cvars::MaxSlopeScaleDepthBiasVar,
-        cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar, cvars::ReflectionCaptureMaxCountVar,
-        cvars::ReflectionCaptureResolutionVar, cvars::ReflectionCapturesPerFrameVar,
-        cvars::ReflectionCaptureRuntimeModeVar, cvars::ReflectionCaptureFadeInTimeVar,
-        cvars::ReflectionCaptureSmoothBlendTimeVar, cvars::RefractionBlurVar,
-        cvars::RefractionBlurMaxScreenPercentVar, cvars::RefractionBlurTemporalVar,
-        cvars::RefractionBlurMaxLuminanceVar, cvars::RefractionBlurDitheringVar,
-        cvars::SsrQualityVar, cvars::SsrTemporalVar, cvars::SsrForwardIntensityVar,
-        cvars::RectLightAtlasMaxResolutionVar, cvars::IesAtlasResolutionVar,
-        cvars::IesAtlasMaxProfileCountVar, cvars::LightFunctionAtlasVar,
-        cvars::LightFunctionMaxLightCountVar, cvars::LightMinScreenRadiusVar,
-        cvars::LightMaxDrawDistanceScaleVar, cvars::ViewDistanceScaleVar,
+        cvars::CsmReceiverBiasVar, cvars::ShadowPolyteLodBiasVar, cvars::SpotDepthBiasVar,
+        cvars::SpotSlopeScaleDepthBiasVar, cvars::SpotReceiverBiasVar,
+        cvars::SpotTransitionScaleVar, cvars::PointDepthBiasVar, cvars::PointSlopeScaleDepthBiasVar,
+        cvars::MaxSlopeScaleDepthBiasVar, cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar,
+        cvars::ReflectionCaptureMaxCountVar, cvars::ReflectionCaptureResolutionVar,
+        cvars::ReflectionCapturesPerFrameVar, cvars::ReflectionCaptureRuntimeModeVar,
+        cvars::ReflectionCaptureFadeInTimeVar, cvars::ReflectionCaptureSmoothBlendTimeVar,
+        cvars::RefractionBlurVar, cvars::RefractionBlurMaxScreenPercentVar,
+        cvars::RefractionBlurTemporalVar, cvars::RefractionBlurMaxLuminanceVar,
+        cvars::RefractionBlurDitheringVar, cvars::SsrQualityVar, cvars::SsrTemporalVar,
+        cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
+        cvars::IesAtlasResolutionVar, cvars::IesAtlasMaxProfileCountVar,
+        cvars::LightFunctionAtlasVar, cvars::LightFunctionMaxLightCountVar,
+        cvars::LightMinScreenRadiusVar, cvars::LightMaxDrawDistanceScaleVar,
+        cvars::ViewDistanceScaleVar, cvars::ParticlesMaxValuesVar,
+        cvars::ParticlesRadixSortThresholdVar, cvars::ParticlesRibbonTessellationVar,
+        cvars::ParticlesRibbonMaxTessellationVar, cvars::ParticlesRibbonMinAngleVar,
+        cvars::ParticlesRibbonMaxScreenErrorVar, cvars::ParticlesRibbonMinErrorVar,
+        cvars::DistanceFieldsEnabledVar, cvars::DistanceFieldsKeepSceneVar,
+        cvars::DistanceFieldsAtlasMaxDepthVar, cvars::DistanceFieldsUploadLimitVar,
+        cvars::DistanceFieldsForceMipsVar, cvars::DistanceFieldsSurfaceExpandVar,
+        cvars::DistanceFieldsVisualizeMonochromeVar, cvars::PolyteEnabledVar,
+        cvars::PolyteAllowMaskedVar, cvars::PolyteStreamingPoolVar, cvars::PolyteLoadAllPagesVar,
+        cvars::PolyteMaxPixelsPerEdgeVar, cvars::PolyteMinPixelsPerEdgeHardwareVar,
+        cvars::PolyteMaxNodesVar, cvars::PolyteMaxCandidateClustersVar,
+        cvars::PolyteMaxVisibleClustersVar, cvars::PolyteMaxMaterialClustersVar,
         cvars::TransientAliasingVar);
 }
 
@@ -458,6 +645,41 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.lightDistance.minScreenRadius = cvars::LightMinScreenRadiusVar.Get();
     settings.lightDistance.maxDrawDistanceScale = cvars::LightMaxDrawDistanceScaleVar.Get();
     settings.viewDistanceScale = cvars::ViewDistanceScaleVar.Get();
+    settings.particles.maxValues = static_cast<uint32>(cvars::ParticlesMaxValuesVar.Get());
+    settings.particles.radixSortThreshold = cvars::ParticlesRadixSortThresholdVar.Get();
+    settings.particles.ribbonTessellation = cvars::ParticlesRibbonTessellationVar.Get();
+    settings.particles.ribbonMaxTessellation =
+        static_cast<uint32>(cvars::ParticlesRibbonMaxTessellationVar.Get());
+    settings.particles.ribbonMinAngle =
+        cvars::ParticlesRibbonMinAngleVar.Get() * (math::Pi<float> / 180.0f);
+    settings.particles.ribbonMaxScreenError = cvars::ParticlesRibbonMaxScreenErrorVar.Get();
+    settings.particles.ribbonMinError = cvars::ParticlesRibbonMinErrorVar.Get();
+    settings.polyte.enabled = cvars::PolyteEnabledVar.Get() != 0;
+    settings.polyte.allowMasked = cvars::PolyteAllowMaskedVar.Get() != 0;
+    settings.polyte.streamingPoolMb = static_cast<uint32>(cvars::PolyteStreamingPoolVar.Get());
+    settings.polyte.loadAllPages = cvars::PolyteLoadAllPagesVar.Get() != 0;
+    settings.polyte.maxPixelsPerEdge = cvars::PolyteMaxPixelsPerEdgeVar.Get();
+    settings.polyte.minPixelsPerEdgeHardware = cvars::PolyteMinPixelsPerEdgeHardwareVar.Get();
+    settings.polyte.maxNodes = static_cast<uint32>(cvars::PolyteMaxNodesVar.Get());
+    settings.polyte.maxCandidateClusters =
+        static_cast<uint32>(cvars::PolyteMaxCandidateClustersVar.Get());
+    settings.polyte.maxVisibleClusters =
+        static_cast<uint32>(cvars::PolyteMaxVisibleClustersVar.Get());
+    settings.polyte.maxMaterialClusters =
+        static_cast<uint32>(cvars::PolyteMaxMaterialClustersVar.Get());
+    settings.distanceFields.enabled = cvars::DistanceFieldsEnabledVar.Get() != 0;
+    settings.distanceFields.keepScene = cvars::DistanceFieldsKeepSceneVar.Get() != 0;
+    settings.distanceFields.atlasMaxDepth =
+        static_cast<uint32>(cvars::DistanceFieldsAtlasMaxDepthVar.Get());
+    settings.distanceFields.uploadLimitBytes =
+        static_cast<uint64>(cvars::DistanceFieldsUploadLimitVar.Get()) * 1024;
+    settings.distanceFields.forceMips =
+        static_cast<uint32>(cvars::DistanceFieldsForceMipsVar.Get());
+    settings.distanceFields.surfaceExpand = cvars::DistanceFieldsSurfaceExpandVar.Get();
+    settings.distanceFields.visualizeMonochrome =
+        cvars::DistanceFieldsVisualizeMonochromeVar.Get() != 0;
+    settings.distanceFields.global = GlobalDistanceFieldSettingsFromCVars();
+    settings.radia = RadiaSettingsFromCVars();
     settings.transientAliasing = cvars::TransientAliasingVar.Get() != 0;
     return settings;
 }
@@ -498,6 +720,7 @@ void ApplyRendererStartupSettings(const RendererStartupSettings& settings, Rende
     gpuDesc.clearCoatBottomNormal = settings.project.clearCoatBottomNormal;
     gpuDesc.irisNormal = settings.project.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = settings.project.forwardScreenSpaceReflections;
+    gpuDesc.meshDistanceFieldsCooked = settings.meshDistanceFieldsCooked;
 }
 
 } // namespace rocks::render

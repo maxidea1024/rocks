@@ -152,7 +152,7 @@ UvRemovalState StaticMeshUvRemoval::FindTargetIn(const StaticMesh& mesh,
     }
 
     const Optional<StaticMeshCookedLod> lod = FindStaticMeshCookedLod(mesh, drawn.Value().key.lod);
-    if (!lod.HasValue() || lod.Value().baked) {
+    if (!lod.HasValue() || !lod.Value().ReadsOwnSource()) {
         return UvRemovalState::Unavailable;
     }
 

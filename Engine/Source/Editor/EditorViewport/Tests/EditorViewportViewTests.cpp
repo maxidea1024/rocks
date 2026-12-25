@@ -392,6 +392,45 @@ TEST(EditorViewport_ViewTypeAndMode) {
     CHECK(changes == 5);
 }
 
+// 시각화는 보기 모드 하나처럼 고른다: 원근·직교가 따로 기억하고, 보기 모드를 고르면 꺼진다.
+TEST(EditorViewport_ViewVisualization) {
+    using editor::EditorViewportVisualization;
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    int32 changes = 0;
+    view.SetOnViewChanged(
+        EditorViewportView::ViewChangedHandler::CreateLambda([&]() noexcept { ++changes; }));
+    const auto clusters = EditorViewportVisualization::Of(render::PolyteVisualization::Clusters);
+    CHECK(view.Visualization().IsNone());
+    REQUIRE(view.SetViewMode(render::RenderViewMode::Wireframe));
+    const uint64 redraws = view.RedrawChanges();
+    REQUIRE(view.SetVisualization(clusters));
+    CHECK(view.Visualization() == clusters && view.ViewMode() == render::RenderViewMode::Lit);
+    CHECK(changes == 2 && view.RedrawChanges() == redraws + 1);
+    REQUIRE(view.SetVisualization(clusters));
+    CHECK(changes == 2 && view.RedrawChanges() == redraws + 1);
+
+    // 메뉴에 없는 값은 받지 않는다.
+    CHECK(!view.SetVisualization(
+        {clusters.kind, static_cast<uint8>(render::LastPolyteVisualization + 1)}));
+    CHECK(!view.SetVisualization({editor::EditorViewportVisualizationKind::None, 1}));
+    CHECK(view.Visualization() == clusters);
+
+    view.SetViewportType(EditorViewportType::Top);
+    CHECK(view.Visualization().IsNone());
+    view.SetViewportType(EditorViewportType::Perspective);
+    CHECK(view.Visualization() == clusters && changes == 4);
+
+    // 이미 Lit이어도 Lit을 고르면 시각화가 꺼진다. 없음을 주면 보기 모드는 그대로다.
+    REQUIRE(view.SetViewMode(render::RenderViewMode::Lit));
+    CHECK(view.Visualization().IsNone() && changes == 5);
+    REQUIRE(view.SetVisualization(clusters));
+    REQUIRE(view.SetVisualization({}));
+    CHECK(view.Visualization().IsNone() && changes == 7);
+    CHECK(view.ViewMode() == render::RenderViewMode::Lit);
+}
+
 TEST(EditorViewport_ViewFrameAndFov) {
     ViewportBench bench(EditorViewportType::Perspective);
     REQUIRE(bench.ok);

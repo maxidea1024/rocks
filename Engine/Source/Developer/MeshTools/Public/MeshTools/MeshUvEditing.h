@@ -21,8 +21,15 @@ struct MeshSourceData;
 struct StaticMeshCookedLod {
     // 원본 LOD 번호다.
     uint32 sourceLod = 0;
+    // 자료를 읽는 원본 LOD 번호다. 앞 LOD를 줄여 만드는 LOD면 그 기준의 번호다.
+    uint32 dataLod = 0;
     // 원본 대신 baked를 읽는다(생성 LOD).
     bool baked = false;
+
+    // 제 원본을 읽는지다. 거짓이면 그 LOD의 원본을 고쳐도 쿠킹한 LOD가 바뀌지 않는다.
+    bool ReadsOwnSource() const noexcept {
+        return dataLod == sourceLod && !baked;
+    }
 };
 
 // 쿠킹한 메시의 LOD 번호 cookedLod가 읽는 원본이다. 원본 없는 LOD는 쿠킹에서 빠져 번호가
@@ -30,7 +37,8 @@ struct StaticMeshCookedLod {
 //
 // 사용 예:
 //   const Optional<StaticMeshCookedLod> lod = FindStaticMeshCookedLod(mesh, shownLod);
-//   if (lod.HasValue() && !lod.Value().baked) { ... mesh.sourceLods[lod.Value().sourceLod] ... }
+//   if (lod.HasValue() && lod.Value().ReadsOwnSource()) { ...
+//   mesh.sourceLods[lod.Value().sourceLod] ... }
 ROCKS_MESHTOOLS_API Optional<StaticMeshCookedLod>
 FindStaticMeshCookedLod(const StaticMesh& mesh, uint32 cookedLod) noexcept;
 

@@ -1,8 +1,9 @@
-// 편집 hit proxy·선택 깊이 pass의 출력 값이다(Docs/Design/Renderer 49.4·49.5절 SP-RN2). GpuSceneRead.rsh와 MeshDraw
-// 상수 뒤에 include한다(선택 코드가 GPU Scene 표시 비트를, hit proxy가 그리기의 섹션 번호를 읽는다).
+// 편집 hit proxy·선택 깊이 pass의 출력 값이다(Docs/Design/Renderer 49.4·49.5절 SP-RN2). instanceIndex는 GPU Scene
+// 행이고 flags는 그 행의 표시 비트(GpuSceneInstanceFlags)다.
 #pragma once
 
 #include "/Engine/Shared/EditorPickLayout.h"
+#include "/Engine/Shared/GpuSceneLayout.h"
 
 // hit proxy 색이다: GPU Scene 행 + 1의 byte 넷(R = 하위 byte — 0은 빈 픽셀)을 RGBA8Unorm으로 쓴다(UE
 // FHitProxyId::GetColor처럼 id를 색으로).
@@ -18,13 +19,12 @@ struct EditorHitProxyTargets {
     float4 section : SV_Target1;
 };
 
-// 섹션 색은 섹션 + 1의 byte 둘(R = 하위, G = 상위 — 0은 섹션 없음)이다. 섹션 + 1은 그리기가 drawFlags 상위 bit에
-// 싣는다.
-EditorHitProxyTargets EditorHitProxyOutput(uint instanceIndex) {
-    const uint section = MeshDraw.drawFlags >> EditorPickDrawSectionShift;
+// 섹션 색은 sectionValue(섹션 + 1, 0은 섹션 없음)의 byte 둘(R = 하위, G = 상위)이다. 보통 메시는 그리기가 drawFlags
+// 상위 bit(EditorPickDrawSectionShift)에 싣고, Polyte는 삼각형의 섹션에서 얻는다.
+EditorHitProxyTargets EditorHitProxyOutput(uint instanceIndex, uint sectionValue) {
     EditorHitProxyTargets targets;
     targets.id = EditorHitProxyColor(instanceIndex);
-    targets.section = float4(float2(uint2(section & 0xFFu, section >> 8)) / 255.0, 0.0, 0.0);
+    targets.section = float4(float2(uint2(sectionValue & 0xFFu, sectionValue >> 8)) / 255.0, 0.0, 0.0);
     return targets;
 }
 
@@ -45,8 +45,6 @@ uint EditorSelectionCode(uint instanceIndex, uint flags) {
 }
 
 // 선택 코드를 R8Unorm 값으로 쓴다(코드 ÷ 255).
-float4 EditorSelectionCodeColor(uint instanceIndex) {
-    const uint flags =
-        (uint)sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneCurrentPositionFloat4].w;
+float4 EditorSelectionCodeColor(uint instanceIndex, uint flags) {
     return float4(float(EditorSelectionCode(instanceIndex, flags)) / 255.0, 0.0, 0.0, 0.0);
 }

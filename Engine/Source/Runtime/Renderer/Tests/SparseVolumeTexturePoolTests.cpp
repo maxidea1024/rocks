@@ -4,7 +4,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <MaterialSchema/MaterialTextureKind.h>
 #include <MaterialSchema/MaterialTextureSlot.h>
-#include <Renderer/MemorySparseVolumeTextureStreamSource.h>
+#include <Renderer/MemoryRenderStreamSource.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <Renderer/SparseVolumeTexturePool.h>
@@ -100,7 +100,7 @@ bool SameUpdate(const SparseVolumePageTableUpdate& update, uint32 mip, uint32 co
 // 표에 넣을 desc 재료다(TwoMipFrame과 같은 배열 + 바이트, RootOnly라 스트리밍 소스가 있다).
 struct DescStorage {
     SystemAllocator allocator;
-    MemorySparseVolumeTextureStreamSource source{allocator};
+    MemoryRenderStreamSource source{allocator};
     TwoMipFrame frame;
     RenderSparseVolumeMipPages mips[2] = {{1, 2}, {0, 1}};
     uint8 root[OccupancyBytes + 3] = {};

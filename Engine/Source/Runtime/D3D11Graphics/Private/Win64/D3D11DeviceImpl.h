@@ -477,6 +477,10 @@ private:
     bool ApplyConstants(const PipelineRecord& pipeline) noexcept;
     // 묶인 (단계, slot)의 버퍼와 byte 수다(없으면 null·0).
     ID3D11Buffer* BoundConstantBuffer(uint32 stage, uint32 slot, uint32& bytes) const noexcept;
+    // SRV 하나를 단계의 slot에 묶고 그 단계의 묶인 범위를 넓힌다. 범위 밖 slot은 무시한다.
+    void BindShaderResource(ShaderStage stage, UINT slot, ID3D11ShaderResourceView* view) noexcept;
+    // 단계가 마지막으로 푼 뒤 묶은 범위의 SRV를 모두 푼다.
+    void UnbindShaderResources(ShaderStage stage) noexcept;
     // dispatch 뒤 CS view를 풀어 다음 그리기가 같은 버퍼를 읽을 수 있게 한다.
     void FinishDispatch() noexcept;
     // 묶인 PS storage image(OM UAV slot [색 대상 수, MaxBoundUnorderedViews))를 푼다(render
@@ -742,6 +746,9 @@ private:
     // dispatch가 OM attachment를 풀었다(다음 그리기가 target_으로 다시 묶는다 — 같은 기록의
     // attachment를 compute가 SRV·UAV로 읽을 때 런타임이 그 view를 null로 바꾸는 hazard를 없앤다).
     bool targetsUnbound_ = false;
+    // 단계마다 마지막으로 푼 뒤 묶은 SRV slot의 끝이다(ConstantBufferStageIndex 순서). 상한이 slot
+    // 128개라 묶은 만큼만 푼다.
+    UINT boundResourceEnds_[ConstantBufferStageCount] = {};
     // 그리기가 PS storage image를 OM UAV로 묶었다(RenderBase 개정 93 — PS UAV 없는 그리기·dispatch·
     // 다음 패스 앞에서 푼다).
     bool pixelUavsBound_ = false;

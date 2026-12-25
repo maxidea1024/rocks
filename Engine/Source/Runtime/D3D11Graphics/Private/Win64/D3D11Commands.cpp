@@ -445,6 +445,49 @@ const TextureRecord* D3D11Device::BoundTexture(uint32 stage, uint32 slot) const 
     return texture;
 }
 
+void D3D11Device::BindShaderResource(ShaderStage stage, UINT slot,
+                                     ID3D11ShaderResourceView* view) noexcept {
+    if (slot >= MaxBoundShaderResources) {
+        return;
+    }
+
+    UINT& end = boundResourceEnds_[ConstantBufferStageIndex(stage)];
+    end = slot >= end ? slot + 1 : end;
+    switch (stage) {
+    case ShaderStage::Vertex:
+        deferred_->VSSetShaderResources(slot, 1, &view);
+        break;
+    case ShaderStage::Pixel:
+        deferred_->PSSetShaderResources(slot, 1, &view);
+        break;
+    case ShaderStage::Compute:
+        deferred_->CSSetShaderResources(slot, 1, &view);
+        break;
+    }
+}
+
+void D3D11Device::UnbindShaderResources(ShaderStage stage) noexcept {
+    UINT& end = boundResourceEnds_[ConstantBufferStageIndex(stage)];
+    if (end == 0) {
+        return;
+    }
+
+    ID3D11ShaderResourceView* none[MaxBoundShaderResources] = {};
+    switch (stage) {
+    case ShaderStage::Vertex:
+        deferred_->VSSetShaderResources(0, end, none);
+        break;
+    case ShaderStage::Pixel:
+        deferred_->PSSetShaderResources(0, end, none);
+        break;
+    case ShaderStage::Compute:
+        deferred_->CSSetShaderResources(0, end, none);
+        break;
+    }
+
+    end = 0;
+}
+
 bool D3D11Device::ApplySlots(const PipelineRecord& pipeline) noexcept {
     for (uint32 index = 0; index < pipeline.slots.count; ++index) {
         const PipelineSlotBinding& binding = pipeline.slots.bindings[index];
@@ -479,12 +522,14 @@ bool D3D11Device::ApplySlots(const PipelineRecord& pipeline) noexcept {
             view = record != nullptr ? record->srv.Get() : nullptr;
             break;
         }
+
         case PipelineSlotRole::WritableBuffer: {
             const BufferViewRecord* record = bufferViews_.Find(boundWriteViews_[binding.slot].slot);
             unordered = record != nullptr ? record->uav.Get() : nullptr;
             deferred_->CSSetUnorderedAccessViews(location, 1, &unordered, nullptr);
             continue;
         }
+
         case PipelineSlotRole::WritableTexture: {
             // PS storage image는 PrepareDraw가 OM UAV로 묶는다.
             if (binding.stage == ShaderStage::Pixel) {
@@ -515,17 +560,7 @@ bool D3D11Device::ApplySlots(const PipelineRecord& pipeline) noexcept {
             continue;
         }
 
-        switch (binding.stage) {
-        case ShaderStage::Vertex:
-            deferred_->VSSetShaderResources(location, 1, &view);
-            break;
-        case ShaderStage::Pixel:
-            deferred_->PSSetShaderResources(location, 1, &view);
-            break;
-        case ShaderStage::Compute:
-            deferred_->CSSetShaderResources(location, 1, &view);
-            break;
-        }
+        BindShaderResource(binding.stage, location, view);
     }
 
     return true;
@@ -675,9 +710,8 @@ bool D3D11Device::PrepareDispatch() noexcept {
 
     // 그래픽 단계의 SRV를 먼저 풀어 같은 자원을 UAV로 묶을 때의 hazard를 없앤다. 다음 그리기가
     // 다시 묶는다(inputsDirty_).
-    ID3D11ShaderResourceView* none[MaxBoundShaderResources] = {};
-    deferred_->VSSetShaderResources(0, MaxBoundShaderResources, none);
-    deferred_->PSSetShaderResources(0, MaxBoundShaderResources, none);
+    UnbindShaderResources(ShaderStage::Vertex);
+    UnbindShaderResources(ShaderStage::Pixel);
     inputsDirty_ = true;
     // 같은 기록의 OM attachment(앞 raster pass의 깊이·색)를 compute가 SRV·UAV로 읽으면 런타임이 그
     // view를 null로 바꾼다(RenderBase 8절 개정 73 — 렌더 그래프는 compute pass를 열린 기록에 이어
@@ -692,9 +726,8 @@ bool D3D11Device::PrepareDispatch() noexcept {
 
 void D3D11Device::FinishDispatch() noexcept {
     ID3D11UnorderedAccessView* noUavs[MaxBoundUnorderedViews] = {};
-    ID3D11ShaderResourceView* noViews[MaxBoundShaderResources] = {};
     deferred_->CSSetUnorderedAccessViews(0, MaxBoundUnorderedViews, noUavs, nullptr);
-    deferred_->CSSetShaderResources(0, MaxBoundShaderResources, noViews);
+    UnbindShaderResources(ShaderStage::Compute);
 }
 
 ID3D11Buffer* D3D11Device::IndirectArguments(BufferHandle arguments, uint64 offset,

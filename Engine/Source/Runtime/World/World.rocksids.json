@@ -4917,6 +4917,132 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaAmbientOcclusionIntensity",
+      "id": "3325f98309734b9793febe5c6f36747d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaDiffuseColorBoost",
+      "id": "cdc3c93cbd3148219eb362456d0e0fd4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaFinalGatherLightingUpdateSpeed",
+      "id": "73fda66c394548c8946f9e0ceafdec2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaFinalGatherQuality",
+      "id": "886d437f6fd54a47afcd4ea46bb6a1a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaFinalGatherScreenTraces",
+      "id": "1b63fae3017c4ee585b372f33820d114",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaFullSkylightLeakingDistance",
+      "id": "5db299a5085849b5977baf0e68677877",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaMaxTraceDistance",
+      "id": "b957d5e92348411ca30ad2df2ba87b75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaReflectionFrontLayer",
+      "id": "1d368fad0771452e83b90fddcb68dff4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaReflectionMaxRoughness",
+      "id": "d5d7fc35415949f29df3cddda8504429",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaReflectionQuality",
+      "id": "74ef3385203d4cf9a5371d37a36bbc66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaReflectionScreenTraces",
+      "id": "36eaf0c637f64ddfbf422ababd666b7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaSceneDetail",
+      "id": "99dc7b59b6394edc8ba19a3295294363",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaSceneLightingQuality",
+      "id": "44fd013abb514b2e8a3164c9bd698ed4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaSceneLightingUpdateSpeed",
+      "id": "213f844ca289464784f8ecc0fc777b3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaSceneViewDistance",
+      "id": "1bb19cc6829f4acf86b1ec4dbbfc5c33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaSkylightLeaking",
+      "id": "6a73d814aa2e41ee81642b885346c1e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaSkylightLeakingTint",
+      "id": "7d23071b4bfb4fe18f9123f987356c88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaSurfaceCacheResolution",
+      "id": "d137b5214ffa4646a2bdd422b93b0395",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideReflectionMethod",
       "id": "1bf23257a17141f4bcd4206a08fe1b4d",
       "aliases": [],
@@ -5064,6 +5190,132 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaAmbientOcclusionIntensity",
+      "id": "ef9184e9dfd6443393e577d424937d36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaDiffuseColorBoost",
+      "id": "1b28796e4579402695eedab0f04fd1a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaFinalGatherLightingUpdateSpeed",
+      "id": "d1eef2ba753b4b1bb32f4e4df51c21a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaFinalGatherQuality",
+      "id": "19c1a797e78044638aca62c5840786eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaFinalGatherScreenTraces",
+      "id": "a559071b689a44db98b11fd741db5348",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaFullSkylightLeakingDistance",
+      "id": "b0a1e5ab3efd404092d7c044ecfe3385",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaMaxTraceDistance",
+      "id": "b53f378d38114d1eaf88c2db2ad9c5da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaReflectionFrontLayer",
+      "id": "1f902701728a4f7cb4eed2af0e4a4a10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaReflectionMaxRoughness",
+      "id": "6a4b0c6b8712458cb9c0121cd3c2ffce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaReflectionQuality",
+      "id": "cc274630341c4727a79e8adf994d2b95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaReflectionScreenTraces",
+      "id": "6318322b102d47258395be661556e630",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaSceneDetail",
+      "id": "43a442e61bf04ccda940cf0d9defb87a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaSceneLightingQuality",
+      "id": "5af61d1b74574c23a67e959bcfe90077",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaSceneLightingUpdateSpeed",
+      "id": "845c4c7acf4f40b98d5dfa0c46c33af2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaSceneViewDistance",
+      "id": "3767eef5226044f6bc23dd14fd78562b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaSkylightLeaking",
+      "id": "3b03c348c24f4926967f74ff87010c69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaSkylightLeakingTint",
+      "id": "875f834fb03148318f1be301b5dae1d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaSurfaceCacheResolution",
+      "id": "bd7e79606d7f4be6b46773400912fa78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::reflectionMethod",
       "id": "b249ba5cf40e4fcea1dc5757ea1cae5b",
       "aliases": [],
@@ -5206,6 +5458,13 @@
       "kind": "field",
       "name": "rocks::PrimitiveComponent::affectDynamicIndirectLighting_",
       "id": "248e40d119ac45569a63f530a835c5ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::affectIndirectLightingWhileHidden_",
+      "id": "11940857c38d490184ec462e1d0b7359",
       "aliases": [],
       "retired": false
     },
@@ -5402,6 +5661,13 @@
       "kind": "field",
       "name": "rocks::PrimitiveComponent::desiredMaxDrawDistance_",
       "id": "52a18e8a74074c07b169b73c331d93da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::emissiveLightSource_",
+      "id": "c2f9a76e150d4697bf63fb32ba19d40e",
       "aliases": [],
       "retired": false
     },

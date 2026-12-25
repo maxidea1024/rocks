@@ -116,7 +116,7 @@ BulkDataRef RefOf(const MeshSourceData& data, uint32 channels) noexcept {
 
 } // namespace
 
-// 원본 없는 LOD는 쿠킹에서 빠져 뒤 LOD의 번호가 당겨지고, 생성 LOD의 baked는 따로 표시한다.
+// 원본 없는 LOD는 앞 LOD를 줄여 만들므로 기준의 원본을 읽고, 생성 LOD의 baked는 따로 표시한다.
 TEST(MeshUvEditing_CookedLod) {
     LodScene scene;
     REQUIRE(scene.ready);
@@ -128,15 +128,40 @@ TEST(MeshUvEditing_CookedLod) {
         CHECK(!FindStaticMeshCookedLod(mesh, 0).HasValue());
         CHECK(AddLod(mesh, scene, &data) && AddLod(mesh, scene, nullptr) &&
               AddLod(mesh, scene, nullptr, true) && AddLod(mesh, scene, &data));
-        CHECK(StaticMeshCookedLodCount(mesh) == 3u);
-        const uint32 sources[] = {0, 2, 3};
-        for (uint32 cooked = 0; cooked < 3; ++cooked) {
+        CHECK(StaticMeshCookedLodCount(mesh) == 4u);
+        // LOD 1과 4는 앞 LOD를 줄인다. LOD 4의 기준은 baked를 읽는 LOD 2다.
+        CHECK(AddLod(mesh, scene, nullptr));
+        mesh.sourceLods[4].reduction.baseLod = 2;
+        const StaticMeshCookedLod expected[] = {
+            {0, 0, false}, {1, 0, false}, {2, 2, true}, {3, 3, false}, {4, 2, true}};
+        for (uint32 cooked = 0; cooked < 5; ++cooked) {
             const auto lod = FindStaticMeshCookedLod(mesh, cooked);
             REQUIRE(lod.HasValue());
-            CHECK(lod.Value().sourceLod == sources[cooked] && lod.Value().baked == (cooked == 1));
+            CHECK(lod.Value().sourceLod == expected[cooked].sourceLod &&
+                  lod.Value().dataLod == expected[cooked].dataLod &&
+                  lod.Value().baked == expected[cooked].baked);
+            CHECK(lod.Value().ReadsOwnSource() == (cooked == 0 || cooked == 3));
         }
 
-        CHECK(!FindStaticMeshCookedLod(mesh, 3).HasValue());
+        CHECK(!FindStaticMeshCookedLod(mesh, 5).HasValue());
+    }));
+}
+
+// 줄일 기준이 없는 LOD는 쿠킹에서 빠져 뒤 LOD의 번호가 당겨진다.
+TEST(MeshUvEditing_CookedLodWithoutReductionBase) {
+    LodScene scene;
+    REQUIRE(scene.ready);
+    MeshSource cube(scene.allocator);
+    MeshSourceData data(scene.allocator);
+    REQUIRE(MakeCube(cube, 1) && cube.Store(scene.bulk, scene.names, data));
+    CHECK(scene.Edit([&](StaticMesh& mesh, const MeshLodImportContext&) noexcept {
+        CHECK(AddLod(mesh, scene, nullptr) && AddLod(mesh, scene, nullptr) &&
+              AddLod(mesh, scene, &data));
+        CHECK(StaticMeshCookedLodCount(mesh) == 1u);
+        const auto lod = FindStaticMeshCookedLod(mesh, 0);
+        REQUIRE(lod.HasValue());
+        CHECK(lod.Value().sourceLod == 2u && lod.Value().ReadsOwnSource());
+        CHECK(!FindStaticMeshCookedLod(mesh, 1).HasValue());
     }));
 }
 

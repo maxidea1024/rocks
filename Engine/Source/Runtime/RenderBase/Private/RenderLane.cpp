@@ -1,5 +1,6 @@
 #include <RenderBase/RenderLane.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
@@ -7,6 +8,8 @@
 namespace rocks::render {
 
 namespace {
+
+constexpr LogCategory LogRenderLane{"RenderLane"};
 
 // lane 스레드 이름이 비어 있을 때 쓰는 이름이다.
 constexpr char DefaultThreadName[] = "RenderLane";
@@ -323,8 +326,15 @@ Result<void> RenderLane::WaitUntil(Ready&& ready) noexcept {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
 
-    const uint64 start = platform::MonotonicNanoseconds();
+    uint64 start = platform::MonotonicNanoseconds();
+    bool startupReported = false;
     for (;;) {
+        if (startupReported) {
+            startupReported = false;
+            Log::Warning(LogRenderLane, "The render lane is still starting (engine shaders may be "
+                                        "compiling for the first time); waiting for it to finish");
+        }
+
         // 이미 만족했으면 펌프하지 않고 돌아온다(대기한 경우에만 펌프한다).
         {
             platform::LockGuard lock(gate_);
@@ -355,8 +365,17 @@ Result<void> RenderLane::WaitUntil(Ready&& ready) noexcept {
         if (config_.hangTimeoutMs != 0) {
             const uint64 elapsedMs = (platform::MonotonicNanoseconds() - start) / 1000000u;
             if (elapsedMs >= config_.hangTimeoutMs) {
-                ++stats_.hangReports;
-                return Result<void>::Failure(ErrorCode::DependencyFailed);
+                if (startupDone_) {
+                    ++stats_.hangReports;
+                    return Result<void>::Failure(ErrorCode::DependencyFailed);
+                }
+
+                // 시작 작업은 셰이더 캐시가 비었으면 엔진 셰이더를 모두 컴파일한다. 상한을 넘겨도
+                // 멈춘 것이 아니므로 알리고 처음부터 다시 잰다.
+                ++stats_.startupWaitReports;
+                startupReported = true;
+                start = platform::MonotonicNanoseconds();
+                continue;
             }
 
             const uint64 remaining = config_.hangTimeoutMs - elapsedMs;
