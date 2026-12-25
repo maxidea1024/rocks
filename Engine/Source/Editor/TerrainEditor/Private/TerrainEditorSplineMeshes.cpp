@@ -4,8 +4,10 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainEditorAssetOpen.h"
+#include "TerrainEditorLog.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Mesh/Common/MeshSocket.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
@@ -19,6 +21,35 @@ namespace rocks {
 Result<const TerrainSplineMeshInfo*>
 TerrainEditorSplineMeshes::Find(const SoftObjectRef<StaticMesh>& mesh) noexcept {
     using Found = Result<const TerrainSplineMeshInfo*>;
+    if (auto read = Read(mesh); !read) {
+        ReportFailure(mesh.asset, read.Error());
+        return Found::Failure(read.Error());
+    }
+
+    for (usize index = failed_.Size(); index > 0; --index) {
+        if (failed_[index - 1] == mesh.asset) {
+            (void)failed_.TryRemoveAt(index - 1, 1);
+        }
+    }
+
+    return Found::Success(&info_);
+}
+
+void TerrainEditorSplineMeshes::ReportFailure(const AssetId& mesh, ErrorCode error) noexcept {
+    if (failed_.Contains(mesh)) {
+        return;
+    }
+
+    // 적지 못하면 다음에 한 번 더 남길 뿐이다.
+    (void)failed_.TryPushBack(mesh);
+    Log::Warning(LogTerrainEditor,
+                 "The sockets of mesh {Mesh} could not be read; the terrain splines at the points "
+                 "that use it keep their connections: {Error}",
+                 mesh, ErrorCodeName(error));
+}
+
+Result<void> TerrainEditorSplineMeshes::Read(const SoftObjectRef<StaticMesh>& mesh) noexcept {
+    using Found = Result<void>;
     if (mesh.objectPath.ByteCount() != 0) {
         return Found::Failure(ErrorCode::Unsupported);
     }
@@ -45,6 +76,10 @@ TerrainEditorSplineMeshes::Find(const SoftObjectRef<StaticMesh>& mesh) noexcept 
                                        socket.relativeRotation};
         // 유한하지 않은 socket에 붙이면 segment 전체가 쓸 수 없게 된다.
         if (!read.IsFinite()) {
+            Log::Warning(LogTerrainEditor,
+                         "Skipped a socket of mesh {Mesh} with a location or rotation that is not "
+                         "finite",
+                         mesh.asset);
             continue;
         }
 
@@ -53,7 +88,7 @@ TerrainEditorSplineMeshes::Find(const SoftObjectRef<StaticMesh>& mesh) noexcept 
         }
     }
 
-    return Found::Success(&info_);
+    return Found::Success();
 }
 
 } // namespace rocks

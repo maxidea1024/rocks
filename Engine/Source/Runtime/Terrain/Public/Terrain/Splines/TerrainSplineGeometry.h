@@ -43,8 +43,15 @@ ROCKS_TERRAIN_API Result<void> BuildTerrainSplineCurve(const TerrainSplinePlace&
                                                        float endTangentLength,
                                                        InterpCurve<Vec3d>& curve) noexcept;
 
-// key 0–1 사이 곡선의 길이다. 네 토막의 곧은 거리를 더한 어림값이다(UE ApproxLength).
-ROCKS_TERRAIN_API float ApproximateTerrainSplineLength(const InterpCurve<Vec3d>& curve) noexcept;
+// key start–end 사이 곡선의 길이다. 네 토막의 곧은 거리를 더한 어림값이다(UE ApproxLength).
+ROCKS_TERRAIN_API float ApproximateTerrainSplineLength(const InterpCurve<Vec3d>& curve,
+                                                       float start = 0.0f,
+                                                       float end = 1.0f) noexcept;
+
+// segment의 한쪽 끝에서 곡선의 진행 방향으로 본 roll(도)이다. 곡선이 자리의 뒤쪽으로 나가면 부호가
+// 반대고, 끝 점(isEnd)에서는 들어오는 방향이라 거꾸로다. 접선 길이 0은 음수와 같다(UE).
+ROCKS_TERRAIN_API float TerrainSplineCurveRollDegrees(const TerrainSplinePlace& place,
+                                                      float tangentLength, bool isEnd) noexcept;
 
 // curve를 key 1마다 subdivisions개로 나눠 점과 좌우 자리를 points에 채운다(UE Pointify, 겹침 고치기
 // 포함). 폭의 보간은 key 값의 코사인이라 key가 0–1일 때 두 끝 값이 맞는다. 오류: InvalidArgument

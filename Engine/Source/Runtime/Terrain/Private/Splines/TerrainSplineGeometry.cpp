@@ -143,17 +143,25 @@ Result<void> BuildTerrainSplineCurve(const TerrainSplinePlace& start, const Terr
     return Result<void>::Success();
 }
 
-float ApproximateTerrainSplineLength(const InterpCurve<Vec3d>& curve) noexcept {
+float ApproximateTerrainSplineLength(const InterpCurve<Vec3d>& curve, float start,
+                                     float end) noexcept {
     double length = 0.0;
-    Vec3d previous = curve.Eval(0.0f);
+    Vec3d previous = curve.Eval(start);
     for (int32 section = 1; section <= SplineLengthSections; ++section) {
-        const Vec3d next =
-            curve.Eval(static_cast<float>(section) / static_cast<float>(SplineLengthSections));
+        const float fraction =
+            static_cast<float>(section) / static_cast<float>(SplineLengthSections);
+        const Vec3d next = curve.Eval(start + (end - start) * fraction);
         length += (next - previous).Length();
         previous = next;
     }
 
     return static_cast<float>(length);
+}
+
+float TerrainSplineCurveRollDegrees(const TerrainSplinePlace& place, float tangentLength,
+                                    bool isEnd) noexcept {
+    const bool isForward = (tangentLength > 0.0f) != isEnd;
+    return static_cast<float>(isForward ? place.rotation.roll : -place.rotation.roll);
 }
 
 bool FixTerrainSplineSelfIntersection(Span<TerrainSplineCurvePoint> points,
@@ -353,11 +361,9 @@ Result<void> BuildTerrainSplineSegmentPoints(const TerrainSplineNetwork& network
     profile.endLeftLayerFalloff = end.leftSideLayerFalloffFactor * end.sideFalloff;
     profile.startRightLayerFalloff = start.rightSideLayerFalloffFactor * start.sideFalloff;
     profile.endRightLayerFalloff = end.rightSideLayerFalloffFactor * end.sideFalloff;
-    // 곡선이 점의 뒤쪽으로 나가면 roll의 부호가 반대다. 끝 점에서는 들어오는 방향이라 거꾸로다.
-    profile.startRollDegrees = static_cast<float>(startPlace.rotation.roll *
-                                                  (values.startTangentLength > 0.0f ? 1.0 : -1.0));
-    profile.endRollDegrees =
-        static_cast<float>(endPlace.rotation.roll * (values.endTangentLength > 0.0f ? -1.0 : 1.0));
+    profile.startRollDegrees =
+        TerrainSplineCurveRollDegrees(startPlace, values.startTangentLength, false);
+    profile.endRollDegrees = TerrainSplineCurveRollDegrees(endPlace, values.endTangentLength, true);
     profile.startFalloffFraction = endFraction(values.startPoint, start.endFalloff);
     profile.endFalloffFraction = endFraction(values.endPoint, end.endFalloff);
 

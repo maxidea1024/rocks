@@ -285,6 +285,36 @@ TEST(Terrain_SplineSetConnections) {
     CHECK(segments[0].startTangentLength < 0.0f);
 }
 
+// 더한 network의 socket은 적힌 자리가 아니라 메시의 지금 자리다. 읽지 못하면 적힌 대로다.
+TEST(Terrain_SplineAddNetworkFollowsMeshes) {
+    SocketScene scene;
+    REQUIRE(scene.ready);
+    auto opened = scene.Open();
+    REQUIRE(opened);
+    TerrainSplineEdit& edit = opened.Value();
+    const TerrainSplinePointValues points[] = {SocketPoint(0.0, 0.0, SplineCrossing),
+                                               SocketPoint(100.0, 0.0)};
+    REQUIRE(SocketAddChain(edit, points));
+    TerrainSplineNetwork copied;
+    REQUIRE(copied.TryCopyFrom(edit.Network()));
+    REQUIRE(copied.segments[0].startSocket.name == scene.east);
+    REQUIRE(scene.SetCrossing(20.0));
+    REQUIRE(edit.AddNetwork(copied));
+    const TerrainSplineSegmentValues& added = edit.Network().segments[1];
+    CHECK(added.startSocket == SplineTestSocket(scene.east, Vec3d(20.0, 0.0, 0.0), 0.0));
+    CHECK(added.startPoint == 2 && added.endPoint == 3);
+    CHECK(added.startTangentLength == copied.segments[0].startTangentLength);
+
+    // socket에서는 뒤로 나갈 수 없다.
+    copied.segments[0].startTangentLength = -copied.segments[0].startTangentLength;
+    REQUIRE(edit.AddNetwork(copied));
+    CHECK(edit.Network().segments[2].startTangentLength == -copied.segments[0].startTangentLength);
+
+    scene.meshes.Remove(SplineCrossing);
+    REQUIRE(edit.AddNetwork(copied));
+    CHECK(edit.Network().segments[3].startSocket == copied.segments[0].startSocket);
+}
+
 // 자동 회전은 socket의 앞쪽이 이웃을 보게 점을 돌리고, socket이 있는 접선은 뒤집지 않는다.
 TEST(Terrain_SplineAutoRotateUsesSockets) {
     SocketScene scene;

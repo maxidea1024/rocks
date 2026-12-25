@@ -52,6 +52,8 @@ void ReconnectSplineEnd(const TerrainSplineNetwork& network, const TerrainSpline
     if (!isAll && isValid) {
         if (kept != nullptr) {
             end.socket = *kept;
+            // socket에서는 뒤로 나갈 수 없다(UE ULandscapeSplineSegment::PostEditChangeProperty).
+            end.tangentLength = math::Abs(end.tangentLength);
         }
 
         return;

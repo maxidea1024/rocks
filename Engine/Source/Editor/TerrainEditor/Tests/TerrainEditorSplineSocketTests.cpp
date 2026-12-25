@@ -260,6 +260,37 @@ TEST(TerrainEditor_SplineMeshChangeCancels) {
     CHECK(scene.IsQuiet());
 }
 
+// 메시 에셋의 socket이 옮겨진 뒤에 옛 편집을 undo하거나 redo해도 연결은 메시의 지금 자리다.
+TEST(TerrainEditor_SplineUndoFollowsMeshAsset) {
+    SocketEditScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.SetMesh(SplineCrossing));
+    scene.value.socket = scene.north;
+    {
+        TransactionScope scope(scene.editor.History(), "Set Socket");
+        REQUIRE(scene.Write<TerrainSplineSegment>(scene.segment, "start.socketName",
+                                                  &SocketEditWriteName));
+    }
+
+    REQUIRE(scene.SetCrossing(SocketEditMoved));
+    const AssetId changed[] = {SplineCrossing};
+    scene.merge.ReserveSplineMeshesChanged(changed);
+    scene.merge.Tick();
+    const TerrainSplineSocket north =
+        SplineTestSocket(scene.north, Vec3d(0.0, SocketEditMoved, 0.0), 90.0);
+    CHECK(scene.Socket() == north);
+    editor::TransactionHistory& history = scene.editor.History();
+    const usize undoCount = history.UndoCount();
+    REQUIRE(history.Undo());
+    scene.merge.Tick();
+    CHECK(scene.Socket() == SplineTestSocket(scene.east, Vec3d(SocketEditMoved, 0.0, 0.0)));
+    REQUIRE(history.Redo());
+    scene.merge.Tick();
+    CHECK(scene.Socket() == north);
+    CHECK(history.UndoCount() == undoCount);
+    CHECK(scene.IsQuiet());
+}
+
 // 메시 에셋의 socket이 옮겨지면 undo 기록 없이 숨은 자리만 새로 적는다. 다른 에셋의 변경은 보지
 // 않는다.
 TEST(TerrainEditor_SplineMeshAssetChange) {

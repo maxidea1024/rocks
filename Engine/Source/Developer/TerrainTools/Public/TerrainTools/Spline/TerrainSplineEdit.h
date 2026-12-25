@@ -145,8 +145,9 @@ public:
                            TerrainSplineNetwork& out) const noexcept;
 
     // network의 점과 segment를 목록 뒤에 더한다. 새 번호는 부르기 전 Network()의 점 수와 segment
-    // 수부터다. 오류(아무것도 더하지 않는다): InvalidArgument(없는 점, 범위 밖이거나 유한하지 않은
-    // 값, 두 끝이 network의 서로 다른 점이 아닌 segment), 할당 실패.
+    // 수부터다. 메시에 붙은 끝은 SetConnections(point, false)처럼 메시의 지금 socket에 맞춘다(적힌
+    // 자리는 복사했을 때의 것이다). 오류(아무것도 더하지 않는다): InvalidArgument(없는 점, 범위
+    // 밖이거나 유한하지 않은 값, 두 끝이 network의 서로 다른 점이 아닌 segment), 할당 실패.
     Result<void> AddNetwork(const TerrainSplineNetwork& network) noexcept;
 
     // 이 지형에 spline component가 아직 없으면 만들 자리를 from의 component와 World에서 같게

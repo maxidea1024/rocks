@@ -691,6 +691,18 @@ Result<void> TerrainSplineEdit::AddNetwork(const TerrainSplineNetwork& network) 
         }
     }
 
+    // 적힌 socket의 자리는 복사했을 때의 것이라 메시의 지금 것으로 맞춘다.
+    TerrainSplineNetwork connected;
+    if (auto copied = connected.TryCopyFrom(network); !copied) {
+        return copied;
+    }
+
+    for (uint32 point = 0; meshes_ != nullptr && point < connected.points.Size(); ++point) {
+        if (auto made = ReconnectTerrainSplinePoint(connected, point, false, *meshes_); !made) {
+            return made;
+        }
+    }
+
     // 자리를 먼저 모두 잡아 일부만 더한 채 끝나지 않는다.
     const usize pointCount = network_.points.Size() + network.points.Size();
     const usize segmentCount = network_.segments.Size() + network.segments.Size();
@@ -721,7 +733,7 @@ Result<void> TerrainSplineEdit::AddNetwork(const TerrainSplineNetwork& network) 
         (void)points_.TryPushBack(ObjectHandle{});
     }
 
-    for (const TerrainSplineSegmentValues& segment : network.segments) {
+    for (const TerrainSplineSegmentValues& segment : connected.segments) {
         TerrainSplineSegmentValues values = segment;
         values.startPoint += firstPoint;
         values.endPoint += firstPoint;

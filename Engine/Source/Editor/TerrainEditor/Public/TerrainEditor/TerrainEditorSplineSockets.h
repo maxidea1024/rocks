@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Base/Guid.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -48,12 +49,17 @@ public:
     // 있는 점 모두다.
     void MarkMeshesChanged(Span<const AssetId> packages) noexcept;
 
-    // 표시가 남았는지, 그중 transaction의 것이 있는지다.
+    // component(TerrainSplinesComponent)에서 메시가 있는 점을 모두 Transaction 밖의 것으로
+    // 표시한다(undo로 되살아남). null이면 아무것도 하지 않는다.
+    void MarkComponent(ObjectHandle component) noexcept;
+
+    // 표시가 남았는지, 그중 transaction의 것이나 terrainGuid 지형의 것이 있는지다.
     bool Any() const noexcept {
         return !pending_.IsEmpty();
     }
 
     bool AnyOf(uint64 transaction) const noexcept;
+    bool AnyIn(const Guid& terrainGuid) const noexcept;
 
     void Clear() noexcept {
         pending_.Clear();
@@ -73,6 +79,10 @@ private:
         ObjectHandle point;
         uint64 transaction = 0;
     };
+
+    // component의 점 가운데 packages의 메시를 쓰는 것을 표시한다. packages가 비면 메시가 있는 점
+    // 모두다.
+    void MarkMeshes(ObjectHandle component, Span<const AssetId> packages) noexcept;
 
     // points를 지형마다 한 번에 맞춘다.
     void Flush(Array<ObjectHandle>& points) noexcept;

@@ -746,13 +746,19 @@ void TerrainEditorMerge::NoteSplineSockets(ObjectHandle part, const EditBatch& b
         return batch.items.IsEmpty() ||
                EditorMergeTouches(batch, &field) == EditorMergeTouch::Committed;
     };
-    const uint64 transaction = history_.OpenId();
     const bool isStart = touches(splineStartField_);
     const bool isEnd = touches(splineEndField_);
-    if (!isStart && !isEnd && !touches(splineMeshField_)) {
-        return;
+    if (isStart || isEnd || touches(splineMeshField_)) {
+        MarkSplineSockets(part, isStart, isEnd, history_.OpenId());
     }
+}
 
+void TerrainEditorMerge::NoteRestoredSplinePart(ObjectHandle part) noexcept {
+    MarkSplineSockets(part, true, true, 0);
+}
+
+void TerrainEditorMerge::MarkSplineSockets(ObjectHandle part, bool isStart, bool isEnd,
+                                           uint64 transaction) noexcept {
     ObjectHandle start;
     ObjectHandle end;
     const auto read =
@@ -934,10 +940,12 @@ void TerrainEditorMerge::ReserveUndone(const UndoEvent& undo) noexcept {
         ReserveSplines(object, false, 0);
         return;
     case EditorMergeObject::Splines:
+        sockets_.MarkComponent(object);
+        ReserveSplines(EditorMergeSplineTerrain(world_, object, false), false, 0);
+        return;
     case EditorMergeObject::SplinePart:
-        ReserveSplines(
-            EditorMergeSplineTerrain(world_, object, kind.Value() == EditorMergeObject::SplinePart),
-            false, 0);
+        NoteRestoredSplinePart(object);
+        ReserveSplines(EditorMergeSplineTerrain(world_, object, true), false, 0);
         return;
     case EditorMergeObject::Proxy:
         // region undo는 병합하지 않는다. 충돌 값을 되쓰면 AfterUndo가 이미 예약했다(TN3c2).
@@ -980,6 +988,7 @@ void TerrainEditorMerge::ReserveRevived(Span<const ObjectHandle> revived) noexce
         case EditorMergeObject::Proxy:
             ReserveTerrain(object, EditorMergeAllKinds);
             ReserveSplines(object, false, 0);
+            sockets_.MarkComponent(TerrainSplinesComponent::Find(world_, object));
             proxiesListed = proxiesListed && proxies.TryPushBack(object).IsOk();
             break;
         case EditorMergeObject::Component:
@@ -989,10 +998,12 @@ void TerrainEditorMerge::ReserveRevived(Span<const ObjectHandle> revived) noexce
 
             break;
         case EditorMergeObject::Splines:
+            sockets_.MarkComponent(object);
+            ReserveSplines(EditorMergeSplineTerrain(world_, object, false), false, 0);
+            break;
         case EditorMergeObject::SplinePart:
-            ReserveSplines(EditorMergeSplineTerrain(world_, object,
-                                                    kind.Value() == EditorMergeObject::SplinePart),
-                           false, 0);
+            NoteRestoredSplinePart(object);
+            ReserveSplines(EditorMergeSplineTerrain(world_, object, true), false, 0);
             break;
         case EditorMergeObject::EditLayer:
         case EditorMergeObject::Scene:
@@ -1428,7 +1439,8 @@ void TerrainEditorMerge::ProcessBeforeSave() noexcept {
 
 Result<void> TerrainEditorMerge::FinishSplineUpdate(const Guid& terrainGuid) noexcept {
     const auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
-    if (subsystem == nullptr || (subsystem->SplineRequest(terrainGuid) == 0 && !sockets_.Any())) {
+    if (subsystem == nullptr ||
+        (subsystem->SplineRequest(terrainGuid) == 0 && !sockets_.AnyIn(terrainGuid))) {
         return Result<void>::Success();
     }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Collision/BodyCollisionDefaults.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/Allocator.h>
 #include <Meta/Annotations.h>
 #include <World/Primitives/PrimitiveTypes.h>
@@ -21,6 +22,13 @@ struct TerrainSplineMeshSettings {
     ROCKS_GENERATED_BODY()
 
     explicit TerrainSplineMeshSettings(Allocator& allocator) noexcept : collision(allocator) {
+    }
+
+    // 값이 유한하고 아래 필드의 범위 안인지다. 글에서 읽은 값을 검사할 때 쓴다.
+    bool IsValid() const noexcept {
+        constexpr int32 MaxStencil = 255;
+        return math::IsFinite(maxDrawDistance) && maxDrawDistance >= 0.0f &&
+               customDepthStencilValue >= 0 && customDepthStencilValue <= MaxStencil;
     }
 
     ROCKS_PROPERTY(Edit, Category = "Terrain Spline Meshes",

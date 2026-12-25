@@ -333,7 +333,10 @@ TEST(TerrainTools_SplineTextRefusesOthers) {
           StringView("{\"width\":\"10\"}"), StringView("{\"width\":0}"),
           StringView("{\"width\":1e60}"), StringView("{\"mesh\":\"A\"}"),
           StringView("{\"mesh\":3}"), StringView("{\"meshScale\":[1,2]}"),
-          StringView("{\"materialOverrides\":{}}"), StringView("{\"rendering\":[]}")}) {
+          StringView("{\"materialOverrides\":{}}"), StringView("{\"rendering\":[]}"),
+          StringView("{\"rendering\":{\"maxDrawDistance\":\"nan\"}}"),
+          StringView("{\"rendering\":{\"maxDrawDistance\":-1}}"),
+          StringView("{\"rendering\":{\"customDepthStencilValue\":256}}")}) {
         StringBuilder<> text(TerrainAllocator());
         REQUIRE(text.TryAppendFormat("{{\"terrainSplines\":1,\"points\":[{}]}}", point));
         CHECK(TextReadError(text.View(), world) == ErrorCode::CorruptData);
@@ -344,7 +347,10 @@ TEST(TerrainTools_SplineTextRefusesOthers) {
           StringView("{\"layerName\":3}"), StringView("{\"raisesTerrain\":1}"),
           StringView("{\"startTangentLength\":true}"), StringView("{\"mesh\":\"A\"}"),
           StringView("{\"meshes\":{}}"), StringView("{\"meshes\":[1]}"),
-          StringView("{\"startSocket\":\"East\"}")}) {
+          StringView("{\"startSocket\":\"East\"}"),
+          StringView("{\"meshes\":[{\"scale\":{\"x\":\"inf\"}}]}"),
+          StringView("{\"meshes\":[{\"centerAdjust\":{\"y\":\"nan\"}}]}"),
+          StringView("{\"rendering\":{\"maxDrawDistance\":\"inf\"}}")}) {
         StringBuilder<> text(TerrainAllocator());
         REQUIRE(text.TryAppendFormat("{{\"terrainSplines\":2,\"segments\":[{}]}}", segment));
         CHECK(TextReadError(text.View(), world) == ErrorCode::CorruptData);

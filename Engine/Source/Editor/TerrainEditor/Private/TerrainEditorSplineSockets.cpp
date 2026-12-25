@@ -10,6 +10,8 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/ObjectRegistry.h>
+#include <Terrain/Actors/TerrainProxy.generated.h>
+#include <Terrain/Actors/TerrainProxy.h>
 #include <Terrain/Splines/TerrainSplinePoint.generated.h>
 #include <Terrain/Splines/TerrainSplinePoint.h>
 #include <Terrain/Splines/TerrainSplinesComponent.generated.h>
@@ -77,28 +79,54 @@ void TerrainEditorSplineSockets::MarkMeshesChanged(Span<const AssetId> packages)
 
     for (usize index = 0; index < subsystem->InfoCount(); ++index) {
         const ObjectHandle owner = subsystem->InfoAt(index).Owner();
-        const ObjectHandle component =
-            owner.IsNull() ? ObjectHandle{} : TerrainSplinesComponent::Find(world_, owner);
-        if (component.IsNull()) {
-            continue;
+        if (!owner.IsNull()) {
+            MarkMeshes(TerrainSplinesComponent::Find(world_, owner), packages);
         }
-
-        (void)world_.With<TerrainSplinesComponent>(
-            component, [&](TerrainSplinesComponent& splines) noexcept {
-                for (const ObjectHandle point : splines.points.View()) {
-                    const auto mesh = world_.With<TerrainSplinePoint>(
-                        point, [](TerrainSplinePoint& value) noexcept { return value.mesh.asset; });
-                    if (mesh && IsSplineMeshChanged(mesh.Value(), packages)) {
-                        Mark(point, 0);
-                    }
-                }
-            });
     }
+}
+
+void TerrainEditorSplineSockets::MarkComponent(ObjectHandle component) noexcept {
+    MarkMeshes(component, {});
+}
+
+void TerrainEditorSplineSockets::MarkMeshes(ObjectHandle component,
+                                            Span<const AssetId> packages) noexcept {
+    if (component.IsNull()) {
+        return;
+    }
+
+    (void)world_.With<TerrainSplinesComponent>(
+        component, [&](TerrainSplinesComponent& splines) noexcept {
+            for (const ObjectHandle point : splines.points.View()) {
+                const auto mesh = world_.With<TerrainSplinePoint>(
+                    point, [](TerrainSplinePoint& value) noexcept { return value.mesh.asset; });
+                if (mesh && IsSplineMeshChanged(mesh.Value(), packages)) {
+                    Mark(point, 0);
+                }
+            }
+        });
 }
 
 bool TerrainEditorSplineSockets::AnyOf(uint64 transaction) const noexcept {
     for (const PendingPoint& pending : pending_) {
         if (pending.transaction == transaction) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool TerrainEditorSplineSockets::AnyIn(const Guid& terrainGuid) const noexcept {
+    for (const PendingPoint& pending : pending_) {
+        const ObjectHandle terrain = SplineSocketsTerrain(world_, pending.point);
+        if (terrain.IsNull()) {
+            continue;
+        }
+
+        const auto guid = world_.With<TerrainProxy>(
+            terrain, [](TerrainProxy& proxy) noexcept { return proxy.terrainGuid; });
+        if (guid && guid.Value() == terrainGuid) {
             return true;
         }
     }

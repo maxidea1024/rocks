@@ -48,6 +48,7 @@
 
 - **가장 좋은 socket**(SP:2010). 먼 끝을 향한 점수 = (|먼 끝 − 점| − |먼 끝 − socket|) · |dot(먼 끝 − socket 자리, socket의 앞쪽)|. 가장 큰 것이고, socket이 없으면 없음이다. 두 점이 모두 메시를 가지면 먼 끝의 자리는 그쪽의 지금 연결 자리다.
 - **다시 고르기**(`AutoSetConnections` — SP:2190). 이름이 지금 메시에 없는 연결만, 또는 모두를 다시 고른다. 바뀐 연결은 접선 길이를 양수로 하고, socket이 없어졌으면 먼 끝을 향하게 부호를 고른다. `AutoFlipTangents`는 socket이 없는 끝만 뒤집는다.
+- **적어 둔 자리는 늘 지금 메시의 것이다.** 이름이 있는 연결은 다시 고르지 않아도 자리와 회전을 새로 적고 접선 길이를 양수로 한다(UE는 segment를 고칠 때 양수로 한다). 고친 Transaction 안, 메시 에셋이 바뀐 뒤, 레벨을 연 뒤, undo와 redo가 연결을 되돌린 뒤, 붙여 넣은 network가 그때다. 메시를 읽지 못하면 적힌 값을 두고 메시마다 한 번 Warning을 남긴다.
 - socket의 목록은 메시 에셋에 있으므로 묻는 곳을 인터페이스 `TerrainSplineMeshSource`로 둔다. 에디터가 에셋을 열어 답한다(8.12.3절의 변조와 같다). 답은 socket들이다. 에디터의 정적 메시 패키지에는 LOD가 없으므로 원본 상자와 머티리얼 칸 수는 여기서 답하지 않고, 메시를 놓을 때(8.13.4절) World의 AssetManager가 연 메시에서 읽는다.
 
 `TerrainSplineEdit`에서 바뀌는 것:
@@ -68,20 +69,23 @@
 
 #### 8.13.4 메시 놓기의 계산(TN10b2)
 
-`PlanTerrainSplineMeshes(network, meshes, out)`이 놓을 메시의 목록을 낸다. World를 모르는 순수 함수다. 식은 UE 그대로다(SP:3096–3500).
+`PlanTerrainSplineMeshes(network, boxes, out)`이 놓을 메시의 목록을 낸다. World를 모르는 순수 함수다. 식은 UE 그대로다(SP:3096–3500). 메시의 상자는 `TerrainSplineMeshBoxes`가 답한다.
+
+쓸 메시는 `mesh`가 있고, 앞 축과 위 축이 다르고, `scale`의 세 값이 모두 0.0001보다 큰(절댓값) 항목이다(UE `FLandscapeSplineMeshEntry::IsValid`).
 
 **segment 하나.** 길이가 0보다 크고, 두 폭 가운데 하나가 0보다 크고, 쓸 메시가 있을 때다.
 
 1. 길이를 채운다. t = 0에서 시작해 메시를 하나씩 고른다. 번호 = 버림(난수 · 쓸 메시 수)이고 난수는 UE `FRandomStream`과 같은 순서다(`LcgFractionStream`).
    - 폭 W = 두 끝 폭의 코사인 보간(t). 옆 축 = 앞 축 × 위 축.
-   - 배율 = `scale`. `scalesToWidth`면 W / (상자의 옆 축 반 길이)를 모든 축에 곱한다. `keepsHeight`면 위 축에는 곱하지 않는다.
+   - 배율 = `scale`. `scalesToWidth`면 W / (상자의 옆 축 반 길이)를 모든 축에 곱한다. `keepsHeight`면 메시의 X와 Y에만 곱한다. 위 축이 Z가 아니어도 그대로 두는 것은 Z다(UE `bNoZScaling`).
    - 메시의 길이 = |상자의 앞 축 길이 · 배율|, t의 폭 = 길이 / 전체 길이. 끝을 넘지 않으면 실제 곡선 길이로 두 번 고친다.
    - 처음이 아니고 (1 − t) < (t + 폭 − 1)이면 더 넣지 않는다. 남은 틈보다 넘치는 쪽이 크다는 뜻이다.
    - 한 segment에 20개까지다.
 2. 넣은 폭의 합으로 나눠 t를 0–1에 맞춘다. 이웃한 메시는 틈 없이 이어진다.
 3. 메시마다 곡선의 두 자리와 접선(도함수 × t의 폭), roll, 단면의 배율과 자리를 정한다.
    - roll은 두 끝의 코사인 보간이다. 앞 축과 위 축이 (X, Y), (Y, Z), (Z, X)면 −90도를 더한다.
-   - 단면의 자리 = `centerAdjust`에서, `centersHorizontally`면 상자 가운데의 옆 축 값을 뺀다. 여기에 배율을 곱하고 메시와 함께 돌린다. `meshOffset`의 코사인 보간은 길의 위쪽(roll만큼 기운 위)에 더한다.
+   - 단면의 자리는 메시의 단면 두 축(첫째 a, 둘째 b)으로 구한다. 보통은 a가 옆이고 b가 위다: a = `centerAdjust.x` − c, b = `centerAdjust.y`. −90도를 더하는 축에서는 a가 위고 b가 왼쪽이다: a = `centerAdjust.y`, b = −`centerAdjust.x` − c. c는 `centersHorizontally`일 때 상자 가운데의 옆 축 값이고 아니면 0이다.
+   - (a, b)에 단면의 배율을 곱하고, 메시를 돌린 roll만큼 돌려 곡선의 단면으로 옮긴다. `meshOffset`의 코사인 보간은 길의 위쪽에 더한다. 길의 위쪽은 −90도를 더하지 않은 roll만큼 기운 위다.
    - 단면의 위쪽은 (0, 0, 1)이다. 앞 축의 배율이 음수면 시작과 끝을 바꾼다.
 4. 컴포넌트의 자리는 두 끝의 가운데다. 곡선 값은 그 자리에서 잰다.
 
@@ -89,7 +93,16 @@
 
 단면의 자리를 돌리는 식은 UE와 다르다(11.2절). UE는 도를 받는 `GetRotated`에 radian을 넘겨 거의 돌지 않는다(SP:3447). 그래서 기운 길에서 가운데가 어긋나고, −90도를 더하는 축에서는 옆 대신 위로 옮긴다. Rocks는 바르게 돌린다.
 
-상자는 확장하지 않은 원본 상자다(46.3절). 메시의 길이나 옆 폭이 0이거나 결과가 유한하지 않은 메시는 쓸 수 없는 메시로 보고 문제 목록에 넣는다.
+상자는 확장하지 않은 원본 상자다(46.3절). 쿠킹한 메시에만 있으므로 World의 `AssetManager`로 읽는다. 편집한 메시를 저장하기 전의 상자는 쓰지 않는다: 놓인 컴포넌트도 저장된 메시를 그린다.
+
+| 답 | 하는 일 |
+| --- | --- |
+| 상자 | 놓는다 |
+| `NotReady` | 읽는 중이다. 그 segment는 이미 만든 것을 그대로 두고, 다 읽은 뒤 다시 계산한다 |
+| 그 밖의 오류 | 그 segment는 이미 만든 것을 그대로 두고 문제 목록에 넣는다 |
+| 앞 축이나 옆 축의 길이가 0인 상자 | 그 항목을 빼고 고른다. 문제 목록에 넣는다 |
+
+결과가 유한하지 않은 segment도 이미 만든 것을 그대로 두고 문제 목록에 넣는다. 점의 메시는 상자가 필요 없다.
 
 #### 8.13.5 만든 메시를 담는 Actor(TN10b2, TND35)
 
@@ -102,26 +115,27 @@ UE는 만든 컴포넌트를 지형 Actor의 spline component에 붙이고, Worl
 
 - **지형 Actor에 두지 않는 까닭.** 만든 것은 spline에서 구하는 값이라 undo에 기록하지 않는다. 지형이나 region의 삭제와 되살리기는 그 Actor의 컴포넌트를 통째로 기록하므로, 거기 섞으면 되살아난 것과 다시 만든 것이 겹친다. Inspector의 컴포넌트 목록에도 수백 개가 섞이지 않는다.
 - **저장한다.** 쿠킹, 충돌 행(46.6절), 라이트맵, 내비게이션이 저장된 컴포넌트를 읽는다.
-- **정체성이 바뀌지 않는다.** Actor의 GUID는 (지형 GUID, 칸)의 해시고, 컴포넌트의 이름은 `<점이나 segment 객체의 이름>_Mesh<번호>`다. 다시 만들어도 구운 라이트맵이 이어진다. 길의 모양이 바뀐 것은 라이트맵 지문이 알아본다.
+- **정체성이 바뀌지 않는다.** Actor의 GUID는 (지형 GUID, 칸)의 해시다. 컴포넌트는 출처(점이나 segment의 이름과 번호)로 찾아 값만 고친다. 그래서 길을 고쳐도 구운 라이트맵이 이어지고, 모양이 바뀐 것은 라이트맵 지문이 알아본다. segment를 지웠다가 되돌리면 컴포넌트가 새로 생기므로 그 라이트맵은 다시 굽는다.
 - 사용자가 고르거나 고칠 수 없다: `IsListedInOutliner`가 거짓이고 피커에 없다. 화면에서 만든 메시를 누르면 지형이 골라진다. 새 virtual `Actor::PickTarget()`(기본은 자신)을 viewport가 따른다.
-- 필드는 `terrain`(`SoftEntityId`), `terrainGuid`, `cell`, 그리고 EditorOnly인 출처 목록(컴포넌트 → 점이나 segment)이다. root는 Static이고 자리는 spline component와 같다.
+- 필드는 `terrain`(`SoftEntityId`), `terrainGuid`, `cell`, `isCell`(칸의 것인지, 늘 로드되는 하나인지)과 EditorOnly인 출처 목록이다. 출처 하나는 컴포넌트, 점이나 segment의 이름, 번호, 넣은 값의 해시다. root는 Static이고 자리는 spline component와 같다.
 
 #### 8.13.6 갱신(TN10b2)
 
-`TerrainSplineMeshUpdate::Process(world, terrainGuid, meshes, sink, outcome)`이다. `TerrainTools`에 둔다.
+`TerrainSplineMeshUpdate::Process(world, terrainGuid, boxes, sink, outcome)`이다. `TerrainTools`에 둔다.
 
 1. 주인과 spline component를 찾는다. 없으면 그 지형의 Actor를 모두 없애고 끝난다.
 2. 계산한다. 메시를 읽지 못한 점과 segment는 문제 목록에 넣고, 이미 만든 것을 그대로 둔다.
-3. 놓을 것을 Actor와 이름으로 나눠 지금 것과 견준다. 이름과 클래스가 같으면 달라진 값만 고치고, 없으면 만들고, 남으면 없앤다. 칸이 바뀐 것은 새 Actor에 만들고 옛것을 없앤다. 빈 Actor는 없앤다.
+3. 놓을 것을 Actor와 출처로 나눠 지금 것과 견준다. 출처가 같으면 값의 해시가 다를 때만 값을 다시 넣고, 없으면 만들고, 남으면 없앤다. 칸이 바뀐 것은 새 Actor에 만들고 옛것을 없앤다. 빈 Actor는 없앤다.
 4. 모두 같으면 아무것도 쓰지 않는다. 레벨이 바뀐 것으로 표시되지 않는다.
 
 - 계산을 모두 한 뒤에 쓴다. 없애기와 만들기는 sink의 목록 함수로 종류마다 한 번이다.
-- **기록하지 않는다.** 그래서 열린 Transaction 안에서는 돌지 않는다. 에디터의 병합 처리기가 Transaction이 끝난 뒤와 undo, redo, 취소 뒤, 그리고 Tick에서 기록 없는 구간을 열고 부른다. 저장 전에는 남은 것을 끝낸다. 끄는 동안은 선만 따라오고, 메시는 놓을 때 바뀐다. UE는 끄는 내내 옮긴다.
-- **언제.** 지형 색인의 요청을 spline layer와 나눠 쓴다. `RequestSplineUpdate` 하나가 두 번호를 함께 올리고, 끝내는 것은 따로다(`FinishSplineMeshUpdate`). layer가 없는 지형도 메시는 만든다. 요청은 8.12.3절의 테이블에 다음을 더한다.
+- **기록하지 않는다.** 그래서 열린 Transaction이나 끌기 안에서는 돌지 않는다. 에디터의 병합 처리기가 Tick에서 기록 없는 구간을 열고 부른다. 끄는 동안은 선만 따라오고, 메시는 놓은 다음 프레임에 바뀐다. UE는 끄는 내내 옮긴다.
+- **저장 전에는 남은 것을 끝낸다.** 읽는 중인 메시는 기다린다.
+- **언제.** 지형 색인의 요청을 spline layer와 나눠 쓴다. `RequestSplineUpdate` 하나가 두 번호를 함께 올리고, 끝내는 것은 따로다(`FinishSplineMeshUpdate`). 메시만 낡으면 `RequestSplineMeshUpdate`다. layer가 없는 지형도 메시는 만든다. 요청은 8.12.3절의 테이블에 다음을 더한다.
 
 | 일 | 요청 |
 | --- | --- |
-| 쓰는 메시 에셋이 바뀜(다시 가져오기, 상자나 socket) | 그 메시를 쓰는 지형. socket의 숨은 값도 다시 적는다 |
+| 쓰는 메시 에셋을 저장했거나 다시 가져옴 | 상자를 읽어 둔 메시면 모든 지형. socket의 숨은 값은 8.13.3절이 다시 적는다 |
 | 지형 Actor를 옮기거나 돌리거나 크기를 바꿈 | 그 지형 |
 | region의 격자나 `newRegionsSpatiallyLoaded`, `runtimeGrid`, `worldLayers`가 바뀜 | 그 지형 |
 | 주인 없는 `TerrainSplineMeshesActor`가 있음(지형을 지움) | 그것을 없앤다 |
@@ -131,7 +145,7 @@ UE는 만든 컴포넌트를 지형 Actor의 spline component에 붙이고, Worl
 
 #### 8.13.7 쿠킹과 실행(TN10b2)
 
-만든 Actor와 컴포넌트는 보통의 것이다. 셀은 Actor의 상자로 정하고(월드 스트리밍 3.3절), 휜 충돌은 46.6절의 행으로 굽는다. spline 데이터는 EditorOnly라 빠진다. `hiddenInGame`이거나 충돌이 없는 메시는 충돌을 굽지 않는다.
+만든 Actor와 컴포넌트는 보통의 것이다. 셀은 Actor의 상자로 정하고(월드 스트리밍 3.3절), 휜 충돌은 46.6절의 행으로 굽는다. spline 데이터와 출처 목록은 EditorOnly라 빠진다. 충돌이 없는 메시는 46.6절의 규칙대로 굽지 않는다. `hiddenInGame`인 메시는 보이지 않아도 부딪히므로 굽는다.
 
 실행 중에 지형 spline을 고치는 길은 없다(UE와 같다).
 

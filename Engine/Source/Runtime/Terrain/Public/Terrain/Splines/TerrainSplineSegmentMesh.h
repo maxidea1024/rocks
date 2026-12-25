@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
@@ -28,9 +29,18 @@ struct TerrainSplineSegmentMesh {
         : mesh(allocator), materialOverrides(allocator) {
     }
 
-    // 앞 축과 위 축이 다르고 메시가 있는지다. 아니면 이 항목은 쓰지 않는다.
+    // 메시가 있고, 앞 축과 위 축이 다르고, 0에 가까운 배율이 없는지다. 아니면 이 항목은 쓰지
+    // 않는다(UE FLandscapeSplineMeshEntry::IsValid).
     bool IsUsable() const noexcept {
-        return !mesh.IsNull() && forwardAxis != upAxis;
+        constexpr double MinScale = 1.0e-4;
+        return !mesh.IsNull() && forwardAxis != upAxis && IsFinite() &&
+               math::Abs(scale.x) > MinScale && math::Abs(scale.y) > MinScale &&
+               math::Abs(scale.z) > MinScale;
+    }
+
+    // 수들이 모두 유한한지다.
+    bool IsFinite() const noexcept {
+        return scale.IsFinite() && centerAdjust.IsFinite();
     }
 
     ROCKS_PROPERTY(Edit, Category = "Terrain Spline Mesh",

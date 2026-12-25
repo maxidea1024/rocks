@@ -3,8 +3,11 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../TerrainToolsLog.h"
+
 #include <Base/NumericLimits.h>
 #include <Core/Containers/HashSet.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -178,7 +181,8 @@ public:
             writer, options_);
     }
 
-    // 없는 키는 out의 지금 값이다. 오류: 형식이 다르거나 모르는 키, 범위 밖의 값 CorruptData.
+    // 없는 키는 out의 지금 값이다. 오류: 형식이 다르거나 모르는 키 CorruptData(첫 까닭은 로그에
+    // 남긴다). 실수는 유한하지 않은 값도 받으므로 부르는 쪽이 값을 검사한다.
     template <class T>
     Result<void> Read(JsonValue value, T& out) const noexcept {
         if (!value.IsObject()) {
@@ -201,6 +205,15 @@ public:
             read = Result<void>::Failure(prepared.Error());
         } else if (auto published = prepared.Value().Publish(); !published) {
             read = Result<void>::Failure(published.Error());
+        }
+
+        if (diagnostics.Count() != 0) {
+            const reflection_text::TextDiagnostic first = diagnostics.Get(0);
+            Log::Warning(
+                LogTerrainTools,
+                "The mesh values of the copied terrain splines are not valid: {Problem} at "
+                "\"{Path}\": {Message}",
+                reflection_text::TextDiagnosticCodeName(first.code), first.path, first.message);
         }
 
         const bool isCorrupt = !read && (read.Error() == ErrorCode::InvalidArgument ||
@@ -319,8 +332,8 @@ Result<void> WriteSplineSocket(JsonWriter& writer, StringView key,
     return writer.EndObject();
 }
 
-Result<void> WriteSplinePoint(JsonWriter& writer, const TerrainSplinePointValues& point,
-                              const SplineTextStructs& structs) noexcept {
+Result<void> WriteSplineTextPoint(JsonWriter& writer, const TerrainSplinePointValues& point,
+                                  const SplineTextStructs& structs) noexcept {
     (void)writer.BeginObject();
     WriteSplineAxes(writer, SplineTextLocation, point.location.x, point.location.y,
                     point.location.z);
@@ -346,8 +359,8 @@ Result<void> WriteSplinePoint(JsonWriter& writer, const TerrainSplinePointValues
     return writer.EndObject();
 }
 
-Result<void> WriteSplineSegment(JsonWriter& writer, const TerrainSplineSegmentValues& segment,
-                                const SplineTextStructs& structs) noexcept {
+Result<void> WriteSplineTextSegment(JsonWriter& writer, const TerrainSplineSegmentValues& segment,
+                                    const SplineTextStructs& structs) noexcept {
     NamePool& names = structs.Names();
     (void)writer.BeginObject();
     (void)writer.Key(SplineTextStart);
@@ -544,6 +557,12 @@ Result<void> ReadSplineMaterials(JsonValue value,
     return Result<void>::Success();
 }
 
+Result<void> ReadSplineRendering(JsonValue value, const SplineTextStructs& structs,
+                                 TerrainSplineMeshSettings& out) noexcept {
+    auto read = structs.Read(value, out);
+    return read && !out.IsValid() ? CorruptSplineText() : Move(read);
+}
+
 Result<void> ReadSplineMeshes(JsonValue value, const SplineTextStructs& structs,
                               Array<TerrainSplineSegmentMesh>& out) noexcept {
     if (!value.IsArray()) {
@@ -554,6 +573,10 @@ Result<void> ReadSplineMeshes(JsonValue value, const SplineTextStructs& structs,
     for (usize index = 0; index < value.Size(); ++index) {
         TerrainSplineSegmentMesh mesh(TerrainAllocator());
         auto read = structs.Read(value.At(index), mesh);
+        if (read && !mesh.IsFinite()) {
+            read = CorruptSplineText();
+        }
+
         if (read) {
             read = out.TryPushBack(Move(mesh));
         }
@@ -631,7 +654,7 @@ Result<void> ReadSplinePoint(JsonValue value, const SplineTextStructs& structs,
         } else if (key == SplineTextMaterials) {
             read = ReadSplineMaterials(member, mesh.materialOverrides);
         } else if (key == SplineTextRendering) {
-            read = structs.Read(member, mesh.rendering);
+            read = ReadSplineRendering(member, structs, mesh.rendering);
         } else {
             read = ReadSplineNumber(key, member, SplineTextPointFloats, SplineTextPointFlags, out);
         }
@@ -702,7 +725,7 @@ Result<void> ReadSplineSegment(JsonValue value, const SplineTextStructs& structs
         } else if (key == SplineTextMeshes) {
             read = ReadSplineMeshes(member, structs, meshes.meshes);
         } else if (key == SplineTextRendering) {
-            read = structs.Read(member, meshes.rendering);
+            read = ReadSplineRendering(member, structs, meshes.rendering);
         } else {
             read =
                 ReadSplineNumber(key, member, SplineTextSegmentFloats, SplineTextSegmentFlags, out);
@@ -802,7 +825,7 @@ Result<String> TerrainSplineText::Write(const TerrainSplineNetwork& network,
     (void)writer.Key(SplineTextPoints);
     (void)writer.BeginArray();
     for (const TerrainSplinePointValues& point : network.points) {
-        if (auto written = WriteSplinePoint(writer, point, structs); !written) {
+        if (auto written = WriteSplineTextPoint(writer, point, structs); !written) {
             return Result<String>::Failure(written.Error());
         }
     }
@@ -811,7 +834,7 @@ Result<String> TerrainSplineText::Write(const TerrainSplineNetwork& network,
     (void)writer.Key(SplineTextSegments);
     (void)writer.BeginArray();
     for (const TerrainSplineSegmentValues& segment : network.segments) {
-        if (auto written = WriteSplineSegment(writer, segment, structs); !written) {
+        if (auto written = WriteSplineTextSegment(writer, segment, structs); !written) {
             return Result<String>::Failure(written.Error());
         }
     }

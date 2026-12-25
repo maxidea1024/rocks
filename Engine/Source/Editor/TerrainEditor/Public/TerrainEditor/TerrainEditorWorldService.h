@@ -202,12 +202,12 @@ public:
         return brushImages_;
     }
 
-    // Visibility 도구가 구멍을 낼 수 있는 component인지 묻는 곳이다(8.9.6절). 편집 모드가 쓴다.
     // spline 점 메시의 socket을 읽는 곳이다(8.13.3절).
     TerrainSplineMeshSource& SplineMeshes() noexcept {
         return splineMeshes_;
     }
 
+    // Visibility 도구가 구멍을 낼 수 있는 component인지 묻는 곳이다(8.9.6절). 편집 모드가 쓴다.
     TerrainEditorHoleMasks& HoleMasks() noexcept {
         return holeMasks_;
     }

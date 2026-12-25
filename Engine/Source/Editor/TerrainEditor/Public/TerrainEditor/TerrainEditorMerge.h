@@ -86,9 +86,9 @@ class TransactionHistory;
 //   편집 구간(TransactionHistory::BeginUnrecorded) 안에서 처리한다. 구간이 열리지 않으면 Warning과
 //   함께 예약을 둔다.
 // - 프레임(Tick — 셸 서비스 tick): 아래 Tick 설명.
-// - spline 점의 메시나 segment의 연결을 고친 것은 병합 예약과 따로 표시해, Transaction을 닫기
-// 직전에
-//   연결을 맞춘다(TerrainEditorSplineSockets — 8.13.3절).
+// - spline 점의 메시나 segment의 연결을 고친 것은 병합 예약과 따로 표시한다. 연결은
+//   Transaction을 닫기 직전에 맞춘다(TerrainEditorSplineSockets — 8.13.3절). undo와 redo가
+//   되돌린 연결은 다음 Tick이나 저장 전에 메시의 지금 socket으로 맞춘다.
 // - layer info·물리 재질 변경(ReservePaintLayersChanged·ReservePhysicalMaterialsChanged — 셸
 //   서비스 packagesChanged): 예약만 하고 다음 Tick이 처리한다.
 // - 저장 전(ProcessBeforeSave — 셸 서비스 saving, TN2d5): 남은 예약을 모두 처리한다.
@@ -393,6 +393,14 @@ private:
     // 진행 중이 아닌 편집이 점의 메시나 segment의 연결을 썼으면 연결을 맞출 것으로 표시한다
     // (8.13.3절). part는 점이나 segment다.
     void NoteSplineSockets(ObjectHandle part, const EditBatch& batch) noexcept;
+
+    // undo나 redo가 되돌린 part의 연결을 다시 맞출 것으로 표시한다. 숨은 자리도 그때 값으로
+    // 돌아왔으므로 그 사이에 메시의 socket이 옮겨졌으면 낡았다.
+    void NoteRestoredSplinePart(ObjectHandle part) noexcept;
+
+    // part가 segment면 고른 끝의 점을, 점이면 그 점을 transaction의 것으로 표시한다.
+    void MarkSplineSockets(ObjectHandle part, bool isStart, bool isEnd,
+                           uint64 transaction) noexcept;
 
     // 예약이 남은 지형이 있는지다.
     bool AnyRequests() const noexcept;
