@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Actions/AssetBrowserActionKind.h"
+#include "../AssetBrowserPreferences.h"
 #include "../Model/AssetBrowserModel.h"
 #include "AssetBrowserFileDialogPurpose.h"
 #include "AssetBrowserRowHost.h"
@@ -8,6 +9,7 @@
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/AssetContextMenuContext.h>
@@ -57,6 +59,7 @@ class AssetBrowserFolderSource;
 class ImportFileDialog;
 class AssetBrowserScrollPanel;
 class AssetKindRegistry;
+class AssetThumbnailService;
 struct AssetPreview;
 class EditorAssetSession;
 class EditorCommands;
@@ -150,6 +153,23 @@ public:
         notifications_ = notifications;
     }
 
+    // 타일이 쓰는 썸네일 서비스다(52장 — Initialize 전에 준다, null이면 종류 그림만 보인다).
+    void SetThumbnails(AssetThumbnailService* thumbnails) noexcept {
+        thumbnails_ = thumbnails;
+    }
+
+    // 보기 방식과 타일 크기를 저장하는 설정 문맥이다(셸 PanelContext::settings — Initialize 전에
+    // 준다, 이 보기보다 오래 산다). null이면 바꾼 값이 이 보기에만 남는다.
+    void SetSettings(config::ConfigContext* settings) noexcept {
+        settingsContext_ = settings;
+    }
+
+    // 도구 줄 오른쪽 끝에 둘 요소다(PanelContext::barEnd — 서랍의 배치 단추). Initialize 전에
+    // 부른다. null이면 두지 않는다.
+    void SetBarEnd(const SharedPtr<ui::Element>& element) noexcept {
+        barEnd_ = element;
+    }
+
     // 검색 칸이다(Content Drawer가 열릴 때 초점을 준다 — Initialize 전이면 null).
     SharedPtr<ui::Element> SearchField() const noexcept;
 
@@ -230,6 +250,10 @@ public:
         return folderTypeName_.View();
     }
 
+    AssetThumbnailService* Thumbnails() const noexcept override {
+        return thumbnails_;
+    }
+
     // folder의 표시 문구다(AssetBrowserNoFolder는 All, 마운트 뿌리는 Content·Engine 현지화 문구, 그
     // 밖은 폴더 이름 값 — 22.5절 ST8a4 7). 폴더 행이 묶는다.
     Text FolderText(uint32 folder) const noexcept;
@@ -251,6 +275,10 @@ public:
         return mode_;
     }
 
+    AssetThumbnailSize ThumbnailSize() const noexcept override {
+        return thumbnailSize_;
+    }
+
     bool ShowsEngineContent() const noexcept {
         return showEngine_;
     }
@@ -265,6 +293,11 @@ public:
     bool Back() noexcept;
     bool Forward() noexcept;
     void SetViewMode(AssetBrowserViewMode mode) noexcept;
+    // 타일 크기를 바꾼다(52.4절 11). 맨 위에 보이던 타일이 맨 위에 남는다.
+    void SetThumbnailSize(AssetThumbnailSize size) noexcept;
+    // 사용자가 고른 보기 방식과 크기다: 바꾸고 사용자 설정에 저장한다.
+    void ChooseViewMode(AssetBrowserViewMode mode) noexcept;
+    void ChooseThumbnailSize(AssetThumbnailSize size) noexcept;
     // 형식 필터를 켜고 끈다(이름 집합 — OR, 22.5절 ST8a4 3).
     void SetTypeFilter(StringView typeName, bool enabled) noexcept;
     bool IsTypeFilterEnabled(StringView typeName) const noexcept;
@@ -545,6 +578,13 @@ private:
     bool CheckPreview(const PanelSelfCheckContext& context) noexcept;
     // 종류 등록부 검사다(33장 33.5절 — 형식 칸·Filters 범주 메뉴, 캡처).
     bool CheckKinds(const PanelSelfCheckContext& context) noexcept;
+    // 타일 썸네일 검사다(52.6절 — 텍스처 폴더의 그림이 모두 나타남, 캡처).
+    bool CheckThumbnails(const PanelSelfCheckContext& context) noexcept;
+    // 가장 작은 타일과 가장 큰 타일을 찍고 이름의 보임을 본다(지금 폴더 — 끝나면 크기를 되돌린다).
+    bool CheckThumbnailSizes(const PanelSelfCheckContext& context) noexcept;
+    // asset이 있는 폴더 하나를 열고 그림이 모두 나타나면 capture에 찍는다.
+    bool CheckThumbnailFolder(const PanelSelfCheckContext& context, StringView asset,
+                              StringView capture) noexcept;
 
     Result<void> BuildToolbar() noexcept;
     Result<SharedPtr<ui::Button>> MakeImportButton() noexcept;
@@ -572,7 +612,9 @@ private:
     Result<void> BuildSources() noexcept;
     Result<void> BuildAssetPanel() noexcept;
     Result<SharedPtr<ui::Button>> MakeIconButton(ui::VectorImageKey icon) noexcept;
-    Result<SharedPtr<ui::MenuAnchor>> MakeTextMenu(const Text& label) noexcept;
+    // 도구 줄 메뉴 단추다. label이 비지 않으면 그림 뒤에 글자를 둔다.
+    Result<SharedPtr<ui::MenuAnchor>> MakeToolMenu(ui::VectorImageKey icon,
+                                                   const Text& label) noexcept;
     Result<SharedPtr<ui::Element>> MakeFiltersMenu() noexcept;
     // 형식 칸이 Filters 메뉴에 보이는지다(종류가 있거나 색인에 있거나 켜 둔 형식 — 33장 STD149).
     bool IsFilterListed(const AssetBrowserType& type) const noexcept;
@@ -582,6 +624,13 @@ private:
     // 산다).
     ui::MenuAction TypeFilterAction(StringView name) noexcept;
     Result<SharedPtr<ui::Element>> MakeSettingsMenu() noexcept;
+    // Settings 메뉴의 Thumbnails 묶음을 더한다.
+    void AddThumbnailMenu(ui::MenuBuilder& menu) noexcept;
+    void AttachPreferences() noexcept;
+    // 타일 폭과 높이를 지금 크기로 정한다.
+    void ApplyTileSize() noexcept;
+    // 타일 위의 Ctrl+휠이면 크기를 한 단계 바꾸고 참이다.
+    bool ResizeByWheel(const ui::PointerEvent& event) noexcept;
     // 모델을 다시 만들고 키로 지금 폴더·이력·선택·스크롤을 되찾는다(22.5절 ST8a4 10).
     void Rebuild() noexcept;
     // 목록을 다시 모아 보기에 채운다(keepScroll이면 맨 위 항목 키로 스크롤을 되돌린다).
@@ -610,6 +659,7 @@ private:
     ShellAssetBrowsing* browsing_ = nullptr;
     ShellContentSaving* saving_ = nullptr;
     EditorNotifications* notifications_ = nullptr;
+    AssetThumbnailService* thumbnails_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     // 글자를 받는 부품(경로 막대)과 열 폭 재기에 쓰는 푼 문구다(ResolveLabels — 붙은 창의 언어).
     String allLabel_;
@@ -627,6 +677,7 @@ private:
     SharedPtr<ui::Button> forward_;
     SharedPtr<ui::Breadcrumb> path_;
     SharedPtr<ui::MenuAnchor> settings_;
+    SharedPtr<ui::Element> barEnd_;
     SharedPtr<ui::Splitter> splitter_;
     SharedPtr<ui::TreeView> folders_;
     SharedPtr<ui::MenuAnchor> filters_;
@@ -709,10 +760,17 @@ private:
     String query_;
     // 켜진 형식 이름이다(OR).
     Array<String> typeFilter_;
+    config::ConfigContext* settingsContext_ = nullptr;
+    AssetBrowserPreferences preferences_;
     // 파일 열기 대화상자를 연 까닭과 대상(폴더 또는 에셋 논리 경로)이다.
     AssetBrowserFileDialogPurpose dialogPurpose_ = AssetBrowserFileDialogPurpose::Import;
     String dialogTarget_;
     AssetBrowserViewMode mode_ = AssetBrowserViewMode::Tiles;
+    AssetThumbnailSize thumbnailSize_ = AssetThumbnailSize::Medium;
+    // 크기를 바꾼 뒤 배치가 끝날 때까지 맨 위에 둘 타일이다.
+    Optional<uint32> topTile_;
+    // Ctrl+휠이 아직 한 칸이 되지 않은 나머지다.
+    float wheelNotches_ = 0.0f;
     AssetBrowserSortColumn sortColumn_ = AssetBrowserSortColumn::Name;
     bool sortAscending_ = true;
     bool showEngine_ = true;

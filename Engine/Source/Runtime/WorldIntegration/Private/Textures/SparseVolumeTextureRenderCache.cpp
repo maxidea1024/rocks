@@ -54,7 +54,7 @@ const char* SparseVolumeTextureRenderStateName(SparseVolumeTextureRenderState st
 
 SparseVolumeTextureRenderCache::SparseVolumeTextureRenderCache(Allocator& allocator,
                                                                AssetManager& manager) noexcept
-    : allocator_(allocator), manager_(manager), entries_(allocator) {
+    : allocator_(allocator), manager_(manager), entries_(allocator), retired_(allocator) {
 }
 
 SparseVolumeTextureRenderCache::~SparseVolumeTextureRenderCache() noexcept {
@@ -75,6 +75,23 @@ Result<void> SparseVolumeTextureRenderCache::Acquire(AssetId svt) noexcept {
         return Result<void>::Success();
     }
 
+    Entry entry;
+    entry.users = 1;
+    entry.watch.Note(manager_, svt);
+    if (auto inserted = entries_.Insert(svt, Move(entry)); !inserted) {
+        return Result<void>::Failure(inserted.Error());
+    }
+
+    // 요청이 실패하면 callback은 등록되지 않으므로 항목(티켓)을 지워도 늦은 통지가 없다.
+    if (auto requested = Request(svt, entries_.Find(svt)->current); !requested) {
+        (void)entries_.Erase(svt);
+        return requested;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SparseVolumeTextureRenderCache::Request(AssetId svt, Version& version) noexcept {
     AssetRequest request;
     request.id = svt;
     request.expectedType = GeneratedType<SparseVolumeTexture>::Id();
@@ -83,33 +100,18 @@ Result<void> SparseVolumeTextureRenderCache::Acquire(AssetId svt) noexcept {
         return Result<void>::Failure(ticket.Error());
     }
 
-    Entry entry;
-    entry.serial = nextSerial_++;
-    entry.users = 1;
-    entry.ticket = Move(ticket.Value());
-    const uint64 serial = entry.serial;
-    if (auto inserted = entries_.Insert(svt, Move(entry)); !inserted) {
-        return Result<void>::Failure(inserted.Error());
-    }
-
-    Entry* stored = entries_.Find(svt);
+    version.serial = nextSerial_++;
+    version.ticket = Move(ticket.Value());
     auto callback = AssetReadyCallback::TryCreate(
-        allocator_, [this, svt, serial](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
+        allocator_, [this, svt, serial = version.serial](Result<AssetLease> lease,
+                                                         const AssetDiagnostic&) noexcept {
             OnReady(svt, serial, Move(lease));
         });
     if (!callback) {
-        (void)entries_.Erase(svt);
         return Result<void>::Failure(callback.Error());
     }
 
-    // 등록이 실패하면 callback은 등록되지 않으므로 항목(티켓)을 지워도 늦은 통지가 없다.
-    if (auto registered = manager_.OnReady(stored->ticket, TaskLane::Game, Move(callback.Value()));
-        !registered) {
-        (void)entries_.Erase(svt);
-        return registered;
-    }
-
-    return Result<void>::Success();
+    return manager_.OnReady(version.ticket, TaskLane::Game, Move(callback.Value()));
 }
 
 Result<void> SparseVolumeTextureRenderCache::Release(AssetId svt) noexcept {
@@ -123,19 +125,20 @@ Result<void> SparseVolumeTextureRenderCache::Release(AssetId svt) noexcept {
     }
 
     // 소스 → lease·티켓·사본 순으로 놓는다(항목 소멸이 lease를 놓는다).
-    ReleaseSource(*entry);
+    DropNext(*entry);
+    ReleaseSource(entry->current);
     (void)entries_.Erase(svt);
     return Result<void>::Success();
 }
 
-void SparseVolumeTextureRenderCache::ReleaseSource(Entry& entry) noexcept {
-    if (entry.source == nullptr) {
+void SparseVolumeTextureRenderCache::ReleaseSource(Version& version) noexcept {
+    if (version.source == nullptr) {
         return;
     }
 
-    entry.source->Detach();
-    entry.source->Drop();
-    entry.source = nullptr;
+    version.source->Detach();
+    version.source->Drop();
+    version.source = nullptr;
 }
 
 void SparseVolumeTextureRenderCache::OnReady(AssetId svt, uint64 serial,
@@ -146,20 +149,86 @@ void SparseVolumeTextureRenderCache::OnReady(AssetId svt, uint64 serial,
     }
 
     Entry* entry = entries_.Find(svt);
-    if (entry == nullptr || entry->serial != serial) {
+    if (entry == nullptr) {
+        return;
+    }
+
+    Version* version = nullptr;
+    if (entry->current.serial == serial) {
+        version = &entry->current;
+    } else if (entry->next && entry->next->serial == serial) {
+        version = entry->next.Get();
+    }
+
+    if (version == nullptr) {
         return;
     }
 
     if (!lease) {
-        entry->info.state = SparseVolumeTextureRenderState::Failed;
-        entry->info.error = lease.Error();
-        Log::Warning(LogSparseVolumeTextureRenderCache,
-                     "Sparse volume texture {Asset} could not be loaded: {Error}", svt,
-                     ErrorCodeName(lease.Error()));
+        // 실패한 새 판은 다음 Update가 지운다(여기는 그 티켓의 callback 안이다).
+        Fail(svt, *entry, *version, lease.Error(), "loaded");
         return;
     }
 
-    entry->lease = Move(lease.Value());
+    version->lease = Move(lease.Value());
+}
+
+void SparseVolumeTextureRenderCache::Fail(AssetId svt, const Entry& entry, Version& version,
+                                          ErrorCode error, const char* reason) noexcept {
+    version.info.state = SparseVolumeTextureRenderState::Failed;
+    version.info.error = error;
+    if (&version == entry.next.Get()) {
+        Log::Error(LogSparseVolumeTextureRenderCache,
+                   "The new version of sparse volume texture {Asset} could not be {Reason}: "
+                   "{Error}; the current version stays",
+                   svt, StringView(reason), ErrorCodeName(error));
+        return;
+    }
+
+    Log::Warning(LogSparseVolumeTextureRenderCache,
+                 "Sparse volume texture {Asset} could not be {Reason}: {Error}", svt,
+                 StringView(reason), ErrorCodeName(error));
+}
+
+void SparseVolumeTextureRenderCache::StartNext(AssetId svt, Entry& entry) noexcept {
+    const bool failed =
+        !entry.next &&
+        (entry.nextFailed || entry.current.info.state == SparseVolumeTextureRenderState::Failed);
+    if (!entry.watch.NeedsRequest(manager_, svt, failed)) {
+        return;
+    }
+
+    entry.watch.Note(manager_, svt);
+    entry.nextFailed = false;
+    DropNext(entry);
+    auto made = UniquePtr<Version>::TryMake(allocator_);
+    Result<void> requested = Result<void>::Success();
+    if (!made) {
+        requested = Result<void>::Failure(made.Error());
+    } else {
+        entry.next = Move(made.Value());
+        requested = Request(svt, *entry.next);
+    }
+
+    if (!requested) {
+        entry.next.Reset();
+        entry.nextFailed = true;
+        Log::Error(LogSparseVolumeTextureRenderCache,
+                   "The new version of sparse volume texture {Asset} could not be requested: "
+                   "{Error}; the current version stays",
+                   svt, ErrorCodeName(requested.Error()));
+    }
+}
+
+void SparseVolumeTextureRenderCache::DropNext(Entry& entry) noexcept {
+    if (!entry.next) {
+        return;
+    }
+
+    // 항목에서 먼저 뗀다 — 놓는 티켓의 늦은 callback이 이 판을 찾지 못하게.
+    UniquePtr<Version> dropped = Move(entry.next);
+    entry.next.Reset();
+    ReleaseSource(*dropped);
 }
 
 uint32 SparseVolumeTextureRenderCache::Update() noexcept {
@@ -168,15 +237,77 @@ uint32 SparseVolumeTextureRenderCache::Update() noexcept {
     }
 
     uint32 processed = 0;
-    entries_.ForEach([this, &processed](const AssetId& svt, Entry& entry) noexcept {
-        if (entry.info.state != SparseVolumeTextureRenderState::Loading || !entry.lease.IsValid()) {
+    const auto advance = [this, &processed](AssetId svt, const Entry& entry,
+                                            Version& version) noexcept {
+        if (version.info.state == SparseVolumeTextureRenderState::Loading &&
+            version.lease.IsValid()) {
+            Build(svt, entry, version);
+            ++processed;
+        }
+    };
+    entries_.ForEach([this, &advance](const AssetId& svt, Entry& entry) noexcept {
+        StartNext(svt, entry);
+        advance(svt, entry, entry.current);
+        if (!entry.next) {
             return;
         }
 
-        Build(svt, entry);
-        ++processed;
+        advance(svt, entry, *entry.next);
+        if (entry.next->info.state == SparseVolumeTextureRenderState::Failed) {
+            DropNext(entry);
+            entry.nextFailed = true;
+        }
     });
     return processed;
+}
+
+uint32 SparseVolumeTextureRenderCache::PublishNext(Array<AssetId>& changed) noexcept {
+    uint32 published = 0;
+    entries_.ForEach([&](const AssetId& svt, Entry& entry) noexcept {
+        if (!entry.next || entry.next->info.state != SparseVolumeTextureRenderState::Ready) {
+            return;
+        }
+
+        if (!retired_.TryEnsureCapacity(retired_.Size() + 1) || !changed.TryPushBack(svt)) {
+            Log::Error(LogSparseVolumeTextureRenderCache,
+                       "The new version of sparse volume texture {Asset} could not be shown (out "
+                       "of memory); it is tried again next frame",
+                       svt);
+            return;
+        }
+
+        (void)retired_.TryPushBack(Move(entry.current));
+        entry.current = Move(*entry.next);
+        entry.next.Reset();
+        ++published;
+    });
+    return published;
+}
+
+void SparseVolumeTextureRenderCache::ReleaseRetired(uint32 count) noexcept {
+    const usize released = count < retired_.Size() ? count : retired_.Size();
+    for (usize index = 0; index < released; ++index) {
+        ReleaseSource(retired_[index]);
+    }
+
+    // 지우면서 사본과 lease를 놓는다.
+    (void)retired_.TryRemoveAt(0, released);
+}
+
+uint32 SparseVolumeTextureRenderCache::NextCount() const noexcept {
+    uint32 count = 0;
+    entries_.ForEach(
+        [&count](const AssetId&, const Entry& entry) noexcept { count += entry.next ? 1u : 0u; });
+    return count;
+}
+
+bool SparseVolumeTextureRenderCache::HasReadyNext() const noexcept {
+    bool ready = false;
+    entries_.ForEach([&ready](const AssetId&, const Entry& entry) noexcept {
+        ready = ready ||
+                (entry.next && entry.next->info.state == SparseVolumeTextureRenderState::Ready);
+    });
+    return ready;
 }
 
 Result<void> SparseVolumeTextureRenderCache::Fill(
@@ -285,16 +416,17 @@ Result<void> SparseVolumeTextureRenderCache::Fill(
     return Result<void>::Success();
 }
 
-void SparseVolumeTextureRenderCache::Build(AssetId svt, Entry& entry) noexcept {
+void SparseVolumeTextureRenderCache::Build(AssetId svt, const Entry& entry,
+                                           Version& version) noexcept {
     auto storage = UniquePtr<Storage>::TryMake(allocator_, allocator_);
     Array<StreamedBulkSparseVolumeTextureStreamSource::Frame> bulks(allocator_);
     Result<void> filled = Result<void>::Failure(ErrorCode::OutOfMemory);
     if (storage) {
-        auto opened = manager_.With(entry.lease, [&](ObjectHandle object) noexcept {
+        auto opened = manager_.With(version.lease, [&](ObjectHandle object) noexcept {
             ObjectRegistry& registry = manager_.Registry();
             const ObjectAccessContext access = registry.OwnerAccess();
             auto asset = registry.Resolve<SparseVolumeTexture>(access, object);
-            auto package = registry.Resolve<Package>(access, entry.lease.Package());
+            auto package = registry.Resolve<Package>(access, version.lease.Package());
             if (!asset || !package) {
                 filled = Result<void>::Failure(!asset ? asset.Error() : package.Error());
                 return;
@@ -323,9 +455,9 @@ void SparseVolumeTextureRenderCache::Build(AssetId svt, Entry& entry) noexcept {
 
     if (filled && streamable) {
         auto source = StreamedBulkSparseVolumeTextureStreamSource::Create(
-            allocator_, manager_, entry.lease, bulks.View());
+            allocator_, manager_, version.lease, bulks.View());
         if (source) {
-            entry.source = source.Value();
+            version.source = source.Value();
             storage.Value()->desc.streamSource = source.Value();
         } else {
             filled = Result<void>::Failure(source.Error());
@@ -333,20 +465,16 @@ void SparseVolumeTextureRenderCache::Build(AssetId svt, Entry& entry) noexcept {
     }
 
     if (!filled) {
-        entry.info.state = SparseVolumeTextureRenderState::Failed;
-        entry.info.error = filled.Error();
-        Log::Warning(LogSparseVolumeTextureRenderCache,
-                     "Sparse volume texture {Asset} could not be prepared: {Error}", svt,
-                     ErrorCodeName(filled.Error()));
+        Fail(svt, entry, version, filled.Error(), "prepared");
         return;
     }
 
-    entry.storage = Move(storage.Value());
-    entry.info.state = SparseVolumeTextureRenderState::Ready;
-    entry.info.error = ErrorCode::None;
-    entry.info.desc = &entry.storage->desc;
-    entry.info.placements = entry.storage->placements.View();
-    entry.info.mipCount = entry.storage->mipCount;
+    version.storage = Move(storage.Value());
+    version.info.state = SparseVolumeTextureRenderState::Ready;
+    version.info.error = ErrorCode::None;
+    version.info.desc = &version.storage->desc;
+    version.info.placements = version.storage->placements.View();
+    version.info.mipCount = version.storage->mipCount;
 }
 
 bool SparseVolumeTextureRenderCache::Find(AssetId svt,
@@ -356,21 +484,21 @@ bool SparseVolumeTextureRenderCache::Find(AssetId svt,
         return false;
     }
 
-    out = entry->info;
+    out = entry->current.info;
     return true;
 }
 
 void SparseVolumeTextureRenderCache::NoteAddSent(AssetId svt) noexcept {
     const Entry* entry = entries_.Find(svt);
-    if (entry != nullptr && entry->source != nullptr) {
-        entry->source->Retain();
+    if (entry != nullptr && entry->current.source != nullptr) {
+        entry->current.source->Retain();
     }
 }
 
 void SparseVolumeTextureRenderCache::NoteAddUnsent(AssetId svt) noexcept {
     const Entry* entry = entries_.Find(svt);
-    if (entry != nullptr && entry->source != nullptr) {
-        entry->source->Drop();
+    if (entry != nullptr && entry->current.source != nullptr) {
+        entry->current.source->Drop();
     }
 }
 
@@ -380,7 +508,11 @@ void SparseVolumeTextureRenderCache::Shutdown() noexcept {
     }
 
     shutDown_ = true;
-    entries_.ForEach([](const AssetId&, Entry& entry) noexcept { ReleaseSource(entry); });
+    ReleaseRetired(RetiredCount());
+    entries_.ForEach([](const AssetId&, Entry& entry) noexcept {
+        DropNext(entry);
+        ReleaseSource(entry.current);
+    });
     entries_.Clear();
 }
 
@@ -392,7 +524,7 @@ uint32 SparseVolumeTextureRenderCache::UsersOf(AssetId svt) const noexcept {
 const StreamedBulkSparseVolumeTextureStreamSource*
 SparseVolumeTextureRenderCache::SourceOf(AssetId svt) const noexcept {
     const Entry* entry = entries_.Find(svt);
-    return entry != nullptr ? entry->source : nullptr;
+    return entry != nullptr ? entry->current.source : nullptr;
 }
 
 } // namespace rocks

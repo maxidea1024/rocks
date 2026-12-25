@@ -15,6 +15,8 @@ inline constexpr float GraphFlowWireThickness = 2.5f;
 // 비활성 노드(통과 핀 제외)에 닿은 선의 색 배율과 두께다.
 inline constexpr float GraphDisabledWireColorScale = 0.5f;
 inline constexpr float GraphDisabledWireThickness = 0.5f;
+// 쓰이지 않는 핀에 닿은 선의 색이다(UE 머티리얼 InactivePinColor — 두께는 그대로).
+inline constexpr LinearColor GraphInactiveWireColor{0.05f, 0.05f, 0.05f, 1.0f};
 // hover 강조 시간 곡선이다: hover 뒤 0.75초 기다렸다가 0.6초 동안 SmoothStep.
 inline constexpr double GraphWireHoverFadeDelay = 0.75;
 inline constexpr double GraphWireHoverFadePeriod = 0.6;
@@ -35,9 +37,10 @@ struct GraphWireLook {
 
 // 강조 전 모양이다. baseColor는 도메인 연결선 색(GraphVisualRegistry::WireColor), kind는 출력 핀
 // 종류다. orphan이면 빨강, disabledEnd(어느 끝이 비활성 노드이고 그 핀이 통과 핀이 아님)면 색 전체
-// ×0.5·두께 0.5다.
+// ×0.5·두께 0.5다. inactiveEnd(어느 끝이 쓰이지 않는 핀)면 도메인 색 대신 GraphInactiveWireColor다.
 ROCKS_GRAPHVIEW_API GraphWireLook ComputeWireLook(LinearColor baseColor, nodegraph::PinKind kind,
-                                                  bool orphan, bool disabledEnd) noexcept;
+                                                  bool orphan, bool disabledEnd,
+                                                  bool inactiveEnd = false) noexcept;
 
 // hover 뒤 지난 시간(초)의 강조 비율(0–1)이다(UE SmoothStep(0, 0.6, 지난 시간 − 0.75)).
 ROCKS_GRAPHVIEW_API float ComputeWireHoverFraction(double secondsSinceHover) noexcept;

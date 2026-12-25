@@ -44,7 +44,7 @@ Commandlet bake-lighting --project=<폴더> --level=<레벨 경로>[,<레벨 경
 ### 12.5 stale 표시
 
 - stale 판정은 **입력 지문** 둘로 한다(정의는 11.3.1·14.9.10절). 항목 지문은 싸서 그리면서 늘 비교한다. 레벨 지문은 머티리얼 번역까지 필요하므로 Build를 누를 때와 `bake-lighting`이 확인할 때 표면 평가 없는 추출로 계산한다. 구울 때와 열린 Level 집합이 다르면 레벨 지문은 비교하지 않는다.
-- 게시된 결과는 굽기 때의 지문을 갖는다. 다르면 viewport 왼쪽 위에 "LIGHTING NEEDS TO BE REBUILT (N unbuilt objects)"를 표시한다(UE와 같은 자리·문구 — 2.1절). N은 11.3절에서 유효하지 않은 primitive·광원 수다. 머티리얼·하늘·설정만 바뀌면 UE처럼 이 문구를 띄우지 않고, 레벨 지문을 확인하는 자리(Build 메뉴 결과·`bake-lighting`)에서 다시 구워야 하는 Level로 알린다.
+- 게시된 결과는 굽기 때의 지문을 갖는다. 다르면 viewport 왼쪽 위에 "LIGHTING NEEDS TO BE REBUILT (N unbuilt objects)"를 표시한다(UE와 같은 자리·문구 — 2.1절, 하나면 "1 unbuilt object"). N은 11.3절에서 유효하지 않은 primitive·광원 수다. 머티리얼·하늘·설정만 바뀌면 UE처럼 이 문구를 띄우지 않고, 레벨 지문을 확인하는 자리(Build 메뉴 결과·`bake-lighting`)에서 다시 구워야 하는 Level로 알린다.
 - Static 메시를 옮기거나 바꾸면 그 인스턴스는 stale이고, 렌더러는 그 인스턴스의 라이트맵을 쓰지 않고 볼륨 라이트맵으로 낮춘다(11.3·11.4절). 이전 라이트맵을 정상처럼 쓰지 않는다(계획 14.10절).
 - **다시 굽기 영향 범위**(계획 14.10절 "재베이크 영향 dependency"): 바뀐 입력에서 영향받는 항목을 계산한다 — 바뀐 primitive 자신, 바뀐 광원을 관련 광원으로 가진 primitive(9.6절 목록), 바뀐 Static 광원을 포함한 볼륨 라이트맵, 레벨 지문만 다르면(머티리얼·설정·하늘) 그 Level 전체. 항목으로 가려지는 집합이 stale 수 N, 메시지 로그의 "영향받는 객체" 목록(객체 링크), Build Lighting Only Selected Levels의 Level 제안이 된다. 굽기 자체는 고른 Level 전체를 다시 계산한다 — 간접광이 장면 전체에 걸치기 때문이다(UE와 같다).
 

@@ -3,6 +3,7 @@
 #include "../Private/Shell/AutosaveRestoreRow.h"
 #include "../Private/Shell/ShellAutosave.h"
 
+#include <Base/Compiler.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 
 #include <AssetDatabase/AssetDatabaseLock.h>

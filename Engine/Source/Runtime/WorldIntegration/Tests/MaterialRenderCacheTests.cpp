@@ -1,9 +1,11 @@
-#include <AssetRuntime/Tests/LoaderTestSupport.h>
-#include <RenderBase/Tests/RecordingDevice.h>
+#include "TextureRenderCacheTestSupport.h"
+
+#include <AssetRuntime/Tests/SavedEntriesPreparer.h>
 
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
@@ -34,6 +36,7 @@
 // 읽고 캐시가 Ready로 만든 정보를 본다. 순서는 시험이 정한다(Settle — 시간에 기대지 않는다).
 using namespace rocks;
 using namespace rocks::asset_test;
+using namespace rocks::texture_cache_test;
 using rocks::render::testing::RecordingDevice;
 
 namespace material_render_cache_tests_file {
@@ -75,7 +78,8 @@ struct MaterialCacheRig {
     MaterialCacheRig() noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
           files(allocator), paths(allocator), packages(allocator), handles(allocator),
-          io(allocator), worker(allocator), device(allocator), lane(allocator, device) {
+          payload(allocator), preparer(allocator), io(allocator), worker(allocator),
+          device(allocator), lane(allocator, device) {
         ready = RegisterTextureTypes(modules).IsOk() && RegisterMaterialTypes(modules).IsOk() &&
                 names.Initialize().IsOk();
         RegistryOptions options;
@@ -89,7 +93,8 @@ struct MaterialCacheRig {
             source = Move(made.Value());
         }
 
-        ready = ready && source.Get() != nullptr;
+        EnableTextureUploads(device);
+        ready = ready && source.Get() != nullptr && payload.Fill();
     }
 
     ~MaterialCacheRig() noexcept {
@@ -101,8 +106,12 @@ struct MaterialCacheRig {
     }
 
     // 패키지를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다(패키지는 장면이 끝날 때까지 쥔다).
-    bool Publish(uint64 id, RootRef<Package>&& package, ObjectHandle asset) noexcept {
-        Array<uint8> file = Write(allocator, *source, package.Handle(), CookedOptions());
+    // bulk는 bulk ref가 있는 패키지의 원천이다.
+    bool Publish(uint64 id, RootRef<Package>&& package, ObjectHandle asset,
+                 TestBulkSource* bulk = nullptr) noexcept {
+        PackageWriteOptions options = CookedOptions();
+        options.bulkSource = bulk;
+        Array<uint8> file = Write(allocator, *source, package.Handle(), options);
         if (file.IsEmpty()) {
             return false;
         }
@@ -148,7 +157,49 @@ struct MaterialCacheRig {
         return filled && Publish(id, Move(package.Value()), profile);
     }
 
-    bool AddToonProfile(uint64 id, float extinction) noexcept {
+    bool AddTexture(const TextureNode& node) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(node.id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle texture =
+            Make<Texture2D>(registry, GeneratedType<Texture2D>::Id(), package.Value().Handle(), "");
+        TestBulkSource bulk;
+        const bool filled = WithBorrow<Texture2D>(registry, texture, [&](Texture2D& value) {
+            return FillTexture(value, node, payload, bulk);
+        });
+        return filled && Publish(node.id, Move(package.Value()), texture, &bulk);
+    }
+
+    // 텍스처 표가 textures인 머티리얼 패키지다.
+    bool AddTextureMaterial(uint64 id, std::initializer_list<uint64> slots) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle material =
+            Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
+        const bool linked = WithBorrow<Material>(registry, material, [&](Material& value) {
+            for (const uint64 slot : slots) {
+                if (!registry.AddReference(access, material, value.referencedTextures,
+                                           HandleOf(slot))) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+        return linked && Publish(id, Move(package.Value()), material);
+    }
+
+    // pattern이 0이 아니면 확산 offset 패턴 텍스처다(먼저 넣은 텍스처).
+    bool AddToonProfile(uint64 id, float extinction, uint64 pattern = 0) noexcept {
         ObjectRegistry& registry = *source;
         auto package =
             NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
@@ -160,7 +211,12 @@ struct MaterialCacheRig {
                                                        package.Value().Handle(), "");
         const bool filled = WithBorrow<ToonProfile>(registry, profile, [&](ToonProfile& value) {
             value.shadowExtinction = extinction;
-            return value.TrySetDefaultRamps().IsOk();
+            const bool linked =
+                pattern == 0 || registry
+                                    .SetReference(registry.OwnerAccess(), profile,
+                                                  value.diffuseRampOffsetTexture, HandleOf(pattern))
+                                    .IsOk();
+            return linked && value.TrySetDefaultRamps().IsOk();
         });
         return filled && Publish(id, Move(package.Value()), profile);
     }
@@ -369,17 +425,47 @@ struct MaterialCacheRig {
         return linked && Publish(id, Move(package.Value()), instance);
     }
 
-    // 매니페스트를 검증하고 AssetManager·lane·캐시를 시작한다.
-    bool Start() noexcept {
+    // from이 쿠킹한 파일을 IO에, 항목을 준비자에 더한다(from은 이 rig보다 오래 산다 — byte를
+    // 빌린다).
+    bool AddFiles(const MaterialCacheRig& from) noexcept {
+        for (usize index = 0; index < from.files.Size(); ++index) {
+            if (!io.Add(from.paths[index].View(), from.files[index].View()) ||
+                !preparer.Save(from.manifest.entries[index])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // 디스크의 id들이 version의 내용이 되고(version은 시작하지 않은 rig다 — 같은 id의 패키지를 다시
+    // 만들려면 Registry가 따로 있어야 한다) AssetManager가 새 판으로 바꾼다.
+    bool Save(const MaterialCacheRig& version, std::initializer_list<uint64> ids) noexcept {
+        if (!AddFiles(version)) {
+            return false;
+        }
+
+        Array<AssetId> assets(allocator);
+        for (const uint64 id : ids) {
+            if (!assets.TryPushBack(FixedId(id))) {
+                return false;
+            }
+        }
+
+        return manager->RefreshAssets(assets.View()).IsOk() && manager->Pump().IsOk() &&
+               manager->PendingRefreshes() == 0;
+    }
+
+    // 매니페스트를 검증하고 AssetManager·lane·캐시를 시작한다. refreshable이면 준비자가 있는 원천
+    // 모드다(Save).
+    bool Start(bool refreshable = false) noexcept {
         FillManifestHeader(manifest);
         if (!ValidateCookedManifest(manifest, allocator)) {
             return false;
         }
 
-        for (usize index = 0; index < files.Size(); ++index) {
-            if (!io.Add(paths[index].View(), files[index].View())) {
-                return false;
-            }
+        if (!AddFiles(*this)) {
+            return false;
         }
 
         constexpr uint64 ManagerContextHigh = 0x4d52434d4752ull;
@@ -393,6 +479,7 @@ struct MaterialCacheRig {
         config.loader.worker = &worker;
         config.registryContext = ContextId{ManagerContextHigh, 1};
         config.registryOptions.names = &names;
+        config.preparer = refreshable ? &preparer : nullptr;
         auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
         if (!made) {
             return false;
@@ -466,6 +553,72 @@ struct MaterialCacheRig {
         return false;
     }
 
+    // 읽기·올리기·통지·준비를 끝까지 한 번씩 돌린다.
+    bool RunFrame() noexcept {
+        if (!Settle()) {
+            return false;
+        }
+
+        (void)textures->Update();
+        auto marker = lane.PostMarker();
+        notices.Clear();
+        if (!marker || !lane.WaitMarker(marker.Value()) || !lane.Notices().TakeAll(notices)) {
+            return false;
+        }
+
+        (void)textures->HandleNotices(notices.View());
+        (void)materials->Update();
+        return true;
+    }
+
+    // 텍스처를 쓰는 머티리얼이 처음 Ready가 되게 돌린다. 첫 프레임에 머티리얼이 텍스처를 얻고 다음
+    // 프레임에 그 텍스처가 올라간다.
+    bool RunTexturedStart() noexcept {
+        return RunFrame() && RunFrame();
+    }
+
+    // 텍스처의 새 판을 옮긴 뒤 머티리얼의 새 판을 verdict로 판정해 옮긴다. 새 판이 된 머티리얼은
+    // changed, 텍스처만 바뀐 머티리얼은 refilled에 남는다. 옮긴 머티리얼 수를 준다.
+    uint32 PublishAll(MaterialNextVerdict verdict = MaterialNextVerdict::Publish) noexcept {
+        changedTextures.Clear();
+        changed.Clear();
+        refilled.Clear();
+        (void)textures->PublishNext(changedTextures);
+        if (!changed.TryReserve(materials->Count()) || !refilled.TryReserve(materials->Count())) {
+            return 0;
+        }
+
+        return materials->PublishNext(
+            changedTextures.View(),
+            [](void* context, AssetId, const MaterialRenderInfo&) noexcept {
+                return *static_cast<MaterialNextVerdict*>(context);
+            },
+            &verdict, changed, refilled);
+    }
+
+    void ReleaseRetired() noexcept {
+        materials->ReleaseRetired(materials->RetiredCount());
+        textures->ReleaseRetired(textures->RetiredCount());
+    }
+
+    MaterialRenderInfo InfoOf(uint64 id) const noexcept {
+        MaterialRenderInfo info;
+        CHECK(materials->Find(FixedId(id), info));
+        return info;
+    }
+
+    TextureRenderInfo TextureOf(uint64 id) const noexcept {
+        TextureRenderInfo info;
+        CHECK(textures->Find(FixedId(id), info));
+        return info;
+    }
+
+    // 상주 단위 수다.
+    usize ResidentUnits() noexcept {
+        AssetManagerSnapshot snapshot(allocator);
+        return manager->Describe(snapshot) ? snapshot.units.Size() : 0;
+    }
+
     // 닫는 순서(위 주석)다. 두 번째 호출은 무동작이다.
     void Close() noexcept {
         if (materials) {
@@ -500,6 +653,8 @@ struct MaterialCacheRig {
     Array<RootRef<Package>> packages;
     Array<MadeHandle> handles;
     StringView root = "cooked";
+    TexturePayload payload;
+    SavedEntriesPreparer preparer;
     TestPackageIo io;
     TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;
@@ -508,6 +663,10 @@ struct MaterialCacheRig {
     bool laneStarted = false;
     UniquePtr<TextureRenderCache> textures;
     UniquePtr<MaterialRenderCache> materials;
+    Array<render::RenderNotice> notices{allocator};
+    Array<AssetId> changedTextures{allocator};
+    Array<AssetId> changed{allocator};
+    Array<AssetId> refilled{allocator};
     bool ready = false;
 };
 
@@ -704,6 +863,383 @@ TEST(WorldIntegration_MaterialRenderCacheSparseVolumeTextures) {
 
     CHECK(rig.materials->Release(FixedId(VolumeInstance)));
     CHECK(rig.materials->Release(FixedId(VolumeMaterial)));
+}
+
+// 텍스처를 쓰는 머티리얼 시험의 에셋이다(AssetId 오름차순).
+constexpr uint64 TextureA = 0x31;
+constexpr uint64 TextureB = 0x32;
+constexpr uint64 TexturedMaterial = 0x41;
+constexpr uint64 OtherMaterial = 0x42;
+
+TextureNode ChangedTexture(uint64 id) noexcept {
+    TextureNode node{id};
+    node.alpha = TextureSwizzle::Zero;
+    return node;
+}
+
+// profile 둘을 쓰는 RootMaterial을 Ready로 만든다.
+bool StartProfiles(MaterialCacheRig& rig) noexcept {
+    const uint64 slots[2] = {ProfileA, ProfileB};
+    return rig.ready && rig.AddProfile(ProfileA, DistanceA) &&
+           rig.AddProfile(ProfileB, DistanceB) && rig.AddMaterial(RootMaterial, slots) &&
+           rig.Start(true) && rig.materials->Acquire(FixedId(RootMaterial)).IsOk() &&
+           rig.RunFrame() && rig.InfoOf(RootMaterial).state == MaterialRenderState::Ready;
+}
+
+// RootMaterial의 profile 칸을 slots로 저장한 판이다.
+bool CookProfiles(MaterialCacheRig& version, const uint64 (&slots)[2]) noexcept {
+    return version.ready && version.AddProfile(ProfileA, DistanceA) &&
+           version.AddProfile(ProfileB, DistanceB) && version.AddMaterial(RootMaterial, slots);
+}
+
+// TextureA를 쓰는 TexturedMaterial을 Ready로 만든다.
+bool StartTextured(MaterialCacheRig& rig) noexcept {
+    return rig.ready && rig.AddTexture({TextureA}) && rig.AddTexture({TextureB}) &&
+           rig.AddTextureMaterial(TexturedMaterial, {TextureA}) && rig.Start(true) &&
+           rig.materials->Acquire(FixedId(TexturedMaterial)).IsOk() && rig.RunTexturedStart() &&
+           rig.InfoOf(TexturedMaterial).state == MaterialRenderState::Ready;
+}
+
+// 새 판: 준비하는 동안 Find는 옛 desc다. 판정이 Wait면 다음에 다시 묻고, Publish면 바뀐 id를
+// 알린다. 옛 desc와 값은 ReleaseRetired까지 읽을 수 있다.
+TEST(WorldIntegration_MaterialRenderCacheRefresh) {
+    MaterialCacheRig version;
+    REQUIRE(CookProfiles(version, {ProfileB, ProfileA}));
+    MaterialCacheRig rig;
+    REQUIRE(StartProfiles(rig));
+    MaterialRenderCache& cache = *rig.materials;
+    const MaterialRenderInfo old = rig.InfoOf(RootMaterial);
+    REQUIRE(rig.Save(version, {RootMaterial}));
+    CHECK(cache.Update() == 0 && cache.NextCount() == 1 && !cache.HasReadyNext());
+    CHECK(rig.PublishAll() == 0 && rig.changed.IsEmpty());
+    REQUIRE(rig.RunFrame());
+    CHECK(cache.HasReadyNext() && rig.InfoOf(RootMaterial).desc == old.desc);
+    CHECK(rig.PublishAll(MaterialNextVerdict::Wait) == 0 && rig.changed.IsEmpty());
+    CHECK(cache.HasReadyNext() && rig.InfoOf(RootMaterial).desc == old.desc);
+
+    CHECK(rig.PublishAll() == 1);
+    REQUIRE(rig.changed.Size() == 1);
+    CHECK(rig.changed[0] == FixedId(RootMaterial));
+    const MaterialRenderInfo fresh = rig.InfoOf(RootMaterial);
+    REQUIRE(fresh.state == MaterialRenderState::Ready && fresh.desc != nullptr);
+    REQUIRE(fresh.subsurfaceProfileAssets.Size() == 2 && old.subsurfaceProfileAssets.Size() == 2);
+    CHECK(fresh.desc != old.desc && fresh.subsurfaceProfileAssets[0] == FixedId(ProfileB));
+    CHECK(fresh.subsurfaceProfileSettings[0].meanFreePathDistance == DistanceB);
+    CHECK(!old.refreshFailed && !fresh.refreshFailed);
+    CHECK(old.subsurfaceProfileAssets[0] == FixedId(ProfileA) &&
+          old.desc->subsurfaceProfileCount == 2);
+    CHECK(cache.NextCount() == 0 && cache.RetiredCount() == 1);
+    rig.ReleaseRetired();
+    CHECK(cache.RetiredCount() == 0);
+    REQUIRE(rig.RunFrame());
+    CHECK(cache.NextCount() == 0 && rig.PublishAll() == 0);
+    REQUIRE(cache.Release(FixedId(RootMaterial)));
+}
+
+// 새 판의 실패(해석·로드·셰이더 판정)마다 옛 판이 남고 고쳐 저장하면 바뀐다. 의존 에셋을 고쳐
+// 저장해도(머티리얼은 상주하지 않아 판 번호가 그대로다) 다시 시도한다.
+TEST(WorldIntegration_MaterialRenderCacheRefreshFailure) {
+    enum class Failure : uint8 {
+        Resolve,
+        Load,
+        Shader
+    };
+    for (const Failure failure : {Failure::Resolve, Failure::Load, Failure::Shader}) {
+        MaterialCacheRig broken;
+        if (failure == Failure::Resolve) {
+            REQUIRE(CookProfiles(broken, {ProfileB, 0}));
+        } else {
+            REQUIRE(CookProfiles(broken, {ProfileB, ProfileB}));
+        }
+
+        MaterialCacheRig repaired;
+        REQUIRE(CookProfiles(repaired, {ProfileB, ProfileA}));
+        MaterialCacheRig rig;
+        REQUIRE(StartProfiles(rig));
+        MaterialRenderCache& cache = *rig.materials;
+        const MaterialRenderInfo old = rig.InfoOf(RootMaterial);
+        REQUIRE(rig.Save(broken, {RootMaterial}));
+        TestPackageIo::File* file = rig.io.FindFile(broken.paths[2].View());
+        REQUIRE(file != nullptr);
+        file->completeError = failure == Failure::Load ? ErrorCode::IoError : ErrorCode::None;
+        CHECK(cache.Update() == 0 && cache.NextCount() == 1);
+        REQUIRE(rig.RunFrame());
+        if (failure == Failure::Shader) {
+            CHECK(cache.HasReadyNext());
+            CHECK(rig.PublishAll(MaterialNextVerdict::Drop) == 0 && rig.changed.IsEmpty());
+        }
+
+        CHECK(cache.NextCount() == 0 && cache.RetiredCount() == 0);
+        CHECK(rig.InfoOf(RootMaterial).desc == old.desc);
+        CHECK(rig.InfoOf(RootMaterial).refreshFailed);
+        REQUIRE(rig.RunFrame());
+        CHECK(cache.NextCount() == 0);
+
+        // 실패했다는 표시는 다음 판이 보일 때까지 남는다(준비하는 동안에도).
+        REQUIRE(rig.Save(repaired, {RootMaterial}));
+        REQUIRE(rig.RunFrame());
+        REQUIRE(rig.RunFrame());
+        CHECK(cache.HasReadyNext() && rig.InfoOf(RootMaterial).refreshFailed);
+        CHECK(rig.PublishAll() == 1);
+        CHECK(!rig.InfoOf(RootMaterial).refreshFailed);
+        CHECK(rig.InfoOf(RootMaterial).subsurfaceProfileAssets[1] == FixedId(ProfileA));
+        rig.ReleaseRetired();
+    }
+
+    // 텍스처를 잘못 저장하면 그것을 가리키는 머티리얼의 새 판도 로드하지 못한다. 텍스처만 고쳐
+    // 저장해도 둘 다 새 판이 된다.
+    MaterialCacheRig broken;
+    REQUIRE(broken.ready && broken.AddTexture(ChangedTexture(TextureA)));
+    MaterialCacheRig repaired;
+    TextureNode good{TextureA};
+    good.alpha = TextureSwizzle::R;
+    REQUIRE(repaired.ready && repaired.AddTexture(good));
+    MaterialCacheRig rig;
+    REQUIRE(StartTextured(rig));
+    const MaterialRenderInfo old = rig.InfoOf(TexturedMaterial);
+    REQUIRE(rig.Save(broken, {TextureA}));
+    TestPackageIo::File* file = rig.io.FindFile(broken.paths[0].View());
+    REQUIRE(file != nullptr);
+    file->completeError = ErrorCode::IoError;
+    REQUIRE(rig.RunFrame());
+    REQUIRE(rig.RunFrame());
+    CHECK(rig.materials->NextCount() == 0 && rig.textures->NextCount() == 0);
+    CHECK(rig.InfoOf(TexturedMaterial).desc == old.desc);
+    REQUIRE(rig.Save(repaired, {TextureA}));
+    for (uint32 frame = 0; frame < 4; ++frame) {
+        REQUIRE(rig.RunFrame());
+        (void)rig.PublishAll();
+    }
+
+    CHECK(rig.materials->NextCount() == 0 && rig.textures->NextCount() == 0);
+    CHECK(rig.TextureOf(TextureA).swizzle.alpha == graphics::SwizzleSource::Red);
+    CHECK(rig.InfoOf(TexturedMaterial).desc != old.desc);
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot ==
+          rig.TextureOf(TextureA).handle.slot);
+    rig.ReleaseRetired();
+}
+
+// 첫 로드가 Failed인 머티리얼은 고쳐 저장하면 살아난다. 준비하는 동안 또 저장하면 마지막 판만
+// 보인다.
+TEST(WorldIntegration_MaterialRenderCacheRefreshRecovers) {
+    MaterialCacheRig repaired;
+    REQUIRE(CookProfiles(repaired, {ProfileA, ProfileB}));
+    MaterialCacheRig last;
+    REQUIRE(CookProfiles(last, {ProfileB, ProfileA}));
+    MaterialCacheRig rig;
+    REQUIRE(CookProfiles(rig, {ProfileA, 0}));
+    REQUIRE(rig.Start(true));
+    REQUIRE(rig.materials->Acquire(FixedId(RootMaterial)));
+    REQUIRE(rig.RunFrame());
+    CHECK(rig.InfoOf(RootMaterial).state == MaterialRenderState::Failed);
+    CHECK(rig.materials->Update() == 0 && rig.materials->NextCount() == 0);
+    REQUIRE(rig.Save(repaired, {RootMaterial}));
+    REQUIRE(rig.RunFrame());
+    REQUIRE(rig.RunFrame());
+    CHECK(rig.materials->HasReadyNext());
+    REQUIRE(rig.Save(last, {RootMaterial}));
+    CHECK(rig.materials->Update() == 0 && !rig.materials->HasReadyNext());
+    REQUIRE(rig.RunFrame());
+    CHECK(rig.PublishAll() == 1);
+    const MaterialRenderInfo info = rig.InfoOf(RootMaterial);
+    REQUIRE(info.state == MaterialRenderState::Ready && info.error == ErrorCode::None);
+    CHECK(info.subsurfaceProfileAssets[0] == FixedId(ProfileB));
+    rig.ReleaseRetired();
+}
+
+// 텍스처를 저장하면 그 텍스처를 가리키는 머티리얼도 새 판을 준비한다. 텍스처가 준비되지 않았으면
+// 머티리얼의 새 판은 기다리고, 텍스처가 바뀌는 자리에서 옛 판의 handle을 새로 채워 다시 보낸다.
+// 다른 텍스처를 쓰는 머티리얼은 그대로다.
+TEST(WorldIntegration_MaterialRenderCacheRefreshTexture) {
+    MaterialCacheRig version;
+    REQUIRE(version.ready && version.AddTexture(ChangedTexture(TextureA)));
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready && rig.AddTexture({TextureA}) && rig.AddTexture({TextureB}) &&
+            rig.AddTextureMaterial(TexturedMaterial, {TextureA, TextureB}) &&
+            rig.AddTextureMaterial(OtherMaterial, {TextureB}) && rig.Start(true));
+    MaterialRenderCache& cache = *rig.materials;
+    REQUIRE(cache.Acquire(FixedId(TexturedMaterial)));
+    REQUIRE(cache.Acquire(FixedId(OtherMaterial)));
+    REQUIRE(rig.RunTexturedStart());
+    const MaterialRenderInfo old = rig.InfoOf(TexturedMaterial);
+    const MaterialRenderInfo other = rig.InfoOf(OtherMaterial);
+    REQUIRE(old.state == MaterialRenderState::Ready && other.state == MaterialRenderState::Ready);
+    const render::RenderHandle oldTexture = rig.TextureOf(TextureA).handle;
+    CHECK(old.desc->textures[0].slot == oldTexture.slot);
+    CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 1);
+
+    REQUIRE(rig.Save(version, {TextureA}));
+    (void)rig.textures->Update();
+    (void)cache.Update();
+    CHECK(rig.textures->NextCount() == 1 && cache.NextCount() == 1);
+    // 머티리얼을 먼저 읽어도 텍스처의 새 판이 옮겨지기 전에는 Ready가 아니다.
+    REQUIRE(rig.RunFrame());
+    CHECK(rig.textures->HasReadyNext() && !cache.HasReadyNext());
+    CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 2);
+
+    CHECK(rig.PublishAll() == 0);
+    REQUIRE(rig.changedTextures.Size() == 1 && rig.refilled.Size() == 1);
+    CHECK(rig.changed.IsEmpty() && rig.refilled[0] == FixedId(TexturedMaterial));
+    const render::RenderHandle newTexture = rig.TextureOf(TextureA).handle;
+    CHECK(!(newTexture == oldTexture));
+    CHECK(rig.InfoOf(TexturedMaterial).desc == old.desc);
+    CHECK(old.desc->textures[0].slot == newTexture.slot);
+    CHECK(old.desc->textures[1].slot == rig.TextureOf(TextureB).handle.slot);
+
+    CHECK(cache.Update() == 1 && cache.HasReadyNext());
+    CHECK(rig.PublishAll() == 1 && rig.changed.Size() == 1 && rig.refilled.IsEmpty());
+    const MaterialRenderInfo fresh = rig.InfoOf(TexturedMaterial);
+    CHECK(fresh.desc != old.desc && fresh.desc->textures[0].slot == newTexture.slot);
+    CHECK(rig.InfoOf(OtherMaterial).desc == other.desc);
+    // 옛 판이 텍스처 사용자를 쥐고 있다가 놓는다.
+    CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 2);
+    rig.ReleaseRetired();
+    CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 1);
+    REQUIRE(rig.lane.DrainRetires());
+    CHECK(rig.lane.Handles().Count() == 2);
+    REQUIRE(cache.Release(FixedId(TexturedMaterial)));
+    REQUIRE(cache.Release(FixedId(OtherMaterial)));
+    CHECK(rig.textures->Count() == 0);
+}
+
+// toon 패턴 텍스처의 새 판은 그 텍스처를 쓰는 머티리얼의 패턴 handle을 제자리에서 바꾸고, 텍스처
+// 사용자는 옛 판을 놓을 때 준다.
+TEST(WorldIntegration_MaterialRenderCacheRefreshToonPattern) {
+    const uint64 slots[2] = {ToonA, ToonB};
+    const auto cook = [&slots](MaterialCacheRig& rig) noexcept {
+        return rig.ready && rig.AddTexture({TextureA}) &&
+               rig.AddToonProfile(ToonA, ExtinctionA, TextureA) &&
+               rig.AddToonProfile(ToonB, ExtinctionB) && rig.AddToonMaterial(RootMaterial, slots);
+    };
+    MaterialCacheRig version;
+    REQUIRE(cook(version));
+    MaterialCacheRig rig;
+    REQUIRE(cook(rig) && rig.Start(true));
+    MaterialRenderCache& cache = *rig.materials;
+    REQUIRE(cache.Acquire(FixedId(RootMaterial)));
+    REQUIRE(rig.RunTexturedStart());
+    const MaterialRenderInfo old = rig.InfoOf(RootMaterial);
+    REQUIRE(old.state == MaterialRenderState::Ready && old.toonProfiles.Size() == 2);
+    const render::RenderHandle oldTexture = rig.TextureOf(TextureA).handle;
+    CHECK(old.toonProfiles[0]->patterns[0].texture.slot == oldTexture.slot);
+    CHECK(old.toonProfiles[0]->patterns[0].width != 0);
+    CHECK(old.toonProfiles[1]->patterns[0].texture == render::RenderTextureRef{});
+    CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 1);
+
+    REQUIRE(rig.Save(version, {TextureA}));
+    (void)rig.textures->Update();
+    (void)cache.Update();
+    REQUIRE(rig.RunFrame());
+    REQUIRE(rig.textures->HasReadyNext());
+    (void)rig.PublishAll();
+    const render::RenderHandle newTexture = rig.TextureOf(TextureA).handle;
+    CHECK(!(newTexture == oldTexture));
+    const MaterialRenderInfo fresh = rig.InfoOf(RootMaterial);
+    REQUIRE(fresh.toonProfiles.Size() == 2);
+    CHECK(fresh.toonProfiles[0]->patterns[0].texture.slot == newTexture.slot);
+    CHECK(rig.refilled.Size() + rig.changed.Size() == 1);
+    // 남은 새 판도 옮긴다.
+    (void)cache.Update();
+    (void)rig.PublishAll();
+    rig.ReleaseRetired();
+    CHECK(cache.NextCount() == 0 && rig.textures->UsersOf(FixedId(TextureA)) == 1);
+    REQUIRE(cache.Release(FixedId(RootMaterial)));
+    CHECK(rig.textures->Count() == 0);
+}
+
+// 텍스처의 차원이 바뀌면 옛 판의 칸은 비운다(옛 셰이더는 옛 차원으로 읽는다). 새 판은 새 handle을
+// 받는다.
+TEST(WorldIntegration_MaterialRenderCacheRefreshTextureDimension) {
+    MaterialCacheRig version;
+    TextureNode array{TextureA};
+    array.dimension = TextureDimension::Texture2DArray;
+    REQUIRE(version.ready && version.AddTexture(array));
+    MaterialCacheRig rig;
+    REQUIRE(StartTextured(rig));
+    const MaterialRenderInfo old = rig.InfoOf(TexturedMaterial);
+    REQUIRE(rig.Save(version, {TextureA}));
+    REQUIRE(rig.RunFrame());
+    REQUIRE(rig.RunFrame());
+    REQUIRE(rig.textures->HasReadyNext());
+    CHECK(rig.PublishAll() == 0 && rig.refilled.Size() == 1);
+    CHECK(rig.TextureOf(TextureA).dimension == graphics::TextureDimension::Texture2DArray);
+    CHECK(old.desc->textures[0].slot == render::RenderTextureRef{}.slot);
+    CHECK(rig.materials->Update() == 1);
+    CHECK(rig.PublishAll() == 1);
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot ==
+          rig.TextureOf(TextureA).handle.slot);
+    rig.ReleaseRetired();
+}
+
+// 텍스처의 새 판을 준비하는 동안 처음 준비된 머티리얼은 그 칸을 비우고 Ready가 된다. 텍스처의 새
+// 판이 실패하면 바뀐 텍스처가 없어도 옛 handle로 칸을 채워 다시 보낸다.
+TEST(WorldIntegration_MaterialRenderCacheRefreshTextureFailureFillsBlank) {
+    MaterialCacheRig version;
+    REQUIRE(version.ready && version.AddTexture(ChangedTexture(TextureA)));
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready && rig.AddTexture({TextureA}) && rig.AddTexture({TextureB}) &&
+            rig.AddTextureMaterial(TexturedMaterial, {TextureA}) &&
+            rig.AddTextureMaterial(OtherMaterial, {TextureA}) && rig.Start(true));
+    MaterialRenderCache& cache = *rig.materials;
+    REQUIRE(cache.Acquire(FixedId(TexturedMaterial)));
+    REQUIRE(rig.RunTexturedStart());
+    const render::RenderHandle texture = rig.TextureOf(TextureA).handle;
+    REQUIRE(!texture.IsNull());
+    // 두 번째 머티리얼은 읽었지만 아직 풀지 않았다.
+    REQUIRE(cache.Acquire(FixedId(OtherMaterial)));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Save(version, {TextureA}));
+    TestPackageIo::File* file = rig.io.FindFile(version.paths[0].View());
+    REQUIRE(file != nullptr);
+    file->completeError = ErrorCode::IoError;
+    (void)rig.textures->Update();
+    (void)cache.Update();
+    const MaterialRenderInfo other = rig.InfoOf(OtherMaterial);
+    REQUIRE(other.state == MaterialRenderState::Ready);
+    CHECK(other.desc->textures[0].slot == render::RenderTextureRef{}.slot);
+    CHECK(cache.HasBlankTextures());
+    CHECK(rig.PublishAll() == 0 && rig.refilled.IsEmpty() && cache.HasBlankTextures());
+
+    REQUIRE(rig.RunFrame());
+    CHECK(rig.textures->NextCount() == 0 && cache.NextCount() == 0);
+    CHECK(rig.PublishAll() == 0 && rig.changedTextures.IsEmpty());
+    REQUIRE(rig.refilled.Size() == 1);
+    CHECK(rig.refilled[0] == FixedId(OtherMaterial) && !cache.HasBlankTextures());
+    CHECK(rig.InfoOf(OtherMaterial).desc->textures[0].slot == texture.slot);
+    CHECK(rig.PublishAll() == 0 && rig.refilled.IsEmpty());
+}
+
+// 새 판을 준비하는 동안의 Release·Shutdown은 두 판의 텍스처 사용자와 lease를 모두 놓는다.
+TEST(WorldIntegration_MaterialRenderCacheRefreshRelease) {
+    MaterialCacheRig version;
+    REQUIRE(version.ready && version.AddTexture({TextureA}) && version.AddTexture({TextureB}) &&
+            version.AddTextureMaterial(TexturedMaterial, {TextureB}));
+    for (const bool shutdown : {false, true}) {
+        for (const bool prepared : {false, true}) {
+            MaterialCacheRig rig;
+            REQUIRE(StartTextured(rig));
+            REQUIRE(rig.Save(version, {TexturedMaterial}));
+            CHECK(rig.materials->Update() == 0 && rig.materials->NextCount() == 1);
+            if (prepared) {
+                REQUIRE(rig.RunFrame());
+                REQUIRE(rig.RunFrame());
+                CHECK(rig.materials->HasReadyNext() && rig.textures->Count() == 2);
+            }
+
+            if (shutdown) {
+                rig.materials->Shutdown();
+            } else {
+                REQUIRE(rig.materials->Release(FixedId(TexturedMaterial)));
+            }
+
+            CHECK(rig.materials->Count() == 0 && rig.textures->Count() == 0);
+            for (uint32 round = 0; round < 4; ++round) {
+                REQUIRE(rig.Settle());
+            }
+
+            CHECK(rig.ResidentUnits() == 0);
+        }
+    }
 }
 
 } // namespace material_render_cache_tests_file

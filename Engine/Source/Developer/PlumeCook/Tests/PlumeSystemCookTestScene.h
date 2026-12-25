@@ -30,6 +30,7 @@
 #include <Plume/PlumeScriptVersion.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystem.h>
+#include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCook/PlumeSystemCook.h>
 #include <PlumeSchema/PlumeCallNodeProperties.h>
 #include <TestSupport/Test.h>
@@ -90,7 +91,13 @@ struct SystemCookShape {
     // 기록은 <이미터 이름>.MeshLod).
     bool writeMeshLod = false;
     int32 meshLod = 0;
+    // 객체 User 선언 둘(User.Thing object·User.Mesh staticMesh — 기본 객체 없음)을 두는가다(PU7d3b
+    // 컴포넌트 객체 override 로드 시험).
+    bool objectUsers = false;
 };
+
+inline constexpr StringView SystemCookObjectThingName = "User.Thing";
+inline constexpr StringView SystemCookObjectMeshName = "User.Mesh";
 
 inline constexpr StringView SystemCookMeshLodName = "Emitter.MeshLod";
 
@@ -346,6 +353,26 @@ struct SystemCookScene {
             return Objects()
                 .SetElementReference(Access(), system, value.emitters, added.Value(), slot.emitter,
                                      emitter)
+                .IsOk();
+        });
+        if (shape.objectUsers) {
+            AddObjectUser(SystemCookObjectThingName, PlumeTypes::Object);
+            AddObjectUser(SystemCookObjectMeshName, PlumeTypes::StaticMesh);
+        }
+    }
+
+    // 객체 User 선언 하나(값 byte 없음)와 빈 객체 원소를 시스템에 더한다.
+    void AddObjectUser(StringView name, PlumeTypeId type) noexcept {
+        WithOwner<PlumeSystem>(system, [&](PlumeSystem& value) noexcept {
+            auto added = value.userParameters.TryEmplaceBack(value.userParameters.GetAllocator());
+            if (!added) {
+                return false;
+            }
+
+            added.Value()->name = env.Intern(name);
+            added.Value()->type = env.Intern(PlumeTypeRegistry::Name(type));
+            return Objects()
+                .AddReference(Access(), system, value.userParameterObjects, ObjectHandle{})
                 .IsOk();
         });
     }

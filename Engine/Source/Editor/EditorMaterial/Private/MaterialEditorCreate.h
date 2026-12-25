@@ -28,7 +28,8 @@ Result<void> FillNewMaterialGraph(const nodegraph::NodeTypeRegistry& registry,
                                   nodegraph::GraphDocumentLayout& layout) noexcept;
 
 // 새 머티리얼 에셋 만들기의 init 몸체다(5.8절 ME1d 세부 3 — EditorAssetSession::CreateAsset이
-// 부른다): args.object를 Material로 쓰기 빌려 그 graph·layout에 FillNewMaterialGraph를 한다.
+// 부른다): args.object를 Material로 쓰기 빌려 그 graph·layout에 FillNewMaterialGraph를 하고
+// 쓰임(usage)에 정점 입력 StaticMesh를 더한다(없으면 어떤 셰이더도 컴파일되지 않는다).
 // 실패하면 args.failure에 진단(코드 None, 오류, args.asset)을 남긴다.
 //
 // 오류: registry의 Name pool이 패키지 Registry의 pool과 다름 InvalidArgument, 객체 조회 오류(대표

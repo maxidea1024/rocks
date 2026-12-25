@@ -1,0 +1,23 @@
+// 텍스처 미리보기의 배경 PS다(Docs/Design/TextureEditor.ko.md 7.1절). FullscreenTriangleVertex와 짝을
+// 이루어 렌더 타깃 전체를 불투명하게 채운다. 이어지는 TextureInspector pass가 텍스처를 그 위에 알파로
+// 섞는다. 바둑판은 대상 픽셀 격자에 고정이다(텍스처를 움직여도 따라오지 않는다). 출력은 선형 색이고
+// sRGB 부호화는 대상 view가 한다.
+
+// 그리기별 상수 Background는 C++ RenderBase/EngineShaderTypes.h TexturePreviewBackgroundConstants의 생성
+// 원문이다(64 byte): mapping(대상 uv → 텍스처 uv 배율 xy·더하는 값 zw), color(rgb 단색, w 1이면 텍스처
+// 밖도 바둑판), light(rgb 밝은 칸, w 칸 크기 픽셀), dark(rgb 어두운 칸, w 1이면 텍스처 뒤가 바둑판).
+#include "/Engine/Generated/RenderBase/TexturePreviewBackgroundConstants.rsh"
+
+float4 TexturePreviewBackgroundPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
+    : SV_Target0 {
+    const float2 mapped = uv * Background.mapping.xy + Background.mapping.zw;
+    const bool inside = all(mapped >= 0.0) && all(mapped <= 1.0);
+    const float checkered = inside ? Background.dark.w : Background.color.w;
+    if (checkered == 0.0) {
+        return float4(Background.color.rgb, 1.0);
+    }
+
+    const float2 cell = floor(position.xy / max(Background.light.w, 1.0));
+    const bool odd = frac((cell.x + cell.y) * 0.5) != 0.0;
+    return float4(odd ? Background.dark.rgb : Background.light.rgb, 1.0);
+}

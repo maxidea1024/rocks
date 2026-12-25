@@ -23,8 +23,8 @@ struct CustomHlslProperties {
           additionalDefines(allocator), includeFilePaths(allocator) {
     }
 
-    // HLSL 본문이다. UE 생성자는 이름 없는 입력 하나를 더하지만 Rocks 새 노드는 입력이 없다(배열
-    // 기본값은 정적 data로 주지 않는다).
+    // HLSL 본문이다. 노드 메뉴로 만든 새 노드에는 이름 없는 입력이 하나 있다(MaterialGraphSchema
+    // WriteNewNodeProperties — UE 생성자와 같다).
     ROCKS_PROPERTY(Edit, Category = "Custom", MultiLine) String code;
     ROCKS_PROPERTY(Edit, Category = "Custom")
     CustomOutputType outputType = CustomOutputType::Float3;

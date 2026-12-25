@@ -461,6 +461,12 @@ void PostProcessAssetCache::CurveReady(const ComponentAssetReady& ready) noexcep
         }
     }
 
+    if (error != ErrorCode::None && ready.refreshed) {
+        // 새 판을 읽지 못했다. 옛 값을 그대로 쓴다.
+        ready.loader->KeepCurrentVersion(ready, error);
+        return;
+    }
+
     if (error != ErrorCode::None) {
         ReportCurve(ready.slot, ready.asset, error);
     }

@@ -356,7 +356,7 @@ TEST(ToolElements_CustomDialogSpacingFollowsTheme) {
     // +10(바탕 +2와 합)이다.
     const float boxLeft = left(*box.Value());
     const Vec4 area = DefaultMetricValue(CustomDialogButtonAreaPaddingMetric);
-    REQUIRE(editor->Set<Vec4>(CustomDialogRootPaddingMetric.name, Vec4(6, 6, 6, 6)));
+    REQUIRE(editor->Set<Vec4>(CustomDialogRootPaddingMetric.name, Vec4(10, 10, 10, 10)));
     REQUIRE(editor->Set<Vec4>(CustomDialogButtonAreaPaddingMetric.name,
                               Vec4(area.x, area.y + 3, area.z, area.w)));
     REQUIRE(editor->Set<Vec4>(CustomDialogContentAreaPaddingMetric.name, Vec4(5, 0, 0, 0)));
@@ -364,7 +364,7 @@ TEST(ToolElements_CustomDialogSpacingFollowsTheme) {
     REQUIRE(editor->Set<float>(CustomDialogIconGapMetric.name,
                                DefaultMetricValue(CustomDialogIconGapMetric) + 3));
     REQUIRE(bench.Frame());
-    CHECK(dialog.Value()->GetPadding() == Vec4(6, 6, 6, 6));
+    CHECK(dialog.Value()->GetPadding() == Vec4(10, 10, 10, 10));
     CHECK(dialog.Value()->GetDesiredSize().y == height + 4 + 3);
     CHECK(left(*box.Value()) == boxLeft + 10);
     CHECK(gap() == 11.0f);

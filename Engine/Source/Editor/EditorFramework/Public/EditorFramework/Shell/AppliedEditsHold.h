@@ -1,0 +1,63 @@
+#pragma once
+
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
+
+namespace rocks::editor {
+
+class ShellAppliedEdits;
+
+// 편집 창이 붙잡은 에셋이다(Docs/Design/MaterialEditor 12.4절 — ShellAppliedEdits::Hold가 만든다).
+// 붙잡은 동안 고친 내용은 창의 미리보기 에셋에만 보이고, Apply해야 레벨과 Tryout에 보인다. 저장은
+// 적용으로 친다. 놓으면(Reset·소멸) 미리보기 에셋이 사라지고, 적용하지 않은 변경이 남아 있으면 다른
+// 에셋처럼 바로 보인다. 옮길 수 있고 복사할 수 없다.
+//
+// 수명: 문서를 닫기 전에(창 내용의 release) 놓는다. 셸 UI 스레드 전용이다.
+//
+// 사용 예(에셋 편집기 공장과 release):
+//   auto held = args.appliedEdits->Hold(material, previewId, settings.livePreview);
+//   ... component.SetMaterial(0, held.Value().HasPreview() ? previewId : material) ...
+//   if (discards) { (void)hold.Revert("Discard Material Changes"); }
+//   hold.Reset();
+class ROCKS_EDITORFRAMEWORK_API AppliedEditsHold {
+public:
+    AppliedEditsHold() noexcept = default;
+    AppliedEditsHold(AppliedEditsHold&& other) noexcept;
+    AppliedEditsHold& operator=(AppliedEditsHold&& other) noexcept;
+    AppliedEditsHold(const AppliedEditsHold&) = delete;
+    AppliedEditsHold& operator=(const AppliedEditsHold&) = delete;
+    ~AppliedEditsHold() noexcept;
+
+    bool IsActive() const noexcept {
+        return owner_ != nullptr;
+    }
+
+    // 미리보기 에셋을 읽을 수 있는가다. 거짓이면(새 패키지·읽기 전용) 창은 원래 에셋을 보인다.
+    bool HasPreview() const noexcept;
+    // 적용한 뒤 바뀌었는가다. undo로 돌아와도 바뀐 것으로 친다(UE도 undo 뒤 Apply가 켜진다).
+    bool HasUnapplied() const noexcept;
+    // 미리보기 에셋이 변경을 따라가는지 정한다. 켜면 바로 지금 상태로 맞춘다.
+    void SetLive(bool live) noexcept;
+    // 지금 상태를 적용한다. 미리보기도 맞춘다. 오류: 놓았으면 NotReady, 고치는 도중 Busy, 사본
+    // 쓰기 실패. 실패하면 적용한 상태는 그대로다.
+    Result<void> Apply() noexcept;
+    // 에셋을 적용한 상태로 되돌린다. title의 실행 취소 단계 하나다. 적용하지 않은 변경이 없으면
+    // 무동작 성공이다. 오류: 놓았거나 적용한 상태를 떠 두지 못했으면 NotReady,
+    // TransactionHistory::RestoreObject의 오류. 실패하면 문서는 그대로다(Error 로그).
+    Result<void> Revert(StringView title) noexcept;
+    // 놓는다(여러 번 불러도 된다).
+    void Reset() noexcept;
+
+private:
+    friend class ShellAppliedEdits;
+
+    AppliedEditsHold(ShellAppliedEdits& owner, AssetId asset) noexcept
+        : owner_(&owner), asset_(asset) {
+    }
+
+    ShellAppliedEdits* owner_ = nullptr;
+    AssetId asset_{};
+};
+
+} // namespace rocks::editor

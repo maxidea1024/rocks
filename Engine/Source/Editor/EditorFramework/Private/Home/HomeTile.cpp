@@ -122,7 +122,7 @@ void HomeTile::ApplyTextColors() noexcept {
     }
 
     // 올리거나 고른 타일은 흰 글이다(UE GetProjectTileFontColor). 없는 경로는 흐리다.
-    const ui::ColorRef dim = ui::ColorRef::FromTheme(ui::ThemeSlot::White25);
+    const ui::ColorRef dim = SubduedColor();
     const ui::ColorRef white = ui::ColorRef::FromTheme(ui::ThemeSlot::White);
     const bool active = IsHovered() || selected_;
     if (missing_) {

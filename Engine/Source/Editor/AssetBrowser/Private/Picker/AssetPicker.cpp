@@ -10,7 +10,6 @@
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
-#include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
@@ -112,9 +111,10 @@ Result<void> AssetPicker::BuildParts() noexcept {
     if (mode == AssetBrowserViewMode::Tiles) {
         auto tiles = SharedPtr<ui::TileView>::TryMake(allocator_, allocator_, *source_);
         if (tiles) {
-            auto sized = tiles.Value()->SetTileWidth(AssetBrowserTileWidth, false);
+            const AssetTileMetrics metrics = AssetTileMetricsOf(ThumbnailSize());
+            auto sized = tiles.Value()->SetTileWidth(metrics.Width(), false);
             if (sized) {
-                sized = tiles.Value()->SetRowHeight(AssetBrowserTileHeight);
+                sized = tiles.Value()->SetRowHeight(metrics.Height());
             }
 
             view = sized ? Result<SharedPtr<ui::ListView>>::Success(tiles.Value())
@@ -177,7 +177,7 @@ Result<void> AssetPicker::BuildParts() noexcept {
         }));
     list.SetOnItemDoubleClicked(
         Delegate<void(uint64)>::CreateLambda([self](uint64) noexcept { self->Confirm(); }));
-    footer.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    footer.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     stack_ = stack.Value();
     searchBox_ = search.Value();
     view_ = view.Value();
@@ -301,7 +301,7 @@ void AssetPicker::Refresh() noexcept {
 }
 
 AssetId AssetPicker::AssetIdOf(uint64 key) const noexcept {
-    return FindAssetOfViewKey(allocator_, session_.Service().Index(), model_, key);
+    return FindAssetOfViewKey(model_, key);
 }
 
 void AssetPicker::UpdateFooter() noexcept {

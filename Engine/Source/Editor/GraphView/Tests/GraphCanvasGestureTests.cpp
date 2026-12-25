@@ -53,6 +53,8 @@ constexpr Vec2 FarOrigin{3200, 3200};
 constexpr float FarSpacing = 400;
 // 노드 왼쪽 위에서 잡는 자리다(제목 칸 안).
 constexpr Vec2 GrabInset{12, 6};
+// 재경유 점의 핀 상자를 피해 누르는 자리다.
+constexpr Vec2 RerouteGrabInset{3, 3};
 // 노드·연결선이 없는 패널 점이다.
 constexpr Vec2 EmptyPoint{700, 560};
 // 지울 수 없는 시험 종류의 노드다(CanDelete 없음).
@@ -157,9 +159,10 @@ struct GestureBench {
     // 노드 제목 칸 안의 패널 점이다.
     Vec2 Grab(Guid node) noexcept {
         const GraphNodeElement* element = bench.canvas->FindNodeElement(node);
-        return element != nullptr
-                   ? bench.canvas->View().GraphToPanel(element->GraphPosition() + GrabInset)
-                   : Vec2{-1, -1};
+        return element != nullptr ? bench.canvas->View().GraphToPanel(
+                                        element->GraphPosition() +
+                                        (element->Content().reroute ? RerouteGrabInset : GrabInset))
+                                  : Vec2{-1, -1};
     }
 
     bool Down(Vec2 at) noexcept {
@@ -519,10 +522,17 @@ TEST(GraphView_CanvasGestureMarquee) {
     REQUIRE(gesture.Modifier(input::Key::LeftShift, false));
     CHECK(gesture.SelectionIs({SampleParamA, SampleParamB, SampleAdd, SampleReroute}));
 
-    // Alt 빼기.
+    // Alt는 자르기 선이다(11.4.15절 GD-V128 — 선택은 그대로다). 빼기는 Ctrl로 한다.
     REQUIRE(gesture.Modifier(input::Key::LeftAlt, true));
-    REQUIRE(gesture.Drag({380, 60}, {600, 150}));
+    REQUIRE(gesture.Down({380, 60}));
+    REQUIRE(gesture.Move({600, 150}));
+    CHECK(canvas.SliceLine() && !canvas.MarqueeBox());
+    REQUIRE(gesture.Up({600, 150}));
     REQUIRE(gesture.Modifier(input::Key::LeftAlt, false));
+    CHECK(gesture.SelectionIs({SampleParamA, SampleParamB, SampleAdd, SampleReroute}));
+    REQUIRE(gesture.Modifier(input::Key::LeftControl, true));
+    REQUIRE(gesture.Drag({380, 60}, {600, 150}));
+    REQUIRE(gesture.Modifier(input::Key::LeftControl, false));
     CHECK(gesture.SelectionIs({SampleParamA, SampleAdd, SampleReroute}));
 
     // Ctrl 반전(대칭차).

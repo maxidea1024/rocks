@@ -24,6 +24,10 @@ public:
     virtual AssetId Asset() const noexcept = 0;
     // 다음 Step에 이 창을 닫는다(이미 닫히는 중이면 아무것도 하지 않는다).
     virtual void RequestClose() noexcept = 0;
+    // 다음 프레임에 이 창의 툴바를 다시 짓는다(동적 묶음의 칸이나 글이 바뀐 뒤 — 텍스처 편집기의
+    // mip· 층 칸, Docs/Design/TextureEditor.ko.md 3장 2). 툴바가 아직 없거나 창이 닫히는 중이면
+    // 아무 일도 없다(지을 때 지금 값으로 채운다).
+    virtual void RequestToolBarRebuild() noexcept = 0;
     // 이 창 위에 오류 창(글과 OK)을 띄운다. 앞 오류 창은 닫는다. 창 내용이 아직 붙지 않았거나 이미
     // 놓았으면 Warning 로그만 남는다.
     virtual void ShowError(const Text& title, const Text& message) noexcept = 0;

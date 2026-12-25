@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
+#include <AssetRuntime/Tests/SavedEntriesPreparer.h>
 
 #include <AssetRuntime/AssetManager.h>
 #include <ContentHashing/ContentHasher.h>
@@ -25,8 +26,8 @@ using namespace asset_test;
 struct SvtRuntime {
     SvtRuntime() noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
-          files(allocator), paths(allocator), io(allocator), streamed(allocator),
-          worker(allocator) {
+          files(allocator), paths(allocator), preparer(allocator), io(allocator),
+          streamed(allocator), worker(allocator) {
         ready = RegisterTextureTypes(modules).IsOk() && names.Initialize().IsOk();
         FillManifestHeader(manifest);
     }
@@ -68,14 +69,16 @@ struct SvtRuntime {
                files.TryPushBack(Move(file));
     }
 
-    // 매니페스트를 검증하고 AssetManager·캐시를 시작한다.
-    bool Start() noexcept {
+    // 매니페스트를 검증하고 AssetManager·캐시를 시작한다. refreshable이면 준비자가 있는 원천
+    // 모드다(새 판으로 바꿀 수 있다).
+    bool Start(bool refreshable = false) noexcept {
         if (!ValidateCookedManifest(manifest, allocator)) {
             return false;
         }
 
         for (usize index = 0; index < files.Size(); ++index) {
-            if (!io.Add(paths[index].View(), files[index].View())) {
+            if (!io.Add(paths[index].View(), files[index].View()) ||
+                !preparer.Save(manifest.entries[index])) {
                 return false;
             }
         }
@@ -91,6 +94,7 @@ struct SvtRuntime {
         config.loader.worker = &worker;
         config.registryContext = ContextId{ManagerContextHigh, 1};
         config.registryOptions.names = &names;
+        config.preparer = refreshable ? &preparer : nullptr;
         config.streamedIo = &streamed;
         auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
         if (!made) {
@@ -173,6 +177,7 @@ struct SvtRuntime {
     Array<Array<uint8>> files;
     Array<String> paths;
     StringView rootDirectory = "cooked";
+    SavedEntriesPreparer preparer;
     TestPackageIo io;
     GateStreamedIo streamed;
     TestLoaderWorker worker;

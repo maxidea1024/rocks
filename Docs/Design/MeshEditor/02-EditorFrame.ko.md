@@ -14,10 +14,10 @@
 
   | 대표 타입 | `name` | `displayName` | 첫 창 크기 |
   |---|---|---|---|
-  | `StaticMesh` | `StaticMeshEditor` | StaticMesh Editor | 1000×600 |
-  | `SkeletalMesh` | `SkeletalMeshEditor` | SkeletalMeshEditor | 1000×600 |
+  | `StaticMesh` | `StaticMeshEditor` | StaticMesh Editor | 작업 영역의 65% |
+  | `SkeletalMesh` | `SkeletalMeshEditor` | SkeletalMeshEditor | 작업 영역의 65% |
 
-  - `name`은 UE `GetToolkitFName`, `displayName`은 UE `GetBaseToolkitName` 글 그대로다(1.1절 1·1.2절 1 — MaterialEditor "Material Editor"와 같은 선례, 띄어쓰기도 UE대로). 창 크기는 UE `FTabManager::FallbackWindowSize`다(MaterialEditor MED2와 같음).
+  - `name`은 UE `GetToolkitFName`, `displayName`은 UE `GetBaseToolkitName` 글 그대로다(1.1절 1·1.2절 1 — MaterialEditor "Material Editor"와 같은 선례, 띄어쓰기도 UE대로). 창 크기는 host 기본값이다(MaterialEditor MED2).
   - 창 틀·제목·dirty 표시·메뉴 막대(File·Edit·Asset·Window·Tools·Help)·상태 표시줄·창마다 서랍·배치 파일(`AssetEditor-<name>`)은 host 몫이다. 편집기는 내용·명령·툴바 묶음·Asset 메뉴 항목만 만든다.
   - `layoutVersion`은 1에서 시작하고 기본 배치를 바꾸는 단계마다 올린다(탭이 더해지는 MX 단계).
 - **MXD3 정적 메시 배치**(UE v6 — 1.1절 1). 가로 둘이다.
@@ -26,9 +26,9 @@
   - Preview Scene Settings는 배치에 없고 Window 메뉴로 연다(UE와 같음).
   - 탭은 그 기능 단계에서 더한다: Details(MX1), Viewport(MX5 — 그 전에는 막힌 사유 글), Preview Scene Settings(MX5), Socket Manager·Collision(MX8).
 - **MXD4 스킨 메시 배치**(UE v5 — 1.2절 1). 가로 셋이다.
-  - 왼쪽(0.2): Toolbox(탭 줄 숨김). 도구가 생기는 MX9에서 더한다. 그 전에는 가운데가 0.8이다.
+  - 왼쪽(0.2): Toolbox(탭 줄 숨김). 도구가 생기는 MX9에서 더한다. 그 전에는 가운데가 나머지를 다 쓴다.
   - 가운데: Viewport(0.65, 탭 줄 숨김), 아래 Find/Replace(닫힘 — MX9).
-  - 오른쪽(0.2, 세로 둘): 위 Skeleton(앞)·Morph Target Previewer·Anim Curves(MX9), 아래 Asset Details(앞 — MX1)·Details(고른 본·소켓 — MX9)·Preview Scene Settings(MX5). 위 묶음이 생기기 전에는 아래 묶음이 오른쪽을 다 쓴다.
+  - 오른쪽(정적 메시와 같은 몫 0.25 / 0.95 — UE v5 0.2는 기본 창 폭에서 슬롯·LOD 줄이 잘려 2026-12-24에 바꿈, 세로 둘): 위 Skeleton(앞)·Morph Target Previewer·Anim Curves(MX9), 아래 Asset Details(앞 — MX1)·Details(고른 본·소켓 — MX9)·Preview Scene Settings(MX5). 위 묶음이 생기기 전에는 아래 묶음이 오른쪽을 다 쓴다.
   - Clothing 탭(MX4)은 기본 배치에 없다. Window 메뉴나 천 칠하기 토글(MX6 — 3장 MXC7)로 연다. 배치에 자리가 없으므로 처음 열면 새 떠 있는 패널 창(EditorFramework `PanelWindowHost`)에 열린다(UE `TabManager` 규칙과 같음). 사용자가 붙인 자리는 배치 파일이 기억한다.
   - Mesh Controller Mapping 탭은 배치에 없고 Window 메뉴로 연다(MX9).
 - **MXD5 툴바.** host 공통 `CommonActions`(Save·Browse) 뒤에 묶음을 더한다.

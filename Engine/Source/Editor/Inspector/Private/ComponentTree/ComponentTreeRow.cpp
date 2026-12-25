@@ -28,6 +28,9 @@ constexpr float ComponentRowIconGap = 6.0f;
 constexpr ui::ThemeSlot ComponentRowIconColor = ui::ThemeSlot::White;
 constexpr float ComponentRowHoveredOpacity = 0.45f;
 constexpr float ComponentRowAlternateOpacity = 0.65f;
+// 행 툴팁이다. 이름 칸은 좁으면 줄여 보이므로 전체 이름을 첫 줄에 둔다.
+constexpr TextLiteral ComponentRowToolTip =
+    Loc("Inspector.ComponentTree.RowToolTip", "{Name}\n{Details}");
 
 Result<void> PlaceComponentRowCell(ui::Element& child, const ui::Geometry& row, float x,
                                    Vec2 size) noexcept {
@@ -98,7 +101,18 @@ Result<void> ComponentTreeRow::Initialize() noexcept {
     icon_->SetVisibility(ui::Visibility::HitTestInvisible);
     label_ = label.Value();
     label_->SetVisibility(ui::Visibility::HitTestInvisible);
-    // 긴 이름은 행 경계에서 자른다.
+    // 긴 이름은 "…"로 줄이고 행 경계에서 자른다(전체 이름은 행 툴팁에 있다).
+    auto marker = ui::MakeEllipsisMarker(allocator_, view_.Shaper(), ui::NormalFontSize);
+    if (!marker) {
+        return Result<void>::Failure(marker.Error());
+    }
+
+    ui::TextLabel* shortened[] = {label_.Get(), editor.Value()->Label()};
+    for (ui::TextLabel* text : shortened) {
+        text->SetEllipsisMarker(marker.Value());
+        text->SetOverflow(ui::TextOverflow::End);
+    }
+
     label_->SetClipping(ui::ElementClipping::OnDemand);
     editor_ = editor.Value();
     editor_->SetVisibility(ui::Visibility::Collapsed);
@@ -137,7 +151,10 @@ Result<void> ComponentTreeRow::Bind(ui::TableItem item) noexcept {
     }
 
     if (bound) {
-        bound = ui::SetTextToolTip(*this, allocator_, view_.Shaper(), entry.toolTip);
+        bound = ui::SetTextToolTip(
+            *this, allocator_, view_.Shaper(),
+            Text::Format(ComponentRowToolTip,
+                         {{"Name", name_.Clone()}, {"Details", entry.toolTip.Clone()}}));
     }
 
     if (!bound) {

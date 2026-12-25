@@ -2,6 +2,8 @@
 
 #include <Base/Compiler.h>
 #include <AssetRuntime/Package.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <NodeGraph/GraphDocument.h>
 #include <Object/ObjectRefs.h>
@@ -33,6 +35,27 @@ struct EditableLinkAsset final : Asset {
 
     ROCKS_PROPERTY(Edit, Category = "Links") ObjectRef<EditableAsset> target;
     ROCKS_PROPERTY(Edit, Category = "Links", NoClear) WeakObjectRef<Asset> any;
+};
+
+// 편집할 수 있는 노드 속성 struct 둘이다(Docs/Design/MaterialEditor 7장 ME2a — 노드 대리 객체
+// 시험). 형이 다른 노드를 함께 고르는 시험이 둘을 쓴다. tag는 Name pool이 같은지 본다.
+ROCKS_STRUCT()
+struct EditableNodeProperties {
+    ROCKS_GENERATED_BODY()
+
+    explicit EditableNodeProperties(Allocator& allocator) noexcept : label(allocator) {
+    }
+
+    ROCKS_PROPERTY(Edit, Category = "Values") int32 level = 1;
+    ROCKS_PROPERTY(Edit, Category = "Values") String label;
+    ROCKS_PROPERTY(Edit, Category = "Values") Name tag;
+};
+
+ROCKS_STRUCT()
+struct EditableNodeWeight {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(Edit, Category = "Values") int32 weight = 0;
 };
 
 // 노드 그래프를 가진 편집 에셋이다(Docs/Design/NodeGraph 8.7절 NG4 — 그래프 편집 세션·명령

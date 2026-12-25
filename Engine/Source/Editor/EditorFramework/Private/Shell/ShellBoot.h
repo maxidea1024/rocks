@@ -20,6 +20,7 @@ namespace rocks::editor {
 
 struct EditorShellArgs;
 class RecentProjects;
+class ShellConsole;
 
 // 셸 시작의 공용 함수다(Docs/Design/RocksStrata 43.4.1절 1 — 주 창 경로 RunWindows와 홈 창 경로
 // RunHome이 함께 쓴다). UI 스레드 전용이다.
@@ -66,5 +67,9 @@ Result<void> ShowFirstFrame(const EditorShellArgs& args, ui::UiWindowSet& window
 // 오류·읽기 실패는 저장소가 원인을 남기고 빈 목록이다). 뿌리를 얻지 못하면 Warning 뒤 거짓이다(최근
 // 목록 없이 간다).
 bool LoadRecentProjects(Allocator& allocator, RecentProjects& recent) noexcept;
+
+// 사용자 콘솔 이력 파일을 붙인다(RocksStrata 44.4.3 2 — 최근 프로젝트와 같은 폴더). 폴더를 찾지
+// 못하면 Warning 뒤 이번 실행에서만 기억한다.
+void LoadConsoleHistory(Allocator& allocator, ShellConsole& console) noexcept;
 
 } // namespace rocks::editor

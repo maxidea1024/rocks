@@ -53,7 +53,8 @@ TEST(UiFramework_ComboStylesAreRegisteredWithUeValues) {
     CHECK(simple->menuRowPadding == SimpleComboMenuRowPadding);
     CHECK(button->downArrow.imageSize == icons::Icon16);
     CHECK(button->downArrowPadding == Vec4(2, 2, 2, 2));
-    CHECK(simpleButton->button == SimpleButtonStyle());
+    // 글자와 화살표가 있어 글자 있는 단순 버튼과 같다(Rocks Strata 44.4.5절).
+    CHECK(simpleButton->button == SimpleLabelButtonStyle());
     // 행: 올림 Primary, 글자 White, 보통 바탕 없음.
     CHECK(row->evenRowHovered == StyleBrush::Color(ThemeSlot::Primary));
     CHECK(row->evenRow.mode == BrushMode::None);
@@ -76,7 +77,7 @@ TEST(UiFramework_ComboBoxSizesFromContentPaddingAndArrow) {
     CHECK(combo.GetDesiredSize().y == 20 + padding.y + padding.w);
     // 스타일을 바꾸면 버튼 모양·화살표 칸이 따라간다(단순 콤보 — 버튼 여백이 다르다).
     REQUIRE(combo.SetComboStyle(DefaultSimpleComboBoxStyle()));
-    CHECK(combo.GetStyle() == SimpleButtonStyle());
+    CHECK(combo.GetStyle() == SimpleLabelButtonStyle());
     REQUIRE(combo.Prepass(1));
     const Vec4 simple = combo.GetStyle().normalPadding;
     CHECK(combo.GetDesiredSize().x == OptionSize.x + simple.x + simple.z + 20);

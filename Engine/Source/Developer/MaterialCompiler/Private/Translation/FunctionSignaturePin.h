@@ -21,6 +21,8 @@ struct FunctionSignaturePin {
     // 입력 종류다(출력은 쓰지 않는다).
     FunctionInputType type = FunctionInputType::Vector3;
     BlendInputRelevance relevance = BlendInputRelevance::General;
+    // 연결이 없으면 함수 입력의 미리보기 값을 쓴다(입력만).
+    bool usePreviewValueAsDefault = false;
     // inputName·outputName 원문이다(snapshot 문서 수명).
     StringView name;
     // MaterialAttributes 형인가(입력은 inputType, 출력은 6.12절 MS2e3 판정).

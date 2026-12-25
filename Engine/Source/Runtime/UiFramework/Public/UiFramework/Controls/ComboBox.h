@@ -39,6 +39,9 @@ public:
     //           return SetTextToolTip(row, allocator_, shaper_, tips_[index]);
     //       })
     using DecorateRow = Delegate<Result<void>(usize, Element&)>;
+    // 고름이 없을 때(-1) 머리에 둘 Element를 만든다(예: "Multiple Values" 글자). 부를 때마다 부모
+    // 없는 새 Element를 돌려주고, 빈 참조면 머리를 비운다. 캡처한 대상은 콤보보다 오래 살아야 한다.
+    using MakeEmpty = Delegate<Result<SharedPtr<Element>>()>;
     struct Args {
         usize count = 0;
         int32 selected = -1;
@@ -50,6 +53,8 @@ public:
         float maxListHeight = 450;
         // 비우면 행을 꾸미지 않는다.
         DecorateRow decorateRow{};
+        // 비우면 고름이 없을 때 머리가 빈칸이다.
+        MakeEmpty makeEmpty{};
         ElementArgs common{};
     };
 
@@ -68,6 +73,9 @@ public:
     void UpdateOptions(usize count, int32 selected) noexcept;
     // index를 고른다(-1은 해제). 바뀌었으면 사건을 cause와 함께 보낸다.
     Result<void> Select(int32 index, SelectionCause cause = SelectionCause::Direct) noexcept;
+    // 머리 표시를 지금 고름으로 다시 만든다(고름·목록·사건은 그대로다 — makeEmpty가 보일 글이
+    // 바뀐 뒤 부른다). 실패하면 이전 표시가 남는다.
+    Result<void> RefreshDisplay() noexcept;
     Result<void> SetMaxListHeight(float height) noexcept;
     int32 SelectedIndex() const noexcept;
     // 펼친 목록에서 키보드로 옮긴 강조 행이다(닫혀 있으면 -1).
@@ -111,6 +119,7 @@ private:
     MakeOption makeOption_;
     MakeHeader makeHeader_;
     DecorateRow decorateRow_;
+    MakeEmpty makeEmpty_;
     Delegate<bool(usize)> filter_;
     Delegate<void(int32, SelectionCause)> selectionChanged_;
     usize count_ = 0;

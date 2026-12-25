@@ -42,5 +42,31 @@ inline constexpr Guid GraphSelectDownstreamCommand{GraphEditorCommandDomain, 13}
 inline constexpr Guid GraphSelectUpstreamCommand{GraphEditorCommandDomain, 14};
 // 자동 배치다(UE에 없음 — Shift+Q).
 inline constexpr Guid GraphAutoArrangeCommand{GraphEditorCommandDomain, 15};
+// 주석 상자를 만든다(UE CreateComment — C, 11.4.12절 GD-V92).
+inline constexpr Guid GraphCreateCommentCommand{GraphEditorCommandDomain, 16};
+
+// 보기 북마크다(UE QuickJump·SetQuickJump·ClearQuickJump·ClearAllQuickJumps, 11.4.14절 GD-V120).
+// 번호는 0부터 GraphQuickJumpCount 앞까지다.
+//
+// 사용 예(3번 자리로 가는 메뉴 항목):
+//   (void)menu.AddCommand(GraphQuickJumpCommand(3));
+inline constexpr uint32 GraphQuickJumpCount = 10;
+
+// number번 자리로 간다(Shift+숫자).
+constexpr Guid GraphQuickJumpCommand(uint32 number) noexcept {
+    return Guid{GraphEditorCommandDomain, 100 + number};
+}
+
+// 지금 보기를 number번에 적는다(Ctrl+숫자).
+constexpr Guid GraphSetQuickJumpCommand(uint32 number) noexcept {
+    return Guid{GraphEditorCommandDomain, 110 + number};
+}
+
+// number번을 지운다.
+constexpr Guid GraphClearQuickJumpCommand(uint32 number) noexcept {
+    return Guid{GraphEditorCommandDomain, 120 + number};
+}
+
+inline constexpr Guid GraphClearAllQuickJumpsCommand{GraphEditorCommandDomain, 130};
 
 } // namespace rocks::editor

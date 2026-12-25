@@ -399,6 +399,15 @@ TEST(SkeletalMesh_SingleNodePlayback) {
     REQUIRE(tick(0.1));
     CHECK(with([&](SkeletalMeshComponent& c) noexcept {
         CHECK(c.Position() == 0.25f && Near(armX(c), 17.5));
+        // Tick 없이 지금 위치의 pose를 평가한다(에셋 썸네일).
+        REQUIRE(c.SetPosition(0.5f, false));
+        CHECK(Near(armX(c), 17.5));
+        REQUIRE(c.SetMorphTarget(m0, 0.5f));
+        CHECK(fabs(c.MorphWeights()[0] - 0.75f) < 1e-6f);
+        c.RefreshBoneTransforms();
+        CHECK(c.Position() == 0.5f && Near(armX(c), 25.0));
+        CHECK(fabs(c.MorphWeights()[0] - 0.5f) < 1e-6f);
+        c.ClearMorphTargets();
         REQUIRE(c.SetPosition(0.55f));
         c.SetPauseAnims(false);
         c.SetNoSkeletonUpdate(true);

@@ -701,6 +701,10 @@ void EditorPackageSet::CommitRelocate(EditorRelocation& plan) noexcept {
 
 Result<void> EditorPackageSet::DetachUnder(AssetMount mount, StringView fromFile,
                                            AssetDiagnostic* failure) noexcept {
+    if (outsideReadStop_.IsBound()) {
+        outsideReadStop_.Execute();
+    }
+
     for (EditorPackageInfo& info : open_) {
         // 저장하지 않은 새 패키지는 파일이 없다. missing 패키지도 떼어 읽을 파일이 없다(읽지 않은
         // bulk는 저장 판정이 LostBulk로 거부한다 — 19장 19.6절).

@@ -6,11 +6,13 @@
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Tests/BasicsBench.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -125,6 +127,25 @@ TEST(ToolElements_DockTabCloseButtonShowsToolTipWithShaper) {
             CHECK(close->MakeToolTip());
         }
     }
+}
+
+// 탭 이름은 탭이 이름보다 좁을 때만 끝을 줄이고 전체 이름을 툴팁으로 보인다(UE SDockTab
+// LabelOverflowPolicy 기본값 Ellipsis).
+TEST(ToolElements_DockTabLabelShortensOnlyWhenNarrow) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    REQUIRE(bench.shaper);
+    auto label = MakeDockTabLabel(bench.allocator, bench.shaper, Invariant("Preview Scene"));
+    REQUIRE(label);
+    REQUIRE(bench.Make(label.Value()));
+    TextLabel& name = *label.Value();
+    const Vec2 full = name.GetDesiredSize();
+    REQUIRE(full.x > 0);
+    REQUIRE(name.ArrangeIfNeeded(Geometry::Root(full, {})));
+    CHECK(!name.IsElided());
+    REQUIRE(name.ArrangeIfNeeded(Geometry::Root({full.x * 0.5f, full.y}, {})));
+    CHECK(name.IsElided() && name.HasToolTip());
+    bench.app.SetRoot({});
 }
 
 TEST(ToolElements_FixedDockTabsSelectWithoutDraggingOrTransferring) {
@@ -636,6 +657,130 @@ TEST(ToolElements_DockTabHeaderFollowsThemeAfterTransfer) {
     CHECK(math::IsNearlyEqual(header->GetDesiredSize().y, before + 10 * taller.verticalPaddingScale,
                               math::KindaSmallNumber<float>));
     app.SetRoot({});
+}
+
+// 탭 모양은 탭 줄 위쪽에서 topGap만큼 떨어진다 — 위의 도구 막대와 같은 색이어도 붙어 보이지 않는다.
+// 틈을 눌러도 탭이 받고, 틈만큼 탭 줄이 높아져 탭 모양의 높이는 그대로다.
+TEST(ToolElements_DockTabLeavesAGapAboveItsShape) {
+    BasicsBench bench;
+    auto area = SharedPtr<DockManager>::TryMake(bench.allocator, bench.allocator);
+    auto title = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    auto panel = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(area && title && panel);
+    title.Value()->SetDesiredSize({40, 16});
+    REQUIRE(area.Value()->RegisterTab({"Log", title.Value(), panel.Value()}));
+    REQUIRE(area.Value()->OpenTab("Log"));
+    REQUIRE(bench.Make(area.Value()));
+    const Element* header = area.Value()->TabHeader("Log");
+    REQUIRE(header);
+    PaintList list(bench.allocator);
+    REQUIRE(header->OnPaint(list, 0) && !list.Boxes().IsEmpty());
+    const auto whole = header->GetGeometry().WindowBounds();
+    const auto shape = list.Boxes()[0].geometry.WindowBounds();
+    const auto text = title.Value()->GetGeometry().WindowBounds();
+    REQUIRE(whole && shape && text);
+    const float gap = DefaultDockTabStyle().topGap;
+    CHECK(gap >= 1.0f);
+    CHECK(math::IsNearlyEqual(shape.Value().min.y, whole.Value().min.y + gap,
+                              math::KindaSmallNumber<float>));
+    CHECK(shape.Value().max.y == whole.Value().max.y);
+    CHECK(shape.Value().max.y - shape.Value().min.y <= PanelTabMaxSize.y);
+    CHECK(text.Value().min.y >= shape.Value().min.y && text.Value().max.y <= shape.Value().max.y);
+    const Element* hit = bench.app.HitTest(whole.Value().min + Vec2{20.0f, gap * 0.5f});
+    while (hit != nullptr && hit != header) {
+        hit = hit->Parent();
+    }
+
+    CHECK(hit == header);
+}
+
+// 이름이 긴 탭은 자리가 있으면 이름만큼 넓어지고(한도까지), 보통 탭은 그대로다. 줄에 다 들어가지
+// 않으면 넓은 탭부터 줄고, 더 좁아지면 모두 같은 너비다.
+TEST(ToolElements_DockTabWidensForALongTitleWhileThereIsRoom) {
+    constexpr float Standard = PanelTabMaxSize.x;
+    BasicsBench bench;
+    auto area = SharedPtr<DockManager>::TryMake(bench.allocator, bench.allocator);
+    auto longTitle = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    auto shortTitle = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    auto first = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    auto second = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(area && longTitle && shortTitle && first && second);
+    longTitle.Value()->SetDesiredSize({Standard, 16});
+    shortTitle.Value()->SetDesiredSize({40, 16});
+    REQUIRE(area.Value()->RegisterTab({"Long", longTitle.Value(), first.Value()}));
+    REQUIRE(area.Value()->RegisterTab({"Short", shortTitle.Value(), second.Value()}));
+    REQUIRE(area.Value()->OpenTab("Long") && area.Value()->OpenTab("Short"));
+    REQUIRE(bench.Make(area.Value()));
+    const Element* wide = area.Value()->TabHeader("Long");
+    const Element* narrow = area.Value()->TabHeader("Short");
+    REQUIRE(wide && narrow);
+    const float gap = DefaultDockTabStyle().tabGap;
+    const auto arrange = [&area](float width) noexcept {
+        return static_cast<bool>(area.Value()->ArrangeIfNeeded(Geometry::Root({width, 200}, {})));
+    };
+
+    REQUIRE(arrange(Standard * 4));
+    CHECK(wide->GetGeometry().size.x > Standard);
+    CHECK(longTitle.Value()->GetGeometry().size.x >= Standard);
+    CHECK(narrow->GetGeometry().size.x == Standard);
+
+    REQUIRE(arrange(Standard * 2 + gap + 4));
+    CHECK(math::IsNearlyEqual(wide->GetGeometry().size.x, Standard + 4,
+                              math::KindaSmallNumber<float>));
+    CHECK(narrow->GetGeometry().size.x == Standard);
+
+    REQUIRE(arrange(Standard + gap));
+    CHECK(math::IsNearlyEqual(wide->GetGeometry().size.x, Standard * 0.5f,
+                              math::KindaSmallNumber<float>));
+    CHECK(wide->GetGeometry().size.x == narrow->GetGeometry().size.x);
+
+    longTitle.Value()->SetDesiredSize({Standard * 4, 16});
+    bench.app.BeginFrame();
+    REQUIRE(bench.app.UpdatePaintCache(Geometry::Root({Standard * 4, 200}, {}), 1));
+    CHECK(wide->GetGeometry().size.x == Standard * 1.5f);
+}
+
+// FlashTab은 열린 탭 머리에 1초 동안 겹치는 brush 하나를 더 그리고, 끝나면 그치며, 다시 부르면
+// 처음부터다. 닫힌 탭과 모르는 id는 거짓이다(UE SDockTab::FlashTab).
+TEST(ToolElements_DockFlashTabFadesAfterASecond) {
+    BasicsBench bench;
+    auto area = SharedPtr<DockManager>::TryMake(bench.allocator, bench.allocator);
+    auto title = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    auto panel = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(area && title && panel);
+    title.Value()->SetDesiredSize({40, 10});
+    REQUIRE(area.Value()->RegisterTab({"Log", title.Value(), panel.Value()}));
+    CHECK(!area.Value()->FlashTab("Log") && !area.Value()->FlashTab("Missing"));
+    REQUIRE(area.Value()->OpenTab("Log"));
+    REQUIRE(bench.Make(area.Value()));
+    const auto boxes = [&bench, &area]() noexcept {
+        PaintList list(bench.allocator);
+        const Element* header = area.Value()->TabHeader("Log");
+        return header != nullptr && header->OnPaint(list, 0) ? list.Boxes().Size() : usize{0};
+    };
+    // 프레임 하나는 최대 1/8초만 나아간다 — 작은 걸음을 거듭한다.
+    const auto advance = [&bench](uint32 steps) noexcept {
+        constexpr double Step = 0.1;
+        for (uint32 i = 0; i < steps; ++i) {
+            if (!bench.Frame(Step)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    REQUIRE(boxes() == 1);
+    CHECK(area.Value()->FlashTab("Log"));
+    CHECK(boxes() == 2);
+    REQUIRE(advance(6));
+    CHECK(boxes() == 2);
+    // 다시 부르면 처음부터다(0.6 + 0.6초 뒤에도 깜빡인다).
+    CHECK(area.Value()->FlashTab("Log"));
+    REQUIRE(advance(6));
+    CHECK(boxes() == 2);
+    REQUIRE(advance(5));
+    CHECK(boxes() == 1);
+    bench.app.SetRoot({});
 }
 
 // 생성기 탭의 표시 이름(Docs/Design/Localization 9.2d절 LZ2d3): 등록한 Text를 복제해 쥐고(목록

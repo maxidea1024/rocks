@@ -237,7 +237,7 @@ bool OutlinerView::CheckWorldRow(ObjectHandle parent, ObjectHandle child,
     const ObjectHandle dragged[] = {child};
     const bool made =
         operation &&
-        operation.Value()->Initialize(dragged, Text::FromValue(childLabel.View())).IsOk();
+        operation.Value()->Initialize(dragged, {}, Text::FromValue(childLabel.View())).IsOk();
     if (expect(made, "a World row drag operation is made")) {
         ui::DragEvent event{.pointer = {}, .modifiers = {}, .operation = operation.Value()};
         expect(DragOverRow(OutlinerWorldItemKey, event) == ui::DragOverReply::Accept,
@@ -261,7 +261,7 @@ bool OutlinerView::CheckWorldRow(ObjectHandle parent, ObjectHandle child,
     // 고르지 않은 행을 끌기 시작하면 그 행을 고른다(UE 누름 선택). 접힌 부모에 놓아 부착하면 새
     // 부모가 펼쳐지고 옮긴 항목이 보이며 선택이 남는다(UE SSceneOutliner Moved 처리).
     SelectOnlyRow(OutlinerWorldItemKey);
-    const ui::PointerReply begun = BeginActorDrag(childKey, ui::PointerEvent{});
+    const ui::PointerReply begun = BeginRowDrag(childKey, ui::PointerEvent{});
     expect(begun.handled && begun.beginDrag && tree_->IsSelected(childKey) &&
                tree_->SelectedKeys().Size() == 1 && document->Selection().Count() == 1 &&
                document->Selection().Contains(child),

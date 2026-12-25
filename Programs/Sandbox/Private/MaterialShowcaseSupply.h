@@ -42,7 +42,7 @@ struct ShowcaseSupplyCounts {
 };
 
 // 원천 모드 쇼케이스의 셰이더 공급 판정이다(Docs/Design/MaterialSystem 11.6절 MDS-4 세부).
-// 쇼케이스가 스폰한 머티리얼마다 장면 연결·렌더러와 같은 규칙(JudgeRenderSceneShaderReadiness)으로
+// 쇼케이스가 스폰한 머티리얼마다 장면 연결·렌더러와 같은 규칙(JudgeMaterialShaderReadiness)으로
 // 공급 상태를 가리고, Loading·Compiling이 0이고 원천에 남은 일이 없는 첫 프레임을 "가라앉음"으로
 // 기록한다. `--capture-after-supply`가 그 프레임 뒤에 화면을 찍는다 — 프레임 수 대신 사건으로
 // 맞춰 시간 운에 기대지 않는다.

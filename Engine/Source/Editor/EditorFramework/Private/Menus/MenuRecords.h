@@ -50,6 +50,7 @@ struct MenuEntryRecord {
     String subMenu;
     // 툴바 칸 스타일 이름이다(MenuEntryDesc::styleName — 비면 툴바 스타일).
     String styleName;
+    bool downArrow = true;
     // 툴바에서 앞 단추의 선택지 콤보다(MenuEntryDesc::settingsCombo).
     bool settingsCombo = false;
     StoredInsert insert;

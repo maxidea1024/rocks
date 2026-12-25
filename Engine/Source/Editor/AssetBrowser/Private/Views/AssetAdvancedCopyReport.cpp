@@ -209,8 +209,7 @@ Result<void> AssetAdvancedCopyReport::BuildOptions() noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    checkLabel.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-    auto ready = check.Value()->TryAddChild(checkLabel.Value());
+    auto ready = check.Value()->AddLabel(checkLabel.Value());
     if (ready) {
         ready = check.Value()->SetState(review_.plan->GeneratesDependencies()
                                             ? ui::CheckState::Checked

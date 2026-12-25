@@ -3,6 +3,7 @@
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Base/InitializerList.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -51,6 +52,9 @@ struct SvtNode {
     bool mismatchedMips = false;
     // 참이면 상주 byte의 내용을 망가뜨린다(CorruptData).
     bool corruptResident = false;
+    // 빈 voxel 값과 streaming tile의 첫 byte다(판을 구별하는 데 쓴다).
+    float fallback = 0.25f;
+    uint8 firstStreamedByte = 0xa0;
 };
 
 // 완료 기록이다(read.owner).
@@ -155,6 +159,7 @@ struct SvtCacheRig : SvtRuntime {
             resident[ResidentPageCoordOffset] = 0xff;
         }
 
+        streamable[0] = node.firstStreamedByte;
         TestBulkSource bulk;
         const BulkDataRef streamRef = bulk.Add(1, streamable.View(), PackageBulkPlacement::Sidecar);
         const BulkDataRef residentRef = bulk.Add(2, resident.View());
@@ -164,7 +169,7 @@ struct SvtCacheRig : SvtRuntime {
                 value.mipCount = (node.streaming ? 2 : 1) - (node.mismatchedMips ? 1 : 0);
                 value.formatA =
                     static_cast<uint8>(graphics::PixelFormatNumber(graphics::PixelFormat::R8Unorm));
-                value.fallbackA = Vec4(0.25f, 0.0f, 0.0f, 0.0f);
+                value.fallbackA = Vec4(node.fallback, 0.0f, 0.0f, 0.0f);
                 value.streamingPoolSizeFactor = 2.0f;
                 value.prefetchFrameCount = 2;
                 SparseVolumeTextureFrame frame;
@@ -190,6 +195,65 @@ struct SvtCacheRig : SvtRuntime {
         return AddCooked(node.id, Move(file), sidecar.Take());
     }
 
+    // from이 쿠킹한 파일을 IO에, 항목을 준비자에 더한다(from은 이 rig보다 오래 산다 — byte를
+    // 빌린다).
+    bool AddFiles(const SvtCacheRig& from) noexcept {
+        for (usize index = 0; index < from.files.Size(); ++index) {
+            if (!io.Add(from.paths[index].View(), from.files[index].View()) ||
+                !preparer.Save(from.manifest.entries[index])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // 디스크의 id들이 version의 내용이 되고(version은 시작하지 않은 rig다 — 같은 id의 패키지를 다시
+    // 만들려면 Registry가 따로 있어야 한다) AssetManager가 새 판으로 바꾼다.
+    bool Save(SvtCacheRig& version, std::initializer_list<uint64> ids) noexcept {
+        if (!AddFiles(version) || !AddSidecars(version)) {
+            return false;
+        }
+
+        Array<AssetId> assets(allocator);
+        for (const uint64 id : ids) {
+            if (!assets.TryPushBack(FixedId(id))) {
+                return false;
+            }
+        }
+
+        return manager->RefreshAssets(assets.View()).IsOk() && manager->Pump().IsOk() &&
+               manager->PendingRefreshes() == 0;
+    }
+
+    // version의 sidecar 파일을 IO 둘에 더한다.
+    bool AddSidecars(SvtCacheRig& version) noexcept {
+        for (const GateStreamedIo::File& file : version.streamed.files) {
+            if (!io.Add(file.path.View(), file.bytes.View()) ||
+                !streamed.Add(file.path.View(), file.bytes.View())) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // 읽기와 준비를 끝까지 한 번씩 돌린다.
+    bool RunFrame() noexcept {
+        if (!Settle()) {
+            return false;
+        }
+
+        (void)cache->Update();
+        return true;
+    }
+
+    // 상주 단위 수다.
+    usize ResidentUnits() noexcept {
+        AssetManagerSnapshot snapshot(allocator);
+        return manager->Describe(snapshot) ? snapshot.units.Size() : 0;
+    }
+
     UniquePtr<ObjectRegistry> source;
     // root tile과 streaming tile 내용이다.
     Array<uint8> root;
@@ -201,6 +265,45 @@ bool StartScene(SvtCacheRig& rig) noexcept {
     return rig.ready && rig.AddSvt({StreamingSvt, true, false}) &&
            rig.AddSvt({RootOnlySvt, false, false}) && rig.AddSvt({MismatchedSvt, true, true}) &&
            rig.AddSvt({CorruptSvt, true, false, true}) && rig.Start();
+}
+
+// 새 판 SVT다(빈 voxel 값과 sidecar 내용이 다르다).
+constexpr float ChangedFallback = 0.75f;
+constexpr uint8 ChangedStreamedByte = 0x55;
+
+SvtNode ChangedSvt() noexcept {
+    SvtNode node{StreamingSvt};
+    node.fallback = ChangedFallback;
+    node.firstStreamedByte = ChangedStreamedByte;
+    return node;
+}
+
+// StreamingSvt 하나를 Ready로 만든다.
+bool StartReady(SvtCacheRig& rig) noexcept {
+    return rig.ready && rig.AddSvt({StreamingSvt}) && rig.Start(true) &&
+           rig.cache->Acquire(FixedId(StreamingSvt)).IsOk() && rig.RunFrame() &&
+           rig.InfoOf(StreamingSvt).state == SparseVolumeTextureRenderState::Ready;
+}
+
+// source의 streaming tile을 읽어 첫 byte를 준다(실패면 0).
+uint8 ReadFirstByte(SvtCacheRig& rig,
+                    render::RenderSparseVolumeTextureStreamSource& source) noexcept {
+    Array<uint8> buffer(rig.allocator);
+    ReadRecord record;
+    render::RenderSparseVolumeTextureStreamRead read;
+    if (!buffer.TryResize(TileBytes)) {
+        return 0;
+    }
+
+    read.destination = buffer.View();
+    read.complete = &RecordComplete;
+    read.owner = &record;
+    if (!source.Read(read, false)) {
+        return 0;
+    }
+
+    rig.Drain();
+    return record.calls == 1 && record.error == ErrorCode::None ? buffer[0] : uint8(0);
 }
 
 bool SameCacheBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
@@ -399,4 +502,131 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheSourceLifetime) {
     CHECK(late.calls == 0);
     // 렌더러가 놓는다(마지막 참조 — 소스가 사라진다).
     source.OnRendererReleased();
+}
+
+// 새 판: 준비하는 동안과 바꾸기 전까지 Find는 옛 desc다. 바꾼 뒤에도 옛 desc와 소스는
+// ReleaseRetired까지 살아 옛 sidecar를 읽고, 새 desc는 새 sidecar를 읽는다.
+TEST(WorldIntegration_SparseVolumeTextureRenderCacheRefresh) {
+    SvtCacheRig version;
+    REQUIRE(version.ready && version.AddSvt(ChangedSvt()));
+    SvtCacheRig rig;
+    REQUIRE(StartReady(rig));
+    SparseVolumeTextureRenderCache& cache = *rig.cache;
+    const SparseVolumeTextureRenderInfo old = rig.InfoOf(StreamingSvt);
+    REQUIRE(old.desc != nullptr && old.desc->streamSource != nullptr);
+    REQUIRE(rig.Save(version, {StreamingSvt}));
+    CHECK(cache.Update() == 0 && cache.NextCount() == 1 && !cache.HasReadyNext());
+    Array<AssetId> changed(rig.allocator);
+    CHECK(cache.PublishNext(changed) == 0);
+    REQUIRE(rig.RunFrame());
+    CHECK(cache.HasReadyNext());
+    CHECK(rig.InfoOf(StreamingSvt).desc == old.desc);
+
+    CHECK(cache.PublishNext(changed) == 1);
+    REQUIRE(changed.Size() == 1);
+    CHECK(changed[0] == FixedId(StreamingSvt));
+    const SparseVolumeTextureRenderInfo fresh = rig.InfoOf(StreamingSvt);
+    REQUIRE(fresh.state == SparseVolumeTextureRenderState::Ready && fresh.desc != nullptr &&
+            fresh.desc->streamSource != nullptr);
+    CHECK(fresh.desc != old.desc && fresh.desc->fallbackA.x == ChangedFallback);
+    CHECK(old.desc->fallbackA.x == 0.25f && cache.RetiredCount() == 1);
+    CHECK(ReadFirstByte(rig, *old.desc->streamSource) == 0xa0);
+    CHECK(ReadFirstByte(rig, *fresh.desc->streamSource) == ChangedStreamedByte);
+
+    cache.ReleaseRetired(1);
+    CHECK(cache.RetiredCount() == 0);
+    REQUIRE(rig.RunFrame());
+    CHECK(rig.ResidentUnits() == 1 && cache.NextCount() == 0);
+    CHECK(ReadFirstByte(rig, *fresh.desc->streamSource) == ChangedStreamedByte);
+    REQUIRE(cache.Release(FixedId(StreamingSvt)));
+}
+
+// 새 판이 잘못됐으면(프레임과 mip 수가 다름·파일 읽기 실패) 옛 판이 남고, 고쳐 저장하면 바뀐다.
+// 준비 중에 또 저장하면 마지막 판만 남는다.
+TEST(WorldIntegration_SparseVolumeTextureRenderCacheRefreshFailure) {
+    for (const bool failLoad : {false, true}) {
+        SvtCacheRig broken;
+        SvtNode node = ChangedSvt();
+        node.mismatchedMips = !failLoad;
+        REQUIRE(broken.ready && broken.AddSvt(node));
+        SvtCacheRig repaired;
+        SvtNode good = ChangedSvt();
+        good.fallback = 0.5f;
+        REQUIRE(repaired.ready && repaired.AddSvt(good));
+        SvtCacheRig rig;
+        REQUIRE(StartReady(rig));
+        SparseVolumeTextureRenderCache& cache = *rig.cache;
+        const SparseVolumeTextureRenderInfo old = rig.InfoOf(StreamingSvt);
+        REQUIRE(rig.Save(broken, {StreamingSvt}));
+        if (failLoad) {
+            TestPackageIo::File* file = rig.io.FindFile(broken.paths[0].View());
+            REQUIRE(file != nullptr);
+            file->completeError = ErrorCode::IoError;
+        }
+
+        CHECK(cache.Update() == 0 && cache.NextCount() == 1);
+        REQUIRE(rig.RunFrame());
+        CHECK(cache.NextCount() == 0 && !cache.HasReadyNext());
+        CHECK(rig.InfoOf(StreamingSvt).desc == old.desc);
+        REQUIRE(rig.RunFrame());
+        CHECK(cache.NextCount() == 0);
+
+        REQUIRE(rig.Save(repaired, {StreamingSvt}));
+        CHECK(cache.Update() == 0 && cache.NextCount() == 1);
+        REQUIRE(rig.RunFrame());
+        Array<AssetId> changed(rig.allocator);
+        CHECK(cache.PublishNext(changed) == 1);
+        CHECK(rig.InfoOf(StreamingSvt).desc->fallbackA.x == 0.5f);
+        cache.ReleaseRetired(cache.RetiredCount());
+        REQUIRE(cache.Release(FixedId(StreamingSvt)));
+    }
+
+    SvtCacheRig second;
+    REQUIRE(second.ready && second.AddSvt(ChangedSvt()));
+    SvtCacheRig third;
+    SvtNode last{StreamingSvt};
+    last.fallback = 0.125f;
+    REQUIRE(third.ready && third.AddSvt(last));
+    SvtCacheRig rig;
+    REQUIRE(StartReady(rig));
+    REQUIRE(rig.Save(second, {StreamingSvt}));
+    REQUIRE(rig.RunFrame());
+    REQUIRE(rig.RunFrame());
+    CHECK(rig.cache->HasReadyNext());
+    REQUIRE(rig.Save(third, {StreamingSvt}));
+    CHECK(rig.cache->Update() == 0 && !rig.cache->HasReadyNext());
+    REQUIRE(rig.RunFrame());
+    Array<AssetId> changed(rig.allocator);
+    CHECK(rig.cache->PublishNext(changed) == 1 && rig.cache->RetiredCount() == 1);
+    CHECK(rig.InfoOf(StreamingSvt).desc->fallbackA.x == 0.125f);
+}
+
+// 새 판을 준비하는 동안의 Release·Shutdown은 두 판을 모두 놓는다.
+TEST(WorldIntegration_SparseVolumeTextureRenderCacheRefreshRelease) {
+    SvtCacheRig version;
+    REQUIRE(version.ready && version.AddSvt(ChangedSvt()));
+    for (const bool shutdown : {false, true}) {
+        for (const bool prepared : {false, true}) {
+            SvtCacheRig rig;
+            REQUIRE(StartReady(rig));
+            SparseVolumeTextureRenderCache& cache = *rig.cache;
+            REQUIRE(rig.Save(version, {StreamingSvt}));
+            CHECK(cache.Update() == 0 && cache.NextCount() == 1);
+            if (prepared) {
+                REQUIRE(rig.RunFrame());
+                CHECK(cache.HasReadyNext());
+            }
+
+            if (shutdown) {
+                cache.Shutdown();
+            } else {
+                REQUIRE(cache.Release(FixedId(StreamingSvt)));
+            }
+
+            CHECK(cache.Count() == 0 && cache.NextCount() == 0);
+            REQUIRE(rig.Settle());
+            REQUIRE(rig.Settle());
+            CHECK(rig.ResidentUnits() == 0);
+        }
+    }
 }

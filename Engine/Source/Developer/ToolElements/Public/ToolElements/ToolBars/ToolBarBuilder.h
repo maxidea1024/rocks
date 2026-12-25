@@ -81,6 +81,10 @@ public:
     void BeginSection(StringView name = {}, bool separator = true) noexcept;
     // 글자 보이기 덮어쓰기다(비우면 스타일 showLabels).
     void SetLabelVisibility(Optional<bool> visible) noexcept;
+    // 툴바가 종류 이름 대신 따를 활성 항목 이름이다(UE FMultiBoxBuilder::SetStyle — 상태 표시줄
+    // 툴바의 StatusBarToolBarStyleName). 테마·밀도가 바뀌면 다시 찾는다. 활성 집합에 없으면 Warning
+    // 뒤 종류 항목이다. 생성자에 style을 주었으면 쓰지 않는다. 할당 오류는 빌더 상태에 남는다.
+    void SetStyleName(StringView name) noexcept;
     // 다음에 더하는 블록 하나(버튼·토글·콤보·위젯)의 칸 스타일 이름이다(Docs/Design/RocksStrata
     // 44.4.1 1 — UE StyleNameOverride). 구분선은 받지 않고 이름을 다음 블록에 넘긴다. 빈 이름은
     // 툴바 스타일이다. 툴바가 활성 스타일 집합에서 그 이름의 ToolBarStyle을 찾는다(없으면 Warning
@@ -89,6 +93,9 @@ public:
     // 다음에 더하는 블록 하나의 겹침 아이콘이다(UE FSlateIcon overlay — 44.4.1 5). 아이콘 위에 같은
     // 크기로 color 색을 겹쳐 그린다. 빈 키면 겹침이 없다.
     void SetNextBlockOverlay(VectorImageKey icon, ColorRef color) noexcept;
+    // 다음에 더하는 콤보 하나가 아래 화살표를 보이는가다(처음 보인다). 톱니처럼 그림만으로 메뉴임을
+    // 아는 단추가 끈다(Docs/Design/RocksStrata 44.4.5절). 콤보가 아닌 블록은 무시한다.
+    void SetNextBlockDownArrow(bool shown) noexcept;
     // 생성자에 준 명령 목록이다(없으면 null). AddCommand는 이 목록에서 찾으므로, 메뉴 등록부처럼
     // 명령 항목을 넣기 전에 정의가 있는지 미리 볼 때 쓴다(없는 id는 빌더 상태를 NotFound로 둔다).
     const CommandList* Commands() const noexcept {
@@ -119,6 +126,8 @@ private:
     // 명시 스타일이다(비우면 툴바가 활성 항목을 따른다).
     Optional<ToolBarStyle> style_;
     Optional<bool> labelVisibility_{};
+    // 따를 활성 항목 이름이다(비면 종류 이름).
+    String styleName_;
     Array<SharedPtr<ToolBarBlock>> blocks_;
     Array<bool> noIndent_;
     // 블록마다 칸 스타일 이름이다(blocks_와 같은 길이).
@@ -127,6 +136,7 @@ private:
     String nextStyle_;
     VectorImageKey nextOverlay_{};
     ColorRef nextOverlayColor_{ColorSource::Foreground};
+    bool nextDownArrow_ = true;
     // BeginSection 뒤 첫 블록 앞에 구분선을 넣을지다(UE bSectionNeedsToBeApplied).
     bool sectionPending_ = false;
     bool sectionSeparator_ = false;
