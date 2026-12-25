@@ -2823,6 +2823,7 @@ private:
     uint32 voxelReduceBindFailures_ = 0;
     bool voxelBounceMissingReported_ = false;
     bool voxelForwardSpecularReported_ = false;
+    bool voxelBakedLightingReported_ = false;
     uint32 voxelInjectBindFailures_ = 0;
     uint32 voxelGatherBindFailures_ = 0;
     bool voxelMaterialMissingReported_ = false;

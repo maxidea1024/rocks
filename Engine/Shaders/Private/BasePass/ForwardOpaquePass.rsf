@@ -29,6 +29,13 @@
 #ifndef STATIC_LIGHTING_POLICY
 #define STATIC_LIGHTING_POLICY STATIC_LIGHTING_POLICY_NONE
 #endif
+// GLES의 라이트맵 정책은 동적 확산 GI를 읽지 않고 구운 간접광을 유지한다(30.6.5절). 텍스처 16장 가운데 머티리얼
+// 몫을 한 장 지킨다.
+#if defined(ROCKS_BACKEND_GLES) && STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+#define STATIC_LIGHTING_IGNORES_DYNAMIC_GI 1
+#else
+#define STATIC_LIGHTING_IGNORES_DYNAMIC_GI 0
+#endif
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/BasePass/BasePassDecals.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
@@ -109,10 +116,14 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     const float3 sky = ForwardSkyLight(inputs, surface, indirectOcclusion, ssr);
     // VoxelConeTracing 확산 GI(36.4b절 VC4c — sky 확산과 같은 조건)다.
     const ShadingParameters giShading = ForwardShadingParameters(inputs, surface);
+#if STATIC_LIGHTING_IGNORES_DYNAMIC_GI
+    const float3 voxelDiffuse = float3(0.0, 0.0, 0.0);
+#else
     const float3 voxelDiffuse = giShading.shadingModel != ShadingModelUnlit && giShading.supported
                                     ? ForwardVoxelIndirectDiffuse(giShading.diffuseColor * SkyLightingDiffuseScale(giShading),
                                                                   inputs.svPosition)
                                     : float3(0.0, 0.0, 0.0);
+#endif
     float3 lighting = direct + sky + voxelDiffuse;
 #if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
     // 라이트맵 확산(30.6.5절 RS7e1)이다. 화면 AO도 곱한다(UE forward IndirectOcclusion).

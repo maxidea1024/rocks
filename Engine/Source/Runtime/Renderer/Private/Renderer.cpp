@@ -1458,6 +1458,16 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.occlusionFromHistory =
         occlusion_ && !result.historyReset && previous.renderSize == result.view.renderSize;
     FillViewConstants(result.view, previous, frame, result.constants);
+    // 동적 GI가 확산 간접광을 맡은 view는 라이트맵을 끈다(30.6.5절). capture view는 동적 GI를
+    // 그리지 않는다.
+    const IndirectLightingResolution indirect =
+        ResolveIndirectLightingMethods(result.view.post, indirectLightingCaps_);
+    if (!reflectionCapture &&
+        DynamicGiReplacesBakedDiffuse(indirect, voxelConeTracing_.integrationMode)) {
+        shader::ShaderFloat4& scale = result.constants.precomputedIndirectLightingColorScale;
+        scale = {0.0f, 0.0f, 0.0f, scale.w};
+    }
+
     // primitive alpha holdout(46.5절 HO2 — UE View.bPrimitiveAlphaHoldoutEnabled)이다. 반사·하늘빛
     // capture view는 끈다(UE capture 끔).
     if (PrimitiveAlphaHoldoutEnabled(supportPrimitiveAlphaHoldout_, result.view.post.propagateAlpha,

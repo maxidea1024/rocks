@@ -55,8 +55,15 @@ struct IndirectLightingResolution {
 ROCKS_RENDERER_API IndirectLightingResolution
 ResolveIndirectLightingMethods(const PostSettings& post, const IndirectLightingCaps& caps) noexcept;
 
+// 결정한 동적 GI가 구운 확산(라이트맵)을 대신하는가다. 그런 view의 라이트맵 배율은 0이다(30.6.5절).
+// voxelIntegrationMode는 VoxelConeTracingSettings::integrationMode이고, 0(가림만)이면 대신하지
+// 않는다.
+ROCKS_RENDERER_API bool DynamicGiReplacesBakedDiffuse(const IndirectLightingResolution& resolution,
+                                                      uint32 voxelIntegrationMode) noexcept;
+
 // View 간접광 배율 셋이다(선형 RGB): 후처리 색 × 세기, 결정 GI가 Radia면 정적 diffuse 0, 결정
 // 반사가 Radia면 정적 반사(반사 capture) 0이다.
+// voxel 적분 모드는 렌더러 설정이라 여기서는 0으로 본다(렌더러가 view를 만들 때 마저 끈다).
 struct IndirectLightingScales {
     Vec3 indirect{1.0f, 1.0f, 1.0f};
     Vec3 precomputedDiffuse{1.0f, 1.0f, 1.0f};

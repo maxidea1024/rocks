@@ -34,7 +34,7 @@ shader::ShaderFloat4 PositionFloat4(const Vec3d& high, float w) noexcept {
     return {static_cast<float>(high.x), static_cast<float>(high.y), static_cast<float>(high.z), w};
 }
 
-shader::ShaderFloat4 ToShaderFloat4(const Vec4& value) noexcept {
+shader::ShaderFloat4 LightmapRowFloat4(const Vec4& value) noexcept {
     return {value.x, value.y, value.z, value.w};
 }
 
@@ -140,13 +140,13 @@ void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting, bool high
         lighting.shadowChannelMask | (highQuality ? GpuSceneLightmapHighQualityBit : 0u);
     out[GpuSceneLightmapHeaderFloat4] = {static_cast<float>(header), 0.0f, 0.0f,
                                          static_cast<float>(GpuSceneInstanceFlagFree)};
-    out[GpuSceneLightmapCoordinateFloat4] = ToShaderFloat4(lighting.coordinateScaleBias);
+    out[GpuSceneLightmapCoordinateFloat4] = LightmapRowFloat4(lighting.coordinateScaleBias);
     for (uint32 index = 0; index < RenderLightmapCoefficientCount; ++index) {
-        out[GpuSceneLightmapScaleFloat4 + index] = ToShaderFloat4(lighting.scaleVectors[index]);
-        out[GpuSceneLightmapAddFloat4 + index] = ToShaderFloat4(lighting.addVectors[index]);
+        out[GpuSceneLightmapScaleFloat4 + index] = LightmapRowFloat4(lighting.scaleVectors[index]);
+        out[GpuSceneLightmapAddFloat4 + index] = LightmapRowFloat4(lighting.addVectors[index]);
     }
 
-    out[GpuSceneLightmapPenumbraFloat4] = ToShaderFloat4(lighting.invUniformPenumbraSize);
+    out[GpuSceneLightmapPenumbraFloat4] = LightmapRowFloat4(lighting.invUniformPenumbraSize);
 }
 
 GpuScene::GpuScene(Allocator& allocator, const GpuSceneDesc& desc) noexcept

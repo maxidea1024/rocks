@@ -17,6 +17,11 @@
 #include "/Engine/Private/Shading/IndirectDiffuse.rsh"
 #include "/Engine/Private/StaticLighting/LightmapDecode.rsh"
 
+// 1이면 이 pass는 동적 확산 GI를 읽지 않으므로 구운 간접광을 늘 유지한다(30.6.5절). pass 원문이 정한다.
+#ifndef STATIC_LIGHTING_IGNORES_DYNAMIC_GI
+#define STATIC_LIGHTING_IGNORES_DYNAMIC_GI 0
+#endif
+
 Texture2D<float4> StaticLightingCoefficients;
 SamplerState StaticLightingCoefficientsSampler;
 
@@ -45,6 +50,15 @@ LightmapLighting SampleLightmap(uint instanceIndex, float2 uv, float3 worldNorma
     return lighting;
 }
 
+// 구운 간접광의 배율이다. 동적 GI가 확산 간접광을 맡은 view에서는 0이다.
+float3 StaticLightingIndirectScale() {
+#if STATIC_LIGHTING_IGNORES_DYNAMIC_GI
+    return indirectLightingColorScale.rgb;
+#else
+    return precomputedIndirectLightingColorScale.rgb;
+#endif
+}
+
 // 라이트맵이 주는 확산 휘도다(preExposure 전). shading의 색은 pass가 고른 값 그대로 쓴다: 산란 view의
 // SubsurfaceProfile은 확산 색 1, 보기 모드 재정의도 pass가 건다. materialAo는 표면의 AO(0–1)이고, 다중 반사 색은
 // 표면의 원래 base color(surfaceBaseColor)로 정한다(UE GBuffer.BaseColor — 산란 view에서도 1로 바꾸지 않는다).
@@ -67,7 +81,7 @@ float3 StaticLightingDiffuse(ShadingParameters shading, float3 surfaceBaseColor,
     }
 
     const bool lit = shading.shadingModel != ShadingModelUnlit && shading.supported;
-    return lit ? diffuse * precomputedIndirectLightingColorScale.rgb *
+    return lit ? diffuse * StaticLightingIndirectScale() *
                      AmbientOcclusionMultiBounce(surfaceBaseColor, materialAo)
                : float3(0.0, 0.0, 0.0);
 }

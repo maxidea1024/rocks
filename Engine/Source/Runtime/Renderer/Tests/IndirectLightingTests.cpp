@@ -142,6 +142,18 @@ TEST(IndirectLighting_ScalesFollowColorIntensityAndRadia) {
     CHECK(SameScale(scales.indirect, 0.0f, 0.0f, 0.0f));
 }
 
+// 확산 간접광을 맡은 동적 GI만 라이트맵을 대신한다: Radia는 늘, voxel은 적분 모드 1부터다.
+TEST(IndirectLighting_DynamicDiffuseReplacesBakedLighting) {
+    render::IndirectLightingResolution resolved;
+    CHECK(!render::DynamicGiReplacesBakedDiffuse(resolved, 2));
+    resolved.gi = render::DynamicGiMethod::VoxelConeTracing;
+    CHECK(!render::DynamicGiReplacesBakedDiffuse(resolved, 0));
+    CHECK(render::DynamicGiReplacesBakedDiffuse(resolved, 1));
+    CHECK(render::DynamicGiReplacesBakedDiffuse(resolved, 2));
+    resolved.gi = render::DynamicGiMethod::Radia;
+    CHECK(render::DynamicGiReplacesBakedDiffuse(resolved, 0));
+}
+
 // 반사 방식 None이면 SSR 등급이 Off다(UE ReflectionMethod != None).
 TEST(IndirectLighting_ReflectionNoneTurnsScreenSpaceReflectionsOff) {
     render::PostSettings post;

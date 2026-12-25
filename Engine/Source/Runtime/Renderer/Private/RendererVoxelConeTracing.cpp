@@ -758,6 +758,17 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
         Log::Info(LogRenderer, "Voxel cone tracing reflections (integration mode 2) are drawn in "
                                "Deferred views only for now; Forward+ views use mode 1");
     }
+
+    // 텍스처가 16장인 형식의 라이트맵 셰이더는 동적 확산 GI를 읽지 않는다(30.6.5절).
+    if (!deferred && inputs.traceRadiance && !voxelBakedLightingReported_ &&
+        renderer_->LightmapAtlases().LiveCount() > 0 && project_ != nullptr &&
+        project_->Library().Facts().backend == shader::ShaderBackend::OpenGL) {
+        voxelBakedLightingReported_ = true;
+        Log::Info(LogRenderer, "Lightmapped objects keep their baked indirect lighting in "
+                               "Forward+ views on OpenGL ES; voxel cone tracing lights the "
+                               "other objects");
+    }
+
     inputs.clipmap = &state->clipmap;
     inputs.settings = state->settings;
     inputs.cameraLocation = view.view.cameraLocation;

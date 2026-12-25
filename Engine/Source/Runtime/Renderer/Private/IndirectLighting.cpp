@@ -89,6 +89,12 @@ ResolveIndirectLightingMethods(const PostSettings& post,
     return out;
 }
 
+bool DynamicGiReplacesBakedDiffuse(const IndirectLightingResolution& resolution,
+                                   uint32 voxelIntegrationMode) noexcept {
+    return resolution.gi == DynamicGiMethod::Radia ||
+           (resolution.gi == DynamicGiMethod::VoxelConeTracing && voxelIntegrationMode >= 1);
+}
+
 IndirectLightingScales
 ComputeIndirectLightingScales(const PostSettings& post,
                               const IndirectLightingResolution& resolution) noexcept {
@@ -96,7 +102,7 @@ ComputeIndirectLightingScales(const PostSettings& post,
     out.indirect = IndirectScaleOf(post);
     // Radia가 GI·반사를 맡으면 라이트맵 GI·반사 capture를 끈다(UE R/SceneRendering.cpp:2052–2067).
     out.precomputedDiffuse =
-        resolution.gi == DynamicGiMethod::Radia ? Vec3(0.0f, 0.0f, 0.0f) : out.indirect;
+        DynamicGiReplacesBakedDiffuse(resolution, 0) ? Vec3(0.0f, 0.0f, 0.0f) : out.indirect;
     out.precomputedSpecular =
         resolution.reflection == ReflectionMethod::Radia ? Vec3(0.0f, 0.0f, 0.0f) : out.indirect;
     return out;
