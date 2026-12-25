@@ -25,6 +25,9 @@ public:
         ++dirty;
     }
 
+    void RefreshReflectionCapture(SlotHandle, bool, bool) noexcept override {
+    }
+
     uint32 added = 0;
     uint32 removed = 0;
     uint32 dirty = 0;
