@@ -226,7 +226,7 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 - 받은 Actor(6.22절)에 부르면 `InvalidArgument`이고 Actor마다 한 번 경고한다. 레벨에 배치된 Actor까지 막는 것은 NW6e다.
 - `cullDistance`·`priority`·`minInterval`은 NW8부터 쓴다. 그 전에는 `Spatial`과 `Custom`도 모든 연결에 간다. `Custom`은 World마다 한 번 경고한다. Pawn·PlayerController 같은 프레임워크 클래스의 기본값은 NW6f에서 정한다.
 
-**타입 표.** World를 열 때 등록된 클래스를 TypeId 순으로 훑어 만들 수 있고 복제 필드가 있는 것의 schema를 모은다. component는 `Component` 자신의 복제 필드(`enabled`)보다 많이 가진 것만 넣는다. 모든 component가 `enabled`를 물려받으므로 그것까지 세면 모든 component가 복제 부분이 된다. 양쪽이 같은 순서로 만들므로 번호가 같다. 목록이 다른 상대는 NW6f의 해시가 거절한다. schema를 만들 수 없는 타입은 까닭을 한 번 남기고 뺀다. 메모리가 없어 만들지 못한 것은 표 전체의 실패다. 그 타입만 빼면 양쪽의 번호가 어긋난다. 그 타입의 객체는 등록을 포기한다. World를 닫을 때 비운다. 쥐고 있으면 모듈을 내릴 수 없다. 연 뒤에 등록된 타입은 표에 없다. 만드는 데 걸리는 시간은 구현 때 재서 여기에 적는다.
+**타입 표.** World를 열 때 등록된 클래스를 TypeId 순으로 훑어 만들 수 있고 복제 필드가 있는 것의 schema를 모은다. component는 `Component` 자신의 복제 필드(`enabled`)보다 많이 가진 것만 넣는다. 모든 component가 `enabled`를 물려받으므로 그것까지 세면 모든 component가 복제 부분이 된다. 양쪽이 같은 순서로 만들므로 번호가 같다. 목록이 다른 상대는 NW6f의 해시가 거절한다. schema를 만들 수 없는 타입은 까닭을 한 번 남기고 뺀다. 메모리가 없어 만들지 못한 것은 표 전체의 실패다. 그 타입만 빼면 양쪽의 번호가 어긋난다. 그 타입의 객체는 등록을 포기한다. World를 닫을 때 비운다. 쥐고 있으면 모듈을 내릴 수 없다. 연 뒤에 등록된 타입은 표에 없다. 만드는 시간은 World를 열 때 한 번이고 로그로 남긴다. SandboxServer(Debug, 클래스 39개, 다른 빌드로 CPU가 100%인 기계)에서 다섯 번 잰 값은 0.71·0.71·0.73·1.38·7.66 ms다.
 
 **등록.** `Starting`에서 `replication.enabled`인 Actor를 등록한다. 이미 등록됐으면 그대로 둔다(NW6e부터 레벨에 배치된 Actor는 편입 때 등록된다). NW6e 전에는 레벨에 배치된 Actor를 등록하지 않고, 복제가 켜져 있으면 World마다 한 번 경고한다. 시작 전에 `replication.enabled`를 바꾸면 그때의 값을 본다. 시작한 뒤에 켜고 끄는 것은 `Actor::SetReplicated`이고, 켜면 등록, 끄면 `Unregister`다. 한 tick 안에서 켜고 끄기를 되풀이해도 마지막 값대로 된다.
 
