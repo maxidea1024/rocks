@@ -21,7 +21,7 @@ PlumeVmProgram
   registers   : 임시 register 수(float·int 공용 32-bit slot)
   inputs      : 데이터셋 입력 결합(속성 성분 → 입력 slot)
   outputs     : 데이터셋 출력 결합
-  externals   : 외부 함수 표(포트 slot, 함수 이름, 입력·출력 수, 인스턴스 데이터 필요 여부)
+  externals   : 외부 함수 표(포트 slot, 함수 이름, 입력·출력 수, flags — 직렬·순수, 7.10절)
   code        : 명령 배열
 ```
 
@@ -43,7 +43,7 @@ UE의 합친 연산 81개(`exec_indexf`, `mad_add`, `cmplt_select`, `sin_cos` �
 
 ## 7.5 외부 함수
 
-포트 함수(9장)는 `external_func_call`로 부른다. 결합은 로드 시 한 번: 외부 함수 표 항목마다 포트 slot과 함수 이름으로 `PlumeDataPort::BindVmFunction`을 불러 함수 포인터 + 인스턴스 데이터 포인터를 얻는다(UE `GetVMExternalFunction`). 결합 실패는 시스템 초기화 실패(로그 + 시스템 비활성)다.
+포트 함수(9장)는 `external_func_call`로 부른다. 결합은 로드 시 한 번: 외부 함수 표 항목 번호마다 컴파일 결과 `externals[번호]`(포트 원소·함수·specifier — 09.8.6절)로 `PlumeDataPort::BindVmFunction`을 불러 함수 포인터 + 인스턴스 데이터 포인터를 얻는다(UE `GetVMExternalFunction`). VM 표의 포트 slot·함수 이름은 대조와 진단에 쓴다(specifier만 다른 두 선언은 이름으로 구별할 수 없다 — 09.8.8절 개정, PU8b2). 결합 실패는 시스템 초기화 실패(로그 + 시스템 비활성)다.
 
 외부 함수 호출 규약:
 
