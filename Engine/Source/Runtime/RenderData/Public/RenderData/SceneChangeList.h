@@ -37,7 +37,10 @@ enum class RenderInstanceKind : uint8 {
     StaticMesh = 0,
     // skinned 메시다(Docs/Design/Renderer 38.5a절 RS12a — 메시가 skin 메시여야 한다, pose는
     // skinPoses).
-    SkinnedMesh = 1
+    SkinnedMesh = 1,
+    // 입자 물체다(53.13절 FU13 — 메시와 section 머티리얼이 없고 localBounds를 호출자가 준다). 그릴
+    // 것은 프레임마다 RendererFramePacket::particles의 묶음이 정한다.
+    Particles = 2
 };
 
 // 인스턴스 플래그 비트다.
@@ -86,15 +89,33 @@ enum RenderInstanceFlagBits : uint32 {
     // 자기 그림자만 드리운다(UE bSelfShadowOnly). 장면 전체 그림자에서 모두 빠지고, 물체별 그림자를
     // 이 인스턴스만 받는다.
     RenderInstanceSelfShadowOnly = 1u << 14,
+    // 거리장 장면에 넣지 않는다(UE bAffectDistanceFieldLighting 거짓 — Renderer 37.5b절).
+    RenderInstanceNoDistanceField = 1u << 15,
+    // 동적 간접 조명에 기여하지 않는다(UE bAffectDynamicIndirectLighting 거짓).
+    RenderInstanceNoDynamicIndirect = 1u << 16,
+    // 숨어도 간접 조명에 기여한다(UE bAffectIndirectLightingWhileHidden).
+    RenderInstanceIndirectWhileHidden = 1u << 17,
+    // 발광 표면이 광원 구실을 한다(UE bEmissiveLightSource). Radia가 작거나 먼 카드도
+    // 남긴다(Renderer 37.5f절).
+    RenderInstanceEmissiveLightSource = 1u << 18,
+    // Polyte가 있는 메시도 대체 메시로 그린다(UE bDisallowNanite·bForceDisableNanite —
+    // Docs/Design/Polyte 1.3절).
+    RenderInstanceNoPolyte = 1u << 19,
+    // render.polyte.allow_masked가 꺼져도 Masked 머티리얼을 Polyte로 그린다(UE
+    // bForceNaniteForMasked).
+    RenderInstancePolyteForceMasked = 1u << 20,
     // 편집 picking이 고르지 않는다(UE bSelectable 거짓 — Renderer 49.5절). hit proxy에서만 빠지고
     // 다른 pass와 선택 외곽선은 그대로다.
-    RenderInstanceEditorUnpickable = 1u << 15
+    RenderInstanceEditorUnpickable = 1u << 21
 };
 
 struct RenderInstanceDesc {
     RenderInstanceKind kind = RenderInstanceKind::StaticMesh;
+    // Particles는 비운다.
     RenderMeshId mesh;
     Mat4d localToWorld;
+    // Particles 행의 local bounds(cm)다. 메시 행은 메시 bounds를 쓰므로 읽지 않는다.
+    RenderLocalBounds localBounds;
     // actor world 위치(cm — UE ActorWorldPosition)다.
     Vec3d actorWorldPosition;
     uint32 flags = RenderInstanceVisible;
@@ -108,6 +129,11 @@ struct RenderInstanceDesc {
     // 카메라에서 bounds 중심까지 이 거리(cm) 이상이면 WPO를 끈다(UE
     // WorldPositionOffsetDisableDistance, 0 = 없음). 렌더러의 render.view_distance_scale을 곱한다.
     double worldPositionOffsetDisableDistance = 0.0;
+    // 투명 정렬의 우선순위다(UE TranslucencySortPriority — 거리보다 먼저 보고, 큰 값이 나중에
+    // 그려져 앞에 온다).
+    int32 translucencySortPriority = 0;
+    // 투명 정렬 거리에 더하는 값(cm — UE TranslucencySortDistanceOffset)이다. 클수록 먼저 그린다.
+    float translucencySortDistanceOffset = 0.0f;
     // 켜진 WPO가 있으면 서 있어도 velocity를 쓰는가다(UE bWorldPositionOffsetWritesVelocity).
     // 거짓이면 물체가 움직인 프레임에만 쓴다.
     bool worldPositionOffsetWritesVelocity = true;
@@ -117,9 +143,12 @@ struct RenderInstanceDesc {
     Color wireframeColor = Color(255, 255, 255, 255);
     // custom depth(Renderer 51.9.5절 PP6b)다. 바꾸려면 인스턴스를 다시 추가한다.
     RenderCustomDepthDesc customDepth;
+    // 이 거리(cm) 안의 자기 표면은 거리장 그림자를 드리우지 않는다(UE DistanceFieldSelfShadowBias
+    // — Renderer 37.5i절, 0 이상). 바꾸려면 인스턴스를 다시 추가한다.
+    float distanceFieldSelfShadowBias = 0.0f;
     // section 순 머티리얼이다(UE GetMaterial(sectionIndex) — 메시 section은 slot 번호를 갖지
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
-    // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명).
+    // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명). Particles는 비운다.
     Span<const RenderMaterialId> sectionMaterials;
 };
 
@@ -153,6 +182,13 @@ struct RenderInstanceTransform {
     bool teleport = false;
 };
 
+// Particles 행의 local bounds 갱신이다(53.13절 — 효과 bounds는 프레임마다 바뀐다). 메시 행은 메시
+// bounds를 쓰므로 거부한다.
+struct RenderInstanceBoundsUpdate {
+    RenderInstanceId id;
+    RenderLocalBounds localBounds;
+};
+
 struct RenderInstanceFlagsUpdate {
     RenderInstanceId id;
     uint32 flags = 0;
@@ -181,6 +217,8 @@ struct SceneChangeList {
     Span<const RenderInstanceId> removes;
     Span<const RenderInstanceAdd> adds;
     Span<const RenderInstanceTransform> transforms;
+    // 변환과 같은 단계에 적용한다(추가 뒤).
+    Span<const RenderInstanceBoundsUpdate> boundsUpdates;
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
     // skinned 인스턴스 pose(38.5a절 RS12a — 인스턴스 추가·변환 뒤에 적용)다.
     Span<const RenderSkinPose> skinPoses;
@@ -274,13 +312,14 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.toonProfileRemoves.IsEmpty() || !changes.materialAdds.IsEmpty() ||
         !changes.materialReplaces.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
         !changes.meshAdds.IsEmpty() || !changes.removes.IsEmpty() || !changes.adds.IsEmpty() ||
-        !changes.transforms.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
-        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
-        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
-        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
-        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
-        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
-        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.transforms.IsEmpty() || !changes.boundsUpdates.IsEmpty() ||
+        !changes.flagUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
+        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
+        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
+        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
+        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
+        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
+        !changes.reflectionCaptureUpdates.IsEmpty() ||
         !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||

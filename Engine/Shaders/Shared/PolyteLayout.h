@@ -1,0 +1,203 @@
+// Polyte page와 계층 노드의 배치다(Docs/Design/Polyte 3.2–3.4절). 채우는 쪽은 PolyteBuild의
+// 인코더, 읽는 쪽은 셰이더와 PolyteData의 C++ 디코더다. 모든 자리는 uint(word) 단위이고 실수는 그 bit를
+// 적는다. 배치를 바꾸면 PolyteLayoutVersion을 올린다.
+#pragma once
+
+#include "ShaderStaticAssert.h"
+
+#if defined(ROCKS_SHADER_MODEL_MAJOR)
+#define ROCKS_POLYTE_CONSTANT static const uint
+#else
+#include <Base/Types.h>
+namespace rocks::polyte_layout {
+#define ROCKS_POLYTE_CONSTANT inline constexpr rocks::uint32
+#endif
+
+ROCKS_POLYTE_CONSTANT PolyteLayoutVersion = 1u;
+
+// ---- 한도 ----
+// 정점 번호와 삼각형 번호는 cluster 안에서 센다.
+ROCKS_POLYTE_CONSTANT PolyteLayoutMaxTriangles = 128u;
+ROCKS_POLYTE_CONSTANT PolyteLayoutMaxVertices = 256u;
+ROCKS_POLYTE_CONSTANT PolyteLayoutMaxUvChannels = 8u;
+// 위치는 축마다 이 bit 수 이하다(셋을 더해 uint 둘에 든다).
+ROCKS_POLYTE_CONSTANT PolyteLayoutMaxPositionBits = 21u;
+ROCKS_POLYTE_CONSTANT PolyteLayoutMaxNormalBits = 15u;
+ROCKS_POLYTE_CONSTANT PolyteLayoutMaxTangentBits = 12u;
+
+// ---- page: 머리, cluster 머리 배열, 그 뒤에 cluster마다의 자료 ----
+// 루트 page와 스트리밍 page의 크기(word)다. 32 KiB와 128 KiB다.
+ROCKS_POLYTE_CONSTANT PolyteRootPageWords = 8192u;
+ROCKS_POLYTE_CONSTANT PolyteStreamingPageWords = 32768u;
+// 머리: cluster 수, 배치 버전, 0, 0이다.
+ROCKS_POLYTE_CONSTANT PolytePageClusterCount = 0u;
+ROCKS_POLYTE_CONSTANT PolytePageVersion = 1u;
+ROCKS_POLYTE_CONSTANT PolytePageHeaderWords = 4u;
+
+// ---- cluster 머리: uint4 여섯 ----
+ROCKS_POLYTE_CONSTANT PolyteClusterWords = 24u;
+// page 처음부터 센 word 자리는 모두 15 bit다.
+ROCKS_POLYTE_CONSTANT PolyteOffsetMask = 32767u;
+// 0: 위치 자리(0) | 정점 수 − 1(15) | UV 채널 수(23) | tangent 있음(27)
+ROCKS_POLYTE_CONSTANT PolyteClusterVertexWord = 0u;
+ROCKS_POLYTE_CONSTANT PolyteVertexCountShift = 15u;
+ROCKS_POLYTE_CONSTANT PolyteVertexCountMask = 255u;
+ROCKS_POLYTE_CONSTANT PolyteUvChannelsShift = 23u;
+ROCKS_POLYTE_CONSTANT PolyteUvChannelsMask = 15u;
+ROCKS_POLYTE_CONSTANT PolyteHasTangents = 1u << 27u;
+// 1: 색인 자리(0) | 삼각형 수 − 1(15) | 단계(22)
+ROCKS_POLYTE_CONSTANT PolyteClusterTriangleWord = 1u;
+ROCKS_POLYTE_CONSTANT PolyteTriangleCountShift = 15u;
+ROCKS_POLYTE_CONSTANT PolyteTriangleCountMask = 127u;
+ROCKS_POLYTE_CONSTANT PolyteLevelShift = 22u;
+ROCKS_POLYTE_CONSTANT PolyteLevelMask = 31u;
+// 2: 속성 자리(0) | 정점마다의 속성 bit 수(15)
+ROCKS_POLYTE_CONSTANT PolyteClusterAttributeWord = 2u;
+ROCKS_POLYTE_CONSTANT PolyteAttributeBitsShift = 15u;
+ROCKS_POLYTE_CONSTANT PolyteAttributeBitsMask = 511u;
+// 3: 플래그다. 실행할 때는 PolyteLeaves 표의 bit가 대신한다(아래 "GPU 표").
+ROCKS_POLYTE_CONSTANT PolyteClusterFlagsWord = 3u;
+// 더 자세한 cluster가 메시에 없다.
+ROCKS_POLYTE_CONSTANT PolyteClusterFinest = 1u;
+// 더 자세한 cluster가 지금 올라와 있지 않다. 쿠킹 값은 늘 선 상태다.
+ROCKS_POLYTE_CONSTANT PolyteClusterStreamedLeaf = 2u;
+// 4–6: 위치 격자의 cluster 최솟값(int)이다.
+ROCKS_POLYTE_CONSTANT PolyteClusterPositionMin = 4u;
+// 7: 위치 bit 수(축마다 5) | 격자 정밀도 + 20(15) | 법선 bit 수(21) | tangent 각 bit 수(25)
+ROCKS_POLYTE_CONSTANT PolyteClusterPrecisionWord = 7u;
+ROCKS_POLYTE_CONSTANT PolytePositionBitsMask = 31u;
+ROCKS_POLYTE_CONSTANT PolytePositionBitsShift = 5u;
+ROCKS_POLYTE_CONSTANT PolytePrecisionShift = 15u;
+ROCKS_POLYTE_CONSTANT PolytePrecisionMask = 63u;
+ROCKS_POLYTE_CONSTANT PolytePrecisionBias = 20u;
+ROCKS_POLYTE_CONSTANT PolyteNormalBitsShift = 21u;
+ROCKS_POLYTE_CONSTANT PolyteTangentBitsShift = 25u;
+ROCKS_POLYTE_CONSTANT PolyteDirectionBitsMask = 15u;
+// 8: 색 최솟값(RGBA 8 bit씩)이다.
+ROCKS_POLYTE_CONSTANT PolyteClusterColorMin = 8u;
+// 9: 색 차이의 bit 수(RGBA 4 bit씩) | UV 범위 자리(16)
+ROCKS_POLYTE_CONSTANT PolyteClusterColorUvWord = 9u;
+ROCKS_POLYTE_CONSTANT PolyteColorBitsMask = 15u;
+ROCKS_POLYTE_CONSTANT PolyteColorBitsShift = 4u;
+ROCKS_POLYTE_CONSTANT PolyteUvInfoShift = 16u;
+// 10–11: 섹션 구간이다. 셋 이하이고 번호가 PolyteInlineSectionMask 이하이면
+//   10 = 섹션 셋(10 bit씩), 11 = 첫째와 둘째의 삼각형 수(8 bit씩, 나머지는 셋째)
+// 이고 아니면
+//   10 = PolyteSectionTable | 구간 수(16) | 표 자리(0)
+// 다. 표는 구간마다 uint 하나: 섹션(0) | 첫 삼각형(16) | 삼각형 수(24)다.
+ROCKS_POLYTE_CONSTANT PolyteClusterSectionWord = 10u;
+ROCKS_POLYTE_CONSTANT PolyteClusterSectionLengthWord = 11u;
+ROCKS_POLYTE_CONSTANT PolyteInlineSections = 3u;
+ROCKS_POLYTE_CONSTANT PolyteInlineSectionShift = 10u;
+ROCKS_POLYTE_CONSTANT PolyteInlineSectionMask = 1023u;
+ROCKS_POLYTE_CONSTANT PolyteInlineLengthShift = 8u;
+ROCKS_POLYTE_CONSTANT PolyteInlineLengthMask = 255u;
+ROCKS_POLYTE_CONSTANT PolyteSectionTable = 1u << 31u;
+ROCKS_POLYTE_CONSTANT PolyteSectionCountShift = 16u;
+ROCKS_POLYTE_CONSTANT PolyteSectionCountMask = 255u;
+ROCKS_POLYTE_CONSTANT PolyteSectionNumberMask = 65535u;
+ROCKS_POLYTE_CONSTANT PolyteSectionFirstShift = 16u;
+ROCKS_POLYTE_CONSTANT PolyteSectionLengthShift = 24u;
+ROCKS_POLYTE_CONSTANT PolyteSectionTriangleMask = 255u;
+// 12–15: LOD 구(가운데 xyz, 반지름 w)다.
+ROCKS_POLYTE_CONSTANT PolyteClusterLodSphere = 12u;
+// 16–18: 상자 가운데, 19: LOD 오차 half(0) | 가장 긴 모서리 half(16)다.
+ROCKS_POLYTE_CONSTANT PolyteClusterBoxCenter = 16u;
+ROCKS_POLYTE_CONSTANT PolyteClusterErrorWord = 19u;
+// 20–22: 상자 반 크기, 23: 이 cluster를 자식으로 가진 묶음 번호다(표시용).
+ROCKS_POLYTE_CONSTANT PolyteClusterBoxExtent = 20u;
+ROCKS_POLYTE_CONSTANT PolyteClusterGroupWord = 23u;
+
+// ---- cluster 자료 ----
+// 삼각형: 가장 작은 정점 번호(0) | 다음 정점까지의 차이(8) | 그다음 정점까지의 차이(13)이고
+// PolyteTriangleBits씩 이어 적는다. 도는 방향은 원래와 같다.
+ROCKS_POLYTE_CONSTANT PolyteTriangleBits = 18u;
+ROCKS_POLYTE_CONSTANT PolyteTriangleBaseBits = 8u;
+ROCKS_POLYTE_CONSTANT PolyteTriangleDeltaBits = 5u;
+// 정점은 처음 쓰는 차례로 번호를 매기고, 삼각형은 그때까지 쓴 가장 큰 번호에서 이 창 안에 있는 정점만 쓴다.
+ROCKS_POLYTE_CONSTANT PolyteVertexWindow = 32u;
+// 정점 속성의 차례: 법선 x·y, tangent 각, 쌍법선 부호(1이면 −), 색 RGBA, 채널마다 U·V다.
+// UV 범위: 채널마다 uint 둘(U, V)이고 최솟값(0) | 차이의 bit 수(20) | 속성 안 bit 자리의 조각(25)다.
+// U에 자리의 아래 7 bit, V에 위 2 bit를 적는다.
+ROCKS_POLYTE_CONSTANT PolyteUvValueBits = 20u;
+ROCKS_POLYTE_CONSTANT PolyteUvValueMask = (1u << 20u) - 1u;
+ROCKS_POLYTE_CONSTANT PolyteUvBitsShift = 20u;
+ROCKS_POLYTE_CONSTANT PolyteUvBitsMask = 31u;
+ROCKS_POLYTE_CONSTANT PolyteUvPlaceShift = 25u;
+ROCKS_POLYTE_CONSTANT PolyteUvPlaceLowBits = 7u;
+ROCKS_POLYTE_CONSTANT PolyteUvInfoWords = 2u;
+// UV 값: 부호 1, 지수 5, 가수 14 bit다. [0, 1)은 고른 간격이고 부호가 있어도 크기 순서가 지켜진다.
+ROCKS_POLYTE_CONSTANT PolyteUvMantissaBits = 14u;
+ROCKS_POLYTE_CONSTANT PolyteUvSignShift = 19u;
+
+// ---- 계층 노드: 자식 네 칸 ----
+ROCKS_POLYTE_CONSTANT PolyteNodeChildren = 4u;
+ROCKS_POLYTE_CONSTANT PolyteNodeWords = 56u;
+// 칸마다 uint4: LOD 구
+ROCKS_POLYTE_CONSTANT PolyteNodeLodSphere = 0u;
+// 칸마다 uint4: 상자 가운데, 가장 작은 LOD 오차 half(0) | 가장 큰 부모 LOD 오차 half(16)
+ROCKS_POLYTE_CONSTANT PolyteNodeBoxCenter = 16u;
+// 칸마다 uint4: 상자 반 크기, 가리키는 것 — 안쪽 칸이면 자식 노드 번호(쿠킹 값은 메시 안 번호, GPU 표는
+// 표 전체의 번호), 잎이면 cluster 시작이다.
+// 잎의 쿠킹 값은 PolyteNodeNotLoaded이고 page가 올라올 때 채운다.
+ROCKS_POLYTE_CONSTANT PolyteNodeBoxExtent = 32u;
+// 칸마다 uint2: 묶음의 page 범위 — 첫 page(0) | page 수(16), 그다음 종류와 cluster 수
+ROCKS_POLYTE_CONSTANT PolyteNodeChildInfo = 48u;
+ROCKS_POLYTE_CONSTANT PolyteNodePageCountShift = 16u;
+ROCKS_POLYTE_CONSTANT PolyteNodePageMask = 65535u;
+ROCKS_POLYTE_CONSTANT PolyteNodeInterior = 1u << 31u;
+ROCKS_POLYTE_CONSTANT PolyteNodeLeaf = 1u << 30u;
+ROCKS_POLYTE_CONSTANT PolyteNodeClusterCountMask = 65535u;
+ROCKS_POLYTE_CONSTANT PolyteNodeNotLoaded = ~0u;
+// GPU 표에서는 잎 칸의 page 범위를 요청 번호의 범위로 바꾼다: 첫 번호(0) | page 수(24). page마다 요청
+// 번호가 하나 있고, 모두 루트 page인 범위(늘 올라와 있다)는 page 수가 0이다.
+ROCKS_POLYTE_CONSTANT PolyteNodeRequestCountShift = 24u;
+ROCKS_POLYTE_CONSTANT PolyteNodeRequestMask = (1u << 24u) - 1u;
+// 요청 판(PolytePageRequests)의 가로 texel 수다. 번호는 가로로 먼저 간다.
+ROCKS_POLYTE_CONSTANT PolyteRequestWidth = 1024u;
+// 요청 값: 0이면 요청이 없다. 아니면 1 + (지금 오차 ÷ 허용 오차의 float bit − 1.0의 bit)이고, 장면을
+// 보는 view의 요청에는 PolyteRequestPrimary를 세운다. 큰 것이 급하다.
+ROCKS_POLYTE_CONSTANT PolyteRequestPrimary = 1u << 30u;
+// ---- GPU 표(4.1절): 렌더러가 page를 올리고 내릴 때 채운다 ----
+// PolytePages의 자리 단위는 루트 page 하나이고 스트리밍 page는 이어진 넷을 쓴다. cluster 자리는
+// 자리 번호 << 12 | page 안 번호다.
+ROCKS_POLYTE_CONSTANT PolyteStreamingPageUnits = 4u;
+ROCKS_POLYTE_CONSTANT PolytePlaceUnitShift = 12u;
+ROCKS_POLYTE_CONSTANT PolytePlaceClusterBits = (1u << 12u) - 1u;
+// PolyteLeaves: 자리 하나에 이만큼의 word를 둔다. cluster의 bit는 (자리 × 이 수) word부터 page 안
+// 번호만큼 뒤다. bit가 서면 더 자세한 cluster가 올라와 있지 않으므로 오차가 커도 그린다.
+ROCKS_POLYTE_CONSTANT PolyteLeafWordsPerUnit = 11u;
+// PolyteMeshes: 메시마다 uint4 하나 — 계층의 첫 노드, 계층 깊이(0이면 올라오지 않았다), 섹션 수,
+// 형식이다. 형식은 위치 정밀도 + 20(0) | 법선 bit 수(6) | tangent 각 bit 수(10) | UV 채널 수(14) |
+// 색 있음(18)이다.
+ROCKS_POLYTE_CONSTANT PolyteMeshNormalBitsShift = 6u;
+ROCKS_POLYTE_CONSTANT PolyteMeshTangentBitsShift = 10u;
+ROCKS_POLYTE_CONSTANT PolyteMeshUvChannelsShift = 14u;
+ROCKS_POLYTE_CONSTANT PolyteMeshColorsShift = 18u;
+// PolyteHierarchy는 노드마다 uint4 열넷이다.
+ROCKS_POLYTE_CONSTANT PolyteNodeUint4Count = 14u;
+
+// half로 적은 무한대다. 뿌리 묶음의 부모 오차다.
+ROCKS_POLYTE_CONSTANT PolyteInfiniteError = 31744u;
+
+ROCKS_SHADER_STATIC_ASSERT(PolyteClusterWords == PolyteClusterGroupWord + 1u,
+                           "the group is the last cluster header word");
+ROCKS_SHADER_STATIC_ASSERT(PolyteNodeWords == PolyteNodeChildInfo + PolyteNodeChildren * 2u,
+                           "the child info is the last part of a node");
+ROCKS_SHADER_STATIC_ASSERT(PolyteNodeWords == PolyteNodeUint4Count * 4u,
+                           "a node is a whole number of uint4 values");
+ROCKS_SHADER_STATIC_ASSERT(PolyteStreamingPageWords ==
+                               PolyteRootPageWords * PolyteStreamingPageUnits,
+                           "a streaming page is a whole number of units");
+ROCKS_SHADER_STATIC_ASSERT(PolyteRootPageWords <= PolyteLeafWordsPerUnit * 32u * PolyteClusterWords,
+                           "every cluster of a page needs a leaf bit");
+ROCKS_SHADER_STATIC_ASSERT(PolyteStreamingPageWords <= PolyteOffsetMask + 1u,
+                           "a page offset must reach the whole page");
+ROCKS_SHADER_STATIC_ASSERT(PolyteTriangleBits ==
+                               PolyteTriangleBaseBits + PolyteTriangleDeltaBits * 2u,
+                           "a triangle is one base and two deltas");
+
+#undef ROCKS_POLYTE_CONSTANT
+#if !defined(ROCKS_SHADER_MODEL_MAJOR)
+} // namespace rocks::polyte_layout
+#endif

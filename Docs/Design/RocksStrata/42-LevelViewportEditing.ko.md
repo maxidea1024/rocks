@@ -370,7 +370,7 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 - hot reload가 Actor를 다시 만들면 표시를 잇는다. handle은 바뀌므로 끌기는 Actor를 Entity ID로 기억한다.
 
 (2) 렌더 장면.
-- 인스턴스 flag `RenderInstanceEditorUnpickable = 1u << 15`를 더한다(UE `bSelectable` 거짓). 켜진 행은 hit proxy 묶음(불투명·반투명)에서 빠진다(묶음 만들기의 `hiddenFlags`). 장면 깊이와 다른 pass에는 그대로 그린다. picking의 깊이는 hit proxy 깊이라, 이 행 뒤의 물체에 닿는다. 선택 외곽선은 이 flag를 보지 않는다.
+- 인스턴스 flag `RenderInstanceEditorUnpickable = 1u << 21`를 더한다(UE `bSelectable` 거짓). 켜진 행은 hit proxy 묶음(불투명·반투명)에서 빠진다(묶음 만들기의 `hiddenFlags`). 장면 깊이와 다른 pass에는 그대로 그린다. picking의 깊이는 hit proxy 깊이라, 이 행 뒤의 물체에 닿는다. 선택 외곽선은 이 flag를 보지 않는다.
 - `RenderSceneSubsystem`은 주인 Actor가 미리보기면 이 flag를 켠다. 미리보기의 아이콘과 모양 선은 hit proxy 0으로 낸다.
 - 지금 놓을 수 있는 종류는 메시와 소리뿐이라 이 두 길이면 충분하다. ISM, Terrain, Plume처럼 다른 길로 그리는 종류에 `placement`를 등록할 때는 그 길의 hit proxy도 미리보기를 빼야 한다.
 

@@ -1490,6 +1490,57 @@ constinit CVar<int32> HeterogeneousVolumesMajorantGridMaxVar =
               "(UE r.HeterogeneousVolumes.Tessellation.MajorantGrid.Max).")
         .Range(0, 1);
 
+// 이종 볼륨의 간접광(Renderer 47.5h절 HV4 — UE r.HeterogeneousVolumes.IndirectLighting·
+// AmbientOcclusion, 기본값 같음)이다.
+constinit CVar<float> HeterogeneousVolumesIndirectLightingVar =
+    cvar::Var("render.heterogeneous_volumes.indirect_lighting", 0.0f)
+        .Help("Scale of the Radia indirect light heterogeneous volumes scatter; 0 turns it off "
+              "(UE r.HeterogeneousVolumes.IndirectLighting).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<int32> HeterogeneousVolumesIndirectLightingModeVar =
+    cvar::Var("render.heterogeneous_volumes.indirect_lighting.mode", 0)
+        .Help("Where heterogeneous volumes add indirect light at Cinematic scalability: 0 off, 1 "
+              "in the lighting cache, 2 in the single scattering pass; Epic always uses the "
+              "lighting cache (UE r.HeterogeneousVolumes.IndirectLighting.Mode).")
+        .Range(0, 2);
+
+constinit CVar<int32> HeterogeneousVolumesAmbientOcclusionVar =
+    cvar::Var("render.heterogeneous_volumes.ambient_occlusion", 0)
+        .Help("Darken the indirect light of heterogeneous volumes by the volume itself (UE "
+              "r.HeterogeneousVolumes.AmbientOcclusion).")
+        .Range(0, 1);
+
+constinit CVar<float> HeterogeneousVolumesAmbientOcclusionDownsampleFactorVar =
+    cvar::Var("render.heterogeneous_volumes.ambient_occlusion.downsample_factor", 4.0f)
+        .Help("Volume resolution divided by this factor is the ambient occlusion resolution (UE "
+              "r.HeterogeneousVolumes.AmbientOcclusion.DownsampleFactor).")
+        .Range(0.125f, 32.0f);
+
+constinit CVar<int32> HeterogeneousVolumesAmbientOcclusionRayCountXVar =
+    cvar::Var("render.heterogeneous_volumes.ambient_occlusion.ray_count.x", 4)
+        .Help("Ambient occlusion rays per voxel are ray_count.x times ray_count.y (UE "
+              "r.HeterogeneousVolumes.AmbientOcclusion.RayCount.X).")
+        .Range(1, 8);
+
+constinit CVar<int32> HeterogeneousVolumesAmbientOcclusionRayCountYVar =
+    cvar::Var("render.heterogeneous_volumes.ambient_occlusion.ray_count.y", 4)
+        .Help("Ambient occlusion rays per voxel are ray_count.x times ray_count.y (UE "
+              "r.HeterogeneousVolumes.AmbientOcclusion.RayCount.Y).")
+        .Range(1, 8);
+
+constinit CVar<float> HeterogeneousVolumesAmbientOcclusionMaxTraceDistanceVar =
+    cvar::Var("render.heterogeneous_volumes.ambient_occlusion.max_trace_distance", 1000.0f)
+        .Help("Length of an ambient occlusion ray in centimeters; the shadow trace distance "
+              "limits it (UE r.HeterogeneousVolumes.AmbientOcclusion.MaxTraceDistance).")
+        .Range(0.0f, 1.0e6f);
+
+constinit CVar<int32> HeterogeneousVolumesAmbientOcclusionMaxStepCountVar =
+    cvar::Var("render.heterogeneous_volumes.ambient_occlusion.max_step_count", 64)
+        .Help("Maximum number of steps of an ambient occlusion ray; the ray-march step count "
+              "limits it (UE r.HeterogeneousVolumes.AmbientOcclusion.MaxStepCount).")
+        .Range(1, 4096);
+
 constinit CVar<int32> HeterogeneousVolumesDebugVar =
     cvar::Var("render.heterogeneous_volumes.debug", 0)
         .Help("Draws the voxel grid transmittance instead of the heterogeneous volumes: 1 DDA, 2 "
@@ -2205,6 +2256,14 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::HeterogeneousVolumesMajorantGridVar,
         renderer_settings_detail::HeterogeneousVolumesMajorantGridMaxVar,
         renderer_settings_detail::HeterogeneousVolumesDebugVar,
+        renderer_settings_detail::HeterogeneousVolumesIndirectLightingVar,
+        renderer_settings_detail::HeterogeneousVolumesIndirectLightingModeVar,
+        renderer_settings_detail::HeterogeneousVolumesAmbientOcclusionVar,
+        renderer_settings_detail::HeterogeneousVolumesAmbientOcclusionDownsampleFactorVar,
+        renderer_settings_detail::HeterogeneousVolumesAmbientOcclusionRayCountXVar,
+        renderer_settings_detail::HeterogeneousVolumesAmbientOcclusionRayCountYVar,
+        renderer_settings_detail::HeterogeneousVolumesAmbientOcclusionMaxTraceDistanceVar,
+        renderer_settings_detail::HeterogeneousVolumesAmbientOcclusionMaxStepCountVar,
         renderer_settings_detail::SparseVolumeTextureVar,
         renderer_settings_detail::SvtStreamingForceBlockingRequestsVar,
         renderer_settings_detail::SvtStreamingEmptyPhysicalTileTexturesVar,
@@ -2360,6 +2419,17 @@ HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept {
     settings.gridMajorant = HeterogeneousVolumesMajorantGridVar.Get() != 0;
     settings.gridMajorantMax = HeterogeneousVolumesMajorantGridMaxVar.Get() != 0;
     settings.debug = HeterogeneousVolumesDebugVar.Get();
+    settings.indirectLighting = HeterogeneousVolumesIndirectLightingVar.Get();
+    settings.indirectLightingMode = HeterogeneousVolumesIndirectLightingModeVar.Get();
+    settings.ambientOcclusion = HeterogeneousVolumesAmbientOcclusionVar.Get() != 0;
+    settings.ambientOcclusionDownsampleFactor =
+        HeterogeneousVolumesAmbientOcclusionDownsampleFactorVar.Get();
+    settings.ambientOcclusionRayCountX = HeterogeneousVolumesAmbientOcclusionRayCountXVar.Get();
+    settings.ambientOcclusionRayCountY = HeterogeneousVolumesAmbientOcclusionRayCountYVar.Get();
+    settings.ambientOcclusionMaxTraceDistance =
+        HeterogeneousVolumesAmbientOcclusionMaxTraceDistanceVar.Get();
+    settings.ambientOcclusionMaxStepCount =
+        HeterogeneousVolumesAmbientOcclusionMaxStepCountVar.Get();
     return settings;
 }
 

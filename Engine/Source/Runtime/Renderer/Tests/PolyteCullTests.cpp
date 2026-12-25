@@ -1,0 +1,281 @@
+#include <Base/Endian.h>
+#include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Platform/PlatformMath.h>
+#include <Renderer/PolyteCullCounters.h>
+#include <Renderer/PolyteCullReference.h>
+#include <Renderer/PolyteCullView.h>
+#include <Renderer/PolytePageStreaming.h>
+#include <Shared/GpuSceneLayout.h>
+#include <Shared/PolyteCullLayout.h>
+#include <TestSupport/Test.h>
+
+#include "PolyteCullTestScene.h"
+#include "PolyteStreamingTestData.h"
+
+// Polyte culling의 view 행, 카운터, CPU 기준의 시험이다(Docs/Design/Polyte 5.2–5.4절과 7.2절).
+using namespace rocks;
+using namespace rocks::render;
+using namespace rocks::polyte_cull_test;
+using namespace rocks::polyte_streaming_test;
+
+namespace polyte_cull_tests_file {
+namespace {
+
+// 고른 cluster들이 메시를 빈틈없이 덮는지 보고 그 수를 준다.
+usize CheckCullCovers(const CullScene& scene, const PolyteCullView& view) {
+    Allocator& allocator = scene.scene.GetAllocator();
+    Array<PolyteCullChoice> choices(allocator);
+    CHECK(SelectPolyteClusters(scene.Inputs(view), choices));
+    Array<Vec3> corners(allocator);
+    for (const PolyteCullChoice& choice : choices) {
+        CHECK(choice.chosen == PolyteCullAnswer::Yes);
+        CHECK(choice.hardware != PolyteCullAnswer::Maybe);
+        AppendClusterCorners(scene.gpu, choice.cluster, scene.mesh.sections, corners);
+    }
+
+    CHECK(!choices.IsEmpty());
+    CHECK(CountOpenEdges(corners) == 0);
+    return choices.Size();
+}
+
+} // namespace
+
+TEST(PolyteCullView_EncodesTheRows) {
+    PolyteCullView view = MakeCullView(Vec3(1.0f, 2.0f, 3.0f));
+    view.current.positionHigh = shader::ShaderFloat3{4096.0f, 0.0f, -8192.0f};
+    view.previous.positionLow = shader::ShaderFloat3{7.0f, 8.0f, 9.0f};
+    view.previous.translatedToClip[3][0] = 0.25f;
+    view.previous.hzbMips = 9;
+    view.occlusion = true;
+    PolyteSettings settings;
+    settings.maxPixelsPerEdge = 2.0f;
+    settings.minPixelsPerEdgeHardware = 16.0f;
+    shader::ShaderFloat4 rows[PolyteCullViewRows];
+    EncodePolyteCullView(view, settings, rows);
+
+    const float pixels = 0.5f * view.current.viewToClip[1][1] * 720.0f;
+    CHECK(rows[polyte_layout::PolyteViewClip].w == 1.0f);
+    CHECK(rows[polyte_layout::PolyteViewClip + 1].x == 1.0f);
+    CHECK(rows[polyte_layout::PolyteViewClip + 3].z == CullNearPlane);
+    CHECK(rows[polyte_layout::PolyteViewPreviousClip + 3].x == 0.25f);
+    CHECK(rows[polyte_layout::PolyteViewCameraHigh].x == 4096.0f);
+    CHECK(rows[polyte_layout::PolyteViewCameraHigh].z == -8192.0f);
+    CHECK(rows[polyte_layout::PolyteViewCameraHigh].w == CullNearPlane);
+    CHECK(rows[polyte_layout::PolyteViewCameraLow].y == 2.0f);
+    CHECK(rows[polyte_layout::PolyteViewCameraLow].w == pixels / 2.0f);
+    CHECK(rows[polyte_layout::PolyteViewPreviousCameraHigh].w == pixels / 16.0f);
+    CHECK(rows[polyte_layout::PolyteViewPreviousCameraLow].z == 9.0f);
+    CHECK(rows[polyte_layout::PolyteViewForward].x == 1.0f);
+    CHECK(rows[polyte_layout::PolyteViewForward].w ==
+          static_cast<float>(polyte_layout::PolyteViewOcclusion));
+    CHECK(rows[polyte_layout::PolyteViewSizes].y == 720.0f);
+    CHECK(rows[polyte_layout::PolyteViewSizes].z == 640.0f);
+    CHECK(rows[polyte_layout::PolyteViewProjection].y == CullNearPlane);
+    CHECK(rows[polyte_layout::PolyteViewMips].x == 10.0f);
+    CHECK(rows[polyte_layout::PolyteViewMips].y == 9.0f);
+}
+
+TEST(PolyteCullView_FlagsFollowTheProjection) {
+    const auto flags = [](const PolyteCullView& view) {
+        shader::ShaderFloat4 rows[PolyteCullViewRows];
+        EncodePolyteCullView(view, PolyteSettings{}, rows);
+        return static_cast<uint32>(rows[polyte_layout::PolyteViewForward].w);
+    };
+    // 원근은 늘 가까운 평면으로 자른다.
+    PolyteCullView view = MakeCullView(Vec3(0.0f, 0.0f, 0.0f));
+    view.nearClip = false;
+    CHECK(flags(view) == 0);
+    PolyteCullView ortho = MakeCullOrthoView();
+    CHECK(flags(ortho) == polyte_layout::PolyteViewOrtho);
+    ortho.nearClip = false;
+    ortho.occlusion = true;
+    CHECK(flags(ortho) == (polyte_layout::PolyteViewOrtho | polyte_layout::PolyteViewNoNearClip |
+                           polyte_layout::PolyteViewOcclusion));
+
+    // 투영 방식이 바뀌었거나 이전 HZB가 없으면 가림을 보지 않는다.
+    view.occlusion = true;
+    view.previous = ortho.previous;
+    CHECK(flags(view) == 0);
+    view.previous = view.current;
+    CHECK(flags(view) == polyte_layout::PolyteViewOcclusion);
+    view.previous.hzbMips = 0;
+    CHECK(flags(view) == 0);
+}
+
+TEST(PolyteCullCounters_DecodesThePlaces) {
+    uint8 bytes[PolyteCullCountersBytes] = {};
+    for (uint32 word = 0; word < PolyteCullCountersWidth; ++word) {
+        StoreLittleEndian<uint32>(bytes + word * sizeof(uint32), 0x01000000u + word);
+    }
+
+    const PolyteCullCounters counters = DecodePolyteCullCounters(bytes);
+    CHECK(counters.nodes == 0x01000000u + polyte_layout::PolyteStateNodes);
+    CHECK(counters.clusters == 0x01000000u + polyte_layout::PolyteStateClusters);
+    CHECK(counters.visible == 0x01000000u + polyte_layout::PolyteStateVisible);
+    CHECK(counters.softwareClusters == 0x01000000u + polyte_layout::PolyteStateSoftware);
+    CHECK(counters.hardwareClusters == 0x01000000u + polyte_layout::PolyteStateHardware);
+    CHECK(counters.materialClusters == 0x01000000u + polyte_layout::PolyteStateMaterialClusters);
+    CHECK(counters.softwareTriangles == 0x01000000u + polyte_layout::PolyteStateSoftwareTriangles);
+    CHECK(counters.hardwareTriangles == 0x01000000u + polyte_layout::PolyteStateHardwareTriangles);
+    CHECK(counters.instances == 0x01000000u + polyte_layout::PolyteStateInstances);
+    CHECK(counters.postInstances == 0x01000000u + polyte_layout::PolyteStatePostInstances);
+}
+
+TEST(PolyteCullCounters_GrowsUntilTheListsFit) {
+    PolyteSettings settings;
+    settings.maxNodes = 1000;
+    settings.maxCandidateClusters = 4096;
+    settings.maxVisibleClusters = 4096;
+    settings.maxMaterialClusters = 400;
+    PolyteCullCapacity capacity{100, 100, 100, 100};
+    PolyteCullCounters counters;
+    counters.nodes = 100;
+    counters.clusters = 101;
+    counters.visible = 1601;
+    counters.materialClusters = 300;
+    PolyteCullGrowth grown = GrowPolyteCullCapacity(capacity, counters, settings);
+    CHECK(!grown.overflow);
+    CHECK(grown.capacity.nodes == 100 && grown.capacity.clusters == 200 &&
+          grown.capacity.visible == 3200 && grown.capacity.material == 400);
+
+    // 상한에서 멈추고 넘침을 알린다.
+    counters.nodes = 1001;
+    grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
+    CHECK(grown.overflow && grown.capacity.nodes == 1000);
+    counters.nodes = NumericLimits<uint32>::Max();
+    settings.maxNodes = NumericLimits<uint32>::Max();
+    grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
+    CHECK(!grown.overflow && grown.capacity.nodes == NumericLimits<uint32>::Max());
+
+    // 낮춘 상한은 줄인 용량으로 돌아온다.
+    counters.nodes = 10;
+    settings.maxNodes = 64;
+    grown = GrowPolyteCullCapacity(grown.capacity, counters, settings);
+    CHECK(!grown.overflow && grown.capacity.nodes == 64);
+}
+
+TEST(PolyteCullReference_CoversTheMeshAtEveryDistance) {
+    SystemAllocator allocator;
+    CullScene scene(allocator);
+    AppendCullInstance(scene.scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.5f, 0.75f));
+    constexpr float Distances[] = {400.0f, 1000.0f, 4000.0f, 20000.0f};
+    // 루트 page만 있어도 빈틈이 없다.
+    for (const float distance : Distances) {
+        CheckCullCovers(scene, MakeCullView(Vec3(-distance, 0.0f, 0.0f)));
+    }
+
+    scene.Finish();
+    usize previous = NumericLimits<usize>::Max();
+    for (const float distance : Distances) {
+        const usize count = CheckCullCovers(scene, MakeCullView(Vec3(-distance, 0.0f, 0.0f)));
+        CHECK(count <= previous);
+        previous = count;
+    }
+
+    CHECK(previous < 8);
+}
+
+TEST(PolyteCullReference_CullsTheScreenAndTheOccluder) {
+    SystemAllocator allocator;
+    CullScene scene(allocator);
+    scene.Finish();
+    AppendCullInstance(scene.scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f));
+    const PolyteCullView front = MakeCullView(Vec3(-500.0f, 0.0f, 0.0f));
+    const auto count = [&](const PolyteCullView& view, float occluder) {
+        PolyteCullReferenceInputs inputs = scene.Inputs(view);
+        inputs.occluderDepth = occluder;
+        Array<PolyteCullChoice> choices(allocator);
+        CHECK(SelectPolyteClusters(inputs, choices));
+        return choices.Size();
+    };
+    const usize all = count(front, 0.0f);
+    // 구는 400–600 cm에 있다.
+    CHECK(count(front, CullNearPlane / 700.0f) == all);
+    const usize half = count(front, CullNearPlane / 500.0f);
+    CHECK(half > 0 && half < all);
+    CHECK(count(front, CullNearPlane / 300.0f) == 0);
+
+    // 뒤와 옆은 버리고, 가장자리에 걸치면 일부만 고른다.
+    CHECK(count(MakeCullView(Vec3(500.0f, 0.0f, 0.0f)), 0.0f) == 0);
+    CHECK(count(MakeCullView(Vec3(-500.0f, 800.0f, 0.0f)), 0.0f) == 0);
+    const PolyteCullView side = MakeCullView(Vec3(-500.0f, 500.0f, 0.0f));
+    const usize edge = count(side, 0.0f);
+
+    // 늘 보임 플래그는 화면과 가림을 보지 않는다.
+    scene.candidate.row |= polyte_layout::PolyteAlwaysVisible;
+    CHECK(count(front, 1.0f) == all);
+    CHECK(edge > 0 && edge < count(side, 0.0f));
+    scene.candidate.row = 0;
+
+    // 메시 행이 없는 인스턴스는 고르지 않는다.
+    scene.scene[GpuSceneWorldOffsetFloat4].z = 0.0f;
+    CHECK(count(front, 0.0f) == 0);
+    scene.scene[GpuSceneWorldOffsetFloat4].z = 2.0f;
+    Array<PolyteCullChoice> choices(allocator);
+    CHECK(SelectPolyteClusters(scene.Inputs(front), choices).Error() == ErrorCode::CorruptData);
+}
+
+// 화면이 요청한 page만 올려도 모두 올렸을 때와 같은 cluster를 고른다. 멀면 일부만 요청한다.
+TEST(PolyteCullReference_RequestsWhatTheViewNeeds) {
+    SystemAllocator allocator;
+    CullScene all(allocator);
+    all.Finish();
+    AppendCullInstance(all.scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f));
+    uint32 loaded[2] = {};
+    const float distances[] = {2500.0f, 250.0f};
+    for (uint32 index = 0; index < 2; ++index) {
+        CullScene scene(allocator, false);
+        AppendCullInstance(scene.scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f));
+        const PolyteCullView view = MakeCullView(Vec3(-distances[index], 0.0f, 0.0f));
+        for (uint32 step = 0; step < 16; ++step) {
+            Array<PolyteCullAnswer> answers(allocator);
+            REQUIRE(answers.TryResize(scene.streaming.RequestCount()));
+            REQUIRE(SelectPolytePageRequests(scene.Inputs(view), answers));
+            Array<uint32> words(allocator);
+            REQUIRE(words.TryResize(answers.Size()));
+            for (usize request = 0; request < words.Size(); ++request) {
+                CHECK(answers[request] != PolyteCullAnswer::Maybe);
+                words[request] = answers[request] == PolyteCullAnswer::Yes ? 1u : 0u;
+            }
+
+            REQUIRE(scene.streaming.SetRequests(words.View()));
+            scene.Step();
+            scene.source.CompleteAll();
+            scene.Step();
+        }
+
+        loaded[index] = scene.streaming.Stats().streamingPages;
+        CHECK(CheckCullCovers(scene, view) == CheckCullCovers(all, view));
+    }
+
+    CHECK(loaded[0] < loaded[1]);
+    CHECK(loaded[1] <= all.mesh.PageCount() - all.mesh.encoded.rootPageCount);
+}
+
+TEST(PolyteCullReference_ChoosesHardwareForLargeTriangles) {
+    SystemAllocator allocator;
+    CullScene scene(allocator);
+    scene.Finish();
+    AppendCullInstance(scene.scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 1.0f, 1.0f));
+    const auto hardware = [&](float distance, usize& total) {
+        const PolyteCullView view = MakeCullView(Vec3(-distance, 0.0f, 0.0f));
+        Array<PolyteCullChoice> choices(allocator);
+        CHECK(SelectPolyteClusters(scene.Inputs(view), choices));
+        usize result = 0;
+        for (const PolyteCullChoice& choice : choices) {
+            result += choice.hardware == PolyteCullAnswer::Yes ? 1 : 0;
+        }
+
+        total = choices.Size();
+        return result;
+    };
+    usize total = 0;
+    // 구의 모서리는 2 cm 남짓이다: 붙어서 보면 32 픽셀을 넘고, 멀면 한 픽셀 남짓이다.
+    CHECK(hardware(103.0f, total) > 0 && total > 0);
+    CHECK(hardware(2000.0f, total) == 0 && total > 0);
+}
+} // namespace polyte_cull_tests_file

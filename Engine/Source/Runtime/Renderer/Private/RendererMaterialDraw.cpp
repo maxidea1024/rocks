@@ -4,6 +4,9 @@
 #include <MaterialSchema/MaterialBindingNames.h>
 #include <RenderBase/ShaderSet.h>
 #include <Renderer/RendererSettings.h>
+#include <RendererShaders/PolyteShaderParameters.h>
+#include <RendererShaders/PolyteShaderParameters.shaderparams.h>
+#include <RendererShaders/PolyteShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
 // 머티리얼 메시 pass의 그리기 묶기 도구다(RendererMaterialDraw.h).
@@ -20,6 +23,22 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[ClothVerticesSlot] = "sceneResources_clothVertices";
     names.bufferViews[HeterogeneousVolumeShadowAvsmSlot] = HeterogeneousVolumeShadowAvsmName;
     names.bufferViews[TerrainDataSlot] = "sceneResources_terrainData";
+    names.bufferViews[ParticleDataSlot] = "sceneResources_particleData";
+    names.bufferViews[RadiaTranslucencySlot] = "forwardLight_radiaTranslucency";
+    names.bufferViews[RadiaTranslucencyProbeTableSlot] = "forwardLight_radiaWorldProbeTable";
+    names.bufferViews[RadiaTranslucencyProbeCellsSlot] = "forwardLight_radiaWorldProbeCells";
+    return names;
+}
+
+graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept {
+    graphics::PipelineBindingNames names = MeshPassBindingNames();
+    names.bufferViews[PolytePagesSlot] = "polytePages";
+    names.bufferViews[PolyteVisibleSlot] = "polyteVisibleRead";
+    names.bufferViews[PolyteBinStateSlot] = "polyteBinStateRead";
+    names.bufferViews[PolyteTileListSlot] = "polyteTileListRead";
+    names.bufferViews[PolyteSectionsSlot] = PolyteSectionsName;
+    // 다층 저장의 base pass는 이 자리를 자기 이미지로 바꾼다.
+    names.writableTextures[0] = PolyteVisibilityName;
     return names;
 }
 
@@ -40,6 +59,16 @@ bool IsTerrainHeightmapResource(const shader::ShaderBindingResource& resource) n
 
 bool IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept {
     return IsMaterialResource(resource) || IsTerrainHeightmapResource(resource);
+}
+
+bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept {
+    return IsMeshPassExternalResource(resource) ||
+           resource.structId ==
+               shader::ShaderParameterLayoutOf<PolyteSurfaceParameters>().structId ||
+           resource.structId ==
+               shader::ShaderParameterLayoutOf<PolyteMaterialRasterParameters>().structId ||
+           resource.structId ==
+               shader::ShaderParameterLayoutOf<PolyteClusterListParameters>().structId;
 }
 
 uint32 SlotOrNone(Result<uint32> slot) noexcept {

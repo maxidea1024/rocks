@@ -155,6 +155,14 @@ TEST(StaticMeshBakeShapeKey_Values) {
     REQUIRE(scene.AddSource(scene.first));
     CHECK(!(scene.Key(scene.first) == oneLod));
 
+    // 축소 설정은 줄이는 LOD에서만 모양이다.
+    CHECK(scene.KeepsKey(
+        [](StaticMesh& mesh) noexcept { mesh.sourceLods[1].reduction.weldingThreshold = 0.5f; }));
+    CHECK(!scene.KeepsKey(
+        [](StaticMesh& mesh) noexcept { mesh.sourceLods[1].reduction.percentTriangles = 0.5f; }));
+    CHECK(!scene.KeepsKey(
+        [](StaticMesh& mesh) noexcept { mesh.sourceLods[1].reduction.weldingThreshold = 1.0f; }));
+
     // 슬롯과 section 정보는 모양이 아니다.
     const ContentHash before = scene.Key(scene.first);
     const ObjectAccessContext access = scene.editor->OwnerAccess();

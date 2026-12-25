@@ -13,6 +13,13 @@
 #define MATERIAL_MAX_TEXCOORDS 8
 #define MATERIAL_MAX_INTERPOLANT_VECTORS 4
 
+// 1 when the pass evaluates pixels whose hardware neighbors may belong to another surface
+// (Docs/Design/MaterialSystem 7.9). Generated source then computes texture gradients from the
+// material inputs one pixel to the right and one pixel down, which the pass must fill.
+#ifndef MATERIAL_ANALYTIC_DERIVATIVES
+#define MATERIAL_ANALYTIC_DERIVATIVES 0
+#endif
+
 // Supply flags (0 unless the pass defines them).
 #ifndef MATERIAL_SUPPLY_VIEW
 #define MATERIAL_SUPPLY_VIEW 0
@@ -184,6 +191,9 @@ struct MaterialVertexInputs {
 
 struct MaterialInputs {
     float4 interpolants[MATERIAL_MAX_INTERPOLANT_VECTORS];
+#if MATERIAL_ANALYTIC_DERIVATIVES
+    uint derivativeCorner;
+#endif
     float3 cameraVector;
     float deltaTime;
     float3 lightVector;
@@ -259,6 +269,12 @@ struct MaterialInputs {
     float materialTextureMipBias;
     float materialTextureDerivativeMultiply;
 };
+
+#if MATERIAL_ANALYTIC_DERIVATIVES
+// Inputs of the same surface one pixel to the right and one pixel down.
+static MaterialInputs MaterialNeighborX;
+static MaterialInputs MaterialNeighborY;
+#endif
 
 // Accessors (MaterialContext<Name>, previous frame MaterialContextPrevious<Name>).
 

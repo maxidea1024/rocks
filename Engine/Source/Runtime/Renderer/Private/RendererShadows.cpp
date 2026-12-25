@@ -2,6 +2,7 @@
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/ShadowCasterLists.h>
 #include <Renderer/TranslucentShadows.h>
 
 // 장면 그림자 프레임이다(Docs/Design/Renderer 26.2–26.5절 RS3a): 그림자 광원 선택(directional 하나
@@ -54,9 +55,19 @@ uint32 ExcludedShadowCasterFlags(ShadowViewKind kind) noexcept {
 
 } // namespace
 
+bool AnyViewDrawsPolyte(Span<const RenderViewResult> views) noexcept {
+    for (const RenderViewResult& result : views) {
+        if (result.view.renderPath == RenderPath::Deferred) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
     return (scene.Flags(row) & RenderInstanceMovable) != 0 ||
-           scene.Kind(row) == RenderInstanceKind::SkinnedMesh || scene.WorldOffsetActive(row);
+           scene.Kind(row) != RenderInstanceKind::StaticMesh || scene.WorldOffsetActive(row);
 }
 
 bool ShadowCasterInDrawDistance(const Vec3d& origin, const DrawDistanceRange& range,
@@ -233,8 +244,8 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
                           voxelConeTracing_.sunShadowMap &&
                           ValidateVoxelConeTracingSettings(voxelConeTracing_) == nullptr;
     for (usize viewIndex = firstView; voxelSun && viewIndex < endView; ++viewIndex) {
-        if (ResolveIndirectLightingMethods(views[viewIndex].view.post, indirectLightingCaps_).gi !=
-            DynamicGiMethod::VoxelConeTracing) {
+        const RenderView& view = views[viewIndex].view;
+        if (view.indirectLighting.gi != DynamicGiMethod::VoxelConeTracing) {
             continue;
         }
 
@@ -274,6 +285,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     shadows_.ranges.Clear();
     shadows_.staticCasters.Clear();
     shadows_.terrainDraws.Clear();
+    shadows_.polyteCasters.Clear();
+    shadows_.polyteBins.Clear();
     shadows_.groups.Clear();
     shadows_.atlas = ShadowAtlasStats{};
     shadows_.droppedDirectional = 0;
@@ -337,8 +350,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     // 색인을 쓰는 판정은 RS-T8이다.
     Array<uint32> candidates(*allocator_);
     Array<uint32> pointCandidates(*allocator_);
-    Array<uint32> casters(*allocator_);
-    Array<uint32> movingCasters(*allocator_);
+    const PolyteRowSource polyteRows(scene, gpuScene, meshes_, polyte_);
+    ShadowCasterLists casters(*allocator_, scene, polyteRows);
     for (uint32 row = 0; row < scene.RowCount(); ++row) {
         const uint32 flags = scene.Flags(row);
         if (scene.IsRowAlive(row) && (flags & RenderInstanceCastShadow) != 0) {
@@ -367,11 +380,14 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         // 그리기 거리를 보는 view다(53.5절): cascade는 자기 view, local은 묶음의 view 전부,
         // VoxelSun은 없다(voxel 주입은 view와 무관하다).
         const ShadowViewGroup& distanceGroup = shadows_.groups[setup.group];
+        // 이 그림자를 보는 화면이다: cascade와 VoxelSun은 자기 view, 나머지는 묶음의 view 전부다.
+        const bool ownView =
+            setup.kind == ShadowViewKind::Cascade || setup.kind == ShadowViewKind::VoxelSun;
+        const Span<const RenderViewResult> shadowViews =
+            ownView ? Views().Slice(setup.contextView, 1)
+                    : Views().Slice(distanceGroup.firstView, distanceGroup.viewCount);
         const Span<const RenderViewResult> distanceViews =
-            setup.kind == ShadowViewKind::VoxelSun ? Span<const RenderViewResult>()
-            : setup.kind == ShadowViewKind::Cascade
-                ? Views().Slice(setup.viewIndex, 1)
-                : Views().Slice(distanceGroup.firstView, distanceGroup.viewCount);
+            setup.kind == ShadowViewKind::VoxelSun ? Span<const RenderViewResult>() : shadowViews;
         const Array<uint32>* source = &candidates;
         if (setup.kind == ShadowViewKind::PointFace) {
             if (!pointReady || pointRow != setup.lightRow) {
@@ -402,13 +418,18 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         const bool split = setup.group == 0 && (setup.kind == ShadowViewKind::Cascade
                                                     ? shadowSettings_.cache.csmCaching
                                                     : !IsOrthographicShadow(setup.kind));
-        casters.Clear();
-        movingCasters.Clear();
+        // view 상한은 묶음마다 센다(culling이 묶음마다 한 번이다).
+        const bool usePolyte = index - distanceGroup.firstShadow < MaxPolyteShadowViews &&
+                               AnyViewDrawsPolyte(shadowViews);
+        if (auto begun = casters.Begin(split, usePolyte); !begun) {
+            return begun;
+        }
+
         range.staticCasterOffset = static_cast<uint32>(shadows_.staticCasters.Size());
         // 물체별 그림자는 그 물체만 그린다(53.3절).
         if (setup.kind == ShadowViewKind::Object) {
-            if (auto pushed = casters.TryPushBack(setup.casterRow); !pushed) {
-                return pushed;
+            if (auto added = casters.Add(setup.casterRow, shadows_.staticCasters); !added) {
+                return added;
             }
 
             source = nullptr;
@@ -426,25 +447,13 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                 continue;
             }
 
-            if (split && ShadowCasterOftenMoving(scene, row)) {
-                if (auto pushed = movingCasters.TryPushBack(row); !pushed) {
-                    return pushed;
-                }
-
-                continue;
+            if (auto added = casters.Add(row, shadows_.staticCasters); !added) {
+                return added;
             }
+        }
 
-            if (auto pushed = casters.TryPushBack(row); !pushed) {
-                return pushed;
-            }
-
-            if (split) {
-                if (auto pushed = shadows_.staticCasters.TryPushBack(
-                        ShadowStaticCaster{row, scene.ShapeFrame(row)});
-                    !pushed) {
-                    return pushed;
-                }
-            }
+        if (auto appended = casters.AppendPolyte(shadows_, range); !appended) {
+            return appended;
         }
 
         // 지형 caster(45.2.9절 TNR1b3 — 정적 caster, 서명은 메시 뒤)다.
@@ -454,15 +463,25 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
         range.staticCasterCount =
             static_cast<uint32>(shadows_.staticCasters.Size()) - range.staticCasterOffset;
+        // 입자는 정렬하지 않고, 거리 컬링은 이 그림자를 보는 view의 카메라로 한다(53.13절 — UE
+        // 그림자 view도 카메라 view의 원점을 지킨다). local 그림자를 view 여럿이 같이 쓰면 첫
+        // view다.
+        const uint32 particleView = setup.kind == ShadowViewKind::Cascade
+                                        ? setup.viewIndex
+                                        : static_cast<uint32>(distanceGroup.firstView);
+        const RenderView& camera = Views()[particleView].view;
+        particles_.BeginView(ParticleSortView{camera.cameraLocation, ViewForwardOf(camera), false,
+                                              camera.lodDistanceFactor, camera.viewToClip});
         // 정적 몫 → 움직임 몫 순으로 pass마다 묶음을 붙인다.
         const auto append = [&](MeshPass pass, uint32& offset, uint32& count,
                                 uint32& staticCount) noexcept -> Result<void> {
             offset = static_cast<uint32>(shadows_.batches.Size());
-            const Span<const uint32> parts[] = {casters.View(), movingCasters.View()};
+            const Span<const uint32> parts[] = {casters.Meshes(false), casters.Meshes(true)};
             for (usize part = 0; part < 2; ++part) {
-                auto appended = AppendInstanceBatches(
-                    scene, gpuScene, parts[part], pass, maxInstanceIndices_, *allocator_,
-                    instanceIndices_, shadows_.batches, false, &instanceCandidates_);
+                auto appended =
+                    AppendInstanceBatches(scene, gpuScene, parts[part], pass, maxInstanceIndices_,
+                                          *allocator_, instanceIndices_, shadows_.batches, false,
+                                          &instanceCandidates_, 0, nullptr, 0, &particles_);
                 if (!appended) {
                     return Result<void>::Failure(appended.Error());
                 }

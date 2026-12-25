@@ -1,0 +1,32 @@
+// 간접광 볼륨과 반투명의 반사가 읽을 world probe의 칸에 표시한다(엔진 셰이더 타입 RadiaTranslucencyMarkCompute —
+// Docs/Design/Renderer 37.5p절 4, UE LumenTranslucencyVolumeLighting.usf MarkRadianceProbesUsedByTranslucencyVolumeCS).
+// thread 하나가 볼륨의 칸 하나다.
+#include "/Engine/Private/Radia/RadiaTranslucencyPlace.rsh"
+#include "/Engine/Private/Radia/RadiaWorldProbePlacement.rsh"
+
+void MarkRadiaWorldProbesAt(float3 position) {
+    const RadiaWorldProbeSpot spot = FindRadiaWorldProbeSpot(position);
+    if (spot.inside) {
+        const uint grid = uint(radiaWorldProbeTable.Load(int(RadiaWorldProbeTableCounts)).y);
+        [unroll]
+        for (uint corner = 0u; corner < 8u; ++corner) {
+            const uint number = RadiaWorldProbeCellNumber(RadiaWorldProbeCornerCell(spot, corner), grid);
+            radiaWorldProbeCellsTarget.Store(number * 4u, RadiaWorldProbeMarked);
+        }
+    }
+}
+
+[numthreads(8, 8, 1)]
+void RadiaTranslucencyMarkCompute(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    if (RadiaTranslucencyInGrid(dispatchThreadId.xy)) {
+        const uint3 cell = RadiaTranslucencyCellOf(dispatchThreadId.xy, RadiaTranslucencyCells());
+        if (RadiaTranslucencyVisible(cell)) {
+            MarkRadiaWorldProbesAt(RadiaTranslucencyPositionAt(cell, RadiaTranslucencyOffset(cell)));
+            // 반투명 표면은 칸의 어디에나 있을 수 있다. 칸은 깊이 쪽으로 길어서 앞과 뒤도 표시한다.
+            if (RadiaTranslucencyHas(RadiaTranslucencyFlagReflections)) {
+                MarkRadiaWorldProbesAt(RadiaTranslucencyPositionAt(cell, float3(0.5, 0.5, 0.0)));
+                MarkRadiaWorldProbesAt(RadiaTranslucencyPositionAt(cell, float3(0.5, 0.5, 1.0)));
+            }
+        }
+    }
+}

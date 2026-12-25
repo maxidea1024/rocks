@@ -10,5 +10,7 @@
     "Vulkan": {"formats": ["VULKAN_SM5"]},
     "OpenGL": {"formats": ["GLES31_PC"]}
   },
-  "shaderSettings": {"clearCoatBottomNormal": true, "irisNormal": true}
+  "shaderSettings": {"clearCoatBottomNormal": true, "irisNormal": true},
+  // No scene here draws a Polyte mesh, so its shaders are not compiled.
+  "polyte": false
 }

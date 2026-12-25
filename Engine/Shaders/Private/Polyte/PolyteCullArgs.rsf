@@ -1,0 +1,24 @@
+// Polyte culling의 다음 pass에 줄 간접 dispatch 인자를 만든다(엔진 셰이더 타입 PolyteCullArgsCompute — Docs/Design/Polyte
+// 5.4절). 노드 인자는 이번에 볼 구간도 정한다: 처음이면 [0, 지금까지 넣은 수), 다음부터는 [앞 구간의 끝, 지금까지 넣은 수)다.
+#include "/Engine/Private/Polyte/PolyteCull.rsh"
+
+[numthreads(1, 1, 1)]
+void PolyteCullArgsCompute() {
+    const uint kind = PolyteCull.polyteControl.z;
+    const bool post = PolyteIsPost();
+    uint threads = 0u;
+    if (kind == PolyteArgsPostInstances) {
+        threads = polyteState.Load(PolyteStatePostInstances * 4u);
+        // 래스터는 Post에서 더해진 것만 다시 그린다.
+        polyteState.Store2(PolyteStateMainSoftware * 4u, polyteState.Load2(PolyteStateSoftware * 4u));
+    } else if (kind == PolyteArgsNodes) {
+        const uint begin = PolyteCull.polyteControl.w == 0u ? 0u : polyteState.Load(PolyteStateLevelEnd * 4u);
+        const uint end = polyteState.Load((post ? PolyteStatePostNodes : PolyteStateMainNodes) * 4u);
+        polyteState.Store2(PolyteStateLevelBegin * 4u, uint2(begin, end));
+        threads = (end - begin) * PolyteNodeChildren;
+    } else {
+        threads = polyteState.Load((post ? PolyteStatePostClusters : PolyteStateMainClusters) * 4u);
+    }
+
+    WriteDispatchArguments(polyteArguments, 0u, DispatchArgumentsForThreads(threads, PolyteCullGroupSize));
+}

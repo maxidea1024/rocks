@@ -203,6 +203,12 @@ Result<void> ComputeCornerBases(const MeshSource& mesh, const MeshTopologyIndex&
 Result<void> ComputeMikkTSpaceTangents(const MeshSource& mesh, Allocator& scratch,
                                        CornerBasis& basis) noexcept;
 
+// 빌드 결과의 index마다 tangent와 쌍법선 부호를 만든다(UV 채널 0, MikkTSpace). UV가 없으면
+// 법선만으로 정한 방향이다. 두 배열의 크기는 mesh.indices.Size()다. 오류: MikkTSpace 내부 할당
+// 실패.
+Result<void> ComputeIndexedTangents(const StaticMeshBuildResult& mesh, Allocator& scratch,
+                                    Span<Vec3> tangents, Span<float> signs) noexcept;
+
 // 5.2절 1–5·8–10·12단계의 단계 함수다(정적 빌드와 스킨 빌드가 함께 쓴다 — 6.5절 15, 구현은
 // MeshLodBuild.cpp).
 

@@ -1,0 +1,28 @@
+// clipmap의 거친 거리장을 한 단계 더 퍼뜨리는 CS다(엔진 셰이더 타입 GlobalDistanceFieldMipPropagateCompute —
+// Docs/Design/Renderer 37.5c절 3.3, UE PropagateMipDistanceCS). 두 텍스처를 번갈아 읽고 쓴다.
+// root 상수 GlobalDistanceFieldMipRoot는 C++ GlobalDistanceFieldMipConstants다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldMipPropagateParameters.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldMipConstants.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldMipPropagation.rsh"
+
+float LoadGlobalFieldMipSource(int3 texel) {
+    const int3 clamped = clamp(texel, 0, int(GlobalDistanceFieldMipRoot.mipControl.x) - 1);
+    return globalFieldMipSource.Load(int4(clamped + int3(0, 0, int(GlobalDistanceFieldMipRoot.mipControl.y)), 0));
+}
+
+[numthreads(4, 4, 4)]
+void GlobalDistanceFieldMipPropagateCompute(uint3 threadId : SV_DispatchThreadID) {
+    const uint resolution = GlobalDistanceFieldMipRoot.mipControl.x;
+    if (all(threadId < resolution)) {
+        const int3 texel = int3(threadId);
+        const float3 nearest = float3(min(LoadGlobalFieldMipSource(texel - int3(1, 0, 0)),
+                                          LoadGlobalFieldMipSource(texel + int3(1, 0, 0))),
+                                      min(LoadGlobalFieldMipSource(texel - int3(0, 1, 0)),
+                                          LoadGlobalFieldMipSource(texel + int3(0, 1, 0))),
+                                      min(LoadGlobalFieldMipSource(texel - int3(0, 0, 1)),
+                                          LoadGlobalFieldMipSource(texel + int3(0, 0, 1))));
+        const float value = PropagateGlobalFieldDistance(LoadGlobalFieldMipSource(texel), nearest);
+        globalFieldMipOutput[threadId + uint3(0u, 0u, GlobalDistanceFieldMipRoot.mipControl.z)] = value;
+    }
+}

@@ -5,6 +5,8 @@
 #include "SandboxShaders.h"
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/LensDistortion.h>
+#include <Renderer/LensDistortionGpu.h>
 #include <Renderer/PostMotionBlur.h>
 #include <Renderer/PostMotionBlurGpu.h>
 #include <Renderer/RenderView.h>
@@ -71,6 +73,8 @@ struct Case {
     bool orthographic;
     // 깊이·velocity와 색의 view 사각형 최솟점이다.
     IntVec2 rectMin;
+    // 색이 렌즈 왜곡한 화면이다(54.8절 TS5c).
+    bool lens = false;
 };
 
 constexpr Case Cases[] = {{"one direction", Scene::Moving, 4, 1, 40.0f, false, true, false, false,
@@ -92,13 +96,18 @@ constexpr Case Cases[] = {{"one direction", Scene::Moving, 4, 1, 40.0f, false, t
                           {"constant color, one direction", Scene::Constant, 4, 1, 40.0f, false,
                            true, true, true, true, false, IntVec2(0, 0)},
                           {"still scene", Scene::Still, 4, 2, 40.0f, true, true, false, false, true,
-                           false, IntVec2(2, 3)}};
+                           false, IntVec2(2, 3)},
+                          {"lens distortion", Scene::Moving, 4, 1, 40.0f, false, true, false, false,
+                           true, false, IntVec2(8, 5), true},
+                          {"lens distortion, upsampled color without camera motion", Scene::Moving,
+                           4, 1, 30.0f, false, true, true, false, false, false, IntVec2(0, 0),
+                           true}};
 
 struct Outputs {
     explicit Outputs(Allocator& allocator) noexcept
         : depth(allocator), velocity(allocator), color(allocator), flat(allocator),
           tiles{Image(allocator), Image(allocator)}, spread{Image(allocator), Image(allocator)},
-          blurred(allocator) {
+          blurred(allocator), lut(allocator) {
     }
 
     Image depth;
@@ -108,6 +117,7 @@ struct Outputs {
     Image tiles[2];
     Image spread[2];
     Image blurred;
+    Image lut;
 };
 
 // 판 하나의 화면 자리(비율)와 view 깊이(cm), 부호화 velocity다.
@@ -234,6 +244,7 @@ struct Context {
     Allocator& allocator;
     render::ShaderSet& set;
     const render::MotionBlurShaders& opened;
+    const render::LensDistortionShaders& lens;
     const render::MotionBlurPlan& plan;
     const Case& entry;
     Outputs& out;
@@ -303,6 +314,27 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
     }
 
     CheckRejected(context, graph, cache, inputs);
+    if (context.entry.lens) {
+        render::ViewLensSettings settings;
+        settings.paniniDistance = 1.0f;
+        constexpr double TanHalfFovX = 1.5;
+        const render::LensDistortionPlan lens = render::MakeLensDistortionPlan(
+            settings, TanHalfFovX, TanHalfFovX * VelocitySize.y / VelocitySize.x, plan.colorSize);
+        auto lut = render::AddLensDistortionLutPass(graph, cache, context.set, context.lens, lens);
+        if (!lut || !captures.AddFloat(lut.Value(), out.lut, lens.lutSize)) {
+            return false;
+        }
+
+        inputs.lensDistortionLut = lut.Value();
+        inputs.lensDistortionLutSize = lens.lutSize;
+        render::MotionBlurInputs unsized = inputs;
+        unsized.lensDistortionLutSize = IntVec2(0, 0);
+        auto added =
+            render::AddMotionBlurFlattenPass(graph, cache, context.set, context.opened, unsized);
+        Check(!added && added.Error() == ErrorCode::InvalidArgument,
+              "a distortion LUT without a size is rejected");
+    }
+
     auto flat = render::AddMotionBlurFlattenPass(graph, cache, context.set, context.opened, inputs);
     if (!flat) {
         return false;
@@ -354,6 +386,7 @@ void CompareFlat(const Context& context) noexcept {
     source.depthTransform = DepthTransform(context.entry);
     source.clipToPrevClip = CameraMotion(context.entry);
     source.plan = &context.plan;
+    source.lut = context.entry.lens ? &out.lut : nullptr;
     uint32 wrong = 0;
     for (int32 y = 0; y < context.plan.velocitySize.y; ++y) {
         for (int32 x = 0; x < context.plan.velocitySize.x; ++x) {
@@ -365,7 +398,7 @@ void CompareFlat(const Context& context) noexcept {
                                       actual.reach * math::Sin(actual.angle)};
             const bool same = SameVector(actualVector, expectedVector) &&
                               math::Abs(actual.depth - expected.depth) <= 0.002f * expected.depth;
-            if (!same && wrong++ == 0) {
+            if (!same && !expected.edge && wrong++ == 0) {
                 printf("    first flat mismatch (%d, %d): (%g, %g, %g), expected (%g, %g, %g)\n", x,
                        y, actual.reach, actual.angle, actual.depth, expected.reach, expected.angle,
                        expected.depth);
@@ -514,7 +547,8 @@ void CheckUnchanged(const Context& context) noexcept {
 }
 
 void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& set,
-             const render::MotionBlurShaders& opened, const Case& entry, uint32& classes) noexcept {
+             const render::MotionBlurShaders& opened, const render::LensDistortionShaders& lens,
+             const Case& entry, uint32& classes) noexcept {
     caseName = entry.label;
     const IntVec2 colorSize = entry.upsampled ? UpsampledSize : VelocitySize;
     render::RenderView view;
@@ -536,7 +570,7 @@ void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& 
         return;
     }
 
-    Context context{allocator, set, opened, plan, entry, out};
+    Context context{allocator, set, opened, lens, plan, entry, out};
     post_test::Captures captures;
     if (!post_test::RunGraph(device, allocator, &AddPasses, &context, captures, &Check)) {
         return;
@@ -577,10 +611,19 @@ uint32 RunMotionBlurChecks(const char* name, graphics::Device& device,
         return failures;
     }
 
+    render::LensDistortionShaders lens;
+    Check(render::OpenLensDistortion(allocator, *set, shaders::Host().SharedConstantSlots(), lens)
+                  .IsOk() &&
+              lens.IsOpen(),
+          "the lens distortion shaders open");
+    if (!lens.IsOpen()) {
+        return failures;
+    }
+
     const uint64 validationBefore = device.ValidationErrorCount();
     uint32 classes = 0;
     for (const Case& entry : Cases) {
-        RunCase(device, allocator, *set, opened, entry, classes);
+        RunCase(device, allocator, *set, opened, lens, entry, classes);
     }
 
     caseName = "end";

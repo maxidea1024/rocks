@@ -22,6 +22,7 @@ inline constexpr char LensDistortionSource[] =
     "/Engine/Private/PostProcess/Lens/LensDistortion.rsf";
 inline constexpr char HitProxyDistortSource[] =
     "/Engine/Private/PostProcess/Lens/HitProxyDistort.rsf";
+inline constexpr char LensWarpSource[] = "/Engine/Private/PostProcess/Lens/LensWarp.rsf";
 
 inline constexpr shader::ShaderParameterLayout FilmGrainReduceLayouts[] = {
     shader::ShaderParameterLayoutOf<FilmGrainReduceParameters>(),
@@ -41,6 +42,9 @@ inline constexpr shader::ShaderParameterLayout LensDistortionLayouts[] = {
 inline constexpr shader::ShaderParameterLayout HitProxyDistortLayouts[] = {
     shader::ShaderParameterLayoutOf<HitProxyDistortParameters>(),
     shader::ShaderParameterLayoutOf<HitProxyDistortConstants>()};
+inline constexpr shader::ShaderParameterLayout LensWarpLayouts[] = {
+    shader::ShaderParameterLayoutOf<LensWarpParameters>(),
+    shader::ShaderParameterLayoutOf<LensWarpConstants>()};
 
 constexpr shader::ShaderTypeDesc
 MakeType(shader::ShaderTypeName name, StringView source, uint32 stage,
@@ -71,5 +75,7 @@ inline constexpr shader::ShaderTypeDesc LensDistortionPixelDesc = MakeType(
 inline constexpr shader::ShaderTypeDesc HitProxyDistortComputeDesc =
     MakeType(HitProxyDistortComputeType, HitProxyDistortSource, shader::ShaderStageCompute,
              HitProxyDistortLayouts);
+inline constexpr shader::ShaderTypeDesc LensWarpComputeDesc =
+    MakeType(LensWarpComputeType, LensWarpSource, shader::ShaderStageCompute, LensWarpLayouts);
 
 } // namespace rocks::render::lens

@@ -19,12 +19,14 @@
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/IndirectLighting.h>
+#include <Renderer/ForwardLightRecords.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShaft.h>
 #include <Renderer/RoughRefraction.h>
 #include <Renderer/LocalFogVolume.h>
+#include <Renderer/ParticleDrawTable.h>
 #include <Renderer/PostMotionBlur.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/HeterogeneousVolumeShadow.h>
@@ -33,10 +35,16 @@
 #include <Renderer/VolumetricCloudShadow.h>
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/LightProfileAtlas.h>
+#include <Renderer/PolyteListRows.h>
+#include <Renderer/PolyteViewRows.h>
 #include <Renderer/PostChainSettings.h>
 #include <Renderer/PostExposureReadback.h>
 #include <Renderer/PostMaterials.h>
 #include <Renderer/RectLightAtlas.h>
+#include <Renderer/RendererDistanceFields.h>
+#include <Renderer/RendererPolyte.h>
+#include <Renderer/RadiaLightingUpdate.h>
+#include <Renderer/RendererRadia.h>
 #include <Renderer/RendererSystemSettings.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
@@ -272,7 +280,20 @@ struct ShadowViewBatches {
     uint32 terrainOffset = 0;
     uint32 terrainCount = 0;
     uint32 terrainLodView = 0;
+    // Polyte로 그리는 물체(ShadowFrame::polyteCasters 안의 범위)와 그것들이 쓰는 셰이딩 bin
+    // (ShadowFrame::polyteBins 안의 범위)이다(Docs/Design/Polyte 5.8.2절). polyteStaticCount는
+    // depthStaticCount와 같은 앞 몫이다.
+    uint32 polyteOffset = 0;
+    uint32 polyteCount = 0;
+    uint32 polyteStaticCount = 0;
+    uint32 polyteBinOffset = 0;
+    uint32 polyteBinCount = 0;
 };
+
+// 그림자 묶음 하나에서 Polyte를 쓰는 그림자 view 수의 상한이다. 그 뒤의 view는 대체 메시로 그린다.
+// 캐시를 다시 그리는 view가 culling의 view 둘을 쓰고, culling 한 번은 PolyteMaxCullViews개까지
+// 받는다.
+inline constexpr uint32 MaxPolyteShadowViews = 2048;
 
 // 그림자 캐시에서 자주 움직이는 물체인가다(43.5c절 BW3a — UE often moving: Mobility Movable ∨ 캐시
 // 후보 아님). RenderInstanceMovable, skinned 인스턴스, 켜진 WPO 머티리얼 section이 있는 행
@@ -296,7 +317,8 @@ struct ShadowViewGroup {
 struct ShadowFrame {
     explicit ShadowFrame(Allocator& allocator) noexcept
         : views(allocator), groups(allocator), batches(allocator), ranges(allocator),
-          staticCasters(allocator), terrainDraws(allocator) {
+          staticCasters(allocator), terrainDraws(allocator), polyteCasters(allocator),
+          polyteBins(allocator) {
     }
 
     // group 묶음의 그림자 view들이다. 묶음이 없으면(아직 만들지 않은 프레임) 비었다.
@@ -318,6 +340,10 @@ struct ShadowFrame {
     Array<ShadowStaticCaster> staticCasters;
     // 그림자 view들의 지형 caster(범위는 ShadowViewBatches::terrain*)다.
     Array<TerrainDrawItem> terrainDraws;
+    // 그림자 view들의 Polyte 물체(GPU Scene 행 | PolyteCullLayout.h의 후보 플래그)와 셰이딩 bin
+    // (view마다 번호 오름차순)이다(범위는 ShadowViewBatches::polyte*).
+    Array<uint32> polyteCasters;
+    Array<PolyteShadingBin> polyteBins;
     // 묶음 0의 atlas다.
     ShadowAtlasStats atlas;
     // 그림자를 켠 directional 가운데 고르지 않은 수, 묶음 0에서 local·물체 상한으로 뺀 수다.
@@ -357,10 +383,12 @@ struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : localFogVolumes(allocator), heterogeneousVolumes(allocator),
           heterogeneousVolumeShadows(allocator), lightShaftBlooms(allocator),
-          visibleRows(allocator), batches(allocator), velocityBatches(allocator),
-          materialVelocityBatches(allocator), materialDepthBatches(allocator),
+          visibleRows(allocator), polyte(allocator), polyteLists(allocator), batches(allocator),
+          velocityBatches(allocator), materialVelocityBatches(allocator),
+          motionVectorOffsetBatches(allocator), materialDepthBatches(allocator),
           baseBatches(allocator), skyBatches(allocator), translucentBatches(allocator),
-          distortionBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
+          distortionBatches(allocator), translucentVelocityBatches(allocator),
+          radiaFrontLayerBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
           customDepthBatches(allocator), volumetricFogVoxelizeBatches(allocator),
           hitProxyBatches(allocator), selectionBatches(allocator), lights(allocator),
           lightGrid(allocator), translucencyLights(allocator), simpleElements(allocator),
@@ -374,6 +402,9 @@ struct RenderViewResult {
     bool historyReset = true;
     // TAA 재투영 행렬(현재 → 이전 jitter 없는 clip — 29.9절, historyReset이면 항등)이다.
     Mat4d clipToPrevClip = Mat4d::Identity();
+    // 카메라 이동을 뺀 clipToPrevClip이다(54.1절 — 엔진 super resolution이 시차를 가른다,
+    // historyReset이면 항등).
+    Mat4d rotationalClipToPrevClip = Mat4d::Identity();
     // motion blur 흐림 길이를 목표 프레임 시간에 맞추는 상태다(51.6.3절 PP3 — view 이력에서
     // 잇는다).
     MotionBlurTimeState motionBlurTime;
@@ -455,6 +486,19 @@ struct RenderViewResult {
     SkyAtmosphereConstants skyAtmosphereConstants;
     // 보이는 장면 행(오름차순)이다.
     Array<uint32> visibleRows;
+    // visibleRows를 나눈 것이다(Docs/Design/Polyte 5.1.1절). Polyte로 그리는 인스턴스가 없으면
+    // 비었다.
+    PolyteViewRows polyte;
+    // custom depth, 집기, 선택을 Polyte로 그리는 인스턴스다(같은 문서 5.8.3절). 그 행은
+    // customDepthBatches, hitProxyBatches, selectionBatches에 없다.
+    PolyteListRows polyteLists;
+
+    // depth prepass, velocity, base pass를 보통 메시로 그리는 행이다. 이 pass들의 간추리기 후보
+    // 번호는 이 목록 안의 번호다.
+    Span<const uint32> MeshRows() const noexcept {
+        return polyte.candidates.IsEmpty() ? visibleRows.View() : polyte.meshRows.View();
+    }
+
     // depth prepass 묶음이다(offset은 Renderer::InstanceIndices() 안).
     Array<InstanceBatch> batches;
     // velocity 묶음(움직인 행만 — historyReset view는 비었다, 22.9절)이다.
@@ -462,6 +506,9 @@ struct RenderViewResult {
     // 머티리얼 velocity(53.5절 — 마스크·WPO·PDO section) 묶음이다. velocityBatches 바로 뒤에
     // 붙는다.
     Array<InstanceBatch> materialVelocityBatches;
+    // motion vector offset을 내는 section의 velocity 묶음(54.7절 TS5b)이다.
+    // materialVelocityBatches 바로 뒤에 붙는다.
+    Array<InstanceBatch> motionVectorOffsetBatches;
     // 머티리얼 depth 묶음(마스크·WPO·PDO section — 23.4절)이다. prepass를 끄면 GPU가 쓰지 않는다.
     Array<InstanceBatch> materialDepthBatches;
     // base pass 묶음(Draw section 전부 — 23.5절)이다.
@@ -474,6 +521,10 @@ struct RenderViewResult {
     Array<InstanceBatch> translucentBatches;
     // 굴절 누적 묶음(28.4절 RS5c — 투명과 같은 규칙)이다.
     Array<InstanceBatch> distortionBatches;
+    // 반투명 velocity 묶음(54.6절 TS5a — 투명과 같은 규칙, 깊이와 velocity를 쓴다)이다.
+    Array<InstanceBatch> translucentVelocityBatches;
+    // 앞층 반사의 표면 묶음(37.5r절 RD9c — 그 반사를 켠 view만, 투명과 같은 규칙, 깊이를 쓴다)이다.
+    Array<InstanceBatch> radiaFrontLayerBatches;
     // 물 batch(32.13절 RS9d3a — 안개 뒤·반투명 앞의 물 pass, 투명과 같은 거리 정렬)다.
     Array<InstanceBatch> waterBatches;
     // 편집 Wireframe 묶음(42.5c절 RN6c — Wireframe view만, 간추리기 없음)이다. Wireframe view는
@@ -539,12 +590,15 @@ ROCKS_RENDERER_API bool ShadowCasterInDrawDistance(const Vec3d& origin,
                                                    const DrawDistanceRange& range,
                                                    Span<const RenderViewResult> views) noexcept;
 
+// views 가운데 Polyte를 그리는 view가 있는가다(Docs/Design/Polyte PYD37). 여러 view가 함께 쓰는
+// 것(그림자, Radia 카드)의 모양을 화면의 표면과 맞추는 데 쓴다.
+ROCKS_RENDERER_API bool AnyViewDrawsPolyte(Span<const RenderViewResult> views) noexcept;
+
 // 렌더러에 적용하지 못한 packet(lane이 열리지 않음·장면 기록 전 실패 — ApplyFrame을 부르지 않은
-// packet)의 SVT 스트리밍 소스를 놓는다(48.9절 1 수명 — 소스마다 OnRendererReleased 정확히 한 번.
-// ApplyFrame을 부른 packet은 ApplyFrame이 놓는다). 그 packet의 다른 추가처럼 SVT 추가도 렌더러에
-// 닿지 않는다(호스트 장면과 렌더러 장면이 어긋난다 — 그 프레임 실패는 처리기가 Error로 남긴다).
-ROCKS_RENDERER_API void
-ReleaseUnappliedSparseVolumeTextureSources(const RendererFramePacket& packet) noexcept;
+// packet)의 스트리밍 소스(SVT·메시 거리장)를 놓는다(48.9절 1 수명 — 소스마다 OnRendererReleased
+// 정확히 한 번. ApplyFrame을 부른 packet은 ApplyFrame이 놓는다). 그 packet의 추가는 렌더러에 닿지
+// 않는다(호스트 장면과 렌더러 장면이 어긋난다 — 그 프레임 실패는 처리기가 Error로 남긴다).
+ROCKS_RENDERER_API void ReleaseUnappliedStreamSources(const RendererFramePacket& packet) noexcept;
 
 class ROCKS_RENDERER_API Renderer {
 public:
@@ -678,6 +732,10 @@ public:
         indirectLightingCaps_ = caps;
     }
 
+    // 넣은 능력에 지금 설정(Radia와 그 반사를 껐는가)을 더한 값이다. view의 방식을 정하는 곳은
+    // 모두 이 값을 쓴다.
+    IndirectLightingCaps EffectiveIndirectLightingCaps() const noexcept;
+
     const IndirectLightingCaps& GetIndirectLightingCaps() const noexcept {
         return indirectLightingCaps_;
     }
@@ -720,6 +778,47 @@ public:
 
     uint32 GetMaxAnisotropy() const noexcept {
         return maxAnisotropy_;
+    }
+
+    // 장면 거리장(37.5b절)이다. 장치 능력은 RendererLaneScenes가 준다.
+    void SetDistanceFieldCaps(const DistanceFieldCaps& caps) noexcept {
+        distanceFields_.SetCaps(caps);
+        radia_.SetSupported(caps.radia);
+    }
+
+    RendererDistanceFields& DistanceFields() noexcept {
+        return distanceFields_;
+    }
+
+    const RendererDistanceFields& DistanceFields() const noexcept {
+        return distanceFields_;
+    }
+
+    // Polyte(Docs/Design/Polyte 4장)다. 장치 능력은 RendererLaneScenes가 준다.
+    void SetPolyteCaps(const PolyteCaps& caps) noexcept {
+        polyte_.SetCaps(caps);
+    }
+
+    RendererPolyte& Polyte() noexcept {
+        return polyte_;
+    }
+
+    const RendererPolyte& Polyte() const noexcept {
+        return polyte_;
+    }
+
+    // Radia 장면(37.5f절)이다.
+    RendererRadia& Radia() noexcept {
+        return radia_;
+    }
+
+    const RendererRadia& Radia() const noexcept {
+        return radia_;
+    }
+
+    // 이번 프레임에 surface cache를 비추는 view와 광원이다(37.5h절 4.3).
+    const RadiaLightingFrame& RadiaLighting() const noexcept {
+        return radiaLighting_;
     }
 
     // sparse volume texture GPU 자원을 만드는가다(48.8절 4 — 설정 render.sparse_volume_texture,
@@ -796,6 +895,14 @@ public:
         }
     }
 
+    // 입자 자료 버퍼(레코드 + 값 + 색인) uint4 원소 상한(장치 texelBufferElements — 53.13절)을
+    // 바꾼다. 다음 ApplyFrame부터 쓴다. 0이면 무시한다.
+    void SetMaxParticleDataElements(uint32 elements) noexcept {
+        if (elements != 0) {
+            maxParticleDataElements_ = elements;
+        }
+    }
+
     // 머티리얼 판정 문맥을 바꾸고 모든 머티리얼을 다시 판정한다(23.4절 개정 32 — 장치 형식·묶음
     // 판정·텍스처 상태 hook; null이면 문맥 없음, 모든 머티리얼이 Wait). 바뀐 판정은 다음
     // ApplyFrame이 모든 장면의 그리기 항목에 반영한다.
@@ -821,6 +928,11 @@ public:
     // 전까지 유효).
     const TerrainFrame& Terrain() const noexcept {
         return terrain_;
+    }
+
+    // 마지막 ApplyFrame의 입자 그리기와 올릴 자료다(53.13절 — 다음 ApplyFrame 전까지 유효).
+    const ParticleDrawTable& Particles() const noexcept {
+        return particles_;
     }
 
     // 마지막 ApplyFrame 장면의 sky light 값이다(30.2절 RS7a2 — 다음 ApplyFrame 전까지 유효).
@@ -978,10 +1090,18 @@ private:
     void ResolveEditorPicks(RenderViewResult& result, uint32 viewResult) noexcept;
     void RejectEditorPick(EditorPickPlan& plan, const char* reason) noexcept;
     Result<void> FinishEditorPicks(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
+    // rows에서 use를 Polyte로 그리는 행을 result.polyteLists에 넣고 보통 메시로 그릴 행을 준다
+    // (Docs/Design/Polyte 5.8.3절). 결과는 다음 호출까지 유효하다. allowed가 거짓이면 모두 보통
+    // 메시다. 오류: 할당 실패.
+    Result<Span<const uint32>> SplitListRows(const RenderScene& scene, const GpuScene& gpuScene,
+                                             Span<const uint32> rows, PolyteListUse use,
+                                             bool allowed, RenderViewResult& result) noexcept;
     Result<void> AppendEditorBatches(const RenderScene& scene, const GpuScene& gpuScene,
                                      RenderViewResult& result, bool reflectionCapture,
                                      uint32& skipped) noexcept;
-    Result<void> AddMeshes(const SceneChangeList& changes) noexcept;
+    // 메시를 표에 넣고 거리장을 스트리밍에 준다. consumed는 처리한 추가 수다(그 거리장 소스는
+    // 스트리밍이 갖거나 여기서 놓았다 — 남은 추가의 소스는 ApplyFrame이 놓는다). 오류: 할당 실패.
+    Result<void> AddMeshes(const SceneChangeList& changes, usize& consumed) noexcept;
     void RemoveMeshes(const SceneChangeList& changes) noexcept;
     Result<void> AddAndUpdateMaterials(const SceneChangeList& changes) noexcept;
     void RemoveMaterials(const SceneChangeList& changes) noexcept;
@@ -1058,6 +1178,12 @@ private:
     // 거리 순, 같은 머티리얼 공유, 호환 아닌·그릴 수 없는 머티리얼은 머티리얼마다 Warning 한 번).
     Result<void> BuildLightFunctionAtlas(const RendererFramePacket& packet,
                                          const RenderScene& scene) noexcept;
+    // 위 셋이 정한 자리다.
+    ForwardLightAtlasSlots LightAtlasSlots() const noexcept;
+    // 상한을 넘어 붙이지 못한 기록을 종류마다 한 번 알린다.
+    void ReportForwardLightDrops(const ForwardLightRecordDrops& drops) noexcept;
+    // Radia를 쓰는 view와 surface cache를 비추는 광원을 모은다(37.5h절 4.3 — view를 만든 뒤).
+    Result<void> BuildRadiaLighting(const RenderScene& scene) noexcept;
     // view의 후처리 머티리얼을 모아 정렬한다(51.9.6절 PP6c). 그릴 수 없는 것은 한 번 알리고 뺀다.
     Result<void> GatherPostMaterials(const ViewDesc& desc, RenderViewResult& result) noexcept;
     // 머티리얼 id를 한 번만 알린다(이미 알렸으면 false).
@@ -1085,10 +1211,20 @@ private:
     PostChainSettings postChainSettings_;
     // 지형 자료 버퍼 원소 상한이다(SetMaxTerrainDataElements — 시작 값은 instance index 기본 상한).
     uint32 maxTerrainDataElements_ = DefaultMaxInstanceIndices;
+    // 입자 자료 버퍼 원소 상한이다(SetMaxParticleDataElements).
+    uint32 maxParticleDataElements_ = DefaultMaxInstanceIndices;
     RenderMaterialTable materials_;
     RenderSparseVolumeTextureTable sparseVolumeTextures_;
     // 표 행을 가리키므로 표 뒤에 두어 먼저 지운다(소멸자가 진행 읽기를 기다리고 소스를 놓는다).
     SparseVolumeTextureStreaming sparseVolumeTextureStreaming_;
+    // 거리장 스트리밍과 장면마다의 객체 표다(37.5b절).
+    RendererDistanceFields distanceFields_;
+    RendererPolyte polyte_;
+    // 장면마다의 카드와 surface cache다(37.5f절).
+    RendererRadia radia_;
+    RadiaLightingFrame radiaLighting_;
+    bool radiaViewsOverLimitReported_ = false;
+    bool radiaLightsOverLimitReported_ = false;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;
     // scenes_와 같은 번호의 GPU Scene이다.
@@ -1099,6 +1235,8 @@ private:
     Array<EditorPickPlan> editorPicks_;
     Array<uint32> editorPickInstanceIds_;
     Array<uint32> editorSelectedRows_;
+    // custom depth, 집기, 선택을 보통 메시로 그리는 행이다(AppendPolyteListRows).
+    Array<uint32> listMeshRows_;
     uint64 editorPickRejections_ = 0;
     SceneConstants sceneConstants_;
     uint32 gpuSceneCapacity_;
@@ -1176,6 +1314,8 @@ private:
     // local 광원 거리 fade 설정(53.4절)이다.
     LightDistanceSettings lightDistance_;
     double viewDistanceScale_ = 1.0;
+    // 입자 그리기 설정(53.13절)이다.
+    ParticleDrawSettings particleSettings_;
     // SetSystemSettings가 범위 밖 값을 잘랐음을 알렸는가(Warning 한 번)다.
     bool systemSettingsClampReported_ = false;
     ShadowFrame shadows_;
@@ -1187,6 +1327,7 @@ private:
     TerrainFrame terrain_;
     // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
     bool terrainOverLimitLogged_ = false;
+    ParticleDrawTable particles_;
     SkyLightFrame skyLight_;
     ReflectionCapturePlan capturePlan_;
     ReflectionCaptureFrame reflectionCaptures_;

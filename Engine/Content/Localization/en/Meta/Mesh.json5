@@ -514,7 +514,7 @@
     },
     "3e767ab2-429b-b2f7-8a54-be0a18b939ec": {
       "source": "Max Radia Mesh Cards",
-      "context": "rocks::MeshBuildSettings::maxLumenMeshCards DisplayName"
+      "context": "rocks::MeshBuildSettings::maxRadiaMeshCards DisplayName"
     },
     "3ecd80cd-0506-1b5c-d90b-669a5ae63690": {
       "source": "First Index",

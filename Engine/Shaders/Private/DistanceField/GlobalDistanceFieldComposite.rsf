@@ -1,0 +1,128 @@
+// page의 voxel마다 가장 가까운 객체 표면까지의 거리를 쓰는 CS다(엔진 셰이더 타입
+// GlobalDistanceFieldCompositeCompute — Docs/Design/Renderer 37.5c절 3.3, UE CompositeObjectsIntoPagesCS). 간접
+// dispatch의 X가 page, Y가 page 안의 4³ voxel 묶음 여덟이다.
+//
+// 움직이는 층은 같은 자리의 움직이지 않는 page와 최솟값을 낸다(atlas를 쓰기 view로 읽는다). coverage는 표면에서 영향
+// 반경 안에 양면 메시만 있으면 0이고, 그런 texel이 있는 page는 표에 bit를 둔다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldCompositeParameters.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldUpdateConstants.rsh"
+#include "/Engine/Private/DistanceField/DistanceFieldObjectBounds.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldObjectDistance.rsh"
+
+// 묶음 하나의 객체 목록 크기다. 넘으면 칸의 목록을 그대로 훑는다.
+#define GLOBAL_FIELD_BLOCK_OBJECTS 512u
+
+groupshared uint blockObjectCount;
+groupshared uint blockObjects[GLOBAL_FIELD_BLOCK_OBJECTS];
+groupshared uint blockPartlyCovered;
+
+void WriteCoverageBit(uint address) {
+    uint previous = 0u;
+    globalFieldPageTableOutput.InterlockedOr(address, GlobalDistanceFieldPageCoverageBit, previous);
+}
+
+[numthreads(4, 4, 4)]
+void GlobalDistanceFieldCompositeCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID,
+                                         uint threadIndex : SV_GroupIndex) {
+    if (threadIndex == 0u) {
+        blockObjectCount = 0u;
+        blockPartlyCovered = 0u;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    const uint3 page = UnpackGlobalFieldCoord(globalFieldComposite.Load(groupId.x * 4u));
+    const uint3 block = uint3(groupId.y & 1u, (groupId.y >> 1u) & 1u, groupId.y >> 2u);
+    const uint3 voxel = block * GlobalDistanceFieldVoxelGroupSize + threadId;
+    const float voxelLength = GlobalFieldVoxelLength();
+    const float influence = GlobalFieldInfluenceRadius();
+    const float3 corner = GlobalFieldPageCorner(page);
+    const float3 position = corner + float3(voxel) * voxelLength;
+    const float blockExtent = 0.5 * float(GlobalDistanceFieldVoxelGroupSize - 1u) * voxelLength;
+    const float3 blockCenter =
+        corner + float3(block * GlobalDistanceFieldVoxelGroupSize) * voxelLength + blockExtent;
+    const uint2 cell = globalFieldCellObjects.Load2(GlobalFieldCellHeaderAddress(page / GlobalDistanceFieldCellPages));
+    [loop]
+    for (uint candidate = threadIndex; candidate < cell.x; candidate += GlobalDistanceFieldPageGroupSize) {
+        const uint object = globalFieldCellObjects.Load(GlobalFieldCellObjectAddress(cell.y + candidate));
+        const DistanceFieldObjectBounds bounds = LoadDistanceFieldObjectBounds(object);
+        const float3 objectCenter = GlobalFieldRelativePosition(bounds.centerHigh, bounds.centerLow);
+        if (GlobalFieldBoxDistanceSquared(objectCenter, bounds.extent, blockCenter, blockExtent.xxx) <
+            influence * influence) {
+            uint slot = 0u;
+            InterlockedAdd(blockObjectCount, 1u, slot);
+            if (slot < GLOBAL_FIELD_BLOCK_OBJECTS) {
+                blockObjects[slot] = object;
+            }
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    const uint3 coverageTexel = voxel / GlobalDistanceFieldCoverageStep;
+    const bool writesCoverage = all(voxel % GlobalDistanceFieldCoverageStep == 0u) &&
+                                all(coverageTexel < GlobalDistanceFieldCoveragePageSize);
+    const bool listed = blockObjectCount <= GLOBAL_FIELD_BLOCK_OBJECTS;
+    const uint count = listed ? blockObjectCount : cell.x;
+    float nearest = influence;
+    bool oneSided = false;
+    bool twoSided = false;
+    [loop]
+    for (uint index = 0u; index < count; ++index) {
+        const uint object = listed ? blockObjects[min(index, GLOBAL_FIELD_BLOCK_OBJECTS - 1u)]
+                                   : globalFieldCellObjects.Load(GlobalFieldCellObjectAddress(cell.y + index));
+        // coverage는 가장 가까운 것뿐 아니라 가까이 있는 것을 모두 본다.
+        const float limit = writesCoverage ? influence : nearest;
+        const float surface = GlobalFieldDistanceToObject(object, position, limit);
+        nearest = min(nearest, surface);
+        if (writesCoverage && abs(surface) < influence) {
+            const bool objectTwoSided = LoadDistanceFieldObject(object).mostlyTwoSided;
+            twoSided = twoSided || objectTwoSided;
+            oneSided = oneSided || !objectTwoSided;
+        }
+    }
+
+    const uint slot = GlobalFieldPageSlot(page);
+    const uint4 tables = GlobalDistanceFieldUpdateRoot.pageTables;
+    const uint number =
+        globalFieldPageTableOutput.Load((tables.x + slot) * 4u) & GlobalDistanceFieldPageIndexMask;
+    const uint3 atlasPage = GlobalFieldAtlasPage(number);
+    if (tables.w == GlobalDistanceFieldLayerMoving) {
+        const uint resting = globalFieldPageTableOutput.Load((tables.y + slot) * 4u);
+        if (resting != GlobalDistanceFieldNoPage) {
+            const uint3 restingPage = GlobalFieldAtlasPage(resting & GlobalDistanceFieldPageIndexMask);
+            const float encoded =
+                globalFieldPageAtlasOutput[restingPage * GlobalDistanceFieldPageSize + voxel];
+            const float restingDistance = (encoded * 2.0 - 1.0) * influence;
+            nearest = min(nearest, restingDistance);
+            if (writesCoverage && abs(restingDistance) < influence) {
+                const float restingCoverage =
+                    globalFieldCoverageAtlasOutput[restingPage * GlobalDistanceFieldCoveragePageSize +
+                                                   coverageTexel];
+                twoSided = twoSided || restingCoverage < 0.5;
+                oneSided = oneSided || restingCoverage >= 0.5;
+            }
+        }
+    }
+
+    globalFieldPageAtlasOutput[atlasPage * GlobalDistanceFieldPageSize + voxel] =
+        saturate(nearest / (2.0 * influence) + 0.5);
+    if (writesCoverage) {
+        const bool partly = twoSided && !oneSided;
+        globalFieldCoverageAtlasOutput[atlasPage * GlobalDistanceFieldCoveragePageSize + coverageTexel] =
+            partly ? 0.0 : 1.0;
+        if (partly) {
+            InterlockedOr(blockPartlyCovered, 1u);
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    if (threadIndex == 0u && blockPartlyCovered != 0u) {
+        WriteCoverageBit((tables.x + slot) * 4u);
+        if (tables.w == GlobalDistanceFieldLayerMoving) {
+            WriteCoverageBit((tables.z + slot) * 4u);
+        }
+    }
+}

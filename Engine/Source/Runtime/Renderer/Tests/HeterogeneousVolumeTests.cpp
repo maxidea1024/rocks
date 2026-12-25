@@ -758,6 +758,11 @@ TEST(Renderer_HeterogeneousVolumeSettingsFromCVars) {
         CHECK(volume.downsampleFactor == 1.0f && volume.upsampleMode == 2 &&
               volume.filterMode == 2 && volume.filterWidth == 3 && !volume.velocity &&
               volume.stochasticFiltering == 3);
+        CHECK(volume.indirectLighting == 0.0f && volume.indirectLightingMode == 0 &&
+              !volume.ambientOcclusion && volume.ambientOcclusionDownsampleFactor == 4.0f &&
+              volume.ambientOcclusionRayCountX == 4 && volume.ambientOcclusionRayCountY == 4 &&
+              volume.ambientOcclusionMaxTraceDistance == 1000.0f &&
+              volume.ambientOcclusionMaxStepCount == 64);
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -787,7 +792,15 @@ TEST(Renderer_HeterogeneousVolumeSettingsFromCVars) {
         {"render.heterogeneous_volumes.filter", "3"},
         {"render.heterogeneous_volumes.filter.width", "5"},
         {"render.heterogeneous_volumes.velocity", "1"},
-        {"render.heterogeneous_volumes.stochastic_filtering", "1"}};
+        {"render.heterogeneous_volumes.stochastic_filtering", "1"},
+        {"render.heterogeneous_volumes.indirect_lighting", "1.5"},
+        {"render.heterogeneous_volumes.indirect_lighting.mode", "2"},
+        {"render.heterogeneous_volumes.ambient_occlusion", "1"},
+        {"render.heterogeneous_volumes.ambient_occlusion.downsample_factor", "2"},
+        {"render.heterogeneous_volumes.ambient_occlusion.ray_count.x", "3"},
+        {"render.heterogeneous_volumes.ambient_occlusion.ray_count.y", "5"},
+        {"render.heterogeneous_volumes.ambient_occlusion.max_trace_distance", "250"},
+        {"render.heterogeneous_volumes.ambient_occlusion.max_step_count", "16"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
@@ -807,6 +820,102 @@ TEST(Renderer_HeterogeneousVolumeSettingsFromCVars) {
           !volume.depthSort && !volume.continuousLod && volume.continuousLodBias == 1.5f);
     CHECK(volume.downsampleFactor == 2.0f && volume.upsampleMode == 1 && volume.filterMode == 3 &&
           volume.filterWidth == 5 && volume.velocity && volume.stochasticFiltering == 1);
+    CHECK(volume.indirectLighting == 1.5f && volume.indirectLightingMode == 2 &&
+          volume.ambientOcclusion && volume.ambientOcclusionDownsampleFactor == 2.0f &&
+          volume.ambientOcclusionRayCountX == 3 && volume.ambientOcclusionRayCountY == 5 &&
+          volume.ambientOcclusionMaxTraceDistance == 250.0f &&
+          volume.ambientOcclusionMaxStepCount == 16);
+}
+
+// 간접광의 유효 방식이다(47.5h절 HV4): 배율 0·Low·High는 끔, Epic은 조명 캐시, Cinematic은
+// 설정값이다.
+TEST(Renderer_HeterogeneousVolumeIndirectLightingMode) {
+    using Mode = render::HeterogeneousVolumeIndirectLighting;
+    render::HeterogeneousVolumeSettings settings;
+    settings.indirectLightingMode = 2;
+    CHECK(render::HeterogeneousVolumeIndirectLightingMode(settings) == Mode::Off);
+    settings.indirectLighting = 1.0f;
+    CHECK(render::HeterogeneousVolumeIndirectLightingMode(settings) == Mode::SingleScattering);
+    settings.indirectLightingMode = 1;
+    CHECK(render::HeterogeneousVolumeIndirectLightingMode(settings) == Mode::LightingCache);
+    settings.indirectLightingMode = 0;
+    CHECK(render::HeterogeneousVolumeIndirectLightingMode(settings) == Mode::Off);
+    settings.scalability = 2;
+    CHECK(render::HeterogeneousVolumeIndirectLightingMode(settings) == Mode::LightingCache);
+    settings.indirectLightingMode = 2;
+    settings.scalability = 1;
+    CHECK(render::HeterogeneousVolumeIndirectLightingMode(settings) == Mode::Off);
+}
+
+// 가림 볼륨의 해상도와 광선의 상한이다(47.5h절 HV4).
+TEST(Renderer_HeterogeneousVolumeAmbientOcclusionShape) {
+    render::RenderHeterogeneousVolumeDesc desc;
+    desc.voxelResolution = IntVec3(128, 64, 6);
+    render::HeterogeneousVolumeSettings settings;
+    const auto sizeAt = [&](float lod) noexcept {
+        return render::HeterogeneousVolumeAmbientOcclusionResolution(desc, settings, lod);
+    };
+    CHECK((sizeAt(0.0f) == IntVec3(32, 16, 1)));
+    CHECK((sizeAt(1.0f) == IntVec3(16, 8, 1)));
+    settings.ambientOcclusionDownsampleFactor = 0.0f;
+    desc.voxelResolution = IntVec3(200, 16, 100);
+    CHECK((sizeAt(0.0f) == IntVec3(1024, 128, 512)));
+    settings.ambientOcclusionDownsampleFactor = 1000.0f;
+    CHECK((sizeAt(0.0f) == IntVec3(6, 1, 3)));
+
+    settings.ambientOcclusionRayCountX = 0;
+    settings.ambientOcclusionRayCountY = 100;
+    settings.ambientOcclusionMaxTraceDistance = 1000.0f;
+    settings.maxShadowTraceDistance = 300.0f;
+    settings.ambientOcclusionMaxStepCount = 64;
+    settings.maxStepCount = 20;
+    const render::HeterogeneousVolumeAmbientOcclusionRays rays =
+        render::HeterogeneousVolumeAmbientOcclusionRaysOf(settings);
+    CHECK((rays.count == IntVec2(1, 8)));
+    CHECK(rays.distance == 300.0f && rays.maxStepCount == 20);
+}
+
+// CPU 참조의 간접광과 가림이다(47.5h절 HV4). 고른 빛 L 속의 흩뿌리기만 하는 매질은 L × (1 − T)를
+// 내고, 가림은 가운데가 가장 크다.
+TEST(Renderer_HeterogeneousVolumeReferenceIndirect) {
+    const Vec3 center(0.0f, 0.0f, 0.0f);
+    const Vec3 extent(8.0f, 8.0f, 8.0f);
+    render::HeterogeneousVolumeReferenceMedium medium;
+    medium.extinction = Vec3(0.05f, 0.05f, 0.05f);
+    medium.albedo = Vec3(1.0f, 1.0f, 1.0f);
+    medium.indirect = Vec3(0.5f, 1.0f, 2.0f);
+    const Vec3 start(-20.0f, 0.0f, 0.0f);
+    const Vec3 along(1.0f, 0.0f, 0.0f);
+    render::HeterogeneousVolumeSteps steps;
+    steps.count = 256;
+    steps.stepSize = 16.0f / 256.0f;
+    const render::HeterogeneousVolumeReferenceResult result =
+        render::EvaluateHeterogeneousVolumeBox(start, along, center, extent, medium, steps, 0.5f,
+                                               render::HeterogeneousVolumeReferenceShadow{});
+    const float covered = 1.0f - result.transmittance.x;
+    CHECK(covered > 0.5f && covered < 0.6f);
+    CHECK(math::Abs(result.radiance.x - 0.5f * covered) < 0.01f);
+    CHECK(math::Abs(result.radiance.y - covered) < 0.01f);
+    CHECK(math::Abs(result.radiance.z - 2.0f * covered) < 0.02f);
+
+    render::HeterogeneousVolumeAmbientOcclusionRays rays;
+    rays.count = IntVec2(4, 4);
+    rays.distance = 1000.0f;
+    rays.maxStepCount = 64;
+    const render::HeterogeneousVolumeReferenceShadow shadow;
+    const auto openAt = [&](const Vec3& position, float extinction) noexcept {
+        return render::HeterogeneousVolumeReferenceAmbientOcclusion(
+            position, center, extent, Vec3(extinction, extinction, extinction), shadow, rays);
+    };
+    CHECK(math::Abs(openAt(center, 0.0f) - 1.0f) < 1.0e-6f);
+    CHECK(openAt(center, 100.0f) < 1.0e-6f);
+    const float middle = openAt(center, 0.05f);
+    // 가운데에서 벽까지는 8보다 멀고 꼭짓점까지보다 가깝다.
+    CHECK(middle < 0.671f && middle > 0.499f);
+    CHECK(openAt(Vec3(7.5f, 7.5f, 7.5f), 0.05f) > middle + 0.05f);
+    // 짧은 광선은 덜 가린다.
+    rays.distance = 1.0f;
+    CHECK(openAt(center, 0.05f) > 0.9f);
 }
 
 // 안개 방식은 Cinematic이면 clamp(값, 0, 2), 아니면 선형 근사다. 축소 배율은 int(clamp(값, 1, 8)),

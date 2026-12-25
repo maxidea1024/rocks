@@ -2,6 +2,7 @@
 
 #include <Core/Assert.h>
 #include <DeterministicMath/DeterministicMath.h>
+#include <PolyteData/PolyteVertexCodec.h>
 #include <mikktspace.h>
 
 // MikkTSpace 어댑터와 Rocks.patch 훅 정의다(Docs/Design/MeshAnimationAssets 5.2절, 결정
@@ -19,6 +20,10 @@ constexpr usize MikkAllocationAlignment = 16;
 struct MikkUserData {
     const MeshSource* mesh = nullptr;
     CornerBasis* basis = nullptr;
+    // mesh·basis 대신 읽고 쓰는 빌드 결과와 index마다의 결과다(ComputeIndexedTangents).
+    const StaticMeshBuildResult* built = nullptr;
+    Span<Vec3> tangents;
+    Span<float> signs;
     Allocator* allocator = nullptr;
     // 마지막으로 실패한 할당의 오류다(원본은 일부 할당 실패를 느린 경로로 넘긴다 — 그때는 결과가
     // 같다).
@@ -76,6 +81,61 @@ void MikkSetBasic(const SMikkTSpaceContext* context, const float tangent[], cons
     basis.signs[corner] = sign < 0.0f ? 1.0f : -1.0f;
 }
 
+usize IndexOf(int face, int vertex) noexcept {
+    return static_cast<usize>(static_cast<uint32>(face)) * 3 + static_cast<uint32>(vertex);
+}
+
+uint32 BuiltVertex(const SMikkTSpaceContext* context, int face, int vertex) noexcept {
+    return User(context).built->indices[IndexOf(face, vertex)];
+}
+
+int BuiltFaceCount(const SMikkTSpaceContext* context) noexcept {
+    return static_cast<int>(User(context).built->indices.Size() / 3);
+}
+
+void BuiltPosition(const SMikkTSpaceContext* context, float out[], const int face,
+                   const int vertex) noexcept {
+    const Vec3& position = User(context).built->positions[BuiltVertex(context, face, vertex)];
+    out[0] = position.x;
+    out[1] = position.y;
+    out[2] = position.z;
+}
+
+void BuiltNormal(const SMikkTSpaceContext* context, float out[], const int face,
+                 const int vertex) noexcept {
+    const Vec3& normal = User(context).built->normals[BuiltVertex(context, face, vertex)];
+    out[0] = normal.x;
+    out[1] = normal.y;
+    out[2] = normal.z;
+}
+
+void BuiltTexCoord(const SMikkTSpaceContext* context, float out[], const int face,
+                   const int vertex) noexcept {
+    const Vec2& uv = User(context).built->texCoords[BuiltVertex(context, face, vertex)];
+    out[0] = uv.x;
+    out[1] = uv.y;
+}
+
+void SetBuiltBasic(const SMikkTSpaceContext* context, const float tangent[], const float sign,
+                   const int face, const int vertex) noexcept {
+    MikkUserData& user = User(context);
+    user.tangents[IndexOf(face, vertex)] = FiniteOrZero(Vec3(tangent[0], tangent[1], tangent[2]));
+    user.signs[IndexOf(face, vertex)] = sign < 0.0f ? 1.0f : -1.0f;
+}
+
+Result<void> RunMikk(SMikkTSpaceInterface& callbacks, MikkUserData& user) noexcept {
+    SMikkTSpaceContext context{};
+    context.m_pInterface = &callbacks;
+    context.m_pUserData = &user;
+    if (genTangSpaceDefault(&context) == 0) {
+        // 삼각형이 있고 콜백이 모두 있으므로 실패는 필수 배열 할당 실패뿐이다.
+        ROCKS_ASSERT(user.allocationError != ErrorCode::None);
+        return Result<void>::Failure(user.allocationError);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> ComputeMikkTSpaceTangents(const MeshSource& mesh, Allocator& scratch,
@@ -92,16 +152,38 @@ Result<void> ComputeMikkTSpaceTangents(const MeshSource& mesh, Allocator& scratc
     user.mesh = &mesh;
     user.basis = &basis;
     user.allocator = &scratch;
-    SMikkTSpaceContext context{};
-    context.m_pInterface = &callbacks;
-    context.m_pUserData = &user;
-    if (genTangSpaceDefault(&context) == 0) {
-        // 삼각형이 있고 콜백이 모두 있으므로 실패는 필수 배열 할당 실패뿐이다.
-        ROCKS_ASSERT(user.allocationError != ErrorCode::None);
-        return Result<void>::Failure(user.allocationError);
+    return RunMikk(callbacks, user);
+}
+
+Result<void> ComputeIndexedTangents(const StaticMeshBuildResult& mesh, Allocator& scratch,
+                                    Span<Vec3> tangents, Span<float> signs) noexcept {
+    if (mesh.indices.IsEmpty()) {
+        return Result<void>::Success();
     }
 
-    return Result<void>::Success();
+    if (mesh.texCoordChannels == 0) {
+        for (usize at = 0; at < mesh.indices.Size(); ++at) {
+            tangents[at] = PolyteTangentFrameOf(mesh.normals[mesh.indices[at]]).x;
+            signs[at] = 1.0f;
+        }
+
+        return Result<void>::Success();
+    }
+
+    SMikkTSpaceInterface callbacks{};
+    callbacks.m_getNumFaces = BuiltFaceCount;
+    callbacks.m_getNumVerticesOfFace = MikkVerticesOfFace;
+    callbacks.m_getPosition = BuiltPosition;
+    callbacks.m_getNormal = BuiltNormal;
+    callbacks.m_getTexCoord = BuiltTexCoord;
+    callbacks.m_setTSpaceBasic = SetBuiltBasic;
+    callbacks.m_setTSpace = nullptr;
+    MikkUserData user;
+    user.built = &mesh;
+    user.tangents = tangents;
+    user.signs = signs;
+    user.allocator = &scratch;
+    return RunMikk(callbacks, user);
 }
 
 } // namespace rocks::mesh_build

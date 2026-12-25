@@ -1,0 +1,98 @@
+// 전역 거리장의 page마다 4³ 칸의 가까운 객체를 적는 CS다(엔진 셰이더 타입 GlobalDistanceFieldPageObjectsCompute —
+// Docs/Design/Renderer 37.5j절 3, UE CompositeObjectsIntoObjectGridPagesCS). 간접 dispatch의 X가 합칠 page이고 스레드
+// 하나가 칸 하나다.
+//
+// 칸마다 표면이 가까운 객체를 넷까지 가까운 순서로 둔다. 움직이는 층은 같은 자리의 움직이지 않는 page의 칸에서
+// 시작한다(출력 버퍼를 읽는다). 읽는 쪽은 GlobalDistanceFieldPageObjects.rsh다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldPageObjectsParameters.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldUpdateConstants.rsh"
+#include "/Engine/Private/DistanceField/DistanceFieldObjectBounds.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldObjectDistance.rsh"
+
+// page 하나의 객체 목록 크기다. 넘으면 cull 칸의 목록을 그대로 훑는다.
+#define GLOBAL_FIELD_PAGE_OBJECTS 512u
+
+groupshared uint pageObjectCount;
+groupshared uint pageObjects[GLOBAL_FIELD_PAGE_OBJECTS];
+
+// 작은 것부터 놓인 넷에 값을 끼우고 가장 큰 것을 버린다.
+uint4 InsertPageObject(uint4 sorted, uint value) {
+    const uint4 smaller = min(sorted, value.xxxx);
+    const uint4 larger = max(sorted, value.xxxx);
+    return uint4(smaller.x, min(larger.x, sorted.y), min(larger.y, sorted.z), min(larger.z, sorted.w));
+}
+
+[numthreads(4, 4, 4)]
+void GlobalDistanceFieldPageObjectsCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID,
+                                           uint threadIndex : SV_GroupIndex) {
+    if (threadIndex == 0u) {
+        pageObjectCount = 0u;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    const uint3 page = UnpackGlobalFieldCoord(globalFieldComposite.Load(groupId.x * 4u));
+    const float pageExtent = 0.5 * GlobalFieldPageLength();
+    const float3 corner = GlobalFieldPageCorner(page);
+    const float cellExtent = pageExtent / float(GlobalDistanceFieldObjectCellsPerAxis);
+    const float range = 0.5 * GlobalFieldVoxelLength() * float(GlobalDistanceFieldObjectRangeHalfVoxels);
+    const uint2 candidates =
+        globalFieldCellObjects.Load2(GlobalFieldCellHeaderAddress(page / GlobalDistanceFieldCellPages));
+    [loop]
+    for (uint candidate = threadIndex; candidate < candidates.x; candidate += GlobalDistanceFieldPageGroupSize) {
+        const uint object = globalFieldCellObjects.Load(GlobalFieldCellObjectAddress(candidates.y + candidate));
+        const DistanceFieldObjectBounds bounds = LoadDistanceFieldObjectBounds(object);
+        const float3 objectCenter = GlobalFieldRelativePosition(bounds.centerHigh, bounds.centerLow);
+        if (GlobalFieldBoxDistanceSquared(objectCenter, bounds.extent, corner + pageExtent, pageExtent.xxx) <=
+            range * range) {
+            uint slot = 0u;
+            InterlockedAdd(pageObjectCount, 1u, slot);
+            if (slot < GLOBAL_FIELD_PAGE_OBJECTS) {
+                pageObjects[slot] = object;
+            }
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    const uint slot = GlobalFieldPageSlot(page);
+    const uint4 tables = GlobalDistanceFieldUpdateRoot.pageTables;
+    uint4 nearest = GlobalDistanceFieldNoObject.xxxx;
+    if (tables.w == GlobalDistanceFieldLayerMoving) {
+        const uint resting = globalDistanceFieldPageTable.Load((tables.y + slot) * 4u);
+        if (resting != GlobalDistanceFieldNoPage) {
+            nearest = globalFieldPageObjectsOutput.Load4(
+                GlobalFieldObjectCellAddress(resting & GlobalDistanceFieldPageIndexMask, threadIndex));
+        }
+    }
+
+    const float3 position = corner + (float3(threadId) * 2.0 + 1.0) * cellExtent;
+    const float farthest = sqrt(3.0) * cellExtent + range;
+    const float closest = -0.25 * cellExtent;
+    const bool listed = pageObjectCount <= GLOBAL_FIELD_PAGE_OBJECTS;
+    const uint count = listed ? pageObjectCount : candidates.x;
+    [loop]
+    for (uint index = 0u; index < count; ++index) {
+        const uint object = listed ? pageObjects[min(index, GLOBAL_FIELD_PAGE_OBJECTS - 1u)]
+                                   : globalFieldCellObjects.Load(GlobalFieldCellObjectAddress(candidates.y + index));
+        const DistanceFieldObjectBounds bounds = LoadDistanceFieldObjectBounds(object);
+        const float3 objectCenter = GlobalFieldRelativePosition(bounds.centerHigh, bounds.centerLow);
+        // GPU Scene에 없는 객체는 카드를 찾을 수 없다.
+        const int sceneRow = LoadDistanceFieldObject(object).sceneRow;
+        if (sceneRow >= 0 && GlobalFieldBoxDistanceSquared(objectCenter, bounds.extent, position, cellExtent.xxx) <=
+                                 range * range) {
+            // 안쪽은 음수라 앞에 놓인다.
+            const float surface = GlobalFieldDistanceToObject(object, position, farthest);
+            if (abs(surface) < farthest) {
+                const uint quantized = uint(saturate((surface - closest) / (farthest - closest)) * 255.0 + 0.5);
+                nearest = InsertPageObject(nearest, (quantized << GlobalDistanceFieldObjectDistanceShift) |
+                                                        (uint(sceneRow) & GlobalDistanceFieldObjectRowMask));
+            }
+        }
+    }
+
+    const uint number =
+        globalDistanceFieldPageTable.Load((tables.x + slot) * 4u) & GlobalDistanceFieldPageIndexMask;
+    globalFieldPageObjectsOutput.Store4(GlobalFieldObjectCellAddress(number, threadIndex), nearest);
+}

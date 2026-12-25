@@ -50,6 +50,12 @@ inline constexpr StringView NuggetNamespace = "rocks.nuggets";
 inline constexpr StringView NuggetBucketTexture = "texture";
 // 정적 메시 쿠킹 LOD(Docs/Design/MeshAnimationAssets 5.5.2절 10)다.
 inline constexpr StringView NuggetBucketMesh = "mesh";
+// 정적 메시 거리장(Docs/Design/Renderer 37.5a절 RDD2)이다.
+inline constexpr StringView NuggetBucketMeshDistanceField = "meshfield";
+// 정적 메시 카드(Docs/Design/Renderer 37.5e절 RDD31)다.
+inline constexpr StringView NuggetBucketMeshCards = "meshcards";
+// 정적 메시 Polyte(Docs/Design/Polyte 3장)다.
+inline constexpr StringView NuggetBucketPolyte = "polyte";
 inline constexpr StringView NuggetBucketShader = "shader";
 // 사운드 clip 쿠킹 플랫폼 데이터(Docs/Design/AudioSystem 3.37.3절)다.
 inline constexpr StringView NuggetBucketAudio = "audio";

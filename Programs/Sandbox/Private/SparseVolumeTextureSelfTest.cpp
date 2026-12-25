@@ -13,7 +13,7 @@
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
-#include <Renderer/MemorySparseVolumeTextureStreamSource.h>
+#include <Renderer/MemoryRenderStreamSource.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <ShaderCore/ShaderParameterTypes.h>
@@ -386,7 +386,7 @@ struct VolumeRun {
     }
 
     SparseVolumeTestVolume volume;
-    render::MemorySparseVolumeTextureStreamSource source;
+    render::MemoryRenderStreamSource source;
     Array<SamplePoint> points;
     Array<ShaderFloat4> inputs;
     RenderSparseVolumeTextureResidency residency = RenderSparseVolumeTextureResidency::AllMips;
@@ -418,7 +418,7 @@ void RunVolumes(graphics::Device& device, Allocator& allocator, render::ShaderSe
         adds[index].desc = run.volume.Desc(run.residency);
         if (run.residency == RenderSparseVolumeTextureResidency::RootOnly) {
             const Span<const uint8> streamable = run.volume.Streamable();
-            Check(run.source.SetFrames(Span<const Span<const uint8>>(&streamable, 1)).IsOk(),
+            Check(run.source.SetParts(Span<const Span<const uint8>>(&streamable, 1)).IsOk(),
                   "the stream source holds the frame");
             adds[index].desc.streamSource = &run.source;
         }

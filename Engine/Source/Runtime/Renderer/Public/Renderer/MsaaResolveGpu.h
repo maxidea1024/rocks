@@ -40,6 +40,8 @@ struct MsaaResolveShaders {
     // 1표본 깊이 → R32Float 색 복사 PS(엔진 CopyDepthToColorPixel — 물 없는 장면 깊이, Renderer
     // 32.13절 RS9d3a)다.
     uint32 copyDepthToColorPixel = NoShaderSetEntry;
+    // 1표본 깊이 → 깊이 PS(엔진 CopyDepthPixel — 37.5r절 앞층의 깊이)다.
+    uint32 copyDepthPixel = NoShaderSetEntry;
 };
 
 // resolve 입력이다(같은 그래프의 자원). 대상은 이 pass가 처음부터 쓴다(load Clear — 사각형 밖은
@@ -78,8 +80,11 @@ struct MsaaUnpackInputs {
     graphics::PixelFormat targetFormat = graphics::PixelFormat::RGBA16Float;
 };
 
-// 엔진 집합에서 MSAA resolve·펼치기 PS를 연다. 실패: 항목이 없음(엔진 셰이더 쿠킹이 오래됨)
+// 엔진 집합에서 1표본 깊이를 옮기는 PS 둘(copyDepthToColorPixel·copyDepthPixel)과, 그것에 더해 MSAA
+// resolve·펼치기 PS를 연다. 실패: 항목이 없음(엔진 셰이더 쿠킹이 오래됨)
 // NotFound, 집합이 Ready가 아님 NotReady — Log Error와 그 오류다.
+ROCKS_RENDERER_API Result<void> OpenDepthCopies(ShaderSet& shaders,
+                                                MsaaResolveShaders& out) noexcept;
 ROCKS_RENDERER_API Result<void> OpenMsaaResolve(ShaderSet& shaders,
                                                 MsaaResolveShaders& out) noexcept;
 
@@ -106,5 +111,12 @@ ROCKS_RENDERER_API Result<GraphTexture>
 AddDepthToColorCopyPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                         const MsaaResolveShaders& opened, GraphTexture source, IntVec2 size,
                         const char* name) noexcept;
+
+// 1표본 깊이를 같은 크기의 깊이(format DepthStencil)로 옮기는 pass를 넣고 대상을 돌려준다. 스텐실은
+// 0이다. usage에는 DepthStencil이 있어야 한다. 실패: 위와 같다.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddDepthCopyPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                 const MsaaResolveShaders& opened, GraphTexture source,
+                 const graphics::TextureDesc& desc, const char* name) noexcept;
 
 } // namespace rocks::render

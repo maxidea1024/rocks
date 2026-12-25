@@ -9,6 +9,13 @@
 // 주석을 따른다.
 namespace rocks::shader {
 
+namespace {
+
+// Startup에서 셰이더 타입을 등록하는 엔진 모듈이다(ShaderTypeModuleRegistration을 쓰는 모듈).
+constexpr const char* ShaderTypeModules[] = {"RenderBase", "UiRender", "RendererShaders"};
+
+} // namespace
+
 ModuleShaderCookRegistrySource::ModuleShaderCookRegistrySource(Allocator& allocator,
                                                                ModuleLoader& loader) noexcept
     : allocator_(allocator), loader_(loader) {
@@ -34,6 +41,18 @@ Result<const ShaderTypeRegistry*> ModuleShaderCookRegistrySource::Acquire() noex
 
         acquired_ = existing;
         return Out::Success(existing);
+    }
+
+    // 셰이더 타입 모듈은 Startup에서만 등록부에 들어간다. 이미 시작했으면 그 타입이 쿠킹
+    // 라이브러리에서 조용히 빠지므로 실패로 알린다.
+    for (const char* module : ShaderTypeModules) {
+        if (loader_.IsStarted(module)) {
+            snprintf(problem_, sizeof(problem_),
+                     "module %s started before the shader type registry; its shader types would be "
+                     "missing from the cook",
+                     module);
+            return Out::Failure(ErrorCode::DependencyFailed);
+        }
     }
 
     auto created = UniquePtr<ShaderTypeRegistry>::TryMake(allocator_, allocator_);
