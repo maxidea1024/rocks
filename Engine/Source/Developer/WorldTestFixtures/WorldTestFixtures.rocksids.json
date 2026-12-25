@@ -1452,36 +1452,8 @@
     },
     {
       "kind": "field",
-      "name": "rocks::world_fixture::PlacedActor::arm",
-      "id": "ec102663f7304b5ba9aaff30e9e657f6",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::world_fixture::PlacedActor::base",
-      "id": "8d0abc1874a54fd0b43cdc49736b0b1e",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::world_fixture::PlacedActor::mount",
-      "id": "f06ac51630ad4026acc1b84d4c96ec44",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
       "name": "rocks::world_fixture::PlacedActor::score",
       "id": "beb2b1c4c11c44dbb88cf9fa835df791",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::world_fixture::PlacedCrate::box",
-      "id": "1349e7b3da844b28bbece22daf96e59f",
       "aliases": [],
       "retired": false
     },
