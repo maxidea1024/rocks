@@ -1,5 +1,6 @@
 #include "GraphToolsTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <NodeGraphTools/GraphPaste.h>
 
 // 복사·붙여넣기 시험이다(Docs/Design/NodeGraph 9.4절, 13절 GT5): id 재발급·간선 재연결·위치
@@ -462,6 +463,55 @@ TEST(GraphPaste_CopyErrors) {
     REQUIRE(fragment.nodes.Size() == 1);
     CHECK(fragment.nodes[0].layout.position.x == 0.0f &&
           fragment.nodes[0].layout.node == SampleAdd);
+}
+
+// 도메인은 함께 붙는 노드를 문서에 들어가기 전에 고친다(GD-V147): 원래 노드와 다른 종류는
+// 그대로이고, 고치기에 실패하면 붙여넣기 전체가 실패한다.
+TEST(GraphPaste_AdjustsPastedNodes) {
+    ToolsEnv tools;
+    REQUIRE(tools.ready);
+    TestEnv& env = tools.env;
+    MutatorEnv m(env);
+    REQUIRE(m.ready);
+    GraphFragment fragment(env.allocator);
+    const Guid selected[] = {SampleParamA, SampleAdd, SampleParamB};
+    REQUIRE(CopyGraphFragment(m.sample.document, &m.sample.layout, env.registry, SampleMain,
+                              Span<const Guid>(selected, 3), Span<const Guid>(), SourceAsset,
+                              fragment));
+
+    Array<uint8> original(env.allocator);
+    const GraphNode* source = FindNode(m.sample.Main(), SampleParamA);
+    REQUIRE(source != nullptr);
+    REQUIRE(original.TryAppend(source->properties.bytes.View()));
+    constexpr uint32 AdjustedPayload = 77;
+    Array<uint8> adjusted(env.allocator);
+    REQUIRE(FillRecord(adjusted, TestParamStruct, TestParamVersion, AdjustedPayload));
+    env.schema.adjustPasteType = source->type;
+    env.schema.adjustedProperties = adjusted.View();
+
+    SeededGraphIdSource ids(PasteSeed, SourceAsset);
+    GraphPasteOptions options;
+    options.targetAsset = SourceAsset;
+    options.graph = SampleMain;
+    GraphPasteResult result(env.allocator);
+    REQUIRE(BuildPasteCommands(fragment, m.sample.document, env.registry, options, ids, result));
+    REQUIRE(m.Run(result.commands));
+    for (Guid param : {SampleParamA, SampleParamB}) {
+        const GraphNode* pasted = FindNode(m.sample.Main(), MappedNode(result, param));
+        REQUIRE(pasted != nullptr);
+        CHECK(SameBytes(pasted->properties.bytes, adjusted));
+    }
+
+    const GraphNode* add = FindNode(m.sample.Main(), MappedNode(result, SampleAdd));
+    CHECK(add != nullptr && add->type == env.typeAdd && add->properties.bytes.IsEmpty());
+    source = FindNode(m.sample.Main(), SampleParamA);
+    CHECK(source != nullptr && SameBytes(source->properties.bytes, original));
+
+    env.schema.pasteAdjustError = ErrorCode::OutOfMemory;
+    GraphPasteResult failed(env.allocator);
+    auto built =
+        BuildPasteCommands(fragment, m.sample.document, env.registry, options, ids, failed);
+    CHECK(!built && built.Error() == ErrorCode::OutOfMemory);
 }
 
 // InsertNode·InsertEdge 규칙에 걸릴 노드·간선은 붙여넣기가 미리 빼고 진단한다(목록 전체가 거부되지

@@ -2,9 +2,12 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
+#include <CoreTypeBindings/CoreValueTypes.generated.h>
+#include <CoreTypeBindings/CoreValueTypes.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialParameterName.h>
+#include <MaterialSchema/MaterialReroute.h>
 #include <MaterialSchema/Nodes/Custom/CustomInput.generated.h>
 #include <MaterialSchema/Nodes/Math/OperatorInput.generated.h>
 #include <MaterialSchema/Nodes/Switches/SwitchInput.generated.h>
@@ -28,6 +31,10 @@ constexpr StringView ParameterIdField = "parameterId";
 constexpr StringView ParameterDefaultName = "Param";
 // 함수 입출력 노드의 식별 필드다(UE FunctionInput·FunctionOutput Id — ConditionallyGenerateId).
 constexpr StringView FunctionIdField = "id";
+
+// 재경유 선언의 이름과 색 필드다(UE Name·NodeColor).
+constexpr StringView RerouteNameField = "name";
+constexpr StringView RerouteColorField = "nodeColor";
 
 // 새 노드에서 id를 새로 받는 함수 입출력 종류다(UE ConditionallyGenerateId(true) — LayerOutput은
 // FunctionOutput 파생).
@@ -237,6 +244,60 @@ Result<void> WriteDynamicParameter(const nodegraph::GraphReadView& view,
     return writer.WriteTextArray(DynamicParameterNamesField, DynamicParameterNames);
 }
 
+// 새 선언의 겹치지 않는 이름과 무작위 색을 쓴다(UE UMaterialExpressionNamedRerouteDeclaration::
+// PostEditChangeProperty·PostCopyNode의 MakeNameUnique, 생성자의 MakeRandomColor).
+Result<void> WriteNewReroute(const nodegraph::GraphReadView& view,
+                             const MaterialNodeDefinition& definition,
+                             nodegraph::GraphIdSource& ids, Allocator& allocator,
+                             nodegraph::NodePropertyWriter& writer) noexcept {
+    StringView base;
+    for (const MaterialPropertyTextDefault& entry : definition.textDefaults) {
+        if (entry.field == RerouteNameField) {
+            base = entry.text;
+        }
+    }
+
+    Array<MaterialRerouteDeclaration> declarations(allocator);
+    if (auto collected = CollectMaterialReroutes(view, allocator, declarations); !collected) {
+        return collected;
+    }
+
+    StringBuilder<> name(allocator);
+    if (auto made = MakeMaterialRerouteName(declarations.View(), Guid{}, base, {}, allocator, name);
+        !made) {
+        return made;
+    }
+
+    if (auto written = writer.WriteText(RerouteNameField, name.View()); !written) {
+        return written;
+    }
+
+    const auto seed = ids.Next();
+    if (!seed) {
+        return Result<void>::Failure(seed.Error());
+    }
+
+    const LinearColor color = MaterialRerouteColor(seed.Value());
+    const TypeSchema& schema = GeneratedType<LinearColor>::Schema();
+    nodegraph::NodePropertyWriter record(allocator, schema);
+
+    struct Channel {
+        StringView field;
+        float value = 0.0f;
+    };
+
+    const Channel channels[] = {{"r", color.r}, {"g", color.g}, {"b", color.b}, {"a", color.a}};
+    for (const Channel& channel : channels) {
+        if (auto written = record.WriteFloat(channel.field, channel.value); !written) {
+            return written;
+        }
+    }
+
+    auto bytes = record.Finish();
+    return bytes ? writer.WriteRecord(RerouteColorField, schema, bytes.Value().View())
+                 : Result<void>::Failure(bytes.Error());
+}
+
 } // namespace
 
 Result<void> MakeMaterialParameterName(const nodegraph::GraphReadView& view,
@@ -298,8 +359,11 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
     const bool parameter = HasNodeFlag(definition->flags, MaterialNodeFlags::Parameter);
     // 파라미터 이름은 겹침 피하기를 거쳐 따로 쓴다(문서에 넣는 노드만 — ids가 있을 때).
     const bool uniqueName = parameter && ids != nullptr;
+    const bool isNewReroute =
+        ids != nullptr && definition->type == MaterialRerouteDeclarationNodeTypeName;
     for (const MaterialPropertyTextDefault& entry : definition->textDefaults) {
-        if (uniqueName && entry.field == ParameterNameField) {
+        if ((uniqueName && entry.field == ParameterNameField) ||
+            (isNewReroute && entry.field == RerouteNameField)) {
             continue;
         }
 
@@ -326,6 +390,12 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
         }
 
         if (auto written = writer.WriteGuid(ParameterIdField, id.Value()); !written) {
+            return written;
+        }
+    }
+
+    if (isNewReroute) {
+        if (auto written = WriteNewReroute(view, *definition, *ids, allocator, writer); !written) {
             return written;
         }
     }
@@ -387,6 +457,7 @@ MaterialGraphSchema::NodeIdentityFields(const nodegraph::NodeTypeDescriptor& typ
     // WriteNewNodeProperties가 ids로 정하는 필드다.
     static constexpr StringView ParameterFields[] = {ParameterNameField, ParameterIdField};
     static constexpr StringView FunctionFields[] = {FunctionIdField};
+    static constexpr StringView RerouteFields[] = {RerouteNameField, RerouteColorField};
     const MaterialNodeDefinition* definition = catalog_.Find(type.type);
     if (definition == nullptr || definition->propertiesSchema == nullptr) {
         return {};
@@ -394,6 +465,10 @@ MaterialGraphSchema::NodeIdentityFields(const nodegraph::NodeTypeDescriptor& typ
 
     if (HasNodeFlag(definition->flags, MaterialNodeFlags::Parameter)) {
         return ParameterFields;
+    }
+
+    if (definition->type == MaterialRerouteDeclarationNodeTypeName) {
+        return RerouteFields;
     }
 
     return IsFunctionIdType(definition->type) ? Span<const StringView>(FunctionFields)

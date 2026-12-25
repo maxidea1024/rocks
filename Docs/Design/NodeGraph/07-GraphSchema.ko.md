@@ -30,6 +30,9 @@ public:
     // 붙여넣기 허용·대체(문서당 하나인 노드 등), 바깥 간선 유지 허용
     virtual PasteDecision CanPasteNode(const GraphReadView&, const GraphNode&) const;
     virtual bool AllowExternalEdgeReconnect() const { return false; }
+    // 붙인 노드의 속성을 문서에 넣기 전에 고친다(이름·식별자·서로 가리키는 필드 — 9.4절 GD-V147)
+    virtual Result<void> AdjustPastedNodes(const GraphReadView&, Span<const GraphIdMapping>,
+                                           GraphIdSource&, Allocator&, Span<GraphNode>) const;
 
     // 문서 검증(빠른 구조 검사). 컴파일 진단과 별개
     virtual void Validate(const GraphReadView&, DiagnosticSink&) const {}
@@ -49,7 +52,7 @@ public:
 // NG0은 Domain·PinTypes·NormalizeSemanticNode만 둔다. 나머지는 쓰는 단계에서 더한다
 // (CanConnect·Validate — NG1, CanPasteNode·AllowExternalEdgeReconnect — NG2, CreateDefaultNodes — NG1,
 // CollectMenuEntries·BuildDropCommands — NG5, FindPassThroughPins — NG5f2, WriteNewNodeProperties — 개정 40,
-// NodeIdentityFields — 개정 43).
+// NodeIdentityFields — 개정 43, AdjustPastedNodes — 개정 71).
 
 enum class ConnectAction : uint8 {
     Deny, Make, MakeReplacingInput, MakeReplacingOutput, MakeReplacingBoth,

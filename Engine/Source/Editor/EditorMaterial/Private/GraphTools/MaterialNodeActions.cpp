@@ -472,7 +472,7 @@ void MaterialNodeActions::Run(MaterialNodeAction action) noexcept {
         break;
 
     case MaterialNodeAction::SelectRerouteUsages:
-        SelectRerouteUsages();
+        ShowRerouteUsages(SingleSelection());
         break;
 
     case MaterialNodeAction::SelectRerouteDeclaration:
@@ -601,7 +601,6 @@ void MaterialNodeActions::CreateComponentMask() noexcept {
 }
 
 void MaterialNodeActions::SelectRerouteDeclaration() noexcept {
-    const SharedPtr<GraphCanvas> canvas = args_.canvas.Lock();
     const Guid node = SingleSelection();
     MaterialNodePlace place;
     const Result<void> read = BuildEdit([&](const MaterialGraphEditContext& context) noexcept {
@@ -617,23 +616,27 @@ void MaterialNodeActions::SelectRerouteDeclaration() noexcept {
     }
 
     // 선언을 잃은 사용 노드면 갈 곳이 없다. 진단이 그 노드의 오류를 보인다.
-    if (place.node == Guid{}) {
-        return;
-    }
-
-    if (place.graph == canvas->Graph()) {
-        (void)canvas->JumpToNode(place.node);
-    } else {
-        (void)canvas->ShowNodes(place.graph, Span<const Guid>(&place.node, 1));
+    if (!(place.node == Guid{})) {
+        (void)ShowNode(place);
     }
 }
 
-void MaterialNodeActions::SelectRerouteUsages() noexcept {
-    const Guid node = SingleSelection();
+bool MaterialNodeActions::ShowNode(const MaterialNodePlace& place) const noexcept {
+    const SharedPtr<GraphCanvas> canvas = args_.canvas.Lock();
+    if (!canvas) {
+        return false;
+    }
+
+    return place.graph == canvas->Graph()
+               ? canvas->JumpToNode(place.node)
+               : canvas->ShowNodes(place.graph, Span<const Guid>(&place.node, 1));
+}
+
+void MaterialNodeActions::ShowRerouteUsages(Guid declaration) const noexcept {
     Array<Guid> usages(allocator_);
     Result<void> shown = BuildEdit([&](const MaterialGraphEditContext& context) noexcept {
         Array<MaterialNodePlace> places(allocator_);
-        Result<void> found = CollectRerouteUsages(context.view, node, allocator_, places);
+        Result<void> found = CollectRerouteUsages(context.view, declaration, allocator_, places);
         for (const MaterialNodePlace& place : places) {
             found = found ? usages.TryPushBack(place.node) : Result<void>::Failure(found.Error());
         }

@@ -26,7 +26,9 @@ class GraphReadView;
 namespace rocks::editor {
 
 // 종류가 아니라 그래프의 내용으로 정하는 노드 제목색이다(Docs/Design/MaterialEditor 13.5절 MED74 —
-// UE HasDuplicateParameters). 이름과 종류가 같은 파라미터 노드가 둘 이상이면 밝은 청록이다.
+// UE HasDuplicateParameters·UMaterialGraphNode::GetNodeTitleColor). 이름과 종류가 같은 파라미터
+// 노드가 둘 이상이면 밝은 청록이다. 이름 있는 재경유의 선언과 사용은 선언의 색이고, 선언을 잃은
+// 사용은 검정이다(MED79).
 // 나머지는 종류의 색(MaterialEditorVisuals)이다.
 //
 // 사용 예:

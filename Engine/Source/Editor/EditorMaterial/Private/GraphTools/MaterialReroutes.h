@@ -4,15 +4,24 @@
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 
+namespace rocks::material {
+
+class MaterialNodeCatalog;
+
+} // namespace rocks::material
+
 namespace rocks::nodegraph {
 
 class GraphCommandList;
 class GraphReadView;
+struct GraphNode;
+struct GraphNodePrepareArgs;
 
 } // namespace rocks::nodegraph
 
 namespace rocks::editor {
 
+struct GraphNodePropertyChange;
 struct MaterialGraphEditContext;
 
 // 이름 있는 재경유를 만들고 푸는 명령이다(Docs/Design/MaterialEditor 13.4절).
@@ -23,6 +32,11 @@ struct MaterialNodePlace {
     Guid node{};
 };
 
+// 사용 노드 usage가 가리키는 선언의 노드 id다(그 노드가 문서에 있는지는 보지 않는다). 오류: 할당
+// 실패, 속성 Record 오류.
+Result<Guid> ReadRerouteDeclaration(const nodegraph::GraphNode& usage,
+                                    Allocator& allocator) noexcept;
+
 // declaration 선언의 사용 노드를 모든 그래프에서 모은다(먼저 비운다). 오류: 할당 실패, 속성 Record
 // 오류.
 Result<void> CollectRerouteUsages(const nodegraph::GraphReadView& view, Guid declaration,
@@ -32,6 +46,18 @@ Result<void> CollectRerouteUsages(const nodegraph::GraphReadView& view, Guid dec
 // 모두 0이다. 오류: 할당 실패, 속성 Record 오류.
 Result<MaterialNodePlace> FindRerouteDeclaration(const nodegraph::GraphReadView& view, Guid graph,
                                                  Guid node, Allocator& allocator) noexcept;
+
+// 새 노드가 사용 노드이고 항목이 선언의 id(GraphActionEntry::hostItem)를 가졌으면 properties를 그
+// 선언을 가리키는 Record로 바꾸고 참을 준다(GraphCanvas::SetNodePrepare의 처리기가 부른다). 다른
+// 노드면 아무것도 하지 않고 거짓이다. 오류: 할당 실패.
+Result<bool> FillNewRerouteUsage(Allocator& allocator, const material::MaterialNodeCatalog& catalog,
+                                 const nodegraph::GraphNodePrepareArgs& args,
+                                 Array<uint8>& properties) noexcept;
+
+// 이름을 고친 선언이 다른 선언과 겹치면 겹치지 않는 이름으로 바꾼다(UE
+// UMaterialExpressionNamedRerouteDeclaration::PostEditChangeProperty). 빈 이름은 "Name"이 된다.
+// 이름을 고치지 않은 편집은 그대로다. 오류: 할당 실패, 속성 Record 오류.
+Result<void> KeepRerouteNamesUnique(Allocator& allocator, GraphNodePropertyChange& change) noexcept;
 
 // 재경유 reroute를 선언 하나와, 나가던 연결마다 사용 하나로 바꾼다(UE
 // OnConvertRerouteToNamedReroute). 새 선언의 id를 준다.

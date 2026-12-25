@@ -12,7 +12,10 @@
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphMutatorModel.h>
 #include <GraphView/GraphPalette.h>
+#include <Localization/Loc.h>
+#include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphIdSource.h>
+#include <NodeGraph/NodePropertyWriter.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
@@ -273,6 +276,49 @@ TEST(MaterialPaletteFeed_MenuFiltersByPin) {
         {FeedConstant, bench.library.Intern("Result"), PinDirection::Output}};
     REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, pins));
     CHECK(bench.MenuLists("MF_Blend") && !bench.MenuLists("MF_Sample"));
+}
+
+// 문서의 재경유 선언은 노드 메뉴 맨 위의 "Named Reroutes"에 나온다. 사용 노드에는 입력이 없으므로
+// 출력 핀에서 연 메뉴에는 없다.
+TEST(MaterialPaletteFeed_ListsNamedReroutes) {
+    constexpr Guid Declaration{0x4d50, 9};
+    FeedBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(bench.Start());
+    REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, {}));
+    CHECK(!bench.MenuLists("Glow"));
+    bench.canvas->CloseActionMenu();
+
+    const Name type = bench.library.Intern("Material.NamedRerouteDeclaration");
+    Allocator& allocator = bench.library.env.allocator;
+    NodePropertyWriter writer(allocator,
+                              bench.library.catalog.Catalog().Find(type)->propertiesSchema());
+    REQUIRE(writer.WriteText("name", "Glow"));
+    auto bytes = writer.Finish();
+    REQUIRE(bytes);
+    GraphNode node(allocator);
+    node.id = Declaration;
+    node.type = type;
+    node.typeSchemaVersion = 1;
+    node.properties.bytes = Move(bytes.Value());
+    NodeLayout place(allocator);
+    place.node = Declaration;
+    GraphCommandList list(allocator);
+    REQUIRE(list.InsertNode(FeedGraph, node, place));
+    REQUIRE(bench.canvas->Model()->Execute(list, Text(Invariant("Add"))).IsSuccess());
+
+    REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, {}));
+    const GraphActionMenu* menu = bench.canvas->OpenedActionMenu();
+    REQUIRE(menu != nullptr);
+    CHECK(menu->EntryAt(0).displayName == "Glow" && menu->EntryAt(0).hostItem == Declaration);
+    CHECK(menu->EntryAt(0).category == "Named Reroutes");
+    const GraphPinRef output[] = {
+        {FeedConstant, bench.library.Intern("Result"), PinDirection::Output}};
+    REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, output));
+    CHECK(!bench.MenuLists("Glow"));
+    const GraphPinRef input[] = {{Declaration, bench.library.Intern("Input"), PinDirection::Input}};
+    REQUIRE(bench.canvas->OpenActionMenu(FeedMenuPoint, input));
+    CHECK(bench.MenuLists("Glow"));
 }
 
 // 즐겨 찾는 노드는 제 분류와 Favorites에 함께 나온다. 핀에서 연 메뉴에서는 이을 수 있는 것만이다.

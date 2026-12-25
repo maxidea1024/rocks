@@ -71,6 +71,18 @@ PasteDecision GraphSchema::CanPasteNode(const GraphReadView& view,
     return PasteDecision::Allow;
 }
 
+Result<void> GraphSchema::AdjustPastedNodes(const GraphReadView& view,
+                                            Span<const GraphIdMapping> ids, GraphIdSource& source,
+                                            Allocator& allocator,
+                                            Span<GraphNode> nodes) const noexcept {
+    static_cast<void>(view);
+    static_cast<void>(ids);
+    static_cast<void>(source);
+    static_cast<void>(allocator);
+    static_cast<void>(nodes);
+    return Result<void>::Success();
+}
+
 bool GraphSchema::AllowExternalEdgeReconnect() const noexcept {
     return false;
 }

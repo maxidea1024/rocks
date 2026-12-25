@@ -12,19 +12,22 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorBackend/GraphEditing/GraphNodePropertyEdit.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
+#include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
+#include <MaterialSchema/MaterialReroute.h>
 #include <MaterialSchema/Nodes/Utility/NamedRerouteDeclarationProperties.generated.h>
 #include <MaterialSchema/Nodes/Utility/NamedRerouteDeclarationProperties.h>
 #include <MaterialSchema/Nodes/Utility/NamedRerouteUsageProperties.generated.h>
 #include <MaterialSchema/Nodes/Utility/NamedRerouteUsageProperties.h>
 #include <NodeGraph/GraphCommand.h>
+#include <NodeGraph/GraphMenu.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodePropertyWriter.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 #include <NodeGraph/NodeTypeRegistry.h>
-#include <NodeGraph/UniqueNodeName.h>
 
 namespace rocks::editor {
 
@@ -35,7 +38,6 @@ using material::MaterialRerouteUsageNodeTypeName;
 using nodegraph::PinDirection;
 
 constexpr StringView RerouteNameField = "name";
-constexpr StringView RerouteDefaultName = "Name";
 // UE가 새 노드를 놓는 거리다.
 constexpr float RerouteSplitOffset = 50.0f;
 constexpr float RerouteUsageSpacing = 50.0f;
@@ -44,14 +46,6 @@ constexpr float RerouteNewUsageOffset = 150.0f;
 bool IsNodeType(const nodegraph::GraphReadView& view, Name type, StringView name) noexcept {
     const auto known = view.Registry().Names().TryFind(name);
     return known && !known.Value().IsNone() && type == known.Value();
-}
-
-Result<Guid> ReadDeclaration(const nodegraph::GraphNode& usage, Allocator& allocator) noexcept {
-    auto reader = nodegraph::NodePropertyReader::Open(
-        allocator, usage.properties.bytes.View(),
-        GeneratedType<material::NamedRerouteUsageProperties>::Schema());
-    return reader ? reader.Value().ReadGuid(material::MaterialRerouteDeclarationField, Guid{})
-                  : Result<Guid>::Failure(reader.Error());
 }
 
 // node의 direction 쪽 첫 핀이다. 재경유 노드들은 쪽마다 핀이 하나다.
@@ -71,41 +65,10 @@ Result<Name> RerouteFirstPin(const MaterialGraphEditContext& context, const node
     return Result<Name>::Failure(ErrorCode::NotFound);
 }
 
-// 문서의 선언과 겹치지 않는 이름을 properties에 쓴다(UE MakeNameUnique).
-Result<void> WriteUniqueDeclarationName(const MaterialGraphEditContext& context,
-                                        Array<uint8>& properties) noexcept {
-    Allocator& allocator = context.allocator;
+// 선언 Record의 이름만 바꾼다. properties는 성공했을 때만 바뀐다.
+Result<void> WriteDeclarationName(Allocator& allocator, StringView name,
+                                  Array<uint8>& properties) noexcept {
     const TypeSchema& schema = GeneratedType<material::NamedRerouteDeclarationProperties>::Schema();
-    Array<String> names(allocator);
-    for (const nodegraph::Graph& graph : context.view.Document().graphs) {
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            if (!IsNodeType(context.view, node.type, MaterialRerouteDeclarationNodeTypeName)) {
-                continue;
-            }
-
-            auto reader = nodegraph::NodePropertyReader::Open(allocator,
-                                                              node.properties.bytes.View(), schema);
-            auto text = reader ? reader.Value().ReadText(RerouteNameField)
-                               : Result<StringView>::Failure(reader.Error());
-            String name(allocator);
-            Result<void> kept =
-                text ? name.TryAppend(text.Value()) : Result<void>::Failure(text.Error());
-            if (kept) {
-                kept = names.TryPushBack(Move(name));
-            }
-
-            if (!kept) {
-                return kept;
-            }
-        }
-    }
-
-    StringBuilder<> unique(allocator);
-    if (auto made = nodegraph::MakeUniqueNodeName(names.View(), RerouteDefaultName, unique);
-        !made) {
-        return made;
-    }
-
     auto reader = nodegraph::NodePropertyReader::Open(allocator, properties.View(), schema);
     if (!reader) {
         return Result<void>::Failure(reader.Error());
@@ -113,12 +76,30 @@ Result<void> WriteUniqueDeclarationName(const MaterialGraphEditContext& context,
 
     nodegraph::NodePropertyWriter writer(allocator, schema);
     const StringView replaced[] = {RerouteNameField};
-    Result<void> written = writer.WriteText(RerouteNameField, unique.View());
+    Result<void> written = writer.WriteText(RerouteNameField, name);
     if (written) {
         written = writer.CopyFieldsExcept(reader.Value(), replaced);
     }
 
     if (!written) {
+        return written;
+    }
+
+    auto record = writer.Finish();
+    if (!record) {
+        return Result<void>::Failure(record.Error());
+    }
+
+    properties = Move(record.Value());
+    return Result<void>::Success();
+}
+
+// declaration을 가리키는 사용 노드의 Record다.
+Result<void> WriteUsage(Allocator& allocator, Guid declaration, Array<uint8>& properties) noexcept {
+    nodegraph::NodePropertyWriter writer(
+        allocator, GeneratedType<material::NamedRerouteUsageProperties>::Schema());
+    if (auto written = writer.WriteGuid(material::MaterialRerouteDeclarationField, declaration);
+        !written) {
         return written;
     }
 
@@ -139,23 +120,24 @@ Result<void> InsertUsage(const MaterialGraphEditContext& context, Guid declarati
         return made;
     }
 
-    nodegraph::NodePropertyWriter writer(
-        context.allocator, GeneratedType<material::NamedRerouteUsageProperties>::Schema());
-    if (auto written = writer.WriteGuid(material::MaterialRerouteDeclarationField, declaration);
+    if (auto written = WriteUsage(context.allocator, declaration, out.node.properties.bytes);
         !written) {
         return written;
     }
 
-    auto record = writer.Finish();
-    if (!record) {
-        return Result<void>::Failure(record.Error());
-    }
-
-    out.node.properties.bytes = Move(record.Value());
     return commands.InsertNode(context.graph, out.node, out.layout);
 }
 
 } // namespace
+
+Result<Guid> ReadRerouteDeclaration(const nodegraph::GraphNode& usage,
+                                    Allocator& allocator) noexcept {
+    auto reader = nodegraph::NodePropertyReader::Open(
+        allocator, usage.properties.bytes.View(),
+        GeneratedType<material::NamedRerouteUsageProperties>::Schema());
+    return reader ? reader.Value().ReadGuid(material::MaterialRerouteDeclarationField, Guid{})
+                  : Result<Guid>::Failure(reader.Error());
+}
 
 Result<void> CollectRerouteUsages(const nodegraph::GraphReadView& view, Guid declaration,
                                   Allocator& allocator, Array<MaterialNodePlace>& out) noexcept {
@@ -166,7 +148,7 @@ Result<void> CollectRerouteUsages(const nodegraph::GraphReadView& view, Guid dec
                 continue;
             }
 
-            const Result<Guid> target = ReadDeclaration(node, allocator);
+            const Result<Guid> target = ReadRerouteDeclaration(node, allocator);
             if (!target) {
                 return Result<void>::Failure(target.Error());
             }
@@ -201,7 +183,7 @@ Result<MaterialNodePlace> FindRerouteDeclaration(const nodegraph::GraphReadView&
         return Out::Success({});
     }
 
-    const Result<Guid> target = ReadDeclaration(*found, allocator);
+    const Result<Guid> target = ReadRerouteDeclaration(*found, allocator);
     if (!target) {
         return Out::Failure(target.Error());
     }
@@ -215,6 +197,85 @@ Result<MaterialNodePlace> FindRerouteDeclaration(const nodegraph::GraphReadView&
     }
 
     return Out::Success({});
+}
+
+Result<bool> FillNewRerouteUsage(Allocator& allocator, const material::MaterialNodeCatalog& catalog,
+                                 const nodegraph::GraphNodePrepareArgs& args,
+                                 Array<uint8>& properties) noexcept {
+    const material::MaterialNodeDefinition* definition = catalog.Find(args.type.type);
+    if (definition == nullptr || definition->type != MaterialRerouteUsageNodeTypeName ||
+        args.hostItem == Guid{}) {
+        return Result<bool>::Success(false);
+    }
+
+    const Result<void> written = WriteUsage(allocator, args.hostItem, properties);
+    return written ? Result<bool>::Success(true) : Result<bool>::Failure(written.Error());
+}
+
+Result<void> KeepRerouteNamesUnique(Allocator& allocator,
+                                    GraphNodePropertyChange& change) noexcept {
+    const auto isDeclaration = [&change](const GraphNodePropertyEdit& edit) noexcept {
+        const nodegraph::Graph* graph = change.view.FindGraph(edit.place.graph);
+        const nodegraph::GraphNode* node =
+            graph != nullptr ? change.view.FindNode(*graph, edit.place.node) : nullptr;
+        return node != nullptr &&
+               IsNodeType(change.view, node->type, MaterialRerouteDeclarationNodeTypeName);
+    };
+    Array<material::MaterialRerouteDeclaration> declarations(allocator);
+    bool isCollected = false;
+    for (GraphNodePropertyEdit& edit : change.nodes) {
+        if (!isDeclaration(edit)) {
+            continue;
+        }
+
+        if (!isCollected) {
+            if (auto read = material::CollectMaterialReroutes(change.view, allocator, declarations);
+                !read) {
+                return read;
+            }
+
+            isCollected = true;
+        }
+
+        auto reader = nodegraph::NodePropertyReader::Open(
+            allocator, edit.properties.View(),
+            GeneratedType<material::NamedRerouteDeclarationProperties>::Schema());
+        auto name = reader ? reader.Value().ReadText(RerouteNameField)
+                           : Result<StringView>::Failure(reader.Error());
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        material::MaterialRerouteDeclaration* stored = nullptr;
+        for (material::MaterialRerouteDeclaration& declaration : declarations) {
+            if (declaration.node == edit.place.node) {
+                stored = &declaration;
+            }
+        }
+
+        // 이름을 바꾸지 않은 편집은 그대로 둔다(옛 문서의 겹친 이름도 고치지 않는다).
+        if (stored == nullptr || stored->name.View() == name.Value()) {
+            continue;
+        }
+
+        StringBuilder<> unique(allocator);
+        Result<void> kept = material::MakeMaterialRerouteName(declarations.View(), edit.place.node,
+                                                              name.Value(), {}, allocator, unique);
+        if (kept && unique.View() != name.Value()) {
+            kept = WriteDeclarationName(allocator, unique.View(), edit.properties);
+        }
+
+        // 함께 고치는 다음 선언은 새 이름을 피한다.
+        if (kept) {
+            kept = stored->name.TryAssign(unique.View());
+        }
+
+        if (!kept) {
+            return kept;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<Guid> BuildNamedReroute(const MaterialGraphEditContext& context, Guid reroute,
@@ -232,10 +293,6 @@ Result<Guid> BuildNamedReroute(const MaterialGraphEditContext& context, Guid rer
     MaterialNodeDraft declaration(allocator);
     Result<void> made = MakeMaterialNodeDraft(context, MaterialRerouteDeclarationNodeTypeName,
                                               {place.x - RerouteSplitOffset, place.y}, declaration);
-    if (made) {
-        made = WriteUniqueDeclarationName(context, declaration.node.properties.bytes);
-    }
-
     if (made) {
         made = commands.InsertNode(graph->id, declaration.node, declaration.layout);
     }

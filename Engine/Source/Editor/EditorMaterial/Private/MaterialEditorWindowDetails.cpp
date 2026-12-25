@@ -7,6 +7,7 @@
 #include <EditorMaterial/MaterialEditorIds.h>
 
 #include "EditorMaterialLog.h"
+#include "GraphTools/MaterialReroutes.h"
 #include "MaterialNodeAssets.h"
 #include "Parameters/MaterialParameterGroups.h"
 #include "Parameters/MaterialSameParameters.h"
@@ -114,6 +115,10 @@ Result<void> MaterialEditorWindow::BuildNodeDetails(const MaterialEditorWindowAr
 }
 
 Result<void> MaterialEditorWindow::AdjustNodeEdit(GraphNodePropertyChange& change) noexcept {
+    if (auto named = KeepRerouteNamesUnique(allocator_, change); !named) {
+        return named;
+    }
+
     // 이름이 같은 파라미터 노드를 먼저 맞춘다(MED71). 그 노드의 에셋에도 샘플러 종류나 함수 핀이
     // 따라온다.
     nodegraph::GraphIdSource* ids = model_ ? model_->Ids() : nullptr;

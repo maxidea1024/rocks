@@ -9,6 +9,7 @@
 #include "MaterialNodeFavorites.h"
 #include "MaterialNodeKeys.h"
 #include "MaterialPalette.h"
+#include "Reroutes/MaterialRerouteEntries.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -30,6 +31,7 @@ namespace {
 
 // 분류 이름은 노드 등록부의 것과 같은 영어 글이다(UE "Favorites").
 constexpr StringView MaterialFavoritesCategory = "Favorites";
+constexpr StringView MaterialReroutesCategory = "Named Reroutes";
 
 } // namespace
 
@@ -61,7 +63,8 @@ Result<void> MaterialPaletteFeed::Start(const Sources& sources, GraphCanvas& can
     auto palette = SharedPtr<MaterialPalette>::TryMake(allocator_, allocator_, shaper);
     auto functions =
         UniquePtr<MaterialFunctionLibrary>::TryMake(allocator_, allocator_, sources.index);
-    if (!palette || !functions) {
+    auto reroutes = UniquePtr<MaterialRerouteEntries>::TryMake(allocator_, allocator_);
+    if (!palette || !functions || !reroutes) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -75,6 +78,7 @@ Result<void> MaterialPaletteFeed::Start(const Sources& sources, GraphCanvas& can
 
     functionCallType_ = call.Value();
     functions_ = Move(functions.Value());
+    reroutes_ = Move(reroutes.Value());
     palette_ = Move(palette.Value());
     registry_ = &sources.registry;
     favorites_ = sources.favorites;
@@ -265,6 +269,10 @@ MaterialPaletteFeed::AppendMenuEntries(const nodegraph::GraphMenuQuery& query,
         return added;
     }
 
+    if (auto added = AppendReroutes(query, entries); !added) {
+        return added;
+    }
+
     if (query.fromPins.IsEmpty()) {
         return functions_->AppendAll(functionCallType_, entries);
     }
@@ -296,6 +304,22 @@ MaterialPaletteFeed::AppendMenuEntries(const nodegraph::GraphMenuQuery& query,
 
     // 정의에서 사라진 핀(고아)과는 새로 이을 수 없다.
     return Result<void>::Success();
+}
+
+Result<void>
+MaterialPaletteFeed::AppendReroutes(const nodegraph::GraphMenuQuery& query,
+                                    Array<nodegraph::GraphActionEntry>& entries) noexcept {
+    if (query.view == nullptr || (!query.fromPins.IsEmpty() &&
+                                  query.fromPins[0].direction != nodegraph::PinDirection::Input)) {
+        return Result<void>::Success();
+    }
+
+    // 앞 메뉴는 닫혔다(캔버스가 새 메뉴의 항목을 모으기 전에 닫는다).
+    if (auto collected = reroutes_->Collect(*query.view); !collected) {
+        return collected;
+    }
+
+    return reroutes_->AppendTo(MaterialReroutesCategory, entries);
 }
 
 void MaterialPaletteFeed::RefreshFunctions() noexcept {

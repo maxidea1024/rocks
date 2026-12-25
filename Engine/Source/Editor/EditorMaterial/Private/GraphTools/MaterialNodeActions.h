@@ -38,6 +38,7 @@ class MaterialPinPresenter;
 struct GraphContextMenuContext;
 struct GraphPinRef;
 struct MaterialGraphEditContext;
+struct MaterialNodePlace;
 
 // 노드 메뉴의 머티리얼 명령이다(Docs/Design/MaterialEditor 13.4절). 값은 메뉴 차례다.
 enum class MaterialNodeAction : uint8 {
@@ -118,6 +119,13 @@ public:
     bool CanRun(MaterialNodeAction action) const noexcept;
     void Run(MaterialNodeAction action) noexcept;
 
+    // place의 노드를 고르고 보기 가운데로 옮긴다(다른 그래프면 그 그래프를 연다). 찾지 못하면
+    // 거짓이다.
+    bool ShowNode(const MaterialNodePlace& place) const noexcept;
+    // declaration을 가리키는 노드들을 Find Results에 보인다(UE SelectNamedRerouteUsages). 하나도
+    // 없으면 찾기 화면을 그대로 둔다. 실패는 Error 로그다.
+    void ShowRerouteUsages(Guid declaration) const noexcept;
+
     // 입력 pin에 이어진 파라미터를 만들고 고른다. 만들 수 없는 핀이면 거짓이다.
     bool PromotePin(const GraphPinRef& pin) noexcept;
     bool DeletePin(const GraphPinRef& pin) noexcept;
@@ -158,7 +166,6 @@ private:
     void UseCurrentTexture() noexcept;
     void CreateComponentMask() noexcept;
     void SelectRerouteDeclaration() noexcept;
-    void SelectRerouteUsages() noexcept;
     void AddConnectEntries(const WeakPtr<MaterialNodeActions>& weak,
                            const GraphContextMenuContext& context,
                            ui::MenuBuilder& menu) const noexcept;

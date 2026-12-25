@@ -17,6 +17,8 @@ inline constexpr ui::VectorImageKey Members = ui::VectorImageKey::FromPath("Tabs
 inline constexpr ui::VectorImageKey Parts = ui::VectorImageKey::FromPath("Tabs/Parts");
 inline constexpr ui::VectorImageKey Parameters = ui::VectorImageKey::FromPath("Tabs/Parameters");
 inline constexpr ui::VectorImageKey Overview = ui::VectorImageKey::FromPath("Tabs/Overview");
+inline constexpr ui::VectorImageKey NamedReroutes =
+    ui::VectorImageKey::FromPath("Tabs/NamedReroutes");
 inline constexpr ui::VectorImageKey Palette = ui::VectorImageKey::FromPath("Tabs/Palette");
 inline constexpr ui::VectorImageKey ReferenceViewer =
     ui::VectorImageKey::FromPath("Tabs/ReferenceViewer");

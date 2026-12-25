@@ -644,6 +644,7 @@ private:
     Result<void> EmitNodes() noexcept {
         const Vec2 origin = Origin();
         offset_ = Vec2(options_.position.x - origin.x, options_.position.y - origin.y);
+        Array<GraphNode> nodes(out_.nodes.GetAllocator());
         for (const GraphFragmentNode* entry : kept_) {
             const Guid id = NewId(entry->node.id);
             GraphNode node(out_.nodes.GetAllocator());
@@ -662,12 +663,29 @@ private:
                 }
             }
 
+            if (auto added = nodes.TryPushBack(Move(node)); !added) {
+                return added;
+            }
+        }
+
+        // 도메인이 함께 붙는 노드 전체를 보고 속성을 고친다(GD-V147).
+        if (schema_ != nullptr) {
+            if (auto adjusted = schema_->AdjustPastedNodes(view_, out_.nodes.View(), ids_,
+                                                           out_.nodes.GetAllocator(), nodes.View());
+                !adjusted) {
+                return adjusted;
+            }
+        }
+
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            const GraphFragmentNode* entry = kept_[index];
+            const GraphNode& node = nodes[index];
             NodeLayout layout(out_.nodes.GetAllocator());
             if (auto cloned = CloneNodeLayout(entry->layout, layout); !cloned) {
                 return cloned;
             }
 
-            layout.node = id;
+            layout.node = node.id;
             layout.position = Vec2(layout.position.x + offset_.x, layout.position.y + offset_.y);
             if (auto inserted = out_.commands.InsertNode(options_.graph, node, layout); !inserted) {
                 return inserted;

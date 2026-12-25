@@ -15,6 +15,7 @@
 #include "NodePreviews/MaterialNodePreviews.h"
 #include "NodeTitles/MaterialAssetTitles.h"
 #include "Overview/MaterialOverviewTab.h"
+#include "Reroutes/MaterialRerouteTab.h"
 #include "Parameters/MaterialParametersTab.h"
 #include "Preview/MaterialPreview.h"
 
@@ -152,6 +153,10 @@ void MaterialEditorWindow::Update() noexcept {
         overview_->Update(CanReadGraph(), IsShowingOverview());
     }
 
+    if (reroutes_) {
+        reroutes_->Update(CanReadGraph(), IsShowingReroutes());
+    }
+
     DropMissingDetailsNode();
 
     if (!CanDiagnose()) {
@@ -206,7 +211,9 @@ bool MaterialEditorWindow::NeedsFrames() const noexcept {
            (nodePreviews_ && !released_ && nodePreviews_->NeedsFrames(CanReadGraph())) ||
            (parameters_ && !released_ &&
             parameters_->NeedsFrames(CanReadGraph(), IsShowingParameters())) ||
-           (overview_ && !released_ && overview_->NeedsFrames(CanReadGraph(), IsShowingOverview()));
+           (overview_ && !released_ &&
+            overview_->NeedsFrames(CanReadGraph(), IsShowingOverview())) ||
+           (reroutes_ && !released_ && reroutes_->NeedsFrames(CanReadGraph(), IsShowingReroutes()));
 }
 
 void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& changed) noexcept {

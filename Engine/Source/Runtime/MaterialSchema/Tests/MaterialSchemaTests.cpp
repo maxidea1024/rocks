@@ -2,11 +2,14 @@
 #include <Core/Text/Json.h>
 #include <Core/FileRead.h>
 #include <Core/Error.h>
+#include <Core/Math/Color.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <MaterialSchema/MaterialAttributeTable.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
+#include <MaterialSchema/MaterialReroute.h>
 #include <MaterialSchema/MaterialUnrealClassEntry.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <MaterialSchema/Nodes/Custom/CustomInput.generated.h>
@@ -1459,6 +1462,63 @@ TEST(MaterialNewNodeProperties_DefaultsAndText) {
     CHECK(
         node.env.material.WriteNewNodeProperties(node.view, unknown, &ids, node.env.allocator, out)
             .Error() == ErrorCode::NotFound);
+}
+
+// 새 재경유 선언은 겹치지 않는 이름과 id가 정하는 색을 받는다(MaterialEditor 13.6절 MED79). 시험
+// 노드는 기본 이름과 기본 색이다.
+TEST(MaterialNewNodeProperties_RerouteDeclaration) {
+    constexpr StringView Type = "Material.NamedRerouteDeclaration";
+    constexpr usize Count = 3;
+    constexpr StringView Names[Count] = {"Name", "Name_1", "Name_2"};
+    NewNodeEnv node;
+    REQUIRE(node.ready);
+    nodegraph::SeededGraphIdSource ids(0x4e4e5038ull, Guid{0x4e4e50, 8});
+    bool written = false;
+    for (usize index = 0; index < Count; ++index) {
+        const Array<uint8> bytes = node.Write(node.env.material, Type, &ids, written);
+        REQUIRE(written && node.AddNode(Guid{4, index + 1}, Type, bytes));
+    }
+
+    const Array<uint8> probe = node.Write(node.env.material, Type, nullptr, written);
+    REQUIRE(written && node.AddNode(Guid{4, Count + 1}, Type, probe));
+    Array<MaterialRerouteDeclaration> found(node.env.allocator);
+    REQUIRE(CollectMaterialReroutes(node.view, node.env.allocator, found));
+    REQUIRE(found.Size() == Count + 1);
+    for (usize index = 0; index < Count; ++index) {
+        const LinearColor& color = found[index].color;
+        CHECK(found[index].name.View() == Names[index]);
+        CHECK(found[index].graph == node.document.mainGraph && color.a == 1.0f);
+        CHECK(math::Max(color.r, math::Max(color.g, color.b)) == 1.0f);
+        CHECK(math::Min(color.r, math::Min(color.g, color.b)) == 0.0f);
+    }
+
+    CHECK(found[Count].name.View() == "Name");
+    CHECK((found[Count].color == LinearColor(1.0f, 1.0f, 1.0f, 1.0f)));
+
+    const nodegraph::RegisteredNodeType* registered =
+        node.env.registry.FindNodeType(node.env.material.Domain(), node.env.Intern(Type));
+    REQUIRE(registered != nullptr);
+    const Span<const StringView> identity =
+        node.env.material.NodeIdentityFields(registered->descriptor);
+    REQUIRE(identity.Size() == 2);
+    CHECK(identity[0] == "name" && identity[1] == "nodeColor");
+}
+
+// 색은 id마다 하나이고 색상환을 고루 쓴다.
+TEST(MaterialReroute_Colors) {
+    constexpr uint64 Count = 64;
+    usize red = 0;
+    usize green = 0;
+    usize blue = 0;
+    for (uint64 index = 1; index <= Count; ++index) {
+        const LinearColor color = MaterialRerouteColor(Guid{index, index * 31});
+        CHECK(color == MaterialRerouteColor(Guid{index, index * 31}));
+        red += color.r == 1.0f ? 1 : 0;
+        green += color.g == 1.0f ? 1 : 0;
+        blue += color.b == 1.0f ? 1 : 0;
+    }
+
+    CHECK(red > 8 && green > 8 && blue > 8);
 }
 
 // 새 노드의 첫 배열 원소와 UE가 새로 만들 때 바꾸는 칸이다(MaterialEditor 9장 MEN5·MEN6).

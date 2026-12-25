@@ -3,16 +3,23 @@
 #include "GraphActionDragOperation.h"
 #include "GraphActionTree.h"
 #include "GraphActionTreeKeys.h"
+#include "GraphActionTreeRow.h"
 #include "GraphViewClipboard.h"
 #include "GraphViewLog.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
 
-// 노드 팔레트다(Docs/Design/NodeGraph 11.4.13절 GD-V102–GD-V105).
+// 노드 팔레트다(Docs/Design/NodeGraph 11.4.13절 GD-V102–GD-V105·GD-V148).
 namespace rocks::editor {
 
 namespace {
@@ -21,6 +28,8 @@ namespace {
 constexpr float GraphPaletteSearchGap = 4.0f;
 constexpr float GraphPaletteRowHeight = 20.0f;
 constexpr float GraphPaletteRowGap = 4.0f;
+// 빈 목록 글의 둘레 여백이다.
+constexpr float GraphPaletteEmptyPadding = 8.0f;
 // 호스트가 자리를 정하지 않을 때의 크기다.
 constexpr Vec2 GraphPaletteDesiredSize{240.0f, 320.0f};
 
@@ -32,7 +41,12 @@ GraphPalette::GraphPalette(Allocator& allocator, SharedPtr<ui::TextShaper> shape
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), search_(allocator) {
 }
 
-GraphPalette::~GraphPalette() noexcept = default;
+GraphPalette::~GraphPalette() noexcept {
+    // 메뉴 함수가 this를 잡았다.
+    if (entryMenu_) {
+        entryMenu_->DisconnectMenu();
+    }
+}
 
 Result<void> GraphPalette::Initialize() noexcept {
     if (initialized_) {
@@ -74,9 +88,28 @@ Result<void> GraphPalette::Initialize() noexcept {
         return height;
     }
 
+    auto empty = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
+    auto menu = SharedPtr<ui::MenuAnchor>::TryMake(allocator_, allocator_);
+    if (!empty || !menu) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    empty.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
+    empty.Value()->SetVisibility(ui::Visibility::Collapsed);
+    menu.Value()->SetMenuFactory(
+        ui::MenuAnchor::MenuFactory::CreateRaw(this, &GraphPalette::MakeEntryMenu));
+
     auto added = TryAddChild(search.Value());
     if (added) {
         added = TryAddChild(tree.Value());
+    }
+
+    if (added) {
+        added = TryAddChild(empty.Value());
+    }
+
+    if (added) {
+        added = TryAddChild(menu.Value());
     }
 
     if (!added) {
@@ -86,6 +119,8 @@ Result<void> GraphPalette::Initialize() noexcept {
     actions_ = actions.Value();
     searchBox_ = search.Value();
     tree_ = tree.Value();
+    empty_ = empty.Value();
+    entryMenu_ = menu.Value();
     initialized_ = true;
     return Result<void>::Success();
 }
@@ -202,6 +237,118 @@ void GraphPalette::RefreshKeyTexts() noexcept {
     }
 }
 
+void GraphPalette::SetSwatchSource(SwatchSource&& source) noexcept {
+    if (initialized_) {
+        actions_->SetSwatchSource(Move(source));
+    }
+}
+
+void GraphPalette::SetOnEntryActivated(EntryHandler&& handler) noexcept {
+    activated_ = Move(handler);
+}
+
+void GraphPalette::SetOnExtendEntryMenu(EntryMenuHandler&& handler) noexcept {
+    extendMenu_ = Move(handler);
+}
+
+Result<void> GraphPalette::SetEmptyText(const Text& text) noexcept {
+    if (!initialized_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto bound = empty_->BindText(ui::BlankIfEmpty(text), shaper_,
+                                      ui::FontStyle{.size = ui::NormalFontSize});
+        !bound) {
+        return bound;
+    }
+
+    hasEmptyText_ = !text.IsEmpty();
+    UpdateEmptyText();
+    return Result<void>::Success();
+}
+
+void GraphPalette::UpdateEmptyText() noexcept {
+    empty_->SetVisibility(hasEmptyText_ && actions_->EntryCount() == 0
+                              ? ui::Visibility::HitTestInvisible
+                              : ui::Visibility::Collapsed);
+}
+
+ui::MenuAnchor* GraphPalette::EntryMenu() const noexcept {
+    return entryMenu_.Get();
+}
+
+bool GraphPalette::OpenEntryMenu(usize index, Vec2 window, uint32 user) noexcept {
+    ui::AffineTransform2D inverse;
+    if (index >= EntryCount() || !extendMenu_.IsBound() ||
+        !GetGeometry().render.TryInverse(inverse)) {
+        return false;
+    }
+
+    menuEntry_ = index;
+    if (auto opened = entryMenu_->OpenAt(inverse.Apply(window), user, ui::FocusCause::Pointer);
+        !opened) {
+        Log::Warning(LogGraphView, "The menu of a graph palette entry could not open ({Error})",
+                     ErrorCodeName(opened.Error()));
+        return false;
+    }
+
+    return true;
+}
+
+Result<SharedPtr<ui::Element>> GraphPalette::MakeEntryMenu() noexcept {
+    using Made = Result<SharedPtr<ui::Element>>;
+    auto context = ui::MenuContext::ForElement(allocator_, *this, shaper_, *entryMenu_);
+    if (!context) {
+        return Made::Failure(context.Error());
+    }
+
+    ui::MenuBuilder menu(context.Value(), entryMenu_.Get());
+    extendMenu_.ExecuteIfBound(actions_->EntryAt(menuEntry_), menu);
+    auto panel = menu.MakePanel();
+    return panel ? Made::Success(panel.Value()) : Made::Failure(panel.Error());
+}
+
+Optional<usize> GraphPalette::EntryAtPoint(Vec2 window) const noexcept {
+    if (!tree_->GetGeometry().Contains(window)) {
+        return {};
+    }
+
+    for (usize child = 0; child < tree_->ChildCount(); ++child) {
+        const auto* row = ui::ElementCast<GraphActionTreeRow>(tree_->ChildAt(child));
+        if (row != nullptr && row->GetGeometry().Contains(window)) {
+            return actions_->EntryOfKey(row->Key());
+        }
+    }
+
+    return {};
+}
+
+ui::PointerReply GraphPalette::OnPointerEvent(const ui::PointerEvent& event) noexcept {
+    if (!initialized_ || !extendMenu_.IsBound() || event.source != ui::PointerSource::Mouse ||
+        event.button != input::MouseButton::Right ||
+        (event.type != ui::PointerEventType::Down && event.type != ui::PointerEventType::Up)) {
+        return Element::OnPointerEvent(event);
+    }
+
+    const Optional<usize> entry = EntryAtPoint(event.position);
+    if (!entry) {
+        return Element::OnPointerEvent(event);
+    }
+
+    if (event.type == ui::PointerEventType::Up) {
+        tree_->ClearSelection();
+        if (auto selected = tree_->SetItemSelection(actions_->KeyOfEntry(*entry), true);
+            !selected) {
+            Log::Warning(LogGraphView, "A graph palette entry could not be selected ({Error})",
+                         ErrorCodeName(selected.Error()));
+        }
+
+        (void)OpenEntryMenu(*entry, event.position, event.userId);
+    }
+
+    return {.handled = true};
+}
+
 usize GraphPalette::EntryCount() const noexcept {
     return initialized_ ? actions_->EntryCount() : 0;
 }
@@ -290,7 +437,24 @@ Result<void> GraphPalette::Arrange(const ui::Geometry& geometry) noexcept {
         return placed;
     }
 
+    if (auto placed =
+            entryMenu_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
+        !placed) {
+        return placed;
+    }
+
     const float top = searchHeight + GraphPaletteSearchGap;
+    if (empty_->GetVisibility() != ui::Visibility::Collapsed) {
+        const Vec2 size{math::Max(0.0f, width - GraphPaletteEmptyPadding * 2.0f),
+                        empty_->GetDesiredSize().y};
+        if (auto placed = empty_->ArrangeIfNeeded(geometry.MakeChild(
+                size, {1, 0, 0, 1, GraphPaletteEmptyPadding, top + GraphPaletteEmptyPadding}, {},
+                {}));
+            !placed) {
+            return placed;
+        }
+    }
+
     return tree_->ArrangeIfNeeded(geometry.MakeChild(
         {width, math::Max(0.0f, geometry.size.y - top)}, {1, 0, 0, 1, 0, top}, {}, {}));
 }
@@ -310,6 +474,11 @@ void GraphPalette::OnSearchChanged(StringView text) noexcept {
 }
 
 void GraphPalette::OnItemDoubleClicked(uint64 key) noexcept {
+    if (const Optional<usize> entry = actions_->EntryOfKey(key)) {
+        activated_.ExecuteIfBound(actions_->EntryAt(*entry));
+        return;
+    }
+
     if (!actions_->IsCategoryKey(key)) {
         return;
     }
@@ -341,6 +510,7 @@ Result<uint64> GraphPalette::Rebuild() noexcept {
     tree_->ClearSelection();
     tree_->Refresh();
     tree_->CollapseAll();
+    UpdateEmptyText();
     const Result<void> expanded = best ? tree_->ExpandAll() : Result<void>::Failure(best.Error());
     if (!expanded) {
         Log::Warning(LogGraphView, "A graph palette could not list its entries ({Error})",

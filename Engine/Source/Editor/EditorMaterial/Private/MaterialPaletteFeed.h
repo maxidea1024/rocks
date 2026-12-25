@@ -46,6 +46,7 @@ class MaterialFunctionLibrary;
 class MaterialNodeFavorites;
 class MaterialNodeKeys;
 class MaterialPalette;
+class MaterialRerouteEntries;
 class ShellAssetEvents;
 
 // Palette와 노드 메뉴에 항목을 대는 쪽이다(Docs/Design/MaterialEditor 9.2절 MEN1–MEN2c — UE
@@ -110,10 +111,14 @@ private:
     Result<void> AppendFavorites(Array<nodegraph::GraphActionEntry>& entries) const noexcept;
     // 노드를 만드는 키를 캔버스와 Palette 글자에 잇는다.
     Result<void> ConnectKeys(const Sources& sources, GraphCanvas& canvas) noexcept;
-    // 노드 메뉴에 즐겨 찾는 노드와 라이브러리 함수를 더한다(핀에서 연 메뉴면 그 핀과 이을 수 있는
-    // 함수만).
+    // 노드 메뉴에 즐겨 찾는 노드, 이름 있는 재경유의 사용, 라이브러리 함수를 더한다(핀에서 연
+    // 메뉴면 그 핀과 이을 수 있는 재경유와 함수만).
     Result<void> AppendMenuEntries(const nodegraph::GraphMenuQuery& query,
                                    Array<nodegraph::GraphActionEntry>& entries) noexcept;
+    // 문서의 재경유 선언마다 사용 노드를 만드는 항목을 더한다. 출력 핀에서 연 메뉴에는 없다(사용
+    // 노드에는 입력이 없다).
+    Result<void> AppendReroutes(const nodegraph::GraphMenuQuery& query,
+                                Array<nodegraph::GraphActionEntry>& entries) noexcept;
     // 에셋 색인이 바뀌었다. 함수 목록이 달라졌으면 Palette를 바꾸고 열린 노드 메뉴를 닫는다.
     void RefreshFunctions() noexcept;
     // 지금 함수 목록을 Palette에 준다.
@@ -127,6 +132,8 @@ private:
     uint64 favoritesRevision_ = 0;
     // Palette와 노드 메뉴가 글을 빌린다.
     UniquePtr<MaterialFunctionLibrary> functions_;
+    // 노드 메뉴가 글을 빌린다(메뉴를 열 때마다 다시 모은다).
+    UniquePtr<MaterialRerouteEntries> reroutes_;
     SharedPtr<MaterialPalette> palette_;
     UniquePtr<MaterialNodeKeys> keys_;
     GraphCanvas* canvas_ = nullptr;
