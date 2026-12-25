@@ -94,7 +94,7 @@ UE `UAnimInstance::TriggerAnimNotifies`(`E/Private/Animation/AnimInstance.cpp`)�
 
 ## 8.4 AR5d — 동기 마커 질의
 
-클립의 동기 마커(`ClipSyncMarker` — 이름·시간, 시간 순·[0, 길이] 안·이름 None 아님은 `ValidateAnimationClip`이 보장)를 marker 공간 위치로 바꾸고 되돌리는 질의다. UE `UAnimSequence`(`E/Private/Animation/AnimSequence.cpp:4138–4505`)와 같은 식이다. 동기 그룹(leader 진행 `AdvanceMarkerPhaseAsLeader`·follower 진행 `AdvanceMarkerPhaseAsFollower`·공통 이름 교집합)은 그래프 단계이고 이 질의를 쓴다. mirror 표(`MarkerOrMirroredName`)는 mirror 단계에서 이름 대응 인자로 더한다.
+클립의 동기 마커(`ClipSyncMarker` — 이름·시간, 시간 순·[0, 길이] 안·이름 None 아님은 `ValidateAnimationClip`이 보장)를 marker 공간 위치로 바꾸고 되돌리는 질의다. UE `UAnimSequence`(`E/Private/Animation/AnimSequence.cpp:4138–4505`)와 같은 식이다. 동기 그룹(leader 진행 `AdvanceMarkerPhaseAsLeader`·follower 진행 `AdvanceMarkerPhaseAsFollower`·공통 이름 교집합)은 이 질의를 쓴다. leader와 follower의 진행은 [애니메이션 블렌드](../AnimationBlend/06-Playback.ko.md) AB5에서, 여러 재생을 맞추는 그룹은 그래프 단계에서 만든다. mirror 표(`MarkerOrMirroredName`)는 mirror 단계에서 이름 대응 인자로 더한다.
 
 ```cpp
 inline constexpr int32 ClipMarkerBoundary = -1;       // UE MarkerIndexSpecialValues::AnimationBoundary(= INDEX_NONE)

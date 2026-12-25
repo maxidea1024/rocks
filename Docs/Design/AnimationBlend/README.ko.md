@@ -1,0 +1,36 @@
+# 애니메이션 블렌드
+
+기준일: 2026-12-25, 개정 1(첫 설계). 단계는 AB1–AB8([8장](08-StagesTests.ko.md)), 결정은 ABD1–ABD11([9장](09-Decisions.ko.md))이다.
+
+애니메이션 블렌드(`AnimationBlend`)는 클립을 축 위의 점에 놓고, 입력 값에 가까운 클립들을 섞어 재생하는 에셋이다. 속도와 방향으로 걷기와 달리기를 섞는 것이 대표적인 쓰임이다. UE 5.8의 Blend Space(1D, 2D, Aim Offset)에 대응한다.
+
+바탕이 되는 문서:
+
+- [애니메이션 런타임](../AnimationRuntime/README.ko.md): 클립 평가, 블렌드, 이벤트, 동기 마커, root motion 함수
+- [애니메이션 컴포지션](../AnimationComposition/README.ko.md): 블렌드 위에 덮는 재생
+- [엔진 런타임](../EngineRuntime/38-SkinnedMeshComponents.ko.md) 38.10절: `SkeletalMeshComponent`의 단일 재생
+
+UE 근거는 5.8.4 소스다. 경로는 `Engine/Source/Runtime/Engine/` 아래다.
+
+| 내용 | 위치 |
+|---|---|
+| 에셋, 시간 진행, 표본 찾기, 가중 완화 | `Private/Animation/BlendSpace.cpp` |
+| 삼각 분할과 격자 | `Private/Animation/BlendSpaceHelpers.cpp`, `BlendSpace1DHelpers.cpp` |
+| 입력 완화 | `Private/Animation/AnimInterpFilter.cpp`(`FFIRFilterTimeBased`) |
+| 단일 재생 | `Private/Animation/AnimSingleNodeInstanceProxy.cpp` |
+
+## 목차
+
+- [1. 요약과 범위](01-Summary.ko.md)
+- [2. 용어](02-Terms.ko.md)
+- [3. 에셋](03-Asset.ko.md)
+- [4. 표본 찾기](04-Sampling.ko.md)
+- [5. 완화](05-Smoothing.ko.md)
+- [6. 재생](06-Playback.ko.md)
+- [7. UE와 다른 점](07-UeDifferences.ko.md)
+- [8. 단계와 시험](08-StagesTests.ko.md)
+- [9. 결정](09-Decisions.ko.md)
+
+## 개정 기록
+
+- 개정 1(2026-12-25): 첫 설계.
