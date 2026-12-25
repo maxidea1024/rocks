@@ -20,6 +20,7 @@ struct MachineTransitionFields {
     bool onlyWhenActive = false;
     int64 priority = 0;
     float minTimeBeforeReentry = 0.0f;
+    int64 mode = 0;
 };
 
 template <typename T>
@@ -45,6 +46,7 @@ ReadMachineTransition(nodegraph::NodePropertyReader& reader) noexcept {
         AssignMachineField(reader.ReadInteger("priority", defaults.priority), out.priority),
         AssignMachineField(reader.ReadFloat("minTimeBeforeReentry", defaults.minTimeBeforeReentry),
                            out.minTimeBeforeReentry),
+        AssignMachineField(reader.ReadInteger("mode", static_cast<int64>(defaults.mode)), out.mode),
     };
     for (const Result<void>& read : reads) {
         if (!read) {
@@ -120,6 +122,10 @@ Result<void> AnimationGraphCompilation::OpenMachine(uint32 index) noexcept {
     for (MachineTransition& transition : TransitionsOf(machine)) {
         if (auto resolved = ResolveTarget(machine, transition); !resolved) {
             return resolved;
+        }
+
+        if (auto reached = ReachTransitionGraph(machine, transition); !reached) {
+            return reached;
         }
     }
 
@@ -223,6 +229,7 @@ Result<void> AnimationGraphCompilation::OpenTransition(Machine& machine, uint32 
     transition.automatic = fields.Value().automatic;
     transition.guarded =
         fields.Value().onlyWhenActive || !(fields.Value().minTimeBeforeReentry < 0.0f);
+    transition.custom = fields.Value().mode == static_cast<int64>(AnimationTransitionMode::Custom);
     nodes_[index].machineItem = machine.transitions.count++;
     if (auto pushed = machineTransitions_.TryPushBack(transition); !pushed) {
         return pushed;
@@ -443,6 +450,22 @@ Result<void> AnimationGraphCompilation::ResolveTarget(const Machine& machine,
     return Result<void>::Success();
 }
 
+Result<void>
+AnimationGraphCompilation::ReachTransitionGraph(const Machine& machine,
+                                                MachineTransition& transition) noexcept {
+    // 끝을 찾지 못한 전이는 이미 진단했고, 분기점으로 가는 전이는 섞지 않는다.
+    transition.custom = transition.custom && transition.target != None &&
+                        !StatesOf(machine)[transition.target].isJunction;
+    if (!transition.custom) {
+        return Result<void>::Success();
+    }
+
+    return nodes_[transition.node].transitionGraph == None
+               ? Report(Code::MissingSubgraph, transition.node, Name(),
+                        "The transition blends with its own graph, but it has no transition graph")
+               : Reach(TransitionResultOf(transition.node));
+}
+
 // 전이가 떠나는 상태들이다. 별칭이 아니면 하나다.
 Span<const uint32>
 AnimationGraphCompilation::SourcesOf(const Machine& machine,
@@ -581,25 +604,40 @@ Result<void> AnimationGraphCompilation::FindReachable(const Machine& machine) no
 }
 
 Result<void> AnimationGraphCompilation::LinkMachineInputs() noexcept {
-    for (const Machine& machine : machines_) {
-        AnimationProgramRange range{static_cast<uint32>(inputs_.Size()), 0};
+    for (Machine& machine : machines_) {
+        const auto first = static_cast<uint32>(inputs_.Size());
         for (const MachineState& state : StatesOf(machine)) {
             if (state.isJunction) {
                 continue;
             }
 
-            Input input;
-            input.source = InputsOf(OwnedResultOf(state.node))[0].source;
-            ++range.count;
-            if (auto pushed = inputs_.TryPushBack(input); !pushed) {
-                return pushed;
+            if (auto appended = AppendMachineInput(OwnedResultOf(state.node)); !appended) {
+                return appended;
             }
         }
 
-        nodes_[machine.node].inputs = range;
+        machine.stateInputs = static_cast<uint32>(inputs_.Size()) - first;
+        for (const MachineTransition& transition : TransitionsOf(machine)) {
+            if (!transition.custom) {
+                continue;
+            }
+
+            if (auto appended = AppendMachineInput(TransitionResultOf(transition.node));
+                !appended) {
+                return appended;
+            }
+        }
+
+        nodes_[machine.node].inputs = {first, static_cast<uint32>(inputs_.Size()) - first};
     }
 
     return Result<void>::Success();
+}
+
+Result<void> AnimationGraphCompilation::AppendMachineInput(uint32 result) noexcept {
+    Input input;
+    input.source = InputsOf(result)[0].source;
+    return inputs_.TryPushBack(input);
 }
 
 } // namespace rocks

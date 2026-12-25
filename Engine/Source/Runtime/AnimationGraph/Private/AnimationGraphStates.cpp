@@ -1,3 +1,4 @@
+#include "AnimationActiveTransition.h"
 #include "AnimationStateMachine.h"
 #include "AnimationStateMachineContext.h"
 #include "AnimationTransitionRequests.h"
@@ -114,6 +115,11 @@ void AnimationGraphInstance::ClearTransitionRequests(Name name) noexcept {
     for (const AnimationMachineNode& machine : Program().Machines()) {
         MachineState(machine).Requests().Remove(name);
     }
+}
+
+const AnimationActiveTransition*
+AnimationGraphInstance::FindActiveTransition(uint32 machine, uint32 transition) const noexcept {
+    return MachineState(Program().Machines()[machine]).NewestActive(transition);
 }
 
 // 상태의 재생 가운데 누적 가중이 가장 큰 것의 남은 시간이다(16.8절).
@@ -233,6 +239,34 @@ float AnimationValueContext::StateRemainingSeconds(Name machine, Name state) con
 
 float AnimationValueContext::StateRemainingFraction(Name machine, Name state) const noexcept {
     return StateRemaining(machine, state).fraction;
+}
+
+const AnimationActiveTransition* AnimationValueContext::ActiveTransition() const noexcept {
+    if (frame_.instance == nullptr || frame_.transition == NoAnimationTransition) {
+        return nullptr;
+    }
+
+    return frame_.instance->FindActiveTransition(frame_.machine, frame_.transition);
+}
+
+float AnimationValueContext::TransitionSeconds() const noexcept {
+    const AnimationActiveTransition* const active = ActiveTransition();
+    return active != nullptr ? static_cast<float>(active->elapsed) : 0.0f;
+}
+
+float AnimationValueContext::TransitionDuration() const noexcept {
+    const AnimationActiveTransition* const active = ActiveTransition();
+    return active != nullptr ? static_cast<float>(active->seconds) : 0.0f;
+}
+
+float AnimationValueContext::TransitionFraction() const noexcept {
+    const AnimationActiveTransition* const active = ActiveTransition();
+    return active != nullptr ? active->ratio : 1.0f;
+}
+
+float AnimationValueContext::TransitionAlpha() const noexcept {
+    const AnimationActiveTransition* const active = ActiveTransition();
+    return active != nullptr ? active->alpha : 1.0f;
 }
 
 bool AnimationValueContext::IsTransitionRequested(Name name) const noexcept {

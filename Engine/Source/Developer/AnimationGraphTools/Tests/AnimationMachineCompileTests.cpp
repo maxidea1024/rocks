@@ -276,6 +276,155 @@ TEST(AnimationMachineCompile_StateValues) {
     CHECK(compiled.tables.commands.Size() == 3);
 }
 
+// 전이 그래프의 노드는 같은 자세 표에 있고 결과가 상태들 뒤의 입력으로 이어진다.
+TEST(AnimationMachineCompile_TransitionGraphs) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    TwoStateDocument scene(env, BlendsWithGraph());
+    (void)scene.AddCrossfade(scene.go.node);
+    // 바깥에 저장한 자세를 되돌아오는 전이가 읽는다.
+    const Guid save = scene.Add(AnimationSavePoseNodeKey, env.SavedPoseName("Base"));
+    scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", save, "Pose");
+    const auto back =
+        scene.Go(scene.machine.graph, scene.run.node, scene.idle.node, BlendsWithGraph());
+    const auto shown = scene.AddEmptyTransitionGraph(back.node);
+    scene.ConnectIn(shown.graph,
+                    scene.AddTo(shown.graph, AnimationUsePoseNodeKey, env.SavedPoseName("Base")),
+                    "Pose", shown.result, "Result");
+    const CompiledTables compiled(scene);
+    REQUIRE(compiled.ready);
+    const AnimationProgramTables& tables = compiled.tables;
+    REQUIRE(tables.machines.Size() == 1 && tables.transitions.Size() == 2);
+    CHECK(tables.transitions[0].input == 2 && tables.transitions[1].input == 3);
+    const AnimationProgramRange inputs = tables.poses[tables.machines[0].pose].poses;
+    REQUIRE(inputs.count == 4);
+    const auto inputAt = [&](uint32 at) noexcept {
+        return tables.poses[tables.poseInputs[inputs.first + at]];
+    };
+    CHECK(compiled.KeyOf(inputAt(2).nodeType) == AnimationTwoWayBlendNodeKey);
+    CHECK(compiled.KeyOf(inputAt(3).nodeType) == AnimationUsePoseNodeKey);
+    CHECK(inputAt(0).transition == NoAnimationTransition && inputAt(2).transition == 0 &&
+          inputAt(3).transition == 1);
+    uint32 counts[2] = {};
+    for (const AnimationProgramPose& pose : tables.poses) {
+        if (pose.transition != NoAnimationTransition) {
+            REQUIRE(pose.transition < 2);
+            ++counts[pose.transition];
+        }
+    }
+
+    // 섞기와 두 상태의 자세, 그리고 저장한 자세 읽기다.
+    CHECK(counts[0] == 3 && counts[1] == 1);
+    CHECK(scene.Load());
+}
+
+// 안에 접은 그래프와 저장한 자세가 있어도 같은 전이의 노드다.
+TEST(AnimationMachineCompile_TransitionGraphUsesEveryFeature) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    TwoStateDocument scene(env, BlendsWithGraph());
+    const auto graph = scene.AddCrossfade(scene.go.node);
+    nodegraph::Graph& inside = scene.Find(graph.graph);
+    Guid blend;
+    for (const nodegraph::GraphNode& node : inside.nodes) {
+        blend = node.type == env.N(AnimationTwoWayBlendNodeKey) ? node.id : blend;
+    }
+
+    // 섞은 자세를 저장해 두 번 읽는다.
+    REQUIRE(inside.edges.TryPopBack());
+    const Guid save =
+        scene.AddTo(graph.graph, AnimationSavePoseNodeKey, env.SavedPoseName("Local"));
+    scene.ConnectIn(graph.graph, blend, "Pose", save, "Pose");
+    const Guid twice = scene.AddTo(graph.graph, AnimationTwoWayBlendNodeKey,
+                                   scene.DefaultsOf(AnimationTwoWayBlendNodeKey));
+    for (const StringView pin : {StringView("A"), StringView("B")}) {
+        const Guid use =
+            scene.AddTo(graph.graph, AnimationUsePoseNodeKey, env.SavedPoseName("Local"));
+        scene.ConnectIn(graph.graph, use, "Pose", twice, pin);
+    }
+
+    // 섞는 비율은 접힌 그래프를 지나온다.
+    const Guid collapsed =
+        scene.AddTo(graph.graph, nodegraph::CollapsedNodeTypeName, scene.NoProperties());
+    const GraphScene::Collapsed inner =
+        scene.AddCollapsed(collapsed, InnerGraphId, "Amount", "Total");
+    const Guid half = scene.AddTo(InnerGraphId, "Animation.Multiply.Float", scene.NoProperties());
+    scene.ConnectIn(InnerGraphId, inner.entry, "Amount", half, "A");
+    scene.ConnectIn(InnerGraphId, half, "Result", inner.exit, "Total");
+    scene.SetPin(half, "B", env.FloatValue(0.5f));
+    scene.ConnectIn(
+        graph.graph,
+        scene.AddTo(graph.graph, AnimationTransitionFractionNodeKey, scene.NoProperties()), "Value",
+        collapsed, "Amount");
+    scene.ConnectIn(graph.graph, collapsed, "Total", twice, "Weight");
+    scene.ConnectIn(graph.graph, twice, "Pose", graph.result, "Result");
+    const CompiledTables compiled(scene);
+    REQUIRE(compiled.ready);
+    uint32 count = 0;
+    for (const AnimationProgramPose& pose : compiled.tables.poses) {
+        count += pose.transition == 0 ? 1 : 0;
+    }
+
+    // 섞기 둘, 두 상태, 저장, 읽기 둘이다.
+    CHECK(count == 7 && scene.Load());
+}
+
+// 쓰지 않는 전이 그래프는 보지 않는다. 안에 오류가 있어도 된다.
+TEST(AnimationMachineCompile_UnusedTransitionGraphs) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    for (const AnimationTransitionMode mode :
+         {AnimationTransitionMode::Standard, AnimationTransitionMode::Inertial}) {
+        AnimationStateTransitionProperties properties;
+        properties.mode = mode;
+        TwoStateDocument scene(env, properties);
+        (void)scene.AddEmptyTransitionGraph(scene.go.node);
+        const CompiledTables compiled(scene);
+        REQUIRE(compiled.ready);
+        CHECK(compiled.tables.transitions[0].input == NoAnimationInput);
+    }
+
+    // 분기점으로 가는 전이는 섞지 않는다. 그래프가 없어도 된다.
+    for (const bool hasGraph : {false, true}) {
+        TwoStateDocument scene(env);
+        const Guid graph = scene.machine.graph;
+        const auto split = scene.AddJunction(graph, "Split");
+        const auto into = scene.Go(graph, scene.run.node, split.node, BlendsWithGraph());
+        (void)scene.Go(graph, split.node, scene.idle.node);
+        if (hasGraph) {
+            (void)scene.AddEmptyTransitionGraph(into.node);
+        }
+
+        const CompiledTables compiled(scene);
+        REQUIRE(compiled.ready && scene.Load());
+        CHECK(compiled.tables.poses[compiled.tables.machines[0].pose].poses.count == 2);
+    }
+}
+
+TEST(AnimationMachineCompile_AdditiveTransitionGraph) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    MachineDocument scene(env);
+    const auto machine = scene.AddMachine("Main");
+    const auto idle = scene.AddEmptyState(machine.graph, "Idle");
+    const auto run = scene.AddEmptyState(machine.graph, "Run");
+    (void)scene.ShowIn(idle, AnimationAdditiveIdentityNodeKey);
+    (void)scene.ShowIn(run, AnimationAdditiveIdentityNodeKey);
+    const auto go = scene.Go(machine.graph, idle.node, run.node, BlendsWithGraph());
+    (void)scene.AddCrossfade(go.node);
+    scene.Enter(machine, idle.node);
+    const Guid apply = scene.Add(AnimationApplyAdditiveNodeKey);
+    scene.Connect(scene.Add(AnimationReferencePoseNodeKey), "Pose", apply, "Base");
+    scene.Connect(machine.node, "Pose", apply, "Additive");
+    scene.Show(apply);
+    const CompiledTables compiled(scene);
+    REQUIRE(compiled.ready && scene.Load());
+    for (const AnimationProgramPose& pose : compiled.tables.poses) {
+        CHECK(pose.transition == NoAnimationTransition ||
+              pose.space == AnimationPoseSpace::AnyAdditive);
+    }
+}
+
 TEST(AnimationMachineCompile_SameDocumentSameBytes) {
     ToolsEnv env;
     REQUIRE(env.ready);
@@ -312,7 +461,9 @@ void BuildFullMachine(TwoStateDocument& scene) noexcept {
     scene.ConnectIn(turn.graph, slow, "Result", turn.result, "Result");
     (void)scene.Go(graph, split.node, jump.node);
     const Guid landed[] = {jump.node, scene.run.node};
-    (void)scene.Go(graph, scene.AddAlias(graph, landed), scene.idle.node);
+    const auto land =
+        scene.Go(graph, scene.AddAlias(graph, landed), scene.idle.node, BlendsWithGraph());
+    (void)scene.AddCrossfade(land.node);
     AnimationStateTransitionProperties automatic;
     automatic.automatic = true;
     (void)scene.Go(graph, jump.node, scene.idle.node, automatic, TestCondition::None);

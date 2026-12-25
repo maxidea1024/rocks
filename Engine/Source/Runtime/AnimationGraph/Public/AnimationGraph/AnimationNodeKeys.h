@@ -43,5 +43,11 @@ inline constexpr StringView AnimationStateRemainingSecondsNodeKey =
 inline constexpr StringView AnimationStateRemainingFractionNodeKey =
     "Animation.StateRemainingFraction";
 inline constexpr StringView AnimationTransitionRequestedNodeKey = "Animation.TransitionRequested";
+inline constexpr StringView AnimationTransitionSourceNodeKey = "Animation.TransitionSource";
+inline constexpr StringView AnimationTransitionTargetNodeKey = "Animation.TransitionTarget";
+inline constexpr StringView AnimationTransitionSecondsNodeKey = "Animation.TransitionSeconds";
+inline constexpr StringView AnimationTransitionDurationNodeKey = "Animation.TransitionDuration";
+inline constexpr StringView AnimationTransitionFractionNodeKey = "Animation.TransitionFraction";
+inline constexpr StringView AnimationTransitionAlphaNodeKey = "Animation.TransitionAlpha";
 
 } // namespace rocks

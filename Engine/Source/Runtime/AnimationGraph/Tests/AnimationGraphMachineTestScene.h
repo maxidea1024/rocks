@@ -83,6 +83,40 @@ struct MachineScene : PlayScene {
         return Start();
     }
 
+    // --- 전이 그래프 ---
+
+    // 출력과 상태 기계와 상태의 클립을 놓는다. 뒤에 전이 그래프를 더하고 Start를 부른다.
+    void AddStates(uint32 entry = 0, const MachineOptions& options = {}) noexcept {
+        (void)t.Pose(AnimationOutputNodeKey, {1});
+        (void)AddMachine(entry, options);
+    }
+
+    // 다음 번호에 두 상태의 pose를 value 명령의 결과로 섞는 노드 셋을 더한다. 명령은 모두 결과
+    // 하나를 낸다.
+    uint32 AddCrossfade(uint32 value,
+                        AnimationPoseSpace space = AnimationPoseSpace::Pose) noexcept {
+        const auto next = static_cast<uint32>(t.tables.poses.Size()) + 1;
+        const uint32 node = Blend(next, next + 1, TableBuilder::Result(value), {value}, space);
+        (void)t.Pose(AnimationTransitionSourceNodeKey, {}, {}, {}, space);
+        (void)t.Pose(AnimationTransitionTargetNodeKey, {}, {}, {}, space);
+        return node;
+    }
+
+    // transition의 그래프는 두 상태의 pose를 key 값 노드의 결과로 섞는다.
+    void Crossfade(uint32 transition, StringView key = AnimationTransitionAlphaNodeKey,
+                   AnimationPoseSpace space = AnimationPoseSpace::Pose) noexcept {
+        machine.SetGraph(transition, AddCrossfade(t.Command(key, {}), space));
+    }
+
+    // transition의 그래프는 노드 하나다.
+    void ShowOnly(uint32 transition, StringView key) noexcept {
+        machine.SetGraph(transition, t.Pose(key, {}));
+    }
+
+    void ShowClip(uint32 transition, uint32 clip) noexcept {
+        machine.SetGraph(transition, PlayClip(clip));
+    }
+
     // 월드 시간과 함께 갱신한다.
     bool Advance(double seconds) noexcept {
         return Update(NextStep(seconds));

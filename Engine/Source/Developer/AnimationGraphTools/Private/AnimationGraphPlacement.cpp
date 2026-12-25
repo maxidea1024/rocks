@@ -18,6 +18,7 @@ Optional<AnimationGraphRole> AnimationRoleOf(const nodegraph::Graph& graph) noex
     case AnimationGraphRole::StateMachine:
     case AnimationGraphRole::State:
     case AnimationGraphRole::Condition:
+    case AnimationGraphRole::Transition:
         role.Emplace(domainRole);
         break;
     case AnimationGraphRole::Main:
@@ -28,21 +29,30 @@ Optional<AnimationGraphRole> AnimationRoleOf(const nodegraph::Graph& graph) noex
 }
 
 bool CanPlaceAnimationNode(AnimationGraphRole role, const AnimationNodeType& type) noexcept {
-    const bool makesPose = role == AnimationGraphRole::Main || role == AnimationGraphRole::State;
+    const bool isTransition = role == AnimationGraphRole::Transition;
     const bool isCondition = role == AnimationGraphRole::Condition;
+    const bool makesPose =
+        isTransition || role == AnimationGraphRole::Main || role == AnimationGraphRole::State;
+    const AnimationValueUse use = isTransition  ? AnimationValueUse::TransitionPose
+                                  : isCondition ? AnimationValueUse::Condition
+                                                : AnimationValueUse::Pose;
     switch (type.kind) {
     case AnimationNodeKind::Parameter:
     case AnimationNodeKind::Constant:
         return makesPose || isCondition;
     case AnimationNodeKind::Value:
-        return (makesPose && type.placement != AnimationNodePlacement::Conditions) ||
-               (isCondition && type.placement != AnimationNodePlacement::PoseInputs);
+        return (makesPose || isCondition) && CanUseAnimationValue(type.placement, use);
     case AnimationNodeKind::Pose:
     case AnimationNodeKind::SavePose:
     case AnimationNodeKind::UsePose:
     case AnimationNodeKind::Output:
-    case AnimationNodeKind::StateMachine:
         return makesPose;
+    case AnimationNodeKind::StateMachine:
+        // 섞는 동안에만 사는 상태 기계는 쓸 데가 드물고, 평가가 재귀가 된다(17.4절).
+        return makesPose && !isTransition;
+    case AnimationNodeKind::TransitionSource:
+    case AnimationNodeKind::TransitionTarget:
+        return isTransition;
     case AnimationNodeKind::State:
     case AnimationNodeKind::StateJunction:
     case AnimationNodeKind::StateAlias:

@@ -417,7 +417,8 @@ Result<void> AnimationProgramLinker::LinkPose(uint32 index, AnimationPoseNode& o
     const bool isPoseKind =
         kind == AnimationNodeKind::Pose || kind == AnimationNodeKind::SavePose ||
         kind == AnimationNodeKind::UsePose || kind == AnimationNodeKind::Output ||
-        kind == AnimationNodeKind::StateMachine;
+        kind == AnimationNodeKind::StateMachine || kind == AnimationNodeKind::TransitionSource ||
+        kind == AnimationNodeKind::TransitionTarget;
     if (!isPoseKind || (kind == AnimationNodeKind::Output) != (index == 0)) {
         return LinkCorrupt();
     }
@@ -433,7 +434,7 @@ Result<void> AnimationProgramLinker::LinkPose(uint32 index, AnimationPoseNode& o
         poseCount += pin.input && pin.type == AnimationPinType::Pose ? 1 : 0;
     }
 
-    // 상태 기계의 입력은 상태의 수만큼이다. LinkMachines가 본다.
+    // 상태 기계의 입력은 상태와 전이 그래프의 수만큼이다. LinkMachines가 본다.
     if ((poses.Size() != poseCount && kind != AnimationNodeKind::StateMachine) ||
         !CheckInputs(inputs, static_cast<uint32>(resultTypes_.Size()))) {
         return LinkCorrupt();
@@ -507,12 +508,20 @@ Result<void> AnimationProgramLinker::LinkPoses() noexcept {
         return checked;
     }
 
+    if (auto linked = LinkMachines(); !linked) {
+        return linked;
+    }
+
+    if (auto linked = LinkTransitionGraphs(poses.Value()); !linked) {
+        return linked;
+    }
+
     if (auto checked = CheckPoseSpaces(program_.poses_); !checked) {
         return checked;
     }
 
-    if (auto linked = LinkMachines(); !linked) {
-        return linked;
+    if (auto found = FindPlayers(); !found) {
+        return found;
     }
 
     if (auto found = FindComponentInertia(program_.poses_); !found) {
@@ -585,8 +594,23 @@ Result<void> AnimationProgramLinker::CheckPoseUses(Span<const AnimationPoseNode>
 }
 
 Result<void> AnimationProgramLinker::CheckPoseSpaces(Span<const AnimationPoseNode> poses) noexcept {
+    Array<AnimationPoseSpace> stateSpaces(allocator_);
+    if (auto found = FindStateSpaces(poses, stateSpaces); !found) {
+        return found;
+    }
+
     Array<AnimationPoseSpace> inputs(allocator_);
     for (const AnimationPoseNode& pose : poses) {
+        // 상태 기계가 주는 자세다.
+        if (pose.kind == AnimationNodeKind::TransitionSource ||
+            pose.kind == AnimationNodeKind::TransitionTarget) {
+            if (pose.space != stateSpaces[pose.machine]) {
+                return LinkCorrupt();
+            }
+
+            continue;
+        }
+
         inputs.Clear();
         for (const uint32 input : pose.poses) {
             if (auto added = inputs.TryPushBack(poses[input].space); !added) {
@@ -622,7 +646,7 @@ bool AnimationProgramLinker::FindRequired(AnimationProgramRange range,
 // 필요 목록은 번호가 커지는 순서이고, 목록의 명령과 inputs가 읽는 결과를 만드는 명령을 모두 담는다.
 bool AnimationProgramLinker::IsRequiredValid(Span<const uint32> required,
                                              Span<const AnimationValueRef> inputs,
-                                             AnimationNodePlacement excluded, uint32 mark,
+                                             AnimationValueUse use, uint32 mark,
                                              Span<uint32> marks) const noexcept {
     const auto isReady = [&](Span<const AnimationValueRef> refs) noexcept {
         for (const AnimationValueRef ref : refs) {
@@ -642,7 +666,7 @@ bool AnimationProgramLinker::IsRequiredValid(Span<const uint32> required,
         }
 
         const AnimationValueCommand& linked = program_.commands_[command];
-        if (program_.nodeTypes_[linked.nodeType].type.placement == excluded ||
+        if (!CanUseAnimationValue(program_.nodeTypes_[linked.nodeType].type.placement, use) ||
             !isReady(linked.inputs)) {
             return false;
         }
@@ -662,8 +686,10 @@ Result<void> AnimationProgramLinker::CheckRequired() noexcept {
 
     uint32 mark = 0;
     for (const AnimationPoseNode& pose : program_.poses_) {
-        if (!IsRequiredValid(pose.required, pose.inputs, AnimationNodePlacement::Conditions, ++mark,
-                             marks.View())) {
+        const AnimationValueUse use = pose.transition == NoAnimationTransition
+                                          ? AnimationValueUse::Pose
+                                          : AnimationValueUse::TransitionPose;
+        if (!IsRequiredValid(pose.required, pose.inputs, use, ++mark, marks.View())) {
             return LinkCorrupt();
         }
     }
@@ -672,7 +698,7 @@ Result<void> AnimationProgramLinker::CheckRequired() noexcept {
     const auto isConditionValid = [&](const AnimationCondition& condition) noexcept {
         return IsRequiredValid(condition.required,
                                Span<const AnimationValueRef>(&condition.value, 1),
-                               AnimationNodePlacement::PoseInputs, ++mark, marks.View());
+                               AnimationValueUse::Condition, ++mark, marks.View());
     };
 
     for (const LinkedMachine& linked : machines_) {

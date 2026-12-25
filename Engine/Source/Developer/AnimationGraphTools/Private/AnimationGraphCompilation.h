@@ -116,6 +116,9 @@ private:
         bool automatic = false;
         // 조건이 참이어도 막힐 수 있다(onlyWhenActive, minTimeBeforeReentry).
         bool guarded = false;
+        // 두 상태를 전이 그래프로 섞는다. 분기점으로 가는 전이는 섞지 않으므로 ResolveTarget이
+        // 끈다.
+        bool custom = false;
     };
 
     struct MachineAlias {
@@ -139,6 +142,11 @@ private:
         // 입구가 가리키는 노드와, 상태 기계 안에서 센 번호다.
         uint32 entryNode = None;
         uint32 entry = None;
+        // 상태 기계 노드의 숨은 입력 가운데 상태의 것이 앞의 몇인지다. LinkMachineInputs가 채운다.
+        uint32 stateInputs = 0;
+        // 상태들의 자세가 함께 갖는 종류다. StateSpaceOf가 처음 부를 때 채운다.
+        bool spaceFound = false;
+        Optional<AnimationPoseSpace> stateSpace;
     };
 
     // 상태에서 전이가 나가는 것이다. 둘 다 상태 기계 안에서 센 번호다.
@@ -152,8 +160,9 @@ private:
         const nodegraph::GraphNode* graph = nullptr;
         // 노드가 놓인 그래프다(scopes_의 번호).
         uint32 scope = 0;
-        // 이 노드가 가진 그래프다(scopes_의 번호).
+        // 이 노드가 가진 그래프다(scopes_의 번호). 전이가 가진 전이 그래프는 따로 둔다.
         uint32 owned = None;
+        uint32 transitionGraph = None;
         // 상태 기계 노드면 machines_의 번호다. 상태, 분기점, 전이, 별칭이면 상태 기계 안에서 센
         // 번호다.
         uint32 machineItem = None;
@@ -182,6 +191,7 @@ private:
         // 프로그램 표의 번호다.
         uint32 command = None;
         uint32 pose = None;
+        uint32 transition = None;
         // 재경유 노드에서 사슬의 끝이다(rerouteEnds_의 번호). 아직 찾지 않았으면 None이다.
         uint32 rerouteEnd = None;
         // 값 노드의 첫 결과 자리다.
@@ -277,6 +287,8 @@ private:
     Result<void> ReadMachineEdge(Machine& machine, const nodegraph::GraphEdge& edge) noexcept;
     Result<void> ResolveEntry(Machine& machine) noexcept;
     Result<void> ResolveTarget(const Machine& machine, MachineTransition& transition) noexcept;
+    Result<void> ReachTransitionGraph(const Machine& machine,
+                                      MachineTransition& transition) noexcept;
     Span<const uint32> SourcesOf(const Machine& machine,
                                  const MachineTransition& transition) const noexcept;
     Result<void> CollectOutgoing(const Machine& machine) noexcept;
@@ -284,6 +296,8 @@ private:
     Result<void> FindReachable(const Machine& machine) noexcept;
     // 모으기가 끝난 뒤에 상태의 자세를 상태 기계의 숨은 입력으로 잇는다.
     Result<void> LinkMachineInputs() noexcept;
+    // 그래프의 결과 노드 result에 들어온 자세를 상태 기계의 숨은 입력으로 더한다.
+    Result<void> AppendMachineInput(uint32 result) noexcept;
 
     // --- 상태 기계 확인 (AnimationGraphCompileMachineChecks.cpp) ---
     // 노드를 확인해 상수를 안 뒤에 낼 수 있는 경고다.
@@ -313,16 +327,21 @@ private:
     Result<void> CheckSettings(uint32 index) noexcept;
     Result<void> CheckPoseUses() noexcept;
     Result<void> CheckPoseSpaces() noexcept;
+    // 전이 그래프 노드의 상태 기계에서 상태들의 자세가 갖는 종류다. 상태끼리 맞지 않으면 진단한다.
+    Result<Optional<AnimationPoseSpace>> StateSpaceOf(uint32 index) noexcept;
     Result<uint32> AddValue(AnimationValueType type, const AnimationGraphValue& value) noexcept;
     // 프로그램에 적을 수 없을 만큼 긴 이름인지다.
     Result<bool> IsNameTooLong(Name name) const noexcept;
 
     // --- 표 만들기 (AnimationGraphCompileTables.cpp) ---
     Result<void> OrderPoses() noexcept;
+    // OrderPoses가 at번째로 방문할 입력이다.
+    const Input& InputToVisit(uint32 index, uint32 at) const noexcept;
     Result<void> BuildCommands() noexcept;
     Result<void> BuildPoses() noexcept;
     Result<void> BuildMachines() noexcept;
     Result<void> BuildMachine(const Machine& machine) noexcept;
+    Result<void> BuildTransition(const MachineTransition& transition, uint32& nextInput) noexcept;
     // owner가 None이면 상수 거짓이다.
     Result<void> AppendCondition(uint32 owner, AnimationProgramCondition& out) noexcept;
     Result<void> AppendCommands(uint32 root) noexcept;
@@ -350,6 +369,21 @@ private:
     // 노드가 가진 그래프의 결과 노드다. 그래프가 있는 것을 확인한 노드에만 쓴다.
     uint32 OwnedResultOf(uint32 index) const noexcept {
         return scopes_[nodes_[index].owned].result;
+    }
+
+    uint32 TransitionResultOf(uint32 index) const noexcept {
+        return scopes_[nodes_[index].transitionGraph].result;
+    }
+
+    bool IsInTransitionGraph(uint32 index) const noexcept {
+        return scopes_[nodes_[index].scope].role == AnimationGraphRole::Transition;
+    }
+
+    // 조건이나 전이 그래프에 있는 노드가 속한 상태 기계다(machines_의 번호). 그 그래프의 주인은
+    // 상태 기계 그래프에 있고, 그 그래프의 주인이 상태 기계다.
+    uint32 EnclosingMachineOf(uint32 index) const noexcept {
+        const uint32 item = scopes_[nodes_[index].scope].owner;
+        return nodes_[scopes_[nodes_[item].scope].owner].machineItem;
     }
 
     Span<MachineState> StatesOf(const Machine& machine) noexcept {

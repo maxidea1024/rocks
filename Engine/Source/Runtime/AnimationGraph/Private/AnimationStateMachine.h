@@ -2,6 +2,7 @@
 
 #include "Nodes/AnimationNodeEasing.h"
 
+#include <AnimationGraph/AnimationProgramIndex.h>
 #include <AnimationGraph/AnimationValueRef.h>
 #include <AnimationGraph/Nodes/AnimationTransitionMode.h>
 #include <Base/Types.h>
@@ -59,6 +60,13 @@ struct AnimationMachineTransition {
     uint32 target = 0;
     // 자동 전이는 쓰지 않는다.
     AnimationCondition condition;
+    // 전이 그래프의 결과를 받는 상태 기계 노드의 pose 입력이다. Custom만 갖는다.
+    uint32 input = NoAnimationInput;
+    // 전이 그래프의 pose 노드다. 번호가 커지는 순서다.
+    Span<const uint32> nodes;
+    // 전이 그래프가 떠나는 자세와 들어가는 자세를 읽는지다.
+    bool readsSource = false;
+    bool readsTarget = false;
 };
 
 // 상태 기계 하나다. 상태 기계 노드의 Settings이기도 하다.

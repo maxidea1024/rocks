@@ -67,7 +67,8 @@ public:
     bool TakeInvalid() noexcept;
 
 private:
-    void Run(uint32 command, uint32 machine) noexcept;
+    // machine과 transition은 AnimationValueFrame의 것이다.
+    void Run(uint32 command, uint32 machine, uint32 transition) noexcept;
 
     SharedPtr<const AnimationGraphData> data_;
     Array<AnimationValueSlot> parameters_;

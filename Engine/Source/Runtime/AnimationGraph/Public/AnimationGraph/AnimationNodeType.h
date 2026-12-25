@@ -44,6 +44,9 @@ enum class AnimationNodeKind : uint8 {
     // 상태를 골라 재생하는 pose 노드다. pose 입력은 문서에 핀으로 보이지 않고 상태마다 하나씩
     // 있다(16.2절).
     StateMachine,
+    // 전이 그래프에서 떠나는 자세와 들어가는 상태의 자세다. 상태 기계가 평가할 때 준다(17.6절).
+    TransitionSource,
+    TransitionTarget,
     // 아래는 상태 기계 그래프의 구조다. 실행하는 노드가 되지 않는다.
     State,
     // 여러 전이가 거쳐 가는 자리다.
@@ -68,8 +71,37 @@ enum class AnimationNodePlacement : uint8 {
     // pose 노드의 값 입력을 계산하는 곳에만 둔다.
     PoseInputs,
     // 상태 기계의 전이 조건에만 둔다.
-    Conditions
+    Conditions,
+    // 전이 그래프에서 pose 노드의 값 입력을 계산하는 곳에만 둔다.
+    Transitions
 };
+
+// 값 노드의 결과를 쓰는 곳이다.
+enum class AnimationValueUse : uint8 {
+    // 주 그래프와 상태 그래프의 pose 노드다.
+    Pose,
+    // 전이 그래프의 pose 노드다.
+    TransitionPose,
+    // 전이나 분기점의 조건이다.
+    Condition
+};
+
+// placement인 값 노드를 그곳에서 쓸 수 있는지다.
+constexpr bool CanUseAnimationValue(AnimationNodePlacement placement,
+                                    AnimationValueUse use) noexcept {
+    switch (placement) {
+    case AnimationNodePlacement::Anywhere:
+        return true;
+    case AnimationNodePlacement::PoseInputs:
+        return use != AnimationValueUse::Condition;
+    case AnimationNodePlacement::Conditions:
+        return use == AnimationValueUse::Condition;
+    case AnimationNodePlacement::Transitions:
+        return use == AnimationValueUse::TransitionPose;
+    }
+
+    return false;
+}
 
 // 속성 struct의 schema를 주는 함수다. 예: &GeneratedType<MyProperties>::Schema
 using AnimationPropertiesSchemaFn = const TypeSchema& (*)() noexcept;

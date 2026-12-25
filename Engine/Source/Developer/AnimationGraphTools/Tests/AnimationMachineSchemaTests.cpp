@@ -2,6 +2,7 @@
 #include "AnimationGraphSumNode.h"
 #include "AnimationMachineDocumentScene.h"
 
+#include <AnimationGraphTools/AnimationTransitionGraph.h>
 #include <NodeGraph/GraphIdMapping.h>
 #include <NodeGraph/GraphOwnership.h>
 #include <NodeGraph/NodePropertyReader.h>
@@ -80,6 +81,91 @@ TEST(AnimationMachineSchema_NewNodesBringTheirGraphs) {
     nodegraph::GraphViolationList violations(env.Memory());
     CHECK(nodegraph::ValidateGraphDocument(scene.document, &edit.layout,
                                            env.documentNodes.Registry(), env.Memory(), violations));
+}
+
+// 전이 그래프는 쓸 때 만든다. 되돌리면 없어지고, 전이를 지우면 함께 지워진다.
+TEST(AnimationMachineSchema_TransitionGraphIsMadeOnDemand) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    TwoStateDocument scene(env, BlendsWithGraph());
+    EditScene edit(scene);
+    REQUIRE(edit.ready);
+    const Guid graph = scene.machine.graph;
+    const Guid transition = Create(edit, graph, AnimationStateTransitionNodeKey);
+    CHECK(OwnedGraph(scene, transition, AnimationGraphRole::Condition) != nullptr);
+    CHECK(OwnedGraph(scene, transition, AnimationGraphRole::Transition) == nullptr);
+
+    const auto append = [&](Guid node, nodegraph::GraphCommandList& list) noexcept {
+        const nodegraph::GraphReadView view(scene.document, env.documentNodes.Registry());
+        const auto made = AppendTransitionGraph(view, node, edit.ids, list);
+        return made ? ErrorCode::None : made.Error();
+    };
+    const Guid go = scene.go.node;
+    const usize graphs = scene.document.graphs.Size();
+    nodegraph::GraphCommandList list(env.Memory());
+    REQUIRE(append(go, list) == ErrorCode::None);
+    auto patch = edit.mutator.Execute(TestSource, edit.mutator.Revision(), list);
+    REQUIRE(patch);
+    const nodegraph::Graph* made = OwnedGraph(scene, go, AnimationGraphRole::Transition);
+    REQUIRE(made != nullptr && made->nodes.Size() == 3 && made->edges.IsEmpty());
+    for (const StringView key : {AnimationOutputNodeKey, AnimationTransitionSourceNodeKey,
+                                 AnimationTransitionTargetNodeKey}) {
+        uint32 count = 0;
+        for (const nodegraph::GraphNode& node : made->nodes) {
+            count += node.type == env.N(key) ? 1 : 0;
+        }
+
+        CHECK(count == 1);
+    }
+
+    nodegraph::GraphViolationList violations(env.Memory());
+    CHECK(nodegraph::ValidateGraphDocument(scene.document, &edit.layout,
+                                           env.documentNodes.Registry(), env.Memory(), violations));
+
+    // 이미 있거나 전이 노드가 아니다.
+    nodegraph::GraphCommandList rejected(env.Memory());
+    CHECK(append(go, rejected) == ErrorCode::AlreadyExists);
+    CHECK(append(scene.idle.node, rejected) == ErrorCode::NotFound);
+    CHECK(append(Guid{NodeIdHigh, 9000}, rejected) == ErrorCode::NotFound);
+    CHECK(rejected.Size() == 0);
+
+    REQUIRE(edit.mutator.Undo(TestSource, patch.Value()));
+    CHECK(scene.document.graphs.Size() == graphs);
+    CHECK(OwnedGraph(scene, go, AnimationGraphRole::Transition) == nullptr);
+    REQUIRE(edit.mutator.Redo(TestSource, patch.Value()));
+    CHECK(OwnedGraph(scene, go, AnimationGraphRole::Transition) != nullptr);
+
+    nodegraph::GraphCommandList removal(env.Memory());
+    REQUIRE(removal.RemoveNodes(graph, {&go, 1}));
+    auto removed = edit.mutator.Execute(TestSource, edit.mutator.Revision(), removal);
+    REQUIRE(removed);
+    CHECK(scene.document.graphs.Size() == graphs - 1);
+    REQUIRE(edit.mutator.Undo(TestSource, removed.Value()));
+    CHECK(scene.document.graphs.Size() == graphs + 1);
+}
+
+// 두 상태의 pose는 지울 수 있고, 결과는 지울 수 없다.
+TEST(AnimationMachineSchema_TransitionGraphNodes) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    TwoStateDocument scene(env, BlendsWithGraph());
+    const auto graph = scene.AddEmptyTransitionGraph(scene.go.node);
+    const Guid source =
+        scene.AddTo(graph.graph, AnimationTransitionSourceNodeKey, scene.NoProperties());
+    const Guid target =
+        scene.AddTo(graph.graph, AnimationTransitionTargetNodeKey, scene.NoProperties());
+    CHECK(Allows(CheckIn(scene, graph.graph, source, "Pose", graph.result, "Result"),
+                 ConnectAction::Make));
+    CHECK(Allows(CheckIn(scene, graph.graph, target, "Pose", graph.result, "Result"),
+                 ConnectAction::Make));
+    EditScene edit(scene);
+    REQUIRE(edit.ready);
+    const auto removes = [&](Guid node) noexcept {
+        nodegraph::GraphCommandList list(env.Memory());
+        CHECK(list.RemoveNodes(graph.graph, {&node, 1}));
+        return edit.Execute(list);
+    };
+    CHECK(!removes(graph.result) && removes(source) && removes(target));
 }
 
 TEST(AnimationMachineSchema_UnknownRoleHasNoDefaultNodes) {
@@ -279,27 +365,31 @@ TEST(AnimationMachineSchema_Placement) {
         bool pose;
         bool machine;
         bool condition;
+        bool transition;
     };
 
     const Case cases[] = {
-        {AnimationReferencePoseNodeKey, true, false, false},
-        {AnimationSavePoseNodeKey, true, false, false},
-        {AnimationUsePoseNodeKey, true, false, false},
-        {AnimationOutputNodeKey, true, false, false},
-        {AnimationStateMachineNodeKey, true, false, false},
-        {"Animation.Add.Float", true, false, true},
-        {"Animation.Constant.Bool", true, false, true},
-        {"Animation.Parameter.Float", true, false, true},
-        {SumNodeKey, true, false, false},
-        {AnimationStateNodeKey, false, true, false},
-        {AnimationStateJunctionNodeKey, false, true, false},
-        {AnimationStateAliasNodeKey, false, true, false},
-        {AnimationStateEntryNodeKey, false, true, false},
-        {AnimationStateTransitionNodeKey, false, true, false},
-        {AnimationConditionOutputNodeKey, false, false, true},
-        {AnimationTransitionRequestedNodeKey, false, false, true},
-        {nodegraph::RerouteNodeTypeName, true, false, true},
-        {nodegraph::CollapsedNodeTypeName, true, false, true},
+        {AnimationReferencePoseNodeKey, true, false, false, true},
+        {AnimationSavePoseNodeKey, true, false, false, true},
+        {AnimationUsePoseNodeKey, true, false, false, true},
+        {AnimationOutputNodeKey, true, false, false, true},
+        {AnimationStateMachineNodeKey, true, false, false, false},
+        {"Animation.Add.Float", true, false, true, true},
+        {"Animation.Constant.Bool", true, false, true, true},
+        {"Animation.Parameter.Float", true, false, true, true},
+        {SumNodeKey, true, false, false, true},
+        {AnimationStateNodeKey, false, true, false, false},
+        {AnimationStateJunctionNodeKey, false, true, false, false},
+        {AnimationStateAliasNodeKey, false, true, false, false},
+        {AnimationStateEntryNodeKey, false, true, false, false},
+        {AnimationStateTransitionNodeKey, false, true, false, false},
+        {AnimationConditionOutputNodeKey, false, false, true, false},
+        {AnimationTransitionRequestedNodeKey, false, false, true, false},
+        {AnimationTransitionSourceNodeKey, false, false, false, true},
+        {AnimationTransitionTargetNodeKey, false, false, false, true},
+        {AnimationTransitionAlphaNodeKey, false, false, false, true},
+        {nodegraph::RerouteNodeTypeName, true, false, true, true},
+        {nodegraph::CollapsedNodeTypeName, true, false, true, true},
     };
     nodegraph::Graph graph(env.Memory());
     const auto allows = [&](AnimationGraphRole role, StringView key) noexcept {
@@ -313,6 +403,7 @@ TEST(AnimationMachineSchema_Placement) {
         CHECK(allows(AnimationGraphRole::State, each.key) == each.pose);
         CHECK(allows(AnimationGraphRole::StateMachine, each.key) == each.machine);
         CHECK(allows(AnimationGraphRole::Condition, each.key) == each.condition);
+        CHECK(allows(AnimationGraphRole::Transition, each.key) == each.transition);
     }
 
     // 모르는 역할에는 아무것도 두지 못한다.

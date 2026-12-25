@@ -57,6 +57,16 @@ struct TransitionOptions {
     StringView interrupted;
 };
 
+// 전이 그래프로 섞는 전이다.
+inline TransitionOptions WithGraph(float seconds = 1.0f,
+                                   BlendEasing easing = BlendEasing::Linear) noexcept {
+    TransitionOptions options;
+    options.seconds = seconds;
+    options.easing = easing;
+    options.mode = AnimationTransitionMode::Custom;
+    return options;
+}
+
 // Bool인 상수다.
 inline AnimationValueRef ConstantBool(TableBuilder& t, bool value) noexcept {
     AnimationProgramConstant constant;
@@ -84,7 +94,8 @@ MakeCondition(TableBuilder& t, AnimationValueRef value,
 // 상태에서 나가는 전이는 더한 순서로 본다.
 struct MachineBuilder {
     explicit MachineBuilder(TableBuilder& builder) noexcept
-        : t(builder), states(builder.memory), transitions(builder.memory), edges(builder.memory) {
+        : t(builder), states(builder.memory), transitions(builder.memory), modes(builder.memory),
+          edges(builder.memory) {
     }
 
     uint32 State(StringView name, const StateOptions& options = {}) noexcept {
@@ -140,7 +151,7 @@ struct MachineBuilder {
                        writer.WriteText("endedEvent", options.ended) &&
                        writer.WriteText("interruptedEvent", options.interrupted);
             }));
-        CHECK(transitions.TryPushBack(transition));
+        CHECK(transitions.TryPushBack(transition) && modes.TryPushBack(options.mode));
         const uint32 index = static_cast<uint32>(transitions.Size() - 1);
         Share(from, index);
         return index;
@@ -163,13 +174,15 @@ struct MachineBuilder {
     }
 
     // 상태 기계의 pose를 더하고 그 번호를 돌려준다. inputs는 분기점이 아닌 상태마다의 pose다.
-    // 상태 기계가 여럿이면 pose 번호의 순서로 부른다.
+    // 상태 기계가 여럿이면 pose 번호의 순서로 부른다. 전이 그래프가 있는 전이의 자리는 비워 두므로
+    // 뒤에 SetGraph를 부른다.
     uint32 Add(uint32 entry, Span<const uint32> inputs, const MachineOptions& options = {},
                AnimationPoseSpace space = AnimationPoseSpace::Pose) noexcept {
         AnimationProgramTables& tables = t.tables;
         const uint32 node = t.Pose(AnimationStateMachineNodeKey, {}, {}, {}, space);
         tables.poses.Last().poses.count = static_cast<uint32>(inputs.Size());
         CHECK(tables.poseInputs.TryAppend(inputs));
+        AddGraphInputs(tables.poses.Last());
         t.Properties<AnimationStateMachineProperties>([&](NodePropertyWriter& writer) noexcept {
             return writer.WriteText("name", options.name) &&
                    writer.WriteInteger("maxTransitionsPerFrame", options.maxTransitions) &&
@@ -178,13 +191,14 @@ struct MachineBuilder {
                    writer.WriteInteger("maxRequests", options.maxRequests);
         });
 
+        pose = node;
+        firstTransition = static_cast<uint32>(tables.transitions.Size());
         AnimationProgramMachine machine;
         machine.pose = node;
         machine.entry = entry;
         machine.states = {static_cast<uint32>(tables.states.Size()),
                           static_cast<uint32>(states.Size())};
-        machine.transitions = {static_cast<uint32>(tables.transitions.Size()),
-                               static_cast<uint32>(transitions.Size())};
+        machine.transitions = {firstTransition, static_cast<uint32>(transitions.Size())};
         for (uint32 state = 0; state < states.Size(); ++state) {
             states[state].outgoing.first = static_cast<uint32>(tables.outgoing.Size());
             for (const Edge& edge : edges) {
@@ -201,6 +215,22 @@ struct MachineBuilder {
         return node;
     }
 
+    // Add 뒤에 더한 pose first부터 count개가 transition의 전이 그래프다. first가 결과다.
+    void SetGraph(uint32 transition, uint32 first, uint32 count) noexcept {
+        AnimationProgramTables& tables = t.tables;
+        const uint32 input = transitions[transition].input;
+        CHECK(input != NoAnimationInput && first + count <= tables.poses.Size());
+        tables.poseInputs[tables.poses[pose].poses.first + input] = first;
+        for (uint32 node = first; node < first + count; ++node) {
+            tables.poses[node].transition = firstTransition + transition;
+        }
+    }
+
+    // first부터 끝까지다.
+    void SetGraph(uint32 transition, uint32 first) noexcept {
+        SetGraph(transition, first, static_cast<uint32>(t.tables.poses.Size()) - first);
+    }
+
     struct Edge {
         uint32 from = 0;
         uint32 transition = 0;
@@ -209,9 +239,30 @@ struct MachineBuilder {
     TableBuilder& t;
     Array<AnimationProgramState> states;
     Array<AnimationProgramTransition> transitions;
+    // 전이마다의 섞는 방식이다.
+    Array<AnimationTransitionMode> modes;
     Array<Edge> edges;
+    // Add가 채운다. 상태 기계의 pose와, 표에서 첫 전이의 번호다.
+    uint32 pose = 0;
+    uint32 firstTransition = 0;
 
 private:
+    // Custom인 전이마다 상태들 뒤에 입력을 하나씩 더한다. 분기점으로 가는 전이에는 그래프가 없다.
+    void AddGraphInputs(AnimationProgramPose& machine) noexcept {
+        for (usize index = 0; index < transitions.Size(); ++index) {
+            const uint32 target = transitions[index].target;
+            const bool toJunction =
+                target < states.Size() &&
+                t.tables.nodeTypes[states[target].nodeType].key == AnimationStateJunctionNodeKey;
+            if (modes[index] != AnimationTransitionMode::Custom || toJunction) {
+                continue;
+            }
+
+            transitions[index].input = machine.poses.count++;
+            CHECK(t.tables.poseInputs.TryPushBack(0));
+        }
+    }
+
     uint32 Push(const AnimationProgramState& state) noexcept {
         CHECK(states.TryPushBack(state));
         return static_cast<uint32>(states.Size() - 1);

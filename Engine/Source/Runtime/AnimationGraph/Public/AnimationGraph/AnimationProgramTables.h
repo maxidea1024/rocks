@@ -2,6 +2,7 @@
 
 #include <AnimationGraph/AnimationGraphValue.h>
 #include <AnimationGraph/AnimationPoseSpace.h>
+#include <AnimationGraph/AnimationProgramIndex.h>
 #include <AnimationGraph/AnimationReference.h>
 #include <AnimationGraph/AnimationValueRef.h>
 #include <AnimationGraph/AnimationValueType.h>
@@ -59,6 +60,8 @@ struct AnimationProgramPose {
     AnimationProgramRange required;
     AnimationProgramRange properties;
     AnimationPoseSpace space = AnimationPoseSpace::Pose;
+    // 이 노드가 든 전이 그래프의 전이다(transitions의 번호).
+    uint32 transition = NoAnimationTransition;
 };
 
 // 전이나 분기점의 조건이다.
@@ -86,11 +89,14 @@ struct AnimationProgramTransition {
     uint32 target = 0;
     // 자동 전이에는 뜻이 없다. 상수 거짓을 적는다.
     AnimationProgramCondition condition;
+    // 전이 그래프의 결과를 받는 상태 기계 노드의 pose 입력이다. 그래프가 없으면
+    // NoAnimationInput이다.
+    uint32 input = NoAnimationInput;
 };
 
 struct AnimationProgramMachine {
     // poses의 번호다. 종류가 StateMachine이다. 분기점이 아닌 상태의 k번째가 그 pose의 k번째
-    // 입력이다.
+    // 입력이고, 그 뒤에 전이 그래프의 결과가 전이의 순서로 이어진다.
     uint32 pose = 0;
     // 상태 기계 안에서 0부터 센 번호다.
     uint32 entry = 0;

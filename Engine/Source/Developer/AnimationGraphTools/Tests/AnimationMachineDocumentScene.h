@@ -20,6 +20,13 @@ namespace animation_graph_tools_test {
 // 하위 그래프 id의 상위 값이다. 하위는 1부터 차례다.
 inline constexpr uint64 OwnedGraphIdHigh = 0x414e494d4f574e31ull;
 
+// 전이 그래프로 섞는 전이의 속성이다.
+inline AnimationStateTransitionProperties BlendsWithGraph() noexcept {
+    AnimationStateTransitionProperties properties;
+    properties.mode = AnimationTransitionMode::Custom;
+    return properties;
+}
+
 // 조건의 결과에 잇는 것이다.
 enum class TestCondition : uint8 {
     None,
@@ -47,6 +54,7 @@ struct MachineDocument : GraphScene {
             return AnimationConditionOutputNodeKey;
         case AnimationGraphRole::Main:
         case AnimationGraphRole::State:
+        case AnimationGraphRole::Transition:
             break;
         }
 
@@ -155,6 +163,38 @@ struct MachineDocument : GraphScene {
         ConnectIn(machine, from, "Out", transition.node, "From");
         ConnectIn(machine, transition.node, "To", to, "In");
         return transition;
+    }
+
+    // 결과에 아무것도 잇지 않은 전이 그래프다.
+    Owner AddEmptyTransitionGraph(Guid transition) noexcept {
+        Owner owner;
+        owner.node = transition;
+        owner.graph = AddOwnedGraph(transition, AnimationGraphRole::Transition);
+        owner.result = AddTo(owner.graph, AnimationOutputNodeKey, NoProperties());
+        return owner;
+    }
+
+    // graph의 결과에 type 노드의 pose를 잇고 그 노드를 돌려준다.
+    Guid ShowIn(const Owner& graph, StringView type) noexcept {
+        const Guid node = AddTo(graph.graph, type, DefaultsOf(type));
+        ConnectIn(graph.graph, node, "Pose", graph.result, "Result");
+        return node;
+    }
+
+    // 두 상태의 pose를 value 값 노드의 결과로 섞는 전이 그래프다.
+    Owner AddCrossfade(Guid transition,
+                       StringView value = AnimationTransitionAlphaNodeKey) noexcept {
+        const Owner owner = AddEmptyTransitionGraph(transition);
+        const Guid graph = owner.graph;
+        const Guid blend =
+            AddTo(graph, AnimationTwoWayBlendNodeKey, DefaultsOf(AnimationTwoWayBlendNodeKey));
+        ConnectIn(graph, AddTo(graph, AnimationTransitionSourceNodeKey, NoProperties()), "Pose",
+                  blend, "A");
+        ConnectIn(graph, AddTo(graph, AnimationTransitionTargetNodeKey, NoProperties()), "Pose",
+                  blend, "B");
+        ConnectIn(graph, AddTo(graph, value, NoProperties()), "Value", blend, "Weight");
+        ConnectIn(graph, blend, "Pose", owner.result, "Result");
+        return owner;
     }
 
     void Enter(const Owner& machine, Guid state) noexcept {

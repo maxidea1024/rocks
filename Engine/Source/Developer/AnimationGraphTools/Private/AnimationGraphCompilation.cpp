@@ -25,6 +25,7 @@ StringView MissingResultMessage(AnimationGraphRole role) noexcept {
         return "The condition has no result";
     case AnimationGraphRole::Main:
     case AnimationGraphRole::State:
+    case AnimationGraphRole::Transition:
         break;
     }
 
@@ -39,6 +40,7 @@ StringView DuplicateResultMessage(AnimationGraphRole role) noexcept {
         return "The condition has more than one result";
     case AnimationGraphRole::Main:
     case AnimationGraphRole::State:
+    case AnimationGraphRole::Transition:
         break;
     }
 
@@ -54,6 +56,7 @@ bool IsResultOf(AnimationGraphRole role, AnimationNodeKind kind) noexcept {
         return kind == AnimationNodeKind::ConditionOutput;
     case AnimationGraphRole::Main:
     case AnimationGraphRole::State:
+    case AnimationGraphRole::Transition:
         break;
     }
 
@@ -314,7 +317,13 @@ Result<void> AnimationGraphCompilation::IndexGraph() noexcept {
     for (uint32 each = 1; each < scopes_.Size(); ++each) {
         const uint32 owner = IndexOf(scopes_[each].source->ownerNode);
         scopes_[each].owner = owner;
-        if (owner != None) {
+        if (owner == None) {
+            continue;
+        }
+
+        if (scopes_[each].role == AnimationGraphRole::Transition) {
+            nodes_[owner].transitionGraph = each;
+        } else {
             nodes_[owner].owned = each;
         }
     }

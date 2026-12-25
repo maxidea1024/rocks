@@ -459,6 +459,17 @@ Result<void> AnimationGraphCompilation::CheckPoseSpaces() noexcept {
     for (usize at = poseOrder_.Size(); at-- > 0;) {
         const uint32 index = poseOrder_[at];
         Node& node = nodes_[index];
+        if (node.type->kind == AnimationNodeKind::TransitionSource ||
+            node.type->kind == AnimationNodeKind::TransitionTarget) {
+            auto space = StateSpaceOf(index);
+            if (!space) {
+                return Result<void>::Failure(space.Error());
+            }
+
+            node.space = space.Value();
+            continue;
+        }
+
         spaces.Clear();
         bool known = true;
         for (const Input& input : InputsOf(index)) {
@@ -497,6 +508,41 @@ Result<void> AnimationGraphCompilation::CheckPoseSpaces() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<Optional<AnimationPoseSpace>>
+AnimationGraphCompilation::StateSpaceOf(uint32 index) noexcept {
+    using Found = Result<Optional<AnimationPoseSpace>>;
+    Machine& machine = machines_[EnclosingMachineOf(index)];
+    if (machine.spaceFound) {
+        return Found::Success(machine.stateSpace);
+    }
+
+    machine.spaceFound = true;
+    Array<AnimationPoseSpace> spaces(allocator_);
+    for (const Input& input : InputsOf(machine.node).Left(machine.stateInputs)) {
+        // OrderPoses가 상태를 전이 그래프보다 뒤에 놓아 이미 정해졌다. 비어 있으면 아래에서 알렸다.
+        const Optional<AnimationPoseSpace>& space = nodes_[input.source].space;
+        if (!space) {
+            return Found::Success(machine.stateSpace);
+        }
+
+        if (auto pushed = spaces.TryPushBack(*space); !pushed) {
+            return Found::Failure(pushed.Error());
+        }
+    }
+
+    machine.stateSpace = ResolveAnimationPoseSpace(AnimationPoseRule::SameAsInputs, spaces.View());
+    if (!machine.stateSpace) {
+        // 전이 그래프의 종류를 알 수 없어 상태 기계 노드의 확인까지 가지 못한다.
+        if (auto reported = Report(Code::AdditiveMismatch, machine.node, Name(),
+                                   PoseSpaceMessage(AnimationPoseRule::SameAsInputs));
+            !reported) {
+            return Found::Failure(reported.Error());
+        }
+    }
+
+    return Found::Success(machine.stateSpace);
 }
 
 Result<uint32> AnimationGraphCompilation::AddValue(AnimationValueType type,

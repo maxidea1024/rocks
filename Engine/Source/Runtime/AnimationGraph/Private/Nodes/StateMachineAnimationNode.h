@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../AnimationActiveTransition.h"
 #include "../AnimationStateMachine.h"
 #include "../AnimationTransitionRequests.h"
 
@@ -17,6 +18,7 @@ class AnimationBindContext;
 class AnimationEvaluateContext;
 class AnimationGraphBinding;
 class AnimationStateMachineContext;
+class AnimationTransitionStack;
 class AnimationUpdateContext;
 struct PoseBlendProfile;
 
@@ -93,6 +95,9 @@ public:
         return states_[state].entered;
     }
 
+    // 진행 중인 그 전이 가운데 가장 새것이다. 없으면 nullptr이다.
+    const AnimationActiveTransition* NewestActive(uint32 transition) const noexcept;
+
     // 이 상태 기계에 온 전이 요청이다.
     AnimationTransitionRequests& Requests() noexcept {
         return requests_;
@@ -110,19 +115,6 @@ private:
         float weight = 0.0f;
         // 가중이 0보다 커진 뒤로 아직 사라지지 않았다.
         bool visible = false;
-    };
-
-    // 진행 중인 전이다. 오래된 것이 앞이다.
-    struct ActiveTransition {
-        uint32 from = 0;
-        uint32 to = 0;
-        uint32 transition = 0;
-        double elapsed = 0.0;
-        // 줄인 뒤의 섞는 시간이다.
-        double seconds = 0.0;
-        // 지난 시간의 비율과, 거기에 곡선을 적용한 것이다.
-        float ratio = 0.0f;
-        float alpha = 0.0f;
     };
 
     // 분기점을 지나는 찾기의 한 단계다.
@@ -172,11 +164,17 @@ private:
     // 끝난 전이를 지우고 알린다.
     Result<void> Finish(Context& context, const Settings& machine) noexcept;
     void UpdateInputs(AnimationUpdateContext& update, const Settings& machine) noexcept;
-    // first에서 전이의 목적지 second로 섞는다. out은 first와 같은 버퍼여도 된다.
-    void BlendTransition(const AnimationEvaluateContext& context, const Settings& machine,
-                         const Shared& shared, const ActiveTransition& active,
-                         Span<const Transform3f> first, Span<const Transform3f> second,
-                         Span<Transform3f> out) noexcept;
+    // index보다 뒤에 같은 전이가 또 있는지다.
+    bool IsRepeated(uint32 index) const noexcept;
+    // 지금까지의 결과에 목적지 상태의 자세와 커브를 섞는다.
+    Result<void> BlendTransition(const AnimationEvaluateContext& context, const Settings& machine,
+                                 const Shared& shared, const AnimationActiveTransition& active,
+                                 AnimationTransitionStack& stack) noexcept;
+    // first에서 second로 섞는다. out은 first와 같은 버퍼여도 된다.
+    void BlendPoses(const AnimationEvaluateContext& context, const Settings& machine,
+                    const Shared& shared, const AnimationActiveTransition& active,
+                    Span<const Transform3f> first, Span<const Transform3f> second,
+                    Span<Transform3f> out) noexcept;
 
     Array<StateRecord> states_;
     // 찾기의 스택이다. 분기점의 수보다 하나 많은 자리를 잡아 둔다.
@@ -185,7 +183,8 @@ private:
     // 평가하는 동안만 쓴다. 본별 프로필을 쓰는 전이가 있을 때만 본 수만큼 있다.
     Array<float> boneWeights_;
     uint64 searchCount_ = 0;
-    ActiveTransition active_[AnimationMaxActiveTransitions];
+    // 진행 중인 전이다. 오래된 것이 앞이다.
+    AnimationActiveTransition active_[AnimationMaxActiveTransitions];
     uint32 activeCount_ = 0;
     uint32 current_ = 0;
     double seconds_ = 0.0;

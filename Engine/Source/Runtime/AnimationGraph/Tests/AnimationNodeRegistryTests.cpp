@@ -339,7 +339,8 @@ TEST(AnimationNodeRegistry_RejectsUnsupportedKinds) {
           AnimationNodeKind::UsePose, AnimationNodeKind::Output, AnimationNodeKind::StateMachine,
           AnimationNodeKind::State, AnimationNodeKind::StateJunction, AnimationNodeKind::StateAlias,
           AnimationNodeKind::StateEntry, AnimationNodeKind::StateTransition,
-          AnimationNodeKind::ConditionOutput}) {
+          AnimationNodeKind::ConditionOutput, AnimationNodeKind::TransitionSource,
+          AnimationNodeKind::TransitionTarget}) {
         CHECK(RegisterChanged(env, [&](AnimationNodeType& type) noexcept { type.kind = kind; }) ==
               ErrorCode::Unsupported);
     }
@@ -351,7 +352,7 @@ TEST(AnimationNodeRegistry_ValueStateNeedsPoseInputs) {
     REQUIRE(env.ready);
     for (const AnimationNodePlacement placement :
          {AnimationNodePlacement::Anywhere, AnimationNodePlacement::Conditions,
-          AnimationNodePlacement::PoseInputs}) {
+          AnimationNodePlacement::PoseInputs, AnimationNodePlacement::Transitions}) {
         const ErrorCode expected = placement == AnimationNodePlacement::PoseInputs
                                        ? ErrorCode::None
                                        : ErrorCode::InvalidArgument;

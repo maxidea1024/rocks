@@ -257,7 +257,8 @@ Result<bool> AnimationGraphCompilation::HasPlayer(uint32 pose) noexcept {
             }
         }
 
-        found = node.playsToTheEnd;
+        // 상태에 든 상태 기계의 전이 그래프는 지나가기만 한다.
+        found = node.playsToTheEnd && !IsInTransitionGraph(index);
         for (const Input& input : InputsOf(index)) {
             if (!IsPoseInput(index, input)) {
                 continue;
@@ -314,15 +315,14 @@ Result<void> AnimationGraphCompilation::CheckStateValue(uint32 index) noexcept {
 
         machine = &machines_[*found];
     } else {
-        const Scope& scope = scopes_[node.scope];
-        if (scope.role != AnimationGraphRole::Condition) {
+        if (scopes_[node.scope].role != AnimationGraphRole::Condition &&
+            !IsInTransitionGraph(index)) {
             return Report(Code::UnknownStateMachine, index, Name(),
-                          "No state machine is selected. Only a condition can leave it empty");
+                          "No state machine is selected. Only a condition or a transition graph "
+                          "can leave it empty");
         }
 
-        // 조건의 주인은 상태 기계 그래프에 있고, 그 그래프의 주인이 상태 기계다.
-        const uint32 owner = scopes_[nodes_[scope.owner].scope].owner;
-        machine = &machines_[nodes_[owner].machineItem];
+        machine = &machines_[EnclosingMachineOf(index)];
     }
 
     if (stateName.Value().IsNone()) {

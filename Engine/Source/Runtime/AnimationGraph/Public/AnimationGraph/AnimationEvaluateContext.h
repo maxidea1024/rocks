@@ -14,6 +14,7 @@ class AnimationBlendPlayback;
 class AnimationClipPlayback;
 class AnimationGraphBinding;
 class AnimationGraphInstance;
+class AnimationTransitionStack;
 class PoseSkeleton;
 class RequiredBones;
 
@@ -69,6 +70,7 @@ public:
 
 private:
     friend class AnimationGraphInstance;
+    friend class AnimationTransitionStack;
 
     AnimationEvaluateContext(AnimationGraphInstance& instance, const RequiredBones& required,
                              const AnimationGraphEvaluation& options, uint32 node) noexcept

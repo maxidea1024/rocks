@@ -32,7 +32,9 @@ namespace rocks {
 
 class AnimationStateMachineContext;
 class AnimationTransitionRequests;
+class AnimationTransitionStack;
 class AnimationValueContext;
+struct AnimationActiveTransition;
 struct AnimationMachineState;
 struct AnimationStateMachine;
 struct AnimationTransitionRequestOptions;
@@ -180,6 +182,7 @@ public:
 private:
     friend class AnimationEvaluateContext;
     friend class AnimationStateMachineContext;
+    friend class AnimationTransitionStack;
     friend class AnimationUpdateContext;
     friend class AnimationValueContext;
 
@@ -224,6 +227,9 @@ private:
     MachineState(const AnimationMachineNode& machine) const noexcept;
     // state가 비어 있으면 지금 상태다.
     Optional<FoundState> FindState(Name machine, Name state, uint32 condition) const noexcept;
+    // 상태 기계에서 진행 중인 그 전이 가운데 가장 새것이다. 없으면 nullptr이다.
+    const AnimationActiveTransition* FindActiveTransition(uint32 machine,
+                                                          uint32 transition) const noexcept;
     AnimationRemainingTime RemainingTime(const AnimationMachineState& state,
                                          uint64 enteredUpdate) const noexcept;
 

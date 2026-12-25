@@ -13,7 +13,9 @@ enum class AnimationGraphRole : uint32 {
     // 상태의 자세를 만든다.
     State = 2,
     // 전이나 분기점의 조건을 계산한다.
-    Condition = 3
+    Condition = 3,
+    // 전이하는 동안 두 상태의 자세를 섞는다.
+    Transition = 4
 };
 
 } // namespace rocks

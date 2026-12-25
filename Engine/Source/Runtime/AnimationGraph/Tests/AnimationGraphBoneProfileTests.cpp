@@ -165,6 +165,25 @@ TEST(AnimationGraphBoneProfile_TransitionInertial) {
     }
 }
 
+// 전이 그래프는 프로필을 쓰지 않는다. 없는 이름도 알리지 않는다.
+TEST(AnimationGraphBoneProfile_TransitionGraph) {
+    for (const StringView profile : {StringView("Half"), StringView("Nowhere")}) {
+        TransitionOptions options = With(profile);
+        options.mode = AnimationTransitionMode::Custom;
+        ProfileScene scene;
+        const AnimationValueRef toB = scene.Switch("ToB");
+        const uint32 a = scene.Stand("A", 0.0f);
+        const uint32 b = scene.Stand("B", Far);
+        const uint32 go = scene.machine.Go(a, b, toB, options);
+        scene.AddStates();
+        scene.Crossfade(go);
+        REQUIRE(scene.Start() && scene.binding->Warnings().IsEmpty());
+        CHECK(scene.Moves(0.25, 0.0f, 0.0f));
+        scene.On(toB);
+        CHECK(scene.Moves(0.25, 2.0f, 2.0f));
+    }
+}
+
 // --- 고르기 ---
 
 // 거짓이면 A(0), 참이면 B(8)를 1초에 걸쳐 고른다.

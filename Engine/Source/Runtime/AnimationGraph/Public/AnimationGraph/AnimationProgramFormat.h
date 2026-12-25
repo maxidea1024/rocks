@@ -10,7 +10,7 @@
 namespace rocks {
 
 // 표의 모양을 바꾸면 올린다. 쿠킹 처리기의 버전도 함께 올린다.
-inline constexpr uint32 AnimationProgramFormatVersion = 2;
+inline constexpr uint32 AnimationProgramFormatVersion = 3;
 
 // 표를 바이트로 적는다. 같은 표는 같은 바이트다. out은 먼저 비운다.
 //

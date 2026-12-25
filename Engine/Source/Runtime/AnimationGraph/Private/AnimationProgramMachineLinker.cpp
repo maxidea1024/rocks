@@ -44,6 +44,10 @@ Result<void> AnimationProgramLinker::LinkMachines() noexcept {
         return Result<void>::Failure(nodes.Error());
     }
 
+    if (auto sized = transitionOwners_.TryResize(tables_.transitions.Size()); !sized) {
+        return sized;
+    }
+
     HashSet<Name> names(allocator_);
     for (uint32 index = 0; index < machines_.Size(); ++index) {
         if (auto linked = LinkMachine(tables_.machines[index], index); !linked) {
@@ -62,7 +66,7 @@ Result<void> AnimationProgramLinker::LinkMachines() noexcept {
     }
 
     program_.machines_ = nodes.Value();
-    return FindPlayers();
+    return Result<void>::Success();
 }
 
 Result<void> AnimationProgramLinker::LinkMachine(const AnimationProgramMachine& table,
@@ -94,9 +98,18 @@ Result<void> AnimationProgramLinker::LinkTransitions(const AnimationProgramMachi
         return Result<void>::Failure(transitions.Error());
     }
 
-    for (usize index = 0; index < entries.Size(); ++index) {
+    for (uint32 index = 0; index < entries.Size(); ++index) {
         const AnimationProgramTransition& entry = entries[index];
         AnimationMachineTransition& transition = transitions.Value()[index];
+        TransitionOwner& owner = transitionOwners_[table.transitions.first + index];
+        // 한 전이를 두 상태 기계가 갖지 못한다.
+        if (owner.transition != nullptr) {
+            return LinkCorrupt();
+        }
+
+        owner.transition = &transition;
+        owner.machine = machine.index;
+        owner.index = index;
         if (entry.nodeType >= program_.nodeTypes_.Size() ||
             program_.nodeTypes_[entry.nodeType].type.kind != AnimationNodeKind::StateTransition ||
             entry.target >= table.states.count) {
@@ -109,13 +122,33 @@ Result<void> AnimationProgramLinker::LinkTransitions(const AnimationProgramMachi
         }
 
         transition.target = entry.target;
+        transition.input = entry.input;
         if (auto linked = LinkCondition(entry.condition, transition.condition); !linked) {
             return linked;
         }
     }
 
+    machines_[machine.index].transitions = transitions.Value();
     machine.transitions = transitions.Value();
     return Result<void>::Success();
+}
+
+bool AnimationProgramLinker::AreGraphInputsValid(const AnimationStateMachine& machine,
+                                                 uint32 stateInputs,
+                                                 usize poseInputs) const noexcept {
+    uint32 next = stateInputs;
+    for (const AnimationMachineTransition& transition : machine.transitions) {
+        // 분기점으로 가는 전이는 섞지 않는다.
+        const bool hasGraph = transition.mode == AnimationTransitionMode::Custom &&
+                              !machine.states[transition.target].isJunction;
+        if (transition.input != (hasGraph ? next : NoAnimationInput)) {
+            return false;
+        }
+
+        next += hasGraph ? 1 : 0;
+    }
+
+    return next == poseInputs;
 }
 
 Result<void> AnimationProgramLinker::LinkStates(const AnimationProgramMachine& table,
@@ -182,14 +215,15 @@ Result<void> AnimationProgramLinker::LinkStates(const AnimationProgramMachine& t
         }
     }
 
-    // 상태마다 pose 입력이 하나다. 분기점만 있는 상태 기계는 낼 pose가 없다.
     LinkedMachine& linked = machines_[machine.index];
-    if (inputs == 0 || inputs != program_.poses_[linked.pose].poses.Size()) {
+    linked.states = states.Value();
+    machine.states = states.Value();
+    // 상태마다 pose 입력이 하나다. 분기점만 있는 상태 기계는 낼 pose가 없다.
+    if (inputs == 0 ||
+        !AreGraphInputsValid(machine, inputs, program_.poses_[linked.pose].poses.Size())) {
         return LinkCorrupt();
     }
 
-    linked.states = states.Value();
-    machine.states = states.Value();
     return Result<void>::Success();
 }
 
@@ -214,7 +248,8 @@ Result<void> AnimationProgramLinker::LinkCondition(const AnimationProgramConditi
 }
 
 // 상태마다 그 안의 재생을 모은다(16.8절). 저장한 pose는 읽는 노드가 모두 이 상태 안에 있을 때만
-// 내려간다.
+// 내려간다. 상태에 든 상태 기계의 전이 그래프는 재생을 세지 않고 지나가기만 한다. 그 그래프가 읽는
+// 저장한 pose는 이 상태의 것이다.
 Result<void> AnimationProgramLinker::FindPlayers() noexcept {
     struct SavedPose {
         // 읽는 노드의 수와, 지금 상태에서 만난 수다.
@@ -270,7 +305,8 @@ Result<void> AnimationProgramLinker::FindPlayers() noexcept {
                 }
 
                 const AnimationPoseFunctions& functions = program_.PoseFunctions(pose);
-                if (functions.countsForRemainingTime != nullptr &&
+                if (pose.transition == NoAnimationTransition &&
+                    functions.countsForRemainingTime != nullptr &&
                     functions.countsForRemainingTime(pose.settings)) {
                     if (auto added = players.TryPushBack(node); !added) {
                         return added;

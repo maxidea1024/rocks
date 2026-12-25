@@ -53,5 +53,7 @@ Span<const AnimationNodeType> VectorNodes() noexcept;
 Span<const AnimationNodeType> StateMachineNodes() noexcept;
 // 상태의 시간과 가중을 읽는 값 노드다.
 Span<const AnimationNodeType> StateValueNodes() noexcept;
+// 전이 그래프의 두 pose 노드와, 전이의 시간을 읽는 값 노드다.
+Span<const AnimationNodeType> TransitionNodes() noexcept;
 
 } // namespace rocks::animation_nodes

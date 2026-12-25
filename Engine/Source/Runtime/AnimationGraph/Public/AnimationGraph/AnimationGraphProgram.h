@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AnimationGraph/AnimationNodeMemoryLayout.h>
+#include <AnimationGraph/AnimationProgramIndex.h>
 #include <AnimationGraph/AnimationProgramTables.h>
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <AnimationGraph/RegisteredAnimationNode.h>
@@ -49,6 +50,9 @@ struct AnimationPoseNode {
     // 노드의 상태와 공유 자료의 자리다(StateLayout, SharedLayout 안).
     usize stateOffset = 0;
     usize sharedOffset = 0;
+    // 전이 그래프의 노드면 상태 기계(Machines의 번호)와 전이(그 상태 기계 안에서 0부터 센 번호)다.
+    uint32 machine = NoAnimationMachine;
+    uint32 transition = NoAnimationTransition;
 };
 
 // 상태 기계 하나다(Docs/Design/AnimationGraph 16.6절).

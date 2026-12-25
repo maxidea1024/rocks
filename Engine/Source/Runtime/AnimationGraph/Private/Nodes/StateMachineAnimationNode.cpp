@@ -1,5 +1,6 @@
 #include "StateMachineAnimationNode.h"
 #include "../AnimationStateMachineContext.h"
+#include "../AnimationTransitionStack.h"
 
 #include <AnimationGraph/AnimationBindContext.h>
 #include <AnimationGraph/AnimationEvaluateContext.h>
@@ -44,8 +45,9 @@ Result<void> StateMachineShared::Bind(AnimationBindContext& context,
                                       const AnimationStateMachine& machine) noexcept {
     Array<Name> missing(profiles_.GetAllocator());
     for (uint32 index = 0; index < machine.transitions.Size(); ++index) {
+        // 전이 그래프는 프로필을 쓰지 않는다.
         const Name name = machine.transitions[index].boneProfile;
-        if (name.IsNone()) {
+        if (name.IsNone() || machine.transitions[index].mode == AnimationTransitionMode::Custom) {
             continue;
         }
 
@@ -401,13 +403,17 @@ Result<void> StateMachineNode::Follow(AnimationUpdateContext& update, Context& c
             RemoveOldest(1);
         }
 
-        ActiveTransition& active = active_[activeCount_];
-        active = ActiveTransition();
+        AnimationActiveTransition& active = active_[activeCount_];
+        active = AnimationActiveTransition();
         active.from = current_;
         active.to = transition.target;
         active.transition = found.transition;
         active.seconds = BlendSeconds(transition, found.lateSeconds);
         ++activeCount_;
+        // 이미 진행 중이던 전이 그래프도 처음부터 다시 한다(UE와 같다).
+        if (transition.mode == AnimationTransitionMode::Custom) {
+            update.ResetPose(transition.input);
+        }
     }
 
     UseRequests(found);
@@ -434,7 +440,7 @@ void StateMachineNode::ComputeWeights(const AnimationGraphBinding& binding,
     // 새것부터 자기 몫을 떼고 나머지를 앞의 전이에 넘긴다.
     float remaining = 1.0f;
     for (uint32 index = activeCount_; index > 0; --index) {
-        ActiveTransition& active = active_[index - 1];
+        AnimationActiveTransition& active = active_[index - 1];
         active.ratio = 1.0f;
         active.alpha = 1.0f;
         if (active.seconds > 0.0) {
@@ -510,11 +516,12 @@ Result<void> StateMachineNode::Finish(Context& context, const Settings& machine)
 
 void StateMachineNode::UpdateInputs(AnimationUpdateContext& update,
                                     const Settings& machine) noexcept {
-    // 한 상태가 여러 전이에 있을 수 있다. 분기점은 섞이지 않으므로 지금 상태일 때만 만난다.
+    // 한 상태가 여러 전이에 있을 수 있다.
     ++searchCount_;
-    const auto updateInput = [&](uint32 index) noexcept {
+    const auto updateState = [&](uint32 index) noexcept {
         const AnimationMachineState& state = machine.states[index];
         StateRecord& record = states_[index];
+        // 분기점은 섞이지 않으므로 지금 상태일 때만 만난다.
         if (state.isJunction || record.searched == searchCount_) {
             return;
         }
@@ -525,20 +532,74 @@ void StateMachineNode::UpdateInputs(AnimationUpdateContext& update,
         update.UpdatePose(state.input, record.weight, options);
     };
 
-    for (uint32 index = 0; index < activeCount_; ++index) {
-        updateInput(active_[index].from);
-        updateInput(active_[index].to);
+    if (activeCount_ == 0) {
+        updateState(current_);
+        return;
     }
 
-    updateInput(current_);
+    for (uint32 index = 0; index < activeCount_; ++index) {
+        const AnimationActiveTransition& active = active_[index];
+        const AnimationMachineTransition& transition = machine.transitions[active.transition];
+        const bool hasGraph = transition.mode == AnimationTransitionMode::Custom;
+        // 첫 전이가 아니면 떠나는 자세는 앞의 전이들의 결과다. 전이 그래프는 읽는 상태만 갱신한다.
+        if (index == 0 && (!hasGraph || transition.readsSource)) {
+            updateState(active.from);
+        }
+
+        if (!hasGraph || transition.readsTarget) {
+            updateState(active.to);
+        }
+
+        if (hasGraph && !IsRepeated(index)) {
+            // 이동은 상태의 몫으로만 한다.
+            AnimationPoseUpdate options;
+            options.rootMotion = Optional<float>(0.0f);
+            update.UpdatePose(transition.input, 1.0f, options);
+        }
+    }
 }
 
-void StateMachineNode::BlendTransition(const AnimationEvaluateContext& context,
-                                       const Settings& machine, const Shared& shared,
-                                       const ActiveTransition& active,
-                                       Span<const Transform3f> first,
-                                       Span<const Transform3f> second,
-                                       Span<Transform3f> out) noexcept {
+const AnimationActiveTransition* StateMachineNode::NewestActive(uint32 transition) const noexcept {
+    for (uint32 index = activeCount_; index > 0; --index) {
+        if (active_[index - 1].transition == transition) {
+            return &active_[index - 1];
+        }
+    }
+
+    return nullptr;
+}
+
+bool StateMachineNode::IsRepeated(uint32 index) const noexcept {
+    return NewestActive(active_[index].transition) != &active_[index];
+}
+
+Result<void> StateMachineNode::BlendTransition(const AnimationEvaluateContext& context,
+                                               const Settings& machine, const Shared& shared,
+                                               const AnimationActiveTransition& active,
+                                               AnimationTransitionStack& stack) noexcept {
+    const AnimationPoseBuffer& target = context.Input(machine.states[active.to].input);
+    auto blend = stack.BeginBlend();
+    if (!blend) {
+        return Result<void>::Failure(blend.Error());
+    }
+
+    const AnimationPoseBuffer& from = *blend.Value().from;
+    AnimationPoseBuffer& out = *blend.Value().out;
+    BlendPoses(context, machine, shared, active, from.Local(), target.Local(), out.Local());
+    auto curves = &from == &out
+                      ? LerpCurvesTo(out.Curves(), target.Curves(), active.alpha)
+                      : LerpCurves(out.Curves(), from.Curves(), target.Curves(), active.alpha);
+    if (curves) {
+        stack.EndBlend();
+    }
+
+    return curves;
+}
+
+void StateMachineNode::BlendPoses(const AnimationEvaluateContext& context, const Settings& machine,
+                                  const Shared& shared, const AnimationActiveTransition& active,
+                                  Span<const Transform3f> first, Span<const Transform3f> second,
+                                  Span<Transform3f> out) noexcept {
     const Span<const uint16> bones = context.Required().Evaluate();
     const PoseBlendProfile* const profile = shared.Profile(active.transition);
     if (profile == nullptr) {
@@ -561,43 +622,43 @@ Result<void> StateMachineNode::Evaluate(AnimationEvaluateContext& context, const
         return output ? Result<void>::Success() : Result<void>::Failure(output.Error());
     }
 
-    auto output = context.NewOutput();
-    if (!output) {
-        return Result<void>::Failure(output.Error());
-    }
-
-    const Span<const uint16> bones = context.Required().Evaluate();
-    const Span<Transform3f> local = output.Value()->Local();
-    CurveSet& curves = output.Value()->Curves();
     if (activeCount_ == 0) {
         // 갈 곳이 없는 분기점이다.
+        auto output = context.NewOutput();
+        if (!output) {
+            return Result<void>::Failure(output.Error());
+        }
+
+        const Span<const uint16> bones = context.Required().Evaluate();
         if (context.Space() == AnimationPoseSpace::Pose) {
-            ResetToReferencePose(context.Bones(), bones, local);
+            ResetToReferencePose(context.Bones(), bones, output.Value()->Local());
         } else {
-            ResetToAdditiveIdentity(bones, local);
+            ResetToAdditiveIdentity(bones, output.Value()->Local());
         }
 
         return Result<void>::Success();
     }
 
-    // 첫 전이는 두 입력을, 다음부터는 앞의 결과와 목적지를 섞는다. 같은 상태가 여러 번 나올 수 있어
-    // 입력은 읽기만 한다.
-    const AnimationPoseBuffer& first = context.Input(machine.states[active_[0].from].input);
-    const AnimationPoseBuffer& second = context.Input(machine.states[active_[0].to].input);
-    BlendTransition(context, machine, shared, active_[0], first.Local(), second.Local(), local);
-    if (auto blended = LerpCurves(curves, first.Curves(), second.Curves(), active_[0].alpha);
-        !blended) {
-        return blended;
+    // 오래된 전이부터 앞의 결과에 쌓는다. 같은 상태가 여러 번 나올 수 있어 입력은 읽기만 한다.
+    AnimationTransitionStack stack(context);
+    const uint32 source = machine.states[active_[0].from].input;
+    if (context.IsInputEvaluated(source)) {
+        stack.Start(source);
     }
 
-    for (uint32 index = 1; index < activeCount_; ++index) {
-        const AnimationPoseBuffer& next = context.Input(machine.states[active_[index].to].input);
-        BlendTransition(context, machine, shared, active_[index], local, next.Local(), local);
-        if (auto blended = LerpCurvesTo(curves, next.Curves(), active_[index].alpha); !blended) {
-            return blended;
+    for (uint32 index = 0; index < activeCount_; ++index) {
+        const AnimationActiveTransition& active = active_[index];
+        const AnimationMachineTransition& transition = machine.transitions[active.transition];
+        auto stacked = transition.mode == AnimationTransitionMode::Custom
+                           ? stack.EvaluateGraph(transition, machine.states[active.to].input,
+                                                 IsRepeated(index))
+                           : BlendTransition(context, machine, shared, active, stack);
+        if (!stacked) {
+            return stacked;
         }
     }
 
+    stack.Finish();
     return Result<void>::Success();
 }
 

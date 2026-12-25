@@ -213,6 +213,15 @@ TEST(AnimationProgramMachine_RejectsBadMachines) {
     CHECK(IsCorrupt(env, [](Tables& t) noexcept {
         t.tables.machines[1].states = AnimationProgramRange{2, 2};
     }));
+    // 두 상태 기계가 전이 하나를 함께 갖는다. 목적지는 둘 다에 있다.
+    for (const bool shares : {false, true}) {
+        CHECK(IsCorrupt(env, [shares](Tables& t) noexcept {
+                  t.tables.transitions[2].target = 0;
+                  if (shares) {
+                      t.tables.machines[1].transitions = AnimationProgramRange{2, 1};
+                  }
+              }) == shares);
+    }
 }
 
 TEST(AnimationProgramMachine_RejectsBadStates) {
@@ -327,7 +336,8 @@ TEST(AnimationProgramMachine_ConditionsHaveNoStatefulNodes) {
     };
     type.displayName = "Remembers";
     for (const AnimationNodePlacement placement :
-         {AnimationNodePlacement::Conditions, AnimationNodePlacement::PoseInputs}) {
+         {AnimationNodePlacement::Conditions, AnimationNodePlacement::PoseInputs,
+          AnimationNodePlacement::Transitions}) {
         type.placement = placement;
         auto id = env.nodes.Register(type, ModuleLease());
         REQUIRE(id);
@@ -336,7 +346,7 @@ TEST(AnimationProgramMachine_ConditionsHaveNoStatefulNodes) {
             t.tables.transitions[0].condition =
                 MakeCondition(t, TableBuilder::Result(command), {command});
         });
-        CHECK(isCorrupt == (placement == AnimationNodePlacement::PoseInputs));
+        CHECK(isCorrupt == (placement != AnimationNodePlacement::Conditions));
         REQUIRE(env.nodes.Unregister(id.Value()));
     }
 }
@@ -452,14 +462,23 @@ TEST(AnimationProgramMachine_BuiltInNodes) {
         {AnimationStateTransitionNodeKey, AnimationNodeKind::StateTransition, 2,
          Graph(AnimationGraphRole::Condition)},
         {AnimationConditionOutputNodeKey, AnimationNodeKind::ConditionOutput, 1, Graph()},
+        {AnimationTransitionSourceNodeKey, AnimationNodeKind::TransitionSource, 1, Graph()},
+        {AnimationTransitionTargetNodeKey, AnimationNodeKind::TransitionTarget, 1, Graph()},
     };
     for (const Case& entry : cases) {
         const RegisteredAnimationNode* const node = env.nodes.Find(entry.key);
         REQUIRE(node != nullptr);
         CHECK(node->type.kind == entry.kind && node->type.pins.Size() == entry.pins);
-        CHECK(node->type.ownedGraphs.Size() == (entry.graph ? 1u : 0u));
+        const bool isTransition = entry.kind == AnimationNodeKind::StateTransition;
+        CHECK(node->type.ownedGraphs.Size() == (isTransition ? 2u : entry.graph ? 1u : 0u));
         CHECK(!entry.graph ||
               node->type.ownedGraphs[0].domainRole == static_cast<uint32>(*entry.graph));
+        if (isTransition) {
+            // 전이 그래프는 쓸 때 만든다.
+            const auto& graph = node->type.ownedGraphs[1];
+            CHECK(graph.domainRole == static_cast<uint32>(AnimationGraphRole::Transition));
+            CHECK(!graph.createWithNode && node->type.ownedGraphs[0].createWithNode);
+        }
     }
 }
 

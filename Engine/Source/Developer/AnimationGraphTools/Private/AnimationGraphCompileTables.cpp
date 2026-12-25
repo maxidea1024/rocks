@@ -39,7 +39,7 @@ Result<void> AnimationGraphCompilation::OrderPoses() noexcept {
             continue;
         }
 
-        const Input& input = inputs[inputs.Size() - 1 - frame.next++];
+        const Input& input = InputToVisit(frame.node, frame.next++);
         if (!IsPoseInput(frame.node, input) || nodes_[input.source].visit == Visit::Done) {
             continue;
         }
@@ -62,6 +62,18 @@ Result<void> AnimationGraphCompilation::OrderPoses() noexcept {
     }
 
     return count > AnimationMaxNodes ? ReportTooLarge() : Result<void>::Success();
+}
+
+// 뒤의 입력부터다. 상태 기계는 상태를 모두 방문한 뒤에 전이 그래프를 방문한다. 그러면 표에서 전이
+// 그래프가 상태들보다 앞에 놓이고, 뒤에서부터 정하는 자세의 종류를 상태들에서 받을 수 있다.
+const AnimationGraphCompilation::Input&
+AnimationGraphCompilation::InputToVisit(uint32 index, uint32 at) const noexcept {
+    const Span<const Input> inputs = InputsOf(index);
+    const auto count = static_cast<uint32>(inputs.Size());
+    const uint32 states = KindOf(index) == AnimationNodeKind::StateMachine
+                              ? machines_[nodes_[index].machineItem].stateInputs
+                              : count;
+    return at < states ? inputs[states - 1 - at] : inputs[count - 1 - (at - states)];
 }
 
 Result<void> AnimationGraphCompilation::BuildCommands() noexcept {
@@ -229,6 +241,14 @@ Result<void> AnimationGraphCompilation::BuildMachines() noexcept {
         }
     }
 
+    // 전이의 번호가 모두 정해졌다.
+    for (const uint32 index : poseOrder_) {
+        if (IsInTransitionGraph(index)) {
+            const uint32 owner = scopes_[nodes_[index].scope].owner;
+            tables_.poses[nodes_[index].pose].transition = nodes_[owner].transition;
+        }
+    }
+
     const bool tooLarge = tables_.states.Size() > AnimationMaxNodes ||
                           tables_.transitions.Size() > AnimationMaxNodes ||
                           tables_.outgoing.Size() > AnimationMaxRequiredCommands ||
@@ -271,31 +291,40 @@ Result<void> AnimationGraphCompilation::BuildMachine(const Machine& machine) noe
         }
     }
 
+    uint32 nextInput = machine.stateInputs;
     for (const MachineTransition& transition : TransitionsOf(machine)) {
-        auto type = AppendNodeType(*nodes_[transition.node].type);
-        if (!type) {
-            return Result<void>::Failure(type.Error());
-        }
-
-        AnimationProgramTransition entry;
-        entry.nodeType = type.Value();
-        entry.target = transition.target;
-        if (auto appended = AppendProperties(transition.node, entry.properties); !appended) {
-            return appended;
-        }
-
-        if (auto appended =
-                AppendCondition(transition.automatic ? None : transition.node, entry.condition);
-            !appended) {
-            return appended;
-        }
-
-        if (auto pushed = tables_.transitions.TryPushBack(entry); !pushed) {
-            return pushed;
+        if (auto built = BuildTransition(transition, nextInput); !built) {
+            return built;
         }
     }
 
     return tables_.machines.TryPushBack(out);
+}
+
+// nextInput은 전이 그래프의 결과를 받을 다음 pose 입력이다.
+Result<void> AnimationGraphCompilation::BuildTransition(const MachineTransition& transition,
+                                                        uint32& nextInput) noexcept {
+    auto type = AppendNodeType(*nodes_[transition.node].type);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    AnimationProgramTransition entry;
+    entry.nodeType = type.Value();
+    entry.target = transition.target;
+    entry.input = transition.custom ? nextInput++ : NoAnimationInput;
+    if (auto appended = AppendProperties(transition.node, entry.properties); !appended) {
+        return appended;
+    }
+
+    if (auto appended =
+            AppendCondition(transition.automatic ? None : transition.node, entry.condition);
+        !appended) {
+        return appended;
+    }
+
+    nodes_[transition.node].transition = static_cast<uint32>(tables_.transitions.Size());
+    return tables_.transitions.TryPushBack(entry);
 }
 
 Result<void> AnimationGraphCompilation::AppendCondition(uint32 owner,

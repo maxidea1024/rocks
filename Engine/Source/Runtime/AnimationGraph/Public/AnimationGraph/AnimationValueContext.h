@@ -9,6 +9,8 @@
 
 namespace rocks {
 
+struct AnimationActiveTransition;
+
 // 값 노드의 계산 함수가 받는 문맥이다(Docs/Design/AnimationGraph 13.3절). 한 인스턴스를 계산하는
 // 스레드 하나만 쓴다.
 //
@@ -56,6 +58,14 @@ public:
     // 요청을 쓴 것이 된다. 상태 기계의 조건이 아니면 거짓이다.
     bool IsTransitionRequested(Name name) const noexcept;
 
+    // 이 전이 그래프를 가진 전이의 시간이다(17.4절). 순서대로 흐른 시간(초), 섞는 시간(초), 둘의
+    // 비율(0–1), 그 비율에 전이의 곡선을 적용한 것이다. 같은 전이가 두 번 진행 중이면 가장
+    // 새것이다. 섞는 시간이 0이면 비율은 1이다. 전이 그래프가 아니면 시간은 0이고 비율은 1이다.
+    float TransitionSeconds() const noexcept;
+    float TransitionDuration() const noexcept;
+    float TransitionFraction() const noexcept;
+    float TransitionAlpha() const noexcept;
+
     // 그래프의 커브 표다. index는 AnimationSettingsReader::ReadReference가 준 번호다.
     const TangentCurve& Curve(uint32 index) const noexcept {
         return frame_.curves[index];
@@ -73,6 +83,8 @@ public:
 
 private:
     AnimationRemainingTime StateRemaining(Name machine, Name state) const noexcept;
+    // 진행 중이 아니면 nullptr이다.
+    const AnimationActiveTransition* ActiveTransition() const noexcept;
 
     AnimationValueFrame frame_;
     bool hasInvalid_ = false;

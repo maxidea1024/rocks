@@ -12,8 +12,9 @@ constexpr uint64 MaxAttempts = 4096;
 
 // A, B, C를 차례로 돌며 알림과 기록과 관성 요청을 낸다. 인스턴스는 시험이 만든다.
 struct FailureScene : MachineScene {
-    // transitions는 갱신마다 하는 전이의 수다. mixes면 상태 기계를 weight로 섞는다.
-    explicit FailureScene(uint32 transitions = 1, bool mixes = false) noexcept
+    // transitions는 갱신마다 하는 전이의 수다. mixes면 상태 기계를 weight로 섞고, graphs면 전이
+    // 그래프로 섞는다.
+    explicit FailureScene(uint32 transitions = 1, bool mixes = false, bool graphs = false) noexcept
         : failing(clips.allocator) {
         const uint32 a = Hold("A", 1.0f, {true, "AIn", "AOut", "AFull", "AGone"});
         const uint32 b = Hold("B", 3.0f, {true, "BIn", "BOut", "BFull", "BGone"});
@@ -25,9 +26,12 @@ struct FailureScene : MachineScene {
         options.started = "Start";
         options.ended = "End";
         options.interrupted = "Stop";
-        (void)machine.Go(a, b, always, options);
-        (void)machine.Go(b, c, always, options);
-        (void)machine.Go(c, a, always, options);
+        options.mode = graphs ? AnimationTransitionMode::Custom : AnimationTransitionMode::Standard;
+        const uint32 links[] = {
+            machine.Go(a, b, always, options),
+            machine.Go(b, c, always, options),
+            machine.Go(c, a, always, options),
+        };
         (void)t.Pose(AnimationOutputNodeKey, {1});
         if (mixes) {
             weight = Float("Weight", 1.0f);
@@ -39,6 +43,12 @@ struct FailureScene : MachineScene {
         machineOptions.maxTransitions = transitions;
         machineOptions.skipFirstTransition = false;
         (void)AddMachine(a, machineOptions);
+        for (const uint32 link : links) {
+            if (graphs) {
+                Crossfade(link);
+            }
+        }
+
         // 표를 먼저 만들어 두고 시험하는 할당만 실패시킨다.
         auto made = Bind(Memory());
         started = made.IsOk() && pose.Reset(clips.bones);
@@ -53,8 +63,7 @@ struct FailureScene : MachineScene {
     bool started = false;
 };
 
-TEST(AnimationGraphMachineMemory_CreateFailsAtEveryAllocation) {
-    FailureScene scene;
+void CreateFailsAtEveryAllocation(FailureScene& scene) noexcept {
     REQUIRE(scene.started);
     bool created = false;
     uint64 failures = 0;
@@ -69,6 +78,13 @@ TEST(AnimationGraphMachineMemory_CreateFailsAtEveryAllocation) {
 
     scene.failing.DisableFailure();
     CHECK(created && failures > 0);
+}
+
+TEST(AnimationGraphMachineMemory_CreateFailsAtEveryAllocation) {
+    FailureScene plain;
+    CreateFailsAtEveryAllocation(plain);
+    FailureScene graphs(1, false, true);
+    CreateFailsAtEveryAllocation(graphs);
 }
 
 // 갱신이 실패해도 이미 바뀐 상태의 기록은 다음에 성공한 갱신이 함께 준다.
@@ -158,8 +174,7 @@ TEST(AnimationGraphMachineMemory_FailedEntryThenSkipped) {
     CHECK(updated && kept > 0);
 }
 
-TEST(AnimationGraphMachineMemory_FailedEvaluationChangesNothing) {
-    FailureScene scene;
+void FailedEvaluationChangesNothing(FailureScene& scene) noexcept {
     REQUIRE(scene.started);
     bool evaluated = false;
     uint64 failures = 0;
@@ -188,10 +203,16 @@ TEST(AnimationGraphMachineMemory_FailedEvaluationChangesNothing) {
     CHECK(evaluated && failures > 0);
 }
 
-TEST(AnimationGraphMachineMemory_StopsAllocatingAfterAWhile) {
+TEST(AnimationGraphMachineMemory_FailedEvaluationChangesNothing) {
+    FailureScene plain;
+    FailedEvaluationChangesNothing(plain);
+    FailureScene graphs(1, false, true);
+    FailedEvaluationChangesNothing(graphs);
+}
+
+void StopsAllocatingAfterAWhile(FailureScene& scene) noexcept {
     constexpr uint32 WarmUpdates = 64;
     constexpr uint32 Updates = 64;
-    FailureScene scene;
     REQUIRE(scene.started);
     AnimationGraphInstance instance(scene.failing);
     REQUIRE(instance.Initialize(scene.binding));
@@ -216,6 +237,14 @@ TEST(AnimationGraphMachineMemory_StopsAllocatingAfterAWhile) {
 
     CHECK(scene.failing.Attempts() == 0);
     scene.failing.DisableFailure();
+}
+
+TEST(AnimationGraphMachineMemory_StopsAllocatingAfterAWhile) {
+    FailureScene plain;
+    StopsAllocatingAfterAWhile(plain);
+    // 같은 전이가 여러 번 쌓인다.
+    FailureScene graphs(1, false, true);
+    StopsAllocatingAfterAWhile(graphs);
 }
 
 } // namespace animation_graph_machine_memory_tests

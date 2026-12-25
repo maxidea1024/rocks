@@ -56,6 +56,12 @@ constexpr nodegraph::OwnedGraphRole StateGraphs[] = {
     {static_cast<uint32>(AnimationGraphRole::State), "State", true},
 };
 
+// 전이 그래프는 Custom일 때만 쓰므로 전이와 함께 만들지 않는다.
+constexpr nodegraph::OwnedGraphRole TransitionGraphs[] = {
+    {static_cast<uint32>(AnimationGraphRole::Condition), "Condition", true},
+    {static_cast<uint32>(AnimationGraphRole::Transition), "Transition", false},
+};
+
 constexpr nodegraph::OwnedGraphRole ConditionGraphs[] = {
     {static_cast<uint32>(AnimationGraphRole::Condition), "Condition", true},
 };
@@ -152,7 +158,7 @@ Result<void> ReadTransition(AnimationSettingsReader& reader,
     }
 
     // 관성은 자기 곡선으로 줄어든다.
-    if (out.mode == AnimationTransitionMode::Standard) {
+    if (out.mode != AnimationTransitionMode::Inertial) {
         if (auto read = ReadEasing(reader, out.easing); !read) {
             return read;
         }
@@ -172,7 +178,7 @@ Result<void> CollectTransitionReferences(nodegraph::NodePropertyReader& properti
     AnimationTransitionMode mode = AnimationTransitionMode::Standard;
     AnimationPropertyFields fields(properties);
     fields.Enum("mode", AnimationTransitionModeCount, mode);
-    if (auto read = fields.Finish(); !read || mode != AnimationTransitionMode::Standard) {
+    if (auto read = fields.Finish(); !read || mode == AnimationTransitionMode::Inertial) {
         return read;
     }
 
@@ -230,7 +236,7 @@ constexpr AnimationNodeType StateMachineTable[] = {
     WithReferences(
         WithSettings<AnimationMachineTransition, &ReadTransition>(
             StructuralNode(AnimationNodeKind::StateTransition, AnimationStateTransitionNodeKey,
-                           "Transition", StateTransitionPins, ConditionGraphs,
+                           "Transition", StateTransitionPins, TransitionGraphs,
                            "Moves to another state when its condition is true."),
             &GeneratedType<AnimationStateTransitionProperties>::Schema),
         &CollectTransitionReferences),

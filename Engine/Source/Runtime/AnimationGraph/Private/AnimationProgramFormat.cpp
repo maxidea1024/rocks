@@ -20,10 +20,10 @@ constexpr usize MinReferenceBytes = 1 + GuidBytes;
 constexpr usize MinParameterBytes = 6;
 constexpr usize MinConstantBytes = 2;
 constexpr usize MinCommandBytes = 12;
-constexpr usize MinPoseBytes = 25;
+constexpr usize MinPoseBytes = 29;
 constexpr usize MinMachineBytes = 16;
 constexpr usize MinStateBytes = 24;
-constexpr usize MinTransitionBytes = 24;
+constexpr usize MinTransitionBytes = 28;
 
 class ProgramWriter {
 public:
@@ -181,6 +181,7 @@ private:
         writer_.WriteU32LE(pose.required.first);
         writer_.WriteU32LE(pose.required.count);
         writer_.WriteU8(static_cast<uint8>(pose.space));
+        writer_.WriteU32LE(pose.transition);
         WriteProperties(pose.properties);
     }
 
@@ -211,6 +212,7 @@ private:
             writer_.WriteU32LE(transition.nodeType);
             writer_.WriteU32LE(transition.target);
             WriteCondition(transition.condition);
+            writer_.WriteU32LE(transition.input);
             WriteProperties(transition.properties);
         }
     }
@@ -464,6 +466,7 @@ private:
             pose.required.first = reader_.ReadU32LE();
             pose.required.count = reader_.ReadU32LE();
             pose.space = ReadEnum<AnimationPoseSpace>(AnimationPoseSpaceCount);
+            pose.transition = reader_.ReadU32LE();
             pose.properties = ReadProperties();
             Push(out_.poses, pose);
         }
@@ -496,6 +499,7 @@ private:
         transition.nodeType = reader_.ReadU32LE();
         transition.target = reader_.ReadU32LE();
         transition.condition = ReadCondition();
+        transition.input = reader_.ReadU32LE();
         transition.properties = ReadProperties();
         return transition;
     }

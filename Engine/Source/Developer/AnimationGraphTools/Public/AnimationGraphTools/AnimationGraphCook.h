@@ -12,7 +12,7 @@ namespace rocks {
 // 버전의 끝 번호를 올린다. 노드의 버전은 WriteSettingsKey가 따로 적는다.
 inline constexpr NuggetProcessorId AnimationGraphCookProcessorId{
     Guid{0x524f434b414e4752ull, 0x0000000000000001ull},
-    Guid{0x524f434b414e4756ull, 0x0000000000000003ull}};
+    Guid{0x524f434b414e4756ull, 0x0000000000000004ull}};
 
 // 애니메이션 그래프의 쿠킹 처리기다(Docs/Design/AnimationGraph 13.10절). 문서를 다시 컴파일해 쿠킹
 // 패키지에 싣는다. 편집한 에셋은 바뀌지 않는다.

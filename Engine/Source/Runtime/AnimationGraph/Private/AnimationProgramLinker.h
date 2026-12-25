@@ -17,7 +17,7 @@ public:
                            AnimationGraphProgram& program) noexcept
         : tables_(tables), nodes_(nodes), names_(names), allocator_(allocator), program_(program),
           resultTypes_(allocator), resultCommands_(allocator), pins_(allocator),
-          machines_(allocator) {
+          machines_(allocator), transitionOwners_(allocator) {
     }
 
     Result<void> Link() noexcept;
@@ -42,13 +42,23 @@ private:
                                  AnimationStateMachine& machine) noexcept;
     Result<void> LinkCondition(const AnimationProgramCondition& table,
                                AnimationCondition& out) noexcept;
+    // Custom인 전이의 입력이 상태들 뒤에 차례로 이어지는지 본다.
+    bool AreGraphInputsValid(const AnimationStateMachine& machine, uint32 stateInputs,
+                             usize poseInputs) const noexcept;
     Result<void> FindPlayers() noexcept;
+    // 전이 그래프의 노드를 전이에 잇고 확인한다(AnimationProgramTransitionLinker.cpp).
+    Result<void> LinkTransitionGraphs(Span<AnimationPoseNode> poses) noexcept;
+    Result<void> AssignTransitionNodes(Span<AnimationPoseNode> poses, Span<uint32> counts) noexcept;
+    bool AreGraphEdgesValid(Span<const AnimationPoseNode> poses) const noexcept;
+    Result<void> ListTransitionNodes(Span<uint32> counts) noexcept;
+    // 상태 기계마다 상태들의 자세가 어떤 종류인지다.
+    Result<void> FindStateSpaces(Span<const AnimationPoseNode> poses,
+                                 Array<AnimationPoseSpace>& out) noexcept;
     Result<void> FindComponentInertia(Span<const AnimationPoseNode> poses) noexcept;
     Result<void> CheckRequired() noexcept;
     // 목록 하나를 본다. mark는 목록마다 다르고 1 이상이다.
     bool IsRequiredValid(Span<const uint32> required, Span<const AnimationValueRef> inputs,
-                         AnimationNodePlacement excluded, uint32 mark,
-                         Span<uint32> marks) const noexcept;
+                         AnimationValueUse use, uint32 mark, Span<uint32> marks) const noexcept;
 
     // 노드의 속성을 확인하고 설정을 만든다. 핀은 pins_에 남는다. memory를 주면 거기에 만든다.
     Result<void*> LinkNode(uint32 nodeType, AnimationProgramRange properties,
@@ -80,12 +90,22 @@ private:
     struct LinkedMachine {
         uint32 pose = 0;
         AnimationStateMachine* machine = nullptr;
-        // 상태의 재생 목록은 모든 상태를 채운 뒤에 적는다.
+        // 상태의 재생 목록과 전이의 노드 목록은 모든 상태 기계를 채운 뒤에 적는다.
         Span<AnimationMachineState> states;
+        Span<AnimationMachineTransition> transitions;
+    };
+
+    // 표의 전이 하나가 어느 상태 기계의 몇째 전이인지다.
+    struct TransitionOwner {
+        AnimationMachineTransition* transition = nullptr;
+        uint32 machine = 0;
+        uint32 index = 0;
     };
 
     // pose 번호가 커지는 순서다.
     Array<LinkedMachine> machines_;
+    // 표의 전이마다 하나다. 어느 상태 기계에도 없는 전이면 transition이 nullptr이다.
+    Array<TransitionOwner> transitionOwners_;
 };
 
 } // namespace rocks

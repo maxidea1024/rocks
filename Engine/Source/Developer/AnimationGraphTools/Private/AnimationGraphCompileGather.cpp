@@ -11,6 +11,24 @@
 // 출력에서 입력을 따라 내려가며 쓰는 노드를 모은다.
 namespace rocks {
 
+namespace {
+
+StringView PlacementMessage(AnimationNodePlacement placement) noexcept {
+    switch (placement) {
+    case AnimationNodePlacement::Conditions:
+        return "The node can only be used in a transition condition";
+    case AnimationNodePlacement::Transitions:
+        return "The node can only be used in a transition graph";
+    case AnimationNodePlacement::Anywhere:
+    case AnimationNodePlacement::PoseInputs:
+        break;
+    }
+
+    return "The node cannot be used in this graph";
+}
+
+} // namespace
+
 Result<void> AnimationGraphCompilation::Gather() noexcept {
     if (auto reached = Reach(output_); !reached) {
         return reached;
@@ -93,10 +111,7 @@ Result<void> AnimationGraphCompilation::Open(uint32 index) noexcept {
     }
 
     if (!CanPlaceAnimationNode(role, *type)) {
-        return Report(Code::NodeNotAllowed, index, Name(),
-                      type->placement == AnimationNodePlacement::Conditions
-                          ? StringView("The node can only be used in a transition condition")
-                          : StringView("The node cannot be used in this graph"));
+        return Report(Code::NodeNotAllowed, index, Name(), PlacementMessage(type->placement));
     }
 
     if (type->properties != nullptr) {
@@ -225,13 +240,14 @@ Result<void> AnimationGraphCompilation::OpenSavedPoseInput(uint32 index) noexcep
                             "The graph has no saved pose named '{}'", text.Value());
     }
 
-    // 이 그래프이거나 그 바깥의 것만 읽는다. 다른 상태의 것은 그 상태가 쉬는 동안 멈춰 있다.
+    // 이 그래프이거나 그 바깥의 것만 읽는다. 다른 상태나 전이의 것은 그것이 쉬는 동안 멈춰 있다.
     uint32 scope = node.scope;
     while (scope != nodes_[*saved].scope) {
         const uint32 owner = scopes_[scope].owner;
         if (owner == None) {
             return ReportFormat(Code::SavedPoseOutOfReach, index, Name(),
-                                "The saved pose '{}' belongs to another state", text.Value());
+                                "The saved pose '{}' belongs to another state or transition",
+                                text.Value());
         }
 
         scope = nodes_[owner].scope;

@@ -444,6 +444,89 @@ TEST(AnimationMachineDiagnostics_NodesInTheWrongGraph) {
     CHECK(scene.FailsOnlyWith(Code::NodeNotAllowed, pose, scene.go.graph));
 }
 
+// 전이 그래프의 오류는 상태의 그래프와 같은 코드로 그 그래프에 알린다.
+TEST(AnimationMachineDiagnostics_TransitionGraphs) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    {
+        TwoStateDocument scene(env, BlendsWithGraph());
+        CHECK(scene.FailsOnlyWith(Code::MissingSubgraph, scene.go.node, scene.machine.graph));
+        const auto graph = scene.AddEmptyTransitionGraph(scene.go.node);
+        CHECK(scene.FailsOnlyWith(Code::MissingPoseInput, graph.result, graph.graph));
+        scene.Find(graph.graph).nodes.Clear();
+        CHECK(scene.FailsOnlyWith(Code::MissingOutput, Guid{}, graph.graph));
+    }
+
+    {
+        TwoStateDocument scene(env, BlendsWithGraph());
+        const auto graph = scene.AddCrossfade(scene.go.node);
+        const Guid second = scene.AddTo(graph.graph, AnimationOutputNodeKey, scene.NoProperties());
+        CHECK(scene.FailsOnlyWith(Code::DuplicateOutput, second, graph.graph));
+    }
+
+    {
+        // 상태 기계는 놓을 수 없다.
+        TwoStateDocument scene(env, BlendsWithGraph());
+        const auto graph = scene.AddEmptyTransitionGraph(scene.go.node);
+        const auto inner = scene.AddMachine("Inner", graph.graph);
+        scene.Enter(inner, scene.AddState(inner.graph, "Idle").node);
+        scene.ConnectIn(graph.graph, inner.node, "Pose", graph.result, "Result");
+        CHECK(scene.FailsOnlyWith(Code::NodeNotAllowed, inner.node, graph.graph));
+    }
+
+    {
+        // 전이 그래프의 노드는 상태에 놓을 수 없다.
+        TwoStateDocument scene(env);
+        const auto state = scene.AddEmptyState(scene.machine.graph, "Other");
+        const Guid source = scene.ShowIn(state, AnimationTransitionSourceNodeKey);
+        CHECK(scene.FailsOnlyWith(Code::NodeNotAllowed, source, state.graph));
+    }
+
+    {
+        TwoStateDocument scene(env, {}, TestCondition::None);
+        const Guid condition = scene.go.graph;
+        const Guid value =
+            scene.AddTo(condition, AnimationTransitionAlphaNodeKey, scene.NoProperties());
+        const Guid less = scene.AddTo(condition, "Animation.Less.Float", scene.NoProperties());
+        scene.ConnectIn(condition, value, "Value", less, "A");
+        scene.ConnectIn(condition, less, "Result", scene.go.result, "Result");
+        CHECK(scene.FailsOnlyWith(Code::NodeNotAllowed, value, condition));
+    }
+
+    // 안에 저장한 자세는 바깥에서 읽지 못한다.
+    TwoStateDocument scene(env, BlendsWithGraph());
+    const auto graph = scene.AddCrossfade(scene.go.node);
+    const Guid save =
+        scene.AddTo(graph.graph, AnimationSavePoseNodeKey, env.SavedPoseName("Local"));
+    scene.ConnectIn(graph.graph,
+                    scene.AddTo(graph.graph, AnimationReferencePoseNodeKey, scene.NoProperties()),
+                    "Pose", save, "Pose");
+    const auto other = scene.AddEmptyState(scene.machine.graph, "Other");
+    const Guid use = scene.AddTo(other.graph, AnimationUsePoseNodeKey, env.SavedPoseName("Local"));
+    scene.ConnectIn(other.graph, use, "Pose", other.result, "Result");
+    CHECK(scene.FailsOnlyWith(Code::SavedPoseOutOfReach, use, other.graph));
+}
+
+// 전이 그래프의 결과는 상태들과 같은 종류의 자세다.
+TEST(AnimationMachineDiagnostics_TransitionGraphSpaces) {
+    ToolsEnv env;
+    REQUIRE(env.ready);
+    {
+        TwoStateDocument scene(env, BlendsWithGraph());
+        const auto graph = scene.AddEmptyTransitionGraph(scene.go.node);
+        (void)scene.ShowIn(graph, AnimationAdditiveIdentityNodeKey);
+        CHECK(scene.FailsOnlyWith(Code::AdditiveMismatch, scene.machine.node));
+    }
+
+    // 상태끼리 다르면 전이 그래프가 있어도 한 번만 알린다.
+    TwoStateDocument scene(env, BlendsWithGraph());
+    (void)scene.AddCrossfade(scene.go.node);
+    const auto other = scene.AddEmptyState(scene.machine.graph, "Other");
+    (void)scene.ShowIn(other, AnimationAdditiveIdentityNodeKey);
+    (void)scene.Go(scene.machine.graph, scene.run.node, other.node);
+    CHECK(scene.FailsOnlyWith(Code::AdditiveMismatch, scene.machine.node));
+}
+
 TEST(AnimationMachineDiagnostics_TransitionProperties) {
     ToolsEnv env;
     REQUIRE(env.ready);

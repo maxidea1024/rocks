@@ -88,7 +88,8 @@ ROCKS_ANIMATIONGRAPH_API Result<void> CollectAnimationNodePins(const AnimationNo
                                                                AnimationNodePinList& pins) noexcept;
 
 // 노드의 자세 규칙이다. Pose는 서술의 poseRule이고, 저장과 읽기와 상태 기계는 입력과 같고, 출력은
-// 보통 자세만 받는다. 다른 종류에는 뜻이 없다.
+// 보통 자세만 받는다. 다른 종류에는 뜻이 없다. 전이 그래프의 두 pose 노드는 입력이 없고 상태 기계의
+// 상태들을 따른다.
 constexpr AnimationPoseRule AnimationNodePoseRule(const AnimationNodeType& type) noexcept {
     if (type.kind == AnimationNodeKind::Pose) {
         return type.poseRule;

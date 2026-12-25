@@ -73,9 +73,11 @@ Result<void>
 AnimationGraphInstance::EvaluateNodes(const RequiredBones& required,
                                       const AnimationGraphEvaluation& options) noexcept {
     CountReaders();
-    // 주는 노드가 뒤에 있으므로 차례가 오면 입력의 결과가 모두 있다.
+    const Span<const AnimationPoseNode> poses = Program().Poses();
+    // 주는 노드가 뒤에 있으므로 차례가 오면 입력의 결과가 모두 있다. 전이 그래프의 노드는 떠나는
+    // 자세가 정해진 뒤에 상태 기계가 평가한다(AnimationTransitionStack).
     for (uint32 node = static_cast<uint32>(records_.Size()); node > 0; --node) {
-        if (!IsEvaluated(node - 1)) {
+        if (poses[node - 1].transition != NoAnimationTransition || !IsEvaluated(node - 1)) {
             continue;
         }
 

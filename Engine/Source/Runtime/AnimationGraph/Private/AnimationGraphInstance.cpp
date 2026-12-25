@@ -198,7 +198,11 @@ Result<void> AnimationGraphInstance::UpdateNode(uint32 node) noexcept {
     }
 
     if (!HasAnimationPoseFunctions(pose.kind)) {
-        RequestPose(node, pose.poses[0], 1.0f, AnimationPoseUpdate());
+        // 전이 그래프의 두 pose 노드에는 입력이 없다. 상태 기계가 그 상태를 갱신한다.
+        if (!pose.poses.IsEmpty()) {
+            RequestPose(node, pose.poses[0], 1.0f, AnimationPoseUpdate());
+        }
+
         record.updated = update_;
         return Result<void>::Success();
     }

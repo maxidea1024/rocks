@@ -175,10 +175,10 @@ struct GraphScene {
     }
 
     // 속성이 있는 노드는 모두 기본값인 Record를 갖는다. 편집기가 만드는 새 노드와 같다.
-    Guid Add(StringView type) noexcept {
+    Array<uint8> DefaultsOf(StringView type) noexcept {
         const AnimationNodeType* found = env.documentNodes.Catalog().Find(env.N(type));
         if (found == nullptr || found->properties == nullptr) {
-            return AddTo(MainGraphId, type, Array<uint8>(env.Memory()));
+            return Array<uint8>(env.Memory());
         }
 
         nodegraph::NodePropertyWriter writer(env.Memory(), found->properties());
@@ -187,7 +187,11 @@ struct GraphScene {
             platform::Fatal("Animation graph test properties were not written");
         }
 
-        return AddTo(MainGraphId, type, properties.Value());
+        return Move(properties.Value());
+    }
+
+    Guid Add(StringView type) noexcept {
+        return AddTo(MainGraphId, type, DefaultsOf(type));
     }
 
     Guid Add(StringView type, const Array<uint8>& properties) noexcept {

@@ -195,6 +195,40 @@ nodegraph::ConnectVerdict ConnectStructure(const nodegraph::ConnectQuery& query,
     return verdict;
 }
 
+// 새 그래프에 드는 노드와 그 자리다.
+struct DefaultNode {
+    StringView key;
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+constexpr DefaultNode PoseGraphNodes[] = {{AnimationOutputNodeKey}};
+constexpr DefaultNode MachineGraphNodes[] = {{AnimationStateEntryNodeKey}};
+constexpr DefaultNode ConditionGraphNodes[] = {{AnimationConditionOutputNodeKey}};
+// 두 상태의 자세가 결과의 왼쪽에 위아래로 놓인다.
+constexpr DefaultNode TransitionGraphNodes[] = {
+    {AnimationOutputNodeKey},
+    {AnimationTransitionSourceNodeKey, -400.0f, -80.0f},
+    {AnimationTransitionTargetNodeKey, -400.0f, 80.0f},
+};
+
+// 모르는 역할이면 비어 있다.
+Span<const DefaultNode> DefaultNodesOf(AnimationGraphRole role) noexcept {
+    switch (role) {
+    case AnimationGraphRole::Main:
+    case AnimationGraphRole::State:
+        return PoseGraphNodes;
+    case AnimationGraphRole::StateMachine:
+        return MachineGraphNodes;
+    case AnimationGraphRole::Condition:
+        return ConditionGraphNodes;
+    case AnimationGraphRole::Transition:
+        return TransitionGraphNodes;
+    }
+
+    return {};
+}
+
 } // namespace
 
 Name AnimationGraphSchema::Domain() const noexcept {
@@ -315,40 +349,38 @@ AnimationGraphSchema::CreateDefaultNodes(nodegraph::GraphRole role, uint32 domai
         return Result<void>::Success();
     }
 
-    StringView key;
-    switch (role == nodegraph::GraphRole::Main ? AnimationGraphRole::Main
-                                               : static_cast<AnimationGraphRole>(domainRole)) {
-    case AnimationGraphRole::Main:
-    case AnimationGraphRole::State:
-        key = AnimationOutputNodeKey;
-        break;
-    case AnimationGraphRole::StateMachine:
-        key = AnimationStateEntryNodeKey;
-        break;
-    case AnimationGraphRole::Condition:
-        key = AnimationConditionOutputNodeKey;
-        break;
-    }
-
-    // 모르는 역할이면 key가 비어 있어 찾지 못한다.
-    const Name type = catalog_.FindName(key);
-    const AnimationNodeType* created = catalog_.Find(type);
-    if (created == nullptr) {
+    const Span<const DefaultNode> defaults = DefaultNodesOf(
+        role == nodegraph::GraphRole::Main ? AnimationGraphRole::Main
+                                           : static_cast<AnimationGraphRole>(domainRole));
+    if (defaults.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    auto id = ids.Next();
-    if (!id) {
-        return Result<void>::Failure(id.Error());
+    for (const DefaultNode& entry : defaults) {
+        const Name type = catalog_.FindName(entry.key);
+        const AnimationNodeType* created = catalog_.Find(type);
+        if (created == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        auto id = ids.Next();
+        if (!id) {
+            return Result<void>::Failure(id.Error());
+        }
+
+        nodegraph::GraphNode node(scratch_);
+        node.id = id.Value();
+        node.type = type;
+        node.typeSchemaVersion = created->version;
+        nodegraph::NodeLayout layout(scratch_);
+        layout.node = node.id;
+        layout.position = Vec2{entry.x, entry.y};
+        if (auto added = out.AddNode(graph, node, layout); !added) {
+            return added;
+        }
     }
 
-    nodegraph::GraphNode node(scratch_);
-    node.id = id.Value();
-    node.type = type;
-    node.typeSchemaVersion = created->version;
-    nodegraph::NodeLayout layout(scratch_);
-    layout.node = node.id;
-    return out.AddNode(graph, node, layout);
+    return Result<void>::Success();
 }
 
 bool AnimationGraphSchema::CanPlaceNode(const nodegraph::Graph& context,
