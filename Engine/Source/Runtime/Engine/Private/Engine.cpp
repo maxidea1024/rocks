@@ -968,6 +968,9 @@ Result<World*> Engine::CreateWorld(const WorldCreateDesc& desc) noexcept {
     worldDesc.worldSettingsType =
         desc.worldSettingsType != TypeId{} ? desc.worldSettingsType : worldSettingsType_;
     worldDesc.kind = desc.kind;
+    worldDesc.hasAuthority = desc.hasAuthority;
+    worldDesc.streamingMode = desc.streamingMode;
+    worldDesc.isDedicatedServer = desc.isDedicatedServer;
     worldDesc.outerSubsystems =
         desc.outerSubsystems.find != nullptr ? desc.outerSubsystems : SubsystemLookup();
     // World가 엔진 설정 문맥에 자기 CVar 범위를 만든다(CVarSystem 14.2절).

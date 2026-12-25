@@ -42,6 +42,10 @@ public:
     // 27.7절).
     AccessibleRole GetAccessibleRole() const noexcept override;
     Text DefaultAccessibleText() const noexcept override;
+    // Invoke가 링크를 연다.
+    AccessibleActions GetAccessibleActions() const noexcept override;
+    bool PerformAccessibleAction(AccessibleAction action,
+                                 const AccessibleArgument& argument) noexcept override;
 
 private:
     // 접근성 제외를 지금 소유자·보이기에 맞춘다(실패는 경고 — 노드가 남을 뿐이다).

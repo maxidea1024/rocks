@@ -200,3 +200,22 @@
 | PUD219 | Ribbon 잇기·리본 번호 binding 열 타입이 다르면 경고 한 번 뒤 다음 후보 | 차이 | 10.14.5절 — UE accessor는 조용히 무효 | 조용히 다음 후보 |
 | PUD220 | 메시 경계는 찾기 인터페이스(`Found`·`NoRenderData`·`NotFound`)로 얻고, 못 얻은 메시는 경계에서 빼고 읽기마다 메시 자산당 경고 한 번, 찾기 없음은 `InvalidArgument`, 편집기 미리보기는 render data 있는 찾기를 넘김 | 차이 | 10.14.6절 — UE 메시는 늘 render data가 있고 Rocks 편집 패키지는 비어 있음 | 0 상자로 넣음, Mesh 모듈에 원본 LOD 경계 함수 |
 | PUD221 | Mesh 경계에서 음수 `scale` 성분은 그 성분 min·max를 바꿔 합친다 | 차이(UE 결함) | 10.14.6절 — UE는 뒤집힌 상자를 합쳐 다른 메시와 섞이면 extent가 작아짐 | UE 그대로 |
+| PUD222 | 잇기 순서가 같은 입자는 입자 번호 오름차순(안정 정렬), Float NaN은 맨 뒤 | 차이(결정성) | 10.15.5절 — UE `TArray::Sort`는 불안정이고 NaN 순서가 정해지지 않음 | UE처럼 정하지 않음 |
+| PUD223 | 단면 bit 칸(`BitsNeededForShape`·`BitMaskForShape`)을 만들지 않음 | 결정 | 10.15.2절 — 렌더러가 나눔 하나를 인스턴스로 그려(FU13b FUD34) 정점 번호에 bit를 채우지 않음 | UE 값 그대로 둠 |
+| PUD224 | `maxNumRibbons`는 CPU 생성의 상한이 아님 | UE와 같음 | 10.15.4절 — UE도 GPU 버퍼 할당(NIR:495)에만 씀, GPU 초기화는 PU9 | CPU에서 리본을 자름 |
+| PUD225 | 리본 시작·끝 위치는 시뮬레이션 공간 값으로 두고 PU7e가 월드로 바꿈 | 차이(UE 결함) | 10.15.2절 — FU13b는 월드 위치를 받음, UE는 local 공간 위치를 view와 그대로 비교해 local 이미터의 순서 뒤집기가 틀림(NIRH:122–136) | PU7b가 변환(이미터 변환을 입력에 더해야 함) |
+| PUD226 | UE CVar 상수(`MinSegmentLength`)는 상수로 두고 PU12에서 CVar | 순서 | 10.15.2절 — PlumeLimits와 같은 규칙 | 지금 CVar |
+| PUD227 | U 분모가 정확히 0이면 가장자리 비율 0으로, `tilingLength == 0`은 배율 1·offset 0(실행 설정 경고 한 번), 음수 분모는 UE 그대로 | 차이(UE 결함) | 10.15.6절 — UE는 무한·NaN을 넘기고 FU13b가 묶음을 버림 | UE 그대로 |
+| PUD228 | Custom 정점이 512개를 넘으면 Plane 단면과 실행 설정 경고 한 번 | 차이 | 10.15.3절 — UE는 상한이 없고 FU13b는 사각형 512개가 상한이라 묶음 전체를 버림 | FU13b 상한을 올림(정점 번호 `uint16`·고정 index buffer를 바꿔야 함) |
+| PUD229 | `useGpuInit`이어도 PU9 전에는 CPU로 만든다 | 순서 | 10.15.5절 — UE는 GPU 초기화면 CPU 생성을 건너뛰지만(NIR:1053) Rocks에 GPU 초기화가 없음 | 그리지 않음 |
+| PUD230 | 고정 나눔의 `customFactor ≤ 0`은 1 | 차이(UE 결함) | 10.15.9절 — UE는 0을 돌려줘 그리기 자료가 깨짐 | UE 그대로 |
+| PUD231 | 렌더러 매개변수 값은 이름마다 근원(인스턴스 속성·User·엔진 값·없음)을 정하는 리더로 읽는다 | 구조 | 10.16.2절 — `PlumeScriptInputSources`가 세 근원을 이미 묶음 | 이미터마다 저장소 사본 |
+| PUD232 | 속성 binding은 근원(인스턴스 속성·노출 User)에 이름·binding 타입이 같을 때만 값(아니면 기본값, 경고 없음), 렌더러 enabled binding은 검사 없이 근원이 없으면 0 | UE 같음 | 10.16.2절 — UE `CanBindToHostParameterMap`·`PopulateRequiredBindings`·`AddZeroed` | 둘 다 기본값 |
+| PUD233 | 광원 기록 위치는 sim → world를 마친 월드 위치(double) | UE 같음 | 10.16.4절 | sim 위치와 변환 따로 |
+| PUD234 | Mesh LOD binding이 static int 기록을 찾지 못하면 기본값, 지금 `lodMode`가 쓰는 binding이면 미해결 목록으로 쿠킹 진단·편집기 메시지(`compiled` 없는 이미터 쿠킹은 알리지 않음) | 차이 | 10.17.2절 | UE처럼 조용히 |
+| PUD235 | flipbook 첫 번호는 접미 꼴 조각·숫자 열 비교(모든 토큰 같은 값, int32 넘으면 불일치), 마지막 번호가 int32를 넘으면 `InvalidArgument` | 차이(UE 결함) | 10.17.3절 | UE 정규식 |
+| PUD236 | 메시 없는 Mesh 렌더러, 노출되지 않았거나 타입이 다른 User 객체 binding, 머티리얼이 아닌 User 덮어쓰기 객체는 Warning 한 번 | 차이 | 10.17.5·10.17.6절 | 조용히 |
+| PUD237 | PerParticle `useLodRange`의 끝은 `min(y, lodCount)` | 차이(UE 결함) | 10.17.6절 | UE `max` |
+| PUD238 | Emitter 메시 번호는 원소 번호(`sourceIndex`)와 비교 | 차이(UE 결함) | 10.17.6절 | UE 풀린 목록 번호 |
+| PUD239 | 시스템 생성·갱신의 static 값이 다르면 갱신 값과 Warning `StaticVariableScriptsDiffer`, `Particles.` 기록은 시스템 구역에 합치지 않음 | 차이 | 10.17.2절 | 스크립트 사이 Error |
+| PUD240 | 길이 0인 Mesh 고정 축은 `(0, 0, 1)`과 Warning 한 번 | 차이 | 10.17.5절 | 조용히 / 그리지 않음 |

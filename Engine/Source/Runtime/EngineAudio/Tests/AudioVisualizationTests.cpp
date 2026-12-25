@@ -8,7 +8,9 @@
 #include <EngineAudio/AudioEngineSettings.h>
 #include <EngineAudio/AudioVisualization.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
+#include <Core/Text/StringBuilder.h>
 #include <TestSupport/Test.h>
+#include <World/Debug/DebugTextSubsystem.h>
 #include <World/Debug/LineBatchSubsystem.h>
 #include <World/World.h>
 
@@ -58,6 +60,42 @@ TEST(EngineAudio_VisualizationColors) {
     CHECK(AudioVisualizationColor(AudioVisualizationMode::PerPlayback, playback) == silenced);
 }
 
+// 글은 이름과 mode의 값이다. 이름이 없으면 순번이고, 가상 재생은 mode와 무관하게 가상인 시간이다.
+TEST(EngineAudio_VisualizationTexts) {
+    AudioPlaybackSnapshot playback;
+    playback.order = 7;
+    playback.activity = PlaybackActivity::Playing;
+    playback.volume = 0.25f;
+    playback.playedSeconds = 1.5;
+    playback.distance = 350.0f;
+    playback.lowPassHz = 500.0f;
+    playback.occlusionLowPassHz = 800.0f;
+    playback.occlusionVolume = 0.5f;
+    const auto reads = [&](AudioVisualizationMode mode, StringView name,
+                           StringView expected) noexcept {
+        char storage[128];
+        FixedStringBuilder text{Span<char>(storage)};
+        AppendAudioVisualizationText(mode, playback, name, text);
+        return text.View() == expected;
+    };
+    CHECK(reads(AudioVisualizationMode::Volume, "Step", "Step (Vol: 0.250 [Played: 1.50s])"));
+    CHECK(reads(AudioVisualizationMode::VolumeDecibels, "Step",
+                "Step (Vol: -12.0 dB [Played: 1.50s])"));
+    CHECK(reads(AudioVisualizationMode::Distance, "Step", "Step (Dist: 350.0)"));
+    CHECK(reads(AudioVisualizationMode::Occlusion, "Step",
+                "Step (Occlusion Vol: 0.500, Occlusion LPF: 800 Hz)"));
+    CHECK(reads(AudioVisualizationMode::PerPlayback, "Step", "Step"));
+    CHECK(reads(AudioVisualizationMode::PerPlayback, "", "#7"));
+    playback.maxDistance = 4000.0f;
+    CHECK(reads(AudioVisualizationMode::Distance, "Step", "Step (Dist: 350.0, Max: 4000.0)"));
+    playback.volume = 0.0f;
+    CHECK(reads(AudioVisualizationMode::VolumeDecibels, "Step",
+                "Step (Vol: -96.0 dB [Played: 1.50s])"));
+    playback.activity = PlaybackActivity::Virtual;
+    playback.virtualSeconds = 2.25;
+    CHECK(reads(AudioVisualizationMode::Volume, "Step", "Step [Virt: 2.25s]"));
+}
+
 #if ROCKS_DEBUG_DRAWING
 
 namespace {
@@ -71,6 +109,7 @@ constexpr usize CrossLines = 3;
 constexpr usize BoxLines = 12;
 constexpr usize ArrowLines = 3;
 constexpr double PlaybackRadius = 10.0;
+constexpr double LabelHeight = 32.0;
 constexpr double AudibleEdge = 4000.0;
 constexpr Color OuterAreaColor = Color(155, 155, 255);
 constexpr Color InnerAreaColor = Color(55, 55, 255);
@@ -95,6 +134,7 @@ struct Scene {
           fixture(DeterministicOptions(true), &context) {
         types[0] = LineBatchSubsystem::Type();
         types[1] = AudioWorldSubsystem::Type();
+        types[2] = DebugTextSubsystem::Type();
         world = Create("AudioVisualizationTest");
         other = Create("AudioVisualizationOther");
     }
@@ -106,7 +146,7 @@ struct Scene {
     World* Create(StringView name) noexcept {
         WorldCreateDesc desc;
         desc.name = name;
-        desc.subsystems = Span<const WorldSubsystemType>(types, 2);
+        desc.subsystems = Span<const WorldSubsystemType>(types, 3);
         auto created = fixture.engine.CreateWorld(desc);
         return created ? created.Value() : nullptr;
     }
@@ -135,7 +175,7 @@ struct Scene {
     config::ConfigContext& context;
     bool configured = false;
     AudioEngine fixture;
-    WorldSubsystemType types[2];
+    WorldSubsystemType types[3];
     World* world = nullptr;
     World* other = nullptr;
 };
@@ -156,6 +196,14 @@ Array<BatchedLine> LastLines(Allocator& allocator, World& world, LineBatcherType
     }
 
     return result;
+}
+
+// 화면 하나를 그릴 때처럼 공급자를 부른 글자다.
+const DebugTextBatch& Texts(World& world) noexcept {
+    const DebugDrawView view;
+    auto* texts = world.GetSubsystem<DebugTextSubsystem>();
+    texts->DrawSources(&view);
+    return texts->SourceBatch();
 }
 
 usize CountColor(const Array<BatchedLine>& lines, Color color) noexcept {
@@ -238,6 +286,79 @@ TEST(EngineAudio_VisualizationVirtualAndListener) {
     CHECK(CountColor(lines, Color::Green()) == ArrowLines);
     CHECK(CountColor(lines, Color::Blue()) == ArrowLines);
     CHECK(Near(FarthestFrom(lines, listener, Color::Red()), 30.0));
+}
+
+// 구와 십자가 있는 재생에만 같은 색의 글자가 위에 뜬다. 다른 World와 끈 뒤에는 없다.
+TEST(EngineAudio_VisualizationLabels) {
+    Scene scene;
+    REQUIRE(scene.Ready());
+    const Vec3d position(100.0, 0.0, 0.0);
+    REQUIRE(scene.Play(*scene.world, DefaultArea(), position).generation != 0);
+    REQUIRE(scene.fixture.Frames(SettleFrames));
+    CHECK(Texts(*scene.world).IsEmpty());
+
+    REQUIRE(scene.Run({"audio.visualize 1"}));
+    const DebugTextBatch& sounding = Texts(*scene.world);
+    REQUIRE(sounding.Labels().Size() == 1);
+    const DebugTextLabel& label = sounding.Labels()[0];
+    CHECK(label.location == position + Vec3d(0.0, 0.0, LabelHeight));
+    CHECK(label.color == Color::Green());
+    CHECK(sounding.TextOf(label).StartsWith("#1 (Vol: 1.000 [Played: "));
+    CHECK(sounding.Lines().IsEmpty() && Texts(*scene.other).IsEmpty());
+
+    // 거른 재생에는 글자도 없다.
+    REQUIRE(scene.Run({"audio.visualize.source 1"}));
+    CHECK(Texts(*scene.world).IsEmpty());
+    REQUIRE(scene.Run({"audio.visualize.source 0", "audio.visualize 0"}));
+
+    // 멈춘 World에서 켜도 글자가 나온다.
+    scene.world->SetPaused(true);
+    REQUIRE(scene.Run({"audio.visualize.mode 3", "audio.visualize 1"}));
+    const DebugTextBatch& paused = Texts(*scene.world);
+    REQUIRE(paused.Labels().Size() == 1);
+    CHECK(paused.TextOf(paused.Labels()[0]).StartsWith("#1 (Dist: 100.0, Max: "));
+    scene.world->SetPaused(false);
+
+    // 소리 나는 재생을 끄면 가상 재생만 남는다.
+    const Vec3d outside(AudibleEdge + 50000.0, 0.0, 0.0);
+    REQUIRE(scene.Play(*scene.world, DefaultArea(), outside).generation != 0);
+    REQUIRE(scene.Run({"audio.visualize.mode 0"}));
+    const DebugTextBatch& virtualOnly = Texts(*scene.world);
+    REQUIRE(virtualOnly.Labels().Size() == 1);
+    CHECK(virtualOnly.Labels()[0].color == Color::Blue());
+    CHECK(virtualOnly.TextOf(virtualOnly.Labels()[0]).StartsWith("#2 [Virt: "));
+
+    REQUIRE(scene.Run({"audio.visualize 0"}));
+    CHECK(Texts(*scene.world).IsEmpty());
+}
+
+// 자리가 없는 2D 재생에는 글자가 없고, 끈 소리의 글자는 회색이다.
+TEST(EngineAudio_VisualizationLabelsMutedAnd2D) {
+    Scene scene;
+    REQUIRE(scene.Ready());
+    Allocator& allocator = scene.fixture.allocator;
+    const AssetId asset{Guid{1, 2}};
+    SoundPlayable playable;
+    playable.pcm = MakeConstantPcm(allocator, 0.2f, TestRate);
+    playable.looping = true;
+    playable.asset = asset;
+    auto sound = SoundSourceRef::TryCreate(allocator, playable);
+    REQUIRE(sound);
+    AudioWorldSubsystem* audio = scene.world->GetSubsystem<AudioWorldSubsystem>();
+    REQUIRE(audio->Play2D(sound.Value()));
+    REQUIRE(scene.Run({"audio.visualize 1"}));
+    CHECK(Texts(*scene.world).IsEmpty());
+
+    playable.attenuation = DefaultArea();
+    auto placed = SoundSourceRef::TryCreate(allocator, playable);
+    REQUIRE(placed && audio->PlayAt(placed.Value(), Vec3d(100.0, 0.0, 0.0)));
+    REQUIRE(scene.fixture.audio->SetSoundMuted(asset, true));
+    REQUIRE(scene.fixture.Frames(SettleFrames));
+    const DebugTextBatch& batch = Texts(*scene.world);
+    REQUIRE(batch.Labels().Size() == 1);
+    CHECK(batch.Labels()[0].color == Color(128, 128, 128));
+    // World의 에셋에서 찾지 못한 id는 순번으로 부른다.
+    CHECK(batch.TextOf(batch.Labels()[0]).StartsWith("#2 ("));
 }
 
 // 고르기: 컴포넌트(emitter) 재생만, 그 밖만이다.

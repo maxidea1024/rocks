@@ -12,7 +12,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/Name.h>
 #include <World/ActorNoise.h>
-#include <World/ActorPlayObserver.h>
+#include <World/ActorObserver.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -200,7 +200,7 @@ private:
     };
 
     static void OnNoise(void* context, const ActorNoise& noise) noexcept;
-    static void OnActorPlay(void* context, ObjectHandle actor, ActorPlayChange change) noexcept;
+    static void OnActor(void* context, World& world, const ActorNotice& notice) noexcept;
 
     Result<void> RegisterBuiltInSenses() noexcept;
     void PerformSourceRegistration() noexcept;

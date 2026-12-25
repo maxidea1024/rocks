@@ -1346,6 +1346,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement, options.showcase,
                      options.showcaseTour, options.sky, options.showcaseFocus);
+    game.debugText = options.debugText;
 #if SANDBOX_EDITOR_SOURCE
     // 공급 판정 캡처(MDS-4)면 쇼케이스가 스폰한 머티리얼 목록을 받는다(월드는 엔진 Initialize
     // 안에서 채워진다). 판정 객체는 bridge보다 오래 산다.

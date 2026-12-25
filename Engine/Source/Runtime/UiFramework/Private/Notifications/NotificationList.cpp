@@ -30,11 +30,14 @@ NotificationList::~NotificationList() noexcept {
 Result<SharedPtr<NotificationItem>>
 NotificationList::AddNotification(NotificationInfo&& info) noexcept {
     // 창 Application에 붙은 목록만 알림을 움직일 수 있다(아니면 보이지도 사라지지도 않는다).
-    if (!Application::Find(*this)) {
+    const Application* app = Application::Find(*this);
+    if (!app) {
         return Result<SharedPtr<NotificationItem>>::Failure(ErrorCode::NotReady);
     }
 
     const bool fireAndForget = info.fireAndForget;
+    const Text text = info.text.Clone();
+    const Text subText = info.subText.Clone();
     const NotificationCompletionState state = info.defaultState;
     auto item = SharedPtr<NotificationItem>::TryMake(allocator_, allocator_, shaper_, platform_);
     if (!item) {
@@ -70,6 +73,9 @@ NotificationList::AddNotification(NotificationInfo&& info) noexcept {
     }
 
     InvalidateLayout();
+    // 초점이 가지 않으므로 화면 판독기에는 따로 알린다(53.14.5절).
+    app->Announce(text);
+    app->Announce(subText);
     return Result<SharedPtr<NotificationItem>>::Success(item.Value());
 }
 

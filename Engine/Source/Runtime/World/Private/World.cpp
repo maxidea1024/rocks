@@ -197,6 +197,9 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       settings_(desc.settings), tags_(desc.tags), collisionProfiles_(allocator),
       gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
+    hasAuthority_ = desc.hasAuthority;
+    streamingMode_ = desc.streamingMode;
+    isDedicatedServer_ = desc.isDedicatedServer;
     outer_ = desc.outerSubsystems;
     if (desc.seed) {
         seed_ = *desc.seed;

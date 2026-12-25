@@ -49,8 +49,8 @@ World `Actor`에 더한다(UE `AActor`의 같은 virtual):
 
 World 처리기 자리 하나다(AID53 — 소음 처리기 AID46과 같은 모양).
 
-- `World/ActorPlayObserver.h`: `enum class ActorPlayChange : uint8 { Started, Ending }`, `using ActorPlayObserver = void (*)(void* context, ObjectHandle actor, ActorPlayChange change) noexcept`.
-- `World::SetActorPlayObserver(observer, context)`: 자리 하나를 바꾼다(null이면 끈다).
+- `World/ActorObserver.h`: Actor 관찰자(엔진 런타임 44.13절). perception은 `Started`와 `Ending`만 쓴다.
+- `World::AddActorObserver(observer, context)`·`RemoveActorObserver`: 관찰자를 더하고 뺀다.
 - **Started**: Actor가 Playing이 된 직후(OnStart·초기 겹침 뒤 — UE `APawn::OnPawnBeginPlay`·`OnActorSpawned`). **Ending**: 정리의 `OnFrameworkEndPlay` 직전(UE `OnEndPlay` delegate). 관찰자는 그 Actor를 읽을 수 있고 World 구조를 바꾸지 않는다(Spawn·Destroy 금지 — 계약).
 
 ### 9.6 AiController perception 연결(AI5a)
@@ -101,7 +101,7 @@ Ai `Ai/Perception/`에 둔다. 로그 범주 `LogAiPerception`.
 `AiPerceptionSystem`(WorldSubsystem, Ai — UE `UAIPerceptionSystem`, AID52). `Type()` 이름 "AiPerceptionSystem", Game·Tryout·Preview World. tickable이고 일시 정지 중에는 Tick하지 않는다. 찾기는 `world.GetSubsystem<AiPerceptionSystem>()`(UE `GetCurrent`).
 
 - **상태**: 감각 종류 표, 감각 instance(id 칸 — null = 아직 없음), listener 표(`OrderedMap<AiPerceptionListenerId, AiPerceptionListener>` — 등록 순서 순회), 등록된 원천(`OrderedMap<ObjectHandle, AiSenseMask>`), 등록 대기 원천(`{senseId, actor}` 중복 없음), 지연 자극(`{deliveryTime, listenerId, instigator, stimulus}`), `currentTime`, `nextStimuliAgingTick`, 설정 사본, `handlePawnNotification`.
-- **Initialize**: 설정을 읽고 내장 감각을 등록하고, `SetNoiseHandler`(9.13절 hearing)와 `SetActorPlayObserver`(아래)를 건다. 이미 다른 처리기가 있으면 Error `Perception system could not take the World {Slot} handler: it is already in use` 뒤 `AlreadyRegistered`로 실패한다. **Deinitialize**는 두 자리를 비우고 감각·표를 지운다.
+- **Initialize**: 설정을 읽고 내장 감각을 등록하고, `SetNoiseHandler`(9.13절 hearing)를 걸고 `AddActorObserver`(아래)로 듣는다. noise 처리기가 이미 있으면 Error `Perception system could not take the World noise handler: it is already in use` 뒤 `AlreadyRegistered`로 실패한다. **Deinitialize**는 처리기를 비우고 관찰자를 빼고 감각·표를 지운다.
 - **OnWorldBeginPlay**(UE `StartPlay`): `autoRegisterAllPawnsAsSources`인 instance가 있으면 World의 모든 Pawn을 그 감각 원천으로 등록 대기에 넣고 `nextStimuliAgingTick = 지금`.
 - **감각 instance**(UE `RegisterSenseClass`): 처음 필요할 때 만든다. 만들면 `handlePawnNotification |= auto || wants`이고, `autoRegisterAllPawnsAsSources`이며 World가 시작했으면 Playing Pawn을 모두 등록 대기에 넣는다(UE 다음 Tick timer — 등록 대기가 다음 Tick에 처리한다). 할당 실패는 그 오류다.
 - **Actor 관찰자**: Started이고 Pawn이며 `handlePawnNotification`이면 감각마다 `OnNewPawn`(wants)과 원천 등록 대기(auto)(UE `OnNewPawn`). Ending이면 등록된 원천에서 뺀다(UE `OnPerceptionStimuliSourceEndPlay`).
@@ -182,7 +182,7 @@ Ai `Ai/Perception/`에 둔다. 로그 범주 `LogAiPerception`.
 | `GenericTeamId_Attitude` | 기본 판정(같음 Friendly·다름 Hostile·NoTeam끼리 Friendly), 판정 함수 바꾸기·되돌리기, 빈 판정 Neutral, agent 아닌 Actor Neutral |
 | `Actor_EyesViewPointTargetVelocity` | Actor·Pawn·Controller(Pawn 있음·없음) 눈 시점, TargetLocation, Velocity |
 | `Controller_LineOfSightTo` | 막힘 없음 참, 벽 뒤 거짓, Pawn 머리 trace, capsule 아닌 Actor·거리 상한, AiController 옆 점(`skipExtraLosChecks` 끔), 눈 시점 없음 거짓 |
-| `World_ActorPlayObserver` | Started(시작 뒤)·Ending(정리) 순서, 끄기 |
+| `WorldActorObserver_*`(World 모듈) | 알림의 종류와 시점, 관찰자 여럿 |
 | `AiController_PerceptionLink` | component가 자기를 건다, 둘째 Warning, `ActorsPerceptionUpdated` 호출 |
 | `AiSettings_PerceptionValidate` | 기본값, 비유한·음수·0 trace 거부 |
 | `AiPerceptionSystem_SenseTypes` | 내장 0–5, 같은 이름 AlreadyExists, 상한, instance는 처음 필요할 때 |
@@ -201,14 +201,14 @@ Ai `Ai/Perception/`에 둔다. 로그 범주 `LogAiPerception`.
 
 구현(개정 27)에서 정한 것이다.
 
-- **파일**: Gameplay `Gameplay/Ai/TeamAttitude.h`·`GenericTeamId.h`·`IGenericTeamAgent.h`·`IAiPerceptionListener.h`, 구현 `Private/Ai/GenericTeamId.cpp`(판정 함수 칸은 `constinit platform::Atomic<TeamAttitudeSolver>` — Acquire 읽기·Release 쓰기), 눈 시점·시야 `Private/ControllerSight.cpp`. World `World/ActorPlayObserver.h`. Ai `Ai/AiPerceptionDefaults.h`, 로그 범주 `LogAiPerception`("AiPerception" — `Private/AiLog.h`).
+- **파일**: Gameplay `Gameplay/Ai/TeamAttitude.h`·`GenericTeamId.h`·`IGenericTeamAgent.h`·`IAiPerceptionListener.h`, 구현 `Private/Ai/GenericTeamId.cpp`(판정 함수 칸은 `constinit platform::Atomic<TeamAttitudeSolver>` — Acquire 읽기·Release 쓰기), 눈 시점·시야 `Private/ControllerSight.cpp`. World `World/ActorObserver.h`. Ai `Ai/AiPerceptionDefaults.h`, 로그 범주 `LogAiPerception`("AiPerception" — `Private/AiLog.h`).
 - **interface 판정**: `ObjectCast`가 Borrow를 받으므로 `TeamAttitudeTowards`는 `(World&, ObjectHandle other)`다(9.2절). `GenericTeamId::Attitude(World&, a, b)`는 a를 빌린 채 b를 다시 빌린다(다른 객체 — a와 b가 같으면 둘째 Borrow가 실패해 Neutral이다. UE는 Friendly).
 - **Pawn 눈 회전**: Controller가 있으면 그 control rotation, 없으면 root 회전(`Actor::ActorEyesViewPoint`)이다. `Pawn::TryGetViewRotation`(non-const)과 값은 같다.
 - **시야 공통부**: `Controller`의 protected `ProbeLineOfSight`(시점·첫 trace·Pawn·capsule·거리 검사 → `SightProbe::Visible`·`Hidden`·`Continue`)와 `IsSightBlocked`(조종 Pawn·대상 무시, trace 이름 `LineOfSight`)를 기반·AiController가 같이 쓴다. other가 살아 있는 Actor가 아니면 첫 trace 전에 거짓이다.
 - **AiController 옆 점**: 반경² / 거리² 비 검사는 거리가 0보다 클 때만 한다(UE는 0으로 나눠 무한대가 되어 옆을 본다 — 같은 결과). `losFlag`는 편집 표시 없는 `ROCKS_PROPERTY()`(UE `UPROPERTY()`), `skipExtraLosChecks`는 `Edit`이다.
-- **World 관찰자**: `ActorRecord::playObserved`가 Started를 보낸 Actor를 표시하고 정리(`DestroyActorNow`) 첫머리에서 Ending을 한 번 보낸다(관찰자를 나중에 끄면 Ending도 오지 않는다). 관찰자가 Actor를 파괴하면 그 Actor의 나머지 시작 처리를 건너뛴다. 자리 확인용 `CurrentActorPlayObserver()`·`CurrentNoiseHandler()`를 더했다(9.10절 `AlreadyRegistered` 판정).
+- **World 관찰자**: 엔진 런타임 44.13절이다. Ending은 시작하지 않은 Actor에도 올 수 있고, perception은 모르는 Actor의 Ending을 무시한다. noise 자리 확인용 `CurrentNoiseHandler()`를 더했다(9.10절 `AlreadyRegistered` 판정).
 - **설정 검사**: 수 값 6개가 비유한이거나 aging·소리 속도·시간 조각·고중요도 거리·한계 중요도가 음수, 중요도 상한 ≤ 0, trace·질의 간격 < 1이면 Warning `AI settings rejected: perception values must be finite, not negative and trace and query counts at least one` 뒤 `InvalidArgument`. aging 0은 받는다(매 Tick aging).
-- **시험**: Gameplay `Tests/ControllerSightTests.cpp`(`GenericTeamId_Attitude`·`Actor_EyesViewPointTargetVelocity`·`Controller_LineOfSightTo`·`World_ActorPlayObserver`·`AiController_PerceptionLink`), Ai `Tests/AiPerceptionSettingsTests.cpp`(`AiSettings_PerceptionValidate`). 시야 시험은 PhysicsWorldSubsystem World에서 Visibility를 막는 상자로 가리고, 관찰자 줄마다 y를 띄워 capsule이 겹치지 않게 한다(설정 문맥 없는 World에서 Pawn capsule은 사용자 값이라 Visibility를 막는다 — 주어진 시점은 다른 capsule을 비킨다). `ActorsPerceptionUpdated` 호출은 AI5b 시험이 본다.
+- **시험**: Gameplay `Tests/ControllerSightTests.cpp`(`GenericTeamId_Attitude`·`Actor_EyesViewPointTargetVelocity`·`Controller_LineOfSightTo`·`AiController_PerceptionLink`), Ai `Tests/AiPerceptionSettingsTests.cpp`(`AiSettings_PerceptionValidate`). 시야 시험은 PhysicsWorldSubsystem World에서 Visibility를 막는 상자로 가리고, 관찰자 줄마다 y를 띄워 capsule이 겹치지 않게 한다(설정 문맥 없는 World에서 Pawn capsule은 사용자 값이라 Visibility를 막는다 — 주어진 시점은 다른 capsule을 비킨다). `ActorsPerceptionUpdated` 호출은 AI5b 시험이 본다.
 
 ### 9.18 AI5b 구현 세부
 

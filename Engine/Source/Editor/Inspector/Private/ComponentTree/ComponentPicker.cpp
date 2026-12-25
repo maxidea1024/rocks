@@ -107,6 +107,11 @@ Result<void> ComponentPicker::BuildParts() noexcept {
         return ready;
     }
 
+    // 묶음 제목 줄은 올려도 그대로여야 하므로 올림 바탕은 행이 칠한다.
+    ui::TableRowStyle rows = ui::DefaultTableRowStyle();
+    rows.evenRowHovered = rows.evenRow;
+    rows.oddRowHovered = rows.oddRow;
+    list.Value()->SetRowStyle(rows);
     list.Value()->SetSelectionMode(ui::ListSelectionMode::Single);
     list.Value()->SetOnItemClicked(Delegate<void(uint64)>::CreateLambda(
         [this](uint64 key) noexcept { Pick(LineOfKey(key)); }));

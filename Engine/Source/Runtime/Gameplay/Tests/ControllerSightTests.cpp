@@ -95,34 +95,6 @@ TeamAttitude AllNeutralAttitude(GenericTeamId, GenericTeamId) noexcept {
     return TeamAttitude::Neutral;
 }
 
-// Actor 관찰자가 받은 알림 기록이다.
-struct PlayRecord {
-    static constexpr usize MaxEntries = 8;
-    ObjectHandle actors[MaxEntries];
-    ActorPlayChange changes[MaxEntries] = {};
-    usize count = 0;
-
-    usize CountOf(ObjectHandle actor, ActorPlayChange change) const noexcept {
-        usize found = 0;
-        for (usize index = 0; index < count; ++index) {
-            if (actors[index] == actor && changes[index] == change) {
-                ++found;
-            }
-        }
-
-        return found;
-    }
-};
-
-void RecordPlay(void* context, ObjectHandle actor, ActorPlayChange change) noexcept {
-    auto& record = *static_cast<PlayRecord*>(context);
-    if (record.count < PlayRecord::MaxEntries) {
-        record.actors[record.count] = actor;
-        record.changes[record.count] = change;
-        ++record.count;
-    }
-}
-
 struct SightFixture {
     SightFixture() noexcept {
         game.timeStep = {FrameSeconds, 0.25, 8};
@@ -509,37 +481,6 @@ TEST(Controller_LineOfSightTo) {
     CHECK(!fixture.Sees(bare.Value(), open.target));
     CHECK(fixture.Sees(bare.Value(), open.target, LaneOrigin(0) + Vec3d(0.0, -100.0, 0.0)));
     CHECK(!fixture.Sees(bare.Value(), tall.target, LaneOrigin(1) + Vec3d(0.0, -100.0, 0.0)));
-}
-
-// 9.5절: Started는 Actor가 시작한 frame에, Ending은 정리 때 한 번씩. 끈 뒤에는 오지 않는다.
-TEST(World_ActorPlayObserver) {
-    SightFixture fixture;
-    REQUIRE(fixture.Start());
-    World& world = fixture.Current();
-    PlayRecord record;
-    world.SetActorPlayObserver(&RecordPlay, &record);
-    CHECK(world.CurrentActorPlayObserver() == &RecordPlay);
-
-    const ObjectHandle block = fixture.Block(Vec3d(0.0, 0.0, -LaneHeight), Vec3d(1.0, 1.0, 1.0));
-    REQUIRE(!block.IsNull());
-    CHECK(record.CountOf(block, ActorPlayChange::Started) == 0);
-    fixture.Frames(1);
-    CHECK(record.CountOf(block, ActorPlayChange::Started) == 1);
-    CHECK(record.CountOf(block, ActorPlayChange::Ending) == 0);
-
-    REQUIRE(world.DestroyActor(block));
-    fixture.Frames(1);
-    CHECK(record.CountOf(block, ActorPlayChange::Started) == 1);
-    CHECK(record.CountOf(block, ActorPlayChange::Ending) == 1);
-
-    world.SetActorPlayObserver(nullptr, nullptr);
-    const usize before = record.count;
-    const ObjectHandle later = fixture.Block(Vec3d(0.0, 0.0, -LaneHeight), Vec3d(1.0, 1.0, 1.0));
-    REQUIRE(!later.IsNull());
-    fixture.Frames(1);
-    REQUIRE(world.DestroyActor(later));
-    fixture.Frames(1);
-    CHECK(record.count == before);
 }
 
 // 9.6절: perception component handle(interface로 찾기, 바꾸기), team 바꾸기.
