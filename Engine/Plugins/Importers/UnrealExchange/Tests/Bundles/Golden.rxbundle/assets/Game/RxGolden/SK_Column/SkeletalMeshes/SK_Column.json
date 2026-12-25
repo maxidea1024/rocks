@@ -544,7 +544,8 @@
           ]
         },
         "generated": false,
-        "baked": null
+        "baked": null,
+        "clothBindings": []
       }
     ],
     "materials": [

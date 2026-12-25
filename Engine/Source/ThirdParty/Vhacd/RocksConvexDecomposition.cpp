@@ -6,19 +6,37 @@
 #define ENABLE_VHACD_IMPLEMENTATION 1
 #include <VHACD.h>
 
-#include <algorithm>
-#include <memory>
-#include <new>
-
 namespace rocks_vhacd {
 
 namespace {
 
-struct ReleaseInterface {
-    void operator()(VHACD::IVHACD* decomposer) const {
-        decomposer->Release();
+// Releases the decomposer on every way out, including an exception.
+class Decomposer final {
+public:
+    Decomposer() : interface_(VHACD::CreateVHACD()) {}
+
+    ~Decomposer() {
+        interface_->Release();
     }
+
+    Decomposer(const Decomposer&) = delete;
+    Decomposer& operator=(const Decomposer&) = delete;
+
+    VHACD::IVHACD& operator*() const {
+        return *interface_;
+    }
+
+    VHACD::IVHACD* operator->() const {
+        return interface_;
+    }
+
+private:
+    VHACD::IVHACD* interface_;
 };
+
+double Clamp(const double value, const double low, const double high) {
+    return value < low ? low : (value > high ? high : value);
+}
 
 class ProgressBridge final : public VHACD::IVHACD::IUserCallback {
 public:
@@ -28,8 +46,8 @@ public:
     void Update(const double overallProgress, const double stageProgress, const char* const,
                 const char*) override {
         // overallProgress moves only between stages, so the progress of the current stage fills the step.
-        const double stage = std::clamp(stageProgress, 0.0, 100.0) / double(VHACD::Stages::NUM_STAGES);
-        percent_ = std::max(percent_, std::min(overallProgress + stage, 100.0));
+        const double stage = Clamp(stageProgress, 0.0, 100.0) / double(VHACD::Stages::NUM_STAGES);
+        percent_ = Clamp(overallProgress + stage, percent_, 100.0);
         if (!listener_.OnProgress(percent_)) {
             decomposer_.Cancel();
         }
@@ -42,7 +60,7 @@ private:
 };
 
 Outcome Run(const Input& input, Listener& listener) {
-    const std::unique_ptr<VHACD::IVHACD, ReleaseInterface> decomposer(VHACD::CreateVHACD());
+    const Decomposer decomposer;
     ProgressBridge progress(*decomposer, listener);
     VHACD::IVHACD::Parameters parameters;
     parameters.m_callback = &progress;

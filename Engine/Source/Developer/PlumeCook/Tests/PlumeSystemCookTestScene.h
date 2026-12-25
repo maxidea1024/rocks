@@ -86,7 +86,13 @@ struct SystemCookShape {
     uint64 systemLow = SystemCookSystemLow;
     // slot의 이미터 참조를 비워 두는가다(이미터 없음 진단).
     bool emptySlot = false;
+    // 이미터 생성이 static int Emitter.MeshLod에 meshLod를 쓰는가다(PU7d1 LOD 값 시험 — 시스템
+    // 기록은 <이미터 이름>.MeshLod).
+    bool writeMeshLod = false;
+    int32 meshLod = 0;
 };
+
+inline constexpr StringView SystemCookMeshLodName = "Emitter.MeshLod";
 
 // 처리기 출력이다.
 struct SystemCookOut {
@@ -285,7 +291,17 @@ struct SystemCookScene {
             SystemCookVersion(SystemCookEmitterVersionLow);
 
         SystemEmitterDoc emitterDoc(env);
-        emitterDoc.Pass(emitterDoc.emitterSpawn);
+        if (shape.writeMeshLod) {
+            Guid front;
+            StringView frontPin;
+            emitterDoc.Front(emitterDoc.emitterSpawn, front, frontPin);
+            const Guid set = emitterDoc.doc.MapSet({{SystemCookMeshLodName, "int", true}});
+            emitterDoc.doc.SetValue(set, SystemCookMeshLodName, IntBytes({shape.meshLod}));
+            emitterDoc.doc.Connect(front, frontPin, set, "Source");
+            emitterDoc.doc.Connect(set, "Dest", emitterDoc.emitterSpawn, "Source");
+        } else {
+            emitterDoc.Pass(emitterDoc.emitterSpawn);
+        }
         emitterDoc.Pass(emitterDoc.emitterUpdate);
         if (shape.callScript) {
             const Guid call = SystemCookCall(emitterDoc.doc, SystemCookId(SystemCookScriptLow),

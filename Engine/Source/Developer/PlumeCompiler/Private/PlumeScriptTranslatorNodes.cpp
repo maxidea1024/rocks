@@ -634,7 +634,7 @@ bool PlumeScriptTranslator::LowerMapSet(uint32 node) noexcept {
             return true;
         }
 
-        head = WriteParameter(node, head, name, pin.key, value, id, pin.key);
+        head = WriteParameter(node, head, name, pin.key, value, id, pin.key, type.isStatic);
     }
 
     AddOutput(node, destPin_, MakeMap(head));

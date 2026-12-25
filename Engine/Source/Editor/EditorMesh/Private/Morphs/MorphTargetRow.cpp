@@ -197,7 +197,7 @@ Result<void> MorphTargetRow::Bind(ui::TableItem item) noexcept {
     if (bound) {
         bound = ui::BindPlainLabel(*vertices_, list_.Shaper(),
                                    info->vertices.HasValue() ? Text::Integer(info->vertices.Value())
-                                                             : Text::FromValue(""),
+                                                             : Text(),
                                    ui::NormalFontSize);
     }
 

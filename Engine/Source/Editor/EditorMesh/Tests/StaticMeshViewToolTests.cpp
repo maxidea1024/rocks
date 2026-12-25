@@ -4,6 +4,8 @@
 
 #include "StaticMeshViewTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // 정적 메시 viewport 도구의 그리기 시험이다(Docs/Design/MeshEditor 16.6절 1–3·5–7): 보기마다의 선과
 // 색, 선의 상한, 화면 글, F와 편집 키, 시작과 놓기.
 namespace static_mesh_view_tool_tests_file {

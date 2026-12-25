@@ -73,7 +73,7 @@ ScreenContainer::~ScreenContainer() noexcept {
                     Log::Warning(LogUiScreens,
                                  "Could not queue a screen deactivation ({Error}); OnDeactivated "
                                  "is skipped",
-                                 queued.Error());
+                                 ErrorCodeName(queued.Error()));
                 }
             }
         }

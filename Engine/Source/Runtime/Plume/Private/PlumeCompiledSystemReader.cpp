@@ -50,7 +50,7 @@ constexpr StringView CompiledReadEmitterEnginePrefix = "Engine.Emitter.";
 constexpr const char* CompiledReadSectionNames[PlumeCompiledSectionCount] = {
     "SystemScripts", "EmitterScripts", "ParticleLayouts",  "SystemLayout", "ParameterLayouts",
     "PortBindings",  "LiveConstants",  "RendererBindings", "Stats",        "EventGenerators",
-    "EventHandlers", "EmitterOrder"};
+    "EventHandlers", "EmitterOrder",   "StaticVariables"};
 
 Result<void> CompiledReadCorrupt(PlumeCompiledSection section, const char* cause) noexcept {
     Log::Error(LogPlume, "Compiled Plume system data is corrupt in {Section}: {Cause}",
@@ -789,6 +789,57 @@ Result<bool> CompiledReadEventHandlers(CompiledReadCursor& cursor,
     return Result<bool>::Success(true);
 }
 
+// static 변수 기록은 이름 글의 ASCII 대소문자 무시 순이고 같은 이름(대소문자만 다른 것 포함)이
+// 없다. 타입은 int32 성분 하나(int·bool·enum)이고 bool 값은 0·1이다(10.17.2절).
+Result<bool> CompiledReadStaticVariables(CompiledReadCursor& cursor,
+                                         PlumeCompiledSystemData& data) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    // 정규 꼴: 기록이 없으면 구역이 없다.
+    if (count == 0) {
+        return Result<bool>::Success(cursor.Fail("an empty section is present"));
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        StringView name;
+        PlumeTypeId type;
+        int32 value = 0;
+        if (!cursor.Text(name) || !cursor.Type(type) || !cursor.I32(value)) {
+            return Result<bool>::Success(false);
+        }
+
+        const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+        if (layout == nullptr || layout->int32Offsets.Size() != 1 ||
+            !layout->floatOffsets.IsEmpty() || !layout->halfOffsets.IsEmpty()) {
+            return Result<bool>::Success(
+                cursor.Fail("a static variable type is not a single int32 value"));
+        }
+
+        if (type == PlumeTypes::Bool && value != 0 && value != 1) {
+            return Result<bool>::Success(cursor.Fail("a static bool value is not 0 or 1"));
+        }
+
+        if (!data.staticVariables.IsEmpty() &&
+            CompareIgnoringAsciiCase(
+                data.staticVariables[data.staticVariables.Size() - 1].name.View(), name) >= 0) {
+            return Result<bool>::Success(
+                cursor.Fail("static variable names are not in order or appear twice"));
+        }
+
+        PlumeCompiledStaticVariable variable(detail::PlumeAllocator());
+        variable.type = type;
+        variable.value = value;
+        if (!variable.name.TryAppend(name) || !data.staticVariables.TryPushBack(Move(variable))) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
 // 실행 순서는 활성 이미터 slot의 순열이다.
 Result<bool> CompiledReadEmitterOrder(CompiledReadCursor& cursor,
                                       PlumeCompiledSystemData& data) noexcept {
@@ -1346,6 +1397,15 @@ Result<void> CompiledReadAll(const PlumeCompiledSections& sections,
                              sections.Get(PlumeCompiledSection::EmitterOrder));
     if (auto read = CompiledReadFinish(CompiledReadEmitterOrder(order, data), order); !read) {
         return read;
+    }
+
+    const Span<const uint8> staticBytes = sections.Get(PlumeCompiledSection::StaticVariables);
+    if (!staticBytes.IsEmpty()) {
+        CompiledReadCursor statics(PlumeCompiledSection::StaticVariables, staticBytes);
+        if (auto read = CompiledReadFinish(CompiledReadStaticVariables(statics, data), statics);
+            !read) {
+            return read;
+        }
     }
 
     const Span<const uint8> constantBytes = sections.Get(PlumeCompiledSection::LiveConstants);

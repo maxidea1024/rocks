@@ -2,6 +2,8 @@
 
 #include <UiWindowHost/Text/FontTextShaper.h>
 
+#include <Localization/Loc.h>
+
 #include <ToolElements/Code/CFamilyTokenizer.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Platform.h>
@@ -71,12 +73,11 @@ Result<void> MarkBroken(CodeView& view) noexcept {
     const CodeDiagnostic found[CodePage::DiagnosticCount] = {
         {.range = {{1, 10}, {1, 16}},
          .severity = CodeDiagnosticSeverity::Info,
-         .message = Text::FromValue("'unused' is never read")},
-        {.range = {{2, 19}, {2, 29}},
-         .message = Text::FromValue("undeclared identifier 'BaseColour'")},
+         .message = Invariant("'unused' is never read")},
+        {.range = {{2, 19}, {2, 29}}, .message = Invariant("undeclared identifier 'BaseColour'")},
         {.range = {{3, 0}, {3, 0}},
          .severity = CodeDiagnosticSeverity::Warning,
-         .message = Text::FromValue("pow(f, e) will not work for negative f")}};
+         .message = Invariant("pow(f, e) will not work for negative f")}};
     return view.SetDiagnostics(found);
 }
 

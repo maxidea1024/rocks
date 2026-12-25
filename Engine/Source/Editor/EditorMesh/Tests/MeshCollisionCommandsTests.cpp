@@ -12,6 +12,7 @@
 #include "MeshCollisionTestSupport.h"
 #include "MeshEditorWindowTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Optional.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>

@@ -182,7 +182,11 @@ TEST(UiScreens_InputConfigAppliesOnlyChangesInUeOrder) {
     CHECK(third.applied.mode == ScreenInputMode::Game);
     CHECK(third.applied.captureMode == MouseCaptureMode::NoCapture);
     CHECK(!router.ApplyInputConfig());
-    app.SetRoot({});
+    // 앱이 살아 있을 때 놓아야 해체 통지가 전달된다.
+    stack.Value().Reset();
+    focused.Value().Reset();
+    root.Value().Reset();
+    app.Shutdown();
 }
 
 } // namespace rocks::ui
