@@ -100,8 +100,7 @@ Result<void> CollectMeshBatchesOf(Allocator&, const AssetIndex&, AssetId asset,
                                   Array<AssetId>& out) noexcept;
 // 묶음 prefab의 원본 레벨이다(색인의 태그). 묶음이 아니면 null id다(PF9c2).
 AssetId FindMeshBatchSource(const AssetIndex&, AssetId prefab) noexcept;
-// edit World의 LevelMeshBatchActor를 제자리에서 다시 묶는다(PF9c3, undo 하나).
-Result<void> RebuildLevelMeshBatch(...) noexcept;
+// edit World의 LevelMeshBatchActor를 제자리에서 다시 묶는 것은 16.43.9절이다(PF9c3).
 ```
 
 - `sourceLevel`은 의존 표에 없으므로(MB1) 원본 레벨 id를 에셋 태그 `Prefab.MeshBatchSource`로 색인에 적는다. 태그 hook은 에셋 필드만 읽으므로 `PrefabAsset`에 EditorOnly 필드 `meshBatchSource`(`AssetId`)를 둔다. 저장(`SavePrefab`)은 본문 root가 `LevelMeshBatchActor` 하나일 때 그 값을 쓰고, 아니면 0으로 둔다. 그래서 편집 세션에서 다시 저장해도 남는다. 복제는 값을 그대로 옮기고, 묶음 복제에서 원본 레벨도 함께 복제하면 사본 레벨로 바꾼다.
@@ -120,7 +119,7 @@ Result<void> RebuildLevelMeshBatch(...) noexcept;
 | PF9c1a | prefab의 의존 규칙(`editorOnlyIgnored`), `LevelMeshBatchActor`, `PrefabAsset::meshBatchSource`와 태그, `OpenLevelInstance`, `EditorLevelWorld` | 없음 |
 | PF9c1b | 묶기(`SaveLevelMeshBatch`, `IsLevelMeshBatchCurrent`, `CollectMeshBatchesOf`) | PF9c1a, CM6a2·CM6a4a push |
 | PF9c2 | commandlet `level-mesh-batch`(16.43.8절): `--level`·`--prefab`으로 묶기, `--check`(맞지 않으면 종료 코드 1), `--update-of=<레벨이나 prefab>`(그 에셋을 쓰는 묶음을 모두 갱신) | PF9c1b |
-| PF9c3 | `RebuildLevelMeshBatch`(직접 놓은 Actor, undo) | PF9c1b |
+| PF9c3 | 직접 놓은 Actor를 제자리에서 다시 묶기와 undo(16.43.9절) | PF9c1b |
 | PF9c4 | 화면 확인: 원본 레벨과 묶은 prefab을 같은 카메라로 캡처해 견준다 | CM6a4b(ISM 그리기) |
 
 #### 16.43.6 시험
@@ -176,3 +175,49 @@ level-mesh-batch --update-of=<레벨이나 prefab> [--check] [--project=<dir>] [
 
 9. **종료 코드**: 0은 저장했거나 이미 같음, 1은 실패이거나 `--check`에서 하나라도 낡음, 2는 사용법 오류다(AssetSystem 13절과 같다).
 10. **시험**: `LevelMeshBatchingCommandlets/Tests`에서 디스크 프로젝트로 본다. 인수 표(양성과 음성), 새 prefab 만들기, 두 번째 실행이 파일을 바꾸지 않음, `--check`의 세 결과와 파일이 그대로임, `--update-of`가 레벨과 그 안에 놓인 레벨에서 묶음을 찾음(prefab은 `CollectMeshBatchesOf`의 시험이 본다), 하나가 실패해도 나머지를 갱신함, 묶을 메시가 없으면 파일이 생기지 않음, 없는 레벨과 잘못된 이름, 다른 내용의 prefab 거부. `ResolveAssetArgument`는 `AssetCommandlets/Tests`에 시험을 더한다.
+
+#### 16.43.9 PF9c3 — 놓인 Actor를 제자리에서 다시 묶기
+
+prefab이 아니라 레벨에 직접 있는 `LevelMeshBatchActor`를 원본에서 다시 묶는다(MB3). UE의 `APackedLevelActor::UpdateLevelInstanceFromWorldAsset`(Blueprint 없는 Actor)과 같다: 구운 컴포넌트를 모두 지우고 새로 만든다. Actor와 root, 사람이 붙인 컴포넌트는 그대로다.
+
+| ID | 결정 | 근거 |
+|---|---|---|
+| MR1 | 기능은 둘로 나눈다. `LevelMeshBatching`은 원본을 읽어 내용을 만들고(`ReadLevelMeshBatch`), 편집 World에 넣는 일은 `EditorBackend`의 `MeshBatchActions::Rebuild`가 한다. | 되돌리기 기록은 EditorBackend의 구조 편집(`AddComponentRecorded`, `DestroyComponentsRecorded`)에만 있다. Developer 모듈은 Editor 모듈에 기댈 수 없다. |
+| MR2 | Transaction 하나다("Rebuild Mesh Batch"). 순서: 구운 컴포넌트 지우기 → 묶음마다 컴포넌트 더하기 → root에 붙이기 → 인스턴스 넣기 → `batchKey` 쓰기. 하나라도 실패하면 모두 취소한다. | undo 한 번에 옛 컴포넌트가 같은 handle로 돌아온다. |
+| MR3 | 원본은 Transaction을 열기 전에 읽는다. 읽지 못하면 아무것도 바꾸지 않는다. | 레벨을 여는 일은 오래 걸리고 실패할 수 있다. |
+| MR4 | 내용의 key가 `batchKey`와 같으면 바꾸지 않고 기록도 남기지 않는다. | MB13과 같다. |
+| MR5 | prefab 인스턴스에 속한 Actor는 거부한다(`InvalidTarget`). | 그 값은 prefab이 정한다. prefab을 다시 묶으면 모든 인스턴스가 바뀐다(PF9c1b). UE도 Blueprint가 있으면 Blueprint를 갱신한다. |
+| MR6 | Actor가 있는 레벨을 원본의 바깥 레벨로 본다. 원본이 그 레벨을 담으면 고리로 실패한다. | 레벨을 저장한 뒤에야 고리가 드러나면 그때는 어느 쪽도 다시 묶을 수 없다. |
+| MR7 | `World::AddComponent`에 이름과 공개 전 채우기를 받는 함수를 더한다. 이름이 이미 쓰이면 `AlreadyExists`다. | 묶음 컴포넌트의 이름(`MeshBatch_`)은 도구가 만든 것을 알아보는 표시이고 prefab 경로의 열쇠다. record는 공개 전 객체에만 쓸 수 있다(`ApplyPartialRecord`). |
+
+```cpp
+// LevelMeshBatching: 원본을 읽어 나눈 내용이다. 컴포넌트마다 이름과 record, 인스턴스를 쥔다.
+struct LevelMeshBatchSource { AssetId sourceLevel; AssetId containingLevel; /* types·names·settings·context */ };
+class LevelMeshBatchContents;   // Key(), Count(), Name(i), Stage(ConstructionContext&, staged, i), Fill(World&, component, i)
+Result<void> ReadLevelMeshBatch(Allocator&, EditorPackageSet&, const LevelMeshBatchSource&,
+                                LevelMeshBatchContents& out, MeshBatchReport&, AssetDiagnostic*) noexcept;
+// 구운 묶음 컴포넌트인지다(형과 이름).
+Result<bool> IsBakedMeshBatchComponent(World&, ObjectHandle component) noexcept;
+
+// World
+struct ComponentCreateOptions {
+    StringView name;   // 비면 자동 이름
+    Result<void> (*prepare)(ConstructionContext&, ObjectHandle staged, void* user) noexcept;   // null 가능
+    void* user;
+};
+Result<ObjectHandle> AddComponent(ObjectHandle actor, TypeId type, const ComponentCreateOptions&) noexcept;
+
+// EditorBackend
+Result<ObjectHandle> AddComponentRecorded(TransactionHistory&, World&, ObjectHandle actor, TypeId type,
+                                          const ComponentCreateOptions&) noexcept;
+CommandResult MeshBatchActions::Rebuild(const ComponentEditTarget&, uint64 revision, ObjectHandle actor,
+                                        const MeshBatchRebuildInput&, MeshBatchReport& out) noexcept;
+```
+
+- `prepare`는 생성 트랜잭션 안에서 불린다. 게임 hook을 부르기 전이고, 실패하면 컴포넌트가 생기지 않는다.
+- `SaveLevelMeshBatch`도 같은 내용 형을 쓴다. prefab 저장과 제자리 다시 묶기가 다른 값을 만들지 않는다.
+- 생성 기록은 undo 직전에 값을 찍으므로 인스턴스 넣기를 따로 기록하지 않는다(EditorBackend `StructuralEdits.h`). 붙이기는 `AttachRecorded`, `batchKey`는 `EditObjects`(출처 Tool)로 기록한다.
+- 이름은 지운 컴포넌트의 회수가 끝나야 다시 쓸 수 있다. `DestroyComponentsRecorded`가 회수까지 마치므로 지우기를 먼저 한다.
+- 메뉴와 "낡은 묶음 모두 다시 묶기"는 Strata가 붙인다.
+
+시험(`EditorBackend/Tests`, World 쪽은 `World/Tests`): 이름과 채우기를 준 `AddComponent`(쓰인 이름, 실패한 채우기, 자동 이름), 다시 묶은 결과가 같은 원본의 prefab 묶음과 같음, undo와 redo 뒤 컴포넌트 handle·이름·인스턴스·부착, 사람이 붙인 컴포넌트와 Actor 값이 남음, 같은 내용이면 기록 없음, 원본 읽기 실패와 중간 실패(할당 실패 주입)에서 그대로, prefab 인스턴스 거부, 고리 거부, 저장하고 다시 연 뒤에도 같음.
