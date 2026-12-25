@@ -435,6 +435,9 @@ private:
     // self-test 임포트 검사다(23.5절 세부 6 — self-test 프로젝트의 /Game을 바꾼다): 켜짐, 원본 TGA,
     // OS 끌기 판정·놓기, undo·redo·reimport.
     bool CheckImport() noexcept;
+    // self-test 임포트 창 검사다(23.10절 9 — 콘텐츠를 바꾸지 않는다): 처음 값, Import 꺼짐, Reset,
+    // 시퀀스 확인란, Import·Cancel 답, 창 캡처.
+    bool CheckImportOptions(const PanelSelfCheckContext& context) noexcept;
     // self-test New Level 검사다(24.5절 세부 9 — self-test 프로젝트의 /Game을 바꾼다): 켜짐,
     // 만들기· 이름 편집 마커, 레벨 형식 여는 쪽, undo.
     // self-test 새 에셋 검사다(33.12절 6 — self-test 프로젝트의 /Game을 바꾼다): 켜짐, 임시

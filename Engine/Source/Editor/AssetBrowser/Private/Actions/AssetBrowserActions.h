@@ -6,12 +6,15 @@
 #include "AssetBrowserImportItem.h"
 #include "AssetBrowserPrompter.h"
 
+#include <AssetDatabase/AssetImportPreview.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetOperationGroup.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
+#include <EditorBackend/AssetEditing/EditorImportChoice.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
 
@@ -177,8 +180,11 @@ public:
     // NoImporter, 이름을 만들 수 없음 InvalidName 줄), 세션 묶음 하나 안에서 하나씩 임포트한다.
     // 대상에 색인 에셋이 있으면 prompter ResolveImportConflict로 묻고(applyToAll 답은 같은
     // 갈래에만), 색인 밖 점유(별칭·디스크·새 패키지)면 묻지 않고 Keep Both다(Info). 세션이 열린
-    // dirty로 거부하면 편집 버리기를 한 번만 묻는다. 한 파일 실패는 줄로 모으고 다음 파일로 가며,
-    // 끝에 줄이 있으면 ShowImportFailures 한 번이다. 결과 select는 성공한 주 출력들이다.
+    // dirty로 거부하면 편집 버리기를 한 번만 묻는다. 고를 것을 답하는 임포터면(previewsOptions —
+    // VDB) 파일마다 먼저 prompter ChooseImportOptions로 묻고, 이어지는 번호의 파일들을 시퀀스
+    // 하나로 가져가면 files에 함께 든 그 파일들은 따로 가져오지 않는다(23.10절). 한 파일 실패는
+    // 줄로 모으고 다음 파일로 가며, 끝에 줄이 있으면 ShowImportFailures 한 번이다. 결과 select는
+    // 성공한 주 출력들이다.
     //
     // 사용 예(끌어 놓기):
     //   StringView files[] = {"D:/Art/Rock.png", "D:/Art/Tree.png"};
@@ -247,19 +253,37 @@ private:
         Cancel
     };
 
-    // file 하나의 계획 줄을 imports_에 더한다(못 하면 실패 줄 — 할당 실패만 오류).
-    Result<void> PlanImport(StringView file, StringView folder) noexcept;
+    // file 하나의 계획 줄을 imports_에 더한다(못 하면 실패 줄 — 할당 실패만 오류). 앞 항목의
+    // 시퀀스에 든 파일이면 임포터와 이름을 정하지 않고 covered로만 더한다.
+    Result<void> PlanImport(StringView file) noexcept;
+    // item의 임포터와 이어지는 파일을 정한다. 맡을 임포터가 없으면 NotFound다.
+    Result<void> InspectImport(AssetBrowserImportItem& item) noexcept;
+    // imports_[index](끝이면 새 항목)의 대상 경로를 importFolder_ 안에서 정한다(같은 일괄의 다른
+    // 항목과 겹치지 않는 이름). 오류: 이름을 만들 수 없음 InvalidArgument, 할당 실패.
+    Result<void> NameImport(const AssetBrowserImportItem& item, usize index, bool sequence,
+                            String& target, String& key) noexcept;
+    // from 뒤의 항목마다 앞 항목의 시퀀스에 드는지 다시 정한다(시퀀스 선택이 바뀐 뒤).
+    void UpdateCovered(usize from) noexcept;
+    bool IsCovered(StringView source, usize before) const noexcept;
     void RunImports() noexcept;
     // step대로 다음 파일로 가거나(Advance) 남은 파일을 모두 건너뛴다(Cancel — Info).
     void AdvanceImports(ImportStep step) noexcept;
-    // 물음 답 뒤 step을 반영하고 RunImports를 잇는다(Wait면 아무것도 하지 않는다).
-    void ResumeImports(ImportStep step) noexcept;
     ImportStep StartImport() noexcept;
+    // 임포트 창을 묻는다(물었으면 Wait, 원본을 읽지 못하면 실패 줄과 Advance).
+    ImportStep AskImportOptions() noexcept;
+    void AnswerImportOptions(AssetBrowserImportOptionsAnswer answer) noexcept;
+    // 지금 항목의 물음에 답했다. choice가 있으면 충돌 답이다. 바퀴를 다시 돌아 진행 창 안에서
+    // 가져온다(23.9절 1).
+    void ContinueImport(Optional<AssetBrowserImportChoice> choice) noexcept;
+    // 지금 항목의 임포트 창에서 고른 값이다(창이 없었으면 기본값 — 세션이 고른다).
+    Result<EditorImportChoice>
+    ChosenImport(Array<reflection_text::TextAssignment>& options) const noexcept;
     ImportStep ApplyImport(AssetBrowserImportChoice choice) noexcept;
     // 지금 파일을 target으로 임포트한다(성공하면 고르기·로그). 실패면 report_가 사유다.
     Result<void> ImportAt(StringView target) noexcept;
     // 세션 연산 실패를 다룬다: 열린 dirty 거부면 아직 묻지 않았을 때 버리기를 묻고(Wait — 예면
-    // 임포트는 choice로, 재임포트는 같은 경로로 다시), 아니면 실패 줄이다(Advance).
+    // 임포트는 choice로, 재임포트는 같은 경로로 다시), 진행 창에서 취소했으면 Cancel, 아니면 실패
+    // 줄이다(Advance).
     ImportStep HandleImportRefusal(ErrorCode error, StringView source,
                                    AssetBrowserImportChoice choice) noexcept;
     void AddImportFailure(StringView source, AssetBrowserImportFailureReason reason,
@@ -270,8 +294,8 @@ private:
     void LogImportWarnings(StringView source) noexcept;
     void FinishImports() noexcept;
     void RunReimports() noexcept;
-    // 지금 경로 하나를 재임포트한다. 다음으로 가면 참, 물음 답을 기다리면 거짓이다.
-    bool ReimportCurrent() noexcept;
+    // 지금 경로 하나를 재임포트한다.
+    ImportStep ReimportCurrent() noexcept;
 
     Allocator& allocator_;
     EditorAssetSession& session_;
@@ -287,6 +311,14 @@ private:
     // 폴더 삭제가 지울 폴더 경로다(깊은 것부터 — 36.3절 12).
     Array<String> folders_;
     Array<AssetBrowserImportItem> imports_;
+    // 임포트 대상 논리 폴더다.
+    String importFolder_;
+    // 지금 항목의 임포트 창 내용이다(답한 뒤 가져올 때까지 산다).
+    Optional<AssetImportOptionPreview> importOptions_;
+    // 지금 항목의 물음에 답했는지와, 충돌·편집 버리기 물음 뒤 할 일이다. 답한 항목은 바퀴 머리의
+    // 취소 확인을 건너뛴다(23.9절 3).
+    bool importAnswered_ = false;
+    Optional<AssetBrowserImportChoice> importChoice_;
     Array<AssetBrowserImportFailure> importFailures_;
     // 재임포트의 새 원본이다(비면 기록 원본).
     String reimportFile_;

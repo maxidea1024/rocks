@@ -14,6 +14,7 @@
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/AssetPackageCloser.h>
 #include <EditorBackend/AssetEditing/AssetWriteScope.h>
+#include <EditorBackend/AssetEditing/EditorImportChoice.h>
 #include <Platform/File.h>
 
 // 에디터 에셋 세션이다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.3절 STD41): 프로젝트 배치,
@@ -345,6 +346,26 @@ public:
     // 확장자 기본). 고를 수 없으면 null이다(표 없음·기본 확장자 없음·번역 실패 — 번역 실패는
     // Warning). 번역기가 원본 머리를 읽을 수 있다(DDS).
     const AssetImporter* FindImporter(StringView sourceFile) noexcept;
+    // PreviewImport: sourceFile을 무엇으로 가져올지 답한다(AssetService::PreviewImport — 임포터,
+    // 하나로·시퀀스로 가져오는 짝, 이어지는 번호의 파일들). 번역기가 고른 임포터면 짝과 파일이
+    // 없다. 오류: 고를 수 없음 NotFound, 번역 실패(Warning), 할당 실패.
+    Result<void> PreviewImport(StringView sourceFile, AssetImportPreview& out) noexcept;
+    // PreviewImportOptions: 임포트 창의 내용이다(AssetService::PreviewImportOptions 통과 — 원본을
+    // 읽는다). importer는 previewsOptions인 임포터다. 오류의 진단은 report.diagnostic이다.
+    //
+    // 사용 예:
+    //   AssetImportPreview preview(allocator);
+    //   AssetImportOptionPreview options(allocator);
+    //   if (session.PreviewImport(file, preview) && preview.importer->Info().previewsOptions &&
+    //       session.PreviewImportOptions(file, *preview.importer, preview.numberedFiles.View(),
+    //                                    options, report)) { /* 창을 연다 */ }
+    Result<void> PreviewImportOptions(StringView sourceFile, AssetImporter& importer,
+                                      Span<const AssetImportNumberedFile> numberedFiles,
+                                      AssetImportOptionPreview& out,
+                                      AssetOperationReport& report) noexcept;
+    // path의 기록 임포터가 재임포트 도중 진행을 알리고 취소를 받는지다(하나짜리 재임포트에도 취소
+    // 단추를 보인다 — AssetImporterInfo::reportsProgress). 색인에 없거나 임포터를 모르면 거짓이다.
+    bool ReimportReportsProgress(StringView path) const noexcept;
 
     // Import: sourceFile(절대 OS 경로 — 원본 하나)을 targetPath(`/Game` 아래 논리 경로 — 새
     // 패키지)로 임포트한다(23장 STD51·23.3절 4). 쓰기 구간 → 임포터 선택(FindImporter와 같은 규칙,
@@ -354,8 +375,15 @@ public:
     // report.warnings다. 오류: 열리지 않음·임포터 표 없음·대상 마운트가 `/Game`이 아님
     // InvalidArgument(진단 None), 대상 경로 규칙 InvalidPath, 임포터를 고를 수 없음
     // UnsupportedSourceFormat / Unsupported, BeginWrite·서비스의 오류(진단은 report.diagnostic).
+    // choice가 비지 않으면 번역기를 부르지 않고 그 임포터와 옵션으로 가져온다(23.10절 — 임포트
+    // 창). 임포터 이름이 표에 없으면 UnsupportedSourceFormat / NotFound다.
     Result<void> Import(StringView sourceFile, StringView targetPath,
-                        AssetOperationReport& report) noexcept;
+                        AssetOperationReport& report) noexcept {
+        return Import(sourceFile, targetPath, {}, report);
+    }
+
+    Result<void> Import(StringView sourceFile, StringView targetPath,
+                        const EditorImportChoice& choice, AssetOperationReport& report) noexcept;
     // Reimport: path의 소유 기록대로 다시 임포트한다(id·경로 유지 — 되돌리기 기록을 남기지 않는다,
     // 23장 STD51). newSource가 비지 않으면 그 파일이 새 원본 전체다(원본 바꾸기 — 역할 없는 원본
     // 하나, "Reimport with New File"·충돌 Overwrite). 기록 출력(주 출력과 같은 owner의 색인 항목)이
@@ -363,7 +391,14 @@ public:
     // 닫기는 closer가 있으면 그것으로. report.path·id는 주 출력, report.imported는 결과의 주
     // 출력·추가 출력 경로다. 오류: 열리지 않음·표 없음 InvalidArgument, 경로 규칙 InvalidPath,
     // Busy(dirty·closer 거부), BeginWrite·서비스의 오류(기록 없음·참조 기록 InvalidArgument 등).
+    // options는 기록한 옵션 위에 덧씌울 대입이다(23.10절 — 충돌 Overwrite가 창에서 고른 값).
     Result<void> Reimport(StringView path, StringView newSource, bool discardChanges,
+                          AssetOperationReport& report) noexcept {
+        return Reimport(path, newSource, {}, discardChanges, report);
+    }
+
+    Result<void> Reimport(StringView path, StringView newSource,
+                          Span<const reflection_text::TextAssignment> options, bool discardChanges,
                           AssetOperationReport& report) noexcept;
     // ReimportOpen: path를 닫지 않고 열린 객체에 다시 임포트한다(Docs/Design/MeshEditor 10.11절 —
     // 에셋 편집기의 Reimport 단추). 저장하지 않은 편집을 버리지 않고, 저장하지 않는다. 고친
