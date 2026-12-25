@@ -62,6 +62,11 @@ Result<void> WriteMessageLogClipboard(StringView text) noexcept {
 // run이 없을 때 시험 shaper가 쓰는 글자 크기다.
 constexpr float MessageLogTestRunFontSize = 10.0f;
 
+// UTF-8 글자의 둘째 byte부터다.
+bool IsMessageLogTestContinuation(char byte) noexcept {
+    return (static_cast<uint8>(byte) & 0xC0u) == 0x80u;
+}
+
 // 글자마다 같은 폭으로 자르는 시험 shaper다.
 class MessageLogTestShaper final : public ui::TextShaper {
 public:
@@ -93,9 +98,13 @@ public:
 private:
     Result<void> ShapePlain(ui::TextLabel& label, StringView plain, float size) noexcept {
         Array<text::TextCluster> clusters(allocator_);
-        for (usize i = 0; i < plain.ByteCount(); ++i) {
+        for (usize end = 1; end <= plain.ByteCount(); ++end) {
+            if (end < plain.ByteCount() && IsMessageLogTestContinuation(plain.Data()[end])) {
+                continue;
+            }
+
             if (auto added =
-                    clusters.TryPushBack({.byteEnd = i + 1, .advance = MessageLogTestGlyphAdvance});
+                    clusters.TryPushBack({.byteEnd = end, .advance = MessageLogTestGlyphAdvance});
                 !added) {
                 return added;
             }

@@ -83,7 +83,10 @@ Guid ScaleNode(uint32 index) noexcept {
 // 표본 문서에 노드를 흩어 더한다. 넷 가운데 하나는 재경유고, 나머지는 더하기다. 연결은 앞 번호에서
 // 뒤 번호로만 간다(고리가 없다).
 struct ScaleBench {
-    explicit ScaleBench(uint32 nodeCount, uint64 seed) noexcept : count(nodeCount), random(seed) {
+    // pinValues면 연결하지 않은 입력에 값 편집기가 있다.
+    explicit ScaleBench(uint32 nodeCount, uint64 seed, bool pinValues = false) noexcept
+        : count(nodeCount), random(seed) {
+        bench.env.schema.pinValues = pinValues;
         ok = Setup();
     }
 
@@ -503,7 +506,7 @@ TEST(GraphView_ScaleBubbleKeepsNode) {
 // 화면 밖 노드의 값 편집기도 작은 배율에서 숨는다(초점을 받지 않게). 작은 배율에서 되살린 노드도
 // 같고, 배율을 되돌리면 모두 다시 보인다.
 TEST(GraphView_ScaleHidesFarEditors) {
-    ScaleBench scale(ScaleNodes, 71);
+    ScaleBench scale(ScaleNodes, 71, true);
     REQUIRE(scale.ok);
     GraphCanvas& canvas = scale.Canvas();
     // 값 편집기가 있는 노드 하나다.

@@ -288,8 +288,12 @@ private:
     // 이으면 오류 줄과 노드 표지가 생기며 줄을 열면 그 노드로 간다. undo 하나로 사라진다. 프레임을
     // 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckStats(const PanelSelfCheckContext& context) noexcept;
-    // Custom 노드의 틀린 HLSL이 그 노드의 오류로 나오고 되돌리면 사라지는지 본다.
-    bool SelfCheckShaderErrors(const PanelSelfCheckContext& context) noexcept;
+    // 결과 노드의 쓰이는 입력 input에 입력이 빠진 노드를 이어 오류 줄과 표지를 본다.
+    bool SelfCheckMissingInput(const PanelSelfCheckContext& context,
+                               const GraphPinRef& input) noexcept;
+    // input에 이은 Custom 노드의 틀린 HLSL이 그 노드의 오류로 나오고 되돌리면 사라지는지 본다.
+    bool SelfCheckShaderErrors(const PanelSelfCheckContext& context,
+                               const GraphPinRef& input) noexcept;
     // 적용 self-check다(MaterialEditor 12.4절): 그래프를 바꾸면 Apply가 켜지고 되돌려 적용하면
     // 꺼지며, Live Update를 끄면 진단이 멈춘다. 그래프는 처음과 같아진다. 프레임을 그릴 수 없으면
     // 하지 않는다. 실패는 Error 로그와 거짓이다.
