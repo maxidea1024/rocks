@@ -2106,17 +2106,22 @@ try
         refused.StdErr.Contains("InvalidAbilityEffect: /Game/Endless: error", StringComparison.Ordinal) &&
         !refused.StdErr.Contains("/Game/Burn: error", StringComparison.Ordinal), refused);
 
-    // 연출 에셋(Docs/Design/Abilities 8.5절): 쿠킹 규칙이 없는 프로젝트에서도 쿠킹 대상이다. 태그가 없어 InvalidAbilityCue다.
+    // 연출 에셋(Docs/Design/Abilities 8.5절): 이 프로필은 그래픽이 없어 규칙이 가리키는 연출만 쿠킹한다. 태그가 없어 InvalidAbilityCue다.
     string cues = Path.Combine(cookDirectory, "Cues");
     Directory.CreateDirectory(cues);
     File.WriteAllText(Path.Combine(cues, "Cues.rocksproject"), MinimalProjectDescriptor);
     string cuesOption = $"--project={cues}";
-    ProcessResult spark = await RunCook("asset-new", "AbilityCue", "/Game/Spark", cuesOption);
+    ProcessResult spark = await RunCook("asset-new", "AbilityCue", "/Game/Cues/Spark", cuesOption);
     ProcessResult loose = await RunCook("asset-new", "Skeleton", "/Game/Loose", cuesOption);
     ReportCook("asset-new ability cue", spark.ExitCode == 0 && loose.ExitCode == 0, spark.ExitCode != 0 ? spark : loose);
+    ProcessResult unlisted = await RunCook("asset-cook", "--profile=Windows", cuesOption);
+    ReportCook("asset-cook ability cue without graphics", unlisted.ExitCode == 0 &&
+        unlisted.StdOut.StartsWith("asset-cook: Windows published targets 0 ", StringComparison.Ordinal), unlisted);
+    Directory.CreateDirectory(Path.Combine(cues, "Config"));
+    File.WriteAllText(Path.Combine(cues, "Config", "CookSettings.json5"), "{\"alwaysCook\": [\"/Game/Cues/\"]}\n");
     ProcessResult untagged = await RunCook("asset-cook", "--profile=Windows", cuesOption);
-    ReportCook("asset-cook ability cue without rules", untagged.ExitCode == 1 &&
-        untagged.StdErr.Contains("InvalidAbilityCue: /Game/Spark: error", StringComparison.Ordinal) &&
+    ReportCook("asset-cook ability cue", untagged.ExitCode == 1 &&
+        untagged.StdErr.Contains("InvalidAbilityCue: /Game/Cues/Spark: error", StringComparison.Ordinal) &&
         !untagged.StdErr.Contains("/Game/Loose", StringComparison.Ordinal), untagged);
 }
 finally
