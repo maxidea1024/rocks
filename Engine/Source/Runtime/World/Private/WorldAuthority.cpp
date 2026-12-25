@@ -70,10 +70,10 @@ Result<void> World::ReleaseReceivedActor(ObjectHandle actor) noexcept {
         destroyedDuringCycle_ = true;
     }
 
-    const double lifeSpan = record->initialLifeSpan;
-    // 떼기 통지가 나갈 수 있다.
+    // 놓으면 떼기 통지가 나가고, 그 코드가 수명을 고칠 수 있다. 수명을 먼저 건다.
+    auto armed = ArmActorLifeSpan(actor, record->initialLifeSpan);
     (void)SetActorMovedByServer(actor, false);
-    return ArmActorLifeSpan(actor, lifeSpan);
+    return armed;
 }
 
 Result<ObjectHandle> World::NewNetObject(ObjectHandle actor, TypeId type) noexcept {

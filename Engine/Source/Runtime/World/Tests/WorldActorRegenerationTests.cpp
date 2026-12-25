@@ -1226,6 +1226,50 @@ TEST(ActorRegeneration_KeepsTheReceivedMarkAndTellsObservers) {
     }
 }
 
+// 재생성한 받은 Actor와, 부모만 재생성해 다시 붙인 받은 Actor는 받은 배치를 다시 써야 한다.
+TEST(ActorRegeneration_ReceivedActorsAskForTheirPlacement) {
+    for (const bool parentOnly : {false, true}) {
+        RegenFixture fixture;
+        REQUIRE(fixture.registered && fixture.world);
+        World& world = *fixture.world;
+        world.SetHasAuthority(false);
+        REQUIRE(world.Initialize());
+        REQUIRE(world.BeginPlay());
+        auto parent = world.SpawnActor<RegenActor>();
+        auto rider = world.SpawnActorDeferred<RegenActor>();
+        REQUIRE(parent && rider);
+        const ObjectHandle parentRoot = fixture.AddScene(parent.Value(), true);
+        REQUIRE(world.MarkActorReceived(rider.Value()));
+        const ObjectHandle riderRoot = fixture.AddScene(rider.Value(), true);
+        REQUIRE(!parentRoot.IsNull() && !riderRoot.IsNull());
+        REQUIRE(world.SetActorMovedByServer(rider.Value(), true));
+        REQUIRE(world.FinishSpawning(rider.Value()));
+        REQUIRE(fixture.Attach(riderRoot, parentRoot, {}, Vec3d(5.0, 0.0, 0.0)));
+        REQUIRE(world.Tick(FrameSeconds));
+        Array<ObjectHandle> rerooted(fixture.allocator);
+        REQUIRE(world.TakeRerootedActors(rerooted));
+
+        const ObjectHandle old = parentOnly ? parent.Value() : rider.Value();
+        ActorRegenerationRecord record(fixture.allocator);
+        REQUIRE(world.CaptureActorRegeneration(old, record));
+        REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(&old, 1)));
+        auto fresh = world.SpawnActorForRegeneration(record.type, record);
+        REQUIRE(fresh);
+        const ObjectHandle freshRoot = fixture.AddScene(fresh.Value(), true);
+        RegenRemap remap;
+        remap.Add(old, fresh.Value());
+        remap.Add(parentOnly ? parentRoot : riderRoot, freshRoot);
+        REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &RegenRemap::Map, &remap));
+        REQUIRE(world.FinishSpawning(fresh.Value()));
+        REQUIRE(world.TakeRerootedActors(rerooted));
+        REQUIRE(rerooted.Size() == 1);
+        CHECK(rerooted[0] == (parentOnly ? rider.Value() : fresh.Value()));
+        CHECK(fixture.ParentOf(parentOnly ? riderRoot : freshRoot) ==
+              (parentOnly ? freshRoot : parentRoot));
+        REQUIRE(world.Shutdown());
+    }
+}
+
 // 옛 → 새 객체 짝 둘을 옮긴다.
 struct HandleMoves {
     HandleMove first;

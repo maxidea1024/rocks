@@ -862,7 +862,8 @@ public:
     // 받은 속도를 루트와, 그 루트를 옮기는 이동 component와, 시뮬레이션하는 body에 준다.
     void SetReceivedVelocity(ObjectHandle actor, const Vec3d& velocity) noexcept;
 
-    // 지난번 뒤로 루트가 바뀐 받은 Actor를 꺼내고 비운다. 오류: OutOfMemory(적은 것은 남는다).
+    // 지난번 뒤로 루트가 바뀌었거나, 재생성하며 새로 만들었거나 다시 붙인 받은 Actor를 꺼내고
+    // 비운다. 받은 배치를 다시 써야 한다. 오류: OutOfMemory(적은 것은 남는다).
     Result<void> TakeRerootedActors(Array<ObjectHandle>& out) noexcept;
 
     // --- Actor의 복제(Docs/Design/GameNetworking 6.23절) ---
@@ -3088,6 +3089,7 @@ private:
     friend class WorldCreationPermit;
     friend class Component;
     friend class SceneComponent;
+    friend class PrimitiveComponent;
 
     // Actor 하나에서 한 타입의 AddComponent 이름 다음 번호다(componentNameCounters_).
     struct ComponentNameCounter {
@@ -3683,6 +3685,8 @@ private:
     ObjectHandle RootOf(ObjectHandle actor) noexcept;
     // 루트가 previous에서 root로 바뀌었다. 추적과 서버가 옮기는 상태를 새 루트로 옮긴다.
     void OnActorRootChanged(ObjectHandle actor, ObjectHandle previous, ObjectHandle root) noexcept;
+    // 받은 Actor의 루트가 받은 배치를 잃었다. TakeRerootedActors가 꺼낸다.
+    void NoteRerooted(ObjectHandle actor) noexcept;
     // 서버가 위치를 정하는 Actor를 이쪽 코드가 옮겼다. 타입마다 한 번 경고한다.
     void ReportLocalMove(ObjectHandle actor) noexcept;
     // object의 Outer 사슬에 actor가 있는지다(자기 자신은 아니다).
@@ -4157,6 +4161,8 @@ private:
     Array<ObjectHandle> rerootedActors_;
     bool movedActorsLost_ = false;
     bool rerootedActorsLost_ = false;
+    // 서버에서 용접된 것으로 받은 primitive의 수다. 0이면 기다리는 자손을 찾지 않는다.
+    uint32 receivedWelds_ = 0;
     // ReportLocalMove가 이미 알린 타입이다.
     Array<TypeId> reportedLocalMoves_;
     HashMap<uint32, SlotHandle> actorIndex_;

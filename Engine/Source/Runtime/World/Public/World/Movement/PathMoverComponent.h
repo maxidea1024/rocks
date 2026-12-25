@@ -284,6 +284,12 @@ private:
     };
 
     void UpdateControlPoints() noexcept;
+    // 서버가 옮기다 놓은 대상이 있는 자리에서 경로를 잇는다.
+    void ContinueFromHere() noexcept;
+    // 지금 자리에서 가장 가까운 경로 위 점의 시간이다. 같으면 앞의 것이다.
+    float NearestPathTime() const noexcept;
+    // 구간 index의 두 끝의 월드 위치다. 마지막 점이면 둘이 같다.
+    void SegmentEnds(usize index, Vec3d& begin, Vec3d& end) const noexcept;
     float CalculateNewTime(float timeNow, float delta, const HitResult& hit, bool& stopped,
                            float& timeRemainder) noexcept;
     double SimulationTimeStep(double remainingSeconds, int32 iteration) const noexcept;
@@ -342,6 +348,8 @@ private:
     ROCKS_NATIVE() bool pointsFinalized_ = false;
     // 편집한 점이 다음 Tick의 구간 계산을 기다린다.
     ROCKS_NATIVE() bool controlPointsEdited_ = false;
+    // 서버가 대상을 옮기는 동안 경로를 따라가지 못했다.
+    ROCKS_NATIVE() bool heldByServer_ = false;
 };
 
 } // namespace rocks

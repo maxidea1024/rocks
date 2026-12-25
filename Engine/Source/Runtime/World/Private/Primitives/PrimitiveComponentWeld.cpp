@@ -260,7 +260,11 @@ bool PrimitiveComponent::WeldInto(ObjectHandle root, PhysicsBodyHandle rootBody,
                      "({Code})",
                      Handle().slot, root.slot, ErrorCodeName(welded.Error()), DiagWeldFailed);
         // weld가 아니고 body도 없으면 자기 body로 둔다(조용히 body 없이 두지 않는다).
-        EnsureOwnBody();
+        if (!IsWelded() && bodyHandle_.IsNull()) {
+            EnsureOwnBody();
+            WeldReceivedDescendants();
+        }
+
         return false;
     }
 
@@ -289,7 +293,7 @@ bool PrimitiveComponent::WeldInto(ObjectHandle root, PhysicsBodyHandle rootBody,
     weldRoot_ = root;
     weldBody_ = rootBody;
     if (!IsMovedByServer()) {
-        weldAuthority_ = WeldAuthority::Local;
+        SetWeldAuthority(WeldAuthority::Local);
     }
 
     MarkOwnerMoved();
@@ -319,10 +323,7 @@ void PrimitiveComponent::EnsureOwnBody() noexcept {
                      "Primitive component #{Slot} could not create its own body after a weld "
                      "change: {Error} ({Code})",
                      Handle().slot, ErrorCodeName(created.Error()), DiagWeldFailed);
-        return;
     }
-
-    WeldReceivedDescendants();
 }
 
 void PrimitiveComponent::ReweldToRoot() noexcept {
@@ -376,7 +377,7 @@ void PrimitiveComponent::UnWeldInternal(bool recreateBody) noexcept {
     MarkOwnerMoved();
     // 자기 body를 다시 만든다(UE InitBody — 상태 파괴·파괴 대기·World 정리 중이 아니면).
     if (recreateBody) {
-        EnsureOwnBody();
+        EnsureOwnBody(); // 기다리던 자손은 아래에서 다시 본다
     }
 
     // 이 컴포넌트 아래에서 같은 루트에 weld된 자손도 푼다(UE GetWeldedBodies — body 없는 중간
@@ -395,7 +396,11 @@ void PrimitiveComponent::UnWeldInternal(bool recreateBody) noexcept {
     // 이제 루트가 된 이 컴포넌트가 시뮬레이션하면 자손을 자기 body에 합친다(UE).
     if (recreateBody) {
         ApplyWeldOnChildren();
-        WeldReceivedDescendants();
+        // 위에서 푼 자손 가운데 서버에서 용접된 것은 이 body에 합친다. 이 body를 만들지 못했으면
+        // 방금 푼 루트에 다시 합치게 되므로 하지 않는다.
+        if (!bodyHandle_.IsNull()) {
+            WeldReceivedDescendants();
+        }
     }
 }
 
@@ -504,30 +509,50 @@ void PrimitiveComponent::CollectWeldTargets(Array<ObjectHandle>& targets) noexce
     }
 }
 
-void PrimitiveComponent::WeldReceivedDescendants() noexcept {
-    if (Children().IsEmpty() || !HasWorld()) {
+void PrimitiveComponent::SetWeldAuthority(WeldAuthority authority) noexcept {
+    if (weldAuthority_ == authority) {
         return;
     }
 
-    World& world = GetWorld();
-    Array<ObjectHandle> subtree(overlappingComponents_.GetAllocator());
-    (void)CollectSubtree(world, Handle(), subtree);
-    for (usize index = 1; index < subtree.Size(); ++index) {
-        (void)world.With<PrimitiveComponent>(
-            subtree[index], [](PrimitiveComponent& primitive) noexcept {
+    if (HasWorld()) {
+        uint32& count = GetWorld().receivedWelds_;
+        if (authority == WeldAuthority::Welded) {
+            ++count;
+        } else if (weldAuthority_ == WeldAuthority::Welded && count != 0) {
+            --count;
+        }
+    }
+
+    weldAuthority_ = authority;
+}
+
+void PrimitiveComponent::WeldReceivedDescendants() noexcept {
+    if (HasWorld() && GetWorld().receivedWelds_ != 0) {
+        WeldReceivedBelow(GetWorld(), Handle());
+    }
+}
+
+void PrimitiveComponent::WeldReceivedBelow(World& world, ObjectHandle node) noexcept {
+    // 합치기는 계층을 바꾸지 않는다. 메모리가 없어도 빠뜨리지 않게 목록을 따로 만들지 않는다.
+    (void)world.With<SceneComponent>(node, [&world](SceneComponent& scene) noexcept {
+        for (usize index = 0; index < scene.Children().Size(); ++index) {
+            const ObjectHandle child = scene.Children()[index];
+            (void)world.With<PrimitiveComponent>(child, [](PrimitiveComponent& primitive) noexcept {
                 if (primitive.weldAuthority_ == WeldAuthority::Welded && !primitive.IsWelded() &&
                     primitive.HasSystemState(SystemStateKind::Physics)) {
                     (void)primitive.WeldToImplementation(primitive.Parent(), true, true);
                 }
             });
-    }
+            WeldReceivedBelow(world, child);
+        }
+    });
 }
 
 void PrimitiveComponent::OnDetachingFromParent() noexcept {
     SceneComponent::OnDetachingFromParent();
     if (weldAuthority_ != WeldAuthority::Local) {
         // 합칠 body를 기다리며 멈춰 있었으면 이제 스스로 움직인다.
-        weldAuthority_ = WeldAuthority::Local;
+        SetWeldAuthority(WeldAuthority::Local);
         RefreshBodyMotion();
     }
 
@@ -559,9 +584,9 @@ void PrimitiveComponent::OnAttachedToParent(const AttachmentRules& rules) noexce
 
 void PrimitiveComponent::ApplyReceivedWeld(bool welded) noexcept {
     SceneComponent::ApplyReceivedWeld(welded);
-    weldAuthority_ = Parent().IsNull() ? WeldAuthority::Local
+    SetWeldAuthority(Parent().IsNull() ? WeldAuthority::Local
                      : welded          ? WeldAuthority::Welded
-                                       : WeldAuthority::Separate;
+                                       : WeldAuthority::Separate);
     if (welded == IsWelded()) {
         return;
     }
@@ -575,8 +600,10 @@ void PrimitiveComponent::ApplyReceivedWeld(bool welded) noexcept {
 }
 
 void PrimitiveComponent::ReleaseReceivedWeld() noexcept {
-    if (weldAuthority_ != WeldAuthority::Welded || IsWelded()) {
-        weldAuthority_ = WeldAuthority::Local;
+    // 합칠 body를 기다리는 중이면 놓은 뒤에도 기다린다. 이쪽에서 합칠 수 없는 모양이면 기다리지
+    // 않는다.
+    if (weldAuthority_ != WeldAuthority::Welded || IsWelded() || !AllowsWeldToParent()) {
+        SetWeldAuthority(WeldAuthority::Local);
     }
 }
 

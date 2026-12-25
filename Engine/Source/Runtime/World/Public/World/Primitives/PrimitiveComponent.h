@@ -1850,6 +1850,7 @@ private:
     void RefreshBodyMotion() noexcept;
     // 서버의 용접을 기다리는 자손을 합친다. body가 생긴 뒤에 부른다.
     void WeldReceivedDescendants() noexcept;
+    static void WeldReceivedBelow(World& world, ObjectHandle node) noexcept;
     // weld됐거나 autoWeld인 자식을 따라 내려가며 targets 끝에 더한다(UE GetWeldedBodies(…, true)).
     void CollectWeldTargets(Array<ObjectHandle>& targets) noexcept;
     // 자기 body를 다시 만들어도 되는지다(등록·물리 상태 있음, 파괴 대기·World 정리 아님).
@@ -1969,6 +1970,8 @@ private:
         Separate
     };
     ROCKS_NATIVE() WeldAuthority weldAuthority_ = WeldAuthority::Local;
+    // weldAuthority_를 바꾸고 World의 받은 용접 수를 맞춘다.
+    void SetWeldAuthority(WeldAuthority authority) noexcept;
     // weld 자식이 API를 전달하는 동안 루트 API가 쓸 weld body다(ForwardToWeldRoot가 호출 동안만
     // 둔다 — PhysicsModule 9.9.7절 PH9e8b, 실행 상태).
     ROCKS_NATIVE() PhysicsBodyHandle forwardedWeldBody_;

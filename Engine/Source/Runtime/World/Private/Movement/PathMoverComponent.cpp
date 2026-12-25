@@ -1,5 +1,6 @@
 #include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
 #include <World/Component.generated.h>
 #include <World/Movement/MovementComponent.generated.h>
 #include <World/Movement/PathMoverComponent.generated.h>
@@ -299,6 +300,7 @@ void PathMoverComponent::FinaliseControlPoints() noexcept {
     UpdateControlPoints();
     pointsFinalized_ = true;
     if (IsUpdatedMovedByServer()) {
+        heldByServer_ = true;
         return; // 이미 경로 어딘가에 있다. 자리는 서버가 정한다
     }
 
@@ -309,6 +311,58 @@ void PathMoverComponent::FinaliseControlPoints() noexcept {
     (void)GetWorld().With<SceneComponent>(UpdatedComponent(), [&](SceneComponent& scene) noexcept {
         return scene.SetWorldLocationAndRotation(location, rotation);
     });
+}
+
+void PathMoverComponent::ContinueFromHere() noexcept {
+    // 서버가 경로의 어디까지 왔는지와 방향은 복제하지 않는다. 상대 점은 지금 자리를 처음으로 보고,
+    // 절대 점은 가장 가까운 점부터 처음 방향으로 간다.
+    heldByServer_ = false;
+    if (controlPoints_.IsEmpty()) {
+        return;
+    }
+
+    startLocation_ = UpdatedLocation();
+    timeMultiplier_ = 1.0f / math::Max(duration_, MinDuration);
+    UpdateControlPoints();
+    pointsFinalized_ = true;
+    currentTime_ = NearestPathTime();
+    currentDirection_ = 1.0f;
+    waiting_ = false;
+}
+
+float PathMoverComponent::NearestPathTime() const noexcept {
+    const Vec3d location = UpdatedLocation();
+    float best = 0.0f;
+    double nearest = platform::PlatformMath::Infinity<double>();
+    for (usize index = 0; index + 1 < segments_.Size(); ++index) {
+        Vec3d begin;
+        Vec3d end;
+        SegmentEnds(index, begin, end);
+        const Vec3d along = end - begin;
+        const double lengthSquared = along.LengthSquared();
+        const double alpha =
+            lengthSquared > 0.0
+                ? math::Clamp(Dot(location - begin, along) / lengthSquared, 0.0, 1.0)
+                : 0.0;
+        const double distance = (begin + along * alpha - location).LengthSquared();
+        if (distance < nearest) {
+            nearest = distance;
+            const Segment& segment = segments_[index];
+            best = segment.startTime + segment.percentage * static_cast<float>(alpha);
+        }
+    }
+
+    return math::Clamp(best, 0.0f, 1.0f);
+}
+
+void PathMoverComponent::SegmentEnds(usize index, Vec3d& begin, Vec3d& end) const noexcept {
+    const Quatd rotation = UpdatedRotation();
+    const usize nextIndex = index + 1 < controlPoints_.Size() ? index + 1 : index;
+    const PathControlPoint& from = controlPoints_[index];
+    const PathControlPoint& to = controlPoints_[nextIndex];
+    begin =
+        rotation.RotateVector(from.position) + (from.positionIsRelative ? startLocation_ : Vec3d());
+    end = rotation.RotateVector(to.position) + (to.positionIsRelative ? startLocation_ : Vec3d());
 }
 
 void PathMoverComponent::OnStart() noexcept {
@@ -337,16 +391,11 @@ Vec3d PathMoverComponent::ComputeMoveDelta(float time) const noexcept {
 
     Vec3d newPosition;
     if (current < count && current < controlPoints_.Size()) {
-        const Quatd rotation = UpdatedRotation();
         const Segment& segment = segments_[current];
         const float alpha = (time - segment.startTime) / segment.percentage;
-        const usize nextIndex = current + 1 < controlPoints_.Size() ? current + 1 : current;
-        const PathControlPoint& from = controlPoints_[current];
-        const PathControlPoint& to = controlPoints_[nextIndex];
-        const Vec3d begin = rotation.RotateVector(from.position) +
-                            (from.positionIsRelative ? startLocation_ : Vec3d());
-        const Vec3d end =
-            rotation.RotateVector(to.position) + (to.positionIsRelative ? startLocation_ : Vec3d());
+        Vec3d begin;
+        Vec3d end;
+        SegmentEnds(current, begin, end);
         newPosition = begin + (end - begin) * static_cast<double>(alpha);
     }
 
@@ -402,7 +451,12 @@ void PathMoverComponent::OnTick(const TickContext& context) noexcept {
     // UE TickComponent(:47–188).
     MovementComponent::OnTick(context);
     if (UpdatedComponent().IsNull() || ShouldSkipUpdate()) {
+        heldByServer_ = heldByServer_ || IsUpdatedMovedByServer();
         return;
+    }
+
+    if (heldByServer_) {
+        ContinueFromHere();
     }
 
     // 소유 Actor가 없거나 월드 밖이거나 물리가 대상을 움직이면 끝이다(UE ActorOwner·

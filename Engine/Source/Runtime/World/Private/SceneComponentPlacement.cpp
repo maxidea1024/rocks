@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <World/ActorPlacement.h>
@@ -7,33 +8,11 @@
 #include <World/World.h>
 #include <World/WorldLog.h>
 
+#include "EnginePlacementScope.h"
 #include "MoveTeleportScope.h"
 
 // 배치의 표시와 서버에서 받은 배치다(Docs/Design/EngineRuntime 44.15절, 게임 네트워킹 6d장).
 namespace rocks {
-
-namespace {
-
-// 엔진이 서버의 뜻대로 옮기는 동안 세운다. 게임 코드가 옮긴 것으로 치지 않는다.
-class EnginePlacementScope {
-public:
-    explicit EnginePlacementScope(bool& flag) noexcept : flag_(flag), previous_(flag) {
-        flag_ = true;
-    }
-
-    ~EnginePlacementScope() {
-        flag_ = previous_;
-    }
-
-    EnginePlacementScope(const EnginePlacementScope&) = delete;
-    EnginePlacementScope& operator=(const EnginePlacementScope&) = delete;
-
-private:
-    bool& flag_;
-    bool previous_;
-};
-
-} // namespace
 
 void SceneComponent::OnPlacementMarked(bool fromParent) noexcept {
     if (!HasWorld()) {
@@ -86,7 +65,7 @@ void SceneComponent::LeaveDestroyedParent(ObjectHandle newParent) noexcept {
         return;
     }
 
-    const EnginePlacementScope placing(placedByEngine_);
+    const detail::EnginePlacementScope placing(placedByEngine_);
     const Transform current = WorldTransformOrComponents();
     const AttachmentRules rules = AttachmentRules::KeepWorldTransform();
     World& world = GetWorld();
@@ -124,9 +103,10 @@ Result<void> SceneComponent::ApplyReceivedPlacement(const ReceivedPlacement& pla
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const EnginePlacementScope placing(placedByEngine_);
+    const detail::EnginePlacementScope placing(placedByEngine_);
     const detail::MoveTeleportScope teleport(placement.teleport ? TeleportMode::TeleportPhysics
                                                                 : TeleportMode::None);
+    const bool held = movedByServer_;
     const bool relinked = placement.parent != parent_ ||
                           (!parent_.IsNull() && placement.socket != attachSocket_.View());
     if (relinked) {
@@ -154,7 +134,10 @@ Result<void> SceneComponent::ApplyReceivedPlacement(const ReceivedPlacement& pla
             OnAttachedToParent(AttachmentRules::KeepRelativeTransform());
         }
 
-        ApplyReceivedWeld(placement.welded);
+        // 통지를 받은 코드가 놓았으면 용접은 이제 이쪽 설정이 정한다.
+        if (parent_ == placement.parent && held == movedByServer_) {
+            ApplyReceivedWeld(placement.welded);
+        }
     }
 
     return Result<void>::Success();

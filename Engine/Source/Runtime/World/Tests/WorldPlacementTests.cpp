@@ -18,6 +18,9 @@
 #include <World/Movement/RotatingMovementComponent.generated.h>
 #include <World/Movement/RotatingMovementComponent.h>
 #include <World/Physics/HitResult.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/ScopedMovementUpdate.h>
@@ -766,6 +769,231 @@ TEST(WorldPlacement_StartingMovementKeepsTheServerPlace) {
         REQUIRE(fixture.Frames(3));
         CHECK(NearVector(fixture.LocationOf(lift), start) == received);
         CHECK(NearVector(fixture.LocationOf(snapped), start) == received);
+    }
+}
+
+// 서버가 옮기던 이동 component는 놓으면 있는 자리에서 잇는다. 시작한 자리로 튀지 않는다.
+TEST(WorldPlacement_ReleasedMoversContinueFromTheirPlace) {
+    constexpr double Height = 300.0;
+    for (const bool relative : {true, false}) {
+        for (const bool heldAtStart : {true, false}) {
+            Fixture fixture;
+            REQUIRE(fixture.valid);
+            World& world = *fixture.world;
+            const ObjectHandle lift =
+                fixture.Spawn(Transform::Identity(), true, [&](ObjectHandle owner) noexcept {
+                    auto path = world.AddComponent<PathMoverComponent>(owner);
+                    CHECK(path &&
+                          world.With<PathMoverComponent>(
+                              path.Value(), [&](PathMoverComponent& mover) noexcept {
+                                  CHECK(mover.SetDuration(1.0f));
+                                  CHECK(mover.AddControlPoint(Vec3d(), relative));
+                                  CHECK(mover.AddControlPoint(Vec3d(0.0, 0.0, Height), relative));
+                              }));
+                });
+            REQUIRE(!lift.IsNull());
+            if (!heldAtStart) {
+                // 시작한 뒤에 서버가 옮기기 시작한다.
+                REQUIRE(world.SetActorMovedByServer(lift, false));
+                REQUIRE(fixture.Frames(3));
+                REQUIRE(world.SetActorMovedByServer(lift, true));
+            }
+
+            REQUIRE(fixture.Frames(2));
+            const Vec3d place(0.0, 0.0, 200.0);
+            CHECK(fixture.Apply(fixture.Root(lift), {.transform = At(0.0, 0.0, place.z)}));
+            REQUIRE(fixture.Frames(2));
+            CHECK(NearVector(fixture.LocationOf(lift), place));
+            REQUIRE(world.ReleaseReceivedActor(lift));
+            REQUIRE(fixture.Frames(1));
+            const Vec3d next = fixture.LocationOf(lift);
+            CHECK(fabs(next.z - (place.z + Height * FrameSeconds)) < 0.1);
+            // 절대 점은 경로의 끝에서, 상대 점은 놓인 자리부터 온 길이를 가서 멈춘다.
+            REQUIRE(fixture.Frames(90));
+            CHECK(fabs(fixture.LocationOf(lift).z - (relative ? place.z + Height : Height)) < 0.1);
+        }
+    }
+}
+
+// 놓기나 루트 바꾸기의 통지 안에서 루트를 또 바꿔도 마지막 루트만 서버가 옮긴다.
+TEST(WorldPlacement_NestedRootChangesLeaveOneHeldRoot) {
+    for (const bool back : {false, true}) {
+        Fixture fixture;
+        REQUIRE(fixture.valid);
+        World& world = *fixture.world;
+        const ObjectHandle parent = fixture.Spawn(At(100.0, 0.0, 0.0));
+        ObjectHandle first;
+        const ObjectHandle actor =
+            fixture.Spawn(Transform::Identity(), true, [&](ObjectHandle owner) noexcept {
+                auto box = world.AddComponent<BoxComponent>(owner);
+                first = box ? box.Value() : ObjectHandle{};
+                CHECK(world.With<BoxComponent>(
+                    first, [](BoxComponent& value) noexcept { value.SetSimulatePhysics(true); }));
+                CHECK(world.With<Actor>(
+                    owner, [&](Actor& value) noexcept { return value.SetRootComponent(first); }));
+            });
+        REQUIRE(!parent.IsNull() && !actor.IsNull() && !first.IsNull());
+        const ObjectHandle second = fixture.Add(actor, Transform::Identity());
+        const ObjectHandle third = fixture.Add(actor, Transform::Identity());
+        CHECK(fixture.Apply(first,
+                            {.parent = fixture.Root(parent), .transform = Transform::Identity()}));
+        const auto setRoot = [&](ObjectHandle next) noexcept {
+            CHECK(world.With<Actor>(
+                actor, [&](Actor& value) noexcept { return value.SetRootComponent(next); }));
+        };
+        // 시뮬레이션하는 앞 루트는 풀리며 부모에서 떼이고, 그 통지에서 루트를 또 바꾼다.
+        uint32 nested = 0;
+        const ObjectHandle wanted = back ? first : third;
+        CHECK(fixture.On(first, [&](SceneComponent& value) noexcept {
+            CHECK(value.transformUpdated.TryAddLambda([&](WeakObjectRef<SceneComponent>) noexcept {
+                if (nested++ == 0) {
+                    setRoot(wanted);
+                }
+            }));
+        }));
+        setRoot(second);
+        CHECK(nested > 0 && fixture.Root(actor) == wanted);
+        for (const ObjectHandle scene : {first, second, third}) {
+            CHECK(fixture.On(scene, [&](SceneComponent& value) noexcept {
+                CHECK(value.IsMovedByServer() == (scene == wanted));
+            }));
+        }
+
+        CHECK(world.IsActorMovedByServer(actor));
+    }
+}
+
+// 받은 배치를 쓰는 동안의 통지에서 자기나 부모를 없애거나, 다른 데 붙이거나, 놓아도 그 코드의
+// 결과가 남는다.
+TEST(WorldPlacement_ReceivedPlacementSurvivesItsNotices) {
+    enum class Reaction : uint8 {
+        DestroySelf,
+        DestroyParent,
+        AttachElsewhere,
+        Release
+    };
+    for (const Reaction reaction : {Reaction::DestroySelf, Reaction::DestroyParent,
+                                    Reaction::AttachElsewhere, Reaction::Release}) {
+        Fixture fixture;
+        REQUIRE(fixture.valid);
+        World& world = *fixture.world;
+        const ObjectHandle parent = fixture.Spawn(At(100.0, 0.0, 0.0));
+        const ObjectHandle other = fixture.Spawn(At(-50.0, 0.0, 0.0));
+        const ObjectHandle actor = fixture.Spawn(Transform::Identity(), true);
+        REQUIRE(!parent.IsNull() && !other.IsNull() && !actor.IsNull());
+        const ObjectHandle root = fixture.Root(actor);
+        bool reacted = false;
+        const auto react = [&]() noexcept {
+            if (reacted) {
+                return;
+            }
+
+            reacted = true;
+            switch (reaction) {
+            case Reaction::DestroySelf:
+                CHECK(world.DestroyActor(actor));
+                break;
+            case Reaction::DestroyParent:
+                CHECK(world.DestroyActor(parent));
+                break;
+            case Reaction::AttachElsewhere:
+                CHECK(fixture.On(root, [&](SceneComponent& scene) noexcept {
+                    CHECK(scene.AttachTo(fixture.Root(other)));
+                }));
+                break;
+            case Reaction::Release:
+                CHECK(world.ReleaseReceivedActor(actor));
+                break;
+            }
+        };
+        CHECK(fixture.On(root, [&](SceneComponent& value) noexcept {
+            CHECK(value.transformUpdated.TryAddLambda(
+                [&react](WeakObjectRef<SceneComponent>) noexcept { react(); }));
+        }));
+        CHECK(fixture.Apply(
+            root,
+            {.parent = fixture.Root(parent), .transform = At(5.0, 0.0, 0.0), .welded = true}));
+        CHECK(reacted);
+        REQUIRE(fixture.Frames(2));
+        CHECK(world.HasActor(actor) == (reaction != Reaction::DestroySelf));
+        if (reaction == Reaction::DestroySelf) {
+            continue;
+        }
+
+        const ObjectHandle expected = reaction == Reaction::DestroyParent ? ObjectHandle{}
+                                      : reaction == Reaction::AttachElsewhere
+                                          ? fixture.Root(other)
+                                          : fixture.Root(parent);
+        CHECK(fixture.ParentOf(root) == expected);
+        CHECK(world.IsActorMovedByServer(actor) == (reaction != Reaction::Release));
+        CHECK(NearVector(fixture.LocationOf(actor),
+                         Vec3d(reaction == Reaction::AttachElsewhere ? -45.0 : 105.0, 0.0, 0.0)));
+    }
+}
+
+// 엔진이 다시 붙이거나, 부모가 없어져 떨어지는 것은 이쪽 코드가 옮긴 것이 아니다.
+TEST(WorldPlacement_EngineRepairsAreNotLocalMoves) {
+    WarningLog log;
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    const ObjectHandle parent = fixture.Spawn(At(100.0, 0.0, 0.0));
+    const ObjectHandle other = fixture.Spawn(At(-50.0, 0.0, 0.0));
+    const ObjectHandle actor = fixture.Spawn(Transform::Identity(), true);
+    REQUIRE(!parent.IsNull() && !other.IsNull() && !actor.IsNull());
+    const ObjectHandle root = fixture.Root(actor);
+    CHECK(fixture.Apply(root, {.parent = fixture.Root(parent), .transform = At(5.0, 0.0, 0.0)}));
+    Array<ObjectHandle> rerooted(fixture.system);
+    REQUIRE(world.TakeRerootedActors(rerooted));
+    const uint32 before = log.Count();
+    for (const ObjectHandle target : {fixture.Root(other), ObjectHandle{}, fixture.Root(parent)}) {
+        CHECK(fixture.On(root, [&](SceneComponent& scene) noexcept {
+            CHECK(scene.RestoreAttachment(target, {}, At(1.0, 0.0, 0.0), 0));
+        }));
+        // 다시 붙은 것은 받은 배치를 다시 써야 한다.
+        REQUIRE(world.TakeRerootedActors(rerooted));
+        CHECK(rerooted.Size() == 1 && rerooted[0] == actor);
+    }
+
+    CHECK(world.DestroyActor(parent));
+    REQUIRE(fixture.Frames(1));
+    CHECK(fixture.ParentOf(root).IsNull());
+    CHECK(NearVector(fixture.LocationOf(actor), Vec3d(101.0, 0.0, 0.0)));
+    CHECK(log.Count() == before);
+    // 없어지는 Actor의 루트가 비는 것은 다시 놓을 일이 아니다.
+    REQUIRE(world.TakeRerootedActors(rerooted));
+    CHECK(world.DestroyActor(actor));
+    REQUIRE(fixture.Frames(1));
+    REQUIRE(world.TakeRerootedActors(rerooted));
+    CHECK(rerooted.IsEmpty() && log.Count() == before);
+}
+
+// 이동 함수의 순간이동 방식이 적힌다.
+TEST(WorldPlacement_TeleportsAreMarked) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    ObjectHandle box;
+    const ObjectHandle actor =
+        fixture.Spawn(Transform::Identity(), false, [&](ObjectHandle owner) noexcept {
+            auto added = world.AddComponent<BoxComponent>(owner);
+            box = added ? added.Value() : ObjectHandle{};
+            CHECK(world.With<Actor>(
+                owner, [&](Actor& value) noexcept { return value.SetRootComponent(box); }));
+        });
+    REQUIRE(!actor.IsNull() && !box.IsNull());
+    REQUIRE(world.TrackActorTransform(actor, ActorTransformTracking::Own));
+    Moves moves(fixture);
+    (void)moves.Take();
+    for (const TeleportMode mode :
+         {TeleportMode::None, TeleportMode::TeleportPhysics, TeleportMode::ResetPhysics}) {
+        CHECK(world.With<PrimitiveComponent>(box, [&](PrimitiveComponent& value) noexcept {
+            MoveOptions options;
+            options.teleport = mode;
+            CHECK(value.MoveComponent(Vec3d(10.0, 0.0, 0.0), Quatd::Identity(), false, nullptr,
+                                      options));
+        }));
+        CHECK(moves.Only(actor, mode != TeleportMode::None));
     }
 }
 

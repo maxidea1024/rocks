@@ -12,6 +12,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
 
+#include "EnginePlacementScope.h"
+
 namespace rocks {
 
 namespace {
@@ -1252,6 +1254,8 @@ Result<void> SceneComponent::RestoreAttachment(ObjectHandle parent, StringView s
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 엔진이 제자리로 돌려놓는 것이다. 게임 코드의 이동으로 치지 않는다.
+    const detail::EnginePlacementScope placing(placedByEngine_);
     const ObjectHandle self = Handle();
     if (parent.IsNull()) {
         if (!parent_.IsNull()) {
@@ -1278,11 +1282,12 @@ Result<void> SceneComponent::RestoreAttachment(ObjectHandle parent, StringView s
 
     relative_ = relative;
     worldDirty_ = false;
-    // 엔진이 제자리로 돌려놓는 것이다. 게임 코드의 이동으로 치지 않는다.
-    const bool placing = placedByEngine_;
-    placedByEngine_ = true;
     MarkDirty();
-    placedByEngine_ = placing;
+    if (movedByServer_) {
+        // 다시 붙이며 서버의 용접을 잃었다. 받은 배치를 다시 써야 한다.
+        GetWorld().NoteRerooted(GetOwner());
+    }
+
     NotifyTransformUpdated();
     if (!parent.IsNull()) {
         OnAttachedToParent(AttachmentRules::KeepRelativeTransform());
@@ -1329,6 +1334,7 @@ void SceneComponent::DetachForDestroy() noexcept {
         return;
     }
 
+    const detail::EnginePlacementScope placing(placedByEngine_);
     // 파괴 정리는 Mobility와 무관하게 뗀다(상대 값 유지).
     if (!parent_.IsNull()) {
         UnlinkParent();
@@ -1354,6 +1360,7 @@ void SceneComponent::DetachForDestroy() noexcept {
     for (const ObjectHandle child : orphans) {
         world.UpdateAttachmentTicks(child, self, {});
         auto orphaned = world.With<SceneComponent>(child, [](SceneComponent& component) noexcept {
+            const detail::EnginePlacementScope leaving(component.placedByEngine_);
             component.parent_ = {};
             component.attachParent_ = {};
             component.attachSocket_.Clear();

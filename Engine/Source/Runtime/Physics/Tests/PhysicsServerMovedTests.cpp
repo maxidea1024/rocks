@@ -303,12 +303,21 @@ TEST(PhysicsServerMoved_ServerOverridesAutoWeld) {
     BodyWorldFixture fixture;
     Scene scene(fixture);
     REQUIRE(scene.ready);
+    World& world = *fixture.world;
     const ObjectHandle carrier = scene.Box(Vec3d(0.0, 0.0, FloatHeight), true);
-    const ObjectHandle rider =
-        scene.Box(Vec3d(0.0, 0.0, 0.0), true, BoxOptions{.simulate = false, .autoWeld = true});
-    REQUIRE(!carrier.IsNull() && !rider.IsNull());
+    auto actor = world.SpawnActorDeferred<PhysicsTestActor>();
+    REQUIRE(!carrier.IsNull() && actor && world.MarkActorReceived(actor.Value()));
+    const ObjectHandle rider = scene.Add(actor.Value(), Vec3d(RiderOffset, 0.0, 0.0),
+                                         BoxOptions{.simulate = false, .autoWeld = true});
+    REQUIRE(Apply<PrimitiveComponent>(
+        world, rider, [&](PrimitiveComponent& value) noexcept { CHECK(value.AttachTo(carrier)); }));
+    REQUIRE(world.With<Actor>(
+        actor.Value(), [&](Actor& value) noexcept { return value.SetRootComponent(rider); }));
+    REQUIRE(world.SetActorMovedByServer(actor.Value(), true));
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    CHECK(scene.WeldRoot(rider) == carrier);
     scene.Place(rider, carrier, Vec3d(RiderOffset, 0.0, 0.0), false);
-    CHECK(scene.WeldRoot(rider).IsNull());
+    CHECK(scene.WeldRoot(rider).IsNull() && !fixture.Body(rider).IsNull());
     const auto recreate = [&](ObjectHandle component) noexcept {
         scene.SetCollision(component, CollisionEnabled::NoCollision);
         scene.SetCollision(component, CollisionEnabled::QueryAndPhysics);
@@ -317,7 +326,7 @@ TEST(PhysicsServerMoved_ServerOverridesAutoWeld) {
     recreate(carrier);
     CHECK(scene.WeldRoot(rider).IsNull());
     // 놓은 뒤에는 이쪽 설정이 정한다.
-    REQUIRE(fixture.world->ReleaseReceivedActor(scene.ActorOf(rider)));
+    REQUIRE(world.ReleaseReceivedActor(actor.Value()));
     recreate(rider);
     CHECK(scene.WeldRoot(rider) == carrier);
 }
@@ -350,8 +359,120 @@ TEST(PhysicsServerMoved_ReleasedWhileWaitingToWeld) {
         } else {
             scene.SetCollision(carrier, CollisionEnabled::QueryAndPhysics);
             CHECK(scene.WeldRoot(rider) == carrier);
+            // 놓은 뒤에는 부모가 시뮬레이션하면 합친 채 함께 떨어진다.
+            CHECK(Apply<PrimitiveComponent>(world, carrier, [](PrimitiveComponent& value) noexcept {
+                value.SetSimulatePhysics(true);
+            }));
+            REQUIRE(world.ReleaseReceivedActor(scene.ActorOf(carrier)));
+            fixture.Step(FallSteps);
+            const Vec3d fallen = fixture.ComponentPose(carrier).translation;
+            CHECK(fallen.z < FloatHeight - 10.0 && scene.WeldRoot(rider) == carrier);
+            CHECK(Near(fixture.ComponentPose(rider).translation.z, fallen.z, 1.0));
         }
     }
+}
+
+// 부모에 용접된 채 놓인 Actor의 속도를 받아도 합친 body의 속도는 바뀌지 않는다.
+TEST(PhysicsServerMoved_WeldedVelocityBelongsToTheRoot) {
+    BodyWorldFixture fixture;
+    Scene scene(fixture);
+    REQUIRE(scene.ready);
+    World& world = *fixture.world;
+    const ObjectHandle carrier = scene.Box(Vec3d(0.0, 0.0, FloatHeight), false);
+    const ObjectHandle rider = scene.Box(Vec3d(0.0, 0.0, 0.0), true);
+    REQUIRE(!carrier.IsNull() && !rider.IsNull());
+    scene.Place(rider, carrier, Vec3d(RiderOffset, 0.0, 0.0), true);
+    REQUIRE(world.ReleaseReceivedActor(scene.ActorOf(rider)));
+    REQUIRE(scene.WeldRoot(rider) == carrier);
+    const Vec3d before = fixture.Kinematics(carrier).linearVelocity;
+    world.SetReceivedVelocity(scene.ActorOf(rider), Vec3d(500.0, 0.0, 0.0));
+    CHECK(Near((fixture.Kinematics(carrier).linearVelocity - before).Length(), 0.0,
+               VelocityTolerance));
+}
+
+// 배치를 쓰는 동안의 통지에서 놓으면 서버의 용접을 뒤늦게 쓰지 않는다. 놓은 상자는 스스로
+// 떨어진다.
+TEST(PhysicsServerMoved_ReleasedInsideItsPlacement) {
+    BodyWorldFixture fixture;
+    Scene scene(fixture);
+    REQUIRE(scene.ready);
+    World& world = *fixture.world;
+    const ObjectHandle carrier =
+        scene.Box(Vec3d(0.0, 0.0, FloatHeight), true, BoxOptions{.simulate = false});
+    for (const bool simulate : {true, false}) {
+        const ObjectHandle rider =
+            scene.Box(Vec3d(0.0, 0.0, 0.0), true, BoxOptions{.simulate = simulate});
+        REQUIRE(!carrier.IsNull() && !rider.IsNull());
+        bool released = false;
+        CHECK(Apply<PrimitiveComponent>(world, rider, [&](PrimitiveComponent& value) noexcept {
+            CHECK(value.transformUpdated.TryAddLambda([&](WeakObjectRef<SceneComponent>) noexcept {
+                if (!released) {
+                    released = true;
+                    CHECK(world.ReleaseReceivedActor(scene.ActorOf(rider)));
+                }
+            }));
+        }));
+        scene.Place(rider, carrier, Vec3d(RiderOffset, 0.0, 0.0), true);
+        CHECK(released && scene.WeldRoot(rider).IsNull() && !fixture.Body(rider).IsNull());
+        // 시뮬레이션하는 것은 놓이며 떼인다. 아닌 것은 붙은 채다.
+        CHECK(fixture.Parent(rider) == (simulate ? ObjectHandle{} : carrier));
+        CHECK(scene.Simulates(rider) == simulate);
+        // 통지가 배치를 다시 쓰지 않게 구독한 상자를 없앤다.
+        REQUIRE(world.DestroyActor(scene.ActorOf(rider)));
+        fixture.Step(1);
+    }
+}
+
+// 순간이동으로 받은 배치는 옮긴 거리를 속도로 바꾸지 않아 앞의 상자를 밀지 않는다. 이어지는 이동은
+// 그 속도로 민다.
+TEST(PhysicsServerMoved_TeleportsDoNotPushBodies) {
+    constexpr double Gap = 0.5;
+    constexpr double Travel = 10.0;
+    for (const bool teleport : {true, false}) {
+        BodyWorldFixture fixture;
+        Scene scene(fixture);
+        REQUIRE(scene.ready);
+        World& world = *fixture.world;
+        const ObjectHandle mover =
+            scene.Box(Vec3d(0.0, 0.0, FloatHeight), true, BoxOptions{.simulate = false});
+        const ObjectHandle crate = scene.Box(Vec3d(2.0 * BoxHalf + Gap, 0.0, FloatHeight), false);
+        REQUIRE(!mover.IsNull() && !crate.IsNull());
+        CHECK(Apply<PrimitiveComponent>(world, crate, [](PrimitiveComponent& value) noexcept {
+            value.SetEnableGravity(false);
+        }));
+        CHECK(Apply<PrimitiveComponent>(world, mover, [&](PrimitiveComponent& value) noexcept {
+            ReceivedPlacement placement;
+            placement.transform =
+                Transform(Quatd::Identity(), Vec3d(Travel, 0.0, FloatHeight), Vec3d::One());
+            placement.teleport = teleport;
+            CHECK(value.ApplyReceivedPlacement(placement));
+        }));
+        fixture.Step(1);
+        const double carried = fixture.Kinematics(mover).linearVelocity.x;
+        const double pushed = fixture.Kinematics(crate).linearVelocity.x;
+        constexpr double Moving = 0.5 * Travel / StepSeconds;
+        CHECK(teleport ? Near(carried, 0.0, VelocityTolerance) : carried > Moving);
+        CHECK(teleport ? pushed < 0.5 * Moving : pushed > Moving);
+    }
+}
+
+// 물리 루트를 실행 중에 바꾸면 새 루트가 멈추고 앞 루트는 이쪽이 움직인다.
+TEST(PhysicsServerMoved_ChangedRootsSwapMotion) {
+    BodyWorldFixture fixture;
+    Scene scene(fixture);
+    REQUIRE(scene.ready);
+    World& world = *fixture.world;
+    const ObjectHandle first = scene.Box(Vec3d(0.0, 0.0, FloatHeight), true);
+    REQUIRE(!first.IsNull());
+    const ObjectHandle actor = scene.ActorOf(first);
+    const ObjectHandle second = scene.Add(actor, Vec3d(SideOffset, 0.0, FloatHeight), {});
+    CHECK(!scene.Simulates(first) && scene.Simulates(second));
+    REQUIRE(world.With<Actor>(
+        actor, [&](Actor& value) noexcept { return value.SetRootComponent(second); }));
+    CHECK(scene.Simulates(first) && !scene.Simulates(second));
+    const Vec3d place = fixture.ComponentPose(second).translation;
+    fixture.Step(FallSteps);
+    CHECK(scene.IsAt(second, place) && !scene.IsAt(first, Vec3d(0.0, 0.0, FloatHeight)));
 }
 
 // 용수철은 서버가 옮기는 다른 Actor의 루트를 끝점으로 옮기지 않는다. 자기 Actor의 자식은 옮긴다.

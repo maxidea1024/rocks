@@ -1142,6 +1142,8 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     // 루트를 나중에 정해도 레코드를 보고 따라간다. 새 것의 배치는 처음 보는 것이다.
     (void)TrackActorTransform(spawned.Value(), filled.transformTracking);
     MarkActorMoved(spawned.Value());
+    // 새 루트는 받은 배치(용접 포함)를 받은 적이 없다.
+    NoteRerooted(spawned.Value());
     if (filled.movedByServer) {
         (void)SetActorMovedByServer(spawned.Value(), true);
     }

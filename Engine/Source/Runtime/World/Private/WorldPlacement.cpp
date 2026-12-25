@@ -177,7 +177,8 @@ void World::SetReceivedVelocity(ObjectHandle actor, const Vec3d& velocity) noexc
     // 속도로 더 간다.
     if (!record->movedByServer) {
         (void)With<PrimitiveComponent>(root, [&](PrimitiveComponent& primitive) noexcept {
-            if (primitive.IsSimulatingPhysics()) {
+            // 용접된 것의 속도를 바꾸면 합친 body 전체가 바뀐다. 그 속도는 weld 루트의 것이다.
+            if (!primitive.IsWelded() && primitive.IsSimulatingPhysics()) {
                 primitive.SetPhysicsLinearVelocity(velocity);
             }
         });
@@ -201,21 +202,33 @@ void World::OnActorRootChanged(ObjectHandle actor, ObjectHandle previous,
 
     const ActorTransformTracking tracking = record->transformTracking;
     const bool moved = record->movedByServer;
-    if (record->netReceived && !record->netReleased && !record->rerooted) {
-        record->rerooted = true;
-        rerootedActorsLost_ = !rerootedActors_.TryPushBack(actor) || rerootedActorsLost_;
-    }
-
+    NoteRerooted(actor);
     MarkActorMoved(actor, false);
-    // 아래는 게임 코드를 부를 수 있다. record를 더 읽지 않는다.
-    (void)With<SceneComponent>(previous, [](SceneComponent& scene) noexcept {
-        scene.placementTracking_ = ActorTransformTracking::None;
-        scene.SetMovedByServer(false);
-    });
+    // 아래는 게임 코드를 부를 수 있다. record를 더 읽지 않는다. 그 코드가 루트를 또 바꾸면 그
+    // 호출이 새 루트를 세우고 이 root를 푼다. 그래서 새 것을 먼저 세우고, 앞의 것은 다시 루트가
+    // 되지 않았을 때만 푼다.
     (void)With<SceneComponent>(root, [tracking, moved](SceneComponent& scene) noexcept {
         scene.placementTracking_ = tracking;
         scene.SetMovedByServer(moved);
     });
+    if (RootOf(actor) != previous) {
+        (void)With<SceneComponent>(previous, [](SceneComponent& scene) noexcept {
+            scene.placementTracking_ = ActorTransformTracking::None;
+            scene.SetMovedByServer(false);
+        });
+    }
+}
+
+void World::NoteRerooted(ObjectHandle actor) noexcept {
+    ActorRecord* record = FindActorRecord(actor);
+    // 없어지는 Actor의 루트가 비는 것은 다시 놓을 일이 아니다.
+    if (record == nullptr || !record->netReceived || record->netReleased || record->rerooted ||
+        record->state == ActorState::PendingDestroy) {
+        return;
+    }
+
+    record->rerooted = true;
+    rerootedActorsLost_ = !rerootedActors_.TryPushBack(actor) || rerootedActorsLost_;
 }
 
 void World::ReportLocalMove(ObjectHandle actor) noexcept {

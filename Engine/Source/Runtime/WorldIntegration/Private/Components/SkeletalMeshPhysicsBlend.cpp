@@ -173,7 +173,8 @@ void SkeletalMeshComponent::OnMovedByServerChanged() noexcept {
         ReleaseReceivedWeld();
     }
 
-    // 뼈 body가 없는 per-poly 모드의 body는 언제나 Kinematic이다. 기반의 떼기는 하지 않는다.
+    // 기반의 떼기는 하지 않는다. 뼈 body가 없는 per-poly 모드의 body는 결과를 component에 되돌리지
+    // 않으므로 그대로 둔다.
     PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
     if (scene == nullptr || Mobility() != ComponentMobility::Movable) {
         return;
