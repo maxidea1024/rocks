@@ -1,3 +1,4 @@
+#include <AnimationTools/NameReplacePlan.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
@@ -115,6 +116,59 @@ TEST(MorphTargetEditing_ReadsWhatTheCookReads) {
     reduced.hasSource = false;
     REQUIRE(rig.Collect());
     CHECK(rig.targets.IsEmpty());
+}
+
+// 계획대로 모든 원본의 속성과 파일 기록이 한 번에 바뀌고, 속성은 다시 이름 차례다. LOD마다
+// 대소문자가 다른 이름도 한 morph로 바뀐다.
+TEST(MorphTargetEditing_ReplacesNames) {
+    MorphRig rig;
+    REQUIRE(rig.AddLod() && rig.AddLod(true));
+    MeshSourceData& source = rig.mesh.sourceLods[0].source;
+    MeshSourceData& baked = rig.mesh.sourceLods[1].bakedSource;
+    REQUIRE(rig.Add(source, MeshElement::Vertex, "Morph-Blink") &&
+            rig.Add(source, MeshElement::Vertex, "Morph-Smile") &&
+            rig.Add(source, MeshElement::Vertex, "Position") &&
+            rig.Add(source, MeshElement::Corner, "MorphNormal-Blink") &&
+            rig.Add(source, MeshElement::Corner, "MorphNormal-Smile") &&
+            rig.Add(baked, MeshElement::Vertex, "Morph-smile"));
+    SkeletalMeshMorphFile file(rig.allocator);
+    file.morph = rig.names.TryIntern("Smile").Value();
+    REQUIRE(rig.mesh.sourceLods[0].morphFiles.TryPushBack(Move(file)));
+
+    Array<Name> found(rig.allocator);
+    REQUIRE(CollectMorphTargetNames(rig.mesh, rig.names, found));
+    REQUIRE(found.Size() == 2u);
+    NameReplacePlan plan(rig.allocator);
+    const auto is = [&rig](const MeshSourceData& data, usize index, StringView name) noexcept {
+        const auto text = rig.names.Acquire(data.attributes[index].name);
+        return text && text.Value().View() == name;
+    };
+
+    // 대소문자를 가려도 LOD 1의 "smile"이 남아 다른 morph가 되지 않는다.
+    REQUIRE(plan.Make(rig.names, found.View(),
+                      {.match = {.find = "Smile", .matchCase = true}, .replace = "Angry"}));
+    REQUIRE(ReplaceMorphTargetNames(rig.mesh, rig.names, plan));
+    CHECK(is(source, 0, "Morph-Angry") && is(source, 1, "Morph-Blink") &&
+          is(source, 2, "Position") && is(source, 3, "MorphNormal-Angry") &&
+          is(source, 4, "MorphNormal-Blink") && is(baked, 0, "Morph-Angry"));
+    CHECK(rig.mesh.sourceLods[0].morphFiles[0].morph == rig.names.TryIntern("Angry").Value());
+
+    // 이미 쓰는 이름으로는 바뀌지 않는다.
+    found.Clear();
+    REQUIRE(CollectMorphTargetNames(rig.mesh, rig.names, found));
+    REQUIRE(plan.Make(rig.names, found.View(), {.match = {.find = "Angry"}, .replace = "blink"}));
+    CHECK(plan.Refusals().Size() == 1u);
+    REQUIRE(ReplaceMorphTargetNames(rig.mesh, rig.names, plan));
+    CHECK(is(source, 0, "Morph-Angry"));
+
+    // 두 이름이 자리를 바꿀 수 있게 이어 바뀐다.
+    REQUIRE(RenameMorphTarget(rig.mesh, rig.names, rig.names.TryIntern("blink").Value(), "AngryX"));
+    found.Clear();
+    REQUIRE(CollectMorphTargetNames(rig.mesh, rig.names, found));
+    REQUIRE(plan.Make(rig.names, found.View(), {.match = {.find = "Angry"}, .replace = "AngryX"}));
+    REQUIRE(ReplaceMorphTargetNames(rig.mesh, rig.names, plan));
+    CHECK(is(source, 0, "Morph-AngryX") && is(source, 1, "Morph-AngryXX") &&
+          is(source, 3, "MorphNormal-AngryX") && is(source, 4, "MorphNormal-AngryXX"));
 }
 
 // 할당에 실패하면 그 오류를 낸다.

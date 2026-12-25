@@ -13,7 +13,11 @@
 namespace rocks {
 
 class NamePool;
+class NameReplacePlan;
 class SkeletalMesh;
+
+// 저장할 때 morph target마다 하나씩 쓰는 태그의 키다(17.12절 MX9h1 2). 값은 이름이다.
+inline constexpr StringView MorphTargetTagKey = "Mesh.MorphTarget";
 
 // morph target 하나의 이름과 그것이 든 원본 LOD다.
 struct MorphTargetEntry {
@@ -56,6 +60,23 @@ ROCKS_MESHTOOLS_API Result<void> ValidateMorphTargetName(const SkeletalMesh& mes
 // 할당의 오류 (일부만 고쳤을 수 있다 — EditRecorded가 되돌린다).
 ROCKS_MESHTOOLS_API Result<void> RenameMorphTarget(SkeletalMesh& mesh, NamePool& names, Name target,
                                                    StringView to) noexcept;
+
+// 모든 원본과 baked의 morph 이름을 처음 나온 차례로 out 끝에 더한다. 대소문자만 다른 이름은 처음 것
+// 하나다. 쿠킹이 읽지 않는 원본도 본다. 오류: 할당 실패, 이름을 읽지 못함.
+ROCKS_MESHTOOLS_API Result<void> CollectMorphTargetNames(const SkeletalMesh& mesh, NamePool& names,
+                                                         Array<Name>& out) noexcept;
+
+// 계획대로 morph target의 이름을 한 번에 바꾼다. RenameMorphTarget처럼 속성과 파일 기록을 고친다.
+// 두 이름이 자리를 바꾸는 것도 된다. 오류: 이름과 할당의 오류(일부만 고쳤을 수 있다 —
+// EditRecorded가 되돌린다).
+//
+// 사용 예(plan은 겹침을 허용하지 않고, 이 이름들로 만든 것이어야 한다):
+//   auto read = CollectMorphTargetNames(mesh, names, found);
+//   options.accepts = ...;  // ValidateMorphTargetName이 성공하는지
+//   auto made = plan.Make(names, found.View(), options);
+//   auto done = ReplaceMorphTargetNames(mesh, names, plan);
+ROCKS_MESHTOOLS_API Result<void> ReplaceMorphTargetNames(SkeletalMesh& mesh, NamePool& names,
+                                                         const NameReplacePlan& plan) noexcept;
 
 // targets의 속성을 모든 원본과 baked에서, 파일 기록을 모든 LOD에서 뺀다. 없는 이름은 건너뛴다.
 // 오류: 이름을 읽지 못함(일부만 뺐을 수 있다).

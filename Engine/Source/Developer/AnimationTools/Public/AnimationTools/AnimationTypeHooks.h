@@ -1,9 +1,11 @@
 #pragma once
 
+#include <Animation/Skeleton.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <Core/Containers/Array.h>
 
-// 애니메이션 에셋 타입 hook이다(Docs/Design/MeshAnimationAssets 7.6.1절 2). AnimationAsset의 Build
+// 애니메이션 에셋 타입 hook이다(Docs/Design/MeshAnimationAssets 7.6.1절 2). 스켈레톤과 클립은 커브·
+// 이벤트·동기 마커의 이름을 태그로 남긴다(MeshEditor 17.12절 MX9h1). AnimationAsset의 Build
 // 의존(skeleton)을 선언한다: 쿠킹 트랙 → 본 번호가 스켈레톤에 기대므로 스켈레톤 콘텐츠가 바뀌면
 // 쿠커가 클립을 다시 쿠킹한다(AssetSystem 10.2절 결정 5 — UE도 애니메이션 파생 데이터 키에 스켈레톤
 // Guid를 넣는다). additive 기준 클립은 Hard로 둔다(7.1절).
@@ -12,10 +14,19 @@
 //   context.typeHooks = {&RegisterAnimationTypeHooks, nullptr};
 namespace rocks {
 
-// AnimationAsset의 buildDependencies hook을 table에 등록하고 토큰을 tokens에 둔다(state는 쓰지
-// 않는다). 오류: 등록 오류(이미 등록 AlreadyExists 등), 할당 실패.
+class NamePool;
+
+// AnimationAsset의 buildDependencies hook과 Skeleton·AnimationClip의 tags hook을 table에 등록하고
+// 토큰을 tokens에 둔다(state는 쓰지 않는다). 오류: 등록 오류(이미 등록 AlreadyExists 등), 할당
+// 실패.
 ROCKS_ANIMATIONTOOLS_API Result<void>
 RegisterAnimationTypeHooks(void* state, AssetTypeHookTable& table,
                            Array<AssetTypeHookRegistration>& tokens) noexcept;
+
+// curves의 이름마다 커브 이름 태그 하나를 sink에 더한다. 스킨 메시의 hook도 쓴다. 오류: pool이 없음
+// InvalidArgument, 이름과 할당의 오류.
+ROCKS_ANIMATIONTOOLS_API Result<void> AddCurveInfoTags(NamePool* pool,
+                                                       const Array<SkeletonCurveInfo>& curves,
+                                                       AssetTagSink& sink) noexcept;
 
 } // namespace rocks

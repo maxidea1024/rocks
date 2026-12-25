@@ -361,14 +361,15 @@ UE Persona의 "Find/Replace" 탭이다(`Persona/Private/SAnimAssetFindReplace.cp
    | Sync Markers | — | — | 동기 마커 | — |
 
    UE의 스켈레톤은 알림과 마커의 이름 목록도 갖지만 Rocks의 `Skeleton`에는 그 목록이 없다. 뼈대마다 쓰는 이름은 태그에서 모은다. PoseAsset은 생기면 더한다. 클립의 transform 커브는 본의 이름이라 다루지 않는다(UE는 Float 커브만 다룬다).
-2. **태그.** 저장할 때 이름마다 태그 하나를 쓴다. 키는 `Animation.Curve`, `Animation.Notify`, `Animation.SyncMarker`, `Mesh.MorphTarget`이다. 이름이 하나도 없으면 태그도 없다. 스켈레톤으로 거르는 것은 색인의 의존을 쓴다.
+2. **태그.** 저장할 때 이름마다 태그 하나를 쓴다. 키는 `Animation.Curve`, `Animation.Notify`, `Animation.SyncMarker`, `Mesh.MorphTarget`이다. 이름이 하나도 없으면 태그도 없다. morph는 쿠킹이 읽지 않는 원본의 것도 넣는다: 이름을 바꿀 때 함께 바뀐다. 스켈레톤으로 거르는 것은 색인의 의존을 쓴다.
 3. **머티리얼 파라미터.** UE는 스킨 메시의 태그에 머티리얼의 스칼라 파라미터 이름을 넣는다. 머티리얼을 고치고 메시를 다시 저장하지 않으면 낡는다. Rocks는 머티리얼이 자기 그래프의 스칼라 파라미터 이름을 `Material.ScalarParameter`로 쓰고, 찾을 때 색인의 의존을 따라 메시 → 머티리얼(인스턴스면 부모의 끝)로 잇는다. 스칼라 파라미터는 ScalarParameter와 CurveAtlasRowParameter 노드다. 머티리얼 함수 안의 파라미터는 다루지 않는다: 함수는 여러 머티리얼이 함께 쓴다(UE는 찾기만 하고 바꾸지 못한다).
 4. **이름 바꾸기 계획.** 에셋 하나의 이름들과 찾는 글·바꿀 글·조건을 받아 (앞 이름, 새 이름)의 목록과 거절한 것의 목록을 만드는 순수 함수다. 에셋마다 다음 규칙을 쓴다.
    - 전체 일치면 이름을 바꿀 글로 바꾼다. 부분 일치면 이름 안의 찾는 글을 모두 바꾼다. 대소문자를 가리지 않으면 ASCII 대소문자를 무시한다(`Name`과 같다).
    - 새 이름은 앞 이름들에서 한 번에 정한다. UE는 하나씩 차례로 바꾸므로 "Smile"과 "SmileX"에서 "Smile"을 "SmileX"로 바꾸면 결과가 차례에 달려 있다.
-   - 이름이 될 수 없거나 저장할 수 없으면 거절한다.
+   - 이름이 될 수 없거나 저장할 수 없으면 거절한다. 에셋마다의 조건(morph 이름의 길이)은 부르는 쪽이 더한다.
+   - 이벤트와 마커는 대소문자만 다른 이름을 따로 가질 수 있어 글 그대로 찾는다. morph는 LOD마다 대소문자가 달라도 하나이고, 처음 나온 글로 계획한다.
    - 같은 에셋의 다른 이름과 겹치면 거절한다. 그 다른 이름도 함께 바뀌어 자리가 비면 거절하지 않는다. 커브 정보만은 겹치면 합친다: 있던 것의 연결 본과 Max LOD를 두고 표시만 더한다(메시·애니메이션 에셋 6.7.3절 5와 같은 규칙). UE는 있던 것을 덮어쓴다. 이벤트와 동기 마커는 같은 이름이 여럿일 수 있어 겹침을 보지 않는다.
-5. **고치는 함수.** 클립과 컴포지션은 `AnimationTools`의 `AnimationNameEditing`이, morph target은 `MeshTools`의 `MorphTargetEditing`이, 커브 정보는 `CurveInfoImport`의 합치기 규칙이 맡는다. 파라미터는 노드의 `parameterName`을 고치고, 지우기는 노드를 지우며 연결도 끊는다. 이름이 그대로인 값(키, 이벤트의 시각, 본)은 바꾸지 않는다. 컴포지션의 `timeStretchCurve`는 가리키는 커브를 따라 바뀌고, 그 커브를 지우면 빈다. UE는 두고 가므로 시간 늘이기가 조용히 꺼진다.
+5. **고치는 함수.** 클립과 컴포지션은 `AnimationTools`의 `AnimationNameEditing`이, morph target은 `MeshTools`의 `MorphTargetEditing`이, 커브 정보는 `CurveInfoImport`의 합치기 규칙이 맡는다. 파라미터의 이름은 `Material`의 `MaterialScalarParameterNames`가 모은다. 파라미터를 바꾸고 지우는 것은 열린 머티리얼 편집기와 실행 취소를 함께 써야 하므로 MX9h3가 그래프 명령으로 한다: 바꾸기는 노드의 `parameterName`을 고치고, 지우기는 노드를 지우며 연결도 끊는다. 이름이 그대로인 값(키, 이벤트의 시각, 본)은 바꾸지 않는다. 컴포지션은 애니메이션 쪽의 데이터를 병합한 뒤 더한다. 컴포지션의 `timeStretchCurve`는 가리키는 커브를 따라 바뀌고, 그 커브를 지우면 빈다. UE는 두고 가므로 시간 늘이기가 조용히 꺼진다.
 
 ### MX9h2 — 탭과 찾기
 

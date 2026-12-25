@@ -1,3 +1,4 @@
+#include <AnimationTools/AnimationNameEditing.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -8,6 +9,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <MeshTools/MeshTypeHooks.h>
+#include <MeshTools/MorphTargetEditing.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
@@ -237,6 +239,42 @@ TEST(MeshTypeHooks_StaticMeshComplexCollisionDependency) {
 
     REQUIRE(collect(count, first));
     CHECK(count == 0);
+}
+
+// 스킨 메시는 커브 정보와 morph target의 이름을 태그로 남긴다(MeshEditor 17.12절 MX9h1 2).
+// 대소문자만 다른 morph는 하나다.
+TEST(MeshTypeHooks_SkeletalMeshNameTags) {
+    HookScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle mesh = scene.Make<SkeletalMesh>(40);
+    REQUIRE(!mesh.IsNull());
+    const StringView first[] = {"Position", "Morph-Smile", "Morph-Blink"};
+    const StringView second[] = {"Morph-smile"};
+    REQUIRE(scene.AddLod(mesh, first, {}) && scene.AddLod(mesh, second, {}));
+    {
+        auto borrowed = scene.registry->ResolveForWrite<SkeletalMesh>(scene.Access(), mesh);
+        REQUIRE(borrowed);
+        auto value = borrowed.Value().Get();
+        REQUIRE(value);
+        SkeletonCurveInfo curve(scene.allocator);
+        curve.name = scene.names.TryIntern("Jaw").Value();
+        REQUIRE(value.Value()->curves.TryPushBack(Move(curve)));
+    }
+
+    AssetTagSink sink(scene.allocator);
+    REQUIRE(scene.Collect(mesh, TypeIdOf<SkeletalMesh>(), sink));
+    const auto has = [&sink](StringView key, StringView value) noexcept {
+        usize count = 0;
+        for (const PackageTag& tag : sink.Tags()) {
+            count += tag.key.View() == key && tag.value.View() == value ? 1 : 0;
+        }
+
+        return count == 1;
+    };
+    CHECK(has(AnimationNameTagKey(AnimationNameKind::Curve), "Jaw"));
+    CHECK(has(MorphTargetTagKey, "Smile") && has(MorphTargetTagKey, "Blink"));
+    // 정점 입력 둘과 이름 셋이다.
+    CHECK(sink.Tags().Size() == 5u);
 }
 
 TEST(MeshTypeHooks_SkeletalMeshTags) {
