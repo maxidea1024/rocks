@@ -23,6 +23,7 @@ namespace {
 using abilities_fixture::TestCueActor;
 using ability_test::AbilityLogs;
 using ability_test::CuePlayScene;
+using ability_test::CueVersion;
 using Call = abilities_fixture::TestCueActorCall;
 using List = AbilityCueList;
 
@@ -427,6 +428,28 @@ TEST(AbilityCueActor_CanBeMadeAhead) {
     CHECK(scene.FrameHeard("eX") && scene.IsInUse(scene.last));
     scene.Execute(scene.component, Light);
     CHECK(scene.FrameHeard("weX"));
+}
+
+// 다시 저장하며 수를 늘리면 그만큼 더 만들고, 새 신호는 새 클래스 설정을 따른다(3.7절).
+TEST(AbilityCueActor_MakesAheadWhatASavedCueAsks) {
+    CueVersion next;
+    CueActorSettings& settings = next.assets.EditCue(next.Cue(Heavy)).actor;
+    settings.type = ClassRef<AbilityCueActor>::Of<TestCueActor>();
+    settings.preallocated = 2;
+    CueActorScene scene;
+    scene.cooked.refreshable = true;
+    scene.Begin();
+    CHECK(scene.FrameHeard(""));
+    const AbilityCueHandle cue = scene.Start(scene.component, Heavy);
+    CHECK(scene.FrameHeard("weSA"));
+    const ObjectHandle used = scene.last;
+
+    next.Refresh(scene, 1);
+    CHECK(scene.Heard(""));
+    // 쓰는 것까지 세어 하나를 더 만든다. 켜 둔 것은 그대로다.
+    CHECK(scene.FrameHeard("w") && scene.FrameHeard("") && scene.IsInUse(used));
+    scene.Remove(scene.component, cue);
+    CHECK(scene.FrameHeard("Rrd") && scene.last == used);
 }
 
 TEST(AbilityCueActor_IsNotKeptWhenItRefuses) {

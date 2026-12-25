@@ -162,6 +162,7 @@ bool AbilityCuePlayer::EndsLater(usize index) const noexcept {
 void AbilityCuePlayer::Tick(World& world, AbilityCueLibrary& library) noexcept {
     StopLostLoops(world);
     actors_.Sweep(world);
+    FollowReplacements(library);
     PrepareActors(library);
 
     isAnyWaiting_ = false;
@@ -196,6 +197,18 @@ void AbilityCuePlayer::Tick(World& world, AbilityCueLibrary& library) noexcept {
     // 내는 동안 끝난 것을 거둔다. 미리 만들기는 프레임마다 하나다.
     actors_.Sweep(world);
     actors_.MakeSpare(world);
+}
+
+// 연출 에셋이 새 판으로 바뀌었으면 미리 만들 Actor를 다시 정하고, 남은 잘못을 다시 알린다.
+void AbilityCuePlayer::FollowReplacements(const AbilityCueLibrary& library) noexcept {
+    if (library.Replacements() == seenReplacements_) {
+        return;
+    }
+
+    seenReplacements_ = library.Replacements();
+    preparedActors_ = false;
+    faults_.Clear();
+    missing_.Clear();
 }
 
 // 연출 에셋을 모두 읽은 뒤 한 번, 미리 만들 연출 Actor를 정한다.

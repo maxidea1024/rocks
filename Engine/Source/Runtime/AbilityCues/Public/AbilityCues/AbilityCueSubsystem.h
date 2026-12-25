@@ -25,7 +25,8 @@ class AbilityCuePlayer;
 // 능력 체계가 보낸 신호를 받아 AbilityCue 에셋대로 보이고 들려준다(UE UGameplayCueManager —
 // Docs/Design/Abilities 8.5–8.6절). World마다 하나다. 시작할 때 모든 AbilityCue 에셋을 읽고, 받은
 // 신호를 모아 LateUpdate에 낸다. AbilityCues 모듈이 엔진의 World Subsystem 목록에 스스로 올리므로
-// 게임이 할 일은 없다. 엔진 없이 만든 World에는 목록에 넣고 BindManager를 부른다.
+// 게임이 할 일은 없다. 엔진 없이 만든 World에는 목록에 넣고 BindManager를 부른다. 에디터에서 연출
+// 에셋이나 그것이 쓰는 이펙트와 소리를 다시 저장하면 다음 신호부터 새것을 낸다(3.7절).
 //
 // 사용 예(엔진 밖의 World):
 //   const WorldSubsystemType types[] = {AbilityWorldSubsystem::Type(),
@@ -47,8 +48,13 @@ public:
     void OnWorldEndPlay(World& world) noexcept override;
     void Deinitialize(World& world) noexcept override;
 
-    // 멈춘 동안에는 내지 않는다. 받은 신호는 다시 움직일 때 낸다.
     bool IsTickable() const noexcept override {
+        return true;
+    }
+
+    // 멈춘 동안에는 내지 않는다. 받은 신호는 다시 움직일 때 낸다. 다시 저장한 에셋은 멈춘 동안에도
+    // 읽는다.
+    bool TickWhenPaused() const noexcept override {
         return true;
     }
 

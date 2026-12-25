@@ -96,6 +96,7 @@ private:
                    const QueuedAbilityCue& cue, Optional<bool>& meetsShared) noexcept;
     bool MeetsShared(World& world, const AbilityCueTemplate& data, const QueuedAbilityCue& cue,
                      Optional<bool>& answer) noexcept;
+    void FollowReplacements(const AbilityCueLibrary& library) noexcept;
     void PrepareActors(const AbilityCueLibrary& library) noexcept;
 
     Loop* FindLoop(ObjectHandle component, tags::TagId tag) noexcept;
@@ -115,6 +116,8 @@ private:
     CueActorSet actors_;
     // 미리 만들 연출 Actor를 정했는지다.
     bool preparedActors_ = false;
+    // 마지막으로 본 AbilityCueLibrary::Replacements()다.
+    uint64 seenReplacements_ = 0;
     Array<ReportedFault> faults_;
     // 맞는 에셋이 없다고, 늦어서 버렸다고 이미 로그를 남긴 태그다.
     HashSet<uint32> missing_;

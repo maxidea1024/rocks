@@ -31,7 +31,8 @@ void LogCueIssues(AssetId asset, const Array<AbilityCueIssue>& issues) noexcept 
 } // namespace
 
 AbilityCueLibrary::AbilityCueLibrary(Allocator& allocator) noexcept
-    : allocator_(&allocator), entries_(allocator), byTag_(allocator), wanted_(allocator) {
+    : allocator_(&allocator), entries_(allocator), byTag_(allocator), wanted_(allocator),
+      replaced_(allocator) {
 }
 
 AbilityCueLibrary::~AbilityCueLibrary() {
@@ -83,9 +84,7 @@ Result<void> AbilityCueLibrary::Start(AssetManager& manager) noexcept {
     inbox_->library = this;
     left_ = entries_.Size();
     for (usize index = 0; index < entries_.Size(); ++index) {
-        if (auto requested = Request(index); !requested) {
-            OnLoaded(index, Result<AssetLease>::Failure(requested.Error()));
-        }
+        Read(index);
     }
 
     return Result<void>::Success();
@@ -99,6 +98,7 @@ void AbilityCueLibrary::Close() noexcept {
 
     byTag_.Clear();
     entries_.Clear();
+    replaced_.Clear();
     left_ = 0;
     loadingAssets_ = 0;
     manager_ = nullptr;
@@ -106,9 +106,21 @@ void AbilityCueLibrary::Close() noexcept {
 
 // --- 읽기 ---
 
+void AbilityCueLibrary::Read(usize index) noexcept {
+    Reading& reading = entries_[index].reading;
+    reading = Reading{};
+    reading.serial = ++lastSerial_;
+    if (auto requested = Request(index); !requested) {
+        OnLoaded(index, reading.serial, Result<AssetLease>::Failure(requested.Error()));
+    }
+}
+
 Result<void> AbilityCueLibrary::Request(usize index) noexcept {
+    Entry& entry = entries_[index];
+    // 읽는 동안 다시 저장하면 다 읽은 뒤에 알아챈다.
+    entry.watch.Note(*manager_, entry.asset);
     AssetRequest request;
-    request.id = entries_[index].asset;
+    request.id = entry.asset;
     request.expectedType = TypeIdOf<AbilityCue>();
     auto ticket = manager_->RequestAsset(request);
     if (!ticket) {
@@ -116,10 +128,10 @@ Result<void> AbilityCueLibrary::Request(usize index) noexcept {
     }
 
     auto callback = AssetReadyCallback::TryCreate(
-        *allocator_,
-        [inbox = inbox_, index](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
+        *allocator_, [inbox = inbox_, index, serial = entry.reading.serial](
+                         Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
             if (inbox->library != nullptr) {
-                inbox->library->OnLoaded(index, Move(lease));
+                inbox->library->OnLoaded(index, serial, Move(lease));
             }
         });
     if (!callback) {
@@ -131,56 +143,172 @@ Result<void> AbilityCueLibrary::Request(usize index) noexcept {
         return waiting;
     }
 
-    entries_[index].ticket = Move(ticket.Value());
+    entry.reading.ticket = Move(ticket.Value());
     return Result<void>::Success();
 }
 
-void AbilityCueLibrary::OnLoaded(usize index, Result<AssetLease> lease) noexcept {
+void AbilityCueLibrary::OnLoaded(usize index, uint64 serial, Result<AssetLease> lease) noexcept {
     Entry& entry = entries_[index];
-    entry.ticket = LoadTicket{};
-    const auto built = lease ? Build(entry, lease.Value()) : Result<void>::Failure(lease.Error());
+    // 그사이 또 저장해서 다시 읽는다.
+    if (entry.reading.serial != serial) {
+        return;
+    }
+
+    auto built = lease ? Build(entry.asset, lease.Value())
+                       : Result<SharedPtr<const AbilityCueTemplate>>::Failure(lease.Error());
     if (!built) {
         Log::Error(LogAbilities, "Ability cue {Asset} could not be loaded: {Error}", entry.asset,
                    ErrorCodeName(built.Error()));
     }
 
-    if (--left_ == 0) {
-        BuildTable();
+    if (!built || !built.Value()) {
+        EndReading(index, false);
+        return;
     }
+
+    entry.reading.cue = Move(built.Value());
+    if (manager_->CanRefreshAssets()) {
+        entry.reading.source = Move(lease.Value());
+    }
+
+    if (entry.assets != AssetsState::NotAsked) {
+        // 새 사본이 옛 묶음에 없는 이펙트를 가리킬 수 있으므로 함께 바꾼다.
+        const auto asked = RequestAssets(index, serial, entry.reading.assetsTicket);
+        if (!asked) {
+            Log::Error(LogAbilities,
+                       "The assets of ability cue {Asset} could not be loaded: {Error}",
+                       entry.asset, ErrorCodeName(asked.Error()));
+            EndReading(index, false);
+            return;
+        }
+
+        if (asked.Value()) {
+            return;
+        }
+    }
+
+    Adopt(index, PrimaryAssetLease(*allocator_), false);
 }
 
-Result<void> AbilityCueLibrary::Build(Entry& entry, const AssetLease& lease) noexcept {
+// 에셋에 잘못이 있으면 로그에 모두 남기고 null이다.
+Result<SharedPtr<const AbilityCueTemplate>>
+AbilityCueLibrary::Build(AssetId asset, const AssetLease& lease) noexcept {
+    using Built = Result<SharedPtr<const AbilityCueTemplate>>;
     ErrorCode error = ErrorCode::None;
+    SharedPtr<const AbilityCueTemplate> cue;
     Array<AbilityCueIssue> issues(*allocator_);
-    auto opened = manager_->With(lease, [&](ObjectHandle asset) noexcept {
+    auto opened = manager_->With(lease, [&](ObjectHandle object) noexcept {
         ObjectRegistry& assets = manager_->Registry();
-        auto made = MakeAbilityCueTemplate(assets, assets.OwnerAccess(), asset, *dictionary_,
+        auto made = MakeAbilityCueTemplate(assets, assets.OwnerAccess(), object, *dictionary_,
                                            *allocator_, issues);
         if (made) {
-            entry.cue = Move(made.Value());
+            cue = Move(made.Value());
         } else {
             error = made.Error();
         }
     });
     if (!opened) {
-        return Result<void>::Failure(opened.Error());
+        return Built::Failure(opened.Error());
     }
 
-    LogCueIssues(entry.asset, issues);
-    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+    LogCueIssues(asset, issues);
+    return error == ErrorCode::None ? Built::Success(Move(cue)) : Built::Failure(error);
+}
+
+// 다 읽은 판을 쓴다. assets는 그 판의 이펙트와 소리다.
+void AbilityCueLibrary::Adopt(usize index, PrimaryAssetLease&& assets, bool isUnsure) noexcept {
+    Entry& entry = entries_[index];
+    if (const auto replaced = Replace(entry); !replaced) {
+        Log::Error(LogAbilities, "Ability cue {Asset} could not be loaded: {Error}", entry.asset,
+                   ErrorCodeName(replaced.Error()));
+        EndReading(index, false);
+        return;
+    }
+
+    entry.source = Move(entry.reading.source);
+    if (entry.assets != AssetsState::NotAsked) {
+        // 옛 판의 것을 아직 읽고 있었으면 그만둔다.
+        SettleAssets(entry);
+    }
+
+    entry.lease = Move(assets);
+    entry.assetsRevision = RevisionOf(entry.lease);
+    entry.isUnsure = isUnsure;
+    EndReading(index, true);
+}
+
+// entry.cue를 읽은 사본으로 바꾼다. 실패하면 아무것도 바뀌지 않는다.
+Result<void> AbilityCueLibrary::Replace(Entry& entry) noexcept {
+    if (left_ > 0) {
+        // 테이블은 처음 읽기가 모두 끝나면 만든다.
+        entry.cue = Move(entry.reading.cue);
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = replaced_.TryEnsureCapacity(replaced_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    SharedPtr<const AbilityCueTemplate> previous = Move(entry.cue);
+    entry.cue = Move(entry.reading.cue);
+    if (!previous || previous->tag != entry.cue->tag) {
+        HashMap<uint32, usize> table(*allocator_);
+        if (auto filled = FillTable(table); !filled) {
+            entry.cue = Move(previous);
+            return filled;
+        }
+
+        byTag_ = Move(table);
+    }
+
+    if (previous) {
+        (void)replaced_.TryPushBack(Move(previous));
+    }
+
+    ++replacements_;
+    return Result<void>::Success();
+}
+
+void AbilityCueLibrary::EndReading(usize index, bool isUsed) noexcept {
+    Entry& entry = entries_[index];
+    entry.reading = Reading{};
+    entry.isFailed = !isUsed;
+    recheck_ = true;
+    if (!isUsed && entry.cue) {
+        Log::Error(LogAbilities,
+                   "The new version of ability cue {Asset} cannot be used. The previous version "
+                   "stays in use",
+                   entry.asset);
+    }
+
+    if (left_ > 0 && --left_ == 0) {
+        BuildTable();
+    }
 }
 
 void AbilityCueLibrary::BuildTable() noexcept {
+    if (const auto filled = FillTable(byTag_); !filled) {
+        Log::Error(LogAbilities, "Some ability cues could not be listed by their tags: {Error}",
+                   ErrorCodeName(filled.Error()));
+    }
+
+    const HashSet<uint32> wanted = Move(wanted_);
+    wanted_.Clear();
+    wanted.ForEach([&](uint32 tag) noexcept { PreloadTag(tags::TagId{tag}); });
+}
+
+// 넣지 못한 에셋이 있어도 나머지는 넣는다. 그때는 첫 오류다.
+Result<void> AbilityCueLibrary::FillTable(HashMap<uint32, usize>& table) const noexcept {
+    ErrorCode error = ErrorCode::None;
     for (usize index = 0; index < entries_.Size(); ++index) {
         const Entry& entry = entries_[index];
         if (!entry.cue) {
             continue;
         }
 
-        auto slot = byTag_.FindOrAdd(entry.cue->tag.value, index);
+        const auto slot = table.FindOrAdd(entry.cue->tag.value, index);
         if (!slot) {
-            Log::Error(LogAbilities, "Ability cue {Asset} could not be used: {Error}", entry.asset,
-                       ErrorCodeName(slot.Error()));
+            error = error == ErrorCode::None ? slot.Error() : error;
             continue;
         }
 
@@ -193,9 +321,51 @@ void AbilityCueLibrary::BuildTable() noexcept {
         }
     }
 
-    const HashSet<uint32> wanted = Move(wanted_);
-    wanted_.Clear();
-    wanted.ForEach([&](uint32 tag) noexcept { PreloadTag(tags::TagId{tag}); });
+    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+}
+
+// --- 다시 저장한 에셋(3.7절) ---
+
+void AbilityCueLibrary::Update() noexcept {
+    if (!IsReady() || !manager_->CanRefreshAssets()) {
+        return;
+    }
+
+    const uint64 completed = manager_->CompletedRefreshes();
+    if (completed == seenRefreshes_ && !recheck_) {
+        return;
+    }
+
+    seenRefreshes_ = completed;
+    recheck_ = false;
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        if (IsOld(entries_[index])) {
+            Read(index);
+        }
+    }
+}
+
+// 새로 읽어야 하는지다.
+bool AbilityCueLibrary::IsOld(const Entry& entry) const noexcept {
+    const bool isReading = entry.reading.serial != 0;
+    if (entry.watch.NeedsRequest(*manager_, entry.asset, !isReading && entry.isFailed)) {
+        return true;
+    }
+
+    // 읽는 중에 묶음의 에셋이 바뀐 것은 다 읽은 뒤에 본다. 쓰지 못한 판은 저장이 있어야 다시
+    // 읽는다.
+    return !isReading && !entry.isFailed &&
+           (entry.isUnsure || RevisionOf(entry.lease) != entry.assetsRevision);
+}
+
+// 판 번호는 늘기만 하므로 하나라도 바뀌면 합이 달라진다.
+uint64 AbilityCueLibrary::RevisionOf(const PrimaryAssetLease& assets) const noexcept {
+    uint64 sum = 0;
+    for (const AssetLease& lease : assets.Leases()) {
+        sum += manager_->AssetRevision(lease.Asset());
+    }
+
+    return sum;
 }
 
 // --- 찾기 ---
@@ -228,13 +398,21 @@ Result<void> AbilityCueLibrary::StartAssets(usize cue) noexcept {
         return Result<void>::Success();
     }
 
-    const auto asked = RequestAssets(cue);
+    Entry& entry = entries_[cue];
+    const uint64 serial = ++lastSerial_;
+    const auto asked = RequestAssets(cue, serial, entry.assetsTicket);
     if (!asked) {
         return Result<void>::Failure(asked.Error());
     }
 
-    entries_[cue].assets = asked.Value() ? AssetsState::Loading : AssetsState::Settled;
-    loadingAssets_ += asked.Value() ? 1 : 0;
+    if (asked.Value()) {
+        entry.assets = AssetsState::Loading;
+        entry.assetsSerial = serial;
+        ++loadingAssets_;
+    } else {
+        entry.assets = AssetsState::Settled;
+    }
+
     return Result<void>::Success();
 }
 
@@ -244,6 +422,7 @@ bool AbilityCueLibrary::PrepareAssets(usize cue) noexcept {
         Log::Error(LogAbilities, "The assets of ability cue {Asset} could not be loaded: {Error}",
                    entry.asset, ErrorCodeName(started.Error()));
         entry.assets = AssetsState::Settled;
+        entry.isFailed = true;
     }
 
     return entry.assets == AssetsState::Settled;
@@ -291,50 +470,82 @@ Result<AssetLease> AbilityCueLibrary::LoadedAsset(usize cue, AssetId asset) cons
     return Result<AssetLease>::Failure(ErrorCode::NotFound);
 }
 
-// 읽을 것이 없으면 거짓이다.
-Result<bool> AbilityCueLibrary::RequestAssets(usize index) noexcept {
+// 읽을 것이 없으면 거짓이다. 답은 serial과 함께 OnAssetsLoaded로 온다.
+Result<bool> AbilityCueLibrary::RequestAssets(usize index, uint64 serial,
+                                              PrimaryAssetTicket& ticket) noexcept {
     const AssetId asset = entries_[index].asset;
     auto has = manager_->HasBundle(asset, CueAssetsBundle);
     if (!has || !has.Value()) {
         return has;
     }
 
-    auto ticket = manager_->LoadPrimaryAsset(asset, Span<const StringView>(&CueAssetsBundle, 1));
-    if (!ticket) {
-        return Result<bool>::Failure(ticket.Error());
+    const uint64 completed = manager_->CompletedRefreshes();
+    auto requested = manager_->LoadPrimaryAsset(asset, Span<const StringView>(&CueAssetsBundle, 1));
+    if (!requested) {
+        return Result<bool>::Failure(requested.Error());
     }
 
     auto callback = PrimaryReadyCallback::TryCreate(
-        *allocator_,
-        [inbox = inbox_, index](Result<PrimaryAssetLease> lease, const AssetDiagnostic&) noexcept {
-            if (inbox->library != nullptr) {
-                inbox->library->OnAssetsLoaded(index, Move(lease));
+        *allocator_, [inbox = inbox_, index, serial, completed](Result<PrimaryAssetLease> lease,
+                                                                const AssetDiagnostic&) noexcept {
+            if (AbilityCueLibrary* const library = inbox->library; library != nullptr) {
+                const bool isUnsure = library->manager_->CompletedRefreshes() != completed;
+                library->OnAssetsLoaded(index, serial, isUnsure, Move(lease));
             }
         });
     if (!callback) {
         return Result<bool>::Failure(callback.Error());
     }
 
-    if (auto waiting = manager_->OnReady(ticket.Value(), TaskLane::Game, Move(callback.Value()));
+    if (auto waiting = manager_->OnReady(requested.Value(), TaskLane::Game, Move(callback.Value()));
         !waiting) {
         return Result<bool>::Failure(waiting.Error());
     }
 
-    entries_[index].assetsTicket = Move(ticket.Value());
+    ticket = Move(requested.Value());
     return Result<bool>::Success(true);
 }
 
-void AbilityCueLibrary::OnAssetsLoaded(usize index, Result<PrimaryAssetLease> lease) noexcept {
+void AbilityCueLibrary::OnAssetsLoaded(usize index, uint64 serial, bool isUnsure,
+                                       Result<PrimaryAssetLease> lease) noexcept {
     Entry& entry = entries_[index];
-    entry.assetsTicket = PrimaryAssetTicket{};
-    entry.assets = AssetsState::Settled;
-    --loadingAssets_;
-    if (lease) {
-        entry.lease = Move(lease.Value());
-    } else {
+    const bool isNewVersion = entry.reading.serial == serial;
+    if (!isNewVersion && entry.assetsSerial != serial) {
+        return;
+    }
+
+    if (!lease) {
         Log::Error(LogAbilities, "The assets of ability cue {Asset} could not be loaded: {Error}",
                    entry.asset, ErrorCodeName(lease.Error()));
     }
+
+    if (isNewVersion) {
+        if (lease) {
+            Adopt(index, Move(lease.Value()), isUnsure);
+        } else {
+            EndReading(index, false);
+        }
+
+        return;
+    }
+
+    SettleAssets(entry);
+    recheck_ = true;
+    if (lease) {
+        entry.lease = Move(lease.Value());
+        entry.assetsRevision = RevisionOf(entry.lease);
+        entry.isUnsure = isUnsure;
+    } else {
+        entry.isFailed = true;
+    }
+}
+
+// 처음 읽기를 끝내거나 그만둔다.
+void AbilityCueLibrary::SettleAssets(Entry& entry) noexcept {
+    loadingAssets_ -= entry.assets == AssetsState::Loading ? 1 : 0;
+    entry.assets = AssetsState::Settled;
+    entry.assetsSerial = 0;
+    entry.assetsTicket = PrimaryAssetTicket{};
 }
 
 } // namespace rocks::detail

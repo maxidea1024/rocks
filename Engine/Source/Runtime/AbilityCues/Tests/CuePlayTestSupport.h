@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../Abilities/Tests/AbilityPreloadTestSupport.h"
 #include "AbilityCueTestSupport.h"
 
 #include <Ai/Tests/AiCookedSceneSupport.h>
@@ -255,6 +256,57 @@ struct CuePlayScene {
     Array<PackageBulk> bulks;
     Array<int32> marks;
     CuePlace place{};
+};
+
+// CuePlayScene의 에셋을 다시 저장할 내용이다(3.7절). 같은 순서로 만든 패키지가 같은 에셋이다.
+// scene보다 먼저 만들고, scene은 Publish 전에 cooked.refreshable을 켠다.
+//
+// 사용 예:
+//   CueVersion next;
+//   next.assets.AddElement(next.Cue("Ability.Attack"), AbilityCueList::Executed).mark = 11;
+//   next.Refresh(scene, 1);
+struct CueVersion {
+    CueVersion() noexcept
+        : assets(nullptr, PackageKind::Cooked),
+          cooked(assets.env, CuePlayScene::CookedContextHigh + 1) {
+    }
+
+    // CuePlayScene::Cue와 같다.
+    ObjectHandle Cue(StringView tag, Span<const uint64> members = {}) noexcept {
+        const ObjectHandle cue = assets.Cue(tag);
+        if (!cooked.MakePrimary(EffectScene::FirstPackage + assets.packages.Size(),
+                                members.IsEmpty() ? StringView() : "Cue", members)) {
+            platform::Fatal("Test cue could not be listed");
+        }
+
+        return cue;
+    }
+
+    // scene에서 order번째(1부터) 에셋을 이 내용으로 다시 저장한다. 새 판은 아직 읽지 않는다.
+    void Save(CuePlayScene& scene, uint64 order) noexcept {
+        if (!isPublished) {
+            CookPackages(assets, cooked);
+            isPublished = cooked.Publish();
+        }
+
+        if (!isPublished || !scene.cooked.Save(cooked, EffectScene::FirstPackage + order)) {
+            platform::Fatal("Test asset could not be saved again");
+        }
+    }
+
+    // 다시 저장하고 새 판을 읽게 한다. 그 프레임에 낼 신호가 없을 때 쓴다.
+    void Refresh(CuePlayScene& scene, uint64 order) noexcept {
+        Save(scene, order);
+        if (!scene.world.Frame()) {
+            platform::Fatal("Test world could not tick");
+        }
+
+        scene.Settle();
+    }
+
+    CueScene assets;
+    test::ai_cooked::AiCookedScene cooked;
+    bool isPublished = false;
 };
 
 } // namespace rocks::ability_test

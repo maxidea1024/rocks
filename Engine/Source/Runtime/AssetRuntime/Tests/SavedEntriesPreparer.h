@@ -102,14 +102,41 @@ public:
     Result<void> PrimaryInfo(AssetId asset, AssetPrimaryInfo& out) const noexcept override {
         out.primary = false;
         out.bundles.Clear();
-        return Find(asset) != nullptr ? Result<void>::Success()
-                                      : Result<void>::Failure(ErrorCode::NotFound);
+        const CookedManifestEntry* const entry = Find(asset);
+        if (entry == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (!IsPrimary(*entry)) {
+            return Result<void>::Success();
+        }
+
+        if (!CopyBundles(*entry, out)) {
+            out.bundles.Clear();
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        out.primary = true;
+        return Result<void>::Success();
     }
 
-    // PrimaryInfo와 같이 PrimaryAsset이 없다고 답한다.
-    Result<void> ListPrimaryAssets(TypeId type, Array<AssetId>&) const noexcept override {
-        return type == TypeId{} ? Result<void>::Failure(ErrorCode::InvalidArgument)
-                                : Result<void>::Success();
+    // 대표 타입이 정확히 type인 것만 답한다. 순서는 처음 Save한 순서이므로 AssetId 순으로 넣는다.
+    Result<void> ListPrimaryAssets(TypeId type, Array<AssetId>& out) const noexcept override {
+        if (type == TypeId{}) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (const CookedManifestEntry& entry : saved_) {
+            if (entry.type != type || !IsPrimary(entry)) {
+                continue;
+            }
+
+            if (auto added = out.TryPushBack(entry.asset); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
     }
 
 private:
@@ -118,6 +145,31 @@ private:
         AssetId asset;
         AssetPrepareStatus status;
     };
+
+    static bool IsPrimary(const CookedManifestEntry& entry) noexcept {
+        return (entry.flags & static_cast<uint32>(CookedManifestFlags::PrimaryAsset)) != 0;
+    }
+
+    static bool CopyBundles(const CookedManifestEntry& entry, AssetPrimaryInfo& out) noexcept {
+        for (const CookedManifestBundle& bundle : entry.bundles) {
+            AssetPrimaryBundle copy(out.bundles.GetAllocator());
+            if (!copy.name.TryAssign(bundle.name.View())) {
+                return false;
+            }
+
+            for (const AssetId member : bundle.members) {
+                if (!copy.members.TryPushBack(member)) {
+                    return false;
+                }
+            }
+
+            if (!out.bundles.TryPushBack(Move(copy))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     const CookedManifestEntry* Find(AssetId asset) const noexcept {
         for (const CookedManifestEntry& entry : saved_) {

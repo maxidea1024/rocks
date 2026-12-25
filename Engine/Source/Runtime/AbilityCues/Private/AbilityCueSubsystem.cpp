@@ -144,7 +144,11 @@ void AbilityCueSubsystem::FinishActor(ObjectHandle actor) noexcept {
 }
 
 void AbilityCueSubsystem::OnTick(World& world, const TickContext& context) noexcept {
-    (void)context;
+    library_->Update();
+    if (context.paused) {
+        return;
+    }
+
     const ObjectAccessScope scope(world.Access());
     player_->Tick(world, *library_);
 }

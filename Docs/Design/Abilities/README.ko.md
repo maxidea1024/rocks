@@ -1,6 +1,6 @@
 # Rocks 능력 체계 상세 설계
 
-기준일: 2026-12-25, 개정 84. 상태: AB1·AB2·AB3·AB4·AB5a·AB6a·AB6b·AB6c·AB6e·AB6f·AB7a·AB7b·AB7c·AB7d·AB7e·AB7f·AB8a·AB8b·AB8c·AB10a·AB10b·AB10c·AB10d·AB10e 구현, AB6d는 데칼만 남음, 나머지 설계.
+기준일: 2026-12-25, 개정 85. 상태: AB1·AB2·AB3·AB4·AB5a·AB6a·AB6b·AB6c·AB6e·AB6f·AB7a·AB7b·AB7c·AB7d·AB7e·AB7f·AB8a·AB8b·AB8c·AB10a·AB10b·AB10c·AB10d·AB10e·AB11a·AB11b·AB11c 구현, AB6d는 데칼만 남음, 나머지 설계.
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/09-Plugins.ko.md) 9절 선행 CR45(능력 체계)의 상세 설계다. CR45는 묶음 CM25(`AbilitySystemComponent`)의 선행이다. UE의 Gameplay Ability System에 해당한다.
 
