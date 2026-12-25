@@ -65,6 +65,7 @@ void StateMachineNode::Reset() noexcept {
     current_ = 0;
     seconds_ = 0.0;
     started_ = false;
+    entering_ = 0;
     removed_ = false;
 }
 
@@ -83,12 +84,14 @@ bool StateMachineNode::MakesInertialRequests(const Settings& machine) noexcept {
 Result<void> StateMachineNode::Update(AnimationUpdateContext& update,
                                       const Settings& machine) noexcept {
     Context context(update, machine);
-    if (started_ && machine.resetOnRelevant && update.IsRestarted()) {
+    // 처음 들어간 갱신이 실패했고 그 뒤로 성공한 갱신이 없으면 하던 일을 이어서 한다.
+    const bool continuesEntry = entering_ != 0 && context.LastSucceededUpdate() < entering_;
+    if (started_ && machine.resetOnRelevant && update.IsRestarted() && !continuesEntry) {
         Reset();
     }
 
-    const bool isFirst = !started_;
-    if (isFirst) {
+    const bool isFirst = !started_ || entering_ != 0;
+    if (!started_) {
         if (auto entered = EnterFirstState(update, context, machine); !entered) {
             return entered;
         }
@@ -131,6 +134,7 @@ Result<void> StateMachineNode::Update(AnimationUpdateContext& update,
 
     UpdateInputs(update, machine);
     seconds_ += update.DeltaSeconds();
+    entering_ = 0;
     return Result<void>::Success();
 }
 
@@ -230,6 +234,7 @@ Result<void> StateMachineNode::EnterFirstState(AnimationUpdateContext& update, C
     }
 
     started_ = true;
+    entering_ = context.UpdateNumber();
     Enter(update, context, machine, machine.entry);
     ComputeWeights(update.Binding(), machine);
     return Result<void>::Success();

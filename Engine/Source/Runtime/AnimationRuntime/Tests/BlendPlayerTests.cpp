@@ -102,9 +102,14 @@ TEST(BlendPlayer_PositionSpeedAndLoops) {
     // 멈춘 표본만 있거나 위치를 정해 옮겼으면 스스로 가는 속도가 없다.
     scene.Advance(2.0, 0.25);
     CHECK(scene.player.PositionSpeed() == 0.0 && scene.player.PositionLoops() == 0);
+    CHECK(!scene.player.HasMovingSample());
     scene.Advance(0.0, 0.25);
+    CHECK(scene.player.HasMovingSample());
     scene.AdvanceTo(0.0, 0.5, true);
-    CHECK(scene.player.PositionSpeed() == 0.0);
+    CHECK(scene.player.PositionSpeed() == 0.0 && !scene.player.HasMovingSample());
+    // 배율이 0이라 멈춘 것은 움직이는 표본이 있다.
+    scene.Advance(0.0, 0.25, 0.0f);
+    CHECK(scene.player.PositionSpeed() == 0.0 && scene.player.HasMovingSample());
 
     // 마커를 쓰면 이끄는 표본의 속도다.
     BlendPlayerScene markers;
@@ -113,7 +118,7 @@ TEST(BlendPlayer_PositionSpeedAndLoops) {
             markers.AddMarker(1, "R", 1.5f) && markers.AddSample(0) && markers.AddSample(1) &&
             markers.Start());
     markers.Advance(0.25, 0.125);
-    CHECK(markers.player.PositionSpeed() == 1.0);
+    CHECK(markers.player.PositionSpeed() == 1.0 && markers.player.HasMovingSample());
     markers.Advance(0.75, 0.125);
     CHECK(markers.player.PositionSpeed() == 0.5);
 }

@@ -62,9 +62,17 @@ void AnimationBlendPlayback::Advance(const AnimationBlendData& data, double delt
 
 AnimationRemainingTime AnimationBlendPlayback::RemainingTime() const noexcept {
     // 표본의 위치는 게임이 정하므로 끝이 없다.
-    return sample_ ? AnimationRemainingTime()
-                   : AnimationRemainingTime::At(player_.Position(), player_.PositionSpeed(),
-                                                player_.PositionLoops());
+    if (sample_) {
+        return AnimationRemainingTime();
+    }
+
+    // 길이가 0이면 이미 끝에 있다.
+    if (!player_.HasMovingSample()) {
+        return AnimationRemainingTime{0.0, 0.0f, false};
+    }
+
+    return AnimationRemainingTime::At(player_.Position(), player_.PositionSpeed(),
+                                      player_.PositionLoops());
 }
 
 } // namespace rocks

@@ -59,6 +59,8 @@ private:
     // 값 입력이 pins_의 값 입력 핀과 수와 타입이 같은지 본다. resultLimit보다 앞의 결과만 가리킬 수
     // 있다.
     bool CheckInputs(Span<const AnimationValueRef> inputs, uint32 resultLimit) const noexcept;
+    // 필요한 명령의 목록이다. 표를 벗어나거나 다른 목록과 겹치면 거짓이다.
+    bool FindRequired(AnimationProgramRange range, Span<const uint32>& out) noexcept;
     // 가리키는 값의 타입이다. 표 밖이면 거짓이다.
     bool FindType(AnimationValueRef ref, uint32 resultLimit,
                   AnimationValueType& type) const noexcept;
@@ -72,6 +74,8 @@ private:
     // 결과 자리를 만드는 명령의 번호다.
     Array<uint32> resultCommands_;
     AnimationNodePinList pins_;
+    // 지금까지 읽은 필요 목록의 길이를 더한 것이다.
+    usize requiredCount_ = 0;
     // 상태 기계 노드 하나와 LinkPose가 만든 설정이다.
     struct LinkedMachine {
         uint32 pose = 0;

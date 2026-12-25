@@ -79,6 +79,12 @@ public:
         return positionSpeed_;
     }
 
+    // 마지막 Advance에서 움직이는 표본이 있었는지다. 거짓이면 블렌드의 길이가 0이다. AdvanceTo로
+    // 옮겼으면 거짓이다.
+    bool HasMovingSample() const noexcept {
+        return hasMovingSample_;
+    }
+
     // 마지막 진행에서 재생 위치가 끝을 넘은 횟수다. 뒤로 넘었으면 음수다.
     int32 PositionLoops() const noexcept {
         return positionLoops_;
@@ -116,6 +122,7 @@ private:
     Array<AnimationBlendSamplePlayback> samples_;
     double position_ = 0.0;
     double positionSpeed_ = 0.0;
+    bool hasMovingSample_ = false;
     int32 positionLoops_ = 0;
     Vec2d smoothedInput_;
     // 삼각형 검색의 시작점이다(FindAnimationBlendWeights).

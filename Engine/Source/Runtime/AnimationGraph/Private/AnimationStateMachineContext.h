@@ -22,6 +22,8 @@ public:
 
     // 이번 갱신의 번호다. 1 이상이다.
     uint64 UpdateNumber() const noexcept;
+    // 마지막으로 성공한 갱신의 번호다. 0은 없음이다.
+    uint64 LastSucceededUpdate() const noexcept;
     double WorldSeconds() const noexcept;
 
     // 조건을 새로 계산한다.

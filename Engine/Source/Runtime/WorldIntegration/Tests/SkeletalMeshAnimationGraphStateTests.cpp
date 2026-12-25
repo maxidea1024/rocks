@@ -4,6 +4,7 @@
 #include <AnimationGraph/AnimationStateChange.h>
 #include <AnimationGraph/Tests/AnimationMachineTableBuilder.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
 
 #include <Base/InitializerList.h>
 
@@ -33,6 +34,9 @@ struct StateGraphSpec {
     // Fast에서 End로 늘 넘어간다. 한 프레임에 상태 둘을 지난다.
     bool chains = false;
 };
+
+// 늘 다음 상태로 넘어가는 줄의 길이다. 상태의 이름은 S0, S1, …이다.
+constexpr uint32 LongChainStates = 14;
 
 struct StateRig : GraphRig {
     StateRig() noexcept : changes(fixture.allocator) {
@@ -88,6 +92,52 @@ struct StateRig : GraphRig {
         (void)machine.Add(entry, inputs);
         for (uint32 clip = 0; clip < 3; ++clip) {
             AddClipNode(t, clip);
+        }
+
+        auto program =
+            LinkAnimationProgram(t.tables, EngineAnimationNodes(), assets.names, fixture.allocator);
+        CHECK(program);
+        if (!program) {
+            return {};
+        }
+
+        graph.program = Move(program.Value());
+        return Move(made.Value());
+    }
+
+    // 한 갱신에 상태 셋을 지나는 긴 줄이다. 섞기가 아주 길어 전이가 쌓인다.
+    MutableGraph NewLongChain() noexcept {
+        auto made = MutableGraph::TryMake(fixture.allocator, fixture.allocator);
+        if (!made) {
+            CHECK(false);
+            return {};
+        }
+
+        AnimationGraphShared& graph = *made.Value();
+        graph.skeleton = SkeletonAsset;
+        TableBuilder t(fixture.allocator);
+        CHECK(graph.clips.TryPushBack(NewClip(CalmArm)));
+        CHECK(t.tables.references.TryPushBack(
+            AnimationReference{AnimationReferenceKind::Clip, ReferenceId(0)}));
+        (void)t.Pose(AnimationOutputNodeKey, {1});
+        MachineBuilder machine(t);
+        const AnimationValueRef always = ConstantBool(t, true);
+        TransitionOptions slow;
+        slow.seconds = 100.0f;
+        uint32 inputs[LongChainStates];
+        for (uint32 state = 0; state < LongChainStates; ++state) {
+            StringBuilder<> name(fixture.allocator);
+            CHECK(name.TryAppendFormat("S{0}", state));
+            (void)machine.State(name.View());
+            inputs[state] = state + 2;
+            if (state > 0) {
+                (void)machine.Go(state - 1, state, always, slow);
+            }
+        }
+
+        (void)machine.Add(0, inputs);
+        for (uint32 state = 0; state < LongChainStates; ++state) {
+            AddClipNode(t, 0);
         }
 
         auto program =
@@ -258,20 +308,25 @@ TEST(SkeletalMeshGraphState_SuppressKeepsChanges) {
 }
 
 // 처리기가 그래프를 바꾸면 이번 목록과 이벤트를 옛 자료로 끝까지 내고, 새 그래프의 첫 상태는 다음
-// 프레임에 온다. 컴포넌트를 없애면 남은 것은 오지 않는다.
+// 프레임에 온다. 메시를 비우거나 재생 방식을 바꿔도 이번 목록은 끝까지 온다. 컴포넌트를 없애면 남은
+// 것은 오지 않는다.
 TEST(SkeletalMeshGraphState_ChangeInsideHandler) {
     enum class Act : uint8 {
         NewGraph,
         SameGraphAgain,
+        NoMesh,
+        OtherMode,
         Destroy
     };
-    for (const Act act : {Act::NewGraph, Act::SameGraphAgain, Act::Destroy}) {
+    for (const Act act :
+         {Act::NewGraph, Act::SameGraphAgain, Act::NoMesh, Act::OtherMode, Act::Destroy}) {
         StateRig rig;
         StateGraphSpec spec;
         spec.chains = true;
         const GraphData next = rig.NewStateGraph();
         const AssetId asset = act == Act::NewGraph ? OtherGraphAsset : GraphAsset;
         const auto reference = rig.GraphReference(asset);
+        const SoftObjectRef<SkinnedAsset> noMesh(rig.fixture.allocator);
         const Name fast = rig.N("Fast");
         uint32 acted = 0;
         REQUIRE(next && rig.PlayStates(spec) && rig.Tick(ShortFrame));
@@ -280,10 +335,24 @@ TEST(SkeletalMeshGraphState_ChangeInsideHandler) {
                 return;
             }
 
-            const bool done = act == Act::Destroy
-                                  ? rig.fixture.world->DestroyComponent(rig.component).IsOk()
-                                  : c.SetAnimationGraph(reference).IsOk() &&
-                                        c.ApplyLoadedAnimationGraph(asset, next).IsOk();
+            bool done = true;
+            switch (act) {
+            case Act::NewGraph:
+            case Act::SameGraphAgain:
+                done = c.SetAnimationGraph(reference).IsOk() &&
+                       c.ApplyLoadedAnimationGraph(asset, next).IsOk();
+                break;
+            case Act::NoMesh:
+                done = c.SetSkinnedAsset(noMesh).IsOk();
+                break;
+            case Act::OtherMode:
+                c.SetAnimationMode(AnimationMode::AnimationSingleNode);
+                break;
+            case Act::Destroy:
+                done = rig.fixture.world->DestroyComponent(rig.component).IsOk();
+                break;
+            }
+
             acted += done ? 1 : 0;
         };
         REQUIRE(rig.OnChange(react));
@@ -297,6 +366,13 @@ TEST(SkeletalMeshGraphState_ChangeInsideHandler) {
         CHECK(rig.changes.Size() == 3 && rig.Changed(1, "Calm", "Fast") &&
               rig.Changed(2, "Fast", "End"));
         CHECK(rig.CountOf(Phase::Triggered, "go") == 1);
+        if (act == Act::NoMesh || act == Act::OtherMode) {
+            CHECK(rig.KnowsNothingOf(MainMachine));
+            REQUIRE(rig.Tick(ShortFrame));
+            CHECK(rig.changes.Size() == 3);
+            continue;
+        }
+
         // 다른 그래프면 준 파라미터도 사라진다. 같은 그래프면 Run이 남아 시작하며 Fast로 간다.
         const bool keepsRun = act == Act::SameGraphAgain;
         CHECK(rig.Loaded() == next.Get() && rig.IsIn(keepsRun ? "Fast" : "Calm"));
@@ -313,6 +389,19 @@ TEST(SkeletalMeshGraphState_DroppedWithTheGraph) {
     CHECK(rig.changes.IsEmpty());
     REQUIRE(rig.Tick(ShortFrame));
     CHECK(rig.changes.Size() == 1 && rig.Changed(0, "", "Calm"));
+}
+
+// 이동이 먼저 진행해 나온 것도 Tick 전에 그래프를 바꾸면 버린다.
+TEST(SkeletalMeshGraphState_DroppedAfterMover) {
+    StateRig rig;
+    REQUIRE(rig.SetMode(RootMotionMode::Everything) && rig.PlayStates() && rig.Tick(ShortFrame));
+    REQUIRE(rig.changes.Size() == 1 && rig.Set("Run", true));
+    (void)rig.Advance(ShortFrame);
+    CHECK(rig.IsIn("Fast") && rig.changes.Size() == 1);
+    REQUIRE(rig.UseGraph(rig.NewStateGraph(), OtherGraphAsset));
+    // 이 프레임의 시간은 이미 흘렀다.
+    REQUIRE(rig.Tick(ShortFrame) && rig.Tick(ShortFrame));
+    CHECK(rig.changes.Size() == 2 && rig.Changed(1, "", "Calm"));
 }
 
 // 다시 들어가기까지의 시간은 재생이 아니라 월드의 시간으로 잰다.
@@ -356,6 +445,20 @@ TEST(SkeletalMeshGraphState_BlockedEntryIsLoggedOnce) {
     REQUIRE(rig.Set("Run", true) && rig.Tick(ShortFrame));
     // 분기점은 앞 상태가 아니다. Run이 참이라 Calm에 머물지 않는다.
     CHECK(rig.Changed(0, "", "Calm") && log.Pumped().entryBlocked == 1);
+}
+
+// 전이가 너무 많이 쌓인 것도 한 번만 알린다.
+TEST(SkeletalMeshGraphState_TooManyTransitionsAreLoggedOnce) {
+    GraphLogCapture log;
+    StateRig rig;
+    REQUIRE(log.ready && rig.ready && rig.UseGraph(rig.NewLongChain()));
+    // 시작할 때 셋은 섞지 않고 지난다. 두 프레임에 여섯이 쌓인다.
+    REQUIRE(rig.Tick(ShortFrame) && rig.Tick(ShortFrame));
+    CHECK(rig.IsIn("S9") && log.Pumped().tooManyTransitions == 0);
+    REQUIRE(rig.Tick(ShortFrame));
+    CHECK(rig.IsIn("S12") && log.Pumped().tooManyTransitions == 1);
+    REQUIRE(rig.Tick(ShortFrame));
+    CHECK(rig.IsIn("S13") && log.Pumped().tooManyTransitions == 1);
 }
 
 } // namespace skeletal_mesh_animation_graph_state_tests_file

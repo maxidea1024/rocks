@@ -228,15 +228,40 @@ TEST(AnimationGraphAutomatic_HeaviestPlaybackDecides) {
     }));
 }
 
+// 블렌드를 x에서 rate로 재생한다.
+void PlayBlendAt(MachineScene& scene, float x, float rate) noexcept {
+    const AnimationValueRef zero = scene.t.Constant(0.0f);
+    (void)scene.t.Pose(AnimationBlendNodeKey, {},
+                       {scene.t.Constant(x), zero, scene.t.Constant(rate), zero});
+    scene.Properties<AnimationBlendNodeProperties>([](NodePropertyWriter& writer) noexcept {
+        return writer.WriteGuid("blend", BlendGuid).IsOk();
+    });
+}
+
 TEST(AnimationGraphAutomatic_BlendPlayback) {
-    const auto blend = [](MachineScene& scene) noexcept {
-        const AnimationValueRef zero = scene.t.Constant(0.0f);
-        (void)scene.t.Pose(AnimationBlendNodeKey, {}, {zero, zero, scene.t.Constant(1.0f), zero});
-        scene.Properties<AnimationBlendNodeProperties>([](NodePropertyWriter& writer) noexcept {
-            return writer.WriteGuid("blend", BlendGuid).IsOk();
-        });
-    };
+    const auto blend = [](MachineScene& scene) noexcept { PlayBlendAt(scene, 0.0f, 1.0f); };
     CHECK(!LeavesWithin(0.875, blend) && LeavesWithin(1.0, blend));
+    // 1초와 2초 표본을 반씩 섞으면 1초에 0.75를 가므로 4/3초에 끝난다.
+    const auto mixed = [](MachineScene& scene) noexcept {
+        scene.clips.data.samples[1].clip = 1;
+        PlayBlendAt(scene, 0.5f, 1.0f);
+    };
+    CHECK(!LeavesWithin(1.25, mixed) && LeavesWithin(1.375, mixed));
+    CHECK(!LeavesWithin(4.0, [](MachineScene& scene) noexcept { PlayBlendAt(scene, 0.0f, 0.0f); }));
+}
+
+// 길이가 0이면 이미 끝에 있다. 들어간 다음 갱신에서 떠난다.
+TEST(AnimationGraphAutomatic_NoLength) {
+    const auto clip = [](MachineScene& scene) noexcept {
+        scene.clips.Clip(0).playLength = 0.0f;
+        (void)scene.PlayClip(0);
+    };
+    CHECK(!LeavesWithin(0.0, clip) && LeavesWithin(0.125, clip));
+    const auto blend = [](MachineScene& scene) noexcept {
+        scene.clips.Clip(0).playLength = 0.0f;
+        PlayBlendAt(scene, 0.0f, 1.0f);
+    };
+    CHECK(!LeavesWithin(0.0, blend) && LeavesWithin(0.125, blend));
 }
 
 // 상태 안의 상태 기계가 재생하는 것도 센다.

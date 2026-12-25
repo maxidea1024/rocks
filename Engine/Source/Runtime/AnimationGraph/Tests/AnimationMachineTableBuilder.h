@@ -40,6 +40,8 @@ struct StateOptions {
 struct TransitionOptions {
     float seconds = 1.0f;
     BlendEasing easing = BlendEasing::Linear;
+    // easing이 Custom일 때 쓰는 커브다.
+    Guid curve;
     AnimationTransitionMode mode = AnimationTransitionMode::Standard;
     bool automatic = false;
     float triggerTime = -1.0f;
@@ -123,6 +125,7 @@ struct MachineBuilder {
             t.Record<AnimationStateTransitionProperties>([&](NodePropertyWriter& writer) noexcept {
                 return writer.WriteFloat("duration", options.seconds) &&
                        writer.WriteEnum("easing", options.easing) &&
+                       writer.WriteGuid("customCurve", options.curve) &&
                        writer.WriteEnum("mode", options.mode) &&
                        writer.WriteBool("automatic", options.automatic) &&
                        writer.WriteFloat("automaticTriggerTime", options.triggerTime) &&

@@ -19,9 +19,9 @@ bool IsRelevant(float weight) noexcept {
     return weight > ZeroAnimationBlendWeight;
 }
 
-// 재생 위치가 1초에 가는 거리다(블렌드 길이의 역수). 움직이는 표본이 없으면 0이다.
-double PositionSpeed(const AnimationBlendData& data,
-                     Span<const AnimationBlendWeight> weights) noexcept {
+// 재생 위치가 1초에 가는 거리다(블렌드 길이의 역수). 움직이는 표본이 없으면 비어 있다.
+Optional<double> PositionSpeed(const AnimationBlendData& data,
+                               Span<const AnimationBlendWeight> weights) noexcept {
     double speed = 0.0;
     double total = 0.0;
     for (const AnimationBlendWeight& weight : weights) {
@@ -37,7 +37,7 @@ double PositionSpeed(const AnimationBlendData& data,
         total += share;
     }
 
-    return total > 0.0 ? speed / total : 0.0;
+    return total > 0.0 ? Optional<double>(speed / total) : Optional<double>();
 }
 
 // 이끄는 표본이 자기 시간으로 갈 때 재생 위치가 1초에 가는 거리다.
@@ -78,6 +78,7 @@ void AnimationBlendPlayer::Reset() noexcept {
     samples_.Clear();
     position_ = 0.0;
     positionSpeed_ = 0.0;
+    hasMovingSample_ = false;
     positionLoops_ = 0;
     smoothedInput_ = Vec2d();
     triangle_ = 0;
@@ -110,6 +111,7 @@ void AnimationBlendPlayer::AdvanceTo(const AnimationBlendData& data, const Anima
     ROCKS_ASSERT(math::IsFinite(position));
     AdvanceWeights(data, step);
     positionSpeed_ = 0.0;
+    hasMovingSample_ = false;
     const double target = math::Clamp(position, 0.0, 1.0);
     AnimationBlendPositionMove move{target, target, 0};
     if (passes) {
@@ -142,11 +144,14 @@ AnimationBlendPositionMove AnimationBlendPlayer::MovePosition(const AnimationBle
     const uint32 leader = AnimationBlendMarkerSync::FindLeader(data, weights);
     if (leader != NoAnimationBlendSample && !data.matchMarkerPhases) {
         positionSpeed_ = rate * animation_blend_player::LeaderSpeed(data, leader);
+        hasMovingSample_ = true;
         return markerSync_.Follow(data, weights, leader, position_, deltaSeconds, rate, loop_);
     }
 
     // 배율과 속도를 먼저 곱한다. 둘의 곱은 유한하므로 시간이 아주 커도 NaN이 되지 않는다.
-    positionSpeed_ = rate * animation_blend_player::PositionSpeed(data, weights);
+    const Optional<double> speed = animation_blend_player::PositionSpeed(data, weights);
+    hasMovingSample_ = speed.HasValue();
+    positionSpeed_ = rate * speed.ValueOr(0.0);
     const double distance =
         animation_blend_detail::ClampDistance(deltaSeconds * positionSpeed_, 1.0);
     const animation_blend_detail::WrappedValue to =

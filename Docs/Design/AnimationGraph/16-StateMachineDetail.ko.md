@@ -163,6 +163,7 @@ NodeGraph에는 `NodePropertyWriter::WriteGuidArray`만 더한다. 읽는 함수
 - `StateMachine` pose마다 `machines`의 원소가 정확히 하나
 - 분기점이 아닌 상태의 수와 pose 입력의 수가 같음. 상태가 하나 이상
 - 조건의 값이 `Bool`이고, 필요한 명령이 모두 있고, `PoseInputs`인 명령이 없음
+- 필요한 명령의 목록이 서로 겹치지 않음(pose의 것과 함께 본다). 한 자리를 여러 조건이 가리키면 작은 파일로 큰 메모리를 쓰게 할 수 있다
 - 상태 기계, 상태의 이름이 비지 않고 겹치지 않음
 - 시간이 유한하고 `duration`이 음수가 아님
 - 분기점에서 나가는 자동 전이가 없음

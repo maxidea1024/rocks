@@ -1,5 +1,7 @@
 #include "AnimationGraphMachineTestScene.h"
 
+#include <Core/Math/MathUtility.h>
+
 // 상태 기계의 할당과 실패다(Docs/Design/AnimationGraph 16.9·16.10절).
 namespace animation_graph_machine_memory_tests {
 
@@ -8,9 +10,11 @@ using namespace animation_graph_play_test;
 // 준비하는 할당의 수보다 넉넉하다.
 constexpr uint64 MaxAttempts = 4096;
 
-// A, B, C를 갱신마다 차례로 돌며 알림과 기록과 관성 요청을 낸다. 인스턴스는 시험이 만든다.
+// A, B, C를 차례로 돌며 알림과 기록과 관성 요청을 낸다. 인스턴스는 시험이 만든다.
 struct FailureScene : MachineScene {
-    FailureScene() noexcept : failing(clips.allocator) {
+    // transitions는 갱신마다 하는 전이의 수다. mixes면 상태 기계를 weight로 섞는다.
+    explicit FailureScene(uint32 transitions = 1, bool mixes = false) noexcept
+        : failing(clips.allocator) {
         const uint32 a = Hold("A", 1.0f, {true, "AIn", "AOut", "AFull", "AGone"});
         const uint32 b = Hold("B", 3.0f, {true, "BIn", "BOut", "BFull", "BGone"});
         const uint32 c = Hold("C", 5.0f, {true, "CIn", "COut", "CFull", "CGone"});
@@ -25,10 +29,16 @@ struct FailureScene : MachineScene {
         (void)machine.Go(b, c, always, options);
         (void)machine.Go(c, a, always, options);
         (void)t.Pose(AnimationOutputNodeKey, {1});
-        MachineOptions once;
-        once.maxTransitions = 1;
-        once.skipFirstTransition = false;
-        (void)AddMachine(a, once);
+        if (mixes) {
+            weight = Float("Weight", 1.0f);
+            (void)Blend(2, 3, weight);
+            (void)t.Pose(AnimationReferencePoseNodeKey, {});
+        }
+
+        MachineOptions machineOptions;
+        machineOptions.maxTransitions = transitions;
+        machineOptions.skipFirstTransition = false;
+        (void)AddMachine(a, machineOptions);
         // 표를 먼저 만들어 두고 시험하는 할당만 실패시킨다.
         auto made = Bind(Memory());
         started = made.IsOk() && pose.Reset(clips.bones);
@@ -39,6 +49,7 @@ struct FailureScene : MachineScene {
     }
 
     NFailAllocator failing;
+    AnimationValueRef weight;
     bool started = false;
 };
 
@@ -62,7 +73,9 @@ TEST(AnimationGraphMachineMemory_CreateFailsAtEveryAllocation) {
 
 // 갱신이 실패해도 이미 바뀐 상태의 기록은 다음에 성공한 갱신이 함께 준다.
 TEST(AnimationGraphMachineMemory_FailedUpdateKeepsTheChanges) {
-    FailureScene scene;
+    // 한 갱신에 알림이 많아 상태를 바꾼 뒤에도 할당한다.
+    constexpr uint32 Transitions = 3;
+    FailureScene scene(Transitions);
     REQUIRE(scene.started);
     AnimationGraphEventStep events{scene.random};
     AnimationGraphStep step;
@@ -80,7 +93,7 @@ TEST(AnimationGraphMachineMemory_FailedUpdateKeepsTheChanges) {
         scene.failing.DisableFailure();
         updated = result.IsOk();
         if (updated) {
-            CHECK(instance.StateChanges().Size() == 2);
+            CHECK(instance.StateChanges().Size() == Transitions + 1);
             break;
         }
 
@@ -89,7 +102,8 @@ TEST(AnimationGraphMachineMemory_FailedUpdateKeepsTheChanges) {
         const usize recorded = instance.StateChanges().Size();
         kept += recorded > 0 ? 1 : 0;
         REQUIRE(instance.Update(step));
-        CHECK(instance.StateChanges().Size() > recorded);
+        // 들어간 상태에서 이어 간다. 첫 상태에 두 번 들어가지 않는다.
+        CHECK(instance.StateChanges().Size() == math::Max<usize>(recorded, 1) + Transitions);
         // 기록은 빠짐없이 이어진다: 앞의 next가 다음의 previous다.
         Name current;
         for (const AnimationStateChange& change : instance.StateChanges()) {
@@ -100,11 +114,48 @@ TEST(AnimationGraphMachineMemory_FailedUpdateKeepsTheChanges) {
         const Optional<Name> state = instance.CurrentState(scene.N(MainMachine));
         CHECK(state && *state == current);
         REQUIRE(instance.Update(step));
-        CHECK(instance.StateChanges().Size() == 1);
+        CHECK(instance.StateChanges().Size() == Transitions);
         CHECK(instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves));
     }
 
     CHECK(updated && failures > 0 && kept > 0);
+}
+
+// 들어가다가 실패한 뒤 상태 기계를 쓰지 않은 갱신이 성공했으면 처음부터 다시 들어간다.
+TEST(AnimationGraphMachineMemory_FailedEntryThenSkipped) {
+    constexpr uint32 Transitions = 3;
+    FailureScene scene(Transitions, true);
+    REQUIRE(scene.started);
+    AnimationGraphEventStep events{scene.random};
+    AnimationGraphStep step;
+    step.deltaSeconds = 0.125;
+    step.events = &events;
+    bool updated = false;
+    uint64 kept = 0;
+    for (uint64 attempt = 1; attempt < MaxAttempts && !updated; ++attempt) {
+        scene.failing.DisableFailure();
+        AnimationGraphInstance instance(scene.failing);
+        REQUIRE(instance.Initialize(scene.binding));
+        scene.Set(scene.weight, 1.0f);
+        REQUIRE(instance.SetParameters(scene.values.View()));
+        scene.failing.FailOnAttempt(attempt);
+        updated = instance.Update(step).IsOk();
+        scene.failing.DisableFailure();
+        if (updated || instance.StateChanges().IsEmpty()) {
+            continue;
+        }
+
+        ++kept;
+        scene.Set(scene.weight, 0.0f);
+        REQUIRE(instance.SetParameters(scene.values.View()) && instance.Update(step));
+        scene.Set(scene.weight, 1.0f);
+        REQUIRE(instance.SetParameters(scene.values.View()) && instance.Update(step));
+        const Span<const AnimationStateChange> changes = instance.StateChanges();
+        REQUIRE(changes.Size() == Transitions + 1);
+        CHECK(changes[0].previous.IsNone() && changes[0].next == scene.N("A"));
+    }
+
+    CHECK(updated && kept > 0);
 }
 
 TEST(AnimationGraphMachineMemory_FailedEvaluationChangesNothing) {

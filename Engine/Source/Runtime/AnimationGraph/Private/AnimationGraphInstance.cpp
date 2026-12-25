@@ -180,6 +180,11 @@ Result<void> AnimationGraphInstance::UpdateGraph() noexcept {
 Result<void> AnimationGraphInstance::UpdateNode(uint32 node) noexcept {
     const AnimationPoseNode& pose = Program().Poses()[node];
     AnimationPoseRecord& record = records_[node];
+    if (record.reset || IsRestarted(node)) {
+        // 아직 진행하지 않았다. 뒤에 있는 상태 기계가 지난번의 끝을 보지 않게 한다.
+        record.remaining = AnimationRemainingTime();
+    }
+
     if (record.reset) {
         record.reset = false;
         // 다른 곳에서 쓰고 있는 저장한 pose는 되돌리지 않는다.

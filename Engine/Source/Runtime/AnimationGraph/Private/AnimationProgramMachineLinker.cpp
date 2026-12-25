@@ -197,7 +197,7 @@ Result<void> AnimationProgramLinker::LinkCondition(const AnimationProgramConditi
                                                    AnimationCondition& out) noexcept {
     Span<const uint32> required;
     AnimationValueType type = AnimationValueType::Bool;
-    if (!SliceTable(tables_.requiredCommands, table.required, required) ||
+    if (!FindRequired(table.required, required) ||
         !FindType(table.value, static_cast<uint32>(resultTypes_.Size()), type) ||
         type != AnimationValueType::Bool) {
         return LinkCorrupt();

@@ -126,6 +126,8 @@ public:
 
     // 상태가 바뀐 기록을 일어난 순서로 꺼낸다. 이벤트와 따로 비워진다.
     Array<AnimationStateChange> TakeStateChanges() noexcept;
+    // 꺼낸 배열을 다 쓰고 돌려준다. 다음 기록이 그 메모리를 다시 쓴다.
+    void ReuseStateChanges(Array<AnimationStateChange>&& used) noexcept;
 
     // 이벤트와 상태가 바뀐 기록을 버린다. 시작할 때의 것은 남는다.
     void ClearEvents() noexcept {

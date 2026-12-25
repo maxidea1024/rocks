@@ -108,6 +108,40 @@ TEST(AnimationGraphMachine_UsesTheEasing) {
     CHECK(Near(scene.Step(0.25), 8.0f * 0.15625f, PlayTolerance));
 }
 
+// 곡선이 늘 0.25를 주다가 시간이 다 되면 끝난다. 키가 없는 곡선은 인스턴스를 만들 때 거부한다.
+TEST(AnimationGraphMachine_UsesTheCustomCurve) {
+    for (const bool hasKeys : {true, false}) {
+        MachineScene scene;
+        TangentCurve curve(scene.Memory());
+        REQUIRE(!hasKeys || (curve.TryAddKey(0.0f, 0.25f) && curve.TryAddKey(1.0f, 0.25f)));
+        REQUIRE(scene.curves.TryPushBack(Move(curve)));
+        const AnimationValueRef toB = scene.Switch("ToB");
+        const uint32 a = scene.Hold("A", 0.0f);
+        const uint32 b = scene.Hold("B", 8.0f);
+        TransitionOptions options;
+        options.easing = BlendEasing::Custom;
+        options.curve = CurveGuid;
+        (void)scene.machine.Go(a, b, toB, options);
+        (void)scene.t.Pose(AnimationOutputNodeKey, {1});
+        (void)scene.AddMachine();
+        if (!hasKeys) {
+            const auto binding = scene.Bind(scene.Memory());
+            REQUIRE(binding);
+            AnimationGraphInstance instance(scene.Memory());
+            const auto made = instance.Initialize(binding.Value());
+            CHECK(!made && made.Error() == ErrorCode::InvalidArgument);
+            continue;
+        }
+
+        REQUIRE(scene.Start());
+        (void)scene.Step(0.25);
+        scene.On(toB);
+        CHECK(Near(scene.Step(0.5), 2.0f, PlayTolerance));
+        CHECK(Near(scene.Step(0.25), 2.0f, PlayTolerance));
+        CHECK(scene.Step(0.25) == 8.0f);
+    }
+}
+
 // --- 한 갱신의 전이 여럿 ---
 
 // S0 → S1 → S2 → …이고 조건이 모두 go인 줄이다. x는 번호의 8배다.
@@ -613,6 +647,59 @@ TEST(AnimationGraphMachine_InstanceReset) {
     CHECK(scene.ChangeCount() == 0);
     scene.Off(scene.toB);
     CHECK(scene.Step(0.25) == 0.0f && scene.IsIn("A") && scene.Weight("A") == 1.0f);
+}
+
+// 다시 들어간 상태 안의 상태 기계도 입구로 돌아간다. 바깥이 되돌리므로 resetOnRelevant와 상관없다.
+TEST(AnimationGraphMachine_NestedMachineRestartsWithItsState) {
+    for (const bool resets : {true, false}) {
+        MachineScene scene;
+        const AnimationValueRef toB = scene.Switch("ToB");
+        const AnimationValueRef leaves = scene.Switch("Leaves");
+        const AnimationValueRef returns = scene.Switch("Returns");
+        MachineBuilder outer(scene.t);
+        const uint32 first = outer.State("Inner");
+        const uint32 second = outer.State("Other");
+        (void)outer.Go(first, second, leaves, Seconds(0.0f));
+        (void)outer.Go(second, first, returns, Seconds(0.0f));
+        const uint32 a = scene.Hold("A", 0.0f);
+        const uint32 b = scene.Hold("B", 8.0f);
+        (void)scene.machine.Go(a, b, toB, Seconds(0.0f));
+        REQUIRE(scene.AddHold(16.0f));
+        (void)scene.t.Pose(AnimationOutputNodeKey, {1});
+        MachineOptions outerOptions;
+        outerOptions.name = "Outer";
+        const uint32 inputs[] = {2, 5};
+        (void)outer.Add(first, inputs, outerOptions);
+        MachineOptions options;
+        options.resetOnRelevant = resets;
+        (void)scene.AddMachine(0, options);
+        (void)scene.PlayClip(2);
+        REQUIRE(scene.Start());
+        scene.On(toB);
+        CHECK(scene.Step(0.25) == 8.0f && scene.IsIn("B"));
+        scene.Off(toB);
+        scene.On(leaves);
+        CHECK(scene.Step(0.25) == 16.0f && scene.IsIn("Other", "Outer"));
+        scene.Off(leaves);
+        scene.On(returns);
+        CHECK(scene.Step(0.25) == 0.0f && scene.IsIn("Inner", "Outer") && scene.IsIn("A"));
+        CHECK(scene.ChangeCount() == 2 && scene.Changed(1, "", "A"));
+    }
+}
+
+// 인스턴스를 되돌려도 같은 경고를 다시 내지 않는다.
+TEST(AnimationGraphMachine_ResetKeepsTheWarnings) {
+    MachineScene scene;
+    const uint32 entry = scene.machine.Junction("Entry", scene.always);
+    const uint32 a = scene.Hold("A", 8.0f);
+    (void)scene.machine.Go(entry, a, ConstantBool(scene.t, false));
+    REQUIRE(scene.StartMachine(entry));
+    (void)scene.Step(0.25);
+    CHECK(scene.graph->StateWarnings().Size() == 1);
+    scene.graph->Reset();
+    CHECK(scene.graph->StateWarnings().IsEmpty());
+    (void)scene.Step(0.25);
+    CHECK(scene.graph->StateWarnings().IsEmpty());
 }
 
 // --- 섞기의 나머지 ---

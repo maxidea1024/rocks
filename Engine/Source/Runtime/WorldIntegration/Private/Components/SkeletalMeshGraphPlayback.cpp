@@ -428,7 +428,15 @@ Result<void> SkeletalMeshGraphPlayback::KeepEvents() noexcept {
 }
 
 Array<AnimationStateChange> SkeletalMeshGraphPlayback::TakeStateChanges() noexcept {
-    return Move(changes_);
+    // 비어 있으면 잡아 둔 메모리를 그대로 둔다.
+    return changes_.IsEmpty() ? Array<AnimationStateChange>(allocator_) : Move(changes_);
+}
+
+void SkeletalMeshGraphPlayback::ReuseStateChanges(Array<AnimationStateChange>&& used) noexcept {
+    if (changes_.IsEmpty() && changes_.Capacity() < used.Capacity()) {
+        used.Clear();
+        changes_ = Move(used);
+    }
 }
 
 // --- 평가 ---

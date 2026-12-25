@@ -405,7 +405,7 @@ Result<void> AnimationProgramLinker::LinkPose(uint32 index, AnimationPoseNode& o
     if (pose.nodeType >= program_.nodeTypes_.Size() ||
         !SliceTable(tables_.poseInputs, pose.poses, poses) ||
         !SliceTable(tables_.valueInputs, pose.inputs, inputs) ||
-        !SliceTable(tables_.requiredCommands, pose.required, required)) {
+        !FindRequired(pose.required, required)) {
         return LinkCorrupt();
     }
 
@@ -601,6 +601,18 @@ Result<void> AnimationProgramLinker::CheckPoseSpaces(Span<const AnimationPoseNod
     }
 
     return Result<void>::Success();
+}
+
+// 목록의 자리는 프로그램이 직접 적는다. 한 자리를 여러 목록이 가리키면 작은 파일로 큰 메모리를 쓰게
+// 할 수 있으므로, 모두 더한 길이가 표를 넘지 않아야 한다.
+bool AnimationProgramLinker::FindRequired(AnimationProgramRange range,
+                                          Span<const uint32>& out) noexcept {
+    if (!SliceTable(tables_.requiredCommands, range, out)) {
+        return false;
+    }
+
+    requiredCount_ += range.count;
+    return requiredCount_ <= tables_.requiredCommands.Size();
 }
 
 // 필요 목록은 번호가 커지는 순서이고, 목록의 명령과 inputs가 읽는 결과를 만드는 명령을 모두 담는다.

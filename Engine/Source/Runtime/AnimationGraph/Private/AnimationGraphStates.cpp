@@ -126,6 +126,10 @@ uint64 AnimationStateMachineContext::UpdateNumber() const noexcept {
     return instance_.update_;
 }
 
+uint64 AnimationStateMachineContext::LastSucceededUpdate() const noexcept {
+    return instance_.succeeded_;
+}
+
 double AnimationStateMachineContext::WorldSeconds() const noexcept {
     return instance_.step_.worldSeconds;
 }

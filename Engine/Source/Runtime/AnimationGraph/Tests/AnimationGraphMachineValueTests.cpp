@@ -138,6 +138,55 @@ TEST(AnimationGraphMachineValues_PoseInputsReadThePreviousUpdate) {
     CHECK(Near(scene.Step(0.25), 11.0f, PlayTolerance));
 }
 
+// 다시 들어간 상태의 재생이 아직 진행하지 않았으면, 뒤에 있는 상태 기계도 지난번의 끝을 보지
+// 않는다.
+TEST(AnimationGraphMachineValues_ReenteredStateHasNoOldEnd) {
+    MachineScene scene;
+    const AnimationValueRef away = scene.Switch("Away");
+    const AnimationValueRef back = scene.Switch("Back");
+    const uint32 a = scene.Slider("A", {}, false);
+    const uint32 b = scene.Hold("B", 0.0f);
+    (void)scene.machine.Go(a, b, away, NoBlend());
+    (void)scene.machine.Go(b, a, back, NoBlend());
+    REQUIRE(scene.AddHold(0.0f));
+    // A의 끝이 보이는 동안 Seen에 머무는 기계다.
+    MachineBuilder watcher(scene.t);
+    const uint32 waiting = watcher.State("Waiting");
+    const uint32 seen = watcher.State("Seen");
+    const uint32 remaining =
+        StateValue(scene, AnimationStateRemainingSecondsNodeKey, MainMachine, "A");
+    (void)watcher.Go(waiting, seen, Compare(scene, remaining, "Animation.Less.Float", 0.1f),
+                     NoBlend());
+    (void)watcher.Go(seen, waiting, Compare(scene, remaining, "Animation.GreaterEqual.Float", 0.1f),
+                     NoBlend());
+    (void)scene.t.Pose(AnimationOutputNodeKey, {1});
+    (void)scene.Blend(2, 5, scene.t.Constant(0.5f));
+    (void)scene.AddMachine();
+    MachineOptions options;
+    options.name = "Watcher";
+    const uint32 inputs[] = {6, 7};
+    (void)watcher.Add(waiting, inputs, options);
+    (void)scene.PlayClip(2);
+    (void)scene.PlayClip(2);
+    REQUIRE(scene.Start());
+    // 첫 갱신의 재생은 상태 기계가 모두 갱신된 뒤에 진행한다.
+    (void)scene.Step(1.0);
+    CHECK(scene.IsIn("Waiting", "Watcher"));
+    (void)scene.Step(0.25);
+    CHECK(scene.IsIn("Seen", "Watcher"));
+    scene.On(away);
+    (void)scene.Step(0.25);
+    scene.Off(away);
+    (void)scene.Step(0.25);
+    CHECK(scene.IsIn("B") && scene.IsIn("Waiting", "Watcher"));
+    scene.On(back);
+    (void)scene.Step(0.25);
+    CHECK(scene.IsIn("A") && scene.IsIn("Waiting", "Watcher"));
+    scene.Off(back);
+    (void)scene.Step(0.25);
+    CHECK(scene.IsIn("Waiting", "Watcher"));
+}
+
 // 없는 상태 기계나 상태는 0이다. pose 입력에서는 이름이 비어도 가리키는 것이 없다.
 TEST(AnimationGraphMachineValues_UnknownNames) {
     struct Case {

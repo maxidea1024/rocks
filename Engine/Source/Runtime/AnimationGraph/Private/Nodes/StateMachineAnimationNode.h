@@ -135,6 +135,8 @@ private:
     uint32 current_ = 0;
     double seconds_ = 0.0;
     bool started_ = false;
+    // 처음 상태에 들어갔지만 끝까지 성공하지 못한 갱신의 번호다. 0은 없음이다.
+    uint64 entering_ = 0;
     // 전이를 지웠으므로 사라진 상태가 있을 수 있다.
     bool removed_ = false;
     // 경고는 한 번만 낸다. 처음 상태로 되돌려도 남는다.

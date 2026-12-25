@@ -3,6 +3,8 @@
 #include <AnimationGraph/AnimationGraphRole.h>
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <Base/NumericLimits.h>
+#include <Core/Math/RandomStream.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 상태 기계의 표를 저장하고 연결하는 규칙이다(Docs/Design/AnimationGraph 16.6절).
@@ -125,6 +127,42 @@ TEST(AnimationProgramMachine_EveryChangedByteIsHandled) {
     }
 }
 
+// 여러 바이트를 함께 바꾼 프로그램과, 처음부터 끝까지 무작위인 바이트다.
+TEST(AnimationProgramMachine_RandomBytesAreHandled) {
+    constexpr uint32 Rounds = 2000;
+    constexpr uint32 MaxChanges = 8;
+    constexpr uint32 MaxRandomBytes = 512;
+    GraphTestEnv env;
+    REQUIRE(env.ready);
+    const MachineTables scene(env);
+    Array<uint8> original(env.allocator);
+    REQUIRE(WriteAnimationProgram(scene.tables, env.names, original));
+    const auto isHandled = [&](const Array<uint8>& bytes) noexcept {
+        const auto loaded = LoadAnimationProgram(bytes.View(), env.nodes, env.names, env.allocator);
+        return loaded || loaded.Error() == ErrorCode::CorruptData ||
+               loaded.Error() == ErrorCode::Unsupported;
+    };
+    RandomStream random(16);
+    Array<uint8> bytes(env.allocator);
+    for (uint32 round = 0; round < Rounds; ++round) {
+        bytes.Clear();
+        REQUIRE(bytes.TryAppend(original.View()));
+        const uint32 changes = 1 + random.NextUInt32Below(MaxChanges);
+        for (uint32 change = 0; change < changes; ++change) {
+            bytes[random.NextUInt32Below(static_cast<uint32>(bytes.Size()))] =
+                static_cast<uint8>(random.NextUInt32Below(256));
+        }
+
+        CHECK(isHandled(bytes));
+        REQUIRE(bytes.TryResize(random.NextUInt32Below(MaxRandomBytes)));
+        for (uint8& byte : bytes) {
+            byte = static_cast<uint8>(random.NextUInt32Below(256));
+        }
+
+        CHECK(isHandled(bytes));
+    }
+}
+
 TEST(AnimationProgramMachine_WriterRejectsRangesOutsideTheTables) {
     GraphTestEnv env;
     REQUIRE(env.ready);
@@ -222,6 +260,17 @@ TEST(AnimationProgramMachine_RejectsBadTransitions) {
     CHECK(writes([](NodePropertyWriter& writer) noexcept {
         return writer.WriteFloat("duration", -0.5f).IsOk();
     }));
+    // 유한하지 않은 시간이다.
+    for (const StringView field : {StringView("duration"), StringView("automaticTriggerTime"),
+                                   StringView("minTimeBeforeReentry")}) {
+        for (const float seconds : {platform::PlatformMath::QuietNaN<float>(),
+                                    platform::PlatformMath::Infinity<float>()}) {
+            CHECK(writes([&](NodePropertyWriter& writer) noexcept {
+                return writer.WriteFloat(field, seconds).IsOk();
+            }));
+        }
+    }
+
     // 표에 없는 커브다. 관성은 커브를 보지 않는다.
     CHECK(writes([](NodePropertyWriter& writer) noexcept {
         return writer.WriteEnum("easing", BlendEasing::Custom) &&
@@ -255,6 +304,10 @@ TEST(AnimationProgramMachine_RejectsBadConditions) {
     }));
     CHECK(IsCorrupt(
         env, [](Tables& t) noexcept { t.tables.transitions[0].condition.required.count = 1000; }));
+    // 두 조건이 같은 자리의 목록을 가리킨다. 목록만 보면 바르다.
+    CHECK(IsCorrupt(env, [](Tables& t) noexcept {
+        t.tables.states[0].condition.required = t.tables.transitions[0].condition.required;
+    }));
     // 분기점이 아닌 상태의 조건도 바르게 적혀 있어야 한다.
     CHECK(IsCorrupt(
         env, [](Tables& t) noexcept { t.tables.states[0].condition.value = AnimationValueRef{}; }));

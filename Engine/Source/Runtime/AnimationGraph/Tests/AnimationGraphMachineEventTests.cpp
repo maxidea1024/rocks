@@ -104,6 +104,73 @@ TEST(AnimationGraphMachineEvents_UpdatesWithoutEvents) {
     CHECK(scene.StepEvents(0.6875, {"AGone", "ABEnd", "BFull"}));
 }
 
+// 쓰이지 않다가 다시 쓰이면 첫 상태의 시작만 알린다. 있던 상태가 끝났다고는 알리지 않는다.
+TEST(AnimationGraphMachineEvents_RelevantAgain) {
+    MachineScene scene;
+    const AnimationValueRef weight = scene.Float("Weight", 1.0f);
+    const AnimationValueRef toB = scene.Switch("ToB");
+    const uint32 a = scene.Hold("A", 0.0f, {false, "AIn", "AOut", "AFull", "AGone"});
+    const uint32 b = scene.Hold("B", 8.0f, {false, "BIn", "BOut", "BFull", "BGone"});
+    TransitionOptions atOnce;
+    atOnce.seconds = 0.0f;
+    (void)scene.machine.Go(a, b, toB, atOnce);
+    (void)scene.t.Pose(AnimationOutputNodeKey, {1});
+    (void)scene.Blend(2, 3, weight);
+    (void)scene.t.Pose(AnimationReferencePoseNodeKey, {});
+    (void)scene.AddMachine();
+    REQUIRE(scene.Start());
+    CHECK(scene.StepEvents(0.25, {"AIn"}));
+    scene.On(toB);
+    CHECK(scene.StepEvents(0.25, {"AOut", "BIn", "AGone", "BFull"}));
+    scene.Off(toB);
+    scene.Set(weight, 0.0f);
+    CHECK(scene.StepEvents(0.25, {}));
+    scene.Set(weight, 1.0f);
+    CHECK(scene.StepEvents(0.25, {"AIn"}));
+}
+
+// --- 떠나는 상태의 재생 ---
+
+// 1초에 root가 10만큼 가는 A에서 20만큼 가는 B로 1초 동안 섞는다. 둘 다 이벤트가 있다.
+struct LeavingScene : MachineScene {
+    LeavingScene() noexcept {
+        toB = Switch("ToB");
+        CHECK(clips.AddMover(1, 1, 10.0f) && clips.AddEvent(0, 0.375f));
+        const uint32 a = Play("A", 0);
+        CHECK(clips.AddMover(1, 1, 20.0f) && clips.AddEvent(1, 0.125f));
+        const uint32 b = Play("B", 1);
+        (void)machine.Go(a, b, toB);
+        started = StartMachine();
+        CHECK(started);
+    }
+
+    AnimationValueRef toB;
+    bool started = false;
+};
+
+// 떠나는 상태의 이벤트에는 그 표시가 있다.
+TEST(AnimationGraphMachineEvents_LeavingStateIsInactive) {
+    LeavingScene scene;
+    REQUIRE(scene.started && scene.UpdateEvents(0.25) == 0);
+    scene.On(scene.toB);
+    REQUIRE(scene.UpdateEvents(0.25) == 2);
+    for (const QueuedClipEvent& event : scene.graph->Events()) {
+        CHECK(event.fromInactive == (event.source == scene.data->clips[0].data.Get()));
+    }
+}
+
+// root motion도 상태의 가중대로 섞는다.
+TEST(AnimationGraphMachineMotion_BlendsTheStates) {
+    LeavingScene scene;
+    REQUIRE(scene.started);
+    const Optional<Transform3f> alone = scene.UpdateRootMotion(0.25);
+    CHECK(alone && Near(alone->translation.x, 2.5f, 1.0e-3f));
+    scene.On(scene.toB);
+    // A는 2.5를 0.75만큼, B는 5를 0.25만큼 낸다.
+    const Optional<Transform3f> blended = scene.UpdateRootMotion(0.25);
+    CHECK(blended && Near(blended->translation.x, 3.125f, 1.0e-3f));
+}
+
 // --- 관성 ---
 
 // A(x = 1)에서 B(x = 0)로 가는 기계다.

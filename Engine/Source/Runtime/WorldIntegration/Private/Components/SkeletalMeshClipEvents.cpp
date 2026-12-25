@@ -173,7 +173,7 @@ void SkeletalMeshComponent::SendAnimationGraphEvents(bool sendsClipEvents) noexc
     // 처리기가 그래프를 바꿔도 이번 목록과 자료가 살아 있게 옮겨 담는다.
     const SkeletalMeshAnimationSource source = AnimationSource();
     ROCKS_ASSERT(source.graph && !clipEventsDispatching_);
-    const Array<AnimationStateChange> changes = graphPlayback_->TakeStateChanges();
+    Array<AnimationStateChange> changes = graphPlayback_->TakeStateChanges();
     clipEventQueue_.Clear();
     if (sendsClipEvents) {
         if (auto taken = clipEventQueue_.TryAppend(graphPlayback_->Events()); !taken) {
@@ -206,6 +206,10 @@ void SkeletalMeshComponent::SendAnimationGraphEvents(bool sendsClipEvents) noexc
 
     clipEventSource_ = nullptr;
     clipEventsDispatching_ = false;
+    // 처리기가 그래프를 바꿨거나 없앴을 수 있다.
+    if (graphPlayback_) {
+        graphPlayback_->ReuseStateChanges(Move(changes));
+    }
 }
 
 void SkeletalMeshComponent::BroadcastStateChanges(
