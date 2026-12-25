@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
@@ -352,14 +353,35 @@ TEST(MaterialOutputPins_ActivityTable) {
     CHECK(Active(P::Displacement, tessellated, false, One(M::DefaultLit)));
     CHECK(Active(P::Displacement, tessellated, true, One(M::DefaultLit)));
     MaterialTraitsDesc refracting = TraitsOf(MaterialDomain::Surface, BlendMode::Translucent);
+    // 굴절 방식이 None이면 옛 usesDistortion 칸이 켜져 있어도 굴절을 쓰지 않는다(UE
+    // Material.cpp:5392).
     refracting.usesDistortion = true;
+    CHECK(!UsesDistortion(refracting));
+    CHECK(!Active(P::Refraction, refracting, false, One(M::DefaultLit)));
+    CHECK(!Active(P::Refraction, refracting, true, One(M::DefaultLit)));
+    CHECK(!Active(P::Normal, refracting, false, One(M::Unlit)));
+    // 에디터가 만든 머티리얼처럼 굴절 방식만 고른 때다.
+    refracting.usesDistortion = false;
     refracting.refractionMethod = RefractionMethod::IndexOfRefraction;
+    CHECK(UsesDistortion(refracting));
     CHECK(Active(P::Refraction, refracting, false, One(M::DefaultLit)));
     CHECK(Active(P::Refraction, refracting, true, One(M::DefaultLit)));
     refracting.refractionMethod = RefractionMethod::IndexOfRefractionFromF0;
     CHECK(!Active(P::Refraction, refracting, false, One(M::DefaultLit)));
-    // usesDistortion이면 Unlit이어도 Normal이 활성이다.
+    // 굴절 방식이 있으면 Unlit이어도 Normal이 활성이다(IOR-from-F0 포함).
     CHECK(Active(P::Normal, refracting, false, One(M::Unlit)));
+    MaterialTraitsDesc nonDirectional = TraitsOf(MaterialDomain::Surface, BlendMode::Translucent);
+    nonDirectional.translucency.lightingMode = TranslucencyLightingMode::VolumetricNonDirectional;
+    nonDirectional.refractionMethod = RefractionMethod::PixelNormalOffset;
+    CHECK(Active(P::Normal, nonDirectional, false, One(M::DefaultLit)));
+    // Modulate·AlphaHoldout은 굴절 방식이 있어도 Refraction을 받지 않는다.
+    for (const BlendMode blend : {BlendMode::Modulate, BlendMode::AlphaHoldout}) {
+        MaterialTraitsDesc rejected = TraitsOf(MaterialDomain::Surface, blend);
+        rejected.refractionMethod = RefractionMethod::IndexOfRefraction;
+        CHECK(!UsesDistortion(rejected));
+        CHECK(!Active(P::Refraction, rejected, false, One(M::DefaultLit)));
+    }
+
     MaterialTraitsDesc velocity = TraitsOf(MaterialDomain::Surface, BlendMode::Translucent);
     CHECK(!Active(P::PixelDepthOffset, velocity, false, One(M::DefaultLit)));
     velocity.outputTranslucentVelocity = true;
