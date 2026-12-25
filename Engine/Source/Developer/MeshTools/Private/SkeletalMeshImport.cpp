@@ -2,6 +2,7 @@
 
 #include <Animation/Skeleton.generated.h>
 #include <Animation/SkeletonMerge.h>
+#include <AnimationTools/CurveInfoImport.h>
 #include <AnimationTools/SkeletonMergeApply.h>
 #include <Base/Compiler.h>
 #include <Core/Text/NamePool.h>
@@ -44,7 +45,8 @@ constexpr StringView SkeletonOutputKey = "Skeleton";
 struct InternedNames {
     explicit InternedNames(Allocator& allocator) noexcept
         : slots(allocator), imported(allocator), sockets(allocator), socketBones(allocator),
-          screens(allocator), removes(allocator), prioritizes(allocator), profiles(allocator) {
+          screens(allocator), removes(allocator), prioritizes(allocator), profiles(allocator),
+          curves(allocator) {
     }
 
     Array<Name> slots;
@@ -56,6 +58,7 @@ struct InternedNames {
     Array<Array<Name>> removes;
     Array<Array<Name>> prioritizes;
     Array<SkinWeightProfileInfo> profiles;
+    Array<SkeletonCurveInfo> curves;
 };
 
 // 열린 머티리얼 참조다(null id면 비움).
@@ -174,6 +177,31 @@ Result<void> InternList(AssetImportContext& context, NamePool& names, Span<const
     return Result<void>::Success();
 }
 
+// 커브 정보다. 이름이 비었거나 겹치면 InvalidSetting(detail = 커브)이다. 스켈레톤에 없는 연결 본은
+// 그대로 둔다.
+Result<void> InternCurves(AssetImportContext& context, NamePool& names,
+                          Span<const SkeletonImportCurve> source,
+                          Array<SkeletonCurveInfo>& out) noexcept {
+    usize failed = CurveInfoNoIndex;
+    if (auto made = InternCurveInfos(names, source, out, failed); !made) {
+        return failed == CurveInfoNoIndex ? context.Fail(AssetDiagnosticCode::None, made.Error())
+                                          : Invalid(context, failed, made.Error());
+    }
+
+    for (usize index = 0; index < out.Size(); ++index) {
+        bool usable = !out[index].name.IsNone();
+        for (usize previous = 0; previous < index && usable; ++previous) {
+            usable = out[previous].name != out[index].name;
+        }
+
+        if (!usable) {
+            return Invalid(context, index);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 이름 검증과 intern(6.7.3절 5 — 슬롯·소켓(본은 메시 본)·LOD 본 목록·프로필·프로파일 키).
 Result<void> InternNames(AssetImportContext& context, NamePool& names,
                          const SkeletalMeshImportSpec& spec, const BoneHierarchy& bones,
@@ -283,7 +311,12 @@ Result<void> InternNames(AssetImportContext& context, NamePool& names,
         }
     }
 
-    return InternProfiles(context, names, spec.minLodPerPlatform, minLod.perPlatform, 0);
+    if (auto made = InternProfiles(context, names, spec.minLodPerPlatform, minLod.perPlatform, 0);
+        !made) {
+        return made;
+    }
+
+    return InternCurves(context, names, spec.curves, out.curves);
 }
 
 Result<void> OpenSlots(AssetImportContext& context, const SkeletalMeshImportSpec& spec,
@@ -928,6 +961,11 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         step = sockets.TryPushBack(socket);
     }
 
+    // 커브 정보: 보존이면 스켈레톤과 같은 규칙으로 합친다(6.7.3절 5).
+    if (step && keepSettings) {
+        step = MergeCurveInfos(mesh.curves, interned.curves);
+    }
+
     if (step && keepSettings) {
         step = RemapClothBones(mesh.clothing, mesh.bones, bones);
     }
@@ -979,6 +1017,7 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
     mesh.sockets = Move(sockets);
     mesh.skinWeightProfiles = Move(interned.profiles);
     if (!keepSettings) {
+        mesh.curves = Move(interned.curves);
         mesh.positiveBoundsExtension = spec.positiveBoundsExtension;
         mesh.negativeBoundsExtension = spec.negativeBoundsExtension;
         minLod.defaultValue = spec.minLod;

@@ -589,6 +589,50 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
         CHECK(attempt.mesh.Warnings().Size() == 4);
         PrintWarnings(attempt.mesh);
 
+        // 커브 정보(data.curves): 옮긴 커브 메타데이터는 경고가 없고, 다른 AssetUserData만 알린다.
+        constexpr StringView UserData =
+            R"([{"subobject": "AnimCurveMetaData_0", "class": "/Script/Engine.AnimCurveMetaData",)"
+            R"( "properties": {}}, {"subobject": "Extra", "class": "/Script/Foo.Bar", "properties": {}}])";
+        constexpr StringView MetaDataOnly =
+            R"([{"subobject": "AnimCurveMetaData_0", "class": "/Script/Engine.AnimCurveMetaData",)"
+            R"( "properties": {}}])";
+        constexpr StringView Curves =
+            R"([{"name": "Glow", "isMaterial": true, "isMorphTarget": false,)"
+            R"( "linkedBones": ["Tip", "Root"], "maxLod": 1}, {"name": "Smile", "isMaterial": false,)"
+            R"( "isMorphTarget": true, "linkedBones": [], "maxLod": 255}, {"name": "Wink",)"
+            R"( "isMaterial": false, "isMorphTarget": true, "linkedBones": ["Root"], "maxLod": 0}])";
+        const auto warnsUserData = [&](Span<const JsonEdit> changes, usize expected) noexcept {
+            MeshAttempt curved(allocator);
+            RunMesh(env, allocator, golden, golden.column, changes, curved);
+            return curved.error == ErrorCode::None &&
+                   CountWarnings(curved.mesh, AssetDiagnosticCode::UnsupportedSetting,
+                                 MeshRow("AssetUserData"), "AssetUserData") == expected;
+        };
+        const JsonEdit curveEdits[] = {{"data.curves", Curves},
+                                       {"settings.AssetUserData", MetaDataOnly}};
+        MeshAttempt curved(allocator);
+        RunMesh(env, allocator, golden, golden.column, curveEdits, curved);
+        REQUIRE(curved.error == ErrorCode::None && curved.mesh.Spec().curves.Size() == 3);
+        const Span<const SkeletonImportCurve> curves = curved.mesh.Spec().curves;
+        CHECK(curves[0].name == "Glow" && curves[0].isMaterial && !curves[0].isMorphTarget &&
+              curves[0].maxLod == 1 && curves[0].linkedBones.Size() == 2 &&
+              curves[0].linkedBones[0] == "Tip" && curves[0].linkedBones[1] == "Root");
+        CHECK(curves[1].name == "Smile" && curves[1].isMorphTarget && !curves[1].isMaterial &&
+              curves[1].maxLod == 255 && curves[1].linkedBones.IsEmpty());
+        CHECK(curves[2].maxLod == 0 && curves[2].linkedBones.Size() == 1 &&
+              curves[2].linkedBones[0] == "Root" && curved.mesh.Warnings().IsEmpty());
+        const JsonEdit otherData[] = {{"data.curves", "[]"}, {"settings.AssetUserData", UserData}};
+        // 앞 판 플러그인의 묶음이다: 커브 정보가 있는데 data.curves가 없으면 알린다.
+        const JsonEdit notMoved[] = {{"data.curves", ""}, {"settings.AssetUserData", MetaDataOnly}};
+        CHECK(warnsUserData(otherData, 1) && warnsUserData(notMoved, 1));
+        CHECK(MeshRejects(env, allocator, golden, golden.column, {"data.curves", "{}"},
+                          AssetDiagnosticCode::CorruptBundle, 0));
+        CHECK(MeshRejects(env, allocator, golden, golden.column,
+                          {"data.curves", R"([{"name": "A"}])"}, AssetDiagnosticCode::CorruptBundle,
+                          0));
+        CHECK(MeshRejects(env, allocator, golden, golden.column, {"settings.AssetUserData", "{}"},
+                          AssetDiagnosticCode::CorruptBundle, MeshRow("AssetUserData")));
+
         // 생성 LOD: 원본이 없고 baked 기록이 bakedSource다(UE 렌더 데이터 — 6.4절 2번).
         StringBuilder<> record(allocator);
         REQUIRE(ToText(golden.Asset(golden.column).data.Find("lods").At(0).Find("source"), {},
@@ -687,7 +731,9 @@ TEST(UnrealExchange_SkeletalSettingRows) {
               "SkinWeightProfiles" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::Skeleton)].ueKey == "Skeleton" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::MeshClothingAssets)].ueKey ==
-              "MeshClothingAssets");
+              "MeshClothingAssets" &&
+          mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::AssetUserData)].ueKey ==
+              "AssetUserData");
 }
 
 // 천(20.2절): 합성 천 덤프(golden SK_Column에 넣음)의 이름·physics asset·Chaos 설정 둘(값 struct·

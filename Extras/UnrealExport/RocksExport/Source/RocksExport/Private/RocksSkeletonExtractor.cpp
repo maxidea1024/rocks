@@ -70,6 +70,44 @@ void FRocksSkeletonExtractor::WriteBones(const FReferenceSkeleton& Bones, const 
 	Writer.EndArray();
 }
 
+void FRocksSkeletonExtractor::WriteCurves(const UAnimCurveMetaData* MetaData, FRocksJsonWriter& Writer)
+{
+	using namespace RocksSkeletonExtractorPrivate;
+
+	TArray<FCurve> Curves;
+	if (MetaData != nullptr)
+	{
+		MetaData->ForEachCurveMetaData([&Curves](FName Name, const FCurveMetaData& Data) { Curves.Add({Name, Data}); });
+	}
+
+	Curves.Sort([](const FCurve& Left, const FCurve& Right) { return FRocksJsonWriter::CompareUtf8(Left.Name.ToString(), Right.Name.ToString()) < 0; });
+
+	Writer.BeginArray();
+	for (const FCurve& Curve : Curves)
+	{
+		Writer.BeginObject();
+		Writer.Key(TEXT("name"));
+		Writer.String(Curve.Name.ToString());
+		Writer.Key(TEXT("isMaterial"));
+		Writer.Bool(Curve.Data.Type.bMaterial);
+		Writer.Key(TEXT("isMorphTarget"));
+		Writer.Bool(Curve.Data.Type.bMorphtarget);
+		Writer.Key(TEXT("linkedBones"));
+		Writer.BeginArray();
+		for (const FBoneReference& Bone : Curve.Data.LinkedBones)
+		{
+			Writer.String(Bone.BoneName.ToString());
+		}
+
+		Writer.EndArray();
+		Writer.Key(TEXT("maxLod"));
+		Writer.UInt(Curve.Data.MaxLOD);
+		Writer.EndObject();
+	}
+
+	Writer.EndArray();
+}
+
 void FRocksSkeletonExtractor::Extract(USkeleton& Skeleton, FRocksAssetBody& OutBody)
 {
 	using namespace RocksSkeletonExtractorPrivate;
@@ -80,39 +118,12 @@ void FRocksSkeletonExtractor::Extract(USkeleton& Skeleton, FRocksAssetBody& OutB
 	OutBody.Settings = Settings.FinishFragment();
 	OutBody.References = Dumper.GetReferences();
 
-	TArray<FCurve> Curves;
-	Skeleton.ForEachCurveMetaData([&Curves](FName Name, const FCurveMetaData& Data) { Curves.Add({Name, Data}); });
-	Curves.Sort([](const FCurve& Left, const FCurve& Right) { return FRocksJsonWriter::CompareUtf8(Left.Name.ToString(), Right.Name.ToString()) < 0; });
-
 	FRocksJsonWriter Data(FRocksJsonWriter::EStyle::Pretty, 1);
 	Data.BeginObject();
 	Data.Key(TEXT("bones"));
 	WriteBones(Skeleton.GetReferenceSkeleton(), &Skeleton, Data);
 	Data.Key(TEXT("curves"));
-	Data.BeginArray();
-	for (const FCurve& Curve : Curves)
-	{
-		Data.BeginObject();
-		Data.Key(TEXT("name"));
-		Data.String(Curve.Name.ToString());
-		Data.Key(TEXT("isMaterial"));
-		Data.Bool(Curve.Data.Type.bMaterial);
-		Data.Key(TEXT("isMorphTarget"));
-		Data.Bool(Curve.Data.Type.bMorphtarget);
-		Data.Key(TEXT("linkedBones"));
-		Data.BeginArray();
-		for (const FBoneReference& Bone : Curve.Data.LinkedBones)
-		{
-			Data.String(Bone.BoneName.ToString());
-		}
-
-		Data.EndArray();
-		Data.Key(TEXT("maxLod"));
-		Data.UInt(Curve.Data.MaxLOD);
-		Data.EndObject();
-	}
-
-	Data.EndArray();
+	WriteCurves(Skeleton.GetAssetUserData<UAnimCurveMetaData>(), Data);
 	Data.EndObject();
 	OutBody.Data = Data.FinishFragment();
 }

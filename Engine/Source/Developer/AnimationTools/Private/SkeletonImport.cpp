@@ -1,3 +1,4 @@
+#include <AnimationTools/CurveInfoImport.h>
 #include <AnimationTools/SkeletonImport.h>
 #include <AnimationTools/SkeletonMergeApply.h>
 
@@ -155,41 +156,15 @@ Result<void> InternSockets(AssetImportContext& context, NamePool& names,
 }
 
 Result<void> InternCurves(AssetImportContext& context, NamePool& names,
-                          const SkeletonImportSpec& spec, Allocator& allocator,
-                          Array<SkeletonCurveInfo>& out) noexcept {
-    if (auto reserved = out.TryReserve(spec.curves.Size()); !reserved) {
-        return Failed(context, reserved);
+                          const SkeletonImportSpec& spec, Array<SkeletonCurveInfo>& out) noexcept {
+    usize failed = CurveInfoNoIndex;
+    const auto made = InternCurveInfos(names, spec.curves, out, failed);
+    if (made) {
+        return Result<void>::Success();
     }
 
-    for (usize index = 0; index < spec.curves.Size(); ++index) {
-        const SkeletonImportCurve& source = spec.curves[index];
-        auto name = Intern(context, names, source.name, index);
-        if (!name) {
-            return Result<void>::Failure(name.Error());
-        }
-
-        SkeletonCurveInfo curve(allocator);
-        curve.name = name.Value();
-        curve.isMaterial = source.isMaterial;
-        curve.isMorphTarget = source.isMorphTarget;
-        curve.maxLod = source.maxLod;
-        if (auto reserved = curve.linkedBones.TryReserve(source.linkedBones.Size()); !reserved) {
-            return Failed(context, reserved);
-        }
-
-        for (StringView linked : source.linkedBones) {
-            auto bone = Intern(context, names, linked, index);
-            if (!bone) {
-                return Result<void>::Failure(bone.Error());
-            }
-
-            (void)curve.linkedBones.TryPushBack(bone.Value());
-        }
-
-        (void)out.TryPushBack(Move(curve));
-    }
-
-    return Result<void>::Success();
+    return failed == CurveInfoNoIndex ? Failed(context, made)
+                                      : Invalid(context, failed, made.Error());
 }
 
 // existing에 이름(Name 비교)이 같은 항목이 없는 added 소켓만 뒤에 더한다(재임포트 편집 보존).
@@ -228,33 +203,6 @@ Result<void> AppendMissingVirtualBones(Array<VirtualBone>& existing,
             if (auto pushed = existing.TryPushBack(item); !pushed) {
                 return pushed;
             }
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-// 같은 이름의 기존 커브는 머티리얼·morph 표시만 OR로 합치고(UE AccumulateCurveMetaData — 표시는
-// 더하기만 한다) 연결 본·maxLod 편집은 둔다. 없는 커브는 뒤에 더한다.
-Result<void> MergeCurves(Array<SkeletonCurveInfo>& existing,
-                         Array<SkeletonCurveInfo>& added) noexcept {
-    const usize before = existing.Size();
-    for (SkeletonCurveInfo& item : added) {
-        SkeletonCurveInfo* match = nullptr;
-        for (usize index = 0; index < before && match == nullptr; ++index) {
-            if (existing[index].name == item.name) {
-                match = &existing[index];
-            }
-        }
-
-        if (match != nullptr) {
-            match->isMaterial = match->isMaterial || item.isMaterial;
-            match->isMorphTarget = match->isMorphTarget || item.isMorphTarget;
-            continue;
-        }
-
-        if (auto pushed = existing.TryPushBack(Move(item)); !pushed) {
-            return pushed;
         }
     }
 
@@ -316,7 +264,7 @@ Result<void> ImportSkeleton(AssetImportContext& context, ObjectHandle output,
         return made;
     }
 
-    if (auto made = InternCurves(context, *names, spec, allocator, interned.curves); !made) {
+    if (auto made = InternCurves(context, *names, spec, interned.curves); !made) {
         return made;
     }
 
@@ -379,7 +327,7 @@ Result<void> ImportSkeleton(AssetImportContext& context, ObjectHandle output,
             }
 
             if (step) {
-                step = MergeCurves(skeleton.curves, interned.curves);
+                step = MergeCurveInfos(skeleton.curves, interned.curves);
             }
         }
 

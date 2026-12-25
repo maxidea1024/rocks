@@ -6,6 +6,7 @@
 #include <Core/Text/Json.h>
 #include <Core/Text/String.h>
 #include <Object/ObjectRegistry.h>
+#include <UnrealExchange/ExchangeCurveInfos.h>
 #include <UnrealExchange/ExchangeMeshSource.h>
 #include <UnrealExchange/ExchangeSettings.h>
 
@@ -61,12 +62,6 @@ public:
     }
 
 private:
-    // 커브 하나의 연결 본 범위다(linkedBones_ 안).
-    struct CurveBones {
-        usize start = 0;
-        usize count = 0;
-    };
-
     friend struct ExchangeSkeletonBuilder;
 
     Allocator* allocator_;
@@ -76,9 +71,7 @@ private:
     Array<BoneTranslationRetarget> retargetModes_;
     Array<SkeletonImportVirtualBone> virtualBones_;
     Array<SkeletonImportSocket> sockets_;
-    Array<SkeletonImportCurve> curves_;
-    Array<CurveBones> curveBones_;
-    Array<StringView> linkedBones_;
+    ExchangeCurveInfos curves_;
     Array<ExchangeSettingWarning> warnings_;
     SkeletonImportSpec spec_;
 };

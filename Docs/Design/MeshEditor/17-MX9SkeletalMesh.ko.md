@@ -326,7 +326,7 @@ UE 근거는 `PE/SAnimCurveMetadataEditor.cpp`, `AnimCurveMetadata.h`, `EditorAn
 
 ### MX9g3 — 교환
 
-RocksExport가 메시의 `UAnimCurveMetaData`를 스켈레톤의 `curves`와 같은 꼴로 내보내고, 임포트 명세 `SkeletalMeshImportSpec::curves`가 받는다. 합치는 규칙은 스켈레톤과 같다(메시·애니메이션 에셋 6.7절). 형식 문서는 UnrealExchange 6장이 정한다.
+RocksExport가 메시의 `UAnimCurveMetaData`를 스켈레톤의 `curves`와 같은 꼴로 내보내고, 임포트 명세 `SkeletalMeshImportSpec::curves`가 받는다. 설정을 보존하는 재임포트에서는 스켈레톤과 같은 규칙으로 합친다: 같은 이름은 표시만 더하고 연결 본과 Max LOD는 둔다(메시·애니메이션 에셋 6.7.3절 5). 교환 경로는 Unreal이 정본이라 명세 값으로 바꾼다. 형식은 UnrealExchange 6.3절 3번과 6.4절 2번이 정한다.
 
 ### 시험
 
@@ -335,4 +335,5 @@ RocksExport가 메시의 `UAnimCurveMetaData`를 스켈레톤의 `curves`와 같
 - 클립보드: 되돌아옴, 틀린 글과 다른 판.
 - 목록: 찾기와 거르기를 함께, 표시 아이콘, 이름 칸의 확정과 까닭, 메뉴와 키, 더하기 칸(확정·까닭·빈 글), 읽기 전용.
 - Details: 소켓과 커브를 번갈아 고르기(이미 고른 것 다시 누르기까지), 본 고르기, 늦은 확정, 배열의 다섯 동작, 여럿의 다른 값.
+- 교환: 메시의 `data.curves` 읽기와 형식 거부, 옮긴 것과 옮기지 못한 `AssetUserData`의 경고, 임포트·합치기·교체, 겹친 이름과 빈 이름, Unreal 쪽 자기 시험.
 - self-test 캡처: `SkeletalMeshAnimCurves.ppm`(표시와 고른 커브의 Details).

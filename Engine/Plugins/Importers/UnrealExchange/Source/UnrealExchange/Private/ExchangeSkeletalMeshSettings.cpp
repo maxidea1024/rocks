@@ -157,7 +157,7 @@ constexpr ExchangeSettingRow SkeletalMeshRows[] = {
     Row("SkelMirrorAxis", Kind::Ignore),
     Row("SkelMirrorFlipAxis", Kind::Ignore),
     // 24–53: Rocks 필드가 없다(UE 기본값 — USkeletalMesh·UStreamableRenderAsset 생성자). 천
-    // MeshClothingAssets만 코드가 따로 읽는다.
+    // MeshClothingAssets와 AssetUserData는 코드가 따로 읽는다.
     UnsupportedRow("SkelMirrorTable", "[]"),
     UnsupportedRow("MinQualityLevelLOD", R"({"Default": 0, "PerQuality": []})"),
     UnsupportedRow("DisableBelowMinLodStripping", R"({"Default": false, "PerPlatform": []})"),
@@ -180,7 +180,8 @@ constexpr ExchangeSettingRow SkeletalMeshRows[] = {
     // 천은 변환 코드가 읽는다(20.2절 — ExchangeSkeletalMeshCloth.cpp).
     Row("MeshClothingAssets", Kind::Ignore),
     StructRow("SamplingInfo", Kind::Struct, SamplingMembers),
-    UnsupportedRow("AssetUserData", "[]"),
+    // 커브 메타데이터는 data.curves로 옮기고 나머지는 변환 코드가 알린다(6.4절 4번).
+    Row("AssetUserData", Kind::Ignore),
     UnsupportedRow("AssetUserDataEditorOnly", "[]"),
     UnsupportedRow("DefaultMeshDeformer", "null"),
     UnsupportedRow("TargetMeshDeformers", "null"),

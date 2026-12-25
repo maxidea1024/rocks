@@ -405,9 +405,15 @@ TEST(SkeletalMeshImport_FillsFields) {
     spec.slots = slots;
     spec.sockets = sockets;
     spec.skinWeightProfiles = profiles;
+    // 스켈레톤에 없는 연결 본도 그대로 남긴다.
+    const StringView linked[] = {"bb", "Missing"};
+    const SkeletonImportCurve curves[] = {
+        {.name = "Glow", .isMaterial = true, .linkedBones = linked, .maxLod = 1},
+        {.name = "Smile", .isMorphTarget = true}};
     spec.minLod = 0;
     spec.minLodPerPlatform = minLods;
     spec.positiveBoundsExtension = Vec3d(0.0, 0.0, 5.0);
+    spec.curves = curves;
     REQUIRE(ImportSkeletalMesh(context, scene.mesh, spec));
     CHECK(context.failCount == 0 && context.skeletonOutputs == 1 && context.edits == 0 &&
           context.addedBulks > 0);
@@ -443,6 +449,12 @@ TEST(SkeletalMeshImport_FillsFields) {
           mesh->skinWeightProfiles[0].defaultProfileFromLod.defaultValue == 1);
     CHECK(mesh->minLod.perPlatform.Count() == 1 && mesh->positiveBoundsExtension.z == 5.0 &&
           mesh->renderData.lods.IsEmpty());
+    REQUIRE(mesh->curves.Size() == 2 && mesh->curves[0].linkedBones.Size() == 2);
+    CHECK(mesh->curves[0].name == scene.Intern("Glow") && mesh->curves[0].isMaterial &&
+          !mesh->curves[0].isMorphTarget && mesh->curves[0].maxLod == 1 &&
+          mesh->curves[0].linkedBones[1] == scene.Intern("Missing"));
+    CHECK(mesh->curves[1].name == scene.Intern("Smile") && mesh->curves[1].isMorphTarget &&
+          mesh->curves[1].maxLod == 255 && skeleton->curves.IsEmpty());
 }
 
 // 기존 스켈레톤: 메시 본이 모두 있으면 참조만(EditAsset 없음), 모자라면 EditAsset으로 고쳐 본을
@@ -1027,6 +1039,15 @@ TEST(SkeletalMeshImport_Rejects) {
     profileSpec.skinWeightProfiles = twice;
     CHECK(rejects(profileSpec, AssetDiagnosticCode::InvalidSetting, 1));
 
+    // 커브 이름은 대소문자를 무시하고 겹칠 수 없고 비울 수 없다.
+    const SkeletonImportCurve sameCurves[] = {{.name = "Smile"}, {.name = "smile"}};
+    SkeletalMeshImportSpec curveSpec = Basic(lod, list);
+    curveSpec.curves = sameCurves;
+    CHECK(rejects(curveSpec, AssetDiagnosticCode::InvalidSetting, 1));
+    const SkeletonImportCurve noName[] = {{.name = ""}};
+    curveSpec.curves = noName;
+    CHECK(rejects(curveSpec, AssetDiagnosticCode::InvalidSetting, 0));
+
     const StaticMeshImportSlot slots[] = {{"Body", "Body", {}, {}, {}}};
     SkeletalMeshImportSpec wrong = Basic(lod, list);
     wrong.slots = slots;
@@ -1076,7 +1097,9 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
         mesh->positiveBoundsExtension = Vec3d(0.0, 0.0, 7.0);
         SkeletonCurveInfo curve(scene.allocator);
         curve.name = scene.Intern("Smile");
-        REQUIRE(mesh->curves.TryPushBack(Move(curve)));
+        curve.maxLod = 3;
+        REQUIRE(curve.linkedBones.TryPushBack(scene.Intern("bb")) &&
+                mesh->curves.TryPushBack(Move(curve)));
     }
 
     SkeletonImportSocket foot;
@@ -1089,6 +1112,9 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
     next.slots = slots;
     next.sockets = moreSockets;
     next.skinWeightProfiles = profiles;
+    const SkeletonImportCurve curves[] = {{.name = "Smile", .isMorphTarget = true},
+                                          {.name = "Glow", .isMaterial = true}};
+    next.curves = curves;
     {
         FakeContext context(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
         scene.AddReferences(context);
@@ -1106,8 +1132,11 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
         REQUIRE(mesh->sockets.Size() == 2);
         CHECK(mesh->sockets[0].relativeLocation.x == 9.0 &&
               mesh->sockets[1].name == scene.Intern("Foot"));
-        REQUIRE(mesh->curves.Size() == 1);
-        CHECK(mesh->curves[0].name == scene.Intern("Smile"));
+        // 커브 정보는 스켈레톤처럼 합친다: 표시만 더하고 연결 본과 Max LOD는 둔다.
+        REQUIRE(mesh->curves.Size() == 2);
+        CHECK(mesh->curves[0].name == scene.Intern("Smile") && mesh->curves[0].isMorphTarget &&
+              mesh->curves[0].maxLod == 3 && mesh->curves[0].linkedBones.Size() == 1);
+        CHECK(mesh->curves[1].name == scene.Intern("Glow") && mesh->curves[1].isMaterial);
     }
 
     next.replaceSettingsOnReimport = true;
@@ -1124,6 +1153,8 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
           !mesh->skinWeightProfiles[0].defaultProfile.defaultValue &&
           mesh->positiveBoundsExtension.z == 0.0 && mesh->sockets.Size() == 2 &&
           mesh->sockets[0].relativeLocation.x == 0.0);
+    REQUIRE(mesh->curves.Size() == 2);
+    CHECK(mesh->curves[0].maxLod == 255 && mesh->curves[0].linkedBones.IsEmpty());
 }
 
 // 천 쓰기(6.7.3절 6): 천 둘의 이름·설정·LOD·칠한 map(EditorOnly도 복사), physics asset 참조(둘째는

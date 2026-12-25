@@ -12,6 +12,7 @@
 #include <MeshTools/StaticMeshImport.h>
 #include <Object/ObjectRegistry.h>
 #include <ReflectionText/TextJson.h>
+#include <UnrealExchange/ExchangeCurveInfos.h>
 #include <UnrealExchange/ExchangeMeshSource.h>
 #include <UnrealExchange/ExchangeSettings.h>
 
@@ -145,6 +146,15 @@ struct ExchangeMeshContext {
     // ({subobject}만)·형식 위반은 CorruptBundle(detail)이다.
     Result<void> ReadBoneSockets(JsonValue items, Array<SkeletonImportSocket>& out,
                                  uint64 detail) noexcept;
+
+    // data.curves(6.3절 2·3번)를 out에 넣는다. 없는 키는 빈 목록이다. 형식 위반은
+    // CorruptBundle(detail = 커브 번호)이다.
+    Result<void> ReadCurves(JsonValue curves, ExchangeCurveInfos& out) noexcept;
+
+    // 덤프 원문의 AssetUserData를 본다. 옮길 수 없는 원소가 있으면 UnsupportedSetting 하나다.
+    // 커브 메타데이터는 data.curves로 옮겼을 때만(hasCurves) 옮긴 것이다. 배열이 아니면
+    // CorruptBundle이다(detail은 설정 표의 행).
+    Result<void> CheckAssetUserData(JsonValue items, bool hasCurves, uint64 detail) noexcept;
 };
 
 } // namespace rocks::exchange_detail
