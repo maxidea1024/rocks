@@ -8,6 +8,7 @@
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectOrigin.h>
+#include <World/ActorPlacement.h>
 #include <World/ActorReplication.h>
 #include <World/ComponentAnchorFrame.h>
 #include <World/WorldTypes.h>
@@ -198,6 +199,9 @@ struct ComponentRegenerationRecord {
         anchor = Transform();
         anchorFrame = ComponentAnchorFrame();
         position = 0;
+        netReceived = false;
+        movedByServer = false;
+        transformTracking = ComponentTransformTracking::None;
         enabled = true;
         root = false;
         scene = false;
@@ -225,6 +229,11 @@ struct ComponentRegenerationRecord {
     bool anchored = false;
     Transform anchor;
     ComponentAnchorFrame anchorFrame;
+    // 서버에서 받았는지, 서버가 배치를 정했는지, World가 적던 범위다(Docs/Design/GameNetworking
+    // 6.35절).
+    bool netReceived = false;
+    bool movedByServer = false;
+    ComponentTransformTracking transformTracking = ComponentTransformTracking::None;
     // 켜짐과 소유 Actor의 root였는지다.
     bool enabled = true;
     bool root = false;

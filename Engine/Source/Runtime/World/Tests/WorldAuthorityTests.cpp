@@ -357,7 +357,8 @@ TEST(WorldAuthority_FadedDecalsLeaveTheActorToTheServer) {
     }
 }
 
-// 엔진이 할 일을 마친 component를 없앨 때도 서버의 것은 남긴다. 복제 클래스가 아니면 이쪽 것이다.
+// 엔진이 할 일을 마친 component를 없앨 때도 서버에서 받은 것은 남긴다. 복제 클래스인지가 아니라
+// 받았다고 적었는지로 가른다.
 TEST(WorldAuthority_FinishedComponentsWaitForTheServer) {
     AuthorityWorld fixture(false);
     REQUIRE(fixture.Ready());
@@ -369,12 +370,34 @@ TEST(WorldAuthority_FinishedComponentsWaitForTheServer) {
     for (const ObjectHandle actor : {local, held, released}) {
         auto replicated = world.AddComponent<ReplicatedComponent>(actor);
         auto plain = world.AddComponent<DecalComponent>(actor);
-        REQUIRE((replicated && plain));
-        CHECK(world.DestroyFinishedComponent(replicated.Value()));
-        CHECK(world.DestroyFinishedComponent(plain.Value()));
+        auto receivedClass = world.AddComponent<ReplicatedComponent>(actor);
+        auto receivedPlain = world.AddComponent<DecalComponent>(actor);
+        REQUIRE((replicated && plain && receivedClass && receivedPlain));
+        const ObjectHandle received[] = {receivedClass.Value(), receivedPlain.Value()};
+        const ObjectHandle own[] = {replicated.Value(), plain.Value()};
+        for (const ObjectHandle component : received) {
+            CHECK(world.SetComponentReceived(component, true).IsOk() == (actor != local));
+        }
+
+        for (usize index = 0; index < 2; ++index) {
+            CHECK(world.DestroyFinishedComponent(received[index]));
+            CHECK(world.DestroyFinishedComponent(own[index]));
+        }
+
         REQUIRE(fixture.Frames(1));
-        CHECK(world.GetComponentState(replicated.Value()).IsOk() == (actor == held));
-        CHECK(!world.GetComponentState(plain.Value()));
+        for (usize index = 0; index < 2; ++index) {
+            CHECK(world.GetComponentState(received[index]).IsOk() == (actor == held));
+            CHECK(!world.GetComponentState(own[index]));
+        }
+
+        // 이제 이쪽 것이라고 적으면 없앤다.
+        if (actor == held) {
+            CHECK(world.SetComponentReceived(received[0], false));
+            CHECK(world.DestroyFinishedComponent(received[0]));
+            REQUIRE(fixture.Frames(1));
+            CHECK(!world.GetComponentState(received[0]));
+        }
+
         CHECK(fixture.IsLive(actor));
     }
 

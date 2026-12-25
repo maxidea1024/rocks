@@ -500,4 +500,86 @@ TEST(PhysicsServerMoved_SpringsLeaveReceivedRidersAlone) {
     }
 }
 
+// 배치를 서버에서 받는, 루트가 아닌 상자도 켜 둔 채 부모에 붙어 있고 떨어지지 않는다. 풀면 떼여
+// 떨어진다. 루트와는 따로다.
+TEST(PhysicsServerMoved_PartsWaitForTheServer) {
+    BodyWorldFixture fixture;
+    Scene scene(fixture);
+    REQUIRE(scene.ready);
+    World& world = *fixture.world;
+    auto actor = world.SpawnActorDeferred<PhysicsTestActor>();
+    REQUIRE(actor && world.MarkActorReceived(actor.Value()));
+    const ObjectHandle root =
+        scene.Add(actor.Value(), Vec3d(0.0, 0.0, FloatHeight), BoxOptions{.simulate = false});
+    const ObjectHandle part = scene.Add(actor.Value(), Vec3d(RiderOffset, 0.0, 0.0), {});
+    REQUIRE(world.With<Actor>(actor.Value(),
+                              [&](Actor& value) noexcept { return value.SetRootComponent(root); }));
+    REQUIRE(Apply<PrimitiveComponent>(
+        world, part, [&](PrimitiveComponent& value) noexcept { CHECK(value.AttachTo(root)); }));
+    REQUIRE(world.SetComponentMovedByServer(part, true));
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    fixture.Step(FallSteps);
+    const Vec3d place(RiderOffset, 0.0, FloatHeight);
+    CHECK(fixture.Parent(part) == root && scene.IsAt(part, place));
+    CHECK(!scene.Simulates(part) && scene.SetToSimulate(part));
+    scene.Place(part, root, Vec3d(RiderOffset, 0.0, RiderOffset), false);
+    fixture.Step(FallSteps);
+    CHECK(scene.IsAt(part, place + Vec3d(0.0, 0.0, RiderOffset)));
+
+    REQUIRE(world.SetComponentMovedByServer(part, false));
+    CHECK(fixture.Parent(part).IsNull() && scene.Simulates(part));
+    fixture.Step(FallSteps);
+    CHECK(fixture.ComponentPose(part).translation.z < FloatHeight + RiderOffset - 10.0);
+    CHECK(scene.IsAt(root, Vec3d(0.0, 0.0, FloatHeight)));
+}
+
+// 자리가 그대로여도 용접하고 푼 것은 추적하는 component에 적힌다. 물리가 옮긴 것도 적힌다.
+TEST(PhysicsServerMoved_WeldsAndSimulationMarkTrackedParts) {
+    BodyWorldFixture fixture;
+    Scene scene(fixture);
+    REQUIRE(scene.ready);
+    World& world = *fixture.world;
+    const ObjectHandle root = scene.Box(Vec3d(0.0, 0.0, FloatHeight), false);
+    REQUIRE(!root.IsNull());
+    const ObjectHandle part = scene.Add(scene.ActorOf(root), Vec3d(RiderOffset, 0.0, FloatHeight),
+                                        BoxOptions{.simulate = false});
+    Array<MovedComponent> moved(fixture.allocator);
+    const auto marked = [&]() noexcept {
+        CHECK(world.TakeMovedComponents(moved));
+        return moved.Size() == 1 && moved[0].component == part;
+    };
+    REQUIRE(Apply<PrimitiveComponent>(world, part, [&](PrimitiveComponent& value) noexcept {
+        CHECK(value.AttachTo(root, AttachmentRules::KeepWorldTransform()));
+    }));
+    const auto weld = [&](bool on) noexcept {
+        CHECK(Apply<PrimitiveComponent>(world, part, [&](PrimitiveComponent& value) noexcept {
+            if (on) {
+                value.WeldTo(root);
+            } else {
+                value.UnWeldFromParent();
+            }
+        }));
+    };
+    for (const ComponentTransformTracking tracking :
+         {ComponentTransformTracking::Own, ComponentTransformTracking::State}) {
+        const bool sees = tracking == ComponentTransformTracking::Own;
+        REQUIRE(world.TrackComponentTransform(part, tracking));
+        CHECK(world.TakeMovedComponents(moved));
+        weld(true);
+        CHECK(scene.WeldRoot(part) == root && marked() == sees);
+        weld(false);
+        CHECK(scene.WeldRoot(part).IsNull() && marked() == sees);
+    }
+
+    // 시뮬레이션을 켜면 떼이고, 그 뒤로 매 스텝 적힌다.
+    REQUIRE(world.TrackComponentTransform(part, ComponentTransformTracking::Own));
+    CHECK(Apply<PrimitiveComponent>(
+        world, part, [](PrimitiveComponent& value) noexcept { value.SetSimulatePhysics(true); }));
+    CHECK(marked() && fixture.Parent(part).IsNull());
+    for (uint32 round = 0; round < 3; ++round) {
+        fixture.Step(1);
+        CHECK(marked());
+    }
+}
+
 } // namespace physics_server_moved_tests_file

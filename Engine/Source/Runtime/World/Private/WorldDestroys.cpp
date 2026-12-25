@@ -106,17 +106,19 @@ void World::RehomeChildren(ObjectHandle component, ObjectHandle actor) noexcept 
 
         // 옮긴 자식은 목록에서 반드시 빠진다. 자식의 부모가 이 component가 아니면(장부 어긋남)
         // 그대로 두고 지나간다.
-        auto left =
-            With<SceneComponent>(child, [component, newParent](SceneComponent& scene) noexcept {
+        bool placed = false;
+        auto left = With<SceneComponent>(
+            child, [component, newParent, &placed](SceneComponent& scene) noexcept {
                 const bool mine = scene.Parent() == component;
+                placed = scene.partMovedByServer_;
                 if (mine) {
                     scene.LeaveDestroyedParent(newParent);
                 }
 
                 return mine;
             });
-        // 받은 Actor면 받은 배치를 다시 써야 한다.
-        if (left && left.Value() && RootOf(owner.Value()) == child) {
+        // 받은 Actor의 루트나 배치를 받는 component면 받은 배치를 다시 써야 한다.
+        if (left && left.Value() && (placed || RootOf(owner.Value()) == child)) {
             NoteRerooted(owner.Value());
         }
 

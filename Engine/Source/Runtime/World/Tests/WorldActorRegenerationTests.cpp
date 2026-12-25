@@ -1270,6 +1270,67 @@ TEST(ActorRegeneration_ReceivedActorsAskForTheirPlacement) {
     }
 }
 
+// component 하나를 재생성하면 받은 표시, 배치를 받는 까닭, 추적을 새것이 이어받는다. 받은 배치는
+// 다시 써야 하고, 처음 보는 것으로 적힌다. 놓은 Actor의 것은 까닭이 이미 풀려 있다.
+TEST(ActorRegeneration_ReceivedComponentsKeepTheirMarks) {
+    for (const bool released : {false, true}) {
+        RegenFixture fixture;
+        REQUIRE(fixture.registered && fixture.world);
+        World& world = *fixture.world;
+        REQUIRE(world.Initialize());
+        REQUIRE(world.BeginPlay());
+        auto owner = world.SpawnActorDeferred<RegenActor>();
+        REQUIRE(owner && world.MarkActorReceived(owner.Value()));
+        const ObjectHandle root = fixture.AddScene(owner.Value(), true);
+        const ObjectHandle part = fixture.AddScene(owner.Value(), false);
+        REQUIRE(!root.IsNull() && !part.IsNull());
+        REQUIRE(world.SetComponentReceived(part, true));
+        REQUIRE(world.SetComponentMovedByServer(part, true));
+        REQUIRE(world.TrackComponentTransform(part, ComponentTransformTracking::Own));
+        REQUIRE(world.FinishSpawning(owner.Value()));
+        REQUIRE(fixture.Attach(part, root, {}, Vec3d(5.0, 0.0, 0.0)));
+        REQUIRE(world.Tick(FrameSeconds));
+        if (released) {
+            REQUIRE(world.ReleaseReceivedActor(owner.Value()));
+        }
+
+        Array<MovedComponent> moved(fixture.allocator);
+        Array<ObjectHandle> rerooted(fixture.allocator);
+        REQUIRE(world.TakeMovedComponents(moved) && world.TakeRerootedActors(rerooted));
+        ComponentRegenerationRecord record(fixture.allocator);
+        REQUIRE(world.CaptureComponentRegeneration(part, record));
+        CHECK(record.netReceived && record.movedByServer == !released);
+        CHECK(record.transformTracking == ComponentTransformTracking::Own);
+        REQUIRE(world.EndComponentsForRegeneration(Span<const ObjectHandle>(&part, 1)));
+        auto fresh = world.AddComponentForRegeneration(owner.Value(), record.type, record);
+        REQUIRE(fresh);
+        RegenRemap remap;
+        remap.Add(part, fresh.Value());
+        REQUIRE(
+            world.RestoreComponentRegeneration(fresh.Value(), record, &RegenRemap::Map, &remap));
+        REQUIRE(world.FinishComponentRegeneration(fresh.Value()));
+        CHECK(world.IsComponentReceived(fresh.Value()));
+        auto held = world.With<SceneComponent>(fresh.Value(), [](SceneComponent& value) noexcept {
+            return value.IsMovedByServer() && !value.IsRootMovedByServer();
+        });
+        CHECK(held && held.Value() == !released);
+        REQUIRE(world.TakeMovedComponents(moved));
+        CHECK(moved.Size() == 1 && moved[0].component == fresh.Value() &&
+              moved[0].actor == owner.Value());
+        REQUIRE(world.TakeRerootedActors(rerooted));
+        CHECK(rerooted.Size() == (released ? 0u : 1u));
+        CHECK((released || rerooted[0] == owner.Value()));
+        // 추적도 이어진다.
+        REQUIRE(fixture.Place(fresh.Value(), Vec3d(6.0, 0.0, 0.0)));
+        REQUIRE(world.TakeMovedComponents(moved));
+        CHECK(moved.Size() == 1 && moved[0].component == fresh.Value());
+        record.Clear();
+        CHECK(!record.netReceived && !record.movedByServer);
+        CHECK(record.transformTracking == ComponentTransformTracking::None);
+        REQUIRE(world.Shutdown());
+    }
+}
+
 // 옛 → 새 객체 짝 둘을 옮긴다.
 struct HandleMoves {
     HandleMove first;

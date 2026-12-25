@@ -271,8 +271,10 @@ public:
 };
 
 struct WarningLog {
-    WarningLog() noexcept : logs(allocator, MakeConfig()) {
-        CHECK(logs.Start() && logs.AddSink(counter));
+    WarningLog() noexcept
+        : logs(allocator, MakeConfig()), started(logs.Start() && logs.AddSink(counter)),
+          installed(logs) {
+        CHECK(started);
     }
 
     static LogSystemConfig MakeConfig() noexcept {
@@ -290,6 +292,9 @@ struct WarningLog {
     SystemAllocator allocator;
     WarningCounter counter;
     LogSystem logs;
+    // 시작한 뒤에 설치한다.
+    bool started;
+    LogInstallScope installed;
 };
 
 } // namespace

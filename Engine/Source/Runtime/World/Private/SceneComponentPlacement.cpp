@@ -69,15 +69,21 @@ void SceneComponent::OnPlacementMarked(bool fromParent) noexcept {
     }
 
     World& world = GetWorld();
+    const bool teleported = detail::t_moveTeleport != TeleportMode::None;
     if (placementTracking_ == ActorTransformTracking::WithParent ||
         (placementTracking_ == ActorTransformTracking::Own && !fromParent)) {
-        world.MarkActorMoved(GetOwner(), detail::t_moveTeleport != TeleportMode::None);
+        world.MarkActorMoved(GetOwner(), teleported);
+    }
+
+    if (TransformTracking() == ComponentTransformTracking::WithParent ||
+        (TransformTracking() == ComponentTransformTracking::Own && !fromParent)) {
+        world.MarkComponentMoved(Handle(), teleported);
     }
 
 #if !ROCKS_BUILD_RELEASE
     // 끝내기 전에는 만드는 코드가 자리를 정한다. 받은 자리는 그 뒤에 온다.
-    if (movedByServer_ && !fromParent && !placedByEngine_ && IsPastGameInitialization()) {
-        world.ReportLocalMove(GetOwner());
+    if (IsMovedByServer() && !fromParent && !placedByEngine_ && IsPastGameInitialization()) {
+        world.ReportLocalMove(GetOwner(), rootMovedByServer_ ? ObjectHandle{} : Handle());
     }
 #endif
 }
@@ -88,13 +94,28 @@ void SceneComponent::MarkOwnerMoved() noexcept {
     }
 }
 
-void SceneComponent::SetMovedByServer(bool moved) noexcept {
-    if (movedByServer_ == moved) {
+void SceneComponent::MarkWeldChanged() noexcept {
+    MarkOwnerMoved();
+    if (TransformTracking() >= ComponentTransformTracking::Own && HasWorld()) {
+        GetWorld().MarkComponentMoved(Handle());
+    }
+}
+
+void SceneComponent::SetMovedByServer(bool& reason, bool moved) noexcept {
+    if (reason == moved) {
         return;
     }
 
-    movedByServer_ = moved;
+    reason = moved;
     OnMovedByServerChanged();
+}
+
+Result<void> SceneComponent::SetReplicateTransform(bool replicated) noexcept {
+    if (auto allowed = CheckReplicationChange(); !allowed) {
+        return allowed;
+    }
+
+    return AssignReplicateTransform(replicated);
 }
 
 void SceneComponent::UnlinkParent() noexcept {
@@ -155,7 +176,7 @@ Result<void> SceneComponent::ApplyReceivedPlacement(const ReceivedPlacement& pla
     const detail::EnginePlacementScope placing(placedByEngine_);
     const detail::MoveTeleportScope teleport(placement.teleport ? TeleportMode::TeleportPhysics
                                                                 : TeleportMode::None);
-    const bool held = movedByServer_;
+    const bool held = IsMovedByServer();
     const bool relinked = placement.parent != parent_ ||
                           (!parent_.IsNull() && placement.socket != attachSocket_.View());
     if (relinked) {
@@ -184,7 +205,7 @@ Result<void> SceneComponent::ApplyReceivedPlacement(const ReceivedPlacement& pla
         }
 
         // 통지를 받은 코드가 놓았으면 용접은 이제 이쪽 설정이 정한다.
-        if (parent_ == placement.parent && held == movedByServer_) {
+        if (parent_ == placement.parent && held == IsMovedByServer()) {
             ApplyReceivedWeld(placement.welded);
         }
     }

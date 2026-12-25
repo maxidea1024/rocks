@@ -148,6 +148,8 @@ Result<void> NetWorldReceiver::Adopt(const NetSpawnRequest& request, ObjectHandl
     parts[0] = actor;
     for (usize index = 0; index < baseParts_.Size(); ++index) {
         parts[index + 1] = baseParts_[index].object;
+        // Component가 아니면 적을 것이 없다.
+        (void)world_.SetComponentReceived(baseParts_[index].object, true);
     }
 
     return Result<void>::Success();
@@ -202,7 +204,12 @@ Result<ObjectHandle> NetWorldReceiver::SpawnSubobject(NetObjectId, ObjectHandle 
                                                       TypeId type) noexcept {
     const NetSchemaTable& table = types_.Table();
     if (table.At(table.Find(type))->Type().IsA(ObjectTypeIdOf<Component>())) {
-        return world_.AddComponentDeferred(root, type);
+        auto added = world_.AddComponentDeferred(root, type);
+        if (added) {
+            (void)world_.SetComponentReceived(added.Value(), true);
+        }
+
+        return added;
     }
 
     // 부분인 동안 World가 살려 둔다. 가리키는 필드가 늦게 올 수 있다.

@@ -261,8 +261,8 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             desc.geometry = body.elements.View();
             desc.worldTransform = boneWorld.Value();
             desc.motion = !movable ? BodyMotion::Static
-                                   : (simulate && !IsMovedByServer() ? BodyMotion::Dynamic
-                                                                     : BodyMotion::Kinematic);
+                                   : (simulate && !IsRootMovedByServer() ? BodyMotion::Dynamic
+                                                                         : BodyMotion::Kinematic);
             desc.collision = BodyCollision(resolved.Value(), body.collisionResponse);
             desc.settings = &settings;
             desc.startAwake = settings.startAwake || ownerPlaying;
@@ -423,7 +423,7 @@ void SkeletalMeshComponent::DestroyArticulated() noexcept {
 }
 
 bool SkeletalMeshComponent::IsBodySimulating(int32 body) const noexcept {
-    return !IsMovedByServer() && IsBodySetToSimulate(body);
+    return !IsRootMovedByServer() && IsBodySetToSimulate(body);
 }
 
 bool SkeletalMeshComponent::IsBodySetToSimulate(int32 body) const noexcept {

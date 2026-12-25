@@ -162,9 +162,10 @@ void SkeletalMeshComponent::SetBodySimulate(usize body, bool simulate) noexcept 
     if (scene != nullptr) {
         // 켜면 startAwake일 때 깨운다(UE UpdateInstanceSimulatePhysics). Static body는 장면이
         // 무시한다.
-        scene->SetBodyMotion(
-            handle, simulate && !IsMovedByServer() ? BodyMotion::Dynamic : BodyMotion::Kinematic,
-            GetBodySettings().startAwake);
+        scene->SetBodyMotion(handle,
+                             simulate && !IsRootMovedByServer() ? BodyMotion::Dynamic
+                                                                : BodyMotion::Kinematic,
+                             GetBodySettings().startAwake);
     }
 }
 
@@ -182,9 +183,9 @@ void SkeletalMeshComponent::OnMovedByServerChanged() noexcept {
 
     for (usize body = 0; body < bodies_.Size(); ++body) {
         if (IsBodySetToSimulate(static_cast<int32>(body))) {
-            scene->SetBodyMotion(bodies_[body],
-                                 IsMovedByServer() ? BodyMotion::Kinematic : BodyMotion::Dynamic,
-                                 GetBodySettings().startAwake);
+            scene->SetBodyMotion(
+                bodies_[body], IsRootMovedByServer() ? BodyMotion::Kinematic : BodyMotion::Dynamic,
+                GetBodySettings().startAwake);
         }
     }
 
@@ -421,8 +422,8 @@ void SkeletalMeshComponent::SetEnablePhysicsBlending(bool enable) noexcept {
 }
 
 bool SkeletalMeshComponent::ShouldBlendPhysicsBones() const noexcept {
-    // 서버가 위치를 정하는 동안의 body는 애니메이션을 따라간다. 섞을 것이 없다.
-    if (bodies_.IsEmpty() || IsMovedByServer() || !CollisionHasPhysics()) {
+    // 서버가 옮기는 루트의 body는 애니메이션을 따라간다. 섞을 것이 없다.
+    if (bodies_.IsEmpty() || IsRootMovedByServer() || !CollisionHasPhysics()) {
         return false;
     }
 
@@ -711,12 +712,17 @@ void SkeletalMeshComponent::OnPoseStateReset() noexcept {
     poseBlended_ = false;
 }
 
+bool SkeletalMeshComponent::FollowsRootBody() const noexcept {
+    // 배치를 서버에서 받는 mesh는 ragdoll이 돌아도 서버의 자리에 있다.
+    return IsSimulatingPhysics() && !IsMovedByServer() &&
+           physicsTransformUpdateMode_ ==
+               rocks::PhysicsTransformUpdateMode::SimulationUpdatesComponentTransform;
+}
+
 void SkeletalMeshComponent::SyncComponentToRootBody() noexcept {
     // ComponentTransformIsKinematic이면 새 transform이 지금 값이라 옮기지 않는다(UE
     // GetComponentTransformFromBodyInstance).
-    if (!IsSimulatingPhysics() ||
-        physicsTransformUpdateMode_ !=
-            rocks::PhysicsTransformUpdateMode::SimulationUpdatesComponentTransform) {
+    if (!FollowsRootBody()) {
         return;
     }
 
@@ -810,9 +816,7 @@ bool SkeletalMeshComponent::BlendPhysicsBones() noexcept {
     // 루트 body가 시뮬레이션하면 컴포넌트가 옮겨 갈 transform이다(UE
     // GetComponentTransformFromBodyInstance — 루트 이동 뒤라 보통 지금 값과 같다).
     Transform3d newComponent = componentWorld;
-    if (simulatedRoot &&
-        physicsTransformUpdateMode_ ==
-            rocks::PhysicsTransformUpdateMode::SimulationUpdatesComponentTransform) {
+    if (FollowsRootBody()) {
         if (auto root = scene->ReadKinematics(bodies_[static_cast<usize>(rootBody_)]); root) {
             newComponent = Transform3d::MultiplyDiscardShear(transformToRoot_.ToTransform3d(),
                                                              BodyPose(root.Value()));

@@ -1347,6 +1347,8 @@ Result<void> World::CaptureComponentRegeneration(ObjectHandle component,
     record.component = component;
     record.type = type.Value().Id();
     record.actor = actor;
+    record.netReceived = entry->netReceived;
+    record.transformTracking = entry->transformTracking;
     // 이름·출처(c6a-D5)와 앵커·frame(c6a-D3)이다.
     if (auto named = objects_.GetName(Access(), component, record.name); !named) {
         return fail(named.Error());
@@ -1392,6 +1394,7 @@ Result<void> World::CaptureComponentRegeneration(ObjectHandle component,
     // 자식을 빌리지 않는다) 자식마다 socket·상대 값을 읽는다.
     Array<ObjectHandle> children(allocator_);
     auto placed = With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
+        record.movedByServer = scene.partMovedByServer_;
         record.relative = scene.RelativeTransform();
         record.parent = scene.Parent();
         if (auto socket = record.parentSocket.TryAssign(scene.AttachSocketName()); !socket) {
@@ -1491,7 +1494,23 @@ Result<void> World::EndComponentsNow(Span<const ObjectHandle> components) noexce
 Result<ObjectHandle>
 World::AddComponentForRegeneration(ObjectHandle actor, TypeId type,
                                    const ComponentRegenerationRecord& record) noexcept {
-    return AddComponentAt(actor, type, record.position, false, &record);
+    auto added = AddComponentAt(actor, type, record.position, false, &record);
+    if (!added) {
+        return added;
+    }
+
+    // 새 것의 배치와 상태는 처음 보는 것이다.
+    const ObjectHandle component = added.Value();
+    FindComponentRecord(component)->netReceived = record.netReceived;
+    (void)TrackComponentTransform(component, record.transformTracking);
+    MarkComponentMoved(component);
+    if (record.movedByServer) {
+        // SceneComponent가 아니게 됐으면 받을 배치가 없다.
+        (void)SetComponentMovedByServer(component, true);
+        NoteRerooted(actor);
+    }
+
+    return added;
 }
 
 void World::RestoreRegenerationAnchor(ObjectHandle actor, ObjectHandle component,

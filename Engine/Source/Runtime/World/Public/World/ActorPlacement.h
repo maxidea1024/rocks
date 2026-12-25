@@ -24,6 +24,29 @@ struct MovedActor {
     bool teleported = false;
 };
 
+// Component 하나가 바뀐 것을 World가 어디까지 적을지다(World::TrackComponentTransform —
+// Docs/Design/GameNetworking 6.35절). 뒤의 것은 앞의 것을 모두 적는다. SceneComponent가 아니면
+// State까지만 뜻이 있다.
+enum class ComponentTransformTracking : uint8 {
+    None,
+    // 켜짐, 보임, 게임에서 숨김이 바뀐 것만 적는다.
+    State,
+    // 자기 배치(상대 변환, 부모, socket, 절대 플래그, 용접)가 바뀐 것도 적는다. 속도는 적지 않는다.
+    Own,
+    // 부모가 움직여 월드 자리가 바뀐 것도 적는다. ActorTransformTracking::WithParent처럼 켠 뒤와
+    // 꺼낸 뒤에 월드 자리를 읽어야 다음 이동을 적는다.
+    WithParent,
+};
+
+// World::TakeMovedComponents가 주는 것이다.
+struct MovedComponent {
+    ObjectHandle component{};
+    // component의 소유 Actor다.
+    ObjectHandle actor{};
+    // 지난번 뒤로 이어지지 않은 이동(TeleportMode가 None이 아닌 것)이 있었다.
+    bool teleported = false;
+};
+
 // 서버에서 받은 배치다(SceneComponent::ApplyReceivedPlacement).
 struct ReceivedPlacement {
     // 붙을 component다. null이면 루트가 되고 transform은 월드 값이다.

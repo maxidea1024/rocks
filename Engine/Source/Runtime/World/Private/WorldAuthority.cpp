@@ -24,8 +24,8 @@ bool World::IsReplicatedClass(ObjectHandle object) const noexcept {
         return record->netClass;
     }
 
-    const ComponentRecord* entry = componentRecords_.Find(object.slot);
-    return entry != nullptr && entry->component == object && entry->netClass;
+    const ComponentRecord* entry = FindComponentRecord(object);
+    return entry != nullptr && entry->netClass;
 }
 
 Result<void> World::MarkActorReceived(ObjectHandle actor) noexcept {
@@ -48,8 +48,27 @@ bool World::IsActorHeldByServer(ObjectHandle actor) const noexcept {
     return record != nullptr && record->netReceived && !record->netReleased;
 }
 
+Result<void> World::SetComponentReceived(ObjectHandle component, bool received) noexcept {
+    ComponentRecord* record = FindComponentRecord(component);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (received && !IsActorReceived(record->actor)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    record->netReceived = received;
+    return Result<void>::Success();
+}
+
+bool World::IsComponentReceived(ObjectHandle component) const noexcept {
+    const ComponentRecord* record = FindComponentRecord(component);
+    return record != nullptr && record->netReceived;
+}
+
 Result<void> World::DestroyFinishedComponent(ObjectHandle component) noexcept {
-    if (IsReplicatedClass(component) && IsActorHeldByServer(GetOwningActor(component))) {
+    if (IsComponentReceived(component) && IsActorHeldByServer(GetOwningActor(component))) {
         return Result<void>::Success();
     }
 
@@ -73,6 +92,19 @@ Result<void> World::ReleaseReceivedActor(ObjectHandle actor) noexcept {
     // 놓으면 떼기 통지가 나가고, 그 코드가 수명을 고칠 수 있다. 수명을 먼저 건다.
     auto armed = ArmActorLifeSpan(actor, record->initialLifeSpan);
     (void)SetActorMovedByServer(actor, false);
+    usize index = 0;
+    const ActorRecord* current = FindActorRecord(actor);
+    while (current != nullptr && index < current->components.Size()) {
+        const usize count = current->components.Size();
+        const ObjectHandle component = current->components[index];
+        (void)SetComponentMovedByServer(component, false);
+        // 통지를 받은 코드가 목록을 바꿨으면 처음부터 다시 본다. 이미 푼 것에는 아무 일도 없다.
+        current = FindActorRecord(actor);
+        const bool same = current != nullptr && current->components.Size() == count &&
+                          current->components[index] == component;
+        index = same ? index + 1 : 0;
+    }
+
     return armed;
 }
 

@@ -38,6 +38,98 @@ Result<void> World::TrackActorTransform(ObjectHandle actor,
     return Result<void>::Success();
 }
 
+World::ComponentRecord* World::FindComponentRecord(ObjectHandle component) noexcept {
+    ComponentRecord* record = componentRecords_.Find(component.slot);
+    return record != nullptr && record->component == component ? record : nullptr;
+}
+
+const World::ComponentRecord* World::FindComponentRecord(ObjectHandle component) const noexcept {
+    const ComponentRecord* record = componentRecords_.Find(component.slot);
+    return record != nullptr && record->component == component ? record : nullptr;
+}
+
+Result<void> World::TrackComponentTransform(ObjectHandle component,
+                                            ComponentTransformTracking tracking) noexcept {
+    ComponentRecord* record = FindComponentRecord(component);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    record->transformTracking = tracking;
+    if (tracking == ComponentTransformTracking::None) {
+        record->moved = false;
+        record->teleported = false;
+    }
+
+    (void)With<Component>(
+        component, [tracking](Component& value) noexcept { value.transformTracking_ = tracking; });
+    return Result<void>::Success();
+}
+
+void World::MarkComponentMoved(ObjectHandle component, bool teleported) noexcept {
+    ComponentRecord* record = FindComponentRecord(component);
+    if (record == nullptr || record->transformTracking == ComponentTransformTracking::None) {
+        return;
+    }
+
+    record->teleported = record->teleported || teleported;
+    if (!record->moved) {
+        record->moved = true;
+        movedComponentsLost_ = !movedComponents_.TryPushBack(component) || movedComponentsLost_;
+    }
+}
+
+Result<void> World::TakeMovedComponents(Array<MovedComponent>& out) noexcept {
+    out.Clear();
+    usize count = movedComponents_.Size();
+    if (movedComponentsLost_) {
+        count = 0;
+        componentRecords_.ForEach([&count](const uint32&, ComponentRecord& record) noexcept {
+            count += record.moved ? 1 : 0;
+        });
+    }
+
+    if (auto reserved = out.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    const auto take = [&out](ComponentRecord& record) noexcept {
+        // 자리는 위에서 잡았다.
+        (void)out.TryPushBack(MovedComponent{
+            .component = record.component, .actor = record.actor, .teleported = record.teleported});
+        record.moved = false;
+        record.teleported = false;
+    };
+    if (movedComponentsLost_) {
+        componentRecords_.ForEach([&take](const uint32&, ComponentRecord& record) noexcept {
+            if (record.moved) {
+                take(record);
+            }
+        });
+    } else {
+        for (const ObjectHandle component : movedComponents_) {
+            if (ComponentRecord* record = FindComponentRecord(component);
+                record != nullptr && record->moved) {
+                take(*record);
+            }
+        }
+    }
+
+    movedComponents_.Clear();
+    movedComponentsLost_ = false;
+    return Result<void>::Success();
+}
+
+bool World::TakeComponentTeleport(ObjectHandle component) noexcept {
+    ComponentRecord* record = FindComponentRecord(component);
+    const bool teleported = record != nullptr && record->teleported;
+    if (teleported) {
+        record->teleported = false;
+    }
+
+    return teleported;
+}
+
 void World::MarkActorMoved(ObjectHandle actor, bool teleported) noexcept {
     ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr || record->transformTracking == ActorTransformTracking::None) {
@@ -164,9 +256,25 @@ Result<void> World::SetActorMovedByServer(ObjectHandle actor, bool moved) noexce
     }
 
     record->movedByServer = moved;
-    (void)With<SceneComponent>(
-        RootOf(actor), [moved](SceneComponent& root) noexcept { root.SetMovedByServer(moved); });
+    (void)With<SceneComponent>(RootOf(actor), [moved](SceneComponent& root) noexcept {
+        root.SetMovedByServer(root.rootMovedByServer_, moved);
+    });
     return Result<void>::Success();
+}
+
+Result<void> World::SetComponentMovedByServer(ObjectHandle component, bool moved) noexcept {
+    const ComponentRecord* record = FindComponentRecord(component);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (moved && !IsActorHeldByServer(record->actor)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return With<SceneComponent>(component, [moved](SceneComponent& scene) noexcept {
+        scene.SetMovedByServer(scene.partMovedByServer_, moved);
+    });
 }
 
 bool World::IsActorMovedByServer(ObjectHandle actor) const noexcept {
@@ -214,27 +322,32 @@ void World::OnActorRootChanged(ObjectHandle actor, ObjectHandle previous,
     const bool moved = record->movedByServer;
     NoteRerooted(actor);
     MarkActorMoved(actor, false);
-    MarkAttachedActorsMoved(previous);
-    MarkAttachedActorsMoved(root);
+    for (const ObjectHandle component : record->components) {
+        MarkComponentMoved(component);
+    }
+
+    MarkAttachedMoved(previous);
+    MarkAttachedMoved(root);
     // 아래는 게임 코드를 부를 수 있다. record를 더 읽지 않는다. 그 코드가 루트를 또 바꾸면 그
     // 호출이 새 루트를 세우고 이 root를 푼다. 그래서 새 것을 먼저 세우고, 앞의 것은 다시 루트가
     // 되지 않았을 때만 푼다.
     (void)With<SceneComponent>(root, [tracking, moved](SceneComponent& scene) noexcept {
         scene.placementTracking_ = tracking;
-        scene.SetMovedByServer(moved);
+        scene.SetMovedByServer(scene.rootMovedByServer_, moved);
     });
     if (RootOf(actor) != previous) {
         (void)With<SceneComponent>(previous, [](SceneComponent& scene) noexcept {
             scene.placementTracking_ = ActorTransformTracking::None;
-            scene.SetMovedByServer(false);
+            scene.SetMovedByServer(scene.rootMovedByServer_, false);
         });
     }
 }
 
-void World::MarkAttachedActorsMoved(ObjectHandle component) noexcept {
+void World::MarkAttachedMoved(ObjectHandle component) noexcept {
     const ObjectHandle owner = GetOwningActor(component);
     (void)With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
         for (const ObjectHandle child : scene.Children()) {
+            MarkComponentMoved(child);
             if (const ObjectHandle other = GetOwningActor(child); other != owner) {
                 MarkActorMoved(other, false);
             }
@@ -254,13 +367,14 @@ void World::NoteRerooted(ObjectHandle actor) noexcept {
     rerootedActorsLost_ = !rerootedActors_.TryPushBack(actor) || rerootedActorsLost_;
 }
 
-void World::ReportLocalMove(ObjectHandle actor) noexcept {
+void World::ReportLocalMove(ObjectHandle actor, ObjectHandle component) noexcept {
     // 없어지는 중에 옮긴 것은 서버와 어긋날 일이 없다.
-    if (auto state = GetActorState(actor); !state || state.Value() == ActorState::PendingDestroy) {
+    if (auto state = GetActorState(actor);
+        !state || state.Value() == ActorState::PendingDestroy || IsPendingDestroy(component)) {
         return;
     }
 
-    auto type = objects_.AcquireType(Access(), actor);
+    auto type = objects_.AcquireType(Access(), component.IsNull() ? actor : component);
     if (!type) {
         return;
     }
@@ -274,6 +388,15 @@ void World::ReportLocalMove(ObjectHandle actor) noexcept {
 
     // 적을 메모리가 없으면 다음에 다시 알린다.
     (void)reportedLocalMoves_.TryPushBack(id);
+    if (!component.IsNull()) {
+        Log::Warning(LogWorld,
+                     "Component #{Slot} of {Type} on actor #{Actor} was moved locally, but the "
+                     "server decides where it is. The next update puts it back. Turn off "
+                     "replicateTransform of the component to move it here",
+                     component.slot, type.Value().Name(), actor.slot);
+        return;
+    }
+
     Log::Warning(LogWorld,
                  "Actor #{Slot} of {Type} was moved locally, but the server decides where it is. "
                  "The next update puts it back. Turn off replicateTransform to move it here",

@@ -398,18 +398,40 @@ public:
         }
     }
 
-    // --- 서버가 정하는 위치(Docs/Design/EngineRuntime 44.15절, 게임 네트워킹 6.33절) ---
+    // --- 서버가 정하는 위치(Docs/Design/EngineRuntime 44.15절, 게임 네트워킹 6.33절·6.35절) ---
 
-    // 서버가 위치를 정하는 Actor의 루트인지다(World::SetActorMovedByServer). 참이면 엔진의 이동
-    // 코드는 이 component를 옮기지 않고, 물리 body는 시뮬레이션하지 않는다. 스스로 루트를 옮기는
-    // 코드는 먼저 이것을 본다.
+    // 복제하는 이 component의 자리를 클라이언트가 따라가게 할지 정한다. 기본은 켜짐이다. 끄면
+    // 클라이언트는 그때의 자리를 받고 그 뒤로는 스스로 움직인다. 보임과 켜짐은 계속 간다. 양쪽이
+    // 같은 규칙으로 돌리는 장식(풍차 날개)은 끈다. 켜 두면 도는 동안 계속 보내고, 클라이언트의
+    // 이동 component는 멈춘다. Actor의 루트에는 뜻이 없다(Actor::SetReplicateTransform이 정한다).
+    // 오류는 SetReplicated와 같다.
+    //
+    // 사용 예:
+    //   (void)blades.SetReplicateTransform(false);
+    Result<void> SetReplicateTransform(bool replicated) noexcept;
+
+    bool ReplicatesTransform() const noexcept {
+        return replicateTransform_;
+    }
+
+    // 서버가 이 component의 위치를 정하는지다. 서버가 옮기는 Actor의 루트이거나
+    // (World::SetActorMovedByServer), 배치를 서버에서 받는 component다
+    // (World::SetComponentMovedByServer). 참이면 엔진의 이동 코드는 이 component를 옮기지 않고,
+    // 물리 body는 시뮬레이션하지 않는다. 스스로 component를 옮기는 코드는 먼저 이것을 본다.
     //
     // 사용 예:
     //   if (root.IsMovedByServer()) {
     //       return; // 다음 위치는 서버가 보낸다
     //   }
     bool IsMovedByServer() const noexcept {
-        return movedByServer_;
+        return rootMovedByServer_ || partMovedByServer_;
+    }
+
+    // 그 가운데 Actor의 루트라서인지다. 뼈마다의 body(ragdoll)처럼 component의 자리를 정하지 않는
+    // 것은 이것을 본다. 루트가 아닌 mesh의 ragdoll은 이쪽 화면만의 것이라 서버가 mesh를 옮겨도
+    // 돈다.
+    bool IsRootMovedByServer() const noexcept {
+        return rootMovedByServer_;
     }
 
     // 서버에서 받은 배치를 한 번에 쓴다. Mobility를 보지 않고 막힘도 보지 않는다. 통지와 겹침
@@ -578,8 +600,8 @@ protected:
     virtual void OnVisibilityChanged() noexcept {
     }
 
-    // IsMovedByServer가 바뀌었다. 물리 body를 가진 파생이 운동 종류를 다시 정한다. 떼기 통지가
-    // 나갈 수 있다.
+    // 서버가 위치를 정하는 까닭(루트라서, 배치를 받아서) 가운데 하나가 바뀌었다. IsMovedByServer는
+    // 그대로일 수 있다. 물리 body를 가진 파생이 운동 종류를 다시 정한다. 떼기 통지가 나갈 수 있다.
     virtual void OnMovedByServerChanged() noexcept {
     }
 
@@ -588,9 +610,14 @@ protected:
         (void)welded;
     }
 
-    // 배치를 추적하는 루트면 소유 Actor를 움직인 것으로 적는다(World::MarkActorMoved). 자리는
-    // 그대로인데 함께 보낼 것(속도, 용접)이 바뀐 때 부른다.
-    void MarkOwnerMoved() noexcept;
+    // 용접이 바뀐 뒤 부른다. 자리는 그대로지만 배치와 함께 보낸다. 추적하는 루트면 소유 Actor를,
+    // 추적하는 component면 자기를 움직인 것으로 적는다.
+    void MarkWeldChanged() noexcept;
+
+    // 생성자에서 SetReplicateTransform의 클래스 기본값을 정한다(통지 없이).
+    void InitializeReplicateTransform(bool replicated) noexcept {
+        replicateTransform_ = replicated;
+    }
 
     // 부모에서 떼기 직전(Detach, 다른 부모에 붙이기 — 링크를 바꾸기 전)에 불린다(UE
     // DetachFromComponent의 UnWeldFromParent — PhysicsModule 7.1.23절).
@@ -741,10 +768,11 @@ private:
     // 가시성이 바뀐 뒤의 효과(Render 상태 dirty·OnVisibilityChanged)다.
     void NotifyVisibilityChanged() noexcept;
 
-    // 자기 배치(상대 변환, 부모, socket, 절대 플래그)를 쓴 뒤 부른다. 추적하는 루트면 적고, 자기와
-    // 자손의 월드 행렬을 다시 계산하게 한다.
+    // 자기 배치(상대 변환, 부모, socket, 절대 플래그)를 쓴 뒤 부른다. 추적하면 적고, 자기와 자손의
+    // 월드 행렬을 다시 계산하게 한다.
     void MarkDirty() noexcept {
-        if (placementTracking_ != ActorTransformTracking::None || movedByServer_) {
+        if (placementTracking_ != ActorTransformTracking::None ||
+            TransformTracking() != ComponentTransformTracking::None || IsMovedByServer()) {
             OnPlacementMarked(false);
         }
 
@@ -755,7 +783,10 @@ private:
     void InvalidateWorld() noexcept;
     // 배치가 바뀐 것을 World에 적는다(SceneComponentPlacement.cpp). fromParent면 부모가 움직였다.
     void OnPlacementMarked(bool fromParent) noexcept;
-    void SetMovedByServer(bool moved) noexcept;
+    // 배치를 추적하는 루트면 소유 Actor를 움직인 것으로 적는다(World::MarkActorMoved).
+    void MarkOwnerMoved() noexcept;
+    // reason은 아래 두 까닭 가운데 하나다. 바뀌면 OnMovedByServerChanged를 부른다.
+    void SetMovedByServer(bool& reason, bool moved) noexcept;
     // 부모와의 링크를 끊는다. 상대 변환은 그대로다. 부모가 있을 때만 부른다.
     void UnlinkParent() noexcept;
     // 링크를 바꾼 뒤 상대 변환을 쓰고 알린다. 앵커는 앞 부모의 것이라 버린다.
@@ -786,6 +817,10 @@ private:
     void OnRelativeTransformAssigned() noexcept;
     void OnAbsoluteAssigned() noexcept;
     void OnVisibilityAssigned() noexcept;
+    void OnReplicateTransformAssigned() noexcept {
+        OnReplicationAssigned();
+    }
+
 #if ROCKS_WITH_EDITOR_DATA
     // 편집 경로의 상태 검사다(WorldEditing 3.1절 5항): Tryout·게임 World에서 시작한 Static·
     // Stationary Component의 변환·절대 플래그 편집을 거부한다(편집 World는 허용 — CheckMovable과
@@ -871,6 +906,13 @@ private:
         Help = "Hide the component in game worlds while keeping it visible in the editor.")
     bool hiddenInGame_ = false;
     ROCKS_SETTER(AssignHiddenInGame, hiddenInGame_)
+    // 배치의 복제 설정이다(설정 자체는 복제하지 않는다). 실행 중 API는 SetReplicateTransform이다.
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnReplicateTransformAssigned",
+                   Name = "replicateTransform", ScriptReadOnly, Edit, Advanced,
+                   Category = "Replication", DisplayName = "Replicate Component Movement",
+                   Help = "Sends the location and rotation of the component while it replicates.")
+    bool replicateTransform_ = true;
+    ROCKS_SETTER(AssignReplicateTransform, replicateTransform_)
     ROCKS_NATIVE() Vec3d velocity_;
     // 물리 볼륨 추적(35.14절)이다. 볼륨은 영속하지 않는다(UE Transient weak pointer).
     ROCKS_PROPERTY(Name = "shouldUpdatePhysicsVolume", Edit, Advanced, Category = "Physics",
@@ -889,7 +931,10 @@ private:
     ROCKS_NATIVE() bool closedToChildren_ = false;
     // 이 component가 추적하는 Actor의 루트일 때만 None이 아니다(World::TrackActorTransform).
     ROCKS_NATIVE() ActorTransformTracking placementTracking_ = ActorTransformTracking::None;
-    ROCKS_NATIVE() bool movedByServer_ = false;
+    // 서버가 위치를 정하는 까닭이다. 서버가 옮기는 Actor의 루트라서와, 자기 배치를 받아서다. 따로
+    // 켜지고 꺼지므로 하나로 합치지 않는다.
+    ROCKS_NATIVE() bool rootMovedByServer_ = false;
+    ROCKS_NATIVE() bool partMovedByServer_ = false;
     // 엔진이 서버의 뜻대로 옮기는 중이다.
     ROCKS_NATIVE() bool placedByEngine_ = false;
 };

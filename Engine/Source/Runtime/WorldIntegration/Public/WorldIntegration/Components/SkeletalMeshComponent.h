@@ -1077,7 +1077,7 @@ public:
 
     // body가 시뮬레이션하는지와 섞기 무게다(UE FBodyInstance IsInstanceSimulatingPhysics·
     // PhysicsBlendWeight — 9.1절 생성 규칙). 범위 밖이면 거짓·0이다. 이 컴포넌트가 서버가 위치를
-    // 정하는 루트면(IsMovedByServer) 켜 두었어도 시뮬레이션하지 않는다.
+    // 정하는 루트면(IsRootMovedByServer) 켜 두었어도 시뮬레이션하지 않는다.
     bool IsBodySimulating(int32 body) const noexcept;
     float BodyBlendWeight(int32 body) const noexcept;
 
@@ -1752,6 +1752,8 @@ private:
     // inverse bind·pose 길이가 메시 본 수와 다름(NotReady), 영향 뼈가 범위 밖(CorruptData),
     // 할당 실패.
     Result<void> SkinPerPolyVertices(const SkinnedMeshShared& mesh) noexcept;
+    // 컴포넌트가 시뮬레이션하는 루트 body를 따라가는지다.
+    bool FollowsRootBody() const noexcept;
     // 루트 body 자세로 컴포넌트를 옮긴다(UE SyncComponentToRBPhysics).
     void SyncComponentToRootBody() noexcept;
     // 지금 월드 위치·회전을 뼈 body 기준 자세로 적는다(11.3.3절 — body와 맞춘 곳이 부른다).

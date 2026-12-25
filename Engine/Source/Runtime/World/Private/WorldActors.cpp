@@ -765,7 +765,7 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         }
 
         const ObjectHandle component = slot.component;
-        if (component.IsNull()) {
+        if (component.IsNull() || IsComponentStartHeld(component)) {
             continue;
         }
 

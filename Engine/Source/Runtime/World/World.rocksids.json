@@ -605,6 +605,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Component::replicated_",
+      "id": "b1e6321ac44041b6ab232fb9fcfd104c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Component::tickSettings_",
       "id": "e800fd2b130e43d88e23fa0bc613af27",
       "aliases": [],
@@ -6319,6 +6326,13 @@
       "kind": "field",
       "name": "rocks::SceneComponent::relative_",
       "id": "1713d9606fad4c06b1796784725b290c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SceneComponent::replicateTransform_",
+      "id": "51266ee9391a4a7f97afe4fcfa031edd",
       "aliases": [],
       "retired": false
     },

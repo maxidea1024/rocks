@@ -317,13 +317,14 @@ class NetComponentState final : public Object {
 - 배치를 끄려면 `SceneComponent::SetReplicateTransform(false)`(필드 `replicateTransform`, 기본 켜짐)다. 양쪽이 같은 규칙으로 돌리는 장식은 끈다. 켜 두면 도는 동안 매 패스 나가고 클라이언트의 이동 component는 멈춘다(6.33절).
 - **필드 없는 클래스는 schema 표에 넣지 않는다.** 넣으면 에디터에만 있거나 한쪽 모듈에만 있는 component 때문에 서버와 클라이언트의 표가 달라진다(NW6f부터 접속이 거절된다). 표에는 `Component` 자신 하나를 더한다. 실행 중에 더한, 필드 없는 부분은 그 번호를 쓰고 구성에 `TypeId`를 함께 싣는다. 상태에는 `Component`의 필드(`enabled`)만 있다. 받는 쪽에 그 타입이 없으면 만들지 못한 부분이다(오류 한 번).
 - 표에 있다는 것과 부분이라는 것을 가른다. `AddPart`와 `ReadBaseParts`는 표가 아니라 "클래스가 자기 필드를 가졌는가"로 고른다. 자기 필드가 있는데 표에 없으면 지금의 오류다.
+- 표지가 바뀐 것은 `ActorNoticeKind::ComponentReplicationChanged`로 온다. `OnAwake`가 끝난 component만이고, 그 앞의 것은 `ComponentAdded`에서 읽는다. `OnEnable`에서 바꾸면 `ComponentAdded`보다 먼저 오므로, 아직 모르는 component의 것은 넘기고 `ComponentAdded`에서 지금 값을 읽는다.
 - **표지를 실행 중에 켜면** component(부분이 될 것이면)와 상태 객체를 더하고 거기에 붙은 것을 다시 표시한다. 끄면 둘 다 빼고 표시한다. 선언 component는 클라이언트에 지금 모습으로 남아 이쪽 것이 된다. 실행 중에 더한 것은 클라이언트에서 없어진다. 언리얼은 남긴다. 남겨도 서버의 것과 이어지지 않는 component가 되므로 없애고, 공개 주석에 적는다.
 - **component와 상태 객체는 같은 패스에 더한다.** 실행 중에 더한 것이면 하나라도 더하지 못하면 둘 다 물리고 다음에 다시 한다. 기본 부분의 상태 객체를 메모리가 없어 만들지 못하면 등록 전체를 다시 한다. `AddPart`는 이미 부분인 component도 상태 객체가 있는지 따로 본다.
 - component를 빼면 상태 객체도 뺀다.
 
 ### 서버: 바뀐 것 찾기
 
-`World::TrackComponentTransform(component, None / State / Own / WithParent)`와 `TakeMovedComponents`를 더한다. 6.29절과 같은 규칙이다: 표시는 레코드의 bit이고 목록은 빨리 찾기 위한 것이며, 꺼낸 뒤 쓰지 못하면 다시 표시한다. 루트의 추적(`TrackActorTransform`)과는 필드가 따로다. 한 component가 둘 다일 수 있다. 용접이 바뀐 표시(`MarkOwnerMoved`)도 둘을 모두 본다.
+`World::TrackComponentTransform(component, None / State / Own / WithParent)`와 `TakeMovedComponents`를 더한다. 6.29절과 같은 규칙이다: 표시는 레코드의 bit이고 목록은 빨리 찾기 위한 것이며, 꺼낸 뒤 쓰지 못하면 다시 표시한다. 루트의 추적(`TrackActorTransform`)과는 필드가 따로다. 한 component가 둘 다일 수 있다. 용접이 바뀐 표시(`MarkWeldChanged`)도 둘을 모두 본다. 속도(`SetComponentVelocity`)는 배치와 함께 보내지 않으므로 component에는 적지 않는다.
 
 - `visible`, `hiddenInGame`, `enabled`가 바뀌어도 표시한다(`State`부터). World 상태 되돌리기가 이 값들을 직접 쓰면 거기서도 표시한다. 루트는 `State`로만 본다. 자리는 `NetTransform`이 맡는다.
 - 6.29절의 "이동 말고도 배치가 바뀌는 때"가 그대로 든다. 어떤 component에 붙은 것을 표시하는 함수는 다른 Actor의 루트와, 자기·다른 Actor의 추적하는 component를 모두 표시한다.
@@ -377,7 +378,8 @@ class NetComponentState final : public Object {
 
 - `IsMovedByServer()`의 까닭을 둘로 나눈다: Actor의 루트라서(`NetTransform`), component의 배치를 받아서(상태 객체). 하나라도 있으면 참이다. bit 하나면 루트를 바꿀 때 옛 루트의 것이 풀리고, 배치를 끈 Actor의 루트가 component 쪽 때문에 멈춘다. component의 까닭은 배치를 쓸 때 세우고, 모드가 `None`이거나 이쪽의 루트면 지운다.
 - 상태 객체가 빠질 때(표지를 끔)와 Actor를 놓을 때 모두 푼다. 하나라도 빠뜨리면 영영 kinematic이다.
-- 6.33절의 문은 모두 component에 묻고 있으므로 그대로 맞다. 다만 **뼈마다의 body(ragdoll)는 루트라서 선 때에만 막는다.** 루트가 아닌 mesh의 ragdoll은 화면만의 것이다.
+- 6.33절의 문은 모두 component에 묻고 있으므로 그대로 맞다. 다만 **뼈마다의 body(ragdoll)는 루트라서 선 때에만 막는다.** 루트가 아닌 mesh의 ragdoll은 화면만의 것이다. 도는 동안 루트 body가 component를 옮기는 일만 하지 않는다. 하면 서버가 준 자리를 매 프레임 덮는다.
+- 재생성한 component는 받은 표시, 배치를 받는 까닭, 추적 범위를 이어받고, 받은 배치를 다시 쓰게 한다(`TakeRerootedActors`). Actor를 통째로 재생성하면 이어받지 않는다(NW15).
 - 이쪽에서 옮긴 것의 경고는 component의 이름과 `SetReplicateTransform`을 말한다.
 - **받은 component는 이쪽이 스스로 없애지 않는다.** 재생이 끝나면 자기를 없애는 것(`DestroyFinishedComponent` — 소리, 데칼, 효과)은 지금 클래스가 복제 필드를 가졌는지로 막는다. 받은 component인가(레코드에 적는다. 상태 객체만 받는 선언 component도 든다)로 바꾼다.
 

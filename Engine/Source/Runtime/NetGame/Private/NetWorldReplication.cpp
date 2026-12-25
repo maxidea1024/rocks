@@ -158,6 +158,7 @@ void NetWorldReplication::OnActor(void* context, World&, const ActorNotice& noti
         self.SyncActor(notice.actor);
         break;
     case ActorNoticeKind::Started:
+    case ActorNoticeKind::ComponentReplicationChanged: // NW6d5d3에서 부분과 상태 객체를 맞춘다
         break;
     case ActorNoticeKind::Ending:
         self.OnEnding(notice.actor);

@@ -112,6 +112,32 @@ Result<ObjectHandle> World::AddComponentDeferred(ObjectHandle actor, TypeId type
     return AddComponentAt(actor, type, AppendComponentPosition, false);
 }
 
+Result<void> World::HoldComponentStart(ObjectHandle component) noexcept {
+    ComponentRecord* record = FindComponentRecord(component);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (IsPendingDestroy(component)) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    auto waiting = With<Component>(component, [](Component& value) noexcept {
+        return value.state_ == ComponentState::Constructed && !value.registered_;
+    });
+    if (!waiting || !waiting.Value()) {
+        return Result<void>::Failure(waiting ? ErrorCode::InvalidArgument : waiting.Error());
+    }
+
+    record->startHeld = true;
+    return Result<void>::Success();
+}
+
+bool World::IsComponentStartHeld(ObjectHandle component) const noexcept {
+    const ComponentRecord* record = FindComponentRecord(component);
+    return record != nullptr && record->startHeld;
+}
+
 Result<void> World::FinishAddingComponent(ObjectHandle component) noexcept {
     // AddComponent와 같은 막기다(종료 중·소유 Actor 파괴 대기).
     if (!CanMutate()) {
@@ -119,8 +145,8 @@ Result<void> World::FinishAddingComponent(ObjectHandle component) noexcept {
                                                                    : ErrorCode::ShuttingDown);
     }
 
-    const ComponentRecord* entry = componentRecords_.Find(component.slot);
-    if (entry == nullptr || entry->component != component) {
+    ComponentRecord* entry = FindComponentRecord(component);
+    if (entry == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
@@ -147,6 +173,7 @@ Result<void> World::FinishAddingComponent(ObjectHandle component) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    entry->startHeld = false;
     // 소유 Actor가 아직 깨지 않았으면 그 FinishSpawning이 OnAwake 뒤에 진행한다(AddComponent와
     // 같다).
     if (!(owner->awake || owner->registeredOnly)) {
@@ -512,7 +539,7 @@ bool World::AdvanceComponents(ObjectHandle actor) noexcept {
             return false;
         }
 
-        if (slot.component.IsNull()) {
+        if (slot.component.IsNull() || IsComponentStartHeld(slot.component)) {
             continue;
         }
 

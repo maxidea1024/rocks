@@ -92,6 +92,7 @@ void SceneComponent::OnAbsoluteAssigned() noexcept {
 
 void SceneComponent::OnVisibilityAssigned() noexcept {
     DeferEditEffect(EditEffect::Visibility);
+    NoteStateChanged();
 }
 
 void SceneComponent::ApplyEditEffects(uint16 effects) noexcept {
@@ -477,7 +478,8 @@ void SceneComponent::InvalidateWorld() noexcept {
     }
 
     worldDirty_ = true;
-    if (placementTracking_ == ActorTransformTracking::WithParent) {
+    if (placementTracking_ == ActorTransformTracking::WithParent ||
+        TransformTracking() == ComponentTransformTracking::WithParent) {
         OnPlacementMarked(true);
     }
 
@@ -1283,7 +1285,7 @@ Result<void> SceneComponent::RestoreAttachment(ObjectHandle parent, StringView s
     relative_ = relative;
     worldDirty_ = false;
     MarkDirty();
-    if (movedByServer_) {
+    if (IsMovedByServer()) {
         // 다시 붙이며 서버의 용접을 잃었다. 받은 배치를 다시 써야 한다.
         GetWorld().NoteRerooted(GetOwner());
     }

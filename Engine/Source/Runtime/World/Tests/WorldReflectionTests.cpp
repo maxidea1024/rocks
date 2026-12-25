@@ -290,15 +290,17 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         // 54장).
         {ObjectTypeIdOf<Level>(), TypeId{}, 7 + LevelEditorFields},
         {ObjectTypeIdOf<Actor>(), TypeId{}, 16 + ActorEditorFields},
-        {ObjectTypeIdOf<Component>(), TypeId{}, 3 + ComponentEditorFields},
+        {ObjectTypeIdOf<Component>(), TypeId{}, 4 + ComponentEditorFields},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 변환
         // 사건
         // transformUpdated(Navigation 2.7.3절) + 상속
-        // tickSettings·enabled·componentTags.
-        {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 15 + ComponentEditorFields},
+        // tickSettings·enabled·componentTags. 복제 설정(replicated·replicateTransform — 게임
+        // 네트워킹
+        // 6.35절)도 필드다.
+        {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 17 + ComponentEditorFields},
         {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 20 + ActorEditorFields},
         {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(),
-         17 + ComponentEditorFields},
+         19 + ComponentEditorFields},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);

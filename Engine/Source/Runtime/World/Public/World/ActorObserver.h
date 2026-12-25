@@ -39,13 +39,17 @@ enum class ActorNoticeKind : uint8 {
     SubobjectAdded,
     // 그 객체를 목록에서 뺐다. 객체가 이미 없을 수 있으므로 object는 handle로만 쓴다.
     SubobjectRemoved,
+    // Starting을 보낸 Actor의 Component가 복제 설정(Component::SetReplicated,
+    // SceneComponent::SetReplicateTransform)을 바꿨다. OnAwake가 끝난 Component만이다. 그 전에
+    // 바꾼 것은 ComponentAdded에서 읽는다. OnEnable에서 바꾸면 ComponentAdded보다 먼저 온다.
+    ComponentReplicationChanged,
 };
 
 struct ActorNotice {
     ActorNoticeKind kind = ActorNoticeKind::Starting;
     ObjectHandle actor;
-    // ComponentAdded·ComponentRemoving의 Component, SubobjectAdded·SubobjectRemoved의 객체다(그
-    // 밖에는 null).
+    // ComponentAdded·ComponentRemoving·ComponentReplicationChanged의 Component, SubobjectAdded·
+    // SubobjectRemoved의 객체다(그 밖에는 null).
     ObjectHandle object;
     // ReplicationStopped에서 클라이언트가 Actor를 갖고 있는지다. 거짓이면 클라이언트도 지운다.
     bool keepOnClients = false;
