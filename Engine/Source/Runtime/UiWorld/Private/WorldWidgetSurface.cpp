@@ -1,0 +1,292 @@
+#include <UiWorld/WorldWidgetComponent.generated.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+
+#include "WidgetSurfaceMaterials.h"
+#include "WidgetSurfaceShape.h"
+
+// WorldWidgetComponent가 장면에 보이는 면이다(Docs/Design/UiToolkit 53.11.7절 UH6e3): 모양의 장면
+// 메시와, 보관 타깃·색을 받는 동적 머티리얼.
+namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogWidgetSurface{"UiWorld.WorldWidget"};
+constexpr LinearColor DefaultTint(1.0f, 1.0f, 1.0f, 1.0f);
+constexpr float DefaultOpacityFromTexture = 1.0f;
+
+// 이 이름의 값을 넣은 적이 있는지다.
+bool HasValue(const SceneMaterialInstance& instance, StringView name) noexcept {
+    for (const SceneMaterialInstance::Parameter& parameter : instance.Parameters()) {
+        if (parameter.name.View() == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
+void WorldWidgetComponent::SetBlendMode(WidgetBlendMode mode) noexcept {
+    if (blendMode_ != mode) {
+        blendMode_ = mode;
+        MarkRenderStateDirtyIfPresent();
+    }
+}
+
+WidgetBlendMode WorldWidgetComponent::BlendMode() const noexcept {
+    return blendMode_;
+}
+
+void WorldWidgetComponent::SetTwoSided(bool twoSided) noexcept {
+    if (twoSided_ != twoSided) {
+        twoSided_ = twoSided;
+        MarkRenderStateDirtyIfPresent();
+    }
+}
+
+bool WorldWidgetComponent::IsTwoSided() const noexcept {
+    return twoSided_;
+}
+
+Result<void> WorldWidgetComponent::SetBackgroundColor(const LinearColor& color) noexcept {
+    if (!color.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    backgroundColor_ = color;
+    return Result<void>::Success();
+}
+
+LinearColor WorldWidgetComponent::BackgroundColor() const noexcept {
+    return backgroundColor_;
+}
+
+Result<void> WorldWidgetComponent::SetTintColorAndOpacity(const LinearColor& color) noexcept {
+    if (!color.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    tintColorAndOpacity_ = color;
+    ApplySurfaceColors();
+    return Result<void>::Success();
+}
+
+LinearColor WorldWidgetComponent::TintColorAndOpacity() const noexcept {
+    return tintColorAndOpacity_;
+}
+
+Result<void> WorldWidgetComponent::SetOpacityFromTexture(float amount) noexcept {
+    if (!math::IsFinite(amount)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    opacityFromTexture_ = math::Clamp(amount, 0.0f, 1.0f);
+    ApplySurfaceColors();
+    return Result<void>::Success();
+}
+
+float WorldWidgetComponent::OpacityFromTexture() const noexcept {
+    return opacityFromTexture_;
+}
+
+LinearColor WorldWidgetComponent::SurfaceClearColor() const noexcept {
+    switch (blendMode_) {
+    case WidgetBlendMode::Opaque:
+        return backgroundColor_.WithAlpha(1.0f);
+    case WidgetBlendMode::Masked:
+        return LinearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    case WidgetBlendMode::Transparent:
+        break;
+    }
+
+    const float alpha = backgroundColor_.a;
+    return LinearColor(backgroundColor_.r * alpha, backgroundColor_.g * alpha,
+                       backgroundColor_.b * alpha, alpha);
+}
+
+AssetId WorldWidgetComponent::RenderMaterialAsset(uint32 slot) const noexcept {
+    const AssetId chosen = MeshComponent::RenderMaterialAsset(slot);
+    return chosen.IsNull() && slot == 0 ? WidgetSurfaceMaterialId(blendMode_, twoSided_) : chosen;
+}
+
+SharedPtr<SceneMaterialInstance>
+WorldWidgetComponent::MaterialInstance(uint32 index) const noexcept {
+    SharedPtr<SceneMaterialInstance> chosen = MeshComponent::MaterialInstance(index);
+    return chosen || index != 0 ? chosen : surfaceMaterial_;
+}
+
+Result<SharedPtr<SceneMaterialInstance>>
+WorldWidgetComponent::CreateMaterialInstance(int32 index) noexcept {
+    return index == 0 ? EnsureSurfaceMaterial() : MeshComponent::CreateMaterialInstance(index);
+}
+
+SharedPtr<SceneMesh> WorldWidgetComponent::RuntimeMesh() const noexcept {
+    return surfaceMesh_;
+}
+
+Result<SharedPtr<SceneMaterialInstance>> WorldWidgetComponent::EnsureSurfaceMaterial() noexcept {
+    using Ensured = Result<SharedPtr<SceneMaterialInstance>>;
+    if (SharedPtr<SceneMaterialInstance> chosen = MeshComponent::MaterialInstance(0)) {
+        surfaceMaterial_.Reset();
+        return Ensured::Success(Move(chosen));
+    }
+
+    const AssetId parent = RenderMaterialAsset(0);
+    if (!surfaceMaterial_ || !(surfaceMaterial_->Parent() == parent)) {
+        auto made = SceneMaterialInstance::TryCreate(parent);
+        if (!made) {
+            return made;
+        }
+
+        surfaceMaterial_ = Move(made.Value());
+    }
+
+    return Ensured::Success(surfaceMaterial_);
+}
+
+bool WorldWidgetComponent::IsSurfaceCurrent() const noexcept {
+    return HasSystemState(SystemStateKind::Render) && surfaceMesh_ && !surfaceMeshStale_ &&
+           shownMaterial_ && shownMaterial_ == MaterialInstance(0) &&
+           shownMaterial_->Parent() == RenderMaterialAsset(0);
+}
+
+Result<void> WorldWidgetComponent::ApplySurfaceMaterial() noexcept {
+    auto material = EnsureSurfaceMaterial();
+    if (!material) {
+        return Result<void>::Failure(material.Error());
+    }
+
+    SceneMaterialInstance& instance = *material.Value();
+    if (auto set =
+            instance.SetRenderTexture(WidgetTextureParameter, surfaceTexture_, surfaceExtent_);
+        !set) {
+        return set;
+    }
+
+    // 앞 머티리얼은 다른 곳이 계속 쥘 수 있으므로 타깃을 놓게 한다.
+    if (shownMaterial_ && shownMaterial_ != material.Value()) {
+        (void)shownMaterial_->SetTexture(WidgetTextureParameter, AssetId{});
+    }
+
+    shownMaterial_ = Move(material.Value());
+    // 기본값은 머티리얼에 맡긴다. 그 파라미터가 없는 머티리얼(불투명 머티리얼, 사용자가 건 것)에
+    // 없는 값을 넣어 Warning을 남기지 않는다.
+    if (tintColorAndOpacity_ != DefaultTint || HasValue(instance, WidgetTintParameter)) {
+        if (auto set = instance.SetVector(WidgetTintParameter, tintColorAndOpacity_); !set) {
+            return set;
+        }
+    }
+
+    // 저장된 값은 setter를 거치지 않는다.
+    const float opacity = math::Clamp(opacityFromTexture_, 0.0f, 1.0f);
+    if (opacity != DefaultOpacityFromTexture || HasValue(instance, WidgetOpacityParameter)) {
+        return instance.SetScalar(WidgetOpacityParameter, opacity);
+    }
+
+    return Result<void>::Success();
+}
+
+void WorldWidgetComponent::ApplySurfaceColors() noexcept {
+    // 머티리얼을 바꾸는 중이면 Render 상태를 다시 만들 때 넣는다.
+    if (!IsSurfaceCurrent()) {
+        return;
+    }
+
+    if (auto applied = ApplySurfaceMaterial(); !applied) {
+        Log::Warning(LogWidgetSurface,
+                     "World widget component #{Slot} could not change its surface color: {Error}",
+                     Handle().slot, ErrorCodeName(applied.Error()));
+    }
+}
+
+bool WorldWidgetComponent::WantsSystemState(SystemStateKind kind) const noexcept {
+    if (kind == SystemStateKind::Render) {
+        return !surfaceTexture_.IsNull() && !IsScreenSpace() && currentDrawSize_.x > 0 &&
+               currentDrawSize_.y > 0;
+    }
+
+    return MeshComponent::WantsSystemState(kind);
+}
+
+Result<void> WorldWidgetComponent::CreateSystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        return MeshComponent::CreateSystemState(kind);
+    }
+
+    if (!surfaceMesh_ || surfaceMeshStale_) {
+        WidgetSurfaceShape shape;
+        shape.size = currentDrawSize_;
+        shape.pivot = pivot_;
+        shape.mode = geometryMode_;
+        shape.arcDegrees = cylinderArcAngle_;
+        auto made = MakeWidgetSurfaceMesh(shape);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        surfaceMesh_ = Move(made.Value());
+        surfaceMeshStale_ = false;
+    }
+
+    if (auto applied = ApplySurfaceMaterial(); !applied) {
+        return applied;
+    }
+
+    return CreateRenderPrimitive(true);
+}
+
+void WorldWidgetComponent::DestroySystemState(SystemStateKind kind) noexcept {
+    if (kind == SystemStateKind::Render) {
+        DestroyRenderPrimitive();
+    } else {
+        MeshComponent::DestroySystemState(kind);
+    }
+}
+
+Result<void> WorldWidgetComponent::ShowSurface(render::RenderTextureRef texture,
+                                               const render::RenderTextureExtent& extent) noexcept {
+    if (texture.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    surfaceTexture_ = texture;
+    surfaceExtent_ = extent;
+    if (!WantsSystemState(SystemStateKind::Render)) {
+        HideSurface();
+        return Result<void>::Success();
+    }
+
+    auto shown = IsSurfaceCurrent() ? ApplySurfaceMaterial()
+                                    : RecreateSystemStateNow(SystemStateKind::Render);
+    if (!shown) {
+        HideSurface();
+    }
+
+    return shown;
+}
+
+void WorldWidgetComponent::HideSurface() noexcept {
+    if (surfaceTexture_.IsNull()) {
+        return;
+    }
+
+    surfaceTexture_ = {};
+    surfaceExtent_ = {};
+    if (shownMaterial_) {
+        (void)shownMaterial_->SetTexture(WidgetTextureParameter, AssetId{});
+        shownMaterial_.Reset();
+    }
+
+    // WantsSystemState가 거짓이 됐으므로 지우기만 한다.
+    if (HasSystemState(SystemStateKind::Render)) {
+        (void)RecreateSystemStateNow(SystemStateKind::Render);
+    }
+}
+
+render::RenderTextureRef WorldWidgetComponent::SurfaceTexture() const noexcept {
+    return surfaceTexture_;
+}
+
+} // namespace rocks::ui

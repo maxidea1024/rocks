@@ -11,6 +11,9 @@
 #include <World/Actor.generated.h>
 #include <World/World.h>
 
+#include "WidgetSurfaceMaterials.h"
+#include "WidgetSurfaceShape.h"
+
 namespace rocks::ui {
 
 namespace {
@@ -24,23 +27,6 @@ constexpr double WidgetBodyCenterX = 0.5;
 constexpr double WidgetBoundsHalfDepth = 1.0;
 constexpr float MinimumArcAngle = 1.0f;
 constexpr float MaximumArcAngle = 180.0f;
-
-// 원통 조각의 값이다. 원의 중심은 로컬 x = apothem이고 호는 x ≤ 0 쪽으로 휜다.
-struct CylinderArc {
-    double angle = 0.0;
-    double radius = 0.0;
-    double apothem = 0.0;
-    double chord = 0.0;
-};
-
-CylinderArc MakeCylinderArc(double arcLength, double degrees) noexcept {
-    CylinderArc arc;
-    arc.angle = math::DegreesToRadians(degrees);
-    arc.radius = arcLength / arc.angle;
-    arc.apothem = arc.radius * math::Cos(arc.angle * 0.5);
-    arc.chord = 2.0 * arc.radius * math::Sin(arc.angle * 0.5);
-    return arc;
-}
 
 } // namespace
 
@@ -181,6 +167,7 @@ void WorldWidgetComponent::ApplyDrawSize(Vec2 size) noexcept {
 
 void WorldWidgetComponent::RefreshShape() noexcept {
     InvalidateBounds();
+    surfaceMeshStale_ = true;
     if (!IsRegistered()) {
         return;
     }
@@ -244,6 +231,7 @@ bool WorldWidgetComponent::TryLocalBounds(ComponentBounds& local) const noexcept
 Result<void> WorldWidgetComponent::OnRegister() noexcept {
     // 역직렬화는 setter를 거치지 않는다. 물리 상태를 만들기 전에 크기를 맞춘다.
     currentDrawSize_ = drawAtDesiredSize_ ? Vec2{} : drawSize_;
+    surfaceMeshStale_ = true;
     InvalidateBounds();
     if (auto registered = MeshComponent::OnRegister(); !registered) {
         return registered;
@@ -264,6 +252,8 @@ Result<void> WorldWidgetComponent::OnRegister() noexcept {
 }
 
 void WorldWidgetComponent::OnUnregister() noexcept {
+    // 보관 타깃은 아래에서 사라진다.
+    HideSurface();
     if (auto* widgets = GetWorld().GetSubsystem<WorldWidgetSubsystem>()) {
         widgets->RemoveComponent(Handle());
     }
@@ -328,6 +318,7 @@ const SoftObjectRef<WidgetAsset>& WorldWidgetComponent::GetWidgetAsset() const n
 }
 
 void WorldWidgetComponent::NotifyWidgetChanged() noexcept {
+    HideSurface();
     if (auto* widgets = GetWorld().GetSubsystem<WorldWidgetSubsystem>()) {
         widgets->OnWidgetChanged(Handle());
     }
@@ -427,6 +418,7 @@ void WorldWidgetComponent::DetachLayer() noexcept {
 void WorldWidgetComponent::SetScreenSpace(bool enabled, uint32 playerId) noexcept {
     if (IsScreenSpace() != enabled || playerId_ != playerId) {
         DetachLayer();
+        HideSurface();
         window_.SetRoot({});
         space_ = enabled ? WidgetSpace::Screen : WidgetSpace::World;
         playerId_ = playerId;
@@ -533,6 +525,7 @@ void WorldWidgetComponent::ReleaseElements() noexcept {
 }
 
 void WorldWidgetComponent::OnDisable() noexcept {
+    HideSurface();
     ReleaseElements();
 }
 

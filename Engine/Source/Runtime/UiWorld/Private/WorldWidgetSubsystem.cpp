@@ -12,6 +12,7 @@
 #include <UiWidget/Core/AssetManagerWidgetAssetSource.h>
 #include <UiWidget/Core/WidgetTemplateLibrary.h>
 #include <UiWidget/Core/WidgetTemplateLoad.h>
+#include <UiRender/LaneUiRenderer.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/InputIconSettings.h>
 #include <UiWorld/WorldWidgetComponent.generated.h>
@@ -118,7 +119,17 @@ void WorldWidgetSubsystem::Deinitialize(World&) noexcept {
     designs_.Reset();
     views_.Clear();
     renderer_ = nullptr;
+    laneRenderer_ = nullptr;
     world_ = nullptr;
+}
+
+Result<void> WorldWidgetSubsystem::AttachRenderer(LaneUiRenderer& renderer) noexcept {
+    auto attached = AttachRenderer(static_cast<UiRenderer&>(renderer));
+    if (attached) {
+        laneRenderer_ = &renderer;
+    }
+
+    return attached;
 }
 
 Result<void> WorldWidgetSubsystem::AttachRenderer(UiRenderer& renderer) noexcept {
@@ -131,7 +142,18 @@ Result<void> WorldWidgetSubsystem::AttachRenderer(UiRenderer& renderer) noexcept
 }
 
 void WorldWidgetSubsystem::DetachRenderer() noexcept {
+    if (world_ == nullptr) {
+        return;
+    }
+
+    ObjectAccessScope scope(world_->Access());
     for (auto& entry : entries_) {
+        auto component = world_->Objects().ResolveForWrite<WorldWidgetComponent>(world_->Access(),
+                                                                                 entry->component);
+        if (component) {
+            component.Value().Get().Value()->HideSurface();
+        }
+
         entry->presenter.Reset();
         // 새 렌더러에서는 처음부터 다시 그린다.
         entry->drawn = false;
@@ -139,6 +161,7 @@ void WorldWidgetSubsystem::DetachRenderer() noexcept {
     }
 
     renderer_ = nullptr;
+    laneRenderer_ = nullptr;
 }
 
 Result<void> WorldWidgetSubsystem::SetPlayerView(uint32 playerId,
@@ -876,10 +899,13 @@ bool WorldWidgetSubsystem::ShouldDraw(Entry& entry,
 
     const bool recent = entry.seen && real - entry.lastSeen <= WorldWidgetOffscreenSeconds;
     const double interval = component.RedrawInterval() / WorldWidgetMillisecondsPerSecond;
+    // 배경색은 타깃을 지우는 색이라 다시 그려야 보인다.
+    const bool recolored = entry.drawn && entry.presenter &&
+                           !(entry.presenter->ClearColor() == component.SurfaceClearColor());
     return component.IsWidgetActive() && component.IsVisible() && !component.GetWidget().IsNull() &&
-           (!entry.drawn || recent || component.TicksWhenOffscreen()) &&
-           (!entry.drawn || now - entry.lastDraw >= interval) &&
-           (!component.IsManualRedraw() || component.IsRedrawRequested());
+           (recolored || ((!entry.drawn || recent || component.TicksWhenOffscreen()) &&
+                          (!entry.drawn || now - entry.lastDraw >= interval) &&
+                          (!component.IsManualRedraw() || component.IsRedrawRequested())));
 }
 
 Result<bool> WorldWidgetSubsystem::DrawEntry(Entry& entry, WorldWidgetComponent& component,
@@ -906,6 +932,14 @@ Result<bool> WorldWidgetSubsystem::DrawEntry(Entry& entry, WorldWidgetComponent&
     if (!prepared) {
         buffer.DiscardPending(before);
         component.RequestRedraw();
+        // 크기를 바꾼 뒤 실패했으면 보이던 타깃은 이미 놓였다.
+        if (laneRenderer_ != nullptr &&
+            !(laneRenderer_->HandleOf(entry.presenter->Resource()).slot ==
+              component.SurfaceTexture().slot)) {
+            component.HideSurface();
+            entry.drawn = false;
+        }
+
         return prepared;
     }
 
@@ -920,12 +954,32 @@ Result<bool> WorldWidgetSubsystem::DrawEntry(Entry& entry, WorldWidgetComponent&
     const Vec2 size = component.CurrentDrawSize();
     if (size.x <= 0 || size.y <= 0) {
         // 원하는 크기가 아직 0이라 그린 것이 없다. 부탁을 남겨 크기가 생기면 그린다.
+        component.HideSurface();
         component.RequestRedraw();
         return prepared;
     }
 
+    if (auto shown = ShowEntry(entry, component); !shown) {
+        // 다음 프레임에 다시 보인다.
+        entry.drawn = false;
+        component.RequestRedraw();
+        return Result<bool>::Failure(shown.Error());
+    }
+
     entry.drawn = true;
     return prepared;
+}
+
+Result<void> WorldWidgetSubsystem::ShowEntry(const Entry& entry,
+                                             WorldWidgetComponent& component) noexcept {
+    if (laneRenderer_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const Vec2 size = component.CurrentDrawSize();
+    return component.ShowSurface(
+        render::RenderTextureRef{laneRenderer_->HandleOf(entry.presenter->Resource()).slot},
+        render::RenderTextureExtent{static_cast<uint32>(size.x), static_cast<uint32>(size.y), 1});
 }
 
 Result<uint32> WorldWidgetSubsystem::Draw(uint64 frame, UiDrawBuffer& buffer) noexcept {
@@ -959,7 +1013,14 @@ Result<uint32> WorldWidgetSubsystem::Draw(uint64 frame, UiDrawBuffer& buffer) no
         }
 
         auto& component = *borrowed.Value().Get().Value();
-        if (component.IsScreenSpace()) {
+        // 다시 월드 공간이 되거나 켜지면 바로 그려 장면에 보인다.
+        if (component.IsScreenSpace() || !component.IsWidgetActive()) {
+            component.HideSurface();
+            entry->drawn = false;
+            if (entry->presenter) {
+                entry->presenter->SkipFrame();
+            }
+
             continue;
         }
 

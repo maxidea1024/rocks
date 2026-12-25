@@ -18,6 +18,7 @@ class GameViewportUi;
 
 namespace rocks::ui {
 
+class LaneUiRenderer;
 class WidgetEventCatalog;
 class WidgetTemplate;
 class WorldWidgetComponent;
@@ -58,8 +59,14 @@ public:
 
     // 월드 공간 위젯의 보관 타깃을 만들 렌더러다. 붙이지 않으면(서버·headless) Draw는 아무것도 하지
     // 않는다. 오류: 이미 붙었으면 Busy.
+    //
+    // 장면에 보이려면 World의 렌더 장면과 같은 RenderLane을 쓰는 LaneUiRenderer를 붙인다. 그러면
+    // 그린 위젯을 입힌 면이 장면 메시로 들어간다(WorldWidgetComponent::ShowSurface). 다른
+    // UiRenderer면 타깃에 그리기만 한다(시험용).
+    Result<void> AttachRenderer(LaneUiRenderer& renderer) noexcept;
     Result<void> AttachRenderer(UiRenderer& renderer) noexcept;
-    // 타깃을 모두 돌려주고 렌더러를 뗀다. 마지막 Draw의 buffer를 넘긴 뒤에 부른다.
+    // 면을 장면에서 빼고 타깃을 모두 돌려준 뒤 렌더러를 뗀다. 마지막 Draw의 buffer를 넘긴 뒤에
+    // 부른다.
     void DetachRenderer() noexcept;
 
     // 플레이어(그 GameViewportUi의 layer 번호)의 시점을 정한다. 다시 부를 때까지 남는다. 오류:
@@ -196,6 +203,8 @@ private:
     // 위젯 하나를 그린다. 참이면 다시 그렸다.
     Result<bool> DrawEntry(Entry& entry, WorldWidgetComponent& component, uint64 frame,
                            UiDrawBuffer& buffer) noexcept;
+    // 그린 타깃을 component의 면에 입혀 장면에 보인다. 오류: ShowSurface의 오류.
+    Result<void> ShowEntry(const Entry& entry, WorldWidgetComponent& component) noexcept;
     bool IsOnAnyScreen(const WorldWidgetComponent& component) const noexcept;
     // 실패를 이어진 동안 한 번만 남긴다.
     void NoteOutcome(ObjectHandle component, ErrorCode error, const char* action) noexcept;
@@ -205,6 +214,8 @@ private:
     Allocator& allocator_;
     World* world_ = nullptr;
     UiRenderer* renderer_ = nullptr;
+    // renderer_가 LaneUiRenderer면 그것이다(장면이 쓸 렌더 handle을 준다).
+    LaneUiRenderer* laneRenderer_ = nullptr;
     const WidgetEventCatalog* events_ = nullptr;
     // entries_의 준비가 이 캐시를 쓰므로 뒤에 사라져야 한다.
     UniquePtr<Designs> designs_;

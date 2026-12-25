@@ -40,6 +40,11 @@ public:
         return statistics_.Statistics();
     }
 
+    // 마지막 pass가 보관 타깃을 지운 색이다(WorldWidgetComponent::SurfaceClearColor).
+    const LinearColor& ClearColor() const noexcept {
+        return clear_;
+    }
+
     // 보관 렌더 타깃이다(Premultiplied). Prepare 전에는 빈 id다.
     UiTextureId Resource() const noexcept;
 
@@ -56,6 +61,7 @@ private:
     WeakPtr<Element> root_;
     uint64 revision_ = 0;
     Vec2 size_{};
+    LinearColor clear_{0.0f, 0.0f, 0.0f, 0.0f};
     // 렌더 lane이 앞 프레임의 대상을 버려 surface_도 다시 그려야 한다.
     bool redraw_ = false;
     UiStatisticsPublisher statistics_;

@@ -104,8 +104,9 @@ public:
     Result<void> SetMaterialInstance(int32 index,
                                      SharedPtr<SceneMaterialInstance> instance) noexcept;
 
-    // 슬롯 index에 걸린 동적 머티리얼이다(없으면 null).
-    SharedPtr<SceneMaterialInstance> MaterialInstance(uint32 index) const noexcept {
+    // 슬롯 index에 걸린 동적 머티리얼이다(없으면 null). 렌더 장면이 이 값을 그린다. 제 동적
+    // 머티리얼을 만드는 파생(WorldWidgetComponent)은 걸린 것이 없을 때 제 것을 준다.
+    virtual SharedPtr<SceneMaterialInstance> MaterialInstance(uint32 index) const noexcept {
         return index < materialInstances_.Size() ? materialInstances_[index] : nullptr;
     }
 
@@ -117,7 +118,7 @@ public:
     // 사용 예:
     //   auto body = mesh.CreateMaterialInstance(0);
     //   if (body) { (void)body.Value()->SetScalar("Damage", 0.4f); }
-    Result<SharedPtr<SceneMaterialInstance>> CreateMaterialInstance(int32 index) noexcept;
+    virtual Result<SharedPtr<SceneMaterialInstance>> CreateMaterialInstance(int32 index) noexcept;
 
     // --- 실행 중 만든 메시(Docs/Design/UiToolkit 53.11.7절 UH6e2) ---
 

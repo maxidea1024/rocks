@@ -94,6 +94,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::backgroundColor_",
+      "id": "e5f0d6235de94b34b0f83a8197952b00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::blendMode_",
+      "id": "10df84f745754f2da65b4b238e0d7341",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::cylinderArcAngle_",
       "id": "f65cb18d70f44f8a95aaf0e17031456b",
       "aliases": [],
@@ -124,6 +138,13 @@
       "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::manualRedraw_",
       "id": "6177da0831e649f683a379cdb23f07bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::opacityFromTexture_",
+      "id": "d8df2a95499e467cab2828904aa16958",
       "aliases": [],
       "retired": false
     },
@@ -180,6 +201,20 @@
       "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::timingPolicy_",
       "id": "52b14c2fcb274112b036d8d89c01188f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::tintColorAndOpacity_",
+      "id": "f7a7177f6a2c40dc8b55291e1519e44a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::twoSided_",
+      "id": "86fa4d6f0d5242e588510dd0b7fd0ee3",
       "aliases": [],
       "retired": false
     },
@@ -327,6 +362,13 @@
       "kind": "type",
       "name": "rocks::InputIconSettings",
       "id": "4a9786753bbd4acbb63ef219f7f6661c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetBlendMode",
+      "id": "fbf670f993444a9d84014157b2921f38",
       "aliases": [],
       "retired": false
     },
