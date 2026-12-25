@@ -229,6 +229,7 @@ struct WidgetAssetBench {
             return false;
         }
 
+        textShaper = shaper.Value().Get();
         viewports.SetTextShaper(SharedPtr<TextShaper>(Move(shaper.Value())));
         return true;
     }
@@ -256,6 +257,8 @@ struct WidgetAssetBench {
     NullUiRenderer renderer;
     UiDrawBuffer buffer;
     GameViewportUiSubsystem viewports;
+    // GiveShaper가 준 셰이퍼다(viewports가 쥔다).
+    FixedTextShaper* textShaper = nullptr;
     UniquePtr<World> world;
     WorldWidgetSubsystem* widgets = nullptr;
     uint64 frame = 0;
@@ -473,6 +476,35 @@ TEST(UiWorld_WidgetAssetDrawsItsText) {
     }));
     (void)bench.Draw();
     CHECK(hasElements());
+}
+
+// 월드 위젯은 자기 창을 쓰므로, 글꼴 언어가 바뀌면 InvalidateTextShaping이 그 창의 글자를 다시
+// 셰이핑하고 그리게 한다.
+TEST(UiWorld_WidgetAssetReshapesItsText) {
+    WidgetAssetBench bench;
+    REQUIRE(bench.ready);
+    const ObjectHandle panel = bench.AddComponent();
+    REQUIRE(bench.Edit(panel, [](WorldWidgetComponent& widget) noexcept {
+        widget.SetDrawAtDesiredSize(true);
+        widget.SetManualRedraw(true);
+        return Result<void>::Success();
+    }));
+    REQUIRE(bench.GiveShaper());
+    REQUIRE(bench.SetDesign(panel, DesignLow) && bench.Load());
+    REQUIRE(bench.Draw() == 1);
+    CHECK(bench.Draw() == 0);
+    const uint32 shaped = bench.textShaper->shapes;
+    REQUIRE(shaped > 0);
+
+    // 다시 그리기만 해서는 새 글꼴 언어를 보지 않는다.
+    bench.textShaper->generation = 1;
+    bench.widgets->InvalidateSurfaces();
+    CHECK(bench.Draw() == 1);
+    CHECK(bench.textShaper->shapes == shaped);
+    bench.widgets->InvalidateTextShaping();
+    CHECK(bench.Draw() == 1);
+    CHECK(bench.textShaper->shapes == shaped + 1);
+    CHECK(bench.Draw() == 0);
 }
 
 // 게임 메서드를 부르는 사건 결합은 호스트가 준 카탈로그가 있어야 만든다.

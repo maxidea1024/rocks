@@ -46,7 +46,9 @@ public:
     // UiRenderer::TextureContentRevision()이다.
     void AdvanceTextureContentSeen(uint64 beforeUpload) noexcept;
 
-    // 이번 프레임에 Prepare하지 않는 위젯(화면 밖·숨김)이다. UI 통계의 한 일을 0으로 낸다.
+    // 이번 프레임에 Prepare하지 않는 위젯(화면 밖·숨김·간격·수동)이다. UI 통계의 한 일을 0으로
+    // 내고, 버려진 대상을 다시 그린 뒤의 기다림을 한 프레임 줄인다. Prepare하지 않는 프레임마다
+    // 부른다.
     void SkipFrame() noexcept;
     const UiFrameStatistics& Statistics() const noexcept {
         return statistics_.Statistics();

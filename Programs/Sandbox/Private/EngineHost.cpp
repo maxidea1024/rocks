@@ -4581,8 +4581,8 @@ bool ReadWorldPanelLamp(StringView log, int32& x, int32& y) noexcept {
 }
 
 // 월드 패널 검사다(UH6e4): 게임 맵에 뜬 패널을 찍어 램프가 빨강인지, 마우스로 패널의 단추를 누른
-// 실행은 누름 로그가 한 번이고 램프가 초록인지 본다. 누름은 창 입력과 같은 길을 지나고, 새 그림이
-// 같은 프레임의 장면에 실린다. 장치와 렌더 경로마다 돈다. 캡처는
+// 실행은 누름 로그가 한 번이고 램프가 초록인지 본다. 누름은 창 입력과 같은 길을 지나고, 캡처는
+// 누른 뒤 여러 프레임이 지난 그림이다. 장치와 렌더 경로마다 돈다. 캡처는
 // `<TestContent>/Saved/SandboxWorldPanel-<이름>.png`로 남긴다. 쿠킹이 없으면 NOT RUN(2), 실패가
 // 있으면 1이다.
 uint32 CheckSandboxWorldPanel() noexcept {
@@ -4661,8 +4661,10 @@ uint32 CheckSandboxWorldPanel() noexcept {
         int32 lampX = 0;
         int32 lampY = 0;
         const bool ready = ReadWorldPanelLamp(child.stderrText, lampX, lampY);
-        // 준비 줄조차 없으면 이 장치를 열지 못한 것이다.
-        if (run.optional && !ready && child.exited && child.code != 0) {
+        // 화면을 시작했다는 줄조차 없으면 이 장치를 열지 못한 것이다. 시작한 뒤의 실패는 결함이다.
+        const bool started = child.stderrText.Contains(StringView("Screen rendering started"),
+                                                       StringComparison::CaseSensitive);
+        if (run.optional && !started && child.exited && child.code != 0) {
             printf("  [NOT RUN] engine host: sandbox world panel %s (exit %u — the backend may be "
                    "missing on this machine)\n",
                    run.name, child.code);

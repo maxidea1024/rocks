@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/SlotArray.h>
 #include <Core/Memory/Allocator.h>
@@ -81,8 +82,8 @@ public:
     bool failureReported = false;
 
 private:
-    static constexpr uint32 NoSlot = 0xFFFFFFFFu;
-    static constexpr usize NoTable = static_cast<usize>(-1);
+    static constexpr uint32 NoSlot = NumericLimits<uint32>::Max();
+    static constexpr usize NoTable = NumericLimits<usize>::Max();
 
     enum class TableState : uint8 {
         Free,

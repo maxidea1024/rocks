@@ -79,6 +79,10 @@ public:
     // 렌더러가 대상을 버린 뒤 아직 다시 캡처하지 않았는지다(다음 CaptureChangedContent가 다시
     // 그리거나 그 차례를 기다린다). 바뀔 때만 기록하는 호출자가 다시 기록할지 정할 때 묻는다.
     bool HasDroppedTargets() const noexcept;
+    // 바뀔 때만 기록하는 호출자가 이번 프레임을 기록하지 않고 넘긴다. 버려진 대상을 다시 그린 뒤의
+    // 기다림도 프레임을 따라 줄어, 오래 쉰 뒤 버려진 대상을 늦추지 않고 다시 그린다. 그 프레임에는
+    // CaptureChangedContent를 부르지 않는다.
+    void SkipCapture() noexcept;
 
     // 이 객체가 가진 렌더 타깃 수다(시험·누수 확인).
     usize RenderTargetCount() const noexcept;
@@ -91,6 +95,9 @@ private:
 
     // 버려진 대상을 다시 그릴 차례인지다. CaptureChangedContent마다 한 번 부른다.
     bool AdvanceDroppedTargets() noexcept;
+    // 기다리는 중이면 한 프레임 줄인다. 기다림이 끝나고 그사이 버려진 대상이 없으면 다음 기다림을
+    // 처음 길이로 되돌린다. 반환: 기다림이 끝났고 버려진 대상이 있는지다.
+    bool AdvanceDroppedHold() noexcept;
     // maskOwner는 가장 가까운 조상 마스크 표면(내용을 대신하지 않는 보관 표면 — 45.6절 2항)이다.
     Result<void> Discover(const SharedPtr<Element>& node,
                           const SharedPtr<Element>& enclosingRetainer,
@@ -125,7 +132,7 @@ private:
     uint64 textureContentSeen_ = 0;
     // 마지막으로 본 UiRenderer::DroppedTargetCount다.
     uint64 droppedTargetsSeen_ = 0;
-    // 버려진 수를 다시 볼 때까지 남은 호출 수와, 다음에 다시 그린 뒤 둘 호출 수다.
+    // 버려진 수를 다시 볼 때까지 남은 프레임 수와, 다음에 다시 그린 뒤 둘 프레임 수다.
     uint32 droppedHold_ = 0;
     uint32 droppedNextHold_ = 0;
     // 이번 Record의 프레임 시각이다.

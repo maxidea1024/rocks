@@ -166,19 +166,26 @@ void SurfaceRecorder::InvalidateCaptures() noexcept {
     }
 }
 
-bool SurfaceRecorder::AdvanceDroppedTargets() noexcept {
+bool SurfaceRecorder::AdvanceDroppedHold() noexcept {
     if (droppedHold_ > 0) {
         --droppedHold_;
         return false;
     }
 
-    const uint64 dropped = renderer_.DroppedTargetCount();
-    if (dropped == droppedTargetsSeen_) {
+    if (!HasDroppedTargets()) {
         droppedNextHold_ = DroppedTargetFirstHold;
         return false;
     }
 
-    droppedTargetsSeen_ = dropped;
+    return true;
+}
+
+bool SurfaceRecorder::AdvanceDroppedTargets() noexcept {
+    if (!AdvanceDroppedHold()) {
+        return false;
+    }
+
+    droppedTargetsSeen_ = renderer_.DroppedTargetCount();
     droppedHold_ = droppedNextHold_;
     droppedNextHold_ = math::Min(droppedNextHold_ * 2, DroppedTargetLastHold);
     return true;
@@ -186,6 +193,10 @@ bool SurfaceRecorder::AdvanceDroppedTargets() noexcept {
 
 bool SurfaceRecorder::HasDroppedTargets() const noexcept {
     return renderer_.DroppedTargetCount() != droppedTargetsSeen_;
+}
+
+void SurfaceRecorder::SkipCapture() noexcept {
+    (void)AdvanceDroppedHold();
 }
 
 bool SurfaceRecorder::CaptureChangedContent(bool materialsChanged) noexcept {

@@ -982,9 +982,8 @@ TEST(UiRender_LaneRendererBuildsGammaAndLinearSets) {
     CHECK(device.LivePipelines() == 0);
 }
 
-// 선형 창으로 연 렌더러는 감마 표면의 보관 pass·표면 흐림 pass·오프스크린 대상 pass를 감마
-// 묶음으로, 창(스왑 체인) 대상 pass만 선형 묶음으로 그린다. 유리가 쓰는 배경 복사 텍스처도 그 pass
-// 대상 형식이다(53.8절 1·4항).
+// 창 없이 표면만 담은 대상은 자기 그래프로 표면을 모두 그리고, 끝나면 뒤의 그래프가 읽을 수 있는
+// 상태로 둔다(53.11.7절 UH6e4).
 TEST(UiRender_LaneRendererDrawsSurfacesWithoutAWindow) {
     testing::LaneBench bench;
     testing::UiShaderRegistry types(bench.allocator);
@@ -1045,6 +1044,9 @@ TEST(UiRender_LaneRendererDrawsSurfacesWithoutAWindow) {
     REQUIRE(bench.lane.Shutdown());
 }
 
+// 선형 창으로 연 렌더러는 감마 표면의 보관 pass·표면 흐림 pass·오프스크린 대상 pass를 감마
+// 묶음으로, 창(스왑 체인) 대상 pass만 선형 묶음으로 그린다. 유리가 쓰는 배경 복사 텍스처도 그 pass
+// 대상 형식이다(53.8절 1·4항).
 TEST(UiRender_LaneRendererDrawsEachTargetWithItsBlendSpaceSet) {
     testing::LaneBench bench;
     testing::UiShaderRegistry types(bench.allocator);

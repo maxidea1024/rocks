@@ -220,6 +220,25 @@ TEST(UiWorld_WorldWidgetsRedrawLostSurfaces) {
 
     CHECK(redrawn == 1);
 
+    // 다시 그리지 않고 쉰 프레임도 기다림을 줄인다. 오래 쉰 뒤 버려진 대상은 바로 다시 그리고, 그
+    // 다음 기다림도 처음 길이다.
+    for (uint32 step = 0; step < 10; ++step) {
+        REQUIRE(bench.Step(1));
+        CHECK(bench.buffer.PendingPassCount() == 0);
+    }
+
+    bench.renderer.NoteDroppedTarget();
+    REQUIRE(bench.Step(1));
+    CHECK(bench.buffer.PendingPassCount() == 1);
+    bench.renderer.NoteDroppedTarget();
+    redrawn = 0;
+    for (uint32 step = 0; step < 5; ++step) {
+        REQUIRE(bench.Step(1));
+        redrawn += bench.buffer.PendingPassCount();
+    }
+
+    CHECK(redrawn == 1);
+
     // 호스트가 pass를 넘기지 못했다고 알리거나 글자 설정이 바뀌어도 한 번 다시 그린다.
     bench.widgets->InvalidateSurfaces();
     REQUIRE(bench.Step(1));

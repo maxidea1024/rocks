@@ -128,6 +128,7 @@ void WorldWidgetPresenter::AdvanceTextureContentSeen(uint64 beforeUpload) noexce
 }
 
 void WorldWidgetPresenter::SkipFrame() noexcept {
+    children_.SkipCapture();
     statistics_.PublishIdle();
 }
 
