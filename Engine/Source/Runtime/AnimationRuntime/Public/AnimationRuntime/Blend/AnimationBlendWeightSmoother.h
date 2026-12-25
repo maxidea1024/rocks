@@ -35,8 +35,8 @@ public:
     // 처음 상태로 되돌린다. 다음 진행이 목표 가중에서 다시 시작한다.
     void Reset() noexcept;
 
-    // 시간을 deltaSeconds만큼 진행하며 가중을 targets로 보낸다. 시간이 양수인 첫 진행까지는
-    // targets를 그대로 쓴다.
+    // 시간을 deltaSeconds만큼 진행하며 가중을 targets로 보낸다. 시간이 0.0001초를
+    // 넘는 첫 진행까지는 targets를 그대로 쓴다(AnimationBlendInputSmoother와 같은 기준이다).
     //
     // 인자: targets는 FindAnimationBlendWeights의 결과다. 번호가 겹치지 않고 합이 1이다.
     // 계약(ROCKS_ASSERT): data는 Initialize에 준 것과 같다. deltaSeconds는 유한하고 0 이상이다.
@@ -50,8 +50,9 @@ public:
     }
 
     // Weights()에 있는 표본의 본별 가중이다. AnimationBlendData::boneSpeeds와 같은 순서이고,
-    // 항목마다 Weights()의 표본을 모두 더하면 1이다. 본별 속도가 없으면 비어 있다. 유효 기간은 위와
-    // 같다.
+    // 항목마다 Weights()의 표본을 모두 더하면 1이다. 본별 속도가 없으면 비어 있다. 본이 쓸 항목은
+    // BuildAnimationBlendBoneEntries로 구하고, NoAnimationBlendBoneEntry인 본은 전체 가중을 쓴다.
+    // 유효 기간은 위와 같다.
     Span<const float> BoneWeights(uint32 sample) const noexcept;
 
 private:

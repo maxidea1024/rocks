@@ -124,9 +124,8 @@ TEST(BlendWeightSmoother_EaseInOut) {
               Near(scene.Weight(0), 1.0f - expected.rising, WeightTolerance));
     }
 
-    // 근사 지수는 천천히 줄어 0에 닿는 데 오래 걸린다. 큰 프레임으로 보낸다.
-    for (uint32 frame = 0; frame < 64 && scene.smoother.Weights().Size() > 1; ++frame) {
-        scene.Advance(Second, 1.0);
+    for (uint32 frame = 0; frame < 64; ++frame) {
+        scene.Advance(Second);
     }
 
     CHECK(scene.smoother.Weights().Size() == 1 && scene.Weight(1) == 1.0f);
@@ -147,6 +146,23 @@ TEST(BlendWeightSmoother_Constant) {
 
     scene.Advance(Second);
     CHECK(scene.smoother.Weights().Size() == 1 && scene.Weight(1) == 1.0f);
+}
+
+// 가중과 속도의 상태도 합이 1이 되게 나눈다. 결과만 나누면 둘째 진행부터 값이 다르다.
+TEST(BlendWeightSmoother_NormalizesState) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    scene.data.weightEaseInOut = false;
+    scene.data.weightSpeed = 1.0f;
+    REQUIRE(scene.Start());
+    scene.Advance(First, 0.125);
+    const AnimationBlendWeight halves[] = {{1, 0.5f}, {2, 0.5f}};
+    // 첫 진행: (0.875, 0.125, 0.125) ÷ 1.125.
+    scene.Advance(halves, 0.125);
+    CHECK(Near(scene.Weight(0), 0.777778f, WeightTolerance));
+    // 둘째 진행: (0.652778, 0.236111, 0.236111) ÷ 1.125.
+    scene.Advance(halves, 0.125);
+    CHECK(Near(scene.Weight(0), 0.580247f, WeightTolerance));
 }
 
 // 속도가 0이면 목표 가중 그대로다. 사이의 표본을 지나지 않는다.
@@ -183,6 +199,8 @@ TEST(BlendWeightSmoother_Start) {
 
     scene.smoother.Reset();
     CHECK(scene.smoother.Weights().IsEmpty());
+    // 아주 짧은 진행으로는 시작하지 않는다. 입력 완화와 같은 기준이다.
+    scene.Advance(First, 5.0e-5);
     scene.Advance(Second);
     CHECK(scene.smoother.Weights().Size() == 1 && scene.Weight(1) == 1.0f);
 }

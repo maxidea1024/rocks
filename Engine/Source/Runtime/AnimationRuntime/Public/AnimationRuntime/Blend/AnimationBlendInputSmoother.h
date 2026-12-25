@@ -34,17 +34,23 @@ public:
     // 시간을 deltaSeconds만큼 진행하고 완화한 입력을 돌려준다. 첫 진행은 완화하지 않는다. 시간이
     // 0.0001초 이하면 상태를 바꾸지 않고 지난 결과를 돌려주고, 아직 진행한 적이 없으면 input이다.
     //
-    // 결과는 축 범위 밖일 수 있다. Spring이면서 감싸지 않는 축만 범위로 자른다. 감싸는 축은 input에
-    // 가까운 쪽으로 돌므로 결과도 input에 가까운 값이다(min보다 작거나 max보다 클 수 있다).
+    // 결과는 축 범위 밖일 수 있다. smoothingTime이 0보다 큰 Spring이면서 감싸지 않는 축만, 진행한
+    // 뒤에 범위로 자른다. 감싸는 축은 진행할 때 input에 가까운 쪽으로 돌므로 결과가 min보다 작거나
+    // max보다 클 수 있다.
     //
-    // 계약(ROCKS_ASSERT): axes는 Initialize에 준 것과 같다. input과 deltaSeconds는 유한하다.
+    // 계약(ROCKS_ASSERT): axes는 Initialize에 준 것과 같다. input은 유한하고, deltaSeconds는
+    // 유한하고 0 이상이다.
     Vec2d Advance(Span<const AnimationBlendAxis> axes, Vec2d input, double deltaSeconds) noexcept;
 
 private:
-    // 평균하는 방식의 지난 입력 하나다.
+    // 평균하는 방식의 지난 입력이다. 프레임이 짧으면 이어진 입력 여럿을 합친 것이다.
     struct Record {
-        double time = 0.0;
-        double value = 0.0;
+        // 처음 넣은 입력의 시각이다.
+        double firstTime = 0.0;
+        // 넣은 시각과 입력의 합이다. 나이는 평균 시각으로 잰다.
+        double timeSum = 0.0;
+        double valueSum = 0.0;
+        uint32 count = 0;
     };
 
     struct AxisState {

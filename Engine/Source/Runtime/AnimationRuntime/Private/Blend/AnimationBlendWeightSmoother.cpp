@@ -88,7 +88,7 @@ void AnimationBlendWeightSmoother::Advance(const AnimationBlendData& data,
         NormalizeStates();
     } else {
         SnapToTargets();
-        started_ = deltaSeconds > 0.0;
+        started_ = deltaSeconds > animation_blend_detail::SmoothingMinDeltaSeconds;
     }
 
     DropFaded();
@@ -144,15 +144,20 @@ void AnimationBlendWeightSmoother::SmoothSamples(const AnimationBlendData& data,
     }
 }
 
-// 전체 가중과 본 항목마다 합이 1이 되게 나눈다. 나눌 합이 없으면 목표 가중을 쓴다.
+// 전체 가중과 본 항목마다 합이 1이 되게 나눈다. 나눌 합이 없으면 목표 가중을 쓴다. targets의 합이
+// 1이면 합이 0이 되지 않으므로 방어용이다. tracked가 아닌 표본은 가중과 목표가 모두 0이다.
 void AnimationBlendWeightSmoother::NormalizeStates() noexcept {
     const auto normalize = [this](auto&& channelOf) noexcept {
         double sum = 0.0;
         for (usize sample = 0; sample < states_.Size(); ++sample) {
-            sum += channelOf(sample).weight;
+            sum += states_[sample].tracked ? channelOf(sample).weight : 0.0;
         }
 
         for (usize sample = 0; sample < states_.Size(); ++sample) {
+            if (!states_[sample].tracked) {
+                continue;
+            }
+
             Channel& channel = channelOf(sample);
             if (sum > animation_blend_weight_smoother::ZeroWeight) {
                 channel.weight /= sum;
@@ -173,6 +178,10 @@ void AnimationBlendWeightSmoother::NormalizeStates() noexcept {
 void AnimationBlendWeightSmoother::DropFaded() noexcept {
     for (usize sample = 0; sample < states_.Size(); ++sample) {
         SampleState& state = states_[sample];
+        if (!state.tracked) {
+            continue;
+        }
+
         state.tracked = state.target > 0.0 || IsVisible(sample);
         if (state.tracked) {
             continue;
@@ -190,7 +199,7 @@ void AnimationBlendWeightSmoother::WriteWeights() noexcept {
     weights_.Clear();
     double sum = 0.0;
     for (usize sample = 0; sample < states_.Size(); ++sample) {
-        if (IsVisible(sample)) {
+        if (states_[sample].tracked && IsVisible(sample)) {
             sum += states_[sample].total.weight;
             // 표본 수만큼 자리를 잡아 실패하지 않는다.
             (void)weights_.TryPushBack(AnimationBlendWeight{static_cast<uint32>(sample), 0.0f});

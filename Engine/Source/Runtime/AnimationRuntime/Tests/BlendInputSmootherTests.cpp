@@ -168,6 +168,12 @@ TEST(BlendInputSmoother_OutOfRange) {
     // 속도가 남았으면 다음 진행이 100에 머문다.
     CHECK(spring.Advance(0.0) < 100.0);
     CHECK(spring.Advance(-500.0, 1.0) == 0.0 && spring.Advance(50.0) > 0.0);
+    // 아래쪽도 짧은 프레임으로 내려가 자른 뒤 바로 올라온다.
+    for (uint32 step = 0; step < 32; ++step) {
+        (void)spring.Advance(-500.0);
+    }
+
+    CHECK(spring.Advance(-500.0) == 0.0 && spring.Advance(100.0) > 0.0);
 }
 
 // 감싸는 축은 가까운 쪽으로 돈다. 결과는 입력에서 범위의 절반 안이다.
@@ -193,6 +199,25 @@ TEST(BlendInputSmoother_Wrap) {
         // 범위가 반올림에 묻히는 큰 입력에서도 유한하다.
         CHECK(math::IsFinite(smoother.Advance(1.0e30)) &&
               math::IsFinite(smoother.Advance(-1.0e30)));
+    }
+}
+
+// 경계를 넘어도 스프링의 속도를 잃지 않는다. 일정하게 도는 입력의 결과가 감싸지 않는 넓은 축과
+// 같다.
+TEST(BlendInputSmoother_WrapKeepsSpeed) {
+    SystemAllocator allocator;
+    for (uint32 method = 0; method < AnimationBlendSmoothingCount; ++method) {
+        AnimationBlendAxis wrapped = Axis(static_cast<Smoothing>(method), 360.0f);
+        wrapped.wrapInput = true;
+        Smoother turning(allocator, wrapped);
+        Smoother straight(allocator, Axis(static_cast<Smoothing>(method), 1.0e6f));
+        REQUIRE(turning.ready && straight.ready);
+        for (uint32 step = 0; step < 200; ++step) {
+            const double angle = 10.0 + 7.0 * static_cast<double>(step);
+            const double input = math::Fmod(angle, 360.0);
+            const double value = turning.Advance(input);
+            CHECK(Near(value - input, straight.Advance(angle) - angle, 1.0e-6));
+        }
     }
 }
 
@@ -225,6 +250,71 @@ TEST(BlendInputSmoother_ManyShortFrames) {
     }
 
     CHECK(Near(input - value, WindowSeconds * 0.5 * 100.0, 0.3));
+}
+
+// 짧은 프레임에서도 입력이 바뀐 직후부터 완화한다. 모든 입력을 따로 기록해 구한 값과 비교한다.
+// EaseInOut의 첫 몇 값은 시작 입력이 정하므로, 시작 입력을 잃으면 바로 드러난다.
+TEST(BlendInputSmoother_ShortFramesMatchFullHistory) {
+    constexpr uint32 MaxFrames = 1200;
+    constexpr uint32 FirstFrames = 8;
+    struct Case {
+        double rate;
+        float smoothingTime;
+    };
+
+    SystemAllocator allocator;
+    for (const Smoothing method :
+         {Smoothing::Average, Smoothing::Linear, Smoothing::Cubic, Smoothing::EaseInOut}) {
+        for (const Case& run : {Case{60.0, 5.0f}, Case{144.0, 2.0f}, Case{1000.0, 0.5f}}) {
+            const auto weightAt = [&](double age) noexcept {
+                switch (method) {
+                case Smoothing::Linear:
+                    return 1.0 - age;
+                case Smoothing::Cubic:
+                    return 1.0 - age * age * age;
+                case Smoothing::EaseInOut:
+                    return 4.0 * age * (1.0 - age);
+                default:
+                    return 1.0;
+                }
+            };
+            AnimationBlendAxis axis = Axis(method);
+            axis.smoothingTime = run.smoothingTime;
+            Smoother smoother(allocator, axis);
+            REQUIRE(smoother.ready);
+            const double delta = 1.0 / run.rate;
+            const double window = static_cast<double>(run.smoothingTime);
+            const auto inputAt = [](uint32 frame) noexcept { return frame == 0 ? 20.0 : 80.0; };
+            double worst = 0.0;
+            for (uint32 frame = 0; frame < MaxFrames; ++frame) {
+                const double value = smoother.Advance(inputAt(frame), delta);
+                double weights = 0.0;
+                double values = 0.0;
+                for (uint32 back = 0; back <= frame; ++back) {
+                    const double age = static_cast<double>(back) * delta / window;
+                    if (age > 1.0) {
+                        break;
+                    }
+
+                    weights += weightAt(age);
+                    values += weightAt(age) * inputAt(frame - back);
+                }
+
+                const double expected = weights > 0.0 ? values / weights : inputAt(frame);
+                worst = math::Max(worst, math::Abs(value - expected));
+                CHECK(frame >= FirstFrames || Near(value, expected, 0.05));
+            }
+
+            CHECK(worst < 0.3);
+        }
+    }
+
+    // 살아 있는 기록이 하나만 남은 뒤에도 같다.
+    Smoother late(allocator, Axis(Smoothing::Average));
+    REQUIRE(late.ready);
+    (void)late.Advance(0.0);
+    (void)late.Advance(0.0);
+    CHECK(late.Advance(20.0, 10.0) == 20.0 && Near(late.Advance(80.0, 0.001), 50.0, 1.0e-9));
 }
 
 // 완화 시간보다 긴 프레임에서는 새 입력이다. EaseInOut은 가장 새 입력의 가중이 0이다.
@@ -347,6 +437,8 @@ TEST(BlendRateScale_Rules) {
     CHECK(first(300.0, 1.0) == AnimationBlendMaxRateScale &&
           first(-300.0, 1.0) == -AnimationBlendMaxRateScale &&
           first(300.0, 1.0e-320) == AnimationBlendMaxRateScale);
+    // 완화한 값이 0에 아주 가깝고 축의 최솟값이 0보다 크면 무한대와 0의 곱이 되면 안 된다.
+    CHECK(second(75.0, 1.0e-322) == 1.5 && second(75.0, -1.0e-322) == 1.5);
     // 0.0001 안의 차이는 같은 값으로 본다.
     CHECK(first(0.00005, 0.00001) == 1.0);
 }

@@ -15,6 +15,7 @@ inline constexpr double AnimationBlendMaxRateScale = 10.0;
 // 만큼 재생을 빠르거나 느리게 해 발이 미끄러지지 않게 한다. 두 값의 부호가 다르면 음수다.
 //
 // 인자: input은 실제 입력, smoothed는 AnimationBlendInputSmoother::Advance의 결과다.
+// 결과: ±AnimationBlendMaxRateScale 안의 유한한 값이다. rateAxis가 None이면 1이다.
 // 계약: axes와 rateAxis는 검증을 통과한 값이고 두 입력은 유한하다.
 ROCKS_ANIMATIONRUNTIME_API double AnimationBlendRateScale(Span<const AnimationBlendAxis> axes,
                                                           AnimationBlendRateAxis rateAxis,

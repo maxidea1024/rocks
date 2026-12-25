@@ -9,8 +9,6 @@
 namespace rocks {
 namespace animation_blend_input_smoother {
 
-// 이 시간 이하의 진행은 상태를 바꾸지 않는다(UE UE_KINDA_SMALL_NUMBER).
-constexpr double MinDeltaSeconds = 1.0e-4;
 // Exponential과 Spring의 시정수는 완화 시간 ÷ e다.
 constexpr double EulersNumber = 2.71828182845904523536;
 
@@ -110,10 +108,10 @@ Vec2d AnimationBlendInputSmoother::Advance(Span<const AnimationBlendAxis> axes, 
                                            double deltaSeconds) noexcept {
     using namespace animation_blend_input_smoother;
     ROCKS_ASSERT(axes.Size() == axisCount_ && axisCount_ > 0);
-    ROCKS_ASSERT(math::IsFinite(input.x) && math::IsFinite(input.y) &&
-                 math::IsFinite(deltaSeconds));
+    ROCKS_ASSERT(math::IsFinite(input.x) && math::IsFinite(input.y));
+    ROCKS_ASSERT(math::IsFinite(deltaSeconds) && deltaSeconds >= 0.0);
     double values[AnimationBlendMaxAxes] = {input.x, input.y};
-    const bool advances = deltaSeconds > MinDeltaSeconds;
+    const bool advances = deltaSeconds > animation_blend_detail::SmoothingMinDeltaSeconds;
     for (uint32 at = 0; at < axisCount_; ++at) {
         AxisState& state = axes_[at];
         if (axes[at].smoothingTime <= 0.0f) {
@@ -186,7 +184,8 @@ void AnimationBlendInputSmoother::MoveNearInput(const AnimationBlendAxis& axis, 
 
     const double moved = input + offset;
     for (usize at = 0; at < state.recordCount; ++at) {
-        state.records[at].value += moved - state.value;
+        Record& record = state.records[at];
+        record.valueSum += static_cast<double>(record.count) * (moved - state.value);
     }
 
     state.value = moved;
@@ -197,30 +196,38 @@ double AnimationBlendInputSmoother::AverageRecords(const AnimationBlendAxis& axi
                                                    double input) noexcept {
     using namespace animation_blend_input_smoother;
     const double window = static_cast<double>(axis.smoothingTime);
-    // 기록 사이가 이보다 짧으면 마지막 기록을 바꾼다. 그래서 자리를 다 써도 완화 시간을 모두
-    // 담는다.
-    const double spacing = window / static_cast<double>(AnimationBlendMaxInputRecords - 1);
-    if (state.recordCount > 0 && state.time - state.records[state.lastRecord].time < spacing) {
-        state.records[state.lastRecord].value = input;
+    // 마지막 기록에서 이보다 짧은 시간이 지났으면 그 기록에 합친다. 그래서 자리를 다 써도 완화
+    // 시간을 모두 담는다. 완화 시간 안에 기록이 하나뿐이면 합치지 않는다. 합치면 EaseInOut에서
+    // 시작 입력의 가중이 사라진다. 이때 기록 하나가 간격 없이 더 들어가므로 자리를 하나 남긴다.
+    const double spacing = window / static_cast<double>(AnimationBlendMaxInputRecords - 2);
+    const usize previous =
+        (state.lastRecord + AnimationBlendMaxInputRecords - 1) % AnimationBlendMaxInputRecords;
+    if (state.recordCount > 1 && state.time - state.records[previous].firstTime <= window &&
+        state.time - state.records[state.lastRecord].firstTime < spacing) {
+        Record& last = state.records[state.lastRecord];
+        last.timeSum += state.time;
+        last.valueSum += input;
+        ++last.count;
     } else {
         state.lastRecord =
             state.recordCount == 0 ? 0 : (state.lastRecord + 1) % AnimationBlendMaxInputRecords;
         state.recordCount = math::Min(state.recordCount + 1, AnimationBlendMaxInputRecords);
-        state.records[state.lastRecord] = Record{state.time, input};
+        state.records[state.lastRecord] = Record{state.time, state.time, input, 1};
     }
 
     double weightSum = 0.0;
     double valueSum = 0.0;
     for (usize at = 0; at < state.recordCount; ++at) {
         const Record& record = state.records[at];
-        const double elapsed = state.time - record.time;
+        const double count = static_cast<double>(record.count);
+        const double elapsed = math::Max(state.time - record.timeSum / count, 0.0);
         if (elapsed > window) {
             continue;
         }
 
         const double weight = RecordWeight(axis.smoothing, elapsed / window);
-        weightSum += weight;
-        valueSum += weight * record.value;
+        weightSum += weight * count;
+        valueSum += weight * record.valueSum;
     }
 
     // EaseInOut은 가장 새 기록의 가중이 0이라 기록이 하나면 합이 0이다.

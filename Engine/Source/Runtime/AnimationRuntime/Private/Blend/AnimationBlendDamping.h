@@ -4,6 +4,10 @@
 // 저장된 값에 상한이 없어 각진동수와 그 제곱이 float를 넘을 수 있기 때문이다.
 namespace rocks::animation_blend_detail {
 
+// 이 시간 이하의 진행으로는 완화를 시작하지 않는다(UE UE_KINDA_SMALL_NUMBER). 입력 완화와 가중
+// 완화가 같은 진행에서 시작해야 하므로 함께 쓴다.
+inline constexpr double SmoothingMinDeltaSeconds = 1.0e-4;
+
 // 완화하는 값과 그 속도(1초의 변화량)다.
 struct DampedValue {
     double value = 0.0;
