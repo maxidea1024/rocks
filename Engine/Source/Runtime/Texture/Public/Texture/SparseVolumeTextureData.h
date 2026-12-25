@@ -69,6 +69,9 @@ ValidateSparseVolumeTextureHeader(const SparseVolumeTextureHeader& header) noexc
 // voxel AABB의 mip 수다(page table 해상도가 모든 축 1이 될 때까지 절반 — UE ComputeNumMipLevels).
 ROCKS_TEXTURE_API int32 SparseVolumeTextureMipCount(const IntVec3& aabbMin,
                                                     const IntVec3& aabbMax) noexcept;
+// page table 해상도(축마다 1 이상)가 모든 축 1이 될 때까지 절반으로 줄이는 mip 수다. 프레임의 mip
+// 수는 언제나 제 header의 이 값이다.
+ROCKS_TEXTURE_API int32 SparseVolumePageTableMipCount(const IntVec3& pageTableResolution) noexcept;
 
 // mip 하나의 page 범위다(topology의 page 배열 안).
 struct SparseVolumeTextureMipPages {
@@ -136,7 +139,8 @@ struct SparseVolumeTextureFrameData {
     uint64 streamableBytes = 0;
 };
 
-// 프레임 데이터의 일관성을 본다(48.7절 2): header 검증, mipCount = topology mip 수 ≥ 1, page 배열
+// 프레임 데이터의 일관성을 본다(48.7절 2): header 검증, mipCount = topology mip 수 =
+// SparseVolumePageTableMipCount(header의 page table 해상도), page 배열
 // 셋의 길이가 같고 mip 범위가 위 mip부터 빈틈없이 이어짐, 맨 위 mip page ≤ 1이고 있으면 offset
 // 0·tile 0, 부모가 바로 위 mip 범위 안(root는 SparseVolumeNoParent), tile index < tile 수,
 // tileDataOffsets 길이 = tile 수 + 1·단조 증가·0부터, firstStreamingTile = 맨 위 mip page 수,

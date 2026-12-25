@@ -262,6 +262,24 @@ TEST(SparseVolumeCook_ResidentLimit) {
         }
     }
 
+    // 상주 bulk를 모두 쥘 수 있으면 너겟이 없어도 놓은 streamable만 한 번씩 다시 만든다.
+    CookedPackage package(scene);
+    const SparseVolumeTexture* cooked = package.Load(expected.sink.Bytes());
+    REQUIRE(cooked != nullptr && cooked->frames.Size() == 3);
+    uint64 residentBytes = 0;
+    uint64 streamed = 0;
+    for (const SparseVolumeTextureFrame& frame : cooked->frames) {
+        residentBytes += frame.resident.rawBytes;
+        streamed += frame.streamableMips.IsEmpty() ? 0 : 1;
+    }
+
+    SparseVolumeTextureCookProcessor residents(residentBytes);
+    CookOutput tight(scene.allocator);
+    REQUIRE(streamed != 0 && scene.Cook(residents, tight));
+    CHECK(SameBytes(tight.sink.Bytes(), expected.sink.Bytes()) &&
+          SameBytes(tight.sidecar.Bytes(), expected.sidecar.Bytes()) &&
+          residents.Builds() == 3 + streamed);
+
     // 쓰는 도중 너겟이 사라져도(다른 프로세스가 지움) 다시 만들어 끝낸다. 닫힌 캐시가 그 자리다.
     NuggetStore closed(scene.allocator, "svt-cook-limit-closed");
     closed.cache->Shutdown(0);
@@ -378,6 +396,10 @@ TEST(SparseVolumeCook_Errors) {
 
     SparseVolumeTextureSourceFrame& second = texture->sourceFrames[1];
     const SparseVolumeTextureSourceFrame whole = second;
+    // 패키지에 없는 원본 bulk다.
+    second.bulk.bulkId = 1000;
+    CHECK(fails(AssetDiagnosticCode::InvalidSource, ErrorCode::NotFound, 1));
+    second = whole;
     second.bulk = BulkDataRef{};
     CHECK(fails(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument, 1));
     second = whole;

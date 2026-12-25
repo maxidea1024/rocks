@@ -134,6 +134,10 @@ TEST(SparseVolumeTexture_FrameValidation) {
     using Breaker = void (*)(SparseVolumeTextureFrameData&);
     const Breaker corrupt[] = {
         [](SparseVolumeTextureFrameData& frame) { frame.mipCount = 2; },
+        // page가 둘인 page table에는 mip이 둘 있어야 한다(위 mip이 빠진 데이터).
+        [](SparseVolumeTextureFrameData& frame) {
+            frame.header.pageTableResolution = IntVec3(2, 1, 1);
+        },
         [](SparseVolumeTextureFrameData& frame) { frame.topology.parentIndices.Clear(); },
         [](SparseVolumeTextureFrameData& frame) { frame.topology.mips[0].pageCount = 2; },
         [](SparseVolumeTextureFrameData& frame) { frame.topology.mips[0].pageOffset = 1; },

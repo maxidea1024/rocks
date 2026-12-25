@@ -679,11 +679,7 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
 
     SvtbWriteBorders(mipped, 0, pages.View(), addressing);
 
-    int32 mipCount = 1;
-    for (IntVec3 resolution = newHeader.pageTableResolution;
-         resolution.x > 1 || resolution.y > 1 || resolution.z > 1; resolution = resolution / 2) {
-        ++mipCount;
-    }
+    const int32 mipCount = SparseVolumePageTableMipCount(newHeader.pageTableResolution);
 
     auto generated = SvtbGenerateMips(mipped, mipCount, addressing, formats, pages);
     if (!generated) {

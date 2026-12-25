@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Renderer/MemorySparseVolumeTextureStreamSource.h>
@@ -710,4 +711,47 @@ TEST(SparseVolumeTextureStreaming_NonFiniteRequestIgnored) {
     REQUIRE(fixture.Update());
     CHECK(fixture.source.readCount == 0);
     CHECK(fixture.streaming.InstanceCount(fixture.id.slot.index) == 0);
+}
+
+// 프레임마다 mip 수가 달라도(빈 프레임은 1) 요청 mip을 그 프레임의 mip 안에서 고른다. mip이
+// 하나뿐인 프레임은 root만 올리고 읽기를 내지 않으며, 옆 프레임의 스트리밍은 그대로다.
+TEST(SparseVolumeTextureStreaming_FramesWithDifferentMipCounts) {
+    for (const uint32 single : {0u, 1u}) {
+        Fixture fixture(2, 7);
+        const RenderSparseVolumeMipPages oneMip[] = {{0, 1}};
+        RenderSparseVolumeTextureFrameDesc& desc = fixture.frameDescs[single];
+        desc.pageTableResolution = IntVec3(1, 1, 1);
+        desc.mips = oneMip;
+        desc.pageCoords = Span<const uint32>(fixture.arrays.pageCoords, 1);
+        desc.tileIndices = Span<const uint32>(fixture.arrays.tileIndices, 1);
+        desc.parentIndices = Span<const uint32>(fixture.arrays.parentIndices, 1);
+        desc.tileDataOffsets = Span<const uint32>(fixture.arrays.tileDataOffsets, 2);
+        desc.voxelCountsA = Span<const uint16>(fixture.arrays.voxelCountsA, 1);
+        desc.streamableBytes = 0;
+        SparseVolumeTextureGpuUpdate initial(fixture.allocator);
+        REQUIRE(fixture.AddAndActivate(initial));
+        const uint32 index = fixture.id.slot.index;
+        const uint32 other = 1 - single;
+        REQUIRE(fixture.streaming.MipStreamingSizes(index).Size() == 2);
+        CHECK(fixture.streaming.MipStreamingSizes(index)[0] == StreamableBytes);
+        CHECK(fixture.streaming.IsTileResident(index, single, 0));
+
+        for (const float mip : {0.0f, 0.5f, 1.0f, 5.0f}) {
+            fixture.Request(float(single), mip);
+            REQUIRE(fixture.Update());
+        }
+
+        CHECK(fixture.source.readCount == 0);
+
+        fixture.Request(float(single), 0.0f, 0, 1);
+        fixture.Request(float(other), 0.0f, 0, 2);
+        REQUIRE(fixture.Update());
+        REQUIRE(fixture.source.pending.Size() == 1);
+        CHECK(fixture.source.pending[0]->frame == other);
+        fixture.source.Complete(0, ErrorCode::None);
+        REQUIRE(fixture.Update());
+        CHECK(fixture.streaming.IsTileResident(index, other, 1) &&
+              fixture.streaming.IsTileResident(index, other, 2));
+        CHECK(fixture.streaming.IsTileResident(index, single, 0));
+    }
 }

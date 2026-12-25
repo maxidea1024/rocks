@@ -39,7 +39,7 @@ struct SvtCookFrame {
     BulkDataRef refs[SvtPartCount];
     // kept가 거짓이면 상한 때문에 놓은 것이다(쓸 때 다시 얻는다).
     Array<uint8> bytes[SvtPartCount];
-    bool kept = false;
+    bool kept[SvtPartCount] = {};
 };
 
 bool SvtSameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
@@ -77,8 +77,13 @@ private:
     Result<void> MakeKey(SvtCookFrame& frame) noexcept;
     // 너겟에서 프레임의 두 bulk를 읽는다. 쓸 수 없는 적중은 치우고 거짓이다.
     Result<bool> FetchFrame(const SvtCookFrame& frame, Array<uint8> (&out)[SvtPartCount]) noexcept;
-    Result<void> StoreFrame(const SvtCookFrame& frame, Array<uint8> (&bytes)[SvtPartCount],
-                            bool keep) noexcept;
+    // 쥘 bulk는 사본을, 놓을 bulk는 byte 자체를 너겟에 넣는다.
+    Result<void> StoreFrame(const SvtCookFrame& frame,
+                            Array<uint8> (&bytes)[SvtPartCount]) noexcept;
+    // index 프레임의 bulk들을 상한 안에서 쥘지 정한다. 상주 bulk가 먼저다: 모자라면 뒤 프레임의
+    // streamable부터 놓는다(writer가 상주 bulk를 모두 읽고 streamable을 읽으므로 둘 다 놓은
+    // 프레임은 두 번 다시 만들어야 한다).
+    void Reserve(usize index) noexcept;
     // 원본을 읽어 프레임의 두 bulk를 만든다.
     Result<void> BuildFrame(usize index, Array<uint8> (&out)[SvtPartCount]) noexcept;
     // 놓은 프레임의 bulk 하나를 다시 얻는다.
@@ -97,7 +102,9 @@ private:
     SparseVolumeTextureAddressing addressing_;
     int32 mipCount_ = 0;
     Array<SvtCookFrame> frames_;
-    uint64 keptBytes_ = 0;
+    // 쥐고 있는 byte 수(bulk 종류마다)와, streamable을 쥔 프레임이 있을 수 있는 범위의 끝이다.
+    uint64 keptBytes_[SvtPartCount] = {};
+    usize keptStreamableEnd_ = 0;
     // 에셋과 맞바꾸는 값이다.
     Array<SparseVolumeTextureFrame> cooked_;
     IntVec3 exchangedResolution_;
@@ -120,7 +127,7 @@ Result<void> SvtCook::Fail(AssetDiagnosticCode code, ErrorCode error, uint64 det
 
 Result<void> SvtCook::FailSource(usize frame, ErrorCode error) noexcept {
     const bool isSource = error == ErrorCode::InvalidArgument || error == ErrorCode::CorruptData ||
-                          error == ErrorCode::CapacityExceeded;
+                          error == ErrorCode::NotFound || error == ErrorCode::CapacityExceeded;
     return Fail(isSource ? AssetDiagnosticCode::InvalidSource : AssetDiagnosticCode::None, error,
                 frame);
 }
@@ -264,8 +271,6 @@ Result<void> SvtCook::CookFrame(usize index) noexcept {
         }
     }
 
-    const uint64 total = uint64{bytes[SvtResidentPart].Size()} + bytes[SvtStreamablePart].Size();
-    frame.kept = total <= residentLimit_ - keptBytes_;
     for (usize part = 0; part < SvtPartCount; ++part) {
         if (!bytes[part].IsEmpty()) {
             frame.refs[part].bulkId =
@@ -275,20 +280,47 @@ Result<void> SvtCook::CookFrame(usize index) noexcept {
         }
     }
 
+    Reserve(index);
     if (context_.nuggets != nullptr && !hit) {
-        if (auto stored = StoreFrame(frame, bytes, frame.kept); !stored) {
+        if (auto stored = StoreFrame(frame, bytes); !stored) {
             return stored;
         }
     }
 
-    if (frame.kept) {
-        keptBytes_ += total;
-        for (usize part = 0; part < SvtPartCount; ++part) {
+    for (usize part = 0; part < SvtPartCount; ++part) {
+        if (frame.kept[part]) {
             frame.bytes[part] = Move(bytes[part]);
         }
     }
 
     return Result<void>::Success();
+}
+
+void SvtCook::Reserve(usize index) noexcept {
+    SvtCookFrame& frame = frames_[index];
+    uint64& residents = keptBytes_[SvtResidentPart];
+    uint64& streamables = keptBytes_[SvtStreamablePart];
+    const uint64 resident = frame.refs[SvtResidentPart].rawBytes;
+    if (resident <= residentLimit_ - residents) {
+        while (resident > residentLimit_ - residents - streamables) {
+            SvtCookFrame& last = frames_[--keptStreamableEnd_];
+            if (last.kept[SvtStreamablePart]) {
+                last.kept[SvtStreamablePart] = false;
+                last.bytes[SvtStreamablePart].Reset();
+                streamables -= last.refs[SvtStreamablePart].rawBytes;
+            }
+        }
+
+        frame.kept[SvtResidentPart] = true;
+        residents += resident;
+    }
+
+    const uint64 streamable = frame.refs[SvtStreamablePart].rawBytes;
+    if (streamable <= residentLimit_ - residents - streamables) {
+        frame.kept[SvtStreamablePart] = true;
+        streamables += streamable;
+        keptStreamableEnd_ = index + 1;
+    }
 }
 
 Result<void> SvtCook::MakeKey(SvtCookFrame& frame) noexcept {
@@ -372,13 +404,13 @@ Result<bool> SvtCook::FetchFrame(const SvtCookFrame& frame,
     return Result<bool>::Success(true);
 }
 
-Result<void> SvtCook::StoreFrame(const SvtCookFrame& frame, Array<uint8> (&bytes)[SvtPartCount],
-                                 bool keep) noexcept {
+Result<void> SvtCook::StoreFrame(const SvtCookFrame& frame,
+                                 Array<uint8> (&bytes)[SvtPartCount]) noexcept {
     // Put이 byte를 가져갈 수 있으므로 계속 쓸 것은 사본을 준다.
     NuggetValue values[SvtPartCount] = {NuggetValue(allocator_), NuggetValue(allocator_)};
     for (usize part = 0; part < SvtPartCount; ++part) {
         values[part].id = static_cast<uint32>(part);
-        if (!keep) {
+        if (!frame.kept[part]) {
             values[part].bytes = Move(bytes[part]);
         } else if (auto copied = values[part].bytes.TryAppend(bytes[part].View()); !copied) {
             return Fail(AssetDiagnosticCode::None, copied.Error());
@@ -419,7 +451,7 @@ Result<void> SvtCook::BuildFrame(usize index, Array<uint8> (&out)[SvtPartCount])
         Array<uint8> scratch(allocator_);
         auto bytes = context_.bulkSource->ReadTransientBulk(frame.source.bulk, scratch);
         if (!bytes) {
-            return Fail(AssetDiagnosticCode::None, bytes.Error(), index);
+            return FailSource(index, bytes.Error());
         }
 
         SparseVolumeTextureCreateInfo info = info_;
@@ -495,7 +527,7 @@ Result<Span<const uint8>> SvtCook::ReadTransientBulk(const BulkDataRef& ref,
     }
 
     const SvtCookFrame& frame = frames_[index];
-    if (frame.kept) {
+    if (frame.kept[part]) {
         return Result<Span<const uint8>>::Success(frame.bytes[part].View());
     }
 
