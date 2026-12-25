@@ -11,7 +11,10 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
+#include <Core/Text/Name.h>
 #include <EnginePlume/EffectEmitterBounds.h>
+#include <EnginePlume/EffectObjectLoad.h>
+#include <EnginePlume/EffectObjectSlot.h>
 #include <EnginePlume/EffectOcclusionQueryMode.h>
 #include <EnginePlume/EffectTickBehavior.h>
 #include <EnginePlume/EffectWarmupOverride.h>
@@ -53,8 +56,10 @@ inline constexpr float EffectDefaultMaxTimeBeforeForceUpdateTransform = 5.0f;
 // solo 보조 tick 함수 번호다(Component 보조 Tick 항목 0 — 08.23-Pu5h3cPhaseSoloTime.ko.md).
 inline constexpr uint8 EffectSoloTickFunction = 0;
 
+class MaterialBase;
 class PlumeSystemInstance;
 class PlumeWorldSubsystem;
+class StaticMesh;
 struct ComponentAssetReady;
 
 ROCKS_CLASS(DisplayName = "Effect", Category = "Effects")
@@ -74,11 +79,37 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Randomness",
                    Help = "Offset added to the deterministic random seed.")
     int32 randomSeedOffset = 0;
+
+private:
     // User 매개변수 override다(값 타입 — 활성 때 인스턴스에 넣는다, PU5h3b). 이름은 World 객체
     // registry의 name pool 이름이다.
-    ROCKS_PROPERTY(Edit, Category = "Parameters",
+    // 객체 override(Object 타입 — PU7d3b)는 이름·타입만 남고(값 byte 없음) 참조는
+    // parameterOverrideObjects의 같은 차례 원소다. 리플렉션 쓰기는 setter를 지나 Apply가 객체
+    // slot을 다시 맞춘다(10.17.4절).
+    ROCKS_PROPERTY(ReadOnly, Apply = "RestartObjectLoads", Name = "parameterOverrides", Edit,
+                   Category = "Parameters",
                    Help = "User parameter values used instead of the system defaults.")
-    Array<PlumeStoredParameter> parameterOverrides;
+    Array<PlumeStoredParameter> parameterOverrides_;
+    // 객체 User 매개변수 override의 에셋 참조다(k번째 객체 override ↔ k번째 원소 — Docs/Design/
+    // Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md 10.17.4절). 등록된 동안 ComponentAssetLoader
+    // slot ComponentPlumeUserObjectSlotFirst + k로 연다(32개까지).
+    ROCKS_PROPERTY(ReadOnly, Apply = "RestartObjectLoads", Name = "parameterOverrideObjects", Edit,
+                   Category = "Parameters",
+                   Help = "Assets of object user parameter overrides, in override order.")
+    Array<SoftObjectRef<Object>> parameterOverrideObjects_;
+
+public:
+    // 저장된 override 목록 전체를 바꾼다(Details·undo의 리플렉션 쓰기와 같은 길 — 같은 값이면
+    // 아무것도 하지 않고, 바뀌면 객체 slot을 다시 맞춘다). 이름 하나씩은 Set*·SetObject를 쓴다.
+    // 사용 예(모두 지우기 — SetSystem의 resetOverrides와 달리 시스템은 그대로):
+    //   (void)effect.AssignParameterOverrides(Array<PlumeStoredParameter>(allocator));
+    //   (void)effect.AssignParameterOverrideObjects(Array<SoftObjectRef<Object>>(allocator));
+    // 오류: 할당 실패(필드는 그대로). 이름·타입 검사는 활성 때 항목마다 Warning이다.
+    ROCKS_SETTER(AssignParameterOverrides, parameterOverrides_)
+    ROCKS_GETTER(ParameterOverrides, parameterOverrides_)
+    // 객체 override 참조 목록 전체를 바꾼다(위와 같다 — 차례는 객체 override 차례).
+    ROCKS_SETTER(AssignParameterOverrideObjects, parameterOverrideObjects_)
+    ROCKS_GETTER(ParameterOverrideObjects, parameterOverrideObjects_)
     // 시스템 warmup 대신 쓸 값이다.
     ROCKS_PROPERTY(Edit, Category = "Warmup", Help = "Warmup used instead of the system warmup.")
     Optional<EffectWarmupOverride> warmupOverride;
@@ -243,6 +274,43 @@ public:
     Result<Mat4> GetMatrix(StringView name) const noexcept;
     Result<LinearColor> GetColor(StringView name) const noexcept;
 
+    // ---- 객체 User 매개변수(10.17.4절 PU7d3b — UE SetVariableObject·SetVariableStaticMesh·
+    // SetVariableMaterial·GetVariableObject) ----
+    // 이름 규칙은 위 Set*와 같다. 참조는 parameterOverrideObjects에 남기고 등록된 동안
+    // ComponentAssetLoader로 연다. 준비되면 인스턴스 저장소에 넣고(그 전과 로드 실패면 시스템 기본
+    // 객체), 빈 참조는 바로 객체 없음이다. 같은 이름을 다시 넣으면 그 자리 참조를 바꾸고 다시 연다.
+    // 준비 전(공유 값 없음)이면 검사 없이 남기고 활성 때 맞춰 본다.
+    //
+    // 사용 예:
+    //   SoftObjectRef<StaticMesh> rock(allocator);
+    //   (void)rock.TryAssign(rockAsset, StringView());
+    //   (void)effect.SetStaticMesh("RockMesh", rock);          // "User.RockMesh"
+    //   auto handle = effect.GetObject("RockMesh");             // 에셋 Registry handle
+    //
+    // 오류(값·override 그대로, Warning): World 밖 WrongContext, 하위 객체 경로가 있는 참조
+    // InvalidArgument, 시스템에 없는 이름 NotFound, 선언 등급이 Object가 아님(DataPort 포함)·
+    // SetStaticMesh는 staticMesh·SetMaterial은 material 선언이 아님·renderTarget 선언에 빈 참조가
+    // 아닌 값 TypeMismatch, 이름 intern·할당 실패는 그 오류. 33번째 객체 override부터는 남기지만
+    // 열지 않는다(Warning). 로드 실패(기대 타입 어긋남 포함)는 준비 통지 때 Warning이다.
+    //
+    // 수명: 등록 전 Set은 참조만 남기고 등록 때 연다. 연 에셋은 컴포넌트가 쥔 lease가 붙잡는다.
+    // SetSystem(…, resetOverrides=true)·등록 해제·바뀐 자리 다시 열기가 놓고, 놓기 전에 인스턴스
+    // 저장소를 기본 객체로 되돌린다. 같은 참조를 다시 넣으면 다시 열지 않는다.
+    Result<void> SetObject(StringView name, const SoftObjectRef<Object>& value) noexcept;
+    Result<void> SetStaticMesh(StringView name, const SoftObjectRef<StaticMesh>& mesh) noexcept;
+    Result<void> SetMaterial(StringView name, const SoftObjectRef<MaterialBase>& material) noexcept;
+    // 인스턴스 저장소 값 → 준비된 override → 시스템 기본 객체 차례다(경고 없음). 에셋 Registry
+    // handle이다(빈 handle은 객체 없음). 오류: 시스템에 없는 이름·준비 전 모르는 이름 NotFound,
+    // 선언 등급이 Object가 아님 TypeMismatch.
+    Result<ObjectHandle> GetObject(StringView name) const noexcept;
+    // index번째 객체 override의 준비 통지를 넣는다(로더 통지가 부르고 시험이 바로 부른다 —
+    // ApplyLoadedSystem과 같다). error가 None이 아니면 Warning 뒤 기본 객체를 쓴다.
+    // 오류: 그 자리가 대기 중이 아니거나 참조가 requested와 다름 InvalidArgument(늦은 통지).
+    Result<void> ApplyLoadedObject(uint32 index, AssetId requested, ObjectHandle object,
+                                   ErrorCode error) noexcept;
+    // index번째 객체 override의 로드 상태다(범위 밖이면 Idle — 시험·진단).
+    EffectObjectLoad ObjectLoadState(uint32 index) const noexcept;
+
     // 뒤 단계 setter다(PUD170 — PU6·PU12에서 동작). 지금은 Unsupported이고 필드를 바꾸지 않는다.
     Result<void> SetRenderingEnabled(bool enabled) noexcept;
     Result<void> SetAllowScalability(bool allow) noexcept;
@@ -400,6 +468,45 @@ private:
     void ResolveOverrides(Array<PlumeSimUserParameter>& resolved) const noexcept;
     // 재설정 활성 때 override를 인스턴스에 넣는다(실패는 항목마다 경고).
     void ApplyOverrides(PlumeSystemInstance& instance) noexcept;
+    // ---- 객체 override(EffectComponentObjects.cpp — 10.17.4절 PU7d3b) ----
+    // 객체 Set 공통 차례다(type은 object·staticMesh·material — object는 Object 등급 아무 타입).
+    Result<void> SetObjectParameter(StringView name, AssetId asset, StringView objectPath,
+                                    PlumeTypeId type) noexcept;
+    // override 항목이 객체 override인가(타입 이름이 Object 등급).
+    bool IsObjectOverride(const PlumeStoredParameter& stored) const noexcept;
+    // overrideIndex 항목의 객체 차례 k다(앞 객체 항목 수).
+    usize ObjectOrderOf(usize overrideIndex) const noexcept;
+    // k번째 객체 override 항목 index다(없으면 IndexNone).
+    usize OverrideOfObject(usize order) const noexcept;
+    // k번째 객체 override 이름의 lease다(로그용 — lease를 쥔 동안 View가 유효하다).
+    Result<NameLease> ObjectOverrideName(usize order) const noexcept;
+    // k번째 객체 override의 공유 값 선언이다(없거나 준비 전이면 nullptr).
+    const PlumeSimUserParameter* ObjectOverrideDeclared(usize order) const noexcept;
+    // 객체 override가 선언과 맞는가(활성 때 — 10.17.4절 구현 세부).
+    static bool ObjectOverrideFits(PlumeTypeId stored, const PlumeSimUserParameter& declared,
+                                   bool hasAsset) noexcept;
+    // 객체 Set의 저장 차례다(같은 자리 바꾸기·덧붙이기·값 ↔ 객체 바꾸기 뒤 slot 맞추기).
+    Result<void> StoreObjectOverride(StringView name, PlumeTypeId type, AssetId asset) noexcept;
+    // parameterOverrideObjects를 count개까지 빈 참조로 채운다(리플렉션으로 모자란 상태).
+    Result<void> PadObjectReferences(usize count) noexcept;
+    // 값 override가 객체 override 자리를 바꿨다(그 참조를 지우고 slot 맞추기).
+    void DropObjectOverride(usize order) noexcept;
+    // 모든 객체 slot을 놓고 기록을 비운다(놓기 전 인스턴스 저장소를 기본 객체로).
+    void ReleaseObjectLoads() noexcept;
+    // 바라는 자리와 지금 자리를 맞춘다(같은 자리는 그대로, 바뀐 자리만 놓고 다시 요청). live면
+    // 참조를 연다(등록 중·등록된 동안), 아니면 대기 없이 Idle로 둔다.
+    void SyncObjectLoads(bool live) noexcept;
+    // overrideIndex 항목(객체 차례 order)의 바라는 자리다.
+    EffectObjectSlot DesiredObjectSlot(usize overrideIndex, usize order) const noexcept;
+    // 바뀐 k번째 자리를 연다(objectSlots_[k]에 바라는 자리가 들어 있다).
+    void RequestObjectLoad(usize order, bool live) noexcept;
+    // 리플렉션 쓰기 Apply다(slot 맞추기).
+    void RestartObjectLoads() noexcept;
+    // 도는 인스턴스 저장소의 모든 Object 등급 선언을 기본 객체로 되돌린다.
+    void ResetObjectUsers() noexcept;
+    // k번째 객체 override의 지금 값(준비면 handle, 아니면 기본 객체)을 도는 인스턴스에 넣는다.
+    void PushObjectOverride(usize order) noexcept;
+    static void OnObjectReady(const ComponentAssetReady& ready) noexcept;
     // 활성 때 소유 Actor 속도다(못 읽으면 경고 뒤 0 — warmup 첫 tick용, PUD176).
     Vec3d ActivationOwnerVelocity() const noexcept;
     void WarnDeferredFields() noexcept;
@@ -477,6 +584,10 @@ private:
     ROCKS_NATIVE() PlumeAgeDriver ageDriver_;
     // 이미터 고정 경계 표다(PUD187 — 반사하지 않는다).
     ROCKS_NATIVE() Array<EffectEmitterBounds> emitterBounds_;
+    // 객체 override k의 로드 기록이다(PU7d3b — 객체 override 수와 같은 길이, 등록 해제에 비움).
+    ROCKS_NATIVE() Array<EffectObjectSlot> objectSlots_;
+    // 객체 override 수와 참조 수의 어긋남을 이미 알렸는가다(새로 어긋날 때만 Warning).
+    ROCKS_NATIVE() bool objectCountWarned_ = false;
     // 보조 tick이 마지막으로 돈 World 프레임 번호 + 1이다(0은 아직 — 한 프레임 두 번 막기).
     ROCKS_NATIVE() uint64 soloTickFrame_ = 0;
     // 보조 tick을 건 Plume phase다(World에 걸려 있을 때만 뜻이 있다 — 걸림은

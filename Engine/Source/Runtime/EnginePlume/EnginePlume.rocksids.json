@@ -107,9 +107,20 @@
     },
     {
       "kind": "field",
-      "name": "rocks::EffectComponent::parameterOverrides",
+      "name": "rocks::EffectComponent::parameterOverrideObjects_",
+      "id": "75426f8bcd07457f9580af296a1478fb",
+      "aliases": [
+        "rocks::EffectComponent::parameterOverrideObjects"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::parameterOverrides_",
       "id": "e21ff2e11bd84693a423771b6f7de771",
-      "aliases": [],
+      "aliases": [
+        "rocks::EffectComponent::parameterOverrides"
+      ],
       "retired": false
     },
     {

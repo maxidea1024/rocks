@@ -229,7 +229,7 @@ TEST(EnginePlume_EffectParameterBeforeReady) {
     REQUIRE(fixture.On(component, [&](EffectComponent& effect) noexcept {
         REQUIRE(effect.SetFloat(LowerRateName, FirstRate));
         REQUIRE(effect.SetFloat(MissingName, FirstRate));
-        CHECK(effect.parameterOverrides.Size() == 2);
+        CHECK(effect.ParameterOverrides().Size() == 2);
         CHECK(effect.GetFloat(RateName).Value() == FirstRate);
         CHECK(effect.GetInt(ShortRateName).Error() == ErrorCode::TypeMismatch);
         CHECK(effect.GetFloat(OtherMissingName).Error() == ErrorCode::NotFound);
@@ -258,10 +258,10 @@ TEST(EnginePlume_EffectParameterWithInstance) {
         REQUIRE(effect.SetFloat(ShortRateName, SecondRate));
         CHECK(effect.Instance()->Users().GetFloat(RateName).Value() == SecondRate);
         CHECK(effect.GetFloat(UpperRateName).Value() == SecondRate);
-        CHECK(effect.parameterOverrides.Size() == 1);
+        CHECK(effect.ParameterOverrides().Size() == 1);
         CHECK(effect.SetInt(ShortRateName, WrongTypeValue).Error() == ErrorCode::TypeMismatch);
         CHECK(effect.SetFloat(NopeName, FirstRate).Error() == ErrorCode::NotFound);
-        CHECK(effect.parameterOverrides.Size() == 1);
+        CHECK(effect.ParameterOverrides().Size() == 1);
         CHECK(effect.Instance()->Users().GetFloat(RateName).Value() == SecondRate);
         effect.Activate(true);
         CHECK(effect.Instance()->Users().GetFloat(RateName).Value() == SecondRate);
@@ -337,7 +337,7 @@ TEST(EnginePlume_EffectParameterTypes) {
 
         CHECK(effect.GetPosition(PositionName).Value() == TargetPosition);
         CHECK(effect.GetFloat(FloatName).Value() == FirstRate);
-        CHECK(effect.parameterOverrides.Size() == 10);
+        CHECK(effect.ParameterOverrides().Size() == 10);
     }));
 }
 
@@ -350,8 +350,8 @@ TEST(EnginePlume_EffectParameterCanonicalName) {
         REQUIRE(effect.SetFloat(LowerRateName, FirstRate));
         REQUIRE(effect.ApplyLoadedSystem(SystemAsset, fixture.data));
         REQUIRE(effect.SetFloat(LowerPrefixRateName, SecondRate));
-        REQUIRE(effect.parameterOverrides.Size() == 1);
-        auto lease = fixture.names.Acquire(effect.parameterOverrides[0].name);
+        REQUIRE(effect.ParameterOverrides().Size() == 1);
+        auto lease = fixture.names.Acquire(effect.ParameterOverrides()[0].name);
         REQUIRE(lease);
         CHECK(lease.Value().View() == StringView(RateName));
         CHECK(effect.GetFloat(ShortRateName).Value() == SecondRate);
@@ -373,7 +373,7 @@ TEST(EnginePlume_EffectParameterInstanceRoundTrip) {
         CHECK(effect.Instance()->Users().GetPosition(TargetName).Value() == TargetPosition);
         CHECK(effect.GetBool(ShortFlagName).Value());
         CHECK(effect.GetPosition(ShortTargetName).Value() == TargetPosition);
-        CHECK(effect.parameterOverrides.Size() == 2);
+        CHECK(effect.ParameterOverrides().Size() == 2);
     }));
 }
 
@@ -382,7 +382,7 @@ TEST(EnginePlume_EffectParameterWrongContext) {
     SystemAllocator allocator;
     EffectComponent standalone(allocator);
     CHECK(standalone.SetFloat(RateName, FirstRate).Error() == ErrorCode::WrongContext);
-    CHECK(standalone.parameterOverrides.IsEmpty());
+    CHECK(standalone.ParameterOverrides().IsEmpty());
 }
 
 // SetSystem(…, false)는 override를 남겨 새 시스템 활성에 넣고, SetSystem(…, true)는 비운다.
@@ -394,13 +394,13 @@ TEST(EnginePlume_EffectParameterSetSystemOverrides) {
         REQUIRE(effect.ApplyLoadedSystem(SystemAsset, fixture.data));
         REQUIRE(effect.SetFloat(ShortRateName, SecondRate));
         fixture.ChangeSystem(effect, OtherSystemAsset, false);
-        CHECK(effect.parameterOverrides.Size() == 1);
+        CHECK(effect.ParameterOverrides().Size() == 1);
         REQUIRE(effect.ApplyLoadedSystem(OtherSystemAsset, fixture.data));
         effect.Activate(false);
         REQUIRE(effect.Instance() != nullptr);
         CHECK(effect.Instance()->Users().GetFloat(RateName).Value() == SecondRate);
         fixture.ChangeSystem(effect, ThirdSystemAsset, true);
-        CHECK(effect.parameterOverrides.IsEmpty());
+        CHECK(effect.ParameterOverrides().IsEmpty());
     }));
 }
 

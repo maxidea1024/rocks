@@ -54,6 +54,13 @@ constexpr const char* BoundsWarning =
 constexpr const char* NotDestroyedWarning =
     "Completed effect component was not destroyed ({Error})";
 
+// 빈 override 항목 하나인 목록이다(SetSystem의 resetOverrides 시험 — 이름 검사는 활성 때).
+Array<PlumeStoredParameter> OneBlankOverride(Allocator& allocator) noexcept {
+    Array<PlumeStoredParameter> overrides(allocator);
+    Need(static_cast<bool>(overrides.TryEmplaceBack(allocator)), "override was not added");
+    return overrides;
+}
+
 // 효과 컴포넌트를 담는 Actor다.
 class EffectTestActor final : public Actor {
     ROCKS_NATIVE_TYPE(EffectTestActor, Actor, 0x2b7e91d4c6a3f058ull, 0x9d14e7a2b5c80f63ull)
@@ -372,13 +379,13 @@ TEST(EnginePlume_EffectSetSystem) {
     const PlumeEffectHandle first = fixture.EffectOf(component);
     REQUIRE(fixture.On(component, [&](EffectComponent& value) noexcept {
         value.autoActivate = false;
-        REQUIRE(value.parameterOverrides.TryEmplaceBack(fixture.allocator));
+        REQUIRE(value.AssignParameterOverrides(OneBlankOverride(fixture.allocator)));
         SoftObjectRef<PlumeSystem> other(fixture.allocator);
         REQUIRE(other.TryAssign(OtherAsset, StringView()));
         REQUIRE(value.SetSystem(other, false));
         CHECK(value.Effect().IsNull());
         CHECK(!value.SystemData());
-        CHECK(value.parameterOverrides.Size() == 1);
+        CHECK(value.ParameterOverrides().Size() == 1);
         CHECK(value.ApplyLoadedSystem(SystemAsset, fixture.data).Error() ==
               ErrorCode::InvalidArgument);
         REQUIRE(value.ApplyLoadedSystem(OtherAsset, fixture.data));
@@ -386,7 +393,7 @@ TEST(EnginePlume_EffectSetSystem) {
         SoftObjectRef<PlumeSystem> third(fixture.allocator);
         REQUIRE(third.TryAssign(ThirdAsset, StringView()));
         REQUIRE(value.SetSystem(third));
-        CHECK(value.parameterOverrides.Size() == 0);
+        CHECK(value.ParameterOverrides().Size() == 0);
     }));
     CHECK(finished == 2);
     CHECK(fixture.plume->FindInstance(first) == nullptr);
@@ -807,11 +814,11 @@ TEST(EnginePlume_EffectSetEmptySystem) {
     REQUIRE(fixture.CountFinished(component, finished));
     REQUIRE(fixture.Load(component, SystemAsset, fixture.data));
     REQUIRE(fixture.On(component, [&](EffectComponent& value) noexcept {
-        REQUIRE(value.parameterOverrides.TryEmplaceBack(fixture.allocator));
+        REQUIRE(value.AssignParameterOverrides(OneBlankOverride(fixture.allocator)));
         REQUIRE(value.SetSystem(SoftObjectRef<PlumeSystem>(fixture.allocator)));
         CHECK(!value.IsActive());
         CHECK(value.Effect().IsNull());
-        CHECK(value.parameterOverrides.Size() == 1);
+        CHECK(value.ParameterOverrides().Size() == 1);
     }));
     CHECK(finished == 1);
     CHECK(logs.Count(NoSystemWarning) == 0);
