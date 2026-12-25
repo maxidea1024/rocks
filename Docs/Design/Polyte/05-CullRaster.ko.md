@@ -64,7 +64,7 @@ cluster 하나는 아래 두 조건이 함께 참일 때 그린다.
 
 ### 5.4.1 입력
 
-인스턴스 후보는 CPU 가시성 V1이 view마다 고른 목록이다(PYD15). 그 가운데 Polyte로 그리는 것의 GPU Scene 행과 view 번호를 word 둘로 올린다. 첫 word의 최상위 bit는 "늘 보임"이다: 경계를 믿을 수 없는 인스턴스(변위 한도 없는 WPO)와 custom depth 인스턴스는 화면 밖과 가림을 시험하지 않는다. V1의 규칙(숨김, 그리기 거리, 소유자 보기 등)이 그대로 적용되므로 GPU에서 다시 만들 것이 없다. ISM(PY9)은 항목 하나가 이어진 행 여럿을 가리키도록 넓힌다.
+인스턴스 후보는 CPU 가시성 V1이 view마다 고른 목록이다(PYD15). 그 가운데 Polyte로 그리는 것의 GPU Scene 행과 view 번호를 word 둘로 올린다. 첫 word의 최상위 bit는 "늘 보임"이다: 경계를 믿을 수 없는 인스턴스(변위 한도 없는 WPO)와 custom depth 인스턴스는 화면 밖과 가림을 시험하지 않는다. V1의 규칙(숨김, 그리기 거리, 소유자 보기 등)이 그대로 적용되므로 GPU에서 다시 만들 것이 없다. 인스턴스 메시(ISM)도 인스턴스마다 GPU Scene 행이 하나이므로 행마다 후보 하나를 올리면 된다(PYD42).
 
 view는 float4 열일곱 행이다(`Shared/PolyteCullLayout.h`): 현재와 이전의 translated world → clip, 카메라 위치(상위와 하위로 나눔), 가까운 평면, `LODScale`, 하드웨어 기준 배율, 보는 방향, 플래그, 화면 크기와 HZB 크기, 투영의 M22·M32, HZB mip 수.
 

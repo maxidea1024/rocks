@@ -7,7 +7,8 @@
 | 강체 StaticMesh, Opaque·Masked, Surface 도메인, Deferred 경로 | PY1–PY7 |
 | 섹션별 머티리얼, 섹션 숨김·끔, 양면, WPO, pixel depth offset | PY6–PY8 |
 | 그림자(CSM·atlas), velocity, custom depth, 선택·외곽선, Radia 카드 캡처, 정적 조명 | PY8–PY9 |
-| 인스턴스 메시(ISM), Terrain(TN15)이 쓸 입구 | PY9 |
+| 인스턴스 메시(ISM) | EngineRuntime 43장 CM6a4와 함께(PYD42) |
+| Terrain | TN15가 정한다 |
 | 시각화, 통계, 에디터 표시, 품질 묶음 | PY10 |
 | 스킨 메시, spline, 변위 tessellation, voxel, assembly, 반투명 | PY11 이후(1.4절) |
 

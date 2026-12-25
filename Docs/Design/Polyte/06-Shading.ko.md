@@ -132,7 +132,7 @@ PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 �
 | Radia 카드 캡처 | 페이지마다 view 하나로 골라 머티리얼 셰이더로 캡처 atlas에 바로 그린다(5.8.4절) |
 | 거리장·물리·Ignis·내비게이션 | 모두 원래 LOD 0에서 만든다(3.5절). Ignis도 원래 LOD 0을 가림으로 넣는다(PYD12) |
 | 정적 조명 | 보통 base pass가 lightmap을 읽게 되면(Ignis RS7e) 같은 픽셀 셰이더이므로 함께 된다. lightmap UV는 이미 정점 속성이다 |
-| 인스턴스 메시(ISM) | 인스턴스마다 GPU Scene 줄이 이미 있으므로 인스턴스 culling이 그대로 받는다 |
+| 인스턴스 메시(ISM) | 인스턴스마다 GPU Scene 행이 있으므로 인스턴스 culling이 그대로 받는다. 렌더러의 ISM 경로가 생길 때 잇는다(PYD42) |
 | 반투명·하늘·안개·구름·후처리 | 장면 깊이만 읽으므로 바뀌는 것이 없다 |
 | path tracing·하드웨어 RT | 대체 메시 |
 | 장면 캡처, 반사 캡처 | 일반 view와 같다. 캡처 view는 자기 이전 HZB가 없으므로 Main pass만 돈다 |

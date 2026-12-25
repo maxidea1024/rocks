@@ -142,6 +142,8 @@ TEST(CookConfig_ProfileMerge) {
         TargetProfile engine(scene.env.allocator);
         auto read = ReadTargetProfile(real, id, engine, diagnostics, &failure);
         CHECK(read && engine.id.View() == id);
+        // Polyte는 Windows만 켠다(Docs/Design/Polyte 3.1절).
+        CHECK(engine.polyte == (engine.id.View() == "Windows"));
     }
 }
 

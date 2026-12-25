@@ -20,11 +20,11 @@
 | PY8 | 머티리얼 래스터(5.7절): Masked, pixel depth offset, WPO. 머티리얼 velocity와 motion vector offset(6.1.2절) | PY7 |
 | PY8a | 섹션 상태 bit, cluster를 bin으로 나누기, 머티리얼 래스터 셰이더와 pass | PY7 |
 | PY8b | 타일로 그리는 머티리얼 velocity와 motion vector offset, 타일 목록 한 번만 만들기, 장면 PY 넓히기 | PY8a |
-| PY9 | 그림자, custom depth, 선택·집기, 카드 캡처, ISM. 끝나면 Windows 프로필의 `polyte`를 켠다(PYD25) | PY8 |
+| PY9 | 그림자, custom depth, 선택·집기, 카드 캡처. 끝나면 Windows 프로필의 `polyte`를 켠다(PYD25) | PY8 |
 | PY9a | 깊이만 그리는 view의 목록, 그림자(5.8절) | PY8 |
 | PY9b | custom depth, 선택과 집기 | PY9a |
 | PY9c | Radia 카드 캡처 | PY9a |
-| PY9d | 인스턴스 메시 입구, Windows 프로필 켜기 | PY9a–c |
+| PY9d | Windows 프로필 켜기, 인스턴스 메시의 자리 정하기(PYD42) | PY9a–c |
 | PY10 | page 스트리밍(4.2–4.5절), 화질 배율, 나머지 시각화·통계, 에디터(메시 편집기 Polyte 설정 적용·통계, view 메뉴), 품질 묶음 | PY9 |
 | PY11+ | 스킨, tessellation, voxel, assembly, 반투명 | 따로 설계 |
 
@@ -113,6 +113,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 | PYD39 | custom depth의 스텐실 (값, mask)마다 culling view 번호를 준다 | 스텐실 값과 mask는 그리기와 파이프라인의 상태다. 값마다 culling을 따로 돌리면 pass가 물체 종류 수만큼 는다. view 번호로 나누면 culling과 목록은 한 번이고 간접 그리기만 는다 |
 | PYD40 | 장면 view 하나의 custom depth, 집기, 선택은 목록을 함께 만든다 | 머티리얼 칸의 조건이 같고 셋 모두 가림을 보지 않는다. 카메라가 달라도 view 번호가 다르므로 섞이지 않는다 |
 | PYD41 | Radia 카드 캡처는 셰이딩 타일이 아니라 목록의 칸마다 머티리얼로 그린다 | UE는 visibility buffer에 그린 뒤 compute로 칠한다. 우리 타일 셰이딩은 view 하나의 화면을 전제로 한다. 카드 페이지는 작고 texel 하나에 겹치는 층이 거의 없어, 하드웨어로 바로 그리면 임시 텍스처와 pass가 줄고 보통 메시의 캡처와 상태가 같다 |
+| PYD42 | 인스턴스 메시(ISM)는 렌더러의 ISM 경로(EngineRuntime 43장 CM6a4)와 함께 잇는다. 후보는 행마다 하나다 | ISM의 GPU Scene 배치(프리미티브 값과 인스턴스 표의 분리)가 아직 없다. 쓰는 곳 없이 입구를 먼저 만들면 시험할 수 없는 코드가 남는다. culling은 행만 보므로 바꿀 것이 없고, 이어진 행을 한 항목으로 줄이는 것은 그 배치가 정해진 뒤의 최적화다 |
 
 ## 7.4 선행 요구
 

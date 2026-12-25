@@ -13,7 +13,7 @@
 
 읽기는 두 단계로 검사한다. 로드 때 `ValidateStaticMeshPolyte`가 수와 크기를 본다. 내용은 쓰는 쪽이 열 때 본다: 표는 `PolyteTablesView::Open`, page는 `PolytePageView::Open`이다. 둘 다 모든 번호와 구간을 확인하므로 연 뒤의 읽기는 실패하지 않는다. 맞지 않으면 `CorruptData`다.
 
-장치가 없는 프로필(서버)에는 쿠킹하지 않는다. 대상 프로필의 `polyte`가 켬·끔이다. 엔진 기본값은 끔이다. 켜면 LOD 0이 줄인 대체 메시로 바뀌므로, 그리는 경로가 생기기 전(PY6–PY7)에 켜면 화면이 거칠어진다. PY7이 끝날 때 Windows 기본을 켠다. D3D11만 쓰는 프로필도 켤 이유가 없다.
+장치가 없는 프로필(서버)에는 쿠킹하지 않는다. 대상 프로필의 `polyte`가 켬·끔이다. 필드의 기본값은 끔이고 엔진의 Windows 프로필은 켬이다(PY9d부터). 켜면 두 가지가 달라진다. Polyte를 켠 메시(`VirtualGeometrySettings::enabled`, 기본 끔)는 LOD 0이 줄인 대체 메시가 되고, StaticMesh에 쓰는 머티리얼은 모두 Polyte pass의 셰이더를 더 컴파일한다(6.2.3절). Polyte 메시가 하나도 없는 프로젝트는 자기 프로필에서 `"polyte": false`로 꺼서 셰이더 컴파일을 줄인다. D3D11만 쓰는 프로필도 켤 이유가 없다.
 
 ## 3.2 cluster 인코딩
 
