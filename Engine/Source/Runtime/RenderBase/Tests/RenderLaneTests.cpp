@@ -747,6 +747,7 @@ TEST(RenderLane_SlowStartIsNotAHang) {
         SlowStart start{&device};
         RenderLane lane(allocator, device);
         CHECK(lane.WaitReady().Error() == ErrorCode::ShuttingDown);
+        CHECK(lane.BeginFrame().Error() == ErrorCode::ShuttingDown);
         RenderLaneConfig config;
         config.mode = RenderLaneMode::Thread;
         config.hangTimeoutMs = LimitMs;

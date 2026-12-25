@@ -370,15 +370,16 @@ Result<void> RenderLane::WaitUntil(uint32 limitMs, Ready&& ready) noexcept {
 }
 
 Result<void> RenderLane::WaitReady() noexcept {
-    if (!IsGameThread()) {
-        return Result<void>::Failure(ErrorCode::WrongThread);
-    }
-
+    // 시작 전에는 게임 lane 스레드가 아직 정해지지 않았으므로 실행 여부를 스레드보다 먼저 본다.
     {
         platform::LockGuard lock(gate_);
         if (!running_) {
             return Result<void>::Failure(ErrorCode::ShuttingDown);
         }
+    }
+
+    if (!IsGameThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
     }
 
     // 시작 작업은 엔진 셰이더를 컴파일할 수 있어 진단 상한을 걸지 않는다(5.5절).
@@ -395,16 +396,20 @@ Result<void> RenderLane::WaitReady() noexcept {
 }
 
 Result<FrameTicket> RenderLane::BeginFrame() noexcept {
+    // 시작 전에는 게임 lane 스레드가 아직 정해지지 않았으므로 실행 여부를 스레드보다 먼저 본다.
+    {
+        platform::LockGuard lock(gate_);
+        if (!running_ || framesBlocked_) {
+            return Result<FrameTicket>::Failure(ErrorCode::ShuttingDown);
+        }
+    }
+
     if (!IsGameThread()) {
         return Result<FrameTicket>::Failure(ErrorCode::WrongThread);
     }
 
     {
         platform::LockGuard lock(gate_);
-        if (!running_ || framesBlocked_) {
-            return Result<FrameTicket>::Failure(ErrorCode::ShuttingDown);
-        }
-
         if (ticketOut_) {
             return Result<FrameTicket>::Failure(ErrorCode::Busy);
         }
