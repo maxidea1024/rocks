@@ -8,6 +8,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <Object/ObjectHandle.h>
 #include <Plume/ParticleSet.h>
 #include <Plume/PlumeBatchTickArgs.h>
 #include <Plume/PlumeBounds.h>
@@ -44,13 +45,13 @@ struct PlumeCompiledSystemData;
 //   batch.Value()->Tick(args);
 //   batch.Value()->RemoveInstance(instance);
 //
-// 오류(Create): compiled 없음·이미터 설정 수가 다름 InvalidArgument, 프로그램 적재 실패·데이터셋
-// 수·uniform 수·매개변수 layout·인스턴스 열을 다 쓰지 않는 시스템 스크립트·제어 열이 어긋남·
-// emitterOrder가 켜진 이미터의 순열이 아님(08.21.4절) CorruptData, 외부 함수가 있는 프로그램
-// Unsupported(PU7), 입력 계획 오류(PlumeScriptInputPlan), 입자 스크립트
-// 오류(PlumeEmitterScripts::Load — Active로 시작하는 이미터만 읽는다), OutOfMemory. GPU·보간 생성
-// 이미터는 Disabled로 두고 경고 로그를 한 번 낸다. 이미터 실행 실패는 그 이미터만 Disabled와 경고
-// 한 번이다(PlumeEmitterInstance).
+// 오류(Create): compiled 없음·이미터 설정 수가 다름·User 선언 객체 칸이 타입 등급과 맞지
+// 않음(PU7d3a) InvalidArgument, 프로그램 적재 실패·데이터셋 수·uniform 수·매개변수 layout·인스턴스
+// 열을 다 쓰지 않는 시스템 스크립트·제어 열이 어긋남·emitterOrder가 켜진 이미터의 순열이
+// 아님(08.21.4절) CorruptData, 외부 함수가 있는 프로그램 Unsupported(PU7), 입력 계획
+// 오류(PlumeScriptInputPlan), 입자 스크립트 오류(PlumeEmitterScripts::Load — Active로 시작하는
+// 이미터만 읽는다), OutOfMemory. GPU·보간 생성 이미터는 Disabled로 두고 경고 로그를 한 번 낸다.
+// 이미터 실행 실패는 그 이미터만 Disabled와 경고 한 번이다(PlumeEmitterInstance).
 //
 // 실행 중 실패는 묶음 Disabled(모든 인스턴스 실제 Disabled·요청 Complete·이미터 강제 완료·묶음
 // 밖, 데이터셋 행 0)와 경고 한 번이고 Tick은 성공이다.
@@ -76,7 +77,9 @@ public:
     // Running·나이 0·tick 수 0이다(08.20-Pu5fTimeAndDeterminism.ko.md 8.20.3절).
     // 오류: 묶음 Disabled·solo 묶음 WrongContext, 호스트 없는 묶음에 쓸 warmup이 있음
     // WrongContext, 인스턴스 설정(User 이름·형식·크기, warmup 수 −1 미만·간격 비유한, 변환
-    // 비유한)이 틀림 InvalidArgument, User 기본값 크기가 타입과 다름 InvalidArgument,
+    // 비유한)이 틀림 InvalidArgument, 처음 값의 Object 원소에 값 byte가 있음·DataPort 원소(PU15
+    // 전)·값 타입 원소에 object가 있음 InvalidArgument(PU7d3a), User 기본값 크기가 타입과 다름
+    // InvalidArgument,
     // OutOfMemory, warmup 옮기기 오류(모두 인스턴스를 만들지 않는다).
     Result<PlumeSystemInstance*> AddInstance(const PlumeInstanceSimSettings& instanceSettings,
                                              RandomStream& stream) noexcept;
@@ -293,6 +296,7 @@ private:
     Array<String> userNames_;
     Array<PlumeTypeId> userTypes_;
     Array<Array<uint8>> userValues_;
+    Array<ObjectHandle> userObjects_; // Object 타입 기본 객체(그 밖 타입은 빈 handle — PU7d3a)
     Array<PlumeEmitterSimSettings> emitterSettings_;
     Array<PlumeExecutionState> emitterInitialStates_;
     PlumeVmProgram spawnProgram_;

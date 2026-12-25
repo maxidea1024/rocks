@@ -19,7 +19,8 @@ struct PlumeCompiledSystemData;
 // - compiled: 읽은 컴파일 결과(ReadPlumeCompiledSystemData). 필수다.
 // - determinism·randomSeed: 인스턴스 시드 규칙(8.16.4절 — determinism이면 randomSeed, 아니면 호스트
 //   난수).
-// - userParameters: 인스턴스 User 저장소의 선언과 기본값.
+// - userParameters: 인스턴스 User 저장소의 선언과 기본값(Object 타입은 기본 객체 — 객체 칸이 타입
+//   등급과 맞지 않으면 묶음 만들기가 InvalidArgument, PlumeSimUserParameter).
 // - emitters: 이미터마다 설정(compiled->emitters 차례·수와 같아야 한다 — 다르면 InvalidArgument).
 // - name: 시스템 이름(경고 문구용 — 묶음이 복사한다).
 // - supportLargeWorld: LWC tile을 쓴다(자산 supportLargeWorld ∧ 프로젝트 설정 — 넘기는 쪽이
