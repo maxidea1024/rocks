@@ -20,6 +20,13 @@ Result<void> ShapeComponent::SetLineThickness(float thickness) noexcept {
     return Result<void>::Success();
 }
 
+void ShapeComponent::OnGeometryEdited() noexcept {
+    InvalidateBounds();
+    MarkRenderStateDirtyIfPresent();
+    UpdateBodyGeometry();
+    NotifyChildrenShapeChanged();
+}
+
 bool ShapeComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     return kind == SystemStateKind::Render || PrimitiveComponent::WantsSystemState(kind);
 }

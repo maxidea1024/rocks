@@ -31,6 +31,35 @@ ROCKS_ANIMATIONRUNTIME_API Result<void> BuildRequiredBones(const PoseSkeleton& s
                                                            const RequiredBonesInput& input,
                                                            RequiredBones& out) noexcept;
 
+// bones와 그 조상만 담은 목록을 out에 만든다(3.4절). 본 몇 개의 변환만 필요할 때 쓴다. 소켓 본을
+// 더하지 않으며 Evaluate와 Component가 같다. 가상 본이면 그 대상 본과 조상도 넣는다. bones는
+// PoseSkeleton 본 번호이고 순서와 중복은 상관없다.
+//
+// 사용 예:
+//   const uint16 hands[] = {leftHand, rightHand};
+//   if (auto built = BuildBoneChains(skeleton, hands, required); !built) { return built; }
+//
+// 오류와 실패했을 때의 out은 BuildRequiredBones와 같다.
+ROCKS_ANIMATIONRUNTIME_API Result<void> BuildBoneChains(const PoseSkeleton& skeleton,
+                                                        Span<const uint16> bones,
+                                                        RequiredBones& out) noexcept;
+
+// source의 평가 목록에서 marks가 0이 아닌 본만 남긴 목록을 out에 만든다(3.4절). 본 일부만 덮는
+// pose를 계산할 때 쓴다. Evaluate와 Component가 같다. out의 용량이 충분하면 할당하지 않는다.
+//
+// 사용 예:
+//   if (auto kept = FilterRequiredBones(required, armMarks.View(), armBones); !kept) {
+//       return kept;
+//   }
+//
+// 오류: 할당 실패. 그때 out은 그대로다.
+// 계약(ROCKS_ASSERT): marks는 메시 본마다 하나이고 source와 out은 다른 객체다.
+// 검사하지 않는 전제: 표시한 본의 조상과, 가상 본이면 그 대상도 표시돼 있다(BuildBoneChains가 이런
+// 본을 준다).
+ROCKS_ANIMATIONRUNTIME_API Result<void> FilterRequiredBones(const RequiredBones& source,
+                                                            Span<const uint8> marks,
+                                                            RequiredBones& out) noexcept;
+
 // 한 LOD에서 계산할 본 목록 둘이다(Docs/Design/AnimationRuntime 3.4절, UE ComputeRequiredBones의
 // RequiredBones·FillComponentSpaceTransformsRequiredBones). 두 목록 모두 오름차순·중복 없음이고
 // 부모를 포함하므로 부모가 늘 앞이다.
@@ -59,6 +88,12 @@ private:
     friend ROCKS_ANIMATIONRUNTIME_API Result<void>
     BuildRequiredBones(const PoseSkeleton& skeleton, const RequiredBonesInput& input,
                        RequiredBones& out) noexcept;
+    friend ROCKS_ANIMATIONRUNTIME_API Result<void> BuildBoneChains(const PoseSkeleton& skeleton,
+                                                                   Span<const uint16> bones,
+                                                                   RequiredBones& out) noexcept;
+    friend ROCKS_ANIMATIONRUNTIME_API Result<void> FilterRequiredBones(const RequiredBones& source,
+                                                                       Span<const uint8> marks,
+                                                                       RequiredBones& out) noexcept;
 
     Array<uint16> evaluate_;
     Array<uint16> component_;

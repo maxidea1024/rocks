@@ -470,6 +470,8 @@ TEST(AssetPackage_DiagnosticNames) {
           StringView("CorruptPackage"));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StaleIndexTags));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::LocalizedVariantTypeNotSupported));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::AnimationCompositionNotPlayable));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAnimationComposition));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapUvPackFailed));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapSettingAdjusted));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidStreamingSettings));

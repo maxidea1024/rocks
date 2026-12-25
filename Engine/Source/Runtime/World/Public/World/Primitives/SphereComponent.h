@@ -57,9 +57,12 @@ protected:
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "sphereRadius", Edit, Category = "Shape", Min = 0,
-                   Units = "Centimeters")
+    // 편집·경로 쓰기는 setter를 지나 효과를 미룬다. 실행 중 API는 SetSphereRadius다.
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnShapeSizeAssigned", Name = "sphereRadius", Edit,
+                   Category = "Shape", Min = 0, Units = "Centimeters",
+                   Help = "Radius of the sphere.")
     float sphereRadius_ = DefaultSphereRadius;
+    ROCKS_SETTER(AssignSphereRadius, sphereRadius_)
 };
 
 } // namespace rocks

@@ -982,10 +982,11 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
     desc.outerSubsystems = SubsystemLookup();
     desc.beginPlay = false;
     // 여기서부터 새 World의 모드가 정해진다(옛 World를 닫는 hook까지는 SetNetMode가 듣는다).
-    // WorldSubsystem의 Initialize도 권한과 스트리밍 방식을 보게 만들 때 넘긴다(44.9절).
+    // WorldSubsystem의 Initialize도 이 값들을 보게 만들 때 넘긴다(44.9절).
     modeFixed_ = true;
     desc.hasAuthority = netMode_ != NetMode::Client;
     desc.streamingMode = StreamingModeOf(netMode_);
+    desc.isDedicatedServer = IsDedicatedServer();
     auto created = engine_->CreateWorld(desc);
     if (!created) {
         LogOpenFailure(map.name, "CreateWorld", created.Error());

@@ -59,9 +59,12 @@ protected:
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "boxExtent", Edit, Category = "Shape", Min = 0,
-                   Units = "Centimeters", Help = "Half extent of the box on each axis.")
+    // 편집·경로 쓰기는 setter를 지나 효과를 미룬다. 실행 중 API는 SetBoxExtent다.
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnShapeSizeAssigned", Name = "boxExtent", Edit,
+                   Category = "Shape", Min = 0, Units = "Centimeters",
+                   Help = "Half extent of the box on each axis.")
     Vec3d boxExtent_ = Vec3d(DefaultBoxHalfExtent, DefaultBoxHalfExtent, DefaultBoxHalfExtent);
+    ROCKS_SETTER(AssignBoxExtent, boxExtent_)
 };
 
 } // namespace rocks
