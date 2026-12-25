@@ -1118,13 +1118,18 @@ TEST(RendererShaders_StaticLightingPolicyFilter) {
         CHECK(!compiles(skyBytes, terrain, Volume, format));
         CHECK(!compiles(unlitBytes, terrain, Volume, format));
         CHECK(!compiles(litBytes, terrain, Volume, disallowed));
-        for (const char* limited : {"D3D11_SM5", "GLES31_PC"}) {
-            shader::ShaderFormatFacts limitedFormat = FormatFacts(limited);
-            limitedFormat.renderPaths = shader::AllShaderRenderPaths;
-            limitedFormat.staticLighting = true;
-            CHECK(compiles(litBytes, terrain, None, limitedFormat));
-            CHECK(compiles(litBytes, terrain, Volume, limitedFormat) == !isForward);
-            CHECK(compiles(litBytes, staticMesh, Volume, limitedFormat));
+        struct FormatRow {
+            const char* id;
+            bool isLimited;
+        };
+        const FormatRow formats[] = {{"D3D11_SM5", false}, {"GLES31_PC", true}};
+        for (const FormatRow& row : formats) {
+            shader::ShaderFormatFacts other = FormatFacts(row.id);
+            other.renderPaths = shader::AllShaderRenderPaths;
+            other.staticLighting = true;
+            CHECK(compiles(litBytes, terrain, None, other));
+            CHECK(compiles(litBytes, terrain, Volume, other) == (!row.isLimited || !isForward));
+            CHECK(compiles(litBytes, staticMesh, Volume, other));
         }
 
         for (const uint64 skinned :
@@ -1193,7 +1198,7 @@ TEST(RendererShaders_StaticLightingPolicyFilterForTranslucentAndWater) {
         format.staticLighting = true;
         shader::ShaderFormatFacts disallowed = format;
         disallowed.staticLighting = false;
-        const bool isLimited = id == StringView("D3D11_SM5") || id == StringView("GLES31_PC");
+        const bool isLimited = id == StringView("GLES31_PC");
         CHECK(render::StaticLightingPassFitsFormat(render::StaticLightingPass::Translucent,
                                                    staticMesh, format) == !isLimited);
         const uint64 terrain = render::TerrainVertexInputName.hash;

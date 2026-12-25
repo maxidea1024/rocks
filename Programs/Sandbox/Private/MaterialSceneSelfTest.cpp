@@ -13384,11 +13384,10 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         printf("    scene LM %s\n", layeredStorage ? "Deferred, layered storage"
                                     : path == render::RenderPath::Deferred ? "Deferred"
                                                                            : "Forward+");
-        // D3D11·GLES 형식의 Forward+는 텍스처 자리가 없어 하늘 가림을 읽지 않는다(30.6.12절).
+        // GLES 형식의 Forward+는 텍스처 자리가 없어 하늘 가림을 읽지 않는다(30.6.12절).
         const graphics::Backend backend = device.Info().backend;
         const bool readsSkyOcclusion =
-            path == render::RenderPath::Deferred ||
-            (backend != graphics::Backend::D3D11 && backend != graphics::Backend::OpenGL);
+            path == render::RenderPath::Deferred || backend != graphics::Backend::OpenGL;
         CheckLightmapScene(images, path == render::RenderPath::Deferred, layeredStorage, readsMasks,
                            readsSkyOcclusion, &Check);
     }
@@ -17313,8 +17312,6 @@ void RunTranslucentShadowScene(graphics::Device& device, Allocator& allocator,
     const Vec3d towardLight = TranslucentShadowSceneLight().direction;
     const double transmission =
         1.0 - TranslucentVolumeSceneOpacity * TranslucentShadowSceneDensityScale;
-    // D3D11 Deferred 조명은 반투명 그림자를 받지 않는다(SRV 16장 — 52.12절 개정 596, 벽 비율 1).
-    const bool wallReceives = device.Info().backend != graphics::Backend::D3D11;
     uint32 wallPixels = 0;
     uint32 wallShadowed = 0;
     uint32 wallBad = 0;
@@ -17389,9 +17386,7 @@ void RunTranslucentShadowScene(graphics::Device& device, Allocator& allocator,
                     if (covered == 1) {
                         const double fade = shadows[index]->fadeAlpha;
                         covers = true;
-                        expected = wallReceives
-                                       ? math::Min(expected, 1.0 + (transmission - 1.0) * fade)
-                                       : expected;
+                        expected = math::Min(expected, 1.0 + (transmission - 1.0) * fade);
                     }
                 }
 

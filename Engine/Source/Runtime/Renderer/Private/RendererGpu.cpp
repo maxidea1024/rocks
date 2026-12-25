@@ -10821,7 +10821,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (!deferred) {
-                // 물체별 반투명 그림자 받기(52.12절 TLV6c4 — D3D11·OpenGL ES 형식의 셰이더는
+                // 물체별 반투명 그림자 받기(52.12절 TLV6c4 — OpenGL ES 형식의 셰이더는
                 // 읽지 않는다)다.
                 if (auto used =
                         useTranslucentShadowAtlas(baseAccesses, baseParameters->translucentShadow);

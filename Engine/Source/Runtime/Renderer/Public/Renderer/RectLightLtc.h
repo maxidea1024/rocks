@@ -20,7 +20,7 @@ namespace rocks::render {
 
 // 표 한 변 칸 수(UE GGX_LTC_Size)와 형식(UE PF_FloatRGBA·PF_G16R16F)이다.
 inline constexpr uint32 LtcTableSize = 64;
-// GPU 표는 한 장이다: 64 × 128 RGBA16Float, 행 0–63 역행렬, 행 64–127 진폭(x, y, 0, 0) — D3D11
+// GPU 표는 한 장이다: 64 × 128 RGBA16Float, 행 0–63 역행렬, 행 64–127 진폭(x, y, 0, 0) — GLES
 // 텍스처 16개 한도(ShaderSystem 7.2절 4항) 때문에 UE의 두 장(GGXLTCMat·GGXLTCAmp)을 합쳤다.
 // 셰이더는 칸 중심 UV로 읽으므로 두 절반 사이로 bilinear가 새지 않는다.
 inline constexpr graphics::PixelFormat LtcTableFormat = graphics::PixelFormat::RGBA16Float;

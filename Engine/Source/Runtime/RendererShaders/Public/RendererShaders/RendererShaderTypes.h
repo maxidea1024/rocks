@@ -1268,7 +1268,7 @@ enum class StaticLightingPass : uint8 {
 };
 
 // 이 pass의 화소 셰이더에 구운 조명 텍스처를 묶을 자리가 있는 형식인가다(30.7.9절 RL18). 텍스처
-// 상한이 16장인 형식(D3D11, GLES)에서 TranslucentPass와 지형의 ForwardOpaque는 조명 자원만으로
+// 상한이 16장인 형식(GLES)에서 TranslucentPass와 지형의 ForwardOpaque는 조명 자원만으로
 // 자리가 거의 차서 거짓이고, 정책 없이 그린다.
 ROCKS_RENDERERSHADERS_API bool
 StaticLightingPassFitsFormat(StaticLightingPass pass, shader::VertexInputTypeId vertexInputType,

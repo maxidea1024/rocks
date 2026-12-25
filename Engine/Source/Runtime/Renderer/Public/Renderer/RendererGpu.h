@@ -190,7 +190,7 @@ inline constexpr graphics::PixelFormat RendererGBufferCFormat =
 inline constexpr graphics::PixelFormat RendererGBufferDFormat = graphics::PixelFormat::RGBA8Unorm;
 inline constexpr uint32 RendererGBufferDTarget = 4;
 // GBuffer E(구운 그림자 채널 넷 — 30.6.7절 RS7e2b)다. D와 형식·크기가 같아 한 텍스처 배열의 두
-// 층이다. Deferred 조명 pass가 텍스처 한 자리로 둘을 읽는다(D3D11 단계당 16장). E가 있는 view는 D
+// 층이다. Deferred 조명 pass가 텍스처 한 자리로 둘을 읽는다(GLES 단계당 16장). E가 있는 view는 D
 // 층도 있다.
 inline constexpr uint32 RendererGBufferETarget = 5;
 inline constexpr uint32 GBufferCustomDataLayer = 0;

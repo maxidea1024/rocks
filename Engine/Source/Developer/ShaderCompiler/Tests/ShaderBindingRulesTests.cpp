@@ -16,7 +16,7 @@
 // 워커 바인딩 정규화 시험이다(Docs/Design/ShaderSystem 16.1절 SSD29–SSD33 SH2b1, 7.3절 — 실제
 // DXC·FXC· spirv-val을 관리자로 부른다): (a) D3D12·D3D11 FXC·Vulkan에서 리플렉션 오프셋 = 규칙
 // 오프셋 = C++ 오프셋(루트 상수와 상수 버퍼, 값 1 대조)과 표가 다르면 모든 형식 오류, (b) 텍스처
-// 17장을 공유 샘플러로 쓰는 PS가 넓은 형식에서 통과하고 D3D11_SM5만 오류, (f) 스칼라
+// 17장을 공유 샘플러로 쓰는 PS가 넓은 형식에서 통과하고 GLES31_PC만 오류, (f) 스칼라
 // 배열·float3x3·이름 없는 전역(모든 형식)과 bool(D3D 형식 — SPIR-V 경로는 DXC가 uint로 바꿔 구별할
 // 수 없다)의 컴파일 거부, (g) Vulkan 단계 사이 location이 선언 순서가 아니라 TEXCOORDn이고 정점
 // 입력이 ATTRIBUTEn이며 고쳐 쓴 모듈이 spirv-val을 통과한다, (h) 짝 없는 샘플러의 모든 형식 오류.
@@ -217,9 +217,9 @@ constexpr ShaderParameterLayout BindLayouts[] = {
     {"Draw", true, sizeof(DrawConstantsCpp), DrawMembers},
     {"View", false, sizeof(ViewCpp), ViewMembers}};
 
-// 관리자 시험 한 벌에 D3D11_SM5 snapshot과 시험 원문을 더한다.
+// 관리자 시험 한 벌에 D3D11_SM5·GLES31_PC snapshot과 시험 원문을 더한다.
 struct BindingCase {
-    BindingCase() noexcept : d3d11(TestAllocator()) {
+    BindingCase() noexcept : d3d11(TestAllocator()), gles(TestAllocator()) {
     }
 
     bool Make(const char* tag, const char*& skip) noexcept {
@@ -238,6 +238,8 @@ struct BindingCase {
             test.fixture.Write("Project/Shaders/PixelStorage.rsf", PixelStorageSource));
         SHADER_MANAGER_TEST_REQUIRE(
             LoadShaderFormatSnapshot(ShaderFormatDirectory, "D3D11_SM5", d3d11));
+        SHADER_MANAGER_TEST_REQUIRE(
+            LoadShaderFormatSnapshot(ShaderFormatDirectory, "GLES31_PC", gles));
         return true;
     }
 
@@ -256,6 +258,7 @@ struct BindingCase {
 
     ManagerCase test;
     ShaderFormatSnapshot d3d11;
+    ShaderFormatSnapshot gles;
 };
 
 bool Compile(BindingCase& binding, const char* work, Span<const ShaderCompileJob> jobs,
@@ -524,7 +527,7 @@ TEST(ShaderBindingRules_WorkerRejectsCounterexamplesAndNarrowFormats) {
         }
     }
 
-    // 텍스처 17장(공유 샘플러): 128장 형식 통과, D3D11_SM5만 오류(7.3절 (b)·(h)).
+    // 텍스처 17장(공유 샘플러): 128장 형식 통과, GLES31_PC만 오류(7.3절 (b)·(h)).
     char wide[2048];
     int written = snprintf(wide, sizeof(wide), "SamplerState SharedWrapSampler;\n");
     for (int index = 0; index < 17; ++index) {
@@ -549,6 +552,9 @@ TEST(ShaderBindingRules_WorkerRejectsCounterexamplesAndNarrowFormats) {
             binding.Job(*format, "/Project/Wide.rsf", "WidePS", ShaderStagePixel)));
     }
 
+    REQUIRE(jobs.TryPushBack(
+        binding.Job(binding.gles, "/Project/Wide.rsf", "WidePS", ShaderStagePixel)));
+
     Array<ShaderCompileJobResult> results(TestAllocator());
     REQUIRE(Compile(binding, "BadWork", jobs.View(), results));
     usize index = 0;
@@ -567,11 +573,13 @@ TEST(ShaderBindingRules_WorkerRejectsCounterexamplesAndNarrowFormats) {
     }
 
     ShaderBindingLayout layout(TestAllocator());
-    CHECK(ReadLayout(results[wideFirst], layout));
-    CHECK(layout.resources.Size() == 18);
+    for (usize format = 0; format < 3; ++format) {
+        CHECK(ReadLayout(results[wideFirst + format], layout));
+        CHECK(layout.resources.Size() == 18);
+    }
+
     CHECK(
-        Failed(results[wideFirst + 1], "sampled texture count 17 exceeds the D3D11_SM5 limit 16"));
-    CHECK(ReadLayout(results[wideFirst + 2], layout));
+        Failed(results[wideFirst + 3], "sampled texture count 17 exceeds the GLES31_PC limit 16"));
 }
 
 TEST(ShaderBindingRules_WorkerFeaturesPairsAndFallback) {

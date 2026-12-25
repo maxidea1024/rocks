@@ -65,7 +65,7 @@
 #endif
 #define DIRECT_LIGHTING_CLOUD_SHADOW 2
 // 이종 볼륨은 그 CS가 요구하는 typed UAV load 형식(지금 D3D12_SM6)에서만 그려지므로 다른 형식의 반투명 pass는 HV
-// 그림자·합성 자원을 읽지 않는다(16장 형식 D3D11·GLES의 렌더러 텍스처 예산 — 결정 RN13, 47.5e절 개정 514).
+// 그림자·합성 자원을 읽지 않는다(16장 형식 GLES의 렌더러 텍스처 예산 — 결정 RN13, 47.5e절 개정 514).
 #define TRANSLUCENT_HETEROGENEOUS_VOLUMES ROCKS_FEATURE_TYPED_UAV_LOAD
 // 이종 볼륨 Beer 그림자(47.5e절 HV6a — UE 반투명 조명 볼륨 주입 대응, 픽셀마다)다.
 #define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW TRANSLUCENT_HETEROGENEOUS_VOLUMES

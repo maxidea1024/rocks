@@ -13,9 +13,8 @@
 #define RENDER_PATH_FORWARD_PLUS 1
 #define MATERIAL_SUPPLY_SCENE 1
 #define MATERIAL_SUPPLY_DBUFFER 1
-// 물체별 반투명 그림자 받기(52.12절 TLV6c4)다. D3D11(SRV 16장 결정 RN13 — 조명 11·DBuffer 3·SSR 2에 더할 자리가
-// 없다)과 OpenGL ES(UE ES3.1 — 반투명 그림자 없음) 형식은 받지 않는다.
-#if defined(ROCKS_BACKEND_D3D11) || defined(ROCKS_BACKEND_GLES)
+// 물체별 반투명 그림자 받기(52.12절 TLV6c4)다. OpenGL ES 형식은 받지 않는다(UE ES3.1 — 반투명 그림자 없음).
+#if defined(ROCKS_BACKEND_GLES)
 #define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 0
 #else
 #define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 1
@@ -40,23 +39,15 @@
 #define FORWARD_STATIC_LIGHTING_MARKS StaticLightingPolicyMarks(MaterialPassInstance.flags)
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
-// D3D11·GLES 형식의 라이트맵 정책은 텍스처 16장(결정 RN13)이 차서 하늘 가림을 읽지 않는다: 조명 11 + DBuffer 3 + 계수 1 + 그림자 1이다
-// (30.6.12절). sky 확산은 가림 없이 더한다.
-#if defined(ROCKS_BACKEND_D3D11) || defined(ROCKS_BACKEND_GLES)
+// GLES 형식의 라이트맵 정책은 텍스처 16장(결정 RN13)이 차서 하늘 가림을 읽지 않는다(30.6.12절). sky 확산은 가림
+// 없이 더한다.
+#if defined(ROCKS_BACKEND_GLES)
 #define LIGHTMAP_READS_SKY_OCCLUSION 0
 #endif
 #include "/Engine/Private/BasePass/BasePassStaticLighting.rsh"
 #endif
 // Forward+ screen-space 반사 설정(34.2절 RS10d — 생성 머티리얼 원문이 설정을 읽은 머티리얼만 정의, 기본 0)이다.
 #ifndef FORWARD_SCREEN_SPACE_REFLECTIONS
-#define FORWARD_SCREEN_SPACE_REFLECTIONS 0
-#endif
-// D3D11 형식의 지형 정점 입력은 forward SSR을 컴파일하지 않는다(34.2절 RS10d, 개정 514): typed buffer도 SRV로 세는
-// D3D11에서 Forward+ 조명 11·DBuffer 3·heightmap 1에 SSR 2장을 더하면 17장으로 결정 RN13의 16장을 넘는다. 지형은
-// 대개 SSR 거칠기 컷(r ≤ 0.5 × MaxRoughness) 밖이다. 라이트맵과 볼륨 정책도 두 장을 더 쓰므로 같다(30.6.12절).
-#if FORWARD_SCREEN_SPACE_REFLECTIONS && defined(ROCKS_BACKEND_D3D11) &&                                                \
-    (defined(VERTEX_INPUT_TERRAIN) || STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE)
-#undef FORWARD_SCREEN_SPACE_REFLECTIONS
 #define FORWARD_SCREEN_SPACE_REFLECTIONS 0
 #endif
 #if FORWARD_SCREEN_SPACE_REFLECTIONS

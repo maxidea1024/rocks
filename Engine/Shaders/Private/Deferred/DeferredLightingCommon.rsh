@@ -24,13 +24,8 @@
 #define DIRECT_LIGHTING_TRANSMISSION 1
 // UE SUPPORT_CONTACT_SHADOWS — 광원별 pass 광원의 contact shadow(34.2절 RS10e — Forward+·반투명은 없다, UE).
 #define DIRECT_LIGHTING_CONTACT_SHADOWS 1
-// 물체별 반투명 그림자 받기(52.12절 TLV6c4 — UE TShadowProjectionFromTranslucencyPS)다. D3D11은 SRV 16장(결정
-// RN13 — 깊이·GBuffer 5·AO·조명 6·구름 그림자 2·HV 2)에 자리가 없어 받지 않는다(Forward+와 같은 차이).
-#if defined(ROCKS_BACKEND_D3D11)
-#define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 0
-#else
+// 물체별 반투명 그림자 받기(52.12절 TLV6c4 — UE TShadowProjectionFromTranslucencyPS)다.
 #define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 1
-#endif
 #define CONTACT_SHADOW_DEPTH sceneDepth
 #define CONTACT_SHADOW_GBUFFER_A gbufferA
 #define CONTACT_SHADOW_GBUFFER_B gbufferB
@@ -79,7 +74,7 @@ float DeferredScreenAmbientOcclusion(int2 pixel) {
 float4 DeferredGBufferCustomData(uint shadingModel, int2 pixel) {
     float4 customData = float4(0.0, 0.0, 0.0, 0.0);
 #if !LAYERED_SLAB_SHADING
-    // closure 조명은 모델 값을 단어에서 읽는다(D3D11 SRV 16장 — D 자리를 단어 배열이 쓴다).
+    // closure 조명은 모델 값을 단어에서 읽는다(D 자리를 단어 배열이 쓴다).
     [branch] if (ShadingModelUsesCustomData(shadingModel)) {
         uint width = 0u;
         uint height = 0u;
