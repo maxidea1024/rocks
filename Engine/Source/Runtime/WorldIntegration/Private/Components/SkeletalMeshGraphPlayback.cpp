@@ -5,6 +5,8 @@
 #include <AnimationGraph/AnimationGraphMesh.h>
 #include <AnimationGraph/AnimationGraphProgram.h>
 #include <AnimationGraph/AnimationGraphWarning.h>
+#include <AnimationGraph/AnimationProgramLimits.h>
+#include <AnimationGraph/AnimationStateWarning.h>
 #include <AnimationRuntime/CurveSet.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <Core/Assert.h>
@@ -106,7 +108,7 @@ Result<uint32> FindDeclared(const AnimationGraphData& data, Name name,
 
 SkeletalMeshGraphPlayback::SkeletalMeshGraphPlayback(Allocator& allocator) noexcept
     : allocator_(allocator), given_(allocator), values_(allocator), startEvents_(allocator),
-      events_(allocator), pose_(allocator) {
+      events_(allocator), startChanges_(allocator), changes_(allocator), pose_(allocator) {
 }
 
 // --- 자료 ---
@@ -304,6 +306,7 @@ void SkeletalMeshGraphPlayback::Stop() noexcept {
     instance_.Reset();
     binding_.Reset();
     startEvents_.Clear();
+    startChanges_.Clear();
     ClearEvents();
 }
 
@@ -340,22 +343,64 @@ Result<void> SkeletalMeshGraphPlayback::Update(const AnimationGraphStep& step) n
     return updated;
 }
 
+void SkeletalMeshGraphPlayback::ReportStateWarnings(const SkinnedMeshShared& mesh) const noexcept {
+    for (const AnimationStateWarning& warning : Instance().StateWarnings()) {
+        const NameLease machine = MeshNameText(mesh, warning.machine);
+        switch (warning.kind) {
+        case AnimationStateWarningKind::EntryBlocked:
+            Log::Warning(skeletal_mesh_graph_playback::LogSkeletalMeshGraphPlayback,
+                         "Animation graph {Asset} state machine {Machine} cannot leave the "
+                         "junction it starts at; it shows the reference pose until a transition "
+                         "is allowed",
+                         asset_, machine.View());
+            break;
+        case AnimationStateWarningKind::TooManyTransitions:
+            Log::Warning(skeletal_mesh_graph_playback::LogSkeletalMeshGraphPlayback,
+                         "Animation graph {Asset} state machine {Machine} blends more than {Limit} "
+                         "transitions at once; the oldest one ended early",
+                         asset_, machine.View(), AnimationMaxActiveTransitions);
+            break;
+        }
+    }
+}
+
 // --- 이벤트 ---
 
 Result<void> SkeletalMeshGraphPlayback::KeepStartEvents() noexcept {
     startEvents_.Clear();
-    return startEvents_.TryAppend(Instance().Events());
+    startChanges_.Clear();
+    if (auto kept = startEvents_.TryAppend(Instance().Events()); !kept) {
+        return kept;
+    }
+
+    auto kept = startChanges_.TryAppend(Instance().StateChanges());
+    if (!kept) {
+        startEvents_.Clear();
+    }
+
+    return kept;
 }
 
 Result<void> SkeletalMeshGraphPlayback::KeepEvents() noexcept {
     const Span<const QueuedClipEvent> updated = Instance().Events();
+    const Span<const AnimationStateChange> changed = Instance().StateChanges();
     events_.Clear();
     hasEvents_ = false;
-    if (auto reserved = events_.TryReserve(startEvents_.Size() + updated.Size()); !reserved) {
+    auto reserved = events_.TryReserve(startEvents_.Size() + updated.Size());
+    if (reserved) {
+        // 아직 내지 않은 앞 갱신의 기록 뒤에 붙인다.
+        reserved = changes_.TryReserve(changes_.Size() + startChanges_.Size() + changed.Size());
+    }
+
+    if (!reserved) {
         startEvents_.Clear();
+        startChanges_.Clear();
         return reserved;
     }
 
+    (void)changes_.TryAppend(startChanges_.View());
+    (void)changes_.TryAppend(changed);
+    startChanges_.Clear();
     (void)events_.TryAppend(startEvents_.View());
     const usize startCount = startEvents_.Size();
     startEvents_.Clear();
@@ -380,6 +425,10 @@ Result<void> SkeletalMeshGraphPlayback::KeepEvents() noexcept {
 
     hasEvents_ = true;
     return Result<void>::Success();
+}
+
+Array<AnimationStateChange> SkeletalMeshGraphPlayback::TakeStateChanges() noexcept {
+    return Move(changes_);
 }
 
 // --- 평가 ---

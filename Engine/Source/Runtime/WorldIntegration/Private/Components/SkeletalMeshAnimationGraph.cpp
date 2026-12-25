@@ -255,6 +255,24 @@ Optional<Name> SkeletalMeshComponent::AnimationParameterName(Name name) const no
     return found ? Optional<Name>(found->name) : Optional<Name>();
 }
 
+// --- 상태 기계(16.11절) ---
+
+Optional<Name> SkeletalMeshComponent::CurrentAnimationState(Name machine) const noexcept {
+    return IsAnimationGraphPlaying() ? graphPlayback_->Instance().CurrentState(machine)
+                                     : Optional<Name>();
+}
+
+Optional<float> SkeletalMeshComponent::AnimationStateWeight(Name machine,
+                                                            Name state) const noexcept {
+    return IsAnimationGraphPlaying() ? graphPlayback_->Instance().StateWeight(machine, state)
+                                     : Optional<float>();
+}
+
+Optional<double> SkeletalMeshComponent::AnimationStateSeconds(Name machine) const noexcept {
+    return IsAnimationGraphPlaying() ? graphPlayback_->Instance().StateSeconds(machine)
+                                     : Optional<double>();
+}
+
 // --- 수명(15.5절) ---
 
 void SkeletalMeshComponent::OpenAnimationGraph() noexcept {
@@ -381,6 +399,7 @@ Result<void> SkeletalMeshComponent::UpdateAnimationGraph(double seconds, bool is
     const bool isEverything = rootMotionMode_ == rocks::RootMotionMode::Everything;
     AnimationGraphStep step;
     step.deltaSeconds = seconds;
+    step.worldSeconds = GetWorld().Clock().GameTimeSeconds();
     step.compositions = animationCompositions_ ? &animationCompositions_->Player() : nullptr;
     step.extractRootMotion = isEverything && !isStarting;
     step.lockRoot = isEverything || rootMotionMode_ == rocks::RootMotionMode::Discard;
@@ -389,6 +408,8 @@ Result<void> SkeletalMeshComponent::UpdateAnimationGraph(double seconds, bool is
     if (auto updated = graphPlayback_->Update(step); !updated) {
         return updated;
     }
+
+    graphPlayback_->ReportStateWarnings(*LoadedSkinnedMesh());
 
     // Slot 노드가 읽었거나, 그래프에 보이지 않아 섞을 것이 없는 요청이다.
     if (animationCompositions_) {

@@ -465,6 +465,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationStateChange::machine",
+      "id": "cca24dd13f314e9091988290d561770f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateChange::next",
+      "id": "d0341e6117dc4256bf4aee19f55d5f10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateChange::previous",
+      "id": "67532d93c0b44a82a9c1c1a9d7723146",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationStateJunctionProperties::name",
       "id": "6a816b3b20fd44f2b00fac911239902e",
       "aliases": [],
@@ -1006,6 +1027,13 @@
       "kind": "type",
       "name": "rocks::AnimationStateAliasProperties",
       "id": "c64e00cc456f4ae994164d6c94d1e026",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationStateChange",
+      "id": "b55041a4060a41dd999acd74298f9bd7",
       "aliases": [],
       "retired": false
     },

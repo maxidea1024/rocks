@@ -4,6 +4,7 @@
 #include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Animation/RootMotionMode.h>
 #include <AnimationGraph/AnimationGraph.h>
+#include <AnimationGraph/AnimationStateChange.h>
 #include <AnimationRuntime/Blend/AnimationBlendEventHit.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
@@ -913,6 +914,29 @@ public:
     Optional<Vec2> AnimationParameterVec2(Name name) const noexcept;
     Optional<Vec3> AnimationParameterVec3(Name name) const noexcept;
     Optional<Name> AnimationParameterName(Name name) const noexcept;
+
+    // 그래프에 있는 상태 기계의 지금 상태다(UE GetCurrentStateName). 이름은 그래프에서 준 상태
+    // 기계의 이름이다. 아직 갱신하지 않았거나 분기점에 머물면 빈 이름이다. 그래프를 재생하지
+    // 않거나 그런 상태 기계가 없으면 비어 있다.
+    //
+    // 사용 예:
+    //   const Optional<Name> state = mesh.CurrentAnimationState(locomotion);
+    //   const bool isLanding = state && *state == landing;
+    Optional<Name> CurrentAnimationState(Name machine) const noexcept;
+    // 마지막 갱신에서 상태가 상태 기계 안에서 차지한 비율이다(0–1, UE GetInstanceStateWeight).
+    // 섞이는 동안에는 여러 상태가 0보다 크다. 그런 상태 기계나 상태가 없으면 비어 있다.
+    Optional<float> AnimationStateWeight(Name machine, Name state) const noexcept;
+    // 지금 상태에 머문 시간(초)이다(UE GetInstanceCurrentStateElapsedTime). 그런 상태 기계가 없으면
+    // 비어 있다.
+    Optional<double> AnimationStateSeconds(Name machine) const noexcept;
+
+    // 상태 기계의 지금 상태가 바뀌었다. 그 프레임의 clipEvent보다 먼저 온다. 첫 상태에 들어간 것도
+    // 오고, 한 프레임에 여러 상태를 지나면 지난 순서로 모두 온다. suppressNotifyEventDispatch와
+    // 상관없다. 처리기는 같은 컴포넌트 API를 불러도 된다.
+    //
+    // 사용 예: AnimationStateChange.h.
+    ROCKS_PROPERTY(Category = "Animation", Params = "mesh,change")
+    Event<WeakObjectRef<SkeletalMeshComponent>, const AnimationStateChange&> animationStateChanged;
 
     // 그래프 로드 통지가 사본을 넣는다(시험과 AssetManager 없는 호스트도 부른다). 앞 사본의 구간
     // 이벤트를 끝내고, 메시가 있으면 바로 시작한다. 재생하지 못하면 Error 로그를 내고 참조 pose로
@@ -1941,8 +1965,9 @@ private:
     // seconds(globalAnimRateScale을 곱한 값)만큼 갱신한다. isStarting이면 root motion을
     // 뽑지 않는다. 오류: 할당 실패.
     Result<void> UpdateAnimationGraph(double seconds, bool isStarting) noexcept;
-    // 마지막 갱신의 이벤트를 낸다.
-    void SendAnimationGraphEvents() noexcept;
+    // 마지막 갱신에서 상태가 바뀐 것을 내고, sendsClipEvents면 이벤트를 낸다.
+    void SendAnimationGraphEvents(bool sendsClipEvents) noexcept;
+    void BroadcastStateChanges(Span<const AnimationStateChange> changes) noexcept;
     // 그래프의 pose를 local의 required 평가 목록 칸에 쓴다. isQuery면 관성을 뺀 자세이고 다음
     // 평가를 바꾸지 않는다. 오류: AnimationGraphInstance::Evaluate와 같다.
     Result<void> EvaluateAnimationGraph(const SkinnedMeshShared& mesh,

@@ -1,5 +1,7 @@
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
+#include <AnimationGraph/AnimationStateChange.generated.h>
+#include <AnimationGraph/AnimationStateChange.h>
 #include <AnimationRuntime/Blend/AnimationBlendExtraction.h>
 #include <AnimationRuntime/ClipEventExtraction.h>
 #include <AnimationRuntime/ClipEventFilterContext.h>
@@ -162,7 +164,8 @@ bool SkeletalMeshComponent::BroadcastQueuedEvents(
     return true;
 }
 
-void SkeletalMeshComponent::SendAnimationGraphEvents() noexcept {
+void SkeletalMeshComponent::SendAnimationGraphEvents(bool sendsClipEvents) noexcept {
+    // 갱신이 실패했으면 이벤트가 없고, 그때는 진행 중인 구간도 그대로 둔다.
     if (!graphPlayback_ || !graphPlayback_->HasEvents()) {
         return;
     }
@@ -170,23 +173,31 @@ void SkeletalMeshComponent::SendAnimationGraphEvents() noexcept {
     // 처리기가 그래프를 바꿔도 이번 목록과 자료가 살아 있게 옮겨 담는다.
     const SkeletalMeshAnimationSource source = AnimationSource();
     ROCKS_ASSERT(source.graph && !clipEventsDispatching_);
+    const Array<AnimationStateChange> changes = graphPlayback_->TakeStateChanges();
     clipEventQueue_.Clear();
-    const auto taken = clipEventQueue_.TryAppend(graphPlayback_->Events());
-    graphPlayback_->ClearEvents();
-    if (!taken) {
-        Log::Warning(LogSkeletalMeshClipEvents,
-                     "Animation graph {Asset} events could not be queued: {Error}", source.asset,
-                     ErrorCodeName(taken.Error()));
-        return;
+    if (sendsClipEvents) {
+        if (auto taken = clipEventQueue_.TryAppend(graphPlayback_->Events()); !taken) {
+            sendsClipEvents = false;
+            Log::Warning(LogSkeletalMeshClipEvents,
+                         "Animation graph {Asset} events could not be queued: {Error}",
+                         source.asset, ErrorCodeName(taken.Error()));
+        }
     }
 
-    if (clipEventQueue_.IsEmpty() && clipEventTracker_.Active().IsEmpty()) {
+    graphPlayback_->ClearEvents();
+    sendsClipEvents =
+        sendsClipEvents && (!clipEventQueue_.IsEmpty() || !clipEventTracker_.Active().IsEmpty());
+    if (changes.IsEmpty() && !sendsClipEvents) {
         return;
     }
 
     clipEventsDispatching_ = true;
     clipEventSource_ = source.Identity();
-    (void)BroadcastQueuedEvents(source);
+    BroadcastStateChanges(changes.View());
+    if (sendsClipEvents) {
+        (void)BroadcastQueuedEvents(source);
+    }
+
     // 처리기가 그래프를 바꿨으면 이번 목록을 다 낸 뒤 끝낸다.
     if (clipEventEndPending_) {
         clipEventEndPending_ = false;
@@ -195,6 +206,22 @@ void SkeletalMeshComponent::SendAnimationGraphEvents() noexcept {
 
     clipEventSource_ = nullptr;
     clipEventsDispatching_ = false;
+}
+
+void SkeletalMeshComponent::BroadcastStateChanges(
+    Span<const AnimationStateChange> changes) noexcept {
+    World& world = GetWorld();
+    const EventContext context{world.Objects(), world.Access(), Handle()};
+    for (const AnimationStateChange& change : changes) {
+        // 처리기가 컴포넌트를 파괴했으면 멈춘다.
+        const auto state = world.GetComponentState(Handle());
+        if (!state || state.Value() == ComponentState::PendingDestroy) {
+            return;
+        }
+
+        animationStateChanged.Broadcast(context, WeakObjectRef<SkeletalMeshComponent>(Handle()),
+                                        change);
+    }
 }
 
 void SkeletalMeshComponent::EndActiveClipEvents(
@@ -280,6 +307,19 @@ void SkeletalMeshComponent::BroadcastClipEvents(
         }
 
         const QueuedClipEvent& queued = dispatched.event;
+        // 상태 기계의 알림이다. 클립에 없는 이벤트라 이름만 있다.
+        if (!queued.name.IsNone()) {
+            SkeletalMeshClipEvent notice;
+            notice.phase = phase;
+            notice.name = queued.name;
+            clipEvent.Broadcast(context, WeakObjectRef<SkeletalMeshComponent>(Handle()), notice);
+            if (canCall()) {
+                BroadcastScriptClipEvent(notice);
+            }
+
+            continue;
+        }
+
         const AnimationClipData* clip = source.FindClip(queued.source);
         if (clip == nullptr || queued.eventIndex >= clip->events.Size()) {
             // tracker는 이 클립 사본의 queue만 받는다(클립을 바꾸기 전에 끝을 낸다) — 계약

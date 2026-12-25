@@ -4,6 +4,7 @@
 #include <AnimationGraph/AnimationGraphEvaluation.h>
 #include <AnimationGraph/AnimationGraphInstance.h>
 #include <AnimationGraph/AnimationGraphStep.h>
+#include <AnimationGraph/AnimationStateChange.h>
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <AnimationRuntime/Pose.h>
 #include <AnimationRuntime/QueuedClipEvent.h>
@@ -24,9 +25,9 @@ class RequiredBones;
 struct SkinnedMeshShared;
 
 // SkeletalMeshComponent 하나가 애니메이션 그래프를 재생하는 상태다(Docs/Design/AnimationGraph
-// 15.5절). 자료, 메시와의 연결, 인스턴스, 게임이 준 파라미터 값, 아직 내지 않은 이벤트를 갖는다.
-// 컴포넌트가 그래프를 처음 쓸 때 만들고 컴포넌트와 함께 없앤다. 이벤트 처리기가 그래프를 바꾸는
-// 동안에도 이 객체는 남는다.
+// 15.5절). 자료, 메시와의 연결, 인스턴스, 게임이 준 파라미터 값, 아직 내지 않은 이벤트와 상태가
+// 바뀐 기록을 갖는다. 컴포넌트가 그래프를 처음 쓸 때 만들고 컴포넌트와 함께 없앤다. 이벤트 처리기가
+// 그래프를 바꾸는 동안에도 이 객체는 남는다.
 //
 // 사용 예:
 //   playback.SetData(graph, shared);
@@ -91,7 +92,7 @@ public:
                        Span<const AnimationGraphParameterValue> initial) noexcept;
     // 시작하지 못했다. 자료나 메시가 바뀔 때까지 CanStart가 거짓이다.
     void Fail(const SkinnedMeshShared& mesh) noexcept;
-    // 인스턴스와 아직 내지 않은 이벤트를 버린다. 자료와 게임이 준 값은 남는다.
+    // 인스턴스와 아직 내지 않은 이벤트, 상태가 바뀐 기록을 버린다. 자료와 게임이 준 값은 남는다.
     void Stop() noexcept;
 
     // 계약(ROCKS_ASSERT): 재생 중이다. 아래도 같다.
@@ -101,13 +102,16 @@ public:
 
     // 파라미터를 넣고 갱신한다. 오류: AnimationGraphInstance::Update와 같다.
     Result<void> Update(const AnimationGraphStep& step) noexcept;
+    // 방금 갱신에서 상태 기계가 알린 것을 Warning 로그로 낸다.
+    void ReportStateWarnings(const SkinnedMeshShared& mesh) const noexcept;
 
     // --- 이벤트 ---
 
-    // 시작할 때의 갱신에서 나온 이벤트를 적어 둔다. 다음 KeepEvents가 앞에 붙인다. 오류: 할당
-    // 실패. 그때 이벤트는 사라진다.
+    // 시작할 때의 갱신에서 나온 이벤트와 상태가 바뀐 기록을 적어 둔다. 다음 KeepEvents가 앞에
+    // 붙인다. 오류: 할당 실패. 그때 둘 다 사라진다.
     Result<void> KeepStartEvents() noexcept;
-    // 방금 갱신에서 나온 이벤트를 Events에 둔다. 오류: 할당 실패. 그때 이벤트는 사라진다.
+    // 방금 갱신에서 나온 이벤트를 Events에, 상태가 바뀐 기록을 TakeStateChanges에 둔다. 오류:
+    // 할당 실패. 그때 둘 다 사라진다.
     Result<void> KeepEvents() noexcept;
 
     // 낼 이벤트가 있는지다. 이번 갱신에 이벤트가 하나도 없어도 참이다. 진행 중이던 구간 이벤트가
@@ -120,9 +124,14 @@ public:
         return events_.View();
     }
 
+    // 상태가 바뀐 기록을 일어난 순서로 꺼낸다. 이벤트와 따로 비워진다.
+    Array<AnimationStateChange> TakeStateChanges() noexcept;
+
+    // 이벤트와 상태가 바뀐 기록을 버린다. 시작할 때의 것은 남는다.
     void ClearEvents() noexcept {
         events_.Clear();
         hasEvents_ = false;
+        changes_.Clear();
     }
 
     // --- 평가 ---
@@ -155,6 +164,8 @@ private:
     Array<QueuedClipEvent> startEvents_;
     Array<QueuedClipEvent> events_;
     bool hasEvents_ = false;
+    Array<AnimationStateChange> startChanges_;
+    Array<AnimationStateChange> changes_;
 
     Pose pose_;
 };

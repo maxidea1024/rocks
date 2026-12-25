@@ -269,10 +269,11 @@ void SkeletalMeshComponent::SendAnimationEvents() noexcept {
 
     // suppressNotifyEventDispatch면 이 구간을 버린다(활성 구간은 그대로). 진행한 뒤에 애니메이션을
     // 껐어도 지나온 구간의 이벤트는 낸다.
-    if (advance.hasEvents && IsRegistered() && !suppressNotifyEventDispatch_) {
+    const bool sendsEvents = !suppressNotifyEventDispatch_;
+    if (advance.hasEvents && IsRegistered()) {
         if (advance.movesClip) {
             // 진행한 뒤에 클립이 바뀌었으면 새 클립의 구간이 아니다.
-            if (advance.clipSerial == clipChangeSerial_) {
+            if (sendsEvents && advance.clipSerial == clipChangeSerial_) {
                 DispatchClipEvents(advance.clipTravel,
                                    blendPlayback_ ? blendPlayback_->AdvancedSamples()
                                                   : Span<const AnimationBlendSamplePlayback>());
@@ -280,9 +281,11 @@ void SkeletalMeshComponent::SendAnimationEvents() noexcept {
         } else if (advance.endsMainEvents) {
             // UE UpdateAnimation(:709): 컴포지션만 진행하면 이벤트 목록을 비워 구간 이벤트가
             // 끝난다.
-            EndClipEvents(true);
+            if (sendsEvents) {
+                EndClipEvents(true);
+            }
         } else {
-            SendAnimationGraphEvents();
+            SendAnimationGraphEvents(sendsEvents);
         }
     }
 

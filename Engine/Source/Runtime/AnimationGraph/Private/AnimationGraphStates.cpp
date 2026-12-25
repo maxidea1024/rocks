@@ -152,7 +152,11 @@ Result<void> AnimationStateMachineContext::Notify(Name event) noexcept {
 }
 
 Result<void> AnimationStateMachineContext::RecordChange(Name previous, Name next) noexcept {
-    return instance_.stateChanges_.TryPushBack(AnimationStateChange{machine_.name, previous, next});
+    AnimationStateChange change;
+    change.machine = machine_.name;
+    change.previous = previous;
+    change.next = next;
+    return instance_.stateChanges_.TryPushBack(change);
 }
 
 Result<void> AnimationStateMachineContext::Warn(AnimationStateWarningKind kind) noexcept {
