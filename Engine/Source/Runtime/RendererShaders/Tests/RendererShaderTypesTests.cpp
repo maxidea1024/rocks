@@ -1308,8 +1308,9 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
 
 // 거르기 테이블이다(21.4절): traits 조합 × 형식 등급마다 네 타입의 컴파일 여부가 스펙 식과 같다.
 // 라이트맵·볼륨 정책 퍼뮤테이션(Docs/Design/Renderer 30.6.4절 RS7e1·30.6.10절 RS7e4c)은 정적 조명을
-// 쿠킹하는 형식, 조명을 받는 불투명·Masked 표면에서만 컴파일한다. 라이트맵은 StaticMesh만, 볼륨은
-// 지형(30.7.7절 RS7e5d), 입자, Polyte(30.7.13절 RS7e5f — GBuffer pass만)까지 모두 받는다. 지형의
+// 쿠킹하는 형식, 조명을 받는 불투명·Masked 표면에서만 컴파일한다. 라이트맵은 StaticMesh와
+// Polyte(30.8.3절 RS7e6)만, 볼륨은 지형(30.7.7절 RS7e5d), 입자, Polyte(30.7.13절 RS7e5f)까지 모두
+// 받는다. Polyte의 정책은 GBuffer pass에만 있다. 지형의
 // Forward+는 화소 텍스처가 16장인 형식에서 정책이 없다(30.7.9절 RL18). 정책 없음은 설정과 상관없이
 // 그대로다.
 TEST(RendererShaders_StaticLightingPolicyFilter) {
@@ -1409,11 +1410,12 @@ TEST(RendererShaders_StaticLightingPolicyFilter) {
 
         const uint64 polyte = render::PolyteVertexInputName.hash;
         CHECK(compiles(litBytes, polyte, None, format));
-        CHECK(!compiles(litBytes, polyte, Lightmap, format));
-        CHECK(compiles(litBytes, polyte, Volume, format) == !isForward);
-        CHECK(compiles(engineDefaultBytes, polyte, Volume, format) == !isForward);
-        CHECK(!compiles(unlitBytes, polyte, Volume, format));
-        CHECK(!compiles(litBytes, polyte, Volume, disallowed));
+        for (const uint32 policy : {Lightmap, Volume}) {
+            CHECK(compiles(litBytes, polyte, policy, format) == !isForward);
+            CHECK(compiles(engineDefaultBytes, polyte, policy, format) == !isForward);
+            CHECK(!compiles(unlitBytes, polyte, policy, format));
+            CHECK(!compiles(litBytes, polyte, policy, disallowed));
+        }
     }
 }
 

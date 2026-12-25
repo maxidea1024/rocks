@@ -63,7 +63,7 @@ bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pas
 - 자리 나누기는 bin끼리 순서가 섞여도 되므로 atomic 더하기 하나다. 앞에서부터 합을 구하는 pass가 필요 없다.
 - 간접 그리기의 `firstInstance`는 쓰지 않는다. D3D12에서 `SV_InstanceID`에 더해지지 않기 때문이다. 정점 셰이더가 bin 번호(그리기 상수)로 목록 시작을 읽는다.
 - 색 대상 하나라도 clear가 필요하면(보통 base pass가 아무것도 그리지 않는 view) 보통 base pass가 먼저 지운다. 이 pass는 늘 Load다.
-- GBuffer D와 Layered 저장 버퍼를 쓸지 정할 때 Polyte bin의 머티리얼도 센다. 화면에 Layered 표면이 Polyte로만 있어도 저장 버퍼가 생긴다. Layered resolve는 이 pass 뒤에 한 번 돈다.
+- GBuffer D·E와 Layered 저장 버퍼를 쓸지 정할 때 Polyte bin의 머티리얼과 라이트맵 atlas도 센다. 화면에 Layered 표면이 Polyte로만 있어도 저장 버퍼가 생긴다. Layered resolve는 이 pass 뒤에 한 번 돈다.
 - bin의 머티리얼을 GPU에 준비하지 못하면 그 bin의 픽셀은 셰이딩하지 않고 Error를 낸다. pass 자체를 넣지 못하면 `RendererPolyte::MarkUnavailable`로 다음 프레임부터 대체 메시를 그린다(PYD24).
 
 ### 6.2.3 정점 입력 `Polyte`
@@ -95,7 +95,7 @@ bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pas
 - 머티리얼에 이 셰이더가 없으면(프로필을 켜기 전에 쿠킹한 에셋 등) 그 행은 대체 메시로 그린다. 틀린 그림보다 보통 메시가 낫다는 PYD23과 같은 규칙이고 Warning을 머티리얼마다 한 번 낸다.
 - 엔진 기본 머티리얼은 프로필과 상관없이 이 형식들에서 늘 `Polyte` 셰이더를 가진다. 머티리얼이 없는 섹션도 셰이딩할 수 있어야 한다. velocity 셰이더도 다른 pass처럼 늘 컴파일한다(쿠킹의 완결 검사 — 기본 머티리얼은 모든 pass의 대체라 빠지는 pass가 없어야 한다). 머티리얼 래스터, 그림자, custom depth·집기·선택 깊이 셰이더는 깊이를 정하는 머티리얼에만 있는 것이라 그 검사에서 뺀다(`ShaderTypeDomainSpecific`). 깊이를 정하지 않는 기본 머티리얼은 고정 기능 래스터가 그린다.
 - 프로젝트의 셰이더 라이브러리에 Deferred 경로가 없으면 장치가 지원해도 Polyte를 쓰지 않고 page도 올리지 않는다(PYD30).
-- 깊이를 정하는 머티리얼(Masked, WPO, pixel depth offset)은 래스터 셰이더까지, velocity를 바꾸는 머티리얼은 velocity 셰이더까지 있어야 Polyte 셰이더가 있는 것으로 본다. 정적 조명을 쿠킹하는 형식에서는 lit 머티리얼의 볼륨 정책 base pass도 있어야 한다(Renderer 30.7.13절). 하나라도 빠지면 대체 메시다.
+- 깊이를 정하는 머티리얼(Masked, WPO, pixel depth offset)은 래스터 셰이더까지, velocity를 바꾸는 머티리얼은 velocity 셰이더까지 있어야 Polyte 셰이더가 있는 것으로 본다. 정적 조명을 쿠킹하는 형식에서는 lit 머티리얼의 라이트맵과 볼륨 정책 base pass도 있어야 한다(Renderer 30.7.13절·30.8.3절). 하나라도 빠지면 대체 메시다.
 
 UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileClear를 쓴다. 픽셀 셰이더로 그리면 필요 없다.
 

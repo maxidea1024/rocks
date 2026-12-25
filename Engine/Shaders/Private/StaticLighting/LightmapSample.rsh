@@ -13,6 +13,13 @@
 #define LIGHTMAP_READS_SKY_OCCLUSION 1
 #endif
 
+// 1이면 UV의 기울기를 소스에서 받는다. 하드웨어의 화소 미분을 믿을 수 없는 Polyte다(30.8.2절).
+#if MATERIAL_ANALYTIC_DERIVATIVES
+#define LIGHTMAP_ANALYTIC_DERIVATIVES 1
+#else
+#define LIGHTMAP_ANALYTIC_DERIVATIVES 0
+#endif
+
 Texture2D<float4> StaticLightingCoefficients;
 SamplerState StaticLightingCoefficientsSampler;
 // 정적 그림자 거리다(채널 넷). atlas에 없으면 계수 텍스처가 묶인다(인스턴스의 채널 bit가 0이라 값을 버린다).
@@ -32,7 +39,22 @@ struct StaticLightingSource {
     uint instanceIndex;
     // atlas 좌표다.
     float2 uv;
+#if LIGHTMAP_ANALYTIC_DERIVATIVES
+    // 오른쪽과 아래 픽셀까지의 차이다.
+    float2 uvDdx;
+    float2 uvDdy;
+#endif
 };
+
+// 라이트맵 텍스처 하나를 읽는다. coordinate는 source.uv에 scale을 곱하고 옮긴 좌표다.
+float4 SampleLightmapTexture(Texture2D<float4> lightmap, SamplerState lightmapSampler, StaticLightingSource source,
+                             float2 coordinate, float2 scale) {
+#if LIGHTMAP_ANALYTIC_DERIVATIVES
+    return lightmap.SampleGrad(lightmapSampler, coordinate, source.uvDdx * scale, source.uvDdy * scale);
+#else
+    return lightmap.Sample(lightmapSampler, coordinate);
+#endif
+}
 
 // 라이트맵 텍스처에서 읽은 값이다. 법선과 관계없으므로 화소마다 한 번만 읽고, 법선이 여럿인 표면은 이 값을 법선마다 푼다.
 struct StaticLightingSample {
@@ -46,11 +68,14 @@ struct StaticLightingSample {
 // 표본은 화소 미분을 쓰므로 분기 밖에서 부른다.
 StaticLightingSample SampleStaticLighting(StaticLightingSource source) {
     const GpuSceneLightmap lightmap = LoadGpuSceneLightmap(source.instanceIndex);
-    const float2 colorUv = source.uv * float2(1.0, LightmapCoefficientHeight);
+    const float2 scale = float2(1.0, LightmapCoefficientHeight);
+    const float2 colorUv = source.uv * scale;
     StaticLightingSample fetched;
-    fetched.coefficients.color = StaticLightingCoefficients.Sample(StaticLightingCoefficientsSampler, colorUv);
-    fetched.coefficients.direction = StaticLightingCoefficients.Sample(
-        StaticLightingCoefficientsSampler, colorUv + float2(0.0, LightmapCoefficientHeight));
+    fetched.coefficients.color = SampleLightmapTexture(StaticLightingCoefficients, StaticLightingCoefficientsSampler,
+                                                       source, colorUv, scale);
+    fetched.coefficients.direction =
+        SampleLightmapTexture(StaticLightingCoefficients, StaticLightingCoefficientsSampler, source,
+                              colorUv + float2(0.0, LightmapCoefficientHeight), scale);
     fetched.coefficients.scale[0] = lightmap.scale[0];
     fetched.coefficients.scale[1] = lightmap.scale[1];
     fetched.coefficients.add[0] = lightmap.add[0];
@@ -60,7 +85,8 @@ StaticLightingSample SampleStaticLighting(StaticLightingSource source) {
     fetched.skyOcclusion = float4(0.0, 0.0, 0.0, 1.0);
 #if LIGHTMAP_READS_SKY_OCCLUSION
     fetched.skyOcclusion =
-        DecodeSkyOcclusionTexel(StaticLightingSkyOcclusion.Sample(StaticLightingSkyOcclusionSampler, source.uv));
+        DecodeSkyOcclusionTexel(SampleLightmapTexture(StaticLightingSkyOcclusion, StaticLightingSkyOcclusionSampler,
+                                                      source, source.uv, float2(1.0, 1.0)));
     fetched.hasSkyOcclusion = SkyLightingAppliesOcclusion() && lightmap.hasSkyOcclusion;
 #endif
     return fetched;
@@ -82,7 +108,8 @@ LightmapLighting StaticIrradiance(StaticLightingSample fetched, float3 worldNorm
 // 그 광원에 완전히 가려졌다고 본 표면이다.
 float4 SampleStaticShadows(StaticLightingSource source) {
     const GpuSceneLightmap lightmap = LoadGpuSceneLightmap(source.instanceIndex);
-    return DecodeStaticShadowChannels(StaticLightingShadow.Sample(StaticLightingShadowSampler, source.uv),
+    return DecodeStaticShadowChannels(SampleLightmapTexture(StaticLightingShadow, StaticLightingShadowSampler, source,
+                                                            source.uv, float2(1.0, 1.0)),
                                       lightmap.invUniformPenumbraSize, lightmap.shadowChannelBits);
 }
 

@@ -189,7 +189,7 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
                 }
             }
 
-            const PolyteShadingKey key{item.material, drawState};
+            const PolyteShadingKey key{item.material, drawState, item.lightmapAtlas};
             if (auto assigned = AssignBin(row.first + shaded, &key, row); !assigned) {
                 return assigned;
             }

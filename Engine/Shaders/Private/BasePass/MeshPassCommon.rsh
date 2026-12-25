@@ -146,7 +146,7 @@ float4 MeshPassMaterialClipPosition(VertexInputAttributes input, uint instanceId
 // 픽셀 문맥 구조체(노멀·반사 벡터까지)다.
 MaterialInputs MeshPassMaterialPixelInputs(VertexInputVaryings varyings, bool isFrontFace) {
     MaterialInputs inputs = VertexInputGetMaterialInputs(varyings, isFrontFace);
-#if MATERIAL_SUPPLY_LIGHTMAP
+#if MATERIAL_SUPPLY_LIGHTMAP && !MATERIAL_ANALYTIC_DERIVATIVES
     MaterialPassLightmapUv = VertexInputGetLightmapUv(varyings);
 #endif
     VertexInputFinishMaterialInputs(inputs);

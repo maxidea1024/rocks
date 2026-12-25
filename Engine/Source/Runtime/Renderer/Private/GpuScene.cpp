@@ -107,7 +107,7 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
 uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
                    const RenderMeshTable& meshes) noexcept {
     if (scene.Kind(sceneRow) != RenderInstanceKind::StaticMesh ||
-        (scene.Flags(sceneRow) & RenderInstanceNoPolyte) != 0 || scene.HasLightmap(sceneRow) ||
+        (scene.Flags(sceneRow) & RenderInstanceNoPolyte) != 0 ||
         scene.PolyteMaterialsOf(sceneRow) == PolyteMaterials::Unsupported) {
         return NoPolyteMesh;
     }

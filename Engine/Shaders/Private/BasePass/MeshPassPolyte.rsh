@@ -33,6 +33,11 @@ MeshPassPixelInput MeshPassStageVertex(MeshPassVertexInput input, uint instanceI
     return output;
 }
 
+#if MATERIAL_SUPPLY_LIGHTMAP
+// 이 픽셀의 GPU Scene 행이다. MeshPassPolyteStagePixel이 채우고 라이트맵 표본이 읽는다(Renderer 30.8.2절).
+static uint MeshPassPolyteRow;
+#endif
+
 // 삼각형 하나를 정적 메시의 정점 셰이더처럼 계산한 결과다.
 struct MeshPassTriangle {
     VertexInputVaryings vertices[3];
@@ -41,7 +46,7 @@ struct MeshPassTriangle {
 
 MeshPassTriangle MeshPassPolyteTriangle(PolyteDrawCluster draw, uint triangleIndex) {
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
-    const MeshPassPolyteAttributes attributes = LoadMeshPassPolyteAttributes(draw.place, cluster, triangleIndex);
+    const MeshPassPolyteAttributes attributes = LoadMeshPassPolyteAttributes(draw, cluster, triangleIndex);
     MeshPassTriangle result;
     [unroll]
     for (uint corner = 0u; corner < 3u; ++corner) {
@@ -71,6 +76,9 @@ MaterialInputs MeshPassPolyteInputs(VertexInputVaryings varyings, uint corner, b
     MaterialInputs inputs = VertexInputGetMaterialInputs(varyings, isFrontFace);
     inputs.derivativeCorner = corner;
     MaterialPassStoreTexCoords(corner);
+#if MATERIAL_SUPPLY_LIGHTMAP
+    MaterialPassCornerLightmapUvs[corner] = VertexInputGetLightmapUv(varyings);
+#endif
     return inputs;
 }
 
@@ -97,6 +105,9 @@ MeshPassPolytePixel MeshPassPolyteStagePixel(float2 pixel) {
     const PolyteSurface visible = DecodePolyteSurface(polyteVisibilityRead.Load(int3(int2(place), 0)));
     MeshPassPolytePixel result;
     result.draw = LoadPolyteDrawCluster(visible.visible);
+#if MATERIAL_SUPPLY_LIGHTMAP
+    MeshPassPolyteRow = result.draw.row;
+#endif
     result.depth = visible.depth;
     const MeshPassTriangle surface = MeshPassPolyteTriangle(result.draw, visible.triangleIndex);
     const float2 ndc = float2(place.x * invRenderSize.x * 2.0 - 1.0, 1.0 - place.y * invRenderSize.y * 2.0);

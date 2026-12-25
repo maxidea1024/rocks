@@ -2545,15 +2545,22 @@ private:
         }
     };
 
+    // 그리기 하나가 묶는 구운 조명 텍스처다. 셰이더의 정책이 읽는 것만 묶는다.
+    struct StaticLightingTextures {
+        // 라이트맵 정책의 텍스처다(LightmapAtlasHandles).
+        RenderHandle lightmap[LightmapTextureCount];
+        VolumeLightmapTextures volume;
+    };
+
     // 그리기 하나의 머티리얼 상수·텍스처 묶기를 그래프 arena에 만들고 텍스처 접근을 선언한다(SVT는
-    // 프레임 0). declared는 accesses에 이미 선언한 텍스처다. volumeLightmap은 볼륨 정책 셰이더일
-    // 때만 묶는다. 오류: 할당·import 실패.
+    // 프레임 0). declared는 accesses에 이미 선언한 텍스처다. staticLighting은 정적 조명 정책
+    // 셰이더일 때만 묶는다. 오류: 할당·import 실패.
     Result<const MaterialDraw*>
     RecordMaterialDraw(graphics::Device& device, const RenderHandleTable& handles,
                        RenderGraph& graph, const MaterialGpu& material,
                        const MaterialPassShaders& shaders, GraphPassAccesses& accesses,
                        Array<ImportedTexture>& importedTextures, Array<GraphTexture>& declared,
-                       const VolumeLightmapTextures& volumeLightmap = {}) noexcept;
+                       const StaticLightingTextures& staticLighting = {}) noexcept;
 
     // 머티리얼 SVT slot의 묶기를 더한다(48.10절 4). slot마다 FindSparseVolumeTextureBinding(id,
     // frame)의 page table·tile A·B를 textures에(단계마다 자리가 있는 것만), packed 두 값의 그래프
@@ -2907,14 +2914,14 @@ private:
     uint32 ViewShadingModelMask(graphics::Device& device, Span<const InstanceBatch> batches,
                                 bool layered) noexcept;
     // bin 하나의 그리기를 out에 적는다. state는 pass의 상태이고 셰이더와 그리기 상수는 이 함수가
-    // 채운다. volumeLightmap은 볼륨 정책 셰이더일 때 준다. 거짓이면 그리지 않는다(이유는
+    // 채운다. staticLighting은 정적 조명 정책 셰이더일 때 준다. 거짓이면 그리지 않는다(이유는
     // 머티리얼마다 한 번 로그에).
     bool RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteShadingBin& bin,
                              MaterialGpu& material, const MaterialPassShaders& shaders,
                              const graphics::PipelineDesc& state, GraphPassAccesses& accesses,
                              Array<ImportedTexture>& importedTextures,
                              Array<GraphTexture>& declared, polyte_bins::Draw& out,
-                             const VolumeLightmapTextures& volumeLightmap = {}) noexcept;
+                             const StaticLightingTextures& staticLighting = {}) noexcept;
     // 머티리얼이 깊이를 정하는 섹션을 visibility buffer에 그리는 pass의 입력이다(Docs/Design/Polyte
     // 5.7절). view 하나의 Main과 Post가 같은 값을 쓴다.
     struct PolyteMaterialRasterInputs {
@@ -3083,10 +3090,16 @@ private:
         GraphTextureView layeredStorage;
         // targets에 붙은 선택 대상이다.
         GBufferOptionalTargets attached;
-        // null이 아니면 조명을 받는 머티리얼을 볼륨 정책으로 그린다(Renderer 30.7.13절).
+        // null이 아니면 라이트맵이 없는 bin의 조명을 받는 머티리얼을 볼륨 정책으로 그린다(Renderer
+        // 30.7.13절).
         VolumeLightmapTextures volumeLightmap;
     };
 
+    // bin이 쓸 라이트맵 텍스처를 out에 준다(Renderer 30.8.4절). bin에 atlas가 없거나, 라이트맵
+    // 셰이더가 없거나, 텍스처가 준비되지 않았으면 거짓이다. 셰이더가 없는 것은 한 번 알린다.
+    bool FindPolyteLightmap(const RenderHandleTable& handles, const PolyteShadingBin& bin,
+                            const MaterialPassShaders& shaders,
+                            RenderHandle (&out)[LightmapTextureCount]) noexcept;
     // 보통 메시의 base pass 바로 뒤에 부른다. accesses에는 부르는 쪽이 parameters가 읽는 자원을
     // 미리 선언한다. 갖추지 못한 머티리얼의 픽셀은 칠하지 않는다(그 이유는 로그에 한 번). 오류:
     // 할당·그래프 기록 실패.

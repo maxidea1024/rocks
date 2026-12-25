@@ -71,8 +71,7 @@ PolyteFallbackReason PolyteRowSource::UnusableReasonOf(uint32 sceneRow) const no
         return PolyteFallbackReason::NoData;
     }
 
-    return scene_->HasLightmap(sceneRow) ? PolyteFallbackReason::Lightmap
-                                         : PolyteFallbackReason::Material;
+    return PolyteFallbackReason::Material;
 }
 
 uint64 PolyteRowSource::PageRevisionOf(uint32 sceneRow) const noexcept {

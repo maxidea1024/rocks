@@ -3,7 +3,6 @@
 #include "PolyteSceneBench.h"
 
 #include <Renderer/PolyteRowSource.h>
-#include <Renderer/RenderLightmapAtlasTable.h>
 #include <TestSupport/Test.h>
 
 // 보통 메시로 그린 까닭의 시험이다(Docs/Design/Polyte 6.5.2절).
@@ -56,29 +55,19 @@ TEST(PolyteFallback_ReasonsFollowTheConditions) {
     CHECK(source.FallbackReasonOf(1) == Reason::NoData);
 }
 
-// 라이트맵을 가진 인스턴스는 보통 메시다. GPU Scene 항목에는 라이트맵 행만 있고 Polyte 행은 없다.
-TEST(PolyteFallback_LightmapDrawsTheMesh) {
+// 라이트맵을 가진 인스턴스도 Polyte로 그린다(Renderer 30.8절). GPU Scene 항목에는 라이트맵 행과
+// Polyte 행이 함께 있다.
+TEST(PolyteFallback_LightmapRowsDrawPolyte) {
     PolyteSceneBench bench;
-    REQUIRE(bench.ready);
-    RenderLightmapAtlasTable atlases(bench.allocator);
-    constexpr RenderLightmapAtlasId Atlas{SlotHandle{0, 1}};
-    RenderLightmapAtlasDesc atlas;
-    atlas.coefficients = RenderTextureRef{SlotHandle{0, 1}};
-    REQUIRE(atlases.Add(Atlas, atlas).IsOk());
-    bench.scene.SetLightmapAtlases(&atlases);
-
-    RenderInstanceAdd add = renderer_test::InstanceAddOf(0, renderer_test::TranslationOf(0.0));
-    add.desc.staticLighting.atlas = Atlas;
-    SceneChangeList changes;
-    changes.adds = Span<const RenderInstanceAdd>(&add, 1);
-    REQUIRE(bench.Apply(changes));
+    REQUIRE(bench.ready && bench.Add(0, PolyteSceneBench::LitId, PlainInstanceFlags, 0, 1,
+                                     PolyteSceneBench::AtlasId(0)));
     const PolyteRowSource source(bench.scene, bench.gpu, bench.meshes, bench.polyte);
-    CHECK(source.FallbackReasonOf(0) == Reason::Lightmap);
-    CHECK(source.GpuRowOf(0) == NoGpuSceneRow);
+    CHECK(source.FallbackReasonOf(0) == Reason::None);
+    CHECK(source.GpuRowOf(0) != NoGpuSceneRow);
     const shader::ShaderFloat4* entry = bench.gpu.UploadData().Data();
     CHECK(entry[GpuSceneBoundsExtentFloat4].w == 2.0f);
-    CHECK(entry[GpuSceneWorldOffsetFloat4].z == 0.0f && entry[GpuSceneWorldOffsetFloat4].w == 0.0f);
-    REQUIRE(bench.Remove(0));
+    CHECK(entry[GpuSceneWorldOffsetFloat4].z != 0.0f);
+    CHECK(entry[GpuSceneWorldOffsetFloat4].w != 0.0f);
 }
 
 // 루트 page가 없거나 렌더러가 Polyte를 끄면 그 이유다.

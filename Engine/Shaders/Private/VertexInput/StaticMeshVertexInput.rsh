@@ -423,6 +423,9 @@ VertexInputVaryings VertexInputInterpolate(VertexInputVaryings vertices[3], floa
     STATIC_MESH_INTERPOLATE(tangentToWorld0);
     STATIC_MESH_INTERPOLATE(tangentToWorld2);
     STATIC_MESH_INTERPOLATE(vertexColor);
+#if STATIC_MESH_LIGHTMAP_TEXCOORD
+    STATIC_MESH_INTERPOLATE(lightmapUv);
+#endif
 #if MATERIAL_USES_WPO
     STATIC_MESH_INTERPOLATE(translatedWorldPositionNoOffsets);
 #endif

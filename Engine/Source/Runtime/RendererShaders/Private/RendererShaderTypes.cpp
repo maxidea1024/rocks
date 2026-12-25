@@ -4256,7 +4256,8 @@ bool StaticLightingPolicyNeeded(StaticLightingPass pass, StaticLightingPolicy po
     }
 
     if (policy == StaticLightingPolicy::Lightmap) {
-        return drawn && vertexInputType == StaticMeshVertexInputName.hash;
+        return drawn && (vertexInputType == StaticMeshVertexInputName.hash ||
+                         (vertexInputType == PolyteVertexInputName.hash && drawsVertexInput));
     }
 
     return drawn && drawsVertexInput;
@@ -4495,16 +4496,19 @@ bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
     const auto found = [&](const shader::ShaderTypeDesc& type) noexcept {
         return set.FindMaterialEntry(bundleId, type.nameHash, PolyteVertexInputName.hash).IsOk();
     };
-    // base pass는 볼륨 정책도 있어야 한다(Renderer 30.7.13절). 없으면 볼륨이 켜진 장면에서 그
-    // 표면만 구운 간접광을 잃는다.
+    // base pass는 정적 조명 정책도 있어야 한다(Renderer 30.7.13절, 30.8.3절). 없으면 그 표면만 구운
+    // 조명을 잃는다.
+    const auto foundPolicy = [&](const shader::ShaderTypeDesc& type,
+                                 StaticLightingPolicy policy) noexcept {
+        return !StaticLightingPolicyNeeded(StaticLightingPass::GBuffer, policy, traits,
+                                           PolyteVertexInputName.hash, facts) ||
+               set.FindMaterialEntry(bundleId, type.nameHash, PolyteVertexInputName.hash,
+                                     static_cast<uint32>(policy))
+                   .IsOk();
+    };
     const auto foundBasePass = [&](const shader::ShaderTypeDesc& type) noexcept {
-        const StaticLightingPolicy volume = StaticLightingPolicy::Volume;
-        return found(type) &&
-               (!StaticLightingPolicyNeeded(StaticLightingPass::GBuffer, volume, traits,
-                                            PolyteVertexInputName.hash, facts) ||
-                set.FindMaterialEntry(bundleId, type.nameHash, PolyteVertexInputName.hash,
-                                      static_cast<uint32>(volume))
-                    .IsOk());
+        return found(type) && foundPolicy(type, StaticLightingPolicy::Lightmap) &&
+               foundPolicy(type, StaticLightingPolicy::Volume);
     };
     const bool gbuffer = shader::ShaderTypeAvailableInFormat(GBufferPixelDesc, facts) &&
                          GBufferPassFitsFormat(traits, facts);

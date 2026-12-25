@@ -45,8 +45,13 @@ static GpuSceneInstance MaterialPassInstanceSpace;
 #endif
 static float2 MaterialPassTexCoords[MATERIAL_MAX_TEXCOORDS];
 #if MATERIAL_SUPPLY_LIGHTMAP
+#if MATERIAL_ANALYTIC_DERIVATIVES
+// 이 픽셀, 오른쪽, 아래의 라이트맵 atlas UV다(Renderer 30.8.2절). MeshPassPolyteStagePixel이 채운다.
+static float2 MaterialPassCornerLightmapUvs[3];
+#else
 // 이 화소의 라이트맵 atlas UV다(Renderer 30.7.8절). MeshPassMaterialPixelInputs가 채운다.
 static float2 MaterialPassLightmapUv;
+#endif
 #endif
 #if MATERIAL_ANALYTIC_DERIVATIVES
 // 이 픽셀, 오른쪽, 아래의 UV다(MaterialSystem 7.9절). MaterialInputs::derivativeCorner로 고른다.
@@ -258,7 +263,11 @@ float2 MaterialPassTexCoordOf(MaterialInputs c, uint channel) {
 // ---- LIGHTMAP ----
 
 #if MATERIAL_SUPPLY_LIGHTMAP
+#if MATERIAL_ANALYTIC_DERIVATIVES
+#define MaterialPassLightmapUvs(c) MaterialPassCornerLightmapUvs[(c).derivativeCorner]
+#else
 #define MaterialPassLightmapUvs(c) MaterialPassLightmapUv
+#endif
 #endif
 
 // ---- PRIMITIVE ----

@@ -14,6 +14,7 @@
 #include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderStaticLightingDesc.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/StaticLightingBindingSlots.h>
 #include <Renderer/TerrainBindingSlots.h>
@@ -69,6 +70,18 @@ inline constexpr StringView StaticLightingSamplerNames[StaticLightingTextureCoun
     StringView("StaticLightingCoefficientsSampler"), StringView("StaticLightingShadowSampler"),
     StringView("StaticLightingSkyOcclusionSampler"), StringView("VolumeLightmapStackSampler"),
     StringView("VolumeLightmapAmbientSampler")};
+
+// 라이트맵 정책 그리기가 묶는 atlas 텍스처다(StaticLightingBindingSlots 순서). 정적 그림자나 하늘
+// 가림이 없는 atlas는 계수를 대신 묶는다. 라이트맵 행의 bit가 0이라 셰이더가 읽은 값을 버린다.
+inline void LightmapAtlasHandles(const RenderLightmapAtlasDesc& atlas,
+                                 RenderHandle (&out)[LightmapTextureCount]) noexcept {
+    const RenderHandle coefficients{atlas.coefficients.slot};
+    out[LightmapCoefficientsTexture] = coefficients;
+    out[LightmapStaticShadowTexture] =
+        atlas.staticShadow.IsNull() ? coefficients : RenderHandle{atlas.staticShadow.slot};
+    out[LightmapSkyOcclusionTexture] =
+        atlas.skyOcclusion.IsNull() ? coefficients : RenderHandle{atlas.skyOcclusion.slot};
+}
 
 // 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와
 // 공유 — MaterialSystem 7.4절 9항).

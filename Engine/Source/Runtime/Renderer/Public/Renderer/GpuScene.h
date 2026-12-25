@@ -249,7 +249,7 @@ private:
 };
 
 // 행을 Polyte로 그릴 수 있으면 그 메시의 PolytePageStreaming 행이고, 아니면 NoPolyteMesh다. 메시,
-// 인스턴스 플래그, 라이트맵, 머티리얼 구성만 본다(Docs/Design/Polyte 1.3절 1·3·5·6).
+// 인스턴스 플래그, 머티리얼 구성만 본다(Docs/Design/Polyte 1.3절 1·3·5).
 ROCKS_RENDERER_API uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
                                       const RenderMeshTable& meshes) noexcept;
 

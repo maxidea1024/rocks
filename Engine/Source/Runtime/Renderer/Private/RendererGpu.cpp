@@ -8294,18 +8294,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 라이트맵 atlas도 머티리얼 텍스처와 같다(장면은 준비된 atlas만 쓰므로 보통 Ready다).
             RenderHandle lightmapHandles[LightmapTextureCount];
             if (lightmapDraw) {
-                const RenderHandle coefficients{lightmapAtlas->coefficients.slot};
-                lightmapHandles[LightmapCoefficientsTexture] = coefficients;
-                // 정적 그림자나 하늘 가림이 없는 atlas는 계수를 대신 묶는다. 라이트맵 행의 bit가
-                // 0이라 셰이더가 읽은 값을 버린다.
-                lightmapHandles[LightmapStaticShadowTexture] =
-                    lightmapAtlas->staticShadow.IsNull()
-                        ? coefficients
-                        : RenderHandle{lightmapAtlas->staticShadow.slot};
-                lightmapHandles[LightmapSkyOcclusionTexture] =
-                    lightmapAtlas->skyOcclusion.IsNull()
-                        ? coefficients
-                        : RenderHandle{lightmapAtlas->skyOcclusion.slot};
+                LightmapAtlasHandles(*lightmapAtlas, lightmapHandles);
             }
 
             for (const RenderHandle& handle : lightmapHandles) {
@@ -12028,8 +12017,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             for (usize index = 0; index < polyteBins.Size(); ++index) {
-                surfaceBatchArray.Value()[meshBatchCount + index].material =
-                    polyteBins[index].key.material;
+                // GBuffer E를 붙일지는 라이트맵도 본다(ViewNeedsGBufferE).
+                InstanceBatch& batch = surfaceBatchArray.Value()[meshBatchCount + index];
+                batch.material = polyteBins[index].key.material;
+                batch.lightmapAtlas = polyteBins[index].key.lightmapAtlas;
             }
 
             for (usize index = 0; index < meshBatchCount; ++index) {
@@ -18225,8 +18216,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     polyteStatistics = PolyteStatisticsNow();
                     source.statistics = &polyteStatistics;
                     if (source.mode == PolyteVisualization::Fallback) {
-                        const bool drawsPolyte =
-                            view.view.renderPath == RenderPath::Deferred && !view.view.wireframe;
+                        const bool drawsPolyte = view.view.renderPath == RenderPath::Deferred &&
+                                                 !view.view.wireframe && !view.view.lightmapDensity;
                         if (auto collected = CollectPolyteFallbacks(
                                 {renderScene, gpuScene, &renderer_->Meshes(), &renderer_->Polyte(),
                                  view.MeshRows(), drawsPolyte},

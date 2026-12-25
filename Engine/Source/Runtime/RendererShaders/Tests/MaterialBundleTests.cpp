@@ -366,9 +366,9 @@ TEST(RendererShaders_MaterialBundlePolytePasses) {
     CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, responsive));
 }
 
-// 정적 조명을 쿠킹하는 형식에서 lit 머티리얼의 Polyte 판은 base pass의 볼륨 정책도 있어야 한다
-// (Renderer 30.7.13절). 라이트맵 정책은 보지 않는다.
-TEST(RendererShaders_MaterialBundlePolyteVolumePolicy) {
+// 정적 조명을 쿠킹하는 형식에서 lit 머티리얼의 Polyte 판은 base pass의 라이트맵·볼륨 정책이 모두
+// 있어야 한다(Renderer 30.7.13절·30.8.3절).
+TEST(RendererShaders_MaterialBundlePolyteStaticLighting) {
     const shader::ShaderTypeName gbuffer[] = {render::GBufferVertexType, render::GBufferPixelType,
                                               render::PolyteRadiaCardVertexType,
                                               render::PolyteRadiaCardPixelType};
@@ -395,7 +395,9 @@ TEST(RendererShaders_MaterialBundlePolyteVolumePolicy) {
             return bundle.ready && render::MaterialHasPolytePasses(*bundle.set, Bundle, traits);
         };
         CHECK(drawsPolyte(BundleLighting::None, lit));
-        CHECK(drawsPolyte(BundleLighting::VolumeOnly, lit));
+        CHECK(drawsPolyte(BundleLighting::All, lit));
+        CHECK(!drawsPolyte(BundleLighting::MissingPolicies, lit));
+        CHECK(!drawsPolyte(BundleLighting::VolumeOnly, lit));
         CHECK(!drawsPolyte(BundleLighting::LightmapOnly, lit));
         CHECK(drawsPolyte(BundleLighting::LightmapOnly, unlit));
     }

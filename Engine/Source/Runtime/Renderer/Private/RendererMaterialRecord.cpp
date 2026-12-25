@@ -13,7 +13,7 @@ Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
     const MaterialGpu& material, const MaterialPassShaders& shaders, GraphPassAccesses& accesses,
     Array<ImportedTexture>& importedTextures, Array<GraphTexture>& declared,
-    const VolumeLightmapTextures& volumeLightmap) noexcept {
+    const StaticLightingTextures& staticLighting) noexcept {
     using Out = Result<const MaterialDraw*>;
     auto draw = graph.Arena().TryNew<MaterialDraw>();
     auto textures = graph.Arena().TryNewArray<MaterialTextureBinding>(
@@ -70,24 +70,36 @@ Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
         return Out::Failure(appended.Error());
     }
 
-    const struct {
-        uint32 slot;
-        GraphTexture texture;
-    } volumeTextures[] = {
-        {shaders.staticLightingSlots.textures[VolumeLightmapStackTexture], volumeLightmap.stack},
-        {shaders.staticLightingSlots.textures[VolumeLightmapAmbientTexture],
-         volumeLightmap.ambient}};
-    for (const auto& entry : volumeTextures) {
-        if (entry.slot == NoMaterialBindingSlot || entry.texture.IsNull()) {
+    GraphTexture staticTextures[StaticLightingTextureCount];
+    staticTextures[VolumeLightmapStackTexture] = staticLighting.volume.stack;
+    staticTextures[VolumeLightmapAmbientTexture] = staticLighting.volume.ambient;
+    for (uint32 index = 0; index < StaticLightingTextureCount; ++index) {
+        const uint32 slot = shaders.staticLightingSlots.textures[index];
+        if (slot == NoMaterialBindingSlot) {
             continue;
         }
 
-        if (auto added = declare(entry.texture); !added) {
+        if (index < LightmapTextureCount && !staticLighting.lightmap[index].IsNull()) {
+            auto imported = ImportTextureOnce(device, handles, graph, importedTextures,
+                                              staticLighting.lightmap[index]);
+            if (!imported) {
+                return Out::Failure(imported.Error());
+            }
+
+            staticTextures[index] = imported.Value();
+        }
+
+        const GraphTexture texture = staticTextures[index];
+        if (texture.IsNull()) {
+            continue;
+        }
+
+        if (auto added = declare(texture); !added) {
             return Out::Failure(added.Error());
         }
 
         textures.Value()[textureCount++] =
-            MaterialTextureBinding{graphics::ShaderStage::Pixel, entry.slot, entry.texture};
+            MaterialTextureBinding{graphics::ShaderStage::Pixel, slot, texture};
     }
 
     MaterialDraw& bound = *draw.Value();

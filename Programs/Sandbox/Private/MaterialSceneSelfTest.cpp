@@ -12813,7 +12813,7 @@ render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, uint32 objec
         return section == 0 ? MaterialIdOf(Upper[object]) : lower;
     }
 
-    if (scene == PolyteSceneCase::Still || scene == PolyteSceneCase::Baked) {
+    if (scene == PolyteSceneCase::Still || PolyteSceneIsBaked(scene)) {
         return section == 0 ? MaterialIdOf(TestMaterial::PolyteAttributes)
                             : EngineDefaultMaterialId;
     }
@@ -12904,6 +12904,34 @@ bool ReadExportedDepthStencil(graphics::Device& device, render::RenderHandleTabl
     return true;
 }
 
+// 장면 PY의 라이트맵 텍스처 하나를 mip까지 만들어 등록한다. 실패하면 null이다.
+render::RenderHandle MakePolyteSceneAtlas(graphics::Device& device, Allocator& allocator,
+                                          render::RenderHandleTable& handles,
+                                          PolyteSceneAtlasTexture texture) noexcept {
+    Array<uint8> bytes(allocator);
+    if (!FillPolyteSceneAtlas(bytes, texture)) {
+        return {};
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = PolyteSceneAtlasSize;
+    desc.height = PolyteSceneAtlasSize;
+    desc.mipLevels = PolyteSceneAtlasMips;
+    desc.format = graphics::PixelFormat::RGBA8Unorm;
+    auto created = device.CreateTexture(desc, bytes.View());
+    if (!created) {
+        return {};
+    }
+
+    auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
+    if (!reserved || !handles.BindTexture(reserved.Value(), created.Value())) {
+        device.Retire(created.Value());
+        return {};
+    }
+
+    return reserved.Value();
+}
+
 // 장면 PY(MaterialScenePolyte.h)를 한 가지 방식과 한 가지 메시로 그려 읽는다. castShadows는
 // Shadowed 그림의 광원에만 쓴다. 장치가 그 조합을 쓰지 못하면 skipped가 참이다.
 bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
@@ -12934,7 +12962,12 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene PY renderer opens with its material context");
+    render::RenderHandle atlasTextures[PolyteSceneAtlasTextureCount];
     const auto close = [&](bool result) noexcept {
+        for (const render::RenderHandle handle : atlasTextures) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
         for (const render::RenderHandle handle : closed) {
@@ -12982,7 +13015,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     const uint32 instanceCount = PolyteSceneInstanceCount(run.scene);
     const bool lit = run.scene == PolyteSceneCase::Shadowed;
     const bool editor = run.scene == PolyteSceneCase::Editor;
-    const bool baked = run.scene == PolyteSceneCase::Baked;
+    const bool baked = PolyteSceneIsBaked(run.scene);
+    const bool hasVolume = PolyteSceneHasVolume(run.scene);
     render::RenderLightAdd lightAdds[PolyteSceneLights];
     const uint32 lightCount = lit ? PolyteSceneLights : baked ? 1u : 0u;
     for (uint32 index = 0; index < lightCount; ++index) {
@@ -12997,7 +13031,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     render::RenderVolumeLightmapAdd volumeAdd;
     volumeAdd.id = render::RenderVolumeLightmapId{SlotHandle{0, 1}};
     const render::RenderVolumeLightmapUse volumeUse{volumeAdd.id, true};
-    if (baked) {
+    if (hasVolume) {
         const bool built = volume.Build(Vec3d(), false);
         Check(built, "scene PY the volume lightmap is built");
         if (!built) {
@@ -13005,7 +13039,43 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         }
 
         volumeAdd.desc = volume.Desc();
+    }
+
+    if (baked) {
         renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
+    }
+
+    // 라이트맵을 가진 구의 atlas다. 번호는 구의 번호다.
+    render::RenderLightmapAtlasAdd atlasAdds[PolyteSceneObjects];
+    uint32 atlasCount = 0;
+    if (PolyteSceneHasLightmap(run.scene, 0)) {
+        bool made = true;
+        for (uint32 index = 0; index < PolyteSceneAtlasTextureCount; ++index) {
+            atlasTextures[index] = MakePolyteSceneAtlas(
+                device, allocator, handles, static_cast<PolyteSceneAtlasTexture>(index));
+            made = made && !atlasTextures[index].IsNull();
+        }
+
+        Check(made, "scene PY creates its lightmap atlas");
+        if (!made) {
+            return close(false);
+        }
+
+        for (uint32 object = 0; object < PolyteSceneObjects; ++object) {
+            if (!PolyteSceneHasLightmap(run.scene, object)) {
+                continue;
+            }
+
+            render::RenderLightmapAtlasAdd& atlas = atlasAdds[atlasCount++];
+            atlas.id = render::RenderLightmapAtlasId{SlotHandle{object, 1}};
+            atlas.desc.coefficients = render::RenderTextureRef{atlasTextures[0].slot};
+            atlas.desc.width = PolyteSceneAtlasSize;
+            atlas.desc.height = PolyteSceneAtlasSize / 2;
+            atlas.desc.highQuality = true;
+            if (object == 0) {
+                atlas.desc.staticShadow = render::RenderTextureRef{atlasTextures[1].slot};
+            }
+        }
     }
 
     uint32 pageCount = 0;
@@ -13031,7 +13101,11 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                                   (index == 0 ? render::RenderInstanceCastShadowTwoSided : 0u);
         }
 
-        if (baked && index == 0) {
+        if (PolyteSceneHasLightmap(run.scene, index)) {
+            instance.desc.staticLighting = PolyteSceneLighting(index);
+            instance.desc.staticLighting.atlas =
+                render::RenderLightmapAtlasId{SlotHandle{index, 1}};
+        } else if (baked && index == 0) {
             instance.desc.flags |= render::RenderInstanceSingleSampleStationaryShadow;
         }
 
@@ -13081,7 +13155,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, instanceCount);
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(lightAdds, lightCount);
             packet.changes.volumeLightmapAdds =
-                Span<const render::RenderVolumeLightmapAdd>(&volumeAdd, baked ? 1u : 0u);
+                Span<const render::RenderVolumeLightmapAdd>(&volumeAdd, hasVolume ? 1u : 0u);
+            packet.changes.lightmapAtlasAdds =
+                Span<const render::RenderLightmapAtlasAdd>(atlasAdds, atlasCount);
         } else if (run.scene == PolyteSceneCase::Moving) {
             for (uint32 index = 0; index < PolyteSceneObjects; ++index) {
                 render::RenderInstanceTransform& transform = transforms[index];
@@ -13092,7 +13168,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
 
             packet.changes.transforms =
                 Span<const render::RenderInstanceTransform>(transforms, PolyteSceneObjects);
-        } else if (baked && step == 1) {
+        } else if (hasVolume && step == 1) {
             packet.changes.volumeLightmapUses =
                 Span<const render::RenderVolumeLightmapUse>(&volumeUse, 1);
         }
@@ -13128,16 +13204,17 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             if (finished) {
                 skipped = layered && outputs[0].layeredSurface.IsNull();
                 const render::RenderViewResult& drawn = renderer.Views()[0];
-                const uint32 materialCount = run.scene == PolyteSceneCase::Still || baked ? 2 : 4;
+                const uint32 binCount = PolyteSceneBinCount(run.scene);
                 Check(drawn.polyte.candidates.Size() == (polyte ? instanceCount : 0u) &&
-                          drawn.polyte.bins.Size() == (polyte ? materialCount : 0u),
+                          drawn.polyte.bins.Size() == (polyte ? binCount : 0u),
                       "scene PY draws the objects the requested way");
                 Check(!lit || !castShadows || PolyteSceneShadowsFollow(renderer.Shadows(), polyte),
                       "scene PY draws the shadows the requested way");
                 Check(!editor || PolyteSceneEditorFollows(drawn, polyte),
                       "scene PY draws custom depth, hit proxies and the selection the requested "
                       "way");
-                Check(!baked || drawn.readsStaticShadows,
+                Check(!baked ||
+                          drawn.readsStaticShadows == gpu.StaticShadowCapsFor(device).deferred,
                       "scene PY the baked view reads the static shadows");
                 Check(!cardScene || PolyteSceneCardsFollow(renderer, allocator, polyte),
                       "scene PY captures the cards the requested way");
@@ -13162,7 +13239,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                        graph.LastError().Data());
             }
 
-            if (baked) {
+            if (hasVolume) {
                 gpu.FinishVolumeLightmaps(executed.IsOk(), frameRetired);
             }
 
@@ -13170,7 +13247,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         }
 
         Check(device.WaitIdle().IsOk(), "the device finishes the scene PY frame");
-        if (ok && baked && step == 0) {
+        if (ok && hasVolume && step == 0) {
             ok = volume.IsReady();
             Check(ok, "scene PY uploads its volume lightmap in one frame");
         }
@@ -13257,8 +13334,8 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
                 CheckPolyteSceneEditor(polyte, ordinary, &Check);
             } else if (run.scene == PolyteSceneCase::Cards) {
                 CheckPolyteSceneCards(polyte, ordinary, &Check);
-            } else if (run.scene == PolyteSceneCase::Baked) {
-                CheckPolyteSceneBaked(polyte, ordinary, &Check);
+            } else if (PolyteSceneIsBaked(run.scene)) {
+                CheckPolyteSceneBaked(polyte, ordinary, run, &Check);
             }
         }
 

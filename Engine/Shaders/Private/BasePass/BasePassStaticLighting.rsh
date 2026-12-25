@@ -6,13 +6,20 @@
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/StaticLighting/StaticSurfaceLighting.rsh"
 
-// 이 화소의 표본 입력이다. 위치는 PDO를 옮긴 뒤의 셰이딩 위치다. varyings는 PS가 받은 단계 입력이고 라이트맵 정책만
-// 읽는다(그 정책은 정적 메시에만 있어 VertexInputVaryings와 같은 타입이다).
+// 이 화소의 표본 입력이다. 위치는 PDO를 옮긴 뒤의 셰이딩 위치다. varyings는 PS가 받은 단계 입력이고 정적 메시의
+// 라이트맵 정책만 읽는다(VertexInputVaryings와 같은 타입이다). Polyte의 단계 입력에는 UV가 없어 세 자리의 UV를 읽는다.
 StaticLightingSource BasePassStaticLightingSource(MeshPassPixelInput varyings, MaterialInputs inputs) {
 #if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
     StaticLightingSource source;
+#if LIGHTMAP_ANALYTIC_DERIVATIVES
+    source.instanceIndex = MeshPassPolyteRow;
+    source.uv = MaterialPassCornerLightmapUvs[0];
+    source.uvDdx = MaterialPassCornerLightmapUvs[1] - source.uv;
+    source.uvDdy = MaterialPassCornerLightmapUvs[2] - source.uv;
+#else
     source.instanceIndex = VertexInputGetInstanceIndex(varyings);
     source.uv = VertexInputGetLightmapUv(varyings);
+#endif
     return source;
 #else
     return VolumeLightmapSource(inputs.translatedWorldPosition, MaterialPassInstance.flags);

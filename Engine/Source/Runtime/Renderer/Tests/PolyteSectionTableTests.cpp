@@ -224,6 +224,38 @@ TEST(PolyteSectionTable_BinsFollowTheDrawState) {
     CHECK(sections.Bins().NumberLimit() == 1 && sections.BinsOf(0).IsEmpty());
 }
 
+// 라이트맵 atlas가 다르면 bin이 다르고, 정적 조명을 받지 않는 머티리얼은 atlas를 키에 넣지
+// 않는다(Renderer 30.8.1절).
+TEST(PolyteSectionTable_BinsFollowTheLightmapAtlas) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready);
+    const auto add = [&bench](uint32 index, RenderMaterialId material, RenderLightmapAtlasId atlas,
+                              uint32 generation = 1) {
+        return bench.Add(index, material, PlainInstanceFlags, 0, generation, atlas);
+    };
+    const RenderLightmapAtlasId first = PolyteSceneBench::AtlasId(0);
+    const RenderLightmapAtlasId second = PolyteSceneBench::AtlasId(1);
+    REQUIRE(add(0, PolyteSceneBench::LitId, {}) && add(1, PolyteSceneBench::LitId, first));
+    REQUIRE(add(2, PolyteSceneBench::LitId, first) && add(3, PolyteSceneBench::LitId, second));
+    PolyteSectionTable& sections = *bench.Sections();
+    const auto binOf = [&sections](uint32 row) { return sections.BinsOf(row)[0]; };
+    CHECK(binOf(0) == 1 && binOf(1) == 2 && binOf(2) == 2 && binOf(3) == 3);
+    CHECK(sections.Bins().KeyOf(1).lightmapAtlas.IsNull());
+    CHECK(sections.Bins().KeyOf(2).lightmapAtlas == first);
+    CHECK(sections.Bins().KeyOf(3).lightmapAtlas == second);
+
+    // 라이트맵이 바뀐 인스턴스는 다시 만든다. 새 줄은 새 atlas의 bin을 갖고 다시 올린다.
+    sections.MarkUploaded();
+    REQUIRE(bench.Remove(3) && add(3, PolyteSceneBench::LitId, first, 2));
+    CHECK(binOf(3) == 2 && !sections.DirtyRanges().IsEmpty());
+    REQUIRE(bench.Remove(3) && add(3, PolyteSceneBench::LitId, {}, 3));
+    CHECK(binOf(3) == 1);
+
+    REQUIRE(add(4, DrawMaterialId, first) && add(5, DrawMaterialId, second));
+    CHECK(binOf(4) == 3 && binOf(5) == 3);
+    CHECK(sections.Bins().KeyOf(3).lightmapAtlas.IsNull());
+}
+
 // 같은 키는 같은 번호이고, 가장 작은 빈 번호부터 쓰며, 자리가 없으면 0이다.
 TEST(PolyteShadingBinTable_CountsUsers) {
     SystemAllocator allocator;
@@ -250,6 +282,11 @@ TEST(PolyteShadingBinTable_CountsUsers) {
     bins.Release(2);
     CHECK(bins.NumberLimit() == 1);
     CHECK(acquire(second) == 1);
+
+    // atlas만 달라도 다른 키다.
+    PolyteShadingKey lit = second;
+    lit.lightmapAtlas = PolyteSceneBench::AtlasId(0);
+    CHECK(acquire(lit) == 2 && bins.KeyOf(2) == lit);
 }
 
 // view의 bin은 후보로 그리는 행의 것뿐이고 번호 차례다.

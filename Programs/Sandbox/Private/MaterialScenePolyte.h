@@ -8,6 +8,7 @@
 #include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderStaticLightingDesc.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RadiaScene.h>
 #include <Renderer/RendererSystemSettings.h>
@@ -18,7 +19,7 @@
 // Polyte로 그려 GBuffer, 장면 색, velocity를 대조한다. 왼쪽 구는 tangent를 담았고, 오른쪽 구는
 // tangent를 UV에서 만들며 뒤집힌 변환이다. 그림자를 보는 그림에만 광원이 있다(5.8.2절). 편집
 // 그림은 custom depth와 스텐실, hit proxy, 선택 코드도 대조한다(5.8.3절). 카드 그림은 두 구의
-// Radia 카드를 찍은 atlas도 대조한다(5.8.4절).
+// Radia 카드를 찍은 atlas도 대조한다(5.8.4절). 구운 그림은 정적 조명 표지와 간접 조도도 대조한다.
 namespace sandbox {
 
 inline constexpr rocks::render::RenderSceneId PolyteSceneId{76, 1, 0};
@@ -48,7 +49,13 @@ enum class PolyteSceneCase : rocks::uint8 {
     Cards,
     // Still의 두 구를 켜진 볼륨 라이트맵(장면 VL의 바탕)과 채널 0인 Stationary 태양 아래에 둔다.
     // 왼쪽 구만 볼륨에서 한 점 그림자를 읽는다(Docs/Design/Renderer 30.7.13절).
-    Baked
+    Baked,
+    // Baked의 장면에서 왼쪽 구가 라이트맵(홀수 UV 채널)을 갖고, 오른쪽 구는 볼륨을
+    // 읽는다(Docs/Design/Renderer 30.8절).
+    Lightmapped,
+    // 볼륨이 없고 두 구가 서로 다른 라이트맵 atlas를 갖는다. 오른쪽 구는 짝수 UV 채널을 쓰고, 그
+    // atlas에는 정적 그림자가 없다. 정적 그림자 대상은 라이트맵 때문에만 생긴다.
+    LightmapOnly
 };
 
 struct PolyteSceneRun {
@@ -71,12 +78,54 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Cards, false, true, "Radia cards"},
     {PolyteSceneCase::Still, false, true, "still, pages on request", true},
     {PolyteSceneCase::Baked, false, true, "volume lightmap, GBuffer storage"},
-    {PolyteSceneCase::Baked, true, true, "volume lightmap, layered storage"}};
+    {PolyteSceneCase::Baked, true, true, "volume lightmap, layered storage"},
+    {PolyteSceneCase::Lightmapped, false, true, "lightmap and volume lightmap, GBuffer storage"},
+    {PolyteSceneCase::Lightmapped, true, true, "lightmap and volume lightmap, layered storage"},
+    {PolyteSceneCase::LightmapOnly, false, true, "lightmaps only, GBuffer storage"},
+    {PolyteSceneCase::LightmapOnly, true, true, "lightmaps only, layered storage"}};
+
+// 라이트맵을 가진 구마다 atlas가 하나다. 계수 텍스처는 함께 쓰고 정적 그림자는 atlas 0에만 있다.
+inline constexpr rocks::uint32 PolyteSceneAtlasSize = 1024;
+inline constexpr rocks::uint32 PolyteSceneAtlasMips = 6;
+
+enum class PolyteSceneAtlasTexture : rocks::uint8 {
+    Coefficients,
+    StaticShadow,
+    Count
+};
+
+inline constexpr rocks::uint32 PolyteSceneAtlasTextureCount =
+    static_cast<rocks::uint32>(PolyteSceneAtlasTexture::Count);
 
 constexpr rocks::uint32 PolyteSceneInstanceCount(PolyteSceneCase scene) noexcept {
     return scene == PolyteSceneCase::Shadowed ? PolyteSceneMaxInstances : PolyteSceneObjects;
 }
 
+constexpr bool PolyteSceneHasVolume(PolyteSceneCase scene) noexcept {
+    return scene == PolyteSceneCase::Baked || scene == PolyteSceneCase::Lightmapped;
+}
+
+constexpr bool PolyteSceneHasLightmap(PolyteSceneCase scene, rocks::uint32 object) noexcept {
+    return scene == PolyteSceneCase::LightmapOnly ||
+           (scene == PolyteSceneCase::Lightmapped && object == 0);
+}
+
+// 구운 조명과 Stationary 태양이 있는 그림이다.
+constexpr bool PolyteSceneIsBaked(PolyteSceneCase scene) noexcept {
+    return PolyteSceneHasVolume(scene) || PolyteSceneHasLightmap(scene, 0);
+}
+
+// view에 쓰인 셰이딩 bin의 수다. 머티리얼과 라이트맵 atlas의 쌍마다 하나다.
+constexpr rocks::uint32 PolyteSceneBinCount(PolyteSceneCase scene) noexcept {
+    return scene == PolyteSceneCase::Still || scene == PolyteSceneCase::Baked ? 2 : 4;
+}
+
+// atlas의 텍스처(RGBA8, mip을 큰 것부터 이은 것)를 만든다. 값은 부드럽게 변하고, 계수의 밝기는
+// mip마다 달라 다른 mip을 읽으면 드러난다. 할당하지 못하면 거짓이다.
+bool FillPolyteSceneAtlas(rocks::Array<rocks::uint8>& bytes,
+                          PolyteSceneAtlasTexture texture) noexcept;
+// 구 object의 라이트맵 값이다. atlas id는 부르는 쪽이 넣는다.
+rocks::render::RenderStaticLightingDesc PolyteSceneLighting(rocks::uint32 object) noexcept;
 // 그림자를 보는 그림의 광원이다(방향광, spot, point).
 rocks::render::RenderLightDesc PolyteSceneLight(rocks::uint32 index, bool shadows) noexcept;
 // 편집 그림에서 구가 custom depth에 쓰는 스텐실이다. 오른쪽 구는 mask가 값의 한 bit만 남긴다.
@@ -133,7 +182,7 @@ void CheckPolyteSceneCards(const PolyteSceneImages& polyte, const PolyteSceneIma
                            PolyteSceneCheck check) noexcept;
 // 구운 그림의 정적 조명 표지(GBuffer B 알파)와 간접 조도(C 알파)를 대조한다.
 void CheckPolyteSceneBaked(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
-                           PolyteSceneCheck check) noexcept;
+                           const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;
 // 그림자가 화면에서 뚜렷한지 본다. 그렇지 않으면 위의 대조가 그림자를 보지 않는다.
 void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,
                              PolyteSceneCheck check) noexcept;

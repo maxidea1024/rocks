@@ -47,7 +47,7 @@ ROCKS_SHADER_TYPE_NAME(LayeredGBufferPixelType, "LayeredGBufferPixel");
 enum class StaticLightingPolicy : uint8 {
     // 구운 조명이 없다.
     None = 0,
-    // 인스턴스의 라이트맵 atlas를 읽는다. StaticMesh 정점 입력만이다.
+    // 인스턴스의 라이트맵 atlas를 읽는다. StaticMesh 정점 입력과 GBuffer pass의 Polyte만이다.
     Lightmap = 1,
     // 장면의 볼륨 라이트맵을 읽는다(30.6.10절 RS7e4c). 모든 메시 정점 입력과 지형이다.
     Volume = 2
@@ -1415,9 +1415,9 @@ ROCKS_RENDERERSHADERS_API bool
 StaticLightingPassFitsFormat(StaticLightingPass pass, shader::VertexInputTypeId vertexInputType,
                              const shader::ShaderFormatFacts& format) noexcept;
 // 이 조합의 정적 조명 정책 퍼뮤테이션을 컴파일하는가다. 셰이더 거르기, 묶음 완결 검사, 렌더러가
-// 여는 조건이 모두 이 함수다. 정책 없음은 늘 참이다. 라이트맵은 StaticMesh만, 볼륨은 메시와
-// 입자의 정점 입력 모두, 불투명 pass의 지형, GBuffer pass의 Polyte가 받는다(30.7.7절
-// RS7e5d·30.7.13절 RS7e5f).
+// 여는 조건이 모두 이 함수다. 정책 없음은 늘 참이다. 라이트맵은 StaticMesh와
+// GBuffer pass의 Polyte만(30.8.3절 RS7e6), 볼륨은 메시와 입자의 정점 입력 모두, 불투명 pass의 지형,
+// GBuffer pass의 Polyte가 받는다(30.7.7절 RS7e5d·30.7.13절 RS7e5f).
 //
 // 예: StaticLightingPolicyNeeded(StaticLightingPass::GBuffer, StaticLightingPolicy::Volume, traits,
 //                                TerrainVertexInputName.hash, library.Facts())
