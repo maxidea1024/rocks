@@ -11,6 +11,8 @@
 #include <UiWindowHost/Rendering/EngineUiImages.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 
+#include "ToolElementsTestShaper.h"
+
 // 창 밖에 띄운 탭 시험이다(Docs/Design/UiToolkit 33.24절 — UE FTabManager의 떠 있는 창): 떠난 창은
 // 저마다 집이 있고, 탭은 같은 집에만 놓이고, 닫히면 집 등록으로 돌아간다. OS 창 대신 바탕화면
 // 자리만 아는 가짜 창을 쓴다.
@@ -1006,6 +1008,66 @@ TEST(ToolElements_DockWindowRestoreWaits) {
     REQUIRE(bench.windows.Step());
     CHECK(bench.Floating(home) == 0 && bench.desktop.made == made + 1);
     CHECK(WindowBench::Registers(*home.area, "Clothing"));
+}
+
+// 탭 id가 같은 집 둘의 기록은 섞이지 않는다: 저마다 자기 창의 자리를 저장하고 되살린다.
+TEST(ToolElements_DockWindowRecordsStayInTheirHome) {
+    WindowBench bench;
+    constexpr IntVec2 Later{1700, 900};
+    REQUIRE(bench.FloatMoved(bench.first, "Clothing") != nullptr);
+    bench.CloseLast();
+    CHECK(!LayoutText(bench.Save(*bench.second.area)).Contains("floating"));
+    REQUIRE(bench.docks->OpenTabInNewWindow(*bench.second.window, "Clothing", TabWindowSize));
+    CHECK(!bench.LastIsMoved());
+    bench.desktop.last->Place(Later, MovedWidth, MovedHeight);
+    bench.CloseLast();
+
+    // 한 집의 배치를 되살려도 다른 집의 기록은 그대로다.
+    const Array<uint8> saved = bench.Save(*bench.second.area);
+    REQUIRE(bench.second.area->RestoreLayout(TestLayoutVersion, saved.View()));
+    REQUIRE(bench.first.area->InvokeTab("Clothing"));
+    CHECK(bench.LastIsMoved() && bench.desktop.last->Owner() == bench.first.native);
+    REQUIRE(bench.second.area->InvokeTab("Clothing"));
+    CHECK(bench.desktop.last->IsPlacedAt(Later, MovedWidth, MovedHeight));
+    CHECK(bench.desktop.last->Owner() == bench.second.native);
+}
+
+// 떠 있는 창에서 사이드바에 접은 탭도 접힌 채 돌아온다. 배치를 되살리며 창을 거둘 때는 치던 값을
+// 먼저 확정한다.
+TEST(ToolElements_DockWindowRestoreKeepsFoldedTabs) {
+    WindowBench bench;
+    DockHome& home = bench.first;
+    auto title = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    auto field = SharedPtr<FocusField>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(title && field);
+    title.Value()->SetDesiredSize(TabTitleSize);
+    REQUIRE(home.area->RegisterTab({"Field", title.Value(), field.Value()}));
+    // 접은 탭의 단추는 글자를 그린다. 떠난 창은 집의 셰이퍼를 쓴다.
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(shaper);
+    home.area->SetTextShaper(shaper.Value());
+    DockManager* area = bench.FloatMoved(home, "Field");
+    REQUIRE(area != nullptr);
+    REQUIRE(home.area->TransferTabTo("Outliner", *area, "Field", DockSide::Right));
+    REQUIRE(bench.windows.Step());
+    REQUIRE(area->DockToSidebar("Outliner"));
+    const DockSidebarSide side = area->SidebarSide("Outliner");
+    REQUIRE(side != DockSidebarSide::None);
+    const Array<uint8> saved = bench.Save(*home.area);
+    UiWindow* const floating = bench.docks->FloatingWindow(*home.window, 0);
+    REQUIRE(floating != nullptr && floating->App().SetFocus(0, field.Value()));
+    REQUIRE(field.Value()->lost == 0);
+
+    REQUIRE(home.area->RestoreLayout(TestLayoutVersion, saved.View()));
+    CHECK(field.Value()->lost == 1);
+    REQUIRE(bench.windows.Step());
+    REQUIRE(bench.Floating(home) == 1);
+    CHECK(bench.LastIsMoved());
+    area = bench.docks->FindTabArea(*home.window, "Outliner");
+    REQUIRE(area != nullptr && area != home.area.Get());
+    CHECK(area->IsOpen("Field") && area->SidebarSide("Outliner") == side);
+    CHECK(LayoutText(bench.Save(*home.area)) == LayoutText(saved));
 }
 
 } // namespace dock_window_controller_tests_file
