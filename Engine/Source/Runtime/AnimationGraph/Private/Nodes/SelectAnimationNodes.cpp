@@ -6,6 +6,7 @@
 #include "BuiltInAnimationNodes.h"
 
 #include <AnimationGraph/AnimationEvaluateContext.h>
+#include <AnimationGraph/AnimationInertialRequest.h>
 #include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationNodePinList.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
@@ -65,6 +66,7 @@ constexpr IndexedPinNames DurationNames("Duration ");
 struct SelectSettings {
     uint32 inputCount = 2;
     EasingSettings easing;
+    AnimationSelectTransition transition = AnimationSelectBlend().transition;
     AnimationSelectUpdateMode updateMode = AnimationSelectBlend().updateMode;
     // SelectByName만 쓴다. 입력 1부터의 이름이다.
     Span<const Name> names;
@@ -82,6 +84,7 @@ Result<void> ReadSelectBlend(AnimationSettingsReader& reader, SelectSettings& ou
     }
 
     AnimationPropertyFields fields(opened.Value());
+    fields.Enum("transition", AnimationSelectTransitionCount, out.transition);
     fields.Enum("updateMode", AnimationSelectUpdateModeCount, out.updateMode);
     if (auto read = fields.Finish(); !read) {
         return read;
@@ -214,6 +217,10 @@ class SelectNode {
 public:
     using Settings = SelectSettings;
 
+    static bool MakesInertialRequests(const Settings& settings) noexcept {
+        return settings.transition == AnimationSelectTransition::Inertial;
+    }
+
     explicit SelectNode(Allocator& allocator) noexcept
         : from_(allocator), weights_(allocator), mixer_(allocator) {
     }
@@ -252,10 +259,14 @@ public:
 
 protected:
     // 입력 selected로 옮긴다. duration(초)은 가중이 0이던 입력으로 다 옮기는 데 걸리는 시간이다.
-    void Select(AnimationUpdateContext& context, const Settings& settings, uint32 selected,
-                float duration) noexcept {
+    // 오류: 할당 실패.
+    Result<void> Select(AnimationUpdateContext& context, const Settings& settings, uint32 selected,
+                        float duration) noexcept {
         if (!hasSelected_ || selected != selected_) {
-            Start(context, settings, selected, duration);
+            if (auto started = Start(context, settings, selected, math::Max(duration, 0.0f));
+                !started) {
+                return started;
+            }
         }
 
         Advance(context, settings);
@@ -270,12 +281,24 @@ protected:
                 context.UpdatePose(index, AlwaysUpdateWeight, options);
             }
         }
+
+        return Result<void>::Success();
     }
 
 private:
-    void Start(AnimationUpdateContext& context, const Settings& settings, uint32 selected,
-               float duration) noexcept {
+    Result<void> Start(AnimationUpdateContext& context, const Settings& settings, uint32 selected,
+                       float duration) noexcept {
         const float weight = weights_[selected];
+        const bool isInertial = settings.transition == AnimationSelectTransition::Inertial;
+        // 요청하지 못했으면 다음 갱신이 다시 바꾸도록 상태보다 먼저 한다.
+        if (isInertial && hasSelected_ && duration > 0.0f) {
+            AnimationInertialRequest request;
+            request.seconds = duration;
+            if (auto asked = context.RequestInertialBlend(request); !asked) {
+                return asked;
+            }
+        }
+
         if (settings.updateMode == AnimationSelectUpdateMode::ResetOnActivate &&
             weight <= ZeroAnimationBlendWeight) {
             context.ResetPose(selected);
@@ -287,10 +310,11 @@ private:
 
         // 돌아가는 중에 되돌리면 남은 만큼만 걸린다.
         duration_ =
-            hasSelected_ ? static_cast<double>(math::Max(duration, 0.0f)) * (1.0 - weight) : 0.0;
+            hasSelected_ && !isInertial ? static_cast<double>(duration) * (1.0 - weight) : 0.0;
         elapsed_ = 0.0;
         selected_ = selected;
         hasSelected_ = true;
+        return Result<void>::Success();
     }
 
     void Advance(const AnimationUpdateContext& context, const Settings& settings) noexcept {
@@ -333,8 +357,7 @@ public:
 
     Result<void> Update(AnimationUpdateContext& context, const Settings& settings) noexcept {
         const uint32 selected = context.Value(0).AsBool() ? 0 : 1;
-        Select(context, settings, selected, context.Value(1 + selected).AsFloat());
-        return Result<void>::Success();
+        return Select(context, settings, selected, context.Value(1 + selected).AsFloat());
     }
 };
 
@@ -345,8 +368,7 @@ public:
     Result<void> Update(AnimationUpdateContext& context, const Settings& settings) noexcept {
         const int32 last = static_cast<int32>(settings.inputCount) - 1;
         const uint32 selected = static_cast<uint32>(math::Clamp(context.Value(0).AsInt(), 0, last));
-        Select(context, settings, selected, context.Value(1 + selected).AsFloat());
-        return Result<void>::Success();
+        return Select(context, settings, selected, context.Value(1 + selected).AsFloat());
     }
 };
 
@@ -364,8 +386,7 @@ public:
             }
         }
 
-        Select(context, settings, selected, context.Value(1 + selected).AsFloat());
-        return Result<void>::Success();
+        return Select(context, settings, selected, context.Value(1 + selected).AsFloat());
     }
 };
 

@@ -14,6 +14,8 @@ struct AnimationPoseRecord {
     float rootMotion = 0.0f;
     // 저장한 pose의 결과를 읽는 노드의 수다. 평가할 때마다 다시 센다.
     uint32 readers = 0;
+    // 마지막으로 이 노드를 지나 올라간 관성 요청의 번호다. 0은 없음이다.
+    uint64 inertialRequest = 0;
     // 결과가 든 버퍼의 번호다.
     uint32 output = 0;
     bool inactive = false;

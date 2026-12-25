@@ -17,7 +17,9 @@ enum class AnimationGraphWarningKind : uint8 {
     // 노드에 적은 블렌드 마스크가 스켈레톤에 없다(index는 pose 노드의 번호, name).
     MissingMask,
     // 노드에 적은 슬롯이 스켈레톤에 없다(index는 pose 노드의 번호, name).
-    MissingSlot
+    MissingSlot,
+    // 노드에 적은 본별 블렌드 프로필이 메시에 없다(index는 pose 노드의 번호, name).
+    MissingBlendProfile
 };
 
 // 연결의 경고 하나다(AnimationGraphBinding::Warnings).

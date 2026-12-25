@@ -234,6 +234,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationInertializeNodeProperties::boneProfile",
+      "id": "1b560a0cf31749698ed169e0439aa8cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationLayeredBlendProperties::curveBlend",
       "id": "c246ecf0dd844fe49e19d283e7fe9665",
       "aliases": [],
@@ -355,6 +362,13 @@
       "kind": "field",
       "name": "rocks::AnimationSelectBlend::easing",
       "id": "955d27a5359448e9a1424df456582fce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationSelectBlend::transition",
+      "id": "e27036468c044cefbe31bfe663a0ded6",
       "aliases": [],
       "retired": false
     },
@@ -640,6 +654,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AnimationInertializeNodeProperties",
+      "id": "400759157d984bbeb2fff1266338344f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AnimationLayerCurveBlend",
       "id": "9dd886146a5e42cb81e8f8652fd9f876",
       "aliases": [],
@@ -726,6 +747,13 @@
       "kind": "type",
       "name": "rocks::AnimationSelectByNameProperties",
       "id": "ab8b45e251634468877a737255df08ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationSelectTransition",
+      "id": "dfea409663f14464ad60e1a92a0e40cd",
       "aliases": [],
       "retired": false
     },

@@ -97,6 +97,12 @@ public:
         return nodeTypes_[pose.nodeType].type.pose;
     }
 
+    // 그래프의 관성 노드가 받지 못하고 컴포넌트까지 가는 관성 요청이 나올 수 있는지다. 컴포넌트는
+    // 이것이 참이면 그래프를 시작할 때부터 지난 pose를 기억한다. 컴포지션의 요청은 세지 않는다.
+    bool UsesComponentInertia() const noexcept {
+        return usesComponentInertia_;
+    }
+
     // 캐릭터마다 갖는 상태, 연결이 갖는 공유 자료, 값 노드의 상태의 배치다.
     const AnimationNodeMemoryLayout& StateLayout() const noexcept {
         return stateLayout_;
@@ -140,6 +146,7 @@ private:
     AnimationNodeMemoryLayout valueStateLayout_;
     uint32 resultCount_ = 0;
     uint32 maxCommandInputs_ = 0;
+    bool usesComponentInertia_ = false;
 };
 
 // 표를 등록된 노드와 맞춰 보고 실행하는 프로그램을 만든다. 실행기가 확인 없이 읽어도 안전하도록

@@ -45,6 +45,7 @@ public:
     Result<void> WarnMissingBone(Name name) noexcept;
     Result<void> WarnMissingMask(Name name) noexcept;
     Result<void> WarnMissingSlot(Name name) noexcept;
+    Result<void> WarnMissingBlendProfile(Name name) noexcept;
 
 private:
     Result<void> Warn(AnimationGraphWarningKind kind, Name name) noexcept;

@@ -17,6 +17,7 @@ class AnimationClipPlayback;
 class AnimationCompositionPlayer;
 class AnimationGraphBinding;
 class AnimationGraphInstance;
+struct AnimationInertialRequest;
 
 // pose 노드가 갱신할 때 받는 문맥이다(Docs/Design/AnimationGraph 14.5·14.6절).
 class ROCKS_ANIMATIONGRAPH_API AnimationUpdateContext {
@@ -51,6 +52,23 @@ public:
     // 이 노드가 slot의 컴포지션을 보인다고 알린다. 그 컴포지션의 root motion을 이 노드의 비율로
     // 더하게 된다(AnimationGraphInstance::SlotShares). 오류: 할당 실패.
     Result<void> ShareSlot(Name slot) noexcept;
+
+    // compositions의 관성 요청을 이번 갱신에서 읽어도 되는지다(AnimationGraphStep).
+    bool ReadsInertialRequests() const noexcept;
+
+    // 이 노드의 자세가 이번에 바로 바뀌므로 관성으로 이어 달라고 부탁한다. 뿌리 쪽으로 가장 가까운
+    // 관성 노드가 받고, 없으면 컴포넌트가 받는다(AnimationGraphInstance::InertialRequests).
+    // 평가하지 않는 노드의 요청은 버린다. 오류: 할당 실패. 계약(ROCKS_ASSERT): 시간은 0 이상이고
+    // 유한하다.
+    //
+    // 사용 예(동작을 바꾸는 노드의 Update):
+    //   AnimationInertialRequest request;
+    //   request.seconds = 0.2f;
+    //   if (auto asked = context.RequestInertialBlend(request); !asked) { return asked; }
+    Result<void> RequestInertialBlend(const AnimationInertialRequest& request) noexcept;
+
+    // 이 노드에 컴포지션이 부탁한 관성이 남아 있다고 알린다(HasCompositionInertia).
+    void ReportCompositionInertia() noexcept;
 
     // pose 입력 index를 갱신하게 한다. weight는 이 노드의 가중 가운데 입력에 줄 비율이다. 부르지
     // 않은 입력은 이번에 갱신되지 않는다. index는 pose 핀만 센 번호다.

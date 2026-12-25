@@ -25,6 +25,9 @@ Span<const AnimationNodeType> LayeredNodes() noexcept;
 // 컴포지션을 보이는 슬롯이다.
 Span<const AnimationNodeType> SlotNodes() noexcept;
 
+// 바로 바뀐 자세의 차이를 줄이는 관성 노드다.
+Span<const AnimationNodeType> InertializeNodes() noexcept;
+
 // 가산 더하기와 만들기다.
 Span<const AnimationNodeType> AdditiveNodes() noexcept;
 

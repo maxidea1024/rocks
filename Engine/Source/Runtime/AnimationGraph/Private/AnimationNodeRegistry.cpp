@@ -111,7 +111,9 @@ bool IsPoseValid(AnimationNodeKind kind, const AnimationPoseFunctions& pose) noe
            (isPose || !hasState) && hasShared == (pose.bind != nullptr) &&
            hasShared == (pose.unbind != nullptr) && hasState == (pose.create != nullptr) &&
            hasState == (pose.destroy != nullptr) && hasState == (pose.reset != nullptr) &&
-           isPose == (pose.update != nullptr) && isPose == (pose.evaluate != nullptr);
+           isPose == (pose.update != nullptr) && isPose == (pose.evaluate != nullptr) &&
+           (hasState || pose.requestInertialBlend == nullptr) &&
+           (isPose || pose.makesInertialRequests == nullptr);
 }
 
 // 노드의 함수가 설정을 읽는다면 종류가 그 설정을 만들어야 한다.
@@ -251,13 +253,13 @@ const RegisteredAnimationNode* AnimationNodeRegistry::Find(StringView key) const
 
 Result<void> RegisterBuiltInAnimationNodes(AnimationNodeRegistry& registry) noexcept {
     const Span<const AnimationNodeType> groups[] = {
-        animation_nodes::GraphNodes(),  animation_nodes::PlaybackNodes(),
-        animation_nodes::SampleNodes(), animation_nodes::MixNodes(),
-        animation_nodes::SelectNodes(), animation_nodes::LayeredNodes(),
-        animation_nodes::SlotNodes(),   animation_nodes::AdditiveNodes(),
-        animation_nodes::FollowNodes(), animation_nodes::ArithmeticNodes(),
-        animation_nodes::LogicNodes(),  animation_nodes::ConversionNodes(),
-        animation_nodes::VectorNodes(),
+        animation_nodes::GraphNodes(),      animation_nodes::PlaybackNodes(),
+        animation_nodes::SampleNodes(),     animation_nodes::MixNodes(),
+        animation_nodes::SelectNodes(),     animation_nodes::LayeredNodes(),
+        animation_nodes::SlotNodes(),       animation_nodes::InertializeNodes(),
+        animation_nodes::AdditiveNodes(),   animation_nodes::FollowNodes(),
+        animation_nodes::ArithmeticNodes(), animation_nodes::LogicNodes(),
+        animation_nodes::ConversionNodes(), animation_nodes::VectorNodes(),
     };
 
     if (registry.Find(groups[0][0].key) != nullptr) {

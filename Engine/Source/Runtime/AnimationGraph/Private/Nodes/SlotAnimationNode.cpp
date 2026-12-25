@@ -5,11 +5,13 @@
 
 #include <AnimationGraph/AnimationBindContext.h>
 #include <AnimationGraph/AnimationEvaluateContext.h>
+#include <AnimationGraph/AnimationInertialRequest.h>
 #include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
 #include <AnimationGraph/Nodes/AnimationSlotNodeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationSlotNodeProperties.h>
 #include <AnimationRuntime/Blend/AnimationBlendWeight.h>
+#include <AnimationRuntime/Composition/AnimationCompositionInertialRequest.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
 #include <AnimationRuntime/Composition/AnimationSlotEvaluation.h>
 #include <AnimationRuntime/Composition/AnimationSlotScratch.h>
@@ -19,6 +21,7 @@
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Optional.h>
 #include <Meta/GeneratedType.h>
 
 // 컴포지션을 보이는 슬롯 노드다(Docs/Design/AnimationGraph 15.7절, UE FAnimNode_Slot).
@@ -57,17 +60,22 @@ public:
     }
 
     Result<void> Bind(AnimationBindContext& context, const SlotSettings& settings) noexcept {
-        exists_ = context.FindSlotGroup(settings.slot) != nullptr;
-        return exists_ ? context.AddSlot(settings.slot) : context.WarnMissingSlot(settings.slot);
+        const Name* group = context.FindSlotGroup(settings.slot);
+        if (group == nullptr) {
+            return context.WarnMissingSlot(settings.slot);
+        }
+
+        group_.Emplace(*group);
+        return context.AddSlot(settings.slot);
     }
 
-    // 스켈레톤에 있는 슬롯인지다.
-    bool Exists() const noexcept {
-        return exists_;
+    // 슬롯이 속한 그룹이다. 스켈레톤에 없는 슬롯이면 비어 있다.
+    const Optional<Name>& Group() const noexcept {
+        return group_;
     }
 
 private:
-    bool exists_ = false;
+    Optional<Name> group_;
 };
 
 class SlotNode {
@@ -89,6 +97,10 @@ public:
                         const Shared& shared) noexcept {
         if (auto taken = TakeSnapshot(context, settings, shared); !taken) {
             return taken;
+        }
+
+        if (auto passed = PassInertialRequests(context, shared); !passed) {
+            return passed;
         }
 
         const float previous = sourceWeight_;
@@ -133,10 +145,15 @@ public:
             source = reference.Value();
         }
 
-        return EvaluateAnimationSlot(context.Bones(), context.Required(),
-                                     snapshot_.playbacks.View(), context.LocksSlotRoot(), source,
-                                     *sourceCurves, output.Value()->Local(),
-                                     output.Value()->Curves(), scratch_);
+        auto evaluated =
+            EvaluateAnimationSlot(context.Bones(), context.Required(), snapshot_.playbacks.View(),
+                                  context.LocksSlotRoot(), source, *sourceCurves,
+                                  output.Value()->Local(), output.Value()->Curves(), scratch_);
+        if (!context.Options().evaluatesCurves) {
+            output.Value()->Curves().Clear();
+        }
+
+        return evaluated;
     }
 
 private:
@@ -144,12 +161,38 @@ private:
     Result<void> TakeSnapshot(const AnimationUpdateContext& context, const Settings& settings,
                               const Shared& shared) noexcept {
         const AnimationCompositionPlayer* compositions = context.Compositions();
-        if (compositions == nullptr || !shared.Exists()) {
+        if (compositions == nullptr || !shared.Group()) {
             snapshot_.Clear();
             return Result<void>::Success();
         }
 
         return compositions->SnapshotSlot(settings.slot, snapshot_);
+    }
+
+    // 이 슬롯의 그룹이 동작을 바로 바꿨으면 관성으로 잇게 한다. 끊긴 재생과 새 재생이 그룹의 다른
+    // 슬롯을 쓸 수 있어 슬롯이 아니라 그룹을 본다(UE와 같다).
+    static Result<void> PassInertialRequests(AnimationUpdateContext& context,
+                                             const Shared& shared) noexcept {
+        const AnimationCompositionPlayer* compositions = context.Compositions();
+        if (compositions == nullptr || !shared.Group() || !context.ReadsInertialRequests()) {
+            return Result<void>::Success();
+        }
+
+        for (const AnimationCompositionInertialRequest& asked : compositions->InertialRequests()) {
+            if (asked.slotGroup != *shared.Group()) {
+                continue;
+            }
+
+            AnimationInertialRequest request;
+            request.seconds = asked.duration;
+            request.boneProfile = asked.boneProfile;
+            request.fromComposition = true;
+            if (auto passed = context.RequestInertialBlend(request); !passed) {
+                return passed;
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     void UpdateSource(AnimationUpdateContext& context, const Settings& settings,

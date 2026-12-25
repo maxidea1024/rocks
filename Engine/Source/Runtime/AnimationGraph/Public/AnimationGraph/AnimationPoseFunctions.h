@@ -13,6 +13,7 @@ class AnimationBindContext;
 class AnimationEvaluateContext;
 class AnimationGraphBinding;
 class AnimationUpdateContext;
+struct AnimationInertialRequest;
 
 // 노드 하나가 읽는 것이다. 여러 캐릭터가 함께 쓰므로 바꾸지 않는다.
 struct AnimationPoseNodeData {
@@ -55,6 +56,14 @@ struct AnimationPoseFunctions {
     // 자세와 커브를 만든다. 같은 갱신에서 두 번 불러도 결과가 같다. 오류: 할당 실패만.
     Result<void> (*evaluate)(AnimationEvaluateContext& context, AnimationPoseNodeData data,
                              void* state) noexcept = nullptr;
+
+    // 아래의 노드가 부탁한 관성 블렌드를 받는다(AnimationUpdateContext::RequestInertialBlend).
+    // 있으면 요청이 이 노드에서 멈춘다. 자기 갱신이 끝난 뒤, 평가하기 전에 불린다. 오류: 할당
+    // 실패만.
+    Result<void> (*requestInertialBlend)(const AnimationInertialRequest& request,
+                                         void* state) noexcept = nullptr;
+    // 이 설정의 노드가 관성 블렌드를 부탁할 수 있는지다. 없으면 부탁하지 않는 노드다.
+    bool (*makesInertialRequests)(const void* settings) noexcept = nullptr;
 };
 
 namespace animation_pose_detail {
@@ -67,6 +76,12 @@ concept HasShared = requires { typename Node::Shared; };
 
 template <typename Node>
 concept HasCreate = requires { &Node::Create; };
+
+template <typename Node>
+concept TakesInertialRequests = requires { &Node::RequestInertialBlend; };
+
+template <typename Node>
+concept MakesInertialRequests = requires { &Node::MakesInertialRequests; };
 
 // fn을 노드가 가진 설정과 공유 자료로 부른다.
 template <typename Node, typename Fn>
@@ -163,6 +178,17 @@ struct FrameFunctions {
     }
 };
 
+template <typename Node>
+struct InertialFunctions {
+    static Result<void> Request(const AnimationInertialRequest& request, void* state) noexcept {
+        return static_cast<Node*>(state)->RequestInertialBlend(request);
+    }
+
+    static bool Makes(const void* settings) noexcept {
+        return Node::MakesInertialRequests(*static_cast<const typename Node::Settings*>(settings));
+    }
+};
+
 } // namespace animation_pose_detail
 
 // 클래스 하나에서 함수 표를 만든다. Node는 노드의 상태 그 자체다.
@@ -176,6 +202,8 @@ struct FrameFunctions {
 //   void Reset()                       멤버가 있으면. 처음 상태로 되돌린다. 할당하지 않는다
 //   Result<void> Update(AnimationUpdateContext&, …)
 //   Result<void> Evaluate(AnimationEvaluateContext&, …)
+//   Result<void> RequestInertialBlend(const AnimationInertialRequest&)   관성 요청을 받으면
+//   static bool MakesInertialRequests(const Settings&)                  관성을 부탁하면
 // …에는 const Settings&와 const Shared&가 있는 것만 차례로 온다. 멤버가 없는 클래스는 상태를 갖지
 // 않고, 부를 때마다 새로 만들어 쓴다.
 //
@@ -217,6 +245,15 @@ constexpr AnimationPoseFunctions AnimationPoseFunctionsOf() noexcept {
         functions.create = &StateFunctions<Node>::Create;
         functions.destroy = &StateFunctions<Node>::Destroy;
         functions.reset = &StateFunctions<Node>::Reset;
+    }
+
+    if constexpr (TakesInertialRequests<Node>) {
+        static_assert(!IsEmptyV<Node>, "A node that takes inertial requests keeps them");
+        functions.requestInertialBlend = &InertialFunctions<Node>::Request;
+    }
+
+    if constexpr (MakesInertialRequests<Node>) {
+        functions.makesInertialRequests = &InertialFunctions<Node>::Makes;
     }
 
     functions.update = &FrameFunctions<Node>::Update;

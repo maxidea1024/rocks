@@ -161,7 +161,7 @@ World가 철거되는 중에 등록을 해제하면 끝을 내지 않고 비운�
 
 - 그래프 재생이 결과를 받을 `Pose`를 갖고, 필요한 본만 컴포넌트의 배열로 옮긴다.
 - 평가가 실패하면 component 공간을 다시 만들지 않는다. 그래서 화면에는 앞 pose가 남는다. LOD가 바뀐 프레임에는 local 배열이 이미 기준 자세로 바뀌어 있으므로, 그 배열을 "지금 보이는 pose"로 쓰지 않게 표시한다.
-- `allowAnimCurveEvaluation`이 꺼져 있으면 재생 노드와 슬롯이 커브를 구하지 않는다(UE와 같다). `PoseCurve`는 0을 읽는다.
+- `allowAnimCurveEvaluation`이 꺼져 있으면 재생 노드가 커브를 구하지 않고 슬롯은 결과의 커브를 비운다. 그래프 안의 커브가 모두 비는 것은 UE와 같다. `PoseCurve`는 0을 읽는다.
 
 **필요한 본만 묻기.** `EvaluateAnimationBones`는 관성을 뺀 목표 자세를 준다. 평가의 선택 `isQuery`를 켜면 관성 노드가 입력을 그대로 넘기고 아무것도 기록하지 않으며, `PoseCurve`가 읽을 커브도 남기지 않는다. 그래서 물어본 것이 화면에 보일 자세를 바꾸지 않는다.
 
@@ -217,7 +217,7 @@ Result<void> SnapshotSlot(Name slot, AnimationSlotSnapshot& out) const noexcept;
 
 평가하지 않는 노드의 요청은 버린다. 갱신만 하는 바탕이나 고르지 않은 입력에서 나온 요청이 화면의 온몸을 섞게 하지 않는다. 평가하지 않는 읽는 노드로도 올라가지 않는다.
 
-노드마다 한 번만 지나므로 저장한 pose를 여러 겹으로 읽어도 비용은 노드 수를 넘지 않는다. 노드를 읽는 쪽은 저장 노드 말고는 하나뿐이라, 연결할 때 `AnimationPoseNode::consumer`에 적어 둔다. 읽는 쪽이 먼저 갱신되므로 받을 노드는 이미 이번 갱신을 마쳤고, 요청은 이번 평가에서 시작한다. 받는 노드는 요청을 평가할 때까지 갖고 있는다. 갱신만 하고 평가하지 않은 프레임이 있어도 사라지지 않는다.
+읽는 노드는 늘 앞 번호이므로, 요청한 노드에서 출력까지 번호를 거꾸로 한 번 훑으며 요청이 지나온 노드를 읽는 노드로 옮겨 간다. 저장한 pose를 여러 겹으로 읽어도 노드마다 한 번만 지난다. 읽는 쪽이 먼저 갱신되므로 받을 노드는 이미 이번 갱신을 마쳤고, 요청은 이번 평가에서 시작한다. 받는 노드는 요청을 평가할 때까지 갖고 있는다. 갱신만 하고 평가하지 않은 프레임이 있어도 사라지지 않는다.
 
 `PoseInertializer::Request`는 프로필마다 가장 짧은 시간 하나만 남긴다. 본마다 가장 짧은 시간을 쓰므로 결과는 같다. 전용 서버처럼 오래 갱신만 해도 요청이 쌓이지 않는다.
 
@@ -229,9 +229,9 @@ Result<void> SnapshotSlot(Name slot, AnimationSlotSnapshot& out) const noexcept;
 **컴포넌트의 관성.** 지금은 컴포지션 재생(`SkeletalMeshAnimationCompositions`)이 갖고 있다. 컴포지션을 한 번도 재생하지 않은 컴포넌트에서도 그래프가 써야 하므로 `SkeletalMeshInertialPose`로 떼어 컴포넌트가 갖는다. 지금의 규칙(기억, 순간 이동, 참조 pose에서 지우기)은 그대로 옮긴다.
 
 - 흐른 시간은 컴포넌트의 진행이 더한다. 컴포지션이나 주 재생을 진행한 프레임에 `globalAnimRateScale`을 곱한 시간을 한 번 더하고, `pauseAnims`면 더하지 않는다. 지금은 컴포지션을 진행할 때만 더하는데, 그대로 두면 컴포지션을 쓰지 않는 캐릭터의 관성이 끝나지 않는다.
-- 그래프가 돌지 않으면 지금처럼 평가할 때 재생기의 요청을 넣고 비운다. 그래프가 돌면 갱신이 성공한 바로 뒤에 인스턴스의 `InertialRequests()`를 넣는다. 이 목록은 마지막 갱신의 것이고 갱신마다 새로 채운다. 컴포지션의 요청은 슬롯 노드를 거쳐 온다.
+- 그래프가 돌지 않으면 지금처럼 평가할 때 재생기의 요청을 넣고 비운다. 그래프가 돌면 갱신이 성공한 바로 뒤에 인스턴스의 `InertialRequests()`를 넣는다. 넣은 뒤에 비운다. 갱신이 실패하면 남아 있다가 다음에 넣는다. 컴포지션의 요청은 슬롯 노드를 거쳐 온다.
 - 그래프를 바꿔도 컴포넌트의 관성과 이미 넣은 요청은 이어진다. 도는 컴포지션이 이어지기 때문이다. 메시가 바뀌면 지운다.
-- `AnimationNodeType::requestsInertia`는 설정을 받아 그 노드가 요청할 수 있는지 알려 준다. 연결할 때 요청할 수 있는 노드에서 출력까지 `Inertialize` 없이 이어지는 길이 있으면 `AnimationGraphProgram::UsesComponentInertia()`가 참이다. 컴포넌트는 그때부터 pose를 기억한다. 슬롯은 여기에 세지 않는다. 관성을 쓰는 컴포지션을 로드할 때 이미 기억하기 시작한다.
+- 노드의 함수 표에 있는 `makesInertialRequests`는 설정을 받아 그 노드가 요청할 수 있는지 알려 준다. 프로그램을 로드할 때 요청할 수 있는 노드에서 출력까지 `Inertialize` 없이 이어지는 길이 있으면 `AnimationGraphProgram::UsesComponentInertia()`가 참이다. 컴포넌트는 그때부터 pose를 기억한다. 슬롯은 여기에 세지 않는다. 관성을 쓰는 컴포지션을 로드할 때 이미 기억하기 시작한다.
 - 표시가 없어도 요청이 오면 동작한다. 기억한 것이 없으면 지금 보이는 pose에서 속도 0으로 잇는다.
 
 평가할 때의 위치와 순간 이동을 알아야 하므로 `Evaluate`에 선택을 하나 더 받는다.
@@ -292,7 +292,7 @@ struct AnimationGraphEvaluation {
 | 모듈 | 더하거나 바꾸는 것 |
 |---|---|
 | `AnimationRuntime` | `AnimationSlotSnapshot`, `AnimationCompositionPlayer::SnapshotSlot`, 스켈레톤의 슬롯과 그룹을 읽는 `ReadAnimationSlotGroups`(지금 `AnimationSlotClipData.cpp` 안에 있는 것) |
-| `AnimationGraph` | `Slot`, `Inertialize` 노드와 속성, 고르기의 `transition`, `AnimationGraphEvaluation`, 요청의 길, `consumer`, `UsesComponentInertia`, 슬롯의 비율, `AnimationGraphStep`과 `AnimationGraphMesh`의 새 칸(`slotGroups`) |
+| `AnimationGraph` | `Slot`, `Inertialize` 노드와 속성, 고르기의 `transition`, `AnimationGraphEvaluation`, 요청의 길, `UsesComponentInertia`, 슬롯의 비율, `AnimationGraphStep`과 `AnimationGraphMesh`의 새 칸(`slotGroups`) |
 | `AnimationGraphTools` | 빈 슬롯 이름의 오류, 같은 슬롯이 둘일 때의 경고 |
 | `EngineAssets` | `ComponentAnimationGraphAssetSlot` |
 | `WorldIntegration` | `AnimationGraphShared`, 연결의 표, `AnimationGraphInitialValue`, `SkeletalMeshGraphPlayback`, `SkeletalMeshInertialPose`, `SkinnedMeshShared::slotGroups`, 컴포넌트의 필드와 함수, 방식의 이름 |

@@ -1,8 +1,10 @@
 #pragma once
 
 #include <AnimationGraph/AnimationGraphBinding.h>
+#include <AnimationGraph/AnimationGraphEvaluation.h>
 #include <AnimationGraph/AnimationGraphSlotShare.h>
 #include <AnimationGraph/AnimationGraphStep.h>
+#include <AnimationGraph/AnimationInertialRequest.h>
 #include <AnimationGraph/AnimationNodeMemory.h>
 #include <AnimationGraph/AnimationPlaybackRecord.h>
 #include <AnimationGraph/AnimationPoseBufferPool.h>
@@ -67,9 +69,12 @@ public:
     // 마지막 갱신의 자세와 커브를 쓴다. 갱신한 적이 없으면 참조 pose와 빈 커브다. pose는 required의
     // 평가 목록 칸만 쓴다.
     //
+    // options.isQuery면 관성을 뺀 자세를 주고, 다음 갱신과 평가의 결과를 바꾸지 않는다.
+    //
     // 오류: 마지막 갱신이 실패했음 NotReady, 할당 실패. 실패하면 pose와 curves는 그대로다.
     // 계약(ROCKS_ASSERT): pose는 연결의 본으로 맞춰 두었다(Pose::Reset).
-    Result<void> Evaluate(const RequiredBones& required, Pose& pose, CurveSet& curves) noexcept;
+    Result<void> Evaluate(const RequiredBones& required, Pose& pose, CurveSet& curves,
+                          const AnimationGraphEvaluation& options = {}) noexcept;
 
     // 처음 상태로 되돌린다. 파라미터는 그대로다. 할당하지 않는다.
     void Reset() noexcept;
@@ -93,6 +98,22 @@ public:
     // 비율을 더한다. 그래프를 갱신하지 않고 컴포지션만 진행한 프레임에도 쓴다.
     Span<const AnimationGraphSlotShare> SlotShares() const noexcept {
         return slotShares_.View();
+    }
+
+    // 그래프의 관성 노드가 받지 못해 컴포넌트가 받을 관성 요청이다. 프로필마다 가장 짧은 것 하나만
+    // 있다. 받은 뒤 ClearInertialRequests로 비운다. 비우지 않으면 다음 갱신에도 남는다.
+    Span<const AnimationInertialRequest> InertialRequests() const noexcept {
+        return inertialRequests_.View();
+    }
+
+    void ClearInertialRequests() noexcept {
+        inertialRequests_.Clear();
+    }
+
+    // 컴포지션이 부탁한 관성이 그래프의 관성 노드에 남아 있는지다. 참이면 보이지 않는 캐릭터도
+    // 계속 갱신하고 평가한다.
+    bool HasCompositionInertia() const noexcept {
+        return hasCompositionInertia_;
     }
 
     // 앞의 호출 뒤로 0으로 나누기 같은 잘못된 계산이 있었는지 알리고 표시를 지운다.
@@ -132,6 +153,10 @@ private:
     void RequestPose(uint32 from, uint32 node, float weight,
                      const AnimationPoseUpdate& options) noexcept;
     bool IsRestarted(uint32 node) const noexcept;
+    // from에서 출력 쪽으로 올라가며 받을 노드에 요청을 준다.
+    Result<void> RequestInertialBlend(uint32 from,
+                                      const AnimationInertialRequest& request) noexcept;
+    Result<void> AddInertialRequest(const AnimationInertialRequest& request) noexcept;
 
     // --- 진행 ---
     Result<void> Advance() noexcept;
@@ -145,8 +170,10 @@ private:
     // --- 평가 ---
     bool IsEvaluated(uint32 node) const noexcept;
     void CountReaders() noexcept;
-    Result<void> EvaluateNodes(const RequiredBones& required) noexcept;
-    Result<void> EvaluateNode(uint32 node, const RequiredBones& required) noexcept;
+    Result<void> EvaluateNodes(const RequiredBones& required,
+                               const AnimationGraphEvaluation& options) noexcept;
+    Result<void> EvaluateNode(uint32 node, const RequiredBones& required,
+                              const AnimationGraphEvaluation& options) noexcept;
     Result<void> SizeWorkPose(Array<Transform3f>& pose) noexcept;
 
     Allocator& allocator_;
@@ -170,6 +197,12 @@ private:
     Array<AnimationGraphSlotShare> slotShares_;
     // 갱신하는 동안 모은다. 성공하면 slotShares_와 바꾼다.
     Array<AnimationGraphSlotShare> nextSlotShares_;
+    Array<AnimationInertialRequest> inertialRequests_;
+    // 지금까지 나온 관성 요청의 수다. AnimationPoseRecord::inertialRequest가 쓴다.
+    uint64 inertialRequestCount_ = 0;
+    // 갱신하는 동안 next에 모으고 성공하면 옮긴다.
+    bool hasCompositionInertia_ = false;
+    bool nextCompositionInertia_ = false;
 
     AnimationPoseBufferPool buffers_;
     // 마지막 평가의 커브다. 값 노드가 다음 갱신에서 읽는다.

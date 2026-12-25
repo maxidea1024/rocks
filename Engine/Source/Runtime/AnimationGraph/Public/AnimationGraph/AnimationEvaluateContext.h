@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraph/AnimationGraphEvaluation.h>
 #include <AnimationGraph/AnimationPoseBuffer.h>
 #include <AnimationGraph/AnimationPoseSpace.h>
 #include <Base/Types.h>
@@ -35,6 +36,10 @@ public:
     bool LocksRoot() const noexcept;
     bool LocksSlotRoot() const noexcept;
 
+    // 부르는 쪽이 준 선택이다. isQuery면 상태를 바꾸지 않고, evaluatesCurves가 거짓이면 커브를
+    // 비워 둔다.
+    const AnimationGraphEvaluation& Options() const noexcept;
+
     // 마지막 갱신에서 pose 입력 index를 평가하기로 했는지다. 거짓이면 읽지 못한다.
     bool IsInputEvaluated(uint32 index) const noexcept;
 
@@ -60,8 +65,8 @@ private:
     friend class AnimationGraphInstance;
 
     AnimationEvaluateContext(AnimationGraphInstance& instance, const RequiredBones& required,
-                             uint32 node) noexcept
-        : instance_(instance), required_(required), node_(node) {
+                             const AnimationGraphEvaluation& options, uint32 node) noexcept
+        : instance_(instance), required_(required), options_(options), node_(node) {
     }
 
     uint32 InputNode(uint32 index) const noexcept;
@@ -69,6 +74,7 @@ private:
 
     AnimationGraphInstance& instance_;
     const RequiredBones& required_;
+    const AnimationGraphEvaluation& options_;
     uint32 node_;
     bool hasOutput_ = false;
 };

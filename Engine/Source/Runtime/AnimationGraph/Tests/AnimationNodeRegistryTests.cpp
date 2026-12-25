@@ -1,5 +1,6 @@
 #include "AnimationGraphTestScene.h"
 
+#include <AnimationGraph/AnimationInertialRequest.h>
 #include <AnimationGraph/AnimationPoseSpace.h>
 #include <AnimationGraph/Nodes/AnimationCurveProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationCurveProperties.h>
@@ -70,6 +71,16 @@ public:
 
 private:
     uint32 value_ = 0;
+};
+
+// 관성 요청을 받는 자세 노드다.
+class InertialPose : public StatefulPose {
+public:
+    using StatefulPose::StatefulPose;
+
+    Result<void> RequestInertialBlend(const AnimationInertialRequest&) noexcept {
+        return Result<void>::Success();
+    }
 };
 
 struct ProbeSettings {
@@ -260,6 +271,36 @@ TEST(AnimationNodeRegistry_PoseFunctionsComeTogether) {
     // 값 노드에는 자세의 함수가 없다.
     CHECK(RegisterChanged(env, [](AnimationNodeType& type) noexcept {
               type.pose = AnimationPoseFunctionsOf<ProbePose>();
+          }) == ErrorCode::InvalidArgument);
+}
+
+// 관성 요청은 상태가 있는 자세 노드만 받고, 부탁은 자세 노드만 한다.
+TEST(AnimationNodeRegistry_InertialFunctions) {
+    GraphTestEnv env;
+    REQUIRE(env.ready);
+    constexpr AnimationPoseFunctions Taking = AnimationPoseFunctionsOf<InertialPose>();
+    static_assert(Taking.requestInertialBlend != nullptr);
+    static_assert(Taking.makesInertialRequests == nullptr);
+    static_assert(AnimationPoseFunctionsOf<StatefulPose>().requestInertialBlend == nullptr);
+    const auto registers = [&](const AnimationPoseFunctions& functions) noexcept {
+        return RegisterChanged(env, [&](AnimationNodeType& type) noexcept {
+            type.kind = AnimationNodeKind::Pose;
+            type.pins = PoseOutputPins;
+            type.evaluate = nullptr;
+            type.pose = functions;
+        });
+    };
+    CHECK(registers(Taking) == ErrorCode::None);
+    AnimationPoseFunctions stateless = AnimationPoseFunctionsOf<ProbePose>();
+    stateless.requestInertialBlend = Taking.requestInertialBlend;
+    CHECK(registers(stateless) == ErrorCode::InvalidArgument);
+
+    const auto makes = [](const void*) noexcept { return true; };
+    AnimationPoseFunctions making = AnimationPoseFunctionsOf<ProbePose>();
+    making.makesInertialRequests = makes;
+    CHECK(registers(making) == ErrorCode::None);
+    CHECK(RegisterChanged(env, [&](AnimationNodeType& type) noexcept {
+              type.pose.makesInertialRequests = makes;
           }) == ErrorCode::InvalidArgument);
 }
 

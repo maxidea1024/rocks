@@ -516,7 +516,45 @@ Result<void> AnimationProgramLinker::LinkPoses() noexcept {
         return checked;
     }
 
+    if (auto found = FindComponentInertia(program_.poses_); !found) {
+        return found;
+    }
+
     return CheckRequired(program_.poses_);
+}
+
+// 관성을 부탁할 수 있는 노드에서 출력까지 관성 노드를 만나지 않는 길이 있는지 본다.
+Result<void>
+AnimationProgramLinker::FindComponentInertia(Span<const AnimationPoseNode> poses) noexcept {
+    // 노드의 요청이 컴포넌트까지 갈 수 있는지다(0 또는 1).
+    Array<uint8> reaches(allocator_);
+    if (auto sized = reaches.TryResize(poses.Size()); !sized) {
+        return sized;
+    }
+
+    // 받는 노드가 앞에 있으므로 차례가 오면 그 노드를 읽는 쪽은 모두 정해져 있다.
+    reaches[0] = 1;
+    for (usize index = 0; index < poses.Size(); ++index) {
+        const AnimationPoseNode& pose = poses[index];
+        const AnimationPoseFunctions& functions = program_.PoseFunctions(pose);
+        if (reaches[index] == 0) {
+            continue;
+        }
+
+        if (functions.makesInertialRequests != nullptr &&
+            functions.makesInertialRequests(pose.settings)) {
+            program_.usesComponentInertia_ = true;
+            return Result<void>::Success();
+        }
+
+        if (functions.requestInertialBlend == nullptr) {
+            for (const uint32 input : pose.poses) {
+                reaches[input] = 1;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // 저장한 자세는 읽기 노드만 하나 이상이 쓰고, 다른 자세는 정확히 한 노드가 쓴다.

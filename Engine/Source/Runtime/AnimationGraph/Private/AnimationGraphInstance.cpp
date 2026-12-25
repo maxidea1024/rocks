@@ -10,9 +10,9 @@ namespace rocks {
 AnimationGraphInstance::AnimationGraphInstance(Allocator& allocator) noexcept
     : allocator_(allocator), states_(allocator), values_(allocator), records_(allocator),
       playbacks_(allocator), events_(allocator), clipHits_(allocator), blendHits_(allocator),
-      slotShares_(allocator), nextSlotShares_(allocator), buffers_(allocator),
-      poseCurves_(allocator), component_(allocator), baseLocal_(allocator), workPose_(allocator),
-      baseCurves_(allocator) {
+      slotShares_(allocator), nextSlotShares_(allocator), inertialRequests_(allocator),
+      buffers_(allocator), poseCurves_(allocator), component_(allocator), baseLocal_(allocator),
+      workPose_(allocator), baseCurves_(allocator) {
 }
 
 AnimationGraphInstance::~AnimationGraphInstance() noexcept {
@@ -75,6 +75,8 @@ void AnimationGraphInstance::Reset() noexcept {
     events_.Clear();
     rootMotion_.Reset();
     slotShares_.Clear();
+    inertialRequests_.Clear();
+    hasCompositionInertia_ = false;
     poseCurves_.Clear();
     // 갱신 번호는 이어서 센다. 재생이 적어 둔 번호와 겹치지 않게 하기 위해서다.
     status_ = Status::NeverUpdated;
@@ -102,10 +104,13 @@ Result<void> AnimationGraphInstance::Update(const AnimationGraphStep& step) noex
         Array<AnimationGraphSlotShare> previous = Move(slotShares_);
         slotShares_ = Move(nextSlotShares_);
         nextSlotShares_ = Move(previous);
+        hasCompositionInertia_ = nextCompositionInertia_;
     } else {
         // 앞 갱신의 것이나 모으다 만 것을 읽지 않게 한다.
         events_.Clear();
         rootMotion_.Reset();
+        // 일부 노드만 알렸을 수 있다. 앞의 것도 아직 끝나지 않았다고 본다.
+        hasCompositionInertia_ = hasCompositionInertia_ || nextCompositionInertia_;
     }
 
     return updated;
@@ -131,6 +136,7 @@ Optional<Transform3f> AnimationGraphInstance::RootMotion() const noexcept {
 Result<void> AnimationGraphInstance::UpdateGraph() noexcept {
     playbacks_.Clear();
     nextSlotShares_.Clear();
+    nextCompositionInertia_ = false;
     AnimationValueUpdate values;
     values.update = update_;
     values.lastUpdate = succeeded_;
@@ -188,6 +194,65 @@ Result<void> AnimationGraphInstance::UpdateNode(uint32 node) noexcept {
     }
 
     return updated;
+}
+
+Result<void>
+AnimationGraphInstance::RequestInertialBlend(uint32 from,
+                                             const AnimationInertialRequest& request) noexcept {
+    ROCKS_ASSERT(math::IsFinite(request.seconds) && request.seconds >= 0.0f);
+    // 보이지 않는 노드의 변화로 보이는 자세를 섞지 않는다.
+    if (!IsEvaluated(from)) {
+        return Result<void>::Success();
+    }
+
+    const Span<const AnimationPoseNode> poses = Program().Poses();
+    const auto readsRequest = [&](uint32 node) noexcept {
+        for (const uint32 input : poses[node].poses) {
+            if (records_[input].inertialRequest == inertialRequestCount_) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    ++inertialRequestCount_;
+    records_[from].inertialRequest = inertialRequestCount_;
+    // 읽는 노드는 모두 앞에 있고 이번 갱신을 마쳤다. 저장한 pose는 읽는 노드마다 갈라져 올라간다.
+    for (uint32 next = from; next > 0; --next) {
+        const uint32 node = next - 1;
+        if (!IsEvaluated(node) || !readsRequest(node)) {
+            continue;
+        }
+
+        const AnimationPoseFunctions& functions = Program().PoseFunctions(poses[node]);
+        if (functions.requestInertialBlend == nullptr) {
+            records_[node].inertialRequest = inertialRequestCount_;
+            continue;
+        }
+
+        if (auto taken = functions.requestInertialBlend(request, State(poses[node])); !taken) {
+            return taken;
+        }
+
+        nextCompositionInertia_ = nextCompositionInertia_ || request.fromComposition;
+    }
+
+    return records_[0].inertialRequest == inertialRequestCount_ ? AddInertialRequest(request)
+                                                                : Result<void>::Success();
+}
+
+Result<void>
+AnimationGraphInstance::AddInertialRequest(const AnimationInertialRequest& request) noexcept {
+    for (AnimationInertialRequest& added : inertialRequests_) {
+        if (added.boneProfile == request.boneProfile) {
+            added.seconds = math::Min(added.seconds, request.seconds);
+            added.fromComposition = added.fromComposition || request.fromComposition;
+            return Result<void>::Success();
+        }
+    }
+
+    return inertialRequests_.TryPushBack(request);
 }
 
 void AnimationGraphInstance::ResetNode(uint32 node) noexcept {

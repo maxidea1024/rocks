@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Animation/Composition/BlendEasing.h>
+#include <AnimationGraph/Nodes/AnimationSelectTransition.h>
 #include <AnimationGraph/Nodes/AnimationSelectUpdateMode.h>
 #include <Base/Guid.h>
 #include <Meta/Annotations.h>
@@ -13,6 +14,9 @@ ROCKS_STRUCT()
 struct AnimationSelectBlend {
     ROCKS_GENERATED_BODY()
 
+    ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Transition Type")
+    AnimationSelectTransition transition = AnimationSelectTransition::Blend;
+    // transition이 Inertial이면 쓰지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Blend Option")
     BlendEasing easing = BlendEasing::Hermite;
     // easing이 Custom일 때 쓰는 FloatCurveAsset의 id다.

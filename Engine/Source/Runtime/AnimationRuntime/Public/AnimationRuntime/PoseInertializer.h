@@ -32,7 +32,7 @@ public:
     explicit PoseInertializer(Allocator& allocator) noexcept;
 
     // 다음 Apply에서 시작할 관성 블렌드를 요청한다. 한 프레임에 여럿이면 본마다 가장 짧은 시간을
-    // 쓴다.
+    // 쓴다. 그래서 프로필마다 가장 짧은 요청 하나만 남긴다. Apply 없이 오래 불러도 쌓이지 않는다.
     //
     // 인자: duration은 초이고 유한하며 0 이상이다. boneProfile은 PoseSkeleton의 본별 블렌드
     // 프로필이고 비어 있거나 없으면 모든 본이 duration이다. TimeFactor는 시간에 scale을 곱하고

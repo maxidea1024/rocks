@@ -10,7 +10,8 @@
 namespace rocks {
 
 Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pose& pose,
-                                              CurveSet& curves) noexcept {
+                                              CurveSet& curves,
+                                              const AnimationGraphEvaluation& options) noexcept {
     ROCKS_ASSERT(binding_);
     const PoseSkeleton& bones = binding_->Bones();
     ROCKS_ASSERT(pose.Local().Size() == bones.BoneCount());
@@ -24,7 +25,7 @@ Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pos
         return Result<void>::Success();
     }
 
-    if (auto evaluated = EvaluateNodes(required); !evaluated) {
+    if (auto evaluated = EvaluateNodes(required, options); !evaluated) {
         buffers_.ReleaseAll();
         return evaluated;
     }
@@ -39,10 +40,12 @@ Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pos
         }
 
         NormalizePoseRotations(required.Evaluate(), out);
-        // 버퍼는 앞 평가의 커브 자리를 이어받는다.
-        CurveSet previous = Move(poseCurves_);
-        poseCurves_ = Move(result.Curves());
-        result.Curves() = Move(previous);
+        if (!options.isQuery) {
+            // 버퍼는 앞 평가의 커브 자리를 이어받는다.
+            CurveSet previous = Move(poseCurves_);
+            poseCurves_ = Move(result.Curves());
+            result.Curves() = Move(previous);
+        }
     }
 
     buffers_.Release(records_[0].output);
@@ -66,7 +69,9 @@ void AnimationGraphInstance::CountReaders() noexcept {
     }
 }
 
-Result<void> AnimationGraphInstance::EvaluateNodes(const RequiredBones& required) noexcept {
+Result<void>
+AnimationGraphInstance::EvaluateNodes(const RequiredBones& required,
+                                      const AnimationGraphEvaluation& options) noexcept {
     CountReaders();
     // 주는 노드가 뒤에 있으므로 차례가 오면 입력의 결과가 모두 있다.
     for (uint32 node = static_cast<uint32>(records_.Size()); node > 0; --node) {
@@ -74,7 +79,7 @@ Result<void> AnimationGraphInstance::EvaluateNodes(const RequiredBones& required
             continue;
         }
 
-        if (auto evaluated = EvaluateNode(node - 1, required); !evaluated) {
+        if (auto evaluated = EvaluateNode(node - 1, required, options); !evaluated) {
             return evaluated;
         }
     }
@@ -82,8 +87,9 @@ Result<void> AnimationGraphInstance::EvaluateNodes(const RequiredBones& required
     return Result<void>::Success();
 }
 
-Result<void> AnimationGraphInstance::EvaluateNode(uint32 node,
-                                                  const RequiredBones& required) noexcept {
+Result<void>
+AnimationGraphInstance::EvaluateNode(uint32 node, const RequiredBones& required,
+                                     const AnimationGraphEvaluation& options) noexcept {
     const AnimationPoseNode& pose = Program().Poses()[node];
     AnimationPoseRecord& record = records_[node];
     record.taken = false;
@@ -98,7 +104,7 @@ Result<void> AnimationGraphInstance::EvaluateNode(uint32 node,
         return Result<void>::Success();
     }
 
-    AnimationEvaluateContext context(*this, required, node);
+    AnimationEvaluateContext context(*this, required, options, node);
     auto evaluated =
         Program().PoseFunctions(pose).evaluate(context, binding_->NodeData(node), State(pose));
     if (!evaluated) {

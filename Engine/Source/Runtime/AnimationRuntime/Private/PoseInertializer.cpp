@@ -78,8 +78,9 @@ Result<void> PoseInertializer::Request(float duration, Name boneProfile) noexcep
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (const PendingRequest& request : requests_) {
-        if (request.duration == duration && request.boneProfile == boneProfile) {
+    for (PendingRequest& request : requests_) {
+        if (request.boneProfile == boneProfile) {
+            request.duration = math::Min(request.duration, duration);
             return Result<void>::Success();
         }
     }

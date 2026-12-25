@@ -43,6 +43,10 @@ Result<void> AnimationBindContext::WarnMissingSlot(Name name) noexcept {
     return Warn(AnimationGraphWarningKind::MissingSlot, name);
 }
 
+Result<void> AnimationBindContext::WarnMissingBlendProfile(Name name) noexcept {
+    return Warn(AnimationGraphWarningKind::MissingBlendProfile, name);
+}
+
 Result<void> AnimationBindContext::Warn(AnimationGraphWarningKind kind, Name name) noexcept {
     AnimationGraphWarning warning;
     warning.kind = kind;

@@ -318,6 +318,23 @@ TEST(PoseInertializer_MergesRequests) {
     CHECK(Near(fixture.local[Child].translation.x, HalfLeft, Tolerance));
 }
 
+// 프로필마다 가장 짧은 시간 하나만 남으므로 Apply 없이 되풀이해도 쌓이지 않는다.
+TEST(PoseInertializer_KeepsOneRequestPerProfile) {
+    constexpr uint32 Requests = 1000;
+    InertialFixture fixture;
+    REQUIRE(fixture.ready && fixture.Pose(1.0f, 1.0f) && fixture.Pose(1.0f, 1.0f));
+    REQUIRE(fixture.Ask(2.0f) && fixture.Ask(2.0f, "Fast"));
+    const uint64 before = fixture.failing.Attempts();
+    for (uint32 request = 0; request < Requests; ++request) {
+        REQUIRE(fixture.Ask(request == Requests / 2 ? 1.0f : 3.0f) && fixture.Ask(4.0f, "Fast"));
+    }
+
+    CHECK(fixture.failing.Attempts() == before);
+    // 프로필이 없는 1초와 child가 1초인 Fast의 2초다.
+    REQUIRE(fixture.Pose(0.0f, 0.0f, 0.5f));
+    CHECK(fixture.Is(HalfLeft, HalfLeft));
+}
+
 // 진행 중에 끊으면 보이던 pose에서 다시 시작한다. 연달아 끊으면 남아 있던 시간을 뺀다.
 TEST(PoseInertializer_Interrupted) {
     InertialFixture fixture;

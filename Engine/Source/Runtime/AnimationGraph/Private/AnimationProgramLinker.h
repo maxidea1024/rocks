@@ -30,6 +30,7 @@ private:
     Result<void> LinkPose(uint32 index, AnimationPoseNode& out) noexcept;
     Result<void> CheckPoseUses(Span<const AnimationPoseNode> poses) noexcept;
     Result<void> CheckPoseSpaces(Span<const AnimationPoseNode> poses) noexcept;
+    Result<void> FindComponentInertia(Span<const AnimationPoseNode> poses) noexcept;
     Result<void> CheckRequired(Span<const AnimationPoseNode> poses) noexcept;
 
     // 노드의 속성을 확인하고 설정을 만든다. 핀은 pins_에 남는다.

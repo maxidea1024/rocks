@@ -37,6 +37,10 @@ bool AnimationEvaluateContext::LocksSlotRoot() const noexcept {
     return instance_.step_.lockSlotRoot;
 }
 
+const AnimationGraphEvaluation& AnimationEvaluateContext::Options() const noexcept {
+    return options_;
+}
+
 bool AnimationEvaluateContext::IsInputEvaluated(uint32 index) const noexcept {
     return instance_.IsEvaluated(InputNode(index));
 }
@@ -102,6 +106,10 @@ Result<void> AnimationEvaluateContext::Evaluate(const AnimationClipPlayback& pla
     EvaluateSharedAnimationClip(Bones(), required_, clips, Binding().Clips(), playback.Clip(),
                                 playback.Seconds(), LocksRoot(), output.Value()->Local(),
                                 instance_.component_.View(), instance_.baseLocal_.View());
+    if (!options_.evaluatesCurves) {
+        return Result<void>::Success();
+    }
+
     return EvaluateSharedAnimationClipCurves(clips, Binding().Clips(), playback.Clip(),
                                              playback.Seconds(), output.Value()->Curves(),
                                              instance_.baseCurves_);
@@ -118,6 +126,10 @@ Result<void> AnimationEvaluateContext::Evaluate(AnimationBlendPlayback& playback
     const Span<const ClipBinding> clips = Binding().BlendClips(playback.Blend());
     EvaluateAnimationBlend(Bones(), required_, data, clips, playback.player_, LocksRoot(),
                            output.Value()->Local(), playback.scratch_);
+    if (!options_.evaluatesCurves) {
+        return Result<void>::Success();
+    }
+
     return EvaluateAnimationBlendCurves(data, clips, playback.player_, output.Value()->Curves(),
                                         playback.scratch_);
 }
