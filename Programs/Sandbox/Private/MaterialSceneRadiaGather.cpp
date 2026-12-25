@@ -45,7 +45,7 @@ struct GatherPhase {
 constexpr GatherPhase GatherPhases[] = {
     {GatherRelightFrames, {RadiaGatherCheck::Bounce, true, false, false, true}},
     {GatherSettleFrames, {RadiaGatherCheck::NoScreenTraces, false, false, false, true}},
-    {GatherSettleFrames, {RadiaGatherCheck::NoWorldProbes, true, false, false, true, false}},
+    {GatherSettleFrames, {RadiaGatherCheck::NoWorldProbes, false, false, false, true, false}},
     {GatherSettleFrames, {RadiaGatherCheck::Occlusion, true, false, false, true, true, true}},
     {GatherSettleFrames, {RadiaGatherCheck::Reflection, true, false, false, true, true, false, 1}},
     {GatherSettleFrames,
@@ -103,6 +103,9 @@ constexpr uint32 GatherPixelStep = 6;
 constexpr double GatherAverageTolerance = 0.25;
 constexpr double GatherPixelTolerance = 0.7;
 constexpr uint32 GatherWrongShare = 10;
+// world probe는 구에 비춰 방향을 고치므로(UE와 같다), 그늘진 바닥의 누운 광선이 probe의 지평선
+// 아래에 있는 밝은 바닥을 읽는다. 그늘진 바닥의 화소만 밝아지고 평균은 그대로다.
+constexpr uint32 GatherWorldProbeWrongShare = 4;
 // 화면 추적과 world probe는 결과를 조금만 바꾼다.
 constexpr double GatherSameTolerance = 0.2;
 // 장면 색은 half 세 번과 곱셈의 오차 안에서 같다.
@@ -202,7 +205,8 @@ void CheckAgainstPaths(const RadiaGatherSceneStep& step, const render::ViewDesc&
 
     printf("        %u pixels, %u far from the path tracer (red %.3f, path tracer %.3f)\n", count,
            distant.count, distant.AverageValue().x, distant.AverageExpected().x);
-    check(count > 0 && distant.count * GatherWrongShare <= count,
+    const uint32 share = step.worldProbes ? GatherWorldProbeWrongShare : GatherWrongShare;
+    check(count > 0 && distant.count * share <= count,
           "scene RG the indirect light is close to the path tracer at most pixels");
     for (uint32 object = 0; object < RadiaSceneObjects; ++object) {
         const RadiaFaceSum& face = faces[object];
@@ -522,7 +526,7 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
     check(counts.full * 100 >= counts.surface * 95, "scene RG a still view fills its history");
     CheckAgainstPaths(step, view, gather, check);
     if (path == render::RenderPath::Deferred &&
-        (step.check == RadiaGatherCheck::NoScreenTraces || step.check == RadiaGatherCheck::Sky)) {
+        (step.check == RadiaGatherCheck::NoWorldProbes || step.check == RadiaGatherCheck::Sky)) {
         CheckRadiaRoughReflection(view, gather, LightOf(step), check);
     }
 
@@ -531,6 +535,7 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
         check(CopyImage(gather, state.bounce), "scene RG keeps the first image");
     } else if (step.check == RadiaGatherCheck::NoScreenTraces) {
         CheckSameBrightness(state.bounce, gather, "screen traces", check);
+        check(CopyImage(gather, state.bounce), "scene RG keeps the image without screen traces");
     } else if (step.check == RadiaGatherCheck::NoWorldProbes) {
         CheckSameBrightness(state.bounce, gather, "world probes", check);
     }
