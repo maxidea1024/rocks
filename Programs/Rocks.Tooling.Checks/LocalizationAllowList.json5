@@ -474,6 +474,7 @@
   properties: [
     {symbol: "ActionIconWidget", name: "designTimeKey_", reason: "input key name for the editor preview (identifier, UE FKey DesignTimeKey), not shown as text"},
     {symbol: "Actor", name: "label_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
+    {symbol: "AnimationCompositionScriptStatus", name: "section", reason: "identifier (composition section name, UE FName), not shown as text"},
     {symbol: "BlackboardEntry", name: "entryDescription", reason: "author note on a blackboard key, editor data only (UE FString EntryDescription), not translated"},
     {symbol: "BlackboardKeyType", name: "stringDefault", reason: "default value of a String blackboard key: game data the decorators compare, not display text"},
     {symbol: "BodyCollisionDefaults", name: "profileName", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},

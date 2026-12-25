@@ -273,6 +273,57 @@ ComponentAssetLoader::AddObjectSharedValue(ObjectHandle object, const void* type
     return inserted ? Result<void>::Success() : Result<void>::Failure(inserted.Error());
 }
 
+Result<bool> ComponentAssetLoader::AcquireResident(ObjectHandle component, uint32 slot,
+                                                   AssetId asset, ComponentAssetReadyFn ready,
+                                                   ComponentAssetReady& out) noexcept {
+    if (component.IsNull() || asset.IsNull() || ready == nullptr) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (closed_ || !inbox_) {
+        return Result<bool>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    Release(component, slot);
+    if (manager_ == nullptr) {
+        return Result<bool>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto lease = manager_->AcquireResidentLease(asset);
+    if (!lease) {
+        return lease.Error() == ErrorCode::NotReady ? Result<bool>::Success(false)
+                                                    : Result<bool>::Failure(lease.Error());
+    }
+
+    const Key key{component, slot};
+    Entry entry;
+    entry.serial = nextSerial_++;
+    entry.state = EntryState::Held;
+    entry.asset = asset;
+    entry.object = lease.Value().Object();
+    entry.ready = ready;
+    entry.lease = Move(lease.Value());
+    if (auto inserted = entries_.Insert(key, Move(entry)); !inserted) {
+        return Result<bool>::Failure(inserted.Error());
+    }
+
+    Entry* stored = entries_.Find(key);
+    AddHolder(*stored);
+    ++stats_.requests;
+    ++stats_.held;
+    out = ComponentAssetReady();
+    out.world = world_;
+    out.loader = this;
+    out.allocator = &allocator_;
+    out.component = component;
+    out.slot = slot;
+    out.asset = asset;
+    out.manager = manager_;
+    out.lease = &stored->lease;
+    out.object = stored->lease.Object();
+    return Result<bool>::Success(true);
+}
+
 void ComponentAssetLoader::Release(ObjectHandle component, uint32 slot) noexcept {
     const Key key{component, slot};
     Entry* entry = entries_.Find(key);
