@@ -20,6 +20,13 @@ inline constexpr StringView MaterialFunctionOutputNodeTypeName = "Material.Funct
 // 머티리얼 레이어와 혼합 함수의 출력이다(UE UMaterialExpressionMaterialLayerOutput).
 inline constexpr StringView MaterialLayerOutputNodeTypeName = "Material.LayerOutput";
 
+// 이름 있는 재경유의 선언과 사용 노드다(UE UMaterialExpressionNamedReroute*). 사용 노드는 속성
+// MaterialRerouteDeclarationField에 선언 노드의 id를 담는다.
+inline constexpr StringView MaterialRerouteDeclarationNodeTypeName =
+    "Material.NamedRerouteDeclaration";
+inline constexpr StringView MaterialRerouteUsageNodeTypeName = "Material.NamedRerouteUsage";
+inline constexpr StringView MaterialRerouteDeclarationField = "declaration";
+
 // 연결 거부 사유 코드다(ConnectVerdict::reasonCode).
 enum class MaterialConnectReason : uint32 {
     None = 0,

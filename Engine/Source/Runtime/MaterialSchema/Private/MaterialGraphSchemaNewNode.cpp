@@ -4,6 +4,7 @@
 #include <Core/Text/StringView.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
+#include <MaterialSchema/MaterialParameterName.h>
 #include <MaterialSchema/Nodes/Custom/CustomInput.generated.h>
 #include <MaterialSchema/Nodes/Math/OperatorInput.generated.h>
 #include <MaterialSchema/Nodes/Switches/SwitchInput.generated.h>
@@ -238,6 +239,45 @@ Result<void> WriteDynamicParameter(const nodegraph::GraphReadView& view,
 
 } // namespace
 
+Result<void> MakeMaterialParameterName(const nodegraph::GraphReadView& view,
+                                       const MaterialNodeCatalog& catalog, StringView type,
+                                       StringView base, Span<const String> taken,
+                                       Allocator& allocator, StringBuilder<>& out) noexcept {
+    const auto name = view.Registry().Names().TryFind(type);
+    const MaterialNodeDefinition* definition = name ? catalog.Find(name.Value()) : nullptr;
+    if (definition == nullptr || !HasNodeFlag(definition->flags, MaterialNodeFlags::Parameter)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (base.IsEmpty()) {
+        base = ParameterDefaultName;
+        for (const MaterialPropertyTextDefault& entry : definition->textDefaults) {
+            if (entry.field == ParameterNameField) {
+                base = entry.text;
+            }
+        }
+    }
+
+    Array<String> names(allocator);
+    if (auto collected = CollectParameterNames(view, catalog, definition->type, allocator, names);
+        !collected) {
+        return collected;
+    }
+
+    for (const String& other : taken) {
+        String copied(allocator);
+        if (auto appended = copied.TryAppend(other.View()); !appended) {
+            return appended;
+        }
+
+        if (auto pushed = names.TryPushBack(Move(copied)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return nodegraph::MakeUniqueNodeName(names.View(), base, out);
+}
+
 Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphReadView& view,
                                                          const nodegraph::NodeTypeDescriptor& type,
                                                          nodegraph::GraphIdSource* ids,
@@ -258,10 +298,8 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
     const bool parameter = HasNodeFlag(definition->flags, MaterialNodeFlags::Parameter);
     // 파라미터 이름은 겹침 피하기를 거쳐 따로 쓴다(문서에 넣는 노드만 — ids가 있을 때).
     const bool uniqueName = parameter && ids != nullptr;
-    StringView parameterBase = ParameterDefaultName;
     for (const MaterialPropertyTextDefault& entry : definition->textDefaults) {
         if (uniqueName && entry.field == ParameterNameField) {
-            parameterBase = entry.text;
             continue;
         }
 
@@ -271,15 +309,10 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
     }
 
     if (uniqueName) {
-        Array<String> names(allocator);
-        if (auto collected =
-                CollectParameterNames(view, catalog_, definition->type, allocator, names);
-            !collected) {
-            return collected;
-        }
-
         StringBuilder<> name(allocator);
-        if (auto made = nodegraph::MakeUniqueNodeName(names.View(), parameterBase, name); !made) {
+        if (auto made = MakeMaterialParameterName(view, catalog_, definition->type, StringView(),
+                                                  {}, allocator, name);
+            !made) {
             return made;
         }
 
