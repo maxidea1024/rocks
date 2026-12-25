@@ -77,7 +77,8 @@ bool AddFish(FeatureGame& game, StringView initial = "Installed") noexcept {
 
 // 검사 결과가 expected인지다. 비면 문제가 없어야 한다.
 bool Says(std::initializer_list<uint64> contexts, StringView path, StringView expected) noexcept {
-    SystemAllocator allocator;
+    asset_test::AssetEnv env;
+    Allocator& allocator = env.allocator;
     GameFeatureActionAddInputContexts action(allocator);
     for (const uint64 context : contexts) {
         GameFeatureInputContextEntry entry(allocator);
@@ -86,7 +87,7 @@ bool Says(std::initializer_list<uint64> contexts, StringView path, StringView ex
     }
 
     StringBuilder<256> problem(allocator);
-    const auto valid = action.Validate(problem);
+    const auto valid = action.Validate(*env.target, problem);
     return problem.View() == expected &&
            (expected.IsEmpty() ? valid.IsOk()
                                : !valid && valid.Error() == ErrorCode::InvalidArgument);

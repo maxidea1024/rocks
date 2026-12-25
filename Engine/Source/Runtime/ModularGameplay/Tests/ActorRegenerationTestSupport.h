@@ -44,12 +44,11 @@ inline ObjectHandle RemapMoves(void* user, ObjectHandle old) noexcept {
 // actor와 그 part를 새 객체로 바꾼다. actor의 다른 컴포넌트는 만들지 못한 것이 된다. meanwhile은 옛
 // 객체가 끝나고 새 객체가 생기기 전에 부른다.
 template <class Callable>
-Result<ObjectHandle> Regenerate(ExtensionGame& game, ObjectHandle old, ObjectHandle oldPart,
-                                Callable&& meanwhile) noexcept {
+Result<ObjectHandle> Regenerate(World& world, Allocator& allocator, ObjectHandle old,
+                                ObjectHandle oldPart, Callable&& meanwhile) noexcept {
     using Output = Result<ObjectHandle>;
-    World& world = game.Current();
-    ActorRegenerationRecord record(game.allocator);
-    ComponentRegenerationRecord partRecord(game.allocator);
+    ActorRegenerationRecord record(allocator);
+    ComponentRegenerationRecord partRecord(allocator);
     if (auto captured = world.CaptureActorRegeneration(old, record); !captured) {
         return Output::Failure(captured.Error());
     }
@@ -85,6 +84,12 @@ Result<ObjectHandle> Regenerate(ExtensionGame& game, ObjectHandle old, ObjectHan
     }
 
     return fresh;
+}
+
+template <class Callable>
+Result<ObjectHandle> Regenerate(ExtensionGame& game, ObjectHandle old, ObjectHandle oldPart,
+                                Callable&& meanwhile) noexcept {
+    return Regenerate(game.Current(), game.allocator, old, oldPart, meanwhile);
 }
 
 } // namespace rocks::test::actor_extension

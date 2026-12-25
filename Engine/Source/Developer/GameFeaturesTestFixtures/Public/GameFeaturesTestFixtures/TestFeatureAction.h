@@ -21,7 +21,7 @@ public:
 
     Result<UniquePtr<GameFeatureActionRun>>
     CreateRun(const GameFeatureActionInit& init) const noexcept override;
-    Result<void> Validate(StringBuilderBase& out) const noexcept override;
+    Result<void> Validate(ObjectRegistry& registry, StringBuilderBase& out) const noexcept override;
 
     // TestFeatureProbe가 받는 이름이다.
     ROCKS_PROPERTY(Edit) String label;

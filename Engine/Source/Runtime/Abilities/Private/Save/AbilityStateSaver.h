@@ -43,6 +43,8 @@ private:
 
     Result<void> Check() const noexcept;
     Result<void> SaveAttributes(AbilitySaveState& out) const noexcept;
+    // 저장하지 않는 AbilityKit만 가진 묶음인지다. 그 AbilityKit을 다시 줄 때 처음 값으로 붙는다.
+    bool IsOnlyOfUnsavedKits(ObjectHandle set) const noexcept;
     Result<void> SaveTags(AbilitySaveState& out) const noexcept;
     Result<void> SaveEffects(AbilitySaveState& out) noexcept;
     // 저장할 효과인지다. 오류: 할당 실패.

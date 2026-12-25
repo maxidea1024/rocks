@@ -41,8 +41,10 @@ public:
     CreateRun(const GameFeatureActionInit& init) const noexcept = 0;
 
     // 편집 데이터가 맞는지 본다. 틀리면 problem에 이유를 영어로 쓰고 InvalidArgument를 돌려준다.
-    // 등록과 쿠킹이 부른다(ValidateGameFeatureData). 기본은 늘 맞다.
-    virtual Result<void> Validate(StringBuilderBase& problem) const noexcept;
+    // 등록과 쿠킹이 부른다(ValidateGameFeatureData). registry는 이 객체가 든 Registry다. 클래스와
+    // 이름을 찾아볼 때 쓴다. 기본은 늘 맞다.
+    virtual Result<void> Validate(ObjectRegistry& registry,
+                                  StringBuilderBase& problem) const noexcept;
 };
 
 } // namespace rocks

@@ -29,7 +29,7 @@ TestFeatureAction::CreateRun(const GameFeatureActionInit& init) const noexcept {
     return MadeRun::Success(UniquePtr<GameFeatureActionRun>(Move(made.Value())));
 }
 
-Result<void> TestFeatureAction::Validate(StringBuilderBase& out) const noexcept {
+Result<void> TestFeatureAction::Validate(ObjectRegistry&, StringBuilderBase& out) const noexcept {
     if (failSilently) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

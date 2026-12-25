@@ -63,6 +63,8 @@ public:
     void CloseWorld(GameFeatureInstance& instance) noexcept;
     // 플레이어가 CurrentWorld의 PlayerController와 이어졌다.
     void JoinPlayer(GameFeatureInstance& instance, ObjectHandle playerController) noexcept;
+    // CurrentWorld의 Actor나 컴포넌트가 새 객체가 되었다.
+    void RegenerateActors(GameFeatureInstance& instance) noexcept;
     // 게임이 끝난다. 넣지 않은 instance면 아무것도 하지 않는다.
     void RemoveInstance(GameFeatureInstance& instance) noexcept;
 

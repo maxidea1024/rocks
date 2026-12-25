@@ -34,6 +34,7 @@ public:
     void OnWorldRemoved(GameFeatureInstance& instance, World& world) noexcept override;
     void OnPlayerJoined(GameFeatureInstance& instance, World& world,
                         ObjectHandle playerController) noexcept override;
+    void OnActorsRegenerated(GameFeatureInstance& instance, World& world) noexcept override;
 
 private:
     String feature_;

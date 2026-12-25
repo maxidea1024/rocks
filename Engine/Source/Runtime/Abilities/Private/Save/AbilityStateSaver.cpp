@@ -81,9 +81,30 @@ Result<AbilitySaveState> AbilityStateSaver::Run() noexcept {
 
 Result<void> AbilityStateSaver::SaveAttributes(AbilitySaveState& out) const noexcept {
     return state_.Attributes().ForEachValue([&](const AttributeNode& node) noexcept {
+        if (IsOnlyOfUnsavedKits(node.set->object)) {
+            return Result<void>::Success();
+        }
+
         return out.attributes.TryPushBack(
             AbilitySavedAttribute{.attribute = node.key.field, .baseValue = node.value.baseValue});
     });
+}
+
+bool AbilityStateSaver::IsOnlyOfUnsavedKits(ObjectHandle set) const noexcept {
+    bool held = false;
+    for (const SharedPtr<GivenKit>& kit : state_.Kits().Kits()) {
+        if (!kit->Holds(set)) {
+            continue;
+        }
+
+        if (kit->IsSaved()) {
+            return false;
+        }
+
+        held = true;
+    }
+
+    return held;
 }
 
 Result<void> AbilityStateSaver::SaveTags(AbilitySaveState& out) const noexcept {
@@ -200,11 +221,12 @@ Result<void> AbilityStateSaver::LeaveOutLinked() noexcept {
     }
 
     for (const SharedPtr<GivenKit>& kit : state_.Kits().Kits()) {
-        if (!kit->asset.IsNull()) {
+        if (kit->IsSaved()) {
             continue;
         }
 
-        ++kitsWithoutAsset_;
+        // savable을 끈 것은 주는 쪽이 정한 일이라 알리지 않는다.
+        kitsWithoutAsset_ += kit->savable ? 1u : 0u;
         for (const GivenKit::Effect& share : kit->effects) {
             if (share.stacks != 0) {
                 LoseShare(share.serial, share.stacks, leaving);
@@ -332,7 +354,7 @@ Result<void> AbilityStateSaver::SaveAbilities(AbilitySaveState& out) noexcept {
 
 bool AbilityStateSaver::IsOfUnsavedKit(uint64 ability) const noexcept {
     for (const SharedPtr<GivenKit>& kit : state_.Kits().Kits()) {
-        if (kit->asset.IsNull() && kit->abilities.Contains(ability)) {
+        if (!kit->IsSaved() && kit->abilities.Contains(ability)) {
             return true;
         }
     }
@@ -342,7 +364,7 @@ bool AbilityStateSaver::IsOfUnsavedKit(uint64 ability) const noexcept {
 
 Result<void> AbilityStateSaver::SaveKits(AbilitySaveState& out) const noexcept {
     for (const SharedPtr<GivenKit>& kit : state_.Kits().Kits()) {
-        if (kit->asset.IsNull()) {
+        if (!kit->IsSaved()) {
             continue;
         }
 

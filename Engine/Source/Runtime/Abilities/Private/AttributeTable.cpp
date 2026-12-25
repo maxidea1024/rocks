@@ -186,6 +186,10 @@ Result<void> AttributeTable::AttachSet(UniquePtr<AttributeSetRecord> record,
     AttributeSetRecord& set = *record;
     auto attached = AttachFields(set);
     if (attached) {
+        attached = ApplyDefaults(set);
+    }
+
+    if (attached) {
         ApplyInitial(set, initial);
         attached = WriteInitial(set);
     }
@@ -340,6 +344,47 @@ void AttributeTable::Refresh(AttributeSetRecord& set) noexcept {
             node->name = AttributeFieldName(*fieldOf(set.attached, node->key.field));
         }
     }
+}
+
+Result<void> AttributeTable::ApplyDefaults(const AttributeSetRecord& set) noexcept {
+    const SharedPtr<AbilityWorldState>& state = owner_.WorldState();
+    if (!state || state->attributeDefaults.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 묶음의 클래스부터 기반으로 올라간다.
+    TypeRegistry& types = component_.GetWorld().Objects().Types();
+    Array<TypeId> classes(*allocator_);
+    for (TypeId current = set.type.Id();
+         current != TypeId{} && current != TypeIdOf<AttributeSet>();) {
+        const auto type = types.Acquire(current);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        if (auto added = classes.TryPushBack(current); !added) {
+            return added;
+        }
+
+        current = type.Value().Schema().baseType;
+    }
+
+    for (usize left = classes.Size(); left != 0; --left) {
+        for (const WeakPtr<const AttributeDefaultsGroup>& weak : state->attributeDefaults) {
+            const SharedPtr<const AttributeDefaultsGroup> group = weak.Lock();
+            if (!group) {
+                continue;
+            }
+
+            for (const AttributeSetEntry& entry : group->entries) {
+                if (entry.set.Id() == classes[left - 1]) {
+                    ApplyInitial(set, entry.initial.View());
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void AttributeTable::ApplyInitial(const AttributeSetRecord& set,

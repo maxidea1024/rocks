@@ -2,6 +2,8 @@
 
 #include <Abilities/AbilityEffect.h>
 #include <Abilities/AbilityTemplateLease.h>
+#include <Abilities/AttributeDefaultsHandle.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -21,6 +23,7 @@ class AbilityTemplateSet;
 class AssetManager;
 class IAbilityCueSink;
 class TagEffectTable;
+struct AttributeSetEntry;
 
 namespace detail {
 class AbilityTemplateStore;
@@ -102,6 +105,23 @@ public:
 
     // 에셋을 읽는 곳이다. 없으면 null이다. 그런 World에서는 Preload가 Unsupported다.
     AssetManager* Manager() const noexcept;
+
+    // --- 수치의 처음 값 ---
+
+    // handle이 사는 동안 이 World에서 새로 붙는 묶음이 entries의 값에서 시작한다(UE
+    // UAbilitySystemGlobals::AddAttributeDefaultTables — Docs/Design/Abilities 11.2.2절). 항목의
+    // 클래스에서 파생한 묶음도 받는다. 클래스에 적힌 값, 기반 클래스의 항목, 파생 클래스의 항목,
+    // 컴포넌트나 AbilityKit에 적힌 initial의 순서로 뒤의 것이 이긴다. 같은 클래스면 나중에 등록한
+    // 것이 이긴다. 이미 붙은 묶음은 바뀌지 않는다. 오류: 잘못된 항목이면
+    // InvalidArgument(CheckAttributeDefaults — 까닭은 Error에 있다), 할당 실패.
+    //
+    // 사용 예:
+    //   AttributeSetEntry entry(allocator);
+    //   entry.set = ClassRef<AttributeSet>::Of<EnemyVitals>();
+    //   entry.initial.TryPushBack({.attribute = maxHealth, .value = 200.0f});
+    //   auto hard = subsystem->AddAttributeDefaults({&entry, 1});
+    Result<AttributeDefaultsHandle>
+    AddAttributeDefaults(Span<const AttributeSetEntry> entries) noexcept;
 
     // --- 연출 신호 ---
 

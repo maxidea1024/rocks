@@ -107,6 +107,7 @@ private:
     Result<void> OpenInstanceWorld(GameFeatureInstance& instance, bool netModeChanged) noexcept;
     void CloseInstanceWorld(GameFeatureInstance& instance) noexcept;
     void JoinInstancePlayer(GameFeatureInstance& instance, ObjectHandle playerController) noexcept;
+    void RegenerateInstanceActors(GameFeatureInstance& instance) noexcept;
     void RemoveInstance(GameFeatureInstance& instance) noexcept;
 
     Allocator& allocator_;

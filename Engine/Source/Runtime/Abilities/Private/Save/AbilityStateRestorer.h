@@ -75,6 +75,9 @@ private:
     // 저장한 효과 owner의 position번째 짝이 쓸 수 있는 것인지다.
     bool IsUsableLink(usize owner, usize position) const noexcept;
 
+    // savable을 끄고 받은 것은 그대로 남는다. 저장한 것이 그 번호를 쓰지 않고 그 수치 묶음을 함께
+    // 갖게 먼저 넣는다. 자리는 부르는 쪽이 잡았다.
+    void KeepUnsavable() noexcept;
     // AbilityKit을 만들고 그 수치 묶음을 붙인다. 효과는 붙은 수치만 잡으므로 효과보다 먼저다.
     // 실패하면 부르는 쪽이 UndoKitSets로 되돌린다. 오류: 할당 실패, 그 사이 컴포넌트가 떠났으면
     // NotReady.
@@ -139,8 +142,10 @@ private:
     Array<Item> items_;
     // 저장한 AbilityKit과 짝이 맞는다. 되돌리지 못하면 null이다.
     Array<SharedPtr<GivenKit>> kits_;
-    // kits_에서 null을 뺀 것이다. 앞의 것을 버린 뒤 컴포넌트의 목록이 된다.
+    // 남길 것과, kits_에서 null을 뺀 것이다. 앞의 것을 버린 뒤 컴포넌트의 목록이 된다.
     Array<SharedPtr<GivenKit>> nextKits_;
+    // 복구해도 남는 것이다.
+    Array<SharedPtr<GivenKit>> keptKits_;
     // PrepareKits가 붙인 묶음이다.
     Array<GivenKit::Set> attachedSets_;
     // 저장한 능력마다, 돌아오지 않는 AbilityKit이 준 것인지다.

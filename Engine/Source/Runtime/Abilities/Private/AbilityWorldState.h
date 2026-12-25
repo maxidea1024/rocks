@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AttributeDefaultsGroup.h"
 #include "EffectSchedule.h"
 #include "Script/AbilityScriptFunctions.h"
 #include "Script/AttributeScriptFunctions.h"
@@ -28,8 +29,8 @@ struct AbilityWorldState {
     static constexpr uint32 MaxDepth = 16;
 
     AbilityWorldState(World& owner, Allocator& allocator) noexcept
-        : world(owner), schedule(allocator), inputUsers(allocator), effectScripts(owner, allocator),
-          scriptWaiters(allocator) {
+        : world(owner), schedule(allocator), inputUsers(allocator), attributeDefaults(allocator),
+          effectScripts(owner, allocator), scriptWaiters(allocator) {
     }
 
     World& world;
@@ -43,6 +44,9 @@ struct AbilityWorldState {
     bool wasPaused = false;
     // 입력이 눌려 있는 컴포넌트다. 눌린 순서다(6.7절).
     Array<WeakPtr<AbilitySystemState>> inputUsers;
+    // 묶음을 붙일 때 클래스에 적힌 처음 값을 덮는 것이다(11.2.2절). 등록한 순서다. 놓은 것은 다음에
+    // 등록할 때 치운다.
+    Array<WeakPtr<const AttributeDefaultsGroup>> attributeDefaults;
     // 지금 하고 있는 적용과 고치기의 깊이다. 컴포넌트를 건너가며 불러도 이어 센다.
     uint32 depth = 0;
     // 연출 신호를 받는 곳이다. 없으면 신호는 사라진다.

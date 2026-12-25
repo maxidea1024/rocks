@@ -113,6 +113,7 @@ Result<uint64> AbilityKitList::Give(AssetId asset, AbilityTemplateLease&& lease,
     kit->serial = lastSerial_ + 1;
     kit->asset = asset;
     kit->sourceObject = options.sourceObject;
+    kit->savable = options.savable;
     kit->lease = Move(lease);
     kit->templates = templates;
     if (auto added = kits_.TryPushBack(kit); !added) {
@@ -231,12 +232,25 @@ void AbilityKitList::GiveSets(GivenKit& kit) noexcept {
 void AbilityKitList::GiveSet(GivenKit& kit, const AbilityKitTemplate::Set& set) noexcept {
     // 자리는 Reserve가 잡았다.
     if (const ObjectHandle present = owner_.Attributes().FindSet(set.type); !present.IsNull()) {
+        // 상태를 복구하는 동안 남은 묶음이다.
+        if (kit.Holds(present)) {
+            return;
+        }
+
         // 컴포넌트가 스스로 가진 묶음이면 그대로 쓰고, 뺄 때도 건드리지 않는다.
         if (IsFromKit(present)) {
             (void)kit.sets.TryPushBack({.type = set.type, .object = present});
         }
 
         return;
+    }
+
+    // 복구하는 동안 남았던 것을 게임이 뗐으면 그 기록이 있다.
+    for (usize index = 0; index < kit.sets.Size(); ++index) {
+        if (kit.sets[index].type == set.type) {
+            (void)kit.sets.TryRemoveAt(index);
+            break;
+        }
     }
 
     kit.adding = set.type;
@@ -260,6 +274,10 @@ void AbilityKitList::GiveEffects(GivenKit& kit) noexcept {
     for (usize index = 0; index < effects.Size(); ++index) {
         if (IsStopped(kit)) {
             return;
+        }
+
+        if (kit.isAgain && kit.templates->Effect(effects[index].effect).IsInstant()) {
+            continue;
         }
 
         AbilitySystemComponent& component = owner_.Component();
@@ -380,6 +398,11 @@ void AbilityKitList::Replace(Array<SharedPtr<GivenKit>>&& kits) noexcept {
     const Array<SharedPtr<GivenKit>> old = Move(kits_);
     kits_ = Move(kits);
     for (const SharedPtr<GivenKit>& kit : old) {
+        if (Find(kit->serial) == kit.Get()) {
+            kit->WaitAgain();
+            continue;
+        }
+
         kit->state = GivenKit::State::Removed;
         ReleaseSets(*kit);
     }
@@ -388,7 +411,7 @@ void AbilityKitList::Replace(Array<SharedPtr<GivenKit>>&& kits) noexcept {
 bool AbilityKitList::FinishRestored(const SharedPtr<GivenKit>& kit) noexcept {
     switch (kit->state) {
     case GivenKit::State::Reading:
-        return GiveItems(kit);
+        return !kit->templates || GiveItems(kit);
     case GivenKit::State::Giving:
         kit->state = GivenKit::State::Given;
         break;

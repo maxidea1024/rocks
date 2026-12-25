@@ -41,7 +41,7 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 |---|---|---|
 | `Abilities`(`Engine/Source/Runtime/`) | 이 문서의 실행 부분 전부 | GameplayTasks, Gameplay, World, Tags, CurveAssets, EngineAssets, InputActions, PropertyBinding, ScriptRuntime |
 | `AbilityCues`(`Engine/Source/Runtime/`) | 연출 에셋과 재생(8장). 소리·Plume에 기댄다 | Abilities, EnginePlume, EngineAudio, Gameplay, InputActions |
-| `AbilityFeatures`(`Engine/Source/Runtime/`) | Game Feature action 둘(11.2절) | Abilities, GameFeatures |
+| `AbilityFeatures`(`Engine/Source/Runtime/`) | Game Feature action 둘(11.2.2절) | Abilities, GameFeatures, ModularGameplay |
 | `AbilitiesCook`(`Engine/Source/Developer/`) | 효과·능력·연출 에셋의 쿠킹 검사(3.6·8.5절) | Abilities, AbilityCues, AssetCooker, Tags |
 
 연출을 나누는 까닭은 전용 서버가 소리와 이펙트 없이 `Abilities`만 쓰기 때문이다. `Abilities`는 신호를 보내는 곳(`IAbilityCueSink`)만 안다.
@@ -71,6 +71,7 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 | `UGameplayCueManager`·`UGameplayCueNotify_*` | `AbilityCueSubsystem`·`AbilityCue` 에셋과 `AbilityCueActor` |
 | `UAbilitySystemGlobals`·`UGameplayAbilitiesDeveloperSettings` | `AbilitySettings`(설정 `game.abilities`) |
 | Lyra 예제의 `ULyraAbilitySet`·`FLyraAbilitySet_GrantedHandles` | `AbilityKit` 에셋·`AbilityKitHandle`(11.2.1절) |
+| Lyra 예제의 `UGameFeatureAction_AddAbilities`, `UGameFeatureAction_AddAttributeDefaults` | `GameFeatureActionAddAbilities`, `GameFeatureActionAddAttributeDefaults`(11.2.2절) |
 
 ### 1.5 단계
 
@@ -151,6 +152,8 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 | ABD17 | 스크립트에는 적용 값과 대상 목록을 struct가 아니라 객체로 준다. 붙잡을 곳을 부르는 쪽이 정한다(`KeepWith`) | UE의 두 handle은 공유 포인터다. Sparks의 struct는 멤버마다 옮기므로 잡은 수치와 커스텀 struct를 담을 수 없다 |
 | ABD18 | 비용이나 대기를 무시하는 치트는 검사와 지불을 모두 건너뛴다 | UE는 `CommitAbilityCost`에서는 내지 않고 `CommitAbility`에서는 낸다. 어느 함수로 냈는지에 따라 마나가 줄거나 줄지 않는다 |
 | ABD19 | 저장은 `AbilityKit`이 무엇을 줬는지도 담는다 | 효과와 능력만 저장하면 불러온 뒤 무기를 놓아도 그것들이 남고, 다시 들면 두 번 받는다. Lyra에는 저장이 없고 장비를 새로 채우며 다시 준다. 그러면 남은 시간과 쌓인 수를 잃는다 |
+| ABD20 | 게임 기능은 Actor에 `AbilityKit`만 준다. 능력, 효과, 수치 묶음을 따로 적지 않는다 | Lyra의 action은 능력, 묶음, `ULyraAbilitySet`을 적는 칸이 따로 있다. `AbilityKit` 하나로 셋을 모두 줄 수 있고, 쿠킹 검사, 미리 읽기, 한꺼번에 거두기가 이미 있다. 같은 일을 하는 길을 둘 두지 않는다 |
+| ABD21 | 게임 기능이 더하는 처음 값은 즉시 효과가 아니라 값이다 | 즉시 효과는 묶음이 붙은 뒤에 바탕값을 바꾸므로 컴포넌트에 적은 처음 값을 덮고, 저장한 상태를 복구한 뒤에도 다시 걸린다. UE도 값의 테이블이다. 레벨에 따른 값은 `AbilityKit`의 효과가 준다 |
 
 ### 1.7 개정 이력
 
@@ -233,3 +236,4 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 - 개정 77(2026-12-25): AB10d의 세부를 정하고 둘로 나눴다(11.2.1절). `AbilityKit`은 수치 묶음, 효과, 능력을 한 번에 주고, 무엇을 줬는지는 컴포넌트가 기억한다. 두 묶음이 같은 수치 묶음을 주면 마지막 것을 뺄 때 떨어진다.
 - 개정 78(2026-12-25): AB10d2로 `AbilityKit`을 저장하고 복구한다(10.1–10.3절, ABD19). 준 효과와 능력이 어느 것인지 담고, 수치 묶음은 복구가 에셋을 보고 붙인다. 같은 컴포넌트면 handle이 그대로 듣는다.
 - 개정 79(2026-12-25): AB10d 리뷰를 반영했다. 거두는 가운데 받은 `AbilityKit`은 수치 묶음을 이어 갖고, 컴포넌트가 깨어나기 전에 받은 것은 자기 묶음이 붙은 뒤에 준다(11.2.1절). 복구는 겹치는 묶음을 내려 두고 저장한 것을 붙이며, 한도로 자르기 전에 빠진 몫을 뺀다(10.3절). 저장에서 능력을 빼는 `RemoveAbility`를 더했다(10.2절).
+- 개정 80(2026-12-25): AB10e의 세부를 정하고 구현했다(11.2.2절). 게임 기능은 `AbilityKit`만 주고(ABD20), 수치의 처음 값은 World에 등록한다(ABD21, 2.2절). `AbilityKitOptions::savable`을 끄면 저장하지 않고 복구해도 남는다(10.1·10.3절).

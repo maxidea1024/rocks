@@ -66,7 +66,7 @@ public sealed class CommandletHost : ModuleRules
         // no shader types. StaticLightingCook (Developer) is its type hook and cook processor (section 14.6.9).
         // GameFeatures is the game feature data asset type module and GameFeaturesCook (Developer) its cook processor (Docs/Design/ModularGameplay
         // section 6.3); neither registers shader types.
-        // Abilities is the ability effect asset type module and AbilitiesCook (Developer) its cook processor (Docs/Design/Abilities section 3.6). AbilityCues is the ability cue asset type module (section 8.4).
+        // Abilities is the ability effect asset type module and AbilitiesCook (Developer) its cook processor (Docs/Design/Abilities section 3.6). AbilityCues is the ability cue asset type module (section 8.4). AbilityFeatures has the game feature actions that game feature data holds (section 11.2.2).
         // GameplayInteractions brings the state tree, behavior tree, blackboard, environment query and smart object asset types. None registers
         // shader types.
         // TextCatalog comes from the Sandbox engine boot text service (Docs/Design/Localization section 8.3 "host wiring"); it registers no
@@ -86,7 +86,7 @@ public sealed class CommandletHost : ModuleRules
         PublicDependencies = ["Core", "Launch", "Projects", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
             "Texture", "UnrealExchange", "UsdImporter", "GltfImporter", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "Navigation", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
-            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "DialogueTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "Prefab", "PrefabEditor", "Terrain", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "Abilities", "AbilitiesCook", "AbilityCues", "GameFeatures", "GameFeaturesCook", "GameplayInteractions", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "WorldSave", "WorldStreaming", "Material", "MaterialCook",
+            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "DialogueTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "Prefab", "PrefabEditor", "Terrain", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "Abilities", "AbilitiesCook", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameFeaturesCook", "GameplayInteractions", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "WorldSave", "WorldStreaming", "Material", "MaterialCook",
             "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "TextCatalog", "LocalizationTools", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiSampleContent", "UiInventorySampleTools", "UiConversationSampleTools", "UiAssetTools", "NetCommandlets", "IgnisCommandlets"]
     };
 }

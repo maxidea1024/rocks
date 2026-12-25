@@ -186,6 +186,8 @@ private:
     Result<void> AttachSet(UniquePtr<AttributeSetRecord> record,
                            Span<const AttributeInitial> initial) noexcept;
     Result<void> AttachFields(AttributeSetRecord& set) noexcept;
+    // World에 등록한 처음 값을 적는다(11.2.2절). 기반 클래스의 것이 먼저다. 오류: 할당 실패.
+    Result<void> ApplyDefaults(const AttributeSetRecord& set) noexcept;
     void ApplyInitial(const AttributeSetRecord& set, Span<const AttributeInitial> initial) noexcept;
     // 처음 값을 묶음의 필드에 모두 적는다. 자르는 hook이 다른 수치를 읽으므로 자르기 전에 부른다.
     Result<void> WriteInitial(const AttributeSetRecord& set) noexcept;

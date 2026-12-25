@@ -142,14 +142,15 @@ GameFeatureScriptEntry Entry(StringView name, bool onClient = true, bool onServe
 
 // 검사 결과가 expected인지다. 비면 문제가 없어야 한다.
 bool Says(std::initializer_list<GameFeatureScriptEntry> entries, StringView expected) noexcept {
-    SystemAllocator allocator;
+    asset_test::AssetEnv env;
+    Allocator& allocator = env.allocator;
     GameFeatureActionAddScripts action(allocator);
     for (const GameFeatureScriptEntry& entry : entries) {
         CHECK(action.scripts.TryPushBack(entry));
     }
 
     StringBuilder<256> problem(allocator);
-    const auto valid = action.Validate(problem);
+    const auto valid = action.Validate(*env.target, problem);
     return problem.View() == expected &&
            (expected.IsEmpty() ? valid.IsOk()
                                : !valid && valid.Error() == ErrorCode::InvalidArgument);

@@ -71,6 +71,12 @@ public:
     // 않는다. 나갈 때의 hook은 없다. PlayerController가 World에서 사라진다.
     virtual void OnPlayerJoined(GameFeatureInstance& instance, World& world,
                                 ObjectHandle playerController) noexcept;
+
+    // 스크립트 타입을 다시 읽어 world의 Actor나 컴포넌트가 새 객체가 된 다음이다. 첫 World Tick
+    // 앞에 온다. 다시 읽기가 한 프레임에 여러 번이어도 한 번이다. 새 객체에 다시 할 일이 있는
+    // action이 쓴다. 쥔 handle은 OnWorldAdded에서 더한 World::AddRegenerationHandleListener로 먼저
+    // 옮긴다. 그 listener에서는 게임 코드를 부를 수 없어서 나머지를 여기서 한다.
+    virtual void OnActorsRegenerated(GameFeatureInstance& instance, World& world) noexcept;
 };
 
 } // namespace rocks

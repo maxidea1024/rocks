@@ -178,6 +178,48 @@ TEST(GameFeatureWorld_RemotePlayersJoin) {
                         "Fish=Active"));
 }
 
+// World의 객체가 새것이 되면 다음 프레임에 한 번 알린다. 끈 기능과 닫은 World에는 오지 않는다.
+TEST(GameFeatureWorld_TellsOfRegeneratedActors) {
+    FeatureGame game("worldregen");
+    game.log.worlds = true;
+    REQUIRE(game.Add("Fish", "", "ab", "Active") != nullptr);
+    REQUIRE(game.Add("Boat", "", "a") != nullptr);
+    REQUIRE(game.Start({.play = true}));
+    REQUIRE(game.Frame(2));
+    game.log.Clear();
+    const auto regenerate = [&game]() noexcept {
+        return game.Current().RemapRegeneratedHandles(
+            [](void*, ObjectHandle old) noexcept { return old; }, nullptr);
+    };
+    // 한 프레임에 여러 번이어도 한 번이다. 게임 코드를 부르지 않게 그 자리에서는 알리지 않는다.
+    REQUIRE(regenerate());
+    REQUIRE(regenerate());
+    CHECK(game.log.Took(""));
+    REQUIRE(game.Frame(1));
+    CHECK(game.log.Took("Fish.a~actors Fish.b~actors"));
+    REQUIRE(game.Frame(2));
+    CHECK(game.log.Took(""));
+
+    // 아직 알리지 않은 것은 맵과 함께 사라진다.
+    REQUIRE(regenerate());
+    REQUIRE(game.OpenNext() && game.Frame(2));
+    CHECK(!game.log.Text().Contains("~actors"));
+    game.log.Clear();
+    REQUIRE(regenerate());
+    REQUIRE(game.Frame(1));
+    CHECK(game.log.Took("Fish.a~actors Fish.b~actors"));
+
+    // hook에서 World를 없애면 뒤의 action에는 오지 않는다.
+    game.log.Watch([&game](FeatureLog::Hook hook, StringView) noexcept {
+        if (hook == FeatureLog::Hook::ActorsRegenerated) {
+            CHECK(game.engine->DestroyWorld(game.log.lastWorld));
+        }
+    });
+    REQUIRE(regenerate());
+    REQUIRE(game.Frame(1));
+    CHECK(game.log.Took("Fish.a~actors Fish.b-world:Island Fish.a-world:Island"));
+}
+
 // hook 안에서 World를 없애도 된다. 이미 받은 action은 그 World가 끝나는 것을 한 번씩 보고, 받지
 // 않은 action은 보지 않는다.
 TEST(GameFeatureWorld_HooksMayDestroyTheWorld) {

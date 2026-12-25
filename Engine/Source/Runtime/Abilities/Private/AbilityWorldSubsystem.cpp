@@ -5,6 +5,7 @@
 #include "AbilityWorldState.h"
 #include "ActiveEffectList.h"
 
+#include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityDefinition.generated.h>
 #include <Abilities/AbilityDefinition.h>
 #include <Abilities/AbilityEffect.generated.h>
@@ -14,11 +15,14 @@
 #include <Abilities/AbilityKit.h>
 #include <Abilities/AbilityTask.h>
 #include <Abilities/AbilityWorldSubsystem.h>
+#include <Abilities/CheckAttributeDefaults.h>
 #include <Abilities/TagEffectTable.generated.h>
 #include <Abilities/TagEffectTable.h>
 #include <AssetRuntime/AssetManager.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <EngineAssets/FindAssetManager.h>
 #include <GameplayTasks/GameplayTask.h>
 
@@ -164,6 +168,50 @@ Result<void> AbilityWorldSubsystem::BindManager(AssetManager& manager) noexcept 
 
 AssetManager* AbilityWorldSubsystem::Manager() const noexcept {
     return templates_->Manager();
+}
+
+Result<AttributeDefaultsHandle>
+AbilityWorldSubsystem::AddAttributeDefaults(Span<const AttributeSetEntry> entries) noexcept {
+    using Added = Result<AttributeDefaultsHandle>;
+    StringBuilder<> problem(*allocator_);
+    if (auto checked = CheckAttributeDefaults(state_->world.Objects(), entries, problem);
+        !checked) {
+        if (!problem.View().IsEmpty()) {
+            Log::Error(LogAbilities, "The attribute defaults cannot be used: {Problem}",
+                       problem.View());
+        }
+
+        return Added::Failure(checked.Error());
+    }
+
+    auto made = SharedPtr<detail::AttributeDefaultsGroup>::TryMake(*allocator_, *allocator_);
+    if (!made) {
+        return Added::Failure(made.Error());
+    }
+
+    for (const AttributeSetEntry& entry : entries) {
+        auto copy = made.Value()->entries.TryEmplaceBack(*allocator_);
+        if (!copy) {
+            return Added::Failure(copy.Error());
+        }
+
+        copy.Value()->set = entry.set;
+        if (auto copied = copy.Value()->initial.TryAppend(entry.initial.View()); !copied) {
+            return Added::Failure(copied.Error());
+        }
+    }
+
+    AttributeDefaultsHandle handle;
+    handle.group_ = Move(made.Value());
+    Array<WeakPtr<const detail::AttributeDefaultsGroup>>& groups = state_->attributeDefaults;
+    for (usize index = groups.Size(); index-- > 0;) {
+        if (!groups[index].Lock()) {
+            (void)groups.TryRemoveAt(index);
+        }
+    }
+
+    auto listed = groups.TryPushBack(WeakPtr<const detail::AttributeDefaultsGroup>(handle.group_));
+    return listed ? Added::Success(Move(handle)) : Added::Failure(listed.Error());
 }
 
 Result<void> AbilityWorldSubsystem::SetCueSink(IAbilityCueSink& sink) noexcept {

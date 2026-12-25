@@ -131,6 +131,8 @@ bundle은 `Client`·`Server` 둘이다. 데이터 에셋의 PrimaryAsset bundle�
 
 UI 더하기는 화면 층을 관리하는 UI 쪽이 자기 action을 만든다. 태그 사전은 빌드 때 모든 켜진 플러그인의 것을 합치므로 action이 필요 없다.
 
+능력을 주는 action 둘은 모듈 `AbilityFeatures`에 있다([능력 체계](../Abilities/11-ToolsTests.ko.md) 11.2.2절).
+
 ## 5.9 시험
 
 - 상태 기계: 모든 (지금, 목표) 16쌍, 가는 중 목표 변경, 로드 중 취소, 단계마다 실패 주입과 되돌림, `done`이 꼭 한 번.

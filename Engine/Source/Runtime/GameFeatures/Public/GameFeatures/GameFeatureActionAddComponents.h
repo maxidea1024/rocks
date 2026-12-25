@@ -30,7 +30,8 @@ public:
     CreateRun(const GameFeatureActionInit& init) const noexcept override;
 
     // 빈 클래스, Actor 자신, 양쪽 모두 꺼진 항목, 같은 두 클래스에 다른 flags가 문제다.
-    Result<void> Validate(StringBuilderBase& problem) const noexcept override;
+    Result<void> Validate(ObjectRegistry& registry,
+                          StringBuilderBase& problem) const noexcept override;
 
     ROCKS_PROPERTY(Edit, Category = "Components") Array<GameFeatureComponentEntry> components;
 };

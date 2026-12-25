@@ -123,6 +123,22 @@ void GameFeatureMachine::JoinPlayer(GameFeatureInstance& instance,
     }
 }
 
+void GameFeatureMachine::RegenerateActors(GameFeatureInstance& instance) noexcept {
+    World* const world = instance.CurrentWorld();
+    for (const UniquePtr<GameFeatureRecord>& record : records_) {
+        for (const UniquePtr<GameFeatureActionRun>& run : record->runs) {
+            // 앞 hook이 World를 없앴을 수 있다. 그러면 world를 읽지 않는다.
+            if (world == nullptr || instance.CurrentWorld() != world) {
+                return;
+            }
+
+            if (record->instances.Contains(&instance)) {
+                run->OnActorsRegenerated(instance, *world);
+            }
+        }
+    }
+}
+
 void GameFeatureMachine::RemoveInstance(GameFeatureInstance& instance) noexcept {
     for (usize index = records_.Size(); index-- > 0;) {
         GameFeatureRecord& record = Record(index);

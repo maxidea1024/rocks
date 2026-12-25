@@ -22,7 +22,8 @@ GameFeatureActionAddInputContexts::CreateRun(const GameFeatureActionInit& init) 
 }
 
 Result<void>
-GameFeatureActionAddInputContexts::Validate(StringBuilderBase& problem) const noexcept {
+GameFeatureActionAddInputContexts::Validate(ObjectRegistry&,
+                                            StringBuilderBase& problem) const noexcept {
     for (usize index = 0; index < contexts.Size(); ++index) {
         const SoftObjectRef<input::InputContext>& context = contexts[index].context;
         StringView own;

@@ -42,7 +42,8 @@ GameFeatureActionAddComponents::CreateRun(const GameFeatureActionInit& init) con
     return MadeRun::Success(UniquePtr<GameFeatureActionRun>(Move(made.Value())));
 }
 
-Result<void> GameFeatureActionAddComponents::Validate(StringBuilderBase& problem) const noexcept {
+Result<void> GameFeatureActionAddComponents::Validate(ObjectRegistry&,
+                                                      StringBuilderBase& problem) const noexcept {
     for (usize index = 0; index < components.Size(); ++index) {
         const GameFeatureComponentEntry& entry = components[index];
         if (const StringView own = EntryProblem(entry); !own.IsEmpty()) {

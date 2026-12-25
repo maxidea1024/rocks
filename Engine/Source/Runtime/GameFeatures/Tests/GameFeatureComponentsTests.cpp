@@ -71,14 +71,15 @@ bool AddSides(FeatureGame& game) noexcept {
 
 // 검사 결과가 expected인지다. 비면 문제가 없어야 한다.
 bool Says(std::initializer_list<GameFeatureComponentEntry> entries, StringView expected) noexcept {
-    SystemAllocator allocator;
+    asset_test::AssetEnv env;
+    Allocator& allocator = env.allocator;
     GameFeatureActionAddComponents action(allocator);
     for (const GameFeatureComponentEntry& entry : entries) {
         CHECK(action.components.TryPushBack(entry));
     }
 
     StringBuilder<256> problem(allocator);
-    const auto valid = action.Validate(problem);
+    const auto valid = action.Validate(*env.target, problem);
     const bool same =
         problem.View() == expected &&
         (expected.IsEmpty() ? valid.IsOk() : !valid && valid.Error() == ErrorCode::InvalidArgument);

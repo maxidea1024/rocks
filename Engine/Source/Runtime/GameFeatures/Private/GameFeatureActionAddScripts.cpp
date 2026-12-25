@@ -38,7 +38,8 @@ GameFeatureActionAddScripts::CreateRun(const GameFeatureActionInit& init) const 
     return MadeRun::Success(UniquePtr<GameFeatureActionRun>(Move(made.Value())));
 }
 
-Result<void> GameFeatureActionAddScripts::Validate(StringBuilderBase& problem) const noexcept {
+Result<void> GameFeatureActionAddScripts::Validate(ObjectRegistry&,
+                                                   StringBuilderBase& problem) const noexcept {
     for (usize index = 0; index < scripts.Size(); ++index) {
         const GameFeatureScriptEntry& entry = scripts[index];
         if (const StringView own = ScriptEntryProblem(entry); !own.IsEmpty()) {

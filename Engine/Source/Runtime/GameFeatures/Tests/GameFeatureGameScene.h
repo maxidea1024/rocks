@@ -29,6 +29,7 @@ namespace rocks::game_feature_test {
 //   Fish.a+join:Client  Client 모드의 게임에 들어갔다(-join은 나왔다, ~net은 모드가 바뀌었다)
 //   Fish.a+world:Harbor  그 이름의 World가 열렸다(-world는 끝났다). worlds를 켰을 때만 적는다
 //   Fish.a+player  플레이어가 들어왔다. worlds를 켰을 때만 적는다
+//   Fish.a~actors  World의 객체가 새것이 되었다. worlds를 켰을 때만 적는다
 //   up:ok        Answer("up")으로 만든 답이 성공이다(up:Cancelled는 그 오류다)
 class FeatureLog final : public game_feature_fixture::TestFeatureProbe {
 public:
@@ -109,10 +110,17 @@ struct FeatureGameOptions {
     StringView cookedRoot{};
 };
 
+// FeatureGame이 엔진에 등록하는 모듈의 타입이다. 더 등록하는 쪽도 이것을 먼저 부른다.
+Result<void> RegisterFeatureGameTypes(ModuleRegistration& modules) noexcept;
+
 class FeatureGame {
 public:
-    // tag는 임시 폴더 이름에 들어간다(시험마다 다르게).
-    explicit FeatureGame(const char* tag) noexcept;
+    using RegisterTypes = Result<void> (*)(ModuleRegistration& modules) noexcept;
+
+    // tag는 임시 폴더 이름에 들어간다(시험마다 다르게). 다른 모듈의 action과 에셋을 쓰는 시험은
+    // registerTypes를 준다. 시험 데이터를 만드는 곳과 엔진에서 한 번씩 부른다.
+    explicit FeatureGame(const char* tag,
+                         RegisterTypes registerTypes = &RegisterFeatureGameTypes) noexcept;
     ~FeatureGame();
     FeatureGame(const FeatureGame&) = delete;
     FeatureGame& operator=(const FeatureGame&) = delete;
@@ -142,6 +150,37 @@ public:
     bool AddInputContexts(StringView name, Span<const InputEntry> entries) noexcept;
     // name의 데이터에 Sparks 객체를 두는 action을 더한다(Start 전).
     bool AddScripts(StringView name, Span<const GameFeatureScriptEntry> entries) noexcept;
+    // name의 데이터에 Action을 더하고 fill(Action&)로 채운다(Start 전). fill은 성공하면 참이다.
+    template <class Action, class Fill>
+    bool AddAction(StringView name, StringView label, Fill&& fill) noexcept {
+        Definition* const definition = FindDefinition(name);
+        if (definition == nullptr) {
+            return false;
+        }
+
+        ObjectRegistry& registry = *disk.env.target;
+        const ObjectHandle action =
+            asset_test::Make<Action>(registry, TypeIdOf<Action>(), definition->data, label);
+        return !action.IsNull() && asset_test::WithBorrow<Action>(registry, action, fill) &&
+               Link(*definition, action);
+    }
+
+    // name의 데이터가 이미 가리키는 에셋 ids를 bundle에 넣는다(Start 전).
+    bool PutInBundle(StringView name, StringView bundle, Span<const uint64> ids) noexcept;
+    // 패키지 id에 T 에셋을 만들고 fill(T&)로 채운다(Start 전). fill은 성공하면 참이다. 돌려준
+    // 에셋은 Start가 쿠킹할 때까지 고쳐도 된다. 실패하면 null이다. id는 FirstInputContextId보다
+    // 크다.
+    template <class T, class Fill>
+    ObjectHandle AddAsset(uint64 id, Fill&& fill) noexcept {
+        ObjectRegistry& registry = *disk.env.target;
+        const ObjectHandle package = AddAssetPackage(id, TypeIdOf<T>());
+        const ObjectHandle asset = package.IsNull()
+                                       ? ObjectHandle{}
+                                       : asset_test::Make<T>(registry, TypeIdOf<T>(), package, "");
+        return !asset.IsNull() && asset_test::WithBorrow<T>(registry, asset, fill) ? asset
+                                                                                   : ObjectHandle{};
+    }
+
     // 플러그인 폴더의 파일이다(Start 전). path는 그 폴더 기준이다.
     bool AddFile(StringView plugin, StringView path, StringView text) noexcept;
     // index번째 action이다.
@@ -241,15 +280,18 @@ private:
         String text;
     };
 
-    struct InputContextAsset {
-        explicit InputContextAsset(Allocator& allocator) noexcept : cooked(allocator) {
+    // 기능 데이터가 아닌 에셋이다.
+    struct AssetFile {
+        explicit AssetFile(Allocator& allocator) noexcept : cooked(allocator) {
         }
 
         uint64 id = 0;
+        TypeId type{};
         RootRef<Package> package;
         Array<uint8> cooked;
     };
 
+    ObjectHandle AddAssetPackage(uint64 id, TypeId type) noexcept;
     Definition* AddDefinition(StringView name, StringView needs) noexcept;
     Definition* FindDefinition(StringView name) noexcept;
     // 매니페스트에 적을 bundle을 더한다. ids는 데이터가 이미 가리키는 에셋이다.
@@ -262,8 +304,9 @@ private:
 
     Array<Definition> definitions_;
     Array<PluginFile> files_;
-    Array<InputContextAsset> inputContexts_;
+    Array<AssetFile> assets_;
     Array<AssetLease> warm_;
+    RegisterTypes registerTypes_;
     // disk.env에 손으로 등록한 타입이다. 환경이 모듈을 내리기 전에 역순으로 해제한다.
     Array<TypeRegistrationToken> extensionTypes_;
     projects_test::ProjectTestTree tree_;

@@ -64,7 +64,7 @@ Result<void> ValidateAction(ObjectRegistry& registry, const ObjectAccessContext&
     }
 
     StringBuilder<ActionProblemBytes> reason(allocator);
-    auto valid = action.Value()->Validate(reason);
+    auto valid = action.Value()->Validate(registry, reason);
     if (valid) {
         return valid;
     }

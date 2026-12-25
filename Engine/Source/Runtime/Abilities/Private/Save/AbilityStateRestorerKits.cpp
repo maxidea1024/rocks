@@ -21,10 +21,16 @@ Result<void> AbilityStateRestorer::PrepareKits() noexcept {
         return sized;
     }
 
-    if (auto reserved = nextKits_.TryReserve(saved_.kits.Size()); !reserved) {
+    const usize current = state_.Kits().Kits().Size();
+    if (auto reserved = nextKits_.TryReserve(current + saved_.kits.Size()); !reserved) {
         return reserved;
     }
 
+    if (auto reserved = keptKits_.TryReserve(current); !reserved) {
+        return reserved;
+    }
+
+    KeepUnsavable();
     for (usize index = 0; index < saved_.kits.Size(); ++index) {
         const AbilitySavedKit& saved = saved_.kits[index];
         const AssetId asset = saved.kit.asset;
@@ -59,6 +65,15 @@ Result<void> AbilityStateRestorer::PrepareKits() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+void AbilityStateRestorer::KeepUnsavable() noexcept {
+    for (const SharedPtr<GivenKit>& kit : state_.Kits().Kits()) {
+        if (!kit->savable) {
+            (void)nextKits_.TryPushBack(kit);
+            (void)keptKits_.TryPushBack(kit);
+        }
+    }
 }
 
 bool AbilityStateRestorer::LosesItems(usize index) const noexcept {
@@ -277,6 +292,15 @@ void AbilityStateRestorer::FinishKits() noexcept {
         if (kit && !state_.Kits().FinishRestored(kit)) {
             ++report_.skippedKits;
         }
+    }
+
+    // 저장한 것이 아니므로 세지 않는다. 주지 못한 까닭은 로그에 있다.
+    for (const SharedPtr<GivenKit>& kit : keptKits_) {
+        if (state_.IsClosed()) {
+            return;
+        }
+
+        (void)state_.Kits().FinishRestored(kit);
     }
 }
 

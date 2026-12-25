@@ -50,6 +50,7 @@ NaN이나 무한대를 돌려주면 Error 뒤 앞의 값을 지킨다. 묶음을
 - 실행 중에는 `AddAttributeSet(type) → Result<ObjectHandle>`과 `RemoveAttributeSet(type)`이다.
 - 묶음을 떼면 그 수치의 값이 없어진다. 살아 있는 효과의 변경은 합산에 그대로 남고, 묶음이 없는 동안에도 붙고 떨어진다. 다시 붙이면 바로 듣는다. 이때 지금 값을 먼저 세고 나서 바탕값을 자른다. 효과가 최대 체력을 올리고 있으면 체력은 오른 최대에서 잘린다. `ClampCurrent`가 다른 수치를 읽을 수 있으므로 지금 값은 더 바뀌지 않을 때까지 센다. 그래서 필드의 순서와 상관없다. 하나라도 실패하면 묶음은 붙지 않는다. UE는 다시 붙인 묶음에 옛 효과가 걸리지 않는다. Game Feature가 묶음을 껐다 켤 때 버프가 사라지는 일을 막는다.
 - 커브 테이블에서 처음 값을 읽는 길(UE `FAttributeMetaData`·`InitStats`)은 즉시 효과로 한다. 레벨에 따른 값은 `LeveledValue`가 이미 읽는다(3.2절). 길을 둘 두지 않는다.
+- `AbilityWorldSubsystem::AddAttributeDefaults(entries)`는 클래스에 적힌 처음 값을 World 전체에서 바꾼다. 컴포넌트에 적은 처음 값보다는 앞선다. 게임 기능이 쓴다(11.2.2절).
 
 ## 2.3 읽기와 쓰기
 

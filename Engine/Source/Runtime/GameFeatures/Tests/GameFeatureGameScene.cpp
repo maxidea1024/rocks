@@ -66,10 +66,14 @@ StringView HookWord(FeatureLog::Hook hook) noexcept {
         return "-world:";
     case FeatureLog::Hook::PlayerJoined:
         return "+player";
+    case FeatureLog::Hook::ActorsRegenerated:
+        return "~actors";
     default:
         return "-make";
     }
 }
+
+} // namespace
 
 Result<void> RegisterFeatureGameTypes(ModuleRegistration& modules) noexcept {
     if (auto assets = generated::AssetTestFixtures::RegisterModuleTypes(modules); !assets) {
@@ -78,8 +82,6 @@ Result<void> RegisterFeatureGameTypes(ModuleRegistration& modules) noexcept {
 
     return generated::GameFeaturesTestFixtures::RegisterModuleTypes(modules);
 }
-
-} // namespace
 
 // --- 기록 ---
 
@@ -155,14 +157,13 @@ GameFeatureCallback FeatureLog::Answer(StringView tag) noexcept {
 
 // --- 장면 ---
 
-FeatureGame::FeatureGame(const char* tag) noexcept
+FeatureGame::FeatureGame(const char* tag, RegisterTypes registerTypes) noexcept
     : disk(tag), log(disk.env.allocator), settings(test::config::DevelopmentRules()),
-      definitions_(disk.env.allocator), files_(disk.env.allocator),
-      inputContexts_(disk.env.allocator), warm_(disk.env.allocator),
+      definitions_(disk.env.allocator), files_(disk.env.allocator), assets_(disk.env.allocator),
+      warm_(disk.env.allocator), registerTypes_(registerTypes),
       extensionTypes_(disk.env.allocator) {
     typesReady_ = disk.env.Ready() && input::RegisterInputActionsTypes(disk.env.modules) &&
-                  RegisterGameFeaturesTypes(disk.env.modules) &&
-                  generated::GameFeaturesTestFixtures::RegisterModuleTypes(disk.env.modules) &&
+                  RegisterGameFeaturesTypes(disk.env.modules) && registerTypes_(disk.env.modules) &&
                   test::actor_extension::RegisterExtensionTypes(disk.env.types, extensionTypes_);
     static const GameInstanceSubsystemType subsystems[] = {ActorExtensionSubsystem::Type(),
                                                            GameFeatureInstance::Type()};
@@ -265,97 +266,61 @@ bool FeatureGame::Link(Definition& definition, ObjectHandle action) noexcept {
 bool FeatureGame::AddComponents(StringView name,
                                 Span<const GameFeatureComponentEntry> entries) noexcept {
     using Action = GameFeatureActionAddComponents;
-    ObjectRegistry& registry = *disk.env.target;
-    Definition* const definition = FindDefinition(name);
-    if (definition == nullptr) {
-        return false;
-    }
-
-    const ObjectHandle action =
-        asset_test::Make<Action>(registry, TypeIdOf<Action>(), definition->data, "Components");
-    return !action.IsNull() &&
-           asset_test::WithBorrow<Action>(registry, action,
-                                          [&](Action& value) noexcept {
-                                              return static_cast<bool>(
-                                                  value.components.TryAppend(entries));
-                                          }) &&
-           Link(*definition, action);
+    return AddAction<Action>(name, "Components", [&](Action& value) noexcept {
+        return value.components.TryAppend(entries).IsOk();
+    });
 }
 
-bool FeatureGame::AddInputContext(uint64 id, bool counted) noexcept {
+ObjectHandle FeatureGame::AddAssetPackage(uint64 id, TypeId type) noexcept {
     ObjectRegistry& registry = *disk.env.target;
     auto package =
         NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(id), PackageKind::Cooked);
-    auto added = inputContexts_.TryEmplaceBack(disk.env.allocator);
+    auto added = assets_.TryEmplaceBack(disk.env.allocator);
     if (id < FirstInputContextId || !package || !added) {
-        return false;
+        return {};
     }
 
     added.Value()->id = id;
+    added.Value()->type = type;
     added.Value()->package = Move(package.Value());
-    const ObjectHandle asset = asset_test::Make<input::InputContext>(
-        registry, TypeIdOf<input::InputContext>(), added.Value()->package.Handle(), "");
-    return !asset.IsNull() &&
-           asset_test::WithBorrow<input::InputContext>(
-               registry, asset, [counted](input::InputContext& value) noexcept {
-                   if (counted) {
-                       value.data.registrationTracking =
-                           input::ContextRegistrationTracking::CountRegistrations;
-                   }
+    return added.Value()->package.Handle();
+}
 
-                   return true;
-               });
+bool FeatureGame::AddInputContext(uint64 id, bool counted) noexcept {
+    return !AddAsset<input::InputContext>(id, [counted](input::InputContext& value) noexcept {
+                if (counted) {
+                    value.data.registrationTracking =
+                        input::ContextRegistrationTracking::CountRegistrations;
+                }
+
+                return true;
+            }).IsNull();
 }
 
 bool FeatureGame::AddInputContexts(StringView name, Span<const InputEntry> entries) noexcept {
     using Action = GameFeatureActionAddInputContexts;
-    ObjectRegistry& registry = *disk.env.target;
-    Definition* const definition = FindDefinition(name);
-    if (definition == nullptr) {
-        return false;
-    }
-
-    const ObjectHandle action =
-        asset_test::Make<Action>(registry, TypeIdOf<Action>(), definition->data, "Input");
-    if (action.IsNull()) {
-        return false;
-    }
-
     Array<uint64> ids(disk.env.allocator);
-    const bool filled =
-        asset_test::WithBorrow<Action>(registry, action, [&](Action& value) noexcept {
-            for (const InputEntry& entry : entries) {
-                GameFeatureInputContextEntry made(disk.env.allocator);
-                made.priority = entry.priority;
-                made.registerWithSettings = entry.registerWithSettings;
-                if (!made.context.TryAssign(asset_test::FixedId(entry.context), "") ||
-                    !value.contexts.TryPushBack(Move(made)) || !ids.TryPushBack(entry.context)) {
-                    return false;
-                }
+    const bool added = AddAction<Action>(name, "Input", [&](Action& value) noexcept {
+        for (const InputEntry& entry : entries) {
+            GameFeatureInputContextEntry made(disk.env.allocator);
+            made.priority = entry.priority;
+            made.registerWithSettings = entry.registerWithSettings;
+            if (!made.context.TryAssign(asset_test::FixedId(entry.context), "") ||
+                !value.contexts.TryPushBack(Move(made)) || !ids.TryPushBack(entry.context)) {
+                return false;
             }
+        }
 
-            return true;
-        });
-    return filled && NameBundle(*definition, "Client", ids.View()) && Link(*definition, action);
+        return true;
+    });
+    return added && PutInBundle(name, "Client", ids.View());
 }
 
 bool FeatureGame::AddScripts(StringView name, Span<const GameFeatureScriptEntry> entries) noexcept {
     using Action = GameFeatureActionAddScripts;
-    ObjectRegistry& registry = *disk.env.target;
-    Definition* const definition = FindDefinition(name);
-    if (definition == nullptr) {
-        return false;
-    }
-
-    const ObjectHandle action =
-        asset_test::Make<Action>(registry, TypeIdOf<Action>(), definition->data, "Scripts");
-    return !action.IsNull() &&
-           asset_test::WithBorrow<Action>(registry, action,
-                                          [&](Action& value) noexcept {
-                                              return static_cast<bool>(
-                                                  value.scripts.TryAppend(entries));
-                                          }) &&
-           Link(*definition, action);
+    return AddAction<Action>(name, "Scripts", [&](Action& value) noexcept {
+        return value.scripts.TryAppend(entries).IsOk();
+    });
 }
 
 bool FeatureGame::AddFile(StringView plugin, StringView path, StringView text) noexcept {
@@ -397,6 +362,11 @@ bool FeatureGame::Bundle(StringView name, StringView bundle, Span<const uint64> 
             return true;
         });
     return referenced && NameBundle(*definition, bundle, ids);
+}
+
+bool FeatureGame::PutInBundle(StringView name, StringView bundle, Span<const uint64> ids) noexcept {
+    Definition* const definition = FindDefinition(name);
+    return definition != nullptr && NameBundle(*definition, bundle, ids);
 }
 
 bool FeatureGame::NameBundle(Definition& definition, StringView bundle,
@@ -486,22 +456,22 @@ bool FeatureGame::WriteAssets() noexcept {
         disk.scene.Add(definition.id).cookedPackage = definition.cooked.View();
     }
 
-    for (InputContextAsset& context : inputContexts_) {
-        context.cooked = asset_test::Write(allocator, *disk.env.target, context.package.Handle(),
-                                           asset_test::CookedOptions());
-        if (context.cooked.IsEmpty()) {
+    for (AssetFile& asset : assets_) {
+        asset.cooked = asset_test::Write(allocator, *disk.env.target, asset.package.Handle(),
+                                         asset_test::CookedOptions());
+        if (asset.cooked.IsEmpty()) {
             return false;
         }
 
-        disk.scene.Add(context.id).cookedPackage = context.cooked.View();
+        disk.scene.Add(asset.id).cookedPackage = asset.cooked.View();
     }
 
     if (!disk.Write(false)) {
         return false;
     }
 
-    for (const InputContextAsset& context : inputContexts_) {
-        disk.scene.EntryOf(context.id).type = TypeIdOf<input::InputContext>();
+    for (const AssetFile& asset : assets_) {
+        disk.scene.EntryOf(asset.id).type = asset.type;
     }
 
     for (const Definition& definition : definitions_) {
@@ -603,7 +573,7 @@ bool FeatureGame::Start(const FeatureGameOptions& options) noexcept {
 
     EngineConfig config =
         engine_assets_test::MakeEngineConfig(&settings.Context(), subsystems.View(), client.Get());
-    config.registerModuleTypes = &RegisterFeatureGameTypes;
+    config.registerModuleTypes = registerTypes_;
     config.registerTypes = &test::actor_extension::RegisterExtensionTypes;
     if (!engine->Initialize(config)) {
         return false;

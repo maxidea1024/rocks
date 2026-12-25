@@ -45,7 +45,8 @@ public:
     CreateRun(const GameFeatureActionInit& init) const noexcept = 0;
 
     // 편집 데이터가 맞는지 본다. 틀리면 problem에 이유를 쓰고 InvalidArgument다.
-    virtual Result<void> Validate(StringBuilderBase& problem) const noexcept;
+    virtual Result<void> Validate(ObjectRegistry& registry,
+                                  StringBuilderBase& problem) const noexcept;
 };
 
 class ROCKS_GAMEFEATURES_API GameFeatureActionRun {
@@ -66,7 +67,7 @@ public:
 - 5.5절의 `GameFeatureActionState`는 `GameFeatureActionRun`으로 부른다. "상태"가 기능의 상태와 헷갈리기 때문이다.
 - 들어가는 hook은 모두 `Result`를 돌려준다. UE는 `void`라 실패한 action이 있어도 기능이 켜진다.
 - `actions`의 null 항목은 쿠킹과 등록에서 오류다. 플러그인이 꺼져 클래스를 찾지 못한 action이 조용히 빠지는 것을 막는다.
-- 검사 함수는 `ValidateGameFeatureData` 하나다. null 항목, 쿠킹이 빼는 클래스(EditorOnly·Transient·Deprecated)의 action, action마다의 `Validate`를 차례로 본다. 첫 문제에서 멈추고 `action 2 (GameFeatureActionAddComponents): …`처럼 순번과 타입을 적는다. 등록(6.4절)과 쿠킹(6.3절)이 같은 함수를 부른다.
+- 검사 함수는 `ValidateGameFeatureData` 하나다. null 항목, 쿠킹이 빼는 클래스(EditorOnly·Transient·Deprecated)의 action, action마다의 `Validate`를 차례로 본다. 첫 문제에서 멈추고 `action 2 (GameFeatureActionAddComponents): …`처럼 순번과 타입을 적는다. 등록(6.4절)과 쿠킹(6.3절)이 같은 함수를 부른다. `registry`는 이 action이 든 Registry다. 클래스나 이름을 찾아봐야 아는 문제를 볼 때 쓴다.
 - 필드 지정자 `Required`는 쓰지 않는다. 편집하는 중간 상태의 저장까지 막기 때문이다. UE도 저장은 두고 데이터 검사에서 알린다.
 
 **하위 객체의 bundle.** `CollectAssetBundleTags`는 대표 에셋만 봤다. 저장이 패키지의 모든 객체를 하나씩 보도록 넓힌다(`CollectPackageBundleTags`). 보는 객체는 쿠킹 패키지에 남는 것이다. Transient·Deprecated·EditorOnly 클래스와 실행 중에 만든 객체는 그 아래까지 뺀다. 그러면 action은 필드에 `AssetBundles = "Client"`만 적으면 되고, 5.5절의 `CollectBundleAssets` hook은 필요 없다. 객체마다 목록의 교집합을 새로 시작한다. 하위 객체를 담은 필드의 목록은 안쪽을 제한하지 않는다.

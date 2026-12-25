@@ -54,8 +54,8 @@ AbilityStateRestorer::AbilityStateRestorer(AbilitySystemState& state, const Abil
                                            const AbilityStateLease& lease,
                                            Allocator& allocator) noexcept
     : state_(state), list_(state.Effects()), saved_(saved), lease_(lease), allocator_(&allocator),
-      items_(allocator), kits_(allocator), nextKits_(allocator), attachedSets_(allocator),
-      lostAbilities_(allocator) {
+      items_(allocator), kits_(allocator), nextKits_(allocator), keptKits_(allocator),
+      attachedSets_(allocator), lostAbilities_(allocator) {
 }
 
 AbilityStateRestorer::~AbilityStateRestorer() {

@@ -27,6 +27,7 @@ enum class TestFeatureHook : uint8 {
     WorldAdded,
     WorldRemoved,
     PlayerJoined,
+    ActorsRegenerated,
     // 실행 객체가 사라졌다.
     Gone
 };
@@ -48,9 +49,9 @@ public:
     struct Context {
         // Deactivating에서만 있다.
         GameFeatureDeactivation* deactivation = nullptr;
-        // Instance·World·Player로 시작하는 hook에서만 있다.
+        // Instance·World·Player·Actors로 시작하는 hook에서만 있다.
         GameFeatureInstance* instance = nullptr;
-        // World·Player로 시작하는 hook에서만 있다.
+        // World·Player·Actors로 시작하는 hook에서만 있다.
         World* world = nullptr;
         // PlayerJoined에서만 있다.
         ObjectHandle playerController{};

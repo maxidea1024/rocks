@@ -27,13 +27,14 @@ UE: `GF/Private/GameFeatureData.cpp`(플러그인 설정), Lyra의 `GameFeatureA
 
 ## 7.2 World와 플레이어 hook(MG7b)
 
-`GameFeatureActionRun`에 hook 셋을 더한다. 모두 그 게임에 들어간 뒤에만 부르고, 기본은 아무것도 하지 않는다.
+`GameFeatureActionRun`에 hook 넷을 더한다. 모두 그 게임에 들어간 뒤에만 부르고, 기본은 아무것도 하지 않는다.
 
 | hook | 때 |
 |---|---|
 | `OnWorldAdded(instance, world) -> Result` | 게임 World를 열 때마다(맵의 Actor가 놓이기 전), 그리고 켤 때 이미 있는 World에 |
 | `OnWorldRemoved(instance, world)` | 그 World가 끝난 뒤(파괴 앞), 그리고 끌 때 |
 | `OnPlayerJoined(instance, world, playerController)` | 플레이어가 PlayerController와 이어진 뒤, Pawn을 만들기 전. 켤 때 이미 있는 플레이어에도 부른다 |
+| `OnActorsRegenerated(instance, world)` | 스크립트 타입을 다시 읽어 World의 Actor나 컴포넌트가 새 객체가 된 다음, 첫 World Tick 앞 |
 
 - 순서: 들어갈 때 `OnInstanceAdded` → `OnWorldAdded` → 플레이어마다 `OnPlayerJoined`. 나갈 때 `OnWorldRemoved` → `OnInstanceRemoved`. 다른 모드의 World를 열면 `OnInstanceNetModeChanged`가 `OnWorldAdded`보다 먼저다.
 - `OnWorldAdded`의 실패는 `OnInstanceAdded`와 같다. 켤 때 실패하면 켜기가 실패하고, 나중에 연 World에서 실패하면 Error를 남기고 그 게임에서만 기능이 빠진다. 빠진 기능은 다시 켜야 돌아온다. 다음 World에서 저절로 들어가지 않는다.
@@ -43,6 +44,7 @@ UE: `GF/Private/GameFeatureData.cpp`(플러그인 설정), Lyra의 `GameFeatureA
 - 앞의 hook이 내보낸 플레이어는 뒤의 action과 Subsystem에 오지 않는다.
 - 플레이어가 나가는 hook은 두지 않는다. PlayerController가 사라지면 거기에 더한 것도 사라지고, 남은 handle은 세대로 가려진다.
 - `GameInstanceSubsystem`에 `OnPlayerJoined(game, world, playerController)`를 더한다. `PlayerController`의 컴포넌트가 `OnReceivedPlayer`를 받은 바로 뒤에 `GameInstance`가 부른다. PlayerController가 확장 event를 보내게 하지 않는 까닭은 `Gameplay`가 `ModularGameplay`를 모르기 때문이다.
+- `OnActorsRegenerated`는 새 객체에 다시 할 일이 있는 action이 쓴다. handle은 action이 `OnWorldAdded`에서 `World::AddRegenerationHandleListener`로 스스로 옮긴다. 그 listener 안에서는 게임 코드를 부를 수 없어서 나머지를 이 hook에서 한다. 이때 `ActorExtensionSubsystem`은 3.4절의 남은 일을 이미 마쳤다. 다시 읽기가 한 프레임에 여러 번이어도 한 번만 부른다.
 - `GameFeatureInstance`는 연 World를 `CurrentWorld()`로 준다. World가 없으면 null이다.
 
 ## 7.3 입력 컨텍스트 action(MG7b)
@@ -88,6 +90,6 @@ class FishingRules : GameFeatureScript {
 ## 7.5 시험
 
 - 설정: 켜면 값이 바뀌고 끄면 돌아옴, 두 기능의 순서, `OnRegistering`이 새 값을 봄, 거부된 파일의 되돌리기(값이 그대로, 맞는 파일의 값도 빠짐), 명령줄 값이 이김, hook이 실패한 등록, 할당 실패. 플랫폼 파일과 층의 순서는 설정 모듈의 시험(`ConfigTaggedFiles_`)이 본다.
-- hook: 켤 때 이미 있는 World와 플레이어, 맵 전환, 나중에 온 플레이어(두 번째 로컬 플레이어), 접속한 사람, World에서 실패, 끄는 순서, hook 안에서 World를 없앰(넣을 때·플레이어를 알릴 때·뺄 때), 앞 action이 내보낸 플레이어, 할당 실패.
+- hook: 다시 읽은 뒤 한 번 오는 `OnActorsRegenerated`, 켤 때 이미 있는 World와 플레이어, 맵 전환, 나중에 온 플레이어(두 번째 로컬 플레이어), 접속한 사람, World에서 실패, 끄는 순서, hook 안에서 World를 없앰(넣을 때·플레이어를 알릴 때·뺄 때), 앞 action이 내보낸 플레이어, 할당 실패.
 - 입력: 켜고 끄고 다시 켜기, 맵 전환 뒤 새 PlayerController, 게임이 이미 넣은 컨텍스트(두 등록 방식), 두 기능이 같은 컨텍스트를 줌, 접속한 사람. 컨텍스트에서 액션까지는 입력 모듈의 시험이 본다.
 - 스크립트: 켜고 끔, 맵 전환마다 새 객체, 네 가지 네트워크 모드, 스크립트 없는 게임, 틀린 클래스, 스크립트 안의 오류, 직접 없앤 World와 그 뒤 끄고 켜기, Subsystem을 뺀 호스트.

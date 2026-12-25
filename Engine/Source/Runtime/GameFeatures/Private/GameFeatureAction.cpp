@@ -2,7 +2,9 @@
 
 namespace rocks {
 
-Result<void> GameFeatureAction::Validate(StringBuilderBase& problem) const noexcept {
+Result<void> GameFeatureAction::Validate(ObjectRegistry& registry,
+                                         StringBuilderBase& problem) const noexcept {
+    (void)registry;
     (void)problem;
     return Result<void>::Success();
 }

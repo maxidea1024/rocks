@@ -32,7 +32,8 @@ public:
     CreateRun(const GameFeatureActionInit& init) const noexcept override;
 
     // 빈 클래스, GameFeatureScript 자신, 양쪽 모두 꺼진 항목, 두 번 적은 클래스가 문제다.
-    Result<void> Validate(StringBuilderBase& problem) const noexcept override;
+    Result<void> Validate(ObjectRegistry& registry,
+                          StringBuilderBase& problem) const noexcept override;
 
     ROCKS_PROPERTY(Edit, Category = "Scripts") Array<GameFeatureScriptEntry> scripts;
 };

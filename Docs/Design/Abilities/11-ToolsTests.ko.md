@@ -151,6 +151,7 @@ auto kit = abilities.GiveKit(axe.kit, {.sourceObject = axe});   // Result<Abilit
 - 효과와 능력의 원본 물건은 `AbilityKitOptions::sourceObject`다.
 - 즉시 효과는 한 번 실행되고 끝이다. 묶음을 빼도 되돌리지 않는다.
 - 게임 규칙을 정하는 쪽만 준다. `GiveAbility`와 같다.
+- `AbilityKitOptions::savable`을 끄면 저장하지 않고, 상태를 복구해도 그대로 남는다(10.3절). 게임 기능처럼 불러온 뒤 스스로 다시 주는 쪽이 끈다. 기본은 켬이다.
 
 **빼기.** 능력, 효과, 수치 묶음의 순서다. 끝나는 능력이 아직 수치를 볼 수 있다.
 
@@ -190,14 +191,38 @@ kits
 
 ### 11.2.2 Game Feature action(AB10e)
 
-Game Feature 모듈이 `Abilities`를 알 필요가 없게 `Abilities` 쪽에 두 action을 둔다. 의존 방향은 `Abilities → GameFeatures`가 아니라 작은 모듈 `AbilityFeatures`다. 능력만 쓰는 게임이 Game Feature를 끌어오지 않는다.
+게임 기능([모듈식 게임플레이](../ModularGameplay/05-GameFeatures.ko.md) 5장)을 켜면 Actor가 능력을 얻고, 끄면 잃는다. 예: "겨울" 기능을 켜면 모든 `HeroPawn`이 추위 저항과 눈덩이 던지기를 받는다.
+
+두 action은 작은 모듈 `AbilityFeatures`에 있다. `Abilities`에 두면 능력만 쓰는 게임이 Game Feature까지 끌어온다. `GameFeatures`에 두면 반대다.
 
 | action | 하는 일 |
 |---|---|
-| `GameFeatureActionAddAbilities` | Actor 클래스마다 능력·효과·수치 묶음을 준다. 확장 컴포넌트가 준비된 뒤다. 끄면 준 것만 뺀다 |
-| `GameFeatureActionAddAttributeDefaults` | 묶음 클래스에 처음 값(즉시 효과)을 더한다 |
+| `GameFeatureActionAddAbilities` | Actor 클래스마다 `AbilityKit`을 준다(Lyra `UGameFeatureAction_AddAbilities`) |
+| `GameFeatureActionAddAttributeDefaults` | 수치 묶음 클래스의 처음 값을 바꾼다(UE `UGameFeatureAction_AddAttributeDefaults`) |
 
-`AbilityKit`(11.2.1절)도 준다. 여러 기능이 같은 목록을 쓸 때 낫다.
+**능력 주기.** 항목은 `GameFeatureAbilityEntry`다: `actorClass`(파생 포함)와 `kits`(`AbilityKit`의 소프트 참조, bundle은 `Client,Server`).
+
+- `AbilityKit`만 준다(ABD20). 능력, 효과, 수치 묶음을 따로 적는 칸은 두지 않는다.
+- 확장을 받겠다고 알린 Actor(`ActorExtension::AddReceiver`)에만 준다. 컴포넌트 action과 같다.
+- 능력 컴포넌트는 `FindAbilitySystem`(2.7절)으로 찾는다. 없으면 기다린다. PlayerState가 능력을 가진 게임은 Pawn이 PlayerState와 이어진 뒤에 `ActorExtension.ActorReady`를 보낸다. 그때도 없으면 Warning을 남긴다. 능력 컴포넌트를 더해 주지는 않는다. 필요하면 `GameFeatureActionAddComponents`를 앞에 적는다.
+- `ActorReady`가 또 왔는데 능력 컴포넌트가 바뀌었으면 앞의 것에서 거두고 새것에 준다. 같으면 아무 일도 하지 않는다.
+- 기능을 끄거나 Actor가 수신을 그만두면 이 항목이 준 것만 뺀다. 도는 능력은 취소한다.
+- 게임 규칙을 정하는 World에서만 준다. 클라이언트의 World에서는 아무것도 하지 않는다. 복제는 AB9의 몫이다.
+- World가 열려 있는 동안 `AbilityKit`의 실행 사본을 미리 읽어 둔다. 그래서 Actor가 생긴 그 자리에서 받는다.
+- `AbilityKitOptions::savable`을 끄고 준다. 불러온 게임에서는 기능이 다시 준다.
+- 하나를 주지 못해도 나머지는 준다. 까닭은 Error에 있고 기능은 켜진 채다.
+- 스크립트를 다시 읽어 Actor나 컴포넌트가 새 객체가 되면([모듈식 게임플레이](../ModularGameplay/07-OtherActions.ko.md) 7.2절 `OnActorsRegenerated`), 능력 컴포넌트가 새것일 때만 다시 준다.
+- 데이터 검사: 빈 클래스, `Actor` 자신, `AbilityKit`이 없는 항목, 빈 참조나 에셋 안의 객체를 가리키는 참조, 한 항목에 두 번 적은 `AbilityKit`.
+
+**수치의 처음 값.** 항목은 컴포넌트의 `attributeSets`와 같은 `AttributeSetEntry`다: 묶음 클래스와 (수치, 값)들. 예: "어려움" 기능은 `EnemyVitals`의 `maxHealth`를 200으로, `health`를 200으로 적는다.
+
+- 기능이 켜져 있는 동안 새로 붙는 묶음에 쓴다. 이미 붙은 묶음의 값은 그대로다. 기능을 꺼도 그동안 붙은 묶음의 값은 그대로다. UE도 테이블을 올리고 내릴 뿐이다.
+- 값을 고르는 순서: 클래스에 적힌 값 → 기반 클래스에 등록한 값 → 그 클래스에 등록한 값 → 컴포넌트나 `AbilityKit`의 항목에 적힌 `initial`. 뒤의 것이 이긴다. 같은 클래스에 둘이 등록했으면 나중 것이 이긴다.
+- 추상 클래스에도 적을 수 있다. 파생 클래스가 모두 받는다.
+- 모든 쪽에서 등록한다. 클라이언트도 묶음을 스스로 만든다.
+- 등록은 World마다다. `AbilityWorldSubsystem::AddAttributeDefaults(entries)`가 handle을 주고, 놓으면 내린다. 게임 코드도 쓸 수 있다.
+- 레벨에 따라 달라지는 값은 효과로 준다(2.2절, ABD21).
+- 데이터 검사: 빈 클래스, 없는 클래스, `AttributeSet`이 아닌 클래스, 없는 수치, 유한하지 않은 값, 처음 값이 하나도 없는 항목, 두 번 적은 클래스. 쿠킹과 등록이 같은 함수(`CheckAttributeDefaults`)를 부른다.
 
 ## 11.3 성능
 
@@ -225,4 +250,5 @@ Game Feature 모듈이 `Abilities`를 알 필요가 없게 `Abilities` 쪽에 �
 - **진단(AB10a)**: `ExplainActivation`의 답이 `CanActivate`와 늘 같음, 여러 까닭이 함께 나옴, 수치의 변경과 그것을 준 효과의 번호, 억제된 효과, 읽는 중인 능력, 태그의 준 쪽, 비었을 때, 떠난 컴포넌트, 계산 안, 할당 실패.
 - **`AbilityKit`(AB10d1)**: 잘못의 종류마다, 주는 순서와 거두는 순서, 능력이 끝날 때 아직 보이는 수치, 함께 가진 묶음과 스스로 가진 묶음과 파생 클래스, 쌓인 수의 몫, 이미 사라진 것, 받지 않은 효과, 도는 능력이 끝난 뒤 빼기, 능력 안에서 바꿔 끼우기, 주는 가운데 빼기와 떠나기, 묶음의 hook 안, 읽는 동안 빼기와 World 끝, 권한, 할당 실패마다 거둔 뒤 남은 것이 없음.
 - **`AbilityKit`의 저장(AB10d2)**: 같은 컴포넌트와 새 컴포넌트에 복구한 뒤 빼면 남는 것이 없음, 그대로 듣는 handle과 새 handle, 함께 가진 묶음과 쌓인 수의 몫, 스스로 가진 묶음, 저장하기 전에 사라진 효과와 능력, `savable`을 끈 효과, 사라진 에셋, 에셋이 없는 것, 줄인 한도, 읽는 동안의 저장과 복구, 주거나 거두는 가운데와 바꾸는 가운데의 거절, 복구하는 동안 빼기와 떠나기, 레벨과 함께 돌아오기, 준비 단계의 할당 실패마다 붙인 묶음을 되돌림.
+- **Game Feature(AB10e)**: 켜기 전과 뒤의 Actor, 파생 클래스와 관계없는 클래스, 수신하지 않는 Actor, 늦게 이어진 PlayerState의 능력 컴포넌트, 컴포넌트가 바뀐 `ActorReady`, 끄기와 수신 끝에 준 것만 사라짐, 주는 가운데 떠난 Actor, 맵 전환, 클라이언트, 다시 읽힌 Actor, 저장하고 복구해도 하나만 있음, 데이터 검사의 문장, 할당 실패. 처음 값은 순서의 단계마다, 이미 붙은 묶음, 끈 뒤에 붙은 묶음, 추상 기반.
 - 보기 게임: 1장의 화염구를 에셋과 Sparks로 만들어 처음부터 끝까지 돌린다.
