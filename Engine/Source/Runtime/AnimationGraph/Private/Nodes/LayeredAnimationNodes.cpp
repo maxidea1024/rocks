@@ -1,4 +1,5 @@
 #include "AnimationIndexedPins.h"
+#include "AnimationNodeLod.h"
 #include "AnimationPoseNodeTable.h"
 #include "AnimationPropertyFields.h"
 #include "BuiltInAnimationNodes.h"
@@ -63,6 +64,7 @@ struct LayeredBlendSettings {
     AnimationLayerMode mode = AnimationLayerMode::Branch;
     PerBoneBlendFlags flags = PerBoneBlendFlags::None;
     CurveBlendOption curveBlend = CurveBlendOption::Override;
+    int32 maxLod = EveryLod;
 };
 
 Result<nodegraph::NodePropertyList> OpenLayers(nodegraph::NodePropertyReader& properties) noexcept {
@@ -157,6 +159,7 @@ Result<void> ReadLayeredBlend(AnimationSettingsReader& reader, LayeredBlendSetti
     fields.Bool("rootSpaceRotation", rootSpaceRotation);
     fields.Bool("meshSpaceScale", meshSpaceScale);
     fields.Enum("curveBlend", AnimationLayerCurveBlendCount, out.curveBlend);
+    ReadMaxLod(fields, out.maxLod);
     if (auto read = fields.Finish(); !read) {
         return read;
     }
@@ -368,11 +371,12 @@ public:
     void Reset() noexcept {
     }
 
-    Result<void> Update(AnimationUpdateContext& context, const Settings&,
+    Result<void> Update(AnimationUpdateContext& context, const Settings& settings,
                         const Shared& shared) noexcept {
+        const bool skips = IsPastMaxLod(context, settings.maxLod);
         for (uint32 layer = 0; layer < layerWeights_.Size(); ++layer) {
             const float weight = math::Clamp(context.Value(layer).AsFloat(), 0.0f, 1.0f);
-            layerWeights_[layer] = weight > ZeroAnimationBlendWeight ? weight : 0.0f;
+            layerWeights_[layer] = !skips && weight > ZeroAnimationBlendWeight ? weight : 0.0f;
         }
 
         // 루트 본을 덮은 만큼 층의 이동을 쓰고 나머지는 바탕의 이동이다.

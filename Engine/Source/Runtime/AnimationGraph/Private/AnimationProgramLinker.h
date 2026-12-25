@@ -54,8 +54,8 @@ private:
     Result<void*> LinkNode(uint32 nodeType, AnimationProgramRange properties,
                            void* memory = nullptr) noexcept;
     // 결과의 종류를 정하는 에셋을 찾는다. 클립이나 블렌드가 정확히 하나여야 한다.
-    Result<uint32> FindPoseAsset(const AnimationNodeType& type,
-                                 AnimationProgramRange properties) noexcept;
+    Result<Span<const uint32>> FindPoseAssets(const AnimationNodeType& type,
+                                              AnimationProgramRange properties) noexcept;
     // 값 입력이 pins_의 값 입력 핀과 수와 타입이 같은지 본다. resultLimit보다 앞의 결과만 가리킬 수
     // 있다.
     bool CheckInputs(Span<const AnimationValueRef> inputs, uint32 resultLimit) const noexcept;

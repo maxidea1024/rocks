@@ -1,5 +1,6 @@
 #include "AnimationIndexedPins.h"
 #include "AnimationNodeEasing.h"
+#include "AnimationNodeNames.h"
 #include "AnimationPoseMixer.h"
 #include "AnimationPoseNodeTable.h"
 #include "AnimationPropertyFields.h"
@@ -130,51 +131,13 @@ Result<void> ReadSelectByInt(AnimationSettingsReader& reader, SelectSettings& ou
     return ReadSelectBlend(reader, out);
 }
 
-// 이름의 원문을 texts에 읽는다. 상한을 넘으면 InvalidArgument다.
-Result<void> ReadSelectNames(nodegraph::NodePropertyReader& properties,
-                             Array<StringView>& texts) noexcept {
-    if (auto read = properties.ReadTextArray("names", texts); !read) {
-        return read;
-    }
-
-    return texts.Size() <= MaxIndexedPins ? Result<void>::Success()
-                                          : Result<void>::Failure(ErrorCode::InvalidArgument);
-}
-
 Result<void> ReadSelectByName(AnimationSettingsReader& reader, SelectSettings& out) noexcept {
-    // 프로그램을 만드는 동안만 쓰는 자리라 프로그램의 할당기를 쓰지 않는다.
-    SystemAllocator scratch;
-    Array<StringView> texts(scratch);
-    if (auto read = ReadSelectNames(reader.Properties(), texts); !read) {
+    // 비었거나 겹친 이름은 고를 수 없는 입력이 된다.
+    if (auto read = ReadUniqueNames(reader, "names", MaxIndexedPins, out.names); !read) {
         return read;
     }
 
-    auto names = reader.NewArray<Name>(texts.Size());
-    if (!names) {
-        return Result<void>::Failure(names.Error());
-    }
-
-    for (usize index = 0; index < texts.Size(); ++index) {
-        auto name = reader.InternName(texts[index]);
-        if (!name) {
-            return Result<void>::Failure(name.Error());
-        }
-
-        // 비었거나 앞의 것과 같으면 고를 수 없는 입력이 생긴다.
-        bool valid = !name.Value().IsNone();
-        for (usize before = 0; before < index; ++before) {
-            valid = valid && names.Value()[before] != name.Value();
-        }
-
-        if (!valid) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        names.Value()[index] = name.Value();
-    }
-
-    out.names = names.Value();
-    out.inputCount = static_cast<uint32>(texts.Size()) + 1;
+    out.inputCount = static_cast<uint32>(out.names.Size()) + 1;
     return ReadSelectBlend(reader, out);
 }
 
@@ -211,7 +174,7 @@ Result<void> DescribeSelectByName(nodegraph::NodePropertyReader& properties,
     // 핀을 적는 동안만 쓰는 자리다.
     SystemAllocator scratch;
     Array<StringView> texts(scratch);
-    if (auto read = ReadSelectNames(properties, texts); !read) {
+    if (auto read = ReadNameTexts(properties, "names", MaxIndexedPins, texts); !read) {
         return read;
     }
 

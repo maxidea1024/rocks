@@ -46,6 +46,16 @@ public:
         }
     }
 
+    // [minimum, maximum] 밖이면 InvalidArgument다.
+    void Integer32(StringView field, int32 minimum, int32 maximum, int32& value) noexcept {
+        int64 read = value;
+        Integer(field, read);
+        Check(read >= minimum && read <= maximum);
+        if (error_ == ErrorCode::None) {
+            value = static_cast<int32>(read);
+        }
+    }
+
     // 0에서 count−1까지의 번호가 아니면 InvalidArgument다.
     template <typename T>
     void Enum(StringView field, uint32 count, T& value) noexcept {

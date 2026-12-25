@@ -43,9 +43,9 @@ struct AnimationPoseNode {
     Span<const AnimationValueRef> inputs;
     // 값 입력을 구하려면 먼저 계산할 명령이다. 번호가 커지는 순서다.
     Span<const uint32> required;
-    // 결과의 종류를 정하는 에셋이다(References의 번호 — AnimationPoseRule::Asset). 그런 노드가
-    // 아니면 NoAnimationReference다.
-    uint32 asset = NoAnimationReference;
+    // 결과의 종류를 정하는 에셋이다(References의 번호 — AnimationPoseRule::Asset). 종류가 모두
+    // 같다. 그런 노드가 아니면 비어 있다.
+    Span<const uint32> assets;
     // 노드의 상태와 공유 자료의 자리다(StateLayout, SharedLayout 안).
     usize stateOffset = 0;
     usize sharedOffset = 0;

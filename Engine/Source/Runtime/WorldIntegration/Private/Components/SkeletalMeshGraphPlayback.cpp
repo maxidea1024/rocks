@@ -308,9 +308,9 @@ SkeletalMeshGraphPlayback::FindBinding(const SharedPtr<const SkinnedMeshShared>&
     return Result<void>::Success();
 }
 
-Result<void>
-SkeletalMeshGraphPlayback::Start(const SharedPtr<const SkinnedMeshShared>& mesh,
-                                 Span<const AnimationGraphParameterValue> initial) noexcept {
+Result<void> SkeletalMeshGraphPlayback::Start(const SharedPtr<const SkinnedMeshShared>& mesh,
+                                              Span<const AnimationGraphParameterValue> initial,
+                                              uint64 randomSeed) noexcept {
     ROCKS_ASSERT(mesh && CanStart(*mesh));
     if (auto found = FindBinding(mesh); !found) {
         return found;
@@ -329,7 +329,7 @@ SkeletalMeshGraphPlayback::Start(const SharedPtr<const SkinnedMeshShared>& mesh,
         return Result<void>::Failure(made.Error());
     }
 
-    if (auto ready = made.Value()->Initialize(binding_); !ready) {
+    if (auto ready = made.Value()->Initialize(binding_, randomSeed); !ready) {
         return ready;
     }
 

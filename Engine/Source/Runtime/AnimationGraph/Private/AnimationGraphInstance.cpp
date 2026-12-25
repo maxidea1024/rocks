@@ -27,10 +27,11 @@ AnimationGraphInstance::~AnimationGraphInstance() noexcept {
     }
 }
 
-Result<void>
-AnimationGraphInstance::Initialize(SharedPtr<const AnimationGraphBinding> binding) noexcept {
+Result<void> AnimationGraphInstance::Initialize(SharedPtr<const AnimationGraphBinding> binding,
+                                                uint64 randomSeed) noexcept {
     ROCKS_ASSERT(binding && !binding_);
     binding_ = Move(binding);
+    randomSeed_ = randomSeed;
     if (auto ready = values_.Initialize(binding_->SharedData()); !ready) {
         return ready;
     }

@@ -217,22 +217,24 @@ Result<void*> AnimationProgramLinker::LinkNode(uint32 nodeType, AnimationProgram
     return Settings::Success(memory);
 }
 
-Result<uint32> AnimationProgramLinker::FindPoseAsset(const AnimationNodeType& type,
-                                                     AnimationProgramRange properties) noexcept {
+Result<Span<const uint32>>
+AnimationProgramLinker::FindPoseAssets(const AnimationNodeType& type,
+                                       AnimationProgramRange properties) noexcept {
+    using Assets = Result<Span<const uint32>>;
     // LinkNode가 범위를 확인했다.
     const Span<const uint8> bytes(tables_.properties.Data() + properties.first, properties.count);
     auto reader = OpenAnimationNodeProperties(type, bytes, allocator_);
     if (!reader) {
-        return Result<uint32>::Failure(LinkPropertyError(reader.Error()));
+        return Assets::Failure(LinkPropertyError(reader.Error()));
     }
 
     Array<AnimationReference> used(allocator_);
     AnimationReferenceSink sink(used);
     if (auto collected = type.collectReferences(reader.Value(), sink); !collected) {
-        return Result<uint32>::Failure(LinkPropertyError(collected.Error()));
+        return Assets::Failure(LinkPropertyError(collected.Error()));
     }
 
-    uint32 found = NoAnimationReference;
+    Array<uint32> found(allocator_);
     for (const AnimationReference& reference : used) {
         if (reference.kind == AnimationReferenceKind::Curve) {
             continue;
@@ -243,15 +245,17 @@ Result<uint32> AnimationProgramLinker::FindPoseAsset(const AnimationNodeType& ty
             ++index;
         }
 
-        if (index == program_.references_.Size() || found != NoAnimationReference) {
-            return Result<uint32>::Failure(ErrorCode::CorruptData);
+        if (index == program_.references_.Size()) {
+            return Assets::Failure(ErrorCode::CorruptData);
         }
 
-        found = index;
+        if (auto added = found.TryPushBack(index); !added) {
+            return Assets::Failure(added.Error());
+        }
     }
 
-    return found != NoAnimationReference ? Result<uint32>::Success(found)
-                                         : Result<uint32>::Failure(ErrorCode::CorruptData);
+    return found.IsEmpty() ? Assets::Failure(ErrorCode::CorruptData)
+                           : CopyToArena(program_.arena_, Span<const uint32>(found.View()));
 }
 
 bool AnimationProgramLinker::FindType(AnimationValueRef ref, uint32 resultLimit,
@@ -466,12 +470,12 @@ Result<void> AnimationProgramLinker::LinkPose(uint32 index, AnimationPoseNode& o
     out.required = requiredCopy.Value();
     const AnimationNodeType& type = program_.nodeTypes_[pose.nodeType].type;
     if (AnimationNodePoseRule(type) == AnimationPoseRule::Asset) {
-        auto asset = FindPoseAsset(type, pose.properties);
-        if (!asset) {
-            return Result<void>::Failure(asset.Error());
+        auto assets = FindPoseAssets(type, pose.properties);
+        if (!assets) {
+            return Result<void>::Failure(assets.Error());
         }
 
-        out.asset = asset.Value();
+        out.assets = assets.Value();
     }
 
     const AnimationPoseFunctions& functions = program_.PoseFunctions(out);

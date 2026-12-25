@@ -153,38 +153,39 @@ mesh.ClearAnimationTransitionRequests(jumpName);     // 이름을 비우면 모�
 | 속성 | 기본값 | 뜻 |
 |---|---|---|
 | `entries` | | 아래의 목록. 1–32개 |
-| `shuffle` | 거짓 | 모두 한 번씩 재생한 뒤에 다시 섞는다. `chance`를 보지 않는다 |
+| `shuffle` | 거짓 | 모두 한 번씩 재생한 뒤에 다시 섞는다. 앞 순서의 마지막 것이 바로 다시 나오지 않게 한다. `chance`를 보지 않는다 |
 | `ignoreForAutomatic` | 거짓 | 클립 재생과 같다 |
 
 | 원소 | 기본값 | 뜻 |
 |---|---|---|
 | `clip` | 필수 | 재생할 클립 |
 | `chance` | 1 | 골라질 비율. 합으로 나눈다 |
-| `minLoops`, `maxLoops` | 0, 0 | 더 되풀이할 횟수 |
+| `minLoops`, `maxLoops` | 0, 0 | 더 되풀이할 횟수. 10000까지 |
 | `minRate`, `maxRate` | 1, 1 | 재생 배율 |
 | `blendDuration`, `easing`, `customCurve` | 0.2초, `Linear`, 없음 | 이 원소로 섞어 들어갈 때 |
 
 - 잘못된 값은 컴파일 오류다: 최소가 최대보다 큼, 음수, 유한하지 않음, `shuffle`이 꺼졌는데 비율의 합이 0. UE는 최소와 최대를 조용히 바꾸고 없는 클립을 건너뛴다.
-- `AnimationPoseRule::Asset`이 에셋을 여럿 허용하게 넓힌다. 모두 같은 종류의 pose여야 한다. 가산 클립과 보통 클립을 섞으면 컴파일 오류다.
+- `AnimationPoseRule::Asset`이 에셋을 여럿 허용하게 넓힌다. 모두 같은 종류의 pose여야 한다. 가산 클립과 보통 클립을 섞으면 `AdditiveMismatch`다. `AnimationPoseNode::assets`가 에셋마다의 번호를 갖는다.
 
 **진행.** 지금 것과 다음 것을 늘 정해 둔다.
 
-- 원소는 처음부터 `1 + 되풀이`번 재생한다. 마지막 재생의 남은 시간이 다음 것의 `blendDuration` 이하이면 다음 것을 처음부터 시작하며 섞는다. 남은 시간은 실제로 걸릴 시간이다(배율과 `rateScale`로 나눈다). 긴 프레임이 끝을 넘었으면 그 갱신에 시작한다.
+- 원소는 처음부터 `1 + 되풀이`번 재생한다. 마지막 재생의 남은 시간이 다음 것의 `blendDuration` 이하이면 다음 것을 처음부터 시작하며 섞는다. 남은 시간은 실제로 걸릴 시간이다(배율과 `rateScale`로 나눈다). 이번 갱신에 끝을 넘으면 그 갱신에 시작한다. 한 갱신에 한 번만 바꾼다. `blendDuration`이 0이면 시간이 흐르는 갱신에만 바꾼다.
+- 섞기가 시작한 갱신에 끝나면(짧은 `blendDuration`, 긴 프레임) 앞의 클립을 끝까지 한 번 더 진행해 남은 이벤트를 낸다. 가중은 1이고 이동은 쓰지 않는다.
 - 섞는 동안 지금 것은 계속 되풀이한다. 다 섞으면 다음 것이 지금 것이 되고 새 다음 것을 고른다.
 - 다음 것이 같은 원소면 섞지 않는다. 마지막 재생이 끝을 넘을 때 배율과 횟수만 새로 정하고 이어서 재생한다.
 - 섞어 들어가며 재생한 시간도 첫 재생으로 센다. UE는 다 섞은 때부터 한 바퀴를 세어, 다음으로 섞을 때 앞 클립의 처음이 다시 보인다.
 - 초기화하면 새로 고른다. 난수의 흐름은 이어진다. 상태에 들어갈 때마다 같은 순서로 재생하지 않게 한다.
 
-이 노드는 한 갱신에 재생 둘을 부른다. `AnimationClipPlayStep`에 `weight`(1)를 더한다. 이벤트의 가중과 이동에 곱한다. 남은 시간으로 세는 것은 지금 것이므로 나중에 부른다. 평가는 `AnimationEvaluateContext::Evaluate(first, second, weightOfFirst)`로 두 재생을 섞는다.
+이 노드는 한 갱신에 재생 둘을 부른다. `AnimationClipPlayStep`에 `weight`(1)와 `rootMotion`(정하지 않으면 `weight`)을 더한다. 앞의 것은 이벤트의 가중에, 뒤의 것은 이동에 곱한다. 남은 시간으로 세는 것은 지금 것이므로 나중에 부른다. 평가는 `AnimationEvaluateContext::Evaluate(first, second, weightOfFirst)`로 두 재생을 섞는다.
 
-**난수.** `AnimationGraphInstance::Initialize`가 시드를 받는다. 노드는 시드와 자기 번호로 `RandomStream`을 만든다. 컴포넌트의 `animationRandomSeed`가 0이면 컴포넌트마다 다른 수를 쓰고, 아니면 그 값을 쓴다. 바꾼 값은 다음에 인스턴스를 만들 때부터 쓴다. 클립 이벤트의 난수와는 다른 흐름이다. 이벤트를 모으는지에 따라 동작이 달라지지 않게 한다.
+**난수.** `AnimationGraphInstance::Initialize`가 시드를 받는다. 노드는 `AnimationUpdateContext::MakeRandomStream`으로 시드와 자기 번호에서 `RandomStream`을 만든다. 컴포넌트의 `animationRandomSeed`가 0이면 컴포넌트마다 다른 수를 쓰고, 아니면 그 값을 쓴다. 바꾼 값은 다음에 인스턴스를 만들 때부터 쓴다. 클립 이벤트의 난수와는 다른 흐름이다. 이벤트를 모으는지에 따라 동작이 달라지지 않게 한다.
 
 ## 17.8 커브 노드와 LOD 상한
 
 | 노드 | 핀(굵은 것은 pose) | 속성 |
 |---|---|---|
 | `ModifyCurves` | **`Source`**, `Alpha`(1), `Value0`… → `Pose` | `mode`(`Blend`), `curves`(이름의 배열, 32개까지), `maxLod` |
-| `RemoveCurves` | **`Source`**, `Enabled`(참) → `Pose` | `keepOnly`(거짓), `curves`, `maxLod` |
+| `RemoveCurves` | **`Source`**, `Enabled`(참) → `Pose` | `keepOnly`(거짓), `curves`(256개까지), `maxLod` |
 
 `ModifyCurves`의 값 핀은 `curves`에서 나오고 화면 이름은 커브의 이름이다. `c`는 지금 값(없으면 0), `v`는 핀의 값이다. 결과는 `섞기(c, 식, Alpha)`이고 `Alpha`는 0에서 1로 자른다.
 
@@ -195,6 +196,7 @@ mesh.ClearAnimationTransitionRequests(jumpName);     // 이름을 비우면 모�
 | `Blend` | `v` |
 | `Remap` | `min(max(c − v, 0) ÷ max(1 − v, 0.01), 1)` |
 
+- 결과가 유한하지 않으면 그 커브는 지금 값 그대로 두고, 값 노드의 잘못된 값처럼 알린다(`AnimationEvaluateContext::ReportInvalid`).
 - 없던 커브는 더한다. `Alpha`가 1e-5 이하이면 입력을 그대로 넘긴다.
 - `keepOnly`는 적은 것만 남긴다. 비어 있으면 모두 지운다. 거짓이고 비어 있으면 아무것도 하지 않는다.
 - 비었거나 겹친 이름은 컴파일 오류다.

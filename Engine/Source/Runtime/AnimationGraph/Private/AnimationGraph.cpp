@@ -237,9 +237,10 @@ AdditiveType FindAdditiveType(const AnimationGraphData& data, uint32 reference) 
 // 것이다.
 Result<void> CheckAssetSpaces(const AnimationGraphData& data) noexcept {
     for (const AnimationPoseNode& pose : data.program->Poses()) {
-        if (pose.asset != NoAnimationReference &&
-            ToAnimationPoseSpace(FindAdditiveType(data, pose.asset)) != pose.space) {
-            return FailMismatch(data.program->References()[pose.asset], "additive type");
+        for (const uint32 asset : pose.assets) {
+            if (ToAnimationPoseSpace(FindAdditiveType(data, asset)) != pose.space) {
+                return FailMismatch(data.program->References()[asset], "additive type");
+            }
         }
     }
 

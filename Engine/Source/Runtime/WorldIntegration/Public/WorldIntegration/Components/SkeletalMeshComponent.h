@@ -887,6 +887,16 @@ public:
     Result<void>
     SetInitialAnimationParameters(Span<const AnimationGraphParameterValue> values) noexcept;
 
+    // 그래프의 무작위 재생이 쓰는 시드다. 0이면 컴포넌트마다 다르다. 같은 시드의 두 캐릭터는 같은
+    // 순서로 재생한다. 바꾼 값은 다음에 그래프를 시작할 때부터 쓴다.
+    uint32 AnimationRandomSeed() const noexcept {
+        return animationRandomSeed_;
+    }
+
+    void SetAnimationRandomSeed(uint32 seed) noexcept {
+        animationRandomSeed_ = seed;
+    }
+
     // 그래프의 파라미터 값을 준다. 다음 갱신부터 쓴다. 값의 타입은 그래프의 선언과 같아야 한다.
     // 정수를 Float 파라미터에 주면 저절로 바꾸지 않고 TypeMismatch다.
     //
@@ -2117,6 +2127,10 @@ private:
                    Help = "Parameter values the animation graph starts with. Parameters that are "
                           "not listed start with the default declared by the graph.")
     Array<AnimationGraphParameterValue> initialParameters_;
+    ROCKS_PROPERTY(ReadOnly, Name = "animationRandomSeed", Edit, Advanced, Category = "Animation",
+                   Help = "Seed for random players in the animation graph. 0 gives every component "
+                          "its own seed.")
+    uint32 animationRandomSeed_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "animationToPlay", Edit, Category = "Animation")
     SoftObjectRef<AnimationAsset> animationToPlay_;
     ROCKS_PROPERTY(ReadOnly, Name = "initialLooping", Edit, Category = "Animation")

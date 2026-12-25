@@ -7,6 +7,7 @@
 #include <AnimationGraph/AnimationPoseUpdate.h>
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <Base/Types.h>
+#include <Core/Math/RandomStream.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 
@@ -33,6 +34,9 @@ public:
     float RootMotionWeight() const noexcept;
     bool IsInactive() const noexcept;
 
+    // 이번 갱신의 LOD 번호다(AnimationGraphStep::lod).
+    int32 Lod() const noexcept;
+
     // 값 입력이다. index는 값 핀만 센 번호다.
     AnimationValueSlot Value(uint32 index) const noexcept;
 
@@ -41,6 +45,10 @@ public:
 
     // 유한하지 않은 계산을 정해 둔 값으로 바꿨다고 알린다(AnimationValueContext::ReportInvalid).
     void ReportInvalid() noexcept;
+
+    // 이 노드의 새 난수열이다. 부를 때마다 처음부터이므로 노드의 상태에 한 번 담아 두고 쓴다.
+    // 캐릭터와 노드마다 다르고, 인스턴스의 시드가 같으면 같다.
+    RandomStream MakeRandomStream() const noexcept;
 
     // pose 입력의 수다.
     uint32 PoseCount() const noexcept;

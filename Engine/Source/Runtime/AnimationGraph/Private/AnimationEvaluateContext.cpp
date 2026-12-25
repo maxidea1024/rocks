@@ -4,6 +4,9 @@
 #include <AnimationGraph/AnimationGraphInstance.h>
 #include <AnimationRuntime/Blend/AnimationBlendEvaluation.h>
 #include <AnimationRuntime/CurveBlend.h>
+#include <AnimationRuntime/PoseBlend.h>
+#include <AnimationRuntime/PoseSkeleton.h>
+#include <AnimationRuntime/RequiredBones.h>
 #include <AnimationRuntime/SharedAnimationClipEvaluation.h>
 #include <Core/Assert.h>
 
@@ -39,6 +42,10 @@ bool AnimationEvaluateContext::LocksSlotRoot() const noexcept {
 
 const AnimationGraphEvaluation& AnimationEvaluateContext::Options() const noexcept {
     return options_;
+}
+
+void AnimationEvaluateContext::ReportInvalid() noexcept {
+    instance_.values_.ReportInvalid();
 }
 
 bool AnimationEvaluateContext::IsInputEvaluated(uint32 index) const noexcept {
@@ -88,6 +95,45 @@ Result<AnimationPoseBuffer*> AnimationEvaluateContext::NewOutput() noexcept {
 }
 
 Result<void> AnimationEvaluateContext::Evaluate(const AnimationClipPlayback& playback) noexcept {
+    auto output = NewOutput();
+    return output ? EvaluateTo(playback, *output.Value()) : Result<void>::Failure(output.Error());
+}
+
+Result<void> AnimationEvaluateContext::Evaluate(const AnimationClipPlayback& first,
+                                                const AnimationClipPlayback& second,
+                                                float weightOfFirst) noexcept {
+    ROCKS_ASSERT(weightOfFirst >= 0.0f && weightOfFirst <= 1.0f);
+    auto output = NewOutput();
+    if (!output) {
+        return Result<void>::Failure(output.Error());
+    }
+
+    if (auto evaluated = EvaluateTo(first, *output.Value()); !evaluated) {
+        return evaluated;
+    }
+
+    // 실패하면 인스턴스가 모든 버퍼를 놓는다.
+    AnimationPoseBufferPool& buffers = instance_.buffers_;
+    auto acquired = buffers.Acquire(Bones().BoneCount());
+    if (!acquired) {
+        return Result<void>::Failure(acquired.Error());
+    }
+
+    AnimationPoseBuffer& other = buffers.Buffer(acquired.Value());
+    if (auto evaluated = EvaluateTo(second, other); !evaluated) {
+        return evaluated;
+    }
+
+    AnimationPoseBuffer& result = *output.Value();
+    BlendTwoPoses(result.Local(), other.Local(), weightOfFirst, required_.Evaluate(),
+                  result.Local());
+    auto blended = LerpCurvesTo(result.Curves(), other.Curves(), 1.0f - weightOfFirst);
+    buffers.Release(acquired.Value());
+    return blended;
+}
+
+Result<void> AnimationEvaluateContext::EvaluateTo(const AnimationClipPlayback& playback,
+                                                  AnimationPoseBuffer& out) noexcept {
     ROCKS_ASSERT(playback.HasStarted());
     if (auto sized = instance_.SizeWorkPose(instance_.component_); !sized) {
         return sized;
@@ -97,21 +143,16 @@ Result<void> AnimationEvaluateContext::Evaluate(const AnimationClipPlayback& pla
         return sized;
     }
 
-    auto output = NewOutput();
-    if (!output) {
-        return Result<void>::Failure(output.Error());
-    }
-
     const Span<const SharedAnimationClip> clips = Binding().Data().clips.View();
     EvaluateSharedAnimationClip(Bones(), required_, clips, Binding().Clips(), playback.Clip(),
-                                playback.Seconds(), LocksRoot(), output.Value()->Local(),
+                                playback.Seconds(), LocksRoot(), out.Local(),
                                 instance_.component_.View(), instance_.baseLocal_.View());
     if (!options_.evaluatesCurves) {
         return Result<void>::Success();
     }
 
     return EvaluateSharedAnimationClipCurves(clips, Binding().Clips(), playback.Clip(),
-                                             playback.Seconds(), output.Value()->Curves(),
+                                             playback.Seconds(), out.Curves(),
                                              instance_.baseCurves_);
 }
 

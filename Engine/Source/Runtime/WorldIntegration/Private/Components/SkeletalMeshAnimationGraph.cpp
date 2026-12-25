@@ -368,7 +368,9 @@ void SkeletalMeshComponent::StartAnimationGraph() noexcept {
     // 새 인스턴스의 관성 노드는 이을 pose를 모르므로, 그래프를 바꾼 프레임에 시작한 컴포지션의
     // 관성은 컴포넌트가 지금 보이는 pose에서 잇는다.
     TakeCompositionInertialRequests();
-    auto started = graphPlayback_->Start(mesh, initialParameters_.View());
+    const uint64 seed =
+        animationRandomSeed_ != 0 ? animationRandomSeed_ : Hash<ObjectHandle>{}(Handle());
+    auto started = graphPlayback_->Start(mesh, initialParameters_.View(), seed);
     if (started) {
         constexpr double StartSeconds = 0.0;
         constexpr bool IsStarting = true;
@@ -432,6 +434,7 @@ Result<void> SkeletalMeshComponent::UpdateAnimationGraph(double seconds, bool is
     AnimationGraphStep step;
     step.deltaSeconds = seconds;
     step.worldSeconds = GetWorld().Clock().GameTimeSeconds();
+    step.lod = PredictedLod();
     step.compositions = animationCompositions_ ? &animationCompositions_->Player() : nullptr;
     step.extractRootMotion = isEverything && !isStarting;
     step.lockRoot = isEverything || rootMotionMode_ == rocks::RootMotionMode::Discard;

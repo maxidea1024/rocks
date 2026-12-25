@@ -3,6 +3,7 @@
 #include <AnimationGraph/Nodes/AnimationLayerCurveBlend.h>
 #include <AnimationGraph/Nodes/AnimationLayerMode.h>
 #include <AnimationGraph/Nodes/AnimationPoseLayer.h>
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Meta/Annotations.h>
@@ -31,6 +32,9 @@ struct AnimationLayeredBlendProperties {
     bool meshSpaceScale = false;
     ROCKS_PROPERTY(Edit, Category = "Layers", DisplayName = "Curve Blend Option")
     AnimationLayerCurveBlend curveBlend = AnimationLayerCurveBlend::Override;
+    // LOD 번호가 이보다 크면 바탕을 그대로 넘긴다. -1이면 늘 한다.
+    ROCKS_PROPERTY(Edit, Category = "Performance", DisplayName = "Max LOD", Min = -1)
+    int32 maxLod = -1;
 };
 
 } // namespace rocks

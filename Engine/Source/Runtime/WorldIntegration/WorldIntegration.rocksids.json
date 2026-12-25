@@ -570,6 +570,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::animationRandomSeed_",
+      "id": "4aade7c5f2a34c5b8034a3d3f9fc1a1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshComponent::animationStateChanged",
       "id": "de0621db73424d24b1e5c006f850031d",
       "aliases": [],

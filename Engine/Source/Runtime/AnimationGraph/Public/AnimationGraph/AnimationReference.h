@@ -14,9 +14,6 @@ enum class AnimationReferenceKind : uint8 {
 
 inline constexpr uint32 AnimationReferenceKindCount = 3;
 
-// 가리키는 에셋이 없다는 번호다.
-inline constexpr uint32 NoAnimationReference = 0xFFFFFFFFu;
-
 // 그래프가 가리키는 에셋 하나다(Docs/Design/AnimationGraph 13.9절). 프로그램의 참조 표는 이것의
 // 목록이고, 종류마다 에셋의 참조 배열과 순서가 같다.
 struct AnimationReference {

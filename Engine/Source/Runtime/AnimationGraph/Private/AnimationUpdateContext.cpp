@@ -3,6 +3,7 @@
 #include <AnimationGraph/AnimationGraphInstance.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
 #include <Core/Assert.h>
+#include <Core/Hash/TypeHash.h>
 
 namespace rocks {
 
@@ -26,6 +27,10 @@ bool AnimationUpdateContext::IsInactive() const noexcept {
     return instance_.records_[node_].inactive;
 }
 
+int32 AnimationUpdateContext::Lod() const noexcept {
+    return instance_.step_.lod;
+}
+
 AnimationValueSlot AnimationUpdateContext::Value(uint32 index) const noexcept {
     return instance_.values_.Value(instance_.Program().Poses()[node_].inputs[index]);
 }
@@ -36,6 +41,10 @@ float AnimationUpdateContext::PoseCurve(Name name) const noexcept {
 
 void AnimationUpdateContext::ReportInvalid() noexcept {
     instance_.values_.ReportInvalid();
+}
+
+RandomStream AnimationUpdateContext::MakeRandomStream() const noexcept {
+    return RandomStream(HashCombine(instance_.randomSeed_, node_));
 }
 
 uint32 AnimationUpdateContext::PoseCount() const noexcept {

@@ -71,7 +71,11 @@ public:
 
     // binding의 노드마다 상태를 만든다. 다른 함수보다 먼저 한 번만 부른다. 오류: 노드의 create가 낸
     // 오류(할당 실패). 실패하면 이 객체를 버린다.
-    Result<void> Initialize(SharedPtr<const AnimationGraphBinding> binding) noexcept;
+    //
+    // randomSeed는 무작위 재생의 시드다. 같은 시드로 같은 갱신을 하면 결과가 같다. 이벤트의 확률은
+    // AnimationGraphEventStep의 난수를 쓴다.
+    Result<void> Initialize(SharedPtr<const AnimationGraphBinding> binding,
+                            uint64 randomSeed = 0) noexcept;
 
     // 다음 갱신부터 쓸 파라미터 전체다(AnimationValueEvaluator::SetParameters).
     Result<void> SetParameters(Span<const AnimationValueSlot> values) noexcept {
@@ -225,11 +229,18 @@ private:
 
     // --- 진행 ---
     Result<void> Advance() noexcept;
+    // 노드에서 한 재생이 차지하는 이벤트의 가중과 root motion의 비율이다.
+    struct PlaybackShare {
+        float weight = 0.0f;
+        float rootMotion = 0.0f;
+        bool inactive = false;
+    };
+
     Result<void> AdvanceClip(AnimationClipPlayback& playback, AnimationPoseRecord& record) noexcept;
     Result<void> AdvanceBlend(AnimationBlendPlayback& playback,
                               AnimationPoseRecord& record) noexcept;
-    ClipEventFilterContext EventFilter(const AnimationPoseRecord& record) const noexcept;
-    bool ExtractsRootMotion(const AnimationPoseRecord& record) const noexcept;
+    ClipEventFilterContext EventFilter(const PlaybackShare& share) const noexcept;
+    bool ExtractsRootMotion(const PlaybackShare& share) const noexcept;
 
     // --- 평가 ---
     bool IsEvaluated(uint32 node) const noexcept;
@@ -243,6 +254,7 @@ private:
     Allocator& allocator_;
     SharedPtr<const AnimationGraphBinding> binding_;
     AnimationNodeMemory states_;
+    uint64 randomSeed_ = 0;
     // 상태를 만든 노드의 수다. 이 앞의 것만 지운다.
     uint32 createdNodes_ = 0;
     AnimationValueEvaluator values_;

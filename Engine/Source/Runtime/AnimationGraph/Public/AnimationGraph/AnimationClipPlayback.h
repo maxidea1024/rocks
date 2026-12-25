@@ -74,6 +74,9 @@ private:
     float rate_ = 1.0f;
     bool sample_ = false;
     bool loop_ = true;
+    // 노드의 가중 가운데 이 재생의 몫이다.
+    float weight_ = 1.0f;
+    float rootMotion_ = 1.0f;
     // 표본이 지난 시간에서 지나간 것으로 볼지다.
     bool passes_ = false;
     // 일을 적은 갱신의 번호다. 한 갱신에 두 번 적는 것을 막는다.

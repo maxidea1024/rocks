@@ -1,3 +1,4 @@
+#include "AnimationNodeLod.h"
 #include "AnimationNodeWeight.h"
 #include "AnimationPoseNodeTable.h"
 #include "BuiltInAnimationNodes.h"
@@ -29,6 +30,22 @@ constexpr AnimationNodePin MakeAdditivePins[] = {
     AnimationOutputPin("Additive", AnimationPinType::Pose),
 };
 
+struct ApplyAdditiveSettings {
+    WeightSettings weight;
+    int32 maxLod = EveryLod;
+};
+
+Result<void> ReadApplyAdditive(AnimationSettingsReader& reader,
+                               ApplyAdditiveSettings& out) noexcept {
+    AnimationPropertyFields fields(reader.Properties());
+    ReadMaxLod(fields, out.maxLod);
+    if (auto read = fields.Finish(); !read) {
+        return read;
+    }
+
+    return ReadWeight(reader, out.weight);
+}
+
 Result<void> DescribeApplyAdditive(nodegraph::NodePropertyReader& properties,
                                    AnimationNodePinList& pins) noexcept {
     return DescribeWeightPin(properties, 1.0f, pins);
@@ -38,13 +55,13 @@ Result<void> DescribeApplyAdditive(nodegraph::NodePropertyReader& properties,
 // FAnimNode_ApplyMeshSpaceAdditive).
 class ApplyAdditiveNode {
 public:
-    using Settings = WeightSettings;
+    using Settings = ApplyAdditiveSettings;
 
     explicit ApplyAdditiveNode(Allocator&) noexcept {
     }
 
     Result<void> Create(const AnimationGraphBinding& binding, const Settings& settings) noexcept {
-        return CheckEasing(binding, settings.easing);
+        return CheckEasing(binding, settings.weight.easing);
     }
 
     void Reset() noexcept {
@@ -53,8 +70,12 @@ public:
     }
 
     Result<void> Update(AnimationUpdateContext& context, const Settings& settings) noexcept {
-        additiveWeight_ = weight_.Update(context, settings);
         context.UpdatePose(0, 1.0f);
+        if (IsPastMaxLod(context, settings.maxLod)) {
+            return Result<void>::Success();
+        }
+
+        additiveWeight_ = weight_.Update(context, settings.weight);
         if (additiveWeight_ > ZeroAnimationBlendWeight) {
             AnimationPoseUpdate options;
             options.rootMotion = 0.0f;
@@ -134,7 +155,7 @@ public:
 
 constexpr AnimationNodeType AdditiveTable[] = {
     WithReferences(
-        WithDescribedPins(WithSettings<WeightSettings, &ReadWeight>(
+        WithDescribedPins(WithSettings<ApplyAdditiveSettings, &ReadApplyAdditive>(
                               PoseNode<ApplyAdditiveNode>(
                                   AnimationApplyAdditiveNodeKey, "Apply Additive",
                                   PoseAdditiveCategory, ApplyAdditivePins,

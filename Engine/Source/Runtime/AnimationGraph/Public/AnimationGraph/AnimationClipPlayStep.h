@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Optional.h>
 
 namespace rocks {
 
@@ -15,6 +16,11 @@ struct AnimationClipPlayStep {
     float start = 0.0f;
     // 거짓이면 끝에서 멈춘다.
     bool loop = true;
+    // 노드의 가중 가운데 이 재생의 몫(0–1)이다. 이벤트의 가중과 root motion에 곱한다. 한 노드가
+    // 재생을 둘 이상 할 때 쓴다.
+    float weight = 1.0f;
+    // root motion에만 다르게 줄 몫이다. 정하지 않으면 weight다.
+    Optional<float> rootMotion;
 };
 
 } // namespace rocks

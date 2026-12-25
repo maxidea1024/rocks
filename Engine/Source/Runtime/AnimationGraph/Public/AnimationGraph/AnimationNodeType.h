@@ -139,7 +139,7 @@ struct AnimationNodeType {
     AnimationReadSettingsFn readSettings = nullptr;
     AnimationCollectReferencesFn collectReferences = nullptr;
     // Pose에만 쓴다. 입력으로 받는 자세와 내는 자세의 종류다. Asset이면 collectReferences가
-    // 클립이나 블렌드를 정확히 하나 알려야 한다.
+    // 클립이나 블렌드를 하나 이상 알려야 하고, 모두 같은 종류의 자세여야 한다.
     AnimationPoseRule poseRule = AnimationPoseRule::Pose;
     // HasAnimationPoseFunctions인 종류에만 있고, 꼭 있어야 한다. AnimationPoseFunctionsOf로 만든다.
     AnimationPoseFunctions pose;

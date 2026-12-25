@@ -10,6 +10,8 @@ void AnimationClipPlayback::Request(const AnimationClipPlayStep& step) noexcept 
     seconds_ = step.start;
     rate_ = step.rate;
     loop_ = step.loop;
+    weight_ = step.weight;
+    rootMotion_ = step.rootMotion.ValueOr(step.weight);
     sample_ = false;
 }
 
@@ -18,6 +20,8 @@ void AnimationClipPlayback::Request(const AnimationClipSampleStep& step, bool re
     seconds_ = step.seconds;
     loop_ = step.loop;
     passes_ = step.advance && !restarted;
+    weight_ = 1.0f;
+    rootMotion_ = 1.0f;
     sample_ = true;
 }
 

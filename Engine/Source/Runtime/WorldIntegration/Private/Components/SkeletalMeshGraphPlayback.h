@@ -102,9 +102,10 @@ public:
     bool CanStart(const SkinnedMeshShared& mesh) const noexcept;
     // mesh와 연결하고 인스턴스를 만들어 파라미터를 넣는다. 게임이 준 값 가운데 그래프와 맞지 않는
     // 것은 Warning을 내고 버린다. 오류: BindAnimationGraph의 오류, 할당 실패. 그때 Fail을 부른다.
-    // 계약(ROCKS_ASSERT): CanStart(*mesh)다.
+    // randomSeed는 무작위 재생의 시드다. 계약(ROCKS_ASSERT): CanStart(*mesh)다.
     Result<void> Start(const SharedPtr<const SkinnedMeshShared>& mesh,
-                       Span<const AnimationGraphParameterValue> initial) noexcept;
+                       Span<const AnimationGraphParameterValue> initial,
+                       uint64 randomSeed) noexcept;
     // 시작하지 못했다. 자료나 메시가 바뀔 때까지 CanStart가 거짓이다.
     void Fail(const SkinnedMeshShared& mesh) noexcept;
     // 인스턴스와 아직 내지 않은 이벤트, 상태가 바뀐 기록을 버린다. 자료와 게임이 준 값은 남는다.

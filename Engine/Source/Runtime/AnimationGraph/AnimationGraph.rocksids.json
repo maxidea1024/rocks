@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::AnimationApplyAdditiveProperties::maxLod",
+      "id": "69880b85bdc44f8ba3a306ea50ede79a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationApplyAdditiveProperties::weight",
       "id": "ae208246e02146909cdfb080712f6d35",
       "aliases": [],
@@ -269,6 +276,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationLayeredBlendProperties::maxLod",
+      "id": "649b69002f724902a1badbede5b5d9b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationLayeredBlendProperties::meshSpaceRotation",
       "id": "a48b2f646e2b44ee96a2b1f6c8672bab",
       "aliases": [],
@@ -299,6 +313,27 @@
       "kind": "field",
       "name": "rocks::AnimationMapRangeProperties::clamp",
       "id": "ca3d53d18f1642b4962cf7db2afeec1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationModifyCurvesProperties::curves",
+      "id": "913bb82259ec4366b947beac6165cd8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationModifyCurvesProperties::maxLod",
+      "id": "b80ba1c2ed00493cbd81a33b45c5b00d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationModifyCurvesProperties::mode",
+      "id": "db851c46ff8847e99d6f99d15b49a7d3",
       "aliases": [],
       "retired": false
     },
@@ -339,6 +374,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationPlayRandomProperties::entries",
+      "id": "93a82fd00e8248a09a8cd39724be36b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationPlayRandomProperties::ignoreForAutomatic",
+      "id": "ddfc198947354244b6ea822cab3395f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationPlayRandomProperties::shuffle",
+      "id": "6e56c88585344da4bf41566cb91949de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationPoseCurveProperties::name",
       "id": "d9b94f51d0e34adc8f60304c5f0c8d06",
       "aliases": [],
@@ -355,6 +411,90 @@
       "kind": "field",
       "name": "rocks::AnimationPoseLayer::mask",
       "id": "ce5d85121678455eaf81d8de51e3a692",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRandomEntry::blendDuration",
+      "id": "56da8c42e15248348f4c684642108c4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRandomEntry::chance",
+      "id": "77d0af0d976d40d89a0b1f69fb02c57f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRandomEntry::clip",
+      "id": "d8dc8c5bfd8841eeb11e5e3823283474",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRandomEntry::customCurve",
+      "id": "62788760aa924d0582c73d67e66d92ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRandomEntry::easing",
+      "id": "d99e3a89d36e4f7f9519ee3d65c8851e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRandomEntry::maxLoops",
+      "id": "556fca39d842462aa7d6ed5781d4f07d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRandomEntry::maxRate",
+      "id": "843fcdb8bd404a1aa01323f41570a3ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRandomEntry::minLoops",
+      "id": "36163c65f1f44849b893276a22dc7f4b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRandomEntry::minRate",
+      "id": "9524fd2c641242df85fe26eb8368f246",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRemoveCurvesProperties::curves",
+      "id": "3bfea62db2c24b939abe9dd78df18e6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRemoveCurvesProperties::keepOnly",
+      "id": "c1f948c0c7d64443af90bdfaa143160f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRemoveCurvesProperties::maxLod",
+      "id": "75c8387572a248beb82ba9c5c46193ff",
       "aliases": [],
       "retired": false
     },
@@ -920,6 +1060,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AnimationCurveModifyMode",
+      "id": "14b29cd70a214bd4bf2617b6850977c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AnimationCurveProperties",
       "id": "11a438c5c1564aa1a0658f51ffd9678d",
       "aliases": [],
@@ -990,6 +1137,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AnimationModifyCurvesProperties",
+      "id": "df9e0751fb2c4f80a40c4b7c0251e302",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AnimationMultiBlendProperties",
       "id": "4309ca4ce1874d728467bdbba5fc0065",
       "aliases": [],
@@ -1004,6 +1158,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AnimationPlayRandomProperties",
+      "id": "a756206f039b47b491c74c6c6763871b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AnimationPoseCurveProperties",
       "id": "5d48d3f647bf43128ab9ea9f45edbbbd",
       "aliases": [],
@@ -1013,6 +1174,20 @@
       "kind": "type",
       "name": "rocks::AnimationPoseLayer",
       "id": "f91d7015d60f43059c282f6d69c89fa3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationRandomEntry",
+      "id": "90e0770332eb4cd0b8f7f9aa1025f6a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationRemoveCurvesProperties",
+      "id": "b21b14d7be294ca38f2b662c177bf22a",
       "aliases": [],
       "retired": false
     },

@@ -170,6 +170,7 @@ private:
         // 깊이 우선으로 도는 단계마다 New에서 시작한다.
         Visit visit = Visit::New;
         // 가리키는 클립이나 블렌드다(input_.assets의 번호). 자세가 에셋을 따르는 노드만 갖는다.
+        // 여럿이면 마지막 것이고, 모두 같은 종류의 자세다.
         uint32 asset = None;
         Optional<AnimationPoseSpace> space;
         // 이 노드의 자세를 받는 입력의 수다.

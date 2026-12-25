@@ -30,11 +30,13 @@ Result<void> AnimationGraphInstance::AdvanceClip(AnimationClipPlayback& playback
     playback.Advance(data, step_.deltaSeconds);
     const AnimationClipData& clip = *data.clips[playback.Clip()].data;
     record.remaining = playback.RemainingTime(clip);
-    if (ExtractsRootMotion(record) && clip.rootMotion.enable && playback.Travel().Moved()) {
+    const PlaybackShare share{record.weight * playback.weight_,
+                              record.rootMotion * playback.rootMotion_, record.inactive};
+    if (ExtractsRootMotion(share) && clip.rootMotion.enable && playback.Travel().Moved()) {
         rootMotion_.AccumulateWithBlend(
             ExtractSharedAnimationClipRootMotion(data.clips.View(), binding_->Clips(),
                                                  playback.Clip(), playback.Travel()),
-            record.rootMotion);
+            share.rootMotion);
     }
 
     if (step_.events == nullptr) {
@@ -48,7 +50,7 @@ Result<void> AnimationGraphInstance::AdvanceClip(AnimationClipPlayback& playback
         return found;
     }
 
-    return QueueClipEvents(clip.events.View(), &clip, clipHits_.View(), EventFilter(record),
+    return QueueClipEvents(clip.events.View(), &clip, clipHits_.View(), EventFilter(share),
                            step_.events->random, events_);
 }
 
@@ -58,11 +60,12 @@ Result<void> AnimationGraphInstance::AdvanceBlend(AnimationBlendPlayback& playba
     playback.Advance(data, step_.deltaSeconds);
     record.remaining = playback.RemainingTime();
     const Span<const AnimationBlendSamplePlayback> samples = playback.Player().Samples();
-    if (ExtractsRootMotion(record)) {
+    const PlaybackShare share{record.weight, record.rootMotion, record.inactive};
+    if (ExtractsRootMotion(share)) {
         const Optional<Transform3f> moved =
             ExtractAnimationBlendRootMotion(data, binding_->BlendClips(playback.Blend()), samples);
         if (moved) {
-            rootMotion_.AccumulateWithBlend(*moved, record.rootMotion);
+            rootMotion_.AccumulateWithBlend(*moved, share.rootMotion);
         }
     }
 
@@ -75,22 +78,22 @@ Result<void> AnimationGraphInstance::AdvanceBlend(AnimationBlendPlayback& playba
         return found;
     }
 
-    return QueueAnimationBlendEvents(data, blendHits_.View(), EventFilter(record),
+    return QueueAnimationBlendEvents(data, blendHits_.View(), EventFilter(share),
                                      step_.events->random, events_);
 }
 
 ClipEventFilterContext
-AnimationGraphInstance::EventFilter(const AnimationPoseRecord& record) const noexcept {
+AnimationGraphInstance::EventFilter(const PlaybackShare& share) const noexcept {
     ClipEventFilterContext filter;
     filter.dedicatedServer = step_.events->dedicatedServer;
-    filter.instanceWeight = record.weight;
+    filter.instanceWeight = share.weight;
     filter.predictedLod = step_.events->predictedLod;
-    filter.inactive = record.inactive;
+    filter.inactive = share.inactive;
     return filter;
 }
 
-bool AnimationGraphInstance::ExtractsRootMotion(const AnimationPoseRecord& record) const noexcept {
-    return step_.extractRootMotion && record.rootMotion > ZeroAnimationBlendWeight;
+bool AnimationGraphInstance::ExtractsRootMotion(const PlaybackShare& share) const noexcept {
+    return step_.extractRootMotion && share.rootMotion > ZeroAnimationBlendWeight;
 }
 
 } // namespace rocks

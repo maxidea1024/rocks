@@ -40,6 +40,9 @@ public:
     // 비워 둔다.
     const AnimationGraphEvaluation& Options() const noexcept;
 
+    // 유한하지 않은 계산을 버렸다고 알린다(AnimationValueContext::ReportInvalid).
+    void ReportInvalid() noexcept;
+
     // 마지막 갱신에서 pose 입력 index를 평가하기로 했는지다. 거짓이면 읽지 못한다.
     bool IsInputEvaluated(uint32 index) const noexcept;
 
@@ -57,6 +60,9 @@ public:
     // 오류: 할당 실패. 계약(ROCKS_ASSERT): 마지막 갱신에서 진행한 재생이다.
     Result<void> Evaluate(const AnimationClipPlayback& playback) noexcept;
     Result<void> Evaluate(AnimationBlendPlayback& playback) noexcept;
+    // 두 재생을 섞은 것이 결과다. weightOfFirst는 0에서 1이다.
+    Result<void> Evaluate(const AnimationClipPlayback& first, const AnimationClipPlayback& second,
+                          float weightOfFirst) noexcept;
 
     // 이 함수를 부르는 동안만 쓰는 자세 한 벌이다. 부를 때마다 같은 자리다. 오류: 할당 실패.
     Result<Span<Transform3f>> WorkPose() noexcept;
@@ -69,6 +75,8 @@ private:
         : instance_(instance), required_(required), options_(options), node_(node) {
     }
 
+    Result<void> EvaluateTo(const AnimationClipPlayback& playback,
+                            AnimationPoseBuffer& out) noexcept;
     uint32 InputNode(uint32 index) const noexcept;
     AnimationPoseBuffer* SetOutput(uint32 buffer) noexcept;
 

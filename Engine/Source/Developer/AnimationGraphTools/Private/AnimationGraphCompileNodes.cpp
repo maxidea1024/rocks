@@ -281,7 +281,7 @@ Result<void> AnimationGraphCompilation::CheckReferences(uint32 index, bool& reso
         return Report(Code::UnresolvedAsset, index, Name(), "No asset is selected");
     }
 
-    uint32 poseAssets = 0;
+    bool mixesSpaces = false;
     bool missing = false;
     for (const AnimationReference& reference : references) {
         uint32 asset = 0;
@@ -305,7 +305,8 @@ Result<void> AnimationGraphCompilation::CheckReferences(uint32 index, bool& reso
             continue;
         }
 
-        ++poseAssets;
+        mixesSpaces = mixesSpaces || (node.asset != None && input_.assets[node.asset].space !=
+                                                                input_.assets[asset].space);
         node.asset = asset;
         if (!input_.assets[asset].sameSkeleton) {
             if (auto reported = ReportFormat(Code::SkeletonMismatch, index, Name(),
@@ -323,9 +324,16 @@ Result<void> AnimationGraphCompilation::CheckReferences(uint32 index, bool& reso
 
     resolved = true;
     if (node.type->kind == AnimationNodeKind::Pose &&
-        node.type->poseRule == AnimationPoseRule::Asset && poseAssets != 1) {
-        return Report(Code::InvalidProperties, index, Name(),
-                      "The node must use exactly one clip or blend");
+        node.type->poseRule == AnimationPoseRule::Asset) {
+        if (node.asset == None) {
+            return Report(Code::InvalidProperties, index, Name(),
+                          "The node must use at least one clip or blend");
+        }
+
+        if (mixesSpaces) {
+            return Report(Code::AdditiveMismatch, index, Name(),
+                          "The node mixes assets of different additive types");
+        }
     }
 
     const bool takesAxes =

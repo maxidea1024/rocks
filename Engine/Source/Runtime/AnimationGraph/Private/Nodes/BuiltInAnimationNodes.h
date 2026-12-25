@@ -10,6 +10,9 @@ namespace rocks::animation_nodes {
 Span<const AnimationNodeType> GraphNodes() noexcept;
 // 참조 pose, 움직임 없음, 클립과 블렌드의 재생이다.
 Span<const AnimationNodeType> PlaybackNodes() noexcept;
+// 목록에서 무작위로 골라 이어 가는 재생이다.
+Span<const AnimationNodeType> RandomPlayNodes() noexcept;
+
 // 시간이나 위치를 값으로 받는 클립과 블렌드의 표본이다.
 Span<const AnimationNodeType> SampleNodes() noexcept;
 
@@ -30,6 +33,9 @@ Span<const AnimationNodeType> InertializeNodes() noexcept;
 
 // 가산 더하기와 만들기다.
 Span<const AnimationNodeType> AdditiveNodes() noexcept;
+
+// 자세의 커브를 바꾸고 지우는 노드다.
+Span<const AnimationNodeType> CurveNodes() noexcept;
 
 // 부드럽게 따라가기와 애니메이션 커브다.
 Span<const AnimationNodeType> FollowNodes() noexcept;
