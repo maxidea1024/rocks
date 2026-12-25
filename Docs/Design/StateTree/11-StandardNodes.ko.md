@@ -18,7 +18,7 @@
 
 | 항목 | 단계 |
 |---|---|
-| Actor property function, DebugText task(World가 필요하다) | SR6 |
+| Actor property function, DebugText task(World가 필요하다) | SR6(12.5절), 12.12절 |
 | 노드 설명 글(UE `GetDescription`)과 노드 표시 이름 | Rocks Strata |
 | 노드가 남기는 debugger 글(UE `SET_NODE_CUSTOM_TRACE_TEXT`) | 두지 않는다. 노드 사건에 instance의 값이 실린다(14.5절). 글은 `LogStateTree`에 남긴다(SRD139) |
 

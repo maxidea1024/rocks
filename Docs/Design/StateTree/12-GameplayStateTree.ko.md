@@ -6,7 +6,7 @@
 
 Actor에 붙여 StateTree를 돌리는 컴포넌트와, 그 tree가 World를 만지는 노드다. 예: AI Controller에 `StateTreeAiComponent`를 붙이고 "순찰" 상태에 MoveTo task를 둔다.
 
-UE 5.8 원본: `GST/`(`GameplayStateTreeModule`)의 `Components/StateTreeComponent.cpp`·`StateTreeComponentSchema.cpp`·`StateTreeAIComponentSchema.cpp`, `Tasks/StateTreeMoveToTask.cpp`·`StateTreeRunEnvQueryTask.cpp`, `BehaviorTree/Tasks/BTTask_RunStateTree.cpp`·`BTTask_RunDynamicStateTree.cpp`, `PropertyFunctions/StateTreeActorPropertyFunctions.cpp`.
+UE 5.8 원본: `GST/`(`GameplayStateTreeModule`)의 `Components/StateTreeComponent.cpp`·`StateTreeComponentSchema.cpp`·`StateTreeAIComponentSchema.cpp`, `Tasks/StateTreeMoveToTask.cpp`·`StateTreeRunEnvQueryTask.cpp`, `ST/Private/Tasks/StateTreeDebugTextTask.cpp`, `BehaviorTree/Tasks/BTTask_RunStateTree.cpp`·`BTTask_RunDynamicStateTree.cpp`, `PropertyFunctions/StateTreeActorPropertyFunctions.cpp`.
 
 ### 12.1 나눔
 
@@ -18,8 +18,9 @@ UE 5.8 원본: `GST/`(`GameplayStateTreeModule`)의 `Components/StateTreeCompone
 | SR6d | AI task·condition 기반, MoveTo task, RunEnvQuery task | 12.8 |
 | SR6e | behavior tree task 둘 | 12.9 |
 | SR6f | 문맥 객체의 멤버로 들어가는 binding 소스와 객체 통째 → Soft 참조(SRD55) | 12.10 |
+| 뒤에 더함 | 컴포넌트 필드 편집(CR8), DebugText task | 12.11, 12.12 |
 
-하지 않는 것: DebugText task(CR23), 스크립트 함수 `RunStateTree`(SR7), gameplay debugger 글(SR8).
+하지 않는 것: 스크립트 함수 `RunStateTree`(SR7), gameplay debugger 글(SR8).
 
 ### 12.2 World를 보는 객체 접근(SR6a)
 
@@ -422,3 +423,35 @@ binding 소스 경로가 객체 안으로 들어간다. 예: 문맥 Actor의 `ro
 | `StateTreeComponentEdit_StartsAfterTheNotification` | 바꾸기의 알림 안에서 부른 시작과 바꾸기 |
 | `StateTreeComponentEdit_ReloadsTheOverrides` | 도는 동안의 표 편집과 undo, 편집에 이은 실행 중 API |
 | `StateTreeComponentEdit_DropsOverridesOverTheLimit` | 64개를 넘긴 편집 |
+
+### 12.12 DebugText task
+
+`StateTreeDebugTextTask`는 상태에 있는 동안 World에 글자를 띄운다. 예: "Attack" 상태에 이 task를 놓고 `text`를 "Attack", `offset`을 (0, 0, 100)으로 두고 `referenceActor`를 문맥 data `Actor`에 묶으면, 지금 어느 상태인지 AI의 머리 위에 보인다. 글자는 [엔진 런타임 45장](../EngineRuntime/45-DebugText.ko.md)의 `DrawDebugString`이 그린다.
+
+| UE 5.8 | Rocks |
+|---|---|
+| `FStateTreeDebugTextTask`의 `Text`·`TextColor`·`FontScale`·`Offset` | `StateTreeDebugTextTask`의 `text`·`textColor`(흰색)·`fontScale`(1)·`offset`(0) |
+| `FStateTreeDebugTextTaskInstanceData`의 `bEnabled`·`ReferenceActor`·`BindableText` | `StateTreeDebugTextTaskInstanceData`의 `enabled`(참)·`referenceActor`(묶지 않아도 되는 입력)·`bindableText` |
+| `bEnabled_DEPRECATED`와 `PostLoad` | 없다. 옛 형식이 없다 |
+| `GetDescription`·아이콘 | Rocks Strata |
+
+- 들어갈 때 `text`와 `bindableText`를 차례로 띄운다. 빈 글은 띄우지 않는다. 지울 때까지 남고 그림자가 있다. 늘 Running이고 Tick하지 않는다.
+- `referenceActor`가 있으면 `offset`은 그 Actor의 자리에서 잰 거리이고, 없으면 월드 자리다. 띄운 뒤 Actor가 움직여도 글자는 제자리다(45장).
+- 나갈 때 같은 `referenceActor`의 디버그 글자를 모두 지운다. UE와 같다. 그 Actor에 다른 곳에서 띄운 글자와 부모 상태의 DebugText도 함께 지워진다. `referenceActor`가 없으면 Actor 없이 띄운 글자가 모두 지워진다.
+- `enabled`와 `referenceActor`는 들어갈 때의 값을 나갈 때까지 쓴다. 켜진 채 들어갔으면 그 사이에 꺼져도 나갈 때 지운다.
+- 새 노드의 `consideredForCompletion`은 거짓이다. 이 task는 끝나지 않으므로, 모든 task를 기다리는 상태가 멈추지 않게 한다. UE는 편집기에서 이 값을 고치지 못하게 막는다. 그 표시는 Strata 편집 메타의 몫이다(3.6절).
+- `fontScale`이 0 이하이거나 값이 유한하지 않으면 글자가 보일 수 없다. 컴파일이 Warning을 남기고 tree는 그대로 돈다.
+- Release 게임과 `DebugTextSubsystem`이 없는 World에서는 아무것도 띄우지 않는다.
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| SRD150 | 없어진 `referenceActor`면 Warning을 남기고 글자를 띄우지 않는다 | UE는 약한 참조가 비면 `offset`을 월드 자리로 쓴다. 죽은 적의 글자가 원점 근처에 나타난다(SRD122와 같은 까닭) |
+
+시험:
+
+| 시험 | 보는 것 |
+|---|---|
+| `StateTreeDebugTextTask_ShowsWhileTheStateIsActive`·`_NeedsNoActor` | 글 둘의 자리·색·크기, 나갈 때 지우는 묶음, Actor 없는 글자, 빈 글 |
+| `StateTreeDebugTextTask_KeepsTheValuesItEnteredWith`·`_DisabledLeavesOtherTextAlone` | 도는 동안 바뀐 값, 다시 들어가기, 꺼진 task |
+| `StateTreeDebugTextTask_ReferenceActorIsGone`·`_ReferenceActorLeaves` | 들어가기 전과 뒤에 사라진 Actor |
+| `StateTreeDebugTextTask_DoesNotHoldTheState`·`_WarnsAboutHiddenText` | 완료에 들지 않음과 Tick 끄기, 보일 수 없는 값의 Warning |

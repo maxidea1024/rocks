@@ -161,7 +161,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 | SR3 | event(대기열·소비·필요 event·OnEvent 전환·payload binding), delegate(dispatcher·listener·OnDelegate 전환), 전환 지연과 시작 인자 `RandomSeed`(실행 난수 stream — SRD35), 약한 실행 문맥, 일정 tick(잠들기) | SR2 |
 | SR4 | 연결 하위 트리(Linked·Subtree)·연결 에셋(LinkedAsset)과 frame, 연결 에셋 override, utility·무작위 선택(consideration), property function, consideration·property function의 평가 범위 data(condition 평가 범위는 SR1b)·실행 runtime data, 상태 선택 규칙(fallback NextSelectableSibling은 SR1b). SR4a–SR4e로 나눈다(10.1절) | SR3 |
 | SR5 | 표준 노드(1.1절 목록 중 World가 필요 없는 것) | SR4 |
-| SR6 | `GameplayStateTree`: `StateTreeComponent`(BrainComponent·gameplay task owner·override·event·일정 tick)·스키마 둘·AI 컴포넌트, AI task(MoveTo·RunEnvQuery)·AI condition, behavior tree task 둘, World 객체를 쓰는 표준 노드, 에셋 로드(33장)·패키지 왕복. DebugText task(UE `DrawDebugString`)는 화면 글자가 필요해 CR23(렌더 RS13)을 기다린다 — 그 전에는 들이지 않는다 | SR5, AI8 |
+| SR6 | `GameplayStateTree`: `StateTreeComponent`(BrainComponent·gameplay task owner·override·event·일정 tick)·스키마 둘·AI 컴포넌트, AI task(MoveTo·RunEnvQuery)·AI condition, behavior tree task 둘, World 객체를 쓰는 표준 노드, 에셋 로드(33장)·패키지 왕복. DebugText task는 화면 글자(엔진 런타임 45장)가 생긴 뒤 12.12절에서 더했다 | SR5, AI8 |
 | SR7 | 스크립트 노드(Sparks — UE `UStateTreeTaskBlueprintBase`·`ConditionBlueprintBase`·`EvaluatorBlueprintBase`·`ConsiderationBlueprintBase`)와 UObject instance data. 선행(함수 리플렉션 FR3, Sparks 연동 EI10)은 끝났다. SR7a–SR7d로 나눈다(13.1절) | SR6, EI10 |
 | SR8 | debugger trace·실행 기록(TraceSystem 위)과 실행 중 검증. 편집기 표시는 Strata, 화면 디버그 그리기는 CR23. SR8a–SR8c로 나눈다(14.1절) | SR6, [trace 시스템](../TraceSystem.ko.md)(T 단계 — 기록 채널·분석) |
 
@@ -187,6 +187,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 68(2026-12-25): DebugText task — 12.12절(SRD150).
 - 개정 67(2026-12-23): binding 경로 세그먼트(`StateTreeBindingSegment` → `PropertyBindingSegment`, 형식 id는 그대로)와 경로 풀기, 바꾼 매개변수의 규칙을 `PropertyBinding`으로 옮김(1.2·7장). Smart Object의 정의 매개변수가 같이 쓴다.
 - 개정 66(2026-12-23): Smart Object의 상호작용([SmartObject 6장](../SmartObject/06-Interaction.ko.md))이 쓰는 것을 더함 — 6.2절 `StateTreeNode::RequiredSchema`, 12.4절 `StateTreeActorContext::SetObject`, 12.7절 `BuildStateTreeTemplates` 공개.
 - 개정 65(2026-12-23): 값 복사 코드를 공용 모듈 `PropertyBinding`으로 뗌(1.2절 — [AiRuntime 14.9절](../AiRuntime/14-ScriptNodes.ko.md) AI7c1이 함께 쓴다). 이름은 `StateTreeCopy*` → `PropertyCopy*`, `StateTreeObjectValueLink` → `PropertyBagObjectLink`. `StateTreePropertyCopy`는 `PropertyCopy`에서 파생하고, property ref 형식 판정은 `StateTreePropertyRefType::Of`가 됐다. 동작은 같다.

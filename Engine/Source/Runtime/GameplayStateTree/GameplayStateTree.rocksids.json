@@ -80,6 +80,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeDebugTextTask::fontScale",
+      "id": "33df4d51541746588c92099ddec7b1e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeDebugTextTask::instance",
+      "id": "c6098de1030d452b8ab4d5de30b5dc30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeDebugTextTask::offset",
+      "id": "65409f27f3c64d17a62abd7a98df31e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeDebugTextTask::text",
+      "id": "b40cb6fb7d6b46dba71ff98e1c25f56a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeDebugTextTask::textColor",
+      "id": "9ab6ae5dec124d25b58218894ff2df2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeDebugTextTaskInstanceData::bindableText",
+      "id": "4860717273b3438ab42bfef91e5b53f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeDebugTextTaskInstanceData::enabled",
+      "id": "f2c49c44e7d943e8a375f53bd85b115c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeDebugTextTaskInstanceData::referenceActor",
+      "id": "daf4155638614129bb377eac20196716",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeGetActorLocationPropertyFunction::instance",
       "id": "c7ae7d02716d432aba2580c4b2ad3ce3",
       "aliases": [],
@@ -747,6 +803,20 @@
       "kind": "type",
       "name": "rocks::StateTreeComponentSchema",
       "id": "09e2129da76146fbb112863f745745f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeDebugTextTask",
+      "id": "212cd35b91714e21b45f225f413fa935",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeDebugTextTaskInstanceData",
+      "id": "d1cc27924cb349b39274f1911d652006",
       "aliases": [],
       "retired": false
     },
