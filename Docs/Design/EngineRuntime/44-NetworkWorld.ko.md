@@ -333,7 +333,7 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `World::SetSpawnTransform(actor, transform)` | `FinishSpawning` 전에 루트의 월드 위치를 정한다. 끝낸 Actor면 `InvalidArgument` |
 | `SceneComponent::WorldTransformOrComponents()` | 월드 transform이다. 행렬을 나눌 수 없으면 성분별 근사다. 실패하지 않는다 |
 | `World::SetActorMovedByServer(actor, bool)`·`IsActorMovedByServer(actor)` | 위치를 서버에서 받는다. 바꾸면 body의 운동 종류를 다시 정한다. 끄면 용접되지 않은 채 붙어 있던 시뮬레이션 루트를 뗀다 |
-| `World::TakeRerootedActors(out)` | 지난번 뒤로 루트가 바뀐 받은 Actor를 꺼내고 비운다. 목록에 넣지 못한 것은 레코드의 bit를 훑어 꺼낸다 |
+| `World::TakeRerootedActors(out)` | 지난번 뒤로 받은 배치를 잃은 받은 Actor를 꺼내고 비운다: 루트가 바뀜, 재생성, 부모의 파괴 때문에 엔진이 뗌. 목록에 넣지 못한 것은 레코드의 bit를 훑어 꺼낸다 |
 | `SceneComponent::ApplyReceivedPlacement(const ReceivedPlacement&)` | `{parent, socket, transform, absolute 셋, welded, teleport}`를 한 번에 쓴다. 부모가 null이면 월드 값이다. Mobility를 검사하지 않고 통지와 겹침 갱신은 한 번이다. 새 부모가 자기 아래에 있으면 `InvalidArgument`다(고리를 푸는 것은 부르는 쪽이다). 실패하면 배치는 바뀌지 않는다 |
 | `World::SetReceivedVelocity(actor, velocity)` | 받은 속도를 루트와 그 루트를 옮기는 이동 component에 준다. 서버가 옮기지 않는 동안이면 시뮬레이션하는 body에도 준다 |
 | `World::MarkActorMoved(actor, teleported)` | 추적하는 Actor를 움직인 것으로 적는다. 꺼냈지만 다루지 못한 것과 다음에도 봐야 할 것(멈추는 순간의 속도)에 쓴다. 메모리가 없어도 잃지 않는다 |
