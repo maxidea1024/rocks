@@ -7,6 +7,7 @@
 #include "TerrainSplineMeshWriter.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <Object/SoftObjectRef.h>
@@ -14,6 +15,8 @@
 #include <Terrain/Splines/TerrainSplineNetwork.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Spline/TerrainSplineMeshPlacement.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/SplineMeshComponent.generated.h>
 #include <WorldIntegration/Components/SplineMeshComponent.h>
@@ -78,7 +81,14 @@ Result<void> SplineMeshSetRendering(StaticMeshComponent& component,
     component.SetHiddenInGame(settings.hiddenInGame);
     component.SetTranslucencySortPriority(settings.translucencySortPriority);
     component.SetRenderCustomDepth(settings.renderCustomDepth);
-    if (auto set = component.SetDesiredMaxDrawDistance(settings.maxDrawDistance); !set) {
+    // 스크립트가 넣은 범위 밖의 값 하나가 지형 전체의 갱신을 막지 않게 자른다(UE의 setter도
+    // stencil을 자른다). 유한하지 않은 거리는 거리 제한 없음이다.
+    constexpr int32 MaxStencil = 255;
+    const bool hasDistance =
+        math::IsFinite(settings.maxDrawDistance) && settings.maxDrawDistance > 0.0f;
+    if (auto set =
+            component.SetDesiredMaxDrawDistance(hasDistance ? settings.maxDrawDistance : 0.0f);
+        !set) {
         return set;
     }
 
@@ -87,16 +97,30 @@ Result<void> SplineMeshSetRendering(StaticMeshComponent& component,
         return set;
     }
 
-    if (auto set = component.SetCustomDepthStencilValue(settings.customDepthStencilValue); !set) {
+    if (auto set = component.SetCustomDepthStencilValue(
+            math::Clamp(settings.customDepthStencilValue, 0, MaxStencil));
+        !set) {
         return set;
     }
 
     return component.UseExternalCollision(settings.collision);
 }
 
-Result<void> SplineMeshApplyCommon(StaticMeshComponent& component, const SplineMeshSource& source,
+Result<void> SplineMeshApplyCommon(World& world, StaticMeshComponent& component,
+                                   const SplineMeshSource& source,
                                    const Transform& transform) noexcept {
     component.SetMobility(ComponentMobility::Static);
+    // 자리는 Actor의 root에서 잰 것이다. 이미 붙어 있으면 아무것도 하지 않는다.
+    auto root = world.With<Actor>(component.GetOwner(),
+                                  [](Actor& owner) noexcept { return owner.RootComponent(); });
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    if (auto attached = component.AttachTo(root.Value()); !attached) {
+        return attached;
+    }
+
     if (auto set = component.SetRelativeTransform(transform); !set) {
         return set;
     }
@@ -145,7 +169,7 @@ Result<void> TerrainSplineMeshWriter::Apply(World& world, ObjectHandle component
     const SplineMeshSource source = SplineMeshSource::Of(network_, placement_);
     if (placement_.isPoint) {
         return world.With<StaticMeshComponent>(component, [&](StaticMeshComponent& mesh) noexcept {
-            return SplineMeshApplyCommon(mesh, source, Relative());
+            return SplineMeshApplyCommon(world, mesh, source, Relative());
         });
     }
 
@@ -157,7 +181,7 @@ Result<void> TerrainSplineMeshWriter::Apply(World& world, ObjectHandle component
             }
 
             mesh.SetForwardAxis(placement_.forwardAxis, SplineMeshUpdate::Later);
-            auto applied = SplineMeshApplyCommon(mesh, source, Relative());
+            auto applied = SplineMeshApplyCommon(world, mesh, source, Relative());
             mesh.UpdateMesh();
             return applied;
         });

@@ -6,6 +6,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
@@ -263,6 +264,25 @@ TEST(TerrainEditor_SplineMeshesWaitForAssets) {
     CHECK(scene.editor.EditorErrors() == 0);
 }
 
+// 저장 전의 갱신이 메시를 없애도 World를 정리해 두므로 바로 저장할 수 있다.
+TEST(TerrainEditor_SplineMeshesSettleBeforeSave) {
+    MeshEditScene scene;
+    REQUIRE(scene.ready && scene.GetWorld().Settle());
+    REQUIRE(scene.MoveEndUnrecorded(30.0));
+    scene.meshes.ProcessBeforeSave(true);
+    CHECK(scene.Count() < MeshCount && scene.GetWorld().IsSettled());
+    const ObjectHandle doomed[] = {scene.editor.scene.owner};
+    {
+        TransactionScope scope(scene.editor.History(), "Delete Terrain");
+        REQUIRE(editor::DestroyActorsRecorded(scene.editor.History(), scene.GetWorld(), doomed));
+    }
+
+    REQUIRE(scene.GetWorld().Settle());
+    scene.meshes.ProcessBeforeSave(true);
+    CHECK(MeshHolder(scene.GetWorld()).IsNull() && scene.GetWorld().IsSettled());
+    CHECK(scene.editor.EditorWarnings() == 0 && scene.editor.EditorErrors() == 0);
+}
+
 // 읽지 못한 메시는 한 번만 알리고 옛것을 남긴다. 그 패키지가 바뀌거나 저장할 때 다시 읽는다.
 TEST(TerrainEditor_SplineMeshesReportIssues) {
     MeshEditScene scene;
@@ -281,6 +301,9 @@ TEST(TerrainEditor_SplineMeshesReportIssues) {
     const AssetId others[] = {OpsGrass};
     scene.meshes.PackagesChanged(others);
     CHECK(!scene.IsRequested());
+    // 자동 저장은 다시 읽지 않는다.
+    scene.meshes.ProcessBeforeSave(false);
+    CHECK(scene.boxes.retries == 0 && scene.meshes.Issues(guid).Size() == 1);
     scene.meshes.ProcessBeforeSave(true);
     CHECK(scene.boxes.retries == 1 && scene.meshes.Issues(guid).Size() == 1);
     CHECK(scene.editor.EditorErrors() == 1 && scene.editor.EditorWarnings() == 0);
@@ -319,13 +342,15 @@ TEST(TerrainEditor_SplineMeshesWatchTerrain) {
     scene.Tick();
     CHECK(MeshHolder(world) == holder && !isSpatial() && !scene.IsRequested());
 
+    // 만든 첫 메시의 높이다.
     const auto height = [&]() noexcept {
         double z = 0.0;
-        ObjectHandle root;
+        ObjectHandle mesh;
         CHECK(world.With<TerrainSplineMeshesActor>(
-            holder,
-            [&](TerrainSplineMeshesActor& value) noexcept { root = value.SceneRootHandle(); }));
-        CHECK(world.With<SceneComponent>(root, [&](SceneComponent& component) noexcept {
+            holder, [&](TerrainSplineMeshesActor& value) noexcept {
+                mesh = value.meshes.IsEmpty() ? ObjectHandle{} : value.meshes[0].component.Handle();
+            }));
+        CHECK(world.With<SceneComponent>(mesh, [&](SceneComponent& component) noexcept {
             z = component.WorldMatrix().TransformPoint(Vec3d::Zero()).z;
         }));
         return z;
@@ -346,7 +371,7 @@ TEST(TerrainEditor_SplineMeshesWatchTerrain) {
     }
 
     scene.Tick();
-    CHECK(height() == before + Raise && scene.Count() == MeshCount);
+    CHECK(math::Abs(height() - before - Raise) < 1.0e-6 && scene.Count() == MeshCount);
     CHECK(scene.editor.EditorWarnings() == 0 && scene.editor.EditorErrors() == 0);
 }
 

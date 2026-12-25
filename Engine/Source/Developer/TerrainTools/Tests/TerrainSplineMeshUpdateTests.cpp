@@ -8,6 +8,8 @@
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Move.h>
 #include <Object/NativeClass.h>
@@ -208,6 +210,33 @@ struct UpdateScene {
         }
 
         return found;
+    }
+
+    // 만든 메시들의 앞 끝이 World에서 길 위의 x = 10, 20, …에 하나씩 있는지다.
+    bool IsOnRoad(usize count) noexcept {
+        Mat4d fromWorld = Mat4d::Identity();
+        CHECK(GetWorld().With<SceneComponent>(spline.component, [&](SceneComponent& road) noexcept {
+            auto inverse = road.WorldMatrix().TryInverse();
+            CHECK(inverse);
+            fromWorld = inverse ? inverse.Value() : fromWorld;
+        }));
+        Array<ObjectHandle> components(TerrainAllocator());
+        Components(components);
+        uint32 seen = 0;
+        bool isOn = components.Size() == count;
+        for (const ObjectHandle component : components) {
+            CHECK(GetWorld().With<SplineMeshComponent>(
+                component, [&](SplineMeshComponent& mesh) noexcept {
+                    const Vec3d at = fromWorld.TransformPoint(
+                        mesh.WorldMatrix().TransformPoint(mesh.GetSpline().startPos));
+                    const int32 number = math::RoundToInt32(at.x / 10.0);
+                    isOn = isOn && number >= 1 && number <= static_cast<int32>(count) &&
+                           (at - UpdateAt(number * 10.0)).Length() < 0.05;
+                    seen |= isOn ? 1u << number : 0u;
+                }));
+        }
+
+        return isOn && seen == ((1u << (count + 1)) - 2u);
     }
 
     Guid EntityGuid(ObjectHandle actor) noexcept {
@@ -466,6 +495,83 @@ TEST(TerrainTools_SplineMeshUpdateFollowsRegions) {
             CHECK(!value.IsSpatiallyLoaded());
         }));
     CHECK(scene.IsCurrent() && scene.scene.logs.ToolErrors() == 0);
+}
+
+// 지형을 옮기고 돌리고 키우거나 spline component를 뒤집어도 메시는 길 위에 있다. 메시는 Actor의
+// root에 붙어 있어 지형을 옮긴 뒤에는 root만 따라가면 된다.
+TEST(TerrainTools_SplineMeshUpdateFollowsTurnedTerrain) {
+    for (const bool isMirrored : {false, true}) {
+        UpdateScene scene(true);
+        REQUIRE(scene.ready && scene.MoveEnd(110.0));
+        World& world = scene.GetWorld();
+        ObjectHandle root;
+        REQUIRE(world.With<Actor>(scene.scene.owner,
+                                  [&](Actor& owner) noexcept { root = owner.RootComponent(); }));
+        const auto move = [&](ObjectHandle component, const Vec3d& at, double yaw,
+                              const Vec3d& scale) noexcept {
+            return world
+                .With<SceneComponent>(component,
+                                      [&](SceneComponent& value) noexcept {
+                                          Transform placed = value.RelativeTransform();
+                                          placed.translation = at;
+                                          placed.rotation =
+                                              Rotator<double>(0.0, yaw, 0.0).ToQuaternion();
+                                          placed.scale = scale;
+                                          return value.SetRelativeTransform(placed);
+                                      })
+                .IsOk();
+        };
+        REQUIRE(move(root, Vec3d(500.0, -200.0, 40.0), 30.0, Vec3d(2.0, 2.0, 1.0)));
+        if (isMirrored) {
+            REQUIRE(
+                move(scene.spline.component, Vec3d(0.0, 126.0, 0.0), 0.0, Vec3d(1.0, -1.0, 1.0)));
+        }
+
+        REQUIRE(scene.Update());
+        CHECK(scene.Actors().Size() == 2 && scene.IsOnRoad(10) && scene.IsCurrent());
+
+        REQUIRE(move(root, Vec3d(-70.0, 90.0, 0.0), -120.0, Vec3d(2.0, 2.0, 1.0)));
+        REQUIRE(scene.Update());
+        CHECK(scene.outcome.added == 0 && scene.outcome.changed == 0 && scene.outcome.removed == 0);
+        CHECK(scene.outcome.modifiedActors.Size() == 2);
+        CHECK(scene.IsOnRoad(10) && scene.IsCurrent());
+    }
+}
+
+// 메시를 아직 읽지 못한 동안 격자가 바뀌어 root가 옮겨 가도 전에 만든 메시는 길 위에 남는다. 다
+// 읽으면 새 칸에 모인다.
+TEST(TerrainTools_SplineMeshUpdateKeepsUnreadInPlace) {
+    UpdateScene scene(true);
+    REQUIRE(scene.ready && scene.MoveEnd(110.0) && scene.Update());
+    REQUIRE(scene.Actors().Size() == 2 && scene.IsOnRoad(10));
+    scene.boxes.Set(UpdateRoad, Vec3d::Zero(), UpdateRoadExtent, ErrorCode::NotReady);
+    REQUIRE(scene.SetGrid(2) && scene.Update());
+    CHECK(scene.outcome.isWaiting && scene.outcome.changed == 0);
+    CHECK(scene.Actors().Size() == 2 && scene.IsOnRoad(10) && scene.IsCurrent());
+
+    scene.boxes.Set(UpdateRoad, Vec3d::Zero(), UpdateRoadExtent);
+    REQUIRE(scene.Update());
+    CHECK(scene.Actors().Size() == 1 && scene.IsOnRoad(10) && scene.IsCurrent());
+}
+
+// 스크립트가 넣은 범위 밖의 값은 잘라 쓴다. 그 뒤의 segment도 맞춘다.
+TEST(TerrainTools_SplineMeshUpdateClampsSettings) {
+    UpdateScene scene;
+    REQUIRE(scene.ready && scene.ChangeSegment([](TerrainSplineSegment& segment) noexcept {
+        segment.rendering.maxDrawDistance = -5.0f;
+        segment.rendering.customDepthStencilValue = 300;
+    }));
+    REQUIRE(scene.Update());
+    CHECK(scene.IsOnRoad(4) && scene.IsCurrent());
+    Array<ObjectHandle> components(TerrainAllocator());
+    scene.Components(components);
+    for (const ObjectHandle component : components) {
+        CHECK(scene.GetWorld().With<StaticMeshComponent>(
+            component, [](StaticMeshComponent& mesh) noexcept {
+                CHECK(mesh.DesiredMaxDrawDistance() == 0.0f);
+                CHECK(mesh.CustomDepthStencilValue() == 255);
+            }));
+    }
 }
 
 // 메시를 읽지 못했거나 아직 읽는 중이면 그 segment에 만들어 둔 것을 그대로 둔다. 다 읽으면 이어서

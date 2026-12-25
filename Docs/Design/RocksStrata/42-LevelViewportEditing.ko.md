@@ -1,6 +1,6 @@
 ## 42. 레벨 viewport 편집(ST9c 상세 설계)
 
-상태: 개정 14(2026-12-25 — `Actor::PickTarget`, 42.9절 4). 개정 13(2026-12-23 — 지형 picking과 Actor마다의 외곽선, 렌더 TNR1e). 개정 12(2026-12-22 — ST9c2c Parent 좌표계 42.8절 9, STD296·STD297). 개정 11(2026-12-22 — ST9c2b 끌기 가이드 42.8절 8, STD286·STD287). 개정 10(2026-12-22 — ST9c1b·c 구현: 42.9절 3–6 세부, 편집 요소(트리거 볼륨·화살표·billboard) 고르기와 모양 선 선택색, 셸 self-test가 실제 렌더로 클릭·사각형을 봄). 개정 9(2026-12-19 — Select 모드(Q) 42.8절 5·STD277, 사용자 보고 "선택 모드가 없다"). 개정 8(2026-12-19 — 42.9절 2 포인터 좌표는 물리 픽셀로 바로잡음). 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 15(2026-12-25 — 클릭의 결과를 켜진 모드에 먼저 물음, 42.9절 4). 개정 14(2026-12-25 — `Actor::PickTarget`, 42.9절 4). 개정 13(2026-12-23 — 지형 picking과 Actor마다의 외곽선, 렌더 TNR1e). 개정 12(2026-12-22 — ST9c2c Parent 좌표계 42.8절 9, STD296·STD297). 개정 11(2026-12-22 — ST9c2b 끌기 가이드 42.8절 8, STD286·STD287). 개정 10(2026-12-22 — ST9c1b·c 구현: 42.9절 3–6 세부, 편집 요소(트리거 볼륨·화살표·billboard) 고르기와 모양 선 선택색, 셸 self-test가 실제 렌더로 클릭·사각형을 봄). 개정 9(2026-12-19 — Select 모드(Q) 42.8절 5·STD277, 사용자 보고 "선택 모드가 없다"). 개정 8(2026-12-19 — 42.9절 2 포인터 좌표는 물리 픽셀로 바로잡음). 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
 
 이 장은 [37장](37-LevelViewport.ko.md)(ST9b — 장면 화면·카메라·툴바)에 이어 레벨 viewport에서 **편집**을 한다. 사용자 보고(2026-12-18·19)가 범위를 정했다: "선택한 오브젝트 아웃라인도 없다", "viewport에서 클릭해도 선택이 안 된다", "기본 프리미티브 액터 만드는 메뉴도 없다"(Add 메뉴는 36장 PA2로 풀림). 범위는 다음과 같다.
 
@@ -284,6 +284,7 @@ UE 5.8 확인 사실(UnrealEd/Private):
 **4. 결과 → 선택(LevelEditor).**
 - id → actor: `RenderSceneSubsystem::FindComponent(id)`(지난 generation이면 없음) → `Component::GetOwner()` → 레벨 문서의 살아 있는 actor. 없으면 빈 곳이다. 인스턴스가 null인 점 결과 칸과 사각형의 `elements`는 편집 요소 id다: `FindVisualizerComponent(result.frame, id)` → 같은 길로 actor(모양 선·화살표·절두체·billboard — 트리거 볼륨·PlayerStart·광원을 고른다, UE HActor hit proxy). 우선순위는 메시와 같다(UE `HPP_World`).
 - 다른 Actor가 만든 Actor(개정 14 — 지형 spline의 메시, [Terrain 8.13.5절](../Terrain/08-SplineMeshes.ko.md)): `Actor::PickTarget()`이 자신이 아니면 그 Actor를 고른다. 눌린 컴포넌트는 전하지 않으므로 다시 눌러도 컴포넌트로 들어가지 않는다. 없거나 지워지는 중이면 빈 곳이다. 사각형도 같고, 같은 Actor는 한 번만 든다.
+- 켜진 모드(개정 15 — [51.5절](51-EditorModes.ko.md)): 클릭의 결과는 `EditorMode::OnPicked`가 먼저 본다. 받으면 선택을 바꾸지 않는다.
 - 점 결과: 1의 고르기 규칙(결과 `origin`·`size`의 가운데 칸 먼저)으로 id 하나 → actor 하나. 사각형 결과: id 집합 → actor 집합(중복 없음, Spawn 순서 — 마지막 actor가 gizmo 자리라 결정적이어야 한다). 부분만 걸려도 고른다(Crossing).
 - 클릭 규칙(UEd/ViewportSelectionUtilities.cpp `ClickElement` 101–200행·`ClickBackdrop` 866–925행 → `SelectionEdit`):
 
@@ -342,3 +343,4 @@ UE 5.8 확인 사실(UnrealEd/Private):
 | 12 | 2026-12-22 | 사용자 요청("UE 5.8에는 parent 스페이스가 있다"): 42.8절 9 Parent 좌표계(ST9c2c) — UE 5.8 확인, 좌표계 셋 STD296, 부모 없음 STD297, 좌표계 메뉴 |
 | 13 | 2026-12-23 | 지형 세션(렌더 45.2.13절 TNR1e): 지형을 클릭하면 component를 고른다, 외곽선을 소유 Actor마다 묶는다, 직접 고른 컴포넌트는 `SelectedComponent` |
 | 14 | 2026-12-25 | 지형 세션(Terrain TN10b2): 다른 Actor가 만든 Actor를 누르면 만든 Actor가 골라진다(`Actor::PickTarget`, 42.9절 4) |
+| 15 | 2026-12-25 | 지형 세션(Terrain TN10b3): 클릭의 결과를 켜진 편집 모드에 먼저 묻는다(`EditorMode::OnPicked`, 51장 개정 12) |

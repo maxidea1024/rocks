@@ -44,10 +44,6 @@ TerrainSplineWorldMeshBoxes::Find(const SoftObjectRef<StaticMesh>& mesh) noexcep
     using Out = Result<ComponentBounds>;
     auto* loader = world_.GetSubsystem<ComponentAssetLoader>();
     AssetManager* const manager = loader != nullptr ? loader->Manager() : nullptr;
-    if (manager == nullptr) {
-        return Out::Failure(ErrorCode::DependencyFailed);
-    }
-
     Entry* entry = FindEntry(mesh.asset);
     if (entry == nullptr) {
         Entry added;
@@ -57,8 +53,13 @@ TerrainSplineWorldMeshBoxes::Find(const SoftObjectRef<StaticMesh>& mesh) noexcep
         }
 
         entry = &entries_.Last();
-        Start(*manager, *entry);
-    } else if (entry->state == State::Loading) {
+        if (manager != nullptr) {
+            Start(*manager, *entry);
+        } else {
+            // 물은 메시로 적어 두어야 그 패키지가 바뀌었을 때 다시 묻게 한다.
+            Fail(*entry, ErrorCode::DependencyFailed);
+        }
+    } else if (entry->state == State::Loading && manager != nullptr) {
         (void)Wait(*manager, *entry);
     }
 

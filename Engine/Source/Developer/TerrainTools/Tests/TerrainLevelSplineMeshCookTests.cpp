@@ -41,12 +41,13 @@ constexpr usize CellCount = 2;
 constexpr int64 CellColumns[CellCount] = {-1, 0};
 constexpr uint64 RoadMeshId = 0x5710;
 constexpr uint64 MissingMeshId = 0x5711;
-// 길은 지형보다 높이 뜬 평평한 직선이다. 길이 100인 메시가 칸마다 열둘 놓인다.
-constexpr double RoadHalfLength = 1200.0;
+// 길은 지형보다 높이 뜬 평평한 직선이다. 길이 100인 메시가 칸마다 열 놓인다(segment
+// 하나의 상한이 스물이다).
+constexpr double RoadHalfLength = 1000.0;
 constexpr double RoadHeight = 8000.0;
-constexpr usize RoadPiecesPerCell = 12;
+constexpr usize RoadPiecesPerCell = 10;
 // 칸마다 메시 사이가 아닌 길 위의 점이다.
-constexpr double RoadPoints[CellCount][2] = {{-1130.0, -70.0}, {40.0, 1170.0}};
+constexpr double RoadPoints[CellCount][2] = {{-930.0, -70.0}, {40.0, 970.0}};
 // 메시(BuildQuad)의 가운데와 반이다.
 constexpr Vec3d QuadCenter(QuadSide * 0.5, QuadSide * 0.5, 0.0);
 constexpr double BoxTolerance = 1.0e-3;

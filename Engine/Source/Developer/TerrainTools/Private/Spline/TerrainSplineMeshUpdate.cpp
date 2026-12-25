@@ -83,6 +83,8 @@ struct SplineMeshHolder {
     SplineMeshPlace place;
     // 끝까지 남길 기록들이다. 없앨 것은 빠져 있다.
     Array<TerrainSplineMeshRecord> records{TerrainAllocator()};
+    // records 가운데 이번에 구하지 못해 그대로 둘 메시다.
+    Array<ObjectHandle> unread{TerrainAllocator()};
     // 레벨의 기록과 다르다.
     bool hasNewRecords = false;
     // 같은 칸의 둘째이거나, 남을 메시가 없다.
@@ -191,7 +193,9 @@ Result<bool> SplineMeshFollowOwner(World& world, const SplineMeshOwner& owner,
     auto followed = world.With<TerrainSplineMeshesActor>(
         actor, [&](TerrainSplineMeshesActor& value) noexcept -> Out {
             root = value.SceneRootHandle();
-            bool isChanged = false;
+            const Vec3d origin = owner.OriginOf(place);
+            bool isChanged = value.origin != origin;
+            value.origin = origin;
             if (value.RuntimeGrid() != owner.runtimeGrid) {
                 isChanged = true;
                 if (auto set = value.SetRuntimeGrid(owner.runtimeGrid); !set) {
@@ -598,6 +602,10 @@ private:
 
             if (wanted == nullptr && isAlive && IsKept(record.source)) {
                 (void)kept.TryPushBack(record);
+                if (auto added = holder.unread.TryPushBack(component); !added) {
+                    return added;
+                }
+
                 continue;
             }
 
@@ -667,6 +675,10 @@ private:
                 continue;
             }
 
+            if (auto shifted = ShiftUnread(holder); !shifted) {
+                return shifted;
+            }
+
             auto followed = SplineMeshFollowOwner(world_, owner_, holder.place, holder.actor);
             if (!followed) {
                 return Result<void>::Failure(followed.Error());
@@ -676,6 +688,39 @@ private:
         }
 
         return SpawnHolders();
+    }
+
+    // root가 옮겨 갈 만큼 거꾸로 옮겨, 구하지 못한 메시를 spline 위의 제자리에 둔다.
+    Result<void> ShiftUnread(const SplineMeshHolder& holder) noexcept {
+        if (holder.unread.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        const Vec3d origin = owner_.OriginOf(holder.place);
+        auto shift = world_.With<TerrainSplineMeshesActor>(
+            holder.actor,
+            [&](TerrainSplineMeshesActor& value) noexcept { return value.origin - origin; });
+        if (!shift) {
+            return Result<void>::Failure(shift.Error());
+        }
+
+        if (shift.Value() == Vec3d::Zero()) {
+            return Result<void>::Success();
+        }
+
+        for (const ObjectHandle component : holder.unread) {
+            if (auto moved = world_.With<SceneComponent>(
+                    component,
+                    [&](SceneComponent& mesh) noexcept {
+                        return mesh.SetRelativeLocation(mesh.RelativeTransform().translation +
+                                                        shift.Value());
+                    });
+                !moved) {
+                return moved;
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     // 남는 메시가 없는 Actor와, 남는 Actor의 남는 메시를 없앤다.
@@ -767,6 +812,20 @@ private:
         for (SplineMeshHolder& holder : holders_) {
             count += holder.isDoomed ? 0 : holder.additions;
             if (auto reserved = holder.records.TryReserve(holder.records.Size() + holder.additions);
+                !reserved) {
+                return reserved;
+            }
+
+            // 만든 뒤에 기록하지 못하면 출처 없는 메시가 남으므로 Actor의 자리도 먼저 잡는다.
+            if (holder.isDoomed || holder.additions == 0) {
+                continue;
+            }
+
+            if (auto reserved = world_.With<TerrainSplineMeshesActor>(
+                    holder.actor,
+                    [&](TerrainSplineMeshesActor& value) noexcept {
+                        return value.meshes.TryReserve(holder.records.Size() + holder.additions);
+                    });
                 !reserved) {
                 return reserved;
             }

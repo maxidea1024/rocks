@@ -51,7 +51,8 @@ public:
         return readySerial_;
     }
 
-    // World가 옛 판을 아직 쥐고 있으면 다시 읽어도 옛 상자다. 화면의 메시도 그때는 옛것이다.
+    // World의 컴포넌트가 옛 판을 아직 쥐고 있으면 다시 읽어도 옛 상자다. 화면의 메시도 옛것이라
+    // 둘은 맞는다. 레벨을 다시 열면 둘 다 새것이 된다.
     bool PackagesChanged(Span<const AssetId> packages) noexcept override;
 
     void Retry() noexcept override;

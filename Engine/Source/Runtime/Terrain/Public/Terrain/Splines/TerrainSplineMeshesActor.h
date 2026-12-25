@@ -4,6 +4,7 @@
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRefs.h>
@@ -59,6 +60,11 @@ public:
 
     ROCKS_PROPERTY(EditorOnly)
     bool isCell = false;
+
+    // 메시의 자리를 잰 root의 자리다(spline component의 좌표). 격자가 바뀌어 root가 옮겨 갈 때,
+    // 다시 구하지 못한 메시를 제자리에 두는 데 쓴다.
+    ROCKS_PROPERTY(EditorOnly)
+    Vec3d origin;
 
     // 가진 메시들의 출처다.
     ROCKS_PROPERTY(EditorOnly)

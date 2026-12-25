@@ -137,6 +137,9 @@ void TerrainWorldSubsystem::Deinitialize(World& world) noexcept {
     infos_.Clear();
     proxies_.Clear();
     lodGroups_.Clear();
+#if ROCKS_WITH_EDITOR_DATA
+    splineMeshActors_.Clear();
+#endif
     world_ = nullptr;
 }
 

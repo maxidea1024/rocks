@@ -1151,6 +1151,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainSplineMeshesActor::origin",
+      "id": "b6971c2bc9524d76bc33d3991e829b2e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainSplineMeshesActor::terrainGuid",
       "id": "0db193b2e57c4dd3bbaae556ffbf0eb4",
       "aliases": [],

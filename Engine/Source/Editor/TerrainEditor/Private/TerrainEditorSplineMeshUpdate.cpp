@@ -84,7 +84,12 @@ void TerrainEditorSplineMeshUpdate::ProcessBeforeSave(bool waitsForMeshes) noexc
         return;
     }
 
-    boxes_.Retry();
+    // 기다리지 않는 사본은 실패한 메시를 다시 읽지 않는다. 다시 읽으면 자동 저장마다 같은 오류를
+    // 되풀이해 알린다.
+    if (waitsForMeshes) {
+        boxes_.Retry();
+    }
+
     boxes_.SetBlocking(waitsForMeshes);
     ROCKS_ON_SCOPE_EXIT {
         boxes_.SetBlocking(false);
@@ -93,6 +98,10 @@ void TerrainEditorSplineMeshUpdate::ProcessBeforeSave(bool waitsForMeshes) noexc
     failedOrphans_ = 0;
     for (State& state : states_) {
         state.attempted = 0;
+        if (!waitsForMeshes) {
+            continue;
+        }
+
         // 끝낸 갱신도 읽지 못한 메시가 있었으면 다시 읽어 본다.
         for (const TerrainSplineMeshIssue& issue : state.issues) {
             if (issue.kind == TerrainSplineMeshIssueKind::UnreadableMesh) {
@@ -105,6 +114,15 @@ void TerrainEditorSplineMeshUpdate::ProcessBeforeSave(bool waitsForMeshes) noexc
     WatchOwners(*subsystem);
     if (Check(*subsystem)) {
         Process(*subsystem, "before saving");
+    }
+
+    // 저장은 없애기로 한 것이 모두 없어진 World에서만 된다. 저장 hook이 바꾼 것은 hook이 정리한다.
+    if (!world_.IsSettled()) {
+        if (auto settled = world_.Settle(); !settled) {
+            Log::Error(LogTerrainEditor,
+                       "Old terrain spline meshes could not be removed before saving: {Error}",
+                       ErrorCodeName(settled.Error()));
+        }
     }
 
     for (const State& state : states_) {
