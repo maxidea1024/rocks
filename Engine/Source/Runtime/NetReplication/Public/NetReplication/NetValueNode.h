@@ -98,6 +98,8 @@ struct NetValueNode {
     uint32 firstChild = 0;
     uint32 childCount = 0;
     Guid id{};
+    // struct 멤버의 이름이다(진단용). 해시에 들지 않는다. 멤버가 아니면 비었다.
+    StringView name{};
     TypeId type{};
     const EnumSchema* enumeration = nullptr;
     const RuntimeContainerOps* container = nullptr;

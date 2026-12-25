@@ -7,7 +7,6 @@
 namespace rocks::net::real_cell {
 namespace {
 
-constexpr uint32 MaxComponents = 4;
 constexpr uint32 AngleBits = 16;
 constexpr double AngleSteps = 65536.0;
 constexpr double FullTurn = 360.0;
@@ -31,11 +30,6 @@ uint32 ComponentCount(const NetValueNode& node) noexcept {
     default:
         return 1;
     }
-}
-
-bool IsSingle(const NetValueNode& node) noexcept {
-    return node.math == NetMathType::Vec3 || node.math == NetMathType::Quat ||
-           node.math == NetMathType::Rotator || node.kind == ValueKind::Float32;
 }
 
 uint32 ComponentBytes(const NetValueNode& node) noexcept {
@@ -445,6 +439,11 @@ bool HasUnstoredRange(const NetValueNode& node) noexcept {
 
 } // namespace
 
+bool IsSingle(const NetValueNode& node) noexcept {
+    return node.math == NetMathType::Vec3 || node.math == NetMathType::Quat ||
+           node.math == NetMathType::Rotator || node.kind == ValueKind::Float32;
+}
+
 uint32 StateBytes(const NetValueNode& node, const NetEncoding& encoding) noexcept {
     const uint32 count = ComponentCount(node);
     switch (encoding.kind) {
@@ -575,6 +574,24 @@ void Read(const NetValueNode& node, const NetEncoding& wire, NetBitReader& reade
 
     bool clamped = false;
     Encode(node, node.stored, Decode(node, wire, reduced), cell, clamped);
+}
+
+uint32 Observe(const NetValueNode& node, const NetEncoding& wire, const uint8* cell,
+               double (&values)[MaxComponents]) noexcept {
+    Components seen = Decode(node, node.stored, cell);
+    if (!wire.SameAs(node.stored)) {
+        bool clamped = false;
+        uint8 reduced[MaxBytes] = {};
+        Encode(node, wire, seen, reduced, clamped);
+        seen = Decode(node, wire, reduced);
+    }
+
+    const uint32 count = ComponentCount(node);
+    for (uint32 index = 0; index < count; ++index) {
+        values[index] = seen.values[index];
+    }
+
+    return count;
 }
 
 } // namespace rocks::net::real_cell

@@ -188,10 +188,23 @@ Result<void> NetSchemaBuilder::Build(const NetSchemaSource& source) noexcept {
         }
     }
 
+    for (const NetValueNode& node : schema_.nodes_) {
+        if (auto appended = schema_.fieldNames_.TryAppend(node.name); !appended) {
+            return appended;
+        }
+    }
+
     usize offset = 0;
+    const auto takeName = [&](StringView& name) noexcept {
+        name = schema_.fieldNames_.View().SliceBytes(offset, name.ByteCount());
+        offset += name.ByteCount();
+    };
     for (NetSchemaField& field : schema_.fields_) {
-        field.name = schema_.fieldNames_.View().SliceBytes(offset, field.name.ByteCount());
-        offset += field.name.ByteCount();
+        takeName(field.name);
+    }
+
+    for (NetValueNode& node : schema_.nodes_) {
+        takeName(node.name);
     }
 
     return schema_.counters_.TryResize(schema_.fields_.Size() * NetSchema::CounterCount);
@@ -675,6 +688,7 @@ Result<void> NetSchemaBuilder::BuildStruct(uint32 index, const NetValueShape& sh
         }
 
         NetValueNode& built = schema_.nodes_[node];
+        built.name = member.name;
         built.stateOffset = AlignUp(static_cast<uint32>(size), built.stateAlignment);
         size = uint64{built.stateOffset} + built.stateSize;
         maxBits += built.maxBits;
