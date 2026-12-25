@@ -743,6 +743,8 @@ TEST(WorldIntegration_RelitInstanceStaysWhileNextLoads) {
         if (reload) {
             rig.resources.Ensure(NextMaterial).state = MaterialRenderState::Loading;
             REQUIRE(SetTestMesh(*rig.scene.world, rig.allocator, component, NextMaterial));
+            // 더러워진 렌더 상태는 World Tick의 프레임 끝에서 다시 만들어진다.
+            REQUIRE(rig.scene.world->Tick(1.0 / 60.0));
         } else {
             rig.resources.waitingLod = 1;
             REQUIRE(IsTrue(rig.scene.world->With<StaticMeshComponent>(
