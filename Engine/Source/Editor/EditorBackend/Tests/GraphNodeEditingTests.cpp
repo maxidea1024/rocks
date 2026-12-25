@@ -646,7 +646,7 @@ TEST(GraphNodeEditing_TypeChanges) {
     GraphCommandList list(scene.scene.allocator);
     GraphNode replaced = MakeNode(scene.scene.nodes, EditNodeA, other);
     replaced.properties.bytes = scene.Record(StoredLevel + 1);
-    REQUIRE(list.RemoveNode(SampleMain, EditNodeA));
+    REQUIRE(list.RemoveNodes(SampleMain, nodes));
     REQUIRE(list.AddNode(SampleMain, replaced, MakeLayout(scene.scene.nodes, EditNodeA, 0, 0)));
     REQUIRE(scene.Execute(list).IsSuccess());
     CHECK(editing.HasPending());

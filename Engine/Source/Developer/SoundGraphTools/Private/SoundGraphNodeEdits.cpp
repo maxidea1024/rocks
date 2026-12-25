@@ -14,18 +14,6 @@ namespace rocks::soundgraph {
 
 namespace {
 
-SoundGraphMemberKind KindOf(SoundDocumentRole role) noexcept {
-    return role == SoundDocumentRole::Input         ? SoundGraphMemberKind::Input
-           : role == SoundDocumentRole::ValueOutput ? SoundGraphMemberKind::Output
-                                                    : SoundGraphMemberKind::Variable;
-}
-
-SoundDocumentRole RoleOf(SoundGraphMemberKind kind) noexcept {
-    return kind == SoundGraphMemberKind::Input    ? SoundDocumentRole::Input
-           : kind == SoundGraphMemberKind::Output ? SoundDocumentRole::ValueOutput
-                                                  : SoundDocumentRole::VariableGet;
-}
-
 // edits에서 node의 자리다(없으면 edits.Size()).
 usize FindEdit(Span<const SoundNodePropertyEdit> edits, Guid node) noexcept {
     usize at = 0;
@@ -113,7 +101,7 @@ Result<SoundGraphMemberNameReject> CheckNewName(const SoundGraphMemberEditContex
         }
     }
 
-    return CheckSoundGraphMemberName(context, KindOf(type.role), nodes, name);
+    return CheckSoundGraphMemberName(context, SoundMemberKindOf(type.role), nodes, name);
 }
 
 } // namespace
@@ -193,7 +181,7 @@ Result<void> ShareSoundGraphMemberEdits(const SoundGraphMemberEditContext& conte
 Result<void> CollectSoundGraphMemberTypes(SoundGraphMemberKind kind, bool patch,
                                           Array<SoundPinType>& out) noexcept {
     out.Clear();
-    const SoundDocumentRole role = RoleOf(kind);
+    const SoundDocumentRole role = SoundMemberRoleOf(kind);
     for (const SoundDocumentNodeType& type : SoundDocumentNodeTypes()) {
         if (type.role != role || (type.patchOnly && !patch)) {
             continue;
