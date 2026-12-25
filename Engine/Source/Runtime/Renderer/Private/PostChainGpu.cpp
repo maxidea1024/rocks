@@ -1370,6 +1370,10 @@ Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders, PipelineCac
         return visualizeMotion;
     }
 
+    if (auto smaa = OpenSmaa(shaders, out.smaa); !smaa) {
+        return smaa;
+    }
+
     out.canvasRequest = canvasDisplay.Value();
     out.canvasRequest.state.drawConstantBytes = sizeof(PostCanvasTextConstants);
     out.canvasInputSlot = canvasInput.Value();
@@ -1466,6 +1470,9 @@ Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders, PipelineCac
         FindSlot(shaders, temporalEntry, PostSceneVelocityName, "PostTemporalAA");
     auto temporalHistory = FindSlot(shaders, temporalEntry, PostHistoryName, "PostTemporalAA");
     auto temporalExposure = FindSlot(shaders, temporalEntry, PostExposureName, "PostTemporalAA");
+    auto temporalStencil = FindSlot(shaders, temporalEntry, PostSceneStencilName, "PostTemporalAA");
+    auto mainStencil =
+        FindSlot(shaders, temporalMainEntry, PostSceneStencilName, "PostTemporalAAMain");
     auto mainScene = FindSlot(shaders, temporalMainEntry, PostSceneColorName, "PostTemporalAAMain");
     auto mainDepth = FindSlot(shaders, temporalMainEntry, PostSceneDepthName, "PostTemporalAAMain");
     auto mainVelocity =
@@ -1528,7 +1535,8 @@ Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders, PipelineCac
         &basicCurve,          &basicMask,          &eyeCurve,          &histogramMask,
         &readbackLocal,       &gridScene,          &logScene,          &eyeBlock,
         &basicBlock,          &tonemapGrid,        &tonemapBlurred,    &tonemapBlock,
-        &bloomGrid,           &bloomBlurred,       &bloomBlock};
+        &bloomGrid,           &bloomBlurred,       &bloomBlock,        &temporalStencil,
+        &mainStencil};
     for (const Result<uint32>* slot : slots) {
         if (!*slot) {
             return Result<void>::Failure(slot->Error());
@@ -1600,12 +1608,14 @@ Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders, PipelineCac
     out.temporal.velocitySlot = temporalVelocity.Value();
     out.temporal.historySlot = temporalHistory.Value();
     out.temporal.exposureSlot = temporalExposure.Value();
+    out.temporal.stencilSlot = temporalStencil.Value();
     out.temporalMain.pipeline = temporalMain.Value();
     out.temporalMain.sceneColorSlot = mainScene.Value();
     out.temporalMain.depthSlot = mainDepth.Value();
     out.temporalMain.velocitySlot = mainVelocity.Value();
     out.temporalMain.historySlot = mainHistory.Value();
     out.temporalMain.exposureSlot = mainExposure.Value();
+    out.temporalMain.stencilSlot = mainStencil.Value();
     out.temporalLightShaft.pipeline = temporalLightShaft.Value();
     out.temporalLightShaft.sceneColorSlot = shaftScene.Value();
     out.temporalLightShaft.depthSlot = shaftDepth.Value();
@@ -1648,7 +1658,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const PostSettings& settings = *inputs.settings;
     if (settings.antiAliasing != AntiAliasingMethod::None &&
         settings.antiAliasing != AntiAliasingMethod::Fxaa &&
-        settings.antiAliasing != AntiAliasingMethod::TemporalAA) {
+        settings.antiAliasing != AntiAliasingMethod::TemporalAA &&
+        settings.antiAliasing != AntiAliasingMethod::Smaa) {
         Log::Error(LogRenderer,
                    "Renderer post chain anti-aliasing method {Method} is unknown; the view is not "
                    "displayed",
@@ -1732,6 +1743,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         temporal.outputSize = temporalSize;
         temporal.depth = inputs.temporal.depth;
         temporal.motion = inputs.temporal.velocity;
+        temporal.stencil = inputs.temporal.stencil;
         temporal.exposure = inputs.temporal.exposure;
         temporal.history = inputs.temporal.history;
         temporal.historySize = inputs.temporal.historySize;
@@ -2724,10 +2736,10 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         }
     }
 
-    // tone map(PC8) → FXAA(PC9) → spatial upscale(PC10)(29.8절). 마지막 pass만 표시 대상의 출력
-    // 사각형에 쓰고 앞 pass는 render 크기 LDR 중간(원점 사각형, 부호화 값)에 쓴다.
-    // DOF·motion blur 가시화는 FXAA를 끈다(51.5.11절 PP2f, 51.6.8절 PP3d — UE
-    // PostProcessing.cpp:770). gamma만 사슬은 둘을 하지 않는다.
+    // tone map(PC8) → FXAA(PC9)나 SMAA → spatial upscale(PC10)(29.8절). 마지막 pass만 표시 대상의
+    // 출력 사각형에 쓰고 앞 pass는 render 크기 LDR 중간(원점 사각형, 부호화 값)에 쓴다. DOF·motion
+    // blur 가시화는 FXAA를 끈다(51.5.11절 PP2f, 51.6.8절 PP3d — UE PostProcessing.cpp:770). SMAA는
+    // 끄지 않는다(UE와 같다). gamma만 사슬은 둘을 하지 않는다.
     const PostMotionVisualizationInputs* const motionView = chain.motionVisualization;
     const bool visualizeMotionBlur =
         motionView != nullptr && motionView->motionBlur != nullptr && !chain.gammaOnly;
@@ -2736,6 +2748,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const bool visualizeColorGrading = chain.visualizeColorGrading && !chain.gammaOnly;
     const bool fxaa =
         settings.antiAliasing == AntiAliasingMethod::Fxaa && !visualizeDof && !visualizeMotionBlur;
+    const bool smaa = settings.antiAliasing == AntiAliasingMethod::Smaa;
     // 후처리 머티리얼은 표시 대상에 쓰지 않는다. 표시 부호화와 알파 반전은 마지막 upscale 단이
     // 하고, 크기가 같으면 texel을 그대로 옮긴다.
     const bool resized = outputSize.x != chain.renderSize.x || outputSize.y != chain.renderSize.y;
@@ -2746,6 +2759,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const bool propagateAlpha = settings.propagateAlpha;
     PostChainStages stages;
     stages.fxaa = fxaa;
+    stages.smaa = smaa;
     stages.visualizeMotionBlur = visualizeMotionBlur;
     stages.visualizeDepthOfField = visualizeDof;
     stages.visualizeColorGrading = visualizeColorGrading;
@@ -2985,6 +2999,44 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         }
 
         current = fxaaTarget.texture;
+    }
+
+    // SMAA(53.8절 FU8)는 가장자리를 tone map 전 장면 색에서 찾고 tone map 결과를 섞는다.
+    if (smaa) {
+        PostStageTarget smaaTarget = display;
+        if (lastStage != PostChainStage::Smaa) {
+            auto ldr = CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostSmaaLdr");
+            if (!ldr) {
+                return Result<PostChainOutputs>::Failure(ldr.Error());
+            }
+
+            smaaTarget = ldr.Value();
+            outputs.smaaLdr = smaaTarget.texture;
+        }
+
+        SmaaInputs smaaInputs;
+        smaaInputs.sceneColor = chain.sceneColor;
+        smaaInputs.sceneRectMin = chain.viewRectMin;
+        smaaInputs.color = current;
+        smaaInputs.size = chain.renderSize;
+        smaaInputs.area = chain.smaaArea;
+        smaaInputs.settings = settings.smaa;
+        smaaInputs.swapChain = smaaTarget.display ? chain.swapChain : graphics::SwapChainHandle{};
+        smaaInputs.outputTexture = smaaTarget.display ? chain.outputTexture : smaaTarget.texture;
+        smaaInputs.outputFormat = smaaTarget.format;
+        smaaInputs.outputMin = smaaTarget.min;
+        smaaInputs.load = smaaTarget.load;
+        smaaInputs.clear = chain.clear;
+        smaaInputs.linearOutput = smaaTarget.display;
+        smaaInputs.propagateAlpha = propagateAlpha;
+        smaaInputs.invertAlpha = invertAlpha && lastStage == PostChainStage::Smaa;
+        auto added = AddSmaaPasses(graph, cache, opened.smaa, smaaInputs);
+        if (!added) {
+            return Result<PostChainOutputs>::Failure(added.Error());
+        }
+
+        outputs.smaa = added.Value();
+        current = smaaTarget.texture;
     }
 
     if (afterTonemapping) {
@@ -3484,9 +3536,10 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
     if (upscale) {
         // 내장 spatial(29.8절 — UE AddDefaultUpscalePass)이 출력 사각형에 쓴다.
-        SpatialUpscaler upscaler(WithColorFormat(opened.upscaleRequest, display.format),
-                                 opened.upscaleInputSlot,
-                                 resized ? settings.upscaleMethod : UpscaleMethod::Nearest);
+        SpatialUpscaler upscaler(
+            WithColorFormat(opened.upscaleRequest, display.format), opened.upscaleInputSlot,
+            resized ? settings.upscaleMethod : UpscaleMethod::Nearest, settings.upscaleSoftness,
+            resized ? settings.upscaleSharpening : 0.0f);
         UpscaleInputs upscaleInputs;
         upscaleInputs.color = current;
         upscaleInputs.renderSize = chain.renderSize;

@@ -244,7 +244,7 @@ TEST(GpuScene_EntryLayoutAndDirtyOnlyUpload) {
     CHECK(bench.gpu.UploadRanges().IsEmpty());
 }
 
-// 시험 4: UploadGpuScene은 구간마다 UpdateBuffer를 부른다(offset = 첫 행 × 176 byte, 크기·내용
+// 시험 4: UploadGpuScene은 구간마다 UpdateBuffer를 부른다(offset = 첫 행 × 192 byte, 크기·내용
 // 일치).
 TEST(GpuScene_UploadRecordsBufferUpdates) {
     Bench bench;
@@ -647,6 +647,38 @@ TEST(GpuScene_UnuploadedRangesAreRecovered) {
     CHECK(!bench.gpu.NeedsResync());
     REQUIRE(bench.Apply(SceneChangeList{}));
     CHECK(bench.gpu.UploadRanges().IsEmpty());
+}
+
+// WPO 끄기 값(53.5절 FU5)이다: 평가를 끈 인스턴스는 플래그 비트, 끄기 거리는 배율을 곱한 제곱이다.
+// 배율이 바뀌면 끄기 거리가 있는 행만 다시 올라간다.
+TEST(GpuScene_WorldOffsetEntryFollowsScale) {
+    Bench bench;
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceAt(Mat4d::Identity())},
+                                {Instance(1), InstanceAt(Mat4d::Identity())}};
+    adds[0].desc.worldPositionOffsetDisableDistance = 100.0;
+    adds[1].desc.evaluateWorldPositionOffset = false;
+    REQUIRE(bench.Add(adds));
+    const uint32 stride = render::GpuSceneInstanceFloat4Count;
+    const shader::ShaderFloat4* data = bench.gpu.UploadData().Data();
+    CHECK(data[render::GpuSceneWorldOffsetFloat4].x == 0.0f);
+    CHECK(data[render::GpuSceneWorldOffsetFloat4].y == 10000.0f);
+    CHECK(data[render::GpuSceneCurrentPositionFloat4].w == 0.0f);
+    CHECK(data[stride + render::GpuSceneWorldOffsetFloat4].y == 0.0f);
+    CHECK(data[stride + render::GpuSceneCurrentPositionFloat4].w ==
+          static_cast<float>(render::GpuSceneInstanceFlagWorldOffsetOff));
+
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(bench.gpu.UploadRanges().IsEmpty());
+    bench.scene.SetViewDistanceScale(0.5);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    REQUIRE(bench.gpu.UploadRanges().Size() == 1);
+    CHECK(bench.scene.DirtyRows().Size() == 1 && bench.scene.DirtyRows()[0] == 0);
+    CHECK(bench.gpu.UploadData()[render::GpuSceneWorldOffsetFloat4].y == 2500.0f);
+    // 배율 0은 늘 끈다(0은 끄기 거리가 없다는 뜻이라 작은 양수다).
+    bench.scene.SetViewDistanceScale(0.0);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(bench.scene.WorldOffsetDisableDistanceSquared(0) > 0.0);
+    CHECK(bench.scene.WorldOffsetDisableDistanceSquared(0) < 1.0);
 }
 
 // SP-RN2b(Docs/Design/Renderer 49.5절): 편집 선택·하위 선택 인스턴스 플래그가 항목 플래그 비트

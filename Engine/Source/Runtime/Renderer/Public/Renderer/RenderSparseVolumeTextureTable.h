@@ -111,7 +111,22 @@ public:
     Result<void> Add(RenderSparseVolumeTextureId id,
                      const RenderSparseVolumeTextureDesc& desc) noexcept;
 
-    // 지운다. 오류: StaleHandle(살아 있지 않은 id).
+    // 추가를 받지 못한 id를 기억한다(48.9절 10). 자원은 없고 Find는 null이지만 IsKnown은 참이라, 그
+    // id를 참조하는 머티리얼은 추가되고 없음 binding(0)을 읽는다(UE는 잘못된 SVT를 쓰는 머티리얼이
+    // 검정 볼륨을 읽는다). 보낸 쪽은 거부를 모르므로 마지막에 Remove를 보낸다. 오류:
+    // InvalidArgument(null id, RenderIdIndexLimit 이상 index), AlreadyExists(같은 index가 살아
+    // 있음), StaleHandle(그 index의 지난 generation보다 작음), 할당 실패.
+    //
+    // 사용 예:
+    //   if (auto added = table.Add(add.id, add.desc); !added) {
+    //       (void)table.Refuse(add.id);
+    //   }
+    Result<void> Refuse(RenderSparseVolumeTextureId id) noexcept;
+
+    // 살아 있거나 거부된 id인가다(머티리얼 참조 검사).
+    bool IsKnown(RenderSparseVolumeTextureId id) const noexcept;
+
+    // 지운다(거부된 id도 받는다). 오류: StaleHandle(살아 있지도 거부되지도 않은 id).
     Result<void> Remove(RenderSparseVolumeTextureId id) noexcept;
 
     // 살아 있는 id의 행이다(아니면 null).
@@ -131,7 +146,11 @@ public:
 
 private:
     Allocator* allocator_;
+    Result<void> ReserveIds(usize ids) noexcept;
+
     Array<uint32> generations_;
+    // 거부된 id의 generation이다(0이면 없음 — Refuse).
+    Array<uint32> refusedGenerations_;
     Array<UniquePtr<RenderSparseVolumeTexture>> rows_;
     uint64 nextRevision_ = 1;
     uint32 liveCount_ = 0;

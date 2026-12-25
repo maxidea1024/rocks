@@ -171,11 +171,15 @@ float MaterialPassDepthOfFieldFunctionOf(float depth, uint mode) {
 #define MaterialPassPerlinNoise3DTexture systemTextures_perlinNoise3D
 #define MaterialPassPerlinNoise3DTextureSampler systemTextures_perlinNoise3DSampler
 
-// pass 정체: RS0 pass는 모두 일반 view pass다.
+// pass 정체다. 반사 capture는 View 상수의 capture 표지(반사·sky light capture face view — Renderer
+// 53.2절 RS-T28)이고, 그림자는 그림자 깊이 셰이더 타입이 include 앞에서 정의한다(UE SHADOW_DEPTH_SHADER).
+#if !defined(MATERIAL_PASS_SHADOW_DEPTH)
+#define MATERIAL_PASS_SHADOW_DEPTH 0
+#endif
 #define MaterialPassLightBakePass(c) (false)
 #define MaterialPassVirtualizedGeometryPass(c) (false)
-#define MaterialPassReflectionCapturePass(c) (false)
-#define MaterialPassShadowPass(c) (false)
+#define MaterialPassReflectionCapturePass(c) (reflectionCaptureParameters.x != 0u)
+#define MaterialPassShadowPass(c) (MATERIAL_PASS_SHADOW_DEPTH != 0)
 #define MaterialPassGlobalIlluminationPass(c) (false)
 #define MaterialPassRayTracingPass(c) (false)
 

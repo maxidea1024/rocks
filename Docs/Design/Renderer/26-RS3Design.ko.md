@@ -77,7 +77,7 @@
   - 그림자 view 상수는 공유 상수 slot `ShadowDepth`(`ShadowDepthConstants` — 타일 clip 행렬, 광원 축과 directional 표지, (bias, slope bias, slope 상한), local (near, 1/(far − near)))이고 그림자 view마다 블록 하나(장면 버퍼 `shadowConstants`)다. 메시 pass 파라미터 넷 + ShadowDepth가 그림자 타입의 레이아웃이다.
   - 머티리얼 묶음 판정(`MaterialBundlePasses`)은 그림자 머티리얼 타입 둘도 요구한다(WPO·마스크·엔진 기본). 머티리얼 GPU 자원에 `shadow` pass 셰이더를 연다.
   - **성능 편차(리뷰 반영)**: directional도 PS `SV_Depth`라 early-Z·HiZ가 없다(UE는 VS 깊이·null PS). MR1 측정 항목이고, **RS-T9(후속)**: 위치 + 법선 엔진 정점 입력 조합을 만들어 directional을 UE처럼 VS 깊이로 되돌린다.
-  - 머티리얼 그림자 pass의 머티리얼 문맥(View 상수)은 view 0이다 — 카메라 거리 WPO·Fresnel 마스크·화면 디더가 그림자에서 view 0 기준으로 평가된다(UE는 그림자 depth view를 따로 만든다 — RS-T9).
+  - 머티리얼 그림자 pass의 머티리얼 문맥(View 상수)은 view 0이다 — 카메라 거리 WPO·Fresnel 마스크·화면 디더가 그림자에서 view 0 기준으로 평가된다(UE는 그림자 depth view를 따로 만든다 — RS-T9, 개정 650에서 그림자 view마다 View 상수를 둔다: 53.3절).
   - 그림자 타입이 생겨 모든 쿠킹을 다시 해야 하고(묶음 판정이 요구한다), 마스크·WPO 머티리얼마다 셰이더 job이 둘 는다(셰이더 컴파일 시간 측정 대상).
   - 그래프: 장면 그림자는 render pass 하나다(UE atlas 렌더처럼 한 번 열고 그리기마다 타일 viewport·scissor와 그 그림자 view의 상수 묶음을 붙인다 — `DrawBatch` viewport·scissor·bindings 칸). 그 pass가 atlas를 1로 지운다. view 0 View 블록은 그림자 pass가 채우면 view 루프가 다시 Commit하지 않는다.
   - atlas 배치 상한은 min(`atlasMaxSize`, 장치 `textureSize2D`)다(`Renderer::SetShadowAtlasDeviceLimit` — 렌더 lane이 장치 값을 넘긴다, 넘치면 낮은 우선부터 강등). 그래도 넘는 결과(설정 오류)는 그림자 없이 Error 한 번이다.
@@ -94,7 +94,7 @@
 - **구현 세부(RS3c)**:
   - 그림자 view 데이터는 별도 버퍼가 아니라 **view 광원 데이터 버퍼 뒤에 붙는다**(버퍼 view 이름 slot 상한 4와 SRV 예산을 늘리지 않는다). 렌더러가 그림자 프레임을 만든 뒤 view마다 그 view 광원들이 쓰는 그림자 view 데이터(그 view 카메라 기준 행렬)를 `forwardLightData` 뒤에 쓰고, 광원 칸 6 = (첫 데이터의 float4 위치, 그림자 view 수, fade alpha, sharpen 배율 = UE ShadowSharpen·7 + 1)이다(`ForwardLightFloat4Count` 7). 광원 데이터가 장치 typed buffer 상한을 넘으면 그 광원은 그림자 없이 그린다(값이 바뀔 때 Warning).
   - 그림자 view 데이터는 view당 float4 9(`ShadowViewFloat4Count`): 행렬 4행, uv 사상, 안쪽 clamp 사각형, (directional 표지, near, 1/(far − near), 전이 배율), 단 분할, (atlas 한 변, 역수, 0, 0) — atlas 크기를 셰이더가 `GetDimensions`로 묻지 않는다(GLES 결합 샘플러 계획이 같은 텍스처의 Gather·크기 조회를 함께 못 만든다). 배치되지 않은 그림자 view는 전이 배율 0이라 가시도 1이다.
-  - PCF는 UE Manual5x5PCF 하나(Gather 아홉 + `HorizontalPCF5x2`)다. 품질 설정(`render.shadow.quality` 3 → 3×3)은 RS-T9다. 전이 배율은 UE `ComputeTransitionSize`의 역수(`ShadowTransitionScale` — CSM은 CSMDepthBias/(2·깊이 범위)×world texel×userBias, local은 2·userBias/60, 최소 1e-5)다. sharpen 뒤 해상도 fade다(UE ShadowProjectionPixelShader 순서).
+  - PCF는 UE Manual5x5PCF 하나(Gather 아홉 + `HorizontalPCF5x2`)다. 품질 설정(`render.shadow.quality`)은 53.3절이다(개정 650). 전이 배율은 UE `ComputeTransitionSize`의 역수(`ShadowTransitionScale` — CSM은 CSMDepthBias/(2·깊이 범위)×world texel×userBias, local은 2·userBias/60, 최소 1e-5)다. sharpen 뒤 해상도 fade다(UE ShadowProjectionPixelShader 순서).
   - `ForwardLightResources::shadowAtlas`(그래프 텍스처 SRV `Texture2D<float>` — 짝 샘플러로 Gather)이고 그림자가 없으면 1×1 clear-1 대체 atlas다(모든 표본이 빛). Forward+ base pass와 Deferred 조명이 같은 `DirectLighting.rsh` 그림자 항을 쓴다.
   - CPU PCF 참조 함수는 두지 않는다 — RS3d가 표면 → 광원 ray 가림 참조와 반그림자 밖 픽셀을 대조한다.
 - **RS3c 리뷰 반영(개정 69)**:
@@ -104,7 +104,7 @@
   - 배치되지 않은 그림자 view도 단 분할 칸(7)은 채우고 전이 배율 0으로 가시도 1(그림자 없음)이다 — 빠진 단 때문에 단 선택이 다음 단으로 넘어가지 않는다.
   - 그림자 local 후보는 view light grid에 실린 local(`localCount`까지)만이다(잘린 광원은 그림자 데이터를 읽지 않는다).
   - 숨은 caster: 메시 컴포넌트가 숨었어도 `castHiddenShadow` ∧ caster면 장면에 넣고 `Visible` 없이 `CastShadow`만 준다(UE `ShouldComponentAddToScene`). caster 판정은 `Visible`을 보지 않는다. 그리는 pass(깊이·base·velocity)는 `Visible`만 본다.
-  - **RS-T10(후속)**: `castShadowAsTwoSided`(그림자 pass cull 끔)·`selfShadowOnly` 인스턴스 플래그.
+  - **RS-T10**: `castShadowAsTwoSided`(그림자 pass cull 끔)·`castInsetShadow`·`selfShadowOnly` 인스턴스 플래그는 53.3절이다(개정 650).
 
 ### 26.8 시험
 

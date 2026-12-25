@@ -19,7 +19,7 @@ Result<void> SphereReflectionCaptureComponent::SetInfluenceRadius(float radius) 
     }
 
     influenceRadius_ = radius;
-    MarkRenderStateDirtyIfPresent();
+    MarkCaptureValuesDirty();
     return Result<void>::Success();
 }
 

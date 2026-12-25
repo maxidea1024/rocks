@@ -430,6 +430,32 @@ TEST(MaterialRuntime_EvaluatesSubsurfaceProfileRows) {
     CHECK(defaults.floats[0] == 9.0f / SubsurfaceProfileRowDivisor);
 }
 
+// ToonProfile 명령은 주인 toon profile 번호의 행 / 255이고 기본 표지는 0번 행이다(ToonShading
+// 4.2절). subsurface profile 행과 섞이지 않는다. 번호가 입력 행 표 밖이면 InvalidArgument다.
+TEST(MaterialRuntime_EvaluatesToonProfileRows) {
+    SystemAllocator allocator;
+    Program program(allocator);
+    MaterialConstantInstruction owned = Op(MaterialConstantOp::ToonProfile, 1, {});
+    owned.immediates[MaterialConstantTableImmediate] = 1;
+    REQUIRE(program.Add(owned)); // 0
+    MaterialConstantInstruction fallback = Op(MaterialConstantOp::ToonProfile, 1, {});
+    fallback.immediates[MaterialConstantTableImmediate] = DefaultToonProfileReference;
+    REQUIRE(program.Add(fallback)); // 1
+    REQUIRE(program.Export(0, 1, 0, MaterialConstantSlotKind::Value, 0));
+    REQUIRE(program.Export(1, 1, 0, MaterialConstantSlotKind::Value, 1));
+    const uint32 subsurfaceRows[] = {40, 41};
+    const uint32 toonRows[] = {3, 17};
+    MaterialConstantInputs inputs;
+    inputs.subsurfaceProfileRows = subsurfaceRows;
+    inputs.defaultSubsurfaceProfileRow = 5;
+    inputs.toonProfileRows = toonRows;
+    REQUIRE(program.Run(allocator, inputs));
+    CHECK(program.floats[0] == 17.0f / ToonProfileRowDivisor);
+    CHECK(program.floats[1] == 0.0f);
+    inputs.toonProfileRows = Span<const uint32>(toonRows, 1);
+    CHECK(program.Run(allocator, inputs).Error() == ErrorCode::InvalidArgument);
+}
+
 // 손상·잘못된 인자다.
 TEST(MaterialRuntime_RejectsCorruptPrograms) {
     SystemAllocator allocator;
@@ -439,12 +465,14 @@ TEST(MaterialRuntime_RejectsCorruptPrograms) {
         REQUIRE(program.Export(0, 1));
         CHECK(program.Run(allocator).Error() == ErrorCode::CorruptData);
     }
+
     {
         Program program(allocator);
         REQUIRE(program.Add(Constant({1.0f})));
         REQUIRE(program.Export(3, 1));
         CHECK(program.Run(allocator).Error() == ErrorCode::CorruptData);
     }
+
     {
         Program program(allocator);
         MaterialConstantInstruction parameter = Op(MaterialConstantOp::Parameter, 1, {});
@@ -452,6 +480,7 @@ TEST(MaterialRuntime_RejectsCorruptPrograms) {
         REQUIRE(program.Export(0, 1));
         CHECK(program.Run(allocator).Error() == ErrorCode::CorruptData);
     }
+
     // 명령 모양 위반: 성분 0·5, Texture 형이 아닌 Texture, Texture 형의 산술, 피연산자 수,
     // TextureSize 피연산자가 Texture가 아님, 모르는 TextureSize 모드.
     const auto corruptShape = [&](MaterialConstantInstruction bad) noexcept -> bool {
@@ -473,6 +502,9 @@ TEST(MaterialRuntime_RejectsCorruptPrograms) {
     CHECK(corruptShape(Op(MaterialConstantOp::SubsurfaceProfile, 1, {0})));
     CHECK(corruptShape(
         Op(MaterialConstantOp::SubsurfaceProfile, 1, {}, MaterialConstantScalar::Double)));
+    // ToonProfile도 같다.
+    CHECK(corruptShape(Op(MaterialConstantOp::ToonProfile, 2, {})));
+    CHECK(corruptShape(Op(MaterialConstantOp::ToonProfile, 1, {0})));
     {
         // slot이 float4 밖으로 넘치거나 명령보다 많은 성분을 내면 손상이다.
         Program program(allocator);
@@ -484,6 +516,7 @@ TEST(MaterialRuntime_RejectsCorruptPrograms) {
         REQUIRE(wide.Export(0, 2));
         CHECK(wide.Run(allocator).Error() == ErrorCode::CorruptData);
     }
+
     {
         Program program(allocator);
         REQUIRE(program.Add(Constant({1.0f})));

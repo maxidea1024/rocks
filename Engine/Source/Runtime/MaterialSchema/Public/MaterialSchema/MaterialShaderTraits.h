@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 13;
+inline constexpr uint32 MaterialShaderTraitsVersion = 17;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -106,6 +106,16 @@ struct MaterialShaderTraits {
     // 후처리 머티리얼의 emissive에 렌더러가 pre-exposure를 곱한다(Renderer 51.9.6절 PP6c, 버전 13).
     // 자리가 tone map 앞이고 배율을 끄지 않았고 Modulate가 아닌 PostProcess 영역만 true다.
     bool postPreExposedOutput = false;
+    // 하늘을 대신하는 메시다(Renderer 53.2절 FU2 — UE IsSky, 버전 15). Surface 영역만 값이 있다.
+    // 렌더러는 깊이를 쓰지 않는 sky pass로만 그린다.
+    bool isSky = false;
+    // 인스턴스가 WPO 평가를 끄거나 끄기 거리를 넘어도 WPO를 계산한다(Renderer 53.5절 FU5 — UE
+    // bAlwaysEvaluateWorldPositionOffset, 생성 정의 MATERIAL_ALWAYS_EVALUATE_WPO, 버전 16). WPO가
+    // 없으면 false다.
+    bool alwaysEvaluatesWpo = false;
+    // 반투명이 TAA 이력을 덜 쓰게 한다(Renderer 53.8절 FU8 — UE bEnableResponsiveAA, 버전 17).
+    // 반투명 blend만 값이 있다. 셰이더는 읽지 않는다.
+    bool responsiveAntialiasing = false;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

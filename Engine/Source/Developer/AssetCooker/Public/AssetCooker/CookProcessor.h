@@ -290,6 +290,17 @@ public:
     Result<bool> WriteScriptClassKey(NuggetKeyWriter& writer,
                                      const AssetIndexEntry& entry) const noexcept;
 
+    // 이 실행의 쿠킹 규칙이다(호스트가 처리기를 등록하기 전에 건다 — 빌리고, 표보다 오래 산다).
+    // 결과가 쿠킹 규칙에 달린 처리기가 등록 때 읽는다(예: 머티리얼의 렌더 경로 — LayeredSurface
+    // 8.4절). 걸지 않으면 null이다(기본 규칙으로 본다).
+    void SetSettings(const CookSettings* settings) noexcept {
+        settings_ = settings;
+    }
+
+    const CookSettings* Settings() const noexcept {
+        return settings_;
+    }
+
 private:
     struct Entry {
         TypeId type{};
@@ -299,6 +310,7 @@ private:
     TypeRegistry* types_;
     const CookProcessor* fallback_;
     const ScriptClassCookSource* scriptClasses_ = nullptr;
+    const CookSettings* settings_ = nullptr;
     Array<Entry> entries_;
 };
 

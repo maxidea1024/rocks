@@ -218,6 +218,27 @@ void EvaluateMaterialEyeCodes(in MaterialInputs c, inout SurfaceAttributes surfa
 #endif
 }
 
+// Eye 홍채 법선과 홍채 평면 법선(단위 world)이다(Docs/Design/LayeredSurface 8.6절 — UE MaterialTemplate.ush
+// GetEyeNormals). 다층 표면은 두 법선을 부호화하지 않고 받는다. IRIS_NORMAL 0이면 둘 다 TangentOutput(없으면 픽셀
+// 법선)이고, 1이면 홍채 법선은 ClearCoatBottomNormal 출력(없으면 픽셀 법선), 평면 법선은 TangentOutput(없으면
+// 홍채 법선)이다.
+void EvaluateMaterialEyeNormals(in MaterialInputs c, out float3 irisNormal, out float3 irisPlaneNormal) {
+    irisNormal = c.pixelNormal;
+#if IRIS_NORMAL && defined(MATERIAL_HAS_CUSTOM_OUTPUT_CLEARCOATBOTTOMNORMAL0)
+    irisNormal = normalize(EvaluateMaterialCustomOutput_ClearCoatBottomNormal0(c).xyz);
+#if MATERIAL_TANGENT_SPACE_NORMAL
+    irisNormal = normalize(MaterialContextTransformTangentNormalToWorld(c, irisNormal));
+#endif
+#endif
+    irisPlaneNormal = irisNormal;
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_TANGENTOUTPUT0)
+    irisPlaneNormal = normalize(EvaluateMaterialCustomOutput_TangentOutput0(c).xyz);
+#if !IRIS_NORMAL
+    irisNormal = irisPlaneNormal;
+#endif
+#endif
+}
+
 // ThinTranslucent 출력(Renderer 32.12절 RS9d2 — UE GetThinTranslucentMaterialOutput0·1)이다. 투과색·표면
 // coverage다. 출력이 없으면 UE CompileCommon 기본값(0.5·1)이다.
 void EvaluateMaterialThinTranslucent(in MaterialInputs c, out float3 transmittanceColor, out float surfaceCoverage) {

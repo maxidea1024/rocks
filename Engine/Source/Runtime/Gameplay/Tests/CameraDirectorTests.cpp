@@ -749,6 +749,13 @@ TEST(CameraDirector_ViewTargetEdgeCases) {
     fixture.Target(director, a);
     CameraView view = fixture.Update(director, Step);
     CHECK(view.fov == CameraView::DefaultFov + BoostDirector::FovBoost);
+    // 거리 배율은 지금 화각 ÷ 기본 화각이다(Docs/Design/Renderer 53.4절 FU4).
+    CHECK(
+        Near(fixture
+                 .Camera(director,
+                         [](CameraDirector& camera) noexcept { return camera.LodDistanceFactor(); })
+                 .Value(),
+             view.fov / CameraView::DefaultFov));
     // 전환 시작: 나가는 view는 hook 전 값이다(fov가 20 더해지지 않는다).
     fixture.Target(director, b, LinearBlend(1.0));
     view = fixture.Update(director, 1.0e-6);

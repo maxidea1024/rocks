@@ -339,6 +339,8 @@ TEST(TargetProfile_ShaderSettings) {
         TargetProfileFailure failure;
         REQUIRE(scene.Read("Windows", profile, failure, false));
         CHECK(!profile.shaderSettings.clearCoatBottomNormal);
+        CHECK(profile.shaderSettings.layeredBytesPerPixel == 80);
+        CHECK(profile.shaderSettings.layeredClosuresPerPixel == 4);
         CHECK(CookedManifestShaderSettingsOf(profile) == 0);
     }
 
@@ -365,6 +367,32 @@ TEST(TargetProfile_ShaderSettings) {
         CHECK(!profile.shaderSettings.clearCoatBottomNormal);
         CHECK(CookedManifestShaderSettingsOf(profile) ==
               CookedManifestShaderSettingForwardScreenSpaceReflections);
+    }
+
+    // 다층 표면 예산(LayeredSurface 8.4절)은 범위 끝까지 받고 밖은 거부한다.
+    struct BudgetCase {
+        const char* json;
+        bool accepted;
+        uint32 index;
+    };
+    const BudgetCase budgets[] = {
+        {"{\"shaderSettings\": {\"layeredBytesPerPixel\": 20, \"layeredClosuresPerPixel\": 8}}",
+         true, 0},
+        {"{\"shaderSettings\": {\"layeredBytesPerPixel\": 256, \"layeredClosuresPerPixel\": 1}}",
+         true, 0},
+        {"{\"shaderSettings\": {\"layeredBytesPerPixel\": 19}}", false, 0},
+        {"{\"shaderSettings\": {\"layeredBytesPerPixel\": 257}}", false, 0},
+        {"{\"shaderSettings\": {\"layeredClosuresPerPixel\": 0}}", false, 1},
+        {"{\"shaderSettings\": {\"layeredClosuresPerPixel\": 9}}", false, 1},
+    };
+    for (const BudgetCase& budget : budgets) {
+        REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5", budget.json));
+        TargetProfile profile(scene.allocator);
+        TargetProfileFailure failure;
+        auto read = scene.Read("Windows", profile, failure);
+        CHECK(static_cast<bool>(read) == budget.accepted);
+        CHECK(budget.accepted || (failure.field == TargetProfileField::LayeredBudget &&
+                                  failure.index == budget.index));
     }
 
     // 모르는 칸은 대입 진단이다(오타가 조용히 끔이 되지 않는다).
