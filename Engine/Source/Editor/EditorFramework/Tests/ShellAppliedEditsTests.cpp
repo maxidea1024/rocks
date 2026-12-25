@@ -96,6 +96,9 @@ TEST(ShellAppliedEdits_AnswersForTheAsset) {
     REQUIRE(scene.SetLevel(saved + 2));
     held.Value().Reset();
     CHECK(!scene.applied->HasUnapplied(FixedId(HeroEditId)));
+    CHECK(scene.applied->WhyUnshown(FixedId(HeroEditId)) == editor::UnshownEditsReason::None);
+    REQUIRE(scene.rig.Packages().MarkWriteProtected(FixedId(HeroEditId)));
+    CHECK(scene.applied->WhyUnshown(FixedId(HeroEditId)) == editor::UnshownEditsReason::ReadOnly);
 }
 
 } // namespace shell_applied_edits_tests_file

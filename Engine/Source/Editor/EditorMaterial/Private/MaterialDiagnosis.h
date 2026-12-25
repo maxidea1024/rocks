@@ -97,7 +97,8 @@ public:
     struct Sources {
         EditorPackageSet& packages;
         const MaterialCookCatalog& catalog;
-        // Material 객체다.
+        // Material이나 MaterialInstance 객체다. 인스턴스면 물려받은 그래프를 자기 static 값으로
+        // 본다. 노드는 사슬 끝 머티리얼의 것이다.
         ObjectHandle material{};
         material::MaterialTranslationTarget target{};
         // 셰이더 컴파일 결과를 읽을 표다(없으면 셰이더 오류를 보지 않는다).
@@ -289,6 +290,8 @@ private:
     // 마지막 Update가 본 viewedNode_다.
     Guid examinedNode_{};
     // 머티리얼의 에셋이다(첫 번역 뒤).
+    // 노드를 가진 Material이다(Sources::material이 인스턴스면 사슬의 끝).
+    ObjectHandle root_{};
     AssetId asset_{};
     MaterialDependencies dependencies_;
     uint32 translations_ = 0;

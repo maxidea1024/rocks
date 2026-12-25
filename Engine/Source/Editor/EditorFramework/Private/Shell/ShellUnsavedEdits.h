@@ -25,6 +25,7 @@ class FileSystem;
 namespace rocks::editor {
 
 class ShellUnsavedEditsHost;
+enum class UnshownEditsReason : uint8;
 
 // 저장하지 않은 에셋 변경을 viewport와 Tryout에 보인다(Docs/Design/RocksStrata 50장). dirty인
 // 패키지를 `<Saved>/EditorPreview/<에셋 id>.<번호>.rasset`에 써서 에셋 원천이 저장된 파일 대신 읽게
@@ -99,6 +100,9 @@ public:
     // isShown이면 레벨이 이미 그 상태를 보이고 있어 다시 쓰지 않는다.
     void AcceptCurrent(AssetId asset, bool isShown) noexcept;
 
+    // asset의 저장하지 않은 편집을 사본으로 쓸 수 없는 까닭이다(ShellAppliedEdits::WhyUnshown).
+    UnshownEditsReason WhyUnshown(AssetId asset) const noexcept;
+
     // 다음 Tick이 할 일이 있는가다(셸이 유휴 대기를 줄인다).
     bool HasPendingWork() const noexcept;
 
@@ -161,6 +165,8 @@ private:
     usize FindHeld(AssetId asset) const noexcept;
     // 붙잡혀 있고 적용하지 않은 변경이 있어 레벨에 보이지 않는 패키지인가다.
     bool IsFrozen(const EditorPackageInfo& package) const noexcept;
+    // package의 사본을 쓰지 못하게 하는 상태다. None이어도 레벨이면 쓰지 못한다.
+    static UnshownEditsReason CopyProblemOf(const EditorPackageInfo& package) noexcept;
     // 사본을 쓸 수 있는 패키지인가다.
     bool CanCopy(const EditorPackageInfo& package) const noexcept;
     // 붙잡은 에셋의 미리보기 사본을 지금 다시 써야 하는가다.

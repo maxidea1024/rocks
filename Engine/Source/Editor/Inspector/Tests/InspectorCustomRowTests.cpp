@@ -1139,6 +1139,8 @@ TEST(InspectorCustomRow_TrailingRowsAndNames) {
              trailing.afterFields = true;
              trailing.subdued = true;
              trailing.nameNote = Text::FromValue("R: Roughness");
+             trailing.nameWarning = Text::FromValue("Turn off sRGB");
+             trailing.nameWarningIsError = true;
              Result<void> built = layout.AddCustomRow("Rendering", Move(trailing));
              if (built) {
                  InspectorCustomRow children[] = {BlankRow("Inner")};
@@ -1194,10 +1196,13 @@ TEST(InspectorCustomRow_TrailingRowsAndNames) {
     CHECK(field.persistId == StringView("InspectorProbeComponent/Rendering/brightness"));
     CHECK(!field.subduedName);
     CHECK(!field.nameNote.text.IsValid());
+    CHECK(!field.nameWarning.text.IsValid() && !field.nameWarningIsError);
     const ui::PropertyGridItem trail = Describe(source, source.ChildKey(rendering, count - 2));
     CHECK(trail.persistId == StringView("InspectorProbeComponent/Rendering/Trail"));
     CHECK(trail.subduedName);
     CHECK(trail.nameNote.text.SourcePattern() == StringView("R: Roughness"));
+    CHECK(trail.nameWarning.text.SourcePattern() == StringView("Turn off sRGB"));
+    CHECK(trail.nameWarningIsError);
     const uint64 last = source.ChildKey(rendering, count - 1);
     CHECK(Describe(source, last).persistId == StringView("InspectorProbeComponent/Rendering/Last"));
     CHECK(source.ChildCount(last) == 1u);

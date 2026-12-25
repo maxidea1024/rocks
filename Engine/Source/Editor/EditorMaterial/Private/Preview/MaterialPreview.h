@@ -60,7 +60,11 @@ enum class MaterialPreviewNotice : uint8 {
     // 마지막 변경을 보이지 못해 앞의 모습을 보이고 있다(50.4절).
     OldVersion,
     // Live Update가 꺼져 있다(12.4절).
-    LiveUpdateOff
+    LiveUpdateOff,
+    // 저장된 판을 보인다(15.5c절). 저장한 적이 없다, 저장할 수 없다, 가리키는 에셋이 없다.
+    SavedNoFile,
+    SavedReadOnly,
+    SavedMissingReference
 };
 
 // 보일 머티리얼에서 미리보기가 읽는 값이다.
@@ -70,6 +74,8 @@ struct MaterialPreviewValues {
     MaterialDomain domain = MaterialDomain::Surface;
     // None이 아니면 에셋 대신 도형의 기본 머티리얼을 보이고 이 까닭을 알린다.
     MaterialPreviewProblem problem = MaterialPreviewProblem::None;
+    // 창이 아는 까닭이다. None이 아니면 미리보기가 스스로 찾은 것보다 앞선다.
+    MaterialPreviewNotice notice = MaterialPreviewNotice::None;
 
     friend bool operator==(const MaterialPreviewValues&,
                            const MaterialPreviewValues&) noexcept = default;

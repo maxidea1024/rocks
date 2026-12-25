@@ -136,6 +136,10 @@ bool ShellAppliedEdits::HasUnapplied(AssetId asset) const noexcept {
     return edits_.HasUnapplied(asset);
 }
 
+UnshownEditsReason ShellAppliedEdits::WhyUnshown(AssetId asset) const noexcept {
+    return edits_.WhyUnshown(asset);
+}
+
 Result<void> ShellAppliedEdits::SetShownWhileEditing(AssetId asset, bool isShown) noexcept {
     return edits_.SetShownWhileEditing(asset, isShown);
 }

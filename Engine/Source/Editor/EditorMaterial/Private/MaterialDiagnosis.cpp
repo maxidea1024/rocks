@@ -175,7 +175,7 @@ Result<void> MaterialDiagnosis::RefreshTitles(Findings& findings) const noexcept
     }
 
     ObjectRegistry& registry = sources_.packages.Registry();
-    auto borrow = registry.Resolve<Material>(sources_.packages.Access(), sources_.material);
+    auto borrow = registry.Resolve<Material>(sources_.packages.Access(), root_);
     auto material = borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
     if (!material) {
         return Result<void>::Failure(material.Error());
@@ -282,7 +282,7 @@ Result<void> MaterialDiagnosis::AddShaderErrors(const Findings& translated,
                                                 Span<const MaterialErrorLine> errors,
                                                 Findings& out) const noexcept {
     ObjectRegistry& registry = sources_.packages.Registry();
-    auto borrow = registry.Resolve<Material>(sources_.packages.Access(), sources_.material);
+    auto borrow = registry.Resolve<Material>(sources_.packages.Access(), root_);
     auto material = borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
     if (!material) {
         return Result<void>::Failure(material.Error());
@@ -387,6 +387,7 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged, Findings
     }
 
     asset_ = prepared.RootId();
+    root_ = prepared.RootObject();
     const nodegraph::GraphDocument& document = prepared.Root()->graph;
     if (!HasMaterialOutput(document, *names)) {
         // 번역기는 이 경우를 내부 오류와 구별하지 않으므로 먼저 본다.

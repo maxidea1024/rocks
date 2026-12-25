@@ -12,6 +12,7 @@
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/AssetEditing/AssetPreSaveHook.h>
@@ -21,6 +22,7 @@
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/AssetKindToken.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
+#include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <Object/AssetId.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -55,6 +57,14 @@ class ShellHostProfile;
 struct MaterialPlatforms;
 struct PanelSelfCheckContext;
 
+// 인스턴스 창이 번역하는 대상이다. 읽지 못한 것은 비었다.
+struct MaterialInstanceTargets {
+    // 셰이더 오류를 보는 대상이다.
+    Optional<material::MaterialTranslationTarget> material{};
+    // Platform Stats가 견주는 형식이다.
+    SharedPtr<const MaterialPlatforms> platforms{};
+};
+
 // MaterialInstance의 셸 등록이다(Docs/Design/MaterialEditor 15.5절): 에셋 종류(부모 없는 새
 // 인스턴스를 만든다), 인스턴스 창, 저장 전 참조 맞춤, 창의 명령과 툴바, 머티리얼과 인스턴스의 에셋
 // 메뉴 Create Material Instance다. MaterialEditorRegistration이 갖고 부른다. 소유 스레드 전용이다.
@@ -79,8 +89,9 @@ public:
         // 미리보기 조명을 저장할 모듈이다(없으면 그 창에만 남는다).
         EditorViewportModuleApi* viewports = nullptr;
         const MaterialSettingsOpener* openSettings = nullptr;
-        // Platform Stats의 형식을 창마다 읽는다(읽지 못하면 null)과 고른 것이다.
-        Delegate<SharedPtr<const MaterialPlatforms>(ShellHostProfile*)> platforms{};
+        // 번역 대상과 Platform Stats의 형식을 창마다 읽는다.
+        Delegate<MaterialInstanceTargets(ShellHostProfile*)> targets{};
+        // Platform Stats에서 고른 형식이다.
         MaterialPlatformChoice* platformChoice = nullptr;
     };
 

@@ -5,6 +5,7 @@
 #include "MaterialInstanceDetails.h"
 
 #include "../EditorMaterialLog.h"
+#include "../MaterialEditorCVars.h"
 #include "../Parameters/MaterialParameterList.h"
 #include "MaterialInstanceEditing.h"
 #include "MaterialInstanceRow.h"
@@ -271,7 +272,7 @@ struct MaterialInstanceDetails::RowBatch {
 };
 
 MaterialInstanceDetails::MaterialInstanceDetails(Allocator& allocator) noexcept
-    : allocator_(allocator), groups_(allocator), shown_(allocator) {
+    : allocator_(allocator), groups_(allocator), shown_(allocator), textures_(allocator) {
 }
 
 MaterialInstanceDetails::~MaterialInstanceDetails() noexcept {
@@ -394,7 +395,7 @@ void MaterialInstanceDetails::Update() noexcept {
     }
 
     const uint64 revision = args_.editing->Document().Revision();
-    if (revision == seenRevision_) {
+    if (revision == seenRevision_ && !textures_.HasChanges(*args_.packages)) {
         return;
     }
 
@@ -409,7 +410,8 @@ void MaterialInstanceDetails::Update() noexcept {
                   now.unknownOverrides == shown_.unknownOverrides && now.error == shown_.error &&
                   now.hasParent == shown_.hasParent;
     for (usize index = 0; isSame && index < now.rows.Size(); ++index) {
-        isSame = now.rows[index] == shown_.rows[index];
+        isSame =
+            now.rows[index] == shown_.rows[index] && now.findings[index] == shown_.findings[index];
     }
 
     if (!isSame) {
@@ -626,6 +628,16 @@ Result<void> MaterialInstanceDetails::AppendParameterRow(usize row,
         }
 
         made.nameNote = Move(note.Value());
+        const MaterialTextureFinding& finding = shown_.findings[row];
+        if (finding.problem != MaterialTextureProblem::None) {
+            made.nameWarning = DescribeMaterialTextureFinding(finding);
+            made.nameWarningIsError = finding.IsError();
+            // 줄에서는 잘릴 수 있다.
+            made.toolTip = Text::Format(
+                Text(InstanceDescribedText),
+                {{"Description", made.nameWarning.Clone()}, {"Place", Move(made.toolTip)}});
+        }
+
         break;
     }
     case MaterialInstanceCell::Curve:
@@ -965,7 +977,35 @@ Result<SharedPtr<ui::Element>> MaterialInstanceDetails::MakeSaveRow(Allocator& a
     return ElementResult::Success(SharedPtr<ui::Element>(stack.Value()));
 }
 
-Result<void> MaterialInstanceDetails::ReadShownState(ShownState& out) const noexcept {
+Result<void> MaterialInstanceDetails::CheckTextures(ShownState& out) noexcept {
+    const Span<const MaterialInstanceRow> rows = args_.editing->Rows();
+    // 끄는 동안에는 텍스처가 바뀌지 않는다.
+    const bool isKept = args_.editing->IsDragging() && shown_.findings.Size() == rows.Size();
+    const bool isChecked = ChecksMaterialInstanceTextures();
+    Array<AssetId> used(allocator_);
+    for (usize index = 0; index < rows.Size(); ++index) {
+        MaterialTextureFinding finding;
+        if (isKept) {
+            finding = shown_.findings[index];
+        } else if (isChecked && out.rows[index]) {
+            auto checked =
+                CheckMaterialInstanceTexture(*args_.packages, *args_.catalog, rows[index], used);
+            if (!checked) {
+                return Result<void>::Failure(checked.Error());
+            }
+
+            finding = checked.Value();
+        }
+
+        if (auto added = out.findings.TryPushBack(finding); !added) {
+            return added;
+        }
+    }
+
+    return isKept ? Result<void>::Success() : textures_.Track(*args_.packages, used.View());
+}
+
+Result<void> MaterialInstanceDetails::ReadShownState(ShownState& out) noexcept {
     const MaterialInstanceEditing& editing = *args_.editing;
     const MaterialInstanceFilter& filter = args_.filter;
     for (const MaterialInstanceRow& row : editing.Rows()) {
@@ -982,7 +1022,7 @@ Result<void> MaterialInstanceDetails::ReadShownState(ShownState& out) const noex
     out.unknownOverrides = editing.UnknownOverrideCount();
     out.error = editing.ListError();
     out.hasParent = HasParent();
-    return Result<void>::Success();
+    return CheckTextures(out);
 }
 
 bool MaterialInstanceDetails::IsShown(usize row) const noexcept {

@@ -7,6 +7,7 @@
 #include <Base/NumericLimits.h>
 #include <Config/CVar.h>
 #include <Config/ConfigContext.h>
+#include <Core/Move.h>
 
 namespace rocks::editor {
 
@@ -20,6 +21,12 @@ constinit CVar<int32> MaxDerivedInstancesVar =
               "no limit (UE r.MaterialEditor.MaxDerivedMaterialInstances).")
         .Range(-1, NumericLimits<int32>::Max());
 
+constinit CVar<bool> CheckInstanceTexturesVar =
+    cvar::Var("material_editor.check_instance_textures", true)
+        .Help("Warns in the material instance editor about textures that do not fit their "
+              "parameters. Turn it off if changing textures is slow (UE "
+              "r.MaterialEditor.EnableTextureValidation).");
+
 } // namespace
 
 Result<void> RegisterMaterialEditorCVars(config::ConfigContext& context) noexcept {
@@ -28,7 +35,12 @@ Result<void> RegisterMaterialEditorCVars(config::ConfigContext& context) noexcep
         return region;
     }
 
-    return context.Register(MaxDerivedInstancesVar);
+    Result<void> limit = context.Register(MaxDerivedInstancesVar);
+    return limit ? context.Register(CheckInstanceTexturesVar) : Move(limit);
+}
+
+bool ChecksMaterialInstanceTextures() noexcept {
+    return config::detail::CurrentBinding().snapshot == nullptr || CheckInstanceTexturesVar.Get();
 }
 
 usize MaxMaterialDerivedInstances() noexcept {

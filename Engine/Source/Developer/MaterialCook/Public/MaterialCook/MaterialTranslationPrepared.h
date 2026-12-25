@@ -66,6 +66,11 @@ public:
         return root_;
     }
 
+    // 루트 Material의 객체다(Prepare 성공 뒤에만 — 그 전에는 null).
+    ObjectHandle RootObject() const noexcept {
+        return rootObject_;
+    }
+
     AssetId RootId() const noexcept {
         return rootId_;
     }
@@ -140,6 +145,7 @@ private:
     bool instance_ = false;
     Borrow<Material> borrow_;
     const Material* root_ = nullptr;
+    ObjectHandle rootObject_{};
     AssetId rootId_{};
     MaterialCookSources sources_;
     Array<material::MaterialStaticParameterValue> statics_;

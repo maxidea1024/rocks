@@ -1,6 +1,7 @@
 #include <EditorViewport/EditorPreviewViewport.h>
 
 #include "EditorViewportLog.h"
+#include "PreviewAlertStrip.h"
 #include "PreviewLightArrow.h"
 #include "PreviewPostProcess.h"
 #include "ViewportTextBox.h"
@@ -119,6 +120,10 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
         return made;
     }
 
+    if (auto made = BuildAlert(); !made) {
+        return made;
+    }
+
     view_ = Move(view.Value());
     toolBarHost_ = Move(host.Value());
     hint_ = Move(hint.Value());
@@ -164,6 +169,10 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
 
     if (built) {
         built = TryAddChild(banner_);
+    }
+
+    if (built) {
+        built = TryAddChild(alert_->Root());
     }
 
     if (!built) {
@@ -308,6 +317,35 @@ void EditorPreviewViewport::SetBanner(Text&& text) noexcept {
 
 bool EditorPreviewViewport::IsBannerShown() const noexcept {
     return banner_ && banner_->GetVisibility() != ui::Visibility::Collapsed;
+}
+
+Result<void> EditorPreviewViewport::BuildAlert() noexcept {
+    auto strip = UniquePtr<PreviewAlertStrip>::TryMake(allocator_, allocator_, shaper_);
+    if (!strip) {
+        return Result<void>::Failure(strip.Error());
+    }
+
+    if (auto built = strip.Value()->Build(); !built) {
+        return built;
+    }
+
+    alert_ = Move(strip.Value());
+    return Result<void>::Success();
+}
+
+void EditorPreviewViewport::SetAlert(EditorPreviewAlert&& alert) noexcept {
+    if (!alert_) {
+        return;
+    }
+
+    if (auto shown = alert_->Show(Move(alert)); !shown) {
+        Log::Warning(LogEditorViewport, "The preview alert could not be shown ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
+bool EditorPreviewViewport::IsAlertShown() const noexcept {
+    return alert_ && alert_->IsShown();
 }
 
 Result<void> EditorPreviewViewport::BuildCornerBox(CornerBox& corner) noexcept {
@@ -689,15 +727,35 @@ Result<void> EditorPreviewViewport::Arrange(const ui::Geometry& geometry) noexce
             size, PreviewOffset((width - size.x) * 0.5f, bar + (below - size.y) * 0.5f), {}, {}));
     }
 
-    float top = bar;
-    if (arranged && IsBannerShown()) {
-        const float height = math::Min(banner_->GetDesiredSize().y, below);
-        arranged = banner_->ArrangeIfNeeded(
-            geometry.MakeChild({width, height}, PreviewOffset(0, bar), {}, {}));
+    if (!arranged) {
+        return arranged;
+    }
+
+    const Result<float> top = ArrangeStrips(geometry, bar);
+    return top ? ArrangeCorners(geometry, top.Value()) : Result<void>::Failure(top.Error());
+}
+
+Result<float> EditorPreviewViewport::ArrangeStrips(const ui::Geometry& geometry,
+                                                   float top) noexcept {
+    ui::Element* const strips[] = {IsBannerShown() ? banner_.Get() : nullptr,
+                                   IsAlertShown() ? alert_->Root().Get() : nullptr};
+    for (ui::Element* strip : strips) {
+        if (strip == nullptr) {
+            continue;
+        }
+
+        const float height =
+            math::Min(strip->GetDesiredSize().y, math::Max(geometry.size.y - top, 0.0f));
+        if (auto arranged = strip->ArrangeIfNeeded(
+                geometry.MakeChild({geometry.size.x, height}, PreviewOffset(0, top), {}, {}));
+            !arranged) {
+            return Result<float>::Failure(arranged.Error());
+        }
+
         top += height;
     }
 
-    return arranged ? ArrangeCorners(geometry, top) : Move(arranged);
+    return Result<float>::Success(top);
 }
 
 EditorPreviewHint EditorPreviewViewport::CurrentHint() const noexcept {

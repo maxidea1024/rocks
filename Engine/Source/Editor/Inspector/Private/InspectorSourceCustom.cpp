@@ -361,6 +361,8 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
         const InspectorCustomRow& field = Customs()[node.pathCustom].row;
         out.subduedName = field.subdued;
         out.nameNote = field.nameNote.Clone();
+        out.nameWarning = field.nameWarning.Clone();
+        out.nameWarningIsError = field.nameWarningIsError;
         out.filterText = field.filterText.SourcePattern();
         if (out.filterText.IsEmpty() && field.name.IsValid()) {
             out.filterText = node.displayName.View();
@@ -397,6 +399,8 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
     out.toolTip = row.toolTip.Clone();
     out.subduedName = row.subdued;
     out.nameNote = row.nameNote.Clone();
+    out.nameWarning = row.nameWarning.Clone();
+    out.nameWarningIsError = row.nameWarningIsError;
     // 되돌리기 화살표는 reset이 있고 resetVisible(비면 참)일 때다(29장 ST6d5 — UE
     // OverrideResetToDefault).
     out.customResetVisible = false;

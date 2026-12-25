@@ -24,6 +24,7 @@ MaterialTranslationPrepared::~MaterialTranslationPrepared() = default;
 void MaterialTranslationPrepared::Clear() noexcept {
     instance_ = false;
     root_ = nullptr;
+    rootObject_ = {};
     borrow_ = Borrow<Material>();
     rootId_ = AssetId{};
     statics_.Clear();
@@ -104,6 +105,7 @@ Result<void> MaterialTranslationPrepared::Prepare(const MaterialCookGatherContex
 
     borrow_ = Move(borrowed.Value());
     root_ = pointer.Value();
+    rootObject_ = root;
     rootId_ = rootId.Value();
     return Result<void>::Success();
 #endif

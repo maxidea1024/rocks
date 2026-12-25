@@ -1,5 +1,7 @@
 #include "ShellUnsavedEditsTestSupport.h"
 
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
+
 // 저장하지 않은 에셋 변경 보이기의 시험이다(Docs/Design/RocksStrata 50.6절): 상태마다 하는 일,
 // 고치는 도중과 앞의 것을 기다리는 동안의 합치기, 실패 뒤 다시, 사본 파일 지우기.
 #if ROCKS_WITH_EDITOR_DATA
@@ -8,6 +10,7 @@ namespace shell_unsaved_edits_tests_file {
 
 using namespace rocks;
 using namespace rocks::shell_unsaved_edits_test;
+using editor::UnshownEditsReason;
 
 bool CopyPath(StringView path, String& out) noexcept {
     return out.TryAssign(path).IsOk();
@@ -340,6 +343,9 @@ TEST(ShellUnsavedEdits_SkipsUnshowable) {
     REQUIRE(rig.Packages().Find(FixedId(NewEditId))->dirty);
     REQUIRE(rig.Edit(OtherEditId, 5));
     REQUIRE(rig.Packages().MarkWriteProtected(FixedId(OtherEditId)));
+    CHECK(edits.WhyUnshown(FixedId(NewEditId)) == UnshownEditsReason::NoFile);
+    CHECK(edits.WhyUnshown(FixedId(OtherEditId)) == UnshownEditsReason::ReadOnly);
+    CHECK(edits.WhyUnshown(FixedId(HeroEditId)) == UnshownEditsReason::None);
     CHECK(!edits.HasPendingWork());
     edits.Tick();
     CHECK(rig.host.useCalls == 0 && rig.host.refreshCalls == 0 && rig.CopyCount() == 0);
@@ -347,6 +353,7 @@ TEST(ShellUnsavedEdits_SkipsUnshowable) {
     // 처음 저장한 다음부터는 보인다.
     REQUIRE(rig.Save(NewEditId));
     REQUIRE(rig.Edit(NewEditId, 6));
+    CHECK(edits.WhyUnshown(FixedId(NewEditId)) == UnshownEditsReason::None);
     edits.Tick();
     CHECK(rig.host.useCalls == 1 && !rig.host.PathOf(NewEditId).IsEmpty());
 }
@@ -700,7 +707,10 @@ TEST(ShellUnsavedEdits_RefusesToApplyBrokenReferences) {
     edits.Start();
     REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), true));
     CHECK(!edits.HasPreview(hero));
+    // 고친 것이 없으면 저장된 판이 곧 지금 판이다.
+    CHECK(edits.WhyUnshown(hero) == UnshownEditsReason::None);
     REQUIRE(rig.Packages().MarkDirty(hero));
+    CHECK(edits.WhyUnshown(hero) == UnshownEditsReason::MissingReference);
     CHECK(edits.ShowApplied(hero).Error() == ErrorCode::DependencyFailed);
     CHECK(edits.HasUnapplied(hero) && rig.host.copies.IsEmpty());
 }

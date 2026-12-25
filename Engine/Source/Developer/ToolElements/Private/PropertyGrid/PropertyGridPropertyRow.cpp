@@ -35,8 +35,14 @@ constexpr usize NameSlot = 0;
 constexpr usize ValueSlot = 1;
 // 배열 머리 버튼 아이콘·원소 메뉴 화살표 크기다(UE PropertyWindow 버튼 12).
 constexpr Vec2 RowIconSize{12, 12};
+// 이름 아래 경고의 표지와 글 사이다.
+constexpr float NameWarningGap = 4;
 // 비활성 이름·값의 흐림이다(UE 비활성 전경 — 편집 조건 끔·enabled 거짓).
 constexpr float DisabledOpacity = 0.45f;
+
+bool HasGridText(const PropertyGridText& text) noexcept {
+    return text.text.IsValid() && !text.text.IsEmpty();
+}
 
 SplitterStyle GridSplitterStyle() noexcept {
     // 손잡이 두께 1·판정 5, 보통·올림 모두 Recessed(색이 바뀌지 않는다 — UE DetailsView.Splitter).
@@ -251,24 +257,70 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
     // 넘치면 끝을 "…"로 줄인다(35.3절 — 이름 칸 폭은 분할선이 정한다).
     label.Value()->SetEllipsisMarker(grid.EllipsisMarker());
     name_ = label.Value();
-    if (!item.nameNote.text.IsValid() || item.nameNote.text.IsEmpty()) {
+    if (!HasGridText(item.nameNote) && !HasGridText(item.nameWarning)) {
         return Result<SharedPtr<Element>>::Success(label.Value());
     }
 
-    auto note = MakeGridLabel(allocator, grid.SharedShaper(), item.nameNote.text, Typeface::Regular,
-                              ColorRef{ColorSource::SubduedForeground});
     auto lines = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
-    if (!note || !lines) {
-        return Result<SharedPtr<Element>>::Failure(!note ? note.Error() : lines.Error());
+    if (!lines) {
+        return Result<SharedPtr<Element>>::Failure(lines.Error());
     }
 
-    note.Value()->SetEllipsisMarker(grid.EllipsisMarker());
     auto built = lines.Value()->TryAddSlot(label.Value(), {});
-    if (built) {
+    if (built && HasGridText(item.nameNote)) {
+        auto note = MakeGridLabel(allocator, grid.SharedShaper(), item.nameNote.text,
+                                  Typeface::Regular, ColorRef{ColorSource::SubduedForeground});
+        if (!note) {
+            return Result<SharedPtr<Element>>::Failure(note.Error());
+        }
+
+        note.Value()->SetEllipsisMarker(grid.EllipsisMarker());
         built = lines.Value()->TryAddSlot(note.Value(), {});
     }
 
+    if (built && HasGridText(item.nameWarning)) {
+        auto warning = MakeNameWarning(grid, item);
+        if (!warning) {
+            return warning;
+        }
+
+        built = lines.Value()->TryAddSlot(warning.Value(), {});
+    }
+
     return built ? Result<SharedPtr<Element>>::Success(lines.Value())
+                 : Result<SharedPtr<Element>>::Failure(built.Error());
+}
+
+Result<SharedPtr<Element>>
+PropertyGridPropertyRow::MakeNameWarning(PropertyGrid& grid,
+                                         const PropertyGridItem& item) noexcept {
+    Allocator& allocator = grid.GridAllocator();
+    const ThemeSlot color = item.nameWarningIsError ? ThemeSlot::Error : ThemeSlot::Warning;
+    auto label = MakeGridLabel(allocator, grid.SharedShaper(), item.nameWarning.text,
+                               Typeface::Regular, ColorRef::FromTheme(color));
+    auto icon = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto line = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
+    if (!label || !icon || !line) {
+        return Result<SharedPtr<Element>>::Failure(!label  ? label.Error()
+                                                   : !icon ? icon.Error()
+                                                           : line.Error());
+    }
+
+    label.Value()->SetEllipsisMarker(grid.EllipsisMarker());
+    icon.Value()->SetDesiredSize(RowIconSize);
+    auto built = icon.Value()->SetStyleBrush(StyleBrush::Svg(
+        item.nameWarningIsError ? icons::Error : icons::Warning, RowIconSize, color));
+    if (built) {
+        built = line.Value()->TryAddSlot(icon.Value(), {.alignment = StackAlignment::Center});
+    }
+
+    if (built) {
+        built = line.Value()->TryAddSlot(label.Value(), {.rule = StackSizeRule::Fill,
+                                                         .before = NameWarningGap,
+                                                         .alignment = StackAlignment::Center});
+    }
+
+    return built ? Result<SharedPtr<Element>>::Success(line.Value())
                  : Result<SharedPtr<Element>>::Failure(built.Error());
 }
 

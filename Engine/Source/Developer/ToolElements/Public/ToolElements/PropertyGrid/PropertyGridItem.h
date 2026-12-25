@@ -89,6 +89,11 @@ struct PropertyGridItem {
     PropertyGridText displayName{};
     // 이름 아래에 흐리게 보이는 글이다(여러 줄이 된다). 비면 없다. 검색하지 않는다.
     PropertyGridText nameNote{};
+    // 값에 고칠 것이 있을 때 이름 아래(nameNote 다음)에 경고 표지와 함께 보이는 한 줄이다. 넘치면
+    // 줄이므로 다 보이는 글은 toolTip에도 넣는다. 비면 없다. 검색하지 않는다.
+    PropertyGridText nameWarning{};
+    // nameWarning이 오류인가다(값을 아예 쓸 수 없다). 표지와 글의 색이 다르다.
+    bool nameWarningIsError = false;
     // 이름을 흐리게 그린다. 고칠 수 있지만 지금은 쓰이지 않는 값이다. 꺼진 항목과 다르다.
     bool subduedName = false;
     StringView internalName{};

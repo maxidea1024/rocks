@@ -11,6 +11,7 @@
 #include "../Preview/MaterialPreview.h"
 #include "MaterialInstanceDetails.h"
 #include "MaterialInstanceEditing.h"
+#include "MaterialInstanceErrors.h"
 #include "MaterialInstancePreview.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -66,7 +67,7 @@ MaterialInstanceWindow::~MaterialInstanceWindow() noexcept {
     Release();
 }
 
-Result<void> MaterialInstanceWindow::Build(const MaterialInstanceWindowArgs& args) noexcept {
+Result<void> MaterialInstanceWindow::Build(MaterialInstanceWindowArgs&& args) noexcept {
     if (args.editor == nullptr || args.extensions == nullptr || !args.commandSet ||
         args.catalog == nullptr || args.preferences == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -98,6 +99,7 @@ Result<void> MaterialInstanceWindow::Build(const MaterialInstanceWindowArgs& arg
 
     preferences_ = args.preferences;
     catalog_ = args.catalog;
+    openAsset_ = Move(args.openAsset);
     asset_ = document->GetAssetId();
     instance_ = editor.details.object;
     Result<void> built = BuildDetails(args);
@@ -107,6 +109,10 @@ Result<void> MaterialInstanceWindow::Build(const MaterialInstanceWindowArgs& arg
 
     if (built) {
         built = BuildPlatformStats(args);
+    }
+
+    if (built) {
+        built = BuildErrors(args);
     }
 
     if (built) {
@@ -356,6 +362,8 @@ void MaterialInstanceWindow::Release() noexcept {
         platformStats_->Release();
     }
 
+    errors_.Reset();
+    openAsset_ = {};
     // 적던 값을 놓으며 쓸 수 있어 편집보다 세부를 먼저 놓는다.
     if (details_) {
         details_->Stop();
@@ -389,14 +397,16 @@ void MaterialInstanceWindow::Update() noexcept {
         values.problem = MaterialPreviewProblem::MissingParent;
     }
 
+    values.notice = PreviewNotice();
     preview_->SetValues(values);
     preview_->Update();
+    UpdateErrors();
     UpdatePlatformStats();
 }
 
 bool MaterialInstanceWindow::NeedsFrames() const noexcept {
-    return !released_ &&
-           (editing_->HasPending() || preview_->NeedsFrames() || PlatformStatsNeedFrames());
+    return !released_ && (editing_->HasPending() || preview_->NeedsFrames() ||
+                          PlatformStatsNeedFrames() || WantsErrors());
 }
 
 bool MaterialInstanceWindow::ShowsInactive() const noexcept {

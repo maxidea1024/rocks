@@ -12,6 +12,18 @@ namespace rocks::editor {
 class AssetEditing;
 class ShellUnsavedEdits;
 
+// 저장하지 않은 편집을 viewport에 보일 수 없는 까닭이다. 저장된 판이 보인다.
+enum class UnshownEditsReason : uint8 {
+    // 보이거나, 보일 편집이 없다.
+    None,
+    // 한 번도 저장하지 않았거나 파일이 사라졌다.
+    NoFile,
+    // 저장할 수 없는 파일이다(쓰기 보호한 콘텐츠, 더 새 버전이 쓴 파일).
+    ReadOnly,
+    // 가리키는 에셋을 찾지 못했다.
+    MissingReference
+};
+
 // 적용해야 레벨에 보이는 편집기(머티리얼·머티리얼 함수)가 쓰는 셸 서비스다(Docs/Design/
 // MaterialEditor 12.4절). 에셋마다 적용한 상태를 떠 두었다가 되돌리고, 화면에 보이는 일은
 // ShellUnsavedEdits에 시킨다. 편집기는 AssetEditorArgs::appliedEdits로 받는다.
@@ -37,6 +49,10 @@ public:
     // asset을 붙잡은 편집기에 적용하지 않은 편집이 있는가다(붙잡지 않았으면 거짓). 그 에셋을 읽는
     // 다른 편집기(머티리얼 인스턴스 창)가 적용할 때까지 기다리는 데 쓴다.
     bool HasUnapplied(AssetId asset) const noexcept;
+
+    // asset의 저장하지 않은 편집이 화면에 보이지 않는 까닭이다. 편집이 바로 보이는 에셋(머티리얼
+    // 인스턴스)의 창이 저장된 판을 보인다고 알리는 데 쓴다. 열리지 않은 에셋이면 None이다.
+    UnshownEditsReason WhyUnshown(AssetId asset) const noexcept;
 
     // asset의 값을 끄는 도중에도 화면에 보인다(Docs/Design/RocksStrata 50장 STD320). 편집이 바로
     // 보이는 에셋(머티리얼 인스턴스)의 창이 여는 동안 켜고 닫을 때 끈다. 사본을 하나씩 쿠킹하므로

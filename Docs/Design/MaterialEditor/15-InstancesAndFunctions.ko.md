@@ -6,7 +6,7 @@
 
 머티리얼 인스턴스, 머티리얼 함수(레이어·레이어 혼합 포함), 함수 인스턴스를 편집하는 창을 더한다. Hierarchy 콤보와 Layer Parameters 탭도 여기서 넣는다. 데이터와 쿠킹은 [MaterialSystem](../MaterialSystem/README.ko.md) MS6(인스턴스)·MS7(레이어)이 끝냈다. 이 장은 화면과 편집이다.
 
-상태: 개정 6(2026-12-26 — ME9b4 구현 반영: 끄는 동안의 사본, 묶음의 복사와 붙여 넣기, 거르기).
+상태: 개정 10(2026-12-26 — ME9c3 구현 반영: 셰이더 오류의 띠, 텍스처 줄의 경고, 저장된 판의 알림).
 
 ### 15.1 확인한 UE 5.8 사실
 
@@ -101,7 +101,7 @@
 |---|---|---|
 | ME9a | 파라미터 목록(15.4절) — 구현 | 함수·레이어·static switch가 있는 머티리얼에서 목록과 보임이 기대와 같다 |
 | ME9b | 인스턴스 창: 파라미터, General, 부모 바꾸기, 거르기, 묶음 메뉴, Save Sibling·Save Child, 미리보기, 새로 만들기, 저장 전 참조 맞춤(15.5절). 넷으로 나눈다: b1 줄과 대리 문서와 쓰기(구현), b2 세부 패널(구현), b3 창과 미리보기와 새로 만들기(구현), b4 끌기의 실시간 반영과 복사·붙여넣기와 거르기(구현) | 값을 덮고 되돌리고 저장한다. 레벨에 바로 보인다 |
-| ME9c | 셋으로 나눈다: c1 Hierarchy 콤보(구현 — 15.5a절), c2 Platform Stats 탭(인스턴스 자기와 파생 인스턴스의 열)(구현 — 15.5b절), c3 viewport 글과 저장한 판을 보이는 띠(15.5절 9·13) | 부모와 자식을 콤보로 연다 |
+| ME9c | 셋으로 나눈다: c1 Hierarchy 콤보(구현 — 15.5a절), c2 Platform Stats 탭(인스턴스 자기와 파생 인스턴스의 열)(구현 — 15.5b절), c3 셰이더 오류의 띠와 텍스처 줄의 경고와 저장된 판의 알림(구현 — 15.5c절) | 부모와 자식을 콤보로 연다 |
 | ME9d1 | 함수 창의 바탕: 부르는 쪽의 핀과 참조 표, 타입이 다른 미리보기 사본, 임시 머티리얼의 번역(15.6절) | 텍스처를 더하고 입력을 지운 함수를 적용해도 부르는 머티리얼이 쿠킹된다 |
 | ME9d2 | 함수 창: 진단, 출력 고르기, 물음, 도는 호출, 핀 맞추기, 새로 만들기(15.6절) | 함수를 고치고 Apply하면 부르는 머티리얼이 바뀐다 |
 | ME9e | 함수 인스턴스 창(15.7절) | 값을 덮고 Apply하면 부르는 머티리얼이 바뀐다 |
@@ -179,11 +179,11 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
    - 커브 atlas의 행은 번호 대신 커브의 참조를 적는다. UE는 번호를 적어서 atlas가 다르면 엉뚱한 커브가 된다. 읽을 때는 둘 다 받는다.
    - 묶음 메뉴에는 Enable All Parameters·Disable All Parameters도 있다. 끈 줄의 값은 창이 열린 동안 기억한다(MED106).
 8. **미리보기.** `MaterialPreview`에 인스턴스를 보인다. 인스턴스는 편집이 바로 쿠킹되므로 따로 미리보기 에셋을 두지 않는다. 처음 메시는 인스턴스의 것, 부모 사슬의 것, 저장한 도형 순이다. `MaterialInstance::preview`(EditorOnly, 메시 하나)를 더한다.
-9. **viewport 글.** 이 인스턴스의 셰이더에 오류가 있으면 띠에 보인다. static 변형이면 "This material instance has errors."와 첫 오류이고, 아니면 "The parent material has errors."와 부모를 여는 링크다. 덮은 텍스처의 샘플러 종류나 sRGB가 맞지 않거나 텍스처를 쓸 수 없으면 그 줄에 경고 표지와 까닭을 보인다. UE는 viewport에만 쓴다. 줄에서 보이면 고칠 것을 바로 찾는다.
+9. **viewport 글.** 이 인스턴스의 셰이더에 오류가 있으면 띠에 보인다. static 변형이면 "This material instance has errors."와 첫 오류이고, 아니면 "The parent material has errors."와 부모를 여는 링크다. 덮은 텍스처의 샘플러 종류나 sRGB가 맞지 않거나 텍스처를 쓸 수 없으면 그 줄에 경고 표지와 까닭을 보인다. UE는 viewport에만 쓴다. 줄에서 보이면 고칠 것을 바로 찾는다. 자세한 것은 15.5c절이다.
 10. **Platform Stats.** 14장의 표를 인스턴스로 만든다. 머티리얼 창의 표에는 파생 인스턴스를 더할 수 있다. 자세한 것은 15.5b절이다.
 11. **여러 인스턴스.** 같은 에셋은 창 하나다. 여러 에셋을 한 창에서 함께 고치는 것은 UE에도 없다(Bulk Edit는 Asset Browser의 일이다).
 12. **저장 전 참조 맞춤.** 레이어 스택을 덮은 인스턴스는 레이어 함수의 텍스처와 컬렉션을 스스로 갖고 있어야 쿠킹된다. `MaterialInstance`의 저장 전 hook에서 `SyncMaterialInstanceReferences`를 부른다. 저장하지 않은 사본을 넘길 때도 같은 hook이 돈다(5.4절). 텍스처 override는 원래 Hard 참조라 할 일이 없다.
-13. **미리보기에 닿지 못할 때**(ME9c)**.** 읽기 전용이거나 찾지 못한 참조가 있는 패키지는 저장하지 않은 사본을 넘기지 못한다(`ShellUnsavedEdits::CanCopy`). 창은 띠에 "The preview shows the saved version."과 까닭을 보인다.
+13. **미리보기에 닿지 못할 때**(ME9c)**.** 읽기 전용이거나 찾지 못한 참조가 있는 패키지는 저장하지 않은 사본을 넘기지 못한다(`ShellUnsavedEdits::CanCopy`). 창은 미리보기의 알림 글에 저장된 판을 보인다는 것과 까닭을 보인다(15.5c절).
 14. **undo의 단위.** 부모 바꾸기, 묶음의 모두 켜기·끄기, 붙여 넣기, 남은 override 지우기, 레이어 스택의 첫 복사와 그것을 부른 편집, 레이어 지우기와 그 레이어의 override 지우기가 저마다 undo 하나다.
 15. **새로 만들기**(ME9b3).
    - Asset Browser의 Add 메뉴에 Material Instance가 있다. 부모 없는 인스턴스를 만든다. 부모는 창의 Parent 칸에서 고른다.
@@ -318,6 +318,27 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 - 파라미터 컬렉션 override는 UE처럼 데이터만 있고 렌더에 닿지 않는다(MaterialSystem 12.9절). 닿지 않는 칸은 보이지 않는다.
 - Diff 메뉴는 NG7 뒤에 한다(4.1절).
 
+### 15.5c ME9c3 세부 — 오류와 경고
+
+- **셰이더 오류의 띠.** 미리보기 툴바 아래에 오류 아이콘, 글 두 줄, 링크가 있는 띠가 뜬다(`EditorPreviewViewport::SetAlert`, RocksStrata 48.4절 4). UE는 컴파일 오류를 모두 작은 빨간 글로 장면 위에 그린다(`FMaterialInstanceEditor::DrawMessages`). 밝은 배경에서 읽기 어렵고, 오류가 부모의 것인지 알 수 없다.
+  - 첫 줄은 셰이더의 주인에 따라 다르다. 이 인스턴스가 static 변형이면 "This material instance has errors."이고, 아니면 "The parent material has errors."다. 둘째 줄은 첫 오류의 "노드: 글"이고 더 있으면 "(and N more)"가 붙는다. 넘치면 줄이고 툴팁이 모두 보인다.
+  - 링크 "Open 이름"은 셰이더의 주인을 연다. 주인은 부모 사슬에서 가장 가까운 static 변형이고, 없으면 맨 위 머티리얼이다. 바로 위의 부모가 셰이더를 갖지 않으면 거기서 고칠 것이 없다. UE에는 링크가 없다.
+  - 오류는 머티리얼 창과 같은 진단(11장)이 이 인스턴스의 변형으로 번역해 찾는다. 값이나 부모 사슬이 바뀌거나 셰이더 컴파일이 끝나면 다시 본다. 값을 끄는 동안에는 놓을 때까지 기다린다. 부모가 없거나 읽지 못하면 띠는 없고 미리보기의 글이 알린다.
+- **텍스처 줄의 경고**(UE `RefreshOnScreenTextureWarnings`)**.** 파라미터 이름 아래에 아이콘과 한 줄로 보인다(`InspectorCustomRow::nameWarning`). 전체 글은 툴팁의 맨 앞에도 있다. 위에서부터 처음 맞는 하나만 알린다.
+
+| 까닭 | 정도 | UE |
+|---|---|---|
+| 텍스처의 종류가 노드의 처음 텍스처와 다름(2D 자리에 큐브 등) | 오류 | "Error: … has invalid texture …: Found …, requires Texture2D" |
+| 가상 텍스처를 읽는 노드에 보통 텍스처, 또는 그 반대 | 오류 | 아래 줄과 같은 경고다. 고칠 설정이 달라서 나눈다 |
+| 압축과 sRGB가 정하는 샘플러 종류가 노드의 것과 다름 | 경고 | "Warning: … samples … as …." |
+| Normal이나 Masks로 읽는데 텍스처의 sRGB가 켜짐 | 경고 | "Warning: … samples texture as '…'. SRGB should be disabled for '…'." |
+
+  - 보이는 줄만 본다. 닫힌 텍스처는 연다. 텍스처의 설정이 바뀌면 다시 본다(`MaterialDependencies`).
+  - UE는 Runtime Virtual Texture 파라미터에서도 재질 종류, 페이지 테이블의 묶음, adaptive 설정이 다르면 경고한다. Rocks에는 그 에셋 클래스가 아직 없어 파라미터에 칸이 없다(15.5절 1). 클래스가 생기면 칸과 함께 더한다.
+  - CVar `material_editor.check_instance_textures`(기본 켬)로 끈다(UE `r.MaterialEditor.EnableTextureValidation`).
+- **저장된 판의 알림.** 고친 패키지의 사본을 넘길 수 없으면 미리보기 왼쪽 아래의 알림 글("Live Update is off."와 같은 자리)이 저장된 판을 보인다는 것과 까닭을 알린다. 까닭은 셋이다: 저장한 적이 없음, 읽기 전용(`/Engine` 포함), 찾지 못한 참조. 창은 `ShellAppliedEdits::WhyUnshown`으로 묻는다. 고친 것이 없으면 저장된 판이 곧 지금 판이라 알리지 않는다.
+- 시험은 `MaterialInstanceTextureCheckTests`(까닭마다의 판정과 글, 따라갈 에셋), `MaterialInstanceErrorsTests`(셰이더의 주인, 고친 뒤의 갱신), `MaterialInstanceDetailsTests`(줄의 경고와 텍스처 설정의 변경), `MaterialInstanceWindowTests`(띠와 링크), `EditorPreviewSceneTests`(띠의 자리), `ShellUnsavedEditsTests`·`ShellAppliedEditsTests`(까닭 셋)가 본다. self-check는 `MaterialInstanceWarnings`를 찍는다.
+
 ### 15.12 개정 이력
 
 | 개정 | 날짜 | 내용 |
@@ -331,3 +352,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 7 | 2026-12-26 | ME9b 리뷰 반영: 한글이 든 값의 복사, 이름이 같은 override 옮기기와 그 한계, 없는 에셋의 복사, 끈 값은 다시 켠 뒤에도 기억 |
 | 8 | 2026-12-26 | ME9c1 구현 반영: 15.5a절 Hierarchy 콤보와 부모 태그. ME9c를 셋으로 나눔 |
 | 9 | 2026-12-26 | ME9c2 구현 반영: 15.5b절 인스턴스 창의 Platform Stats, 파생 인스턴스를 다루는 세 방법 |
+| 10 | 2026-12-26 | ME9c3 구현 반영: 15.5c절 셰이더 오류의 띠, 텍스처 줄의 경고, 저장된 판의 알림 |

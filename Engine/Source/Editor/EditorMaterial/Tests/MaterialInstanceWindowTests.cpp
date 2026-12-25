@@ -7,6 +7,7 @@
 
 #include "../Private/Instances/MaterialInstanceEditing.h"
 #include "../Private/Instances/MaterialInstanceWindow.h"
+#include "../Private/MaterialEditorCreate.h"
 #include "../Private/Preview/MaterialEditorPreferences.h"
 #include "../Private/Preview/MaterialPreview.h"
 
@@ -22,9 +23,13 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <Object/NativeClass.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Layout/Overlay.h>
 
 // 머티리얼 인스턴스 창의 시험이다(Docs/Design/MaterialEditor 15.5절): 짓기와 놓기, Show Inactive,
@@ -133,7 +138,30 @@ struct WindowBench {
                 .extensions = &extensions,
                 .commandSet = commandSet,
                 .catalog = &catalog,
-                .preferences = &preferences};
+                .preferences = &preferences,
+                .target = material::MaterialTranslationTarget{},
+                .openAsset = Delegate<void(TypeId, AssetId)>::CreateLambda(
+                    [this](TypeId type, AssetId asset) noexcept {
+                        openedType = type;
+                        opened = asset;
+                    })};
+    }
+
+    // 부모의 그래프를 새로 채운다. isBroken이면 결과 노드가 없다.
+    bool FillRock(bool isBroken) noexcept {
+        return assets.With<Material>(assets.rock, [&](Material& material) noexcept {
+            material.graph.graphs.Clear();
+            if (!editor::FillNewMaterialGraph(catalog.Registry(), material.graph,
+                                              material.layout)) {
+                return false;
+            }
+
+            if (isBroken) {
+                material.graph.graphs[0].nodes.Clear();
+            }
+
+            return true;
+        }) && assets.Packages().MarkDirty(assets.rock);
     }
 
     InstanceAssetBench assets;
@@ -150,9 +178,29 @@ struct WindowBench {
     AssetEditorArgs editor;
     SharedPtr<MaterialInstanceWindow> window;
     AssetId instance{};
+    TypeId openedType{};
+    AssetId opened{};
     usize releases = 0;
     bool ok = false;
 };
+
+ui::Hyperlink* FindLink(ui::Element* root) noexcept {
+    if (root == nullptr) {
+        return nullptr;
+    }
+
+    if (auto* link = ui::ElementCast<ui::Hyperlink>(root)) {
+        return link;
+    }
+
+    for (usize index = 0; index < root->ChildCount(); ++index) {
+        if (ui::Hyperlink* found = FindLink(root->ChildAt(index))) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
 
 } // namespace
 
@@ -243,6 +291,24 @@ TEST(MaterialInstanceWindow_TogglesPlatformStats) {
     CHECK(bench.window->Editing()->Revision() == revision);
     bench.window->Release();
     CHECK(!panel->IsShown() && panel->Stats() == nullptr);
+}
+
+// 부모의 오류는 미리보기의 띠에 보이고 링크가 부모를 연다. 부모를 고치면 사라진다.
+TEST(MaterialInstanceWindow_ShowsParentErrors) {
+    WindowBench bench;
+    REQUIRE(bench.ok && bench.FillRock(true) && bench.Open(bench.instance));
+    editor::EditorPreviewViewport& viewport = *bench.window->Preview()->Viewport();
+    CHECK(bench.window->NeedsFrames() && !viewport.IsAlertShown());
+    bench.window->Update();
+    REQUIRE(viewport.IsAlertShown());
+    ui::Hyperlink* link = FindLink(&viewport);
+    REQUIRE(link != nullptr);
+    CHECK(link->PerformAccessibleAction(ui::AccessibleAction::Invoke, {}));
+    CHECK(bench.opened == bench.assets.rock && bench.openedType == ObjectTypeIdOf<Material>());
+
+    REQUIRE(bench.FillRock(false));
+    bench.window->Update();
+    CHECK(!viewport.IsAlertShown());
 }
 
 // Save Sibling은 같은 부모의 통째 복사, Save Child는 이 인스턴스가 부모이고 덮은 파라미터만 가진

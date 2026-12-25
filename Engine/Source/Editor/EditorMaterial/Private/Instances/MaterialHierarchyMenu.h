@@ -69,9 +69,11 @@ public:
     // asset의 메뉴를 채운다. 오류: 에셋 세션이 없으면 NotReady, 할당 실패.
     Result<void> Fill(ui::MenuBuilder& menu, AssetId asset, bool showsParents) noexcept;
 
+    // type인 asset의 창을 연다. 열지 못하면 로그와 알림을 남긴다.
+    void Open(TypeId type, AssetId asset) noexcept;
+
 private:
     void AddItem(ui::MenuBuilder& menu, const MaterialHierarchyItem& item) noexcept;
-    void Open(TypeId type, AssetId asset) noexcept;
 
     Allocator& allocator_;
     Shell shell_;

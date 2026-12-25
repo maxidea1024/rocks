@@ -70,6 +70,15 @@ constexpr TextLiteral MaterialPreviewOldText =
         "The latest changes could not be shown. See the Output Log for details.");
 constexpr TextLiteral MaterialPreviewLiveOffText =
     Loc("MaterialEditor.Preview.LiveUpdateOff", "Live Update is off.");
+constexpr TextLiteral MaterialPreviewNoFileText =
+    Loc("MaterialEditor.Preview.SavedNoFile",
+        "The preview shows the saved version. Save this asset to see its changes.");
+constexpr TextLiteral MaterialPreviewReadOnlyText =
+    Loc("MaterialEditor.Preview.SavedReadOnly",
+        "The preview shows the saved version because this asset is read-only.");
+constexpr TextLiteral MaterialPreviewMissingReferenceText =
+    Loc("MaterialEditor.Preview.SavedMissingReference",
+        "The preview shows the saved version because this asset uses a missing asset.");
 constexpr TextLiteral MaterialPreviewShadersText =
     Loc("MaterialEditor.Preview.Shaders", "Shaders: {Count}",
         {.note = "The number of compiled shaders of the material, shown over the preview."});
@@ -114,6 +123,12 @@ Text NoticeText(MaterialPreviewNotice notice) noexcept {
         return Text(MaterialPreviewOldText);
     case MaterialPreviewNotice::LiveUpdateOff:
         return Text(MaterialPreviewLiveOffText);
+    case MaterialPreviewNotice::SavedNoFile:
+        return Text(MaterialPreviewNoFileText);
+    case MaterialPreviewNotice::SavedReadOnly:
+        return Text(MaterialPreviewReadOnlyText);
+    case MaterialPreviewNotice::SavedMissingReference:
+        return Text(MaterialPreviewMissingReferenceText);
     case MaterialPreviewNotice::None:
         break;
     }
@@ -751,8 +766,10 @@ void MaterialPreview::UpdateProblem() noexcept {
         screen.isOld || (applying_ != nullptr && applying_->IsLive() && applying_->HasUnapplied() &&
                          shownAsset_ == document_->GetAssetId());
     viewport_->SetPreparing(screen.isPreparing);
-    MaterialPreviewNotice notice = MaterialPreviewNotice::None;
-    if (screen.isOld) {
+    MaterialPreviewNotice notice = edited_.notice;
+    if (notice != MaterialPreviewNotice::None) {
+        // 창이 더 잘 안다.
+    } else if (screen.isOld) {
         notice = MaterialPreviewNotice::OldVersion;
     } else if (applying_ != nullptr && !applying_->IsLive()) {
         notice = MaterialPreviewNotice::LiveUpdateOff;

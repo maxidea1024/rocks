@@ -7,14 +7,18 @@
 #include "../PlatformStats/MaterialPlatformStatsPanel.h"
 #include "../Preview/MaterialSettingsOpener.h"
 
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
+#include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <Meta/TypeSchema.h>
 
 namespace rocks {
 
@@ -38,8 +42,10 @@ class EditorViewportModuleApi;
 class MaterialEditorPreferences;
 class MaterialInstanceDetails;
 class MaterialInstanceEditing;
+class MaterialInstanceErrors;
 class MaterialPlatformChoice;
 class MaterialPreview;
+enum class MaterialPreviewNotice : uint8;
 class PreviewSceneTab;
 class ShellAppliedEdits;
 class ShellAssetBrowsing;
@@ -60,6 +66,10 @@ struct MaterialInstanceWindowArgs {
     // Platform Stats가 견주는 형식과 고른 것이다. 하나라도 없으면 그 탭이 안내만 보인다.
     SharedPtr<const MaterialPlatforms> platforms{};
     MaterialPlatformChoice* platformChoice = nullptr;
+    // 셰이더 오류를 볼 번역 대상이다. 없으면 오류를 보이지 않는다.
+    Optional<material::MaterialTranslationTarget> target{};
+    // 에셋의 창을 연다(실패는 스스로 알린다). 비면 오류 띠에 링크가 없다.
+    Delegate<void(TypeId, AssetId)> openAsset{};
     // 미리보기 조명을 저장하고 Preview Scene Settings 탭을 만든다. 없으면 그 탭이 없다.
     EditorViewportModuleApi* viewports = nullptr;
     // 머티리얼 편집기 설정 화면을 연다. 없으면 미리보기 메뉴의 그 줄이 없다.
@@ -86,9 +96,9 @@ public:
     MaterialInstanceWindow(const MaterialInstanceWindow&) = delete;
     MaterialInstanceWindow& operator=(const MaterialInstanceWindow&) = delete;
 
-    // 창을 짓는다. 부모가 없거나 읽지 못해도 짓는다(Parent 칸에서 고친다). 오류: 재료가 모자람
-    // InvalidArgument, 부품 만들기의 오류. 실패하면 Release한 상태다.
-    Result<void> Build(const MaterialInstanceWindowArgs& args) noexcept;
+    // 창을 짓는다. args.openAsset은 옮겨 간다. 부모가 없거나 읽지 못해도 짓는다(Parent 칸에서
+    // 고친다). 오류: 재료가 모자람 InvalidArgument, 부품 만들기의 오류. 실패하면 Release한 상태다.
+    Result<void> Build(MaterialInstanceWindowArgs&& args) noexcept;
 
     // 세부와 편집과 미리보기를 놓는다(여러 번 불러도 된다).
     void Release() noexcept;
@@ -128,6 +138,14 @@ public:
         return platformStats_.Get();
     }
 
+    // 셰이더 오류다(번역 대상이 없거나 Release 뒤면 null — 시험).
+    const MaterialInstanceErrors* Errors() const noexcept {
+        return errors_.Get();
+    }
+
+    // 오류가 난 셰이더를 가진 조상의 창을 연다(오류 띠의 링크). 그런 조상이 없으면 무동작이다.
+    void OpenErrorOwner() noexcept;
+
     // 지금 결과에 닿지 않는 파라미터도 보이는가다. 바꾸면 다음에 여는 창의 처음 값으로 저장한다.
     bool ShowsInactive() const noexcept;
     void SetShowsInactive(bool isShown) noexcept;
@@ -158,6 +176,12 @@ private:
     MaterialPlatformStatsPanel::Input PlatformStatsInput() const noexcept;
     void UpdatePlatformStats() noexcept;
     bool PlatformStatsNeedFrames() const noexcept;
+    // 셰이더 오류의 띠와 저장된 판을 보인다는 알림이다(MaterialInstanceWindowErrors.cpp).
+    Result<void> BuildErrors(const MaterialInstanceWindowArgs& args) noexcept;
+    bool WantsErrors() const noexcept;
+    void UpdateErrors() noexcept;
+    void ShowErrors() noexcept;
+    MaterialPreviewNotice PreviewNotice() const noexcept;
     Result<void> BuildDocks(const MaterialInstanceWindowArgs& args) noexcept;
     Result<void> RegisterPreviewScene(const MaterialInstanceWindowArgs& args) noexcept;
     Result<void> BuildCommands(const MaterialInstanceWindowArgs& args) noexcept;
@@ -171,6 +195,10 @@ private:
     // self-test 검사의 부분이다. 부모는 스칼라·색(한 묶음)·스위치·꺼진 가지의 텍스처를 가진다.
     Result<AssetId> MakeCheckParent() noexcept;
     bool SetCheckParent(AssetId parent) noexcept;
+    // object의 path 칸을 세부에서 고치듯 바꾼다.
+    bool SetCheckValue(ObjectHandle object, StringView path, const FieldValue& value) noexcept;
+    // 맞지 않는 텍스처의 줄과 경고 띠를 그린다. 값은 되돌린다.
+    bool CheckWarnings(const PanelSelfCheckContext& context) noexcept;
     bool HasCheckOverrides(bool isOverridden) const noexcept;
     bool CheckGroupMenu(const PanelSelfCheckContext& context) noexcept;
     bool CheckPlatformStats(const PanelSelfCheckContext& context) noexcept;
@@ -193,6 +221,8 @@ private:
     SharedPtr<MaterialInstanceDetails> details_;
     // editing_의 revision을 따른다. editing_보다 먼저 놓는다.
     UniquePtr<MaterialPlatformStatsPanel> platformStats_;
+    UniquePtr<MaterialInstanceErrors> errors_;
+    Delegate<void(TypeId, AssetId)> openAsset_{};
     bool released_ = true;
 };
 

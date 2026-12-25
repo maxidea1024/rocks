@@ -4,7 +4,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../MaterialDependencies.h"
 #include "MaterialInstanceGroups.h"
+#include "MaterialInstanceTextureCheck.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
@@ -126,11 +128,13 @@ public:
 private:
     // 짓기에 쓴 상태다. 달라지면 다시 짓는다.
     struct ShownState {
-        explicit ShownState(Allocator& allocator) noexcept : rows(allocator) {
+        explicit ShownState(Allocator& allocator) noexcept : rows(allocator), findings(allocator) {
         }
 
         // 줄마다 보이는가다.
         Array<bool> rows;
+        // 줄마다 텍스처를 검사한 결과다(15.5c절).
+        Array<MaterialTextureFinding> findings;
         usize unknownOverrides = 0;
         ErrorCode error = ErrorCode::None;
         bool hasParent = false;
@@ -163,7 +167,9 @@ private:
                                                    const Text& toolTip, bool isEnabled,
                                                    Delegate<void()>&& onClicked) const noexcept;
 
-    Result<void> ReadShownState(ShownState& out) const noexcept;
+    // 검사한 텍스처는 textures_로 따라간다.
+    Result<void> ReadShownState(ShownState& out) noexcept;
+    Result<void> CheckTextures(ShownState& out) noexcept;
     bool IsShown(usize row) const noexcept;
     bool AnyShown(Span<const usize> rows) const noexcept;
     bool IsReadOnly() const noexcept;
@@ -190,6 +196,8 @@ private:
     // 마지막으로 지은 묶음이다(메뉴가 쓴다). 줄이 바뀌면 다시 지을 때까지 빈다.
     Array<MaterialInstanceGroup> groups_;
     ShownState shown_;
+    // 검사한 텍스처와 노드의 처음 텍스처다. 설정이 바뀌면 다시 검사한다.
+    MaterialDependencies textures_;
     // 마지막으로 살핀 대리 문서의 revision이다.
     uint64 seenRevision_ = 0;
 };

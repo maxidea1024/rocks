@@ -380,16 +380,24 @@ MaterialInstanceRegistration::Make(const AssetEditorArgs& args) noexcept {
         return ContentResult::Failure(made.Error());
     }
 
+    MaterialInstanceTargets targets = shell_->targets.IsBound()
+                                          ? shell_->targets.Execute(args.hostProfile)
+                                          : MaterialInstanceTargets{};
+    // 콤보와 같은 길로 연다. 콤보는 창의 내용보다 오래 산다.
+    MaterialHierarchyMenu* const hierarchy = hierarchy_.Get();
     const SharedPtr<MaterialInstanceWindow>& window = made.Value();
     if (auto built = window->Build({.editor = &args,
                                     .extensions = &shell_->extensions,
                                     .commandSet = commandSet_,
                                     .catalog = catalog.Value(),
                                     .preferences = &shell_->preferences,
-                                    .platforms = shell_->platforms.IsBound()
-                                                     ? shell_->platforms.Execute(args.hostProfile)
-                                                     : nullptr,
+                                    .platforms = Move(targets.platforms),
                                     .platformChoice = shell_->platformChoice,
+                                    .target = targets.material,
+                                    .openAsset = Delegate<void(TypeId, AssetId)>::CreateLambda(
+                                        [hierarchy](TypeId type, AssetId asset) noexcept {
+                                            hierarchy->Open(type, asset);
+                                        }),
                                     .viewports = shell_->viewports,
                                     .openSettings = shell_->openSettings});
         !built) {

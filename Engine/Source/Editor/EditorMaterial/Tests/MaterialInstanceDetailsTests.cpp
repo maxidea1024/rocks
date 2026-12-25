@@ -497,6 +497,52 @@ TEST(MaterialInstanceDetails_SceneTextures) {
     CHECK(panel.Lists(inputs, {"Glow"}));
 }
 
+// 맞지 않는 텍스처의 줄에는 경고와 그 글이 든 툴팁이 있다. 텍스처의 설정을 고치면 사라진다.
+TEST(MaterialInstanceDetails_TextureWarning) {
+    MaterialInstanceBench bench;
+    REQUIRE(bench.ok && bench.Start());
+    const auto configure = [&](TextureCompressionSettings compression) noexcept {
+        return WithBorrow<Texture2D>(bench.set->Registry(),
+                                     RepresentativeOf(*bench.set, NewTextureId),
+                                     [&](Texture2D& texture) noexcept {
+                                         texture.compressionSettings = compression;
+                                         return true;
+                                     }) &&
+               bench.set->MarkDirty(FixedId(NewTextureId));
+    };
+    REQUIRE(configure(TextureCompressionSettings::Normalmap));
+    const usize row = bench.RowOf("Albedo");
+    REQUIRE(bench.Override(row, true));
+    DetailsPanel panel(bench);
+    REQUIRE(panel.ready);
+    panel.details->SetFilter({.showInactive = true});
+    const auto describe = [&panel]() noexcept {
+        ui::PropertyGridItem item;
+        CHECK(panel.Source().Describe(
+            panel.Find({ParameterRoot, "Texture Parameter Values", "Albedo"}), item));
+        return item;
+    };
+    CHECK(!describe().nameWarning.text.IsValid());
+
+    REQUIRE(bench.Set(bench.instances->RowObject(row), "texture.assetId", bench.Asset(NewTextureId))
+                .IsSuccess());
+    bench.instances->Flush();
+    panel.details->Update();
+    constexpr StringView Warning =
+        "The material samples this texture as Color, but its settings are for Normal.";
+    ui::PropertyGridItem item = describe();
+    CHECK(panel.Shows(item.nameWarning, Warning) && !item.nameWarningIsError);
+    auto toolTip = ResolveText(item.toolTip.text, TextContextSnapshot::Source());
+    REQUIRE(toolTip);
+    const StringView whole = toolTip.Value().value.View();
+    REQUIRE(whole.ByteCount() > Warning.ByteCount());
+    CHECK(StringView(whole.Data(), Warning.ByteCount()) == Warning);
+
+    REQUIRE(configure(TextureCompressionSettings::Default));
+    panel.details->Update();
+    CHECK(!describe().nameWarning.text.IsValid());
+}
+
 // 마스크 줄은 체크 넷의 칸 하나다. 켠 줄의 체크를 누르면 그 채널만 바뀌고 undo 하나다.
 TEST(MaterialInstanceDetails_MaskCell) {
     MaterialInstanceBench bench;

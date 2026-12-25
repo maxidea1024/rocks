@@ -306,6 +306,9 @@ public:
             out.subduedName = notedRows;
             out.nameNote = notedRows ? PropertyGridText(Text::FromValue("R: Near\nG: Far"))
                                      : PropertyGridText();
+            out.nameWarning = warnedRows ? PropertyGridText(Text::FromValue("Needs a light"))
+                                         : PropertyGridText();
+            out.nameWarningIsError = brokenRows;
             out.filterText = "shadow lighting";
             return true;
         case MassKey:
@@ -543,6 +546,9 @@ public:
     bool unnamedRows = false;
     // Cast Shadow의 이름을 흐리게 하고 아래에 글을 단다.
     bool notedRows = false;
+    // Cast Shadow의 이름 아래에 경고(또는 오류)를 단다.
+    bool warnedRows = false;
+    bool brokenRows = false;
 
 private:
     void Record(Array<uint64>& list, uint64 key) noexcept {
@@ -601,6 +607,21 @@ const TextLabel* FindGridLabel(Element& root, StringView text) noexcept {
 
     for (usize i = 0; i < root.ChildCount(); ++i) {
         if (const TextLabel* found = FindGridLabel(*root.ChildAt(i), text)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// 같은 부모에서 element 바로 앞에 있는 자식이다. 없으면 null이다.
+const Element* FindElementBefore(Element& root, const Element& element) noexcept {
+    for (usize i = 0; i < root.ChildCount(); ++i) {
+        if (root.ChildAt(i) == &element) {
+            return i == 0 ? nullptr : root.ChildAt(i - 1);
+        }
+
+        if (const Element* found = FindElementBefore(*root.ChildAt(i), element)) {
             return found;
         }
     }
@@ -2031,6 +2052,39 @@ TEST(ToolElements_PropertyGridNameNotes) {
     bench.Frame(0);
     CHECK(!grid.IsItemVisible(CastShadowKey));
     bench.app.Shutdown();
+}
+
+// 이름 아래의 경고 줄이다(RocksStrata 29장 ST6d13). 이름 아래 글의 다음이고 아이콘이 앞에 있다.
+// 오류면 색이 다르다. 검색하지 않는다.
+TEST(ToolElements_PropertyGridNameWarnings) {
+    SystemAllocator allocator;
+    constexpr bool Kinds[] = {false, true};
+    for (const bool isError : Kinds) {
+        GridBench bench(allocator);
+        bench.source.notedRows = true;
+        bench.source.warnedRows = true;
+        bench.source.brokenRows = isError;
+        REQUIRE(bench.Make());
+        PropertyGrid& grid = *bench.grid;
+        bench.Frame(0);
+        Element* shadow = grid.RowElement(CastShadowKey);
+        REQUIRE(shadow);
+        const TextLabel* note = FindGridLabel(*shadow, "R: Near\nG: Far");
+        const TextLabel* warning = FindGridLabel(*shadow, "Needs a light");
+        REQUIRE(note && warning);
+        CHECK(warning->GetColor() ==
+              ColorRef::FromTheme(isError ? ThemeSlot::Error : ThemeSlot::Warning));
+        CHECK(warning->GetGeometry().render.Apply({}).y > note->GetGeometry().render.Apply({}).y);
+        const Element* icon = FindElementBefore(*shadow, *warning);
+        REQUIRE(icon);
+        CHECK(icon->GetGeometry().render.Apply({}).x + icon->GetGeometry().size.x <=
+              warning->GetGeometry().render.Apply({}).x);
+
+        REQUIRE(grid.SetSearchText("needs"));
+        bench.Frame(0);
+        CHECK(!grid.IsItemVisible(CastShadowKey));
+        bench.app.Shutdown();
+    }
 }
 
 // 원본이 이름을 비운 행(기본 PropertyGridText — 무효 Text)도 빈 이름 label로 지어진다(Docs/Design/

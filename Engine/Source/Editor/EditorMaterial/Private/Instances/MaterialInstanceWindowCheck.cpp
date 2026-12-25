@@ -29,6 +29,9 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Localization/TextContext.h>
+#include <EditorViewport/EditorPreviewAlert.h>
+#include <EditorViewport/EditorPreviewViewport.h>
+#include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialCook/MaterialCookCatalog.h>
@@ -58,7 +61,10 @@ constexpr StringView InstanceCheckCaptureName = "MaterialInstanceEditor.ppm";
 constexpr StringView InstanceCheckInactiveCaptureName = "MaterialInstanceInactive.ppm";
 constexpr StringView InstanceCheckMenuCaptureName = "MaterialInstanceGroupMenu.ppm";
 constexpr StringView InstanceCheckHierarchyCaptureName = "MaterialInstanceHierarchy.ppm";
-constexpr StringView InstanceCheckTitle = "Change Parent";
+constexpr StringView InstanceCheckWarningsCaptureName = "MaterialInstanceWarnings.ppm";
+constexpr StringView InstanceCheckTitle = "Self Check";
+// 2D 텍스처 자리에 넣을 큐브다.
+constexpr StringView InstanceCheckCubePath = "/Engine/Editor/Preview/T_PreviewStudio";
 
 constexpr StringView InstanceCheckGroup = "Surface";
 constexpr StringView InstanceCheckScalar = "Roughness";
@@ -358,27 +364,78 @@ Result<AssetId> MaterialInstanceWindow::MakeCheckParent() noexcept {
 }
 
 bool MaterialInstanceWindow::SetCheckParent(AssetId parent) noexcept {
-    EditDocument& document = editing_->Document();
-    ObjectRegistry& objects = document.History().Registry();
-    const ObjectHandle settings = editing_->Settings();
-    PropertyPathBuffer path;
-    if (!ParsePropertyPath(objects, objects.OwnerAccess(), settings, "parent.assetId", path)) {
-        return false;
-    }
-
     FieldValue value(allocator_);
     value.kind = ValueKind::AssetId;
     value.guid = parent.value;
+    return SetCheckValue(editing_->Settings(), "parent.assetId", value) &&
+           editing_->ListError() == ErrorCode::None;
+}
+
+bool MaterialInstanceWindow::SetCheckValue(ObjectHandle object, StringView path,
+                                           const FieldValue& value) noexcept {
+    EditDocument& document = editing_->Document();
+    ObjectRegistry& objects = document.History().Registry();
+    PropertyPathBuffer parsed;
+    if (!ParsePropertyPath(objects, objects.OwnerAccess(), object, path, parsed)) {
+        return false;
+    }
+
     CommandHeader header;
     header.requestId = 1;
     header.document = document.Id();
     header.expectedRevision = AnyRevision;
     const bool isSet = editing_->Commands()
-                           .SetProperty(header, Span<const ObjectHandle>(&settings, 1), path.View(),
+                           .SetProperty(header, Span<const ObjectHandle>(&object, 1), parsed.View(),
                                         value, nullptr, InstanceCheckTitle)
                            .IsSuccess();
     Update();
-    return isSet && editing_->ListError() == ErrorCode::None;
+    return isSet;
+}
+
+bool MaterialInstanceWindow::CheckWarnings(const PanelSelfCheckContext& context) noexcept {
+    ui::PropertyGrid* grid = FindPropertyGrid(*details_->Element());
+    auto path = ParseLogicalPath(allocator_, InstanceCheckCubePath);
+    if (grid == nullptr || !path) {
+        return false;
+    }
+
+    const auto cube = assets_->Service().Index().FindByPath(path.Value());
+    const Span<const MaterialInstanceRow> rows = editing_->Rows();
+    usize row = 0;
+    while (row < rows.Size() && !(rows[row].parameter.name.View() == InstanceCheckTexture)) {
+        ++row;
+    }
+
+    if (!cube || row == rows.Size()) {
+        return false;
+    }
+
+    FieldValue isOverridden(allocator_);
+    isOverridden.kind = ValueKind::Bool;
+    isOverridden.boolean = true;
+    FieldValue texture(allocator_);
+    texture.kind = ValueKind::AssetId;
+    texture.guid = cube.Value()->id.value;
+    if (!SetCheckValue(editing_->RowObject(row), "isOverridden", isOverridden) ||
+        !SetCheckValue(editing_->RowObject(row), "texture.assetId", texture)) {
+        return false;
+    }
+
+    ui::PropertyGridItem item;
+    bool passed =
+        grid->Source().Describe(FindGroupKey(grid->Source(), 0, InstanceCheckTexture), item) &&
+        item.nameWarning.text.IsValid() && item.nameWarningIsError;
+    // 셰이더를 망가뜨리면 로그에 오류가 남으므로 띠는 글만 넣어 그린다.
+    preview_->Viewport()->SetAlert(
+        {.message = Invariant("The parent material has errors."),
+         .detail = Invariant("Custom: line 1: use of undeclared identifier 'UnknownValue'"),
+         .link = Invariant("Open M_SelfTestParent"),
+         .onLink = Delegate<void()>::CreateLambda([]() noexcept {})});
+    passed = context.drawFrames.Execute() &&
+             context.capture.Execute(InstanceCheckWarningsCaptureName) && passed;
+    preview_->Viewport()->SetAlert({});
+    isOverridden.boolean = false;
+    return SetCheckValue(editing_->RowObject(row), "isOverridden", isOverridden) && passed;
 }
 
 bool MaterialInstanceWindow::HasCheckOverrides(bool isOverridden) const noexcept {
@@ -459,6 +516,7 @@ bool MaterialInstanceWindow::SelfCheck(const PanelSelfCheckContext& context) noe
            expect(capturesInactive(false, InstanceCheckCaptureName), "the details are drawn") &&
            expect(capturesInactive(true, InstanceCheckInactiveCaptureName),
                   "the inactive parameters are drawn") &&
+           expect(CheckWarnings(context), "a wrong texture and the shader errors are shown") &&
            expect(
                CaptureComboMenu(FindIconCombo(FindWindowRoot(*docks_), MaterialEditorHierarchyIcon),
                                 InstanceCheckHierarchyCaptureName, context),

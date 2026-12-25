@@ -124,7 +124,8 @@ struct InspectorRowMenuItem {
 //
 // afterFields가 참이면 범주의 필드 행 뒤에 온다(묶음의 자식에는 줄 수 없다). subdued는 이름을
 // 흐리게 그리고, nameNote는 이름 아래에 흐린 글을 보인다. 둘 다 기본 이름 칸에만 걸린다(29장
-// ST6d13).
+// ST6d13). nameWarning은 그 아래에 경고 표지와 함께 보이는 한 줄이다. 넘치면 줄이므로 toolTip에도
+// 넣는다. nameWarningIsError면 오류 색이다.
 //
 // acceptsAsset은 에셋 칸이 받는 에셋을 더 좁힌다. 형식이 맞는 에셋마다 묻는다. 필드 경로 행만
 // 받는다.
@@ -166,6 +167,8 @@ struct InspectorCustomRow {
     bool afterFields = false;
     bool subdued = false;
     Text nameNote{};
+    Text nameWarning{};
+    bool nameWarningIsError = false;
     Delegate<bool(AssetId)> acceptsAsset{};
 };
 
