@@ -359,9 +359,9 @@ private:
                              uint64 seed, Frame& frame) noexcept;
     Result<void> FillElementNode(uint32 index, uint32 container, uint32 element,
                                  const Frame& frame) noexcept;
-    // 경로 단계·키를 표에 옮겨 node 경로로 둔다.
     // 배치가 frame의 필드에 준 후보다(SetFieldOptions — 없거나 원소·InstancedStruct 안이면 null).
     SharedPtr<InspectorFieldOptions> LayoutOptionsOf(const Frame& frame) const noexcept;
+    // 경로 단계·키를 테이블에 옮겨 node 경로로 둔다.
     Result<void> StorePath(InspectorNode& node, const Frame& frame) noexcept;
     // Set·Map 키(keyType 형식의 경로 키)의 표시 글자다(29장 ST6b3b 세부 4 — Map 원소 이름·Set 원소
     // 값 칸).

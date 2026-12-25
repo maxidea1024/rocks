@@ -43,6 +43,9 @@ constexpr usize DetailsNextButton = 4;
 constexpr usize DetailsSwitchButton = 7;
 constexpr usize DetailsButtonCount = 8;
 
+constexpr StringView DetailsMeshPath = "/Game/Meshes/Crossing";
+constexpr double DetailsReach = 100.0;
+
 using SplinePanelScene = PanelSceneOf<SplineModeScene>;
 
 // 고른 것을 보이는 Inspector 하나를 더한 장면이다.
@@ -52,6 +55,7 @@ struct SplineDetailsScene : SplinePanelScene {
     }
 
     ~SplineDetailsScene() {
+        socketCell.Reset();
         inspector.Reset();
         details.Reset();
     }
@@ -119,6 +123,43 @@ struct SplineDetailsScene : SplinePanelScene {
         return made ? made.Value() : SharedPtr<ui::Element>{};
     }
 
+    // side("start"나 "end") 아래 "Socket Name"의 칸을 새로 만든다. 목록이 아니면 null이다.
+    ui::SearchableComboBox* SocketCombo(StringView side) noexcept {
+        ui::PropertyGridSource& rows = inspector->Grid()->Source();
+        ui::PropertyGridItem item;
+        socketCell.Reset();
+        if (!FindDetail(side, item)) {
+            return nullptr;
+        }
+
+        const uint64 key = item.key;
+        for (uint32 index = 0; index < rows.ChildCount(key); ++index) {
+            if (rows.Describe(rows.ChildKey(key, index), item) &&
+                item.internalName == "socketName") {
+                auto made = rows.MakeValueElement(item, allocator);
+                socketCell = made ? made.Value() : SharedPtr<ui::Element>{};
+            }
+        }
+
+        return ui::ElementCast<ui::SearchableComboBox>(socketCell.Get());
+    }
+
+    // segment 0의 끝의 목록에서 label을 고른다.
+    bool PickEndSocket(StringView label) noexcept {
+        inspector->FlushPending();
+        ui::SearchableComboBox* combo = SocketCombo("end");
+        for (usize index = 0; combo != nullptr && index < combo->OptionCount(); ++index) {
+            if (combo->OptionAt(index) == label) {
+                return combo->Combo()
+                           ->Select(static_cast<int32>(index), ui::SelectionCause::Pointer)
+                           .IsOk() &&
+                       Settle();
+            }
+        }
+
+        return false;
+    }
+
     bool PressDetail(const SharedPtr<ui::Element>& cell, usize button) noexcept {
         auto* pressed = Part<ui::Button>(cell, button);
         CHECK(pressed != nullptr);
@@ -139,6 +180,8 @@ struct SplineDetailsScene : SplinePanelScene {
     editor::InspectorClassLayouts layouts;
     SharedPtr<TerrainSplineDetails> details;
     SharedPtr<editor::InspectorView> inspector;
+    // SocketCombo가 만든 칸이다.
+    SharedPtr<ui::Element> socketCell;
 };
 
 } // namespace
@@ -313,28 +356,60 @@ TEST(TerrainSplineDetails_SocketRow) {
     REQUIRE(scene.MakeDetails() && scene.Click(scene.AtSegment(0)));
     const ObjectHandle segment[] = {scene.Segment(0)};
     REQUIRE(scene.Inspect(segment));
-    ui::PropertyGridSource& rows = scene.inspector->Grid()->Source();
     for (const StringView side : {StringView("start"), StringView("end")}) {
-        ui::PropertyGridItem item;
-        REQUIRE(scene.FindDetail(side, item));
-        const uint64 key = item.key;
-        ui::SearchableComboBox* combo = nullptr;
-        SharedPtr<ui::Element> cell;
-        for (uint32 index = 0; index < rows.ChildCount(key); ++index) {
-            if (rows.Describe(rows.ChildKey(key, index), item) &&
-                item.internalName == "socketName") {
-                auto made = rows.MakeValueElement(item, scene.allocator);
-                REQUIRE(made);
-                cell = made.Value();
-                combo = ui::ElementCast<ui::SearchableComboBox>(cell.Get());
-            }
-        }
-
+        ui::SearchableComboBox* combo = scene.SocketCombo(side);
         REQUIRE(combo != nullptr && combo->Combo() != nullptr);
         CHECK(combo->OptionCount() == 1 && combo->Combo()->SelectedIndex() == 0);
     }
 
     CHECK(scene.HasNoLogs());
+}
+
+// 목록에서 고른 socket으로 끝이 옮겨 간다. undo 한 번이 모두 되돌린다. 빈 값을 고르면 가장 잘 보는
+// socket이다.
+TEST(TerrainSplineDetails_SocketRowPicks) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SplineDetailsScene scene(env);
+    REQUIRE(scene.StartSplines(env) && scene.PlaceBend() && scene.MakePanel());
+    const auto intern = [&](StringView text) noexcept {
+        auto name = scene.tools.setup.GetWorld().Objects().Names()->TryIntern(text);
+        CHECK(name);
+        return name ? name.Value() : Name();
+    };
+    const TerrainSplineSocket north =
+        SplineTestSocket(intern("North"), Vec3d(0.0, DetailsReach, 0.0), 90.0);
+    const TerrainSplineSocket west =
+        SplineTestSocket(intern("West"), Vec3d(-DetailsReach, 0.0, 0.0), 180.0);
+    const TerrainSplineSocket sockets[] = {north, west};
+    REQUIRE(scene.tools.setup.MakeSocketMesh(DetailsMeshPath, SplineCrossing, sockets));
+    REQUIRE(scene.Edit([](TerrainSplineEdit& edit) noexcept {
+        TerrainSplinePointValues values = edit.Network().points[1];
+        values.rotation = Rotator<double>();
+        return SetSplineTestMesh(values, SplineCrossing) && edit.SetPoint(1, values).IsOk();
+    }));
+    REQUIRE(scene.Settle());
+    // 이웃인 점 0은 서쪽에 있다.
+    const TerrainSplineNetwork placed = scene.Network();
+    REQUIRE(placed.segments[0].endSocket == west);
+
+    REQUIRE(scene.MakeDetails() && scene.Click(scene.AtSegment(0)));
+    const ObjectHandle segment[] = {scene.Segment(0)};
+    REQUIRE(scene.Inspect(segment));
+    const usize undo = scene.Level().UndoCount();
+    REQUIRE(scene.PickEndSocket("North"));
+    const TerrainSplineSegmentValues picked = scene.Network().segments[0];
+    CHECK(picked.endSocket == north && picked.endTangentLength > 0.0f);
+    CHECK(picked.startSocket == placed.segments[0].startSocket);
+    CHECK(scene.Level().UndoCount() == undo + 1);
+    REQUIRE(scene.Undo());
+    CHECK(scene.Network().IsSame(placed));
+    REQUIRE(scene.Redo());
+    CHECK(scene.Network().segments[0].endSocket == north);
+
+    REQUIRE(scene.PickEndSocket("None"));
+    CHECK(scene.Network().segments[0].endSocket == west);
+    CHECK(scene.Level().UndoCount() == undo + 2 && scene.HasNoLogs());
 }
 
 // 도구가 고른 것을 보일 때만 맨 위에 줄이 있다.

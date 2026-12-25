@@ -14,6 +14,9 @@
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Material/MaterialModule.h>
+#include <Mesh/MeshBuildSettings.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <PhysicsAssets/PhysicsAssetsTypes.h>
 #include <Platform/File.h>
@@ -79,9 +82,10 @@ inline constexpr float ServiceGrassMinimumWeight = 0.5f;
 inline bool ServiceRegisterTerrainTypes(ModuleRegistration& modules) noexcept {
     // 물리 재질은 충돌 소스 시험이 만든다(layer info의 physicalMaterial 참조 대상).
     // 머티리얼은 구멍 검사 시험이 만든다. 지형 편집 모드는 도구 설정 객체를 만든다.
-    // spline 메시의 Actor는 메시 컴포넌트를 가진다.
+    // spline 메시의 Actor는 메시 컴포넌트를 가진다. 메시는 socket 시험이 만든다.
     return RegisterWorldIntegrationTypes(modules).IsOk() && RegisterTerrainTypes(modules).IsOk() &&
-           RegisterPhysicsAssetsTypes(modules).IsOk() && RegisterMaterialTypes(modules).IsOk() &&
+           RegisterMeshTypes(modules).IsOk() && RegisterPhysicsAssetsTypes(modules).IsOk() &&
+           RegisterMaterialTypes(modules).IsOk() &&
            generated::TerrainEditor::RegisterModuleTypes(modules).IsOk();
 }
 
@@ -232,6 +236,40 @@ struct ServiceTerrainScene {
 
         material.Value()->friction = friction;
         return static_cast<bool>(set.Save(id, scope.Value().Lock(), EditorSaveOptions{}));
+    }
+
+    // text에 sockets가 있는 메시 패키지를 만든다(저장하지 않고 열린 채 남는다).
+    bool MakeSocketMesh(StringView text, const AssetId& id,
+                        Span<const TerrainSplineSocket> sockets) noexcept {
+        EditorPackageSet& set = Packages();
+        auto path = ParseLogicalPath(level.allocator, text);
+        auto scope = level.base.session.BeginWrite();
+        if (!path || !scope || !set.Create(path.Value(), GeneratedType<StaticMesh>::Id(), id)) {
+            return false;
+        }
+
+        auto asset = Representative(id);
+        if (!asset) {
+            return false;
+        }
+
+        auto writable = set.Registry().ResolveForWrite<StaticMesh>(set.Access(), asset.Value());
+        if (!writable) {
+            return false;
+        }
+
+        auto mesh = writable.Value().Get();
+        for (const TerrainSplineSocket& socket : sockets) {
+            MeshSocket made(level.allocator);
+            made.name = socket.name;
+            made.relativeLocation = socket.location;
+            made.relativeRotation = socket.rotation;
+            if (!mesh || !mesh.Value()->sockets.TryPushBack(Move(made))) {
+                return false;
+            }
+        }
+
+        return mesh.IsOk();
     }
 
     // text에 텍스처 패키지를 만들어 저장한다(열린 채 남는다). 정하지 않으면 회색(G8, 선형)이다.

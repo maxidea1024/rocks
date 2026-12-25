@@ -178,7 +178,7 @@ UE는 만든 컴포넌트를 지형 Actor의 spline component에 붙이고, Worl
   - 점마다 도착과 출발 접선을 적으므로 World에서 곡선이 같다. 거꾸로 지나는 segment는 두 접선의 부호를 바꾼다.
   - 점의 메시에서 들어온 socket과 나가는 socket의 자리가 다르면 점을 둘 두고 그 사이를 곧게 잇는다.
   - 폭과 roll은 옮기지 않는다(UE와 같다). UE는 만든 메시의 자리마다 점을 두어 메시가 없으면 아무것도 나오지 않는다. 여기서는 곡선에서 바로 얻으므로 메시가 필요 없다.
-  - 이음을 읽는 `TerrainSplineLinks`를 TerrainEditor에서 TerrainTools의 공개 헤더로 옮긴다. 손상된 segment(점이 없음) 앞에서도 길이 끝난다.
+  - 이음을 읽는 `TerrainSplineLinks`를 TerrainEditor에서 TerrainTools의 공개 헤더로 옮긴다. 손상된 segment(점이 없음) 앞에서도 길이 끝난다. 두 끝이 같은 점인 segment도 손상된 것이라 `InvalidArgument`다. `componentToWorld`는 `TerrainSplineEdit::ComponentToWorld()`와 같은 행렬이다.
 
 #### 8.13.9 시험
 

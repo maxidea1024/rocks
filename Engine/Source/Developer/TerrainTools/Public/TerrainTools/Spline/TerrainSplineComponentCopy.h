@@ -5,7 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Base/Types.h>
-#include <Core/Math/Transform.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Result.h>
 
 namespace rocks {
@@ -32,11 +32,10 @@ struct TerrainSplineNetwork;
 //   ...
 //   CopyTerrainSpline(edit.Value().Network(), edit.Value().ComponentToWorld(), segment, spline);
 //
-// 오류: InvalidArgument(없는 segment, 점이 없는 segment, 유한하지 않은 값), 할당 실패. 실패하면
-// spline은 그대로다. 게임 스레드 전용이다(spline의 규칙).
+// 오류: InvalidArgument(없는 segment, 점이 없거나 두 끝이 같은 점인 segment, 유한하지 않은 값),
+// 할당 실패. 실패하면 spline은 그대로다. 게임 스레드 전용이다(spline의 규칙).
 ROCKS_TERRAINTOOLS_API Result<void> CopyTerrainSpline(const TerrainSplineNetwork& network,
-                                                      const Transform& componentToWorld,
-                                                      uint32 segment,
+                                                      const Mat4d& componentToWorld, uint32 segment,
                                                       SplineComponent& spline) noexcept;
 
 } // namespace rocks

@@ -91,7 +91,7 @@ struct CopyScene {
     Result<void> Copy(uint32 segment) noexcept {
         return fixture.world->With<SplineComponent>(
             component, [&](SplineComponent& spline) noexcept {
-                return CopyTerrainSpline(network, componentToWorld, segment, spline);
+                return CopyTerrainSpline(network, componentToWorld.ToMatrix(), segment, spline);
             });
     }
 
@@ -237,14 +237,15 @@ TEST(TerrainTools_SplineCopyCrossesMeshes) {
     scene.network.segments[2].endSocket = in;
     const CopyStep loop[] = {{0}, {1}, {2}};
     REQUIRE(scene.Copy(2));
-    CHECK(scene.PointCount() == 6);
+    // 메시 없는 점 2는 하나다.
+    CHECK(scene.PointCount() == 5);
     scene.Matches(loop, true);
     CHECK(scene.fixture.world->With<SplineComponent>(
         scene.component, [&](SplineComponent& spline) noexcept {
             const auto first = spline.LocationAtSplineInputKey(0.0f, SplineCoordinateSpace::World);
-            const auto last = spline.LocationAtSplineInputKey(5.0f, SplineCoordinateSpace::World);
+            const auto last = spline.LocationAtSplineInputKey(4.0f, SplineCoordinateSpace::World);
             CHECK(CopyScene::IsNear(
-                spline.LocationAtSplineInputKey(5.5f, SplineCoordinateSpace::World),
+                spline.LocationAtSplineInputKey(4.5f, SplineCoordinateSpace::World),
                 (first + last) * 0.5));
         }));
 }
@@ -268,6 +269,9 @@ TEST(TerrainTools_SplineCopyRefuses) {
     scene.network.points[2].location.x = NumericLimits<double>::Max();
     scene.network.segments[1].endPoint = 2;
     CHECK(scene.Copy(0).Error() == ErrorCode::InvalidArgument);
+    scene.network.points[2].location.x = 900.0;
+    scene.network.segments[1].startPoint = 2;
+    CHECK(scene.Copy(1).Error() == ErrorCode::InvalidArgument);
     CHECK(scene.PointCount() == 2);
     scene.Matches(steps, false);
 }

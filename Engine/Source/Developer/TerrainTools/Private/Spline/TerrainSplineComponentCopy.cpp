@@ -152,7 +152,7 @@ Result<void> CollectSplineCopy(const TerrainSplineLinks& links, uint32 seed, Arr
 
 // slot으로 떠나는 segment의 두 끝과 접선이다. 곡선 식은 BuildTerrainSplineCurve의 것이다.
 SplineCopySpan ReadSplineCopySpan(const TerrainSplineNetwork& network, uint32 slot,
-                                  const Transform& componentToWorld) noexcept {
+                                  const Mat4d& componentToWorld) noexcept {
     const TerrainSplineSegmentValues& segment =
         network.segments[TerrainSplineLinks::SegmentOf(slot)];
     const TerrainSplinePlace start =
@@ -192,17 +192,21 @@ Result<void> AddSplineCopyJoint(const SplineCopySpan& before, const SplineCopySp
 
 } // namespace
 
-Result<void> CopyTerrainSpline(const TerrainSplineNetwork& network,
-                               const Transform& componentToWorld, uint32 segment,
-                               SplineComponent& spline) noexcept {
+Result<void> CopyTerrainSpline(const TerrainSplineNetwork& network, const Mat4d& componentToWorld,
+                               uint32 segment, SplineComponent& spline) noexcept {
     TerrainSplineLinks links;
     if (auto built = links.Build(network); !built) {
         return built;
     }
 
-    if (segment >= network.segments.Size() ||
-        links.PointOf(segment * 2) == TerrainSplineLinks::None ||
-        links.FarPoint(segment * 2) == TerrainSplineLinks::None) {
+    if (segment >= network.segments.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 두 끝이 같은 점인 segment는 손상된 것이다(편집이 만들지 않는다).
+    const uint32 start = links.PointOf(segment * 2);
+    const uint32 end = links.FarPoint(segment * 2);
+    if (start == TerrainSplineLinks::None || end == TerrainSplineLinks::None || start == end) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

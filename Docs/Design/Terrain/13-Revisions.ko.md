@@ -358,3 +358,6 @@
   - 만든 메시를 누르면 점이나 segment를 고른다. 점을 옮기거나 돌리는 걸음마다 연결을 다시 고르고, 접선 손잡이는 socket에서 나간다. "Socket Name"은 이웃 점의 메시에 있는 이름의 목록이다.
   - `CopyTerrainSpline`이 길 하나를 `SplineComponent`로 옮긴다. 이음을 읽는 `TerrainSplineLinks`만 TerrainTools로 옮겼다: 길은 방향까지 있어야 해 `TerrainSplinePath`(고르기의 차례)와 따로 찾는다.
   - 시험: 메시로 고르기, 끄는 동안의 socket과 접선, 이름 목록과 까닭, Inspector의 목록 행, 복사(거꾸로 놓인 segment, 고리, 갈림길, 벌어진 socket, 손상).
+- 개정 244(2026-12-25): TN10b3 리뷰 반영(8.13.8절, 빌드와 시험 전).
+  - `CopyTerrainSpline`은 두 끝이 같은 점인 segment를 거절한다. 점 하나인 닫힌 spline이 되어 곡선을 잃었다. `componentToWorld`는 행렬로 받는다(`TerrainSplineEdit::ComponentToWorld()`를 그대로 넘긴다).
+  - 시험: 벌어진 고리의 점 수 기대값을 고치고, 메시 에셋의 socket을 Inspector 행에서 고르는 시험(접선, undo 한 번, 빈 값이면 다시 가장 잘 보는 socket)을 더했다.
