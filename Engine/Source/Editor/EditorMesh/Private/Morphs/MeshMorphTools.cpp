@@ -39,10 +39,10 @@ Result<void> MeshMorphTools::Start(StartArgs&& args) noexcept {
 
     auto state = SharedPtr<MorphTargetState>::TryMake(allocator_, allocator_);
     auto edits = SharedPtr<MorphTargetEdits>::TryMake(allocator_, allocator_);
+    auto import = SharedPtr<MorphTargetImport>::TryMake(allocator_, allocator_);
     auto tab = SharedPtr<MorphTargetTab>::TryMake(allocator_, allocator_);
-    if (!state || !edits || !tab) {
-        return Result<void>::Failure(!state ? state.Error()
-                                            : (!edits ? edits.Error() : tab.Error()));
+    if (!state || !edits || !import || !tab) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     if (auto started = state.Value()->Start({.document = args.document, .mesh = args.mesh});
@@ -58,9 +58,20 @@ Result<void> MeshMorphTools::Start(StartArgs&& args) noexcept {
          .window = args.window,
          .shaper = args.shaper,
          .platform = args.platform});
+    if (started && args.editCommands != nullptr) {
+        started = import.Value()->Start({.document = args.document,
+                                         .commands = args.editCommands,
+                                         .mesh = args.mesh,
+                                         .state = state.Value(),
+                                         .assets = args.assets,
+                                         .readers = args.readers,
+                                         .window = args.window});
+    }
+
     if (started) {
         started = tab.Value()->Start({.state = state.Value(),
                                       .edits = edits.Value(),
+                                      .import = import.Value(),
                                       .commands = args.commands,
                                       .meshName = Text::FromValue(name.View()),
                                       .shaper = Move(args.shaper),
@@ -75,6 +86,7 @@ Result<void> MeshMorphTools::Start(StartArgs&& args) noexcept {
 
     if (!started) {
         tab.Value()->Release();
+        import.Value()->Release();
         edits.Value()->Release();
         state.Value()->Release();
         return started;
@@ -82,6 +94,7 @@ Result<void> MeshMorphTools::Start(StartArgs&& args) noexcept {
 
     state_ = Move(state.Value());
     edits_ = Move(edits.Value());
+    import_ = Move(import.Value());
     tab_ = Move(tab.Value());
     requestRedraw_ = Move(args.requestRedraw);
     return Result<void>::Success();
@@ -89,12 +102,19 @@ Result<void> MeshMorphTools::Start(StartArgs&& args) noexcept {
 
 void MeshMorphTools::SetDocks(const SharedPtr<ui::DockManager>& docks) noexcept {
     docks_ = WeakPtr<ui::DockManager>(docks);
+    if (import_) {
+        import_->SetElement(SharedPtr<ui::Element>(docks));
+    }
 }
 
 void MeshMorphTools::Release() noexcept {
     requestRedraw_ = {};
     if (const SharedPtr<MorphTargetTab> tab = Move(tab_)) {
         tab->Release();
+    }
+
+    if (const SharedPtr<MorphTargetImport> import = Move(import_)) {
+        import->Release();
     }
 
     if (const SharedPtr<MorphTargetEdits> edits = Move(edits_)) {

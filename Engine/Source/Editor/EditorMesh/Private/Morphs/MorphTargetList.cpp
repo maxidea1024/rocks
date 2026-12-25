@@ -2,6 +2,7 @@
 
 #include "../EditorMeshLog.h"
 #include "MorphTargetEdits.h"
+#include "MorphTargetImport.h"
 #include "MorphTargetRow.h"
 #include "MorphTargetState.h"
 
@@ -13,6 +14,7 @@
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <Localization/Loc.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Controls/SpinBox.h>
@@ -40,6 +42,18 @@ constexpr TextLiteral DeleteToolTip =
 constexpr TextLiteral CopyNamesText = Loc("MorphTargets.CopyNames", "Copy Names");
 constexpr TextLiteral CopyNamesToolTip =
     Loc("MorphTargets.CopyNamesToolTip", "Copy the names of selected morph targets to clipboard");
+
+constexpr TextLiteral LodMenuText = Loc("MorphTargets.Menu.Lod", "LOD {Lod}");
+constexpr TextLiteral ImportText = Loc("MorphTargets.Menu.Import", "Import");
+constexpr TextLiteral ImportToolTip =
+    Loc("MorphTargets.Menu.ImportToolTip", "Import all selected custom imported morph target");
+constexpr TextLiteral ReimportText = Loc("MorphTargets.Menu.Reimport", "Reimport");
+constexpr TextLiteral ReimportToolTip =
+    Loc("MorphTargets.Menu.ReimportToolTip", "Reimport all selected custom imported morph target");
+constexpr TextLiteral NewFileText =
+    Loc("MorphTargets.Menu.ReimportNewFile", "Reimport With New File");
+constexpr TextLiteral NewFileToolTip = Loc("MorphTargets.Menu.ReimportNewFileToolTip",
+                                           "Ask a file and re-import every selected morph target.");
 
 struct ColumnText {
     StringView id;
@@ -93,6 +107,7 @@ void MorphTargetList::Disconnect() noexcept {
     // 짓지 못한 목록은 편집을 듣지 않았다.
     if (list_) {
         args_.edits->SetOnRenamed({});
+        args_.import->SetOnImported({});
     }
 }
 
@@ -101,7 +116,7 @@ Result<void> MorphTargetList::Initialize() noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!args_.state || !args_.edits || !args_.shaper) {
+    if (!args_.state || !args_.edits || !args_.import || !args_.shaper) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -148,6 +163,8 @@ Result<void> MorphTargetList::Initialize() noexcept {
     list_->SetSelectionMode(ui::ListSelectionMode::Multi);
     args_.edits->SetOnRenamed(
         MorphTargetEdits::Renamed::CreateRaw(this, &MorphTargetList::HandleRenamed));
+    args_.import->SetOnImported(
+        MorphTargetImport::ImportedCallback::CreateRaw(this, &MorphTargetList::HandleImported));
     Sync();
     return Result<void>::Success();
 }
@@ -444,6 +461,103 @@ void MorphTargetList::HandleRenamed(Name from, Name to) noexcept {
     WarnList(list_->SetItemSelection(*after, true), "select the renamed morph target");
 }
 
+// ---- 임포트 ----
+
+bool MorphTargetList::CanImport() const noexcept {
+    return list_ && args_.edits->CanEdit() && args_.import->CanImport();
+}
+
+bool MorphTargetList::CanImportNew() const noexcept {
+    return CanImport() && State().HasSource(0);
+}
+
+void MorphTargetList::ImportNew() noexcept {
+    WarnList(args_.import->Import({}, 0, AssetReimportMode::NewFile), "import a morph target");
+}
+
+void MorphTargetList::ImportSelected(uint32 lod, AssetReimportMode mode) noexcept {
+    Array<Name> selected(allocator_);
+    auto done = CollectSelected(selected);
+    if (done && !selected.IsEmpty()) {
+        const Array<Name>& targets = selected;
+        done = args_.import->Import(targets.View(), lod, mode);
+    }
+
+    WarnList(done, "import the morph targets");
+}
+
+void MorphTargetList::HandleImported(Name target) noexcept {
+    const uint32* const serial = serials_.Find(target);
+    const Optional<uint32> index = serial != nullptr ? FindRootIndex(*serial) : Optional<uint32>();
+    // 찾는 글에 걸리지 않는 이름은 보이지 않아 고르지 않는다.
+    if (!index.HasValue()) {
+        return;
+    }
+
+    auto chosen = list_->SelectIndex(index.Value());
+    if (chosen) {
+        chosen = list_->ScrollIndexIntoView(index.Value());
+    }
+
+    WarnList(chosen, "select the imported morph target");
+}
+
+Result<void> MorphTargetList::AddImportMenus(ui::MenuBuilder& menu) noexcept {
+    Array<Name> selected(allocator_);
+    if (auto collected = CollectSelected(selected); !collected) {
+        return collected;
+    }
+
+    const auto countFiles = [&](uint32 lod) noexcept {
+        usize count = 0;
+        for (const Name target : selected) {
+            count += State().FindFile(target, lod) != nullptr ? 1 : 0;
+        }
+
+        return count;
+    };
+    if (selected.IsEmpty() || countFiles(0) != selected.Size()) {
+        return Result<void>::Success();
+    }
+
+    const bool single = selected.Size() == 1;
+    for (uint32 lod = 0; lod < SkeletalMeshMaxLods; ++lod) {
+        const bool imported = countFiles(lod) == selected.Size();
+        if (!State().HasSource(lod) || (!imported && !single)) {
+            continue;
+        }
+
+        menu.AddSubMenu(
+            LodMenuText.Format({{"Lod", static_cast<int64>(lod)}}),
+            ui::MenuFill::CreateLambda([this, lod, imported,
+                                        single](ui::MenuBuilder& sub) noexcept {
+                const auto add = [&](const TextLiteral& label, const TextLiteral& toolTip,
+                                     AssetReimportMode mode) noexcept {
+                    sub.AddEntry(Text(label),
+                                 {.execute = Delegate<void()>::CreateLambda(
+                                      [this, lod, mode]() noexcept { ImportSelected(lod, mode); }),
+                                  .canExecute = Delegate<bool()>::CreateRaw(
+                                      this, &MorphTargetList::CanImport),
+                                  .toolTip = Text(toolTip)});
+                };
+                if (!imported) {
+                    add(ImportText, ImportToolTip, AssetReimportMode::NewFile);
+                    return Result<void>::Success();
+                }
+
+                add(ReimportText, ReimportToolTip, AssetReimportMode::Recorded);
+                if (single) {
+                    add(NewFileText, NewFileToolTip, AssetReimportMode::NewFile);
+                }
+
+                return Result<void>::Success();
+            }));
+    }
+
+    menu.AddSeparator();
+    return Result<void>::Success();
+}
+
 // ---- 문맥 메뉴와 키 ----
 
 void MorphTargetList::CopyNames() noexcept {
@@ -478,6 +592,10 @@ Result<SharedPtr<ui::Element>> MorphTargetList::MakeContextMenu() noexcept {
 
     ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
     menu.BeginSection(Text(ActionsHeading));
+    if (auto added = AddImportMenus(menu); !added) {
+        return ElementResult::Failure(added.Error());
+    }
+
     menu.AddEntry(
         Text(RenameText),
         {.execute = Delegate<void()>::CreateRaw(this, &MorphTargetList::RenameSelected),

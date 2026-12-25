@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MorphTargetEdits.h"
+#include "MorphTargetImport.h"
 #include "MorphTargetState.h"
 #include "MorphTargetTab.h"
 
@@ -16,6 +17,7 @@
 
 namespace rocks {
 
+class MeshFileReaderRegistry;
 class SkeletalMeshComponent;
 struct SkinnedMeshShared;
 
@@ -30,12 +32,13 @@ class DockManager;
 namespace rocks::editor {
 
 class AssetEditorWindow;
+class EditCommands;
 class EditDocument;
 class EditorAssetSession;
 class EditorCommands;
 
-// 스킨 메시 창의 morph target 도구 묶음이다(Docs/Design/MeshEditor 17.10절): 상태, 편집, Morph
-// Target Previewer 탭. 창이 하나를 갖는다. UI 스레드 전용이다.
+// 스킨 메시 창의 morph target 도구 묶음이다(Docs/Design/MeshEditor 17.10절): 상태, 편집, 파일에서
+// 넣기, Morph Target Previewer 탭. 창이 하나를 갖는다. UI 스레드 전용이다.
 //
 // 사용 예:
 //   auto tools = UniquePtr<MeshMorphTools>::TryMake(allocator, allocator);
@@ -54,6 +57,10 @@ public:
         EditorAssetSession* assets = nullptr;
         // F2·Delete의 명령이다. null이면 키가 없다(Warning).
         const EditorCommands* commands = nullptr;
+        // 파일에서 넣은 것을 쓰는 편집 명령과, 읽을 수 있는 메시 파일 형식이다. 하나라도 null이면
+        // 임포트가 꺼진다.
+        EditCommands* editCommands = nullptr;
+        const MeshFileReaderRegistry* readers = nullptr;
         // 고치지 못한 까닭을 알릴 창이다. 없어도 된다.
         AssetEditorWindow* window = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
@@ -92,6 +99,10 @@ public:
         return edits_;
     }
 
+    const SharedPtr<MorphTargetImport>& Import() const noexcept {
+        return import_;
+    }
+
     const SharedPtr<MorphTargetTab>& Tab() const noexcept {
         return tab_;
     }
@@ -103,6 +114,7 @@ private:
     // 탭의 요소도 함께 쥔다.
     SharedPtr<MorphTargetState> state_;
     SharedPtr<MorphTargetEdits> edits_;
+    SharedPtr<MorphTargetImport> import_;
     SharedPtr<MorphTargetTab> tab_;
     WeakPtr<ui::DockManager> docks_;
     Delegate<void()> requestRedraw_;

@@ -275,16 +275,16 @@ MX9f3a는 데이터(기록, 원본 쓰기, 재임포트가 morph를 남기는 �
 
 1. **기록.** 원본 LOD마다 `morphFiles`(morph의 이름과 파일의 자리)를 둔다(UE `ImportedMorphTargetSourceFilename`). 파일로 넣은 morph에만 있다. 이름 바꾸기와 지우기는 모든 LOD의 기록을 함께 고친다. 쿠킹 키에는 넣지 않는다.
 2. **원본.** 쿠킹이 그 LOD에서 읽는 원본(생성 LOD는 baked)에 쓴다. 원본이 없는 LOD에는 넣을 수 없다. 파일은 LOD 임포트와 같은 길로, 형상만 읽는다(13장). 정점 수와 면의 꼭짓점 차례가 그 원본과 같아야 한다. UE는 정점 수만 본다. 차이가 있는 정점의 위치 차를 `Morph-<이름>`으로 쓴다. 그 LOD가 노멀을 다시 계산하지 않고 파일에 노멀이 있으면 코너 노멀의 차도 `MorphNormal-<이름>`으로 쓴다. UE는 위치만 쓴다.
-3. **이름.** 새 morph는 파일 이름(확장자 없이)이다. UE는 임포트한 메시 에셋의 이름을 쓰고, 그 처음 값이 파일 이름이다. 이름이 될 수 없으면 실패한다. 같은 이름의 morph가 있으면 바꾼다(UE와 같다). 재임포트는 고른 morph의 이름이다.
+3. **이름.** 새 morph는 파일 이름(확장자와 앞뒤 빈칸 없이, NFC로 맞춘 것)이다. UE는 임포트한 메시 에셋의 이름을 쓰고, 그 처음 값이 파일 이름이다. 이름이 될 수 없으면 실패한다. 같은 이름의 morph가 있으면 바꾸고 있던 표기를 지킨다(바꾸는 것은 UE와 같다). 재임포트는 고른 morph의 이름이다.
 4. **재임포트가 남기는 것.** 기본 메시의 재임포트, LOD 임포트, Reimport Geometry는 기록이 있는 morph를 새 원본으로 옮긴다. 옛 원본과 새 원본의 토폴로지가 같을 때만이다. 위치와 노멀의 차를 그대로 옮기므로, 기본 형상이 바뀌면 morph도 따라간다. 새 파일에 같은 이름의 morph가 있어도 파일로 넣은 것이 이긴다. 옮기지 못한 morph는 기록과 함께 빠지고 Warning을 남긴다(기본 메시는 진단 `ImportedMorphDropped`). 옛 원본을 읽지 못해도 빠진 것으로 본다. 설정까지 바꾸는 재임포트(`replaceSettingsOnReimport`)는 남기지 않는다.
-5. **단추.** 찾기 칸 위의 "Import Morph Target"(도움말 "Import a new morph target from a file.")은 "Choose a file to import a morph target for LOD{0}"으로 파일을 묻고 LOD 0에 넣는다. 넣은 morph의 행을 고른다.
+5. **단추.** 찾기 칸 위의 "Import Morph Target"(도움말 "Import a new morph target from a file.")은 "Choose a file to import a morph target for LOD{0}"으로 파일을 묻고 LOD 0에 넣는다. 넣은 morph의 행을 고른다. 찾는 글에 걸리지 않는 이름이면 고르지 않는다. LOD 0에 원본이 없으면 단추가 꺼진다.
 6. **메뉴.** 고른 것이 모두 LOD 0에 파일로 넣은 morph이면, 메뉴의 맨 앞에 원본이 있는 LOD마다 "LOD {n}" 하위 메뉴가 있고 구분선이 온다.
    - "Import": 하나를 골랐고 그 LOD에 아직 넣지 않았을 때다. 파일을 묻는다.
    - "Reimport": 고른 것을 모두 그 LOD에 넣었을 때다. 기록된 파일을 하나씩 다시 읽는다. 파일이 없으면 묻는다.
    - "Reimport With New File": 하나를 골랐고 그 LOD에 넣었을 때다. 파일을 묻고 기록을 바꾼다.
    - 도움말은 UE 글이다. 임포트할 수 없는 창(읽기 전용, 세션이나 읽을 형식이 없음, 다른 임포트가 도는 중)에서는 항목과 단추가 꺼진다.
 7. **행.** 이름 뒤의 상태가 LOD 0에 파일로 넣은 것이면 "{Name} (Imported by File)"이다. 도움말은 "This morph target was imported from source filename: {File}"과 LOD마다의 "LOD {n} was imported from source filename: {File}"이다. 파일은 기록된 자리다.
-8. **끝맺음.** morph마다 실행 취소 하나다("Import Morph Target"). 성공은 알림 "Morph target imported successfully!"를 끝에 한 번, 실패는 까닭을 모아 창 하나로 알린다. 토폴로지가 다르면 "The file must have the same topology as LOD {n}."다. 어느 정점도 옮기지 않는 파일이면 넣고 Warning을 남긴다. 화면에는 저장한 뒤에 나온다(MX9f1 4항).
+8. **끝맺음.** morph마다 실행 취소 하나다("Import Morph Target"). 성공은 알림 "Morph target imported successfully!"를 끝에 한 번, 실패는 까닭을 모아 창 하나로 알린다. 까닭의 글은 "Failed to import the morph target '{Name}' for LOD{n}: {까닭}."이고, 토폴로지가 다르면 까닭이 "the file must have the same topology as LOD {n}"이다. 여럿을 하나씩 할 때 물음을 취소하거나 실패한 것은 건너뛰고 다음 것을 한다. 어느 정점도 옮기지 않는 파일이면 넣고 Warning을 남긴다. 화면에는 저장한 뒤에 나온다(MX9f1 4항).
 
 ### 시험
 

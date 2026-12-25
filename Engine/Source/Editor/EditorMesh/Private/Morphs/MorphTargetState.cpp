@@ -10,15 +10,57 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
+#include <MeshTools/Import/MorphTargetImport.h>
 #include <Object/ObjectRegistry.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 
 namespace rocks::editor {
 
+namespace morph_target_state_file {
+
+namespace {
+
+Result<void> CollectFiles(const SkeletalMesh& mesh, Array<MorphTargetFile>& out) noexcept {
+    for (uint32 lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
+        for (const SkeletalMeshMorphFile& known : mesh.sourceLods[lod].morphFiles) {
+            MorphTargetFile file(out.GetAllocator());
+            file.target = known.morph;
+            file.lod = lod;
+            if (auto copied = file.path.TryAssign(known.file.path.View()); !copied) {
+                return copied;
+            }
+
+            if (auto added = out.TryPushBack(Move(file)); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool SameFiles(const Array<MorphTargetFile>& left, const Array<MorphTargetFile>& right) noexcept {
+    bool same = left.Size() == right.Size();
+    for (usize index = 0; same && index < left.Size(); ++index) {
+        same = left[index].target == right[index].target && left[index].lod == right[index].lod &&
+               left[index].path.View() == right[index].path.View();
+    }
+
+    return same;
+}
+
+} // namespace
+
+} // namespace morph_target_state_file
+
+using namespace morph_target_state_file;
+
 MorphTargetState::MorphTargetState(Allocator& allocator) noexcept
-    : allocator_(allocator), entries_(allocator), drawn_(allocator), targets_(allocator),
-      weights_(allocator), targetsChanged_(allocator), weightsChanged_(allocator) {
+    : allocator_(allocator), entries_(allocator), files_(allocator), drawn_(allocator),
+      targets_(allocator), weights_(allocator), targetsChanged_(allocator),
+      weightsChanged_(allocator) {
 }
 
 MorphTargetState::~MorphTargetState() noexcept {
@@ -68,6 +110,16 @@ const MorphTargetInfo* MorphTargetState::Find(Name target) const noexcept {
     return nullptr;
 }
 
+const MorphTargetFile* MorphTargetState::FindFile(Name target, uint32 lod) const noexcept {
+    for (const MorphTargetFile& file : files_) {
+        if (file.target == target && file.lod == lod) {
+            return &file;
+        }
+    }
+
+    return nullptr;
+}
+
 Result<void> MorphTargetState::AppendName(Name target, String& out) const noexcept {
     if (names_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -83,7 +135,7 @@ void MorphTargetState::OnRevisionChanged(const EditDocument& document, uint64 re
     Refresh();
 }
 
-Result<void> MorphTargetState::ReadEntries(Array<MorphTargetEntry>& out) noexcept {
+Result<void> MorphTargetState::ReadMesh(Read& out) noexcept {
     if (names_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -95,13 +147,26 @@ Result<void> MorphTargetState::ReadEntries(Array<MorphTargetEntry>& out) noexcep
     }
 
     const auto value = mesh.Value().Get();
-    return value ? CollectMorphTargets(*value.Value(), *names_, out)
-                 : Result<void>::Failure(value.Error());
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    const SkeletalMesh& from = *value.Value();
+    for (uint32 lod = 0; lod < math::Min<usize>(from.sourceLods.Size(), SkeletalMeshMaxLods);
+         ++lod) {
+        out.sourceLods |= FindMorphTargetBase(from, lod).source != nullptr ? 1u << lod : 0u;
+    }
+
+    if (auto read = CollectMorphTargets(from, *names_, out.entries); !read) {
+        return read;
+    }
+
+    return CollectFiles(from, out.files);
 }
 
 void MorphTargetState::Refresh() noexcept {
-    Array<MorphTargetEntry> next(allocator_);
-    const auto read = ReadEntries(next);
+    Read next(allocator_);
+    const auto read = ReadMesh(next);
     if (!read && !readFailed_) {
         Log::Warning(LogEditorMesh, "The morph targets of the mesh could not be read: {Error}",
                      ErrorCodeName(read.Error()));
@@ -109,11 +174,14 @@ void MorphTargetState::Refresh() noexcept {
 
     readFailed_ = !read;
     if (!read) {
-        next.Clear();
+        next = Read(allocator_);
     }
 
-    entries_ = Move(next);
-    Rebuild();
+    const bool changed = next.sourceLods != sourceLods_ || !SameFiles(next.files, files_);
+    entries_ = Move(next.entries);
+    files_ = Move(next.files);
+    sourceLods_ = next.sourceLods;
+    Rebuild(changed);
     DropLostWeights();
 }
 
@@ -160,10 +228,10 @@ void MorphTargetState::ShowMesh(const SkinnedMeshShared& mesh) noexcept {
     }
 
     drawn_ = Move(next);
-    Rebuild();
+    Rebuild(false);
 }
 
-void MorphTargetState::Rebuild() noexcept {
+void MorphTargetState::Rebuild(bool changed) noexcept {
     Array<MorphTargetInfo> next(allocator_);
     if (auto reserved = next.TryReserve(entries_.Size()); !reserved) {
         Log::Warning(LogEditorMesh, "The morph targets could not be listed: {Error}",
@@ -191,7 +259,7 @@ void MorphTargetState::Rebuild() noexcept {
                next[index].entry.name.displayId == targets_[index].entry.name.displayId;
     }
 
-    if (!same) {
+    if (!same || changed) {
         targets_ = Move(next);
         targetsChanged_.Broadcast();
     }

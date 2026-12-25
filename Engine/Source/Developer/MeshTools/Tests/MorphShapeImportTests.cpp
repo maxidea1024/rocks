@@ -89,6 +89,8 @@ TEST(MorphShapeImport_WritesDifferences) {
     const auto moved = Values(base.source, MeshElement::Vertex, "Morph-Smile");
     REQUIRE(moved.Size() == 1u);
     CHECK(moved[0].index == 2u && moved[0].value == Vec3(0.0f, 0.0f, 5.0f));
+    CHECK(CountMorphVertices(base.source, "smile") == 1u &&
+          CountMorphVertices(base.source, "Frown") == 0u);
     const auto tilted = Values(base.source, MeshElement::Corner, "MorphNormal-Smile");
     REQUIRE(tilted.Size() == 1u);
     CHECK(tilted[0].index == base.CornerOf(1, 1) && tilted[0].value == Tilted - Up);

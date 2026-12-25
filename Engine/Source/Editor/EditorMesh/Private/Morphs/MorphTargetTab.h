@@ -19,6 +19,7 @@ namespace rocks::editor {
 
 class EditorCommands;
 class MorphTargetEdits;
+class MorphTargetImport;
 class MorphTargetPanel;
 
 // 스킨 메시 창의 Morph Target Previewer 탭이다(Docs/Design/MeshEditor 17.10절 MX9f1): 탭을 처음
@@ -32,6 +33,7 @@ public:
     struct StartArgs {
         SharedPtr<MorphTargetState> state{};
         SharedPtr<MorphTargetEdits> edits{};
+        SharedPtr<MorphTargetImport> import{};
         // F2·Delete의 명령이다. 요소보다 오래 산다. null이면 키가 없다(Warning).
         const EditorCommands* commands = nullptr;
         Text meshName{};

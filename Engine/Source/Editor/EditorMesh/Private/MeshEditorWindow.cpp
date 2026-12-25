@@ -678,6 +678,8 @@ Result<void> MeshEditorWindow::RegisterMorphTargets(const MeshEditorWindowArgs& 
                                  .mesh = editor.details.object,
                                  .assets = editor.details.assets,
                                  .commands = args.commands,
+                                 .editCommands = editor.details.commands,
+                                 .readers = args.readers,
                                  .window = editor.window,
                                  .shaper = editor.details.shaper,
                                  .requestRedraw = Delegate<void()>::CreateLambda([this]() noexcept {

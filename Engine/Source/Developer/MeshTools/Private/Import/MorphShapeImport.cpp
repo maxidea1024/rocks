@@ -179,6 +179,13 @@ bool HasMorphShape(const MeshSource& mesh, StringView name) noexcept {
                               name) != MeshNoAttribute;
 }
 
+uint32 CountMorphVertices(const MeshSource& mesh, StringView name) noexcept {
+    const uint32 position =
+        FindMorphAttribute(mesh, MeshElement::Vertex, MeshAttributeName::MorphPrefix, name);
+    return position != MeshNoAttribute ? static_cast<uint32>(mesh.SparseValues(position).Size())
+                                       : 0;
+}
+
 Result<void> CarryMorphShape(const MeshSource& from, StringView name, MeshSource& to) noexcept {
     const uint32 position =
         FindMorphAttribute(from, MeshElement::Vertex, MeshAttributeName::MorphPrefix, name);

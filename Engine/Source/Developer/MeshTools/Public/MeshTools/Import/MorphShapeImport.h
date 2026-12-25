@@ -42,6 +42,9 @@ ROCKS_MESHTOOLS_API Result<void> WriteMorphShape(const MeshSource& shape, String
 // mesh에 morph target name의 정점이나 코너 속성이 있는지다(이름은 대소문자를 가리지 않는다).
 ROCKS_MESHTOOLS_API bool HasMorphShape(const MeshSource& mesh, StringView name) noexcept;
 
+// mesh의 morph target name이 옮기는 원본 정점 수다. 없는 이름이면 0이다.
+ROCKS_MESHTOOLS_API uint32 CountMorphVertices(const MeshSource& mesh, StringView name) noexcept;
+
 // from의 morph target name을 to로 옮긴다. to에 있던 것은 바꾼다. from에 없으면 아무것도 하지
 // 않는다. 위치의 차를 그대로 옮기므로, 기본 형상이 달라졌으면 morph도 그만큼 따라간다. 오류:
 // CompareMorphShape가 다름 InvalidArgument(to는 그대로), 할당 실패(to는 버린다).
