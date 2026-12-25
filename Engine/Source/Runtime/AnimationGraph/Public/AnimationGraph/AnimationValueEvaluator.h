@@ -1,0 +1,70 @@
+#pragma once
+
+#include <AnimationGraph/AnimationGraphData.h>
+#include <AnimationGraph/AnimationValueContext.h>
+#include <AnimationGraph/AnimationValueRef.h>
+#include <AnimationGraph/AnimationValueSlot.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+
+namespace rocks {
+
+// 캐릭터 하나의 값을 계산한다(Docs/Design/AnimationGraph 13.6절). Initialize에서만 할당한다.
+//
+// 갱신마다 순서는 이렇다: SetParameters, BeginUpdate, 쓰는 자세 노드마다 EvaluateInputs, 그 뒤
+// Value. 여러 자세 노드가 함께 쓰는 명령은 갱신마다 한 번만 계산한다.
+//
+// 사용 예:
+//   evaluator.SetParameters(parameters);
+//   evaluator.BeginUpdate();
+//   evaluator.EvaluateInputs(pose);
+//   const float weight = evaluator.Value(pose.inputs[0]).AsFloat();
+//
+// 스레드: 한 번에 한 스레드만 쓴다. 자료는 여러 계산기가 함께 읽는다.
+class ROCKS_ANIMATIONGRAPH_API AnimationValueEvaluator {
+public:
+    explicit AnimationValueEvaluator(Allocator& allocator) noexcept
+        : parameters_(allocator), results_(allocator), stamps_(allocator), inputs_(allocator) {
+    }
+
+    // data의 프로그램으로 다시 시작한다. 파라미터는 기본값이다. 오류: data나 프로그램이 없음
+    // InvalidArgument, 할당 실패. 실패하면 앞의 상태가 그대로다.
+    Result<void> Initialize(SharedPtr<const AnimationGraphData> data) noexcept;
+
+    // 이번 갱신에 쓸 파라미터 전체다. 수가 프로그램과 다르면 InvalidArgument다. 실수는 유한해야
+    // 한다.
+    Result<void> SetParameters(Span<const AnimationValueSlot> values) noexcept;
+
+    // 새 갱신을 시작한다. 앞 갱신에서 계산한 명령을 다시 계산하게 한다.
+    void BeginUpdate() noexcept;
+
+    // pose의 값 입력을 구하는 명령을 계산한다. 이번 갱신에 이미 계산한 명령은 건너뛴다.
+    void EvaluateInputs(const AnimationPoseNode& pose) noexcept;
+
+    // commands를 모두 다시 계산한다. 한 갱신에 여러 번 보는 전이 조건이 쓴다. 번호가 커지는
+    // 순서여야 한다.
+    void EvaluateAgain(Span<const uint32> commands) noexcept;
+
+    // 계산해 둔 값이다.
+    AnimationValueSlot Value(AnimationValueRef ref) const noexcept;
+
+    // 앞의 호출 뒤로 잘못된 계산이 있었는지 알리고 표시를 지운다.
+    bool TakeInvalid() noexcept;
+
+private:
+    void Run(uint32 command) noexcept;
+
+    SharedPtr<const AnimationGraphData> data_;
+    Array<AnimationValueSlot> parameters_;
+    Array<AnimationValueSlot> results_;
+    // 명령마다 마지막으로 계산한 갱신의 번호다.
+    Array<uint32> stamps_;
+    // 명령 하나의 입력을 모으는 자리다.
+    Array<AnimationValueSlot> inputs_;
+    uint32 update_ = 1;
+    bool hasInvalid_ = false;
+};
+
+} // namespace rocks

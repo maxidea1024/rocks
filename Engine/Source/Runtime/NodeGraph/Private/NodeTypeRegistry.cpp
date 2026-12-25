@@ -420,7 +420,8 @@ NodeTypeRegistry::ValidateDescriptor(const GraphSchema* schema,
     if (!descriptor.type.IsValid() || descriptor.type.IsNone() || descriptor.schemaVersion == 0 ||
         descriptor.staticPins.Size() > MaxPinsPerNode ||
         (static_cast<uint32>(descriptor.capabilities) & ~NodeCapabilityMask) != 0 ||
-        (descriptor.schemaVersion > 1 && descriptor.migrate == nullptr)) {
+        (descriptor.schemaVersion > 1 && descriptor.migrate == nullptr) ||
+        (descriptor.dynamicPinsContext != nullptr && descriptor.dynamicPins == nullptr)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -754,7 +755,8 @@ Result<void> NodeTypeRegistry::CollectPins(const GraphDocument& document, const 
     }
 
     if (type->descriptor.dynamicPins != nullptr) {
-        const DynamicPinsInput input{document, graph, node, names_};
+        const DynamicPinsInput input{document, graph, node, names_,
+                                     type->descriptor.dynamicPinsContext};
         if (auto added = type->descriptor.dynamicPins(input, out); !added) {
             out.Clear();
             return added;

@@ -122,3 +122,4 @@
 - 개정 60(2026-12-25): 노드 하나의 진단이 여럿이면 표지 tooltip에 모두 적음(GD-V19), `ReadGraphNodeTitle`과 `SameGraphDiagnostics`를 공용으로 둠.
 - 개정 61(2026-12-25): 진단 목록을 바꿀 때 표지가 달라지는 노드만 다시 만들고 실패하면 앞 표지를 둠(GD-V19).
 - 개정 62(2026-12-25): NG3d 도메인 하위 그래프의 주인(10.2절). [AnimationGraph](../AnimationGraph/README.ko.md) AG0에서 나옴 — 상태 기계의 상태와 전이가 자기 그래프를 갖는다. 노드 서술의 `ownedGraphs`, 불변식 GI17, 주인과 함께 지우기, `CanPlaceNode`, `RequiresBothEnds`, 속성이 있는 변환 노드, `AppendOwnedGraphs`, 하위 그래프 복사·붙여넣기(접힌 노드 포함 — NG7에서 앞당김)를 더했다. `CollapsedCycle`은 `OwnerCycle`로 이름을 바꿨다.
+- 개정 63(2026-12-25): 동적 핀 함수가 받는 `dynamicPinsContext`(6.2절). [AnimationGraph](../AnimationGraph/README.ko.md) AG1에서 나옴 — 게임 모듈이 실행 등록표에 올린 노드를 문서의 노드 종류로 옮길 때 함수 하나를 함께 쓴다.

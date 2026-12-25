@@ -4,23 +4,23 @@
 
 ```cpp
 ROCKS_CLASS()
-class AnimationGraph final : public Object {
+class AnimationGraph final : public Asset {
     ObjectRef<Skeleton> skeleton;
-    Array<AnimationGraphParameter> parameters;
 #if ROCKS_WITH_EDITOR_DATA
+    Array<AnimationGraphParameter> parameters;   // 게임은 프로그램에 든 것을 읽는다
     nodegraph::GraphDocument document;       // 도메인 Animation
     nodegraph::GraphDocumentLayout layout;
 #endif
-    // 컴파일 결과
-    BulkDataRef program;
+    // 문서에서 나온 것
+    Array<uint8> program;                    // 프로그램의 byte. 1 MiB까지
     ObjectRefArray<AnimationClip> clips;
     ObjectRefArray<AnimationBlend> blends;
+    ObjectRefArray<FloatCurveAsset> curves;  // 커브 읽기 노드와 전이의 사용자 커브
     ObjectRefArray<AnimationGraph> graphs;   // 부르는 그래프
-    // 전이의 사용자 커브. 참조 타입은 컴포지션의 customCurve와 같다
 };
 ```
 
-- 노드는 에셋을 직접 가리키지 않고 참조 배열의 번호를 쓴다. 쿠킹 의존과 로드 순서가 참조에서 나온다.
+- 문서의 노드는 에셋을 `Guid`로 적고, 실행기는 참조 배열의 번호를 쓴다. 배열은 문서에서 나온다(13.10절). 쿠킹 의존과 로드 순서가 이 배열에서 나온다.
 - 스켈레톤이 다른 클립은 클립과 메시 사이의 규칙([애니메이션 런타임](../AnimationRuntime/03-PoseSkeleton.ko.md) 3장)을 그대로 따른다. 그래프가 새 규칙을 만들지 않는다.
 
 ## 3.2 문서
@@ -57,8 +57,9 @@ pose 출력 핀은 한 곳에만 잇는다. 같은 pose를 여러 곳에 쓰려�
 | 슬롯 | 이름 |
 | 필요한 크기 | 인스턴스 상태, pose 버퍼, 커브 버퍼의 수 |
 
-- pose 노드는 부모가 자식보다 앞선 순서다. 저장한 pose는 그것을 쓰는 노드가 모두 앞에 온다.
+- pose 노드는 받는 노드가 주는 노드보다 앞선 순서다. 저장한 pose는 그것을 쓰는 노드가 모두 앞에 온다.
 - 결과에 이어지지 않은 노드는 넣지 않는다.
+- pose 노드마다 필요한 값 명령의 목록을 따로 갖는다(13.6절).
 - 필요한 pose 버퍼의 수는 컴파일할 때 구한다. 한 번에 살아 있는 pose가 가장 많은 순간의 수다. 상태 기계는 상태의 수와 `AnimationMaxActiveTransitions + 1` 가운데 작은 것에 결과 하나를 더해 잡는다(6.4절). 부르는 그래프와 레이어의 것은 넣지 않는다(5.6절).
 - 형식에 번호를 둔다. 번호가 다르면 로드를 거부하고 다시 쿠킹하게 한다.
 
@@ -82,12 +83,12 @@ pose 출력 핀은 한 곳에만 잇는다. 같은 pose를 여러 곳에 쓰려�
 - 늘 참인 조건 뒤에 있어 고를 수 없는 전이
 - 자동 전이인데 상태 안에 재생 노드가 없음
 
-로드할 때는 프로그램의 번호 범위와 참조한 에셋만 확인한다. 손상된 프로그램은 `CorruptData`로 거부한다.
+로드할 때는 위의 검증을 되풀이하지 않는다. 대신 실행기가 표를 확인 없이 읽어도 안전한지 모두 본다: 번호의 범위, 타입, 순서, 유한한 수, 참조한 에셋(13.9절). 손상된 프로그램은 `CorruptData`로 거부한다.
 
 ## 3.5 모듈
 
 | 모듈 | 내용 |
 |---|---|
 | `AnimationGraph`(Runtime) | 에셋, 프로그램 형식, 실행기. `AnimationRuntime`과 `NodeGraph`에 기댄다 |
-| `AnimationGraphTools`(Developer) | 노드 등록, 컴파일러, 쿠킹 처리기 |
+| `AnimationGraphTools`(Developer) | 문서 노드의 등록, 컴파일러, 쿠킹 처리기 |
 | `WorldIntegration` | 컴포넌트 연결 |

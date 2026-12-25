@@ -199,6 +199,8 @@ struct DynamicPinsInput {
     const Graph& graph;
     const GraphNode& node;
     NamePool& names;
+    // 서술의 dynamicPinsContext다. 함수 하나를 여러 종류가 함께 쓸 때 어느 종류인지 안다.
+    const void* context = nullptr;
 };
 
 // 노드 속성(과 문서)에서 정적 핀 뒤에 붙을 동적 핀을 out에 더한다. 상태 없이 같은 입력에 같은
@@ -255,6 +257,10 @@ struct NodeTypeDescriptor {
     Span<const PinDescriptor> staticPins;
     // 선택이다.
     DynamicPinsFn dynamicPins = nullptr;
+    // dynamicPins에 DynamicPinsInput::context로 넘긴다. 등록을 푼 뒤까지 살아 있어야 한다. 게임
+    // 모듈이 등록한 종류를 도구가 문서 종류로 옮길 때 원래 서술을 가리킨다. dynamicPins가 없으면
+    // null이어야 한다.
+    const void* dynamicPinsContext = nullptr;
     // 선택이다. 입력은 정적 입력 핀, 출력은 정적 출력 핀이고 출력마다 한 번이다.
     Span<const PassThroughPair> passThrough;
     NodeMenuInfo menu;

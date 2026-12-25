@@ -1281,6 +1281,12 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "InvalidAnimationBlend";
     case AssetDiagnosticCode::AnimationBlendNotPlayable:
         return "AnimationBlendNotPlayable";
+    case AssetDiagnosticCode::AnimationGraphNoSkeleton:
+        return "AnimationGraphNoSkeleton";
+    case AssetDiagnosticCode::AnimationGraphReferencesOutOfSync:
+        return "AnimationGraphReferencesOutOfSync";
+    case AssetDiagnosticCode::AnimationGraphCompileFailed:
+        return "AnimationGraphCompileFailed";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:

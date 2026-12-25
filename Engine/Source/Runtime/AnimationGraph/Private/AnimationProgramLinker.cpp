@@ -1,0 +1,565 @@
+#include "AnimationProgramLinker.h"
+
+#include <AnimationGraph/AnimationProgramLimits.h>
+#include <AnimationGraph/AnimationSettingsReader.h>
+#include <AnimationGraph/AnimationSystemError.h>
+#include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+
+namespace rocks {
+
+namespace {
+
+inline constexpr LogCategory LogAnimationProgram{"AnimationGraph"};
+
+Result<void> LinkCorrupt() noexcept {
+    return Result<void>::Failure(ErrorCode::CorruptData);
+}
+
+template <typename T>
+bool SliceTable(const Array<T>& table, AnimationProgramRange range, Span<const T>& out) noexcept {
+    if (range.count > table.Size() || range.first > table.Size() - range.count) {
+        return false;
+    }
+
+    out = Span<const T>(table.Data() + range.first, range.count);
+    return true;
+}
+
+// 표를 프로그램의 메모리에 옮긴다.
+template <typename T>
+Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> values) noexcept {
+    auto copy = arena.TryNewArray<T>(values.Size());
+    if (!copy) {
+        return Result<Span<const T>>::Failure(copy.Error());
+    }
+
+    for (usize index = 0; index < values.Size(); ++index) {
+        copy.Value()[index] = values[index];
+    }
+
+    return Result<Span<const T>>::Success(Span<const T>(copy.Value().Data(), copy.Value().Size()));
+}
+
+// 속성에서 나온 오류를 로드의 오류로 바꾼다. 버전이 다른 것과 자료와 상관없는 실패는 그대로다.
+ErrorCode LinkPropertyError(ErrorCode error) noexcept {
+    return error == ErrorCode::Unsupported || IsAnimationSystemError(error)
+               ? error
+               : ErrorCode::CorruptData;
+}
+
+bool HasSameNames(Span<const AnimationProgramParameter> parameters, usize index) noexcept {
+    for (usize other = 0; other < index; ++other) {
+        if (parameters[other].name == parameters[index].name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
+Result<void> AnimationProgramLinker::Link() noexcept {
+    if (auto linked = LinkNodeTypes(); !linked) {
+        return linked;
+    }
+
+    if (auto linked = LinkReferences(); !linked) {
+        return linked;
+    }
+
+    if (auto linked = LinkParameters(); !linked) {
+        return linked;
+    }
+
+    if (auto linked = LinkConstants(); !linked) {
+        return linked;
+    }
+
+    if (auto linked = LinkCommands(); !linked) {
+        return linked;
+    }
+
+    return LinkPoses();
+}
+
+Result<void> AnimationProgramLinker::LinkNodeTypes() noexcept {
+    for (const AnimationProgramNodeType& type : tables_.nodeTypes) {
+        if (type.key.IsEmpty()) {
+            return LinkCorrupt();
+        }
+
+        const RegisteredAnimationNode* node = nodes_.Find(type.key);
+        if (node == nullptr) {
+            Log::Warning(LogAnimationProgram,
+                         "Animation graph uses the node type \"{Key}\" that is not registered",
+                         type.key);
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        if (node->type.version != type.version) {
+            Log::Warning(LogAnimationProgram,
+                         "Animation graph was compiled with version {Compiled} of the node type "
+                         "\"{Key}\" but version {Current} is registered; compile the graph again",
+                         type.version, type.key, node->type.version);
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        if (auto added = program_.nodeTypes_.TryPushBack(*node); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationProgramLinker::LinkReferences() noexcept {
+    Array<Guid> assets(allocator_);
+    for (const AnimationReference& reference : tables_.references) {
+        if (reference.asset == Guid{}) {
+            return LinkCorrupt();
+        }
+
+        if (auto added = assets.TryPushBack(reference.asset); !added) {
+            return added;
+        }
+    }
+
+    // 에셋 하나는 종류가 하나뿐이라 id만 봐도 된다.
+    algo::Sort(assets.View(),
+               [](const Guid& left, const Guid& right) noexcept { return GuidLess(left, right); });
+    for (usize index = 1; index < assets.Size(); ++index) {
+        if (assets[index - 1] == assets[index]) {
+            return LinkCorrupt();
+        }
+    }
+
+    auto copy = CopyToArena(program_.arena_, tables_.references.View());
+    if (!copy) {
+        return Result<void>::Failure(copy.Error());
+    }
+
+    program_.references_ = copy.Value();
+    return Result<void>::Success();
+}
+
+Result<void> AnimationProgramLinker::LinkParameters() noexcept {
+    const Span<const AnimationProgramParameter> parameters = tables_.parameters.View();
+    if (parameters.Size() > AnimationMaxParameters) {
+        return LinkCorrupt();
+    }
+
+    auto defaults = program_.arena_.TryNewArray<AnimationValueSlot>(parameters.Size());
+    if (!defaults) {
+        return Result<void>::Failure(defaults.Error());
+    }
+
+    for (usize index = 0; index < parameters.Size(); ++index) {
+        const AnimationProgramParameter& parameter = parameters[index];
+        AnimationValueSlot& value = defaults.Value()[index];
+        value = MakeAnimationValueSlot(parameter.type, parameter.defaultValue);
+        if (parameter.name.IsNone() || HasSameNames(parameters, index) ||
+            SanitizeAnimationValue(parameter.type, value)) {
+            return LinkCorrupt();
+        }
+    }
+
+    auto copy = CopyToArena(program_.arena_, parameters);
+    if (!copy) {
+        return Result<void>::Failure(copy.Error());
+    }
+
+    program_.parameters_ = copy.Value();
+    program_.parameterDefaults_ = defaults.Value();
+    return Result<void>::Success();
+}
+
+Result<void> AnimationProgramLinker::LinkConstants() noexcept {
+    auto constants = program_.arena_.TryNewArray<AnimationValueSlot>(tables_.constants.Size());
+    if (!constants) {
+        return Result<void>::Failure(constants.Error());
+    }
+
+    for (usize index = 0; index < tables_.constants.Size(); ++index) {
+        const AnimationProgramConstant& constant = tables_.constants[index];
+        AnimationValueSlot& value = constants.Value()[index];
+        value = MakeAnimationValueSlot(constant.type, constant.value);
+        if (SanitizeAnimationValue(constant.type, value)) {
+            return LinkCorrupt();
+        }
+    }
+
+    program_.constants_ = constants.Value();
+    return Result<void>::Success();
+}
+
+Result<const void*> AnimationProgramLinker::LinkNode(uint32 nodeType,
+                                                     AnimationProgramRange properties) noexcept {
+    using Settings = Result<const void*>;
+    const AnimationNodeType& type = program_.nodeTypes_[nodeType].type;
+    Span<const uint8> bytes;
+    if (!SliceTable(tables_.properties, properties, bytes) ||
+        (type.properties == nullptr && !bytes.IsEmpty())) {
+        return Settings::Failure(ErrorCode::CorruptData);
+    }
+
+    if (auto collected = CollectAnimationNodePins(type, bytes, allocator_, pins_); !collected) {
+        return Settings::Failure(LinkPropertyError(collected.Error()));
+    }
+
+    if (type.properties == nullptr) {
+        return Settings::Success(nullptr);
+    }
+
+    // 설정이 없는 노드도 속성의 버전과 모양은 확인한다.
+    auto reader = OpenAnimationNodeProperties(type, bytes, allocator_);
+    if (!reader) {
+        return Settings::Failure(LinkPropertyError(reader.Error()));
+    }
+
+    if (type.readSettings == nullptr) {
+        return Settings::Success(nullptr);
+    }
+
+    auto memory = program_.arena_.TryAllocate(type.settingsSize, type.settingsAlign);
+    if (!memory) {
+        return Settings::Failure(memory.Error());
+    }
+
+    AnimationSettingsReader settings(reader.Value(), program_.references_, names_, program_.arena_);
+    if (auto read = type.readSettings(settings, memory.Value()); !read) {
+        return Settings::Failure(LinkPropertyError(read.Error()));
+    }
+
+    return Settings::Success(memory.Value());
+}
+
+bool AnimationProgramLinker::FindType(AnimationValueRef ref, uint32 resultLimit,
+                                      AnimationValueType& type) const noexcept {
+    const uint32 index = ref.Index();
+    switch (ref.Table()) {
+    case AnimationValueTable::Parameter:
+        if (index >= tables_.parameters.Size()) {
+            return false;
+        }
+
+        type = tables_.parameters[index].type;
+        return true;
+    case AnimationValueTable::Constant:
+        if (index >= tables_.constants.Size()) {
+            return false;
+        }
+
+        type = tables_.constants[index].type;
+        return true;
+    case AnimationValueTable::Result:
+        if (index >= resultLimit) {
+            return false;
+        }
+
+        type = resultTypes_[index];
+        return true;
+    }
+
+    return false;
+}
+
+bool AnimationProgramLinker::CheckInputs(Span<const AnimationValueRef> inputs,
+                                         uint32 resultLimit) const noexcept {
+    usize next = 0;
+    for (const AnimationNodePin& pin : pins_.View()) {
+        if (!pin.input || !IsAnimationValuePin(pin.type)) {
+            continue;
+        }
+
+        AnimationValueType type = AnimationValueType::Bool;
+        if (next >= inputs.Size() || !FindType(inputs[next], resultLimit, type) ||
+            type != ToAnimationValueType(pin.type)) {
+            return false;
+        }
+
+        ++next;
+    }
+
+    return next == inputs.Size();
+}
+
+Result<void> AnimationProgramLinker::LinkCommand(uint32 index,
+                                                 AnimationValueCommand& out) noexcept {
+    const AnimationProgramCommand& command = tables_.commands[index];
+    Span<const AnimationValueRef> inputs;
+    if (command.nodeType >= program_.nodeTypes_.Size() ||
+        !SliceTable(tables_.valueInputs, command.inputs, inputs)) {
+        return LinkCorrupt();
+    }
+
+    const AnimationNodeType& type = program_.nodeTypes_[command.nodeType].type;
+    if (type.kind != AnimationNodeKind::Value) {
+        return LinkCorrupt();
+    }
+
+    auto settings = LinkNode(command.nodeType, command.properties);
+    if (!settings) {
+        return Result<void>::Failure(settings.Error());
+    }
+
+    const uint32 firstResult = static_cast<uint32>(resultTypes_.Size());
+    if (!CheckInputs(inputs, firstResult)) {
+        return LinkCorrupt();
+    }
+
+    for (const AnimationNodePin& pin : pins_.View()) {
+        if (pin.input) {
+            continue;
+        }
+
+        if (auto added = resultTypes_.TryPushBack(ToAnimationValueType(pin.type)); !added) {
+            return added;
+        }
+
+        if (auto added = resultCommands_.TryPushBack(index); !added) {
+            return added;
+        }
+    }
+
+    // 값 자리의 번호에 들어가야 한다.
+    if (resultTypes_.Size() > AnimationValueRef::MaxIndex) {
+        return LinkCorrupt();
+    }
+
+    auto inputCopy = CopyToArena(program_.arena_, inputs);
+    if (!inputCopy) {
+        return Result<void>::Failure(inputCopy.Error());
+    }
+
+    auto outputCopy = CopyToArena(
+        program_.arena_, Span<const AnimationValueType>(resultTypes_.Data() + firstResult,
+                                                        resultTypes_.Size() - firstResult));
+    if (!outputCopy) {
+        return Result<void>::Failure(outputCopy.Error());
+    }
+
+    out.evaluate = type.evaluate;
+    out.settings = settings.Value();
+    out.inputs = inputCopy.Value();
+    out.outputs = outputCopy.Value();
+    out.firstResult = firstResult;
+    out.nodeType = command.nodeType;
+    const uint32 inputCount = static_cast<uint32>(inputs.Size());
+    program_.maxCommandInputs_ =
+        inputCount > program_.maxCommandInputs_ ? inputCount : program_.maxCommandInputs_;
+    return Result<void>::Success();
+}
+
+Result<void> AnimationProgramLinker::LinkCommands() noexcept {
+    if (tables_.commands.Size() > AnimationMaxNodes) {
+        return LinkCorrupt();
+    }
+
+    auto commands = program_.arena_.TryNewArray<AnimationValueCommand>(tables_.commands.Size());
+    if (!commands) {
+        return Result<void>::Failure(commands.Error());
+    }
+
+    for (uint32 index = 0; index < tables_.commands.Size(); ++index) {
+        if (auto linked = LinkCommand(index, commands.Value()[index]); !linked) {
+            return linked;
+        }
+    }
+
+    program_.commands_ = commands.Value();
+    program_.resultCount_ = static_cast<uint32>(resultTypes_.Size());
+    return Result<void>::Success();
+}
+
+Result<void> AnimationProgramLinker::LinkPose(uint32 index, AnimationPoseNode& out) noexcept {
+    const AnimationProgramPose& pose = tables_.poses[index];
+    Span<const uint32> poses;
+    Span<const AnimationValueRef> inputs;
+    Span<const uint32> required;
+    if (pose.nodeType >= program_.nodeTypes_.Size() ||
+        !SliceTable(tables_.poseInputs, pose.poses, poses) ||
+        !SliceTable(tables_.valueInputs, pose.inputs, inputs) ||
+        !SliceTable(tables_.requiredCommands, pose.required, required)) {
+        return LinkCorrupt();
+    }
+
+    const AnimationNodeKind kind = program_.nodeTypes_[pose.nodeType].type.kind;
+    const bool isPoseKind = kind == AnimationNodeKind::Pose ||
+                            kind == AnimationNodeKind::SavePose ||
+                            kind == AnimationNodeKind::UsePose || kind == AnimationNodeKind::Output;
+    if (!isPoseKind || (kind == AnimationNodeKind::Output) != (index == 0)) {
+        return LinkCorrupt();
+    }
+
+    auto settings = LinkNode(pose.nodeType, pose.properties);
+    if (!settings) {
+        return Result<void>::Failure(settings.Error());
+    }
+
+    // 읽기 노드는 핀 대신 저장 노드 하나를 입력으로 적는다.
+    usize poseCount = kind == AnimationNodeKind::UsePose ? 1 : 0;
+    for (const AnimationNodePin& pin : pins_.View()) {
+        poseCount += pin.input && pin.type == AnimationPinType::Pose ? 1 : 0;
+    }
+
+    if (poses.Size() != poseCount ||
+        !CheckInputs(inputs, static_cast<uint32>(resultTypes_.Size()))) {
+        return LinkCorrupt();
+    }
+
+    for (const uint32 input : poses) {
+        if (input <= index || input >= tables_.poses.Size()) {
+            return LinkCorrupt();
+        }
+    }
+
+    auto poseCopy = CopyToArena(program_.arena_, poses);
+    auto inputCopy = CopyToArena(program_.arena_, inputs);
+    auto requiredCopy = CopyToArena(program_.arena_, required);
+    if (!poseCopy || !inputCopy || !requiredCopy) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    out.kind = kind;
+    out.space = pose.space;
+    out.nodeType = pose.nodeType;
+    out.settings = settings.Value();
+    out.poses = poseCopy.Value();
+    out.inputs = inputCopy.Value();
+    out.required = requiredCopy.Value();
+    return Result<void>::Success();
+}
+
+Result<void> AnimationProgramLinker::LinkPoses() noexcept {
+    // 출력과 그 아래의 노드가 적어도 하나씩 있다.
+    if (tables_.poses.Size() < 2 || tables_.poses.Size() > AnimationMaxNodes ||
+        tables_.requiredCommands.Size() > AnimationMaxRequiredCommands) {
+        return LinkCorrupt();
+    }
+
+    auto poses = program_.arena_.TryNewArray<AnimationPoseNode>(tables_.poses.Size());
+    if (!poses) {
+        return Result<void>::Failure(poses.Error());
+    }
+
+    for (uint32 index = 0; index < tables_.poses.Size(); ++index) {
+        if (auto linked = LinkPose(index, poses.Value()[index]); !linked) {
+            return linked;
+        }
+    }
+
+    program_.poses_ = poses.Value();
+    if (auto checked = CheckPoseUses(program_.poses_); !checked) {
+        return checked;
+    }
+
+    if (auto checked = CheckPoseSpaces(program_.poses_); !checked) {
+        return checked;
+    }
+
+    return CheckRequired(program_.poses_);
+}
+
+// 저장한 자세는 읽기 노드만 하나 이상이 쓰고, 다른 자세는 정확히 한 노드가 쓴다.
+Result<void> AnimationProgramLinker::CheckPoseUses(Span<const AnimationPoseNode> poses) noexcept {
+    Array<uint32> uses(allocator_);
+    if (auto sized = uses.TryResize(poses.Size()); !sized) {
+        return sized;
+    }
+
+    for (const AnimationPoseNode& pose : poses) {
+        for (const uint32 input : pose.poses) {
+            if ((poses[input].kind == AnimationNodeKind::SavePose) !=
+                (pose.kind == AnimationNodeKind::UsePose)) {
+                return LinkCorrupt();
+            }
+
+            ++uses[input];
+        }
+    }
+
+    for (usize index = 1; index < poses.Size(); ++index) {
+        const bool saved = poses[index].kind == AnimationNodeKind::SavePose;
+        if (uses[index] == 0 || (!saved && uses[index] != 1)) {
+            return LinkCorrupt();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationProgramLinker::CheckPoseSpaces(Span<const AnimationPoseNode> poses) noexcept {
+    Array<AnimationPoseSpace> inputs(allocator_);
+    for (const AnimationPoseNode& pose : poses) {
+        inputs.Clear();
+        for (const uint32 input : pose.poses) {
+            if (auto added = inputs.TryPushBack(poses[input].space); !added) {
+                return added;
+            }
+        }
+
+        // 가산인 에셋을 쓰는지는 에셋을 읽어야 안다. 여기서는 적힌 값이 한 공간인지만 본다.
+        const AnimationPoseRule rule =
+            AnimationNodePoseRule(program_.nodeTypes_[pose.nodeType].type);
+        const auto space = ResolveAnimationPoseSpace(rule, inputs.View(), pose.space);
+        if (!space || *space != pose.space ||
+            (rule == AnimationPoseRule::Asset && pose.space == AnimationPoseSpace::AnyAdditive)) {
+            return LinkCorrupt();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 필요 목록은 번호가 커지는 순서이고, 목록의 명령과 자세 노드가 읽는 결과를 만드는 명령을 모두
+// 담는다.
+Result<void> AnimationProgramLinker::CheckRequired(Span<const AnimationPoseNode> poses) noexcept {
+    // 명령마다 마지막으로 담긴 목록의 번호 + 1이다.
+    Array<uint32> marks(allocator_);
+    if (auto sized = marks.TryResize(program_.commands_.Size()); !sized) {
+        return sized;
+    }
+
+    for (uint32 index = 0; index < poses.Size(); ++index) {
+        const AnimationPoseNode& pose = poses[index];
+        const uint32 mark = index + 1;
+        const auto isReady = [&](Span<const AnimationValueRef> inputs) noexcept {
+            for (const AnimationValueRef input : inputs) {
+                if (input.Table() == AnimationValueTable::Result &&
+                    marks[resultCommands_[input.Index()]] != mark) {
+                    return false;
+                }
+            }
+
+            return true;
+        };
+
+        for (usize entry = 0; entry < pose.required.Size(); ++entry) {
+            const uint32 command = pose.required[entry];
+            if (command >= program_.commands_.Size() ||
+                (entry > 0 && command <= pose.required[entry - 1])) {
+                return LinkCorrupt();
+            }
+
+            const AnimationValueCommand& linked = program_.commands_[command];
+            const AnimationNodePlacement placement =
+                program_.nodeTypes_[linked.nodeType].type.placement;
+            if (placement == AnimationNodePlacement::Conditions || !isReady(linked.inputs)) {
+                return LinkCorrupt();
+            }
+
+            marks[command] = mark;
+        }
+
+        if (!isReady(pose.inputs)) {
+            return LinkCorrupt();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks

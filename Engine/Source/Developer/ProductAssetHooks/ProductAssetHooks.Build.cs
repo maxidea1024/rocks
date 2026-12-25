@@ -2,7 +2,7 @@ using Rocks.Build;
 using Rocks.Build.Rules;
 
 // Product asset type hooks (Docs/Design/RocksStrata section 22 STD42, Docs/Design/MeshAnimationAssets 13.1): one registration for the
-// texture, animation, mesh, color curve atlas, material, sound graph, level, prefab and baked lighting data type hooks, shared by the command-line tool and
+// texture, animation, animation graph, mesh, color curve atlas, material, sound graph, level, prefab and baked lighting data type hooks, shared by the command-line tool and
 // the editor shell so that both open, edit and duplicate packages with the same hooks. Developer module: the hook modules depend on the
 // cooker.
 public sealed class ProductAssetHooks : EngineModuleRules
@@ -23,6 +23,6 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // here for the same reason. SubtitleUi: the subtitle widget class that subtitle WidgetAssets name as their controller
     // (Docs/Design/AudioSystem section 3.59.4).
     protected override string[] PrivateDependencies =>
-        ["AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "PlumeSchema", "TextureTools",
+        ["AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "PlumeSchema", "TextureTools",
             "InputActions", "UiScreens", "UiWorld", "SubtitleUi"];
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationGraphTools/AnimationGraphCook.h>
 #include <AnimationTools/AnimationClipCook.h>
 #include <AnimationTools/AnimationBlendCook.h>
 #include <AnimationTools/AnimationCompositionCook.h>
@@ -49,8 +50,9 @@ namespace rocks {
 // 건다(MaterialSystem 12.8절 MS3d4).
 struct ProductCookProcessors {
     explicit ProductCookProcessors(Allocator& allocator) noexcept
-        : soundGraph(allocator), plumeSystem(allocator), level(allocator), prefab(allocator),
-          material(allocator, {}, nullptr), formats(allocator), bundles(allocator) {
+        : animationGraph(allocator), soundGraph(allocator), plumeSystem(allocator),
+          level(allocator), prefab(allocator), material(allocator, {}, nullptr), formats(allocator),
+          bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook은 쿠킹 프로젝트 층을 넣은
@@ -64,6 +66,8 @@ struct ProductCookProcessors {
     AnimationClipCookProcessor animationClip;
     AnimationCompositionCookProcessor animationComposition;
     AnimationBlendCookProcessor animationBlend;
+    // 애니메이션 그래프(Docs/Design/AnimationGraph 13.10절 — 문서를 컴파일해 싣는다).
+    AnimationGraphCookProcessor animationGraph;
     SoundClipCookProcessor soundClip;
     SoundGraphCookProcessor soundGraph;
     // WaveTable bank(AudioSystem 3.57.47절 f10b — 곡선·원본을 표로 굽는다).

@@ -435,7 +435,13 @@ enum class AssetDiagnosticCode : uint16 {
     // (InvalidAnimationBlend — 오류), 규칙을 어긴 블렌드를 임포트함(AnimationBlendNotPlayable —
     // 경고, detail = 어긴 항목의 번호, 규칙 이름은 로그).
     InvalidAnimationBlend,
-    AnimationBlendNotPlayable
+    AnimationBlendNotPlayable,
+    // 애니메이션 그래프의 쿠킹(Docs/Design/AnimationGraph 13.10절 — 모두 오류): 스켈레톤을 고르지
+    // 않았다, 에셋의 참조 배열이 문서와 맞지 않는다(related = 빠진 에셋 — 다시 저장하면 고쳐진다),
+    // 컴파일하지 못했다(detail = 첫 오류 진단의 코드 — AnimationGraphDiagnosticCode나 GI 번호).
+    AnimationGraphNoSkeleton,
+    AnimationGraphReferencesOutOfSync,
+    AnimationGraphCompileFailed
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

@@ -37,10 +37,12 @@ class ModuleLoader;
 // (SubtitleWidget — Docs/Design/AudioSystem 3.59.4절)다. StaticLighting은 레벨 조명 자료
 // (LevelLightingData — Docs/Design/Ignis 14.6.9절, 빠지면 그 패키지 열기·asset-cook이 모르는
 // 타입으로 실패한다. 목록 호스트는 ProductAssetHooks → StaticLightingCook으로 링크한다)다.
+// AnimationGraph는 애니메이션 그래프(Docs/Design/AnimationGraph 13.10절)다. 빠지면 그 패키지
+// 열기·asset-new·asset-cook이 모르는 타입으로 실패한다.
 inline constexpr StringView AssetTypeModules[] = {
-    "Animation",    "Mesh",        "Texture", "AudioAssets", "SoundGraph",    "CurveAssets",
-    "CurveAtlas",   "LevelAssets", "Prefab",  "Terrain",     "PlumeSchema",   "UiWidget",
-    "InputActions", "UiScreens",   "UiWorld", "SubtitleUi",  "StaticLighting"};
+    "Animation",    "Mesh",        "Texture", "AudioAssets", "SoundGraph",     "CurveAssets",
+    "CurveAtlas",   "LevelAssets", "Prefab",  "Terrain",     "PlumeSchema",    "UiWidget",
+    "InputActions", "UiScreens",   "UiWorld", "SubtitleUi",  "StaticLighting", "AnimationGraph"};
 
 // 에셋 타입 등록 세션이다(ModuleLoader 3.11절): 에셋 타입 모듈(AssetTypeModules — AssetRuntime은 그
 // 의존)을 시작하고 이 TypeRegistry의 타입 등록기를 붙인다. Name pool도 둔다. 소멸이 등록기를 떼고

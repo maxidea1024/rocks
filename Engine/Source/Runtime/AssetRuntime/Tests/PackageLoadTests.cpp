@@ -426,8 +426,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 규칙을 어긴 애니메이션 블렌드의 임포트 경고다(Docs/Design/AnimationBlend 3.2절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::AnimationBlendNotPlayable);
+    // 마지막 값은 컴파일하지 못한 애니메이션 그래프다(Docs/Design/AnimationGraph 13.10절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::AnimationGraphCompileFailed);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -447,6 +447,7 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAnimationComposition));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::AnimationBlendNotPlayable));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAnimationBlend));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::AnimationGraphReferencesOutOfSync));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapUvPackFailed));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapSettingAdjusted));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidStreamingSettings));

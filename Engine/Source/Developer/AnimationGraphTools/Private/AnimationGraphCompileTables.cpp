@@ -1,0 +1,337 @@
+#include "AnimationGraphCompilation.h"
+
+#include <AnimationGraph/AnimationProgramLimits.h>
+#include <Core/Algorithms.h>
+#include <Platform/Memory.h>
+
+// 순서를 정하고 프로그램의 표를 채운다. 여기부터 그래프에는 순환도 빈 자세 입력도 없다.
+namespace rocks {
+
+uint64
+AnimationGraphCompilation::ConstantKeyHash::operator()(const ConstantKey& key) const noexcept {
+    uint64 hash = static_cast<uint64>(key.type);
+    for (uint32 index = 0; index < AnimationValueSlot::ComponentCount; ++index) {
+        hash = HashCombine(hash, platform::BitCast<uint32>(key.slot.Component(index)));
+    }
+
+    return hash;
+}
+
+// 입력을 거꾸로 방문하고 늦게 끝난 노드부터 놓는다. 받는 노드가 주는 노드보다 앞에 오고, 한 노드의
+// 입력은 핀 순서대로 놓이고, 저장한 자세는 그것을 읽는 노드가 모두 앞에 온다.
+Result<void> AnimationGraphCompilation::OrderPoses() noexcept {
+    ResetVisits();
+    stack_.Clear();
+    nodes_[output_].visit = Visit::Done;
+    if (auto pushed = stack_.TryPushBack(Frame{output_, 0}); !pushed) {
+        return pushed;
+    }
+
+    while (!stack_.IsEmpty()) {
+        Frame& frame = stack_[stack_.Size() - 1];
+        const Span<const Input> inputs = InputsOf(frame.node);
+        if (frame.next == inputs.Size()) {
+            if (auto pushed = poseOrder_.TryPushBack(uint32(frame.node)); !pushed) {
+                return pushed;
+            }
+
+            (void)stack_.TryPopBack();
+            continue;
+        }
+
+        const Input& input = inputs[inputs.Size() - 1 - frame.next++];
+        if (!IsPoseInput(frame.node, input) || nodes_[input.source].visit == Visit::Done) {
+            continue;
+        }
+
+        nodes_[input.source].visit = Visit::Done;
+        if (auto pushed = stack_.TryPushBack(Frame{input.source, 0}); !pushed) {
+            return pushed;
+        }
+    }
+
+    const usize count = poseOrder_.Size();
+    for (usize index = 0; index < count / 2; ++index) {
+        const uint32 other = poseOrder_[count - 1 - index];
+        poseOrder_[count - 1 - index] = poseOrder_[index];
+        poseOrder_[index] = other;
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        nodes_[poseOrder_[index]].pose = index;
+    }
+
+    return count > AnimationMaxNodes ? ReportTooLarge() : Result<void>::Success();
+}
+
+Result<void> AnimationGraphCompilation::BuildCommands() noexcept {
+    ResetVisits();
+    for (const uint32 index : poseOrder_) {
+        for (const Input& input : InputsOf(index)) {
+            if (!IsValueInput(index, input) || input.source == None) {
+                continue;
+            }
+
+            if (auto appended = AppendCommands(input.source); !appended) {
+                return appended;
+            }
+        }
+    }
+
+    return tables_.commands.Size() > AnimationMaxNodes ? ReportTooLarge() : Result<void>::Success();
+}
+
+// root와 그 입력을 만드는 명령을 더한다. 입력이 앞에 온다.
+Result<void> AnimationGraphCompilation::AppendCommands(uint32 root) noexcept {
+    if (nodes_[root].visit == Visit::Done) {
+        return Result<void>::Success();
+    }
+
+    nodes_[root].visit = Visit::Done;
+    stack_.Clear();
+    if (auto pushed = stack_.TryPushBack(Frame{root, 0}); !pushed) {
+        return pushed;
+    }
+
+    while (!stack_.IsEmpty()) {
+        Frame& frame = stack_[stack_.Size() - 1];
+        const Span<const Input> inputs = InputsOf(frame.node);
+        if (frame.next == inputs.Size()) {
+            const uint32 node = frame.node;
+            (void)stack_.TryPopBack();
+            if (nodes_[node].type->kind != AnimationNodeKind::Value) {
+                continue;
+            }
+
+            if (auto appended = AppendCommand(node); !appended) {
+                return appended;
+            }
+
+            continue;
+        }
+
+        const uint32 source = inputs[frame.next++].source;
+        if (source == None || nodes_[source].visit == Visit::Done) {
+            continue;
+        }
+
+        nodes_[source].visit = Visit::Done;
+        if (auto pushed = stack_.TryPushBack(Frame{source, 0}); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationGraphCompilation::AppendCommand(uint32 index) noexcept {
+    Node& node = nodes_[index];
+    AnimationProgramCommand command;
+    auto type = AppendNodeType(*node.type);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    command.nodeType = type.Value();
+    if (auto appended = AppendInputs(index, command.inputs); !appended) {
+        return appended;
+    }
+
+    if (auto appended = AppendProperties(index, command.properties); !appended) {
+        return appended;
+    }
+
+    node.command = static_cast<uint32>(tables_.commands.Size());
+    node.firstResult = resultCount_;
+    for (const Pin& pin : PinsOf(index)) {
+        resultCount_ += pin.type.input ? 0 : 1;
+    }
+
+    return tables_.commands.TryPushBack(command);
+}
+
+Result<void> AnimationGraphCompilation::BuildPoses() noexcept {
+    for (const uint32 index : poseOrder_) {
+        const Node& node = nodes_[index];
+        AnimationProgramPose pose;
+        auto type = AppendNodeType(*node.type);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        pose.nodeType = type.Value();
+        pose.space = *node.space;
+        pose.poses.first = static_cast<uint32>(tables_.poseInputs.Size());
+        pose.required.first = static_cast<uint32>(tables_.requiredCommands.Size());
+        for (const Input& input : InputsOf(index)) {
+            if (IsPoseInput(index, input)) {
+                if (auto pushed = tables_.poseInputs.TryPushBack(uint32(nodes_[input.source].pose));
+                    !pushed) {
+                    return pushed;
+                }
+
+                continue;
+            }
+
+            if (input.source == None) {
+                continue;
+            }
+
+            if (auto appended = AppendRequired(index, input.source); !appended) {
+                return appended;
+            }
+        }
+
+        pose.poses.count = static_cast<uint32>(tables_.poseInputs.Size()) - pose.poses.first;
+        pose.required.count =
+            static_cast<uint32>(tables_.requiredCommands.Size()) - pose.required.first;
+        if (tables_.requiredCommands.Size() > AnimationMaxRequiredCommands) {
+            return ReportTooLarge();
+        }
+
+        algo::Sort(tables_.requiredCommands.View().Slice(pose.required.first, pose.required.count));
+        if (auto appended = AppendInputs(index, pose.inputs); !appended) {
+            return appended;
+        }
+
+        if (auto appended = AppendProperties(index, pose.properties); !appended) {
+            return appended;
+        }
+
+        if (auto pushed = tables_.poses.TryPushBack(pose); !pushed) {
+            return pushed;
+        }
+    }
+
+    return tables_.constants.Size() > AnimationMaxNodes ? ReportTooLarge()
+                                                        : Result<void>::Success();
+}
+
+// pose의 필요 목록에 root와 그 아래의 명령을 한 번씩 더한다. 순서는 부르는 쪽이 맞춘다.
+Result<void> AnimationGraphCompilation::AppendRequired(uint32 pose, uint32 root) noexcept {
+    stack_.Clear();
+    if (auto pushed = stack_.TryPushBack(Frame{root, 0}); !pushed) {
+        return pushed;
+    }
+
+    while (!stack_.IsEmpty() && tables_.requiredCommands.Size() <= AnimationMaxRequiredCommands) {
+        const uint32 index = stack_[stack_.Size() - 1].node;
+        (void)stack_.TryPopBack();
+        Node& node = nodes_[index];
+        if (node.command == None || node.requiredBy == pose) {
+            continue;
+        }
+
+        node.requiredBy = pose;
+        if (auto pushed = tables_.requiredCommands.TryPushBack(uint32(node.command)); !pushed) {
+            return pushed;
+        }
+
+        for (const Input& input : InputsOf(index)) {
+            if (input.source == None) {
+                continue;
+            }
+
+            if (auto pushed = stack_.TryPushBack(Frame{input.source, 0}); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationGraphCompilation::AppendInputs(uint32 index,
+                                                     AnimationProgramRange& out) noexcept {
+    out.first = static_cast<uint32>(tables_.valueInputs.Size());
+    for (const Input& input : InputsOf(index)) {
+        if (!IsValueInput(index, input)) {
+            continue;
+        }
+
+        auto value = ValueOf(input);
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        if (auto pushed = tables_.valueInputs.TryPushBack(value.Value()); !pushed) {
+            return pushed;
+        }
+    }
+
+    out.count = static_cast<uint32>(tables_.valueInputs.Size()) - out.first;
+    return Result<void>::Success();
+}
+
+Result<AnimationValueRef> AnimationGraphCompilation::ValueOf(const Input& input) noexcept {
+    using Found = Result<AnimationValueRef>;
+    if (input.source == None) {
+        return AppendConstant(input.value);
+    }
+
+    const Node& source = nodes_[input.source];
+    if (source.constant != None) {
+        return AppendConstant(source.constant);
+    }
+
+    return Found::Success(
+        source.parameter != None
+            ? AnimationValueRef::Make(AnimationValueTable::Parameter, source.parameter)
+            : AnimationValueRef::Make(AnimationValueTable::Result,
+                                      source.firstResult + input.output));
+}
+
+Result<AnimationValueRef> AnimationGraphCompilation::AppendConstant(uint32 value) noexcept {
+    using Found = Result<AnimationValueRef>;
+    const Value& source = values_[value];
+    const auto next = static_cast<uint32>(tables_.constants.Size());
+    auto added = constants_.FindOrAdd(
+        ConstantKey{source.type, MakeAnimationValueSlot(source.type, source.value)}, uint32(next));
+    if (!added) {
+        return Found::Failure(added.Error());
+    }
+
+    const uint32 index = *added.Value().value;
+    if (index == next) {
+        if (auto pushed =
+                tables_.constants.TryPushBack(AnimationProgramConstant{source.type, source.value});
+            !pushed) {
+            return Found::Failure(pushed.Error());
+        }
+    }
+
+    return Found::Success(AnimationValueRef::Make(AnimationValueTable::Constant, index));
+}
+
+Result<void> AnimationGraphCompilation::AppendProperties(uint32 index,
+                                                         AnimationProgramRange& out) noexcept {
+    const Span<const uint8> bytes = PropertiesOf(index);
+    out.first = static_cast<uint32>(tables_.properties.Size());
+    out.count = static_cast<uint32>(bytes.Size());
+    return tables_.properties.TryAppend(bytes);
+}
+
+Result<uint32> AnimationGraphCompilation::AppendNodeType(const AnimationNodeType& type) noexcept {
+    for (uint32 index = 0; index < nodeTypes_.Size(); ++index) {
+        if (nodeTypes_[index] == &type) {
+            return Result<uint32>::Success(index);
+        }
+    }
+
+    const auto index = static_cast<uint32>(nodeTypes_.Size());
+    if (auto pushed = nodeTypes_.TryPushBack(&type); !pushed) {
+        return Result<uint32>::Failure(pushed.Error());
+    }
+
+    AnimationProgramNodeType entry;
+    entry.key = type.key;
+    entry.version = type.version;
+    auto pushed = tables_.nodeTypes.TryPushBack(entry);
+    return pushed ? Result<uint32>::Success(index) : Result<uint32>::Failure(pushed.Error());
+}
+
+Result<void> AnimationGraphCompilation::ReportTooLarge() noexcept {
+    return Report(Code::ProgramTooLarge, None, Name(), "The compiled graph is too large");
+}
+
+} // namespace rocks
